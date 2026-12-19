@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 )
 
@@ -108,21 +109,26 @@ func TestRestrictedStateHomeIsDedicatedAndSanitized(t *testing.T) {
 
 func TestRestrictedStateKeysDoNotCollideAfterSanitizing(t *testing.T) {
 	root := t.TempDir()
-	a, err := RestrictedStateHome(root, "staff-1-a/b")
-	if err != nil {
-		t.Fatal(err)
+	pairs := [][2]string{
+		{"staff-1-a/b", "staff-1-a_b"},
+		{"staff-1-a/b", "staff-1-a_b-c8750d29"},
+		{"lab-1-foo_", "lab-1-foo"},
+		{"lab-1-foo_", "lab-1-foo-bdac1722"},
+		{"session-1", "session-1-" + strings.Repeat("0", 64)},
+		{"", "sandbox"},
 	}
-	b, err := RestrictedStateHome(root, "staff-1-a_b")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if a == b {
-		t.Fatalf("lossy sanitized keys share state home %q", a)
-	}
-	if empty, err := RestrictedStateHome(root, ""); err != nil {
-		t.Fatal(err)
-	} else if empty == a || empty == b {
-		t.Fatalf("empty key shares state home: %q", empty)
+	for _, pair := range pairs {
+		a, err := RestrictedStateHome(root, pair[0])
+		if err != nil {
+			t.Fatal(err)
+		}
+		b, err := RestrictedStateHome(root, pair[1])
+		if err != nil {
+			t.Fatal(err)
+		}
+		if a == b {
+			t.Fatalf("keys %q and %q share state home %q", pair[0], pair[1], a)
+		}
 	}
 }
 

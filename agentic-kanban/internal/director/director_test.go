@@ -272,7 +272,7 @@ func TestCommandLeanContext(t *testing.T) {
 					Director: &board.Director{Mode: m.mode, LeanContext: &leanOn},
 				}
 				st := State{Agent: "claude"}
-				plan, err := d.commandPlan(harness.Get("claude"), &st, fb, nil, root, "")
+				plan, err := d.commandPlan(harness.Get("claude"), &st, fb, nil, root, "", nil)
 				if err != nil {
 					t.Fatalf("commandPlan: %v", err)
 				}
@@ -327,7 +327,7 @@ func TestCommandLeanContext(t *testing.T) {
 			Director: &board.Director{LeanContext: &leanOn},
 		}
 		st := State{Agent: "claude"}
-		plan, err := d.commandPlan(harness.Get("claude"), &st, fb, nil, badRoot, "")
+		plan, err := d.commandPlan(harness.Get("claude"), &st, fb, nil, badRoot, "", nil)
 		if err != nil {
 			t.Fatalf("commandPlan: %v", err)
 		}
@@ -346,7 +346,7 @@ func TestCommandLeanContext(t *testing.T) {
 			Director: &board.Director{LeanContext: &leanOn},
 		}
 		st := State{Agent: "agy"}
-		plan, err := d.commandPlan(harness.Get("agy"), &st, fb, nil, root, "")
+		plan, err := d.commandPlan(harness.Get("agy"), &st, fb, nil, root, "", nil)
 		if err != nil {
 			t.Fatalf("commandPlan: %v", err)
 		}

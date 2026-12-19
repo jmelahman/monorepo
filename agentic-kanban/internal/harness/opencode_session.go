@@ -11,46 +11,48 @@ import (
 	_ "modernc.org/sqlite"
 )
 
-// OpencodeDBPath returns OpenCode's local SQLite database path, honoring
-// XDG_DATA_HOME.
-func OpencodeDBPath() string {
+// opencodeDBPath resolves OpenCode's SQLite database path for the effective
+// sandbox env: explicit env overrides win over the host's XDG_DATA_HOME.
+func opencodeDBPath(env map[string]string) string {
 	home, _ := os.UserHomeDir()
-	dataHome := os.Getenv("XDG_DATA_HOME")
+	dataHome := effectiveEnvValue(env, "XDG_DATA_HOME")
 	if dataHome == "" {
 		dataHome = filepath.Join(home, ".local", "share")
 	}
 	return filepath.Join(dataHome, "opencode", "opencode.db")
 }
 
-// OpencodeDBPathFor maps OpenCode's host database path into a restricted
-// sandbox's dedicated state home.
-func OpencodeDBPathFor(stateHome string) string {
-	path := OpencodeDBPath()
+// OpencodeDBPath returns OpenCode's local SQLite database path, honoring
+// XDG_DATA_HOME.
+func OpencodeDBPath() string { return opencodeDBPath(nil) }
+
+// OpencodeDBPathFor resolves OpenCode's database path inside a sandbox. With
+// a restricted state home, the path is mapped into that home only when the
+// database would live under $HOME; a path outside $HOME (for example from an
+// outside XDG_DATA_HOME) is unavailable and returns "". env supplies explicit
+// sandbox overrides such as [sandbox].env; unset keys inherit the host base env.
+func OpencodeDBPathFor(stateHome string, env map[string]string) string {
+	path := opencodeDBPath(env)
 	if stateHome == "" {
 		return path
 	}
-	home, err := os.UserHomeDir()
-	if err != nil || home == "" {
-		return path
-	}
-	home = filepath.Clean(home)
-	clean := filepath.Clean(path)
-	if rel, ok := strings.CutPrefix(clean, home+string(filepath.Separator)); ok {
-		return filepath.Join(stateHome, rel)
-	}
-	return path
+	return restrictedStatePath(stateHome, path)
 }
 
 // OpencodeSession returns the path of OpenCode's local database when it holds
 // this session, or "" when there's none.
-func OpencodeSession(id string) string { return OpencodeSessionFor("", id) }
+func OpencodeSession(id string) string { return OpencodeSessionFor("", nil, id) }
 
-// OpencodeSessionFor is OpencodeSession against a restricted state home.
-func OpencodeSessionFor(stateHome, id string) string {
+// OpencodeSessionFor is OpencodeSession against a restricted state home and
+// its sandbox env overrides.
+func OpencodeSessionFor(stateHome string, env map[string]string, id string) string {
 	if id == "" {
 		return ""
 	}
-	path := OpencodeDBPathFor(stateHome)
+	path := OpencodeDBPathFor(stateHome, env)
+	if path == "" {
+		return ""
+	}
 	db, err := sql.Open("sqlite", "file:"+filepath.ToSlash(path)+"?mode=ro&_pragma=busy_timeout(2000)")
 	if err != nil {
 		return ""

@@ -48,7 +48,45 @@ func TestStateHomeAwareHarnessLookups(t *testing.T) {
 
 	t.Setenv("XDG_DATA_HOME", "")
 	wantDB := filepath.Join(stateHome, ".local", "share", "opencode", "opencode.db")
-	if got := OpencodeDBPathFor(stateHome); got != wantDB {
+	if got := OpencodeDBPathFor(stateHome, nil); got != wantDB {
 		t.Fatalf("OpencodeDBPathFor = %q; want %q", got, wantDB)
 	}
+}
+
+func TestOpencodeDBPathRestrictedEnv(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	stateHome := filepath.Join(t.TempDir(), "state")
+
+	t.Run("host XDG_DATA_HOME outside home is unavailable", func(t *testing.T) {
+		t.Setenv("XDG_DATA_HOME", filepath.Join(t.TempDir(), "host-data"))
+		if got := OpencodeDBPathFor(stateHome, nil); got != "" {
+			t.Fatalf("OpencodeDBPathFor outside home = %q; want unavailable", got)
+		}
+	})
+
+	t.Run("sandbox env override under home maps into state home", func(t *testing.T) {
+		t.Setenv("XDG_DATA_HOME", filepath.Join(t.TempDir(), "host-data"))
+		inside := filepath.Join(home, "custom-data")
+		want := filepath.Join(stateHome, "custom-data", "opencode", "opencode.db")
+		if got := OpencodeDBPathFor(stateHome, map[string]string{"XDG_DATA_HOME": inside}); got != want {
+			t.Fatalf("OpencodeDBPathFor override = %q; want %q", got, want)
+		}
+	})
+
+	t.Run("sandbox env override outside home is unavailable", func(t *testing.T) {
+		t.Setenv("XDG_DATA_HOME", "")
+		outside := filepath.Join(t.TempDir(), "outside")
+		if got := OpencodeDBPathFor(stateHome, map[string]string{"XDG_DATA_HOME": outside}); got != "" {
+			t.Fatalf("OpencodeDBPathFor outside override = %q; want unavailable", got)
+		}
+	})
+
+	t.Run("empty sandbox override falls back to default under home", func(t *testing.T) {
+		t.Setenv("XDG_DATA_HOME", filepath.Join(t.TempDir(), "host-data"))
+		want := filepath.Join(stateHome, ".local", "share", "opencode", "opencode.db")
+		if got := OpencodeDBPathFor(stateHome, map[string]string{"XDG_DATA_HOME": ""}); got != want {
+			t.Fatalf("OpencodeDBPathFor empty override = %q; want %q", got, want)
+		}
+	})
 }

@@ -27,6 +27,18 @@ func CodexHome(specEnv map[string]string) string {
 	return filepath.Join(home, ".codex")
 }
 
+// CodexStateHome resolves Codex's state directory as a host path for a
+// sandbox. With a restricted state home, it maps $HOME-relative CODEX_HOME
+// into that dedicated home and returns "" when CODEX_HOME resolves outside
+// $HOME, so host-side callers never read the host's Codex state by mistake.
+func CodexStateHome(stateHome string, env map[string]string) string {
+	home := CodexHome(env)
+	if stateHome == "" {
+		return home
+	}
+	return restrictedStatePath(stateHome, home)
+}
+
 // codexRecentDayDirs returns the sessions/YYYY/MM/DD directories for today
 // and yesterday in both UTC and local time, deduplicated. Codex writes each
 // rollout under the date it started, so scanning older dates is wasted work.

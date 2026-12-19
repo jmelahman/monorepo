@@ -327,14 +327,14 @@ func (d *Director) startLocked(ctx context.Context, boardID int64) (*Status, err
 			return nil, fmt.Errorf("start the director: %w", err)
 		}
 		d.finishCodex(boardID, &st)
-		home := spec.StateHostPath(harness.CodexHome(spec.Env))
+		home := harness.CodexStateHome(spec.StateHome, spec.Env)
 		if h.ID == "codex" {
 			h.PTYCommand = h.CommandWithModel(h.PTYCommand, harness.DirectorModelForFrom(b.RepoPath, root, h.ID))
-			if !strings.HasPrefix(st.codexPath, filepath.Join(home, "sessions")+string(filepath.Separator)) {
+			if !codexPathUnderHome(home, st.codexPath) {
 				st.codexPath = ""
 			}
 		}
-		plan, err := d.commandPlan(h, &st, fb, projects, root, spec.StateHome)
+		plan, err := d.commandPlan(h, &st, fb, projects, root, spec.StateHome, spec.Env)
 		if err != nil {
 			return nil, err
 		}
@@ -362,7 +362,7 @@ func (d *Director) startLocked(ctx context.Context, boardID int64) (*Status, err
 			return nil, fmt.Errorf("start the director: %w", err)
 		}
 		var pending *codexStart
-		if h.ID == "codex" && st.CodexSessionID == "" {
+		if h.ID == "codex" && st.CodexSessionID == "" && home != "" {
 			pending = &codexStart{home: home, cwd: root, before: harness.CodexRollouts(home), since: time.Now().Add(-time.Second)}
 		}
 		if _, err := d.cfg.Sessions.StartStandalone(ptyID(boardID), sb, h.ID, cmd, root); err != nil {
@@ -393,7 +393,7 @@ func (d *Director) startLocked(ctx context.Context, boardID int64) (*Status, err
 // with their permissive flags; the sandbox still lets them write only the
 // board.
 func (d *Director) command(h harness.Harness, st *State, fb *board.Board, projects []db.Board) ([]string, error) {
-	plan, err := d.commandPlan(h, st, fb, projects, "", "")
+	plan, err := d.commandPlan(h, st, fb, projects, "", "", nil)
 	return plan.argv, err
 }
 
@@ -402,7 +402,7 @@ type commandPlan struct {
 	argv []string
 }
 
-func (d *Director) commandPlan(h harness.Harness, st *State, fb *board.Board, projects []db.Board, root, stateHome string) (commandPlan, error) {
+func (d *Director) commandPlan(h harness.Harness, st *State, fb *board.Board, projects []db.Board, root, stateHome string, stateEnv map[string]string) (commandPlan, error) {
 	limits := fb.Limits()
 	skillName := "director"
 	start, resume := startPrompt, ""
@@ -471,7 +471,7 @@ func (d *Director) commandPlan(h harness.Harness, st *State, fb *board.Board, pr
 		// "ses": OpenCode rejects anything else.
 		// See REGRESSIONS.md: "OpenCode director session tracking".
 		if st.OpencodeSessionID != "" {
-			if path := harness.OpencodeSessionFor(stateHome, st.OpencodeSessionID); path != "" {
+			if path := harness.OpencodeSessionFor(stateHome, stateEnv, st.OpencodeSessionID); path != "" {
 				if tokens, err := harness.OpencodeContextTokens(path, st.OpencodeSessionID); err == nil && tokens >= limits.AutocompactTokens {
 					summary := ""
 					if turns, err := harness.OpencodeTail(path, st.OpencodeSessionID, handoverMaxTurns); err == nil {
@@ -842,25 +842,25 @@ func (d *Director) ScreenSize(boardID int64) ([]byte, uint, uint, error) {
 // Log returns the last n messages of the director's conversation.
 func (d *Director) Log(boardID int64, n int) ([]harness.Turn, error) {
 	st := d.load(boardID)
-	stateHome := d.stateHomeFor(context.Background(), boardID, fmt.Sprintf("director-%d", boardID))
+	state := d.sandboxStateFor(context.Background(), boardID, fmt.Sprintf("director-%d", boardID))
 	var (
 		turns []harness.Turn
 		err   error
 	)
 	switch st.agent() {
 	case "claude":
-		path := harness.ClaudeTranscriptFor(stateHome, st.ClaudeSessionID)
+		path := harness.ClaudeTranscriptFor(state.Home, st.ClaudeSessionID)
 		if path == "" {
 			return []harness.Turn{}, nil
 		}
 		turns, err = harness.ClaudeTail(path, n)
 	case "codex":
-		if st.codexPath == "" || harness.CodexSessionID(st.codexPath, "") != st.CodexSessionID {
+		if st.codexPath == "" || !codexPathAllowed(state, st.codexPath) || harness.CodexSessionID(st.codexPath, "") != st.CodexSessionID {
 			return []harness.Turn{}, nil
 		}
 		turns, err = harness.CodexTail(st.codexPath, n)
 	case "opencode":
-		path := harness.OpencodeSessionFor(stateHome, st.OpencodeSessionID)
+		path := harness.OpencodeSessionFor(state.Home, state.Env, st.OpencodeSessionID)
 		if path == "" {
 			return []harness.Turn{}, nil
 		}
@@ -1116,25 +1116,51 @@ func (d *Director) findAgy(boardID int64, st *State) {
 
 // transcript is the file of the director's current conversation, or "".
 func (d *Director) transcript(boardID int64, st State) string {
-	stateHome := d.stateHomeFor(context.Background(), boardID, fmt.Sprintf("director-%d", boardID))
+	state := d.sandboxStateFor(context.Background(), boardID, fmt.Sprintf("director-%d", boardID))
 	switch st.agent() {
 	case "agy":
 		d.findAgy(boardID, &st)
-		return harness.AgyConversationFor(stateHome, st.AgyConversationID)
+		return harness.AgyConversationFor(state.Home, st.AgyConversationID)
 	case "codex":
+		if !codexPathAllowed(state, st.codexPath) {
+			return ""
+		}
 		return st.codexPath
 	case "opencode":
-		return harness.OpencodeSessionFor(stateHome, st.OpencodeSessionID)
+		return harness.OpencodeSessionFor(state.Home, state.Env, st.OpencodeSessionID)
 	}
-	return harness.ClaudeTranscriptFor(stateHome, st.ClaudeSessionID)
+	return harness.ClaudeTranscriptFor(state.Home, st.ClaudeSessionID)
 }
 
-func (d *Director) stateHomeFor(ctx context.Context, boardID int64, key string) string {
+// codexPathUnderHome reports whether path is under home's sessions directory.
+// An empty home is never usable.
+func codexPathUnderHome(home, path string) bool {
+	if home == "" || path == "" || !filepath.IsAbs(path) {
+		return false
+	}
+	rel, err := filepath.Rel(filepath.Join(home, "sessions"), filepath.Clean(path))
+	if err != nil || filepath.IsAbs(rel) || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		return false
+	}
+	return true
+}
+
+// codexPathAllowed lets the default profile use its persisted host path, and
+// in the restricted profile requires the path to live under the dedicated
+// state home's Codex sessions directory.
+func codexPathAllowed(state session.SandboxState, path string) bool {
+	if state.Home == "" {
+		return true
+	}
+	return codexPathUnderHome(harness.CodexStateHome(state.Home, state.Env), path)
+}
+
+func (d *Director) sandboxStateFor(ctx context.Context, boardID int64, key string) session.SandboxState {
 	b, err := d.cfg.Store.GetBoard(ctx, boardID)
 	if err != nil {
-		return ""
+		return session.SandboxState{}
 	}
-	return d.cfg.Sessions.StandaloneStateHome(b, filesync.Root(b), key)
+	return d.cfg.Sessions.StandaloneSandboxState(ctx, b, filesync.Root(b), key)
 }
 
 // SetAgent switches the harness the director runs on, restarting it if it

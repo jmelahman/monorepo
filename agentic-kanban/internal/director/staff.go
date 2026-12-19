@@ -89,7 +89,7 @@ func (d *Director) startStaff(ctx context.Context, boardID int64, b *db.Board, r
 		if err != nil {
 			return fmt.Errorf("start staff %q: %w", staff.Name, err)
 		}
-		cmd, err := d.staffCommand(h, staff, &ss, fb, root, spec.StateHome)
+		cmd, err := d.staffCommand(h, staff, &ss, fb, root, spec.StateHome, spec.Env)
 		if err != nil {
 			return err
 		}
@@ -208,17 +208,17 @@ func (d *Director) LogStaff(ctx context.Context, boardID int64, name string, n i
 		return nil, err
 	}
 	ss := d.load(boardID).Staff[name]
-	stateHome := d.stateHomeFor(ctx, boardID, fmt.Sprintf("staff-%d-%s", boardID, name))
+	state := d.sandboxStateFor(ctx, boardID, fmt.Sprintf("staff-%d-%s", boardID, name))
 	var turns []harness.Turn
 	switch staff.Harness {
 	case "claude":
-		path := harness.ClaudeTranscriptFor(stateHome, ss.ClaudeSessionID)
+		path := harness.ClaudeTranscriptFor(state.Home, ss.ClaudeSessionID)
 		if path == "" {
 			return []harness.Turn{}, nil
 		}
 		turns, err = harness.ClaudeTail(path, n)
 	case "opencode":
-		path := harness.OpencodeSessionFor(stateHome, ss.OpencodeSessionID)
+		path := harness.OpencodeSessionFor(state.Home, state.Env, ss.OpencodeSessionID)
 		if path == "" {
 			return []harness.Turn{}, nil
 		}
@@ -269,7 +269,7 @@ func (d *Director) staffPTY(ctx context.Context, boardID int64, name string) (in
 
 // staffCommand returns a staff agent's argv, resuming its conversation when
 // there is one.
-func (d *Director) staffCommand(h harness.Harness, staff board.StaffAgent, ss *StaffState, fb *board.Board, root, stateHome string) ([]string, error) {
+func (d *Director) staffCommand(h harness.Harness, staff board.StaffAgent, ss *StaffState, fb *board.Board, root, stateHome string, stateEnv map[string]string) ([]string, error) {
 	brief, err := readStaffBrief(root, staff.BriefFile)
 	if err != nil {
 		return nil, err
@@ -301,7 +301,7 @@ func (d *Director) staffCommand(h harness.Harness, staff board.StaffAgent, ss *S
 	case "opencode":
 		// See REGRESSIONS.md: "OpenCode director session tracking".
 		if ss.OpencodeSessionID != "" {
-			if path := harness.OpencodeSessionFor(stateHome, ss.OpencodeSessionID); path != "" {
+			if path := harness.OpencodeSessionFor(stateHome, stateEnv, ss.OpencodeSessionID); path != "" {
 				if tokens, err := harness.OpencodeContextTokens(path, ss.OpencodeSessionID); err == nil && tokens >= limits.AutocompactTokens {
 					summary := ""
 					if turns, err := harness.OpencodeTail(path, ss.OpencodeSessionID, handoverMaxTurns); err == nil {

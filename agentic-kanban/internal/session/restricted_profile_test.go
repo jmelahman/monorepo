@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/jmelahman/kanban/internal/db"
+	"github.com/jmelahman/kanban/internal/harness"
 	"github.com/jmelahman/kanban/internal/sandbox"
 )
 
@@ -184,5 +185,38 @@ func TestRestrictedStateHomeCreationFailureFailsClosed(t *testing.T) {
 	}
 	if _, err := m.ReviewerSpec(b, repo, "auto-review-1"); err == nil {
 		t.Fatal("expected reviewer restricted state-home creation failure, got nil")
+	}
+}
+
+func TestRestrictedSandboxStateIncludesEnvOverrides(t *testing.T) {
+	home, err := os.UserHomeDir()
+	if err != nil || home == "" {
+		t.Skip("no home directory")
+	}
+	inside := filepath.Join(home, "custom-data")
+	repo := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(repo, ".git"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	body := "[sandbox]\nprofile = \"restricted\"\n[sandbox.env]\nXDG_DATA_HOME = \"" + inside + "\"\n"
+	if err := os.WriteFile(filepath.Join(repo, ".kanban.toml"), []byte(body), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("XDG_DATA_HOME", filepath.Join(t.TempDir(), "host-data"))
+	m := &Manager{stateDir: t.TempDir()}
+	b := &db.Board{ID: 4, RepoPath: repo, BaseBranch: "main"}
+	state := m.StandaloneSandboxState(context.Background(), b, repo, "director-4")
+	if state.Home == "" {
+		t.Fatal("restricted sandbox state home is empty")
+	}
+	if got := state.Env["XDG_DATA_HOME"]; got != inside {
+		t.Fatalf("state env XDG_DATA_HOME = %q; want config override %q", got, inside)
+	}
+	wantDB := filepath.Join(state.Home, "custom-data", "opencode", "opencode.db")
+	if got := harness.OpencodeDBPathFor(state.Home, state.Env); got != wantDB {
+		t.Fatalf("OpencodeDBPathFor = %q; want %q", got, wantDB)
+	}
+	if got := harness.OpencodeDBPathFor(state.Home, nil); got != "" {
+		t.Fatalf("OpencodeDBPathFor with host outside XDG_DATA_HOME = %q; want unavailable", got)
 	}
 }

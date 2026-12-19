@@ -217,13 +217,15 @@ func sanitizeStateKey(key string) string {
 	if out == "" {
 		out = "sandbox"
 	}
-	// Keep lossy sanitization collision-free: a staff name like "a/b" must
-	// not share a state home with "a_b".
-	if out != key {
-		h := sha256.Sum256([]byte(key))
-		out += "-" + hex.EncodeToString(h[:4])
+	// Always hash the original key so the encoding is injective: a raw key
+	// equal to another key's sanitized prefix (or its old hash suffix) still
+	// gets its own state home. The full SHA-256 avoids collisions entirely
+	// for practical key lengths; cap the readable prefix for NAME_MAX.
+	if len(out) > 64 {
+		out = out[:64]
 	}
-	return out
+	h := sha256.Sum256([]byte(key))
+	return out + "-" + hex.EncodeToString(h[:])
 }
 
 // StateHostPath maps a path as seen inside the sandbox to the host path that

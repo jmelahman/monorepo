@@ -155,32 +155,77 @@ func (m *Manager) roleStateHome(file kanbantoml.File, key string) string {
 	return m.stateHomePath(key)
 }
 
-// SessionStateHome returns the dedicated state home a restricted-profile
-// worker session reads/writes, or "" for the default profile.
-func (m *Manager) SessionStateHome(ctx context.Context, sess *db.Session) string {
+// SandboxState is the host-side view of a role's sandbox state: the dedicated
+// state home when the restricted profile is active, and the config/board env
+// overrides that decide in-sandbox state paths such as XDG_DATA_HOME.
+type SandboxState struct {
+	Home string
+	Env  map[string]string
+}
+
+func (m *Manager) roleState(ctx context.Context, file kanbantoml.File, boardID int64, key string) SandboxState {
+	home := m.roleStateHome(file, key)
+	if home == "" {
+		return SandboxState{}
+	}
+	env := map[string]string{}
+	if cfg := file.Sandbox; cfg != nil {
+		maps.Copy(env, cfg.Env)
+	}
+	if m.store != nil && boardID > 0 {
+		if vars, err := m.store.GetBoardEnvVars(ctx, boardID); err == nil {
+			maps.Copy(env, vars)
+		}
+	}
+	return SandboxState{Home: home, Env: env}
+}
+
+// SessionSandboxState returns the restricted-profile state home and env
+// overrides for a worker session, or the zero value for the default profile.
+func (m *Manager) SessionSandboxState(ctx context.Context, sess *db.Session) SandboxState {
 	if m == nil || m.direct || sess == nil {
-		return ""
+		return SandboxState{}
 	}
 	board, _ := m.boardForSession(ctx, sess)
 	paths := ResolvePaths(board, sess)
 	projectRoot := paths.ProjectRoot(sess.WorktreePath)
 	file := boardConfig(paths, sess.WorktreePath, projectRoot)
-	return m.roleStateHome(file, fmt.Sprintf("session-%d", sess.ID))
+	var boardID int64
+	if board != nil {
+		boardID = board.ID
+	}
+	return m.roleState(ctx, file, boardID, fmt.Sprintf("session-%d", sess.ID))
 }
 
-// StandaloneStateHome returns the dedicated state home for a restricted
-// standalone role (director, staff, lab) on board b, or "" for the default
-// profile.
-func (m *Manager) StandaloneStateHome(b *db.Board, dir, key string) string {
+// SessionStateHome returns the dedicated state home a restricted-profile
+// worker session reads/writes, or "" for the default profile.
+func (m *Manager) SessionStateHome(ctx context.Context, sess *db.Session) string {
+	return m.SessionSandboxState(ctx, sess).Home
+}
+
+// StandaloneSandboxState returns the restricted-profile state home and env
+// overrides for a standalone role (director, staff, lab) on board b.
+func (m *Manager) StandaloneSandboxState(ctx context.Context, b *db.Board, dir, key string) SandboxState {
 	if m == nil || m.direct {
-		return ""
+		return SandboxState{}
 	}
 	paths := ResolvePaths(b, &db.Session{})
 	root := dir
 	if paths.HasRepo {
 		root = paths.RepoPath
 	}
-	return m.roleStateHome(kanbantoml.LoadFrom(root, dir), key)
+	var boardID int64
+	if b != nil {
+		boardID = b.ID
+	}
+	return m.roleState(ctx, kanbantoml.LoadFrom(root, dir), boardID, key)
+}
+
+// StandaloneStateHome returns the dedicated state home for a restricted
+// standalone role (director, staff, lab) on board b, or "" for the default
+// profile.
+func (m *Manager) StandaloneStateHome(b *db.Board, dir, key string) string {
+	return m.StandaloneSandboxState(context.Background(), b, dir, key).Home
 }
 
 // SetPTYDir enables persistent out-of-process PTY holders stored under dir so
