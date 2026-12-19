@@ -681,6 +681,8 @@ impl StudioWindow {
     }
 
     fn sync_staff_tabs(self: &Rc<Self>, board: Option<&Board>) {
+        // Staff belong to the selected project board (not the repo-root
+        // director board); the captured board id routes close/send events.
         let board_id = board.map(|b| b.id).unwrap_or(0);
         let names: Vec<String> = board.map(|b| b.staff.clone()).unwrap_or_default();
         let key = (board_id, names.clone());
@@ -738,7 +740,7 @@ impl StudioWindow {
                     }
                     entry.set_text("");
                     if let Some(s) = weak.upgrade() {
-                        s.send_staff_message(staff_name.clone(), text);
+                        s.send_staff_message(board_id, staff_name.clone(), text);
                     }
                 }
             };
@@ -786,12 +788,13 @@ impl StudioWindow {
     }
 
     pub(super) fn render_director(self: &Rc<Self>) {
-        let board_pre = self.state.borrow().director_board.clone();
-        self.sync_staff_tabs(board_pre.as_ref());
-        let (dir_board, status, inbox, base_url, has_selected_ticket, tab, folded) = {
+        let staff_board_pre = self.state.borrow().staff_board();
+        self.sync_staff_tabs(staff_board_pre.as_ref());
+        let (dir_board, staff_board, status, inbox, base_url, has_selected_ticket, tab, folded) = {
             let st = self.state.borrow();
             (
                 st.director_board.clone(),
+                st.staff_board(),
                 st.director_status.clone(),
                 st.inbox.clone(),
                 st.api.as_ref().map(|a| a.base_url().to_string()),
@@ -1000,7 +1003,7 @@ impl StudioWindow {
         self.set_director_tab_active(&tab);
 
         let probe_key = match &tab {
-            DirectorTab::Staff(name) => dir_board.as_ref().map(|b| (b.id, name.clone(), running)),
+            DirectorTab::Staff(name) => staff_board.as_ref().map(|b| (b.id, name.clone(), running)),
             _ => None,
         };
         let probe_changed = self.last_staff_probe.borrow().as_ref() != probe_key.as_ref();
@@ -1084,7 +1087,7 @@ impl StudioWindow {
                 self.director.shell.disconnect();
                 if let Some(pane) = panes.iter().find(|pane| &pane.name == name).cloned() {
                     if pane.probe.get() == StaffProbe::Unchecked {
-                        if let Some(board) = dir_board.as_ref() {
+                        if let Some(board) = staff_board.as_ref() {
                             if base_url.is_some() {
                                 pane.probe.set(StaffProbe::Checking);
                                 self.set_staff_placeholder(&pane);
@@ -1100,7 +1103,8 @@ impl StudioWindow {
                     }
                     let page_name = staff_page_name(name);
                     if pane.probe.get() == StaffProbe::Running {
-                        if let (Some(board), Some(base)) = (dir_board.as_ref(), base_url.as_deref())
+                        if let (Some(board), Some(base)) =
+                            (staff_board.as_ref(), base_url.as_deref())
                         {
                             let ws_path = staff_ws_path(board.id, name);
                             let was_connected =
@@ -1274,7 +1278,7 @@ impl StudioWindow {
         let (same_board, selected) = {
             let st = self.state.borrow();
             (
-                st.director_board.as_ref().map(|b| b.id) == Some(board_id),
+                st.staff_board().map(|b| b.id) == Some(board_id),
                 matches!(&st.director_tab, DirectorTab::Staff(selected) if selected == &name),
             )
         };
@@ -1308,7 +1312,7 @@ impl StudioWindow {
                 .spawn(async move { api.staff_screen(board_id, &name, 1).await })
                 .await;
             let Some(s) = weak.upgrade() else { return };
-            if s.state.borrow().director_board.as_ref().map(|b| b.id) != Some(board_id) {
+            if s.state.borrow().staff_board().map(|b| b.id) != Some(board_id) {
                 return;
             }
             let probe = match res {
@@ -1336,14 +1340,9 @@ impl StudioWindow {
         });
     }
 
-    pub(super) fn send_staff_message(self: &Rc<Self>, name: String, text: String) {
-        let (api, board_id) = {
-            let st = self.state.borrow();
-            let Some(api) = st.api.clone() else { return };
-            let Some(board) = st.director_board.as_ref() else {
-                return;
-            };
-            (api, board.id)
+    pub(super) fn send_staff_message(self: &Rc<Self>, board_id: i64, name: String, text: String) {
+        let Some(api) = self.state.borrow().api.clone() else {
+            return;
         };
         let tokio = self.tokio.clone();
         let weak = Rc::downgrade(self);

@@ -80,6 +80,9 @@ pub struct Board {
 }
 
 impl BoardGrouping for Board {
+    fn id(&self) -> i64 {
+        self.id
+    }
     fn name(&self) -> &str {
         &self.name
     }
@@ -88,6 +91,9 @@ impl BoardGrouping for Board {
     }
     fn project_dir(&self) -> &str {
         &self.project_dir
+    }
+    fn staff(&self) -> &[String] {
+        &self.staff
     }
 }
 

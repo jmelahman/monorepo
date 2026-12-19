@@ -22,7 +22,7 @@ use crate::api::{
     ResearchReportSummary, SessionDiff, SseNotification, TaskRun, UsageResponse, UsageWorker,
 };
 use crate::config::{normalize_server_url, AppConfig, SUGGESTED_LOCAL_URL};
-use crate::protocol::{director_boards, pick_director_board, project_boards_for};
+use crate::protocol::{director_boards, pick_director_board, project_boards_for, staff_board};
 use crate::shortcuts;
 use board::{build_board_view, BoardViewWidgets};
 use dialogs::{
@@ -30,7 +30,8 @@ use dialogs::{
     ApiVersionBanner, OfflineWidgets, SettingsOverlay, SetupWidgets,
 };
 use director::{
-    build_director_pane, clamp_director_height, DirectorWidgets, DIRECTOR_DEFAULT_HEIGHT,
+    build_director_pane, clamp_director_height, DirectorWidgets, StaffProbe,
+    DIRECTOR_DEFAULT_HEIGHT,
 };
 use director_prefs::{build_brief_editor, BriefEditor, DirectorPrefs};
 use form_modal::{build_form_modal, FieldSpec, FormModal};
@@ -43,7 +44,7 @@ use labs::{build_labs_page, LabsWidgets};
 use overview::{build_overview_pane, OverviewWidgets, OVERVIEW_WIDTH};
 use progress::{build_progress_page, ProgressWidgets};
 use report_load::{Generation, Load};
-use research::{build_research_page, ResearchWidgets};
+use research::{build_research_page, HandoffDraft, ResearchWidgets};
 use std::cell::{Cell, OnceCell, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -434,6 +435,18 @@ pub(super) struct AppState {
     pub sse_board_ids: Vec<i64>,
 }
 
+impl AppState {
+    /// The project board whose staff and research the user is working with.
+    /// Director routing stays on `director_board` independently.
+    pub(super) fn staff_board(&self) -> Option<Board> {
+        staff_board(
+            &self.boards,
+            self.director_board.as_ref(),
+            self.selected_project_filter,
+        )
+    }
+}
+
 pub struct StudioWindow {
     window: gtk4::ApplicationWindow,
     tokio: TokioHandle,
@@ -532,6 +545,12 @@ pub struct StudioWindow {
     last_rendered_insights: RefCell<Option<(i64, i64, InsightsResponse)>>,
     last_rendered_research_list: RefCell<Option<(bool, Vec<research::ResearchListItemKey>)>>,
     last_rendered_research_doc: RefCell<Option<ResearchDocKey>>,
+    research_staff_names: RefCell<Vec<String>>,
+    research_staff_choice: RefCell<Option<String>>,
+    research_staff_probe_key: RefCell<Option<(i64, String)>>,
+    research_staff_probe: Cell<StaffProbe>,
+    research_handoff_draft: RefCell<HandoffDraft>,
+    updating_research_staff: Cell<bool>,
     last_rendered_labs_list: RefCell<Option<(bool, Vec<LabListItemKey>)>>,
     last_rendered_lab_params: RefCell<Option<(i64, String)>>,
     image_cache: RefCell<HashMap<String, ImageCacheEntry>>,
@@ -938,6 +957,12 @@ impl StudioWindow {
             last_rendered_insights: RefCell::new(None),
             last_rendered_research_list: RefCell::new(None),
             last_rendered_research_doc: RefCell::new(None),
+            research_staff_names: RefCell::new(Vec::new()),
+            research_staff_choice: RefCell::new(None),
+            research_staff_probe_key: RefCell::new(None),
+            research_staff_probe: Cell::new(StaffProbe::Unchecked),
+            research_handoff_draft: RefCell::new(HandoffDraft::default()),
+            updating_research_staff: Cell::new(false),
             last_rendered_labs_list: RefCell::new(None),
             last_rendered_lab_params: RefCell::new(None),
             image_cache: RefCell::new(HashMap::new()),
@@ -984,6 +1009,10 @@ impl StudioWindow {
                 }
                 if top_view == TopView::Insights {
                     s.refresh_insights();
+                }
+                if top_view == TopView::Research {
+                    s.refresh_research();
+                    s.reprobe_research_staff();
                 }
             }
             glib::ControlFlow::Continue
@@ -1338,6 +1367,7 @@ impl StudioWindow {
         self.render_labs_page();
         self.render_insights_page();
         self.render_research_page();
+        self.render_director();
         if self.state.borrow().top_view == TopView::Insights {
             self.refresh_insights();
         }
@@ -2373,6 +2403,43 @@ impl StudioWindow {
                 }
             });
         }
+        // Ask-project-staff handoff from Research.
+        {
+            let weak = Rc::downgrade(self);
+            self.research.send_btn.connect_clicked(move |_| {
+                if let Some(s) = weak.upgrade() {
+                    s.send_research_question();
+                }
+            });
+        }
+        {
+            let weak = Rc::downgrade(self);
+            self.research.retry_send_btn.connect_clicked(move |_| {
+                if let Some(s) = weak.upgrade() {
+                    s.send_research_question();
+                }
+            });
+        }
+        {
+            let weak = Rc::downgrade(self);
+            self.research.question_entry.connect_activate(move |_| {
+                if let Some(s) = weak.upgrade() {
+                    s.send_research_question();
+                }
+            });
+        }
+        {
+            let weak = Rc::downgrade(self);
+            self.research
+                .staff_dropdown
+                .connect_selected_notify(move |dd| {
+                    let Some(s) = weak.upgrade() else { return };
+                    if s.updating_research_staff.get() {
+                        return;
+                    }
+                    s.select_research_staff(dd.selected());
+                });
+        }
         // Insights window selector: 24h / 7d
         {
             let weak = Rc::downgrade(self);
@@ -2808,6 +2875,8 @@ impl StudioWindow {
         *self.last_rendered_insights.borrow_mut() = None;
         *self.last_rendered_research_list.borrow_mut() = None;
         *self.last_rendered_research_doc.borrow_mut() = None;
+        *self.research_staff_probe_key.borrow_mut() = None;
+        self.research_staff_probe.set(StaffProbe::Unchecked);
         *self.last_rendered_labs_list.borrow_mut() = None;
         *self.last_rendered_lab_params.borrow_mut() = None;
         self.render_insights_page();

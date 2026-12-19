@@ -115,9 +115,11 @@ impl SseParser {
 /// Minimal board metadata trait/struct helpers for director & project grouping,
 /// matching `web/src/components/studioHelpers.ts`.
 pub trait BoardGrouping {
+    fn id(&self) -> i64;
     fn name(&self) -> &str;
     fn repo_path(&self) -> &str;
     fn project_dir(&self) -> &str;
+    fn staff(&self) -> &[String];
 }
 
 /// Returns the boards that run a director: each repo's root board, or each board
@@ -182,6 +184,33 @@ pub fn project_label<T: BoardGrouping>(board: &T, director: Option<&T>) -> Strin
         }
     }
     board.name().to_string()
+}
+
+/// Returns the board whose staff agents are reachable for the active project.
+/// A selected project uses its own staff even when the repo-root director has
+/// none; without a project filter, fall back to the director's staff, then to
+/// the first project that configures staff. Director routing stays on the
+/// director board and is deliberately not changed here.
+pub fn staff_board<T: BoardGrouping + Clone>(
+    boards: &[T],
+    director: Option<&T>,
+    selected_project: Option<i64>,
+) -> Option<T> {
+    if let Some(id) = selected_project {
+        return boards
+            .iter()
+            .find(|b| b.id() == id)
+            .cloned()
+            .or_else(|| director.cloned());
+    }
+    if let Some(dir) = director.filter(|b| !b.staff().is_empty()) {
+        return Some(dir.clone());
+    }
+    project_boards_for(boards, director)
+        .into_iter()
+        .find(|b| !b.staff().is_empty())
+        .or_else(|| director.cloned())
+        .or_else(|| boards.first().cloned())
 }
 
 #[cfg(test)]
@@ -252,9 +281,13 @@ mod tests {
         name: String,
         repo_path: String,
         project_dir: String,
+        staff: Vec<String>,
     }
 
     impl BoardGrouping for TestBoard {
+        fn id(&self) -> i64 {
+            self.id
+        }
         fn name(&self) -> &str {
             &self.name
         }
@@ -263,6 +296,9 @@ mod tests {
         }
         fn project_dir(&self) -> &str {
             &self.project_dir
+        }
+        fn staff(&self) -> &[String] {
+            &self.staff
         }
     }
 
@@ -274,18 +310,21 @@ mod tests {
                 name: "Monorepo".into(),
                 repo_path: "/repo".into(),
                 project_dir: "".into(),
+                staff: Vec::new(),
             },
             TestBoard {
                 id: 2,
                 name: "Kanban".into(),
                 repo_path: "/repo".into(),
                 project_dir: "agentic-kanban".into(),
+                staff: Vec::new(),
             },
             TestBoard {
                 id: 3,
                 name: "Veloverse".into(),
                 repo_path: "/repo".into(),
                 project_dir: "veloverse".into(),
+                staff: Vec::new(),
             },
         ];
         let dirs = director_boards(&boards);
@@ -298,5 +337,48 @@ mod tests {
         let projects = project_boards_for(&boards, Some(&picked));
         assert_eq!(projects.len(), 2);
         assert_eq!(project_label(&projects[0], Some(&picked)), "agentic-kanban");
+    }
+
+    #[test]
+    fn staff_board_follows_selected_project_and_keeps_director_separate() {
+        let root = TestBoard {
+            id: 27,
+            name: "Monorepo".into(),
+            repo_path: "/repo".into(),
+            project_dir: "".into(),
+            staff: Vec::new(),
+        };
+        let project = TestBoard {
+            id: 30,
+            name: "Kanban".into(),
+            repo_path: "/repo".into(),
+            project_dir: "agentic-kanban".into(),
+            staff: vec!["researcher".into(), "scout".into(), "sre".into()],
+        };
+        let bare = TestBoard {
+            id: 31,
+            name: "Bare".into(),
+            repo_path: "/repo".into(),
+            project_dir: "bare".into(),
+            staff: Vec::new(),
+        };
+        let boards = vec![root.clone(), project.clone(), bare.clone()];
+
+        let selected = staff_board(&boards, Some(&root), Some(30)).unwrap();
+        assert_eq!(selected.id, 30);
+        assert_eq!(selected.staff.len(), 3);
+        // Director selection keeps using the repo-root board.
+        let dirs = director_boards(&boards);
+        let picked = pick_director_board(&dirs).unwrap();
+        assert_eq!(picked.id, 27);
+
+        // All projects with no root staff still reach the project's staff.
+        let all = staff_board(&boards, Some(&root), None).unwrap();
+        assert_eq!(all.id, 30);
+
+        // An explicitly selected project without staff does not borrow root/other staff.
+        let bare_selected = staff_board(&boards, Some(&root), Some(31)).unwrap();
+        assert_eq!(bare_selected.id, 31);
+        assert!(bare_selected.staff.is_empty());
     }
 }

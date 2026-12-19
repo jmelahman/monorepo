@@ -7,3 +7,8 @@ loaded those results in local time. Select **Retry** to refresh the page.
 Research tracks each board’s report list separately from the open document.
 If the list updates but the document fails to load, the document keeps its
 previous title, date, and text together. Reconnecting clears cached results.
+The **Ask project staff** composer in the Research sidebar targets the selected
+project’s staff agents, shows the selected agent’s availability, keeps an
+unsent question in the box until the server acknowledges delivery, and offers
+**Retry** after a failure. Successful delivery refreshes the report list, which
+stays scrollable beside the composer.

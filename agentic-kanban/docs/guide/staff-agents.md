@@ -108,6 +108,10 @@ Configure it on a repo board with:
 The reports are read by the native client's **RESEARCH** tab through
 `GET /api/boards/{id}/research` and `GET /api/boards/{id}/research/{slug}`
 (see the [API reference](/reference/api#get-api-boards-id-research)).
+The RESEARCH tab can also send a question to the selected project's staff agent
+(`POST /api/boards/{id}/staff/{name}/send`), showing whether that agent is
+available, keeping the question until delivery is acknowledged (with **Retry**
+after a failure), and refreshing the report list afterwards.
 The first line of each report is its title; the file name (without `.md`) is
 the slug and must match `^[a-z0-9][a-z0-9-]*$`.
 
