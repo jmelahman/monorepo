@@ -217,18 +217,25 @@ func harnessOrder(id string) int {
 	return len(harness.Registry)
 }
 
-// claudePlan prefers Claude Code's cached utilization in ~/.claude/.claude.json,
-// falling back to the "You've used N% of your weekly limit · resets ..." line
-// printed on Claude worker screens. The screen-parsed value is cached under the
-// data dir so it survives the line scrolling away.
+const claudeCacheFreshFor = 15 * time.Minute
+
+// claudePlan prefers a recent Claude Code cache. Otherwise, newer limit
+// readings from worker screens can replace individual cached limits.
+// See REGRESSIONS.md: "Claude usage freshness belongs to each limit".
 func (h *handlers) claudePlan(home string, screens [][]byte, now time.Time) *usage.PlanUsage {
-	if plan := usage.ReadClaudeCache(home); plan != nil {
+	plan := usage.ReadClaudeCache(home)
+	if plan != nil && plan.LastSeenAt != nil && now.Sub(*plan.LastSeenAt) <= claudeCacheFreshFor {
 		return plan
 	}
-	var limits []usage.ClaudeLimit
-	nowText := plainText
+	return usage.MergeClaudePlans(plan, h.claudeScreenPlan(screens, now))
+}
+
+// claudeScreenPlan keeps screen readings separate from Claude's own cache so
+// they survive the line scrolling away without re-stamping cached JSON limits.
+func (h *handlers) claudeScreenPlan(screens [][]byte, now time.Time) *usage.PlanUsage {
+	limits := make([]usage.ClaudeLimit, 0, len(screens))
 	for _, raw := range screens {
-		limits = append(limits, usage.ParseClaudeScreen(nowText(raw), now)...)
+		limits = append(limits, usage.ParseClaudeScreen(plainText(raw), now)...)
 	}
 	cachePath := ""
 	if h.config != nil && h.config.DataDir != "" {

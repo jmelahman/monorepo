@@ -279,6 +279,23 @@ describe("header usage helpers", () => {
     expect(agy).toContain("Last seen at 2026-12-16T16:30:00Z (agy-db)");
   });
 
+  test("Claude tooltip shows each limit's observation time", () => {
+    const tip = usageHarnessTooltip({
+      id: "claude",
+      label: "Claude Code",
+      used: 1,
+      plan: {
+        source: "claude-mixed",
+        weekly_percent: 91,
+        weekly_as_of: "2026-12-19T18:00:00Z",
+        session_percent: 35,
+        session_as_of: "2026-12-19T16:00:00Z",
+      },
+    });
+    expect(tip).toContain("Weekly limit: 91% · as of 2026-12-19T18:00:00Z");
+    expect(tip).toContain("Session limit: 35% · as of 2026-12-19T16:00:00Z");
+  });
+
   test("groups workers by harness in harness order", () => {
     const groups = usageWorkerGroups(usage());
     expect(groups.map((g) => [g.harness, g.workers.length])).toEqual([

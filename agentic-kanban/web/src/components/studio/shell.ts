@@ -229,14 +229,16 @@ export function usageHarnessTooltip(h: HarnessUsage): string {
   if (p) {
     if (p.weekly_percent != null) {
       const reset = p.weekly_resets_at ?? p.weekly_reset_text;
+      const asOf = p.weekly_as_of ? ` · as of ${p.weekly_as_of}` : "";
       lines.push(
-        `Weekly limit: ${formatPercent(p.weekly_percent)}${reset ? ` · resets ${reset}` : ""}`,
+        `Weekly limit: ${formatPercent(p.weekly_percent)}${reset ? ` · resets ${reset}` : ""}${asOf}`,
       );
     }
     if (p.session_percent != null) {
       const reset = p.session_resets_at ?? p.session_reset_text;
+      const asOf = p.session_as_of ? ` · as of ${p.session_as_of}` : "";
       lines.push(
-        `Session limit: ${formatPercent(p.session_percent)}${reset ? ` · resets ${reset}` : ""}`,
+        `Session limit: ${formatPercent(p.session_percent)}${reset ? ` · resets ${reset}` : ""}${asOf}`,
       );
     }
     if (p.cost_usd != null || p.tokens != null) {

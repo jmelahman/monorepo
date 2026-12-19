@@ -15,6 +15,7 @@ import (
 	"github.com/jmelahman/kanban/internal/board"
 	"github.com/jmelahman/kanban/internal/db"
 	"github.com/jmelahman/kanban/internal/sandbox"
+	"github.com/jmelahman/kanban/internal/usage"
 )
 
 // pbVarint encodes v as a protobuf varint.
@@ -295,83 +296,171 @@ func TestUsageEndpointAggregatesHarnessesPlansAndWorkers(t *testing.T) {
 	}
 }
 
-func TestUsageClaudeScreenFallbackCachesLastSeen(t *testing.T) {
-	home := t.TempDir()
-	dataHome := t.TempDir()
-	t.Setenv("HOME", home)
-	t.Setenv("XDG_DATA_HOME", dataHome)
-	t.Setenv("CLAUDE_CONFIG_DIR", "")
-
-	e := newEnv(t)
-	ctx := context.Background()
-	b := e.seedBoard("Screen")
-	if _, err := board.Init(e.repoPath, board.Board{
-		Name: "Screen", Columns: []string{"Doing"},
-	}); err != nil {
+func seedClaudeUsageCache(t *testing.T, home string, fetched time.Time) {
+	t.Helper()
+	raw := fmt.Appendf(nil, `{"cachedUsageUtilization":{"fetchedAtMs":%d,"utilization":{
+		"five_hour":{"utilization":35},"seven_day":{"utilization":87}
+	}}}`, fetched.UnixMilli())
+	if err := os.WriteFile(filepath.Join(home, ".claude.json"), raw, 0o644); err != nil {
 		t.Fatal(err)
 	}
-	tk := e.seedTicket(b, "Screen task")
-	sess := e.seedSession(tk)
-	m := e.sessions
-	m.SetDirect(true)
-	sb := &sandbox.Sandbox{ID: "usage-screen", Spec: sandbox.Spec{Dir: e.dir, Direct: true}}
-	script := `printf "You've used 91%% of your weekly limit · resets Dec 18, 12pm\n"; sleep 30`
-	started, err := m.StartStandalone(sess.ID, sb, "claude", []string{"bash", "-c", script}, e.dir)
-	if err != nil || !started {
-		t.Fatalf("StartStandalone = %v, %v", started, err)
-	}
-	t.Cleanup(func() { m.StopAgent(context.Background(), sess.ID) })
+}
 
-	deadline := time.Now().Add(5 * time.Second)
-	for {
-		raw, _ := m.AgentScreen(sess.ID)
-		if len(raw) > 0 || time.Now().After(deadline) {
-			break
-		}
-		time.Sleep(50 * time.Millisecond)
-	}
-
+func readClaudeUsage(t *testing.T, e *testEnv) *usage.PlanUsage {
+	t.Helper()
 	resp := e.get("/api/usage")
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("GET /api/usage: %s", resp.Status)
+	}
 	var got api.UsageResponse
 	if err := json.NewDecoder(resp.Body).Decode(&got); err != nil {
 		t.Fatal(err)
 	}
-	resp.Body.Close()
-	var cp api.HarnessUsage
 	for _, h := range got.Harnesses {
-		if h.ID == "claude" {
-			cp = h
+		if h.ID == "claude" && h.Plan != nil {
+			return h.Plan
 		}
 	}
-	if cp.Plan == nil || cp.Plan.Source != "claude-screen" || cp.Plan.WeeklyPercent == nil || *cp.Plan.WeeklyPercent != 91 {
-		t.Fatalf("claude plan = %+v", cp.Plan)
-	}
-	if cp.Plan.LastSeenAt == nil {
-		t.Fatal("screen plan has no last_seen_at")
-	}
-	if _, err := os.Stat(filepath.Join(e.dir, "usage-claude-screen.json")); err != nil {
-		t.Fatalf("screen cache not written: %v", err)
-	}
+	t.Fatal("no Claude plan in /api/usage")
+	return nil
+}
 
-	// Stop the worker: the cached last-seen value remains available.
-	m.StopAgent(ctx, sess.ID)
-	deadline = time.Now().Add(5 * time.Second)
-	for m.AgentRunning(sess.ID) {
-		if time.Now().After(deadline) {
-			t.Fatal("agent did not stop")
-		}
-		time.Sleep(50 * time.Millisecond)
+func TestUsageClaudeScreenFallbackCachesLastSeen(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		age     time.Duration
+		source  string
+		percent float64
+	}{
+		{"no_cache", 0, "claude-screen", 91},
+		{"stale_cache", 2 * time.Hour, "claude-mixed", 91},
+		{"fresh_cache", 5 * time.Minute, "claude-cache", 87},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			home := t.TempDir()
+			t.Setenv("HOME", home)
+			t.Setenv("XDG_DATA_HOME", t.TempDir())
+			t.Setenv("CLAUDE_CONFIG_DIR", "")
+			t.Setenv("CODEX_HOME", "")
+			t.Setenv("KANBAN_AGENTS_BIN", t.TempDir())
+
+			now := time.Now()
+			fetched := now.Add(-tc.age).Truncate(time.Millisecond)
+			if tc.age > 0 {
+				seedClaudeUsageCache(t, home, fetched)
+			}
+			e := newEnv(t)
+			b := e.seedBoard("Screen")
+			if _, err := board.Init(e.repoPath, board.Board{
+				Name: "Screen", Columns: []string{"Doing"},
+			}); err != nil {
+				t.Fatal(err)
+			}
+			tk := e.seedTicket(b, "Screen task")
+			sess := e.seedSession(tk)
+			m := e.sessions
+			m.SetDirect(true)
+			sb := &sandbox.Sandbox{ID: "usage-screen", Spec: sandbox.Spec{Dir: e.dir, Direct: true}}
+			script := `printf "You've used 91%% of your weekly limit · resets in 2h\n"; sleep 30`
+			started, err := m.StartStandalone(sess.ID, sb, "claude", []string{"bash", "-c", script}, e.dir)
+			if err != nil || !started {
+				t.Fatalf("StartStandalone = %v, %v", started, err)
+			}
+			ctx := context.Background()
+			t.Cleanup(func() { m.StopAgent(ctx, sess.ID) })
+
+			deadline := time.Now().Add(5 * time.Second)
+			for {
+				raw, _ := m.AgentScreen(sess.ID)
+				if len(raw) > 0 {
+					break
+				}
+				if time.Now().After(deadline) {
+					t.Fatal("no worker screen")
+				}
+				time.Sleep(50 * time.Millisecond)
+			}
+
+			plan := readClaudeUsage(t, e)
+			if plan.Source != tc.source || plan.WeeklyPercent == nil || *plan.WeeklyPercent != tc.percent {
+				t.Fatalf("Claude plan = %+v, want %s and weekly %g%%", plan, tc.source, tc.percent)
+			}
+			if plan.LastSeenAt == nil || plan.WeeklyAsOf == nil || !plan.LastSeenAt.Equal(*plan.WeeklyAsOf) {
+				t.Fatalf("weekly observation time missing or inconsistent: %+v", plan)
+			}
+			if tc.age > 0 && (plan.SessionPercent == nil || *plan.SessionPercent != 35 ||
+				plan.SessionAsOf == nil || !plan.SessionAsOf.Equal(fetched)) {
+				t.Fatalf("session limit or its JSON fetch time changed: %+v", plan)
+			}
+			if tc.source == "claude-cache" {
+				if !plan.WeeklyAsOf.Equal(fetched) {
+					t.Fatalf("weekly_as_of = %v, want JSON fetch time %v", plan.WeeklyAsOf, fetched)
+				}
+				return
+			}
+			if plan.WeeklyAsOf.Before(now) || plan.WeeklyResetsAt == nil {
+				t.Fatalf("screen reading time or reset missing: %+v", plan)
+			}
+
+			// Repeated polls of the same countdown text don't refresh the timestamp.
+			again := readClaudeUsage(t, e)
+			if again.WeeklyAsOf == nil || !again.WeeklyAsOf.Equal(*plan.WeeklyAsOf) {
+				t.Fatalf("unchanged screen refreshed weekly_as_of: %v -> %v", plan.WeeklyAsOf, again.WeeklyAsOf)
+			}
+
+			// After the worker stops, the persisted screen reading still wins
+			// without aging the other limit forward.
+			m.StopAgent(ctx, sess.ID)
+			deadline = time.Now().Add(5 * time.Second)
+			for m.AgentRunning(sess.ID) {
+				if time.Now().After(deadline) {
+					t.Fatal("agent did not stop")
+				}
+				time.Sleep(50 * time.Millisecond)
+			}
+			afterStop := readClaudeUsage(t, e)
+			if afterStop.Source != plan.Source || afterStop.WeeklyPercent == nil ||
+				*afterStop.WeeklyPercent != *plan.WeeklyPercent || afterStop.WeeklyAsOf == nil ||
+				!afterStop.WeeklyAsOf.Equal(*plan.WeeklyAsOf) {
+				t.Fatalf("screen reading not preserved after stop: %+v", afterStop)
+			}
+		})
 	}
-	resp = e.get("/api/usage")
-	got = api.UsageResponse{}
-	if err := json.NewDecoder(resp.Body).Decode(&got); err != nil {
+}
+
+func TestUsageClaudeOlderScreenLimitDoesNotOverrideCache(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("XDG_DATA_HOME", t.TempDir())
+	t.Setenv("CLAUDE_CONFIG_DIR", "")
+	t.Setenv("CODEX_HOME", "")
+	t.Setenv("KANBAN_AGENTS_BIN", t.TempDir())
+
+	e := newEnv(t)
+	now := time.Now()
+	fetched := now.Add(-time.Hour).Truncate(time.Millisecond)
+	newer := now.Add(-time.Minute)
+	seedClaudeUsageCache(t, home, fetched)
+	path := filepath.Join(e.dir, "usage-claude-screen.json")
+	if err := usage.WriteClaudeScreenCache(path, &usage.PlanUsage{
+		Source:         "claude-screen",
+		LastSeenAt:     &newer,
+		WeeklyPercent:  new(float64(99)),
+		WeeklyAsOf:     new(now.Add(-2 * time.Hour)),
+		SessionPercent: new(float64(60)),
+		SessionAsOf:    &newer,
+	}); err != nil {
 		t.Fatal(err)
 	}
-	resp.Body.Close()
-	for _, h := range got.Harnesses {
-		if h.ID == "claude" && (h.Plan == nil || h.Plan.WeeklyPercent == nil || *h.Plan.WeeklyPercent != 91) {
-			t.Fatalf("claude plan after stop = %+v", h.Plan)
-		}
+
+	got := readClaudeUsage(t, e)
+	if got.Source != "claude-mixed" ||
+		got.WeeklyPercent == nil || *got.WeeklyPercent != 87 ||
+		got.WeeklyAsOf == nil || !got.WeeklyAsOf.Equal(fetched) ||
+		got.SessionPercent == nil || *got.SessionPercent != 60 ||
+		got.SessionAsOf == nil || !got.SessionAsOf.Equal(newer) {
+		t.Fatalf("Claude plan did not merge by limit age: %+v", got)
 	}
 }
 

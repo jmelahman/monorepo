@@ -56,14 +56,17 @@ board's limits has no cap shown; `0` is a real cap (that harness is disabled).
    `~/.claude/.claude.json`, and uses the newest one. This has the weekly
    (`seven_day` / `weekly_all`) and session (`five_hour` / `session`)
    percentages, their reset times, and the timestamp Claude fetched them.
-2. **Worker screen fallback** — if no cached utilization is found, kanban
-   parses the `You've used N% of your weekly limit · resets ...` line printed
-   on running Claude worker screens (and the session-limit equivalent). The
-   parsed value and the time it was seen are cached in
+2. **Worker screen fallback** — if the cached utilization is missing, has no
+   fetch timestamp, or is more than 15 minutes old, kanban checks for the
+   `You've used N% of your weekly limit · resets ...` line on running Claude
+   worker screens (and the session-limit equivalent). A newer screen reading
+   can replace a cached limit, but not one for a later reset window. A limit
+   without a newer reading keeps its cached value. Screen readings are saved in
    `<data-dir>/usage-claude-screen.json`, so the last seen value survives the
    line scrolling away or the worker stopping. Relative reset text such as
    `in 2h 30m` is resolved against the current time; an unrecognized reset
-   string is still shown as printed.
+   string is still shown as printed. The web tooltip shows each limit's
+   observation timestamp when available.
 
 ### OpenCode
 

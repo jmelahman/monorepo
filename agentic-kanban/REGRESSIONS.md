@@ -661,6 +661,16 @@ is internal and kept out of the published `docs/` site.
   through `internal/vtscreen` at the PTY's tracked size (`AgentScreenSize`).
   Initialize and recover that size (120x40 default) rather than assuming zero.
 
+### Claude usage freshness belongs to each limit
+
+- Compare the response time with Claude's `fetchedAtMs`, not the file mtime
+  or the short-lived read memo's expiry. A stale JSON snapshot must not
+  hide newer screen readings.
+- Keep the screen cache separate from the JSON snapshot and timestamp each
+  limit independently; a fresh session reading doesn't refresh the weekly
+  reading. Repeated polls of an unchanged relative reset line don't make it
+  newer.
+
 ### Codex's rollout JSONL schema varies across releases
 
 - The server watches `~/.codex/sessions/YYYY/MM/DD/rollout-*.jsonl` for turn

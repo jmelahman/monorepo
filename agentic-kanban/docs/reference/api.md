@@ -325,6 +325,13 @@ Summarizes whether the board's work queue is `"running"`, `"stalled"`, or `"idle
 Returns per-harness running workers vs caps plus local plan usage:
 `{ "generated_at", "harnesses": [{ "id", "label", "used", "limit", "plan" }], "workers": [{ "session_id", "board_id", "project", "ticket_id", "slug", "title", "harness", "activity", "idle_seconds", "running_seconds", "last_output_at" }] }`. `used` counts running worker agents across all boards and `limit` is the sum of `director.harness_limits` values for that harness across boards (omitted when no board caps it). Every registered harness appears. `plan` is present when kanban can read local usage without network calls: Claude Code's cached weekly/session percentages and resets (or a last-seen value parsed from worker screens and cached under the data dir), OpenCode's 7-day cost and tokens from its local SQLite database (or from `opencode stats --days 7 --json` when that database is unreadable) plus session/weekly/monthly percentages parsed from the `1h`/`7d`/`30d` footer on running worker screens and cached under the data dir, Antigravity's 7-day tokens plus the fullest recent conversation's context-window percentage, read from its local conversation databases, or Codex's session (5-hour) and weekly percentages and resets from the newest `rate_limits` snapshot in its recent rollout files. Each plan carries `source` and `last_seen_at`. See [Header usage](/guide/usage).
 
+For Claude Code, `weekly_as_of` and `session_as_of` are optional RFC 3339 timestamps
+for each limit's reading; compare them with `generated_at` to get its age.
+`last_seen_at` is the newest timestamp among the returned Claude limits.
+The source is `claude-cache`, `claude-screen`, or `claude-mixed` when the
+limits come from both. A JSON cache older than 15 minutes (or with no fetch
+timestamp) can be supplemented by newer screen readings per limit.
+
 ### `GET /api/insights?hours=24&board_id=<id>`
 
 Returns a read-only business-insights report from existing local data: board files, database ticket/session rows, local harness usage, and the Errors board. `hours` defaults to `24` and must be an integer from `1` to `2160` (90 days); out-of-range values return `400`. Optional `board_id` limits board-derived metrics (throughput, quality loop, efficiency, workforce) to one board, and `board_ids` takes a comma-separated list to scope them to several boards. With neither filter the report is server-wide across all boards. Spend stays global (machine-wide) and reliability always reads the server-wide Errors board, regardless of the board filter.

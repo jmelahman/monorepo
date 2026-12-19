@@ -311,9 +311,11 @@ export type PlanUsage = {
   weekly_percent?: number;
   weekly_resets_at?: string;
   weekly_reset_text?: string;
+  weekly_as_of?: string;
   session_percent?: number;
   session_resets_at?: string;
   session_reset_text?: string;
+  session_as_of?: string;
   monthly_percent?: number;
   window_days?: number;
   cost_usd?: number;
