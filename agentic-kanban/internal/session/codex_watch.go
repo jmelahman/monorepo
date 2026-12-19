@@ -39,18 +39,18 @@ func nextCodexDelay(delay, limit time.Duration) time.Duration {
 // wires yet. It stops when the agent's PTY closes. If no rollout file ever
 // appears it stays quiet until the discovery timeout, leaving terminal-output
 // recency and the screen permission watcher as the fallback.
-func (b *sessionPTY) watchCodexRollout(notify ActivityNotifier, codexHome string, before map[string]bool, since time.Time, workDir string) {
-	b.watchCodexRolloutFrom(notify, "", 0, codexHome, before, since, workDir)
+func (b *sessionPTY) watchCodexRollout(notify ActivityNotifier, record TurnNotifier, codexHome string, before map[string]bool, since time.Time, workDir string) {
+	b.watchCodexRolloutFrom(notify, record, "", 0, codexHome, before, since, workDir)
 }
 
 // watchCodexRolloutFrom is watchCodexRollout with an already-known rollout
 // path and offset, used when recovering a detached Codex worker after a
 // server restart. When path is empty it discovers a new rollout file.
-func (b *sessionPTY) watchCodexRolloutFrom(notify ActivityNotifier, path string, offset int64, codexHome string, before map[string]bool, since time.Time, workDir string) {
-	b.watchCodexRolloutWithTiming(notify, path, offset, codexHome, before, since, workDir, defaultCodexWatchTiming)
+func (b *sessionPTY) watchCodexRolloutFrom(notify ActivityNotifier, record TurnNotifier, path string, offset int64, codexHome string, before map[string]bool, since time.Time, workDir string) {
+	b.watchCodexRolloutWithTiming(notify, record, path, offset, codexHome, before, since, workDir, defaultCodexWatchTiming)
 }
 
-func (b *sessionPTY) watchCodexRolloutWithTiming(notify ActivityNotifier, path string, offset int64, codexHome string, before map[string]bool, since time.Time, workDir string, timing codexWatchTiming) {
+func (b *sessionPTY) watchCodexRolloutWithTiming(notify ActivityNotifier, record TurnNotifier, path string, offset int64, codexHome string, before map[string]bool, since time.Time, workDir string, timing codexWatchTiming) {
 	if timing.min <= 0 {
 		timing.min = codexRolloutPollMin
 	}
@@ -69,6 +69,10 @@ func (b *sessionPTY) watchCodexRolloutWithTiming(notify ActivityNotifier, path s
 	timer := time.NewTimer(first)
 	defer timer.Stop()
 	lastState := ""
+	var (
+		turnReader     *harness.CodexRolloutReader
+		lastTurnOffset int64 = -1
+	)
 	for {
 		<-timer.C
 		b.mu.Lock()
@@ -96,6 +100,25 @@ func (b *sessionPTY) watchCodexRolloutWithTiming(notify ActivityNotifier, path s
 			}
 			delay = timing.min
 		}
+		// The turn reader starts at the beginning of the discovered rollout
+		// even when recovery skipped to the latest offset for activity: turn
+		// persistence is idempotent by (session, turn), so re-reading old
+		// turns after a restart updates them in place instead of duplicating
+		// evidence or replaying activity notifications.
+		if turnReader == nil && record != nil {
+			turnReader = harness.NewCodexRolloutReader(path)
+		}
+		if turnReader != nil {
+			if turns, err := turnReader.Read(); err == nil {
+				if off := turnReader.Offset(); off != lastTurnOffset && len(turns) > 0 {
+					lastTurnOffset = off
+					record(b.key.sessionID, turns)
+					if len(turns) > 0 && discovered {
+						delay = timing.min
+					}
+				}
+			}
+		}
 		events, next, err := harness.CodexReadEvents(path, offset)
 		if err != nil {
 			delay = nextCodexDelay(delay, timing.max)
@@ -113,14 +136,18 @@ func (b *sessionPTY) watchCodexRolloutWithTiming(notify ActivityNotifier, path s
 			case "working":
 				if lastState != "working" {
 					lastState = "working"
-					notify(b.key.sessionID, "working", "")
+					if notify != nil {
+						notify(b.key.sessionID, "working", "")
+					}
 				}
 			case "finished":
 				if lastState == "finished" {
 					continue
 				}
 				lastState = "finished"
-				notify(b.key.sessionID, "finished", ev.Summary)
+				if notify != nil {
+					notify(b.key.sessionID, "finished", ev.Summary)
+				}
 			}
 		}
 		timer.Reset(delay)

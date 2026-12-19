@@ -718,6 +718,19 @@ func (s *Store) UpdateSessionModel(ctx context.Context, id int64, model string) 
 	return affectedOrNotFound(res)
 }
 
+// UpdateSessionTaskCategory snapshots the ticket's category label at dispatch.
+// Column-scoped so it never clobbers lifecycle or requested-model writes.
+func (s *Store) UpdateSessionTaskCategory(ctx context.Context, id int64, category string) error {
+	res, err := s.db.ExecContext(ctx,
+		`UPDATE sessions SET task_category=? WHERE id=?`,
+		nullIfEmpty(category), id,
+	)
+	if err != nil {
+		return err
+	}
+	return affectedOrNotFound(res)
+}
+
 // ResetSessionActivity drops a hook-reported working/awaiting_perm status
 // back to idle, for when the agent that reported it has been stopped and so
 // will never report the matching idle. Lifecycle statuses (stopped, starting,
@@ -774,7 +787,7 @@ func (s *Store) RepointSessionBranch(ctx context.Context, id int64, branch strin
 
 func (s *Store) GetSession(ctx context.Context, id int64) (*Session, error) {
 	sess, err := scanSession(s.db.QueryRowContext(ctx,
-		`SELECT id, ticket_id, worktree_path, branch_name, container_id, container_name, status, started_at, stopped_at, pr_state, pr_number, pr_url, pr_title, claude_session_id, harness, model, workspace_folder, worktree_cleaned_at FROM sessions WHERE id=?`, id))
+		`SELECT id, ticket_id, worktree_path, branch_name, container_id, container_name, status, started_at, stopped_at, pr_state, pr_number, pr_url, pr_title, claude_session_id, harness, model, task_category, workspace_folder, worktree_cleaned_at FROM sessions WHERE id=?`, id))
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
 	}
@@ -783,14 +796,14 @@ func (s *Store) GetSession(ctx context.Context, id int64) (*Session, error) {
 
 func (s *Store) GetSessionByTicket(ctx context.Context, ticketID int64) (*Session, error) {
 	sess, err := scanSession(s.db.QueryRowContext(ctx,
-		`SELECT id, ticket_id, worktree_path, branch_name, container_id, container_name, status, started_at, stopped_at, pr_state, pr_number, pr_url, pr_title, claude_session_id, harness, model, workspace_folder, worktree_cleaned_at FROM sessions WHERE ticket_id=?`, ticketID))
+		`SELECT id, ticket_id, worktree_path, branch_name, container_id, container_name, status, started_at, stopped_at, pr_state, pr_number, pr_url, pr_title, claude_session_id, harness, model, task_category, workspace_folder, worktree_cleaned_at FROM sessions WHERE ticket_id=?`, ticketID))
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
 	}
 	return sess, err
 }
 
-const sessionsByBoardSQL = `SELECT s.id, s.ticket_id, s.worktree_path, s.branch_name, s.container_id, s.container_name, s.status, s.started_at, s.stopped_at, s.pr_state, s.pr_number, s.pr_url, s.pr_title, s.claude_session_id, s.harness, s.model, s.workspace_folder, s.worktree_cleaned_at
+const sessionsByBoardSQL = `SELECT s.id, s.ticket_id, s.worktree_path, s.branch_name, s.container_id, s.container_name, s.status, s.started_at, s.stopped_at, s.pr_state, s.pr_number, s.pr_url, s.pr_title, s.claude_session_id, s.harness, s.model, s.task_category, s.workspace_folder, s.worktree_cleaned_at
          FROM sessions s JOIN tickets t ON t.id=s.ticket_id WHERE t.board_id=?`
 
 func (s *Store) ListSessionsByBoard(ctx context.Context, boardID int64) ([]Session, error) {
@@ -1150,8 +1163,8 @@ func scanBoard(sc scanner) (*Board, error) {
 
 func scanSession(sc scanner) (*Session, error) {
 	var sess Session
-	var prState, prURL, prTitle, claudeSessionID, harness, model, workspaceFolder sql.NullString
-	if err := sc.Scan(&sess.ID, &sess.TicketID, &sess.WorktreePath, &sess.BranchName, &sess.ContainerID, &sess.ContainerName, &sess.Status, &sess.StartedAt, &sess.StoppedAt, &prState, &sess.PRNumber, &prURL, &prTitle, &claudeSessionID, &harness, &model, &workspaceFolder, &sess.WorktreeCleanedAt); err != nil {
+	var prState, prURL, prTitle, claudeSessionID, harness, model, taskCategory, workspaceFolder sql.NullString
+	if err := sc.Scan(&sess.ID, &sess.TicketID, &sess.WorktreePath, &sess.BranchName, &sess.ContainerID, &sess.ContainerName, &sess.Status, &sess.StartedAt, &sess.StoppedAt, &prState, &sess.PRNumber, &prURL, &prTitle, &claudeSessionID, &harness, &model, &taskCategory, &workspaceFolder, &sess.WorktreeCleanedAt); err != nil {
 		return nil, err
 	}
 	sess.PRState = prState.String
@@ -1160,6 +1173,7 @@ func scanSession(sc scanner) (*Session, error) {
 	sess.ClaudeSessionID = claudeSessionID.String
 	sess.Harness = harness.String
 	sess.Model = model.String
+	sess.TaskCategory = taskCategory.String
 	sess.WorkspaceFolder = workspaceFolder.String
 	return &sess, nil
 }
@@ -1388,4 +1402,125 @@ func nullIfEmpty(s string) sql.NullString {
 		return sql.NullString{}
 	}
 	return sql.NullString{String: s, Valid: true}
+}
+
+// Worker turns
+
+// UpsertWorkerTurns inserts or updates Codex turn evidence. The conflict key
+// is (session_id, turn_id), so re-reading a rollout or replaying duplicate
+// events updates the same row in place instead of duplicating time or tokens.
+// Attribution snapshots (board, ticket, requested model, task category) are
+// written on first insert and preserved on update so a resumed/re-read turn
+// cannot be relabeled after the fact.
+func (s *Store) UpsertWorkerTurns(ctx context.Context, turns []WorkerTurn) error {
+	if len(turns) == 0 {
+		return nil
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	stmt, err := tx.PrepareContext(ctx, `
+INSERT INTO worker_turns (
+  session_id, board_id, ticket_id, ticket_slug, rollout_session_id, turn_id,
+  requested_model, observed_model, observed_models, task_category, status,
+  started_at, ended_at, input_tokens, cached_input_tokens, cache_write_input_tokens,
+  output_tokens, reasoning_output_tokens, total_tokens
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+ON CONFLICT(session_id, turn_id) DO UPDATE SET
+  rollout_session_id=excluded.rollout_session_id,
+  observed_model=excluded.observed_model,
+  observed_models=excluded.observed_models,
+  status=excluded.status,
+  started_at=excluded.started_at,
+  ended_at=excluded.ended_at,
+  input_tokens=excluded.input_tokens,
+  cached_input_tokens=excluded.cached_input_tokens,
+  cache_write_input_tokens=excluded.cache_write_input_tokens,
+  output_tokens=excluded.output_tokens,
+  reasoning_output_tokens=excluded.reasoning_output_tokens,
+  total_tokens=excluded.total_tokens,
+  updated_at=unixepoch()`)
+	if err != nil {
+		return err
+	}
+	defer stmt.Close()
+	for _, t := range turns {
+		models := encodeLabels(t.ObservedModels)
+		if _, err := stmt.ExecContext(ctx,
+			t.SessionID, t.BoardID, t.TicketID, nullIfEmpty(t.TicketSlug), nullIfEmpty(t.RolloutSessionID), t.TurnID,
+			nullIfEmpty(t.RequestedModel), nullIfEmpty(t.ObservedModel), nullIfEmpty(models), nullIfEmpty(t.TaskCategory), t.Status,
+			t.StartedAt, t.EndedAt, t.InputTokens, t.CachedInputTokens, t.CacheWriteTokens,
+			t.OutputTokens, t.ReasoningTokens, t.TotalTokens,
+		); err != nil {
+			return fmt.Errorf("upsert worker turn session %d turn %q: %w", t.SessionID, t.TurnID, err)
+		}
+	}
+	return tx.Commit()
+}
+
+// ListWorkerTurns returns persisted turn evidence for the given boards
+// (all boards when boardIDs is empty), oldest turn first. Empty boardIDs means
+// no board filter; callers scoping to boards pass the selected IDs.
+func (s *Store) ListWorkerTurns(ctx context.Context, boardIDs []int64) ([]WorkerTurn, error) {
+	query := `SELECT id, session_id, board_id, ticket_id, COALESCE(ticket_slug,''), COALESCE(rollout_session_id,''),
+		turn_id, COALESCE(requested_model,''), COALESCE(observed_model,''), COALESCE(observed_models,''), COALESCE(task_category,''),
+		status, started_at, ended_at, input_tokens, cached_input_tokens, cache_write_input_tokens,
+		output_tokens, reasoning_output_tokens, total_tokens, first_seen_at, updated_at
+		FROM worker_turns`
+	var args []any
+	if len(boardIDs) > 0 {
+		query += ` WHERE board_id IN (` + placeholders(len(boardIDs)) + `)`
+		for _, id := range boardIDs {
+			args = append(args, id)
+		}
+	}
+	query += ` ORDER BY COALESCE(started_at, first_seen_at), id`
+	rows, err := s.db.QueryContext(ctx, query, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []WorkerTurn{}
+	for rows.Next() {
+		var t WorkerTurn
+		var slug, rolloutSessionID, requestedModel, observedModel, observedModels, taskCategory string
+		if err := rows.Scan(
+			&t.ID, &t.SessionID, &t.BoardID, &t.TicketID, &slug, &rolloutSessionID,
+			&t.TurnID, &requestedModel, &observedModel, &observedModels, &taskCategory,
+			&t.Status, &t.StartedAt, &t.EndedAt, &t.InputTokens, &t.CachedInputTokens, &t.CacheWriteTokens,
+			&t.OutputTokens, &t.ReasoningTokens, &t.TotalTokens, &t.FirstSeenAt, &t.UpdatedAt,
+		); err != nil {
+			return nil, err
+		}
+		t.TicketSlug = slug
+		t.RolloutSessionID = rolloutSessionID
+		t.RequestedModel = requestedModel
+		t.ObservedModel = observedModel
+		t.TaskCategory = taskCategory
+		if observedModels != "" && observedModels != "[]" {
+			parsed, err := parseLabels(observedModels)
+			if err != nil {
+				return nil, fmt.Errorf("worker turn %d observed_models: %w", t.ID, err)
+			}
+			t.ObservedModels = parsed
+		}
+		out = append(out, t)
+	}
+	return out, rows.Err()
+}
+
+func placeholders(n int) string {
+	if n <= 0 {
+		return ""
+	}
+	var b strings.Builder
+	for i := range n {
+		if i > 0 {
+			b.WriteByte(',')
+		}
+		b.WriteByte('?')
+	}
+	return b.String()
 }

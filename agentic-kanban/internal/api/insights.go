@@ -119,6 +119,74 @@ type InsightsEfficiencyException struct {
 	TicketSlugs []string `json:"ticket_slugs"`
 }
 
+// InsightsModelMetrics are the per-model (or per-category) efficiency
+// measurements over landed tickets in the report window. Rates use
+// ReviewedTickets as their denominator (unreviewed work is reported
+// separately), while medians carry their own sample sizes. Token counts are
+// reported only from turns that actually supplied them: nil means unavailable,
+// never zero. AttributableCostUSD is populated only when a turn-level cost is
+// available; machine-wide harness spend is never allocated to tickets.
+type InsightsModelMetrics struct {
+	SampleSize            int      `json:"sample_size"`
+	ReviewedTickets       int      `json:"reviewed_tickets"`
+	UnreviewedTickets     int      `json:"unreviewed_tickets"`
+	FirstPassApprovals    int      `json:"first_pass_approvals"`
+	FirstPassApprovalRate *float64 `json:"first_pass_approval_rate,omitempty"`
+	ChangesRequested      int      `json:"changes_requested"`
+	ChangesRequestedRate  *float64 `json:"changes_requested_rate,omitempty"`
+	ReviewerTimeouts      int      `json:"reviewer_timeouts"`
+	ReviewerTimeoutRate   *float64 `json:"reviewer_timeout_rate,omitempty"`
+	ActiveTickets         int      `json:"active_tickets"`
+	MedianActiveSeconds   *float64 `json:"median_active_seconds,omitempty"`
+	WaitingTickets        int      `json:"waiting_tickets"`
+	MedianWaitingSeconds  *float64 `json:"median_waiting_seconds,omitempty"`
+	TokenTickets          int      `json:"token_tickets"`
+	TokenCoverage         *float64 `json:"token_coverage,omitempty"`
+	InputTokens           *int64   `json:"input_tokens,omitempty"`
+	CachedInputTokens     *int64   `json:"cached_input_tokens,omitempty"`
+	CacheWriteTokens      *int64   `json:"cache_write_input_tokens,omitempty"`
+	OutputTokens          *int64   `json:"output_tokens,omitempty"`
+	ReasoningTokens       *int64   `json:"reasoning_output_tokens,omitempty"`
+	TotalTokens           *int64   `json:"total_tokens,omitempty"`
+	TokensPerLandedTicket *float64 `json:"tokens_per_landed_ticket,omitempty"`
+	AttributableCostUSD   *float64 `json:"attributable_cost_usd,omitempty"`
+}
+
+// InsightsModelCategoryRow breaks one model's metrics down by the task
+// category snapshotted at worker dispatch.
+type InsightsModelCategoryRow struct {
+	TaskCategory string `json:"task_category"`
+	InsightsModelMetrics
+}
+
+// InsightsModelEfficiencyRow is one observed model's efficiency over landed
+// tickets solely attributed to it. Tickets whose turns used more than one
+// observed model are excluded and counted in MixedModelTickets instead.
+type InsightsModelEfficiencyRow struct {
+	ObservedModel   string   `json:"observed_model"`
+	RequestedModels []string `json:"requested_models,omitempty"`
+	InsightsModelMetrics
+	TaskCategories []InsightsModelCategoryRow `json:"task_categories"`
+}
+
+// InsightsModelEfficiency is the model-efficiency section of GET /api/insights.
+// It reports only evidence attributed to worker sessions: persisted Codex turn
+// metadata and the same landed-ticket review history used by Efficiency.
+type InsightsModelEfficiency struct {
+	LandedTickets           int                          `json:"landed_tickets"`
+	TicketsWithTurnEvidence int                          `json:"tickets_with_turn_evidence"`
+	DataCoverage            *float64                     `json:"data_coverage,omitempty"`
+	ReviewedTickets         int                          `json:"reviewed_tickets"`
+	UnreviewedTickets       int                          `json:"unreviewed_tickets"`
+	WaitingTickets          int                          `json:"waiting_tickets"`
+	MedianWaitingSeconds    *float64                     `json:"median_waiting_seconds,omitempty"`
+	MixedModelTickets       int                          `json:"mixed_model_tickets"`
+	MixedModelTurns         int                          `json:"mixed_model_turns"`
+	UnfinishedTickets       int                          `json:"unfinished_tickets"`
+	UnfinishedTurns         int                          `json:"unfinished_turns"`
+	Models                  []InsightsModelEfficiencyRow `json:"models"`
+}
+
 // InsightsHarnessWorkforce is one harness's current running workers vs cap.
 type InsightsHarnessWorkforce struct {
 	ID    string `json:"id"`
@@ -150,15 +218,16 @@ type InsightsReliability struct {
 
 // InsightsResponse is GET /api/insights.
 type InsightsResponse struct {
-	GeneratedAt time.Time           `json:"generated_at"`
-	Window      InsightsWindow      `json:"window"`
-	Throughput  InsightsThroughput  `json:"throughput"`
-	Spend       InsightsSpend       `json:"spend"`
-	QualityLoop InsightsQuality     `json:"quality_loop"`
-	Efficiency  InsightsEfficiency  `json:"efficiency"`
-	Workforce   InsightsWorkforce   `json:"workforce"`
-	Reliability InsightsReliability `json:"reliability"`
-	Trends      InsightsTrends      `json:"trends"`
+	GeneratedAt     time.Time               `json:"generated_at"`
+	Window          InsightsWindow          `json:"window"`
+	Throughput      InsightsThroughput      `json:"throughput"`
+	Spend           InsightsSpend           `json:"spend"`
+	QualityLoop     InsightsQuality         `json:"quality_loop"`
+	Efficiency      InsightsEfficiency      `json:"efficiency"`
+	ModelEfficiency InsightsModelEfficiency `json:"model_efficiency"`
+	Workforce       InsightsWorkforce       `json:"workforce"`
+	Reliability     InsightsReliability     `json:"reliability"`
+	Trends          InsightsTrends          `json:"trends"`
 }
 
 type insightsFileBoard struct {
@@ -277,6 +346,9 @@ func (h *handlers) collectInsights(ctx context.Context, now time.Time, hours int
 		Efficiency: InsightsEfficiency{
 			Exceptions: []InsightsEfficiencyException{},
 		},
+		ModelEfficiency: InsightsModelEfficiency{
+			Models: []InsightsModelEfficiencyRow{},
+		},
 		Workforce: InsightsWorkforce{
 			WorkerSecondsPerDay: map[string]int64{},
 			Harnesses:           []InsightsHarnessWorkforce{},
@@ -293,7 +365,14 @@ func (h *handlers) collectInsights(ctx context.Context, now time.Time, hours int
 
 	aggregateThroughput(&resp, files, hours, since, now)
 	aggregateQuality(&resp, files, since, now)
-	aggregateEfficiency(&resp, files, since, now)
+	cohort := aggregateEfficiency(&resp, files, since, now)
+	turnBoards := []int64(nil)
+	if scope == "boards" {
+		turnBoards = boardIDs
+	}
+	if err := h.aggregateModelEfficiency(ctx, &resp, cohort, turnBoards, since, now); err != nil {
+		return InsightsResponse{}, err
+	}
 
 	if err := h.aggregateWorkforce(ctx, &resp, boards, since, now); err != nil {
 		return InsightsResponse{}, err
@@ -499,6 +578,8 @@ func parseAutoReviewNote(text string) (autoReviewNote, bool) {
 
 type efficiencyTicket struct {
 	slug             string
+	boardID          int64
+	landedAt         time.Time
 	timeout          bool
 	changesNeeded    bool
 	firstPassLGTM    bool
@@ -583,7 +664,7 @@ func efficiencyCohort(files []insightsFileBoard, since, until time.Time) []effic
 			if !ok || landedAt.Before(since) {
 				continue
 			}
-			et := efficiencyTicket{slug: t.Slug}
+			et := efficiencyTicket{slug: t.Slug, boardID: fb.board.ID, landedAt: landedAt}
 			notes := append([]board.Note(nil), t.Notes...)
 			slices.SortFunc(notes, func(a, b board.Note) int { return a.At.Compare(b.At) })
 			firstCompleted := false
@@ -804,13 +885,15 @@ func efficiencyExceptions(current, baseline []efficiencyTicket) []InsightsEffici
 	return out
 }
 
-func aggregateEfficiency(resp *InsightsResponse, files []insightsFileBoard, since, now time.Time) {
-	resp.Efficiency = summarizeEfficiency(efficiencyCohort(files, since, now))
+func aggregateEfficiency(resp *InsightsResponse, files []insightsFileBoard, since, now time.Time) []efficiencyTicket {
+	cohort := efficiencyCohort(files, since, now)
+	resp.Efficiency = summarizeEfficiency(cohort)
 	weekStart := now.Add(-7 * 24 * time.Hour)
 	baselineStart := now.Add(-35 * 24 * time.Hour)
 	week := efficiencyCohort(files, weekStart, now)
 	baseline := efficiencyCohort(files, baselineStart, weekStart)
 	resp.Efficiency.Exceptions = efficiencyExceptions(week, baseline)
+	return cohort
 }
 
 // bucketSessionWorkerSeconds splits a session's assistant run inside
@@ -1149,4 +1232,458 @@ func (h *handlers) aggregateReliability(ctx context.Context, resp *InsightsRespo
 
 func hasNoiseLine(text string) bool {
 	return noiseLineRE.MatchString(text)
+}
+
+type ticketTurnKey struct {
+	boardID int64
+	slug    string
+}
+
+func turnObservedModels(t db.WorkerTurn) []string {
+	if len(t.ObservedModels) > 0 {
+		out := make([]string, 0, len(t.ObservedModels))
+		for _, m := range t.ObservedModels {
+			if m = strings.TrimSpace(m); m != "" {
+				out = append(out, m)
+			}
+		}
+		return out
+	}
+	if m := strings.TrimSpace(t.ObservedModel); m != "" {
+		return []string{m}
+	}
+	return nil
+}
+
+func addInt64Value(dst **int64, v int64) {
+	if *dst == nil {
+		value := v
+		*dst = &value
+		return
+	}
+	**dst += v
+}
+
+type modelTokenTotals struct {
+	input, cachedInput, cacheWrite, output, reasoning, total *int64
+	known                                                    bool
+}
+
+func (m *modelTokenTotals) addTurn(t db.WorkerTurn) {
+	addField := func(dst **int64, src *int64) {
+		if src != nil {
+			addInt64Value(dst, *src)
+		}
+	}
+	addField(&m.input, t.InputTokens)
+	addField(&m.cachedInput, t.CachedInputTokens)
+	addField(&m.cacheWrite, t.CacheWriteTokens)
+	addField(&m.output, t.OutputTokens)
+	addField(&m.reasoning, t.ReasoningTokens)
+	if t.TotalTokens != nil {
+		addInt64Value(&m.total, *t.TotalTokens)
+	} else if t.InputTokens != nil || t.OutputTokens != nil {
+		// Codex reports Total = Input + Output; when a release omits the
+		// total field but reports the components, derive it for aggregation
+		// without rewriting the stored observed fields.
+		var v int64
+		if t.InputTokens != nil {
+			v += *t.InputTokens
+		}
+		if t.OutputTokens != nil {
+			v += *t.OutputTokens
+		}
+		addInt64Value(&m.total, v)
+	}
+	for _, src := range []*int64{t.InputTokens, t.CachedInputTokens, t.CacheWriteTokens, t.OutputTokens, t.ReasoningTokens, t.TotalTokens} {
+		if src != nil {
+			m.known = true
+			break
+		}
+	}
+}
+
+func (m *modelTokenTotals) add(other modelTokenTotals) {
+	copyField := func(dst **int64, src *int64) {
+		if src != nil {
+			addInt64Value(dst, *src)
+		}
+	}
+	copyField(&m.input, other.input)
+	copyField(&m.cachedInput, other.cachedInput)
+	copyField(&m.cacheWrite, other.cacheWrite)
+	copyField(&m.output, other.output)
+	copyField(&m.reasoning, other.reasoning)
+	copyField(&m.total, other.total)
+	if other.known {
+		m.known = true
+	}
+}
+
+type modelMetricAccumulator struct {
+	requestedModels map[string]bool
+	sample          int
+	reviewed        int
+	unreviewed      int
+	firstPass       int
+	changes         int
+	timeouts        int
+	active          []time.Duration
+	waiting         []time.Duration
+	tokenTickets    int
+	tokens          modelTokenTotals
+	categories      map[string]*modelMetricAccumulator
+}
+
+func (a *modelMetricAccumulator) mergeRequested(rs map[string]bool) {
+	if len(rs) == 0 {
+		return
+	}
+	if a.requestedModels == nil {
+		a.requestedModels = map[string]bool{}
+	}
+	for m := range rs {
+		a.requestedModels[m] = true
+	}
+}
+
+func (a *modelMetricAccumulator) requestedList() []string {
+	if len(a.requestedModels) == 0 {
+		return nil
+	}
+	out := make([]string, 0, len(a.requestedModels))
+	for m := range a.requestedModels {
+		out = append(out, m)
+	}
+	slices.Sort(out)
+	return out
+}
+
+func (a *modelMetricAccumulator) addTicket(et efficiencyTicket, active time.Duration, hasActive bool, tokens modelTokenTotals, tokenKnown bool, category string) {
+	a.sample++
+	if et.reviewed {
+		a.reviewed++
+	} else {
+		a.unreviewed++
+	}
+	if et.firstPassLGTM {
+		a.firstPass++
+	}
+	if et.changesNeeded {
+		a.changes++
+	}
+	if et.timeout {
+		a.timeouts++
+	}
+	if hasActive {
+		a.active = append(a.active, active)
+	}
+	if et.hasReadyToDoing {
+		a.waiting = append(a.waiting, et.readyToDoing)
+	}
+	if tokenKnown {
+		a.tokenTickets++
+		a.tokens.add(tokens)
+	}
+	if a.categories == nil {
+		a.categories = map[string]*modelMetricAccumulator{}
+	}
+	cat := a.categories[category]
+	if cat == nil {
+		cat = &modelMetricAccumulator{}
+		a.categories[category] = cat
+	}
+	if category != "" {
+		// The parent was already populated; categories accumulate the same
+		// ticket once, with their own review/token/time samples.
+		cat.addCategoryTicket(et, active, hasActive, tokens, tokenKnown)
+	}
+}
+
+func (a *modelMetricAccumulator) addCategoryTicket(et efficiencyTicket, active time.Duration, hasActive bool, tokens modelTokenTotals, tokenKnown bool) {
+	a.sample++
+	if et.reviewed {
+		a.reviewed++
+	} else {
+		a.unreviewed++
+	}
+	if et.firstPassLGTM {
+		a.firstPass++
+	}
+	if et.changesNeeded {
+		a.changes++
+	}
+	if et.timeout {
+		a.timeouts++
+	}
+	if hasActive {
+		a.active = append(a.active, active)
+	}
+	if et.hasReadyToDoing {
+		a.waiting = append(a.waiting, et.readyToDoing)
+	}
+	if tokenKnown {
+		a.tokenTickets++
+		a.tokens.add(tokens)
+	}
+}
+
+func (a *modelMetricAccumulator) metrics() InsightsModelMetrics {
+	m := InsightsModelMetrics{
+		SampleSize:         a.sample,
+		ReviewedTickets:    a.reviewed,
+		UnreviewedTickets:  a.unreviewed,
+		FirstPassApprovals: a.firstPass,
+		ChangesRequested:   a.changes,
+		ReviewerTimeouts:   a.timeouts,
+		ActiveTickets:      len(a.active),
+		WaitingTickets:     len(a.waiting),
+		TokenTickets:       a.tokenTickets,
+		InputTokens:        a.tokens.input,
+		CachedInputTokens:  a.tokens.cachedInput,
+		CacheWriteTokens:   a.tokens.cacheWrite,
+		OutputTokens:       a.tokens.output,
+		ReasoningTokens:    a.tokens.reasoning,
+		TotalTokens:        a.tokens.total,
+	}
+	if a.reviewed > 0 {
+		n := float64(a.reviewed)
+		v := float64(a.firstPass) / n
+		m.FirstPassApprovalRate = &v
+		v = float64(a.changes) / n
+		m.ChangesRequestedRate = &v
+		v = float64(a.timeouts) / n
+		m.ReviewerTimeoutRate = &v
+	}
+	if len(a.active) > 0 {
+		v := medianDuration(a.active).Seconds()
+		m.MedianActiveSeconds = &v
+	}
+	if len(a.waiting) > 0 {
+		v := medianDuration(a.waiting).Seconds()
+		m.MedianWaitingSeconds = &v
+	}
+	if a.sample > 0 {
+		v := float64(a.tokenTickets) / float64(a.sample)
+		m.TokenCoverage = &v
+		if m.TotalTokens != nil {
+			per := float64(*m.TotalTokens) / float64(a.sample)
+			m.TokensPerLandedTicket = &per
+		}
+	}
+	return m
+}
+
+func ticketHasMixedModel(turns []db.WorkerTurn) (bool, map[string]bool) {
+	models := map[string]bool{}
+	mixedTurn := false
+	for _, t := range turns {
+		ms := turnObservedModels(t)
+		if len(ms) > 1 {
+			mixedTurn = true
+		}
+		for _, m := range ms {
+			models[m] = true
+		}
+	}
+	return mixedTurn || len(models) > 1, models
+}
+
+func turnTime(t db.WorkerTurn) time.Time {
+	if t.StartedAt != nil && *t.StartedAt > 0 {
+		return time.Unix(*t.StartedAt, 0).UTC()
+	}
+	if t.FirstSeenAt > 0 {
+		return time.Unix(t.FirstSeenAt, 0).UTC()
+	}
+	return time.Time{}
+}
+
+func modelEfficiencyOverview(me *InsightsModelEfficiency, cohort []efficiencyTicket) map[ticketTurnKey]efficiencyTicket {
+	cohortByKey := make(map[ticketTurnKey]efficiencyTicket, len(cohort))
+	var waiting []time.Duration
+	reviewed := 0
+	for _, et := range cohort {
+		key := ticketTurnKey{boardID: et.boardID, slug: et.slug}
+		cohortByKey[key] = et
+		if et.reviewed {
+			reviewed++
+		} else {
+			me.UnreviewedTickets++
+		}
+		if et.hasReadyToDoing {
+			waiting = append(waiting, et.readyToDoing)
+		}
+	}
+	me.ReviewedTickets = reviewed
+	me.WaitingTickets = len(waiting)
+	if len(waiting) > 0 {
+		v := medianDuration(waiting).Seconds()
+		me.MedianWaitingSeconds = &v
+	}
+	return cohortByKey
+}
+
+func groupModelTurns(me *InsightsModelEfficiency, turns []db.WorkerTurn, since, now time.Time) map[ticketTurnKey][]db.WorkerTurn {
+	turnsByTicket := map[ticketTurnKey][]db.WorkerTurn{}
+	for _, t := range turns {
+		key := ticketTurnKey{boardID: t.BoardID, slug: t.TicketSlug}
+		if t.TicketID != nil && t.TicketSlug == "" {
+			// The slug is snapshotted with every persisted turn; if an older
+			// or hand-seeded row lacks it, keep it out of landed attribution
+			// rather than guessing from a ticket id that may be reused.
+			continue
+		}
+		turnsByTicket[key] = append(turnsByTicket[key], t)
+		if len(turnObservedModels(t)) > 1 && inWindow(turnTime(t), since, now) {
+			me.MixedModelTurns++
+		}
+	}
+	return turnsByTicket
+}
+
+type ticketTurnSummary struct {
+	model     string
+	active    time.Duration
+	hasActive bool
+	tokens    modelTokenTotals
+	category  string
+	requested map[string]bool
+}
+
+func summarizeTicketTurns(turns []db.WorkerTurn) ticketTurnSummary {
+	sum := ticketTurnSummary{category: "", requested: map[string]bool{}}
+	mixed, modelSet := ticketHasMixedModel(turns)
+	if mixed {
+		sum.model = ""
+		return sum
+	}
+	for m := range modelSet {
+		sum.model = m
+		break
+	}
+	if sum.model == "" {
+		sum.model = "unknown"
+	}
+	for _, t := range turns {
+		if t.StartedAt != nil && t.EndedAt != nil && *t.EndedAt >= *t.StartedAt {
+			sum.active += time.Duration(*t.EndedAt-*t.StartedAt) * time.Second
+			sum.hasActive = true
+		}
+		sum.tokens.addTurn(t)
+		if sum.category == "" && strings.TrimSpace(t.TaskCategory) != "" {
+			sum.category = strings.TrimSpace(t.TaskCategory)
+		}
+		if rm := strings.TrimSpace(t.RequestedModel); rm != "" {
+			sum.requested[rm] = true
+		}
+	}
+	if sum.category == "" {
+		sum.category = "uncategorized"
+	}
+	return sum
+}
+
+func addLandedModelTickets(me *InsightsModelEfficiency, cohortByKey map[ticketTurnKey]efficiencyTicket, turnsByTicket map[ticketTurnKey][]db.WorkerTurn) map[string]*modelMetricAccumulator {
+	models := map[string]*modelMetricAccumulator{}
+	for key, et := range cohortByKey {
+		ticketTurns := turnsByTicket[key]
+		if len(ticketTurns) == 0 {
+			continue
+		}
+		me.TicketsWithTurnEvidence++
+		mixed, _ := ticketHasMixedModel(ticketTurns)
+		if mixed {
+			me.MixedModelTickets++
+			continue
+		}
+		sum := summarizeTicketTurns(ticketTurns)
+		acc := models[sum.model]
+		if acc == nil {
+			acc = &modelMetricAccumulator{}
+			models[sum.model] = acc
+		}
+		acc.mergeRequested(sum.requested)
+		acc.addTicket(et, sum.active, sum.hasActive, sum.tokens, sum.tokens.known, sum.category)
+	}
+	return models
+}
+
+func countUnfinishedModelTickets(me *InsightsModelEfficiency, cohortByKey map[ticketTurnKey]efficiencyTicket, turnsByTicket map[ticketTurnKey][]db.WorkerTurn, since, now time.Time) {
+	for key := range turnsByTicket {
+		if _, landed := cohortByKey[key]; landed {
+			continue
+		}
+		var inWindowTurns []db.WorkerTurn
+		for _, t := range turnsByTicket[key] {
+			if inWindow(turnTime(t), since, now) {
+				inWindowTurns = append(inWindowTurns, t)
+			}
+		}
+		if len(inWindowTurns) == 0 {
+			continue
+		}
+		me.UnfinishedTickets++
+		me.UnfinishedTurns += len(inWindowTurns)
+		if mixed, _ := ticketHasMixedModel(inWindowTurns); mixed {
+			me.MixedModelTickets++
+		}
+	}
+}
+
+func modelEfficiencyRows(models map[string]*modelMetricAccumulator) []InsightsModelEfficiencyRow {
+	names := make([]string, 0, len(models))
+	for name := range models {
+		names = append(names, name)
+	}
+	slices.Sort(names)
+	rows := make([]InsightsModelEfficiencyRow, 0, len(names))
+	for _, name := range names {
+		acc := models[name]
+		row := InsightsModelEfficiencyRow{
+			ObservedModel:        name,
+			RequestedModels:      acc.requestedList(),
+			InsightsModelMetrics: acc.metrics(),
+			TaskCategories:       []InsightsModelCategoryRow{},
+		}
+		catNames := make([]string, 0, len(acc.categories))
+		for cat := range acc.categories {
+			catNames = append(catNames, cat)
+		}
+		slices.Sort(catNames)
+		for _, cat := range catNames {
+			row.TaskCategories = append(row.TaskCategories, InsightsModelCategoryRow{
+				TaskCategory:         cat,
+				InsightsModelMetrics: acc.categories[cat].metrics(),
+			})
+		}
+		rows = append(rows, row)
+	}
+	return rows
+}
+
+func (h *handlers) aggregateModelEfficiency(ctx context.Context, resp *InsightsResponse, cohort []efficiencyTicket, turnBoards []int64, since, now time.Time) error {
+	var turns []db.WorkerTurn
+	if h.store != nil {
+		var err error
+		turns, err = h.store.ListWorkerTurns(ctx, turnBoards)
+		if err != nil {
+			return err
+		}
+	}
+	me := InsightsModelEfficiency{
+		LandedTickets: len(cohort),
+		Models:        []InsightsModelEfficiencyRow{},
+	}
+	cohortByKey := modelEfficiencyOverview(&me, cohort)
+	turnsByTicket := groupModelTurns(&me, turns, since, now)
+	models := addLandedModelTickets(&me, cohortByKey, turnsByTicket)
+	countUnfinishedModelTickets(&me, cohortByKey, turnsByTicket, since, now)
+	if me.LandedTickets > 0 {
+		v := float64(me.TicketsWithTurnEvidence) / float64(me.LandedTickets)
+		me.DataCoverage = &v
+	}
+	me.Models = modelEfficiencyRows(models)
+	resp.ModelEfficiency = me
+	return nil
 }

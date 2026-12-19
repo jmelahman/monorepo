@@ -1,0 +1,304 @@
+package api_test
+
+import (
+	"encoding/json"
+	"fmt"
+	"math"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strconv"
+	"testing"
+	"time"
+
+	"github.com/jmelahman/kanban/internal/api"
+	"github.com/jmelahman/kanban/internal/board"
+	"github.com/jmelahman/kanban/internal/db"
+)
+
+func TestInsightsModelEfficiencyTwoBoardsDuplicatesReworkAndScopes(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("XDG_DATA_HOME", t.TempDir())
+	t.Setenv("CLAUDE_CONFIG_DIR", "")
+	t.Setenv("KANBAN_AGENTS_BIN", t.TempDir())
+	e := newEnv(t)
+	ctx := t.Context()
+	now := time.Now().UTC()
+	at := func(d time.Duration) time.Time { return now.Add(d) }
+
+	seed := func(name string) (*db.Board, *board.Store) {
+		t.Helper()
+		dir := t.TempDir()
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		b := &db.Board{
+			Name: name, Slug: name,
+			RepoPath: dir, WorktreeRoot: filepath.Join(e.dir, "worktrees", name), BaseBranch: "main",
+		}
+		if err := e.store.CreateBoard(ctx, b); err != nil {
+			t.Fatal(err)
+		}
+		fs, err := board.Init(dir, board.Board{
+			Name: name, Columns: []string{"Backlog", "Ready", "Doing", "Review", "Done"},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return b, fs
+	}
+	alpha, alphaFS := seed("alpha")
+	beta, betaFS := seed("beta")
+
+	// createLanded writes a board-file ticket with a landing note and history
+	// giving it a measurable Ready->Doing wait. Returns its slug.
+	createLanded := func(fs *board.Store, title string, landedAt time.Time, readyWait, workDur, reviewDur time.Duration, reviewNotes []string) string {
+		t.Helper()
+		tk, err := fs.Create(board.Ticket{Title: title, Column: "Done"}, "test")
+		if err != nil {
+			t.Fatal(err)
+		}
+		eventDoneAt := landedAt.Add(time.Second)
+		readyAt := eventDoneAt.Add(-(readyWait + workDur + reviewDur))
+		doingAt := readyAt.Add(readyWait)
+		reviewAt := doingAt.Add(workDur)
+		notes := make([]board.Note, 0, len(reviewNotes)+1)
+		for i, text := range reviewNotes {
+			notes = append(notes, board.Note{At: eventDoneAt.Add(-time.Duration(len(reviewNotes)-i) * time.Minute), Author: "kanban", Text: text})
+		}
+		notes = append(notes, board.Note{At: landedAt, Author: "director", Text: "Landed branch onto master (abcdef123456)"})
+		if _, err := fs.Update(tk.Slug, "test", func(t *board.Ticket) error {
+			t.History = []board.Event{
+				{At: readyAt, Actor: "director", Kind: board.EventCreated, To: "Ready"},
+				{At: doingAt, Actor: "director", Kind: board.EventMoved, From: "Ready", To: "Doing"},
+				{At: reviewAt, Actor: "director", Kind: board.EventMoved, From: "Doing", To: "Review"},
+				{At: eventDoneAt, Actor: "director", Kind: board.EventMoved, From: "Review", To: "Done"},
+			}
+			t.Notes = notes
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+		return tk.Slug
+	}
+
+	nowUnix := func(d time.Duration) *int64 {
+		v := now.Add(d).Unix()
+		return &v
+	}
+	ptr := func(v int64) *int64 { return &v }
+
+	turn := func(boardID int64, sessionID int64, slug, turnID, requested, observed string, observedAll []string, category, status string, start, end time.Duration, total *int64) db.WorkerTurn {
+		return db.WorkerTurn{
+			SessionID: sessionID, BoardID: boardID, TicketSlug: slug,
+			TurnID: turnID, RequestedModel: requested, ObservedModel: observed, ObservedModels: observedAll,
+			TaskCategory: category, Status: status,
+			StartedAt: nowUnix(start), EndedAt: nowUnix(end),
+			TotalTokens: total, InputTokens: total,
+		}
+	}
+
+	// Alpha landed tickets in the 24h window.
+	alphaFirst := createLanded(alphaFS, "Alpha first", at(-2*time.Hour), 30*time.Minute, 2*time.Hour, 30*time.Minute, []string{"Auto-review (round 1): LGTM"})
+	alphaRework := createLanded(alphaFS, "Alpha rework", at(-3*time.Hour), 10*time.Minute, 2*time.Hour, 30*time.Minute, []string{
+		"Auto-review (round 1): CHANGES NEEDED — fix edge case",
+		"Auto-review (round 2): LGTM",
+	})
+	alphaTimeout := createLanded(alphaFS, "Alpha timeout", at(-4*time.Hour), time.Hour, 2*time.Hour, 30*time.Minute, []string{
+		"Auto-review (round 1): error — reviewer timed out after 10m",
+	})
+	alphaMissingUsage := createLanded(alphaFS, "Alpha missing usage", at(-5*time.Hour), 15*time.Minute, 2*time.Hour, 30*time.Minute, nil)
+	alphaMixed := createLanded(alphaFS, "Alpha mixed", at(-6*time.Hour), time.Hour, 2*time.Hour, 30*time.Minute, []string{"Auto-review (round 1): LGTM"})
+	alphaSwitch := createLanded(alphaFS, "Alpha switch", at(-7*time.Hour), time.Hour, 2*time.Hour, 30*time.Minute, []string{"Auto-review (round 1): LGTM"})
+	createLanded(alphaFS, "Alpha no evidence", at(-8*time.Hour), time.Hour, 2*time.Hour, 30*time.Minute, []string{"Auto-review (round 1): LGTM"})
+
+	// Beta landed tickets: one recent enough for a 2h window, one older.
+	betaFirst := createLanded(betaFS, "Beta first", at(-30*time.Minute), 20*time.Minute, time.Hour, 20*time.Minute, []string{"Auto-review (round 1): LGTM"})
+	betaUnreviewed := createLanded(betaFS, "Beta unreviewed", at(-3*time.Hour), 20*time.Minute, time.Hour, 20*time.Minute, nil)
+
+	// Alpha model-a tickets. Requested model is intentionally different from
+	// observed to prove the two are kept separate.
+	turns := []db.WorkerTurn{
+		turn(alpha.ID, 101, alphaFirst, "turn-1", "requested-a", "model-a", []string{"model-a"}, "feature", "completed", -2*time.Hour, -2*time.Hour+time.Minute, ptr(120)),
+		// Alpha rework: two turns/retries on model-a, total 250 tokens and 150s active.
+		turn(alpha.ID, 102, alphaRework, "turn-1", "requested-a", "model-a", []string{"model-a"}, "feature", "completed", -3*time.Hour, -3*time.Hour+100*time.Second, ptr(200)),
+		turn(alpha.ID, 102, alphaRework, "turn-2", "requested-a", "model-a", []string{"model-a"}, "feature", "completed", -3*time.Hour+2*time.Minute, -3*time.Hour+2*time.Minute+50*time.Second, ptr(50)),
+		turn(alpha.ID, 103, alphaTimeout, "turn-1", "requested-a", "model-a", []string{"model-a"}, "bug", "completed", -4*time.Hour, -4*time.Hour+30*time.Second, ptr(30)),
+		// Missing usage: status still persisted, token fields nil.
+		turn(alpha.ID, 104, alphaMissingUsage, "turn-1", "requested-a", "model-a", []string{"model-a"}, "chore", "completed", -5*time.Hour, -5*time.Hour+10*time.Second, nil),
+		// Mixed-model work across retries and a model switch inside one turn.
+		turn(alpha.ID, 105, alphaMixed, "turn-1", "requested-a", "model-a", []string{"model-a"}, "feature", "completed", -6*time.Hour, -6*time.Hour+time.Minute, ptr(999)),
+		turn(alpha.ID, 106, alphaMixed, "turn-1", "requested-b", "model-b", []string{"model-b"}, "feature", "completed", -6*time.Hour+time.Minute, -6*time.Hour+2*time.Minute, ptr(888)),
+		turn(alpha.ID, 107, alphaSwitch, "turn-1", "requested-a", "model-b", []string{"model-a", "model-b"}, "feature", "completed", -7*time.Hour, -7*time.Hour+time.Minute, ptr(777)),
+		// Unfinished open work in the window.
+		turn(alpha.ID, 108, "alpha-wip", "turn-1", "requested-a", "model-a", []string{"model-a"}, "feature", "running", -time.Hour, -30*time.Minute, ptr(66)),
+		// Beta tickets.
+		turn(beta.ID, 201, betaFirst, "turn-1", "", "model-b", []string{"model-b"}, "bug", "completed", -30*time.Minute, -30*time.Minute+40*time.Second, ptr(50)),
+		turn(beta.ID, 202, betaUnreviewed, "turn-1", "", "model-b", []string{"model-b"}, "bug", "completed", -3*time.Hour, -3*time.Hour+20*time.Second, ptr(80)),
+	}
+	if err := e.store.UpsertWorkerTurns(ctx, turns); err != nil {
+		t.Fatal(err)
+	}
+	// Duplicate events/replay: re-upsert an existing turn and a duplicate copy
+	// in one batch. It must update in place rather than double token/time.
+	dupBatch := []db.WorkerTurn{
+		turns[1],
+		turns[1],
+	}
+	if err := e.store.UpsertWorkerTurns(ctx, dupBatch); err != nil {
+		t.Fatal(err)
+	}
+	// A deliberately different token value on replay updates the same row.
+	updated := turns[1]
+	updated.TotalTokens = ptr(200)
+	updated.InputTokens = ptr(200)
+	if err := e.store.UpsertWorkerTurns(ctx, []db.WorkerTurn{updated}); err != nil {
+		t.Fatal(err)
+	}
+	fetch := func(path string) api.InsightsResponse {
+		t.Helper()
+		resp, err := http.Get(e.srv.URL + path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("GET %s status=%d: %s", path, resp.StatusCode, readBody(t, resp))
+		}
+		var got api.InsightsResponse
+		if err := json.NewDecoder(resp.Body).Decode(&got); err != nil {
+			t.Fatal(err)
+		}
+		return got
+	}
+	rowByModel := func(me api.InsightsModelEfficiency) map[string]api.InsightsModelEfficiencyRow {
+		out := map[string]api.InsightsModelEfficiencyRow{}
+		for _, r := range me.Models {
+			out[r.ObservedModel] = r
+		}
+		return out
+	}
+	near := func(name string, p *float64, want float64) {
+		t.Helper()
+		if p == nil {
+			t.Errorf("%s = nil, want %v", name, want)
+			return
+		}
+		if math.Abs(*p-want) > 1e-9 {
+			t.Errorf("%s = %v, want %v", name, *p, want)
+		}
+	}
+
+	// Server-wide 24h report spans both boards.
+	got := fetch("/api/insights?hours=24")
+	me := got.ModelEfficiency
+	if got.Window.Scope != "server" {
+		t.Errorf("window scope = %q, want server", got.Window.Scope)
+	}
+	if me.LandedTickets != 9 || me.TicketsWithTurnEvidence != 8 || me.ReviewedTickets != 7 || me.UnreviewedTickets != 2 {
+		t.Errorf("overview counts = %+v, want landed=9 evidence=8 reviewed=7 unreviewed=2", me)
+	}
+	near("data_coverage", me.DataCoverage, 8.0/9.0)
+	if me.MixedModelTickets != 2 || me.MixedModelTurns != 1 {
+		t.Errorf("mixed = %d tickets %d turns, want 2/1", me.MixedModelTickets, me.MixedModelTurns)
+	}
+	if me.UnfinishedTickets != 1 || me.UnfinishedTurns != 1 {
+		t.Errorf("unfinished = %d tickets %d turns, want 1/1", me.UnfinishedTickets, me.UnfinishedTurns)
+	}
+	near("median_waiting_seconds", me.MedianWaitingSeconds, 1800)
+	rows := rowByModel(me)
+	if len(rows) != 2 {
+		t.Fatalf("model rows = %+v, want model-a and model-b", me.Models)
+	}
+	a := rows["model-a"]
+	if a.SampleSize != 4 || a.ReviewedTickets != 3 || a.UnreviewedTickets != 1 {
+		t.Errorf("model-a sample = %+v, want 4/3/1", a)
+	}
+	if a.FirstPassApprovals != 1 || a.ChangesRequested != 1 || a.ReviewerTimeouts != 1 {
+		t.Errorf("model-a review counts = %+v, want 1/1/1", a)
+	}
+	near("model-a first_pass", a.FirstPassApprovalRate, 1.0/3.0)
+	near("model-a changes", a.ChangesRequestedRate, 1.0/3.0)
+	near("model-a timeout", a.ReviewerTimeoutRate, 1.0/3.0)
+	if a.ActiveTickets != 4 {
+		t.Errorf("model-a active tickets = %d, want 4", a.ActiveTickets)
+	}
+	near("model-a median_active_seconds", a.MedianActiveSeconds, 45)
+	near("model-a median_waiting_seconds", a.MedianWaitingSeconds, 1350)
+	if a.TokenTickets != 3 || a.TotalTokens == nil || *a.TotalTokens != 400 {
+		t.Errorf("model-a tokens = tickets %d total %v, want 3/400", a.TokenTickets, a.TotalTokens)
+	}
+	near("model-a token_coverage", a.TokenCoverage, 0.75)
+	near("model-a tokens_per_landed_ticket", a.TokensPerLandedTicket, 100)
+	if a.AttributableCostUSD != nil {
+		t.Errorf("model-a attributable cost = %v, want nil (no per-turn cost evidence)", *a.AttributableCostUSD)
+	}
+	if len(a.RequestedModels) != 1 || a.RequestedModels[0] != "requested-a" {
+		t.Errorf("model-a requested models = %v, want [requested-a]", a.RequestedModels)
+	}
+	// Task categories snapshotted at dispatch.
+	cats := map[string]api.InsightsModelCategoryRow{}
+	for _, c := range a.TaskCategories {
+		cats[c.TaskCategory] = c
+	}
+	if len(cats) != 3 {
+		t.Fatalf("model-a categories = %+v, want 3", a.TaskCategories)
+	}
+	if f := cats["feature"]; f.SampleSize != 2 || f.FirstPassApprovals != 1 || f.ChangesRequested != 1 {
+		t.Errorf("feature category = %+v", f)
+	}
+	if b := cats["bug"]; b.SampleSize != 1 || b.ReviewerTimeouts != 1 {
+		t.Errorf("bug category = %+v", b)
+	}
+	if c := cats["chore"]; c.SampleSize != 1 || c.UnreviewedTickets != 1 || c.TotalTokens != nil {
+		t.Errorf("chore category = %+v, want unreviewed without token totals", c)
+	}
+
+	b := rows["model-b"]
+	if b.SampleSize != 2 || b.ReviewedTickets != 1 || b.UnreviewedTickets != 1 {
+		t.Errorf("model-b sample = %+v", b)
+	}
+	if b.FirstPassApprovals != 1 || b.ChangesRequested != 0 || b.ReviewerTimeouts != 0 {
+		t.Errorf("model-b review counts = %+v", b)
+	}
+	if b.TotalTokens == nil || *b.TotalTokens != 130 {
+		t.Errorf("model-b total tokens = %v, want 130", b.TotalTokens)
+	}
+	near("model-b tokens_per_landed_ticket", b.TokensPerLandedTicket, 65)
+	near("model-b token_coverage", b.TokenCoverage, 1)
+
+	// Board-scoped report only includes that board's turns and metrics.
+	aOnly := fetch("/api/insights?hours=24&board_id=" + strconv.FormatInt(alpha.ID, 10))
+	if aOnly.Window.Scope != "boards" || aOnly.Window.BoardID != alpha.ID {
+		t.Errorf("alpha window = %+v", aOnly.Window)
+	}
+	ame := aOnly.ModelEfficiency
+	if ame.LandedTickets != 7 || ame.TicketsWithTurnEvidence != 6 || ame.MixedModelTickets != 2 || ame.UnfinishedTickets != 1 {
+		t.Errorf("alpha overview = %+v", ame)
+	}
+	arows := rowByModel(ame)
+	if len(arows) != 1 {
+		t.Fatalf("alpha model rows = %+v, want only model-a", ame.Models)
+	}
+	if arows["model-a"].SampleSize != 4 || arows["model-a"].TotalTokens == nil || *arows["model-a"].TotalTokens != 400 {
+		t.Errorf("alpha model-a = %+v", arows["model-a"])
+	}
+
+	// Multi-board scope and a narrower time window.
+	both := fetch(fmt.Sprintf("/api/insights?hours=24&board_ids=%d,%d", alpha.ID, beta.ID))
+	if both.Window.Scope != "boards" || len(both.Window.BoardIDs) != 2 || len(both.ModelEfficiency.Models) != 2 {
+		t.Errorf("board_ids scope = %+v models=%+v", both.Window, both.ModelEfficiency.Models)
+	}
+	recent := fetch("/api/insights?hours=2&board_id=" + strconv.FormatInt(beta.ID, 10))
+	if recent.ModelEfficiency.LandedTickets != 1 {
+		t.Errorf("beta 2h landed = %d, want 1", recent.ModelEfficiency.LandedTickets)
+	}
+	brow := rowByModel(recent.ModelEfficiency)["model-b"]
+	if brow.SampleSize != 1 || brow.TotalTokens == nil || *brow.TotalTokens != 50 {
+		t.Errorf("beta 2h model-b = %+v", brow)
+	}
+	// Alpha's model-a row must not leak into beta's report.
+	if _, ok := rowByModel(recent.ModelEfficiency)["model-a"]; ok {
+		t.Errorf("beta report leaked model-a: %+v", recent.ModelEfficiency.Models)
+	}
+}

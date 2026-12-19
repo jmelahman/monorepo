@@ -142,16 +142,8 @@ func (h *handlers) runTicket(w http.ResponseWriter, r *http.Request) {
 		h.httpError(w, errors.New("non-empty prompt is required"), http.StatusBadRequest)
 		return
 	}
-	req.Harness = strings.TrimSpace(req.Harness)
-	req.Model = strings.TrimSpace(req.Model)
-	if req.Model != "" {
-		if err := validateSessionModel(req.Model); err != nil {
-			h.httpError(w, err, 400)
-			return
-		}
-	}
-	if req.Harness != "" && !harness.IsKnown(req.Harness) {
-		h.httpError(w, fmt.Errorf("unknown harness %q", req.Harness), 400)
+	if err := validateRunTicketRequest(&req); err != nil {
+		h.httpError(w, err, 400)
 		return
 	}
 	if h.paused() {
@@ -227,6 +219,12 @@ func (h *handlers) runTicket(w http.ResponseWriter, r *http.Request) {
 			h.httpError(w, err, 500)
 			return
 		}
+	}
+	// Snapshot the ticket's task category at dispatch. Turn evidence records
+	// this snapshot, so later relabeling doesn't rewrite history.
+	if sess, err = h.snapshotTaskCategory(ctx, sess, t); err != nil {
+		h.httpError(w, err, 500)
+		return
 	}
 	if sess, err = h.sessions.Start(ctx, sess.ID); err != nil {
 		h.httpError(w, err, 500)
@@ -908,4 +906,52 @@ func (h *handlers) directorJobSandbox(ctx context.Context, boardID int64) (*sand
 		return nil, http.StatusTooManyRequests, err
 	}
 	return sb, 0, nil
+}
+
+// ticketTaskCategory picks the ticket's category label for dispatch-time
+// evidence: the first label in the board's default taxonomy, otherwise the
+// first label. Labels are normalized to lower case so grouping is stable.
+func ticketTaskCategory(labels []string) string {
+	first := ""
+	for _, label := range labels {
+		label = strings.ToLower(strings.TrimSpace(label))
+		if label == "" {
+			continue
+		}
+		if first == "" {
+			first = label
+		}
+		if slices.Contains(board.DefaultLabels, label) {
+			return label
+		}
+	}
+	return first
+}
+
+func validateRunTicketRequest(req *runTicketReq) error {
+	req.Harness = strings.TrimSpace(req.Harness)
+	req.Model = strings.TrimSpace(req.Model)
+	if req.Model != "" {
+		if err := validateSessionModel(req.Model); err != nil {
+			return err
+		}
+	}
+	if req.Harness != "" && !harness.IsKnown(req.Harness) {
+		return fmt.Errorf("unknown harness %q", req.Harness)
+	}
+	return nil
+}
+
+// snapshotTaskCategory records the ticket's current category label on the
+// session when it changes at dispatch time.
+func (h *handlers) snapshotTaskCategory(ctx context.Context, sess *db.Session, t *db.Ticket) (*db.Session, error) {
+	category := ticketTaskCategory(t.Labels)
+	if sess.TaskCategory == category {
+		return sess, nil
+	}
+	if err := h.store.UpdateSessionTaskCategory(ctx, sess.ID, category); err != nil {
+		return nil, err
+	}
+	sess.TaskCategory = category
+	return sess, nil
 }

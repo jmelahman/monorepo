@@ -166,6 +166,10 @@ type brokerSet struct {
 	// onActivity hears rollout-derived turn activity from Codex agents; see
 	// watchCodexRollout. Nil when nothing is listening.
 	onActivity ActivityNotifier
+	// onTurns receives observed per-turn metadata and usage from Codex
+	// rollouts so the manager can persist attributed evidence. Nil when
+	// nothing is listening.
+	onTurns TurnNotifier
 }
 
 func newBrokerSet() *brokerSet {
@@ -200,12 +204,13 @@ func (s *brokerSet) attach(sb *sandbox.Sandbox, sessionID int64, kind, harnessID
 		err    error
 	)
 	onActivity := s.onActivity
+	onTurns := s.onTurns
 	var (
 		codexHome   string
 		codexBefore map[string]bool
 		codexSince  time.Time
 	)
-	if kind == "agent" && harnessID == "codex" && onActivity != nil {
+	if kind == "agent" && harnessID == "codex" && (onActivity != nil || onTurns != nil) {
 		codexHome = harness.CodexStateHome(sb.Spec.StateHome, sb.Spec.Env)
 		codexBefore = harness.CodexRollouts(codexHome)
 		codexSince = time.Now().Add(-2 * time.Second)
@@ -264,8 +269,8 @@ func (s *brokerSet) attach(sb *sandbox.Sandbox, sessionID int64, kind, harnessID
 	if onPermission != nil && watchesPermission(key.kind, harnessID) {
 		go b.watchPermission(onPermission, permissionPoll, PromptBlockedGrace)
 	}
-	if kind == "agent" && harnessID == "codex" && onActivity != nil {
-		go b.watchCodexRollout(onActivity, codexHome, codexBefore, codexSince, workDir)
+	if kind == "agent" && harnessID == "codex" && (onActivity != nil || onTurns != nil) {
+		go b.watchCodexRollout(onActivity, onTurns, codexHome, codexBefore, codexSince, workDir)
 	}
 	return b, nil
 }
@@ -306,17 +311,18 @@ func (s *brokerSet) attachExisting(key brokerKey, proc ptyProc, harnessID, marke
 	s.perSess[key] = b
 	onPermission := s.onPermission
 	onActivity := s.onActivity
+	onTurns := s.onTurns
 	s.mu.Unlock()
 	go b.readLoop()
 	if onPermission != nil && watchesPermission(key.kind, harnessID) {
 		go b.watchPermission(onPermission, permissionPoll, PromptBlockedGrace)
 	}
-	if key.kind == "agent" && harnessID == "codex" && onActivity != nil {
+	if key.kind == "agent" && harnessID == "codex" && (onActivity != nil || onTurns != nil) {
 		codexHome := harness.CodexStateHome(spec.StateHome, spec.Env)
 		if path, offset := harness.CodexLatestRollout(codexHome, workDir); path != "" {
-			go b.watchCodexRolloutFrom(onActivity, path, offset, codexHome, nil, time.Time{}, workDir)
+			go b.watchCodexRolloutFrom(onActivity, onTurns, path, offset, codexHome, nil, time.Time{}, workDir)
 		} else {
-			go b.watchCodexRollout(onActivity, codexHome, nil, time.Now().Add(-2*time.Second), workDir)
+			go b.watchCodexRollout(onActivity, onTurns, codexHome, nil, time.Now().Add(-2*time.Second), workDir)
 		}
 	}
 	return b

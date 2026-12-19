@@ -82,6 +82,7 @@ func NewManager(store *db.Store, h *hooks.Runner) *Manager {
 		return m.sandboxByID(id) != nil, nil
 	}
 	m.endPTY = endPTYProcess
+	m.brokers.onTurns = m.persistWorkerTurns
 	return m
 }
 
@@ -1221,4 +1222,78 @@ func (m *Manager) boardForSession(ctx context.Context, sess *db.Session) (*db.Bo
 		return nil, err
 	}
 	return m.store.GetBoard(ctx, t.BoardID)
+}
+
+// persistWorkerTurns attributes observed Codex turns to the session, ticket
+// and board they belong to and upserts them into the durable turn table. The
+// attribution fields are snapshotted on first insert so the evidence remains
+// queryable after the session is deleted or its worktree cleaned up.
+func (m *Manager) persistWorkerTurns(sessionID int64, turns []harness.CodexTurn) {
+	if sessionID <= 0 || len(turns) == 0 || m.store == nil {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	sess, err := m.store.GetSession(ctx, sessionID)
+	if err != nil {
+		return
+	}
+	ticket, err := m.store.GetTicket(ctx, sess.TicketID)
+	if err != nil {
+		return
+	}
+	board, err := m.store.GetBoard(ctx, ticket.BoardID)
+	if err != nil {
+		return
+	}
+	requested := strings.TrimSpace(sess.Model)
+	if requested == "" {
+		projectPath := ""
+		if board.RepoPath != "" {
+			projectPath = filepath.Join(board.RepoPath, filepath.FromSlash(board.ProjectDir))
+		}
+		requested = strings.TrimSpace(harness.ModelForFrom(board.RepoPath, projectPath, "codex"))
+	}
+	rows := make([]db.WorkerTurn, 0, len(turns))
+	for _, t := range turns {
+		if strings.TrimSpace(t.TurnID) == "" {
+			continue
+		}
+		row := db.WorkerTurn{
+			SessionID:         sessionID,
+			BoardID:           board.ID,
+			TicketID:          &ticket.ID,
+			TicketSlug:        ticket.Slug,
+			RolloutSessionID:  t.SessionID,
+			TurnID:            t.TurnID,
+			RequestedModel:    requested,
+			ObservedModel:     t.Model,
+			ObservedModels:    append([]string(nil), t.Models...),
+			TaskCategory:      sess.TaskCategory,
+			Status:            string(t.Status),
+			StartedAt:         unixSecondsPtr(t.StartedAt),
+			EndedAt:           unixSecondsPtr(t.EndedAt),
+			InputTokens:       t.Usage.Input,
+			CachedInputTokens: t.Usage.CachedInput,
+			CacheWriteTokens:  t.Usage.CacheWriteInput,
+			OutputTokens:      t.Usage.Output,
+			ReasoningTokens:   t.Usage.Reasoning,
+			TotalTokens:       t.Usage.Total,
+		}
+		rows = append(rows, row)
+	}
+	if len(rows) == 0 {
+		return
+	}
+	if err := m.store.UpsertWorkerTurns(ctx, rows); err != nil {
+		log.Printf("session %d: persist codex turns: %v", sessionID, err)
+	}
+}
+
+func unixSecondsPtr(t *time.Time) *int64 {
+	if t == nil || t.IsZero() {
+		return nil
+	}
+	v := t.Unix()
+	return &v
 }

@@ -12,7 +12,7 @@ func TestCodexRolloutWatcherExitsAfterTimeout(t *testing.T) {
 	started := time.Now()
 	done := make(chan struct{})
 	go func() {
-		b.watchCodexRolloutWithTiming(func(int64, string, string) {}, "", 0, home, nil, time.Now(), "", timing)
+		b.watchCodexRolloutWithTiming(func(int64, string, string) {}, nil, "", 0, home, nil, time.Now(), "", timing)
 		close(done)
 	}()
 	select {

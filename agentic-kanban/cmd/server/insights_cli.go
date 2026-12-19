@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"math"
 	"sort"
 	"strconv"
 	"strings"
@@ -14,6 +15,59 @@ import (
 
 	"github.com/jmelahman/kanban/internal/client"
 )
+
+type insightsModelMetricsReport struct {
+	SampleSize            int      `json:"sample_size"`
+	ReviewedTickets       int      `json:"reviewed_tickets"`
+	UnreviewedTickets     int      `json:"unreviewed_tickets"`
+	FirstPassApprovals    int      `json:"first_pass_approvals"`
+	FirstPassApprovalRate *float64 `json:"first_pass_approval_rate,omitempty"`
+	ChangesRequested      int      `json:"changes_requested"`
+	ChangesRequestedRate  *float64 `json:"changes_requested_rate,omitempty"`
+	ReviewerTimeouts      int      `json:"reviewer_timeouts"`
+	ReviewerTimeoutRate   *float64 `json:"reviewer_timeout_rate,omitempty"`
+	ActiveTickets         int      `json:"active_tickets"`
+	MedianActiveSeconds   *float64 `json:"median_active_seconds,omitempty"`
+	WaitingTickets        int      `json:"waiting_tickets"`
+	MedianWaitingSeconds  *float64 `json:"median_waiting_seconds,omitempty"`
+	TokenTickets          int      `json:"token_tickets"`
+	TokenCoverage         *float64 `json:"token_coverage,omitempty"`
+	InputTokens           *int64   `json:"input_tokens,omitempty"`
+	CachedInputTokens     *int64   `json:"cached_input_tokens,omitempty"`
+	CacheWriteTokens      *int64   `json:"cache_write_input_tokens,omitempty"`
+	OutputTokens          *int64   `json:"output_tokens,omitempty"`
+	ReasoningTokens       *int64   `json:"reasoning_output_tokens,omitempty"`
+	TotalTokens           *int64   `json:"total_tokens,omitempty"`
+	TokensPerLandedTicket *float64 `json:"tokens_per_landed_ticket,omitempty"`
+	AttributableCostUSD   *float64 `json:"attributable_cost_usd,omitempty"`
+}
+
+type insightsModelCategoryReport struct {
+	TaskCategory string `json:"task_category"`
+	insightsModelMetricsReport
+}
+
+type insightsModelRowReport struct {
+	ObservedModel   string   `json:"observed_model"`
+	RequestedModels []string `json:"requested_models,omitempty"`
+	insightsModelMetricsReport
+	TaskCategories []insightsModelCategoryReport `json:"task_categories"`
+}
+
+type insightsModelEfficiencyReport struct {
+	LandedTickets           int                      `json:"landed_tickets"`
+	TicketsWithTurnEvidence int                      `json:"tickets_with_turn_evidence"`
+	DataCoverage            *float64                 `json:"data_coverage,omitempty"`
+	ReviewedTickets         int                      `json:"reviewed_tickets"`
+	UnreviewedTickets       int                      `json:"unreviewed_tickets"`
+	WaitingTickets          int                      `json:"waiting_tickets"`
+	MedianWaitingSeconds    *float64                 `json:"median_waiting_seconds,omitempty"`
+	MixedModelTickets       int                      `json:"mixed_model_tickets"`
+	MixedModelTurns         int                      `json:"mixed_model_turns"`
+	UnfinishedTickets       int                      `json:"unfinished_tickets"`
+	UnfinishedTurns         int                      `json:"unfinished_turns"`
+	Models                  []insightsModelRowReport `json:"models"`
+}
 
 type insightsReport struct {
 	GeneratedAt time.Time `json:"generated_at"`
@@ -85,7 +139,8 @@ type insightsReport struct {
 			TicketSlugs []string `json:"ticket_slugs"`
 		} `json:"exceptions"`
 	} `json:"efficiency"`
-	Workforce struct {
+	ModelEfficiency insightsModelEfficiencyReport `json:"model_efficiency"`
+	Workforce       struct {
 		WorkerSeconds   int64   `json:"worker_seconds"`
 		WorkerHours     float64 `json:"worker_hours"`
 		SessionsStarted int     `json:"sessions_started"`
@@ -257,6 +312,7 @@ func formatInsights(w io.Writer, r insightsReport) {
 			ex.Metric, formatEfficiencyValue(ex.Metric, ex.Baseline), formatEfficiencyValue(ex.Metric, ex.Current),
 			ex.BaselineN, ex.CurrentN, formatEfficiencyValue(ex.Metric, ex.Delta), slugs)
 	}
+	formatModelEfficiency(tw, r.ModelEfficiency)
 	fmt.Fprintf(tw, "Worker-hours\t%.2fh (%d started, %d stopped)\n",
 		r.Workforce.WorkerHours, r.Workforce.SessionsStarted, r.Workforce.SessionsStopped)
 	for _, h := range r.Workforce.Harnesses {
@@ -308,4 +364,64 @@ func formatTokens(n int64) string {
 		return fmt.Sprintf("%.1fK", float64(n)/1_000)
 	}
 	return strconv.FormatInt(n, 10)
+}
+
+func formatModelEfficiency(tw *tabwriter.Writer, me insightsModelEfficiencyReport) {
+	rate := func(p *float64) string {
+		if p == nil {
+			return "n/a"
+		}
+		return fmt.Sprintf("%.1f%%", *p*100)
+	}
+	medianText := func(sec *float64, n int) string {
+		if sec == nil {
+			return "n/a"
+		}
+		return fmt.Sprintf("%s (n=%d)", formatSeconds(*sec), n)
+	}
+	coverage := "n/a"
+	if me.DataCoverage != nil {
+		coverage = fmt.Sprintf("%.1f%%", *me.DataCoverage*100)
+	}
+	fmt.Fprintf(tw, "Model coverage\t%d/%d landed tickets with turn evidence (%s), %d unreviewed\n",
+		me.TicketsWithTurnEvidence, me.LandedTickets, coverage, me.UnreviewedTickets)
+	fmt.Fprintf(tw, "Model exclusions\t%d mixed-model tickets (%d mixed turns), %d unfinished tickets (%d turns in window)\n",
+		me.MixedModelTickets, me.MixedModelTurns, me.UnfinishedTickets, me.UnfinishedTurns)
+	if me.MedianWaitingSeconds != nil {
+		fmt.Fprintf(tw, "Model waiting\t%s (n=%d)\n", formatSeconds(*me.MedianWaitingSeconds), me.WaitingTickets)
+	}
+	formatModelMetrics := func(prefix string, m insightsModelMetricsReport) {
+		fmt.Fprintf(tw, "%s\t%d landed (reviewed %d, unreviewed %d), first-pass %s (%d/%d), changes %s (%d/%d), timeout %s (%d/%d)\n",
+			prefix, m.SampleSize, m.ReviewedTickets, m.UnreviewedTickets,
+			rate(m.FirstPassApprovalRate), m.FirstPassApprovals, m.ReviewedTickets,
+			rate(m.ChangesRequestedRate), m.ChangesRequested, m.ReviewedTickets,
+			rate(m.ReviewerTimeoutRate), m.ReviewerTimeouts, m.ReviewedTickets)
+		fmt.Fprintf(tw, "%s active/waiting\t%s / %s\n", prefix,
+			medianText(m.MedianActiveSeconds, m.ActiveTickets),
+			medianText(m.MedianWaitingSeconds, m.WaitingTickets))
+		tokenCoverage := "n/a"
+		if m.TokenCoverage != nil {
+			tokenCoverage = fmt.Sprintf("%.1f%%", *m.TokenCoverage*100)
+		}
+		perTicket := "n/a"
+		if m.TokensPerLandedTicket != nil {
+			perTicket = formatTokens(int64(math.Round(*m.TokensPerLandedTicket)))
+		}
+		cost := "unavailable"
+		if m.AttributableCostUSD != nil {
+			cost = fmt.Sprintf("$%.2f/ticket", *m.AttributableCostUSD)
+		}
+		fmt.Fprintf(tw, "%s tokens\t%s/ticket (coverage %s, %d token-covered tickets; attributable cost %s)\n",
+			prefix, perTicket, tokenCoverage, m.TokenTickets, cost)
+	}
+	for _, m := range me.Models {
+		prefix := "Model " + m.ObservedModel
+		if len(m.RequestedModels) > 0 {
+			prefix += " [requested " + strings.Join(m.RequestedModels, ", ") + "]"
+		}
+		formatModelMetrics(prefix, m.insightsModelMetricsReport)
+		for _, c := range m.TaskCategories {
+			formatModelMetrics(prefix+" / "+c.TaskCategory, c.insightsModelMetricsReport)
+		}
+	}
 }

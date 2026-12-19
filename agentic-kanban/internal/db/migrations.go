@@ -35,6 +35,7 @@ var migrations = []migration{
 	{name: "add session worktree cleaned", apply: addSessionWorktreeCleaned},
 	{name: "add session model", apply: addSessionModel},
 	{name: "add ticket labels reporter", apply: addTicketLabelsReporter},
+	{name: "add worker turns", apply: addWorkerTurns},
 }
 
 // addSessionWorktreeCleaned marks sessions whose worktree was removed after
@@ -398,6 +399,77 @@ func applyMigration(db *sql.DB, m migration, version int) (bool, error) {
 func setUserVersion(tx *sql.Tx, version int) error {
 	if _, err := tx.Exec(fmt.Sprintf("PRAGMA user_version = %d", version)); err != nil {
 		return fmt.Errorf("set schema version %d: %w", version, err)
+	}
+	return nil
+}
+
+// addWorkerTurns creates the durable per-turn Codex evidence table and adds
+// sessions.task_category (the ticket's category label snapshotted at dispatch).
+// worker_turns deliberately has no foreign key to sessions/tickets/boards:
+// turn evidence is history that must survive session deletion, worktree
+// cleanup and ticket/board deletion, carrying its own attribution snapshots.
+func addWorkerTurns(tx *sql.Tx) error {
+	if _, err := tx.Exec(`
+CREATE TABLE IF NOT EXISTS worker_turns (
+  id INTEGER PRIMARY KEY,
+  session_id INTEGER NOT NULL,
+  board_id INTEGER NOT NULL,
+  ticket_id INTEGER,
+  ticket_slug TEXT,
+  rollout_session_id TEXT,
+  turn_id TEXT NOT NULL,
+  requested_model TEXT,
+  observed_model TEXT,
+  observed_models TEXT,
+  task_category TEXT,
+  status TEXT NOT NULL,
+  started_at INTEGER,
+  ended_at INTEGER,
+  input_tokens INTEGER,
+  cached_input_tokens INTEGER,
+  cache_write_input_tokens INTEGER,
+  output_tokens INTEGER,
+  reasoning_output_tokens INTEGER,
+  total_tokens INTEGER,
+  first_seen_at INTEGER NOT NULL DEFAULT (unixepoch()),
+  updated_at INTEGER NOT NULL DEFAULT (unixepoch()),
+  UNIQUE(session_id, turn_id)
+);
+CREATE INDEX IF NOT EXISTS idx_worker_turns_board_started
+  ON worker_turns(board_id, started_at);
+CREATE INDEX IF NOT EXISTS idx_worker_turns_board_ticket
+  ON worker_turns(board_id, ticket_slug);
+CREATE INDEX IF NOT EXISTS idx_worker_turns_model
+  ON worker_turns(observed_model);`); err != nil {
+		return fmt.Errorf("create worker_turns: %w", err)
+	}
+	rows, err := tx.Query(`PRAGMA table_info(sessions)`)
+	if err != nil {
+		return fmt.Errorf("inspect sessions: %w", err)
+	}
+	exists := false
+	for rows.Next() {
+		var cid, notnull, pk int
+		var name, ctype string
+		var dflt sql.NullString
+		if err := rows.Scan(&cid, &name, &ctype, &notnull, &dflt, &pk); err != nil {
+			rows.Close()
+			return fmt.Errorf("inspect sessions: %w", err)
+		}
+		if name == "task_category" {
+			exists = true
+		}
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return fmt.Errorf("inspect sessions: %w", err)
+	}
+	rows.Close()
+	if exists {
+		return nil
+	}
+	if _, err := tx.Exec(`ALTER TABLE sessions ADD COLUMN task_category TEXT`); err != nil {
+		return fmt.Errorf("add sessions.task_category: %w", err)
 	}
 	return nil
 }

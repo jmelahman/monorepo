@@ -90,6 +90,10 @@ type Session struct {
 	// to use the configured worker model. Written only by UpdateSessionModel;
 	// UpsertSession leaves it alone.
 	Model string `json:"model,omitempty"`
+	// TaskCategory is the ticket's category label snapshotted when its worker
+	// is dispatched, or "" before the first dispatch. Written only by
+	// UpdateSessionTaskCategory; UpsertSession leaves it alone.
+	TaskCategory string `json:"task_category,omitempty"`
 	// WorkspaceFolder is the container path the agent's working directory was
 	// created at, snapshotted at spawn time. Empty on sessions started before
 	// the column existed; read it through WorkspaceDir.
@@ -102,6 +106,35 @@ type Session struct {
 	// "prompt-blocked", "exited"), populated at read time by the API layer and
 	// never persisted to SQLite.
 	Activity string `json:"activity,omitempty"`
+}
+
+// WorkerTurn is one persisted Codex rollout turn attributed to a worker
+// session and its ticket/board. Attribution fields are snapshotted so the
+// evidence survives session deletion and worktree cleanup. It holds only
+// metadata and token counts, never prompts, responses or tool arguments.
+type WorkerTurn struct {
+	ID                int64    `json:"id"`
+	SessionID         int64    `json:"session_id"`
+	BoardID           int64    `json:"board_id"`
+	TicketID          *int64   `json:"ticket_id,omitempty"`
+	TicketSlug        string   `json:"ticket_slug,omitempty"`
+	RolloutSessionID  string   `json:"rollout_session_id,omitempty"`
+	TurnID            string   `json:"turn_id"`
+	RequestedModel    string   `json:"requested_model,omitempty"`
+	ObservedModel     string   `json:"observed_model,omitempty"`
+	ObservedModels    []string `json:"observed_models,omitempty"`
+	TaskCategory      string   `json:"task_category,omitempty"`
+	Status            string   `json:"status"`
+	StartedAt         *int64   `json:"started_at,omitempty"`
+	EndedAt           *int64   `json:"ended_at,omitempty"`
+	InputTokens       *int64   `json:"input_tokens,omitempty"`
+	CachedInputTokens *int64   `json:"cached_input_tokens,omitempty"`
+	CacheWriteTokens  *int64   `json:"cache_write_input_tokens,omitempty"`
+	OutputTokens      *int64   `json:"output_tokens,omitempty"`
+	ReasoningTokens   *int64   `json:"reasoning_output_tokens,omitempty"`
+	TotalTokens       *int64   `json:"total_tokens,omitempty"`
+	FirstSeenAt       int64    `json:"first_seen_at"`
+	UpdatedAt         int64    `json:"updated_at"`
 }
 
 // DefaultWorkspaceFolder is the container path sessions used before

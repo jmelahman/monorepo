@@ -36,6 +36,20 @@ func (m *Manager) SetActivityNotifier(fn ActivityNotifier) {
 	m.brokers.mu.Unlock()
 }
 
+// TurnNotifier receives observed per-turn Codex rollout metadata for a worker
+// session. It carries only turn identity, model, timestamps, status and token
+// counts, never prompt/response transcript content.
+type TurnNotifier func(sessionID int64, turns []harness.CodexTurn)
+
+// SetTurnNotifier replaces the manager's default persisted-turn recorder.
+// Tests may use it to observe emitted turns; production leaves the default
+// store-backed recorder in place.
+func (m *Manager) SetTurnNotifier(fn TurnNotifier) {
+	m.brokers.mu.Lock()
+	m.brokers.onTurns = fn
+	m.brokers.mu.Unlock()
+}
+
 // watchesPermission reports whether an agent PTY of harnessID gets a
 // permission watcher.
 func watchesPermission(kind, harnessID string) bool {

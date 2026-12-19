@@ -23,6 +23,7 @@ var expectedTables = []string{
 	"sessions",
 	"task_runs",
 	"tickets",
+	"worker_turns",
 }
 
 func TestOpen_InMemory(t *testing.T) {
