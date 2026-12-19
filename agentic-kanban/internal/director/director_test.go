@@ -753,3 +753,47 @@ func TestCommandResumeHandover(t *testing.T) {
 		}
 	})
 }
+
+func TestAutostartDecision(t *testing.T) {
+	off := false
+	operator := board.Director{Mode: board.ModeOperator}
+	interactive := board.Director{Mode: board.ModeInteractive}
+	optOut := board.Director{Mode: board.ModeOperator, Autostart: &off}
+	for _, tc := range []struct {
+		name string
+		in   autostartInput
+		want autostartAction
+	}{
+		{"enabled director resumes", autostartInput{Saved: true, Enabled: true, Limits: interactive, Ordinary: true}, autostartResume},
+		{"enabled operator director resumes", autostartInput{Saved: true, Enabled: true, Limits: operator, Ordinary: true}, autostartResume},
+		{"autostart false skips a resume", autostartInput{Saved: true, Enabled: true, Limits: optOut, Ordinary: true}, autostartSkip},
+		{"autostart false skips a fresh start", autostartInput{Limits: optOut, Ordinary: true}, autostartSkip},
+		{"already running is not started twice", autostartInput{Saved: true, Enabled: true, Limits: operator, Running: true, Ordinary: true}, autostartSkip},
+		{"running fresh board is not started twice", autostartInput{Limits: operator, Running: true, Ordinary: true}, autostartSkip},
+		{"paused starts nothing", autostartInput{Saved: true, Enabled: true, Limits: operator, Paused: true, Ordinary: true}, autostartSkip},
+		{"stopped by hand stays stopped", autostartInput{Saved: true, Limits: operator, Ordinary: true}, autostartSkip},
+		{"new operator board starts fresh", autostartInput{Limits: operator, Ordinary: true}, autostartFresh},
+		{"new interactive board waits for a manual start", autostartInput{Limits: interactive, Ordinary: true}, autostartSkip},
+		{"server-kept board is not started fresh", autostartInput{Limits: operator}, autostartSkip},
+		{"project of a running root director is not started fresh", autostartInput{Limits: operator, Ordinary: true, RootRunning: true}, autostartSkip},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := autostartDecision(tc.in); got != tc.want {
+				t.Fatalf("autostartDecision(%+v) = %v, want %v", tc.in, got, tc.want)
+			}
+		})
+	}
+}
+
+func TestAutostartEnabledDefaultsTrue(t *testing.T) {
+	off, on := false, true
+	if !(board.Director{}).AutostartEnabled() {
+		t.Error("unset autostart should default to true")
+	}
+	if !(board.Director{Autostart: &on}).AutostartEnabled() {
+		t.Error("autostart = true should be enabled")
+	}
+	if (board.Director{Autostart: &off}).AutostartEnabled() {
+		t.Error("autostart = false should be disabled")
+	}
+}

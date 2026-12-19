@@ -7,8 +7,10 @@
 // CLI and the board's files. See internal/skills/director and
 // internal/skills/director-operator.
 //
-// It runs in a sandbox that may write only .board/, and does not auto-start
-// on server restart.
+// It runs in a sandbox that may write only .board/. When the server launches,
+// Autostart resumes the directors that were on before a restart or redeploy
+// and starts operator-mode ones, unless board.json sets director.autostart to
+// false.
 package director
 
 import (
@@ -239,7 +241,7 @@ type Director struct {
 	paused  bool
 }
 
-// New returns a Director. Call Restore to start the directors that were on.
+// New returns a Director. Call Autostart to start the directors that were on.
 func New(cfg Config) *Director {
 	io := cfg.AgentIO
 	if io == nil && cfg.Sessions != nil {
@@ -262,29 +264,6 @@ func New(cfg Config) *Director {
 // ptyID keys a director's agent among the session manager's PTYs, which
 // sessions key by their positive ids.
 func ptyID(boardID int64) int64 { return -boardID }
-
-// Restore starts every director that was on when the server last stopped,
-// unless everything is paused.
-func (d *Director) Restore(ctx context.Context) {
-	if d.Paused() {
-		return
-	}
-	entries, err := os.ReadDir(d.cfg.StateDir)
-	if err != nil {
-		return
-	}
-	for _, e := range entries {
-		id, err := strconv.ParseInt(trimExt(e.Name()), 10, 64)
-		if err != nil {
-			continue
-		}
-		if st := d.load(id); st.Enabled {
-			if _, err := d.Start(ctx, id); err != nil {
-				log.Printf("director: board %d: %v", id, err)
-			}
-		}
-	}
-}
 
 // Start starts the board's director. Starting one that's running only marks it
 // on. While everything is paused, starts are refused.

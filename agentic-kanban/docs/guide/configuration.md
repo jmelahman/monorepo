@@ -203,6 +203,10 @@ Most keys merge one at a time: a key in the user file replaces the same key in t
 - `[sandbox].binds` and `ro_binds` are **appended**, project entries first. `[sandbox.env]` merges per variable. `[sandbox].enabled`, `profile` and `nix_develop` take the user's value over the project's.
 - `[[task]]` entries merge by `label`. A user entry replaces a project entry with the same label.
 
+## Director autostart
+
+When `kanban serve` launches, it resumes every board's director that was on before it stopped and starts one for each operator-mode board that never had one, in the background once it is listening. A board opts out with `"autostart": false` under `director` in its `.board/board.json`; it defaults to `true`. With `--in-memory` there is no saved director state, so only operator-mode boards get a fresh director. See [Autostart on server launch](/guide/director#autostart-on-server-launch).
+
 ## Server network and HTTP hardening
 
 `kanban serve` and `kanban web` listen on `127.0.0.1:7474` by default. Because the API has no login, an explicit non-loopback `--addr` logs a warning. The HTTP surface also rejects DNS-rebinding and cross-site browser requests:

@@ -58,6 +58,20 @@ kanban pause    # stop all directors; block new workers and auto-review
 kanban resume   # restart the directors and lift the blocks
 ```
 
+### Autostart on server launch
+
+The server starts directors by itself when it launches, so a board keeps running without anyone attaching after a restart or `kanban server deploy`:
+
+- A director that was on when the server stopped is **resumed**: the same conversation, plus, in operator mode, the prompt "The kanban server restarted; carry on." sent to the director itself. Your terminal and the web UI aren't interrupted; reattach whenever you like.
+- An **operator**-mode board whose director has never been started or stopped on this server gets a fresh director.
+- A director you stopped with `kanban director stop` stays stopped, an interactive board that never had a director isn't given one, and nothing starts while everything is paused.
+
+It's idempotent: a director already running is left alone, and a repo-root director already running a project board means that board doesn't get a second one. Directors start in the background after the server is listening, so launch isn't slowed; a director that fails to start is logged and the server keeps running. Worker caps (`max_sessions`, `harness_limits`) still apply to what an autostarted director spawns. To opt a board out, set `director.autostart` to `false` in `.board/board.json`:
+
+```json
+{ "director": { "mode": "operator", "autostart": false } }
+```
+
 While paused, every board's director is stopped (those that were on stay enabled and restart on resume), new worker starts are refused, and automatic peer review doesn't start. The switch is stored in the server's data directory, so it survives server restarts. Workers already running keep working. In the web and native clients, the same switch is in **Settings → director** as **Pause everything** / **Resume everything**.
 
 Inside a session or the director itself, `--board` defaults to `$KANBAN_BOARD_ID`. In the director pane's driver chip, or **Settings → director**, pick the agent it runs on: Claude Code, Antigravity, [Codex](/guide/codex#codex-director) or OpenCode. Switching keeps the conversation of the outgoing agent saved, and the new one picks up from the board's files.

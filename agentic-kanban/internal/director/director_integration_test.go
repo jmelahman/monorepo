@@ -419,7 +419,7 @@ func TestGlobalPauseStopsAndResumesDirectors(t *testing.T) {
 	if !d2.Paused() {
 		t.Fatal("a fresh Director did not remember the global pause")
 	}
-	d2.Restore(ctx)
+	d2.Autostart(ctx)
 	for _, id := range ids {
 		if st, _ := d2.Status(ctx, id); st.Running {
 			t.Fatalf("board %d started while paused after Restore", id)

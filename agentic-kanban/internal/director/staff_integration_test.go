@@ -228,7 +228,7 @@ exec sleep 60
 	// the scout's conversation by id.
 	d2 := director.New(cfg)
 	t.Cleanup(func() { _, _ = d2.Stop(context.Background(), b.ID) })
-	d2.Restore(ctx)
+	d2.Autostart(ctx)
 	launches = waitLaunches(t, argvDir, 3)
 	resumed, ok := launchByArg(launches, "--resume", scoutID)
 	if !ok {

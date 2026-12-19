@@ -414,12 +414,22 @@ func run(addr, dataDirOverride, worktreesDirOverride string, inMemory bool) erro
 	)
 
 	warnNonLoopback(addr)
+	ln, err := net.Listen("tcp", addr)
+	if err != nil {
+		return fmt.Errorf("listen: %w", err)
+	}
 	go func() {
 		log.Printf("kanban listening on %s", addr)
-		if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+		if err := srv.Serve(ln); err != nil && !errors.Is(err, http.ErrServerClosed) {
 			log.Fatalf("listen: %v", err)
 		}
 	}()
+	// The listener is bound, so the directors' CLI calls reach the server.
+	// Starting them is slow (sandboxes, agents), so it runs in the
+	// background and never holds up or fails the launch.
+	autostartCtx, cancelAutostart := context.WithCancel(context.Background())
+	defer cancelAutostart()
+	go autostartDirectors(autostartCtx, directors)
 
 	stop := make(chan os.Signal, 1)
 	signal.Notify(stop, os.Interrupt, syscall.SIGTERM)
@@ -432,6 +442,7 @@ func run(addr, dataDirOverride, worktreesDirOverride string, inMemory bool) erro
 		log.Println("restarting server to load newly deployed binary")
 	}
 
+	cancelAutostart()
 	cancelRequests()
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
@@ -442,6 +453,17 @@ func run(addr, dataDirOverride, worktreesDirOverride string, inMemory bool) erro
 		return restartError{}
 	}
 	return nil
+}
+
+// autostartDirectors starts the boards' directors after launch. A panic is
+// logged rather than taking the server down.
+func autostartDirectors(ctx context.Context, directors *director.Director) {
+	defer func() {
+		if rec := recover(); rec != nil {
+			log.Printf("director: autostart panicked: %v", rec)
+		}
+	}()
+	directors.Autostart(ctx)
 }
 
 func newServeHTTPServer(addr string, handler http.Handler, protocols *http.Protocols, baseCtx context.Context) *http.Server {
