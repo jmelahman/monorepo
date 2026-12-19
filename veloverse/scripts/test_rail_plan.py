@@ -53,6 +53,42 @@ def test_min_run_drops_short_runs():
     assert len(rail_plan.plan_rail_runs(stations)) == 1
 
 
+def test_side_flip_splits_runs_before_min_run_length():
+    def side_station(k, side):
+        st = _station(k)
+        st["sea_side"] = side
+        return st
+
+    # A long +1 shoulder followed by a short -1 stub: the stub must not ride along on the long
+    # run (old behaviour) and is dropped only after the split, leaving the long run intact.
+    stations = [side_station(i, 1.0) for i in range(5)] + [
+        side_station(5 + i, -1.0) for i in range(3)
+    ]
+    runs = rail_plan.plan_rail_runs(stations)
+    assert [[s["k"] for s in r] for r in runs] == [[0, 1, 2, 3, 4]]
+
+    # Two real shoulders each get their own run and endpoints.
+    stations = [side_station(i, 1.0) for i in range(5)] + [
+        side_station(5 + i, -1.0) for i in range(5)
+    ]
+    runs = rail_plan.plan_rail_runs(stations)
+    assert [[s["k"] for s in r] for r in runs] == [list(range(5)), list(range(5, 10))]
+    assert {s["sea_side"] for s in runs[0]} == {1.0}
+    assert {s["sea_side"] for s in runs[1]} == {-1.0}
+
+
+def test_side_flip_splits_even_across_a_bridged_soft_hole():
+    st_a = _station(0)
+    st_a["sea_side"] = 1.0
+    soft = _station(1, soft=True)
+    soft["sea_side"] = -1.0
+    st_b = _station(2)
+    st_b["sea_side"] = 1.0
+    stations = [st_a, soft, st_b]
+    runs = rail_plan.plan_rail_runs(stations, min_panels=1)
+    assert [[s["k"] for s in r] for r in runs] == [[0], [1], [2]]
+
+
 def test_edge_soft_holes_are_not_bridged():
     stations = [_station(0, soft=True), *_ok(1, 4), _station(5, soft=True)]
     runs = rail_plan.plan_rail_runs(stations)
@@ -165,8 +201,12 @@ def test_terminal_placements_follow_each_boundary_panel_on_a_bend():
     assert far["yaw"] == 310.0 and far["pitch"] == -6.0
 
 
-def _qa_case(curved=True, reversed_run=False):
-    """Build a features.json/routes.json pair with one clean two-ended rail run."""
+def _qa_case(curved=True, reversed_run=False, side_flip=None, merged_bug=False):
+    """Build a features.json/routes.json pair with clean two-ended rail run(s).
+
+    side_flip=N flips the shoulder after N stations; merged_bug emits terminals for the old
+    merged single-run layout so QA must detect the missing inner ends.
+    """
     line = []
     stations = []
     for k in range(80):
@@ -177,7 +217,7 @@ def _qa_case(curved=True, reversed_run=False):
         else:
             x, y = float(k), 0.0
         line.append([x, y, 10.0 + 0.02 * k])
-    for station in range(10, 61, 3):
+    for j, station in enumerate(range(10, 61, 3)):
         st = {"px": line[station][0], "py": line[station][1], "pz": line[station][2]}
         if curved:
             yaw = math.degrees(
@@ -187,13 +227,12 @@ def _qa_case(curved=True, reversed_run=False):
             )
         else:
             yaw = 0.0
-        st.update(
-            gx=st["px"],
-            gy=st["py"],
-            yaw=yaw,
-            road_pitch=1.0,
-            sea_side=-1 if reversed_run else 1,
-        )
+        side = -1 if reversed_run else 1
+        if side_flip is not None and j >= side_flip:
+            side = -side
+        nx, ny = -math.sin(math.radians(yaw)), math.cos(math.radians(yaw))
+        gx, gy = st["px"] + nx * side * 3.65, st["py"] + ny * side * 3.65
+        st.update(gx=gx, gy=gy, yaw=yaw, road_pitch=1.0, sea_side=side)
         stations.append(st)
     yaw_of = lambda s: rail_plan.rail_yaw(s["yaw"], s["sea_side"])  # noqa: E731
     pitch_of = lambda s: rail_plan.rail_pitch(s["road_pitch"], s["sea_side"])  # noqa: E731
@@ -212,22 +251,27 @@ def _qa_case(curved=True, reversed_run=False):
                 0.0,
             ]
         )
-    ends = rail_plan.terminal_placements(stations, yaw_of, pitch_of)
-    for end, mesh in (("tip", "pch_rail_terminal"), ("far", "pch_rail_terminal_nose")):
-        p = ends[end]
-        items.append(
-            [
-                "PCHCoast",
-                mesh,
-                p["x"] * 100.0,
-                p["y"] * 100.0,
-                p["z"] * 100.0,
-                p["yaw"],
-                1.0,
-                p["pitch"],
-                0.0,
-            ]
-        )
+    if side_flip is not None and not merged_bug:
+        groups = [stations[:side_flip], stations[side_flip:]]
+    else:
+        groups = [stations]
+    for group in groups:
+        ends = rail_plan.terminal_placements(group, yaw_of, pitch_of)
+        for end, mesh in (("tip", "pch_rail_terminal"), ("far", "pch_rail_terminal_nose")):
+            p = ends[end]
+            items.append(
+                [
+                    "PCHCoast",
+                    mesh,
+                    p["x"] * 100.0,
+                    p["y"] * 100.0,
+                    p["z"] * 100.0,
+                    p["yaw"],
+                    1.0,
+                    p["pitch"],
+                    0.0,
+                ]
+            )
     features = {"items": items}
     routes = {"island": line}
     tmp = tempfile.mkdtemp()
@@ -250,6 +294,27 @@ def test_qa_accepts_both_ends_on_curved_and_reversed_runs():
         assert stats["missing_terminal_ends"] == 0
         assert stats["misoriented_terminals"] == 0
         assert stats["extra_terminals"] == 0
+
+
+def test_qa_detects_side_flip_runs_and_requires_both_ends_independently():
+    # Curved and straight routes with a shoulder swap mid-route: each physical run needs its
+    # own two oriented terminals, detected from panel geometry alone.
+    for curved in (False, True):
+        fp, rp, _ = _qa_case(curved=curved, side_flip=8)
+        stats = qa_guardrails.analyze(fp, rp)
+        assert stats["runs"] == 2
+        assert stats["terminals"] == 4
+        assert stats["terminal_tips"] == 2 and stats["terminal_fars"] == 2
+        assert stats["terminal_ends"] == 4 and stats["terminal_runs"] == 2
+        assert stats["missing_terminal_ends"] == 0
+        assert stats["misoriented_terminals"] == 0
+        assert stats["extra_terminals"] == 0
+
+        # Old layout emitted only the merged run's two ends; QA must flag the missing inner ends.
+        fp_bad, rp_bad, _ = _qa_case(curved=curved, side_flip=8, merged_bug=True)
+        bad = qa_guardrails.analyze(fp_bad, rp_bad)
+        assert bad["runs"] == 2
+        assert bad["missing_terminal_ends"] > 0
 
 
 def test_qa_flags_missing_misoriented_and_extra_terminals():

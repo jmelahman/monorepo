@@ -16,12 +16,13 @@ import os
 import statistics
 import sys
 
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import rail_plan
-
 RAIL_GROUP = "PCHCoast"
 RAIL_MESH = "xb1icckdw"  # the two Megascans modular guardrail panel meshes
-RUN_GAP_M = 4.5  # panels on a 3 m pitch; more than this starts a new run
+# The QA groups runs from panel geometry alone (never the planner): a normal panel pitch is
+# about 3 m, while swapping shoulders jumps ~8 m across the road and flips panel yaw ~180 deg.
+PANEL_GAP_M = 4.0  # physical gap between consecutive panel origins that starts a new run
+PANEL_YAW_FLIP_DEG = 120.0  # yaw jump between consecutive panels that starts a new run
+RAIL_POST_OFFSET_M = 3.445  # baked post local +X offset on a guardrail panel mesh
 TERMINAL_POS_M = 0.45  # expected terminal placement tolerance (mesh origin to item point)
 TERMINAL_ANGLE_DEG = 6.0  # yaw/pitch orientation tolerance for each terminal end
 GAP_BINS = (0.0, 3.0, 10.0, 30.0, 100.0, 300.0, float("inf"))
@@ -69,6 +70,39 @@ def _build_grid(line):
     for i, p in enumerate(line):
         key = (math.floor(p[0] / GRID_CELL), math.floor(p[1] / GRID_CELL))
         _GRID.setdefault(key, []).append(i)
+
+
+def _expected_terminals(run):
+    """Expected tip/far placements (metres/degrees) from a run's boundary panel geometry."""
+    first = run[0]
+    if len(run) > 1:
+        ux, uy = math.cos(math.radians(first["yaw"])), math.sin(math.radians(first["yaw"]))
+        nxt = run[1]
+        dot = ux * (nxt["x"] - first["x"]) + uy * (nxt["y"] - first["y"])
+    else:
+        dot = 0.0
+    if dot >= 0.0:
+        tip_panel, far_panel = first, run[-1]
+    else:
+        tip_panel, far_panel = run[-1], first
+
+    tip = {
+        "x": tip_panel["x"],
+        "y": tip_panel["y"],
+        "z": tip_panel["z"],
+        "yaw": tip_panel["yaw"] % 360.0,
+        "pitch": tip_panel["pitch"],
+    }
+    ux = math.cos(math.radians(far_panel["yaw"]))
+    uy = math.sin(math.radians(far_panel["yaw"]))
+    far = {
+        "x": far_panel["x"] + ux * RAIL_POST_OFFSET_M,
+        "y": far_panel["y"] + uy * RAIL_POST_OFFSET_M,
+        "z": far_panel["z"] + math.sin(math.radians(far_panel["pitch"])) * RAIL_POST_OFFSET_M,
+        "yaw": (far_panel["yaw"] + 180.0) % 360.0,
+        "pitch": -far_panel["pitch"],
+    }
+    return {"tip": tip, "far": far}
 
 
 def analyze(features_path, routes_path):
@@ -130,7 +164,13 @@ def analyze(features_path, routes_path):
 
     runs = []
     for panel in panels:
-        if not runs or panel["station"] - runs[-1][-1]["station"] > RUN_GAP_M:
+        if not runs:
+            runs.append([panel])
+            continue
+        prev = runs[-1][-1]
+        gap = math.hypot(panel["x"] - prev["x"], panel["y"] - prev["y"])
+        yaw_flip = abs((panel["yaw"] - prev["yaw"] + 180.0) % 360.0 - 180.0)
+        if gap > PANEL_GAP_M or yaw_flip > PANEL_YAW_FLIP_DEG:
             runs.append([panel])
         else:
             runs[-1].append(panel)
@@ -156,31 +196,16 @@ def analyze(features_path, routes_path):
                 break
     labels = ("0-3", "3-10", "10-30", "30-100", "100-300", "300+")
 
-    # Every run must have both exposed ends terminated in the correct local orientation: the
-    # free-tip final post/nose at local x=0 and the far nose anchored to the boundary panel's
-    # baked post, placed from the boundary panel's local yaw/pitch (curved/reversed safe).
-    def yaw_of(st):
-        return st["panel"]["yaw"]
-
-    def pitch_of(st):
-        return st["panel"]["pitch"]
-
+    # Every independent physical run must have both exposed ends terminated in the correct
+    # local orientation. Compute the expected placements here from the boundary panels' own
+    # transforms and the panel's baked post offset, without reusing the planner.
     matched = [False] * len(terminals)
     missing_ends = 0
     misoriented_ends = 0
     matched_ends = 0
     terminal_runs = 0
     for run in runs:
-        synthetic = [
-            {
-                "panel": panel,
-                "gx": panel["x"],
-                "gy": panel["y"],
-                "pz": panel["z"] - rail_plan.RAIL_DZ,
-            }
-            for panel in run
-        ]
-        expected = rail_plan.terminal_placements(synthetic, yaw_of, pitch_of)
+        expected = _expected_terminals(run)
         run_ok = True
         for end in ("tip", "far"):
             exp = expected[end]

@@ -24,8 +24,9 @@ def plan_rail_runs(stations, min_panels=MIN_RAIL_PANELS, bridge_k=GAP_BRIDGE_K):
 
     A hole made only of soft failures is bridged when it is at most `bridge_k` stations long
     and lies strictly between two valid stations. Hard failures are never bridged, soft holes
-    at a run edge are not filled, and runs shorter than `min_panels` are dropped.
-    Returns a list of runs (each a list of station mappings, in input order).
+    at a run edge are not filled. Stations with a sea_side split the run whenever the shoulder
+    changes; that split happens before the `min_panels` filter. Runs shorter than `min_panels`
+    are then dropped. Returns a list of runs (each a list of station mappings, in input order).
     """
     kinds = []
     for s in stations:
@@ -53,13 +54,28 @@ def plan_rail_runs(stations, min_panels=MIN_RAIL_PANELS, bridge_k=GAP_BRIDGE_K):
     runs, cur = [], []
     for k, s in zip(keep, stations, strict=True):
         if k:
+            # A shoulder change is a hard physical break: the opposite side's panels face
+            # back along the road, so never let them share a run (or bridge across the swap).
+            if cur and not _same_sea_side(cur[-1], s):
+                runs.append(cur)
+                cur = []
             cur.append(s)
         elif cur:
             runs.append(cur)
             cur = []
     if cur:
         runs.append(cur)
+    # Apply the minimum run length after every side split, so a short opposite-shoulder stub
+    # cannot ride on a long run and a real run keeps its own endpoints.
     return [run for run in runs if len(run) >= min_panels]
+
+
+def _same_sea_side(a, b):
+    """True when two stations sit on the same shoulder (legacy side-less stations match)."""
+    sa, sb = a.get("sea_side"), b.get("sea_side")
+    if sa is None or sb is None:
+        return True
+    return (sa > 0.0) == (sb > 0.0)
 
 
 def rail_yaw(road_yaw, sea_side):
