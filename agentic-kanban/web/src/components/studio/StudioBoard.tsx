@@ -305,11 +305,14 @@ function StudioBoardCard({
           : "border-border bg-surface text-fg-soft hover:border-border-strong hover:bg-surface-2 hover:text-fg"
       }`}
     >
-      <TicketCardTitle
-        title={ticket.title}
-        className="line-clamp-3 break-words text-[14px] leading-snug font-normal"
-      />
-      {((ticket.labels?.length ?? 0) > 0 || ticket.reporter) && (
+      <div className="flex w-full items-start gap-2">
+        <TicketCardTitle
+          title={ticket.title}
+          className="min-w-0 flex-1 line-clamp-3 break-words text-[14px] leading-snug font-normal"
+        />
+        {badge && <TicketCardBadge badge={badge} />}
+      </div>
+      {(ticket.labels?.length ?? 0) > 0 && (
         <div className="flex flex-wrap items-center gap-1.5 font-mono text-[10px] tracking-[0.04em] text-fg-dim">
           {(ticket.labels ?? []).map((l) => (
             <span
@@ -320,23 +323,28 @@ function StudioBoardCard({
               {l}
             </span>
           ))}
-          {ticket.reporter && (
-            <span data-ticket-reporter className="ml-auto truncate normal-case">
-              {ticket.reporter}
-            </span>
-          )}
         </div>
       )}
-      {(projectLabel || badge) && (
-        <div className="flex w-full items-center gap-2.5 font-mono text-[12px] font-medium tracking-[0.03em]">
+      {(projectLabel || ticket.reporter) && (
+        <div className="flex w-full items-center gap-2.5">
           {projectLabel ? (
-            <span className="min-w-0 flex-1 truncate text-left text-fg-dim" data-card-project>
+            <span
+              className="min-w-0 flex-1 truncate text-left font-mono text-[12px] font-medium tracking-[0.03em] text-fg-dim"
+              data-card-project
+            >
               {projectLabel}
             </span>
           ) : (
             <span className="flex-1" />
           )}
-          {badge && <TicketCardBadge badge={badge} />}
+          {ticket.reporter && (
+            <span
+              data-ticket-reporter
+              className="ml-auto truncate font-mono text-[10px] tracking-[0.04em] text-fg-dim normal-case"
+            >
+              {`by ${ticket.reporter}`}
+            </span>
+          )}
         </div>
       )}
     </button>
