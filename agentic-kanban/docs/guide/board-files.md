@@ -135,7 +135,7 @@ kanban files attach coast-descent out/stills/coast.png --kind still \
 - Click the still to pin a note there. It's saved as a note with `on` and `x`, `y`, and shows as a numbered dot, with the numbered notes listed under the still. `kanban files note coast-descent "Too dark here" --on /abs/path/coast.png --at 0.4,0.7` does the same from the CLI. `--on` must match the attachment's `path` exactly, as `kanban files show --json` prints it. A note with `--on` but no `--at` isn't shown on the still.
 - While the ticket has an open question, clicking the still answers it with `Use <group>` instead.
 
-The **Progress** view lines up every captioned image attachment on the board, including archived tickets', by caption: each caption is a shot, and its stills, oldest first, form a timeline you can step through. Give the same shot the same caption every time you attach it.
+The **Progress** view lines up every captioned image attachment on the board, including archived tickets', by caption: each caption is a shot, and its stills, oldest first, form a timeline you can step through. The native client opens Progress on a grid of every shot's first and latest still side by side, both fitted whole into the same 16:9 box; click a shot to step through its timeline. Give the same shot the same caption every time you attach it.
 
 ## Labs
 

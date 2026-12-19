@@ -1,7 +1,6 @@
 use crate::api::{attachment_path, ProgressStill};
 use crate::protocol::project_boards_for;
-use crate::ui::widgets::studio_dropdown;
-use crate::ui::{sync_dropdown_model, ProgressThumbKey, StudioWindow, TopView};
+use crate::ui::{ProgressThumbKey, StudioWindow, TopView};
 use gtk4::prelude::*;
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -77,10 +76,105 @@ pub fn format_short_date(iso: &str) -> String {
     format!("{month_name} {day}, {year}")
 }
 
+/// One still in the overview grid, keyed for change detection.
+fn thumb_key(item: &BoardProgressStill, idx: usize, is_current: bool) -> ProgressThumbKey {
+    ProgressThumbKey {
+        board_id: item.board_id,
+        slug: item.still.slug.clone(),
+        index: item.still.index,
+        version: version_label(&item.still, idx),
+        title: item.still.title.clone(),
+        is_current,
+    }
+}
+
+/// A camera's first and latest still, as one row of the overview grid.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct ProgressPairKey {
+    pub key: String,
+    pub label: String,
+    pub versions: usize,
+    /// The first version, or `None` when the camera has only one still.
+    pub before: Option<ProgressThumbKey>,
+    /// The latest version.
+    pub after: ProgressThumbKey,
+}
+
+/// Builds one before|after pair per camera: its first still against its
+/// latest. A camera with a single still has no `before`.
+pub(super) fn camera_pairs(groups: &[CaptionGroup]) -> Vec<ProgressPairKey> {
+    groups
+        .iter()
+        .filter_map(|g| {
+            let last_idx = g.items.len().checked_sub(1)?;
+            let after = thumb_key(&g.items[last_idx], last_idx, false);
+            let before = (last_idx > 0).then(|| thumb_key(&g.items[0], 0, false));
+            Some(ProgressPairKey {
+                key: g.key.clone(),
+                label: g.label.clone(),
+                versions: g.items.len(),
+                before,
+                after,
+            })
+        })
+        .collect()
+}
+
+/// How every Progress still is fitted into its box. Before and after sit in
+/// boxes of the same 16:9 size, so they only compare fairly if neither is
+/// cropped: `Cover` zooms whichever still's aspect ratio differs more.
+/// See REGRESSIONS.md: "Progress stills must not crop to fill their box".
+pub(super) const STILL_FIT: gtk4::ContentFit = gtk4::ContentFit::Contain;
+
+/// A 16:9 box that letterboxes a still inside it.
+struct StillBox {
+    root: gtk4::AspectFrame,
+    overlay: gtk4::Overlay,
+    picture: gtk4::Picture,
+}
+
+/// Builds a 16:9 still box whose size comes from `width`×`height` alone. The
+/// picture is an overlay child, which `Overlay` leaves out of its measurement:
+/// as the main child, a `Picture`'s natural size follows its image, so two
+/// stills of different shapes would get boxes of different sizes.
+fn still_box(width: i32, height: i32) -> StillBox {
+    let sizer = gtk4::Box::builder()
+        .width_request(width)
+        .height_request(height)
+        .build();
+    let picture = gtk4::Picture::builder()
+        .can_shrink(true)
+        .content_fit(STILL_FIT)
+        .halign(gtk4::Align::Fill)
+        .valign(gtk4::Align::Fill)
+        .build();
+    let overlay = gtk4::Overlay::builder()
+        .child(&sizer)
+        .overflow(gtk4::Overflow::Hidden)
+        .css_classes(["still-frame"])
+        .build();
+    overlay.add_overlay(&picture);
+    let root = gtk4::AspectFrame::builder()
+        .ratio(16.0 / 9.0)
+        .obey_child(false)
+        .xalign(0.5)
+        .yalign(0.0)
+        .hexpand(true)
+        .child(&overlay)
+        .build();
+    StillBox {
+        root,
+        overlay,
+        picture,
+    }
+}
+
 pub struct ProgressWidgets {
     pub root: gtk4::Stack,
+    pub grid_count_label: gtk4::Label,
+    pub pairs_box: gtk4::FlowBox,
+    pub back_btn: gtk4::Button,
     pub title_label: gtk4::Label,
-    pub camera_dropdown: gtk4::DropDown,
     pub stage_picture: gtk4::Picture,
     pub stage_badge: gtk4::Label,
     pub stage_empty_label: gtk4::Label,
@@ -96,17 +190,7 @@ pub struct ProgressWidgets {
     pub thumbs_box: gtk4::FlowBox,
 }
 
-pub fn build_progress_page() -> ProgressWidgets {
-    let root = gtk4::Stack::builder()
-        .transition_type(gtk4::StackTransitionType::None)
-        .hhomogeneous(false)
-        .vhomogeneous(false)
-        .hexpand(true)
-        .vexpand(true)
-        .css_classes(["pane-progress"])
-        .build();
-
-    // Graceful empty state
+fn build_empty_state() -> gtk4::Box {
     let empty_outer = gtk4::Box::builder()
         .orientation(gtk4::Orientation::Vertical)
         .halign(gtk4::Align::Center)
@@ -155,8 +239,80 @@ pub fn build_progress_page() -> ProgressWidgets {
     empty_outer.append(&empty_desc);
     empty_outer.append(&empty_hint);
     empty_outer.append(&empty_cmd);
+    empty_outer
+}
 
-    // Populated content view
+fn screen_header(title: &gtk4::Label, subtitle: &str) -> gtk4::Box {
+    let header_row = gtk4::Box::builder()
+        .orientation(gtk4::Orientation::Horizontal)
+        .spacing(14)
+        .valign(gtk4::Align::Center)
+        .build();
+    let subtitle_label = gtk4::Label::builder()
+        .label(subtitle)
+        .css_classes(["screen-subtitle"])
+        .halign(gtk4::Align::Start)
+        .build();
+    header_row.append(title);
+    header_row.append(&subtitle_label);
+    header_row
+}
+
+fn scroll_page(child: &impl IsA<gtk4::Widget>) -> gtk4::ScrolledWindow {
+    gtk4::ScrolledWindow::builder()
+        .hexpand(true)
+        .vexpand(true)
+        .hscrollbar_policy(gtk4::PolicyType::Never)
+        .child(child)
+        .build()
+}
+
+pub fn build_progress_page() -> ProgressWidgets {
+    let root = gtk4::Stack::builder()
+        .transition_type(gtk4::StackTransitionType::None)
+        .hhomogeneous(false)
+        .vhomogeneous(false)
+        .hexpand(true)
+        .vexpand(true)
+        .css_classes(["pane-progress"])
+        .build();
+
+    // Overview: every camera's before|after pair at once.
+    let grid_content = gtk4::Box::builder()
+        .orientation(gtk4::Orientation::Vertical)
+        .spacing(16)
+        .hexpand(true)
+        .vexpand(true)
+        .css_classes(["progress-content"])
+        .build();
+    let grid_title = gtk4::Label::builder()
+        .label("Progress")
+        .css_classes(["screen-title"])
+        .halign(gtk4::Align::Start)
+        .build();
+    let grid_header = screen_header(&grid_title, "first version | latest, every camera");
+    let grid_spacer = gtk4::Box::builder().hexpand(true).build();
+    let grid_count_label = gtk4::Label::builder()
+        .label("")
+        .css_classes(["mono", "text-dim"])
+        .build();
+    grid_header.append(&grid_spacer);
+    grid_header.append(&grid_count_label);
+
+    let pairs_box = gtk4::FlowBox::builder()
+        .selection_mode(gtk4::SelectionMode::None)
+        .homogeneous(true)
+        .min_children_per_line(1)
+        .max_children_per_line(4)
+        .column_spacing(16)
+        .row_spacing(16)
+        .valign(gtk4::Align::Start)
+        .build();
+
+    grid_content.append(&grid_header);
+    grid_content.append(&pairs_box);
+
+    // Detail: one camera large, with its whole timeline.
     let content = gtk4::Box::builder()
         .orientation(gtk4::Orientation::Vertical)
         .spacing(16)
@@ -165,35 +321,26 @@ pub fn build_progress_page() -> ProgressWidgets {
         .css_classes(["progress-content"])
         .build();
 
-    // Header row: camera title + subtitle + camera selector dropdown
-    let header_row = gtk4::Box::builder()
-        .orientation(gtk4::Orientation::Horizontal)
-        .spacing(14)
-        .valign(gtk4::Align::Center)
+    let back_btn = gtk4::Button::builder()
+        .label("← All cameras")
+        .css_classes(["studio-btn"])
+        .tooltip_text("Back to every camera's before | after")
         .build();
-
     let title_label = gtk4::Label::builder()
         .label("Progress")
         .css_classes(["screen-title"])
         .halign(gtk4::Align::Start)
         .build();
-
-    let subtitle_label = gtk4::Label::builder()
-        .label("the same camera, every version")
-        .css_classes(["screen-subtitle"])
-        .halign(gtk4::Align::Start)
+    let header_row = gtk4::Box::builder()
+        .orientation(gtk4::Orientation::Horizontal)
+        .spacing(14)
+        .valign(gtk4::Align::Center)
         .build();
-
-    let header_spacer = gtk4::Box::builder().hexpand(true).build();
-
-    let camera_dropdown = studio_dropdown(&["All cameras"]);
-    camera_dropdown.set_tooltip_text(Some("Choose camera"));
-    camera_dropdown.set_visible(false);
-
-    header_row.append(&title_label);
-    header_row.append(&subtitle_label);
-    header_row.append(&header_spacer);
-    header_row.append(&camera_dropdown);
+    header_row.append(&back_btn);
+    header_row.append(&screen_header(
+        &title_label,
+        "the same camera, every version",
+    ));
 
     // Stage row: 16:9 main still on left, metadata + prev/next on right
     let stage_row = gtk4::Box::builder()
@@ -202,12 +349,9 @@ pub fn build_progress_page() -> ProgressWidgets {
         .hexpand(true)
         .build();
 
-    let stage_picture = gtk4::Picture::builder()
-        .can_shrink(true)
-        .content_fit(gtk4::ContentFit::Cover)
-        .hexpand(true)
-        .vexpand(true)
-        .build();
+    let stage = still_box(820, 461);
+    stage.root.set_xalign(0.0);
+    let stage_picture = stage.picture.clone();
 
     let stage_empty_label = gtk4::Label::builder()
         .label("Loading still…")
@@ -224,22 +368,8 @@ pub fn build_progress_page() -> ProgressWidgets {
         .xalign(0.0)
         .build();
 
-    let stage_overlay = gtk4::Overlay::new();
-    stage_overlay.set_child(Some(&stage_picture));
-    stage_overlay.add_overlay(&stage_empty_label);
-    stage_overlay.add_overlay(&stage_badge);
-    stage_overlay.add_css_class("still-frame");
-
-    let stage_aspect = gtk4::AspectFrame::builder()
-        .ratio(16.0 / 9.0)
-        .obey_child(false)
-        .xalign(0.0)
-        .yalign(0.0)
-        .hexpand(true)
-        .width_request(820)
-        .height_request(460)
-        .child(&stage_overlay)
-        .build();
+    stage.overlay.add_overlay(&stage_empty_label);
+    stage.overlay.add_overlay(&stage_badge);
 
     let meta_col = gtk4::Box::builder()
         .orientation(gtk4::Orientation::Vertical)
@@ -300,7 +430,7 @@ pub fn build_progress_page() -> ProgressWidgets {
     meta_col.append(&meta_slug_label);
     meta_col.append(&nav_row);
 
-    stage_row.append(&stage_aspect);
+    stage_row.append(&stage.root);
     stage_row.append(&meta_col);
 
     // Version scrubber row
@@ -348,21 +478,17 @@ pub fn build_progress_page() -> ProgressWidgets {
     content.append(&scrubber_row);
     content.append(&thumbs_box);
 
-    let scroll = gtk4::ScrolledWindow::builder()
-        .hexpand(true)
-        .vexpand(true)
-        .hscrollbar_policy(gtk4::PolicyType::Never)
-        .child(&content)
-        .build();
-
-    root.add_named(&empty_outer, Some("empty"));
-    root.add_named(&scroll, Some("content"));
+    root.add_named(&build_empty_state(), Some("empty"));
+    root.add_named(&scroll_page(&grid_content), Some("grid"));
+    root.add_named(&scroll_page(&content), Some("content"));
     root.set_visible_child_name("empty");
 
     ProgressWidgets {
         root,
+        grid_count_label,
+        pairs_box,
+        back_btn,
         title_label,
-        camera_dropdown,
         stage_picture,
         stage_badge,
         stage_empty_label,
@@ -377,6 +503,43 @@ pub fn build_progress_page() -> ProgressWidgets {
         scrubber_count_label,
         thumbs_box,
     }
+}
+
+/// One side of a pair card: a 16:9 still box with a BEFORE/AFTER tag.
+fn pair_side(tag: &str, item: Option<&ProgressThumbKey>) -> (gtk4::Box, Option<gtk4::Picture>) {
+    let side = gtk4::Box::builder()
+        .orientation(gtk4::Orientation::Vertical)
+        .spacing(6)
+        .hexpand(true)
+        .build();
+    let caption = match item {
+        Some(k) => format!("{tag} · {}", k.version),
+        None => tag.to_string(),
+    };
+    let tag_label = gtk4::Label::builder()
+        .label(&caption)
+        .css_classes(["mono", "progress-pair-tag"])
+        .halign(gtk4::Align::Start)
+        .xalign(0.0)
+        .build();
+    let still = still_box(344, 194);
+    let picture = match item {
+        Some(_) => Some(still.picture.clone()),
+        None => {
+            still.picture.set_visible(false);
+            let none = gtk4::Label::builder()
+                .label("only one version")
+                .css_classes(["mono", "text-dim"])
+                .halign(gtk4::Align::Center)
+                .valign(gtk4::Align::Center)
+                .build();
+            still.overlay.add_overlay(&none);
+            None
+        }
+    };
+    side.append(&tag_label);
+    side.append(&still.root);
+    (side, picture)
 }
 
 impl StudioWindow {
@@ -403,6 +566,16 @@ impl StudioWindow {
         out
     }
 
+    /// Opens one camera large, at its latest version.
+    pub(super) fn open_progress_camera(self: &Rc<Self>, key: Option<String>) {
+        {
+            let mut st = self.state.borrow_mut();
+            st.progress_selected_camera = key;
+            st.progress_selected_version = None;
+        }
+        self.render_progress_page();
+    }
+
     pub(super) fn render_progress_page(self: &Rc<Self>) {
         if self.state.borrow().top_view != TopView::Progress {
             return;
@@ -413,40 +586,123 @@ impl StudioWindow {
             self.progress.root.set_visible_child_name("empty");
             return;
         }
-        self.progress.root.set_visible_child_name("content");
 
-        // Resolve active camera group
-        let active_key = {
+        // A selected camera that still exists opens large; otherwise the grid.
+        let active_idx = {
             let mut st = self.state.borrow_mut();
-            let chosen = st
+            let idx = st
                 .progress_selected_camera
                 .as_deref()
-                .filter(|k| groups.iter().any(|g| g.key == *k))
-                .map(str::to_string)
-                .unwrap_or_else(|| groups[0].key.clone());
-            st.progress_selected_camera = Some(chosen.clone());
-            chosen
+                .and_then(|k| groups.iter().position(|g| g.key == k));
+            if idx.is_none() {
+                st.progress_selected_camera = None;
+                st.progress_selected_version = None;
+            }
+            idx
         };
+        match active_idx {
+            Some(idx) => {
+                self.progress.root.set_visible_child_name("content");
+                self.render_progress_detail(&groups[idx]);
+            }
+            None => {
+                self.progress.root.set_visible_child_name("grid");
+                self.render_progress_grid(&groups);
+            }
+        }
+    }
 
-        // Sync camera dropdown (only replace model when labels change)
-        *self.updating_progress_camera.borrow_mut() = true;
-        let labels: Vec<String> = groups
-            .iter()
-            .map(|g| format!("{} ({})", g.label, g.items.len()))
-            .collect();
-        let keys: Vec<String> = groups.iter().map(|g| g.key.clone()).collect();
-        let active_group_idx = keys.iter().position(|k| k == &active_key).unwrap_or(0);
-        *self.progress_camera_keys.borrow_mut() = keys;
-        sync_dropdown_model(
-            &self.progress.camera_dropdown,
-            &self.progress_camera_labels,
-            labels,
-            active_group_idx as u32,
-        );
-        self.progress.camera_dropdown.set_visible(groups.len() > 1);
-        *self.updating_progress_camera.borrow_mut() = false;
+    fn render_progress_grid(self: &Rc<Self>, groups: &[CaptionGroup]) {
+        let pairs = camera_pairs(groups);
+        let cameras = if pairs.len() == 1 {
+            "camera"
+        } else {
+            "cameras"
+        };
+        self.progress
+            .grid_count_label
+            .set_text(&format!("{} {cameras}", pairs.len()));
 
-        let active_group = &groups[active_group_idx];
+        // Rebuild only when the pairs changed; images come from the cache.
+        if self.last_rendered_progress_pairs.borrow().as_ref() == Some(&pairs) {
+            return;
+        }
+        *self.last_rendered_progress_pairs.borrow_mut() = Some(pairs.clone());
+        while let Some(child) = self.progress.pairs_box.first_child() {
+            self.progress.pairs_box.remove(&child);
+        }
+
+        for pair in &pairs {
+            let card = gtk4::Box::builder()
+                .orientation(gtk4::Orientation::Vertical)
+                .spacing(10)
+                .build();
+
+            let head = gtk4::Box::builder()
+                .orientation(gtk4::Orientation::Horizontal)
+                .spacing(10)
+                .build();
+            let title = gtk4::Label::builder()
+                .label(&pair.label)
+                .css_classes(["progress-pair-title"])
+                .halign(gtk4::Align::Start)
+                .xalign(0.0)
+                .hexpand(true)
+                .ellipsize(gtk4::pango::EllipsizeMode::End)
+                .build();
+            let versions = if pair.versions == 1 {
+                "1 version".to_string()
+            } else {
+                format!("{} versions", pair.versions)
+            };
+            let count = gtk4::Label::builder()
+                .label(&versions)
+                .css_classes(["mono", "text-dim"])
+                .build();
+            head.append(&title);
+            head.append(&count);
+
+            let sides = gtk4::Box::builder()
+                .orientation(gtk4::Orientation::Horizontal)
+                .spacing(10)
+                .homogeneous(true)
+                .build();
+            let (before_box, before_pic) = pair_side("BEFORE", pair.before.as_ref());
+            let (after_box, after_pic) = pair_side("AFTER", Some(&pair.after));
+            sides.append(&before_box);
+            sides.append(&after_box);
+
+            card.append(&head);
+            card.append(&sides);
+
+            let btn = gtk4::Button::builder()
+                .child(&card)
+                .css_classes(["progress-pair"])
+                .tooltip_text(format!("Open {} with every version", pair.label))
+                .build();
+            let weak = Rc::downgrade(self);
+            let key = pair.key.clone();
+            btn.connect_clicked(move |_| {
+                if let Some(s) = weak.upgrade() {
+                    s.open_progress_camera(Some(key.clone()));
+                }
+            });
+
+            for (item, pic) in [
+                (pair.before.as_ref(), before_pic),
+                (Some(&pair.after), after_pic),
+            ] {
+                if let (Some(item), Some(pic)) = (item, pic) {
+                    let path = attachment_path(item.board_id, &item.slug, item.index);
+                    self.load_image_into_picture(&path, &pic, None);
+                }
+            }
+
+            self.progress.pairs_box.append(&btn);
+        }
+    }
+
+    fn render_progress_detail(self: &Rc<Self>, active_group: &CaptionGroup) {
         let items = &active_group.items;
         let version_idx = {
             let mut st = self.state.borrow_mut();
@@ -519,14 +775,7 @@ impl StudioWindow {
         let thumb_keys: Vec<ProgressThumbKey> = items
             .iter()
             .enumerate()
-            .map(|(idx, item)| ProgressThumbKey {
-                board_id: item.board_id,
-                slug: item.still.slug.clone(),
-                index: item.still.index,
-                version: version_label(&item.still, idx),
-                title: item.still.title.clone(),
-                is_current: idx == version_idx,
-            })
+            .map(|(idx, item)| thumb_key(item, idx, idx == version_idx))
             .collect();
 
         if self.last_rendered_progress_thumbs.borrow().as_ref() == Some(&thumb_keys) {
@@ -543,13 +792,9 @@ impl StudioWindow {
                 .spacing(0)
                 .build();
 
-            let pic = gtk4::Picture::builder()
-                .can_shrink(true)
-                .content_fit(gtk4::ContentFit::Cover)
-                .width_request(192)
-                .height_request(108)
-                .css_classes(["still-thumb-frame"])
-                .build();
+            let thumb = still_box(192, 108);
+            thumb.overlay.remove_css_class("still-frame");
+            thumb.overlay.add_css_class("still-thumb-frame");
 
             let lbl = gtk4::Label::builder()
                 .label(&item.version)
@@ -559,7 +804,7 @@ impl StudioWindow {
                 .ellipsize(gtk4::pango::EllipsizeMode::End)
                 .build();
 
-            card_box.append(&pic);
+            card_box.append(&thumb.root);
             card_box.append(&lbl);
 
             let btn = gtk4::Button::builder()
@@ -581,7 +826,7 @@ impl StudioWindow {
             });
 
             let thumb_path = attachment_path(item.board_id, &item.slug, item.index);
-            self.load_image_into_picture(&thumb_path, &pic, None);
+            self.load_image_into_picture(&thumb_path, &thumb.picture, None);
 
             self.progress.thumbs_box.append(&btn);
         }
@@ -594,7 +839,6 @@ impl StudioWindow {
         let Some(group) = active_key
             .as_deref()
             .and_then(|k| groups.iter().find(|g| g.key == k))
-            .or_else(|| groups.first())
         else {
             return;
         };
@@ -662,5 +906,51 @@ mod tests {
         assert_eq!(format_short_date("2026-12-15T20:10:00Z"), "Dec 15, 2026");
         assert_eq!(format_short_date("2026-01-05"), "Jan 5, 2026");
         assert_eq!(format_short_date("not-a-date"), "");
+    }
+
+    #[test]
+    fn camera_pairs_put_first_still_before_latest() {
+        let stills = vec![
+            sample_still(1, "a", "Coast descent", "v1"),
+            sample_still(1, "b", "coast descent", "v2"),
+            sample_still(1, "c", "Coast descent", "v4"),
+            sample_still(2, "d", "Harbour overlook", ""),
+        ];
+        let pairs = camera_pairs(&group_stills_by_caption(&stills));
+        assert_eq!(pairs.len(), 2, "one pair per camera");
+
+        assert_eq!(pairs[0].label, "Coast descent");
+        assert_eq!(pairs[0].versions, 3);
+        let before = pairs[0].before.as_ref().expect("coast has a before");
+        assert_eq!((before.slug.as_str(), before.version.as_str()), ("a", "v1"));
+        assert_eq!(
+            (
+                pairs[0].after.slug.as_str(),
+                pairs[0].after.version.as_str()
+            ),
+            ("c", "v4")
+        );
+
+        assert_eq!(pairs[1].versions, 1);
+        assert!(pairs[1].before.is_none(), "a lone still has no before");
+        assert_eq!(pairs[1].after.slug, "d");
+        assert_eq!(pairs[1].after.version, "v1");
+    }
+
+    /// See REGRESSIONS.md: "Progress stills must not crop to fill their box".
+    #[test]
+    fn progress_stills_letterbox_instead_of_cropping() {
+        assert_eq!(STILL_FIT, gtk4::ContentFit::Contain);
+        let src = include_str!("progress.rs");
+        let cover = ["ContentFit", "::Cover"].concat();
+        assert!(
+            !src.contains(&cover),
+            "Progress stills must use STILL_FIT; Cover crops before and after differently"
+        );
+        let builder_fit = [".content_fit(", "gtk4::"].concat();
+        assert!(
+            !src.contains(&builder_fit),
+            "set every Progress still's fit through STILL_FIT"
+        );
     }
 }

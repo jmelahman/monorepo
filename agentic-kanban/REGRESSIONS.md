@@ -147,6 +147,19 @@ is internal and kept out of the published `docs/` site.
   must drop zero pixel-size reports instead of forwarding them.
 
 
+### Progress stills must not crop to fill their box
+
+- Before and after are only comparable if both render the same way. With
+  `gtk4::ContentFit::Cover`, a 1:1 or 9:16 still in a 16:9 box is cropped and
+  zoomed while a 16:9 one is not, so one side looks zoomed in. A `Picture` as
+  a container's main child also sizes the box from its image, so differently
+  shaped stills got different-sized boxes.
+- Every still in `native/linux/src/ui/progress.rs` goes through `still_box`:
+  the fit is `STILL_FIT` (`Contain`) and the `Picture` is an `Overlay` child,
+  which `Overlay` leaves out of its measurement, so the box size comes only
+  from the fixed sizer. `progress_stills_letterbox_instead_of_cropping`
+  fails on `ContentFit::Cover` or a `.content_fit(gtk4::...)` there.
+
 ### A hidden native terminal must repaint its TUI when shown again
 
 - Folding the director dock hides the VTE pane but keeps its PTY socket

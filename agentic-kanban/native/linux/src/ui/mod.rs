@@ -42,7 +42,7 @@ use gtk4::prelude::*;
 use insights::{build_insights_page, InsightsWidgets, DEFAULT_INSIGHTS_HOURS};
 use labs::{build_labs_page, LabsWidgets};
 use overview::{build_overview_pane, OverviewWidgets, OVERVIEW_WIDTH};
-use progress::{build_progress_page, ProgressWidgets};
+use progress::{build_progress_page, ProgressPairKey, ProgressWidgets};
 use report_load::{Generation, Load};
 use research::{build_research_page, HandoffDraft, ResearchWidgets};
 use std::cell::{Cell, OnceCell, RefCell};
@@ -538,11 +538,9 @@ pub struct StudioWindow {
     last_rendered_ticket_info: RefCell<Option<TicketInfoKey>>,
     last_rendered_ticket_diff: RefCell<Option<TicketDiffKey>>,
     last_rendered_ticket_tasks: RefCell<Option<TicketTasksKey>>,
-    progress_camera_keys: RefCell<Vec<String>>,
-    progress_camera_labels: RefCell<Vec<String>>,
-    updating_progress_camera: RefCell<bool>,
     updating_progress_scrubber: RefCell<bool>,
     last_rendered_progress_thumbs: RefCell<Option<Vec<ProgressThumbKey>>>,
+    last_rendered_progress_pairs: RefCell<Option<Vec<ProgressPairKey>>>,
     last_rendered_insights: RefCell<Option<(i64, i64, InsightsResponse)>>,
     last_rendered_research_list: RefCell<Option<(bool, Vec<research::ResearchListItemKey>)>>,
     last_rendered_research_doc: RefCell<Option<ResearchDocKey>>,
@@ -951,11 +949,9 @@ impl StudioWindow {
             last_rendered_ticket_info: RefCell::new(None),
             last_rendered_ticket_diff: RefCell::new(None),
             last_rendered_ticket_tasks: RefCell::new(None),
-            progress_camera_keys: RefCell::new(Vec::new()),
-            progress_camera_labels: RefCell::new(Vec::new()),
-            updating_progress_camera: RefCell::new(false),
             updating_progress_scrubber: RefCell::new(false),
             last_rendered_progress_thumbs: RefCell::new(None),
+            last_rendered_progress_pairs: RefCell::new(None),
             last_rendered_insights: RefCell::new(None),
             last_rendered_research_list: RefCell::new(None),
             last_rendered_research_doc: RefCell::new(None),
@@ -2491,27 +2487,14 @@ impl StudioWindow {
                 });
         }
 
-        // Progress camera selector, scrubber, and Prev/Next buttons
+        // Progress back-to-grid, scrubber, and Prev/Next buttons
         {
             let weak = Rc::downgrade(self);
-            self.progress
-                .camera_dropdown
-                .connect_selected_notify(move |dd| {
-                    let Some(s) = weak.upgrade() else { return };
-                    if *s.updating_progress_camera.borrow() {
-                        return;
-                    }
-                    let idx = dd.selected() as usize;
-                    let key = s.progress_camera_keys.borrow().get(idx).cloned();
-                    if let Some(k) = key {
-                        {
-                            let mut st = s.state.borrow_mut();
-                            st.progress_selected_camera = Some(k);
-                            st.progress_selected_version = None;
-                        }
-                        s.render_progress_page();
-                    }
-                });
+            self.progress.back_btn.connect_clicked(move |_| {
+                if let Some(s) = weak.upgrade() {
+                    s.open_progress_camera(None);
+                }
+            });
         }
         {
             let weak = Rc::downgrade(self);
@@ -2898,6 +2881,7 @@ impl StudioWindow {
         *self.last_rendered_overview.borrow_mut() = None;
         *self.last_rendered_ticket_info.borrow_mut() = None;
         *self.last_rendered_progress_thumbs.borrow_mut() = None;
+        *self.last_rendered_progress_pairs.borrow_mut() = None;
         *self.last_rendered_insights.borrow_mut() = None;
         *self.last_rendered_research_list.borrow_mut() = None;
         *self.last_rendered_research_doc.borrow_mut() = None;
