@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/jmelahman/kanban/internal/db"
 	"github.com/jmelahman/kanban/internal/filesync"
 	"github.com/jmelahman/kanban/internal/harness"
 	"github.com/jmelahman/kanban/internal/sandbox"
@@ -99,18 +100,50 @@ func (d *Director) Attach(boardID int64, w http.ResponseWriter, r *http.Request)
 // "shell", so it is independent of the director agent and survives director
 // pauses and tab switches, just as a ticket's shell outlives its pane.
 func (d *Director) AttachShell(ctx context.Context, boardID int64, w http.ResponseWriter, r *http.Request) error {
+	sb, root, err := d.boardShellSandbox(ctx, boardID)
+	if err != nil {
+		status := http.StatusInternalServerError
+		if errors.Is(err, db.ErrNotFound) {
+			status = http.StatusNotFound
+		} else if errors.Is(err, errBoardShellNoCheckout) {
+			status = http.StatusBadRequest
+		}
+		http.Error(w, err.Error(), status)
+		return err
+	}
+	if !sb.Spec.Direct {
+		if err := sandbox.Available(); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return err
+		}
+	}
+	return d.cfg.Sessions.AttachStandaloneShell(ptyID(boardID), sb, w, r, root)
+}
+
+var errBoardShellNoCheckout = errors.New("board has no repo checkout for a shell")
+
+// boardShellSandbox builds the sandbox for a board's TERMINAL pane shell.
+// Its HISTFILE lives in the board's persistent shell state dir, which is bound
+// read-write into the sandbox so zsh can lock and append history without
+// making $HOME or ~/.zsh_history writable. See REGRESSIONS.md: "Terminal
+// shell history must use a writable bind".
+func (d *Director) boardShellSandbox(ctx context.Context, boardID int64) (*sandbox.Sandbox, string, error) {
 	b, err := d.cfg.Store.GetBoard(ctx, boardID)
 	if err != nil {
-		http.Error(w, err.Error(), http.StatusNotFound)
-		return err
+		return nil, "", err
 	}
 	root := filesync.Root(b)
 	if root == "" {
-		err := fmt.Errorf("board %q has no repo checkout for a shell", b.Slug)
-		http.Error(w, err.Error(), http.StatusBadRequest)
-		return err
+		return nil, "", fmt.Errorf("board %q %w", b.Slug, errBoardShellNoCheckout)
 	}
-	binds := []string{root}
+	historyDir, err := d.shellStateDir(b.ID)
+	if err != nil {
+		return nil, "", err
+	}
+	if err := os.MkdirAll(historyDir, 0o700); err != nil {
+		return nil, "", fmt.Errorf("create board shell history dir: %w", err)
+	}
+	binds := []string{root, historyDir}
 	if b.RepoPath != "" && b.RepoPath != root {
 		binds = append(binds, b.RepoPath)
 	}
@@ -126,23 +159,31 @@ func (d *Director) AttachShell(ctx context.Context, boardID int64, w http.Respon
 	spec, err := d.cfg.Sessions.StandaloneSpec(ctx, b, root, binds, map[string]string{
 		"KANBAN_BOARD_ID": strconv.FormatInt(b.ID, 10),
 		"KANBAN_API_URL":  d.cfg.APIBase,
+		"HISTFILE":        filepath.Join(historyDir, ".zsh_history"),
 	}, fmt.Sprintf("director-shell-%d", b.ID))
 	if err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
-		return err
+		return nil, "", err
 	}
 	// A board shell is not a worker session, even if the server environment
 	// or an old board env row still carries KANBAN_SESSION_ID.
 	delete(spec.Env, "KANBAN_SESSION_ID")
 	spec.Unset = append(spec.Unset, "KANBAN_SESSION_ID")
-	if !spec.Direct {
-		if err := sandbox.Available(); err != nil {
-			http.Error(w, err.Error(), http.StatusBadRequest)
-			return err
-		}
-	}
 	sb := &sandbox.Sandbox{ID: fmt.Sprintf("director-shell-%d", boardID), Spec: spec}
-	return d.cfg.Sessions.AttachStandaloneShell(ptyID(boardID), sb, w, r, root)
+	return sb, root, nil
+}
+
+// shellStateDir is a board's persistent directory for TERMINAL pane state such
+// as shell history.
+func (d *Director) shellStateDir(boardID int64) (string, error) {
+	root := d.cfg.StateDir
+	if root == "" {
+		cache, err := os.UserCacheDir()
+		if err != nil {
+			return "", fmt.Errorf("resolve board shell state dir: %w", err)
+		}
+		root = filepath.Join(cache, "kanban", "director")
+	}
+	return filepath.Join(root, "shells", strconv.FormatInt(boardID, 10)), nil
 }
 
 // findAgy fills in the Antigravity conversation the director started, once

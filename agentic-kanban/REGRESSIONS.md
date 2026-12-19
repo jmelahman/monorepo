@@ -354,6 +354,16 @@ is internal and kept out of the published `docs/` site.
   purpose. That command is the only way to remove an entry, and it records a
   `detached` history event.
 
+### Terminal shell history must use a writable bind
+
+- The Studio TERMINAL pane's board shell runs inside bwrap with `$HOME` and
+  `~/.zsh_history` read-only, so zsh prints a "locking failed ... read-only
+  file system" warning on startup and commands. Don't make `$HOME` or
+  `~/.zsh_history` writable, and don't widen worker agent sessions.
+- Set `HISTFILE` for the board shell to a file under its persistent per-board
+  state dir and bind that dir read-write in the shell's sandbox, so history
+  works within and across shells without warnings.
+
 ### A bind of a directory git can recreate goes read-only
 
 - A sandbox's `--bind` of a directory is detached when the host deletes that
