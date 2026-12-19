@@ -925,22 +925,29 @@ STACK_FOOT = [
     (ms("coast", "nordic_beach_rock_formation"), 7.1, 3.0, (1.0, 2.0)),
     (ms("coast", "nordic_beach_boulder_venjcjyqx"), 5.15, 1.9, (1.2, 2.6)),
 ]
-# Rock on the sea cliffs' faces: closed 360-degree monoliths scaled to the face's height,
-# base in the water, facing the sea, packed along the shore. One-sided cliff scans show their
-# hollow backs and stray shards from the road above (volcanic_dolerite_cliff, v141;
-# granite_cliff_rivav in the Big Sur turnout opening, #980), so go with closed rocks: the
-# local Rock_Pack monolith and the closed huge_nordic coastal chunk. Not
-# large_nordic_coastal_cliff: it's a low one-sided slab, 6.5 m wide, 2.9 deep and only 2.2 m
+# Rock on the sea cliffs' faces: coastal cliffs scaled to the face's height, base in the
+# water, facing the sea, packed along the shore. volcanic_dolerite_cliff is one-sided and read
+# as floating shards from the road above (feat_pch_coast, v141), so only closed cliff scans go here.
+# granite_cliff_rivav is also one-sided; its two open-back faces in the Big Sur turnout window
+# are repaired below (#980), the rest stay for the other coasts.
+# Not large_nordic_coastal_cliff: it's a low one-sided slab, 6.5 m wide, 2.9 deep and only 2.2 m
 # tall (its Fab metadata; this list had 4.5). Scaled up to fill a 25 m face, it lay along the
 # foot 30 m long, jutting 14 m out over the drop with its pale open back showing (the user, 1 Dec:
 # floating rocks "parallel to the cliff edge and only extended outwards"; v215 sea_cliffs).
-# (mesh, actual width m, face height m, spacing m at scale 1). SM_Rock_A is 14.7 m wide, but
-# keeps the 29.6 m spacing of the hollow granite face it replaces, so the closed rocks overlap
-# into the same wall and no other face gets repacked into the turnout opening.
 SEA_FACES = [
-    (f"{ROCK_PACK}/SM_Rock_A", 14.7, 16.7, 29.6),
-    (ms("coast", "huge_nordic_coastal_cliff"), 13.7, 8.9, 13.7),
+    (ms("coast", "granite_cliff_rivav"), 29.6, 16.7),
+    (ms("coast", "huge_nordic_coastal_cliff"), 13.7, 8.9),
 ]
+# Big Sur turnout sea window (#980): the two granite_cliff_rivav faces visible from
+# feat_coast_rails_turnout and its 20 m-ahead reverse view show their hollow backs as floating
+# shards in the gap. Swap just those placements to the closed huge_nordic_coastal_cliff (same
+# warm coast limestone as the surrounding walls), scaled by its real 8.9 m height. Packing and
+# rng draws stay as the original slot, so only these two placements change.
+SEA_FACE_REPAIR = {
+    (854.0, 4830.0): ms("coast", "huge_nordic_coastal_cliff"),
+    (854.0, 4858.0): ms("coast", "huge_nordic_coastal_cliff"),
+}
+SEA_FACE_REPAIR_TALL = 8.9  # m, huge_nordic_coastal_cliff's real height
 SEA_FACES_MOST = 3600
 STACK_OUT = (30.0, 250.0)
 STACK_TOP = (12.0, 150.0)
@@ -1152,9 +1159,10 @@ def sea_faces(out, g, bio, road, rng, taken):
     for k in rng.permutation(len(x)):
         if len(placed) >= SEA_FACES_MOST:
             break
-        mesh, _size, tall, spread = SEA_FACES[int(rng.integers(len(SEA_FACES)))]
-        scale = float(np.clip(top[k] / tall * rng.uniform(1.12, 1.42), 0.95, 4.8))
-        r = spread * scale * 0.5
+        mesh, size, tall = SEA_FACES[int(rng.integers(len(SEA_FACES)))]
+        grow = rng.uniform(1.12, 1.42)
+        scale = float(np.clip(top[k] / tall * grow, 0.95, 4.8))
+        r = size * scale * 0.5
         if road.dist(x[k : k + 1], y[k : k + 1])[0] < r + 6:
             continue
         cx, cy = int(x[k] // cell), int(y[k] // cell)
@@ -1169,14 +1177,21 @@ def sea_faces(out, g, bio, road, rng, taken):
         grid.setdefault((cx, cy), []).append((x[k], y[k], r))
         placed.append((x[k], y[k], r))
         down = math.degrees(math.atan2(-gy[k], -gx[k]))
+        out_mesh, out_scale = mesh, scale
+        if mesh.endswith("/SM_granite_cliff_rivav"):
+            for (rx, ry), repair_mesh in SEA_FACE_REPAIR.items():
+                if math.hypot(x[k] - rx, y[k] - ry) < 0.5:
+                    out_mesh = repair_mesh
+                    out_scale = float(np.clip(top[k] / SEA_FACE_REPAIR_TALL * grow, 0.95, 4.8))
+                    break
         out.add(
             "Stacks",
-            mesh,
+            out_mesh,
             x[k],
             y[k],
             min(float(g.z(x[k], y[k])), 0.0) - 2.0,
             down + rng.uniform(-25, 25),
-            scale,
+            out_scale,
             rng.uniform(-4, 4),
             rng.uniform(-4, 4),
             mark=(160, 150, 140),
