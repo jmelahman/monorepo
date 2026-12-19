@@ -1,0 +1,64 @@
+package server
+
+import (
+	"context"
+	"encoding/json"
+	"strings"
+
+	"github.com/spf13/cobra"
+
+	"github.com/jmelahman/kanban/internal/board"
+	"github.com/jmelahman/kanban/internal/client"
+)
+
+func (o *filesOpts) newCmd() *cobra.Command {
+	var column, lane, body, parent string
+	var labels []string
+	c := o.editCmdVia("new TITLE", "Add a ticket; its slug is made from the title", 1, func(s *board.Store, args []string) (board.Ticket, error) {
+		return s.Create(board.Ticket{
+			Title: args[0], Column: column, Lane: lane, Body: body, Labels: labels, Parent: parent,
+		}, o.actor)
+	}, func(ctx context.Context, c *client.Client, id int64, args []string) (json.RawMessage, bool, error) {
+		raw, err := c.CreateFileTicket(ctx, id, client.FileTicket{
+			Title: args[0], Column: column, Lane: lane, Body: body, Labels: labels, Parent: parent, As: o.actor,
+		})
+		return raw, true, err
+	}, false)
+	c.Flags().StringVar(&column, "column", "", "column (default: Untriaged for agents when present, else the first non-Untriaged/first column)")
+	c.Flags().StringVar(&lane, "lane", "", "roadmap lane")
+	c.Flags().StringVar(&body, "body", "", "markdown body")
+	c.Flags().StringVar(&parent, "parent", "", "slug of the ticket this was split from")
+	c.Flags().StringSliceVar(&labels, "label", nil, "labels")
+	return c
+}
+
+func (o *filesOpts) moveCmd() *cobra.Command {
+	var before string
+	c := o.editCmdVia("move SLUG COLUMN", "Move a ticket to a column, at the bottom or above --before", 2, func(s *board.Store, args []string) (board.Ticket, error) {
+		return s.Move(args[0], args[1], before, o.actor)
+	}, func(ctx context.Context, c *client.Client, id int64, args []string) (json.RawMessage, bool, error) {
+		raw, err := c.MoveFileTicket(ctx, id, args[0], args[1], before, o.actor)
+		return raw, true, err
+	}, false)
+	c.Flags().StringVar(&before, "before", "", "put it above this ticket")
+	return c
+}
+
+// Offline boards lack session metadata. Only infer a branch when the ticket
+// slug identifies one local tip unambiguously.
+func localReviewTip(root, slug string) string {
+	if !board.ValidSlug(slug) {
+		return ""
+	}
+	out, err := gitReviewOutput(root, "for-each-ref", "--format=%(objectname)", "refs/heads/**/"+slug)
+	if tips := strings.Fields(out); err == nil && len(tips) == 1 {
+		return tips[0]
+	}
+	return ""
+}
+
+func (o *filesOpts) archiveCmd() *cobra.Command {
+	return o.editCmd("archive SLUG", "Archive a ticket (its file stays, marked archived)", 1, func(s *board.Store, args []string) (board.Ticket, error) {
+		return s.Update(args[0], o.actor, func(t *board.Ticket) error { t.Archived = true; return nil })
+	})
+}
