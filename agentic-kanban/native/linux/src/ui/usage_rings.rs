@@ -1,4 +1,4 @@
-use crate::api::{harness_rings, HarnessRing, UsageResponse, HEADER_HARNESS_IDS};
+use crate::api::{harness_rings, HarnessRing, UsageResponse, Window, HEADER_HARNESS_IDS};
 use crate::harness::{harness_css_class, harness_icon, tint_harness_icon};
 use gtk4::cairo;
 use gtk4::gdk;
@@ -12,6 +12,12 @@ const LOGO_SIZE: i32 = 13;
 
 const TRACK_RGB: (f64, f64, f64) = (0.25, 0.25, 0.29);
 const DIM_TRACK_RGB: (f64, f64, f64) = (0.16, 0.16, 0.18);
+/// Session/hourly window fill (#facc15): Claude/Codex 5h and OpenCode 1h.
+const SESSION_RGB: (f64, f64, f64) = (250.0 / 255.0, 204.0 / 255.0, 21.0 / 255.0);
+/// Weekly window fill (#f97316).
+const WEEKLY_RGB: (f64, f64, f64) = (249.0 / 255.0, 115.0 / 255.0, 22.0 / 255.0);
+/// Monthly window fill (#ef4444).
+const MONTHLY_RGB: (f64, f64, f64) = (239.0 / 255.0, 68.0 / 255.0, 68.0 / 255.0);
 /// Near-full (>80%) track tint (#5a1d1d), a dim red behind the fill.
 const WARNING_TRACK_RGB: (f64, f64, f64) = (90.0 / 255.0, 29.0 / 255.0, 29.0 / 255.0);
 
@@ -20,6 +26,8 @@ struct RingVisual {
     fraction: f64,
     dimmed: bool,
     warning: bool,
+    /// Plan window behind the fraction; `None` uses the harness fill color.
+    window: Option<Window>,
     /// Harness color resolved from its shared `.harness-*` CSS class.
     fill_rgb: (f64, f64, f64),
 }
@@ -137,6 +145,7 @@ fn update_ring_item(item: &RingItem, ring: &HarnessRing) {
         fraction: ring.fraction.clamp(0.0, 1.0),
         dimmed: ring.dimmed,
         warning,
+        window: ring.window,
         fill_rgb: (
             f64::from(fill.red()),
             f64::from(fill.green()),
@@ -170,7 +179,7 @@ fn draw_ring(ctx: &cairo::Context, width: i32, height: i32, visual: RingVisual) 
 
     let fraction = visual.fraction.clamp(0.0, 1.0);
     if !visual.dimmed && fraction > 0.0 {
-        let color = visual.fill_rgb;
+        let color = ring_color(visual.window, visual.fill_rgb);
         ctx.set_source_rgb(color.0, color.1, color.2);
         let start = -PI / 2.0;
         let end = start + 2.0 * PI * fraction;
@@ -180,5 +189,28 @@ fn draw_ring(ctx: &cairo::Context, width: i32, height: i32, visual: RingVisual) 
             ctx.arc(cx, cy, radius, start, end);
         }
         let _ = ctx.stroke();
+    }
+}
+
+fn ring_color(window: Option<Window>, harness_rgb: (f64, f64, f64)) -> (f64, f64, f64) {
+    match window {
+        Some(Window::Session) => SESSION_RGB,
+        Some(Window::Weekly) => WEEKLY_RGB,
+        Some(Window::Monthly) => MONTHLY_RGB,
+        None => harness_rgb,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn window_selects_plan_color_and_slots_keep_harness_color() {
+        let harness = (0.5, 0.25, 0.75);
+        assert_eq!(ring_color(Some(Window::Session), harness), SESSION_RGB);
+        assert_eq!(ring_color(Some(Window::Weekly), harness), WEEKLY_RGB);
+        assert_eq!(ring_color(Some(Window::Monthly), harness), MONTHLY_RGB);
+        assert_eq!(ring_color(None, harness), harness);
     }
 }
