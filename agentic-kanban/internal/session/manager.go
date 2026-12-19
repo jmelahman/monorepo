@@ -36,6 +36,9 @@ type Manager struct {
 	// stateDir roots dedicated per-sandbox homes for [sandbox] profile =
 	// "restricted".
 	stateDir string
+	// beforeWorktreeRemoval runs before Destroy removes a session's worktree,
+	// to keep ticket attachments made in it. It may be nil.
+	beforeWorktreeRemoval func(b *db.Board, dir string)
 
 	// instance tags the sandbox ids this process hands out. Sandboxes end
 	// with the server, so a row carrying another instance's id is dead.
@@ -125,6 +128,14 @@ func (m *Manager) SetDirect(direct bool) { m.direct = direct }
 // SetSandboxStateDir roots the dedicated per-sandbox state homes the
 // restricted profile creates. The server puts it under its data directory.
 func (m *Manager) SetSandboxStateDir(dir string) { m.stateDir = dir }
+
+// SetBeforeWorktreeRemoval sets the hook Destroy calls before it removes a
+// session's worktree. The server passes attachstore.Store.RescueBoard, which
+// session can't import: attachstore depends on filesync, whose tests import
+// session.
+func (m *Manager) SetBeforeWorktreeRemoval(fn func(b *db.Board, dir string)) {
+	m.beforeWorktreeRemoval = fn
+}
 
 func (m *Manager) stateRoot() string {
 	if m.stateDir != "" {
@@ -1040,6 +1051,10 @@ func (m *Manager) Destroy(ctx context.Context, sessionID int64) error {
 	board, _ := m.boardForSession(ctx, sess)
 	paths := ResolvePaths(board, sess)
 	if paths.HasRepo && sess.WorktreePath != "" {
+		// See REGRESSIONS.md: "Ticket attachments must not live in a worktree".
+		if m.beforeWorktreeRemoval != nil {
+			m.beforeWorktreeRemoval(board, sess.WorktreePath)
+		}
 		_ = git.RemoveWorktree(paths.RepoPath, sess.WorktreePath)
 		_ = os.RemoveAll(sess.WorktreePath)
 		if sess.BranchName != "" {

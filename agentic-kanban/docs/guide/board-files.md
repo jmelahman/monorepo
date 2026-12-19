@@ -117,8 +117,8 @@ A ticket already past the target stays put, so a session starting on a Review ti
 | `body` | Markdown: what and why. |
 | `needs_user` | An open question for you: `{ "question", "options", "asked", "answer" }`. Until `answer` is set the ticket is in the **Needs you** inbox. The first option shows as the recommended answer. |
 | `notes` | `[{ "at", "author", "text", "on", "x", "y" }]`. `on` names an attachment's `path`, and `x`, `y` (each from 0 to 1, from the top left) pin the note to a point on that picture. |
-| `attachments` | Files kept outside git, such as build stills or logs: `[{ "path", "kind", "caption", "group", "added" }]`. `path` is absolute. |
-| `history` | `[{ "at", "actor", "kind", "from", "to" }]`, where `kind` is `created`, `moved`, `archived`, `asked` or `answered`. |
+| `attachments` | Files kept outside git, such as build stills or logs: `[{ "path", "kind", "caption", "group", "added", "source" }]`. `path` is absolute. Images are copied into the server's data dir when attached, so they outlive the worktree they were rendered in; `source` is the original path. |
+| `history` | `[{ "at", "actor", "kind", "from", "to" }]`, where `kind` is `created`, `moved`, `archived`, `asked`, `answered`, `detached` (`from` is the removed attachment path) or `repointed` (an attachment moved from `from` to its kept copy `to`). |
 | `created`, `updated` | Timestamps. |
 | `archived` | `true` once archived. The file stays. |
 

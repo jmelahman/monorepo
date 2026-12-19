@@ -12,7 +12,9 @@ import (
 	"strings"
 	"time"
 
+	"github.com/jmelahman/kanban/internal/attachstore"
 	"github.com/jmelahman/kanban/internal/board"
+	"github.com/jmelahman/kanban/internal/db"
 	"github.com/jmelahman/kanban/internal/filesync"
 	"github.com/jmelahman/kanban/internal/git"
 	"github.com/jmelahman/kanban/internal/session"
@@ -195,7 +197,8 @@ type ProgressStill struct {
 }
 
 // boardProgress lists captioned image attachments across all of a board's
-// tickets (including archived ones), ordered by added time ascending:
+// tickets (including archived ones) whose file still exists, ordered by added
+// time ascending:
 // GET /api/boards/{id}/progress[?caption=...].
 func (h *handlers) boardProgress(w http.ResponseWriter, r *http.Request) {
 	fs, code, err := h.boardFiles(r)
@@ -220,6 +223,12 @@ func (h *handlers) boardProgress(w http.ResponseWriter, r *http.Request) {
 				continue
 			}
 			if wantCaption != "" && !strings.EqualFold(capText, wantCaption) {
+				continue
+			}
+			// A still whose file is gone (a removed worktree, a deleted
+			// shot) would only show as a broken tile.
+			// See REGRESSIONS.md: "Ticket attachments must not live in a worktree".
+			if !attachmentFileExists(att.Path) {
 				continue
 			}
 			out = append(out, ProgressStill{
@@ -271,13 +280,133 @@ func (h *handlers) getFileTicket(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, fileTicketResp{Slug: t.Slug, ID: id, ActiveSessionID: active, Ticket: t})
 }
 
-func isAllowedImageExt(path string) bool {
-	switch strings.ToLower(filepath.Ext(path)) {
-	case ".png", ".jpg", ".jpeg", ".webp", ".gif":
-		return true
-	default:
-		return false
+func isAllowedImageExt(path string) bool { return attachstore.IsImage(path) }
+
+// attachmentFileExists reports whether an attachment's path names a regular
+// file that is still there.
+func attachmentFileExists(path string) bool {
+	fi, err := os.Stat(path)
+	return err == nil && fi.Mode().IsRegular()
+}
+
+// attachments is the durable store attached stills are copied into.
+func (h *handlers) attachments() attachstore.Store {
+	if h.config == nil {
+		return attachstore.Store{}
 	}
+	return attachstore.New(h.config.DataDir)
+}
+
+// rescueAttachments copies every attachment of b's tickets that points inside
+// dir into the attachment store before dir is deleted. It never blocks the
+// removal: failures are logged.
+// See REGRESSIONS.md: "Ticket attachments must not live in a worktree".
+func (h *handlers) rescueAttachments(b *db.Board, dir string) {
+	if b == nil {
+		return
+	}
+	h.attachments().RescueBoard(b, dir)
+}
+
+// fileAttachReq points a ticket at a file.
+type fileAttachReq struct {
+	Path    string `json:"path"`
+	Kind    string `json:"kind,omitempty"`
+	Caption string `json:"caption,omitempty"`
+	Group   string `json:"group,omitempty"`
+	As      string `json:"as"`
+}
+
+// attachFile points a ticket at a file, copying an image into the durable
+// attachment store first so it outlives the worktree it was made in:
+// POST /api/boards/{id}/files/{slug}/attach {"path": "/abs/shot.png", "caption": "...", "as": "worker"}.
+// The path must lie in the board's repo, a worktree, or the store: the server
+// never copies in a file from elsewhere on the host for a caller to read back.
+func (h *handlers) attachFile(w http.ResponseWriter, r *http.Request) {
+	slug, ok := h.fileSlug(w, r)
+	if !ok {
+		return
+	}
+	req, err := decodeBody[fileAttachReq](r)
+	if err != nil {
+		h.httpError(w, err, 400)
+		return
+	}
+	path := strings.TrimSpace(req.Path)
+	if path == "" || !filepath.IsAbs(path) {
+		h.httpError(w, errors.New("path must be an absolute path"), 400)
+		return
+	}
+	path = filepath.Clean(path)
+	b, err := h.store.GetBoard(r.Context(), pathID(r))
+	if err != nil {
+		h.httpError(w, err, http.StatusNotFound)
+		return
+	}
+	st := h.attachments()
+	if !h.attachableFrom(b, st, path) {
+		h.httpError(w, fmt.Errorf("%s is not inside the board's repo, a worktree or the attachment store", path), http.StatusForbidden)
+		return
+	}
+	if !attachmentFileExists(path) {
+		h.httpError(w, fmt.Errorf("%s is not a file", path), 400)
+		return
+	}
+	kept, err := st.Keep(strconv.FormatInt(b.ID, 10), slug, path)
+	if err != nil {
+		h.httpError(w, fmt.Errorf("keep %s: %w", path, err), 500)
+		return
+	}
+	a := board.Attachment{Path: kept, Kind: req.Kind, Caption: req.Caption, Group: req.Group}
+	if kept != path {
+		a.Source = path
+	}
+	h.writeFile(w, r, http.StatusOK, func(fs *board.Store) (board.Ticket, error) {
+		return fs.Attach(slug, a, requestActor(r, req.As))
+	})
+}
+
+func (h *handlers) attachableFrom(b *db.Board, st attachstore.Store, path string) bool {
+	roots := []string{b.RepoPath, b.WorktreeRoot}
+	if h.config != nil {
+		roots = append(roots, h.config.WorktreesDir())
+	}
+	if st.Contains(path) {
+		return true
+	}
+	for _, root := range roots {
+		if root != "" && attachstore.Within(root, path) {
+			return true
+		}
+	}
+	return false
+}
+
+// fileDetachReq names the attachment detachFile removes.
+type fileDetachReq struct {
+	Index *int   `json:"index"`
+	As    string `json:"as"`
+}
+
+// detachFile removes a ticket's attachment by index, leaving the file:
+// POST /api/boards/{id}/files/{slug}/detach {"index": 0, "as": "director"}.
+func (h *handlers) detachFile(w http.ResponseWriter, r *http.Request) {
+	slug, ok := h.fileSlug(w, r)
+	if !ok {
+		return
+	}
+	req, err := decodeBody[fileDetachReq](r)
+	if err != nil {
+		h.httpError(w, err, 400)
+		return
+	}
+	if req.Index == nil {
+		h.httpError(w, errors.New("index is required"), 400)
+		return
+	}
+	h.writeFile(w, r, http.StatusOK, func(fs *board.Store) (board.Ticket, error) {
+		return fs.Detach(slug, *req.Index, requestActor(r, req.As))
+	})
 }
 
 // getFileAttachment serves attachment n's bytes for a ticket:

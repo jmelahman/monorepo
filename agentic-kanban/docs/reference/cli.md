@@ -68,6 +68,7 @@ kanban
 │   ├── ask            Put a decision to the user
 │   ├── answer         Answer a ticket's open question
 │   ├── attach         Attach a file kept outside git
+│   ├── detach         Remove one of a ticket's attachments
 │   ├── archive        Archive a ticket
 │   └── watch          Print each change to the files
 ├── job
@@ -692,13 +693,19 @@ Answers the ticket's open question. It fails if there's none.
 
 ### `files attach <slug> <path>`
 
-Records a file kept outside git, such as a build's still or log, on the ticket. The path is stored as an absolute path and must exist. Attaching the same path again replaces its entry. Image attachments show in the ticket's **info** tab and, when captioned, in the **Progress** view.
+Records a file kept outside git, such as a build's still or log, on the ticket. The path must exist. Attaching the same path again replaces its entry. Image attachments show in the ticket's **info** tab and, when captioned, in the **Progress** view.
+
+An image (`.png`, `.jpg`, `.jpeg`, `.webp` or `.gif`, up to 25 MiB) is copied into `<data dir>/attachments/<board>/<slug>/`, and the ticket records the copy as `path` and the original as `source`. A still rendered in a session worktree therefore survives landing, which deletes the worktree. Other files and larger images are recorded where they are. Worktree removal also copies any attachment still pointing inside the worktree before deleting it. Inside a session, or when the CLI can't write `.board/`, the server makes the copy, and it accepts only paths under the board's repo or worktrees.
 
 | Flag        | Description |
 | ----------- | ----------- |
 | `--kind`    | What it is, such as `still` or `log`. |
 | `--caption` | A caption. Stills with the same caption are the same shot, lined up over time in **Progress**. |
 | `--group`   | The version it belongs to, such as `v12`. The ticket's stills flip between the newest two groups, for a before/after. |
+
+### `files detach <slug> <index>`
+
+Removes the attachment at `index` (counting from 0, in the order `files show` lists them) and records a `detached` event in the ticket's history. The file itself is left alone. `files show` marks attachments whose file is gone with `[file missing]`; the **Progress** view hides them.
 
 ### `files archive <slug>`
 

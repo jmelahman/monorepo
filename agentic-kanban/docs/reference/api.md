@@ -375,6 +375,14 @@ Answers a ticket's open question, adds a note, or asks the user a question, in t
 
 For a `Review:` note from `director` without a worker session header, the server records the ticket branch’s full commit ID as `reviewed_sha` when it can resolve the branch. Legacy notes without this field remain visible but cannot authorize landing.
 
+### `POST /api/boards/{id}/files/{slug}/attach`
+
+Attaches a file to the ticket: `{ "path", "kind", "caption", "group", "as" }`. `path` must be absolute, exist, and lie under the board's repo, its `worktree_root`, the server's worktrees directory or its attachment store; any other path returns `403`. An image up to 25 MiB is copied into `<data dir>/attachments/<board id>/<slug>/`; the attachment's `path` is the copy and `source` the original. Attaching the same `path` or `source` again replaces its entry. Returns the ticket.
+
+### `POST /api/boards/{id}/files/{slug}/detach`
+
+Removes the attachment at `{ "index": <n>, "as" }` and records a `detached` history event with the removed path in `from`. The file itself is kept. A missing or out-of-range `index` returns `400`. Returns the ticket.
+
 ### `POST /api/boards/{id}/files/{slug}/move`
 
 Moves a ticket to a column, at the bottom or just above another ticket: `{ "column", "before", "as" }`. Returns the ticket. Moving a ticket out of `Untriaged` as an agent actor returns `403`; the user may move it, and the director may after the user has answered the ticket's question.
@@ -395,7 +403,7 @@ Linearly rebases a ticket's branch (`kanban/<project>/<slug>`, or the session's 
 
 Body (all optional): `{ "dry_run": false, "move_to_done": false, "branch": "" }`. `dry_run=true` and `move_to_done=true` are also accepted as query parameters.
 
-Returns `200` with `{ "branch", "base_branch", "previous_sha", "master_sha", "commits": [{ "sha", "short", "subject" }], "dry_run", "moved_to_done", "removed_worktree", "warnings" }`. When `move_to_done` is true (and not a dry run), appends a note listing the landed commits and moves the ticket to `Done`; on success it also stops the ticket's session, removes the session's worktree and branch, and sets `worktree_cleaned_at` on the kept session row. `removed_worktree` names the path that was removed. Removal is skipped with a string in `warnings` when the worktree has uncommitted tracked changes or the branch has commits not patch-equivalent in the base branch (`git cherry`); untracked files don't block removal. A removal failure also only adds a warning: the land itself still returns `200`.
+Returns `200` with `{ "branch", "base_branch", "previous_sha", "master_sha", "commits": [{ "sha", "short", "subject" }], "dry_run", "moved_to_done", "removed_worktree", "warnings" }`. When `move_to_done` is true (and not a dry run), appends a note listing the landed commits and moves the ticket to `Done`; on success it also stops the ticket's session, removes the session's worktree and branch, and sets `worktree_cleaned_at` on the kept session row. `removed_worktree` names the path that was removed. Before removing it, any ticket attachment pointing inside the worktree is copied into the attachment store and repointed (a `repointed` history event); `POST /api/worktrees/prune` and session deletion do the same. Removal is skipped with a string in `warnings` when the worktree has uncommitted tracked changes or the branch has commits not patch-equivalent in the base branch (`git cherry`); untracked files don't block removal. A removal failure also only adds a warning: the land itself still returns `200`.
 
 - Returns `403` if called from a worker session (`X-Kanban-Session-ID` set) or by an actor other than `director` or `user`.
 - Returns `409` on rebase conflict (`{ "error", "conflicts": ["..."] }`), dirty main checkout on touched files, `core.worktree` set in the repository's shared git config, when the branch has no commits ahead of the base branch, or (not on a dry run) when the ticket's session ran a harness listed in `director.review_required_for` and the ticket lacks a director `Review:` note matching the selected branch tip or that tip changes during replay. In all failure cases, the base branch and checkout are left untouched and the temporary worktree is removed.
@@ -422,7 +430,7 @@ Serves the bytes of the ticket's attachment at index `n`. Only regular files end
 
 ### `GET /api/boards/{id}/progress?caption=<caption>`
 
-Lists the captioned image attachments across the board's tickets, archived ones included, oldest first: `[{ "slug", "title", "index", "caption", "group", "added" }]`. `index` is the attachment's index for the route above. `caption` keeps only those with that caption, ignoring case.
+Lists the captioned image attachments across the board's tickets, archived ones included, oldest first: `[{ "slug", "title", "index", "caption", "group", "added" }]`. `index` is the attachment's index for the route above. `caption` keeps only those with that caption, ignoring case. Attachments whose file no longer exists are left out; the ticket still lists them.
 
 ### `GET /api/boards/{id}/labs`
 

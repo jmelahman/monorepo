@@ -73,6 +73,7 @@ func (h *handlers) cleanupSessionWorktree(ctx context.Context, sess *db.Session,
 	}
 
 	if pathExists {
+		h.rescueAttachments(b, sess.WorktreePath)
 		if err := git.RemoveWorktree(paths.RepoPath, sess.WorktreePath); err != nil {
 			out.Warnings = append(out.Warnings, fmt.Sprintf("git worktree remove %s: %v", sess.WorktreePath, err))
 		}
@@ -438,6 +439,7 @@ func (h *handlers) pruneOrphanWorktree(b *db.Board, base string, dryRun bool, p,
 		})
 		return
 	}
+	h.rescueAttachments(b, p)
 	if err := git.RemoveWorktree(b.RepoPath, p); err != nil {
 		res.Warnings = append(res.Warnings, fmt.Sprintf("git worktree remove %s: %v", p, err))
 	}

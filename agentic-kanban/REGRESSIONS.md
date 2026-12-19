@@ -302,6 +302,28 @@ is internal and kept out of the published `docs/` site.
   modified in the last 10 minutes so a starting session isn't raced. Remove
   orphan git worktrees with `git worktree remove`, then run `git worktree prune`.
 
+### Ticket attachments must not live in a worktree
+
+- Workers render stills inside their worktree (`.shots/*.png`). Landing
+  deletes that worktree, and 11 attachments on 6 tickets ended up pointing at
+  nothing: Progress showed broken tiles, and the files were lost for good.
+- `kanban files attach` and `POST /api/boards/{id}/files/{slug}/attach` copy
+  images (up to `attachstore.MaxBytes`) into
+  `<data dir>/attachments/<board>/<slug>/` and record the original as
+  `source`. Sandboxes can't write the data dir, so the server makes the copy.
+  The route only accepts paths under the board's repo, its worktree root, the
+  worktrees dir or the store, so a caller can't copy arbitrary host images
+  in and read them back.
+- Every worktree removal (`Manager.Destroy`, land/cleanup, orphan prune) calls
+  `attachstore.RescueBoard` first. That copies and repoints any attachment
+  that still points inside the worktree. A new removal path needs the same
+  call.
+- `GET /api/boards/{id}/progress` omits stills whose file is gone, and
+  the web and native Progress views hide a still whose image fails to load
+  (404). Ticket detail keeps the entry so `kanban files detach` can drop it on
+  purpose. That command is the only way to remove an entry, and it records a
+  `detached` history event.
+
 ### A bind of a directory git can recreate goes read-only
 
 - A sandbox's `--bind` of a directory is detached when the host deletes that

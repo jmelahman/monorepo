@@ -160,6 +160,8 @@ func NewMux(d Deps) http.Handler {
 	mux.HandleFunc("GET /api/boards/{id}/files/{slug}/attachments/{n}", h.getFileAttachment)
 	mux.HandleFunc("POST /api/boards/{id}/files/{slug}/answer", h.answerQuestion)
 	mux.HandleFunc("POST /api/boards/{id}/files/{slug}/note", h.addFileNote)
+	mux.HandleFunc("POST /api/boards/{id}/files/{slug}/attach", h.attachFile)
+	mux.HandleFunc("POST /api/boards/{id}/files/{slug}/detach", h.detachFile)
 	mux.HandleFunc("POST /api/boards/{id}/files/{slug}/ask", h.askFileQuestion)
 	mux.HandleFunc("POST /api/boards/{id}/files/{slug}/move", h.moveFileTicket)
 	mux.HandleFunc("POST /api/boards/{id}/files/{slug}/labels", h.setFileLabels)

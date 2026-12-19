@@ -19,6 +19,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/jmelahman/kanban/internal/api"
+	"github.com/jmelahman/kanban/internal/attachstore"
 	"github.com/jmelahman/kanban/internal/config"
 	"github.com/jmelahman/kanban/internal/db"
 	"github.com/jmelahman/kanban/internal/director"
@@ -272,6 +273,7 @@ func run(addr, dataDirOverride, worktreesDirOverride string, inMemory bool) erro
 	}
 	defer cleanupSandboxState()
 	sessionMgr.SetSandboxStateDir(sandboxStateDir)
+	sessionMgr.SetBeforeWorktreeRemoval(attachstore.New(cfg.DataDir).RescueBoard)
 	if !inMemory {
 		sessionMgr.SetPTYDir(filepath.Join(cfg.DataDir, "ptys"))
 		if n := sessionMgr.Recover(context.Background()); n > 0 {

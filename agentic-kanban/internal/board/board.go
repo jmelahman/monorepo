@@ -634,7 +634,10 @@ type Note struct {
 // Attachment points at a file outside git, such as a still from a build. Group
 // ties attachments of one version together for before/after views.
 type Attachment struct {
-	Path    string    `json:"path"`
+	Path string `json:"path"`
+	// Source is where the file was attached from, when Path is the durable
+	// copy kept in the server's attachment store.
+	Source  string    `json:"source,omitempty"`
 	Kind    string    `json:"kind,omitempty"`
 	Caption string    `json:"caption,omitempty"`
 	Group   string    `json:"group,omitempty"`
@@ -657,6 +660,11 @@ const (
 	EventArchived = "archived"
 	EventAsked    = "asked"
 	EventAnswered = "answered"
+	// EventDetached records an attachment removed; From is its path.
+	EventDetached = "detached"
+	// EventRepointed records an attachment moved to a durable copy; From is
+	// the old path and To the new one.
+	EventRepointed = "repointed"
 )
 
 // ErrNotFound is returned for a slug with no ticket file.

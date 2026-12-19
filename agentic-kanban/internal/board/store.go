@@ -482,22 +482,79 @@ func (s *Store) AddNote(sl string, n Note) (Ticket, error) {
 }
 
 // Attach records a file kept outside the board (a still, a log) on a ticket.
-// Attaching a path again replaces its entry.
+// Attaching a path again replaces its entry; so does attaching a new copy of
+// the same source file. Notes pinned to a replaced entry follow it.
 func (s *Store) Attach(sl string, a Attachment, actor string) (Ticket, error) {
 	return s.Update(sl, actor, func(t *Ticket) error {
 		if strings.TrimSpace(a.Path) == "" {
 			return errors.New("attachment has no path")
 		}
+		if a.Source == a.Path {
+			a.Source = ""
+		}
 		a.Added = s.stamp()
 		for i := range t.Attachments {
-			if t.Attachments[i].Path == a.Path {
+			old := t.Attachments[i]
+			if old.Path == a.Path || (a.Source != "" && (old.Source == a.Source || old.Path == a.Source)) {
 				t.Attachments[i] = a
+				repointNotes(t, old.Path, a.Path)
 				return nil
 			}
 		}
 		t.Attachments = append(t.Attachments, a)
 		return nil
 	})
+}
+
+// Repoint moves a ticket's attachment at path from to the file at path to,
+// keeping its caption and group, and moves the notes pinned to it. The
+// original path is kept as the attachment's source.
+func (s *Store) Repoint(sl, from, to, actor string) (Ticket, error) {
+	return s.Update(sl, actor, func(t *Ticket) error {
+		if strings.TrimSpace(to) == "" {
+			return errors.New("attachment has no path")
+		}
+		for i := range t.Attachments {
+			a := &t.Attachments[i]
+			if a.Path != from {
+				continue
+			}
+			if a.Source == "" {
+				a.Source = from
+			}
+			a.Path = to
+			repointNotes(t, from, to)
+			t.History = append(t.History, Event{At: s.stamp(), Actor: actor, Kind: EventRepointed, From: from, To: to})
+			return nil
+		}
+		return fmt.Errorf("%s has no attachment %s", sl, from)
+	})
+}
+
+// Detach removes a ticket's attachment n (counted from 0, as files show and
+// the API serves them) and records it in the history. The file itself is
+// left alone; notes pinned to it stay, as text.
+func (s *Store) Detach(sl string, n int, actor string) (Ticket, error) {
+	return s.Update(sl, actor, func(t *Ticket) error {
+		if n < 0 || n >= len(t.Attachments) {
+			return fmt.Errorf("%s has no attachment %d (it has %d)", sl, n, len(t.Attachments))
+		}
+		path := t.Attachments[n].Path
+		t.Attachments = slices.Delete(t.Attachments, n, n+1)
+		t.History = append(t.History, Event{At: s.stamp(), Actor: actor, Kind: EventDetached, From: path})
+		return nil
+	})
+}
+
+func repointNotes(t *Ticket, from, to string) {
+	if from == to {
+		return
+	}
+	for i := range t.Notes {
+		if t.Notes[i].On == from {
+			t.Notes[i].On = to
+		}
+	}
 }
 
 // Ask puts a question to the user on a ticket.

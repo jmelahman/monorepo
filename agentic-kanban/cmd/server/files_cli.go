@@ -16,8 +16,10 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/jmelahman/kanban/internal/attachstore"
 	"github.com/jmelahman/kanban/internal/board"
 	"github.com/jmelahman/kanban/internal/client"
+	"github.com/jmelahman/kanban/internal/config"
 )
 
 // filesOpts are the flags every files subcommand shares.
@@ -346,7 +348,7 @@ and record them in the ticket's history.`,
 
 	parent.AddCommand(
 		o.initCmd(), o.listCmd(), o.showCmd(), o.newCmd(), o.moveCmd(), o.noteCmd(),
-		o.askCmd(), o.answerCmd(), o.attachCmd(), o.archiveCmd(), o.watchCmd(),
+		o.askCmd(), o.answerCmd(), o.attachCmd(), o.detachCmd(), o.archiveCmd(), o.watchCmd(),
 	)
 	// A missing ticket or a refused edit isn't a usage error.
 	for _, c := range parent.Commands() {
@@ -657,7 +659,7 @@ func (o *filesOpts) answerCmd() *cobra.Command {
 
 func (o *filesOpts) attachCmd() *cobra.Command {
 	var kind, caption, group string
-	c := o.editCmd("attach SLUG PATH", "Point a ticket at a file kept outside git, such as a build's still", 2, func(s *board.Store, args []string) (board.Ticket, error) {
+	c := o.editCmdVia("attach SLUG PATH", "Point a ticket at a file kept outside git, such as a build's still", 2, func(s *board.Store, args []string) (board.Ticket, error) {
 		path, err := filepath.Abs(args[1])
 		if err != nil {
 			return board.Ticket{}, err
@@ -665,12 +667,99 @@ func (o *filesOpts) attachCmd() *cobra.Command {
 		if _, err := os.Stat(path); err != nil {
 			return board.Ticket{}, err
 		}
-		return s.Attach(args[0], board.Attachment{Path: path, Kind: kind, Caption: caption, Group: group}, o.actor)
-	})
+		// The board's files are writable here, so this is the host: keep the
+		// copy in the data dir as the server would.
+		// See REGRESSIONS.md: "Ticket attachments must not live in a worktree".
+		if err := s.Lockable(); err != nil {
+			return board.Ticket{}, err
+		}
+		kept, err := localAttachments().Keep(o.attachmentBoardKey(context.Background(), s), args[0], path)
+		if err != nil {
+			return board.Ticket{}, fmt.Errorf("keep %s: %w", path, err)
+		}
+		a := board.Attachment{Path: kept, Kind: kind, Caption: caption, Group: group}
+		if kept != path {
+			a.Source = path
+		}
+		return s.Attach(args[0], a, o.actor)
+	}, func(ctx context.Context, c *client.Client, id int64, args []string) (json.RawMessage, bool, error) {
+		path, err := filepath.Abs(args[1])
+		if err != nil {
+			return nil, true, err
+		}
+		raw, err := c.AttachFile(ctx, id, args[0], client.FileAttachment{Path: path, Kind: kind, Caption: caption, Group: group, As: o.actor})
+		if err != nil && missingRoute(err) {
+			return nil, false, nil // an older server: attach locally
+		}
+		return raw, true, err
+	}, true)
+	c.Long = `Point a ticket at a file kept outside git, such as a build's still. An image
+(png, jpg, webp, gif) of up to 25 MiB is copied into the kanban data dir's
+attachment store (<data dir>/attachments/<board>/<slug>/) and the ticket records
+the copy, so it outlives the worktree it was made in; "source" keeps the path it
+came from. In a session the server makes the copy.`
 	c.Flags().StringVar(&kind, "kind", "", "what it is, e.g. still or log")
 	c.Flags().StringVar(&caption, "caption", "", "a caption")
 	c.Flags().StringVar(&group, "group", "", "the version it belongs to, for before/after")
 	return c
+}
+
+func (o *filesOpts) detachCmd() *cobra.Command {
+	parse := func(s string) (int, error) {
+		n, err := strconv.Atoi(s)
+		if err != nil || n < 0 {
+			return 0, fmt.Errorf("INDEX must be a number from 0, as files show lists attachments: %q", s)
+		}
+		return n, nil
+	}
+	c := o.editCmdVia("detach SLUG INDEX", "Remove a ticket's attachment by its index (from 0); the file is left alone", 2, func(s *board.Store, args []string) (board.Ticket, error) {
+		n, err := parse(args[1])
+		if err != nil {
+			return board.Ticket{}, err
+		}
+		return s.Detach(args[0], n, o.actor)
+	}, func(ctx context.Context, c *client.Client, id int64, args []string) (json.RawMessage, bool, error) {
+		n, err := parse(args[1])
+		if err != nil {
+			return nil, true, err
+		}
+		raw, err := c.DetachFile(ctx, id, args[0], n, o.actor)
+		if err != nil && missingRoute(err) {
+			return nil, false, nil
+		}
+		return raw, true, err
+	}, true)
+	return c
+}
+
+// missingRoute reports whether a server answered that it has no such route,
+// as one older than the command does.
+func missingRoute(err error) bool {
+	return strings.Contains(err.Error(), "404 page not found")
+}
+
+// localAttachments is the attachment store of the data dir this host's
+// server uses ($KANBAN_DATA_DIR, else the default); none when it can't be
+// made.
+func localAttachments() attachstore.Store {
+	cfg, err := config.Load("", "")
+	if err != nil {
+		return attachstore.Store{}
+	}
+	return attachstore.New(cfg.DataDir)
+}
+
+// attachmentBoardKey names the board's directory in the attachment store: its
+// server id when the server knows the board, as the server names it, else its
+// name.
+func (o *filesOpts) attachmentBoardKey(ctx context.Context, s *board.Store) string {
+	if _, id, ok := o.serverBoard(ctx); ok {
+		return strconv.FormatInt(id, 10)
+	}
+	if b, err := s.Board(); err == nil && b.Name != "" {
+		return "files-" + attachstore.Key(b.Name)
+	}
+	return "files"
 }
 
 func (o *filesOpts) archiveCmd() *cobra.Command {
@@ -881,8 +970,12 @@ func emitTicketValue(out io.Writer, asJSON bool, tj ticketJSON) error {
 			fmt.Fprintf(out, "answer: %s\n", t.NeedsUser.Answer)
 		}
 	}
-	for _, a := range t.Attachments {
-		fmt.Fprintf(out, "attached: %s %s\n", a.Path, a.Caption)
+	for i, a := range t.Attachments {
+		missing := ""
+		if _, err := os.Stat(a.Path); errors.Is(err, os.ErrNotExist) {
+			missing = " [file missing]"
+		}
+		fmt.Fprintf(out, "attached %d: %s %s%s\n", i, a.Path, a.Caption, missing)
 	}
 	for _, n := range t.Notes {
 		fmt.Fprintf(out, "%s %s: %s\n", n.At.Format("2006-01-02 15:04"), n.Author, n.Text)

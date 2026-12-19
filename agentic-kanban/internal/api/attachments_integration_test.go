@@ -1,0 +1,321 @@
+package api_test
+
+import (
+	"fmt"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"testing"
+
+	"github.com/jmelahman/kanban/internal/api"
+	"github.com/jmelahman/kanban/internal/board"
+	"github.com/jmelahman/kanban/internal/client"
+	"github.com/jmelahman/kanban/internal/db"
+	"github.com/jmelahman/kanban/internal/director"
+)
+
+// pngBytes is a 1x1 PNG.
+var pngBytes = []byte{
+	0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52,
+	0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x06, 0x00, 0x00, 0x00, 0x1f, 0x15, 0xc4,
+	0x89, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x44, 0x41, 0x54, 0x78, 0x9c, 0x63, 0xf8, 0xcf, 0xc0, 0xf0,
+	0x1f, 0x00, 0x05, 0x00, 0x01, 0xff, 0x89, 0x99, 0x3d, 0x1d, 0x00, 0x00, 0x00, 0x00, 0x49, 0x45,
+	0x4e, 0x44, 0xae, 0x42, 0x60, 0x82,
+}
+
+func writePNG(t *testing.T, path string) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, pngBytes, 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// filesBoard opens b's .board/ in the repo, making it if needed, and keeps it
+// out of git so land sees a clean checkout.
+func filesBoard(t *testing.T, repo, name string) *board.Store {
+	t.Helper()
+	exclude := filepath.Join(repo, ".git", "info", "exclude")
+	if err := os.MkdirAll(filepath.Dir(exclude), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	f, err := os.OpenFile(exclude, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _ = f.WriteString("\n.board/\n")
+	_ = f.Close()
+	fs, err := board.Open(repo)
+	if err == nil {
+		return fs
+	}
+	fs, err = board.Init(repo, board.Board{Name: name, Columns: []string{"Doing", "Done"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return fs
+}
+
+func storeDir(e *testEnv, b *db.Board, slug string) string {
+	return filepath.Join(e.cfg.DataDir, "attachments", strconv.FormatInt(b.ID, 10), slug)
+}
+
+func TestAttachCopiesStillIntoDurableStore(t *testing.T) {
+	redirectUserConfig(t)
+	e := newEnv(t)
+	b := e.seedBoard("Attach")
+	fs := filesBoard(t, e.repoPath, "Attach")
+	tk, err := fs.Create(board.Ticket{Title: "Coast shot", Column: "Doing"}, "director")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// A still made in a session worktree, which land deletes.
+	shot := filepath.Join(b.WorktreeRoot, "coast-shot", ".shots", "coast.png")
+	writePNG(t, shot)
+
+	base := fmt.Sprintf("/api/boards/%d/files/%s/", b.ID, tk.Slug)
+	got := decodeJSON[map[string]any](t, e.post(base+"attach", map[string]string{
+		"path": shot, "caption": "coast descent", "group": "v1", "as": "worker",
+	}))
+	atts, _ := got["attachments"].([]any)
+	if len(atts) != 1 {
+		t.Fatalf("attachments = %v, want one", got["attachments"])
+	}
+	att, _ := atts[0].(map[string]any)
+	kept, _ := att["path"].(string)
+	if !strings.HasPrefix(kept, storeDir(e, b, tk.Slug)+string(filepath.Separator)) {
+		t.Fatalf("path = %q, want a copy under %s", kept, storeDir(e, b, tk.Slug))
+	}
+	if att["source"] != shot || att["caption"] != "coast descent" {
+		t.Fatalf("attachment = %v, want source %s and the caption", att, shot)
+	}
+
+	// The worktree goes; the still stays on Progress and keeps serving.
+	if err := os.RemoveAll(b.WorktreeRoot); err != nil {
+		t.Fatal(err)
+	}
+	progress := decodeJSON[[]map[string]any](t, e.get(fmt.Sprintf("/api/boards/%d/progress", b.ID)))
+	if len(progress) != 1 {
+		t.Fatalf("progress = %v, want the kept still", progress)
+	}
+	assertStatus(t, e.get(base+"attachments/0"), http.StatusOK)
+
+	// Attaching the same source again replaces the entry instead of adding one.
+	writePNG(t, shot)
+	again := decodeJSON[map[string]any](t, e.post(base+"attach", map[string]string{"path": shot, "caption": "coast descent", "group": "v1"}))
+	if atts, _ := again["attachments"].([]any); len(atts) != 1 {
+		t.Fatalf("attachments after re-attach = %v, want one", again["attachments"])
+	}
+}
+
+func TestAttachRefusesPathsOutsideTheBoard(t *testing.T) {
+	redirectUserConfig(t)
+	e := newEnv(t)
+	b := e.seedBoard("Attach Guard")
+	fs := filesBoard(t, e.repoPath, "Attach Guard")
+	tk, err := fs.Create(board.Ticket{Title: "Guarded", Column: "Doing"}, "director")
+	if err != nil {
+		t.Fatal(err)
+	}
+	elsewhere := filepath.Join(t.TempDir(), "private.png")
+	writePNG(t, elsewhere)
+	base := fmt.Sprintf("/api/boards/%d/files/%s/attach", b.ID, tk.Slug)
+	assertStatus(t, e.post(base, map[string]string{"path": elsewhere}), http.StatusForbidden)
+	assertStatus(t, e.post(base, map[string]string{"path": "relative.png"}), http.StatusBadRequest)
+	assertStatus(t, e.post(base, map[string]string{"path": filepath.Join(e.repoPath, "nope.png")}), http.StatusBadRequest)
+
+	// A file in the repo itself is fine; a log is recorded where it is.
+	logPath := filepath.Join(e.repoPath, "build.log")
+	writeFile(t, e.repoPath, "build.log", "ok\n")
+	got := decodeJSON[map[string]any](t, e.post(base, map[string]string{"path": logPath, "kind": "log"}))
+	atts, _ := got["attachments"].([]any)
+	if first, _ := firstAttachment(atts); len(atts) != 1 || first["path"] != logPath {
+		t.Fatalf("attachments = %v, want the log at its own path", got["attachments"])
+	}
+	if _, err := os.Stat(filepath.Join(e.cfg.DataDir, "attachments")); !os.IsNotExist(err) {
+		t.Fatalf("store should hold nothing after refused and non-image attaches (err=%v)", err)
+	}
+}
+
+func TestDetachRemovesAttachmentAndRecordsHistory(t *testing.T) {
+	e := newEnv(t)
+	b := e.seedBoard("Detach")
+	fs := filesBoard(t, e.repoPath, "Detach")
+	tk, err := fs.Create(board.Ticket{Title: "Dead stills", Column: "Doing"}, "director")
+	if err != nil {
+		t.Fatal(err)
+	}
+	gone := filepath.Join(t.TempDir(), "gone.png")
+	kept := filepath.Join(t.TempDir(), "kept.png")
+	writePNG(t, kept)
+	for _, p := range []string{gone, kept} {
+		if _, err := fs.Attach(tk.Slug, board.Attachment{Path: p, Caption: "shot"}, "worker"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	base := fmt.Sprintf("/api/boards/%d/files/%s/detach", b.ID, tk.Slug)
+	assertStatus(t, e.post(base, map[string]any{}), http.StatusBadRequest)
+	assertStatus(t, e.post(base, map[string]any{"index": 2}), http.StatusBadRequest)
+	assertStatus(t, e.post(fmt.Sprintf("/api/boards/%d/files/nope/detach", b.ID), map[string]any{"index": 0}), http.StatusNotFound)
+	assertStatus(t, e.post(base, map[string]any{"index": 0, "as": "director"}), http.StatusOK)
+
+	got, err := fs.Get(tk.Slug)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got.Attachments) != 1 || got.Attachments[0].Path != kept {
+		t.Fatalf("attachments = %+v, want only %s", got.Attachments, kept)
+	}
+	last := got.History[len(got.History)-1]
+	if last.Kind != board.EventDetached || last.From != gone || last.Actor != "director" {
+		t.Fatalf("last history event = %+v, want director detaching %s", last, gone)
+	}
+	if _, err := os.Stat(kept); err != nil {
+		t.Fatalf("detach must leave files alone: %v", err)
+	}
+}
+
+func TestProgressSkipsStillsWhoseFileIsGone(t *testing.T) {
+	e := newEnv(t)
+	b := e.seedBoard("Progress Missing")
+	fs := filesBoard(t, e.repoPath, "Progress Missing")
+	tk, err := fs.Create(board.Ticket{Title: "Shots", Column: "Doing"}, "director")
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	alive := filepath.Join(dir, "alive.png")
+	dead := filepath.Join(dir, "dead.png")
+	writePNG(t, alive)
+	for _, p := range []string{dead, alive} {
+		if _, err := fs.Attach(tk.Slug, board.Attachment{Path: p, Caption: "coast", Group: filepath.Base(p)}, "worker"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got := decodeJSON[[]map[string]any](t, e.get(fmt.Sprintf("/api/boards/%d/progress", b.ID)))
+	if len(got) != 1 || got[0]["group"] != "alive.png" || got[0]["index"] != float64(1) {
+		t.Fatalf("progress = %v, want only alive.png at its own index 1", got)
+	}
+	// The ticket itself still lists both, so a detail view can say "file missing".
+	ticket := decodeJSON[map[string]any](t, e.get(fmt.Sprintf("/api/boards/%d/files/%s", b.ID, tk.Slug)))
+	if atts, _ := ticket["attachments"].([]any); len(atts) != 2 {
+		t.Fatalf("ticket attachments = %v, want both", ticket["attachments"])
+	}
+}
+
+func TestLandDoneKeepsAttachmentsFromTheWorktree(t *testing.T) {
+	f := newLandFixture(t, "Keep Stills")
+	commitFile(t, f.wt(), "feature.txt", "feature\n", "feat(kanban): keep stills")
+	fs := filesBoard(t, f.repo(), "Keep Stills")
+	tk, err := fs.Create(board.Ticket{Title: "Keep stills", Column: "Doing"}, "director")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Attached the old way: straight at the worktree, untracked.
+	shot := filepath.Join(f.wt(), ".shots", "after.png")
+	writePNG(t, shot)
+	if _, err := fs.Attach(tk.Slug, board.Attachment{Path: shot, Caption: "after"}, "worker"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := fs.AddNote(tk.Slug, board.Note{Author: "director", Text: "this corner", On: shot}); err != nil {
+		t.Fatal(err)
+	}
+
+	resp := f.postLand(t, map[string]any{"move_to_done": true}, map[string]string{api.ActorHeader: director.Actor})
+	assertStatus(t, resp, http.StatusOK)
+	if res := decodeJSON[client.LandResult](t, resp); res.RemovedWorktree != f.wt() {
+		t.Fatalf("removed_worktree = %q, want %q (warnings=%v)", res.RemovedWorktree, f.wt(), res.Warnings)
+	}
+
+	got, err := fs.Get(tk.Slug)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := got.Attachments[0]
+	if !strings.HasPrefix(a.Path, storeDir(f.e, f.board, tk.Slug)) || a.Source != shot {
+		t.Fatalf("attachment = %+v, want a copy in the store with source %s", a, shot)
+	}
+	if b, err := os.ReadFile(a.Path); err != nil || len(b) != len(pngBytes) {
+		t.Fatalf("kept copy unreadable: %v", err)
+	}
+	if got.Notes[0].On != a.Path {
+		t.Fatalf("pinned note on %q, want it moved to %q", got.Notes[0].On, a.Path)
+	}
+	last := got.History[len(got.History)-1]
+	if last.Kind != board.EventRepointed || last.From != shot || last.To != a.Path {
+		t.Fatalf("last history event = %+v, want the repoint", last)
+	}
+}
+
+func TestWorktreePruneKeepsAttachments(t *testing.T) {
+	p := newPruneFixture(t, "Orphan Stills", true, true)
+	fs := filesBoard(t, p.e.repoPath, "Orphan Stills")
+	tk, err := fs.Create(board.Ticket{Title: "Orphan stills", Column: "Doing"}, "director")
+	if err != nil {
+		t.Fatal(err)
+	}
+	shot := filepath.Join(p.wt, "shot.png")
+	writePNG(t, shot)
+	if _, err := fs.Attach(tk.Slug, board.Attachment{Path: shot, Caption: "orphan"}, "worker"); err != nil {
+		t.Fatal(err)
+	}
+	res := p.postPrune(t, false)
+	if e := findPruneEntry(res, p.wt); e == nil || !e.Removed {
+		t.Fatalf("prune entries = %+v, want %s removed", res.Entries, p.wt)
+	}
+	got, err := fs.Get(tk.Slug)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if a := got.Attachments[0]; !strings.HasPrefix(a.Path, storeDir(p.e, p.board, tk.Slug)) {
+		t.Fatalf("attachment = %+v, want it kept in the store", a)
+	}
+	if _, err := os.Stat(got.Attachments[0].Path); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestDeletingTicketKeepsAttachmentsFromItsWorktree(t *testing.T) {
+	f := newLandFixture(t, "Delete Stills")
+	fs := filesBoard(t, f.repo(), "Delete Stills")
+	tk, err := fs.Create(board.Ticket{Title: "Other ticket", Column: "Doing"}, "director")
+	if err != nil {
+		t.Fatal(err)
+	}
+	shot := filepath.Join(f.wt(), "shot.png")
+	writePNG(t, shot)
+	if _, err := fs.Attach(tk.Slug, board.Attachment{Path: shot, Caption: "deleted"}, "worker"); err != nil {
+		t.Fatal(err)
+	}
+	for _, req := range []struct{ method, path string }{
+		{http.MethodPost, fmt.Sprintf("/api/tickets/%d/archive", f.tk.ID)},
+		{http.MethodDelete, fmt.Sprintf("/api/tickets/%d", f.tk.ID)},
+	} {
+		resp := f.e.send(req.method, req.path, nil)
+		if resp.StatusCode >= 300 {
+			t.Fatalf("%s %s: %s %s", req.method, req.path, resp.Status, readBody(t, resp))
+		}
+	}
+	if _, err := os.Stat(f.wt()); !os.IsNotExist(err) {
+		t.Fatalf("worktree should be gone after delete (err=%v)", err)
+	}
+	got, err := fs.Get(tk.Slug)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if a := got.Attachments[0]; !strings.HasPrefix(a.Path, storeDir(f.e, f.board, tk.Slug)) || a.Source != shot {
+		t.Fatalf("attachment = %+v, want it kept in the store", a)
+	}
+}
+
+func firstAttachment(atts []any) (map[string]any, bool) {
+	if len(atts) == 0 {
+		return nil, false
+	}
+	m, ok := atts[0].(map[string]any)
+	return m, ok
+}

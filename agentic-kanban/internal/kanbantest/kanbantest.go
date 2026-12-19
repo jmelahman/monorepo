@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/jmelahman/kanban/internal/api"
+	"github.com/jmelahman/kanban/internal/attachstore"
 	"github.com/jmelahman/kanban/internal/config"
 	"github.com/jmelahman/kanban/internal/db"
 	"github.com/jmelahman/kanban/internal/director"
@@ -161,6 +162,7 @@ func NewWithOptions(t testing.TB, opts Options) *Env {
 	hookRunner := hooks.NewRunner(store)
 	sessionMgr := session.NewManager(store, hookRunner)
 	sessionMgr.SetSandboxStateDir(filepath.Join(dir, "sandbox-state"))
+	sessionMgr.SetBeforeWorktreeRemoval(attachstore.New(dir).RescueBoard)
 	// Sessions run their processes straight on the host by default: tests
 	// don't need bubblewrap, and only short-lived fakes get started.
 	if !opts.Sandbox {

@@ -343,6 +343,26 @@ func (c *Client) AddFileNote(ctx context.Context, boardID int64, slug string, n 
 	return c.fileEdit(ctx, boardID, slug, "note", n)
 }
 
+// FileAttachment points a ticket at a file, for AttachFile.
+type FileAttachment struct {
+	Path    string `json:"path"`
+	Kind    string `json:"kind,omitempty"`
+	Caption string `json:"caption,omitempty"`
+	Group   string `json:"group,omitempty"`
+	As      string `json:"as"`
+}
+
+// AttachFile points a ticket at a file; the server keeps a durable copy of an
+// image.
+func (c *Client) AttachFile(ctx context.Context, boardID int64, slug string, a FileAttachment) (json.RawMessage, error) {
+	return c.fileEdit(ctx, boardID, slug, "attach", a)
+}
+
+// DetachFile removes a ticket's attachment n.
+func (c *Client) DetachFile(ctx context.Context, boardID int64, slug string, n int, as string) (json.RawMessage, error) {
+	return c.fileEdit(ctx, boardID, slug, "detach", map[string]any{"index": n, "as": as})
+}
+
 // AskFileQuestion puts a question to the user on a ticket.
 func (c *Client) AskFileQuestion(ctx context.Context, boardID int64, slug, question string, options []string, as string) (json.RawMessage, error) {
 	return c.fileEdit(ctx, boardID, slug, "ask", map[string]any{"text": question, "options": options, "as": as})
