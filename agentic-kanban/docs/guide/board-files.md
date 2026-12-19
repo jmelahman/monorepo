@@ -138,6 +138,8 @@ kanban files attach coast-descent out/stills/coast.png --kind still \
 
 The **Progress** view lines up every captioned image attachment on the board, including archived tickets', by caption: each caption is a shot, and its stills, oldest first, form a timeline you can step through. The native client opens Progress on a grid of every shot's first and latest still side by side, both fitted whole into the same 16:9 box; click a shot, or pick it in the camera sidebar on the left, to step through its timeline. Give the same shot the same caption every time you attach it.
 
+A shot's timeline, on web and native, can also compare two stills. **Single** shows one still. **Side by side** puts A and B next to each other. **Wipe** lays B over A with a split you drag. **Difference** shows the per-pixel difference between them: either the raw delta, which **Amplify** brightens, or **Tint over B**, which marks the changed pixels in pink over a dimmed B. A defaults to the first still and B to the latest. Pick either one from its dropdown, or swap them with ⇄. In the filmstrip, click a frame to make it B and Shift+click to make it A. Left and Right step B, and with Shift they step A. Outside compare mode they step the timeline, and clicking either side of the still does the same. In the overlay modes B is scaled to A's size. The difference is worked out off the UI thread once per pair, at most about one megapixel, and kept, so moving the sliders doesn't recompute it.
+
 ## Labs
 
 A lab is a command with knobs that you run from the web UI to try a variation, such as a lighting change, and compare the result with the board's stills. Each lab is `.board/labs/<name>.json`, where `<name>` uses lowercase letters, digits, `-` and `_`:
