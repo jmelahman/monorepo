@@ -3,7 +3,7 @@
   "allocs_headroom": 0.05,
   "benchmarks": {
     "L/inbox": {
-      "allocs": 12545,
+      "allocs": 12536,
       "queries": 1,
       "opens": 402
     },
@@ -28,32 +28,32 @@
       "opens": 0
     },
     "L/queue": {
-      "allocs": 37128,
+      "allocs": 37736,
       "queries": 10,
       "opens": 1
     },
     "L/research": {
-      "allocs": 513,
+      "allocs": 512,
       "queries": 1,
       "opens": 27
     },
     "L/sessions": {
-      "allocs": 32917,
+      "allocs": 33130,
       "queries": 3,
       "opens": 0
     },
     "L/tickets": {
-      "allocs": 8669,
+      "allocs": 9289,
       "queries": 7,
       "opens": 1
     },
     "L/usage": {
-      "allocs": 224292,
+      "allocs": 228031,
       "queries": 24,
       "opens": 6
     },
     "M/inbox": {
-      "allocs": 3902,
+      "allocs": 3903,
       "queries": 1,
       "opens": 122
     },
@@ -78,7 +78,7 @@
       "opens": 0
     },
     "M/queue": {
-      "allocs": 11772,
+      "allocs": 11966,
       "queries": 10,
       "opens": 1
     },
@@ -88,17 +88,17 @@
       "opens": 12
     },
     "M/sessions": {
-      "allocs": 10105,
+      "allocs": 10178,
       "queries": 3,
       "opens": 0
     },
     "M/tickets": {
-      "allocs": 3314,
+      "allocs": 3516,
       "queries": 7,
       "opens": 1
     },
     "M/usage": {
-      "allocs": 34751,
+      "allocs": 35361,
       "queries": 15,
       "opens": 3
     },
@@ -128,7 +128,7 @@
       "opens": 0
     },
     "S/queue": {
-      "allocs": 2793,
+      "allocs": 2844,
       "queries": 10,
       "opens": 1
     },
@@ -138,17 +138,17 @@
       "opens": 5
     },
     "S/sessions": {
-      "allocs": 1957,
+      "allocs": 1976,
       "queries": 3,
       "opens": 0
     },
     "S/tickets": {
-      "allocs": 1488,
+      "allocs": 1544,
       "queries": 7,
       "opens": 1
     },
     "S/usage": {
-      "allocs": 2897,
+      "allocs": 2971,
       "queries": 9,
       "opens": 1
     }

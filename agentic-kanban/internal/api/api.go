@@ -123,6 +123,7 @@ func NewMux(d Deps) http.Handler {
 	if d.Sessions != nil {
 		d.Sessions.SetPermissionNotifier(h.reportPermissionPrompt)
 		d.Sessions.SetActivityNotifier(h.reportAgentActivity)
+		d.Sessions.SetTurnPersistedNotifier(h.insightsCache.invalidate)
 	}
 	if d.Syncer != nil {
 		d.Syncer.SetSessionLifecycle(sessionLifecycle{h: h})

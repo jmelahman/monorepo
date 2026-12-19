@@ -62,6 +62,9 @@ type Manager struct {
 	// onFailure is told when a session fails to start or its container dies
 	// underneath it. Nil when nothing is listening.
 	onFailure func(sessionID int64)
+	// onTurnPersisted is called after worker turn evidence is written so
+	// read-side caches (such as the API insights cache) can be invalidated.
+	onTurnPersisted func()
 
 	// userStops counts in-flight user-initiated Stops per session, so a
 	// Reconcile that sees the container vanish mid-stop doesn't report it as
@@ -357,6 +360,10 @@ func (m *Manager) SetContainerProbe(probe func(ctx context.Context, containerID 
 // unusable without the user asking for it: a failed start, or a container
 // Reconcile finds dead. A user-initiated Stop does not call it.
 func (m *Manager) SetFailureNotifier(fn func(sessionID int64)) { m.onFailure = fn }
+
+// SetTurnPersistedNotifier registers fn to be called after observed worker
+// turn evidence is persisted, so read-side caches can invalidate.
+func (m *Manager) SetTurnPersistedNotifier(fn func()) { m.onTurnPersisted = fn }
 
 // failed records a start failure on the row and tells the notifier.
 func (m *Manager) failed(ctx context.Context, sessionID int64) {
@@ -1335,6 +1342,10 @@ func (m *Manager) persistWorkerTurns(sessionID int64, turns []harness.CodexTurn)
 	}
 	if err := m.store.UpsertWorkerTurns(ctx, rows); err != nil {
 		log.Printf("session %d: persist codex turns: %v", sessionID, err)
+		return
+	}
+	if m.onTurnPersisted != nil {
+		m.onTurnPersisted()
 	}
 }
 

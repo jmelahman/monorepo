@@ -664,7 +664,7 @@ func efficiencyCohort(files []insightsFileBoard, since, until time.Time) []effic
 			if !ok || landedAt.Before(since) {
 				continue
 			}
-			et := efficiencyTicket{slug: t.Slug, boardID: fb.board.ID, landedAt: landedAt}
+			et := efficiencyTicket{slug: t.Slug, boardID: fb.id, landedAt: landedAt}
 			notes := append([]board.Note(nil), t.Notes...)
 			slices.SortFunc(notes, func(a, b board.Note) int { return a.At.Compare(b.At) })
 			firstCompleted := false

@@ -14,6 +14,7 @@ import (
 	"github.com/jmelahman/kanban/internal/api"
 	"github.com/jmelahman/kanban/internal/board"
 	"github.com/jmelahman/kanban/internal/db"
+	"github.com/jmelahman/kanban/internal/sandbox"
 )
 
 func TestInsightsModelEfficiencyTwoBoardsDuplicatesReworkAndScopes(t *testing.T) {
@@ -361,5 +362,82 @@ func TestInsightsModelEfficiencyWindowBoundaryOverlap(t *testing.T) {
 	}
 	if me.MixedModelTickets != 2 {
 		t.Errorf("mixed_model_tickets = %d, want 2 unfinished mixed tickets", me.MixedModelTickets)
+	}
+}
+
+func TestInsightsModelEfficiencyCacheInvalidatedByPersistedTurn(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("CODEX_HOME", "")
+	t.Setenv("XDG_DATA_HOME", t.TempDir())
+	t.Setenv("CLAUDE_CONFIG_DIR", "")
+	t.Setenv("KANBAN_AGENTS_BIN", t.TempDir())
+	e := newEnv(t)
+	b := e.seedBoard("TurnCache")
+	tk := e.seedTicket(b, "Cache turn")
+	sess := e.seedSession(tk)
+
+	fetch := func() api.InsightsResponse {
+		t.Helper()
+		resp, err := http.Get(e.srv.URL + fmt.Sprintf("/api/insights?hours=24&board_id=%d", b.ID))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("GET insights status=%d: %s", resp.StatusCode, readBody(t, resp))
+		}
+		var got api.InsightsResponse
+		if err := json.NewDecoder(resp.Body).Decode(&got); err != nil {
+			t.Fatal(err)
+		}
+		return got
+	}
+
+	// Prime the cache before any turn evidence exists.
+	before := fetch()
+	if before.ModelEfficiency.UnfinishedTurns != 0 {
+		t.Fatalf("before persisted turn unfinished_turns = %d, want 0", before.ModelEfficiency.UnfinishedTurns)
+	}
+
+	script := `
+d="$HOME/.codex/sessions/$(date -u +%Y/%m/%d)"
+mkdir -p "$d"
+f="$d/rollout-2026-12-18T00-00-00-live.jsonl"
+now=$(date +%s)
+printf '{"type":"session_meta","payload":{"id":"rollout-live","cwd":"%s"}}\n' "$PWD" > "$f"
+printf '{"timestamp":"2026-12-18T10:00:01Z","type":"event_msg","payload":{"type":"task_started","turn_id":"turn-live","started_at":%s}}\n' "$now" >> "$f"
+printf '{"timestamp":"2026-12-18T10:00:01Z","type":"turn_context","payload":{"turn_id":"turn-live","model":"live-model"}}\n' >> "$f"
+printf '{"timestamp":"2026-12-18T10:00:02Z","type":"token_usage_record","payload":{"turn_id":"turn-live","response_id":"resp-live","model":"live-model","usage":{"input_tokens":12,"output_tokens":3,"total_tokens":15}}}\n' >> "$f"
+sleep 30
+`
+	sb := &sandbox.Sandbox{ID: "codex-turn-cache-test", Spec: sandbox.Spec{Dir: e.dir, Direct: true}}
+	started, err := e.sessions.StartStandalone(sess.ID, sb, "codex", []string{"bash", "-c", script}, e.dir)
+	if err != nil || !started {
+		t.Fatalf("StartStandalone = %v, %v; want started", started, err)
+	}
+	t.Cleanup(func() { e.sessions.StopAgent(t.Context(), sess.ID) })
+
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		rows, err := e.store.ListWorkerTurns(t.Context(), []int64{b.ID})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(rows) == 1 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("persisted turn not stored after 10s: %+v", rows)
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+
+	// Same cache key: the persisted turn must have invalidated the snapshot,
+	// so this immediate follow-up reflects the new evidence without waiting
+	// out the 35s TTL.
+	after := fetch()
+	if after.ModelEfficiency.UnfinishedTurns != 1 || after.ModelEfficiency.UnfinishedTickets != 1 {
+		t.Fatalf("after persisted turn unfinished = %d tickets / %d turns, want 1/1 (cache not invalidated)",
+			after.ModelEfficiency.UnfinishedTickets, after.ModelEfficiency.UnfinishedTurns)
 	}
 }
