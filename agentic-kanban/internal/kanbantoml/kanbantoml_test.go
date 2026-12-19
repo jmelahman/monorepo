@@ -256,6 +256,25 @@ container_port = 5173
 	}
 }
 
+func TestLoad_SandboxProfileUserWins(t *testing.T) {
+	withUserConfig(t, `[sandbox]
+profile = "default"
+`)
+	repo := writeProject(t, `[sandbox]
+profile = "restricted"
+`)
+	if s := Load(repo).Sandbox; s == nil || s.Profile == nil || *s.Profile != "default" {
+		t.Fatalf("profile = %+v; want user override default", s)
+	}
+	withUserConfig(t, "")
+	repo = writeProject(t, `[sandbox]
+profile = "restricted"
+`)
+	if s := Load(repo).Sandbox; s == nil || s.Profile == nil || *s.Profile != "restricted" {
+		t.Fatalf("profile = %+v; want restricted", s)
+	}
+}
+
 func TestLoad_SandboxAppendsAndMergesEnv(t *testing.T) {
 	withUserConfig(t, `[sandbox]
 binds = ["/user/cache"]

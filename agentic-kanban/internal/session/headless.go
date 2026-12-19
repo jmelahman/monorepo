@@ -3,10 +3,14 @@ package session
 import (
 	"context"
 	"errors"
+	"fmt"
+	"hash/fnv"
 	"log"
 	"maps"
 	"net/http"
 	"os"
+	"path/filepath"
+	"strconv"
 	"time"
 
 	"github.com/jmelahman/kanban/internal/db"
@@ -63,7 +67,7 @@ func prepareHarness(kind, harnessID string, sb *sandbox.Sandbox, workDir string)
 	case "claude":
 		prepareClaude(sb, workDir)
 	case "agy":
-		prepareAgy(workDir)
+		prepareAgy(sb, workDir)
 	}
 }
 
@@ -201,7 +205,7 @@ func (m *Manager) AttachStandaloneShell(id int64, sb *sandbox.Sandbox, w http.Re
 // board's checkout rather than a session's worktree, such as the director.
 // It may write only binds; it gets the board's [sandbox] devShell, binds and
 // env, and its board env vars, as a session would, with protect set last.
-func (m *Manager) StandaloneSpec(ctx context.Context, b *db.Board, dir string, binds []string, protect map[string]string) sandbox.Spec {
+func (m *Manager) StandaloneSpec(ctx context.Context, b *db.Board, dir string, binds []string, protect map[string]string, roleKey ...string) sandbox.Spec {
 	paths := ResolvePaths(b, &db.Session{})
 	root := dir
 	if paths.HasRepo {
@@ -216,26 +220,38 @@ func (m *Manager) StandaloneSpec(ctx context.Context, b *db.Board, dir string, b
 	if cfg.NixDevelop != nil {
 		spec.NixDevelop = expandPath(*cfg.NixDevelop)
 	}
+	restricted := !spec.Direct && sandbox.RestrictedProfile(cfg)
+	if restricted {
+		key := firstKey(roleKey)
+		if key == "" {
+			key = fmt.Sprintf("standalone-%d-%s", b.ID, shortHash(dir))
+		}
+		spec.StateHome = m.restrictedStateHome(key)
+	}
 	spec.Binds = append(spec.Binds, binds...)
 	home, _ := os.UserHomeDir()
-	spec.Binds = append(spec.Binds, sandbox.HomeBinds(home)...)
-	for _, p := range cfg.Binds {
-		spec.Binds = append(spec.Binds, expandPath(p))
-	}
-	for _, p := range cfg.ROBinds {
-		spec.ROBinds = append(spec.ROBinds, expandPath(p))
+	if !restricted {
+		spec.Binds = append(spec.Binds, sandbox.HomeBinds(home)...)
+		for _, p := range cfg.Binds {
+			spec.Binds = append(spec.Binds, expandPath(p))
+		}
+		for _, p := range cfg.ROBinds {
+			spec.ROBinds = append(spec.ROBinds, expandPath(p))
+		}
 	}
 	env := maps.Clone(cfg.Env)
 	if env == nil {
 		env = map[string]string{}
 	}
 	if _, set := env["CLAUDE_CONFIG_DIR"]; !set && !spec.Direct && home != "" {
-		if d, err := sandbox.ClaudeConfigDir(home); err == nil {
+		if restricted {
+			env["CLAUDE_CONFIG_DIR"] = filepath.Join(home, ".claude")
+		} else if d, err := sandbox.ClaudeConfigDir(home); err == nil {
 			env["CLAUDE_CONFIG_DIR"] = d
 		}
 	}
 	if _, set := env[harness.OpencodeConfigEnv]; !set && home != "" {
-		env[harness.OpencodeConfigEnv] = opencodeConfig(home, file.Harness)
+		env[harness.OpencodeConfigEnv] = opencodeConfigFor(spec.StateHome, home, file.Harness)
 	}
 	if vars, err := m.store.GetBoardEnvVars(ctx, b.ID); err == nil {
 		maps.Copy(env, vars)
@@ -250,7 +266,7 @@ func (m *Manager) StandaloneSpec(ctx context.Context, b *db.Board, dir string, b
 // read-only), gets the agent state home binds it needs to start, and has no
 // board env vars or KANBAN_* control variables from the server. It never
 // mounts the worktree, repo git dir, or project [sandbox].binds read-write.
-func (m *Manager) ReviewerSpec(b *db.Board, dir string) sandbox.Spec {
+func (m *Manager) ReviewerSpec(b *db.Board, dir string, roleKey ...string) sandbox.Spec {
 	paths := ResolvePaths(b, &db.Session{})
 	root := dir
 	if paths.HasRepo {
@@ -265,30 +281,57 @@ func (m *Manager) ReviewerSpec(b *db.Board, dir string) sandbox.Spec {
 	if cfg.NixDevelop != nil {
 		spec.NixDevelop = expandPath(*cfg.NixDevelop)
 	}
+	restricted := !spec.Direct && sandbox.RestrictedProfile(cfg)
+	if restricted {
+		key := firstKey(roleKey)
+		if key == "" {
+			key = fmt.Sprintf("reviewer-%d-%s", b.ID, shortHash(dir))
+		}
+		spec.StateHome = m.restrictedStateHome(key)
+	}
 	home, _ := os.UserHomeDir()
-	spec.Binds = append(spec.Binds, sandbox.HomeBinds(home)...)
+	if !restricted {
+		spec.Binds = append(spec.Binds, sandbox.HomeBinds(home)...)
+	}
 	if paths.RepoPath != "" {
 		spec.ROBinds = append(spec.ROBinds, paths.RepoPath)
 	}
 	if dir != "" {
 		spec.ROBinds = append(spec.ROBinds, dir)
 	}
-	for _, p := range cfg.ROBinds {
-		spec.ROBinds = append(spec.ROBinds, expandPath(p))
+	if !restricted {
+		for _, p := range cfg.ROBinds {
+			spec.ROBinds = append(spec.ROBinds, expandPath(p))
+		}
 	}
 	env := map[string]string{}
 	if !spec.Direct && home != "" {
-		if d, err := sandbox.ClaudeConfigDir(home); err == nil {
+		if restricted {
+			env["CLAUDE_CONFIG_DIR"] = filepath.Join(home, ".claude")
+		} else if d, err := sandbox.ClaudeConfigDir(home); err == nil {
 			env["CLAUDE_CONFIG_DIR"] = d
 		}
 	}
 	if home != "" {
-		env[harness.OpencodeConfigEnv] = opencodeConfig(home, file.Harness)
+		env[harness.OpencodeConfigEnv] = opencodeConfigFor(spec.StateHome, home, file.Harness)
 	}
 	applyAgentsBinPath(env)
 	spec.Env = env
 	spec.UnsetPrefixes = []string{"KANBAN_"}
 	return spec
+}
+
+func firstKey(keys []string) string {
+	if len(keys) == 0 {
+		return ""
+	}
+	return keys[0]
+}
+
+func shortHash(s string) string {
+	h := fnv.New64a()
+	_, _ = h.Write([]byte(s))
+	return strconv.FormatUint(h.Sum64(), 16)
 }
 
 // prepareClaude answers the prompts Claude Code would otherwise wait at
@@ -298,6 +341,9 @@ func prepareClaude(sb *sandbox.Sandbox, workDir string) {
 	home, err := os.UserHomeDir()
 	if err != nil {
 		return
+	}
+	if sb != nil && sb.Spec.StateHome != "" {
+		home = sb.Spec.StateHome
 	}
 	dir, err := sandbox.ClaudeConfigDir(home)
 	if err != nil {
@@ -320,13 +366,16 @@ func prepareClaude(sb *sandbox.Sandbox, workDir string) {
 // an agy started in a fresh kanban worktree doesn't stop at "Do you trust the
 // contents of this project?".
 // See REGRESSIONS.md: "Fresh agy worktrees stop at the folder-trust prompt"
-func prepareAgy(workDir string) {
+func prepareAgy(sb *sandbox.Sandbox, workDir string) {
 	if workDir == "" {
 		return
 	}
 	home, err := os.UserHomeDir()
 	if err != nil {
 		return
+	}
+	if sb != nil && sb.Spec.StateHome != "" {
+		home = sb.Spec.StateHome
 	}
 	if err := sandbox.TrustAgyDir(home, workDir); err != nil {
 		log.Printf("trust %s for agy: %v", workDir, err)

@@ -22,10 +22,10 @@ func ConfigureAgent(sb *sandbox.Sandbox, id string, cmd []string, dir string, li
 	}
 	switch id {
 	case "codex":
-		cmd = harness.CodexContextCommand(cmd, limits.AutocompactTokens, limits.LeanContextEnabled(), harness.CodexHome(sb.Spec.Env), dir)
+		cmd = harness.CodexContextCommand(cmd, limits.AutocompactTokens, limits.LeanContextEnabled(), sb.Spec.StateHostPath(harness.CodexHome(sb.Spec.Env)), dir)
 	case "opencode":
 		home, _ := os.UserHomeDir()
-		config, err := harness.OpencodeSessionConfig(sb.Spec.Env[harness.OpencodeConfigEnv], opencodePluginDir(home), limits.AutocompactTokens, limits.LeanContextEnabled())
+		config, err := harness.OpencodeSessionConfig(sb.Spec.Env[harness.OpencodeConfigEnv], opencodePluginDirFor(sb.Spec.StateHome, home), limits.AutocompactTokens, limits.LeanContextEnabled())
 		if err != nil {
 			return nil, nil, fmt.Errorf("OpenCode session config: %w", err)
 		}

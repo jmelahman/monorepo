@@ -32,6 +32,9 @@ type Manager struct {
 	apiBase string
 	// direct runs every session on the host without bwrap (tests).
 	direct bool
+	// stateDir roots dedicated per-sandbox homes for [sandbox] profile =
+	// "restricted".
+	stateDir string
 
 	// instance tags the sandbox ids this process hands out. Sandboxes end
 	// with the server, so a row carrying another instance's id is dead.
@@ -108,6 +111,25 @@ func (m *Manager) LockRepo(repoPath string) func() {
 // .kanban.toml says. For tests and hosts without bubblewrap.
 func (m *Manager) SetDirect(direct bool) { m.direct = direct }
 
+// SetSandboxStateDir roots the dedicated per-sandbox state homes the
+// restricted profile creates. The server puts it under its data directory.
+func (m *Manager) SetSandboxStateDir(dir string) { m.stateDir = dir }
+
+func (m *Manager) restrictedStateHome(key string) string {
+	root := m.stateDir
+	if root == "" {
+		if home, err := os.UserHomeDir(); err == nil && home != "" {
+			root = filepath.Join(home, ".local", "state", "kanban", "sandbox-state")
+		}
+	}
+	home, err := sandbox.RestrictedStateHome(root, key)
+	if err != nil {
+		log.Printf("sandbox restricted state home %q: %v", key, err)
+		return ""
+	}
+	return home
+}
+
 // SetPTYDir enables persistent out-of-process PTY holders stored under dir so
 // worker sessions survive server restarts. Leave unset for --in-memory servers
 // and unit tests that run PTYs in-process.
@@ -180,7 +202,7 @@ func (m *Manager) Recover(ctx context.Context) int {
 			replay,
 			cols,
 			rows,
-			sb.Spec.Env,
+			sb.Spec,
 			sess.WorkspaceDir(),
 		)
 		log.Printf("session %d: recovered %s pty (pid %d)", meta.SessionID, meta.Kind, client.Pid())
@@ -506,6 +528,10 @@ func (m *Manager) sandboxSpec(ctx context.Context, board *db.Board, sess *db.Ses
 	if cfg.NixDevelop != nil {
 		spec.NixDevelop = expandPath(*cfg.NixDevelop)
 	}
+	restricted := !spec.Direct && sandbox.RestrictedProfile(cfg)
+	if restricted {
+		spec.StateHome = m.restrictedStateHome(fmt.Sprintf("session-%d", sess.ID))
+	}
 
 	spec.Binds = append(spec.Binds, sess.WorktreePath)
 	if paths.MountPath != "" && paths.MountPath != sess.WorktreePath {
@@ -517,12 +543,14 @@ func (m *Manager) sandboxSpec(ctx context.Context, board *db.Board, sess *db.Ses
 		}
 	}
 	home, _ := os.UserHomeDir()
-	spec.Binds = append(spec.Binds, sandbox.HomeBinds(home)...)
-	for _, b := range cfg.Binds {
-		spec.Binds = append(spec.Binds, expandPath(b))
-	}
-	for _, b := range cfg.ROBinds {
-		spec.ROBinds = append(spec.ROBinds, expandPath(b))
+	if !restricted {
+		spec.Binds = append(spec.Binds, sandbox.HomeBinds(home)...)
+		for _, b := range cfg.Binds {
+			spec.Binds = append(spec.Binds, expandPath(b))
+		}
+		for _, b := range cfg.ROBinds {
+			spec.ROBinds = append(spec.ROBinds, expandPath(b))
+		}
 	}
 
 	// Board-level env vars (decrypted from the DB) ride along. A failure here
@@ -532,14 +560,16 @@ func (m *Manager) sandboxSpec(ctx context.Context, board *db.Board, sess *db.Ses
 		env = map[string]string{}
 	}
 	if _, set := env["CLAUDE_CONFIG_DIR"]; !set && !spec.Direct && home != "" {
-		if dir, err := sandbox.ClaudeConfigDir(home); err != nil {
+		if restricted {
+			env["CLAUDE_CONFIG_DIR"] = filepath.Join(home, ".claude")
+		} else if dir, err := sandbox.ClaudeConfigDir(home); err != nil {
 			log.Printf("session %d: claude config dir: %v", sess.ID, err)
 		} else {
 			env["CLAUDE_CONFIG_DIR"] = dir
 		}
 	}
 	if _, set := env[harness.OpencodeConfigEnv]; !set && home != "" {
-		env[harness.OpencodeConfigEnv] = opencodeConfig(home, file.Harness)
+		env[harness.OpencodeConfigEnv] = opencodeConfigFor(spec.StateHome, home, file.Harness)
 	}
 	if board != nil {
 		if vars, err := m.store.GetBoardEnvVars(ctx, board.ID); err != nil {
@@ -598,23 +628,34 @@ func boardConfig(paths ResolvedPaths, worktree, projectRoot string) kanbantoml.F
 // The plugin lives under ~/.cache, which sessions can read; a write failure
 // only costs the activity reports.
 func opencodeConfig(home string, h *kanbantoml.HarnessSection) string {
+	return opencodeConfigFor("", home, h)
+}
+
+// opencodeConfigFor builds the OpenCode config. With the restricted profile
+// stateHome is the host directory bound at $HOME, so the plugin is written
+// there while the config names its path as seen inside the sandbox.
+func opencodeConfigFor(stateHome, home string, h *kanbantoml.HarnessSection) string {
 	model := ""
 	if h != nil && h.OpencodeModel != nil {
 		model = *h.OpencodeModel
 	}
-	return harness.OpencodeConfig(model, opencodePluginDir(home))
+	return harness.OpencodeConfig(model, opencodePluginDirFor(stateHome, home))
 }
 
-func opencodePluginDir(home string) string {
+func opencodePluginDirFor(stateHome, home string) string {
 	if home == "" {
 		return ""
 	}
-	dir := filepath.Join(home, ".cache", "kanban", "opencode-plugin")
-	if err := harness.WriteOpencodePlugin(dir); err != nil {
+	target := filepath.Join(home, ".cache", "kanban", "opencode-plugin")
+	writeDir := target
+	if stateHome != "" {
+		writeDir = filepath.Join(stateHome, ".cache", "kanban", "opencode-plugin")
+	}
+	if err := harness.WriteOpencodePlugin(writeDir); err != nil {
 		log.Printf("write opencode plugin: %v", err)
 		return ""
 	}
-	return dir
+	return target
 }
 
 // expandPath expands a leading ~ and $VARS in a path from .kanban.toml.

@@ -65,6 +65,7 @@ sign_commits = false
 
 [sandbox]
 enabled     = true                     # false runs sessions straight on the host
+profile     = "default"                # "default" or "restricted" (opt-in isolated state home)
 nix_develop = ".#default"              # run every session process in this devShell (unset by default)
 binds       = ["~/.cache/myproject"]   # extra read-write paths (none by default)
 ro_binds    = ["/srv/datasets"]        # extra paths bound read-only (none by default)
@@ -126,8 +127,13 @@ sre_threshold = 0.7                                         # SRE call site only
 ```
 
 - `backend` chooses a backend; unset or empty turns decision models off, and
-  every call site keeps its existing behavior. The model is never loaded into
-  the kanban process — both backends are HTTP services.
+  every call site keeps its existing behavior with no outbound request, so
+  private content is handled locally by default. `kev` is the local option;
+  `clef` is the explicit hosted opt-in. The model is never loaded into the
+  kanban process — both backends are HTTP services. Before either backend
+  sends state, `internal/systemone` redacts credentials centrally and truncates
+  the state to about 4 KB; the payload fields per call site are listed under
+  [decision-model outbound fields](#decision-model-outbound-fields).
 - `kev` posts to a local service exposing kev-go's `POST /v1/systemone`
   handler. `endpoint` must point at it (for example
   `http://127.0.0.1:8085/v1/systemone`). Run the service separately; kanban
@@ -142,11 +148,11 @@ sre_threshold = 0.7                                         # SRE call site only
   file category, commit count, ticket age, waiting-on-user / failed-checks /
   security-relevant-path signals, and the worker summary. Pending-notice
   attention sends the notice kind (`finished` or `waiting`), ticket title and
-  slug, worker harness id, waiting-on-user flag, any existing tag, and the
-  sanitized one-line notice with its session id and worker summary.**
+  slug, worker harness id, waiting-on-user flag, any existing triage tag, and
+  the sanitized one-line notice with its session id and worker summary.**
   Cloudflare describes clef as zero data retention and priced at
-  $0.24 per million input tokens. Leave the backend unset if that content must
-  not leave the machine.
+  $0.24 per million input tokens. Leave the backend unset (or use the local
+  `kev` endpoint) if that content must not leave the machine.
 - **SRE error pre-triage:** before an immediate new-error alert wakes the
   staff agent, the hook renders a compact state (error message, source,
   occurrence count, first-seen context) and asks whether to "wake the SRE
@@ -194,7 +200,7 @@ sre_threshold = 0.7                                         # SRE call site only
 
 Most keys merge one at a time: a key in the user file replaces the same key in the project file, and everything else is kept. Two keys work differently:
 
-- `[sandbox].binds` and `ro_binds` are **appended**, project entries first. `[sandbox.env]` merges per variable.
+- `[sandbox].binds` and `ro_binds` are **appended**, project entries first. `[sandbox.env]` merges per variable. `[sandbox].enabled`, `profile` and `nix_develop` take the user's value over the project's.
 - `[[task]]` entries merge by `label`. A user entry replaces a project entry with the same label.
 
 ## Server network and HTTP hardening
@@ -294,7 +300,8 @@ Claude Code can't save `~/.claude.json` from a read-only home, so sessions set `
 
 `[sandbox]` adds to that:
 
-- `binds` and `ro_binds` add paths, read-write or read-only. `~` and `$VARS` are expanded; a path that doesn't exist is skipped.
+- `profile` selects the sandbox profile: unset or `"default"` uses the shared agent-state mounts above; `"restricted"` is the opt-in least-privilege profile described below.
+- `binds` and `ro_binds` add paths, read-write or read-only. `~` and `$VARS` are expanded; a path that doesn't exist is skipped. Both are ignored by the restricted profile.
 - `env` sets environment variables. Board variables and kanban's own win on conflict.
 - Session processes and hooks inherit only an allowlisted slice of the server's environment: `PATH`, `HOME`, `USER`, `LOGNAME`, `SHELL`, `LANG`, `LC_*`, `TERM`, `COLORTERM`, `TZ`, `TZDIR`, `TMPDIR`, `EDITOR`, `VISUAL`, `PAGER`, `LOCALE_ARCHIVE`, `TERMINFO`, `TERMINFO_DIRS`, `NIX_PATH`, `NIX_PROFILES`, `NIX_SSL_CERT_FILE`, `SSL_CERT_FILE`, `SSL_CERT_DIR`, `GIT_SSL_CAINFO`, `XDG_RUNTIME_DIR`, `XDG_CONFIG_HOME`, `XDG_DATA_HOME`, `XDG_CACHE_HOME`, `XDG_STATE_HOME`, `XDG_CONFIG_DIRS`, `XDG_DATA_DIRS`, `HTTP_PROXY`/`HTTPS_PROXY`/`NO_PROXY` (both cases), and `SSH_AUTH_SOCK`. Server-only variables such as `GH_TOKEN`, `GITHUB_TOKEN`, `DBUS_SESSION_BUS_ADDRESS`, `DISPLAY` and `WAYLAND_DISPLAY` are not passed through. Put anything sessions need in `[sandbox].env` or the board's environment variables, or add specific variable names to `[sandbox].inherit_env` in your user config to extend the allowlist.
 - `nix_develop` runs each session process as `nix develop <ref> -c <command>`, so the agent gets the project's devShell.
@@ -303,6 +310,53 @@ Claude Code can't save `~/.claude.json` from a read-only home, so sessions set `
 Kanban reads `[sandbox]` from your user config and the board's checkout (`repo_path`), never from the ticket's worktree, so a session can't loosen its own sandbox. A change to `[sandbox]` on a ticket's branch takes effect once it's merged and the board's checkout has it.
 
 The sandbox keeps a session from editing files outside its worktree by accident. It isn't a security boundary against a hostile agent: it can read everything you can, and it has your network. It can also write the repo's `.git`, including its hooks and config, and kanban runs git on the host.
+
+### Restricted sandbox profile
+
+Set `profile = "restricted"` in `[sandbox]` (normally in your user config) to opt into
+least-privilege sandboxing for workers, directors, staff, labs and reviewers:
+
+```toml
+[sandbox]
+profile = "restricted"
+```
+
+- **Dedicated state:** each sandbox gets its own directory under `<data-dir>/sandbox-state/<role-key>/home`, bound read-write at the user's `$HOME` inside the sandbox. The shared `~/.claude`, `~/.codex`, `~/.local/share/opencode`, caches and other `DefaultHomeBinds` are not mounted, and the host's real `$HOME` is shadowed inside the sandbox, so agent credentials, conversation history and caches are isolated per role and per session. Use `[sandbox].env` or board env vars to supply credentials the agent needs; they remain visible to the agent by design.
+- **Minimal mounts:** only the role's working paths from the table below stay writable, plus the dedicated state home. Project and user `[sandbox].binds` / `ro_binds` are ignored. The rest of the filesystem is still readable read-only, and `/dev`, `/proc`, private `/tmp` and the host network behave as in the default profile.
+- **Persistence:** the dedicated state is keyed by role (`session-<id>`, `director-<board>`, `staff-<board>-<name>`, `auto-review-<session>`, `lab-<board>-<name>`), so a restarted role keeps its state until you delete that directory. Set `enabled = true` (the default); `enabled = false` still bypasses all sandboxing, including the restricted profile.
+
+### Role privileges
+
+All sandboxes use the same base environment allowlist described above and share the host network (so they can reach the kanban API on loopback and the internet). The table adds each role's writable paths and control variables. `[sandbox].env`, board env vars and the authoritative `KANBAN_*` values layer over the base allowlist as noted. In the restricted profile, "state home" means the dedicated per-role state directory above; otherwise it means the shared `DefaultHomeBinds` under the real home.
+
+| Role | Read/write access | Environment | Network |
+| --- | --- | --- | --- |
+| **Worker** (session) | Writes the ticket worktree, the repo's `.git`, the state home, and (default profile only) configured `[sandbox].binds`. Reads everything else read-only; `[sandbox].ro_binds` apply in the default profile only. | Base allowlist + `[sandbox].env` + board vars; `CLAUDE_CONFIG_DIR` and `OPENCODE_CONFIG_CONTENT`; authoritative `KANBAN_SESSION_ID`, `KANBAN_API_URL`, `KANBAN_BOARD_ID`. | Host network shared. |
+| **Director** (board agent and shell) | Writes the board's `.board/` directory and project board `.board/` directories passed to it, the state home, and (default only) configured binds. The director shell additionally writes the board checkout, repo and `.git`. Rest of the filesystem read-only. | Base allowlist + `[sandbox].env` + board vars; `KANBAN_BOARD_ID`, `KANBAN_API_URL`, `KANBAN_ACTOR=director`, optional `KANBAN_PROJECT_BOARDS`. The shell unsets `KANBAN_SESSION_ID`. | Host network shared. |
+| **Staff** (named staff agent) | Writes the board's `.board/` and project board `.board/` directories passed to it, the state home, and (default only) configured binds. Rest of the filesystem read-only. | Base allowlist + `[sandbox].env` + board vars; `KANBAN_BOARD_ID`, `KANBAN_API_URL`, `KANBAN_ACTOR=<staff name>`, optional `KANBAN_PROJECT_BOARDS`. | Host network shared. |
+| **Reviewer** (headless auto-review) | No role paths writable: the repo and worktree are mounted read-only (plus `[sandbox].ro_binds` in the default profile). Only the state home is writable. Never mounts the worktree, repo `.git` or project `[sandbox].binds` read-write. | Base allowlist + only `CLAUDE_CONFIG_DIR`, `OPENCODE_CONFIG_CONTENT` and pinned-agents `PATH`; no `[sandbox].env` or board vars, and all `KANBAN_*` variables are unset. | Host network shared (reviewer only reaches what its harness needs). |
+
+### Decision-model outbound fields
+
+Decision models are advisory and off by default (`decision.backend` unset or
+empty: no request is made). `kev` sends to the configured local endpoint;
+`clef` is the only hosted backend and is a deliberate opt-in. Every request
+state goes through the same central redaction (Bearer tokens, credential
+key/value assignments, prefixed API tokens) and 4 KB truncation before it
+leaves the process, regardless of backend. Only these fields are rendered:
+
+| Call site | Outbound fields | Not sent |
+| --- | --- | --- |
+| **SRE error pre-triage** (new-error immediate alert) | `message` (cleaned ticket title), `source`, `occurrences`, `new_ticket`, `first_seen`. | Stack trace, request metadata, ticket id/slug, file paths, error ticket body. |
+| **Finished-work triage** (worker finishes) | Ticket title and slug, worker harness, auto-review verdict/detail (or `none`), worker summary (one sanitized line, up to 300 runes), diffstat counts by category (`go`, `web`, `native`, `docs`, `other`), commit count, ticket age, and signals `waiting-on-user`, `failed-checks`, `security-relevant-paths` (up to 8 sorted relative paths plus `… +N more`). | Diff body/content, non-security-relevant file paths, absolute host paths, full worker output, board env or secrets. |
+| **Pending-notice attention ranking** (director/staff notice queue) | `notice-kind`, `slug`, `title`, `worker-harness`, `waiting-on-user`, `existing-tag` (existing `[triage …]`/`[attention …]` or `none`), and `notice-line` (the sanitized one-line notice, which includes the session id and summary). | Staff target name, notices not evicted to this queue, raw multiline output, credentials, other session fields. |
+
+`security-relevant-paths` is filtered by the path allowlist (env files,
+auth/credential/crypto/password/permission/secret/security/session/sandbox/token
+segments, and migrations) and draws only from `git diff --numstat` relative
+paths; file contents never leave the host. For private repositories or
+sensitive content, leave `decision.backend` unset (fully local/no outbound) or
+point it at a local `kev` service.
 
 ## Task ports
 

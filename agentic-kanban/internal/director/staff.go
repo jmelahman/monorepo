@@ -89,7 +89,7 @@ func (d *Director) startStaff(ctx context.Context, boardID int64, b *db.Board, r
 		// The board's .board/ is writable, as it is for the director, so a
 		// staff agent can use kanban files; the rest of the checkout is
 		// read-only unless the board's [sandbox] config says otherwise.
-		spec := d.cfg.Sessions.StandaloneSpec(ctx, b, root, binds, env)
+		spec := d.cfg.Sessions.StandaloneSpec(ctx, b, root, binds, env, fmt.Sprintf("staff-%d-%s", boardID, staff.Name))
 		if _, set := spec.Env["CLAUDE_CODE_EXPERIMENTAL_CODE_MODE"]; !set && h.ID == "claude" {
 			spec.Env["CLAUDE_CODE_EXPERIMENTAL_CODE_MODE"] = "1"
 		}

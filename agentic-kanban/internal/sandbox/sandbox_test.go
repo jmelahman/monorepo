@@ -73,3 +73,50 @@ func TestCodexBindsInDefaultHome(t *testing.T) {
 		t.Errorf("HomeBinds(%q) = %v; missing %q for Codex auth, config and session rollouts", dir, HomeBinds(dir), want)
 	}
 }
+
+func TestRestrictedStateHomeIsDedicatedAndSanitized(t *testing.T) {
+	root := t.TempDir()
+	a, err := RestrictedStateHome(root, "session-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := RestrictedStateHome(root, "session-2")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if a == b {
+		t.Fatalf("distinct sandboxes share state home %q", a)
+	}
+	if an, err := RestrictedStateHome(root, "session-1"); err != nil || an != a {
+		t.Fatalf("same key state home = %q, %v; want %q", an, err, a)
+	}
+	if info, err := os.Stat(a); err != nil || !info.IsDir() {
+		t.Fatalf("state home %q not created: %v", a, err)
+	}
+	escaped, err := RestrictedStateHome(root, "../escape/../../x")
+	if err != nil {
+		t.Fatal(err)
+	}
+	rel, err := filepath.Rel(root, escaped)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rel == ".." || len(rel) > 3 && rel[:3] == ".."+string(filepath.Separator) {
+		t.Fatalf("key escaped root: %q", escaped)
+	}
+}
+
+func TestArgsMountsStateHomeAtHome(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	state := t.TempDir()
+	sb := &Sandbox{Spec: Spec{Dir: home, StateHome: state}}
+	args := sb.Args([]string{"true"}, home)
+	want := []string{"--bind", filepath.Clean(state), filepath.Clean(home)}
+	for i := range args {
+		if i+len(want) <= len(args) && slices.Equal(args[i:i+len(want)], want) {
+			return
+		}
+	}
+	t.Fatalf("args %v missing state home mount %v", args, want)
+}

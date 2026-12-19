@@ -321,9 +321,9 @@ func (d *Director) startLocked(ctx context.Context, boardID int64) (*Status, err
 		// The bind of .board/ is lost if the host recreates the directory;
 		// `kanban files` then writes through the server. See REGRESSIONS.md:
 		// "A bind of a directory git can recreate goes read-only".
-		spec := d.cfg.Sessions.StandaloneSpec(ctx, b, root, append([]string{filepath.Join(root, board.Dir)}, dirs...), env)
+		spec := d.cfg.Sessions.StandaloneSpec(ctx, b, root, append([]string{filepath.Join(root, board.Dir)}, dirs...), env, fmt.Sprintf("director-%d", boardID))
 		d.finishCodex(boardID, &st)
-		home := harness.CodexHome(spec.Env)
+		home := spec.StateHostPath(harness.CodexHome(spec.Env))
 		if h.ID == "codex" {
 			h.PTYCommand = h.CommandWithModel(h.PTYCommand, harness.DirectorModelForFrom(b.RepoPath, root, h.ID))
 			if !strings.HasPrefix(st.codexPath, filepath.Join(home, "sessions")+string(filepath.Separator)) {
@@ -920,7 +920,7 @@ func (d *Director) AttachShell(ctx context.Context, boardID int64, w http.Respon
 	spec := d.cfg.Sessions.StandaloneSpec(ctx, b, root, binds, map[string]string{
 		"KANBAN_BOARD_ID": strconv.FormatInt(b.ID, 10),
 		"KANBAN_API_URL":  d.cfg.APIBase,
-	})
+	}, fmt.Sprintf("director-shell-%d", b.ID))
 	// A board shell is not a worker session, even if the server environment
 	// or an old board env row still carries KANBAN_SESSION_ID.
 	delete(spec.Env, "KANBAN_SESSION_ID")

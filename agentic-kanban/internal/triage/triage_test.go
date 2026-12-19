@@ -116,6 +116,27 @@ func TestParseNumstatZHandlesRenames(t *testing.T) {
 	}
 }
 
+func TestSecurityRelevantPathFixture(t *testing.T) {
+	for path, want := range map[string]bool{
+		".env.example":                    true,
+		"docs/guide/secret-handbook.md":   true,
+		"internal/auth/token_marker.go":   true,
+		"internal/crypto/key_marker.go":   true,
+		"internal/password/reset.go":      true,
+		"internal/permission/check.go":    true,
+		"internal/secret/config.go":       true,
+		"internal/session/sandbox.go":     true,
+		"migrations/001_secret_table.sql": true,
+		"README.md":                       false,
+		"internal/private/notes.go":       false,
+		"web/src/app.tsx":                 false,
+	} {
+		if got := isSecurityRelevantPath(path); got != want {
+			t.Errorf("isSecurityRelevantPath(%q) = %v, want %v", path, got, want)
+		}
+	}
+}
+
 func TestFailedCheckSignal(t *testing.T) {
 	for report, want := range map[string]string{
 		"go test ./... passed, 0 failed":      "no",

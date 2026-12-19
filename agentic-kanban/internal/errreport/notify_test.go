@@ -2,7 +2,11 @@ package errreport
 
 import (
 	"context"
+	"encoding/json"
 	"math"
+	"net/http"
+	"net/http/httptest"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -95,6 +99,83 @@ func (a *concurrencyAnswer) Ask(ctx context.Context, state string, qs []systemon
 	}
 	time.Sleep(5 * time.Millisecond)
 	return a.answer.Ask(ctx, state, qs)
+}
+
+// TestErrorPreTriageFixtureAllowlistAndRedaction uses a synthetic fixture and
+// the real HTTP decision client so the wire payload, not just the renderer,
+// is checked: only the documented fields leave the process and credentials
+// are redacted before the request.
+func TestErrorPreTriageFixtureAllowlistAndRedaction(t *testing.T) {
+	var sent struct {
+		State string `json:"state"`
+	}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if err := json.NewDecoder(r.Body).Decode(&sent); err != nil {
+			t.Errorf("decode request: %v", err)
+		}
+		_, _ = w.Write([]byte(`{"model":"kev","answers":{"triage":{"type":"choice","choice":"wake the SRE agent","confidence":0.9,"probabilities":{"wake the SRE agent":0.9,"batch as low-signal noise":0.1}}}}`))
+	}))
+	defer srv.Close()
+
+	r := Reporter{
+		cfg:      Config{DecisionThreshold: 0.5},
+		decision: systemone.NewKev(srv.URL),
+	}
+	alert := pendingAlert{
+		ticketID: 424242,
+		slug:     "slug-must-stay-private",
+		title:    "boom Authorization: Bearer synthetic-bearer-token api_key=sk-live-fixture123456\nsecond line",
+		isNew:    true,
+		total:    3,
+		source:   "panic",
+	}
+	if !r.shouldWake(alert) {
+		t.Fatal("expected wake decision")
+	}
+	state := sent.State
+	for _, want := range []string{
+		"message: boom Authorization: Bearer [REDACTED] api_key=[REDACTED] second line",
+		"source: panic",
+		"occurrences: 3",
+		"new_ticket: true",
+		"first_seen: ",
+	} {
+		if !strings.Contains(state, want) {
+			t.Errorf("wire state missing %q:\n%s", want, state)
+		}
+	}
+	for _, secret := range []string{
+		"synthetic-bearer-token",
+		"sk-live-fixture123456",
+		"slug-must-stay-private",
+		"424242",
+		"stack-must-stay-private",
+	} {
+		if strings.Contains(state, secret) {
+			t.Errorf("wire state leaked %q:\n%s", secret, state)
+		}
+	}
+	lines := strings.Split(strings.TrimSpace(state), "\n")
+	allowed := map[string]bool{
+		"Error alert pre-triage": true,
+		"message":                true,
+		"source":                 true,
+		"occurrences":            true,
+		"new_ticket":             true,
+		"first_seen":             true,
+	}
+	if len(lines) != len(allowed) {
+		t.Fatalf("wire state has %d lines, want exactly %d allowed fields:\n%s", len(lines), len(allowed), state)
+	}
+	for _, line := range lines {
+		key, _, ok := strings.Cut(line, ":")
+		if !ok {
+			key = line
+		}
+		if !allowed[key] {
+			t.Errorf("unexpected field %q in wire state:\n%s", key, state)
+		}
+	}
 }
 
 func TestSplitByWakeBoundsConcurrencyAndDefersLowSignal(t *testing.T) {

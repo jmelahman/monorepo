@@ -145,6 +145,17 @@ func TestNormalizeValue(t *testing.T) {
 			t.Fatalf("got %#v, %v", v, err)
 		}
 	})
+	t.Run("sandbox profile", func(t *testing.T) {
+		for _, want := range []string{"", "default", "restricted"} {
+			v, err := NormalizeValue("sandbox.profile", json.RawMessage(`"`+want+`"`))
+			if err != nil || v != want {
+				t.Fatalf("profile %q: got %v, %v", want, v, err)
+			}
+		}
+		if _, err := NormalizeValue("sandbox.profile", json.RawMessage(`"open"`)); err == nil {
+			t.Fatal("expected unknown profile validation error")
+		}
+	})
 	t.Run("inherit env", func(t *testing.T) {
 		v, err := NormalizeValue("sandbox.inherit_env", json.RawMessage(`["MY_VAR","OTHER_VAR"]`))
 		arr, _ := v.([]string)
@@ -245,6 +256,10 @@ func TestGetValue(t *testing.T) {
 		if v, err := NormalizeValue(key, json.RawMessage(`"`+want+`"`)); err != nil || v != want {
 			t.Errorf("NormalizeValue(%s) = %v, %v; want %q", key, v, err, want)
 		}
+	}
+	profile := "restricted"
+	if v, ok := GetValue(File{Sandbox: &SandboxSection{Profile: &profile}}, "sandbox.profile"); !ok || v != profile {
+		t.Errorf("sandbox.profile: %v, %v", v, ok)
 	}
 	if v, ok := GetValue(f, "task"); !ok {
 		t.Errorf("task: %v, %v", v, ok)

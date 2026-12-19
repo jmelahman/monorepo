@@ -206,7 +206,7 @@ func (s *brokerSet) attach(sb *sandbox.Sandbox, sessionID int64, kind, harnessID
 		codexSince  time.Time
 	)
 	if kind == "agent" && harnessID == "codex" && onActivity != nil {
-		codexHome = harness.CodexHome(sb.Spec.Env)
+		codexHome = sb.Spec.StateHostPath(harness.CodexHome(sb.Spec.Env))
 		codexBefore = harness.CodexRollouts(codexHome)
 		codexSince = time.Now().Add(-2 * time.Second)
 	}
@@ -269,7 +269,7 @@ func (s *brokerSet) attach(sb *sandbox.Sandbox, sessionID int64, kind, harnessID
 // attachExisting registers an already-running PTY (recovered from a detached
 // holder after a server restart) into the broker set and starts pumping its
 // output.
-func (s *brokerSet) attachExisting(key brokerKey, proc ptyProc, harnessID, marker string, replay []byte, cols, rows uint, env map[string]string, workDir string) *sessionPTY {
+func (s *brokerSet) attachExisting(key brokerKey, proc ptyProc, harnessID, marker string, replay []byte, cols, rows uint, spec sandbox.Spec, workDir string) *sessionPTY {
 	s.mu.Lock()
 	if b, ok := s.perSess[key]; ok {
 		s.mu.Unlock()
@@ -308,7 +308,7 @@ func (s *brokerSet) attachExisting(key brokerKey, proc ptyProc, harnessID, marke
 		go b.watchPermission(onPermission, permissionPoll, PromptBlockedGrace)
 	}
 	if key.kind == "agent" && harnessID == "codex" && onActivity != nil {
-		codexHome := harness.CodexHome(env)
+		codexHome := spec.StateHostPath(harness.CodexHome(spec.Env))
 		if path, offset := harness.CodexLatestRollout(codexHome, workDir); path != "" {
 			go b.watchCodexRolloutFrom(onActivity, path, offset, codexHome, nil, time.Time{}, workDir)
 		} else {

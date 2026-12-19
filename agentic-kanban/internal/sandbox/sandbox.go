@@ -40,6 +40,10 @@ type Spec struct {
 	// ROBinds are host paths re-mounted read-only over a read-write parent
 	// (the whole filesystem is already read-only). Missing paths are skipped.
 	ROBinds []string
+	// StateHome, when set, is a host directory bound read-write at the user's
+	// $HOME instead of mounting the shared DefaultHomeBinds. The restricted
+	// profile uses one dedicated directory per sandbox here.
+	StateHome string
 	// Env is added to every process's environment, over the server's own.
 	Env map[string]string
 	// Unset names environment keys removed from the final environment after
@@ -140,6 +144,71 @@ func HomeBinds(home string) []string {
 	return out
 }
 
+// Profile values for [sandbox].profile.
+const (
+	ProfileDefault    = "default"
+	ProfileRestricted = "restricted"
+)
+
+// RestrictedProfile reports whether cfg opts into the restricted profile.
+func RestrictedProfile(cfg *kanbantoml.SandboxSection) bool {
+	return cfg != nil && cfg.Profile != nil && strings.TrimSpace(*cfg.Profile) == ProfileRestricted
+}
+
+// RestrictedStateHome creates and returns a dedicated state directory for
+// key under root. The directory is bound at the sandbox's $HOME, isolating
+// agent credentials, history and caches from the host and other sandboxes.
+func RestrictedStateHome(root, key string) (string, error) {
+	if strings.TrimSpace(root) == "" {
+		return "", errors.New("sandbox state root is not configured")
+	}
+	key = sanitizeStateKey(key)
+	home := filepath.Join(root, key, "home")
+	if err := os.MkdirAll(home, 0o700); err != nil {
+		return "", err
+	}
+	return home, nil
+}
+
+func sanitizeStateKey(key string) string {
+	var b strings.Builder
+	for _, r := range key {
+		switch {
+		case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9', r == '-', r == '_':
+			b.WriteRune(r)
+		default:
+			b.WriteByte('_')
+		}
+	}
+	out := strings.Trim(b.String(), "_")
+	if out == "" {
+		return "sandbox"
+	}
+	return out
+}
+
+// StateHostPath maps a path as seen inside the sandbox to the host path that
+// backs it when the restricted profile mounts a dedicated StateHome. A path
+// outside $HOME is returned unchanged.
+func (s *Spec) StateHostPath(path string) string {
+	if s == nil || s.StateHome == "" || path == "" {
+		return path
+	}
+	home, err := os.UserHomeDir()
+	if err != nil || home == "" {
+		return path
+	}
+	home = filepath.Clean(home)
+	clean := filepath.Clean(path)
+	if clean == home {
+		return s.StateHome
+	}
+	if rel, ok := strings.CutPrefix(clean, home+string(filepath.Separator)); ok {
+		return filepath.Join(s.StateHome, rel)
+	}
+	return path
+}
+
 // Args returns the argv that runs argv in the sandbox with dir as its working
 // directory. env entries ("K=V") are set inside the sandbox on top of
 // Spec.Env.
@@ -165,6 +234,11 @@ func (s *Sandbox) Args(argv []string, dir string) []string {
 	// /tmp is private, but X11 and some agents' sockets live there.
 	if exists("/tmp/.X11-unix") {
 		args = append(args, "--ro-bind", "/tmp/.X11-unix", "/tmp/.X11-unix")
+	}
+	if s.Spec.StateHome != "" {
+		if home, err := os.UserHomeDir(); err == nil && home != "" && exists(s.Spec.StateHome) {
+			args = append(args, "--bind", filepath.Clean(s.Spec.StateHome), filepath.Clean(home))
+		}
 	}
 	seen := map[string]bool{}
 	for _, b := range s.Spec.Binds {

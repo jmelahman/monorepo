@@ -1,0 +1,151 @@
+package session
+
+import (
+	"context"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/jmelahman/kanban/internal/db"
+	"github.com/jmelahman/kanban/internal/sandbox"
+)
+
+func restrictedRepo(t *testing.T) string {
+	t.Helper()
+	t.Setenv("KANBAN_CONFIG", filepath.Join(t.TempDir(), "missing.toml"))
+	repo := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(repo, ".git"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	body := `[sandbox]
+profile = "restricted"
+binds = ["/should-not-bind"]
+ro_binds = ["/should-not-ro"]
+`
+	if err := os.WriteFile(filepath.Join(repo, ".kanban.toml"), []byte(body), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return repo
+}
+
+func TestRestrictedProfileWorkerSpec(t *testing.T) {
+	repo := restrictedRepo(t)
+	worktree := t.TempDir()
+	stateRoot := t.TempDir()
+	m := &Manager{stateDir: stateRoot}
+	home, _ := os.UserHomeDir()
+	paths := ResolvedPaths{RepoPath: repo, MountPath: worktree, HasRepo: true}
+	ctx := context.Background()
+
+	sess := &db.Session{ID: 12, WorktreePath: worktree}
+	spec := m.sandboxSpec(ctx, nil, sess, paths, worktree)
+	if spec.Direct {
+		t.Fatal("restricted profile should still use bwrap")
+	}
+	if spec.StateHome == "" || !strings.HasPrefix(spec.StateHome, stateRoot+string(filepath.Separator)) {
+		t.Fatalf("StateHome = %q; want dedicated dir under %q", spec.StateHome, stateRoot)
+	}
+	if info, err := os.Stat(spec.StateHome); err != nil || !info.IsDir() {
+		t.Fatalf("StateHome not created: %v", err)
+	}
+	if !slices.Contains(spec.Binds, worktree) {
+		t.Errorf("worker missing worktree bind: %v", spec.Binds)
+	}
+	if gitDir := filepath.Join(repo, ".git"); !slices.Contains(spec.Binds, gitDir) {
+		t.Errorf("worker missing git bind %q: %v", gitDir, spec.Binds)
+	}
+	for _, shared := range sandbox.HomeBinds(home) {
+		if slices.Contains(spec.Binds, shared) {
+			t.Errorf("restricted worker still mounts shared home path %q", shared)
+		}
+	}
+	for _, forbidden := range []string{"/should-not-bind", "/should-not-ro"} {
+		if slices.Contains(spec.Binds, forbidden) || slices.Contains(spec.ROBinds, forbidden) {
+			t.Errorf("restricted worker honored [sandbox] bind %q: binds=%v ro=%v", forbidden, spec.Binds, spec.ROBinds)
+		}
+	}
+	if got, want := spec.Env["CLAUDE_CONFIG_DIR"], filepath.Join(home, ".claude"); got != want {
+		t.Errorf("CLAUDE_CONFIG_DIR = %q; want %q", got, want)
+	}
+	pluginTarget := filepath.Join(home, ".cache", "kanban", "opencode-plugin")
+	if cfg := spec.Env["OPENCODE_CONFIG_CONTENT"]; !strings.Contains(cfg, pluginTarget) {
+		t.Errorf("OPENCODE_CONFIG_CONTENT missing plugin target %q: %s", pluginTarget, cfg)
+	}
+	if _, err := os.Stat(filepath.Join(spec.StateHome, ".cache", "kanban", "opencode-plugin", "index.js")); err != nil {
+		t.Errorf("opencode plugin not written into dedicated state home: %v", err)
+	}
+
+	same := m.sandboxSpec(ctx, nil, sess, paths, worktree)
+	if same.StateHome != spec.StateHome {
+		t.Errorf("state home changed across restart: %q vs %q", same.StateHome, spec.StateHome)
+	}
+	other := m.sandboxSpec(ctx, nil, &db.Session{ID: 13, WorktreePath: worktree}, paths, worktree)
+	if other.StateHome == spec.StateHome {
+		t.Errorf("sessions 12 and 13 share state home %q", spec.StateHome)
+	}
+}
+
+func TestRestrictedProfileReviewerSpec(t *testing.T) {
+	repo := restrictedRepo(t)
+	worktree := t.TempDir()
+	stateRoot := t.TempDir()
+	m := &Manager{stateDir: stateRoot}
+	b := &db.Board{ID: 4, RepoPath: repo, BaseBranch: "main"}
+
+	spec := m.ReviewerSpec(b, worktree, "auto-review-12")
+	if spec.StateHome == "" || !strings.HasPrefix(spec.StateHome, stateRoot+string(filepath.Separator)) {
+		t.Fatalf("reviewer StateHome = %q; want dedicated dir under %q", spec.StateHome, stateRoot)
+	}
+	if len(spec.Binds) != 0 {
+		t.Errorf("restricted reviewer got writable binds: %v", spec.Binds)
+	}
+	if !slices.Contains(spec.ROBinds, repo) || !slices.Contains(spec.ROBinds, worktree) {
+		t.Errorf("reviewer missing read-only repo/worktree: %v", spec.ROBinds)
+	}
+	if slices.Contains(spec.ROBinds, "/should-not-ro") {
+		t.Errorf("restricted reviewer honored [sandbox].ro_binds: %v", spec.ROBinds)
+	}
+	if !slices.Contains(spec.UnsetPrefixes, "KANBAN_") {
+		t.Errorf("reviewer UnsetPrefixes = %v; want KANBAN_", spec.UnsetPrefixes)
+	}
+}
+
+func TestRestrictedProfileStandaloneSpec(t *testing.T) {
+	repo := restrictedRepo(t)
+	stateRoot := t.TempDir()
+	m := &Manager{stateDir: stateRoot, store: &db.Store{}}
+	home, _ := os.UserHomeDir()
+	b := &db.Board{ID: 4, RepoPath: repo, BaseBranch: "main"}
+	boardDir := filepath.Join(repo, ".board")
+	if err := os.MkdirAll(boardDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	director := m.StandaloneSpec(context.Background(), b, repo, []string{boardDir}, map[string]string{
+		"KANBAN_ACTOR": "director",
+	}, "director-4")
+	staff := m.StandaloneSpec(context.Background(), b, repo, []string{boardDir}, map[string]string{
+		"KANBAN_ACTOR": "sre",
+	}, "staff-4-sre")
+	for name, spec := range map[string]sandbox.Spec{"director": director, "staff": staff} {
+		if spec.StateHome == "" || !strings.HasPrefix(spec.StateHome, stateRoot+string(filepath.Separator)) {
+			t.Errorf("%s StateHome = %q; want dedicated dir under %q", name, spec.StateHome, stateRoot)
+		}
+		if !slices.Contains(spec.Binds, boardDir) {
+			t.Errorf("%s missing board bind: %v", name, spec.Binds)
+		}
+		for _, shared := range sandbox.HomeBinds(home) {
+			if slices.Contains(spec.Binds, shared) {
+				t.Errorf("%s still mounts shared home path %q", name, shared)
+			}
+		}
+		if slices.Contains(spec.Binds, "/should-not-bind") || slices.Contains(spec.ROBinds, "/should-not-ro") {
+			t.Errorf("%s honored config binds: binds=%v ro=%v", name, spec.Binds, spec.ROBinds)
+		}
+	}
+	if director.StateHome == staff.StateHome {
+		t.Errorf("director and staff share state home %q", director.StateHome)
+	}
+}

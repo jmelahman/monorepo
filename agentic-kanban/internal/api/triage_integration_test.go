@@ -1,9 +1,11 @@
 package api_test
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -134,6 +136,122 @@ func TestFinishedWorkTriageAnnotatesNoticeAndNote(t *testing.T) {
 }
 
 const maxTriageStateForTest = 4096
+
+// TestFinishedWorkTriageFixtureAllowlistAndRedaction drives a synthetic
+// committed fixture through a local kev HTTP endpoint, so the test covers the
+// real redaction layer and the exact fields sent for finished work: summary,
+// category counts, and relative security paths, never diff bodies, non-security
+// paths, absolute host paths, or unredacted credentials.
+func TestFinishedWorkTriageFixtureAllowlistAndRedaction(t *testing.T) {
+	var sent struct {
+		State string `json:"state"`
+	}
+	states := make(chan string, 1)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if err := json.NewDecoder(r.Body).Decode(&sent); err != nil {
+			t.Errorf("decode request: %v", err)
+			return
+		}
+		select {
+		case states <- sent.State:
+		default:
+		}
+		_, _ = w.Write([]byte(`{"model":"kev","answers":{
+			"review_depth":{"type":"choice","choice":"full read","confidence":0.9,"probabilities":{"skim the diff":0.05,"full read":0.9,"full read plus rerun checks":0.05}},
+			"attention_urgency":{"type":"noul","noul":0.4,"probabilities":{"true":0.4,"false":0.6}}
+		}}`))
+	}))
+	defer srv.Close()
+
+	rec := &kanbantest.NoticeRecorder{}
+	a := newPlainTriageBoard(t, rec, systemone.NewKev(srv.URL))
+	a.put(t, "Doing")
+	sess := useHarness(t, a, a.session(t, db.SessionStatusWorking))
+	commitFilesOn(t, a.e.repoPath, sess.BranchName, map[string]string{
+		".env.example":                              "DIFF-BODY-MUST-NOT-LEAVE\n",
+		"docs/guide/secret-handbook.md":             "# secret handbook\n",
+		"internal/auth/sk-live-pathfixture12345.go": "package auth\n",
+		"internal/crypto/key_marker.go":             "package crypto\n",
+		"internal/password/reset.go":                "package password\n",
+		"internal/permission/check.go":              "package permission\n",
+		"internal/private/notes.go":                 "package private\n",
+		"internal/secret/config.go":                 "package secret\n",
+		"internal/session/sandbox.go":               "package session\n",
+		"migrations/001_secret_table.sql":           "create table secrets();\n",
+	})
+	summary := "All checks passed Authorization: Bearer synthetic-bearer-token api_key=sk-live-triage123456"
+	assertStatus(t, a.e.post(fmt.Sprintf("/api/sessions/%d/activity", sess.ID), map[string]string{
+		"state": "finished", "summary": summary,
+	}), http.StatusNoContent)
+
+	waitFor(t, 5*time.Second, "triage notice", func() bool { return len(rec.Notices()) == 1 })
+	var state string
+	select {
+	case state = <-states:
+	case <-time.After(time.Second):
+		t.Fatal("decision endpoint received no state")
+	}
+	for _, want := range []string{
+		`Finished worker turn for ticket "Feature" (` + a.tk.Slug + `).`,
+		"harness: opencode",
+		"auto-review: none",
+		"worker summary: All checks passed Authorization: Bearer [REDACTED] api_key=[REDACTED]",
+		"diffstat: go 7 files",
+		"commits: 1",
+		"ticket age:",
+		"signals: waiting-on-user=no failed-checks=no security-relevant-paths=",
+		".env.example",
+		"docs/guide/secret-handbook.md",
+		"internal/auth/[REDACTED].go",
+		"internal/crypto/key_marker.go",
+		"internal/password/reset.go",
+		"internal/permission/check.go",
+		"internal/secret/config.go",
+		"internal/session/sandbox.go",
+		"… +1 more",
+	} {
+		if !strings.Contains(state, want) {
+			t.Errorf("wire state missing %q:\n%s", want, state)
+		}
+	}
+	for _, secret := range []string{
+		"synthetic-bearer-token",
+		"sk-live-triage123456",
+		"sk-live-pathfixture12345",
+		"DIFF-BODY-MUST-NOT-LEAVE",
+		"internal/private/notes.go",
+		"migrations/001_secret_table.sql",
+		a.e.repoPath,
+	} {
+		if strings.Contains(state, secret) {
+			t.Errorf("wire state leaked %q:\n%s", secret, state)
+		}
+	}
+	lines := strings.Split(strings.TrimSpace(state), "\n")
+	allowedFirst := true
+	allowedKeys := map[string]bool{
+		"harness":        true,
+		"auto-review":    true,
+		"worker summary": true,
+		"diffstat":       true,
+		"commits":        true,
+		"ticket age":     true,
+		"signals":        true,
+	}
+	if len(lines) == 0 || !strings.HasPrefix(lines[0], "Finished worker turn for ticket ") {
+		t.Fatalf("unexpected header line:\n%s", state)
+	}
+	for _, line := range lines[1:] {
+		key, _, ok := strings.Cut(line, ":")
+		if !ok || !allowedKeys[key] {
+			allowedFirst = false
+			t.Errorf("unexpected field line %q in wire state:\n%s", line, state)
+		}
+	}
+	if !allowedFirst {
+		t.FailNow()
+	}
+}
 
 func TestFinishedWorkTriageFailsOpen(t *testing.T) {
 	rec := &kanbantest.NoticeRecorder{}

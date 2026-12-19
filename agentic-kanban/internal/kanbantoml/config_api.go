@@ -72,6 +72,7 @@ var schema = []KeySpec{
 	{Key: "branches.prefix", Kind: KindString},
 
 	{Key: "sandbox.enabled", Kind: KindBool},
+	{Key: "sandbox.profile", Kind: KindString, Validate: validateSandboxProfile},
 	{Key: "sandbox.nix_develop", Kind: KindString},
 	{Key: "sandbox.binds", Kind: KindStringArray},
 	{Key: "sandbox.ro_binds", Kind: KindStringArray},
@@ -133,6 +134,15 @@ func validateMergeStrategy(v any) error {
 		return nil
 	}
 	return fmt.Errorf("merge.default_strategy must be one of %s", strings.Join(MergeStrategies, ", "))
+}
+
+func validateSandboxProfile(v any) error {
+	s, _ := v.(string)
+	switch s {
+	case "", "default", "restricted":
+		return nil
+	}
+	return errors.New("sandbox.profile must be empty, default, or restricted")
 }
 
 func validateDecisionBackend(v any) error {
@@ -401,6 +411,10 @@ func getSandboxValue(f File, key string) (any, bool) {
 	case "sandbox.enabled":
 		if s.Enabled != nil {
 			return *s.Enabled, true
+		}
+	case "sandbox.profile":
+		if s.Profile != nil {
+			return *s.Profile, true
 		}
 	case "sandbox.nix_develop":
 		if s.NixDevelop != nil {

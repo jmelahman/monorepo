@@ -172,6 +172,11 @@ type MergeSection struct {
 type SandboxSection struct {
 	// Enabled defaults to true; false runs sessions directly on the host.
 	Enabled *bool `toml:"enabled"`
+	// Profile selects the sandbox profile: "" or "default" mounts the shared
+	// agent-state paths under $HOME; "restricted" gives each sandbox a
+	// dedicated state home and ignores binds/ro_binds and the shared home
+	// mounts, keeping only the role's working paths writable.
+	Profile *string `toml:"profile"`
 	// NixDevelop is a flake ref ("." for the worktree's flake.nix) whose
 	// devShell every session command runs in.
 	NixDevelop *string `toml:"nix_develop"`
@@ -641,6 +646,9 @@ func mergeSandbox(p, u *SandboxSection) *SandboxSection {
 		}
 		if s.Enabled != nil {
 			out.Enabled = s.Enabled
+		}
+		if s.Profile != nil {
+			out.Profile = s.Profile
 		}
 		if s.NixDevelop != nil {
 			out.NixDevelop = s.NixDevelop

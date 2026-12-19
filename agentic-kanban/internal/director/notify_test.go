@@ -2,7 +2,10 @@ package director
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -493,6 +496,83 @@ func TestNoticeQueueRescoresChangedPendingState(t *testing.T) {
 	want := "[attention 0.75] [kanban] session 5 (choose-schema) waiting: v2"
 	if got[0] != want {
 		t.Fatalf("delivered = %q, want %q", got[0], want)
+	}
+}
+
+func TestWaitingNoticeFixtureAllowlistAndRedaction(t *testing.T) {
+	var sent struct {
+		State string `json:"state"`
+	}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if err := json.NewDecoder(r.Body).Decode(&sent); err != nil {
+			t.Errorf("decode request: %v", err)
+		}
+		_, _ = w.Write([]byte(`{"model":"kev","answers":{"attention":{"type":"noul","noul":0.8}}}`))
+	}))
+	defer srv.Close()
+
+	n := WorkerNotice{
+		SessionID:     17,
+		Slug:          "synthetic-wait",
+		Title:         "Synthetic waiting\nTitle",
+		State:         "waiting",
+		Summary:       "approve with token=sk-live-waiting12345",
+		Harness:       "opencode",
+		WaitingOnUser: true,
+		Staff:         "staff-must-stay-private",
+		Tag:           "[triage depth=full 0.9 · urgency 0.3]",
+	}
+	line := FormatNotice(n)
+	state := renderNoticeState(n, line)
+	client := systemone.NewKev(srv.URL)
+	res, err := client.Ask(context.Background(), state, attentionQuestions())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p := res["attention"].Noul; p != 0.8 {
+		t.Fatalf("attention score = %v; want 0.8", p)
+	}
+	wire := sent.State
+	for _, want := range []string{
+		"notice-kind: waiting",
+		"slug: synthetic-wait",
+		"title: Synthetic waiting Title",
+		"worker-harness: opencode",
+		"waiting-on-user: yes",
+		"existing-tag: [triage depth=full 0.9 · urgency 0.3]",
+		"notice-line: [triage depth=full 0.9 · urgency 0.3] [kanban] session 17 (synthetic-wait) waiting: approve with token=[REDACTED]",
+	} {
+		if !strings.Contains(wire, want) {
+			t.Errorf("wire state missing %q:\n%s", want, wire)
+		}
+	}
+	for _, secret := range []string{"sk-live-waiting12345", "staff-must-stay-private"} {
+		if strings.Contains(wire, secret) {
+			t.Errorf("wire state leaked %q:\n%s", secret, wire)
+		}
+	}
+	lines := strings.Split(strings.TrimSpace(wire), "\n")
+	allowed := map[string]bool{
+		"Pending worker notice queued for the board's director.": true,
+		"notice-kind":     true,
+		"slug":            true,
+		"title":           true,
+		"worker-harness":  true,
+		"waiting-on-user": true,
+		"existing-tag":    true,
+		"notice-line":     true,
+	}
+	if len(lines) != len(allowed) {
+		t.Fatalf("wire state has %d lines, want exactly %d allowed fields:\n%s", len(lines), len(allowed), wire)
+	}
+	for _, line := range lines {
+		key, _, ok := strings.Cut(line, ":")
+		if !ok {
+			key = line
+		}
+		if !allowed[key] {
+			t.Errorf("unexpected field %q in wire state:\n%s", key, wire)
+		}
 	}
 }
 

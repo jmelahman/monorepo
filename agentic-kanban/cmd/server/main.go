@@ -252,6 +252,7 @@ func run(addr, dataDirOverride, worktreesDirOverride string, inMemory bool) erro
 	}
 	log.Printf("session callback api base: %s", apiBase)
 	sessionMgr.SetAPIBase(apiBase)
+	sessionMgr.SetSandboxStateDir(filepath.Join(cfg.DataDir, "sandbox-state"))
 	if !inMemory {
 		sessionMgr.SetPTYDir(filepath.Join(cfg.DataDir, "ptys"))
 		if n := sessionMgr.Recover(context.Background()); n > 0 {

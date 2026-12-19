@@ -4,7 +4,21 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+
+	"github.com/jmelahman/kanban/internal/systemone"
 )
+
+func TestPrivateContentDefaultsToLocalHandling(t *testing.T) {
+	t.Setenv("KANBAN_CONFIG", filepath.Join(t.TempDir(), "missing.toml"))
+	cfg := ResolveConfig("")
+	if cfg.DecisionBackend != "" {
+		t.Fatalf("default decision backend = %q; want empty (no outbound)", cfg.DecisionBackend)
+	}
+	asker, err := systemone.FromConfig(cfg.DecisionBackend, cfg.DecisionEndpoint, cfg.DecisionAccountID, cfg.DecisionModel)
+	if err != nil || asker != nil {
+		t.Fatalf("default decision model = (%v, %v); want (nil, nil) local/no outbound", asker, err)
+	}
+}
 
 func TestResolveConfigDecisionThreshold(t *testing.T) {
 	write := func(t *testing.T, body string) Config {
