@@ -176,7 +176,7 @@ func TestSessionActivityEndpointEmitsEventsAndNotifiesDirector(t *testing.T) {
 
 	select {
 	case notice := <-fakePTY.sent:
-		if !strings.HasPrefix(notice, "[kanban] idle capacity:") || !strings.Contains(notice, "Ready is empty") {
+		if !strings.HasPrefix(notice, "[kanban] idle capacity:") || !strings.Contains(notice, "queue is empty") {
 			t.Fatalf("director capacity notice = %q", notice)
 		}
 	case <-time.After(5 * time.Second):

@@ -288,7 +288,7 @@ printf 'LGTM\nlooks good\n'
 	}
 	waitFor(t, 5*time.Second, "idle-capacity notice after review", func() bool {
 		return slices.ContainsFunc(rec.Notices(), func(line string) bool {
-			return strings.HasPrefix(line, "[kanban] idle capacity:") && strings.Contains(line, "Ready is empty")
+			return strings.HasPrefix(line, "[kanban] idle capacity:") && strings.Contains(line, "queue is empty")
 		})
 	})
 	note := findAutoReviewNote(autoReviewNotes(t, a), "Auto-review (round 1): LGTM")

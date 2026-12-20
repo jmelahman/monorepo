@@ -2,7 +2,7 @@
 // starts at the board's checkout when the user explicitly starts it. Depending
 // on board.json's director.mode, it runs either in interactive mode (the
 // default: waits for instructions before starting workers or jobs) or in
-// operator mode (keeps worker slots filled from Ready, runs a background wait
+// operator mode (keeps worker slots filled from the queue, runs a background wait
 // loop, reviews and lands finished work). Its whole interface is the kanban
 // CLI and the board's files. See internal/skills/director and
 // internal/skills/director-operator.

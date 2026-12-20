@@ -15,7 +15,7 @@ import (
 
 func TestFreeCapacity(t *testing.T) {
 	limits := board.Director{MaxSessions: 3, HarnessLimits: map[string]int{"claude": 0, "codex": 2, "agy": 1}}
-	c := capacitySnapshot{hasReady: true, slots: board.NewWorkerSlots(limits.MaxSessions, limits.HarnessLimits)}
+	c := capacitySnapshot{queue: QueueSource{ColumnID: 1, Name: "Ready", Legacy: true}, slots: board.NewWorkerSlots(limits.MaxSessions, limits.HarnessLimits)}
 	c.slots.Occupy("agy")
 	c.slots.Occupy("codex")
 	if got := c.freeCapacity(limits); !strings.Contains(got, "1/3 slots free overall") ||
@@ -103,7 +103,7 @@ func TestIdleCapacityFinishCooldownPerSourceBoard(t *testing.T) {
 	}
 	d.notices.mu.Unlock()
 	if len(lines) != 5 ||
-		!strings.Contains(lines[1], "(first) idle capacity: 2/2 slots free overall (codex 0/1 used); Ready is empty") ||
+		!strings.Contains(lines[1], "(first) idle capacity: 2/2 slots free overall (codex 0/1 used); queue is empty: nothing in Ready, groom Backlog into Ready") ||
 		!strings.Contains(lines[3], "(second) idle capacity:") ||
 		strings.Contains(lines[4], "idle capacity") {
 		t.Fatalf("unexpected notices: %q", lines)
@@ -169,15 +169,15 @@ func TestCheckinCapacityAndReadyStall(t *testing.T) {
 	tick(12)
 	expect("")
 	tick(13)
-	expect("Ready stalled: 1 ready, no worker started for 11m")
+	expect("queue stalled: 1 queued in Ready, no worker started for 11m")
 	d.RecordWorkerStart(b.ID, now.Add(14*time.Minute))
 	tick(15)
 	expect("")
 	tick(25)
-	expect("Ready stalled: 1 ready, no worker started for 11m")
+	expect("queue stalled: 1 queued in Ready, no worker started for 11m")
 
 	// The only allowed harness is at its cap, although the board-wide
-	// budget still has room. Ready work is not stalled on dispatch.
+	// budget still has room. Queued work is not stalled on dispatch.
 	sess := &db.Session{TicketID: ticket.ID, Status: db.SessionStatusIdle}
 	if err := store.UpsertSession(t.Context(), sess); err != nil {
 		t.Fatal(err)
@@ -193,4 +193,123 @@ func TestCheckinCapacityAndReadyStall(t *testing.T) {
 	expect("")
 	tick(37)
 	expect("")
+}
+
+func TestQueueColumn(t *testing.T) {
+	cols := func(names ...string) []db.Column {
+		out := make([]db.Column, len(names))
+		for i, n := range names {
+			out[i] = db.Column{ID: int64(i + 1), Name: n, Position: i}
+		}
+		return out
+	}
+	for _, tc := range []struct {
+		names  []string
+		want   string
+		legacy bool
+	}{
+		{[]string{"Backlog", "Ready", "Doing"}, "Ready", true},
+		{[]string{"Untriaged", "Backlog", "Doing"}, "Backlog", false},
+		{[]string{"Untriaged", "Todo", "Doing"}, "Todo", false},
+		{[]string{"Untriaged"}, "", false},
+	} {
+		got := QueueColumn(cols(tc.names...))
+		if got.Name != tc.want || got.Legacy != tc.legacy {
+			t.Errorf("QueueColumn(%v) = %+v, want %q legacy=%v", tc.names, got, tc.want, tc.legacy)
+		}
+	}
+	q := QueueColumn(cols("Backlog", "Doing"))
+	waiting := func(slug string) bool { return slug == "asked" }
+	got := QueuedTickets(q, []db.Ticket{
+		{Slug: "second", ColumnID: 1, Position: 2},
+		{Slug: "asked", ColumnID: 1, Position: 0},
+		{Slug: "first", ColumnID: 1, Position: 1},
+		{Slug: "doing", ColumnID: 2},
+	}, waiting)
+	if len(got) != 2 || got[0].Slug != "first" || got[1].Slug != "second" {
+		t.Fatalf("QueuedTickets = %+v", got)
+	}
+}
+
+// A board without Ready queues from the top of Backlog: a ticket waiting on
+// the user's answer is skipped, so the check-in reports idle capacity until
+// it is answered, then a queue stall.
+func TestCheckinQueueFromBacklog(t *testing.T) {
+	store, err := db.Open(":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	repo := t.TempDir()
+	b := &db.Board{Name: "backlog", Slug: "backlog", RepoPath: repo, BaseBranch: "main"}
+	if err := store.CreateBoard(t.Context(), b); err != nil {
+		t.Fatal(err)
+	}
+	cols, err := store.ListColumns(t.Context(), b.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var backlogID int64
+	for _, c := range cols {
+		if c.Name == "Backlog" {
+			backlogID = c.ID
+		}
+	}
+	for _, c := range cols {
+		if c.Name == "Ready" {
+			if err := store.DeleteColumn(t.Context(), c.ID, backlogID); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	interval := 1
+	fs, err := board.Init(repo, board.Board{
+		Version: board.Version, Name: "backlog", Columns: []string{"Backlog", "Doing", "Review", "Done"},
+		Director: &board.Director{Mode: board.ModeOperator, CheckinMinutes: &interval, MaxSessions: 2},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ft, err := fs.Create(board.Ticket{Title: "Pick a design", Column: "Backlog"}, "director")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := fs.Ask(ft.Slug, "Which design?", []string{"a", "b"}, "director"); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.CreateTicket(t.Context(), &db.Ticket{BoardID: b.ID, ColumnID: backlogID, Title: ft.Title, Slug: ft.Slug}); err != nil {
+		t.Fatal(err)
+	}
+
+	pty := newFakePTY()
+	d := New(Config{Store: store, Sessions: session.NewManager(store, nil), AgentIO: pty, StateDir: t.TempDir()})
+	t.Cleanup(func() { d.notices.Clear(b.ID) })
+	pty.set(b.ID, session.AgentActivity{Running: true, UserTyping: true})
+	now := time.Now()
+	tick := func(m int) string {
+		t.Helper()
+		d.checkinTick(t.Context(), now.Add(time.Duration(m)*time.Minute))
+		d.notices.mu.Lock()
+		target := d.notices.targets[ptyID(b.ID)]
+		var lines []string
+		if target != nil {
+			for _, item := range target.items {
+				lines = append(lines, item.line)
+			}
+		}
+		d.notices.mu.Unlock()
+		d.notices.Clear(b.ID)
+		return strings.Join(lines, "\n")
+	}
+	tick(0)
+	if got := tick(1); !strings.Contains(got, "idle capacity:") || !strings.Contains(got, "nothing in Backlog without an open question") {
+		t.Fatalf("open question check-in = %q", got)
+	}
+	if _, err := fs.Answer(ft.Slug, "a", "user"); err != nil {
+		t.Fatal(err)
+	}
+	tick(2)
+	if got := tick(13); !strings.Contains(got, "queue stalled: 1 queued in Backlog, no worker started for 11m") {
+		t.Fatalf("answered check-in = %q", got)
+	}
 }

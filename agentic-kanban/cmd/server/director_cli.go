@@ -97,7 +97,7 @@ func formatQueueLine(q client.QueueSummary) string {
 	if q.WaitingWorkers > 0 {
 		parts = append(parts, fmt.Sprintf("%d waiting", q.WaitingWorkers))
 	}
-	parts = append(parts, fmt.Sprintf("Ready %d", q.ReadyCount))
+	parts = append(parts, fmt.Sprintf("Queued %d", q.Queued()))
 	line := strings.Join(parts, " · ")
 	if q.Reason != "" {
 		line += " — " + q.Reason

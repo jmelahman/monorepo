@@ -93,7 +93,7 @@ func leanClaudeSettings(root string) string {
 const (
 	startPrompt = "You are this board's director. Read " + Brief + " (if present) and the current board state, then wait for the user's instructions. Do not start worker sessions, submit jobs, or run a background wait loop unless the user explicitly asks you to."
 
-	operatorStartPrompt  = "You are this board's director in operator mode. Read " + Brief + " (if present) and the current board state, and fill open worker slots from Ready. The server will notify you here as workers finish or wait for input."
+	operatorStartPrompt  = "You are this board's director in operator mode. Read " + Brief + " (if present) and the current board state, and fill open worker slots from the queue: the top of Backlog that isn't waiting on a question (or Ready, on a board that still has one). The server will notify you here as workers finish or wait for input."
 	operatorResumePrompt = "The kanban server restarted; carry on."
 )
 

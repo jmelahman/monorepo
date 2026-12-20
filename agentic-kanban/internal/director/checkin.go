@@ -504,7 +504,7 @@ func (d *Director) checkinTick(ctx context.Context, now time.Time) {
 		if d.capacityAlertsEnabled() {
 			capacity = d.sampleCapacity(sample, lim)
 			free = capacity.freeCapacity(lim)
-			stallAge = d.checkins.readyStallAge(b.ID, now, stallAfter > 0 && free != "" && capacity.ready > 0, capacity.lastStarted)
+			stallAge = d.checkins.readyStallAge(b.ID, now, stallAfter > 0 && free != "" && capacity.queued > 0, capacity.lastStarted)
 		}
 		d.checkins.mu.Lock()
 		last, seen := d.checkins.last[b.ID]
@@ -519,10 +519,10 @@ func (d *Director) checkinTick(ctx context.Context, now time.Time) {
 		c := selectCheckin(now, lim.CheckinAfter(), tickets)
 		if free != "" {
 			switch {
-			case capacity.ready == 0:
-				c.Capacity = idleCapacityLine(free)
+			case capacity.queued == 0:
+				c.Capacity = idleCapacityLine(capacity.queue, free)
 			case stallAfter > 0 && stallAge > stallAfter:
-				c.Capacity = fmt.Sprintf("Ready stalled: %d ready, no worker started for %s; %s", capacity.ready, formatCheckinDuration(stallAge), free)
+				c.Capacity = queueStalledLine(capacity, stallAge, free)
 			}
 		}
 		if reports, err := d.cfg.Store.ListFrictionReports(ctx, b.ID, last); err != nil {

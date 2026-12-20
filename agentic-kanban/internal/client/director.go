@@ -147,21 +147,28 @@ type HarnessSlot struct {
 
 // QueueSummary is the response of GET /api/boards/{id}/queue.
 type QueueSummary struct {
-	BoardID         int64                  `json:"board_id"`
-	State           string                 `json:"state"`
-	Reason          string                 `json:"reason,omitempty"`
-	RunningWorkers  int                    `json:"running_workers"`
-	WaitingWorkers  int                    `json:"waiting_workers"`
-	ActiveWorkers   int                    `json:"active_workers"`
-	Slots           int                    `json:"slots"`
-	HarnessSlots    map[string]HarnessSlot `json:"harness_slots,omitempty"`
-	ReadyCount      int                    `json:"ready_count"`
-	DoingCount      int                    `json:"doing_count"`
-	DirectorRunning bool                   `json:"director_running"`
-	Paused          bool                   `json:"paused"`
-	DirectorWaiting bool                   `json:"director_waiting"`
-	StalledSession  *QueueWorker           `json:"stalled_session,omitempty"`
-	Workers         []QueueWorker          `json:"workers"`
+	BoardID        int64                  `json:"board_id"`
+	State          string                 `json:"state"`
+	Reason         string                 `json:"reason,omitempty"`
+	RunningWorkers int                    `json:"running_workers"`
+	WaitingWorkers int                    `json:"waiting_workers"`
+	ActiveWorkers  int                    `json:"active_workers"`
+	Slots          int                    `json:"slots"`
+	HarnessSlots   map[string]HarnessSlot `json:"harness_slots,omitempty"`
+	// QueuedCount is nil from a server that predates it; Queued falls back
+	// to ReadyCount then.
+	QueuedCount *int   `json:"queued_count,omitempty"`
+	QueueColumn string `json:"queue_column,omitempty"`
+	// ReadyCount is the queued count under its old name.
+	//
+	// Deprecated: use Queued.
+	ReadyCount      int           `json:"ready_count"`
+	DoingCount      int           `json:"doing_count"`
+	DirectorRunning bool          `json:"director_running"`
+	Paused          bool          `json:"paused"`
+	DirectorWaiting bool          `json:"director_waiting"`
+	StalledSession  *QueueWorker  `json:"stalled_session,omitempty"`
+	Workers         []QueueWorker `json:"workers"`
 }
 
 // Queue returns the board's queue summary.
@@ -422,4 +429,13 @@ func (c *Client) CreateFileTicket(ctx context.Context, boardID int64, t FileTick
 
 func (c *Client) fileEdit(ctx context.Context, boardID int64, slug, verb string, body any) (json.RawMessage, error) {
 	return c.do(ctx, http.MethodPost, fmt.Sprintf("/api/boards/%d/files/%s/%s", boardID, url.PathEscape(slug), verb), body, http.StatusOK)
+}
+
+// Queued is how many tickets wait in the board's queue: the top of Backlog
+// that isn't waiting on a question, or Ready on a board that still has it.
+func (q QueueSummary) Queued() int {
+	if q.QueuedCount != nil {
+		return *q.QueuedCount
+	}
+	return q.ReadyCount
 }

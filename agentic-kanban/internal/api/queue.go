@@ -43,8 +43,10 @@ type QueueWorker struct {
 type HarnessSlot = board.HarnessSlot
 
 // QueueSummary summarizes whether a board's work queue is running, stalled, or
-// idle, combining live session PTY activity, slot budget, Ready/Doing counts,
-// and director liveness.
+// idle, combining live session PTY activity, slot budget, queued/Doing
+// counts, and director liveness. The queue is the board's Ready column when it
+// still has one, otherwise Backlog minus tickets waiting on the user's answer
+// (see director.QueueColumn).
 type QueueSummary struct {
 	BoardID          int64                  `json:"board_id"`
 	State            string                 `json:"state"`
@@ -55,13 +57,18 @@ type QueueSummary struct {
 	ActiveWorkers    int                    `json:"active_workers"`
 	Slots            int                    `json:"slots"`
 	HarnessSlots     map[string]HarnessSlot `json:"harness_slots,omitempty"`
-	ReadyCount       int                    `json:"ready_count"`
-	DoingCount       int                    `json:"doing_count"`
-	DirectorRunning  bool                   `json:"director_running"`
-	Paused           bool                   `json:"paused"`
-	DirectorWaiting  bool                   `json:"director_waiting"`
-	StalledSession   *QueueWorker           `json:"stalled_session,omitempty"`
-	Workers          []QueueWorker          `json:"workers"`
+	QueuedCount      int                    `json:"queued_count"`
+	QueueColumn      string                 `json:"queue_column,omitempty"`
+	// ReadyCount is QueuedCount under its old name, kept for older clients.
+	//
+	// Deprecated: read QueuedCount.
+	ReadyCount      int           `json:"ready_count"`
+	DoingCount      int           `json:"doing_count"`
+	DirectorRunning bool          `json:"director_running"`
+	Paused          bool          `json:"paused"`
+	DirectorWaiting bool          `json:"director_waiting"`
+	StalledSession  *QueueWorker  `json:"stalled_session,omitempty"`
+	Workers         []QueueWorker `json:"workers"`
 }
 
 // queueInput holds the collected inputs for EvaluateQueue so the state machine
@@ -70,7 +77,8 @@ type queueInput struct {
 	BoardID         int64
 	Slots           int
 	HarnessLimits   map[string]int
-	ReadyCount      int
+	QueuedCount     int
+	QueueColumn     string
 	DoingCount      int
 	DirectorRunning bool
 	Paused          bool
@@ -86,7 +94,9 @@ func EvaluateQueue(in queueInput) QueueSummary {
 	summary := QueueSummary{
 		BoardID:         in.BoardID,
 		Slots:           slots.Limit,
-		ReadyCount:      in.ReadyCount,
+		QueuedCount:     in.QueuedCount,
+		QueueColumn:     in.QueueColumn,
+		ReadyCount:      in.QueuedCount,
 		DoingCount:      in.DoingCount,
 		DirectorRunning: in.DirectorRunning,
 		Paused:          in.Paused,
@@ -144,8 +154,8 @@ func EvaluateQueue(in queueInput) QueueSummary {
 		return summary
 	}
 
-	// 3. Ready tickets exist while slots are free (or nothing is actively running).
-	if summary.ReadyCount > 0 && summary.ActiveWorkers < summary.Slots {
+	// 3. Queued tickets exist while slots are free (or nothing is actively running).
+	if summary.QueuedCount > 0 && summary.ActiveWorkers < summary.Slots {
 		summary.State = QueueStateStalled
 		switch {
 		case summary.Paused:
@@ -155,9 +165,9 @@ func EvaluateQueue(in queueInput) QueueSummary {
 		case !summary.DirectorWaiting && summary.RunningWorkers == 0:
 			summary.Reason = "director not waiting on events"
 		case summary.ActiveWorkers == 0:
-			summary.Reason = fmt.Sprintf("%d ready, 0/%d slots used", summary.ReadyCount, summary.Slots)
+			summary.Reason = fmt.Sprintf("%d queued, 0/%d slots used", summary.QueuedCount, summary.Slots)
 		default:
-			summary.Reason = fmt.Sprintf("%d ready, %d/%d slots free", summary.ReadyCount, summary.Slots-summary.ActiveWorkers, summary.Slots)
+			summary.Reason = fmt.Sprintf("%d queued, %d/%d slots free", summary.QueuedCount, summary.Slots-summary.ActiveWorkers, summary.Slots)
 		}
 		return summary
 	}
@@ -168,7 +178,7 @@ func EvaluateQueue(in queueInput) QueueSummary {
 		return summary
 	}
 
-	// 5. Nothing in Ready and no workers: calm idle state.
+	// 5. Nothing queued and no workers: calm idle state.
 	summary.State = QueueStateIdle
 	return summary
 }
@@ -207,15 +217,19 @@ func (h *handlers) computeQueueSummary(ctx context.Context, boardID int64) (Queu
 		return QueueSummary{}, err
 	}
 
-	var readyColID, doingColID int64
+	var doingColID int64
 	for _, c := range cols {
 		switch strings.ToLower(strings.TrimSpace(c.Name)) {
-		case "ready":
-			readyColID = c.ID
 		case "doing", "in progress":
 			doingColID = c.ID
 		}
 	}
+	queue := director.QueueColumn(cols)
+	var waiting func(string) bool
+	if queue.ColumnID != 0 && !queue.Legacy {
+		waiting = director.WaitingOnUser(ctx, h.store, boardID)
+	}
+	queuedCount := len(director.QueuedTickets(queue, tickets, waiting))
 
 	ticketByID := make(map[int64]struct {
 		Slug     string
@@ -223,7 +237,7 @@ func (h *handlers) computeQueueSummary(ctx context.Context, boardID int64) (Queu
 		ColumnID int64
 		Archived bool
 	}, len(tickets))
-	var readyCount, doingCount int
+	var doingCount int
 	for _, t := range tickets {
 		archived := t.ArchivedAt != nil
 		ticketByID[t.ID] = struct {
@@ -234,9 +248,6 @@ func (h *handlers) computeQueueSummary(ctx context.Context, boardID int64) (Queu
 		}{Slug: t.Slug, Title: t.Title, ColumnID: t.ColumnID, Archived: archived}
 		if archived {
 			continue
-		}
-		if readyColID != 0 && t.ColumnID == readyColID {
-			readyCount++
 		}
 		if doingColID != 0 && t.ColumnID == doingColID {
 			doingCount++
@@ -288,7 +299,8 @@ func (h *handlers) computeQueueSummary(ctx context.Context, boardID int64) (Queu
 		BoardID:         boardID,
 		Slots:           limits.MaxSessions,
 		HarnessLimits:   limits.HarnessLimits,
-		ReadyCount:      readyCount,
+		QueuedCount:     queuedCount,
+		QueueColumn:     queue.Name,
 		DoingCount:      doingCount,
 		DirectorRunning: dirRunning,
 		Paused:          h.paused(),

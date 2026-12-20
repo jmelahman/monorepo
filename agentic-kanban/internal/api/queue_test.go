@@ -7,7 +7,7 @@ import (
 )
 
 func TestEvaluateQueue(t *testing.T) {
-	t.Run("idle when no ready tickets and no workers", func(t *testing.T) {
+	t.Run("idle when no queued tickets and no workers", func(t *testing.T) {
 		got := EvaluateQueue(queueInput{
 			BoardID: 1,
 			Slots:   2,
@@ -24,7 +24,7 @@ func TestEvaluateQueue(t *testing.T) {
 		got := EvaluateQueue(queueInput{
 			BoardID:         1,
 			Slots:           2,
-			ReadyCount:      5,
+			QueuedCount:     5,
 			DirectorRunning: true,
 			DirectorWaiting: true,
 			Workers: []QueueWorker{
@@ -40,11 +40,11 @@ func TestEvaluateQueue(t *testing.T) {
 		}
 	})
 
-	t.Run("stalled when ready tickets exist and director not running", func(t *testing.T) {
+	t.Run("stalled when queued tickets exist and director not running", func(t *testing.T) {
 		got := EvaluateQueue(queueInput{
 			BoardID:         1,
 			Slots:           2,
-			ReadyCount:      4,
+			QueuedCount:     4,
 			DirectorRunning: false,
 		})
 		if got.State != QueueStateStalled {
@@ -55,11 +55,11 @@ func TestEvaluateQueue(t *testing.T) {
 		}
 	})
 
-	t.Run("stalled when ready tickets exist and director not waiting on events", func(t *testing.T) {
+	t.Run("stalled when queued tickets exist and director not waiting on events", func(t *testing.T) {
 		got := EvaluateQueue(queueInput{
 			BoardID:         1,
 			Slots:           2,
-			ReadyCount:      3,
+			QueuedCount:     3,
 			DirectorRunning: true,
 			DirectorWaiting: false,
 		})
@@ -75,7 +75,7 @@ func TestEvaluateQueue(t *testing.T) {
 		got := EvaluateQueue(queueInput{
 			BoardID:         1,
 			Slots:           2,
-			ReadyCount:      0,
+			QueuedCount:     0,
 			DirectorRunning: true,
 			DirectorWaiting: true,
 			Workers: []QueueWorker{
@@ -161,4 +161,21 @@ func TestEvaluateQueue(t *testing.T) {
 			t.Fatalf("opencode slot = %+v (ok=%v), want used=1 limit=nil", opencode, ok)
 		}
 	})
+}
+
+func TestEvaluateQueueQueuedReason(t *testing.T) {
+	got := EvaluateQueue(queueInput{
+		BoardID:         1,
+		Slots:           2,
+		QueuedCount:     3,
+		QueueColumn:     "Backlog",
+		DirectorRunning: true,
+		DirectorWaiting: true,
+	})
+	if got.State != QueueStateStalled || got.Reason != "3 queued, 0/2 slots used" {
+		t.Fatalf("got %q / %q", got.State, got.Reason)
+	}
+	if got.QueuedCount != 3 || got.ReadyCount != 3 || got.QueueColumn != "Backlog" {
+		t.Fatalf("counts = %+v", got)
+	}
 }
