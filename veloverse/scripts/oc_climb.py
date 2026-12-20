@@ -2412,9 +2412,11 @@ def _level_actors(cls):
     return [a for a in unreal.EditorActorSubsystem().get_all_level_actors() if isinstance(a, cls)]
 
 
-# Exposure +0.6 EV: any exposure key overrides the template's own bias (about +1). 0 to -0.5 took
-# road_kept's shade to 6-7% crushed (g4j_ev2, v113); +0.6 keeps it open (2.5%) while the path
-# reads less cream and the coast clips 4.3% against the template's 5.9% (g4m_ev3, 24 Nov).
+# Middle daylight rig for art review (plans/art-direction.md, 19 Dec): EV -2.2 and zero bias with
+# direct sun 3.0, sky fill 1.8 and cloud 0.45. The old look (no EV lock, exposure +0.6, sun 6.0,
+# sky 1.6, clouds 0.25) washed out Greenwood and Vael; this keeps the coast's rock and steel folds
+# while holding shaded trunks and road paint. The live day cycle in RidePawn.cpp keeps its own
+# auto exposure and is not locked to this review EV.
 # sky_warm 0.25: under the crowns the plain blue sky fill turned any litter violet, even a pure
 # red tint read mauve (g7p). 0.5 read brown there but turned the shaded grass olive in Greenwood
 # and the Moor (v133); 0.25 keeps it green and most of the floor's warmth (g7t).
@@ -2423,13 +2425,14 @@ def _level_actors(cls):
 # low sun's long shadows; a 21-degree sun did the same colour but shortened them (Gemini's pick,
 # out/qa/v198_light2, 30 Nov). The material's own darken/warm only moved it to 1.64.
 LIGHT_LOOK = {
+    "ev": -2.2,
     "temp": 5000,
-    "sun": 6.0,
-    "sky": 1.6,
+    "sun": 3.0,
+    "sky": 1.8,
     "sky_warm": 0.25,
     "sky_lum": 0.5,
-    "clouds": 0.25,
-    "exposure": 0.6,
+    "clouds": 0.45,
+    "exposure": 0.0,
     "fog_start": 0,
     "volumetric": 1,
 }
