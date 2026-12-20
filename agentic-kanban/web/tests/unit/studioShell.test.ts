@@ -297,6 +297,36 @@ describe("header usage helpers", () => {
     expect(agy).toContain("Last seen at 2026-12-16T16:30:00Z (agy-db)");
   });
 
+  test("a reached OpenCode limit reads full with its reset", () => {
+    // The plan the server builds once OpenCode reports "usage limit reached
+    // (weekly, resets in 23h 33m)" over a stale 70% footer.
+    const opencode = {
+      id: "opencode",
+      label: "OpenCode",
+      used: 2,
+      limit: 28,
+      plan: {
+        source: "opencode-screen",
+        weekly_percent: 100,
+        weekly_resets_at: "2026-12-21T00:00:16Z",
+        weekly_reset_text: "in 23h 33m",
+        weekly_as_of: "2026-12-20T00:27:16Z",
+        session_percent: 15,
+        monthly_percent: 100,
+        monthly_resets_at: "2026-12-30T00:00:00Z",
+        cost_usd: 0,
+        window_days: 7,
+      },
+    };
+    expect(harnessUsageChip(opencode)).toBe("OpenCode 2/28 · 100% wk · $0.00 7d");
+    expect(harnessUsageWarning(opencode)).toBe(true);
+    const tip = usageHarnessTooltip(opencode);
+    expect(tip).toContain(
+      "Weekly limit: 100% · resets 2026-12-21T00:00:16Z · as of 2026-12-20T00:27:16Z",
+    );
+    expect(tip).toContain("Monthly limit: 100% · resets 2026-12-30T00:00:00Z");
+  });
+
   test("Claude tooltip shows each limit's observation time", () => {
     const tip = usageHarnessTooltip({
       id: "claude",

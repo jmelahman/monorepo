@@ -8,6 +8,7 @@ package usage
 
 import (
 	"encoding/json"
+	"maps"
 	"os"
 	"path/filepath"
 	"sync"
@@ -42,6 +43,7 @@ func ClearCache() {
 	clear(agyCache)
 	clear(opencodeStatsCache)
 	clear(codexCache)
+	clear(opencodeLogCache)
 }
 
 // cacheNil remembers that cacheKey currently has no plan, so a poll-heavy
@@ -81,6 +83,12 @@ func clonePlan(p *PlanUsage) *PlanUsage {
 	out.SessionResetsAt = copyTimePtr(p.SessionResetsAt)
 	out.SessionAsOf = copyTimePtr(p.SessionAsOf)
 	out.MonthlyPercent = copyFloatPtr(p.MonthlyPercent)
+	out.MonthlyResetsAt = copyTimePtr(p.MonthlyResetsAt)
+	out.MonthlyAsOf = copyTimePtr(p.MonthlyAsOf)
+	if p.ReachedSeen != nil {
+		out.ReachedSeen = make(map[string]string, len(p.ReachedSeen))
+		maps.Copy(out.ReachedSeen, p.ReachedSeen)
+	}
 	out.CostUSD = copyFloatPtr(p.CostUSD)
 	if p.Tokens != nil {
 		t := *p.Tokens

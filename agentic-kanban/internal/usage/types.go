@@ -27,6 +27,14 @@ type PlanUsage struct {
 	SessionResetText string     `json:"session_reset_text,omitempty"`
 	SessionAsOf      *time.Time `json:"session_as_of,omitempty"`
 	MonthlyPercent   *float64   `json:"monthly_percent,omitempty"`
+	MonthlyResetsAt  *time.Time `json:"monthly_resets_at,omitempty"`
+	MonthlyResetText string     `json:"monthly_reset_text,omitempty"`
+	MonthlyAsOf      *time.Time `json:"monthly_as_of,omitempty"`
+	// ReachedSeen remembers, per OpenCode window, the reset text of the last
+	// "usage limit reached" line read off a worker screen, so an idle screen
+	// still showing that line doesn't re-apply it after the limit resets. It
+	// is kept in the screen cache file only and never served.
+	ReachedSeen map[string]string `json:"reached_seen,omitempty"`
 	// OpenCode's rolling window.
 	WindowDays int      `json:"window_days,omitempty"`
 	CostUSD    *float64 `json:"cost_usd,omitempty"`
@@ -69,11 +77,21 @@ type claudeLimit struct {
 	ResetsAt       string   `json:"resets_at"`
 }
 
-// OpencodeLimit is one subscription-window percentage parsed from an OpenCode
-// TUI footer: "1h N% · 7d M% · 30d K%".
+// OpencodeLimit is one subscription-window reading from OpenCode: a
+// percentage from the TUI footer "1h N% · 7d M% · 30d K%", or a reached limit
+// from "OpenCode Go usage limit reached (weekly, resets in 23h 34m)".
 type OpencodeLimit struct {
 	Kind    string // "session" (1h), "weekly" (7d), or "monthly" (30d)
 	Percent float64
+	// Reached marks a "usage limit reached" message: Percent is 100.
+	Reached bool
+	// ResetIn is the countdown the reached message gives, and ResetText its
+	// wording ("in 23h 34m"). Zero/empty when the message names none.
+	ResetIn   time.Duration
+	ResetText string
+	// ObservedAt is when the reading was made, if known (OpenCode's log
+	// timestamps each line). Nil means the time of the merge.
+	ObservedAt *time.Time
 }
 
 // OpencodeStats is the subset of `opencode stats --json` we read.

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 )
@@ -500,4 +501,175 @@ func TestReadClaudeCacheRefreshesAfterTTL(t *testing.T) {
 	write(newFetch, 92)
 	check(newFetch, now, 12)
 	check(now.Add(cacheTTL), newFetch, 92)
+}
+
+// opencodeWeeklyReached is OpenCode Go's quota error as its TUI and log print
+// it; the footer beside it still carries the last pre-failure reading.
+const opencodeWeeklyReached = "OpenCode Go usage limit reached (weekly, resets in 23h 34m). To keep going now, turn on Use balance"
+
+func TestParseOpencodeScreenLimitReached(t *testing.T) {
+	cases := []struct {
+		name, text string
+		kind       string
+		resetIn    time.Duration
+		resetText  string
+	}{
+		{"weekly", opencodeWeeklyReached, "weekly", 23*time.Hour + 34*time.Minute, "in 23h 34m"},
+		{"monthly days", "GoUsageLimitError: OpenCode Go usage limit reached (monthly, resets in 10d 2h).", "monthly", 242 * time.Hour, "in 10d 2h"},
+		{"wrapped and colored", "\x1b[31mOpenCode Go usage limit\n  reached (weekly, resets in\n  23h 34m)\x1b[0m", "weekly", 23*time.Hour + 34*time.Minute, "in 23h 34m"},
+		{"rolling window", "usage limit reached (rolling, resets in 42m)", "session", 42 * time.Minute, "in 42m"},
+		{"no reset", "usage limit reached (weekly)", "weekly", 0, ""},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := ParseOpencodeScreen(tc.text)
+			if len(got) != 1 {
+				t.Fatalf("ParseOpencodeScreen(%q) = %+v, want one reached limit", tc.text, got)
+			}
+			l := got[0]
+			if !l.Reached || l.Kind != tc.kind || l.Percent != 100 || l.ResetIn != tc.resetIn || l.ResetText != tc.resetText {
+				t.Fatalf("ParseOpencodeScreen(%q) = %+v", tc.text, l)
+			}
+		})
+	}
+}
+
+// TestMergeOpencodeLimitReachedOutranksStaleFooter is the user's report: the
+// weekly limit was hit while the cached footer still said 70%.
+func TestMergeOpencodeLimitReachedOutranksStaleFooter(t *testing.T) {
+	cachedAt := time.Date(2026, 12, 18, 23, 37, 0, 0, time.UTC)
+	// A cache written before per-window times were tracked.
+	cache := &PlanUsage{
+		Source: "opencode-screen", LastSeenAt: &cachedAt,
+		WeeklyPercent: new(float64(70)), SessionPercent: new(float64(15)), MonthlyPercent: new(float64(34)),
+	}
+	now := time.Date(2026, 12, 20, 0, 30, 0, 0, time.UTC)
+	screen := "1h 15% · 7d 70% · 30d 34%\n" + opencodeWeeklyReached
+	merged, changed := MergeOpencodeScreenTracked(cache, ParseOpencodeScreen(screen), now)
+	wantReset := now.Add(23*time.Hour + 34*time.Minute)
+	if !changed || merged.WeeklyPercent == nil || *merged.WeeklyPercent != 100 ||
+		merged.WeeklyResetsAt == nil || !merged.WeeklyResetsAt.Equal(wantReset) ||
+		merged.WeeklyResetText != "in 23h 34m" || merged.WeeklyAsOf == nil || !merged.WeeklyAsOf.Equal(now) {
+		t.Fatalf("reached weekly = %+v (changed %v), want 100%% resetting %v", merged, changed, wantReset)
+	}
+	if merged.SessionAsOf == nil || !merged.SessionAsOf.Equal(cachedAt) {
+		t.Fatalf("session reading lost its own as-of time: %+v", merged.SessionAsOf)
+	}
+	if !merged.LastSeenAt.Equal(now) {
+		t.Fatalf("last seen = %v, want %v", merged.LastSeenAt, now)
+	}
+
+	// The same screen on the next poll is the same observation.
+	same, changed := MergeOpencodeScreenTracked(merged, ParseOpencodeScreen(screen), now.Add(time.Minute))
+	if changed || !same.WeeklyResetsAt.Equal(wantReset) {
+		t.Fatalf("repeat poll changed the plan: %+v", same)
+	}
+	// Another worker's footer can't pull a blocked window below full.
+	other, _ := MergeOpencodeScreenTracked(same, ParseOpencodeScreen("1h 15% · 7d 70% · 30d 34%"), now.Add(2*time.Minute))
+	if *other.WeeklyPercent != 100 {
+		t.Fatalf("footer overrode a reached limit: weekly %v", *other.WeeklyPercent)
+	}
+	if active := ActiveOpencodePlan(other, now.Add(time.Hour)); active.ReachedSeen != nil || *active.WeeklyPercent != 100 {
+		t.Fatalf("active plan before reset = %+v", active)
+	}
+
+	// After the reset the reading no longer stands, a fresh footer replaces
+	// it, and the idle screen still showing the old message can't revive it.
+	afterReset := wantReset.Add(time.Minute)
+	active := ActiveOpencodePlan(other, afterReset)
+	if active.WeeklyPercent != nil || active.WeeklyResetsAt != nil || *active.SessionPercent != 15 {
+		t.Fatalf("active plan after reset = %+v, want weekly cleared", active)
+	}
+	fresh, _ := MergeOpencodeScreenTracked(other, ParseOpencodeScreen("1h 2% · 7d 1% · 30d 35%"), afterReset)
+	if *fresh.WeeklyPercent != 1 || fresh.WeeklyResetsAt != nil || fresh.WeeklyResetText != "" {
+		t.Fatalf("fresh footer after reset = %+v", fresh)
+	}
+	revived, changed := MergeOpencodeScreenTracked(fresh, ParseOpencodeScreen(opencodeWeeklyReached), afterReset.Add(time.Minute))
+	if changed || *revived.WeeklyPercent != 1 {
+		t.Fatalf("stale screen line revived the limit: %+v", revived)
+	}
+}
+
+func TestParseOpencodeLogAndMerge(t *testing.T) {
+	log := `timestamp=2026-12-20T00:20:00.000Z level=INFO run=a message="cli starting"
+timestamp=2026-12-20T00:26:43.970Z level=ERROR run=b message="Failed to drain Session" cause="AI.Error: OpenCode Go usage limit reached (weekly, resets in 23h 34m). To keep going now"
+timestamp=2026-12-20T00:27:16.761Z level=ERROR run=c message="Failed to drain Session" cause="AI.Error: GoUsageLimitError: OpenCode Go usage limit reached (weekly, resets in 23h 33m). To keep going now"
+level=ERROR cause="usage limit reached (monthly, resets in 10d)"
+`
+	limits := ParseOpencodeLog(log)
+	observed := time.Date(2026, 12, 20, 0, 27, 16, 761000000, time.UTC)
+	if len(limits) != 1 || limits[0].Kind != "weekly" || !limits[0].Reached ||
+		limits[0].ObservedAt == nil || !limits[0].ObservedAt.Equal(observed) || limits[0].ResetText != "in 23h 33m" {
+		t.Fatalf("ParseOpencodeLog = %+v, want the latest timestamped weekly line", limits)
+	}
+
+	cachedAt := time.Date(2026, 12, 18, 23, 37, 0, 0, time.UTC)
+	cache := &PlanUsage{Source: "opencode-screen", LastSeenAt: &cachedAt, WeeklyPercent: new(float64(70))}
+	now := time.Date(2026, 12, 20, 4, 16, 0, 0, time.UTC)
+	merged, changed := MergeOpencodeScreenTracked(cache, limits, now)
+	wantReset := observed.Add(23*time.Hour + 33*time.Minute)
+	if !changed || *merged.WeeklyPercent != 100 || !merged.WeeklyResetsAt.Equal(wantReset) || !merged.WeeklyAsOf.Equal(observed) {
+		t.Fatalf("merged log reading = %+v, want 100%% resetting %v", merged, wantReset)
+	}
+	if _, changed := MergeOpencodeScreenTracked(merged, limits, now.Add(time.Minute)); changed {
+		t.Fatal("re-reading the same log line changed the plan")
+	}
+	// The screen line for the same message is already placed by the log.
+	shadowed, _ := MergeOpencodeScreenTracked(merged, ParseOpencodeScreen("usage limit reached (weekly, resets in 23h 33m)"), now)
+	if !shadowed.WeeklyResetsAt.Equal(wantReset) {
+		t.Fatalf("screen line moved the logged reset to %v", shadowed.WeeklyResetsAt)
+	}
+	// A logged limit whose reset already passed says nothing.
+	late := wantReset.Add(time.Second)
+	if stale, changed := MergeOpencodeScreenTracked(cache, limits, late); changed || *stale.WeeklyPercent != 70 {
+		t.Fatalf("expired log line applied: %+v", stale)
+	}
+	// Nor does it hold back a fresh footer once the window has reset.
+	reset := append(slices.Clone(limits), ParseOpencodeScreen("1h 1% · 7d 3% · 30d 35%")...)
+	if after, _ := MergeOpencodeScreenTracked(merged, reset, late); *after.WeeklyPercent != 3 || after.WeeklyResetsAt != nil {
+		t.Fatalf("fresh footer after reset = %+v", after)
+	}
+}
+
+func TestReadOpencodeLogLimitsFollowsAppends(t *testing.T) {
+	ClearCache()
+	dir := t.TempDir()
+	path := filepath.Join(dir, "opencode.log")
+	write := func(content string, flag int) {
+		t.Helper()
+		f, err := os.OpenFile(path, flag|os.O_WRONLY|os.O_CREATE, 0o644)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := f.WriteString(content); err != nil {
+			t.Fatal(err)
+		}
+		if err := f.Close(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("timestamp=2026-12-20T00:00:00Z level=INFO message=\"cli starting\"\n", os.O_TRUNC)
+	if got := ReadOpencodeLogLimits(dir); len(got) != 0 {
+		t.Fatalf("limits before any error = %+v", got)
+	}
+	// A line still being written is not read until it ends.
+	write("timestamp=2026-12-20T00:26:43Z level=ERROR cause=\"OpenCode Go usage limit reached (weekly, resets in 23h 34m)", os.O_APPEND)
+	if got := ReadOpencodeLogLimits(dir); len(got) != 0 {
+		t.Fatalf("partial line read: %+v", got)
+	}
+	write(".\"\ntimestamp=2026-12-20T00:30:00Z level=INFO message=\"cli starting\"\n", os.O_APPEND)
+	got := ReadOpencodeLogLimits(dir)
+	if len(got) != 1 || got[0].Kind != "weekly" || got[0].ResetText != "in 23h 34m" {
+		t.Fatalf("limits after append = %+v", got)
+	}
+	// Later noise keeps the reading; a truncated log is rescanned.
+	write("timestamp=2026-12-20T00:31:00Z level=INFO message=\"cli starting\"\n", os.O_APPEND)
+	if got := ReadOpencodeLogLimits(dir); len(got) != 1 {
+		t.Fatalf("limits after noise = %+v", got)
+	}
+	write("timestamp=2026-12-21T00:00:00Z level=ERROR cause=\"usage limit reached (monthly, resets in 9d)\"\n", os.O_TRUNC)
+	got = ReadOpencodeLogLimits(dir)
+	if len(got) != 1 || got[0].Kind != "monthly" {
+		t.Fatalf("limits after truncation = %+v", got)
+	}
 }

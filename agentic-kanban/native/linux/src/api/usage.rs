@@ -42,6 +42,12 @@ pub struct PlanUsage {
     #[serde(default)]
     pub monthly_percent: Option<f64>,
     #[serde(default)]
+    pub monthly_resets_at: Option<String>,
+    #[serde(default)]
+    pub monthly_reset_text: Option<String>,
+    #[serde(default)]
+    pub monthly_as_of: Option<String>,
+    #[serde(default)]
     pub window_days: Option<i64>,
     #[serde(default)]
     pub cost_usd: Option<f64>,
@@ -336,7 +342,17 @@ impl HarnessUsage {
                 lines.push(format!("{limit}: {}{reset}{as_of}", format_percent(pct)));
             }
             if let Some(pct) = p.monthly_percent {
-                lines.push(format!("Monthly limit: {}", format_percent(pct)));
+                let reset = p
+                    .monthly_resets_at
+                    .as_deref()
+                    .map(format_iso_time)
+                    .or_else(|| p.monthly_reset_text.clone());
+                let reset = reset.map(|r| format!(" · resets {r}")).unwrap_or_default();
+                let as_of = format_observation(p.monthly_as_of.as_deref());
+                lines.push(format!(
+                    "Monthly limit: {}{reset}{as_of}",
+                    format_percent(pct)
+                ));
             }
             let mut parts: Vec<String> = Vec::new();
             if let Some(cost) = p.cost_usd {

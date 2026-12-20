@@ -105,6 +105,17 @@ footer scrolling away or the worker stopping. Cost and tokens still come from
 the database or `opencode stats` fallback as above; when percentages are
 present they take priority over cost in the native header headline.
 
+When a window runs out, OpenCode stops updating the footer and instead reports
+`OpenCode Go usage limit reached (weekly, resets in 23h 34m)`. Kanban reads
+that message from worker screens and from OpenCode's own log
+(`$XDG_DATA_HOME/opencode/log/*.log`, whose lines are timestamped), and shows
+the window as full (100%) with its reset time in both the web and native
+header dials. While the limit stands, footer percentages for that window are
+ignored, since they are the stale pre-failure reading. Once the reset time
+passes the 100% reading is dropped until a new footer is seen. Each window
+keeps its own as-of time (`weekly_as_of` and so on), so an old reading does
+not pass as current.
+
 The Claude `.claude.json` read, the OpenCode database query and the
 Antigravity conversation scan are cached in memory for a few seconds, so
 multiple header polls and clients share one local read instead of hitting

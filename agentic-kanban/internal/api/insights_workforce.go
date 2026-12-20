@@ -167,28 +167,7 @@ func (h *handlers) aggregateSpend(ctx context.Context, resp *InsightsResponse, n
 	} else if bin, err := harness.ResolveBinary("opencode"); err == nil {
 		opencodePlan = usage.RunOpencodeStats(ctx, bin, now, days)
 	}
-	if screen := h.opencodeScreenPlan(nil, now); screen != nil {
-		if opencodePlan == nil {
-			opencodePlan = screen
-		} else {
-			if screen.SessionPercent != nil {
-				v := *screen.SessionPercent
-				opencodePlan.SessionPercent = &v
-			}
-			if screen.WeeklyPercent != nil {
-				v := *screen.WeeklyPercent
-				opencodePlan.WeeklyPercent = &v
-			}
-			if screen.MonthlyPercent != nil {
-				v := *screen.MonthlyPercent
-				opencodePlan.MonthlyPercent = &v
-			}
-			if screen.LastSeenAt != nil && (opencodePlan.LastSeenAt == nil || screen.LastSeenAt.After(*opencodePlan.LastSeenAt)) {
-				t := *screen.LastSeenAt
-				opencodePlan.LastSeenAt = &t
-			}
-		}
-	}
+	opencodePlan = usage.OverlayOpencodeScreen(opencodePlan, h.opencodeScreenPlan(home, nil, now))
 	agyPlan, _ := usage.ReadAgyDBs(usage.AgyConversationsDir(home), now, days)
 	claudePlan := h.claudePlan(home, nil, now)
 	// Codex's rate_limits snapshot is the same reading /api/usage shows; its

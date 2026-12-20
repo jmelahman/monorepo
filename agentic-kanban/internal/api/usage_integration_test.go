@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -679,5 +680,120 @@ func TestUsageOpencodeStatsFallbackRunsCLI(t *testing.T) {
 	}
 	if op.Plan.Tokens == nil || op.Plan.Tokens.Input != 396713 || op.Plan.Tokens.Output != 33489 {
 		t.Fatalf("opencode tokens = %+v", op.Plan.Tokens)
+	}
+}
+
+// readOpencodeUsage returns the opencode plan /api/usage serves.
+func readOpencodeUsage(t *testing.T, e *testEnv) *usage.PlanUsage {
+	t.Helper()
+	resp := e.get("/api/usage")
+	defer resp.Body.Close()
+	var got api.UsageResponse
+	if err := json.NewDecoder(resp.Body).Decode(&got); err != nil {
+		t.Fatal(err)
+	}
+	for _, h := range got.Harnesses {
+		if h.ID == "opencode" {
+			return h.Plan
+		}
+	}
+	return nil
+}
+
+// A reached weekly limit OpenCode logged outranks the day-old footer reading
+// cached before it: the regression where the dial sat at 70%.
+func TestUsageOpencodeLoggedLimitReachedShowsFull(t *testing.T) {
+	home := t.TempDir()
+	dataHome := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("XDG_DATA_HOME", dataHome)
+	t.Setenv("CLAUDE_CONFIG_DIR", "")
+	t.Setenv("CODEX_HOME", "")
+	t.Setenv("KANBAN_AGENTS_BIN", t.TempDir())
+
+	e := newEnv(t)
+	now := time.Now().UTC()
+	stale := now.Add(-28 * time.Hour)
+	if err := usage.WriteOpencodeScreenCache(filepath.Join(e.dir, "usage-opencode-screen.json"), &usage.PlanUsage{
+		Source: "opencode-screen", LastSeenAt: &stale,
+		WeeklyPercent: new(float64(70)), SessionPercent: new(float64(15)), MonthlyPercent: new(float64(34)),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	logDir := filepath.Join(dataHome, "opencode", "log")
+	if err := os.MkdirAll(logDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	hit := now.Add(-4 * time.Hour).Truncate(time.Millisecond)
+	line := fmt.Sprintf("timestamp=%s level=ERROR run=8225aeda message=\"Failed to drain Session\" "+
+		"cause=\"AI.Error: GoUsageLimitError: OpenCode Go usage limit reached (weekly, resets in 23h 33m). "+
+		"To keep going now, turn on Use balance\"\n", hit.Format(time.RFC3339Nano))
+	if err := os.WriteFile(filepath.Join(logDir, "opencode.log"), []byte(line), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	plan := readOpencodeUsage(t, e)
+	wantReset := hit.Add(23*time.Hour + 33*time.Minute)
+	if plan == nil || plan.WeeklyPercent == nil || *plan.WeeklyPercent != 100 ||
+		plan.WeeklyResetsAt == nil || !plan.WeeklyResetsAt.Equal(wantReset) ||
+		plan.WeeklyAsOf == nil || !plan.WeeklyAsOf.Equal(hit) {
+		t.Fatalf("opencode plan = %+v, want weekly 100%% resetting %v", plan, wantReset)
+	}
+	if plan.SessionAsOf == nil || !plan.SessionAsOf.Equal(stale) {
+		t.Fatalf("session as-of = %v, want the stale cache time %v", plan.SessionAsOf, stale)
+	}
+	raw, err := os.ReadFile(filepath.Join(e.dir, "usage-opencode-screen.json"))
+	if err != nil || !strings.Contains(string(raw), `"weekly_percent": 100`) {
+		t.Fatalf("screen cache not updated: %s, %v", raw, err)
+	}
+}
+
+// A worker screen showing the limit-reached message beside its stale footer
+// reads as full, with the reset the message gives.
+func TestUsageOpencodeScreenLimitReachedShowsFull(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("XDG_DATA_HOME", t.TempDir())
+	t.Setenv("CLAUDE_CONFIG_DIR", "")
+	t.Setenv("CODEX_HOME", "")
+	t.Setenv("KANBAN_AGENTS_BIN", t.TempDir())
+
+	e := newEnv(t)
+	b := e.seedBoard("OpenCode Limit Reached")
+	if _, err := board.Init(e.repoPath, board.Board{
+		Name: "OpenCode Limit Reached", Columns: []string{"Doing"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	tk := e.seedTicket(b, "OpenCode limit reached task")
+	sess := e.seedSession(tk)
+	m := e.sessions
+	m.SetDirect(true)
+	sb := &sandbox.Sandbox{ID: "usage-opencode-limit-reached", Spec: sandbox.Spec{Dir: e.dir, Direct: true}}
+	script := `printf "OpenCode Go usage limit reached (weekly, resets in 23h 34m).\n1h 15%% · 7d 70%% · 30d 34%%\n"; sleep 30`
+	before := time.Now()
+	started, err := m.StartStandalone(sess.ID, sb, "opencode", []string{"bash", "-c", script}, e.dir)
+	if err != nil || !started {
+		t.Fatalf("StartStandalone = %v, %v", started, err)
+	}
+	t.Cleanup(func() { m.StopAgent(context.Background(), sess.ID) })
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		raw, _ := m.AgentScreen(sess.ID)
+		if strings.Contains(string(raw), "30d") || time.Now().After(deadline) {
+			break
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+
+	plan := readOpencodeUsage(t, e)
+	if plan == nil || plan.WeeklyPercent == nil || *plan.WeeklyPercent != 100 ||
+		plan.WeeklyResetText != "in 23h 34m" || plan.WeeklyResetsAt == nil ||
+		plan.WeeklyResetsAt.Before(before.Add(23*time.Hour+34*time.Minute)) ||
+		plan.SessionPercent == nil || *plan.SessionPercent != 15 {
+		t.Fatalf("opencode plan = %+v, want weekly 100%% with its reset", plan)
+	}
+	if plan.ReachedSeen != nil {
+		t.Fatalf("cache-only memo served: %+v", plan.ReachedSeen)
 	}
 }

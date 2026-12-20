@@ -257,7 +257,11 @@ export function usageHarnessTooltip(h: HarnessUsage): string {
       );
     }
     if (p.monthly_percent != null) {
-      lines.push(`Monthly limit: ${formatPercent(p.monthly_percent)}`);
+      const reset = p.monthly_resets_at ?? p.monthly_reset_text;
+      const asOf = p.monthly_as_of ? ` · as of ${p.monthly_as_of}` : "";
+      lines.push(
+        `Monthly limit: ${formatPercent(p.monthly_percent)}${reset ? ` · resets ${reset}` : ""}${asOf}`,
+      );
     }
     if (p.cost_usd != null || p.tokens != null) {
       const days = p.window_days ?? 7;

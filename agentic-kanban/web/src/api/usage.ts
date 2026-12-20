@@ -26,6 +26,9 @@ export type PlanUsage = {
   session_reset_text?: string;
   session_as_of?: string;
   monthly_percent?: number;
+  monthly_resets_at?: string;
+  monthly_reset_text?: string;
+  monthly_as_of?: string;
   window_days?: number;
   cost_usd?: number;
   tokens?: UsageTokens;

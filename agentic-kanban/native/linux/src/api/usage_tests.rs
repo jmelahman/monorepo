@@ -263,4 +263,31 @@ mod tests {
         assert_eq!(rings[0].window.unwrap().label(), "mo");
         assert_eq!(rings[3].window.unwrap().label(), "wk");
     }
+
+    #[test]
+    fn reached_opencode_limit_fills_the_ring_with_its_reset() {
+        // The plan the server builds once OpenCode reports "usage limit
+        // reached (weekly, resets in 23h 33m)" over a stale 70% footer.
+        let opencode: HarnessUsage = serde_json::from_str(
+            r#"{"id":"opencode","label":"OpenCode","used":2,"limit":28,
+                "plan":{"source":"opencode-screen","weekly_percent":100,
+                "weekly_resets_at":"2026-12-21T00:00:16Z","weekly_reset_text":"in 23h 33m",
+                "weekly_as_of":"2026-12-20T00:27:16Z","session_percent":15,
+                "monthly_percent":100,"monthly_resets_at":"2026-12-30T00:00:00Z",
+                "cost_usd":0,"window_days":7}}"#,
+        )
+        .expect("parse reached usage");
+        assert_eq!(opencode.plan_headline(), Some((100.0, Window::Weekly)));
+        assert!((opencode.usage_fraction() - 1.0).abs() < 1e-9);
+        assert!(opencode.warning());
+        let tip = opencode.tooltip();
+        assert!(
+            tip.contains("Weekly limit: 100% · resets 2026-12-21 00:00 UTC"),
+            "{tip}"
+        );
+        assert!(
+            tip.contains("Monthly limit: 100% · resets 2026-12-30 00:00 UTC"),
+            "{tip}"
+        );
+    }
 }

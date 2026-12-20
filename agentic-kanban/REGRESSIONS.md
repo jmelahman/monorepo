@@ -741,6 +741,23 @@ is internal and kept out of the published `docs/` site.
   reading. Repeated polls of an unchanged relative reset line don't make it
   newer.
 
+### OpenCode reached limits outrank the footer
+
+- When an OpenCode Go window runs out, the `1h · 7d · 30d` footer freezes at
+  its last pre-failure percent (70% in the original report) and OpenCode
+  prints `usage limit reached (weekly, resets in 23h 34m)` instead. Treat that
+  message as 100% until its reset, and ignore footer readings for that window
+  meanwhile, even ones gathered in the same poll.
+- Keep an as-of time for each window. Don't stamp a cached screen percent with
+  the database's fresh `last_seen_at` as if it were new.
+- A screen line has no timestamp, and idle workers keep showing the old error
+  long after the reset. Remember the screen lines already applied
+  (`reached_seen` in the cache file, never served), and prefer OpenCode's
+  timestamped log line for the same message. Drop reached readings once their
+  reset has passed.
+- OpenCode's log grows by megabytes a day (mostly `--version` probes). Read it
+  incrementally from the last offset, not as a fixed tail.
+
 ### Codex's rollout JSONL schema varies across releases
 
 - The server watches `~/.codex/sessions/YYYY/MM/DD/rollout-*.jsonl` for turn

@@ -259,9 +259,11 @@ func (h *handlers) claudeScreenPlan(screens [][]byte, now time.Time) *usage.Plan
 // can't be read — missing, locked, or a schema kanban doesn't know — it falls
 // back to running `opencode stats --days 7 --json` (resolved like any harness
 // binary) and parsing that. Subscription percentages are scraped from the
-// "1h N% · 7d M% · 30d K%" footer on running OpenCode worker screens and cached
-// under the data dir, so they survive the footer scrolling away or the worker
-// stopping; cost/tokens stay from the database (or stats fallback).
+// "1h N% · 7d M% · 30d K%" footer on running OpenCode worker screens, and a
+// "usage limit reached" message (on a screen or in OpenCode's log) reads as
+// 100% until its reset; they are cached under the data dir, so they survive the
+// footer scrolling away or the worker stopping. Cost/tokens stay from the
+// database (or stats fallback).
 func (h *handlers) opencodePlan(ctx context.Context, home string, screens [][]byte, now time.Time) *usage.PlanUsage {
 	var base *usage.PlanUsage
 	path := usage.OpencodeDBPath(home)
@@ -271,36 +273,18 @@ func (h *handlers) opencodePlan(ctx context.Context, home string, screens [][]by
 		base = usage.RunOpencodeStats(ctx, bin, now, 7)
 	}
 
-	screenPlan := h.opencodeScreenPlan(screens, now)
-	if base == nil {
-		return screenPlan
-	}
-	if screenPlan != nil {
-		if screenPlan.SessionPercent != nil {
-			v := *screenPlan.SessionPercent
-			base.SessionPercent = &v
-		}
-		if screenPlan.WeeklyPercent != nil {
-			v := *screenPlan.WeeklyPercent
-			base.WeeklyPercent = &v
-		}
-		if screenPlan.MonthlyPercent != nil {
-			v := *screenPlan.MonthlyPercent
-			base.MonthlyPercent = &v
-		}
-		if screenPlan.LastSeenAt != nil && (base.LastSeenAt == nil || screenPlan.LastSeenAt.After(*base.LastSeenAt)) {
-			t := *screenPlan.LastSeenAt
-			base.LastSeenAt = &t
-		}
-	}
-	return base
+	return usage.OverlayOpencodeScreen(base, h.opencodeScreenPlan(home, screens, now))
 }
 
-func (h *handlers) opencodeScreenPlan(screens [][]byte, now time.Time) *usage.PlanUsage {
-	limits := make([]usage.OpencodeLimit, 0, len(screens)*3)
-	nowText := plainText
+// opencodeScreenPlan merges OpenCode's subscription readings — footer
+// percentages and "usage limit reached" messages on worker screens, plus the
+// reached-limit errors OpenCode logs — into the persisted screen cache, and
+// returns what is still current. See REGRESSIONS.md: "OpenCode reached limits
+// outrank the footer".
+func (h *handlers) opencodeScreenPlan(home string, screens [][]byte, now time.Time) *usage.PlanUsage {
+	limits := usage.ReadOpencodeLogLimits(usage.OpencodeLogDir(home))
 	for _, raw := range screens {
-		limits = append(limits, usage.ParseOpencodeScreen(nowText(raw))...)
+		limits = append(limits, usage.ParseOpencodeScreen(plainText(raw))...)
 	}
 	cachePath := ""
 	if h.config != nil && h.config.DataDir != "" {
@@ -317,9 +301,9 @@ func (h *handlers) opencodeScreenPlan(screens [][]byte, now time.Time) *usage.Pl
 		if changed && cachePath != "" {
 			_ = usage.WriteOpencodeScreenCache(cachePath, merged)
 		}
-		return merged
+		return usage.ActiveOpencodePlan(merged, now)
 	}
-	return existing
+	return usage.ActiveOpencodePlan(existing, now)
 }
 
 // agyPlan reads the token counts Antigravity records per conversation under

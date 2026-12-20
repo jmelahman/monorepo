@@ -337,6 +337,13 @@ limits come from both. Newer screen readings can supplement the JSON cache
 per limit regardless of the snapshot's age, unless the screen reading comes
 from an older reset window.
 
+For OpenCode, `session_as_of`, `weekly_as_of` and `monthly_as_of` time each
+window's reading. A window whose limit OpenCode reported as reached ("usage
+limit reached (weekly, resets in …)", read from worker screens or OpenCode's
+log) is `100` with `*_resets_at` and `*_reset_text` (for example
+`"in 23h 34m"`) until that reset passes. `monthly_resets_at`,
+`monthly_reset_text` and `monthly_as_of` are only set in that case.
+
 ### `GET /api/insights?hours=24&board_id=<id>`
 
 Returns a read-only business-insights report from existing local data: board files, database ticket/session rows, local harness usage, and the Errors board. `hours` defaults to `24` and must be an integer from `1` to `2160` (90 days); out-of-range values return `400`. Optional `board_id` limits board-derived metrics (throughput, quality loop, efficiency, workforce) to one board, and `board_ids` takes a comma-separated list to scope them to several boards. With neither filter the report is server-wide across all boards. Spend stays global (machine-wide) and reliability always reads the server-wide Errors board, regardless of the board filter.
