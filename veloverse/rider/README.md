@@ -8,6 +8,8 @@ The bike is loaded only as reference geometry: `../bike/bike.blend` if it exists
 
 ```sh
 blender -b -P build_rider.py                        # full build + renders (CPU Cycles)
+blender -b -P build_rider.py -- --variant female    # berry kit, outputs in ./out/female
+blender -b -P build_rider.py -- --variant female --kit pine --out /tmp/rider-pine
 blender -b -P build_rider.py -- --no-render         # mesh, FBX, textures and stats only
 blender -b -P build_rider.py -- --quick             # 1K textures, low-sample half-size renders
 blender -b -P build_rider.py -- --out /some/dir     # write outputs elsewhere (default: ./out)
@@ -27,6 +29,35 @@ full-build stats are in `rider/stats.json`, and the matched stills are under
 - `T_*.png`: textures, 2048² body (1024² with `--quick`) and 1024² gear, including the tint masks (see Materials).
 - `render_*.png`: renders with the bike: 1600 px wide, or 1280×720 for the game's views.
 - `stats.json`: the checks listed below.
+
+## Rider variants
+
+Omit `--variant` or use `--variant male` for the original rider. Either rider accepts
+`--kit navy` (navy/orange), `--kit berry` (berry/apricot) or `--kit pine` (pine/lime).
+The helmet follows the jersey. The defaults are navy for male and berry for female.
+Use a separate `--out` for colour trials: it names the exact export folder, not its parent.
+Point `OC_RIDER_FBX` at that folder for the existing importer. Both exports use the same
+asset names; this is a replacement, not an in-game selector.
+
+The female build takes the MPFB female face and body surface **before subdivision**,
+without the men's shoulder and hip reductions. It blends back to the common grip, shoe
+and saddle contact surfaces. Only the surface transfers: the standing height (1.780 m),
+53 rest transforms, hierarchy and bike pivots stay fixed. The fit runs again on the new
+mesh, including gaze from the new eye position. Neither saddle height nor reach needs
+adjustment. The same four takes and all 60 frames per take go through the contact checks.
+
+The women's jersey ends 75 mm above the hip joints, with 38 mm side panels and sleeves
+ending 75 mm above the elbow. The bibs end at 82% of thigh length. The front drapes
+over the chest, the forearm tapers to the common wrist, and the face omits stubble.
+A short gathered ponytail uses the existing hair and strap materials, rigid to `head`.
+The detailed build notes and measurements below describe the default rider unless noted.
+
+The female full-build [stats and matched views](../out/asset-pass/female/) include a
+standing rest view (`render_standing.png`). The mesh has 63,914 triangles, seven slots
+and at most four influences. Across Easy / Pedal / Hard, maximum kit penetration at
+the saddle is 6.2 / 6.0 / 5.7 mm. Palm error rounds to 0.00 mm and cleat error peaks
+at 0.10 mm (0.11 mm including the folded-away Cockpit pose). As for the default rider,
+the saddle check measures penetration, not a guarantee of continuous 3 mm compression.
 
 ## Prerequisite: MPFB 2
 

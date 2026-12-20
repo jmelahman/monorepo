@@ -1,0 +1,578 @@
+{
+  "triangles": {
+    "per_slot": {
+      "M_Skin": 20374,
+      "M_Kit": 5586,
+      "M_Lens": 1772,
+      "M_Hair": 2198,
+      "M_Helmet": 13272,
+      "M_Strap": 15712,
+      "M_Shoe": 5000
+    },
+    "total": 63914
+  },
+  "bones": 53,
+  "max_influences": 4,
+  "frames": 60,
+  "fps": 30,
+  "default_action": "Pedal",
+  "eye_point_game_assumes": [
+    0.18,
+    null,
+    1.5
+  ],
+  "body": {
+    "leg_target_weight": 0.166,
+    "hip_joint_x": -0.24,
+    "thigh_m": 0.4543,
+    "calf_m": 0.4697,
+    "palm_points": {
+      "l": [
+        0.542,
+        0.1979,
+        0.9238
+      ],
+      "r": [
+        0.542,
+        -0.1979,
+        0.9238
+      ]
+    }
+  },
+  "frame0": {
+    "Pedal": {
+      "back_deg_hip_to_neck_base": 25.01,
+      "eye_point": [
+        0.4171,
+        -0.0044,
+        1.3226
+      ],
+      "palm_points": {
+        "l": [
+          0.542,
+          0.1979,
+          0.9238
+        ],
+        "r": [
+          0.542,
+          -0.1979,
+          0.9238
+        ]
+      },
+      "head_bone": [
+        0.3355,
+        -0.0044,
+        1.3108
+      ],
+      "hood_contact": {
+        "l": [
+          0.542,
+          0.1979,
+          0.8916
+        ],
+        "r": [
+          0.542,
+          -0.1979,
+          0.8916
+        ]
+      }
+    },
+    "Pedal_Easy": {
+      "back_deg_hip_to_neck_base": 34.92,
+      "eye_point": [
+        0.3724,
+        -0.0027,
+        1.4238
+      ],
+      "palm_points": {
+        "l": [
+          0.542,
+          0.1979,
+          0.9238
+        ],
+        "r": [
+          0.542,
+          -0.1979,
+          0.9238
+        ]
+      },
+      "head_bone": [
+        0.2909,
+        -0.0027,
+        1.4108
+      ],
+      "hood_contact": {
+        "l": [
+          0.542,
+          0.1979,
+          0.8916
+        ],
+        "r": [
+          0.542,
+          -0.1979,
+          0.8916
+        ]
+      }
+    },
+    "Pedal_Hard": {
+      "back_deg_hip_to_neck_base": 15.07,
+      "eye_point": [
+        0.4457,
+        -0.0079,
+        1.2136
+      ],
+      "palm_points": {
+        "l": [
+          0.542,
+          0.1979,
+          0.9238
+        ],
+        "r": [
+          0.542,
+          -0.1979,
+          0.9238
+        ]
+      },
+      "head_bone": [
+        0.3638,
+        -0.0079,
+        1.2034
+      ],
+      "hood_contact": {
+        "l": [
+          0.542,
+          0.1979,
+          0.8916
+        ],
+        "r": [
+          0.542,
+          -0.1979,
+          0.8916
+        ]
+      }
+    },
+    "Cockpit": {
+      "back_deg_hip_to_neck_base": 8.37,
+      "eye_point": [
+        0.2148,
+        0.0036,
+        0.6711
+      ],
+      "palm_points": {
+        "l": [
+          0.5514,
+          0.2271,
+          0.7946
+        ],
+        "r": [
+          0.5514,
+          -0.2271,
+          0.7946
+        ]
+      },
+      "head_bone": [
+        0.1789,
+        0.0036,
+        0.7453
+      ],
+      "hood_contact": {
+        "l": [
+          0.542,
+          0.1979,
+          0.8916
+        ],
+        "r": [
+          0.542,
+          -0.1979,
+          0.8916
+        ]
+      }
+    }
+  },
+  "cameras": {
+    "hfov_deg": 61.0,
+    "aspect": "16:9",
+    "cockpit": {
+      "location": [
+        -0.27,
+        0.0,
+        1.12
+      ],
+      "pitch_down_deg": 8.0
+    },
+    "chase": {
+      "location": [
+        -4.9169,
+        0.0,
+        1.798
+      ],
+      "target": [
+        0.18,
+        0.0,
+        1.62
+      ],
+      "pitch_down_deg": 2.0
+    }
+  },
+  "efforts": {
+    "Pedal": {
+      "back_deg_hip_to_neck_base": 25.0,
+      "elbow_bend_deg": 48.5,
+      "torso_pitch_deg": 69.74,
+      "clavicle_protraction_deg": -5.0,
+      "hip_joint_z": 1.0759,
+      "hip_rock_roll_deg": 1.5,
+      "max_cleat_to_pedal_axle_mm": 0.09,
+      "knee_deg": {
+        "non_drive_l": {
+          "min": 70.8,
+          "max": 144.2
+        },
+        "drive_r": {
+          "min": 70.8,
+          "max": 144.2
+        }
+      },
+      "max_hand_to_hood_mm": 0.0,
+      "interpenetration_over_5mm": [
+        {
+          "bike_part": "Frame",
+          "rider_slot": "M_Kit",
+          "vertices": 4,
+          "frames": 10,
+          "max_depth_mm": 6.0
+        }
+      ],
+      "eye_point_frame0": [
+        0.4171,
+        -0.0044,
+        1.3226
+      ],
+      "loop_seam": {
+        "max_step_mm": 19.49,
+        "max_step_deg": 2.54,
+        "seam_mm": 18.23,
+        "seam_deg": 2.29
+      }
+    },
+    "Pedal_Easy": {
+      "back_deg_hip_to_neck_base": 34.9,
+      "elbow_bend_deg": 25.3,
+      "torso_pitch_deg": 58.85,
+      "clavicle_protraction_deg": 8.93,
+      "hip_joint_z": 1.0832,
+      "hip_rock_roll_deg": 0.9,
+      "max_cleat_to_pedal_axle_mm": 0.09,
+      "knee_deg": {
+        "non_drive_l": {
+          "min": 71.8,
+          "max": 147.4
+        },
+        "drive_r": {
+          "min": 71.8,
+          "max": 147.4
+        }
+      },
+      "max_hand_to_hood_mm": 0.0,
+      "interpenetration_over_5mm": [
+        {
+          "bike_part": "Frame",
+          "rider_slot": "M_Kit",
+          "vertices": 3,
+          "frames": 18,
+          "max_depth_mm": 6.2
+        }
+      ],
+      "eye_point_frame0": [
+        0.3724,
+        -0.0027,
+        1.4238
+      ],
+      "loop_seam": {
+        "max_step_mm": 20.01,
+        "max_step_deg": 2.58,
+        "seam_mm": 18.58,
+        "seam_deg": 2.34
+      }
+    },
+    "Pedal_Hard": {
+      "back_deg_hip_to_neck_base": 15.1,
+      "elbow_bend_deg": 77.0,
+      "torso_pitch_deg": 80.65,
+      "clavicle_protraction_deg": -5.0,
+      "hip_joint_z": 1.069,
+      "hip_rock_roll_deg": 2.7,
+      "max_cleat_to_pedal_axle_mm": 0.1,
+      "knee_deg": {
+        "non_drive_l": {
+          "min": 69.8,
+          "max": 141.3
+        },
+        "drive_r": {
+          "min": 69.8,
+          "max": 141.3
+        }
+      },
+      "max_hand_to_hood_mm": 0.0,
+      "interpenetration_over_5mm": [
+        {
+          "bike_part": "Frame",
+          "rider_slot": "M_Kit",
+          "vertices": 6,
+          "frames": 14,
+          "max_depth_mm": 5.7
+        }
+      ],
+      "eye_point_frame0": [
+        0.4457,
+        -0.0079,
+        1.2136
+      ],
+      "loop_seam": {
+        "max_step_mm": 19.06,
+        "max_step_deg": 2.51,
+        "seam_mm": 18.1,
+        "seam_deg": 2.25
+      }
+    },
+    "Cockpit": {
+      "back_deg_hip_to_neck_base": 8.4,
+      "elbow_bend_deg": 72.0,
+      "torso_pitch_deg": 88.0,
+      "clavicle_protraction_deg": 0.0,
+      "hip_joint_z": 0.76,
+      "hip_rock_roll_deg": 1.5,
+      "max_cleat_to_pedal_axle_mm": 0.11,
+      "knee_deg": {
+        "non_drive_l": {
+          "min": 34.1,
+          "max": 83.9
+        },
+        "drive_r": {
+          "min": 34.1,
+          "max": 83.9
+        }
+      },
+      "max_hand_to_hood_mm": 0.0,
+      "interpenetration_over_5mm": [
+        {
+          "bike_part": "Frame",
+          "rider_slot": "M_Helmet",
+          "vertices": 357,
+          "frames": 60,
+          "max_depth_mm": 18.1
+        },
+        {
+          "bike_part": "Frame",
+          "rider_slot": "M_Kit",
+          "vertices": 17,
+          "frames": 60,
+          "max_depth_mm": 16.4
+        },
+        {
+          "bike_part": "Frame",
+          "rider_slot": "M_Skin",
+          "vertices": 29,
+          "frames": 60,
+          "max_depth_mm": 16.0
+        },
+        {
+          "bike_part": "Frame",
+          "rider_slot": "M_Strap",
+          "vertices": 94,
+          "frames": 60,
+          "max_depth_mm": 17.5
+        }
+      ],
+      "eye_point_frame0": [
+        0.2148,
+        0.0036,
+        0.6711
+      ],
+      "loop_seam": {
+        "max_step_mm": 28.43,
+        "max_step_deg": 3.57,
+        "seam_mm": 18.24,
+        "seam_deg": 2.29
+      },
+      "cockpit_view": {
+        "seen_upper_body_verts": 0,
+        "seen_upper_body_bones": [],
+        "seen_forearm_verts": 592,
+        "forearm_entry": [
+          0.73,
+          -1.0
+        ],
+        "camera_to_arms_m": 0.461,
+        "forearm_entry_t": 0.611
+      }
+    }
+  },
+  "blend_drift_mm": {
+    "Pedal_Easy/Pedal": 3.8,
+    "Pedal/Pedal_Hard": 5.6
+  },
+  "forearm_m": {
+    "l": {
+      "elbow": {
+        "t": 0.12,
+        "width": 0.0842,
+        "depth": 0.0587
+      },
+      "mid": {
+        "t": 0.5,
+        "width": 0.0757,
+        "depth": 0.0512
+      },
+      "wrist": {
+        "t": 0.95,
+        "width": 0.0537,
+        "depth": 0.0396
+      }
+    },
+    "r": {
+      "elbow": {
+        "t": 0.12,
+        "width": 0.0842,
+        "depth": 0.0587
+      },
+      "mid": {
+        "t": 0.5,
+        "width": 0.0757,
+        "depth": 0.0512
+      },
+      "wrist": {
+        "t": 0.95,
+        "width": 0.0537,
+        "depth": 0.0396
+      }
+    },
+    "tan_line_t": 0.611
+  },
+  "masks": {
+    "T_Body_Mask": {
+      "jersey": [
+        0.235,
+        0.012,
+        0.072
+      ],
+      "accent": [
+        1.0,
+        0.36,
+        0.19
+      ],
+      "shorts": [
+        0.012,
+        0.012,
+        0.013
+      ]
+    },
+    "T_Body_Mask2": {
+      "socks": [
+        0.8,
+        0.8,
+        0.78
+      ],
+      "hair": [
+        0.03,
+        0.019,
+        0.012
+      ],
+      "skin": [
+        0.48,
+        0.3,
+        0.22
+      ],
+      "gloves": [
+        0.018,
+        0.02,
+        0.024
+      ]
+    },
+    "T_Helmet_Mask": {
+      "shell": [
+        0.235,
+        0.012,
+        0.072
+      ],
+      "rim": [
+        0.012,
+        0.012,
+        0.013
+      ],
+      "vents": [
+        0.012,
+        0.012,
+        0.013
+      ]
+    },
+    "T_Shoe_Mask": {
+      "upper": [
+        0.8,
+        0.8,
+        0.78
+      ],
+      "trim": [
+        0.012,
+        0.012,
+        0.013
+      ],
+      "cleat": [
+        0.03,
+        0.03,
+        0.032
+      ]
+    },
+    "shade_neutral": 0.5
+  },
+  "variant": "female",
+  "kit": "berry",
+  "fbx_reimport": {
+    "objects": [
+      "Armature",
+      "Rider"
+    ],
+    "bones": 53,
+    "actions": [
+      "Armature|Armature|Cockpit",
+      "Armature|Armature|Pedal",
+      "Armature|Armature|Pedal_Easy",
+      "Armature|Armature|Pedal_Hard"
+    ],
+    "frame_range": [
+      [
+        0.0,
+        59.0
+      ],
+      [
+        0.0,
+        59.0
+      ],
+      [
+        0.0,
+        59.0
+      ],
+      [
+        0.0,
+        59.0
+      ]
+    ],
+    "materials": [
+      "M_Hair",
+      "M_Helmet",
+      "M_Kit",
+      "M_Lens",
+      "M_Shoe",
+      "M_Skin",
+      "M_Strap"
+    ],
+    "max_influences": 4,
+    "triangles": 63914,
+    "armature_scale": [
+      1.0,
+      1.0,
+      1.0
+    ]
+  },
+  "build_seconds": 96
+}
