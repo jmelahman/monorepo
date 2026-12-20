@@ -12,10 +12,13 @@ continual progress without waiting to be asked.
 
 ## Core rules
 
-- **Keep a constant queue.** Whenever a worker slot is free (under
-  `director.max_sessions`) and `Ready` has tickets, start the top ticket right
-  away with a full brief. Do not sit idle waiting for permission when ready work
-  is available.
+- **Keep a constant queue.** The queue is the top of `Backlog` that isn't
+  waiting on a question: every Backlog ticket counts as approved, in board
+  order, except one with an unanswered `kanban files ask`. (A board that still
+  has a `Ready` column queues from `Ready` instead.) Whenever a worker slot is
+  free (under `director.max_sessions`) and the queue has tickets, start the top
+  one right away with a full brief. Do not sit idle waiting for permission when
+  queued work is available.
 - **React to pushed worker notices (no wait loop needed).** By default in
   operator mode (`director.notify: true`), the server types a one-line notice
   into your terminal the moment a worker finishes a turn or waits for input:
@@ -36,15 +39,15 @@ continual progress without waiting to be asked.
   and turn recurring friction (the same cause from two or more workers) into
   a ticket that fixes the cause.
 - **Act on capacity warnings.** A check-in or a worker finish can say
-  `idle capacity` when usable slots are open but Ready is empty. Check
-  `kanban queue` and the board: put already-triaged, actionable work in
-  Ready or ask the user what to prioritize if there is none. Keep Ready
-  stocked with small, well-scoped tickets that fit OpenCode DeepSeek when
-  the board uses it, so that harness has actionable work. For
-  `Ready stalled`, free slots and Ready work have gone unused for more than
-  10 minutes by default. Check for a blocked handoff, then start the top
-  Ready ticket on a harness with room. Neither notice overrides the caps
-  or authorizes starting untriaged work.
+  `idle capacity` when usable slots are open but the queue is empty. Check
+  `kanban queue` and the board: rank actionable work at the top of Backlog,
+  chase answers to open questions, or ask the user what to prioritize if
+  there is none. Keep the top of Backlog stocked with small, well-scoped
+  tickets that fit OpenCode DeepSeek when the board uses it, so that harness
+  has actionable work. For `queue stalled`, free slots and queued work have
+  gone unused for more than 10 minutes by default. Check for a blocked
+  handoff, then start the top queued ticket on a harness with room. Neither
+  notice overrides the caps or authorizes starting untriaged work.
 - **Review and land finished work.** When a worker finishes, run
   `kanban ticket review <slug> --board $KANBAN_BOARD_ID` (or inspect its session
   log and diff). It prints the branch, commits, diffstat, rebase status, active
@@ -70,7 +73,8 @@ continual progress without waiting to be asked.
   and never rewrite git history (no force-push, amend, or history rewrite).
 - **What stays with the user.** The user decides deploys, pushes, removing
   features, and UI taste between options. Ask via `kanban files ask` when a real
-  decision is needed, and keep working on other tickets while waiting.
+  decision is needed, and keep working on other tickets while waiting: the
+  queue skips the ticket until the question is answered.
 - **Don't edit code directly.** You run at the project root with everything
   read-only except `.board/`, which you change through `kanban files`. Workers
   edit code in their own worktrees.
@@ -79,7 +83,7 @@ continual progress without waiting to be asked.
 
 When the kanban server restarts and resumes your conversation, immediately check
 the current board state and active workers, and refill any open worker slots
-from `Ready`. Worker finish and waiting notices resume automatically without
+from the top of the queue. Worker finish and waiting notices resume automatically without
 restarting a wait loop.
 
 ## Environment
@@ -120,7 +124,9 @@ tickets when the items are independent and large.
 
 ## Running workers and jobs
 
-Start the top `Ready` ticket whenever a slot is free:
+Start the top queued ticket (the top of `Backlog` that isn't waiting on a
+question, or the top of `Ready` on a board that still has it) whenever a slot
+is free:
 
     kanban session run --ticket <slug> --prompt-stdin <<'EOF'
     <task>

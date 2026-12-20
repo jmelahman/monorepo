@@ -126,9 +126,9 @@ endpoint = "http://127.0.0.1:8085/v1/systemone"            # kev only
 model = "clef"                                              # clef or clef-flash (default "clef")
 sre_threshold = 0.7                                         # SRE call site only (default 0.7)
 checkin_progressing_threshold = 0.8                         # director check-ins only (default 0.8)
-capacity_alerts_enabled = true                              # idle-capacity and Ready stall notices
+capacity_alerts_enabled = true                              # idle-capacity and queue stall notices
 idle_capacity_cooldown = "30m"                               # per-board finish notice interval
-ready_stall_after = "10m"                                    # Ready work not starting
+ready_stall_after = "10m"                                    # queued work not starting
 ```
 
 - `backend` chooses a backend; unset or empty turns decision models off, and
@@ -255,7 +255,7 @@ When `kanban serve` launches, it resumes every board's director that was on befo
 
 While a board's director takes notices (`director.notify`), the server types it a check-in line listing workers running longer than `director.checkin_after_minutes` (default `30`) and Review/Doing tickets idle that long. It comes every `director.checkin_minutes` (default `60`; `0` turns it off). With a decision model configured under `[decision]`, each long-running worker gets a hint about what it is likely doing. When every worker scores as progressing at or above `[decision].checkin_progressing_threshold` (default `0.8`), the line is terser. The `director.*` keys go under `director` in `.board/board.json`; the threshold is server config, next to `sre_threshold`. See [Check-ins](/guide/director#check-ins).
 
-The server also reports usable worker capacity when Ready is empty. Set `[decision].capacity_alerts_enabled = false` to turn off all capacity warnings without disabling other check-ins. Under `[decision]`, set `idle_capacity_cooldown` (default `"30m"`) to rate-limit the extra notice on worker finish per board, or `"0"` to disable it without disabling the hourly capacity line. Set `ready_stall_after` (default `"10m"`) to flag Ready work that hasn't started despite free slots, or `"0"` to disable that warning. These are non-negative duration strings read at server startup, like the progressing setting; neither requires a decision model.
+The server also reports usable worker capacity when the [queue](/guide/director#the-queue) is empty. Set `[decision].capacity_alerts_enabled = false` to turn off all capacity warnings without disabling other check-ins. Under `[decision]`, set `idle_capacity_cooldown` (default `"30m"`) to rate-limit the extra notice on worker finish per board, or `"0"` to disable it without disabling the hourly capacity line. Set `ready_stall_after` (default `"10m"`) to flag queued work that hasn't started despite free slots (`queue stalled`), or `"0"` to disable that warning. These are non-negative duration strings read at server startup, like the progressing setting; neither requires a decision model.
 
 ## Server network and HTTP hardening
 

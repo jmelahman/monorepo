@@ -1,6 +1,6 @@
 # Staff agents
 
-A board can run long-lived specialist **staff** agents beside its [director](/guide/director), each with its own terminal conversation and a markdown brief. Staff are for roles the director delegates to repeatedly, such as a **scout** that pre-scopes Ready tickets into precise worker briefs.
+A board can run long-lived specialist **staff** agents beside its [director](/guide/director), each with its own terminal conversation and a markdown brief. Staff are for roles the director delegates to repeatedly, such as a **scout** that pre-scopes queued tickets into precise worker briefs.
 
 Staff are configured in `.board/board.json` and started, stopped and restored with the director. Their conversations are remembered across server restarts in the board's director state file, separately for each staff name. Like the director, staff get the board's `director.autocompact_tokens` context cap for their harness.
 

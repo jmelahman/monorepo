@@ -33,7 +33,7 @@ Boards with no repo, such as the error reports board, have no files.
 A board can put a column named `Untriaged` before `Backlog` in `board.json`:
 
 ```json
-"columns": ["Untriaged", "Backlog", "Ready", "Doing", "Review", "Done"]
+"columns": ["Untriaged", "Backlog", "Doing", "Review", "Done"]
 ```
 
 Tickets an agent files with `kanban files new` and no `--column` land in `Untriaged`; the user's own tickets keep the default non-Untriaged column (Backlog when `Untriaged` is first). Agent actors are `director`, `staff`, `worker`, `auto-review` and the board's configured `director.staff` names (plus `kanban` for server writes). Agents may not start a worker on an `Untriaged` ticket; the user does the triage first, and only the user may move an `Untriaged` ticket out, although a director may move it after the user has answered the ticket's question. The user may start a worker on an `Untriaged` ticket, which leaves it in `Untriaged` until moved. The column sorts before Backlog in both the web and native Board views.
@@ -46,7 +46,7 @@ Every ticket exposes `reporter`, the actor of its creation history entry (`user`
 {
   "version": 1,
   "name": "Coast",
-  "columns": ["Backlog", "Ready", "Doing", "Review", "Done"],
+  "columns": ["Backlog", "Doing", "Review", "Done"],
   "column_sort": { "Done": "newest-first" },
   "lanes": ["Environment", "Life"],
   "director": {
@@ -64,7 +64,7 @@ Every ticket exposes `reporter`, the actor of its creation history entry (`user`
 | --- | --- |
 | `version` | File format. Always `1`. |
 | `name` | Board name. Required. |
-| `columns` | The workflow stages, left to right. At least one, with unique names. A ticket's `column` must name one of them. A new ticket goes to `Untriaged` when the board has that column and an agent creates it; user tickets and boards without `Untriaged` use the first non-Untriaged column (or the first column). |
+| `columns` | The workflow stages, left to right. At least one, with unique names. A ticket's `column` must name one of them. A new ticket goes to `Untriaged` when the board has that column and an agent creates it; user tickets and boards without `Untriaged` use the first non-Untriaged column (or the first column). The director's queue is the top of `Backlog` that isn't waiting on a question, or the `Ready` column on a board that still has one; see [The queue](/guide/director#the-queue). |
 | `auto_columns` | Optional. `false` stops the server moving tickets between columns as their workers start and finish. Default on. See [Automatic column moves](#automatic-column-moves). |
 | `column_sort` | Optional per-column presentation order, keyed by column name. The only mode is `"newest-first"`, such as `{"Done": "newest-first"}`, which makes the API list that column by each ticket's last move into it, newest first; tickets with no move event (for example, created directly there) follow in rank order. Other columns stay in rank order, and the API response's `position` values in that column follow the sorted order for clients; stored positions and ticket files' `rank` values are unchanged, so `kanban files move` still positions tickets by `rank`. Absent keeps rank order everywhere. |
 | `lanes` | Optional themes that group tickets on the roadmap. A ticket's `lane` is empty or one of them. |

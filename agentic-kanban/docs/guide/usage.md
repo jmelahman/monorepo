@@ -1,10 +1,10 @@
 # Header usage and agent status
 
 The **agent status** chip in the native and web Studio header (for example
-`○ IDLE · READY 0 · Claude 92.5% 5h`) is a dropdown. Open it to see:
+`○ IDLE · QUEUED 0 · Claude 92.5% 5h`) is a dropdown. Open it to see:
 
 - **Queue:** whether the board's queue is running, stalled or idle, its reason
-  when stalled, the Ready count and how many slots are in use.
+  when stalled, the queued count (see [The queue](/guide/director#the-queue)) and how many slots are in use.
 - **Harnesses:** each harness's running workers vs its `director.harness_limits`
   cap, summed across project boards. A harness with no configured cap shows
   just its running count. Plan usage appears beside the cap where kanban can

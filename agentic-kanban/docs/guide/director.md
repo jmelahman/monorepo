@@ -3,7 +3,7 @@
 A board's director is an AI agent (Claude Code, Antigravity CLI, Codex or OpenCode) that runs the board for you. You give it the direction, and it does the rest:
 
 - turns the direction into tickets, splits them to a size a worker can finish, and keeps each column in order;
-- gives ready tickets to worker agents, each in its own session and worktree;
+- gives queued tickets to worker agents, each in its own session and worktree;
 - queues builds and other long work as [jobs](/reference/cli#job);
 - reviews what comes back and moves the tickets on;
 - asks you only what's yours to decide, in the board's **Needs you** inbox, and carries on with other work until you answer.
@@ -22,7 +22,7 @@ Each board chooses how much its director acts on its own via `director.mode` in 
 
 - **`interactive`** (default) — runs under the bundled `director` skill. On start it reads the board and waits for your instructions; on restart it resumes its previous conversation with no extra prompt. It helps plan work, inspect the repo, and manage tickets, and only starts worker sessions, submits jobs, or runs a `kanban wait` loop when you ask.
 - **`operator`** — runs under the bundled `director-operator` skill. It owns day-to-day operations within the board's limits:
-  - keeps a constant queue by starting the top `Ready` ticket with a full brief whenever a worker slot is free;
+  - keeps a constant queue by starting the top queued ticket with a full brief whenever a worker slot is free (see [The queue](#the-queue));
   - receives immediate one-line notices from the server (`director.notify` defaults to `true` in operator mode) the moment a worker finishes a turn or waits for input, removing the need for a background `kanban wait` loop;
   - on server restart, resumes its conversation, checks the board and active workers, and refills open slots;
   - resends a brief if a worker sits at an empty prompt;
@@ -37,9 +37,13 @@ Write the project's direction in `.board/director.md`: what the project is for, 
 
 How the director works comes from kanban's bundled `director` or `director-operator` skill (selected by `director.mode`), so the brief only needs what's special about your project.
 
+## The queue
+
+The work queue is the top of `Backlog` that isn't waiting on a question. Every Backlog ticket counts as approved, so the director starts them in board order, skipping any ticket with an unanswered question (`kanban files ask`) until the user answers it. A board without a `Backlog` column queues from its first column other than `Untriaged`. A board that still has a `Ready` column keeps queueing from `Ready`, and there open questions aren't consulted. `kanban queue` (`Queued N`), the Studio queue chip (`QUEUED N`) and the check-in's capacity notices all count the same queue.
+
 ## Staff agents
 
-A board can also run long-lived specialist **staff** agents beside the director, configured in `board.json`'s `director.staff`. They start, stop and resume with the director, keep their own conversations across server restarts, and are messaged with `kanban staff send <name> --board <id> --prompt "..."`. The worked examples are a **scout** that scopes Ready tickets into precise worker briefs and an **SRE** that triages errors from the Errors board. See [Staff agents](/guide/staff-agents).
+A board can also run long-lived specialist **staff** agents beside the director, configured in `board.json`'s `director.staff`. They start, stop and resume with the director, keep their own conversations across server restarts, and are messaged with `kanban staff send <name> --board <id> --prompt "..."`. The worked examples are a **scout** that scopes queued tickets into precise worker briefs and an **SRE** that triages errors from the Errors board. See [Staff agents](/guide/staff-agents).
 
 ## Start and stop
 
@@ -203,9 +207,9 @@ An idle ticket's state is `waiting` (its worker sits at its prompt), `blocked` (
 
 **Friction.** When workers filed [friction reports](/reference/cli#friction) on the board since the last check-in, the check-in ends with a count and the top three categories by number of reports, with the minutes reported: `· 3 friction reports: tooling 2 (25m), tests 1 (kanban friction list)`. Every worker the director starts gets a short standing instruction, whatever its harness (Claude Code as an appended system prompt, the others ahead of the brief): run `kanban friction report` as soon as something costs it more than a few minutes or forces a workaround, and end its closing note with a `Friction:` line (`none` is fine). Turn recurring friction into tickets.
 
-**Idle worker capacity.** When Ready is empty and another worker can fit, the check-in reports the overall free slots and the usage of each harness that has room. The same information is queued immediately on worker finish, at most once every 30 minutes per board. These notices use the same prompt-safe delivery as other worker notices and don't require a decision model. Both the board-wide slot limit and per-harness limits apply (a harness capped at `0` is omitted). No capacity warnings are sent on boards that forbid worker starts. A finished turn doesn't itself free a slot if the worker's agent is still running.
+**Idle worker capacity.** When the queue is empty and another worker can fit, the check-in reports the overall free slots and the usage of each harness that has room. The same information is queued immediately on worker finish, at most once every 30 minutes per board. These notices use the same prompt-safe delivery as other worker notices and don't require a decision model. Both the board-wide slot limit and per-harness limits apply (a harness capped at `0` is omitted). No capacity warnings are sent on boards that forbid worker starts. A finished turn doesn't itself free a slot if the worker's agent is still running.
 
-If Ready has tickets and usable slots stay open without a worker starting for more than 10 minutes, the check-in instead reports `Ready stalled`. Check what blocked dispatch and start the top Ready ticket if possible. Both durations are [server settings](/guide/configuration#director-check-ins).
+If the queue has tickets and usable slots stay open without a worker starting for more than 10 minutes, the check-in instead reports `queue stalled`, such as `queue stalled: 2 queued in Backlog, no worker started for 11m`. Check what blocked dispatch and start the top queued ticket if possible. Both durations are [server settings](/guide/configuration#director-check-ins).
 
 **Stuck-worker hints.** When the server has a decision model configured (`[decision]`, the same one that ranks notices; see [Decision models](/guide/configuration#decision-models-advisory-scoring)), it asks one typed question about each long-running worker, over the last 40 lines of its screen (secrets redacted) and how long it has worked and gone without output: is it progressing, waiting for input, holding unsent text at its prompt, looping or stuck, or finished without reporting? The most likely answer and its probability annotate the entry, such as `— likely looping or stuck 0.71`. When every worker in the check-in scores as `progressing` at or above `[decision].checkin_progressing_threshold` (server config, default `0.8`), the line drops the harness and hints: `[kanban] check-in: 2 running over 30m, all progressing: fix-bug #947 (1h22m); docs #12 (45m)`. The hint only annotates: it never changes which tickets are listed, and the server takes no action on it. It fails open: with no decision model, or when a call errors, times out (3 seconds) or answers off the list, the entry goes out without a hint.
 
