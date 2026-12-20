@@ -122,7 +122,7 @@ A ticket already past the target stays put, so a session starting on a Review ti
 | `created`, `updated` | Timestamps. |
 | `archived` | `true` once archived. The file stays. |
 
-## Stills and pinned notes
+## Stills
 
 A ticket's **info** tab, in the **Studio** view or anywhere else you open the ticket, shows its image attachments (`.png`, `.jpg`, `.jpeg`, `.webp` or `.gif`) above its details. The tab needs the ticket to have a session. The server only serves those extensions, and only regular files, so other attachments are listed in the file but not shown.
 
@@ -133,8 +133,7 @@ kanban files attach coast-descent out/stills/coast.png --kind still \
 
 - Stills are grouped by `group`, one group per version. The newest group's first still shows. If there's an earlier group, two buttons named after the groups flip between the two versions, for a before/after. Without groups, they flip between the last two stills.
 - The caption, or the file name without one, is written along the bottom of the still.
-- Click the still to pin a note there. It's saved as a note with `on` and `x`, `y`, and shows as a numbered dot, with the numbered notes listed under the still. `kanban files note coast-descent "Too dark here" --on /abs/path/coast.png --at 0.4,0.7` does the same from the CLI. `--on` must match the attachment's `path` exactly, as `kanban files show --json` prints it. A note with `--on` but no `--at` isn't shown on the still.
-- While the ticket has an open question, clicking the still answers it with `Use <group>` instead.
+- Clicking the still does nothing, on web as on native. A note can still be tied to a point on a still from the CLI, `kanban files note coast-descent "Too dark here" --on /abs/path/coast.png --at 0.4,0.7`, where `--on` must match the attachment's `path` exactly, as `kanban files show --json` prints it. The note shows in the ticket's notes, not on the still.
 
 The **Progress** view lines up every captioned image attachment on the board, including archived tickets', by caption: each caption is a shot, and its stills, oldest first, form a timeline you can step through. Web and native open Progress on a single-column overview of every shot’s first and latest still, each fitted whole into its own 16:9 row (one row if there’s only one version); click a shot, or pick it in the camera sidebar on the left, to step through its timeline. **← All cameras**, Escape or Backspace goes back to the overview; the sidebar keeps its scroll, and reopening that shot shows the still you were on. Use **Preview scale**, Ctrl+scroll, or **+** and **−** to size the preview images in five steps, from 40% to 100% of the preview column. The camera sidebar and filmstrip thumbnails stay the same size. On native, Ctrl+0 resets the size. The size is remembered: in the browser's local storage on web, and in `native.toml` on native. Give the same shot the same caption every time you attach it.
 
@@ -169,12 +168,10 @@ A lab is a command with knobs that you run from the web UI to try a variation, s
 | `resource` | The job's [resource](/reference/cli#job), so runs that share it go one at a time. |
 | `shots` | Globs of the images the command makes, relative to where it runs. |
 
-Running a lab queues a [job](/reference/cli#job) named `lab:<name>`. The server checks each value against its param, rejecting an unknown name, a number outside `min`/`max` or an option that isn't listed, and shell-quotes `enum` values, so a value can't inject commands. A command that uses a `{name}` with no param is refused. A run from a ticket's **Tune it** goes in that ticket's session sandbox while the session runs. Otherwise, and from the **Labs** view, it runs at the board's checkout in the director's sandbox, or in a sandbox like it when the director isn't running. Lab runs count toward `director.max_jobs_per_hour`.
+Running a lab queues a [job](/reference/cli#job) named `lab:<name>`. The server checks each value against its param, rejecting an unknown name, a number outside `min`/`max` or an option that isn't listed, and shell-quotes `enum` values, so a value can't inject commands. A command that uses a `{name}` with no param is refused. A run started with a session id (`POST /api/boards/{id}/labs/{name}/run` with `session_id`) goes in that ticket's session sandbox while the session runs. Otherwise, and from the **Labs** view, it runs at the board's checkout in the director's sandbox, or in a sandbox like it when the director isn't running. Lab runs count toward `director.max_jobs_per_hour`.
 
 A lab file that fails to parse or validate is left out of the list.
 
 In the web UI:
 
 - The **Labs** view lists the board's labs. Pick one, set its knobs and press **Render**. The newest run's first image shows next to a baseline: the latest progress still whose caption matches the image's file name, else one whose ticket or caption contains the lab's name, else the newest still.
-- A ticket with stills on a board with labs gets a **Tune it** button under the still. It opens the lab whose name is in the ticket's slug, or the first lab.
-- In the director's **Needs you** list, a question on a ticket with stills also offers **Tune it in the lab**.

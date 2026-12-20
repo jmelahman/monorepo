@@ -668,7 +668,7 @@ Moves a ticket to the bottom of a column, or just above another ticket with `--b
 
 ### `files note <slug> <text>`
 
-Adds a note. With `--on` and `--at`, it's pinned to a point on an attachment, and the web UI shows it as a numbered dot on that still. See [Stills and pinned notes](/guide/board-files#stills-and-pinned-notes).
+Adds a note. With `--on` and `--at`, it's pinned to a point on an attachment. See [Stills](/guide/board-files#stills).
 
 | Flag   | Description |
 | ------ | ----------- |

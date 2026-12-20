@@ -434,7 +434,7 @@ Removes worktrees and branches for sessions whose ticket is in `Done` and whose 
 
 Body: `{ "board": <id or slug>, "dry_run": false }`; both are optional (`board` limits the run to one board, default all; `dry_run=true` and `board` are also accepted as query parameters). Returns `200` with `{ "dry_run", "entries": [{ "path", "size", "action", "reason", "kind", "board_id", "session_id", "branch", "removed" }], "pruned_repos", "warnings" }`. `size` is bytes; `action` is `"remove"` or `"keep"`; dry-run removes nothing. Only the board's director or the user may call it; worker sessions and other actors receive `403`.
 
-A note also takes `on`, `x` and `y` to pin it to a point on a picture, as the web UI does when you click a still. `on` must match one of the ticket's attachment paths, and `x` and `y` are both required, each from 0 to 1. See [Stills and pinned notes](/guide/board-files#stills-and-pinned-notes).
+A note also takes `on`, `x` and `y` to pin it to a point on a picture. `on` must match one of the ticket's attachment paths, and `x` and `y` are both required, each from 0 to 1. See [Stills](/guide/board-files#stills).
 
 ### `GET /api/boards/{id}/files`
 
