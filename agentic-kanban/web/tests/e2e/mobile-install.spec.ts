@@ -4,7 +4,7 @@ import { PhonePage } from "./pages/PhonePage";
 
 // Installable app + Web Push. Actually subscribing needs a real push service
 // (headless Chromium has none), so these cover what the browser needs to
-// offer install and what the user sees on the way to enabling notifications.
+// offer install and how a notification link lands.
 
 test.describe("Mobile / install and notifications", () => {
   test("serves a manifest, its icons and an active service worker", async ({ page }) => {
@@ -12,18 +12,6 @@ test.describe("Mobile / install and notifications", () => {
     await settings.open();
     await settings.expectInstallable();
     await settings.expectServiceWorkerActive();
-  });
-
-  test("settings offer per-device notifications, off until enabled", async ({ page }) => {
-    const settings = new AppSettingsPage(page);
-    await settings.open();
-    await settings.openTab("notifications");
-
-    await expect(settings.notifications.enable).not.toBeChecked();
-    // The toggle plus three kinds: awaiting permission, finished,
-    // failed/stopped. Nothing to test until this device is subscribed.
-    await expect(settings.notifications.checkboxes).toHaveCount(4);
-    await expect(settings.notifications.testButton).toBeDisabled();
   });
 
   test("a notification's link opens that ticket's session", async ({ page, seed }) => {

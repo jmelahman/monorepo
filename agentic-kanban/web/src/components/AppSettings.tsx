@@ -1,24 +1,9 @@
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
-import { api, type Board } from "@/api/client";
-import { queryKeys } from "@/api/keys";
-import { setDevToolbarPrefs, useDevToolbarPrefs } from "@/components/devToolbar/preferences";
 import { ACCENTS, type Accent, setAccent, useAccent } from "@/hooks/useAccent";
 import { type Contrast, setContrast, useContrast } from "@/hooks/useContrast";
-import { useDevToolbarEnabled } from "@/hooks/useDevToolbarEnabled";
 import { setThemeMode, type ThemeMode, useThemeMode } from "@/hooks/useThemeMode";
-import {
-  setTerminalOrientation,
-  type TerminalOrientation,
-  useTerminalOrientation,
-} from "@/hooks/useTerminalOrientation";
-import { useToast } from "@/toast";
-import { Button } from "./Button";
-import { FormField, FormInput } from "./FormField";
 import { KeybindingsSettings } from "./KeybindingsSettings";
 import { Modal } from "./Modal";
-import { NotificationSettings } from "./NotificationSettings";
-import { BoardsSettings } from "./settings/BoardsSettings";
 import { DirectorSettings } from "./settings/DirectorSettings";
 import { TerminalSettings } from "./settings/TerminalSettings";
 import { Tab } from "./Tab";
@@ -35,282 +20,64 @@ const ACCENT_LABELS: Record<Accent, string> = {
   pink: "Pink",
 };
 
-type SettingsTab =
-  | "studio"
-  | "general"
-  | "boards"
-  | "terminal"
-  | "appearance"
-  | "notifications"
-  | "shortcuts"
-  | "developer";
+// The native client's Settings tabs, minus SERVER (native-only: the web app is
+// served by the server it talks to). Every control applies as it changes.
+type SettingsTab = "studio" | "terminal" | "appearance" | "shortcuts";
+
+const TAB_LABELS: Record<SettingsTab, string> = {
+  studio: "director",
+  terminal: "terminal",
+  appearance: "appearance",
+  shortcuts: "shortcuts",
+};
 
 export function AppSettings({
   open,
   onClose,
   directorBoardId,
-  boards = [],
-  onNewBoard,
-  onOpenBoardSettings,
-  onOpenArchived,
 }: {
   open: boolean;
   onClose: () => void;
   directorBoardId?: number | null;
-  boards?: Board[];
-  onNewBoard?: () => void;
-  onOpenBoardSettings?: (board: Board) => void;
-  onOpenArchived?: (board: Board) => void;
 }) {
-  const qc = useQueryClient();
-  const { push } = useToast();
   const hasDirector = directorBoardId != null && directorBoardId > 0;
-  const settingsQ = useQuery({
-    queryKey: queryKeys.settings,
-    queryFn: api.getSettings,
-    enabled: open,
-  });
-  const harnessesQ = useQuery({
-    queryKey: queryKeys.harnesses,
-    queryFn: api.listHarnesses,
-    enabled: open,
-  });
-  const versionQ = useQuery({
-    queryKey: queryKeys.version,
-    queryFn: api.getVersion,
-    staleTime: Infinity,
-    enabled: open,
-  });
+  const firstTab: SettingsTab = hasDirector ? "studio" : "terminal";
+  const tabs: SettingsTab[] = hasDirector
+    ? ["studio", "terminal", "appearance", "shortcuts"]
+    : ["terminal", "appearance", "shortcuts"];
 
-  const [tab, setTab] = useState<SettingsTab>(hasDirector ? "studio" : "general");
-  const [harness, setHarness] = useState<string>("");
-  const [worktreesRoot, setWorktreesRoot] = useState<string>("");
-  const [signCommits, setSignCommits] = useState<boolean>(false);
+  const [tab, setTab] = useState<SettingsTab>(firstTab);
   const [briefOpen, setBriefOpen] = useState(false);
-  const savedOrientation = useTerminalOrientation();
-  const [orientation, setOrientation] = useState<TerminalOrientation>(savedOrientation);
   const { mode } = useThemeMode();
   const contrast = useContrast();
   const accent = useAccent();
-  const devToolbarEnabled = useDevToolbarEnabled();
-  const devToolbarPrefs = useDevToolbarPrefs();
 
+  // Each open starts on the first tab: Director when there is one.
   useEffect(() => {
-    if (settingsQ.data) {
-      setHarness(settingsQ.data.harness);
-      setWorktreesRoot(settingsQ.data.worktrees_root);
-      setSignCommits(settingsQ.data.sign_commits);
-    }
-  }, [settingsQ.data]);
-
-  // Re-sync the form to the persisted value each time the modal opens.
-  // only `open` toggles re-sync; the saved value is read at that moment.
-  useEffect(() => {
-    if (open) {
-      setOrientation(savedOrientation);
-      setTab(hasDirector ? "studio" : "general");
-    }
-    // oxlint-disable-next-line react-hooks/exhaustive-deps
-  }, [open, hasDirector]);
-
-  const updateMut = useMutation({
-    mutationFn: async () => {
-      if (orientation !== savedOrientation) setTerminalOrientation(orientation);
-      const payload: { harness?: string; worktrees_root?: string; sign_commits?: boolean } = {};
-      if (settingsQ.data && harness !== settingsQ.data.harness) payload.harness = harness;
-      if (
-        settingsQ.data &&
-        !settingsQ.data.worktrees_root_locked &&
-        worktreesRoot.trim() !== settingsQ.data.worktrees_root
-      ) {
-        payload.worktrees_root = worktreesRoot.trim();
-      }
-      if (settingsQ.data && signCommits !== settingsQ.data.sign_commits) {
-        payload.sign_commits = signCommits;
-      }
-      if (Object.keys(payload).length > 0) {
-        await api.updateSettings(payload);
-      }
-    },
-    onSuccess: () => {
-      qc.invalidateQueries({ queryKey: queryKeys.settings });
-      push("success", "Settings saved.");
-      onClose();
-    },
-    onError: (e) => push("error", String(e)),
-  });
-
-  const harnessDirty = settingsQ.data ? harness !== settingsQ.data.harness : false;
-  const worktreesRootDirty = settingsQ.data
-    ? !settingsQ.data.worktrees_root_locked &&
-      worktreesRoot.trim() !== settingsQ.data.worktrees_root
-    : false;
-  const orientationDirty = orientation !== savedOrientation;
-  const signCommitsDirty = settingsQ.data ? signCommits !== settingsQ.data.sign_commits : false;
-  const dirty = harnessDirty || orientationDirty || worktreesRootDirty || signCommitsDirty;
-  const busy = updateMut.isPending;
-  const harnesses = harnessesQ.data ?? [];
-  const worktreesLocked = settingsQ.data?.worktrees_root_locked ?? false;
-  const worktreesResolved = settingsQ.data?.worktrees_root_resolved ?? "";
-  // Director, Terminal, Appearance, Notifications and Shortcuts apply as
-  // they change; only General has a form to save.
-  const formTab = tab === "general";
+    if (open) setTab(firstTab);
+  }, [open, firstTab]);
 
   return (
-    <Modal open={open} onClose={onClose} title="Settings" busy={busy || briefOpen}>
-      <div className="flex flex-nowrap gap-x-2.5 overflow-x-auto border-b border-border px-6 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
-        {hasDirector && (
-          <Tab
-            active={tab === "studio"}
-            onClick={() => setTab("studio")}
-            label="director"
-            className="text-[10.5px] tracking-[0.04em]"
-          />
-        )}
-        <Tab
-          active={tab === "general"}
-          onClick={() => setTab("general")}
-          label="general"
-          className="text-[10.5px] tracking-[0.04em]"
-        />
-        <Tab
-          active={tab === "boards"}
-          onClick={() => setTab("boards")}
-          label="boards"
-          className="text-[10.5px] tracking-[0.04em]"
-        />
-        <Tab
-          active={tab === "terminal"}
-          onClick={() => setTab("terminal")}
-          label="terminal"
-          className="text-[10.5px] tracking-[0.04em]"
-        />
-        <Tab
-          active={tab === "appearance"}
-          onClick={() => setTab("appearance")}
-          label="appearance"
-          className="text-[10.5px] tracking-[0.04em]"
-        />
-        <Tab
-          active={tab === "notifications"}
-          onClick={() => setTab("notifications")}
-          label="notifications"
-          className="text-[10.5px] tracking-[0.04em]"
-        />
-        <Tab
-          active={tab === "shortcuts"}
-          onClick={() => setTab("shortcuts")}
-          label="shortcuts"
-          className="text-[10.5px] tracking-[0.04em]"
-        />
-        {devToolbarEnabled && (
-          <Tab
-            active={tab === "developer"}
-            onClick={() => setTab("developer")}
-            label="developer"
-            className="text-[10.5px] tracking-[0.04em]"
-          />
-        )}
-      </div>
-      <form
-        className="flex min-h-[420px] flex-col gap-5 p-6 text-sm"
-        onSubmit={(e) => {
-          e.preventDefault();
-          if (!dirty) return;
-          updateMut.mutate();
-        }}
+    <Modal open={open} onClose={onClose} title="Settings" busy={briefOpen}>
+      <div
+        data-settings-tabs
+        className="flex flex-nowrap gap-x-2.5 overflow-x-auto border-b border-border px-6 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
       >
+        {tabs.map((t) => (
+          <Tab
+            key={t}
+            active={tab === t}
+            onClick={() => setTab(t)}
+            label={TAB_LABELS[t]}
+            className="text-[10.5px] tracking-[0.04em]"
+          />
+        ))}
+      </div>
+      <div className="flex min-h-[420px] flex-col gap-5 p-6 text-sm">
         {tab === "studio" && hasDirector && (
           <DirectorSettings boardId={directorBoardId} onBriefOpenChange={setBriefOpen} />
         )}
         {tab === "terminal" && <TerminalSettings />}
-        {tab === "boards" && (
-          <BoardsSettings
-            boards={boards}
-            onNewBoard={() => onNewBoard?.()}
-            onOpenBoardSettings={(board) => onOpenBoardSettings?.(board)}
-            onOpenArchived={(board) => onOpenArchived?.(board)}
-          />
-        )}
-        {tab === "general" && (
-          <>
-            <FormField label="Agent harness">
-              <select
-                className="rounded bg-surface px-2 py-1"
-                value={harness}
-                onChange={(e) => setHarness(e.target.value)}
-                disabled={settingsQ.isLoading || harnessesQ.isLoading}
-              >
-                <option value="">Use project or default</option>
-                {harnesses.map((h) => (
-                  <option key={h.id} value={h.id}>
-                    {h.label}
-                  </option>
-                ))}
-              </select>
-              <span className="text-xs text-fg-muted">
-                Saved to <span className="font-mono">~/.config/kanban/config.toml</span>. Takes
-                effect on the next session attach; running terminals keep their current process.
-                Leave unset to fall back to the repo's project config (
-                <span className="font-mono">.kanban.toml</span> or{" "}
-                <span className="font-mono">.config/kanban/config.toml</span>) or the default.
-              </span>
-            </FormField>
-            <FormField label="Worktrees directory">
-              <FormInput
-                mono
-                type="text"
-                className="disabled:opacity-50"
-                value={worktreesRoot}
-                placeholder={worktreesResolved || "~/.local/share/kanban/worktrees"}
-                onChange={(e) => setWorktreesRoot(e.target.value)}
-                disabled={settingsQ.isLoading || worktreesLocked}
-                spellCheck={false}
-              />
-              <span className="text-xs text-fg-muted">
-                Parent directory for new boards' worktrees. Leave empty to use the default. Supports{" "}
-                <span className="font-mono">~</span> for your home directory. Existing boards keep
-                their stored <span className="font-mono">worktree_root</span>.
-                {worktreesLocked && (
-                  <>
-                    {" "}
-                    Currently locked by <span className="font-mono">--worktrees-dir</span> or{" "}
-                    <span className="font-mono">$KANBAN_WORKTREES_DIR</span>:{" "}
-                    <span className="font-mono">{worktreesResolved}</span>.
-                  </>
-                )}
-              </span>
-            </FormField>
-            <FormField label="Terminal position">
-              <select
-                className="rounded bg-surface px-2 py-1"
-                value={orientation}
-                onChange={(e) => setOrientation(e.target.value as TerminalOrientation)}
-              >
-                <option value="vertical">right</option>
-                <option value="horizontal">bottom</option>
-              </select>
-            </FormField>
-            <FormField label="Sign commits">
-              <label className="flex items-center gap-2">
-                <input
-                  type="checkbox"
-                  checked={signCommits}
-                  onChange={(e) => setSignCommits(e.target.checked)}
-                  disabled={settingsQ.isLoading}
-                />
-                <span>Sign kanban's merge &amp; squash commits</span>
-              </label>
-              <span className="text-xs text-fg-muted">
-                Off by default: kanban forces signing off so merges don't fail when the container
-                has no key. When on, it defers to your gitconfig's{" "}
-                <span className="font-mono">commit.gpgsign</span>, so mount your signing key and
-                agent into the container. Saved to{" "}
-                <span className="font-mono">~/.config/kanban/config.toml</span>.
-              </span>
-            </FormField>
-          </>
-        )}
         {tab === "appearance" && (
           <fieldset className="flex flex-col gap-2">
             <div className="flex flex-col gap-1">
@@ -334,43 +101,8 @@ export function AppSettings({
             </div>
           </fieldset>
         )}
-        {tab === "notifications" && <NotificationSettings />}
         {tab === "shortcuts" && <KeybindingsSettings />}
-        {tab === "developer" && devToolbarEnabled && (
-          <fieldset className="flex flex-col gap-2">
-            <label className="flex items-center gap-2">
-              <input
-                type="checkbox"
-                checked={devToolbarPrefs.open}
-                onChange={(e) => setDevToolbarPrefs({ ...devToolbarPrefs, open: e.target.checked })}
-              />
-              <span>Show developer toolbar</span>
-            </label>
-            <span className="text-xs text-fg-muted">
-              Floating overlay of live frontend health metrics: FPS, JS heap, DOM / React Query
-              activity, and SSE status. Use the toolbar's own controls to reposition it or choose
-              which sections show.
-            </span>
-          </fieldset>
-        )}
-        <div className={`mt-auto flex items-center justify-end gap-2 ${formTab ? "" : "hidden"}`}>
-          <Button type="button" variant="ghost" onClick={onClose} disabled={busy}>
-            Cancel
-          </Button>
-          <Button
-            type="submit"
-            variant="primary"
-            size="lg"
-            disabled={!dirty || busy}
-            pending={updateMut.isPending}
-            idleLabel="Save changes"
-            pendingLabel="Saving…"
-          />
-        </div>
-      </form>
-      <footer className="border-t border-border px-4 py-2 font-mono text-[11px] text-fg-muted">
-        {versionQ.data?.version ?? "…"}
-      </footer>
+      </div>
     </Modal>
   );
 }

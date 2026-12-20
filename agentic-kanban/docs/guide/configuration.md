@@ -79,7 +79,7 @@ label          = "Start Frontend"
 container_port = 3000
 ```
 
-Two more sections are mainly for people working on kanban itself: `[errors]` files server errors as tickets on a board (`enabled`, `board_name`, `notify_staff`, `notify_board`), and `[dev_toolbar]` adds a frontend performance widget to the app settings (`enabled`). Both are off by default. Tickets filed for frontend errors show original source locations (`src/components/Foo.tsx:12:3`) when the server was built with the frontend embedded; frames from a tab still running an older build stay as the browser reported them.
+Two more sections are mainly for people working on kanban itself: `[errors]` files server errors as tickets on a board (`enabled`, `board_name`, `notify_staff`, `notify_board`), and `[dev_toolbar]` (`enabled`) is still read by the server but no longer shows anything in the web app. Both are off by default. Tickets filed for frontend errors show original source locations (`src/components/Foo.tsx:12:3`) when the server was built with the frontend embedded; frames from a tab still running an older build stay as the browser reported them.
 
 ### Error alerts to a staff agent
 
@@ -322,12 +322,12 @@ When kanban merges a ticket that has uncommitted changes, it commits them first 
 
 Kanban makes merge and squash commits itself, so it needs a git name and email. If none is configured where kanban runs, the merge fails with `Author identity unknown`. Either:
 
-- Fill in **Commit identity** in the board settings. This applies only to that board and takes priority.
+- Set the board's `git_author_name` and `git_author_email` with [`PATCH /api/boards/{id}`](/reference/api#patch-api-boards-id). This applies only to that board and takes priority.
 - Or make your `~/.gitconfig` visible to kanban. Sessions see it already, since the sandbox binds your whole filesystem read-only.
 
 ### Signing
 
-Kanban turns off commit signing for its own commits so merges don't fail when no signing key is available. To sign them, set `[git] sign_commits = true` or turn on **Sign commits** in the app settings. Kanban then follows your gitconfig's `commit.gpgsign`.
+Kanban turns off commit signing for its own commits so merges don't fail when no signing key is available. To sign them, set `[git] sign_commits = true`. Kanban then follows your gitconfig's `commit.gpgsign`.
 
 With SSH signing (`gpg.format = ssh`), kanban signs through your ssh-agent itself, so it needs no `ssh-keygen` and no key files. It needs:
 
@@ -455,8 +455,6 @@ kanban env set playground MY_API_KEY=sk-abc123
 kanban env list playground     # prints key names only
 kanban env unset playground MY_API_KEY
 ```
-
-You can also manage them from the **env** tab in the board settings.
 
 - **Values can't be read back.** Nothing in kanban displays a stored value. To change one, set it again.
 - **Values are encrypted on disk** with a key stored at `<data-dir>/secrets.key`. Back up that file along with `kanban.db`. If you lose it, you'll need to set the values again.

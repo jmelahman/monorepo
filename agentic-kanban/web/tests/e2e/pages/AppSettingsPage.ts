@@ -3,28 +3,21 @@ import { expect, type Locator, type Page } from "@playwright/test";
 // The app-wide Settings modal, opened from the header.
 export class AppSettingsPage {
   readonly dialog: Locator;
-  readonly notifications: {
-    enable: Locator;
-    // The enable toggle plus one checkbox per notification kind.
-    checkboxes: Locator;
-    testButton: Locator;
-  };
+  // The tab strip: native's DIRECTOR / TERMINAL / APPEARANCE / SHORTCUTS.
+  readonly tabs: Locator;
+  // Native's Settings has no server-version footer; neither does web's.
+  readonly footer: Locator;
 
   readonly director: DirectorSection;
   readonly terminal: TerminalSection;
-  readonly boards: BoardsSection;
 
   constructor(readonly page: Page) {
     const dialog = page.getByRole("dialog");
     this.dialog = dialog;
-    this.notifications = {
-      enable: dialog.getByRole("checkbox", { name: "Send notifications to this device" }),
-      checkboxes: dialog.getByRole("group").getByRole("checkbox"),
-      testButton: dialog.getByRole("button", { name: "send test notification" }),
-    };
+    this.tabs = dialog.locator("[data-settings-tabs] > button");
+    this.footer = dialog.locator("footer");
     this.director = new DirectorSection(page);
     this.terminal = new TerminalSection(page);
-    this.boards = new BoardsSection(page);
   }
 
   // openFromStudio opens Settings from the Studio header that's already up.
@@ -40,10 +33,7 @@ export class AppSettingsPage {
     await expect(this.dialog).toBeVisible();
   }
 
-  async openTab(
-    name:
-      "director" | "general" | "boards" | "terminal" | "appearance" | "notifications" | "shortcuts",
-  ) {
+  async openTab(name: "director" | "terminal" | "appearance" | "shortcuts") {
     await this.page.getByRole("dialog").getByRole("button", { name, exact: true }).click();
   }
 
@@ -124,27 +114,6 @@ export class BriefEditor {
   async save() {
     await this.dialog.getByRole("button", { name: "Save" }).click();
     await expect(this.dialog).toBeHidden();
-  }
-}
-
-// Settings → Boards.
-export class BoardsSection {
-  readonly root: Locator;
-
-  constructor(readonly page: Page) {
-    this.root = page.locator('[data-settings-section="boards"]');
-  }
-
-  newBoardButton(): Locator {
-    return this.root.getByRole("button", { name: "New board" });
-  }
-
-  archivedButton(boardName: string): Locator {
-    return this.root.getByRole("button", { name: `Archived tickets for ${boardName}` });
-  }
-
-  settingsButton(boardName: string): Locator {
-    return this.root.getByRole("button", { name: `Board settings for ${boardName}` });
   }
 }
 

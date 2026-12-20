@@ -12,7 +12,7 @@ Browsers only allow installing an app and receiving push notifications on a secu
 | Install to the home screen               | No                    | Yes   |
 | Push notifications                       | No                    | Yes   |
 
-If you reach kanban at an address like `http://192.168.1.20:7474`, the app works but **Settings → Notifications** explains that it needs a secure connection.
+If you reach kanban at an address like `http://192.168.1.20:7474`, the app works but the browser won't offer install or push.
 
 The repo's `compose.yaml` publishes port 7474 on `127.0.0.1` only. To reach it directly over your LAN, change the mapping to `"7474:7474"`. [`tailscale serve`](#https-with-tailscale) and [nginx](#behind-nginx) on the same machine work without that change.
 
@@ -40,12 +40,7 @@ The installed app opens without browser chrome. It doesn't work offline, because
 
 Notifications arrive even when kanban is closed or the phone is locked. Each browser or installed app is turned on separately.
 
-1. Open **Settings → Notifications**.
-2. Check **Send notifications to this device** and allow notifications when the browser asks.
-3. Choose which events notify you.
-4. Click **send test notification** to check that one arrives.
-
-On iPhone and iPad, [install the app](#install-the-app) first and turn notifications on from the installed app. Safari doesn't offer push to a site in a browser tab.
+Settings no longer has a **Notifications** tab, to match the native client's Settings, so the web app has no control to turn notifications on for a new device. Devices subscribed before keep receiving them.
 
 | Event                                    | When it fires |
 | ---------------------------------------- | ------------- |

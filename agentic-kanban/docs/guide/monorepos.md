@@ -23,7 +23,7 @@ kanban board create \
   --name api
 ```
 
-In the web UI, the field is on the **Git** tab of the board settings. Clear it to go back to a whole-repo board.
+In the web UI, set it as **Project directory** in **New board** (press **B**). To change or clear it later, use `kanban board update --project-dir`.
 
 The project directory must be a relative path inside the repo. A board with a project directory needs a `repo_path` and can't also have a `mount_path`.
 

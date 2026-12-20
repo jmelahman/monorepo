@@ -5,12 +5,12 @@ The **Studio** tab is the main web view. It shows every project board at once ab
 - **Board** merges columns by name across the visible project boards, in the native order: Untriaged, Backlog, Ready, Doing/In Progress, Review, other, Done. Cards show the project, labels as chips, the ticket's reporter (`user`, `director`, a staff agent's name or `worker`), a waiting-on-you tag, and the worker's session state. Clicking a card opens that ticket. On the Board view the **Filters** popover adds label and reporter filters (All labels / All reporters, User, Agents); the native client has the same popover in its top bar.
 - **Ticket** shows the project sidebar and the open ticket pane. The pane has **Agent**, **Terminal**, **Diff**, **Tasks** and **Info** tabs. Opening a ticket creates nothing: **Agent** waits for **Start Session** when no worker is running, and **Info** works from the ticket's file before any session exists. **Info** shows the reporter and the ticket's labels; add a label from the suggested taxonomy or type one, and remove one with its × button.
 
-The top bar's queue chip opens the stalled worker's ticket (or the first waiting question), and the sliders icon opens **Settings**, which includes the terminal font and colours, theme and accent, keyboard shortcuts, notifications, and per-board director settings.
+The top bar's queue chip opens the stalled worker's ticket (or the first waiting question), and the sliders icon opens **Settings**, with the same tabs as the native client (minus its **Server** tab): **director** (per-board director settings), **terminal** (font and colours), **appearance** (theme and accent) and **shortcuts**.
 
 ## Boards, tickets, and archives
 
-**Settings → Boards** lists every board with **Settings** (repository, git, env, director and delete controls), **Archived** (restore, delete, or bulk-clear archived tickets), and **New board**. The Board view also has **New ticket** (or press **N** while on the Board view), and the phone ticket list has the same action.
+Press **B** for **New board** (name, repository path and optional project directory), as on native. Editing, env vars and deleting a board are CLI-only: `kanban board update`, `kanban env` and `kanban board delete`. The Board view also has **New ticket** (or press **N** while on the Board view), and the phone ticket list has the same action.
 
 ## On a phone
 
-Phones (`< 640px` wide) open on **PhoneStudio**: the director's latest message, any waiting question with options and stills, and the composer. **Tickets** opens the ticket list; tapping a ticket opens the same full-screen ticket pane as desktop. **Settings** carries the same board and app settings. A notification link opens its ticket directly.
+Phones (`< 640px` wide) open on **PhoneStudio**: the director's latest message, any waiting question with options and stills, and the composer. **Tickets** opens the ticket list; tapping a ticket opens the same full-screen ticket pane as desktop. **Settings** carries the same app settings. A notification link opens its ticket directly.

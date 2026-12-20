@@ -8,7 +8,7 @@ import { settingsApi } from "./settings";
 import { ticketsApi } from "./tickets";
 import { usageApi } from "./usage";
 
-export type { Board, BoardEnv, BoardState, Column } from "./boards";
+export type { Board, BoardState, Column } from "./boards";
 export type {
   DirectorAct,
   DirectorAgent,
@@ -46,14 +46,7 @@ export type {
   TaskRun,
 } from "./sessions";
 export { PR_STATE_COLOR } from "./sessions";
-export type {
-  AppSettings,
-  ConfigEntry,
-  ConfigScope,
-  ConfigView,
-  Harness,
-  Version,
-} from "./settings";
+export type { ConfigEntry, ConfigScope, ConfigView, Harness } from "./settings";
 export type {
   FileAttachment,
   FileEvent,

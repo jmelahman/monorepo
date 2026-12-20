@@ -55,10 +55,7 @@ export function CreateBoardModal({
             autoFocus
           />
         </FormField>
-        <FormField
-          label="Repository path"
-          hint="Host path to the git repo this board tracks. Mount path defaults to this and can be customized in board settings."
-        >
+        <FormField label="Repository path" hint="Host path to the git repo this board tracks.">
           <FormInput
             mono
             placeholder="/host/path/to/repo"

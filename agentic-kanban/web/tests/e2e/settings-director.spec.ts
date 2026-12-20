@@ -24,6 +24,21 @@ const test = base.extend<{ directorBoard: { board: Board; repo: string } }>({
 });
 
 test.describe("Settings", () => {
+  test("has only native's tabs and opens on director", async ({
+    page,
+    directorBoard: { board },
+  }) => {
+    const studio = new StudioPage(page);
+    const settings = new AppSettingsPage(page);
+    await studio.goto(board.id);
+    await settings.openFromStudio();
+
+    await expect(settings.tabs).toHaveText(["director", "terminal", "appearance", "shortcuts"]);
+    await expect(settings.director.root).toBeVisible();
+    // No server-version footer, as on native.
+    await expect(settings.footer).toHaveCount(0);
+  });
+
   test("a forbid box and the brief are saved to the board", async ({
     page,
     directorBoard: { board },

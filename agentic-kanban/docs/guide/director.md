@@ -88,7 +88,7 @@ The Studio dock sits along the bottom of the view. Its header has the driver chi
 
 **Fullscreen.** Maximize, or press **Ctrl+Shift+F** (rebindable under Settings → shortcuts), to give the director the whole studio; press it again, click **Restore**, or press **Esc** to go back. Esc typed inside the terminal goes to the director (its agent uses it to interrupt), so click outside the terminal first. Each browser remembers whether the pane was fullscreen.
 
-**On a phone** the studio shows the director's latest message with a box to reply. The box grows with what you type, up to about half the screen, then scrolls. Enter sends; Shift+Enter starts a new line. **Tickets** opens the ticket list and the full-screen ticket pane; **Settings** has the board actions.
+**On a phone** the studio shows the director's latest message with a box to reply. The box grows with what you type, up to about half the screen, then scrolls. Enter sends; Shift+Enter starts a new line. **Tickets** opens the ticket list and the full-screen ticket pane; **Settings** has the director and app settings.
 
 `kanban director screen` prints its terminal, and `/ws/boards/{id}/director` serves it, for when you need to see exactly what it shows.
 

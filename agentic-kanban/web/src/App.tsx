@@ -4,11 +4,7 @@ import { api, type Board as BoardType, type Lab, type ProgressStill } from "@/ap
 import { queryKeys } from "@/api/keys";
 import { ApiVersionBanner } from "@/components/ApiVersionBanner";
 import { AppSettings } from "@/components/AppSettings";
-import { ArchivedDrawer } from "@/components/ArchivedDrawer";
-import { BoardSettings } from "@/components/BoardSettings";
 import { CreateBoardModal } from "@/components/CreateBoardForm";
-import { DevToolbar } from "@/components/devToolbar/DevToolbar";
-import { useDevToolbarPrefs } from "@/components/devToolbar/preferences";
 import { InsightsView } from "@/components/insights/InsightsView";
 import { LabsView, type BoardLab } from "@/components/LabsView";
 import { PhoneApp } from "@/components/PhoneApp";
@@ -35,7 +31,6 @@ import {
 import { TerminalsRoot } from "@/components/TerminalsRoot";
 import { useAccent } from "@/hooks/useAccent";
 import { useContrast } from "@/hooks/useContrast";
-import { useDevToolbarEnabled } from "@/hooks/useDevToolbarEnabled";
 import { useMediaQuery } from "@/hooks/useMediaQuery";
 import { useThemeMode } from "@/hooks/useThemeMode";
 import { useVisualViewportHeight } from "@/hooks/useVisualViewportHeight";
@@ -96,12 +91,8 @@ export default function App() {
   const clearStudioRequest = useCallback(() => setStudioRequest(null), []);
   const [reveal, setReveal] = useState<RevealRequest | null>(null);
   const [showAppSettings, setShowAppSettings] = useState(false);
-  const [boardSettingsId, setBoardSettingsId] = useState<number | null>(null);
-  const [archivedBoardId, setArchivedBoardId] = useState<number | null>(null);
   const [createBoardOpen, setCreateBoardOpen] = useState(false);
   const isMobile = useMediaQuery("(max-width: 639px)");
-  const devToolbarEnabled = useDevToolbarEnabled();
-  const devToolbarPrefs = useDevToolbarPrefs();
 
   useEffect(() => writeJSON(DIRECTOR_BOARD_KEY, chosenDirector), [chosenDirector]);
   useEffect(() => writeJSON(PROJECT_KEY, selectedProject), [selectedProject]);
@@ -253,9 +244,6 @@ export default function App() {
     setReveal((prev) => ({ seq: (prev?.seq ?? 0) + 1, target: { boardId, ticketId } }));
   };
 
-  const boardSettingsBoard = boards.find((b) => b.id === boardSettingsId) ?? null;
-  const archivedBoard = boards.find((b) => b.id === archivedBoardId) ?? null;
-
   const goToStudio = (request: StudioRequest) => {
     setView("studio");
     setStudioRequest(request);
@@ -292,35 +280,11 @@ export default function App() {
 
   const modals = (
     <>
-      {archivedBoard && (
-        <ArchivedDrawer open boardId={archivedBoard.id} onClose={() => setArchivedBoardId(null)} />
-      )}
-      {boardSettingsBoard && (
-        <BoardSettings
-          open
-          board={boardSettingsBoard}
-          onClose={() => setBoardSettingsId(null)}
-          onDeleted={() => setBoardSettingsId(null)}
-        />
-      )}
       {showAppSettings && (
         <AppSettings
           open
           onClose={() => setShowAppSettings(false)}
           directorBoardId={director?.id}
-          boards={boards}
-          onNewBoard={() => {
-            setShowAppSettings(false);
-            setCreateBoardOpen(true);
-          }}
-          onOpenBoardSettings={(board) => {
-            setShowAppSettings(false);
-            setBoardSettingsId(board.id);
-          }}
-          onOpenArchived={(board) => {
-            setShowAppSettings(false);
-            setArchivedBoardId(board.id);
-          }}
         />
       )}
       <CreateBoardModal
@@ -407,7 +371,6 @@ export default function App() {
           onTicket={handleOpenTicket}
         />
       )}
-      {devToolbarEnabled && devToolbarPrefs.open && <DevToolbar />}
     </div>
   );
 }

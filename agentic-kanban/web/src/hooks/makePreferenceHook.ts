@@ -18,7 +18,7 @@ export interface PreferenceHookConfig<T> {
 /**
  * makePreferenceHook builds a (use, set) pair around a localStorage-backed
  * preference that broadcasts changes via a CustomEvent and survives cross-tab
- * `storage` updates. Used by useAccent, useContrast, and useTerminalOrientation.
+ * `storage` updates. Used by useAccent and useContrast.
  */
 export function makePreferenceHook<T>(cfg: PreferenceHookConfig<T>): {
   use: () => T;
