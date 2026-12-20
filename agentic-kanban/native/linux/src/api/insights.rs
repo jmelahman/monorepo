@@ -35,6 +35,23 @@ pub struct InsightsThroughput {
     pub ready_to_done_tickets: i64,
     #[serde(default)]
     pub median_ready_to_done_seconds: Option<f64>,
+    /// Done tickets per UTC day, worker harness and observed model; empty
+    /// from servers older than the field.
+    #[serde(default)]
+    pub done_breakdown: Vec<InsightsDoneBreakdownRow>,
+}
+
+/// One `throughput.done_breakdown` row.
+#[derive(Debug, Clone, Default, Deserialize, PartialEq, Eq)]
+pub struct InsightsDoneBreakdownRow {
+    #[serde(default)]
+    pub day_utc: String,
+    #[serde(default)]
+    pub harness: String,
+    #[serde(default)]
+    pub observed_model: String,
+    #[serde(default)]
+    pub count: i64,
 }
 
 #[derive(Debug, Clone, Default, Deserialize, PartialEq)]

@@ -2,6 +2,7 @@ mod formatting;
 mod model;
 mod page;
 mod sections;
+mod view_model;
 
 pub use self::page::{build_insights_page, InsightsWidgets};
 

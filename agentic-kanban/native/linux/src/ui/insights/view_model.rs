@@ -1,0 +1,698 @@
+//! Pure derivations behind the Insights page: the five headline numbers and
+//! the data of its five charts. The web client mirrors this module in
+//! `web/src/components/insights/insightsModel.ts`; both are tested against
+//! `tests/fixtures/insights-redesign.json` so ordering, colors, rounding and
+//! legend text stay identical.
+
+use crate::api::{format_human_duration, harness_short_label, InsightsResponse};
+use crate::ticket_view::parse_rfc3339_unix;
+use std::collections::BTreeMap;
+
+/// Breakdown identity for several known harnesses or models.
+pub const MIXED: &str = "Mixed";
+/// Breakdown identity for missing evidence.
+pub const UNKNOWN: &str = "Unknown";
+
+/// Categorical colors, assigned to known identities in display order.
+pub const PALETTE: [&str; 6] = [
+    "#5b8def", "#f2a541", "#3fb68b", "#c774e8", "#e5646e", "#46b8d0",
+];
+pub const MIXED_COLOR: &str = "#8a8a93";
+pub const UNKNOWN_COLOR: &str = "#4a4a52";
+
+/// Below this logical width KPIs wrap and charts stack in reading order.
+pub const NARROW_WIDTH: i32 = 900;
+
+const WEEK_SECONDS: f64 = 168.0 * 3600.0;
+/// Rates and medians with fewer samples than this stay neutral.
+const MIN_TONED_SAMPLE: i64 = 10;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Tone {
+    Neutral,
+    Good,
+    Bad,
+}
+
+impl Tone {
+    pub fn status(self) -> &'static str {
+        match self {
+            Tone::Neutral => "",
+            Tone::Good => "on target",
+            Tone::Bad => "check",
+        }
+    }
+
+    pub fn css_class(self) -> &'static str {
+        match self {
+            Tone::Neutral => "insights-tone-neutral",
+            Tone::Good => "insights-tone-good",
+            Tone::Bad => "insights-tone-bad",
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Kpi {
+    pub label: &'static str,
+    pub value: String,
+    pub caption: String,
+    pub tone: Tone,
+}
+
+fn percent(n: i64, d: i64) -> Option<f64> {
+    (d > 0).then(|| 100.0 * n as f64 / d as f64)
+}
+
+fn percent_text(p: Option<f64>) -> String {
+    p.map_or("—".to_string(), |p| format!("{}%", p.round() as i64))
+}
+
+/// Tone for a rate where lower is better: good below `good`, bad at or above
+/// `bad`, neutral between or under the minimum sample.
+fn lower_is_better(p: Option<f64>, n: i64, good: f64, bad: f64) -> Tone {
+    match p {
+        Some(p) if n >= MIN_TONED_SAMPLE && p < good => Tone::Good,
+        Some(p) if n >= MIN_TONED_SAMPLE && p >= bad => Tone::Bad,
+        _ => Tone::Neutral,
+    }
+}
+
+/// The five headline numbers, left to right.
+pub fn kpis(resp: &InsightsResponse) -> Vec<Kpi> {
+    let t = &resp.throughput;
+    let e = &resp.efficiency;
+    let q = &resp.quality_loop;
+    let cycle_tone = match t.median_ready_to_done_seconds {
+        Some(s) if t.ready_to_done_tickets >= MIN_TONED_SAMPLE && s <= 1800.0 => Tone::Good,
+        Some(s) if t.ready_to_done_tickets >= MIN_TONED_SAMPLE && s > 3600.0 => Tone::Bad,
+        _ => Tone::Neutral,
+    };
+    let lgtm = percent(e.first_pass_lgtm_tickets, e.landed_tickets);
+    let lgtm_tone = match lgtm {
+        Some(p) if e.landed_tickets >= MIN_TONED_SAMPLE && p >= 70.0 => Tone::Good,
+        Some(p) if e.landed_tickets >= MIN_TONED_SAMPLE && p < 50.0 => Tone::Bad,
+        _ => Tone::Neutral,
+    };
+    let errors = percent(q.auto_review_errors, q.auto_review_rounds);
+    let timeouts = percent(e.timeout_tickets, e.landed_tickets);
+    vec![
+        Kpi {
+            label: "Done",
+            value: t.done_tickets.to_string(),
+            caption: "tickets".to_string(),
+            tone: Tone::Neutral,
+        },
+        Kpi {
+            label: "Ready → Done",
+            value: t
+                .median_ready_to_done_seconds
+                .map_or("—".to_string(), format_human_duration),
+            caption: format!("median · n={}", t.ready_to_done_tickets),
+            tone: cycle_tone,
+        },
+        Kpi {
+            label: "First-pass LGTM",
+            value: percent_text(lgtm),
+            caption: format!("{}/{} landed", e.first_pass_lgtm_tickets, e.landed_tickets),
+            tone: lgtm_tone,
+        },
+        Kpi {
+            label: "Review errors",
+            value: percent_text(errors),
+            caption: format!("{}/{} rounds", q.auto_review_errors, q.auto_review_rounds),
+            tone: lower_is_better(errors, q.auto_review_rounds, 5.0, 10.0),
+        },
+        Kpi {
+            label: "Timed out",
+            value: percent_text(timeouts),
+            caption: format!("{}/{} landed", e.timeout_tickets, e.landed_tickets),
+            tone: lower_is_better(timeouts, e.landed_tickets, 5.0, 10.0),
+        },
+    ]
+}
+
+/// One reconciled day (or week) of Done tickets split by harness, in
+/// [`harness_order`].
+#[derive(Clone, Debug, PartialEq)]
+pub struct DailyColumn {
+    pub start: String,
+    pub total: i64,
+    /// The window starts or ends inside this bucket.
+    pub partial: bool,
+    pub segments: Vec<(String, i64)>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Daily {
+    /// `"day"`, or `"week"` when the window is charted in trend buckets.
+    pub bucket: &'static str,
+    pub columns: Vec<DailyColumn>,
+}
+
+/// One donut slice and its legend line.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Slice {
+    pub id: String,
+    pub label: String,
+    pub count: i64,
+    pub legend: String,
+    pub color: String,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Donut {
+    pub total: i64,
+    pub slices: Vec<Slice>,
+}
+
+/// Reconciled breakdown rows: (bucket start, harness, model, count). Each
+/// bucket's shortfall against the Done total is added as Unknown/Unknown so
+/// both charts always sum to the headline Done.
+struct Reconciled {
+    bucket: &'static str,
+    buckets: Vec<(String, i64, bool)>,
+    rows: Vec<(String, String, String, i64)>,
+}
+
+fn starts_at_midnight(ts: &str) -> bool {
+    ts.get(11..19).is_some_and(|t| t == "00:00:00")
+}
+
+fn reconcile(resp: &InsightsResponse) -> Reconciled {
+    let t = &resp.throughput;
+    let weekly = resp.trends.bucket == "week" && !resp.trends.buckets.is_empty();
+    let mut buckets: Vec<(String, i64, bool)> = if weekly {
+        resp.trends
+            .buckets
+            .iter()
+            .map(|b| (b.start.clone(), b.done_tickets, b.days < 7))
+            .collect()
+    } else if !t.done_tickets_per_day.is_empty() {
+        t.done_tickets_per_day
+            .iter()
+            .map(|(d, n)| (d.clone(), *n, false))
+            .collect()
+    } else {
+        let mut days = BTreeMap::new();
+        for r in &t.done_breakdown {
+            *days.entry(r.day_utc.clone()).or_insert(0) += r.count;
+        }
+        days.into_iter().map(|(d, n)| (d, n, false)).collect()
+    };
+    if let Some(first) = buckets.first_mut() {
+        first.2 |= !starts_at_midnight(&resp.window.since);
+    }
+    if let Some(last) = buckets.last_mut() {
+        last.2 = true;
+    }
+    let index_of = |day: &str| -> Option<usize> {
+        buckets
+            .iter()
+            .rposition(|(start, _, _)| start.as_str() <= day)
+            .filter(|_| weekly || buckets.iter().any(|(s, _, _)| s == day))
+    };
+    let mut rows = Vec::new();
+    let mut sums = vec![0_i64; buckets.len()];
+    for r in &t.done_breakdown {
+        let Some(i) = index_of(&r.day_utc) else {
+            continue;
+        };
+        sums[i] += r.count;
+        rows.push((
+            buckets[i].0.clone(),
+            r.harness.clone(),
+            r.observed_model.clone(),
+            r.count,
+        ));
+    }
+    for (i, bucket) in buckets.iter_mut().enumerate() {
+        if sums[i] < bucket.1 {
+            rows.push((
+                bucket.0.clone(),
+                UNKNOWN.to_string(),
+                UNKNOWN.to_string(),
+                bucket.1 - sums[i],
+            ));
+        }
+        bucket.1 = bucket.1.max(sums[i]);
+    }
+    Reconciled {
+        bucket: if weekly { "week" } else { "day" },
+        buckets,
+        rows,
+    }
+}
+
+/// Orders identities by descending count, then ID, with Mixed and Unknown
+/// last, and pairs each with its color.
+fn ordered(counts: &BTreeMap<String, i64>) -> Vec<(String, i64, String)> {
+    let mut known: Vec<(&String, &i64)> = counts
+        .iter()
+        .filter(|(id, _)| id.as_str() != MIXED && id.as_str() != UNKNOWN)
+        .collect();
+    known.sort_by(|a, b| b.1.cmp(a.1).then_with(|| a.0.cmp(b.0)));
+    let mut out: Vec<(String, i64, String)> = known
+        .into_iter()
+        .enumerate()
+        .map(|(i, (id, n))| (id.clone(), *n, PALETTE[i % PALETTE.len()].to_string()))
+        .collect();
+    for (id, color) in [(MIXED, MIXED_COLOR), (UNKNOWN, UNKNOWN_COLOR)] {
+        if let Some(n) = counts.get(id) {
+            out.push((id.to_string(), *n, color.to_string()));
+        }
+    }
+    out
+}
+
+fn harness_label(id: &str) -> String {
+    if id == MIXED || id == UNKNOWN {
+        id.to_string()
+    } else {
+        harness_short_label(id, id)
+    }
+}
+
+fn donut(counts: &BTreeMap<String, i64>, label: fn(&str) -> String) -> Donut {
+    let total: i64 = counts.values().sum();
+    let slices = ordered(counts)
+        .into_iter()
+        .filter(|(_, n, _)| *n > 0)
+        .map(|(id, count, color)| {
+            let label = label(&id);
+            let share = percent_text(percent(count, total));
+            Slice {
+                legend: format!("{label}  {count} · {share}"),
+                id,
+                label,
+                count,
+                color,
+            }
+        })
+        .collect();
+    Donut { total, slices }
+}
+
+fn counts_by(rows: &[(String, String, String, i64)], pick: fn(&(String, String, String, i64)) -> &String) -> BTreeMap<String, i64> {
+    let mut counts = BTreeMap::new();
+    for row in rows {
+        *counts.entry(pick(row).clone()).or_insert(0) += row.3;
+    }
+    counts
+}
+
+/// Done by worker harness, for the donut and the stacked columns' order.
+pub fn harness_donut(resp: &InsightsResponse) -> Donut {
+    donut(&counts_by(&reconcile(resp).rows, |r| &r.1), harness_label)
+}
+
+/// Done by observed model.
+pub fn model_donut(resp: &InsightsResponse) -> Donut {
+    donut(&counts_by(&reconcile(resp).rows, |r| &r.2), str::to_string)
+}
+
+/// The model split is offered only when at least 80% of Done tickets are
+/// attributed to a single observed model.
+pub fn model_split_available(resp: &InsightsResponse) -> bool {
+    let counts = counts_by(&reconcile(resp).rows, |r| &r.2);
+    let total: i64 = counts.values().sum();
+    let known: i64 = counts
+        .iter()
+        .filter(|(id, _)| id.as_str() != MIXED && id.as_str() != UNKNOWN)
+        .map(|(_, n)| n)
+        .sum();
+    total > 0 && known * 5 >= total * 4
+}
+
+/// Stacked Done columns per day (or per week for long windows), segments in
+/// the donut's harness order.
+pub fn daily(resp: &InsightsResponse) -> Daily {
+    let rec = reconcile(resp);
+    let order: Vec<String> = ordered(&counts_by(&rec.rows, |r| &r.1))
+        .into_iter()
+        .map(|(id, _, _)| id)
+        .collect();
+    let columns = rec
+        .buckets
+        .iter()
+        .map(|(start, total, partial)| {
+            let segments = order
+                .iter()
+                .filter_map(|h| {
+                    let n: i64 = rec
+                        .rows
+                        .iter()
+                        .filter(|r| &r.0 == start && &r.1 == h)
+                        .map(|r| r.3)
+                        .sum();
+                    (n > 0).then(|| (h.clone(), n))
+                })
+                .collect();
+            DailyColumn {
+                start: start.clone(),
+                total: *total,
+                partial: *partial,
+                segments,
+            }
+        })
+        .collect();
+    Daily {
+        bucket: rec.bucket,
+        columns,
+    }
+}
+
+/// Color of a harness in the donut and stacked columns.
+pub fn harness_colors(resp: &InsightsResponse) -> BTreeMap<String, String> {
+    harness_donut(resp)
+        .slices
+        .into_iter()
+        .map(|s| (s.id, s.color))
+        .collect()
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Stage {
+    pub label: &'static str,
+    pub seconds: Option<f64>,
+    pub text: String,
+}
+
+/// Independent stage medians; each has its own landed sample.
+pub fn stages(resp: &InsightsResponse) -> Vec<Stage> {
+    let e = &resp.efficiency;
+    [
+        (
+            "Ready → Doing",
+            e.median_ready_to_doing_seconds,
+            e.ready_to_doing_tickets,
+        ),
+        (
+            "Doing → Review",
+            e.median_doing_to_review_seconds,
+            e.doing_to_review_tickets,
+        ),
+        (
+            "Review → Done",
+            e.median_review_to_done_seconds,
+            e.review_to_done_tickets,
+        ),
+    ]
+    .into_iter()
+    .map(|(label, seconds, n)| Stage {
+        label,
+        seconds,
+        text: format!(
+            "{} · n={n}",
+            seconds.map_or("—".to_string(), format_human_duration)
+        ),
+    })
+    .collect()
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct ReviewSegment {
+    pub label: &'static str,
+    pub count: i64,
+    pub text: String,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Review {
+    pub caption: String,
+    pub segments: Vec<ReviewSegment>,
+}
+
+/// Auto-review round outcomes as one 100% bar; None without rounds.
+pub fn review(resp: &InsightsResponse) -> Option<Review> {
+    let q = &resp.quality_loop;
+    if q.auto_review_rounds <= 0 {
+        return None;
+    }
+    let segments = [
+        ("LGTM", q.auto_review_lgtm),
+        ("Changes needed", q.auto_review_changes_needed),
+        ("Error", q.auto_review_errors),
+    ]
+    .into_iter()
+    .map(|(label, count)| ReviewSegment {
+        label,
+        count,
+        text: format!(
+            "{label} {count} · {}",
+            percent_text(percent(count, q.auto_review_rounds))
+        ),
+    })
+    .collect();
+    Some(Review {
+        caption: format!("{} rounds", q.auto_review_rounds),
+        segments,
+    })
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Quota {
+    pub label: String,
+    pub used: f64,
+    /// Elapsed share of the seven-day quota week, when its reset is valid.
+    pub elapsed: Option<f64>,
+    pub text: String,
+    /// Used is more than 10 points ahead of elapsed.
+    pub ahead: bool,
+}
+
+/// Weekly quota bullets per provider: fill is used, tick is elapsed.
+pub fn quota(resp: &InsightsResponse) -> Vec<Quota> {
+    let generated = parse_rfc3339_unix(&resp.generated_at);
+    resp.spend
+        .harnesses
+        .iter()
+        .filter_map(|h| {
+            let used = h.weekly_percent?;
+            let remaining = generated.zip(h.weekly_resets_at.as_deref().and_then(parse_rfc3339_unix))
+                .map(|(g, r)| (r - g) as f64)
+                .filter(|r| *r > 0.0 && *r <= WEEK_SECONDS);
+            let elapsed = remaining.map(|r| 100.0 * (1.0 - r / WEEK_SECONDS));
+            let used_text = format!("{}% used", used.round() as i64);
+            let (text, ahead) = match (elapsed, remaining) {
+                (Some(el), Some(rem)) => {
+                    let diff = used - el;
+                    let pp = diff.round() as i64;
+                    let sign = if pp < 0 { "−" } else { "+" };
+                    (
+                        format!(
+                            "{used_text} · ~{}% elapsed ({}h) · {sign}{} pp",
+                            el.round() as i64,
+                            ((WEEK_SECONDS - rem) / 3600.0).round() as i64,
+                            pp.abs()
+                        ),
+                        diff > 10.0,
+                    )
+                }
+                _ => (format!("{used_text} · pace unavailable"), false),
+            };
+            Some(Quota {
+                label: h.display_label(),
+                used,
+                elapsed,
+                text,
+                ahead,
+            })
+        })
+        .collect()
+}
+
+/// KPI and chart columns for a logical width.
+pub fn layout_columns(width: i32) -> (u32, u32) {
+    if width >= NARROW_WIDTH {
+        (5, 2)
+    } else {
+        (2, 1)
+    }
+}
+
+/// True when nothing was finished, reviewed, landed or reported in the
+/// window, so the page shows one message instead of empty charts.
+pub fn report_is_empty(resp: &InsightsResponse) -> bool {
+    resp.throughput.done_tickets == 0
+        && resp.efficiency.landed_tickets == 0
+        && resp.quality_loop.auto_review_rounds == 0
+        && quota(resp).is_empty()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::Value;
+
+    const FIXTURE: &str = include_str!("../../../tests/fixtures/insights-redesign.json");
+
+    fn fixture() -> (InsightsResponse, Value) {
+        let v: Value = serde_json::from_str(FIXTURE).unwrap_or(Value::Null);
+        let resp = serde_json::from_value(v["response"].clone()).unwrap_or_default();
+        (resp, v["expected"].clone())
+    }
+
+    fn s(v: &Value) -> String {
+        v.as_str().unwrap_or_default().to_string()
+    }
+
+    #[test]
+    fn palette_matches_fixture() {
+        let (_, ex) = fixture();
+        let palette: Vec<String> = ex["palette"]
+            .as_array()
+            .map(|a| a.iter().map(s).collect())
+            .unwrap_or_default();
+        assert_eq!(palette, PALETTE.map(str::to_string).to_vec());
+        assert_eq!(s(&ex["mixed_color"]), MIXED_COLOR);
+        assert_eq!(s(&ex["unknown_color"]), UNKNOWN_COLOR);
+    }
+
+    #[test]
+    fn kpis_match_fixture() {
+        let (resp, ex) = fixture();
+        let got: Vec<Value> = kpis(&resp)
+            .iter()
+            .map(|k| {
+                serde_json::json!({
+                    "label": k.label, "value": k.value, "caption": k.caption,
+                    "tone": match k.tone { Tone::Neutral => "neutral", Tone::Good => "good", Tone::Bad => "bad" },
+                    "status": k.tone.status(),
+                })
+            })
+            .collect();
+        assert_eq!(Value::Array(got), ex["kpis"]);
+    }
+
+    #[test]
+    fn donuts_match_fixture() {
+        let (resp, ex) = fixture();
+        let d = harness_donut(&resp);
+        let got = serde_json::json!({
+            "total": d.total,
+            "slices": d.slices.iter().map(|s| serde_json::json!({
+                "id": s.id, "label": s.label, "count": s.count, "legend": s.legend, "color": s.color,
+            })).collect::<Vec<_>>(),
+        });
+        assert_eq!(got, ex["harness_donut"]);
+        assert_eq!(
+            Value::Bool(model_split_available(&resp)),
+            ex["model_split_available"]
+        );
+        let ids: Vec<Value> = model_donut(&resp)
+            .slices
+            .into_iter()
+            .map(|s| Value::String(s.id))
+            .collect();
+        assert_eq!(Value::Array(ids), ex["model_donut_ids"]);
+    }
+
+    #[test]
+    fn daily_matches_fixture_including_zero_days() {
+        let (resp, ex) = fixture();
+        let d = daily(&resp);
+        let got = serde_json::json!({
+            "bucket": d.bucket,
+            "columns": d.columns.iter().map(|c| serde_json::json!({
+                "start": c.start, "total": c.total, "partial": c.partial,
+                "segments": c.segments.iter().map(|(h, n)| serde_json::json!([h, n])).collect::<Vec<_>>(),
+            })).collect::<Vec<_>>(),
+        });
+        assert_eq!(got, ex["daily"]);
+        let sum: i64 = d.columns.iter().map(|c| c.total).sum();
+        assert_eq!(sum, resp.throughput.done_tickets);
+    }
+
+    #[test]
+    fn stages_review_and_quota_match_fixture() {
+        let (resp, ex) = fixture();
+        let got: Vec<Value> = stages(&resp)
+            .iter()
+            .map(|st| serde_json::json!({"label": st.label, "seconds": st.seconds, "text": st.text}))
+            .collect();
+        assert_eq!(Value::Array(got), ex["stages"]);
+        let r = review(&resp);
+        let got = r.map(|r| serde_json::json!({
+            "caption": r.caption,
+            "segments": r.segments.iter().map(|s| serde_json::json!({"label": s.label, "count": s.count, "text": s.text})).collect::<Vec<_>>(),
+        }));
+        assert_eq!(got, Some(ex["review"].clone()));
+        let got: Vec<Value> = quota(&resp)
+            .iter()
+            .map(|q| serde_json::json!({"label": q.label, "used": q.used, "elapsed": q.elapsed, "text": q.text, "ahead": q.ahead}))
+            .collect();
+        assert_eq!(Value::Array(got), ex["quota"]);
+    }
+
+    #[test]
+    fn layouts_match_fixture_at_both_widths() {
+        let (_, ex) = fixture();
+        for l in ex["layouts"].as_array().cloned().unwrap_or_default() {
+            let width = l["width"].as_i64().unwrap_or_default() as i32;
+            let (kpi, chart) = layout_columns(width);
+            assert_eq!(Value::from(kpi), l["kpi_columns"], "width {width}");
+            assert_eq!(Value::from(chart), l["chart_columns"], "width {width}");
+        }
+    }
+
+    #[test]
+    fn empty_and_zero_denominators_show_dashes() {
+        let resp = InsightsResponse::default();
+        assert!(report_is_empty(&resp));
+        let k = kpis(&resp);
+        assert_eq!(k[1].value, "—");
+        assert_eq!(k[2].value, "—");
+        assert_eq!(k[3].value, "—");
+        assert!(k.iter().all(|k| k.tone == Tone::Neutral));
+        assert_eq!(review(&resp), None);
+        assert!(daily(&resp).columns.is_empty());
+        assert_eq!(harness_donut(&resp).total, 0);
+        assert!(!model_split_available(&resp));
+    }
+
+    #[test]
+    fn small_samples_stay_neutral() {
+        let mut resp = InsightsResponse::default();
+        resp.efficiency.landed_tickets = 9;
+        resp.efficiency.timeout_tickets = 9;
+        assert_eq!(kpis(&resp)[4].tone, Tone::Neutral);
+        resp.efficiency.landed_tickets = 10;
+        assert_eq!(kpis(&resp)[4].tone, Tone::Bad);
+    }
+
+    #[test]
+    fn weekly_buckets_sum_breakdown_days() {
+        let resp: InsightsResponse = serde_json::from_str(
+            r#"{"window":{"since":"2026-09-18T12:00:00Z"},
+                "throughput":{"done_tickets":5,"done_breakdown":[
+                  {"day_utc":"2026-09-18","harness":"claude","observed_model":"a","count":1},
+                  {"day_utc":"2026-09-20","harness":"codex","observed_model":"b","count":2},
+                  {"day_utc":"2026-09-26","harness":"claude","observed_model":"a","count":2}]},
+                "trends":{"bucket":"week","buckets":[
+                  {"start":"2026-09-18","days":7,"done_tickets":3},
+                  {"start":"2026-09-25","days":2,"done_tickets":2}]}}"#,
+        )
+        .unwrap_or_default();
+        let d = daily(&resp);
+        assert_eq!(d.bucket, "week");
+        assert_eq!(d.columns.len(), 2);
+        assert_eq!(d.columns[0].segments, vec![("claude".to_string(), 1), ("codex".to_string(), 2)]);
+        assert_eq!(d.columns[1].segments, vec![("claude".to_string(), 2)]);
+        assert!(d.columns[0].partial && d.columns[1].partial);
+    }
+
+    #[test]
+    fn quota_rejects_resets_beyond_a_week() {
+        let resp: InsightsResponse = serde_json::from_str(
+            r#"{"generated_at":"2026-12-17T12:00:00Z","spend":{"harnesses":[
+                {"id":"claude","weekly_percent":10,"weekly_resets_at":"2026-12-30T12:00:00Z"},
+                {"id":"codex","weekly_percent":10,"weekly_resets_at":"2026-12-24T00:00:00Z"}]}}"#,
+        )
+        .unwrap_or_default();
+        let q = quota(&resp);
+        assert_eq!(q[0].text, "10% used · pace unavailable");
+        assert_eq!(q[1].text, "10% used · ~7% elapsed (12h) · +3 pp");
+        assert!(!q[1].ahead);
+    }
+}
