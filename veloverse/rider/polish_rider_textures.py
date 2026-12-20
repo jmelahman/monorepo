@@ -91,12 +91,12 @@ def _load_rgba(path):
     return arr.reshape(h, w, 4)
 
 
-def _save_rgba(path, arr, colorspace="sRGB", alpha=False):
+def save_rgba(path, arr, colorspace="sRGB", alpha=False):
     h, w, _ = arr.shape
     img = bpy.data.images.new("_tmp_out", width=w, height=h, alpha=alpha)
     img.colorspace_settings.name = colorspace
     if alpha:
-        img.alpha_mode = "STRAIGHT"
+        img.alpha_mode = "CHANNEL_PACKED"
     img.pixels.foreach_set(np.clip(arr, 0.0, 1.0).ravel())
     img.filepath_raw = path
     img.file_format = "PNG"
@@ -113,7 +113,14 @@ def _body_mesh_graph(mesh_ob):
     co = co.reshape(n_v, 3)
 
     body_mat_ids = {i for i, m in enumerate(me.materials) if m and m.name in BODY_MATS}
-    is_body = np.zeros(n_v, dtype=bool)
+    # Fresh builds run before body materials are assigned; MPFB still has its body group.
+    if not body_mat_ids:
+        body = mesh_ob.vertex_groups["body"].index
+        is_body = np.array(
+            [any(g.group == body and g.weight > 0.5 for g in v.groups) for v in me.vertices]
+        )
+    else:
+        is_body = np.zeros(n_v, dtype=bool)
     for p in me.polygons:
         if p.material_index in body_mat_ids:
             for vi in p.vertices:
@@ -142,7 +149,7 @@ def _taubin_smooth(co, neighbors, idx, strength, iters, lam_pos=0.45, lam_neg=-0
                 co[vi] = prev[vi] + (lam * float(strength[vi])) * delta
 
 
-def _smooth_calves(mesh_ob, rig):
+def smooth_calves(mesh_ob, rig):
     """Refines the overly sharp/bulky calf silhouette on both legs strictly perpendicular to the
     calf bone axis so vertices never slide vertically along the leg (keeping the sock cuff line
     razor-straight and knees/ankles untouched)."""
@@ -614,6 +621,54 @@ def _sculpt_forearms_and_hands(mesh_ob, rig):
     return touched
 
 
+def glove_fields(pimg, is_skin, rig):
+    """Wrist-relative coverage shared by fresh builds and legacy .blend upgrades."""
+    size = len(pimg)
+    x, y, z = np.moveaxis(pimg, -1, 0)
+    glove_body = np.zeros((size, size), np.float32)
+    glove_cuff_accent = np.zeros((size, size), np.float32)
+    glove_seams = np.zeros((size, size), np.float32)
+    bones = rig.data.bones
+    for s in ("l", "r"):
+        la = bones.get(f"lowerarm_{s}")
+        kn = bones.get(f"middle_01_{s}")
+        if la is None or kn is None:
+            continue
+        w_pt = np.array(la.tail_local, dtype=np.float32)
+        k_pt = np.array(kn.head_local, dtype=np.float32)
+        h_vec = k_pt - w_pt
+        h_len = float(np.linalg.norm(h_vec))
+        h_dir = h_vec / max(h_len, 1e-6)
+
+        dx = x - w_pt[0]
+        dy = y - w_pt[1]
+        dz = z - w_pt[2]
+        t_h = dx * h_dir[0] + dy * h_dir[1] + dz * h_dir[2]
+        rad2 = np.maximum(dx * dx + dy * dy + dz * dz - t_h * t_h, 0.0)
+        near_hand = is_skin.astype(np.float32) * (1.0 - _smoothstep(0.062**2, 0.072**2, rad2))
+
+        # Glove spans from -0.018 m (clean wrist cuff) to +h_len + 0.004 m (right at knuckles)
+        g_start = -0.018
+        g_end = h_len + 0.004
+        in_g = (
+            near_hand
+            * _smoothstep(g_start - 0.0005, g_start + 0.0005, t_h)
+            * (1.0 - _smoothstep(g_end - 0.0005, g_end + 0.0005, t_h))
+        )
+        cuff_band = (
+            near_hand
+            * _smoothstep(g_start - 0.0005, g_start + 0.0005, t_h)
+            * (1.0 - _smoothstep(g_start + 0.0055, g_start + 0.0065, t_h))
+        )
+        cuff_seam = near_hand * np.exp(-(((t_h - (g_start + 0.006)) / 0.0010) ** 2))
+        end_seam = near_hand * np.exp(-(((t_h - (g_end - 0.0010)) / 0.0010) ** 2))
+        glove_body = np.maximum(glove_body, in_g)
+        glove_cuff_accent = np.maximum(glove_cuff_accent, cuff_band)
+        glove_seams = np.maximum(glove_seams, np.clip(cuff_seam + end_seam, 0.0, 1.0))
+
+    return glove_body, glove_cuff_accent, glove_seams
+
+
 def main():
     argv = sys.argv[sys.argv.index("--") + 1 :] if "--" in sys.argv else []
     ap = argparse.ArgumentParser()
@@ -622,6 +677,8 @@ def main():
     ap.add_argument("--preview", default="")
     args = ap.parse_args(argv)
     src, dst = args.src, args.dst
+    if bpy.context.scene.get("tailored_kit"):
+        raise ValueError("Already tailored by build_rider.py; do not polish the same kit twice.")
     os.makedirs(dst, exist_ok=True)
 
     for fn in os.listdir(src):
@@ -635,7 +692,7 @@ def main():
 
     # 1) Smooth overly angular calves, outer-lower glute crease, and saddle-contact cleft,
     #    and sculpt athletic forearms/wrists + fingerless glove volume.
-    calf_v = _smooth_calves(mesh_ob, rig)
+    calf_v = smooth_calves(mesh_ob, rig)
     glute_w_v, glute_g_v, saddle_v = _smooth_glutes(mesh_ob)
     arm_v = _sculpt_forearms_and_hands(mesh_ob, rig)
 
@@ -733,46 +790,7 @@ def main():
 
     # Fingerless road cycling gloves (wrist cuff to first finger joints on both hands)
     is_skin = (mask2[..., 2] > 0.5) & cov
-    glove_body = np.zeros((size, size), np.float32)
-    glove_cuff_accent = np.zeros((size, size), np.float32)
-    glove_seams = np.zeros((size, size), np.float32)
-    bones = rig.data.bones
-    for s in ("l", "r"):
-        la = bones.get(f"lowerarm_{s}")
-        kn = bones.get(f"middle_01_{s}")
-        if la is None or kn is None:
-            continue
-        w_pt = np.array(la.tail_local, dtype=np.float32)
-        k_pt = np.array(kn.head_local, dtype=np.float32)
-        h_vec = k_pt - w_pt
-        h_len = float(np.linalg.norm(h_vec))
-        h_dir = h_vec / max(h_len, 1e-6)
-
-        dx = x - w_pt[0]
-        dy = y - w_pt[1]
-        dz = z - w_pt[2]
-        t_h = dx * h_dir[0] + dy * h_dir[1] + dz * h_dir[2]
-        rad2 = np.maximum(dx * dx + dy * dy + dz * dz - t_h * t_h, 0.0)
-        near_hand = is_skin.astype(np.float32) * (1.0 - _smoothstep(0.062**2, 0.072**2, rad2))
-
-        # Glove spans from -0.018 m (clean wrist cuff) to +h_len + 0.004 m (right at knuckles)
-        g_start = -0.018
-        g_end = h_len + 0.004
-        in_g = (
-            near_hand
-            * _smoothstep(g_start - 0.0005, g_start + 0.0005, t_h)
-            * (1.0 - _smoothstep(g_end - 0.0005, g_end + 0.0005, t_h))
-        )
-        cuff_band = (
-            near_hand
-            * _smoothstep(g_start - 0.0005, g_start + 0.0005, t_h)
-            * (1.0 - _smoothstep(g_start + 0.0055, g_start + 0.0065, t_h))
-        )
-        cuff_seam = near_hand * np.exp(-(((t_h - (g_start + 0.006)) / 0.0010) ** 2))
-        end_seam = near_hand * np.exp(-(((t_h - (g_end - 0.0010)) / 0.0010) ** 2))
-        glove_body = np.maximum(glove_body, in_g)
-        glove_cuff_accent = np.maximum(glove_cuff_accent, cuff_band)
-        glove_seams = np.maximum(glove_seams, np.clip(cuff_seam + end_seam, 0.0, 1.0))
+    glove_body, glove_cuff_accent, glove_seams = glove_fields(pimg, is_skin, rig)
 
     # Paint fingerless gloves into dedicated C7 channel (T_Body_Mask2.A) so gloves have an
     # independent colour + Bare toggle in Settings > Kit separate from Bib shorts.
@@ -829,11 +847,11 @@ def main():
     norm[..., 1] = 0.5 + 0.5 * ny * inv
     norm[..., 2] = 0.5 + 0.5 * nz * inv
 
-    _save_rgba(os.path.join(dst, "T_Body_BaseColor.png"), base, "sRGB")
-    _save_rgba(os.path.join(dst, "T_Body_Shade.png"), shade, "Non-Color")
-    _save_rgba(os.path.join(dst, "T_Body_Normal.png"), norm, "Non-Color")
-    _save_rgba(os.path.join(dst, "T_Body_Mask.png"), mask1, "Non-Color")
-    _save_rgba(os.path.join(dst, "T_Body_Mask2.png"), mask2, "Non-Color", alpha=True)
+    save_rgba(os.path.join(dst, "T_Body_BaseColor.png"), base, "sRGB")
+    save_rgba(os.path.join(dst, "T_Body_Shade.png"), shade, "Non-Color")
+    save_rgba(os.path.join(dst, "T_Body_Normal.png"), norm, "Non-Color")
+    save_rgba(os.path.join(dst, "T_Body_Mask.png"), mask1, "Non-Color")
+    save_rgba(os.path.join(dst, "T_Body_Mask2.png"), mask2, "Non-Color", alpha=True)
 
     # 3) Export polished rider.fbx and save rider.blend
     _export_fbx(rig, mesh_ob, os.path.join(dst, "rider.fbx"))

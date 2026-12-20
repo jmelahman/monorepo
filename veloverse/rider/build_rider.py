@@ -17,6 +17,7 @@ import copy
 import itertools
 import math
 import os
+import shutil
 import subprocess
 import sys
 import time
@@ -262,11 +263,24 @@ def load_bike(path, out):
         log(f"no bike at {path}; rebuilding it into {ref}")
         os.makedirs(ref, exist_ok=True)
         script = os.path.join(HERE, "..", "bike", "build_bike.py")
-        cmd = [bpy.app.binary_path, "-b", "-P", script, "--", "--out", ref, "--no-render"]
-        subprocess.run(cmd, check=True)
+        # On Nix the launcher supplies Python libraries that the wrapped binary lacks.
+        binary = shutil.which("blender") or bpy.app.binary_path
+        cmd = [
+            binary,
+            "-b",
+            "--python-exit-code",
+            "1",
+            "-P",
+            script,
+            "--",
+            "--out",
+            ref,
+            "--no-render",
+        ]
+        subprocess.run(cmd, check=True, timeout=300)
         path = os.path.join(ref, "bike.blend")
     names = ["Bike", "Frame", "Fork", "WheelFront", "WheelRear", "Cranks", "PedalL", "PedalR"]
-    names.append("Chain")
+    names.extend(("Chain", "Computer"))
     with bpy.data.libraries.load(path, link=False) as (src, dst):
         dst.objects = [n for n in src.objects if n in names]
     coll = bpy.data.collections.new("BikeRef")
@@ -691,6 +705,16 @@ def drape_kit(rider, P):
         along = (d * nrm).sum(1, keepdims=True)
         d -= (1.0 - DRAPE_IN) * np.minimum(along, 0.0) * nrm
         q += d
+    # A little capacity in each jersey pocket. Inflate along the posed cloth normal,
+    # tapering to nothing at the stitching, hem and opening; no extra skin weights.
+    height = rest[:, 2] - bmap.hip_z - HEM_ABOVE_HIP
+    lateral = rest[:, 1]
+    back = np.polyval(bmap.panel_line, rest[:, 2]) - rest[:, 0]
+    bag = smoothstep(0.025, 0.065, back) * smoothstep(0.015, 0.05, height)
+    bag *= 1 - smoothstep(0.135, 0.165, height)
+    centres = np.round(lateral / 0.085) * 0.085
+    bag *= np.maximum(0, 1 - ((lateral - centres) / 0.043) ** 2) * (np.abs(lateral) < 0.128)
+    q += 0.008 * bag[:, None] * g * nrm
     Ai = np.linalg.inv(A)
     new = np.einsum("vij,vj->vi", Ai[:, :3, :3], q) + Ai[:, :3, 3]
     # the kit is painted by where the skin was before the drape: draped in the riding pose,
@@ -707,9 +731,66 @@ def drape_kit(rider, P):
     )
 
 
+def fit_chamois(rider, fits):
+    """Compress the pad against the measured saddle envelope, not the thigh or hip joints."""
+    mesh = rider.mesh
+    rest = mesh_co(mesh, world=False)
+    # Only the narrow central pad can bear on the saddle. The thighs travel past its sides.
+    sel = np.where(
+        (np.abs(rest[:, 1]) < 0.065)
+        & (np.abs(rest[:, 0]) < 0.10)
+        & (np.abs(rest[:, 2] - rider.hip_rest.z + 0.13) < 0.065)
+    )[0]
+    names = [b.name for b in rider.rig.data.bones]
+    weights = vertex_weights(mesh, names)[sel]
+    weights /= np.maximum(weights.sum(1, keepdims=True), 1e-9)
+    top = rider.bike.saddle_tree()
+    lift = np.zeros((len(sel), 3))
+    depth = np.zeros(len(sel))
+    for effort in EFFORTS:
+        for frame in range(0, FRAMES, 5):
+            rider.pose(frame, dict(fits[effort], rock=EFFORTS[effort][1]))
+            mats = np.array([np.array(rider.pose_mat(n)) for n in names])
+            skin = np.einsum("vb,bij->vij", weights, mats)
+            posed = np.einsum("vij,vj->vi", skin[:, :3, :3], rest[sel]) + skin[:, :3, 3]
+            for i, (x, y, z) in enumerate(posed):
+                hit = top.ray_cast(Vector((x, y, 1.5)), Vector((0, 0, -1)))[0]
+                if hit is None:
+                    continue
+                excess = hit.z - z - SADDLE_COMPRESSION
+                if depth[i] < excess < 0.042:
+                    depth[i] = excess
+                    lift[i] = np.linalg.solve(skin[i, :3, :3], [0, 0, excess])
+    # Share compression across adjacent fabric. This avoids a sharp ridge where
+    # the saddle nose sweeps sideways past the pad on alternate downstrokes.
+    dist = np.linalg.norm(rest[sel, None, :] - rest[None, sel, :], axis=2)
+    kernel = ridge(dist, 0.010)
+    lift = 0.8 * lift + 0.2 * (kernel @ lift) / kernel.sum(1, keepdims=True)
+    # Fade out before the pad edge; never move the free-swinging inner thigh.
+    lift *= (1 - smoothstep(0.040, 0.065, np.abs(rest[sel, 1])))[:, None]
+    rest[sel] += lift
+    mesh.data.vertices.foreach_set("co", rest.ravel())
+    mesh.data.update()
+    rider.pose(0, fits[DEFAULT_EFFORT])
+    log(
+        f"chamois: {np.count_nonzero(depth)} samples lifted, "
+        f"maximum {np.linalg.norm(lift, axis=1).max() * 1000:.1f} mm"
+    )
+
+
+def tailoring():
+    if HERE not in sys.path:
+        sys.path.insert(0, HERE)
+    import polish_rider_textures
+
+    return polish_rider_textures
+
+
 def finish_body(rider, fits):
     """The body's last shaping, once the fit is solved (it needs the riding pose)."""
+    tailoring().smooth_calves(rider.mesh, rider.rig)
     drape_kit(rider, fits[DEFAULT_EFFORT])
+    fit_chamois(rider, fits)
 
 
 # The forearms, modelled for the hoods grip (palm in, thumb up). Each section is a flattened
@@ -914,7 +995,7 @@ THUMB_RANGE = {"01": (-10.0, 30.0), "02": (0.0, 45.0), "03": (0.0, 50.0)}
 GRIP_OPEN = 15.0  # deg, the most a joint opens from its relaxed curl to clear the hood
 THUMB_CURL = {"01": 8.0, "02": 18.0, "03": 20.0}  # before the grip is solved
 GRIP_REST = {"01": 8.0, "02": 12.0, "03": 8.0}  # before the grip is solved
-GRIP_GAP = 0.0015  # m, skin to the hood or lever
+GRIP_GAP = 0.0008  # m, skin to the hood or lever
 GRIP_MISS = 0.010  # m, a finger that closes no nearer than this has nothing to hold
 THUMB_SPREAD = 20.0  # deg, the most the thumb's first joint swings out of the bar's way
 GRIP_STEP = 1.0  # deg
@@ -1171,7 +1252,7 @@ class Rider:
             tgt.matrix_world = Matrix.Translation(ankle) @ (R @ rest_rot).to_4x4()
             hipj = self.X["pelvis"] @ self.head_rest[f"thigh_{s}"]
             pole.location = Vector(
-                ((hipj.x + ankle.x) / 2 + 0.8, side * PEDAL_Y, (hipj.z + ankle.z) / 2)
+                ((hipj.x + ankle.x) / 2 + 0.8, side * (PEDAL_Y + 0.023), (hipj.z + ankle.z) / 2)
             )
             con.pole_angle = P["pole"][("leg", s)]
         bpy.context.view_layer.update()
@@ -1784,7 +1865,16 @@ def vent_field(D, edge, scale=1.0):
             xm, hl = 0.5 * (x0 + x1), 0.5 * (x1 - x0)
             q = ((D[..., 1] - sgn * yc) / w) ** 2 + ((D[..., 0] - xm) / hl) ** 8
             vent = np.maximum(vent, 1.0 - smoothstep(1.0 - edge, 1.0, q / scale**2))
-    return vent * (D[..., 2] > 0.3)
+    vent *= D[..., 2] > 0.3
+    # Scoops above the temples and exhausts behind the ears. Use the same signed
+    # field for shell displacement, vent liner colour, normal relief and roughness.
+    for centre, length, rise in ((0.35, 0.34, 0.33), (-0.49, 0.28, 0.22)):
+        dx = D[..., 0] - centre
+        dz = D[..., 2] - rise - dx * 0.18
+        q = (dz / 0.061) ** 2 + (dx / length) ** 6
+        slot = 1 - smoothstep(1.0 - edge, 1.0, q / scale**2)
+        vent = np.maximum(vent, slot * (np.abs(D[..., 1]) > 0.54))
+    return vent
 
 
 LENS_R = 0.090  # m, radius of the wraparound lens's cylinder
@@ -2069,6 +2159,8 @@ class Gear:
                     F.append(q)
         lens = new_object("Lens", np.array(V), F, None, [self.mats["M_Lens"]], None, {"head": 1.0})
         solidify(lens, 0.0015, 1.0)
+        lens.data.polygons.foreach_set("use_smooth", [True] * len(lens.data.polygons))
+        lens.data.set_sharp_from_angle(angle=math.radians(40))
         # frame: a bar along the lens's top edge and the temple arms over the ears
         top = np.array(V[(nz - 1) * na : nz * na]) + np.array((0, 0, 0.002))
         out = top - np.array((cx, 0.0, 0.0))
@@ -2184,19 +2276,43 @@ class Gear:
         mod.object = self.rig
         solidify(ob, 0.002, -1.0, even=False)  # the flattened sole has degenerate faces
         # the cleats, rigid to the foot (the solver's cleat point rides with the foot bone)
-        for s, _side in SIDES:
+        for s, side in SIDES:
             c = self.rider.cleat_rest[s]
             z0, z1 = -(SOLE_THICKNESS + CLEAT_THICKNESS), -SOLE_THICKNESS + 0.001
             bv, bf = box_mesh((c.x, c.y, 0.5 * (z0 + z1)), (0.064, 0.054, z1 - z0))
+            # Narrow the front tongue where it catches the pedal; keep the solver's
+            # contact plane and spindle reference unchanged.
+            bv[bv[:, 0] > c.x, 1] = c.y + 0.54 * (bv[bv[:, 0] > c.x, 1] - c.y)
             n0 = len(ob.data.vertices)
             bm = bmesh.new()
             bm.from_mesh(ob.data)
+            # Cast from outboard onto the strap. The flared base sinks into the upper;
+            # the winding dial and cleat share the foot's rigid rotation.
+            ankle = self.rider.head_rest[f"foot_{s}"]
+            origin = Vector((ankle.x + 0.062, ankle.y + side * 0.13, 0.047))
+            axis = Vector((0, side, 0))
+            hit = BVHTree.FromBMesh(bm).ray_cast(origin, -axis, 0.13)[0]
+            if hit is not None:
+                orient = axis.to_track_quat("Z", "X").to_matrix().to_4x4()
+                for depth, offset, lower, upper, steps in (
+                    (0.007, 0.000, 0.011, 0.009, 24),
+                    (0.004, 0.005, 0.008, 0.007, 16),
+                ):
+                    bmesh.ops.create_cone(
+                        bm,
+                        cap_ends=True,
+                        segments=steps,
+                        radius1=lower,
+                        radius2=upper,
+                        depth=depth,
+                        matrix=Matrix.Translation(hit + axis * offset) @ orient,
+                    )
             vs = [bm.verts.new(tuple(p)) for p in bv]
             for f in bf:
                 bm.faces.new([vs[k] for k in f])
             bm.to_mesh(ob.data)
             bm.free()
-            idx = list(range(n0, n0 + len(bv)))
+            idx = list(range(n0, len(ob.data.vertices)))
             for g in ob.vertex_groups:
                 g.remove(idx)
             ob.vertex_groups[f"foot_{s}"].add(idx, 1.0, "REPLACE")
@@ -2259,9 +2375,10 @@ LABEL_SS = 2  # the kit's regions are sampled this many times per texel each way
 PANEL_HALF = 0.028  # m, half the width of the jersey's side panel: a stripe with round ends
 # The mask textures' channels (R, G, B), for tinting the kit, skin and hair in the engine. Each
 # colour here is the one painted into the base colour texture.
+GLOVE = (0.018, 0.020, 0.024)
 BODY_MASKS = {
     "T_Body_Mask": ("jersey", "accent", "shorts"),
-    "T_Body_Mask2": ("socks", "hair", "skin"),
+    "T_Body_Mask2": ("socks", "hair", "skin", "gloves"),
 }
 HELMET_MASK = ("shell", "rim", "vents")
 SHOE_MASK = ("upper", "trim", "cleat")
@@ -2420,7 +2537,12 @@ class BodyMap:
         z0, z1 = hem + 0.02 + PANEL_HALF, self.armpit_z - PANEL_HALF
         off = x - np.polyval(self.panel_line, z)
         panel = jersey & torso & (np.hypot(off, z - np.clip(z, z0, z1)) < PANEL_HALF)
-        lab[cuff | panel] = ORANGE_L
+        # Split the sleeve binding and carry a narrow safety stripe across the pocket mouths.
+        twin = is_arm & (np.abs(tua - sleeve + CUFF + 0.026) < 0.007)
+        piping = (
+            torso & (off < -0.025) & (np.abs(p[:, 1]) < 0.128) & (np.abs(z - hem - 0.161) < 0.003)
+        )
+        lab[cuff | panel | twin | piping] = ORANGE_L
         shorts = (torso & (z <= hem)) | (is_leg & (tth < SHORTS_END) & (z > 0.2))
         lab[shorts] = SHORTS_L
         lab[is_leg & (tca > SOCK_TOP)] = SOCK_L
@@ -2570,6 +2692,23 @@ def paint_body(rider, out, size, tan_t):
     flat = base.copy()
     skin = lab_img == SKIN_L
     base[skin] *= (1 + 0.015 * lo[skin] + 0.004 * fine[skin])[:, None]
+    # Warmer ears, cheek planes and lips; cooler stubble just below the jaw.
+    # Use head landmarks rather than UV coordinates so skin transitions span islands.
+    face = p - bmap.E
+    fx, fy, fz = face[:, 0], np.abs(face[:, 1]), face[:, 2]
+    cheeks = ridge(fy - 0.044, 0.025) * ridge(fz + 0.032, 0.023)
+    lip = ridge(fz + 0.065, 0.006) * ridge(fy, 0.019)
+    front = smoothstep(-0.032, -0.002, fx)
+    flush = front * (0.31 * cheeks + 0.55 * lip) + 0.22 * smoothstep(0.064, 0.08, fy) * ridge(
+        fz, 0.04
+    )
+    beard = front * ridge(fz + 0.088, 0.029) * (0.16 + 0.035 * fine[cov])
+    tint = (
+        1
+        + flush[:, None] * np.array([0.24, -0.42, -0.34])
+        - beard[:, None] * np.array([1, 0.84, 0.7])
+    )
+    base[cov] *= np.where(((img[cov][:, 5] > 0.5) & skin[cov])[:, None], tint, 1)
     # the tan line: paler skin from the sleeve down to TAN_LINE past the frame's edge
     pimg = np.zeros((size, size, 3), np.float32)
     pimg[cov] = p
@@ -2635,7 +2774,19 @@ def paint_body(rider, out, size, tan_t):
     sock_from_top = (t_ca - SOCK_TOP) * calf_len
     sock_cuff = is_sock_px & (leg_img > 0.5) & (sock_from_top > 0.0) & (sock_from_top < 0.038)
 
-    base[pk_shadow] *= 0.72
+    # Tension ridges fan out from the side panels; quieter folds below the rear pockets.
+    # Work in metres on the undraped body so ridges cross UV islands without a phase jump.
+    ay = np.abs(y_img)
+    dz = z_img - hem_z
+    pull = dz + 0.33 * ay + 0.07 * x_img + 0.007 * np.sin(38 * y_img)
+    folds = np.zeros_like(z_img)
+    for at, width in ((0.064, 0.004), (0.085, 0.007), (0.134, 0.005), (0.224, 0.007)):
+        folds += ridge(pull - at, width) - 0.65 * ridge(pull - at - 1.5 * width, width)
+    folds *= is_jersey_px * (arm_img < 0.5) * smoothstep(0.026, 0.14, ay)
+    raglan = is_back * ridge(ay - 0.082 - 0.68 * (bmap.armpit_z + 0.07 - z_img), 0.0028)
+    binding = is_shorts_px * (leg_img > 0.5) * ridge(ay - 0.128 + 0.035 * t_th, 0.0025)
+    base *= (1 + 0.11 * folds - 0.23 * (raglan + binding))[..., None]
+    base[pk_shadow] *= 0.60
     base[pk_seams] *= 0.84
     base[pk_lip] *= 0.92
     base[waist_hem] *= 0.86
@@ -2649,6 +2800,13 @@ def paint_body(rider, out, size, tan_t):
     )
     kit = np.isin(lab_img, KIT_LABELS)
     base[kit] *= (1 + 0.01 * lo[kit] + 0.004 * fine[kit])[:, None]
+    glove, cuff, piping = tailoring().glove_fields(pimg, skin, rider.rig)
+    mesh = np.sin(820 * (x_img + y_img)) * np.sin(820 * (z_img - y_img))
+    glove_colour = (glove - cuff)[..., None] * np.array(GLOVE) + cuff[..., None] * np.array(ORANGE)
+    flat = flat * (1 - glove[..., None]) + glove_colour
+    base = (
+        base * (1 - glove[..., None]) + glove_colour * (1 + 0.08 * mesh - 0.26 * piping)[..., None]
+    )
     save_shade(os.path.join(out, "T_Body_Shade.png"), base, flat, cov)
     base = dilate(base, cov, 8)
     channel = {
@@ -2661,7 +2819,11 @@ def paint_body(rider, out, size, tan_t):
     }
     order = list(colours)
     for name, chans in BODY_MASKS.items():
-        picks = [share[..., order.index(channel[c])] for c in chans]
+        picks = [share[..., order.index(channel[c])] * (1 - glove) for c in chans if c != "gloves"]
+        if "accent" in chans:
+            picks[chans.index("accent")] += cuff
+        if "gloves" in chans:
+            picks.append(glove - cuff)
         save_mask(os.path.join(out, f"{name}.png"), picks, cov)
     # normals: a fine knit on the kit, pores on the skin, streaks in the hair
     Y, X = np.mgrid[0:size, 0:size].astype(np.float32)
@@ -2671,7 +2833,7 @@ def paint_body(rider, out, size, tan_t):
     h = np.where(kit, 0.15 * knit, np.where(hair, 0.4 * streak, 0.05 * pores))
     # the hem's fold, rear pockets, bib grippers, sock cuff rib, and arm tendons/veins
     h = h + 0.8 * ((arm_img > 0.5) & (np.abs(from_end - 0.5 * HEM) < 0.5 * HEM))
-    h = h + 1.1 * blur(in_pocket.astype(np.float32), 2.5)
+    h = h + 1.1 * blur(in_pocket.astype(np.float32), 3)
     h = h + 0.7 * pk_lip.astype(np.float32) - 0.9 * pk_seams.astype(np.float32)
     h = (
         h
@@ -2685,6 +2847,7 @@ def paint_body(rider, out, size, tan_t):
     relief[cov], gloss[cov] = arm_relief(p, rider.rig)
     relief *= skin
     gloss *= skin
+    h += 0.82 * folds - 0.48 * (raglan + binding) + glove * (0.28 + 0.08 * mesh) - 0.42 * piping
     h = h + 0.6 * blur(relief, 1)  # light: the geometry and lighting carry the forms
     nrm = normal_from_height(h, 1.0)
     nrm[~cov] = (0.5, 0.5, 1.0)
@@ -2692,6 +2855,7 @@ def paint_body(rider, out, size, tan_t):
     # roughness: the kit's knit, and skin a little oilier over the knuckles, veins and tendons
     rough = np.full((size, size), MATERIALS["M_Kit"][1], np.float32)
     rough[skin] = MATERIALS["M_Skin"][1] + 0.04 * lo[skin] / 6 - 0.10 * blur(gloss, 2)[skin]
+    rough += glove * 0.16 - 0.05 * folds
     rough[kit] += 0.03 * knit[kit] - 0.015
     rough = dilate(np.repeat(np.clip(rough, 0.3, 1.0)[..., None], 3, -1), cov, 8)
     save_png(os.path.join(out, "T_Body_BaseColor.png"), to_srgb(base), "sRGB")
@@ -2703,7 +2867,12 @@ def paint_body(rider, out, size, tan_t):
 def save_mask(path, channels, cov):
     """A tint mask: one region per channel, 1 inside it, spread past the UV islands' edges."""
     img = np.stack([np.asarray(c, np.float32) for c in channels], -1)
-    save_png(path, dilate(img, cov, 8), "Non-Color")
+    data = dilate(img, cov, 8)
+    if len(channels) == 4:
+        # Alpha is an independent region, not opacity. Preserve RGB even at alpha zero.
+        tailoring().save_rgba(path, data[::-1], "Non-Color", alpha=True)
+    else:
+        save_png(path, data, "Non-Color")
 
 
 def save_shade(path, base, flat, cov):
@@ -2735,6 +2904,11 @@ def paint_helmet(helmet, C, out, size):
     c = np.cos(np.arctan2(D[:, 1], D[:, 0]))
     a, b, q = HELMET_RIM
     rim = el < a + b * c + q * c * c + 3.0  # Gear.rim_el
+    # Lacquered centre spine and paired retroreflective flashes at the tail.
+    offset = np.abs(D[:, 1])
+    stripe = 1 - smoothstep(0.015, 0.026, np.abs(offset - 0.105))
+    flash = smoothstep(0.70, 0.82, -D[:, 0]) * (1 - smoothstep(0.028, 0.043, np.abs(offset - 0.36)))
+    col *= (1 + (1 - vent) * (1.6 * stripe + 1.9 * flash))[:, None]
     col[rim] = BLACK
     base[cov] = col
     mask = np.zeros((size, size, 3), np.float32)
@@ -2742,7 +2916,11 @@ def paint_helmet(helmet, C, out, size):
     save_png(os.path.join(out, "T_Helmet_Mask.png"), dilate(mask, cov, 8), "Non-Color")
     base = dilate(base, cov, 8)
     h = np.zeros((size, size), np.float32)
-    h[cov] = -vent
+    lip = vent_field(D, 0.45, 1.24) - vent
+    h[cov] = -vent + 0.30 * lip
+    rough = np.zeros_like(base)
+    rough[cov] = (0.27 + 0.46 * vent + 0.12 * rim)[:, None]
+    save_png(os.path.join(out, "T_Helmet_Roughness.png"), dilate(rough, cov, 8), "Non-Color")
     nrm = normal_from_height(blur(h, 1), 2.0)
     nrm[~cov] = (0.5, 0.5, 1.0)
     save_png(os.path.join(out, "T_Helmet_BaseColor.png"), to_srgb(base), "sRGB")
@@ -2758,6 +2936,7 @@ def mask_stats():
         "socks": WHITE,
         "hair": HAIR,
         "skin": SKIN,
+        "gloves": GLOVE,
     }
     return {
         **{k: {c: body[c] for c in v} for k, v in BODY_MASKS.items()},
@@ -2790,12 +2969,17 @@ def paint_shoes(shoes, rider, out, size):
     mask[cov] = np.stack([~black & ~cleat, black & ~cleat, cleat], -1)
     save_png(os.path.join(out, "T_Shoe_Mask.png"), dilate(mask, cov, 8), "Non-Color")
     # perforations on the toe box
-    Y, X = np.mgrid[0:size, 0:size]
-    holes = ((X % 7 < 2) & (Y % 7 < 2)).astype(np.float32)
-    toe = np.zeros((size, size), bool)
-    toe[cov] = (rx > 0.12) & (z > 0.02) & ~black
-    h = np.where(toe, -0.5 * holes, 0.0)
-    base[toe & (holes > 0)] *= 0.6
+    # Stagger laser perforations in shoe space. The welded toe guard follows the last.
+    lateral = np.abs(p[:, 1]) - np.abs(ank[:, 1])
+    row = np.floor(rx / 0.006)
+    u = (rx / 0.006) % 1 - 0.5
+    v = (lateral / 0.006 + 0.5 * (row % 2)) % 1 - 0.5
+    holes = 1 - smoothstep(0.12, 0.24, np.hypot(u, v))
+    seam = ridge(rx - 0.165 + 8 * lateral**2, 0.0016) + ridge(z - 0.012, 0.0013)
+    holes *= (rx > 0.098) & (rx < 0.161 - 8 * lateral**2) & (z > 0.02) & ~black
+    h = np.zeros(cov.shape, np.float32)
+    h[cov] = 0.3 * black - 0.65 * holes - 0.42 * seam
+    base[cov] *= (1 - 0.58 * holes - 0.28 * seam)[:, None]
     nrm = normal_from_height(h, 1.5)
     nrm[~cov] = (0.5, 0.5, 1.0)
     save_png(os.path.join(out, "T_Shoe_BaseColor.png"), to_srgb(dilate(base, cov, 8)), "sRGB")
@@ -2807,12 +2991,11 @@ def paint_shoes(shoes, rider, out, size):
 # =============================================================================================
 # name: (base colour or texture prefix, roughness, extra Principled inputs)
 MATERIALS = {
-    # matte throughout: a simple, flat-shaded look that sits in the world
-    "M_Skin": ("T_Body", 0.70, {"Subsurface Weight": 0.05}),
-    "M_Kit": ("T_Body", 0.85, {}),
-    "M_Helmet": ("T_Helmet", 0.55, {}),
-    "M_Lens": ((0.010, 0.011, 0.014), 0.15, {"Metallic": 0.3}),
-    "M_Shoe": ("T_Shoe", 0.60, {}),
+    "M_Skin": ("T_Body", 0.50, {"Subsurface Weight": 0.12}),
+    "M_Kit": ("T_Body", 0.62, {"Sheen Weight": 0.16}),
+    "M_Helmet": ("T_Helmet", 0.30, {"Coat Weight": 0.55, "Coat Roughness": 0.14}),
+    "M_Lens": ((0.025, 0.090, 0.145), 0.09, {"Metallic": 0.65, "Coat Weight": 0.8}),
+    "M_Shoe": ("T_Shoe", 0.38, {}),
     "M_Strap": (BLACK, 0.80, {}),
     "M_Hair": (HAIR, 0.80, {}),
 }
@@ -2864,8 +3047,8 @@ def hook_textures(mats, out):
             rt.image.colorspace_settings.name = "Non-Color"
             nt.links.new(rt.outputs["Color"], bsdf.inputs["Roughness"])
         if name == "M_Skin":
-            bsdf.inputs["Subsurface Radius"].default_value = (0.010, 0.004, 0.002)
-            bsdf.inputs["Subsurface Scale"].default_value = 0.01
+            bsdf.inputs["Subsurface Radius"].default_value = (1.0, 0.45, 0.22)
+            bsdf.inputs["Subsurface Scale"].default_value = 0.0016
 
 
 def assign_body_materials(rider, bmap, mats):
@@ -3354,18 +3537,24 @@ def render_all(out, quick, bike_objs, rig):
     sc.frame_set(0)
     pose_bike(bike_objs, 0)
     views = {
+        "render_hero": ((2.50, -3.32, 1.70), (0.09, 0, 0.86), 57),
+        "render_mounted": ((2.50, -3.32, 1.70), (0.09, 0, 0.76), 45),
+        "render_kit": ((-1.22, -0.68, 1.99), (0.01, 0, 1.16), 62),
+        "render_profile": ((0.98, -1.20, 1.51), (0.29, 0, 1.24), 68),
         "render_chase": ((-3.0, -0.35, 1.40), (0.35, 0.0, 0.85), 40),
         "render_side_drive": ((0.10, -4.4, 0.95), (0.10, 0.0, 0.82), 50),
         "render_side_non_drive": ((0.10, 4.4, 0.95), (0.10, 0.0, 0.82), 50),
         "render_front": ((4.6, -0.25, 1.00), (0.0, 0.0, 0.88), 45),
     }
     for name, (loc, tgt, lens) in views.items():
+        for ob in bike_objs.values():
+            ob.hide_render = name in {"render_kit", "render_profile", "render_hero"}
         aim(cam, loc, tgt, lens)
         sc.render.filepath = os.path.join(out, name + ".png")
         t0 = time.time()
         bpy.ops.render.render(write_still=True)
         log(f"{name}: {time.time() - t0:.0f}s")
-    # the game's views (16:9) and the hands on the hoods from above and behind
+    # The game views and an elevated inspection of the hoods from clear of the head.
     res = sc.render.resolution_x, sc.render.resolution_y
     sc.render.resolution_x, sc.render.resolution_y = 1280, 720
     clip = cam.data.clip_start
@@ -3384,7 +3573,7 @@ def render_all(out, quick, bike_objs, rig):
         (
             "render_hands_top",
             DEFAULT_EFFORT,
-            lambda: aim(cam, (0.26, 0.0, 1.28), (0.56, 0.0, 0.90), 32),
+            lambda: aim(cam, (0.86, -0.10, 1.38), (0.54, 0.0, 0.89), 31),
         ),
         ("render_cockpit_closeup", COCKPIT_ACTION, lambda: closeup_camera(cam, rig)),
     )
@@ -3556,6 +3745,7 @@ def stage_all(opts):
     stats["forearm_m"] = forearm
     stats["forearm_m"]["tan_line_t"] = fits[COCKPIT_ACTION]["view"]["forearm_entry_t"]
     stats["masks"] = mask_stats()
+    bpy.context.scene["tailored_kit"] = True
     log(json.dumps(stats, indent=1, default=str))
     fbx = os.path.join(out, "rider.fbx")
     export_fbx(rider.rig, rider_ob, fbx)
@@ -3570,6 +3760,7 @@ def stage_all(opts):
     stats["build_seconds"] = round(time.time() - t0)
     with open(os.path.join(out, "stats.json"), "w") as f:
         json.dump(stats, f, indent=2, default=str)
+        f.write("\n")
     log(f"done in {time.time() - t0:.0f}s")
 
 

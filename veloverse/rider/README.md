@@ -7,7 +7,7 @@ The bike is loaded only as reference geometry: `../bike/bike.blend` if it exists
 `../bike/build_bike.py` builds it into `out/bike_ref/`. The bike is never exported or modified.
 
 ```sh
-blender -b -P build_rider.py                        # full build + renders (~9.5 min, 24-core CPU)
+blender -b -P build_rider.py                        # full build + renders (CPU Cycles)
 blender -b -P build_rider.py -- --no-render         # mesh, FBX, textures and stats only
 blender -b -P build_rider.py -- --quick             # 1K textures, low-sample half-size renders
 blender -b -P build_rider.py -- --out /some/dir     # write outputs elsewhere (default: ./out)
@@ -17,12 +17,14 @@ blender -b -P build_rider.py -- --bike-blend PATH   # use another bike .blend as
 `--stage probe` and `--stage fit` stop early and save `probe.blend` or `fit.blend`, for
 debugging. The script exits non-zero on any error.
 
-Outputs go to `out/`. They are regenerated and not committed:
+Outputs go to `out/`. Meshes and textures are regenerated, not committed. The reference
+full-build stats are in `rider/stats.json`, and the matched stills are under
+`../out/asset-pass/{before,after}/rider/`:
 
 - `rider.fbx`: the armature, the one mesh and the `Pedal_Easy`, `Pedal`, `Pedal_Hard` and
   `Cockpit` actions. No bike.
 - `rider.blend`: the rider plus the bike for reference. The IK constraints are already removed.
-- `T_*.png`: textures, 2048² (1024² with `--quick`), including the tint masks (see Materials).
+- `T_*.png`: textures, 2048² body (1024² with `--quick`) and 1024² gear, including the tint masks (see Materials).
 - `render_*.png`: renders with the bike: 1600 px wide, or 1280×720 for the game's views.
 - `stats.json`: the checks listed below.
 
@@ -37,7 +39,14 @@ blender --command extension install-file -r user_default mpfb-2.0.18.zip
 
 The file is `mpfb-2.0.18.zip`, with sha256
 `c075b3e9b94b8e5556a5f03f4653602d02ea306de08126e8f55ed6dee28a2dad`. The script enables the
-extension itself, and nothing else needs downloading.
+extension itself, and nothing else needs downloading. Tested in Blender 5.2.3 LTS.
+If the dev shell lacks Blender, use `nix shell nixpkgs#blender` for both builds. Run the
+bike first, or keep the Blender launcher on PATH for the rider's fallback build. Pass
+`--python-exit-code 1` before `-P` so Python errors fail the shell command.
+
+The normal build now uses `polish_rider_textures.py` for calf shaping and glove coverage.
+Keep it next to the builder. Its standalone entry point is for older, unpolished blends
+only; it rejects new builds to avoid applying the adjustments twice.
 
 ## Frame and units
 
@@ -79,12 +88,19 @@ The body is MPFB 2's base human, built with these settings:
   - `drape_kit` smooths the jersey and shorts in the riding pose, mostly outward, so they
     bridge the spine's furrow, the shoulder blades and the armpits. The legs are left alone.
     The kit is painted from where the skin was before the drape, so its hems stay straight.
+    Three rear pockets bow up to 8 mm off the back, tapering to the sewn edges.
+  - `fit_chamois` samples the real saddle every five frames in all three efforts. It maps
+    vertical pressure back into the rest mesh, blending across the pad and fading out
+    before the thighs. The 3 mm compression is a fit target, not a per-frame guarantee.
 - **Height:** scaled uniformly to exactly 1.780 m standing.
 - **Fit:** the rider's proportions change to fit the bike. The saddle and bars never move.
-  - Leg length uses MPFB's `upperlegs-height` and `lowerlegs-height` targets at +0.165, solved
+  - Leg length uses MPFB's `upperlegs-height` and `lowerlegs-height` targets at +0.166, solved
     in the default pose. That puts the knee at the bottom of the stroke at 144.2° (target 145°).
   - The hip joint starts the fit at x −0.24 (sat back on the saddle, which opens the elbows a
     little) and ends at z 1.076. The thigh is 0.454 m and the calf 0.470 m.
+- **Lower legs:** radial calf taper and smoothing perpendicular to the shin leave the knee,
+  ankle and sock height intact. The knee pole is 23 mm outboard of the pedal centreline;
+  the pedal and foot targets stay fixed.
 - **Helpers:** MPFB's helper geometry is removed. Only the eyeballs and eyelashes are kept, as
   cheap meshes.
 - **Forearms:** remodelled for the cockpit view (`shape_arms`), in the hoods grip with the palm
@@ -107,7 +123,7 @@ position, built to read well from the game's chase camera straight behind:
 | Torso pitch | 69.7° |
 | Shoulders | dropped 8°, drawn back 5° |
 | Elbows | 48° bent, with the forearms running to the outside of the hoods |
-| Sit bones | on the saddle top, sunk 3 mm into the pad |
+| Sit bones | on the saddle top, 3 mm target compression |
 | Palms | on top of the hood bodies, 0.542 m forward of the BB |
 | Fingers | solved against the hoods (below) |
 | Head | lifted to look up the road to 10 m ahead, tipped 10° down from that line of sight; the neck sits 15° past halfway between the back and the head |
@@ -131,19 +147,19 @@ The hands are fixed in the world, so one solve holds for every frame, and Unreal
 1. **Place the palm.** The hand is set in a handshake grip: rolled 88° outward, not yawed and
    pitched 2° down. The palm point is on the hood's centreline, 0.542 m forward of the BB
    (on the hood body, behind the horn). It rises until the palm, the knuckles and the fingers'
-   first segments rest 1.5 mm off the hood: 19.7 mm above the hood top on this bike. The arms
+   first segments clear the hood by 0.8 mm (23.1 mm lift in this fit). The arms
    follow by IK. A search over yaw, pitch and roll found that only a near-handshake roll lets
    every finger touch the hood with its tip below its knuckle; at 45–60° the ring and little
    fingers hang in the air.
 2. **Close the fingers and thumbs.** Each joint, knuckle first, starts at a relaxed curl. If
    it's in the hood there, it opens to where it's clearest. Then it closes until its skin
-   would come within 1.5 mm of the hood, lever or bar. The skin is checked by skinning the
+   would come within 0.8 mm of the hood, lever or bar. The skin is checked by skinning the
    hand in numpy against the cockpit mesh.
 
 The result, checked from above, behind, outside, inside and in front: the palm sits on top of
 the hood body, and the index and middle fingers wrap the hood's body. The ring finger rests on
 the hood's lower edge and the little finger curls round the bar below it, and the thumb wraps
-under the hood's inside. Every fingertip rests within 1.5–3.6 mm of the hood or bar tape. `Cockpit` has its own grip, in the drops (below).
+under the hood's inside. The grip log gives the minimum clearance for each digit. `Cockpit` has its own grip, in the drops (below).
 
 ## Skeleton
 
@@ -175,7 +191,7 @@ Skinning:
 - There are at most **4 influences per vertex**, renormalised.
 - The helmet, straps, glasses and brows are rigid to `head`.
 - The shoes take their weights from the foot underneath them.
-- The cleats are rigid to `foot_*`.
+- The cleats and closure dials are rigid to `foot_*`.
 
 ## Animation: three efforts and the cockpit
 
@@ -187,7 +203,7 @@ timing, so the efforts blend frame for frame:
 | `Pedal_Easy` | 35° | 25° | ±0.9° | 12 m ahead | recovery, low power |
 | `Pedal` (default) | 25° | 48° | ±1.5° | 10 m ahead | steady riding |
 | `Pedal_Hard` | 15° | 77° | ±2.7° | 8 m ahead | efforts, sprints, steep climbs |
-| `Cockpit` | (8°) | 64° | ±1.5° | hidden | the first-person camera only |
+| `Cockpit` | (8°) | 72° | ±1.5° | hidden | the first-person camera only |
 
 Each effort is a full fit: the same hands on the hoods (`Cockpit`: in the drops), the same
 cleats on the pedals, and the
@@ -205,9 +221,9 @@ others as fake-user actions. The FBX exports all four as takes named `Armature|<
   toward the lever. The hook curves away from the little finger, so it curls like the ring
   finger rather than closing on air. The palm sits 10 mm behind the tube's middle
   (`DROP_BACK`), which leaves room for the thumb: its first joint swings 20° and it closes
-  round the inside of the bar, 2 mm clear of the tape. Further forward the thumb's base sat
+  round the inside of the bar, about 1 mm clear of the tape. Further forward the thumb's base sat
   in the tape and the thumb lay through the bar in this view. The palm points are
-  (0.551, ±0.228, 0.794).
+  (0.551, ±0.227, 0.795).
 - **Arms:** the shoulders are drawn down and back (the pelvis dropped to z 0.76 behind the
   saddle, the torso pitched 88°, the shoulders square and the elbows out), so the forearms
   reach in from the bottom corners of the frame to the drops.
@@ -221,7 +237,7 @@ others as fake-user actions. The FBX exports all four as takes named `Armature|<
 
 **Driving it from power in Unreal:** import the takes as three animation sequences and put
 them in a 1D blend space on W/kg, for example Easy at 1.5, Pedal at 3.0 and Hard at 5.0.
-Scale the play rate by cadence / 60, since one loop is one revolution at 60 rpm. Keep every
+Scale the play rate by cadence / 30, since one loop is one revolution over two seconds at 30 fps. Keep every
 sample's crank phase in sync (a sync group, or one shared time), as the blend assumes it.
 Blending halfway between two efforts moves the hands and feet off the bike by at most 3.8 mm
 (Easy to Pedal) and 5.6 mm (Pedal to Hard). That's too small to see; a two-bone IK on the
@@ -229,7 +245,7 @@ hands in the Anim Blueprint would remove it if it ever shows.
 
 Every action:
 
-- **Frames:** 0–59 at 30 fps, one crank revolution, so 60 rpm at 30 fps. Frame 60 would equal
+- **Frames:** 0–59 at 30 fps, one crank revolution, so 30 rpm at 30 fps. Frame 60 would equal
   frame 0, so it isn't included; loop 0–59. The crank angle is linear in time: 6° per frame.
 - **Frame 0:** the drive-side (right) crank points forward (+X), and the crank turns so that a
   pedal at the top moves forward. To match the bike, rotate `Cranks` by −6° × frame about Y.
@@ -239,7 +255,7 @@ Every action:
   - Arm chains: upperarm → lowerarm → hand, with the palm target on the hood.
 - **The cleat point** is the cleat's centre projected onto the pedal axle: 12 mm under the cleat
   face (the pedal's stack) and 10 mm behind the ball of the foot. It stays on the axle within
-  0.1 mm on every frame, with the pedals level.
+  0.11 mm on every frame, with the pedals level.
 - **Ankling:** pitch = 5° − 2° cos φ − 10° sin φ + 1° cos 2φ, with φ the crank angle from
   forward. The heel drops about 10° on the downstroke and the toe dips through the bottom.
 - **Knees:** from about 70–72° at the top to 141–147° at the bottom of the stroke, the same on both
@@ -255,19 +271,18 @@ Every action:
 
 ## Materials
 
-There are 7 slots on the one mesh. The textures are 2048², with the normal maps in OpenGL
-convention (green up). The roughness is a constant per material, except on the body, which has
-`T_Body_Roughness` (skin about 0.70, kit 0.85, as before). Everything is kept matte and
-simple, with flat colours and faint surface detail, so the rider sits in the world rather than
-looking like a studio scan.
+Seven slots share one mesh. Normal maps are OpenGL (green up). The skin and kit share
+a roughness texture; a second roughness map keeps the helmet vents matte under the
+glossy shell. The Blender studio materials also use subsurface scattering, cloth sheen
+and clear coat, which FBX does not transfer to the engine.
 
 | Slot | Textures | Roughness | Other | Used on |
 |---|---|---|---|---|
-| `M_Skin` | `T_Body_BaseColor`, `T_Body_Normal`, `T_Body_Roughness` | 0.70 (texture) | subsurface 0.05 | skin, the short hair on the scalp |
-| `M_Kit` | `T_Body_BaseColor`, `T_Body_Normal`, `T_Body_Roughness` (same as skin) | 0.85 (texture) | | jersey, bib shorts, socks (painted on the body) |
-| `M_Helmet` | `T_Helmet_BaseColor`, `T_Helmet_Normal` | 0.55 | | helmet shell |
-| `M_Lens` | none: base (0.010, 0.011, 0.014) | 0.15 | metallic 0.3 | glasses lens, eyeballs |
-| `M_Shoe` | `T_Shoe_BaseColor`, `T_Shoe_Normal` | 0.60 | | shoe uppers, soles, cleats |
+| `M_Skin` | `T_Body_BaseColor`, `T_Body_Normal`, `T_Body_Roughness` | 0.50 (texture) | subsurface 0.12 | skin, the short hair on the scalp |
+| `M_Kit` | `T_Body_BaseColor`, `T_Body_Normal`, `T_Body_Roughness` (same as skin) | 0.62 (texture) | sheen 0.16 | jersey, bib shorts, socks (painted on the body) |
+| `M_Helmet` | `T_Helmet_BaseColor`, `T_Helmet_Normal`, `T_Helmet_Roughness` | 0.27–0.73 | coat 0.55 | helmet shell |
+| `M_Lens` | none: base (0.025, 0.090, 0.145) | 0.09 | metallic 0.65 | glasses lens, eyeballs |
+| `M_Shoe` | `T_Shoe_BaseColor`, `T_Shoe_Normal` | 0.38 | | shoe uppers, soles, cleats |
 | `M_Strap` | none: base (0.012, 0.012, 0.013) | 0.80 | | helmet straps and buckle, the helmet's inner liner, glasses frame |
 | `M_Hair` | none: base (0.030, 0.019, 0.012) | 0.80 | | brows, eyelashes |
 
@@ -276,8 +291,12 @@ The kit is a texture on the body, not cloth. Colours are given in linear RGB:
 - **Jersey:** navy (0.010, 0.024, 0.075), with a crew neck that leaves the throat bare and
   short sleeves that end 4 cm above the elbow with a hem: a fold in the normal map, slightly
   darker.
-- **Accents:** orange (0.80, 0.22, 0.05) on the sleeve cuffs and the side panels, each a
+- **Accents:** orange (0.80, 0.22, 0.05) on split sleeve bands, glove cuffs, pocket lips and side panels. Each side panel is a
   straight round-ended stripe 56 mm wide from the hem to the armpit.
+- **Tailoring:** side folds, shoulder seams, pocket dividers, a waist gripper and bib seams
+  use the same rest-space fields for shaded colour and normal relief.
+- **Gloves:** fingerless charcoal knit, wrist-relative cuff and knuckle binding.
+- **Skin:** warmer cheek, ear and lip tones, fine stubble and 1.6 mm subsurface scale.
 - **Bib shorts:** black, ending just above the knee (90% of the way down the thigh).
 - **Socks:** white, mid-calf.
 - **No marks:** there are no brands, logos or text anywhere.
@@ -293,12 +312,13 @@ The kit is a texture on the body, not cloth. Colours are given in linear RGB:
 
 The gear:
 
-- **Helmet:** a smooth aero road shell in plain navy that wraps the skull: the rim sits above
+- **Helmet:** a smooth aero road shell in navy with a twin pinstripe and rear flashes that wraps the skull: the rim sits above
   the brow, level over the ears and well down the back of the head, with a short tail and
   slimmer sides. It is smooth shaded. The vents are shallow dips (6 mm) in the shell, painted
   black and normal-mapped; the paint is wider than the dip, so the slot's edge stays clean.
-  Black rim and straps.
-- **Shoes:** white uppers with perforations, a black sole, heel cup and strap, and a cleat.
+  Side scoops and rear exhausts use the same field as the normal map. Black rim and straps.
+- **Shoes:** perforations follow the toe box, with a welded guard, black sole and heel cup,
+  a strap with a stepped winding dial and a tapered cleat tongue.
 
 ### Tint masks: skin tone, kit colours and swaps
 
@@ -312,6 +332,11 @@ build also writes masks (linear, not sRGB), one region per channel:
 | `T_Helmet_Mask` | shell | rim | vents |
 | `T_Shoe_Mask` | upper | trim (sole, heel cup, strap) | cleat |
 
+`T_Body_Mask2.A` is C7, gloves. Import this map as linear RGBA (TC_DEFAULT with
+sRGB off), not an RGB mask. Its alpha is independent data, not opacity. The cuff uses
+the accent channel. The importer reads the glove colour from stats and falls back
+to charcoal for older exports.
+
 - **Channels sum to 1** on the body, and edges are antialiased, so a region's colour is a
   plain weighted sum: `colour = Σ channel × its colour parameter`.
 - **`T_Body_Shade`** is greyscale: the baked colour's brightness over its region's flat
@@ -319,7 +344,7 @@ build also writes masks (linear, not sRGB), one region per channel:
   tan line. Multiply the tinted colour by `T_Body_Shade / 0.5`.
 - **Defaults:** `stats.json` lists each channel's linear colour under `masks`. With those as
   the parameters, the tinted material closely matches `T_*_BaseColor`.
-- **In Unreal:** import the masks with sRGB off (compression "Masks"). Make one material per
+- **In Unreal:** import the other masks with sRGB off (compression "Masks"). Make one material per
   slot with a vector parameter per channel, and set them on a dynamic material instance:
   skin tone and hair on `M_Skin`, the kit colours on `M_Kit`. Both slots use the same body
   textures, so both can share one parent material.
@@ -331,32 +356,32 @@ build also writes masks (linear, not sRGB), one region per channel:
   into the one mesh. To swap them in game they would export as their own skinned meshes on
   the same skeleton; that split isn't built yet.
 
-## Stats (full build)## Stats (full build)
+## Stats (full build)
 
 | | |
 |---|---|
-| Triangles | **65,212**: Skin 19,896, Kit 5,992, Helmet 13,272, Strap 15,472, Shoe 8,376, Lens 1,804, Hair 400 |
+| Triangles | **65,516**: Skin 19,896, Kit 5,992, Helmet 13,272, Strap 15,472, Shoe 8,680, Lens 1,804, Hair 400 |
 | Bones | 53 |
 | Most influences per vertex | 4 |
-| Largest cleat-to-axle distance | 0.1 mm |
+| Largest cleat-to-axle distance | 0.10 mm in the efforts; 0.11 mm in `Cockpit` |
 | Knee angle, min / max | 70.8° / 144.2° in `Pedal`; 71.8° / 147.4° in `Pedal_Easy`; 69.8° / 141.3° in `Pedal_Hard` |
 | Largest hand-to-grip distance | 0.0 mm (to the palm point: the hoods, or the drops in `Cockpit`), every action |
-| Interpenetration deeper than 5 mm | kit into the frame (the inner thighs on the top tube), 6.9–8.2 mm in the efforts; `Cockpit` also has its folded head, helmet and legs in the frame and fork, up to 20.3 mm (hidden in game) |
+| Interpenetration deeper than 5 mm | kit into `Frame` (includes the saddle): 6.3 mm Easy, 6.1 mm Pedal, 5.7 mm Hard; folded-away body and helmet in `Cockpit`: up to 20.2 mm (hidden in game) |
 | Hand and foot drift at a halfway blend | 3.8 mm Easy/Pedal, 5.6 mm Pedal/Hard |
 | Forearm, width × depth (`forearm_m`) | 9.2 × 6.5 cm below the elbow (t 0.12), 8.1 × 5.5 cm mid (t 0.5), 5.4 × 4.0 cm at the wrist (t 0.95), both sides |
 
 **Frame 0, per action.** Unreal can check itself against these; `stats.json` has them under
 `frame0`, and the game cameras under `cameras`. The palms and hood contacts are the same in
-every effort: palm L (0.542, 0.199, 0.923), R (0.542, −0.199, 0.923); hood contact (the top of
-the hood under the palm) L (0.542, 0.199, 0.892), R (0.542, −0.199, 0.892). `Cockpit`'s palms
-are in the drops, at (0.551, ±0.228, 0.794).
+every effort: palm L (0.542, 0.198, 0.924), R (0.542, −0.198, 0.924); hood contact (the top of
+the hood under the palm) L (0.542, 0.198, 0.892), R (0.542, −0.198, 0.892). `Cockpit`'s palms
+are in the drops, at (0.551, ±0.227, 0.795).
 
 | Action | Back | Eye point | `head` bone |
 |---|---|---|---|
 | `Pedal_Easy` | 34.9° | (0.382, −0.003, 1.427) | (0.291, −0.003, 1.411) |
 | `Pedal` | 25.0° | (0.427, −0.004, 1.325) | (0.336, −0.004, 1.311) |
 | `Pedal_Hard` | 15.1° | (0.456, −0.008, 1.216) | (0.364, −0.008, 1.203) |
-| `Cockpit` | 8.4° | (0.221, 0.004, 0.663) | (0.179, 0.004, 0.745) |
+| `Cockpit` | 8.4° | (0.220, 0.004, 0.663) | (0.179, 0.004, 0.745) |
 
 The penetration check confirms each candidate vertex with ray-parity counts. The nearest face's
 normal alone misread a fingertip in the hollow between the hood and the lever as 27.6 mm inside.
@@ -380,10 +405,12 @@ physics simulation.
 
 ## Renders
 
+- `render_hero.png` and `render_mounted.png`: three-quarter rider and rider on the bike.
+- `render_kit.png` and `render_profile.png`: rear tailoring and headgear without the bike.
 - `render_game_chase.png`: the game's chase camera, 5.1 m behind (0.18, 0, 1.62) along a view
   pitched 2° down, 61° HFOV, 16:9.
 - `render_game_cockpit.png`: `Cockpit` from the game's cockpit camera, with the head hidden.
-- `render_hands_top.png`: both hands on the hoods from above and behind.
+- `render_hands_top.png`: both hands on the hoods from above and in front, clear of the helmet.
 - `render_cockpit_closeup.png`: `Cockpit` from the cockpit camera at 30° HFOV, centred on the
   right hand in the drops.
 - `render_chase.png`: about 3 m behind and 1.4 m up.

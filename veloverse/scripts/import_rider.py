@@ -55,7 +55,7 @@ CHANNELS = {
 
 # Slot: (linear colour, roughness, metallic), from rider/README.md's materials table.
 FLAT = {
-    "M_Lens": ((0.010, 0.011, 0.014), 0.05, 0.55),
+    "M_Lens": ((0.025, 0.090, 0.145), 0.09, 0.65),
     "M_Strap": ((0.012, 0.012, 0.013), 0.70, 0.0),
     "M_Hair": ((0.030, 0.019, 0.012), 0.60, 0.0),
 }
@@ -229,7 +229,7 @@ def kit_defaults():
     for stem, maps in CHANNELS.items():
         colours = [tuple(masks[tex][name]) for tex, names in maps for name in names]
         if stem == "Body":
-            colours.append((0.018, 0.020, 0.024))  # C7: charcoal fingerless gloves default
+            colours.append(tuple(masks["T_Body_Mask2"].get("gloves", (0.018, 0.020, 0.024))))
         out[stem] = colours + [(0.0, 0.0, 0.0)] * (7 - len(colours))
     return out
 
