@@ -81,8 +81,6 @@ export const ticketsApi = {
       method: "POST",
       body: JSON.stringify(input),
     }),
-  updateTicket: (id: number, input: { title?: string; body?: string }) =>
-    request<Ticket>(`/api/tickets/${id}`, { method: "PATCH", body: JSON.stringify(input) }),
   moveTicket: (id: number, input: { column_id: number; position: number }) =>
     request<void>(`/api/tickets/${id}/move`, { method: "PATCH", body: JSON.stringify(input) }),
   archiveTicket: (id: number) => request<void>(`/api/tickets/${id}/archive`, { method: "POST" }),

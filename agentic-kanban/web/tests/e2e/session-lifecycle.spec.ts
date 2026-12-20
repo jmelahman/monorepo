@@ -339,6 +339,82 @@ studioTest.describe("Studio ticket pane", () => {
   );
 
   studioTest(
+    "Info matches native: plain read-only description, no Session/Workspace/PR/Ports",
+    async ({ page, studioBoard: { board } }) => {
+      await standInDirector(page, board.id);
+      const state = await api.boardState(board.id);
+      const doing = state.columns.find((c) => c.name === "Doing") ?? state.columns[0];
+      const body = "Cap the queue at **64** jobs.\n\n- drop oldest first";
+      const ticket = await api.createTicket(board.id, {
+        column_id: doing.id,
+        title: "Plain description ticket",
+        body,
+      });
+
+      // A session with a PR and a forwarded port: Info still shows none of it.
+      await page.route(`**/api/boards/${board.id}/state`, async (route) => {
+        const res = await route.fetch();
+        const data = (await res.json()) as { sessions: unknown[] };
+        data.sessions = [
+          {
+            id: 707,
+            ticket_id: ticket.id,
+            worktree_path: "/tmp/wt/plain-description",
+            branch_name: "kanban/plain-description",
+            status: "idle",
+            activity: "exited",
+            harness: "claude",
+            pr_number: 42,
+            pr_url: "https://github.com/example/repo/pull/42",
+            pr_title: "Plain description",
+            pr_state: "open",
+          },
+        ];
+        return route.fulfill({ json: data });
+      });
+      const infoOnlyRequests: string[] = [];
+      page.on("request", (req) => {
+        const url = new URL(req.url());
+        if (/^\/api\/sessions\/707\/(pr-detail|ports|branch)$/.test(url.pathname)) {
+          infoOnlyRequests.push(`${req.method()} ${url.pathname}`);
+        }
+        if (req.method() === "PATCH" && url.pathname === `/api/tickets/${ticket.id}`) {
+          infoOnlyRequests.push(`PATCH ${url.pathname}`);
+        }
+      });
+
+      const studio = new StudioPage(page);
+      await studio.goto(board.id);
+      await studio.overview.getByRole("button", { name: /Plain description ticket/ }).click();
+
+      const ticketPane = page.locator("[data-session-view]");
+      const tabs = ticketPane.getByRole("navigation", { name: "Ticket views" }).getByRole("button");
+      await expect(tabs.nth(4)).toHaveAttribute("aria-current", "true");
+
+      // Description is the raw text: no Markdown rendering, edit or copy controls.
+      const description = ticketPane.locator("[data-ticket-description]");
+      await expect(description).toHaveText(body);
+      await expect(description.locator("strong, ul, li, a")).toHaveCount(0);
+      await expect(ticketPane.getByTitle("edit description")).toHaveCount(0);
+      await expect(ticketPane.getByTitle("copy description")).toHaveCount(0);
+      await expect(ticketPane.locator("textarea")).toHaveCount(0);
+
+      // Native sections only.
+      await expect(ticketPane.getByRole("heading", { name: "Reported by" })).toBeVisible();
+      await expect(ticketPane.getByRole("heading", { name: "Labels" })).toBeVisible();
+      for (const gone of ["Session", "Workspace", "Pull request", "Ports"]) {
+        await expect(ticketPane.getByRole("heading", { name: gone, exact: true })).toHaveCount(0);
+      }
+      await expect(ticketPane.getByText("Session ID")).toHaveCount(0);
+      await expect(ticketPane.getByText("/tmp/wt/plain-description")).toHaveCount(0);
+      await expect(ticketPane.getByTitle("re-point branch")).toHaveCount(0);
+      await expect(ticketPane.getByTitle("copy link for Slack")).toHaveCount(0);
+
+      expect(infoOnlyRequests).toEqual([]);
+    },
+  );
+
+  studioTest(
     "a running worker opens on Agent and attaches with ?attach=existing",
     async ({ page, studioBoard: { board } }) => {
       await standInDirector(page, board.id);
