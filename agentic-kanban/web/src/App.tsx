@@ -9,7 +9,7 @@ import { BoardSettings } from "@/components/BoardSettings";
 import { CreateBoardModal } from "@/components/CreateBoardForm";
 import { DevToolbar } from "@/components/devToolbar/DevToolbar";
 import { useDevToolbarPrefs } from "@/components/devToolbar/preferences";
-import { ModelInsightsView } from "@/components/ModelInsightsView";
+import { InsightsView } from "@/components/insights/InsightsView";
 import { LabsView, type BoardLab } from "@/components/LabsView";
 import { PhoneApp } from "@/components/PhoneApp";
 import { ProgressView, type BoardProgressStill } from "@/components/ProgressView";
@@ -387,7 +387,7 @@ export default function App() {
             <ProgressView stills={allProgressStills} />
           </div>
         ) : view === "insights" ? (
-          <ModelInsightsView projects={projectOptions} selectedProject={activeProjectFilter} />
+          <InsightsView projects={projectOptions} selectedProject={activeProjectFilter} />
         ) : view === "research" ? (
           <ResearchView boards={projectOptions} project={activeProjectFilter} />
         ) : (

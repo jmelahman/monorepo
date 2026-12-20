@@ -1,4 +1,4 @@
-# Worker models and ticket turnaround
+# Worker models and Insights
 
 In the web and native Linux clients, the ticket's **Agent** view shows the
 harness, the requested model, and the models observed in persisted session
@@ -6,29 +6,39 @@ evidence. A request is not proof of the model that ran. Codex observations may
 arrive after the worker starts; **Not observed** is not the harness default.
 Multiple observed models are marked **mixed**, including mid-turn switches.
 
-Open **Insights**, choose a project and time window, and filter **Model
-efficiency & turnaround** by **Task category**. Even with **All projects**
-selected, each comparison is for one board and category, never a pooled
-ranking. Expand **Supporting tickets** for dispatch and landing timestamps,
-model and token evidence, review outcomes, and the individual timings.
+## The Insights page
 
-- **Turnaround** measures first recorded worker dispatch to landing. Earlier
-  tickets or manual work with no recorded dispatch show an unavailable
-  turnaround; a Doing transition or the first observed turn is not substituted.
-- **Active** measures the union of timestamped worker turns, not the sum of
-  overlapping turns. **Waiting** is turnaround minus observed active time; it
-  includes gaps and may contain unobserved work. Missing timing is not zero.
-- **Review rounds** count completed auto-reviews. The denominator is tickets
-  with review evidence. Timeouts are separate from changes requested (rework).
-- **Tokens per landed ticket** divides known tokens (including retries) by all
-  landed tickets in the group. Check the usage coverage before comparing a
-  partial total across groups.
+Open **Insights** and choose a project and a time window (24h, 7d, 30d or 90d).
+Both clients show the same page, computed from one shared fixture:
 
-Median and p90 always show the measured sample size, which can be smaller than
-the landed cohort. Groups of fewer than five landed tickets are flagged as
-small samples. Mixed harnesses, mixed models, and work without full model
-attribution are kept out of named model comparisons. The current observed
-evidence comes from Codex rollout records; other harnesses can have recorded
-dispatch and review evidence without comparable active time, observed model, or
-tokens. See the [Insights API](/reference/api#get-apiinsights-hours-24-board-id)
-for field definitions.
+- **KPI row**: Done, the Ready→Done median, the first-pass LGTM rate, and the
+  review error and timeout rates. Each one has a color and a matching **on
+  target** or **check** label. Ready→Done is on target at 30 minutes or
+  less and needs a check above an hour. LGTM is on target at 70% or more
+  and needs a check below 50%. Errors and timeouts are on target below 5%
+  and need a check at 10% or more. Samples under ten tickets stay neutral.
+  A rate with nothing to divide shows **—**.
+- **Done by harness**: a donut of tickets landed in the window. When at least
+  80% of them ran on a single known model, a **Model** toggle splits it by
+  observed model instead. **Mixed** means one ticket ran on several known
+  harnesses or models; **Unknown** means it left no evidence.
+- **Done per day by harness**: one stacked column per UTC day, or one per week
+  in the 90d window. Faded columns are partial days or weeks at the window's
+  edges.
+- **Stage medians**: Ready→Doing, Doing→Review and Review→Done for landed
+  tickets.
+- **Auto-review outcomes**: one bar splitting every auto-review round into
+  LGTM, Changes needed and Error.
+- **Weekly quota**: each provider's machine-wide weekly usage now. The tick
+  marks how much of the week has passed, and a bar more than 10 points
+  ahead of it turns red. Without a reset time in the coming week, the
+  label reads **pace unavailable**.
+
+Every value is printed on the chart. Hovering a chart or focusing it with the
+keyboard shows the same breakdown as a list. Under 900px the KPIs wrap two
+per row and the charts stack in one column. Plots with no observations are
+omitted.
+
+The [Insights API](/reference/api#get-apiinsights-hours-24-board-id) still
+returns the model-efficiency, workforce and reliability fields, and `kanban
+insights` still prints them.

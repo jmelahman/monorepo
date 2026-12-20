@@ -1,4 +1,4 @@
-import type { ModelInsightsReport } from "./modelInsights";
+import { normalizeInsights } from "./insights";
 import { request } from "./http";
 
 // UsageTokens breaks down OpenCode's token usage over a rolling window.
@@ -62,9 +62,11 @@ export type UsageResponse = {
 };
 
 export const usageApi = {
-  modelInsights: (boardIds: number[], hours: number, signal?: AbortSignal) =>
-    request<ModelInsightsReport>(`/api/insights?hours=${hours}&board_ids=${boardIds.join(",")}`, {
-      signal,
-    }),
+  insights: async (boardIds: number[], hours: number, signal?: AbortSignal) =>
+    normalizeInsights(
+      await request<unknown>(`/api/insights?hours=${hours}&board_ids=${boardIds.join(",")}`, {
+        signal,
+      }),
+    ),
   usage: () => request<UsageResponse>("/api/usage"),
 };
