@@ -417,9 +417,6 @@ func insightsTickets(b *db.Board) []board.Ticket {
 }
 
 var (
-	landedBulletRE  = regexp.MustCompile(`(?m)^\s*-\s*([0-9a-fA-F]{7,40})\b`)
-	landedParenRE   = regexp.MustCompile(`\(([0-9a-fA-F]{7,40})\)`)
-	landedAnySHARe  = regexp.MustCompile(`\b([0-9a-fA-F]{7,40})\b`)
 	autoReviewRE    = regexp.MustCompile(`(?i)^Auto-review \(round (\d+)\):\s*(LGTM|CHANGES NEEDED|error)\b`)
 	reviewTimeoutRE = regexp.MustCompile(`(?i)\btimed out\b`)
 	noiseLineRE     = regexp.MustCompile(`(?im)^\s*Noise:`)

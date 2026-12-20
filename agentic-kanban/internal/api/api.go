@@ -125,6 +125,10 @@ func NewMux(d Deps) http.Handler {
 		d.Sessions.SetActivityNotifier(h.reportAgentActivity)
 		d.Sessions.SetTurnPersistedNotifier(h.insightsCache.invalidate)
 	}
+	h.friction = newFrictionAnalyzer(h)
+	if d.Sessions != nil {
+		d.Sessions.SetStopNotifier(h.friction.OnStop(frictionStopTimeout))
+	}
 	if d.Syncer != nil {
 		d.Syncer.SetSessionLifecycle(sessionLifecycle{h: h})
 		d.Syncer.SetFileChangeNotifier(h.insightsCache.invalidate)
@@ -137,6 +141,8 @@ func NewMux(d Deps) http.Handler {
 	mux.HandleFunc("GET /api/insights", h.insights)
 	mux.HandleFunc("GET /api/friction", h.listFriction)
 	mux.HandleFunc("POST /api/friction", h.addFriction)
+	mux.HandleFunc("GET /api/friction/sessions", h.listSessionFriction)
+	mux.HandleFunc("POST /api/friction/analyze", h.analyzeFriction)
 	mux.HandleFunc("GET /api/server/version", h.serverVersion)
 	mux.HandleFunc("POST /api/server/deploy", h.serverDeploy)
 	mux.HandleFunc("POST /api/server/rollback", h.serverRollback)

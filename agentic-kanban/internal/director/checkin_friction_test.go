@@ -48,7 +48,7 @@ func TestCheckinTickFriction(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = store.Close() })
-	b, _ := capacityTestBoard(t, store, "board", t.TempDir(), "", 60)
+	b, col := capacityTestBoard(t, store, "board", t.TempDir(), "", 60)
 	other, _ := capacityTestBoard(t, store, "other", t.TempDir(), "", 60)
 	pty := newFakePTY()
 	d := New(Config{Store: store, AgentIO: pty, StateDir: t.TempDir()})
@@ -79,14 +79,25 @@ func TestCheckinTickFriction(t *testing.T) {
 	report(b.ID, "tooling", 12, now.Add(10*time.Minute))
 	report(b.ID, "tooling", 3, now.Add(20*time.Minute))
 	report(other.ID, "tests", 0, now.Add(20*time.Minute))
+	tk := &db.Ticket{BoardID: b.ID, ColumnID: col.ID, Title: "trace", Slug: "trace"}
+	if err := store.CreateTicket(t.Context(), tk); err != nil {
+		t.Fatal(err)
+	}
+	sess := &db.Session{TicketID: tk.ID, Status: db.SessionStatusStopped}
+	if err := store.UpsertSession(t.Context(), sess); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.UpsertSessionFriction(t.Context(), db.SessionFriction{SessionID: sess.ID, BoardID: b.ID, Score: 53, Flagged: true, AnalyzedAt: now.Add(30 * time.Minute)}); err != nil {
+		t.Fatal(err)
+	}
 	tick(60)
 	got := lines()
-	if len(got) != 1 || !strings.Contains(got[0], "· 2 friction reports: tooling 2 (15m) (kanban friction list)") {
+	if len(got) != 1 || !strings.Contains(got[0], "newly flagged: #1 (53)") || !strings.Contains(got[0], "2 friction reports: tooling 2 (15m) (kanban friction list)") {
 		t.Fatalf("check-in lines = %q", got)
 	}
 	d.notices.Clear(b.ID)
 	tick(120)
-	if got := lines(); len(got) != 1 || strings.Contains(got[0], "friction") {
+	if got := lines(); strings.Contains(strings.Join(got, " "), "friction") {
 		t.Fatalf("second check-in repeats old friction: %q", got)
 	}
 }

@@ -530,6 +530,21 @@ func (d *Director) checkinTick(ctx context.Context, now time.Time) {
 		} else {
 			c.Friction = summarizeFriction(reports)
 		}
+		flags, err := d.cfg.Store.ListSessionFriction(ctx, db.SessionFrictionFilter{
+			BoardID: b.ID, FlaggedOnly: true, Since: last, Limit: 4,
+		})
+		if err != nil {
+			log.Printf("director: board %d: check-in: flagged sessions: %v", b.ID, err)
+		} else if len(flags) > 0 {
+			var parts []string
+			for _, f := range flags[:min(3, len(flags))] {
+				parts = append(parts, fmt.Sprintf("#%d (%d)", f.SessionID, f.Score))
+			}
+			if len(flags) > 3 {
+				parts = append(parts, "…")
+			}
+			c.Friction = strings.TrimPrefix(c.Friction+" · newly flagged: "+strings.Join(parts, ", ")+" (kanban friction sessions --flagged)", " · ")
+		}
 		if c.Empty() {
 			continue
 		}

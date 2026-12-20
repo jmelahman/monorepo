@@ -39,6 +39,7 @@ var migrations = []migration{
 	{name: "add board and ticket identities", apply: addBoardTicketIdentities},
 	{name: "add decision calls", apply: addDecisionCalls},
 	{name: "add friction reports", apply: addFrictionReports},
+	{name: "add session friction", apply: addSessionFriction},
 }
 
 // addBoardTicketIdentities gives boards and tickets non-reusable identities

@@ -21,6 +21,8 @@ import (
 
 type handlers struct {
 	insightsCache insightsCache
+	// friction is the session trace analyzer.
+	friction *frictionAnalyzer
 	// budget holds the director's budget checks and what they allow
 	// together, so two requests at once can't both pass a limit.
 	budget sync.Mutex

@@ -2,6 +2,7 @@ package server
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"strconv"
@@ -28,7 +29,7 @@ session the server fills in the board, ticket, harness and model. The
 director's check-ins summarise recent reports; kanban friction list shows them.`,
 	}
 	addServerFlag(cmd, &serverURL)
-	cmd.AddCommand(frictionReportCmd(&serverURL), frictionListCmd(&serverURL))
+	cmd.AddCommand(frictionReportCmd(&serverURL), frictionListCmd(&serverURL), frictionAnalyzeCmd(&serverURL), frictionSessionsCmd(&serverURL))
 	return cmd
 }
 
@@ -176,6 +177,76 @@ func formatFriction(w io.Writer, reports []db.FrictionReport) {
 		}
 		text := strings.Join(strings.Fields(r.Text), " ")
 		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\n", r.CreatedAt.Local().Format("2006-01-02 15:04"), r.Category, mins, where, harness, text)
+	}
+	_ = tw.Flush()
+}
+
+func frictionAnalyzeCmd(serverURL *string) *cobra.Command {
+	var id int64
+	var since string
+	cmd := &cobra.Command{
+		Use: "analyze [--session N | --since 30d]", Short: "Score one session or backfill recently stopped sessions", Args: cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			if cmd.Flags().Changed("session") && id <= 0 {
+				return errors.New("--session must be positive")
+			}
+			window, err := parseSinceWindow(since)
+			if err != nil {
+				return err
+			}
+			raw, err := client.New(resolveURL(cmd, *serverURL), nil).AnalyzeFriction(cmd.Context(), id, time.Now().Add(-window))
+			if err != nil {
+				return err
+			}
+			var result struct {
+				Sessions []db.SessionFriction
+				Errors   []string
+			}
+			if err := json.Unmarshal(raw, &result); err != nil {
+				return err
+			}
+			formatSessionFriction(cmd.OutOrStdout(), result.Sessions)
+			if len(result.Errors) > 0 {
+				return fmt.Errorf("incomplete analysis: %s", strings.Join(result.Errors, "; "))
+			}
+			return nil
+		},
+	}
+	cmd.Flags().Int64Var(&id, "session", 0, "analyze one session")
+	cmd.Flags().StringVar(&since, "since", "30d", "look back Nd, Nh or Nm (maximum 90 days)")
+	cmd.MarkFlagsMutuallyExclusive("session", "since")
+	return cmd
+}
+
+func frictionSessionsCmd(serverURL *string) *cobra.Command {
+	var flagged, asJSON bool
+	cmd := &cobra.Command{Use: "sessions [--flagged] [--json]", Short: "List analyzed sessions, highest friction first", Args: cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			raw, err := client.New(resolveURL(cmd, *serverURL), nil).ListSessionFriction(cmd.Context(), 0, flagged, time.Time{})
+			if err != nil {
+				return err
+			}
+			if asJSON {
+				_, err = fmt.Fprintln(cmd.OutOrStdout(), string(raw))
+				return err
+			}
+			var rows []db.SessionFriction
+			if err := json.Unmarshal(raw, &rows); err != nil {
+				return err
+			}
+			formatSessionFriction(cmd.OutOrStdout(), rows)
+			return nil
+		}}
+	cmd.Flags().BoolVar(&flagged, "flagged", false, "show only flagged sessions")
+	cmd.Flags().BoolVar(&asJSON, "json", false, "include signals and evidence as JSON")
+	return cmd
+}
+
+func formatSessionFriction(w io.Writer, rows []db.SessionFriction) {
+	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
+	fmt.Fprintln(tw, "SESSION\tSCORE\tFLAGGED\tHARNESS\tTICKET\tLOGS")
+	for _, r := range rows {
+		fmt.Fprintf(tw, "%d\t%d\t%t\t%s\t%s\t%d\n", r.SessionID, r.Score, r.Flagged, r.Harness, r.TicketSlug, len(r.Sources))
 	}
 	_ = tw.Flush()
 }

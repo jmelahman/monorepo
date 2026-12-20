@@ -4,13 +4,17 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
+	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/jmelahman/kanban/internal/board"
 	"github.com/jmelahman/kanban/internal/db"
+	"github.com/jmelahman/kanban/internal/friction"
 	"github.com/jmelahman/kanban/internal/kanbantest"
 )
 
@@ -118,5 +122,139 @@ func TestFrictionCLI(t *testing.T) {
 	}
 	if _, err := runFriction(t, "list", "--since", "soon"); err == nil {
 		t.Fatal("list --since soon: want an error")
+	}
+}
+
+// TestTraceCLI runs the stop callback, backfill and listing against a real
+// server with an isolated rollout directory.
+func TestTraceCLI(t *testing.T) {
+	env := kanbantest.New(t)
+	t.Setenv("KANBAN_API_URL", env.Server.URL)
+	t.Setenv("KANBAN_URL", env.Server.URL)
+	t.Setenv("CODEX_HOME", env.Dir)
+	ctx := t.Context()
+	b := &db.Board{Name: "trace", Slug: "trace", RepoPath: env.RepoPath, BaseBranch: "main"}
+	if err := env.Store.CreateBoard(ctx, b); err != nil {
+		t.Fatal(err)
+	}
+	cols, err := env.Store.ListColumns(ctx, b.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tk := &db.Ticket{BoardID: b.ID, ColumnID: cols[0].ID, Slug: "loop", Title: "Loop"}
+	if err := env.Store.CreateTicket(ctx, tk); err != nil {
+		t.Fatal(err)
+	}
+	start := time.Now().Add(-time.Hour).Unix()
+	sess := &db.Session{TicketID: tk.ID, Status: db.SessionStatusWorking, StartedAt: &start, WorktreePath: filepath.Join(env.Dir, "wt"), BranchName: "test"}
+	if err := env.Store.UpsertSession(ctx, sess); err != nil {
+		t.Fatal(err)
+	}
+	if err := env.Store.UpdateSessionHarness(ctx, sess.ID, "codex"); err != nil {
+		t.Fatal(err)
+	}
+	dir := filepath.Join(env.Dir, "sessions", time.Unix(start, 0).UTC().Format("2006/01/02"))
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	log := fmt.Sprintf(`{"type":"session_meta","payload":{"id":"abc","cwd":%q}}`+"\n", sess.WorktreePath) + strings.Repeat(`{"type":"event_msg","payload":{"type":"exec_command_end","command":"go test ./...","exit_code":1}}`+"\n", 12) + `{"type":"compacted"}`
+	if err := os.WriteFile(filepath.Join(dir, "rollout-test.jsonl"), []byte(log), 0400); err != nil {
+		t.Fatal(err)
+	}
+	if err := env.Sessions.Stop(ctx, sess.ID); err != nil {
+		t.Fatal(err)
+	}
+	for deadline := time.Now().Add(5 * time.Second); ; {
+		row, err := env.Store.GetSessionFriction(ctx, sess.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if row != nil {
+			if !row.Flagged || row.Score != 41 {
+				t.Fatalf("stop result: %+v", row)
+			}
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("no analysis after stop")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	id := strconv.FormatInt(sess.ID, 10)
+	if _, err := runFriction(t, "analyze", "--session", id, "--since", "30d"); err == nil {
+		t.Fatal("accepted both selectors")
+	}
+	for _, args := range [][]string{{"analyze", "--session", id}, {"analyze", "--since", "30d"}, {"sessions", "--flagged"}} {
+		out, err := runFriction(t, args...)
+		if err != nil || !strings.Contains(out, "loop") {
+			t.Fatalf("%v: %s %v", args, out, err)
+		}
+	}
+	out, err := runFriction(t, "sessions", "--flagged", "--json")
+	var rows []db.SessionFriction
+	if err != nil || json.Unmarshal([]byte(out), &rows) != nil || len(rows) != 1 || rows[0].SessionID != sess.ID || rows[0].Score != 41 {
+		t.Fatalf("list: %s %v", out, err)
+	}
+
+	// A later backfill includes landed notes, usage retained in worker_turns,
+	// and only earlier sessions with the same category.
+	if err := os.WriteFile(filepath.Join(env.RepoPath, "change"), []byte("one\ntwo\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	kanbantest.MustGit(t, env.RepoPath, "add", "change")
+	kanbantest.MustGit(t, env.RepoPath, "commit", "-qm", "change")
+	sha, err := gitReviewOutput(env.RepoPath, "rev-parse", "HEAD")
+	if err != nil {
+		t.Fatal(err)
+	}
+	fs, err := board.Init(env.RepoPath, board.Board{Name: "trace", Columns: []string{"Ready", "Done"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := fs.Create(board.Ticket{Title: "Loop"}, "director"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := fs.AddNote("loop", board.Note{Author: "director", Text: "Landed branch onto main (abcdef12):\n- " + sha[:10] + " change"}); err != nil {
+		t.Fatal(err)
+	}
+	total := int64(500)
+	if err := env.Store.UpsertWorkerTurns(ctx, []db.WorkerTurn{{SessionID: sess.ID, BoardID: b.ID, TicketID: &tk.ID, TurnID: "t1", Status: "completed", TotalTokens: &total}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := env.Store.UpdateSessionTaskCategory(ctx, sess.ID, "bug"); err != nil {
+		t.Fatal(err)
+	}
+	for i, d := range []int64{20, 100, 200, 10} {
+		category := "bug"
+		if i == 3 {
+			category = "docs"
+		}
+		slug := fmt.Sprintf("peer-%d", i)
+		peer := &db.Ticket{BoardID: b.ID, ColumnID: cols[0].ID, Slug: slug, Title: slug}
+		if err := env.Store.CreateTicket(ctx, peer); err != nil {
+			t.Fatal(err)
+		}
+		a, z := start-500, start-500+d
+		run := &db.Session{TicketID: peer.ID, StartedAt: &a, StoppedAt: &z, Status: db.SessionStatusStopped, WorktreePath: slug, BranchName: slug}
+		if err := env.Store.UpsertSession(ctx, run); err != nil {
+			t.Fatal(err)
+		}
+		if err := env.Store.UpdateSessionTaskCategory(ctx, run.ID, category); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := runFriction(t, "analyze", "--session", id); err != nil {
+		t.Fatal(err)
+	}
+	updated, err := env.Store.GetSessionFriction(ctx, sess.ID)
+	if err != nil || updated == nil {
+		t.Fatalf("updated: %v %v", updated, err)
+	}
+	var r friction.Result
+	if err := json.Unmarshal(updated.Signals, &r); err != nil {
+		t.Fatal(err)
+	}
+	if r.MedianWallSeconds != 100 || r.TokensPerDiffLine != 250 || r.DiffRef != "note:1" || r.TokenRef != "turn:t1" {
+		t.Fatalf("backfill: %+v", r)
 	}
 }

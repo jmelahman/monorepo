@@ -22,6 +22,7 @@ var expectedTables = []string{
 	"port_allocations",
 	"push_subscriptions",
 	"push_vapid",
+	"session_friction",
 	"sessions",
 	"task_runs",
 	"tickets",

@@ -62,6 +62,9 @@ type Manager struct {
 	// onTurnPersisted is called after worker turn evidence is written so
 	// read-side caches (such as the API insights cache) can be invalidated.
 	onTurnPersisted func()
+	// onStop is told after a session stops, by the user or by Reconcile.
+	// Nil when nothing is listening.
+	onStop func(sessionID int64)
 
 	// workerTurnMu guards the coalescing window for insights cache
 	// invalidations from persisted worker turns.
@@ -175,6 +178,10 @@ func (m *Manager) SetFailureNotifier(fn func(sessionID int64)) { m.onFailure = f
 // SetTurnPersistedNotifier registers fn to be called after observed worker
 // turn evidence is persisted, so read-side caches can invalidate.
 func (m *Manager) SetTurnPersistedNotifier(fn func()) { m.onTurnPersisted = fn }
+
+// SetStopNotifier registers fn to be called, in its own goroutine, after a
+// session's row is marked stopped.
+func (m *Manager) SetStopNotifier(fn func(sessionID int64)) { m.onStop = fn }
 
 // failed records a start failure on the row and tells the notifier.
 func (m *Manager) failed(ctx context.Context, sessionID int64) {

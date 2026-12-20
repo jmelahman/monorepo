@@ -289,22 +289,29 @@ func parseCodexEvent(line []byte) (CodexEvent, bool) {
 // CodexSessionID reads the rollout header. A director needs a positive cwd
 // match before persisting an ID, even if worker activity can tolerate less.
 func CodexSessionID(path, cwd string) string {
+	id, dir := CodexRolloutHeader(path)
+	if cwd != "" && !sameCodexDir(dir, cwd) {
+		return ""
+	}
+	return id
+}
+
+// CodexRolloutHeader reads only the first record, bounded even for a
+// malformed rollout. Workers can run in subdirectories of their worktree.
+func CodexRolloutHeader(path string) (id, dir string) {
 	f, err := os.Open(path)
 	if err != nil {
-		return ""
+		return "", ""
 	}
 	defer f.Close()
 	var meta struct {
 		Type    string
 		Payload struct{ ID, Cwd string }
 	}
-	if json.NewDecoder(f).Decode(&meta) != nil || meta.Type != "session_meta" || meta.Payload.Cwd == "" || strings.HasPrefix(meta.Payload.ID, "-") {
-		return ""
+	if json.NewDecoder(io.LimitReader(f, 2<<20)).Decode(&meta) != nil || meta.Type != "session_meta" || meta.Payload.Cwd == "" || strings.HasPrefix(meta.Payload.ID, "-") {
+		return "", ""
 	}
-	if cwd != "" && !sameCodexDir(meta.Payload.Cwd, cwd) {
-		return ""
-	}
-	return meta.Payload.ID
+	return meta.Payload.ID, meta.Payload.Cwd
 }
 
 // CodexContextTokens reports the latest context size, not cumulative usage.

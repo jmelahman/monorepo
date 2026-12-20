@@ -187,6 +187,9 @@ func (m *Manager) stop(ctx context.Context, sessionID int64) error {
 	m.hooks.Fire(boardID, hooks.EventSessionStopped, map[string]string{
 		"session_id": strconv.FormatInt(sess.ID, 10),
 	})
+	if fn := m.onStop; fn != nil && sess.StartedAt != nil {
+		go fn(sess.ID)
+	}
 	return nil
 }
 

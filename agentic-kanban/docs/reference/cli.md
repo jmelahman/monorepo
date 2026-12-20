@@ -599,7 +599,11 @@ kanban insights --json | jq .throughput
 ```sh
 kanban friction report --category <category> [--minutes N] "<what happened; what would have helped>"
 kanban friction list [--board <id|slug>] [--since 7d] [--json]
+kanban friction analyze [--session N | --since 30d]
+kanban friction sessions [--flagged] [--json]
 ```
+
+The server scores stopped worker sessions from local agent logs independently of self-reports. `analyze` refreshes one session or backfills all boards by stop time (default 30 days, maximum 90 days). Run it again after landing for tokens per landed line. `sessions` lists up to 500 results by descending score; `--flagged` keeps scores of 40/100 or more. Use `--json` for signal counts, evidence references and the [score breakdown](/design/agent-friction). Zero logs means trace evidence was unavailable, not that the run was clean.
 
 Workers report friction (anything that cost them more than a few minutes or forced a workaround) while they work, and the director sees a summary in its [check-ins](/guide/director#check-ins). `report` records one report; inside a worker session the server fills in the session, board, ticket, harness and model from the session (`$KANBAN_SESSION_ID`), so it works from a sandbox the same way `kanban files note --as worker` does. The category is one of `tooling`, `environment`, `permissions`, `spec`, `tests`, `flaky`, `review` or `other`. `list` prints reports newest first: when, category, minutes, ticket, harness/model and text.
 

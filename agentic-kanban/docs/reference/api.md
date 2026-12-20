@@ -383,6 +383,14 @@ requests or inspecting credentials:
   time of the selected conversation DB, not the newest unrelated DB. No
   authoritative local account quota feed was identified.
 
+### `POST /api/friction/analyze`
+
+Send exactly one selector: `{"session_id":42}` or `{"since":"2026-12-01T00:00:00Z"}` (RFC 3339, at most 90 days ago). Recomputes one session or all sessions stopped since that time. Returns `200` with `{"sessions":[...],"errors":["session 7: ..."]}`; errors are omitted on complete success. Invalid selectors return `400`, a missing session `404`, and a concurrent backfill `409`.
+
+### `GET /api/friction/sessions?board_id=<id>&flagged=true&since=<RFC 3339>`
+
+Returns up to 500 stored analyses by descending score, then descending session ID. All filters are optional. With `flagged=true`, `since` filters first flag time; otherwise it filters analysis time. Each record includes `session_id`, board and ticket identifiers, harness, `score`, `flagged`, optional `flagged_at`, `analyzed_at`, `sources` and `signals` (the [analysis result](/design/agent-friction): `score`, `flagged`, `components` and signal counts with evidence). Token, diff-line and wall-second totals are included when available.
+
 ### `POST /api/friction`
 
 Records a friction report from a worker: `{"category": "tooling", "minutes": 10, "text": "what happened; what would have helped"}`. `category` is one of `tooling`, `environment`, `permissions`, `spec`, `tests`, `flaky`, `review`, `other`; `text` is required (at most 4000 bytes); `minutes` is optional (0–1440). When the request carries `X-Kanban-Session-ID` (the CLI sends `$KANBAN_SESSION_ID`), the server fills `session_id`, `board_id`, `ticket`, `harness` and `model` from that session; otherwise the body's `session_id`, `board_id` and `ticket` are used. Returns `201` with the stored report:

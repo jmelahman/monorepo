@@ -34,3 +34,32 @@ func (c *Client) ListFriction(ctx context.Context, boardID int64, since time.Tim
 	}
 	return c.do(ctx, http.MethodGet, "/api/friction?"+q.Encode(), nil, http.StatusOK)
 }
+
+// AnalyzeFriction runs the trace analyzer over one session, or with
+// sessionID 0 over every session stopped since since, and returns
+// {"sessions": [...], "errors": [...]}.
+func (c *Client) AnalyzeFriction(ctx context.Context, sessionID int64, since time.Time) (json.RawMessage, error) {
+	body := map[string]any{}
+	if sessionID != 0 {
+		body["session_id"] = sessionID
+	} else {
+		body["since"] = since.UTC().Format(time.RFC3339)
+	}
+	return c.do(ctx, http.MethodPost, "/api/friction/analyze", body, http.StatusOK)
+}
+
+// ListSessionFriction returns stored session analyses, highest score first.
+// boardID 0 means every board; a zero since means any time.
+func (c *Client) ListSessionFriction(ctx context.Context, boardID int64, flagged bool, since time.Time) (json.RawMessage, error) {
+	q := url.Values{}
+	if boardID != 0 {
+		q.Set("board_id", strconv.FormatInt(boardID, 10))
+	}
+	if flagged {
+		q.Set("flagged", "true")
+	}
+	if !since.IsZero() {
+		q.Set("since", since.UTC().Format(time.RFC3339))
+	}
+	return c.do(ctx, http.MethodGet, "/api/friction/sessions?"+q.Encode(), nil, http.StatusOK)
+}
