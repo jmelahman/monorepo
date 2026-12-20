@@ -102,13 +102,14 @@ func (h *handlers) collectUsage(ctx context.Context, now time.Time, quotasOnly b
 		for _, t := range tickets {
 			ticketByID[t.ID] = struct{ Slug, Title string }{t.Slug, t.Title}
 		}
+		resolveHarness := sessionHarnessForBoard(b.RepoPath)
 		for _, s := range sessions {
 			status := h.sessionViewStatus(&s)
 			s.Status = status
 			info := h.sessionActivityInfo(&s)
 			harnessID, running := h.sessions.AgentHarness(s.ID)
 			if !running || harnessID == "" {
-				harnessID = harness.ForSession(s.Harness, b.RepoPath).ID
+				harnessID = resolveHarness(s.Harness)
 			}
 			if !info.AgentRunning && status != db.SessionStatusReviewing {
 				if s.StoppedAt != nil {

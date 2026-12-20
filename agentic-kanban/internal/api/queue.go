@@ -10,7 +10,6 @@ import (
 	"github.com/jmelahman/kanban/internal/board"
 	"github.com/jmelahman/kanban/internal/db"
 	"github.com/jmelahman/kanban/internal/director"
-	"github.com/jmelahman/kanban/internal/harness"
 	"github.com/jmelahman/kanban/internal/session"
 )
 
@@ -229,7 +228,7 @@ func (h *handlers) computeQueueSummary(ctx context.Context, boardID int64) (Queu
 	if queue.ColumnID != 0 && !queue.Legacy {
 		waiting = director.WaitingOnUser(ctx, h.store, boardID)
 	}
-	queuedCount := len(director.QueuedTickets(queue, tickets, waiting))
+	queuedCount := director.CountQueuedTickets(queue, tickets, waiting)
 
 	ticketByID := make(map[int64]struct {
 		Slug     string
@@ -259,17 +258,24 @@ func (h *handlers) computeQueueSummary(ctx context.Context, boardID int64) (Queu
 		repoPath = b.RepoPath
 	}
 
+	resolveHarness := sessionHarnessForBoard(repoPath)
 	var workers []QueueWorker
 	var exitedDoing []QueueWorker
 	for _, s := range sessions {
 		status := h.sessionViewStatus(&s)
 		s.Status = status
 		info := h.sessionActivityInfo(&s)
+		tmeta := ticketByID[s.TicketID]
+		active := info.AgentRunning || status == db.SessionStatusReviewing
+		exited := !tmeta.Archived && doingColID != 0 && tmeta.ColumnID == doingColID &&
+			(status == db.SessionStatusWorking || status == db.SessionStatusIdle || status == db.SessionStatusAwaitingPerm)
+		if !active && !exited {
+			continue
+		}
 		harnessID, running := h.sessions.AgentHarness(s.ID)
 		if !running {
-			harnessID = harness.ForSession(s.Harness, repoPath).ID
+			harnessID = resolveHarness(s.Harness)
 		}
-		tmeta := ticketByID[s.TicketID]
 		qw := QueueWorker{
 			SessionID:    s.ID,
 			TicketID:     s.TicketID,
@@ -280,10 +286,9 @@ func (h *handlers) computeQueueSummary(ctx context.Context, boardID int64) (Queu
 			IdleSeconds:  info.IdleSeconds,
 			LastOutputAt: info.LastOutputAt,
 		}
-		if info.AgentRunning || status == db.SessionStatusReviewing {
+		if active {
 			workers = append(workers, qw)
-		} else if !tmeta.Archived && doingColID != 0 && tmeta.ColumnID == doingColID &&
-			(s.Status == "working" || s.Status == "idle" || s.Status == "awaiting_perm") {
+		} else {
 			exitedDoing = append(exitedDoing, qw)
 		}
 	}

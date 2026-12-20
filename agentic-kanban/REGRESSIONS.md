@@ -255,6 +255,16 @@ is internal and kept out of the published `docs/` site.
   legacy file-backed Errors board, list once rather than calling `Get`
   for every DB ticket.
 
+### Hot session polls must not redo per-row work
+
+- Keep `task_category` out of the board-list session projection: it is used for
+  trace attribution, not by `/state`, `/sessions`, `/queue` or `/usage`.
+  Reuse scan destinations when reading a board's session rows; leave single
+  session reads with the full projection.
+- Resolve fallback harness/model configuration once per board per poll, not
+  for every historical session. Keep this request-scoped so edits apply on
+  the next poll. Queue counts don't need a sorted copy of ticket rows.
+
 ### Codex turn persistence must not rewrite or invalidate on every poll
 
 - Codex appends rollout lines continuously while a worker runs. The watcher must

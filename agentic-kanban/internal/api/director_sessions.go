@@ -10,6 +10,23 @@ import (
 	"github.com/jmelahman/kanban/internal/harness"
 )
 
+// sessionHarnessForBoard resolves the fallback harness at most once per
+// board in a poll. Old rows have no stored harness; resolving them one by
+// one rereads the same user and project config for every row.
+// See REGRESSIONS.md: "Hot session polls must not redo per-row work".
+func sessionHarnessForBoard(repoPath string) func(string) string {
+	var fallback string
+	return func(id string) string {
+		if harness.IsKnown(id) {
+			return id
+		}
+		if fallback == "" {
+			fallback = harness.Resolve(repoPath).ID
+		}
+		return fallback
+	}
+}
+
 // listBoardSessions returns a board's sessions, each with its live agent
 // activity and the harness it runs: GET /api/boards/{id}/sessions.
 func (h *handlers) listBoardSessions(w http.ResponseWriter, r *http.Request) {
@@ -36,17 +53,24 @@ func (h *handlers) listBoardSessions(w http.ResponseWriter, r *http.Request) {
 		LastOutputAt *time.Time `json:"last_output_at,omitempty"`
 		IdleSeconds  int64      `json:"idle_seconds,omitempty"`
 	}
+	resolveHarness := sessionHarnessForBoard(repoPath)
+	var defaultModel string
+	var modelLoaded bool
 	out := make([]row, 0, len(sessions))
 	for _, s := range sessions {
 		id, running := h.sessions.AgentHarness(s.ID)
 		if !running {
-			id = harness.ForSession(s.Harness, repoPath).ID
+			id = resolveHarness(s.Harness)
 		}
 		model := ""
 		if harness.Get(id).SupportsModel() {
 			model = strings.TrimSpace(s.Model)
-			if model == "" {
-				model = harness.ModelForFrom(repoPath, projectPath, id)
+			if model == "" && id == "codex" {
+				if !modelLoaded {
+					defaultModel = harness.ModelForFrom(repoPath, projectPath, id)
+					modelLoaded = true
+				}
+				model = defaultModel
 			}
 		}
 		s.Status = h.sessionViewStatus(&s)

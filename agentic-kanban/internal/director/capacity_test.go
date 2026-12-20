@@ -218,16 +218,43 @@ func TestQueueColumn(t *testing.T) {
 			t.Errorf("QueueColumn(%v) = %+v, want %q legacy=%v", tc.names, got, tc.want, tc.legacy)
 		}
 	}
-	q := QueueColumn(cols("Backlog", "Doing"))
-	waiting := func(slug string) bool { return slug == "asked" }
-	got := QueuedTickets(q, []db.Ticket{
-		{Slug: "second", ColumnID: 1, Position: 2},
-		{Slug: "asked", ColumnID: 1, Position: 0},
-		{Slug: "first", ColumnID: 1, Position: 1},
+	unsorted := []db.Column{
+		{ID: 1, Name: "Later", Position: 4},
+		{ID: 2, Name: "First", Position: 1},
+		{ID: 3, Name: "Tied", Position: 1},
+	}
+	if got := QueueColumn(unsorted); got.ColumnID != 2 {
+		t.Errorf("QueueColumn(%v) = %+v, want first column by position, breaking ties by input order", unsorted, got)
+	}
+}
+
+func TestCountQueuedTickets(t *testing.T) {
+	now := time.Now().Unix()
+	tickets := []db.Ticket{
+		{Slug: "queued", ColumnID: 1},
+		{Slug: "asked", ColumnID: 1},
+		{Slug: "archived", ColumnID: 1, ArchivedAt: &now},
 		{Slug: "doing", ColumnID: 2},
-	}, waiting)
-	if len(got) != 2 || got[0].Slug != "first" || got[1].Slug != "second" {
-		t.Fatalf("QueuedTickets = %+v", got)
+	}
+	waiting := func(slug string) bool {
+		switch slug {
+		case "asked":
+			return true
+		case "queued":
+			return false
+		default:
+			t.Fatalf("looked up a question for non-queue ticket %q", slug)
+			return false
+		}
+	}
+	if got := CountQueuedTickets(QueueSource{ColumnID: 1}, tickets, waiting); got != 1 {
+		t.Errorf("backlog count = %d, want 1", got)
+	}
+	if got := CountQueuedTickets(QueueSource{ColumnID: 1, Legacy: true}, tickets, func(string) bool {
+		t.Fatal("consulted questions in a legacy Ready column")
+		return false
+	}); got != 2 {
+		t.Errorf("ready count = %d, want 2", got)
 	}
 }
 

@@ -229,7 +229,21 @@ const sessionsByBoardSQL = `SELECT s.id, s.ticket_id, s.worktree_path, s.branch_
          FROM sessions s JOIN tickets t ON t.id=s.ticket_id WHERE t.board_id=?`
 
 func (s *Store) ListSessionsByBoard(ctx context.Context, boardID int64) ([]Session, error) {
-	return s.listSessionsByBoard(ctx, sessionsByBoardSQL, boardID)
+	rows, err := s.db.QueryContext(ctx, sessionsByBoardSQL, boardID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var scan boardSessionScan
+	dest := scan.destinations()
+	sessions := []Session{}
+	for rows.Next() {
+		if err := rows.Scan(dest...); err != nil {
+			return nil, err
+		}
+		sessions = append(sessions, scan.value())
+	}
+	return sessions, rows.Err()
 }
 
 // TicketSession is a session row with its ticket's slug, which matches the
@@ -252,43 +266,17 @@ func (s *Store) ListSessionsByBoardSince(ctx context.Context, boardID, since int
 		return nil, err
 	}
 	defer rows.Close()
+	var scan boardSessionScan
+	var slug string
+	dest := append(scan.destinations(), &slug)
 	out := []TicketSession{}
 	for rows.Next() {
-		var slug string
-		sess, err := scanSession(slugScanner{rows, &slug})
-		if err != nil {
+		if err := rows.Scan(dest...); err != nil {
 			return nil, err
 		}
-		out = append(out, TicketSession{Session: *sess, TicketSlug: slug})
+		out = append(out, TicketSession{Session: scan.value(), TicketSlug: slug})
 	}
 	return out, rows.Err()
-}
-
-// slugScanner appends the trailing ticket slug column to a session scan.
-type slugScanner struct {
-	rows *sql.Rows
-	slug *string
-}
-
-func (s slugScanner) Scan(dest ...any) error {
-	return s.rows.Scan(append(dest, s.slug)...)
-}
-
-func (s *Store) listSessionsByBoard(ctx context.Context, query string, args ...any) ([]Session, error) {
-	rows, err := s.db.QueryContext(ctx, query, args...)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	sessions := []Session{}
-	for rows.Next() {
-		sess, err := scanSession(rows)
-		if err != nil {
-			return nil, err
-		}
-		sessions = append(sessions, *sess)
-	}
-	return sessions, rows.Err()
 }
 
 func (s *Store) DeleteSession(ctx context.Context, id int64) error {

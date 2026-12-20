@@ -28,7 +28,7 @@
       "opens": 0
     },
     "L/queue": {
-      "allocs": 37128,
+      "allocs": 7039,
       "queries": 10,
       "opens": 1
     },
@@ -38,17 +38,17 @@
       "opens": 27
     },
     "L/sessions": {
-      "allocs": 32917,
+      "allocs": 2582,
       "queries": 3,
       "opens": 0
     },
     "L/tickets": {
-      "allocs": 8669,
+      "allocs": 7185,
       "queries": 7,
       "opens": 1
     },
     "L/usage": {
-      "allocs": 224292,
+      "allocs": 44785,
       "queries": 24,
       "opens": 6
     },
@@ -78,7 +78,7 @@
       "opens": 0
     },
     "M/queue": {
-      "allocs": 11772,
+      "allocs": 2751,
       "queries": 10,
       "opens": 1
     },
@@ -88,17 +88,17 @@
       "opens": 12
     },
     "M/sessions": {
-      "allocs": 10105,
+      "allocs": 1105,
       "queries": 3,
       "opens": 0
     },
     "M/tickets": {
-      "allocs": 3314,
+      "allocs": 2877,
       "queries": 7,
       "opens": 1
     },
     "M/usage": {
-      "allocs": 34751,
+      "allocs": 8138,
       "queries": 15,
       "opens": 3
     },
@@ -128,7 +128,7 @@
       "opens": 0
     },
     "S/queue": {
-      "allocs": 2793,
+      "allocs": 1310,
       "queries": 10,
       "opens": 1
     },
@@ -138,17 +138,17 @@
       "opens": 5
     },
     "S/sessions": {
-      "allocs": 1957,
+      "allocs": 578,
       "queries": 3,
       "opens": 0
     },
     "S/tickets": {
-      "allocs": 1488,
+      "allocs": 1436,
       "queries": 7,
       "opens": 1
     },
     "S/usage": {
-      "allocs": 2897,
+      "allocs": 1577,
       "queries": 9,
       "opens": 1
     }

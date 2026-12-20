@@ -2,7 +2,6 @@ package director
 
 import (
 	"context"
-	"slices"
 	"strings"
 
 	"github.com/jmelahman/kanban/internal/board"
@@ -26,24 +25,27 @@ type QueueSource struct {
 // the top of Backlog (or, without one, the first column other than
 // Untriaged), minus tickets waiting on the user's answer.
 func QueueColumn(cols []db.Column) QueueSource {
-	ordered := slices.Clone(cols)
-	slices.SortStableFunc(ordered, func(a, b db.Column) int { return a.Position - b.Position })
-	var backlog, first *db.Column
-	for i := range ordered {
-		c := &ordered[i]
+	var ready, backlog, first *db.Column
+	for i := range cols {
+		c := &cols[i]
 		switch strings.ToLower(strings.TrimSpace(c.Name)) {
 		case "ready":
-			return QueueSource{ColumnID: c.ID, Name: c.Name, Legacy: true}
+			if ready == nil || c.Position < ready.Position {
+				ready = c
+			}
 		case "backlog":
-			if backlog == nil {
+			if backlog == nil || c.Position < backlog.Position {
 				backlog = c
 			}
 		case "untriaged":
 		default:
-			if first == nil {
+			if first == nil || c.Position < first.Position {
 				first = c
 			}
 		}
+	}
+	if ready != nil {
+		return QueueSource{ColumnID: ready.ID, Name: ready.Name, Legacy: true}
 	}
 	if backlog == nil {
 		backlog = first
@@ -54,26 +56,25 @@ func QueueColumn(cols []db.Column) QueueSource {
 	return QueueSource{ColumnID: backlog.ID, Name: backlog.Name}
 }
 
-// QueuedTickets returns the board's queue in board order, top first: the
-// unarchived tickets in src's column, skipping (outside a Ready column) any
-// ticket for which waiting reports an unanswered question. waiting may be
-// nil.
-func QueuedTickets(src QueueSource, tickets []db.Ticket, waiting func(slug string) bool) []db.Ticket {
+// CountQueuedTickets counts unarchived tickets in the queue column, skipping
+// unanswered questions outside a legacy Ready column. The queue status and
+// check-in only need the count; don't copy and sort full ticket rows.
+func CountQueuedTickets(src QueueSource, tickets []db.Ticket, waiting func(slug string) bool) int {
 	if src.ColumnID == 0 {
-		return nil
+		return 0
 	}
-	var out []db.Ticket
-	for _, t := range tickets {
+	count := 0
+	for i := range tickets {
+		t := &tickets[i]
 		if t.ColumnID != src.ColumnID || t.ArchivedAt != nil {
 			continue
 		}
 		if !src.Legacy && waiting != nil && waiting(t.Slug) {
 			continue
 		}
-		out = append(out, t)
+		count++
 	}
-	slices.SortStableFunc(out, func(a, b db.Ticket) int { return a.Position - b.Position })
-	return out
+	return count
 }
 
 // WaitingOnUser returns a check for whether a ticket of the board holds an

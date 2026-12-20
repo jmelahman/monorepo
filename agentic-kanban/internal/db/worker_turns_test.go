@@ -179,6 +179,35 @@ func TestTicketTaskCategoryNotInUpsertSession(t *testing.T) {
 	if got.TaskCategory != "feature" {
 		t.Fatalf("UpsertSession clobbered task_category: %q", got.TaskCategory)
 	}
+
+	second := &Ticket{BoardID: b.ID, ColumnID: cols[0].ID, Title: "T2", Slug: "t2"}
+	if err := store.CreateTicket(ctx, second); err != nil {
+		t.Fatal(err)
+	}
+	var started int64 = 123
+	sess.StartedAt, sess.PRTitle = &started, "first PR"
+	if err := store.UpsertSession(ctx, sess); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.UpsertSession(ctx, &Session{TicketID: second.ID, Status: SessionStatusWorking}); err != nil {
+		t.Fatal(err)
+	}
+	rows, err := store.ListSessionsByBoardSince(ctx, b.ID, 100)
+	if err != nil || len(rows) != 2 {
+		t.Fatalf("board sessions = %+v, %v; want both sessions", rows, err)
+	}
+	for _, row := range rows {
+		if row.TaskCategory != "" {
+			t.Errorf("board projection includes task_category: %q", row.TaskCategory)
+		}
+		if row.TicketSlug == "t" {
+			if row.StartedAt == nil || *row.StartedAt != started || row.PRTitle != "first PR" {
+				t.Errorf("first session lost scan values: %+v", row)
+			}
+		} else if row.TicketSlug != "t2" || row.StartedAt != nil || row.PRTitle != "" {
+			t.Errorf("second session has unexpected scan values: %+v", row)
+		}
+	}
 }
 
 func TestListWorkerTurnsInWindowFiltersAndUsesIndexes(t *testing.T) {

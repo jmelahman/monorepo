@@ -87,6 +87,11 @@ func New(tb testing.TB, size Size) *Fixture {
 		}
 	}
 	tb.Setenv("HOME", filepath.Join(dir, "home"))
+	// Usage readers also honor these overrides. An inherited real harness
+	// home can both skew the budgets and read a user's local session data.
+	for _, name := range []string{"XDG_DATA_HOME", "CLAUDE_CONFIG_DIR", "CODEX_HOME"} {
+		tb.Setenv(name, "")
+	}
 	tb.Setenv("KANBAN_CONFIG", os.DevNull)
 	// An empty pinned-agents dir: insights would otherwise shell out to an
 	// `opencode stats` found on PATH.

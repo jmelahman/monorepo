@@ -56,7 +56,7 @@ func (d *Director) sampleCapacity(b checkinBoard, limits board.Director) capacit
 	if c.queue.ColumnID == 0 {
 		return c
 	}
-	c.queued = len(QueuedTickets(c.queue, b.tickets, b.waiting))
+	c.queued = CountQueuedTickets(c.queue, b.tickets, b.waiting)
 	for _, s := range b.sessions {
 		if s.StartedAt != nil && *s.StartedAt > 0 {
 			if started := time.Unix(*s.StartedAt, 0); started.After(c.lastStarted) {

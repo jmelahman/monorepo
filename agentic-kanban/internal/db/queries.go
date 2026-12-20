@@ -60,23 +60,30 @@ func scanBoard(sc scanner) (*Board, error) {
 	return &b, nil
 }
 
-// scanSession scans the board-list session projection, which omits
-// task_category so hot board/session/queue/usage reads do not pay to decode a
-// field they never display. Use GetSession/GetSessionByTicket for the full row.
-func scanSession(sc scanner) (*Session, error) {
-	var sess Session
-	var prState, prURL, prTitle, claudeSessionID, harness, model, workspaceFolder sql.NullString
-	if err := sc.Scan(&sess.ID, &sess.TicketID, &sess.WorktreePath, &sess.BranchName, &sess.ContainerID, &sess.ContainerName, &sess.Status, &sess.StartedAt, &sess.StoppedAt, &prState, &sess.PRNumber, &prURL, &prTitle, &claudeSessionID, &harness, &model, &workspaceFolder, &sess.WorktreeCleanedAt); err != nil {
-		return nil, err
-	}
-	sess.PRState = prState.String
-	sess.PRURL = prURL.String
-	sess.PRTitle = prTitle.String
-	sess.ClaudeSessionID = claudeSessionID.String
-	sess.Harness = harness.String
-	sess.Model = model.String
-	sess.WorkspaceFolder = workspaceFolder.String
-	return &sess, nil
+// boardSessionScan reuses scan destinations across rows. Its projection
+// omits task_category, which the hot /state, /sessions, /queue and /usage
+// endpoints don't display. GetSession/GetSessionByTicket return the full row.
+// See REGRESSIONS.md: "Hot session polls must not redo per-row work".
+type boardSessionScan struct {
+	session                                                                   Session
+	prState, prURL, prTitle, claudeSessionID, harness, model, workspaceFolder sql.NullString
+}
+
+func (s *boardSessionScan) destinations() []any {
+	d := &s.session
+	return []any{&d.ID, &d.TicketID, &d.WorktreePath, &d.BranchName, &d.ContainerID, &d.ContainerName, &d.Status, &d.StartedAt, &d.StoppedAt, &s.prState, &d.PRNumber, &s.prURL, &s.prTitle, &s.claudeSessionID, &s.harness, &s.model, &s.workspaceFolder, &d.WorktreeCleanedAt}
+}
+
+func (s *boardSessionScan) value() Session {
+	d := s.session
+	d.PRState = s.prState.String
+	d.PRURL = s.prURL.String
+	d.PRTitle = s.prTitle.String
+	d.ClaudeSessionID = s.claudeSessionID.String
+	d.Harness = s.harness.String
+	d.Model = s.model.String
+	d.WorkspaceFolder = s.workspaceFolder.String
+	return d
 }
 
 func scanSessionWithCategory(sc scanner) (*Session, error) {
