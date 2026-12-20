@@ -30,6 +30,7 @@ enabled = true
 sign_commits = true
 
 [harness]
+agy_worker_model = 'gemini-helium-high'
 id = 'agy'
 
 [merge]
