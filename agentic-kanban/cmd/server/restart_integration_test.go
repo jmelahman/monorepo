@@ -337,12 +337,14 @@ func TestServerRestartKeepsWorkerAgentRunning(t *testing.T) {
 				t.Fatalf("write .kanban.toml: %v", err)
 			}
 
+			t.Setenv("TMPDIR", "/tmp")
 			dataDir := t.TempDir()
 			cfgPath := filepath.Join(t.TempDir(), "config.toml")
 			addr := freeLoopbackAddr(t)
 			baseURL := "http://" + addr
 
 			env := cleanServerEnv(
+				"TMPDIR=/tmp",
 				"PATH="+binDir+string(os.PathListSeparator)+os.Getenv("PATH"),
 				"KANBAN_CONFIG="+cfgPath,
 				"KANBAN_BOARD_COMMIT=0",

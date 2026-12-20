@@ -71,6 +71,18 @@
         hm-module = import ./nix/hm-module-check.nix { inherit pkgs self home-manager; };
       });
 
+      devShells = forAllSystems (pkgs: {
+        default = pkgs.mkShell {
+          packages = [ pkgs.go pkgs.bun ];
+          # nixpkgs enables vendor mode globally, but this repository does not
+          # check in a vendor directory. Unset it: the repo uses a go.work,
+          # where -mod=mod is not accepted by the Go toolchain.
+          shellHook = ''
+            unset GOFLAGS
+          '';
+        };
+      });
+
       formatter = forAllSystems (pkgs: pkgs.nixfmt);
     };
 }
