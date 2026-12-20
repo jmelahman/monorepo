@@ -309,6 +309,9 @@ func TestServerRestartWithOpenEventStreamsExits75(t *testing.T) {
 }
 
 func TestServerRestartKeepsWorkerAgentRunning(t *testing.T) {
+	// Keep Unix socket paths below sun_path's limit in Nix shells, whose TMPDIR
+	// can itself be long. Set this before the first t.TempDir call.
+	t.Setenv("TMPDIR", "/tmp")
 	binDir := t.TempDir()
 	kanbanBin := filepath.Join(binDir, "kanban")
 	build := exec.Command("go", "build", "-o", kanbanBin, "../..")
@@ -337,7 +340,6 @@ func TestServerRestartKeepsWorkerAgentRunning(t *testing.T) {
 				t.Fatalf("write .kanban.toml: %v", err)
 			}
 
-			t.Setenv("TMPDIR", "/tmp")
 			dataDir := t.TempDir()
 			cfgPath := filepath.Join(t.TempDir(), "config.toml")
 			addr := freeLoopbackAddr(t)
