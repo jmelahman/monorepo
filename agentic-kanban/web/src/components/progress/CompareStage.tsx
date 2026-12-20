@@ -1,5 +1,11 @@
 import { useEffect, useRef, useState } from "react";
-import { pairDiff, type CompareMode, type DiffStyle, type PairDiff } from "../progressCompare";
+import {
+  pairDiff,
+  pairPreviewLayout,
+  type CompareMode,
+  type DiffStyle,
+  type PairDiff,
+} from "../progressCompare";
 import { StillCheckbox, stillSelectedClass, useStillSelect } from "./Selection";
 import { type BoardProgressStill, stillUrl } from "./helpers";
 
@@ -13,17 +19,19 @@ function Tag({ children, className = "" }: { children: React.ReactNode; classNam
   );
 }
 
-// One stacked preview card: in select mode a click anywhere on it toggles
+// One A/B preview card: in select mode a click anywhere on it toggles
 // that side's still.
-function StackedPreview({
+function PairPreview({
   item,
   name,
   tag,
+  width,
   onBroken,
 }: {
   item: BoardProgressStill;
   name: string;
   tag: string;
+  width?: string;
   onBroken: (item: BoardProgressStill) => void;
 }) {
   const { selecting, selected, onClick } = useStillSelect(item);
@@ -33,6 +41,7 @@ function StackedPreview({
     // eslint-disable-next-line jsx-a11y/click-events-have-key-events, jsx-a11y/no-static-element-interactions
     <div
       onClick={onClick}
+      style={{ width }}
       className={`relative aspect-video min-w-0 overflow-hidden bg-bg ${selecting ? "cursor-pointer" : ""} ${selected ? stillSelectedClass : ""}`}
     >
       <img
@@ -50,6 +59,7 @@ function StackedPreview({
 }
 
 export function CompareStage({
+  zoom,
   mode,
   a,
   aName,
@@ -61,6 +71,7 @@ export function CompareStage({
   gain,
   onBroken,
 }: {
+  zoom: number;
   mode: CompareMode;
   a: BoardProgressStill;
   aName: string;
@@ -103,15 +114,23 @@ export function CompareStage({
   };
 
   if (mode === "stacked") {
+    const layout = pairPreviewLayout(zoom);
     return (
-      <div className="grid grid-cols-1 gap-2.5">
+      <div className={`${layout.className} gap-2.5`} style={{ width: layout.width }}>
         {(
           [
             [a, aName, "A"],
             [b, bName, "B"],
           ] as const
         ).map(([item, name, tag]) => (
-          <StackedPreview key={tag} item={item} name={name} tag={tag} onBroken={onBroken} />
+          <PairPreview
+            key={tag}
+            item={item}
+            name={name}
+            tag={tag}
+            width={layout.frameWidth}
+            onBroken={onBroken}
+          />
         ))}
       </div>
     );

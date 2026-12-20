@@ -66,8 +66,15 @@ pub(crate) fn clamp_thumb_zoom(step: i32) -> u8 {
 }
 
 // See REGRESSIONS.md: "Progress scale changes only the preview images".
-pub(crate) fn preview_width(available: i32, zoom: u8) -> i32 {
+pub(crate) fn preview_width(available: i32, zoom: u8, half_slot: bool) -> i32 {
     let percent = 40 + 15 * i64::from(clamp_thumb_zoom(i32::from(zoom)));
+    // Two-column pairs measure in half-width slots. Keep the frames near
+    // 40% of the full preview area, rather than 40% of each slot.
+    let percent = if half_slot {
+        (percent * 2).min(100)
+    } else {
+        percent
+    };
     (i64::from(available.max(0)) * percent / 100) as i32
 }
 
@@ -78,6 +85,7 @@ mod imp {
     pub struct PreviewFrameInner {
         pub(super) zoom: Cell<u8>,
         pub(super) ratio: Cell<f64>,
+        pub(super) half_slot: Cell<bool>,
     }
 
     #[glib::object_subclass]
@@ -120,7 +128,7 @@ mod imp {
 
     impl PreviewFrameInner {
         fn preview_size(&self, available: i32) -> (i32, i32) {
-            let width = preview_width(available, self.zoom.get());
+            let width = preview_width(available, self.zoom.get(), self.half_slot.get());
             let height = (f64::from(width) / self.ratio.get()).ceil() as i32;
             (width, height)
         }
@@ -150,7 +158,13 @@ impl PreviewFrame {
     }
 
     pub(crate) fn set_zoom(&self, zoom: u8) {
-        if self.imp().zoom.replace(zoom) != zoom {
+        self.set_slot_zoom(zoom, false);
+    }
+
+    fn set_slot_zoom(&self, zoom: u8, half_slot: bool) {
+        let previous_zoom = self.imp().zoom.replace(zoom);
+        let previous_slot = self.imp().half_slot.replace(half_slot);
+        if previous_zoom != zoom || previous_slot != half_slot {
             self.queue_resize();
         }
     }
@@ -158,6 +172,27 @@ impl PreviewFrame {
     pub(crate) fn set_ratio(&self, ratio: f64) {
         if self.imp().ratio.replace(ratio) != ratio {
             self.queue_resize();
+        }
+    }
+}
+
+/// Holds existing preview widgets while their layout reflows in place.
+pub(super) struct PreviewPair {
+    pub(super) row: gtk4::Box,
+    pub(super) frames: Vec<PreviewFrame>,
+}
+
+impl PreviewPair {
+    pub(super) fn set_zoom(&self, zoom: u8) {
+        let columns = zoom == 0 && self.frames.len() == 2;
+        self.row.set_orientation(if columns {
+            gtk4::Orientation::Horizontal
+        } else {
+            gtk4::Orientation::Vertical
+        });
+        self.row.set_homogeneous(columns);
+        for frame in &self.frames {
+            frame.set_slot_zoom(zoom, columns);
         }
     }
 }

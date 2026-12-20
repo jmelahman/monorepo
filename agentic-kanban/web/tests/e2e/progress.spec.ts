@@ -12,7 +12,9 @@ const PNG = Buffer.from(
   "base64",
 );
 
-test("Progress stacks scaled previews and confirms bulk deletion", async ({ page }, testInfo) => {
+test("Progress uses two columns only at minimum scale and confirms bulk deletion", async ({
+  page,
+}, testInfo) => {
   const repo = await createMonorepo(mountRootFromConfig(testInfo), "project");
   const stamp = Date.now();
   const board = await api.createBoard({ name: `Progress ${stamp}`, repo_path: repo });
@@ -32,13 +34,16 @@ test("Progress stacks scaled previews and confirms bulk deletion", async ({ page
 
     const progress = new ProgressPage(page);
     await progress.open(board.id);
+    await progress.chooseScale(1);
+    await progress.expectPairLayout(pair, 55, "stacked", "overview");
+    await progress.chooseScale(0);
+    await progress.expectPairLayout(pair, 40, "columns", "overview");
     await progress.openCamera(pair);
     await progress.showStacked();
-    await progress.chooseScale(0);
-    await progress.expectScale(pair, 40);
+    await progress.expectPairLayout(pair, 40, "columns", "compare");
     const sidebar = await progress.cameraSidebarSize();
     await progress.chooseScale(4);
-    await progress.expectScale(pair, 100);
+    await progress.expectPairLayout(pair, 100, "stacked", "compare");
     expect(await progress.cameraSidebarSize()).toEqual(sidebar);
     await progress.expectNoSelection();
 

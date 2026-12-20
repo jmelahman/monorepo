@@ -43,6 +43,7 @@ export default defineConfig({
             { text: 'Configuration', link: '/guide/configuration' },
             { text: 'Overview', link: '/guide/overview' },
             { text: 'Creating and archiving tickets', link: '/guide/studio-tickets' },
+            { text: 'Progress', link: '/guide/progress' },
             { text: 'Command palette', link: '/guide/board-search' },
             { text: 'Director', link: '/guide/director' },
             { text: 'Staff agents', link: '/guide/staff-agents' },

@@ -593,10 +593,7 @@ impl StudioWindow {
         let saved = self.state.borrow().config.progress_thumb_zoom;
         let start = clamp_thumb_zoom(i32::from(saved.unwrap_or(DEFAULT_THUMB_ZOOM)));
         p.zoom.set(start);
-        for frame in &p.detail_previews {
-            frame.set_zoom(start);
-        }
-        p.overlay_preview.set_zoom(start);
+        p.resize_previews(start);
         p.updating_zoom.set(true);
         p.zoom_scale.set_value(f64::from(start));
         p.updating_zoom.set(false);

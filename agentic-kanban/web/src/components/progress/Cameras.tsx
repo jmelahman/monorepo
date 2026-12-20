@@ -1,5 +1,5 @@
 import { useEffect, useRef } from "react";
-import { previewWidthPercent } from "../progressCompare";
+import { pairPreviewLayout } from "../progressCompare";
 import { StillCheckbox, stillSelectedClass, useStillSelect } from "./Selection";
 import {
   type BoardProgressStill,
@@ -108,7 +108,7 @@ function SidebarRow({
   );
 }
 
-// CameraGrid stacks every camera's first and latest versions. The
+// CameraGrid pairs every camera's first and latest versions. The
 // camera last left is outlined and scrolled into view.
 export function CameraGrid({
   groups,
@@ -139,6 +139,7 @@ export function CameraGrid({
       <ul className="m-0 grid list-none grid-cols-1 gap-4 p-0">
         {groups.map((g) => {
           const indices = g.items.length > 1 ? [0, g.items.length - 1] : [0];
+          const layout = pairPreviewLayout(zoom, indices.length === 2);
           const isLast = g.key === lastKey;
           return (
             <li key={g.key} className="group relative">
@@ -159,10 +160,7 @@ export function CameraGrid({
                     </span>
                   </span>
                 </button>
-                <span
-                  className="grid grid-cols-1 gap-2"
-                  style={{ width: `${previewWidthPercent(zoom)}%` }}
-                >
+                <span className={`${layout.className} gap-2`} style={{ width: layout.width }}>
                   {indices.map((idx) => (
                     <GridStill
                       key={stillKey(g.items[idx])}
@@ -170,6 +168,7 @@ export function CameraGrid({
                       version={versionLabel(g.items[idx].still, idx)}
                       label={idx === 0 && indices.length > 1 ? "first" : "latest"}
                       camera={g.label}
+                      width={layout.frameWidth}
                       onOpen={() => onOpen(g.key)}
                       onBroken={onBroken}
                     />
@@ -191,6 +190,7 @@ function GridStill({
   version,
   label,
   camera,
+  width,
   onOpen,
   onBroken,
 }: {
@@ -198,6 +198,7 @@ function GridStill({
   version: string;
   label: string;
   camera: string;
+  width?: string;
   onOpen: () => void;
   onBroken: (item: BoardProgressStill) => void;
 }) {
@@ -208,6 +209,7 @@ function GridStill({
     // eslint-disable-next-line jsx-a11y/click-events-have-key-events, jsx-a11y/no-static-element-interactions
     <span
       onClick={onClick}
+      style={{ width }}
       className={`relative flex aspect-video items-center justify-center overflow-hidden bg-[#0a0a0a] ${
         selecting ? "cursor-pointer" : ""
       } ${selected ? stillSelectedClass : ""}`}

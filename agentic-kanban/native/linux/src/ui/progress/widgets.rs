@@ -6,7 +6,7 @@ use gtk4::prelude::*;
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
-use super::layout::PreviewFrame;
+use super::layout::{PreviewFrame, PreviewPair};
 use super::{selection::Selection, BoardProgressStill};
 
 pub struct ProgressWidgets {
@@ -55,8 +55,9 @@ pub struct ProgressWidgets {
     pub zoom_out_btn: gtk4::Button,
     pub zoom_in_btn: gtk4::Button,
     pub(crate) updating_zoom: Cell<bool>,
-    pub(super) grid_previews: RefCell<Vec<PreviewFrame>>,
-    pub(crate) detail_previews: [PreviewFrame; 3],
+    pub(super) grid_previews: RefCell<Vec<PreviewPair>>,
+    pub(super) stage_preview: PreviewFrame,
+    pub(super) compare_previews: PreviewPair,
     pub(crate) overlay_preview: PreviewFrame,
     // Compare mode.
     pub mode_row: gtk4::Box,
@@ -94,6 +95,17 @@ pub struct ProgressWidgets {
     /// Set while render code changes compare controls, so their handlers
     /// don't re-render.
     pub updating_compare: Cell<bool>,
+}
+
+impl ProgressWidgets {
+    pub(crate) fn resize_previews(&self, zoom: u8) {
+        self.stage_preview.set_zoom(zoom);
+        self.compare_previews.set_zoom(zoom);
+        self.overlay_preview.set_zoom(zoom);
+        for pair in self.grid_previews.borrow().iter() {
+            pair.set_zoom(zoom);
+        }
+    }
 }
 
 /// One side of a pair card: a 16:9 still box with a BEFORE/AFTER tag.

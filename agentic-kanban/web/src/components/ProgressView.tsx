@@ -488,9 +488,15 @@ export function ProgressView({
 
             <div className="flex flex-col items-start gap-5 xl:flex-row">
               <div className="w-full min-w-0 xl:flex-1">
-                <div style={{ width: `${previewWidthPercent(zoom)}%` }}>
+                <div
+                  style={{
+                    width:
+                      comparing && mode === "stacked" ? "100%" : `${previewWidthPercent(zoom)}%`,
+                  }}
+                >
                   {comparing ? (
                     <CompareStage
+                      zoom={zoom}
                       mode={mode}
                       a={aItem}
                       aName={aName}

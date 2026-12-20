@@ -26,25 +26,46 @@ export class ProgressPage {
     await expect(slider).toHaveValue(String(step));
   }
 
-  async expectScale(camera: string, ratio: number) {
-    const a = this.page.getByRole("img", { name: `${camera} (A: v1)`, exact: true });
+  async expectPairLayout(
+    camera: string,
+    ratio: number,
+    layout: "columns" | "stacked",
+    view: "overview" | "compare",
+  ) {
+    const name = view === "overview" ? `${camera} (v1)` : `${camera} (A: v1)`;
+    const a = this.page.getByRole("img", { name, exact: true });
     await expect(a).toBeVisible();
     await expect
       .poll(() =>
-        a.evaluate((image) => {
-          const first = image.parentElement!;
-          const second = first.nextElementSibling!;
-          const column = first.parentElement!.parentElement!.parentElement!;
-          const ap = first.getBoundingClientRect();
-          const bp = second.getBoundingClientRect();
-          return {
-            percent: Math.round((ap.width / column.getBoundingClientRect().width) * 100),
-            stacked: ap.bottom < bp.top && ap.left === bp.left && ap.width === bp.width,
-            overflows: column.scrollWidth > column.clientWidth,
-          };
-        }),
+        a.evaluate(
+          (image, { view, ratio }) => {
+            const first = image.parentElement!;
+            const second = first.nextElementSibling!;
+            const wrapper = first.parentElement!.parentElement!;
+            const column = view === "overview" ? wrapper : wrapper.parentElement!;
+            const { paddingLeft, paddingRight } = getComputedStyle(column);
+            const available =
+              column.clientWidth - parseFloat(paddingLeft) - parseFloat(paddingRight);
+            const ap = first.getBoundingClientRect();
+            const bp = second.getBoundingClientRect();
+            return {
+              // Half-width slots leave room for the inter-column gap.
+              scaled: Math.abs((ap.width / available) * 100 - ratio) < 1,
+              layout:
+                Math.abs(ap.width - bp.width) > 1
+                  ? "unequal"
+                  : ap.bottom < bp.top && ap.left === bp.left
+                    ? "stacked"
+                    : ap.right < bp.left && ap.top === bp.top
+                      ? "columns"
+                      : "overlap",
+              overflows: column.scrollWidth > column.clientWidth,
+            };
+          },
+          { view, ratio },
+        ),
       )
-      .toEqual({ percent: ratio, stacked: true, overflows: false });
+      .toEqual({ scaled: true, layout, overflows: false });
   }
 
   async cameraSidebarSize() {

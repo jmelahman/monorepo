@@ -17,11 +17,12 @@ mod progress {
     #[test]
     fn preview_zoom_scales_to_exactly_the_available_width() {
         let widths = (0..THUMB_ZOOM_STEPS)
-            .map(|step| preview_width(1237, step))
+            .map(|step| preview_width(1237, step, false))
             .collect::<Vec<_>>();
         assert_eq!(widths, [494, 680, 865, 1051, 1237]);
-        assert_eq!(preview_width(220, 99), 220);
-        assert_eq!(preview_width(0, DEFAULT_THUMB_ZOOM), 0);
+        assert_eq!(preview_width(600, 0, true), preview_width(1200, 0, false));
+        assert_eq!(preview_width(220, 99, false), 220);
+        assert_eq!(preview_width(0, DEFAULT_THUMB_ZOOM, false), 0);
         assert_eq!(clamp_thumb_zoom(-1), 0);
         assert_eq!(clamp_thumb_zoom(99), THUMB_ZOOM_STEPS - 1);
     }

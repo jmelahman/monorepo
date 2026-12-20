@@ -20,6 +20,17 @@ export function previewWidthPercent(step: number): number {
   return 40 + 15 * clampZoom(step);
 }
 
+// A pair uses two equal layout slots at the minimum scale. Double the
+// percentage within each half-width slot to keep each still at ~40%.
+export function pairPreviewLayout(zoom: number, paired = true) {
+  const columns = zoom === 0 && paired;
+  return {
+    className: columns ? "grid grid-cols-2" : "grid grid-cols-1",
+    width: columns ? "100%" : `${previewWidthPercent(zoom)}%`,
+    frameWidth: columns ? `${2 * previewWidthPercent(zoom)}%` : undefined,
+  };
+}
+
 export type DiffStyle = "abs" | "tint";
 
 // The diff is computed at most at this many pixels: a 4K still (8.3 MP) is

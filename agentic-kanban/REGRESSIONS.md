@@ -165,9 +165,11 @@ is internal and kept out of the published `docs/` site.
 - Measure scale against the space left for the preview, not against a fixed
   pixel cap or the still's intrinsic size. At 100% both frames must fill
   their column without forcing the column to grow.
-- Stack the before/after preview frames. Keep the sidebar and filmstrip
-  outside the scaled layout. In GTK, measure the preview height from its
-  allocated width and resize in place rather than rebuilding the cards.
+- Stack the before/after preview frames except at the smallest scale, where
+  pairs use two side-by-side columns. A single still needs no second column.
+  Keep the sidebar and filmstrip outside the scaled layout. In GTK, measure
+  preview height from the allocated width and reflow and resize in place
+  rather than rebuilding the cards.
 
 ### Bulk progress deletion must work from the highest index down
 

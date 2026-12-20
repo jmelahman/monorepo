@@ -5,7 +5,7 @@ use gtk4::prelude::*;
 use gtk4::{gdk, glib};
 use std::rc::Rc;
 
-use super::layout::{FILM_THUMB_SIZE, SIDEBAR_THUMB_SIZE};
+use super::layout::{PreviewPair, FILM_THUMB_SIZE, SIDEBAR_THUMB_SIZE};
 use super::model::{plural, thumb_key};
 use super::widgets::{pair_side, sidebar_row};
 use super::{
@@ -165,14 +165,7 @@ impl StudioWindow {
         }
         p.zoom.set(zoom);
 
-        for frame in p
-            .detail_previews
-            .iter()
-            .chain(p.grid_previews.borrow().iter())
-        {
-            frame.set_zoom(zoom);
-        }
-        p.overlay_preview.set_zoom(zoom);
+        p.resize_previews(zoom);
 
         let mut st = self.state.borrow_mut();
         st.config.progress_thumb_zoom = Some(zoom);
@@ -195,7 +188,7 @@ impl StudioWindow {
         }
 
         let zoom = self.progress.zoom.get();
-        let mut previews = Vec::with_capacity(pairs.len() * 2);
+        let mut previews = Vec::with_capacity(pairs.len());
         for pair in &pairs {
             let card = gtk4::Box::builder()
                 .orientation(gtk4::Orientation::Vertical)
@@ -228,6 +221,7 @@ impl StudioWindow {
                 .orientation(gtk4::Orientation::Vertical)
                 .spacing(8)
                 .build();
+            let mut frames = Vec::with_capacity(2);
             let stills = pair.before.iter().map(|item| ("FIRST", item));
             for (tag, item) in stills.chain([("LATEST", &pair.after)]) {
                 let (row, picture, frame, overlay) = pair_side(tag, item, zoom);
@@ -253,7 +247,7 @@ impl StudioWindow {
                 picture.add_controller(click);
                 let path = attachment_path(item.board_id, &item.slug, item.index);
                 self.load_image_into_picture(&path, &picture, None);
-                previews.push(frame);
+                frames.push(frame);
                 sides.append(&row);
             }
 
@@ -272,6 +266,9 @@ impl StudioWindow {
             card.append(&btn);
             card.append(&sides);
             self.progress.pairs_box.append(&card);
+            let preview = PreviewPair { row: sides, frames };
+            preview.set_zoom(zoom);
+            previews.push(preview);
         }
         *self.progress.grid_previews.borrow_mut() = previews;
     }

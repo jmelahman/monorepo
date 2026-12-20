@@ -5,7 +5,7 @@ use gtk4::prelude::*;
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
-use super::super::layout::PreviewFrame;
+use super::super::layout::{PreviewFrame, PreviewPair};
 use super::super::selection::Selection;
 use super::super::{PairCache, ProgressWidgets, DEFAULT_THUMB_ZOOM, THUMB_ZOOM_STEPS};
 use super::{
@@ -23,7 +23,7 @@ pub fn build_progress_page() -> ProgressWidgets {
         .css_classes(["pane-progress"])
         .build();
 
-    // Overview: every camera's stacked pair at once.
+    // Overview: every camera's preview pair at once.
     let grid_content = gtk4::Box::builder()
         .orientation(gtk4::Orientation::Vertical)
         .spacing(16)
@@ -535,7 +535,11 @@ pub fn build_progress_page() -> ProgressWidgets {
         zoom_in_btn,
         updating_zoom: Cell::new(false),
         grid_previews: RefCell::new(Vec::new()),
-        detail_previews: [stage, side_a, side_b],
+        stage_preview: stage,
+        compare_previews: PreviewPair {
+            row: side_row,
+            frames: vec![side_a, side_b],
+        },
         overlay_preview,
         mode_row,
         mode_btns,
