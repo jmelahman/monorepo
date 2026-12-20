@@ -47,7 +47,6 @@ export function StudioOverview({
   waitingSlugs,
   selectedTicketId,
   onSelectTicket,
-  onNewTicket,
 }: {
   boards: Board[];
   director: Board | null;
@@ -56,7 +55,6 @@ export function StudioOverview({
   waitingSlugs: ReadonlySet<string>;
   selectedTicketId: number | null;
   onSelectTicket: (boardId: number, ticketId: number, opts?: { tab?: "info" | "agent" }) => void;
-  onNewTicket?: () => void;
 }) {
   const [localProject, setLocalProject] = useState<string>("all");
   const selectedProject = controlledProject ?? localProject;
@@ -120,15 +118,6 @@ export function StudioOverview({
             </button>
           );
         })}
-        {onNewTicket && (
-          <button
-            type="button"
-            onClick={onNewTicket}
-            className="ml-auto shrink-0 border border-border-strong px-2.5 py-1 font-mono text-[12px] text-fg hover:border-accent-500 hover:bg-surface-2"
-          >
-            New ticket
-          </button>
-        )}
       </div>
 
       <div className="flex-1 overflow-y-auto pb-4 pt-2">

@@ -86,9 +86,6 @@ export const ticketsApi = {
   archiveTicket: (id: number) => request<void>(`/api/tickets/${id}/archive`, { method: "POST" }),
   archiveColumnTickets: (columnId: number) =>
     request<void>(`/api/columns/${columnId}/archive-all`, { method: "POST" }),
-  unarchiveTicket: (id: number) =>
-    request<void>(`/api/tickets/${id}/unarchive`, { method: "POST" }),
-  listArchivedTickets: (boardId: number) => request<Ticket[]>(`/api/boards/${boardId}/archived`),
   boardProgress: (boardId: number, caption?: string) =>
     request<ProgressStill[]>(
       `/api/boards/${boardId}/progress${caption ? `?caption=${encodeURIComponent(caption)}` : ""}`,
@@ -117,7 +114,4 @@ export const ticketsApi = {
       method: "POST",
       body: JSON.stringify(input),
     }),
-  deleteTicket: (id: number) => request<void>(`/api/tickets/${id}`, { method: "DELETE" }),
-  deleteAllArchived: (boardId: number) =>
-    request<void>(`/api/boards/${boardId}/archived`, { method: "DELETE" }),
 };

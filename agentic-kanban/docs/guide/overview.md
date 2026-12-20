@@ -11,7 +11,7 @@ The top bar's queue chip opens the stalled worker's ticket (or the first waiting
 
 ## Boards, tickets, and archives
 
-Press **B** for **New board** (name, repository path and optional project directory), as on native. Editing, env vars and deleting a board are CLI-only: `kanban board update`, `kanban env` and `kanban board delete`. On the Board view, press **N** for a new ticket; the Board view has no header strip or **New ticket** button, as on native. The phone ticket list has a **New ticket** action.
+Press **B** for **New board** (name, repository path and optional project directory), as on native. Editing, env vars and deleting a board are CLI-only: `kanban board update`, `kanban env` and `kanban board delete`. See [Creating and archiving tickets](/guide/studio-tickets) for Studio shortcuts and the phone’s **New ticket** action.
 
 ## On a phone
 

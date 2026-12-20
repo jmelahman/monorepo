@@ -62,27 +62,25 @@ export class PhonePage {
 
 export class PhoneNewTicketModal {
   readonly root: Locator;
-  readonly boardSelect: Locator;
   readonly titleInput: Locator;
   readonly submit: Locator;
 
   constructor(readonly page: Page) {
-    this.root = page.getByRole("dialog");
-    this.boardSelect = this.root.getByRole("combobox", { name: "Board" });
-    this.titleInput = this.root.getByRole("textbox").first();
+    this.root = page.getByRole("dialog", { name: "New ticket" });
+    this.titleInput = this.root.getByRole("textbox", { name: "Title" });
     this.submit = this.root.getByRole("button", { name: /^create/i });
   }
 
   async expectOpen() {
-    await expect(this.root).toBeVisible();
+    await expect(this.titleInput).toBeFocused();
+    await expect(this.root.locator("input, select, textarea")).toHaveCount(1);
   }
 
   async expectClosed() {
     await expect(this.root).toBeHidden();
   }
 
-  async create(boardId: number, title: string) {
-    await this.boardSelect.selectOption(String(boardId));
+  async create(title: string) {
     await this.titleInput.fill(title);
     await this.submit.click();
     await this.expectClosed();

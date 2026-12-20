@@ -50,6 +50,15 @@ export function projectBoardsFor(
   return boards;
 }
 
+// Match native's creation target independently of which ticket is open.
+export function newTicketBoardFor(
+  projects: Board[],
+  director: Board | null,
+  selectedProject?: string,
+): Board | null {
+  return projects.find((b) => String(b.id) === selectedProject) ?? director ?? projects[0] ?? null;
+}
+
 export function projectLabel(board: Board, director: Board | null): string {
   if (director && director.project_dir === "" && board.project_dir) {
     return board.project_dir;

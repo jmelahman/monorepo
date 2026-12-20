@@ -29,6 +29,20 @@ export function columnRank(name: string): number {
 }
 
 export type MergeableColumn = Pick<Column, "id" | "name" | "position">;
+
+// Match native: earliest non-Untriaged column by position, or the first
+// column when there is no other choice.
+export function defaultTicketColumn(
+  columns: readonly MergeableColumn[],
+): MergeableColumn | undefined {
+  let first: MergeableColumn | undefined;
+  for (const column of columns) {
+    if (column.name.trim().toLowerCase() === "untriaged") continue;
+    if (!first || column.position < first.position) first = column;
+  }
+  return first ?? columns[0];
+}
+
 export type MergeableTicket = Pick<Ticket, "id" | "column_id" | "position" | "archived_at">;
 
 export type MergeableBoardState<T extends MergeableTicket = Ticket> = {

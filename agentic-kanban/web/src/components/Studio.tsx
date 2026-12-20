@@ -15,10 +15,12 @@ import {
   type MainView,
 } from "./studio/shell";
 import type { BoardTicketFilters } from "./studio/boardFilter";
+import { defaultTicketColumn } from "./studio/boardColumns";
 import { StudioBoard } from "./studio/StudioBoard";
 import { TicketPane } from "./studio/TicketView";
 import {
   directorBoard,
+  newTicketBoardFor,
   directors,
   projectBoardsFor,
   projectLabel,
@@ -141,8 +143,16 @@ function DesktopStudio({
   const inbox = useMemo(() => inboxQ.data ?? [], [inboxQ.data]);
   const waitingSlugs = useMemo(() => new Set(inbox.map((q) => q.slug)), [inbox]);
 
+  const newTicketBoard = newTicketBoardFor(projectBoards, director, selectedProject);
+  // A monorepo director can be the target even when only its projects are
+  // shown. Load that board's state on demand, without a second query for
+  // projects whose state we already observe.
+  const structureBoards =
+    newTicketOpen && newTicketBoard && !projectBoards.includes(newTicketBoard)
+      ? [...projectBoards, newTicketBoard]
+      : projectBoards;
   const structures = useQueries({
-    queries: projectBoards.map((b) => ({
+    queries: structureBoards.map((b) => ({
       queryKey: queryKeys.board(b.id),
       queryFn: () => fetchBoardStructure(b.id),
     })),
@@ -235,7 +245,7 @@ function DesktopStudio({
     { enabled: hasDirector },
   );
   useShortcut("studio.mainView", () => setMainView(mainView === "board" ? "ticket" : "board"));
-  useShortcut("ticket.create", () => setNewTicketOpen(true), { enabled: mainView === "board" });
+  useShortcut("ticket.create", () => setNewTicketOpen(true));
 
   // A ticket on a board that's gone stays closed.
   const shown = active && boards.some((b) => b.id === active.boardId) ? active : null;
@@ -275,12 +285,8 @@ function DesktopStudio({
     return () => window.removeEventListener("keydown", onKey);
   }, [mainView, shown, isFullscreen]);
 
-  const newTicketBoardId =
-    selectedProject &&
-    selectedProject !== "all" &&
-    projectBoards.some((b) => String(b.id) === selectedProject)
-      ? Number(selectedProject)
-      : (projectBoards[0]?.id ?? director?.id ?? null);
+  const newTicketColumns =
+    structures[structureBoards.findIndex((b) => b.id === newTicketBoard?.id)]?.data?.columns ?? [];
 
   return (
     <div className="flex h-full min-w-0 flex-col bg-bg">
@@ -346,7 +352,6 @@ function DesktopStudio({
                   waitingSlugs={waitingSlugs}
                   selectedTicketId={shown?.ticketId ?? null}
                   onSelectTicket={selectTicket}
-                  onNewTicket={() => setNewTicketOpen(true)}
                 />
               </nav>
               <section aria-label="Ticket" className="flex min-h-0 min-w-0 flex-1 flex-col bg-bg">
@@ -390,7 +395,8 @@ function DesktopStudio({
       )}
       {newTicketOpen && (
         <NewTicketModal
-          defaultBoardId={newTicketBoardId}
+          boardId={newTicketBoard?.id ?? null}
+          columnId={defaultTicketColumn(newTicketColumns)?.id ?? null}
           onClose={() => setNewTicketOpen(false)}
           onCreated={(ticketId, boardId) => selectTicket(boardId, ticketId)}
         />

@@ -23,13 +23,6 @@ export function useBoardSubscription(
     return subscribeBoard(boardId, {
       onEvent: (type, data) => {
         applyBoardEvent(boardId, type, data, () => qc.invalidateQueries({ queryKey: key }));
-        if (
-          type === "ticket_archived" ||
-          type === "ticket_unarchived" ||
-          type === "ticket_deleted"
-        ) {
-          qc.invalidateQueries({ queryKey: queryKeys.archived(boardId) });
-        }
         if (type === "board_updated") {
           qc.invalidateQueries({ queryKey: queryKeys.boards });
           qc.invalidateQueries({ queryKey: queryKeys.progress(boardId) });

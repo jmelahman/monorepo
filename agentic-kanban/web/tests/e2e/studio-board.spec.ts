@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { api, type Board } from "./fixtures/api";
 import { createDirectorRepo, standInDirector } from "./fixtures/director";
 import { git } from "./fixtures/repo";
-import { mountRootFromConfig } from "./fixtures/seed";
+import { mountRootFromConfig, test as seedTest } from "./fixtures/seed";
 import { StudioPage } from "./pages/StudioPage";
 
 // Board view: merges columns by name across visible project boards in
@@ -162,6 +162,62 @@ test.describe("Studio board view", () => {
     await expect(ticketPane).toContainText("Alpha active work");
   });
 
+  test("N creates in the selected project, and A archives the open ticket", async ({
+    page,
+    projects: { director, alpha },
+  }) => {
+    await standInDirector(page, director.id);
+    const studio = new StudioPage(page);
+    await studio.goto(director.id);
+    await expect(studio.overview).toBeVisible();
+    await expect(studio.newTicketButton).toHaveCount(0);
+    await studio.topBar.selectProject(String(alpha.id));
+
+    await studio.openNewTicketByKey();
+    await studio.newTicketModal.expectTitleOnly();
+    const title = "Create in the selected project";
+    await studio.newTicketModal.create(`  ${title}  `);
+    await expect(studio.ticketPane.root).toContainText(title);
+    const state = await api.boardState(alpha.id);
+    const backlog = state.columns.find((column) => column.name === "Backlog");
+    expect(state.tickets).toContainEqual(
+      expect.objectContaining({
+        title,
+        column_id: backlog!.id,
+      }),
+    );
+
+    await studio.topBar.boardSwitch.click();
+    await studio.ticketSidebar.expectOpen(title);
+    await studio.expectBoardTicket(title, true);
+    await studio.ticketPane.archiveByKey();
+    await studio.ticketSidebar.expectClosed();
+    await studio.expectBoardTicket(title, false);
+  });
+
+  test("N creates on the director board when all projects are selected", async ({
+    page,
+    projects: { director },
+  }) => {
+    await standInDirector(page, director.id);
+    const studio = new StudioPage(page);
+    await studio.goto(director.id);
+    await studio.topBar.boardSwitch.click();
+    await studio.topBar.selectProject("all");
+
+    const title = "Create on the director board";
+    await studio.openNewTicketByKey();
+    await studio.newTicketModal.create(title);
+    await studio.ticketSidebar.expectOpen(title);
+    const state = await api.boardState(director.id);
+    expect(state.tickets).toContainEqual(
+      expect.objectContaining({
+        title,
+        column_id: state.columns.find((column) => column.name === "Backlog")!.id,
+      }),
+    );
+  });
+
   test("closes the ticket sidebar with Close and Escape, but not from a terminal or fullscreen Escape", async ({
     page,
     projects: { director },
@@ -203,4 +259,19 @@ test.describe("Studio board view", () => {
     await studio.director.expectFullscreen(false);
     await studio.ticketSidebar.expectOpen("Alpha active work");
   });
+});
+
+seedTest("N creates on the first board when there is no director", async ({ page, seed }) => {
+  const studio = new StudioPage(page);
+  await studio.goto();
+  await expect(studio.overview).toContainText(seed.ticket.title);
+
+  const title = "Create without a director";
+  await studio.openNewTicketByKey();
+  await studio.newTicketModal.create(title);
+  await expect(studio.ticketPane.root).toContainText(title);
+  const state = await api.boardState(seed.board.id);
+  expect(state.tickets).toContainEqual(
+    expect.objectContaining({ title, column_id: state.columns[0].id }),
+  );
 });

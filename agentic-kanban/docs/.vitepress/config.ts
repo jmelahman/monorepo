@@ -42,6 +42,7 @@ export default defineConfig({
             { text: 'Quickstart', link: '/guide/quickstart' },
             { text: 'Configuration', link: '/guide/configuration' },
             { text: 'Overview', link: '/guide/overview' },
+            { text: 'Creating and archiving tickets', link: '/guide/studio-tickets' },
             { text: 'Command palette', link: '/guide/board-search' },
             { text: 'Director', link: '/guide/director' },
             { text: 'Staff agents', link: '/guide/staff-agents' },

@@ -30,10 +30,11 @@ test.describe("Phone / ticket list", () => {
     await phone.setViewport(375, 812);
     await phone.goto();
     await phone.openTickets();
+    await expect(phone.ticketRow(seed.ticket.id)).toBeVisible();
 
     await phone.newTicketButton.click();
     await phone.newTicketModal.expectOpen();
-    await phone.newTicketModal.create(seed.board.id, "from mobile list");
+    await phone.newTicketModal.create("from mobile list");
 
     await expect(phone.ticketPane).toBeVisible();
     await expect(phone.ticketPane).toContainText("from mobile list");

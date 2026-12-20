@@ -50,6 +50,7 @@ export class StudioPage {
   readonly ticketSidebar: TicketSidebar;
   readonly ticketPane: TicketPane;
   readonly newTicketButton: Locator;
+  readonly newTicketModal: NewTicketModal;
 
   constructor(readonly page: Page) {
     this.director = new DirectorPane(page);
@@ -59,13 +60,19 @@ export class StudioPage {
     this.boardHeader = this.boardView.locator("xpath=preceding-sibling::*");
     this.ticketSidebar = new TicketSidebar(page);
     this.ticketPane = new TicketPane(page);
+    this.newTicketModal = new NewTicketModal(page);
     this.newTicketButton = page.getByRole("button", { name: "New ticket", exact: true });
   }
 
-  async goto(directorBoardId: number) {
-    await primeStudio(this.page, directorBoardId);
+  async goto(directorBoardId?: number) {
+    if (directorBoardId != null) await primeStudio(this.page, directorBoardId);
     await this.page.goto("/");
-    await expect(this.director.root).toBeVisible();
+    if (directorBoardId != null) await expect(this.director.root).toBeVisible();
+  }
+
+  async openNewTicketByKey() {
+    await this.page.keyboard.press("n");
+    await expect(this.newTicketModal.title).toBeFocused();
   }
 
   overviewTicket(title: string) {
@@ -120,6 +127,32 @@ export class TicketPane {
 
   async archiveByKey() {
     await this.page.keyboard.press("a");
+  }
+}
+
+class NewTicketModal {
+  readonly root: Locator;
+  readonly title: Locator;
+  readonly submit: Locator;
+
+  constructor(page: Page) {
+    this.root = page.getByRole("dialog", { name: "New ticket" });
+    this.title = this.root.getByRole("textbox", { name: "Title" });
+    this.submit = this.root.getByRole("button", { name: "Create", exact: true });
+  }
+
+  async expectTitleOnly() {
+    await expect(this.title).toHaveAttribute("placeholder", "ticket title");
+    await expect(this.root.locator("input, select, textarea")).toHaveCount(1);
+    await expect(this.submit).toBeDisabled();
+    await this.title.fill("   ");
+    await expect(this.submit).toBeDisabled();
+  }
+
+  async create(title: string) {
+    await this.title.fill(title);
+    await this.submit.click();
+    await expect(this.root).toBeHidden();
   }
 }
 

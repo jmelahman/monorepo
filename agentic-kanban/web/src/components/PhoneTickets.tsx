@@ -1,6 +1,11 @@
+import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import type { Board } from "@/api/client";
+import { queryKeys } from "@/api/keys";
+import { fetchBoardStructure } from "@/store";
 import { NewTicketModal } from "./NewTicketModal";
+import { defaultTicketColumn } from "./studio/boardColumns";
+import { newTicketBoardFor } from "./studioHelpers";
 import { StudioOverview } from "./StudioOverview";
 
 // PhoneTickets is the phone's ticket list: project tabs and ticket rows from
@@ -20,6 +25,13 @@ export function PhoneTickets({
   onSelectTicket: (boardId: number, ticketId: number) => void;
 }) {
   const [newTicketOpen, setNewTicketOpen] = useState(false);
+  const [selectedProject, setSelectedProject] = useState("all");
+  const targetBoardId = newTicketBoardFor(boards, director, selectedProject)?.id ?? null;
+  const target = useQuery({
+    queryKey: queryKeys.board(targetBoardId ?? 0),
+    queryFn: () => fetchBoardStructure(targetBoardId!),
+    enabled: newTicketOpen && targetBoardId != null,
+  });
 
   return (
     <div className="flex h-full min-h-0 flex-col bg-bg">
@@ -45,6 +57,8 @@ export function PhoneTickets({
         <StudioOverview
           boards={boards}
           director={director}
+          selectedProject={selectedProject}
+          onSelectProject={setSelectedProject}
           waitingSlugs={waitingSlugs}
           selectedTicketId={null}
           onSelectTicket={(boardId, ticketId) => onSelectTicket(boardId, ticketId)}
@@ -52,7 +66,8 @@ export function PhoneTickets({
       </div>
       {newTicketOpen && (
         <NewTicketModal
-          defaultBoardId={boards[0]?.id ?? null}
+          boardId={targetBoardId}
+          columnId={defaultTicketColumn(target.data?.columns ?? [])?.id ?? null}
           onClose={() => setNewTicketOpen(false)}
           onCreated={(ticketId, boardId) => onSelectTicket(boardId, ticketId)}
         />

@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import {
   columnRank,
+  defaultTicketColumn,
   mergeColumns,
   type MergeableBoardState,
   type MergeableTicket,
@@ -48,6 +49,23 @@ describe("columnRank", () => {
     expect(columnRank("Blocked")).toBe(5);
     expect(columnRank("Waiting")).toBe(5);
     expect(columnRank("Done")).toBe(6);
+  });
+});
+
+describe("defaultTicketColumn", () => {
+  test("skips Untriaged and picks the earliest position, not the first array entry", () => {
+    const columns = [
+      { id: 1, name: "Review", position: 3 },
+      { id: 2, name: " uNTRIAGED ", position: 1 },
+      { id: 3, name: "Backlog", position: 2 },
+    ];
+    expect(defaultTicketColumn(columns)).toBe(columns[2]);
+  });
+
+  test("falls back to the first column when only Untriaged is available", () => {
+    const only = { id: 42, name: "Untriaged", position: 0 };
+    expect(defaultTicketColumn([only])).toBe(only);
+    expect(defaultTicketColumn([])).toBeUndefined();
   });
 });
 
