@@ -1,4 +1,4 @@
-// Pure derivations behind the Insights page: the five headline numbers and
+// Pure derivations behind the Insights page: the four headline numbers and
 // the data of its five charts. Mirrors native/linux/src/ui/insights/view_model.rs;
 // both are tested against native/linux/tests/fixtures/insights-redesign.json so
 // ordering, colors, rounding and legend text stay identical.
@@ -9,7 +9,12 @@ export const UNKNOWN = "Unknown";
 export const PALETTE = ["#5b8def", "#f2a541", "#3fb68b", "#c774e8", "#e5646e", "#46b8d0"];
 export const MIXED_COLOR = "#8a8a93";
 export const UNKNOWN_COLOR = "#4a4a52";
-export const REVIEW_COLORS = ["#3fb68b", "#f2a541", "#e5646e"];
+export const REVIEW_COLORS: Record<string, string> = {
+  LGTM: "#3fb68b",
+  "Changes needed": "#f2a541",
+  "Timed out": "#c774e8",
+  Error: "#e5646e",
+};
 /** Below this width KPIs wrap and charts stack in reading order. */
 export const NARROW_WIDTH = 900;
 
@@ -66,14 +71,13 @@ function lowerIsBetter(p: number | undefined, n: number, good: number, bad: numb
   return "neutral";
 }
 
-/** The five headline numbers, left to right. */
+/** The four headline numbers, left to right. */
 export function kpis(r: InsightsReport): Kpi[] {
   const t = r.throughput;
   const e = r.efficiency;
-  const q = r.quality_loop;
-  const cycle = t.median_ready_to_done_seconds ?? undefined;
+  const cycle = t.median_doing_to_done_seconds ?? undefined;
   let cycleTone: Tone = "neutral";
-  if (cycle !== undefined && t.ready_to_done_tickets >= MIN_TONED_SAMPLE) {
+  if (cycle !== undefined && t.doing_to_done_tickets >= MIN_TONED_SAMPLE) {
     if (cycle <= 1800) cycleTone = "good";
     else if (cycle > 3600) cycleTone = "bad";
   }
@@ -83,14 +87,13 @@ export function kpis(r: InsightsReport): Kpi[] {
     if (lgtm >= 70) lgtmTone = "good";
     else if (lgtm < 50) lgtmTone = "bad";
   }
-  const errors = percent(q.auto_review_errors, q.auto_review_rounds);
   const timeouts = percent(e.timeout_tickets, e.landed_tickets);
   return [
     { label: "Done", value: String(t.done_tickets), caption: "tickets", tone: "neutral" },
     {
-      label: "Ready → Done",
+      label: "Doing → Done",
       value: cycle === undefined ? "—" : formatHumanDuration(cycle),
-      caption: `median · n=${t.ready_to_done_tickets}`,
+      caption: `median · n=${t.doing_to_done_tickets}`,
       tone: cycleTone,
     },
     {
@@ -98,12 +101,6 @@ export function kpis(r: InsightsReport): Kpi[] {
       value: percentText(lgtm),
       caption: `${e.first_pass_lgtm_tickets}/${e.landed_tickets} landed`,
       tone: lgtmTone,
-    },
-    {
-      label: "Review errors",
-      value: percentText(errors),
-      caption: `${q.auto_review_errors}/${q.auto_review_rounds} rounds`,
-      tone: lowerIsBetter(errors, q.auto_review_rounds, 5, 10),
     },
     {
       label: "Timed out",
@@ -116,14 +113,19 @@ export function kpis(r: InsightsReport): Kpi[] {
 
 type Row = { bucket: string; harness: string; model: string; count: number };
 type Bucket = { start: string; total: number; partial: boolean };
-type Reconciled = { bucket: "day" | "week"; buckets: Bucket[]; rows: Row[] };
+type Reconciled = {
+  bucket: "day" | "week";
+  buckets: Bucket[];
+  rows: Row[];
+  unattributed: number;
+};
 
 const byString = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
 
 /**
- * Breakdown rows assigned to their bucket. Each bucket's shortfall against
- * the Done total is added as Unknown/Unknown so both charts always sum to
- * the headline Done.
+ * Breakdown rows assigned to their bucket. The server leaves out Done
+ * tickets it cannot attribute to a harness, so each bucket's total is what
+ * its rows add up to and `unattributed` counts the rest.
  */
 function reconcile(r: InsightsReport): Reconciled {
   const t = r.throughput;
@@ -171,14 +173,13 @@ function reconcile(r: InsightsReport): Reconciled {
       count: row.count,
     });
   }
+  let unattributed = 0;
   buckets.forEach((b, i) => {
     const sum = sums[i] ?? 0;
-    if (sum < b.total) {
-      rows.push({ bucket: b.start, harness: UNKNOWN, model: UNKNOWN, count: b.total - sum });
-    }
-    b.total = Math.max(b.total, sum);
+    unattributed += Math.max(0, b.total - sum);
+    b.total = sum;
   });
-  return { bucket: weekly ? "week" : "day", buckets, rows };
+  return { bucket: weekly ? "week" : "day", buckets, rows, unattributed };
 }
 
 function countsBy(rows: Row[], pick: (r: Row) => string): Map<string, number> {
@@ -225,6 +226,11 @@ function donut(counts: Map<string, number>, label: (id: string) => string): Donu
       };
     });
   return { total, slices };
+}
+
+/** Done tickets left out of the harness charts for lack of a known harness. */
+export function unattributedDone(r: InsightsReport): number {
+  return reconcile(r).unattributed;
 }
 
 /** Done by worker harness. */
@@ -290,7 +296,6 @@ export function stages(r: InsightsReport): Stage[] {
   const e = r.efficiency;
   return (
     [
-      ["Ready → Doing", e.median_ready_to_doing_seconds, e.ready_to_doing_tickets],
       ["Doing → Review", e.median_doing_to_review_seconds, e.doing_to_review_tickets],
       ["Review → Done", e.median_review_to_done_seconds, e.review_to_done_tickets],
     ] as const
@@ -303,10 +308,13 @@ export function stages(r: InsightsReport): Stage[] {
 
 export type Review = {
   caption: string;
-  segments: { label: string; count: number; text: string }[];
+  segments: { label: string; count: number; text: string; color: string }[];
 };
 
-/** Auto-review round outcomes as one 100% bar; null without rounds. */
+/**
+ * Auto-review round outcomes as one 100% bar, timeouts apart from other
+ * errors, leaving out outcomes with no rounds; null without rounds.
+ */
 export function review(r: InsightsReport): Review | null {
   const q = r.quality_loop;
   if (q.auto_review_rounds <= 0) return null;
@@ -316,13 +324,17 @@ export function review(r: InsightsReport): Review | null {
       [
         ["LGTM", q.auto_review_lgtm],
         ["Changes needed", q.auto_review_changes_needed],
-        ["Error", q.auto_review_errors],
+        ["Timed out", q.auto_review_timeouts],
+        ["Error", Math.max(0, q.auto_review_errors - q.auto_review_timeouts)],
       ] as const
-    ).map(([label, count]) => ({
-      label,
-      count,
-      text: `${label} ${count} · ${percentText(percent(count, q.auto_review_rounds))}`,
-    })),
+    )
+      .filter(([, count]) => count > 0)
+      .map(([label, count]) => ({
+        label,
+        count,
+        text: `${label} ${count} · ${percentText(percent(count, q.auto_review_rounds))}`,
+        color: REVIEW_COLORS[label] ?? "",
+      })),
   };
 }
 
@@ -374,7 +386,7 @@ export function quota(r: InsightsReport): Quota[] {
 
 /** KPI and chart columns for a width in CSS px. */
 export function layoutColumns(width: number): { kpi: number; chart: number } {
-  return width >= NARROW_WIDTH ? { kpi: 5, chart: 2 } : { kpi: 2, chart: 1 };
+  return width >= NARROW_WIDTH ? { kpi: 4, chart: 2 } : { kpi: 2, chart: 1 };
 }
 
 /** Nothing finished, reviewed, landed or reported: show one message. */

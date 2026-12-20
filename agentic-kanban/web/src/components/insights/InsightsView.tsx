@@ -16,10 +16,10 @@ import {
   modelSplitAvailable,
   PALETTE,
   quota,
-  REVIEW_COLORS,
   reportIsEmpty,
   review,
   stages,
+  unattributedDone,
   toneStatus,
 } from "./insightsModel";
 
@@ -318,10 +318,15 @@ function HarnessCard({ data }: { data: InsightsReport }) {
   if (byHarness.total === 0) return null;
   const canSplit = modelSplitAvailable(data);
   const shown = canSplit && split === "model" ? modelDonut(data) : byHarness;
+  const unattributed = unattributedDone(data);
   return (
     <Card
       title={canSplit && split === "model" ? "Done by model" : "Done by harness"}
-      note="workload share"
+      note={
+        unattributed > 0
+          ? `workload share · ${unattributed} without a harness left out`
+          : "workload share"
+      }
     >
       {canSplit && (
         <fieldset className="flex justify-end gap-0 text-xs">
@@ -498,7 +503,7 @@ function ReviewCard({ data }: { data: InsightsReport }) {
   const total = r.segments.reduce((a, s) => a + s.count, 0);
   const widths = r.segments.map((s) => (total > 0 ? (100 * s.count) / total : 0));
   const lefts = starts(widths);
-  const entries = r.segments.map((s, i) => ({ text: s.text, color: REVIEW_COLORS[i] ?? "" }));
+  const entries = r.segments.map((s) => ({ text: s.text, color: s.color }));
   return (
     <Card title="Auto-review outcomes" note={r.caption}>
       <Figure label={[r.caption, ...entries.map((e) => e.text)].join("\n")} height={34}>
@@ -513,7 +518,7 @@ function ReviewCard({ data }: { data: InsightsReport }) {
               y={5}
               width={`${Math.max(0, w - 0.2)}%`}
               height={24}
-              fill={REVIEW_COLORS[i]}
+              fill={s.color}
             >
               <title>{s.text}</title>
             </rect>

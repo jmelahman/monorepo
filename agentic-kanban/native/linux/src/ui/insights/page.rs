@@ -1,7 +1,7 @@
 use super::formatting::{empty_report_text, window_scope_text};
 use super::view_model::{
     daily, harness_colors, harness_donut, kpis, model_donut, model_split_available, quota,
-    report_is_empty, review, stages, Donut, Kpi, NARROW_WIDTH, PALETTE,
+    report_is_empty, review, stages, unattributed_done, Donut, Kpi, NARROW_WIDTH, PALETTE,
 };
 use super::{insights_window_index, DEFAULT_INSIGHTS_HOURS, INSIGHTS_WINDOWS};
 use crate::api::{harness_short_label, InsightsResponse};
@@ -99,8 +99,8 @@ pub fn build_insights_page() -> InsightsWidgets {
 
     let kpi_flow = gtk4::FlowBox::builder()
         .homogeneous(true)
-        .min_children_per_line(5)
-        .max_children_per_line(5)
+        .min_children_per_line(4)
+        .max_children_per_line(4)
         .column_spacing(10)
         .row_spacing(10)
         .selection_mode(gtk4::SelectionMode::None)
@@ -302,7 +302,13 @@ fn harness_card(resp: &InsightsResponse) -> Option<gtk4::Box> {
     if by_harness.total == 0 {
         return None;
     }
-    let (card, body) = chart_card("Done by harness", Some("workload share"));
+    let unattributed = unattributed_done(resp);
+    let note = if unattributed > 0 {
+        format!("workload share · {unattributed} without a harness left out")
+    } else {
+        "workload share".to_string()
+    };
+    let (card, body) = chart_card("Done by harness", Some(&note));
     let holder = gtk4::Box::new(gtk4::Orientation::Vertical, 6);
     let show = {
         let holder = holder.clone();
@@ -430,8 +436,6 @@ fn stages_card(resp: &InsightsResponse, accent: Accent) -> Option<gtk4::Box> {
     Some(card)
 }
 
-const REVIEW_COLORS: [&str; 3] = ["#3fb68b", "#f2a541", "#e5646e"];
-
 fn review_card(resp: &InsightsResponse) -> Option<gtk4::Box> {
     let r = review(resp)?;
     let (card, body) = chart_card("Auto-review outcomes", Some(&r.caption));
@@ -439,18 +443,16 @@ fn review_card(resp: &InsightsResponse) -> Option<gtk4::Box> {
         segments: r
             .segments
             .iter()
-            .zip(REVIEW_COLORS)
-            .map(|(s, c)| Segment {
+            .map(|s| Segment {
                 value: s.count as f64,
-                color: hex_rgb(c),
+                color: hex_rgb(s.color),
             })
             .collect(),
     };
     let entries: Vec<(String, String)> = r
         .segments
         .iter()
-        .zip(REVIEW_COLORS)
-        .map(|(s, c)| (s.text.clone(), c.to_string()))
+        .map(|s| (s.text.clone(), s.color.to_string()))
         .collect();
     let summary = std::iter::once(r.caption.clone())
         .chain(entries.iter().map(|(t, _)| t.clone()))

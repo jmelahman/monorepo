@@ -13,7 +13,7 @@ mod tests {
                                "done_tickets_per_day": {"2026-12-16": 2, "2026-12-17": 4},
                                "landed_commits": 9,
                                "landed_commits_per_day": {"2026-12-16": 4, "2026-12-17": 5},
-                               "median_ready_to_done_seconds": 8100},
+                               "median_doing_to_done_seconds": 8100},
                 "spend": {"window_days": 7, "harnesses": [
                     {"id": "claude", "label": "Claude Code", "source": "claude-cache",
                      "percent_only": true, "weekly_percent": 92.5,
@@ -38,8 +38,6 @@ mod tests {
                                "changes_needed_rate": 0.1, "first_pass_lgtm_tickets": 8,
                                "first_pass_lgtm_rate": 0.8, "rounds": 10,
                                "rounds_per_ticket": 1.0,
-                               "median_ready_to_doing_seconds": 3600,
-                               "ready_to_doing_tickets": 10,
                                "median_doing_to_review_seconds": 7200,
                                "doing_to_review_tickets": 10,
                                "median_review_to_done_seconds": 10800,
@@ -58,7 +56,7 @@ mod tests {
         assert_eq!(
             insights
                 .throughput
-                .median_ready_to_done_seconds
+                .median_doing_to_done_seconds
                 .map(format_human_duration),
             Some("2h 15m".to_string())
         );

@@ -32,9 +32,9 @@ pub struct InsightsThroughput {
     #[serde(default)]
     pub landed_commits_per_day: BTreeMap<String, i64>,
     #[serde(default)]
-    pub ready_to_done_tickets: i64,
+    pub doing_to_done_tickets: i64,
     #[serde(default)]
-    pub median_ready_to_done_seconds: Option<f64>,
+    pub median_doing_to_done_seconds: Option<f64>,
     /// Done tickets per UTC day, worker harness and observed model; empty
     /// from servers older than the field.
     #[serde(default)]
@@ -110,6 +110,9 @@ pub struct InsightsQuality {
     pub auto_review_changes_needed: i64,
     #[serde(default)]
     pub auto_review_errors: i64,
+    /// The share of `auto_review_errors` that were reviewer timeouts.
+    #[serde(default)]
+    pub auto_review_timeouts: i64,
     #[serde(default)]
     pub auto_review_max_round: i64,
     #[serde(default)]
@@ -136,10 +139,6 @@ pub struct InsightsEfficiency {
     pub rounds: i64,
     #[serde(default)]
     pub rounds_per_ticket: Option<f64>,
-    #[serde(default)]
-    pub median_ready_to_doing_seconds: Option<f64>,
-    #[serde(default)]
-    pub ready_to_doing_tickets: i64,
     #[serde(default)]
     pub median_doing_to_review_seconds: Option<f64>,
     #[serde(default)]

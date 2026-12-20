@@ -30,8 +30,8 @@ export type InsightsReport = {
   throughput: {
     done_tickets: number;
     done_tickets_per_day: Record<string, number>;
-    ready_to_done_tickets: number;
-    median_ready_to_done_seconds?: number | null;
+    doing_to_done_tickets: number;
+    median_doing_to_done_seconds?: number | null;
     done_breakdown: InsightsDoneBreakdownRow[];
   };
   spend: { harnesses: InsightsHarnessSpend[] };
@@ -40,13 +40,12 @@ export type InsightsReport = {
     auto_review_lgtm: number;
     auto_review_changes_needed: number;
     auto_review_errors: number;
+    auto_review_timeouts: number;
   };
   efficiency: {
     landed_tickets: number;
     timeout_tickets: number;
     first_pass_lgtm_tickets: number;
-    median_ready_to_doing_seconds?: number | null;
-    ready_to_doing_tickets: number;
     median_doing_to_review_seconds?: number | null;
     doing_to_review_tickets: number;
     median_review_to_done_seconds?: number | null;
@@ -70,8 +69,8 @@ export function normalizeInsights(raw: unknown): InsightsReport {
     throughput: {
       done_tickets: t.done_tickets ?? 0,
       done_tickets_per_day: t.done_tickets_per_day ?? {},
-      ready_to_done_tickets: t.ready_to_done_tickets ?? 0,
-      median_ready_to_done_seconds: t.median_ready_to_done_seconds ?? null,
+      doing_to_done_tickets: t.doing_to_done_tickets ?? 0,
+      median_doing_to_done_seconds: t.median_doing_to_done_seconds ?? null,
       done_breakdown: t.done_breakdown ?? [],
     },
     spend: { harnesses: r.spend?.harnesses ?? [] },
@@ -80,13 +79,12 @@ export function normalizeInsights(raw: unknown): InsightsReport {
       auto_review_lgtm: q.auto_review_lgtm ?? 0,
       auto_review_changes_needed: q.auto_review_changes_needed ?? 0,
       auto_review_errors: q.auto_review_errors ?? 0,
+      auto_review_timeouts: q.auto_review_timeouts ?? 0,
     },
     efficiency: {
       landed_tickets: e.landed_tickets ?? 0,
       timeout_tickets: e.timeout_tickets ?? 0,
       first_pass_lgtm_tickets: e.first_pass_lgtm_tickets ?? 0,
-      median_ready_to_doing_seconds: e.median_ready_to_doing_seconds ?? null,
-      ready_to_doing_tickets: e.ready_to_doing_tickets ?? 0,
       median_doing_to_review_seconds: e.median_doing_to_review_seconds ?? null,
       doing_to_review_tickets: e.doing_to_review_tickets ?? 0,
       median_review_to_done_seconds: e.median_review_to_done_seconds ?? null,

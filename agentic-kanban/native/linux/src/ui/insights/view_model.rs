@@ -78,14 +78,13 @@ fn lower_is_better(p: Option<f64>, n: i64, good: f64, bad: f64) -> Tone {
     }
 }
 
-/// The five headline numbers, left to right.
+/// The four headline numbers, left to right.
 pub fn kpis(resp: &InsightsResponse) -> Vec<Kpi> {
     let t = &resp.throughput;
     let e = &resp.efficiency;
-    let q = &resp.quality_loop;
-    let cycle_tone = match t.median_ready_to_done_seconds {
-        Some(s) if t.ready_to_done_tickets >= MIN_TONED_SAMPLE && s <= 1800.0 => Tone::Good,
-        Some(s) if t.ready_to_done_tickets >= MIN_TONED_SAMPLE && s > 3600.0 => Tone::Bad,
+    let cycle_tone = match t.median_doing_to_done_seconds {
+        Some(s) if t.doing_to_done_tickets >= MIN_TONED_SAMPLE && s <= 1800.0 => Tone::Good,
+        Some(s) if t.doing_to_done_tickets >= MIN_TONED_SAMPLE && s > 3600.0 => Tone::Bad,
         _ => Tone::Neutral,
     };
     let lgtm = percent(e.first_pass_lgtm_tickets, e.landed_tickets);
@@ -94,7 +93,6 @@ pub fn kpis(resp: &InsightsResponse) -> Vec<Kpi> {
         Some(p) if e.landed_tickets >= MIN_TONED_SAMPLE && p < 50.0 => Tone::Bad,
         _ => Tone::Neutral,
     };
-    let errors = percent(q.auto_review_errors, q.auto_review_rounds);
     let timeouts = percent(e.timeout_tickets, e.landed_tickets);
     vec![
         Kpi {
@@ -104,11 +102,11 @@ pub fn kpis(resp: &InsightsResponse) -> Vec<Kpi> {
             tone: Tone::Neutral,
         },
         Kpi {
-            label: "Ready → Done",
+            label: "Doing → Done",
             value: t
-                .median_ready_to_done_seconds
+                .median_doing_to_done_seconds
                 .map_or("—".to_string(), format_human_duration),
-            caption: format!("median · n={}", t.ready_to_done_tickets),
+            caption: format!("median · n={}", t.doing_to_done_tickets),
             tone: cycle_tone,
         },
         Kpi {
@@ -116,12 +114,6 @@ pub fn kpis(resp: &InsightsResponse) -> Vec<Kpi> {
             value: percent_text(lgtm),
             caption: format!("{}/{} landed", e.first_pass_lgtm_tickets, e.landed_tickets),
             tone: lgtm_tone,
-        },
-        Kpi {
-            label: "Review errors",
-            value: percent_text(errors),
-            caption: format!("{}/{} rounds", q.auto_review_errors, q.auto_review_rounds),
-            tone: lower_is_better(errors, q.auto_review_rounds, 5.0, 10.0),
         },
         Kpi {
             label: "Timed out",
@@ -166,13 +158,15 @@ pub struct Donut {
     pub slices: Vec<Slice>,
 }
 
-/// Reconciled breakdown rows: (bucket start, harness, model, count). Each
-/// bucket's shortfall against the Done total is added as Unknown/Unknown so
-/// both charts always sum to the headline Done.
+/// Reconciled breakdown rows: (bucket start, harness, model, count). The
+/// server leaves out Done tickets it cannot attribute to a harness, so each
+/// bucket's total is what its rows add up to and `unattributed` counts the
+/// rest.
 struct Reconciled {
     bucket: &'static str,
     buckets: Vec<(String, i64, bool)>,
     rows: Vec<(String, String, String, i64)>,
+    unattributed: i64,
 }
 
 fn starts_at_midnight(ts: &str) -> bool {
@@ -226,22 +220,22 @@ fn reconcile(resp: &InsightsResponse) -> Reconciled {
             r.count,
         ));
     }
+    let mut unattributed = 0;
     for (i, bucket) in buckets.iter_mut().enumerate() {
-        if sums[i] < bucket.1 {
-            rows.push((
-                bucket.0.clone(),
-                UNKNOWN.to_string(),
-                UNKNOWN.to_string(),
-                bucket.1 - sums[i],
-            ));
-        }
-        bucket.1 = bucket.1.max(sums[i]);
+        unattributed += (bucket.1 - sums[i]).max(0);
+        bucket.1 = sums[i];
     }
     Reconciled {
         bucket: if weekly { "week" } else { "day" },
         buckets,
         rows,
+        unattributed,
     }
+}
+
+/// Done tickets left out of the harness charts for lack of a known harness.
+pub fn unattributed_done(resp: &InsightsResponse) -> i64 {
+    reconcile(resp).unattributed
 }
 
 /// Orders identities by descending count, then ID, with Mixed and Unknown
@@ -386,11 +380,6 @@ pub fn stages(resp: &InsightsResponse) -> Vec<Stage> {
     let e = &resp.efficiency;
     [
         (
-            "Ready → Doing",
-            e.median_ready_to_doing_seconds,
-            e.ready_to_doing_tickets,
-        ),
-        (
             "Doing → Review",
             e.median_doing_to_review_seconds,
             e.doing_to_review_tickets,
@@ -418,6 +407,7 @@ pub struct ReviewSegment {
     pub label: &'static str,
     pub count: i64,
     pub text: String,
+    pub color: &'static str,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -426,25 +416,33 @@ pub struct Review {
     pub segments: Vec<ReviewSegment>,
 }
 
-/// Auto-review round outcomes as one 100% bar; None without rounds.
+/// Auto-review round outcomes as one 100% bar, timeouts apart from other
+/// errors, leaving out outcomes with no rounds; None without rounds.
 pub fn review(resp: &InsightsResponse) -> Option<Review> {
     let q = &resp.quality_loop;
     if q.auto_review_rounds <= 0 {
         return None;
     }
     let segments = [
-        ("LGTM", q.auto_review_lgtm),
-        ("Changes needed", q.auto_review_changes_needed),
-        ("Error", q.auto_review_errors),
+        ("LGTM", q.auto_review_lgtm, "#3fb68b"),
+        ("Changes needed", q.auto_review_changes_needed, "#f2a541"),
+        ("Timed out", q.auto_review_timeouts, "#c774e8"),
+        (
+            "Error",
+            (q.auto_review_errors - q.auto_review_timeouts).max(0),
+            "#e5646e",
+        ),
     ]
     .into_iter()
-    .map(|(label, count)| ReviewSegment {
+    .filter(|&(_, count, _)| count > 0)
+    .map(|(label, count, color)| ReviewSegment {
         label,
         count,
         text: format!(
             "{label} {count} · {}",
             percent_text(percent(count, q.auto_review_rounds))
         ),
+        color,
     })
     .collect();
     Some(Review {
@@ -509,7 +507,7 @@ pub fn quota(resp: &InsightsResponse) -> Vec<Quota> {
 /// KPI and chart columns for a logical width.
 pub fn layout_columns(width: i32) -> (u32, u32) {
     if width >= NARROW_WIDTH {
-        (5, 2)
+        (4, 2)
     } else {
         (2, 1)
     }
@@ -580,6 +578,7 @@ mod tests {
             })).collect::<Vec<_>>(),
         });
         assert_eq!(got, ex["harness_donut"]);
+        assert_eq!(Value::from(unattributed_done(&resp)), ex["unattributed"]);
         assert_eq!(
             Value::Bool(model_split_available(&resp)),
             ex["model_split_available"]
@@ -605,7 +604,7 @@ mod tests {
         });
         assert_eq!(got, ex["daily"]);
         let sum: i64 = d.columns.iter().map(|c| c.total).sum();
-        assert_eq!(sum, resp.throughput.done_tickets);
+        assert_eq!(sum + unattributed_done(&resp), resp.throughput.done_tickets);
     }
 
     #[test]
@@ -621,7 +620,7 @@ mod tests {
         let r = review(&resp);
         let got = r.map(|r| serde_json::json!({
             "caption": r.caption,
-            "segments": r.segments.iter().map(|s| serde_json::json!({"label": s.label, "count": s.count, "text": s.text})).collect::<Vec<_>>(),
+            "segments": r.segments.iter().map(|s| serde_json::json!({"label": s.label, "count": s.count, "text": s.text, "color": s.color})).collect::<Vec<_>>(),
         }));
         assert_eq!(got, Some(ex["review"].clone()));
         let got: Vec<Value> = quota(&resp)
@@ -662,9 +661,22 @@ mod tests {
         let mut resp = InsightsResponse::default();
         resp.efficiency.landed_tickets = 9;
         resp.efficiency.timeout_tickets = 9;
-        assert_eq!(kpis(&resp)[4].tone, Tone::Neutral);
+        assert_eq!(kpis(&resp)[3].tone, Tone::Neutral);
         resp.efficiency.landed_tickets = 10;
-        assert_eq!(kpis(&resp)[4].tone, Tone::Bad);
+        assert_eq!(kpis(&resp)[3].tone, Tone::Bad);
+    }
+
+    #[test]
+    fn review_splits_timeouts_and_drops_empty_outcomes() {
+        let mut resp = InsightsResponse::default();
+        resp.quality_loop.auto_review_rounds = 10;
+        resp.quality_loop.auto_review_lgtm = 6;
+        resp.quality_loop.auto_review_errors = 4;
+        resp.quality_loop.auto_review_timeouts = 4;
+        let labels: Vec<&str> = review(&resp)
+            .map(|r| r.segments.iter().map(|s| s.label).collect())
+            .unwrap_or_default();
+        assert_eq!(labels, ["LGTM", "Timed out"]);
     }
 
     #[test]

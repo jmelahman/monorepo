@@ -15,6 +15,7 @@ import {
   stages,
   toneStatus,
   UNKNOWN_COLOR,
+  unattributedDone,
 } from "@/components/insights/insightsModel";
 // Shared with the native client's view-model tests.
 import fixture from "../../../native/linux/tests/fixtures/insights-redesign.json";
@@ -32,16 +33,19 @@ test("KPIs match the shared fixture, with tone text beside color", () => {
   expect(kpis(report).map((k) => ({ ...k, status: toneStatus(k.tone) }))).toEqual(expected.kpis);
 });
 
-test("donuts order by count then ID with Mixed and Unknown last", () => {
+test("donuts order by count then ID with Mixed last and leave out unattributed Done", () => {
   expect(harnessDonut(report)).toEqual(expected.harness_donut);
+  expect(unattributedDone(report)).toBe(expected.unattributed);
   expect(modelSplitAvailable(report)).toBe(expected.model_split_available);
   expect(modelDonut(report).slices.map((s) => s.id)).toEqual(expected.model_donut_ids);
 });
 
-test("daily columns reconcile to Done per day, including zero and partial days", () => {
+test("daily columns plus unattributed Done reconcile to Done, including zero and partial days", () => {
   const d = daily(report);
   expect(d).toEqual(expected.daily as typeof d);
-  expect(d.columns.reduce((a, c) => a + c.total, 0)).toBe(report.throughput.done_tickets);
+  expect(d.columns.reduce((a, c) => a + c.total, 0) + unattributedDone(report)).toBe(
+    report.throughput.done_tickets,
+  );
 });
 
 test("stages, review and quota match the shared fixture", () => {
@@ -60,7 +64,7 @@ test("an empty report shows dashes and neutral tones", () => {
   const empty = normalizeInsights({});
   expect(reportIsEmpty(empty)).toBe(true);
   const k = kpis(empty);
-  expect(k.slice(1, 4).map((x) => x.value)).toEqual(["—", "—", "—"]);
+  expect(k.slice(1).map((x) => x.value)).toEqual(["—", "—", "—"]);
   expect(k.every((x) => x.tone === "neutral")).toBe(true);
   expect(review(empty)).toBeNull();
   expect(daily(empty).columns).toEqual([]);
@@ -69,9 +73,9 @@ test("an empty report shows dashes and neutral tones", () => {
 
 test("small samples stay neutral", () => {
   const r = normalizeInsights({ efficiency: { landed_tickets: 9, timeout_tickets: 9 } });
-  expect(kpis(r)[4]?.tone).toBe("neutral");
+  expect(kpis(r)[3]?.tone).toBe("neutral");
   r.efficiency.landed_tickets = 10;
-  expect(kpis(r)[4]?.tone).toBe("bad");
+  expect(kpis(r)[3]?.tone).toBe("bad");
 });
 
 test("90d weekly buckets sum breakdown days", () => {
@@ -101,6 +105,19 @@ test("90d weekly buckets sum breakdown days", () => {
   ]);
   expect(d.columns[1]?.segments).toEqual([["claude", 2]]);
   expect(d.columns.every((c) => c.partial)).toBe(true);
+});
+
+test("review splits timeouts from other errors and drops empty outcomes", () => {
+  const r = normalizeInsights({
+    quality_loop: {
+      auto_review_rounds: 10,
+      auto_review_lgtm: 6,
+      auto_review_changes_needed: 0,
+      auto_review_errors: 4,
+      auto_review_timeouts: 4,
+    },
+  });
+  expect(review(r)?.segments.map((s) => s.label)).toEqual(["LGTM", "Timed out"]);
 });
 
 test("quota rejects resets beyond a week and paces valid ones", () => {

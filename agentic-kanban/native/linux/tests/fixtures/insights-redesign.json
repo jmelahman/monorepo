@@ -24,17 +24,15 @@
       },
       "landed_commits": 40,
       "landed_commits_per_day": {},
-      "ready_to_done_tickets": 24,
-      "median_ready_to_done_seconds": 1680,
+      "doing_to_done_tickets": 24,
+      "median_doing_to_done_seconds": 1680,
       "done_breakdown": [
         { "day_utc": "2026-12-10", "harness": "claude", "observed_model": "model-a", "count": 1 },
         { "day_utc": "2026-12-10", "harness": "codex", "observed_model": "gpt-5", "count": 1 },
-        { "day_utc": "2026-12-12", "harness": "Unknown", "observed_model": "Unknown", "count": 1 },
         { "day_utc": "2026-12-12", "harness": "claude", "observed_model": "model-a", "count": 3 },
         { "day_utc": "2026-12-14", "harness": "Mixed", "observed_model": "Mixed", "count": 1 },
         { "day_utc": "2026-12-14", "harness": "claude", "observed_model": "model-a", "count": 2 },
         { "day_utc": "2026-12-14", "harness": "codex", "observed_model": "gpt-5", "count": 2 },
-        { "day_utc": "2026-12-15", "harness": "Unknown", "observed_model": "Unknown", "count": 1 },
         { "day_utc": "2026-12-15", "harness": "claude", "observed_model": "model-a", "count": 3 },
         { "day_utc": "2026-12-15", "harness": "codex", "observed_model": "gpt-5", "count": 2 },
         { "day_utc": "2026-12-16", "harness": "Mixed", "observed_model": "model-a", "count": 1 },
@@ -59,6 +57,7 @@
       "auto_review_lgtm": 80,
       "auto_review_changes_needed": 25,
       "auto_review_errors": 22,
+      "auto_review_timeouts": 20,
       "auto_review_max_round": 3,
       "review_notes": 137
     },
@@ -68,8 +67,6 @@
       "changes_needed_tickets": 12,
       "first_pass_lgtm_tickets": 17,
       "rounds": 50,
-      "median_ready_to_doing_seconds": 2400,
-      "ready_to_doing_tickets": 30,
       "median_doing_to_review_seconds": 600,
       "doing_to_review_tickets": 33,
       "median_review_to_done_seconds": 360,
@@ -89,46 +86,45 @@
     "unknown_color": "#4a4a52",
     "kpis": [
       { "label": "Done", "value": "26", "caption": "tickets", "tone": "neutral", "status": "" },
-      { "label": "Ready → Done", "value": "28m", "caption": "median · n=24", "tone": "good", "status": "on target" },
+      { "label": "Doing → Done", "value": "28m", "caption": "median · n=24", "tone": "good", "status": "on target" },
       { "label": "First-pass LGTM", "value": "46%", "caption": "17/37 landed", "tone": "bad", "status": "check" },
-      { "label": "Review errors", "value": "17%", "caption": "22/127 rounds", "tone": "bad", "status": "check" },
       { "label": "Timed out", "value": "5%", "caption": "2/37 landed", "tone": "neutral", "status": "" }
     ],
     "harness_donut": {
-      "total": 26,
+      "total": 23,
       "slices": [
-        { "id": "claude", "label": "Claude", "count": 14, "legend": "Claude  14 · 54%", "color": "#5b8def" },
-        { "id": "codex", "label": "Codex", "count": 7, "legend": "Codex  7 · 27%", "color": "#f2a541" },
-        { "id": "Mixed", "label": "Mixed", "count": 2, "legend": "Mixed  2 · 8%", "color": "#8a8a93" },
-        { "id": "Unknown", "label": "Unknown", "count": 3, "legend": "Unknown  3 · 12%", "color": "#4a4a52" }
+        { "id": "claude", "label": "Claude", "count": 14, "legend": "Claude  14 · 61%", "color": "#5b8def" },
+        { "id": "codex", "label": "Codex", "count": 7, "legend": "Codex  7 · 30%", "color": "#f2a541" },
+        { "id": "Mixed", "label": "Mixed", "count": 2, "legend": "Mixed  2 · 9%", "color": "#8a8a93" }
       ]
     },
+    "unattributed": 3,
     "model_split_available": true,
-    "model_donut_ids": ["model-a", "gpt-5", "model-b", "Mixed", "Unknown"],
+    "model_donut_ids": ["model-a", "gpt-5", "model-b", "Mixed"],
     "daily": {
       "bucket": "day",
       "columns": [
         { "start": "2026-12-10", "total": 2, "partial": true, "segments": [["claude", 1], ["codex", 1]] },
         { "start": "2026-12-11", "total": 0, "partial": false, "segments": [] },
-        { "start": "2026-12-12", "total": 4, "partial": false, "segments": [["claude", 3], ["Unknown", 1]] },
+        { "start": "2026-12-12", "total": 3, "partial": false, "segments": [["claude", 3]] },
         { "start": "2026-12-13", "total": 0, "partial": false, "segments": [] },
         { "start": "2026-12-14", "total": 5, "partial": false, "segments": [["claude", 2], ["codex", 2], ["Mixed", 1]] },
-        { "start": "2026-12-15", "total": 6, "partial": false, "segments": [["claude", 3], ["codex", 2], ["Unknown", 1]] },
+        { "start": "2026-12-15", "total": 5, "partial": false, "segments": [["claude", 3], ["codex", 2]] },
         { "start": "2026-12-16", "total": 5, "partial": false, "segments": [["claude", 3], ["codex", 1], ["Mixed", 1]] },
-        { "start": "2026-12-17", "total": 4, "partial": true, "segments": [["claude", 2], ["codex", 1], ["Unknown", 1]] }
+        { "start": "2026-12-17", "total": 3, "partial": true, "segments": [["claude", 2], ["codex", 1]] }
       ]
     },
     "stages": [
-      { "label": "Ready → Doing", "seconds": 2400.0, "text": "40m · n=30" },
       { "label": "Doing → Review", "seconds": 600.0, "text": "10m · n=33" },
       { "label": "Review → Done", "seconds": 360.0, "text": "6m · n=31" }
     ],
     "review": {
       "caption": "127 rounds",
       "segments": [
-        { "label": "LGTM", "count": 80, "text": "LGTM 80 · 63%" },
-        { "label": "Changes needed", "count": 25, "text": "Changes needed 25 · 20%" },
-        { "label": "Error", "count": 22, "text": "Error 22 · 17%" }
+        { "label": "LGTM", "count": 80, "text": "LGTM 80 · 63%", "color": "#3fb68b" },
+        { "label": "Changes needed", "count": 25, "text": "Changes needed 25 · 20%", "color": "#f2a541" },
+        { "label": "Timed out", "count": 20, "text": "Timed out 20 · 16%", "color": "#c774e8" },
+        { "label": "Error", "count": 2, "text": "Error 2 · 2%", "color": "#e5646e" }
       ]
     },
     "quota": [
@@ -137,8 +133,8 @@
       { "label": "Codex", "used": 5.0, "elapsed": null, "text": "5% used · pace unavailable", "ahead": false }
     ],
     "layouts": [
-      { "width": 1200, "kpi_columns": 5, "chart_columns": 2 },
-      { "width": 900, "kpi_columns": 5, "chart_columns": 2 },
+      { "width": 1200, "kpi_columns": 4, "chart_columns": 2 },
+      { "width": 900, "kpi_columns": 4, "chart_columns": 2 },
       { "width": 600, "kpi_columns": 2, "chart_columns": 1 }
     ]
   }
