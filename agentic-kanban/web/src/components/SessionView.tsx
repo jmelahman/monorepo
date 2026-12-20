@@ -137,7 +137,7 @@ export function SessionView({
         : `Its session is ${session.status}.`;
 
   return (
-    <div data-session-view className="flex h-full min-h-0 flex-col bg-bg">
+    <div data-session-view className="flex h-full min-h-0 w-full min-w-0 flex-col bg-bg">
       <SessionHeader
         metaTag={studioMetaTag}
         ticketId={ticketId}
