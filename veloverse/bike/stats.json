@@ -1,14 +1,15 @@
 {
   "triangles": {
-    "Frame": 447882,
-    "Fork": 383060,
-    "WheelFront": 200632,
-    "WheelRear": 349324,
-    "Cranks": 52992,
+    "Frame": 450110,
+    "Fork": 381780,
+    "Computer": 6464,
+    "WheelFront": 201028,
+    "WheelRear": 349720,
+    "Cranks": 53968,
     "PedalR": 5616,
     "PedalL": 5616,
     "Chain": 95040,
-    "_total": 1540162
+    "_total": 1549342
   },
   "pivots": {
     "Frame": {
@@ -24,6 +25,18 @@
       ]
     },
     "Fork": {
+      "location_m": [
+        0.41193,
+        0.0,
+        0.76228
+      ],
+      "rotation_deg": [
+        0.0,
+        -17.0,
+        0.0
+      ]
+    },
+    "Computer": {
       "location_m": [
         0.41193,
         0.0,

@@ -4,7 +4,7 @@ The whole bike is built procedurally by `build_bike.py`, with no downloaded or
 imported assets. The geometry constants are at the top of the script.
 
 ```sh
-blender -b -P build_bike.py                        # full build + renders (~5.5 min, 24-core CPU)
+blender -b -P build_bike.py                        # full build + renders (six studio views, CPU Cycles)
 blender -b -P build_bike.py -- --no-render         # mesh, FBX and textures only
 blender -b -P build_bike.py -- --quick             # low-sample renders for iteration
 blender -b -P build_bike.py -- --out /some/dir     # write outputs elsewhere
@@ -54,16 +54,17 @@ The empty **`Bike`** sits on the ground directly under the BB, at (0, 0, 0). Eve
 
 | Object | Pivot (m, Blender) | Rotation | Spin/steer axis | Tris | Contents |
 |---|---|---|---|---|---|
-| `Frame` | 0, 0, 0 (ground under BB) | identity | n/a | 447,882 | frame, seatpost, saddle, rear caliper, FD, RD (cage posed for the chain line) |
-| `Fork` | 0.41193, 0, 0.76228 (head tube centre, on the steering axis) | Y −17° | local **+Z** = steering axis (−0.2924, 0, 0.9563) | 383,060 | fork, bar/stem, hoods and levers, front caliper |
-| `WheelFront` | 0.5863, 0, 0.339 (axle centre) | identity | local **Y** | 200,632 | rim, tyre, hub, spokes, rotor, thru-axle |
-| `WheelRear` | −0.40195, 0, 0.339 (axle centre) | identity | local **Y** | 349,324 | as front, plus the cassette |
-| `Cranks` | 0, 0, 0.269 (BB centre) | identity | local **Y** | 52,992 | both arms, spider, 52/36 rings, BB cups |
+| `Frame` | 0, 0, 0 (ground under BB) | identity | n/a | 450,110 | frame, seatpost, saddle, rear brake hose and caliper, FD, RD (cage posed for the chain line) |
+| `Fork` | 0.41193, 0, 0.76228 (head tube centre, on the steering axis) | Y −17° | local **+Z** = steering axis (−0.2924, 0, 0.9563) | 381,780 | fork, bar/stem, hoods, levers, hoses, bar plugs, fasteners and front caliper |
+| `Computer` | 0.41193, 0, 0.76228 | Y −17° | fork local **+Z** | 6,464 | optional out-front head unit and mount; steer with the fork |
+| `WheelFront` | 0.5863, 0, 0.339 (axle centre) | identity | local **Y** | 201,028 | rim, tyre, Presta valve, size print, hub, spokes, rotor, thru-axle |
+| `WheelRear` | −0.40195, 0, 0.339 (axle centre) | identity | local **Y** | 349,720 | as front, plus the cassette |
+| `Cranks` | 0, 0, 0.269 (BB centre) | identity | local **Y** | 53,968 | both arms, spider, 52/36 rings, BB cups |
 | `PedalR` | 0.1725, −0.073, 0.269 (spindle) | identity | local **Y** | 5,616 | drive-side pedal |
 | `PedalL` | −0.1725, 0.073, 0.269 (spindle) | identity | local **Y** | 5,616 | non-drive pedal |
 | `Chain` | 0, 0, 0 | identity | static | 95,040 | 110 links, routed on the 52T ring and the 17T cog |
 
-**Total: 1,540,162 triangles.** This fits Nanite with no LODs needed.
+**Total: 1,549,342 triangles.** The detailing adds 7,796 triangles (0.51%) over the previous generator including its computer.
 
 Notes for rigging:
 
@@ -78,23 +79,29 @@ Each part uses one material slot per material.
 
 | Material | Used on | Notes |
 |---|---|---|
-| `M_FramePaint` | frame, fork | deep midnight-blue metallic with a clear coat |
-| `M_Decal` | down tube and seat tube stripes | orange, no wordmark; built as separate geometry bands |
-| `M_Carbon` | rims, bar/stem, crank arms, RD cage | 2×2 twill. Textures: `T_Carbon_BaseColor.png`, `T_Carbon_Normal.png` |
-| `M_Rubber` | tyres | matte with a tan sidewall and a subtle file tread. Textures: `T_Rubber_BaseColor.png`, `T_Rubber_Normal.png` |
-| `M_Alloy` | spokes, rotors, cassette, chain, chainrings, bolts, axles | brushed metal |
+| `M_FramePaint` | frame, fork | midnight-blue metallic, microflake and clear coat |
+| `M_Decal` | down tube, rim, valve, tape, computer | orange; three raked paint bands and matching indexing marks |
+| `M_Carbon` | rims, bar/stem, crank arms, RD cage | 2×2 twill with filament ridges and alternating tow overlap. Textures: `T_Carbon_BaseColor.png`, `T_Carbon_Normal.png` |
+| `M_Rubber` | tyres | tan casing with separate 28-622 print, scrubbed centre and directional shoulder cuts. Textures: `T_Rubber_BaseColor.png`, `T_Rubber_Normal.png` |
+| `M_Alloy` | spokes, rotors, cassette, chain, chainrings, bolts, axles | brushed metal with mottled roughness |
 | `M_BlackPlastic` | hoods, pedal bodies, saddle, pulleys, caliper bodies | satin black |
-| `M_BarTape` | bar tape | matte, with a procedural wrap bump that follows the bar's UVs |
+| `M_BarTape` | bar tape | helical overlap modelled in the profile, fine-grain bump |
 
 Texture notes:
 
 - Textures are at most 2048 px.
 - The normal maps are **OpenGL (Y+)**. In UE, tick **Flip Green Channel** on the normal-map textures.
-- The paint, alloy, plastic and bar-tape materials are flat values. Rebuild them as UE material instances from the parameters in `build_bike.py`, in the `make_materials` function.
+- FBX does not translate Blender procedural nodes. The carbon and rubber maps and mesh
+  details travel with the asset; recreate the paint flake, clear coat and object-space
+  grain/roughness in the engine using `make_materials`. No new material names are needed.
+- The exposed brake lines terminate at internal routing ports. Cockpit and front brake
+  sections rotate with `Fork`; the rear section stays with `Frame`. No hose crosses the pivot.
 
 ## Deviations from the spec
 
 - The cassette is merged into `WheelRear`, as asked.
 - The saddle and seatpost belong to `Frame`, as asked.
 - The chainrings use `M_Alloy`, and the RD pulleys and inner parts use `M_BlackPlastic`. The spec doesn't assign these parts.
-- An extra render, `render_chase_cam.png`, shows the in-game chase-camera view.
+- `render_hero.png` is the front three-quarter studio view. The five existing cameras
+  are unchanged. See `../out/asset-pass/{before,after}/bike/` for matched renders from
+  both generators (including the optional computer).
