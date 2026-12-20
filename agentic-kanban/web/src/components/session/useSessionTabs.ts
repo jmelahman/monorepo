@@ -8,7 +8,6 @@ import { useShortcut } from "@/keys/useShortcut";
 import { writeSessionTab } from "@/storage";
 import { ignoreNotFound } from "../studioHelpers";
 import { defaultTicketTab } from "../studio/ticketPane";
-import { importDiffPanel } from "./diffPanel";
 import { loadInitialTab, STUDIO_TAB_ORDER, TAB_ORDER, type TabId } from "./sessionTabs";
 
 type UseSessionTabsArgs = {
@@ -91,13 +90,6 @@ export function useSessionTabs({
     enabled: shortcutsEnabled && hasWorktree && sessionId != null && tab !== "diff",
     active: false,
   });
-
-  // Prefetch the (heavy) DiffPanel chunk once a worktree exists on the focused
-  // view, so the diff tab doesn't sit behind the Suspense fallback while the JS
-  // downloads on first open. Fire-and-forget; lazy() dedupes the import.
-  useEffect(() => {
-    if (shortcutsEnabled && hasWorktree) void importDiffPanel();
-  }, [shortcutsEnabled, hasWorktree]);
 
   useShortcut(
     "tab.next",

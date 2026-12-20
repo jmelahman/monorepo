@@ -37,7 +37,7 @@ Each ticket is bound to an agent session (Claude Code, Antigravity CLI) running 
 
 **Diff, tasks & ports**
 
-- Built-in diff viewer with a changed-files tree, syntax highlighting, whole-file view, and expandable context.
+- Built-in diff viewer: a per-file unified diff with added/removed line counts.
 - Tasks tab discovers `.vscode/tasks.json` tasks, runs them, streams live output, and stops them.
 - Per-task port forwarding proxies in-container dev servers to host ports `13000–13099` and surfaces them on the ticket.
 - Plans tab renders the `.md` plans the agent writes (e.g. Claude Code's `/plan` mode).

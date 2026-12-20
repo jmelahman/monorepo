@@ -1,10 +1,9 @@
-import { Suspense } from "react";
 import type { Session } from "@/api/client";
 import { Button } from "../Button";
 import { InfoPanel } from "../InfoPanel";
 import { PlansPanel } from "../PlansPanel";
 import { TasksPanel } from "../TasksPanel";
-import { DiffPanel } from "./diffPanel";
+import { DiffPanel } from "../DiffPanel";
 import type { TabId } from "./sessionTabs";
 import { StudioIdleState } from "./StudioIdleState";
 
@@ -128,23 +127,7 @@ export function SessionTabPanels({
           )}
         </div>
       )}
-      {tab === "diff" &&
-        (session && hasWorktree ? (
-          <Suspense
-            fallback={<p className="px-5 py-4 text-sm text-fg-muted">Loading diff viewer…</p>}
-          >
-            <DiffPanel session={session} />
-          </Suspense>
-        ) : (
-          <div className="p-5">
-            <div className="flex flex-col items-center gap-1.5 border border-border bg-surface/40 px-6 py-8 text-center">
-              <div className="text-sm text-fg-dim">No diff yet</div>
-              <div className="font-mono text-[11px] text-fg-dim">
-                This ticket does not have a branch or worktree yet.
-              </div>
-            </div>
-          </div>
-        ))}
+      {tab === "diff" && <DiffPanel sessionId={session && hasWorktree ? session.id : null} />}
       {tab === "tasks" && <TasksPanel ticketId={ticketId} session={session} />}
       {tab === "plans" && session && <PlansPanel session={session} />}
       {tab === "info" && (

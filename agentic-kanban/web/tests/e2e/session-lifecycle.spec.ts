@@ -615,4 +615,91 @@ studioTest.describe("Studio ticket pane", () => {
         .toBe(true);
     },
   );
+
+  studioTest(
+    "Diff matches native: per-file path + counts over a colored unified diff, no review layer",
+    async ({ page, studioBoard: { board } }) => {
+      await standInDirector(page, board.id);
+      const state = await api.boardState(board.id);
+      const doing = state.columns.find((c) => c.name === "Doing") ?? state.columns[0];
+      const ticket = await api.createTicket(board.id, {
+        column_id: doing.id,
+        title: "Diff parity ticket",
+      });
+
+      await page.route(`**/api/boards/${board.id}/state`, async (route) => {
+        const res = await route.fetch();
+        const data = (await res.json()) as { sessions: unknown[] };
+        data.sessions = [
+          {
+            id: 808,
+            ticket_id: ticket.id,
+            worktree_path: "/tmp/wt/diff-parity",
+            branch_name: "kanban/diff-parity",
+            status: "idle",
+            activity: "exited",
+            harness: "claude",
+          },
+        ];
+        return route.fulfill({ json: data });
+      });
+      let patch = [
+        "diff --git a/scripts/oc_climb.py b/scripts/oc_climb.py",
+        "--- a/scripts/oc_climb.py",
+        "+++ b/scripts/oc_climb.py",
+        "@@ -88,2 +88,3 @@ def rail_material(look):",
+        "-    rough = 0.35",
+        "+    rough = 0.35 + 0.3 * rust",
+        "+    base = darken(base)",
+        "     return Material(base, rough)",
+        "diff --git a/old.txt b/new.txt",
+        "similarity index 100%",
+        "rename from old.txt",
+        "rename to new.txt",
+        "",
+      ].join("\n");
+      const fileFetches: string[] = [];
+      await page.route("**/api/sessions/808/diff", (route) =>
+        route.fulfill({ json: { base: "master", patch } }),
+      );
+      await page.route(/\/api\/sessions\/808\/file(-diff)?\?/, (route) => {
+        fileFetches.push(route.request().url());
+        return route.fulfill({ status: 404, json: { error: "unexpected" } });
+      });
+
+      const studio = new StudioPage(page);
+      await studio.goto(board.id);
+      await studio.overview.getByRole("button", { name: /Diff parity ticket/ }).click();
+      const ticketPane = page.locator("[data-session-view]");
+      const tabs = ticketPane.getByRole("navigation", { name: "Ticket views" }).getByRole("button");
+      await tabs.nth(2).click();
+
+      const py = ticketPane.getByRole("region", { name: "scripts/oc_climb.py" });
+      await expect(py.locator("header")).toHaveText(/scripts\/oc_climb\.py\s*\+2\s*-1/);
+      await expect(py.locator("[data-diff-line]")).toHaveText([
+        "@@ -88,2 +88,3 @@ def rail_material(look):",
+        "-    rough = 0.35",
+        "+    rough = 0.35 + 0.3 * rust",
+        "+    base = darken(base)",
+        "     return Material(base, rough)",
+      ]);
+      await expect(py.locator('[data-diff-line="add"]')).toHaveCount(2);
+      await expect(py.locator('[data-diff-line="del"]')).toHaveCount(1);
+      const renamed = ticketPane.getByRole("region", { name: "old.txt → new.txt" });
+      await expect(renamed.locator("header")).toHaveText(/\+0\s*-0/);
+
+      // None of the old review layer.
+      for (const gone of ["Changed files", "Viewed", "View file", "Copy review"]) {
+        await expect(ticketPane.getByText(gone, { exact: true })).toHaveCount(0);
+      }
+      expect(fileFetches).toEqual([]);
+
+      // An emptied branch falls back to native's empty card on the next poll.
+      patch = "";
+      await expect(ticketPane.getByText("No changes against master.")).toBeVisible({
+        timeout: 10_000,
+      });
+      await expect(ticketPane.getByText("No diff yet")).toBeVisible();
+    },
+  );
 });

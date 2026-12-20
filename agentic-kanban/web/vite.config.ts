@@ -23,12 +23,7 @@ export default defineConfig({
         // doesn't re-download all of React/TanStack/dnd-kit. These are all in
         // the *eager* import graph already (Board, Overview, the query client),
         // so grouping them only reorganizes the initial bundle — it never pulls
-        // the lazy chunks (DiffPanel → @pierre/diffs + Shiki grammars, the
-        // ghostty terminal) eager. Deliberately NOT grouped: anything Shiki
-        // touches (e.g. hast-util-to-html, shared with react-markdown), since
-        // forcing a Shiki dependency into an eager group would partly un-split
-        // the diff chunk. Verify with a build that DiffPanel-*, wasm-* and the
-        // per-language grammar chunks stay separate after changing this.
+        // the lazy chunks (the ghostty terminal) eager.
         codeSplitting: {
           groups: [
             {

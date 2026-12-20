@@ -31,7 +31,7 @@ export { attachmentUrl, jobOutputUrl, sessionPtyWsPath } from "./http";
 export type { Job, Lab, LabParam } from "./jobs";
 export { PUSH_EVENTS } from "./push";
 export type { PushEvent } from "./push";
-export type { PlanMeta, SessionDiff, SessionFile, SessionFileDiff } from "./sessionFiles";
+export type { PlanMeta, SessionDiff } from "./sessionFiles";
 export type {
   PRCheckEntry,
   PRChecks,

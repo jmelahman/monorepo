@@ -42,9 +42,7 @@ The ticket has several tabs:
 
 ## 5. Review the changes
 
-The **diff** tab shows the branch's changes side by side, with a list of changed files.
-
-You can leave review comments for the agent. Click the **+** next to a line, or drag across line numbers to comment on a range. When you're done, click **Copy review** and paste the result into the agent's terminal. Each comment includes its file, lines, and code, so the agent knows what you mean.
+The **diff** tab shows the branch's changes as a unified diff. Each changed file has a header with its path and its added and removed line counts, then the file's hunks with added lines in green and removed lines in red.
 
 ## 6. Sync and merge
 
