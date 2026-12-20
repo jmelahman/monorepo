@@ -502,7 +502,7 @@ studioTest.describe("Studio ticket pane", () => {
         }
         if (
           /^\/api\/sessions\/\d+\/(discover-tasks|ports)$/.test(url.pathname) ||
-          /^\/api\/task-runs\//.test(url.pathname) ||
+          url.pathname.startsWith("/api/task-runs/") ||
           (req.method() === "POST" && url.pathname.endsWith("/task-runs"))
         ) {
           removedRequests.push(`${req.method()} ${url.pathname}`);
@@ -566,6 +566,16 @@ studioTest.describe("Studio ticket pane", () => {
         ptySockets.push(ws.url());
         ws.send("worker output\r\n");
       });
+      // The Agent line shows the worker's requested and observed models.
+      await page.route("**/api/sessions/606/worker-models", (route) =>
+        route.fulfill({
+          json: {
+            harness: "claude",
+            requested_model: "claude-sonnet-5-5",
+            observed_models: ["claude-sonnet-5-5"],
+          },
+        }),
+      );
 
       await page.route(`**/api/boards/${board.id}/state`, async (route) => {
         const res = await route.fetch();
@@ -594,7 +604,11 @@ studioTest.describe("Studio ticket pane", () => {
       const ticketPane = page.locator("[data-session-view]");
       const tabs = ticketPane.getByRole("navigation", { name: "Ticket views" }).getByRole("button");
       await expect(tabs.nth(0)).toHaveAttribute("aria-current", "true");
-      await expect(ticketPane.getByText("claude · /tmp/wt/active-worker")).toBeVisible();
+      await expect(
+        ticketPane.getByText(
+          "claude · Requested: claude-sonnet-5-5 · Observed: claude-sonnet-5-5 · /tmp/wt/active-worker",
+        ),
+      ).toBeVisible();
 
       await expect
         .poll(() => ptySockets.some((u) => u.includes("/ws/sessions/606/pty?attach=existing")))
