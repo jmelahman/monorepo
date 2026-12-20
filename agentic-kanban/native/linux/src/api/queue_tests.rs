@@ -18,8 +18,8 @@ mod tests {
             }"#,
         )
         .expect("parse running queue");
-        assert_eq!(running.chip_label(), "● RUNNING 2/2 · READY 7");
-        assert_eq!(running.compact_chip_label(), "● 2/2 · R7");
+        assert_eq!(running.chip_label(), "● RUNNING 2/2 · QUEUED 7");
+        assert_eq!(running.compact_chip_label(), "● 2/2 · Q7");
         assert_eq!(running.chip_css_class(), "queue-running");
 
         let running_waiting = QueueSummary {
@@ -29,9 +29,9 @@ mod tests {
         };
         assert_eq!(
             running_waiting.chip_label(),
-            "● RUNNING 1/2 · 1 WAITING · READY 7"
+            "● RUNNING 1/2 · 1 WAITING · QUEUED 7"
         );
-        assert_eq!(running_waiting.compact_chip_label(), "● 1/2 · R7");
+        assert_eq!(running_waiting.compact_chip_label(), "● 1/2 · Q7");
 
         let stalled: QueueSummary = serde_json::from_str(
             r#"{
@@ -46,9 +46,9 @@ mod tests {
         .expect("parse stalled queue");
         assert_eq!(
             stalled.chip_label(),
-            "● STALLED · director not running · READY 9"
+            "● STALLED · director not running · QUEUED 9"
         );
-        assert_eq!(stalled.compact_chip_label(), "● STALLED · R9");
+        assert_eq!(stalled.compact_chip_label(), "● STALLED · Q9");
         assert_eq!(stalled.chip_css_class(), "queue-stalled-critical");
 
         let stalled_worker = QueueSummary {
@@ -83,8 +83,8 @@ mod tests {
             }"#,
         )
         .expect("parse idle queue");
-        assert_eq!(idle.chip_label(), "○ IDLE · READY 0");
-        assert_eq!(idle.compact_chip_label(), "○ IDLE · R0");
+        assert_eq!(idle.chip_label(), "○ IDLE · QUEUED 0");
+        assert_eq!(idle.compact_chip_label(), "○ IDLE · Q0");
         assert_eq!(idle.chip_css_class(), "queue-idle");
     }
 
@@ -125,11 +125,11 @@ mod tests {
         assert_eq!(summary.running_workers, 2);
         assert_eq!(summary.waiting_workers, 0);
         assert_eq!(summary.active_workers, 2);
-        assert_eq!(summary.ready_count, 1);
+        assert_eq!(summary.queued(), 1);
         assert_eq!(summary.doing_count, 2);
         assert_eq!(summary.workers.len(), 2);
         assert_eq!(summary.workers[0].board_id, 10);
-        assert_eq!(summary.chip_label(), "● RUNNING 2/2 · READY 1");
+        assert_eq!(summary.chip_label(), "● RUNNING 2/2 · QUEUED 1");
         assert_eq!(summary.chip_css_class(), "queue-running");
     }
 
@@ -191,11 +191,22 @@ mod tests {
         assert_eq!(agg.state, "running");
         assert_eq!(agg.running_workers, 2);
         assert_eq!(agg.active_workers, 2);
-        assert_eq!(agg.ready_count, 3);
+        assert_eq!(agg.queued(), 3);
         assert!(agg.director_running);
         assert!(agg.director_waiting);
         assert_eq!(agg.workers.len(), 2);
         assert_eq!(agg.workers[0].board_id, 30);
-        assert_eq!(agg.chip_label(), "● RUNNING 2/2 · READY 3");
+        assert_eq!(agg.chip_label(), "● RUNNING 2/2 · QUEUED 3");
+    }
+
+    #[test]
+    fn queue_summary_prefers_queued_count_over_ready_count() {
+        let q: QueueSummary = serde_json::from_str(
+            r#"{"state": "idle", "queued_count": 2, "queue_column": "Backlog", "ready_count": 5}"#,
+        )
+        .expect("parse queue");
+        assert_eq!(q.queued(), 2);
+        assert_eq!(q.queue_column, "Backlog");
+        assert_eq!(q.chip_label(), "○ IDLE · QUEUED 2");
     }
 }

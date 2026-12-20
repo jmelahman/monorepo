@@ -53,6 +53,14 @@ pub struct QueueSummary {
     pub active_workers: i64,
     #[serde(default)]
     pub slots: i64,
+    /// The board's queue: the top of Backlog that isn't waiting on a
+    /// question, or Ready on a board that still has one. `None` from a server
+    /// that predates it; read it through `queued()`.
+    #[serde(default)]
+    pub queued_count: Option<i64>,
+    #[serde(default)]
+    pub queue_column: String,
+    /// The queued count under its old name, still sent for older clients.
     #[serde(default)]
     pub ready_count: i64,
     #[serde(default)]
@@ -70,6 +78,11 @@ pub struct QueueSummary {
 }
 
 impl QueueSummary {
+    /// How many tickets wait in the board's queue.
+    pub fn queued(&self) -> i64 {
+        self.queued_count.unwrap_or(self.ready_count)
+    }
+
     pub fn chip_label(&self) -> String {
         let slots = self.slots.max(1);
         match self.state.as_str() {
@@ -77,8 +90,10 @@ impl QueueSummary {
                 let reviewing = self.reviewing_workers.max(0);
                 if self.running_workers == 0 && reviewing > 0 {
                     return format!(
-                        "● REVIEWING {}/{} · READY {}",
-                        reviewing, slots, self.ready_count
+                        "● REVIEWING {}/{} · QUEUED {}",
+                        reviewing,
+                        slots,
+                        self.queued()
                     );
                 }
                 let review_part = if reviewing > 0 {
@@ -88,31 +103,36 @@ impl QueueSummary {
                 };
                 if self.waiting_workers > 0 {
                     format!(
-                        "● RUNNING {}/{}{} · {} WAITING · READY {}",
+                        "● RUNNING {}/{}{} · {} WAITING · QUEUED {}",
                         self.running_workers,
                         slots,
                         review_part,
                         self.waiting_workers,
-                        self.ready_count
+                        self.queued()
                     )
                 } else {
                     format!(
-                        "● RUNNING {}/{}{} · READY {}",
-                        self.running_workers, slots, review_part, self.ready_count
+                        "● RUNNING {}/{}{} · QUEUED {}",
+                        self.running_workers,
+                        slots,
+                        review_part,
+                        self.queued()
                     )
                 }
             }
             "stalled" => {
                 if !self.reason.is_empty() {
-                    format!("● STALLED · {} · READY {}", self.reason, self.ready_count)
+                    format!("● STALLED · {} · QUEUED {}", self.reason, self.queued())
                 } else {
                     format!(
-                        "● STALLED {}/{} · READY {}",
-                        self.running_workers, slots, self.ready_count
+                        "● STALLED {}/{} · QUEUED {}",
+                        self.running_workers,
+                        slots,
+                        self.queued()
                     )
                 }
             }
-            _ => format!("○ IDLE · READY {}", self.ready_count),
+            _ => format!("○ IDLE · QUEUED {}", self.queued()),
         }
     }
 
@@ -122,19 +142,13 @@ impl QueueSummary {
             "running" => {
                 let reviewing = self.reviewing_workers.max(0);
                 if self.running_workers == 0 && reviewing > 0 {
-                    format!(
-                        "● REVIEWING {}/{} · R{}",
-                        reviewing, slots, self.ready_count
-                    )
+                    format!("● REVIEWING {}/{} · Q{}", reviewing, slots, self.queued())
                 } else {
-                    format!(
-                        "● {}/{} · R{}",
-                        self.running_workers, slots, self.ready_count
-                    )
+                    format!("● {}/{} · Q{}", self.running_workers, slots, self.queued())
                 }
             }
-            "stalled" => format!("● STALLED · R{}", self.ready_count),
-            _ => format!("○ IDLE · R{}", self.ready_count),
+            "stalled" => format!("● STALLED · Q{}", self.queued()),
+            _ => format!("○ IDLE · Q{}", self.queued()),
         }
     }
 
@@ -142,7 +156,7 @@ impl QueueSummary {
         match self.state.as_str() {
             "running" => "queue-running",
             "stalled" => {
-                if self.running_workers == 0 && self.ready_count > 0 {
+                if self.running_workers == 0 && self.queued() > 0 {
                     "queue-stalled-critical"
                 } else {
                     "queue-stalled"
@@ -160,13 +174,13 @@ impl QueueSummary {
             self.state.as_str()
         };
         lines.push(format!(
-            "Queue: {} ({}/{} running, {} reviewing, {} waiting, {} ready)",
+            "Queue: {} ({}/{} running, {} reviewing, {} waiting, {} queued)",
             state,
             self.running_workers,
             self.slots.max(1),
             self.reviewing_workers,
             self.waiting_workers,
-            self.ready_count
+            self.queued()
         ));
         if !self.reason.is_empty() {
             lines.push(format!("Reason: {}", self.reason));
@@ -209,7 +223,7 @@ impl QueueSummary {
         let mut waiting_workers = 0i64;
         let mut reviewing_workers = 0i64;
         let mut active_workers = 0i64;
-        let mut ready_count = 0i64;
+        let mut queued = 0i64;
         let mut doing_count = 0i64;
         let mut workers = Vec::new();
         let mut stalled_session: Option<QueueWorker> = None;
@@ -220,7 +234,7 @@ impl QueueSummary {
             waiting_workers += s.waiting_workers;
             reviewing_workers += s.reviewing_workers;
             active_workers += s.active_workers;
-            ready_count += s.ready_count;
+            queued += s.queued();
             doing_count += s.doing_count;
             for w in &s.workers {
                 let mut tagged = w.clone();
@@ -257,7 +271,7 @@ impl QueueSummary {
 
         let (state, reason) = if stalled_session.is_some() {
             ("stalled".to_string(), stalled_reason)
-        } else if ready_count > 0 && active_workers < slots {
+        } else if queued > 0 && active_workers < slots {
             let reason = if paused {
                 "paused".to_string()
             } else if !director_running {
@@ -265,10 +279,10 @@ impl QueueSummary {
             } else if !director_waiting && running_workers == 0 {
                 "director not waiting on events".to_string()
             } else if active_workers == 0 {
-                format!("{ready_count} ready, 0/{slots} slots used")
+                format!("{queued} queued, 0/{slots} slots used")
             } else {
                 format!(
-                    "{ready_count} ready, {}/{slots} slots free",
+                    "{queued} queued, {}/{slots} slots free",
                     slots - active_workers
                 )
             };
@@ -288,7 +302,9 @@ impl QueueSummary {
             reviewing_workers,
             active_workers,
             slots,
-            ready_count,
+            queued_count: Some(queued),
+            queue_column: String::new(),
+            ready_count: queued,
             doing_count,
             director_running,
             paused,
@@ -308,7 +324,7 @@ impl QueueSummary {
         let mut running_workers = 0i64;
         let mut waiting_workers = 0i64;
         let mut reviewing_workers = 0i64;
-        let mut ready_count = 0i64;
+        let mut queued = 0i64;
         let mut doing_count = 0i64;
         let mut workers = Vec::new();
 
@@ -330,7 +346,7 @@ impl QueueSummary {
                     continue;
                 }
                 if ready_cols.contains(&t.column_id) {
-                    ready_count += 1;
+                    queued += 1;
                 }
                 if doing_cols.contains(&t.column_id) {
                     doing_count += 1;
@@ -385,7 +401,7 @@ impl QueueSummary {
 
         let (state, reason) = if active_workers > 0 {
             ("running".to_string(), String::new())
-        } else if ready_count > 0 && director_status.is_some() && !director_running {
+        } else if queued > 0 && director_status.is_some() && !director_running {
             ("stalled".to_string(), "director not running".to_string())
         } else {
             ("idle".to_string(), String::new())
@@ -400,7 +416,9 @@ impl QueueSummary {
             reviewing_workers,
             active_workers,
             slots,
-            ready_count,
+            queued_count: Some(queued),
+            queue_column: String::new(),
+            ready_count: queued,
             doing_count,
             director_running,
             paused: false,

@@ -732,7 +732,7 @@ impl StudioWindow {
         let usage_rings = UsageRingsWidget::new();
         usage_rings.update(None);
         let queue_chip_label = gtk4::Label::builder()
-            .label("○ IDLE · READY 0")
+            .label("○ IDLE · QUEUED 0")
             .ellipsize(gtk4::pango::EllipsizeMode::End)
             .max_width_chars(48)
             .xalign(0.0)

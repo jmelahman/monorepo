@@ -83,9 +83,9 @@ impl StudioWindow {
         self.queue_chip_compact.set(compact);
         let Some(q) = summary else {
             self.queue_chip_label.set_text(if compact {
-                "○ IDLE · R0"
+                "○ IDLE · Q0"
             } else {
-                "○ IDLE · READY 0"
+                "○ IDLE · QUEUED 0"
             });
             self.queue_chip_btn.add_css_class("queue-idle");
             self.queue_chip_btn
@@ -157,9 +157,9 @@ impl StudioWindow {
             };
             let state_line = gtk4::Label::builder()
                 .label(format!(
-                    "{} · READY {} · {}/{} slots{}",
+                    "{} · QUEUED {} · {}/{} slots{}",
                     state.to_ascii_uppercase(),
-                    q.ready_count,
+                    q.queued(),
                     q.active_workers,
                     q.slots.max(1),
                     reviewing
@@ -180,7 +180,7 @@ impl StudioWindow {
             }
         } else {
             let idle = gtk4::Label::builder()
-                .label("○ IDLE · READY 0")
+                .label("○ IDLE · QUEUED 0")
                 .css_classes(["usage-row"])
                 .halign(gtk4::Align::Start)
                 .build();

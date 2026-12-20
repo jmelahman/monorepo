@@ -215,8 +215,8 @@ mod tests {
             }"#,
         )
         .expect("parse reviewing queue");
-        assert_eq!(q.chip_label(), "● REVIEWING 1/2 · READY 0");
-        assert_eq!(q.compact_chip_label(), "● REVIEWING 1/2 · R0");
+        assert_eq!(q.chip_label(), "● REVIEWING 1/2 · QUEUED 0");
+        assert_eq!(q.compact_chip_label(), "● REVIEWING 1/2 · Q0");
         assert!(q.chip_tooltip().contains("1 reviewing"));
 
         let mixed: QueueSummary = serde_json::from_str(
@@ -232,7 +232,7 @@ mod tests {
             }"#,
         )
         .expect("parse mixed queue");
-        assert_eq!(mixed.chip_label(), "● RUNNING 1/2 · 1 REVIEWING · READY 3");
+        assert_eq!(mixed.chip_label(), "● RUNNING 1/2 · 1 REVIEWING · QUEUED 3");
 
         assert_eq!(activity_label("reviewing"), "reviewing");
         let reviewing_worker = UsageWorker {
@@ -257,6 +257,6 @@ mod tests {
         assert_eq!(fallback.reviewing_workers, 1);
         assert_eq!(fallback.running_workers, 0);
         assert_eq!(fallback.active_workers, 1);
-        assert_eq!(fallback.chip_label(), "● REVIEWING 1/2 · READY 0");
+        assert_eq!(fallback.chip_label(), "● REVIEWING 1/2 · QUEUED 0");
     }
 }
