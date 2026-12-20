@@ -43,6 +43,9 @@ type HarnessSection struct {
 	// "opencode-go/deepseek-v4.1-flash" (harness.OpencodeDefaultModel when
 	// unset).
 	OpencodeModel *string `toml:"opencode_model"`
+	// AgyWorkerModel is the model Antigravity workers run. When unset or
+	// empty, kanban passes no --model flag and agy uses its own default.
+	AgyWorkerModel *string `toml:"agy_worker_model"`
 	// CodexWorkerModel is the model Codex workers run. When unset or empty,
 	// kanban falls back to CodexModel, then to the user's own
 	// ~/.codex/config.toml (no --model flag).

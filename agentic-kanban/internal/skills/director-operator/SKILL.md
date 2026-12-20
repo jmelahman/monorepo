@@ -160,9 +160,10 @@ difficulty and risk:
   one-line config change, a rename), with exact files and checks in the brief;
   expect to send it back more often.
 
-For a Codex worker, `--model <id>` sets a persisted per-session override; leave
-it off to use the configured worker model. Only Codex accepts `--model`, and
-switching the session to another harness clears the override. Changing a
+For Codex and Antigravity (`agy`) workers, `--model <id>` sets a persisted
+per-session override; leave it off on a new session to use the configured
+worker model. Use `agy models` for Antigravity model IDs. Switching the
+session to another harness or passing `--model default` clears the override. Changing a
 running agent's model restarts that agent on the new model. Model choice never
 overrides `director.max_sessions`, `director.harness_limits`, explicit user
 choices, or review gates (`review_required_for`, auto review).

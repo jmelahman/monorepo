@@ -83,7 +83,7 @@ func (h *handlers) runTicket(w http.ResponseWriter, r *http.Request) {
 		want = harness.Resolve(b.RepoPath).ID
 	}
 	if req.Model != "" && !harness.Get(want).SupportsModel() {
-		h.httpError(w, fmt.Errorf("harness %s does not support --model; model overrides are only available on harnesses with a model flag, such as codex", want), 400)
+		h.httpError(w, fmt.Errorf("harness %s does not support --model", want), 400)
 		return
 	}
 	quotas, err := h.usageLimits(ctx, true)

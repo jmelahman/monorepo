@@ -38,7 +38,8 @@ func ForSession(sessionHarness, repoPath string) Harness {
 // ModelFor returns the configured worker model for harnessID from the merged
 // user and repo-root config. For Codex the precedence is codex_worker_model,
 // then the legacy codex_model, then empty (no --model flag, so
-// ~/.codex/config.toml decides).
+// ~/.codex/config.toml decides). Antigravity uses agy_worker_model or,
+// when it is unset or empty, the agy CLI default.
 func ModelFor(repoPath, harnessID string) string {
 	return ModelForFrom(repoPath, "", harnessID)
 }
@@ -47,7 +48,29 @@ func ModelFor(repoPath, harnessID string) string {
 // between the repo root and the user config, matching how sessions read
 // [sandbox] from the board's checkout.
 func ModelForFrom(repoPath, projectPath, harnessID string) string {
-	return roleModelForFrom(repoPath, projectPath, harnessID, false)
+	if !Get(harnessID).SupportsModel() {
+		return ""
+	}
+	return WorkerModelFromConfig(kanbantoml.LoadFrom(repoPath, projectPath).Harness, harnessID)
+}
+
+// WorkerModelFromConfig resolves the worker model from an already merged
+// harness section, so a caller handling many sessions can load config once.
+func WorkerModelFromConfig(cfg *kanbantoml.HarnessSection, harnessID string) string {
+	if cfg == nil {
+		return ""
+	}
+	switch harnessID {
+	case "agy":
+		return modelValue(cfg.AgyWorkerModel)
+	case "codex":
+		if model := modelValue(cfg.CodexWorkerModel); model != "" {
+			return model
+		}
+		return modelValue(cfg.CodexModel)
+	default:
+		return ""
+	}
 }
 
 // DirectorModelFor returns the configured director model for harnessID from
@@ -59,31 +82,24 @@ func DirectorModelFor(repoPath, harnessID string) string {
 
 // DirectorModelForFrom is DirectorModelFor with a monorepo subproject layer.
 func DirectorModelForFrom(repoPath, projectPath, harnessID string) string {
-	return roleModelForFrom(repoPath, projectPath, harnessID, true)
-}
-
-func roleModelForFrom(repoPath, projectPath, harnessID string, director bool) string {
 	if harnessID != "codex" {
 		return ""
 	}
-	f := kanbantoml.LoadFrom(repoPath, projectPath)
-	if f.Harness == nil {
+	cfg := kanbantoml.LoadFrom(repoPath, projectPath).Harness
+	if cfg == nil {
 		return ""
 	}
-	pick := func(p *string) string {
-		if p == nil {
-			return ""
-		}
-		return strings.TrimSpace(*p)
-	}
-	if director {
-		if model := pick(f.Harness.CodexDirectorModel); model != "" {
-			return model
-		}
-	} else if model := pick(f.Harness.CodexWorkerModel); model != "" {
+	if model := modelValue(cfg.CodexDirectorModel); model != "" {
 		return model
 	}
-	return pick(f.Harness.CodexModel)
+	return modelValue(cfg.CodexModel)
+}
+
+func modelValue(p *string) string {
+	if p == nil {
+		return ""
+	}
+	return strings.TrimSpace(*p)
 }
 
 // WriteUserHarness sets (or clears, when id == "") the user-config harness

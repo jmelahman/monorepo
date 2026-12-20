@@ -14,7 +14,7 @@ type runTicketReq struct {
 	// on (see PUT /api/sessions/{id}/harness); "" keeps its current one.
 	Harness string `json:"harness,omitempty"`
 	// Model, when set, is a persisted per-session model override. Only
-	// harnesses with a model flag (currently Codex) accept it.
+	// harnesses with a model flag (currently Codex and agy) accept it.
 	Model string `json:"model,omitempty"`
 }
 

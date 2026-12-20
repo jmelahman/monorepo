@@ -190,8 +190,8 @@ func (h *handlers) updateSessionHarness(w http.ResponseWriter, r *http.Request) 
 
 // setSessionHarness stores a session's harness pick (a known id, or "" for
 // the default) and stops its agent if that runs a different harness than
-// the session now resolves to. It also clears a Codex model override when
-// the new harness does not support model selection. It returns the session
+// the session now resolves to. Model overrides belong to the harness that
+// selected them, so switching harnesses clears them. It returns the session
 // as stored.
 func (h *handlers) setSessionHarness(ctx context.Context, sess *db.Session, next string) (*db.Session, error) {
 	repoPath := ""
@@ -205,13 +205,6 @@ func (h *handlers) setSessionHarness(ctx context.Context, sess *db.Session, next
 		}
 	}
 	wantHarness := harness.ForSession(next, repoPath).ID
-	modelCleared := false
-	if !harness.Get(wantHarness).SupportsModel() && sess.Model != "" {
-		if err := h.store.UpdateSessionModel(ctx, sess.ID, ""); err != nil {
-			return nil, err
-		}
-		modelCleared = true
-	}
 	// Compare against the harness the session effectively runs now: the
 	// running agent's launch harness if there is one, else the session's
 	// configured/default harness. A changed pick cancels any auto-review even
@@ -219,6 +212,12 @@ func (h *handlers) setSessionHarness(ctx context.Context, sess *db.Session, next
 	oldHarness := harness.ForSession(sess.Harness, repoPath).ID
 	if runningHarness, running := h.sessions.AgentHarness(sess.ID); running && runningHarness != "" {
 		oldHarness = runningHarness
+	}
+	modelCleared := sess.Model != "" && (oldHarness != wantHarness || !harness.Get(wantHarness).SupportsModel())
+	if modelCleared {
+		if err := h.store.UpdateSessionModel(ctx, sess.ID, ""); err != nil {
+			return nil, err
+		}
 	}
 	if oldHarness != wantHarness {
 		h.cancelDeferredFinishForStop(sess.ID)
@@ -231,7 +230,7 @@ func (h *handlers) setSessionHarness(ctx context.Context, sess *db.Session, next
 }
 
 // sessionModelDefault is the reserved model value that clears a session's
-// model override, returning it to the configured Codex worker model.
+// model override, returning it to the configured worker model.
 const sessionModelDefault = "default"
 
 // validateSessionModel rejects a model override that would smuggle extra
@@ -248,8 +247,8 @@ func validateSessionModel(model string) error {
 	return nil
 }
 
-// setSessionModel stores a non-empty per-session model override for a Codex
-// session, or clears it when next is the reserved word sessionModelDefault.
+// setSessionModel stores a non-empty per-session model override, or clears it
+// when next is the reserved word sessionModelDefault.
 // If the session's agent is already running, it is stopped rather than left
 // running the old model while the row advertises the new one; the caller
 // starts the agent again with the requested model.

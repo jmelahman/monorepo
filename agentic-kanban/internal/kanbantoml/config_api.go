@@ -49,6 +49,7 @@ var schema = []KeySpec{
 
 	{Key: "harness.id", Kind: KindString},
 	{Key: "harness.opencode_model", Kind: KindString},
+	{Key: "harness.agy_worker_model", Kind: KindString},
 	{Key: "harness.codex_worker_model", Kind: KindString},
 	{Key: "harness.codex_director_model", Kind: KindString},
 	{Key: "harness.codex_model", Kind: KindString},
@@ -387,6 +388,10 @@ func getHarnessValue(f File, key string) (any, bool) {
 	case "harness.opencode_model":
 		if h.OpencodeModel != nil {
 			return *h.OpencodeModel, true
+		}
+	case "harness.agy_worker_model":
+		if h.AgyWorkerModel != nil {
+			return *h.AgyWorkerModel, true
 		}
 	case "harness.codex_worker_model":
 		if h.CodexWorkerModel != nil {

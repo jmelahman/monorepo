@@ -175,6 +175,12 @@ func mergeHarness(p, u *HarnessSection) *HarnessSection {
 	out := mergeSinglePtrField(p, u, (*string)(nil),
 		func(s *HarnessSection) *string { return s.ID },
 		func(s *HarnessSection, v *string) { s.ID = v })
+	if p != nil {
+		out.AgyWorkerModel = p.AgyWorkerModel
+	}
+	if u != nil && u.AgyWorkerModel != nil {
+		out.AgyWorkerModel = u.AgyWorkerModel
+	}
 	if model := mergeSinglePtrField(p, u, (*string)(nil),
 		func(s *HarnessSection) *string { return s.OpencodeModel },
 		func(s *HarnessSection, v *string) { s.OpencodeModel = v }); model != nil {

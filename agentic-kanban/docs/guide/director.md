@@ -176,7 +176,7 @@ kanban session run --ticket fix-typo --harness opencode --prompt "Read the ticke
 
 The pick is saved on the session and holds for later runs. If the session's agent is already running a different harness, it's stopped and the new one starts. `kanban session list` shows each session's harness and model.
 
-For Codex workers, `--model <id>` on `kanban session run` sets a persisted per-session override; `[harness].codex_worker_model` and `[harness].codex_director_model` (with legacy `codex_model` fallback) set opt-in defaults instead. Model choice never bypasses the board's worker limits or review gates. See [Codex](/guide/codex).
+For Codex and Antigravity (`agy`) workers, `--model <id>` on `kanban session run` sets a persisted per-session override. Use `--model default` to clear it. Set worker defaults with `[harness].agy_worker_model` or `[harness].codex_worker_model`; the Codex director has its own `[harness].codex_director_model` (both Codex keys fall back to legacy `codex_model`). Run `agy models` for Antigravity model IDs. Model choice never bypasses the board's worker limits or review gates. See [Codex](/guide/codex).
 
 ## Worker notifications and waiting
 

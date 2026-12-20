@@ -1,6 +1,7 @@
 package api_test
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -13,6 +14,7 @@ import (
 
 	"github.com/jmelahman/kanban/internal/board"
 	"github.com/jmelahman/kanban/internal/db"
+	"github.com/jmelahman/kanban/internal/kanbantest"
 )
 
 // repeat the tiny helper so this test doesn't depend on director_test package
@@ -61,12 +63,7 @@ func apiClearArgv(t *testing.T, dir string) {
 // agent when its model changes, and clear the override on a harness switch.
 func TestRunTicketCodexModel(t *testing.T) {
 	e := newEnv(t)
-	bin, args := t.TempDir(), t.TempDir()
-	script := "#!/bin/sh\nf=" + args + "/argv-$$\nprintf '%s\\0' \"$@\" > $f.tmp && mv $f.tmp $f\nexec sleep 60\n"
-	if err := os.WriteFile(filepath.Join(bin, "codex"), []byte(script), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	args := kanbantest.RecordAgentArgv(t, "codex")
 	if err := os.WriteFile(filepath.Join(e.repoPath, ".kanban.toml"), []byte("[harness]\ncodex_worker_model = \"config-worker\"\ncodex_director_model = \"config-director\"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -86,8 +83,9 @@ func TestRunTicketCodexModel(t *testing.T) {
 	}
 	runPath := fmt.Sprintf("/api/boards/%d/run", b.ID)
 	t.Cleanup(func() {
-		if sess, err := e.store.GetSessionByTicket(t.Context(), tk.ID); err == nil {
-			_ = e.sessions.Stop(t.Context(), sess.ID)
+		ctx := context.WithoutCancel(t.Context())
+		if sess, err := e.store.GetSessionByTicket(ctx, tk.ID); err == nil {
+			_ = e.sessions.Stop(ctx, sess.ID)
 		}
 	})
 
@@ -254,5 +252,75 @@ func TestRunTicketCodexModel(t *testing.T) {
 	}
 	if slices.Contains(argv, "override-d") {
 		t.Fatalf("cleared override leaked into argv: %q", argv)
+	}
+}
+
+func TestRunTicketAgyModel(t *testing.T) {
+	e := newEnv(t)
+	args := kanbantest.RecordAgentArgv(t, "agy")
+	cfg := filepath.Join(e.repoPath, ".kanban.toml")
+	writeModel := func(model string) {
+		t.Helper()
+		if err := os.WriteFile(cfg, []byte(fmt.Sprintf("[harness]\nagy_worker_model = %q\n", model)), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	b := e.seedBoard("Models")
+	tk := e.seedTicket(b, "Use agy model")
+	runPath := fmt.Sprintf("/api/boards/%d/run", b.ID)
+	sessionsPath := fmt.Sprintf("/api/boards/%d/sessions", b.ID)
+	t.Cleanup(func() {
+		ctx := context.WithoutCancel(t.Context())
+		if sess, err := e.store.GetSessionByTicket(ctx, tk.ID); err == nil {
+			_ = e.sessions.Stop(ctx, sess.ID)
+		}
+	})
+
+	run := func(override, wantOverride, wantModel string) int64 {
+		t.Helper()
+		apiClearArgv(t, args)
+		resp := e.post(runPath, map[string]string{
+			"ticket": tk.Slug, "prompt": "work the ticket", "harness": "agy", "model": override,
+		})
+		assertStatus(t, resp, http.StatusOK)
+		result := decodeJSON[struct {
+			Session db.Session `json:"session"`
+			Started bool       `json:"started"`
+		}](t, resp)
+		if !result.Started || result.Session.Model != wantOverride {
+			t.Fatalf("run = %+v, want a launch with override %q", result, wantOverride)
+		}
+		argv := apiWaitArgv(t, args)
+		if got, ok := apiModelFlag(argv); got != wantModel || ok != (wantModel != "") {
+			t.Fatalf("argv --model = (%q, %v), want %q (empty means absent); argv=%q", got, ok, wantModel, argv)
+		}
+		rows := decodeJSON[[]struct {
+			Harness  string `json:"agent_harness"`
+			Override string `json:"model"`
+			Model    string `json:"agent_model"`
+		}](t, e.get(sessionsPath))
+		if len(rows) != 1 || rows[0].Harness != "agy" || rows[0].Override != wantOverride || rows[0].Model != wantModel {
+			t.Fatalf("session rows = %+v, want agy, override %q, agent_model %q", rows, wantOverride, wantModel)
+		}
+		models := decodeJSON[struct {
+			Requested string   `json:"requested_model"`
+			Observed  []string `json:"observed_models"`
+		}](t, e.get(fmt.Sprintf("/api/sessions/%d/worker-models", result.Session.ID)))
+		if models.Requested != wantModel || len(models.Observed) != 0 {
+			t.Fatalf("worker models = %+v, want requested %q and no observations", models, wantModel)
+		}
+		return result.Session.ID
+	}
+
+	writeModel("gemini-helium-high")
+	run("", "", "gemini-helium-high")
+	run("gemini-helium-low", "gemini-helium-low", "gemini-helium-low")
+	writeModel("")
+	run("default", "", "")
+	sessID := run("gemini-helium-high", "gemini-helium-high", "gemini-helium-high")
+	resp := e.put(fmt.Sprintf("/api/sessions/%d/harness", sessID), map[string]string{"harness": "codex"})
+	assertStatus(t, resp, http.StatusOK)
+	if got := decodeJSON[db.Session](t, resp); got.Model != "" {
+		t.Fatalf("harness switch leaked the agy override to Codex: %q", got.Model)
 	}
 }

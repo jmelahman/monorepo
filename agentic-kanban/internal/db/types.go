@@ -86,7 +86,7 @@ type Session struct {
 	// the user/project default (harness.Resolve). Written only by
 	// UpdateSessionHarness; UpsertSession leaves it alone.
 	Harness string `json:"harness,omitempty"`
-	// Model is the requested per-session model override (Codex only), or ""
+	// Model is the requested per-session model override, or ""
 	// to use the configured worker model. Written only by UpdateSessionModel;
 	// UpsertSession leaves it alone.
 	Model string `json:"model,omitempty"`

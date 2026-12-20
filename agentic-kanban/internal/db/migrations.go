@@ -191,7 +191,7 @@ func addTicketLabelsReporter(tx *sql.Tx) error {
 	return nil
 }
 
-// addSessionModel stores an explicit per-session model override (Codex only).
+// addSessionModel stores an explicit per-session model override.
 // NULL means the session uses the configured harness default.
 func addSessionModel(tx *sql.Tx) error {
 	rows, err := tx.Query(`PRAGMA table_info(sessions)`)

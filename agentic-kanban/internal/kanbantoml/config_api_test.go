@@ -216,6 +216,7 @@ func TestGetValue(t *testing.T) {
 	rebase := true
 	prefix := "feat"
 	devToolbar := true
+	agyWorkerModel := "gemini-helium-high"
 	codexModel := "gpt-5.2-codex"
 	codexWorkerModel := "worker-model"
 	codexDirectorModel := "director-model"
@@ -223,6 +224,7 @@ func TestGetValue(t *testing.T) {
 		Sync:     &SyncSection{AllowRebase: &rebase},
 		Branches: &BranchesSection{Prefix: &prefix},
 		Harness: &HarnessSection{
+			AgyWorkerModel:     &agyWorkerModel,
 			CodexModel:         &codexModel,
 			CodexWorkerModel:   &codexWorkerModel,
 			CodexDirectorModel: &codexDirectorModel,
@@ -242,6 +244,9 @@ func TestGetValue(t *testing.T) {
 	if v, ok := GetValue(f, "harness.codex_model"); !ok || v != "gpt-5.2-codex" {
 		t.Errorf("harness.codex_model: %v, %v", v, ok)
 	}
+	if v, ok := GetValue(f, "harness.agy_worker_model"); !ok || v != agyWorkerModel {
+		t.Errorf("harness.agy_worker_model: %v, %v", v, ok)
+	}
 	if v, ok := GetValue(f, "harness.codex_worker_model"); !ok || v != "worker-model" {
 		t.Errorf("harness.codex_worker_model: %v, %v", v, ok)
 	}
@@ -249,6 +254,7 @@ func TestGetValue(t *testing.T) {
 		t.Errorf("harness.codex_director_model: %v, %v", v, ok)
 	}
 	for key, want := range map[string]string{
+		"harness.agy_worker_model":     agyWorkerModel,
 		"harness.codex_model":          "gpt-5.2-codex",
 		"harness.codex_worker_model":   "worker-model",
 		"harness.codex_director_model": "director-model",

@@ -66,11 +66,13 @@ func (h *handlers) workerModels(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	result := workerModelsResponse{Harness: driver, ObservedModels: []string{}}
-	if driver == "codex" {
+	if harness.Get(driver).SupportsModel() {
 		result.RequestedModel = strings.TrimSpace(sess.Model)
 		if result.RequestedModel == "" {
 			result.RequestedModel = harness.ModelForFrom(b.RepoPath, boardProjectPath(b), driver)
 		}
+	}
+	if driver == "codex" {
 		evidence, err := h.store.SessionModelEvidence(ctx, sess.ID)
 		if err != nil {
 			h.httpError(w, err, http.StatusInternalServerError)

@@ -8,6 +8,7 @@ import (
 
 	"github.com/jmelahman/kanban/internal/db"
 	"github.com/jmelahman/kanban/internal/harness"
+	"github.com/jmelahman/kanban/internal/kanbantoml"
 )
 
 // sessionHarnessForBoard resolves the fallback harness at most once per
@@ -54,8 +55,10 @@ func (h *handlers) listBoardSessions(w http.ResponseWriter, r *http.Request) {
 		IdleSeconds  int64      `json:"idle_seconds,omitempty"`
 	}
 	resolveHarness := sessionHarnessForBoard(repoPath)
-	var defaultModel string
-	var modelLoaded bool
+	// Load the merged model config once, even on a board with mixed harnesses.
+	// See REGRESSIONS.md: "Hot session polls must not redo per-row work".
+	var modelConfig *kanbantoml.HarnessSection
+	var modelConfigLoaded bool
 	out := make([]row, 0, len(sessions))
 	for _, s := range sessions {
 		id, running := h.sessions.AgentHarness(s.ID)
@@ -65,12 +68,12 @@ func (h *handlers) listBoardSessions(w http.ResponseWriter, r *http.Request) {
 		model := ""
 		if harness.Get(id).SupportsModel() {
 			model = strings.TrimSpace(s.Model)
-			if model == "" && id == "codex" {
-				if !modelLoaded {
-					defaultModel = harness.ModelForFrom(repoPath, projectPath, id)
-					modelLoaded = true
+			if model == "" {
+				if !modelConfigLoaded {
+					modelConfig = kanbantoml.LoadFrom(repoPath, projectPath).Harness
+					modelConfigLoaded = true
 				}
-				model = defaultModel
+				model = harness.WorkerModelFromConfig(modelConfig, id)
 			}
 		}
 		s.Status = h.sessionViewStatus(&s)

@@ -26,8 +26,18 @@ func TestSessionPollResolvesConfigOncePerBoard(t *testing.T) {
 	}
 	// Two distinct files prevent inotify from coalescing repeated opens of
 	// just one file (which would hide an accidental per-session config load).
-	write(project, "[harness]\nid = 'codex'\ncodex_worker_model = 'first-model'\n")
+	write(project, "[harness]\nid = 'codex'\ncodex_worker_model = 'first-codex'\nagy_worker_model = 'first-agy'\n")
 	write(user, "# user config\n")
+	rows, err := f.Store.ListSessionsByBoard(t.Context(), f.Boards[0].ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Leave some rows on the configured harness and pin the others to agy.
+	for _, row := range rows[:len(rows)/2] {
+		if err := f.Store.UpdateSessionHarness(t.Context(), row.ID, "agy"); err != nil {
+			t.Fatal(err)
+		}
+	}
 
 	sessions := fmt.Sprintf("/api/boards/%d/sessions", f.Boards[0].ID)
 	for _, ep := range []struct {
@@ -46,7 +56,7 @@ func TestSessionPollResolvesConfigOncePerBoard(t *testing.T) {
 		}
 	}
 
-	checkModel := func(want string) {
+	checkModels := func(codex, agy string) {
 		t.Helper()
 		resp := httptest.NewRecorder()
 		req := httptest.NewRequest(http.MethodGet, sessions, nil)
@@ -62,13 +72,19 @@ func TestSessionPollResolvesConfigOncePerBoard(t *testing.T) {
 		if len(rows) != f.Size.Sessions {
 			t.Fatalf("got %d sessions, want %d", len(rows), f.Size.Sessions)
 		}
+		want := map[string]string{"codex": codex, "agy": agy}
+		counts := map[string]int{}
 		for _, row := range rows {
-			if row.Harness != "codex" || row.Model != want {
-				t.Errorf("got harness %q and model %q, want codex and %q", row.Harness, row.Model, want)
+			if model, ok := want[row.Harness]; !ok || row.Model != model {
+				t.Errorf("got harness %q and model %q, want one of %v", row.Harness, row.Model, want)
 			}
+			counts[row.Harness]++
+		}
+		if counts["agy"] != len(rows)/2 || counts["codex"] != len(rows)-len(rows)/2 {
+			t.Errorf("unexpected harness counts: %v", counts)
 		}
 	}
-	checkModel("first-model")
-	write(user, "[harness]\ncodex_worker_model = 'new-model'\n")
-	checkModel("new-model")
+	checkModels("first-codex", "first-agy")
+	write(user, "[harness]\ncodex_worker_model = 'new-codex'\nagy_worker_model = ''\n")
+	checkModels("new-codex", "")
 }

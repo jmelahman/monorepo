@@ -80,6 +80,7 @@ var Registry = []Harness{
 		// make anything typed later wait for the footer.
 		// See REGRESSIONS.md: "Text typed into a starting agent is lost"
 		PromptFlag:  "--prompt-interactive",
+		ModelFlag:   "--model",
 		ReadyMarker: "? for shortcuts",
 		// --dangerously-skip-permissions should keep "Run this command?"
 		// away, but a worker that shows it (or any approval dialog) must
