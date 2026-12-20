@@ -73,3 +73,51 @@ test("Progress stacks scaled previews and confirms bulk deletion", async ({ page
     await rm(repo, { recursive: true, force: true });
   }
 });
+
+test("Progress select mode: clicking a card body toggles its selection", async ({
+  page,
+}, testInfo) => {
+  const repo = await createMonorepo(mountRootFromConfig(testInfo), "project");
+  const stamp = Date.now();
+  const board = await api.createBoard({ name: `Progress select ${stamp}`, repo_path: repo });
+  try {
+    const { slug } = await api.createFileTicket(board.id, "Progress stills");
+    const pair = `Peak ${stamp}`;
+    for (const [caption, group] of [
+      [pair, "v1"],
+      [pair, "v2"],
+    ] as const) {
+      const path = join(repo, `${group}.png`);
+      await writeFile(path, PNG);
+      await api.attachStill(board.id, slug, path, caption, group);
+    }
+
+    const progress = new ProgressPage(page);
+    await progress.open(board.id);
+    await progress.startSelection();
+
+    // Clicking the latest preview's body (the image, not its checkbox)
+    // selects it — and does not open the camera instead.
+    await progress.clickStillBody(`${pair} (v2)`);
+    await progress.expectDeleteCount(1);
+    await progress.expectOverviewShown();
+
+    // The checkbox still toggles exactly once, not once per element.
+    await progress.clickStillCheckbox(`Select ${pair} (v2)`);
+    await progress.expectNothingSelected();
+
+    // Clicking the body again re-selects, then deselects.
+    await progress.clickStillBody(`${pair} (v2)`);
+    await progress.expectDeleteCount(1);
+    await progress.clickStillBody(`${pair} (v2)`);
+    await progress.expectNothingSelected();
+
+    // Cancel brings the Select button back without deleting.
+    await progress.cancelSelection();
+    await progress.expectNoSelection();
+    expect(await api.progress(board.id)).toHaveLength(2);
+  } finally {
+    await api.deleteBoard(board.id);
+    await rm(repo, { recursive: true, force: true });
+  }
+});

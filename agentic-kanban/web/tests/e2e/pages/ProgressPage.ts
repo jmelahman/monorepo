@@ -79,14 +79,50 @@ export class ProgressPage {
   async expectNoSelection() {
     await expect(this.page.getByRole("checkbox", { name: /^Select / })).toHaveCount(0);
     await expect(this.page.getByRole("button", { name: /^Delete / })).toHaveCount(0);
+    // Leaving select mode brings the Select button back.
+    await expect(this.page.getByRole("button", { name: "Select", exact: true })).toBeVisible();
   }
 
   async startSelection() {
     await this.page.getByRole("button", { name: "Select", exact: true }).click();
+    // While selecting, the toolbar shows only Cancel and Delete N.
+    await expect(this.page.getByRole("button", { name: "Select", exact: true })).toHaveCount(0);
+    await expect(this.page.getByRole("button", { name: "Cancel", exact: true })).toBeVisible();
+  }
+
+  async cancelSelection() {
+    await this.page.getByRole("button", { name: "Cancel", exact: true }).click();
   }
 
   async chooseStill(name: string) {
     await this.page.getByRole("checkbox", { name, exact: true }).check();
+  }
+
+  // Clicks the checkbox itself: it must toggle exactly once, not once for
+  // the checkbox and once for the card under it.
+  async clickStillCheckbox(name: string) {
+    await this.page.getByRole("checkbox", { name, exact: true }).click();
+  }
+
+  // Clicks a preview card's body (the image), not its checkbox: in select
+  // mode that toggles the card's still.
+  async clickStillBody(name: string) {
+    await this.page.getByRole("img", { name, exact: true }).click();
+  }
+
+  async expectDeleteCount(count: number) {
+    await expect(
+      this.page.getByRole("button", { name: `Delete ${count}`, exact: true }),
+    ).toBeVisible();
+  }
+
+  async expectNothingSelected() {
+    await expect(this.page.getByRole("button", { name: "Delete 0", exact: true })).toBeDisabled();
+  }
+
+  // The detail view's back button is absent on the all-cameras overview.
+  async expectOverviewShown() {
+    await expect(this.page.getByRole("button", { name: "← All cameras" })).toHaveCount(0);
   }
 
   async cancelWithEscape() {

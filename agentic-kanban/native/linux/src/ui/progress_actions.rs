@@ -71,6 +71,21 @@ pub(super) enum CompareTarget {
     B,
 }
 
+/// Whether (x, y) in `parent`'s coordinate space falls within `child`'s
+/// bounds — used to leave a checkbox's own clicks to the checkbox, so a
+/// select-mode card click never toggles the still twice.
+fn within_child(
+    parent: &impl IsA<gtk4::Widget>,
+    child: &impl IsA<gtk4::Widget>,
+    x: f64,
+    y: f64,
+) -> bool {
+    child.compute_bounds(parent).is_some_and(|b| {
+        let (bx, by) = (f64::from(b.x()), f64::from(b.y()));
+        x >= bx && x < bx + f64::from(b.width()) && y >= by && y < by + f64::from(b.height())
+    })
+}
+
 /// Drops stills whose attachment the server answered is missing. The server
 /// already leaves out stills whose file is gone; this covers one removed after
 /// the list was fetched.
@@ -403,7 +418,9 @@ impl StudioWindow {
             });
         }
 
-        // Dragging over the wipe moves the split.
+        // Dragging over the wipe moves the split. In select mode a press on
+        // the stage instead toggles the side it hit: left of the split is
+        // A, right is B.
         {
             let drag = gtk4::GestureDrag::new();
             let set_wipe = {
@@ -411,7 +428,7 @@ impl StudioWindow {
                 move |x: f64| {
                     let Some(s) = weak.upgrade() else { return };
                     let p = &s.progress;
-                    if p.compare_mode.get() != CompareMode::Wipe {
+                    if p.compare_mode.get() != CompareMode::Wipe || p.selection.active.get() {
                         return;
                     }
                     let area = &p.overlay_area;
@@ -426,7 +443,18 @@ impl StudioWindow {
                     }
                 }
             };
-            let begin = set_wipe.clone();
+            let begin = {
+                let weak = Rc::downgrade(self);
+                let set_wipe = set_wipe.clone();
+                move |x: f64| {
+                    let Some(s) = weak.upgrade() else { return };
+                    if s.progress.selection.active.get() {
+                        s.toggle_progress_compare_side(x);
+                    } else {
+                        set_wipe(x);
+                    }
+                }
+            };
             drag.connect_drag_begin(move |_, x, _| begin(x));
             drag.connect_drag_update(move |g, dx, _| {
                 if let Some((x, _)) = g.start_point() {
@@ -436,13 +464,25 @@ impl StudioWindow {
             p.overlay_area.add_controller(drag);
         }
 
-        // Clicking the left or right third of the single stage steps.
+        // Clicking the left or right third of the single stage steps; in
+        // select mode the whole stage toggles the shown still instead.
         {
             let click = gtk4::GestureClick::new();
             let weak = Rc::downgrade(self);
-            click.connect_released(move |g, _, x, _| {
+            click.connect_released(move |g, _, x, y| {
                 let Some(s) = weak.upgrade() else { return };
-                if s.progress.selection.active.get() {
+                let p = &s.progress;
+                if p.selection.active.get() {
+                    // The checkbox toggles itself; a press that lands on it
+                    // must not toggle the still a second time.
+                    if let Some(check) = p.stage_check.first_child() {
+                        if within_child(&p.stage_overlay, &check, x, y) {
+                            return;
+                        }
+                    }
+                    if let Some(item) = p.selection.item_in_slot(&p.stage_check) {
+                        s.toggle_progress_still(&item);
+                    }
                     return;
                 }
                 let Some(w) = g.widget() else { return };
@@ -454,6 +494,26 @@ impl StudioWindow {
                 }
             });
             p.stage_overlay.add_controller(click);
+        }
+
+        // In select mode, clicking a stacked side toggles that side's still.
+        for (picture, slot) in [
+            (&p.side_a_picture, &p.side_a_check),
+            (&p.side_b_picture, &p.side_b_check),
+        ] {
+            let click = gtk4::GestureClick::new();
+            let weak = Rc::downgrade(self);
+            let slot = slot.clone();
+            click.connect_released(move |_, _, _, _| {
+                let Some(s) = weak.upgrade() else { return };
+                if !s.progress.selection.active.get() {
+                    return;
+                }
+                if let Some(item) = s.progress.selection.item_in_slot(&slot) {
+                    s.toggle_progress_still(&item);
+                }
+            });
+            picture.add_controller(click);
         }
 
         // A picture getting its texture may complete a pending pair.
@@ -633,6 +693,25 @@ impl StudioWindow {
         if next != cur {
             self.state.borrow_mut().progress_selected_version = Some(next);
             self.render_progress_page();
+        }
+    }
+
+    /// A press on the wipe/difference stage in select mode toggles the side
+    /// it hit: the left half is A, the right half is B. The inline
+    /// checkboxes stop presses that land on them, so nothing toggles twice.
+    pub(super) fn toggle_progress_compare_side(self: &Rc<Self>, x: f64) {
+        let p = &self.progress;
+        if !p.selection.active.get() {
+            return;
+        }
+        let on_a = x < f64::from(p.overlay_area.width()) / 2.0;
+        let slot = if on_a {
+            &p.overlay_a_check
+        } else {
+            &p.overlay_b_check
+        };
+        if let Some(item) = p.selection.item_in_slot(slot) {
+            self.toggle_progress_still(&item);
         }
     }
 

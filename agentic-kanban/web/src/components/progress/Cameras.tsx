@@ -1,6 +1,6 @@
-import { useContext, useEffect, useRef } from "react";
+import { useEffect, useRef } from "react";
 import { previewWidthPercent } from "../progressCompare";
-import { ProgressSelection, StillCheckbox } from "./Selection";
+import { StillCheckbox, stillSelectedClass, useStillSelect } from "./Selection";
 import {
   type BoardProgressStill,
   type CaptionGroup,
@@ -123,7 +123,6 @@ export function CameraGrid({
   onBroken: (item: BoardProgressStill) => void;
   zoom: number;
 }) {
-  const selecting = useContext(ProgressSelection) != null;
   const lastRef = useRef<HTMLButtonElement>(null);
   useEffect(() => {
     lastRef.current?.scrollIntoView?.({ block: "nearest" });
@@ -164,36 +163,17 @@ export function CameraGrid({
                   className="grid grid-cols-1 gap-2"
                   style={{ width: `${previewWidthPercent(zoom)}%` }}
                 >
-                  {indices.map((idx) => {
-                    const item = g.items[idx];
-                    return (
-                      <span
-                        key={stillKey(item)}
-                        className="relative flex aspect-video items-center justify-center overflow-hidden bg-[#0a0a0a]"
-                      >
-                        <img
-                          src={stillUrl(item)}
-                          alt={`${g.label} (${versionLabel(item.still, idx)})`}
-                          loading="lazy"
-                          onError={() => onBroken(item)}
-                          className="h-full w-full object-contain"
-                        />
-                        {selecting ? (
-                          <StillCheckbox item={item} version={versionLabel(item.still, idx)} />
-                        ) : (
-                          <button
-                            type="button"
-                            aria-label={`Open ${g.label} (${versionLabel(item.still, idx)})`}
-                            onClick={() => onOpen(g.key)}
-                            className="absolute inset-0"
-                          />
-                        )}
-                        <span className="pointer-events-none absolute bottom-1 left-1 bg-black/70 px-1.5 font-mono text-[11px] text-fg-soft">
-                          {idx === 0 && indices.length > 1 ? "first" : "latest"}
-                        </span>
-                      </span>
-                    );
-                  })}
+                  {indices.map((idx) => (
+                    <GridStill
+                      key={stillKey(g.items[idx])}
+                      item={g.items[idx]}
+                      version={versionLabel(g.items[idx].still, idx)}
+                      label={idx === 0 && indices.length > 1 ? "first" : "latest"}
+                      camera={g.label}
+                      onOpen={() => onOpen(g.key)}
+                      onBroken={onBroken}
+                    />
+                  ))}
                 </span>
               </div>
             </li>
@@ -201,6 +181,58 @@ export function CameraGrid({
         })}
       </ul>
     </div>
+  );
+}
+
+// One still box in the overview: in select mode a click anywhere on it
+// toggles the still; otherwise the box's overlay button opens the camera.
+function GridStill({
+  item,
+  version,
+  label,
+  camera,
+  onOpen,
+  onBroken,
+}: {
+  item: BoardProgressStill;
+  version: string;
+  label: string;
+  camera: string;
+  onOpen: () => void;
+  onBroken: (item: BoardProgressStill) => void;
+}) {
+  const { selecting, selected, onClick } = useStillSelect(item);
+  return (
+    // The whole card is a click target for the pointer; the checkbox on it
+    // is the keyboard path, so the card is deliberately not focusable.
+    // eslint-disable-next-line jsx-a11y/click-events-have-key-events, jsx-a11y/no-static-element-interactions
+    <span
+      onClick={onClick}
+      className={`relative flex aspect-video items-center justify-center overflow-hidden bg-[#0a0a0a] ${
+        selecting ? "cursor-pointer" : ""
+      } ${selected ? stillSelectedClass : ""}`}
+    >
+      <img
+        src={stillUrl(item)}
+        alt={`${camera} (${version})`}
+        loading="lazy"
+        onError={() => onBroken(item)}
+        className="h-full w-full object-contain"
+      />
+      {selecting ? (
+        <StillCheckbox item={item} version={version} />
+      ) : (
+        <button
+          type="button"
+          aria-label={`Open ${camera} (${version})`}
+          onClick={onOpen}
+          className="absolute inset-0"
+        />
+      )}
+      <span className="pointer-events-none absolute bottom-1 left-1 bg-black/70 px-1.5 font-mono text-[11px] text-fg-soft">
+        {label}
+      </span>
+    </span>
   );
 }
 

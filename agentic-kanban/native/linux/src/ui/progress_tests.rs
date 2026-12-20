@@ -118,6 +118,32 @@ mod progress {
         assert_eq!(progress_delete_order(&selected), [b, a, other]);
     }
 
+    /// Clicking anywhere on a preview card toggles its still through the
+    /// same `Selection::toggle` the checkbox and card handlers share. The
+    /// widget side (checkbox slots, card outlines) is GTK-bound and stays
+    /// with the handlers.
+    #[test]
+    fn selection_toggle_flips_membership_and_accumulates() {
+        use crate::ui::progress::Selection;
+
+        let sel = Selection::default();
+        sel.active.set(true);
+        let a = sample_still(1, "a", "Cam", "v1");
+        let b = sample_still(1, "b", "Cam", "v2");
+
+        assert!(sel.toggle(&a), "the first toggle selects");
+        assert!(sel.selected.borrow().contains(&a));
+        assert!(!sel.toggle(&a), "toggling again deselects");
+        assert!(sel.selected.borrow().is_empty());
+        sel.toggle(&a);
+        sel.toggle(&b);
+        assert_eq!(sel.selected.borrow().len(), 2);
+        // Distinct stills stay distinct even in the same camera.
+        sel.toggle(&a);
+        assert_eq!(sel.selected.borrow().len(), 1);
+        assert!(sel.selected.borrow().contains(&b));
+    }
+
     #[test]
     fn groups_stills_case_insensitively_and_skips_blank_captions() {
         let stills = vec![

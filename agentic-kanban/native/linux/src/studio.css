@@ -1139,6 +1139,12 @@ separator {
   padding: 4px;
 }
 
+/* A still preview card whose still is selected in select mode. Clicking
+   anywhere on the card toggles it; this outline marks the chosen ones. */
+.progress-card-selected {
+  box-shadow: 0 0 0 2px @studio_accent;
+}
+
 .studio-btn-danger-outline {
   color: #fca5a5;
 }

@@ -13,7 +13,11 @@ import {
   type DiffStyle,
 } from "@/components/progressCompare";
 import { CameraGrid, CameraSidebar } from "@/components/progress/Cameras";
-import { ProgressSelection, StillCheckbox } from "@/components/progress/Selection";
+import {
+  ProgressSelection,
+  StillCheckbox,
+  stillSelectedClass,
+} from "@/components/progress/Selection";
 import { CompareStage } from "@/components/progress/CompareStage";
 import { Filmstrip, StageNav, VersionPicker } from "@/components/progress/Filmstrip";
 import {
@@ -291,6 +295,10 @@ export function ProgressView({
   const formattedDate = chosen ? formatShortDate(chosen.still.added) : "";
   const aItem = items[aIdx] as BoardProgressStill;
   const aName = aItem ? versionLabel(aItem.still, aIdx) : "";
+  // The single-version stage is itself a select-mode click target; its
+  // prev/next overlays stand down so the whole image toggles the still.
+  const choosing = selection != null;
+  const chosenStillKey = chosen ? stillKey(chosen) : "";
 
   return (
     <ProgressSelection value={selection}>
@@ -340,17 +348,9 @@ export function ProgressView({
           >
             +
           </button>
-          <button
-            type="button"
-            aria-pressed={selected != null}
-            onClick={() => (selected ? closeSelection() : setSelected(new Set()))}
-            className={`${BTN} ml-auto`}
-          >
-            Select
-          </button>
-          {selected && (
+          {selected ? (
             <>
-              <button type="button" className={BTN} onClick={closeSelection}>
+              <button type="button" className={`${BTN} ml-auto`} onClick={closeSelection}>
                 Cancel
               </button>
               <button
@@ -362,6 +362,14 @@ export function ProgressView({
                 Delete {targets.length}
               </button>
             </>
+          ) : (
+            <button
+              type="button"
+              onClick={() => setSelected(new Set())}
+              className={`${BTN} ml-auto`}
+            >
+              Select
+            </button>
           )}
         </div>
         {activeGroup ? (
@@ -495,7 +503,17 @@ export function ProgressView({
                       onBroken={markBroken}
                     />
                   ) : (
-                    <div className="group relative aspect-video overflow-hidden bg-bg">
+                    // The stage is a click target for the pointer in select
+                    // mode; its checkbox is the keyboard path.
+                    // eslint-disable-next-line jsx-a11y/click-events-have-key-events, jsx-a11y/no-static-element-interactions
+                    <div
+                      onClick={chosen ? () => selection?.toggle(chosenStillKey) : undefined}
+                      className={`group relative aspect-video overflow-hidden bg-bg ${choosing ? "cursor-pointer" : ""} ${
+                        choosing && selection?.selected.has(chosenStillKey)
+                          ? stillSelectedClass
+                          : ""
+                      }`}
+                    >
                       <img
                         src={stillUrl(chosen)}
                         alt={`${chosen.still.caption} (${chosenName})`}
@@ -506,7 +524,7 @@ export function ProgressView({
                         {chosenName}
                       </div>
                       <StillCheckbox item={chosen} version={chosenName} />
-                      {items.length > 1 && (
+                      {items.length > 1 && !choosing && (
                         <>
                           <StageNav
                             side="prev"

@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { pairDiff, type CompareMode, type DiffStyle, type PairDiff } from "../progressCompare";
-import { StillCheckbox } from "./Selection";
+import { StillCheckbox, stillSelectedClass, useStillSelect } from "./Selection";
 import { type BoardProgressStill, stillUrl } from "./helpers";
 
 function Tag({ children, className = "" }: { children: React.ReactNode; className?: string }) {
@@ -10,6 +10,42 @@ function Tag({ children, className = "" }: { children: React.ReactNode; classNam
     >
       {children}
     </span>
+  );
+}
+
+// One stacked preview card: in select mode a click anywhere on it toggles
+// that side's still.
+function StackedPreview({
+  item,
+  name,
+  tag,
+  onBroken,
+}: {
+  item: BoardProgressStill;
+  name: string;
+  tag: string;
+  onBroken: (item: BoardProgressStill) => void;
+}) {
+  const { selecting, selected, onClick } = useStillSelect(item);
+  return (
+    // Pointer shortcut for the checkbox, which stays the keyboard path; the
+    // card itself is deliberately not focusable.
+    // eslint-disable-next-line jsx-a11y/click-events-have-key-events, jsx-a11y/no-static-element-interactions
+    <div
+      onClick={onClick}
+      className={`relative aspect-video min-w-0 overflow-hidden bg-bg ${selecting ? "cursor-pointer" : ""} ${selected ? stillSelectedClass : ""}`}
+    >
+      <img
+        src={stillUrl(item)}
+        alt={`${item.still.caption} (${tag}: ${name})`}
+        onError={() => onBroken(item)}
+        className="h-full w-full object-contain"
+      />
+      <StillCheckbox item={item} version={`${tag}: ${name}`} />
+      <Tag className="left-2">
+        {tag} · {name}
+      </Tag>
+    </div>
   );
 }
 
@@ -54,6 +90,18 @@ export function CompareStage({
     onWipe(Math.round(Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width)) * 1000) / 10);
   };
 
+  // In select mode a click on the composite stage toggles the side it hit:
+  // left of the wipe split is A, right is B (halves in difference mode).
+  // The checkboxes stop their own clicks, so they never toggle twice.
+  const selA = useStillSelect(a);
+  const selB = useStillSelect(b);
+  const selecting = selA.selecting;
+  const toggleCompareSide = (e: React.MouseEvent<HTMLElement>) => {
+    const rect = e.currentTarget.getBoundingClientRect();
+    const split = mode === "wipe" ? (rect.width * wipe) / 100 : rect.width / 2;
+    (e.clientX - rect.left < split ? selA : selB).onClick?.();
+  };
+
   if (mode === "stacked") {
     return (
       <div className="grid grid-cols-1 gap-2.5">
@@ -63,18 +111,7 @@ export function CompareStage({
             [b, bName, "B"],
           ] as const
         ).map(([item, name, tag]) => (
-          <div key={tag} className="relative aspect-video min-w-0 overflow-hidden bg-bg">
-            <img
-              src={stillUrl(item)}
-              alt={`${item.still.caption} (${tag}: ${name})`}
-              onError={() => onBroken(item)}
-              className="h-full w-full object-contain"
-            />
-            <StillCheckbox item={item} version={`${tag}: ${name}`} />
-            <Tag className="left-2">
-              {tag} · {name}
-            </Tag>
-          </div>
+          <StackedPreview key={tag} item={item} name={name} tag={tag} onBroken={onBroken} />
         ))}
       </div>
     );
@@ -89,11 +126,16 @@ export function CompareStage({
   const box = "relative w-full overflow-hidden bg-black";
   if (mode === "wipe") {
     return (
+      // Clicking the stage in select mode toggles the side that was hit;
+      // the inline checkboxes are the keyboard path.
+      // eslint-disable-next-line jsx-a11y/click-events-have-key-events, jsx-a11y/no-static-element-interactions
       <div
         data-testid="compare-wipe"
-        className={`${box} cursor-ew-resize touch-none select-none`}
+        onClick={selecting ? toggleCompareSide : undefined}
+        className={`${box} touch-none select-none ${selecting ? "cursor-pointer" : "cursor-ew-resize"}`}
         style={{ aspectRatio: ratio }}
         onPointerDown={(e) => {
+          if (selecting) return;
           dragging.current = true;
           e.currentTarget.setPointerCapture(e.pointerId);
           wipeFrom(e);
@@ -134,7 +176,15 @@ export function CompareStage({
   }
 
   return (
-    <div data-testid="compare-diff" className={box} style={{ aspectRatio: ratio }}>
+    // Clicking the stage in select mode toggles the side that was hit;
+    // the inline checkboxes are the keyboard path.
+    // eslint-disable-next-line jsx-a11y/click-events-have-key-events, jsx-a11y/no-static-element-interactions
+    <div
+      data-testid="compare-diff"
+      onClick={selecting ? toggleCompareSide : undefined}
+      className={`${box} ${selecting ? "cursor-pointer" : ""}`}
+      style={{ aspectRatio: ratio }}
+    >
       {/* Hidden A image just to learn A's aspect ratio for the box. */}
       <img
         src={urlA}

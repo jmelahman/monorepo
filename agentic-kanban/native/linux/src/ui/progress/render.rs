@@ -231,15 +231,23 @@ impl StudioWindow {
             let stills = pair.before.iter().map(|item| ("FIRST", item));
             for (tag, item) in stills.chain([("LATEST", &pair.after)]) {
                 let (row, picture, frame, overlay) = pair_side(tag, item, zoom);
-                overlay.add_overlay(&self.progress_checkbox(&item.still, &item.version));
+                overlay.add_overlay(&self.progress_checkbox(
+                    Some(overlay.upcast_ref()),
+                    &item.still,
+                    &item.version,
+                ));
+                // Clicking the card opens the camera — or, in select mode,
+                // toggles this still instead.
                 let click = gtk4::GestureClick::new();
                 let weak = Rc::downgrade(self);
                 let key = pair.key.clone();
+                let still = item.still.clone();
                 click.connect_released(move |_, _, _, _| {
-                    if let Some(s) = weak.upgrade() {
-                        if !s.progress.selection.active.get() {
-                            s.open_progress_camera(Some(key.clone()));
-                        }
+                    let Some(s) = weak.upgrade() else { return };
+                    if s.progress.selection.active.get() {
+                        s.toggle_progress_still(&still);
+                    } else {
+                        s.open_progress_camera(Some(key.clone()));
                     }
                 });
                 picture.add_controller(click);
@@ -321,12 +329,32 @@ impl StudioWindow {
             "← → step through versions"
         });
 
-        self.bind_progress_checkbox(&p.stage_check, chosen, &v_name);
+        // Checkbox slots sit inside their stage's still box, which is the
+        // card that outlines and answers clicks.
+        let slot_card = |slot: &gtk4::Box| slot.parent();
+        self.bind_progress_checkbox(
+            &p.stage_check,
+            slot_card(&p.stage_check).as_ref(),
+            chosen,
+            &v_name,
+        );
         if comparing {
-            self.bind_progress_checkbox(&p.side_a_check, a_item, &format!("A: {a_name}"));
-            self.bind_progress_checkbox(&p.side_b_check, chosen, &format!("B: {v_name}"));
-            self.bind_progress_checkbox(&p.overlay_a_check, a_item, &format!("A: {a_name}"));
-            self.bind_progress_checkbox(&p.overlay_b_check, chosen, &format!("B: {v_name}"));
+            self.bind_progress_checkbox(
+                &p.side_a_check,
+                slot_card(&p.side_a_check).as_ref(),
+                a_item,
+                &format!("A: {a_name}"),
+            );
+            self.bind_progress_checkbox(
+                &p.side_b_check,
+                slot_card(&p.side_b_check).as_ref(),
+                chosen,
+                &format!("B: {v_name}"),
+            );
+            // The wipe/difference stage is one card over two stills: the
+            // checkboxes mark the sides, so the card itself gets no outline.
+            self.bind_progress_checkbox(&p.overlay_a_check, None, a_item, &format!("A: {a_name}"));
+            self.bind_progress_checkbox(&p.overlay_b_check, None, chosen, &format!("B: {v_name}"));
         }
 
         // Compare toolbar.
@@ -490,8 +518,15 @@ impl StudioWindow {
                 .build();
 
             let weak = Rc::downgrade(self);
+            let still = item.still.clone();
             btn.connect_clicked(move |b| {
                 let Some(s) = weak.upgrade() else { return };
+                // In select mode the whole frame toggles the still instead
+                // of picking it as A or B.
+                if s.progress.selection.active.get() {
+                    s.toggle_progress_still(&still);
+                    return;
+                }
                 let shift = b
                     .display()
                     .default_seat()
@@ -509,7 +544,11 @@ impl StudioWindow {
             self.load_image_into_picture(&thumb_path, &thumb.picture, None);
 
             let wrap = gtk4::Overlay::builder().child(&btn).build();
-            wrap.add_overlay(&self.progress_checkbox(&item.still, &item.version));
+            wrap.add_overlay(&self.progress_checkbox(
+                Some(wrap.upcast_ref()),
+                &item.still,
+                &item.version,
+            ));
 
             if item.is_current {
                 current_btn = Some(btn.clone());

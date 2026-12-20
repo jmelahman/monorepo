@@ -1,5 +1,5 @@
 import { useEffect, useRef } from "react";
-import { StillCheckbox } from "./Selection";
+import { StillCheckbox, stillSelectedClass, useStillSelect } from "./Selection";
 import { type BoardProgressStill, stillKey, stillUrl, versionLabel } from "./helpers";
 
 export function VersionPicker({
@@ -59,6 +59,78 @@ export function StageNav({
   );
 }
 
+// One filmstrip frame: in select mode a click anywhere on it toggles the
+// still instead of picking it as A or B.
+function FilmstripFrame({
+  item,
+  idx,
+  isCur,
+  isA,
+  compareA,
+  currentRef,
+  onSelect,
+  onBroken,
+}: {
+  item: BoardProgressStill;
+  idx: number;
+  isCur: boolean;
+  isA: boolean;
+  compareA: number | null;
+  currentRef?: React.Ref<HTMLButtonElement>;
+  onSelect: (idx: number, shift: boolean) => void;
+  onBroken: (item: BoardProgressStill) => void;
+}) {
+  const { selecting, selected, onClick } = useStillSelect(item);
+  const vName = versionLabel(item.still, idx);
+  return (
+    <li className="group relative shrink-0">
+      <button
+        ref={currentRef}
+        type="button"
+        onClick={(e) => {
+          if (selecting) {
+            onClick?.();
+            return;
+          }
+          onSelect(idx, e.shiftKey);
+        }}
+        title={`${vName} — ${item.still.title}`}
+        aria-current={isCur ? "true" : undefined}
+        className={`relative w-44 border bg-transparent p-0 text-left ${
+          isCur
+            ? "border-fg text-fg"
+            : isA
+              ? "border-fg-muted text-fg"
+              : "border-border text-fg-muted hover:border-border-strong hover:text-fg"
+        } ${selecting ? "cursor-pointer" : ""} ${selected ? stillSelectedClass : ""}`}
+      >
+        <div className="aspect-video w-full overflow-hidden bg-[#0a0a0a]">
+          <img
+            src={stillUrl(item)}
+            alt={`${item.still.caption} (${vName})`}
+            loading="lazy"
+            onError={() => onBroken(item)}
+            className="h-full w-full object-contain"
+          />
+        </div>
+        <div className="flex items-center gap-1.5 px-2 py-1.5 font-mono text-[12px]">
+          <span className="min-w-0 flex-1 truncate">{vName}</span>
+          <span className="text-fg-dim">{idx + 1}</span>
+        </div>
+        {(isA || (compareA != null && isCur)) && (
+          <span className="absolute top-1 left-1 flex gap-1">
+            {isA && <span className="bg-fg-muted px-1.5 font-mono text-[11px] text-bg">A</span>}
+            {compareA != null && isCur && (
+              <span className="bg-fg px-1.5 font-mono text-[11px] text-bg">B</span>
+            )}
+          </span>
+        )}
+      </button>
+      <StillCheckbox item={item} version={vName} />
+    </li>
+  );
+}
+
 export function Filmstrip({
   items,
   current,
@@ -81,54 +153,19 @@ export function Filmstrip({
       aria-label="Filmstrip"
       className="m-0 flex w-full list-none gap-2.5 overflow-x-auto p-0 pb-2 [scrollbar-width:thin]"
     >
-      {items.map((item, idx) => {
-        const isCur = idx === current;
-        const isA = compareA === idx;
-        const vName = versionLabel(item.still, idx);
-        return (
-          <li key={stillKey(item)} className="group relative shrink-0">
-            <button
-              ref={isCur ? currentRef : undefined}
-              type="button"
-              onClick={(e) => onSelect(idx, e.shiftKey)}
-              title={`${vName} — ${item.still.title}`}
-              aria-current={isCur ? "true" : undefined}
-              className={`relative w-44 border bg-transparent p-0 text-left ${
-                isCur
-                  ? "border-fg text-fg"
-                  : isA
-                    ? "border-fg-muted text-fg"
-                    : "border-border text-fg-muted hover:border-border-strong hover:text-fg"
-              }`}
-            >
-              <div className="aspect-video w-full overflow-hidden bg-[#0a0a0a]">
-                <img
-                  src={stillUrl(item)}
-                  alt={`${item.still.caption} (${vName})`}
-                  loading="lazy"
-                  onError={() => onBroken(item)}
-                  className="h-full w-full object-contain"
-                />
-              </div>
-              <div className="flex items-center gap-1.5 px-2 py-1.5 font-mono text-[12px]">
-                <span className="min-w-0 flex-1 truncate">{vName}</span>
-                <span className="text-fg-dim">{idx + 1}</span>
-              </div>
-              {(isA || (compareA != null && isCur)) && (
-                <span className="absolute top-1 left-1 flex gap-1">
-                  {isA && (
-                    <span className="bg-fg-muted px-1.5 font-mono text-[11px] text-bg">A</span>
-                  )}
-                  {compareA != null && isCur && (
-                    <span className="bg-fg px-1.5 font-mono text-[11px] text-bg">B</span>
-                  )}
-                </span>
-              )}
-            </button>
-            <StillCheckbox item={item} version={vName} />
-          </li>
-        );
-      })}
+      {items.map((item, idx) => (
+        <FilmstripFrame
+          key={stillKey(item)}
+          item={item}
+          idx={idx}
+          isCur={idx === current}
+          isA={compareA === idx}
+          compareA={compareA}
+          currentRef={idx === current ? currentRef : undefined}
+          onSelect={onSelect}
+          onBroken={onBroken}
+        />
+      ))}
     </ul>
   );
 }

@@ -15,18 +15,69 @@ pub(crate) struct Selection {
     pub(crate) selected: RefCell<HashSet<BoardProgressStill>>,
     syncing: Cell<bool>,
     checks: RefCell<Vec<(glib::WeakRef<gtk4::CheckButton>, BoardProgressStill)>>,
+    /// Preview cards that outline while their still is selected. Cards are
+    /// the pointer click target in select mode; the checkbox stays the
+    /// focusable indicator.
+    cards: RefCell<Vec<(glib::WeakRef<gtk4::Widget>, BoardProgressStill)>>,
 }
 
 impl Selection {
+    /// Toggles one still's membership, returning whether it is now
+    /// selected. Callers keep this behind `active`.
+    pub(crate) fn toggle(&self, item: &BoardProgressStill) -> bool {
+        let mut selected = self.selected.borrow_mut();
+        if selected.remove(item) {
+            false
+        } else {
+            selected.insert(item.clone());
+            true
+        }
+    }
+
+    pub(crate) fn register_check(&self, check: &gtk4::CheckButton, item: &BoardProgressStill) {
+        self.checks
+            .borrow_mut()
+            .push((check.downgrade(), item.clone()));
+    }
+
+    pub(crate) fn register_card(&self, card: &gtk4::Widget, item: &BoardProgressStill) {
+        self.cards
+            .borrow_mut()
+            .push((card.downgrade(), item.clone()));
+    }
+
+    /// The still whose checkbox fills `slot`, so a click on the card around
+    /// it toggles the same still the checkbox shows.
+    pub(crate) fn item_in_slot(&self, slot: &gtk4::Box) -> Option<BoardProgressStill> {
+        let child = slot.first_child()?;
+        self.checks.borrow().iter().find_map(|(weak, item)| {
+            weak.upgrade()
+                .filter(|check| check.upcast_ref::<gtk4::Widget>() == &child)
+                .map(|_| item.clone())
+        })
+    }
+
     pub(crate) fn sync(&self) {
         self.syncing.set(true);
         let selected = self.selected.borrow();
+        let active = self.active.get();
         self.checks.borrow_mut().retain(|(weak, item)| {
             let Some(check) = weak.upgrade() else {
                 return false;
             };
-            check.set_visible(self.active.get());
+            check.set_visible(active);
             check.set_active(selected.contains(item));
+            true
+        });
+        self.cards.borrow_mut().retain(|(weak, item)| {
+            let Some(card) = weak.upgrade() else {
+                return false;
+            };
+            if selected.contains(item) {
+                card.add_css_class("progress-card-selected");
+            } else {
+                card.remove_css_class("progress-card-selected");
+            }
             true
         });
         self.syncing.set(false);
@@ -36,6 +87,7 @@ impl Selection {
 impl StudioWindow {
     pub(crate) fn progress_checkbox(
         self: &Rc<Self>,
+        card: Option<&gtk4::Widget>,
         item: &BoardProgressStill,
         version: &str,
     ) -> gtk4::CheckButton {
@@ -53,10 +105,10 @@ impl StudioWindow {
             "Select {} ({version})",
             item.still.caption
         ))]);
-        selection
-            .checks
-            .borrow_mut()
-            .push((check.downgrade(), item.clone()));
+        selection.register_check(&check, item);
+        if let Some(card) = card {
+            selection.register_card(card, item);
+        }
         let (weak, item) = (Rc::downgrade(self), item.clone());
         check.connect_toggled(move |check| {
             let Some(studio) = weak.upgrade() else { return };
@@ -77,6 +129,7 @@ impl StudioWindow {
     pub(super) fn bind_progress_checkbox(
         self: &Rc<Self>,
         slot: &gtk4::Box,
+        card: Option<&gtk4::Widget>,
         item: &BoardProgressStill,
         version: &str,
     ) {
@@ -92,7 +145,19 @@ impl StudioWindow {
             }
             slot.remove(&child);
         }
-        slot.append(&self.progress_checkbox(item, version));
+        slot.append(&self.progress_checkbox(card, item, version));
+    }
+
+    /// Clicking a still preview card in select mode toggles that still —
+    /// the checkbox on the card stays the visible, keyboard-accessible
+    /// indicator, and its own clicks never reach the card handler.
+    pub(crate) fn toggle_progress_still(self: &Rc<Self>, item: &BoardProgressStill) {
+        let selection = &self.progress.selection;
+        if !selection.active.get() {
+            return;
+        }
+        selection.toggle(item);
+        self.sync_progress_selection();
     }
 
     pub(crate) fn sync_progress_selection(&self) {
@@ -101,6 +166,9 @@ impl StudioWindow {
         let count = p.selection.selected.borrow().len();
         p.delete_btn.set_label(&format!("Delete {count}"));
         p.delete_btn.set_sensitive(count > 0);
+        // While selecting, the toolbar shows only Cancel and Delete N;
+        // Cancel brings Select back.
+        p.select_btn.set_visible(!p.selection.active.get());
         p.delete_btn.set_visible(p.selection.active.get());
         p.cancel_select_btn.set_visible(p.selection.active.get());
     }

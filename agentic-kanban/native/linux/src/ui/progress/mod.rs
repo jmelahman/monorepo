@@ -11,6 +11,8 @@ pub use self::data::{
     format_short_date, group_stills_by_caption, version_label, BoardProgressStill, CaptionGroup,
 };
 pub(super) use self::selection::progress_delete_order;
+#[cfg(test)]
+pub(super) use self::selection::Selection;
 pub use self::widgets::ProgressWidgets;
 pub use super::progress_actions::PairCache;
 
