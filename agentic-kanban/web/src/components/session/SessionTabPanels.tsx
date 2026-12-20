@@ -1,7 +1,5 @@
 import type { Session } from "@/api/client";
-import { Button } from "../Button";
 import { InfoPanel } from "../InfoPanel";
-import { PlansPanel } from "../PlansPanel";
 import { TasksPanel } from "../TasksPanel";
 import { DiffPanel } from "../DiffPanel";
 import type { TabId } from "./sessionTabs";
@@ -10,7 +8,6 @@ import { StudioIdleState } from "./StudioIdleState";
 type SessionTabPanelsProps = {
   tab: TabId;
   session: Session | null;
-  studioMode: boolean;
   hasWorktree: boolean;
   workerLine: string;
   canAttachAgent: boolean;
@@ -21,9 +18,6 @@ type SessionTabPanelsProps = {
   startError: string | null;
   agentIdleReason: string;
   cleanedUp: boolean;
-  canStart: boolean;
-  startPending: boolean;
-  onStartSession: (id: number) => void;
   onStart: () => void;
   ticketId: number;
   boardId: number;
@@ -33,7 +27,6 @@ type SessionTabPanelsProps = {
 export function SessionTabPanels({
   tab,
   session,
-  studioMode,
   hasWorktree,
   workerLine,
   canAttachAgent,
@@ -44,9 +37,6 @@ export function SessionTabPanels({
   startError,
   agentIdleReason,
   cleanedUp,
-  canStart,
-  startPending,
-  onStartSession,
   onStart,
   ticketId,
   boardId,
@@ -70,7 +60,7 @@ export function SessionTabPanels({
           <div className="min-h-0 flex-1">
             {canAttachAgent ? (
               <div ref={onAgentSlot} className="h-full w-full" />
-            ) : studioMode ? (
+            ) : (
               <StudioIdleState
                 title={
                   isStarting
@@ -89,20 +79,6 @@ export function SessionTabPanels({
                 showStart={!isStarting && !cleanedUp}
                 onStart={onStart}
               />
-            ) : (
-              <div className="flex items-center gap-3 px-5 py-4 text-sm text-fg-muted">
-                <span>Start the session to attach the agent.</span>
-                {canStart && (
-                  <Button
-                    variant="primary"
-                    size="sm"
-                    disabled={startPending}
-                    onClick={() => onStartSession(session!.id)}
-                  >
-                    Start
-                  </Button>
-                )}
-              </div>
             )}
           </div>
         </div>
@@ -111,7 +87,7 @@ export function SessionTabPanels({
         <div className="h-full">
           {canAttachShell ? (
             <div ref={onShellSlot} className="h-full w-full" />
-          ) : studioMode ? (
+          ) : (
             <StudioIdleState
               title={isStarting ? "STARTING SESSION…" : "NO SESSION RUNNING"}
               description={
@@ -122,21 +98,17 @@ export function SessionTabPanels({
               showStart={!isStarting}
               onStart={onStart}
             />
-          ) : (
-            <p className="px-5 py-4 text-sm text-fg-muted">Start the session to attach a shell.</p>
           )}
         </div>
       )}
       {tab === "diff" && <DiffPanel sessionId={session && hasWorktree ? session.id : null} />}
       {tab === "tasks" && <TasksPanel ticketId={ticketId} session={session} />}
-      {tab === "plans" && session && <PlansPanel session={session} />}
       {tab === "info" && (
         <InfoPanel
           ticketId={ticketId}
           boardId={boardId}
           session={session}
           columnName={columnName}
-          studioMode={studioMode}
         />
       )}
     </div>

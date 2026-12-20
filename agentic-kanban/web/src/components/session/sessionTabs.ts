@@ -1,11 +1,9 @@
-import { readSessionTab } from "@/storage";
+export const TICKET_TABS = [
+  { id: "agent", label: "Agent" },
+  { id: "shell", label: "Terminal" },
+  { id: "diff", label: "Diff" },
+  { id: "tasks", label: "Tasks" },
+  { id: "info", label: "Info" },
+] as const;
 
-export const TAB_ORDER = ["agent", "shell", "diff", "tasks", "plans", "info"] as const;
-export const STUDIO_TAB_ORDER = ["agent", "shell", "diff", "tasks", "info"] as const;
-export type TabId = (typeof TAB_ORDER)[number];
-
-export function loadInitialTab(sessionId: number | null): TabId {
-  if (sessionId == null) return "agent";
-  const raw = readSessionTab(sessionId);
-  return (TAB_ORDER as readonly string[]).includes(raw ?? "") ? (raw as TabId) : "agent";
-}
+export type TabId = (typeof TICKET_TABS)[number]["id"];

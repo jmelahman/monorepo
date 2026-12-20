@@ -31,7 +31,7 @@ export { attachmentUrl, jobOutputUrl, sessionPtyWsPath } from "./http";
 export type { Job, Lab, LabParam } from "./jobs";
 export { PUSH_EVENTS } from "./push";
 export type { PushEvent } from "./push";
-export type { PlanMeta, SessionDiff } from "./sessionFiles";
+export type { SessionDiff } from "./sessionFiles";
 export type {
   PRCheckEntry,
   PRChecks,
@@ -39,7 +39,6 @@ export type {
   PRReviewDecision,
   PRState,
   Session,
-  SessionSummary,
   TaskRun,
 } from "./sessions";
 export { PR_STATE_COLOR } from "./sessions";

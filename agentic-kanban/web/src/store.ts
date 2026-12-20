@@ -1,7 +1,6 @@
 import { useCallback, useSyncExternalStore } from "react";
 import { api } from "@/api/client";
 import type { Board, Column, Session, Ticket } from "@/api/client";
-import { clearSessionTab } from "@/storage";
 
 // Per-id subscriptions: a render that reads `useEntity(store, id)` only
 // re-runs when that one id's value changes. By construction, updating ticket 5
@@ -272,10 +271,6 @@ export async function fetchBoardStructure(boardId: number): Promise<BoardStructu
     if (newSessionIds.has(id)) return;
     if (!ticketStore.get(s.ticket_id)) {
       sessionStore.delete(id);
-      // Drop the session's remembered-tab key so it doesn't outlive the
-      // session (archive/delete). One key per session id, so without this
-      // they accumulate in localStorage forever.
-      clearSessionTab(id);
     }
   });
 

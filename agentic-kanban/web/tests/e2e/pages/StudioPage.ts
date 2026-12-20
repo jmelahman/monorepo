@@ -48,6 +48,7 @@ export class StudioPage {
   // header strip); native's board view is the columns alone.
   readonly boardHeader: Locator;
   readonly ticketSidebar: TicketSidebar;
+  readonly ticketPane: TicketPane;
   readonly newTicketButton: Locator;
 
   constructor(readonly page: Page) {
@@ -57,6 +58,7 @@ export class StudioPage {
     this.boardView = page.getByRole("region", { name: "Board" });
     this.boardHeader = this.boardView.locator("xpath=preceding-sibling::*");
     this.ticketSidebar = new TicketSidebar(page);
+    this.ticketPane = new TicketPane(page);
     this.newTicketButton = page.getByRole("button", { name: "New ticket", exact: true });
   }
 
@@ -64,6 +66,10 @@ export class StudioPage {
     await primeStudio(this.page, directorBoardId);
     await this.page.goto("/");
     await expect(this.director.root).toBeVisible();
+  }
+
+  overviewTicket(title: string) {
+    return this.overview.getByRole("button", { name: title, exact: true });
   }
 
   async expectBoardTicket(title: string, visible: boolean) {
@@ -76,6 +82,44 @@ export class StudioPage {
   async reload() {
     await this.page.reload();
     await expect(this.director.root.or(this.director.folded)).toBeVisible();
+  }
+}
+
+export class TicketPane {
+  readonly root: Locator;
+  readonly tabs: Locator;
+  readonly header: Locator;
+
+  constructor(readonly page: Page) {
+    this.root = page.locator("[data-session-view]");
+    this.tabs = this.root.getByRole("navigation", { name: "Ticket views" }).getByRole("button");
+    this.header = this.root.locator(":scope > header");
+  }
+
+  async expectHeaderControls(expandable: boolean) {
+    const names = expandable ? ["Expand", "Close ticket"] : ["Close ticket"];
+    const buttons = this.header.getByRole("button");
+    await expect(buttons).toHaveCount(names.length);
+    for (const [i, name] of names.entries()) {
+      await expect(buttons.nth(i)).toHaveAccessibleName(name);
+    }
+    await expect(this.header.getByRole("link")).toHaveCount(0);
+  }
+
+  async expectActiveTab(name: string) {
+    await expect(
+      this.tabs.and(this.root.getByRole("button", { name, exact: true })),
+    ).toHaveAttribute("aria-current", "true");
+  }
+
+  async cycleTab(direction: "next" | "prev") {
+    await this.page.keyboard.press(
+      direction === "next" ? "Control+Alt+PageDown" : "Control+Alt+PageUp",
+    );
+  }
+
+  async archiveByKey() {
+    await this.page.keyboard.press("a");
   }
 }
 

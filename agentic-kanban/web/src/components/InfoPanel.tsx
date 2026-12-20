@@ -17,13 +17,11 @@ export function InfoPanel({
   boardId,
   session,
   columnName,
-  studioMode = false,
 }: {
   ticketId: number;
   boardId: number;
   session: Session | null;
   columnName?: string;
-  studioMode?: boolean;
 }) {
   const ticket = useTicket(ticketId);
   const fileQ = useQuery({
@@ -49,7 +47,7 @@ export function InfoPanel({
   const body = (fileTicket?.body?.trim() ? fileTicket.body : (ticket?.body ?? "")).trim();
   const reporter = (fileTicket?.reporter ?? ticket?.reporter ?? "").trim();
   const labels = fileTicket?.labels ?? ticket?.labels ?? [];
-  const headingTone = studioMode ? "text-accent-500" : "text-fg-muted";
+  const headingTone = "text-accent-500";
 
   return (
     <div className="flex h-full flex-col gap-3.5 overflow-y-auto px-5 py-4 text-sm [scrollbar-gutter:stable]">

@@ -120,5 +120,4 @@ export const ticketsApi = {
   deleteTicket: (id: number) => request<void>(`/api/tickets/${id}`, { method: "DELETE" }),
   deleteAllArchived: (boardId: number) =>
     request<void>(`/api/boards/${boardId}/archived`, { method: "DELETE" }),
-  doneTicket: (id: number) => request<void>(`/api/tickets/${id}/done`, { method: "POST" }),
 };

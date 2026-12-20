@@ -31,17 +31,6 @@ export type Session = {
   worktree_cleaned_at?: number;
 };
 
-// SessionSummary is an instance-wide count of running containers, broken down
-// by status. `running` is the sum of the four active states (working, awaiting,
-// idle, starting); stopped and error sessions are excluded.
-export type SessionSummary = {
-  running: number;
-  working: number;
-  awaiting_perm: number;
-  idle: number;
-  starting: number;
-};
-
 export type PRReviewDecision = "approved" | "changes_requested" | "review_required" | "";
 
 export type PRCheckEntry = { name: string; url?: string };
@@ -74,14 +63,10 @@ export type TaskRun = {
 
 export const sessionsApi = {
   workerModels: (id: number) => request<WorkerModels>(`/api/sessions/${id}/worker-models`),
-  sessionSummary: () => request<SessionSummary>("/api/sessions/summary"),
 
   ensureSession: (ticketId: number) =>
     request<Session>(`/api/tickets/${ticketId}/session`, { method: "POST" }),
   startSession: (id: number) => request<Session>(`/api/sessions/${id}/start`, { method: "POST" }),
-  stopSession: (id: number) => request<void>(`/api/sessions/${id}/stop`, { method: "POST" }),
-  restartSession: (id: number) =>
-    request<Session>(`/api/sessions/${id}/restart`, { method: "POST" }),
 
   listTaskRuns: (sessionId: number) => request<TaskRun[]>(`/api/sessions/${sessionId}/task-runs`),
 

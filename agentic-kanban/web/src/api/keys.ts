@@ -17,7 +17,5 @@ export const queryKeys = {
   prDetail: (sessionId: number) => ["pr-detail", sessionId] as const,
   pause: ["pause"] as const,
   harnesses: ["harnesses"] as const,
-  sessionPlans: (sessionId: number) => ["sessionPlans", sessionId] as const,
-  sessionPlan: (sessionId: number, name: string) => ["sessionPlan", sessionId, name] as const,
   sessionDiff: (sessionId: number) => ["sessionDiff", sessionId] as const,
 };

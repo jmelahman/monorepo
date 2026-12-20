@@ -1,6 +1,6 @@
 import { workerModelText } from "@/components/modelInsightsPresentation";
 import { useQuery } from "@tanstack/react-query";
-import { type ReactNode, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useEffect } from "react";
 import { api, formatApiError } from "@/api/client";
 import {
   clearAgentSpawn,
@@ -21,21 +21,14 @@ export type SessionViewProps = {
   boardId: number;
   sessionIdByTicket: Record<number, number>;
   onClose: () => void;
-  // When false, this view's keyboard shortcuts are disabled. Multiple
-  // SessionViews can be visible at once (overview canvas) — only the focused
-  // one should react to start/stop/tab-cycling shortcuts.
-  shortcutsEnabled?: boolean;
-  // Trailing controls injected into the header (e.g. a fullscreen toggle in
-  // the board pane, or Dock below/right in Studio).
-  headerExtras?: ReactNode;
-  studioMode?: boolean;
+  onExpand?: () => void;
   projectName?: string;
   columnName?: string;
   asking?: boolean;
   requestedTab?: { tab: "info" | "agent"; seq: number } | null;
 };
 
-// Inner content of the session pane: the action header, tab bar, and tab
+// Inner content of the session pane: the ticket header, tab bar, and tab
 // body. Owns its own ticket via props (no activeTicketStore dependency) and
 // publishes its terminal slot DOM nodes into the global terminalSlotStore so
 // the central TerminalsRoot can portal the right PtyTerminal in.
@@ -44,9 +37,7 @@ export function SessionView({
   boardId,
   sessionIdByTicket,
   onClose,
-  shortcutsEnabled = true,
-  headerExtras,
-  studioMode = false,
+  onExpand,
   projectName,
   columnName,
   asking = false,
@@ -56,20 +47,14 @@ export function SessionView({
   const session = useSession(sessionId) ?? null;
   const spawnRequested = useAgentSpawnRequested(sessionId);
   const ticket = useTicket(ticketId);
-  const { tab, setTab, hasPlans, hasWorktree, fileTicketQ } = useSessionTabs({
+  const { tab, setTab, hasWorktree, fileTicketQ } = useSessionTabs({
     boardId,
     ticketSlug: ticket?.slug,
     sessionId,
     session,
-    studioMode,
     asking,
     requestedTab,
-    shortcutsEnabled,
   });
-  const [compact, setCompact] = useState(false);
-  const headerRef = useRef<HTMLDivElement | null>(null);
-  const headerGhostRef = useRef<HTMLDivElement | null>(null);
-
   // Clear any user-requested agent spawn flag when closing/switching tickets
   // so reopening a ticket later attaches passively with ?attach=existing.
   useEffect(() => {
@@ -78,43 +63,13 @@ export function SessionView({
     };
   }, [sessionId]);
 
-  const { startMut, ensureMut, stopMut, restartMut, archiveMut, doneMut, handleStartSession } =
-    useSessionMutations({
-      ticketId,
-      boardId,
-      studioMode,
-      session,
-      sessionId,
-      shortcutsEnabled,
-      onClose,
-    });
-
-  // ticketId isn't referenced directly, but switching tickets remounts the
-  // header DOM, so we re-measure to recompute the compact threshold.
-  useLayoutEffect(() => {
-    const header = headerRef.current;
-    const ghost = headerGhostRef.current;
-    if (!header || !ghost) return;
-    let raf: number | null = null;
-    const measure = () => {
-      raf = null;
-      const h = headerRef.current;
-      const g = headerGhostRef.current;
-      if (!h || !g) return;
-      setCompact(g.scrollWidth > h.clientWidth);
-    };
-    const schedule = () => {
-      if (raf == null) raf = requestAnimationFrame(measure);
-    };
-    measure();
-    const ro = new ResizeObserver(schedule);
-    ro.observe(header);
-    ro.observe(ghost);
-    return () => {
-      ro.disconnect();
-      if (raf != null) cancelAnimationFrame(raf);
-    };
-  }, [ticketId]);
+  const { startMut, ensureMut, handleStartSession } = useSessionMutations({
+    ticketId,
+    boardId,
+    session,
+    sessionId,
+    onClose,
+  });
 
   // Register agent/shell slot DOM into the global terminalSlotStore so
   // TerminalsRoot can portal the matching PtyTerminal in. Re-runs when the
@@ -138,9 +93,7 @@ export function SessionView({
   }, [ticketId]);
 
   const status = session?.status;
-  const isRunning = status && !["stopped", "error", "stopping"].includes(status);
   const cleanedUp = session?.worktree_cleaned_at != null;
-  const canStart = session && !isRunning && status !== "starting" && !cleanedUp;
 
   const studioMetaTag = headerTag(projectName, fileTicketQ.data?.lane, columnName);
   const workerModels = useQuery({
@@ -186,50 +139,16 @@ export function SessionView({
   return (
     <div data-session-view className="flex h-full min-h-0 flex-col bg-bg">
       <SessionHeader
-        studioMode={studioMode}
-        studioMetaTag={studioMetaTag}
+        metaTag={studioMetaTag}
         ticketId={ticketId}
         ticketTitle={ticket?.title}
-        session={session}
-        headerExtras={headerExtras}
         onClose={onClose}
-        headerRef={headerRef}
-        headerGhostRef={headerGhostRef}
-        compact={compact}
-        canStart={Boolean(canStart)}
-        isRunning={Boolean(isRunning)}
-        ensurePending={ensureMut.isPending}
-        onCreateSession={() => ensureMut.mutate()}
-        startPending={startMut.isPending}
-        onStart={() => startMut.mutate(session!.id)}
-        stopPending={stopMut.isPending}
-        onStop={() => stopMut.mutate()}
-        restartPending={restartMut.isPending}
-        onRestart={() => restartMut.mutate()}
-        archivePending={archiveMut.isPending}
-        onArchive={() => archiveMut.mutate(ticketId)}
-        donePending={doneMut.isPending}
-        onDone={() => doneMut.mutate(ticketId)}
+        onExpand={onExpand}
       />
-      {!studioMode && !session && ensureMut.isError && (
-        <div className="border-b border-border bg-danger/10 px-5 py-2 text-xs text-danger">
-          <div className="font-medium">Couldn't create session</div>
-          <div className="mt-1 whitespace-pre-wrap break-words font-mono">
-            {formatApiError(ensureMut.error)}
-          </div>
-        </div>
-      )}
-      <SessionTabBar
-        tab={tab}
-        setTab={setTab}
-        studioMode={studioMode}
-        hasWorktree={hasWorktree}
-        hasPlans={hasPlans}
-      />
+      <SessionTabBar tab={tab} setTab={setTab} />
       <SessionTabPanels
         tab={tab}
         session={session}
-        studioMode={studioMode}
         hasWorktree={hasWorktree}
         workerLine={workerLine}
         canAttachAgent={canAttachAgent}
@@ -240,9 +159,6 @@ export function SessionView({
         startError={startError}
         agentIdleReason={agentIdleReason}
         cleanedUp={cleanedUp}
-        canStart={Boolean(canStart)}
-        startPending={startMut.isPending || status === "starting"}
-        onStartSession={(id) => startMut.mutate(id)}
         onStart={handleStartSession}
         ticketId={ticketId}
         boardId={boardId}

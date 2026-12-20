@@ -147,6 +147,7 @@ test.describe("Studio board view", () => {
     await betaCard.click();
     await studio.topBar.expectMainView("board");
     await studio.ticketSidebar.expectOpen("Beta active work");
+    await studio.ticketPane.expectHeaderControls(true);
     await expect(studio.boardView).toBeVisible();
 
     // Clicking another card swaps the sidebar's ticket.

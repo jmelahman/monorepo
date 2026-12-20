@@ -209,16 +209,16 @@ studioTest.describe("Studio ticket pane", () => {
       await studio.goto(board.id);
 
       // Open the ticket from the sidebar.
-      await studio.overview.getByRole("button", { name: "Rustier guard rail" }).click();
+      await studio.overviewTicket("Rustier guard rail").click();
 
-      const ticketPane = page.locator("[data-session-view]");
+      const ticketPane = studio.ticketPane.root;
       await expect(ticketPane).toBeVisible();
 
       // Header tag: project · lane · column.
       await expect(ticketPane).toContainText("Coast · Doing");
 
       // Native tab order: AGENT / TERMINAL / DIFF / TASKS / INFO (no PLANS).
-      const tabs = ticketPane.getByRole("navigation", { name: "Ticket views" }).getByRole("button");
+      const tabs = studio.ticketPane.tabs;
       await expect(tabs).toHaveText(["Agent", "Terminal", "Diff", "Tasks", "Info"]);
 
       // Opens on Info when no worker is running.
@@ -321,10 +321,10 @@ studioTest.describe("Studio ticket pane", () => {
       await expect(row).toContainText("● exited");
       await row.click();
 
-      const ticketPane = page.locator("[data-session-view]");
+      const ticketPane = studio.ticketPane.root;
       await expect(ticketPane).toBeVisible();
       // Opens on Info because the agent exited.
-      const tabs = ticketPane.getByRole("navigation", { name: "Ticket views" }).getByRole("button");
+      const tabs = studio.ticketPane.tabs;
       await expect(tabs.nth(4)).toHaveAttribute("aria-current", "true");
 
       // Agent tab shows the exited state and never opens a PTY socket.
@@ -586,6 +586,9 @@ studioTest.describe("Studio ticket pane", () => {
             ticket_id: ticket.id,
             worktree_path: "/tmp/wt/active-worker",
             branch_name: "kanban/active-worker",
+            pr_number: 42,
+            pr_url: "https://example.com/pull/42",
+            pr_state: "open",
             status: "working",
             activity: "working",
             harness: "claude",
@@ -601,14 +604,15 @@ studioTest.describe("Studio ticket pane", () => {
       await expect(row).toContainText("● working");
       await row.click();
 
-      const ticketPane = page.locator("[data-session-view]");
-      const tabs = ticketPane.getByRole("navigation", { name: "Ticket views" }).getByRole("button");
+      const ticketPane = studio.ticketPane.root;
+      const tabs = studio.ticketPane.tabs;
       await expect(tabs.nth(0)).toHaveAttribute("aria-current", "true");
       await expect(
         ticketPane.getByText(
           "claude · Requested: claude-sonnet-5-5 · Observed: claude-sonnet-5-5 · /tmp/wt/active-worker",
         ),
       ).toBeVisible();
+      await studio.ticketPane.expectHeaderControls(false);
 
       await expect
         .poll(() => ptySockets.some((u) => u.includes("/ws/sessions/606/pty?attach=existing")))
@@ -700,6 +704,38 @@ studioTest.describe("Studio ticket pane", () => {
         timeout: 10_000,
       });
       await expect(ticketPane.getByText("No diff yet")).toBeVisible();
+    },
+  );
+
+  studioTest(
+    "tab shortcuts cycle in both directions and A archives the open ticket",
+    async ({ page, studioBoard: { board } }) => {
+      await standInDirector(page, board.id);
+      const state = await api.boardState(board.id);
+      const title = "Archive this ticket";
+      const ticket = await api.createTicket(board.id, { column_id: state.columns[0].id, title });
+
+      const studio = new StudioPage(page);
+      await studio.goto(board.id);
+      await studio.overviewTicket(title).click();
+      const pane = studio.ticketPane;
+
+      await pane.expectActiveTab("Info");
+      await pane.cycleTab("next");
+      await pane.expectActiveTab("Agent");
+      await pane.cycleTab("next");
+      await pane.expectActiveTab("Terminal");
+      await pane.cycleTab("prev");
+      await pane.expectActiveTab("Agent");
+      await pane.cycleTab("prev");
+      await pane.expectActiveTab("Info");
+
+      await pane.archiveByKey();
+      await expect(pane.root).toBeHidden();
+      await expect(studio.overviewTicket(title)).toBeHidden();
+      await expect
+        .poll(async () => (await api.boardState(board.id)).tickets.map(({ id }) => id))
+        .not.toContain(ticket.id);
     },
   );
 });
