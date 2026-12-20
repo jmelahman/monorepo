@@ -1014,13 +1014,13 @@ def build_frame_body():
 
 
 def apply_decal(piece):
-    """Cut a two-band stripe across the top of the down tube and mark it M_Decal."""
+    """Cut a three-band stripe across the top of the down tube and mark it M_Decal."""
     ob = temp_object(piece.V, [g[0] for g in piece.groups], "tmp_decal")
     bm = bmesh.new()
     bm.from_mesh(ob.data)
     dt = unit(G.dt_b - G.dt_a)
     tilt = unit(dt + 0.35 * Z)  # band planes lean back for a raked look
-    bands = [(150.0, 176.0), (184.0, 192.0)]  # mm down the tube from its top joint
+    bands = [(144, 172), (180, 188), (196, 199)]  # mm down the tube from its top joint
     axis0 = G.dt_a * 0.001
     near = lambda co: np.linalg.norm(np.cross(np.array(co) - axis0, dt)) < 0.045  # noqa: E731
     for b0, b1 in bands:
@@ -1304,6 +1304,19 @@ def build_saddle(part):
     part.add(tube(head, lambda si, i: superellipse(18, 52, 3.5), PAINT, 20, hint=Z))
 
 
+def socket(part, face, axis, radius):
+    """Flush dark hex drive on a turned, chamfered bolt head."""
+    part.add(cylinder(face - 2 * axis, face, radius, ALLOY, n=24, r1=0.86 * radius))
+    part.add(cylinder(face, face + 0.08 * axis, radius * 0.48, PLASTIC, n=6))
+
+
+def hose(part, path):
+    # The hidden portions run inside the wing, headset and stays. Never bridge moving parts.
+    part.add(tube(path, lambda s, i: circle(4.8, 12), PLASTIC, 28, A0=Y))
+    for end, prev in ((path[0], path[1]), (path[-1], path[-2])):
+        part.add(cylinder(end, end + 9 * unit(prev - end), 3.7, PLASTIC, n=16, r1=3.1))
+
+
 def build_frame(chain_info):
     part = Part("Frame")
     body = build_frame_body()
@@ -1320,6 +1333,16 @@ def build_frame(chain_info):
     part.add(cylinder(G.RA + xz(0, 0, -79.5), G.RA + xz(0, 0, -82.0), 8.0, ALLOY, n=48))
     # rear caliper on the non-drive chainstay
     part.add(caliper(G.RA, 18.0, REAR_ROTOR_Y, ROTOR_DIAMETER / 2))
+    hose(
+        part,
+        [
+            G.RA + xz(77, 30, REAR_ROTOR_Y),
+            G.RA + xz(106, 27, 48),
+            G.RA + xz(140, 6, 52),
+            G.RA + xz(172, -18, 51),
+        ],
+    )
+    socket(part, G.RA + 84.8 * Y, Y, 7)
     build_front_derailleur(part)
     _angle, _pins, circles, (up, lo) = chain_info
     build_rear_derailleur(part, up, lo, circles[1][2])
@@ -1430,11 +1453,11 @@ def build_cockpit(part):
     # Recessed anodized top-cap disc + M5 hex bolt on the steerer cap
     top_c = cap_b + 0.5 * G.up
     part.add(cylinder(top_c - 1.5 * G.up, top_c + 1.2 * G.up, 14.5, PLASTIC, n=40))
-    part.add(cylinder(top_c + 0.8 * G.up, top_c + 1.8 * G.up, 4.8, ALLOY, n=18))
+    socket(part, top_c + 2.0 * G.up, G.up, 4.8)
     # Two rear stem steerer pinch bolts
     for dz in (-7.0, 5.0):
         bp = G.stem_base + dz * G.up - 22.0 * G.fwd
-        part.add(cylinder(bp - 2.0 * G.fwd, bp + 2.0 * G.fwd, 2.8, ALLOY, n=16))
+        socket(part, bp - 2.0 * G.fwd, -G.fwd, 3.6)
     # bar tape: helically wrapped, with the overlap step modelled
     for side in (-1, 1):
         sel = np.nonzero(side * C[:, 1] > 146)[0]
@@ -1464,6 +1487,20 @@ def build_cockpit(part):
         part.add(loft(Cs, As, np.array(profs), TAPE, uv_scale=24.0, T=Ts))
         # finishing band at the tape's top end
         part.add(cylinder(Cs[0] - 1.0 * Ts[0], Cs[0] + 9.0 * Ts[0], 13.9, TAPE, n=56))
+        # Anodised expanding end plugs, lacquered finishing tape and hydraulic lines.
+        end, d = Cs[-1], Ts[-1]
+        part.add(cylinder(end - d, end + 2 * d, 12.4, PLASTIC, n=32, r1=11.5))
+        socket(part, end + 2.5 * d, d, 4)
+        part.add(cylinder(Cs[0], Cs[0] + 2 * Ts[0], 14, DECAL, n=48))
+        hose(
+            part,
+            [
+                G.BC + xz(10, -4, side * 146),
+                G.BC + xz(-5, -15, side * 105),
+                G.BC + xz(-45, -28, side * 49),
+                G.stem_base + xz(9, -18, side * 16),
+            ],
+        )
         # hood: body over the bar's front bend, horn up front; lever blade down the drop
         hw = BAR_WIDTH / 2
         base_pt = G.BC + xz(BAR_REACH - 22, 0, side * hw)
@@ -1479,7 +1516,9 @@ def build_cockpit(part):
             pr[:, 0] += 0.5 * (ztop[i] + zbot[i])
             profs.append(pr)
         Ch = base_pt + np.stack([xs, np.full_like(xs, 0), np.zeros_like(xs)], 1) * [1, 0, 1]
-        Ch[:, 1] += side * np.interp(xs, [-14, 70], [0, -6])
+        # Blend the butt into the swept bar instead of ending in a flat floating shelf.
+        Ch[:, 1] += side * np.interp(xs, [-14, 0, 70], [-14, -1, -6])
+        Ch[:, 2] -= 5 * (1 - smoothstep(-14, 0, xs))
         Ah = np.broadcast_to(Z, Ch.shape)
         part.add(loft(Ch, Ah, np.array(profs), PLASTIC, T=np.broadcast_to(X, Ch.shape)))
         lever = [
@@ -1497,7 +1536,7 @@ def build_cockpit(part):
                 hint=-X,
             )
         )
-    # cap the drop ends
+        socket(part, base_pt + xz(54, -8, side * 7.5), side * Y, 4.2)
     return part
 
 
@@ -1601,6 +1640,16 @@ def build_fork():
     part.add(caliper(G.FA, 150.0, FRONT_ROTOR_Y, ROTOR_DIAMETER / 2))
     part.add(cylinder(G.FA + 58.5 * Y, G.FA + 63.0 * Y, 9.5, ALLOY, n=48))
     part.add(cylinder(G.FA - 58.5 * Y, G.FA - 61.0 * Y, 8.0, ALLOY, n=48))
+    hose(
+        part,
+        [
+            G.FA + xz(-71, 45, FRONT_ROTOR_Y),
+            G.FA + xz(-86, 75, 48),
+            G.FA + xz(-85, 112, 50),
+            G.FA + xz(-70, 147, 46),
+        ],
+    )
+    socket(part, G.FA + 63.8 * Y, Y, 7)
     return part
 
 
@@ -1710,6 +1759,50 @@ def rotor_shape(phase=0.0):
     return [outer, *holes]
 
 
+def wheel_marks(part, bed):
+    # Presta stem at the 12 o'clock spoke gap, lockring, threaded brass core and dust cap.
+    for a, b, radius, material, facets in (
+        (0, 22, 3, PLASTIC, 16),
+        (0, 3, 5, ALLOY, 12),
+        (19, 26, 2.6, ALLOY, 16),
+        (24, 34, 3.1, PLASTIC, 12),
+        (30, 32, 3.2, DECAL, 12),
+    ):
+        part.add(cylinder((bed - a + 1) * Z, (bed - b) * Z, radius, material, n=facets))
+
+    # Screen-print the ISO size on both shoulders. Each stroke hugs the casing rather
+    # than repeating in every tread tile. The two rim flashes index the valve at speed.
+    bars = ("ab", "bc", "cd", "de", "ef", "fa", "fc")
+    nodes = dict(a=(0, 3), b=(3, 3), c=(3, 0), d=(3, -3), e=(0, -3), f=(0, 0))
+    glyphs = {"2": "01643", "8": "0123456", "-": "6", "6": "054326"}
+    for side in (-1, 1):
+
+        def patch(u0, u1, v0, v1, radius, mat, side=side):
+            pts = []
+            for u, v in ((u0, v0), (u1, v0), (u1, v1), (u0, v1)):
+                a = -side * u / radius
+                y = 14.6 * math.sqrt(1 - (v / 14) ** 2) if mat == PLASTIC else RIM_OUTER_WIDTH / 2
+                pts.append(
+                    xz((radius + v) * math.sin(a), (radius + v) * math.cos(a), side * (y + 0.21))
+                )
+            part.add(Piece(pts).add([[0, 1, 2, 3]], mat), orient=False)
+
+        for i, char in enumerate("28-622"):
+            for bar in glyphs[char]:
+                (x0, z0), (x1, z1) = (nodes[k] for k in bars[int(bar)])
+                u = 5 * i - 14
+                patch(
+                    u + min(x0, x1) - 0.46,
+                    u + max(x0, x1) + 0.46,
+                    min(z0, z1) - 0.46,
+                    max(z0, z1) + 0.46,
+                    325,
+                    PLASTIC,
+                )
+        for u, w in ((-12, 11), (3, 3)):
+            patch(u, u + w, -6, 6, 301, DECAL)
+
+
 def build_wheel(front, cassette_phase=None):
     name = "WheelFront" if front else "WheelRear"
     part = Part(name)
@@ -1720,6 +1813,7 @@ def build_wheel(front, cassette_phase=None):
     pt = revolve(tyre, RUBBER, O, closed=False, u_tiles=100)
     pr.merge(pt)
     part.add(pr)
+    wheel_marks(part, bed)
     hub, (fl_r, fl_l) = hub_profile(front)
     part.add(revolve(hub, PLASTIC, O, seg=96, closed=True))
     # spokes
@@ -1839,6 +1933,8 @@ def build_cranks(ring_phase):
         )
         # crank bolt cap / spindle end
         part.add(cylinder(side * 56.0 * Y, side * 59.0 * Y, 13.0, ALLOY, n=48))
+        part.add(cylinder(side * 59 * Y, side * 59.4 * Y, 11.5, PLASTIC, n=36))
+        socket(part, side * 60 * Y, side * Y, 7.5)
     # spider: four arms behind the outer ring
     u0 = a
     for k in range(4):
@@ -1857,7 +1953,7 @@ def build_cranks(ring_phase):
             )
         )
         bolt = 55.0 * u
-        part.add(cylinder(bolt - 47.5 * Y, bolt - 49.3 * Y, 4.6, ALLOY, n=32))
+        socket(part, bolt - 49.3 * Y, -Y, 5.2)
         part.add(cylinder(bolt - 36.5 * Y, bolt - 35.2 * Y, 4.0, ALLOY, n=32))
     part.add(cylinder(-36.0 * Y, -48.0 * Y, 22.0, CARBON, n=64))
     # chainrings
@@ -1872,6 +1968,16 @@ def build_cranks(ring_phase):
         tab = 1 - smoothstep(rad(7), rad(19), dd)
         rr = r_band - (r_band - 47.0) * tab
         holes = [resample_closed(np.stack([rr * np.cos(th), rr * np.sin(th)], 1), 360)]
+        # The spider's dark facing stops short of the machined lip and bare tooth track.
+        # Use a single contoured strip, following the same four tabs as the outer ring.
+        if teeth == CHAINRINGS[0]:
+            radii = np.stack([rr[::3] + 2, np.full_like(rr[::3], r_band + 11)], axis=1)
+            angle = th[::3, None]
+            face = np.stack(
+                [radii * np.cos(angle), np.full_like(radii, y - 1.9), radii * np.sin(angle)], axis=2
+            )
+            faces, _ = grid(face, True, False)
+            part.add(Piece(face.reshape(-1, 3)).add(faces, PLASTIC), orient=False)
         thick = 3.6 if teeth == CHAINRINGS[0] else 3.0
         part.add(filled_shape([out, *holes], thick, ALLOY, mat4(R_XZ, (0, y, 0)), bevel=0.35))
     return part, G.BB
@@ -2052,9 +2158,12 @@ def texture_carbon(out, size=1024, tows=16):
         / 3
     )
     hump = np.sin(np.pi * across) ** 0.6
-    dive = 1 - 0.35 * (np.sin(np.pi * along) ** 6 * 0)  # tows are flat along their length
-    h = hump * dive + 0.04 * from_streak
-    base = np.where(warp_on_top, 0.050, 0.030) * (0.65 + 0.35 * hump) + 0.006 * from_streak
+    # Follow each tow under the crossing over two cells, not once per texel cell.
+    run = ((i + j) % 2 + along) * 0.5
+    dive = 0.70 + 0.30 * np.sin(np.pi * run)
+    filament = np.sin(2 * np.pi * (across * 11 + 0.06 * dive))
+    h = hump * dive + 0.018 * filament + 0.02 * from_streak
+    base = np.where(warp_on_top, 0.033, 0.014) * (0.65 + 0.35 * h) + 0.003 * from_streak
     base = np.clip(base, 0.005, 0.2)
     rgb = np.stack([base, base * 1.02, base * 1.08], -1) ** (1 / 2.2)  # store as sRGB
     save_png(os.path.join(out, "T_Carbon_BaseColor.png"), rgb, "sRGB")
@@ -2074,14 +2183,20 @@ def texture_rubber(out, size=1024):
     black = np.array([0.018, 0.018, 0.018])
     w = np.clip(tread + bead, 0, 1)[..., None]
     rgb = black * w + tan * (1 - w)
-    rgb = np.clip(rgb, 0, 1) ** (1 / 2.2)
     # file tread: small diamonds (2 mm round the wheel x 1.2 mm across) on the tread's shoulders
-    du, dv = U * 10.6, V * 54.0
+    du, dv = U * 11, V * 54.0
     diamonds = np.abs(((du + dv) % 1.0) - 0.5) + np.abs(((du - dv) % 1.0) - 0.5)
     knurl = smoothstep(0.35, 0.55, diamonds) * (smoothstep(0.045, 0.07, dc)) * tread
     # sidewall casing ribs, faint
     ribs = 0.25 * np.sin(V * 2 * np.pi * 140) * (1 - tread) * (1 - bead)
-    h = -0.6 * knurl + 0.08 * ribs
+    # Polished centre strip, broken scrub marks and swept rain cuts on the shoulders.
+    wear = 1 - smoothstep(0.04, 0.085, dc)
+    grit = np.random.default_rng(42).normal(size=U.shape)
+    cuts = 1 - smoothstep(0.027, 0.075, np.abs((U * 3 + dc * 6) % 1 - 0.5))
+    cuts *= smoothstep(0.07, 0.11, dc) * tread
+    rgb *= (0.88 + 0.24 * wear - 0.36 * cuts - 0.19 * knurl + 0.05 * grit + 0.14 * ribs)[..., None]
+    rgb = np.clip(rgb, 0, 1) ** (1 / 2.2)
+    h = -0.46 * knurl - 1.3 * cuts + 0.18 * ribs + 0.018 * grit * (1 - 0.75 * wear)
     save_png(os.path.join(out, "T_Rubber_BaseColor.png"), rgb, "sRGB")
     save_png(os.path.join(out, "T_Rubber_Normal.png"), normal_from_height(h, 3.0), "Non-Color")
 
@@ -2132,9 +2247,42 @@ def make_materials(out):
     add_textures(nt, b, "T_Carbon_BaseColor.png", "T_Carbon_Normal.png", 0.5)
     _m, nt, b = principled(RUBBER, (0.02, 0.02, 0.02), rough=0.78)
     add_textures(nt, b, "T_Rubber_BaseColor.png", "T_Rubber_Normal.png", 0.8)
-    principled(ALLOY, (0.80, 0.80, 0.80), metal=1.0, rough=0.28, aniso=0.6)
+    principled(ALLOY, (0.54, 0.55, 0.57), metal=1.0, rough=0.28, aniso=0.6)
     principled(PLASTIC, (0.016, 0.016, 0.017), rough=0.55)
     principled(TAPE, (0.012, 0.012, 0.012), rough=0.85)
+    # In object metres so the grain stays fixed to the part as the wheel/steerer spins.
+    for slot, scale, low, high in (
+        (PAINT, 2400, 0.19, 0.39),
+        (ALLOY, 850, 0.18, 0.43),
+        (TAPE, 1600, 0.53, 0.88),
+        (PLASTIC, 1100, 0.42, 0.63),
+    ):
+        nt = mats[slot].node_tree
+        b = nt.nodes["Principled BSDF"]
+        noise = nt.nodes.new("ShaderNodeTexNoise")
+        noise.inputs["Scale"].default_value = scale
+        noise.inputs["Detail"].default_value = 2
+        coord = nt.nodes.new("ShaderNodeTexCoord")
+        nt.links.new(coord.outputs["Object"], noise.inputs["Vector"])
+        ramp = nt.nodes.new("ShaderNodeMapRange")
+        ramp.inputs["To Min"].default_value = low
+        ramp.inputs["To Max"].default_value = high
+        nt.links.new(noise.outputs["Fac"], ramp.inputs["Value"])
+        nt.links.new(ramp.outputs["Result"], b.inputs["Roughness"])
+        if slot == PAINT:
+            flakes = nt.nodes.new("ShaderNodeValToRGB")
+            for stop, pos, gain in zip(
+                flakes.color_ramp.elements, (0.56, 0.74), (0.9, 3.4), strict=True
+            ):
+                stop.position = pos
+                stop.color = (*(v * gain for v in PAINT_COLOR), 1)
+            nt.links.new(noise.outputs["Fac"], flakes.inputs["Fac"])
+            nt.links.new(flakes.outputs["Color"], b.inputs["Base Color"])
+        else:
+            bump = nt.nodes.new("ShaderNodeBump")
+            bump.inputs["Distance"].default_value = 0.000012 if slot == ALLOY else 0.00009
+            nt.links.new(noise.outputs["Fac"], bump.inputs["Height"])
+            nt.links.new(bump.outputs["Normal"], b.inputs["Normal"])
     return mats
 
 
@@ -2288,6 +2436,7 @@ def render_views(out, cam, quick):
     from mathutils import Vector  # ty: ignore[unresolved-import]
 
     views = {
+        "render_hero": ((1.80, -2.58, 1.25), (0.13, 0.0, 0.50), 50),
         "render_drive_side": ((0.10, -3.15, 0.58), (0.10, 0.0, 0.52), 50),
         "render_non_drive_side": ((0.10, 3.15, 0.58), (0.10, 0.0, 0.52), 50),
         "render_drivetrain": ((-0.12, -0.95, 0.46), (-0.20, -0.04, 0.30), 50),
