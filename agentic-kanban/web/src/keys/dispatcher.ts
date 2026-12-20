@@ -1,6 +1,5 @@
 import { ACTIONS } from "./registry";
 import { matchEvent } from "./serialize";
-import { getBinding } from "./storage";
 
 type Handler = () => void;
 
@@ -29,16 +28,11 @@ export function runShortcut(id: string): void {
 
 function onKeyDown(e: KeyboardEvent): void {
   if (document.querySelector("dialog[data-command-palette][open]")) return;
-  // Skip while a binding-capture button is recording so the user can press
-  // any combination — including ones that match existing actions.
-  if (e.target instanceof Element && e.target.getAttribute("data-keybind-capture") === "true") {
-    return;
-  }
   const editable = isEditableTarget(e.target);
   for (const action of ACTIONS) {
     const set = handlers.get(action.id);
     if (!set || set.size === 0) continue;
-    const binding = getBinding(action.id);
+    const binding = action.defaultBinding;
     if (!binding) continue;
     if (!matchEvent(e, binding)) continue;
     // Skip when typing into an editable element unless the binding uses

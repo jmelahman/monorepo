@@ -40,7 +40,7 @@ export const DIFF_OVERFLOW = "wrap";
 // and themes itself through `--diffs-*` custom properties; this CSS is injected
 // into its top-priority `unsafe` layer. Custom properties inherit across the
 // shadow boundary, so `var(--color-*)` resolves against the app's own tokens
-// and automatically follows the active `data-theme`. Everything the library
+// so it follows the app palette. Everything the library
 // draws (line tints, gutters, separators) is color-mixed from `--diffs-bg`, so
 // pinning that to `--color-bg` recolors the whole surface. Syntax token colors
 // still come from the Shiki theme passed via `options.theme`.

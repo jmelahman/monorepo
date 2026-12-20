@@ -17,22 +17,16 @@
       href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&display=swap"
     />
     <script>
+      // Dark-only like the native client; only the accent is a preference.
       (function () {
+        var r = document.documentElement;
+        var accents = ["sky", "red", "orange", "amber", "green", "violet"];
+        var a = "sky";
         try {
-          var m = localStorage.getItem("kanban.themeMode") || "dark";
-          var c = localStorage.getItem("kanban.contrast") || "normal";
-          var a = localStorage.getItem("kanban.accent") || "blue";
-          var dark =
-            m === "dark" ||
-            (m === "system" && matchMedia("(prefers-color-scheme: dark)").matches);
-          var r = document.documentElement;
-          r.dataset.theme = dark ? "dark" : "light";
-          if (c === "high") r.dataset.contrast = "high";
-          r.dataset.accent = a;
-        } catch (e) {
-          document.documentElement.dataset.theme = "dark";
-          document.documentElement.dataset.accent = "blue";
-        }
+          var stored = localStorage.getItem("kanban.accent");
+          if (accents.indexOf(stored) !== -1) a = stored;
+        } catch (e) {}
+        r.dataset.accent = a;
       })();
     </script>
   </head>

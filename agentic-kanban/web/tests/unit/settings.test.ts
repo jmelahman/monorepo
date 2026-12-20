@@ -1,13 +1,12 @@
 import { describe, expect, test } from "bun:test";
 import type { PauseState } from "@/api/client";
 import {
-  attachCommand,
   mayAct,
   pauseEverythingButton,
   pauseEverythingText,
   withPermission,
 } from "@/components/settings/directorPrefs";
-import { ACCENTS, DEFAULT_ACCENT, parseAccent } from "@/hooks/useAccent";
+import { ACCENT_LABELS, ACCENTS, DEFAULT_ACCENT, parseAccent } from "@/hooks/useAccent";
 import {
   clampFontSize,
   fontStack,
@@ -43,10 +42,6 @@ describe("pause everything row", () => {
     expect(pauseEverythingButton(pauseState(true))).toBe("Resume everything");
     expect(pauseEverythingText(pauseState(true))).toStartWith("Paused.");
   });
-
-  test("attach command names the board", () => {
-    expect(attachCommand(7)).toBe("kanban director attach --board 7");
-  });
 });
 
 describe("terminal prefs", () => {
@@ -67,7 +62,6 @@ describe("terminal prefs", () => {
     ).toEqual({
       fontFamily: "JetBrains Mono",
       fontSize: 48,
-      background: "#102030",
       useBackground: true,
     });
   });
@@ -86,24 +80,40 @@ describe("terminal prefs", () => {
     expect(fontStack('Odd"Name')).toStartWith('"Odd\\"Name", ');
   });
 
-  test("background override applies only when turned on", () => {
+  test("the background is always the theme's; only the text color overrides", () => {
     const theme = { background: "#000000", foreground: "#d4d4d8" };
-    expect(terminalColors({ useBackground: false, background: "#ffffff" }, theme)).toEqual(theme);
-    expect(
-      terminalColors({ useBackground: true, background: "#ffffff", foreground: "#111111" }, theme),
-    ).toEqual({ background: "#ffffff", foreground: "#111111" });
+    expect(terminalColors({ useBackground: false }, theme)).toEqual(theme);
+    expect(terminalColors({ useBackground: true, foreground: "#111111" }, theme)).toEqual({
+      background: "#000000",
+      foreground: "#111111",
+    });
   });
 });
 
 describe("accent preference", () => {
-  test("defaults to blue and accepts every known accent preset", () => {
-    expect(DEFAULT_ACCENT).toBe("blue");
-    expect(parseAccent(null)).toBe("blue");
-    expect(parseAccent("")).toBe("blue");
-    expect(parseAccent("chartreuse")).toBe("blue");
+  test("matches native's six presets with Sky as the default", () => {
+    expect([...ACCENTS]).toEqual(["sky", "red", "orange", "amber", "green", "violet"]);
+    expect(ACCENTS.map((a) => ACCENT_LABELS[a])).toEqual([
+      "Sky",
+      "Red",
+      "Orange",
+      "Amber",
+      "Green",
+      "Violet",
+    ]);
+    expect(DEFAULT_ACCENT).toBe("sky");
+    expect(parseAccent(null)).toBe("sky");
+    expect(parseAccent("")).toBe("sky");
+    expect(parseAccent("chartreuse")).toBe("sky");
     expect(parseAccent("red")).toBe("red");
     for (const accent of ACCENTS) {
       expect(parseAccent(accent)).toBe(accent);
+    }
+  });
+
+  test("a preset from before the native six falls back to Sky", () => {
+    for (const old of ["blue", "teal", "indigo", "purple", "pink"]) {
+      expect(parseAccent(old)).toBe("sky");
     }
   });
 });

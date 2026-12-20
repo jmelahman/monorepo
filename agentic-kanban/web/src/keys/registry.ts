@@ -1,4 +1,8 @@
-import type { Action } from "./types";
+import type { Action, ActionId, Binding } from "./types";
+
+// The web app's shortcuts, in native's display order
+// (native/linux/src/shortcuts.rs). They are fixed, as on native: Settings →
+// Shortcuts lists them read-only.
 
 export const ACTIONS: Action[] = [
   {
@@ -33,7 +37,7 @@ export const ACTIONS: Action[] = [
   },
   {
     // Browsers keep Ctrl+Shift+W (close window) for themselves outside an
-    // installed app; rebind it in Settings if it never arrives.
+    // installed app, so there it may never arrive.
     id: "studio.closeTicket",
     label: "Close the open ticket",
     group: "Navigation",
@@ -80,3 +84,8 @@ export const ACTIONS: Action[] = [
 export const ACTIONS_BY_ID: Record<string, Action> = Object.fromEntries(
   ACTIONS.map((a) => [a.id, a]),
 );
+
+// getBinding is the action's key combination, or null for an unknown action.
+export function getBinding(id: ActionId): Binding | null {
+  return ACTIONS_BY_ID[id]?.defaultBinding ?? null;
+}

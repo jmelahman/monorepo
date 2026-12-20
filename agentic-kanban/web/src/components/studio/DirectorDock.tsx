@@ -3,7 +3,7 @@ import { useRef, useState, type PointerEvent } from "react";
 import { api, formatApiError, type Board, type DirectorAgent } from "@/api/client";
 import { queryKeys } from "@/api/keys";
 import { formatBinding } from "@/keys/serialize";
-import { getBinding } from "@/keys/storage";
+import { getBinding } from "@/keys/registry";
 import {
   WINDOW_ICON_BUTTON_CLASS,
   WindowMaximizeIcon,

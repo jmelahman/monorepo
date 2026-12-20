@@ -1,22 +1,27 @@
 import { makePreferenceHook } from "./makePreferenceHook";
-import { APPEARANCE_EVENT } from "./useThemeMode";
 
-export const ACCENTS = [
-  "red",
-  "orange",
-  "amber",
-  "green",
-  "teal",
-  "blue",
-  "indigo",
-  "purple",
-  "pink",
-] as const;
+// Dispatched after any appearance change (the accent, today) so live
+// renderers such as terminals can repaint with the new tokens.
+export const APPEARANCE_EVENT = "kanban:appearance-changed";
+
+// The native client's presets, in its order (native/linux/src/theme.rs).
+export const ACCENTS = ["sky", "red", "orange", "amber", "green", "violet"] as const;
 
 export type Accent = (typeof ACCENTS)[number];
 
-export const DEFAULT_ACCENT: Accent = "blue";
+export const DEFAULT_ACCENT: Accent = "sky";
 
+export const ACCENT_LABELS: Record<Accent, string> = {
+  sky: "Sky",
+  red: "Red",
+  orange: "Orange",
+  amber: "Amber",
+  green: "Green",
+  violet: "Violet",
+};
+
+// A stored value from before the native presets (e.g. "blue", "teal") falls
+// back to the default.
 export function parseAccent(raw: string | null): Accent {
   return raw && (ACCENTS as readonly string[]).includes(raw) ? (raw as Accent) : DEFAULT_ACCENT;
 }

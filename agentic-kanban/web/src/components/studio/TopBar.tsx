@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { useClickOutside } from "@/hooks/useClickOutside";
 import { SlidersIcon } from "@/icons";
 import { formatBinding } from "@/keys/serialize";
-import { getBinding } from "@/keys/storage";
+import { getBinding } from "@/keys/registry";
 import {
   activeFilterCount,
   type BoardTicketFilters,

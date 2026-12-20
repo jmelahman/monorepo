@@ -1,7 +1,6 @@
 import type { Ticket } from "@/api/client";
-import { ACTIONS } from "@/keys/registry";
+import { ACTIONS, getBinding } from "@/keys/registry";
 import { formatBinding } from "@/keys/serialize";
-import { getBinding } from "@/keys/storage";
 import { ticketMatchesSearch } from "./boardFilter";
 
 export const PAGES = [

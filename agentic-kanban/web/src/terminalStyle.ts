@@ -12,9 +12,9 @@ export type TerminalPrefs = {
   fontSize?: number;
   // foreground is the text colour, "#rrggbb".
   foreground?: string;
-  // background is the terminal's own background, "#rrggbb"; it is drawn only
-  // while useBackground is on, otherwise terminals keep the Studio background.
-  background?: string;
+  // useBackground draws the terminal theme's own background instead of the
+  // Studio one, as native's "Use the terminal's background" does. The web has
+  // no terminal config to take one from, so both are the theme background.
   useBackground: boolean;
 };
 
@@ -54,7 +54,6 @@ export function parseTerminalPrefs(raw: string | null): TerminalPrefs {
     prefs.fontSize = clampFontSize(o.fontSize);
   }
   if (isHexColor(o.foreground)) prefs.foreground = o.foreground;
-  if (isHexColor(o.background)) prefs.background = o.background;
   return prefs;
 }
 
@@ -90,14 +89,14 @@ export function terminalFontSize(prefs: TerminalPrefs): number {
   return prefs.fontSize ?? BUILTIN_FONT_SIZE;
 }
 
-// terminalColors layers the overrides over the theme's own colours, which
-// the caller reads from the page (they change with light/dark mode).
+// terminalColors layers the text colour override over the theme's own
+// colours, which the caller reads from the page.
 export function terminalColors(
   prefs: TerminalPrefs,
   theme: { background: string; foreground: string },
 ): { background: string; foreground: string } {
   return {
-    background: prefs.useBackground && prefs.background ? prefs.background : theme.background,
+    background: theme.background,
     foreground: prefs.foreground ?? theme.foreground,
   };
 }

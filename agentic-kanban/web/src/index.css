@@ -27,8 +27,7 @@
 /*
  * Theme tokens. The Studio look is black (#000), off-white text, IBM Plex
  * Mono (or the user's terminal font), square corners, 1px #262626 rules, and
- * one deliberate OKLCH cobalt accent (chroma ~0.17, >= 4.5:1 contrast on
- * bg/surface in both dark and light themes). Light theme stays available via data-theme="light".
+ * one accent preset (Sky by default). Dark-only, like the native client.
  */
 @theme {
   /*
@@ -58,9 +57,9 @@
   --color-fg-dim: #8a8a93;
   --color-border: #262626;
   --color-border-strong: #4a4a4a;
-  --color-accent-500: oklch(70% 0.165 250);
-  --color-accent-600: oklch(54% 0.175 255);
-  --color-accent-700: oklch(48% 0.175 255);
+  --color-accent-500: #7dd3fc;
+  --color-accent-600: #0284c7;
+  --color-accent-700: #0369a1;
   --color-primary-bg: var(--color-accent-600);
   --color-primary-fg: #ffffff;
   --color-primary-hover: var(--color-accent-700);
@@ -69,8 +68,7 @@
   --color-danger-border: #b91c1c;
 
   /*
-   * Semantic status colors. Text-safe against bg/surface in every theme and
-   * contrast mode (>= 4.5:1), so they double as text and dot fills.
+   * Semantic status colors. Text-safe against bg/surface (>= 4.5:1), so they double as text and dot fills.
    *   success   running / idle / ready / approved / PR open
    *   warning   transitional (starting, stopping, building) and cautions
    *   info      actively working
@@ -105,150 +103,40 @@
   --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
 }
 
-[data-theme="light"] {
-  --color-bg: #fafafa;
-  --color-surface: #ffffff;
-  --color-surface-2: #f4f4f5;
-  --color-surface-3: #e4e4e7;
-  --color-surface-4: #d4d4d8;
-  --color-fg: #0a0a0a;
-  --color-fg-soft: #27272a;
-  --color-fg-muted: #52525b;
-  --color-fg-dim: #71717a;
-  --color-border: #d4d4d8;
-  --color-border-strong: #a1a1aa;
-  --color-accent-500: oklch(50% 0.175 255);
-  --color-accent-600: oklch(46% 0.175 255);
-  --color-accent-700: oklch(40% 0.165 255);
-  --color-primary-bg: var(--color-accent-600);
-  --color-primary-fg: #ffffff;
-  --color-primary-hover: var(--color-accent-700);
-  --color-danger: #b91c1c;
-  --color-danger-bg: #fee2e2;
-  --color-danger-border: #dc2626;
-  --color-success: #047857;
-  --color-warning: #b45309;
-  --color-info: #0369a1;
-  --color-attention: #a16207;
-  --color-merged: #7e22ce;
-  --color-success-bg: #ecfdf5;
-  --color-success-border: #6ee7b7;
-  --color-success-fg: #065f46;
-  --color-warning-bg: #fffbeb;
-  --color-warning-border: #fcd34d;
-  --color-warning-fg: #92400e;
+/*
+ * The native client's six accent presets (native/linux/src/theme.rs). The 500
+ * shade is native's preset color (swatches, focus rings, accent text); 600 and
+ * 700 are deeper shades of the same hue for filled controls with white text.
+ */
+[data-accent="sky"] {
+  --color-accent-500: #7dd3fc;
+  --color-accent-600: #0284c7;
+  --color-accent-700: #0369a1;
 }
-
-[data-theme="dark"][data-contrast="high"] {
-  --color-bg: #000000;
-  --color-surface: #0a0a0a;
-  --color-surface-2: #1f1f1f;
-  --color-surface-3: #2f2f2f;
-  --color-surface-4: #404040;
-  --color-fg: #ffffff;
-  --color-fg-muted: #d4d4d8;
-  --color-border: #a1a1aa;
-  --color-danger: #fca5a5;
-  --color-danger-bg: #7f1d1d;
-  --color-danger-border: #fca5a5;
-  --color-success: #6ee7b7;
-  --color-warning: #fcd34d;
-  --color-info: #7dd3fc;
-  --color-attention: #fde047;
-  --color-merged: #d8b4fe;
-  --color-success-fg: #ecfdf5;
-  --color-success-border: #6ee7b7;
-  --color-warning-fg: #fef3c7;
-  --color-warning-border: #fcd34d;
-}
-
-[data-theme="light"][data-contrast="high"] {
-  --color-bg: #ffffff;
-  --color-surface: #f5f5f5;
-  --color-surface-2: #e5e5e5;
-  --color-surface-3: #d4d4d8;
-  --color-surface-4: #a1a1aa;
-  --color-fg: #000000;
-  --color-fg-muted: #3f3f46;
-  --color-border: #52525b;
-  --color-danger: #7f1d1d;
-  --color-danger-bg: #fecaca;
-  --color-danger-border: #7f1d1d;
-  --color-success: #065f46;
-  --color-warning: #92400e;
-  --color-info: #075985;
-  --color-attention: #854d0e;
-  --color-merged: #6b21a8;
-  --color-success-fg: #064e3b;
-  --color-success-border: #065f46;
-  --color-warning-fg: #78350f;
-  --color-warning-border: #92400e;
-}
-
 [data-accent="red"] {
   --color-accent-500: #ff0000;
   --color-accent-600: #e60000;
   --color-accent-700: #cc0000;
 }
 [data-accent="orange"] {
-  --color-accent-500: oklch(70.5% 0.213 47.604);
+  --color-accent-500: #fb923c;
   --color-accent-600: oklch(64.6% 0.222 41.116);
   --color-accent-700: oklch(55.3% 0.195 38.402);
 }
 [data-accent="amber"] {
-  --color-accent-500: oklch(76.9% 0.188 70.08);
+  --color-accent-500: #fbbf24;
   --color-accent-600: oklch(66.6% 0.179 58.318);
   --color-accent-700: oklch(55.5% 0.163 48.998);
 }
 [data-accent="green"] {
-  --color-accent-500: oklch(72.3% 0.219 149.579);
+  --color-accent-500: #4ade80;
   --color-accent-600: oklch(62.7% 0.194 149.214);
   --color-accent-700: oklch(52.7% 0.154 150.069);
 }
-[data-accent="teal"] {
-  --color-accent-500: oklch(70.4% 0.14 182.503);
-  --color-accent-600: oklch(60% 0.118 184.704);
-  --color-accent-700: oklch(51.1% 0.096 186.391);
-}
-[data-accent="blue"] {
-  --color-accent-500: oklch(70% 0.165 250);
-  --color-accent-600: oklch(54% 0.175 255);
-  --color-accent-700: oklch(48% 0.175 255);
-}
-[data-theme="light"][data-accent="blue"] {
-  --color-accent-500: oklch(50% 0.175 255);
-  --color-accent-600: oklch(46% 0.175 255);
-  --color-accent-700: oklch(40% 0.165 255);
-}
-[data-theme="light"][data-accent="amber"] {
-  --color-accent-500: oklch(55% 0.16 55);
-  --color-accent-600: oklch(48% 0.15 50);
-  --color-accent-700: oklch(42% 0.14 48);
-}
-[data-theme="light"][data-accent="green"] {
-  --color-accent-500: oklch(50% 0.16 149);
-  --color-accent-600: oklch(44% 0.15 149);
-  --color-accent-700: oklch(38% 0.13 150);
-}
-[data-theme="light"][data-accent="teal"] {
-  --color-accent-500: oklch(50% 0.12 184);
-  --color-accent-600: oklch(44% 0.11 185);
-  --color-accent-700: oklch(38% 0.095 186);
-}
-[data-accent="indigo"] {
-  --color-accent-500: oklch(58.5% 0.233 277.117);
-  --color-accent-600: oklch(51.1% 0.262 276.966);
-  --color-accent-700: oklch(45.7% 0.24 277.023);
-}
-[data-accent="purple"] {
-  --color-accent-500: oklch(62.7% 0.265 303.9);
-  --color-accent-600: oklch(55.8% 0.288 302.321);
-  --color-accent-700: oklch(49.6% 0.265 301.924);
-}
-[data-accent="pink"] {
-  --color-accent-500: oklch(65.6% 0.241 354.308);
-  --color-accent-600: oklch(59.2% 0.249 0.584);
-  --color-accent-700: oklch(52.5% 0.223 3.958);
+[data-accent="violet"] {
+  --color-accent-500: #a78bfa;
+  --color-accent-600: #7c3aed;
+  --color-accent-700: #6d28d9;
 }
 
 html,
@@ -375,23 +263,6 @@ body {
   --harness-agy: #60a5fa;
   --harness-codex: #4ade80;
   --harness-opencode: #c0c0c0;
-}
-
-/* Light-theme harness colors keep each harness's hue while clearing 4.5:1 on
-   bg/surface; the high-contrast light shades clear 7:1 there. Dark-surface
-   tokens above already clear 7:1 on the dark bg/surface tones. */
-[data-theme="light"] {
-  --harness-claude: #c2410c;
-  --harness-agy: #2563eb;
-  --harness-codex: #15803d;
-  --harness-opencode: #52525b;
-}
-
-[data-theme="light"][data-contrast="high"] {
-  --harness-claude: #7c2d12;
-  --harness-agy: #1e40af;
-  --harness-codex: #14532d;
-  --harness-opencode: #404040;
 }
 
 .harness-claude {

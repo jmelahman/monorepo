@@ -10,9 +10,8 @@ import {
 } from "@/terminalStyle";
 import { Button } from "../Button";
 
-// Studio's own terminal colours, shown in the pickers until the user picks.
+// Studio's own terminal text colour, shown in the picker until the user picks.
 const STUDIO_FOREGROUND = "#d4d4d8";
-const STUDIO_BACKGROUND = "#000000";
 
 // TerminalSettings is Settings → Terminal, native's terminal_prefs.rs for the
 // web: the font and colours of every terminal, saved in this browser and
@@ -135,20 +134,9 @@ export function TerminalSettings() {
         <input
           id="terminal-use-bg"
           type="checkbox"
-          title="Off keeps the Studio black background"
+          title="The web has no terminal config, so this keeps the theme background"
           checked={prefs.useBackground}
           onChange={(e) => update({ useBackground: e.target.checked })}
-        />
-      </SettingRow>
-      <SettingRow title="Background color" htmlFor="terminal-bg" dim={!prefs.useBackground}>
-        <input
-          id="terminal-bg"
-          type="color"
-          aria-label="Background color"
-          className="h-8 w-10 cursor-pointer border border-border-strong bg-surface p-0.5 disabled:cursor-not-allowed"
-          disabled={!prefs.useBackground}
-          value={prefs.background ?? STUDIO_BACKGROUND}
-          onChange={(e) => update({ background: e.target.value })}
         />
       </SettingRow>
     </div>
@@ -158,16 +146,14 @@ export function TerminalSettings() {
 function SettingRow({
   title,
   htmlFor,
-  dim = false,
   children,
 }: {
   title: string;
   htmlFor: string;
-  dim?: boolean;
   children: React.ReactNode;
 }) {
   return (
-    <div className={`flex items-center gap-3 ${dim ? "opacity-50" : ""}`}>
+    <div className="flex items-center gap-3">
       <label htmlFor={htmlFor} className="flex-1 text-fg">
         {title}
       </label>

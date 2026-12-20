@@ -7,12 +7,10 @@ import {
   type DirectorStatus,
 } from "@/api/client";
 import { queryKeys } from "@/api/keys";
-import { useCopyFeedback } from "@/hooks/useCopyFeedback";
 import { useToast } from "@/toast";
 import { Button } from "../Button";
 import { BriefEditor } from "./BriefEditor";
 import {
-  attachCommand,
   DIRECTOR_PERMISSIONS,
   JOBS_MAX,
   mayAct,
@@ -93,9 +91,6 @@ export function DirectorSettings({
     setBriefOpen(open);
     onBriefOpenChange(open);
   };
-
-  const { copied, markCopied } = useCopyFeedback();
-  const attach = attachCommand(boardId);
 
   const agent = agentMut.isPending ? agentMut.variables : director?.agent;
   const workerHarness = pending?.worker_harness ?? limits.worker_harness ?? "";
@@ -200,12 +195,6 @@ export function DirectorSettings({
         disabled={!connected}
         onCommit={(v) => setLimits({ max_jobs_per_hour: v })}
       />
-      <AutocompactField
-        saved={limits.autocompact_tokens}
-        disabled={!connected}
-        onCommit={(v) => setLimits({ autocompact_tokens: v })}
-      />
-
       <Row title="Pause everything" sub={pauseEverythingText(pauseQ.data)}>
         {pauseButton && (
           <Button
@@ -217,25 +206,6 @@ export function DirectorSettings({
             {pauseButton}
           </Button>
         )}
-      </Row>
-
-      <Row
-        title="Attach from a shell"
-        sub={
-          <code className="font-mono text-[12px] break-all text-fg-soft" data-attach-command>
-            {attach}
-          </code>
-        }
-      >
-        <Button
-          type="button"
-          variant="neutral"
-          onClick={() => {
-            void navigator.clipboard?.writeText(attach).then(markCopied, () => {});
-          }}
-        >
-          {copied ? "Copied" : "Copy"}
-        </Button>
       </Row>
 
       <BriefEditor boardId={boardId} open={briefOpen} onClose={() => openBrief(false)} />
@@ -379,61 +349,6 @@ function LimitSlider({
         }}
         className="w-full"
       />
-    </div>
-  );
-}
-
-const AUTOCOMPACT_MIN = 100000;
-const AUTOCOMPACT_DEFAULT = 200000;
-
-function AutocompactField({
-  saved,
-  disabled,
-  onCommit,
-}: {
-  saved: number | undefined;
-  disabled: boolean;
-  onCommit: (v: number) => void;
-}) {
-  const current = saved || AUTOCOMPACT_DEFAULT;
-  const [draft, setDraft] = useState<string | null>(null);
-  const commit = () => {
-    if (draft == null) return;
-    const v = Math.max(AUTOCOMPACT_MIN, Number(draft) || AUTOCOMPACT_MIN);
-    setDraft(null);
-    if (v !== current) onCommit(v);
-  };
-  const shown = draft ?? String(current);
-  return (
-    <div className="grid gap-1.5">
-      <div className="flex items-baseline justify-between">
-        <label htmlFor="director-autocompact">Context limit (auto-compact)</label>
-        <span className="font-mono text-xs text-fg-muted">
-          {Math.round((Number(shown) || 0) / 1000)}k tokens
-        </span>
-      </div>
-      <input
-        id="director-autocompact"
-        type="number"
-        min={AUTOCOMPACT_MIN}
-        step={25000}
-        value={shown}
-        disabled={disabled}
-        onChange={(e) => setDraft(e.target.value)}
-        onBlur={commit}
-        onKeyDown={(e) => {
-          if (e.key === "Enter") {
-            e.preventDefault();
-            commit();
-          }
-        }}
-        className="border border-border-strong bg-surface px-2 py-1 font-mono text-xs text-fg outline-none focus:border-accent-500"
-      />
-      <div className="text-[12px] text-fg-muted">
-        Claude Code uses native --autocompact. Antigravity, Codex and OpenCode start a fresh
-        conversation with a transcript handover at the next start/resume once the estimated size
-        reaches this limit; mid-session growth is not polled.
-      </div>
     </div>
   );
 }

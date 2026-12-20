@@ -68,13 +68,16 @@ test("navigates across pages and opens an exact ticket by keyboard", async ({ pa
   }
 });
 
-test("uses the saved palette binding and dismisses on an outside click", async ({ page }) => {
+test("ignores a stored binding override and dismisses on an outside click", async ({ page }) => {
+  // Shortcuts are fixed, as on native: an old Settings override doesn't apply.
   await page.addInitScript(() => {
     localStorage.setItem("kanban.keybindings", JSON.stringify({ "board.search": "Ctrl+J" }));
   });
   await page.goto("/");
   const palette = new CommandPalettePage(page);
-  await palette.open("Control+j");
+  await page.keyboard.press("Control+j");
+  await expect(palette.dialog).toBeHidden();
+  await palette.open("Control+k");
   await palette.dismissByClick();
 });
 

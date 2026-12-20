@@ -16,9 +16,7 @@ import {
   useState,
 } from "react";
 import { type Session } from "@/api/client";
-import { useContrast } from "@/hooks/useContrast";
 import { useSessionDiff } from "@/hooks/useSessionDiff";
-import { useThemeMode } from "@/hooks/useThemeMode";
 import { ScalarStore, useScalarSelector } from "@/store";
 import { buildTree, flattenLeaves, TreeRows } from "./DiffFileTree";
 import {
@@ -45,13 +43,10 @@ import {
 } from "./diffPanelShared";
 
 export function DiffPanel({ session }: { session: Session }) {
-  const { resolved } = useThemeMode();
   // Syntax colors come from the Shiki theme; the surrounding surface, gutters,
-  // borders and accents are remapped to app tokens in DIFF_UNSAFE_CSS, which
-  // already track `data-contrast` because the tokens themselves do. Pick the
-  // high-contrast Shiki variant so the code text is HC-tuned to match.
-  const highContrast = useContrast() === "high";
-  const theme = `github-${resolved}${highContrast ? "-high-contrast" : ""}`;
+  // borders and accents are remapped to app tokens in DIFF_UNSAFE_CSS. The app
+  // is dark-only, like the native client.
+  const theme: DiffsThemeNames = "github-dark";
 
   // Polls every 4s while mounted (the diff tab is open). SessionView keeps this
   // same cache entry warm in the background on other tabs, so opening the tab
@@ -90,7 +85,7 @@ export function DiffPanel({ session }: { session: Session }) {
   useEffect(() => {
     if (!langKey) return;
     const langs = langKey.split(",") as SupportedLanguages[];
-    void preloadHighlighter({ themes: [theme as DiffsThemeNames], langs });
+    void preloadHighlighter({ themes: [theme], langs });
   }, [langKey, theme]);
 
   // Path → current metadata, for resolving a file by path when (un)marking it
@@ -459,7 +454,7 @@ export function DiffPanel({ session }: { session: Session }) {
             files={deferredFiles}
             sessionId={session.id}
             theme={theme}
-            themeType={resolved}
+            themeType="dark"
             viewFilePaths={viewFilePaths}
             viewedPaths={viewedPaths}
             onToggleView={toggleFileView}

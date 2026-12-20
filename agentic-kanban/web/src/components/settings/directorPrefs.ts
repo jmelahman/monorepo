@@ -49,8 +49,3 @@ export function pauseEverythingButton(
   if (!st) return null;
   return st.paused ? "Resume everything" : "Pause everything";
 }
-
-// attachCommand attaches a shell to the board's director terminal.
-export function attachCommand(boardId: number): string {
-  return `kanban director attach --board ${boardId}`;
-}

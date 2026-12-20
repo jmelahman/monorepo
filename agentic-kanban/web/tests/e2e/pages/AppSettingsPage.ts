@@ -10,6 +10,8 @@ export class AppSettingsPage {
 
   readonly director: DirectorSection;
   readonly terminal: TerminalSection;
+  readonly appearance: AppearanceSection;
+  readonly shortcuts: ShortcutsSection;
 
   constructor(readonly page: Page) {
     const dialog = page.getByRole("dialog");
@@ -18,6 +20,8 @@ export class AppSettingsPage {
     this.footer = dialog.locator("footer");
     this.director = new DirectorSection(page);
     this.terminal = new TerminalSection(page);
+    this.appearance = new AppearanceSection(page);
+    this.shortcuts = new ShortcutsSection(page);
   }
 
   // openFromStudio opens Settings from the Studio header that's already up.
@@ -72,12 +76,15 @@ export class AppSettingsPage {
 export class DirectorSection {
   readonly root: Locator;
   readonly brief: BriefEditor;
-  readonly attachCommand: Locator;
+  // Web-only extras native's Director page doesn't have; both are gone.
+  readonly autocompact: Locator;
+  readonly attachFromShell: Locator;
 
   constructor(readonly page: Page) {
     this.root = page.locator('[data-settings-section="director"]');
     this.brief = new BriefEditor(page);
-    this.attachCommand = this.root.locator("[data-attach-command]");
+    this.autocompact = this.root.getByText("Context limit (auto-compact)");
+    this.attachFromShell = this.root.getByText("Attach from a shell");
   }
 
   // may is a "The director may" checkbox, such as "Land finished tickets" or
@@ -122,11 +129,16 @@ export class TerminalSection {
   readonly root: Locator;
   readonly fontFamily: Locator;
   readonly fontSize: Locator;
+  readonly useBackground: Locator;
+  // Native has no custom background picker; neither does web.
+  readonly backgroundColor: Locator;
 
   constructor(readonly page: Page) {
     this.root = page.locator('[data-settings-section="terminal"]');
     this.fontFamily = this.root.getByLabel("Font family");
     this.fontSize = this.root.getByLabel("Font size");
+    this.useBackground = this.root.getByLabel("Use the terminal's background");
+    this.backgroundColor = this.root.getByLabel("Background color");
   }
 
   async setFontFamily(family: string) {
@@ -139,5 +151,49 @@ export class TerminalSection {
     await expect
       .poll(() => this.page.evaluate(() => getComputedStyle(document.body).fontFamily))
       .toMatch(pattern);
+  }
+}
+
+// Settings → Appearance: native's dark-only page, one row of accent presets.
+export class AppearanceSection {
+  readonly root: Locator;
+  readonly swatches: Locator;
+  readonly accentName: Locator;
+  // Theme mode and contrast controls native doesn't have.
+  readonly themeMode: Locator;
+  readonly highContrast: Locator;
+
+  constructor(readonly page: Page) {
+    this.root = page.locator('[data-settings-section="appearance"]');
+    this.swatches = this.root.locator("[data-accent-swatch]");
+    this.accentName = this.root.locator("span.font-mono");
+    this.themeMode = page.getByRole("dialog").getByRole("radiogroup");
+    this.highContrast = page.getByRole("dialog").getByLabel("High contrast");
+  }
+
+  async pick(label: string) {
+    await this.root.getByRole("button", { name: label, exact: true }).click();
+  }
+
+  // expectAccent checks the page draws with the preset: <html data-accent>.
+  async expectAccent(key: string) {
+    await expect(this.page.locator("html")).toHaveAttribute("data-accent", key);
+  }
+}
+
+// Settings → Shortcuts: native's read-only table.
+export class ShortcutsSection {
+  readonly root: Locator;
+  readonly rows: Locator;
+  readonly groups: Locator;
+
+  constructor(readonly page: Page) {
+    this.root = page.locator('[data-settings-section="shortcuts"]');
+    this.rows = this.root.locator("[data-shortcut]");
+    this.groups = this.root.locator("h3");
+  }
+
+  binding(id: string): Locator {
+    return this.root.locator(`[data-shortcut="${id}"] kbd`);
   }
 }

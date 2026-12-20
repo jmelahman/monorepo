@@ -30,9 +30,7 @@ import {
 } from "@/components/studioHelpers";
 import { TerminalsRoot } from "@/components/TerminalsRoot";
 import { useAccent } from "@/hooks/useAccent";
-import { useContrast } from "@/hooks/useContrast";
 import { useMediaQuery } from "@/hooks/useMediaQuery";
-import { useThemeMode } from "@/hooks/useThemeMode";
 import { useVisualViewportHeight } from "@/hooks/useVisualViewportHeight";
 import { useShortcut } from "@/keys/useShortcut";
 import { openTicketRequestStore, useScalarStore } from "@/store";
@@ -62,8 +60,6 @@ export type LabsBoardData = {
 };
 
 export default function App() {
-  useThemeMode();
-  useContrast();
   useAccent();
   useVisualViewportHeight();
   const qc = useQueryClient();

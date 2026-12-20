@@ -1,24 +1,10 @@
-import { useEffect, useRef, useState } from "react";
-import { ACCENTS, type Accent, setAccent, useAccent } from "@/hooks/useAccent";
-import { type Contrast, setContrast, useContrast } from "@/hooks/useContrast";
-import { setThemeMode, type ThemeMode, useThemeMode } from "@/hooks/useThemeMode";
-import { KeybindingsSettings } from "./KeybindingsSettings";
+import { useEffect, useState } from "react";
+import { ACCENT_LABELS, ACCENTS, type Accent, setAccent, useAccent } from "@/hooks/useAccent";
 import { Modal } from "./Modal";
 import { DirectorSettings } from "./settings/DirectorSettings";
+import { ShortcutsSettings } from "./settings/ShortcutsSettings";
 import { TerminalSettings } from "./settings/TerminalSettings";
 import { Tab } from "./Tab";
-
-const ACCENT_LABELS: Record<Accent, string> = {
-  red: "Red",
-  orange: "Orange",
-  amber: "Amber",
-  green: "Green",
-  teal: "Teal",
-  blue: "Blue",
-  indigo: "Indigo",
-  purple: "Purple",
-  pink: "Pink",
-};
 
 // The native client's Settings tabs, minus SERVER (native-only: the web app is
 // served by the server it talks to). Every control applies as it changes.
@@ -48,8 +34,6 @@ export function AppSettings({
 
   const [tab, setTab] = useState<SettingsTab>(firstTab);
   const [briefOpen, setBriefOpen] = useState(false);
-  const { mode } = useThemeMode();
-  const contrast = useContrast();
   const accent = useAccent();
 
   // Each open starts on the first tab: Director when there is one.
@@ -79,97 +63,16 @@ export function AppSettings({
         )}
         {tab === "terminal" && <TerminalSettings />}
         {tab === "appearance" && (
-          <fieldset className="flex flex-col gap-2">
-            <div className="flex flex-col gap-1">
-              <span className="text-xs text-fg-muted">Theme</span>
-              <ThemeModeToggle value={mode} onChange={setThemeMode} />
-            </div>
-            <label className="flex items-center gap-2">
-              <input
-                type="checkbox"
-                checked={contrast === "high"}
-                onChange={(e) => setContrast(e.target.checked ? "high" : ("normal" as Contrast))}
-              />
-              <span>High contrast</span>
-            </label>
-            <div className="flex flex-col gap-1.5">
-              <div className="flex items-baseline gap-2">
-                <span className="text-xs text-fg-muted">Accent</span>
-                <span className="font-mono text-xs text-fg-dim">{ACCENT_LABELS[accent]}</span>
-              </div>
-              <AccentSwatches value={accent} onChange={setAccent} />
-            </div>
-          </fieldset>
+          // Native's Appearance page: dark-only, so the accent is its one row.
+          <div className="flex items-center gap-3" data-settings-section="appearance">
+            <span className="flex-1 text-fg">Accent</span>
+            <span className="font-mono text-xs text-fg-dim">{ACCENT_LABELS[accent]}</span>
+            <AccentSwatches value={accent} onChange={setAccent} />
+          </div>
         )}
-        {tab === "shortcuts" && <KeybindingsSettings />}
+        {tab === "shortcuts" && <ShortcutsSettings />}
       </div>
     </Modal>
-  );
-}
-
-function ThemeModeToggle({
-  value,
-  onChange,
-}: {
-  value: ThemeMode;
-  onChange: (v: ThemeMode) => void;
-}) {
-  const opts: { v: ThemeMode; label: string }[] = [
-    { v: "system", label: "System" },
-    { v: "light", label: "Light" },
-    { v: "dark", label: "Dark" },
-  ];
-  const activeIndex = Math.max(
-    0,
-    opts.findIndex((o) => o.v === value),
-  );
-  const refs = useRef<(HTMLButtonElement | null)[]>([]);
-  const onKeyDown = (e: React.KeyboardEvent<HTMLButtonElement>) => {
-    let next = activeIndex;
-    if (e.key === "ArrowRight" || e.key === "ArrowDown") {
-      next = (activeIndex + 1) % opts.length;
-    } else if (e.key === "ArrowLeft" || e.key === "ArrowUp") {
-      next = (activeIndex - 1 + opts.length) % opts.length;
-    } else if (e.key === "Home") {
-      next = 0;
-    } else if (e.key === "End") {
-      next = opts.length - 1;
-    } else {
-      return;
-    }
-    e.preventDefault();
-    onChange(opts[next].v);
-    refs.current[next]?.focus();
-  };
-  return (
-    <div
-      role="radiogroup"
-      className="inline-flex w-fit overflow-hidden rounded border border-border"
-    >
-      {opts.map((o, i) => {
-        const active = o.v === value;
-        return (
-          // custom-styled radio toggle; <input type="radio"> can't carry the same visual treatment.
-          <button
-            key={o.v}
-            ref={(el) => {
-              refs.current[i] = el;
-            }}
-            type="button"
-            role="radio"
-            aria-checked={active}
-            tabIndex={active ? 0 : -1}
-            onClick={() => onChange(o.v)}
-            onKeyDown={onKeyDown}
-            className={`px-3 py-1 text-sm transition-colors duration-150 ${
-              i > 0 ? "border-l border-border" : ""
-            } ${active ? "bg-accent-700 text-white" : "bg-surface text-fg hover:bg-surface-2"}`}
-          >
-            {o.label}
-          </button>
-        );
-      })}
-    </div>
   );
 }
 

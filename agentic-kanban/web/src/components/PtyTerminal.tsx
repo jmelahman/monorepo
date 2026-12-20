@@ -2,7 +2,7 @@ import { useEffect, useRef } from "react";
 import type { ITheme, Terminal as GhosttyTerminal } from "ghostty-web";
 import { sessionPtyWsPath } from "@/api/client";
 import { readTerminalPrefs, TERMINAL_PREFS_EVENT } from "@/hooks/useTerminalPrefs";
-import { APPEARANCE_EVENT } from "@/hooks/useThemeMode";
+import { APPEARANCE_EVENT } from "@/hooks/useAccent";
 import { fontStack, terminalColors, terminalFontSize } from "@/terminalStyle";
 import { attachSoftKeyboardInput } from "@/terminalInput";
 
