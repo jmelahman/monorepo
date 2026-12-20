@@ -191,6 +191,9 @@ func (h *handlers) aggregateSpend(ctx context.Context, resp *InsightsResponse, n
 	}
 	agyPlan, _ := usage.ReadAgyDBs(usage.AgyConversationsDir(home), now, days)
 	claudePlan := h.claudePlan(home, nil, now)
+	// Codex's rate_limits snapshot is the same reading /api/usage shows; its
+	// secondary window is the weekly quota.
+	codexPlan := usage.ReadCodexRollouts(usage.CodexSessionsDir(harness.CodexHome(nil)), now)
 
 	seen := map[string]bool{}
 	add := func(id string) {
@@ -205,7 +208,8 @@ func (h *handlers) aggregateSpend(ctx context.Context, resp *InsightsResponse, n
 				break
 			}
 		}
-		entry := InsightsHarnessSpend{ID: id, Label: label, PercentOnly: id == "claude"}
+		// Claude Code and Codex expose quota percentages only, no tokens or cost.
+		entry := InsightsHarnessSpend{ID: id, Label: label, PercentOnly: id == "claude" || id == "codex"}
 		var plan *usage.PlanUsage
 		switch id {
 		case "claude":
@@ -214,6 +218,8 @@ func (h *handlers) aggregateSpend(ctx context.Context, resp *InsightsResponse, n
 			plan = opencodePlan
 		case "agy":
 			plan = agyPlan
+		case "codex":
+			plan = codexPlan
 		}
 		copySpendPlan(&entry, plan)
 		resp.Spend.Harnesses = append(resp.Spend.Harnesses, entry)
@@ -221,7 +227,7 @@ func (h *handlers) aggregateSpend(ctx context.Context, resp *InsightsResponse, n
 	for _, reg := range harness.Registry {
 		add(reg.ID)
 	}
-	for _, id := range []string{"claude", "opencode", "agy"} {
+	for _, id := range []string{"claude", "opencode", "agy", "codex"} {
 		add(id)
 	}
 	sort.SliceStable(resp.Spend.Harnesses, func(i, j int) bool {

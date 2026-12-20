@@ -31,6 +31,7 @@ func TestInsightsEndpointAggregatesLocalData(t *testing.T) {
 	t.Setenv("HOME", home)
 	t.Setenv("XDG_DATA_HOME", dataHome)
 	t.Setenv("CLAUDE_CONFIG_DIR", "")
+	t.Setenv("CODEX_HOME", "")
 	t.Setenv("KANBAN_AGENTS_BIN", t.TempDir())
 
 	if err := os.WriteFile(filepath.Join(home, ".claude.json"), []byte(`{
@@ -74,6 +75,17 @@ func TestInsightsEndpointAggregatesLocalData(t *testing.T) {
 		agyGenRecord([]uint64{1, 1533, 2, 1000, 5, 5000, 6, 24, 9, 50, 10, 200}, nil),
 		agyGenRecord([]uint64{1, 1533, 2, 800, 5, 9000, 6, 24, 9, 30, 10, 120}, nil),
 	)
+	// Codex's newest rate_limits snapshot: the secondary window is weekly.
+	codexWeeklyReset := now.Add(96 * time.Hour).Truncate(time.Second)
+	codexDay := filepath.Join(home, ".codex", "sessions", now.Format("2006"), now.Format("01"), now.Format("02"))
+	if err := os.MkdirAll(codexDay, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	codexRollout := fmt.Sprintf(`{"timestamp":%q,"type":"event_msg","payload":{"type":"token_count","rate_limits":{"limit_id":"codex","primary":{"used_percent":40.0,"window_minutes":300,"resets_at":%d},"secondary":{"used_percent":34.0,"window_minutes":10080,"resets_at":%d}}}}
+`, now.Add(-5*time.Minute).Format(time.RFC3339Nano), now.Add(2*time.Hour).Unix(), codexWeeklyReset.Unix())
+	if err := os.WriteFile(filepath.Join(codexDay, "rollout-insights.jsonl"), []byte(codexRollout), 0o644); err != nil {
+		t.Fatal(err)
+	}
 
 	e := newEnv(t)
 	if err := os.WriteFile(filepath.Join(e.dir, "usage-opencode-screen.json"), []byte(fmt.Sprintf(`{
@@ -255,8 +267,10 @@ func TestInsightsEndpointAggregatesLocalData(t *testing.T) {
 		t.Errorf("claude spend = %+v", h)
 	}
 	if h, ok := spend["codex"]; !ok || h.Label != "Codex" || h.Tokens != nil || h.CostUSD != nil ||
-		h.PercentOnly || h.Source != "" || h.LastSeenAt != nil {
-		t.Errorf("codex spend = %+v (ok=%v); want a zeroed entry", h, ok)
+		h.WeeklyPercent == nil || *h.WeeklyPercent != 34 ||
+		h.WeeklyResetsAt == nil || !h.WeeklyResetsAt.Equal(codexWeeklyReset) ||
+		h.SessionPercent == nil || *h.SessionPercent != 40 || !h.PercentOnly {
+		t.Errorf("codex spend = %+v (ok=%v); want the rollout's weekly and session percents", h, ok)
 	}
 
 	if got.QualityLoop.AutoReviewRounds != 3 || got.QualityLoop.AutoReviewLGTM != 1 ||
