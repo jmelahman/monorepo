@@ -125,3 +125,37 @@ func TestCommandWithPrompt(t *testing.T) {
 		t.Errorf("agy PromptFlag = %q, ReadyMarker = %q; want both set", agy.PromptFlag, agy.ReadyMarker)
 	}
 }
+
+// TestWorkerStartCarriesInstruction checks that every harness's worker start
+// command carries the standing worker instruction: Claude Code as an
+// appended system prompt, the rest ahead of the first message.
+func TestWorkerStartCarriesInstruction(t *testing.T) {
+	for _, h := range Registry {
+		t.Run(h.ID, func(t *testing.T) {
+			base := slices.Clone(h.PTYCommand)
+			cmd, prompt := h.WorkerStart(base, "do the ticket")
+			argv, inArgv := h.CommandWithPrompt(cmd, prompt)
+			if !inArgv {
+				t.Fatalf("%s takes no prompt on its command line; the instruction would be typed: %q", h.ID, argv)
+			}
+			if !slices.Equal(base, h.PTYCommand) {
+				t.Fatalf("WorkerStart changed its input: %q", base)
+			}
+			joined := strings.Join(argv, "\x00")
+			if !strings.Contains(joined, WorkerInstruction) || !strings.Contains(joined, "do the ticket") {
+				t.Fatalf("argv lacks the instruction or the brief: %q", argv)
+			}
+			if h.ID == "claude" {
+				i := slices.Index(argv, "--append-system-prompt")
+				if i < 0 || argv[i+1] != WorkerInstruction || prompt != "do the ticket" {
+					t.Fatalf("claude argv = %q, prompt = %q", argv, prompt)
+				}
+			} else if !strings.HasPrefix(prompt, WorkerInstruction) {
+				t.Fatalf("prompt = %q, want the instruction first", prompt)
+			}
+		})
+	}
+	if n := strings.Count(WorkerInstruction, "\n") + 1; n >= 6 {
+		t.Fatalf("WorkerInstruction is %d lines, keep it under 6", n)
+	}
+}

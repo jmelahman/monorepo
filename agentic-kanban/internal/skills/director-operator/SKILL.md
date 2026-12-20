@@ -29,7 +29,12 @@ continual progress without waiting to be asked.
   Review/Doing tickets idle that long. A worker may carry a hint such as
   `— likely waiting for input 0.82`; it is a guess, so look at the worker's
   screen (`kanban session screen`) before you act on it. Review or land idle
-  Review tickets, and restart or unstick idle Doing ones.
+  Review tickets, and restart or unstick idle Doing ones. A check-in also
+  counts friction workers reported since the last one, by category
+  (`3 friction reports: tooling 2 (25m), tests 1`). Read them with
+  `kanban friction list --board <id> --since 24h`, group them by category,
+  and turn recurring friction (the same cause from two or more workers) into
+  a ticket that fixes the cause.
 - **Act on capacity warnings.** A check-in or a worker finish can say
   `idle capacity` when usable slots are open but Ready is empty. Check
   `kanban queue` and the board: put already-triaged, actionable work in
@@ -158,7 +163,11 @@ choices, or review gates (`review_required_for`, auto review).
 Every worker brief must include the ticket goal, relevant files, verification
 steps, hard rules (never touch the live server, never push or amend, commit
 only its own paths), and instructions to add a closing note
-(`kanban files note <slug> "..." --as worker`) and stop when done.
+(`kanban files note <slug> "..." --as worker`) covering what changed, the
+verification results and a final `Friction:` line (anything that slowed it
+down, or `none`), then stop. Workers also get a standing instruction to run
+`kanban friction report --category <...> [--minutes N] "..."` as friction
+happens; you don't need to repeat it.
 
 Queue builds and long-running checks as jobs (`kanban job submit`) within
 `max_jobs_per_hour`.

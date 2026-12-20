@@ -594,6 +594,30 @@ kanban insights --json | jq .throughput
 | `--board`  | all       | Limit board-derived metrics to this board ID; omitted means server-wide across all boards. Spend is global (machine-wide) and reliability reads the server-wide Errors board. |
 | `--json`   | `false`   | Print the full report as JSON. |
 
+## `friction`
+
+```sh
+kanban friction report --category <category> [--minutes N] "<what happened; what would have helped>"
+kanban friction list [--board <id|slug>] [--since 7d] [--json]
+```
+
+Workers report friction (anything that cost them more than a few minutes or forced a workaround) while they work, and the director sees a summary in its [check-ins](/guide/director#check-ins). `report` records one report; inside a worker session the server fills in the session, board, ticket, harness and model from the session (`$KANBAN_SESSION_ID`), so it works from a sandbox the same way `kanban files note --as worker` does. The category is one of `tooling`, `environment`, `permissions`, `spec`, `tests`, `flaky`, `review` or `other`. `list` prints reports newest first: when, category, minutes, ticket, harness/model and text.
+
+```sh
+kanban friction report --category environment --minutes 10 "nix develop sets GOFLAGS=-mod=vendor but there is no vendor/; GOFLAGS=-mod=mod works"
+kanban friction list --board 7 --since 24h
+```
+
+| Flag | Default | Description |
+| ---- | ------- | ----------- |
+| `report --category` | (required) | One of the categories above. |
+| `report --minutes` | none | Roughly how many minutes it cost. |
+| `report --board`, `--ticket` | the session's | Board (id or slug) and ticket slug, for a report made outside a session. |
+| `report --json` | `false` | Print the stored report as JSON. |
+| `list --board` | all boards | Only this board's reports. |
+| `list --since` | `7d` | How far back, as `Nd`, `Nh` or `Nm`. |
+| `list --json` | `false` | Print JSON. |
+
 ## `files`
 
 ```sh

@@ -344,6 +344,19 @@ log) is `100` with `*_resets_at` and `*_reset_text` (for example
 `"in 23h 34m"`) until that reset passes. `monthly_resets_at`,
 `monthly_reset_text` and `monthly_as_of` are only set in that case.
 
+### `POST /api/friction`
+
+Records a friction report from a worker: `{"category": "tooling", "minutes": 10, "text": "what happened; what would have helped"}`. `category` is one of `tooling`, `environment`, `permissions`, `spec`, `tests`, `flaky`, `review`, `other`; `text` is required (at most 4000 bytes); `minutes` is optional (0–1440). When the request carries `X-Kanban-Session-ID` (the CLI sends `$KANBAN_SESSION_ID`), the server fills `session_id`, `board_id`, `ticket`, `harness` and `model` from that session; otherwise the body's `session_id`, `board_id` and `ticket` are used. Returns `201` with the stored report:
+
+```json
+{"id": 3, "board_id": 7, "session_id": 42, "ticket": "fix-bug", "harness": "codex", "model": "gpt-5.5",
+ "category": "tooling", "minutes": 10, "text": "...", "created_at": "2026-12-19T22:00:00Z"}
+```
+
+### `GET /api/friction?board_id=<id>&since=<RFC 3339>`
+
+Lists friction reports, newest first. `board_id` limits them to one board; `since` (default: 7 days ago) to those made at or after that time. Bad values return `400`.
+
 ### `GET /api/insights?hours=24&board_id=<id>`
 
 Returns a read-only business-insights report from existing local data: board files, database ticket/session rows, local harness usage, and the Errors board. `hours` defaults to `24` and must be an integer from `1` to `2160` (90 days); out-of-range values return `400`. Optional `board_id` limits board-derived metrics (throughput, quality loop, efficiency, workforce) to one board, and `board_ids` takes a comma-separated list to scope them to several boards. With neither filter the report is server-wide across all boards. Spend stays global (machine-wide) and reliability always reads the server-wide Errors board, regardless of the board filter.

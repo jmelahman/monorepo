@@ -95,13 +95,72 @@ type Checkin struct {
 	Running  []CheckinEntry
 	Idle     []CheckinEntry
 	Capacity string
+	// Friction summarises the friction reports workers filed since the
+	// last check-in; empty when there were none.
+	Friction string
 	// AllProgressing is set when every running worker was scored as
 	// progressing at or above the configured threshold.
 	AllProgressing bool
 }
 
 // Empty reports whether the check-in has nothing to list.
-func (c Checkin) Empty() bool { return len(c.Running) == 0 && len(c.Idle) == 0 && c.Capacity == "" }
+func (c Checkin) Empty() bool {
+	return len(c.Running) == 0 && len(c.Idle) == 0 && c.Capacity == "" && c.Friction == ""
+}
+
+// maxFrictionCategories caps the categories a check-in names.
+const maxFrictionCategories = 3
+
+// summarizeFriction renders reports as "3 friction reports: tooling 2 (25m),
+// tests 1", most reported category first (ties by minutes, then name), or ""
+// when there are none.
+func summarizeFriction(reports []db.FrictionReport) string {
+	if len(reports) == 0 {
+		return ""
+	}
+	type cat struct {
+		name           string
+		count, minutes int
+	}
+	byName := map[string]*cat{}
+	var cats []*cat
+	for _, r := range reports {
+		c, ok := byName[r.Category]
+		if !ok {
+			c = &cat{name: r.Category}
+			byName[r.Category] = c
+			cats = append(cats, c)
+		}
+		c.count++
+		c.minutes += r.Minutes
+	}
+	slices.SortFunc(cats, func(a, b *cat) int {
+		if a.count != b.count {
+			return b.count - a.count
+		}
+		if a.minutes != b.minutes {
+			return b.minutes - a.minutes
+		}
+		return strings.Compare(a.name, b.name)
+	})
+	parts := make([]string, 0, maxFrictionCategories+1)
+	for i, c := range cats {
+		if i == maxFrictionCategories {
+			parts = append(parts, fmt.Sprintf("+%d more", len(cats)-maxFrictionCategories))
+			break
+		}
+		p := fmt.Sprintf("%s %d", sanitizeInline(c.name, 40), c.count)
+		if c.minutes > 0 {
+			p += " (" + formatCheckinDuration(time.Duration(c.minutes)*time.Minute) + ")"
+		}
+		parts = append(parts, p)
+	}
+	noun := "friction reports"
+	if len(reports) == 1 {
+		noun = "friction report"
+	}
+	return fmt.Sprintf("%d %s: %s (kanban friction list)", len(reports), noun, strings.Join(parts, ", "))
+}
 
 // selectCheckin picks, deterministically, the workers working for at least
 // after and the Review/Doing tickets with no working worker idle for at
@@ -306,6 +365,9 @@ func FormatCheckin(c Checkin) string {
 	if c.Capacity != "" {
 		sections = append(sections, c.Capacity)
 	}
+	if c.Friction != "" {
+		sections = append(sections, c.Friction)
+	}
 	if len(sections) == 0 {
 		b.WriteString(" nothing running over " + after)
 		return b.String()
@@ -462,6 +524,11 @@ func (d *Director) checkinTick(ctx context.Context, now time.Time) {
 			case stallAfter > 0 && stallAge > stallAfter:
 				c.Capacity = fmt.Sprintf("Ready stalled: %d ready, no worker started for %s; %s", capacity.ready, formatCheckinDuration(stallAge), free)
 			}
+		}
+		if reports, err := d.cfg.Store.ListFrictionReports(ctx, b.ID, last); err != nil {
+			log.Printf("director: board %d: check-in: friction reports: %v", b.ID, err)
+		} else {
+			c.Friction = summarizeFriction(reports)
 		}
 		if c.Empty() {
 			continue

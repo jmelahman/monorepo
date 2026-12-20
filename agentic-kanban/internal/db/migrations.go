@@ -38,6 +38,7 @@ var migrations = []migration{
 	{name: "add worker turns", apply: addWorkerTurns},
 	{name: "add board and ticket identities", apply: addBoardTicketIdentities},
 	{name: "add decision calls", apply: addDecisionCalls},
+	{name: "add friction reports", apply: addFrictionReports},
 }
 
 // addBoardTicketIdentities gives boards and tickets non-reusable identities

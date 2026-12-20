@@ -17,6 +17,7 @@ var expectedTables = []string{
 	"boards",
 	"columns",
 	"decision_calls",
+	"friction_reports",
 	"hook_configs",
 	"port_allocations",
 	"push_subscriptions",

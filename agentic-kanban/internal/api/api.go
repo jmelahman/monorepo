@@ -135,6 +135,8 @@ func NewMux(d Deps) http.Handler {
 	mux.HandleFunc("GET /api/version", h.version)
 	mux.HandleFunc("GET /api/usage", h.usage)
 	mux.HandleFunc("GET /api/insights", h.insights)
+	mux.HandleFunc("GET /api/friction", h.listFriction)
+	mux.HandleFunc("POST /api/friction", h.addFriction)
 	mux.HandleFunc("GET /api/server/version", h.serverVersion)
 	mux.HandleFunc("POST /api/server/deploy", h.serverDeploy)
 	mux.HandleFunc("POST /api/server/rollback", h.serverRollback)
