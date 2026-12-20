@@ -1,35 +1,22 @@
-import { useQuery } from "@tanstack/react-query";
-import { useMemo, useState } from "react";
-import { api, type InboxItem } from "@/api/client";
-import { queryKeys } from "@/api/keys";
+import { useState } from "react";
+import type { InboxItem } from "@/api/client";
 import { Button } from "../Button";
 import { NEEDS_YOU_WIDTH } from "./shell";
 
-const IMAGE_EXT_RE = /\.(png|jpe?g|webp|gif)$/i;
-
-export type FocusTicket = (
-  slug: string,
-  opts?: { tab?: "info" | "agent"; openLab?: boolean },
-) => void;
+export type FocusTicket = (slug: string, opts?: { tab?: "info" | "agent" }) => void;
 
 // WaitingOnYou is the right-hand inbox column beside the director terminal:
-// each open question renders as a card with options, Later, optional lab
-// link, or a free-text answer form.
+// each open question renders as a card with its options, or a free-text
+// answer form, and stays until it is answered.
 export function WaitingOnYou({
-  boardId,
   items,
-  hasLabs,
   busy,
   onAnswer,
-  onDefer,
   onFocusTicket,
 }: {
-  boardId: number;
   items: InboxItem[];
-  hasLabs: boolean;
   busy: boolean;
   onAnswer: (slug: string, answer: string) => void;
-  onDefer: (slug: string) => void;
   onFocusTicket?: FocusTicket;
 }) {
   return (
@@ -46,12 +33,9 @@ export function WaitingOnYou({
         {items.map((item) => (
           <NeedsYouRow
             key={item.slug}
-            boardId={boardId}
             item={item}
-            hasLabs={hasLabs}
             busy={busy}
             onAnswer={(answer) => onAnswer(item.slug, answer)}
-            onDefer={() => onDefer(item.slug)}
             onFocusTicket={onFocusTicket}
           />
         ))}
@@ -61,55 +45,29 @@ export function WaitingOnYou({
 }
 
 export function NeedsYouRow({
-  boardId,
   item,
-  hasLabs,
   busy,
   onAnswer,
-  onDefer,
   onFocusTicket,
 }: {
-  boardId: number;
   item: InboxItem;
-  hasLabs: boolean;
   busy: boolean;
   onAnswer: (answer: string) => void;
-  onDefer: () => void;
   onFocusTicket?: FocusTicket;
 }) {
   const [customAnswer, setCustomAnswer] = useState("");
-  const fileQ = useQuery({
-    queryKey: queryKeys.fileTicket(boardId, item.slug),
-    queryFn: () => api.getFileTicket(boardId, item.slug),
-    enabled: boardId > 0 && hasLabs,
-    retry: false,
-  });
-  const hasStills = useMemo(() => {
-    const atts = fileQ.data?.attachments ?? [];
-    return atts.some((a) => IMAGE_EXT_RE.test(a.path));
-  }, [fileQ.data?.attachments]);
 
   const options = item.options ?? [];
 
   return (
     <div className="flex flex-col gap-2 border border-border bg-surface px-3 py-2.5 font-mono text-[12px]">
-      <div className="flex items-baseline justify-between gap-2">
-        <button
-          type="button"
-          onClick={() => onFocusTicket?.(item.slug, { tab: "info", openLab: false })}
-          className="truncate text-left font-mono text-[12px] text-accent-500 hover:underline"
-        >
-          {item.title}
-        </button>
-        <button
-          type="button"
-          disabled={busy}
-          onClick={onDefer}
-          className="shrink-0 font-mono text-[11px] text-fg-dim hover:text-fg disabled:opacity-50"
-        >
-          Later
-        </button>
-      </div>
+      <button
+        type="button"
+        onClick={() => onFocusTicket?.(item.slug, { tab: "info" })}
+        className="truncate text-left font-mono text-[12px] text-accent-500 hover:underline"
+      >
+        {item.title}
+      </button>
       <div className="text-[13px] text-fg">{item.question}</div>
       {options.length > 0 ? (
         <div className="flex flex-col gap-1.5 pt-0.5">
@@ -131,17 +89,6 @@ export function NeedsYouRow({
               </button>
             );
           })}
-          {hasStills && hasLabs && (
-            <Button
-              size="sm"
-              variant="neutral"
-              className="w-full justify-center"
-              disabled={busy}
-              onClick={() => onFocusTicket?.(item.slug, { tab: "info", openLab: true })}
-            >
-              Tune in lab
-            </Button>
-          )}
         </div>
       ) : (
         <form

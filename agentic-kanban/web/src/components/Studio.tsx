@@ -20,7 +20,6 @@ import { TicketPane } from "./studio/TicketView";
 import {
   directorBoard,
   directors,
-  ignoreNotFound,
   projectBoardsFor,
   projectLabel,
   readJSON,
@@ -28,7 +27,6 @@ import {
 } from "./studioHelpers";
 import { StudioOverview } from "./StudioOverview";
 
-const DIRECTOR_BOARD_KEY = "studio.director.board";
 const DIRECTOR_FULLSCREEN_KEY = "studio.director.fullscreen";
 const DIRECTOR_HIDDEN_KEY = "studio.director.hidden";
 const ACTIVE_KEY = "studio.active";
@@ -45,8 +43,6 @@ export type StudioRequest =
   MainView | "new-ticket" | "director" | "terminal" | "toggle-director" | "fullscreen-director";
 
 type StudioProps = {
-  chosenDirector?: number | null;
-  onChooseDirector?: (id: number | null) => void;
   selectedProject?: string;
   onSelectProject?: (project: string) => void;
   mainView?: MainView;
@@ -67,8 +63,6 @@ export function Studio(props: StudioProps = {}) {
 }
 
 function DesktopStudio({
-  chosenDirector,
-  onChooseDirector,
   selectedProject,
   onSelectProject,
   mainView: controlledMainView,
@@ -90,14 +84,6 @@ function DesktopStudio({
     },
     [onMainViewChange],
   );
-  const [localChosen, setLocalChosen] = useState<number | null>(() =>
-    readJSON(DIRECTOR_BOARD_KEY, null),
-  );
-  const chosen = chosenDirector !== undefined ? chosenDirector : localChosen;
-  const setChosen = (id: number) => {
-    setLocalChosen(id);
-    onChooseDirector?.(id);
-  };
   const [active, setActive] = useState<Active | null>(() => readJSON(ACTIVE_KEY, null));
   const [ticketSidebarWidth, setTicketSidebarWidth] = useState<number>(() => {
     const raw = readJSON<number>(TICKET_SIDEBAR_WIDTH_KEY, TICKET_SIDEBAR_DEFAULT_WIDTH);
@@ -136,19 +122,16 @@ function DesktopStudio({
   const [requestedTab, setRequestedTab] = useState<{
     ticketId: number;
     tab: "info" | "agent";
-    openLab: boolean;
     seq: number;
   } | null>(null);
 
-  useEffect(() => writeJSON(DIRECTOR_BOARD_KEY, chosen), [chosen]);
   useEffect(() => writeJSON(DIRECTOR_FULLSCREEN_KEY, fullscreen), [fullscreen]);
   useEffect(() => writeJSON(DIRECTOR_HIDDEN_KEY, hidden), [hidden]);
   useEffect(() => writeJSON(ACTIVE_KEY, active), [active]);
   useEffect(() => writeJSON(TICKET_SIDEBAR_WIDTH_KEY, ticketSidebarWidth), [ticketSidebarWidth]);
 
   const boards = useMemo(() => boardsQ.data ?? [], [boardsQ.data]);
-  const withDirector = useMemo(() => directors(boards), [boards]);
-  const director = useMemo(() => directorBoard(withDirector, chosen), [withDirector, chosen]);
+  const director = useMemo(() => directorBoard(directors(boards)), [boards]);
   const projectBoards = useMemo(
     () => projectBoardsFor(boards, director, selectedProject),
     [boards, director, selectedProject],
@@ -157,16 +140,6 @@ function DesktopStudio({
   const inboxQ = useInbox(director?.id ?? 0, true);
   const inbox = useMemo(() => inboxQ.data ?? [], [inboxQ.data]);
   const waitingSlugs = useMemo(() => new Set(inbox.map((q) => q.slug)), [inbox]);
-
-  const labsQueries = useQueries({
-    queries: projectBoards.map((b) => ({
-      queryKey: queryKeys.labs(b.id),
-      queryFn: () => ignoreNotFound(() => api.listLabs(b.id), []),
-      retry: false,
-      staleTime: 30_000,
-    })),
-  });
-  const hasAnyLabs = labsQueries.some((q) => (q.data?.length ?? 0) > 0);
 
   const structures = useQueries({
     queries: projectBoards.map((b) => ({
@@ -198,14 +171,13 @@ function DesktopStudio({
   // over the Board, or the full-width Ticket view. The director leaves
   // fullscreen so the pane is visible.
   const selectTicket = useCallback(
-    (boardId: number, ticketId: number, opts?: { tab?: "info" | "agent"; openLab?: boolean }) => {
+    (boardId: number, ticketId: number, opts?: { tab?: "info" | "agent" }) => {
       setActive({ boardId, ticketId });
       setFullscreen(false);
       if (opts?.tab) {
         setRequestedTab((prev) => ({
           ticketId,
           tab: opts.tab!,
-          openLab: !!opts.openLab,
           seq: (prev?.seq ?? 0) + 1,
         }));
       }
@@ -214,7 +186,7 @@ function DesktopStudio({
   );
 
   const focusTicketBySlug = useCallback(
-    (slug: string, opts?: { tab?: "info" | "agent"; openLab?: boolean }) => {
+    (slug: string, opts?: { tab?: "info" | "agent" }) => {
       const match = findTicketBySlug(slug);
       if (match) {
         selectTicket(match.boardId, match.ticketId, opts);
@@ -232,7 +204,7 @@ function DesktopStudio({
     if (reveal.target) {
       selectTicket(reveal.target.boardId, reveal.target.ticketId);
     } else if (inbox[0]) {
-      focusTicketBySlug(inbox[0].slug, { tab: "info", openLab: false });
+      focusTicketBySlug(inbox[0].slug, { tab: "info" });
     }
     // oxlint-disable-next-line react-hooks/exhaustive-deps
   }, [reveal?.seq]);
@@ -323,7 +295,6 @@ function DesktopStudio({
                 waitingSlugs={waitingSlugs}
                 selectedTicketId={shown?.ticketId ?? null}
                 onSelectTicket={selectTicket}
-                onNewTicket={() => setNewTicketOpen(true)}
                 filters={boardFilters}
               />
               {shown && (
@@ -345,7 +316,6 @@ function DesktopStudio({
                       ticketId={shown.ticketId}
                       projectName={shownBoard ? projectLabel(shownBoard, director) : ""}
                       waitingSlugs={waitingSlugs}
-                      directorBoardId={director?.id}
                       requestedTab={
                         requestedTab && requestedTab.ticketId === shown.ticketId
                           ? requestedTab
@@ -387,7 +357,6 @@ function DesktopStudio({
                     ticketId={shown.ticketId}
                     projectName={shownBoard ? projectLabel(shownBoard, director) : ""}
                     waitingSlugs={waitingSlugs}
-                    directorBoardId={director?.id}
                     requestedTab={
                       requestedTab && requestedTab.ticketId === shown.ticketId ? requestedTab : null
                     }
@@ -407,8 +376,6 @@ function DesktopStudio({
       {director && (
         <DirectorDock
           director={director}
-          withDirector={withDirector}
-          onChoose={setChosen}
           hidden={hidden}
           onHiddenChange={(h) => {
             setHidden(h);
@@ -417,7 +384,6 @@ function DesktopStudio({
           fullscreen={isFullscreen}
           onFullscreenChange={setFullscreen}
           onFocusTicket={focusTicketBySlug}
-          hasLabs={hasAnyLabs}
           tab={directorTab}
           onTabChange={setDirectorTab}
         />

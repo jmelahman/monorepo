@@ -11,7 +11,6 @@ export function TicketPane({
   ticketId,
   projectName,
   waitingSlugs,
-  directorBoardId,
   requestedTab,
   onClose,
   onExpand,
@@ -20,8 +19,7 @@ export function TicketPane({
   ticketId: number;
   projectName: string;
   waitingSlugs: ReadonlySet<string>;
-  directorBoardId?: number;
-  requestedTab: { tab: "info" | "agent"; openLab: boolean; seq: number } | null;
+  requestedTab: { tab: "info" | "agent"; seq: number } | null;
   onClose: () => void;
   onExpand?: () => void;
 }) {
@@ -64,7 +62,6 @@ export function TicketPane({
       projectName={projectName}
       columnName={columnName}
       asking={asking}
-      directorBoardId={directorBoardId}
       requestedTab={requestedTab}
     />
   );

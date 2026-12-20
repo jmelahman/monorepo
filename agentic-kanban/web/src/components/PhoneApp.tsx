@@ -86,7 +86,6 @@ export function PhoneApp({
             ticketId={screen.ticketId}
             projectName={board ? projectLabel(board, director) : ""}
             waitingSlugs={waitingSlugs}
-            directorBoardId={director?.id}
             requestedTab={null}
             onClose={() =>
               setScreen(screen.from === "tickets" ? { kind: "tickets" } : { kind: "home" })

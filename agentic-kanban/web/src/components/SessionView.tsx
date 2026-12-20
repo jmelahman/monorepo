@@ -32,8 +32,7 @@ export type SessionViewProps = {
   projectName?: string;
   columnName?: string;
   asking?: boolean;
-  directorBoardId?: number;
-  requestedTab?: { tab: "info" | "agent"; openLab: boolean; seq: number } | null;
+  requestedTab?: { tab: "info" | "agent"; seq: number } | null;
 };
 
 // Inner content of the session pane: the action header, tab bar, and tab
@@ -51,7 +50,6 @@ export function SessionView({
   projectName,
   columnName,
   asking = false,
-  directorBoardId,
   requestedTab = null,
 }: SessionViewProps) {
   const sessionId = sessionIdByTicket[ticketId] ?? null;
@@ -249,9 +247,6 @@ export function SessionView({
         ticketId={ticketId}
         boardId={boardId}
         columnName={columnName}
-        asking={asking}
-        directorBoardId={directorBoardId}
-        requestedTab={requestedTab}
       />
     </div>
   );

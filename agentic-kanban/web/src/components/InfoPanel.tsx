@@ -6,7 +6,7 @@ import { ticketStore, useTicket } from "@/store";
 import { StillsSection } from "./StillsSection";
 import { ignoreNotFound } from "./studioHelpers";
 import { DEFAULT_LABEL_TAXONOMY } from "./studio/boardFilter";
-import { latestNotes, sessionIsLive, shortTime, statusText } from "./studio/ticketPane";
+import { latestNotes, shortTime, statusText } from "./studio/ticketPane";
 
 // InfoPanel mirrors native `native/linux/src/ui/ticket/render.rs`
 // `render_ticket_info`: stills, STATUS / WHAT CHANGED, a read-only plain
@@ -17,18 +17,12 @@ export function InfoPanel({
   boardId,
   session,
   columnName,
-  asking = false,
-  directorBoardId,
-  initialLabOpen = false,
   studioMode = false,
 }: {
   ticketId: number;
   boardId: number;
   session: Session | null;
   columnName?: string;
-  asking?: boolean;
-  directorBoardId?: number;
-  initialLabOpen?: boolean;
   studioMode?: boolean;
 }) {
   const ticket = useTicket(ticketId);
@@ -39,14 +33,8 @@ export function InfoPanel({
     retry: false,
     refetchInterval: 5000,
   });
-  const labsQ = useQuery({
-    queryKey: queryKeys.labs(boardId),
-    queryFn: () => ignoreNotFound(() => api.listLabs(boardId), []),
-    retry: false,
-  });
 
   const fileTicket = fileQ.data ?? null;
-  const labs = labsQ.data ?? [];
   const openQuestion =
     fileTicket?.needs_user && !fileTicket.needs_user.answer
       ? fileTicket.needs_user.question
@@ -65,17 +53,7 @@ export function InfoPanel({
 
   return (
     <div className="flex h-full flex-col gap-3.5 overflow-y-auto px-5 py-4 text-sm [scrollbar-gutter:stable]">
-      {ticket && ticket.slug && (
-        <StillsSection
-          boardId={boardId}
-          slug={ticket.slug}
-          asking={asking}
-          directorBoardId={directorBoardId}
-          labs={labs}
-          sessionId={session && sessionIsLive(session.status) ? session.id : undefined}
-          initialLabOpen={initialLabOpen}
-        />
-      )}
+      {ticket && ticket.slug && <StillsSection boardId={boardId} slug={ticket.slug} />}
 
       <div className="mt-1.5 grid max-w-[920px] grid-cols-1 gap-5 sm:grid-cols-2">
         <div>

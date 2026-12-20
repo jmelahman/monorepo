@@ -14,17 +14,28 @@ const STUDIO_KEYS = [
 ];
 
 // Opens the studio on the given board's director, once per page session so a
-// reload keeps whatever the test changed.
+// reload keeps whatever the test changed. The studio picks its director like
+// native (`pick_director_board`: the first repo-root board), so the board list
+// is served with the given board's repo first; boards other specs left behind
+// can't take the director.
 async function primeStudio(page: Page, directorBoardId: number) {
+  await page.route(/\/api\/boards$/, async (route) => {
+    if (route.request().method() !== "GET") return route.fallback();
+    const response = await route.fetch();
+    const boards = (await response.json()) as { id: number; repo_path?: string }[];
+    const repo = boards.find((b) => b.id === directorBoardId)?.repo_path;
+    const mine = boards.filter((b) => b.id === directorBoardId || (repo && b.repo_path === repo));
+    const rest = boards.filter((b) => !mine.includes(b));
+    await route.fulfill({ response, json: [...mine, ...rest] });
+  });
   await page.addInitScript(
-    ({ id, keys }) => {
+    ({ keys }) => {
       if (sessionStorage.getItem("__studio_test_init") === "1") return;
       sessionStorage.setItem("__studio_test_init", "1");
       localStorage.setItem("app.view", "studio");
-      localStorage.setItem("studio.director.board", JSON.stringify(id));
       for (const k of keys) localStorage.removeItem(k);
     },
-    { id: directorBoardId, keys: STUDIO_KEYS },
+    { keys: STUDIO_KEYS },
   );
 }
 
@@ -33,6 +44,9 @@ export class StudioPage {
   readonly topBar: TopBar;
   readonly overview: Locator;
   readonly boardView: Locator;
+  // Anything stacked above the Board columns region (the old web-only
+  // header strip); native's board view is the columns alone.
+  readonly boardHeader: Locator;
   readonly ticketSidebar: TicketSidebar;
   readonly newTicketButton: Locator;
 
@@ -41,6 +55,7 @@ export class StudioPage {
     this.topBar = new TopBar(page);
     this.overview = page.getByRole("navigation", { name: "Overview" });
     this.boardView = page.getByRole("region", { name: "Board" });
+    this.boardHeader = this.boardView.locator("xpath=preceding-sibling::*");
     this.ticketSidebar = new TicketSidebar(page);
     this.newTicketButton = page.getByRole("button", { name: "New ticket", exact: true });
   }
@@ -155,6 +170,7 @@ export class DirectorPane {
   readonly terminalTab: Locator;
   readonly driverChip: Locator;
   readonly driverMenu: Locator;
+  readonly directorBoardSelect: Locator;
   readonly waitingOnYou: Locator;
   readonly startButton: Locator;
   readonly fullscreenButton: Locator;
@@ -171,6 +187,7 @@ export class DirectorPane {
     this.terminalTab = this.root.getByRole("tab", { name: "Terminal" });
     this.driverChip = this.root.getByRole("button", { name: /▾$/ });
     this.driverMenu = this.root.getByRole("dialog", { name: "Director controls" });
+    this.directorBoardSelect = this.driverMenu.getByRole("combobox", { name: "Director board" });
     this.waitingOnYou = this.root.getByRole("region", { name: "Waiting on you" });
     this.startButton = this.root.getByRole("button", { name: /^Start Director$/ });
     this.fullscreenButton = this.root.getByRole("button", { name: /^(Fullscreen|Restore)$/ });

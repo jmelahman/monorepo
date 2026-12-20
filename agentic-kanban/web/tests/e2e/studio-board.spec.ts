@@ -106,7 +106,10 @@ test.describe("Studio board view", () => {
     await studio.topBar.boardSwitch.click();
     await studio.topBar.expectMainView("board");
     await expect(studio.boardView).toBeVisible();
-    await expect(studio.newTicketButton).toBeVisible();
+    // Like native, the Board view has no header strip: no BOARD label, no
+    // New ticket button (N still opens the modal).
+    await expect(studio.boardHeader).toHaveCount(0);
+    await expect(studio.newTicketButton).toBeHidden();
 
     // Columns appear in native order, merged across alpha and beta (Doing + doing merged).
     const columnNames = studio.boardView.locator("[data-board-column]");

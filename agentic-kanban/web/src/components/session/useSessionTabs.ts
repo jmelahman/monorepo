@@ -18,7 +18,7 @@ type UseSessionTabsArgs = {
   session: Session | null;
   studioMode: boolean;
   asking: boolean;
-  requestedTab: { tab: "info" | "agent"; openLab: boolean; seq: number } | null;
+  requestedTab: { tab: "info" | "agent"; seq: number } | null;
   shortcutsEnabled: boolean;
 };
 

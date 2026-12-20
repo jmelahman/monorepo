@@ -1,15 +1,12 @@
 import { useEffect, useRef, useState } from "react";
-import type { Board, DirectorAgent, DirectorStatus } from "@/api/client";
+import type { DirectorAgent, DirectorStatus } from "@/api/client";
 import { Button } from "../Button";
 import { DIRECTOR_DRIVERS, directorAgentLabel, formatDriverChip } from "./shell";
 
 // DriverChip is the `[Antigravity ▾]` button in the director dock header and
-// its popover menu: board selector, harness switcher, live status and
+// its popover menu: harness switcher, live status and
 // Start/Stop action.
 export function DriverChip({
-  director,
-  withDirector,
-  onChoose,
   status,
   busy,
   onStart,
@@ -18,9 +15,6 @@ export function DriverChip({
   error,
   onClearError,
 }: {
-  director: Board;
-  withDirector: Board[];
-  onChoose: (id: number) => void;
   status: DirectorStatus | undefined;
   busy: boolean;
   onStart: () => void;
@@ -101,31 +95,6 @@ export function DriverChip({
             openUp ? "bottom-full mb-1.5" : "top-full mt-1.5"
           }`}
         >
-          <div className="flex flex-col gap-1">
-            <label
-              htmlFor="director-board-select"
-              className="text-[11px] uppercase tracking-[0.06em] text-fg-muted"
-            >
-              Board
-            </label>
-            <select
-              id="director-board-select"
-              aria-label="Director board"
-              value={director.id}
-              onChange={(e) => {
-                onClearError();
-                onChoose(Number(e.target.value));
-              }}
-              className="h-8 w-full cursor-pointer border border-border-strong bg-bg px-2 font-mono text-[12px] text-fg hover:border-accent-500 focus:border-accent-500 focus:outline-none"
-            >
-              {withDirector.map((b) => (
-                <option key={b.id} value={b.id}>
-                  {b.name}
-                </option>
-              ))}
-            </select>
-          </div>
-
           <div className="flex flex-col gap-1.5">
             <div className="flex items-center justify-between gap-2">
               <span className="text-[11px] uppercase tracking-[0.06em] text-fg-muted">Harness</span>

@@ -264,40 +264,27 @@ test.describe("Director pane", () => {
     await expect(studio.director.startButton).toHaveText("Start Director");
   });
 
-  test("switching director boards via the driver chip reattaches the terminal", async ({
+  test("the driver chip has no board selector; the studio keeps its auto-picked director", async ({
     page,
-    directorBoard: { board: boardA },
-  }, testInfo) => {
-    const repoB = await createDirectorRepo(mountRootFromConfig(testInfo));
-    const boardB = await api.createBoard({
-      name: `e2e-director-b-${Date.now()}-${testInfo.workerIndex}`,
-      repo_path: repoB,
-    });
-    try {
-      const dirA = await standInDirector(page, boardA.id);
-      const dirB = await standInDirector(page, boardB.id);
-      const studio = new StudioPage(page);
-      await studio.goto(boardA.id);
+    directorBoard: { board },
+  }) => {
+    const director = await standInDirector(page, board.id);
+    const studio = new StudioPage(page);
+    await studio.goto(board.id);
 
-      await expect.poll(() => dirA.connected()).toBe(true);
-      await studio.director.focusTerminal();
-      await studio.director.typeInTerminal("alpha");
-      await expect.poll(() => dirA.typed()).toBe("alpha");
+    await expect.poll(() => director.connected()).toBe(true);
+    await studio.director.driverChip.click();
+    await expect(studio.director.driverMenu).toBeVisible();
+    await expect(studio.director.directorBoardSelect).toHaveCount(0);
+    await expect(studio.director.driverMenu).not.toContainText("Board");
 
-      await studio.director.driverChip.click();
-      await studio.director.driverMenu
-        .getByRole("combobox", { name: "Director board" })
-        .selectOption(String(boardB.id));
-
-      await expect.poll(() => dirB.connected()).toBe(true);
-      await studio.director.focusTerminal();
-      await studio.director.typeInTerminal("beta");
-      await expect.poll(() => dirB.typed()).toBe("beta");
-      expect(dirA.typed()).toBe("alpha");
-    } finally {
-      await api.deleteBoard(boardB.id).catch(() => {});
-      await rm(repoB, { recursive: true, force: true }).catch(() => {});
-    }
+    await studio.page.keyboard.press("Escape");
+    await studio.director.focusTerminal();
+    await studio.director.typeInTerminal("alpha");
+    await expect.poll(() => director.typed()).toBe("alpha");
+    await expect
+      .poll(() => studio.page.evaluate(() => localStorage.getItem("studio.director.board")))
+      .toBeNull();
   });
 
   test("the phone composer keeps focus through updates and grows for a long message", async ({

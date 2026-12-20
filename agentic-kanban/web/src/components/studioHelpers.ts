@@ -22,10 +22,11 @@ export function directors(boards: Board[]): Board[] {
   );
 }
 
-// directorBoard picks whose director the studio talks to: the one the user
-// chose, else a repo-root board (the monorepo's), else the first.
-export function directorBoard(all: Board[], chosen: number | null): Board | null {
-  return all.find((b) => b.id === chosen) ?? all.find((b) => !b.project_dir) ?? all[0] ?? null;
+// directorBoard picks whose director the studio talks to: a repo-root board
+// (the monorepo's), else the first. Mirrors native
+// `native/linux/src/protocol.rs::pick_director_board`.
+export function directorBoard(all: Board[]): Board | null {
+  return all.find((b) => !b.project_dir) ?? all[0] ?? null;
 }
 
 // projectBoardsFor returns the boards shown in the studio overview for the

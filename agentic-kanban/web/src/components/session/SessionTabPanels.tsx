@@ -29,9 +29,6 @@ type SessionTabPanelsProps = {
   ticketId: number;
   boardId: number;
   columnName?: string;
-  asking: boolean;
-  directorBoardId?: number;
-  requestedTab?: { tab: "info" | "agent"; openLab: boolean; seq: number } | null;
 };
 
 export function SessionTabPanels({
@@ -55,9 +52,6 @@ export function SessionTabPanels({
   ticketId,
   boardId,
   columnName,
-  asking,
-  directorBoardId,
-  requestedTab,
 }: SessionTabPanelsProps) {
   return (
     <div className="min-h-0 flex-1 bg-bg">
@@ -166,9 +160,6 @@ export function SessionTabPanels({
           boardId={boardId}
           session={session}
           columnName={columnName}
-          asking={asking}
-          directorBoardId={directorBoardId}
-          initialLabOpen={Boolean(requestedTab?.openLab)}
           studioMode={studioMode}
         />
       )}

@@ -23,7 +23,6 @@ export function DirectorBody({
   busy,
   onStart,
   onFocusTicket,
-  hasLabs = false,
   tab = "director",
 }: {
   boardId: number;
@@ -31,13 +30,11 @@ export function DirectorBody({
   busy: boolean;
   onStart: () => void;
   onFocusTicket?: FocusTicket;
-  hasLabs?: boolean;
   tab?: DirectorTab;
 }) {
   const qc = useQueryClient();
   const { push } = useToast();
   const inboxQ = useInbox(boardId, true);
-  const [deferred, setDeferred] = useState<string[]>([]);
   const activePaneRef = useRef<HTMLDivElement | null>(null);
   const running = Boolean(status?.running);
 
@@ -47,19 +44,15 @@ export function DirectorBody({
   }, [tab, boardId, running]);
 
   const inbox = useMemo(() => inboxQ.data ?? [], [inboxQ.data]);
-  const activeInbox = useMemo(
-    () => inbox.filter((q) => !deferred.includes(q.slug)),
-    [inbox, deferred],
-  );
 
   const answerMut = useMutation({
     mutationFn: ({ slug, answer }: { slug: string; answer: string }) =>
       api.answerQuestion(boardId, slug, answer),
     onSuccess: (_data, vars) => {
       void qc.invalidateQueries({ queryKey: queryKeys.inbox(boardId) });
-      const next = activeInbox.find((q) => q.slug !== vars.slug);
+      const next = inbox.find((q) => q.slug !== vars.slug);
       if (next) {
-        onFocusTicket?.(next.slug, { tab: "info", openLab: false });
+        onFocusTicket?.(next.slug, { tab: "info" });
       }
     },
     onError: (e) => push("error", String(e)),
@@ -95,14 +88,11 @@ export function DirectorBody({
         )}
       </div>
 
-      {activeInbox.length > 0 && (
+      {inbox.length > 0 && (
         <WaitingOnYou
-          boardId={boardId}
-          items={activeInbox}
-          hasLabs={hasLabs}
+          items={inbox}
           busy={answerMut.isPending}
           onAnswer={(slug, answer) => answerMut.mutate({ slug, answer })}
-          onDefer={(slug) => setDeferred((prev) => [...prev, slug])}
           onFocusTicket={onFocusTicket}
         />
       )}

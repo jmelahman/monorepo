@@ -38,7 +38,6 @@ import { useShortcut } from "@/keys/useShortcut";
 import { openTicketRequestStore, useScalarStore } from "@/store";
 
 const VIEW_KEY = "app.view";
-const DIRECTOR_BOARD_KEY = "studio.director.board";
 const MAIN_VIEW_KEY = "studio.main";
 const PROJECT_KEY = "studio.project";
 function loadInitialView(): TopView {
@@ -73,9 +72,6 @@ export default function App() {
     queryFn: api.listBoards,
   });
   const [view, setView] = useState<TopView>(loadInitialView);
-  const [chosenDirector, setChosenDirector] = useState<number | null>(() =>
-    readJSON(DIRECTOR_BOARD_KEY, null),
-  );
   const [selectedProject, setSelectedProject] = useState<string>(() =>
     readJSON(PROJECT_KEY, "all"),
   );
@@ -94,16 +90,11 @@ export default function App() {
   const [createBoardOpen, setCreateBoardOpen] = useState(false);
   const isMobile = useMediaQuery("(max-width: 639px)");
 
-  useEffect(() => writeJSON(DIRECTOR_BOARD_KEY, chosenDirector), [chosenDirector]);
   useEffect(() => writeJSON(PROJECT_KEY, selectedProject), [selectedProject]);
   useEffect(() => writeJSON(MAIN_VIEW_KEY, mainView), [mainView]);
 
   const boards = useMemo(() => boardsQ.data ?? [], [boardsQ.data]);
-  const withDirector = useMemo(() => directors(boards), [boards]);
-  const director = useMemo(
-    () => directorBoard(withDirector, chosenDirector),
-    [withDirector, chosenDirector],
-  );
+  const director = useMemo(() => directorBoard(directors(boards)), [boards]);
   const projectBoards = useMemo(
     () => projectBoardsFor(boards, director, selectedProject),
     [boards, director, selectedProject],
@@ -335,8 +326,6 @@ export default function App() {
       <main className="min-h-0 flex-1 overflow-hidden">
         {view === "studio" ? (
           <Studio
-            chosenDirector={chosenDirector}
-            onChooseDirector={setChosenDirector}
             selectedProject={activeProjectFilter}
             onSelectProject={setSelectedProject}
             mainView={mainView}

@@ -21,12 +21,7 @@ type StudioBoardProps = {
   selectedProject?: string;
   waitingSlugs: ReadonlySet<string>;
   selectedTicketId: number | null;
-  onSelectTicket: (
-    boardId: number,
-    ticketId: number,
-    opts?: { tab?: "info" | "agent"; openLab?: boolean },
-  ) => void;
-  onNewTicket?: () => void;
+  onSelectTicket: (boardId: number, ticketId: number, opts?: { tab?: "info" | "agent" }) => void;
   // Label and reporter filters, set from the top bar's Filters popover.
   filters: BoardTicketFilters;
 };
@@ -41,7 +36,6 @@ export function StudioBoard({
   waitingSlugs,
   selectedTicketId,
   onSelectTicket,
-  onNewTicket,
   filters,
 }: StudioBoardProps) {
   const filterLabel = filters.label;
@@ -131,22 +125,6 @@ export function StudioBoard({
 
   return (
     <div className="flex min-h-0 min-w-0 flex-1 flex-col bg-bg">
-      <div className="flex h-10 shrink-0 items-center gap-3 border-b border-border px-4">
-        <span className="font-mono text-[12px] font-medium uppercase tracking-[0.08em] text-fg-muted">
-          Board
-        </span>
-        <div className="ml-auto flex items-center gap-2">
-          {onNewTicket && (
-            <button
-              type="button"
-              onClick={onNewTicket}
-              className="border border-border-strong px-2.5 py-1 font-mono text-[12px] text-fg hover:border-accent-500 hover:bg-surface-2"
-            >
-              New ticket
-            </button>
-          )}
-        </div>
-      </div>
       <section
         aria-label="Board"
         className="flex min-h-0 min-w-0 flex-1 overflow-x-auto overflow-y-hidden bg-bg"
@@ -224,11 +202,7 @@ function StudioBoardCard({
   projectLabel: string | null;
   waitingSlugs: ReadonlySet<string>;
   selected: boolean;
-  onSelect: (
-    boardId: number,
-    ticketId: number,
-    opts?: { tab?: "info" | "agent"; openLab?: boolean },
-  ) => void;
+  onSelect: (boardId: number, ticketId: number, opts?: { tab?: "info" | "agent" }) => void;
 }) {
   const ticket = useTicket(ticketId);
   const session = useSession(sessionId);
@@ -249,9 +223,7 @@ function StudioBoardCard({
       data-ticket-id={ticketId}
       aria-current={selected ? "true" : undefined}
       title={ticket.title}
-      onClick={() =>
-        onSelect(boardId, ticketId, isWaiting ? { tab: "info", openLab: false } : undefined)
-      }
+      onClick={() => onSelect(boardId, ticketId, isWaiting ? { tab: "info" } : undefined)}
       className={`flex w-full flex-col gap-1.5 border px-3 py-2.5 text-left transition-colors duration-150 ${
         selected
           ? "border-accent-500 bg-accent-500/10 text-fg"

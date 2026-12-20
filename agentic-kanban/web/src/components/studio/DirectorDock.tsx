@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useRef, useState, type PointerEvent } from "react";
+import { useRef, useState, type PointerEvent } from "react";
 import { api, formatApiError, type Board, type DirectorAgent } from "@/api/client";
 import { queryKeys } from "@/api/keys";
 import { formatBinding } from "@/keys/serialize";
@@ -37,26 +37,20 @@ function shortcutHint(actionId: string): string {
 // takes the whole main area.
 export function DirectorDock({
   director,
-  withDirector,
-  onChoose,
   hidden,
   onHiddenChange,
   fullscreen,
   onFullscreenChange,
   onFocusTicket,
-  hasLabs,
   tab,
   onTabChange,
 }: {
   director: Board;
-  withDirector: Board[];
-  onChoose: (id: number) => void;
   hidden: boolean;
   onHiddenChange: (hidden: boolean) => void;
   fullscreen: boolean;
   onFullscreenChange: (fullscreen: boolean) => void;
   onFocusTicket: FocusTicket;
-  hasLabs: boolean;
   tab: DirectorTab;
   onTabChange: (tab: DirectorTab) => void;
 }) {
@@ -103,14 +97,6 @@ export function DirectorDock({
   const [height, setHeight] = useState(() =>
     readJSON<number>(DIRECTOR_HEIGHT_KEY, DIRECTOR_DEFAULT_HEIGHT),
   );
-
-  useEffect(() => {
-    const base = document.title.replace(/^\(\d+\) /, "");
-    document.title = waiting > 0 ? `(${waiting}) ${base}` : base;
-    return () => {
-      document.title = base;
-    };
-  }, [waiting]);
 
   if (hidden) {
     return (
@@ -181,12 +167,6 @@ export function DirectorDock({
           })}
         </div>
         <DriverChip
-          director={director}
-          withDirector={withDirector}
-          onChoose={(id) => {
-            setPopoverError(null);
-            onChoose(id);
-          }}
           status={statusQ.data}
           busy={busy}
           onStart={() => powerMut.mutate("start")}
@@ -227,7 +207,6 @@ export function DirectorDock({
         busy={busy}
         onStart={() => powerMut.mutate("start")}
         onFocusTicket={onFocusTicket}
-        hasLabs={hasLabs}
         tab={tab}
       />
     </aside>

@@ -55,11 +55,7 @@ export function StudioOverview({
   onSelectProject?: (project: string) => void;
   waitingSlugs: ReadonlySet<string>;
   selectedTicketId: number | null;
-  onSelectTicket: (
-    boardId: number,
-    ticketId: number,
-    opts?: { tab?: "info" | "agent"; openLab?: boolean },
-  ) => void;
+  onSelectTicket: (boardId: number, ticketId: number, opts?: { tab?: "info" | "agent" }) => void;
   onNewTicket?: () => void;
 }) {
   const [localProject, setLocalProject] = useState<string>("all");
@@ -169,11 +165,7 @@ function ProjectSection({
   structure: BoardStructure | undefined;
   waitingSlugs: ReadonlySet<string>;
   selectedTicketId: number | null;
-  onSelectTicket: (
-    boardId: number,
-    ticketId: number,
-    opts?: { tab?: "info" | "agent"; openLab?: boolean },
-  ) => void;
+  onSelectTicket: (boardId: number, ticketId: number, opts?: { tab?: "info" | "agent" }) => void;
 }) {
   useBoardSubscription(board.id);
 
@@ -244,11 +236,7 @@ function StudioTicketRow({
   sessionId: number | null;
   waitingSlugs: ReadonlySet<string>;
   selected: boolean;
-  onSelect: (
-    boardId: number,
-    ticketId: number,
-    opts?: { tab?: "info" | "agent"; openLab?: boolean },
-  ) => void;
+  onSelect: (boardId: number, ticketId: number, opts?: { tab?: "info" | "agent" }) => void;
 }) {
   const ticket = useTicket(ticketId);
   const session = useSession(sessionId);
