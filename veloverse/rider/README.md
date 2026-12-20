@@ -190,8 +190,8 @@ Skinning:
 
 - There are at most **4 influences per vertex**, renormalised.
 - The helmet, straps, glasses and brows are rigid to `head`.
-- The shoes take their weights from the foot underneath them.
-- The cleats and closure dials are rigid to `foot_*`.
+- The heel and instep take their weights from the foot underneath them.
+- The toe boxes, cleats and closure dials are rigid to `foot_*`.
 
 ## Animation: three efforts and the cockpit
 
@@ -317,8 +317,10 @@ The gear:
   slimmer sides. It is smooth shaded. The vents are shallow dips (6 mm) in the shell, painted
   black and normal-mapped; the paint is wider than the dip, so the slot's edge stays clean.
   Side scoops and rear exhausts use the same field as the normal map. Black rim and straps.
-- **Shoes:** perforations follow the toe box, with a welded guard, black sole and heel cup,
-  a strap with a stepped winding dial and a tapered cleat tongue.
+- **Shoes:** a continuous asymmetric last replaces the individual toes from 109 mm
+  ahead of the ankle. The toe box has staggered perforations and a welded guard. Black sole and heel cup,
+  a strap with a stepped winding dial and a tapered cleat tongue. The new shells save
+  3,376 triangles over the old shoes, even with the dials.
 
 ### Tint masks: skin tone, kit colours and swaps
 
@@ -360,7 +362,7 @@ to charcoal for older exports.
 
 | | |
 |---|---|
-| Triangles | **65,516**: Skin 19,896, Kit 5,992, Helmet 13,272, Strap 15,472, Shoe 8,680, Lens 1,804, Hair 400 |
+| Triangles | **61,836**: Skin 19,896, Kit 5,992, Helmet 13,272, Strap 15,472, Shoe 5,000, Lens 1,804, Hair 400 |
 | Bones | 53 |
 | Most influences per vertex | 4 |
 | Largest cleat-to-axle distance | 0.10 mm in the efforts; 0.11 mm in `Cockpit` |

@@ -1936,6 +1936,69 @@ def apply_modifiers(ob):
         mod.object = rig
 
 
+def shape_toe_box(bm, ankle, side, group):
+    """Replace separate toes with one continuous, asymmetric cycling last (mm)."""
+    start = ankle.x + 0.109
+    # The rest pose is symmetric. Only cut this foot, retaining the instep and collar.
+    geom = [v for v in bm.verts if side * v.co.y > 0]
+    geom += [e for e in bm.edges if side * e.verts[0].co.y > 0]
+    geom += [f for f in bm.faces if side * f.verts[0].co.y > 0]
+    bmesh.ops.bisect_plane(
+        bm, geom=geom, plane_co=(start, 0, 0), plane_no=(1, 0, 0), clear_outer=True, dist=1e-6
+    )
+    edges = {
+        e
+        for e in bm.edges
+        if e.is_boundary and all(side * v.co.y > 0 and abs(v.co.x - start) < 1e-5 for v in e.verts)
+    }
+    # Follow the boundary in reverse winding, keeping one quad per edge.
+    edge = edges.pop()
+    loop = edge.link_loops[0]
+    ring = [loop.link_loop_next.vert, loop.vert]
+    while edges:
+        edge = next(e for e in ring[-1].link_edges if e in edges)
+        edges.remove(edge)
+        ring.append(edge.other_vert(ring[-1]))
+    if ring.pop() != ring[0]:
+        raise ValueError("Shoe forefoot cut did not form a closed loop")
+    deform = bm.verts.layers.deform.active
+    # Distribute the section evenly, phase aligned to the cut so quads don't twist.
+    angles = np.unwrap(
+        [
+            math.atan2((v.co.z - 0.023) / 0.030, (v.co.y - ankle.y - side * 0.008) / 0.05)
+            for v in ring
+        ]
+    )
+    t = np.arange(len(ring)) * math.copysign(math.tau / len(ring), angles[-1] - angles[0])
+    t += np.mean(angles - t)
+
+    def round_square(a):
+        return np.sign(a) * abs(a) ** 0.71
+
+    for x, centre, width, top, bottom in (
+        (119, 7, 53, 51, -7),
+        (137, 6, 54, 46, -7),
+        (156, 4, 52, 41, -7),
+        (174, 1, 48, 38, -6),
+        (188, -3, 41, 35, -4),
+        (199, -7, 32, 31, -1),
+        (206, -10, 21, 27, 3),
+        (210, -11, 11, 22, 7),
+        (211, -11, 5, 18, 11),
+    ):
+        new = []
+        for angle in t:
+            y = centre * side + width * round_square(math.cos(angle))
+            z = bottom + (top - bottom) * (0.5 + 0.5 * round_square(math.sin(angle)))
+            v = bm.verts.new((ankle.x + 0.001 * x, ankle.y + 0.001 * y, 0.001 * z))
+            v[deform][group] = 1.0
+            new.append(v)
+        for j in range(len(ring)):
+            bm.faces.new([ring[j - 1], ring[j], new[j], new[j - 1]]).smooth = True
+        ring = new
+    bm.faces.new(ring).smooth = True
+
+
 def solidify(ob, thickness, offset=-1.0, mat_offset=0, group=None, group_factor=1.0, even=True):
     mod = ob.modifiers.new("Solidify", "SOLIDIFY")
     mod.thickness = thickness
@@ -2266,6 +2329,10 @@ class Gear:
             if orig_z[v] < 0.008:
                 v.co.z = -SOLE_THICKNESS
             v.co.z = max(v.co.z, -SOLE_THICKNESS)
+        for s, side in SIDES:
+            shape_toe_box(
+                bm, self.rider.head_rest[f"foot_{s}"], side, ob.vertex_groups[f"foot_{s}"].index
+            )
         bm.to_mesh(me)
         bm.free()
         me.materials.clear()
@@ -2310,6 +2377,8 @@ class Gear:
             vs = [bm.verts.new(tuple(p)) for p in bv]
             for f in bf:
                 bm.faces.new([vs[k] for k in f])
+            # FBX skips tangent space on the entire rider if even one cap is an n-gon.
+            bmesh.ops.triangulate(bm, faces=[f for f in bm.faces if len(f.verts) > 4])
             bm.to_mesh(ob.data)
             bm.free()
             idx = list(range(n0, len(ob.data.vertices)))
