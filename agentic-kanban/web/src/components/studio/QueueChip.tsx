@@ -2,6 +2,7 @@ import { useQuery } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
 import type { UsageWorker } from "@/api/client";
 import { api } from "@/api/client";
+import { queuedCount } from "@/api/director";
 import { queryKeys } from "@/api/keys";
 import { useClickOutside } from "@/hooks/useClickOutside";
 import { ignoreNotFound } from "../studioHelpers";
@@ -126,7 +127,7 @@ export function QueueChip({
               >
                 {stateText}
               </span>
-              <span className="text-fg-muted">READY {q?.ready_count ?? 0}</span>
+              <span className="text-fg-muted">QUEUED {q ? queuedCount(q) : 0}</span>
             </div>
             {q?.reason && <div className="mt-1 text-[11px] text-danger">{q.reason}</div>}
             {q && (

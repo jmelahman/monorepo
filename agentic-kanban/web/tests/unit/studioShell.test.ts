@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import type { QueueSummary } from "@/api/client";
+import { queuedCount } from "@/api/director";
 import {
   clampDirectorHeight,
   clampTicketSidebarWidth,
@@ -36,26 +37,28 @@ const worker = { session_id: 3, ticket_id: 11, slug: "a", title: "A", activity: 
 
 describe("queue chip", () => {
   test("labels each state the way native does", () => {
-    expect(queueChipLabel(null)).toBe("○ IDLE · READY 0");
-    expect(queueChipLabel(summary({ ready_count: 4 }))).toBe("○ IDLE · READY 4");
+    expect(queueChipLabel(null)).toBe("○ IDLE · QUEUED 0");
+    expect(queueChipLabel(summary({ ready_count: 4 }))).toBe("○ IDLE · QUEUED 4");
     expect(queueChipLabel(summary({ state: "running", running_workers: 1, ready_count: 2 }))).toBe(
-      "● RUNNING 1/2 · READY 2",
+      "● RUNNING 1/2 · QUEUED 2",
     );
     expect(
       queueChipLabel(summary({ state: "running", running_workers: 2, waiting_workers: 1 })),
-    ).toBe("● RUNNING 2/2 · 1 WAITING · READY 0");
+    ).toBe("● RUNNING 2/2 · 1 WAITING · QUEUED 0");
     expect(
       queueChipLabel(summary({ state: "stalled", reason: "director not running", ready_count: 3 })),
-    ).toBe("● STALLED · director not running · READY 3");
-    expect(queueChipLabel(summary({ state: "stalled", slots: 0 }))).toBe("● STALLED 0/1 · READY 0");
+    ).toBe("● STALLED · director not running · QUEUED 3");
+    expect(queueChipLabel(summary({ state: "stalled", slots: 0 }))).toBe(
+      "● STALLED 0/1 · QUEUED 0",
+    );
     expect(
       queueChipLabel(summary({ state: "running", running_workers: 0, reviewing_workers: 1 })),
-    ).toBe("● REVIEWING 1/2 · READY 0");
+    ).toBe("● REVIEWING 1/2 · QUEUED 0");
     expect(
       queueChipLabel(
         summary({ state: "running", running_workers: 1, reviewing_workers: 1, ready_count: 3 }),
       ),
-    ).toBe("● RUNNING 1/2 · 1 REVIEWING · READY 3");
+    ).toBe("● RUNNING 1/2 · 1 REVIEWING · QUEUED 3");
   });
 
   test("tone follows the state", () => {
@@ -241,7 +244,7 @@ describe("header usage helpers", () => {
     expect(harnessUsageWarning(u.harnesses[1])).toBe(false);
     expect(usageCompactSummary(u)).toBe("Claude 99% 5h · OpenCode $0.42");
     expect(queueChipLabel(summary({ state: "running", running_workers: 2 }), u)).toBe(
-      "● RUNNING 2/2 · READY 0 · Claude 99% 5h · OpenCode $0.42",
+      "● RUNNING 2/2 · QUEUED 0 · Claude 99% 5h · OpenCode $0.42",
     );
     expect(usageCompactSummary(null)).toBe("");
   });
@@ -375,5 +378,12 @@ describe("header usage helpers", () => {
       harness: "agy",
       title: "A",
     });
+  });
+});
+
+describe("queuedCount", () => {
+  test("prefers queued_count and falls back to ready_count from older servers", () => {
+    expect(queuedCount({ queued_count: 2, ready_count: 5 })).toBe(2);
+    expect(queuedCount({ ready_count: 5 })).toBe(5);
   });
 });

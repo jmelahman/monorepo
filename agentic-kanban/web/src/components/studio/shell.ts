@@ -6,6 +6,7 @@ import type {
   UsageResponse,
   UsageWorker,
 } from "@/api/client";
+import { queuedCount } from "@/api/director";
 
 // Pure helpers for the Studio shell, ported from native/linux
 // (`api.rs` QueueSummary, `ui/director.rs`) so both clients read the same.
@@ -21,26 +22,27 @@ export function queueChipLabel(
 ): string {
   let base: string;
   if (!q) {
-    base = "○ IDLE · READY 0";
+    base = "○ IDLE · QUEUED 0";
   } else {
     const slots = Math.max(q.slots, 1);
+    const queued = queuedCount(q);
     if (q.state === "running") {
       const reviewing = q.reviewing_workers ?? 0;
       if (q.running_workers === 0 && reviewing > 0) {
-        base = `● REVIEWING ${reviewing}/${slots} · READY ${q.ready_count}`;
+        base = `● REVIEWING ${reviewing}/${slots} · QUEUED ${queued}`;
       } else {
         const reviewPart = reviewing > 0 ? ` · ${reviewing} REVIEWING` : "";
         base =
           q.waiting_workers > 0
-            ? `● RUNNING ${q.running_workers}/${slots}${reviewPart} · ${q.waiting_workers} WAITING · READY ${q.ready_count}`
-            : `● RUNNING ${q.running_workers}/${slots}${reviewPart} · READY ${q.ready_count}`;
+            ? `● RUNNING ${q.running_workers}/${slots}${reviewPart} · ${q.waiting_workers} WAITING · QUEUED ${queued}`
+            : `● RUNNING ${q.running_workers}/${slots}${reviewPart} · QUEUED ${queued}`;
       }
     } else if (q.state === "stalled") {
       base = q.reason
-        ? `● STALLED · ${q.reason} · READY ${q.ready_count}`
-        : `● STALLED ${q.running_workers}/${slots} · READY ${q.ready_count}`;
+        ? `● STALLED · ${q.reason} · QUEUED ${queued}`
+        : `● STALLED ${q.running_workers}/${slots} · QUEUED ${queued}`;
     } else {
-      base = `○ IDLE · READY ${q.ready_count}`;
+      base = `○ IDLE · QUEUED ${queued}`;
     }
   }
   const compact = usageCompactSummary(usage);
@@ -58,7 +60,7 @@ export function queueChipTitle(q: QueueSummary | null | undefined): string {
   if (!q) return "Work queue status";
   const reviewing = q.reviewing_workers ?? 0;
   const lines = [
-    `Queue: ${q.state || "idle"} (${q.running_workers}/${Math.max(q.slots, 1)} running, ${reviewing} reviewing, ${q.waiting_workers} waiting, ${q.ready_count} ready)`,
+    `Queue: ${q.state || "idle"} (${q.running_workers}/${Math.max(q.slots, 1)} running, ${reviewing} reviewing, ${q.waiting_workers} waiting, ${queuedCount(q)} queued${q.queue_column ? ` in ${q.queue_column}` : ""})`,
   ];
   if (q.reason) lines.push(`Reason: ${q.reason}`);
   if (q.stalled_session) {

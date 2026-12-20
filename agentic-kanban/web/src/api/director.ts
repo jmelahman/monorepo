@@ -90,6 +90,12 @@ export type QueueSummary = {
   reviewing_workers?: number;
   active_workers: number;
   slots: number;
+  // queued_count is the board's queue: the top of Backlog that isn't waiting
+  // on a question, or Ready on a board that still has one. Servers that
+  // predate it send only ready_count; read it through queuedCount().
+  queued_count?: number;
+  queue_column?: string;
+  /** @deprecated Read queuedCount(q). */
   ready_count: number;
   doing_count: number;
   director_running: boolean;
@@ -98,6 +104,11 @@ export type QueueSummary = {
   stalled_session?: QueueWorker;
   workers: QueueWorker[];
 };
+
+// queuedCount is how many tickets wait in the board's queue.
+export function queuedCount(q: Pick<QueueSummary, "queued_count" | "ready_count">): number {
+  return q.queued_count ?? q.ready_count;
+}
 
 // Turn is one message of an agent's conversation.
 export type Turn = { role: "user" | "assistant" | string; text: string };

@@ -189,7 +189,7 @@ test.describe("Director pane", () => {
     await stalledQueue(page, board.id, 3);
     const studio = new StudioPage(page);
     await studio.goto(board.id);
-    await studio.topBar.expectQueue("stalled", "● STALLED · director not running · READY 3");
+    await studio.topBar.expectQueue("stalled", "● STALLED · director not running · QUEUED 3");
 
     await studio.director.hideByButton();
     await studio.director.expectHidden(true);
