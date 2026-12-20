@@ -2,7 +2,8 @@
 
 Run headless:
 
-    blender -b -P build_rider.py -- [--out DIR] [--bike-blend PATH] [--no-render] [--quick]
+    blender -b -P build_rider.py -- [--variant male|female] [--kit navy|berry|pine]
+        [--out DIR] [--bike-blend PATH] [--no-render] [--quick]
 
 The body comes from MPFB (the MakeHuman add-on for Blender) with its CC0 base mesh, targets
 and "game_engine" skeleton; the kit, helmet, glasses and shoes are built here. The bike
@@ -21,7 +22,7 @@ import shutil
 import subprocess
 import sys
 import time
-from typing import Any
+from typing import Any, NamedTuple
 
 # Blender's bundled modules (and its numpy) aren't in the monorepo's venv.
 import bmesh  # ty: ignore[unresolved-import]
@@ -157,8 +158,24 @@ ANKLING = (5.0, -2.0, -10.0, 1.0)  # a0 + a1 cos phi + b1 sin phi + a2 cos 2 phi
 # =============================================================================================
 # Kit colours (linear)
 # =============================================================================================
-NAVY = (0.010, 0.024, 0.075)
-ORANGE = (0.80, 0.22, 0.05)
+KITS = {
+    "navy": ((0.010, 0.024, 0.075), (0.80, 0.22, 0.05)),
+    "berry": ((0.235, 0.012, 0.072), (1.0, 0.36, 0.19)),
+    "pine": ((0.007, 0.090, 0.080), (0.61, 0.87, 0.32)),
+}
+JERSEY, ACCENT = KITS["navy"]
+FEMALE = False
+
+
+class Cut(NamedTuple):
+    sleeve_above_elbow: float  # metres
+    hem_above_hip: float  # metres above the hip joints, standing
+    panel_half: float  # side stripe radius in metres
+    shorts_end: float  # fraction of thigh length from hip to knee
+
+
+CUTS = {"male": Cut(0.04, 0.05, 0.028, 0.90), "female": Cut(0.075, 0.075, 0.019, 0.82)}
+CUT = CUTS["male"]
 BLACK = (0.012, 0.012, 0.013)
 WHITE = (0.80, 0.80, 0.78)
 SKIN = (0.48, 0.30, 0.22)
@@ -176,7 +193,9 @@ def log(*a):
 def parse_args():
     argv = sys.argv[sys.argv.index("--") + 1 :] if "--" in sys.argv else []
     opts = {
-        "out": os.path.join(HERE, "out"),
+        "out": None,
+        "variant": "male",
+        "kit": None,
         "bike_blend": os.path.join(HERE, "..", "bike", "bike.blend"),
         "render": True,
         "quick": False,
@@ -185,7 +204,13 @@ def parse_args():
     i = 0
     while i < len(argv):
         a = argv[i]
-        if a == "--out":
+        if a in ("--variant", "--kit"):
+            choices = CUTS if a == "--variant" else KITS
+            if i + 1 >= len(argv) or argv[i + 1] not in choices:
+                raise ValueError(f"{a} requires one of: {', '.join(choices)}")
+            i += 1
+            opts[a[2:]] = argv[i]
+        elif a == "--out":
             opts["out"] = argv[i + 1]
             i += 1
         elif a == "--bike-blend":
@@ -199,7 +224,11 @@ def parse_args():
             opts["stage"] = argv[i + 1]
             i += 1
         i += 1
-    opts["out"] = os.path.abspath(opts["out"])
+    female = opts["variant"] == "female"
+    opts["kit"] = opts["kit"] or ("berry" if female else "navy")
+    opts["out"] = os.path.abspath(
+        opts["out"] or os.path.join(HERE, "out", "female" if female else "")
+    )
     opts["bike_blend"] = os.path.abspath(opts["bike_blend"])
     return opts
 
@@ -438,18 +467,23 @@ def mpfb():
     return HumanService, TargetService, LocationService
 
 
-def create_body(height_macro, props):
+def create_body(height_macro, props, female=False):
     """An MPFB human, standing at the origin facing MPFB's -Y, with the game_engine rig."""
     human_service, target_service, location_service = mpfb()
     for ob in [o for o in bpy.data.objects if o.get("mpfb_tmp")]:
         bpy.data.objects.remove(ob, do_unlink=True)
     macro = target_service.get_default_macro_info_dict()
     macro.update(MACROS)
+    if female:
+        macro.update(gender=0.0, muscle=0.48, weight=0.24, cupsize=0.38, firmness=0.7)
     macro["height"] = height_macro
     macro["race"] = dict(RACE)
     basemesh = human_service.create_human(macro_detail_dict=macro, scale=0.1)
     tdir = location_service.get_mpfb_data("targets")
     for rel, w in BODY_TARGETS:
+        # Keep the female base's hip breadth and shoulder slope, not the men's taper.
+        if female and rel.startswith(("torso/", "buttocks/", "arms/")):
+            continue
         target_service.load_target(basemesh, os.path.join(tdir, rel), weight=w)
     for key, rels in PROPORTION_TARGETS.items():
         w = props.get(key, 0.0)
@@ -489,13 +523,13 @@ def mesh_co_shape_mix(ob):
     return out
 
 
-def build_body(props):
+def base_body(props, female=False):
     """The MPFB human at RIDER_HEIGHT, rigged with the game_engine skeleton, turned into the bike
     frame (facing +X, its left at +Y) and with the helper geometry removed. Returns
     (mesh, rig, eyes) with eyes = the two eyeball centres, left (+Y) first."""
     human_service, target_service, _ = mpfb()
     t0 = time.time()
-    basemesh, _ = create_body(MACRO_HEIGHT, props)
+    basemesh, _ = create_body(MACRO_HEIGHT, props, female)
     # exact height by a uniform scale about the floor (the macro gets within a centimetre)
     h = body_height(basemesh)
     target_service.bake_targets(basemesh)
@@ -542,10 +576,34 @@ def build_body(props):
     for m in list(basemesh.modifiers):
         if m.type != "ARMATURE":
             basemesh.modifiers.remove(m)
+    log(f"body {props}: standing height {h * s:.3f} m (scale {s:.4f}), {time.time() - t0:.1f}s")
+    return basemesh, rig, eyes
+
+
+def build_body(props, female=False):
+    """Transfer the female surface before subdivision, never the MPFB refitted bones."""
+    if female:
+        source, _, female_eyes = base_body(props, female=True)
+        surface = mesh_co(source, world=False)
+    # create_body discards the temporary source and its rig. Both have identical topology.
+    basemesh, rig, eyes = base_body(props)
+    if female:
+        rest = mesh_co(basemesh, world=False)
+        _, y, z = rest.T
+        hip = rig.data.bones["thigh_l"].head_local.z
+        # Fade back to the common hands, shoes and load-bearing pad. The outer hips
+        # and quads retain the new silhouette without changing the saddle contact.
+        pad = (1 - smoothstep(0.065, 0.135, abs(y))) * (
+            1 - smoothstep(0.06, 0.20, abs(z - hip + 0.10))
+        )
+        blend = (1 - pad) * smoothstep(0.20, 0.43, z) * (1 - smoothstep(0.26, 0.43, abs(y)))
+        rest += blend[:, None] * (surface - rest)
+        basemesh.data.vertices.foreach_set("co", rest.ravel())
+        basemesh.data.update()
+        eyes = female_eyes
     seat_weights(basemesh, rig)
     fill_cleft(basemesh, rig)
     shape_arms(basemesh, rig)
-    log(f"body {props}: standing height {h * s:.3f} m (scale {s:.4f}), {time.time() - t0:.1f}s")
     return basemesh, rig, eyes
 
 
@@ -667,7 +725,7 @@ def drape_kit(rider, P):
     posed = np.einsum("vij,vj->vi", A[:, :3, :3], rest) + A[:, :3, 3]
     bmap = BodyMap(rider)
     lab = bmap.vertex_labels()
-    kit = np.isin(lab, (JERSEY_L, ORANGE_L, SHORTS_L)) & group_mask(mesh, "body")
+    kit = np.isin(lab, (JERSEY_L, ACCENT_L, SHORTS_L)) & group_mask(mesh, "body")
     me = mesh.data
     ed = np.empty(len(me.edges) * 2, np.int64)
     me.edges.foreach_get("vertices", ed)
@@ -705,9 +763,17 @@ def drape_kit(rider, P):
         along = (d * nrm).sum(1, keepdims=True)
         d -= (1.0 - DRAPE_IN) * np.minimum(along, 0.0) * nrm
         q += d
+    if FEMALE:
+        # Compression fabric spans the front of the chest. Unlike the pockets,
+        # let it smooth inward too, feathering out before the collar and sleeves.
+        front = rest[:, 0] - np.polyval(bmap.panel_line, rest[:, 2])
+        chest = smoothstep(0.025, 0.085, front) * (1 - smoothstep(0.10, 0.16, abs(rest[:, 1])))
+        chest *= smoothstep(0.19, 0.30, rest[:, 2] - bmap.hip_z)
+        for _ in range(16):
+            q += 0.55 * g * chest[:, None] * (mean_of_neighbours(q) - q)
     # A little capacity in each jersey pocket. Inflate along the posed cloth normal,
     # tapering to nothing at the stitching, hem and opening; no extra skin weights.
-    height = rest[:, 2] - bmap.hip_z - HEM_ABOVE_HIP
+    height = rest[:, 2] - bmap.hip_z - CUT.hem_above_hip
     lateral = rest[:, 1]
     back = np.polyval(bmap.panel_line, rest[:, 2]) - rest[:, 0]
     bag = smoothstep(0.025, 0.065, back) * smoothstep(0.015, 0.05, height)
@@ -846,6 +912,8 @@ def forearm_target(t, phi):
     )
     half_w = half_w / (1.0 + 0.5 * across)
     r = half_w * half_d / np.hypot(half_d * np.cos(phi), half_w * np.sin(phi))
+    if FEMALE:
+        r *= 1 - 0.11 * k  # slimmer elbow and forearm, meeting the shared wrist
     return r * (1.0 + bulge)
 
 
@@ -1670,7 +1738,14 @@ def solve_proportions(bike, iters=8):
             (w0, k0), (w1, k1) = hist[-2], hist[-1]
             w_next = w1 - (k1 - KNEE_AT_BDC) * (w1 - w0) / (k1 - k0)
         w = float(np.clip(w_next, -1.0, 1.0))
-    P["props"] = {"leg": hist[-1][0]}
+    assert rider is not None, "The proportion solver needs at least one iteration"
+    # Solve bone lengths once on the shared frame, then fit the new surface to it.
+    props = {"leg": hist[-1][0]}
+    if FEMALE:
+        rider.dispose()
+        rider = Rider(*build_body(props, female=True), bike)
+        P = solve_fit(rider, bike)
+    P["props"] = props
     place_hands(rider, P)
     # the hands moved: fit the shoulders again so the elbows keep ELBOW_BEND
     P = solve_fit(rider, bike, P0=P)
@@ -2250,7 +2325,55 @@ class Gear:
         )
         return [lens, frame]
 
-    # ----- brows -----
+    # ----- hair and brows -----
+    def build_ponytail(self):
+        """Short gathered locks below the rear rim, rigid to the head like the helmet."""
+        # Sweep a fluted section along the nape. A short tail clears the collar
+        # even when the head is tipped back in the lowest riding position.
+        path = catmull_rom(
+            [
+                (-0.156, 0, -0.014, 0.020),
+                (-0.207, 0, -0.026, 0.012),
+                (-0.232, 0, -0.016, 0.021),
+                (-0.268, 0.006, -0.016, 0.022),
+                (-0.309, 0.020, -0.035, 0.014),
+                (-0.346, 0.024, -0.054, 0.001),
+            ],
+            per_seg=5,
+        )
+        verts, faces, slots = [], [], []
+        sides = 40
+        for i, (point, tangent) in enumerate(
+            zip(path, np.gradient(path[:, :3], axis=0), strict=True)
+        ):
+            up = unit(np.cross((0, 1, 0), tangent))
+            across = unit(np.cross(tangent, up))
+            for j in range(sides):
+                a = j * math.tau / sides
+                r = point[3] * (1 + 0.075 * math.cos(9 * a + i * 0.24))
+                verts.append(self.E + point[:3] + r * (math.cos(a) * up + math.sin(a) * across))
+                if i:
+                    k = i * sides + j
+                    n = i * sides + (j + 1) % sides
+                    faces.append((k - sides, n - sides, n, k))
+                    slots.append(int(4 <= i <= 6))
+        # Triangulate the tip explicitly: FBX skips tangent export on n-gons.
+        end = len(verts) - sides
+        for j in range(1, sides - 1):
+            faces.append((end, end + j, end + j + 1))
+            slots.append(0)
+        ob = new_object(
+            "Ponytail",
+            verts,
+            faces,
+            mats=[self.mats["M_Hair"], self.mats["M_Strap"]],
+            mat_idx=slots,
+            groups={"head": 1.0},
+        )
+        for face in ob.data.polygons:
+            face.use_smooth = True
+        return ob
+
     def build_brows(self):
         E = self.E
         V, F = [], []
@@ -2423,9 +2546,8 @@ def smart_uv(ob):
 # =============================================================================================
 # Textures: rasterised in UV space from rest-pose fields
 # =============================================================================================
-SKIN_L, JERSEY_L, ORANGE_L, SHORTS_L, SOCK_L, HAIR_L = range(6)
-KIT_LABELS = (JERSEY_L, ORANGE_L, SHORTS_L, SOCK_L)
-SLEEVE_ABOVE_ELBOW = 0.04  # m, the jersey sleeve's end above the elbow joint
+SKIN_L, JERSEY_L, ACCENT_L, SHORTS_L, SOCK_L, HAIR_L = range(6)
+KIT_LABELS = (JERSEY_L, ACCENT_L, SHORTS_L, SOCK_L)
 CUFF = 0.08  # of the upper arm: the orange band at the sleeve's end
 HEM = 0.004  # m, the sleeve's folded hem: a ridge in the normals, a little darker
 # The sleeve stays out of the cockpit view, so a tan line marks it there instead: the skin
@@ -2433,15 +2555,12 @@ HEM = 0.004  # m, the sleeve's folded hem: a ridge in the normals, a little dark
 TAN_LINE = 0.01  # m
 TAN_PALE = 0.15  # of the tanned skin's colour, mixed toward PALE_SKIN
 PALE_SKIN = (0.62, 0.46, 0.37)
-SHORTS_END = 0.90  # of the thigh, hip joint to knee
 SOCK_TOP = 0.62  # of the calf, knee to ankle
-HEM_ABOVE_HIP = 0.05  # m, the jersey's hem above the hip joints (standing)
 # a crew neck: the collar's line above the neck joint at the nape (m), and its fall to the
 # front (m per m forward), so the throat is bare
 COLLAR = 0.005
 COLLAR_FALL = 0.8
 LABEL_SS = 2  # the kit's regions are sampled this many times per texel each way: clean edges
-PANEL_HALF = 0.028  # m, half the width of the jersey's side panel: a stripe with round ends
 # The mask textures' channels (R, G, B), for tinting the kit, skin and hair in the engine. Each
 # colour here is the one painted into the base colour texture.
 GLOVE = (0.018, 0.020, 0.024)
@@ -2561,7 +2680,7 @@ class BodyMap:
         self.hip_z = self.bones["thigh_l"][0][2]
         h, t = self.bones["upperarm_l"]
         self.upperarm_len = float(np.linalg.norm(t - h))
-        self.sleeve_end = 1.0 - SLEEVE_ABOVE_ELBOW / self.upperarm_len
+        self.sleeve_end = 1.0 - CUT.sleeve_above_elbow / self.upperarm_len
         self.armpit_z = self.bones["upperarm_l"][0][2] - 0.07
         # torso centre line per height
         tor = (self.arm < 0.5) & (self.leg < 0.5) & (self.head < 0.5) & group_mask(mesh, "body")
@@ -2574,7 +2693,7 @@ class BodyMap:
         cx = np.convolve(np.pad(cx, 3, mode="edge"), np.ones(7) / 7, mode="valid")
         self.cz, self.cx = bins[ok] + 0.005, cx
         # the side panel's line: straight through the flanks, hem to armpit
-        flank = (self.cz > self.hip_z + HEM_ABOVE_HIP) & (self.cz < self.armpit_z)
+        flank = (self.cz > self.hip_z + CUT.hem_above_hip) & (self.cz < self.armpit_z)
         self.panel_line = np.polyfit(self.cz[flank], self.cx[flank], 1)
 
     def t_along(self, p, bone):
@@ -2594,7 +2713,7 @@ class BodyMap:
         below_collar = z < neck[2] + COLLAR - COLLAR_FALL * (x - neck[0])
         is_arm, is_leg = arm > 0.5, leg > 0.5
         torso = ~is_arm & ~is_leg
-        hem = self.hip_z + HEM_ABOVE_HIP
+        hem = self.hip_z + CUT.hem_above_hip
         tua = self.t_along(p, "upperarm")
         tth = self.t_along(p, "thigh")
         tca = self.t_along(p, "calf")
@@ -2603,16 +2722,16 @@ class BodyMap:
         lab[jersey] = JERSEY_L
         cuff = is_arm & (tua > sleeve - CUFF) & (tua < sleeve)
         # the side panel: a straight slab through the flanks, round-ended
-        z0, z1 = hem + 0.02 + PANEL_HALF, self.armpit_z - PANEL_HALF
+        z0, z1 = hem + 0.02 + CUT.panel_half, self.armpit_z - CUT.panel_half
         off = x - np.polyval(self.panel_line, z)
-        panel = jersey & torso & (np.hypot(off, z - np.clip(z, z0, z1)) < PANEL_HALF)
+        panel = jersey & torso & (np.hypot(off, z - np.clip(z, z0, z1)) < CUT.panel_half)
         # Split the sleeve binding and carry a narrow safety stripe across the pocket mouths.
         twin = is_arm & (np.abs(tua - sleeve + CUFF + 0.026) < 0.007)
         piping = (
             torso & (off < -0.025) & (np.abs(p[:, 1]) < 0.128) & (np.abs(z - hem - 0.161) < 0.003)
         )
-        lab[cuff | panel | twin | piping] = ORANGE_L
-        shorts = (torso & (z <= hem)) | (is_leg & (tth < SHORTS_END) & (z > 0.2))
+        lab[cuff | panel | twin | piping] = ACCENT_L
+        shorts = (torso & (z <= hem)) | (is_leg & (tth < CUT.shorts_end) & (z > 0.2))
         lab[shorts] = SHORTS_L
         lab[is_leg & (tca > SOCK_TOP)] = SOCK_L
         # short hair under the helmet
@@ -2731,8 +2850,8 @@ def paint_body(rider, out, size, tan_t):
     fine = rng.normal(0, 1, (size, size))
     colours = {
         SKIN_L: SKIN,
-        JERSEY_L: NAVY,
-        ORANGE_L: ORANGE,
+        JERSEY_L: JERSEY,
+        ACCENT_L: ACCENT,
         SHORTS_L: BLACK,
         SOCK_L: WHITE,
         HAIR_L: HAIR,
@@ -2772,6 +2891,8 @@ def paint_body(rider, out, size, tan_t):
         fz, 0.04
     )
     beard = front * ridge(fz + 0.088, 0.029) * (0.16 + 0.035 * fine[cov])
+    if FEMALE:
+        beard.fill(0)
     tint = (
         1
         + flush[:, None] * np.array([0.24, -0.42, -0.34])
@@ -2802,13 +2923,13 @@ def paint_body(rider, out, size, tan_t):
     # kit colours on the Kit page inherit crisp seams, rear pockets, grippers and sock ribs).
     leg_img = np.zeros((size, size), np.float32)
     leg_img[cov] = img[cov][:, 4]
-    is_jersey_px = np.isin(lab_img, (JERSEY_L, ORANGE_L))
+    is_jersey_px = np.isin(lab_img, (JERSEY_L, ACCENT_L))
     is_shorts_px = lab_img == SHORTS_L
     is_sock_px = lab_img == SOCK_L
     z_img = pimg[..., 2]
     x_img = pimg[..., 0]
     y_img = pimg[..., 1]
-    hem_z = bmap.hip_z + HEM_ABOVE_HIP
+    hem_z = bmap.hip_z + CUT.hem_above_hip
     # Three rear jersey pockets across the lower back (signature chase-cam detail)
     back_x = np.polyval(bmap.panel_line, z_img)
     is_back = is_jersey_px & (arm_img < 0.5) & (x_img < back_x - 0.025)
@@ -2831,7 +2952,7 @@ def paint_body(rider, out, size, tan_t):
     t_th = np.zeros((size, size), np.float32)
     t_th[cov] = bmap.t_along(pimg[cov], "thigh")
     thigh_len = float(np.linalg.norm(np.subtract(*bmap.bones["thigh_l"])))
-    shorts_from_end = (SHORTS_END - t_th) * thigh_len
+    shorts_from_end = (CUT.shorts_end - t_th) * thigh_len
     bib_gripper = (
         is_shorts_px & (leg_img > 0.5) & (shorts_from_end > 0.0) & (shorts_from_end < 0.036)
     )
@@ -2871,7 +2992,7 @@ def paint_body(rider, out, size, tan_t):
     base[kit] *= (1 + 0.01 * lo[kit] + 0.004 * fine[kit])[:, None]
     glove, cuff, piping = tailoring().glove_fields(pimg, skin, rider.rig)
     mesh = np.sin(820 * (x_img + y_img)) * np.sin(820 * (z_img - y_img))
-    glove_colour = (glove - cuff)[..., None] * np.array(GLOVE) + cuff[..., None] * np.array(ORANGE)
+    glove_colour = (glove - cuff)[..., None] * np.array(GLOVE) + cuff[..., None] * np.array(ACCENT)
     flat = flat * (1 - glove[..., None]) + glove_colour
     base = (
         base * (1 - glove[..., None]) + glove_colour * (1 + 0.08 * mesh - 0.26 * piping)[..., None]
@@ -2880,7 +3001,7 @@ def paint_body(rider, out, size, tan_t):
     base = dilate(base, cov, 8)
     channel = {
         "jersey": JERSEY_L,
-        "accent": ORANGE_L,
+        "accent": ACCENT_L,
         "shorts": SHORTS_L,
         "socks": SOCK_L,
         "hair": HAIR_L,
@@ -2965,7 +3086,7 @@ def paint_helmet(helmet, C, out, size):
     img, cov = rasterize(uv[keep], d[vi[keep]].astype(np.float32), size)
     D = img[cov]
     base = np.zeros((size, size, 3), np.float32)
-    col = np.tile(np.array(NAVY, np.float32), (len(D), 1))
+    col = np.tile(np.array(JERSEY, np.float32), (len(D), 1))
     # the vents: dark slots, their edges sharpened in the normal map
     vent = vent_field(D, 0.25)
     col = col * (1 - vent[:, None]) + np.array(BLACK, np.float32) * vent[:, None]
@@ -2999,8 +3120,8 @@ def paint_helmet(helmet, C, out, size):
 def mask_stats():
     """The mask textures' channels and the linear colours painted through them."""
     body = {
-        "jersey": NAVY,
-        "accent": ORANGE,
+        "jersey": JERSEY,
+        "accent": ACCENT,
         "shorts": BLACK,
         "socks": WHITE,
         "hair": HAIR,
@@ -3009,7 +3130,7 @@ def mask_stats():
     }
     return {
         **{k: {c: body[c] for c in v} for k, v in BODY_MASKS.items()},
-        "T_Helmet_Mask": dict(zip(HELMET_MASK, (NAVY, BLACK, BLACK), strict=True)),
+        "T_Helmet_Mask": dict(zip(HELMET_MASK, (JERSEY, BLACK, BLACK), strict=True)),
         "T_Shoe_Mask": dict(zip(SHOE_MASK, (WHITE, BLACK, CLEAT), strict=True)),
         "shade_neutral": SHADE_NEUTRAL,
     }
@@ -3605,6 +3726,14 @@ def render_all(out, quick, bike_objs, rig):
     cam, _ = bike_mod().setup_render_scene(quick)
     sc.frame_set(0)
     pose_bike(bike_objs, 0)
+    if FEMALE:
+        for ob in bike_objs.values():
+            ob.hide_render = True
+        rig.data.pose_position = "REST"
+        aim(cam, (2.65, -3.5, 1.24), (0, 0, 0.90), 42)
+        sc.render.filepath = os.path.join(out, "render_standing.png")
+        bpy.ops.render.render(write_still=True)
+        rig.data.pose_position = "POSE"
     views = {
         "render_hero": ((2.50, -3.32, 1.70), (0.09, 0, 0.86), 57),
         "render_mounted": ((2.50, -3.32, 1.70), (0.09, 0, 0.76), 45),
@@ -3739,9 +3868,9 @@ def limb_lengths(rig):
 
 def stage_probe(opts):
     for props in ({}, {"leg": -1.0}, {"arm": 1.0}):
-        _, rig, _ = build_body(props)
+        _, rig, _ = build_body(props, FEMALE)
         log("limbs", props, limb_lengths(rig))
-    mesh, rig, eyes = build_body({})
+    mesh, rig, eyes = build_body({}, FEMALE)
     log("eyes", [e.round(4).tolist() for e in eyes])
     for b in rig.data.bones:
         log(
@@ -3793,6 +3922,8 @@ def stage_all(opts):
     gear = Gear(rider, mats)
     helmet = gear.build_helmet()
     parts = [helmet, gear.build_straps(), *gear.build_glasses(), gear.build_brows()]
+    if FEMALE:
+        parts.append(gear.build_ponytail())
     shoes = gear.build_shoes()
     parts.append(shoes)
     gear.remove_hidden_feet()
@@ -3814,6 +3945,8 @@ def stage_all(opts):
     stats["forearm_m"] = forearm
     stats["forearm_m"]["tan_line_t"] = fits[COCKPIT_ACTION]["view"]["forearm_entry_t"]
     stats["masks"] = mask_stats()
+    if FEMALE or opts["kit"] != "navy":
+        stats.update(variant=opts["variant"], kit=opts["kit"])
     bpy.context.scene["tailored_kit"] = True
     log(json.dumps(stats, indent=1, default=str))
     fbx = os.path.join(out, "rider.fbx")
@@ -3834,7 +3967,11 @@ def stage_all(opts):
 
 
 def main():
+    global FEMALE, JERSEY, ACCENT, CUT
     opts = parse_args()
+    FEMALE = opts["variant"] == "female"
+    JERSEY, ACCENT = KITS[opts["kit"]]
+    CUT = CUTS[opts["variant"]]
     os.makedirs(opts["out"], exist_ok=True)
     bpy.ops.wm.read_homefile(use_empty=True)
     if opts["stage"] == "probe":
