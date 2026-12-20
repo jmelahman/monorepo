@@ -783,6 +783,15 @@ def drape_kit(rider, P):
     q += 0.008 * bag[:, None] * g * nrm
     Ai = np.linalg.inv(A)
     new = np.einsum("vij,vj->vi", Ai[:, :3, :3], q) + Ai[:, :3, 3]
+    if FEMALE:
+        # Dense rings in the MPFB chest retain a point even after neighbour smoothing.
+        # Soft-limit the cloth to a broad curved panel in the standing frame, so
+        # compression follows the torso through all efforts without a hard crease.
+        x, y, z = new.T
+        h = z - (bmap.bones["upperarm_l"][0][2] - 0.144)
+        panel = 0.150 - 1.65 * y**2 - 2.6 * h**2 - 0.085 * h
+        fade = (1 - smoothstep(0.042, 0.110, abs(h))) * (1 - smoothstep(0.117, 0.168, abs(y)))
+        x -= fade * 0.005 * np.logaddexp(0, (x - panel) / 0.005)
     # the kit is painted by where the skin was before the drape: draped in the riding pose,
     # the rest shape is no longer smooth, and hems drawn on it come out ragged
     attr = me.attributes.new(KIT_CO, "FLOAT_VECTOR", "POINT")
