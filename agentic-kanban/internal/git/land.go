@@ -465,6 +465,72 @@ func WorktreeRemovalBlocked(repoPath, worktreePath, branch, base string) string 
 	return ""
 }
 
+// WorktreePruneBlocked returns a non-empty reason when pruning worktreePath
+// for a Done ticket would lose work: uncommitted tracked changes in the
+// worktree, or commits on the branch checked out there (its HEAD) whose patch
+// isn't in base. It does not block on the session's original branch, whose
+// commits are kept on that branch unless already contained in base or HEAD.
+// When the worktree is absent it checks branch as WorktreeRemovalBlocked does.
+func WorktreePruneBlocked(repoPath, worktreePath, branch, base string) string {
+	if worktreePath != "" {
+		if _, err := os.Stat(worktreePath); err == nil {
+			clean, err := IsCleanTracked(worktreePath)
+			if err != nil {
+				return fmt.Sprintf("check tracked changes: %v", err)
+			}
+			if !clean {
+				return "uncommitted tracked changes"
+			}
+			head, err := WorktreeBranch(worktreePath)
+			if err != nil {
+				return fmt.Sprintf("check worktree HEAD: %v", err)
+			}
+			if head == "" {
+				head = branch
+			}
+			if head != "" && base != "" {
+				merged, err := BranchMergedIntoBase(repoPath, base, head)
+				if err != nil {
+					return fmt.Sprintf("check branch %s against %s: %v", head, base, err)
+				}
+				if !merged {
+					return fmt.Sprintf("branch %s has commits not in %s", head, base)
+				}
+			}
+			return ""
+		}
+	}
+	return WorktreeRemovalBlocked(repoPath, "", branch, base)
+}
+
+// BranchContainedIn reports whether every commit reachable from branch is
+// also reachable from at least one of refs, i.e. branch has no commits outside
+// those refs.
+func BranchContainedIn(repoPath, branch string, refs ...string) (bool, error) {
+	if branch == "" || strings.HasPrefix(branch, "-") {
+		return false, fmt.Errorf("branch contained check: invalid branch %q", branch)
+	}
+	args := []string{"-C", repoPath, "rev-list", "--count", branch, "--not"}
+	for _, ref := range refs {
+		if ref == "" {
+			continue
+		}
+		if strings.HasPrefix(ref, "-") {
+			return false, fmt.Errorf("branch contained check: invalid ref %q", ref)
+		}
+		args = append(args, ref)
+	}
+	out, err := captureGit(args...)
+	if err != nil {
+		return false, err
+	}
+	n, err := strconv.Atoi(strings.TrimSpace(out))
+	if err != nil {
+		return false, fmt.Errorf("parse rev-list count %q: %w", out, err)
+	}
+	return n == 0, nil
+}
+
 // WorktreeBranch returns the branch checked out at worktreePath, or its HEAD
 // commit SHA when the worktree is detached.
 func WorktreeBranch(worktreePath string) (string, error) {

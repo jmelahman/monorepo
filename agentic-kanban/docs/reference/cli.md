@@ -424,6 +424,7 @@ This works like `session restart`, but it takes a ticket ID.
 Backfills cleanup for existing sessions and leftover directories:
 
 - Removes the worktree and deletes the branch for each session whose ticket is in `Done` and whose branch is fully merged into the board's base branch (`git cherry` patch-equivalence).
+- For `Done` tickets, treats a worktree as merged when the branch checked out there (its HEAD) is merged into the base, removes that HEAD branch, and keeps the original ticket branch when it has commits not contained in the base or HEAD branch.
 - Removes orphan paths under the boards' worktree roots that no session references: only registered worktrees of the board's repo are removed as worktrees, and plain directories only when empty. Unrelated repos, non-empty directories, and worktrees whose branch belongs to a non-`Done` ticket are kept; paths modified in the last 10 minutes are skipped to avoid racing a starting session. Afterwards it runs `git worktree prune` for the repo.
 - Never touches tickets not in `Done`. Skips any worktree with uncommitted tracked changes or unmerged commits, printing a warning; untracked files don't block removal.
 - `--dry-run` removes nothing and lists every considered path with its byte size and the reason it would be kept or removed.

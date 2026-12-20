@@ -314,7 +314,11 @@ is internal and kept out of the published `docs/` site.
   patch-equivalent in base (`git cherry`, not ancestry — land rebases) must be
   kept with a warning. Untracked files (`--untracked-files=no`) don't block.
   Check safety before stopping the session so a skipped cleanup leaves a
-  working session alone.
+  working session alone. For `Done` tickets, `worktree prune` checks the branch
+  checked out in the worktree (its HEAD), because work landed through a
+  separate `<branch>-land` branch leaves the original branch on stale
+  pre-rebase commits. It removes the HEAD branch and keeps the original branch
+  unless all its commits are contained in the base or HEAD branch.
 - Remove with `git.RemoveWorktree` (`--force --force` for locked worktrees) plus
   `os.RemoveAll`, then delete the branch. Keep the session row and set
   `worktree_cleaned_at`; `Manager.Start` refuses cleaned sessions with a clear

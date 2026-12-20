@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -26,10 +27,10 @@ const orphanPruneGrace = 10 * time.Minute
 
 // worktreeCleanupOutcome is the result of removing one session's worktree.
 type worktreeCleanupOutcome struct {
-	RemovedPath   string
-	RemovedBranch string
-	SkippedReason string
-	Warnings      []string
+	RemovedPath     string
+	RemovedBranches []string
+	SkippedReason   string
+	Warnings        []string
 }
 
 // cleanupSessionWorktree stops the session and removes its worktree and
@@ -39,18 +40,95 @@ type worktreeCleanupOutcome struct {
 //
 // See REGRESSIONS.md: "Cleaning worktrees after landing".
 func (h *handlers) cleanupSessionWorktree(ctx context.Context, sess *db.Session, b *db.Board, base string) worktreeCleanupOutcome {
-	var out worktreeCleanupOutcome
 	paths := session.ResolvePaths(b, sess)
 	if !paths.HasRepo || paths.RepoPath == "" || sess.WorktreePath == "" {
-		out.SkippedReason = "session has no worktree in a git repository"
-		return out
+		return worktreeCleanupOutcome{SkippedReason: "session has no worktree in a git repository"}
 	}
+	blocked := git.WorktreeRemovalBlocked(paths.RepoPath, sess.WorktreePath, sess.BranchName, base)
+	return h.removeSessionWorktree(ctx, sess, b, paths.RepoPath, base, blocked, []string{sess.BranchName})
+}
+
+// cleanupPruneSessionWorktree removes a Done ticket's worktree when the branch
+// checked out there (its HEAD) is merged into base, even if the original ticket
+// branch still holds stale pre-rebase commits. The HEAD branch is removed; the
+// original branch is kept unless all its commits are contained in base or the
+// HEAD branch.
+func (h *handlers) cleanupPruneSessionWorktree(ctx context.Context, sess *db.Session, b *db.Board, base string) worktreeCleanupOutcome {
+	paths := session.ResolvePaths(b, sess)
+	if !paths.HasRepo || paths.RepoPath == "" || sess.WorktreePath == "" {
+		return worktreeCleanupOutcome{SkippedReason: "session has no worktree in a git repository"}
+	}
+	blocked := git.WorktreePruneBlocked(paths.RepoPath, sess.WorktreePath, sess.BranchName, base)
+	if blocked != "" {
+		return worktreeCleanupOutcome{SkippedReason: blocked}
+	}
+	branches, warnings := pruneBranchesToDelete(paths.RepoPath, sess.WorktreePath, sess.BranchName, base)
+	out := h.removeSessionWorktree(ctx, sess, b, paths.RepoPath, base, "", branches)
+	out.Warnings = append(warnings, out.Warnings...)
+	return out
+}
+
+// pruneBranchesToDelete returns the local branches to delete after removing a
+// Done ticket's worktree, plus warnings for branches it chose to keep. With a
+// worktree present it targets the checked-out HEAD branch, and only includes
+// the original session branch when its commits are contained in base or HEAD.
+func pruneBranchesToDelete(repoPath, worktreePath, originalBranch, base string) ([]string, []string) {
+	var branches, warnings []string
+	add := func(branch string) {
+		if branch == "" || branch == base {
+			return
+		}
+		if slices.Contains(branches, branch) {
+			return
+		}
+		branches = append(branches, branch)
+	}
+	headRef := ""
+	if worktreePath != "" {
+		if _, err := os.Stat(worktreePath); err == nil {
+			if head, err := git.WorktreeBranch(worktreePath); err == nil {
+				headRef = head
+			}
+		}
+	}
+	if headRef == "" {
+		add(originalBranch)
+		return branches, warnings
+	}
+	headBranch := ""
+	if git.BranchExists(repoPath, headRef) {
+		headBranch = headRef
+		add(headRef)
+	}
+	if originalBranch != "" && originalBranch != headBranch && git.BranchExists(repoPath, originalBranch) {
+		contained, err := git.BranchContainedIn(repoPath, originalBranch, base, headRef)
+		if err != nil {
+			warnings = append(warnings, fmt.Sprintf("keep branch %s: check commits against %s and %s: %v", originalBranch, base, headRef, err))
+		} else if contained {
+			add(originalBranch)
+		}
+	}
+	return branches, warnings
+}
+
+func (h *handlers) removeSessionWorktree(ctx context.Context, sess *db.Session, b *db.Board, repoPath, base, blocked string, branches []string) worktreeCleanupOutcome {
+	var out worktreeCleanupOutcome
 	pathExists := false
-	if _, err := os.Stat(sess.WorktreePath); err == nil {
-		pathExists = true
+	if sess.WorktreePath != "" {
+		if _, err := os.Stat(sess.WorktreePath); err == nil {
+			pathExists = true
+		}
 	}
-	branchExists := sess.BranchName != "" && git.BranchExists(paths.RepoPath, sess.BranchName)
-	if !pathExists && !branchExists {
+	existingBranches := make([]string, 0, len(branches))
+	for _, branch := range branches {
+		if branch == "" || branch == base {
+			continue
+		}
+		if git.BranchExists(repoPath, branch) {
+			existingBranches = append(existingBranches, branch)
+		}
+	}
+	if !pathExists && len(existingBranches) == 0 {
 		if sess.WorktreeCleanedAt == nil {
 			if err := h.store.UpdateSessionWorktreeCleaned(ctx, sess.ID, time.Now().Unix()); err == nil {
 				h.publishSessionUpdated(ctx, sess.ID)
@@ -59,8 +137,7 @@ func (h *handlers) cleanupSessionWorktree(ctx context.Context, sess *db.Session,
 		out.SkippedReason = "worktree and branch are already gone"
 		return out
 	}
-
-	if blocked := git.WorktreeRemovalBlocked(paths.RepoPath, sess.WorktreePath, sess.BranchName, base); blocked != "" {
+	if blocked != "" {
 		out.SkippedReason = blocked
 		return out
 	}
@@ -74,7 +151,7 @@ func (h *handlers) cleanupSessionWorktree(ctx context.Context, sess *db.Session,
 
 	if pathExists {
 		h.rescueAttachments(b, sess.WorktreePath)
-		if err := git.RemoveWorktree(paths.RepoPath, sess.WorktreePath); err != nil {
+		if err := git.RemoveWorktree(repoPath, sess.WorktreePath); err != nil {
 			out.Warnings = append(out.Warnings, fmt.Sprintf("git worktree remove %s: %v", sess.WorktreePath, err))
 		}
 		if err := os.RemoveAll(sess.WorktreePath); err != nil {
@@ -85,11 +162,11 @@ func (h *handlers) cleanupSessionWorktree(ctx context.Context, sess *db.Session,
 		out.RemovedPath = sess.WorktreePath
 	}
 
-	if branchExists && sess.BranchName != base {
-		if err := git.DeleteBranch(paths.RepoPath, sess.BranchName); err != nil {
-			out.Warnings = append(out.Warnings, fmt.Sprintf("delete branch %s: %v", sess.BranchName, err))
+	for _, branch := range existingBranches {
+		if err := git.DeleteBranch(repoPath, branch); err != nil {
+			out.Warnings = append(out.Warnings, fmt.Sprintf("delete branch %s: %v", branch, err))
 		} else {
-			out.RemovedBranch = sess.BranchName
+			out.RemovedBranches = append(out.RemovedBranches, branch)
 		}
 	}
 
@@ -308,7 +385,7 @@ func (h *handlers) pruneSessionWorktree(ctx context.Context, b *db.Board, base s
 	if key != "" && seen[key] {
 		return
 	}
-	if blocked := git.WorktreeRemovalBlocked(b.RepoPath, path, sess.BranchName, base); blocked != "" {
+	if blocked := git.WorktreePruneBlocked(b.RepoPath, path, sess.BranchName, base); blocked != "" {
 		if key != "" {
 			seen[key] = true
 		}
@@ -320,7 +397,13 @@ func (h *handlers) pruneSessionWorktree(ctx context.Context, b *db.Board, base s
 		res.Warnings = append(res.Warnings, fmt.Sprintf("kept worktree %s: %s", path, blocked))
 		return
 	}
-	reason := fmt.Sprintf("ticket #%d (%s) is in Done and branch %s is merged into %s", t.ID, t.Slug, sess.BranchName, base)
+	mergedBranch := sess.BranchName
+	if pathExists {
+		if head, err := git.WorktreeBranch(path); err == nil && head != "" {
+			mergedBranch = head
+		}
+	}
+	reason := fmt.Sprintf("ticket #%d (%s) is in Done and branch %s is merged into %s", t.ID, t.Slug, mergedBranch, base)
 	if dryRun {
 		if key != "" {
 			seen[key] = true
@@ -331,14 +414,14 @@ func (h *handlers) pruneSessionWorktree(ctx context.Context, b *db.Board, base s
 		})
 		return
 	}
-	out := h.cleanupSessionWorktree(ctx, sess, b, base)
+	out := h.cleanupPruneSessionWorktree(ctx, sess, b, base)
 	if key != "" {
 		seen[key] = true
 	}
 	res.Warnings = append(res.Warnings, out.Warnings...)
 	if out.RemovedPath != "" {
-		if out.RemovedBranch != "" {
-			reason += "; removed branch " + out.RemovedBranch
+		if len(out.RemovedBranches) > 0 {
+			reason += "; removed branch " + strings.Join(out.RemovedBranches, ", ")
 		}
 		res.Entries = append(res.Entries, worktreePruneEntry{
 			Path: path, Size: size, Action: "remove", Kind: kind, BoardID: b.ID, SessionID: sess.ID,

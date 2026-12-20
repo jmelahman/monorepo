@@ -303,6 +303,77 @@ func TestWorktreePruneSkipsNonDoneTickets(t *testing.T) {
 	}
 }
 
+func TestWorktreePruneRemovesDoneWorktreeWhenHeadLandBranchIsMerged(t *testing.T) {
+	p := newPruneFixture(t, "Land Branch", true, false)
+	landBranch := p.branch + "-land"
+
+	// Check out a separate -land branch from main and land it, leaving the
+	// original ticket branch on its stale pre-rebase commit.
+	mustGit(t, p.wt, "checkout", "-q", "-b", landBranch, "main")
+	commitFile(t, p.wt, "landed.txt", "landed\n", "feat: landed via -land")
+	mustGit(t, p.e.repoPath, "merge", "--ff-only", landBranch)
+
+	res := p.postPrune(t, false)
+	entry := findPruneEntry(res, p.wt)
+	if entry == nil || !entry.Removed || entry.Action != "remove" {
+		t.Fatalf("prune entry = %+v, want removed remove (warnings=%v)", entry, res.Warnings)
+	}
+	if _, err := os.Stat(p.wt); !os.IsNotExist(err) {
+		t.Fatalf("worktree with merged -land HEAD should be removed: %v", err)
+	}
+	if branchExists(t, p.e.repoPath, landBranch) {
+		t.Fatalf("HEAD branch %s should be removed", landBranch)
+	}
+	if !branchExists(t, p.e.repoPath, p.branch) {
+		t.Fatalf("original branch %s has commits not in main or %s and should be kept", p.branch, landBranch)
+	}
+}
+
+func TestWorktreePruneRemovesOriginalBranchWhenContainedInMergedHead(t *testing.T) {
+	p := newPruneFixture(t, "Contained Original", true, false)
+	landBranch := p.branch + "-land"
+
+	// The -land branch descends from the original, so all original commits are
+	// contained in it and it can be removed along with the HEAD branch.
+	mustGit(t, p.wt, "checkout", "-q", "-b", landBranch)
+	commitFile(t, p.wt, "landed.txt", "landed\n", "feat: landed via -land")
+	mustGit(t, p.e.repoPath, "merge", "--ff-only", landBranch)
+
+	res := p.postPrune(t, false)
+	entry := findPruneEntry(res, p.wt)
+	if entry == nil || !entry.Removed || entry.Action != "remove" {
+		t.Fatalf("prune entry = %+v, want removed remove (warnings=%v)", entry, res.Warnings)
+	}
+	if _, err := os.Stat(p.wt); !os.IsNotExist(err) {
+		t.Fatalf("worktree with merged -land HEAD should be removed: %v", err)
+	}
+	if branchExists(t, p.e.repoPath, landBranch) {
+		t.Fatalf("HEAD branch %s should be removed", landBranch)
+	}
+	if branchExists(t, p.e.repoPath, p.branch) {
+		t.Fatalf("original branch %s is contained in base/HEAD and should be removed", p.branch)
+	}
+}
+
+func TestWorktreePruneBlocksUnmergedWorktreeHeadEvenWhenOriginalMerged(t *testing.T) {
+	p := newPruneFixture(t, "Unmerged Head", true, true)
+	headBranch := "unmerged-head"
+	mustGit(t, p.wt, "checkout", "-q", "-b", headBranch, "main")
+	commitFile(t, p.wt, "extra.txt", "extra\n", "feat: unmerged head commit")
+
+	res := p.postPrune(t, false)
+	entry := findPruneEntry(res, p.wt)
+	if entry == nil || entry.Action != "keep" || !strings.Contains(entry.Reason, "not in main") {
+		t.Fatalf("entry = %+v, want keep with unmerged reason", entry)
+	}
+	if _, err := os.Stat(p.wt); err != nil {
+		t.Fatalf("worktree with unmerged HEAD was removed: %v", err)
+	}
+	if !branchExists(t, p.e.repoPath, headBranch) {
+		t.Fatalf("unmerged HEAD branch %s was deleted", headBranch)
+	}
+}
+
 func TestWorktreePruneSafetyBlocksDirtyTrackedAndUnmerged(t *testing.T) {
 	t.Run("dirty tracked changes", func(t *testing.T) {
 		p := newPruneFixture(t, "Dirty Prune", true, true)
