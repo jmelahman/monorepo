@@ -293,7 +293,10 @@ fn donut(counts: &BTreeMap<String, i64>, label: fn(&str) -> String) -> Donut {
     Donut { total, slices }
 }
 
-fn counts_by(rows: &[(String, String, String, i64)], pick: fn(&(String, String, String, i64)) -> &String) -> BTreeMap<String, i64> {
+fn counts_by(
+    rows: &[(String, String, String, i64)],
+    pick: fn(&(String, String, String, i64)) -> &String,
+) -> BTreeMap<String, i64> {
     let mut counts = BTreeMap::new();
     for row in rows {
         *counts.entry(pick(row).clone()).or_insert(0) += row.3;
@@ -469,7 +472,8 @@ pub fn quota(resp: &InsightsResponse) -> Vec<Quota> {
         .iter()
         .filter_map(|h| {
             let used = h.weekly_percent?;
-            let remaining = generated.zip(h.weekly_resets_at.as_deref().and_then(parse_rfc3339_unix))
+            let remaining = generated
+                .zip(h.weekly_resets_at.as_deref().and_then(parse_rfc3339_unix))
                 .map(|(g, r)| (r - g) as f64)
                 .filter(|r| *r > 0.0 && *r <= WEEK_SECONDS);
             let elapsed = remaining.map(|r| 100.0 * (1.0 - r / WEEK_SECONDS));
@@ -609,7 +613,9 @@ mod tests {
         let (resp, ex) = fixture();
         let got: Vec<Value> = stages(&resp)
             .iter()
-            .map(|st| serde_json::json!({"label": st.label, "seconds": st.seconds, "text": st.text}))
+            .map(
+                |st| serde_json::json!({"label": st.label, "seconds": st.seconds, "text": st.text}),
+            )
             .collect();
         assert_eq!(Value::Array(got), ex["stages"]);
         let r = review(&resp);
@@ -677,7 +683,10 @@ mod tests {
         let d = daily(&resp);
         assert_eq!(d.bucket, "week");
         assert_eq!(d.columns.len(), 2);
-        assert_eq!(d.columns[0].segments, vec![("claude".to_string(), 1), ("codex".to_string(), 2)]);
+        assert_eq!(
+            d.columns[0].segments,
+            vec![("claude".to_string(), 1), ("codex".to_string(), 2)]
+        );
         assert_eq!(d.columns[1].segments, vec![("claude".to_string(), 2)]);
         assert!(d.columns[0].partial && d.columns[1].partial);
     }

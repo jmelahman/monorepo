@@ -43,22 +43,7 @@ mod tests {
                                "median_doing_to_review_seconds": 7200,
                                "doing_to_review_tickets": 10,
                                "median_review_to_done_seconds": 10800,
-                               "review_to_done_tickets": 10,
-                               "exceptions": [{"metric": "timeout_rate", "current": 0.1,
-                                               "baseline": 0.0, "delta": 0.1,
-                                               "current_n": 10, "baseline_n": 10,
-                                               "ticket_slugs": ["cur-timeout"]}]},
-                "workforce": {"worker_seconds": 8100, "worker_hours": 2.25,
-                              "worker_seconds_per_day": {"2026-12-16": 3600, "2026-12-17": 4500},
-                              "sessions_started": 8, "sessions_stopped": 6,
-                              "harnesses": [
-                                  {"id": "claude", "label": "Claude Code",
-                                   "used": 1, "limit": 2},
-                                  {"id": "opencode", "label": "OpenCode", "used": 2}
-                              ]},
-                "reliability": {"error_board_id": 29, "error_tickets_filed": 4,
-                                "error_tickets_closed_as_noise": 2,
-                                "error_tickets_noise_total": 3}
+                               "review_to_done_tickets": 10}
             }"#,
         )
         .expect("parse insights response");
@@ -82,11 +67,6 @@ mod tests {
         let claude = &insights.spend.harnesses[0];
         assert!(claude.percent_only);
         assert_eq!(claude.display_label(), "Claude");
-        assert_eq!(claude.summary_text(), "92.5% wk · 99% ses · percent only");
-        let agy = &insights.spend.harnesses[1];
-        assert_eq!(agy.summary_text(), "79.1% ses · 182.0k tokens");
-        let opencode = &insights.spend.harnesses[2];
-        assert_eq!(opencode.summary_text(), "$0.42 · 1.1k tokens");
         assert_eq!(insights.quality_loop.auto_review_max_round, 3);
         assert_eq!(insights.quality_loop.review_notes, 5);
         assert_eq!(insights.efficiency.landed_tickets, 10);
@@ -98,34 +78,12 @@ mod tests {
             Some(10800.0)
         );
         assert_eq!(insights.efficiency.review_to_done_tickets, 10);
-        assert_eq!(insights.efficiency.exceptions.len(), 1);
-        assert_eq!(
-            insights.efficiency.exceptions[0].ticket_slugs,
-            vec!["cur-timeout".to_string()]
-        );
-        assert_eq!(insights.workforce.worker_seconds, 8100);
-        assert_eq!(
-            insights.workforce.worker_seconds_per_day["2026-12-17"],
-            4500
-        );
-        assert_eq!(insights.workforce.worker_hours, 2.25);
-        assert_eq!(insights.workforce.harnesses[0].usage_text(), "1 / 2");
-        assert_eq!(insights.workforce.harnesses[0].display_label(), "Claude");
-        assert!((insights.workforce.harnesses[0].usage_fraction() - 0.5).abs() < 1e-9);
-        assert_eq!(insights.workforce.harnesses[1].usage_text(), "2 (uncapped)");
-        assert_eq!(insights.workforce.harnesses[1].usage_fraction(), 0.0);
-        assert_eq!(insights.reliability.error_board_id, Some(29));
-        assert_eq!(insights.reliability.error_tickets_closed_as_noise, 2);
-        assert_eq!(insights.reliability.error_tickets_noise_total, 3);
 
         assert_eq!(format_human_duration(45.0), "45s");
         assert_eq!(format_human_duration(720.0), "12m");
         assert_eq!(format_human_duration(8100.0), "2h 15m");
         assert_eq!(format_human_duration(90_000.0), "1d 1h");
         assert_eq!(format_human_duration(-1.0), "—");
-        assert_eq!(format_rate(2.0), "2");
-        assert_eq!(format_rate(0.5), "0.5");
-        assert_eq!(format_rate(1.25), "1.25");
 
         // Sparse payloads fall back to defaults rather than failing to parse.
         let sparse: InsightsResponse =
@@ -137,10 +95,6 @@ mod tests {
         assert_eq!(sparse.quality_loop.auto_review_rounds, 0);
         assert_eq!(sparse.efficiency.landed_tickets, 0);
         assert_eq!(sparse.efficiency.timeout_rate, None);
-        assert!(sparse.efficiency.exceptions.is_empty());
-        assert_eq!(sparse.workforce.worker_seconds, 0);
-        assert!(sparse.workforce.worker_seconds_per_day.is_empty());
-        assert_eq!(sparse.reliability.error_tickets_filed, 0);
         assert_eq!(sparse.window.board_id, None);
     }
 

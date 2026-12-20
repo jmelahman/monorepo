@@ -1,4 +1,4 @@
-use super::{format_cost, format_percent, format_tokens, harness_short_label, UsageTokens};
+use super::{harness_short_label, UsageTokens};
 use serde::Deserialize;
 use std::collections::BTreeMap;
 
@@ -88,34 +88,6 @@ impl InsightsHarnessSpend {
     pub fn display_label(&self) -> String {
         harness_short_label(&self.id, &self.label)
     }
-
-    /// One-line summary of whatever usage signal this harness reports.
-    pub fn summary_text(&self) -> String {
-        let mut parts = Vec::new();
-        if let Some(pct) = self.weekly_percent {
-            parts.push(format!("{} wk", format_percent(pct)));
-        }
-        if let Some(pct) = self.session_percent {
-            parts.push(format!("{} ses", format_percent(pct)));
-        }
-        if let Some(pct) = self.monthly_percent {
-            parts.push(format!("{} mo", format_percent(pct)));
-        }
-        if let Some(cost) = self.cost_usd {
-            parts.push(format_cost(cost));
-        }
-        if let Some(tokens) = &self.tokens {
-            parts.push(format!("{} tokens", format_tokens(tokens.total)));
-        }
-        if self.percent_only {
-            parts.push("percent only".to_string());
-        }
-        if parts.is_empty() {
-            "no usage recorded".to_string()
-        } else {
-            parts.join(" · ")
-        }
-    }
 }
 
 #[derive(Debug, Clone, Default, Deserialize, PartialEq)]
@@ -142,24 +114,6 @@ pub struct InsightsQuality {
     pub auto_review_max_round: i64,
     #[serde(default)]
     pub review_notes: i64,
-}
-
-#[derive(Debug, Clone, Default, Deserialize, PartialEq)]
-pub struct InsightsEfficiencyException {
-    #[serde(default)]
-    pub metric: String,
-    #[serde(default)]
-    pub current: f64,
-    #[serde(default)]
-    pub baseline: f64,
-    #[serde(default)]
-    pub delta: f64,
-    #[serde(default)]
-    pub current_n: i64,
-    #[serde(default)]
-    pub baseline_n: i64,
-    #[serde(default)]
-    pub ticket_slugs: Vec<String>,
 }
 
 #[derive(Debug, Clone, Default, Deserialize, PartialEq)]
@@ -194,136 +148,6 @@ pub struct InsightsEfficiency {
     pub median_review_to_done_seconds: Option<f64>,
     #[serde(default)]
     pub review_to_done_tickets: i64,
-    #[serde(default)]
-    pub exceptions: Vec<InsightsEfficiencyException>,
-}
-
-#[derive(Debug, Clone, Default, Deserialize, PartialEq, Eq)]
-pub struct InsightsHarnessWorkforce {
-    #[serde(default)]
-    pub id: String,
-    #[serde(default)]
-    pub label: String,
-    #[serde(default)]
-    pub used: i64,
-    #[serde(default)]
-    pub limit: Option<i64>,
-}
-
-impl InsightsHarnessWorkforce {
-    pub fn display_label(&self) -> String {
-        harness_short_label(&self.id, &self.label)
-    }
-
-    pub fn usage_text(&self) -> String {
-        match self.limit {
-            Some(0) => format!("{} / 0 (no capacity)", self.used),
-            Some(limit) => format!("{} / {}", self.used, limit),
-            None => format!("{} (uncapped)", self.used),
-        }
-    }
-
-    /// Fraction in `0.0..=1.0` of the harness cap, for the workforce bar.
-    pub fn usage_fraction(&self) -> f64 {
-        match self.limit {
-            Some(limit) if limit > 0 => (self.used.max(0) as f64 / limit as f64).clamp(0.0, 1.0),
-            _ => 0.0,
-        }
-    }
-}
-
-#[derive(Debug, Clone, Default, Deserialize, PartialEq)]
-pub struct InsightsWorkforce {
-    #[serde(default)]
-    pub worker_seconds: i64,
-    #[serde(default)]
-    pub worker_seconds_per_day: BTreeMap<String, i64>,
-    #[serde(default)]
-    pub worker_hours: f64,
-    #[serde(default)]
-    pub sessions_started: i64,
-    #[serde(default)]
-    pub sessions_stopped: i64,
-    #[serde(default)]
-    pub harnesses: Vec<InsightsHarnessWorkforce>,
-}
-
-#[derive(Debug, Clone, Default, Deserialize, PartialEq, Eq)]
-pub struct InsightsReliability {
-    #[serde(default)]
-    pub scope: String,
-    #[serde(default)]
-    pub error_board_id: Option<i64>,
-    #[serde(default)]
-    pub error_tickets_filed: i64,
-    #[serde(default)]
-    pub error_tickets_closed_as_noise: i64,
-    #[serde(default)]
-    pub error_tickets_noise_total: i64,
-}
-
-#[derive(Debug, Clone, Default, Deserialize, PartialEq)]
-#[serde(default)]
-pub struct ModelDistribution {
-    pub n: usize,
-    pub median: Option<f64>,
-    pub p90: Option<f64>,
-}
-
-#[derive(Debug, Clone, Default, Deserialize, PartialEq)]
-#[serde(default)]
-pub struct ModelComparisonTicket {
-    pub slug: String,
-    pub first_dispatch_at: Option<String>,
-    pub landed_at: String,
-    pub turnaround_seconds: Option<f64>,
-    pub active_seconds: Option<f64>,
-    pub waiting_seconds: Option<f64>,
-    pub review_rounds: Option<i64>,
-    pub changes_requested: bool,
-    pub reviewer_timeout: bool,
-    pub requested_models: Vec<String>,
-    pub observed_models: Vec<String>,
-    pub turns: usize,
-    pub turns_without_model: usize,
-    pub turns_with_tokens: usize,
-    pub total_tokens: Option<i64>,
-}
-
-#[derive(Debug, Clone, Default, Deserialize, PartialEq)]
-#[serde(default)]
-pub struct ModelComparison {
-    pub board_id: i64,
-    pub task_category: String,
-    pub harness: Option<String>,
-    pub observed_model: Option<String>,
-    pub mixed_model: bool,
-    pub mixed_harness: bool,
-    pub small_sample: bool,
-    pub sample_size: usize,
-    pub missing_turn_evidence_tickets: usize,
-    pub incomplete_model_tickets: usize,
-    pub incomplete_token_tickets: usize,
-    pub reviewed_tickets: usize,
-    pub reviewer_timeouts: usize,
-    pub changes_requested: usize,
-    pub token_tickets: usize,
-    pub tokens_per_landed_ticket: Option<f64>,
-    pub turnaround_seconds: ModelDistribution,
-    pub active_seconds: ModelDistribution,
-    pub waiting_seconds: ModelDistribution,
-    pub review_rounds: ModelDistribution,
-    pub tickets: Vec<ModelComparisonTicket>,
-}
-
-#[derive(Debug, Clone, Default, Deserialize, PartialEq)]
-#[serde(default)]
-pub struct ModelEfficiency {
-    pub landed_tickets: usize,
-    pub tickets_with_turn_evidence: usize,
-    pub mixed_model_tickets: usize,
-    pub unfinished_tickets: usize,
-    pub comparisons: Option<Vec<ModelComparison>>,
 }
 
 #[derive(Debug, Clone, Default, Deserialize, PartialEq)]
@@ -340,12 +164,6 @@ pub struct InsightsResponse {
     pub quality_loop: InsightsQuality,
     #[serde(default)]
     pub efficiency: InsightsEfficiency,
-    #[serde(default)]
-    pub model_efficiency: ModelEfficiency,
-    #[serde(default)]
-    pub workforce: InsightsWorkforce,
-    #[serde(default)]
-    pub reliability: InsightsReliability,
     /// Per-day or per-week series; empty from servers older than trends.
     #[serde(default)]
     pub trends: InsightsTrends,
@@ -431,19 +249,5 @@ pub fn format_human_duration(seconds: f64) -> String {
         } else {
             format!("{d}d")
         }
-    }
-}
-
-/// Formats a per-hour rate without trailing zeros (`2`, `0.5`, `1.25`).
-pub fn format_rate(per_hour: f64) -> String {
-    if !per_hour.is_finite() {
-        return "—".to_string();
-    }
-    let s = format!("{per_hour:.2}");
-    let trimmed = s.trim_end_matches('0').trim_end_matches('.');
-    if trimmed.is_empty() || trimmed == "-0" {
-        "0".to_string()
-    } else {
-        trimmed.to_string()
     }
 }

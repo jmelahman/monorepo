@@ -1241,26 +1241,6 @@ separator {
   font-size: 12px;
 }
 
-.insights-row {
-  padding: 3px 0;
-  border-bottom: 1px solid #141417;
-}
-
-.insights-row-label {
-  font-size: 13px;
-  color: #a1a1aa;
-}
-
-.insights-row-detail {
-  font-size: 12px;
-}
-
-.insights-row-value {
-  font-size: 13px;
-  color: #ffffff;
-  font-weight: 500;
-}
-
 .insights-kpis > flowboxchild {
   padding: 0;
 }
@@ -1289,24 +1269,46 @@ separator {
   font-size: 11px;
 }
 
-.insights-kpi-spark {
-  margin-top: 4px;
-}
-
-.insights-delta {
-  font-size: 12px;
-}
-
-.insights-delta-good {
-  color: @studio_accent;
-}
-
-.insights-delta-bad {
-  color: @studio_warning;
-}
-
-.insights-delta-flat {
+.insights-kpi-status {
+  font-size: 11px;
   color: #8a8a93;
+}
+
+/* Threshold colour is always paired with "on target" / "check" text. */
+.insights-tone-good {
+  border-top-color: #4ade80;
+}
+
+.insights-tone-good .insights-kpi-status {
+  color: #4ade80;
+}
+
+.insights-tone-bad {
+  border-top-color: #f87171;
+}
+
+.insights-tone-bad .insights-kpi-status {
+  color: #f87171;
+}
+
+.insights-kpi:focus-visible,
+.insights-chart:focus-visible {
+  outline: 1px solid @studio_accent;
+  outline-offset: 2px;
+}
+
+.insights-legend > flowboxchild {
+  padding: 0;
+}
+
+.insights-legend-text {
+  font-size: 12px;
+  color: #d4d4d8;
+}
+
+.insights-empty {
+  font-size: 13px;
+  padding: 24px 0;
 }
 
 .labs-list {
