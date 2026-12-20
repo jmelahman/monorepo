@@ -1,15 +1,68 @@
 #[cfg(test)]
 mod tests {
     use crate::api::*;
+    use crate::ticket_view::parse_rfc3339_unix;
 
     #[test]
     fn aggregate_tooltip_keeps_global_limits() {
         let q: QueueSummary = serde_json::from_str(
-            r#"{"harness_slots":{"agy":{"limit":0,"usage_status":"limited until 2026-12-21 22:08:00Z (manual)"}}}"#,
+            r#"{"queue_column":"Ready","queued_count":3,"harness_slots":{
+                "agy":{"limit":0,"limited_until":"2026-12-21T05:03:00Z","usage_status":"limited until 2026-12-21 05:03:00Z (manual)"},
+                "codex":{"limited_until":"2026-12-19T23:59:00Z","usage_status":"limited until 2026-12-19 23:59:00Z (weekly)"},
+                "opencode":{"usage_status":"usage stale"}
+            }}"#,
         )
         .unwrap();
-        let tooltip = QueueSummary::aggregate(1, &[q], None).chip_tooltip();
-        assert!(tooltip.contains("agy: limited until 2026-12-21 22:08:00Z (manual)"));
+        let now = parse_rfc3339_unix("2026-12-20T00:00:00Z").unwrap();
+        let tooltip = QueueSummary::aggregate(1, &[q], None).chip_tooltip_at(now);
+        assert_eq!(
+            tooltip,
+            "Queue: stalled (0/1 running, 0 reviewing, 0 waiting, 3 queued)\n\
+             Reason: director not running\n\
+             agy: limited · resets in 29h 3m (manual)\n\
+             opencode: usage stale\nDirector: stopped"
+        );
+    }
+
+    #[test]
+    fn queue_tooltip_formats_reset_durations() {
+        let reset = "2026-12-20T00:00:00Z";
+        let q: QueueSummary = serde_json::from_value(serde_json::json!({
+            "harness_slots": {"agy": {"limited_until": reset}}
+        }))
+        .unwrap();
+        let reset = parse_rfc3339_unix(reset).unwrap();
+        for (seconds, duration) in [
+            (12 * 60, "12m"),
+            (2 * 3600, "2h"),
+            (29 * 3600 + 3 * 60, "29h 3m"),
+            (4 * 86_400 + 6 * 3600, "4d 6h"),
+            (30, "<1m"),
+            (0, ""),
+            (-60, ""),
+        ] {
+            let tooltip = q.chip_tooltip_at(reset - seconds);
+            if duration.is_empty() {
+                assert!(!tooltip.contains("agy:"), "{tooltip}");
+            } else {
+                assert!(
+                    tooltip.contains(&format!("agy: limited · resets in {duration}")),
+                    "{tooltip}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn queue_tooltip_supports_legacy_status() {
+        let q: QueueSummary = serde_json::from_str(
+            r#"{"harness_slots":{"agy":{"usage_status":"limited until 2026-12-20 00:12:00Z (weekly)"}}}"#,
+        )
+        .unwrap();
+        let now = parse_rfc3339_unix("2026-12-20T00:00:00Z").unwrap();
+        assert!(q
+            .chip_tooltip_at(now)
+            .contains("agy: limited · resets in 12m (weekly)"));
     }
 
     #[test]

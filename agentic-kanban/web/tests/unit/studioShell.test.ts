@@ -9,6 +9,7 @@ import {
   directorAgentLabel,
   directorStateText,
   formatDriverChip,
+  formatQueueUsageStatus,
   harnessShortLabel,
   queueChipLabel,
   queueChipTitle,
@@ -37,10 +38,55 @@ function summary(over: Partial<QueueSummary>): QueueSummary {
 const worker = { session_id: 3, ticket_id: 11, slug: "a", title: "A", activity: "waiting" };
 
 describe("queue chip", () => {
-  test("shows the effective limit and reset in the tooltip", () => {
-    const status = "limited until 2026-12-21 00:00:00Z (weekly)";
-    const q = summary({ harness_slots: { opencode: { used: 0, limit: 0, usage_status: status } } });
-    expect(queueChipTitle(q)).toContain(`opencode: ${status}`);
+  const now = Date.parse("2026-12-20T00:00:00Z");
+
+  test("shows the queued count and the effective limit without absolute timestamps", () => {
+    const q = summary({
+      queued_count: 3,
+      queue_column: "Ready",
+      harness_slots: {
+        agy: {
+          used: 0,
+          limit: 0,
+          limited_until: "2026-12-21T05:03:00Z",
+          usage_status: "limited until 2026-12-21 05:03:00Z (manual)",
+        },
+        opencode: { used: 0, usage_status: "usage stale" },
+        codex: {
+          used: 0,
+          limited_until: "2026-12-19T23:59:00Z",
+          usage_status: "limited until 2026-12-19 23:59:00Z (weekly)",
+        },
+      },
+    });
+    expect(queueChipTitle(q, now)).toBe(
+      "Queue: idle (0/2 running, 0 reviewing, 0 waiting, 3 queued)\n" +
+        "agy: limited · resets in 29h 3m (manual)\nopencode: usage stale",
+    );
+  });
+
+  test("formats minute, hour, and day resets and omits expired limits", () => {
+    for (const [minutes, duration] of [
+      [12, "12m"],
+      [120, "2h"],
+      [29 * 60 + 3, "29h 3m"],
+      [4 * 1440 + 6 * 60, "4d 6h"],
+      [0.5, "<1m"],
+      [0, ""],
+      [-1, ""],
+    ] as const) {
+      const limited_until = new Date(now + minutes * 60_000).toISOString();
+      expect(formatQueueUsageStatus({ used: 0, limited_until }, now)).toBe(
+        duration ? `limited · resets in ${duration}` : "",
+      );
+    }
+  });
+
+  test("supports the legacy status when there is no structured reset", () => {
+    const usage_status = "limited until 2026-12-20 00:12:00Z (weekly)";
+    expect(formatQueueUsageStatus({ used: 0, usage_status }, now)).toBe(
+      "limited · resets in 12m (weekly)",
+    );
   });
 
   test("labels each state the way native does", () => {

@@ -1,5 +1,7 @@
 use super::{BoardState, DirectorStatus};
+use crate::ticket_view::parse_rfc3339_unix;
 use serde::Deserialize;
+use std::time::{SystemTime, UNIX_EPOCH};
 
 #[derive(Debug, Clone, Default, Deserialize, PartialEq, Eq)]
 pub struct DirectorWorker {
@@ -39,6 +41,45 @@ pub struct QueueWorker {
 pub struct HarnessSlot {
     #[serde(default)]
     pub usage_status: String,
+    #[serde(default)]
+    pub limited_until: Option<String>,
+}
+
+impl HarnessSlot {
+    fn tooltip_status(&self, now: i64) -> String {
+        // Older servers may only supply the timestamp in usage_status.
+        let legacy = self
+            .usage_status
+            .strip_prefix("limited until ")
+            .and_then(|status| status.rsplit_once(" ("))
+            .and_then(|(reset, window)| Some((reset, window.strip_suffix(')')?)));
+        let reset = self
+            .limited_until
+            .as_deref()
+            .or(legacy.map(|(reset, _)| reset));
+        let Some(reset) = reset else {
+            return self.usage_status.clone();
+        };
+        let window = legacy.map_or_else(String::new, |(_, window)| format!(" ({window})"));
+        let Some(reset) = parse_rfc3339_unix(reset) else {
+            return format!("limited{window}");
+        };
+        if reset <= now {
+            return String::new();
+        }
+        let minutes = (reset - now) / 60;
+        let hours = minutes / 60;
+        // Use hours for the last two days, so e.g. 29h 3m stays precise.
+        let duration = match (hours, minutes % 60) {
+            (h, _) if h >= 48 && h % 24 > 0 => format!("{}d {}h", h / 24, h % 24),
+            (h, _) if h >= 48 => format!("{}d", h / 24),
+            (0, 0) => "<1m".to_string(),
+            (0, m) => format!("{m}m"),
+            (h, 0) => format!("{h}h"),
+            (h, m) => format!("{h}h {m}m"),
+        };
+        format!("limited · resets in {duration}{window}")
+    }
 }
 
 #[derive(Debug, Clone, Default, Deserialize, PartialEq, Eq)]
@@ -175,6 +216,13 @@ impl QueueSummary {
     }
 
     pub fn chip_tooltip(&self) -> String {
+        let now = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_or(0, |d| d.as_secs() as i64);
+        self.chip_tooltip_at(now)
+    }
+
+    pub(super) fn chip_tooltip_at(&self, now: i64) -> String {
         let mut lines = Vec::new();
         let state = if self.state.is_empty() {
             "idle"
@@ -194,8 +242,9 @@ impl QueueSummary {
             lines.push(format!("Reason: {}", self.reason));
         }
         for (id, slot) in &self.harness_slots {
-            if !slot.usage_status.is_empty() {
-                lines.push(format!("{id}: {}", slot.usage_status));
+            let status = slot.tooltip_status(now);
+            if !status.is_empty() {
+                lines.push(format!("{id}: {status}"));
             }
         }
         let dir_state = if self.director_running {

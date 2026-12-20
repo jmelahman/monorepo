@@ -41,6 +41,8 @@ How the director works comes from kanban's bundled `director` or `director-opera
 
 The work queue is the top of `Backlog` that isn't waiting on a question. Every Backlog ticket counts as approved, so the director starts them in board order, skipping any ticket with an unanswered question (`kanban files ask`) until the user answers it. A board without a `Backlog` column queues from its first column other than `Untriaged`. A board that still has a `Ready` column keeps queueing from `Ready`, and there open questions aren't consulted. `kanban queue` (`Queued N`), the Studio queue chip (`QUEUED N`) and the check-in's capacity notices all count the same queue.
 
+Hover the Studio queue chip in the web or Linux app to see the total queued and any active harness limits. Reset times are countdowns, such as `resets in 29h 3m (manual)`, and disappear once the limit expires.
+
 ## Staff agents
 
 A board can also run long-lived specialist **staff** agents beside the director, configured in `board.json`'s `director.staff`. They start, stop and resume with the director, keep their own conversations across server restarts, and are messaged with `kanban staff send <name> --board <id> --prompt "..."`. The worked examples are a **scout** that scopes queued tickets into precise worker briefs and an **SRE** that triages errors from the Errors board. See [Staff agents](/guide/staff-agents).

@@ -55,15 +55,42 @@ export function queueTone(q: QueueSummary | null | undefined): QueueTone {
   return "idle";
 }
 
+// formatQueueUsageStatus keeps warnings verbatim and shows active limits as a
+// countdown. Older servers may only supply the timestamp in usage_status.
+export function formatQueueUsageStatus(
+  slot: NonNullable<QueueSummary["harness_slots"]>[string],
+  now: number,
+): string {
+  const status = slot.usage_status ?? "";
+  const legacy = /^limited until (\S+ \S+)( \([^)]+\))$/.exec(status);
+  const reset = slot.limited_until ?? legacy?.[1].replace(" ", "T");
+  if (!reset) return status;
+  const remaining = Date.parse(reset) - now;
+  const window = legacy?.[2] ?? "";
+  if (!Number.isFinite(remaining)) return `limited${window}`;
+  if (remaining <= 0) return "";
+  const minutes = Math.floor(remaining / 60_000);
+  const hours = Math.floor(minutes / 60);
+  // Use hours for the last two days, so e.g. 29h 3m stays precise.
+  const duration =
+    hours >= 48
+      ? [`${Math.floor(hours / 24)}d`, hours % 24 ? `${hours % 24}h` : ""]
+      : hours > 0
+        ? [`${hours}h`, minutes % 60 ? `${minutes % 60}m` : ""]
+        : [minutes > 0 ? `${minutes}m` : "<1m"];
+  return `limited · resets in ${duration.filter(Boolean).join(" ")}${window}`;
+}
+
 // queueChipTitle is the chip's tooltip: the counts behind the label.
-export function queueChipTitle(q: QueueSummary | null | undefined): string {
+export function queueChipTitle(q: QueueSummary | null | undefined, now = Date.now()): string {
   if (!q) return "Work queue status";
   const reviewing = q.reviewing_workers ?? 0;
   const lines = [
-    `Queue: ${q.state || "idle"} (${q.running_workers}/${Math.max(q.slots, 1)} running, ${reviewing} reviewing, ${q.waiting_workers} waiting, ${queuedCount(q)} queued${q.queue_column ? ` in ${q.queue_column}` : ""})`,
+    `Queue: ${q.state || "idle"} (${q.running_workers}/${Math.max(q.slots, 1)} running, ${reviewing} reviewing, ${q.waiting_workers} waiting, ${queuedCount(q)} queued)`,
   ];
   for (const [id, slot] of Object.entries(q.harness_slots ?? {})) {
-    if (slot.usage_status) lines.push(`${id}: ${slot.usage_status}`);
+    const status = formatQueueUsageStatus(slot, now);
+    if (status) lines.push(`${id}: ${status}`);
   }
   if (q.reason) lines.push(`Reason: ${q.reason}`);
   if (q.stalled_session) {
