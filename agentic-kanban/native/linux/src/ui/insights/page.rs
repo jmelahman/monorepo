@@ -107,8 +107,9 @@ pub fn build_insights_page() -> InsightsWidgets {
         .hexpand(true)
         .css_classes(["insights-kpis"])
         .build();
+    // Not homogeneous: that would make every card as tall as the tallest.
     let chart_flow = gtk4::FlowBox::builder()
-        .homogeneous(true)
+        .homogeneous(false)
         .min_children_per_line(2)
         .max_children_per_line(2)
         .column_spacing(28)
@@ -167,14 +168,24 @@ pub fn build_insights_page() -> InsightsWidgets {
     }
 }
 
+/// A start-aligned label that keeps its full text: titles, values and legends.
 fn label(text: &str, classes: &[&str]) -> gtk4::Label {
     gtk4::Label::builder()
         .label(text)
         .css_classes(classes.to_vec())
         .halign(gtk4::Align::Start)
         .xalign(0.0)
-        .ellipsize(gtk4::pango::EllipsizeMode::End)
         .build()
+}
+
+/// A secondary label (caption or note) that ellipsizes when space runs out.
+/// Titles must not: their letter-spacing makes Pango under-measure them, so
+/// an ellipsizing title loses its last letters even when there is room.
+fn soft_label(text: &str, classes: &[&str]) -> gtk4::Label {
+    let label = label(text, classes);
+    label.set_ellipsize(gtk4::pango::EllipsizeMode::End);
+    label.set_hexpand(true);
+    label
 }
 
 fn kpi_card(kpi: &Kpi) -> gtk4::Box {
@@ -187,7 +198,7 @@ fn kpi_card(kpi: &Kpi) -> gtk4::Box {
         .build();
     card.append(&label(kpi.label, &["insights-kpi-label"]));
     card.append(&label(&kpi.value, &["insights-kpi-value"]));
-    card.append(&label(
+    card.append(&soft_label(
         &kpi.caption,
         &["mono", "text-dim", "insights-kpi-caption"],
     ));
@@ -217,7 +228,10 @@ fn chart_card(title: &str, note: Option<&str>) -> (gtk4::Box, gtk4::Box) {
         .build();
     head.append(&label(title, &["insights-section-label"]));
     if let Some(note) = note {
-        head.append(&label(note, &["mono", "text-dim", "insights-section-note"]));
+        head.append(&soft_label(
+            note,
+            &["mono", "text-dim", "insights-section-note"],
+        ));
     }
     card.append(&head);
     let body = gtk4::Box::builder()
