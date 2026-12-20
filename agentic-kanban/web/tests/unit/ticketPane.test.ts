@@ -4,11 +4,13 @@ import {
   type FileAttachment,
   type FileNote,
   type Job,
+  type PRDetail,
   type TaskRun,
 } from "@/api/client";
 import {
   agentAttachable,
   agentLine,
+  buildTaskRows,
   defaultTicketTab,
   formatDurationSecs,
   formatJobRows,
@@ -254,5 +256,92 @@ describe("Tasks tab formatting", () => {
       stopped_at: 1001,
     };
     expect(formatRunMeta(run, 1050)).toEqual({ meta: "passed · 1 s", tone: "passed" });
+  });
+
+  describe("buildTaskRows", () => {
+    const now = Date.parse("2026-12-16T03:00:00Z") / 1000;
+    const job: Job = {
+      id: 1,
+      name: "render stills",
+      board_id: 1,
+      ticket_id: 10,
+      session_id: 2,
+      resource: "Unreal",
+      command: "ue render",
+      dir: "",
+      state: "succeeded",
+      created_at: "2026-12-16T02:50:00Z",
+      started_at: "2026-12-16T02:50:00Z",
+      finished_at: "2026-12-16T02:50:42Z",
+    };
+    const run: TaskRun = {
+      id: 7,
+      session_id: 2,
+      task_label: "",
+      command: "go test ./...",
+      status: "running",
+      started_at: now - 90,
+    };
+    const pr = (checks: Partial<PRDetail["checks"]>): PRDetail => ({
+      additions: 0,
+      deletions: 0,
+      review_decision: "",
+      checks: { total: 0, success: 0, failure: 0, pending: 0, failing: [], ...checks },
+    });
+    const flat = (rows: ReturnType<typeof buildTaskRows>) =>
+      rows.map((r) => [r.title, r.meta, r.tone]);
+
+    test("merges jobs and task runs into one list, active first", () => {
+      expect(flat(buildTaskRows([job], [run], null, now))).toEqual([
+        ["go test ./...", "running · 1 min", "running"],
+        ["Unreal: render stills", "done · 42 s", "passed"],
+      ]);
+    });
+
+    test("falls back to Task #id for a run with no label or command", () => {
+      const bare = { ...run, command: "", status: "stopped", started_at: 0 };
+      expect(flat(buildTaskRows([], [bare], null, now))).toEqual([
+        ["Task #7", "stopped", "neutral"],
+      ]);
+    });
+
+    test("lists each failing PR check and no summary row while failures remain", () => {
+      const detail = pr({
+        total: 3,
+        success: 1,
+        failure: 2,
+        failing: [{ name: "lint" }, { name: "e2e" }],
+      });
+      expect(flat(buildTaskRows([], [], detail, now))).toEqual([
+        ["e2e", "failed", "failed"],
+        ["lint", "failed", "failed"],
+      ]);
+    });
+
+    test("summarises passing PR checks", () => {
+      expect(flat(buildTaskRows([], [], pr({ total: 4, success: 4 }), now))).toEqual([
+        ["PR checks", "passed · 4/4", "passed"],
+      ]);
+    });
+
+    test("shows a running PR checks row while checks are pending", () => {
+      const detail = pr({
+        total: 4,
+        success: 2,
+        failure: 1,
+        pending: 1,
+        failing: [{ name: "lint" }],
+      });
+      expect(flat(buildTaskRows([job], [], detail, now))).toEqual([
+        ["PR checks", "running · 2/4 passed", "running"],
+        ["Unreal: render stills", "done · 42 s", "passed"],
+        ["lint", "failed", "failed"],
+      ]);
+    });
+
+    test("adds no PR rows without checks or without PR detail", () => {
+      expect(buildTaskRows([], [], pr({}), now)).toEqual([]);
+      expect(buildTaskRows([], [], undefined, now)).toEqual([]);
+    });
   });
 });

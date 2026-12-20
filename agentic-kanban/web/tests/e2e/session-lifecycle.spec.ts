@@ -415,6 +415,142 @@ studioTest.describe("Studio ticket pane", () => {
   );
 
   studioTest(
+    "Tasks matches native: read-only rows with PR checks, no run controls or output stream",
+    async ({ page, studioBoard: { board } }) => {
+      await standInDirector(page, board.id);
+      const state = await api.boardState(board.id);
+      const doing = state.columns.find((c) => c.name === "Doing") ?? state.columns[0];
+      const withPr = await api.createTicket(board.id, {
+        column_id: doing.id,
+        title: "Ticket with a PR",
+      });
+      const noPr = await api.createTicket(board.id, {
+        column_id: doing.id,
+        title: "Ticket without a PR",
+      });
+      const now = Math.floor(Date.now() / 1000);
+
+      const session = (id: number, ticketId: number, extra: object = {}) => ({
+        id,
+        ticket_id: ticketId,
+        worktree_path: `/tmp/wt/${id}`,
+        branch_name: `kanban/${id}`,
+        status: "idle",
+        activity: "exited",
+        harness: "claude",
+        ...extra,
+      });
+      await page.route(`**/api/boards/${board.id}/state`, async (route) => {
+        const res = await route.fetch();
+        const data = (await res.json()) as { sessions: unknown[] };
+        data.sessions = [session(808, withPr.id, { pr_number: 42 }), session(809, noPr.id)];
+        return route.fulfill({ json: data });
+      });
+      await page.route("**/api/jobs?ticket_id=*", (route) =>
+        route.fulfill({
+          json: [
+            {
+              id: 77,
+              name: "render coast stills",
+              board_id: board.id,
+              ticket_id: withPr.id,
+              session_id: 0,
+              resource: "Unreal",
+              command: "ue render",
+              dir: "",
+              state: "succeeded",
+              created_at: "2026-12-16T05:20:00Z",
+              started_at: "2026-12-16T05:20:00Z",
+              finished_at: "2026-12-16T05:20:42Z",
+            },
+          ],
+        }),
+      );
+      await page.route(/\/api\/sessions\/80[89]\/task-runs$/, (route) =>
+        route.fulfill({
+          json: [
+            {
+              id: 5,
+              session_id: 808,
+              task_label: "go test",
+              command: "go test ./...",
+              status: "exited",
+              exit_code: 1,
+              started_at: now - 300,
+              stopped_at: now - 210,
+            },
+          ],
+        }),
+      );
+      await page.route("**/api/sessions/808/pr-detail", (route) =>
+        route.fulfill({
+          json: {
+            additions: 1,
+            deletions: 1,
+            review_decision: "",
+            checks: { total: 4, success: 2, failure: 1, pending: 1, failing: [{ name: "lint" }] },
+          },
+        }),
+      );
+
+      const prDetailRequests: string[] = [];
+      const removedRequests: string[] = [];
+      page.on("request", (req) => {
+        const url = new URL(req.url());
+        if (/^\/api\/sessions\/\d+\/pr-detail$/.test(url.pathname)) {
+          prDetailRequests.push(url.pathname);
+        }
+        if (
+          /^\/api\/sessions\/\d+\/(discover-tasks|ports)$/.test(url.pathname) ||
+          /^\/api\/task-runs\//.test(url.pathname) ||
+          (req.method() === "POST" && url.pathname.endsWith("/task-runs"))
+        ) {
+          removedRequests.push(`${req.method()} ${url.pathname}`);
+        }
+      });
+
+      const studio = new StudioPage(page);
+      await studio.goto(board.id);
+      const ticketPane = page.locator("[data-session-view]");
+      const tasksTab = ticketPane
+        .getByRole("navigation", { name: "Ticket views" })
+        .getByRole("button", { name: "Tasks" });
+
+      // Ticket without a PR: jobs and runs, but no pr-detail request.
+      await studio.overview.getByRole("button", { name: /Ticket without a PR/ }).click();
+      await tasksTab.click();
+      await expect(ticketPane.getByText("go test")).toBeVisible();
+      await expect(ticketPane.getByText("failed · 1 min")).toBeVisible();
+      await expect(ticketPane.getByText("PR checks")).toHaveCount(0);
+      expect(prDetailRequests).toEqual([]);
+
+      // Ticket with a PR: one flat list, running PR checks first, like native.
+      await studio.overview.getByRole("button", { name: /Ticket with a PR/ }).click();
+      await tasksTab.click();
+      const rows = ticketPane.locator("[data-tasks-list] > li");
+      await expect(rows).toHaveText([
+        /^PR checks\s*running · 2\/4 passed$/,
+        /^go test\s*failed · 1 min$/,
+        /^Unreal: render coast stills\s*done · 42 s$/,
+        /^lint\s*failed$/,
+      ]);
+      expect(prDetailRequests).toContain("/api/sessions/808/pr-detail");
+
+      // Read-only: no section headings, run/stop/output/copy controls, or
+      // detected tasks and port links.
+      for (const gone of ["Jobs", "Runs", "Detected tasks"]) {
+        await expect(ticketPane.getByRole("heading", { name: gone, exact: true })).toHaveCount(0);
+      }
+      for (const name of ["run", "stop", "output", "hide"]) {
+        await expect(ticketPane.getByRole("button", { name, exact: true })).toHaveCount(0);
+      }
+      await expect(ticketPane.getByTitle("copy output")).toHaveCount(0);
+      await expect(ticketPane.locator("[data-tasks-list] a")).toHaveCount(0);
+      expect(removedRequests).toEqual([]);
+    },
+  );
+
+  studioTest(
     "a running worker opens on Agent and attaches with ?attach=existing",
     async ({ page, studioBoard: { board } }) => {
       await standInDirector(page, board.id);

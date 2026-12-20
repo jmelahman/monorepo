@@ -61,21 +61,6 @@ export type PRDetail = {
   checks: PRChecks;
 };
 
-export type DiscoveredTask = {
-  label: string;
-  command: string;
-  args: string[];
-  cwd: string;
-  env: Record<string, string>;
-  container_port?: number;
-  has_port: boolean;
-};
-
-export type DiscoverTasksResult = {
-  tasks: DiscoveredTask[];
-  warnings: string[];
-};
-
 export type TaskRun = {
   id: number;
   session_id: number;
@@ -85,15 +70,6 @@ export type TaskRun = {
   exit_code?: number;
   started_at: number;
   stopped_at?: number;
-};
-
-export type PortAllocation = {
-  id: number;
-  session_id: number;
-  label: string;
-  container_port: number;
-  host_port: number;
-  proxy_active: boolean;
 };
 
 export const sessionsApi = {
@@ -107,23 +83,7 @@ export const sessionsApi = {
   restartSession: (id: number) =>
     request<Session>(`/api/sessions/${id}/restart`, { method: "POST" }),
 
-  discoverTasks: (sessionId: number) =>
-    request<DiscoverTasksResult>(`/api/sessions/${sessionId}/discover-tasks`),
   listTaskRuns: (sessionId: number) => request<TaskRun[]>(`/api/sessions/${sessionId}/task-runs`),
-  startTaskRun: (sessionId: number, label: string) =>
-    request<TaskRun>(`/api/sessions/${sessionId}/task-runs`, {
-      method: "POST",
-      body: JSON.stringify({ label }),
-    }),
-  stopTaskRun: (id: number) => request<void>(`/api/task-runs/${id}`, { method: "DELETE" }),
 
   prDetail: (sessionId: number) => request<PRDetail>(`/api/sessions/${sessionId}/pr-detail`),
-
-  listPorts: (sessionId: number) => request<PortAllocation[]>(`/api/sessions/${sessionId}/ports`),
-  createPort: (sessionId: number, input: { label: string; container_port: number }) =>
-    request<PortAllocation[]>(`/api/sessions/${sessionId}/ports`, {
-      method: "POST",
-      body: JSON.stringify(input),
-    }),
-  deletePort: (id: number) => request<void>(`/api/ports/${id}`, { method: "DELETE" }),
 };

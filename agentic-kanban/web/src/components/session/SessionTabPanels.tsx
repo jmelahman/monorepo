@@ -145,14 +145,7 @@ export function SessionTabPanels({
             </div>
           </div>
         ))}
-      {tab === "tasks" && (
-        <TasksPanel
-          ticketId={ticketId}
-          session={session}
-          boardId={boardId}
-          studioMode={studioMode}
-        />
-      )}
+      {tab === "tasks" && <TasksPanel ticketId={ticketId} session={session} />}
       {tab === "plans" && session && <PlansPanel session={session} />}
       {tab === "info" && (
         <InfoPanel

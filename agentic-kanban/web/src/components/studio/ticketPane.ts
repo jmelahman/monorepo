@@ -1,4 +1,4 @@
-import type { FileAttachment, FileNote, Job, Session, TaskRun } from "@/api/client";
+import type { FileAttachment, FileNote, Job, PRDetail, Session, TaskRun } from "@/api/client";
 
 const LIVE_SESSION_STATUSES: ReadonlySet<string> = new Set([
   "working",
@@ -428,4 +428,94 @@ export function formatRunMeta(run: TaskRun, nowSecs: number): { meta: string; to
     };
   }
   return { meta: stateLabel, tone };
+}
+
+export type TaskRow = {
+  key: string;
+  title: string;
+  meta: string;
+  tone: TaskTone;
+  sortBucket: number;
+  sortTs: number;
+};
+
+function toSecs(ts: number): number {
+  return ts > 1e12 ? Math.floor(ts / 1000) : ts;
+}
+
+/**
+ * Combines a ticket's jobs, session task runs, and PR checks into one flat
+ * list, active items first, then newest finished. Mirrors native
+ * `build_task_rows` (native/linux/src/ticket_view.rs).
+ */
+export function buildTaskRows(
+  jobs: readonly Job[],
+  runs: readonly TaskRun[],
+  prDetail: PRDetail | null | undefined,
+  nowSecs: number,
+): TaskRow[] {
+  const rows: TaskRow[] = formatJobRows(jobs, nowSecs).map((r) => ({
+    key: `job-${r.id}`,
+    title: r.title,
+    meta: r.meta,
+    tone: r.tone,
+    sortBucket: r.sortBucket,
+    sortTs: r.sortTs,
+  }));
+
+  for (const run of runs) {
+    const { meta, tone } = formatRunMeta(run, nowSecs);
+    const title = run.task_label.trim() || run.command.trim() || `Task #${run.id}`;
+    const stopped = run.stopped_at != null ? toSecs(run.stopped_at) : null;
+    rows.push({
+      key: `run-${run.id}`,
+      title,
+      meta,
+      tone,
+      sortBucket: run.status === "running" ? 0 : 2,
+      sortTs: stopped ?? toSecs(run.started_at),
+    });
+  }
+
+  const c = prDetail?.checks;
+  if (c && c.total > 0) {
+    for (const [i, failing] of (c.failing ?? []).entries()) {
+      rows.push({
+        key: `check-${i}-${failing.name}`,
+        title: failing.name,
+        meta: "failed",
+        tone: "failed",
+        sortBucket: 2,
+        sortTs: 0,
+      });
+    }
+    if (c.failure === 0 && c.pending === 0) {
+      rows.push({
+        key: "pr-checks",
+        title: "PR checks",
+        meta: `passed · ${c.success}/${c.total}`,
+        tone: "passed",
+        sortBucket: 2,
+        sortTs: 0,
+      });
+    } else if (c.pending > 0) {
+      rows.push({
+        key: "pr-checks",
+        title: "PR checks",
+        meta: `running · ${c.success}/${c.total} passed`,
+        tone: "running",
+        sortBucket: 0,
+        sortTs: nowSecs,
+      });
+    }
+  }
+
+  // Native compares titles bytewise (Rust `str::cmp`), not by locale.
+  rows.sort(
+    (a, b) =>
+      a.sortBucket - b.sortBucket ||
+      b.sortTs - a.sortTs ||
+      (a.title < b.title ? -1 : a.title > b.title ? 1 : 0),
+  );
+  return rows;
 }

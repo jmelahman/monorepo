@@ -33,14 +33,11 @@ export { PUSH_EVENTS } from "./push";
 export type { PushEvent } from "./push";
 export type { PlanMeta, SessionDiff, SessionFile, SessionFileDiff } from "./sessionFiles";
 export type {
-  DiscoveredTask,
-  DiscoverTasksResult,
   PRCheckEntry,
   PRChecks,
   PRDetail,
   PRReviewDecision,
   PRState,
-  PortAllocation,
   Session,
   SessionSummary,
   TaskRun,
