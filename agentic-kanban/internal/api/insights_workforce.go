@@ -249,7 +249,7 @@ func (h *handlers) aggregateSpend(ctx context.Context, resp *InsightsResponse, n
 	} else if bin, err := harness.ResolveBinary("opencode"); err == nil {
 		opencodePlan = usage.RunOpencodeStats(ctx, bin, now, days)
 	}
-	opencodePlan = usage.OverlayOpencodeScreen(opencodePlan, h.opencodeScreenPlan(home, nil, now))
+	opencodePlan = usage.MergePlans(opencodePlan, h.opencodeScreenPlan(home, nil, now), now)
 	agyPlan, _ := usage.ReadAgyDBs(usage.AgyConversationsDir(home), now, days)
 	claudePlan := h.claudePlan(home, nil, now)
 	// Codex's rate_limits snapshot is the same reading /api/usage shows; its

@@ -134,69 +134,8 @@ func ParseClaudeCache(raw []byte) (*PlanUsage, int64) {
 	if out.WeeklyPercent == nil && out.SessionPercent == nil {
 		return nil, 0
 	}
-	out.initClaudeAsOf()
+	out.initWindows()
 	return out, fetched
-}
-
-// initClaudeAsOf fills timestamps from a snapshot with only a plan-level
-// timestamp (Claude's JSON, or an older Kanban screen cache).
-func (p *PlanUsage) initClaudeAsOf() {
-	if p.WeeklyAsOf != nil || p.SessionAsOf != nil {
-		return
-	}
-	if p.WeeklyPercent != nil && p.WeeklyAsOf == nil {
-		p.WeeklyAsOf = copyTimePtr(p.LastSeenAt)
-	}
-	if p.SessionPercent != nil && p.SessionAsOf == nil {
-		p.SessionAsOf = copyTimePtr(p.LastSeenAt)
-	}
-}
-
-// MergeClaudePlans overlays newer screen readings onto stale JSON readings,
-// without replacing a limit with one from an older reset window.
-func MergeClaudePlans(cache, screen *PlanUsage) *PlanUsage {
-	if cache == nil {
-		return screen
-	}
-	if screen == nil {
-		return cache
-	}
-	out := *cache
-	weekly := preferClaudeScreen(cache.WeeklyPercent, cache.WeeklyAsOf, cache.WeeklyResetsAt,
-		screen.WeeklyPercent, screen.WeeklyAsOf, screen.WeeklyResetsAt)
-	session := preferClaudeScreen(cache.SessionPercent, cache.SessionAsOf, cache.SessionResetsAt,
-		screen.SessionPercent, screen.SessionAsOf, screen.SessionResetsAt)
-	if !weekly && !session {
-		return cache
-	}
-	if weekly {
-		out.WeeklyPercent, out.WeeklyAsOf = screen.WeeklyPercent, screen.WeeklyAsOf
-		out.WeeklyResetsAt, out.WeeklyResetText = screen.WeeklyResetsAt, screen.WeeklyResetText
-	}
-	if session {
-		out.SessionPercent, out.SessionAsOf = screen.SessionPercent, screen.SessionAsOf
-		out.SessionResetsAt, out.SessionResetText = screen.SessionResetsAt, screen.SessionResetText
-	}
-	out.Source = "claude-screen"
-	if (!weekly && out.WeeklyPercent != nil) || (!session && out.SessionPercent != nil) {
-		out.Source = "claude-mixed"
-	}
-	out.LastSeenAt = out.WeeklyAsOf
-	if out.LastSeenAt == nil || (out.SessionAsOf != nil && out.SessionAsOf.After(*out.LastSeenAt)) {
-		out.LastSeenAt = out.SessionAsOf
-	}
-	return &out
-}
-
-func preferClaudeScreen(cachePercent *float64, cacheAsOf, cacheReset *time.Time, screenPercent *float64, screenAsOf, screenReset *time.Time) bool {
-	if screenPercent == nil {
-		return false
-	}
-	if cachePercent == nil {
-		return true
-	}
-	return screenAsOf != nil && (cacheAsOf == nil || screenAsOf.After(*cacheAsOf)) &&
-		(cacheReset == nil || screenReset == nil || !screenReset.Before(*cacheReset))
 }
 
 var claudeLimitLine = regexp.MustCompile(
@@ -266,15 +205,14 @@ func MergeClaudeScreenTracked(base *PlanUsage, limits []ClaudeLimit, now time.Ti
 	if out == nil {
 		out = &PlanUsage{}
 	}
-	out.initClaudeAsOf()
+	out.initWindows()
 	changed := false
 	for _, lim := range limits {
-		switch lim.Kind {
-		case "weekly":
-			changed = updateClaudeScreenLimit(lim, now, &out.WeeklyPercent, &out.WeeklyAsOf, &out.WeeklyResetsAt, &out.WeeklyResetText) || changed
-		case "session":
-			changed = updateClaudeScreenLimit(lim, now, &out.SessionPercent, &out.SessionAsOf, &out.SessionResetsAt, &out.SessionResetText) || changed
+		if lim.Kind != "weekly" && lim.Kind != "session" {
+			continue
 		}
+		next := Window{Percent: &lim.Percent, AsOf: new(now.UTC()), ResetsAt: lim.ResetsAt, ResetText: lim.ResetText, Source: "claude-screen"}
+		changed = out.observe(lim.Kind, next) || changed
 	}
 	if changed {
 		out.Source = "claude-screen"
@@ -284,33 +222,6 @@ func MergeClaudeScreenTracked(base *PlanUsage, limits []ClaudeLimit, now time.Ti
 		}
 	}
 	return out, changed
-}
-
-func updateClaudeScreenLimit(lim ClaudeLimit, now time.Time, percent **float64, asOf, resetAt **time.Time, resetText *string) bool {
-	if (*asOf != nil && now.Before(**asOf)) ||
-		(*resetAt != nil && lim.ResetsAt != nil && lim.ResetsAt.Before(**resetAt)) {
-		return false
-	}
-	percentChanged := *percent == nil || **percent != lim.Percent
-	textChanged := lim.ResetText != "" && *resetText != lim.ResetText
-	resetChanged := lim.ResetsAt != nil && (*resetAt == nil || !lim.ResetsAt.Equal(**resetAt))
-	// A static countdown line resolves to a later absolute reset on each
-	// poll. That does not make the unchanged line a new observation.
-	if !percentChanged && !textChanged && *resetAt != nil && inDurationRe.MatchString(lim.ResetText) {
-		return false
-	}
-	if !percentChanged && !textChanged && !resetChanged {
-		return false
-	}
-	p, t := lim.Percent, now.UTC()
-	*percent, *asOf = &p, &t
-	if lim.ResetText != "" {
-		*resetText = lim.ResetText
-	}
-	if lim.ResetsAt != nil {
-		*resetAt = copyTimePtr(lim.ResetsAt)
-	}
-	return true
 }
 
 var (

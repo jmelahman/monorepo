@@ -329,6 +329,16 @@ Summarizes whether the board's work queue is `"running"`, `"stalled"`, or `"idle
 Returns per-harness running workers vs caps plus local plan usage:
 `{ "generated_at", "harnesses": [{ "id", "label", "used", "limit", "plan" }], "workers": [{ "session_id", "board_id", "project", "ticket_id", "slug", "title", "harness", "activity", "idle_seconds", "running_seconds", "last_output_at" }] }`. `used` counts running worker agents across all boards and `limit` is the sum of `director.harness_limits` values for that harness across boards (omitted when no board caps it). Every registered harness appears. `plan` is present when kanban can read local usage without network calls: Claude Code's cached weekly/session percentages and resets (or a last-seen value parsed from worker screens and cached under the data dir), OpenCode's 7-day cost and tokens from its local SQLite database (or from `opencode stats --days 7 --json` when that database is unreadable) plus session/weekly/monthly percentages parsed from the `1h`/`7d`/`30d` footer on running worker screens and cached under the data dir, Antigravity's 7-day tokens plus the fullest recent conversation's context-window percentage, read from its local conversation databases, or Codex's session (5-hour) and weekly percentages and resets from the newest `rate_limits` snapshot in its recent rollout files. Each plan carries `source` and `last_seen_at`. See [Header usage](/guide/usage).
 
+For all harnesses, each reported window (`session`, `weekly`, `monthly`)
+has `*_percent` and `*_source`, with optional `*_resets_at`, `*_reset_text`
+and `*_as_of`. At or after a known reset the entire window is omitted.
+`*_stale: true` means the observation time is unknown, or it is more than
+30 minutes before `generated_at` and a worker of this harness has run since
+then. A running or reviewing worker counts, as does a recorded stop after
+the observation. `plan.stale` is true if any window is stale; use the
+individual flags for the dials. False flags are omitted. Rolling cost and
+token totals are independent of these flags.
+
 For Claude Code, `weekly_as_of` and `session_as_of` are optional RFC 3339 timestamps
 for each limit's reading; compare them with `generated_at` to get its age.
 `last_seen_at` is the newest timestamp among the returned Claude limits.
@@ -341,8 +351,37 @@ For OpenCode, `session_as_of`, `weekly_as_of` and `monthly_as_of` time each
 window's reading. A window whose limit OpenCode reported as reached ("usage
 limit reached (weekly, resets in …)", read from worker screens or OpenCode's
 log) is `100` with `*_resets_at` and `*_reset_text` (for example
-`"in 23h 34m"`) until that reset passes. `monthly_resets_at`,
-`monthly_reset_text` and `monthly_as_of` are only set in that case.
+`"in 23h 34m"`) until that reset passes. Footer observations use
+`opencode-screen`; timestamped reached messages use `opencode-log`.
+
+#### Freshness source investigation
+
+These are passive readings, not a live balance check. The following alternatives
+were assessed from local readers and packaged CLI code, without trying provider
+requests or inspecting credentials:
+
+- **Claude Code (2.1.345):** `cachedUsageUtilization.fetchedAtMs` dates the
+  snapshot, not the last model call. Transcript token counts cannot determine
+  account-wide quota. The CLI contains unified rate-limit response header
+  handling and `rate_limit_event`, but no reliable persisted header feed was
+  established. An opt-in status-line recorder could capture reported window
+  percentages and resets when available without Kanban handling credentials;
+  it would need CLI configuration and would not force a refresh. The CLI's
+  usage menu references `/api/oauth/usage`: a fresh fetch needs an
+  authenticated provider request. No offline refresh command was verified.
+- **OpenCode (2.5.0):** local session totals and `stats` are not subscription
+  allowances. The CLI's experimental `/api/experimental/usage/limits` route
+  exposes Go rolling, weekly and monthly meters (percent, limited, reset).
+  Even via a local server its implementation resolves the active account and
+  fetches remote data, including `/zen/go/v1/usage`. It is not a passive DB
+  lookup, nor can Kanban assume workers expose a server.
+- **Codex:** timestamped rollout `token_count.rate_limits` events already
+  carry provider snapshots from model calls. No additional access is needed;
+  an idle rollout cannot confirm a new balance after reset.
+- **Antigravity:** the local generation context pair measures conversation
+  occupancy, not subscription allowance. Its timestamp is the modification
+  time of the selected conversation DB, not the newest unrelated DB. No
+  authoritative local account quota feed was identified.
 
 ### `POST /api/friction`
 

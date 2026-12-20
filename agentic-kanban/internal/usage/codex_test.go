@@ -62,7 +62,7 @@ func TestReadCodexRolloutsNewestFilesOnly(t *testing.T) {
 	ClearCache()
 	now := time.Date(2026, 12, 18, 17, 0, 0, 0, time.UTC)
 	sessions := filepath.Join(t.TempDir(), "sessions")
-	sr, wr := now.Add(time.Hour), now.Add(72*time.Hour)
+	sr, wr := now.Add(time.Second), now.Add(72*time.Hour)
 
 	// The newest snapshot lives in yesterday's directory: a long session.
 	writeCodexRollout(t, sessions, "2026/12/17", "rollout-a.jsonl",
@@ -79,11 +79,10 @@ func TestReadCodexRolloutsNewestFilesOnly(t *testing.T) {
 		t.Fatalf("plan = %+v", p)
 	}
 
-	// Once the session window's reset passes, it reads as a fresh 0% window.
-	ClearCache()
-	later := sr.Add(time.Minute)
+	// Even a hit on the read memo must omit a window at its reset.
+	later := sr
 	p = ReadCodexRollouts(sessions, later)
-	if p == nil || *p.SessionPercent != 0 || p.SessionResetsAt != nil || *p.WeeklyPercent != 20 {
+	if p == nil || p.SessionPercent != nil || p.SessionResetsAt != nil || *p.WeeklyPercent != 20 {
 		t.Fatalf("expired plan = %+v", p)
 	}
 }

@@ -99,6 +99,9 @@ func TestReadAgyDBsSumsTokensAndContextPercent(t *testing.T) {
 	}
 	writeAgyConversation(t, dir, "recent.db", now.Add(-time.Hour), recent...)
 
+	// A newer conversation contributes to last_seen_at, not the fullest window's time.
+	writeAgyConversation(t, dir, "newer.db", now, agyGenBlob(nil, pbInts(1, 100, 4, 512000)))
+
 	// An old conversation outside the window contributes nothing.
 	oldBlob := agyGenBlob(pbInts(1, 1533, 2, 999, 10, 999), pbInts(1, 400000, 4, 512000))
 	writeAgyConversation(t, dir, "old.db", now.Add(-8*24*time.Hour), oldBlob)
@@ -136,8 +139,11 @@ func TestReadAgyDBsSumsTokensAndContextPercent(t *testing.T) {
 	if plan.WeeklyPercent != nil {
 		t.Errorf("weekly percent = %v, want nil", plan.WeeklyPercent)
 	}
-	if plan.LastSeenAt == nil || !plan.LastSeenAt.Equal(now.Add(-time.Hour)) {
+	if plan.LastSeenAt == nil || !plan.LastSeenAt.Equal(now) {
 		t.Errorf("last seen = %v", plan.LastSeenAt)
+	}
+	if plan.SessionAsOf == nil || !plan.SessionAsOf.Equal(now.Add(-time.Hour)) {
+		t.Errorf("session as of = %v", plan.SessionAsOf)
 	}
 	if plan.CostUSD != nil {
 		t.Errorf("cost = %v, want nil", plan.CostUSD)

@@ -235,6 +235,20 @@ function usage(over: Partial<UsageResponse> = {}): UsageResponse {
 }
 
 describe("header usage helpers", () => {
+  test("marks only the stale window and follows the headline", () => {
+    const u = usage();
+    const h = u.harnesses[0];
+    h.plan!.session_stale = true;
+    h.plan!.session_as_of = "2026-12-16T18:00:00Z";
+    expect(harnessUsageChip(h)).toContain("stale 99% 5h");
+    expect(usageCompactSummary(u)).toContain("Claude stale 99% 5h");
+    expect(usageHarnessTooltip(h)).toContain("99% · stale · as of");
+    expect(harnessUsageWarning(h)).toBe(false);
+    h.plan!.session_percent = 20;
+    expect(harnessUsageChip(h)).toBe("Claude 0/0 · 92.5% wk");
+    expect(usageHarnessTooltip(h)).toContain("20% · stale");
+  });
+
   test("formats per-harness chips and warnings", () => {
     const u = usage();
     expect(harnessUsageChip(u.harnesses[0])).toBe("Claude 0/0 · 99% 5h");

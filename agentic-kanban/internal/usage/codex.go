@@ -53,7 +53,7 @@ type codexRateLimits struct {
 // (weekly) window the weekly percent. Discovery is bounded: only the newest
 // codexRolloutDayDirs day directories are listed and only the tail of the
 // newest codexRolloutFiles rollouts is read. A window whose reset time has
-// passed reads as 0%. It returns nil when no snapshot carries either window.
+// passed is omitted. It returns nil when no snapshot carries either window.
 func ReadCodexRollouts(sessionsDir string, now time.Time) *PlanUsage {
 	if sessionsDir == "" {
 		return nil
@@ -62,7 +62,7 @@ func ReadCodexRollouts(sessionsDir string, now time.Time) *PlanUsage {
 	if entry, ok := codexCache[sessionsDir]; ok && now.Before(entry.expires) {
 		plan := clonePlan(entry.plan)
 		usageCacheMu.Unlock()
-		return plan
+		return MergePlans(plan, nil, now)
 	}
 	usageCacheMu.Unlock()
 
@@ -80,11 +80,11 @@ func ReadCodexRollouts(sessionsDir string, now time.Time) *PlanUsage {
 		cacheNil(codexCache, sessionsDir, now)
 		return nil
 	}
-	expireCodexWindows(best, now)
+
 	usageCacheMu.Lock()
 	codexCache[sessionsDir] = cachedPlan{plan: clonePlan(best), expires: now.Add(cacheTTL)}
 	usageCacheMu.Unlock()
-	return best
+	return MergePlans(best, nil, now)
 }
 
 // newestCodexRollouts lists the rollout files in the newest day directories
@@ -247,21 +247,4 @@ func codexWindow(w *codexRateWindow, at time.Time) (*float64, *time.Time) {
 		reset = &t
 	}
 	return &p, reset
-}
-
-// expireCodexWindows zeroes a window whose reset time has passed since the
-// snapshot was written: Codex has started a fresh window that no rollout has
-// reported on yet.
-func expireCodexWindows(p *PlanUsage, now time.Time) {
-	zero := 0.0
-	if p.SessionResetsAt != nil && !now.Before(*p.SessionResetsAt) {
-		v := zero
-		p.SessionPercent = &v
-		p.SessionResetsAt = nil
-	}
-	if p.WeeklyResetsAt != nil && !now.Before(*p.WeeklyResetsAt) {
-		v := zero
-		p.WeeklyPercent = &v
-		p.WeeklyResetsAt = nil
-	}
 }

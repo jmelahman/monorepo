@@ -8,7 +8,7 @@ The **agent status** chip in the native and web Studio header (for example
 - **Harnesses:** each harness's running workers vs its `director.harness_limits`
   cap, summed across project boards. A harness with no configured cap shows
   just its running count. Plan usage appears beside the cap where kanban can
-  read it locally; figures past 80% are shown in the warning color.
+  read it locally; current figures past 80% are shown in the warning color.
 - **Running workers:** grouped by harness, with each worker's ticket title,
   project, activity (`working`, `waiting` or `prompt-blocked`) and duration.
   Click a worker to open its ticket in the Studio ticket view (or the Board's
@@ -44,7 +44,16 @@ Kanban reads only local files and processes no network requests for usage.
 The web chip polls while the tab is visible, and the native Studio polls even
 when there is no director board. Polling does not force Claude to fetch from
 its provider. When neither the local cache nor a worker screen changes, the
-last observed figures stay visible with their observation times in the tooltip.
+last observed figures stay visible **until their reset**. At the reset the
+window disappears rather than reporting 0% or carrying the old percentage
+forward. If no percentage remains, the ring falls back to worker slots.
+
+A reading is **stale** if it is more than 30 minutes old and a worker of
+that harness has been active since the observation. Readings without a
+known observation time are also marked stale. The header labels a stale
+headline instead of giving it the high-usage warning, and the native ring
+dims. Hover for each window's status and observation time. A new session
+reading does not make a weekly reading current.
 
 ### Workers vs caps
 
@@ -166,7 +175,5 @@ timestamp. Snapshots with neither window, which Codex also writes for other
 limit ids, are skipped.
 
 To keep polling cheap, kanban lists only the two newest day directories and
-reads the last 1 MiB of the six most recently modified rollouts. A window
-whose reset time has passed since the snapshot reads as 0%, since Codex has
-started a fresh window that no rollout has reported yet. With no snapshot
-found, `codex` shows running workers vs its cap only.
+reads the last 1 MiB of the six most recently modified rollouts. With no
+unexpired window, `codex` shows running workers vs its cap only.

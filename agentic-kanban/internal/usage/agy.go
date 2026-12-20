@@ -61,6 +61,7 @@ func ReadAgyDBs(dir string, now time.Time, days int) (*PlanUsage, error) {
 	var tok Tokens
 	var lastSeen time.Time
 	var ctxPct *float64
+	var ctxAt *time.Time
 	scanned := 0
 	for _, e := range entries {
 		if e.IsDir() || filepath.Ext(e.Name()) != ".db" {
@@ -114,6 +115,7 @@ func ReadAgyDBs(dir string, now time.Time, days int) (*PlanUsage, error) {
 		if haveCtx && (ctxPct == nil || convoCtxPct > *ctxPct) {
 			p := convoCtxPct
 			ctxPct = &p
+			ctxAt = new(fi.ModTime().UTC())
 		}
 	}
 	if scanned == 0 {
@@ -134,7 +136,7 @@ func ReadAgyDBs(dir string, now time.Time, days int) (*PlanUsage, error) {
 	// The plan's session percentage is the fullest recent conversation's
 	// context window: Antigravity compacts a conversation near the limit,
 	// so this shows a worker about to lose its context before it stalls.
-	plan.SessionPercent = ctxPct
+	plan.setWindow("session", Window{Percent: ctxPct, AsOf: ctxAt, Source: plan.Source})
 	usageCacheMu.Lock()
 	agyCache[cacheKey] = cachedPlan{plan: clonePlan(plan), expires: now.Add(cacheTTL)}
 	usageCacheMu.Unlock()

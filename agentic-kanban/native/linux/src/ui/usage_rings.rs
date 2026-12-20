@@ -138,7 +138,9 @@ fn sync_ring_logo(item: &RingItem) {
 }
 
 fn update_ring_item(item: &RingItem, ring: &HarnessRing) {
-    let warning = ring.fraction > 0.8 && !ring.dimmed;
+    let warning = ring.fraction > 0.8 && !ring.dimmed && !ring.stale;
+    item.container
+        .set_opacity(if ring.stale { 0.5 } else { 1.0 });
     sync_ring_logo(item);
     let fill = item.drawing.color();
     item.visual.set(RingVisual {

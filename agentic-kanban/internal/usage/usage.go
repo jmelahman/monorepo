@@ -105,7 +105,7 @@ func WriteClaudeScreenCache(path string, plan *PlanUsage) error {
 func ReadClaudeScreenCache(path string) *PlanUsage {
 	plan := readScreenCache(path, "claude-screen")
 	if plan != nil {
-		plan.initClaudeAsOf()
+		plan.initWindows()
 	}
 	return plan
 }

@@ -727,6 +727,15 @@ is internal and kept out of the published `docs/` site.
   through `internal/vtscreen` at the PTY's tracked size (`AgentScreenSize`).
   Initialize and recover that size (120x40 default) rather than assuming zero.
 
+### Usage resets expire even on a cache hit
+
+- Apply the shared window rules at response time, including on a memo hit.
+  An expired quota is unknown, not 0%. Keep the raw screen observation for
+  deduplication: otherwise a frozen countdown becomes new on the next poll.
+- Never date a window from an unrelated total, file or worker. A newer
+  Antigravity conversation can update token totals without updating the
+  fullest conversation. Use relative reset times in endpoint fixtures.
+
 ### Claude usage freshness belongs to each limit
 
 - Compare the response time with Claude's `fetchedAtMs`, not the file mtime

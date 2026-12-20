@@ -569,14 +569,14 @@ func TestMergeOpencodeLimitReachedOutranksStaleFooter(t *testing.T) {
 	if *other.WeeklyPercent != 100 {
 		t.Fatalf("footer overrode a reached limit: weekly %v", *other.WeeklyPercent)
 	}
-	if active := ActiveOpencodePlan(other, now.Add(time.Hour)); active.ReachedSeen != nil || *active.WeeklyPercent != 100 {
+	if active := MergePlans(other, nil, now.Add(time.Hour)); active.ReachedSeen != nil || *active.WeeklyPercent != 100 {
 		t.Fatalf("active plan before reset = %+v", active)
 	}
 
 	// After the reset the reading no longer stands, a fresh footer replaces
 	// it, and the idle screen still showing the old message can't revive it.
 	afterReset := wantReset.Add(time.Minute)
-	active := ActiveOpencodePlan(other, afterReset)
+	active := MergePlans(other, nil, afterReset)
 	if active.WeeklyPercent != nil || active.WeeklyResetsAt != nil || *active.SessionPercent != 15 {
 		t.Fatalf("active plan after reset = %+v, want weekly cleared", active)
 	}

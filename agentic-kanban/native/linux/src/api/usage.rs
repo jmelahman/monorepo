@@ -32,6 +32,8 @@ pub struct PlanUsage {
     #[serde(default)]
     pub weekly_as_of: Option<String>,
     #[serde(default)]
+    pub weekly_stale: bool,
+    #[serde(default)]
     pub session_percent: Option<f64>,
     #[serde(default)]
     pub session_resets_at: Option<String>,
@@ -40,6 +42,8 @@ pub struct PlanUsage {
     #[serde(default)]
     pub session_as_of: Option<String>,
     #[serde(default)]
+    pub session_stale: bool,
+    #[serde(default)]
     pub monthly_percent: Option<f64>,
     #[serde(default)]
     pub monthly_resets_at: Option<String>,
@@ -47,6 +51,8 @@ pub struct PlanUsage {
     pub monthly_reset_text: Option<String>,
     #[serde(default)]
     pub monthly_as_of: Option<String>,
+    #[serde(default)]
+    pub monthly_stale: bool,
     #[serde(default)]
     pub window_days: Option<i64>,
     #[serde(default)]
@@ -214,12 +220,18 @@ impl Window {
 }
 
 impl HarnessUsage {
+    pub fn headline_stale(&self) -> bool {
+        let Some(plan) = &self.plan else { return false };
+        match self.plan_window() {
+            Some(Window::Session) => plan.session_stale,
+            Some(Window::Weekly) => plan.weekly_stale,
+            Some(Window::Monthly) => plan.monthly_stale,
+            None => false,
+        }
+    }
+
     pub fn warning(&self) -> bool {
-        self.plan.as_ref().is_some_and(|p| {
-            p.weekly_percent.is_some_and(|v| v > 80.0)
-                || p.session_percent.is_some_and(|v| v > 80.0)
-                || p.monthly_percent.is_some_and(|v| v > 80.0)
-        })
+        !self.headline_stale() && self.plan_percent().is_some_and(|v| v > 80.0)
     }
 
     /// The fullest plan window: its percentage and window. Plans that only
@@ -285,7 +297,8 @@ impl HarnessUsage {
             } else {
                 window.label()
             };
-            out.push_str(&format!(" · {} {label}", format_percent(pct)));
+            let status = if self.headline_stale() { "stale " } else { "" };
+            out.push_str(&format!(" · {status}{} {label}", format_percent(pct)));
         }
         if let Some(plan) = &self.plan {
             if self.id == "opencode" {
@@ -320,7 +333,7 @@ impl HarnessUsage {
                     .map(format_iso_time)
                     .or_else(|| p.weekly_reset_text.clone());
                 let reset = reset.map(|r| format!(" · resets {r}")).unwrap_or_default();
-                let as_of = format_observation(p.weekly_as_of.as_deref());
+                let as_of = format_observation(p.weekly_as_of.as_deref(), p.weekly_stale);
                 lines.push(format!(
                     "Weekly limit: {}{reset}{as_of}",
                     format_percent(pct)
@@ -333,7 +346,7 @@ impl HarnessUsage {
                     .map(format_iso_time)
                     .or_else(|| p.session_reset_text.clone());
                 let reset = reset.map(|r| format!(" · resets {r}")).unwrap_or_default();
-                let as_of = format_observation(p.session_as_of.as_deref());
+                let as_of = format_observation(p.session_as_of.as_deref(), p.session_stale);
                 let limit = if self.id == "claude" {
                     "5-hour session limit"
                 } else {
@@ -348,7 +361,7 @@ impl HarnessUsage {
                     .map(format_iso_time)
                     .or_else(|| p.monthly_reset_text.clone());
                 let reset = reset.map(|r| format!(" · resets {r}")).unwrap_or_default();
-                let as_of = format_observation(p.monthly_as_of.as_deref());
+                let as_of = format_observation(p.monthly_as_of.as_deref(), p.monthly_stale);
                 lines.push(format!(
                     "Monthly limit: {}{reset}{as_of}",
                     format_percent(pct)
@@ -386,10 +399,16 @@ impl HarnessUsage {
     }
 }
 
-fn format_observation(as_of: Option<&str>) -> String {
-    as_of
-        .map(|time| format!(" · as of {}", format_iso_time(time)))
-        .unwrap_or_default()
+fn format_observation(as_of: Option<&str>, stale: bool) -> String {
+    let mut text = if stale {
+        " · stale".to_owned()
+    } else {
+        String::new()
+    };
+    if let Some(time) = as_of {
+        text.push_str(&format!(" · as of {}", format_iso_time(time)));
+    }
+    text
 }
 
 pub fn fallback_usage_workers(q: &QueueSummary) -> Vec<UsageWorker> {
@@ -483,6 +502,7 @@ pub struct HarnessRing {
     pub label: String,
     pub fraction: f64,
     pub dimmed: bool,
+    pub stale: bool,
     pub window: Option<Window>,
     pub tooltip: String,
 }
@@ -499,6 +519,7 @@ pub fn harness_rings(usage: Option<&UsageResponse>) -> Vec<HarnessRing> {
                     label: harness_short_label(id, &h.label),
                     fraction: h.usage_fraction(),
                     dimmed: h.ring_dimmed(),
+                    stale: h.headline_stale(),
                     window: h.plan_window(),
                     tooltip: h.tooltip(),
                 };
@@ -508,6 +529,7 @@ pub fn harness_rings(usage: Option<&UsageResponse>) -> Vec<HarnessRing> {
                 id,
                 fraction: 0.0,
                 dimmed: true,
+                stale: false,
                 window: None,
                 tooltip: format!("{label}: usage unavailable"),
                 label,

@@ -183,13 +183,13 @@ export function formatDuration(seconds: number): string {
 // Ties favor the shorter window, matching the native usage ring.
 function fullestWindow(plan: PlanUsage | undefined) {
   const windows = [
-    { percent: plan?.session_percent, label: "ses" },
-    { percent: plan?.weekly_percent, label: "wk" },
-    { percent: plan?.monthly_percent, label: "mo" },
+    { percent: plan?.session_percent, label: "ses", stale: plan?.session_stale },
+    { percent: plan?.weekly_percent, label: "wk", stale: plan?.weekly_stale },
+    { percent: plan?.monthly_percent, label: "mo", stale: plan?.monthly_stale },
   ];
-  let best: { percent: number; label: string } | undefined;
-  for (const { percent, label } of windows) {
-    if (percent != null && (!best || percent > best.percent)) best = { percent, label };
+  let best: { percent: number; label: string; stale?: boolean } | undefined;
+  for (const { percent, label, stale } of windows) {
+    if (percent != null && (!best || percent > best.percent)) best = { percent, label, stale };
   }
   return best;
 }
@@ -198,11 +198,12 @@ function usageHeadline(h: HarnessUsage): string | undefined {
   const window = fullestWindow(h.plan);
   if (!window) return undefined;
   const label = h.id === "claude" && window.label === "ses" ? "5h" : window.label;
-  return `${formatPercent(window.percent)} ${label}`;
+  return `${window.stale ? "stale " : ""}${formatPercent(window.percent)} ${label}`;
 }
 
 export function usagePlanWarning(plan: PlanUsage | undefined): boolean {
-  return (fullestWindow(plan)?.percent ?? 0) > 80;
+  const window = fullestWindow(plan);
+  return !!window && !window.stale && window.percent > 80;
 }
 
 export function harnessUsageWarning(h: HarnessUsage): boolean {
@@ -237,6 +238,10 @@ export function usageCompactSummary(usage: UsageResponse | null | undefined): st
   return parts.join(" · ");
 }
 
+function observation(asOf?: string, stale?: boolean): string {
+  return (stale ? " · stale" : "") + (asOf ? ` · as of ${asOf}` : "");
+}
+
 export function usageHarnessTooltip(h: HarnessUsage): string {
   const label = h.label || harnessShortLabel(h.id);
   const cap = h.limit != null ? `${h.used}/${h.limit}` : `${h.used}`;
@@ -245,14 +250,14 @@ export function usageHarnessTooltip(h: HarnessUsage): string {
   if (p) {
     if (p.weekly_percent != null) {
       const reset = p.weekly_resets_at ?? p.weekly_reset_text;
-      const asOf = p.weekly_as_of ? ` · as of ${p.weekly_as_of}` : "";
+      const asOf = observation(p.weekly_as_of, p.weekly_stale);
       lines.push(
         `Weekly limit: ${formatPercent(p.weekly_percent)}${reset ? ` · resets ${reset}` : ""}${asOf}`,
       );
     }
     if (p.session_percent != null) {
       const reset = p.session_resets_at ?? p.session_reset_text;
-      const asOf = p.session_as_of ? ` · as of ${p.session_as_of}` : "";
+      const asOf = observation(p.session_as_of, p.session_stale);
       const limit = h.id === "claude" ? "5-hour session limit" : "Session limit";
       lines.push(
         `${limit}: ${formatPercent(p.session_percent)}${reset ? ` · resets ${reset}` : ""}${asOf}`,
@@ -260,7 +265,7 @@ export function usageHarnessTooltip(h: HarnessUsage): string {
     }
     if (p.monthly_percent != null) {
       const reset = p.monthly_resets_at ?? p.monthly_reset_text;
-      const asOf = p.monthly_as_of ? ` · as of ${p.monthly_as_of}` : "";
+      const asOf = observation(p.monthly_as_of, p.monthly_stale);
       lines.push(
         `Monthly limit: ${formatPercent(p.monthly_percent)}${reset ? ` · resets ${reset}` : ""}${asOf}`,
       );

@@ -65,6 +65,7 @@ func (h *handlers) collectUsage(ctx context.Context, now time.Time) (UsageRespon
 	caps := map[string]int{}
 	hasCap := map[string]bool{}
 	used := map[string]int{}
+	lastActivity := map[string]time.Time{}
 	workers := []UsageWorker{}
 	var claudeScreens, opencodeScreens [][]byte
 
@@ -95,6 +96,11 @@ func (h *handlers) collectUsage(ctx context.Context, now time.Time) (UsageRespon
 				harnessID = harness.ForSession(s.Harness, b.RepoPath).ID
 			}
 			if !info.AgentRunning && status != db.SessionStatusReviewing {
+				if s.StoppedAt != nil {
+					if at := time.Unix(*s.StoppedAt, 0); at.After(lastActivity[harnessID]) {
+						lastActivity[harnessID] = at
+					}
+				}
 				continue
 			}
 			meta := ticketByID[s.TicketID]
@@ -118,6 +124,7 @@ func (h *handlers) collectUsage(ctx context.Context, now time.Time) (UsageRespon
 				LastOutputAt:   info.LastOutputAt,
 			})
 			used[harnessID]++
+			lastActivity[harnessID] = now
 			if info.AgentRunning {
 				h.collectAgentScreen(harnessID, s.ID, &claudeScreens, &opencodeScreens)
 			}
@@ -173,6 +180,7 @@ func (h *handlers) collectUsage(ctx context.Context, now time.Time) (UsageRespon
 		case "codex":
 			hu.Plan = codexPlan
 		}
+		hu.Plan.MarkStale(now, lastActivity[id])
 		out.Harnesses = append(out.Harnesses, hu)
 	}
 	for _, reg := range harness.Registry {
@@ -221,7 +229,7 @@ func harnessOrder(id string) int {
 // snapshot can be behind what a worker screen says about the 5-hour window.
 // See REGRESSIONS.md: "Claude usage freshness belongs to each limit".
 func (h *handlers) claudePlan(home string, screens [][]byte, now time.Time) *usage.PlanUsage {
-	return usage.MergeClaudePlans(usage.ReadClaudeCache(home), h.claudeScreenPlan(screens, now))
+	return usage.MergePlans(usage.ReadClaudeCache(home), h.claudeScreenPlan(screens, now), now)
 }
 
 // claudeScreenPlan keeps screen readings separate from Claude's own cache so
@@ -273,13 +281,13 @@ func (h *handlers) opencodePlan(ctx context.Context, home string, screens [][]by
 		base = usage.RunOpencodeStats(ctx, bin, now, 7)
 	}
 
-	return usage.OverlayOpencodeScreen(base, h.opencodeScreenPlan(home, screens, now))
+	return usage.MergePlans(base, h.opencodeScreenPlan(home, screens, now), now)
 }
 
 // opencodeScreenPlan merges OpenCode's subscription readings — footer
 // percentages and "usage limit reached" messages on worker screens, plus the
 // reached-limit errors OpenCode logs — into the persisted screen cache, and
-// returns what is still current. See REGRESSIONS.md: "OpenCode reached limits
+// returns the raw observations. See REGRESSIONS.md: "OpenCode reached limits
 // outrank the footer".
 func (h *handlers) opencodeScreenPlan(home string, screens [][]byte, now time.Time) *usage.PlanUsage {
 	limits := usage.ReadOpencodeLogLimits(usage.OpencodeLogDir(home))
@@ -301,9 +309,9 @@ func (h *handlers) opencodeScreenPlan(home string, screens [][]byte, now time.Ti
 		if changed && cachePath != "" {
 			_ = usage.WriteOpencodeScreenCache(cachePath, merged)
 		}
-		return usage.ActiveOpencodePlan(merged, now)
+		return merged
 	}
-	return usage.ActiveOpencodePlan(existing, now)
+	return existing
 }
 
 // agyPlan reads the token counts Antigravity records per conversation under
@@ -314,5 +322,5 @@ func (h *handlers) agyPlan(home string, now time.Time) *usage.PlanUsage {
 	if err != nil {
 		return nil
 	}
-	return plan
+	return usage.MergePlans(plan, nil, now)
 }

@@ -110,34 +110,6 @@ func MergeOpencodeScreen(base *PlanUsage, limits []OpencodeLimit, now time.Time)
 	return merged
 }
 
-// opencodeWindow points at one window's fields of a PlanUsage.
-type opencodeWindow struct {
-	percent   **float64
-	resetsAt  **time.Time
-	resetText *string
-	asOf      **time.Time
-}
-
-func opencodeWindowOf(p *PlanUsage, kind string) (opencodeWindow, bool) {
-	switch kind {
-	case "session":
-		return opencodeWindow{&p.SessionPercent, &p.SessionResetsAt, &p.SessionResetText, &p.SessionAsOf}, true
-	case "weekly":
-		return opencodeWindow{&p.WeeklyPercent, &p.WeeklyResetsAt, &p.WeeklyResetText, &p.WeeklyAsOf}, true
-	case "monthly":
-		return opencodeWindow{&p.MonthlyPercent, &p.MonthlyResetsAt, &p.MonthlyResetText, &p.MonthlyAsOf}, true
-	}
-	return opencodeWindow{}, false
-}
-
-var opencodeKinds = [...]string{"session", "weekly", "monthly"}
-
-// blocked reports a reached limit whose reset hasn't passed. Without a known
-// reset the reading stands until a newer one replaces it.
-func (w opencodeWindow) blocked(now time.Time) bool {
-	return *w.percent != nil && **w.percent >= 100 && (*w.resetsAt == nil || (*w.resetsAt).After(now))
-}
-
 // MergeOpencodeScreenTracked is MergeOpencodeScreen with whether the plan
 // changed. Each window keeps its own as-of time, so a day-old footer reading
 // is not mistaken for a current one. A reached limit is 100% until its reset:
@@ -147,7 +119,7 @@ func (w opencodeWindow) blocked(now time.Time) bool {
 func MergeOpencodeScreenTracked(base *PlanUsage, limits []OpencodeLimit, now time.Time) (*PlanUsage, bool) {
 	usable := false
 	for _, lim := range limits {
-		if _, ok := opencodeWindowOf(&PlanUsage{}, lim.Kind); ok {
+		if slices.Contains(windowKinds[:], lim.Kind) {
 			usable = true
 			break
 		}
@@ -159,7 +131,7 @@ func MergeOpencodeScreenTracked(base *PlanUsage, limits []OpencodeLimit, now tim
 	if out == nil {
 		out = &PlanUsage{}
 	}
-	initOpencodeAsOf(out)
+	out.initWindows()
 	// Timed (logged) reached readings go first, then screen ones, then footer
 	// percentages, so the order the caller gathered them in doesn't matter.
 	ordered := slices.Clone(limits)
@@ -174,15 +146,15 @@ func MergeOpencodeScreenTracked(base *PlanUsage, limits []OpencodeLimit, now tim
 	}
 	changed := false
 	for _, lim := range ordered {
-		w, ok := opencodeWindowOf(out, lim.Kind)
-		if !ok {
+		w := out.window(lim.Kind)
+		if !slices.Contains(windowKinds[:], lim.Kind) {
 			continue
 		}
 		observed := now.UTC()
 		if lim.ObservedAt != nil {
 			observed = lim.ObservedAt.UTC()
 		}
-		if *w.asOf != nil && observed.Before(**w.asOf) {
+		if w.AsOf != nil && observed.Before(*w.AsOf) {
 			continue
 		}
 		if lim.Reached {
@@ -206,24 +178,18 @@ func MergeOpencodeScreenTracked(base *PlanUsage, limits []OpencodeLimit, now tim
 		}
 		// Reached readings were applied first, so a footer beside a live
 		// one (the stale pre-failure reading) finds its window blocked.
-		if w.blocked(now) {
-			continue
+		next := Window{Percent: &lim.Percent, AsOf: &observed, Source: "opencode-screen"}
+		if !w.blocked(now) {
+			changed = out.observe(lim.Kind, next) || changed
 		}
-		if *w.percent != nil && **w.percent == lim.Percent && *w.resetsAt == nil {
-			continue
-		}
-		p, t := lim.Percent, observed
-		*w.percent, *w.asOf = &p, &t
-		*w.resetsAt, *w.resetText = nil, ""
-		changed = true
 	}
 	if changed {
 		out.Source = "opencode-screen"
 		latest := out.LastSeenAt
-		for _, kind := range opencodeKinds {
-			w, _ := opencodeWindowOf(out, kind)
-			if *w.asOf != nil && (latest == nil || (*w.asOf).After(*latest)) {
-				latest = *w.asOf
+		for _, kind := range windowKinds {
+			w := out.window(kind)
+			if w.AsOf != nil && (latest == nil || w.AsOf.After(*latest)) {
+				latest = w.AsOf
 			}
 		}
 		out.LastSeenAt = copyTimePtr(latest)
@@ -241,7 +207,7 @@ func opencodeLimitRank(l OpencodeLimit) int {
 	return 2
 }
 
-func applyOpencodeReached(out *PlanUsage, w opencodeWindow, lim OpencodeLimit, observed, now time.Time) bool {
+func applyOpencodeReached(out *PlanUsage, w Window, lim OpencodeLimit, observed, now time.Time) bool {
 	var resetsAt *time.Time
 	if lim.ResetIn > 0 {
 		t := observed.Add(lim.ResetIn)
@@ -263,76 +229,19 @@ func applyOpencodeReached(out *PlanUsage, w opencodeWindow, lim OpencodeLimit, o
 		}
 		out.ReachedSeen[lim.Kind] = lim.ResetText
 		// The log already placed this same message in time.
-		if *w.percent != nil && **w.percent >= 100 && *w.resetText == lim.ResetText {
+		if w.Percent != nil && *w.Percent >= 100 && w.ResetText == lim.ResetText {
 			return true
 		}
-	} else if *w.asOf != nil && !observed.After(**w.asOf) {
+	} else if w.AsOf != nil && !observed.After(*w.AsOf) {
 		return false
 	}
 	p, t := 100.0, observed
-	*w.percent, *w.asOf = &p, &t
-	*w.resetsAt, *w.resetText = resetsAt, lim.ResetText
+	source := "opencode-screen"
+	if lim.ObservedAt != nil {
+		source = "opencode-log"
+	}
+	out.setWindow(lim.Kind, Window{Percent: &p, AsOf: &t, ResetsAt: resetsAt, ResetText: lim.ResetText, Source: source})
 	return true
-}
-
-// initOpencodeAsOf fills per-window times on a cache written before they were
-// tracked, from its plan-level last-seen time.
-func initOpencodeAsOf(p *PlanUsage) {
-	for _, kind := range opencodeKinds {
-		w, _ := opencodeWindowOf(p, kind)
-		if *w.percent != nil && *w.asOf == nil {
-			*w.asOf = copyTimePtr(p.LastSeenAt)
-		}
-	}
-}
-
-// ActiveOpencodePlan is the servable view of a cached OpenCode screen plan:
-// a reached limit whose reset has passed no longer says anything about the
-// window, so it is cleared, and the cache-only ReachedSeen memo is dropped.
-// Nil when no window is left.
-func ActiveOpencodePlan(p *PlanUsage, now time.Time) *PlanUsage {
-	out := clonePlan(p)
-	if out == nil {
-		return nil
-	}
-	out.ReachedSeen = nil
-	for _, kind := range opencodeKinds {
-		w, _ := opencodeWindowOf(out, kind)
-		if *w.resetsAt != nil && !(*w.resetsAt).After(now) {
-			*w.percent, *w.resetsAt, *w.resetText, *w.asOf = nil, nil, "", nil
-		}
-	}
-	if out.SessionPercent == nil && out.WeeklyPercent == nil && out.MonthlyPercent == nil {
-		return nil
-	}
-	return out
-}
-
-// OverlayOpencodeScreen copies the subscription windows of screen onto base,
-// which keeps its cost and tokens. Each window brings its reset and as-of
-// time along; last-seen moves forward only.
-func OverlayOpencodeScreen(base, screen *PlanUsage) *PlanUsage {
-	if base == nil {
-		return clonePlan(screen)
-	}
-	if screen == nil {
-		return base
-	}
-	for _, kind := range opencodeKinds {
-		from, _ := opencodeWindowOf(screen, kind)
-		if *from.percent == nil {
-			continue
-		}
-		to, _ := opencodeWindowOf(base, kind)
-		*to.percent = copyFloatPtr(*from.percent)
-		*to.resetsAt = copyTimePtr(*from.resetsAt)
-		*to.resetText = *from.resetText
-		*to.asOf = copyTimePtr(*from.asOf)
-	}
-	if screen.LastSeenAt != nil && (base.LastSeenAt == nil || screen.LastSeenAt.After(*base.LastSeenAt)) {
-		base.LastSeenAt = copyTimePtr(screen.LastSeenAt)
-	}
-	return base
 }
 
 // opencodeLogMaxScan bounds the first scan of OpenCode's log (and a rescan
@@ -392,7 +301,7 @@ func ReadOpencodeLogLimits(dir string) []OpencodeLimit {
 		scanOpencodeLog(newest, memo, size)
 	}
 	out := make([]OpencodeLimit, 0, len(memo.latest))
-	for _, kind := range opencodeKinds {
+	for _, kind := range windowKinds {
 		if lim, ok := memo.latest[kind]; ok {
 			out = append(out, lim)
 		}
@@ -450,7 +359,7 @@ func ParseOpencodeLog(text string) []OpencodeLimit {
 		}
 	}
 	out := make([]OpencodeLimit, 0, len(latest))
-	for _, kind := range opencodeKinds {
+	for _, kind := range windowKinds {
 		if lim, ok := latest[kind]; ok {
 			out = append(out, lim)
 		}

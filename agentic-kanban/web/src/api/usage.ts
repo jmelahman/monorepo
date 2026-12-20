@@ -17,18 +17,25 @@ export type UsageTokens = {
 export type PlanUsage = {
   source: string;
   last_seen_at?: string;
+  stale?: boolean;
   weekly_percent?: number;
   weekly_resets_at?: string;
   weekly_reset_text?: string;
   weekly_as_of?: string;
+  weekly_source?: string;
+  weekly_stale?: boolean;
   session_percent?: number;
   session_resets_at?: string;
   session_reset_text?: string;
   session_as_of?: string;
+  session_source?: string;
+  session_stale?: boolean;
   monthly_percent?: number;
   monthly_resets_at?: string;
   monthly_reset_text?: string;
   monthly_as_of?: string;
+  monthly_source?: string;
+  monthly_stale?: boolean;
   window_days?: number;
   cost_usd?: number;
   tokens?: UsageTokens;

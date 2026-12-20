@@ -34,17 +34,19 @@ func TestInsightsEndpointAggregatesLocalData(t *testing.T) {
 	t.Setenv("CODEX_HOME", "")
 	t.Setenv("KANBAN_AGENTS_BIN", t.TempDir())
 
-	if err := os.WriteFile(filepath.Join(home, ".claude.json"), []byte(`{
+	fetchedAt := time.Now().UTC().Truncate(time.Second).Add(-time.Hour)
+	weeklyReset := fetchedAt.Add(48 * time.Hour)
+	if err := os.WriteFile(filepath.Join(home, ".claude.json"), fmt.Appendf(nil, `{
 	  "cachedUsageUtilization": {
-	    "fetchedAtMs": 1797466714485,
+	    "fetchedAtMs": %d,
 	    "utilization": {
 	      "limits": [
-	        {"kind": "session", "percent": 25, "resets_at": "2026-12-17T01:40:00+00:00"},
-	        {"kind": "weekly_all", "percent": 80, "resets_at": "2026-12-18T18:00:00+00:00"}
+	        {"kind": "session", "percent": 25, "resets_at": %q},
+	        {"kind": "weekly_all", "percent": 80, "resets_at": %q}
 	      ]
 	    }
 	  }
-	}`), 0o644); err != nil {
+	}`, fetchedAt.UnixMilli(), fetchedAt.Add(3*time.Hour).Format(time.RFC3339), weeklyReset.Format(time.RFC3339)), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	opencodeDir := filepath.Join(dataHome, "opencode")

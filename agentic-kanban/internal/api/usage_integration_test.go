@@ -89,17 +89,19 @@ func TestUsageEndpointAggregatesHarnessesPlansAndWorkers(t *testing.T) {
 	t.Setenv("XDG_DATA_HOME", dataHome)
 	t.Setenv("CLAUDE_CONFIG_DIR", "")
 	t.Setenv("CODEX_HOME", "")
-	if err := os.WriteFile(filepath.Join(home, ".claude.json"), []byte(`{
+	fetchedAt := time.Now().UTC().Truncate(time.Second).Add(-time.Hour)
+	weeklyReset := fetchedAt.Add(48 * time.Hour)
+	if err := os.WriteFile(filepath.Join(home, ".claude.json"), fmt.Appendf(nil, `{
 	  "cachedUsageUtilization": {
-	    "fetchedAtMs": 1797466714485,
+	    "fetchedAtMs": %d,
 	    "utilization": {
 	      "limits": [
-	        {"kind": "session", "percent": 99, "resets_at": "2026-12-17T01:40:00+00:00"},
-	        {"kind": "weekly_all", "percent": 92.5, "resets_at": "2026-12-18T18:00:00+00:00"}
+	        {"kind": "session", "percent": 99, "resets_at": %q},
+	        {"kind": "weekly_all", "percent": 92.5, "resets_at": %q}
 	      ]
 	    }
 	  }
-	}`), 0o644); err != nil {
+	}`, fetchedAt.UnixMilli(), fetchedAt.Add(30*time.Minute).Format(time.RFC3339), weeklyReset.Format(time.RFC3339)), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	opencodeDir := filepath.Join(dataHome, "opencode")
@@ -252,7 +254,7 @@ func TestUsageEndpointAggregatesHarnessesPlansAndWorkers(t *testing.T) {
 	if cp == nil || cp.Source != "claude-cache" || cp.WeeklyPercent == nil || *cp.WeeklyPercent != 92.5 {
 		t.Fatalf("claude plan = %+v", cp)
 	}
-	if cp.WeeklyResetsAt == nil || cp.WeeklyResetsAt.Format(time.RFC3339) != "2026-12-18T18:00:00Z" {
+	if cp.WeeklyResetsAt == nil || !cp.WeeklyResetsAt.Equal(weeklyReset) || cp.SessionPercent != nil || !cp.Stale || !cp.WeeklyStale || cp.WeeklySource != "claude-cache" {
 		t.Fatalf("claude reset = %v", cp.WeeklyResetsAt)
 	}
 	op := byID["opencode"].Plan

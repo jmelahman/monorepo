@@ -16,20 +16,27 @@ type Tokens struct {
 // Numeric fields are pointers so zero (a $0.00 OpenCode window, 0%) is
 // distinguishable from "not exposed".
 type PlanUsage struct {
+	Stale            bool       `json:"stale,omitempty"`
 	Source           string     `json:"source"`
 	LastSeenAt       *time.Time `json:"last_seen_at,omitempty"`
 	WeeklyPercent    *float64   `json:"weekly_percent,omitempty"`
 	WeeklyResetsAt   *time.Time `json:"weekly_resets_at,omitempty"`
 	WeeklyResetText  string     `json:"weekly_reset_text,omitempty"`
 	WeeklyAsOf       *time.Time `json:"weekly_as_of,omitempty"`
+	WeeklySource     string     `json:"weekly_source,omitempty"`
+	WeeklyStale      bool       `json:"weekly_stale,omitempty"`
 	SessionPercent   *float64   `json:"session_percent,omitempty"`
 	SessionResetsAt  *time.Time `json:"session_resets_at,omitempty"`
 	SessionResetText string     `json:"session_reset_text,omitempty"`
 	SessionAsOf      *time.Time `json:"session_as_of,omitempty"`
+	SessionSource    string     `json:"session_source,omitempty"`
+	SessionStale     bool       `json:"session_stale,omitempty"`
 	MonthlyPercent   *float64   `json:"monthly_percent,omitempty"`
 	MonthlyResetsAt  *time.Time `json:"monthly_resets_at,omitempty"`
 	MonthlyResetText string     `json:"monthly_reset_text,omitempty"`
 	MonthlyAsOf      *time.Time `json:"monthly_as_of,omitempty"`
+	MonthlySource    string     `json:"monthly_source,omitempty"`
+	MonthlyStale     bool       `json:"monthly_stale,omitempty"`
 	// ReachedSeen remembers, per OpenCode window, the reset text of the last
 	// "usage limit reached" line read off a worker screen, so an idle screen
 	// still showing that line doesn't re-apply it after the limit resets. It

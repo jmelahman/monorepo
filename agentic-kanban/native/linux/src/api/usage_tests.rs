@@ -3,6 +3,28 @@ mod tests {
     use crate::api::*;
 
     #[test]
+    fn stale_follows_the_fullest_window() {
+        let mut usage: UsageResponse = serde_json::from_str(
+            r#"{"harnesses":[{"id":"claude","plan":{
+            "weekly_percent":89,"weekly_stale":true,"weekly_as_of":"2026-12-19T03:16:00Z",
+            "session_percent":12}}]}"#,
+        )
+        .unwrap();
+        let ring = &harness_rings(Some(&usage))[0];
+        assert!(ring.stale);
+        assert!(ring
+            .tooltip
+            .contains("89% · stale · as of 2026-12-19 03:16 UTC"));
+        let h = &mut usage.harnesses[0];
+        assert!(h.chip_text().contains("stale 89% wk"));
+        assert!(!h.warning());
+        h.plan.as_mut().unwrap().session_percent = Some(96.0);
+        assert!(!h.headline_stale());
+        assert!(h.warning());
+        assert!(!h.chip_text().contains("stale"));
+    }
+
+    #[test]
     fn usage_response_formats_chips_tooltips_and_groups() {
         let usage: UsageResponse = serde_json::from_str(
             r#"{
