@@ -7,7 +7,8 @@ import "slices"
 const WorkerInstruction = `Standing kanban worker instruction:
 - When something costs you more than a few minutes or forces a workaround (tooling, environment, permissions, an unclear spec, tests, flaky runs, review), report it right away:
   kanban friction report --category <tooling|environment|permissions|spec|tests|flaky|review|other> [--minutes N] "what happened; what would have helped"
-- End your closing note with a "Friction:" line ("Friction: none" is fine).`
+- End your closing note with a "Friction:" line ("Friction: none" is fine).
+- The kanban CLI commands you're told to run (including kanban files note, kanban friction report, and kanban job submit) are allowed and expected; don't use direct HTTP to 127.0.0.1:7474, touch kanban.service or ~/.local/bin, or run kanban server deploy.`
 
 // WorkerStart returns the argv and first message that start a worker on
 // prompt, carrying WorkerInstruction the way the harness takes it: Claude

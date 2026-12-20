@@ -158,4 +158,9 @@ func TestWorkerStartCarriesInstruction(t *testing.T) {
 	if n := strings.Count(WorkerInstruction, "\n") + 1; n >= 6 {
 		t.Fatalf("WorkerInstruction is %d lines, keep it under 6", n)
 	}
+	for _, phrase := range []string{"kanban files note", "kanban friction report", "kanban job submit", "allowed and expected", "direct HTTP to 127.0.0.1:7474", "kanban.service", "~/.local/bin", "kanban server deploy"} {
+		if !strings.Contains(WorkerInstruction, phrase) {
+			t.Errorf("WorkerInstruction missing %q", phrase)
+		}
+	}
 }
