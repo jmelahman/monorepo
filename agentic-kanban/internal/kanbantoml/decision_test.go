@@ -149,3 +149,21 @@ func TestDecisionCapacityDurations(t *testing.T) {
 		t.Fatal("invalid durations did not fall back to defaults")
 	}
 }
+
+func TestDecisionPermissionThreshold(t *testing.T) {
+	const key = "decision.permission_threshold"
+	withUserConfig(t, "[decision]\npermission_threshold = 0.0\n")
+	f := Load(writeProject(t, "[decision]\npermission_threshold = 0.95\n"))
+	if got := f.Decision.PermissionMinProbability(); got != 0 {
+		t.Errorf("Permission = %v, want explicit zero override", got)
+	}
+	if got, ok := GetValue(f, key); !ok || got != 0.0 {
+		t.Errorf("GetValue = %v, %v", got, ok)
+	}
+	if got := (&DecisionSection{PermissionThreshold: new(-1.0)}).PermissionMinProbability(); got != DefaultPermissionThreshold {
+		t.Errorf("invalid threshold yielded %v, want default", got)
+	}
+	if _, err := NormalizeValue(key, json.RawMessage("1.01")); err == nil {
+		t.Error("out-of-range threshold accepted")
+	}
+}

@@ -37,7 +37,9 @@ type WorkerNotice struct {
 	Harness   string // optional worker harness id, filled from the store when empty
 	// WaitingOnUser marks a notice that needs a user decision or permission.
 	// It is derived from the notice state and ticket when not set explicitly.
-	WaitingOnUser bool
+	WaitingOnUser    bool
+	permissionPrompt string
+	permissionScope  string
 	// Tag is an optional compact prefix for the rendered line, such as the
 	// finished-work triage score; its urgency is also the notice's attention
 	// priority.
@@ -175,8 +177,10 @@ type noticeQueue struct {
 
 	// decision optionally scores each notice for how much the director needs
 	// to see it now. Nil keeps arrival order and leaves lines unchanged.
-	decision     systemone.Asker
-	scoreTimeout time.Duration
+	decision            systemone.Asker
+	permission          systemone.Asker
+	permissionThreshold float64
+	scoreTimeout        time.Duration
 
 	mu sync.Mutex
 	// targets keys one queue per destination PTY: the board's director
@@ -217,7 +221,7 @@ func (q *noticeQueue) enqueue(pty int64, n WorkerNotice, triage NoticeTriage) {
 	q.mu.Lock()
 	tq := q.insertLocked(pty, item)
 	// See REGRESSIONS.md: "Worker notice scores belong to a pending turn"
-	if q.decision != nil || triage != nil {
+	if q.decision != nil || triage != nil || n.permissionPrompt != "" {
 		select {
 		case q.slots <- struct{}{}:
 			if tq.deadline.IsZero() {
@@ -325,6 +329,14 @@ func (q *noticeQueue) scoreNotice(ctx context.Context, tq *targetNoticeQueue, it
 		return
 	}
 	score := -1.0
+	var permissionTrace *systemone.Trace
+	permissionTagged := false
+	if n.permissionPrompt != "" {
+		permissionTrace = noticeTrace(q, tq, item, n)
+		originalTag := n.Tag
+		n = q.classifyPermission(ctx, permissionTrace, n)
+		permissionTagged = n.Tag != originalTag
+	}
 	if triage != nil {
 		var scored bool
 		n, score, scored = triage(ctx, n)
@@ -339,7 +351,7 @@ func (q *noticeQueue) scoreNotice(ctx context.Context, tq *targetNoticeQueue, it
 		q.mu.Unlock()
 	}
 	line := FormatNotice(n)
-	if score < 0 && q.decision != nil && ctx.Err() == nil {
+	if n.permissionPrompt == "" && score < 0 && q.decision != nil && ctx.Err() == nil {
 		trace := noticeTrace(q, tq, item, n)
 		res, err := q.decision.Ask(systemone.WithTrace(ctx, trace), renderNoticeState(n, line), attentionQuestions())
 		if err != nil {
@@ -354,6 +366,11 @@ func (q *noticeQueue) scoreNotice(ctx context.Context, tq *targetNoticeQueue, it
 			}()
 		}
 	}
+	defer func() {
+		if applied && permissionTagged {
+			permissionTrace.Applied("")
+		}
+	}()
 	q.mu.Lock()
 	defer q.mu.Unlock()
 	// Replacement, timeout and Clear revoke this particular item's result.
@@ -659,6 +676,11 @@ func (d *Director) NotifyWorkerWithTriage(ctx context.Context, boardID int64, n 
 		log.Printf("director notices: board %d: session %d %s not delivered: %s", boardID, n.SessionID, n.State, why)
 		return false
 	}
+	if d.notices.permission != nil && d.cfg.Sessions != nil && n.State == "waiting" && triage == nil {
+		if raw, cols, rows, err := d.cfg.Sessions.AgentScreenSize(n.SessionID); err == nil {
+			n.permissionPrompt = session.PermissionPromptText(raw, int(cols), int(rows))
+		}
+	}
 	d.notices.enqueue(ptyID(target), n, triage)
 	if strings.HasPrefix(n.State, "finished") {
 		d.notifyIdleCapacity(ctx, boardID, target)
@@ -694,6 +716,9 @@ func (d *Director) enrichNotice(ctx context.Context, boardID int64, n WorkerNoti
 	}
 	if n.Slug == "" {
 		n.Slug = ticket.Slug
+	}
+	if d.notices.permission != nil && n.State == "waiting" {
+		n.permissionScope = ticket.Body
 	}
 	if n.Title == "" {
 		n.Title = ticket.Title

@@ -14,6 +14,7 @@ import (
 const (
 	SiteFinishedTriage  = "finished_triage"
 	SiteNoticeAttention = "notice_attention"
+	SitePermission      = "permission_classification"
 	SiteErrorPreTriage  = "error_pretriage"
 )
 

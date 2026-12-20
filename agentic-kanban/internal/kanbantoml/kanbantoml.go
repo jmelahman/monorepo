@@ -135,6 +135,7 @@ type DecisionSection struct {
 	// progressing; when every worker does, the check-in line is terser
 	// (default 0.8). Read it through CheckinProgressing.
 	CheckinProgressingThreshold *float64 `toml:"checkin_progressing_threshold"`
+	PermissionThreshold         *float64 `toml:"permission_threshold"`
 	CapacityAlertsEnabled       *bool    `toml:"capacity_alerts_enabled"`
 	// IdleCapacityCooldown rate-limits extra finish notices per board.
 	// ReadyStallAfter is the check-in threshold for Ready work not starting.
@@ -157,6 +158,19 @@ func (d *DecisionSection) CheckinProgressing() float64 {
 		return t
 	}
 	return DefaultCheckinProgressingThreshold
+}
+
+// DefaultPermissionThreshold is the minimum class probability shown on a permission notice.
+const DefaultPermissionThreshold = 0.8
+
+// PermissionMinProbability returns the probability floor for permission tags.
+func (d *DecisionSection) PermissionMinProbability() float64 {
+	if d != nil && d.PermissionThreshold != nil {
+		if t := *d.PermissionThreshold; t >= 0 && t <= 1 {
+			return t
+		}
+	}
+	return DefaultPermissionThreshold
 }
 
 const (

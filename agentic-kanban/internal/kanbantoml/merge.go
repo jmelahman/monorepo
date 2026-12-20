@@ -162,6 +162,12 @@ func mergeDecision(p, u *DecisionSection) *DecisionSection {
 	if u != nil && u.CheckinProgressingThreshold != nil {
 		out.CheckinProgressingThreshold = u.CheckinProgressingThreshold
 	}
+	if p != nil && p.PermissionThreshold != nil {
+		out.PermissionThreshold = p.PermissionThreshold
+	}
+	if u != nil && u.PermissionThreshold != nil {
+		out.PermissionThreshold = u.PermissionThreshold
+	}
 	return &out
 }
 

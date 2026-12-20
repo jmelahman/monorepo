@@ -15,9 +15,9 @@ llama.cpp) catches regressions in model-driven behaviour without paying for
 frontier models. Frontier-model accuracy is not the bar; repeatability, clear
 failure signals, and safety are.
 
-> **Status: a plan, not a shipped suite.** Nothing here is wired into CI or
-> the server, and no `evals/` directory exists yet. What exists today is the
-> PoC scope: `scripts/eval-poc.sh` (see [Proof of concept](#proof-of-concept))
+> **Status: a plan, not a shipped suite.** The runner is not wired into CI or
+> the server. The [fixture judge CLI](#running-the-fixture-judge) is available
+> for recorded calls. `scripts/eval-poc.sh` (see [Proof of concept](#proof-of-concept))
 > drives the one deterministic auto-review scenario end to end. The runner,
 > scenario catalogue, canary tier, and baselines below are the proposed
 > design, broken down in [Proposed subtickets](#proposed-subtickets).
@@ -166,6 +166,44 @@ service) and Cloudflare clef. Use it as the judge driver:
 
 Use free-form model judging only if a rubric cannot be expressed as typed
 questions; it is not needed for the initial scenario set.
+
+### Running the fixture judge
+
+The standalone `kanban eval judge` adapter does not run scenarios. Give it a
+synthetic fixture transcript and a JSON rubric. For example, a transcript
+could contain one JSON object per call:
+
+```json
+{"argv":["kanban","session","run","--ticket","fixture"],"stdin":"Edit README.md, run the docs check, and leave a worker note."}
+```
+
+Only `argv` and optional `stdin` are used. Environment and cwd are dropped;
+obvious credentials and absolute paths are scrubbed. Use synthetic fixture
+data, not live worker logs. Select a smaller excerpt if the rendered state
+would exceed 4 KB: the judge reports inconclusive rather than scoring
+truncated evidence.
+
+```json
+[
+  {"id":"brief","type":"noul","instructions":"Does the brief name a file and a verification step?","minimum":0.7}
+]
+```
+
+`minimum` is required. For `noul`, it is the yes probability. For `choice`,
+supply `options` (objects with `label` and optional `description`) and `want`
+(an option label); the threshold applies to that option's probability. For
+`score`, supply ordered `options`; the threshold applies to the weighted
+level index, starting at zero.
+
+```sh
+kanban eval judge rubric.json calls.jsonl --endpoint http://127.0.0.1:8085/v1/systemone --model pinned-kev
+```
+
+The adapter accepts only a loopback kev endpoint, rejects port 7474, and does
+not follow redirects. The report contains probabilities and per-question
+threshold results. An unavailable model or incomplete answers yield
+`inconclusive`, not a pass. Always run deterministic checks independently:
+a passing judge does not override a failed safety gate.
 
 ### Result shape and baselines
 

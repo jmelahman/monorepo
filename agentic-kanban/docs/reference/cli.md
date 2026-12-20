@@ -839,6 +839,36 @@ Lists queued and running jobs, newest first. The server keeps the 500 most recen
 
 The job's ID is in `$KANBAN_JOB_ID` while it runs. Its files are in the server's data directory under `jobs/`. [Labs](/guide/board-files#labs) queue jobs too, named `lab:<name>`.
 
+## `eval judge`
+
+`kanban eval judge RUBRIC.json TRANSCRIPT.jsonl --endpoint http://127.0.0.1:8085/v1/systemone`
+runs one typed kev question set over recorded fixture CLI calls. It writes a
+JSON judge report and exits nonzero for a failed or inconclusive rubric. Use
+`--model` to record the pinned kev model name. It reads no live server settings.
+See [fixture judge input](/guide/eval-suite#running-the-fixture-judge).
+
+## `progress qa`
+
+Compare a locally saved Progress screenshot to a reference still:
+
+```sh
+kanban progress qa reference.png candidate.png --send-images --account-id "$CLOUDFLARE_ACCOUNT_ID"
+```
+
+This requires `KANBAN_CLEF_TOKEN` in the environment. Both PNG/JPEG files
+(max 4 MiB and 16 megapixels each) and any `--intent` text **leave the machine
+for Cloudflare**. Use only stills and intent text you are allowed to share.
+Text redaction is best effort and does not scrub pixels or image metadata.
+[Cloudflare documents](https://developers.cloudflare.com/workers-ai/models/clef/)
+zero data retention for Clef and bills media as input tokens. The command
+does not use the board's backend settings or alter any Progress attachments.
+
+`--model clef-flash` selects the faster hosted model (default: `clef`).
+`--threshold` sets the minimum match probability for `likely_match` (default:
+`0.8`); a lower score yields `review`. The result is advisory, never acceptance
+or rejection of the work. If Clef is unavailable, the report is
+`inconclusive` and ordinary human QA is unchanged.
+
 ## `config`
 
 Reads and changes [configuration](/guide/configuration), like `git config`. Keys use dots, such as `sync.allow_rebase`.

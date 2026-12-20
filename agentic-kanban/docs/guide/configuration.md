@@ -111,10 +111,10 @@ notify_board = "agentic-kanban"
 
 ### Decision models (advisory scoring)
 
-An optional external decision model can score four advisory call sites: SRE
+An optional external decision model can score advisory call sites: SRE
 error pre-triage, finished-work triage, pending-notice attention ranking
-(finished notices reuse their triage urgency as the attention score), and
-stuck-worker hints in director check-ins.
+(finished notices reuse their triage urgency as the attention score),
+permission pre-classification, and stuck-worker hints in director check-ins.
 No model is loaded into the kanban process — both backends are HTTP services.
 Configure the shared backend in `[decision]`:
 
@@ -126,6 +126,7 @@ endpoint = "http://127.0.0.1:8085/v1/systemone"            # kev only
 model = "clef"                                              # clef or clef-flash (default "clef")
 sre_threshold = 0.7                                         # SRE call site only (default 0.7)
 checkin_progressing_threshold = 0.8                         # director check-ins only (default 0.8)
+permission_threshold = 0.8                                  # permission classifier (kev only)
 capacity_alerts_enabled = true                              # idle-capacity and queue stall notices
 idle_capacity_cooldown = "30m"                               # per-board finish notice interval
 ready_stall_after = "10m"                                    # queued work not starting
@@ -182,6 +183,14 @@ ready_stall_after = "10m"                                    # queued work not s
   loop, and scoring runs off the activity lock and HTTP request path.
   The failed-checks signal uses explicit pass or failure reports from the
   worker summary or review. A finish or LGTM alone leaves it unknown.
+- **Permission pre-classification:** with `kev`, recognized command dialogs
+  on waiting workers can add a `[permission advisory: …]` tag to the director's
+  notice. The typed choice is `in-scope read-only`, `mutating`, `network`, or
+  `needs-user`. Only probabilities at or above `permission_threshold` (default
+  `0.8`, between 0 and 1, read at server start) appear. This replaces the
+  attention question for those notices, not the director's review of the live
+  prompt. It never authorizes commands or changes session state. The
+  classifier itself never sends dialog text to hosted Clef.
 - **Stuck-worker hints:** for each worker a [director check-in](#director-check-ins)
   lists as running over `director.checkin_after_minutes`, the check-in asks one
   typed choice question, `worker_state`: `progressing`, `waiting_for_input`,
@@ -201,16 +210,15 @@ ready_stall_after = "10m"                                    # queued work not s
 - The same configured backend also ranks pending director notices as they arrive.
   Finished notices reuse the triage `attention_urgency` as their attention
   score, so one model call supplies both the triage tag and delivery priority;
-  no separate attention request is made. Other notices (such as `waiting`) are
-  scored for how much the
-  director needs to see them now (waiting on user input or permissions, failed
+  no separate attention request is made. Other notices not sent for permission
+  pre-classification are scored for how much the director needs to see them now (waiting on user input or permissions, failed
   or blocked work, urgent changes), and within a delivery batch the highest
   score is typed first. Ties keep arrival order. A scored non-triaged line gets
   a compact `[attention 0.82]` prefix showing the priority used for delivery,
   while a finished notice carries its single `[triage … urgency=…]` score.
   Each new turn gets a fresh score. A replacement keeps its pending position
   and cancels the old request. Triage and attention share a three-second
-  deadline per board batch.
+  deadline per board batch, also shared with permission classification.
   Up to eight notices can be scored concurrently across boards. On saturation,
   error or timeout, unscored notices follow scored ones in arrival order.
   `decision.sre_threshold`
@@ -400,12 +408,13 @@ empty: no request is made). `kev` sends to the configured local endpoint;
 `clef` is the only hosted backend and is a deliberate opt-in. Every request
 state goes through the same central redaction (Bearer tokens, credential
 key/value assignments, prefixed API tokens) and 4 KB truncation before it
-leaves the process, regardless of backend. Only these fields are rendered:
+leaves the process, regardless of backend. The following fields are rendered for server decision calls:
 
 | Call site | Outbound fields | Not sent |
 | --- | --- | --- |
 | **SRE error pre-triage** (new-error immediate alert) | `message` (cleaned ticket title), `source`, `occurrences`, `new_ticket`, `first_seen`. | Stack trace, request metadata, ticket id/slug, file paths, error ticket body. |
 | **Finished-work triage** (worker finishes) | Ticket title and slug, worker harness, auto-review verdict/detail (or `none`), worker summary (one sanitized line, up to 300 runes), diffstat counts by category (`go`, `web`, `native`, `docs`, `other`), commit count, ticket age, and signals `waiting-on-user`, `failed-checks`, `security-relevant-paths` (up to 8 sorted relative paths plus `… +N more`). | Diff body/content, non-security-relevant file paths, absolute host paths, full worker output, board env or secrets. |
+| **Permission pre-classification** (kev only) | Bounded ticket title/body, harness, and recognized command dialog from the visible screen, including the requested command. | Full scrollback, raw PTY stream, environment, or file contents read separately. Redaction is best effort; point kev at a trusted local service. |
 | **Stuck-worker hints** (director check-in, per long-running worker) | `slug`, `column`, `worker-harness`, `working-for`, `since-last-output`, and `screen-tail` (the last 40 non-empty lines of the worker's terminal, escape sequences stripped). | Ticket title and body, session id, diff, full scrollback, idle Review/Doing tickets, board env. |
 | **Pending-notice attention ranking** (director/staff notice queue) | `notice-kind`, `slug`, `title`, `worker-harness`, `waiting-on-user`, `existing-tag` (existing `[triage …]`/`[attention …]` or `none`), and `notice-line` (the sanitized one-line notice, which includes the session id and summary). | Staff target name, notices not evicted to this queue, raw multiline output, credentials, other session fields. |
 

@@ -91,6 +91,13 @@ var schema = []KeySpec{
 	{Key: "decision.model", Kind: KindString},
 	{Key: "decision.sre_threshold", Kind: KindFloat, Validate: validateSreThreshold},
 	{Key: "decision.checkin_progressing_threshold", Kind: KindFloat, Validate: validateCheckinProgressingThreshold},
+	{Key: "decision.permission_threshold", Kind: KindFloat, Validate: func(v any) error {
+		f, _ := v.(float64)
+		if !(f >= 0 && f <= 1) {
+			return errors.New("decision.permission_threshold must be between 0 and 1")
+		}
+		return nil
+	}},
 	{Key: "decision.capacity_alerts_enabled", Kind: KindBool},
 	{Key: "decision.idle_capacity_cooldown", Kind: KindString, Validate: validateDecisionDuration("decision.idle_capacity_cooldown")},
 	{Key: "decision.ready_stall_after", Kind: KindString, Validate: validateDecisionDuration("decision.ready_stall_after")},
@@ -528,6 +535,10 @@ func getDecisionValue(f File, key string) (any, bool) {
 	case "decision.checkin_progressing_threshold":
 		if d.CheckinProgressingThreshold != nil {
 			return *d.CheckinProgressingThreshold, true
+		}
+	case "decision.permission_threshold":
+		if d.PermissionThreshold != nil {
+			return *d.PermissionThreshold, true
 		}
 	case "decision.capacity_alerts_enabled":
 		if d.CapacityAlertsEnabled != nil {

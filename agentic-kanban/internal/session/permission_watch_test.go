@@ -2,6 +2,7 @@ package session
 
 import (
 	"os"
+	"strings"
 	"testing"
 	"time"
 )
@@ -44,6 +45,9 @@ func TestCodexApprovalPromptIsPromptBlocked(t *testing.T) {
 	if !permissionPromptShown(screen) {
 		t.Fatalf("permissionPromptShown = false for Codex approval dialog; tail: %q", screenTailLines(screen))
 	}
+	if prompt := PermissionPromptText(screen, 120, 40); !strings.Contains(prompt, "$ rm -rf node_modules") {
+		t.Errorf("visible dialog lacks requested command: %q", prompt)
+	}
 }
 
 func TestPermissionPromptShownIgnoresAnsweredPrompt(t *testing.T) {
@@ -52,5 +56,8 @@ func TestPermissionPromptShownIgnoresAnsweredPrompt(t *testing.T) {
 	screen := append(agyRunCommandPrompt(t), []byte("\r\n\x1b[94m●\x1b[m Ran ls\r\n\x1b[94m>\x1b[m \r\n\x1b[2m?\x1b[1Cfor\x1b[1Cshortcuts\x1b[m\r\n")...)
 	if permissionPromptShown(screen) {
 		t.Errorf("permissionPromptShown = true at the input prompt; tail lines: %q", screenTailLines(screen))
+	}
+	if prompt := PermissionPromptText(screen, 120, 40); prompt != "" {
+		t.Errorf("answered prompt was captured for scoring: %q", prompt)
 	}
 }

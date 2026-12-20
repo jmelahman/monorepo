@@ -197,6 +197,12 @@ When a worker reports `finished` or `waiting`:
 
   In a monorepo, a subproject worker's notice goes to the subproject's own director when that director is running with notify on. Otherwise it goes to the repo-root director. This includes a subproject director in `interactive` mode with `notify` unset. Set `"notify": false` on the subproject board to keep its notices from the repo-root director too.
 
+Recognized permission dialogs may carry a `[permission advisory: …]` tag
+when the server uses [local kev](/guide/configuration#decision-models-advisory-scoring).
+It estimates the command class, not whether it may be run. Read the current
+worker screen and check the command against the task and permission rules
+before brokering it; the notice can outlive the prompt.
+
 ### Check-ins
 
 While `director.notify` is on, the server also types a check-in line into the running director every `checkin_minutes` (default 60). It lists the workers that have been working for more than `checkin_after_minutes` (default 30) without a break, and the tickets in Review or Doing that have had no working worker for that long, longest first:

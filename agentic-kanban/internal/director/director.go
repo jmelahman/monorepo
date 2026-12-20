@@ -26,6 +26,7 @@ import (
 	"github.com/jmelahman/kanban/internal/db"
 	"github.com/jmelahman/kanban/internal/eventbus"
 	"github.com/jmelahman/kanban/internal/harness"
+	"github.com/jmelahman/kanban/internal/kanbantoml"
 	"github.com/jmelahman/kanban/internal/sandbox"
 	"github.com/jmelahman/kanban/internal/session"
 	"github.com/jmelahman/kanban/internal/systemone"
@@ -42,6 +43,8 @@ type Config struct {
 	// Decision optionally ranks pending worker notices by how much the
 	// director needs to see them now. Nil keeps arrival order.
 	Decision systemone.Asker
+	// PermissionThreshold is the minimum class probability shown on a notice.
+	PermissionThreshold *float64
 	// CheckinProgressing is [decision].checkin_progressing_threshold: the
 	// probability at or above which a check-in counts a long-running worker
 	// as progressing. Nil uses kanbantoml.DefaultCheckinProgressingThreshold.
@@ -156,6 +159,10 @@ func New(cfg Config) *Director {
 	}
 	notices := newNoticeQueue(io)
 	notices.decision = systemone.Record(cfg.Decision, systemone.SiteNoticeAttention, cfg.Store)
+	if source, ok := cfg.Decision.(interface{ Source() string }); ok && source.Source() == "kev" {
+		notices.permission = systemone.Record(cfg.Decision, systemone.SitePermission, cfg.Store)
+	}
+	notices.permissionThreshold = (&kanbantoml.DecisionSection{PermissionThreshold: cfg.PermissionThreshold}).PermissionMinProbability()
 	d := &Director{
 		cfg:      cfg,
 		codex:    make(map[int64]*codexStart),

@@ -13,6 +13,7 @@ import (
 	"io"
 	"math"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"os"
 	"slices"
@@ -379,6 +380,25 @@ func NewKev(endpoint string) *Kev {
 	return newKev(endpoint, &http.Client{Timeout: DefaultTimeout})
 }
 
+// NewFixtureKev restricts offline fixture runs to a local kev endpoint. It
+// never follows redirects or uses a proxy, and rejects the live kanban port.
+func NewFixtureKev(endpoint string) (*Kev, error) {
+	u, err := url.Parse(endpoint)
+	if err != nil || u.Scheme != "http" || u.User != nil || u.Path != "/v1/systemone" || u.RawQuery != "" || u.Fragment != "" {
+		return nil, errors.New("judge endpoint must be a local HTTP /v1/systemone URL")
+	}
+	ip, err := netip.ParseAddr(u.Hostname())
+	port, portErr := strconv.ParseUint(u.Port(), 10, 16)
+	if err != nil || !ip.IsLoopback() || portErr != nil || port == 0 || port == 7474 {
+		return nil, errors.New("judge endpoint requires a loopback IP and an explicit port other than 7474")
+	}
+	return newKev(endpoint, &http.Client{
+		Timeout:       DefaultTimeout,
+		Transport:     &http.Transport{},
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+	}), nil
+}
+
 func newKev(endpoint string, client *http.Client) *Kev {
 	return &Kev{endpoint: strings.TrimSpace(endpoint), client: client}
 }
@@ -419,7 +439,10 @@ func (c *Clef) Model() string { return c.model }
 // NewClef returns a clef driver for accountID. An empty model defaults to
 // "clef".
 func NewClef(accountID, model string) *Clef {
-	return newClef("https://api.cloudflare.com/client/v4", accountID, model, &http.Client{Timeout: DefaultTimeout})
+	return newClef("https://api.cloudflare.com/client/v4", accountID, model, &http.Client{
+		Timeout:       DefaultTimeout,
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+	})
 }
 
 func newClef(baseURL, accountID, model string, client *http.Client) *Clef {
@@ -439,6 +462,7 @@ type clefRequest struct {
 	Model     string                  `json:"model"`
 	State     string                  `json:"state"`
 	Questions map[string]wireQuestion `json:"questions"`
+	Images    []string                `json:"images,omitempty"`
 }
 
 func validClefModel(model string) bool {
@@ -447,6 +471,10 @@ func validClefModel(model string) bool {
 
 // Ask sends one request to Cloudflare's clef model.
 func (c *Clef) Ask(ctx context.Context, state string, questions []Question) (Result, error) {
+	return c.ask(ctx, state, questions, nil)
+}
+
+func (c *Clef) ask(ctx context.Context, state string, questions []Question, images []string) (Result, error) {
 	if c == nil || c.accountID == "" {
 		return nil, errors.New("clef decision account id is not configured")
 	}
@@ -463,6 +491,6 @@ func (c *Clef) Ask(ctx context.Context, state string, questions []Question) (Res
 	}
 	endpoint := c.baseURL + "/accounts/" + url.PathEscape(c.accountID) +
 		"/ai/run/@cf/cloudflare/" + url.PathEscape(c.model)
-	payload := clefRequest{Model: c.model, State: TruncateState(RedactState(state)), Questions: qs}
+	payload := clefRequest{Model: c.model, State: TruncateState(RedactState(state)), Questions: qs, Images: images}
 	return postJSON(ctx, c.client, endpoint, map[string]string{"Authorization": "Bearer " + token}, payload, qs)
 }

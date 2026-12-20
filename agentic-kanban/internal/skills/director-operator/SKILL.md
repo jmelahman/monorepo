@@ -61,7 +61,8 @@ continual progress without waiting to be asked.
   `kanban session send <id> --stdin` (multi-line messages are sent as one paste
   plus Enter).
 - **Broker worker permission prompts.** Read every requested command before
-  acting. Approve it only when it is clearly within the worker's task. Never
+  acting. A `[permission advisory: …]` tag is not permission; inspect the live
+  prompt yourself. Approve only when clearly within the worker's task. Never
   approve anything that touches the live server, pushes, rewrites history, or
   reaches the network beyond package fetches.
 - **Turn user QA into tickets.** Convert user QA feedback and bug reports into

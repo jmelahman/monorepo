@@ -184,6 +184,7 @@ the UI. The database and worktrees live under --data-dir.`,
 	cmd.AddCommand(newSkillCmd())
 
 	addClientCommands(cmd)
+	cmd.AddCommand(evalCmd(), progressCmd())
 
 	return cmd
 }
@@ -337,6 +338,7 @@ func run(addr, dataDirOverride, worktreesDirOverride string, inMemory bool) erro
 	}
 	decisionConfig := kanbantoml.Load("").Decision
 	checkinProgressing := decisionConfig.CheckinProgressing()
+	permissionThreshold := decisionConfig.PermissionMinProbability()
 	capacityAlerts := decisionConfig.CapacityAlerts()
 	idleCooldown, readyStall := decisionConfig.IdleCooldown(), decisionConfig.ReadyStall()
 	directors := director.New(director.Config{
@@ -344,6 +346,7 @@ func run(addr, dataDirOverride, worktreesDirOverride string, inMemory bool) erro
 		Sessions:             sessionMgr,
 		Decision:             noticeDecision,
 		CheckinProgressing:   &checkinProgressing,
+		PermissionThreshold:  &permissionThreshold,
 		CapacityAlerts:       &capacityAlerts,
 		IdleCapacityCooldown: &idleCooldown,
 		ReadyStallAfter:      &readyStall,
