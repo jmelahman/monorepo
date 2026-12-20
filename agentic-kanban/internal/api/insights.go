@@ -32,15 +32,18 @@ type InsightsWindow struct {
 
 // InsightsThroughput is the throughput section of GET /api/insights.
 type InsightsThroughput struct {
-	DoneTickets              int            `json:"done_tickets"`
-	DonePerHour              float64        `json:"done_per_hour"`
-	DoneTicketsPerDay        map[string]int `json:"done_tickets_per_day"`
-	LandedCommits            int            `json:"landed_commits"`
-	LandedCommitsPerDay      map[string]int `json:"landed_commits_per_day"`
-	ReadyToDoneTickets       int            `json:"ready_to_done_tickets"`
-	MedianReadyToDoneSeconds *float64       `json:"median_ready_to_done_seconds,omitempty"`
+	DoneTickets         int            `json:"done_tickets"`
+	DonePerHour         float64        `json:"done_per_hour"`
+	DoneTicketsPerDay   map[string]int `json:"done_tickets_per_day"`
+	LandedCommits       int            `json:"landed_commits"`
+	LandedCommitsPerDay map[string]int `json:"landed_commits_per_day"`
+	// MedianDoingToDoneSeconds is the median time from a counted ticket's
+	// first entry into Doing (since any earlier Done) to its counted Done move.
+	DoingToDoneTickets       int      `json:"doing_to_done_tickets"`
+	MedianDoingToDoneSeconds *float64 `json:"median_doing_to_done_seconds,omitempty"`
 	// DoneBreakdown splits the same Done events as DoneTickets by UTC day,
-	// worker harness and observed model; its counts sum to DoneTickets.
+	// worker harness and observed model. Tickets whose harness cannot be
+	// attributed are left out, so its counts can sum to less than DoneTickets.
 	DoneBreakdown []InsightsDoneBreakdownRow `json:"done_breakdown"`
 }
 
@@ -77,8 +80,11 @@ type InsightsQuality struct {
 	AutoReviewLGTM          int `json:"auto_review_lgtm"`
 	AutoReviewChangesNeeded int `json:"auto_review_changes_needed"`
 	AutoReviewErrors        int `json:"auto_review_errors"`
-	AutoReviewMaxRound      int `json:"auto_review_max_round"`
-	ReviewNotes             int `json:"review_notes"`
+	// AutoReviewTimeouts counts the error rounds whose note says the
+	// reviewer timed out; it is a subset of AutoReviewErrors.
+	AutoReviewTimeouts int `json:"auto_review_timeouts"`
+	AutoReviewMaxRound int `json:"auto_review_max_round"`
+	ReviewNotes        int `json:"review_notes"`
 }
 
 // InsightsEfficiency is the review-loop efficiency section of GET /api/insights.
@@ -95,8 +101,6 @@ type InsightsEfficiency struct {
 	FirstPassLGTMRate          *float64                      `json:"first_pass_lgtm_rate,omitempty"`
 	Rounds                     int                           `json:"rounds"`
 	RoundsPerTicket            *float64                      `json:"rounds_per_ticket,omitempty"`
-	MedianReadyToDoingSeconds  *float64                      `json:"median_ready_to_doing_seconds,omitempty"`
-	ReadyToDoingTickets        int                           `json:"ready_to_doing_tickets"`
 	MedianDoingToReviewSeconds *float64                      `json:"median_doing_to_review_seconds,omitempty"`
 	DoingToReviewTickets       int                           `json:"doing_to_review_tickets"`
 	MedianReviewToDoneSeconds  *float64                      `json:"median_review_to_done_seconds,omitempty"`
@@ -176,8 +180,6 @@ type InsightsModelEfficiency struct {
 	DataCoverage            *float64                     `json:"data_coverage,omitempty"`
 	ReviewedTickets         int                          `json:"reviewed_tickets"`
 	UnreviewedTickets       int                          `json:"unreviewed_tickets"`
-	WaitingTickets          int                          `json:"waiting_tickets"`
-	MedianWaitingSeconds    *float64                     `json:"median_waiting_seconds,omitempty"`
 	MixedModelTickets       int                          `json:"mixed_model_tickets"`
 	MixedModelTurns         int                          `json:"mixed_model_turns"`
 	UnfinishedTickets       int                          `json:"unfinished_tickets"`
@@ -381,11 +383,12 @@ func (h *handlers) collectInsights(ctx context.Context, now time.Time, hours int
 		return InsightsResponse{}, err
 	}
 	aggregateModelEfficiency(&resp, cohort, turns, since, now)
-	aggregateDoneBreakdown(&resp, doneEvents, turns)
-
-	if err := h.aggregateWorkforce(ctx, &resp, boards, since, now); err != nil {
+	sessions, err := h.insightsSessions(ctx, boards, since)
+	if err != nil {
 		return InsightsResponse{}, err
 	}
+	aggregateDoneBreakdown(&resp, doneEvents, turns, sessions)
+	h.aggregateWorkforce(ctx, &resp, boards, files, sessions, since, now)
 	h.aggregateSpend(ctx, &resp, now)
 	if err := h.aggregateReliability(ctx, &resp, allBoards, files, since, now); err != nil {
 		return InsightsResponse{}, err

@@ -677,7 +677,7 @@ printf 'LGTM\nlate verdict\n'
 		t.Fatalf("director notice = %q, want %q", notice, want)
 	}
 	note := findAutoReviewNote(autoReviewNotes(t, a), "Auto-review (round 1): error")
-	checkReviewCounts(t, a, api.InsightsQuality{AutoReviewRounds: 1, AutoReviewErrors: 1, AutoReviewMaxRound: 1})
+	checkReviewCounts(t, a, api.InsightsQuality{AutoReviewRounds: 1, AutoReviewErrors: 1, AutoReviewTimeouts: 1, AutoReviewMaxRound: 1})
 	if !strings.Contains(note, gitOut(t, a.e.repoPath, "rev-parse", sess.BranchName)) || !strings.Contains(note, want) {
 		t.Fatalf("auto-review note = %q, want %q", note, want)
 	}

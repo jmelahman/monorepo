@@ -16,8 +16,9 @@ import (
 
 // TestInsightsDoneBreakdownByHarnessAndModel checks that done_breakdown
 // splits exactly the Done events done_tickets counts, attributes harness from
-// dispatches and model from turns up to the counted Done move only, and marks
-// Mixed and Unknown independently per dimension.
+// dispatches (else the session row) and model from turns up to the counted
+// Done move only, marks Mixed per dimension, and leaves out tickets whose
+// harness cannot be attributed.
 func TestInsightsDoneBreakdownByHarnessAndModel(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
 	t.Setenv("XDG_DATA_HOME", t.TempDir())
@@ -86,8 +87,29 @@ func TestInsightsDoneBreakdownByHarnessAndModel(t *testing.T) {
 		dispatch(dayB.Add(2*time.Hour), "opencode"),
 		done(dayB.Add(3 * time.Hour)),
 	})
-	// No dispatch and no turns: Unknown/Unknown.
+	// No dispatch and no session: harness unknown, left out.
 	create("No evidence", []board.Event{done(dayB)})
+	// No dispatch event, but its session row records the harness.
+	sessionOnly := create("Session only", []board.Event{done(dayA)})
+	cols, err := e.store.ListColumns(ctx, b.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sessionTicket := &db.Ticket{BoardID: b.ID, ColumnID: cols[0].ID, Title: "Session only", Slug: sessionOnly}
+	if err := e.store.CreateTicket(ctx, sessionTicket); err != nil {
+		t.Fatal(err)
+	}
+	sessionStart, sessionStop := dayA.Add(-time.Hour).Unix(), dayA.Unix()
+	sess := &db.Session{
+		TicketID: sessionTicket.ID, WorktreePath: filepath.Join(e.dir, "session-only"), BranchName: "kanban/session-only",
+		Status: db.SessionStatusStopped, StartedAt: &sessionStart, StoppedAt: &sessionStop,
+	}
+	if err := e.store.UpsertSession(ctx, sess); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.store.UpdateSessionHarness(ctx, sess.ID, "codex"); err != nil {
+		t.Fatal(err)
+	}
 	// Done before the window: never counted.
 	create("Too old", []board.Event{dispatch(now.Add(-60*24*time.Hour), "claude"), done(now.Add(-59 * 24 * time.Hour))})
 
@@ -124,8 +146,8 @@ func TestInsightsDoneBreakdownByHarnessAndModel(t *testing.T) {
 	day := func(t time.Time) string { return t.Format("2006-01-02") }
 	want := []api.InsightsDoneBreakdownRow{
 		{DayUTC: day(dayA), Harness: "claude", ObservedModel: "model-a", Count: 2},
+		{DayUTC: day(dayA), Harness: "codex", ObservedModel: "Unknown", Count: 1},
 		{DayUTC: day(dayB), Harness: "Mixed", ObservedModel: "Mixed", Count: 1},
-		{DayUTC: day(dayB), Harness: "Unknown", ObservedModel: "Unknown", Count: 1},
 	}
 	if !reflect.DeepEqual(got.Throughput.DoneBreakdown, want) {
 		t.Errorf("done_breakdown = %+v, want %+v", got.Throughput.DoneBreakdown, want)
@@ -136,12 +158,16 @@ func TestInsightsDoneBreakdownByHarnessAndModel(t *testing.T) {
 		total += r.Count
 		perDay[r.DayUTC] += r.Count
 	}
-	if total != got.Throughput.DoneTickets {
-		t.Errorf("done_breakdown total = %d, done_tickets = %d", total, got.Throughput.DoneTickets)
+	// Only the unattributable ticket is missing from the breakdown.
+	if total != got.Throughput.DoneTickets-1 {
+		t.Errorf("done_breakdown total = %d, done_tickets = %d, want one fewer", total, got.Throughput.DoneTickets)
 	}
 	for d, n := range got.Throughput.DoneTicketsPerDay {
+		if d == day(dayB) {
+			n--
+		}
 		if perDay[d] != n {
-			t.Errorf("done_breakdown on %s = %d, done_tickets_per_day = %d", d, perDay[d], n)
+			t.Errorf("done_breakdown on %s = %d, done_tickets_per_day less unattributed = %d", d, perDay[d], n)
 		}
 	}
 }

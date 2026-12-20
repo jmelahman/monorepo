@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/jmelahman/kanban/internal/db"
+	"github.com/jmelahman/kanban/internal/harness"
 )
 
 // Done breakdown identities when a dimension has no single known value.
@@ -19,9 +20,11 @@ const (
 
 // InsightsDoneBreakdownRow counts the Done tickets of one UTC day attributed
 // to one worker harness and one observed model. Harness comes from the
-// ticket's dispatch history and the model from its persisted worker turns,
-// both up to the counted Done move. Either is "Mixed" for several known
-// identities or "Unknown" when there is no evidence, independently.
+// ticket's dispatch history up to the counted Done move, else from the
+// harness recorded on its session row; a ticket with neither is left out.
+// Harness is "Mixed" for several dispatched harnesses. The model comes from
+// its persisted worker turns up to the Done move: "Mixed" for several known
+// models, "Unknown" when there are none.
 type InsightsDoneBreakdownRow struct {
 	DayUTC        string `json:"day_utc"`
 	Harness       string `json:"harness"`
@@ -51,10 +54,18 @@ func breakdownIdentity(set map[string]bool) string {
 }
 
 // aggregateDoneBreakdown groups the throughput's Done events by day, harness
-// and observed model. Turns that started after the Done move belong to later
+// and observed model, leaving out tickets whose harness is unknown. Turns that started after the Done move belong to later
 // work and never attribute it. See REGRESSIONS.md: "Insights polling must not
 // rescan the board" — it reads only what the report already loaded.
-func aggregateDoneBreakdown(resp *InsightsResponse, events []doneEvent, turns []db.WorkerTurn) {
+func aggregateDoneBreakdown(resp *InsightsResponse, events []doneEvent, turns []db.WorkerTurn, sessions map[int64][]db.TicketSession) {
+	sessionHarness := map[ticketTurnKey]string{}
+	for boardID, rows := range sessions {
+		for _, s := range rows {
+			if s.TicketSlug != "" && harness.IsKnown(s.Harness) {
+				sessionHarness[ticketTurnKey{boardID: boardID, slug: s.TicketSlug}] = s.Harness
+			}
+		}
+	}
 	turnsByTicket := map[ticketTurnKey][]db.WorkerTurn{}
 	for _, t := range turns {
 		if t.TicketSlug == "" {
@@ -65,6 +76,13 @@ func aggregateDoneBreakdown(resp *InsightsResponse, events []doneEvent, turns []
 	}
 	counts := map[InsightsDoneBreakdownRow]int{}
 	for _, ev := range events {
+		harnessID := ev.harness
+		if harnessID == breakdownUnknown {
+			harnessID = sessionHarness[ticketTurnKey{boardID: ev.boardID, slug: ev.slug}]
+		}
+		if harnessID == "" {
+			continue
+		}
 		models := map[string]bool{}
 		for _, t := range turnsByTicket[ticketTurnKey{boardID: ev.boardID, slug: ev.slug}] {
 			if turnStartedAfter(t, ev.at) {
@@ -76,7 +94,7 @@ func aggregateDoneBreakdown(resp *InsightsResponse, events []doneEvent, turns []
 		}
 		key := InsightsDoneBreakdownRow{
 			DayUTC:        ev.at.UTC().Format("2006-01-02"),
-			Harness:       ev.harness,
+			Harness:       harnessID,
 			ObservedModel: breakdownIdentity(models),
 		}
 		counts[key]++

@@ -2,8 +2,11 @@ package api
 
 import (
 	"reflect"
+	"slices"
 	"testing"
 	"time"
+
+	"github.com/jmelahman/kanban/internal/board"
 )
 
 func TestParseLandedCommits(t *testing.T) {
@@ -58,7 +61,7 @@ func TestMedianDuration(t *testing.T) {
 	}
 }
 
-func TestBucketSessionWorkerSecondsClampsToWindow(t *testing.T) {
+func TestSessionWorkerSecondsClampsToWindow(t *testing.T) {
 	now := time.Date(2026, 12, 17, 12, 0, 0, 0, time.UTC)
 	since := now.Add(-24 * time.Hour)
 	ts := func(d time.Duration) int64 { return now.Add(d).Unix() }
@@ -82,25 +85,93 @@ func TestBucketSessionWorkerSecondsClampsToWindow(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			if got := bucketSessionWorkerSeconds(map[string]int64{}, tc.started, tc.stopped, tc.live, since, now); got != tc.want {
-				t.Fatalf("bucketSessionWorkerSeconds = %d, want %d", got, tc.want)
+			if got := sessionWorkerSeconds(map[string]int64{}, tc.started, tc.stopped, tc.live, nil, since, now); got != tc.want {
+				t.Fatalf("sessionWorkerSeconds = %d, want %d", got, tc.want)
 			}
 		})
 	}
 }
 
-func TestBucketSessionWorkerSecondsSplitsAtUtcMidnight(t *testing.T) {
+func TestSessionWorkerSecondsSplitsAtUtcMidnight(t *testing.T) {
 	now := time.Date(2026, 12, 17, 3, 0, 0, 0, time.UTC)
 	since := now.Add(-24 * time.Hour)
 	started := time.Date(2026, 12, 16, 22, 0, 0, 0, time.UTC)
 	stopped := time.Date(2026, 12, 17, 2, 0, 0, 0, time.UTC).Unix()
 	perDay := map[string]int64{"2026-12-16": 0, "2026-12-17": 0}
-	got := bucketSessionWorkerSeconds(perDay, started, &stopped, false, since, now)
+	got := sessionWorkerSeconds(perDay, started, &stopped, false, nil, since, now)
 	if got != 4*3600 {
 		t.Fatalf("total = %d, want %d", got, 4*3600)
 	}
 	if perDay["2026-12-16"] != 2*3600 || perDay["2026-12-17"] != 2*3600 {
 		t.Fatalf("perDay = %v, want 2h on each side of midnight", perDay)
+	}
+}
+
+func TestDoingIntervals(t *testing.T) {
+	base := time.Date(2026, 12, 17, 0, 0, 0, 0, time.UTC)
+	at := func(m int) time.Time { return base.Add(time.Duration(m) * time.Minute) }
+	got := doingIntervals([]board.Event{
+		// Out of order on purpose: history is sorted before use.
+		{At: at(30), Kind: board.EventMoved, From: "Doing", To: "Review"},
+		{At: at(0), Kind: board.EventCreated, To: "Ready"},
+		{At: at(10), Kind: board.EventMoved, From: "Ready", To: "Doing"},
+		{At: at(12), Kind: board.EventDispatched, Harness: "claude"},
+		{At: at(15), Kind: board.EventMoved, From: "Doing", To: "Doing"},
+		{At: at(40), Kind: board.EventMoved, From: "Review", To: "Doing"},
+		{At: at(50), Kind: board.EventMoved, From: "Doing", To: "Done"},
+		{At: at(60), Kind: board.EventMoved, From: "Done", To: "Doing"},
+	})
+	want := []workInterval{{at(10), at(30)}, {at(40), at(50)}, {start: at(60)}}
+	if !slices.Equal(got, want) {
+		t.Fatalf("doingIntervals = %v, want %v", got, want)
+	}
+	if got := doingIntervals([]board.Event{{At: at(0), Kind: board.EventCreated, To: "Done"}}); got != nil {
+		t.Fatalf("doingIntervals without Doing = %v, want nil", got)
+	}
+}
+
+// A worker session idles for days after its ticket leaves Doing; only the
+// Doing time inside the session's span counts. Live data showed 3.4M worker
+// seconds in one day from exactly this.
+func TestSessionWorkerSecondsCountsOnlyDoingTime(t *testing.T) {
+	now := time.Date(2026, 12, 20, 0, 0, 0, 0, time.UTC)
+	since := now.Add(-168 * time.Hour)
+	started := time.Date(2026, 12, 16, 2, 0, 0, 0, time.UTC)
+	stopped := now.Add(-30 * time.Minute).Unix() // bulk cleanup ~94h later
+	ptr := func(v int64) *int64 { return &v }
+	doing := []workInterval{
+		{started.Add(-5 * time.Minute), started.Add(40 * time.Minute)}, // moved to Doing just before the session started
+		{started.Add(2 * time.Hour), started.Add(2*time.Hour + 20*time.Minute)},
+	}
+	cases := []struct {
+		name    string
+		stopped *int64
+		live    bool
+		doing   []workInterval
+		want    int64
+	}{
+		{"idle lifetime is not work", ptr(stopped), false, doing, (40 + 20) * 60},
+		{"no Doing history counts nothing", ptr(stopped), false, []workInterval{}, 0},
+		{"open Doing ends at the session stop", ptr(started.Add(time.Hour).Unix()), false, []workInterval{{start: started}}, 3600},
+		{"open Doing on a live agent runs to now", nil, true, []workInterval{{start: now.Add(-time.Hour)}}, 3600},
+		{"open Doing on a stale row counts nothing", nil, false, []workInterval{{start: now.Add(-time.Hour)}}, 0},
+		{"no ticket history falls back to the span", ptr(started.Add(time.Hour).Unix()), false, nil, 3600},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			perDay := map[string]int64{}
+			got := sessionWorkerSeconds(perDay, started, tc.stopped, tc.live, tc.doing, since, now)
+			if got != tc.want {
+				t.Fatalf("sessionWorkerSeconds = %d, want %d", got, tc.want)
+			}
+			var sum int64
+			for _, v := range perDay {
+				sum += v
+			}
+			if sum != got {
+				t.Fatalf("perDay sums to %d, want %d", sum, got)
+			}
+		})
 	}
 }
 

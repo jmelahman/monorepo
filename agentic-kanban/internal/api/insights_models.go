@@ -45,7 +45,6 @@ func turnInWindow(t db.WorkerTurn, since, now time.Time) bool {
 
 func modelEfficiencyOverview(me *InsightsModelEfficiency, cohort []efficiencyTicket) map[ticketTurnKey]efficiencyTicket {
 	cohortByKey := make(map[ticketTurnKey]efficiencyTicket, len(cohort))
-	var waiting []time.Duration
 	reviewed := 0
 	for _, et := range cohort {
 		key := ticketTurnKey{boardID: et.boardID, slug: et.slug}
@@ -55,16 +54,8 @@ func modelEfficiencyOverview(me *InsightsModelEfficiency, cohort []efficiencyTic
 		} else {
 			me.UnreviewedTickets++
 		}
-		if et.hasReadyToDoing {
-			waiting = append(waiting, et.readyToDoing)
-		}
 	}
 	me.ReviewedTickets = reviewed
-	me.WaitingTickets = len(waiting)
-	if len(waiting) > 0 {
-		v := medianDuration(waiting).Seconds()
-		me.MedianWaitingSeconds = &v
-	}
 	return cohortByKey
 }
 

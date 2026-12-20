@@ -35,7 +35,7 @@ func TestInsightsTrendsBucketLandedTicketsAndCompareWindows(t *testing.T) {
 	}
 	now := time.Now().UTC().Truncate(time.Second)
 	at := func(d time.Duration) time.Time { return now.Add(d) }
-	landed := func(title string, readyAgo, landedAgo time.Duration, reviews ...string) time.Time {
+	landed := func(title string, doingAgo, landedAgo time.Duration, reviews ...string) time.Time {
 		t.Helper()
 		tk, err := fs.Create(board.Ticket{Title: title, Column: "Done"}, "test")
 		if err != nil {
@@ -53,8 +53,9 @@ func TestInsightsTrendsBucketLandedTicketsAndCompareWindows(t *testing.T) {
 		if _, err := fs.Update(tk.Slug, "test", func(t *board.Ticket) error {
 			t.Notes = notes
 			t.History = []board.Event{
-				{At: at(-readyAgo), Kind: board.EventCreated, To: "Ready"},
-				{At: at(-readyAgo + time.Minute), Kind: board.EventMoved, From: "Ready", To: "Doing"},
+				// Time waiting in Ready is not part of the cycle.
+				{At: at(-doingAgo - time.Hour), Kind: board.EventCreated, To: "Ready"},
+				{At: at(-doingAgo), Kind: board.EventMoved, From: "Ready", To: "Doing"},
 				{At: landedAt, Kind: board.EventMoved, From: "Review", To: "Done"},
 			}
 			return nil

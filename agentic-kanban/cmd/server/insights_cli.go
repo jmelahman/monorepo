@@ -28,8 +28,6 @@ type insightsModelMetricsReport struct {
 	ReviewerTimeoutRate   *float64 `json:"reviewer_timeout_rate,omitempty"`
 	ActiveTickets         int      `json:"active_tickets"`
 	MedianActiveSeconds   *float64 `json:"median_active_seconds,omitempty"`
-	WaitingTickets        int      `json:"waiting_tickets"`
-	MedianWaitingSeconds  *float64 `json:"median_waiting_seconds,omitempty"`
 	TokenTickets          int      `json:"token_tickets"`
 	TokenCoverage         *float64 `json:"token_coverage,omitempty"`
 	InputTokens           *int64   `json:"input_tokens,omitempty"`
@@ -60,8 +58,6 @@ type insightsModelEfficiencyReport struct {
 	DataCoverage            *float64                 `json:"data_coverage,omitempty"`
 	ReviewedTickets         int                      `json:"reviewed_tickets"`
 	UnreviewedTickets       int                      `json:"unreviewed_tickets"`
-	WaitingTickets          int                      `json:"waiting_tickets"`
-	MedianWaitingSeconds    *float64                 `json:"median_waiting_seconds,omitempty"`
 	MixedModelTickets       int                      `json:"mixed_model_tickets"`
 	MixedModelTurns         int                      `json:"mixed_model_turns"`
 	UnfinishedTickets       int                      `json:"unfinished_tickets"`
@@ -83,8 +79,8 @@ type insightsReport struct {
 		DonePerHour              float64        `json:"done_per_hour"`
 		LandedCommits            int            `json:"landed_commits"`
 		LandedCommitsPerDay      map[string]int `json:"landed_commits_per_day"`
-		ReadyToDoneTickets       int            `json:"ready_to_done_tickets"`
-		MedianReadyToDoneSeconds *float64       `json:"median_ready_to_done_seconds,omitempty"`
+		DoingToDoneTickets       int            `json:"doing_to_done_tickets"`
+		MedianDoingToDoneSeconds *float64       `json:"median_doing_to_done_seconds,omitempty"`
 	} `json:"throughput"`
 	Spend struct {
 		Scope      string `json:"scope,omitempty"`
@@ -110,6 +106,7 @@ type insightsReport struct {
 		AutoReviewLGTM          int `json:"auto_review_lgtm"`
 		AutoReviewChangesNeeded int `json:"auto_review_changes_needed"`
 		AutoReviewErrors        int `json:"auto_review_errors"`
+		AutoReviewTimeouts      int `json:"auto_review_timeouts"`
 		AutoReviewMaxRound      int `json:"auto_review_max_round"`
 		ReviewNotes             int `json:"review_notes"`
 	} `json:"quality_loop"`
@@ -123,8 +120,6 @@ type insightsReport struct {
 		FirstPassLGTMRate          *float64 `json:"first_pass_lgtm_rate,omitempty"`
 		Rounds                     int      `json:"rounds"`
 		RoundsPerTicket            *float64 `json:"rounds_per_ticket,omitempty"`
-		MedianReadyToDoingSeconds  *float64 `json:"median_ready_to_doing_seconds,omitempty"`
-		ReadyToDoingTickets        int      `json:"ready_to_doing_tickets"`
 		MedianDoingToReviewSeconds *float64 `json:"median_doing_to_review_seconds,omitempty"`
 		DoingToReviewTickets       int      `json:"doing_to_review_tickets"`
 		MedianReviewToDoneSeconds  *float64 `json:"median_review_to_done_seconds,omitempty"`
@@ -263,10 +258,10 @@ func formatInsights(w io.Writer, r insightsReport) {
 	fmt.Fprintf(tw, "Landed commits\t%d\n", r.Throughput.LandedCommits)
 	fmt.Fprintf(tw, "Landed per day\t%s\n", perDay)
 	median := "n/a"
-	if r.Throughput.MedianReadyToDoneSeconds != nil {
-		median = fmt.Sprintf("%s (n=%d)", formatSeconds(*r.Throughput.MedianReadyToDoneSeconds), r.Throughput.ReadyToDoneTickets)
+	if r.Throughput.MedianDoingToDoneSeconds != nil {
+		median = fmt.Sprintf("%s (n=%d)", formatSeconds(*r.Throughput.MedianDoingToDoneSeconds), r.Throughput.DoingToDoneTickets)
 	}
-	fmt.Fprintf(tw, "Median Ready→Done\t%s\n", median)
+	fmt.Fprintf(tw, "Median Doing→Done\t%s\n", median)
 
 	spendScope := r.Spend.Scope
 	if spendScope == "" {
@@ -309,9 +304,9 @@ func formatInsights(w io.Writer, r insightsReport) {
 		fmt.Fprintf(tw, "%s\t%s\n", label, strings.Join(parts, ", "))
 	}
 
-	fmt.Fprintf(tw, "Auto-review\t%d LGTM, %d CHANGES NEEDED, %d errors (%d rounds, max round %d)\n",
-		r.QualityLoop.AutoReviewLGTM, r.QualityLoop.AutoReviewChangesNeeded,
-		r.QualityLoop.AutoReviewErrors, r.QualityLoop.AutoReviewRounds, r.QualityLoop.AutoReviewMaxRound)
+	fmt.Fprintf(tw, "Auto-review\t%d LGTM, %d CHANGES NEEDED, %d timed out, %d other errors (%d rounds, max round %d)\n",
+		r.QualityLoop.AutoReviewLGTM, r.QualityLoop.AutoReviewChangesNeeded, r.QualityLoop.AutoReviewTimeouts,
+		r.QualityLoop.AutoReviewErrors-r.QualityLoop.AutoReviewTimeouts, r.QualityLoop.AutoReviewRounds, r.QualityLoop.AutoReviewMaxRound)
 	fmt.Fprintf(tw, "Review notes\t%d\n", r.QualityLoop.ReviewNotes)
 	eff := r.Efficiency
 	rate := func(p *float64) string {
@@ -335,7 +330,6 @@ func formatInsights(w io.Writer, r insightsReport) {
 	fmt.Fprintf(tw, "Changes needed\t%s (%d/%d)\n", rate(eff.ChangesNeededRate), eff.ChangesNeededTickets, eff.LandedTickets)
 	fmt.Fprintf(tw, "First-pass LGTM\t%s (%d/%d)\n", rate(eff.FirstPassLGTMRate), eff.FirstPassLGTMTickets, eff.LandedTickets)
 	fmt.Fprintf(tw, "Rounds / ticket\t%s (%d rounds / %d tickets)\n", roundsPerTicket, eff.Rounds, eff.LandedTickets)
-	fmt.Fprintf(tw, "Ready→Doing\t%s\n", medianText(eff.MedianReadyToDoingSeconds, eff.ReadyToDoingTickets))
 	fmt.Fprintf(tw, "Doing→Review\t%s\n", medianText(eff.MedianDoingToReviewSeconds, eff.DoingToReviewTickets))
 	fmt.Fprintf(tw, "Review→Done\t%s\n", medianText(eff.MedianReviewToDoneSeconds, eff.ReviewToDoneTickets))
 	for _, ex := range eff.Exceptions {
@@ -448,18 +442,13 @@ func formatModelEfficiency(tw *tabwriter.Writer, me insightsModelEfficiencyRepor
 		me.TicketsWithTurnEvidence, me.LandedTickets, coverage, me.UnreviewedTickets)
 	fmt.Fprintf(tw, "Model exclusions\t%d mixed-model tickets (%d mixed turns), %d unfinished tickets (%d turns in window)\n",
 		me.MixedModelTickets, me.MixedModelTurns, me.UnfinishedTickets, me.UnfinishedTurns)
-	if me.MedianWaitingSeconds != nil {
-		fmt.Fprintf(tw, "Model waiting\t%s (n=%d)\n", formatSeconds(*me.MedianWaitingSeconds), me.WaitingTickets)
-	}
 	formatModelMetrics := func(prefix string, m insightsModelMetricsReport) {
 		fmt.Fprintf(tw, "%s\t%d landed (reviewed %d, unreviewed %d), first-pass %s (%d/%d), changes %s (%d/%d), timeout %s (%d/%d)\n",
 			prefix, m.SampleSize, m.ReviewedTickets, m.UnreviewedTickets,
 			rate(m.FirstPassApprovalRate), m.FirstPassApprovals, m.ReviewedTickets,
 			rate(m.ChangesRequestedRate), m.ChangesRequested, m.ReviewedTickets,
 			rate(m.ReviewerTimeoutRate), m.ReviewerTimeouts, m.ReviewedTickets)
-		fmt.Fprintf(tw, "%s active/waiting\t%s / %s\n", prefix,
-			medianText(m.MedianActiveSeconds, m.ActiveTickets),
-			medianText(m.MedianWaitingSeconds, m.WaitingTickets))
+		fmt.Fprintf(tw, "%s active\t%s\n", prefix, medianText(m.MedianActiveSeconds, m.ActiveTickets))
 		tokenCoverage := "n/a"
 		if m.TokenCoverage != nil {
 			tokenCoverage = fmt.Sprintf("%.1f%%", *m.TokenCoverage*100)

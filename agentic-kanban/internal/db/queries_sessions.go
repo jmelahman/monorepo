@@ -232,13 +232,46 @@ func (s *Store) ListSessionsByBoard(ctx context.Context, boardID int64) ([]Sessi
 	return s.listSessionsByBoard(ctx, sessionsByBoardSQL, boardID)
 }
 
+// TicketSession is a session row with its ticket's slug, which matches the
+// ticket's file in the board's .board/ directory.
+type TicketSession struct {
+	Session
+	TicketSlug string
+}
+
 // ListSessionsByBoardSince skips historical terminal runs. A run can overlap
 // the window even if it started before it, and current capacity still needs
-// active/reviewing sessions and open rows with no recorded stop.
-func (s *Store) ListSessionsByBoardSince(ctx context.Context, boardID, since int64) ([]Session, error) {
-	return s.listSessionsByBoard(ctx, sessionsByBoardSQL+`
+// active/reviewing sessions and open rows with no recorded stop. Each row
+// carries its ticket's slug so Insights can match it to ticket history.
+func (s *Store) ListSessionsByBoardSince(ctx context.Context, boardID, since int64) ([]TicketSession, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT s.id, s.ticket_id, s.worktree_path, s.branch_name, s.container_id, s.container_name, s.status, s.started_at, s.stopped_at, s.pr_state, s.pr_number, s.pr_url, s.pr_title, s.claude_session_id, s.harness, s.model, s.workspace_folder, s.worktree_cleaned_at, COALESCE(t.slug, '')
+         FROM sessions s JOIN tickets t ON t.id=s.ticket_id WHERE t.board_id=?
            AND (s.started_at >= ? OR s.stopped_at >= ? OR COALESCE(s.stopped_at, 0) <= 0
                 OR s.status NOT IN ('stopped', 'error'))`, boardID, since, since)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []TicketSession{}
+	for rows.Next() {
+		var slug string
+		sess, err := scanSession(slugScanner{rows, &slug})
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, TicketSession{Session: *sess, TicketSlug: slug})
+	}
+	return out, rows.Err()
+}
+
+// slugScanner appends the trailing ticket slug column to a session scan.
+type slugScanner struct {
+	rows *sql.Rows
+	slug *string
+}
+
+func (s slugScanner) Scan(dest ...any) error {
+	return s.rows.Scan(append(dest, s.slug)...)
 }
 
 func (s *Store) listSessionsByBoard(ctx context.Context, query string, args ...any) ([]Session, error) {

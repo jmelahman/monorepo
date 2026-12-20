@@ -129,7 +129,8 @@ func TestInsightsEndpointAggregatesLocalData(t *testing.T) {
 	createFileTicket("Feature One", []board.Event{
 		{At: at(-5 * time.Hour), Actor: "director", Kind: board.EventCreated, To: "Backlog"},
 		{At: at(-4 * time.Hour), Actor: "director", Kind: board.EventMoved, From: "Backlog", To: "Ready"},
-		{At: at(-2 * time.Hour), Actor: "director", Kind: board.EventMoved, From: "Ready", To: "Done"},
+		{At: at(-3*time.Hour - 30*time.Minute), Actor: "director", Kind: board.EventMoved, From: "Ready", To: "Doing"},
+		{At: at(-2 * time.Hour), Actor: "director", Kind: board.EventMoved, From: "Doing", To: "Done"},
 	}, []board.Note{
 		{At: at(-3 * time.Hour), Author: "kanban", Text: "Auto-review (round 1): CHANGES NEEDED — fix edge case"},
 		{At: at(-2*time.Hour - 30*time.Minute), Author: "kanban", Text: "Auto-review (round 2): LGTM — looks good"},
@@ -138,7 +139,8 @@ func TestInsightsEndpointAggregatesLocalData(t *testing.T) {
 	})
 	createFileTicket("Feature Two", []board.Event{
 		{At: at(-6 * time.Hour), Actor: "director", Kind: board.EventCreated, To: "Ready"},
-		{At: at(-1 * time.Hour), Actor: "director", Kind: board.EventMoved, From: "Ready", To: "Done"},
+		{At: at(-4 * time.Hour), Actor: "director", Kind: board.EventMoved, From: "Ready", To: "Doing"},
+		{At: at(-1 * time.Hour), Actor: "director", Kind: board.EventMoved, From: "Doing", To: "Done"},
 	}, []board.Note{
 		{At: at(-90 * time.Minute), Author: "kanban", Text: "Auto-review (round 1): error — reviewer timed out"},
 		{At: at(-1 * time.Hour), Author: "director", Text: "Review: direct review"},
@@ -238,11 +240,12 @@ func TestInsightsEndpointAggregatesLocalData(t *testing.T) {
 	if _, ok := got.Throughput.DoneTicketsPerDay[startDay]; !ok {
 		t.Errorf("done_tickets_per_day = %v, missing zero-filled start day %s", got.Throughput.DoneTicketsPerDay, startDay)
 	}
-	if got.Throughput.MedianReadyToDoneSeconds == nil || *got.Throughput.MedianReadyToDoneSeconds != 3.5*3600 {
-		t.Errorf("median_ready_to_done_seconds = %v, want 12600", got.Throughput.MedianReadyToDoneSeconds)
+	// Doing → Done: 1.5h and 3h. Time waiting in Ready does not count.
+	if got.Throughput.MedianDoingToDoneSeconds == nil || *got.Throughput.MedianDoingToDoneSeconds != 2.25*3600 {
+		t.Errorf("median_doing_to_done_seconds = %v, want 8100", got.Throughput.MedianDoingToDoneSeconds)
 	}
-	if got.Throughput.ReadyToDoneTickets != 2 {
-		t.Errorf("ready_to_done_tickets = %d, want 2", got.Throughput.ReadyToDoneTickets)
+	if got.Throughput.DoingToDoneTickets != 2 {
+		t.Errorf("doing_to_done_tickets = %d, want 2", got.Throughput.DoingToDoneTickets)
 	}
 	if got.Window.Scope != "server" || got.Spend.Scope != "machine-wide" || got.Reliability.Scope != "server-wide" {
 		t.Errorf("scopes = window %q spend %q reliability %q", got.Window.Scope, got.Spend.Scope, got.Reliability.Scope)
@@ -274,7 +277,7 @@ func TestInsightsEndpointAggregatesLocalData(t *testing.T) {
 	}
 
 	if got.QualityLoop.AutoReviewRounds != 3 || got.QualityLoop.AutoReviewLGTM != 1 ||
-		got.QualityLoop.AutoReviewChangesNeeded != 1 || got.QualityLoop.AutoReviewErrors != 1 ||
+		got.QualityLoop.AutoReviewChangesNeeded != 1 || got.QualityLoop.AutoReviewErrors != 1 || got.QualityLoop.AutoReviewTimeouts != 1 ||
 		got.QualityLoop.AutoReviewMaxRound != 2 || got.QualityLoop.ReviewNotes != 2 {
 		t.Errorf("quality_loop = %+v", got.QualityLoop)
 	}
@@ -327,6 +330,91 @@ func TestInsightsEndpointAggregatesLocalData(t *testing.T) {
 	if got.Reliability.ErrorBoardID != errBoard.ID || got.Reliability.ErrorTicketsFiled != 2 ||
 		got.Reliability.ErrorTicketsClosedAsNoise != 1 || got.Reliability.ErrorTicketsNoiseTotal != 2 {
 		t.Errorf("reliability = %+v", got.Reliability)
+	}
+}
+
+// TestInsightsWorkerHoursCountOnlyDoingTime reproduces the inflated worker
+// hours seen on the live board (millions of worker seconds a day): sessions
+// stay open and idle for days after their ticket leaves Doing and are only
+// stopped by a bulk cleanup. A session whose ticket has file history counts
+// only the time that ticket sat in Doing, clipped to the session's span.
+func TestInsightsWorkerHoursCountOnlyDoingTime(t *testing.T) {
+	e := newEnv(t)
+	ctx := t.Context()
+	b := e.seedBoard("Idle")
+	fs, err := board.Init(e.repoPath, board.Board{Name: "Idle", Columns: []string{"Backlog", "Ready", "Doing", "Review", "Done"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC().Truncate(time.Second)
+	at := func(d time.Duration) time.Time { return now.Add(d) }
+	cleanup := at(-30 * time.Minute).Unix() // every session stopped together
+	cols, err := e.store.ListColumns(ctx, b.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	seed := func(title string, started time.Time, history []board.Event) {
+		t.Helper()
+		ft, err := fs.Create(board.Ticket{Title: title, Column: "Done"}, "test")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := fs.Update(ft.Slug, "test", func(t *board.Ticket) error {
+			t.History = history
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+		tk := &db.Ticket{BoardID: b.ID, ColumnID: cols[0].ID, Title: title, Slug: ft.Slug}
+		if err := e.store.CreateTicket(ctx, tk); err != nil {
+			t.Fatal(err)
+		}
+		start := started.Unix()
+		if err := e.store.UpsertSession(ctx, &db.Session{
+			TicketID: tk.ID, WorktreePath: filepath.Join(e.dir, ft.Slug), BranchName: "kanban/" + ft.Slug,
+			Status: db.SessionStatusStopped, StartedAt: &start, StoppedAt: &cleanup,
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	moved := func(d time.Duration, from, to string) board.Event {
+		return board.Event{At: at(d), Actor: "director", Kind: board.EventMoved, From: from, To: to}
+	}
+	// 90h-old sessions: 1h in Doing, then idle in Review/Done until cleanup.
+	for i := range 20 {
+		started := at(-90 * time.Hour)
+		seed(fmt.Sprintf("Idle %d", i), started, []board.Event{
+			{At: started.Add(-time.Hour), Actor: "director", Kind: board.EventCreated, To: "Ready"},
+			moved(-90*time.Hour, "Ready", "Doing"),
+			moved(-89*time.Hour, "Doing", "Review"),
+			moved(-88*time.Hour, "Review", "Done"),
+		})
+	}
+	// Sent back to Doing for 30 more minutes after review.
+	seed("Reworked", at(-10*time.Hour), []board.Event{
+		moved(-10*time.Hour, "Ready", "Doing"),
+		moved(-9*time.Hour, "Doing", "Review"),
+		moved(-8*time.Hour, "Review", "Doing"),
+		moved(-8*time.Hour+30*time.Minute, "Doing", "Done"),
+	})
+	// History from before Doing was recorded: no evidence of work, so no time.
+	seed("Legacy", at(-20*time.Hour), []board.Event{{At: at(-20 * time.Hour), Kind: board.EventCreated, To: "Done"}})
+
+	got := getInsights(t, e, "hours=168")
+	want := int64(20*3600 + 90*60)
+	if got.Workforce.WorkerSeconds != want {
+		t.Errorf("worker_seconds = %d, want %d (Doing time only; idle lifetime would be ~%d)",
+			got.Workforce.WorkerSeconds, want, 22*90*3600)
+	}
+	var perDay int64
+	for _, secs := range got.Workforce.WorkerSecondsPerDay {
+		if secs > 86400*int64(len(got.Workforce.Harnesses)+20) {
+			t.Errorf("worker_seconds_per_day = %v, implausible", got.Workforce.WorkerSecondsPerDay)
+		}
+		perDay += secs
+	}
+	if perDay != want {
+		t.Errorf("worker_seconds_per_day sums to %d, want %d", perDay, want)
 	}
 }
 
@@ -428,10 +516,10 @@ func TestInsightsCountsTicketDoneTwiceOnce(t *testing.T) {
 	}
 	if _, err := fs.Update(tk.Slug, "test", func(t *board.Ticket) error {
 		t.History = []board.Event{
-			{At: at(-6 * time.Hour), Actor: "director", Kind: board.EventCreated, To: "Ready"},
-			{At: firstDone, Actor: "director", Kind: board.EventMoved, From: "Ready", To: "Done"},
-			{At: at(-2 * time.Hour), Actor: "director", Kind: board.EventMoved, From: "Done", To: "Ready"},
-			{At: at(-1 * time.Hour), Actor: "director", Kind: board.EventMoved, From: "Ready", To: "Done"},
+			{At: at(-6 * time.Hour), Actor: "director", Kind: board.EventCreated, To: "Doing"},
+			{At: firstDone, Actor: "director", Kind: board.EventMoved, From: "Doing", To: "Done"},
+			{At: at(-2 * time.Hour), Actor: "director", Kind: board.EventMoved, From: "Done", To: "Doing"},
+			{At: at(-1 * time.Hour), Actor: "director", Kind: board.EventMoved, From: "Doing", To: "Done"},
 		}
 		return nil
 	}); err != nil {
@@ -461,8 +549,8 @@ func TestInsightsCountsTicketDoneTwiceOnce(t *testing.T) {
 	if got := got.Throughput.DoneTicketsPerDay[firstDone.Format("2006-01-02")]; got != 1 {
 		t.Errorf("done_tickets_per_day[%s] = %d, want 1 (first in-window Done)", firstDone.Format("2006-01-02"), got)
 	}
-	if got.Throughput.MedianReadyToDoneSeconds == nil || *got.Throughput.MedianReadyToDoneSeconds != 3*3600 {
-		t.Errorf("median_ready_to_done_seconds = %v, want 10800", got.Throughput.MedianReadyToDoneSeconds)
+	if got.Throughput.MedianDoingToDoneSeconds == nil || *got.Throughput.MedianDoingToDoneSeconds != 3*3600 {
+		t.Errorf("median_doing_to_done_seconds = %v, want 10800", got.Throughput.MedianDoingToDoneSeconds)
 	}
 }
 
@@ -751,12 +839,11 @@ func TestInsightsEfficiencyRatesAndExceptions(t *testing.T) {
 	near("changes_needed_rate", eff.ChangesNeededRate, 0.1)
 	near("first_pass_lgtm_rate", eff.FirstPassLGTMRate, 0.8)
 	near("rounds_per_ticket", eff.RoundsPerTicket, 1.0)
-	near("median_ready_to_doing_seconds", eff.MedianReadyToDoingSeconds, 3600)
 	near("median_doing_to_review_seconds", eff.MedianDoingToReviewSeconds, 7200)
 	near("median_review_to_done_seconds", eff.MedianReviewToDoneSeconds, 10800)
-	if eff.ReadyToDoingTickets != 10 || eff.DoingToReviewTickets != 10 || eff.ReviewToDoneTickets != 10 {
-		t.Errorf("latency denominators = %d/%d/%d, want 10/10/10",
-			eff.ReadyToDoingTickets, eff.DoingToReviewTickets, eff.ReviewToDoneTickets)
+	if eff.DoingToReviewTickets != 10 || eff.ReviewToDoneTickets != 10 {
+		t.Errorf("latency denominators = %d/%d, want 10/10",
+			eff.DoingToReviewTickets, eff.ReviewToDoneTickets)
 	}
 
 	if len(eff.Exceptions) != 4 {

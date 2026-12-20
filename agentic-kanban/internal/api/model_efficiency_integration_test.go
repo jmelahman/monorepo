@@ -215,7 +215,6 @@ func TestInsightsModelEfficiencyTwoBoardsDuplicatesReworkAndScopes(t *testing.T)
 	if me.UnfinishedTickets != 1 || me.UnfinishedTurns != 1 {
 		t.Errorf("unfinished = %d tickets %d turns, want 1/1", me.UnfinishedTickets, me.UnfinishedTurns)
 	}
-	near("median_waiting_seconds", me.MedianWaitingSeconds, 1800)
 	rows := rowByModel(me)
 	if len(rows) != 2 {
 		t.Fatalf("model rows = %+v, want model-a and model-b", me.Models)
@@ -234,7 +233,6 @@ func TestInsightsModelEfficiencyTwoBoardsDuplicatesReworkAndScopes(t *testing.T)
 		t.Errorf("model-a active tickets = %d, want 4", a.ActiveTickets)
 	}
 	near("model-a median_active_seconds", a.MedianActiveSeconds, 45)
-	near("model-a median_waiting_seconds", a.MedianWaitingSeconds, 1350)
 	if a.TokenTickets != 3 || a.TotalTokens == nil || *a.TotalTokens != 400 {
 		t.Errorf("model-a tokens = tickets %d total %v, want 3/400", a.TokenTickets, a.TotalTokens)
 	}

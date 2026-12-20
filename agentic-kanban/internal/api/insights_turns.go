@@ -103,7 +103,6 @@ type modelMetricAccumulator struct {
 	changes         int
 	timeouts        int
 	active          []time.Duration
-	waiting         []time.Duration
 	tokenTickets    int
 	tokens          modelTokenTotals
 	categories      map[string]*modelMetricAccumulator
@@ -152,9 +151,6 @@ func (a *modelMetricAccumulator) addTicket(et efficiencyTicket, active time.Dura
 	if hasActive {
 		a.active = append(a.active, active)
 	}
-	if et.hasReadyToDoing {
-		a.waiting = append(a.waiting, et.readyToDoing)
-	}
 	if tokenKnown {
 		a.tokenTickets++
 		a.tokens.add(tokens)
@@ -193,9 +189,6 @@ func (a *modelMetricAccumulator) addCategoryTicket(et efficiencyTicket, active t
 	if hasActive {
 		a.active = append(a.active, active)
 	}
-	if et.hasReadyToDoing {
-		a.waiting = append(a.waiting, et.readyToDoing)
-	}
 	if tokenKnown {
 		a.tokenTickets++
 		a.tokens.add(tokens)
@@ -211,7 +204,6 @@ func (a *modelMetricAccumulator) metrics() InsightsModelMetrics {
 		ChangesRequested:   a.changes,
 		ReviewerTimeouts:   a.timeouts,
 		ActiveTickets:      len(a.active),
-		WaitingTickets:     len(a.waiting),
 		TokenTickets:       a.tokenTickets,
 		InputTokens:        a.tokens.input,
 		CachedInputTokens:  a.tokens.cachedInput,
@@ -232,10 +224,6 @@ func (a *modelMetricAccumulator) metrics() InsightsModelMetrics {
 	if len(a.active) > 0 {
 		v := medianDuration(a.active).Seconds()
 		m.MedianActiveSeconds = &v
-	}
-	if len(a.waiting) > 0 {
-		v := medianDuration(a.waiting).Seconds()
-		m.MedianWaitingSeconds = &v
 	}
 	if a.sample > 0 {
 		v := float64(a.tokenTickets) / float64(a.sample)

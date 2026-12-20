@@ -30,8 +30,9 @@ type InsightsTrendBucket struct {
 }
 
 // InsightsTrendTotals sums the landed-ticket trend metrics over one window.
-// Cycle time is Ready → Done for each landed ticket: from its last move to
-// Ready up to the Done move that followed its landing.
+// Cycle time is Doing → Done for each landed ticket: from its first entry
+// into Doing (since any earlier Done) up to the Done move that followed its
+// landing.
 type InsightsTrendTotals struct {
 	LandedTickets        int      `json:"landed_tickets"`
 	FirstPassLGTMTickets int      `json:"first_pass_lgtm_tickets"`
@@ -195,15 +196,23 @@ func landedTrendTicket(t board.Ticket, since, until time.Time) (trendTicket, boo
 	if doneAt.IsZero() {
 		return tt, true
 	}
-	var readyAt time.Time
+	// The cycle starts at the first entry into Doing since any earlier Done
+	// (a reopened ticket starts a new cycle).
+	var prevDone time.Time
 	for _, ev := range t.History {
-		if (ev.Kind == board.EventMoved || ev.Kind == board.EventCreated) && strings.EqualFold(ev.To, "Ready") &&
-			!ev.At.After(doneAt) && ev.At.After(readyAt) {
-			readyAt = ev.At
+		if ev.Kind == board.EventMoved && strings.EqualFold(ev.To, "Done") && ev.At.Before(doneAt) && ev.At.After(prevDone) {
+			prevDone = ev.At
 		}
 	}
-	if !readyAt.IsZero() {
-		tt.cycle, tt.hasCycle = doneAt.Sub(readyAt), true
+	var doingAt time.Time
+	for _, ev := range t.History {
+		if (ev.Kind == board.EventMoved || ev.Kind == board.EventCreated) && strings.EqualFold(ev.To, "Doing") &&
+			!ev.At.After(doneAt) && ev.At.After(prevDone) && (doingAt.IsZero() || ev.At.Before(doingAt)) {
+			doingAt = ev.At
+		}
+	}
+	if !doingAt.IsZero() {
+		tt.cycle, tt.hasCycle = doneAt.Sub(doingAt), true
 	}
 	return tt, true
 }

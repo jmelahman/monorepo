@@ -20,7 +20,7 @@ func aggregateThroughput(resp *InsightsResponse, files []insightsFileBoard, hour
 
 	for _, fb := range files {
 		for _, t := range fb.tickets {
-			var readyAt time.Time
+			var doingAt time.Time
 			doneRecorded := false
 			harnesses := map[string]bool{}
 			for _, ev := range t.History {
@@ -29,9 +29,14 @@ func aggregateThroughput(resp *InsightsResponse, files []insightsFileBoard, hour
 					if h := strings.TrimSpace(ev.Harness); h != "" {
 						harnesses[h] = true
 					}
-				case (ev.Kind == board.EventMoved || ev.Kind == board.EventCreated) && strings.EqualFold(ev.To, "Ready"):
-					readyAt = ev.At
+				case (ev.Kind == board.EventMoved || ev.Kind == board.EventCreated) && strings.EqualFold(ev.To, "Doing"):
+					if doingAt.IsZero() {
+						doingAt = ev.At
+					}
 				case ev.Kind == board.EventMoved && strings.EqualFold(ev.To, "Done"):
+					startedAt := doingAt
+					// Work after a Done move (a reopened ticket) starts a new cycle.
+					doingAt = time.Time{}
 					if doneRecorded || !inWindow(ev.At, since, now) {
 						continue
 					}
@@ -42,8 +47,8 @@ func aggregateThroughput(resp *InsightsResponse, files []insightsFileBoard, hour
 					resp.Throughput.DoneTickets++
 					done[ev.At.UTC().Format("2006-01-02")]++
 					events = append(events, doneEvent{boardID: fb.id, slug: t.Slug, at: ev.At, harness: breakdownIdentity(harnesses)})
-					if !readyAt.IsZero() && !ev.At.Before(readyAt) {
-						ages = append(ages, ev.At.Sub(readyAt))
+					if !startedAt.IsZero() && !ev.At.Before(startedAt) {
+						ages = append(ages, ev.At.Sub(startedAt))
 					}
 				}
 			}
@@ -75,10 +80,10 @@ func aggregateThroughput(resp *InsightsResponse, files []insightsFileBoard, hour
 	}
 	maps.Copy(resp.Throughput.DoneTicketsPerDay, done)
 	maps.Copy(resp.Throughput.LandedCommitsPerDay, landed)
-	resp.Throughput.ReadyToDoneTickets = len(ages)
+	resp.Throughput.DoingToDoneTickets = len(ages)
 	if len(ages) > 0 {
 		median := medianDuration(ages).Seconds()
-		resp.Throughput.MedianReadyToDoneSeconds = &median
+		resp.Throughput.MedianDoingToDoneSeconds = &median
 	}
 	return events
 }
@@ -153,6 +158,9 @@ func aggregateQuality(resp *InsightsResponse, files []insightsFileBoard, since, 
 						resp.QualityLoop.AutoReviewChangesNeeded++
 					case "ERROR":
 						resp.QualityLoop.AutoReviewErrors++
+						if reviewTimeoutRE.MatchString(text) {
+							resp.QualityLoop.AutoReviewTimeouts++
+						}
 					}
 					continue
 				}
@@ -194,8 +202,6 @@ type efficiencyTicket struct {
 	firstPassLGTM    bool
 	reviewed         bool
 	rounds           int
-	readyToDoing     time.Duration
-	hasReadyToDoing  bool
 	doingToReview    time.Duration
 	hasDoingToReview bool
 	reviewToDone     time.Duration
@@ -232,8 +238,8 @@ func fillEfficiencyLatencies(et *efficiencyTicket, history []board.Event, landed
 			break
 		}
 	}
-	var lastReady, lastDoing, lastReview time.Time
-	hasReady, hasDoing, hasReview := false, false, false
+	var lastDoing, lastReview time.Time
+	hasDoing, hasReview := false, false
 	for _, ev := range events {
 		if ev.At.After(cutoff) {
 			break
@@ -249,12 +255,7 @@ func fillEfficiencyLatencies(et *efficiencyTicket, history []board.Event, landed
 			continue
 		}
 		switch {
-		case strings.EqualFold(ev.To, "Ready"):
-			lastReady, hasReady = ev.At, true
 		case strings.EqualFold(ev.To, "Doing"):
-			if hasReady && !et.hasReadyToDoing && !ev.At.Before(lastReady) {
-				et.readyToDoing, et.hasReadyToDoing = ev.At.Sub(lastReady), true
-			}
 			lastDoing, hasDoing = ev.At, true
 		case strings.EqualFold(ev.To, "Review"):
 			if hasDoing && !et.hasDoingToReview && !ev.At.Before(lastDoing) {
@@ -324,7 +325,7 @@ func summarizeEfficiency(tickets []efficiencyTicket) InsightsEfficiency {
 		LandedTickets: len(tickets),
 		Exceptions:    []InsightsEfficiencyException{},
 	}
-	var readyToDoing, doingToReview, reviewToDone []time.Duration
+	var doingToReview, reviewToDone []time.Duration
 	for _, t := range tickets {
 		if t.timeout {
 			e.TimeoutTickets++
@@ -336,9 +337,6 @@ func summarizeEfficiency(tickets []efficiencyTicket) InsightsEfficiency {
 			e.FirstPassLGTMTickets++
 		}
 		e.Rounds += t.rounds
-		if t.hasReadyToDoing {
-			readyToDoing = append(readyToDoing, t.readyToDoing)
-		}
 		if t.hasDoingToReview {
 			doingToReview = append(doingToReview, t.doingToReview)
 		}
@@ -356,11 +354,6 @@ func summarizeEfficiency(tickets []efficiencyTicket) InsightsEfficiency {
 		e.FirstPassLGTMRate = &firstPassRate
 		roundsPerTicket := float64(e.Rounds) / n
 		e.RoundsPerTicket = &roundsPerTicket
-	}
-	if len(readyToDoing) > 0 {
-		v := medianDuration(readyToDoing).Seconds()
-		e.MedianReadyToDoingSeconds = &v
-		e.ReadyToDoingTickets = len(readyToDoing)
 	}
 	if len(doingToReview) > 0 {
 		v := medianDuration(doingToReview).Seconds()
@@ -495,7 +488,6 @@ func efficiencyExceptions(current, baseline []efficiencyTicket) []InsightsEffici
 			TicketSlugs: curSlugs,
 		})
 	}
-	addDuration("ready_to_doing_seconds", func(t efficiencyTicket) (time.Duration, bool) { return t.readyToDoing, t.hasReadyToDoing })
 	addDuration("doing_to_review_seconds", func(t efficiencyTicket) (time.Duration, bool) { return t.doingToReview, t.hasDoingToReview })
 	addDuration("review_to_done_seconds", func(t efficiencyTicket) (time.Duration, bool) { return t.reviewToDone, t.hasReviewToDone })
 	return out
