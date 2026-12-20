@@ -39,6 +39,9 @@ type InsightsThroughput struct {
 	LandedCommitsPerDay      map[string]int `json:"landed_commits_per_day"`
 	ReadyToDoneTickets       int            `json:"ready_to_done_tickets"`
 	MedianReadyToDoneSeconds *float64       `json:"median_ready_to_done_seconds,omitempty"`
+	// DoneBreakdown splits the same Done events as DoneTickets by UTC day,
+	// worker harness and observed model; its counts sum to DoneTickets.
+	DoneBreakdown []InsightsDoneBreakdownRow `json:"done_breakdown"`
 }
 
 // InsightsHarnessSpend is one harness's local spend/usage signal over the
@@ -334,6 +337,7 @@ func (h *handlers) collectInsights(ctx context.Context, now time.Time, hours int
 		Throughput: InsightsThroughput{
 			DoneTicketsPerDay:   map[string]int{},
 			LandedCommitsPerDay: map[string]int{},
+			DoneBreakdown:       []InsightsDoneBreakdownRow{},
 		},
 		Spend: InsightsSpend{
 			Scope:      "machine-wide",
@@ -365,16 +369,19 @@ func (h *handlers) collectInsights(ctx context.Context, now time.Time, hours int
 		files = append(files, insightsFileBoard{id: b.ID, tickets: insightsTickets(&b)})
 	}
 
-	aggregateThroughput(&resp, files, hours, since, now)
+	doneEvents := aggregateThroughput(&resp, files, hours, since, now)
 	aggregateQuality(&resp, files, since, now)
 	cohort := aggregateEfficiency(&resp, files, since, now)
 	turnBoards := make([]int64, 0, len(boards))
 	for _, b := range boards {
 		turnBoards = append(turnBoards, b.ID)
 	}
-	if err := h.aggregateModelEfficiency(ctx, &resp, cohort, turnBoards, since, now); err != nil {
+	turns, err := h.insightsTurns(ctx, cohort, doneEvents, turnBoards, since, now)
+	if err != nil {
 		return InsightsResponse{}, err
 	}
+	aggregateModelEfficiency(&resp, cohort, turns, since, now)
+	aggregateDoneBreakdown(&resp, doneEvents, turns)
 
 	if err := h.aggregateWorkforce(ctx, &resp, boards, since, now); err != nil {
 		return InsightsResponse{}, err

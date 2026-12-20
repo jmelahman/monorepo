@@ -11,8 +11,9 @@ import (
 	"github.com/jmelahman/kanban/internal/board"
 )
 
-func aggregateThroughput(resp *InsightsResponse, files []insightsFileBoard, hours int, since, now time.Time) {
+func aggregateThroughput(resp *InsightsResponse, files []insightsFileBoard, hours int, since, now time.Time) []doneEvent {
 	var ages []time.Duration
+	var events []doneEvent
 	done := map[string]int{}
 	landed := map[string]int{}
 	totalLanded := 0
@@ -21,8 +22,13 @@ func aggregateThroughput(resp *InsightsResponse, files []insightsFileBoard, hour
 		for _, t := range fb.tickets {
 			var readyAt time.Time
 			doneRecorded := false
+			harnesses := map[string]bool{}
 			for _, ev := range t.History {
 				switch {
+				case ev.Kind == board.EventDispatched && !doneRecorded:
+					if h := strings.TrimSpace(ev.Harness); h != "" {
+						harnesses[h] = true
+					}
 				case (ev.Kind == board.EventMoved || ev.Kind == board.EventCreated) && strings.EqualFold(ev.To, "Ready"):
 					readyAt = ev.At
 				case ev.Kind == board.EventMoved && strings.EqualFold(ev.To, "Done"):
@@ -35,6 +41,7 @@ func aggregateThroughput(resp *InsightsResponse, files []insightsFileBoard, hour
 					doneRecorded = true
 					resp.Throughput.DoneTickets++
 					done[ev.At.UTC().Format("2006-01-02")]++
+					events = append(events, doneEvent{boardID: fb.id, slug: t.Slug, at: ev.At, harness: breakdownIdentity(harnesses)})
 					if !readyAt.IsZero() && !ev.At.Before(readyAt) {
 						ages = append(ages, ev.At.Sub(readyAt))
 					}
@@ -73,6 +80,7 @@ func aggregateThroughput(resp *InsightsResponse, files []insightsFileBoard, hour
 		median := medianDuration(ages).Seconds()
 		resp.Throughput.MedianReadyToDoneSeconds = &median
 	}
+	return events
 }
 
 func isLandedNote(text string) bool {

@@ -235,19 +235,35 @@ func modelEfficiencyRows(models map[string]*modelMetricAccumulator) []InsightsMo
 	return rows
 }
 
-func (h *handlers) aggregateModelEfficiency(ctx context.Context, resp *InsightsResponse, cohort []efficiencyTicket, turnBoards []int64, since, now time.Time) error {
-	var turns []db.WorkerTurn
-	if h.store != nil && len(turnBoards) > 0 {
-		landed := make([]db.WorkerTurnTicket, 0, len(cohort))
-		for _, et := range cohort {
-			landed = append(landed, db.WorkerTurnTicket{BoardID: et.boardID, TicketSlug: et.slug})
-		}
-		var err error
-		turns, err = h.store.ListWorkerTurnsInWindow(ctx, turnBoards, since.Unix(), now.Unix(), landed)
-		if err != nil {
-			return err
+// insightsTurns loads, in one query, the worker turn evidence both the model
+// efficiency and Done breakdown read: turns overlapping the window plus every
+// turn of a landed or Done ticket, whose older turns still attribute it.
+func (h *handlers) insightsTurns(ctx context.Context, cohort []efficiencyTicket, done []doneEvent, turnBoards []int64, since, now time.Time) ([]db.WorkerTurn, error) {
+	if h.store == nil || len(turnBoards) == 0 {
+		return nil, nil
+	}
+	tickets := make([]db.WorkerTurnTicket, 0, len(cohort)+len(done))
+	seen := make(map[ticketTurnKey]bool, len(cohort)+len(done))
+	add := func(boardID int64, slug string) {
+		key := ticketTurnKey{boardID: boardID, slug: slug}
+		if !seen[key] {
+			seen[key] = true
+			tickets = append(tickets, db.WorkerTurnTicket{BoardID: boardID, TicketSlug: slug})
 		}
 	}
+	for _, et := range cohort {
+		add(et.boardID, et.slug)
+	}
+	for _, d := range done {
+		add(d.boardID, d.slug)
+	}
+	return h.store.ListWorkerTurnsInWindow(ctx, turnBoards, since.Unix(), now.Unix(), tickets)
+}
+
+// aggregateModelEfficiency reads only in-window turns of tickets outside the
+// landed cohort, so the older Done-ticket turns insightsTurns also loads never
+// change it.
+func aggregateModelEfficiency(resp *InsightsResponse, cohort []efficiencyTicket, turns []db.WorkerTurn, since, now time.Time) {
 	me := InsightsModelEfficiency{
 		LandedTickets: len(cohort),
 		Models:        []InsightsModelEfficiencyRow{},
@@ -262,5 +278,4 @@ func (h *handlers) aggregateModelEfficiency(ctx context.Context, resp *InsightsR
 	}
 	me.Models = modelEfficiencyRows(models)
 	resp.ModelEfficiency = me
-	return nil
 }
