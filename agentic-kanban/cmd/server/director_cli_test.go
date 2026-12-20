@@ -19,14 +19,14 @@ func TestFormatQueueLineHarnessSlots(t *testing.T) {
 		Slots:          6,
 		QueuedCount:    &three,
 		HarnessSlots: map[string]client.HarnessSlot{
-			"claude":   {Used: 0, Limit: &zero},
+			"claude":   {Used: 0, Limit: &zero, UsageStatus: "limited until 2026-12-21 00:00:00Z (manual)"},
 			"agy":      {Used: 1, Limit: &two},
 			"opencode": {Used: 0, Limit: &four},
 			"codex":    {Used: 1},
 		},
 	}
 	got := formatQueueLine(q)
-	want := "RUNNING 2/6 (agy 1/2, claude 0/0, codex 1, opencode 0/4) · Queued 3"
+	want := "RUNNING 2/6 (agy 1/2, claude 0/0 (limited until 2026-12-21 00:00:00Z (manual)), codex 1, opencode 0/4) · Queued 3"
 	if got != want {
 		t.Fatalf("formatQueueLine = %q, want %q", got, want)
 	}

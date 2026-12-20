@@ -3,6 +3,16 @@ mod tests {
     use crate::api::*;
 
     #[test]
+    fn aggregate_tooltip_keeps_global_limits() {
+        let q: QueueSummary = serde_json::from_str(
+            r#"{"harness_slots":{"agy":{"limit":0,"usage_status":"limited until 2026-12-21 22:08:00Z (manual)"}}}"#,
+        )
+        .unwrap();
+        let tooltip = QueueSummary::aggregate(1, &[q], None).chip_tooltip();
+        assert!(tooltip.contains("agy: limited until 2026-12-21 22:08:00Z (manual)"));
+    }
+
+    #[test]
     fn queue_summary_formats_running_stalled_and_idle() {
         let running: QueueSummary = serde_json::from_str(
             r#"{

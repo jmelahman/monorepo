@@ -38,7 +38,7 @@ type QueueWorker struct {
 }
 
 // HarnessSlot reports how many active workers are running a harness and its
-// configured cap from director.harness_limits (nil when bounded only by
+// effective cap after usage limits (nil when bounded only by
 // director.max_sessions).
 type HarnessSlot = board.HarnessSlot
 
@@ -295,7 +295,12 @@ func (h *handlers) computeQueueSummary(ctx context.Context, boardID int64) (Queu
 	dirWaiting := h.feed != nil && h.feed.HasWaiter(boardID, director.Actor)
 	limits := h.directorLimits(ctx, boardID)
 
-	return EvaluateQueue(queueInput{
+	quotas, err := h.usageLimits(ctx, false)
+	if err != nil {
+		return QueueSummary{}, err
+	}
+	limits = director.EffectiveLimits(limits, quotas)
+	summary := EvaluateQueue(queueInput{
 		BoardID:         boardID,
 		Slots:           limits.MaxSessions,
 		HarnessLimits:   limits.HarnessLimits,
@@ -307,7 +312,21 @@ func (h *handlers) computeQueueSummary(ctx context.Context, boardID int64) (Queu
 		DirectorWaiting: dirWaiting,
 		Workers:         workers,
 		ExitedDoing:     exitedDoing,
-	}), nil
+	})
+	for id, l := range quotas {
+		slot, exists := summary.HarnessSlots[id]
+		if !l.Until.IsZero() {
+			slot.LimitedUntil = new(l.Until.UTC())
+		} else if !exists && !l.HasWarning() {
+			continue
+		}
+		slot.UsageStatus = l.Status()
+		if summary.HarnessSlots == nil {
+			summary.HarnessSlots = make(map[string]HarnessSlot)
+		}
+		summary.HarnessSlots[id] = slot
+	}
+	return summary, nil
 }
 
 // boardQueue handles GET /api/boards/{id}/queue.

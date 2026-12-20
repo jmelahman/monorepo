@@ -79,6 +79,7 @@ type Env struct {
 
 // Options customizes a test server.
 type Options struct {
+	UsageNow func() time.Time
 	// DirectorIO overrides the director's agent PTY edge, so tests can observe
 	// the one-line notices it would receive. Nil uses the session manager.
 	DirectorIO director.AgentIO
@@ -186,7 +187,8 @@ func NewWithOptions(t testing.TB, opts Options) *Env {
 	})
 
 	handler := api.NewMux(api.Deps{
-		Store: store, Sessions: sessionMgr, Hooks: hookRunner, Config: cfg,
+		UsageNow: opts.UsageNow,
+		Store:    store, Sessions: sessionMgr, Hooks: hookRunner, Config: cfg,
 		Push: pushSvc, Jobs: jobQueue, Director: directors, Triage: opts.Triage,
 	})
 	srv := httptest.NewServer(handler)

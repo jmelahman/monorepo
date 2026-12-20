@@ -734,8 +734,14 @@ func TestUsageOpencodeLoggedLimitReachedShowsFull(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	plan := readOpencodeUsage(t, e)
+	b := e.seedBoard("OpenCode uncapped")
+	q := decodeJSON[api.QueueSummary](t, e.get(fmt.Sprintf("/api/boards/%d/queue", b.ID)))
+	slot := q.HarnessSlots["opencode"]
 	wantReset := hit.Add(23*time.Hour + 33*time.Minute)
+	if slot.Limit == nil || *slot.Limit != 0 || slot.LimitedUntil == nil || !slot.LimitedUntil.Equal(wantReset) {
+		t.Fatalf("uncapped OpenCode slot after logged limit: %+v", slot)
+	}
+	plan := readOpencodeUsage(t, e)
 	if plan == nil || plan.WeeklyPercent == nil || *plan.WeeklyPercent != 100 ||
 		plan.WeeklyResetsAt == nil || !plan.WeeklyResetsAt.Equal(wantReset) ||
 		plan.WeeklyAsOf == nil || !plan.WeeklyAsOf.Equal(hit) {

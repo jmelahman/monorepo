@@ -37,6 +37,7 @@ type handlers struct {
 	deferredFinishes map[int64]*deferredFinish
 	// usageMu guards the cached Claude and OpenCode screen-derived usage files.
 	usageMu sync.Mutex
+	quotas  usageCache
 	// reviewMu guards autoReviews, per-session auto-review rounds and the
 	// reviewer run in flight. Lock order: activityMu before reviewMu.
 	reviewMu    sync.Mutex

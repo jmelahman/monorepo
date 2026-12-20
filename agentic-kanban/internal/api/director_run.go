@@ -86,6 +86,15 @@ func (h *handlers) runTicket(w http.ResponseWriter, r *http.Request) {
 		h.httpError(w, fmt.Errorf("harness %s does not support --model; model overrides are only available on harnesses with a model flag, such as codex", want), 400)
 		return
 	}
+	quotas, err := h.usageLimits(ctx, true)
+	if err != nil {
+		h.httpError(w, err, 500)
+		return
+	}
+	if l := quotas[want]; !l.Until.IsZero() {
+		h.httpError(w, fmt.Errorf("%s %s", want, l.Status()), http.StatusTooManyRequests)
+		return
+	}
 	if err := checkWorkerBudget(limits, running, want); err != nil {
 		h.httpError(w, err, http.StatusTooManyRequests)
 		return

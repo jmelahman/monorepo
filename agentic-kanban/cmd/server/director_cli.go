@@ -90,6 +90,9 @@ func formatQueueLine(q client.QueueSummary) string {
 			} else {
 				caps = append(caps, fmt.Sprintf("%s %d", id, hs.Used))
 			}
+			if hs.UsageStatus != "" {
+				caps[len(caps)-1] += " (" + hs.UsageStatus + ")"
+			}
 		}
 		slotStr += " (" + strings.Join(caps, ", ") + ")"
 	}

@@ -461,6 +461,14 @@ is internal and kept out of the published `docs/` site.
   take as defaults (`job list` filtering to the agent's board, say).
   `kanbantest.IsolateEnv` clears them; add any new session variable there.
 
+### Host usage limits change dispatch and notices
+
+- Queue reads, dispatch and director capacity checks sample local quotas even
+  without a browser polling usage. A real OpenCode limit in the caller's log
+  changed queue fixtures and inserted a notice ahead of a review result.
+  Keep API tests on a temporary home and clear the provider path overrides;
+  set those paths explicitly for quota fixtures.
+
 ### A push subscription is tied to one VAPID key
 
 - `subscribe` (`web/src/push.ts`) replaces a subscription whose key doesn't

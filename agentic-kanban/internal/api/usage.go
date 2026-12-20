@@ -48,15 +48,25 @@ type UsageResponse struct {
 }
 
 func (h *handlers) usage(w http.ResponseWriter, r *http.Request) {
-	resp, err := h.collectUsage(r.Context(), time.Now())
+	resp, err := h.collectUsage(r.Context(), h.quotas.now(), false)
 	if err != nil {
 		h.httpError(w, err, 500)
 		return
 	}
+	limits, err := h.publishUsage(r.Context(), resp)
+	if err != nil {
+		h.httpError(w, err, 500)
+		return
+	}
+	for i, p := range resp.Harnesses {
+		if !limits[p.ID].Until.IsZero() {
+			resp.Harnesses[i].Limit = new(int)
+		}
+	}
 	writeJSON(w, http.StatusOK, resp)
 }
 
-func (h *handlers) collectUsage(ctx context.Context, now time.Time) (UsageResponse, error) {
+func (h *handlers) collectUsage(ctx context.Context, now time.Time, quotasOnly bool) (UsageResponse, error) {
 	boards, err := h.store.ListBoards(ctx)
 	if err != nil {
 		return UsageResponse{}, err
@@ -70,10 +80,12 @@ func (h *handlers) collectUsage(ctx context.Context, now time.Time) (UsageRespon
 	var claudeScreens, opencodeScreens [][]byte
 
 	for _, b := range boards {
-		limits := h.directorLimits(ctx, b.ID)
-		for id, lim := range limits.HarnessLimits {
-			caps[id] += max(lim, 0)
-			hasCap[id] = true
+		if !quotasOnly {
+			limits := h.directorLimits(ctx, b.ID)
+			for id, lim := range limits.HarnessLimits {
+				caps[id] += max(lim, 0)
+				hasCap[id] = true
+			}
 		}
 		if h.sessions == nil {
 			continue
@@ -82,7 +94,10 @@ func (h *handlers) collectUsage(ctx context.Context, now time.Time) (UsageRespon
 		if err != nil {
 			return UsageResponse{}, err
 		}
-		tickets, _ := h.store.ListTickets(ctx, b.ID)
+		var tickets []db.Ticket
+		if !quotasOnly {
+			tickets, _ = h.store.ListTickets(ctx, b.ID)
+		}
 		ticketByID := make(map[int64]struct{ Slug, Title string }, len(tickets))
 		for _, t := range tickets {
 			ticketByID[t.ID] = struct{ Slug, Title string }{t.Slug, t.Title}
@@ -101,6 +116,13 @@ func (h *handlers) collectUsage(ctx context.Context, now time.Time) (UsageRespon
 						lastActivity[harnessID] = at
 					}
 				}
+				continue
+			}
+			lastActivity[harnessID] = now
+			if info.AgentRunning {
+				h.collectAgentScreen(harnessID, s.ID, &claudeScreens, &opencodeScreens)
+			}
+			if quotasOnly {
 				continue
 			}
 			meta := ticketByID[s.TicketID]
@@ -124,10 +146,6 @@ func (h *handlers) collectUsage(ctx context.Context, now time.Time) (UsageRespon
 				LastOutputAt:   info.LastOutputAt,
 			})
 			used[harnessID]++
-			lastActivity[harnessID] = now
-			if info.AgentRunning {
-				h.collectAgentScreen(harnessID, s.ID, &claudeScreens, &opencodeScreens)
-			}
 		}
 	}
 
@@ -146,10 +164,18 @@ func (h *handlers) collectUsage(ctx context.Context, now time.Time) (UsageRespon
 	})
 
 	home, _ := os.UserHomeDir()
-	claudePlan := h.claudePlan(home, claudeScreens, now)
-	opencodePlan := h.opencodePlan(ctx, home, opencodeScreens, now)
-	agyPlan := h.agyPlan(home, now)
-	codexPlan := usage.ReadCodexRollouts(usage.CodexSessionsDir(harness.CodexHome(nil)), now)
+	plans := map[string]*usage.PlanUsage{
+		"claude": h.claudePlan(home, claudeScreens, now),
+		"codex":  usage.ReadCodexRollouts(usage.CodexSessionsDir(harness.CodexHome(nil)), now),
+	}
+	// Token totals (including the opencode stats subprocess) and agy's
+	// conversation context percentage are not subscription quotas.
+	if quotasOnly {
+		plans["opencode"] = usage.MergePlans(nil, h.opencodeScreenPlan(home, opencodeScreens, now), now)
+	} else {
+		plans["opencode"] = h.opencodePlan(ctx, home, opencodeScreens, now)
+		plans["agy"] = h.agyPlan(home, now)
+	}
 
 	seen := map[string]bool{}
 	out := UsageResponse{GeneratedAt: now.UTC(), Workers: workers}
@@ -170,16 +196,7 @@ func (h *handlers) collectUsage(ctx context.Context, now time.Time) (UsageRespon
 			v := caps[id]
 			hu.Limit = &v
 		}
-		switch id {
-		case "claude":
-			hu.Plan = claudePlan
-		case "opencode":
-			hu.Plan = opencodePlan
-		case "agy":
-			hu.Plan = agyPlan
-		case "codex":
-			hu.Plan = codexPlan
-		}
+		hu.Plan = plans[id]
 		hu.Plan.MarkStale(now, lastActivity[id])
 		out.Harnesses = append(out.Harnesses, hu)
 	}

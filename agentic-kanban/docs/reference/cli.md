@@ -488,6 +488,28 @@ Line two
 EOF
 ```
 
+## `harness`
+
+Set a temporary, server-wide dispatch limit for a quota kanban cannot read:
+
+```sh
+kanban harness limit agy --until 2026-12-21T22:08Z
+kanban harness limit opencode --until 2026-12-21T00:00Z
+kanban harness list
+kanban harness clear agy
+```
+
+Use a future timestamp with a timezone (seconds optional). Setting a limit
+replaces that harness's previous manual deadline on **every board**. Overrides
+survive restarts. `list` shows active overrides only; `clear` removes one early.
+Worker sessions cannot change them. Neither clearing nor expiry bypasses a
+[detected quota](/guide/usage#workers-vs-caps) or raises a configured cap.
+Restore the normal `director.harness_limits` ceilings first: a configured zero
+will still be zero after reset.
+
+`kanban queue` shows effective caps and reset times. While limited,
+`session run` returns 429 with the harness, window and reset time.
+
 ## `wait`
 
 ```sh

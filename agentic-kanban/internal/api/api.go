@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/jmelahman/kanban/internal/activity"
 	"github.com/jmelahman/kanban/internal/config"
@@ -17,6 +18,7 @@ import (
 	"github.com/jmelahman/kanban/internal/session"
 	"github.com/jmelahman/kanban/internal/systemone"
 	"github.com/jmelahman/kanban/internal/tasks"
+	"github.com/jmelahman/kanban/internal/usage"
 	"github.com/jmelahman/kanban/web"
 )
 
@@ -28,6 +30,7 @@ type BuildInfo struct {
 
 // Deps wires together the dependencies for the HTTP layer.
 type Deps struct {
+	UsageNow func() time.Time
 	Store    *db.Store
 	Sessions *session.Manager
 	Hooks    *hooks.Runner
@@ -87,7 +90,11 @@ func NewMux(d Deps) http.Handler {
 		})
 	}
 
+	if d.UsageNow == nil {
+		d.UsageNow = time.Now
+	}
 	h := &handlers{
+		quotas:      usageCache{now: d.UsageNow},
 		push:        pushSvc,
 		store:       d.Store,
 		sessions:    d.Sessions,
@@ -107,6 +114,9 @@ func NewMux(d Deps) http.Handler {
 		forgetBoard: d.ForgetBoard,
 		reboard:     d.Reboard,
 		syncer:      d.Syncer,
+	}
+	if h.director != nil {
+		h.director.SetUsageReader(func(ctx context.Context) (map[string]usage.Limit, error) { return h.usageLimits(ctx, false) })
 	}
 	h.feed.Slug = func(ticketID int64) string {
 		if t, err := d.Store.GetTicket(context.Background(), ticketID); err == nil {
@@ -138,6 +148,9 @@ func NewMux(d Deps) http.Handler {
 	mux.HandleFunc("GET /api/health", h.health)
 	mux.HandleFunc("GET /api/version", h.version)
 	mux.HandleFunc("GET /api/usage", h.usage)
+	mux.HandleFunc("GET /api/harness-limits", h.harnessLimits)
+	mux.HandleFunc("PUT /api/harness-limits/{harness}", h.setHarnessLimit)
+	mux.HandleFunc("DELETE /api/harness-limits/{harness}", h.setHarnessLimit)
 	mux.HandleFunc("GET /api/insights", h.insights)
 	mux.HandleFunc("GET /api/friction", h.listFriction)
 	mux.HandleFunc("POST /api/friction", h.addFriction)

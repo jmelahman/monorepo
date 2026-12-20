@@ -11,6 +11,7 @@ import {
   formatDriverChip,
   harnessShortLabel,
   queueChipLabel,
+  queueChipTitle,
   queueTarget,
   queueTone,
 } from "@/components/studio/shell";
@@ -36,6 +37,12 @@ function summary(over: Partial<QueueSummary>): QueueSummary {
 const worker = { session_id: 3, ticket_id: 11, slug: "a", title: "A", activity: "waiting" };
 
 describe("queue chip", () => {
+  test("shows the effective limit and reset in the tooltip", () => {
+    const status = "limited until 2026-12-21 00:00:00Z (weekly)";
+    const q = summary({ harness_slots: { opencode: { used: 0, limit: 0, usage_status: status } } });
+    expect(queueChipTitle(q)).toContain(`opencode: ${status}`);
+  });
+
   test("labels each state the way native does", () => {
     expect(queueChipLabel(null)).toBe("○ IDLE · QUEUED 0");
     expect(queueChipLabel(summary({ ready_count: 4 }))).toBe("○ IDLE · QUEUED 4");

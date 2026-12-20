@@ -36,7 +36,15 @@ pub struct QueueWorker {
 }
 
 #[derive(Debug, Clone, Default, Deserialize, PartialEq, Eq)]
+pub struct HarnessSlot {
+    #[serde(default)]
+    pub usage_status: String,
+}
+
+#[derive(Debug, Clone, Default, Deserialize, PartialEq, Eq)]
 pub struct QueueSummary {
+    #[serde(default)]
+    pub harness_slots: std::collections::BTreeMap<String, HarnessSlot>,
     #[serde(default)]
     pub board_id: i64,
     #[serde(default)]
@@ -185,6 +193,11 @@ impl QueueSummary {
         if !self.reason.is_empty() {
             lines.push(format!("Reason: {}", self.reason));
         }
+        for (id, slot) in &self.harness_slots {
+            if !slot.usage_status.is_empty() {
+                lines.push(format!("{id}: {}", slot.usage_status));
+            }
+        }
         let dir_state = if self.director_running {
             if self.director_waiting {
                 "running (waiting on events)"
@@ -294,6 +307,10 @@ impl QueueSummary {
         };
 
         QueueSummary {
+            harness_slots: summaries
+                .iter()
+                .flat_map(|s| s.harness_slots.clone())
+                .collect(),
             board_id,
             state,
             reason,
@@ -408,6 +425,7 @@ impl QueueSummary {
         };
 
         QueueSummary {
+            harness_slots: Default::default(),
             board_id,
             state,
             reason,

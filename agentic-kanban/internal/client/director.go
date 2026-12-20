@@ -138,11 +138,13 @@ type QueueWorker struct {
 }
 
 // HarnessSlot reports how many active workers are running a harness and its
-// configured cap from director.harness_limits (nil when uncapped beyond
+// effective cap after usage limits (nil when uncapped beyond
 // director.max_sessions).
 type HarnessSlot struct {
-	Used  int  `json:"used"`
-	Limit *int `json:"limit,omitempty"`
+	UsageStatus  string     `json:"usage_status,omitempty"`
+	LimitedUntil *time.Time `json:"limited_until,omitempty"`
+	Used         int        `json:"used"`
+	Limit        *int       `json:"limit,omitempty"`
 }
 
 // QueueSummary is the response of GET /api/boards/{id}/queue.
@@ -438,4 +440,24 @@ func (q QueueSummary) Queued() int {
 		return *q.QueuedCount
 	}
 	return q.ReadyCount
+}
+
+func (c *Client) HarnessLimits(ctx context.Context) (map[string]time.Time, error) {
+	raw, err := c.do(ctx, http.MethodGet, "/api/harness-limits", nil, http.StatusOK)
+	if err != nil {
+		return nil, err
+	}
+	var limits map[string]time.Time
+	err = json.Unmarshal(raw, &limits)
+	return limits, err
+}
+
+func (c *Client) SetHarnessLimit(ctx context.Context, id string, until time.Time) error {
+	path := "/api/harness-limits/" + url.PathEscape(id)
+	if until.IsZero() {
+		_, err := c.do(ctx, http.MethodDelete, path, nil, http.StatusNoContent)
+		return err
+	}
+	_, err := c.do(ctx, http.MethodPut, path, map[string]time.Time{"until": until}, http.StatusNoContent)
+	return err
 }

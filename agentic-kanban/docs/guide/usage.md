@@ -61,6 +61,17 @@ reading does not make a weekly reading current.
 sums each board's `director.harness_limits` caps. A harness missing from every
 board's limits has no cap shown; `0` is a real cap (that harness is disabled).
 
+A fresh plan window at 100% with a known future reset temporarily sets
+the harness cap to **zero across all boards**, including otherwise uncapped
+boards. Running workers are not stopped. The queue tooltip and director
+check-ins show the reset; directors taking notices hear when a limit starts
+and lifts. Stale readings, missing percentages and unknown reset times never
+block dispatch. The queue flags uncertain readings on listed harnesses.
+
+For unreported quotas use [`kanban harness limit`](/reference/cli#harness).
+When windows or manual limits overlap, the last active deadline wins.
+At reset, dispatch uses the configured cap again without changing `board.json`.
+
 ### Claude Code
 
 1. **Cached utilization** — first kanban reads Claude Code's own cached

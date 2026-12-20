@@ -62,6 +62,9 @@ export function queueChipTitle(q: QueueSummary | null | undefined): string {
   const lines = [
     `Queue: ${q.state || "idle"} (${q.running_workers}/${Math.max(q.slots, 1)} running, ${reviewing} reviewing, ${q.waiting_workers} waiting, ${queuedCount(q)} queued${q.queue_column ? ` in ${q.queue_column}` : ""})`,
   ];
+  for (const [id, slot] of Object.entries(q.harness_slots ?? {})) {
+    if (slot.usage_status) lines.push(`${id}: ${slot.usage_status}`);
+  }
   if (q.reason) lines.push(`Reason: ${q.reason}`);
   if (q.stalled_session) {
     lines.push(`Stalled: ${q.stalled_session.title || q.stalled_session.slug}`);

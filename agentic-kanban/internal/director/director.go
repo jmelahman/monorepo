@@ -29,6 +29,7 @@ import (
 	"github.com/jmelahman/kanban/internal/sandbox"
 	"github.com/jmelahman/kanban/internal/session"
 	"github.com/jmelahman/kanban/internal/systemone"
+	"github.com/jmelahman/kanban/internal/usage"
 )
 
 // Config wires a Director to the server.
@@ -126,9 +127,11 @@ type Status struct {
 
 // Director starts, stops and talks to the boards' directors.
 type Director struct {
-	cfg      Config
-	notices  *noticeQueue
-	checkins *checkinTracker
+	readUsage func(context.Context) (map[string]usage.Limit, error)
+	limited   map[string]time.Time
+	cfg       Config
+	notices   *noticeQueue
+	checkins  *checkinTracker
 
 	mu        sync.Mutex
 	sbs       map[int64]*sandbox.Sandbox

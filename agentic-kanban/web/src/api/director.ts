@@ -90,6 +90,10 @@ export type QueueSummary = {
   reviewing_workers?: number;
   active_workers: number;
   slots: number;
+  harness_slots?: Record<
+    string,
+    { used: number; limit?: number; limited_until?: string; usage_status?: string }
+  >;
   // queued_count is the board's queue: the top of Backlog that isn't waiting
   // on a question, or Ready on a board that still has one. Servers that
   // predate it send only ready_count; read it through queuedCount().

@@ -95,6 +95,7 @@ type Checkin struct {
 	Running  []CheckinEntry
 	Idle     []CheckinEntry
 	Capacity string
+	Limits   string
 	// Friction summarises the friction reports workers filed since the
 	// last check-in; empty when there were none.
 	Friction string
@@ -105,7 +106,7 @@ type Checkin struct {
 
 // Empty reports whether the check-in has nothing to list.
 func (c Checkin) Empty() bool {
-	return len(c.Running) == 0 && len(c.Idle) == 0 && c.Capacity == "" && c.Friction == ""
+	return len(c.Running) == 0 && len(c.Idle) == 0 && c.Limits == "" && c.Capacity == "" && c.Friction == ""
 }
 
 // maxFrictionCategories caps the categories a check-in names.
@@ -362,6 +363,9 @@ func FormatCheckin(c Checkin) string {
 			return fmt.Sprintf("%s (%s, %s %s)", checkinName(e), sanitizeInline(e.Column, 40), e.State, formatCheckinDuration(e.For))
 		}))
 	}
+	if c.Limits != "" {
+		sections = append(sections, c.Limits)
+	}
 	if c.Capacity != "" {
 		sections = append(sections, c.Capacity)
 	}
@@ -472,6 +476,7 @@ func (d *Director) checkinTick(ctx context.Context, now time.Time) {
 		log.Printf("director: check-in: list boards: %v", err)
 		return
 	}
+	quotas := d.usageLimits(ctx)
 	for _, b := range boards {
 		if ctx.Err() != nil {
 			return
@@ -484,7 +489,7 @@ func (d *Director) checkinTick(ctx context.Context, now time.Time) {
 			d.checkins.mu.Unlock()
 			continue
 		}
-		lim := d.Limits(ctx, b.ID)
+		lim := EffectiveLimits(d.Limits(ctx, b.ID), quotas)
 		interval := lim.CheckinInterval()
 		if interval <= 0 {
 			d.checkins.readyStallAge(b.ID, now, false, time.Time{})
@@ -517,6 +522,7 @@ func (d *Director) checkinTick(ctx context.Context, now time.Time) {
 			continue
 		}
 		c := selectCheckin(now, lim.CheckinAfter(), tickets)
+		c.Limits = limitSummary(quotas)
 		if free != "" {
 			switch {
 			case capacity.queued == 0:

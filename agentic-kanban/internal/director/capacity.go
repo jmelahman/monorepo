@@ -182,7 +182,7 @@ func (d *Director) notifyIdleCapacity(ctx context.Context, boardID, target int64
 	if err != nil {
 		return
 	}
-	limits := d.Limits(ctx, boardID)
+	limits := EffectiveLimits(d.Limits(ctx, boardID), d.usageLimits(ctx))
 	c := d.sampleCapacity(sample, limits)
 	free := c.freeCapacity(limits)
 	if c.queued != 0 || free == "" {

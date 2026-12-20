@@ -1,9 +1,13 @@
 package board
 
+import "time"
+
 // HarnessSlot is the worker usage and optional board cap for one harness.
 type HarnessSlot struct {
-	Used  int  `json:"used"`
-	Limit *int `json:"limit,omitempty"`
+	UsageStatus  string     `json:"usage_status,omitempty"`
+	LimitedUntil *time.Time `json:"limited_until,omitempty"`
+	Used         int        `json:"used"`
+	Limit        *int       `json:"limit,omitempty"`
 }
 
 // WorkerSlots counts occupied slots, including workers without a known harness
