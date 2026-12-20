@@ -181,8 +181,9 @@ func (d *Director) boardShellSandbox(ctx context.Context, boardID int64) (*sandb
 
 // prepareBoardShellZdotdir writes a ZDOTDIR wrapper that preserves the user's
 // zsh startup files and pins HISTFILE to the board shell's writable history
-// file after the user's .zshrc runs. It returns the wrapper ZDOTDIR and the
-// history file path.
+// file after the user's .zshrc/.zlogin run. It keeps ZDOTDIR pointed at the
+// wrapper so nested or exec'd zsh shells also re-pin HISTFILE. It returns the
+// wrapper ZDOTDIR and the history file path.
 func prepareBoardShellZdotdir(historyDir, userZdotdir string) (string, string, error) {
 	zdotdir := filepath.Join(historyDir, "zdotdir")
 	if err := os.MkdirAll(zdotdir, 0o700); err != nil {
@@ -194,20 +195,19 @@ func prepareBoardShellZdotdir(historyDir, userZdotdir string) (string, string, e
 	}
 	histfile := filepath.Join(historyDir, ".zsh_history")
 	header := "# Managed by kanban for the board TERMINAL pane; edits are overwritten.\n"
-	sourceFile := func(name string, keepWrapperZDOTDIR bool) string {
-		restore := "ZDOTDIR=" + shellQuote(zdotdir) + "\n"
-		if !keepWrapperZDOTDIR {
-			restore = ""
+	sourceFile := func(name string, pinHistory bool) string {
+		body := fmt.Sprintf("%s__kanban_user_zdotdir=%s\nif [[ -r \"$__kanban_user_zdotdir/%s\" ]]; then\n  ZDOTDIR=\"$__kanban_user_zdotdir\"\n  source \"$__kanban_user_zdotdir/%s\"\nfi\n",
+			header, userExpr, name, name)
+		if pinHistory {
+			body += "HISTFILE=" + shellQuote(histfile) + "\n"
 		}
-		return fmt.Sprintf("%s__kanban_user_zdotdir=%s\nif [[ -r \"$__kanban_user_zdotdir/%s\" ]]; then\n  ZDOTDIR=\"$__kanban_user_zdotdir\"\n  source \"$__kanban_user_zdotdir/%s\"\nfi\n",
-			header, userExpr, name, name) + restore + "unset __kanban_user_zdotdir\n"
+		return body + "ZDOTDIR=" + shellQuote(zdotdir) + "\nunset __kanban_user_zdotdir\n"
 	}
-	zshrc := fmt.Sprintf("%s__kanban_user_zdotdir=%s\nZDOTDIR=\"$__kanban_user_zdotdir\"\nif [[ -r \"$ZDOTDIR/.zshrc\" ]]; then\n  source \"$ZDOTDIR/.zshrc\"\nfi\nHISTFILE=%s\nunset __kanban_user_zdotdir\n",
-		header, userExpr, shellQuote(histfile))
 	files := map[string]string{
-		".zshenv":   sourceFile(".zshenv", true),
-		".zprofile": sourceFile(".zprofile", true),
-		".zshrc":    zshrc,
+		".zshenv":   sourceFile(".zshenv", false),
+		".zprofile": sourceFile(".zprofile", false),
+		".zshrc":    sourceFile(".zshrc", true),
+		".zlogin":   sourceFile(".zlogin", true),
 	}
 	for name, body := range files {
 		if err := writeBoardShellFile(filepath.Join(zdotdir, name), []byte(body), 0o600); err != nil {

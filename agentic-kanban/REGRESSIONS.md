@@ -363,8 +363,9 @@ is internal and kept out of the published `docs/` site.
 - Set `HISTFILE` for the board shell to a file under its persistent per-board
   state dir and bind that dir read-write in the shell's sandbox, so history
   works within and across shells without warnings. A board-specific `ZDOTDIR`
-  wrapper sources the user's zsh startup files and re-applies `HISTFILE` after
-  `.zshrc`, which may otherwise point it back at `~/.zsh_history`.
+  wrapper sources the user's zsh startup files, re-applies `HISTFILE` after
+  `.zshrc` and `.zlogin`, and keeps `ZDOTDIR` on the wrapper so nested shells
+  also pin `HISTFILE` instead of reverting to `~/.zsh_history`.
 
 ### A bind of a directory git can recreate goes read-only
 
