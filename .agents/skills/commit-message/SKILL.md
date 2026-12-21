@@ -1,9 +1,14 @@
 ---
 name: commit-message
 description: Conventional Commits format for this repo. Load before running `git commit` or writing any commit message.
+model: haiku
+context: fork
+background: false
 ---
 
-# Use Conventional Commits
+# Write a Conventional Commit message
+
+You are a forked agent asked only for a commit message. Do not commit or edit files. Read the staged diff with `git diff --cached`, or the paths the caller named, then return only the commit message as plain text: the subject, an optional body, and any attribution line the caller passed.
 
 - Write subjects as `<type>(<scope>): <description>`, e.g. `fix(veloverse): stop the rider clipping through terraces`.
 - Types: `feat`, `fix`, `docs`, `style`, `refactor`, `perf`, `test`, `build`, `ci`, `chore`, `revert`.
