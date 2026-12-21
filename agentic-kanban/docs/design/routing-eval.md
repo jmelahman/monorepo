@@ -129,7 +129,7 @@ locally).
 | Task | Base → Reference | Source contract checked |
 | --- | --- | --- |
 | `queue-chip-queued-count` | `8d0a31039e44` → `73999c7abd7e` | `queuedCount` fallback helper and types; `QUEUED N` labels in shell/title/popover; no `READY` label left. |
-| `phone-tabs-accent` | `58fdf4f64597` → `4f78ba3cf447` | Phone controls/tabs use accent classes and active accent backgrounds; PhoneStudio uses `useTerminalPrefs`/`terminalColors`. |
+| `phone-tabs-accent` | `58fdf4f64597` → `4f78ba3cf447` | Phone controls/tabs use the exact accent classes named in the brief (`text-accent-500`, `bg-accent-500/10`, `border-accent-500 bg-accent-500/10`); PhoneStudio uses `useTerminalPrefs`/`terminalColors`. |
 
 These two tasks are **source-contract checks, not rendered visual-QA
 evidence**. Neither `bun` nor Node is installed in this worker environment, so
@@ -148,7 +148,9 @@ already treats them as ordinary checks, so only the task scripts change.
 
 - `plan` (and `plan --json`, `run --dry-run`, and bare `run`) prints the full
   plan: 10 tasks, 18 attempts, route/harness/model, base/reference SHAs,
-  estimates, checks, check kind and retry budget. It starts nothing.
+  estimates (exact decimal display, e.g. `1.5k`/`3.5k`), checks, check kind and
+  retry budget; route-filtered plans show the filtered task and attempt counts.
+  It starts nothing.
 - `run --execute --confirm-paid --out <dir>` is the only path that starts
   agents. Without `--confirm-paid` it errors. It resolves `--out` to an absolute
   path before any git/worktree or artifact operation, so a relative `--out`
@@ -176,9 +178,12 @@ already treats them as ordinary checks, so only the task scripts change.
   interrupted `--keep-worktrees` run or deleted worktree directory cannot
   block the next attempt.
 - **Tokens.** `extractTokens` parses harness output with per-harness semantics:
-  JSONL/JSON records carrying per-call usage are summed (including nested
-  `part.tokens` and `cache.read`), while an authoritative cumulative snapshot
-  (`total_token_usage`/`thread_token_usage`) replaces earlier sums. Each paid
+  JSON lines are scanned individually (including any JSON records after
+  non-JSON warning/prose lines), falling back to a whole-stream decoder for
+  pretty-printed JSON. Records carrying per-call usage are summed (including
+  nested `part.tokens` and `cache.read`), while an authoritative cumulative
+  snapshot (`total_token_usage`/`thread_token_usage`) replaces earlier sums.
+  `total_tokens` is extracted and reported even when input/output are absent. Each paid
   try is recorded in `tries[]` with its own state, exit code, duration, tokens,
   log and patch, including failed tries that were retried. `tokens` is the
   all-tries aggregate; `first_try_tokens` is the first paid attempt only.
@@ -195,15 +200,21 @@ already treats them as ordinary checks, so only the task scripts change.
   (`t-<8 random hex>`) are generated with `crypto/rand` per run, not derived
   from public attempt/task IDs, so they cannot be enumerated from the task
   list. `private-mapping.json` (mode 0600) holds the mapping and a random run
-  salt; `blind/` strips route/model/harness/task IDs/titles/categories and
-  worktree/check temp paths from patches, logs, per-try artifacts and the
+  salt; `blind/` strips route/model/harness/task identifiers as whole,
+  case-insensitive tokens (so `Sol`, `Astra`, `OpenCode`, `DeepSeek`, `Agy`
+  are redacted, while code such as `console` and `resolve` is untouched) and
+  replaces only actual runtime worktree/check temp paths — not ordinary patch
+  text mentioning `worktrees/` — in patches, logs, per-try artifacts and the
   entire `blind/index.json` including every `CheckResult.Output`; the index
   omits `category` so visual tasks cannot be mapped to Terra.
 - **Report.** `report --results <results.json> [--blind-out <dir>]` prints
   per-route first-pass and final pass rates with 95% Wilson intervals,
   regressions, retries, mean active/review/total time, check pass rate/interval,
   and token means over attempts that reported each field (separate input/output
-  denominators, all-tries and first-try), plus an `all` row.
+  denominators, all-tries and first-try), plus an `all` row. Total tokens are
+  aggregated and shown alongside input/output; each token and review mean shows
+  `mean (seen/attempts) [min-max]` plus sums, so sample sizes and spread stay
+  visible and missing fields render as `—`, never zero.
 
 ### Planned routes and estimates
 

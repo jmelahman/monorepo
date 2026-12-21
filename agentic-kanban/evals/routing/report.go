@@ -5,7 +5,6 @@ import (
 	"io"
 	"math"
 	"slices"
-	"strconv"
 	"strings"
 )
 
@@ -49,7 +48,9 @@ func (w Wilson) percent() string {
 	return fmt.Sprintf("%.1f%% [%.1f, %.1f] (%d/%d)", 100*w.P, 100*w.Low, 100*w.High, w.K, w.N)
 }
 
-// RouteReport summarises all recorded attempts for one route.
+// RouteReport summarises all recorded attempts for one route. Token and
+// review fields hold means, with separate seen counts (the denominator for
+// each mean), ranges and sums so missing fields stay absent rather than zero.
 type RouteReport struct {
 	RouteID           string
 	Label             string
@@ -67,19 +68,40 @@ type RouteReport struct {
 	ChecksTotal       int
 	ActiveMS          int64
 	ReviewMS          int64
+	ReviewSeen        int
+	ReviewMinMS       int64
+	ReviewMaxMS       int64
 	TotalMS           int64
 	InputTokens       int64
 	OutputTokens      int64
+	TotalTokens       int64
 	InputTokensSeen   int
 	OutputTokensSeen  int
+	TotalTokensSeen   int
+	InputMin          int64
+	InputMax          int64
+	OutputMin         int64
+	OutputMax         int64
+	TotalMin          int64
+	TotalMax          int64
 	FirstInputTokens  int64
 	FirstOutputTokens int64
+	FirstTotalTokens  int64
 	FirstInputSeen    int
 	FirstOutputSeen   int
+	FirstTotalSeen    int
+	FirstInputMin     int64
+	FirstInputMax     int64
+	FirstOutputMin    int64
+	FirstOutputMax    int64
+	FirstTotalMin     int64
+	FirstTotalMax     int64
 	inputSum          int64
 	outputSum         int64
+	totalSum          int64
 	firstInputSum     int64
 	firstOutputSum    int64
+	firstTotalSum     int64
 	Pass              Wilson
 	FirstPassWilson   Wilson
 	Checks            Wilson
@@ -93,6 +115,21 @@ type ResultsReport struct {
 	GeneratedAt string
 }
 
+func addStat(v *int64, sum, lo, hi *int64, seen *int) {
+	if v == nil {
+		return
+	}
+	n := *v
+	*sum += n
+	if *seen == 0 || n < *lo {
+		*lo = n
+	}
+	if *seen == 0 || n > *hi {
+		*hi = n
+	}
+	*seen++
+}
+
 func summarizeResults(results Results) ResultsReport {
 	byRoute := map[string]*RouteReport{}
 	var order []string
@@ -101,6 +138,15 @@ func summarizeResults(results Results) ResultsReport {
 		dst.Retries += a.Retries
 		dst.ActiveMS += a.DurationMS
 		dst.ReviewMS += a.ReviewDurationMS
+		if a.ReviewDurationMS > 0 {
+			if dst.ReviewSeen == 0 || a.ReviewDurationMS < dst.ReviewMinMS {
+				dst.ReviewMinMS = a.ReviewDurationMS
+			}
+			if dst.ReviewSeen == 0 || a.ReviewDurationMS > dst.ReviewMaxMS {
+				dst.ReviewMaxMS = a.ReviewDurationMS
+			}
+			dst.ReviewSeen++
+		}
 		dst.TotalMS += a.DurationMS + a.ReviewDurationMS
 		firstPass := a.FirstPass || (a.State == "passed" && a.Retries == 0)
 		if firstPass {
@@ -125,22 +171,12 @@ func summarizeResults(results Results) ResultsReport {
 				dst.ChecksPassed++
 			}
 		}
-		if a.Tokens.InputTokens != nil {
-			dst.inputSum += *a.Tokens.InputTokens
-			dst.InputTokensSeen++
-		}
-		if a.Tokens.OutputTokens != nil {
-			dst.outputSum += *a.Tokens.OutputTokens
-			dst.OutputTokensSeen++
-		}
-		if a.FirstTryTokens.InputTokens != nil {
-			dst.firstInputSum += *a.FirstTryTokens.InputTokens
-			dst.FirstInputSeen++
-		}
-		if a.FirstTryTokens.OutputTokens != nil {
-			dst.firstOutputSum += *a.FirstTryTokens.OutputTokens
-			dst.FirstOutputSeen++
-		}
+		addStat(a.Tokens.InputTokens, &dst.inputSum, &dst.InputMin, &dst.InputMax, &dst.InputTokensSeen)
+		addStat(a.Tokens.OutputTokens, &dst.outputSum, &dst.OutputMin, &dst.OutputMax, &dst.OutputTokensSeen)
+		addStat(a.Tokens.TotalTokens, &dst.totalSum, &dst.TotalMin, &dst.TotalMax, &dst.TotalTokensSeen)
+		addStat(a.FirstTryTokens.InputTokens, &dst.firstInputSum, &dst.FirstInputMin, &dst.FirstInputMax, &dst.FirstInputSeen)
+		addStat(a.FirstTryTokens.OutputTokens, &dst.firstOutputSum, &dst.FirstOutputMin, &dst.FirstOutputMax, &dst.FirstOutputSeen)
+		addStat(a.FirstTryTokens.TotalTokens, &dst.firstTotalSum, &dst.FirstTotalMin, &dst.FirstTotalMax, &dst.FirstTotalSeen)
 	}
 	for _, a := range results.Attempts {
 		r := byRoute[a.RouteID]
@@ -161,26 +197,18 @@ func summarizeResults(results Results) ResultsReport {
 		r.Pass = wilson(r.Passed, r.Attempts)
 		r.FirstPassWilson = wilson(r.FirstPass, r.Attempts)
 		r.Checks = wilson(r.ChecksPassed, r.ChecksTotal)
-		if r.InputTokensSeen > 0 {
-			r.InputTokens = r.inputSum / int64(r.InputTokensSeen)
-		} else {
-			r.InputTokens = 0
+		mean := func(sum int64, seen int) int64 {
+			if seen == 0 {
+				return 0
+			}
+			return sum / int64(seen)
 		}
-		if r.OutputTokensSeen > 0 {
-			r.OutputTokens = r.outputSum / int64(r.OutputTokensSeen)
-		} else {
-			r.OutputTokens = 0
-		}
-		if r.FirstInputSeen > 0 {
-			r.FirstInputTokens = r.firstInputSum / int64(r.FirstInputSeen)
-		} else {
-			r.FirstInputTokens = 0
-		}
-		if r.FirstOutputSeen > 0 {
-			r.FirstOutputTokens = r.firstOutputSum / int64(r.FirstOutputSeen)
-		} else {
-			r.FirstOutputTokens = 0
-		}
+		r.InputTokens = mean(r.inputSum, r.InputTokensSeen)
+		r.OutputTokens = mean(r.outputSum, r.OutputTokensSeen)
+		r.TotalTokens = mean(r.totalSum, r.TotalTokensSeen)
+		r.FirstInputTokens = mean(r.firstInputSum, r.FirstInputSeen)
+		r.FirstOutputTokens = mean(r.firstOutputSum, r.FirstOutputSeen)
+		r.FirstTotalTokens = mean(r.firstTotalSum, r.FirstTotalSeen)
 	}
 	out := ResultsReport{Total: total, GeneratedAt: results.GeneratedAt}
 	slices.Sort(order)
@@ -194,25 +222,45 @@ func summarizeResults(results Results) ResultsReport {
 	return out
 }
 
-func meanMS(r RouteReport) string {
+func meanTime(r RouteReport) string {
 	if r.Attempts == 0 {
-		return "—"
+		return "— (0/0)"
 	}
-	return fmt.Sprintf("%.1fs", float64(r.TotalMS)/float64(r.Attempts)/1000)
+	return fmt.Sprintf("%.1fs (n=%d)", float64(r.TotalMS)/float64(r.Attempts)/1000, r.Attempts)
 }
 
-func meanReviewMS(r RouteReport) string {
-	if r.Attempts == 0 || r.ReviewMS == 0 {
-		return "—"
+func reviewTime(r RouteReport) string {
+	if r.ReviewSeen == 0 || r.Attempts == 0 {
+		return fmt.Sprintf("— (0/%d)", r.Attempts)
 	}
-	return fmt.Sprintf("%.1fs", float64(r.ReviewMS)/float64(r.Attempts)/1000)
+	mean := float64(r.ReviewMS) / float64(r.ReviewSeen) / 1000
+	return fmt.Sprintf("%.1fs (%d/%d) [%.1fs-%.1fs]", mean, r.ReviewSeen, r.Attempts,
+		float64(r.ReviewMinMS)/1000, float64(r.ReviewMaxMS)/1000)
 }
 
-func formatMean(mean int64, seen int) string {
+func tokenStat(mean, lo, hi int64, seen, attempts int) string {
 	if seen == 0 {
-		return "—"
+		return fmt.Sprintf("— (0/%d)", attempts)
 	}
-	return strconv.FormatInt(mean, 10)
+	return fmt.Sprintf("%d (%d/%d) [%d-%d]", mean, seen, attempts, lo, hi)
+}
+
+func renderRoute(out io.Writer, r RouteReport) {
+	fmt.Fprintf(out, "%s (%s) — %s/%s\n", r.RouteID, r.Label, r.Harness, r.Model)
+	fmt.Fprintf(out, "  attempts: %d; first-pass: %s; final pass: %s; regressions: %d; retries: %d\n",
+		r.Attempts, r.FirstPassWilson.percent(), r.Pass.percent(), r.Regression, r.Retries)
+	fmt.Fprintf(out, "  checks: %s; active+review time: mean %s; review: mean %s\n",
+		r.Checks.percent(), meanTime(r), reviewTime(r))
+	fmt.Fprintf(out, "  tokens all tries: in %s, out %s, total %s; sums: in=%d out=%d total=%d\n",
+		tokenStat(r.InputTokens, r.InputMin, r.InputMax, r.InputTokensSeen, r.Attempts),
+		tokenStat(r.OutputTokens, r.OutputMin, r.OutputMax, r.OutputTokensSeen, r.Attempts),
+		tokenStat(r.TotalTokens, r.TotalMin, r.TotalMax, r.TotalTokensSeen, r.Attempts),
+		r.inputSum, r.outputSum, r.totalSum)
+	fmt.Fprintf(out, "  tokens first try: in %s, out %s, total %s; sums: in=%d out=%d total=%d\n",
+		tokenStat(r.FirstInputTokens, r.FirstInputMin, r.FirstInputMax, r.FirstInputSeen, r.Attempts),
+		tokenStat(r.FirstOutputTokens, r.FirstOutputMin, r.FirstOutputMax, r.FirstOutputSeen, r.Attempts),
+		tokenStat(r.FirstTotalTokens, r.FirstTotalMin, r.FirstTotalMax, r.FirstTotalSeen, r.Attempts),
+		r.firstInputSum, r.firstOutputSum, r.firstTotalSum)
 }
 
 func renderReport(out io.Writer, results Results) error {
@@ -224,32 +272,15 @@ func renderReport(out io.Writer, results Results) error {
 		return nil
 	}
 	fmt.Fprintf(out, "Generated: %s  Attempts: %d\n\n", rep.GeneratedAt, rep.Total.Attempts)
-	fmt.Fprintf(out, "%-10s %-9s %-10s %-4s %-22s %-22s %-5s %-9s %-9s %-6s %-8s %-11s %-11s\n",
-		"route", "harness", "model", "n", "first-pass (95% CI)", "final pass (95% CI)",
-		"regr", "mean time", "review", "retries", "checks", "tokens in/out", "first-try in/out")
-	writeRow := func(r RouteReport) {
-		model := r.Model
-		if len(model) > 18 {
-			model = model[:15] + "..."
-		}
-		fmt.Fprintf(out, "%-10s %-9s %-10s %-4d %-22s %-22s %-5d %-9s %-9s %-6d %-8s %-11s %-11s\n",
-			r.RouteID, r.Harness, model, r.Attempts,
-			r.FirstPassWilson.percent(), r.Pass.percent(), r.Regression,
-			meanMS(r), meanReviewMS(r), r.Retries, r.Checks.percent(),
-			formatMean(r.InputTokens, r.InputTokensSeen)+"/"+
-				formatMean(r.OutputTokens, r.OutputTokensSeen),
-			formatMean(r.FirstInputTokens, r.FirstInputSeen)+"/"+
-				formatMean(r.FirstOutputTokens, r.FirstOutputSeen))
-	}
 	for _, r := range rep.Routes {
-		writeRow(r)
+		renderRoute(out, r)
+		fmt.Fprintln(out)
 	}
-	fmt.Fprintln(out)
-	writeRow(rep.Total)
+	renderRoute(out, rep.Total)
 	fmt.Fprintln(out, "\nFirst-pass is attempts whose checks passed on the first try (no retry); final pass includes retried successes.")
 	fmt.Fprintln(out, "Intervals are 95% Wilson. Regressions count failed checks named regression*; no phase-1 task adds one yet.")
-	fmt.Fprintln(out, "Time includes each attempt's agent+check duration; review adds recorded blind-review time in mean time and review columns.")
-	fmt.Fprintln(out, "Tokens are per-route means over attempts that reported that field (missing fields stay absent, never zero), all tries vs first try.")
+	fmt.Fprintln(out, "Time includes each attempt's agent+check duration plus recorded review time.")
+	fmt.Fprintln(out, "Token/review means show (seen/attempts) and [min-max] over reporting attempts; missing fields stay absent, never zero.")
 	fmt.Fprintln(out, "Blind-review mapping lives in private-mapping.json; share only the blind/ bundle with reviewers.")
 	return nil
 }

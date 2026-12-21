@@ -55,8 +55,15 @@ replace the agent with a scripted stub and never call a model.
   per run; only `private-mapping.json` (mode 0600) maps them back. Keep it out
   of review bundles.
 - The report separates first-pass and final pass, includes regressions,
-  retries, mean active/review/total time, checks and per-field token means
-  (all tries vs first try), all with Wilson intervals for rates.
+  retries, mean active/review/total time, checks and per-field token means and
+  sums including total tokens (all tries vs first try), all with Wilson
+  intervals for rates. Token/review means show `(seen/attempts)` and `[min-max]`
+  ranges so small or partial samples are explicit. Blind sanitization redacts
+  whole case-insensitive identifiers and actual runtime paths without rewriting
+  ordinary code words or literal `worktrees/` text.
+- The two visual-QA briefs spell out the exact source class contracts their
+  checks assert (`phone-tabs-accent`: `text-accent-500`, `bg-accent-500/10`,
+  `border-accent-500 bg-accent-500/10`); these remain source-contract only.
 - Results under `--out` (default `evals/results/routing`) are local artifacts,
   not source; do not commit them. Share the redacted bundle or a written
   summary, not a private mapping.

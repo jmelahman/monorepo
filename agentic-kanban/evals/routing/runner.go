@@ -13,6 +13,8 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -767,24 +769,27 @@ func newTaskRef() string {
 func extractTokens(harness string, raw []byte) TokenUsage {
 	var records []any
 	text := strings.TrimSpace(string(raw))
-	dec := json.NewDecoder(strings.NewReader(text))
-	for {
-		var v any
-		if err := dec.Decode(&v); err != nil {
-			break
+	// Harness streams can mix JSON lines with warning/prose lines, which stop
+	// a streaming decoder. Scan each JSON line first, then fall back to a
+	// whole-stream decoder for pretty-printed or concatenated JSON.
+	for line := range strings.SplitSeq(text, "\n") {
+		line = strings.TrimSpace(line)
+		if !strings.HasPrefix(line, "{") && !strings.HasPrefix(line, "[") {
+			continue
 		}
-		records = append(records, v)
+		var v any
+		if json.Unmarshal([]byte(line), &v) == nil {
+			records = append(records, v)
+		}
 	}
 	if len(records) == 0 {
-		for line := range strings.SplitSeq(text, "\n") {
-			line = strings.TrimSpace(line)
-			if !strings.HasPrefix(line, "{") {
-				continue
-			}
+		dec := json.NewDecoder(strings.NewReader(text))
+		for {
 			var v any
-			if json.Unmarshal([]byte(line), &v) == nil {
-				records = append(records, v)
+			if err := dec.Decode(&v); err != nil {
+				break
 			}
+			records = append(records, v)
 		}
 	}
 	var summed, cumulative TokenUsage
@@ -956,65 +961,77 @@ func loadResults(path string) (Results, error) {
 	return r, nil
 }
 
-// sanitizeForBlind removes route labels, model IDs, harness IDs, task IDs,
-// worktree paths and check-temp paths from free-form output before a blind
-// reviewer sees it.
-func sanitizeForBlind(text string, replacements []string) string {
-	for _, needle := range replacements {
-		needle = strings.TrimSpace(needle)
-		if len(needle) < 3 {
+// sanitizeForBlind removes route/model/harness/task identifiers as whole,
+// case-insensitive tokens and replaces only actual runtime worktree/check temp
+// paths. It deliberately does not substring-replace short names in patches;
+// ordinary code such as "console", "resolve" or a literal "worktrees/" stays
+// intact.
+var (
+	checkTempDirPattern = regexp.MustCompile(`(?:/tmp/)?eval-routing-checks-[A-Za-z0-9_-]+`)
+	runtimeWorktreePath = regexp.MustCompile(`(?:/[A-Za-z0-9._-]+)+/worktrees/b-[0-9a-f]+-try[0-9]+`)
+)
+
+func sanitizeForBlind(text string, identifiers, paths []string) string {
+	sortedPaths := append([]string(nil), paths...)
+	slices.SortFunc(sortedPaths, func(a, b string) int { return len(b) - len(a) })
+	for _, p := range sortedPaths {
+		p = strings.TrimSpace(p)
+		if len(p) < 3 {
 			continue
 		}
-		text = strings.ReplaceAll(text, needle, "[redacted]")
+		text = strings.ReplaceAll(text, p, "[path]")
 	}
-	// Worktree/check temp paths can contain task/route names from older runs;
-	// scrub any remaining path under a worktrees directory or check temp dir.
-	text = scrubPaths(text)
-	return text
-}
+	text = checkTempDirPattern.ReplaceAllString(text, "[checks]")
+	text = runtimeWorktreePath.ReplaceAllString(text, "[worktree]")
 
-func scrubPaths(text string) string {
-	for _, marker := range []string{"/worktrees/", "worktrees/", "eval-routing-checks-"} {
-		for {
-			idx := strings.Index(text, marker)
-			if idx < 0 {
-				break
-			}
-			start := idx
-			for start > 0 && !isPathSep(text[start-1]) && text[start-1] != '"' && text[start-1] != '\'' && text[start-1] != ' ' && text[start-1] != '\t' && text[start-1] != '(' {
-				start--
-			}
-			end := idx + len(marker)
-			for end < len(text) && !isPathSep(text[end]) && text[end] != '"' && text[end] != '\'' && text[end] != '\n' && text[end] != ' ' && text[end] != ')' {
-				end++
-			}
-			// Include the suffix belonging to eval-routing-checks-*.
-			if marker == "eval-routing-checks-" {
-				for end < len(text) && text[end] != '/' && text[end] != '"' && text[end] != '\'' && text[end] != '\n' && text[end] != ' ' && text[end] != ')' {
-					end++
-				}
-			}
-			text = text[:start] + "[worktree]" + text[end:]
+	ids := append([]string(nil), identifiers...)
+	slices.SortFunc(ids, func(a, b string) int { return len(b) - len(a) })
+	for _, id := range ids {
+		id = strings.TrimSpace(id)
+		if len(id) < 3 {
+			continue
 		}
+		// All identifiers start and end with an alphanumeric character, so
+		// word boundaries match whole tokens without consuming separators.
+		pattern := `(?i)\b` + regexp.QuoteMeta(id) + `\b`
+		re, err := regexp.Compile(pattern)
+		if err != nil {
+			continue
+		}
+		text = re.ReplaceAllString(text, "[redacted]")
 	}
 	return text
 }
 
-func isPathSep(b byte) bool {
-	return b == '/' || b == '\\'
+func identifierParts(s string) []string {
+	return strings.FieldsFunc(s, func(r rune) bool {
+		return (r < 'a' || r > 'z') && (r < 'A' || r > 'Z') && (r < '0' || r > '9')
+	})
 }
 
-func routeReplacements(a AttemptResult) []string {
-	repl := make([]string, 0, 8+2*len(a.WorktreeDirs))
-	repl = append(repl,
+func blindIdentifiers(a AttemptResult) []string {
+	ids := make([]string, 0, 16)
+	ids = append(ids,
 		a.RouteLabel, a.Model, a.Harness, a.RouteID, a.TaskID, a.TaskTitle, a.Category, a.ID,
 	)
-	repl = append(repl, a.WorktreeDirs...)
-	// Also add the parent so a truncated path is replaced.
-	for _, dir := range a.WorktreeDirs {
-		repl = append(repl, filepath.Dir(dir))
+	// Standalone tier/vendor names (Sol, Astra, OpenCode, DeepSeek, Agy) must
+	// be redacted even when only a compound label or model id contains them.
+	for _, source := range []string{a.RouteLabel, a.Model} {
+		for _, part := range identifierParts(source) {
+			if len(part) >= 3 {
+				ids = append(ids, part)
+			}
+		}
 	}
-	return uniqueStrings(repl)
+	return uniqueStrings(ids)
+}
+
+func blindPaths(a AttemptResult) []string {
+	paths := make([]string, 0, 2*len(a.WorktreeDirs))
+	for _, dir := range a.WorktreeDirs {
+		paths = append(paths, dir, filepath.Dir(dir))
+	}
+	return uniqueStrings(paths)
 }
 
 func uniqueStrings(in []string) []string {
@@ -1058,9 +1075,10 @@ func writeBlindBundle(blindDir string, results Results) error {
 	for _, a := range results.Attempts {
 		patch, _ := os.ReadFile(filepath.Join(artifactsDir, a.BlindID+".patch"))
 		log, _ := os.ReadFile(filepath.Join(artifactsDir, a.BlindID+".log"))
-		repl := routeReplacements(a)
-		safeLog := sanitizeForBlind(string(log), repl)
-		safePatch := sanitizeForBlind(string(patch), repl)
+		repl := blindIdentifiers(a)
+		paths := blindPaths(a)
+		safeLog := sanitizeForBlind(string(log), repl, paths)
+		safePatch := sanitizeForBlind(string(patch), repl, paths)
 		patchName := a.BlindID + ".patch"
 		logName := a.BlindID + ".log"
 		if err := os.WriteFile(filepath.Join(blindDir, patchName), []byte(safePatch), 0o644); err != nil {
@@ -1071,7 +1089,7 @@ func writeBlindBundle(blindDir string, results Results) error {
 		}
 		safeChecks := make([]CheckResult, len(a.Checks))
 		for i, c := range a.Checks {
-			c.Output = sanitizeForBlind(c.Output, repl)
+			c.Output = sanitizeForBlind(c.Output, repl, paths)
 			safeChecks[i] = c
 		}
 		var tries []blindTry
@@ -1084,14 +1102,14 @@ func writeBlindBundle(blindDir string, results Results) error {
 			}
 			tryLogName := fmt.Sprintf("%s.try%d.log", a.BlindID, tr.Try)
 			tryLog, _ := os.ReadFile(filepath.Join(artifactsDir, tryLogName))
-			safeTryLog := sanitizeForBlind(string(tryLog), repl)
+			safeTryLog := sanitizeForBlind(string(tryLog), repl, paths)
 			if err := os.WriteFile(filepath.Join(blindDir, tryLogName), []byte(safeTryLog), 0o644); err != nil {
 				return err
 			}
 			bt.Log = tryLogName
 			tryPatchName := fmt.Sprintf("%s.try%d.patch", a.BlindID, tr.Try)
 			if tryPatch, err := os.ReadFile(filepath.Join(artifactsDir, tryPatchName)); err == nil {
-				safeTryPatch := sanitizeForBlind(string(tryPatch), repl)
+				safeTryPatch := sanitizeForBlind(string(tryPatch), repl, paths)
 				if err := os.WriteFile(filepath.Join(blindDir, tryPatchName), []byte(safeTryPatch), 0o644); err != nil {
 					return err
 				}

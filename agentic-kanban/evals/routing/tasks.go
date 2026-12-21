@@ -299,6 +299,7 @@ func buildPlan(tasks []Task) Plan {
 
 func (p *Plan) FilterRoute(routeID string) {
 	var kept []PlannedAttempt
+	keptTasks := map[string]bool{}
 	p.TotalInput, p.TotalOutput, p.TotalCostUSD = 0, 0, 0
 	p.CategoryCount = map[string]int{}
 	for _, a := range p.Attempts {
@@ -306,13 +307,32 @@ func (p *Plan) FilterRoute(routeID string) {
 			continue
 		}
 		kept = append(kept, a)
+		keptTasks[a.TaskID] = true
 		p.TotalInput += a.EstimatedInput
 		p.TotalOutput += a.EstimatedOutput
 		p.TotalCostUSD += a.EstimatedCost
 		p.CategoryCount[a.Category]++
 	}
 	p.Attempts = kept
+	var tasks []Task
+	for _, t := range p.Tasks {
+		if keptTasks[t.ID] {
+			tasks = append(tasks, t)
+		}
+	}
+	p.Tasks = tasks
 	p.RetryBudget = len(p.Attempts) * p.MaxRetries
+}
+
+func planTaskCount(p Plan) int {
+	if len(p.Attempts) == 0 {
+		return len(p.Tasks)
+	}
+	seen := map[string]bool{}
+	for _, a := range p.Attempts {
+		seen[a.TaskID] = true
+	}
+	return len(seen)
 }
 
 func planHasRoute(p Plan, routeID string) bool {
@@ -327,7 +347,7 @@ func planHasRoute(p Plan, routeID string) bool {
 func renderPlan(out io.Writer, p Plan) error {
 	fmt.Fprintln(out, "Worker routing evaluation — dry-run plan (no agents started)")
 	fmt.Fprintln(out, strings.Repeat("=", 64))
-	fmt.Fprintf(out, "Tasks: %d  Attempts: %d  Retry budget: %d\n", len(p.Tasks), len(p.Attempts), p.RetryBudget)
+	fmt.Fprintf(out, "Tasks: %d  Attempts: %d  Retry budget: %d\n", planTaskCount(p), len(p.Attempts), p.RetryBudget)
 	fmt.Fprintf(out, "Categories: implementation-matched=%d trivial-matched=%d visual-qa=%d\n",
 		p.CategoryCount[categoryImpl], p.CategoryCount[categoryTriv], p.CategoryCount[categoryVis])
 	fmt.Fprintf(out, "Estimated usage: %d input + %d output tokens, ~$%.2f (planning estimate only)\n\n",
@@ -336,8 +356,8 @@ func renderPlan(out io.Writer, p Plan) error {
 		fmt.Fprintf(out, "- %s  [%s]\n", a.TaskID, a.Category)
 		fmt.Fprintf(out, "    %s / %s  (route=%s)\n", a.Harness, a.Model, a.RouteLabel)
 		fmt.Fprintf(out, "    base=%s  reference=%s\n", shortSHA(a.BaseCommit), shortSHA(a.ReferenceCommit))
-		fmt.Fprintf(out, "    estimate=%dk in / %dk out, ~$%.2f; attempts=1 (+%d retry for harness failure)\n",
-			a.EstimatedInput/1000, a.EstimatedOutput/1000, a.EstimatedCost, a.Retries)
+		fmt.Fprintf(out, "    estimate=%s in / %s out, ~$%.2f; attempts=1 (+%d retry for harness failure)\n",
+			formatTokenEstimate(a.EstimatedInput), formatTokenEstimate(a.EstimatedOutput), a.EstimatedCost, a.Retries)
 		if a.CheckKind == checksSourceContract {
 			fmt.Fprintf(out, "    checks=%s (source-contract only; not rendered visual evidence)\n", strings.Join(a.Checks, ", "))
 		} else {
@@ -349,6 +369,13 @@ func renderPlan(out io.Writer, p Plan) error {
 		fmt.Fprintf(out, "- %s\n", a)
 	}
 	return nil
+}
+
+func formatTokenEstimate(n int) string {
+	if n%1000 == 0 {
+		return fmt.Sprintf("%dk", n/1000)
+	}
+	return fmt.Sprintf("%.1fk", float64(n)/1000)
 }
 
 func shortSHA(s string) string {

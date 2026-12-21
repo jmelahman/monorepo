@@ -280,7 +280,7 @@ func TestStubAttemptRecordsTokensChecksAndBlindBundle(t *testing.T) {
 	if err := run(context.Background(), []string{"report", "--results", filepath.Join(outDir, "results.json")}, &report, &bytes.Buffer{}); err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"sol", "100.0% [20.7, 100.0] (1/1)", "1/1", "123/45", "first-pass"} {
+	for _, want := range []string{"sol", "100.0% [20.7, 100.0] (1/1)", "1/1", "in 123 (1/1) [123-123]", "out 45 (1/1) [45-45]", "total 168 (1/1) [168-168]", "first-pass"} {
 		if !strings.Contains(report.String(), want) {
 			t.Errorf("report missing %q\n%s", want, report.String())
 		}
@@ -509,6 +509,98 @@ func TestExtractTokens(t *testing.T) {
 	if none := extractTokens("agy", []byte("no usage here")); none.available() {
 		t.Fatalf("unexpected tokens %+v", none)
 	}
+
+	// JSON records after a non-JSON warning line must still be counted.
+	mixed := extractTokens("opencode", []byte("{\"type\":\"start\"}\nwarning: retrying\n{\"usage\":{\"input_tokens\":21,\"output_tokens\":8,\"total_tokens\":29}}\n"))
+	if mixed.InputTokens == nil || *mixed.InputTokens != 21 || mixed.OutputTokens == nil || *mixed.OutputTokens != 8 || mixed.TotalTokens == nil || *mixed.TotalTokens != 29 {
+		t.Fatalf("mixed-output tokens = %+v", mixed)
+	}
+}
+
+func TestExtractTokensTotalOnlyAndReportTotalTokenSample(t *testing.T) {
+	total := int64(900)
+	res := Results{
+		GeneratedAt: "2026-12-21T00:00:00Z",
+		Attempts: []AttemptResult{
+			{ID: "t/sol", TaskID: "t", RouteID: "sol", RouteLabel: "Sol 6.2", Harness: "agy", Model: "sol-6.2", State: "passed",
+				Checks: []CheckResult{{Name: "accept", Passed: true}}, DurationMS: 1000, ReviewDurationMS: 1000,
+				Tokens: TokenUsage{TotalTokens: &total}},
+			{ID: "t/sol-2", TaskID: "t", RouteID: "sol", RouteLabel: "Sol 6.2", Harness: "agy", Model: "sol-6.2", State: "passed",
+				Checks: []CheckResult{{Name: "accept", Passed: true}}, DurationMS: 3000,
+				Tokens: TokenUsage{TotalTokens: &total}},
+		},
+	}
+	rep := summarizeResults(res)
+	sol := rep.Routes[0]
+	if sol.TotalTokensSeen != 2 || sol.TotalTokens != 900 {
+		t.Fatalf("sol total = %d seen=%d, want 900/2", sol.TotalTokens, sol.TotalTokensSeen)
+	}
+	if sol.InputTokensSeen != 0 || sol.OutputTokensSeen != 0 {
+		t.Fatalf("absent input/output counted: %+v", sol)
+	}
+	if sol.ReviewSeen != 1 || sol.ReviewMS != 1000 {
+		t.Fatalf("review = %d seen=%d", sol.ReviewMS, sol.ReviewSeen)
+	}
+	var out bytes.Buffer
+	if err := renderReport(&out, res); err != nil {
+		t.Fatal(err)
+	}
+	text := out.String()
+	for _, want := range []string{"in — (0/2)", "out — (0/2)", "total 900 (2/2) [900-900]", "1.0s (1/2) [1.0s-1.0s]", "sums: in=0 out=0 total=1800"} {
+		if !strings.Contains(text, want) {
+			t.Fatalf("report missing %q:\n%s", want, text)
+		}
+	}
+}
+
+func TestSanitizeForBlindPreservesCodeAndRedactsIdentifiers(t *testing.T) {
+	patch := "console.log(resolve('worktrees/foo'));\n" +
+		"const Sol = 'Astra'; const OpenCode = 'DeepSeek'; // agy\n" +
+		"+ safe Sol 6.2 and sol-6.2 and AGY at /tmp/out/worktrees/b-abc-try1\n"
+	got := sanitizeForBlind(patch, []string{"Sol", "Astra", "OpenCode", "DeepSeek", "Agy", "Sol 6.2", "sol-6.2", "agy"}, []string{"/tmp/out/worktrees/b-abc-try1"})
+	for _, preserve := range []string{"console", "resolve", "worktrees/foo"} {
+		if !strings.Contains(got, preserve) {
+			t.Fatalf("sanitize corrupted code %q: %s", preserve, got)
+		}
+	}
+	for _, leaked := range []string{"Sol", "Astra", "OpenCode", "DeepSeek", "agy", "AGY", "sol-6.2", "/tmp/out/worktrees/b-abc-try1"} {
+		if strings.Contains(got, leaked) {
+			t.Fatalf("sanitize leaked %q: %s", leaked, got)
+		}
+	}
+	if !strings.Contains(got, "redacted") || !strings.Contains(got, "[path]") {
+		t.Fatalf("sanitize did not redact: %s", got)
+	}
+}
+
+func TestFilteredPlanRendersFilteredTaskCountAndExactEstimates(t *testing.T) {
+	tasks, err := loadTasks(defaultTasksDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	plan := buildPlan(tasks)
+	plan.FilterRoute("terra")
+	if len(plan.Tasks) != 2 {
+		t.Fatalf("filtered tasks = %d, want 2", len(plan.Tasks))
+	}
+	var out bytes.Buffer
+	if err := renderPlan(&out, plan); err != nil {
+		t.Fatal(err)
+	}
+	text := out.String()
+	if !strings.Contains(text, "Tasks: 2  Attempts: 2") {
+		t.Fatalf("filtered plan count wrong:\n%s", text)
+	}
+	plan2 := buildPlan(tasks)
+	plan2.Attempts[0].EstimatedInput = 2500
+	plan2.Attempts[0].EstimatedOutput = 1500
+	out.Reset()
+	if err := renderPlan(&out, plan2); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out.String(), "estimate=2.5k in / 1.5k out") {
+		t.Fatalf("per-attempt estimate truncated:\n%s", out.String())
+	}
 }
 
 func TestSummarizeResultsPerRouteMeansAndMetrics(t *testing.T) {
@@ -568,7 +660,7 @@ func TestSummarizeResultsPerRouteMeansAndMetrics(t *testing.T) {
 	if err := renderReport(&out, res); err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"astra", "0.0% [0.0, 79.3] (0/1)", "retries", "first-pass", "regr", "review", "100/40", "60/10"} {
+	for _, want := range []string{"astra", "0.0% [0.0, 79.3] (0/1)", "retries", "first-pass", "regr", "review", "in 100 (1/2) [100-100]", "out 40 (1/2) [40-40]", "in 60 (1/2) [60-60]", "out 10 (1/2) [10-10]"} {
 		if !strings.Contains(out.String(), want) {
 			t.Fatalf("report missing %q: %s", want, out.String())
 		}
@@ -803,12 +895,14 @@ func TestReportTokenMeansNotDoubleDivided(t *testing.T) {
 		t.Fatal(err)
 	}
 	text := out.String()
-	if !strings.Contains(text, "200/30") || strings.Contains(text, "100/15") {
-		t.Fatalf("report did not print stored means directly:\n%s", text)
+	if strings.Contains(text, "100/15") {
+		t.Fatalf("report double-divided token means:\n%s", text)
 	}
-	// Both the route row and the all row must show the same mean, twice.
-	if strings.Count(text, "200/30") < 4 {
-		t.Fatalf("expected route and all rows to show mean in both token columns:\n%s", text)
+	wantIn := "in 200 (2/2) [100-300]"
+	wantOut := "out 30 (2/2) [20-40]"
+	// Route row + all row, all-tries + first-try columns.
+	if strings.Count(text, wantIn) != 4 || strings.Count(text, wantOut) != 4 {
+		t.Fatalf("expected stored means directly in four places, got in=%d out=%d:\n%s", strings.Count(text, wantIn), strings.Count(text, wantOut), text)
 	}
 }
 
