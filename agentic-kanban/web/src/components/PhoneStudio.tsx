@@ -8,6 +8,7 @@ import { terminalColors } from "@/terminalStyle";
 import { useToast } from "@/toast";
 import { useInbox } from "./studio/useInbox";
 import { ignoreNotFound } from "./studioHelpers";
+import { PhoneDictation } from "./PhoneDictation";
 
 const IMAGE_EXT_RE = /\.(png|jpe?g|webp|gif)$/i;
 
@@ -287,8 +288,8 @@ export function PhoneStudio({
         ) : null}
       </main>
 
-      <div className="mx-[18px] mb-[18px] flex shrink-0 items-start gap-2 border border-border-strong px-3 py-2.5 focus-within:border-fg">
-        <span className="font-mono text-fg-dim">&gt;</span>
+      <div className="mx-[18px] mb-[18px] grid shrink-0 grid-cols-[auto_1fr_auto] items-start gap-x-2 gap-y-1 border border-border-strong px-3 py-2.5 focus-within:border-fg">
+        <span className="row-start-1 pt-[2px] font-mono text-fg-dim">&gt;</span>
         <textarea
           ref={composerRef}
           rows={1}
@@ -302,8 +303,9 @@ export function PhoneStudio({
           }}
           aria-label="Talk to the director"
           placeholder="Talk to the director"
-          className="w-full resize-none bg-transparent font-mono text-[13px] text-fg outline-none placeholder:text-fg-dim"
+          className="col-start-2 row-start-1 w-full resize-none bg-transparent font-mono text-[13px] text-fg outline-none placeholder:text-fg-dim"
         />
+        <PhoneDictation value={composer} onChange={setComposer} />
       </div>
     </div>
   );
