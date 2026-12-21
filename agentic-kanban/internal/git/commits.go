@@ -2,6 +2,7 @@ package git
 
 import (
 	"context"
+	"fmt"
 	"os/exec"
 	"strconv"
 	"strings"
@@ -35,10 +36,16 @@ func RepoCommits(ctx context.Context, repo string, since time.Time) (string, []C
 	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
 	if err := exec.CommandContext(ctx, "git", "-C", repo, "rev-parse", "--git-dir").Run(); err != nil {
+		if ctx.Err() != nil {
+			return "", nil, ctx.Err()
+		}
 		return "", nil, nil
 	}
 	headBytes, err := exec.CommandContext(ctx, "git", "-C", repo, "rev-parse", "HEAD").Output()
 	if err != nil {
+		if ctx.Err() != nil {
+			return "", nil, ctx.Err()
+		}
 		return "", nil, nil
 	}
 	head := strings.TrimSpace(string(headBytes))
@@ -52,8 +59,10 @@ func RepoCommits(ctx context.Context, repo string, since time.Time) (string, []C
 	}
 	raw, err := exec.CommandContext(ctx, "git", args...).Output()
 	if err != nil {
-		// An empty repository has nothing to report.
-		return head, nil, nil
+		if ctx.Err() != nil {
+			return head, nil, ctx.Err()
+		}
+		return head, nil, fmt.Errorf("git log %s: %w", repo, err)
 	}
 	commits := parseRepoCommits(string(raw))
 	// git log is newest first; expose chronological order for cutoffs and

@@ -91,10 +91,10 @@ func (a *versionControlAcc) model(name string) *versionControlAcc {
 	return m
 }
 
-func (a *versionControlAcc) addCommit(c git.CommitChange, r insightsRework, reworkOK bool) {
+func (a *versionControlAcc) addCommit(repo string, c git.CommitChange, r insightsRework, reworkOK bool) {
 	a.commits++
 	for _, path := range c.Paths {
-		a.files[path] = struct{}{}
+		a.files[repo+"\x00"+path] = struct{}{}
 	}
 	a.additions += c.Additions
 	a.deletions += c.Deletions
@@ -215,10 +215,6 @@ func (a *versionControlAcc) addTicket(item harnessQualityTicket, stats map[ticke
 	}
 }
 
-// aggregateVersionControl builds the per-harness and per-observed-model
-// version-control section from the same landed-ticket attribution, ticket
-// commit SHAs and diff-size measurements that aggregateHarnessQuality already
-// computed, plus one cached git history read per repository.
 func anyRequestMatches(requested []string, sha string) bool {
 	for _, req := range requested {
 		if requestMatchesSHA(req, sha) {
@@ -269,92 +265,89 @@ func (h *handlers) aggregateVersionControl(ctx context.Context, resp *InsightsRe
 			continue
 		}
 		rangeCommits := entry.commitsInRange(since, now)
-		if len(rangeCommits) == 0 {
-			continue
-		}
-		itemByKey := make(map[ticketTurnKey]harnessQualityTicket, len(repoItems))
-		selectedKeys := make(map[ticketTurnKey]bool, len(repoItems))
-		for _, item := range repoItems {
-			itemByKey[item.key] = item
-			selectedKeys[item.key] = true
-		}
-		type commitRequest struct {
-			sha string
-			key ticketTurnKey
-		}
-		var requests []commitRequest
-		for _, item := range repoItems {
-			for _, sha := range commitsByTicket[item.key] {
-				sha = strings.ToLower(strings.TrimSpace(sha))
-				if sha != "" {
-					requests = append(requests, commitRequest{sha: sha, key: item.key})
-				}
+		if len(rangeCommits) > 0 {
+			itemByKey := make(map[ticketTurnKey]harnessQualityTicket, len(repoItems))
+			selectedKeys := make(map[ticketTurnKey]bool, len(repoItems))
+			for _, item := range repoItems {
+				itemByKey[item.key] = item
+				selectedKeys[item.key] = true
 			}
-		}
-		attributed := map[string]ticketTurnKey{}
-		for _, c := range rangeCommits {
-			for _, req := range requests {
-				if requestMatchesSHA(req.sha, c.SHA) {
-					attributed[c.SHA] = req.key
-					break
-				}
+			type commitRequest struct {
+				sha string
+				key ticketTurnKey
 			}
-		}
-		// Collect landing commits from tickets on all boards sharing this
-		// repository, not just the report's selected boards.
-		var outOfScopeClaims []string
-		for _, fb := range attributionFiles {
-			if strings.TrimSpace(fb.repo) != repo {
-				continue
-			}
-			for _, tk := range fb.tickets {
-				key := ticketTurnKey{boardID: fb.id, slug: tk.Slug}
-				if selectedKeys[key] {
-					continue
-				}
-				landedAt, ok := latestLandingTime(tk.Notes, now)
-				if !ok {
-					continue
-				}
-				for _, sha := range latestLandingCommits(tk.Notes, landedAt) {
+			var requests []commitRequest
+			for _, item := range repoItems {
+				for _, sha := range commitsByTicket[item.key] {
 					sha = strings.ToLower(strings.TrimSpace(sha))
 					if sha != "" {
-						outOfScopeClaims = append(outOfScopeClaims, sha)
+						requests = append(requests, commitRequest{sha: sha, key: item.key})
 					}
 				}
 			}
-		}
-		for _, c := range rangeCommits {
-			harnessID, modelID := versionControlManual, ""
-			if key, ok := attributed[c.SHA]; ok {
-				item := itemByKey[key]
-				harnessID = item.harness
-				if item.model != "" && item.model != breakdownMixed {
-					modelID = item.model
+			attributed := map[string]ticketTurnKey{}
+			for _, c := range rangeCommits {
+				for _, req := range requests {
+					if requestMatchesSHA(req.sha, c.SHA) {
+						attributed[c.SHA] = req.key
+						break
+					}
 				}
-			} else if anyRequestMatches(outOfScopeClaims, c.SHA) {
-				// The commit belongs to a ticket outside this report's scope;
-				// exclude it rather than calling it Manual.
-				continue
 			}
-			r, reworkOK := entry.reworkForCommit(ctx, repo, c)
-			a := versionControlAccFor(accs, harnessID)
-			a.addCommit(c, r, reworkOK)
-			if modelID != "" {
-				a.model(modelID).addCommit(c, r, reworkOK)
+			// Collect landing commits from tickets on all boards sharing this
+			// repository, not just the report's selected boards.
+			var outOfScopeClaims []string
+			for _, fb := range attributionFiles {
+				if strings.TrimSpace(fb.repo) != repo {
+					continue
+				}
+				for _, tk := range fb.tickets {
+					key := ticketTurnKey{boardID: fb.id, slug: tk.Slug}
+					if selectedKeys[key] {
+						continue
+					}
+					landedAt, ok := latestLandingTime(tk.Notes, now)
+					if !ok {
+						continue
+					}
+					for _, sha := range latestLandingCommits(tk.Notes, landedAt) {
+						sha = strings.ToLower(strings.TrimSpace(sha))
+						if sha != "" {
+							outOfScopeClaims = append(outOfScopeClaims, sha)
+						}
+					}
+				}
+			}
+			for _, c := range rangeCommits {
+				harnessID, modelID := versionControlManual, ""
+				if key, ok := attributed[c.SHA]; ok {
+					item := itemByKey[key]
+					harnessID = item.harness
+					if item.model != "" && item.model != breakdownMixed {
+						modelID = item.model
+					}
+				} else if anyRequestMatches(outOfScopeClaims, c.SHA) {
+					// The commit belongs to a ticket outside this report's scope;
+					// exclude it rather than calling it Manual.
+					continue
+				}
+				r, reworkOK := entry.reworkForCommit(ctx, repo, c)
+				a := versionControlAccFor(accs, harnessID)
+				a.addCommit(repo, c, r, reworkOK)
+				if modelID != "" {
+					a.model(modelID).addCommit(repo, c, r, reworkOK)
+				}
 			}
 		}
+		// Landed tickets still contribute follow-up and change-size metrics
+		// when their landing commit's committer date falls outside a short
+		// report window.
 		for _, item := range repoItems {
-			a := accs[item.harness]
-			if a == nil {
-				continue
-			}
+			a := versionControlAccFor(accs, item.harness)
 			requested := commitsByTicket[item.key]
 			a.addTicket(item, stats, entry.commits, requested, now)
 			if item.model != "" && item.model != breakdownMixed {
-				if m := a.models[item.model]; m != nil {
-					m.addTicket(item, stats, entry.commits, requested, now)
-				}
+				a.model(item.model).addTicket(item, stats, entry.commits, requested, now)
 			}
 		}
 	}

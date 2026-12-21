@@ -545,3 +545,201 @@ func TestInsightsVersionControlManualOnlyRepository(t *testing.T) {
 		t.Fatalf("manual-only row = %+v", manual)
 	}
 }
+
+func TestInsightsVersionControlQualifiesFilesByRepository(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("XDG_DATA_HOME", t.TempDir())
+	t.Setenv("CLAUDE_CONFIG_DIR", "")
+	t.Setenv("KANBAN_AGENTS_BIN", t.TempDir())
+	e := newEnv(t)
+	now := time.Now().UTC().Truncate(time.Second)
+	at := func(d time.Duration) time.Time { return now.Add(d) }
+	day := 24 * time.Hour
+	cols := []string{"Backlog", "Ready", "Doing", "Review", "Done"}
+
+	makeRepoBoard := func(name, dirName string) (*db.Board, *board.Store, string) {
+		t.Helper()
+		repoDir := filepath.Join(e.dir, dirName)
+		if err := os.MkdirAll(repoDir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		mustGit(t, e.dir, "init", "-q", "-b", "main", repoDir)
+		mustGit(t, repoDir, "config", "user.name", "Test")
+		mustGit(t, repoDir, "config", "user.email", "test@example.com")
+		b := &db.Board{
+			Name: name, Slug: dirName, RepoPath: repoDir,
+			WorktreeRoot: filepath.Join(e.dir, "worktrees", dirName), BaseBranch: "main",
+		}
+		if err := e.store.CreateBoard(t.Context(), b); err != nil {
+			t.Fatal(err)
+		}
+		fs, err := board.Init(repoDir, board.Board{Name: name, Columns: cols})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return b, fs, repoDir
+	}
+	commitAt := func(repoDir string, when time.Time, message, name, content string) string {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(repoDir, name), []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		mustGit(t, repoDir, "add", name)
+		cmd := exec.Command("git", "commit", "-q", "-m", message)
+		cmd.Dir = repoDir
+		stamp := when.UTC().Format(time.RFC3339)
+		cmd.Env = append(os.Environ(), "GIT_AUTHOR_DATE="+stamp, "GIT_COMMITTER_DATE="+stamp)
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git commit: %v: %s", err, out)
+		}
+		return strings.TrimSpace(gitOut(t, repoDir, "rev-parse", "HEAD"))
+	}
+	landTicket := func(fs *board.Store, title, sha string, landedAt time.Time) string {
+		t.Helper()
+		tk, err := fs.Create(board.Ticket{Title: title, Column: "Done"}, "test")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := fs.Update(tk.Slug, "test", func(t *board.Ticket) error {
+			t.History = []board.Event{
+				{At: landedAt.Add(-2 * time.Hour), Actor: "director", Kind: board.EventCreated, To: "Backlog"},
+				{At: landedAt.Add(-time.Hour), Actor: "director", Kind: board.EventMoved, From: "Backlog", To: "Review"},
+				{At: landedAt.Add(time.Minute), Actor: "director", Kind: board.EventMoved, From: "Review", To: "Done"},
+				{At: landedAt.Add(-time.Hour), Actor: "kanban", Kind: board.EventDispatched, Harness: "codex"},
+			}
+			t.Notes = []board.Note{
+				{At: landedAt, Author: "director", Text: fmt.Sprintf("Landed branch onto main (%s):\n- %s change", sha, sha[:7])},
+			}
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+		return tk.Slug
+	}
+
+	var turns []db.WorkerTurn
+	for i, dirName := range []string{"repo-shared-a", "repo-shared-b"} {
+		b, fs, repoDir := makeRepoBoard("Shared Filenames "+dirName, dirName)
+		when := at(-4 * day)
+		sha := commitAt(repoDir, when, "feat: module", "go.mod", "module "+dirName+"\n")
+		commitAt(repoDir, at(-3*day), "chore: readme", "README.md", "# "+dirName+"\n")
+		slug := landTicket(fs, "Module "+dirName, sha, when)
+		start := when.Add(-2 * time.Hour).Unix()
+		end := when.Add(-time.Hour).Unix()
+		tokens := int64(100)
+		turns = append(turns, db.WorkerTurn{
+			SessionID: int64(400 + i), BoardID: b.ID, TicketSlug: slug, TurnID: "t1",
+			ObservedModel: "deepseek", Status: "completed",
+			StartedAt: &start, EndedAt: &end, TotalTokens: &tokens,
+		})
+	}
+	if err := e.store.UpsertWorkerTurns(t.Context(), turns); err != nil {
+		t.Fatal(err)
+	}
+
+	resp := e.get("/api/insights?hours=720")
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("GET /api/insights status=%d: %s", resp.StatusCode, readBody(t, resp))
+	}
+	defer resp.Body.Close()
+	var got api.InsightsResponse
+	if err := json.NewDecoder(resp.Body).Decode(&got); err != nil {
+		t.Fatal(err)
+	}
+	rows := map[string]api.InsightsVersionControlRow{}
+	for _, row := range got.VersionControl.Harnesses {
+		rows[row.Harness] = row
+	}
+	codex, ok := rows["codex"]
+	if !ok {
+		t.Fatalf("missing codex row: %+v", got.VersionControl.Harnesses)
+	}
+	if codex.LandedCommits != 2 || codex.FilesTouched != 2 || codex.LinesAdded != 2 {
+		t.Fatalf("codex shared-filename row = %+v, want 2 commits / 2 distinct repo files", codex)
+	}
+	if len(codex.Models) != 1 || codex.Models[0].ObservedModel != "deepseek" || codex.Models[0].FilesTouched != 2 {
+		t.Fatalf("codex model rows = %+v, want 2 distinct repo files", codex.Models)
+	}
+	manual, ok := rows["Manual"]
+	if !ok {
+		t.Fatalf("missing Manual row: %+v", got.VersionControl.Harnesses)
+	}
+	if manual.LandedCommits != 2 || manual.FilesTouched != 2 || manual.LinesAdded != 2 {
+		t.Fatalf("Manual shared-filename row = %+v, want 2 commits / 2 distinct repo files", manual)
+	}
+}
+
+func TestInsightsVersionControlCountsLandedTicketWithPreWindowCommit(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("XDG_DATA_HOME", t.TempDir())
+	t.Setenv("CLAUDE_CONFIG_DIR", "")
+	t.Setenv("KANBAN_AGENTS_BIN", t.TempDir())
+	e := newEnv(t)
+	now := time.Now().UTC().Truncate(time.Second)
+	at := func(d time.Duration) time.Time { return now.Add(d) }
+	day := 24 * time.Hour
+
+	b := e.seedBoard("Version Control Short Window")
+	fs, err := board.Init(e.repoPath, board.Board{
+		Name: "Version Control Short Window", Columns: []string{"Backlog", "Ready", "Doing", "Review", "Done"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(e.repoPath, "early.go"), []byte("one\ntwo\nthree\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	mustGit(t, e.repoPath, "add", "early.go")
+	cmd := exec.Command("git", "commit", "-q", "-m", "feat: early branch commit")
+	cmd.Dir = e.repoPath
+	stamp := at(-2 * day).UTC().Format(time.RFC3339)
+	cmd.Env = append(os.Environ(), "GIT_AUTHOR_DATE="+stamp, "GIT_COMMITTER_DATE="+stamp)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("git commit: %v: %s", err, out)
+	}
+	sha := strings.TrimSpace(gitOut(t, e.repoPath, "rev-parse", "HEAD"))
+	landedAt := at(-time.Hour)
+	tk, err := fs.Create(board.Ticket{Title: "Landed after long branch", Column: "Done"}, "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := fs.Update(tk.Slug, "test", func(t *board.Ticket) error {
+		t.History = []board.Event{
+			{At: landedAt.Add(-2 * time.Hour), Actor: "director", Kind: board.EventCreated, To: "Backlog"},
+			{At: landedAt.Add(-time.Hour), Actor: "director", Kind: board.EventMoved, From: "Backlog", To: "Review"},
+			{At: landedAt.Add(time.Minute), Actor: "director", Kind: board.EventMoved, From: "Review", To: "Done"},
+			{At: landedAt.Add(-time.Hour), Actor: "kanban", Kind: board.EventDispatched, Harness: "codex"},
+		}
+		t.Notes = []board.Note{
+			{At: landedAt, Author: "director", Text: fmt.Sprintf("Landed branch onto main (%s):\n- %s change", sha, sha[:7])},
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	resp := e.get("/api/insights?hours=24&board_id=" + strconv.FormatInt(b.ID, 10))
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("GET /api/insights status=%d: %s", resp.StatusCode, readBody(t, resp))
+	}
+	defer resp.Body.Close()
+	var got api.InsightsResponse
+	if err := json.NewDecoder(resp.Body).Decode(&got); err != nil {
+		t.Fatal(err)
+	}
+	var codex *api.InsightsVersionControlRow
+	for i := range got.VersionControl.Harnesses {
+		if got.VersionControl.Harnesses[i].Harness == "codex" {
+			codex = &got.VersionControl.Harnesses[i]
+		}
+	}
+	if codex == nil {
+		t.Fatalf("missing codex row for pre-window commit ticket: %+v", got.VersionControl.Harnesses)
+	}
+	if codex.LandedCommits != 0 || codex.LandedTickets != 1 || codex.ChangeSizeTickets != 1 ||
+		codex.FollowUpFixTickets != 0 || codex.FollowUpFixRate == nil || *codex.FollowUpFixRate != 0 ||
+		codex.MedianChangeLines == nil || *codex.MedianChangeLines != 3 ||
+		codex.MedianChangeFiles == nil || *codex.MedianChangeFiles != 1 {
+		t.Fatalf("pre-window commit ticket row = %+v, want 1 landed ticket and change size 3/1", *codex)
+	}
+}

@@ -2,6 +2,9 @@ package api
 
 import (
 	"context"
+	"os"
+	"os/exec"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -50,5 +53,34 @@ func TestReworkForCommitDoesNotCacheGitFailure(t *testing.T) {
 	}
 	if len(entry.rework) != 0 {
 		t.Fatalf("failed rework was cached: %+v", entry.rework)
+	}
+}
+
+func TestInsightsGitCacheDoesNotCacheRepoError(t *testing.T) {
+	repo := t.TempDir()
+	realGit, err := exec.LookPath("git")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, args := range [][]string{{"init", "-q"}, {"config", "user.name", "test"}, {"config", "user.email", "test@example.com"}, {"commit", "--allow-empty", "-q", "-m", "init"}} {
+		cmd := exec.Command(realGit, args...)
+		cmd.Dir = repo
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v: %s", args, err, out)
+		}
+	}
+	binDir := t.TempDir()
+	script := "#!/bin/sh\nfor a in \"$@\"; do\n  if [ \"$a\" = \"log\" ]; then\n    echo 'simulated git log failure' >&2\n    exit 128\n  fi\ndone\nexec " + realGit + " \"$@\"\n"
+	if err := os.WriteFile(filepath.Join(binDir, "git"), []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", binDir+string(os.PathListSeparator)+os.Getenv("PATH"))
+
+	cache := &insightsGitCache{}
+	if _, err := cache.get(context.Background(), repo); err == nil {
+		t.Fatal("cache.get treated failed git log as success")
+	}
+	if len(cache.entries) != 0 {
+		t.Fatalf("failed repository was cached: %+v", cache.entries)
 	}
 }

@@ -330,7 +330,9 @@ is internal and kept out of the published `docs/` site.
   that was invalidated while it ran.
 - Version-control insights must not run git on every request: cache commit
   history and blame per repo and clear that cache in `invalidateInsights`
-  alongside the rendered report.
+  alongside the rendered report. Never cache a failed `git log` as an empty
+  history, qualify `files_touched` by repository, and include landed tickets
+  whose landing commit predates a short report window.
 - Rework blame must follow renames to the path's location at the cutoff
   revision, and a git failure or timeout must never be cached or counted as
   zero surviving lines (which would read as 100% rework). Only a path that
