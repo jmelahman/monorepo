@@ -274,6 +274,10 @@ func looksPromptBlocked(tailLines []string) bool {
 	return false
 }
 
+// readyPromptMarkers are real input-placeholder anchors. Persistent footer
+// hints such as "? for shortcuts" and "shift+tab to cycle" stay visible while
+// a worker is busy, so they must not count as a ready prompt or truncate the
+// permission-dialog scan.
 var readyPromptMarkers = []string{
 	"type your message",
 	"ask anything",
@@ -281,8 +285,6 @@ var readyPromptMarkers = []string{
 	"ask a follow-up question",
 	"send a message",
 	"enter a prompt",
-	"? for shortcuts",
-	"shift+tab to cycle",
 }
 
 // OpenCodeBusyLine checks the newest line only. Old spinner frames remain
@@ -402,14 +404,23 @@ func renderedIdlePromptIndex(lines []string) int {
 	return -1
 }
 
+// codexWorkingStatusRe matches Codex's live status line, such as
+// "• Working (12s • esc to interrupt)", anchored at the start of the line so
+// ordinary transcript text that merely says "working (tests pass)" doesn't
+// keep an idle screen classified as working.
+var codexWorkingStatusRe = regexp.MustCompile(`(?i)^(?:[•●◦○*]\s*)?working\s*\([^)]*(?:interrupt|\d+\s*[smh])[^)]*\)`)
+
 // codexBusy reports whether Codex's live status/footer still shows a turn in
 // progress, even if its input placeholder remains visible.
 func codexBusy(lines []string) bool {
 	limit := min(len(lines), renderedPromptLines)
 	for i, line := range lines[:limit] {
+		if codexWorkingStatusRe.MatchString(line) {
+			return true
+		}
 		lower := strings.ToLower(line)
 		if strings.Contains(lower, "esc to interrupt") || strings.Contains(lower, "ctrl+c to interrupt") ||
-			strings.Contains(lower, "twice to interrupt") || strings.Contains(lower, "working (") {
+			strings.Contains(lower, "twice to interrupt") {
 			return true
 		}
 		// A spinner belongs to the live bottom status, not stale scrollback

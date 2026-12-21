@@ -76,9 +76,15 @@ is internal and kept out of the published `docs/` site.
   `>`/`❯ ` prefix rule to the general legacy raw-tail path: an approval
   dialog's `> 1. Yes, run command` starts with the same glyph. Render the
   screen at the PTY's cols/rows (`vtscreen.Render`) instead of stripping
-  escapes from the raw stream, and when a ready prompt is visible scan
+  escapes from the raw stream, and when a real ready prompt is visible scan
   permission-dialog patterns only on rendered lines newer than it so old
-  answered prompts in scrollback don't look blocked.
+  answered prompts in scrollback don't look blocked. Persistent footer hints
+  (`? for shortcuts`, `shift+tab to cycle`) are not ready-prompt anchors:
+  they stay visible while busy, and treating one as an idle prompt would
+  truncate the permission scan above it. Keep Codex busy detection anchored
+  to its status line (`• Working (12s • esc to interrupt)`); a substring
+  match on `working (` matches ordinary transcript prose and hides a missed
+  finish notice.
 
 ### `sessions` rows don't track sandbox liveness
 

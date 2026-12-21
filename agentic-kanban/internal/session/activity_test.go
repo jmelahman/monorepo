@@ -195,6 +195,30 @@ func TestClassifyActivity(t *testing.T) {
 			screen:    "\x1b[1m› Ask Codex to do anything\x1b[0m\r\n\r\n  \x1b[2m? for shortcuts\x1b[0m\r\n  • Working (12s • esc to interrupt)\r\n",
 			wantState: ActivityWorking,
 		},
+		{
+			name:      "permission dialog above Codex shortcut footer is prompt-blocked",
+			running:   true,
+			dbStatus:  "working",
+			harness:   "codex",
+			startedAt: now.Add(-2 * time.Minute),
+			lastOut:   now.Add(-10 * time.Second),
+			screen: "Would you like to run the following command?\r\n$ rm -rf node_modules\r\n\r\n" +
+				"1. Yes, proceed (y)\r\n2. No, and tell Codex what to do differently (esc)\r\n\r\n" +
+				"Press enter to confirm or esc to cancel\r\n\r\n  \x1b[2m? for shortcuts\x1b[0m\r\n",
+			wantState: ActivityPromptBlocked,
+		},
+		{
+			name:      "idle Codex screen whose transcript says working (tests pass) is waiting-for-input",
+			running:   true,
+			dbStatus:  "working",
+			harness:   "codex",
+			startedAt: now.Add(-2 * time.Hour),
+			lastOut:   now.Add(-1 * time.Second),
+			screen: "The fix is working (tests pass).\r\n\r\n" +
+				"  \x1b[1m› Ask Codex to do anything\x1b[0m\r\n\r\n" +
+				"  \x1b[2m? for shortcuts                                         5h limit resets in 2h 3m\x1b[0m\r\n",
+			wantState: ActivityWaitingForInput,
+		},
 	}
 
 	for _, tc := range tests {
