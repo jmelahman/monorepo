@@ -23,7 +23,7 @@ Each board chooses how much its director acts on its own via `director.mode` in 
 - **`interactive`** (default) — runs under the bundled `director` skill. On start it reads the board and waits for your instructions; on restart it resumes its previous conversation with no extra prompt. It helps plan work, inspect the repo, and manage tickets, and only starts worker sessions, submits jobs, or runs a `kanban wait` loop when you ask.
 - **`operator`** — runs under the bundled `director-operator` skill. It owns day-to-day operations within the board's limits:
   - keeps a constant queue by starting the top queued ticket with a full brief whenever a worker slot is free (see [The queue](#the-queue));
-  - receives immediate one-line notices from the server (`director.notify` defaults to `true` in operator mode) the moment a worker finishes a turn or waits for input, removing the need for a background `kanban wait` loop;
+  - receives immediate one-line notices from the server (`director.notify` defaults to `true` in operator mode) the moment a worker finishes a turn or waits for input, or you answer a ticket's question, removing the need for a background `kanban wait` loop;
   - on server restart, resumes its conversation with one compact resumed-state summary (running commit and `.prev`, active harness limits, and per board its active workers, free harness slots, and top queued ticket), then refills open slots from that summary;
   - resends a brief if a worker sits at an empty prompt;
   - reviews finished diffs, reruns checks, decides when a ticket is `Done`, and lands it on `master` with linear history (`kanban ticket land` once available);
@@ -85,7 +85,7 @@ Inside a session or the director itself, `--board` defaults to `$KANBAN_BOARD_ID
 
 The Studio dock sits along the bottom of the view. Its header has the driver chip (which switches the board's director harness and starts or stops it), the director's state, and window-style **Fullscreen** (maximize) and **Hide** (minimize) icon buttons. The ticket pane's **Expand** and **Close** use the same maximize and close icons. To copy the terminal attach command, open **Settings → director**.
 
-- **Waiting on you** sits to the right of the terminal and lists the director's open questions. A recommended answer comes first and is highlighted. Click an answer or type your own. A question stays until it is answered. Answering wakes the director.
+- **Waiting on you** sits to the right of the terminal and lists the director's open questions. A recommended answer comes first and is highlighted. Click an answer or type your own. A question stays until it is answered. Answering saves the answer on the ticket and pushes a notice to the director.
 - **The terminal** is the director's own agent session, live. Click it and type to direct it. New output and arriving questions never take focus away from what you're typing. OpenCode directors run with `--standalone --auto`, resume their session on restart, and use the same `[harness].opencode_model` and config as OpenCode workers.
 
 **Director | Terminal.** The dock header switches between the **Director** agent terminal and a plain **Terminal** shell at the board's checkout: the repo root, or `project_dir` for a project board. It uses the ticket terminal's PTY plumbing, fonts, colours and accent, and matches the ticket shell's permissions. It runs in the board's `[sandbox]` (bwrap with the checkout and the repo's `.git` writable, the usual home binds, and `[sandbox]` binds, env and `nix_develop`; with `enabled = false` it runs on the host). The shell has its own PTY broker per board, separate from the director agent: it gets `KANBAN_BOARD_ID` and `KANBAN_API_URL` but no `KANBAN_SESSION_ID`, and starting or stopping the director never closes it. Switching tabs or clients only detaches the WebSocket; the shell stays alive per board and replays recent output when reattached, until you type `exit` or the server stops, just as a ticket's shell stays alive while its session runs.
@@ -136,7 +136,7 @@ The director's mode and limits live in `board.json`:
 ```
 
 - `mode` (default `"interactive"`) sets `"interactive"` or `"operator"`.
-- `notify` (default `true` in `"operator"` mode, `false` in `"interactive"` mode) pushes one-line notices into the running director's terminal when a worker finishes a turn or waits for input.
+- `notify` (default `true` in `"operator"` mode, `false` in `"interactive"` mode) pushes one-line notices into the running director's terminal when a worker finishes a turn or waits for input, or when the user answers a ticket's question.
 - `checkin_minutes` (default `60`, `0` turns it off) is how often the running director gets a [check-in](#check-ins) while `notify` is on.
 - `checkin_after_minutes` (default `30`) is how long a worker must have been working, or a Review/Doing ticket idle, before a check-in lists it.
 - `max_sessions` (default 2) caps how many worker agents run at once on the board. Starting one more fails with 429.
@@ -209,6 +209,14 @@ When a worker reports `finished` or `waiting`:
 
   In a monorepo, a subproject worker's notice goes to the subproject's own director when that director is running with notify on. Otherwise it goes to the repo-root director. This includes a subproject director in `interactive` mode with `notify` unset. Set `"notify": false` on the subproject board to keep its notices from the repo-root director too.
 
+When the user answers a ticket's question, and the answer wasn't recorded by the director itself, the server queues one line for the running director when `director.notify` is enabled:
+
+```text
+[kanban] answer on pick-a-colour: "Red" (question: Red or blue?)
+```
+
+The answer is saved on the ticket and shown on its Info tab. The notice uses the same queue and routing as worker notices: it waits until the director's prompt is settled, and in a monorepo a project board's answer goes to the repo-root director when the project board's own director isn't taking notices. The queue lives in memory, so a server restart drops a notice that was still pending; the saved answer remains on the ticket.
+
 Recognized permission dialogs may carry a `[permission advisory: …]` tag
 when the server uses [local kev](/guide/configuration#decision-models-advisory-scoring).
 It estimates the command class, not whether it may be run. Read the current
@@ -233,7 +241,7 @@ If the queue has tickets and usable slots stay open without a worker starting fo
 
 **Stuck-worker hints.** When the server has a decision model configured (`[decision]`, the same one that ranks notices; see [Decision models](/guide/configuration#decision-models-advisory-scoring)), it asks one typed question about each long-running worker, over the last 40 lines of its screen (secrets redacted) and how long it has worked and gone without output: is it progressing, waiting for input, holding unsent text at its prompt, looping or stuck, or finished without reporting? The most likely answer and its probability annotate the entry, such as `— likely looping or stuck 0.71`. When every worker in the check-in scores as `progressing` at or above `[decision].checkin_progressing_threshold` (server config, default `0.8`), the line drops the harness and hints: `[kanban] check-in: 2 running over 30m, all progressing: fix-bug #947 (1h22m); docs #12 (45m)`. The hint only annotates: it never changes which tickets are listed, and the server takes no action on it. It fails open: with no decision model, or when a call errors, times out (3 seconds) or answers off the list, the entry goes out without a hint.
 
-For other board events (user answers, jobs, ticket moves) or when `director.notify` is off, [`kanban wait`](/reference/cli#wait) blocks until something happens on the board without polling. Its own edits don't wake it.
+For other board events (jobs, ticket moves) or when `director.notify` is off, [`kanban wait`](/reference/cli#wait) blocks until something happens on the board without polling. Its own edits don't wake it.
 
 ## Landing branches
 

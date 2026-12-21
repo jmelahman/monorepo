@@ -50,6 +50,7 @@ export function DirectorBody({
       api.answerQuestion(boardId, slug, answer),
     onSuccess: (_data, vars) => {
       void qc.invalidateQueries({ queryKey: queryKeys.inbox(boardId) });
+      void qc.invalidateQueries({ queryKey: queryKeys.fileTicket(boardId, vars.slug) });
       const next = inbox.find((q) => q.slug !== vars.slug);
       if (next) {
         onFocusTicket?.(next.slug, { tab: "info" });

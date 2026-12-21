@@ -16,6 +16,7 @@ import (
 	"github.com/jmelahman/kanban/internal/attachstore"
 	"github.com/jmelahman/kanban/internal/board"
 	"github.com/jmelahman/kanban/internal/db"
+	"github.com/jmelahman/kanban/internal/director"
 	"github.com/jmelahman/kanban/internal/filesync"
 	"github.com/jmelahman/kanban/internal/git"
 	"github.com/jmelahman/kanban/internal/session"
@@ -544,7 +545,14 @@ type fileMoveReq struct {
 // POST /api/boards/{id}/files/{slug}/answer {"text": "..."}.
 func (h *handlers) answerQuestion(w http.ResponseWriter, r *http.Request) {
 	h.editFile(w, r, func(fs *board.Store, slug string, req fileEditReq) (board.Ticket, error) {
-		return fs.Answer(slug, req.Text, req.As)
+		t, err := fs.Answer(slug, req.Text, req.As)
+		if err != nil {
+			return t, err
+		}
+		if h.director != nil && !strings.EqualFold(strings.TrimSpace(req.As), director.Actor) && t.NeedsUser != nil {
+			h.director.NotifyAnswer(r.Context(), pathID(r), t.Slug, t.NeedsUser.Answer, t.NeedsUser.Question)
+		}
+		return t, nil
 	})
 }
 

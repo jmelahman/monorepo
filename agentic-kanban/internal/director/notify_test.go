@@ -75,6 +75,25 @@ func (f *fakePTY) received(boardID int64) []string {
 	return append([]string(nil), f.sent[ptyID(boardID)]...)
 }
 
+func TestFormatAnswerNotice(t *testing.T) {
+	got := FormatAnswerNotice("pick-a-colour", "Red", "Red or blue?")
+	want := `[kanban] answer on pick-a-colour: "Red" (question: Red or blue?)`
+	if got != want {
+		t.Fatalf("FormatAnswerNotice = %q, want %q", got, want)
+	}
+
+	gotClean := FormatAnswerNotice("pick-a-colour", "  Red\n\t\x1b[31mblue  ", "Red\x00 or\nblue?")
+	wantClean := `[kanban] answer on pick-a-colour: "Red blue" (question: Red or blue?)`
+	if gotClean != wantClean {
+		t.Fatalf("FormatAnswerNotice control chars = %q, want %q", gotClean, wantClean)
+	}
+
+	gotLong := FormatAnswerNotice("s", strings.Repeat("a", 250), strings.Repeat("q", 250))
+	if strings.ContainsAny(gotLong, "\r\n\t") || len([]rune(gotLong)) > 360 || !strings.Contains(gotLong, "…") {
+		t.Fatalf("long answer notice not truncated to one line: %q", gotLong)
+	}
+}
+
 func TestFormatNotice(t *testing.T) {
 	got := FormatNotice(WorkerNotice{
 		SessionID: 17,

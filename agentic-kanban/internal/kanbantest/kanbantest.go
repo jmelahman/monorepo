@@ -101,8 +101,9 @@ type Options struct {
 // NoticeRecorder is a director AgentIO that records notices sent to it, for
 // tests of director notifications.
 type NoticeRecorder struct {
-	mu   sync.Mutex
-	sent []string
+	mu      sync.Mutex
+	sent    []string
+	targets []int64
 }
 
 // AgentActivity reports a settled running director prompt.
@@ -115,9 +116,10 @@ func (r *NoticeRecorder) AgentActivity(int64) session.AgentActivity {
 }
 
 // SendAgent records a notice typed into the director.
-func (r *NoticeRecorder) SendAgent(_ int64, text string) error {
+func (r *NoticeRecorder) SendAgent(target int64, text string) error {
 	r.mu.Lock()
 	r.sent = append(r.sent, text)
+	r.targets = append(r.targets, target)
 	r.mu.Unlock()
 	return nil
 }
@@ -127,6 +129,20 @@ func (r *NoticeRecorder) Notices() []string {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	return append([]string(nil), r.sent...)
+}
+
+// SentTo returns the notices recorded for one director target (its board's
+// negative board ID, as ptyID uses).
+func (r *NoticeRecorder) SentTo(target int64) []string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	var out []string
+	for i, id := range r.targets {
+		if id == target {
+			out = append(out, r.sent[i])
+		}
+	}
+	return out
 }
 
 // New boots the server. Everything is torn down by t.Cleanup.

@@ -19,14 +19,15 @@ continual progress without waiting to be asked.
   free (under `director.max_sessions`) and the queue has tickets, start the top
   one right away with a full brief. Do not sit idle waiting for permission when
   queued work is available.
-- **React to pushed worker notices (no wait loop needed).** By default in
+- **React to pushed notices (no wait loop needed).** By default in
   operator mode (`director.notify: true`), the server types a one-line notice
-  into your terminal the moment a worker finishes a turn or waits for input:
+  into your terminal the moment a worker finishes a turn or waits for input, or
+  the user answers a ticket's question:
   `[kanban] session <id> (<slug>) finished: <last line>` or `waiting: <last line>`,
-  queued until you are at your prompt. You do not need to run a background
-  `kanban wait` loop for workers (use `kanban wait` only if `director.notify`
-  is explicitly disabled or you need to wait on non-worker events like user
-  answers or jobs).
+  or `[kanban] answer on <slug>: "<answer>" (question: <question>)`, queued
+  until you are at your prompt. You do not need to run a background
+  `kanban wait` loop (use `kanban wait` only if `director.notify` is explicitly
+  disabled or you need to wait on other events like jobs).
 - **Act on check-ins.** Hourly (`director.checkin_minutes`), a
   `[kanban] check-in: ...` line lists workers running over 30 minutes and
   Review/Doing tickets idle that long. A worker may carry a hint such as

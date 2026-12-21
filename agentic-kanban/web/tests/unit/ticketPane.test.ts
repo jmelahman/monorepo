@@ -10,6 +10,7 @@ import {
 import {
   agentAttachable,
   agentLine,
+  answeredQuestion,
   buildTaskRows,
   defaultTicketTab,
   formatDurationSecs,
@@ -134,6 +135,16 @@ describe("Info tab helpers", () => {
     expect(statusText(null, "stopped", "Done")).toBe("No agent running · Done");
     expect(statusText(null, null, "Ready")).toBe("No session · Ready");
     expect(statusText(" ", null, "")).toBe("No session");
+  });
+
+  test("answeredQuestion returns a saved answer with its question", () => {
+    expect(answeredQuestion({ question: "Red or blue?", answer: "Red" })).toEqual({
+      question: "Red or blue?",
+      answer: "Red",
+    });
+    expect(answeredQuestion({ question: "Red or blue?", answer: "  " })).toBeNull();
+    expect(answeredQuestion({ question: "Red or blue?" })).toBeNull();
+    expect(answeredQuestion(null)).toBeNull();
   });
 
   test("latestNotes returns newest first and skips blank notes", () => {

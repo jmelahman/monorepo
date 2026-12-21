@@ -6,7 +6,7 @@ import { ticketStore, useTicket } from "@/store";
 import { StillsSection } from "./StillsSection";
 import { ignoreNotFound } from "./studioHelpers";
 import { DEFAULT_LABEL_TAXONOMY } from "./studio/boardFilter";
-import { latestNotes, shortTime, statusText } from "./studio/ticketPane";
+import { answeredQuestion, latestNotes, shortTime, statusText } from "./studio/ticketPane";
 
 // InfoPanel mirrors native `native/linux/src/ui/ticket/render.rs`
 // `render_ticket_info`: stills, STATUS / WHAT CHANGED, a read-only plain
@@ -37,6 +37,7 @@ export function InfoPanel({
     fileTicket?.needs_user && !fileTicket.needs_user.answer
       ? fileTicket.needs_user.question
       : undefined;
+  const answered = answeredQuestion(fileTicket?.needs_user);
   const statusDisplay = statusText(
     openQuestion,
     session?.status,
@@ -88,6 +89,20 @@ export function InfoPanel({
           )}
         </div>
       </div>
+
+      {answered && (
+        <div className="max-w-[920px]">
+          <Section title="Answer" headingTone={headingTone}>
+            {answered.question && <div className="text-fg-dim">{answered.question}</div>}
+            <div
+              data-ticket-answer
+              className="whitespace-pre-wrap break-words leading-[1.55] text-fg-soft select-text"
+            >
+              {answered.answer}
+            </div>
+          </Section>
+        </div>
+      )}
 
       {body && (
         <div className="mt-1 max-w-[920px]">

@@ -191,6 +191,18 @@ export function statusText(
   return col ? `${agent} · ${col}` : agent;
 }
 
+export type AnsweredQuestion = { question: string; answer: string };
+
+// answeredQuestion returns a ticket's saved question and answer once it has
+// been answered, so the ticket can keep showing what was decided.
+export function answeredQuestion(
+  needsUser: { question?: string | null; answer?: string | null } | null | undefined,
+): AnsweredQuestion | null {
+  const answer = (needsUser?.answer ?? "").trim();
+  if (!answer) return null;
+  return { question: (needsUser?.question ?? "").trim(), answer };
+}
+
 // latestNotes returns up to `limit` non-empty notes, newest first.
 export function latestNotes(notes: readonly FileNote[] | undefined, limit = 3): FileNote[] {
   if (!notes || notes.length === 0) return [];

@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 	"unicode"
 
@@ -91,6 +92,25 @@ func FormatNotice(n WorkerNotice) string {
 	fmt.Fprintf(&b, " %s", state)
 	if summary := sanitizeInline(n.Summary, maxNoticeSummaryRunes); summary != "" {
 		fmt.Fprintf(&b, ": %s", summary)
+	}
+	return b.String()
+}
+
+// FormatAnswerNotice renders the user's answer to a ticket's question as a
+// single line suitable for typing into the director's terminal, e.g.:
+//
+//	[kanban] answer on pick-a-colour: "Red" (question: Red or blue?)
+func FormatAnswerNotice(slug, answer, question string) string {
+	var b strings.Builder
+	b.WriteString("[kanban] answer on ")
+	if s := sanitizeInline(slug, 80); s != "" {
+		b.WriteString(s)
+	} else {
+		b.WriteString("ticket")
+	}
+	fmt.Fprintf(&b, `: "%s"`, sanitizeInline(answer, maxNoticeSummaryRunes))
+	if q := sanitizeInline(question, maxNoticeSummaryRunes); q != "" {
+		fmt.Fprintf(&b, " (question: %s)", q)
 	}
 	return b.String()
 }
@@ -646,6 +666,29 @@ func (q *noticeQueue) flushLoop(target int64, tq *targetNoticeQueue) {
 		}
 	}
 }
+
+// NotifyAnswer queues a one-line notice for the director that manages boardID
+// when the user answers a ticket's question. It honours director.notify and
+// routes a project board's answer to the repo-root director like worker
+// notices. It reports whether a notice was queued.
+func (d *Director) NotifyAnswer(ctx context.Context, boardID int64, slug, answer, question string) bool {
+	if d == nil || d.notices == nil {
+		return false
+	}
+	target, why := d.routeNotice(ctx, boardID)
+	if target == 0 {
+		log.Printf("director notices: board %d: answer on %s not delivered: %s", boardID, slug, why)
+		return false
+	}
+	key := fmt.Sprintf("answer:%s:%d", slug, answerNoticeSeq.Add(1))
+	d.notices.enqueueLine(ptyID(target), key, FormatAnswerNotice(slug, answer, question))
+	return true
+}
+
+// answerNoticeSeq gives each answer notice its own queue key so two answers
+// waiting for the same director are both delivered instead of replacing one
+// another.
+var answerNoticeSeq atomic.Uint64
 
 // NotifyWorker queues a one-line notice for the director running boardID (or
 // its repo-root director in a monorepo) when director notifications are
