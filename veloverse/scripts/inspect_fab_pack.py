@@ -5,7 +5,8 @@ missing/WorldGridMaterial slots so newly imported Fab packs can be wired into ma
 and make_features.py in minutes.
 
 Run via:
-  OC_INSPECT_PATH=/Game/YourPack bash scripts/ue_run.sh inspect_fab_pack.py out/qa/fab_inspect.log
+  OC_INSPECT_PATH=/Game/YourPack bash scripts/ue_run.sh inspect_fab_pack.py \
+    <scratch>/<ticket>/qa/fab_inspect.log
 """
 
 import os

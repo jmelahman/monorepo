@@ -16,7 +16,7 @@ OC_STAGE picks what to build, so a change rebuilds only its part:
 - stills: only the stills, from the saved level;
 - feet: no level, only each tree mesh's trunk foot logged (tree_foot), to check the packs.
 Every stage but ground ends by rendering stills from fixed cameras along the road to OC_STILLS
-(default /workspace/ue/out/climb_stills), so each run ends in pictures.
+(default the shared scratch root keyed by ticket), so each run ends in pictures.
 
 The ground is island_world.py's material, built afresh here as the level's own (M_ClimbGround on
 L_Hero) with only the grass this stretch grows: the island's grass types load every biome's scans,
@@ -66,7 +66,7 @@ STILLS_TOO = True
 # A dress stage of only these groups (ONLY_GROUPS), or None for all of it: `oc.py build-level
 # --stage dress --only trees` rebuilds the trees and leaves the roads and features standing.
 ONLY = None
-STILLS = os.environ.get("OC_STILLS") or "/workspace/ue/out/climb_stills"
+STILLS = sibling("scratch").stills_dir(name="stills")
 SHOTS = (0.08, 0.3, 0.5, 0.72, 0.95)  # fractions of the way up, for the road-level stills
 FOLDER = "/Game/Climb"
 LEVEL = os.environ.get("OC_LEVEL") or f"{FOLDER}/L_Hero"  # e.g. /Game/World/L_World

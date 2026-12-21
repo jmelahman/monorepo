@@ -1,12 +1,14 @@
 #!/bin/bash
 # Rides the coast unattended and offscreen at a held power, taking screenshots with the HUD, and
 # reports how far and fast it got. Usage: scripts/ride_test.sh [WATTS] [SHOTS] [START_METRES] [ARGS...]
-# e.g. scripts/ride_test.sh 220 10,40,80 0 -RideTrainer=sim. Extra arguments go to the game. Shots land in OC_OUT (default out/ride_test).
+# e.g. scripts/ride_test.sh 220 10,40,80 0 -RideTrainer=sim. Extra arguments go to the game. Shots land in OC_OUT (default shared scratch/<ticket>/ride_test).
 # OC_MAP picks the level (default /Game/Coast/L_Coast). OC_TOUR=1 instead tours the menus (ARidePlayerController's -RideTour) and screenshots each.
 set -u
+here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd) || exit 1
 UE=${UE_ROOT:?run inside vv}/Engine/Binaries/Linux
 PROJECT=/workspace/ue/Veloverse/Veloverse.uproject
-OUT=${OC_OUT:-/workspace/ue/out/ride_test}
+OUT=${OC_OUT:-$(python3 "$here/scratch.py" path ride_test)}
+python3 "$here/scratch.py" prune >/dev/null 2>&1 || true
 cd /workspace/ue || exit 1
 # shellcheck source=/dev/null
 [ -f local.env ] && . ./local.env

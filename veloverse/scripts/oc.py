@@ -32,6 +32,16 @@ import subprocess
 import sys
 import time
 
+import scratch
+
+# Shared scratch helpers, re-exported here so callers and tests can reach them through oc.py.
+scratch_root = scratch.scratch_root
+scratch_ticket = scratch.current_ticket
+scratch_path = scratch.scratch_path
+stills_dir = scratch.stills_dir
+prune_scratch = scratch.prune_scratch
+prune_scratch_now = scratch.prune_scratch
+
 DIR = os.environ.get("OC_DIR") or "/workspace/ue/out/oc"
 JOBS = f"{DIR}/jobs"
 STATE = f"{DIR}/state.json"
@@ -148,7 +158,14 @@ def supervisor_running():
 # The level a run works on. The supervisor keeps the environment it was started with, so these
 # reach the editor through a file it sources before each start: set them on the command that
 # restarts (`OC_SRC=... oc.py restart`), and a restart without them goes back to the hero.
-LEVEL_ENV = ("OC_SRC", "OC_LEVEL", "OC_STILLS", "OC_PATH")
+LEVEL_ENV = (
+    "OC_SRC",
+    "OC_LEVEL",
+    "OC_STILLS",
+    "OC_PATH",
+    "OC_SCRATCH_ROOT",
+    "OC_SCRATCH_TICKET",
+)
 
 
 def write_level_env():
@@ -158,12 +175,30 @@ def write_level_env():
             if os.environ.get(k):
                 v = os.environ[k]
                 # Paths absolute: the editor runs from Engine/Binaries/Linux (g3e_expo, 24 Nov).
-                v = os.path.abspath(v) if k in ("OC_SRC", "OC_STILLS") else v
+                v = os.path.abspath(v) if k in ("OC_SRC", "OC_STILLS", "OC_SCRATCH_ROOT") else v
                 f.write(f"{k}={shlex.quote(v)}\n")
     os.chmod(f"{DIR}/level.env", 0o666)
     # Said at every start: a stale or empty env silently builds the hero instead of the world.
     level = os.environ.get("OC_LEVEL") or "L_Hero (default)"
     say(f"level {level} from {os.environ.get('OC_SRC') or 'world_gen/climb (default)'}")
+
+
+def prepare_scratch_env():
+    """Pin the shared scratch root and this worker's ticket key for the editor too."""
+    os.environ["OC_SCRATCH_ROOT"] = scratch.scratch_root()
+    if not os.environ.get("OC_SCRATCH_TICKET"):
+        os.environ["OC_SCRATCH_TICKET"] = scratch.current_ticket()
+
+
+def prune_scratch_quiet():
+    try:
+        removed = scratch.prune_scratch()
+    except (OSError, ValueError) as exc:
+        say(f"scratch cleanup skipped: {exc}")
+        return []
+    if removed:
+        say(f"pruned {len(removed)} old scratch file(s) under {scratch.scratch_root()}")
+    return removed
 
 
 def start_supervisor():
@@ -364,6 +399,15 @@ def restart_clean(ns):
 # --- commands --------------------------------------------------------------------------------
 
 
+def cmd_scratch_prune(ns):
+    removed = prune_scratch_quiet()
+    if not removed:
+        say("DONE: nothing to prune")
+    else:
+        say(f"DONE: pruned {len(removed)} file(s)")
+    return OK
+
+
 def cmd_status(ns):
     pids = editor_pids()
     state = our_server(pids)
@@ -436,7 +480,7 @@ def cmd_look(ns):
         # OC_STILLS after a restart without it shot into climb_stills (g2a_lean, 24 Nov).
         # Absolute: the editor's cwd is Engine/Binaries/Linux, so a relative OC_STILLS landed
         # there and the look failed "reported but missing" (g3e_expo, 24 Nov).
-        "out": os.path.abspath(os.environ["OC_STILLS"]) if os.environ.get("OC_STILLS") else None,
+        "out": stills_dir(),
     }
     return run("look", args, ns)
 
@@ -454,7 +498,7 @@ def parse_variants(texts):
 
 
 def cmd_stills(ns):
-    return run("stills", {"shots": shots(ns)}, ns)
+    return run("stills", {"shots": shots(ns), "out": stills_dir()}, ns)
 
 
 # Small test levels (make_test_levels.py): one cropped biome/feature of the hub, with the hub's
@@ -466,7 +510,6 @@ TEST_LEVELS = {
     "street": "L_Test_Street",
 }
 TEST_ROOT = "/workspace/ue/world_gen/ride_test_levels"
-TEST_STILLS = "/workspace/ue/out/test_stills"
 
 
 def test_target(name, root=None, stills=None):
@@ -477,7 +520,7 @@ def test_target(name, root=None, stills=None):
     root = root or os.environ.get("OC_TEST_ROOT") or TEST_ROOT
     src = os.path.abspath(os.path.join(root, name))
     level = f"/Game/World/{TEST_LEVELS[name]}"
-    out = stills or os.environ.get("OC_TEST_STILLS") or f"{TEST_STILLS}/{name}"
+    out = stills or os.environ.get("OC_TEST_STILLS") or scratch.scratch_path("test_stills", name)
     return src, level, os.path.abspath(out)
 
 
@@ -745,6 +788,7 @@ def main(argv=None):
         s.add_argument("--boot-timeout", type=float, default=600.0)
         return s
 
+    add("scratch-prune", cmd_scratch_prune, help="prune old/over-cap files in the scratch root")
     add("status", cmd_status, help="what is running; starts nothing")
     s = add("look", cmd_look, help="set ground tints (parameters only), then stills")
     s.add_argument("--tint", action="append", metavar="NAME=R,G,B")
@@ -847,16 +891,19 @@ def main(argv=None):
     s.set_defaults(timeout=1800.0)
     s.add_argument("name", choices=tuple(TEST_LEVELS))
     s.add_argument(
-        "--out", help="stills dir for a later render-test (default out/test_stills/NAME)"
+        "--out",
+        help="stills dir for a later render-test (default scratch/<ticket>/test_stills/NAME)",
     )
     s = add("render-test", cmd_render_test, help="render a named test level at its fixed view")
     s.set_defaults(timeout=1200.0)
     s.add_argument("name", choices=tuple(TEST_LEVELS))
-    s.add_argument("--out", help="output dir for the still (default out/test_stills/NAME)")
+    s.add_argument(
+        "--out", help="output dir for the still (default scratch/<ticket>/test_stills/NAME)"
+    )
     add("static-trees", cmd_static_trees, help="static Nanite copies of the PVE trees")
     add("ride-track", cmd_ride_track, help="rewrite the level's DA_RideTrack only")
     add("road-look", cmd_road_look, help="rebuild the road and path materials only")
-    s = add("probe", cmd_probe, help="run a read-only inspection script from out/qa")
+    s = add("probe", cmd_probe, help="run a read-only inspection script from scratch/qa")
     s.add_argument("path")
     s = add("fps", cmd_fps, help="frame times at each still's view (quality 0 Low .. 3 Epic)")
     s.add_argument("--quality", type=int, default=0)
@@ -879,6 +926,17 @@ def main(argv=None):
     add("restart", cmd_restart, help="restart the editor onto the empty map")
     add("stop", cmd_stop, help="stop the editor and the supervisor")
     ns = p.parse_args(argv)
+    prepare_scratch_env()
+    if ns.cmd in (
+        "look",
+        "stills",
+        "rebuild-ground",
+        "build-level",
+        "build-test",
+        "render-test",
+        "fps",
+    ):
+        prune_scratch_quiet()
     try:
         code = ns.fn(ns)
     except ValueError as e:

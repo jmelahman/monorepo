@@ -2,7 +2,7 @@
 wet-road materials (M_ClimbRoad, M_ClimbPath, M_Trail, M_CityAsphalt with flat mirror puddles
 and animated raindrop ripples) in place without rebuilding L_World.
 
-Run via: bash scripts/ue_run.sh rebuild_rain_mats.py /workspace/ue/out/qa/rain_mats.log
+Run via: bash scripts/ue_run.sh rebuild_rain_mats.py <scratch>/<ticket>/qa/rain_mats.log
 """
 
 import os

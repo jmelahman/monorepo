@@ -1,6 +1,7 @@
 """Build standalone world assets and render the exported glTFs in Blender. See kits/README.md."""
 
 import argparse
+import importlib.util
 import random
 import sys
 from math import cos, sin, tau
@@ -13,6 +14,9 @@ from PIL import Image, ImageDraw
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
+_spec = importlib.util.spec_from_file_location("scratch", HERE.parent / "scratch.py")
+scratch = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(scratch)
 from background_life import figures  # noqa: E402
 from build_chicago_walkups_kit import build_rooftop_hvac_cluster, build_rooftop_water_tower  # noqa: E402
 from kit_pbr import ArchKit, make_pbr_material  # noqa: E402
@@ -284,7 +288,7 @@ def build(out, title, kits, layout, cache, render):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("--out", type=Path, default=Path("out/missing-assets"))
+    parser.add_argument("--out", type=Path, default=Path(scratch.scratch_path("missing-assets")))
     parser.add_argument("--render", action="store_true")
     parser.add_argument("--only", choices=("conifers", "background"))
     opts = parser.parse_args(sys.argv[sys.argv.index("--") + 1 :])

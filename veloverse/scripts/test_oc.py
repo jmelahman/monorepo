@@ -3,6 +3,7 @@
 import importlib.util
 import os
 import pathlib
+import subprocess
 import tempfile
 from unittest.mock import patch
 
@@ -129,6 +130,113 @@ def test_ground_backup_restores_a_deleted_ground():
     pathlib.Path(files[1]).write_text("new")  # saved again
     assert oc.restore_ground(files, str(backup)) == ["M_WorldGround.uasset"]
     assert [pathlib.Path(f).read_text() for f in files] == ["old", "new"]
+
+
+def test_scratch_paths_are_keyed_by_ticket_and_respect_overrides():
+    with tempfile.TemporaryDirectory() as tmp:
+        base = pathlib.Path(tmp)
+        env = {"OC_SCRATCH_ROOT": str(base / "shared"), "OC_SCRATCH_TICKET": "Ticket #1086"}
+        assert oc.scratch_root(env) == str(base / "shared")
+        assert oc.scratch_ticket(env) == "Ticket-1086"
+        assert oc.scratch_path("stills", environ=env) == str(
+            base / "shared" / "Ticket-1086" / "stills"
+        )
+        assert oc.scratch_path("test_stills", "snow", environ=env) == str(
+            base / "shared" / "Ticket-1086" / "test_stills" / "snow"
+        )
+        try:
+            oc.scratch_path("..", "outside", environ=env)
+        except ValueError:
+            pass
+        else:
+            raise AssertionError("scratch path escaped its ticket directory")
+        # The default is outside the checkout, and OC_STILLS/explicit paths still win.
+        repo = pathlib.Path(__file__).resolve().parents[1]
+        assert not oc.scratch_root({}).startswith(str(repo))
+        assert oc.stills_dir(environ=env) == str(base / "shared" / "Ticket-1086" / "stills")
+        explicit_env = {**env, "OC_STILLS": str(base / "review" / "v1")}
+        assert oc.stills_dir(environ=explicit_env) == str(base / "review" / "v1")
+        assert oc.stills_dir("relative", environ=env) == os.path.abspath("relative")
+        # build-test / render-test default stills resolve under the shared scratch ticket.
+        saved = {
+            k: os.environ.get(k)
+            for k in ("OC_SCRATCH_ROOT", "OC_SCRATCH_TICKET", "OC_TEST_STILLS", "OC_TEST_ROOT")
+        }
+        try:
+            os.environ["OC_SCRATCH_ROOT"] = str(base / "shared")
+            os.environ["OC_SCRATCH_TICKET"] = "1086"
+            os.environ["OC_TEST_STILLS"] = ""
+            os.environ["OC_TEST_ROOT"] = str(base / "src")
+            _src, level, stills = oc.test_target("snow")
+            assert level == "/Game/World/L_Test_Snow"
+            assert stills == str(base / "shared" / "1086" / "test_stills" / "snow")
+            _src, _level, stills = oc.test_target("snow", stills=str(base / "out"))
+            assert stills == str(base / "out")
+            os.environ["OC_TEST_STILLS"] = str(base / "override")
+            _src, _level, stills = oc.test_target("snow")
+            assert stills == str(base / "override")
+        finally:
+            for k, v in saved.items():
+                if v is None:
+                    os.environ.pop(k, None)
+                else:
+                    os.environ[k] = v
+
+
+def test_scratch_pruning_respects_age_cap_root_and_committed_files():
+    with tempfile.TemporaryDirectory() as tmp:
+        base = pathlib.Path(tmp)
+        root = base / "shared"
+        now = 2_000_000_000.0
+        day = 86400.0
+
+        def put(rel, size, age_days):
+            path = base / rel
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(b"x" * size)
+            stamp = now - age_days * day
+            os.utime(path, (stamp, stamp))
+            return path
+
+        old = put("shared/t1/stills/old.png", 50, 10)
+        oldest = put("shared/t1/a.png", 100, 3)
+        middle = put("shared/t2/b.png", 100, 2)
+        newest = put("shared/t2/c.png", 100, 1)
+        outside = put("outside.png", 100, 30)
+        link = base / "shared" / "t1" / "link.png"
+        link.symlink_to(outside)
+
+        removed = oc.prune_scratch(root=str(root), max_bytes=250, max_age_days=7, now=now)
+        assert set(removed) == {str(old), str(oldest)}
+        assert not old.exists() and not oldest.exists()
+        assert middle.exists() and newest.exists()
+        assert outside.exists() and link.is_symlink()
+
+        # Missing roots are a no-op; dry-run reports without deleting.
+        assert oc.prune_scratch(root=str(base / "missing"), now=now) == []
+        gone = oc.prune_scratch(
+            root=str(root), max_bytes=0, max_age_days=100, now=now, dry_run=True
+        )
+        assert set(gone) == {str(middle), str(newest)}
+        assert middle.exists() and newest.exists()
+        assert oc.prune_scratch(root=str(root), max_bytes=0, max_age_days=100, now=now)
+
+        # A git-tracked file is never pruned, even when old and over the cap.
+        repo = base / "repo"
+        (repo / "sub").mkdir(parents=True)
+        tracked = repo / "sub" / "keep.png"
+        tracked.write_bytes(b"k" * 100)
+        untracked = repo / "sub" / "scratch.png"
+        untracked.write_bytes(b"s" * 100)
+        os.utime(tracked, (now - 30 * day, now - 30 * day))
+        os.utime(untracked, (now - 30 * day, now - 30 * day))
+        # Pre-commit hooks may point GIT_DIR at the outer repo; isolate git for the temp repo.
+        git_env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+        subprocess.run(["git", "init", "-q", str(repo)], check=True, env=git_env)
+        subprocess.run(["git", "-C", str(repo), "add", "sub/keep.png"], check=True, env=git_env)
+        removed = oc.prune_scratch(root=str(repo), max_bytes=1, max_age_days=1, now=now)
+        assert removed == [str(untracked)]
+        assert tracked.exists() and not untracked.exists()
 
 
 def test_biome_tables_are_tables():

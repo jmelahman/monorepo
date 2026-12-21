@@ -8,6 +8,8 @@
 # A hang is noticed in minutes, and the STEP and JOB times show where iteration slowed.
 # Usage: oc_watch.sh [BEAT_S=600] [STALL_S=480]
 set -u
+here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd) || exit 1
+SCRATCH_ROOT=$(python3 "$here/scratch.py" root 2>/dev/null || echo /workspace/ue/scratch)
 BEAT=${1:-600}
 STALL=${2:-480}
 Q=/workspace/ue/out/oc/queue
@@ -19,7 +21,7 @@ mtime() { stat -c %Y "$1" 2>/dev/null || echo 0; }
 # bench CSVs. Not out/oc, where oc.py's "running" lines go on through a hang. Stills alone made
 # every package step's gzip a STALL (5 Dec, twice).
 newest_still() {
-	find /workspace/ue/out -maxdepth 4 -path /workspace/ue/out/oc -prune -o -type f \
+	find /workspace/ue/out "$SCRATCH_ROOT" -maxdepth 5 -path /workspace/ue/out/oc -prune -o -type f \
 		-mmin -$((STALL / 60)) -print -quit 2>/dev/null
 }
 

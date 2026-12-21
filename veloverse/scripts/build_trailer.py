@@ -9,6 +9,8 @@ Usage (``--hero`` instead captures the landing page's 18 s seamless loop, no tex
 from __future__ import annotations
 
 import argparse
+import contextlib
+import importlib.util
 import os
 import shutil
 import subprocess
@@ -28,7 +30,18 @@ MAP = "/Game/World/L_World"
 AUDIO_DIR = "/workspace/veloverse/Veloverse/Content/Audio"
 FAB_AUDIO = "/workspace/ue/fab/audio"
 FONT_DIR = "/workspace/ue/Veloverse/Content/Menu"
-OUT_ROOT = "/workspace/ue/out/trailer"
+
+
+def _load_scratch():
+    here = os.path.dirname(os.path.abspath(__file__))
+    spec = importlib.util.spec_from_file_location("scratch", os.path.join(here, "scratch.py"))
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+scratch = _load_scratch()
+OUT_ROOT = os.environ.get("OC_TRAILER_OUT") or scratch.scratch_path("trailer")
 DEFAULT_MUSIC = os.path.join(OUT_ROOT, "Nocturnal Pulse.wav")
 TARGET_SR = 48000
 
@@ -850,6 +863,8 @@ def main() -> None:
         help="Capture and encode the landing page's seamless loop (1080p30, no audio)",
     )
     args = ap.parse_args()
+    with contextlib.suppress(OSError, ValueError):
+        scratch.prune_scratch()
 
     if args.hero:
         clips_dir = os.path.join(OUT_ROOT, "hero_1080p30")

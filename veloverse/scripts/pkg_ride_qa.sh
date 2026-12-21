@@ -2,7 +2,8 @@
 # QA rides in the packaged game (out/package_snap): launches each route from a point every
 # OC_STEP km (default 2.5), rides at OC_WATTS (default 300) and takes HUD stills at OC_SHOTS seconds
 # (default "6,15"), offscreen at 1920x1080 on a fresh HOME. Keeps the stills as
-# out/pkg_qa/<tag>/<route>_<metres>_<n>.png, each run's log, and runs.txt with each shot's km,
+# shared scratch/<ticket>/pkg_qa/<tag>/<route>_<metres>_<n>.png, each run's log, and runs.txt
+# with each shot's km,
 # the texture pool and any errors.
 #   scripts/pkg_ride_qa.sh TAG
 #   OC_ROUTES="grand" OC_STEP=1000 OC_WATTS=1500 OC_SHOTS="10,25,40,55" scripts/pkg_ride_qa.sh TAG
@@ -10,13 +11,15 @@
 # level's own, which is night on most routes; 1 morning, 2 midday, 3 evening). Stop the editor first.
 # OC_CVARS="r.SSR.Quality=1" sets console variables for the ride (-RideCVars).
 set -u
+here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd) || exit 1
 tag=${1:?usage: pkg_ride_qa.sh TAG}
 PKG=/workspace/ue/out/package_snap/Linux
 GAME=$PKG/Veloverse/Binaries/Linux/Veloverse
 # A snapshot from before the project's rename (4 Dec 2026) is named VeloverseUE.
 [ -x "$GAME" ] || [ ! -x "$PKG/VeloverseUE/Binaries/Linux/VeloverseUE" ] ||
 	GAME=$PKG/VeloverseUE/Binaries/Linux/VeloverseUE
-OUT=/workspace/ue/out/pkg_qa/$tag
+OUT=$(python3 "$here/scratch.py" path pkg_qa "$tag")
+python3 "$here/scratch.py" prune >/dev/null 2>&1 || true
 [ -x "$GAME" ] || {
 	echo "no package at $GAME"
 	exit 1

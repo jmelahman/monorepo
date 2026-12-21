@@ -1,23 +1,26 @@
 #!/bin/bash
 # Benches the packaged game (out/package_snap): rides each route from points along it at a held
 # power, offscreen at 1920x1080 and uncapped, and keeps the CSV profiler's frame, game, render and
-# GPU times, the peak RAM and the load time: out/pkg_bench/<tag>/q<preset>_<route>_<metres>.{csv,log}.
+# GPU times, the peak RAM and the load time: shared scratch/<ticket>/pkg_bench/<tag>/
+# q<preset>_<route>_<metres>.{csv,log}.
 # Each run starts on a fresh HOME, so no saved settings or first-launch prompt get in.
 #   scripts/pkg_bench.sh TAG                    presets 0 and 2, every route at 25% and 65%
 #   OC_PRESETS="2" OC_ROUTES="greenwood moor" OC_FRACS="0.5" OC_FRAMES=1500 scripts/pkg_bench.sh TAG
 #   OC_CVARS="r.ScreenPercentage=75,r.Nanite.MaxPixelsPerEdge=2" sets console variables over the preset.
 #   OC_ARGS="-RideTreeSway=0" adds game arguments (split on spaces).
-# Then: python3 scripts/bench_summary.py --table out/pkg_bench/TAG/*.csv
+# Then: python3 scripts/bench_summary.py --table <scratch>/<ticket>/pkg_bench/TAG/*.csv
 # Stop the editor first (one Unreal at a time). The local GPU is the Ryzen's 780M: compare runs
 # with each other, not with a gaming GPU's numbers.
 set -u
+here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd) || exit 1
 tag=${1:?usage: pkg_bench.sh TAG}
 PKG=/workspace/ue/out/package_snap/Linux
 GAME=$PKG/Veloverse/Binaries/Linux/Veloverse
 # A snapshot from before the project's rename (4 Dec 2026) is named VeloverseUE.
 [ -x "$GAME" ] || [ ! -x "$PKG/VeloverseUE/Binaries/Linux/VeloverseUE" ] ||
 	GAME=$PKG/VeloverseUE/Binaries/Linux/VeloverseUE
-OUT=/workspace/ue/out/pkg_bench/$tag
+OUT=$(python3 "$here/scratch.py" path pkg_bench "$tag")
+python3 "$here/scratch.py" prune >/dev/null 2>&1 || true
 read -ra extra <<<"${OC_ARGS:-}"
 CSVDIR=${GAME%/Binaries/*}/Saved/Profiling/CSV
 [ -x "$GAME" ] || {

@@ -29,6 +29,7 @@ def sibling(name):
 
 
 layout = sibling("coast_layout")
+scratch = sibling("scratch")
 PATH = layout.CoastPath()
 MODE = os.environ.get("OC_MODE") or "ride"
 FROM = float(os.environ.get("OC_FROM") or "0") * 100.0
@@ -37,7 +38,7 @@ SPEED = float(os.environ.get("OC_SPEED") or "7") * 100.0
 EYE = float(os.environ.get("OC_EYE") or "150")
 SWAY = float(os.environ.get("OC_SWAY") or "1.6")
 FOCAL = float(os.environ.get("OC_FOCAL") or "16")
-OUT = os.environ.get("OC_OUT") or "/workspace/ue/out/coast"
+OUT = os.environ.get("OC_OUT") or scratch.scratch_path("coast")
 WIDTH, HEIGHT = (int(v) for v in (os.environ.get("OC_RES") or "1920x1080").split("x"))
 FPS = 24
 HOLD = int(os.environ.get("OC_HOLD") or "40")

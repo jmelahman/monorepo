@@ -21,6 +21,19 @@ import time
 
 import unreal
 
+
+def _load_scratch():
+    here = os.path.dirname(
+        os.path.abspath(globals().get("__file__") or "/workspace/ue/scripts/oc_climb.py")
+    )
+    spec = importlib.util.spec_from_file_location("scratch", os.path.join(here, "scratch.py"))
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+scratch = _load_scratch()
+
 # OC_SRC and OC_LEVEL point the tools at another build: the world's ride is
 # OC_SRC=/workspace/ue/world_gen/ride OC_LEVEL=/Game/World/L_World (make_world_level.py).
 SRC = os.environ.get("OC_SRC") or "/workspace/ue/world_gen/climb"
@@ -47,7 +60,7 @@ def _ground_names(level):
 
 GROUND, MATERIAL, INSTANCE = _ground_names(LEVEL)
 ROAD_INSTANCE = INSTANCE.removesuffix("Ground") + "Road"  # climb_world.road_instance's
-STILLS = os.environ.get("OC_STILLS") or "/workspace/ue/out/climb_stills"
+STILLS = scratch.stills_dir(name="stills")
 SHOTS = (0.08, 0.3, 0.5, 0.72, 0.95)  # fractions of the way up, for the road-level stills
 STILL_SIZE = (1920, 1080)
 # Frames to wait at each view: grass builds around the camera within a time budget, and at 120
@@ -1777,7 +1790,7 @@ STATIC_TREES = f"{FOLDER}/Trees"
 
 
 def op_probe(path):
-    """Runs a read-only inspection script (in out/qa) with `unreal`, `log`, `lib` and a `notes`
+    """Runs a read-only inspection script (in scratch/qa) with `unreal`, `log`, `lib` and a `notes`
     list; returns the notes. For looking at assets, never for changing them."""
     scope = {"unreal": unreal, "log": log, "lib": lib, "notes": []}
     with open(path) as f:

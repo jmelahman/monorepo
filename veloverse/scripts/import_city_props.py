@@ -2,13 +2,25 @@
 /Game/World/CityProps/<name>/ and prints each static mesh's path and bounds (in metres) so
 make_features.py can place them at exact scale and ground Z.
 
-Run via: bash scripts/ue_run.sh import_city_props.py /workspace/ue/out/qa/import_city_props.log
+Run via: bash scripts/ue_run.sh import_city_props.py <scratch>/<ticket>/qa/log
 """
 
+import importlib.util
 import json
 import os
 
 import unreal
+
+
+def _load_scratch():
+    here = os.path.dirname(os.path.abspath(__file__))
+    spec = importlib.util.spec_from_file_location("scratch", os.path.join(here, "scratch.py"))
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+scratch = _load_scratch()
 
 FAB = "/workspace/ue/fab/urban"
 ROOT = "/Game/World/CityProps"
@@ -241,7 +253,7 @@ def main():
     for name, src in PROPS.items():
         summary[name] = import_one(name, src)
     bind_car_materials()
-    out = "/workspace/ue/out/qa/city_props_bounds.json"
+    out = scratch.scratch_path("qa", "city_props_bounds.json")
     os.makedirs(os.path.dirname(out), exist_ok=True)
     with open(out, "w") as f:
         json.dump(summary, f, indent=2)

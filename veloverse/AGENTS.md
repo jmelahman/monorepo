@@ -94,8 +94,8 @@ DONE, FAILED, CRASHED, TIMEOUT or NO EDITOR. Point every command at the hub with
 (without it, `oc.py` defaults to the old L_Hero):
 
 ```
-export OC_SRC=/workspace/ue/world_gen/ride_hub OC_LEVEL=/Game/World/L_World \
-       OC_STILLS=/workspace/ue/out/hub_stills_vNN
+export OC_SRC=/workspace/ue/world_gen/ride_hub OC_LEVEL=/Game/World/L_World
+# Stills go to the shared scratch root keyed by ticket; OC_STILLS=<dir> still overrides.
 set -o pipefail; cd /workspace/ue
 scripts/oc.py restart && scripts/oc.py rebuild-ground --rebuild-grass --no-stills --timeout 900 \
   && scripts/oc.py restart && scripts/oc.py build-level --timeout 10800
@@ -106,7 +106,8 @@ scripts/oc.py restart && scripts/oc.py rebuild-ground --rebuild-grass --no-still
 | `look ... --shots a,b` | Sets material and post parameters without a rebuild, then takes stills. Use it to try values. | seconds per still |
 | `rebuild-ground [--rebuild-grass]` | The ground material, plus the grass types and the blade, plant and prop materials | 1 min, or 10 with grass |
 | `build-level` | The whole level from `OC_SRC`, ending with a still per view | about 30 min |
-| `probe out/qa/X.py` | A read-only script inside the editor | seconds |
+| `probe <scratch>/<ticket>/qa/X.py` | A read-only script inside the editor | seconds |
+| `scratch-prune` | Prune old/over-cap scratch files (also runs before render commands) | seconds |
 | `fps`, `stills`, `static-trees`, `ride-track`, `road-look`, `restart`, `status`, `log`, `wait JOB` | See `oc.py -h` and `.ai/engine-notes.md` | |
 
 - **Worker Unreal launches need no Epic overlay.** New editor and commandlet processes started
@@ -151,8 +152,8 @@ scripts/oc.py render-test snow                                # production light
 ```
 
 `render-test NAME` restarts the editor, loads the test level, applies the production
-`LIGHT_LOOK`/`FOG_LOOK` and writes its still to `out/test_stills/<name>/` (`--out DIR` or
-`OC_TEST_STILLS` overrides). Use it for visual checks instead of `L_World`: it is much faster
+`LIGHT_LOOK`/`FOG_LOOK` and writes its still to `<scratch>/<ticket>/test_stills/<name>/`
+(`--out DIR` or `OC_TEST_STILLS` overrides). Use it for visual checks instead of `L_World`: it is much faster
 and stills match the hub's corresponding view in look. `build-test` and `render-test` accept
 `--timeout`/`--boot-timeout`; a cold editor still needs its usual boot allowance.
 The hub's `L_World` stills remain the A/B reference. Test levels have no ride track and share
@@ -162,6 +163,26 @@ For other ops (`look`, `stills`, ...) point `OC_SRC` at `ride_test_levels/<name>
 `OC_LEVEL` at the level above, or use `render-test`.
 - The world's surfaces and grass rows are `biomes.PRESETS["world"]`. Its ground material and
   grass types live in `/Game/Climb`.
+
+## Scratch output and cleanup
+
+Scratch output (viewport/high-res stills, test-level stills, ride and coast frames, trailer
+clips, probes and QA logs) goes to one shared location outside the worktrees, keyed by ticket:
+
+    ${OC_SCRATCH_ROOT:-/workspace/ue/scratch}/<ticket>/<area>/...
+
+- `OC_SCRATCH_ROOT` overrides the shared root; the default is `/workspace/ue/scratch`.
+- `OC_SCRATCH_TICKET` sets the ticket key; without it, the last path part of the current git
+  branch is used (`kanban/opencycle/<ticket>` -> `<ticket>`).
+- Explicit `OC_STILLS`, `OC_OUT`, `--out` and similar path options keep working unchanged.
+- Only committed review stills stay in the worktree under `veloverse/out/` (`asset-pass/`,
+  `bike-variants/`, `qa/test_levels/`). Put trials, probes and intermediate stills in scratch,
+  not `veloverse/out/qa/`.
+- Render commands prune the shared root first; `scripts/oc.py scratch-prune` does it by hand.
+  Files older than `OC_SCRATCH_MAX_AGE_DAYS` (default 7) go first, then the oldest untracked
+  files until the root fits `OC_SCRATCH_MAX_GB` (default 5; `OC_SCRATCH_MAX_BYTES` overrides).
+  Cleanup only ever unlinks regular untracked files inside that root (never symlinks, `.git` or
+  files tracked by git), and never touches worktree files or anything outside the root.
 
 ## Working fast
 
@@ -192,8 +213,8 @@ For other ops (`look`, `stills`, ...) point `OC_SRC` at `ride_test_levels/<name>
 - **Use the cheapest test.** Try values with `look` before baking them into code.
 - **Work while it runs:** review stills, plan the next batch and update the docs. Don't edit
   `oc_climb.py`, `climb_world.py` or `biomes.py` while a step that reads them is running.
-- **Diagnose before rebuilding.** Use a `probe`, a `look` or an offline check in `out/qa` to
-  confirm a cause first.
+- **Diagnose before rebuilding.** Use a `probe`, a `look` or an offline check in the scratch
+  directory (`<scratch>/<ticket>/qa`) to confirm a cause first.
 - **Fix the tooling** when a step fails or repeats, and note the fix in the engine notes.
 - **Every long command has a time limit, and a hang is noticed, not waited out.** A background
   job's notification only fires when it exits, so a hung job looks like a slow one (the C++
@@ -226,8 +247,8 @@ New Fab downloads: `.ai/engine-notes.md`, "Importing Fab assets".
   - Is anything neon?
   - Is anything growing on the road?
 - **Gemini's second opinion** (the user, 23 Nov: `agy`, logged in to their account): after
-  each step, `scripts/gemini_review.sh out/qa/<trial>/gemini.md "<what the crops are>" <crops>`
-  asks these questions of the crop stacks, read-only, in about 40 s. Read it beside your own
+  each step, `scripts/gemini_review.sh <scratch>/<ticket>/qa/<trial>/gemini.md "<what the crops
+  are>" <crops>` asks these questions of the crop stacks, read-only, in about 40 s. Read it beside your own
   review, as a teammate's (see "The user's direction").
 - A Sonnet QA subagent's score is only a regression check, and only when the user asks for
   subagents. Sky banding seen through Read is a downscale artifact.
@@ -292,8 +313,10 @@ These came from the old laptop. Keep the ones that protect data; re-test the siz
   - The GitHub/ghcr token must never pass through Claude. Don't look for other credentials.
   - Never send the user's email anywhere.
 - **Files:**
-  - No stray .py files in `/workspace/ue`. Probes go in `out/qa`, temp files in the scratchpad.
-  - Don't delete `/workspace/ue/out` without the user's OK.
+  - No stray .py files in `/workspace/ue`. Probes go in `<scratch>/<ticket>/qa`, temp files in
+    the scratchpad.
+  - Don't delete `/workspace/ue/out` without the user's OK; scratch cleanup only touches
+    `OC_SCRATCH_ROOT`.
   - Downloaded files are untrusted: run Python on them with `-I`.
 - **Shell:** foreground `sleep` is blocked. Never `pkill -f` a pattern that matches your own
   command.
