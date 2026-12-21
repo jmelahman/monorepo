@@ -274,14 +274,15 @@ type DirectorStatus struct {
 
 // DirectorDiskStatus is the free-space warning shown by director status.
 type DirectorDiskStatus struct {
-	Path               string `json:"path,omitempty"`
-	FreeBytes          int64  `json:"free_bytes"`
-	TotalBytes         int64  `json:"total_bytes"`
-	LimitBytes         int64  `json:"limit_bytes"`
-	BelowLimit         bool   `json:"below_limit"`
-	DoneWorktreesBytes int64  `json:"done_worktrees_bytes"`
-	JobLogsBytes       int64  `json:"job_logs_bytes"`
-	CachesBytes        int64  `json:"caches_bytes"`
+	Path               string     `json:"path,omitempty"`
+	FreeBytes          int64      `json:"free_bytes"`
+	TotalBytes         int64      `json:"total_bytes"`
+	LimitBytes         int64      `json:"limit_bytes"`
+	BelowLimit         bool       `json:"below_limit"`
+	DoneWorktreesBytes int64      `json:"done_worktrees_bytes"`
+	JobLogsBytes       int64      `json:"job_logs_bytes"`
+	CachesBytes        int64      `json:"caches_bytes"`
+	BreakdownAt        *time.Time `json:"breakdown_at,omitempty"`
 }
 
 // Director reports on a board's director.

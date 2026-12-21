@@ -140,9 +140,32 @@ func TestDiskWarningCrossingStayingLowAndRecovering(t *testing.T) {
 	if lines := diskLines(); len(lines) != 1 {
 		t.Fatalf("new crossing after recovery: lines = %q, want one", lines)
 	}
+	d.notices.Clear(b.ID)
+
+	// A real check-in refreshes the stored breakdown without another notice.
+	if err := os.MkdirAll(filepath.Join(dataDir, "jobs"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dataDir, "jobs", "1.log"), make([]byte, 10), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	tick(60)
+	if lines := diskLines(); len(lines) != 0 {
+		t.Fatalf("staying low through check-in emitted disk notice: %q", lines)
+	}
+	d.disk.mu.Lock()
+	gotBreakdown, gotAt := d.disk.breakdown, d.disk.breakdownAt
+	d.disk.mu.Unlock()
+	if gotBreakdown.JobLogsBytes != 10 {
+		t.Errorf("check-in breakdown job logs = %d, want 10", gotBreakdown.JobLogsBytes)
+	}
+	if want := now.Add(60 * time.Minute); !gotAt.Equal(want) {
+		t.Errorf("check-in breakdown time = %v, want %v", gotAt, want)
+	}
 }
 
-func TestDiskStatusReportsBreakdownWhenLow(t *testing.T) {
+func seedDiskBreakdownFixture(t *testing.T) (*db.Store, *db.Board, string) {
+	t.Helper()
 	home := t.TempDir()
 	t.Setenv("HOME", home)
 	store, err := db.Open(":memory:")
@@ -189,17 +212,22 @@ func TestDiskStatusReportsBreakdownWhenLow(t *testing.T) {
 	writeFile(filepath.Join(dataDir, "jobs", "1.json"), 10) // not a log
 	writeFile(filepath.Join(dataDir, "sandbox-state", "session-1", "state"), 200)
 	writeFile(filepath.Join(home, ".cache", "kanban", "cargo-target", "out"), 300)
+	return store, b, dataDir
+}
 
+// TestDiskStatusDoesNotWalkDirectories shows that a status poll reads only
+// free space and whatever breakdown was already stored by the background
+// check-in loop, even when kanban-owned files exist to be measured.
+func TestDiskStatusDoesNotWalkDirectories(t *testing.T) {
+	store, b, dataDir := seedDiskBreakdownFixture(t)
 	const total = int64(100) << 30
-	var free atomic.Int64
-	free.Store(4 << 30)
 	d := New(Config{
 		Store:    store,
 		Sessions: session.NewManager(store, nil),
 		StateDir: filepath.Join(dataDir, "director"),
 		DataDir:  dataDir,
 		DiskFree: func(string) (int64, int64, error) {
-			return free.Load(), total, nil
+			return 4 << 30, total, nil
 		},
 	})
 	st, err := d.Status(t.Context(), b.ID)
@@ -212,6 +240,56 @@ func TestDiskStatusReportsBreakdownWhenLow(t *testing.T) {
 	if st.Disk.FreeBytes != 4<<30 || st.Disk.TotalBytes != total || st.Disk.LimitBytes != 5<<30 || !st.Disk.BelowLimit {
 		t.Fatalf("disk numbers = %+v", st.Disk)
 	}
+	if st.Disk.DoneWorktreesBytes != 0 || st.Disk.JobLogsBytes != 0 || st.Disk.CachesBytes != 0 {
+		t.Fatalf("status walked directories instead of using stored breakdown: %+v", st.Disk)
+	}
+	if st.Disk.BreakdownAt != nil {
+		t.Fatalf("status reported a breakdown time before any check-in: %v", st.Disk.BreakdownAt)
+	}
+}
+
+// TestDiskStatusReturnsStoredBreakdown stores a breakdown from a check-in
+// crossing, removes the measured files, and verifies status returns the
+// stored numbers and time with fresh free space.
+func TestDiskStatusReturnsStoredBreakdown(t *testing.T) {
+	store, b, dataDir := seedDiskBreakdownFixture(t)
+	const total = int64(100) << 30
+	var free atomic.Int64
+	free.Store(4 << 30)
+	pty := newFakePTY()
+	pty.set(b.ID, session.AgentActivity{Running: true, UserTyping: true})
+	d := New(Config{
+		Store:    store,
+		Sessions: session.NewManager(store, nil),
+		AgentIO:  pty,
+		StateDir: filepath.Join(dataDir, "director"),
+		DataDir:  dataDir,
+		DiskFree: func(string) (int64, int64, error) {
+			return free.Load(), total, nil
+		},
+	})
+	t.Cleanup(func() { d.notices.Clear(b.ID) })
+	breakdownAt := time.Date(2026, 12, 21, 12, 0, 0, 0, time.UTC)
+	d.checkDisk(t.Context(), []int64{b.ID}, breakdownAt)
+
+	// Remove what the breakdown measured: a status poll that walked anew
+	// would report zeroes.
+	for _, dir := range []string{dataDir, filepath.Join(os.Getenv("HOME"), ".cache", "kanban")} {
+		if err := os.RemoveAll(dir); err != nil {
+			t.Fatal(err)
+		}
+	}
+	free.Store(3 << 30)
+	st, err := d.Status(t.Context(), b.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if st.Disk == nil {
+		t.Fatal("status has no disk warning below the limit")
+	}
+	if st.Disk.FreeBytes != 3<<30 || st.Disk.TotalBytes != total || st.Disk.LimitBytes != 5<<30 || !st.Disk.BelowLimit {
+		t.Fatalf("disk numbers = %+v", st.Disk)
+	}
 	if st.Disk.DoneWorktreesBytes != 400 {
 		t.Errorf("Done worktrees = %d, want 400", st.Disk.DoneWorktreesBytes)
 	}
@@ -220,6 +298,9 @@ func TestDiskStatusReportsBreakdownWhenLow(t *testing.T) {
 	}
 	if st.Disk.CachesBytes != 500 {
 		t.Errorf("caches = %d, want 500", st.Disk.CachesBytes)
+	}
+	if st.Disk.BreakdownAt == nil || !st.Disk.BreakdownAt.Equal(breakdownAt) {
+		t.Errorf("breakdown time = %v, want %v", st.Disk.BreakdownAt, breakdownAt)
 	}
 	if !strings.Contains(st.Disk.Summary(), "Done worktrees 400 B, job logs 100 B, caches 500 B") {
 		t.Errorf("summary = %q", st.Disk.Summary())

@@ -52,7 +52,7 @@ func (d *Director) Status(ctx context.Context, boardID int64) (*Status, error) {
 	saved := d.load(boardID)
 	saved.Agent = saved.agent()
 	st := &Status{BoardID: boardID, State: saved, Running: d.cfg.Sessions.AgentRunning(ptyID(boardID))}
-	st.Disk = d.diskStatus(ctx)
+	st.Disk = d.diskStatus()
 	if n, oldest := d.notices.PendingStats(boardID); n > 0 {
 		st.PendingNotices = n
 		st.OldestNoticeAge = time.Since(oldest).Seconds()

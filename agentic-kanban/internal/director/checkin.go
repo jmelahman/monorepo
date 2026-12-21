@@ -512,7 +512,8 @@ func (d *Director) checkinTick(ctx context.Context, now time.Time) {
 		return
 	}
 	quotas := d.usageLimits(ctx)
-	d.checkDisk(ctx, d.diskTargets(ctx, boards, quotas))
+	d.checkDisk(ctx, d.diskTargets(ctx, boards, quotas), now)
+	dueCheckin := false
 	for _, b := range boards {
 		if ctx.Err() != nil {
 			return
@@ -557,6 +558,7 @@ func (d *Director) checkinTick(ctx context.Context, now time.Time) {
 		if !due {
 			continue
 		}
+		dueCheckin = true
 		c := selectCheckin(now, lim.CheckinAfter(), tickets)
 		c.Limits = limitSummary(quotas)
 		if free != "" {
@@ -600,6 +602,9 @@ func (d *Director) checkinTick(ctx context.Context, now time.Time) {
 		}
 		c = annotateCheckin(ctx, d.cfg.Decision, c, d.checkinScreen, d.checkinProgressing())
 		d.notices.enqueueLine(ptyID(target), fmt.Sprintf("checkin:%d", b.ID), FormatCheckin(c))
+	}
+	if dueCheckin {
+		d.refreshDiskBreakdown(ctx, now)
 	}
 }
 

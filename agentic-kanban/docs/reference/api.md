@@ -326,7 +326,7 @@ Reads or flips the server-wide **pause everything** switch. `GET` and `PUT` retu
 
 ### `GET /api/boards/{id}/director`
 
-Returns the director's status: `{ "board_id", "enabled", "running", "agent", "claude_session_id", "codex_session_id", "root", "brief", "limits", "last_active", "pending_notices", "oldest_notice_age_seconds", "disk", "workers", "jobs" }`. When the data filesystem is below its [`[disk]`](/guide/configuration#director-check-ins) limit, `disk` is `{ "path", "free_bytes", "total_bytes", "limit_bytes", "below_limit", "done_worktrees_bytes", "job_logs_bytes", "caches_bytes" }`; otherwise it is omitted.
+Returns the director's status: `{ "board_id", "enabled", "running", "agent", "claude_session_id", "codex_session_id", "root", "brief", "limits", "last_active", "pending_notices", "oldest_notice_age_seconds", "disk", "workers", "jobs" }`. When the data filesystem is below its [`[disk]`](/guide/configuration#director-check-ins) limit, `disk` is `{ "path", "free_bytes", "total_bytes", "limit_bytes", "below_limit", "done_worktrees_bytes", "job_logs_bytes", "caches_bytes", "breakdown_at" }`; otherwise it is omitted. `free_bytes` is sampled on each request, while the kanban-owned breakdown sizes and `breakdown_at` (RFC 3339) come from the last background calculation at a warning crossing or check-in; status requests never walk directories.
 
 - `codex_session_id` appears once the director finds its Codex rollout.
 - `brief` is whether `.board/director.md` exists.

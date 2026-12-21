@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync"
 	"syscall"
+	"time"
 
 	"github.com/jmelahman/kanban/internal/kanbantoml"
 )
@@ -18,9 +19,20 @@ import (
 const diskGBBytes = int64(1) << 30
 
 type diskMonitor struct {
-	mu    sync.Mutex
-	known bool
-	low   bool
+	mu          sync.Mutex
+	known       bool
+	low         bool
+	breakdown   diskBreakdown
+	breakdownAt time.Time
+}
+
+// diskBreakdown is the last kanban-owned size breakdown computed by the
+// background check-in loop. Status requests read it instead of walking
+// worktrees, job logs and caches themselves.
+type diskBreakdown struct {
+	DoneWorktreesBytes int64
+	JobLogsBytes       int64
+	CachesBytes        int64
 }
 
 // DiskStatus is the free-space sample reported in a director check-in and in
@@ -33,9 +45,12 @@ type DiskStatus struct {
 	BelowLimit bool   `json:"below_limit"`
 	// DoneWorktreesBytes, JobLogsBytes and CachesBytes are the largest things
 	// kanban itself owns on the machine, for a report only. Nothing is deleted.
-	DoneWorktreesBytes int64 `json:"done_worktrees_bytes"`
-	JobLogsBytes       int64 `json:"job_logs_bytes"`
-	CachesBytes        int64 `json:"caches_bytes"`
+	// They come from the last breakdown computed at a disk crossing or check-in,
+	// with BreakdownAt recording when that walk finished.
+	DoneWorktreesBytes int64      `json:"done_worktrees_bytes"`
+	JobLogsBytes       int64      `json:"job_logs_bytes"`
+	CachesBytes        int64      `json:"caches_bytes"`
+	BreakdownAt        *time.Time `json:"breakdown_at,omitempty"`
 }
 
 // Summary renders the status as one human-readable line.
@@ -165,25 +180,58 @@ func (d *Director) sampleDisk() (DiskStatus, bool) {
 	return st, true
 }
 
-func (d *Director) diskStatus(ctx context.Context) *DiskStatus {
+// diskStatus reports fresh free space with the last stored breakdown. It
+// never walks directories: the check-in loop computes the breakdown in the
+// background at each crossing and check-in.
+func (d *Director) diskStatus() *DiskStatus {
 	st, ok := d.sampleDisk()
 	if !ok || !st.BelowLimit {
 		return nil
 	}
-	d.fillDiskBreakdown(ctx, &st)
+	d.disk.mu.Lock()
+	b, at := d.disk.breakdown, d.disk.breakdownAt
+	d.disk.mu.Unlock()
+	st.DoneWorktreesBytes = b.DoneWorktreesBytes
+	st.JobLogsBytes = b.JobLogsBytes
+	st.CachesBytes = b.CachesBytes
+	if !at.IsZero() {
+		t := at
+		st.BreakdownAt = &t
+	}
 	return &st
 }
 
-func (d *Director) fillDiskBreakdown(ctx context.Context, st *DiskStatus) {
-	st.DoneWorktreesBytes = d.doneWorktreeBytes(ctx)
-	st.JobLogsBytes = jobLogBytes(d.cfg.DataDir)
-	st.CachesBytes = d.cacheBytes(ctx)
+// computeDiskBreakdown walks the kanban-owned worktrees, job logs and caches.
+// It is only called from the background check-in loop.
+func (d *Director) computeDiskBreakdown(ctx context.Context) diskBreakdown {
+	return diskBreakdown{
+		DoneWorktreesBytes: d.doneWorktreeBytes(ctx),
+		JobLogsBytes:       jobLogBytes(d.cfg.DataDir),
+		CachesBytes:        d.cacheBytes(ctx),
+	}
+}
+
+// storeDiskBreakdown computes and stores the breakdown with its timestamp,
+// then copies it onto st for a notice.
+func (d *Director) storeDiskBreakdown(ctx context.Context, st *DiskStatus, at time.Time) {
+	b := d.computeDiskBreakdown(ctx)
+	d.disk.mu.Lock()
+	d.disk.breakdown = b
+	d.disk.breakdownAt = at
+	d.disk.mu.Unlock()
+	st.DoneWorktreesBytes = b.DoneWorktreesBytes
+	st.JobLogsBytes = b.JobLogsBytes
+	st.CachesBytes = b.CachesBytes
+	t := at
+	st.BreakdownAt = &t
 }
 
 // checkDisk samples free space once per check-in tick. It emits one notice
 // per downward crossing across all directors sharing this server, stays quiet
-// while the disk remains low, and re-arms only after it recovers.
-func (d *Director) checkDisk(ctx context.Context, targets []int64) {
+// while the disk remains low, and re-arms only after it recovers. The
+// breakdown is walked only when the warning is first crossed here; while low,
+// refreshDiskBreakdown updates it at real check-ins.
+func (d *Director) checkDisk(ctx context.Context, targets []int64, now time.Time) {
 	if len(targets) == 0 {
 		return
 	}
@@ -193,21 +241,34 @@ func (d *Director) checkDisk(ctx context.Context, targets []int64) {
 	}
 	d.disk.mu.Lock()
 	known, wasLow := d.disk.known, d.disk.low
-	if known && wasLow == st.BelowLimit {
-		d.disk.mu.Unlock()
-		return
-	}
+	crossing := st.BelowLimit && (!known || !wasLow)
 	d.disk.known = true
 	d.disk.low = st.BelowLimit
 	d.disk.mu.Unlock()
-	if !st.BelowLimit {
+	if !crossing {
 		return
 	}
-	d.fillDiskBreakdown(ctx, &st)
+	d.storeDiskBreakdown(ctx, &st, now)
 	line := st.NoticeLine()
 	for _, target := range targets {
 		d.notices.enqueueLine(ptyID(target), "disk-low", line)
 	}
+}
+
+// refreshDiskBreakdown recomputes the stored breakdown while the warning is
+// active, for a check-in that is actually due.
+func (d *Director) refreshDiskBreakdown(ctx context.Context, now time.Time) {
+	d.disk.mu.Lock()
+	low := d.disk.known && d.disk.low
+	d.disk.mu.Unlock()
+	if !low {
+		return
+	}
+	st, ok := d.sampleDisk()
+	if !ok || !st.BelowLimit {
+		return
+	}
+	d.storeDiskBreakdown(ctx, &st, now)
 }
 
 func (d *Director) doneWorktreeBytes(ctx context.Context) int64 {
