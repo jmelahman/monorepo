@@ -67,6 +67,7 @@ type Syncer struct {
 	sessions        SessionLifecycle
 	onFileChange    func()
 	onWatchReady    func()
+	onSyncDone      func()
 	ticketDecorator func(context.Context, *db.Ticket)
 }
 
@@ -137,6 +138,17 @@ func (s *Syncer) SetTicketEventDecorator(fn func(context.Context, *db.Ticket)) {
 	s.callbacksMu.Lock()
 	defer s.callbacksMu.Unlock()
 	s.ticketDecorator = fn
+}
+
+// notifySyncDone fires the sync-completion callback (used by tests to wait
+// for a sync's effects, including its activity baseline, to be settled).
+func (s *Syncer) notifySyncDone() {
+	s.callbacksMu.RLock()
+	notify := s.onSyncDone
+	s.callbacksMu.RUnlock()
+	if notify != nil {
+		notify()
+	}
 }
 
 func (s *Syncer) publishTicket(ctx context.Context, boardID int64, typ string, t *db.Ticket) {

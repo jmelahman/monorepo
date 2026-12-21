@@ -783,8 +783,14 @@ echo 'reviewer progress on stderr' >&2
 		t.Fatalf("send-back lost its header or findings:\n%s", sent)
 	}
 
-	note := findAutoReviewNote(autoReviewNotes(t, a), "Auto-review (round 1): CHANGES NEEDED")
-	if note == "" || strings.Contains(note, "$ ") || !strings.Contains(note, "finding 0: tighten") {
+	// The review note lands in the board shortly after the send-back reaches
+	// the worker; reading it exactly once races that write under load.
+	var note string
+	waitFor(t, 5*time.Second, "round 1 review note", func() bool {
+		note = findAutoReviewNote(autoReviewNotes(t, a), "Auto-review (round 1): CHANGES NEEDED")
+		return note != ""
+	})
+	if strings.Contains(note, "$ ") || !strings.Contains(note, "finding 0: tighten") {
 		t.Fatalf("round 1 note = %q", note)
 	}
 	if notices := rec.Notices(); len(notices) != 0 {

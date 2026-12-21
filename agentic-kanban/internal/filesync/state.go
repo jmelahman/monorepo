@@ -216,30 +216,26 @@ func (s *Syncer) destroySessionForTicket(ctx context.Context, ticketID int64) {
 // errStale means a file changed after this sync read it.
 var errStale = errors.New("the file changed during the sync")
 
-// keepWrittenFile records the file state just written in the sync snapshot.
-func keepWrittenFile(fs *board.Store, sl string, keep func(string, state, bool)) {
-	if written, err := fs.Get(sl); err == nil {
-		keep(sl, stateOf(&written), true)
-	}
-}
-
 // toFile applies a ticket's database row to its file, unless the file no
 // longer holds f, what this sync read: then it was edited meanwhile, and the
-// next sync, which the edit set off, decides.
+// next sync, which the edit set off, decides. It returns the state the write
+// left in the file (from Put, so post-derive fields like an inferred
+// reporter are exact), for the sync's snapshot; a removed file reports
+// wroteOK false.
 // See REGRESSIONS.md: "Filesync reporter backfill must not overwrite a newer ticket".
-func (s *Syncer) toFile(ctx context.Context, fs *board.Store, sl string, d state, dok bool, t db.Ticket, f state, fok bool) error {
+func (s *Syncer) toFile(ctx context.Context, fs *board.Store, sl string, d state, dok bool, t db.Ticket, f state, fok bool) (state, bool, error) {
 	if !dok {
 		cur, err := fs.Get(sl)
 		if err == nil && (!fok || stateOf(&cur) != f) {
-			return errStale
+			return state{}, false, errStale
 		}
-		return fs.Remove(sl)
+		return state{}, false, fs.Remove(sl)
 	}
 	actor := Actor
 	if !fok && strings.TrimSpace(d.Reporter) != "" {
 		actor = d.Reporter
 	}
-	_, err := fs.Put(sl, actor, func(ft *board.Ticket, created bool) error {
+	written, err := fs.Put(sl, actor, func(ft *board.Ticket, created bool) error {
 		if created == fok || (!created && stateOf(ft) != f) {
 			return errStale
 		}
@@ -257,19 +253,17 @@ func (s *Syncer) toFile(ctx context.Context, fs *board.Store, sl string, d state
 		return nil
 	})
 	if err != nil {
-		return err
+		return state{}, false, err
 	}
-	if t.Reporter == "" {
-		if written, gerr := fs.Get(sl); gerr == nil && strings.TrimSpace(written.Reporter) != "" {
-			// Keep the in-memory snapshot in step with the file; only the
-			// empty reporter is written back to SQLite.
-			t.Reporter = written.Reporter
-			if uerr := s.db.BackfillTicketReporter(ctx, t.ID, written.Reporter); uerr != nil {
-				log.Printf("filesync: board ticket %s reporter: %v", sl, uerr)
-			}
+	if t.Reporter == "" && strings.TrimSpace(written.Reporter) != "" {
+		// Keep the in-memory snapshot in step with the file; only the
+		// empty reporter is written back to SQLite.
+		t.Reporter = written.Reporter
+		if uerr := s.db.BackfillTicketReporter(ctx, t.ID, written.Reporter); uerr != nil {
+			log.Printf("filesync: board ticket %s reporter: %v", sl, uerr)
 		}
 	}
-	return nil
+	return stateOf(&written), true, nil
 }
 
 // reorderDB puts a column's tickets in the database in the files' order.

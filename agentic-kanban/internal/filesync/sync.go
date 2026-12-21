@@ -109,7 +109,8 @@ func (s *Syncer) Sync(ctx context.Context, boardID int64) error {
 			keep(sl, fv, fok)
 			continue
 		}
-		if err := s.toFile(ctx, fb.store, sl, dv, dok, d.tickets[sl], fv, fok); err != nil {
+		wrote, wroteOK, err := s.toFile(ctx, fb.store, sl, dv, dok, d.tickets[sl], fv, fok)
+		if err != nil {
 			if !errors.Is(err, errStale) {
 				log.Printf("filesync: board %d: %s to its file: %v", boardID, sl, err)
 			}
@@ -117,7 +118,13 @@ func (s *Syncer) Sync(ctx context.Context, boardID int64) error {
 			keep(sl, sv, sok)
 			continue
 		}
-		keepWrittenFile(fb.store, sl, keep)
+		// Record the state this sync wrote, as Put returned it, not a fresh
+		// read of the file: an edit landing between the write and such a
+		// read would be recorded as already synced, and the next sync would
+		// revert it from the database instead of carrying it over.
+		// See REGRESSIONS.md: "A file edit between a sync's write and its
+		// snapshot is un-synced, not carried".
+		keep(sl, wrote, wroteOK)
 	}
 	order := d.order
 
@@ -166,6 +173,7 @@ func (s *Syncer) Sync(ctx context.Context, boardID int64) error {
 	// finds out.
 	fb.dirty, fb.lastWr = true, time.Now()
 	s.report(ctx, fb)
+	s.notifySyncDone()
 	return nil
 }
 

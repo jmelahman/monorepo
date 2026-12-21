@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -62,7 +63,9 @@ type fixture struct {
 	root       string
 	rec        *recorder
 	cols       map[string]int64
+	syncer     *Syncer
 	watchReady chan struct{}
+	syncsDone  atomic.Int64
 }
 
 func newFixture(t *testing.T) *fixture {
@@ -98,6 +101,7 @@ func (f *fixture) startWithOptions(opts Options) *Syncer {
 	f.t.Helper()
 	opts.Settle = 20 * time.Millisecond
 	s := New(f.db, f.rec, opts)
+	f.syncer = s
 	f.rec.mu.Lock()
 	f.rec.kick = s.Kick
 	f.rec.mu.Unlock()
@@ -107,6 +111,7 @@ func (f *fixture) startWithOptions(opts Options) *Syncer {
 		default:
 		}
 	}
+	s.onSyncDone = func() { f.syncsDone.Add(1) }
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
 	go func() {
@@ -178,6 +183,19 @@ func (f *fixture) eventually(what string, ok func() bool) {
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
+}
+
+// waitBaselined waits until a sync has completed after the ticket files
+// last changed, so the syncer's activity baseline (what it has already
+// reported) reflects the current files. An edit made before the baseline is
+// treated as made while the server was down: it reports activity, but no
+// ticket event. See REGRESSIONS.md: "A file edit between a sync's write and
+// its snapshot is un-synced, not carried".
+func (f *fixture) waitBaselined() {
+	f.t.Helper()
+	done := f.syncsDone.Load()
+	f.syncer.Kick(f.board.ID)
+	f.eventually("a completed sync", func() bool { return f.syncsDone.Load() > done })
 }
 
 func TestAdoptWritesTheDatabasesTickets(t *testing.T) {
@@ -1133,6 +1151,10 @@ func TestFileNoteEditsPublishDecoratedTicketProgress(t *testing.T) {
 	})
 	fs := f.files()
 	f.eventually("watched ticket file", func() bool { _, err := fs.Get("watched"); return err == nil })
+	// The sync that wrote the file baselines it on its next report; a note
+	// added before that reads as made while the server was down (activity
+	// only, no ticket event). Wait for a completed sync before editing.
+	f.waitBaselined()
 	before := len(f.rec.ticketEvents())
 
 	if _, err := fs.AddNote("watched", board.Note{
