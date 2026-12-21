@@ -7,6 +7,7 @@ import (
 	"os"
 
 	"github.com/jmelahman/kanban/internal/git"
+	"github.com/jmelahman/kanban/internal/session"
 )
 
 type sessionDiff struct {
@@ -39,7 +40,8 @@ func (h *handlers) getSessionDiff(w http.ResponseWriter, r *http.Request) {
 		h.httpError(w, err, 500)
 		return
 	}
-	patch, err := git.DiffAgainstBase(sess.WorktreePath, board.BaseBranch)
+	paths := session.ResolvePaths(board, sess)
+	patch, err := git.DiffAgainstBase(sess.WorktreePath, board.BaseBranch, session.KanbanHookFiles(sess.WorktreePath, paths.ProjectDir)...)
 	if err != nil {
 		h.httpError(w, err, 500)
 		return

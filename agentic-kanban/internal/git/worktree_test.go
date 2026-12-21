@@ -248,6 +248,82 @@ func TestDiffAgainstBase(t *testing.T) {
 	}
 }
 
+func TestDiffAgainstBaseExcludeUntracked(t *testing.T) {
+	repo := initBareishRepo(t)
+	mustGit(t, repo, "config", "user.name", "Seed")
+	mustGit(t, repo, "config", "user.email", "seed@example.com")
+	writeAndCommit(t, repo, "main", "tracked-settings.json", "{\"v\":1}\n", "init settings")
+	writeAndCommit(t, repo, "main", "delete-me.txt", "bye\n", "init delete target")
+	writeAndCommit(t, repo, "main", "recreate-me.txt", "orig\n", "init recreate target")
+
+	mustGit(t, repo, "checkout", "-q", "-b", "feature")
+	// Commit a file on the branch that is also passed in excludeUntracked.
+	writeAndCommit(t, repo, "feature", "committed-hook.json", "{\"hook\":true}\n", "commit hook")
+	// Commit a deletion of a file that will be recreated untracked.
+	mustGit(t, repo, "rm", "-q", "recreate-me.txt")
+	mustGit(t, repo, "commit", "-q", "-m", "remove recreate-me")
+
+	// Untracked files: one excluded, one normal.
+	for name, body := range map[string]string{
+		".claude/settings.local.json": "{\"kanban\":true}\n",
+		".agents/hooks.json":          "{\"agy\":true}\n",
+		"other-untracked.txt":         "keep me\n",
+		"recreate-me.txt":             "recreated\n",
+		"staged-hook.json":            "{\"staged\":true}\n",
+		"tracked-settings.json":       "{\"v\":2}\n",
+	} {
+		full := filepath.Join(repo, name)
+		if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(full, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	mustGit(t, repo, "add", "staged-hook.json")
+	if err := os.Remove(filepath.Join(repo, "delete-me.txt")); err != nil {
+		t.Fatal(err)
+	}
+
+	statusBefore := mustGitOut(t, repo, "status", "--porcelain")
+
+	patch, err := DiffAgainstBase(
+		repo,
+		"main",
+		".claude/settings.local.json",
+		".agents/hooks.json",
+		"tracked-settings.json",
+		"committed-hook.json",
+		"staged-hook.json",
+		"recreate-me.txt",
+		"../outside.txt",
+	)
+	if err != nil {
+		t.Fatalf("DiffAgainstBase: %v", err)
+	}
+
+	for _, hidden := range []string{".claude/settings.local.json", ".agents/hooks.json"} {
+		if strings.Contains(patch, hidden) {
+			t.Errorf("patch should hide untracked excluded file %q:\n%s", hidden, patch)
+		}
+	}
+	for _, want := range []string{
+		"other-untracked.txt", "keep me",
+		"tracked-settings.json", "+{\"v\":2}",
+		"committed-hook.json", "+{\"hook\":true}",
+		"staged-hook.json", "+{\"staged\":true}",
+		"recreate-me.txt", "+recreated",
+		"delete-me.txt", "-bye",
+	} {
+		if !strings.Contains(patch, want) {
+			t.Errorf("patch missing %q\n---\n%s", want, patch)
+		}
+	}
+	if statusAfter := mustGitOut(t, repo, "status", "--porcelain"); statusAfter != statusBefore {
+		t.Errorf("real index mutated by diff:\nbefore:\n%s\nafter:\n%s", statusBefore, statusAfter)
+	}
+}
+
 // TestReadBaseFile checks that the "old" side of the diff is read from the
 // merge-base — original content for a tracked file (ignoring both the worktree
 // edit and post-divergence base movement), and "not found" for files that

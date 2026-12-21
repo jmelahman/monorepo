@@ -52,6 +52,12 @@ const agyHooks = `{
 }
 `
 
+var agyHooksSpec = worktreeHookSpec{
+	dirName:  ".agents",
+	fileName: "hooks.json",
+	content:  agyHooks,
+}
+
 // writeAgyHooks writes .agents/hooks.json into the worktree when no file is
 // present. Anything already there is left untouched.
 func writeAgyHooks(worktreePath string, projectDir ...string) error {
@@ -59,7 +65,7 @@ func writeAgyHooks(worktreePath string, projectDir ...string) error {
 	if len(projectDir) > 0 {
 		rel = projectDir[0]
 	}
-	hf, err := prepareHookFile(worktreePath, rel, ".agents", "hooks.json")
+	hf, err := prepareHookFile(worktreePath, rel, agyHooksSpec.dirName, agyHooksSpec.fileName)
 	if err != nil {
 		return err
 	}
@@ -67,5 +73,5 @@ func writeAgyHooks(worktreePath string, projectDir ...string) error {
 	if hf.exists {
 		return nil
 	}
-	return hf.write([]byte(agyHooks))
+	return hf.write([]byte(agyHooksSpec.content))
 }

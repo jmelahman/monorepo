@@ -154,6 +154,13 @@ const legacyClaudeSettingsTail = `    "Notification": [
 }
 `
 
+var claudeSettingsSpec = worktreeHookSpec{
+	dirName:        ".claude",
+	fileName:       "settings.local.json",
+	content:        claudeSettings,
+	legacyContents: legacyClaudeSettings,
+}
+
 // writeClaudeSettings writes .claude/settings.local.json into the worktree
 // when no file is present, or when the file is byte-for-byte one an older
 // kanban generated. Anything else is left untouched, so hand-authored
@@ -164,17 +171,17 @@ func writeClaudeSettings(worktreePath string, projectDir ...string) error {
 	if len(projectDir) > 0 {
 		rel = projectDir[0]
 	}
-	hf, err := prepareHookFile(worktreePath, rel, ".claude", "settings.local.json")
+	hf, err := prepareHookFile(worktreePath, rel, claudeSettingsSpec.dirName, claudeSettingsSpec.fileName)
 	if err != nil {
 		return err
 	}
 	defer hf.Close()
 	existing, err := hf.read()
-	if err == nil && !slices.Contains(legacyClaudeSettings, string(existing)) {
+	if err == nil && !slices.Contains(claudeSettingsSpec.legacyContents, string(existing)) {
 		return nil
 	}
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return err
 	}
-	return hf.write([]byte(claudeSettings))
+	return hf.write([]byte(claudeSettingsSpec.content))
 }

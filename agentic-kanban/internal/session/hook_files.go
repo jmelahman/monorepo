@@ -4,11 +4,120 @@ import (
 	"crypto/rand"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 )
+
+// worktreeHookSpec describes one host-written hook/settings file kanban may
+// drop into a session worktree under projectDir. Both the writers and
+// KanbanHookFiles read worktreeHookSpecs so the list lives in one place.
+type worktreeHookSpec struct {
+	dirName        string
+	fileName       string
+	content        string
+	legacyContents []string
+}
+
+var worktreeHookSpecs = []worktreeHookSpec{
+	claudeSettingsSpec,
+	agyHooksSpec,
+}
+
+// KanbanHookFiles returns the slash-separated, worktree-relative paths of
+// kanban-managed hook/settings files under worktreePath/<projectDir> whose
+// current contents byte-for-byte match a template kanban writes (current or
+// legacy). Files that are absent, replaced by user content, modified, or
+// reached through a symlink are omitted so the review diff never hides user
+// work.
+func KanbanHookFiles(worktreePath, projectDir string) []string {
+	if worktreePath == "" {
+		return nil
+	}
+	projectParts, err := hookDirParts(projectDir)
+	if err != nil {
+		return nil
+	}
+	realRoot, err := filepath.EvalSymlinks(worktreePath)
+	if err != nil {
+		return nil
+	}
+	root, err := os.OpenRoot(worktreePath)
+	if err != nil {
+		return nil
+	}
+	defer root.Close()
+
+	var projectRel string
+	for _, part := range projectParts {
+		projectRel = filepath.Join(projectRel, part)
+		info, err := root.Lstat(projectRel)
+		if err != nil || info.Mode()&os.ModeSymlink != 0 || !info.IsDir() {
+			return nil
+		}
+	}
+
+	var matched []string
+	for _, spec := range worktreeHookSpecs {
+		if rel, ok := matchHookSpec(root, realRoot, worktreePath, projectRel, spec); ok {
+			matched = append(matched, rel)
+		}
+	}
+	return matched
+}
+
+func matchHookSpec(root *os.Root, realRoot, worktreePath, projectRel string, spec worktreeHookSpec) (string, bool) {
+	dirParts, err := hookDirParts(spec.dirName)
+	if err != nil {
+		return "", false
+	}
+	rel := projectRel
+	for _, part := range dirParts {
+		rel = filepath.Join(rel, part)
+		info, err := root.Lstat(rel)
+		if err != nil || info.Mode()&os.ModeSymlink != 0 || !info.IsDir() {
+			return "", false
+		}
+	}
+	rel = filepath.Join(rel, spec.fileName)
+	info, err := root.Lstat(rel)
+	if err != nil || info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() {
+		return "", false
+	}
+	realFile, err := filepath.EvalSymlinks(filepath.Join(worktreePath, rel))
+	if err != nil || !withinRoot(realRoot, realFile) {
+		return "", false
+	}
+	size := info.Size()
+	maxLen := len(spec.content)
+	sizeMatches := size == int64(len(spec.content))
+	for _, legacy := range spec.legacyContents {
+		maxLen = max(maxLen, len(legacy))
+		if size == int64(len(legacy)) {
+			sizeMatches = true
+		}
+	}
+	if !sizeMatches {
+		return "", false
+	}
+	f, err := root.Open(rel)
+	if err != nil {
+		return "", false
+	}
+	defer f.Close()
+	data, err := io.ReadAll(io.LimitReader(f, int64(maxLen)+1))
+	if err != nil {
+		return "", false
+	}
+	text := string(data)
+	if text == spec.content || slices.Contains(spec.legacyContents, text) {
+		return filepath.ToSlash(rel), true
+	}
+	return "", false
+}
 
 // hookFile is a validated path under a worktree for a host-written hook file.
 // The worktree is agent-controlled, so every component is checked before use

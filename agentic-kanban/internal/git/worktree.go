@@ -299,8 +299,17 @@ func CurrentHead(repoPath, ref string) (string, error) {
 // fast), then a single `diff --cached` reports the lot. The real index and
 // working tree are left untouched. .gitignore is honored, so anything the repo
 // ignores (e.g. a gitignored `.claude/settings.local.json`) never appears.
-func DiffAgainstBase(worktreePath, base string) (diff string, err error) {
+//
+// Any worktree-relative path listed in excludeUntracked is left out only when
+// it is strictly untracked — absent from the real index, diffTarget, and HEAD.
+// Tracked files and files committed on the branch are always shown.
+func DiffAgainstBase(worktreePath, base string, excludeUntracked ...string) (diff string, err error) {
 	diffTarget := resolveDiffTarget(worktreePath, base)
+
+	skips, err := untrackedExcludes(worktreePath, diffTarget, excludeUntracked)
+	if err != nil {
+		return "", err
+	}
 
 	tmpDir, err := os.MkdirTemp("", "kanban-diff-")
 	if err != nil {
@@ -311,7 +320,14 @@ func DiffAgainstBase(worktreePath, base string) (diff string, err error) {
 	seedTempIndex(worktreePath, tmpIndex)
 
 	env := append(os.Environ(), "GIT_INDEX_FILE="+tmpIndex)
-	if _, err := captureGitEnv(env, "-C", worktreePath, "add", "-A"); err != nil {
+	addArgs := []string{"-C", worktreePath, "add", "-A"}
+	if len(skips) > 0 {
+		addArgs = append(addArgs, "--", ".")
+		for _, p := range skips {
+			addArgs = append(addArgs, ":(literal,exclude)"+p)
+		}
+	}
+	if _, err := captureGitEnv(env, addArgs...); err != nil {
 		return "", err
 	}
 	args := []string{"-C", worktreePath, "diff", "--no-color", "-M", "--cached"}
@@ -319,6 +335,72 @@ func DiffAgainstBase(worktreePath, base string) (diff string, err error) {
 		args = append(args, diffTarget)
 	}
 	return captureGitEnv(env, args...)
+}
+
+// untrackedExcludes filters candidates down to valid worktree-relative paths
+// that are not tracked in the real index, not present in diffTarget, and not
+// present in HEAD.
+func untrackedExcludes(worktreePath, diffTarget string, candidates []string) ([]string, error) {
+	if len(candidates) == 0 {
+		return nil, nil
+	}
+	var paths []string
+	for _, c := range candidates {
+		clean, err := cleanRelPath(c)
+		if err != nil {
+			continue
+		}
+		paths = append(paths, filepath.ToSlash(clean))
+	}
+	if len(paths) == 0 {
+		return nil, nil
+	}
+	specs := literalPathspecs(paths)
+	tracked := make(map[string]bool)
+	if err := markTrackedPaths(tracked, worktreePath, append([]string{"ls-files", "-z", "--"}, specs...)); err != nil {
+		return nil, err
+	}
+	if diffTarget != "" {
+		args := append([]string{"ls-tree", "-r", "--name-only", "--full-tree", "-z", diffTarget, "--"}, specs...)
+		if err := markTrackedPaths(tracked, worktreePath, args); err != nil {
+			return nil, err
+		}
+	}
+	if headSHA, err := revParse(worktreePath, "HEAD"); err == nil && headSHA != "" && headSHA != diffTarget {
+		args := append([]string{"ls-tree", "-r", "--name-only", "--full-tree", "-z", "HEAD", "--"}, specs...)
+		if err := markTrackedPaths(tracked, worktreePath, args); err != nil {
+			return nil, err
+		}
+	}
+	var excludes []string
+	for _, p := range paths {
+		if !tracked[p] {
+			excludes = append(excludes, p)
+		}
+	}
+	return excludes, nil
+}
+
+func literalPathspecs(paths []string) []string {
+	specs := make([]string, len(paths))
+	for i, p := range paths {
+		specs[i] = ":(literal)" + p
+	}
+	return specs
+}
+
+func markTrackedPaths(tracked map[string]bool, worktreePath string, gitArgs []string) error {
+	args := append([]string{"-C", worktreePath}, gitArgs...)
+	out, err := captureGit(args...)
+	if err != nil {
+		return err
+	}
+	for entry := range strings.SplitSeq(out, "\x00") {
+		if entry != "" {
+			tracked[entry] = true
+		}
+	}
+	return nil
 }
 
 // ReadWorktreeFile returns the current working-tree contents of relPath inside
