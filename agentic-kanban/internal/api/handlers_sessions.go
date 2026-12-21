@@ -252,6 +252,22 @@ func (h *handlers) publishSessionUpdated(ctx context.Context, sessionID int64) {
 	h.bus.Publish(t.BoardID, "session_updated", sess)
 }
 
+// publishAgentExit tells open boards an agent ended, so a crash shows without a
+// refresh. The broker may still be registered, so it states the activity.
+func (h *handlers) publishAgentExit(sessionID int64) {
+	ctx := context.Background()
+	sess, err := h.store.GetSession(ctx, sessionID)
+	if err != nil {
+		return
+	}
+	t, err := h.store.GetTicket(ctx, sess.TicketID)
+	if err != nil {
+		return
+	}
+	sess.Activity = session.ActivityExited
+	h.bus.Publish(t.BoardID, "session_updated", sess)
+}
+
 // sessionSummaryResp is an instance-wide count of running sessions, broken
 // down by status. Running is the sum of the four active states; stopped and
 // error sessions are excluded.

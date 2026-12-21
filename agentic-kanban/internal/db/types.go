@@ -154,6 +154,11 @@ type Session struct {
 	// removed after landing. The row and its history stay; Start/Restart refuse
 	// instead of reporting a missing worktree as a crash.
 	WorktreeCleanedAt *int64 `json:"worktree_cleaned_at,omitempty"`
+	// AgentExitCode is how the last agent ended when it exited on its own:
+	// its exit code, -1 when a signal killed it. Nil while one runs, after the
+	// server closed it, or when unknown. Written only by
+	// UpdateSessionAgentExitCode; UpsertSession leaves it alone.
+	AgentExitCode *int `json:"agent_exit_code,omitempty"`
 	// Activity is the live agent PTY activity ("working", "waiting-for-input",
 	// "prompt-blocked", "exited"), populated at read time by the API layer and
 	// never persisted to SQLite.

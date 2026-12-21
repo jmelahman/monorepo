@@ -165,7 +165,7 @@ func TestDetachReattachAndEnd(t *testing.T) {
 func TestNaturalExitCleansUp(t *testing.T) {
 	dir := t.TempDir()
 	c, initialReplay, err := Start(dir, StartOptions{
-		Argv:      []string{"sh", "-c", `IFS= read -r _; echo "BYE"; exit 0`},
+		Argv:      []string{"sh", "-c", `IFS= read -r _; echo "BYE"; exit 3`},
 		Meta:      Meta{SessionID: 7, Kind: "agent", SandboxID: "sbx-7", Marker: "agent-7"},
 		NoSystemd: true,
 		HolderCmd: testHolderCmd(),
@@ -187,6 +187,9 @@ func TestNaturalExitCleansUp(t *testing.T) {
 	combined := string(initialReplay) + string(out)
 	if !strings.Contains(combined, "BYE") {
 		t.Errorf("output = %q; want BYE", combined)
+	}
+	if code, ok := c.ExitCode(); !ok || code != 3 {
+		t.Errorf("ExitCode = %d, %v; want 3, true", code, ok)
 	}
 
 	deadline := time.Now().Add(3 * time.Second)

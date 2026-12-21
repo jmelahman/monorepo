@@ -213,7 +213,7 @@ func (s *Store) RepointSessionBranch(ctx context.Context, id int64, branch strin
 // while the server or director was unavailable.
 func (s *Store) ListActiveSessions(ctx context.Context) ([]Session, error) {
 	rows, err := s.db.QueryContext(ctx,
-		`SELECT id, ticket_id, worktree_path, branch_name, container_id, container_name, status, started_at, stopped_at, pr_state, pr_number, pr_url, pr_title, claude_session_id, harness, model, COALESCE(task_category,''), workspace_folder, worktree_cleaned_at FROM sessions WHERE status NOT IN (?, ?) ORDER BY id`,
+		`SELECT id, ticket_id, worktree_path, branch_name, container_id, container_name, status, started_at, stopped_at, pr_state, pr_number, pr_url, pr_title, claude_session_id, harness, model, COALESCE(task_category,''), workspace_folder, worktree_cleaned_at, agent_exit_code FROM sessions WHERE status NOT IN (?, ?) ORDER BY id`,
 		SessionStatusStopped, SessionStatusError,
 	)
 	if err != nil {
@@ -233,7 +233,7 @@ func (s *Store) ListActiveSessions(ctx context.Context) ([]Session, error) {
 
 func (s *Store) GetSession(ctx context.Context, id int64) (*Session, error) {
 	sess, err := scanSessionWithCategory(s.db.QueryRowContext(ctx,
-		`SELECT id, ticket_id, worktree_path, branch_name, container_id, container_name, status, started_at, stopped_at, pr_state, pr_number, pr_url, pr_title, claude_session_id, harness, model, COALESCE(task_category,''), workspace_folder, worktree_cleaned_at FROM sessions WHERE id=?`, id))
+		`SELECT id, ticket_id, worktree_path, branch_name, container_id, container_name, status, started_at, stopped_at, pr_state, pr_number, pr_url, pr_title, claude_session_id, harness, model, COALESCE(task_category,''), workspace_folder, worktree_cleaned_at, agent_exit_code FROM sessions WHERE id=?`, id))
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
 	}
@@ -242,14 +242,14 @@ func (s *Store) GetSession(ctx context.Context, id int64) (*Session, error) {
 
 func (s *Store) GetSessionByTicket(ctx context.Context, ticketID int64) (*Session, error) {
 	sess, err := scanSessionWithCategory(s.db.QueryRowContext(ctx,
-		`SELECT id, ticket_id, worktree_path, branch_name, container_id, container_name, status, started_at, stopped_at, pr_state, pr_number, pr_url, pr_title, claude_session_id, harness, model, COALESCE(task_category,''), workspace_folder, worktree_cleaned_at FROM sessions WHERE ticket_id=?`, ticketID))
+		`SELECT id, ticket_id, worktree_path, branch_name, container_id, container_name, status, started_at, stopped_at, pr_state, pr_number, pr_url, pr_title, claude_session_id, harness, model, COALESCE(task_category,''), workspace_folder, worktree_cleaned_at, agent_exit_code FROM sessions WHERE ticket_id=?`, ticketID))
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
 	}
 	return sess, err
 }
 
-const sessionsByBoardSQL = `SELECT s.id, s.ticket_id, s.worktree_path, s.branch_name, s.container_id, s.container_name, s.status, s.started_at, s.stopped_at, s.pr_state, s.pr_number, s.pr_url, s.pr_title, s.claude_session_id, s.harness, s.model, s.workspace_folder, s.worktree_cleaned_at
+const sessionsByBoardSQL = `SELECT s.id, s.ticket_id, s.worktree_path, s.branch_name, s.container_id, s.container_name, s.status, s.started_at, s.stopped_at, s.pr_state, s.pr_number, s.pr_url, s.pr_title, s.claude_session_id, s.harness, s.model, s.workspace_folder, s.worktree_cleaned_at, s.agent_exit_code
          FROM sessions s JOIN tickets t ON t.id=s.ticket_id WHERE t.board_id=?`
 
 func (s *Store) ListSessionsByBoard(ctx context.Context, boardID int64) ([]Session, error) {
@@ -282,7 +282,7 @@ type TicketSession struct {
 // active/reviewing sessions and open rows with no recorded stop. Each row
 // carries its ticket's slug so Insights can match it to ticket history.
 func (s *Store) ListSessionsByBoardSince(ctx context.Context, boardID, since int64) ([]TicketSession, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT s.id, s.ticket_id, s.worktree_path, s.branch_name, s.container_id, s.container_name, s.status, s.started_at, s.stopped_at, s.pr_state, s.pr_number, s.pr_url, s.pr_title, s.claude_session_id, s.harness, s.model, s.workspace_folder, s.worktree_cleaned_at, COALESCE(t.slug, '')
+	rows, err := s.db.QueryContext(ctx, `SELECT s.id, s.ticket_id, s.worktree_path, s.branch_name, s.container_id, s.container_name, s.status, s.started_at, s.stopped_at, s.pr_state, s.pr_number, s.pr_url, s.pr_title, s.claude_session_id, s.harness, s.model, s.workspace_folder, s.worktree_cleaned_at, s.agent_exit_code, COALESCE(t.slug, '')
          FROM sessions s JOIN tickets t ON t.id=s.ticket_id WHERE t.board_id=?
            AND (s.started_at >= ? OR s.stopped_at >= ? OR COALESCE(s.stopped_at, 0) <= 0
                 OR s.status NOT IN ('stopped', 'error'))`, boardID, since, since)
@@ -426,4 +426,11 @@ func boolToInt(b bool) int {
 		return 1
 	}
 	return 0
+}
+
+// UpdateSessionAgentExitCode records how the session's agent ended, or clears
+// it (nil) when a new agent starts.
+func (s *Store) UpdateSessionAgentExitCode(ctx context.Context, id int64, code *int) error {
+	_, err := s.db.ExecContext(ctx, `UPDATE sessions SET agent_exit_code=? WHERE id=?`, code, id)
+	return err
 }

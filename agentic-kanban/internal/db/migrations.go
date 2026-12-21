@@ -51,6 +51,7 @@ var migrations = []migration{
 	{name: "add meta reviews", apply: addMetaReviews},
 	{name: "add meta review attempts", apply: addMetaReviewAttempts},
 	{name: "add meta review announced", apply: addMetaReviewAnnounced},
+	{name: "add session agent exit code", apply: addSessionAgentExitCode},
 }
 
 // addBoardTicketIdentities gives boards and tickets non-reusable identities
@@ -560,4 +561,15 @@ CREATE INDEX IF NOT EXISTS idx_worker_turns_model
 		return fmt.Errorf("add sessions.task_category: %w", err)
 	}
 	return nil
+}
+
+// addSessionAgentExitCode keeps how a session's agent ended, so a crash is
+// still told apart from a normal exit after a restart.
+func addSessionAgentExitCode(tx *sql.Tx) error {
+	exists, err := hasColumn(tx, "sessions", "agent_exit_code")
+	if err != nil || exists {
+		return err
+	}
+	_, err = tx.Exec(`ALTER TABLE sessions ADD COLUMN agent_exit_code INTEGER`)
+	return err
 }

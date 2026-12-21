@@ -144,6 +144,7 @@ func NewMux(d Deps) http.Handler {
 	})
 	if d.Sessions != nil {
 		d.Sessions.SetPermissionNotifier(h.reportPermissionPrompt)
+		d.Sessions.SetExitNotifier(h.publishAgentExit)
 		d.Sessions.SetActivityNotifier(h.reportAgentActivity)
 		d.Sessions.SetActivityReconciler(h.reconcileSessionActivity)
 		d.Sessions.SetTurnPersistedNotifier(h.invalidateInsights)

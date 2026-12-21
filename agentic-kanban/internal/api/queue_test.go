@@ -71,67 +71,56 @@ func TestEvaluateQueue(t *testing.T) {
 		}
 	})
 
-	t.Run("stalled when worker waits at prompt for over 2 minutes", func(t *testing.T) {
-		got := EvaluateQueue(queueInput{
-			BoardID:         1,
-			Slots:           2,
-			QueuedCount:     0,
-			DirectorRunning: true,
-			DirectorWaiting: true,
-			Workers: []QueueWorker{
-				{SessionID: 7, TicketID: 70, Slug: "fix-auth", Activity: session.ActivityWaitingForInput, IdleSeconds: 185},
-			},
-		})
-		if got.State != QueueStateStalled {
-			t.Fatalf("got %q, want %q", got.State, QueueStateStalled)
-		}
-		if got.StalledSession == nil || got.StalledSession.SessionID != 7 {
-			t.Fatalf("expected stalled session 7, got %+v", got.StalledSession)
-		}
-		if got.Reason != "fix-auth waiting at prompt (3m)" {
-			t.Fatalf("got reason %q", got.Reason)
-		}
-	})
+	waiting := QueueWorker{SessionID: 7, TicketID: 70, Slug: "fix-auth", Title: "Fix auth", Activity: session.ActivityWaitingForInput, IdleSeconds: 185}
+	finished := waiting
+	finished.atRest = true
+	blocked := QueueWorker{SessionID: 9, TicketID: 90, Slug: "add-cache", Title: "Add a cache", Activity: session.ActivityPromptBlocked, IdleSeconds: 125, atRest: true}
+	working := QueueWorker{SessionID: 1, TicketID: 10, Activity: session.ActivityWorking}
+	reviewing := QueueWorker{SessionID: 2, TicketID: 11, Activity: session.ActivityReviewing}
+	exited := QueueWorker{SessionID: 12, TicketID: 120, Slug: "gone", Title: "Gone quietly", Activity: session.ActivityExited}
+	crashed := QueueWorker{SessionID: 13, TicketID: 130, Slug: "broken", Title: "Broken build", Activity: session.ActivityExited, crashed: true}
 
-	t.Run("stalled when worker blocked on prompt for over 2 minutes", func(t *testing.T) {
-		got := EvaluateQueue(queueInput{
-			BoardID:         1,
-			Slots:           2,
-			DirectorRunning: true,
-			DirectorWaiting: true,
-			Workers: []QueueWorker{
-				{SessionID: 9, TicketID: 90, Slug: "add-cache", Activity: session.ActivityPromptBlocked, IdleSeconds: 125},
-			},
+	for _, tc := range []struct {
+		name          string
+		slots, queued int
+		workers       []QueueWorker
+		exitedDoing   []QueueWorker
+		state, reason string
+		names         int64
+	}{
+		{"queued work behind a waiting worker names it by title", 2, 4, []QueueWorker{waiting}, nil, QueueStateStalled, "Fix auth waiting for input (3m)", 7},
+		{"a permission prompt is named even in review", 2, 4, []QueueWorker{blocked}, nil, QueueStateStalled, "Add a cache waiting for permission (2m)", 9},
+		{"a finished worker waiting for review is not the reason", 2, 4, []QueueWorker{finished}, nil, QueueStateStalled, "4 queued, 1/2 slots free", 0},
+		{"a waiting worker beside a working one", 6, 4, []QueueWorker{waiting, working}, nil, QueueStateRunning, "", 0},
+		{"a waiting worker beside a reviewing one", 6, 4, []QueueWorker{waiting, reviewing}, nil, QueueStateRunning, "", 0},
+		{"every slot in use", 1, 4, []QueueWorker{waiting}, nil, QueueStateRunning, "", 0},
+		{"a waiting worker with nothing queued", 2, 0, []QueueWorker{waiting}, nil, QueueStateRunning, "", 0},
+		{"an exited agent with nothing queued", 2, 0, nil, []QueueWorker{exited}, QueueStateIdle, "", 0},
+		{"an exited agent with queued work", 2, 1, nil, []QueueWorker{exited}, QueueStateStalled, "Gone quietly agent exited", 12},
+		{"a crash is named before a normal exit", 2, 1, nil, []QueueWorker{exited, crashed}, QueueStateStalled, "Broken build agent crashed", 13},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got := EvaluateQueue(queueInput{
+				BoardID:         1,
+				Slots:           tc.slots,
+				QueuedCount:     tc.queued,
+				DirectorRunning: true,
+				DirectorWaiting: true,
+				Workers:         tc.workers,
+				ExitedDoing:     tc.exitedDoing,
+			})
+			if got.State != tc.state || got.Reason != tc.reason {
+				t.Fatalf("got %q / %q, want %q / %q", got.State, got.Reason, tc.state, tc.reason)
+			}
+			var names int64
+			if got.StalledSession != nil {
+				names = got.StalledSession.SessionID
+			}
+			if names != tc.names {
+				t.Fatalf("stalled session = %d, want %d", names, tc.names)
+			}
 		})
-		if got.State != QueueStateStalled {
-			t.Fatalf("got %q, want %q", got.State, QueueStateStalled)
-		}
-		if got.Reason != "add-cache blocked on prompt (2m)" {
-			t.Fatalf("got reason %q", got.Reason)
-		}
-	})
-
-	t.Run("stalled when doing ticket agent exited", func(t *testing.T) {
-		got := EvaluateQueue(queueInput{
-			BoardID:         1,
-			Slots:           2,
-			DoingCount:      1,
-			DirectorRunning: true,
-			DirectorWaiting: true,
-			ExitedDoing: []QueueWorker{
-				{SessionID: 12, TicketID: 120, Slug: "broken-worker", Activity: session.ActivityExited},
-			},
-		})
-		if got.State != QueueStateStalled {
-			t.Fatalf("got %q, want %q", got.State, QueueStateStalled)
-		}
-		if got.StalledSession == nil || got.StalledSession.SessionID != 12 {
-			t.Fatalf("expected stalled session 12, got %+v", got.StalledSession)
-		}
-		if got.Reason != "broken-worker agent exited" {
-			t.Fatalf("got reason %q", got.Reason)
-		}
-	})
+	}
 
 	t.Run("reports per-harness used and configured limits", func(t *testing.T) {
 		got := EvaluateQueue(queueInput{

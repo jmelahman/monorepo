@@ -21,7 +21,7 @@ const (
 )
 
 // WorkerStallThreshold is how long a live worker may sit in waiting-for-input
-// or prompt-blocked before the queue is considered stalled.
+// or prompt-blocked before a stalled queue names it as the reason.
 const WorkerStallThreshold = 2 * time.Minute
 
 // QueueWorker is one worker session contributing to a board's queue state.
@@ -34,6 +34,11 @@ type QueueWorker struct {
 	Activity     string     `json:"activity"`
 	IdleSeconds  int64      `json:"idle_seconds,omitempty"`
 	LastOutputAt *time.Time `json:"last_output_at,omitempty"`
+	// atRest marks a worker whose ticket is in Review or Done: waiting at its
+	// prompt there is finished work, not a block.
+	atRest bool
+	// crashed marks an agent that exited with a non-zero code or by a signal.
+	crashed bool
 }
 
 // HarnessSlot reports how many active workers are running a harness and its
@@ -87,7 +92,9 @@ type queueInput struct {
 }
 
 // EvaluateQueue computes a QueueSummary from the board's current workers,
-// column counts, slot budget, and director liveness.
+// column counts, slot budget, and director liveness. It is the one place
+// "stalled" is decided, so the CLI and both UIs agree: queued work exists, a
+// slot is free and no agent is working or reviewing.
 func EvaluateQueue(in queueInput) QueueSummary {
 	slots := board.NewWorkerSlots(in.Slots, in.HarnessLimits)
 	summary := QueueSummary{
@@ -118,7 +125,8 @@ func EvaluateQueue(in queueInput) QueueSummary {
 			summary.ReviewingWorkers++
 		case session.ActivityWaitingForInput, session.ActivityPromptBlocked:
 			summary.WaitingWorkers++
-			if w.IdleSeconds >= stallSecs {
+			finished := w.atRest && w.Activity == session.ActivityWaitingForInput
+			if w.IdleSeconds >= stallSecs && !finished {
 				if longestStalled == nil || w.IdleSeconds > longestStalled.IdleSeconds {
 					cp := *w
 					longestStalled = &cp
@@ -129,65 +137,62 @@ func EvaluateQueue(in queueInput) QueueSummary {
 	summary.ActiveWorkers = slots.Used
 	summary.HarnessSlots = slots.ByHarness
 
-	// 1. A worker sitting at an empty prompt or permission prompt past the
-	//    stall threshold stalls the queue and names the offending session.
-	if longestStalled != nil {
-		summary.State = QueueStateStalled
+	// Queued work is only stuck when a slot could take it and nothing is
+	// moving. One idle agent beside working ones, or a full house, is not.
+	stalled := summary.QueuedCount > 0 && summary.ActiveWorkers < summary.Slots &&
+		summary.RunningWorkers == 0 && summary.ReviewingWorkers == 0
+	if !stalled {
+		summary.State = QueueStateIdle
+		if summary.ActiveWorkers > 0 {
+			summary.State = QueueStateRunning
+		}
+		return summary
+	}
+
+	summary.State = QueueStateStalled
+	switch {
+	case longestStalled != nil:
 		summary.StalledSession = longestStalled
-		name := workerDisplayName(*longestStalled)
-		dur := formatShortDuration(time.Duration(longestStalled.IdleSeconds) * time.Second)
+		what := "waiting for input"
 		if longestStalled.Activity == session.ActivityPromptBlocked {
-			summary.Reason = fmt.Sprintf("%s blocked on prompt (%s)", name, dur)
-		} else {
-			summary.Reason = fmt.Sprintf("%s waiting at prompt (%s)", name, dur)
+			what = "waiting for permission"
 		}
-		return summary
-	}
-
-	// 2. A Doing ticket whose started worker agent exited unexpectedly.
-	if len(in.ExitedDoing) > 0 && summary.RunningWorkers == 0 {
+		dur := formatShortDuration(time.Duration(longestStalled.IdleSeconds) * time.Second)
+		summary.Reason = fmt.Sprintf("%s %s (%s)", workerDisplayName(*longestStalled), what, dur)
+	case len(in.ExitedDoing) > 0:
 		exited := in.ExitedDoing[0]
-		summary.State = QueueStateStalled
-		summary.StalledSession = &exited
-		summary.Reason = workerDisplayName(exited) + " agent exited"
-		return summary
-	}
-
-	// 3. Queued tickets exist while slots are free (or nothing is actively running).
-	if summary.QueuedCount > 0 && summary.ActiveWorkers < summary.Slots {
-		summary.State = QueueStateStalled
-		switch {
-		case summary.Paused:
-			summary.Reason = "paused"
-		case !summary.DirectorRunning:
-			summary.Reason = "director not running"
-		case !summary.DirectorWaiting && summary.RunningWorkers == 0:
-			summary.Reason = "director not waiting on events"
-		case summary.ActiveWorkers == 0:
-			summary.Reason = fmt.Sprintf("%d queued, 0/%d slots used", summary.QueuedCount, summary.Slots)
-		default:
-			summary.Reason = fmt.Sprintf("%d queued, %d/%d slots free", summary.QueuedCount, summary.Slots-summary.ActiveWorkers, summary.Slots)
+		for _, w := range in.ExitedDoing {
+			if w.crashed {
+				exited = w
+				break
+			}
 		}
-		return summary
+		summary.StalledSession = &exited
+		what := "agent exited"
+		if exited.crashed {
+			what = "agent crashed"
+		}
+		summary.Reason = workerDisplayName(exited) + " " + what
+	case summary.Paused:
+		summary.Reason = "paused"
+	case !summary.DirectorRunning:
+		summary.Reason = "director not running"
+	case !summary.DirectorWaiting:
+		summary.Reason = "director not waiting on events"
+	case summary.ActiveWorkers == 0:
+		summary.Reason = fmt.Sprintf("%d queued, 0/%d slots used", summary.QueuedCount, summary.Slots)
+	default:
+		summary.Reason = fmt.Sprintf("%d queued, %d/%d slots free", summary.QueuedCount, summary.Slots-summary.ActiveWorkers, summary.Slots)
 	}
-
-	// 4. Workers are running (or briefly waiting below the stall threshold).
-	if summary.ActiveWorkers > 0 {
-		summary.State = QueueStateRunning
-		return summary
-	}
-
-	// 5. Nothing queued and no workers: calm idle state.
-	summary.State = QueueStateIdle
 	return summary
 }
 
 func workerDisplayName(w QueueWorker) string {
-	if w.Slug != "" {
-		return w.Slug
-	}
 	if w.Title != "" {
 		return w.Title
+	}
+	if w.Slug != "" {
+		return w.Slug
 	}
 	return fmt.Sprintf("session %d", w.SessionID)
 }
@@ -217,10 +222,13 @@ func (h *handlers) computeQueueSummary(ctx context.Context, boardID int64) (Queu
 	}
 
 	var doingColID int64
+	restColIDs := map[int64]bool{}
 	for _, c := range cols {
 		switch strings.ToLower(strings.TrimSpace(c.Name)) {
 		case "doing", "in progress":
 			doingColID = c.ID
+		case "review", "done":
+			restColIDs[c.ID] = true
 		}
 	}
 	queue := director.QueueColumn(cols)
@@ -285,6 +293,8 @@ func (h *handlers) computeQueueSummary(ctx context.Context, boardID int64) (Queu
 			Activity:     info.State,
 			IdleSeconds:  info.IdleSeconds,
 			LastOutputAt: info.LastOutputAt,
+			atRest:       restColIDs[tmeta.ColumnID],
+			crashed:      s.AgentExitCode != nil && *s.AgentExitCode != 0,
 		}
 		if active {
 			workers = append(workers, qw)

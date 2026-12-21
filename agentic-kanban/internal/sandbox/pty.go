@@ -22,6 +22,10 @@ type PTY struct {
 	closeOnce sync.Once
 }
 
+// exitCodeWait bounds how long ExitCode waits: a terminal can close a moment
+// before its process is reaped.
+const exitCodeWait = 2 * time.Second
+
 // ptyDefaults are the terminal capabilities advertised to processes started on
 // a PTY when the sandbox spec does not set them. kanban.service runs under
 // systemd without TERM or COLORTERM, so inheriting os.Environ() alone leaves
@@ -94,6 +98,17 @@ func (p *PTY) Resize(cols, rows uint) error {
 
 // Done is closed when the process has exited.
 func (p *PTY) Done() <-chan struct{} { return p.done }
+
+// ExitCode waits briefly for the process to finish and reports its exit code,
+// -1 when a signal killed it. ok is false while it is still running.
+func (p *PTY) ExitCode() (code int, ok bool) {
+	select {
+	case <-p.done:
+		return p.cmd.ProcessState.ExitCode(), true
+	case <-time.After(exitCodeWait):
+		return 0, false
+	}
+}
 
 // Pid is the process's pid, which is also its process group and session id.
 func (p *PTY) Pid() int { return p.cmd.Process.Pid }

@@ -71,7 +71,7 @@ type boardSessionScan struct {
 
 func (s *boardSessionScan) destinations() []any {
 	d := &s.session
-	return []any{&d.ID, &d.TicketID, &d.WorktreePath, &d.BranchName, &d.ContainerID, &d.ContainerName, &d.Status, &d.StartedAt, &d.StoppedAt, &s.prState, &d.PRNumber, &s.prURL, &s.prTitle, &s.claudeSessionID, &s.harness, &s.model, &s.workspaceFolder, &d.WorktreeCleanedAt}
+	return []any{&d.ID, &d.TicketID, &d.WorktreePath, &d.BranchName, &d.ContainerID, &d.ContainerName, &d.Status, &d.StartedAt, &d.StoppedAt, &s.prState, &d.PRNumber, &s.prURL, &s.prTitle, &s.claudeSessionID, &s.harness, &s.model, &s.workspaceFolder, &d.WorktreeCleanedAt, &d.AgentExitCode}
 }
 
 func (s *boardSessionScan) value() Session {
@@ -89,7 +89,7 @@ func (s *boardSessionScan) value() Session {
 func scanSessionWithCategory(sc scanner) (*Session, error) {
 	var sess Session
 	var prState, prURL, prTitle, claudeSessionID, harness, model, workspaceFolder sql.NullString
-	if err := sc.Scan(&sess.ID, &sess.TicketID, &sess.WorktreePath, &sess.BranchName, &sess.ContainerID, &sess.ContainerName, &sess.Status, &sess.StartedAt, &sess.StoppedAt, &prState, &sess.PRNumber, &prURL, &prTitle, &claudeSessionID, &harness, &model, &sess.TaskCategory, &workspaceFolder, &sess.WorktreeCleanedAt); err != nil {
+	if err := sc.Scan(&sess.ID, &sess.TicketID, &sess.WorktreePath, &sess.BranchName, &sess.ContainerID, &sess.ContainerName, &sess.Status, &sess.StartedAt, &sess.StoppedAt, &prState, &sess.PRNumber, &prURL, &prTitle, &claudeSessionID, &harness, &model, &sess.TaskCategory, &workspaceFolder, &sess.WorktreeCleanedAt, &sess.AgentExitCode); err != nil {
 		return nil, err
 	}
 	sess.PRState = prState.String

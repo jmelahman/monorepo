@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"strconv"
 	"sync"
 	"syscall"
 	"time"
@@ -39,6 +40,8 @@ type holder struct {
 	rows   uint16
 	conn   net.Conn
 	exited bool
+	// exitPayload is the child's exit code, sent with frameExited.
+	exitPayload []byte
 }
 
 // Run executes the PTY holder process described by the JSON LaunchSpec at
@@ -165,13 +168,14 @@ func Run(specPath string) error {
 
 	h.mu.Lock()
 	h.exited = true
+	h.exitPayload = []byte(strconv.Itoa(cmd.ProcessState.ExitCode()))
 	conn := h.conn
 	h.conn = nil
 	h.mu.Unlock()
 
 	if conn != nil {
 		_ = conn.SetWriteDeadline(time.Now().Add(holderWriteTimeout))
-		_ = writeFrame(conn, frameExited, nil)
+		_ = writeFrame(conn, frameExited, h.exitPayload)
 		_ = conn.Close()
 	}
 	return nil
@@ -216,7 +220,7 @@ func (h *holder) attachConn(conn net.Conn) {
 	if h.exited {
 		h.mu.Unlock()
 		_ = conn.SetWriteDeadline(time.Now().Add(holderWriteTimeout))
-		_ = writeFrame(conn, frameExited, nil)
+		_ = writeFrame(conn, frameExited, h.exitPayload)
 		_ = conn.Close()
 		return
 	}

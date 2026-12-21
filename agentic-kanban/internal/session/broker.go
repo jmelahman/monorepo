@@ -93,6 +93,11 @@ type ptyProc interface {
 	Close()
 }
 
+// exitCoder is a ptyProc that knows how its process ended.
+type exitCoder interface {
+	ExitCode() (code int, ok bool)
+}
+
 // AgentActivity reports a running agent PTY's recent output and user input,
 // used by the director notice queue to wait until the agent is settled at its
 // prompt and the user is not mid-typing.
@@ -178,6 +183,10 @@ type brokerSet struct {
 	onTurns         TurnNotifier
 	onTurnsSet      bool
 	turnRecorderFor func(sessionID int64) TurnNotifier
+	// onAgentExit records how a session's agent ended: nil when a new one
+	// starts, its exit code when it exits on its own. A PTY the server closes
+	// records nothing. Nil when nothing is listening.
+	onAgentExit func(sessionID int64, code *int)
 }
 
 func newBrokerSet() *brokerSet {
@@ -278,6 +287,10 @@ func (s *brokerSet) attach(sb *sandbox.Sandbox, sessionID int64, kind, harnessID
 	s.perSess[key] = b
 	onPermission := s.onPermission
 	s.mu.Unlock()
+	// Before readLoop starts, so it cannot erase this agent's own exit.
+	if kind == "agent" && s.onAgentExit != nil {
+		s.onAgentExit(sessionID, nil)
+	}
 	go b.readLoop()
 	if onPermission != nil && watchesPermission(key.kind, harnessID) {
 		go b.watchPermission(onPermission, permissionPoll, PromptBlockedGrace)
@@ -416,8 +429,26 @@ func (b *sessionPTY) readLoop() {
 			if !errors.Is(err, io.EOF) && !errors.Is(err, syscall.EIO) && !errors.Is(err, os.ErrClosed) {
 				log.Printf("session %d %s pty read: %v", b.key.sessionID, b.key.kind, err)
 			}
+			// Before shutdown drops the broker, so no reader sees the agent
+			// exited without its code.
+			b.recordExit()
 			return
 		}
+	}
+}
+
+// recordExit reports an agent that ended on its own.
+func (b *sessionPTY) recordExit() {
+	proc, known := b.proc.(exitCoder)
+	if b.key.kind != "agent" || b.set.onAgentExit == nil || !known {
+		return
+	}
+	code, ok := proc.ExitCode()
+	b.mu.Lock()
+	closed := b.closed
+	b.mu.Unlock()
+	if ok && !closed {
+		b.set.onAgentExit(b.key.sessionID, &code)
 	}
 }
 

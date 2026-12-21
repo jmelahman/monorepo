@@ -13,6 +13,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"syscall"
@@ -57,6 +58,9 @@ type Client struct {
 	writeMu   sync.Mutex
 	closeOnce sync.Once
 	pending   []byte
+	// exitCode is set by Read when the holder reports the child's exit;
+	// holders started by an older server report none.
+	exitCode *int
 }
 
 // SocketPath returns the Unix socket path for a session PTY holder.
@@ -321,9 +325,22 @@ func (c *Client) Read(p []byte) (int, error) {
 			}
 			return n, nil
 		case frameExited:
+			if code, err := strconv.Atoi(string(payload)); err == nil {
+				c.exitCode = &code
+			}
 			return 0, io.EOF
 		}
 	}
+}
+
+// ExitCode reports the child's exit code, -1 when a signal killed it. ok is
+// false until Read has returned io.EOF for an exit that carried one. Call it
+// from the reading goroutine.
+func (c *Client) ExitCode() (code int, ok bool) {
+	if c.exitCode == nil {
+		return 0, false
+	}
+	return *c.exitCode, true
 }
 
 // Write sends stdin bytes to the held PTY.

@@ -65,6 +65,7 @@ type Manager struct {
 	// onStop is told after a session stops, by the user or by Reconcile.
 	// Nil when nothing is listening.
 	onStop func(sessionID int64)
+	onExit func(sessionID int64)
 
 	// workerTurnMu guards the coalescing window for insights cache
 	// invalidations from persisted worker turns.
@@ -93,7 +94,23 @@ func NewManager(store *db.Store, h *hooks.Runner) *Manager {
 	}
 	m.endPTY = endPTYProcess
 	m.brokers.turnRecorderFor = m.newWorkerTurnRecorder
+	m.brokers.onAgentExit = m.recordAgentExit
 	return m
+}
+
+// recordAgentExit stores how a session's agent ended, so a crash still reads
+// as one after a server restart.
+func (m *Manager) recordAgentExit(sessionID int64, code *int) {
+	if sessionID <= 0 || m.store == nil {
+		return
+	}
+	if err := m.store.UpdateSessionAgentExitCode(context.Background(), sessionID, code); err != nil {
+		log.Printf("session %d: record agent exit: %v", sessionID, err)
+		return
+	}
+	if code != nil && m.onExit != nil {
+		m.onExit(sessionID)
+	}
 }
 
 // LockRepo serializes repo-mutating git operations for repoPath across Sync,
@@ -182,6 +199,10 @@ func (m *Manager) SetTurnPersistedNotifier(fn func()) { m.onTurnPersisted = fn }
 // SetStopNotifier registers fn to be called, in its own goroutine, after a
 // session's row is marked stopped.
 func (m *Manager) SetStopNotifier(fn func(sessionID int64)) { m.onStop = fn }
+
+// SetExitNotifier registers fn to be called after a session's agent exits on
+// its own and its exit code is stored.
+func (m *Manager) SetExitNotifier(fn func(sessionID int64)) { m.onExit = fn }
 
 // failed records a start failure on the row and tells the notifier.
 func (m *Manager) failed(ctx context.Context, sessionID int64) {
