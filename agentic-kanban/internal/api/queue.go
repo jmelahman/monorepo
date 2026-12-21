@@ -26,12 +26,15 @@ const WorkerStallThreshold = 2 * time.Minute
 
 // QueueWorker is one worker session contributing to a board's queue state.
 type QueueWorker struct {
-	SessionID    int64      `json:"session_id"`
-	TicketID     int64      `json:"ticket_id"`
-	Slug         string     `json:"slug"`
-	Title        string     `json:"title"`
-	Harness      string     `json:"harness,omitempty"`
-	Activity     string     `json:"activity"`
+	SessionID int64  `json:"session_id"`
+	TicketID  int64  `json:"ticket_id"`
+	Slug      string `json:"slug"`
+	Title     string `json:"title"`
+	Harness   string `json:"harness,omitempty"`
+	Activity  string `json:"activity"`
+	// Column is the ticket's column, so clients can word the worker the way
+	// they word the ticket.
+	Column       string     `json:"column,omitempty"`
 	IdleSeconds  int64      `json:"idle_seconds,omitempty"`
 	LastOutputAt *time.Time `json:"last_output_at,omitempty"`
 	// atRest marks a worker whose ticket is in Review or Done: waiting at its
@@ -223,7 +226,9 @@ func (h *handlers) computeQueueSummary(ctx context.Context, boardID int64) (Queu
 
 	var doingColID int64
 	restColIDs := map[int64]bool{}
+	colNames := map[int64]string{}
 	for _, c := range cols {
+		colNames[c.ID] = c.Name
 		switch strings.ToLower(strings.TrimSpace(c.Name)) {
 		case "doing", "in progress":
 			doingColID = c.ID
@@ -293,6 +298,7 @@ func (h *handlers) computeQueueSummary(ctx context.Context, boardID int64) (Queu
 			Activity:     info.State,
 			IdleSeconds:  info.IdleSeconds,
 			LastOutputAt: info.LastOutputAt,
+			Column:       colNames[tmeta.ColumnID],
 			atRest:       restColIDs[tmeta.ColumnID],
 			crashed:      s.AgentExitCode != nil && *s.AgentExitCode != 0,
 		}

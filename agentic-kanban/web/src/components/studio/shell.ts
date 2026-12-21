@@ -13,6 +13,8 @@ import { queuedCount } from "@/api/director";
 
 export type MainView = "board" | "ticket";
 
+import { agentState } from "./agentState";
+
 export type QueueTone = "running" | "stalled" | "idle";
 
 // queueChipLabel is the top-bar chip text for a board's queue summary.
@@ -435,17 +437,20 @@ export function fallbackUsageWorkers(
     title: w.title,
     harness: w.harness ?? "agent",
     activity: w.activity,
+    column: w.column,
     idle_seconds: w.idle_seconds,
   }));
 }
 
-export function activityLabel(activity: string): string {
-  if (activity === "waiting-for-input") return "waiting";
-  if (activity === "prompt-blocked") return "prompt-blocked";
-  if (activity === "working") return "working";
-  if (activity === "reviewing") return "reviewing";
-  if (activity === "exited") return "exited";
-  return activity || "unknown";
+// activityLabel words a worker as its ticket is worded everywhere else.
+export function activityLabel(activity: string, column = ""): string {
+  const state = agentState({
+    column,
+    session: { status: "", activity },
+    wait: null,
+    needsAnswer: false,
+  });
+  return state?.label ?? (activity || "unknown");
 }
 
 export function workerDurationSeconds(w: UsageWorker): number {

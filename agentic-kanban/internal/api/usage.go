@@ -25,6 +25,7 @@ type UsageWorker struct {
 	Title          string     `json:"title"`
 	Harness        string     `json:"harness"`
 	Activity       string     `json:"activity"`
+	Column         string     `json:"column,omitempty"`
 	IdleSeconds    int64      `json:"idle_seconds,omitempty"`
 	RunningSeconds int64      `json:"running_seconds,omitempty"`
 	LastOutputAt   *time.Time `json:"last_output_at,omitempty"`
@@ -99,9 +100,17 @@ func (h *handlers) collectUsage(ctx context.Context, now time.Time, quotasOnly b
 		if !quotasOnly {
 			tickets, _ = h.store.ListTickets(ctx, b.ID)
 		}
-		ticketByID := make(map[int64]struct{ Slug, Title string }, len(tickets))
+		// Loaded on the board's first worker: most boards have none running.
+		var colNames map[int64]string
+		ticketByID := make(map[int64]struct {
+			Slug, Title string
+			ColumnID    int64
+		}, len(tickets))
 		for _, t := range tickets {
-			ticketByID[t.ID] = struct{ Slug, Title string }{t.Slug, t.Title}
+			ticketByID[t.ID] = struct {
+				Slug, Title string
+				ColumnID    int64
+			}{t.Slug, t.Title, t.ColumnID}
 		}
 		resolveHarness := sessionHarnessForBoard(b.RepoPath, "", nil)
 		for _, s := range sessions {
@@ -130,6 +139,13 @@ func (h *handlers) collectUsage(ctx context.Context, now time.Time, quotasOnly b
 				continue
 			}
 			meta := ticketByID[s.TicketID]
+			if colNames == nil {
+				colNames = map[int64]string{}
+				cols, _ := h.store.ListColumns(ctx, b.ID)
+				for _, c := range cols {
+					colNames[c.ID] = c.Name
+				}
+			}
 			var runningSecs int64
 			if s.StartedAt != nil && *s.StartedAt > 0 {
 				if d := now.Unix() - *s.StartedAt; d > 0 {
@@ -145,6 +161,7 @@ func (h *handlers) collectUsage(ctx context.Context, now time.Time, quotasOnly b
 				Title:          meta.Title,
 				Harness:        harnessID,
 				Activity:       info.State,
+				Column:         colNames[meta.ColumnID],
 				IdleSeconds:    info.IdleSeconds,
 				RunningSeconds: runningSecs,
 				LastOutputAt:   info.LastOutputAt,

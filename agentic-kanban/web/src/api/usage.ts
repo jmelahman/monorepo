@@ -58,6 +58,7 @@ export type UsageWorker = {
   title: string;
   harness: string;
   activity: string;
+  column?: string;
   idle_seconds?: number;
   running_seconds?: number;
   last_output_at?: string;

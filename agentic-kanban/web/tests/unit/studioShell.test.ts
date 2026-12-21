@@ -506,8 +506,10 @@ describe("header usage helpers", () => {
       ["opencode", 1],
     ]);
     expect(groups[0].label).toBe("Claude Code");
-    expect(activityLabel("waiting-for-input")).toBe("waiting");
-    expect(activityLabel("prompt-blocked")).toBe("prompt-blocked");
+    expect(activityLabel("waiting-for-input")).toBe("waiting for input");
+    expect(activityLabel("waiting-for-input", "Review")).toBe("ready for review");
+    expect(activityLabel("waiting-for-input", "Done")).toBe("done");
+    expect(activityLabel("prompt-blocked")).toBe("waiting for permission");
     expect(activityLabel("reviewing")).toBe("reviewing");
     expect(workerDurationSeconds({ ...usage().workers[0], activity: "reviewing" })).toBe(125);
     expect(workerDurationSeconds(usage().workers[0])).toBe(125);

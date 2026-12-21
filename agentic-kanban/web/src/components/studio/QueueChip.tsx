@@ -131,7 +131,21 @@ export function QueueChip({
               </span>
               <span className="text-fg-muted">QUEUED {q ? queuedCount(q) : 0}</span>
             </div>
-            {q?.reason && <div className="mt-1 text-[11px] text-danger">{q.reason}</div>}
+            {q?.reason &&
+              (q.stalled_session && q.stalled_session.ticket_id > 0 ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setOpen(false);
+                    onOpenTicket(q.board_id, q.stalled_session!.ticket_id);
+                  }}
+                  className="mt-1 block border-0 bg-transparent p-0 text-left text-[11px] text-danger underline underline-offset-2 hover:text-fg"
+                >
+                  {q.reason}
+                </button>
+              ) : (
+                <div className="mt-1 text-[11px] text-danger">{q.reason}</div>
+              ))}
             {q && (
               <div className="mt-0.5 text-[11px] text-fg-dim">
                 {q.running_workers} working · {reviewing} reviewing · {q.waiting_workers} waiting ·{" "}
@@ -224,7 +238,7 @@ export function QueueChip({
                             >
                               <span className="truncate">{title}</span>
                               <span className="truncate text-[11px] text-fg-muted">
-                                {[w.project, activityLabel(w.activity), dur]
+                                {[w.project, activityLabel(w.activity, w.column), dur]
                                   .filter(Boolean)
                                   .join(" · ")}
                               </span>

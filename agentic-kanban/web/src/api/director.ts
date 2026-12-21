@@ -76,6 +76,7 @@ export type QueueWorker = {
   title: string;
   harness?: string;
   activity: string;
+  column?: string;
   idle_seconds?: number;
 };
 
