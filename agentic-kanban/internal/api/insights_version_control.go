@@ -253,8 +253,17 @@ func (h *handlers) aggregateVersionControl(ctx context.Context, resp *InsightsRe
 		}
 		repoItems[repo] = append(repoItems[repo], item)
 	}
+	// Every selected repository is read, even when it has no landed tickets
+	// in the window, so its unclaimed commits still appear under Manual.
+	repos := map[string]struct{}{}
+	for _, fb := range files {
+		if repo := fb.repo; strings.TrimSpace(repo) != "" {
+			repos[repo] = struct{}{}
+		}
+	}
 	accs := map[string]*versionControlAcc{}
-	for repo, repoItems := range repoItems {
+	for repo := range repos {
+		repoItems := repoItems[repo]
 		entry, err := h.insightsGit.get(ctx, repo)
 		if err != nil {
 			continue

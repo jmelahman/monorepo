@@ -426,32 +426,105 @@ func TestInsightsVersionControlFollowsRenamesForRework(t *testing.T) {
 		"old_name.go": "one\ntwo\nthree\nfour\n",
 	})
 	mustGit(t, e.repoPath, "mv", "old_name.go", "new_name.go")
-	cmd := exec.Command("git", "commit", "-q", "-m", "chore: rename file")
-	cmd.Dir = e.repoPath
-	stamp := at(-5 * day).UTC().Format(time.RFC3339)
-	cmd.Env = append(os.Environ(), "GIT_AUTHOR_DATE="+stamp, "GIT_COMMITTER_DATE="+stamp)
-	if out, err := cmd.CombinedOutput(); err != nil {
-		t.Fatalf("git commit rename: %v: %s", err, out)
+	commitQuote := func(when time.Time, message string) string {
+		t.Helper()
+		cmd := exec.Command("git", "commit", "-q", "-m", message)
+		cmd.Dir = e.repoPath
+		stamp := when.UTC().Format(time.RFC3339)
+		cmd.Env = append(os.Environ(), "GIT_AUTHOR_DATE="+stamp, "GIT_COMMITTER_DATE="+stamp)
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git commit %q: %v: %s", message, err, out)
+		}
+		return strings.TrimSpace(gitOut(t, e.repoPath, "rev-parse", "HEAD"))
 	}
+	commitQuote(at(-5*day), "chore: rename file")
+	// A second, pure rename commit (no content change) must not be parsed as a
+	// full-file delete plus add and report 100% rework.
+	mustGit(t, e.repoPath, "mv", "new_name.go", "newest_name.go")
+	shaPureRename := commitQuote(at(-4*day), "chore: rename file again")
 
-	tk, err := fs.Create(board.Ticket{Title: "Rename source", Column: "Done"}, "test")
-	if err != nil {
+	land := func(title, sha, harness string, landedAt time.Time) {
+		t.Helper()
+		tk, err := fs.Create(board.Ticket{Title: title, Column: "Done"}, "test")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := fs.Update(tk.Slug, "test", func(t *board.Ticket) error {
+			t.History = []board.Event{
+				{At: landedAt.Add(-2 * time.Hour), Actor: "director", Kind: board.EventCreated, To: "Backlog"},
+				{At: landedAt.Add(-time.Hour), Actor: "director", Kind: board.EventMoved, From: "Backlog", To: "Review"},
+				{At: landedAt.Add(time.Minute), Actor: "director", Kind: board.EventMoved, From: "Review", To: "Done"},
+				{At: landedAt.Add(-time.Hour), Actor: "kanban", Kind: board.EventDispatched, Harness: harness},
+			}
+			t.Notes = []board.Note{
+				{At: landedAt, Author: "director", Text: fmt.Sprintf("Landed branch onto main (%s):\n- %s change", sha, sha[:7])},
+			}
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	land("Rename source", sha, "codex", at(-10*day))
+	land("Pure rename", shaPureRename, "claude", at(-4*day))
+
+	resp := e.get("/api/insights?hours=720&board_id=" + strconv.FormatInt(b.ID, 10))
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("GET /api/insights status=%d: %s", resp.StatusCode, readBody(t, resp))
+	}
+	defer resp.Body.Close()
+	var got api.InsightsResponse
+	if err := json.NewDecoder(resp.Body).Decode(&got); err != nil {
 		t.Fatal(err)
 	}
-	landedAt := at(-10 * day)
-	if _, err := fs.Update(tk.Slug, "test", func(t *board.Ticket) error {
-		t.History = []board.Event{
-			{At: landedAt.Add(-2 * time.Hour), Actor: "director", Kind: board.EventCreated, To: "Backlog"},
-			{At: landedAt.Add(-time.Hour), Actor: "director", Kind: board.EventMoved, From: "Backlog", To: "Review"},
-			{At: landedAt.Add(time.Minute), Actor: "director", Kind: board.EventMoved, From: "Review", To: "Done"},
-			{At: landedAt.Add(-time.Hour), Actor: "kanban", Kind: board.EventDispatched, Harness: "codex"},
-		}
-		t.Notes = []board.Note{
-			{At: landedAt, Author: "director", Text: fmt.Sprintf("Landed branch onto main (%s):\n- %s change", sha, sha[:7])},
-		}
-		return nil
+	rows := map[string]api.InsightsVersionControlRow{}
+	for _, row := range got.VersionControl.Harnesses {
+		rows[row.Harness] = row
+	}
+	codex, ok := rows["codex"]
+	if !ok {
+		t.Fatalf("missing codex row: %+v", got.VersionControl.Harnesses)
+	}
+	if codex.LandedCommits != 1 || codex.FilesTouched != 1 || codex.LinesAdded != 4 ||
+		codex.ReworkAddedLines != 4 || codex.ReworkedLines != 0 ||
+		codex.ReworkRate == nil || *codex.ReworkRate != 0 {
+		t.Fatalf("renamed file rework = %+v, want all 4 lines surviving", codex)
+	}
+	claude, ok := rows["claude"]
+	if !ok {
+		t.Fatalf("missing claude row: %+v", got.VersionControl.Harnesses)
+	}
+	if claude.LandedCommits != 1 || claude.LandedTickets != 1 || claude.FilesTouched != 1 ||
+		claude.LinesAdded != 0 || claude.LinesRemoved != 0 || claude.ReworkAddedLines != 0 ||
+		claude.ReworkedLines != 0 || claude.ReworkRate != nil {
+		t.Fatalf("pure rename commit = %+v, want 1 file with no line churn or rework", claude)
+	}
+}
+
+func TestInsightsVersionControlManualOnlyRepository(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("XDG_DATA_HOME", t.TempDir())
+	t.Setenv("CLAUDE_CONFIG_DIR", "")
+	t.Setenv("KANBAN_AGENTS_BIN", t.TempDir())
+	e := newEnv(t)
+	now := time.Now().UTC().Truncate(time.Second)
+	at := func(d time.Duration) time.Time { return now.Add(d) }
+
+	b := e.seedBoard("Version Control Manual")
+	if _, err := board.Init(e.repoPath, board.Board{
+		Name: "Version Control Manual", Columns: []string{"Backlog", "Ready", "Doing", "Review", "Done"},
 	}); err != nil {
 		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(e.repoPath, "maintenance.go"), []byte("one\ntwo\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	mustGit(t, e.repoPath, "add", "maintenance.go")
+	cmd := exec.Command("git", "commit", "-q", "-m", "chore: manual maintenance")
+	cmd.Dir = e.repoPath
+	stamp := at(-24 * time.Hour).UTC().Format(time.RFC3339)
+	cmd.Env = append(os.Environ(), "GIT_AUTHOR_DATE="+stamp, "GIT_COMMITTER_DATE="+stamp)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("git commit: %v: %s", err, out)
 	}
 
 	resp := e.get("/api/insights?hours=720&board_id=" + strconv.FormatInt(b.ID, 10))
@@ -463,18 +536,12 @@ func TestInsightsVersionControlFollowsRenamesForRework(t *testing.T) {
 	if err := json.NewDecoder(resp.Body).Decode(&got); err != nil {
 		t.Fatal(err)
 	}
-	var codex *api.InsightsVersionControlRow
-	for i := range got.VersionControl.Harnesses {
-		if got.VersionControl.Harnesses[i].Harness == "codex" {
-			codex = &got.VersionControl.Harnesses[i]
-		}
+	if len(got.VersionControl.Harnesses) != 1 {
+		t.Fatalf("harnesses = %+v, want only Manual", got.VersionControl.Harnesses)
 	}
-	if codex == nil {
-		t.Fatalf("missing codex row: %+v", got.VersionControl.Harnesses)
-	}
-	if codex.LandedCommits != 1 || codex.FilesTouched != 1 || codex.LinesAdded != 4 ||
-		codex.ReworkAddedLines != 4 || codex.ReworkedLines != 0 ||
-		codex.ReworkRate == nil || *codex.ReworkRate != 0 {
-		t.Fatalf("renamed file rework = %+v, want all 4 lines surviving", *codex)
+	manual := got.VersionControl.Harnesses[0]
+	if manual.Harness != "Manual" || manual.LandedCommits != 1 || manual.LandedTickets != 0 ||
+		manual.FilesTouched != 1 || manual.LinesAdded != 2 || manual.LinesRemoved != 0 {
+		t.Fatalf("manual-only row = %+v", manual)
 	}
 }

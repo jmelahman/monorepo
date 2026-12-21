@@ -44,10 +44,10 @@ func RepoCommits(ctx context.Context, repo string, since time.Time) (string, []C
 	head := strings.TrimSpace(string(headBytes))
 	args := []string{
 		"-C", repo, "log",
-		"--no-ext-diff", "--no-textconv", "--no-renames", "--no-color",
+		"--no-ext-diff", "--no-textconv", "-M", "--no-color",
 		"--format=@@%H%x09%ct%x09%s",
 		"--since=" + since.Add(-48*time.Hour).Format(time.RFC3339),
-		"--numstat",
+		"--numstat", "-z",
 		"--end-of-options", "HEAD",
 	}
 	raw, err := exec.CommandContext(ctx, "git", args...).Output()
@@ -67,9 +67,13 @@ func RepoCommits(ctx context.Context, repo string, since time.Time) (string, []C
 func parseRepoCommits(raw string) []CommitChange {
 	var out []CommitChange
 	current := -1
-	for line := range strings.SplitSeq(raw, "\n") {
-		line = strings.TrimSuffix(line, "\r")
-		if after, ok := strings.CutPrefix(line, "@@"); ok {
+	tokens := strings.Split(raw, "\x00")
+	for i := 0; i < len(tokens); i++ {
+		token := tokens[i]
+		if token == "" {
+			continue
+		}
+		if after, ok := strings.CutPrefix(token, "@@"); ok {
 			fields := strings.SplitN(after, "\t", 3)
 			if len(fields) < 2 {
 				current = -1
@@ -88,16 +92,30 @@ func parseRepoCommits(raw string) []CommitChange {
 			current = len(out) - 1
 			continue
 		}
-		if current < 0 || line == "" {
+		if current < 0 {
 			continue
 		}
-		fields := strings.Split(line, "\t")
+		// With -z, git separates the commit header from its numstat lines with
+		// a newline that is part of the next NUL-delimited token.
+		token = strings.TrimPrefix(token, "\n")
+		fields := strings.SplitN(token, "\t", 3)
 		if len(fields) < 3 {
 			continue
 		}
 		c := &out[current]
 		c.Files++
-		path := strings.Trim(strings.Join(fields[2:], "\t"), "\"")
+		path := fields[2]
+		if path == "" {
+			// Rename/copy records carry an empty path followed by the old and
+			// new paths as their own NUL-delimited tokens. Attribute the line
+			// delta and path to the destination: a pure rename has 0/0
+			// numstat and no longer looks like a full delete plus add.
+			if i+2 >= len(tokens) {
+				break
+			}
+			path = tokens[i+2]
+			i += 2
+		}
 		if path != "" {
 			c.Paths = append(c.Paths, path)
 		}
