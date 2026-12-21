@@ -16,7 +16,7 @@ const TALL_PNG = Buffer.from(
   "base64",
 );
 
-test("Progress cards fit their still, max scale keeps two columns, and bulk deletion works", async ({
+test("Progress cards fit their still, max scale keeps one column, and bulk deletion works", async ({
   page,
 }, testInfo) => {
   const repo = await createMonorepo(mountRootFromConfig(testInfo), "project");
@@ -40,7 +40,7 @@ test("Progress cards fit their still, max scale keeps two columns, and bulk dele
     await progress.open(board.id);
     const cardWidths: number[] = [];
     for (let step = 0; step < 5; step++) {
-      await progress.chooseScale(step);
+      await progress.expectScaleColumns(step, 5 - step);
       cardWidths.push(await progress.cardWidth(pair));
     }
     cardWidths.slice(1).forEach((width, i) => expect(width).toBeGreaterThan(cardWidths[i]));
@@ -53,7 +53,7 @@ test("Progress cards fit their still, max scale keeps two columns, and bulk dele
     const sidebar = await progress.cameraSidebarSize();
     await progress.chooseScale(4);
     await progress.expectPairLayout(pair, "stacked", "overview");
-    await progress.expectGridColumns(2);
+    await progress.expectGridColumns(1);
     await progress.expectCardFitsContent(pair);
     await progress.expectCardFitsContent(single);
     expect(await progress.cameraSidebarSize()).toEqual(sidebar);

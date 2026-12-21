@@ -227,12 +227,13 @@ is internal and kept out of the published `docs/` site.
 ### Progress scale changes only the preview images
 
 - Measure scale against the space left for the preview, not against a fixed
-  pixel cap or the still's intrinsic size. Every step changes each overview
-  card's width as a share of the preview column (20%, 25%, 30%, 39%, 48%, at
-  least 120px); cards wrap as many per row as fit and keep that width when a
-  row has fewer cards, so rows never stretch a lone card. The largest step
-  must still fit two columns when the container is wide enough, not collapse
-  to one full-width column. Cards take their height from their content
+  pixel cap or the still's intrinsic size. Preview scale is a column count in
+  five steps: 5, 4, 3, 2 and 1 column. Each card is (row width − gaps) /
+  columns (16px gap) wide, so a full row fills the width, at least 120px per
+  card; a narrow window then wraps to fewer columns than the step asks for.
+  The largest step is one full-width column, so don't bring back a two-column
+  minimum. Cards keep that width when a row has fewer cards, so rows never
+  stretch a lone card. Cards take their height from their content
   (top-aligned, no equal-height stretching/FlowBox homogeneity). Stack a
   camera's before/after previews except at the smallest scale, where pairs use
   two side-by-side columns. A single still needs no second column. Keep the

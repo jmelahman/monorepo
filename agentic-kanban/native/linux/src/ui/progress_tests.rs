@@ -8,7 +8,7 @@ mod progress {
         BoardProgressStill,
     };
     use crate::ui::progress::{
-        clamp_thumb_zoom, fit_size, flow_layout, grid_card_percent, grid_card_width, grid_columns,
+        clamp_thumb_zoom, fit_size, flow_layout, grid_card_columns, grid_card_width, grid_columns,
         grid_focus_target, zoom_key_step, GridSlot, ZoomKey, GRID_CARD_MIN_WIDTH, GRID_GAP,
         THUMB_ZOOM_STEPS,
     };
@@ -16,19 +16,26 @@ mod progress {
     use gtk4::gdk;
 
     #[test]
-    fn preview_scale_changes_card_width_every_step_and_fits_two_at_max() {
-        // A 1129px preview column fits two max-scale cards with the 16px gap.
+    fn preview_scale_steps_columns_from_five_to_one() {
+        let columns = (0..THUMB_ZOOM_STEPS)
+            .map(|step| grid_card_columns(step))
+            .collect::<Vec<_>>();
+        assert_eq!(columns, [5, 4, 3, 2, 1]);
+        assert_eq!(grid_card_columns(THUMB_ZOOM_STEPS - 1), 1);
+        // A 1129px preview column: each card is (1129 - gaps) / columns.
         let widths = (0..THUMB_ZOOM_STEPS)
             .map(|step| grid_card_width(1129, step))
             .collect::<Vec<_>>();
-        assert_eq!(widths, [225, 282, 338, 440, 541]);
+        assert_eq!(widths, [213, 270, 365, 556, 1129]);
         assert!(widths.windows(2).all(|pair| pair[1] > pair[0]));
-        assert_eq!(grid_columns(THUMB_ZOOM_STEPS - 1, 1129), 2);
-        assert_eq!(grid_columns(THUMB_ZOOM_STEPS - 1, 400), 2);
-        assert_eq!(grid_columns(0, 1129), 4);
+        let fitted = (0..THUMB_ZOOM_STEPS)
+            .map(|step| grid_columns(step, 1129))
+            .collect::<Vec<_>>();
+        assert_eq!(fitted, [5, 4, 3, 2, 1]);
+        assert_eq!(grid_columns(THUMB_ZOOM_STEPS - 1, 1129), 1);
+        // The 120px minimum makes a narrow window fit fewer columns than asked.
+        assert_eq!(grid_columns(0, 400), 3);
         assert_eq!(grid_columns(0, 0), 1);
-        assert_eq!(grid_card_percent(0), 20);
-        assert_eq!(grid_card_percent(THUMB_ZOOM_STEPS - 1), 48);
         assert_eq!(grid_card_width(200, 0), GRID_CARD_MIN_WIDTH);
         assert_eq!(grid_card_width(80, THUMB_ZOOM_STEPS - 1), 80);
         assert_eq!(grid_card_width(0, 0), 0);
@@ -38,7 +45,7 @@ mod progress {
 
     #[test]
     fn overview_grid_reflows_on_resize_and_keeps_few_cards_at_scale_width() {
-        // One card at max scale does not stretch across the column.
+        // At the largest scale a card fills the single column.
         let (one, total) = flow_layout(1129, THUMB_ZOOM_STEPS - 1, &[120]);
         assert_eq!(
             one,
@@ -49,13 +56,16 @@ mod progress {
                 height: 120,
             }]
         );
-        assert!(one[0].width < 1129 / 2);
+        assert_eq!(one[0].width, 1129);
         assert_eq!(total, 120);
 
-        // Three cards: two on the first row, the third below. Each card keeps
-        // its own height rather than the row's tallest height.
-        let (slots, total) = flow_layout(1129, THUMB_ZOOM_STEPS - 1, &[100, 300, 120]);
-        let card = grid_card_width(1129, THUMB_ZOOM_STEPS - 1);
+        // At the two-column step, three cards: two on the first row, the
+        // third below. Each card keeps its own height rather than the row's
+        // tallest height.
+        let step = 3;
+        let (slots, total) = flow_layout(1129, step, &[100, 300, 120]);
+        let card = grid_card_width(1129, step);
+        assert_eq!(card, 556);
         assert_eq!(
             slots,
             [
@@ -85,13 +95,13 @@ mod progress {
     #[test]
     fn overview_grid_reflows_when_width_changes() {
         let heights = [100, 300, 120];
-        let wide = flow_layout(1129, THUMB_ZOOM_STEPS - 1, &heights);
-        let narrow = flow_layout(300, THUMB_ZOOM_STEPS - 1, &heights);
-        assert_eq!(
-            wide.0[1].x,
-            grid_card_width(1129, THUMB_ZOOM_STEPS - 1) + GRID_GAP
-        );
-        assert_eq!(narrow.0[0].width, 144);
+        let step = 3; // asks for two columns
+        let wide = flow_layout(1129, step, &heights);
+        let narrow = flow_layout(200, step, &heights);
+        assert_eq!(wide.0[1].x, grid_card_width(1129, step) + GRID_GAP);
+        // At 200px the 120px minimum allows only one column even though the
+        // step asks for two.
+        assert_eq!(narrow.0[0].width, GRID_CARD_MIN_WIDTH);
         assert!(narrow.0.iter().all(|slot| slot.x == 0));
         assert_eq!(narrow.0[2].y, 100 + GRID_GAP + 300 + GRID_GAP);
         assert!(narrow.0[0].width < wide.0[0].width);

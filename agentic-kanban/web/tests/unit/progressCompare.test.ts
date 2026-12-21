@@ -16,10 +16,11 @@ import {
   DIFF_MAX_PIXELS,
   diffSize,
   fitWithin,
+  GRID_CARD_GAP,
   GRID_CARD_MIN_WIDTH,
   overviewCardBasis,
   pairPreviewLayout,
-  previewWidthPercent,
+  previewColumns,
 } from "@/components/progressCompare";
 
 function key(
@@ -88,33 +89,33 @@ describe("Progress compare", () => {
 });
 
 describe("preview zoom", () => {
-  test("every scale step gives cards a distinct share of the preview column", () => {
-    const percents = Array.from({ length: THUMB_ZOOM_STEPS }, (_, step) =>
-      previewWidthPercent(step),
+  test("every scale step changes the column count by one, down to one column", () => {
+    const columns = Array.from({ length: THUMB_ZOOM_STEPS }, (_, step) => previewColumns(step));
+    expect(columns).toEqual([5, 4, 3, 2, 1]);
+    columns.slice(1).forEach((count, i) => expect(count).toBe(columns[i] - 1));
+    expect(previewColumns(-1)).toBe(5);
+    expect(previewColumns(100)).toBe(1);
+    expect(overviewCardBasis(0)).toBe(
+      `max(${GRID_CARD_MIN_WIDTH}px, calc((100% - ${4 * GRID_CARD_GAP}px) / 5))`,
     );
-    expect(percents).toEqual([20, 25, 30, 39, 48]);
-    expect(new Set(percents).size).toBe(THUMB_ZOOM_STEPS);
-    expect(previewWidthPercent(-1)).toBe(20);
-    expect(previewWidthPercent(100)).toBe(48);
-    expect(overviewCardBasis(0)).toBe(`max(${GRID_CARD_MIN_WIDTH}px, 20%)`);
-    expect(overviewCardBasis(THUMB_ZOOM_STEPS - 1)).toBe(`max(${GRID_CARD_MIN_WIDTH}px, 48%)`);
+    expect(overviewCardBasis(THUMB_ZOOM_STEPS - 1)).toBe(`max(${GRID_CARD_MIN_WIDTH}px, 100%)`);
   });
 
-  test("the largest scale fits two cards in a 1129px preview column", () => {
-    // Mirrors the native flow layout: each card takes percent% of the
-    // column, and the cards wrap with a 16px gap.
+  test("cards fill the row at each step and keep a minimum width", () => {
+    // Mirrors the native flow layout: each card takes (row width - gaps) /
+    // columns, but never less than the minimum width, and cards wrap with a
+    // 16px gap.
     const columnsAt = (available: number, zoom: number) => {
-      const width = Math.max(GRID_CARD_MIN_WIDTH, (available * previewWidthPercent(zoom)) / 100);
-      return Math.floor((available + 16) / (width + 16));
+      const cols = previewColumns(zoom);
+      const natural = (available - GRID_CARD_GAP * (cols - 1)) / cols;
+      const width = Math.max(GRID_CARD_MIN_WIDTH, natural);
+      return Math.floor((available + GRID_CARD_GAP) / (width + GRID_CARD_GAP));
     };
-    expect(columnsAt(1129, 0)).toBe(4);
-    expect(columnsAt(1129, THUMB_ZOOM_STEPS - 1)).toBe(2);
-    // Every step widens a card at this width even when the count repeats.
-    const widths = Array.from(
-      { length: THUMB_ZOOM_STEPS },
-      (_, step) => (1129 * previewWidthPercent(step)) / 100,
-    );
-    widths.slice(1).forEach((width, i) => expect(width).toBeGreaterThan(widths[i]));
+    expect(Array.from({ length: THUMB_ZOOM_STEPS }, (_, step) => columnsAt(1129, step))).toEqual([
+      5, 4, 3, 2, 1,
+    ]);
+    // A narrow preview column shows fewer columns than the step asks for.
+    expect(columnsAt(300, 0)).toBe(2);
   });
 
   test("pairs are side by side only at the smallest scale", () => {

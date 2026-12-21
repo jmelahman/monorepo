@@ -9,7 +9,7 @@ import {
   clampIndex,
   COMPARE_MODES,
   fitWithin,
-  previewWidthPercent,
+  previewColumns,
   type CompareMode,
   type DiffStyle,
 } from "@/components/progressCompare";
@@ -399,7 +399,7 @@ export function ProgressView({
                   max={THUMB_ZOOM_STEPS - 1}
                   step={1}
                   value={zoom}
-                  aria-valuetext={`${previewWidthPercent(zoom)}%`}
+                  aria-valuetext={`${previewColumns(zoom)} ${previewColumns(zoom) === 1 ? "column" : "columns"}`}
                   onChange={(e) => setZoom(Number(e.target.value))}
                   className="h-1 w-28 min-w-0 cursor-pointer [accent-color:var(--color-fg)]"
                 />

@@ -125,7 +125,7 @@ export function indexAfterDelete(
   return Math.max(0, Math.min(idx, length - 1));
 }
 
-// Five preview widths, persisted as a zero-based slider step.
+// Five preview column counts, persisted as a zero-based slider step.
 export const THUMB_ZOOM_STEPS = 5;
 export const DEFAULT_THUMB_ZOOM = 1;
 

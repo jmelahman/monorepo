@@ -26,6 +26,15 @@ export class ProgressPage {
     await expect(slider).toHaveValue(String(step));
   }
 
+  async expectScaleColumns(step: number, columns: number) {
+    await this.chooseScale(step);
+    const label = `${columns} ${columns === 1 ? "column" : "columns"}`;
+    await expect(this.page.getByRole("slider", { name: "Preview scale" })).toHaveAttribute(
+      "aria-valuetext",
+      label,
+    );
+  }
+
   async expectPairLayout(
     camera: string,
     layout: "columns" | "stacked",

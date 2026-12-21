@@ -53,15 +53,16 @@ fn still_contents(width: i32, height: i32) -> (gtk4::Overlay, gtk4::Picture) {
     (overlay, picture)
 }
 
-/// Preview scale picks the share of the preview column each overview card
-/// takes; the grid wraps as many cards per row as fit. Every step changes the
-/// rendered card width, and the largest step still fits two cards on a wide
-/// desktop.
+/// Preview scale is a column count: each step adds or removes one column,
+/// from five at the smallest scale to one at the largest. Each card takes
+/// (row width - gaps) / columns, so the cards fill a row. A minimum width
+/// keeps cards usable in a very narrow window, which then fits fewer columns
+/// than the step asks for.
 pub(crate) const THUMB_ZOOM_STEPS: u8 = 5;
 pub(crate) const DEFAULT_THUMB_ZOOM: u8 = 1;
 pub(super) const SIDEBAR_THUMB_SIZE: (i32, i32) = (64, 36);
 pub(super) const FILM_THUMB_SIZE: (i32, i32) = (176, 99);
-pub(crate) const GRID_CARD_WIDTH_PERCENT: [i32; 5] = [20, 25, 30, 39, 48];
+pub(crate) const GRID_COLUMNS: [i32; 5] = [5, 4, 3, 2, 1];
 pub(crate) const GRID_CARD_MIN_WIDTH: i32 = 120;
 pub(crate) const GRID_GAP: i32 = 16;
 const DEFAULT_RATIO: f64 = 16.0 / 9.0;
@@ -70,9 +71,8 @@ pub(crate) fn clamp_thumb_zoom(step: i32) -> u8 {
     step.clamp(0, i32::from(THUMB_ZOOM_STEPS) - 1) as u8
 }
 
-pub(crate) fn grid_card_percent(zoom: u8) -> i32 {
-    GRID_CARD_WIDTH_PERCENT
-        [usize::from(clamp_thumb_zoom(i32::from(zoom))).min(GRID_CARD_WIDTH_PERCENT.len() - 1)]
+pub(crate) fn grid_card_columns(zoom: u8) -> i32 {
+    GRID_COLUMNS[usize::from(clamp_thumb_zoom(i32::from(zoom))).min(GRID_COLUMNS.len() - 1)]
 }
 
 // See REGRESSIONS.md: "Progress scale changes only the preview images".
@@ -81,8 +81,10 @@ pub(crate) fn grid_card_width(available: i32, zoom: u8) -> i32 {
     if available == 0 {
         return 0;
     }
-    let by_percent = (i64::from(available) * i64::from(grid_card_percent(zoom)) / 100) as i32;
-    by_percent.max(GRID_CARD_MIN_WIDTH).min(available)
+    let cols = i64::from(grid_card_columns(zoom));
+    let gaps = i64::from(GRID_GAP) * (cols - 1);
+    let natural = ((i64::from(available) - gaps).max(0) / cols) as i32;
+    natural.max(GRID_CARD_MIN_WIDTH).min(available)
 }
 
 pub(crate) fn grid_columns(zoom: u8, available: i32) -> usize {
@@ -102,9 +104,9 @@ pub(crate) struct GridSlot {
     pub height: i32,
 }
 
-/// Places cards top-aligned in as many equal-width columns as fit. Cards
-/// keep the scale's width even when a row has fewer cards than columns, and
-/// each card's height is its own measured height rather than its row's.
+/// Places cards top-aligned in equal-width columns for the scale. Cards keep
+/// that width even when a row has fewer cards than columns, and each card's
+/// height is its own measured height rather than its row's.
 pub(crate) fn flow_layout(available: i32, zoom: u8, heights: &[i32]) -> (Vec<GridSlot>, i32) {
     if heights.is_empty() {
         return (Vec::new(), 0);
