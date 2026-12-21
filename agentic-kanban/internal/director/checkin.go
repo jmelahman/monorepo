@@ -13,6 +13,7 @@ import (
 	"github.com/jmelahman/kanban/internal/kanbantoml"
 	"github.com/jmelahman/kanban/internal/session"
 	"github.com/jmelahman/kanban/internal/systemone"
+	"github.com/jmelahman/kanban/internal/usage"
 )
 
 // The check-in is a periodic line typed into the running director (every
@@ -511,6 +512,7 @@ func (d *Director) checkinTick(ctx context.Context, now time.Time) {
 		return
 	}
 	quotas := d.usageLimits(ctx)
+	d.checkDisk(ctx, d.diskTargets(ctx, boards, quotas))
 	for _, b := range boards {
 		if ctx.Err() != nil {
 			return
@@ -599,6 +601,27 @@ func (d *Director) checkinTick(ctx context.Context, now time.Time) {
 		c = annotateCheckin(ctx, d.cfg.Decision, c, d.checkinScreen, d.checkinProgressing())
 		d.notices.enqueueLine(ptyID(target), fmt.Sprintf("checkin:%d", b.ID), FormatCheckin(c))
 	}
+}
+
+// diskTargets lists each running director that receives a check-in, once,
+// for the disk free-space warning.
+func (d *Director) diskTargets(ctx context.Context, boards []db.Board, quotas map[string]usage.Limit) []int64 {
+	var targets []int64
+	seen := map[int64]bool{}
+	for _, b := range boards {
+		if ctx.Err() != nil {
+			return targets
+		}
+		target := d.notifyTarget(ctx, b.ID)
+		if target == 0 || EffectiveLimits(d.Limits(ctx, b.ID), quotas).CheckinInterval() <= 0 {
+			continue
+		}
+		if !seen[target] {
+			seen[target] = true
+			targets = append(targets, target)
+		}
+	}
+	return targets
 }
 
 // checkinProgressing is the configured progressing threshold, or the

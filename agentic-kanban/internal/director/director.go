@@ -55,7 +55,18 @@ type Config struct {
 	// Nil uses the default; zero disables the corresponding warning.
 	IdleCapacityCooldown *time.Duration
 	ReadyStallAfter      *time.Duration
-	Bus                  eventbus.Publisher
+	// DataDir is the server's data directory, used to find job logs and
+	// kanban-owned caches for the disk-space warning. Empty disables the
+	// default free-space reader (except for DiskFree overrides in tests).
+	DataDir string
+	// DiskWarnGB and DiskWarnPercent configure the free-space warning limit:
+	// the smaller of the GB bound and the percent of the filesystem. Nil uses
+	// kanbantoml defaults (20 GB and 5%); zero disables a bound.
+	DiskWarnGB      *float64
+	DiskWarnPercent *float64
+	// DiskFree overrides the filesystem free-space reader in tests.
+	DiskFree func(path string) (free, total int64, err error)
+	Bus      eventbus.Publisher
 	// StateDir keeps each board's director state across restarts.
 	StateDir string
 	// APIBase is the server URL the director's CLI calls.
@@ -129,6 +140,9 @@ type Status struct {
 	// has waited. A count that stays up with a growing age is a stall.
 	PendingNotices  int     `json:"pending_notices"`
 	OldestNoticeAge float64 `json:"oldest_notice_age_seconds,omitempty"`
+	// Disk is set when the data filesystem is below its free-space warning
+	// limit. It reports the largest kanban-owned directories and never deletes.
+	Disk *DiskStatus `json:"disk,omitempty"`
 }
 
 // Director starts, stops and talks to the boards' directors.
@@ -139,6 +153,7 @@ type Director struct {
 	cfg          Config
 	notices      *noticeQueue
 	checkins     *checkinTracker
+	disk         diskMonitor
 
 	mu        sync.Mutex
 	sbs       map[int64]*sandbox.Sandbox

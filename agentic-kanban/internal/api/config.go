@@ -154,7 +154,8 @@ func userOnlyConfigKey(key string) bool {
 	case "agents.bin_dir", "plans.dir", "worktrees.root":
 		return true
 	}
-	return key == "sandbox" || strings.HasPrefix(key, "sandbox.")
+	return key == "sandbox" || strings.HasPrefix(key, "sandbox.") ||
+		key == "disk" || strings.HasPrefix(key, "disk.")
 }
 
 // guardConfigScope keeps keys that are only read from the user config out of
@@ -170,6 +171,8 @@ func guardConfigScope(scope, key string) error {
 	case "server.allowed_hosts":
 		return errors.New("server.allowed_hosts can only be set in the user config")
 	case "worktrees.root", "plans.dir", "agents.bin_dir":
+		return fmt.Errorf("%s can only be set in the user config", key)
+	case "disk.warn_free_gb", "disk.warn_free_percent":
 		return fmt.Errorf("%s can only be set in the user config", key)
 	}
 	return nil

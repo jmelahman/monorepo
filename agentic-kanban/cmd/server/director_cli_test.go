@@ -32,6 +32,23 @@ func TestFormatQueueLineHarnessSlots(t *testing.T) {
 	}
 }
 
+func TestPrintDirectorDiskWarning(t *testing.T) {
+	var buf bytes.Buffer
+	st := client.DirectorStatus{BoardID: 1, Running: true}
+	st.Limits.MaxSessions = 2
+	st.Limits.MaxJobsPerHour = 6
+	st.Disk = &client.DirectorDiskStatus{
+		FreeBytes: 4 << 30, TotalBytes: 100 << 30, LimitBytes: 5 << 30, BelowLimit: true,
+		DoneWorktreesBytes: 400, JobLogsBytes: 100, CachesBytes: 500,
+	}
+	printDirector(&buf, st)
+	out := buf.String()
+	want := "disk: 4.0 GB free of 100 GB (warn below 5.0 GB); kanban-owned: Done worktrees 400 B, job logs 100 B, caches 500 B"
+	if !strings.Contains(out, want) {
+		t.Fatalf("printDirector output:\n%s\nwant substring %q", out, want)
+	}
+}
+
 func TestPrintDirectorHarnessLimits(t *testing.T) {
 	var buf bytes.Buffer
 	st := client.DirectorStatus{

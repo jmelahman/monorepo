@@ -269,6 +269,19 @@ type DirectorStatus struct {
 		MaxJobsPerHour int            `json:"max_jobs_per_hour"`
 		AllowedTools   []string       `json:"allowed_tools,omitempty"`
 	} `json:"limits"`
+	Disk *DirectorDiskStatus `json:"disk,omitempty"`
+}
+
+// DirectorDiskStatus is the free-space warning shown by director status.
+type DirectorDiskStatus struct {
+	Path               string `json:"path,omitempty"`
+	FreeBytes          int64  `json:"free_bytes"`
+	TotalBytes         int64  `json:"total_bytes"`
+	LimitBytes         int64  `json:"limit_bytes"`
+	BelowLimit         bool   `json:"below_limit"`
+	DoneWorktreesBytes int64  `json:"done_worktrees_bytes"`
+	JobLogsBytes       int64  `json:"job_logs_bytes"`
+	CachesBytes        int64  `json:"caches_bytes"`
 }
 
 // Director reports on a board's director.

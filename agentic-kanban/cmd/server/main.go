@@ -339,6 +339,7 @@ func run(addr, dataDirOverride, worktreesDirOverride string, inMemory bool) erro
 	permissionThreshold := decisionConfig.PermissionMinProbability()
 	capacityAlerts := decisionConfig.CapacityAlerts()
 	idleCooldown, readyStall := decisionConfig.IdleCooldown(), decisionConfig.ReadyStall()
+	diskWarnGB, diskWarnPercent := kanbantoml.Load("").Disk.WarnFreeValues()
 	directors := director.New(director.Config{
 		Store:                store,
 		Sessions:             sessionMgr,
@@ -349,6 +350,9 @@ func run(addr, dataDirOverride, worktreesDirOverride string, inMemory bool) erro
 		IdleCapacityCooldown: &idleCooldown,
 		ReadyStallAfter:      &readyStall,
 		Bus:                  bus,
+		DataDir:              cfg.DataDir,
+		DiskWarnGB:           &diskWarnGB,
+		DiskWarnPercent:      &diskWarnPercent,
 		StateDir:             filepath.Join(cfg.DataDir, "director"),
 		APIBase:              apiBase,
 		ServerVersion: func() director.ServerVersion {

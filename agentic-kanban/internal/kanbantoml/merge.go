@@ -19,6 +19,7 @@ func merge(project, user File) File {
 	out.Sandbox = mergeSandbox(project.Sandbox, user.Sandbox)
 	out.Errors = mergeErrors(project.Errors, user.Errors)
 	out.Decision = mergeDecision(project.Decision, user.Decision)
+	out.Disk = mergeDisk(project.Disk, user.Disk)
 	out.DevToolbar = mergeDevToolbar(project.DevToolbar, user.DevToolbar)
 	out.Tasks = mergeTasks(project.Tasks, user.Tasks)
 
@@ -167,6 +168,26 @@ func mergeDecision(p, u *DecisionSection) *DecisionSection {
 	}
 	if u != nil && u.PermissionThreshold != nil {
 		out.PermissionThreshold = u.PermissionThreshold
+	}
+	return &out
+}
+
+func mergeDisk(p, u *DiskSection) *DiskSection {
+	if p == nil && u == nil {
+		return nil
+	}
+	out := DiskSection{}
+	if p != nil {
+		out.WarnFreeGB = p.WarnFreeGB
+		out.WarnFreePercent = p.WarnFreePercent
+	}
+	if u != nil {
+		if u.WarnFreeGB != nil {
+			out.WarnFreeGB = u.WarnFreeGB
+		}
+		if u.WarnFreePercent != nil {
+			out.WarnFreePercent = u.WarnFreePercent
+		}
 	}
 	return &out
 }

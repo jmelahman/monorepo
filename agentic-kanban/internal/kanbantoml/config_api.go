@@ -103,6 +103,9 @@ var schema = []KeySpec{
 	{Key: "decision.idle_capacity_cooldown", Kind: KindString, Validate: validateDecisionDuration("decision.idle_capacity_cooldown")},
 	{Key: "decision.ready_stall_after", Kind: KindString, Validate: validateDecisionDuration("decision.ready_stall_after")},
 
+	{Key: "disk.warn_free_gb", Kind: KindFloat, Validate: validateDiskWarnGB},
+	{Key: "disk.warn_free_percent", Kind: KindFloat, Validate: validateDiskWarnPercent},
+
 	{Key: "dev_toolbar.enabled", Kind: KindBool},
 
 	{Key: "task", Kind: KindTableArray, Validate: validateTasks},
@@ -191,6 +194,22 @@ func validateDecisionDuration(key string) func(any) error {
 		}
 		return nil
 	}
+}
+
+func validateDiskWarnGB(v any) error {
+	f, _ := v.(float64)
+	if f < 0 {
+		return errors.New("disk.warn_free_gb must be a non-negative number (0 disables the GB bound)")
+	}
+	return nil
+}
+
+func validateDiskWarnPercent(v any) error {
+	f, _ := v.(float64)
+	if f < 0 || f > 100 {
+		return errors.New("disk.warn_free_percent must be between 0 and 100 (0 disables the percent bound)")
+	}
+	return nil
 }
 
 func validateTasks(v any) error {
@@ -326,7 +345,7 @@ func CoerceCLIValue(key, raw string) (any, error) {
 // index the returned map themselves.
 func GetValue(f File, key string) (any, bool) {
 	for _, get := range []func(File, string) (any, bool){
-		getCoreValue, getHarnessValue, getRepoValue, getSandboxValue, getServiceValue, getDecisionValue,
+		getCoreValue, getHarnessValue, getRepoValue, getSandboxValue, getServiceValue, getDecisionValue, getDiskValue,
 	} {
 		if v, ok := get(f, key); ok {
 			return v, true
@@ -505,6 +524,25 @@ func getServiceValue(f File, key string) (any, bool) {
 	case "task":
 		if f.Tasks != nil {
 			return f.Tasks, true
+		}
+	}
+	return nil, false
+}
+
+// getDiskValue resolves the disk free-space warning keys.
+func getDiskValue(f File, key string) (any, bool) {
+	d := f.Disk
+	if d == nil {
+		return nil, false
+	}
+	switch key {
+	case "disk.warn_free_gb":
+		if d.WarnFreeGB != nil {
+			return *d.WarnFreeGB, true
+		}
+	case "disk.warn_free_percent":
+		if d.WarnFreePercent != nil {
+			return *d.WarnFreePercent, true
 		}
 	}
 	return nil, false

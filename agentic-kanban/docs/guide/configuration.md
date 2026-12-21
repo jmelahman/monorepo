@@ -7,7 +7,7 @@ Kanban reads settings from two TOML files that share the same schema:
 
 Both are optional. When both set a key, the user file wins. On a [monorepo](./monorepos) board, a project file in the subproject sits between the two. It overrides the repo root's file and is overridden by yours.
 
-Some host settings are read from your user file only: `[server].allowed_hosts`, `[agents].bin_dir`, `[worktrees].root`, and `[plans].dir`. They are ignored in a project file, and a local config write (`kanban config set --local` or `PATCH /api/config` with `scope: "local"`) for them returns `422`.
+Some host settings are read from your user file only: `[server].allowed_hosts`, `[agents].bin_dir`, `[worktrees].root`, `[plans].dir`, and `[disk]`. They are ignored in a project file, and a local config write (`kanban config set --local` or `PATCH /api/config` with `scope: "local"`) for them returns `422`.
 
 To use a different user file, pass `kanban serve --config <path>` or set `$KANBAN_CONFIG`.
 
@@ -63,6 +63,10 @@ ai_commit_message  = false
 
 [git]
 sign_commits = false
+
+[disk]
+warn_free_gb = 20             # warn when the data filesystem has less free than this
+warn_free_percent = 5         # or this percent of its total size, whichever is smaller
 
 [sandbox]
 enabled     = true                     # false runs sessions straight on the host
@@ -265,6 +269,8 @@ When `kanban serve` launches, it resumes every board's director that was on befo
 While a board's director takes notices (`director.notify`), the server types it a check-in line listing workers running longer than `director.checkin_after_minutes` (default `30`) and Review/Doing tickets idle that long. It comes every `director.checkin_minutes` (default `60`; `0` turns it off). With a decision model configured under `[decision]`, each long-running worker gets a hint about what it is likely doing. When every worker scores as progressing at or above `[decision].checkin_progressing_threshold` (default `0.8`), the line is terser. The `director.*` keys go under `director` in `.board/board.json`; the threshold is server config, next to `sre_threshold`. See [Check-ins](/guide/director#check-ins).
 
 The server also reports usable worker capacity when the [queue](/guide/director#the-queue) is empty. Set `[decision].capacity_alerts_enabled = false` to turn off all capacity warnings without disabling other check-ins. Under `[decision]`, set `idle_capacity_cooldown` (default `"30m"`) to rate-limit the extra notice on worker finish per board, or `"0"` to disable it without disabling the hourly capacity line. Set `ready_stall_after` (default `"10m"`) to flag queued work that hasn't started despite free slots (`queue stalled`), or `"0"` to disable that warning. These are non-negative duration strings read at server startup, like the progressing setting; neither requires a decision model.
+
+The check-in also warns when the filesystem holding the kanban data directory has less free space than the smaller of `[disk].warn_free_gb` (default `20` GB) and `[disk].warn_free_percent` (default `5`% of total). Set either to `0` to disable that bound, or both to `0` to turn the warning off. The warning fires once when free space crosses below the limit (not on every check-in), stays quiet while it remains low, and re-arms after recovering; it never deletes anything. It names the largest kanban-owned things it can measure: worktrees of Done tickets, job logs, and caches (`<data-dir>/sandbox-state` and `~/.cache/kanban`). `[disk]` is a user-config-only host setting, read at server startup; the same warning appears in `kanban director status` while the filesystem is low.
 
 ## Server network and HTTP hardening
 

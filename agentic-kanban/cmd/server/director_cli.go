@@ -19,6 +19,7 @@ import (
 
 	"github.com/jmelahman/kanban/internal/activity"
 	"github.com/jmelahman/kanban/internal/client"
+	"github.com/jmelahman/kanban/internal/director"
 )
 
 // envBoard returns --board, or $KANBAN_BOARD_ID when the flag is unset.
@@ -776,4 +777,10 @@ func printDirector(w io.Writer, st client.DirectorStatus) {
 		sessions += " (" + strings.Join(caps, ", ") + ")"
 	}
 	fmt.Fprintf(w, "budgets: %s, %d jobs/hour\n", sessions, st.Limits.MaxJobsPerHour)
+	if st.Disk != nil {
+		fmt.Fprintf(w, "disk: %s\n", director.FormatDiskSummary(
+			st.Disk.FreeBytes, st.Disk.TotalBytes, st.Disk.LimitBytes,
+			st.Disk.DoneWorktreesBytes, st.Disk.JobLogsBytes, st.Disk.CachesBytes,
+		))
+	}
 }

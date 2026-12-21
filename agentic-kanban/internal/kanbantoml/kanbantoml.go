@@ -26,6 +26,7 @@ type File struct {
 	Sandbox    *SandboxSection    `toml:"sandbox"`
 	Errors     *ErrorsSection     `toml:"errors"`
 	Decision   *DecisionSection   `toml:"decision"`
+	Disk       *DiskSection       `toml:"disk"`
 	DevToolbar *DevToolbarSection `toml:"dev_toolbar"`
 	Tasks      []TaskEntry        `toml:"task"`
 }
@@ -207,6 +208,39 @@ func decisionDuration(value *string, fallback time.Duration) time.Duration {
 		}
 	}
 	return fallback
+}
+
+// DiskSection configures the free-space warning on the filesystem holding
+// the kanban data directory. The threshold is the smaller of WarnFreeGB and
+// WarnFreePercent of the filesystem's total size; either bound is disabled
+// when set to 0. Read from the user config only.
+type DiskSection struct {
+	WarnFreeGB      *float64 `toml:"warn_free_gb"`
+	WarnFreePercent *float64 `toml:"warn_free_percent"`
+}
+
+// DefaultDiskWarnFreeGB and DefaultDiskWarnFreePercent are the default
+// free-space warning bounds: 20 GB or 5% of the filesystem, whichever is
+// smaller.
+const (
+	DefaultDiskWarnFreeGB      = 20.0
+	DefaultDiskWarnFreePercent = 5.0
+)
+
+// WarnFreeValues returns the configured free-space warning bounds, filling in
+// the defaults for unset or invalid entries. Zero disables a bound.
+func (d *DiskSection) WarnFreeValues() (warnGB, warnPercent float64) {
+	warnGB, warnPercent = DefaultDiskWarnFreeGB, DefaultDiskWarnFreePercent
+	if d == nil {
+		return warnGB, warnPercent
+	}
+	if d.WarnFreeGB != nil && *d.WarnFreeGB >= 0 {
+		warnGB = *d.WarnFreeGB
+	}
+	if d.WarnFreePercent != nil && *d.WarnFreePercent >= 0 {
+		warnPercent = min(*d.WarnFreePercent, 100)
+	}
+	return warnGB, warnPercent
 }
 
 // DevToolbarSection toggles the in-app developer metrics widget — a small
