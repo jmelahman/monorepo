@@ -108,6 +108,7 @@ in
         );
         # Worker session PTYs run in their own transient systemd scopes
         # outside this cgroup, so restarting the server leaves them running.
+        # Jobs run in transient user services (kanban-job-*) likewise.
         KillMode = "control-group";
         Restart = "on-failure";
         RestartSec = 2;

@@ -1270,9 +1270,21 @@ prompt, and skip busy or disconnected agents rather than force delivery.
 
 A job's unit runs in the user manager's mount namespace, not the server's. A
 job dir, log, script or sandbox under a private `/tmp` is invisible to it, and
-the job fails at once. Tests for detached jobs use `$HOME`-based temp dirs. A
-reattached job is identified by its boot ID, PID start time and unit name, not
-PID alone.
+the job fails at once. Tests for detached jobs use `$HOME`-based temp dirs;
+tests that only need a job to run use an ephemeral queue (`jobs.Load`). Tools
+found on the server's `PATH` may be missing there too, as under a prek hook, so
+the unit's script does its own work with shell builtins.
+
+### A job holds its resource until its whole unit is gone
+
+Jobs that share a resource, such as the Unreal editor, must never overlap. A
+detached job's unit can outlive its main process: a stop signal goes to every
+process, and one that saves its work first takes a while. So an exit file or a
+dead PID doesn't end a job; `unitGone` asks the user manager, and an unanswered
+question counts as still running. The unit's name is saved before the launch,
+so a server that dies in between looks for that unit instead of starting the
+job again. A reattached job is matched by unit name and boot ID, never by a
+bare PID.
 
 ### Host-side cache operations must not follow sandbox-planted symlinks
 

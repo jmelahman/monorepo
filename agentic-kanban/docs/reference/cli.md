@@ -805,8 +805,9 @@ Queues long-running commands, such as builds, renders and test suites, so agents
 - Every job has a time limit (`--timeout`, default 1h, at most 24h). When it runs out, the job's whole process group (or unit) gets SIGTERM, then SIGKILL 10 seconds later.
 - `--stall 8m` marks the job as stalled when its log hasn't grown for 8 minutes. It keeps running, so whoever watches it can decide.
 - `--artifact '<glob>'` lists the files the job made when it ends, relative to its directory.
-- Jobs survive a server restart when systemd's user manager is running: each job runs as a transient user unit outside the server's cgroup, and the new server reattaches to it, keeps queued jobs in order and keeps their resource. Queued jobs also run after a restart. Without systemd, a job ends with the server and the new one marks it failed.
-- `job wait` keeps waiting through a server restart rather than failing on the dropped connection.
+- Jobs survive a server restart when systemd's user manager is running. Each runs as a transient user unit (`kanban-job-<id>-…`), and the new server reattaches to it: its log, time limit, `--stall` and `job cancel` keep working, and it keeps its resource. Queued jobs stay queued, in order.
+- Without systemd, or with `serve --in-memory`, a running job ends with the server; without systemd the new server marks it failed.
+- `job wait`, `job log -f` and `job submit --wait` ride out a restart. They give up once the server has been unreachable for 5 minutes, or when `job wait --timeout` runs out.
 
 ```sh
 # Queue an editor build, then wait for it.

@@ -52,6 +52,20 @@ func tempDir(t *testing.T) string {
 	return dir
 }
 
+// closeAndEndJobs closes q without leaving detached jobs running after a
+// failed test. A queue that is already closed left them to another one.
+func closeAndEndJobs(q *Queue) {
+	q.mu.Lock()
+	closed := q.closed
+	q.mu.Unlock()
+	if !closed {
+		for _, j := range q.List(Filter{Active: true}) {
+			_, _ = q.Cancel(j.ID)
+		}
+	}
+	q.Close()
+}
+
 func open(t *testing.T) (*Queue, *recBus, *sandbox.Sandbox) {
 	t.Helper()
 	bus := &recBus{}
@@ -59,7 +73,7 @@ func open(t *testing.T) (*Queue, *recBus, *sandbox.Sandbox) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(q.Close)
+	t.Cleanup(func() { closeAndEndJobs(q) })
 	sb := &sandbox.Sandbox{ID: "sbx-test", Spec: sandbox.Spec{Direct: true, Dir: tempDir(t)}}
 	return q, bus, sb
 }

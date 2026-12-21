@@ -316,7 +316,7 @@ func run(addr, dataDirOverride, worktreesDirOverride string, inMemory bool) erro
 		}
 		defer os.RemoveAll(jobsDir)
 	}
-	jobQueue, err := jobs.Open(jobsDir, bus)
+	jobQueue, err := jobs.Load(jobsDir, bus, inMemory)
 	if err != nil {
 		return fmt.Errorf("open jobs: %w", err)
 	}
@@ -411,6 +411,10 @@ func run(addr, dataDirOverride, worktreesDirOverride string, inMemory bool) erro
 			}
 		}()
 	}
+
+	// After NewMux and Recover, so a job that ended while the server was down
+	// still notifies its recovered worker.
+	jobQueue.Resume()
 
 	root := mux
 

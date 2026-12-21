@@ -198,10 +198,11 @@ func NewWithOptions(t testing.TB, opts Options) *Env {
 	pushSvc.SetHTTPClient(http.DefaultClient)
 
 	bus := api.NewEventBus()
-	jobQueue, err := jobs.Open(filepath.Join(dir, "jobs"), bus)
+	jobQueue, err := jobs.Load(filepath.Join(dir, "jobs"), bus, true)
 	if err != nil {
 		t.Fatal(err)
 	}
+	jobQueue.Resume()
 	t.Cleanup(jobQueue.Close)
 
 	directors := director.New(director.Config{

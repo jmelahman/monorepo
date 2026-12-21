@@ -26,6 +26,7 @@ ExecStart=%h/.local/bin/kanban serve --addr 127.0.0.1:7474
 # Worker session PTYs run in their own transient systemd scopes
 # (systemd-run --user --scope) outside this cgroup, so restarting kanban.service
 # leaves active worker agents running and the new server reattaches to them.
+# Jobs run in transient user services (kanban-job-*) for the same reason.
 KillMode=control-group
 Restart=on-failure
 RestartSec=2
