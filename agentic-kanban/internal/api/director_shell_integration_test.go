@@ -2,7 +2,9 @@ package api_test
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"net"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -64,6 +66,10 @@ func waitShellExit(t *testing.T, conn *websocket.Conn) {
 	_ = conn.SetReadDeadline(time.Now().Add(60 * time.Second))
 	for {
 		if _, _, err := conn.ReadMessage(); err != nil {
+			var ne net.Error
+			if (errors.As(err, &ne) && ne.Timeout()) || errors.Is(err, os.ErrDeadlineExceeded) {
+				t.Fatalf("timed out waiting for shell exit: %v", err)
+			}
 			return
 		}
 	}

@@ -783,8 +783,10 @@ echo 'reviewer progress on stderr' >&2
 		t.Fatalf("send-back lost its header or findings:\n%s", sent)
 	}
 
-	// The review note lands in the board shortly after the send-back reaches
-	// the worker; reading it exactly once races that write under load.
+	// SendAgent runs before addAutoReviewNote (internal/api/auto_review.go),
+	// so the worker can write workerInput before the note file lands on disk.
+	// Poll for the note itself instead of reading it once; 5s is the failure
+	// deadline used throughout this file, not a fixed sleep.
 	var note string
 	waitFor(t, 5*time.Second, "round 1 review note", func() bool {
 		note = findAutoReviewNote(autoReviewNotes(t, a), "Auto-review (round 1): CHANGES NEEDED")
