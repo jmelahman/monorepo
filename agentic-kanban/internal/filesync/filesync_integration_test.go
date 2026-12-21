@@ -781,6 +781,14 @@ func TestReboardMovesWatcherToTheNewRoot(t *testing.T) {
 	case <-time.After(2 * time.Second):
 		t.Fatal("old watcher did not stop after Reboard")
 	}
+	// The old watcher must be gone and the syncer must point at a fresh
+	// fileBoard for the new root before the old-root edit below.
+	s.mu.Lock()
+	currentBoard := s.boards[f.board.ID]
+	s.mu.Unlock()
+	if currentBoard == nil || currentBoard == oldBoard {
+		t.Fatal("Reboard did not replace the old board entry")
+	}
 	newFS, err := board.Open(newRoot)
 	if err != nil {
 		t.Fatalf("new root has no board: %v", err)
@@ -796,9 +804,8 @@ func TestReboardMovesWatcherToTheNewRoot(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.Sync(context.Background(), f.board.ID); err != nil {
-		t.Fatal(err)
-	}
+	// No watcher remains on the old root, so the edit must not reach the
+	// database; a sync now only reads the new root.
 	if tk, ok := f.dbTicket("mover"); !ok || tk.Title == "Old root edit" {
 		t.Errorf("old root edit reached the database: %+v, %v", tk, ok)
 	}

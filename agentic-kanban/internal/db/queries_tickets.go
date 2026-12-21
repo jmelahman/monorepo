@@ -108,6 +108,7 @@ func (s *Store) UpdateTicket(ctx context.Context, t *Ticket) error {
 // without touching its other fields. It is used when the mirror file carries
 // a reporter the database row predates; a concurrent edit to the ticket must
 // not be overwritten by the sync's older snapshot.
+// See REGRESSIONS.md: "Filesync reporter backfill must not overwrite a newer ticket".
 func (s *Store) BackfillTicketReporter(ctx context.Context, id int64, reporter string) error {
 	if strings.TrimSpace(reporter) == "" {
 		return nil
@@ -119,6 +120,7 @@ func (s *Store) BackfillTicketReporter(ctx context.Context, id int64, reporter s
 	return err
 }
 
+// See REGRESSIONS.md: "SQLite write transactions must reserve the lock before reading".
 func (s *Store) MoveTicket(ctx context.Context, ticketID, columnID int64, position int) error {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -219,6 +221,7 @@ func (s *Store) ArchiveTicketsInColumn(ctx context.Context, columnID int64) (int
 	return res.RowsAffected()
 }
 
+// See REGRESSIONS.md: "SQLite write transactions must reserve the lock before reading".
 func (s *Store) UnarchiveTicket(ctx context.Context, id int64) error {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {

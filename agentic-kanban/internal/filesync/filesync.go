@@ -224,6 +224,7 @@ func (s *Syncer) scan(ctx context.Context) error {
 
 // startWatchLocked starts a board's file watcher on parent. The caller holds
 // lifecycleMu.
+// See REGRESSIONS.md: "Filesync watches a board's current root, not its first one".
 func (s *Syncer) startWatchLocked(parent context.Context, id int64, slug string, fb *fileBoard) {
 	watchCtx, cancel := context.WithCancel(parent)
 	done := make(chan struct{})

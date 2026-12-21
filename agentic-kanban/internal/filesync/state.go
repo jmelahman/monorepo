@@ -205,6 +205,7 @@ func keepWrittenFile(fs *board.Store, sl string, keep func(string, state, bool))
 // toFile applies a ticket's database row to its file, unless the file no
 // longer holds f, what this sync read: then it was edited meanwhile, and the
 // next sync, which the edit set off, decides.
+// See REGRESSIONS.md: "Filesync reporter backfill must not overwrite a newer ticket".
 func (s *Syncer) toFile(ctx context.Context, fs *board.Store, sl string, d state, dok bool, t db.Ticket, f state, fok bool) error {
 	if !dok {
 		cur, err := fs.Get(sl)
@@ -239,6 +240,9 @@ func (s *Syncer) toFile(ctx context.Context, fs *board.Store, sl string, d state
 	}
 	if t.Reporter == "" {
 		if written, gerr := fs.Get(sl); gerr == nil && strings.TrimSpace(written.Reporter) != "" {
+			// Keep the in-memory snapshot in step with the file; only the
+			// empty reporter is written back to SQLite.
+			t.Reporter = written.Reporter
 			if uerr := s.db.BackfillTicketReporter(ctx, t.ID, written.Reporter); uerr != nil {
 				log.Printf("filesync: board ticket %s reporter: %v", sl, uerr)
 			}
