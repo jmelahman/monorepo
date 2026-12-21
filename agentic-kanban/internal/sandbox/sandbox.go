@@ -126,6 +126,7 @@ var SharedCacheDirs = []string{
 // UVToolDir and UVCacheDir are uv's writable tool-install and download cache
 // directories under the shared ~/.cache mount. uv otherwise writes tools to
 // ~/.local/share/uv, which stays read-only in the sandbox.
+// See REGRESSIONS.md: "uv tools and cache need writable shared directories".
 const (
 	UVToolDir  = ".cache/kanban/uv/tools"
 	UVCacheDir = ".cache/kanban/uv/cache"
