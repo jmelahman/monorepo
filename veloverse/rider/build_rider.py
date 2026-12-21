@@ -389,6 +389,29 @@ class BikeRef:
         end (where it leaves the bar for the drop). Measured, as the palm point is."""
         return float(self.tape_verts[side][:, 2].max()) - HOOK_BELOW_TAPE_TOP
 
+    def is_aero(self):
+        """True when the bars are aerobars: the grip tape runs on to the very tip of the
+        extensions, where a drop bar's tape stops behind its hoods."""
+        t, h = self.tape_verts[1], self.hood_verts[1]
+        return bool(len(t) and len(h) and t[:, 0].max() > h[:, 0].max() - 0.01)
+
+    def aero_grip(self, side):
+        """The extension's grip at the palm's x, a hand's width back from the tip plug: the
+        tube's middle (x, y), its top, and its rise (deg, + = ascending forward)."""
+        t = self.tape_verts[side]
+        x = float(t[:, 0].max()) - AERO_BACK
+        near = t[np.abs(t[:, 0] - x) < 0.004]
+        if not len(near):
+            raise RuntimeError("no taped extension run at the aero palm's x")
+        y = 0.5 * (near[:, 1].min() + near[:, 1].max())
+        ztop = float(near[:, 2].max())
+        ahead = t[(t[:, 0] > x + 0.02) & (t[:, 0] < x + 0.06)]
+        rise = 0.0
+        if len(ahead):
+            zc = 0.5 * (near[:, 2].min() + near[:, 2].max())
+            rise = math.degrees(math.atan2(float(ahead[:, 2].mean()) - zc, 0.04))
+        return x, y, ztop, rise
+
     def hook(self, side, z, r=0.004):
         """The taped bar where the drop's hook passes height z: its centre (x, y, z) and its
         radius. Between the bar's top and the drop's lower run only the hook is at z."""
@@ -1098,6 +1121,15 @@ SPINE_SHARE = (0.42, 0.35, 0.23)
 # palm behind the hood's front (the horn and lever tip), the Cockpit grip below the tape's top.
 HOOD_BACK_FROM_FRONT = 0.0742  # m, palm behind the hood's front (road: 0.6162 - 0.542)
 HOOK_BELOW_TAPE_TOP = 0.0924  # m, drop hook below the tape's top (road: 0.8944 - 0.802)
+# The aerobar bikes' grip (the TT): no hoods, no drops. The hands ride the extensions' taped
+# run a hand's width back from the ski-tip plug, palms down along the tube's rise, and the
+# elbows drop toward the arm cups, so the forearms run forward along them. Measured from the
+# bars like every other contact (BikeRef.is_aero / aero_grip).
+AERO_BACK = 0.06  # m, the palm behind the extension's tip plug
+AERO_COCK = 10.0  # deg, the wrist's extra cock past the tube's rise
+AERO_ROLL = 0.0  # deg, palm down (the hoods' handshake grip rolls 88)
+ARM_POLE_AERO = (-0.05, 0.0, -0.35)  # the elbows toward the cups: down from the arm's chord
+AERO_FLATTER = -10.0  # deg, each effort's back this much flatter on aerobars
 HOOD_OUT = 0.0  # m, the palm point outboard of the hood's middle
 HOOD_LIFT = 0.009  # m, palm point above the hood's top: the thenar pad bulges below it
 HOOD_LIFT_RANGE = (-0.015, 0.045)  # m, the lift searched on top of HOOD_LIFT
@@ -1604,7 +1636,11 @@ def solve_fit(rider, bike, effort=DEFAULT_EFFORT, P0=None, iters=8):
         return _fit_loop(rider, copy.deepcopy(P0), effort, iters)
     hood = {}
     for s, side in SIDES:
-        hood[s] = hood_point(bike, bike.palm_x(side), side)
+        if bike.is_aero():
+            x, y, ztop, _rise = bike.aero_grip(side)
+            hood[s] = (x, y, ztop + HOOD_LIFT)
+        else:
+            hood[s] = hood_point(bike, bike.palm_x(side), side)
     rider.hood = hood
     P: dict[str, Any] = {
         "hip": [HIP_X, 1.13],
@@ -1621,6 +1657,8 @@ def solve_fit(rider, bike, effort=DEFAULT_EFFORT, P0=None, iters=8):
 
 def _fit_loop(rider, P, effort, iters):
     back_target, _rock, gaze_m = EFFORTS[effort]
+    if rider.bike.is_aero():
+        back_target += AERO_FLATTER  # the tuck: further forward, flatter over the cups
     rider.calibrate_poles(P)
 
     def bisect(key, lo, hi, f, n=14):
@@ -1735,6 +1773,28 @@ def place_hands(rider, P):
     rider.hood = {s: tuple(P["hood"][s]) for s, _ in SIDES}
 
 
+def place_aero(rider, P):
+    """The aerobar grip: each palm rests on its extension's taped run, a hand's width back
+    from the ski-tip plug, the hand pitched along the tube's rise with the palm down and the
+    wrist cocked a little further, and the elbows dropped toward the arm cups. Then the
+    fingers close round the tube."""
+    rise = rider.bike.aero_grip(1)[3]
+    P["hand_angles"] = (0.0, -(rise + AERO_COCK), AERO_ROLL)
+    P["arm_pole"] = ARM_POLE_AERO
+
+    def point(side, dz):
+        x, y, ztop, _rise = rider.bike.aero_grip(side)
+        return (x, y, ztop + HOOD_LIFT + dz)
+
+    seat_palms(rider, P, point, HOOD_LIFT_RANGE, palm_rows(rider, True), "aero")
+    rider.hood = {s: tuple(P["hood"][s]) for s, _ in SIDES}
+
+
+def place_grip(rider, P):
+    """The bars' grip: the hoods', or the aerobars' where the bike has them."""
+    (place_aero if rider.bike.is_aero() else place_hands)(rider, P)
+
+
 def place_drops(rider, P):
     """The Cockpit action's grip, in the hooks of the drops: the palm against the outside of
     the hook at the measured drop_z, backed off along its own normal until it rests on the
@@ -1789,7 +1849,7 @@ def solve_proportions(bike, iters=8):
         rider = Rider(*build_body(props, female=True), bike)
         P = solve_fit(rider, bike)
     P["props"] = props
-    place_hands(rider, P)
+    place_grip(rider, P)
     # the hands moved: fit the shoulders again so the elbows keep ELBOW_BEND
     P = solve_fit(rider, bike, P0=P)
     return rider, P
@@ -1820,7 +1880,10 @@ def fit_cockpit(rider, P):
     Q.update({k: (list(v) if isinstance(v, tuple) else v) for k, v in COCKPIT.items()})
     Q["action"] = COCKPIT_ACTION
     rider.calibrate_poles(Q)
-    place_drops(rider, Q)
+    if rider.bike.is_aero():
+        place_aero(rider, Q)  # no drops: the cockpit close-up rides the extensions too
+    else:
+        place_drops(rider, Q)
     views, miss = [], 0.0
     for k in range(0, FRAMES, 4):
         rider.pose(k, Q)
@@ -1904,6 +1967,20 @@ def cockpit_view(rider):
     }
 
 
+def forearm_contact(rider):
+    """The forearms' skin against the cockpit (m): the signed distance of the nearest forearm
+    vertex to the bars, negative inside. On aerobars the forearm rests along its arm cup, so
+    the nearest vertex should sit a millimetre or two above it; on drop bars nothing touches."""
+    names = [b.name for b in rider.rig.data.bones]
+    W = vertex_weights(rider.mesh, names)
+    co = mesh_co(rider.mesh, evaluated=True)
+    out = {}
+    for s, _side in SIDES:
+        arm = co[W[:, names.index(f"lowerarm_{s}")] > 0.2]
+        out[s] = float(rider.cockpit_clearance(arm).min())
+    return out
+
+
 def fit_report(rider, P):
     out = {}
     for k in (0, 15, 30, 45):
@@ -1917,6 +1994,8 @@ def fit_report(rider, P):
             "palm_err": max((rider.palm_world(s) - Vector(rider.hood[s])).length for s, _ in SIDES),
         }
         log(f"frame {k}: " + ", ".join(f"{a} {b:.4f}" for a, b in out[k].items()))
+    fc = forearm_contact(rider)
+    log("forearm contact: " + ", ".join(f"{s} {1000 * v:+.1f} mm" for s, v in fc.items()))
     return out
 
 

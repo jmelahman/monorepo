@@ -85,6 +85,8 @@ public:
 	float ClimbPitch = 0.f;
 	static constexpr const TCHAR* BikeMesh = TEXT("/Game/Rider/SM_Bike.SM_Bike");
 	static constexpr const TCHAR* CockpitMesh = TEXT("/Game/Rider/SM_Cockpit.SM_Cockpit");
+	// The other riders on the road (SetupPacer's cyclists and the PR ghost), always the male
+	// body on the road bike. The player's own look is the profile's (RiderShapes.h, UseLook).
 	static constexpr const TCHAR* RiderMesh = TEXT("/Game/Rider/Body/SK_Rider.SK_Rider");
 	// The rider's pedal efforts, easiest first (import_rider.py); the middle one is the default.
 	static constexpr const TCHAR* RiderTakes[3] = {TEXT("/Game/Rider/Body/A_Rider_Pedal_Easy.A_Rider_Pedal_Easy"),
