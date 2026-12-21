@@ -1,6 +1,7 @@
 package session
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -13,8 +14,11 @@ import (
 // core.worktree ...` in a linked worktree without --worktree writes there and
 // makes git in the main checkout act on another directory.
 //
-// config.worktree is included when present because the main checkout also
-// reads it when extensions.worktreeConfig is enabled.
+// config.worktree is always protected, even when absent: with
+// extensions.worktreeConfig enabled the main checkout reads it, and a writable
+// .git bind would let a worker create it (directly or with `git config
+// --worktree`) to configure the main checkout. When missing, seed an empty
+// placeholder so it can be mounted read-only too.
 //
 // See REGRESSIONS.md: "core.worktree in the shared git config".
 func gitConfigReadOnlyBinds(repoPath string) []string {
@@ -23,13 +27,43 @@ func gitConfigReadOnlyBinds(repoPath string) []string {
 		return nil
 	}
 	var binds []string
-	for _, name := range []string{"config", "config.worktree"} {
-		p := filepath.Join(common, name)
-		if info, err := os.Stat(p); err == nil && info.Mode().IsRegular() {
-			binds = append(binds, p)
+	config := filepath.Join(common, "config")
+	if info, err := os.Stat(config); err == nil && info.Mode().IsRegular() {
+		binds = append(binds, config)
+	}
+	configWorktree := filepath.Join(common, "config.worktree")
+	if err := ensureEmptyRegularFile(configWorktree); err == nil {
+		if info, statErr := os.Stat(configWorktree); statErr == nil && info.Mode().IsRegular() {
+			binds = append(binds, configWorktree)
 		}
 	}
 	return binds
+}
+
+// ensureEmptyRegularFile leaves path as an existing regular file, creating an
+// empty one when missing. O_EXCL avoids truncating a file another process just
+// created or following a symlink.
+func ensureEmptyRegularFile(path string) error {
+	if info, err := os.Stat(path); err == nil {
+		if info.Mode().IsRegular() {
+			return nil
+		}
+		return errors.New(path + " is not a regular file")
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o644)
+	if errors.Is(err, os.ErrExist) {
+		info, statErr := os.Stat(path)
+		if statErr == nil && info.Mode().IsRegular() {
+			return nil
+		}
+		return err
+	}
+	if err != nil {
+		return err
+	}
+	return f.Close()
 }
 
 // gitCommonDir resolves repoPath's common git dir from its .git entry without

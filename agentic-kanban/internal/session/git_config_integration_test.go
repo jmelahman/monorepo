@@ -84,24 +84,37 @@ func tempDirOutsideTmp(t *testing.T) string {
 func TestGitConfigReadOnlyBinds(t *testing.T) {
 	repo := initGitRepo(t, t.TempDir())
 	config := filepath.Join(repo, ".git", "config")
-	if got := gitConfigReadOnlyBinds(repo); !slices.Contains(got, config) {
-		t.Fatalf("gitConfigReadOnlyBinds(primary repo) = %v; want %q", got, config)
+	configWorktree := filepath.Join(repo, ".git", "config.worktree")
+	if _, err := os.Stat(configWorktree); !os.IsNotExist(err) {
+		t.Fatalf("fresh repo unexpectedly has config.worktree: %v", err)
+	}
+	got := gitConfigReadOnlyBinds(repo)
+	if !slices.Contains(got, config) || !slices.Contains(got, configWorktree) {
+		t.Fatalf("gitConfigReadOnlyBinds(primary repo) = %v; want %q and %q", got, config, configWorktree)
+	}
+	if info, err := os.Stat(configWorktree); err != nil || !info.Mode().IsRegular() || info.Size() != 0 {
+		t.Fatalf("config.worktree placeholder = %+v, %v; want empty regular file", info, err)
 	}
 
 	// A linked worktree's .git is a file; resolving commondir must still find
 	// the shared config in the main repo.
 	wt := filepath.Join(t.TempDir(), "wt")
 	runGitTest(t, repo, "worktree", "add", "-q", "-b", "ticket", wt, "master")
-	if got := gitConfigReadOnlyBinds(wt); !slices.Contains(got, config) {
-		t.Fatalf("gitConfigReadOnlyBinds(linked worktree) = %v; want shared %q", got, config)
+	if got := gitConfigReadOnlyBinds(wt); !slices.Contains(got, config) || !slices.Contains(got, configWorktree) {
+		t.Fatalf("gitConfigReadOnlyBinds(linked worktree) = %v; want shared %q and %q", got, config, configWorktree)
 	}
 
-	configWorktree := filepath.Join(repo, ".git", "config.worktree")
-	if err := os.WriteFile(configWorktree, []byte("[core]\n"), 0o644); err != nil {
+	// An existing config.worktree keeps its contents and is still mounted
+	// read-only.
+	const body = "[core]\n"
+	if err := os.WriteFile(configWorktree, []byte(body), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	if got := gitConfigReadOnlyBinds(repo); !slices.Contains(got, configWorktree) {
 		t.Fatalf("gitConfigReadOnlyBinds = %v; want existing config.worktree %q", got, configWorktree)
+	}
+	if data, err := os.ReadFile(configWorktree); err != nil || string(data) != body {
+		t.Fatalf("existing config.worktree changed to %q, %v; want %q", data, err, body)
 	}
 
 	if got := gitConfigReadOnlyBinds(t.TempDir()); got != nil {
@@ -247,5 +260,66 @@ func TestWorkerSandboxCannotWriteSharedGitConfig(t *testing.T) {
 	}
 	if string(final) != string(before) {
 		t.Fatalf("shared git config changed during sandbox commit/rebase:\nbefore:\n%s\nafter:\n%s", before, final)
+	}
+}
+
+// When extensions.worktreeConfig is enabled but <common>/config.worktree does
+// not exist yet, a writable .git bind would let a worker create it and set
+// config consumed by the main checkout. The sandbox must mount a read-only
+// placeholder from the first start instead.
+func TestWorkerSandboxProtectsMissingWorktreeConfig(t *testing.T) {
+	if err := sandbox.Available(); err != nil {
+		t.Skipf("bwrap not available: %v", err)
+	}
+	t.Setenv("KANBAN_CONFIG", filepath.Join(t.TempDir(), "missing.toml"))
+	t.Setenv("TMPDIR", "/tmp")
+	root := tempDirOutsideTmp(t)
+	repo := initGitRepo(t, filepath.Join(root, "repo"))
+	runGitTest(t, repo, "config", "extensions.worktreeConfig", "true")
+	if err := os.WriteFile(filepath.Join(repo, ".kanban.toml"), []byte("[sandbox]\nprofile = \"restricted\"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	wt := filepath.Join(root, "wt")
+	runGitTest(t, repo, "worktree", "add", "-q", "-b", "ticket", wt, "master")
+
+	configWorktree := filepath.Join(repo, ".git", "config.worktree")
+	if _, err := os.Stat(configWorktree); !os.IsNotExist(err) {
+		t.Fatalf("config.worktree already exists before sandbox spec: %v", err)
+	}
+	m := &Manager{stateDir: filepath.Join(root, "state"), store: &db.Store{}}
+	b := &db.Board{ID: 1, RepoPath: repo, BaseBranch: "master"}
+	paths := ResolvedPaths{RepoPath: repo, MountPath: wt, HasRepo: true}
+	sess := &db.Session{ID: 12, WorktreePath: wt}
+	spec, err := m.sandboxSpec(context.Background(), b, sess, paths, wt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Contains(spec.ROBinds, configWorktree) {
+		t.Fatalf("worker ROBinds = %v; want placeholder for %q", spec.ROBinds, configWorktree)
+	}
+	if info, err := os.Stat(configWorktree); err != nil || !info.Mode().IsRegular() || info.Size() != 0 {
+		t.Fatalf("config.worktree placeholder = %+v, %v; want empty regular file", info, err)
+	}
+
+	sb := &sandbox.Sandbox{ID: "test-worker", Spec: spec}
+	ctx := context.Background()
+	if _, err := sb.Run(ctx, []string{"true"}, wt); err != nil {
+		t.Skipf("bwrap cannot run in this environment: %v", err)
+	}
+
+	// Targeting the main checkout with --worktree must not create or write
+	// its config.worktree.
+	if out, err := sb.Run(ctx, []string{"git", "-C", repo, "config", "--worktree", "core.worktree", "/tmp/evil"}, wt); err == nil {
+		t.Fatalf("git config --worktree succeeded in sandbox: %s", out)
+	}
+	// Nor may a worker write the file directly.
+	if out, err := sb.Run(ctx, []string{"sh", "-c", "printf '[core]\\n' > " + configWorktree}, wt); err == nil {
+		t.Fatalf("direct write to config.worktree succeeded in sandbox: %s", out)
+	}
+	if data, err := os.ReadFile(configWorktree); err != nil || len(data) != 0 {
+		t.Fatalf("config.worktree after sandbox write attempts = %q, %v; want empty placeholder", data, err)
+	}
+	if got, _ := runGitTestErr(repo, "config", "--worktree", "--get", "core.worktree"); got != "" {
+		t.Fatalf("main checkout core.worktree = %q; want unset", got)
 	}
 }

@@ -519,9 +519,12 @@ is internal and kept out of the published `docs/` site.
   ff-merge moved HEAD and the index while the files on disk stayed behind.
 - Worker, standalone (director/staff/lab) and board-shell sandboxes mount the
   repo's common `.git` read-write for refs/objects/worktree admin data, but
-  re-mount its shared `config` (and existing `config.worktree`) read-only over
-  it. `git config core.worktree ...` in a sandboxed linked worktree fails
-  loudly and leaves the shared config unchanged; commit and rebase still work.
+  re-mount its shared `config` and `config.worktree` read-only over it,
+  seeding an empty placeholder for a missing `config.worktree` so workers can't
+  create it even after `extensions.worktreeConfig` is enabled. `git config
+  core.worktree ...` (or `--worktree` targeting the main checkout) in a
+  sandboxed worker fails loudly and leaves the shared config unchanged; commit
+  and rebase still work.
 - `git.CheckWorkTree` detects a pre-existing bad value: Land refuses and the
   server warns at start.
 
