@@ -533,6 +533,23 @@ func TestRequestWatchRoutePatternsAreRegistered(t *testing.T) {
 	}
 }
 
+func TestRequestWatchQuickInsightsPreparingFilesNothing(t *testing.T) {
+	store, reporter := newRouteWatchTestReporter(t)
+	watcher := newRouteWatchHarness(reporter, BuildInfo{Commit: "abc1234"})
+	watcher.handle("GET /api/insights", func(c *routeWatchTestClock, w http.ResponseWriter, _ *http.Request) {
+		c.Advance(100 * time.Millisecond)
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusServiceUnavailable)
+		_, _ = w.Write([]byte(`{"error":"Insights report is being prepared","status":"preparing"}`))
+	})
+	for range 5 {
+		watcher.do(http.MethodGet, "/api/insights?hours=24", 0, false)
+	}
+	if got := len(routeWatchTickets(t, store)); got != 0 {
+		t.Fatalf("quick preparing answers got %d tickets; want 0", got)
+	}
+}
+
 // TestInsightsSlowRouteFilesOneTicket reproduces the original miss: the
 // Insights endpoint returns 200 but takes over 5s for several requests, so the
 // route watcher should file exactly one error ticket through the real mux and

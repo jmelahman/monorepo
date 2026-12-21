@@ -79,6 +79,24 @@ pub(super) fn sanitize_reason(reason: &str) -> String {
     out
 }
 
+/// `GET /api/insights` answers 503 with `"status":"preparing"` while the
+/// first report builds. That is a normal wait, not a failed page load.
+fn is_insights_preparing(reason: &str) -> bool {
+    let Some((status, body)) = reason.split_once(':') else {
+        return false;
+    };
+    let status = status.trim();
+    if status != "HTTP 503" && !status.starts_with("HTTP 503 ") {
+        return false;
+    }
+    #[derive(serde::Deserialize)]
+    struct Progress {
+        #[serde(default)]
+        status: String,
+    }
+    serde_json::from_str::<Progress>(body.trim()).is_ok_and(|p| p.status == "preparing")
+}
+
 impl ApiClient {
     /// Reports a failed page load to `POST /api/errors` with only the route
     /// and a bounded reason. Identical failures are deduplicated and all
@@ -86,6 +104,9 @@ impl ApiClient {
     /// error to the UI and never holds a request open beyond the HTTP client's
     /// timeout.
     pub async fn report_page_load_failure(&self, route: &str, reason: &str) {
+        if route == "/api/insights" && is_insights_preparing(reason) {
+            return;
+        }
         let reason = sanitize_reason(reason);
         let allowed = {
             let mut gate = match self.report_gate.lock() {
@@ -141,6 +162,19 @@ mod tests {
         // remembered as sent (so it can go through in the next window).
         assert!(!gate.allow("/api/y", "reason-over-cap", now + Duration::from_secs(1)));
         assert!(gate.allow("/api/y", "reason-over-cap", now + REPORT_RATE_WINDOW));
+    }
+
+    #[test]
+    fn preparing_insights_reason_is_not_reported() {
+        let preparing = r#"HTTP 503 Service Unavailable: {"error":"Insights report is being prepared","status":"preparing"}"#;
+        assert!(is_insights_preparing(preparing));
+        assert!(is_insights_preparing(
+            r#"HTTP 503: {"error":"Insights report is being prepared","status":"preparing"}"#
+        ));
+        assert!(!is_insights_preparing(r#"HTTP 503: {"error":"down"}"#));
+        assert!(!is_insights_preparing(
+            r#"HTTP 500: {"status":"preparing"}"#
+        ));
     }
 
     #[test]
@@ -211,5 +245,126 @@ mod tests {
         assert_eq!(payload["meta"]["route"], "/api/insights");
         assert_eq!(payload["meta"].as_object().unwrap().len(), 1);
         assert!(!body.contains("board content"), "{body}");
+    }
+
+    fn mock_response(status: &str, body: &str) -> String {
+        format!(
+            "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+            body.len()
+        )
+    }
+
+    fn read_request(conn: &mut std::net::TcpStream) -> String {
+        let mut request = Vec::new();
+        let mut buf = [0u8; 4096];
+        loop {
+            let n = conn.read(&mut buf).unwrap_or(0);
+            if n == 0 {
+                break;
+            }
+            request.extend_from_slice(&buf[..n]);
+            let text = String::from_utf8_lossy(&request);
+            if let Some(end) = text.find("\r\n\r\n") {
+                let len = text[..end]
+                    .lines()
+                    .find_map(|line| {
+                        let (k, v) = line.split_once(':')?;
+                        k.eq_ignore_ascii_case("content-length")
+                            .then(|| v.trim().parse::<usize>().ok())
+                            .flatten()
+                    })
+                    .unwrap_or(0);
+                if request.len() >= end + 4 + len {
+                    break;
+                }
+            }
+        }
+        String::from_utf8_lossy(&request).to_string()
+    }
+
+    fn serve_responses(
+        responses: Vec<String>,
+    ) -> (
+        String,
+        std::sync::mpsc::Receiver<String>,
+        std::sync::mpsc::Sender<()>,
+        std::thread::JoinHandle<()>,
+    ) {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let (tx, rx) = std::sync::mpsc::channel();
+        let (stop_tx, stop_rx) = std::sync::mpsc::channel::<()>();
+        let handle = std::thread::spawn(move || {
+            let mut responses = responses.into_iter();
+            loop {
+                match stop_rx.try_recv() {
+                    Ok(()) | Err(std::sync::mpsc::TryRecvError::Disconnected) => break,
+                    Err(std::sync::mpsc::TryRecvError::Empty) => {}
+                }
+                match listener.accept() {
+                    Ok((mut conn, _)) => {
+                        let _ = conn.set_nonblocking(false);
+                        let request = read_request(&mut conn);
+                        let _ = tx.send(request);
+                        let resp = responses.next().unwrap_or_else(|| {
+                            "HTTP/1.1 204 No Content\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                                .to_string()
+                        });
+                        let _ = conn.write_all(resp.as_bytes());
+                    }
+                    Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                        std::thread::sleep(Duration::from_millis(5));
+                    }
+                    Err(_) => break,
+                }
+            }
+        });
+        (format!("http://{addr}"), rx, stop_tx, handle)
+    }
+
+    #[tokio::test]
+    async fn preparing_insights_wait_is_not_reported() {
+        let (base, requests, stop, handle) = serve_responses(vec![mock_response(
+            "503 Service Unavailable",
+            r#"{"error":"Insights report is being prepared","status":"preparing"}"#,
+        )]);
+        let api = ApiClient::new(base).unwrap();
+        let result = api.insights(&[], 24).await;
+        assert_eq!(result, Ok(None));
+        let raw = r#"HTTP 503 Service Unavailable: {"error":"Insights report is being prepared","status":"preparing"}"#;
+        api.report_page_load_failure("/api/insights", raw).await;
+        let got = requests.recv_timeout(Duration::from_secs(2)).unwrap();
+        assert!(got.starts_with("GET /api/insights?hours=24 "), "{got}");
+        assert!(
+            requests.recv_timeout(Duration::from_millis(200)).is_err(),
+            "preparing Insights wait must not be reported"
+        );
+        drop(stop);
+        let _ = handle.join();
+    }
+
+    #[tokio::test]
+    async fn real_insights_failure_is_reported() {
+        let (base, requests, stop, handle) = serve_responses(vec![
+            mock_response("503 Service Unavailable", r#"{"error":"boom"}"#),
+            mock_response("204 No Content", ""),
+        ]);
+        let api = ApiClient::new(base).unwrap();
+        let result = api.insights(&[], 24).await;
+        let Err(reason) = result else {
+            panic!("expected Insights failure, got {result:?}");
+        };
+        api.report_page_load_failure("/api/insights", &reason).await;
+        let first = requests.recv_timeout(Duration::from_secs(2)).unwrap();
+        assert!(first.starts_with("GET /api/insights?hours=24 "), "{first}");
+        let second = requests.recv_timeout(Duration::from_secs(2)).unwrap();
+        let (headers, body) = second.split_once("\r\n\r\n").unwrap();
+        assert!(headers.starts_with("POST /api/errors "), "{headers}");
+        let payload: serde_json::Value = serde_json::from_str(body).unwrap();
+        assert_eq!(payload["message"], "HTTP 503");
+        assert_eq!(payload["meta"]["route"], "/api/insights");
+        drop(stop);
+        let _ = handle.join();
     }
 }
