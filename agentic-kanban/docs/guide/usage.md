@@ -65,7 +65,8 @@ A fresh plan window at 100% with a known future reset temporarily sets
 the harness cap to **zero across all boards**, including otherwise uncapped
 boards. Running workers are not stopped. The queue tooltip and director
 check-ins show the reset; directors taking notices hear when a limit starts
-and lifts. Stale readings, missing percentages and unknown reset times never
+and lifts. The last-notified limit per harness is persisted, so restarting the
+server does not resend an unchanged limit notice. Stale readings, missing percentages and unknown reset times never
 block dispatch. The queue flags uncertain readings on listed harnesses.
 
 For unreported quotas use [`kanban harness limit`](/reference/cli#harness).

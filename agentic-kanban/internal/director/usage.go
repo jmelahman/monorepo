@@ -6,9 +6,9 @@ import (
 	"maps"
 	"slices"
 	"strings"
-	"time"
 
 	"github.com/jmelahman/kanban/internal/board"
+	"github.com/jmelahman/kanban/internal/db"
 	"github.com/jmelahman/kanban/internal/usage"
 )
 
@@ -28,12 +28,42 @@ func (d *Director) usageLimits(ctx context.Context) map[string]usage.Limit {
 	return limits
 }
 
+func (d *Director) loadLimitNotices(ctx context.Context) bool {
+	if d.limitsLoaded {
+		return true
+	}
+	if d.cfg.Store == nil {
+		d.limitsLoaded = true
+		return true
+	}
+	saved, err := d.cfg.Store.HarnessLimitNotices(ctx)
+	if err != nil {
+		log.Printf("director: load usage notices: %v", err)
+		return false
+	}
+	d.limited = saved
+	d.limitsLoaded = true
+	return true
+}
+
 // ObserveLimits is called serially by the usage sampler. Quotas are global;
 // send once per destination, even when many projects share a root director.
 func (d *Director) ObserveLimits(ctx context.Context, limits map[string]usage.Limit) {
+	if !d.loadLimitNotices(ctx) {
+		return
+	}
 	var changes []string
-	for id, l := range limits {
-		if l.Until.Equal(d.limited[id]) {
+	seen := map[string]bool{}
+	for id := range limits {
+		seen[id] = true
+	}
+	for id := range d.limited {
+		seen[id] = true
+	}
+	for _, id := range slices.Sorted(maps.Keys(seen)) {
+		l := limits[id]
+		prev := d.limited[id]
+		if prev.Until.Equal(l.Until) && (l.Until.IsZero() || prev.Source == l.Window) {
 			continue
 		}
 		if l.Until.IsZero() {
@@ -50,12 +80,16 @@ func (d *Director) ObserveLimits(ctx context.Context, limits map[string]usage.Li
 		log.Printf("director: usage notices: %v", err)
 		return
 	}
-	d.limited = map[string]time.Time{}
+	next := map[string]db.HarnessLimitNotice{}
 	for id, l := range limits {
 		if !l.Until.IsZero() {
-			d.limited[id] = l.Until
+			next[id] = db.HarnessLimitNotice{Until: l.Until, Source: l.Window}
 		}
 	}
+	if err := d.cfg.Store.SetHarnessLimitNotices(ctx, next); err != nil {
+		log.Printf("director: persist usage notices: %v", err)
+	}
+	d.limited = next
 	sent := map[int64]bool{}
 	for _, b := range boards {
 		target := d.notifyTarget(ctx, b.ID)

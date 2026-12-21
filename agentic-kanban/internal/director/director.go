@@ -130,11 +130,12 @@ type Status struct {
 
 // Director starts, stops and talks to the boards' directors.
 type Director struct {
-	readUsage func(context.Context) (map[string]usage.Limit, error)
-	limited   map[string]time.Time
-	cfg       Config
-	notices   *noticeQueue
-	checkins  *checkinTracker
+	readUsage    func(context.Context) (map[string]usage.Limit, error)
+	limited      map[string]db.HarnessLimitNotice
+	limitsLoaded bool
+	cfg          Config
+	notices      *noticeQueue
+	checkins     *checkinTracker
 
 	mu        sync.Mutex
 	sbs       map[int64]*sandbox.Sandbox

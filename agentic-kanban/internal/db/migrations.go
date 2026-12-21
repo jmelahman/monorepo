@@ -44,6 +44,10 @@ var migrations = []migration{
 		_, err := tx.Exec("CREATE TABLE IF NOT EXISTS harness_limits (harness TEXT PRIMARY KEY, until_unix INTEGER NOT NULL)")
 		return err
 	}},
+	{name: "add harness limit notices", apply: func(tx *sql.Tx) error {
+		_, err := tx.Exec("CREATE TABLE IF NOT EXISTS harness_limit_notices (harness TEXT PRIMARY KEY, until_unix_nano INTEGER NOT NULL, source TEXT NOT NULL)")
+		return err
+	}},
 }
 
 // addBoardTicketIdentities gives boards and tickets non-reusable identities
