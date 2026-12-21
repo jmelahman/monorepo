@@ -1284,6 +1284,18 @@ the sandbox starts, and worktree removal deletes that store. Only link paths
 where `node_modules` is gitignored, and never replace an existing path or
 put the store in Git's tracked tree.
 
+### Bun node_modules symlinks are seeded from the board checkout
+
+`PrepareBunNodeModules` points each ignored `node_modules` at the worktree's
+store and fills an empty store from the board checkout's installed
+`node_modules` for that package directory, but only when `package.json` and
+lockfiles match between checkout and worktree. Seed with hardlinks and
+recreate symlinks verbatim without following them; never follow a symlinked
+checkout `node_modules`, and never overwrite a non-empty store (the worktree
+already installed its own deps). A changed manifest leaves the store empty so
+`bun install --frozen-lockfile` runs against the new lockfile instead of
+silently using stale packages.
+
 ### Filesync archive cleanup follows the archive write
 
 Filesync may stop a ticket's session before writing the archive so the

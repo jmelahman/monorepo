@@ -303,6 +303,7 @@ func (m *Manager) StandaloneSpec(ctx context.Context, b *db.Board, dir string, b
 		return sandbox.Spec{}, err
 	}
 	spec.Env = mergeEnv(env, protect)
+	applySessionPath(spec.Env, home)
 	applyAgentsBinPath(spec.Env)
 	return spec, nil
 }
@@ -379,6 +380,7 @@ func (m *Manager) ReviewerSpec(b *db.Board, dir string, roleKey ...string) (sand
 	if home != "" {
 		env[harness.OpencodeConfigEnv] = opencodeReviewerConfigFor(spec.StateHome, home, file.Harness)
 	}
+	applySessionPath(env, home)
 	applyAgentsBinPath(env)
 	if err := spec.Validate(); err != nil {
 		return sandbox.Spec{}, err

@@ -25,3 +25,6 @@ allow_merge = false
 allow_merge_commit = false
 allow_squash = true
 allow_rebase = false
+
+[sandbox]
+nix_develop = ".#default"

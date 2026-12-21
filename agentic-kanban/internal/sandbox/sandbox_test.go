@@ -882,3 +882,134 @@ func TestRemoveBunNodeModulesRejectsPlantedSymlinks(t *testing.T) {
 		}
 	})
 }
+
+func TestPrependToolPathPutsUserToolsFirst(t *testing.T) {
+	home := t.TempDir()
+	for _, rel := range []string{".local/bin", ".bun/bin"} {
+		if err := os.MkdirAll(filepath.Join(home, filepath.FromSlash(rel)), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	local := filepath.Join(home, ".local", "bin")
+	bun := filepath.Join(home, ".bun", "bin")
+	cargo := filepath.Join(home, ".cargo", "bin")
+	base := "/usr/bin:" + local
+	got := PrependToolPath(base, home)
+	want := strings.Join([]string{local, bun, "/usr/bin"}, ":")
+	if got != want {
+		t.Fatalf("PrependToolPath(%q) = %q, want %q", base, got, want)
+	}
+	if strings.Contains(got, cargo) {
+		t.Errorf("PrependToolPath included missing %q: %q", cargo, got)
+	}
+
+	// Existing order is kept, duplicates are dropped, and a missing home is a no-op.
+	if got := PrependToolPath(base, ""); got != base {
+		t.Errorf("PrependToolPath with empty home = %q, want %q", got, base)
+	}
+}
+
+func TestPrepareBunNodeModulesSeedsFromBoardCheckout(t *testing.T) {
+	ctx := context.Background()
+	home := t.TempDir()
+	files := map[string]string{
+		".gitignore":       "node_modules/\n",
+		"web/package.json": `{"dependencies":{"pkg":"1.0.0"}}`,
+		"web/bun.lock":     "lock-v1\n",
+	}
+	repo := newBunCacheRepo(t, files)
+	writeTestFile(t, filepath.Join(repo, "web/node_modules/pkg/package.json"), `{"name":"pkg"}`)
+	writeTestFile(t, filepath.Join(repo, "web/node_modules/pkg/bin/run.sh"), "#!/bin/sh\necho ok\n")
+	if err := os.Chmod(filepath.Join(repo, "web/node_modules/pkg/bin/run.sh"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("../pkg/bin/run.sh", filepath.Join(repo, "web/node_modules/pkg/bin-link")); err != nil {
+		t.Fatal(err)
+	}
+
+	wt := newBunCacheRepo(t, files)
+	if err := PrepareBunNodeModules(ctx, home, repo, wt); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(wt, "web", "node_modules")
+	target, err := os.Readlink(link)
+	if err != nil {
+		t.Fatalf("worktree node_modules not a symlink: %v", err)
+	}
+	if want := filepath.Join(BunNodeModulesStore(home, wt), "web", "node_modules"); target != want {
+		t.Fatalf("node_modules -> %q, want %q", target, want)
+	}
+	seededPkg := filepath.Join(link, "pkg", "package.json")
+	got, err := os.ReadFile(seededPkg)
+	if err != nil {
+		t.Fatalf("seeded package missing: %v", err)
+	}
+	if string(got) != `{"name":"pkg"}` {
+		t.Fatalf("seeded package = %q", got)
+	}
+	// The seed hardlinks the checkout's files when they share a filesystem.
+	srcInfo, err := os.Stat(filepath.Join(repo, "web/node_modules/pkg/package.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	dstInfo, err := os.Stat(seededPkg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !os.SameFile(srcInfo, dstInfo) {
+		t.Errorf("seeded package is not a hardlink to the checkout's installed file")
+	}
+	runInfo, err := os.Stat(filepath.Join(link, "pkg", "bin", "run.sh"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if runInfo.Mode().Perm()&0o111 == 0 {
+		t.Errorf("seeded executable mode = %v, want executable", runInfo.Mode())
+	}
+	binLink, err := os.Lstat(filepath.Join(link, "pkg", "bin-link"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if binLink.Mode()&os.ModeSymlink == 0 {
+		t.Errorf("seeded bin-link mode = %v, want symlink", binLink.Mode())
+	}
+	if got, err := os.Readlink(filepath.Join(link, "pkg", "bin-link")); err != nil || got != "../pkg/bin/run.sh" {
+		t.Errorf("seeded bin-link -> %q, err = %v", got, err)
+	}
+
+	// A worktree whose manifest or lockfile differs is left empty for its own
+	// bun install rather than seeded with stale packages.
+	changed := newBunCacheRepo(t, files)
+	if err := os.WriteFile(filepath.Join(changed, "web", "package.json"), []byte(`{"dependencies":{"pkg":"2.0.0"}}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := PrepareBunNodeModules(ctx, home, repo, changed); err != nil {
+		t.Fatal(err)
+	}
+	changedStore := filepath.Join(BunNodeModulesStore(home, changed), "web", "node_modules")
+	entries, err := os.ReadDir(changedStore)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 0 {
+		t.Errorf("changed manifest was seeded with %d entries", len(entries))
+	}
+
+	// A checkout whose node_modules is a symlink is not followed as a seed.
+	outside := t.TempDir()
+	writeTestFile(t, filepath.Join(outside, "secret.txt"), "do not copy")
+	symlinkRepo := newBunCacheRepo(t, files)
+	if err := os.MkdirAll(filepath.Join(symlinkRepo, "web"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, filepath.Join(symlinkRepo, "web", "node_modules")); err != nil {
+		t.Fatal(err)
+	}
+	symlinkWT := newBunCacheRepo(t, files)
+	if err := PrepareBunNodeModules(ctx, home, symlinkRepo, symlinkWT); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(symlinkWT, "web", "node_modules", "secret.txt")); !os.IsNotExist(err) {
+		t.Fatalf("seeded through symlinked checkout node_modules: %v", err)
+	}
+}

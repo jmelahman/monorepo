@@ -247,6 +247,7 @@ func (m *Manager) sandboxSpec(ctx context.Context, board *db.Board, sess *db.Ses
 		return sandbox.Spec{}, err
 	}
 	spec.Env = mergeEnv(env, system)
+	applySessionPath(spec.Env, home)
 	applyAgentsBinPath(spec.Env)
 	return spec, nil
 }
@@ -263,6 +264,20 @@ func prepareSharedCaches(ctx context.Context, home string, sessionID int64, hasR
 			log.Printf("session %d: prepare bun node_modules: %v", sessionID, err)
 		}
 	}
+}
+
+// applySessionPath puts the user tool directories (~/.local/bin, ~/.bun/bin,
+// ~/.cargo/bin) first on PATH, so a worker shell still finds kanban, bun and
+// cargo when the server itself runs with a minimal systemd PATH.
+func applySessionPath(env map[string]string, home string) {
+	if home == "" {
+		return
+	}
+	basePath, ok := env["PATH"]
+	if !ok {
+		basePath = os.Getenv("PATH")
+	}
+	env["PATH"] = sandbox.PrependToolPath(basePath, home)
 }
 
 // applyAgentsBinPath puts the configured pinned-agents bin directory first on

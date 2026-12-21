@@ -73,7 +73,32 @@
 
       devShells = forAllSystems (pkgs: {
         default = pkgs.mkShell {
-          packages = [ pkgs.go pkgs.bun ];
+          # The full worker toolchain: Go and Bun for the server/UI, Cargo and
+          # Rust with the native client's GTK/WebKit build inputs, and
+          # pkg-config so `cargo test` works in native/linux without a second
+          # `nix develop ./native/linux`.
+          nativeBuildInputs = with pkgs; [
+            go
+            bun
+            cargo
+            rustc
+            clippy
+            rustfmt
+            pkg-config
+          ];
+          buildInputs = with pkgs; [
+            gtk4
+            libadwaita
+            vte-gtk4
+            glib
+            pango
+            cairo
+            gdk-pixbuf
+            librsvg
+            graphene
+            ibm-plex
+            dejavu_fonts
+          ];
           # nixpkgs enables vendor mode globally, but this repository does not
           # check in a vendor directory. Unset it: the repo uses a go.work,
           # where -mod=mod is not accepted by the Go toolchain.

@@ -1,0 +1,65 @@
+# Worker toolchain
+
+A worker session starts in a fresh git worktree with the project's toolchain
+already on `PATH`. There is no setup step: run the checks below directly from
+the worktree.
+
+## What a fresh worktree has
+
+- **User tool directories on `PATH`.** Every session process (agent, shell,
+  task) gets `~/.local/bin`, `~/.bun/bin` and `~/.cargo/bin` ahead of the
+  server's `PATH`, even when the server itself runs under a minimal systemd
+  `PATH`. That is where `kanban`, a user-installed `bun` and rustup's `cargo`
+  live.
+- **The project devShell when configured.** If the project has a `flake.nix`
+  devShell, set `[sandbox] nix_develop` in [`.kanban.toml`](./configuration#sandbox)
+  (this repository's `.config/kanban/config.toml` sets
+  `nix_develop = ".#default"`). Each session process then runs as
+  `nix develop <ref> -c <command>`.
+- **Installed `node_modules`.** Each tracked `package.json`'s ignored
+  `node_modules` is linked to that worktree's store under
+  `~/.bun/install/kanban-node-modules/<worktree-hash>`. On session start the
+  store is seeded from the board checkout's installed `node_modules` with
+  hardlinks (recreating symlinks without following them) when the package's
+  `package.json` and lockfile match. Seeding takes well under a second, so
+  `bun test`, `bun x tsc --noEmit` and Vite work in a brand-new worktree
+  without running `bun install`.
+
+If a branch changes a `package.json` or lockfile, the store is left empty and
+you run `bun install --frozen-lockfile` in that package directory. That is
+fast: Bun hardlinks package files from the shared `~/.bun/install/cache`, so it
+does not download or copy packages already cached. Packages the checkout has
+never installed also need one `bun install --frozen-lockfile`.
+
+## Canonical checks
+
+Run from the project root inside the worktree:
+
+```sh
+# Go backend
+go test ./...
+# or just the packages you touched, e.g.
+go test ./internal/sandbox ./internal/session
+
+# Web frontend
+cd web
+bun test               # unit tests (bun run test:unit runs ./tests/unit)
+bun x tsc --noEmit     # types (bun run typecheck is equivalent)
+bun run lint
+bun run format:check
+
+# Native Linux client (the root devShell includes cargo, rustc, pkg-config and
+# the GTK/libadwaita/VTE build inputs, so no second nix develop is needed)
+cd native/linux
+cargo test
+```
+
+Outside a worker session, run the native checks explicitly in its shell:
+
+```sh
+nix develop ./native/linux -c cargo test
+```
+
+For Playwright E2E on NixOS, set `KANBAN_E2E_CHROMIUM` to the nixpkgs
+`chromium` binary; the bundled headless shell cannot run there. See
+`web/tests/e2e/README.md` for E2E ports and fixture setup.

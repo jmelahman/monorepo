@@ -41,6 +41,7 @@ export default defineConfig({
             { text: 'Install', link: '/guide/install' },
             { text: 'Quickstart', link: '/guide/quickstart' },
             { text: 'Configuration', link: '/guide/configuration' },
+            { text: 'Worker toolchain', link: '/guide/workers' },
             { text: 'Overview', link: '/guide/overview' },
             { text: 'Creating and archiving tickets', link: '/guide/studio-tickets' },
             { text: 'Progress', link: '/guide/progress' },

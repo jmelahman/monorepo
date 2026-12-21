@@ -3,6 +3,28 @@
 A Go backend (repo root) plus a React/Vite frontend (`web/`). Run commands
 below translate `.vscode/tasks.json` (the source of truth) for shell use.
 
+## Worker toolchain
+
+Worker sessions get their toolchain without setup: the server puts
+`~/.local/bin`, `~/.bun/bin` and `~/.cargo/bin` first on their `PATH`, seeds
+each worktree's ignored `node_modules` from the board checkout's installed copy
+(hardlinked when `package.json` and the lockfile match; only a changed lockfile
+or an uninstalled package needs a cached `bun install --frozen-lockfile`), and
+this repo's `.config/kanban/config.toml` sets `nix_develop = ".#default"`, whose
+devShell provides Go, Bun, Cargo/Rust, pkg-config and the native GTK inputs.
+Canonical checks from the project root, all working in a fresh worktree:
+
+```bash
+go test ./...                                   # or touched packages
+cd web && bun test                              # unit tests
+cd web && bun x tsc --noEmit                    # types
+cd web && bun run lint && bun run format:check
+cd native/linux && cargo test                   # root devShell has GTK/pkg-config
+```
+
+Outside a session, native checks run as `nix develop ./native/linux -c cargo test`.
+See [docs/guide/workers.md](docs/guide/workers.md).
+
 ## Running the app
 
 Both processes are long-running. Start them with `run_in_background: true`,
