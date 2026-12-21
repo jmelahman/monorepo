@@ -108,12 +108,13 @@ Ticket responses (`/state` and single-ticket reads) may include a `progress` obj
 | `worker.idle_seconds` | integer | Seconds since the last observed activity when no output timestamp is available. |
 | `worker.limited_until` | integer | Unix seconds when the harness's current usage limit resets; present only while the harness is capped. |
 | `wait` | object | What the ticket is waiting on while it sits in Doing or Review, derived from server state. |
-| `wait.kind` | string | One of `worker-running`, `auto-review`, `worker-fixing`, `waiting-input`, `waiting-permission`, `landing-blocked`, `waiting-director`, `stale`. |
+| `wait.kind` | string | One of `worker-running`, `worker-idle`, `limited`, `auto-review`, `worker-fixing`, `waiting-input`, `waiting-permission`, `landing-blocked`, `waiting-director`, `stale`. |
 | `wait.since` | integer | Unix seconds when the current wait began, when known (open question, worker start). |
+| `wait.until` | integer | Unix seconds when a usage limit resets when `wait.kind` is `limited`. |
 | `wait.round` | integer | Live auto-review round when `wait.kind` is `auto-review`. |
 | `wait.reason` | string | Short refusal detail when `wait.kind` is `landing-blocked`, such as `needs director review` or `branch missing`. |
 
-These fields drive the compact progress chip on web and native board cards and ticket headers. The chip shows one waiting phrase from `wait` (for example `worker running 12 min`, `auto-review round 2 running`, `worker fixing review findings`, `waiting for input`, `waiting for director review`, `landing blocked: needs director review`, or `no session — stale`) and puts Doing time, review round, worker state, harness/model, start and last-activity times, and rate-limit reset in its tooltip. Timestamps are epoch seconds and clients format elapsed and local clock times locally.
+These fields drive the compact progress chip on web and native board cards and ticket headers. The chip shows one waiting phrase from `wait` (for example `worker running 12 min`, `worker idle`, `limited until 22:05`, `auto-review round 2 running`, `worker fixing review findings`, `waiting for input`, `waiting for director review`, `landing blocked: needs director review`, or `no session — stale` only when no live worker session exists) and puts Doing time, review round, worker state, harness/model, start and last-activity times, and rate-limit reset in its tooltip. Timestamps are epoch seconds and clients format elapsed and local clock times locally.
 
 ### `POST /api/boards`
 

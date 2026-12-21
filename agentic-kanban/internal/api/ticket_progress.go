@@ -12,6 +12,13 @@ import (
 	"github.com/jmelahman/kanban/internal/usage"
 )
 
+type ticketFileProgress struct {
+	doingAt     time.Time
+	reviewRound int
+	waiting     bool
+	waitingAt   time.Time
+}
+
 // decorateTicketProgress fills t.Progress for a single ticket response, such
 // as a ticket_updated or ticket_moved SSE payload, using the same derivation
 // as the board state response.
@@ -85,37 +92,44 @@ func (h *handlers) decorateTicketsWithProgress(
 	workers := h.buildWorkerProgress(ctx, b, active, time.Now().UTC())
 
 	root := filesync.Root(b)
-	var st *columnSortState
-	h.columnSortCache.mu.Lock()
-	defer h.columnSortCache.mu.Unlock()
+	var (
+		need         []string
+		fileProgress []ticketFileProgress
+	)
+	fileProgress = make([]ticketFileProgress, len(tickets))
 	if root != "" {
-		if s, err := h.columnSortCache.stateLocked(root); err == nil {
-			st = s
+		h.columnSortCache.mu.Lock()
+		if st, err := h.columnSortCache.stateLocked(root); err == nil {
+			need = append(need, st.board.Limits().ReviewRequiredFor...)
+			for i := range tickets {
+				fileProgress[i].doingAt, fileProgress[i].reviewRound, fileProgress[i].waiting, fileProgress[i].waitingAt =
+					h.columnSortCache.ticketProgressLocked(st, tickets[i].Slug)
+			}
 		}
+		h.columnSortCache.mu.Unlock()
 	}
 	// Landing refusal for guarded harnesses is only computed for Review
 	// tickets when a harness is guarded, keeping the hot /state path free of
-	// extra git lookups for ordinary boards. The board's freshly loaded file
-	// state already carries review_required_for, so no extra SQL/file open is
-	// needed on the hot path.
+	// extra git lookups for ordinary boards. Do it outside columnSortCache.mu:
+	// sessionBranchHead runs git and landingBlockedReason opens board files,
+	// which must not block card sorting or progress decoration for other
+	// boards.
 	var blockedFor map[int64]string
-	if hasReview && st != nil {
-		if need := st.board.Limits().ReviewRequiredFor; len(need) > 0 {
-			for i := range tickets {
-				t := &tickets[i]
-				if !reviewCols[t.ColumnID] {
-					continue
+	if hasReview && len(need) > 0 {
+		for i := range tickets {
+			t := &tickets[i]
+			if !reviewCols[t.ColumnID] {
+				continue
+			}
+			sess := byTicket[t.ID]
+			if sess == nil {
+				continue
+			}
+			if reason := h.landingBlockedReason(ctx, b, t.Slug, sess, need); reason != "" {
+				if blockedFor == nil {
+					blockedFor = map[int64]string{}
 				}
-				sess := byTicket[t.ID]
-				if sess == nil {
-					continue
-				}
-				if reason := h.landingBlockedReason(ctx, b, t.Slug, sess, need); reason != "" {
-					if blockedFor == nil {
-						blockedFor = map[int64]string{}
-					}
-					blockedFor[t.ID] = reason
-				}
+				blockedFor[t.ID] = reason
 			}
 		}
 	}
@@ -128,15 +142,12 @@ func (h *handlers) decorateTicketsWithProgress(
 	for i := range tickets {
 		t := &tickets[i]
 		prog := &progs[i]
-		var doingAt, waitingAt time.Time
-		var waiting bool
-		if st != nil {
-			doingAt, prog.ReviewRound, waiting, waitingAt = h.columnSortCache.ticketProgressLocked(st, t.Slug)
-		}
+		fp := fileProgress[i]
+		prog.ReviewRound = fp.reviewRound
 		inDoing := doingCols[t.ColumnID]
 		inReview := reviewCols[t.ColumnID]
-		if !doingAt.IsZero() && inDoing {
-			prog.DoingSince = doingAt.Unix()
+		if !fp.doingAt.IsZero() && inDoing {
+			prog.DoingSince = fp.doingAt.Unix()
 		}
 		var review *autoReviewSnapshot
 		if sess := byTicket[t.ID]; sess != nil {
@@ -147,7 +158,7 @@ func (h *handlers) decorateTicketsWithProgress(
 			}
 		}
 		prog.Worker = workers[t.ID]
-		if deriveTicketWait(inDoing, inReview, doingAt, waiting, waitingAt, prog.ReviewRound, review, prog.Worker, blockedFor[t.ID], &waits[i]) {
+		if deriveTicketWait(inDoing, inReview, fp.doingAt, fp.waiting, fp.waitingAt, prog.ReviewRound, review, prog.Worker, blockedFor[t.ID], &waits[i]) {
 			prog.Wait = &waits[i]
 		}
 		if prog.DoingSince != 0 || prog.ReviewRound != 0 || prog.Worker != nil || prog.Wait != nil {
@@ -195,6 +206,10 @@ func deriveTicketWait(
 	if worker != nil {
 		activity := strings.TrimSpace(worker.Activity)
 		status := strings.TrimSpace(worker.Status)
+		if worker.LimitedUntil > 0 {
+			*out = db.TicketWait{Kind: "limited", Until: worker.LimitedUntil}
+			return true
+		}
 		if activity == "waiting-for-input" {
 			*out = db.TicketWait{Kind: "waiting-input"}
 			return true
@@ -222,6 +237,10 @@ func deriveTicketWait(
 			return true
 		}
 		*out = db.TicketWait{Kind: "waiting-director"}
+		return true
+	}
+	if worker != nil {
+		*out = db.TicketWait{Kind: "worker-idle"}
 		return true
 	}
 	*out = db.TicketWait{Kind: "stale"}
@@ -304,6 +323,26 @@ func (h *handlers) buildWorkerProgress(
 // publishTicketProgressWithRounds instead.
 func (h *handlers) publishTicketProgress(ctx context.Context, ticketID int64) {
 	h.publishTicketProgressWithRounds(ctx, ticketID, h.liveAutoReviewSnapshots())
+}
+
+// ticketProgressUpdate is a deferred ticket_updated publication captured
+// while activityMu is held. Callers publish it after releasing activityMu so
+// decoration can read live session/review state without lock re-entry.
+type ticketProgressUpdate struct {
+	ticketID    int64
+	liveReviews map[int64]autoReviewSnapshot
+	hasSnapshot bool
+}
+
+func (h *handlers) publishTicketProgressUpdate(ctx context.Context, u ticketProgressUpdate) {
+	if u.ticketID <= 0 {
+		return
+	}
+	if u.hasSnapshot {
+		h.publishTicketProgressWithRounds(ctx, u.ticketID, u.liveReviews)
+		return
+	}
+	h.publishTicketProgress(ctx, u.ticketID)
 }
 
 func (h *handlers) publishTicketProgressWithRounds(ctx context.Context, ticketID int64, liveReviews map[int64]autoReviewSnapshot) {

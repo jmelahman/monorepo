@@ -15,6 +15,7 @@ import (
 
 	"github.com/jmelahman/kanban/internal/board"
 	"github.com/jmelahman/kanban/internal/db"
+	"github.com/jmelahman/kanban/internal/hooks"
 )
 
 func TestTicketProgressInBoardState(t *testing.T) {
@@ -289,6 +290,16 @@ func TestTicketWaitStates(t *testing.T) {
 	stale := seed("stale", "Doing", nil)
 	_ = stale
 
+	idle := seed("worker-idle", "Doing", nil)
+	sessFor(idle, db.SessionStatusIdle, "codex", "", started)
+
+	limited := seed("limited", "Doing", nil)
+	sessFor(limited, db.SessionStatusWorking, "claude", "", started)
+	limitedReset := now.Add(time.Hour).Truncate(time.Second)
+	if err := store.SetHarnessLimit(ctx, "claude", limitedReset); err != nil {
+		t.Fatal(err)
+	}
+
 	perm := seed("waiting-permission", "Doing", nil)
 	sessFor(perm, db.SessionStatusAwaitingPerm, "codex", "", started)
 
@@ -317,6 +328,7 @@ func TestTicketWaitStates(t *testing.T) {
 			autoSess.ID: {round: 2, active: &autoReviewRun{sessionID: autoSess.ID}},
 		},
 	}
+	h.quotas.now = func() time.Time { return now }
 	req := httptest.NewRequest(http.MethodGet, fmt.Sprintf("/api/boards/%d/state", b.ID), nil)
 	req.SetPathValue("id", strconv.FormatInt(b.ID, 10))
 	rec := httptest.NewRecorder()
@@ -357,6 +369,12 @@ func TestTicketWaitStates(t *testing.T) {
 		}
 	})
 	check("stale", "stale", nil)
+	check("worker-idle", "worker-idle", nil)
+	check("limited", "limited", func(w *db.TicketWait) {
+		if w.Until != limitedReset.Unix() {
+			t.Errorf("limited until = %d, want %d", w.Until, limitedReset.Unix())
+		}
+	})
 	check("waiting-permission", "waiting-permission", nil)
 	check("auto-review", "auto-review", func(w *db.TicketWait) {
 		if w.Round != 2 {
@@ -370,6 +388,101 @@ func TestTicketWaitStates(t *testing.T) {
 		}
 	})
 	check("landing-reviewed", "waiting-director", nil)
+}
+
+func TestTicketProgressPublishesOutsideActivityLock(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	store, err := db.Open(filepath.Join(t.TempDir(), "kanban.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	ctx := t.Context()
+
+	repo := t.TempDir()
+	b := &db.Board{Name: "Publish", Slug: "publish", RepoPath: repo, BaseBranch: "main"}
+	if err := store.CreateBoard(ctx, b); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := board.Init(repo, board.Board{
+		Name:    "Publish",
+		Columns: []string{"Doing", "Review", "Done"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	fs, err := board.Open(repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cols, err := store.ListColumns(ctx, b.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ft, err := fs.Create(board.Ticket{Title: "Publish progress", Column: "Doing"}, "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	tk := &db.Ticket{BoardID: b.ID, ColumnID: cols[0].ID, Title: ft.Title, Slug: ft.Slug}
+	if err := store.CreateTicket(ctx, tk); err != nil {
+		t.Fatal(err)
+	}
+	started := time.Now().Add(-time.Minute).Unix()
+	sess := &db.Session{TicketID: tk.ID, Status: db.SessionStatusStarting, StartedAt: &started, Harness: "codex"}
+	if err := store.UpsertSession(ctx, sess); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.UpdateSessionHarness(ctx, sess.ID, "codex"); err != nil {
+		t.Fatal(err)
+	}
+
+	bus := NewEventBus()
+	h := &handlers{
+		store:       store,
+		bus:         bus,
+		hooks:       hooks.NewRunner(store),
+		push:        nil,
+		autoReviews: map[int64]*autoReviewState{},
+	}
+	var (
+		lockedDuringPublish bool
+		sawTicketUpdate     bool
+	)
+	bus.OnEvent(func(_ int64, typ string, _ any) {
+		if typ != "ticket_updated" {
+			return
+		}
+		sawTicketUpdate = true
+		if !h.activityMu.TryLock() {
+			lockedDuringPublish = true
+			return
+		}
+		h.activityMu.Unlock()
+	})
+
+	if code, err := h.applySessionActivity(ctx, sess.ID, sessionActivityReq{State: "working"}); err != nil || code != http.StatusOK {
+		t.Fatalf("applySessionActivity = %d, %v", code, err)
+	}
+	if !sawTicketUpdate {
+		t.Fatal("session activity did not publish ticket_updated")
+	}
+	if lockedDuringPublish {
+		t.Error("ticket_updated was published while activityMu was held")
+	}
+
+	sawTicketUpdate = false
+	run := &autoReviewRun{sessionID: sess.ID, ticketID: tk.ID, boardID: b.ID, slug: tk.Slug, round: 1}
+	h.autoReviews[sess.ID] = &autoReviewState{round: 1, active: run}
+	h.finishAutoReview(run, autoReviewOutcome{
+		feedSummary:   "LGTM",
+		noticeState:   "finished (auto-review LGTM)",
+		noticeSummary: "LGTM",
+	})
+	if !sawTicketUpdate {
+		t.Fatal("auto-review completion did not publish ticket_updated")
+	}
+	if lockedDuringPublish {
+		t.Error("auto-review completion published ticket_updated while activityMu was held")
+	}
 }
 
 func runGitIn(t *testing.T, dir string, args ...string) string {

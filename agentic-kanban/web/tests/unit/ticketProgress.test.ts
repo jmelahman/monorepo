@@ -132,6 +132,8 @@ describe("ticketProgressChip", () => {
     const cases = [
       [{ kind: "auto-review", round: 2 }, "auto-review round 2 running", "reviewing"],
       [{ kind: "worker-fixing" }, "worker fixing review findings", "working"],
+      [{ kind: "worker-idle" }, "worker idle", "idle"],
+      [{ kind: "limited", until: 4_000 }, `limited until ${formatClockTime(4_000)}`, "waiting"],
       [{ kind: "waiting-input" }, "waiting for input", "waiting"],
       [{ kind: "waiting-permission" }, "waiting for permission", "waiting"],
       [
@@ -150,6 +152,13 @@ describe("ticketProgressChip", () => {
     }
     const noSince = ticketProgressChip({ wait: { kind: "worker-running" } }, 2_000);
     expect(noSince?.text).toBe("worker running");
+    expect(
+      ticketProgressChip(
+        { wait: { kind: "limited", until: 4_000 }, worker: { session_id: 1, status: "working" } },
+        2_000,
+      )?.text,
+    ).toBe(`limited until ${formatClockTime(4_000)}`);
+    expect(ticketProgressChip({ wait: { kind: "limited" } }, 2_000)?.text).toBe("limited");
   });
 
   test("formats legacy progress without a waiting phrase", () => {

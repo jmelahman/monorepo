@@ -63,25 +63,32 @@ var errSessionActivityState = errors.New("state must be working, finished, or wa
 // returns the HTTP status code that fits the error.
 func (h *handlers) applySessionActivity(ctx context.Context, id int64, req sessionActivityReq) (int, error) {
 	h.activityMu.Lock()
-	defer h.activityMu.Unlock()
-	return h.applySessionActivityLocked(ctx, id, req)
+	ticketID, code, err := h.applySessionActivityLocked(ctx, id, req)
+	h.activityMu.Unlock()
+	if code == http.StatusOK && err == nil && ticketID > 0 {
+		h.publishTicketProgress(ctx, ticketID)
+	}
+	return code, err
 }
 
-func (h *handlers) applySessionActivityLocked(ctx context.Context, id int64, req sessionActivityReq) (int, error) {
+// applySessionActivityLocked applies an activity report. Caller holds
+// activityMu. It returns the ticket whose progress must be republished once
+// the lock is released, plus the HTTP status and error.
+func (h *handlers) applySessionActivityLocked(ctx context.Context, id int64, req sessionActivityReq) (int64, int, error) {
 	switch req.State {
 	case "working", "finished", "waiting":
 	default:
-		return http.StatusBadRequest, errSessionActivityState
+		return 0, http.StatusBadRequest, errSessionActivityState
 	}
 
 	sess, err := h.store.GetSession(ctx, id)
 	if err != nil {
-		return http.StatusNotFound, err
+		return 0, http.StatusNotFound, err
 	}
 	if sess.Status == db.SessionStatusStopped || sess.Status == db.SessionStatusError {
 		// A late hook must not resurrect a session whose sandbox is gone,
 		// nor emit finished/waiting events or notifications for it.
-		return http.StatusOK, nil
+		return 0, http.StatusOK, nil
 	}
 	// See REGRESSIONS.md: "agy's Stop hook fires while background tasks still run"
 	// See REGRESSIONS.md: "OpenCode can report finished during a spinner redraw"
@@ -114,9 +121,9 @@ func (h *handlers) applySessionActivityLocked(ctx context.Context, id int64, req
 
 	if err := h.store.UpdateSessionStatus(ctx, id, dbStatus); err != nil {
 		if errors.Is(err, db.ErrSessionInactive) {
-			return http.StatusOK, nil
+			return 0, http.StatusOK, nil
 		}
-		return http.StatusInternalServerError, err
+		return 0, http.StatusInternalServerError, err
 	}
 	// Any explicit activity report supersedes a pending deferred finish or
 	// waiting verification; a deferred report installs a fresh one below.
@@ -174,8 +181,9 @@ func (h *handlers) applySessionActivityLocked(ctx context.Context, id int64, req
 		})
 	}
 	h.publishSessionUpdated(ctx, sess.ID)
+	var ticketID int64
 	if ticket != nil {
-		h.publishTicketProgress(ctx, ticket.ID)
+		ticketID = ticket.ID
 	}
 
 	h.fireSessionActivity(ctx, sess, ticket, req, eventKind, hookEvent, summary, suppressFinished)
@@ -185,7 +193,7 @@ func (h *handlers) applySessionActivityLocked(ctx context.Context, id int64, req
 	if autoRun != nil {
 		go h.runAutoReview(autoRun)
 	}
-	return http.StatusOK, nil
+	return ticketID, http.StatusOK, nil
 }
 
 // fireSessionActivity fires the board hook and queues the director notice for
@@ -459,13 +467,17 @@ func (h *handlers) watchDeferredFinish(ctx context.Context, sessionID int64, d *
 			h.activityMu.Unlock()
 			return
 		}
-		_, err = h.applySessionActivityLocked(context.Background(), sessionID, sessionActivityReq{
+		var ticketID int64
+		ticketID, _, err = h.applySessionActivityLocked(context.Background(), sessionID, sessionActivityReq{
 			State:   "finished",
 			Summary: d.summary,
 		})
 		h.activityMu.Unlock()
 		if err != nil {
 			log.Printf("session %d: apply deferred finish: %v", sessionID, err)
+		}
+		if ticketID > 0 {
+			h.publishTicketProgress(context.Background(), ticketID)
 		}
 		return
 	}

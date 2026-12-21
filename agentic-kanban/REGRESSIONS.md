@@ -368,17 +368,26 @@ is internal and kept out of the published `docs/` site.
   keeps the last known progress for a progress-less payload and refetches
   board state as a fallback.
 - Decoration takes a pre-snapshotted live-review map (round plus active and
-  awaiting-fix flags); it must not re-lock `reviewMu`, because auto-review
-  outcome/send-back publication runs while `activityMu` is held and can sit on
-  a locked path. Snapshot inside the existing `reviewMu` section
+  awaiting-fix flags); it must not re-lock `reviewMu`. Activity reports and
+  auto-review outcome/send-back publish `ticket_updated` only after releasing
+  `activityMu` (locked helpers return a deferred publication), because
+  decoration reads live activity/review state and running it under the lock
+  risks re-entry. Snapshot inside the existing `reviewMu` section
   (`liveAutoReviewSnapshotsLocked`) or before decorating from non-locked
   handlers (`publishTicketProgress`).
-- The `wait` phrase is derived too: Doing with no live working/reviewing
-  worker is `stale`, Review with no active work is `waiting-director` unless a
-  guarded harness needs a director review for the branch head. Keep the
-  landing-blocked check gated on `review_required_for` and read-only so `/state`
-  does not spawn git lookups on ordinary boards or mutate branches while
-  rendering chips.
+- The `wait` phrase is derived too: a live capped worker is `limited`, a live
+  idle worker in Doing is `worker-idle` (Review still shows
+  `waiting-director`/`landing-blocked`), and `stale` means there is no live
+  worker session at all. Review with no active work is `waiting-director`
+  unless a guarded harness needs a director review for the branch head. Keep
+  the landing-blocked check gated on `review_required_for` and read-only so
+  `/state` does not spawn git lookups on ordinary boards or mutate branches
+  while rendering chips.
+- Never call `landingBlockedReason` while holding `columnSortCache.mu`: it runs
+  git (`sessionBranchHead`) and opens board files, which would stall sorting
+  and progress decoration for every board. Gather review-column safety state
+  from the cache under a short lock, derive blocked reasons outside it (or cache
+  per head), then assemble progress.
 
 ### Hot session polls must not redo per-row work
 

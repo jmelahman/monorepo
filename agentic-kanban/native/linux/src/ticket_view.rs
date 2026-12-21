@@ -98,6 +98,17 @@ fn wait_phrase(wait: &TicketWait, worker: Option<&TicketWorkerProgress>, now: i6
                 None => "worker running".into(),
             }
         }
+        "worker-idle" => "worker idle".into(),
+        "limited" => {
+            let until = wait
+                .until
+                .filter(|&t| t > now)
+                .or_else(|| worker.and_then(|w| w.limited_until).filter(|&t| t > now));
+            match until {
+                Some(until) => format!("limited until {}", format_clock_time(until)),
+                None => "limited".into(),
+            }
+        }
         "auto-review" => match wait.round.filter(|&r| r > 0) {
             Some(round) => format!("auto-review round {round} running"),
             None => "auto-review running".into(),
@@ -123,8 +134,8 @@ fn wait_tone(kind: &str) -> &'static str {
     match kind.trim() {
         "worker-running" | "worker-fixing" => "working",
         "auto-review" => "reviewing",
-        "waiting-input" | "waiting-permission" | "landing-blocked" => "waiting",
-        "stale" => "idle",
+        "waiting-input" | "waiting-permission" | "landing-blocked" | "limited" => "waiting",
+        "worker-idle" | "stale" => "idle",
         _ => "neutral",
     }
 }
@@ -1260,44 +1271,54 @@ Binary files a/bin.png and b/bin.png differ
     fn progress_chip_formats_all_wait_kinds() {
         use crate::api::{TicketProgress, TicketWait};
 
-        let cases: [(&str, &str, &str, &str); 7] = [
+        let limited_until = 2_000 + 44 * 60;
+        let limited_text = format!("limited until {}", format_clock_time(limited_until));
+        let cases: [(&str, &str, &str, &str, Option<i64>); 9] = [
             (
                 "auto-review",
                 "auto-review round 2 running",
                 "reviewing",
                 "",
+                None,
             ),
             (
                 "worker-fixing",
                 "worker fixing review findings",
                 "working",
                 "",
+                None,
             ),
-            ("waiting-input", "waiting for input", "waiting", ""),
+            ("worker-idle", "worker idle", "idle", "", None),
+            ("limited", &limited_text, "waiting", "", Some(limited_until)),
+            ("waiting-input", "waiting for input", "waiting", "", None),
             (
                 "waiting-permission",
                 "waiting for permission",
                 "waiting",
                 "",
+                None,
             ),
             (
                 "landing-blocked",
                 "landing blocked: needs director review",
                 "waiting",
                 "needs director review",
+                None,
             ),
             (
                 "waiting-director",
                 "waiting for director review",
                 "neutral",
                 "",
+                None,
             ),
-            ("stale", "no session \u{2014} stale", "idle", ""),
+            ("stale", "no session \u{2014} stale", "idle", "", None),
         ];
-        for (kind, text, tone, reason) in cases {
+        for (kind, text, tone, reason, until) in cases {
             let wait = TicketWait {
                 kind: kind.into(),
                 round: (kind == "auto-review").then_some(2),
+                until,
                 reason: reason.into(),
                 ..Default::default()
             };
@@ -1322,6 +1343,36 @@ Binary files a/bin.png and b/bin.png differ
                 .unwrap()
                 .text,
             "worker running"
+        );
+        let limited_worker = TicketProgress {
+            wait: Some(TicketWait {
+                kind: "limited".into(),
+                ..Default::default()
+            }),
+            worker: Some(TicketWorkerProgress {
+                limited_until: Some(4_000),
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        assert_eq!(
+            ticket_progress_chip(Some(&limited_worker), None, 2_000)
+                .unwrap()
+                .text,
+            format!("limited until {}", format_clock_time(4_000))
+        );
+        let limited_unknown = TicketProgress {
+            wait: Some(TicketWait {
+                kind: "limited".into(),
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        assert_eq!(
+            ticket_progress_chip(Some(&limited_unknown), None, 2_000)
+                .unwrap()
+                .text,
+            "limited"
         );
     }
 }

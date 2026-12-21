@@ -66,6 +66,8 @@ pub struct TicketWait {
     #[serde(default)]
     pub since: Option<i64>,
     #[serde(default)]
+    pub until: Option<i64>,
+    #[serde(default)]
     pub round: Option<i64>,
     #[serde(default)]
     pub reason: String,

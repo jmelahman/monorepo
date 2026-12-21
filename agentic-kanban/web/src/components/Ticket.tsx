@@ -139,6 +139,12 @@ function ticketWaitPhrase(
       const since = wait.since || worker?.started_at;
       return since ? `worker running ${formatDurationSecs(nowSecs - since)}` : "worker running";
     }
+    case "worker-idle":
+      return "worker idle";
+    case "limited": {
+      const until = wait.until || worker?.limited_until;
+      return until && until > nowSecs ? `limited until ${formatClockTime(until)}` : "limited";
+    }
     case "auto-review":
       return wait.round ? `auto-review round ${wait.round} running` : "auto-review running";
     case "worker-fixing":
@@ -168,7 +174,9 @@ function ticketWaitTone(wait: NonNullable<TicketProgress["wait"]>): TicketProgre
     case "waiting-input":
     case "waiting-permission":
     case "landing-blocked":
+    case "limited":
       return "waiting";
+    case "worker-idle":
     case "stale":
       return "idle";
     default:

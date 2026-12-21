@@ -374,17 +374,23 @@ func (h *handlers) runAutoReview(run *autoReviewRun) {
 // finish.
 func (h *handlers) autoReviewSendBack(run *autoReviewRun, output string) {
 	h.activityMu.Lock()
-	defer h.activityMu.Unlock()
+	pub := h.autoReviewSendBackLocked(run, output)
+	h.activityMu.Unlock()
+	h.publishTicketProgressUpdate(context.Background(), pub)
+}
+
+// autoReviewSendBackLocked feeds findings back and returns the progress
+// publication to emit after activityMu is released. Caller holds activityMu.
+func (h *handlers) autoReviewSendBackLocked(run *autoReviewRun, output string) ticketProgressUpdate {
 	if !h.autoReviewActive(run) {
 		if run.cancel != nil {
 			run.cancel()
 		}
-		return
+		return ticketProgressUpdate{}
 	}
 	text := autoReviewSendBackText(run.round, output)
 	if err := h.sessions.SendAgent(run.sessionID, text); err != nil {
-		h.finishAutoReviewLocked(run, autoReviewErrorOutcome(run, fmt.Sprintf("could not send findings back to worker: %v", err)))
-		return
+		return h.finishAutoReviewLocked(run, autoReviewErrorOutcome(run, fmt.Sprintf("could not send findings back to worker: %v", err)))
 	}
 	h.reviewMu.Lock()
 	if st := h.autoReviews[run.sessionID]; st != nil && st.active == run {
@@ -401,7 +407,7 @@ func (h *handlers) autoReviewSendBack(run *autoReviewRun, output string) {
 	// See REGRESSIONS.md: "Auto-review send-backs count as rounds"
 	h.addAutoReviewNote(ctx, run, autoReviewChangesOutcome(run, output).noteText)
 	h.publishSessionUpdated(ctx, run.sessionID)
-	h.publishTicketProgressWithRounds(ctx, run.ticketID, liveRounds)
+	return ticketProgressUpdate{ticketID: run.ticketID, liveReviews: liveRounds, hasSnapshot: true}
 }
 
 // autoReviewSendBackText is the message typed into the worker session for

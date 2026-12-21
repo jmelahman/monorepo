@@ -15,6 +15,8 @@ export type TicketWorkerProgress = {
 export type TicketWait = {
   kind:
     | "worker-running"
+    | "worker-idle"
+    | "limited"
     | "auto-review"
     | "worker-fixing"
     | "waiting-input"
@@ -23,6 +25,7 @@ export type TicketWait = {
     | "waiting-director"
     | "stale";
   since?: number;
+  until?: number;
   round?: number;
   reason?: string;
 };

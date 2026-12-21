@@ -100,16 +100,19 @@ func autoReviewErrorOutcome(run *autoReviewRun, msg string) autoReviewOutcome {
 // the director once. It is a no-op if the run was cancelled meanwhile.
 func (h *handlers) finishAutoReview(run *autoReviewRun, out autoReviewOutcome) {
 	h.activityMu.Lock()
-	defer h.activityMu.Unlock()
-	h.finishAutoReviewLocked(run, out)
+	pub := h.finishAutoReviewLocked(run, out)
+	h.activityMu.Unlock()
+	h.publishTicketProgressUpdate(context.Background(), pub)
 }
 
-func (h *handlers) finishAutoReviewLocked(run *autoReviewRun, out autoReviewOutcome) {
+// finishAutoReviewLocked records the outcome and returns the progress
+// publication to emit after activityMu is released. Caller holds activityMu.
+func (h *handlers) finishAutoReviewLocked(run *autoReviewRun, out autoReviewOutcome) ticketProgressUpdate {
 	h.reviewMu.Lock()
 	st := h.autoReviews[run.sessionID]
 	if st == nil || st.active != run {
 		h.reviewMu.Unlock()
-		return
+		return ticketProgressUpdate{}
 	}
 	st.active = nil
 	st.awaitingFix = false
@@ -137,7 +140,6 @@ func (h *handlers) finishAutoReviewLocked(run *autoReviewRun, out autoReviewOutc
 		Summary:   out.feedSummary,
 	})
 	h.publishSessionUpdated(ctx, run.sessionID)
-	h.publishTicketProgressWithRounds(ctx, run.ticketID, liveRounds)
 	boardID := run.boardID
 	h.hooks.Fire(&boardID, hooks.EventSessionFinished, map[string]string{
 		"session_id": strconv.FormatInt(run.sessionID, 10),
@@ -152,6 +154,7 @@ func (h *handlers) finishAutoReviewLocked(run *autoReviewRun, out autoReviewOutc
 		State:     out.noticeState,
 		Summary:   out.noticeSummary,
 	})
+	return ticketProgressUpdate{ticketID: run.ticketID, liveReviews: liveRounds, hasSnapshot: true}
 }
 
 // addAutoReviewNote records the outcome on the ticket's board file, where

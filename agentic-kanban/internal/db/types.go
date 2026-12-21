@@ -85,12 +85,15 @@ type TicketProgress struct {
 }
 
 // TicketWait is the one-phrase waiting state for a ticket in Doing or Review.
-// Kind is one of: worker-running, auto-review, worker-fixing, waiting-input,
-// waiting-permission, landing-blocked, waiting-director, stale.
+// Kind is one of: worker-running, worker-idle, limited, auto-review,
+// worker-fixing, waiting-input, waiting-permission, landing-blocked,
+// waiting-director, stale.
 type TicketWait struct {
 	Kind string `json:"kind"`
 	// Since is when the current wait began (Unix seconds), when known.
 	Since int64 `json:"since,omitempty"`
+	// Until is when a usage limit resets (Unix seconds) for Kind "limited".
+	Until int64 `json:"until,omitempty"`
 	// Round is the live auto-review round for Kind "auto-review".
 	Round int `json:"round,omitempty"`
 	// Reason is the short refusal detail for Kind "landing-blocked".
