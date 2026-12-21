@@ -67,11 +67,13 @@ func scanBoard(sc scanner) (*Board, error) {
 type boardSessionScan struct {
 	session                                                                   Session
 	prState, prURL, prTitle, claudeSessionID, harness, model, workspaceFolder sql.NullString
+	// exitCode is a Scanner: scanning into *int would allocate per row.
+	exitCode sql.NullInt64
 }
 
 func (s *boardSessionScan) destinations() []any {
 	d := &s.session
-	return []any{&d.ID, &d.TicketID, &d.WorktreePath, &d.BranchName, &d.ContainerID, &d.ContainerName, &d.Status, &d.StartedAt, &d.StoppedAt, &s.prState, &d.PRNumber, &s.prURL, &s.prTitle, &s.claudeSessionID, &s.harness, &s.model, &s.workspaceFolder, &d.WorktreeCleanedAt, &d.AgentExitCode}
+	return []any{&d.ID, &d.TicketID, &d.WorktreePath, &d.BranchName, &d.ContainerID, &d.ContainerName, &d.Status, &d.StartedAt, &d.StoppedAt, &s.prState, &d.PRNumber, &s.prURL, &s.prTitle, &s.claudeSessionID, &s.harness, &s.model, &s.workspaceFolder, &d.WorktreeCleanedAt, &s.exitCode}
 }
 
 func (s *boardSessionScan) value() Session {
@@ -83,6 +85,9 @@ func (s *boardSessionScan) value() Session {
 	d.Harness = s.harness.String
 	d.Model = s.model.String
 	d.WorkspaceFolder = s.workspaceFolder.String
+	if s.exitCode.Valid {
+		d.AgentExitCode = new(int(s.exitCode.Int64))
+	}
 	return d
 }
 
