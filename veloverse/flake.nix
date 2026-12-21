@@ -40,6 +40,10 @@
         profile = ''
           export UE_ROOT VV_SANDBOX=1
           export PS1="(vv) $PS1"
+          # uv's default ~/.local/share/uv is read-only inside the sandbox, so keep uv's tools
+          # and cache in the writable ~/.cache, as the devShell does.
+          export UV_TOOL_DIR="''${UV_TOOL_DIR:-''${XDG_CACHE_HOME:-$HOME/.cache}/uv-tools}"
+          export UV_CACHE_DIR="''${UV_CACHE_DIR:-''${XDG_CACHE_HOME:-$HOME/.cache}/uv}"
         '';
       };
 

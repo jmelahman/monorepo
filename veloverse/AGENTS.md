@@ -304,7 +304,7 @@ These came from the old laptop. Keep the ones that protect data; re-test the siz
   - Never push, amend or bypass hooks.
 - **Not yours:** leave `scripts/make_trial_world.py` and `scripts/trial_world.py` alone. Don't
   enable the Epic MCP plugin.
-- **Lint and tests:** `uvx -q ruff check`, `ruff format` (line length 100), and
+- **Lint and tests:** `uvx -q ruff check`, `uvx -q ruff format` (line length 100), and
   `uvx -q --with pytest pytest -q scripts/test_oc.py`.
 - **Cloud:** none. The user dropped the Runpod pods and the R2 bucket (5 Dec); everything builds
   on this machine.
