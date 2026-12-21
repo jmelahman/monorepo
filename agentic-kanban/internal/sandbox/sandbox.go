@@ -389,7 +389,16 @@ func gitCheckIgnored(ctx context.Context, gitDir, worktreePath, rel string) (boo
 	return false, fmt.Errorf("check git ignore for %s: %w", rel, err)
 }
 
+var (
+	// gitExcludeWriteMu serializes read-modify-replace updates to info/exclude
+	// within the server process.
+	gitExcludeWriteMu sync.Mutex
+	gitExcludeTempSeq uint64
+)
+
 func appendGitExclude(repoPath, rel string) error {
+	gitExcludeWriteMu.Lock()
+	defer gitExcludeWriteMu.Unlock()
 	repoAbs, err := filepath.Abs(repoPath)
 	if err != nil {
 		return err
@@ -404,47 +413,98 @@ func appendGitExclude(repoPath, rel string) error {
 		return fmt.Errorf("git info dir: %w", err)
 	}
 	defer closeFD(infoFd)
-	fd, err := syscall.Openat(infoFd, "exclude",
-		syscall.O_RDWR|syscall.O_CREAT|syscall.O_NOFOLLOW|syscall.O_CLOEXEC, 0o644)
-	if err != nil {
-		if errors.Is(err, syscall.ELOOP) {
-			return errors.New("git exclude file is a symlink")
-		}
-		return fmt.Errorf("open git exclude: %w", err)
-	}
-	var st syscall.Stat_t
-	if err := syscall.Fstat(fd, &st); err != nil {
-		closeFD(fd)
-		return err
-	}
-	if st.Mode&syscall.S_IFMT != syscall.S_IFREG {
-		closeFD(fd)
-		return errors.New("git exclude path is not a regular file")
-	}
-	f := os.NewFile(uintptr(fd), "exclude")
-	defer f.Close()
-	if err := syscall.Flock(fd, syscall.LOCK_EX); err != nil {
-		return err
-	}
-	defer func() { _ = syscall.Flock(fd, syscall.LOCK_UN) }()
-	data, err := io.ReadAll(f)
+	data, mode, err := readGitExclude(infoFd)
 	if err != nil {
 		return err
 	}
-	pattern := "/" + filepath.ToSlash(rel)
 	content := string(data)
 	if content != "" && !strings.HasSuffix(content, "\n") {
 		content += "\n"
 	}
-	content += pattern + "\n"
-	if err := f.Truncate(0); err != nil {
+	content += "/" + filepath.ToSlash(rel) + "\n"
+	return replaceGitExclude(infoFd, []byte(content), mode)
+}
+
+// readGitExclude reads info/exclude through a read-only no-follow descriptor.
+// It refuses a symlink, a non-regular file, or a file with extra hardlinks so a
+// planted link can never make the host read or rewrite another inode.
+func readGitExclude(infoFd int) ([]byte, uint32, error) {
+	fd, err := syscall.Openat(infoFd, "exclude",
+		syscall.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_CLOEXEC, 0)
+	if errors.Is(err, syscall.ENOENT) {
+		return nil, 0o644, nil
+	}
+	if err != nil {
+		if errors.Is(err, syscall.ELOOP) {
+			return nil, 0, errors.New("git exclude file is a symlink")
+		}
+		return nil, 0, fmt.Errorf("open git exclude: %w", err)
+	}
+	var st syscall.Stat_t
+	if err := syscall.Fstat(fd, &st); err != nil {
+		closeFD(fd)
+		return nil, 0, err
+	}
+	if st.Mode&syscall.S_IFMT != syscall.S_IFREG {
+		closeFD(fd)
+		return nil, 0, errors.New("git exclude path is not a regular file")
+	}
+	if st.Nlink != 1 {
+		closeFD(fd)
+		return nil, 0, errors.New("git exclude file has multiple links")
+	}
+	f := os.NewFile(uintptr(fd), "exclude")
+	data, err := io.ReadAll(f)
+	closeErr := f.Close()
+	if err != nil {
+		return nil, 0, err
+	}
+	if closeErr != nil {
+		return nil, 0, closeErr
+	}
+	return data, st.Mode & 0o777, nil
+}
+
+// replaceGitExclude writes content to a fresh O_EXCL|O_NOFOLLOW file in the
+// held info directory and renames it over exclude, never mutating an existing
+// exclude inode in place.
+func replaceGitExclude(infoFd int, content []byte, mode uint32) error {
+	var name string
+	var fd int
+	for range 100 {
+		gitExcludeTempSeq++
+		candidate := fmt.Sprintf("exclude.tmp-%d-%d", os.Getpid(), gitExcludeTempSeq)
+		var err error
+		fd, err = syscall.Openat(infoFd, candidate,
+			syscall.O_WRONLY|syscall.O_CREAT|syscall.O_EXCL|syscall.O_NOFOLLOW|syscall.O_CLOEXEC, mode)
+		if errors.Is(err, syscall.EEXIST) {
+			continue
+		}
+		if err != nil {
+			return fmt.Errorf("create git exclude temp: %w", err)
+		}
+		name = candidate
+		break
+	}
+	if name == "" {
+		return errors.New("create git exclude temp: too many collisions")
+	}
+	f := os.NewFile(uintptr(fd), name)
+	_, err := f.Write(content)
+	if err == nil {
+		err = f.Close()
+	} else {
+		_ = f.Close()
+	}
+	if err != nil {
+		_ = unlinkAt(infoFd, name, 0)
 		return err
 	}
-	if _, err := f.Seek(0, io.SeekStart); err != nil {
-		return err
+	if err := syscall.Renameat(infoFd, name, infoFd, "exclude"); err != nil {
+		_ = unlinkAt(infoFd, name, 0)
+		return fmt.Errorf("replace git exclude: %w", err)
 	}
-	_, err = f.WriteString(content)
-	return err
+	return nil
 }
 
 // ensureGitIgnored makes sure rel is ignored as a symlink. A .gitignore

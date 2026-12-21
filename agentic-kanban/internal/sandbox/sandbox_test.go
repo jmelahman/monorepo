@@ -667,6 +667,70 @@ func TestPrepareBunNodeModulesRejectsPlantedSymlinks(t *testing.T) {
 			t.Fatalf("PrepareBunNodeModules modified symlinked exclude target: %q", got)
 		}
 	})
+	t.Run("git exclude hardlink", func(t *testing.T) {
+		home, outside := t.TempDir(), t.TempDir()
+		repo := newBunCacheRepo(t, baseFiles)
+		excludeDir := filepath.Join(repo, ".git", "info")
+		if err := os.RemoveAll(excludeDir); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.MkdirAll(excludeDir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		sentinel := filepath.Join(outside, "secret")
+		writeTestFile(t, sentinel, "keep\n")
+		if err := os.Link(sentinel, filepath.Join(excludeDir, "exclude")); err != nil {
+			t.Fatal(err)
+		}
+		if err := PrepareBunNodeModules(context.Background(), home, repo, repo); err == nil {
+			t.Fatal("PrepareBunNodeModules rewrote hardlinked .git/info/exclude")
+		}
+		if _, err := os.Lstat(filepath.Join(repo, "node_modules")); !os.IsNotExist(err) {
+			t.Fatalf("failed ignore update still created node_modules symlink: %v", err)
+		}
+		got, err := os.ReadFile(sentinel)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if string(got) != "keep\n" {
+			t.Fatalf("PrepareBunNodeModules modified hardlinked exclude target: %q", got)
+		}
+	})
+}
+
+func TestPrepareBunNodeModulesPreservesExistingExclude(t *testing.T) {
+	home := t.TempDir()
+	repo := newBunCacheRepo(t, map[string]string{
+		".gitignore":   "node_modules/\n",
+		"package.json": "{}\n",
+	})
+	excludeDir := filepath.Join(repo, ".git", "info")
+	if err := os.MkdirAll(excludeDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	exclude := filepath.Join(excludeDir, "exclude")
+	writeTestFile(t, exclude, "*.tmp")
+	before, err := os.Stat(exclude)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := PrepareBunNodeModules(context.Background(), home, repo, repo); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(exclude)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, want := string(data), "*.tmp\n/node_modules\n"; got != want {
+		t.Fatalf("exclude = %q, want %q", got, want)
+	}
+	after, err := os.Stat(exclude)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if os.SameFile(before, after) {
+		t.Fatal("existing exclude inode was modified in place; want atomic replacement")
+	}
 }
 
 func TestPrepareBunNodeModulesIgnoresWorktreeGitRedirect(t *testing.T) {

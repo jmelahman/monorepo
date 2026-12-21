@@ -1144,10 +1144,13 @@ a plain `os.MkdirAll`, `os.Symlink`, `os.OpenFile` or `os.RemoveAll` then acts
 on the target outside the sandbox mount. A `Lstat` check before a path-based
 operation is also racy: the session can swap the checked parent before the
 operation resolves the path again. Traverse every component with
-descriptor-based no-follow `openat`/`mkdirat`/`symlinkat`/`unlinkat`, open
-exclude files relative to a held git-dir fd with `O_NOFOLLOW`, derive the
-exclude path from the board's trusted repo checkout rather than the writable
-worktree's git metadata, and test with planted symlinks.
+descriptor-based no-follow `openat`/`mkdirat`/`symlinkat`/`unlinkat`, read
+exclude files relative to a held git-dir fd with `O_NOFOLLOW`, refuse an
+exclude with multiple hardlinks, and replace it atomically by renaming a fresh
+`O_EXCL|O_NOFOLLOW` file in the held `info` directory rather than rewriting the
+existing inode. Derive the exclude path from the board's trusted repo checkout
+rather than the writable worktree's git metadata, and test with planted
+symlinks and hardlinks.
 `RemoveBunNodeModules` is called during prune on host paths, so never remove
 through a symlink.
 
