@@ -2253,10 +2253,11 @@ LIGHT_LOOK = {
 # The accepted daylight rig for art review: the user's choice of the Astra trial from ticket
 # #982 (middle rig's locked EV -2.2, exposure 0, sun 3.0, clouds 0.45, temp 5000, sky_warm
 # 0.25, sky_lum 0.5 and FOG_LOOK, plus sky 2.8 and Local Exposure shadow contrast 0.82), with the
-# level's saved sun rotation (-16/44) and the atmosphere values the accepted reference stills
-# carried. production_light bakes it into every fresh level, so `build-level`'s fresh_level can't
-# reset the sun to the OpenWorld template (-40.1/61.5) and lose the frozen light (fix 9 review).
-# LIGHT_LOOK's own defaults stay as they are here until #982 lands.
+# hub's saved sun rotation (-50/43.7, the high late-morning sun the accepted reference stills
+# were taken under) and the atmosphere values those stills carried. production_light bakes it
+# into every fresh level, so `build-level`'s fresh_level can't reset the sun to the OpenWorld
+# template (-16.3/43.7) and lose the frozen light (fix 9 review). LIGHT_LOOK's own defaults stay
+# as they are here until #982 lands.
 ACCEPTED_LIGHT = {
     **LIGHT_LOOK,
     "ev": -2.2,
@@ -2270,8 +2271,8 @@ ACCEPTED_LIGHT = {
     "fog_start": 0,
     "volumetric": 1,
     "shadow_contrast": 0.82,
-    "sun_pitch": -16.0,
-    "sun_yaw": 44.0,
+    "sun_pitch": -50.0,
+    "sun_yaw": 43.7,
     "fog_inscatter": 0.6,
     "cloud_bottom": 5.0,
     "cloud_density": 0.03,
