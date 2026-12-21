@@ -491,16 +491,16 @@ void URideAudio::UpdateSounds()
 	}
 	else if (Cur.bActive)
 	{
-		if (const int32 Second = Countdown.Update(Cur.WorkoutStep, Cur.StepLeft))
+		if (const int32 Second = Countdown.Update(static_cast<size_t>(Cur.WorkoutStep), Cur.StepLeft))
 		{
 			PlayShot(ShotTick, TickPos, FString::Printf(TEXT("countdown tick %d, step %d"), Second, Cur.WorkoutStep));
 		}
 	}
-	const Sounds::FLapStart::FEvent Start = LapStart.Update(Cur.RideMetres, Cur.LapMetres, Cur.SegmentStarts);
-	if (Cur.bActive && (Start.bLap || Start.bSegment))
+	const Sounds::FLapStart::FEvent Crossed = LapStart.Update(Cur.RideMetres, Cur.LapMetres, Cur.SegmentStarts);
+	if (Cur.bActive && (Crossed.bLap || Crossed.bSegment))
 	{
 		PlayShot(ShotLap, LapPos,
-		         FString::Printf(TEXT("%s start at %.0f m"), Start.bLap ? TEXT("lap") : TEXT("segment"),
+		         FString::Printf(TEXT("%s start at %.0f m"), Crossed.bLap ? TEXT("lap") : TEXT("segment"),
 		                         Cur.RideMetres));
 	}
 }
@@ -851,26 +851,26 @@ void URideAudio::SynthesizeChunk(int32 NumFrames, TArray<int16>& OutPcm)
 
 		// Recorded drivetrain: pedalling and coasting crossfade on the smoothed levels above.
 		float BikeL = 0.f, BikeR = 0.f;
-		auto AddBike = [&](float L, float R, float Gain)
+		auto AddBike = [&](float InL, float InR, float Gain)
 		{
-			BikeL += L * Gain;
-			BikeR += R * Gain;
+			BikeL += InL * Gain;
+			BikeR += InR * Gain;
 		};
-		float L = 0.f, R = 0.f;
+		float ClipL = 0.f, ClipR = 0.f;
 		if (LoopPedal.Loaded() && SmoothPedal > 0.005f)
 		{
-			LoopPedal.Sample(SmoothPedalRate, L, R);
-			AddBike(L, R, Sounds::PedalLoopGain(SmoothPedal));
+			LoopPedal.Sample(SmoothPedalRate, ClipL, ClipR);
+			AddBike(ClipL, ClipR, Sounds::PedalLoopGain(SmoothPedal));
 		}
 		if (LoopCoast.Loaded() && SmoothCoast > 0.005f)
 		{
-			LoopCoast.Sample(1.0, L, R);
-			AddBike(L, R, Sounds::CoastGain * SmoothCoast);
+			LoopCoast.Sample(1.0, ClipL, ClipR);
+			AddBike(ClipL, ClipR, Sounds::CoastGain * SmoothCoast);
 		}
 		if (LoopTicking.Loaded() && SmoothCoast > 0.005f)
 		{
-			LoopTicking.Sample(SmoothTickingRate, L, R);
-			AddBike(L, R, Sounds::TickingGain * SmoothCoast);
+			LoopTicking.Sample(SmoothTickingRate, ClipL, ClipR);
+			AddBike(ClipL, ClipR, Sounds::TickingGain * SmoothCoast);
 		}
 		auto Shot = [](const FWavLoop& Clip, double& Pos, float& OutL, float& OutR)
 		{
@@ -887,9 +887,9 @@ void URideAudio::SynthesizeChunk(int32 NumFrames, TArray<int16>& OutPcm)
 			Pos += 1.0;
 			return true;
 		};
-		if (Shot(ShotSpindown, SpindownPos, L, R))
+		if (Shot(ShotSpindown, SpindownPos, ClipL, ClipR))
 		{
-			AddBike(L, R, Sounds::SpindownGain * SpindownLevel);
+			AddBike(ClipL, ClipR, Sounds::SpindownGain * SpindownLevel);
 		}
 
 		// Directional & proximity-attenuated ambience beds
@@ -1024,15 +1024,15 @@ void URideAudio::SynthesizeChunk(int32 NumFrames, TArray<int16>& OutPcm)
 					ActiveCue = nullptr;
 				}
 			}
-			if (Shot(ShotTick, TickPos, L, R))
+			if (Shot(ShotTick, TickPos, ClipL, ClipR))
 			{
-				MusicL += L * Sounds::CountdownGain;
-				MusicR += R * Sounds::CountdownGain;
+				MusicL += ClipL * Sounds::CountdownGain;
+				MusicR += ClipR * Sounds::CountdownGain;
 			}
-			if (Shot(ShotLap, LapPos, L, R))
+			if (Shot(ShotLap, LapPos, ClipL, ClipR))
 			{
-				MusicL += L * Sounds::LapGain;
-				MusicR += R * Sounds::LapGain;
+				MusicL += ClipL * Sounds::LapGain;
+				MusicR += ClipR * Sounds::LapGain;
 			}
 		}
 
