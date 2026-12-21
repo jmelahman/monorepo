@@ -1,0 +1,15 @@
+Small test level verification, 2026-12-21 (kanban jobs on `unreal`, fresh single-boot editor)
+view: ride_04_frostholm, production look (LIGHT_LOOK + FOG_LOOK, sun_pitch=-16 sun_yaw=44)
+
+A/B render job (job 116):
+  test_snow  render_seconds=66   (look phase 31 s: boot+open+settle+still)
+  world_snow render_seconds=84   (look phase 50 s)
+Actual `oc.py render-test snow` after the single-boot fix (job 120): 66 s, rc=0.
+
+Build from source (ground + dress):
+  build-test snow: 339 s (5m39s, job 87)
+  build-level L_World: ~30 min (AGENTS.md)  =>  build-test ~5x faster
+
+Stills: test-vs-world mean abs diff 4.91/255 (foreground 1-3), pct>24 6.0%
+(render-test snow vs world: 4.55 / 5.3%).
+evidence: verify_ab.jpg (test | world), verify_ab_crops.jpg (1:1 foreground crops)
