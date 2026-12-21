@@ -92,7 +92,7 @@ inline std::vector<FTheme> Unlocked(long long Before, long long After)
 	return Out;
 }
 
-// Every colour is open from the start (13 Nov QA): a rider picks the HUD's accent freely. Each
-// theme's Level is kept for when unlocks return, as something other than the accent.
+// Every colour is open from the start (13 Nov QA): a rider picks the HUD's accent freely. The
+// unlocks returned for bikes and kits instead (RideGoals.h); each theme's Level stays unused.
 inline bool IsUnlocked(const FTheme&, long long) { return true; }
 } // namespace Veloverse
