@@ -548,7 +548,11 @@ fn render_quality_grid(
         .build();
     for (col, key) in QualitySortKey::ALL.iter().enumerate() {
         let arrow = if state.key == *key {
-            if state.desc { " ▼" } else { " ▲" }
+            if state.desc {
+                " ▼"
+            } else {
+                " ▲"
+            }
         } else {
             ""
         };
@@ -557,7 +561,10 @@ fn render_quality_grid(
             .css_classes(["flat", "insights-quality-head"])
             .tooltip_text(key.title())
             .build();
-        button.set_child(Some(&label(&text, &["mono", "insights-quality-head-label"])));
+        button.set_child(Some(&label(
+            &text,
+            &["mono", "insights-quality-head-label"],
+        )));
         let rows = rows.clone();
         let sort = sort.clone();
         let holder = holder.clone();

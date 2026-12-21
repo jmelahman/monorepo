@@ -618,7 +618,9 @@ impl QualitySortKey {
             }
             QualitySortKey::FirstPass => "Landed with zero send-backs",
             QualitySortKey::TimeToLand => "First dispatch or Doing start to landing, median",
-            QualitySortKey::Active => "Median observed worker turn time; unavailable without turn evidence",
+            QualitySortKey::Active => {
+                "Median observed worker turn time; unavailable without turn evidence"
+            }
             QualitySortKey::Size => "Median landed diff lines / files",
             QualitySortKey::SizeChurn => "S ≤100 lines · M ≤500 · L >500: tickets and send-backs",
             QualitySortKey::Tokens => "Known turn tokens per landed ticket · covered tickets",
@@ -627,7 +629,13 @@ impl QualitySortKey {
     }
 
     pub fn default_desc(self) -> bool {
-        !matches!(self, QualitySortKey::Label | QualitySortKey::TimeToLand | QualitySortKey::Active | QualitySortKey::Size)
+        !matches!(
+            self,
+            QualitySortKey::Label
+                | QualitySortKey::TimeToLand
+                | QualitySortKey::Active
+                | QualitySortKey::Size
+        )
     }
 }
 
@@ -639,7 +647,11 @@ fn opt_f64_order(a: Option<f64>, b: Option<f64>, desc: bool) -> std::cmp::Orderi
         (Some(_), None) => Ordering::Less,
         (Some(x), Some(y)) => {
             let ord = x.partial_cmp(&y).unwrap_or(Ordering::Equal);
-            if desc { ord.reverse() } else { ord }
+            if desc {
+                ord.reverse()
+            } else {
+                ord
+            }
         }
     }
 }
@@ -650,50 +662,73 @@ fn opt_i64_order(a: Option<i64>, b: Option<i64>, desc: bool) -> std::cmp::Orderi
         (None, None) => Ordering::Equal,
         (None, Some(_)) => Ordering::Greater,
         (Some(_), None) => Ordering::Less,
-        (Some(x), Some(y)) => if desc { y.cmp(&x) } else { x.cmp(&y) },
+        (Some(x), Some(y)) => {
+            if desc {
+                y.cmp(&x)
+            } else {
+                x.cmp(&y)
+            }
+        }
     }
 }
 
 fn scalar_order<T: Ord>(a: T, b: T, desc: bool) -> std::cmp::Ordering {
-    if desc { b.cmp(&a) } else { a.cmp(&b) }
+    if desc {
+        b.cmp(&a)
+    } else {
+        a.cmp(&b)
+    }
 }
 
 pub fn sort_harness_quality_rows(rows: &mut [HarnessQualityRow], key: QualitySortKey, desc: bool) {
     use std::cmp::Ordering;
-    rows.sort_by(|a, b| {
-        let ord = match key {
-            QualitySortKey::Label => {
-                scalar_order(a.label.to_lowercase(), b.label.to_lowercase(), desc)
-            }
-            QualitySortKey::Landed => scalar_order(a.landed, b.landed, desc),
-            QualitySortKey::Abandoned => match (a.abandoned, a.reopened).cmp(&(b.abandoned, b.reopened)) {
+    rows.sort_by(|a, b| match key {
+        QualitySortKey::Label => scalar_order(a.label.to_lowercase(), b.label.to_lowercase(), desc),
+        QualitySortKey::Landed => scalar_order(a.landed, b.landed, desc),
+        QualitySortKey::Abandoned => {
+            match (a.abandoned, a.reopened).cmp(&(b.abandoned, b.reopened)) {
                 Ordering::Equal => Ordering::Equal,
-                other => if desc { other.reverse() } else { other },
-            },
-            QualitySortKey::Churn => match (a.review_churn, a.churned).cmp(&(b.review_churn, b.churned)) {
+                other => {
+                    if desc {
+                        other.reverse()
+                    } else {
+                        other
+                    }
+                }
+            }
+        }
+        QualitySortKey::Churn => {
+            match (a.review_churn, a.churned).cmp(&(b.review_churn, b.churned)) {
                 Ordering::Equal => Ordering::Equal,
-                other => if desc { other.reverse() } else { other },
-            },
-            QualitySortKey::FirstPass => opt_f64_order(a.first_pass_rate, b.first_pass_rate, desc),
-            QualitySortKey::TimeToLand => opt_f64_order(a.time_to_land_seconds, b.time_to_land_seconds, desc),
-            QualitySortKey::Active => opt_f64_order(a.active_seconds, b.active_seconds, desc),
-            QualitySortKey::Size => opt_f64_order(a.median_diff_lines, b.median_diff_lines, desc),
-            QualitySortKey::SizeChurn => {
-                let totals = |r: &HarnessQualityRow| {
-                    let b = &r.churn_by_size;
-                    (
-                        b.small.review_churn + b.medium.review_churn + b.large.review_churn,
-                        b.small.tickets + b.medium.tickets + b.large.tickets,
-                    )
-                };
-                scalar_order(totals(a), totals(b), desc)
+                other => {
+                    if desc {
+                        other.reverse()
+                    } else {
+                        other
+                    }
+                }
             }
-            QualitySortKey::Tokens => {
-                opt_f64_order(a.tokens_per_landed_ticket, b.tokens_per_landed_ticket, desc)
-            }
-            QualitySortKey::Defects => opt_i64_order(a.post_land_defects, b.post_land_defects, desc),
-        };
-        ord
+        }
+        QualitySortKey::FirstPass => opt_f64_order(a.first_pass_rate, b.first_pass_rate, desc),
+        QualitySortKey::TimeToLand => {
+            opt_f64_order(a.time_to_land_seconds, b.time_to_land_seconds, desc)
+        }
+        QualitySortKey::Active => opt_f64_order(a.active_seconds, b.active_seconds, desc),
+        QualitySortKey::Size => opt_f64_order(a.median_diff_lines, b.median_diff_lines, desc),
+        QualitySortKey::SizeChurn => {
+            let totals = |r: &HarnessQualityRow| {
+                let b = &r.churn_by_size;
+                (
+                    b.small.review_churn + b.medium.review_churn + b.large.review_churn,
+                    b.small.tickets + b.medium.tickets + b.large.tickets,
+                )
+            };
+            scalar_order(totals(a), totals(b), desc)
+        }
+        QualitySortKey::Tokens => {
+            opt_f64_order(a.tokens_per_landed_ticket, b.tokens_per_landed_ticket, desc)
+        }
+        QualitySortKey::Defects => opt_i64_order(a.post_land_defects, b.post_land_defects, desc),
     });
 }
 
@@ -782,10 +817,7 @@ fn quality_row(
     let small = quality_bucket(&raw.churn_by_size.small);
     let medium = quality_bucket(&raw.churn_by_size.medium);
     let large = quality_bucket(&raw.churn_by_size.large);
-    let churn_by_size_text = format!(
-        "S {} · M {} · L {}",
-        small.text, medium.text, large.text
-    );
+    let churn_by_size_text = format!("S {} · M {} · L {}", small.text, medium.text, large.text);
     HarnessQualityRow {
         id: if depth == 0 {
             harness.to_string()
@@ -1104,5 +1136,4 @@ mod tests {
         let ids: Vec<&str> = rows.iter().map(|r| r.id.as_str()).collect();
         assert_eq!(ids, vec!["bucket-heavy", "overall-only"]);
     }
-
 }
