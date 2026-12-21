@@ -83,7 +83,7 @@ func (c *Client) CancelJob(ctx context.Context, id int64) (Job, error) {
 func (c *Client) WaitJob(ctx context.Context, id int64) (Job, error) {
 	for {
 		var j Job
-		err := retryTransport(ctx, func() (err error) {
+		err := rideOutRestart(ctx, func() (err error) {
 			j, err = c.job(ctx, http.MethodGet, jobPath(id, "/wait?timeout=240"), nil, http.StatusOK)
 			return err
 		})
@@ -126,18 +126,23 @@ func (c *Client) ListJobs(ctx context.Context, args ListJobsArgs) ([]Job, error)
 // JobLog writes the job's log from offset on to w and returns the offset
 // to read from next and the job's state.
 func (c *Client) JobLog(ctx context.Context, id, offset int64, w io.Writer) (next int64, state string, err error) {
+	return c.jobLog(ctx, id, offset, w)
+}
+
+// FollowJobLog is JobLog for a caller that keeps reading: it rides out a
+// server restart and never repeats bytes already written to w.
+func (c *Client) FollowJobLog(ctx context.Context, id, offset int64, w io.Writer) (next int64, state string, err error) {
 	next = offset
-	err = retryTransport(ctx, func() error {
-		n, st, err := c.jobLogOnce(ctx, id, next, w)
-		next, state = n, st
+	err = rideOutRestart(ctx, func() (err error) {
+		next, state, err = c.jobLog(ctx, id, next, w)
 		return err
 	})
 	return next, state, err
 }
 
-// jobLogOnce fetches the job's log from offset. On a failed copy it returns
-// the offset reached, so a retry doesn't repeat bytes already written to w.
-func (c *Client) jobLogOnce(ctx context.Context, id, offset int64, w io.Writer) (int64, string, error) {
+// jobLog fetches the log from offset. When the copy breaks off it returns the
+// offset reached.
+func (c *Client) jobLog(ctx context.Context, id, offset int64, w io.Writer) (int64, string, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet,
 		c.baseURL+jobPath(id, "/log?offset="+strconv.FormatInt(offset, 10)), nil)
 	if err != nil {
@@ -157,25 +162,41 @@ func (c *Client) jobLogOnce(ctx context.Context, id, offset int64, w io.Writer) 
 	}
 	n, err := io.Copy(w, resp.Body)
 	if err != nil {
-		return offset + n, "", err
+		return offset + n, "", brokenBodyError{err}
 	}
 	return next, resp.Header.Get("X-Job-State"), nil
 }
 
-// retryTransport calls fn until it returns without a transport error, or ctx
-// ends. A transport error means the server is down or restarting, so a wait
-// rides it out rather than failing.
-func retryTransport(ctx context.Context, fn func() error) error {
+// maxOutage is how long the server may stay unreachable before a wait gives
+// up: far longer than a restart, but not forever.
+const maxOutage = 5 * time.Minute
+
+// brokenBodyError is a reply that broke off partway, as when the server exits.
+type brokenBodyError struct{ error }
+
+func (e brokenBodyError) Unwrap() error { return e.error }
+
+// rideOutRestart retries fn while the server can't be reached, until ctx ends
+// or it has been away for maxOutage. An HTTP error reply is final.
+func rideOutRestart(ctx context.Context, fn func() error) error {
 	backoff := 250 * time.Millisecond
+	var downSince time.Time
 	for {
 		err := fn()
 		var ue *url.Error
-		if err == nil || !errors.As(err, &ue) || ctx.Err() != nil {
+		var bb brokenBodyError
+		if err == nil || ctx.Err() != nil || (!errors.As(err, &ue) && !errors.As(err, &bb)) {
 			return err
+		}
+		if downSince.IsZero() {
+			downSince = time.Now()
+		}
+		if time.Since(downSince) > maxOutage {
+			return fmt.Errorf("server unreachable for %s: %w", maxOutage, err)
 		}
 		select {
 		case <-ctx.Done():
-			return err
+			return ctx.Err()
 		case <-time.After(backoff):
 		}
 		backoff = min(backoff*2, 5*time.Second)

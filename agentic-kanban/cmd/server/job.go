@@ -262,10 +262,8 @@ func waitJob(ctx context.Context, c *client.Client, id int64, out io.Writer, wit
 		if err = streamJobLog(ctx, c, id, out, true); err != nil {
 			return err
 		}
-		j, err = c.GetJob(ctx, id)
-	} else {
-		j, err = c.WaitJob(ctx, id)
 	}
+	j, err = c.WaitJob(ctx, id)
 	if err != nil {
 		return err
 	}
@@ -288,9 +286,13 @@ func waitJob(ctx context.Context, c *client.Client, id int64, out io.Writer, wit
 
 // streamJobLog prints the log; with follow, until the job ends.
 func streamJobLog(ctx context.Context, c *client.Client, id int64, out io.Writer, follow bool) error {
+	read := c.JobLog
+	if follow {
+		read = c.FollowJobLog
+	}
 	var offset int64
 	for {
-		next, state, err := c.JobLog(ctx, id, offset, out)
+		next, state, err := read(ctx, id, offset, out)
 		if err != nil {
 			return err
 		}

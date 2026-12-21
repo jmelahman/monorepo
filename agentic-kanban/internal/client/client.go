@@ -63,7 +63,11 @@ func (c *Client) do(ctx context.Context, method, path string, body any, expectSt
 	if resp.StatusCode == http.StatusNoContent || resp.ContentLength == 0 {
 		return nil, nil
 	}
-	return io.ReadAll(resp.Body)
+	raw, err := io.ReadAll(resp.Body)
+	if err != nil {
+		return nil, brokenBodyError{err}
+	}
+	return raw, nil
 }
 
 func (c *Client) readError(resp *http.Response) error {
