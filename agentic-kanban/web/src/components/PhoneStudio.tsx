@@ -3,6 +3,8 @@ import { useMemo, useRef, useState } from "react";
 import { api, attachmentUrl, type Board, type FileAttachment } from "@/api/client";
 import { queryKeys } from "@/api/keys";
 import { useAutoGrow } from "@/hooks/useAutoGrow";
+import { useTerminalPrefs } from "@/hooks/useTerminalPrefs";
+import { terminalColors } from "@/terminalStyle";
 import { useToast } from "@/toast";
 import { useInbox } from "./studio/useInbox";
 import { ignoreNotFound } from "./studioHelpers";
@@ -69,6 +71,11 @@ export function PhoneStudio({
   const qc = useQueryClient();
   const { push } = useToast();
   const boardId = director?.id ?? 0;
+  const terminalPrefs = useTerminalPrefs();
+  const directorTextColor = terminalColors(terminalPrefs, {
+    background: "var(--color-bg)",
+    foreground: "var(--color-fg)",
+  }).foreground;
 
   const inboxQ = useInbox(boardId, true);
   const statusQ = useQuery({
@@ -169,14 +176,14 @@ export function PhoneStudio({
           <button
             type="button"
             onClick={onOpenTickets}
-            className="font-mono text-[12px] text-fg-muted hover:text-fg"
+            className="font-mono text-[12px] text-accent-500 hover:text-fg"
           >
             Tickets
           </button>
           <button
             type="button"
             onClick={onOpenSettings}
-            className="font-mono text-[12px] text-fg-muted hover:text-fg"
+            className="font-mono text-[12px] text-accent-500 hover:text-fg"
           >
             Settings
           </button>
@@ -184,8 +191,11 @@ export function PhoneStudio({
       </header>
 
       <main className="flex flex-1 flex-col gap-[14px] overflow-y-auto p-[18px]">
-        <div className="whitespace-pre-wrap font-mono text-[13.5px] leading-[1.65] text-fg-soft">
-          <span className="text-fg">●</span> {lastAssistant}
+        <div
+          className="whitespace-pre-wrap font-mono text-[13.5px] leading-[1.65]"
+          style={{ color: directorTextColor }}
+        >
+          <span>●</span> {lastAssistant}
         </div>
 
         {current ? (
@@ -215,8 +225,8 @@ export function PhoneStudio({
                       onClick={() => setFlip("a")}
                       className={`min-h-[44px] border px-3 py-1.5 text-sm ${
                         flip === "a"
-                          ? "border-primary-bg bg-primary-bg font-medium text-primary-fg"
-                          : "border-border-strong bg-surface-2 text-fg hover:bg-surface-3"
+                          ? "border-accent-500 bg-accent-500 font-medium text-bg"
+                          : "border-accent-500 bg-surface-2 text-accent-500 hover:bg-accent-500/10"
                       }`}
                     >
                       {pair.a.name}
@@ -226,8 +236,8 @@ export function PhoneStudio({
                       onClick={() => setFlip("b")}
                       className={`min-h-[44px] border px-3 py-1.5 text-sm ${
                         flip === "b"
-                          ? "border-primary-bg bg-primary-bg font-medium text-primary-fg"
-                          : "border-border-strong bg-surface-2 text-fg hover:bg-surface-3"
+                          ? "border-accent-500 bg-accent-500 font-medium text-bg"
+                          : "border-accent-500 bg-surface-2 text-accent-500 hover:bg-accent-500/10"
                       }`}
                     >
                       {pair.b.name}
@@ -246,11 +256,15 @@ export function PhoneStudio({
                     type="button"
                     disabled={answerMut.isPending}
                     onClick={() => answerMut.mutate({ slug: current.slug, answer: opt })}
-                    className="flex min-h-[48px] items-center justify-between gap-2 border border-border-strong bg-transparent px-4 text-left text-sm text-fg transition-colors hover:border-accent-500 hover:bg-accent-500/10 focus-visible:border-accent-500 disabled:opacity-50"
+                    className={`flex min-h-[48px] items-center justify-between gap-2 border px-4 text-left text-sm transition-colors focus-visible:border-accent-500 disabled:opacity-50 ${
+                      isRecommended
+                        ? "border-accent-500 bg-accent-500 font-medium text-bg"
+                        : "border-accent-500 bg-accent-500/5 text-fg hover:bg-accent-500/15"
+                    }`}
                   >
                     <span>{opt}</span>
                     {isRecommended && (
-                      <span className="shrink-0 font-mono text-[11px] text-accent-500">
+                      <span className="shrink-0 font-mono text-[11px] font-medium">
                         Recommended
                       </span>
                     )}
@@ -264,17 +278,13 @@ export function PhoneStudio({
                   setFlip("b");
                   setLastLocal("I will ask again later.");
                 }}
-                className="min-h-[44px] text-center text-sm text-fg-muted hover:text-fg"
+                className="min-h-[44px] text-center text-sm text-accent-500 hover:bg-accent-500/10 hover:text-fg"
               >
                 Later
               </button>
             </div>
           </>
-        ) : (
-          <p className="mt-auto font-mono text-[13px] text-fg-dim">
-            No questions waiting. Send a note below to steer the director.
-          </p>
-        )}
+        ) : null}
       </main>
 
       <div className="mx-[18px] mb-[18px] flex shrink-0 items-start gap-2 border border-border-strong px-3 py-2.5 focus-within:border-fg">

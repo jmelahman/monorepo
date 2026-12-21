@@ -40,7 +40,7 @@ export function PhoneTickets({
           type="button"
           onClick={onBack}
           aria-label="Back to director"
-          className="font-mono text-[12px] text-fg-muted hover:text-fg"
+          className="font-mono text-[12px] text-accent-500 hover:text-fg"
         >
           Back
         </button>
@@ -48,7 +48,7 @@ export function PhoneTickets({
         <button
           type="button"
           onClick={() => setNewTicketOpen(true)}
-          className="ml-auto border border-border-strong px-2.5 py-1 font-mono text-[12px] text-fg hover:border-accent-500 hover:bg-surface-2"
+          className="ml-auto border border-accent-500 bg-accent-500/10 px-2.5 py-1 font-mono text-[12px] text-accent-500 hover:bg-accent-500/15"
         >
           New ticket
         </button>

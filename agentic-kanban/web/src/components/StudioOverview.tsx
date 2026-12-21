@@ -94,10 +94,10 @@ export function StudioOverview({
         <button
           type="button"
           onClick={() => setSelectedProject("all")}
-          className={`shrink-0 border-b-2 bg-transparent py-0.5 font-mono text-[12px] ${
+          className={`shrink-0 border-b-2 bg-transparent py-0.5 font-mono text-[12px] text-accent-500 ${
             activeFilter === "all"
-              ? "border-accent-500 text-fg"
-              : "border-transparent text-fg-dim hover:text-fg"
+              ? "border-accent-500 bg-accent-500/10 font-medium"
+              : "border-transparent hover:border-accent-500 hover:bg-accent-500/5"
           }`}
         >
           All
@@ -110,8 +110,10 @@ export function StudioOverview({
               key={p.board.id}
               type="button"
               onClick={() => setSelectedProject(id)}
-              className={`shrink-0 border-b-2 bg-transparent py-0.5 font-mono text-[12px] ${
-                cur ? "border-accent-500 text-fg" : "border-transparent text-fg-dim hover:text-fg"
+              className={`shrink-0 border-b-2 bg-transparent py-0.5 font-mono text-[12px] text-accent-500 ${
+                cur
+                  ? "border-accent-500 bg-accent-500/10 font-medium"
+                  : "border-transparent hover:border-accent-500 hover:bg-accent-500/5"
               }`}
             >
               {p.label}
