@@ -292,8 +292,12 @@ def load_bike(path, out):
         log(f"no bike at {path}; rebuilding it into {ref}")
         os.makedirs(ref, exist_ok=True)
         script = os.path.join(HERE, "..", "bike", "build_bike.py")
-        # On Nix the launcher supplies Python libraries that the wrapped binary lacks.
-        binary = shutil.which("blender") or bpy.app.binary_path
+        # Prefer the PATH launcher: Nix's wrapped Blender supplies Python libraries and
+        # --python-use-system-env, while bpy.app.binary_path may be the unwrapped binary.
+        binary = shutil.which("blender")
+        if not binary:
+            sibling = os.path.join(os.path.dirname(bpy.app.binary_path), "blender")
+            binary = sibling if os.access(sibling, os.X_OK) else bpy.app.binary_path
         cmd = [
             binary,
             "-b",
@@ -448,21 +452,35 @@ def pose_bike(bike, frame):
 # =============================================================================================
 # The body (MPFB)
 # =============================================================================================
+MPFB_MISSING = (
+    "MPFB 2.0.18 is required for the rider build but is not installed in Blender's "
+    "user_default repository. Install mpfb-2.0.18.zip (sha256 "
+    "c075b3e9b94b8e5556a5f03f4653602d02ea306de08126e8f55ed6dee28a2dad) with: "
+    "blender --command extension install-file -r user_default mpfb-2.0.18.zip "
+    "(see rider/README.md, 'Prerequisite: MPFB 2')."
+)
+
+
 def mpfb():
     import addon_utils  # ty: ignore[unresolved-import]
 
     mod = "bl_ext.user_default.mpfb"
     if not addon_utils.check(mod)[1]:
         addon_utils.enable(mod, default_set=True)
-    from bl_ext.user_default.mpfb.services.humanservice import (  # ty: ignore[unresolved-import]
-        HumanService,
-    )
-    from bl_ext.user_default.mpfb.services.locationservice import (  # ty: ignore[unresolved-import]
-        LocationService,
-    )
-    from bl_ext.user_default.mpfb.services.targetservice import (  # ty: ignore[unresolved-import]
-        TargetService,
-    )
+    if not addon_utils.check(mod)[1]:
+        raise RuntimeError(MPFB_MISSING)
+    try:
+        from bl_ext.user_default.mpfb.services.humanservice import (  # ty: ignore[unresolved-import]
+            HumanService,
+        )
+        from bl_ext.user_default.mpfb.services.locationservice import (  # ty: ignore[unresolved-import]
+            LocationService,
+        )
+        from bl_ext.user_default.mpfb.services.targetservice import (  # ty: ignore[unresolved-import]
+            TargetService,
+        )
+    except ImportError as exc:
+        raise RuntimeError(MPFB_MISSING) from exc
 
     return HumanService, TargetService, LocationService
 
@@ -3983,6 +4001,7 @@ def main():
     CUT = CUTS[opts["variant"]]
     os.makedirs(opts["out"], exist_ok=True)
     bpy.ops.wm.read_homefile(use_empty=True)
+    mpfb()  # fail before the bike or a long build if MPFB is missing
     if opts["stage"] == "probe":
         stage_probe(opts)
     elif opts["stage"] == "fit":

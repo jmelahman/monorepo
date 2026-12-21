@@ -16,6 +16,18 @@ blender -b -P build_rider.py -- --out /some/dir     # write outputs elsewhere (d
 blender -b -P build_rider.py -- --bike-blend PATH   # use another bike .blend as the reference
 ```
 
+Run these inside the Veloverse dev shell (`nix develop` from `veloverse/`), which provides the
+wrapped Blender (numpy, cattrs). MPFB is not in the Nix store; the script fails immediately with
+the install command below if it is missing. For a long render, detach it so a background-shell
+timeout cannot kill it:
+
+```sh
+../scripts/blender_job.sh rider-female -- blender -b -P build_rider.py -- --variant female
+../scripts/blender_job.sh status rider-female    # or wait / tail
+```
+
+The log, PID and exit status are in `veloverse/out/jobs/rider-female.{log,pid,exit}`.
+
 `--stage probe` and `--stage fit` stop early and save `probe.blend` or `fit.blend`, for
 debugging. The script exits non-zero on any error.
 
@@ -70,10 +82,11 @@ blender --command extension install-file -r user_default mpfb-2.0.18.zip
 
 The file is `mpfb-2.0.18.zip`, with sha256
 `c075b3e9b94b8e5556a5f03f4653602d02ea306de08126e8f55ed6dee28a2dad`. The script enables the
-extension itself, and nothing else needs downloading. Tested in Blender 5.2.3 LTS.
-If the dev shell lacks Blender, use `nix shell nixpkgs#blender` for both builds. Run the
-bike first, or keep the Blender launcher on PATH for the rider's fallback build. Pass
-`--python-exit-code 1` before `-P` so Python errors fail the shell command.
+extension itself, and nothing else needs downloading. Tested in Blender 5.2.3 LTS (the
+version in the Veloverse dev shell). Run the bike first, or keep the wrapped Blender launcher
+on PATH for the rider's fallback build. Pass `--python-exit-code 1` before `-P` so Python
+errors fail the shell command. For a long render, use `../scripts/blender_job.sh` (see above)
+so the build survives the calling shell exiting.
 
 The normal build now uses `polish_rider_textures.py` for calf shaping and glove coverage.
 Keep it next to the builder. Its standalone entry point is for older, unpolished blends

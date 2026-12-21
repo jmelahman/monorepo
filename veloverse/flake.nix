@@ -43,6 +43,18 @@
         '';
       };
 
+      # The asset builds' Python: numpy/scipy/PIL/shapely for the world generators and clearance
+      # tests, plus pytest so the dev shell runs the suite without a uv environment.
+      python = pkgs.python3.withPackages (ps:
+        with ps; [
+          pytest
+          numpy
+          scipy
+          pillow
+          shapely
+        ]);
+      pythonSite = "${python}/lib/python${pkgs.python3.pythonVersion}/site-packages";
+
       vv = pkgs.writeShellApplication {
         name = "vv";
         runtimeInputs = [ pkgs.git pkgs.coreutils ];
@@ -79,5 +91,28 @@
     in {
       packages.${system} = { default = vv; inherit vv fhs; };
       apps.${system}.default = { type = "app"; program = "${vv}/bin/vv"; };
+
+      devShells.${system}.default = pkgs.mkShellNoCC {
+        name = "veloverse";
+        packages = [
+          # pkgs.blender is the wrapped build: its wrapper puts numpy, cattrs and Blender's other
+          # Python modules on PYTHONPATH and passes --python-use-system-env.
+          pkgs.blender
+          pkgs.ruff
+          pkgs.uv
+          pkgs.git
+          pkgs.util-linux
+          python
+        ];
+        shellHook = ''
+          # uv's NumPy wheels need libstdc++.so.6 from the Nix C++ runtime.
+          export LD_LIBRARY_PATH="${pkgs.lib.makeLibraryPath [ pkgs.stdenv.cc.cc.lib ]}''${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+          # Workers' ~/.local/share/uv is read-only, so keep uv's tools and cache in the XDG cache.
+          export UV_TOOL_DIR="''${UV_TOOL_DIR:-''${XDG_CACHE_HOME:-$HOME/.cache}/uv-tools}"
+          export UV_CACHE_DIR="''${UV_CACHE_DIR:-''${XDG_CACHE_HOME:-$HOME/.cache}/uv}"
+          # Let `uvx --with pytest pytest` see numpy/scipy/PIL/shapely without extra --with flags.
+          export PYTHONPATH="''${PYTHONPATH:+$PYTHONPATH:}${pythonSite}"
+        '';
+      };
     };
 }

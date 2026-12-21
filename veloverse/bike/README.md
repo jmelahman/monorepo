@@ -10,6 +10,17 @@ blender -b -P build_bike.py -- --quick             # low-sample renders for iter
 blender -b -P build_bike.py -- --out /some/dir     # write outputs elsewhere
 ```
 
+Run these inside the Veloverse dev shell (`nix develop` from `veloverse/`), which provides the
+wrapped Blender with its Python modules (numpy, cattrs). For a long render, detach it so a
+background-shell timeout cannot kill it:
+
+```sh
+../scripts/blender_job.sh bike -- blender -b -P build_bike.py -- --out out/bike
+../scripts/blender_job.sh status bike    # or wait / tail
+```
+
+The log, PID and exit status are in `veloverse/out/jobs/bike.{log,pid,exit}`.
+
 Outputs, all in one folder:
 
 - `bike.fbx` and `bike.blend`
