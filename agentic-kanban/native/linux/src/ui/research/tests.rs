@@ -1,6 +1,27 @@
 use super::*;
 
 #[test]
+fn research_reports_are_sorted_newest_first_with_slug_tie_break() {
+    let summary = |slug: &str, updated_at: &str| ResearchReportSummary {
+        slug: slug.into(),
+        title: slug.into(),
+        updated_at: updated_at.into(),
+        bytes: 0,
+    };
+    let mut reports = vec![
+        summary("b", "2026-12-10T10:00:00Z"),
+        summary("old", "2026-12-01T10:00:00Z"),
+        summary("a", "2026-12-18T10:00:00Z"),
+        summary("c", "2026-12-10T10:00:00Z"),
+    ];
+    super::report::sort_reports_newest_first(&mut reports);
+    assert_eq!(
+        reports.iter().map(|r| r.slug.as_str()).collect::<Vec<_>>(),
+        ["a", "b", "c", "old"]
+    );
+}
+
+#[test]
 fn report_load_new_list_does_not_relabel_cached_text() {
     let active = BoardResearch {
         board_id: 42,

@@ -55,6 +55,23 @@ describe("Progress helpers", () => {
     expect(groups[1].label).toBe("Harbour overlook");
   });
 
+  test("lists cameras newest first by their latest still", () => {
+    const items = [
+      boardStill(1, { slug: "old", caption: "Harbour", added: "2026-12-10T10:00:00Z" }),
+      boardStill(1, {
+        slug: "old-latest",
+        caption: "Harbour",
+        added: "2026-12-11T10:00:00Z",
+      }),
+      boardStill(2, { slug: "new", caption: "Coast", added: "2026-12-12T10:00:00Z" }),
+    ];
+    const groups = groupByCaption(items);
+    expect(groups.map((g) => [g.label, g.items.map((i) => i.still.slug)])).toEqual([
+      ["Coast", ["new"]],
+      ["Harbour", ["old", "old-latest"]],
+    ]);
+  });
+
   test("versionLabel uses group or falls back to the index", () => {
     expect(versionLabel(still({ group: "v12" }), 0)).toBe("v12");
     expect(versionLabel(still({ group: "  " }), 2)).toBe("v3");

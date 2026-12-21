@@ -1,4 +1,5 @@
 use crate::api::ProgressStill;
+use crate::ticket_view::parse_rfc3339_unix;
 use std::collections::HashMap;
 
 /// A progress still paired with the board it belongs to.
@@ -17,7 +18,8 @@ pub struct CaptionGroup {
 }
 
 /// Groups captioned stills by normalized caption (case-insensitive, trimmed),
-/// skipping empty captions and preserving first-seen order.
+/// skipping empty captions. Groups are listed newest first by their latest
+/// still's `added` time; each group's items keep timeline order.
 pub fn group_stills_by_caption(stills: &[BoardProgressStill]) -> Vec<CaptionGroup> {
     let mut index_by_key: HashMap<String, usize> = HashMap::new();
     let mut groups: Vec<CaptionGroup> = Vec::new();
@@ -39,6 +41,17 @@ pub fn group_stills_by_caption(stills: &[BoardProgressStill]) -> Vec<CaptionGrou
             });
         }
     }
+    groups.sort_by(|a, b| {
+        let latest = |group: &CaptionGroup| {
+            group
+                .items
+                .iter()
+                .filter_map(|item| parse_rfc3339_unix(&item.still.added))
+                .max()
+                .unwrap_or(0)
+        };
+        latest(b).cmp(&latest(a))
+    });
     groups
 }
 

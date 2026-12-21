@@ -6,10 +6,16 @@ import "strings"
 // newest-moved-first, derived from ticket history.
 const ColumnSortNewestFirst = "newest-first"
 
-// NewestFirst reports whether column is configured newest-first in
-// ColumnSort.
+// NewestFirst reports whether column is shown newest-first. Done defaults to
+// newest-first when ColumnSort has no entry for it; any explicit entry wins.
 func (b *Board) NewestFirst(column string) bool {
-	return b != nil && b.ColumnSort[column] == ColumnSortNewestFirst
+	if b == nil {
+		return false
+	}
+	if mode, ok := b.ColumnSort[column]; ok {
+		return mode == ColumnSortNewestFirst
+	}
+	return strings.EqualFold(strings.TrimSpace(column), "Done")
 }
 
 // AutoColumnsEnabled reports whether tickets move between columns on their

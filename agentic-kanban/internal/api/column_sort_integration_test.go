@@ -132,16 +132,30 @@ func TestColumnSortNewestFirst(t *testing.T) {
 		return order, nowRanks
 	}
 
-	t.Run("off keeps rank order", func(t *testing.T) {
+	t.Run("default Done ordering is newest first without column_sort", func(t *testing.T) {
 		sb := setup(t, nil)
 		got, ranks := doneOrder(t, sb)
-		if fmt.Sprint(got) != fmt.Sprint([]string{"D", "A", "B", "C"}) {
-			t.Fatalf("Done order = %v, want rank order [D A B C]", got)
+		if fmt.Sprint(got) != fmt.Sprint([]string{"C", "B", "A", "D"}) {
+			t.Fatalf("Done order = %v, want newest-first with no-event fallback last [C B A D]", got)
 		}
 		for title, want := range sb.ranks {
 			i := map[string]int{"D": 0, "A": 1, "B": 2, "C": 3}[title]
 			if ranks[i] != want {
 				t.Errorf("%s rank changed from %v to %v", title, want, ranks[i])
+			}
+		}
+	})
+
+	t.Run("Done default survives other explicit column_sort entries", func(t *testing.T) {
+		sb := setup(t, map[string]string{"Backlog": board.ColumnSortNewestFirst})
+		got, ranks := doneOrder(t, sb)
+		if fmt.Sprint(got) != fmt.Sprint([]string{"C", "B", "A", "D"}) {
+			t.Fatalf("Done order = %v, want newest-first with no-event fallback last [C B A D]", got)
+		}
+		for title, want := range sb.ranks {
+			i := map[string]int{"D": 0, "A": 1, "B": 2, "C": 3}[title]
+			if ranks[i] != want {
+				t.Errorf("%s file rank changed from %v to %v", title, want, ranks[i])
 			}
 		}
 	})

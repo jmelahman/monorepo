@@ -443,6 +443,13 @@ func TestInvalidSlugsRejectedBeforeFilesystemAccess(t *testing.T) {
 
 func TestColumnSortValidation(t *testing.T) {
 	s := newBoard(t)
+	b, err := s.Board()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !b.NewestFirst("Done") {
+		t.Fatalf("Done default = false; want newest-first")
+	}
 	if _, err := s.UpdateBoard(func(b *Board) error {
 		b.ColumnSort = map[string]string{"Done": ColumnSortNewestFirst}
 		return nil
@@ -459,6 +466,19 @@ func TestColumnSortValidation(t *testing.T) {
 	}
 	if !rb.NewestFirst("Done") || rb.NewestFirst("Backlog") {
 		t.Fatalf("NewestFirst modes = %v", rb.ColumnSort)
+	}
+	if _, err := s.UpdateBoard(func(b *Board) error {
+		b.ColumnSort = nil
+		return nil
+	}); err != nil {
+		t.Fatalf("UpdateBoard nil column_sort: %v", err)
+	}
+	rb, err = reopened.Board()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rb.ColumnSort != nil || !rb.NewestFirst("Done") || rb.NewestFirst("Backlog") {
+		t.Fatalf("NewestFirst modes = %v, want Done default only", rb.ColumnSort)
 	}
 
 	for _, bad := range []map[string]string{

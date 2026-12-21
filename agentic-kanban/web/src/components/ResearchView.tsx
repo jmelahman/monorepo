@@ -10,6 +10,20 @@ import type { ProjectOption } from "./studio/TopBar";
 type Report = { slug: string; title: string; updated_at: string };
 const reportPath = (id: string) => `/api/boards/${id}/research`;
 
+// Newest report first by updated_at, with slug as a stable tie-breaker
+// matching the server's listing order.
+export function sortReportsNewestFirst<T extends { slug: string; updated_at: string }>(
+  reports: readonly T[],
+): T[] {
+  const timestamp = (report: T): number => {
+    const ms = Date.parse(report.updated_at);
+    return Number.isNaN(ms) ? 0 : ms;
+  };
+  return [...reports].sort(
+    (a, b) => timestamp(b) - timestamp(a) || (a.slug < b.slug ? -1 : a.slug > b.slug ? 1 : 0),
+  );
+}
+
 export function ResearchView({ boards, project }: { boards: ProjectOption[]; project: string }) {
   const visible = boards.filter(({ id }) => project === "all" || project === id);
   const [selected, select] = useState<{ board: string; slug: string } | null>(null);
@@ -45,17 +59,18 @@ export function ResearchView({ boards, project }: { boards: ProjectOption[]; pro
           return (
             <div key={board.id}>
               {list.isError && <p role="alert">{formatApiError(list.error)}</p>}
-              {list.data?.map(({ slug, title }) => (
-                <button
-                  key={slug}
-                  type="button"
-                  aria-current={active?.board === board.id && active.slug === slug}
-                  className="block w-full px-2 py-1 text-left hover:bg-surface-2 aria-current:bg-surface-2"
-                  onClick={() => select({ board: board.id, slug })}
-                >
-                  {title} <span className="text-xs text-fg-muted">{board.label}</span>
-                </button>
-              ))}
+              {list.data &&
+                sortReportsNewestFirst(list.data).map(({ slug, title }) => (
+                  <button
+                    key={slug}
+                    type="button"
+                    aria-current={active?.board === board.id && active.slug === slug}
+                    className="block w-full px-2 py-1 text-left hover:bg-surface-2 aria-current:bg-surface-2"
+                    onClick={() => select({ board: board.id, slug })}
+                  >
+                    {title} <span className="text-xs text-fg-muted">{board.label}</span>
+                  </button>
+                ))}
             </div>
           );
         })}

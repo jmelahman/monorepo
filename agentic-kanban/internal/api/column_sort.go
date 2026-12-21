@@ -25,7 +25,7 @@ func (h *handlers) sortTicketsForBoard(b *db.Board, cols []db.Column, tickets []
 		return
 	}
 	fb, err := fs.Board()
-	if err != nil || len(fb.ColumnSort) == 0 {
+	if err != nil {
 		return
 	}
 	colName := make(map[int64]string, len(cols))

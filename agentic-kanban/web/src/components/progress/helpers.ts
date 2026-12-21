@@ -62,7 +62,17 @@ export function groupByCaption(stills: BoardProgressStill[]): CaptionGroup[] {
       map.set(key, { key, label, items: [item] });
     }
   }
-  return [...map.values()];
+  // Cameras are listed newest first by their latest still; items stay in
+  // timeline order so a camera's first and last versions keep their meaning.
+  const latest = (group: CaptionGroup): number => {
+    let max = -Infinity;
+    for (const item of group.items) {
+      const ms = Date.parse(item.still.added);
+      if (!Number.isNaN(ms) && ms > max) max = ms;
+    }
+    return Number.isFinite(max) ? max : 0;
+  };
+  return [...map.values()].sort((a, b) => latest(b) - latest(a));
 }
 
 export function stillKey(item: BoardProgressStill): string {

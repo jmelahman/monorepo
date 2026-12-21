@@ -163,6 +163,29 @@ mod progress {
     }
 
     #[test]
+    fn groups_cameras_newest_first_by_latest_still() {
+        let mut old = sample_still(1, "old", "Harbour", "v1");
+        old.still.added = "2026-12-10T10:00:00Z".into();
+        let mut old_latest = sample_still(1, "old-latest", "Harbour", "v2");
+        old_latest.still.added = "2026-12-11T10:00:00Z".into();
+        let mut new = sample_still(2, "new", "Coast", "v1");
+        new.still.added = "2026-12-12T10:00:00Z".into();
+        let groups = group_stills_by_caption(&[old, old_latest, new]);
+        assert_eq!(groups.len(), 2);
+        assert_eq!(groups[0].label, "Coast");
+        assert_eq!(groups[0].items[0].still.slug, "new");
+        assert_eq!(groups[1].label, "Harbour");
+        assert_eq!(
+            groups[1]
+                .items
+                .iter()
+                .map(|i| i.still.slug.as_str())
+                .collect::<Vec<_>>(),
+            ["old", "old-latest"]
+        );
+    }
+
+    #[test]
     fn drops_stills_whose_file_is_missing() {
         let a = sample_still(1, "a", "Coast", "v1");
         let b = sample_still(1, "b", "Coast", "v2");

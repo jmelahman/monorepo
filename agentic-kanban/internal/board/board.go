@@ -46,7 +46,8 @@ type Board struct {
 	// ColumnSort sets presentation order per column, keyed by column name.
 	// ColumnSortNewestFirst lists a column's tickets by when each last moved
 	// into it, newest first, with tickets that have no move event after them
-	// in rank order. Absent keeps the board's rank order.
+	// in rank order. Done defaults to newest-first when it has no entry;
+	// any explicit entry wins.
 	ColumnSort map[string]string `json:"column_sort,omitempty"`
 }
 

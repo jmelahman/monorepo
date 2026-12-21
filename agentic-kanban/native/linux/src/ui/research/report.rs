@@ -4,6 +4,7 @@ use super::markdown::{
 };
 use super::sidebar::{BoardResearch, ResearchListItemKey};
 use crate::protocol::project_label;
+use crate::ticket_view::parse_rfc3339_unix;
 use crate::ui::{clear_box, StudioWindow, TopView};
 use gtk4::prelude::*;
 use gtk4::{gio, glib};
@@ -162,6 +163,17 @@ fn append_markdown_block(body: &gtk4::Box, block: &MarkdownBlock) {
     }
 }
 
+/// Orders a board's research reports newest first by `updated_at`, then by
+/// slug, matching the server's listing. The API already returns this order;
+/// sorting here keeps the sidebar right even if a response is stale.
+pub(super) fn sort_reports_newest_first(reports: &mut [crate::api::ResearchReportSummary]) {
+    reports.sort_by(|a, b| {
+        let at = parse_rfc3339_unix(&a.updated_at).unwrap_or(0);
+        let bt = parse_rfc3339_unix(&b.updated_at).unwrap_or(0);
+        bt.cmp(&at).then_with(|| a.slug.cmp(&b.slug))
+    });
+}
+
 pub(super) fn document_header<'a>(
     active: &'a BoardResearch,
     report: Option<&'a crate::api::ResearchReport>,
@@ -200,7 +212,9 @@ impl StudioWindow {
                 .get(&b.id)
                 .and_then(|l| l.value.as_ref())
             {
-                for summary in reports {
+                let mut reports = reports.clone();
+                sort_reports_newest_first(&mut reports);
+                for summary in &reports {
                     out.push(BoardResearch {
                         board_id: b.id,
                         board_label: board_label.clone(),
