@@ -178,6 +178,10 @@ func (m *MetaReviewer) ReviewSession(ctx context.Context, sessionID int64, dryRu
 	if err != nil {
 		return out, fmt.Errorf("meta-review model: %s", modeltext.Inline(err.Error()))
 	}
+	// The attempt's invocation time bounds the daily cap; the stored verdict
+	// carries its completion time so a check-in that ran during the model call
+	// does not advance past and permanently miss it.
+	completedAt := m.now().UTC()
 	verdict, err := ParseMetaVerdict(output, condensedRefs(&condensed))
 	if err != nil {
 		return out, err
@@ -193,7 +197,7 @@ func (m *MetaReviewer) ReviewSession(ctx context.Context, sessionID int64, dryRu
 		Category: verdict.Category, RootCause: bounded(verdict.RootCause, 2000),
 		Evidence: verdict.Evidence, Cause: verdict.Cause,
 		SuggestedFix: bounded(verdict.SuggestedFix, 2000), Confidence: verdict.Confidence,
-		DedupeKey: key, DuplicateOf: dup, CreatedAt: now,
+		DedupeKey: key, DuplicateOf: dup, CreatedAt: completedAt,
 	}
 	stored, err := m.Store.UpsertMetaReview(ctx, review)
 	if err != nil {

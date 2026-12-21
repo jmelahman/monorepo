@@ -1,14 +1,21 @@
 package director
 
 import (
+	"context"
+	"fmt"
+	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"unicode"
 
+	"github.com/jmelahman/kanban/internal/board"
 	"github.com/jmelahman/kanban/internal/db"
+	"github.com/jmelahman/kanban/internal/friction"
 	"github.com/jmelahman/kanban/internal/session"
 )
 
@@ -205,5 +212,145 @@ func TestCheckinTickMetaReviews(t *testing.T) {
 	tick(120)
 	if got := lines(); strings.Contains(strings.Join(got, " "), "meta-review") {
 		t.Fatalf("second check-in repeats old meta-review: %q", got)
+	}
+}
+
+// TestCheckinMetaReviewDuringModelCallNotMissed blocks a meta-review model
+// call while a check-in advances the board's last-check-in time, then checks
+// the next check-in still announces the verdict.
+func TestCheckinMetaReviewDuringModelCallNotMissed(t *testing.T) {
+	store, err := db.Open(":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	root := t.TempDir()
+	interval := 60
+	b := &db.Board{Name: "board", Slug: "board", RepoPath: root, BaseBranch: "main"}
+	if err := store.CreateBoard(t.Context(), b); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := board.Init(root, board.Board{
+		Version: board.Version, Name: "board", Columns: []string{"Ready", "Doing"},
+		Director: &board.Director{
+			Mode: board.ModeOperator, CheckinMinutes: &interval,
+			MetaReview: &board.MetaReview{Enabled: true, Harness: "claude", MaxPerDay: 5},
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	cols, err := store.ListColumns(t.Context(), b.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	base := time.Now().UTC().Truncate(time.Second)
+	start := base.Add(-2 * time.Hour).Unix()
+	stop := base.Add(-time.Hour).Unix()
+	tk := &db.Ticket{BoardID: b.ID, ColumnID: cols[0].ID, Slug: "trace", Title: "trace"}
+	if err := store.CreateTicket(t.Context(), tk); err != nil {
+		t.Fatal(err)
+	}
+	sess := &db.Session{
+		TicketID: tk.ID, WorktreePath: filepath.Join(root, "wt", "trace"),
+		BranchName: "kanban/test/trace", Status: db.SessionStatusStopped,
+		StartedAt: &start, StoppedAt: &stop,
+	}
+	if err := store.UpsertSession(t.Context(), sess); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.UpdateSessionHarness(t.Context(), sess.ID, "codex"); err != nil {
+		t.Fatal(err)
+	}
+	codexDir := t.TempDir()
+	t.Setenv("CODEX_HOME", codexDir)
+	day := filepath.Join(codexDir, "sessions", time.Unix(start, 0).UTC().Format("2006/01/02"))
+	if err := os.MkdirAll(day, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	line := fmt.Sprintf(`{"timestamp":%q,"type":"event_msg","payload":{"type":"exec_command_end","command":"go test ./...","exit_code":1,"aggregated_output":"failure output"}}`,
+		time.Unix(start, 0).UTC().Format(time.RFC3339))
+	header := fmt.Sprintf(`{"type":"session_meta","payload":{"id":"trace","cwd":%q}}`, sess.WorktreePath)
+	log := header + "\n" + strings.Repeat(line+"\n", 12) + `{"type":"compacted"}` + "\n"
+	if err := os.WriteFile(filepath.Join(day, "rollout-trace.jsonl"), []byte(log), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	dry, err := (&friction.MetaReviewer{Store: store}).ReviewSession(t.Context(), sess.ID, true)
+	if err != nil {
+		t.Fatalf("dry-run: %v", err)
+	}
+	if len(dry.Condensed.Events) == 0 {
+		t.Fatal("dry-run has no events")
+	}
+	ref := dry.Condensed.Events[0].Ref
+
+	pty := newFakePTY()
+	d := New(Config{Store: store, AgentIO: pty, StateDir: t.TempDir()})
+	t.Cleanup(func() { d.notices.Clear(b.ID) })
+	pty.set(b.ID, session.AgentActivity{Running: true, UserTyping: true})
+	tick := func(m int) { d.checkinTick(t.Context(), base.Add(time.Duration(m)*time.Minute)) }
+	lines := func() []string {
+		d.notices.mu.Lock()
+		defer d.notices.mu.Unlock()
+		var out []string
+		if target := d.notices.targets[ptyID(b.ID)]; target != nil {
+			for _, item := range target.items {
+				out = append(out, item.line)
+			}
+		}
+		return out
+	}
+	tick(0)
+	d.notices.Clear(b.ID)
+
+	var clock atomic.Int64
+	clock.Store(base.UnixNano())
+	entered := make(chan struct{})
+	release := make(chan struct{})
+	runner := func(ctx context.Context, req friction.ModelRequest) (string, error) {
+		close(entered)
+		select {
+		case <-release:
+		case <-ctx.Done():
+			return "", ctx.Err()
+		}
+		return fmt.Sprintf(`{"category":"tests","root_cause":"go test looped","evidence":[%q],"cause":"agent","suggested_fix":"Fix the test","confidence":0.85}`, ref), nil
+	}
+	reviewer := &friction.MetaReviewer{
+		Store: store, Runner: runner,
+		Now: func() time.Time { return time.Unix(0, clock.Load()).UTC() },
+	}
+	done := make(chan error, 1)
+	go func() {
+		_, err := reviewer.ReviewSession(t.Context(), sess.ID, false)
+		done <- err
+	}()
+	select {
+	case <-entered:
+	case <-time.After(5 * time.Second):
+		t.Fatal("meta-review model call never started")
+	}
+
+	// A check-in runs and advances last while the model call is blocked.
+	if _, err := store.AddFrictionReport(t.Context(), db.FrictionReport{
+		BoardID: b.ID, Category: "tests", Minutes: 1, Text: "x", CreatedAt: base.Add(30 * time.Minute),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	tick(60)
+	if got := lines(); len(got) == 0 {
+		t.Fatal("check-in during the model call sent nothing")
+	}
+	d.notices.Clear(b.ID)
+
+	// The model finishes after that check-in advanced last.
+	clock.Store(base.Add(61 * time.Minute).UnixNano())
+	close(release)
+	if err := <-done; err != nil {
+		t.Fatalf("review: %v", err)
+	}
+	tick(120)
+	got := lines()
+	if len(got) == 0 || !strings.Contains(strings.Join(got, " "), "meta-review") {
+		t.Fatalf("next check-in missed verdict completed after last advanced: %q", got)
 	}
 }
