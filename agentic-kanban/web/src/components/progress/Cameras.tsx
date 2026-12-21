@@ -1,5 +1,5 @@
 import { useEffect, useRef } from "react";
-import { overviewGridTemplate, pairPreviewLayout } from "../progressCompare";
+import { overviewCardBasis, pairPreviewLayout } from "../progressCompare";
 import { StillCheckbox, stillSelectedClass, useStillSelect } from "./Selection";
 import {
   type BoardProgressStill,
@@ -136,17 +136,17 @@ export function CameraGrid({
           {plural(groups.length, "camera", "cameras")}
         </span>
       </div>
-      <ul
-        aria-label="Camera cards"
-        className="m-0 grid list-none items-start gap-4 p-0"
-        style={{ gridTemplateColumns: overviewGridTemplate(zoom) }}
-      >
+      <ul aria-label="Camera cards" className="m-0 flex list-none flex-wrap items-start gap-4 p-0">
         {groups.map((g) => {
           const indices = g.items.length > 1 ? [0, g.items.length - 1] : [0];
           const layout = pairPreviewLayout(zoom, indices.length === 2);
           const isLast = g.key === lastKey;
           return (
-            <li key={g.key} className="group relative">
+            <li
+              key={g.key}
+              className="group relative min-w-0"
+              style={{ flex: `0 1 ${overviewCardBasis(zoom)}`, maxWidth: "100%" }}
+            >
               <div
                 className={`flex w-full flex-col gap-2.5 border p-3 text-left ${isLast ? "border-fg-muted" : "border-border"}`}
               >

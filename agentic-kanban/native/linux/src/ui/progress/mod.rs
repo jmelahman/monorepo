@@ -31,4 +31,7 @@ pub(super) use self::model::{
 };
 
 #[cfg(test)]
-pub(super) use layout::{fit_size, grid_columns, GRID_CARD_MIN_WIDTH};
+pub(super) use layout::{
+    fit_size, flow_layout, grid_card_percent, grid_card_width, grid_columns, grid_focus_target,
+    GridSlot, GRID_CARD_MIN_WIDTH, GRID_GAP,
+};

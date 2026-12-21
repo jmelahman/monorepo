@@ -38,6 +38,12 @@ test("Progress cards fit their still, max scale keeps two columns, and bulk dele
 
     const progress = new ProgressPage(page);
     await progress.open(board.id);
+    const cardWidths: number[] = [];
+    for (let step = 0; step < 5; step++) {
+      await progress.chooseScale(step);
+      cardWidths.push(await progress.cardWidth(pair));
+    }
+    cardWidths.slice(1).forEach((width, i) => expect(width).toBeGreaterThan(cardWidths[i]));
     await progress.chooseScale(1);
     await progress.expectPairLayout(pair, "stacked", "overview");
     await progress.expectCardFitsContent(pair);

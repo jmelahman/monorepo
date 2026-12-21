@@ -14,20 +14,23 @@ export const COMPARE_MODES: { mode: CompareMode; label: string }[] = [
   { mode: "diff", label: "Difference" },
 ];
 
-// Width relative to the preview column, shown in the scale control's label.
+// Width of every overview card as a share of the preview column, shown in
+// the scale control's label. Each step changes the rendered card width; cards
+// wrap as many per row as fit, so the largest step still gives two columns on
+// a wide desktop.
 // See REGRESSIONS.md: "Progress scale changes only the preview images".
+export const GRID_CARD_WIDTH_PERCENT = [20, 25, 30, 39, 48] as const;
+export const GRID_CARD_MIN_WIDTH = 120;
+
 export function previewWidthPercent(step: number): number {
-  return 40 + 15 * clampZoom(step);
+  return GRID_CARD_WIDTH_PERCENT[clampZoom(step)];
 }
 
-// Minimum card width at each scale. The overview grid fits as many columns as
-// the container allows; the largest step still gives two columns on a wide
-// desktop when the container is wide enough.
-export const GRID_CARD_MIN_WIDTH = [220, 275, 340, 400, 460] as const;
-
-export function overviewGridTemplate(zoom: number): string {
-  const width = GRID_CARD_MIN_WIDTH[clampZoom(zoom)];
-  return `repeat(auto-fill, minmax(min(100%, ${width}px), 1fr))`;
+// Flex basis for one overview card: the scale's share of the column, never
+// below a usable minimum. Cards do not grow to fill a row, so a row with one
+// card keeps the same card width as a full row.
+export function overviewCardBasis(zoom: number): string {
+  return `max(${GRID_CARD_MIN_WIDTH}px, ${previewWidthPercent(zoom)}%)`;
 }
 
 // A pair uses two equal layout slots at the minimum scale.

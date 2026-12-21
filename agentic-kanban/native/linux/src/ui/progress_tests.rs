@@ -8,24 +8,110 @@ mod progress {
         BoardProgressStill,
     };
     use crate::ui::progress::{
-        clamp_thumb_zoom, fit_size, grid_columns, zoom_key_step, ZoomKey, GRID_CARD_MIN_WIDTH,
+        clamp_thumb_zoom, fit_size, flow_layout, grid_card_percent, grid_card_width, grid_columns,
+        grid_focus_target, zoom_key_step, GridSlot, ZoomKey, GRID_CARD_MIN_WIDTH, GRID_GAP,
         THUMB_ZOOM_STEPS,
     };
     use crate::ui::progress_actions::{arrow_step, drop_missing_stills, CompareTarget, PairCache};
     use gtk4::gdk;
 
     #[test]
-    fn preview_zoom_grid_fits_two_columns_at_max_when_wide_enough() {
-        // A 1129px preview column fits two max-width cards with the 16px gap.
-        let max = GRID_CARD_MIN_WIDTH[usize::from(THUMB_ZOOM_STEPS - 1)];
-        assert!(2 * max + 16 <= 1129);
+    fn preview_scale_changes_card_width_every_step_and_fits_two_at_max() {
+        // A 1129px preview column fits two max-scale cards with the 16px gap.
+        let widths = (0..THUMB_ZOOM_STEPS)
+            .map(|step| grid_card_width(1129, step))
+            .collect::<Vec<_>>();
+        assert_eq!(widths, [225, 282, 338, 440, 541]);
+        assert!(widths.windows(2).all(|pair| pair[1] > pair[0]));
         assert_eq!(grid_columns(THUMB_ZOOM_STEPS - 1, 1129), 2);
-        assert_eq!(grid_columns(THUMB_ZOOM_STEPS - 1, 2 * max + 16), 2);
-        assert_eq!(grid_columns(THUMB_ZOOM_STEPS - 1, 2 * max + 15), 1);
+        assert_eq!(grid_columns(THUMB_ZOOM_STEPS - 1, 400), 2);
         assert_eq!(grid_columns(0, 1129), 4);
         assert_eq!(grid_columns(0, 0), 1);
+        assert_eq!(grid_card_percent(0), 20);
+        assert_eq!(grid_card_percent(THUMB_ZOOM_STEPS - 1), 48);
+        assert_eq!(grid_card_width(200, 0), GRID_CARD_MIN_WIDTH);
+        assert_eq!(grid_card_width(80, THUMB_ZOOM_STEPS - 1), 80);
+        assert_eq!(grid_card_width(0, 0), 0);
         assert_eq!(clamp_thumb_zoom(-1), 0);
         assert_eq!(clamp_thumb_zoom(99), THUMB_ZOOM_STEPS - 1);
+    }
+
+    #[test]
+    fn overview_grid_reflows_on_resize_and_keeps_few_cards_at_scale_width() {
+        // One card at max scale does not stretch across the column.
+        let (one, total) = flow_layout(1129, THUMB_ZOOM_STEPS - 1, &[120]);
+        assert_eq!(
+            one,
+            [GridSlot {
+                x: 0,
+                y: 0,
+                width: grid_card_width(1129, THUMB_ZOOM_STEPS - 1),
+                height: 120,
+            }]
+        );
+        assert!(one[0].width < 1129 / 2);
+        assert_eq!(total, 120);
+
+        // Three cards: two on the first row, the third below. Each card keeps
+        // its own height rather than the row's tallest height.
+        let (slots, total) = flow_layout(1129, THUMB_ZOOM_STEPS - 1, &[100, 300, 120]);
+        let card = grid_card_width(1129, THUMB_ZOOM_STEPS - 1);
+        assert_eq!(
+            slots,
+            [
+                GridSlot {
+                    x: 0,
+                    y: 0,
+                    width: card,
+                    height: 100
+                },
+                GridSlot {
+                    x: card + GRID_GAP,
+                    y: 0,
+                    width: card,
+                    height: 300
+                },
+                GridSlot {
+                    x: 0,
+                    y: 300 + GRID_GAP,
+                    width: card,
+                    height: 120
+                },
+            ]
+        );
+        assert_eq!(total, 300 + GRID_GAP + 120);
+    }
+
+    #[test]
+    fn overview_grid_reflows_when_width_changes() {
+        let heights = [100, 300, 120];
+        let wide = flow_layout(1129, THUMB_ZOOM_STEPS - 1, &heights);
+        let narrow = flow_layout(300, THUMB_ZOOM_STEPS - 1, &heights);
+        assert_eq!(
+            wide.0[1].x,
+            grid_card_width(1129, THUMB_ZOOM_STEPS - 1) + GRID_GAP
+        );
+        assert_eq!(narrow.0[0].width, 144);
+        assert!(narrow.0.iter().all(|slot| slot.x == 0));
+        assert_eq!(narrow.0[2].y, 100 + GRID_GAP + 300 + GRID_GAP);
+        assert!(narrow.0[0].width < wide.0[0].width);
+        assert_eq!(flow_layout(1129, 0, &[]).0, Vec::new());
+    }
+
+    #[test]
+    fn arrow_keys_move_focus_between_overview_cards() {
+        // Three cards in a two-column grid: 0 1 / 2.
+        assert_eq!(grid_focus_target(0, 3, 2, gdk::Key::Right), Some(1));
+        assert_eq!(grid_focus_target(1, 3, 2, gdk::Key::Left), Some(0));
+        assert_eq!(grid_focus_target(0, 3, 2, gdk::Key::Down), Some(2));
+        assert_eq!(grid_focus_target(2, 3, 2, gdk::Key::Up), Some(0));
+        assert_eq!(grid_focus_target(2, 3, 2, gdk::Key::End), Some(2));
+        assert_eq!(grid_focus_target(2, 3, 2, gdk::Key::Home), Some(0));
+        // Past an edge there is nowhere to move.
+        assert_eq!(grid_focus_target(0, 3, 2, gdk::Key::Left), None);
+        assert_eq!(grid_focus_target(1, 3, 2, gdk::Key::Down), None);
+        assert_eq!(grid_focus_target(0, 0, 2, gdk::Key::Right), None);
+        assert_eq!(grid_focus_target(0, 3, 2, gdk::Key::a), None);
     }
 
     #[test]

@@ -165,15 +165,23 @@ is internal and kept out of the published `docs/` site.
 ### Progress scale changes only the preview images
 
 - Measure scale against the space left for the preview, not against a fixed
-  pixel cap or the still's intrinsic size. The overview grid's columns come
-  from per-step minimum card widths: the largest step must still fit two
-  columns when the container is wide enough, not collapse to one full-width
-  column. Cards take their height from their content (top-aligned grid, no
-  equal-height stretching/FlowBox homogeneity). Stack a camera's before/after
-  previews except at the smallest scale, where pairs use two side-by-side
-  columns. A single still needs no second column. Keep the sidebar and
-  filmstrip outside the scaled layout. In GTK, measure preview height from the
-  allocated width and reflow cards in place rather than rebuilding them.
+  pixel cap or the still's intrinsic size. Every step changes each overview
+  card's width as a share of the preview column (20%, 25%, 30%, 39%, 48%, at
+  least 120px); cards wrap as many per row as fit and keep that width when a
+  row has fewer cards, so rows never stretch a lone card. The largest step
+  must still fit two columns when the container is wide enough, not collapse
+  to one full-width column. Cards take their height from their content
+  (top-aligned, no equal-height stretching/FlowBox homogeneity). Stack a
+  camera's before/after previews except at the smallest scale, where pairs use
+  two side-by-side columns. A single still needs no second column. Keep the
+  sidebar and filmstrip outside the scaled layout.
+- In GTK, `ProgressGrid` (native/linux/src/ui/progress/layout.rs) lays cards
+  out from its allocated width in `size_allocate`, so a resize reflows without
+  a notify callback and `GtkGrid` does not add placeholder-free stretching.
+  `GtkWidget` has no notify-signalled `width` property; measuring and
+  allocating in one `HeightForWidth` widget also gives each card its own height.
+  Focus returns to a card's header button (the card root is not focusable), and
+  the grid's key controller moves focus between cards with arrows/Home/End.
 - In one camera's detail view the single still must not be forced to the full
   column width: cap its width by the container width and the viewport height
   left after the header and ticket panel, keep the image's ratio, and leave no

@@ -180,9 +180,8 @@ impl StudioWindow {
             .borrow()
             .as_ref()
             .and_then(|pairs| pairs.iter().position(|p| p.key == camera));
-        let card = idx.and_then(|i| self.progress.grid_cards.borrow().get(i).cloned());
-        if let Some(card) = card {
-            card.grab_focus();
+        if let Some(idx) = idx {
+            self.progress.pairs_box.focus_card(idx);
         }
     }
 
@@ -616,14 +615,6 @@ impl StudioWindow {
                 }
             });
         }
-        // Reflow the overview grid when the container width changes.
-        let weak = Rc::downgrade(self);
-        p.pairs_box.connect_notify_local(Some("width"), move |_, _| {
-            if let Some(s) = weak.upgrade() {
-                s.progress.reflow_grid();
-            }
-        });
-
         // Ctrl+scroll anywhere on the page, before the lists scroll.
         let wheel = gtk4::EventControllerScroll::new(
             gtk4::EventControllerScrollFlags::VERTICAL | gtk4::EventControllerScrollFlags::DISCRETE,

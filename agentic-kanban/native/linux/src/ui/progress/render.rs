@@ -183,11 +183,6 @@ impl StudioWindow {
             return;
         }
         *self.last_rendered_progress_pairs.borrow_mut() = Some(pairs.clone());
-        while let Some(child) = self.progress.pairs_box.first_child() {
-            self.progress.pairs_box.remove(&child);
-        }
-        self.progress.grid_cards.borrow_mut().clear();
-        self.progress.grid_attached.set(false);
 
         let zoom = self.progress.zoom.get();
         let mut previews = Vec::with_capacity(pairs.len());
@@ -197,6 +192,7 @@ impl StudioWindow {
                 .orientation(gtk4::Orientation::Vertical)
                 .spacing(10)
                 .hexpand(true)
+                .valign(gtk4::Align::Start)
                 .build();
 
             let head = gtk4::Box::builder()
@@ -224,6 +220,7 @@ impl StudioWindow {
             let sides = gtk4::Box::builder()
                 .orientation(gtk4::Orientation::Vertical)
                 .spacing(8)
+                .valign(gtk4::Align::Start)
                 .build();
             let mut frames = Vec::with_capacity(2);
             let stills = pair.before.iter().map(|item| ("FIRST", item));
@@ -269,14 +266,13 @@ impl StudioWindow {
             card.add_css_class("progress-pair");
             card.append(&btn);
             card.append(&sides);
-            cards.push(card.clone().upcast::<gtk4::Widget>());
+            cards.push((card.clone().upcast::<gtk4::Widget>(), btn));
             let preview = PreviewPair { row: sides, frames };
             preview.set_zoom(zoom);
             previews.push(preview);
         }
-        *self.progress.grid_cards.borrow_mut() = cards;
         *self.progress.grid_previews.borrow_mut() = previews;
-        self.progress.reflow_grid();
+        self.progress.pairs_box.set_cards(cards);
     }
 
     fn render_progress_detail(self: &Rc<Self>, active_group: &CaptionGroup) {

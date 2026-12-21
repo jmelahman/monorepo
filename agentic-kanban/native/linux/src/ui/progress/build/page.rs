@@ -5,7 +5,7 @@ use gtk4::prelude::*;
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
-use super::super::layout::{PreviewFrame, PreviewPair};
+use super::super::layout::{PreviewFrame, PreviewPair, ProgressGrid};
 use super::super::selection::Selection;
 use super::super::{PairCache, ProgressWidgets, DEFAULT_THUMB_ZOOM, THUMB_ZOOM_STEPS};
 use super::{
@@ -45,15 +45,7 @@ pub fn build_progress_page() -> ProgressWidgets {
     grid_header.append(&grid_spacer);
     grid_header.append(&grid_count_label);
 
-    let pairs_box = gtk4::Grid::builder()
-        .column_spacing(16)
-        .row_spacing(16)
-        .column_homogeneous(true)
-        .row_homogeneous(false)
-        .hexpand(true)
-        .halign(gtk4::Align::Fill)
-        .valign(gtk4::Align::Start)
-        .build();
+    let pairs_box = ProgressGrid::new();
 
     grid_content.append(&grid_header);
     grid_content.append(&pairs_box);
@@ -550,9 +542,6 @@ pub fn build_progress_page() -> ProgressWidgets {
         zoom_in_btn,
         updating_zoom: Cell::new(false),
         grid_previews: RefCell::new(Vec::new()),
-        grid_cards: RefCell::new(Vec::new()),
-        grid_cols: Cell::new(0),
-        grid_attached: Cell::new(false),
         stage_preview: stage,
         compare_previews: PreviewPair {
             row: side_row,

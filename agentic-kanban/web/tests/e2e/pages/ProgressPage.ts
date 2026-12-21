@@ -61,11 +61,21 @@ export class ProgressPage {
     const grid = this.page.getByRole("list", { name: "Camera cards" });
     await expect
       .poll(() =>
-        grid.evaluate(
-          (el) => getComputedStyle(el).gridTemplateColumns.split(/\s+/).filter(Boolean).length,
-        ),
+        grid.evaluate((el) => {
+          const cards = Array.from(el.children, (li) => li.getBoundingClientRect());
+          if (cards.length === 0) return 0;
+          return cards.filter((r) => Math.abs(r.top - cards[0].top) < 2).length;
+        }),
       )
       .toBe(count);
+  }
+
+  async cardWidth(camera: string) {
+    return this.page
+      .locator('[aria-label="Camera cards"] > li')
+      .filter({ hasText: camera })
+      .first()
+      .evaluate((li) => li.getBoundingClientRect().width);
   }
 
   // Every overview card wraps its still without adding a fixed-ratio box
