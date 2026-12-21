@@ -25,7 +25,7 @@ application error yourself.
 
    ```sh
    kanban ticket info <ticket-id> --board 29 --json
-   kanban board state 29 --json    # column ids and open error tickets
+   kanban board state 29           # column ids and open error tickets
    ```
 
    Read the source, stack trace, request metadata and recurrence history in
@@ -46,6 +46,17 @@ application error yourself.
      move the ticket to **Resolved** (`kanban ticket move <ticket-id>
      --board 29 --column-id <resolved-column-id>`). Keep the reason specific
      enough that the next reader can tell why it was closed.
+   - **Slow / abandoned route:** tickets with source `slow-route` or
+     `abandoned-route` mean an API route was repeatedly slow (over 5s by
+     default; 30s and 5 occurrences for `POST /api/boards/{id}/run`) or
+     clients kept disconnecting before a response, over a 15-minute window.
+     The body records the route pattern, count, typical and worst duration,
+     first seen, and server commit. Compare **first seen** with recent
+     landings/merges (and deploys) in the project checkout; if a recent
+     landing plausibly introduced the slowdown, file a bug on the owning
+     board with that commit context. A later recovery note means the route is
+     answering normally again, but keep the ticket for triage if the episode
+     is suspicious.
    - **Scoped bug:** file one concrete bug ticket on the owning project board
      with the `kanban files new` CLI, linking back to the error ticket:
 

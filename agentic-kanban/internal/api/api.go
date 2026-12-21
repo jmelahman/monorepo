@@ -35,6 +35,9 @@ type Deps struct {
 	// report; nil never ends it.
 	Context  context.Context
 	UsageNow func() time.Time
+	// Now is the clock used to time requests for slow/abandoned route reporting.
+	// Nil uses time.Now.
+	Now      func() time.Time
 	Store    *db.Store
 	Sessions *session.Manager
 	Hooks    *hooks.Runner
@@ -324,5 +327,6 @@ func NewMux(d Deps) http.Handler {
 	mux.HandleFunc("GET /api/fs/check", h.fsCheck)
 
 	mux.Handle("/", web.Handler())
-	return withAPIVersion(withSecurity(mux))
+	watch := newRequestWatcher(h.reporter, h.build, d.Now)
+	return watch.wrap(withAPIVersion(withSecurity(mux)))
 }

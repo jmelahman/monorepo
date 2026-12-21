@@ -11,6 +11,7 @@ impl ApiClient {
         Ok(Self {
             http,
             base_url: base_url.trim_end_matches('/').to_string(),
+            report_gate: super::report::new_report_gate(),
         })
     }
 
@@ -18,7 +19,7 @@ impl ApiClient {
         &self.base_url
     }
 
-    fn url(&self, path: &str) -> String {
+    pub(super) fn url(&self, path: &str) -> String {
         format!("{}{}", self.base_url, path)
     }
 

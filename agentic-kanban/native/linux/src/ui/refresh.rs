@@ -23,6 +23,16 @@ impl StudioWindow {
             .or_else(|| st.config.server_url.clone())
     }
 
+    /// Best-effort report of a failed native page load. The client's report
+    /// gate deduplicates and rate-limits before anything reaches the server.
+    fn report_load_failure(self: &Rc<Self>, api: &ApiClient, route: &'static str, reason: &str) {
+        let api = api.clone();
+        let reason = reason.to_string();
+        let _ = self.tokio.spawn(async move {
+            api.report_page_load_failure(route, &reason).await;
+        });
+    }
+
     pub(super) fn show_settings(&self) {
         let current = self
             .active_server_url()
@@ -137,6 +147,7 @@ impl StudioWindow {
         let connection = self.state.borrow().connection.clone();
         let tokio = self.tokio.clone();
         let weak = Rc::downgrade(self);
+        let report_api = api.clone();
 
         glib::MainContext::default().spawn_local(async move {
             let res = tokio
@@ -147,12 +158,16 @@ impl StudioWindow {
                     let info = api.server_info().await.ok();
                     let boards = api.list_boards().await?;
                     let mut states = HashMap::new();
+                    let mut failures = Vec::new();
                     for b in &boards {
-                        if let Ok(st) = api.board_state(b.id).await {
-                            states.insert(b.id, st);
+                        match api.board_state(b.id).await {
+                            Ok(st) => {
+                                states.insert(b.id, st);
+                            }
+                            Err(err) => failures.push(("/api/boards/{id}/state", err)),
                         }
                     }
-                    Ok::<_, String>((info, boards, states))
+                    Ok::<_, String>((info, boards, states, failures))
                 })
                 .await;
 
@@ -161,7 +176,10 @@ impl StudioWindow {
                 return;
             }
             match res {
-                Ok(Ok((info, boards, states))) => {
+                Ok(Ok((info, boards, states, failures))) => {
+                    for (route, reason) in failures {
+                        s.report_load_failure(&report_api, route, &reason);
+                    }
                     if let Some(info) = info {
                         s.api_banner.show(api_version_banner(Some(&info)));
                     }
@@ -189,10 +207,13 @@ impl StudioWindow {
                 Ok(Err(err)) => {
                     let url = s.active_server_url().unwrap_or_default();
                     s.show_offline(&url, &err);
+                    s.report_load_failure(&report_api, "/api/boards", &err);
                 }
                 Err(err) => {
                     let url = s.active_server_url().unwrap_or_default();
-                    s.show_offline(&url, &err.to_string());
+                    let reason = err.to_string();
+                    s.show_offline(&url, &reason);
+                    s.report_load_failure(&report_api, "/api/boards", &reason);
                 }
             }
         });
@@ -255,19 +276,28 @@ impl StudioWindow {
         };
         let tokio = self.tokio.clone();
         let weak = Rc::downgrade(self);
+        let report_api = api.clone();
         glib::MainContext::default().spawn_local(async move {
             let res = tokio
                 .spawn(async move { api.board_state(board_id).await })
                 .await;
             let Some(s) = weak.upgrade() else { return };
-            if let Ok(Ok(bs)) = res {
-                s.state.borrow_mut().board_states.insert(board_id, bs);
-                s.render_queue_chip();
-                s.render_tickets_list();
-                s.sync_ticket_view(false);
-                s.refresh_selected_file_ticket(board_id);
-                s.refresh_selected_ticket_diff(board_id);
-                s.refresh_selected_ticket_tasks(board_id);
+            match res {
+                Ok(Ok(bs)) => {
+                    s.state.borrow_mut().board_states.insert(board_id, bs);
+                    s.render_queue_chip();
+                    s.render_tickets_list();
+                    s.sync_ticket_view(false);
+                    s.refresh_selected_file_ticket(board_id);
+                    s.refresh_selected_ticket_diff(board_id);
+                    s.refresh_selected_ticket_tasks(board_id);
+                }
+                Ok(Err(err)) => {
+                    s.report_load_failure(&report_api, "/api/boards/{id}/state", &err);
+                }
+                Err(err) => {
+                    s.report_load_failure(&report_api, "/api/boards/{id}/state", &err.to_string());
+                }
             }
         });
     }
@@ -287,17 +317,26 @@ impl StudioWindow {
         };
         let tokio = self.tokio.clone();
         let weak = Rc::downgrade(self);
+        let report_api = api.clone();
         glib::MainContext::default().spawn_local(async move {
             let result = tokio.spawn(async move { api.usage().await }).await;
             let Some(s) = weak.upgrade() else { return };
+            let mut failure = None;
             {
                 let mut st = s.state.borrow_mut();
                 if !st.connection.matches(&connection) {
                     return;
                 }
                 st.usage_in_flight = false;
-                let Ok(Ok(usage)) = result else { return };
-                st.usage = Some(usage);
+                match result {
+                    Ok(Ok(usage)) => st.usage = Some(usage),
+                    Ok(Err(err)) => failure = Some(err),
+                    Err(err) => failure = Some(err.to_string()),
+                }
+            }
+            if let Some(reason) = failure {
+                s.report_load_failure(&report_api, "/api/usage", &reason);
+                return;
             }
             s.render_queue_chip();
         });
@@ -317,54 +356,78 @@ impl StudioWindow {
         };
         let tokio = self.tokio.clone();
         let weak = Rc::downgrade(self);
+        let report_api = api.clone();
 
         glib::MainContext::default().spawn_local(async move {
             let res = tokio
                 .spawn(async move {
+                    let mut failures = Vec::new();
                     let status = api.director_status(dir_id).await;
+                    if let Err(err) = &status {
+                        failures.push(("/api/boards/{id}/director", err.clone()));
+                    }
                     let pause_res = api.pause_state().await;
+                    if let Err(err) = &pause_res {
+                        failures.push(("/api/pause", err.clone()));
+                    }
                     let mut inbox = Vec::new();
                     for bid in inbox_board_ids {
-                        if let Ok(mut items) = api.inbox(bid).await {
-                            for item in &mut items {
-                                item.board_id = bid;
+                        match api.inbox(bid).await {
+                            Ok(mut items) => {
+                                for item in &mut items {
+                                    item.board_id = bid;
+                                }
+                                inbox.extend(items);
                             }
-                            inbox.extend(items);
+                            Err(err) => failures.push(("/api/boards/{id}/inbox", err)),
                         }
                     }
                     let mut queues = Vec::new();
                     for bid in queue_board_ids {
-                        if let Ok(q) = api.board_queue(bid).await {
-                            queues.push(q);
+                        match api.board_queue(bid).await {
+                            Ok(q) => queues.push(q),
+                            Err(err) => failures.push(("/api/boards/{id}/queue", err)),
                         }
                     }
-                    (status, pause_res, inbox, queues)
+                    (status, pause_res, inbox, queues, failures)
                 })
                 .await;
             let Some(s) = weak.upgrade() else { return };
-            if let Ok((status_res, pause_res, inbox, queues)) = res {
-                {
-                    let mut st = s.state.borrow_mut();
-                    if let Ok(status) = status_res {
-                        st.director_status = Some(status);
+            match res {
+                Ok((status_res, pause_res, inbox, queues, failures)) => {
+                    for (route, reason) in failures {
+                        s.report_load_failure(&report_api, route, &reason);
                     }
-                    if let Ok(pause) = pause_res {
-                        st.global_paused = Some(pause.paused);
+                    {
+                        let mut st = s.state.borrow_mut();
+                        if let Ok(status) = status_res {
+                            st.director_status = Some(status);
+                        }
+                        if let Ok(pause) = pause_res {
+                            st.global_paused = Some(pause.paused);
+                        }
+                        st.inbox = inbox;
+                        st.queue_summary = if queues.is_empty() {
+                            None
+                        } else {
+                            Some(QueueSummary::aggregate(
+                                primary_queue_id,
+                                &queues,
+                                st.director_status.as_ref(),
+                            ))
+                        };
                     }
-                    st.inbox = inbox;
-                    st.queue_summary = if queues.is_empty() {
-                        None
-                    } else {
-                        Some(QueueSummary::aggregate(
-                            primary_queue_id,
-                            &queues,
-                            st.director_status.as_ref(),
-                        ))
-                    };
+                    s.render_queue_chip();
+                    s.render_director();
+                    s.render_tickets_list();
                 }
-                s.render_queue_chip();
-                s.render_director();
-                s.render_tickets_list();
+                Err(err) => {
+                    s.report_load_failure(
+                        &report_api,
+                        "/api/boards/{id}/director",
+                        &err.to_string(),
+                    );
+                }
             }
         });
     }
@@ -382,31 +445,45 @@ impl StudioWindow {
         }
         let tokio = self.tokio.clone();
         let weak = Rc::downgrade(self);
+        let report_api = api.clone();
         glib::MainContext::default().spawn_local(async move {
             let res = tokio
                 .spawn(async move {
                     let mut progress = HashMap::new();
                     let mut labs = HashMap::new();
                     let mut jobs = HashMap::new();
+                    let mut failures = Vec::new();
                     for bid in board_ids {
-                        if let Ok(stills) = api.board_progress(bid).await {
-                            progress.insert(bid, stills);
+                        match api.board_progress(bid).await {
+                            Ok(stills) => {
+                                progress.insert(bid, stills);
+                            }
+                            Err(err) => failures.push(("/api/boards/{id}/progress", err)),
                         }
-                        if let Ok(board_labs) = api.list_labs(bid).await {
-                            let has_labs = !board_labs.is_empty();
-                            labs.insert(bid, board_labs);
-                            if has_labs {
-                                if let Ok(board_jobs) = api.list_board_jobs(bid).await {
-                                    jobs.insert(bid, board_jobs);
+                        match api.list_labs(bid).await {
+                            Ok(board_labs) => {
+                                let has_labs = !board_labs.is_empty();
+                                labs.insert(bid, board_labs);
+                                if has_labs {
+                                    match api.list_board_jobs(bid).await {
+                                        Ok(board_jobs) => {
+                                            jobs.insert(bid, board_jobs);
+                                        }
+                                        Err(err) => failures.push(("/api/jobs", err)),
+                                    }
                                 }
                             }
+                            Err(err) => failures.push(("/api/boards/{id}/labs", err)),
                         }
                     }
-                    (progress, labs, jobs)
+                    (progress, labs, jobs, failures)
                 })
                 .await;
             let Some(s) = weak.upgrade() else { return };
-            if let Ok((progress, labs, jobs)) = res {
+            if let Ok((progress, labs, jobs, failures)) = res {
+                for (route, reason) in failures {
+                    s.report_load_failure(&report_api, route, &reason);
+                }
                 {
                     let mut st = s.state.borrow_mut();
                     for (bid, stills) in progress {
@@ -446,6 +523,7 @@ impl StudioWindow {
         };
         let tokio = self.tokio.clone();
         let weak = Rc::downgrade(self);
+        let report_api = api.clone();
         glib::MainContext::default().spawn_local(async move {
             let res = tokio
                 .spawn(async move { api.insights(&board_ids, hours).await })
@@ -453,6 +531,7 @@ impl StudioWindow {
             let Some(s) = weak.upgrade() else { return };
             let result = res.unwrap_or_else(|e| Err(e.to_string()));
             let preparing = matches!(result, Ok(None));
+            let failure = result.as_ref().err().cloned();
             let accepted = s
                 .state
                 .borrow_mut()
@@ -463,6 +542,9 @@ impl StudioWindow {
                     None => load.wait(&request),
                 });
             if accepted {
+                if let Some(reason) = failure {
+                    s.report_load_failure(&report_api, "/api/insights", &reason);
+                }
                 s.render_insights_page();
             }
             if !(accepted && preparing) {
@@ -504,14 +586,19 @@ impl StudioWindow {
         }
         let tokio = self.tokio.clone();
         let weak = Rc::downgrade(self);
+        let report_api = api.clone();
         glib::MainContext::default().spawn_local(async move {
             let mut lists = Vec::new();
+            let mut failures = Vec::new();
             for bid in board_ids {
                 let api = api.clone();
                 let result = tokio
                     .spawn(async move { api.list_research(bid).await })
                     .await
                     .unwrap_or_else(|e| Err(e.to_string()));
+                if let Err(err) = &result {
+                    failures.push(("/api/boards/{id}/research", err.clone()));
+                }
                 let Some(s) = weak.upgrade() else { return };
                 if !s.state.borrow().research_batch.matches(&batch) {
                     return;
@@ -526,6 +613,9 @@ impl StudioWindow {
                         load.finish(&batch, result, || time);
                     }
                 }
+            }
+            for (route, reason) in failures {
+                s.report_load_failure(&report_api, route, &reason);
             }
             s.render_research_page();
             let active = s.state.borrow().research_selected.clone();
@@ -556,12 +646,14 @@ impl StudioWindow {
             .advance();
         let tokio = self.tokio.clone();
         let weak = Rc::downgrade(self);
+        let report_api = api.clone();
         glib::MainContext::default().spawn_local(async move {
             let res = tokio
                 .spawn(async move { api.research_report(board_id, &slug).await })
                 .await;
             let Some(s) = weak.upgrade() else { return };
             let result = res.unwrap_or_else(|e| Err(e.to_string()));
+            let failure = result.as_ref().err().cloned();
             let active = {
                 let mut st = s.state.borrow_mut();
                 st.research_reports
@@ -570,6 +662,9 @@ impl StudioWindow {
                     && st.research_selected.as_ref() == Some(&key)
             };
             if active {
+                if let Some(reason) = failure {
+                    s.report_load_failure(&report_api, "/api/boards/{id}/research/{slug}", &reason);
+                }
                 s.render_research_page();
             }
         });
@@ -581,14 +676,21 @@ impl StudioWindow {
         };
         let tokio = self.tokio.clone();
         let weak = Rc::downgrade(self);
+        let report_api = api.clone();
         glib::MainContext::default().spawn_local(async move {
             let res = tokio
                 .spawn(async move { api.list_board_jobs(board_id).await })
                 .await;
             let Some(s) = weak.upgrade() else { return };
-            if let Ok(Ok(jobs)) = res {
-                s.state.borrow_mut().jobs_by_board.insert(board_id, jobs);
-                s.render_labs_page();
+            match res {
+                Ok(Ok(jobs)) => {
+                    s.state.borrow_mut().jobs_by_board.insert(board_id, jobs);
+                    s.render_labs_page();
+                }
+                Ok(Err(err)) => s.report_load_failure(&report_api, "/api/jobs", &err),
+                Err(err) => {
+                    s.report_load_failure(&report_api, "/api/jobs", &err.to_string());
+                }
             }
         });
     }

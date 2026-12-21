@@ -267,6 +267,61 @@ func (r *Reporter) record(ctx context.Context, source, title, stack string, meta
 	return reportResult{boardID: boardID, created: t, source: source}
 }
 
+// AddNote appends note to an existing open error ticket matching the same
+// fingerprint Report would use for source/title/stack. It never creates a
+// ticket or changes the occurrence count, and is a no-op when no matching
+// open ticket exists. Used for recovery markers on long-window monitors.
+func (r *Reporter) AddNote(ctx context.Context, source, title, stack, note string) {
+	if r == nil || !r.cfg.Enabled || strings.TrimSpace(note) == "" {
+		return
+	}
+	stack = r.symbols.symbolicate(stack)
+	r.mu.Lock()
+	if r.reporting {
+		r.mu.Unlock()
+		return
+	}
+	r.reporting = true
+	r.mu.Unlock()
+
+	func() {
+		defer func() {
+			if rec := recover(); rec != nil {
+				log.Printf("errreport: panic during AddNote: %v", rec)
+			}
+		}()
+		boardID, _, _, err := r.ensureBoard(ctx)
+		if err != nil {
+			log.Printf("errreport: ensure errors board: %v", err)
+			return
+		}
+		fp := computeFingerprint(source, title, stack)
+		existing, err := r.store.FindOpenTicketByFingerprint(ctx, boardID, fp)
+		if err != nil || existing == nil {
+			return
+		}
+		existing.Body = appendNote(existing.Body, note)
+		if err := r.store.UpdateTicket(ctx, existing); err != nil {
+			log.Printf("errreport: add note to ticket %d: %v", existing.ID, err)
+		}
+	}()
+
+	r.mu.Lock()
+	r.reporting = false
+	r.mu.Unlock()
+}
+
+func appendNote(body, note string) string {
+	if body != "" && !strings.HasSuffix(body, "\n") {
+		body += "\n"
+	}
+	if body != "" {
+		body += "\n---\n"
+	}
+	body += strings.TrimSpace(note) + "\n"
+	return body
+}
+
 // Capture grabs the current goroutine's stack and reports err. Convenience
 // wrapper for instrumented call sites (handlers.reportError, …).
 func (r *Reporter) Capture(ctx context.Context, source string, err error) {
