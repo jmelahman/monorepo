@@ -99,7 +99,14 @@ mod tests {
         assert_eq!(groups[0].workers.len(), 1);
         assert_eq!(worker_duration_seconds(&usage.workers[0]), 125);
         assert_eq!(worker_duration_seconds(&usage.workers[1]), 185);
-        assert_eq!(activity_label("waiting-for-input"), "waiting");
+        assert_eq!(
+            activity_label("waiting-for-input", "Doing"),
+            "waiting for input"
+        );
+        assert_eq!(
+            activity_label("waiting-for-input", "Review"),
+            "ready for review"
+        );
         assert_eq!(format_duration(3725), "1h 2m");
         assert_eq!(format_tokens(1500), "1.5k");
 
@@ -133,6 +140,7 @@ mod tests {
                 title: "Fallback worker".to_string(),
                 harness: "agy".to_string(),
                 activity: "waiting-for-input".to_string(),
+                column: String::new(),
                 idle_seconds: 125,
             }],
             ..Default::default()

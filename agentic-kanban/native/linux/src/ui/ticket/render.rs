@@ -1,9 +1,9 @@
 use crate::api::WorkerModels;
 use crate::protocol::project_label;
 use crate::ticket_view::{
-    agent_attachable, agent_line, build_task_rows, header_tag, latest_notes, parse_unified_diff,
-    pick_stills, progress_tone_class, session_is_live, short_time, status_text,
-    ticket_progress_chip, Still, TaskStateTone,
+    agent_attachable, agent_line, agent_state, build_task_rows, header_tag, latest_notes,
+    parse_unified_diff, pick_stills, session_is_live, short_time, status_text,
+    ticket_progress_chip, AgentStateSession, Still, TaskStateTone, PROGRESS_CLASSES,
 };
 use crate::ui::board::DEFAULT_TAXONOMY;
 use crate::ui::widgets::set_active;
@@ -92,21 +92,28 @@ impl StudioWindow {
         self.ticket
             .meta_label
             .set_text(&header_tag(&project_name, &lane, &col_name));
-        let progress =
-            ticket_progress_chip(ticket.progress.as_ref(), session.as_ref(), now_unix_secs());
+        let wait = ticket.progress.as_ref().and_then(|p| p.wait.as_ref());
+        let needs_answer = self
+            .state
+            .borrow()
+            .selected_file_ticket
+            .as_ref()
+            .is_some_and(|f| f.open_question().is_some());
+        let progress = ticket_progress_chip(
+            ticket.progress.as_ref(),
+            session.as_ref(),
+            &col_name,
+            needs_answer,
+            now_unix_secs(),
+        );
         self.ticket.progress_label.set_visible(progress.is_some());
         if let Some(chip) = progress {
-            for class in [
-                "progress-working",
-                "progress-waiting",
-                "progress-idle",
-                "progress-neutral",
-            ] {
+            for class in PROGRESS_CLASSES {
                 self.ticket.progress_label.remove_css_class(class);
             }
             self.ticket
                 .progress_label
-                .add_css_class(progress_tone_class(chip.tone));
+                .add_css_class(chip.tone.progress_class());
             self.ticket.progress_label.set_text(&chip.text);
             self.ticket
                 .progress_label
@@ -193,10 +200,17 @@ impl StudioWindow {
                         other => {
                             let why = match other {
                                 None => "This ticket has no session.".to_string(),
-                                Some(sess) if sess.activity == "exited" => {
-                                    "Its agent exited.".to_string()
+                                Some(sess) if sess.worktree_cleaned_at.is_some() => {
+                                    "Its worktree was cleaned up after the ticket landed."
+                                        .to_string()
                                 }
-                                Some(sess) => format!("Its session is {}.", sess.status),
+                                Some(sess) => {
+                                    agent_state(&col_name, Some(sess.into()), wait, needs_answer)
+                                        .map(|s| s.reason)
+                                        .unwrap_or_else(|| {
+                                            format!("Its session is {}.", sess.status)
+                                        })
+                                }
                             };
                             self.ticket.show_idle(
                                 "NO AGENT RUNNING",
@@ -256,7 +270,13 @@ impl StudioWindow {
             .unwrap_or_default();
         let ft = st.selected_file_ticket.as_ref();
         let session = bs.sessions.iter().find(|s| s.ticket_id == sel.ticket_id);
-        let session_status = session.map(|s| s.status.clone());
+        let status_line = status_text(
+            ft.and_then(|f| f.open_question()),
+            &col_name,
+            session.map(AgentStateSession::from),
+            ticket.progress.as_ref().and_then(|p| p.wait.as_ref()),
+            session.is_some_and(|s| s.worktree_cleaned_at.is_some()),
+        );
         let can_start = super::can_start_session(
             session,
             session.is_some_and(|s| self.ticket.spawn_agent_for.get() == Some(s.id)),
@@ -298,9 +318,8 @@ impl StudioWindow {
             ticket_id: sel.ticket_id,
             col_name,
             slug: ticket.slug.clone(),
-            session_status,
+            status_line,
             can_start,
-            open_question: ft.and_then(|f| f.open_question()).map(str::to_string),
             file_loaded: ft.is_some(),
             reporter,
             labels,
@@ -358,11 +377,7 @@ impl StudioWindow {
         grid.attach(&section_heading("STATUS"), 0, 0, 1, 1);
         grid.attach(&section_heading("WHAT CHANGED"), 1, 0, 1, 1);
         let status = gtk4::Label::builder()
-            .label(status_text(
-                info.open_question.as_deref(),
-                info.session_status.as_deref(),
-                &info.col_name,
-            ))
+            .label(&info.status_line)
             .css_classes(["text-term"])
             .halign(gtk4::Align::Start)
             .valign(gtk4::Align::Start)

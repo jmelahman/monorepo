@@ -1,6 +1,7 @@
 use super::queue::{format_countdown, now_unix};
 use super::QueueSummary;
 use crate::ticket_view::parse_rfc3339_unix;
+use crate::ticket_view::{agent_state, AgentStateSession};
 use serde::Deserialize;
 
 #[derive(Debug, Clone, Default, Deserialize, PartialEq)]
@@ -104,6 +105,8 @@ pub struct UsageWorker {
     pub harness: String,
     #[serde(default)]
     pub activity: String,
+    #[serde(default)]
+    pub column: String,
     #[serde(default)]
     pub idle_seconds: i64,
     #[serde(default)]
@@ -506,6 +509,7 @@ pub fn fallback_usage_workers(q: &QueueSummary) -> Vec<UsageWorker> {
                     w.harness.clone()
                 },
                 activity: w.activity.clone(),
+                column: w.column.clone(),
                 idle_seconds: w.idle_seconds,
                 running_seconds: 0,
                 last_output_at: None,
@@ -647,11 +651,15 @@ pub fn worker_duration_seconds(w: &UsageWorker) -> i64 {
     }
 }
 
-pub fn activity_label(activity: &str) -> String {
-    match activity {
-        "waiting-for-input" => "waiting".to_string(),
-        "working" | "reviewing" | "prompt-blocked" | "exited" => activity.to_string(),
-        "" => "unknown".to_string(),
-        other => other.to_string(),
+/// Words a worker as its ticket is worded everywhere else.
+pub fn activity_label(activity: &str, column: &str) -> String {
+    let session = AgentStateSession {
+        activity,
+        ..Default::default()
+    };
+    match agent_state(column, Some(session), None, false) {
+        Some(state) => state.label.to_string(),
+        None if activity.is_empty() => "unknown".to_string(),
+        None => activity.to_string(),
     }
 }

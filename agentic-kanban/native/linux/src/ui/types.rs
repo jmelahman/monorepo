@@ -36,7 +36,7 @@ pub(crate) struct BoardCardKey {
     pub badge_harness: Option<String>,
     pub progress_text: Option<String>,
     pub progress_tooltip: Option<String>,
-    pub progress_tone: Option<&'static str>,
+    pub progress_tone: Option<crate::ticket_view::AgentTone>,
     pub selected: bool,
 }
 
@@ -100,9 +100,9 @@ pub(crate) struct TicketInfoKey {
     pub ticket_id: i64,
     pub col_name: String,
     pub slug: String,
-    pub session_status: Option<String>,
+    /// The STATUS section's line.
+    pub status_line: String,
     pub can_start: bool,
-    pub open_question: Option<String>,
     /// Whether the ticket's `.board/` file has loaded (notes say "Loading…"
     /// until then).
     pub file_loaded: bool,

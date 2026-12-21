@@ -33,6 +33,9 @@ pub struct QueueWorker {
     pub harness: String,
     #[serde(default)]
     pub activity: String,
+    /// The ticket's column, so a worker is worded the way its ticket is.
+    #[serde(default)]
+    pub column: String,
     #[serde(default)]
     pub idle_seconds: i64,
 }
@@ -339,14 +342,21 @@ impl QueueSummary {
         let paused = summaries.iter().any(|s| s.paused);
         let director_waiting = summaries.iter().any(|s| s.director_waiting);
 
-        let (state, reason) = if stalled_session.is_some() {
+        // The server's rule (internal/api/queue.go), over all the boards: a
+        // queue is stalled only when a slot is free and nothing is running.
+        let stalled =
+            queued > 0 && active_workers < slots && running_workers == 0 && reviewing_workers == 0;
+        if !stalled {
+            stalled_session = None;
+        }
+        let (state, reason) = if stalled && stalled_session.is_some() {
             ("stalled".to_string(), stalled_reason)
-        } else if queued > 0 && active_workers < slots {
+        } else if stalled {
             let reason = if paused {
                 "paused".to_string()
             } else if !director_running {
                 "director not running".to_string()
-            } else if !director_waiting && running_workers == 0 {
+            } else if !director_waiting {
                 "director not waiting on events".to_string()
             } else if active_workers == 0 {
                 format!("{queued} queued, 0/{slots} slots used")
@@ -459,6 +469,10 @@ impl QueueSummary {
                         title: ticket.map(|t| t.title.clone()).unwrap_or_default(),
                         harness: bs.session_harness(sess).unwrap_or_default().to_string(),
                         activity: activity.to_string(),
+                        column: ticket
+                            .and_then(|t| bs.columns.iter().find(|c| c.id == t.column_id))
+                            .map(|c| c.name.clone())
+                            .unwrap_or_default(),
                         idle_seconds: 0,
                     });
                 }
@@ -473,10 +487,16 @@ impl QueueSummary {
             .max(1);
         let director_running = director_status.is_some_and(|d| d.running);
 
-        let (state, reason) = if active_workers > 0 {
-            ("running".to_string(), String::new())
-        } else if queued > 0 && director_status.is_some() && !director_running {
+        let (state, reason) = if queued > 0
+            && active_workers < slots
+            && running_workers == 0
+            && reviewing_workers == 0
+            && director_status.is_some()
+            && !director_running
+        {
             ("stalled".to_string(), "director not running".to_string())
+        } else if active_workers > 0 {
+            ("running".to_string(), String::new())
         } else {
             ("idle".to_string(), String::new())
         };

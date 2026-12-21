@@ -1,7 +1,7 @@
 use super::{AppState, StudioWindow, QUEUE_CHIP_COMPACT_WIDTH};
 use crate::api::{
     activity_label, format_duration, worker_duration_seconds, BoardState, HarnessUsage,
-    QueueSummary, UsageResponse, UsageWorker,
+    QueueSummary, QueueWorker, UsageResponse, UsageWorker,
 };
 use gtk4::prelude::*;
 
@@ -176,7 +176,10 @@ impl StudioWindow {
                     .wrap(true)
                     .xalign(0.0)
                     .build();
-                bx.append(&reason);
+                match q.stalled_session.as_ref().filter(|w| w.ticket_id > 0) {
+                    Some(w) => bx.append(&self.stall_link(&reason, w, q.board_id)),
+                    None => bx.append(&reason),
+                }
             }
         } else {
             let idle = gtk4::Label::builder()
@@ -316,6 +319,35 @@ impl StudioWindow {
         }
     }
 
+    /// The stall reason as a link to the ticket it names.
+    fn stall_link(
+        &self,
+        reason: &gtk4::Label,
+        w: &QueueWorker,
+        summary_board_id: i64,
+    ) -> gtk4::Button {
+        let btn = gtk4::Button::builder()
+            .child(reason)
+            .css_classes(["usage-worker-row"])
+            .tooltip_text("Open this ticket")
+            .build();
+        let board_id = if w.board_id > 0 {
+            w.board_id
+        } else {
+            summary_board_id
+        };
+        let ticket_id = w.ticket_id;
+        let weak = self.self_weak.clone();
+        btn.connect_clicked(move |_| {
+            let Some(s) = weak.upgrade() else { return };
+            if board_id > 0 {
+                s.queue_popover.popdown();
+                s.open_ticket(board_id, ticket_id, None);
+            }
+        });
+        btn
+    }
+
     fn worker_row(&self, w: &UsageWorker) -> gtk4::Button {
         let row = gtk4::Box::builder()
             .orientation(gtk4::Orientation::Vertical)
@@ -338,7 +370,7 @@ impl StudioWindow {
             .build();
         let meta_parts: Vec<String> = vec![
             w.project.clone(),
-            activity_label(&w.activity),
+            activity_label(&w.activity, &w.column),
             format_duration(worker_duration_seconds(w)),
         ]
         .into_iter()

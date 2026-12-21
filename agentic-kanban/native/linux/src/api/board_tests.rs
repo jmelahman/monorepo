@@ -234,7 +234,7 @@ mod tests {
         .expect("parse mixed queue");
         assert_eq!(mixed.chip_label(), "● RUNNING 1/2 · 1 REVIEWING · QUEUED 3");
 
-        assert_eq!(activity_label("reviewing"), "reviewing");
+        assert_eq!(activity_label("reviewing", ""), "reviewing");
         let reviewing_worker = UsageWorker {
             activity: "reviewing".to_string(),
             running_seconds: 125,

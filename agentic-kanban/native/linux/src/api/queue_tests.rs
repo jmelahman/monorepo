@@ -128,6 +128,7 @@ mod tests {
                 title: "Fix auth".to_string(),
                 harness: "agy".to_string(),
                 activity: "waiting-for-input".to_string(),
+                column: String::new(),
                 idle_seconds: 185,
             }),
             ..Default::default()
@@ -226,6 +227,7 @@ mod tests {
                     title: "Ticket 1".to_string(),
                     harness: "claude".to_string(),
                     activity: "working".to_string(),
+                    column: String::new(),
                     idle_seconds: 0,
                 },
                 QueueWorker {
@@ -236,6 +238,7 @@ mod tests {
                     title: "Ticket 2".to_string(),
                     harness: "claude".to_string(),
                     activity: "working".to_string(),
+                    column: String::new(),
                     idle_seconds: 0,
                 },
             ],
@@ -271,5 +274,48 @@ mod tests {
         assert_eq!(q.queued(), 2);
         assert_eq!(q.queue_column, "Backlog");
         assert_eq!(q.chip_label(), "○ IDLE · QUEUED 2");
+    }
+
+    #[test]
+    fn aggregate_is_stalled_only_when_no_board_is_running_and_a_slot_is_free() {
+        let stuck = QueueSummary {
+            board_id: 30,
+            state: "stalled".to_string(),
+            reason: "Write copy waiting for input (3m)".to_string(),
+            waiting_workers: 1,
+            active_workers: 1,
+            slots: 4,
+            queued_count: Some(4),
+            stalled_session: Some(QueueWorker {
+                ticket_id: 7,
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        let busy = QueueSummary {
+            board_id: 31,
+            state: "running".to_string(),
+            running_workers: 2,
+            active_workers: 2,
+            slots: 4,
+            ..Default::default()
+        };
+
+        let alone = QueueSummary::aggregate(1, std::slice::from_ref(&stuck), None);
+        assert_eq!(alone.state, "stalled");
+        assert_eq!(alone.reason, "Write copy waiting for input (3m)");
+        assert_eq!(alone.stalled_session.map(|w| w.board_id), Some(30));
+
+        let both = QueueSummary::aggregate(1, &[stuck.clone(), busy.clone()], None);
+        assert_eq!(both.state, "running");
+        assert_eq!(both.stalled_session, None);
+
+        let full = QueueSummary {
+            active_workers: 4,
+            slots: 4,
+            state: "running".to_string(),
+            ..stuck
+        };
+        assert_eq!(QueueSummary::aggregate(1, &[full], None).state, "running");
     }
 }

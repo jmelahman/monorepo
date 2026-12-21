@@ -712,14 +712,22 @@ button:focus-visible {
 }
 
 .progress-working {
+  color: #86efac;
+}
+
+.progress-waiting,
+.progress-review {
   color: @studio_accent;
 }
 
-.progress-waiting {
+.progress-attention {
   color: @studio_warning;
 }
 
-.progress-idle,
+.progress-error {
+  color: #fca5a5;
+}
+
 .progress-neutral {
   color: #8a8a93;
 }

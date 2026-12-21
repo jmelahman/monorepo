@@ -1,6 +1,7 @@
-use crate::api::{Board, Column, Session, Ticket};
+use crate::api::{Board, Column, Session, Ticket, TicketWait};
 use crate::harness;
 use crate::protocol::project_label;
+use crate::ticket_view::{agent_state, AgentStateSession};
 use crate::ui::widgets::{active_filter_count, filter_summary_label};
 use crate::ui::{
     clear_box, sync_dropdown_model, OverviewBoardKey, OverviewColumnKey, OverviewTicketKey,
@@ -51,134 +52,32 @@ pub fn order_overview_columns(columns: &[Column], selected_column_id: Option<i64
     ordered
 }
 
-/// Computes the colored mono status tag shown at the right edge of an overview row.
+/// Computes the colored mono status tag shown at the right edge of an overview
+/// row. An idle agent carries its harness icon.
 pub fn ticket_status_tag(
     col_name: &str,
     is_inbox_waiting: bool,
     session: Option<&Session>,
+    wait: Option<&TicketWait>,
     harness: Option<&str>,
 ) -> Option<StatusTag> {
-    if is_inbox_waiting {
-        return Some(StatusTag {
-            label: "waiting on you".to_string(),
-            css_class: "ticket-flag-waiting",
-            tooltip: Some("Needs your answer".to_string()),
-            harness: None,
-        });
-    }
-
-    if let Some(sess) = session {
-        let harness_tip = harness.map(|h| format!("Harness: {h}"));
-        let session_tag = match sess.activity.as_str() {
-            "working" => Some(StatusTag {
-                label: "● working".to_string(),
-                css_class: "ticket-flag-working",
-                tooltip: harness_tip,
-                harness: None,
-            }),
-            "reviewing" => Some(StatusTag {
-                label: "● reviewing".to_string(),
-                css_class: "ticket-flag-working",
-                tooltip: Some(
-                    harness
-                        .map(|h| format!("Auto-review in progress ({h})"))
-                        .unwrap_or_else(|| "Auto-review in progress".to_string()),
-                ),
-                harness: None,
-            }),
-            "prompt-blocked" => Some(StatusTag {
-                label: "● blocked".to_string(),
-                css_class: "ticket-flag-stalled",
-                tooltip: Some(
-                    harness
-                        .map(|h| format!("Permission prompt blocked ({h})"))
-                        .unwrap_or_else(|| "Permission prompt blocked".to_string()),
-                ),
-                harness: None,
-            }),
-            "waiting-for-input" => Some(StatusTag {
-                label: "● waiting".to_string(),
-                css_class: "ticket-flag-attention",
-                tooltip: Some(
-                    harness
-                        .map(|h| format!("Waiting for input ({h})"))
-                        .unwrap_or_else(|| "Waiting for input".to_string()),
-                ),
-                harness: None,
-            }),
-            "exited" if sess.status != "stopped" => Some(StatusTag {
-                label: "● exited".to_string(),
-                css_class: "ticket-flag-stalled",
-                tooltip: harness_tip,
-                harness: None,
-            }),
-            "" => match sess.status.as_str() {
-                "working" => Some(StatusTag {
-                    label: "● working".to_string(),
-                    css_class: "ticket-flag-working",
-                    tooltip: harness_tip,
-                    harness: None,
-                }),
-                "reviewing" => Some(StatusTag {
-                    label: "● reviewing".to_string(),
-                    css_class: "ticket-flag-working",
-                    tooltip: Some(
-                        harness
-                            .map(|h| format!("Auto-review in progress ({h})"))
-                            .unwrap_or_else(|| "Auto-review in progress".to_string()),
-                    ),
-                    harness: None,
-                }),
-                "starting" => Some(StatusTag {
-                    label: "● starting".to_string(),
-                    css_class: "ticket-flag-working",
-                    tooltip: harness_tip,
-                    harness: None,
-                }),
-                "awaiting_perm" => Some(StatusTag {
-                    label: "● blocked".to_string(),
-                    css_class: "ticket-flag-stalled",
-                    tooltip: Some("Waiting for permission".to_string()),
-                    harness: None,
-                }),
-                "error" => Some(StatusTag {
-                    label: "● error".to_string(),
-                    css_class: "ticket-flag-stalled",
-                    tooltip: harness_tip,
-                    harness: None,
-                }),
-                "idle" => Some(StatusTag {
-                    label: harness
-                        .map(str::to_string)
-                        .unwrap_or_else(|| "● idle".to_string()),
-                    css_class: "ticket-flag-session",
-                    tooltip: harness_tip,
-                    harness: harness.map(str::to_string),
-                }),
-                _ => None,
-            },
-            _ => None,
-        };
-        if session_tag.is_some() {
-            return session_tag;
-        }
-    }
-
-    match col_name.trim().to_ascii_lowercase().as_str() {
-        "review" | "in review" => Some(StatusTag {
-            label: "review".to_string(),
-            css_class: "ticket-flag-review",
-            tooltip: None,
-            harness: None,
+    let shown = agent_state(
+        col_name,
+        session.map(AgentStateSession::from),
+        wait,
+        is_inbox_waiting,
+    )?;
+    let harness = harness.filter(|_| !is_inbox_waiting && session.is_some());
+    let icon = harness.filter(|_| shown.label == "idle");
+    Some(StatusTag {
+        label: shown.label.to_string(),
+        css_class: shown.tone.flag_class(),
+        tooltip: Some(match harness {
+            Some(h) => format!("{} Harness: {h}", shown.reason),
+            None => shown.reason,
         }),
-        "blocked" => Some(StatusTag {
-            label: "blocked".to_string(),
-            css_class: "ticket-flag-stalled",
-            tooltip: None,
-            harness: None,
-        }),
-        _ => None,
-    }
+        harness: icon.map(str::to_string),
+    })
 }
 
 pub fn build_overview_pane() -> OverviewWidgets {
@@ -459,7 +358,13 @@ impl StudioWindow {
                         let is_waiting = waiting_slugs.contains(ticket.slug.as_str());
                         let sess = session_by_ticket.get(&ticket.id).copied();
                         let harness = sess.and_then(|s| bs.session_harness(s));
-                        let tag = ticket_status_tag(&col.name, is_waiting, sess, harness);
+                        let tag = ticket_status_tag(
+                            &col.name,
+                            is_waiting,
+                            sess,
+                            ticket.progress.as_ref().and_then(|p| p.wait.as_ref()),
+                            harness,
+                        );
                         let is_selected = selected.as_ref()
                             == Some(&SelectedTicket {
                                 board_id: board.id,
@@ -617,6 +522,8 @@ mod tests {
             model: None,
             started_at: None,
             pr_number: None,
+            agent_exit_code: None,
+            worktree_cleaned_at: None,
         }
     }
 
@@ -644,46 +551,38 @@ mod tests {
     }
 
     #[test]
-    fn status_tags_prioritize_inbox_then_session_then_column() {
+    fn status_tags_say_the_shared_agent_state() {
+        let tag = |col, waiting, sess: Option<&Session>, harness| {
+            ticket_status_tag(col, waiting, sess, None, harness).map(|t| (t.label, t.css_class))
+        };
+        let expect = |label: &str, class| Some((label.to_string(), class));
+
         let working = sess("working", "working", Some("claude"));
-        let tag = ticket_status_tag("Review", true, Some(&working), Some("claude")).unwrap();
-        assert_eq!(tag.label, "waiting on you");
-        assert_eq!(tag.css_class, "ticket-flag-waiting");
-
-        let tag = ticket_status_tag("Doing", false, Some(&working), Some("claude")).unwrap();
-        assert_eq!(tag.label, "● working");
-        assert_eq!(tag.css_class, "ticket-flag-working");
-
-        let reviewing = sess("reviewing", "reviewing", Some("opencode"));
-        let tag = ticket_status_tag("Doing", false, Some(&reviewing), Some("opencode")).unwrap();
-        assert_eq!(tag.label, "● reviewing");
-        assert_eq!(tag.css_class, "ticket-flag-working");
-
-        let blocked = sess("working", "prompt-blocked", Some("agy"));
-        let tag = ticket_status_tag("Doing", false, Some(&blocked), Some("agy")).unwrap();
-        assert_eq!(tag.label, "● blocked");
-        assert_eq!(tag.css_class, "ticket-flag-stalled");
-
-        let waiting = sess("idle", "waiting-for-input", Some("agy"));
-        let tag = ticket_status_tag("Doing", false, Some(&waiting), Some("agy")).unwrap();
-        assert_eq!(tag.label, "● waiting");
-        assert_eq!(tag.css_class, "ticket-flag-attention");
+        assert_eq!(
+            tag("Review", true, Some(&working), Some("claude")),
+            expect("waiting on you", "ticket-flag-waiting")
+        );
+        assert_eq!(
+            tag("Doing", false, Some(&working), Some("claude")),
+            expect("working", "ticket-flag-working")
+        );
 
         let idle = sess("idle", "", Some("claude"));
-        let tag = ticket_status_tag("Doing", false, Some(&idle), Some("claude")).unwrap();
-        assert_eq!(tag.label, "claude");
-        assert_eq!(tag.css_class, "ticket-flag-session");
-        assert_eq!(tag.harness.as_deref(), Some("claude"));
+        let shown = ticket_status_tag("Doing", false, Some(&idle), None, Some("claude")).unwrap();
+        assert_eq!(shown.label, "idle");
+        assert_eq!(shown.harness.as_deref(), Some("claude"));
 
-        // Column fallback when there is no active session
-        let review = ticket_status_tag("Review", false, None, None).unwrap();
-        assert_eq!(review.label, "review");
-        assert_eq!(review.css_class, "ticket-flag-review");
-
-        let blocked_col = ticket_status_tag("Blocked", false, None, None).unwrap();
-        assert_eq!(blocked_col.label, "blocked");
-        assert_eq!(blocked_col.css_class, "ticket-flag-stalled");
-
-        assert!(ticket_status_tag("Backlog", false, None, None).is_none());
+        let exited = sess("idle", "exited", None);
+        assert_eq!(
+            tag("Review", false, Some(&exited), None),
+            expect("ready for review", "ticket-flag-review")
+        );
+        let mut crashed = exited;
+        crashed.agent_exit_code = Some(2);
+        assert_eq!(
+            tag("Review", false, Some(&crashed), None),
+            expect("crashed", "ticket-flag-stalled")
+        );
+        assert_eq!(tag("Backlog", false, None, None), None);
     }
 }

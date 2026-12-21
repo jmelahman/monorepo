@@ -126,6 +126,12 @@ pub struct Session {
     pub started_at: Option<i64>,
     #[serde(default)]
     pub pr_number: Option<i64>,
+    /// How the session's agent exited on its own; unset while one runs or
+    /// when the server closed it. Non-zero is a crash.
+    #[serde(default)]
+    pub agent_exit_code: Option<i64>,
+    #[serde(default)]
+    pub worktree_cleaned_at: Option<i64>,
 }
 
 #[derive(Debug, Clone, Default, Deserialize, PartialEq, Eq)]

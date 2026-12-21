@@ -60,6 +60,8 @@ mod tests {
 
     fn session(status: &str) -> Session {
         Session {
+            agent_exit_code: None,
+            worktree_cleaned_at: None,
             id: 1,
             ticket_id: 2,
             worktree_path: String::new(),

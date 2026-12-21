@@ -1,7 +1,7 @@
 use crate::api::{BoardState, Session, Ticket};
 use crate::harness;
 use crate::protocol::project_label;
-use crate::ticket_view::{progress_tone_class, ticket_progress_chip};
+use crate::ticket_view::ticket_progress_chip;
 use crate::ui::{clear_box, BoardCardKey, BoardColumnKey, SelectedTicket, StudioWindow};
 use gtk4::prelude::*;
 use std::collections::{HashMap, HashSet};
@@ -255,41 +255,44 @@ impl StudioWindow {
                             .map(|d| d.as_secs() as i64)
                             .unwrap_or(0);
                         let live_session = sessions.get(&(board_id, ticket.id)).map(|(_, s)| *s);
-                        let progress =
-                            ticket_progress_chip(ticket.progress.as_ref(), live_session, now);
-                        let (badge_text, badge_class, badge_tooltip, badge_harness) =
-                            if waiting.contains(ticket.slug.as_str()) {
-                                (
-                                    Some("waiting on you".to_string()),
-                                    Some("ticket-flag-waiting"),
-                                    Some("Needs your answer".to_string()),
-                                    None,
-                                )
-                            } else if let Some((bs, sess)) = sessions.get(&(board_id, ticket.id)) {
-                                if matches!(
-                                    sess.status.as_str(),
-                                    "working" | "idle" | "awaiting_perm" | "starting"
-                                ) {
-                                    match bs.session_harness(sess) {
-                                        Some(h) => (
-                                            Some(h.to_string()),
-                                            Some("ticket-flag-session"),
-                                            None,
-                                            Some(h.to_string()),
-                                        ),
-                                        None => (
-                                            Some(format!("● {}", sess.status)),
-                                            Some("ticket-flag-session"),
-                                            None,
-                                            None,
-                                        ),
-                                    }
-                                } else {
-                                    (None, None, None, None)
+                        let is_waiting = waiting.contains(ticket.slug.as_str());
+                        // A waiting card says so in its badge; no chip repeats it.
+                        let progress = ticket_progress_chip(
+                            ticket.progress.as_ref(),
+                            live_session,
+                            &col.name,
+                            false,
+                            now,
+                        )
+                        .filter(|_| !is_waiting);
+                        let (badge_text, badge_class, badge_tooltip, badge_harness) = if is_waiting
+                        {
+                            (
+                                Some("waiting on you".to_string()),
+                                Some("ticket-flag-waiting"),
+                                Some("Needs your answer".to_string()),
+                                None,
+                            )
+                        } else if let Some((bs, sess)) = sessions.get(&(board_id, ticket.id)) {
+                            if matches!(
+                                sess.status.as_str(),
+                                "working" | "idle" | "awaiting_perm" | "starting"
+                            ) {
+                                match bs.session_harness(sess) {
+                                    Some(h) => (
+                                        Some(h.to_string()),
+                                        Some("ticket-flag-session"),
+                                        None,
+                                        Some(h.to_string()),
+                                    ),
+                                    None => (None, None, None, None),
                                 }
                             } else {
                                 (None, None, None, None)
-                            };
+                            }
+                        } else {
+                            (None, None, None, None)
+                        };
                         let is_selected = selected.as_ref()
                             == Some(&SelectedTicket {
                                 board_id,
@@ -414,7 +417,7 @@ impl StudioWindow {
                         .halign(gtk4::Align::Start)
                         .build();
                     if let Some(tone) = ticket.progress_tone {
-                        chip.add_css_class(progress_tone_class(tone));
+                        chip.add_css_class(tone.progress_class());
                     }
                     if let Some(tip) = ticket.progress_tooltip.as_deref() {
                         chip.set_tooltip_text(Some(tip));

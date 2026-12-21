@@ -34,15 +34,221 @@ pub fn header_tag(project: &str, lane: &str, column: &str) -> String {
 pub struct ProgressChip {
     pub text: String,
     pub tooltip: String,
-    pub tone: &'static str,
+    pub tone: AgentTone,
 }
 
-pub fn progress_tone_class(tone: &str) -> &'static str {
-    match tone {
-        "working" | "reviewing" => "progress-working",
-        "waiting" => "progress-waiting",
-        "idle" => "progress-idle",
-        _ => "progress-neutral",
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AgentTone {
+    Waiting,
+    Attention,
+    Review,
+    Working,
+    Error,
+    Neutral,
+}
+
+impl AgentTone {
+    /// CSS class of a progress chip in this tone.
+    pub fn progress_class(self) -> &'static str {
+        match self {
+            Self::Waiting => "progress-waiting",
+            Self::Attention => "progress-attention",
+            Self::Review => "progress-review",
+            Self::Working => "progress-working",
+            Self::Error => "progress-error",
+            Self::Neutral => "progress-neutral",
+        }
+    }
+
+    /// CSS class of a sidebar status flag in this tone.
+    pub fn flag_class(self) -> &'static str {
+        match self {
+            Self::Waiting => "ticket-flag-waiting",
+            Self::Attention => "ticket-flag-attention",
+            Self::Review => "ticket-flag-review",
+            Self::Working => "ticket-flag-working",
+            Self::Error => "ticket-flag-stalled",
+            Self::Neutral => "ticket-flag-session",
+        }
+    }
+}
+
+pub const PROGRESS_CLASSES: [&str; 6] = [
+    "progress-waiting",
+    "progress-attention",
+    "progress-review",
+    "progress-working",
+    "progress-error",
+    "progress-neutral",
+];
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AgentState {
+    pub label: &'static str,
+    pub tone: AgentTone,
+    /// A sentence saying why, for tooltips and the session panel.
+    pub reason: String,
+}
+
+#[derive(Debug, Clone, Copy, Default)]
+pub struct AgentStateSession<'a> {
+    pub status: &'a str,
+    pub activity: &'a str,
+    pub exit_code: Option<i64>,
+}
+
+impl<'a> From<&'a Session> for AgentStateSession<'a> {
+    fn from(s: &'a Session) -> Self {
+        Self {
+            status: &s.status,
+            activity: &s.activity,
+            exit_code: s.agent_exit_code,
+        }
+    }
+}
+
+/// The one place a ticket's agent state is worded and coloured. It is the same
+/// mapping as `agentState` in web/src/components/studio/agentState.ts and must
+/// use the same labels.
+pub fn agent_state(
+    column: &str,
+    session: Option<AgentStateSession>,
+    wait: Option<&TicketWait>,
+    needs_answer: bool,
+) -> Option<AgentState> {
+    use AgentTone::*;
+    fn state(label: &'static str, tone: AgentTone, reason: impl Into<String>) -> AgentState {
+        AgentState {
+            label,
+            tone,
+            reason: reason.into(),
+        }
+    }
+    if needs_answer {
+        return Some(state("waiting on you", Waiting, "Needs your answer."));
+    }
+
+    let col = column.trim().to_ascii_lowercase();
+    let s = session.unwrap_or_default();
+    let status = s.status.trim();
+    let activity = s.activity.trim();
+    let wait_kind = wait.map(|w| w.kind.trim()).unwrap_or("");
+
+    let reviewing = || state("reviewing", Working, "Auto-review is running.");
+    let working = || state("working", Working, "Its agent is working.");
+    let permission = || {
+        state(
+            "waiting for permission",
+            Attention,
+            "Its agent is waiting for permission.",
+        )
+    };
+
+    if status == "reviewing" || activity == "reviewing" {
+        return Some(reviewing());
+    }
+    match wait_kind {
+        "auto-review" => return Some(reviewing()),
+        "worker-fixing" => {
+            return Some(state(
+                "fixing review findings",
+                Working,
+                "Its agent is fixing review findings.",
+            ))
+        }
+        "limited" => {
+            return Some(state("limited", Attention, "Its agent hit a usage limit."));
+        }
+        "landing-blocked" => {
+            let reason = wait
+                .map(|w| w.reason.as_str())
+                .filter(|r| !r.is_empty())
+                .unwrap_or("unknown");
+            return Some(state(
+                "landing blocked",
+                Attention,
+                format!("Landing is blocked: {reason}"),
+            ));
+        }
+        _ => {}
+    }
+    if let Some(code) = s.exit_code.filter(|&c| c != 0) {
+        let how = if code < 0 {
+            "was killed by a signal".to_string()
+        } else {
+            format!("exited with code {code}")
+        };
+        return Some(state("crashed", Error, format!("Its agent {how}.")));
+    }
+    if status == "error" {
+        return Some(state("error", Error, "Its session failed."));
+    }
+    match activity {
+        "working" => return Some(working()),
+        "prompt-blocked" => return Some(permission()),
+        "" => match status {
+            "working" => return Some(working()),
+            "starting" => return Some(state("starting", Working, "Its agent is starting.")),
+            "awaiting_perm" => return Some(permission()),
+            _ => {}
+        },
+        _ => {}
+    }
+
+    // Nothing is running: what that means depends on where the ticket is.
+    let exited = activity == "exited" && status != "stopped";
+    match col.as_str() {
+        "review" | "in review" => {
+            return Some(state(
+                "ready for review",
+                Review,
+                if exited {
+                    "Its agent exited normally; the ticket is ready for review."
+                } else {
+                    "The ticket is ready for review."
+                },
+            ))
+        }
+        "done" => return session.map(|_| state("done", Neutral, "The ticket is done.")),
+        _ => {}
+    }
+    if exited {
+        return Some(state("exited", Error, "Its agent exited."));
+    }
+    if col == "blocked" {
+        return Some(state("blocked", Error, "The ticket is blocked."));
+    }
+
+    let waiting = || {
+        state(
+            "waiting for input",
+            Attention,
+            "Its agent is waiting for input.",
+        )
+    };
+    let idle = || state("idle", Neutral, "Its agent is idle.");
+    if activity == "waiting-for-input" {
+        return Some(waiting());
+    }
+    if status == "idle" {
+        return Some(idle());
+    }
+    match wait_kind {
+        "worker-running" => Some(working()),
+        "worker-idle" => Some(idle()),
+        "waiting-input" => Some(waiting()),
+        "waiting-permission" => Some(permission()),
+        "waiting-director" => Some(state(
+            "ready for review",
+            Review,
+            "The ticket is waiting for the director.",
+        )),
+        "stale" => Some(state(
+            "no agent",
+            Neutral,
+            "No agent is running for this ticket.",
+        )),
+        _ => None,
     }
 }
 
@@ -53,101 +259,57 @@ fn progress_session_active(status: &str) -> bool {
     )
 }
 
-fn worker_state(worker: &TicketWorkerProgress) -> (&str, &'static str) {
-    let activity = worker.activity.trim();
-    let status = worker.status.trim();
-    if status == "reviewing" || activity == "reviewing" {
-        return ("reviewing", "reviewing");
-    }
-    if activity == "working" || status == "working" {
-        return ("working", "working");
-    }
-    if activity == "prompt-blocked" || status == "awaiting_perm" {
-        return ("blocked", "waiting");
-    }
-    if activity == "waiting-for-input" {
-        return ("waiting", "waiting");
-    }
-    if status == "starting" {
-        return ("starting", "working");
-    }
-    if activity == "exited" {
-        return ("exited", "neutral");
-    }
-    if status == "idle" {
-        return ("idle", "idle");
-    }
-    if !activity.is_empty() {
-        return (activity, "neutral");
-    }
-    if !status.is_empty() {
-        return (status, "neutral");
-    }
-    ("worker", "neutral")
-}
-
-fn wait_phrase(wait: &TicketWait, worker: Option<&TicketWorkerProgress>, now: i64) -> String {
-    match wait.kind.trim() {
-        "worker-running" => {
+/// What a chip has room for after the state's label.
+fn state_detail(
+    label: &str,
+    now: i64,
+    wait: Option<&TicketWait>,
+    worker: Option<&TicketWorkerProgress>,
+) -> String {
+    match label {
+        "working" => {
             let since = wait
-                .since
+                .filter(|w| w.kind.trim() == "worker-running")
+                .and_then(|w| w.since)
                 .filter(|&s| s > 0)
                 .or_else(|| worker.and_then(|w| w.started_at).filter(|&s| s > 0));
-            match since {
-                Some(since) => format!("worker running {}", format_duration_secs(now - since)),
-                None => "worker running".into(),
-            }
+            since.map_or_else(String::new, |s| {
+                format!(" {}", format_duration_secs(now - s))
+            })
         }
-        "worker-idle" => "worker idle".into(),
-        "limited" => {
-            let until = wait
-                .until
-                .filter(|&t| t > now)
-                .or_else(|| worker.and_then(|w| w.limited_until).filter(|&t| t > now));
-            match until {
-                Some(until) => format!("limited until {}", format_clock_time(until)),
-                None => "limited".into(),
-            }
-        }
-        "auto-review" => match wait.round.filter(|&r| r > 0) {
-            Some(round) => format!("auto-review round {round} running"),
-            None => "auto-review running".into(),
-        },
-        "worker-fixing" => "worker fixing review findings".into(),
-        "waiting-input" => "waiting for input".into(),
-        "waiting-permission" => "waiting for permission".into(),
-        "landing-blocked" => {
-            let reason = wait.reason.trim();
-            if reason.is_empty() {
-                "landing blocked: unknown".into()
-            } else {
-                format!("landing blocked: {reason}")
-            }
-        }
-        "waiting-director" => "waiting for director review".into(),
-        "stale" => "no session \u{2014} stale".into(),
+        "idle" => worker
+            .and_then(|w| w.idle_seconds)
+            .filter(|&s| s > 0)
+            .map_or_else(String::new, |s| format!(" {}", format_duration_secs(s))),
+        "limited" => wait
+            .and_then(|w| w.until)
+            .filter(|&t| t > 0)
+            .or_else(|| worker.and_then(|w| w.limited_until))
+            .filter(|&t| t > now)
+            .map_or_else(String::new, |t| format!(" until {}", format_clock_time(t))),
+        "reviewing" => wait
+            .and_then(|w| w.round)
+            .filter(|&r| r > 0)
+            .map_or_else(String::new, |r| format!(" · round {r}")),
+        "landing blocked" => format!(
+            ": {}",
+            wait.map(|w| w.reason.as_str())
+                .filter(|r| !r.is_empty())
+                .unwrap_or("unknown")
+        ),
         _ => String::new(),
     }
 }
 
-fn wait_tone(kind: &str) -> &'static str {
-    match kind.trim() {
-        "worker-running" | "worker-fixing" => "working",
-        "auto-review" => "reviewing",
-        "waiting-input" | "waiting-permission" | "landing-blocked" | "limited" => "waiting",
-        "worker-idle" | "stale" => "idle",
-        _ => "neutral",
-    }
-}
-
-/// Compact progress chip for a ticket card or ticket header: the server's
-/// single waiting phrase in Doing or Review, with Doing time, auto-review
-/// round, worker state and harness/model in the tooltip. `session` overlays
-/// live status, activity and harness from the board's session stream, matching
-/// the web client's `ticketProgressChip`.
+/// Compact progress chip for a ticket card or ticket header: the shared agent
+/// state, with Doing time, auto-review round and harness/model in the tooltip.
+/// `session` overlays live status, activity and harness from the board's
+/// session stream, matching the web client's `ticketProgressChip`.
 pub fn ticket_progress_chip(
     progress: Option<&TicketProgress>,
     session: Option<&Session>,
+    column: &str,
+    needs_answer: bool,
     now: i64,
 ) -> Option<ProgressChip> {
     let mut worker = progress.and_then(|p| p.worker.clone());
@@ -185,6 +347,31 @@ pub fn ticket_progress_chip(
         }
     }
 
+    let wait = progress.and_then(|p| p.wait.as_ref());
+    let shown = match (session, worker.as_ref()) {
+        (Some(sess), w) => {
+            let mut from = AgentStateSession::from(sess);
+            if let Some(w) = w {
+                from.activity = &w.activity;
+            }
+            Some(from)
+        }
+        (None, Some(w)) => Some(AgentStateSession {
+            status: &w.status,
+            activity: &w.activity,
+            exit_code: None,
+        }),
+        (None, None) => None,
+    };
+    let state = agent_state(column, shown, wait, needs_answer);
+    let label = state.as_ref().map(|s| {
+        format!(
+            "{}{}",
+            s.label,
+            state_detail(s.label, now, wait, worker.as_ref())
+        )
+    });
+
     let mut parts: Vec<String> = Vec::new();
     let mut lines: Vec<String> = Vec::new();
     if let Some(since) = progress.map(|p| p.doing_since).filter(|&t| t > 0) {
@@ -196,18 +383,7 @@ pub fn ticket_progress_chip(
         parts.push(format!("review r{round}"));
         lines.push(format!("Auto-review: round {round}"));
     }
-    let mut tone = "neutral";
     if let Some(w) = worker.as_ref() {
-        let (state, state_tone) = worker_state(w);
-        tone = state_tone;
-        let mut label = state.to_string();
-        if state == "idle" {
-            if let Some(idle) = w.idle_seconds.filter(|&s| s > 0) {
-                label = format!("idle {}", format_duration_secs(idle));
-            }
-        }
-        parts.push(label.clone());
-        lines.push(format!("Worker: {label}"));
         let harness_model = [w.harness.trim(), w.model.trim()]
             .into_iter()
             .filter(|s| !s.is_empty())
@@ -232,7 +408,6 @@ pub fn ticket_progress_chip(
             lines.push(format!("Idle: {}", format_duration_secs(idle)));
         }
         if let Some(until) = w.limited_until.filter(|&t| t > now) {
-            parts.push(format!("limited until {}", format_clock_time(until)));
             lines.push(format!(
                 "Rate limited: resets at {} ({})",
                 format_clock_datetime(until),
@@ -240,24 +415,21 @@ pub fn ticket_progress_chip(
             ));
         }
     }
-    if let Some(wait) = progress.and_then(|p| p.wait.as_ref()) {
-        let phrase = wait_phrase(wait, worker.as_ref(), now);
-        if !phrase.is_empty() {
-            lines.insert(0, format!("Waiting: {phrase}"));
-            return Some(ProgressChip {
-                text: phrase,
-                tooltip: lines.join("\n"),
-                tone: wait_tone(&wait.kind),
-            });
-        }
+    if let (Some(state), Some(label)) = (state.as_ref(), label.as_ref()) {
+        lines.insert(0, state.reason.clone());
+        parts.push(label.clone());
     }
     if parts.is_empty() {
         return None;
     }
+    let text = match (wait, label) {
+        (Some(_), Some(label)) => label,
+        _ => parts.join(" · "),
+    };
     Some(ProgressChip {
-        text: parts.join(" · "),
+        text,
         tooltip: lines.join("\n"),
-        tone,
+        tone: state.map_or(AgentTone::Neutral, |s| s.tone),
     })
 }
 
@@ -285,22 +457,37 @@ fn tilde_home(path: &str) -> String {
     }
 }
 
-/// The Info tab's Status: an open question first, then what the agent is
-/// doing, then the column.
-pub fn status_text(question: Option<&str>, session_status: Option<&str>, column: &str) -> String {
+/// The Info tab's Status: an open question first, then the agent state, then
+/// the column.
+pub fn status_text(
+    question: Option<&str>,
+    column: &str,
+    session: Option<AgentStateSession>,
+    wait: Option<&TicketWait>,
+    cleaned_up: bool,
+) -> String {
     if let Some(q) = question.map(str::trim).filter(|q| !q.is_empty()) {
         return format!("Waiting on you: {q}");
     }
-    let agent = match session_status.unwrap_or("") {
-        "working" => "Agent working",
-        "awaiting_perm" => "Agent waiting for permission",
-        "idle" => "Agent idle",
-        "" => "No session",
-        _ => "No agent running",
+    let label = if cleaned_up {
+        "cleaned up"
+    } else {
+        match agent_state(column, session, wait, false) {
+            Some(state) => state.label,
+            None if session.is_some() => "no agent running",
+            None => "no session",
+        }
     };
+    let mut chars = label.chars();
+    let agent: String = chars
+        .next()
+        .map(|c| c.to_uppercase().collect::<String>() + chars.as_str())
+        .unwrap_or_default();
     let column = column.trim();
     if column.is_empty() {
-        agent.to_string()
+        agent
+    } else if column.to_lowercase() == label {
+        column.to_string()
     } else {
         format!("{agent} · {column}")
     }
@@ -902,21 +1089,178 @@ mod tests {
         assert_eq!(agent_line(Some("  "), "/srv/wt/y"), "agent · /srv/wt/y");
     }
 
+    fn agent(status: &'static str, activity: &'static str) -> AgentStateSession<'static> {
+        AgentStateSession {
+            status,
+            activity,
+            exit_code: None,
+        }
+    }
+
+    fn wait(kind: &str) -> TicketWait {
+        TicketWait {
+            kind: kind.into(),
+            ..Default::default()
+        }
+    }
+
+    // The same table as web/tests/unit/ticketPane.test.ts.
+    #[test]
+    fn agent_state_maps_every_state_to_the_web_labels() {
+        use AgentTone::*;
+        let idle = Some(agent("idle", ""));
+        let waiting = Some(agent("idle", "waiting-for-input"));
+        let exited = |code| {
+            Some(AgentStateSession {
+                exit_code: code,
+                ..agent("idle", "exited")
+            })
+        };
+        let cases = [
+            ("", idle, "", true, Some(("waiting on you", Waiting))),
+            (
+                "",
+                Some(agent("working", "working")),
+                "",
+                false,
+                Some(("working", Working)),
+            ),
+            (
+                "",
+                Some(agent("starting", "")),
+                "",
+                false,
+                Some(("starting", Working)),
+            ),
+            (
+                "",
+                Some(agent("reviewing", "")),
+                "",
+                false,
+                Some(("reviewing", Working)),
+            ),
+            ("", idle, "auto-review", false, Some(("reviewing", Working))),
+            (
+                "",
+                None,
+                "worker-fixing",
+                false,
+                Some(("fixing review findings", Working)),
+            ),
+            ("", waiting, "limited", false, Some(("limited", Attention))),
+            (
+                "",
+                None,
+                "landing-blocked",
+                false,
+                Some(("landing blocked", Attention)),
+            ),
+            (
+                "",
+                Some(agent("working", "prompt-blocked")),
+                "",
+                false,
+                Some(("waiting for permission", Attention)),
+            ),
+            (
+                "Doing",
+                waiting,
+                "",
+                false,
+                Some(("waiting for input", Attention)),
+            ),
+            (
+                "Review",
+                waiting,
+                "",
+                false,
+                Some(("ready for review", Review)),
+            ),
+            ("Done", waiting, "", false, Some(("done", Neutral))),
+            (
+                "Review",
+                exited(Some(0)),
+                "",
+                false,
+                Some(("ready for review", Review)),
+            ),
+            ("Done", exited(Some(0)), "", false, Some(("done", Neutral))),
+            (
+                "Review",
+                Some(agent("stopped", "")),
+                "",
+                false,
+                Some(("ready for review", Review)),
+            ),
+            (
+                "Review",
+                exited(Some(2)),
+                "",
+                false,
+                Some(("crashed", Error)),
+            ),
+            (
+                "Done",
+                exited(Some(-1)),
+                "",
+                false,
+                Some(("crashed", Error)),
+            ),
+            ("Doing", exited(None), "", false, Some(("exited", Error))),
+            (
+                "Review",
+                Some(agent("error", "")),
+                "",
+                false,
+                Some(("error", Error)),
+            ),
+            ("Doing", idle, "", false, Some(("idle", Neutral))),
+            (
+                "Review",
+                None,
+                "",
+                false,
+                Some(("ready for review", Review)),
+            ),
+            ("Doing", None, "stale", false, Some(("no agent", Neutral))),
+            ("Blocked", None, "", false, Some(("blocked", Error))),
+            ("Backlog", None, "", false, None),
+            ("Done", None, "", false, None),
+        ];
+        for (i, (column, session, kind, needs_answer, want)) in cases.into_iter().enumerate() {
+            let w = (!kind.is_empty()).then(|| wait(kind));
+            let got = agent_state(column, session, w.as_ref(), needs_answer);
+            assert_eq!(got.map(|s| (s.label, s.tone)), want, "case {i}");
+        }
+    }
+
     #[test]
     fn status_puts_open_question_first() {
+        let working = Some(agent("working", "working"));
         assert_eq!(
-            status_text(Some("Pick A or B?"), Some("working"), "Doing"),
+            status_text(Some("Pick A or B?"), "Doing", working, None, false),
             "Waiting on you: Pick A or B?"
         );
         assert_eq!(
-            status_text(None, Some("working"), "Doing"),
-            "Agent working · Doing"
+            status_text(None, "Doing", working, None, false),
+            "Working · Doing"
         );
         assert_eq!(
-            status_text(None, Some("stopped"), "Done"),
-            "No agent running · Done"
+            status_text(None, "Review", Some(agent("idle", "exited")), None, false),
+            "Ready for review · Review"
         );
-        assert_eq!(status_text(Some(" "), None, ""), "No session");
+        assert_eq!(
+            status_text(None, "Done", Some(agent("stopped", "")), None, false),
+            "Done"
+        );
+        assert_eq!(
+            status_text(Some(" "), "Ready", None, None, false),
+            "No session · Ready"
+        );
+        assert_eq!(
+            status_text(None, "Done", working, None, true),
+            "Cleaned up · Done"
+        );
     }
 
     #[test]
@@ -1162,13 +1506,13 @@ Binary files a/bin.png and b/bin.png differ
                 limited_until: Some(4_000),
             }),
         };
-        let chip = ticket_progress_chip(Some(&progress), None, 2_560).expect("progress chip");
-        assert_eq!(chip.text, "worker running 21 min");
-        assert_eq!(chip.tone, "working");
-        assert!(chip.tooltip.contains("Waiting: worker running 21 min"));
+        let chip = ticket_progress_chip(Some(&progress), None, "Doing", false, 2_560)
+            .expect("progress chip");
+        assert_eq!(chip.text, "working 21 min");
+        assert_eq!(chip.tone, AgentTone::Working);
+        assert!(chip.tooltip.starts_with("Its agent is working."));
         assert!(chip.tooltip.contains("In Doing for 26 min"));
         assert!(chip.tooltip.contains("Auto-review: round 2"));
-        assert!(chip.tooltip.contains("Worker: working"));
         assert!(chip.tooltip.contains("Harness: codex · gpt-5.2-codex"));
         assert!(chip.tooltip.contains(&format!(
             "Started: {} (21 min ago)",
@@ -1188,6 +1532,8 @@ Binary files a/bin.png and b/bin.png differ
         use crate::api::{TicketProgress, TicketWorkerProgress};
 
         let mut sess = Session {
+            agent_exit_code: None,
+            worktree_cleaned_at: None,
             id: 7,
             ticket_id: 5,
             worktree_path: String::new(),
@@ -1210,18 +1556,19 @@ Binary files a/bin.png and b/bin.png differ
                 ..Default::default()
             }),
         };
-        let chip = ticket_progress_chip(Some(&progress), Some(&sess), 2_000).unwrap();
+        let chip =
+            ticket_progress_chip(Some(&progress), Some(&sess), "Doing", false, 2_000).unwrap();
         assert_eq!(chip.text, "review r1");
-        assert_eq!(chip.tone, "neutral");
+        assert_eq!(chip.tone, AgentTone::Neutral);
 
         sess.status = "working".into();
         sess.activity = "working".into();
         sess.harness = Some("agy".into());
         sess.model = Some("gemini".into());
         sess.started_at = Some(1_000);
-        let chip = ticket_progress_chip(None, Some(&sess), 2_000).unwrap();
-        assert_eq!(chip.text, "working");
-        assert_eq!(chip.tone, "working");
+        let chip = ticket_progress_chip(None, Some(&sess), "Doing", false, 2_000).unwrap();
+        assert_eq!(chip.text, "working 16 min");
+        assert_eq!(chip.tone, AgentTone::Working);
         assert!(chip.tooltip.contains("Harness: agy · gemini"));
         assert!(chip.tooltip.contains(&format!(
             "Started: {} (16 min ago)",
@@ -1242,10 +1589,10 @@ Binary files a/bin.png and b/bin.png differ
             }),
             ..Default::default()
         };
-        let chip = ticket_progress_chip(Some(&blocked), None, 100).unwrap();
-        assert_eq!(chip.text, "blocked");
-        assert_eq!(chip.tone, "waiting");
-        assert_eq!(chip.tooltip, "Worker: blocked");
+        let chip = ticket_progress_chip(Some(&blocked), None, "Doing", false, 100).unwrap();
+        assert_eq!(chip.text, "waiting for permission");
+        assert_eq!(chip.tone, AgentTone::Attention);
+        assert_eq!(chip.tooltip, "Its agent is waiting for permission.");
 
         let idle = TicketProgress {
             worker: Some(TicketWorkerProgress {
@@ -1256,94 +1603,50 @@ Binary files a/bin.png and b/bin.png differ
             }),
             ..Default::default()
         };
-        let chip = ticket_progress_chip(Some(&idle), None, 100).unwrap();
+        let chip = ticket_progress_chip(Some(&idle), None, "Doing", false, 100).unwrap();
         assert_eq!(chip.text, "idle 5 min");
-        assert_eq!(chip.tone, "idle");
+        assert_eq!(chip.tone, AgentTone::Neutral);
 
-        assert_eq!(ticket_progress_chip(None, None, 100), None);
+        assert_eq!(ticket_progress_chip(None, None, "Doing", false, 100), None);
         assert_eq!(
-            ticket_progress_chip(Some(&TicketProgress::default()), None, 100),
+            ticket_progress_chip(Some(&TicketProgress::default()), None, "Doing", false, 100),
             None
         );
     }
 
     #[test]
-    fn progress_chip_formats_all_wait_kinds() {
-        use crate::api::{TicketProgress, TicketWait};
+    fn progress_chip_adds_detail_to_wait_states() {
+        use crate::api::{TicketProgress, TicketWait, TicketWorkerProgress};
 
         let limited_until = 2_000 + 44 * 60;
         let limited_text = format!("limited until {}", format_clock_time(limited_until));
-        let cases: [(&str, &str, &str, &str, Option<i64>); 9] = [
-            (
-                "auto-review",
-                "auto-review round 2 running",
-                "reviewing",
-                "",
-                None,
-            ),
-            (
-                "worker-fixing",
-                "worker fixing review findings",
-                "working",
-                "",
-                None,
-            ),
-            ("worker-idle", "worker idle", "idle", "", None),
-            ("limited", &limited_text, "waiting", "", Some(limited_until)),
-            ("waiting-input", "waiting for input", "waiting", "", None),
-            (
-                "waiting-permission",
-                "waiting for permission",
-                "waiting",
-                "",
-                None,
-            ),
+        let cases: [(&str, &str, &str, Option<i64>); 6] = [
+            ("auto-review", "reviewing · round 2", "", None),
+            ("limited", &limited_text, "", Some(limited_until)),
             (
                 "landing-blocked",
                 "landing blocked: needs director review",
-                "waiting",
                 "needs director review",
                 None,
             ),
-            (
-                "waiting-director",
-                "waiting for director review",
-                "neutral",
-                "",
-                None,
-            ),
-            ("stale", "no session \u{2014} stale", "idle", "", None),
+            ("waiting-director", "ready for review", "", None),
+            ("stale", "no agent", "", None),
+            ("worker-running", "working", "", None),
         ];
-        for (kind, text, tone, reason, until) in cases {
-            let wait = TicketWait {
-                kind: kind.into(),
-                round: (kind == "auto-review").then_some(2),
-                until,
-                reason: reason.into(),
-                ..Default::default()
-            };
+        for (kind, text, reason, until) in cases {
             let progress = TicketProgress {
-                wait: Some(wait),
+                wait: Some(TicketWait {
+                    kind: kind.into(),
+                    round: (kind == "auto-review").then_some(2),
+                    until,
+                    reason: reason.into(),
+                    ..Default::default()
+                }),
                 ..Default::default()
             };
-            let chip = ticket_progress_chip(Some(&progress), None, 2_000).unwrap();
+            let chip = ticket_progress_chip(Some(&progress), None, "Doing", false, 2_000).unwrap();
             assert_eq!(chip.text, text);
-            assert_eq!(chip.tone, tone);
-            assert_eq!(chip.tooltip, format!("Waiting: {text}"));
         }
-        let no_since = TicketProgress {
-            wait: Some(TicketWait {
-                kind: "worker-running".into(),
-                ..Default::default()
-            }),
-            ..Default::default()
-        };
-        assert_eq!(
-            ticket_progress_chip(Some(&no_since), None, 2_000)
-                .unwrap()
-                .text,
-            "worker running"
-        );
         let limited_worker = TicketProgress {
             wait: Some(TicketWait {
                 kind: "limited".into(),
@@ -1356,23 +1659,10 @@ Binary files a/bin.png and b/bin.png differ
             ..Default::default()
         };
         assert_eq!(
-            ticket_progress_chip(Some(&limited_worker), None, 2_000)
+            ticket_progress_chip(Some(&limited_worker), None, "Doing", false, 2_000)
                 .unwrap()
                 .text,
             format!("limited until {}", format_clock_time(4_000))
-        );
-        let limited_unknown = TicketProgress {
-            wait: Some(TicketWait {
-                kind: "limited".into(),
-                ..Default::default()
-            }),
-            ..Default::default()
-        };
-        assert_eq!(
-            ticket_progress_chip(Some(&limited_unknown), None, 2_000)
-                .unwrap()
-                .text,
-            "limited"
         );
     }
 }
