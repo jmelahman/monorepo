@@ -11,3 +11,8 @@ ignorePatterns = ["**/*.md", "**/*.yaml", "**/*.yml", "**/*.toml", "**/*.html"]
 # so worktrees on the same filesystem share package bytes instead of copying them.
 [install]
 backend = "hardlink"
+
+[test]
+# Playwright specs run through `bun run test:e2e`; keep `bun test` on Bun unit
+# tests so a plain `bun test` succeeds in a fresh worktree.
+pathIgnorePatterns = ["tests/e2e/**"]
