@@ -5,15 +5,34 @@ Prepared WAVs (44.1 kHz 16-bit) go in `~/.cache/veloverse-sfx/`; audio is not in
 
 ## Chosen
 
-Picked by ear on 2026-12-21 from the Freesound page previews. Originals not downloaded yet,
-so there are no prepared files, levels or loop points.
+### Bike (Freesound), picked 2026-12-21
 
-- Bike, coasting and drivetrain: "Bike Pedal and Chain" by JZProductions,
-  https://freesound.org/people/JZProductions/sounds/147380/, CC BY 4.0, AIFF 48 kHz 16-bit,
-  11 s. User: "pretty clean".
-- Bike, pedalling, coasting, braking: "Bicycle Pedalling Rolling Braking_01" by
-  Rudmer_Rotteveel, https://freesound.org/people/Rudmer_Rotteveel/sounds/719482/, CC0,
-  WAV 44.1 kHz 16-bit, 28 s. User: "sounds good", to be cut into its parts.
+The user picked both source recordings from the Freesound previews ("pretty clean", "sounds
+good") and called the five cuts below "okay". Files are in `~/.cache/veloverse-sfx/`
+(`~/Music` was read-only), with the originals in `originals/` there.
+
+Sources:
+
+- **P**: "Bike Pedal and Chain" by JZProductions,
+  https://freesound.org/people/JZProductions/sounds/147380/, CC BY 4.0, AIFF 48 kHz 16-bit.
+- **R**: "Bicycle Pedalling Rolling Braking_01" by Rudmer_Rotteveel,
+  https://freesound.org/people/Rudmer_Rotteveel/sounds/719482/, CC0, WAV 44.1 kHz 16-bit.
+
+All are 44.1 kHz 16-bit stereo, peak -6 dBFS. Cut times are seconds in the source (P after
+resampling to 44.1 kHz). Loops play whole (loop points 0 to the last sample); the join is an
+80 ms equal-power crossfade folding the audio after the cut into the loop's start, with the end
+point chosen by correlation. The piece names come from the waveform and the author's
+description. Gains are untested starting points for wiring, as linear playback gain.
+
+| File | Use | Source and cut | Edits | Length | Gain |
+| --- | --- | --- | --- | --- | --- |
+| `bike_ticking_loop.wav` | fast ticking, replaces the synth freehub | P 2.600-6.649 | resampled, +8.4 dB, loop crossfade | 4.05 s | 0.08 |
+| `bike_pedal_loop.wav` | chain and pedals under load | R 14.000-20.430 | -4.0 dB, loop crossfade | 6.43 s | 0.10 |
+| `bike_coast_loop.wav` | coasting | R 9.800-11.894 | +1.8 dB, loop crossfade | 2.09 s | 0.10 |
+| `bike_spindown.wav` | clicks slowing to a stop | P 7.30-10.00 | resampled, +9.6 dB, 150 ms in / 50 ms out fades | 2.70 s | 0.10 |
+| `bike_brake.wav` | braking (the game has no brake event yet) | R 25.70-26.70 | +3.9 dB, 100 ms in / 150 ms out fades | 1.00 s | 0.20 |
+
+Not covered: gear shift, brake rub, wet-road tyre (the game synthesises wet spray).
 
 ## Rejected rounds (not downloaded)
 

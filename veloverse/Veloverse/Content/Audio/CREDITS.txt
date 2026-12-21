@@ -21,3 +21,9 @@ Music and cues generated with Suno (paid plan), 2026-12-21. Details: docs/audio/
 [ride_complete] Generated with Suno (paid plan), 2026-12-21.
 [workout_complete] Generated with Suno (paid plan), 2026-12-21.
 [pr_chime] Generated with Suno (paid plan), 2026-12-21.
+
+[bike_ticking_loop.wav] "Bike Pedal and Chain" by JZProductions (https://freesound.org/people/JZProductions/sounds/147380/), licensed under CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/). Changes: excerpt, resampled, level raised, made into a loop.
+[bike_pedal_loop.wav] "Bicycle Pedalling Rolling Braking_01" by Rudmer_Rotteveel (https://freesound.org/people/Rudmer_Rotteveel/sounds/719482/), CC0 1.0 (https://creativecommons.org/publicdomain/zero/1.0/). Changes: excerpt, level lowered, made into a loop.
+[bike_coast_loop.wav] "Bicycle Pedalling Rolling Braking_01" by Rudmer_Rotteveel (https://freesound.org/people/Rudmer_Rotteveel/sounds/719482/), CC0 1.0 (https://creativecommons.org/publicdomain/zero/1.0/). Changes: excerpt, level raised, made into a loop.
+[bike_spindown.wav] "Bike Pedal and Chain" by JZProductions (https://freesound.org/people/JZProductions/sounds/147380/), licensed under CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/). Changes: excerpt, resampled, level raised, faded.
+[bike_brake.wav] "Bicycle Pedalling Rolling Braking_01" by Rudmer_Rotteveel (https://freesound.org/people/Rudmer_Rotteveel/sounds/719482/), CC0 1.0 (https://creativecommons.org/publicdomain/zero/1.0/). Changes: excerpt, level raised, faded.
