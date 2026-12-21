@@ -2,7 +2,8 @@ use super::formatting::{empty_report_text, window_scope_text};
 use super::view_model::{
     daily, harness_colors, harness_donut, harness_quality_rows, kpis, model_donut,
     model_split_available, quota, report_is_empty, review, sort_harness_quality_rows, stages,
-    unattributed_done, Donut, HarnessQualityRow, Kpi, QualitySortKey, NARROW_WIDTH, PALETTE,
+    unattributed_done, version_control_rows, Donut, HarnessQualityRow, Kpi, QualitySortKey,
+    VersionControlRow, NARROW_WIDTH, PALETTE,
 };
 use super::{insights_window_index, DEFAULT_INSIGHTS_HOURS, INSIGHTS_WINDOWS};
 use crate::api::{harness_short_label, InsightsResponse};
@@ -655,6 +656,91 @@ fn harness_quality_card(resp: &InsightsResponse) -> Option<gtk4::Box> {
     Some(card)
 }
 
+fn version_control_cell_text(row: &VersionControlRow, col: usize) -> String {
+    match col {
+        0 => {
+            let prefix = if row.depth > 0 { "└ " } else { "" };
+            let sample = if row.small_sample { " n<5" } else { "" };
+            format!("{prefix}{}{sample}", row.label)
+        }
+        1 => row.commits.to_string(),
+        2 => row.files.to_string(),
+        3 => row.lines_text.clone(),
+        4 => row.rework_text.clone(),
+        5 => row.follow_up_text.clone(),
+        _ => row.size_text.clone(),
+    }
+}
+
+fn version_control_card(resp: &InsightsResponse) -> Option<gtk4::Box> {
+    let rows = version_control_rows(resp);
+    if rows.is_empty() {
+        return None;
+    }
+    let (card, body) = chart_card(
+        "Version control",
+        Some("landed commits · test lines split out · unclaimed commits are Manual"),
+    );
+    let grid = gtk4::Grid::builder()
+        .hexpand(true)
+        .column_spacing(14)
+        .row_spacing(3)
+        .css_classes(["insights-quality-grid"])
+        .build();
+    let headers = [
+        "Harness / model",
+        "Commits",
+        "Files",
+        "Lines",
+        "Rework 14d",
+        "Follow-up 7d",
+        "Size / ticket",
+    ];
+    for (col, text) in headers.iter().enumerate() {
+        grid.attach(
+            &label(text, &["mono", "insights-quality-head-label"]),
+            col as i32,
+            0,
+            1,
+            1,
+        );
+    }
+    for (row_idx, row) in rows.iter().enumerate() {
+        for col in 0..headers.len() {
+            let class = if row.depth > 0 {
+                "insights-quality-cell-dim"
+            } else {
+                "insights-quality-cell"
+            };
+            let cell = label(&version_control_cell_text(row, col), &["mono", class]);
+            if col == 0 {
+                let tip = if row.small_sample {
+                    format!("{} landed commits — small sample (under 5)", row.commits)
+                } else {
+                    format!("{} landed commits", row.commits)
+                };
+                cell.set_tooltip_text(Some(&tip));
+            }
+            grid.attach(&cell, col as i32, row_idx as i32 + 1, 1, 1);
+        }
+    }
+    let holder = gtk4::Box::builder()
+        .orientation(gtk4::Orientation::Vertical)
+        .spacing(0)
+        .hexpand(true)
+        .build();
+    holder.append(&grid);
+    let scroller = gtk4::ScrolledWindow::builder()
+        .hexpand(true)
+        .hscrollbar_policy(gtk4::PolicyType::Automatic)
+        .vscrollbar_policy(gtk4::PolicyType::Never)
+        .propagate_natural_height(true)
+        .child(&holder)
+        .build();
+    body.append(&scroller);
+    Some(card)
+}
+
 impl StudioWindow {
     pub(crate) fn render_insights_page(self: &Rc<Self>) {
         if self.state.borrow().top_view != TopView::Insights {
@@ -722,6 +808,9 @@ impl StudioWindow {
             chart_flow.insert(&card, -1);
         }
         if let Some(card) = harness_quality_card(&resp) {
+            self.insights.quality_box.append(&card);
+        }
+        if let Some(card) = version_control_card(&resp) {
             self.insights.quality_box.append(&card);
         }
     }

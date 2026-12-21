@@ -234,6 +234,58 @@ pub struct InsightsHarnessQuality {
 }
 
 #[derive(Debug, Clone, Default, Deserialize, PartialEq)]
+pub struct InsightsVersionControlRow {
+    #[serde(default)]
+    pub harness: String,
+    #[serde(default)]
+    pub observed_model: String,
+    #[serde(default)]
+    pub small_sample: bool,
+    #[serde(default)]
+    pub landed_commits: i64,
+    #[serde(default)]
+    pub landed_tickets: i64,
+    #[serde(default)]
+    pub files_touched: i64,
+    #[serde(default)]
+    pub lines_added: i64,
+    #[serde(default)]
+    pub lines_removed: i64,
+    #[serde(default)]
+    pub test_lines_added: i64,
+    #[serde(default)]
+    pub test_lines_removed: i64,
+    #[serde(default)]
+    pub non_test_lines_added: i64,
+    #[serde(default)]
+    pub non_test_lines_removed: i64,
+    #[serde(default)]
+    pub rework_added_lines: i64,
+    #[serde(default)]
+    pub reworked_lines: i64,
+    #[serde(default)]
+    pub rework_rate: Option<f64>,
+    #[serde(default)]
+    pub follow_up_fix_tickets: i64,
+    #[serde(default)]
+    pub follow_up_fix_rate: Option<f64>,
+    #[serde(default)]
+    pub change_size_tickets: i64,
+    #[serde(default)]
+    pub median_change_lines: Option<f64>,
+    #[serde(default)]
+    pub median_change_files: Option<f64>,
+    #[serde(default)]
+    pub models: Vec<InsightsVersionControlRow>,
+}
+
+#[derive(Debug, Clone, Default, Deserialize, PartialEq)]
+pub struct InsightsVersionControl {
+    #[serde(default)]
+    pub harnesses: Vec<InsightsVersionControlRow>,
+}
+
+#[derive(Debug, Clone, Default, Deserialize, PartialEq)]
 pub struct InsightsResponse {
     #[serde(default)]
     pub generated_at: String,
@@ -253,6 +305,9 @@ pub struct InsightsResponse {
     /// Per-harness and per-model quality comparison; empty from older servers.
     #[serde(default)]
     pub harness_quality: InsightsHarnessQuality,
+    /// Per-harness and per-model version-control metrics; empty from older servers.
+    #[serde(default)]
+    pub version_control: InsightsVersionControl,
 }
 
 /// One day or week of `trends.buckets`; `start` is its first UTC day.

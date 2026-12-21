@@ -21,6 +21,7 @@ import (
 
 type handlers struct {
 	insightsCache   insightsCache
+	insightsGit     insightsGitCache
 	columnSortCache columnSortCache
 	// friction is the session trace analyzer.
 	friction *frictionAnalyzer

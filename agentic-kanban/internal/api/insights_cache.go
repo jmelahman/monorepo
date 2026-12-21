@@ -35,6 +35,13 @@ func (c *insightsCache) invalidate() {
 	clear(c.entries)
 }
 
+// invalidateInsights drops both the rendered report and cached git history,
+// so a new landing or board edit is reflected on the next request.
+func (h *handlers) invalidateInsights() {
+	h.insightsCache.invalidate()
+	h.insightsGit.invalidate()
+}
+
 func (c *insightsCache) get(ctx context.Context, key insightsKey, load func() ([]byte, error)) ([]byte, error) {
 	for {
 		if err := ctx.Err(); err != nil {

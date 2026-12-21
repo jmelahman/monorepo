@@ -18,6 +18,7 @@ import {
   toneStatus,
   UNKNOWN_COLOR,
   unattributedDone,
+  versionControlRows,
 } from "@/components/insights/insightsModel";
 // Shared with the native client's view-model tests.
 import fixture from "../../../native/linux/tests/fixtures/insights-redesign.json";
@@ -48,6 +49,11 @@ test("daily columns plus unattributed Done reconcile to Done, including zero and
   expect(d.columns.reduce((a, c) => a + c.total, 0) + unattributedDone(report)).toBe(
     report.throughput.done_tickets,
   );
+});
+
+test("version control rows match the shared fixture", () => {
+  expect(versionControlRows(report)).toEqual(expected.version_control);
+  expect(versionControlRows(normalizeInsights({}))).toEqual([]);
 });
 
 test("stages, review and quota match the shared fixture", () => {

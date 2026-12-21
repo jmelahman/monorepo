@@ -548,6 +548,11 @@ func ticketCommitStats(stats map[string]git.CommitNumstat, resolved map[string]s
 		seen[canonical] = true
 		total.Lines += st.Lines
 		total.Files += st.Files
+		total.Additions += st.Additions
+		total.Deletions += st.Deletions
+		total.TestAdditions += st.TestAdditions
+		total.TestDeletions += st.TestDeletions
+		total.Paths = append(total.Paths, st.Paths...)
 	}
 	return total, true
 }
@@ -677,6 +682,7 @@ func (h *handlers) aggregateHarnessQuality(ctx context.Context, resp *InsightsRe
 	ticketByKey := boardTicketsByKey(files)
 	items, commitsByTicket := buildHarnessQualityItems(cohort, ticketByKey, turnsByKey, sessionSets, now)
 	stats := diffSizesByTicket(ctx, files, items, commitsByTicket)
+	h.aggregateVersionControl(ctx, resp, files, items, commitsByTicket, stats, since, now)
 	accs := map[string]*harnessQualityAcc{}
 	accumulateHarnessQuality(items, stats, accs)
 	landed := make(map[ticketTurnKey]bool, len(items))

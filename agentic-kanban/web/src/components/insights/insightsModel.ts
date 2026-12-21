@@ -6,6 +6,7 @@ import type {
   InsightsHarnessChurnBucket,
   InsightsHarnessQualityRow,
   InsightsReport,
+  InsightsVersionControlRow,
 } from "@/api/insights";
 
 export const MIXED = "Mixed";
@@ -400,7 +401,8 @@ export function reportIsEmpty(r: InsightsReport): boolean {
     r.efficiency.landed_tickets === 0 &&
     r.quality_loop.auto_review_rounds === 0 &&
     quota(r).length === 0 &&
-    r.harness_quality.harnesses.length === 0
+    r.harness_quality.harnesses.length === 0 &&
+    r.version_control.harnesses.length === 0
   );
 }
 
@@ -662,4 +664,103 @@ export function sortHarnessQualityRows(
   }
   groups.sort((a, b) => compareQualityRows(a[0]!, b[0]!, key, dir));
   return groups.flat();
+}
+
+export type VersionControlRow = {
+  id: string;
+  harness: string;
+  model: string;
+  label: string;
+  depth: number;
+  small_sample: boolean;
+  landed_tickets: number;
+  commits: number;
+  files: number;
+  lines_added: number;
+  lines_removed: number;
+  test_lines_added: number;
+  test_lines_removed: number;
+  non_test_lines_added: number;
+  non_test_lines_removed: number;
+  lines_text: string;
+  rework_rate: number | null;
+  rework_text: string;
+  follow_up_tickets: number;
+  follow_up_rate: number | null;
+  follow_up_text: string;
+  change_size_tickets: number;
+  median_change_lines: number | null;
+  median_change_files: number | null;
+  size_text: string;
+};
+
+function versionControlRow(
+  raw: InsightsVersionControlRow,
+  observedModel: string,
+  depth: number,
+): VersionControlRow {
+  const harness = raw.harness;
+  const model = depth === 0 ? "" : observedModel;
+  const harnessLabel =
+    harness === MIXED || harness === UNKNOWN ? harness : harnessShortLabel(harness, harness);
+  const label = depth === 0 ? harnessLabel : model;
+  const added = raw.lines_added;
+  const removed = raw.lines_removed;
+  const testAdded = raw.test_lines_added;
+  const testRemoved = raw.test_lines_removed;
+  const rate = raw.rework_rate ?? null;
+  const reworkText =
+    rate == null
+      ? "—"
+      : `${Math.round(rate * 100)}% · ${raw.reworked_lines}/${raw.rework_added_lines}`;
+  const followRate = raw.follow_up_fix_rate ?? null;
+  const followText =
+    followRate == null
+      ? "—"
+      : `${Math.round(followRate * 100)}% · ${raw.follow_up_fix_tickets}/${raw.landed_tickets}`;
+  const lines = raw.median_change_lines ?? null;
+  const files = raw.median_change_files ?? null;
+  const sizeText =
+    lines == null
+      ? "—"
+      : `${Math.round(lines)} ln / ${Math.round(files ?? 0)} f · n=${raw.change_size_tickets}`;
+  return {
+    id: depth === 0 ? harness : `${harness}/${model}`,
+    harness,
+    model,
+    label,
+    depth,
+    small_sample: raw.small_sample,
+    landed_tickets: raw.landed_tickets,
+    commits: raw.landed_commits,
+    files: raw.files_touched,
+    lines_added: added,
+    lines_removed: removed,
+    test_lines_added: testAdded,
+    test_lines_removed: testRemoved,
+    non_test_lines_added: raw.non_test_lines_added,
+    non_test_lines_removed: raw.non_test_lines_removed,
+    lines_text: `+${added}/-${removed} · non-test +${raw.non_test_lines_added}/-${raw.non_test_lines_removed} · test +${testAdded}/-${testRemoved}`,
+    rework_rate: rate,
+    rework_text: reworkText,
+    follow_up_tickets: raw.follow_up_fix_tickets,
+    follow_up_rate: followRate,
+    follow_up_text: followText,
+    change_size_tickets: raw.change_size_tickets,
+    median_change_lines: lines,
+    median_change_files: files,
+    size_text: sizeText,
+  };
+}
+
+/** Per-harness version-control rows with nested observed-model rows, in server order. */
+export function versionControlRows(r: InsightsReport): VersionControlRow[] {
+  const rows: VersionControlRow[] = [];
+  for (const h of r.version_control.harnesses) {
+    rows.push(versionControlRow(h, "", 0));
+    for (const m of h.models ?? []) {
+      rows.push(versionControlRow(m, m.observed_model || "Unknown", 1));
+    }
+  }
+  return rows;
 }

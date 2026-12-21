@@ -709,7 +709,7 @@ func (h *handlers) writeFile(w http.ResponseWriter, r *http.Request, code int, w
 		h.httpError(w, err, 400)
 		return
 	}
-	h.insightsCache.invalidate()
+	h.invalidateInsights()
 	if h.kick != nil {
 		h.kick(pathID(r))
 	}

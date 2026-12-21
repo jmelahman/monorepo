@@ -8,7 +8,7 @@
  * internal/api/apiversion.go; a Go test fails until they agree. See
  * docs/guide/api-versions.md.
  */
-export const WEB_API_VERSION = 8;
+export const WEB_API_VERSION = 9;
 
 /** The response header the server reports its API version in. */
 export const API_VERSION_HEADER = "X-Kanban-Api-Version";

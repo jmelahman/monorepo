@@ -213,7 +213,7 @@ func TestHarnessQualityTicketCommitStatsDedupesShortAndFullSHA(t *testing.T) {
 	if !ok || got.Lines != 12 || got.Files != 2 {
 		t.Fatalf("short+full stats = %+v ok=%v, want 12 lines / 2 files once", got, ok)
 	}
-	if got, ok := ticketCommitStats(stats, resolved, []string{short, "deadbeef"}); ok || got != (git.CommitNumstat{}) {
+	if got, ok := ticketCommitStats(stats, resolved, []string{short, "deadbeef"}); ok || got.Lines != 0 || got.Files != 0 {
 		t.Fatalf("missing commit stats = %+v ok=%v, want unavailable", got, ok)
 	}
 }

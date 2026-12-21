@@ -63,6 +63,34 @@ export type InsightsHarnessQuality = {
   harnesses: InsightsHarnessQualityRow[];
 };
 
+export type InsightsVersionControlRow = {
+  harness: string;
+  observed_model?: string;
+  small_sample: boolean;
+  landed_commits: number;
+  landed_tickets: number;
+  files_touched: number;
+  lines_added: number;
+  lines_removed: number;
+  test_lines_added: number;
+  test_lines_removed: number;
+  non_test_lines_added: number;
+  non_test_lines_removed: number;
+  rework_added_lines: number;
+  reworked_lines: number;
+  rework_rate?: number | null;
+  follow_up_fix_tickets: number;
+  follow_up_fix_rate?: number | null;
+  change_size_tickets: number;
+  median_change_lines?: number | null;
+  median_change_files?: number | null;
+  models?: InsightsVersionControlRow[];
+};
+
+export type InsightsVersionControl = {
+  harnesses: InsightsVersionControlRow[];
+};
+
 export type InsightsReport = {
   generated_at: string;
   window: {
@@ -99,6 +127,7 @@ export type InsightsReport = {
   };
   trends: { bucket: string; buckets: InsightsTrendBucket[] };
   harness_quality: InsightsHarnessQuality;
+  version_control: InsightsVersionControl;
 };
 
 type Loose = { [K in keyof InsightsReport]?: Partial<InsightsReport[K]> } & {
@@ -152,6 +181,34 @@ function normalizeQualityRow(raw: Partial<InsightsHarnessQualityRow>): InsightsH
   };
 }
 
+function normalizeVersionControlRow(
+  raw: Partial<InsightsVersionControlRow>,
+): InsightsVersionControlRow {
+  return {
+    harness: raw.harness ?? "",
+    observed_model: raw.observed_model ?? "",
+    small_sample: raw.small_sample ?? false,
+    landed_commits: raw.landed_commits ?? 0,
+    landed_tickets: raw.landed_tickets ?? 0,
+    files_touched: raw.files_touched ?? 0,
+    lines_added: raw.lines_added ?? 0,
+    lines_removed: raw.lines_removed ?? 0,
+    test_lines_added: raw.test_lines_added ?? 0,
+    test_lines_removed: raw.test_lines_removed ?? 0,
+    non_test_lines_added: raw.non_test_lines_added ?? 0,
+    non_test_lines_removed: raw.non_test_lines_removed ?? 0,
+    rework_added_lines: raw.rework_added_lines ?? 0,
+    reworked_lines: raw.reworked_lines ?? 0,
+    rework_rate: raw.rework_rate ?? null,
+    follow_up_fix_tickets: raw.follow_up_fix_tickets ?? 0,
+    follow_up_fix_rate: raw.follow_up_fix_rate ?? null,
+    change_size_tickets: raw.change_size_tickets ?? 0,
+    median_change_lines: raw.median_change_lines ?? null,
+    median_change_files: raw.median_change_files ?? null,
+    models: (raw.models ?? []).map(normalizeVersionControlRow),
+  };
+}
+
 export function normalizeInsights(raw: unknown): InsightsReport {
   const r = (raw ?? {}) as Loose;
   const t = r.throughput ?? {};
@@ -194,6 +251,9 @@ export function normalizeInsights(raw: unknown): InsightsReport {
     },
     harness_quality: {
       harnesses: (r.harness_quality?.harnesses ?? []).map(normalizeQualityRow),
+    },
+    version_control: {
+      harnesses: (r.version_control?.harnesses ?? []).map(normalizeVersionControlRow),
     },
   };
 }

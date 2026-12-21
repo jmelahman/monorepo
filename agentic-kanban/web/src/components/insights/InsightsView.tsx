@@ -26,6 +26,8 @@ import {
   stages,
   unattributedDone,
   toneStatus,
+  versionControlRows,
+  type VersionControlRow,
 } from "./insightsModel";
 
 const windows = [
@@ -160,6 +162,7 @@ function Report({
         {cards}
       </div>
       <HarnessQualityTable data={data} />
+      <VersionControlTable data={data} />
     </>
   );
 }
@@ -791,6 +794,121 @@ function HarnessQualityTable({ data }: { data: InsightsReport }) {
                       </>
                     ) : (
                       qualityCell(row, c.key)
+                    )}
+                  </td>
+                ))}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </Card>
+  );
+}
+
+function VersionControlTable({ data }: { data: InsightsReport }) {
+  const rows = versionControlRows(data);
+  if (rows.length === 0) return null;
+  const columns: { key: string; label: string; title: string }[] = [
+    { key: "label", label: "Harness / model", title: "Harness, with known observed models nested" },
+    {
+      key: "commits",
+      label: "Commits",
+      title: "Landed commits in the window; unclaimed commits are Manual",
+    },
+    { key: "files", label: "Files", title: "Distinct files touched by those commits" },
+    { key: "lines", label: "Lines", title: "Added/removed, non-test and test lines separately" },
+    {
+      key: "rework",
+      label: "Rework 14d",
+      title: "Added lines rewritten or deleted within 14 days (git blame survival)",
+    },
+    {
+      key: "follow_up",
+      label: "Follow-up 7d",
+      title: "Landed tickets whose files got a fix(...) commit or reopened within 7 days",
+    },
+    { key: "size", label: "Size / ticket", title: "Median landed-ticket diff lines / files" },
+  ];
+  const cell = (row: VersionControlRow, key: string): string => {
+    switch (key) {
+      case "label":
+        return row.label;
+      case "commits":
+        return String(row.commits);
+      case "files":
+        return String(row.files);
+      case "lines":
+        return row.lines_text;
+      case "rework":
+        return row.rework_text;
+      case "follow_up":
+        return row.follow_up_text;
+      case "size":
+        return row.size_text;
+      default:
+        return "";
+    }
+  };
+  return (
+    <Card
+      title="Version control"
+      note="landed commits · test lines split out · unclaimed commits are Manual"
+    >
+      <div className="overflow-x-auto">
+        <table className="w-full border-collapse text-left font-mono text-[11px]">
+          <thead>
+            <tr className="border-b border-border text-fg-muted">
+              {columns.map((c) => (
+                <th
+                  key={c.key}
+                  scope="col"
+                  title={c.title}
+                  className="whitespace-nowrap px-1.5 py-1 font-normal"
+                >
+                  {c.label}
+                </th>
+              ))}
+            </tr>
+          </thead>
+          <tbody>
+            {rows.map((row) => (
+              <tr
+                key={row.id}
+                title={
+                  row.small_sample
+                    ? `${row.commits} landed commits — small sample (under 5)`
+                    : `${row.commits} landed commits`
+                }
+                className={`border-b border-border/60 ${
+                  row.depth === 0 ? "align-top" : "align-top text-fg-muted"
+                }`}
+              >
+                {columns.map((c) => (
+                  <td
+                    key={c.key}
+                    className="whitespace-nowrap px-1.5 py-1"
+                    style={c.key === "label" ? { paddingLeft: row.depth ? 18 : 6 } : undefined}
+                  >
+                    {c.key === "label" ? (
+                      <>
+                        {row.depth > 0 && (
+                          <span aria-hidden className="mr-1">
+                            └
+                          </span>
+                        )}
+                        {row.label}
+                        {row.small_sample && (
+                          <span
+                            className="ml-1.5 text-fg-muted"
+                            title="fewer than 5 landed commits"
+                          >
+                            n&lt;5
+                          </span>
+                        )}
+                      </>
+                    ) : (
+                      cell(row, c.key)
                     )}
                   </td>
                 ))}

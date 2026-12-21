@@ -127,14 +127,14 @@ func NewMux(d Deps) http.Handler {
 	bus.OnEvent(h.feed.Observe)
 	bus.OnEvent(func(_ int64, typ string, _ any) {
 		if typ == "board_updated" || strings.HasPrefix(typ, "ticket_") {
-			h.insightsCache.invalidate()
+			h.invalidateInsights()
 		}
 	})
 	if d.Sessions != nil {
 		d.Sessions.SetPermissionNotifier(h.reportPermissionPrompt)
 		d.Sessions.SetActivityNotifier(h.reportAgentActivity)
 		d.Sessions.SetActivityReconciler(h.reconcileSessionActivity)
-		d.Sessions.SetTurnPersistedNotifier(h.insightsCache.invalidate)
+		d.Sessions.SetTurnPersistedNotifier(h.invalidateInsights)
 	}
 	h.friction = newFrictionAnalyzer(h)
 	if d.Sessions != nil {
@@ -142,7 +142,7 @@ func NewMux(d Deps) http.Handler {
 	}
 	if d.Syncer != nil {
 		d.Syncer.SetSessionLifecycle(sessionLifecycle{h: h})
-		d.Syncer.SetFileChangeNotifier(h.insightsCache.invalidate)
+		d.Syncer.SetFileChangeNotifier(h.invalidateInsights)
 	}
 
 	mux.HandleFunc("GET /health", h.health)

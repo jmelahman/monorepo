@@ -328,6 +328,9 @@ is internal and kept out of the published `docs/` site.
   the filesync watcher invalidate it: note/history edits can leave the DB
   mirror unchanged and may not emit any ticket SSE. Never cache a load
   that was invalidated while it ran.
+- Version-control insights must not run git on every request: cache commit
+  history and blame per repo and clear that cache in `invalidateInsights`
+  alongside the rendered report.
 - SQL can drop terminal sessions that ended before the window, but must
   keep sessions that overlap the cutoff or may still be active. For a
   legacy file-backed Errors board, list once rather than calling `Get`

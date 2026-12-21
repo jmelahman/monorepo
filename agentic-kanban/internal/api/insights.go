@@ -227,6 +227,7 @@ type InsightsResponse struct {
 	Efficiency      InsightsEfficiency      `json:"efficiency"`
 	ModelEfficiency InsightsModelEfficiency `json:"model_efficiency"`
 	HarnessQuality  InsightsHarnessQuality  `json:"harness_quality"`
+	VersionControl  InsightsVersionControl  `json:"version_control"`
 	Workforce       InsightsWorkforce       `json:"workforce"`
 	Reliability     InsightsReliability     `json:"reliability"`
 	Decision        InsightsDecision        `json:"decision"`
@@ -357,6 +358,9 @@ func (h *handlers) collectInsights(ctx context.Context, now time.Time, hours int
 		},
 		HarnessQuality: InsightsHarnessQuality{
 			Harnesses: []InsightsHarnessQualityRow{},
+		},
+		VersionControl: InsightsVersionControl{
+			Harnesses: []InsightsVersionControlRow{},
 		},
 		Workforce: InsightsWorkforce{
 			WorkerSecondsPerDay: map[string]int64{},

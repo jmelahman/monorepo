@@ -6,7 +6,7 @@
 
 use crate::api::{
     format_human_duration, harness_short_label, InsightsHarnessChurnBucket,
-    InsightsHarnessQualityRow, InsightsResponse,
+    InsightsHarnessQualityRow, InsightsResponse, InsightsVersionControlRow,
 };
 use crate::ticket_view::parse_rfc3339_unix;
 use serde::Serialize;
@@ -895,6 +895,134 @@ pub fn harness_quality_rows(resp: &InsightsResponse) -> Vec<HarnessQualityRow> {
     rows
 }
 
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct VersionControlRow {
+    pub id: String,
+    pub harness: String,
+    pub model: String,
+    pub label: String,
+    pub depth: i32,
+    pub small_sample: bool,
+    pub landed_tickets: i64,
+    pub commits: i64,
+    pub files: i64,
+    pub lines_added: i64,
+    pub lines_removed: i64,
+    pub test_lines_added: i64,
+    pub test_lines_removed: i64,
+    pub non_test_lines_added: i64,
+    pub non_test_lines_removed: i64,
+    pub lines_text: String,
+    pub rework_rate: Option<f64>,
+    pub rework_text: String,
+    pub follow_up_tickets: i64,
+    pub follow_up_rate: Option<f64>,
+    pub follow_up_text: String,
+    pub change_size_tickets: i64,
+    pub median_change_lines: Option<f64>,
+    pub median_change_files: Option<f64>,
+    pub size_text: String,
+}
+
+fn version_control_row(
+    raw: &InsightsVersionControlRow,
+    observed_model: &str,
+    depth: i32,
+) -> VersionControlRow {
+    let harness = raw.harness.as_str();
+    let model = if depth == 0 { "" } else { observed_model };
+    let label = if depth == 0 {
+        if harness == MIXED || harness == UNKNOWN {
+            harness.to_string()
+        } else {
+            harness_short_label(harness, harness)
+        }
+    } else {
+        model.to_string()
+    };
+    let added = raw.lines_added;
+    let removed = raw.lines_removed;
+    let test_added = raw.test_lines_added;
+    let test_removed = raw.test_lines_removed;
+    let rework_text = raw.rework_rate.map_or("—".to_string(), |r| {
+        format!(
+            "{}% · {}/{}",
+            (r * 100.0).round() as i64,
+            raw.reworked_lines,
+            raw.rework_added_lines
+        )
+    });
+    let follow_text = raw.follow_up_fix_rate.map_or("—".to_string(), |r| {
+        format!(
+            "{}% · {}/{}",
+            (r * 100.0).round() as i64,
+            raw.follow_up_fix_tickets,
+            raw.landed_tickets
+        )
+    });
+    let lines = raw.median_change_lines;
+    let files = raw.median_change_files;
+    let size_text = lines.map_or("—".to_string(), |l| {
+        format!(
+            "{} ln / {} f · n={}",
+            l.round() as i64,
+            files.unwrap_or(0.0).round() as i64,
+            raw.change_size_tickets
+        )
+    });
+    VersionControlRow {
+        id: if depth == 0 {
+            harness.to_string()
+        } else {
+            format!("{harness}/{model}")
+        },
+        harness: harness.to_string(),
+        model: model.to_string(),
+        label,
+        depth,
+        small_sample: raw.small_sample,
+        landed_tickets: raw.landed_tickets,
+        commits: raw.landed_commits,
+        files: raw.files_touched,
+        lines_added: added,
+        lines_removed: removed,
+        test_lines_added: test_added,
+        test_lines_removed: test_removed,
+        non_test_lines_added: raw.non_test_lines_added,
+        non_test_lines_removed: raw.non_test_lines_removed,
+        lines_text: format!(
+            "+{added}/-{removed} · non-test +{}/-{} · test +{test_added}/-{test_removed}",
+            raw.non_test_lines_added, raw.non_test_lines_removed
+        ),
+        rework_rate: raw.rework_rate,
+        rework_text,
+        follow_up_tickets: raw.follow_up_fix_tickets,
+        follow_up_rate: raw.follow_up_fix_rate,
+        follow_up_text: follow_text,
+        change_size_tickets: raw.change_size_tickets,
+        median_change_lines: lines,
+        median_change_files: files,
+        size_text,
+    }
+}
+
+/// Per-harness version-control rows with nested observed-model rows, in server order.
+pub fn version_control_rows(resp: &InsightsResponse) -> Vec<VersionControlRow> {
+    let mut rows = Vec::new();
+    for h in &resp.version_control.harnesses {
+        rows.push(version_control_row(h, "", 0));
+        for m in &h.models {
+            let observed = if m.observed_model.is_empty() {
+                "Unknown"
+            } else {
+                m.observed_model.as_str()
+            };
+            rows.push(version_control_row(m, observed, 1));
+        }
+    }
+    rows
+}
+
 /// KPI and chart columns for a logical width.
 pub fn layout_columns(width: i32) -> (u32, u32) {
     if width >= NARROW_WIDTH {
@@ -912,6 +1040,7 @@ pub fn report_is_empty(resp: &InsightsResponse) -> bool {
         && resp.quality_loop.auto_review_rounds == 0
         && quota(resp).is_empty()
         && resp.harness_quality.harnesses.is_empty()
+        && resp.version_control.harnesses.is_empty()
 }
 
 #[cfg(test)]
@@ -1123,6 +1252,14 @@ mod tests {
         let got = serde_json::to_value(harness_quality_rows(&resp)).unwrap_or_default();
         assert_eq!(got, ex["harness_quality"]);
         assert!(harness_quality_rows(&InsightsResponse::default()).is_empty());
+    }
+
+    #[test]
+    fn version_control_rows_match_fixture() {
+        let (resp, ex) = fixture();
+        let got = serde_json::to_value(version_control_rows(&resp)).unwrap_or_default();
+        assert_eq!(got, ex["version_control"]);
+        assert!(version_control_rows(&InsightsResponse::default()).is_empty());
     }
 
     #[test]

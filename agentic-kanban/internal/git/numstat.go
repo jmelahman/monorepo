@@ -12,10 +12,16 @@ import (
 
 // CommitNumstat is the size of one landed commit: lines added plus removed,
 // and the number of files it touched. Binary files count as a file but add no
-// lines.
+// lines. TestAdditions and TestDeletions split out test files; Paths lists the
+// touched paths in numstat order.
 type CommitNumstat struct {
-	Lines int
-	Files int
+	Lines         int
+	Files         int
+	Additions     int
+	Deletions     int
+	TestAdditions int
+	TestDeletions int
+	Paths         []string
 }
 
 var numstatSHA = regexp.MustCompile(`^[0-9a-f]{7,40}$`)
@@ -119,16 +125,62 @@ func parseNumstat(raw string, out map[string]CommitNumstat) {
 		}
 		stat := out[current]
 		stat.Files++
+		path := fields[2]
+		if len(fields) > 3 {
+			path = strings.Join(fields[2:], "\t")
+		}
+		path = strings.Trim(path, "\"")
+		if path != "" {
+			stat.Paths = append(stat.Paths, path)
+		}
 		if fields[0] != "-" {
 			if add, err := strconv.Atoi(fields[0]); err == nil {
 				stat.Lines += add
+				stat.Additions += add
+				if IsTestPath(path) {
+					stat.TestAdditions += add
+				}
 			}
 		}
 		if fields[1] != "-" {
 			if del, err := strconv.Atoi(fields[1]); err == nil {
 				stat.Lines += del
+				stat.Deletions += del
+				if IsTestPath(path) {
+					stat.TestDeletions += del
+				}
 			}
 		}
 		out[current] = stat
 	}
+}
+
+// IsTestPath reports whether a repository path is test code or test data.
+// The rule is intentionally path-based so it works across languages: a path
+// inside a test/tests/testdata/__tests__ directory, or a file name following
+// common test conventions (_test.go, test_*.py, *.test.ts, *.spec.ts, ...).
+func IsTestPath(path string) bool {
+	path = strings.ReplaceAll(strings.TrimSpace(strings.Trim(path, "\"")), "\\", "/")
+	if path == "" {
+		return false
+	}
+	parts := strings.Split(path, "/")
+	for _, dir := range parts[:len(parts)-1] {
+		switch strings.ToLower(dir) {
+		case "test", "tests", "testdata", "__tests__", "spec", "specs":
+			return true
+		}
+	}
+	name := strings.ToLower(parts[len(parts)-1])
+	if strings.HasSuffix(name, "_test.go") || strings.HasPrefix(name, "test_") ||
+		strings.HasSuffix(name, "_test.py") || strings.HasSuffix(name, "_test.rs") ||
+		strings.HasSuffix(name, ".snap") {
+		return true
+	}
+	for _, marker := range []string{".test.", ".spec."} {
+		if strings.Contains(name, marker) {
+			return true
+		}
+	}
+	return false
 }

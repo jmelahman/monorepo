@@ -38,7 +38,7 @@ func (h *handlers) recordWorkerDispatch(b *db.Board, t *db.Ticket, driver string
 		log.Printf("record worker dispatch for ticket %d: %v", t.ID, err)
 		return
 	}
-	h.insightsCache.invalidate()
+	h.invalidateInsights()
 }
 
 type workerModelsResponse struct {

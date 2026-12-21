@@ -125,7 +125,7 @@ func (h *handlers) createBoard(w http.ResponseWriter, r *http.Request) {
 		h.httpError(w, err, 500)
 		return
 	}
-	h.insightsCache.invalidate()
+	h.invalidateInsights()
 	writeJSON(w, 201, h.decorateBoard(board))
 }
 
@@ -213,7 +213,7 @@ func (h *handlers) updateBoard(w http.ResponseWriter, r *http.Request) {
 			log.Printf("update board %d: reboard: %v", id, err)
 		}
 	}
-	h.insightsCache.invalidate()
+	h.invalidateInsights()
 	writeJSON(w, 200, h.decorateBoard(board))
 }
 
@@ -278,7 +278,7 @@ func (h *handlers) deleteBoard(w http.ResponseWriter, r *http.Request) {
 		h.httpError(w, err, 500)
 		return
 	}
-	h.insightsCache.invalidate()
+	h.invalidateInsights()
 	w.WriteHeader(http.StatusNoContent)
 }
 
