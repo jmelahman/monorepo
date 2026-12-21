@@ -17,6 +17,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"maps"
 	"os"
@@ -115,7 +116,15 @@ var SharedCacheDirs = []string{
 	".bun/install/cache",
 	".cargo/registry",
 	".cargo/git",
+	".cache/kanban/cargo-home",
 }
+
+// CargoHomeDir is the writable CARGO_HOME inside the shared ~/.cache bind.
+// Cargo keeps lock files and its global cache database directly in CARGO_HOME,
+// so it cannot be the read-only ~/.cargo itself. EnsureSharedCaches links its
+// registry and git directories to ~/.cargo's shared caches and links existing
+// ~/.cargo config and credential files read-only through the root view.
+const CargoHomeDir = ".cache/kanban/cargo-home"
 
 // BunNodeModulesStoreDir is the per-worktree node_modules store inside the
 // ~/.bun bind. It lives on the Bun cache's mount so hardlinks created by Bun
@@ -125,6 +134,8 @@ const BunNodeModulesStoreDir = ".bun/install/kanban-node-modules"
 // EnsureSharedCaches creates the shared cache directories under home that
 // HomeBinds mounts read-write. A missing path is skipped by bwrap's bind, so
 // without this the first sandboxed build would look read-only.
+//
+// See REGRESSIONS.md: "Cargo needs a writable cache home".
 func EnsureSharedCaches(home string) error {
 	if home == "" {
 		return nil
@@ -134,17 +145,56 @@ func EnsureSharedCaches(home string) error {
 			return err
 		}
 	}
+	cargoHome := filepath.Join(home, filepath.FromSlash(CargoHomeDir))
+	cargoHost := filepath.Join(home, ".cargo")
+	for _, name := range []string{"registry", "git"} {
+		if err := ensureSymlink(filepath.Join(cargoHome, name), filepath.Join(cargoHost, name)); err != nil {
+			return err
+		}
+	}
+	for _, name := range []string{"config.toml", "config", "credentials.toml", "credentials"} {
+		src := filepath.Join(cargoHost, name)
+		if _, err := os.Stat(src); err != nil {
+			if errors.Is(err, fs.ErrNotExist) {
+				continue
+			}
+			return err
+		}
+		if err := ensureSymlink(filepath.Join(cargoHome, name), src); err != nil {
+			return err
+		}
+	}
 	return nil
+}
+
+// ensureSymlink points link at target, replacing a stale symlink but never
+// replacing an existing real file or directory.
+func ensureSymlink(link, target string) error {
+	if info, err := os.Lstat(link); err == nil {
+		if info.Mode()&os.ModeSymlink == 0 {
+			return nil
+		}
+		if current, err := os.Readlink(link); err == nil && current == target {
+			return nil
+		}
+		if err := os.Remove(link); err != nil {
+			return err
+		}
+	} else if !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	return os.Symlink(target, link)
 }
 
 // CacheEnv returns the shared build-cache environment for a default-profile
 // session in repoPath. Go, Bun and Cargo read and write the host caches
-// mounted by HomeBinds (Cargo's CARGO_HOME stays ~/.cargo so its config and
-// credentials remain readable, while only registry and git are writable);
-// CARGO_TARGET_DIR is shared per repository so compiled dependencies are
-// reused across that repo's worktrees without two unrelated projects
-// colliding in one target directory. Callers layer explicit [sandbox].env and
-// board env vars over these defaults.
+// mounted by HomeBinds (Cargo's CARGO_HOME is a writable directory under
+// ~/.cache/kanban/cargo-home whose registry and git entries link to ~/.cargo's
+// shared caches, while ~/.cargo's config and credentials remain readable
+// read-only); CARGO_TARGET_DIR is shared per repository so compiled
+// dependencies are reused across that repo's worktrees without two unrelated
+// projects colliding in one target directory. Callers layer explicit
+// [sandbox].env and board env vars over these defaults.
 func CacheEnv(home, repoPath string) map[string]string {
 	if home == "" {
 		return nil
@@ -158,7 +208,7 @@ func CacheEnv(home, repoPath string) map[string]string {
 		"GOCACHE":               filepath.Join(home, ".cache", "go-build"),
 		"GOMODCACHE":            filepath.Join(home, "go", "pkg", "mod"),
 		"BUN_INSTALL_CACHE_DIR": filepath.Join(home, ".bun", "install", "cache"),
-		"CARGO_HOME":            filepath.Join(home, ".cargo"),
+		"CARGO_HOME":            filepath.Join(home, filepath.FromSlash(CargoHomeDir)),
 		"CARGO_TARGET_DIR":      filepath.Join(home, ".cache", "kanban", "cargo-target", key),
 	}
 }
@@ -243,8 +293,67 @@ func PrepareBunNodeModules(ctx context.Context, home, worktreePath string) error
 		if err := os.Symlink(target, linkPath); err != nil && !errors.Is(err, fs.ErrExist) {
 			return err
 		}
+		if err := ensureGitIgnored(ctx, worktreePath, nmRel); err != nil {
+			return err
+		}
 	}
 	return nil
+}
+
+// ensureGitIgnored makes sure rel is ignored as a symlink. A .gitignore
+// pattern like "node_modules/" only matches directories, not the symlink
+// PrepareBunNodeModules creates, so add an anchored pattern for it to the
+// repository's info/exclude when needed.
+func ensureGitIgnored(ctx context.Context, worktreePath, rel string) error {
+	err := exec.CommandContext(ctx, "git", "-C", worktreePath, "check-ignore", "-q", "--", rel).Run()
+	if err == nil {
+		return nil
+	}
+	var exitErr *exec.ExitError
+	if !errors.As(err, &exitErr) || exitErr.ExitCode() != 1 {
+		return fmt.Errorf("check git ignore for %s: %w", rel, err)
+	}
+	out, err := exec.CommandContext(ctx, "git", "-C", worktreePath, "rev-parse", "--git-path", "info/exclude").Output()
+	if err != nil {
+		return fmt.Errorf("find git exclude file: %w", err)
+	}
+	excludePath := strings.TrimSpace(string(out))
+	if excludePath == "" {
+		return errors.New("git exclude file path is empty")
+	}
+	if !filepath.IsAbs(excludePath) {
+		excludePath = filepath.Join(worktreePath, excludePath)
+	}
+	if err := os.MkdirAll(filepath.Dir(excludePath), 0o755); err != nil {
+		return err
+	}
+	f, err := os.OpenFile(excludePath, os.O_CREATE|os.O_RDWR, 0o644)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX); err != nil {
+		return err
+	}
+	defer func() { _ = syscall.Flock(int(f.Fd()), syscall.LOCK_UN) }()
+	data, err := io.ReadAll(f)
+	if err != nil {
+		return err
+	}
+	pattern := "/" + filepath.ToSlash(rel)
+	content := string(data)
+	if content != "" && !strings.HasSuffix(content, "\n") {
+		content += "\n"
+	}
+	content += pattern + "\n"
+	if err := f.Truncate(0); err != nil {
+		return err
+	}
+	if _, err := f.Seek(0, io.SeekStart); err != nil {
+		return err
+	}
+	_, err = f.WriteString(content)
+	return err
 }
 
 // RemoveBunNodeModules deletes the store directory backing worktreePath's

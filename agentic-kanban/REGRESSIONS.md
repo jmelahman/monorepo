@@ -1130,6 +1130,17 @@ send it based on PTY silence or an old ready footer: a quiet worker may
 still be waiting inside a tool. Require idle status and a visible input
 prompt, and skip busy or disconnected agents rather than force delivery.
 
+### Cargo needs a writable cache home
+
+Cargo writes lock files (`.package-cache`, `.package-cache-mutate`) and its
+SQLite global cache directly in `CARGO_HOME`, so pointing `CARGO_HOME` at the
+read-only `~/.cargo` fails even with writable `registry` and `git` mounts.
+Keep `CARGO_HOME` in the writable shared cache
+(`~/.cache/kanban/cargo-home`), symlink its `registry` and `git` entries to
+`~/.cargo/registry` and `~/.cargo/git` so those remain the shared caches, and
+symlink existing `config*`/`credentials*` files from `~/.cargo` so Cargo still
+reads them through the read-only root view.
+
 ### Bun hardlinks need one mount
 
 Linux `link()` returns `EXDEV` across distinct bind mounts even when both

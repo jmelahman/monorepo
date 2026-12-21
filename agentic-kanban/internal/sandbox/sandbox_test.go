@@ -82,6 +82,15 @@ func TestSharedCachesKeepCargoConfigAndToolchainsReadOnly(t *testing.T) {
 	if err := os.MkdirAll(filepath.Join(home, ".rustup", "toolchains"), 0o755); err != nil {
 		t.Fatal(err)
 	}
+	if err := os.MkdirAll(filepath.Join(home, ".cargo"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(home, ".cargo", "config.toml"), []byte("[build]\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(home, ".cargo", "credentials.toml"), []byte(""), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	binds := HomeBinds(home)
 	for _, forbidden := range []string{".cargo", ".rustup"} {
 		if slices.Contains(binds, filepath.Join(home, forbidden)) {
@@ -96,13 +105,25 @@ func TestSharedCachesKeepCargoConfigAndToolchainsReadOnly(t *testing.T) {
 	if err := EnsureSharedCaches(home); err != nil {
 		t.Fatal(err)
 	}
-	for _, rel := range []string{".cargo/registry", ".cargo/git"} {
+	for _, rel := range []string{".cargo/registry", ".cargo/git", CargoHomeDir} {
 		if info, err := os.Stat(filepath.Join(home, filepath.FromSlash(rel))); err != nil || !info.IsDir() {
 			t.Errorf("shared cache %s not created: %v", rel, err)
 		}
 	}
-	if env := CacheEnv(home, "/repo"); env["CARGO_HOME"] != filepath.Join(home, ".cargo") {
-		t.Errorf("CARGO_HOME = %q, want read-only ~/.cargo", env["CARGO_HOME"])
+	cargoHome := filepath.Join(home, filepath.FromSlash(CargoHomeDir))
+	for _, name := range []string{"registry", "git", "config.toml", "credentials.toml"} {
+		link := filepath.Join(cargoHome, name)
+		target := filepath.Join(home, ".cargo", name)
+		got, err := os.Readlink(link)
+		if err != nil {
+			t.Fatalf("%s not a symlink: %v", link, err)
+		}
+		if got != target {
+			t.Errorf("%s -> %q, want %q", link, got, target)
+		}
+	}
+	if env := CacheEnv(home, "/repo"); env["CARGO_HOME"] != cargoHome {
+		t.Errorf("CARGO_HOME = %q, want writable %q", env["CARGO_HOME"], cargoHome)
 	}
 
 	dir := t.TempDir()
@@ -129,6 +150,9 @@ func TestSharedCachesKeepCargoConfigAndToolchainsReadOnly(t *testing.T) {
 			t.Errorf("bwrap args missing writable cargo cache %s: %v", want, args)
 		}
 	}
+	if !isBind(filepath.Join(home, ".cache")) {
+		t.Errorf("bwrap args missing writable ~/.cache parent of CARGO_HOME: %v", args)
+	}
 }
 
 func TestPrepareBunNodeModulesLinksIntoBunMount(t *testing.T) {
@@ -153,14 +177,33 @@ func TestPrepareBunNodeModulesLinksIntoBunMount(t *testing.T) {
 		t.Helper()
 		dir := t.TempDir()
 		git(dir, "init", "-q")
+		git(dir, "config", "user.email", "test@example.com")
+		git(dir, "config", "user.name", "Test")
 		write(filepath.Join(dir, ".gitignore"), ignore)
 		write(filepath.Join(dir, "package.json"), `{}`)
 		write(filepath.Join(dir, "web/package.json"), `{}`)
 		git(dir, "add", ".gitignore", "package.json", "web/package.json")
+		git(dir, "commit", "-qm", "init")
 		return dir
 	}
-
+	status := func(dir string) string {
+		t.Helper()
+		cmd := exec.Command("git", "status", "--porcelain")
+		cmd.Dir = dir
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("git status: %v: %s", err, out)
+		}
+		return strings.TrimSpace(string(out))
+	}
 	home := t.TempDir()
+	clean := newRepo("node_modules/\n")
+	if err := PrepareBunNodeModules(context.Background(), home, clean); err != nil {
+		t.Fatal(err)
+	}
+	if got := status(clean); got != "" {
+		t.Errorf("git status after node_modules symlinks = %q, want clean", got)
+	}
 	wt := newRepo("node_modules/\n")
 	write(filepath.Join(wt, "untracked/package.json"), `{}`)
 	if err := PrepareBunNodeModules(context.Background(), home, wt); err != nil {

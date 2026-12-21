@@ -269,6 +269,11 @@ func (m *Manager) StandaloneSpec(ctx context.Context, b *db.Board, dir string, b
 		if err := sandbox.EnsureSharedCaches(home); err != nil {
 			log.Printf("standalone sandbox for board %d: prepare shared caches: %v", b.ID, err)
 		}
+		if !spec.Direct && paths.HasRepo && root != "" {
+			if err := sandbox.PrepareBunNodeModules(ctx, home, root); err != nil {
+				log.Printf("standalone sandbox for board %d: prepare bun node_modules: %v", b.ID, err)
+			}
+		}
 		spec.Binds = append(spec.Binds, sandbox.HomeBinds(home)...)
 		for _, p := range cfg.Binds {
 			spec.Binds = append(spec.Binds, expandPath(p))
