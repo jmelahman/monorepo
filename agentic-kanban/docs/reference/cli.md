@@ -405,7 +405,7 @@ The base branch must be checked out in the repo with no uncommitted changes to t
 Linearly replays a ticket branch's commits onto the board's base branch (`master`) in a temporary worktree on the host and fast-forwards the base branch without merge commits, pushing, or force-updating.
 
 - `--dry-run` rebases in the temporary worktree and prints the commits that would land without updating the base branch.
-- `--done` moves the ticket to `Done` and adds a note with the landed master SHA and commit list. On a successful non-dry-run land it also stops the ticket's session, removes the session worktree (`git worktree remove --force --force` plus directory removal), and deletes the ticket branch, reporting `removed worktree <path>`. The session row and its history stay, marked as cleaned up; `start`, `restart`, and `session start/restart` on it fail with a clear message instead of a missing-worktree error. If removal is blocked by uncommitted tracked changes or commits not patch-equivalent in the base branch (checked with `git cherry`), or if removal fails, the land still succeeds and prints a warning. Untracked files such as `.shots/` don't block removal.
+- `--done` moves the ticket to `Done` and adds a note with the landed master SHA and commit list. On a successful non-dry-run land it also stops the ticket's session, removes the session worktree (`git worktree remove --force --force` plus directory removal), and deletes the ticket branch, reporting `removed worktree <path>`. The session row and its history stay, marked as cleaned up; `start`, `restart`, and `session start/restart` on it fail with a clear message instead of a missing-worktree error. If removal is blocked by uncommitted changes, untracked files or commits not patch-equivalent in the base branch (checked with `git cherry`), or if removal fails, the land still succeeds and prints a warning.
 - `--branch` overrides the branch to land (defaults to the ticket's session branch or `kanban/<project>/<slug>`).
 - `--json` prints the result as JSON, including `removed_worktree` and `warnings` when present.
 
@@ -427,17 +427,17 @@ Read-only lifecycle report of worktrees: runs the same selection and safety chec
 
 Backfills cleanup for existing sessions and leftover directories:
 
-- Removes the worktree and deletes the branch for each session whose ticket is in `Done` or archived, and with `--idle-days N` (0 to 3650) for stopped/error sessions whose worktree has been idle for at least `N` days (recorded lifecycle timestamps, else the worktree directory's mtime), when the branch is fully merged into the board's base branch (`git cherry` patch-equivalence).
+- Removes the worktree and deletes the branch for each session whose ticket is in `Done` or archived, and with `--idle-days N` (0 to 3650) for stopped/error sessions whose worktree has been idle for at least `N` days (the newest of the session's recorded lifecycle timestamps and any file mtime under the worktree), when the branch is fully merged into the board's base branch (`git cherry` patch-equivalence).
 - Treats a worktree as merged when the branch checked out there (its HEAD) is merged into the base, removes that HEAD branch, and keeps the original ticket branch when it has commits not contained in the base or HEAD branch.
 - Removes orphan paths under the boards' worktree roots that no session references: only registered worktrees of the board's repo are removed as worktrees, and plain directories only when empty. Unrelated repos, non-empty directories, and worktrees whose branch belongs to a non-`Done`, non-archived ticket are kept; paths modified in the last 10 minutes are skipped to avoid racing a starting session. Afterwards it runs `git worktree prune` for the repo.
-- Never deletes unmerged commits: any branch with commits not in the base branch is kept and skipped with a warning. Also skips worktrees with uncommitted tracked changes; untracked files don't block removal. Tickets not in `Done` or archived are only considered with `--idle-days`.
+- Never deletes unmerged commits or uncommitted/untracked work: any branch with commits not in the base branch or worktree with uncommitted changes, untracked files or an unreadable state is kept and skipped with a warning. Tickets not in `Done` or archived are only considered with `--idle-days`.
 - `--dry-run` removes nothing and lists every considered path with its byte size and the reason it would be kept or removed.
 - `--board` limits the run to one board (id or slug); without it, every board is pruned.
 - `--json` prints the result as JSON.
 
 Only the board's director or the user may run it; worker sessions receive `403`.
 
-Archiving a ticket also attempts this safe cleanup automatically (keeping unmerged commits or dirty tracked changes), as landing does.
+Archiving a ticket also attempts this safe cleanup automatically (keeping unmerged commits, uncommitted changes or untracked files), as landing does.
 
 ```sh
 kanban worktree report --board 3 --idle-days 14

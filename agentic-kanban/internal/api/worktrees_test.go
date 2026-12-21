@@ -1,6 +1,9 @@
 package api
 
 import (
+	"errors"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -15,14 +18,15 @@ func TestPruneSessionSelection(t *testing.T) {
 	archivedAt := now.Add(-time.Hour).Unix()
 
 	cases := []struct {
-		name       string
-		ticket     db.Ticket
-		sess       db.Session
-		doneColID  int64
-		idleDays   int
-		activity   time.Time
-		wantMatch  bool
-		wantReason string
+		name        string
+		ticket      db.Ticket
+		sess        db.Session
+		doneColID   int64
+		idleDays    int
+		activity    time.Time
+		activityErr error
+		wantMatch   bool
+		wantReason  string
 	}{
 		{
 			name:       "done ticket",
@@ -102,10 +106,21 @@ func TestPruneSessionSelection(t *testing.T) {
 			wantMatch:  false,
 			wantReason: "not in Done",
 		},
+		{
+			name:        "unknown activity fails safe",
+			ticket:      db.Ticket{ID: 7, Slug: "unknown", ColumnID: 3},
+			sess:        db.Session{Status: db.SessionStatusStopped},
+			doneColID:   9,
+			idleDays:    30,
+			activity:    old,
+			activityErr: errors.New("permission denied"),
+			wantMatch:   false,
+			wantReason:  "cannot determine worktree activity",
+		},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			match, reason := pruneSessionSelection(&tc.ticket, &tc.sess, tc.doneColID, tc.idleDays, now, tc.activity)
+			match, reason := pruneSessionSelection(&tc.ticket, &tc.sess, tc.doneColID, tc.idleDays, now, tc.activity, tc.activityErr)
 			if match != tc.wantMatch {
 				t.Fatalf("match = %v, want %v (reason %q)", match, tc.wantMatch, reason)
 			}
@@ -139,10 +154,55 @@ func TestIdleDaysValidationAndThreshold(t *testing.T) {
 func TestSessionActivityTime(t *testing.T) {
 	start, stop := int64(100), int64(300)
 	sess := &db.Session{StartedAt: &start, StoppedAt: &stop}
-	if got := sessionActivityTime(sess, time.Unix(400, 0)); !got.Equal(time.Unix(300, 0)) {
-		t.Fatalf("activity = %v, want recorded stop time over fresh dir mtime", got)
+	if got := sessionActivityTime(sess, time.Unix(200, 0)); !got.Equal(time.Unix(300, 0)) {
+		t.Fatalf("activity = %v, want latest session timestamp %v", got, time.Unix(300, 0))
+	}
+	if got := sessionActivityTime(sess, time.Unix(400, 0)); !got.Equal(time.Unix(400, 0)) {
+		t.Fatalf("activity = %v, want newer worktree activity %v", got, time.Unix(400, 0))
 	}
 	if got := sessionActivityTime(&db.Session{}, time.Unix(400, 0)); !got.Equal(time.Unix(400, 0)) {
-		t.Fatalf("activity = %v, want dir mtime fallback", got)
+		t.Fatalf("activity = %v, want worktree activity without session timestamps", got)
+	}
+	if got := sessionActivityTime(&db.Session{}, time.Time{}); !got.IsZero() {
+		t.Fatalf("activity = %v, want zero with no timestamps or worktree activity", got)
+	}
+}
+
+func TestNewestWorktreeActivity(t *testing.T) {
+	dir := t.TempDir()
+	old := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	newer := old.Add(72 * time.Hour)
+	oldDir := filepath.Join(dir, "nested")
+	if err := os.MkdirAll(oldDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	file := filepath.Join(oldDir, "file.txt")
+	if err := os.WriteFile(file, []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range []string{dir, oldDir, file} {
+		if err := os.Chtimes(p, old, old); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got, err := newestWorktreeActivity(dir); err != nil || !got.Equal(old) {
+		t.Fatalf("newestWorktreeActivity = %v, %v; want %v", got, err, old)
+	}
+	if err := os.Chtimes(file, newer, newer); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := newestWorktreeActivity(dir); err != nil || !got.Equal(newer) {
+		t.Fatalf("newestWorktreeActivity = %v, %v; want newest file %v", got, err, newer)
+	}
+	if got, err := newestWorktreeActivity(filepath.Join(dir, "missing")); err != nil || !got.IsZero() {
+		t.Fatalf("newestWorktreeActivity(missing) = %v, %v; want zero, nil", got, err)
+	}
+	target := t.TempDir()
+	link := filepath.Join(t.TempDir(), "link")
+	if err := os.Symlink(target, link); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := newestWorktreeActivity(link); err == nil {
+		t.Fatal("newestWorktreeActivity followed a symlinked worktree root")
 	}
 }

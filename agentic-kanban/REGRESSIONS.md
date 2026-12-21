@@ -420,15 +420,19 @@ is internal and kept out of the published `docs/` site.
 ### Cleaning worktrees after landing
 
 - `gofmt`/`git status` safety applies to every automatic removal: a worktree
-  with uncommitted tracked changes or a branch with commits not
-  patch-equivalent in base (`git cherry`, not ancestry — land rebases) must be
-  kept with a warning. Untracked files (`--untracked-files=no`) don't block.
-  Check safety before stopping the session so a skipped cleanup leaves a
-  working session alone. For `Done` tickets, `worktree prune` checks the branch
-  checked out in the worktree (its HEAD), because work landed through a
-  separate `<branch>-land` branch leaves the original branch on stale
-  pre-rebase commits. It removes the HEAD branch and keeps the original branch
-  unless all its commits are contained in the base or HEAD branch.
+  with uncommitted changes or untracked non-ignored files, or a branch with
+  commits not patch-equivalent in base (`git cherry`, not ancestry — land
+  rebases) must be kept with a warning. `git status --porcelain` with untracked
+  files included is the gate; inspection errors fail safe by keeping the
+  worktree. Check safety before stopping the session so a skipped cleanup
+  leaves a working session alone. For `Done` tickets, `worktree prune` checks
+  the branch checked out in the worktree (its HEAD), because work landed
+  through a separate `<branch>-land` branch leaves the original branch on
+  stale pre-rebase commits. It removes the HEAD branch and keeps the original
+  branch unless all its commits are contained in the base or HEAD branch.
+- Idle pruning uses the newest of the session lifecycle timestamps and any
+  file mtime recursively under the worktree, never the session stop time
+  alone; an unreadable worktree or unknown activity is kept, not pruned.
 - Remove with `git.RemoveWorktree` (`--force --force` for locked worktrees) plus
   `os.RemoveAll`, then delete the branch. Keep the session row and set
   `worktree_cleaned_at`; `Manager.Start` refuses cleaned sessions with a clear
@@ -1129,6 +1133,18 @@ promise to pick up later. The completion prompt is only a backstop. Don't
 send it based on PTY silence or an old ready footer: a quiet worker may
 still be waiting inside a tool. Require idle status and a visible input
 prompt, and skip busy or disconnected agents rather than force delivery.
+
+### Host-side cache operations must not follow sandbox-planted symlinks
+
+`EnsureSharedCaches`, `PrepareBunNodeModules`, `ensureGitIgnored` and
+`RemoveBunNodeModules` run on the host over paths under sandbox-writable home
+directories and worktrees. A session can replace `.cache/kanban`, a Bun store
+directory, `.git/info`, `info/exclude`, or a package directory with a symlink;
+a plain `os.MkdirAll`, `os.Symlink`, `os.OpenFile` or `os.RemoveAll` then acts
+on the target outside the sandbox mount. Walk every component with `Lstat`
+and refuse symlinks before creating or removing anything, open exclude files
+with `O_NOFOLLOW`, and test with planted symlinks. `RemoveBunNodeModules` is
+called during prune on host paths, so never remove through a symlink.
 
 ### Cargo needs a writable cache home
 

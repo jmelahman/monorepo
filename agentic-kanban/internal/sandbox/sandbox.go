@@ -141,7 +141,7 @@ func EnsureSharedCaches(home string) error {
 		return nil
 	}
 	for _, rel := range SharedCacheDirs {
-		if err := os.MkdirAll(filepath.Join(home, filepath.FromSlash(rel)), 0o755); err != nil {
+		if err := ensureRealDirUnder(home, rel); err != nil {
 			return err
 		}
 	}
@@ -184,6 +184,138 @@ func ensureSymlink(link, target string) error {
 		return err
 	}
 	return os.Symlink(target, link)
+}
+
+func cleanRelativeUnderRoot(rel string) (string, error) {
+	rel = filepath.Clean(filepath.FromSlash(rel))
+	if rel == "." || rel == "" {
+		return "", nil
+	}
+	if filepath.IsAbs(rel) || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		return "", fmt.Errorf("path %q escapes root", rel)
+	}
+	return rel, nil
+}
+
+func checkRealDir(root, p string, info fs.FileInfo) error {
+	if info.Mode()&os.ModeSymlink != 0 {
+		return fmt.Errorf("refusing symlinked path %q under %q", p, root)
+	}
+	if !info.IsDir() {
+		return fmt.Errorf("path %q under %q is not a directory", p, root)
+	}
+	return nil
+}
+
+// walkRealDirUnder validates each component of rel below root with Lstat,
+// optionally creating missing directories one at a time. It never follows a
+// symlink a sandbox could have planted in a writable directory.
+//
+// See REGRESSIONS.md: "Host-side cache operations must not follow
+// sandbox-planted symlinks".
+func walkRealDirUnder(root, rel string, create bool) error {
+	rel, err := cleanRelativeUnderRoot(rel)
+	if err != nil {
+		return err
+	}
+	if info, err := os.Stat(root); err != nil {
+		return err
+	} else if !info.IsDir() {
+		return fmt.Errorf("root %q is not a directory", root)
+	}
+	if rel == "" {
+		return nil
+	}
+	cur := root
+	for part := range strings.SplitSeq(rel, string(filepath.Separator)) {
+		if part == "" || part == "." {
+			continue
+		}
+		cur = filepath.Join(cur, part)
+		info, err := os.Lstat(cur)
+		switch {
+		case err == nil:
+			if err := checkRealDir(root, cur, info); err != nil {
+				return err
+			}
+		case errors.Is(err, fs.ErrNotExist):
+			if !create {
+				return fmt.Errorf("%q under %q does not exist", cur, root)
+			}
+			if err := os.Mkdir(cur, 0o755); err != nil {
+				if !errors.Is(err, fs.ErrExist) {
+					return err
+				}
+				info, lerr := os.Lstat(cur)
+				if lerr != nil {
+					return lerr
+				}
+				if err := checkRealDir(root, cur, info); err != nil {
+					return err
+				}
+			}
+		default:
+			return err
+		}
+	}
+	return nil
+}
+
+// ensureRealDirUnder creates rel under root without traversing symlinks.
+func ensureRealDirUnder(root, rel string) error {
+	return walkRealDirUnder(root, rel, true)
+}
+
+// verifyRealDirUnder checks that rel under root exists and is a real
+// directory, without creating anything or following symlinks.
+func verifyRealDirUnder(root, rel string) error {
+	return walkRealDirUnder(root, rel, false)
+}
+
+// removeRealDirUnder deletes rel under root with os.RemoveAll only after
+// verifying every component is a real directory, never a symlink. Missing
+// components are a no-op.
+func removeRealDirUnder(root, rel string) error {
+	rel, err := cleanRelativeUnderRoot(rel)
+	if err != nil {
+		return err
+	}
+	if rel == "" {
+		return errors.New("refusing to remove the root directory")
+	}
+	if info, err := os.Stat(root); err != nil {
+		return err
+	} else if !info.IsDir() {
+		return fmt.Errorf("root %q is not a directory", root)
+	}
+	parts := strings.Split(rel, string(filepath.Separator))
+	cur := root
+	for i, part := range parts {
+		if part == "" || part == "." {
+			continue
+		}
+		cur = filepath.Join(cur, part)
+		info, err := os.Lstat(cur)
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		if info.Mode()&os.ModeSymlink != 0 {
+			return fmt.Errorf("refusing to traverse symlink %q under %q", cur, root)
+		}
+		if i == len(parts)-1 {
+			if !info.IsDir() {
+				return nil
+			}
+			return os.RemoveAll(cur)
+		}
+		if !info.IsDir() {
+			return nil
+		}
+	}
+	return nil
 }
 
 // CacheEnv returns the shared build-cache environment for a default-profile
@@ -250,29 +382,35 @@ func PrepareBunNodeModules(ctx context.Context, home, worktreePath string) error
 	if home == "" || worktreePath == "" {
 		return nil
 	}
-	if _, err := os.Stat(worktreePath); err != nil {
+	info, err := os.Lstat(worktreePath)
+	if err != nil {
 		if errors.Is(err, fs.ErrNotExist) {
 			return nil
 		}
 		return err
 	}
+	if info.Mode()&os.ModeSymlink != 0 || !info.IsDir() {
+		return fmt.Errorf("worktree %q is not a real directory", worktreePath)
+	}
 	out, err := exec.CommandContext(ctx, "git", "-C", worktreePath, "ls-files", "-z", "--", "*package.json").Output()
 	if err != nil {
 		return fmt.Errorf("list tracked package.json files: %w", err)
 	}
-	store := BunNodeModulesStore(home, worktreePath)
 	for rel := range strings.SplitSeq(string(out), "\x00") {
 		rel = filepath.ToSlash(rel)
-		if rel == "" || (rel != "package.json" && !strings.HasSuffix(rel, "/package.json")) {
-			continue
-		}
-		pkgPath := filepath.Join(worktreePath, filepath.FromSlash(rel))
-		if info, err := os.Stat(pkgPath); err != nil || info.IsDir() {
+		if rel == "" || path.IsAbs(rel) || rel == ".." || strings.HasPrefix(rel, "../") ||
+			(rel != "package.json" && !strings.HasSuffix(rel, "/package.json")) {
 			continue
 		}
 		dirRel := path.Dir(rel)
 		if dirRel == "." {
 			dirRel = ""
+		} else if err := verifyRealDirUnder(worktreePath, dirRel); err != nil {
+			return fmt.Errorf("prepare node_modules for %s: %w", rel, err)
+		}
+		pkgPath := filepath.Join(worktreePath, filepath.FromSlash(rel))
+		if info, err := os.Lstat(pkgPath); err != nil || info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
+			continue
 		}
 		nmRel := path.Join(dirRel, "node_modules")
 		linkPath := filepath.Join(worktreePath, filepath.FromSlash(nmRel))
@@ -286,9 +424,15 @@ func PrepareBunNodeModules(ctx context.Context, home, worktreePath string) error
 		if err := exec.CommandContext(ctx, "git", "-C", worktreePath, "check-ignore", "-q", "--", nmRel+"/").Run(); err != nil {
 			continue
 		}
-		target := filepath.Join(store, filepath.FromSlash(nmRel))
-		if err := os.MkdirAll(target, 0o755); err != nil {
+		storeRel := filepath.FromSlash(path.Join(BunNodeModulesStoreDir, bunWorktreeKey(worktreePath), nmRel))
+		if err := ensureRealDirUnder(home, storeRel); err != nil {
 			return err
+		}
+		target := filepath.Join(home, storeRel)
+		if dirRel != "" {
+			if err := verifyRealDirUnder(worktreePath, dirRel); err != nil {
+				return fmt.Errorf("prepare node_modules for %s: %w", rel, err)
+			}
 		}
 		if err := os.Symlink(target, linkPath); err != nil && !errors.Is(err, fs.ErrExist) {
 			return err
@@ -324,10 +468,40 @@ func ensureGitIgnored(ctx context.Context, worktreePath, rel string) error {
 	if !filepath.IsAbs(excludePath) {
 		excludePath = filepath.Join(worktreePath, excludePath)
 	}
-	if err := os.MkdirAll(filepath.Dir(excludePath), 0o755); err != nil {
+	excludePath = filepath.Clean(excludePath)
+	commonOut, err := exec.CommandContext(ctx, "git", "-C", worktreePath, "rev-parse", "--path-format=absolute", "--git-common-dir").Output()
+	if err != nil {
+		return fmt.Errorf("find git common dir: %w", err)
+	}
+	commonDir := strings.TrimSpace(string(commonOut))
+	if !filepath.IsAbs(commonDir) {
+		commonDir = filepath.Join(worktreePath, commonDir)
+	}
+	commonDir = filepath.Clean(commonDir)
+	info, err := os.Lstat(commonDir)
+	if err != nil {
+		return fmt.Errorf("inspect git common dir %q: %w", commonDir, err)
+	}
+	if info.Mode()&os.ModeSymlink != 0 || !info.IsDir() {
+		return fmt.Errorf("git common dir %q is not a real directory", commonDir)
+	}
+	relExclude, err := filepath.Rel(commonDir, excludePath)
+	if err != nil || filepath.IsAbs(relExclude) || relExclude == ".." || strings.HasPrefix(relExclude, ".."+string(filepath.Separator)) {
+		return fmt.Errorf("git exclude path %q is outside git common dir %q", excludePath, commonDir)
+	}
+	if parent := filepath.Dir(relExclude); parent != "." && parent != "" {
+		if err := ensureRealDirUnder(commonDir, parent); err != nil {
+			return err
+		}
+	}
+	if info, err := os.Lstat(excludePath); err == nil {
+		if info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() {
+			return fmt.Errorf("git exclude path %q is not a regular file", excludePath)
+		}
+	} else if !errors.Is(err, fs.ErrNotExist) {
 		return err
 	}
-	f, err := os.OpenFile(excludePath, os.O_CREATE|os.O_RDWR, 0o644)
+	f, err := os.OpenFile(excludePath, os.O_CREATE|os.O_RDWR|syscall.O_NOFOLLOW, 0o644)
 	if err != nil {
 		return err
 	}
@@ -359,11 +533,11 @@ func ensureGitIgnored(ctx context.Context, worktreePath, rel string) error {
 // RemoveBunNodeModules deletes the store directory backing worktreePath's
 // node_modules symlinks when the worktree is removed.
 func RemoveBunNodeModules(home, worktreePath string) error {
-	store := BunNodeModulesStore(home, worktreePath)
-	if store == "" {
+	if home == "" || worktreePath == "" {
 		return nil
 	}
-	return os.RemoveAll(store)
+	storeRel := filepath.FromSlash(path.Join(BunNodeModulesStoreDir, bunWorktreeKey(worktreePath)))
+	return removeRealDirUnder(home, storeRel)
 }
 
 // ClaudeConfigDir readies home/.claude as Claude Code's config directory and

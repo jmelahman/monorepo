@@ -3,6 +3,7 @@ package git
 import (
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -436,19 +437,42 @@ func BranchMergedIntoBase(repoPath, base, branch string) (bool, error) {
 	return true, nil
 }
 
+// worktreeCleanBlocked reports whether worktreePath exists as a real
+// directory and why cleanup must be refused, failing closed on any inspection
+// error. Untracked non-ignored files count as work too.
+//
+// See REGRESSIONS.md: "Cleaning worktrees after landing".
+func worktreeCleanBlocked(worktreePath string) (bool, string) {
+	info, err := os.Lstat(worktreePath)
+	if errors.Is(err, fs.ErrNotExist) {
+		return false, ""
+	}
+	if err != nil {
+		return true, fmt.Sprintf("inspect worktree: %v", err)
+	}
+	if info.Mode()&os.ModeSymlink != 0 {
+		return true, "worktree path is a symlink"
+	}
+	if !info.IsDir() {
+		return true, "worktree path is not a directory"
+	}
+	clean, err := IsClean(worktreePath)
+	if err != nil {
+		return true, fmt.Sprintf("check worktree changes: %v", err)
+	}
+	if !clean {
+		return true, "uncommitted changes or untracked files"
+	}
+	return true, ""
+}
+
 // WorktreeRemovalBlocked returns a non-empty reason when removing worktreePath
-// and branch would lose work: uncommitted tracked changes in the worktree, or
-// commits on branch whose patch isn't in base. Untracked files don't block.
+// and branch would lose work: uncommitted changes or untracked files in the
+// worktree, or commits on branch whose patch isn't in base.
 func WorktreeRemovalBlocked(repoPath, worktreePath, branch, base string) string {
 	if worktreePath != "" {
-		if _, err := os.Stat(worktreePath); err == nil {
-			clean, err := IsCleanTracked(worktreePath)
-			if err != nil {
-				return fmt.Sprintf("check tracked changes: %v", err)
-			}
-			if !clean {
-				return "uncommitted tracked changes"
-			}
+		if _, blocked := worktreeCleanBlocked(worktreePath); blocked != "" {
+			return blocked
 		}
 	}
 	if branch != "" && base != "" {
@@ -466,21 +490,19 @@ func WorktreeRemovalBlocked(repoPath, worktreePath, branch, base string) string 
 }
 
 // WorktreePruneBlocked returns a non-empty reason when pruning worktreePath
-// for a Done ticket would lose work: uncommitted tracked changes in the
-// worktree, or commits on the branch checked out there (its HEAD) whose patch
-// isn't in base. It does not block on the session's original branch, whose
-// commits are kept on that branch unless already contained in base or HEAD.
-// When the worktree is absent it checks branch as WorktreeRemovalBlocked does.
+// for a Done ticket would lose work: uncommitted changes or untracked files
+// in the worktree, or commits on the branch checked out there (its HEAD)
+// whose patch isn't in base. It does not block on the session's original
+// branch, whose commits are kept on that branch unless already contained in
+// base or HEAD. When the worktree is absent it checks branch as
+// WorktreeRemovalBlocked does.
 func WorktreePruneBlocked(repoPath, worktreePath, branch, base string) string {
 	if worktreePath != "" {
-		if _, err := os.Stat(worktreePath); err == nil {
-			clean, err := IsCleanTracked(worktreePath)
-			if err != nil {
-				return fmt.Sprintf("check tracked changes: %v", err)
-			}
-			if !clean {
-				return "uncommitted tracked changes"
-			}
+		exists, blocked := worktreeCleanBlocked(worktreePath)
+		if blocked != "" {
+			return blocked
+		}
+		if exists {
 			head, err := WorktreeBranch(worktreePath)
 			if err != nil {
 				return fmt.Sprintf("check worktree HEAD: %v", err)

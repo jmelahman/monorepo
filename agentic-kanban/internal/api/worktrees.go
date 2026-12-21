@@ -69,9 +69,9 @@ func (h *handlers) cleanupArchivedSessionForTicket(ctx context.Context, ticketID
 }
 
 // cleanupSessionWorktree stops the session and removes its worktree and
-// branch when doing so cannot lose work. Untracked files are discarded with
-// the worktree; tracked changes and commits not patch-equivalent in base keep
-// it in place with a warning/skip reason.
+// branch when doing so cannot lose work. Uncommitted changes, untracked files
+// and commits not patch-equivalent in base keep it in place with a warning/skip
+// reason.
 //
 // See REGRESSIONS.md: "Cleaning worktrees after landing".
 func (h *handlers) cleanupSessionWorktree(ctx context.Context, sess *db.Session, b *db.Board, base string) worktreeCleanupOutcome {
@@ -152,8 +152,22 @@ func (h *handlers) removeSessionWorktree(ctx context.Context, sess *db.Session, 
 	var out worktreeCleanupOutcome
 	pathExists := false
 	if sess.WorktreePath != "" {
-		if _, err := os.Stat(sess.WorktreePath); err == nil {
+		info, err := os.Lstat(sess.WorktreePath)
+		switch {
+		case err == nil:
+			if info.Mode()&os.ModeSymlink != 0 {
+				out.SkippedReason = "worktree path is a symlink"
+				return out
+			}
+			if !info.IsDir() {
+				out.SkippedReason = "worktree path is not a directory"
+				return out
+			}
 			pathExists = true
+		case errors.Is(err, fs.ErrNotExist):
+		default:
+			out.SkippedReason = fmt.Sprintf("inspect worktree: %v", err)
+			return out
 		}
 	}
 	existingBranches := make([]string, 0, len(branches))
@@ -276,28 +290,31 @@ func idleThreshold(days int) time.Duration {
 
 // pruneSessionSelection decides whether a ticket's worktree is eligible for
 // prune/report consideration. Done and archived tickets are eligible without
-// an age flag; other tickets become eligible only with idle_days > 0 and no
-// recent activity. Merge safety is checked separately before any removal.
-func pruneSessionSelection(t *db.Ticket, sess *db.Session, doneColID int64, idleDays int, now, lastActivity time.Time) (bool, string) {
+// an age flag; other tickets become eligible only with idle_days > 0, a
+// known last activity, and no recent activity. Merge and worktree cleanliness
+// safety are checked separately before any removal.
+func pruneSessionSelection(t *db.Ticket, sess *db.Session, doneColID int64, idleDays int, now, lastActivity time.Time, activityErr error) (bool, string) {
 	if doneColID != 0 && t.ColumnID == doneColID {
 		return true, fmt.Sprintf("ticket #%d (%s) is in Done", t.ID, t.Slug)
 	}
 	if t.ArchivedAt != nil {
 		return true, fmt.Sprintf("ticket #%d (%s) is archived", t.ID, t.Slug)
 	}
-	if idleDays > 0 && !isActiveSessionStatus(sess.Status) && !lastActivity.IsZero() {
-		if now.Sub(lastActivity) >= idleThreshold(idleDays) {
+	if idleDays > 0 && !isActiveSessionStatus(sess.Status) {
+		if activityErr != nil {
+			return false, fmt.Sprintf("ticket #%d (%s): cannot determine worktree activity: %v", t.ID, t.Slug, activityErr)
+		}
+		if !lastActivity.IsZero() && now.Sub(lastActivity) >= idleThreshold(idleDays) {
 			return true, fmt.Sprintf("worktree idle since %s (%d+ days)", lastActivity.UTC().Format(time.RFC3339), idleDays)
 		}
 	}
 	return false, fmt.Sprintf("ticket #%d (%s) is not in Done", t.ID, t.Slug)
 }
 
-// sessionActivityTime returns the later of the session's start/stop times
-// when present, falling back to the worktree directory's mtime for rows that
-// never recorded a lifecycle timestamp. Used as the idle clock.
-func sessionActivityTime(sess *db.Session, pathMod time.Time) time.Time {
-	var latest time.Time
+// sessionActivityTime returns the newest of the session's recorded lifecycle
+// timestamps and the worktree's newest file activity. Used as the idle clock.
+func sessionActivityTime(sess *db.Session, worktreeActivity time.Time) time.Time {
+	latest := worktreeActivity
 	for _, ts := range []*int64{sess.StartedAt, sess.StoppedAt} {
 		if ts != nil && *ts > 0 {
 			if t := time.Unix(*ts, 0); t.After(latest) {
@@ -305,10 +322,49 @@ func sessionActivityTime(sess *db.Session, pathMod time.Time) time.Time {
 			}
 		}
 	}
-	if !latest.IsZero() {
-		return latest
+	return latest
+}
+
+// newestWorktreeActivity returns the newest mtime among path and everything
+// below it, without following symlinks. A missing path has no activity; any
+// inspection error is returned so callers fail safe.
+//
+// See REGRESSIONS.md: "Cleaning worktrees after landing".
+func newestWorktreeActivity(path string) (time.Time, error) {
+	if path == "" {
+		return time.Time{}, nil
 	}
-	return pathMod
+	info, err := os.Lstat(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return time.Time{}, nil
+	}
+	if err != nil {
+		return time.Time{}, err
+	}
+	if info.Mode()&os.ModeSymlink != 0 {
+		return time.Time{}, fmt.Errorf("worktree path %q is a symlink", path)
+	}
+	if !info.IsDir() {
+		return time.Time{}, fmt.Errorf("worktree path %q is not a directory", path)
+	}
+	latest := info.ModTime()
+	err = filepath.WalkDir(path, func(_ string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		info, err := d.Info()
+		if err != nil {
+			return err
+		}
+		if info.ModTime().After(latest) {
+			latest = info.ModTime()
+		}
+		return nil
+	})
+	if err != nil {
+		return time.Time{}, err
+	}
+	return latest, nil
 }
 
 type worktreePruneEntry struct {
@@ -490,13 +546,12 @@ func (h *handlers) pruneSessionWorktree(ctx context.Context, b *db.Board, base s
 	path := sess.WorktreePath
 	size := pathSize(path)
 	kind := "session"
-	var pathMod time.Time
+	var pathActivity time.Time
+	var activityErr error
 	if path != "" {
-		if fi, statErr := os.Stat(path); statErr == nil {
-			pathMod = fi.ModTime()
-		}
+		pathActivity, activityErr = newestWorktreeActivity(path)
 	}
-	selected, selectionReason := pruneSessionSelection(t, sess, doneColID, idleDays, time.Now(), sessionActivityTime(sess, pathMod))
+	selected, selectionReason := pruneSessionSelection(t, sess, doneColID, idleDays, time.Now(), sessionActivityTime(sess, pathActivity), activityErr)
 	if !selected {
 		if path == "" {
 			return
@@ -592,8 +647,8 @@ func (h *handlers) pruneOrphanDirs(ctx context.Context, b *db.Board, base string
 	}
 	for _, de := range dirents {
 		p := filepath.Join(root, de.Name())
-		fi, err := os.Stat(p)
-		if err != nil || !fi.IsDir() {
+		fi, err := os.Lstat(p)
+		if err != nil || fi.Mode()&os.ModeSymlink != 0 || !fi.IsDir() {
 			continue
 		}
 		h.pruneOrphanPath(ctx, b, base, doneColID, dryRun, p, fi.ModTime(), referenced, protected, seen, res)
@@ -620,8 +675,18 @@ func (h *handlers) pruneOrphanPath(ctx context.Context, b *db.Board, base string
 			res.Warnings = append(res.Warnings, fmt.Sprintf("kept %s: %s", p, reason))
 		}
 	}
+	if latest, err := newestWorktreeActivity(p); err != nil {
+		keep("kept: cannot inspect worktree activity: "+err.Error(), true)
+		return
+	} else if latest.After(modTime) {
+		modTime = latest
+	}
 	recent := time.Since(modTime) < orphanPruneGrace
-	if _, err := os.Stat(filepath.Join(p, ".git")); err == nil {
+	if info, err := os.Lstat(filepath.Join(p, ".git")); err == nil {
+		if info.IsDir() || info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() {
+			keep("not a worktree of "+b.RepoPath, false)
+			return
+		}
 		if !git.IsRegisteredWorktree(b.RepoPath, p) {
 			keep("not a worktree of "+b.RepoPath, false)
 			return

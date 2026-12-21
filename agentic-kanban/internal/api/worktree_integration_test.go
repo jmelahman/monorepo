@@ -94,8 +94,8 @@ func TestLandDoneBlocksRemovalOnDirtyTrackedChanges(t *testing.T) {
 	if res.RemovedWorktree != "" {
 		t.Fatalf("removed_worktree = %q, want none", res.RemovedWorktree)
 	}
-	if len(res.Warnings) == 0 || !strings.Contains(strings.Join(res.Warnings, " "), "tracked changes") {
-		t.Fatalf("warnings = %v, want tracked changes warning", res.Warnings)
+	if len(res.Warnings) == 0 || !strings.Contains(strings.Join(res.Warnings, " "), "uncommitted changes or untracked files") {
+		t.Fatalf("warnings = %v, want uncommitted/untracked warning", res.Warnings)
 	}
 	if _, err := os.Stat(f.wt()); err != nil {
 		t.Fatalf("dirty worktree should be kept: %v", err)
@@ -145,9 +145,10 @@ func TestLandDoneBlocksRemovalOnUnmergedCommit(t *testing.T) {
 	}
 }
 
-func TestLandDoneIgnoresUntrackedFilesAndRemovesWorktree(t *testing.T) {
-	f := newLandFixture(t, "Untracked Ignored")
-	commitFile(t, f.wt(), "feature.txt", "feature\n", "feat(kanban): untracked ignored")
+func TestLandDoneKeepsUntrackedFiles(t *testing.T) {
+	f := newLandFixture(t, "Untracked Kept")
+	commitFile(t, f.wt(), "feature.txt", "feature\n", "feat(kanban): untracked kept")
+	branch := f.sess.BranchName
 	if err := os.MkdirAll(filepath.Join(f.wt(), ".shots"), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -158,11 +159,24 @@ func TestLandDoneIgnoresUntrackedFilesAndRemovesWorktree(t *testing.T) {
 	})
 	assertStatus(t, resp, http.StatusOK)
 	res := decodeJSON[client.LandResult](t, resp)
-	if res.RemovedWorktree != f.wt() {
-		t.Fatalf("removed_worktree = %q, want %q (warnings=%v)", res.RemovedWorktree, f.wt(), res.Warnings)
+	if res.RemovedWorktree != "" {
+		t.Fatalf("removed_worktree = %q, want none for untracked files (warnings=%v)", res.RemovedWorktree, res.Warnings)
 	}
-	if _, err := os.Stat(f.wt()); !os.IsNotExist(err) {
-		t.Fatalf("worktree with only untracked files should be removed (err=%v)", err)
+	if len(res.Warnings) == 0 || !strings.Contains(strings.Join(res.Warnings, " "), "untracked files") {
+		t.Fatalf("warnings = %v, want untracked warning", res.Warnings)
+	}
+	if _, err := os.Stat(f.wt()); err != nil {
+		t.Fatalf("worktree with untracked files should be kept: %v", err)
+	}
+	if !branchExists(t, f.repo(), branch) {
+		t.Fatalf("branch %s should be kept with untracked worktree", branch)
+	}
+	sess, err := f.e.store.GetSession(context.Background(), f.sess.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sess.WorktreeCleanedAt != nil {
+		t.Fatalf("session with untracked worktree was marked cleaned up")
 	}
 }
 
@@ -180,6 +194,11 @@ func newPruneFixture(t *testing.T, title string, done bool, merge bool) *pruneFi
 	t.Helper()
 	redirectUserConfig(t)
 	e := newEnv(t)
+	// Sessions write hook files into every worktree; ignore them as a real
+	// repository does so they are not untracked work that cleanup preserves.
+	writeFile(t, e.repoPath, ".gitignore", ".claude/settings.local.json\n.agents/hooks.json\n")
+	mustGit(t, e.repoPath, "add", "--", ".gitignore")
+	mustGit(t, e.repoPath, "commit", "-q", "-m", "ignore agent hooks")
 	b := &db.Board{
 		Name:         "Prune " + title,
 		Slug:         "prune",
@@ -386,8 +405,24 @@ func TestWorktreePruneSafetyBlocksDirtyTrackedAndUnmerged(t *testing.T) {
 			t.Fatalf("branch of dirty worktree was deleted")
 		}
 		entry := findPruneEntry(res, p.wt)
-		if entry == nil || entry.Action != "keep" || !strings.Contains(entry.Reason, "tracked changes") {
-			t.Fatalf("entry = %+v, want keep with tracked changes reason", entry)
+		if entry == nil || entry.Action != "keep" || !strings.Contains(entry.Reason, "uncommitted changes or untracked files") {
+			t.Fatalf("entry = %+v, want keep with uncommitted changes reason", entry)
+		}
+	})
+
+	t.Run("untracked files", func(t *testing.T) {
+		p := newPruneFixture(t, "Untracked Prune", true, true)
+		writeFile(t, p.wt, "untracked.txt", "scratch\n")
+		res := p.postPrune(t, false)
+		if _, err := os.Stat(p.wt); err != nil {
+			t.Fatalf("worktree with untracked files was removed: %v", err)
+		}
+		if !branchExists(t, p.e.repoPath, p.branch) {
+			t.Fatalf("branch of worktree with untracked files was deleted")
+		}
+		entry := findPruneEntry(res, p.wt)
+		if entry == nil || entry.Action != "keep" || !strings.Contains(entry.Reason, "untracked files") {
+			t.Fatalf("entry = %+v, want keep with untracked files reason", entry)
 		}
 	})
 
@@ -412,6 +447,19 @@ func agePath(t *testing.T, path string) {
 	old := time.Now().Add(-time.Hour)
 	if err := os.Chtimes(path, old, old); err != nil {
 		t.Fatalf("backdate %s: %v", path, err)
+	}
+}
+
+func ageTree(t *testing.T, root string, when time.Time) {
+	t.Helper()
+	err := filepath.WalkDir(root, func(path string, _ os.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		return os.Chtimes(path, when, when)
+	})
+	if err != nil {
+		t.Fatalf("backdate tree %s: %v", root, err)
 	}
 }
 
@@ -442,7 +490,7 @@ func TestWorktreePruneRemovesOrphanDirsAndWorktrees(t *testing.T) {
 	// Old registered worktree of this repo with no session: removed.
 	orphanWT := filepath.Join(b.WorktreeRoot, "orphan-worktree")
 	mustGit(t, e.repoPath, "worktree", "add", "-q", "-b", "orphan-branch", orphanWT, "main")
-	agePath(t, orphanWT)
+	ageTree(t, orphanWT, time.Now().Add(-time.Hour))
 
 	// Fresh empty dir (session may be starting): kept.
 	fresh := filepath.Join(b.WorktreeRoot, "fresh-dir")
@@ -538,6 +586,19 @@ func TestArchiveTicketRemovesMergedWorktree(t *testing.T) {
 	}
 }
 
+func TestArchiveTicketKeepsUntrackedFiles(t *testing.T) {
+	p := newPruneFixture(t, "Archive Untracked", false, true)
+	writeFile(t, p.wt, "scratch.txt", "keep me\n")
+	resp := p.e.post(fmt.Sprintf("/api/tickets/%d/archive", p.ticket.ID), nil)
+	assertStatus(t, resp, http.StatusNoContent)
+	if _, err := os.Stat(p.wt); err != nil {
+		t.Fatalf("archived worktree with untracked files was removed: %v", err)
+	}
+	if !branchExists(t, p.e.repoPath, p.branch) {
+		t.Fatalf("archived branch with untracked files was deleted")
+	}
+}
+
 func TestArchiveTicketKeepsUnmergedCommits(t *testing.T) {
 	p := newPruneFixture(t, "Archive Unmerged", false, false)
 	resp := p.e.post(fmt.Sprintf("/api/tickets/%d/archive", p.ticket.ID), nil)
@@ -559,7 +620,9 @@ func TestArchiveTicketKeepsUnmergedCommits(t *testing.T) {
 
 func TestWorktreeReportAndPruneIdleDays(t *testing.T) {
 	p := newPruneFixture(t, "Idle Worktree", false, true)
-	old := time.Now().Add(-40 * 24 * time.Hour).Unix()
+	oldTime := time.Now().Add(-40 * 24 * time.Hour)
+	ageTree(t, p.wt, oldTime)
+	old := oldTime.Unix()
 	if err := p.e.store.UpdateSessionLifecycle(context.Background(), p.sess.ID, db.SessionStatusStopped, nil, &old, &old, nil); err != nil {
 		t.Fatal(err)
 	}
@@ -633,7 +696,9 @@ func TestWorktreeIdleDaysRejectsInvalidAndOverflowingValues(t *testing.T) {
 
 func TestWorktreeIdlePruneKeepsUnmergedCommits(t *testing.T) {
 	p := newPruneFixture(t, "Idle Unmerged", false, false)
-	old := time.Now().Add(-40 * 24 * time.Hour).Unix()
+	oldTime := time.Now().Add(-40 * 24 * time.Hour)
+	ageTree(t, p.wt, oldTime)
+	old := oldTime.Unix()
 	if err := p.e.store.UpdateSessionLifecycle(context.Background(), p.sess.ID, db.SessionStatusStopped, nil, &old, &old, nil); err != nil {
 		t.Fatal(err)
 	}
@@ -649,6 +714,57 @@ func TestWorktreeIdlePruneKeepsUnmergedCommits(t *testing.T) {
 	entry := findPruneEntry(res, p.wt)
 	if entry == nil || entry.Action != "keep" || !strings.Contains(entry.Reason, "commits not in main") {
 		t.Fatalf("idle unmerged entry = %+v, want keep with unmerged reason", entry)
+	}
+}
+
+func TestWorktreeIdlePruneConsidersNewerFileActivity(t *testing.T) {
+	p := newPruneFixture(t, "Idle Newer File", false, true)
+	oldTime := time.Now().Add(-40 * 24 * time.Hour)
+	ageTree(t, p.wt, oldTime)
+	old := oldTime.Unix()
+	if err := p.e.store.UpdateSessionLifecycle(context.Background(), p.sess.ID, db.SessionStatusStopped, nil, &old, &old, nil); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now()
+	if err := os.Chtimes(filepath.Join(p.wt, "work.txt"), now, now); err != nil {
+		t.Fatal(err)
+	}
+	resp := p.e.sendAs(http.MethodPost, "/api/worktrees/prune", map[string]any{"board": p.board.ID, "idle_days": 30}, map[string]string{api.ActorHeader: director.Actor})
+	assertStatus(t, resp, http.StatusOK)
+	res := decodeJSON[client.WorktreePruneResult](t, resp)
+	if _, err := os.Stat(p.wt); err != nil {
+		t.Fatalf("worktree with newer file activity was removed: %v", err)
+	}
+	entry := findPruneEntry(res, p.wt)
+	if entry == nil || entry.Action != "keep" || entry.Removed {
+		t.Fatalf("entry = %+v, want keep for recently modified file", entry)
+	}
+	if !branchExists(t, p.e.repoPath, p.branch) {
+		t.Fatalf("branch with newer file activity was deleted")
+	}
+}
+
+func TestWorktreeIdlePruneKeepsUntrackedFiles(t *testing.T) {
+	p := newPruneFixture(t, "Idle Untracked", false, true)
+	writeFile(t, p.wt, "scratch.txt", "keep me\n")
+	oldTime := time.Now().Add(-40 * 24 * time.Hour)
+	ageTree(t, p.wt, oldTime)
+	old := oldTime.Unix()
+	if err := p.e.store.UpdateSessionLifecycle(context.Background(), p.sess.ID, db.SessionStatusStopped, nil, &old, &old, nil); err != nil {
+		t.Fatal(err)
+	}
+	resp := p.e.sendAs(http.MethodPost, "/api/worktrees/prune", map[string]any{"board": p.board.ID, "idle_days": 30}, map[string]string{api.ActorHeader: director.Actor})
+	assertStatus(t, resp, http.StatusOK)
+	res := decodeJSON[client.WorktreePruneResult](t, resp)
+	if _, err := os.Stat(p.wt); err != nil {
+		t.Fatalf("idle worktree with untracked files was removed: %v", err)
+	}
+	entry := findPruneEntry(res, p.wt)
+	if entry == nil || entry.Action != "keep" || !strings.Contains(entry.Reason, "untracked files") {
+		t.Fatalf("entry = %+v, want keep with untracked reason", entry)
+	}
+	if !branchExists(t, p.e.repoPath, p.branch) {
+		t.Fatalf("branch of idle worktree with untracked files was deleted")
 	}
 }
 

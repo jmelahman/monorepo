@@ -470,3 +470,242 @@ func TestRestrictedBindsOverlappingHomeFailClosed(t *testing.T) {
 		t.Fatalf("Spec.Validate rejected descendant bind %q: %v", descendant, err)
 	}
 }
+
+func writeTestFile(t *testing.T, path, content string) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func testGit(t *testing.T, dir string, args ...string) {
+	t.Helper()
+	cmd := exec.Command("git", append([]string{"-C", dir}, args...)...)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("git %v: %v: %s", args, err, out)
+	}
+}
+
+func newBunCacheRepo(t *testing.T, files map[string]string) string {
+	t.Helper()
+	dir := t.TempDir()
+	testGit(t, dir, "init", "-q")
+	testGit(t, dir, "config", "user.email", "test@example.com")
+	testGit(t, dir, "config", "user.name", "Test")
+	for rel, content := range files {
+		writeTestFile(t, filepath.Join(dir, filepath.FromSlash(rel)), content)
+	}
+	testGit(t, dir, "add", "-A")
+	testGit(t, dir, "commit", "-qm", "init")
+	return dir
+}
+
+func TestEnsureSharedCachesRejectsPlantedSymlinks(t *testing.T) {
+	tests := []struct {
+		name  string
+		plant func(t *testing.T, home, outside string)
+	}{
+		{
+			name: "cache/kanban",
+			plant: func(t *testing.T, home, outside string) {
+				if err := os.MkdirAll(filepath.Join(home, ".cache"), 0o755); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Symlink(outside, filepath.Join(home, ".cache", "kanban")); err != nil {
+					t.Fatal(err)
+				}
+			},
+		},
+		{
+			name: "cargo-home",
+			plant: func(t *testing.T, home, outside string) {
+				if err := os.MkdirAll(filepath.Join(home, ".cache", "kanban"), 0o755); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Symlink(outside, filepath.Join(home, ".cache", "kanban", "cargo-home")); err != nil {
+					t.Fatal(err)
+				}
+			},
+		},
+		{
+			name: "bun install",
+			plant: func(t *testing.T, home, outside string) {
+				if err := os.MkdirAll(filepath.Join(home, ".bun"), 0o755); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Symlink(outside, filepath.Join(home, ".bun", "install")); err != nil {
+					t.Fatal(err)
+				}
+			},
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			home := t.TempDir()
+			outside := t.TempDir()
+			tc.plant(t, home, outside)
+			if err := EnsureSharedCaches(home); err == nil {
+				t.Fatal("EnsureSharedCaches followed a planted symlink")
+			}
+			entries, err := os.ReadDir(outside)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(entries) != 0 {
+				t.Fatalf("EnsureSharedCaches wrote through planted symlink: %v", entries)
+			}
+		})
+	}
+}
+
+func TestPrepareBunNodeModulesRejectsPlantedSymlinks(t *testing.T) {
+	baseFiles := map[string]string{
+		".gitignore":   "node_modules/\n",
+		"package.json": "{}\n",
+	}
+	t.Run("store parent", func(t *testing.T) {
+		home, outside := t.TempDir(), t.TempDir()
+		repo := newBunCacheRepo(t, baseFiles)
+		if err := os.MkdirAll(filepath.Join(home, ".bun", "install"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(outside, filepath.Join(home, ".bun", "install", "kanban-node-modules")); err != nil {
+			t.Fatal(err)
+		}
+		if err := PrepareBunNodeModules(context.Background(), home, repo); err == nil {
+			t.Fatal("PrepareBunNodeModules followed symlinked store parent")
+		}
+		entries, _ := os.ReadDir(outside)
+		if len(entries) != 0 {
+			t.Fatalf("PrepareBunNodeModules wrote through store parent symlink: %v", entries)
+		}
+	})
+	t.Run("store hash", func(t *testing.T) {
+		home, outside := t.TempDir(), t.TempDir()
+		repo := newBunCacheRepo(t, baseFiles)
+		storeParent := filepath.Join(home, ".bun", "install", "kanban-node-modules")
+		if err := os.MkdirAll(storeParent, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(outside, filepath.Join(storeParent, bunWorktreeKey(repo))); err != nil {
+			t.Fatal(err)
+		}
+		if err := PrepareBunNodeModules(context.Background(), home, repo); err == nil {
+			t.Fatal("PrepareBunNodeModules followed symlinked store hash")
+		}
+		entries, _ := os.ReadDir(outside)
+		if len(entries) != 0 {
+			t.Fatalf("PrepareBunNodeModules wrote through store hash symlink: %v", entries)
+		}
+	})
+	t.Run("worktree package parent", func(t *testing.T) {
+		home, outside := t.TempDir(), t.TempDir()
+		repo := newBunCacheRepo(t, map[string]string{
+			".gitignore":       "node_modules/\n",
+			"web/package.json": "{}\n",
+		})
+		writeTestFile(t, filepath.Join(outside, "package.json"), "{}\n")
+		if err := os.RemoveAll(filepath.Join(repo, "web")); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(outside, filepath.Join(repo, "web")); err != nil {
+			t.Fatal(err)
+		}
+		if err := PrepareBunNodeModules(context.Background(), home, repo); err == nil {
+			t.Fatal("PrepareBunNodeModules followed symlinked package dir")
+		}
+		if _, err := os.Lstat(filepath.Join(outside, "node_modules")); !os.IsNotExist(err) {
+			t.Fatalf("PrepareBunNodeModules created node_modules through package dir symlink: %v", err)
+		}
+	})
+	t.Run("git exclude parent", func(t *testing.T) {
+		home, outside := t.TempDir(), t.TempDir()
+		repo := newBunCacheRepo(t, baseFiles)
+		if err := os.RemoveAll(filepath.Join(repo, ".git", "info")); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(outside, filepath.Join(repo, ".git", "info")); err != nil {
+			t.Fatal(err)
+		}
+		if err := PrepareBunNodeModules(context.Background(), home, repo); err == nil {
+			t.Fatal("PrepareBunNodeModules wrote through symlinked .git/info")
+		}
+		entries, _ := os.ReadDir(outside)
+		if len(entries) != 0 {
+			t.Fatalf("PrepareBunNodeModules wrote through .git/info symlink: %v", entries)
+		}
+	})
+	t.Run("git exclude file", func(t *testing.T) {
+		home, outside := t.TempDir(), t.TempDir()
+		repo := newBunCacheRepo(t, baseFiles)
+		excludeDir := filepath.Join(repo, ".git", "info")
+		if err := os.RemoveAll(excludeDir); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.MkdirAll(excludeDir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		sentinel := filepath.Join(outside, "exclude")
+		writeTestFile(t, sentinel, "keep\n")
+		if err := os.Symlink(sentinel, filepath.Join(excludeDir, "exclude")); err != nil {
+			t.Fatal(err)
+		}
+		if err := PrepareBunNodeModules(context.Background(), home, repo); err == nil {
+			t.Fatal("PrepareBunNodeModules followed symlinked .git/info/exclude")
+		}
+		got, err := os.ReadFile(sentinel)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if string(got) != "keep\n" {
+			t.Fatalf("PrepareBunNodeModules modified symlinked exclude target: %q", got)
+		}
+	})
+}
+
+func TestRemoveBunNodeModulesRejectsPlantedSymlinks(t *testing.T) {
+	wt := "/tmp/planted-worktree"
+	key := bunWorktreeKey(wt)
+	t.Run("store parent", func(t *testing.T) {
+		home, outside := t.TempDir(), t.TempDir()
+		writeTestFile(t, filepath.Join(outside, key, "keep.txt"), "keep\n")
+		if err := os.MkdirAll(filepath.Join(home, ".bun", "install"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(outside, filepath.Join(home, ".bun", "install", "kanban-node-modules")); err != nil {
+			t.Fatal(err)
+		}
+		if err := RemoveBunNodeModules(home, wt); err == nil {
+			t.Fatal("RemoveBunNodeModules followed symlinked store parent")
+		}
+		if _, err := os.Stat(filepath.Join(outside, key, "keep.txt")); err != nil {
+			t.Fatalf("RemoveBunNodeModules deleted through store parent symlink: %v", err)
+		}
+	})
+	t.Run("store hash", func(t *testing.T) {
+		home, outside := t.TempDir(), t.TempDir()
+		keep := filepath.Join(outside, "keep.txt")
+		writeTestFile(t, keep, "keep\n")
+		storeParent := filepath.Join(home, ".bun", "install", "kanban-node-modules")
+		if err := os.MkdirAll(storeParent, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(outside, filepath.Join(storeParent, key)); err != nil {
+			t.Fatal(err)
+		}
+		if err := RemoveBunNodeModules(home, wt); err == nil {
+			t.Fatal("RemoveBunNodeModules followed symlinked store hash")
+		}
+		if _, err := os.Stat(keep); err != nil {
+			t.Fatalf("RemoveBunNodeModules deleted through store hash symlink: %v", err)
+		}
+	})
+	t.Run("missing store", func(t *testing.T) {
+		if err := RemoveBunNodeModules(t.TempDir(), wt); err != nil {
+			t.Fatalf("RemoveBunNodeModules(missing) = %v, want nil", err)
+		}
+	})
+}

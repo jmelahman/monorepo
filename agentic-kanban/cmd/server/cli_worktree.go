@@ -40,9 +40,10 @@ func worktreeCmd() *cobra.Command {
 		Long: `Remove worktrees and branches for sessions whose ticket is in Done or
 archived, plus worktrees idle for more than --idle-days days, when their branch
 is fully merged (patch-equivalent in the base branch), plus orphan directories
-under the boards' worktree roots. Worktrees with uncommitted tracked changes or
-unmerged commits are kept with a warning; untracked files don't block removal.
-Tickets not in Done or archived are only considered with --idle-days.
+under the boards' worktree roots. Worktrees with uncommitted changes, untracked
+files or unmerged commits are kept with a warning. Tickets not in Done or
+archived are only considered with --idle-days; idle is measured from the newest
+of the session timestamps and any file mtime in the worktree.
 
 Only the board director or user may prune. Without --board, every board is
 pruned. With --dry-run nothing is removed: each path is listed with its size

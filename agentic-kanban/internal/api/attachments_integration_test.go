@@ -315,7 +315,15 @@ func TestLandDoneKeepsAttachmentsFromTheWorktree(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Attached the old way: straight at the worktree, untracked.
+	// Attached the old way: straight at the worktree, untracked but ignored so
+	// cleanup can still remove the worktree and rescue the attachment.
+	exclude := filepath.Join(f.repo(), ".git", "info", "exclude")
+	if err := os.MkdirAll(filepath.Dir(exclude), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(exclude, []byte(".shots/\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
 	shot := filepath.Join(f.wt(), ".shots", "after.png")
 	writePNG(t, shot)
 	if _, err := fs.Attach(tk.Slug, board.Attachment{Path: shot, Caption: "after"}, "worker"); err != nil {
@@ -356,6 +364,13 @@ func TestWorktreePruneKeepsAttachments(t *testing.T) {
 	fs := filesBoard(t, p.e.repoPath, "Orphan Stills")
 	tk, err := fs.Create(board.Ticket{Title: "Orphan stills", Column: "Doing"}, "director")
 	if err != nil {
+		t.Fatal(err)
+	}
+	exclude := filepath.Join(p.e.repoPath, ".git", "info", "exclude")
+	if err := os.MkdirAll(filepath.Dir(exclude), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(exclude, []byte("shot.png\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	shot := filepath.Join(p.wt, "shot.png")
