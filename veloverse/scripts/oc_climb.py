@@ -188,7 +188,7 @@ LOOK_GREYS = {
     "Sand mix": 0.25,
     "Desert": 0.2,
 }
-ROUGHNESS = {"Snow": 0.55}
+ROUGHNESS = {}
 # Every other layer is at least this rough: prevents glossy specular glare on bare soil/verge gaps.
 ROUGH_FLOOR = 0.88
 # Steep ground on these layers is shaded toward darker, browner soil ("<layer> steep" parameter):
@@ -203,9 +203,13 @@ STEEP = {
 # each band strays from 1), as bedded rock is, the bands wandering a metre or two up and down: a
 # cut through one even grey reads as plaster in the sun (gap 7).
 STRATA = {}
-# Snow keeps wet sand's relief but not its colour: shaded from the first colour in its hollows to
-# the second on its crests.
+# Snow keeps its scan's relief, normal and albedo: its colour is multiplied by a blue low to
+# white high shade of its height map, so drifts keep their granular relief and dirty melt
+# flecks (FLAT replaces the tint when no scan colour is wanted, as on the base Snow layer).
 FLAT = {"Snow": ((0.62, 0.68, 0.78), (0.86, 0.89, 0.93))}
+# Ground tiles (cm) for a scan whose asset.json reports no scan area (prop scans used as ground
+# layers, e.g. the World's snow cover), keyed by slug: _tile_cm falls back to 2 m otherwise.
+TILE_CM = {"snow_pile_xgxhcjxqx": 520.0}
 # How far a "patches" mix's edge follows the two surfaces' heights ("<layer> mix edge"), 1 by
 # default: 0 is the noise's own soft fade. Red Sands' dry mud patches traced the mud scan's height
 # map, which tiles, so from the road every patch had a chequered edge (15 Nov, out/qa/wf_70000).
@@ -455,6 +459,8 @@ def tint_names():
 
 def _tile_cm(biome, slug):
     """A surface's tile from its scan's size, e.g. "2x2" metres; 2 m when it doesn't say."""
+    if slug in TILE_CM:
+        return TILE_CM[slug]
     with open(f"{PREP}/{biome}/{slug}/asset.json") as f:
         found = re.findall(r"[\d.]+", str(json.load(f).get("scan_area") or ""))
     return float(found[0]) * 100 if found else 200.0
@@ -626,7 +632,7 @@ class Ground:
         if name in FLAT:
             low, high = FLAT[name]
             shade = g.lerp(g.const(low), g.const(high), base["height"])
-            base["colour"] = g.mul(shade, g.param(f"{name} tint", tint))
+            base["colour"] = g.mul(base["colour"], shade)
         if name in ROUGHNESS:
             base["rough"] = g.const(ROUGHNESS[name])
         else:

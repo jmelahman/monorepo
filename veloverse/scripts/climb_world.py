@@ -1016,6 +1016,12 @@ ROAD_EDGE_REACH, ROAD_EDGE_SHARE = 0.2, 0.45
 # 30 Nov). The sw06 tint (0.55, 0.52, 0.48) read sandy orange: greyer, untested yet.
 SHOULDER_WIDTH, SHOULDER_SHARE = 0.38, 1.0
 SHOULDER_GRAVEL = (0.20, 0.17, 0.14)
+# Where the ground is snow (Frostholm), the shoulder is broken snow and dirty melt instead of a
+# ruled gravel strip: snow drifts over it in patches from the snowfield, using the ground Snow
+# layer's scan, tile (oc_climb.TILE_CM) and height shade (biomes world FLAT) so it meets the snow.
+SNOW_SHOULDER_TILE = 520.0
+SNOW_SHOULDER_LOW, SNOW_SHOULDER_HIGH = (0.70, 0.77, 0.89), (0.98, 1.0, 1.04)
+SNOW_SHOULDER_SCAN = ("mountain", "snow_pile_xgxhcjxqx")
 LEAF_THRESHOLD = 0.88  # leaf noise above this is a leaf; 0.8 scattered litter along every edge
 # Edge lines fade out with wear from about this minus 0.25: 0.55 kept them off every rural road.
 EDGE_LINE_WEAR = 1.05
@@ -1185,9 +1191,44 @@ def road_material():
     )
     # Where the world's ground RVT covers it ("ground blend" 1), the last few cm fade into the
     # ground's own colour, so rural tarmac doesn't end on a hard line against sand or turf.
+    ground = _rvt_colour(g)
     width = g.mul(g.param("shoulder width", SHOULDER_WIDTH), -1.0)
     rim = g.saturate(g.mul(g.add(g.add(inside, width), g.add(g.mul(ragged, 0.3), 0.12)), 8.0))
-    colour = g.lerp(colour, _rvt_colour(g), g.mul(g.mul(rim, g.param("ground blend", 0.0)), wear))
+    colour = g.lerp(colour, ground, g.mul(g.mul(rim, g.param("ground blend", 0.0)), wear))
+    # On snow ground (cool and bright: its blue channel leads red, unlike the warm desert and
+    # coastal sands, and the dark melt patches), break the ruled shoulder ribbon: snow drifts
+    # over the bank in patches a few metres apart, ragged and with melt flecks at the edge,
+    # leaving exposed gravel between them instead of a continuous curb. Only past the tarmac
+    # edge (inside > 0), so the edge line and tarmac stay untouched.
+    gluma = g.op(unreal.MaterialExpressionDotProduct, ground, g.const((0.3, 0.59, 0.11)))
+    cool = g.add(g.mask(ground, "b"), g.mul(g.mask(ground, "r"), -1.0))
+    snow_ground = g.saturate(
+        g.mul(
+            g.mul(g.add(cool, g.mul(g.param("snow blue", 0.03), -1.0)), 30.0),
+            g.saturate(g.mul(g.add(gluma, -0.36), 8.0)),
+        )
+    )
+    snow_patch = g.world_noise(0.0032, 0.0, 1.0, 3)
+    snow_fine = g.world_noise(0.028, -0.5, 0.5, 2)
+    snow_break = g.saturate(
+        g.mul(
+            g.add(
+                g.add(snow_patch, g.mul(snow_fine, 0.22)),
+                g.mul(g.param("snow cover", 0.42), -1.0),
+            ),
+            g.param("snow break", 4.0),
+        )
+    )
+    outside = g.saturate(g.mul(inside, 40.0))
+    cover = g.mul(g.mul(g.mul(snow_break, snow_ground), wear), outside)
+    sb, ss = SNOW_SHOULDER_SCAN
+    sd, sn, sm = (island.ms_texture(sb, ss, k) for k in ("D", "N", "M"))
+    suv = g.world_uv(SNOW_SHOULDER_TILE)
+    snow_col = g.mask(g.sample(sd, suv), "rgb")
+    snow_h = g.mask(g.sample(sm, suv, "masks"), "b")
+    shade = g.lerp(g.const(SNOW_SHOULDER_LOW), g.const(SNOW_SHOULDER_HIGH), snow_h)
+    colour = g.lerp(colour, g.mul(snow_col, shade), cover)
+    normal = g.lerp(normal, g.mask(g.sample(sn, suv, "normal"), "rgb"), cover)
     leaf_noise = g.world_noise(0.07, 0.0, 1.0, 2)
     leaves = g.saturate(
         g.mul(g.add(leaf_noise, g.mul(g.param("leaf threshold", LEAF_THRESHOLD), -1.0)), 7.0)

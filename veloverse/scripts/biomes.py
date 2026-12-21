@@ -196,6 +196,10 @@ PRESETS["world"] = {
         # The Moor's heath (make_world_level.py): a dull moss floor under the heather, as the
         # alpine preset's "Desert" is, with gravel and bare soil through it.
         "Heath": ("forest", "mossy_forest_floor", (1.0, 1.0, 1.0)),
+        # Frostholm's snow: the scanned snow cover (grain and dirty melt flecks in its D/N/M)
+        # instead of smooth wet sand, tiled at drift scale (TILE_CM); its height shade keeps the
+        # blue hollows and white crests.
+        "Snow": ("mountain", "snow_pile_xgxhcjxqx", (1.0, 1.0, 1.0)),
         # The woods' floor under the crowns (make_world_level.paint_litter): Forest's litter with
         # no grass patches, so the deadfall and the trunks' feet show (v129: a lawn hid them).
         "Litter": ("forest", "forest_floor", (0.5, 0.46, 0.44)),
@@ -206,6 +210,11 @@ PRESETS["world"] = {
         # Wet sand along the water (the sea is at 0): below 1.2 m, fading over the next 0.6 m.
         "Sand": ("coast", "thai_wet_beach_sand", "wet", 120.0),
         "Dirt": ("shared", "lawn_grass", "patches", 30.0),
+    },
+    "FLAT": {
+        # Snow's scan colour multiplied by the blue low to white high shade of its height map
+        # (brighter than the base wet-sand preset so the scan stays white).
+        "Snow": ((0.70, 0.77, 0.89), (0.98, 1.0, 1.04)),
     },
     "LOOK_TINTS": {
         "Dirt": (0.04, 0.075, 0.014),
@@ -222,6 +231,9 @@ PRESETS["world"] = {
         # Warm natural coastal beach sand instead of dark mud; wet waterline darker.
         "Sand": (0.40, 0.34, 0.23),
         "Sand mix": (0.24, 0.21, 0.17),
+        # Snow: the scanned snow cover's mean is 0.88, so the height shade above is scaled up to
+        # read white.
+        "Snow": (1.30, 1.27, 1.22),
         # Grey granite, not LOOK_TINTS' warm (0.45, 0.42, 0.37), which read as beige clay.
         "Rock": (0.2, 0.2, 0.21),
     },
