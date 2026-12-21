@@ -67,10 +67,11 @@ $KANBAN_API_URL.`,
     --artifact 'out/stills/*.png' -- scripts/oc.py build-level`,
 		Args: cobra.MinimumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
+			workerID := os.Getenv("KANBAN_SESSION_ID")
 			switch {
 			case sessionID != 0:
-			case os.Getenv("KANBAN_SESSION_ID") != "":
-				id, err := parseInt64(os.Getenv("KANBAN_SESSION_ID"), "$KANBAN_SESSION_ID")
+			case workerID != "":
+				id, err := parseInt64(workerID, "$KANBAN_SESSION_ID")
 				if err != nil {
 					return err
 				}
@@ -99,6 +100,9 @@ $KANBAN_API_URL.`,
 					return printJob(out, j)
 				}
 				fmt.Fprintf(out, "job %d %s\n", j.ID, describeJobState(j))
+				if workerID != "" {
+					fmt.Fprintf(out, "Next: kanban job wait %d  (don't end your turn while it runs)\n", j.ID)
+				}
 				return nil
 			}
 			if !subJSON {
@@ -190,8 +194,9 @@ $KANBAN_API_URL.`,
 	logCmd.Flags().BoolVarP(&follow, "follow", "f", false, "Keep printing until the job ends")
 
 	var (
-		waitLog  bool
-		waitJSON bool
+		waitLog     bool
+		waitJSON    bool
+		waitTimeout time.Duration
 	)
 	wait := &cobra.Command{
 		Use:   "wait <id>",
@@ -204,9 +209,23 @@ its own code when it failed, 124 when it timed out and 130 when it was canceled.
 			if err != nil {
 				return err
 			}
-			return waitJob(cmd.Context(), cl(cmd), id, cmd.OutOrStdout(), waitLog, waitJSON)
+			ctx := cmd.Context()
+			if waitTimeout < 0 {
+				return errors.New("--timeout must not be negative")
+			}
+			if waitTimeout > 0 {
+				var cancel context.CancelFunc
+				ctx, cancel = context.WithTimeout(ctx, waitTimeout)
+				defer cancel()
+			}
+			err = waitJob(ctx, cl(cmd), id, cmd.OutOrStdout(), waitLog, waitJSON)
+			if waitTimeout > 0 && errors.Is(err, context.DeadlineExceeded) {
+				return fmt.Errorf("wait for job %d timed out; the job was not canceled: %w", id, err)
+			}
+			return err
 		},
 	}
+	wait.Flags().DurationVar(&waitTimeout, "timeout", 0, "Limit how long to wait without canceling the job (0 waits indefinitely)")
 	wait.Flags().BoolVar(&waitLog, "log", false, "Stream the job's log while waiting")
 	wait.Flags().BoolVar(&waitJSON, "json", false, "Print the finished job as JSON")
 

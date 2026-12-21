@@ -161,6 +161,9 @@ func NewMux(d Deps) http.Handler {
 	mux.HandleFunc("POST /api/server/rollback", h.serverRollback)
 
 	if d.Jobs != nil {
+		if d.Sessions != nil {
+			bus.OnEvent(h.observeJobCompletion)
+		}
 		mux.HandleFunc("POST /api/jobs", h.submitJob)
 		mux.HandleFunc("GET /api/jobs", h.listJobs)
 		mux.HandleFunc("GET /api/jobs/{id}", h.getJob)

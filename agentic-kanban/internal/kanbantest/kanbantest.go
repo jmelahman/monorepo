@@ -175,7 +175,8 @@ func NewWithOptions(t testing.TB, opts Options) *Env {
 	pushSvc := push.New(store)
 	pushSvc.SetHTTPClient(http.DefaultClient)
 
-	jobQueue, err := jobs.Open(filepath.Join(dir, "jobs"), nil)
+	bus := api.NewEventBus()
+	jobQueue, err := jobs.Open(filepath.Join(dir, "jobs"), bus)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -189,7 +190,7 @@ func NewWithOptions(t testing.TB, opts Options) *Env {
 	handler := api.NewMux(api.Deps{
 		UsageNow: opts.UsageNow,
 		Store:    store, Sessions: sessionMgr, Hooks: hookRunner, Config: cfg,
-		Push: pushSvc, Jobs: jobQueue, Director: directors, Triage: opts.Triage,
+		Bus: bus, Push: pushSvc, Jobs: jobQueue, Director: directors, Triage: opts.Triage,
 	})
 	srv := httptest.NewServer(handler)
 	t.Cleanup(srv.Close)

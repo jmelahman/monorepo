@@ -118,6 +118,25 @@ func (m *Manager) SendAgent(id int64, text string) error {
 	b.waitReady()
 	b.sendMu.Lock()
 	defer b.sendMu.Unlock()
+	return b.sendPrompt(text)
+}
+
+// SendAgentIfIdle makes a best-effort send without waiting for a prompt to
+// become idle. The caller supplies the current session status.
+func (m *Manager) SendAgentIfIdle(id int64, status, text string) error {
+	b := m.brokers.get(id, "agent")
+	if b == nil || !b.sendMu.TryLock() {
+		return nil
+	}
+	defer b.sendMu.Unlock()
+	if !b.idleAtPrompt(status) {
+		return nil
+	}
+	return b.sendPrompt(text)
+}
+
+// sendPrompt pastes and submits text. The caller holds sendMu.
+func (b *sessionPTY) sendPrompt(text string) error {
 	b.mu.Lock()
 	b.lastInput = time.Now()
 	b.mu.Unlock()

@@ -984,3 +984,11 @@ ticket first. If another connection writes between that read and the later
 write, SQLite returns `SQLITE_BUSY` immediately (`busy_timeout` does not apply
 to a read-to-write upgrade). Start such transactions with a no-op `UPDATE` so
 they hold the write lock before the read, as `migrations.beginLocked` does.
+
+### A job finishing does not resume a waiting worker by itself
+
+Workers should block on `kanban job wait` in the same turn rather than
+promise to pick up later. The completion prompt is only a backstop. Don't
+send it based on PTY silence or an old ready footer: a quiet worker may
+still be waiting inside a tool. Require idle status and a visible input
+prompt, and skip busy or disconnected agents rather than force delivery.

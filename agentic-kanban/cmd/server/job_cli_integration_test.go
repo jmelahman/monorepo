@@ -14,7 +14,9 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/jmelahman/kanban/internal/client"
 	"github.com/jmelahman/kanban/internal/db"
 	"github.com/jmelahman/kanban/internal/kanbantest"
 )
@@ -120,5 +122,64 @@ func TestJobCLI(t *testing.T) {
 	}
 	if out, _ := runJob(t, srv, "list"); strings.Contains(out, "failed") {
 		t.Fatalf("list without --all shows finished jobs:\n%s", out)
+	}
+
+	// Run a real prompt in the submitting session and capture what the job
+	// completion observer types into it.
+	promptOut := filepath.Join(env.Dir, "notice")
+	fresh, err := env.Store.GetSession(ctx, sess.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	started, err := env.Sessions.StartAgent(ctx, fresh, "", []string{"sh", "-c", `
+printf 'Ask anything\n'
+IFS= read -r line
+printf '%s\n' "$line" > "$1"
+sleep 30
+`, "prompt", promptOut}, sess.WorktreePath)
+	if err != nil || !started {
+		t.Fatalf("start agent = %v, %v", started, err)
+	}
+	t.Cleanup(func() { env.Sessions.StopAgent(t.Context(), sess.ID) })
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		screen, _ := env.Sessions.AgentScreen(sess.ID)
+		if strings.Contains(string(screen), "Ask anything") {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("agent prompt didn't appear")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+
+	c := client.New(srv, nil)
+	release := filepath.Join(sess.WorktreePath, "finish-render")
+	queued, err := c.SubmitJob(ctx, client.SubmitJobArgs{SessionID: sess.ID, Name: "render",
+		Command: "while [ ! -e finish-render ]; do sleep .05; done"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	jobID := strconv.FormatInt(queued.ID, 10)
+	if _, err := runJob(t, srv, "wait", jobID, "--timeout", "50ms"); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("job wait --timeout = %v, want deadline exceeded", err)
+	}
+	if err := os.WriteFile(release, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := runJob(t, srv, "wait", jobID, "--timeout", "5s"); err != nil {
+		t.Fatalf("timed-out wait should not cancel the job: %v", err)
+	}
+	wantNotice := fmt.Sprintf("[kanban] job %d (render) finished: succeeded; continue your task", queued.ID)
+	deadline = time.Now().Add(5 * time.Second)
+	for {
+		got, _ := os.ReadFile(promptOut)
+		if strings.Contains(string(got), wantNotice) {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("agent received %q, want %q", got, wantNotice)
+		}
+		time.Sleep(10 * time.Millisecond)
 	}
 }

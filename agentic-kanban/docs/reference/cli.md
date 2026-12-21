@@ -786,7 +786,7 @@ Queues long-running commands, such as builds, renders and test suites, so agents
 # Queue an editor build, then wait for it.
 kanban job submit --resource unreal --timeout 40m --stall 8m \
   --artifact 'out/stills/*.png' -- scripts/build.sh
-kanban job wait 12 --log
+kanban job wait 12 --log --timeout 1h
 
 # Run, stream the log and exit with the job's exit code.
 kanban job submit --wait -- go test ./...
@@ -799,7 +799,9 @@ kanban job cancel 12
 
 ### `job submit -- <command>...`
 
-Queues a job and prints its ID.
+Queues a job and prints its ID. In a worker session (`KANBAN_SESSION_ID` is set), plain asynchronous submission also prints a hint to run `kanban job wait <id>`. The hint is omitted with `--json` or `--wait`.
+
+If your work depends on the job, wait in the same turn. Use a `--timeout` that covers both queue time and run time; if the wait expires while the job is still running, wait again. As a backstop, the server sends a completion notice to the job's worker session if it is idle at its agent prompt. It skips busy or gone sessions.
 
 | Flag         | Default              | Description |
 | ------------ | -------------------- | ----------- |
@@ -834,7 +836,7 @@ Lists queued and running jobs, newest first. The server keeps the 500 most recen
 | --------------------------- | ----------- |
 | `job show <id>`             | Prints the job as JSON. |
 | `job log <id> [-f]`         | Prints the job's output. `-f`, `--follow` keeps printing until the job ends. |
-| `job wait <id> [--log]`     | Waits for the job to end. It exits 0 if the job succeeded, with the job's own code if it failed, 124 if it timed out and 130 if it was canceled. `--log` streams the output while waiting, and `--json` prints the finished job. |
+| `job wait <id> [--log] [--timeout <duration>]` | Waits for the job to end. It exits 0 if the job succeeded, with the job's own code if it failed, 124 if the job timed out and 130 if it was canceled. `--log` streams output, and `--json` prints the finished job. `--timeout` limits the wait without canceling the job; the default (0) waits indefinitely. |
 | `job cancel <id>`           | Stops a queued or running job. |
 
 The job's ID is in `$KANBAN_JOB_ID` while it runs. Its files are in the server's data directory under `jobs/`. [Labs](/guide/board-files#labs) queue jobs too, named `lab:<name>`.
