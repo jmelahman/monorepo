@@ -118,9 +118,10 @@ func (h *handlers) applySessionActivityLocked(ctx context.Context, id int64, req
 		}
 		return http.StatusInternalServerError, err
 	}
-	// Any explicit activity report supersedes a pending deferred finish; a
-	// deferred report installs a fresh one below.
+	// Any explicit activity report supersedes a pending deferred finish or
+	// waiting verification; a deferred report installs a fresh one below.
 	h.cancelDeferredFinish(id)
+	h.cancelWaitingCheck(id)
 	if req.State == "working" {
 		h.cancelAutoReviewForWorking(id)
 	}
@@ -175,6 +176,9 @@ func (h *handlers) applySessionActivityLocked(ctx context.Context, id int64, req
 	h.publishSessionUpdated(ctx, sess.ID)
 
 	h.fireSessionActivity(ctx, sess, ticket, req, eventKind, hookEvent, summary, suppressFinished)
+	if req.State == "waiting" && h.sessions != nil && h.sessions.AgentRunning(id) {
+		h.deferWaitingCheckLocked(id, req.Summary)
+	}
 	if autoRun != nil {
 		go h.runAutoReview(autoRun)
 	}
@@ -264,7 +268,126 @@ func (h *handlers) cancelDeferredFinishForStop(sessionID int64) {
 	h.activityMu.Lock()
 	defer h.activityMu.Unlock()
 	h.cancelDeferredFinish(sessionID)
+	h.cancelWaitingCheck(sessionID)
 	h.cancelAutoReview(sessionID, true)
+}
+
+// waitingSettleChecks is how many consecutive polls an OpenCode worker
+// reported waiting must stay at its input prompt before the report is treated
+// as a finished turn. Debouncing lets a permission dialog finish rendering
+// first so a real prompt stays waiting.
+const waitingSettleChecks = 3
+
+type waitingCheck struct {
+	cancel  context.CancelFunc
+	summary string
+}
+
+// deferWaitingCheckLocked starts verifying a waiting report against the live
+// screen. A worker that finished its turn but was reported waiting (a stale
+// OpenCode permission counter, for example) sits at its idle prompt with no
+// dialog; once that settles, the missed finished transition runs auto-review
+// and moves the ticket. Caller holds activityMu.
+// See REGRESSIONS.md: "OpenCode completion footer misread as a permission wait"
+func (h *handlers) deferWaitingCheckLocked(sessionID int64, summary string) {
+	ctx, cancel := context.WithCancel(context.Background())
+	w := &waitingCheck{cancel: cancel, summary: summary}
+	h.waitingMu.Lock()
+	if h.waitingChecks == nil {
+		h.waitingChecks = map[int64]*waitingCheck{}
+	}
+	if old := h.waitingChecks[sessionID]; old != nil {
+		old.cancel()
+	}
+	h.waitingChecks[sessionID] = w
+	h.waitingMu.Unlock()
+	go h.watchWaitingIdle(ctx, sessionID, w)
+}
+
+func (h *handlers) cancelWaitingCheck(sessionID int64) {
+	h.waitingMu.Lock()
+	w := h.waitingChecks[sessionID]
+	if w != nil {
+		delete(h.waitingChecks, sessionID)
+	}
+	h.waitingMu.Unlock()
+	if w != nil {
+		w.cancel()
+	}
+}
+
+func (h *handlers) isWaitingCheck(sessionID int64, w *waitingCheck) bool {
+	h.waitingMu.Lock()
+	defer h.waitingMu.Unlock()
+	return h.waitingChecks[sessionID] == w
+}
+
+func (h *handlers) clearWaitingCheck(sessionID int64, w *waitingCheck) bool {
+	h.waitingMu.Lock()
+	defer h.waitingMu.Unlock()
+	if h.waitingChecks[sessionID] != w {
+		return false
+	}
+	delete(h.waitingChecks, sessionID)
+	return true
+}
+
+func (h *handlers) watchWaitingIdle(ctx context.Context, sessionID int64, w *waitingCheck) {
+	ticker := time.NewTicker(deferredFinishPoll)
+	defer ticker.Stop()
+	defer w.cancel()
+	settled := 0
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+		}
+		if !h.isWaitingCheck(sessionID, w) {
+			return
+		}
+		h.activityMu.Lock()
+		if !h.isWaitingCheck(sessionID, w) {
+			h.activityMu.Unlock()
+			return
+		}
+		sess, err := h.store.GetSession(ctx, sessionID)
+		if err != nil || sess.Status != db.SessionStatusAwaitingPerm || !h.sessions.AgentRunning(sessionID) {
+			h.clearWaitingCheck(sessionID, w)
+			h.activityMu.Unlock()
+			return
+		}
+		info := h.sessions.SessionActivity(sessionID, db.SessionStatusAwaitingPerm)
+		switch info.State {
+		case session.ActivityWaitingForInput:
+			settled++
+			if settled < waitingSettleChecks {
+				h.activityMu.Unlock()
+				continue
+			}
+			if !h.clearWaitingCheck(sessionID, w) {
+				h.activityMu.Unlock()
+				return
+			}
+			_, err = h.applySessionActivityLocked(context.Background(), sessionID, sessionActivityReq{
+				State:   "finished",
+				Summary: w.summary,
+			})
+			h.activityMu.Unlock()
+			if err != nil {
+				log.Printf("session %d: apply waiting-to-finished transition: %v", sessionID, err)
+			}
+			return
+		case session.ActivityPromptBlocked:
+			// A real permission dialog is on the screen: stay waiting.
+			h.clearWaitingCheck(sessionID, w)
+			h.activityMu.Unlock()
+			return
+		default:
+			settled = 0
+		}
+		h.activityMu.Unlock()
+	}
 }
 
 func (h *handlers) isDeferredFinish(sessionID int64, d *deferredFinish) bool {
@@ -362,8 +485,7 @@ func (h *handlers) workerScreenBusy(sessionID int64) (string, bool) {
 	if harnessID == "agy" {
 		return harnessID, session.AgyBackgroundTasksRunning(raw)
 	}
-	line := lastNonEmptyLine(vtscreen.Render(raw, int(cols), int(rows)))
-	return harnessID, session.OpenCodeBusyLine(line)
+	return harnessID, session.OpenCodeScreenBusy(raw, int(cols), int(rows))
 }
 
 // sessionSummaryLine returns a single-line summary of the worker's latest

@@ -37,6 +37,10 @@ type handlers struct {
 	// whose screens still show activity.
 	deferredMu       sync.Mutex
 	deferredFinishes map[int64]*deferredFinish
+	// waitingMu guards waitingChecks, pending verifications that a worker
+	// reported waiting is actually sitting idle at its input prompt.
+	waitingMu     sync.Mutex
+	waitingChecks map[int64]*waitingCheck
 	// usageMu guards the cached Claude, OpenCode and Codex screen-derived usage files.
 	usageMu sync.Mutex
 	quotas  usageCache

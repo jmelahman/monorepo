@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/jmelahman/kanban/internal/harness"
 	"github.com/jmelahman/kanban/internal/vtscreen"
 )
 
@@ -109,7 +110,7 @@ func ClassifyActivitySize(now time.Time, running bool, dbStatus, harnessID strin
 
 	tailLines := screenTailLines(rawScreen)
 	rendered := renderedTailLines(rawScreen, cols, rows)
-	idleAt := renderedIdlePromptIndex(rendered)
+	idleAt := renderedIdlePromptIndex(harnessID, rendered)
 
 	// Scan rendered permission-dialog lines independently of a visible idle
 	// prompt: Codex keeps its "› Ask Codex to do anything" placeholder below an
@@ -134,7 +135,7 @@ func ClassifyActivitySize(now time.Time, running bool, dbStatus, harnessID strin
 		return info
 	}
 
-	if harnessID == "opencode" && len(rendered) > 0 && OpenCodeBusyLine(rendered[0]) {
+	if harnessID == "opencode" && len(rendered) > 0 && OpenCodeBusyLines(rendered) {
 		info.State = ActivityWorking
 		return info
 	}
@@ -298,12 +299,54 @@ var readyPromptMarkers = []string{
 	"enter a prompt",
 }
 
-// OpenCodeBusyLine checks the newest line only. Old spinner frames remain
-// in PTY history even after OpenCode returns to its input prompt.
+// OpenCodeBusyLine checks one rendered status line for a live spinner or
+// interrupt hint. Old spinner frames remain in raw PTY history even after
+// OpenCode returns to its input prompt, so callers pass rendered screen lines.
 // See REGRESSIONS.md: "OpenCode can report finished during a spinner redraw"
+var opencodeInterruptRe = regexp.MustCompile(`(?i)\besc\s+(?:to\s+)?interrupt\b`)
+
 func OpenCodeBusyLine(line string) bool {
 	return strings.ContainsAny(line, "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏") ||
-		strings.Contains(strings.ToLower(line), "esc to interrupt")
+		opencodeInterruptRe.MatchString(line)
+}
+
+// OpenCodeBusyLines reports whether the live bottom of the rendered OpenCode
+// screen still shows a spinner or interrupt hint. Newer OpenCode footers put
+// the busy line below the prompt box (sometimes with a version line below it)
+// and spell the hint "esc interrupt", so checking only the newest line misses
+// a running turn.
+func OpenCodeBusyLines(lines []string) bool {
+	limit := min(len(lines), 5)
+	return slices.ContainsFunc(lines[:limit], OpenCodeBusyLine)
+}
+
+// OpenCodeScreenBusy reports whether the live rendered OpenCode screen shows
+// a spinner or interrupt hint in its bottom footer lines.
+func OpenCodeScreenBusy(raw []byte, cols, rows int) bool {
+	return OpenCodeBusyLines(renderedTailLines(raw, cols, rows))
+}
+
+// opencodeTurnCompleteRe matches OpenCode's end-of-turn completion line, such
+// as "▣ Build · DeepSeek V4.1 Flash · 5m 59s · 189.2 tok/s" or
+// "Build · Claude Sonnet 4.6 · 12.1s". The elapsed time marks the turn as
+// settled: while a turn runs the same footer omits the duration.
+var opencodeTurnCompleteRe = regexp.MustCompile(`(?i)^[^a-z0-9]*build\s*·.*·\s*(?:\d+h\s*)?(?:\d+m\s*)?\d+(?:\.\d+)?s(?:\s*·\s*[\d.]+\s*tok/s)?$`)
+
+func isOpencodeTurnCompleteLine(line string) bool {
+	return opencodeTurnCompleteRe.MatchString(strings.Join(strings.Fields(line), " "))
+}
+
+// opencodeReadyFooter reports whether the bottom rendered lines carry
+// OpenCode's input footer hint. A narrow terminal can wrap "ctrl+p commands"
+// onto two lines, so compare whitespace-normalized joined text.
+func opencodeReadyFooter(lines []string) bool {
+	limit := min(len(lines), 5)
+	ordered := make([]string, 0, limit)
+	for i := limit - 1; i >= 0; i-- {
+		ordered = append(ordered, lines[i])
+	}
+	joined := strings.Join(strings.Fields(strings.Join(ordered, " ")), " ")
+	return strings.Contains(strings.ToLower(joined), strings.ToLower(harness.OpencodeReadyMarker))
 }
 
 var agyTaskCountRe = regexp.MustCompile(`[1-9][0-9]*task\(s\)`)
@@ -407,7 +450,11 @@ func renderedPromptOverridesWorking(harnessID string) bool {
 // checked so scrollback and old redraw frames can't revive a stale prompt,
 // and arbitrary "> text" prefixes are not treated as prompts because an
 // approval option (" > 1. Yes, run command") starts with the same glyph.
-func renderedIdlePromptIndex(lines []string) int {
+// OpenCode's post-turn screen has an empty composer without its home-screen
+// "Ask anything" placeholder, but shows its input footer and a completion line
+// with elapsed time; recognize both as idle prompts after the busy check.
+// See REGRESSIONS.md: "OpenCode completion footer misread as a permission wait"
+func renderedIdlePromptIndex(harnessID string, lines []string) int {
 	limit := min(len(lines), renderedPromptLines)
 	for i, line := range lines[:limit] {
 		if line == ">" || line == "❯" || line == "›" {
@@ -419,6 +466,17 @@ func renderedIdlePromptIndex(lines []string) int {
 				return i
 			}
 		}
+		if harnessID == "opencode" && isOpencodeTurnCompleteLine(line) {
+			return i
+		}
+	}
+	if harnessID == "opencode" && opencodeReadyFooter(lines) {
+		for i, line := range lines[:limit] {
+			if strings.Contains(strings.ToLower(line), "ctrl+p") {
+				return i
+			}
+		}
+		return 0
 	}
 	return -1
 }

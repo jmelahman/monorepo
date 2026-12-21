@@ -1,11 +1,10 @@
 package session
 
 import (
-	"strings"
+	"slices"
 	"time"
 
 	"github.com/jmelahman/kanban/internal/db"
-	"github.com/jmelahman/kanban/internal/harness"
 	"github.com/jmelahman/kanban/internal/vtscreen"
 )
 
@@ -38,13 +37,14 @@ func idlePromptShown(harnessID string, raw []byte, cols, rows int) bool {
 			return false
 		}
 	case "opencode":
-		if OpenCodeBusyLine(lines[0]) {
+		if OpenCodeBusyLines(lines) {
 			return false
 		}
-		for _, line := range lines[:min(5, len(lines))] {
-			if strings.Contains(line, harness.OpencodeReadyMarker) {
-				return true
-			}
+		if opencodeReadyFooter(lines) {
+			return true
+		}
+		if slices.ContainsFunc(lines[:min(renderedPromptLines, len(lines))], isOpencodeTurnCompleteLine) {
+			return true
 		}
 	}
 	return looksWaitingForInput(harnessID, lines)

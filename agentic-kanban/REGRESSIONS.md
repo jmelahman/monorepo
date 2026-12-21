@@ -1078,6 +1078,33 @@ the base. Never infer a legacy note’s commit from the current branch.
   the finish, so the director never gets a spinner as the turn summary.
   Let the deferred finish watcher deliver the turn once the screen settles.
 
+### OpenCode completion footer misread as a permission wait
+
+- A completed OpenCode turn leaves an empty composer (no `Ask anything…`
+  placeholder) and ends on a completion line with elapsed time such as
+  `▣ Build · DeepSeek V4.1 Flash · 5m 59s · 189.2 tok/s` above the input box,
+  with its `ctrl+p commands` footer (which can wrap onto two lines in a narrow
+  terminal). A stale plugin `waiting` report (a stuck permission/question
+  counter) then left the worker `awaiting_perm`: the classifier did not see
+  an idle prompt, auto-review never ran, the ticket stayed in Doing, and the
+  director got no finished notice.
+- For OpenCode, recognize both the elapsed-time completion line and the ready
+  footer (`ctrl+p commands`, joining bottom lines oldest-first after rendering
+  so a wrapped footer still matches) as idle prompts, after busy detection.
+  Busy detection checks the bottom five rendered lines for a spinner or
+  `esc [to] interrupt`, not only the newest line: newer footers put the busy
+  line below the prompt box and spell it `esc interrupt`, while old completion
+  lines remain near the bottom. Keep the deferred finish watcher using the same
+  bottom-lines busy check.
+- A `waiting` report on a running worker is verified against the live screen
+  across a few polls (debouncing so a real permission dialog finishes rendering
+  first). If the screen settles at an idle prompt with no dialog, apply the
+  normal `finished` transition so branch commits trigger auto-review and move
+  the ticket to Review and the director receives the finished notice. A
+  rendered permission dialog (`Permission required`, `Allow once`) keeps the
+  worker waiting, and any newer activity report, stop/restart/delete, or
+  auto-review cancellation cancels the verification.
+
 ### Filesync reporter backfill must not overwrite a newer ticket
 
 When a mirror file gains a reporter the database row lacks, `filesync.toFile`
