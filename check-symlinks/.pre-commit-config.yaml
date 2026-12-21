@@ -60,6 +60,11 @@ repos:
       - id: go-mod-tidy
       - id: go-vet
       - id: go-test
+        # Git gives hooks repo-local vars (GIT_DIR, GIT_INDEX_FILE, ...);
+        # clear them so temp-repo tests cannot write into the checkout.
+        entry: >-
+          sh -c 'for var in $(git rev-parse --local-env-vars 2>/dev/null); do
+          unset "$var"; done; exec go test "$@"' --
       - id: govulncheck
       - id: go-get
 
