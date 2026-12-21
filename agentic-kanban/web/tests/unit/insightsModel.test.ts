@@ -9,8 +9,11 @@ import {
   MIXED_COLOR,
   modelDonut,
   modelSplitAvailable,
+  noLandedText,
   PALETTE,
+  qualityChurnText,
   quota,
+  quotaNote,
   reportIsEmpty,
   review,
   sortHarnessQualityRows,
@@ -71,8 +74,12 @@ test("layouts match the shared fixture at both widths", () => {
 test("an empty report shows dashes and neutral tones", () => {
   const empty = normalizeInsights({});
   expect(reportIsEmpty(empty)).toBe(true);
-  const qualityOnly = normalizeInsights({
+  const zeroQualityOnly = normalizeInsights({
     harness_quality: { harnesses: [{ harness: "opencode", landed_tickets: 0 }] },
+  });
+  expect(reportIsEmpty(zeroQualityOnly)).toBe(true);
+  const qualityOnly = normalizeInsights({
+    harness_quality: { harnesses: [{ harness: "opencode", landed_tickets: 1 }] },
   });
   expect(reportIsEmpty(qualityOnly)).toBe(false);
   const k = kpis(empty);
@@ -132,20 +139,62 @@ test("review splits timeouts from other errors and drops empty outcomes", () => 
   expect(review(r)?.segments.map((s) => s.label)).toEqual(["LGTM", "Timed out"]);
 });
 
-test("quota rejects resets beyond a week and paces valid ones", () => {
+test("quota rejects resets beyond a week, paces plainly, and marks old readings", () => {
   const r = normalizeInsights({
     generated_at: "2026-12-17T12:00:00Z",
     spend: {
       harnesses: [
         { id: "claude", label: "", weekly_percent: 10, weekly_resets_at: "2026-12-30T12:00:00Z" },
-        { id: "codex", label: "", weekly_percent: 10, weekly_resets_at: "2026-12-24T00:00:00Z" },
+        {
+          id: "codex",
+          label: "",
+          weekly_percent: 10,
+          weekly_resets_at: "2026-12-24T00:00:00Z",
+          last_seen_at: "2026-12-17T11:45:00Z",
+        },
+        {
+          id: "opencode",
+          label: "",
+          weekly_percent: 50,
+          weekly_resets_at: "2026-12-24T00:00:00Z",
+          last_seen_at: "2026-12-17T10:30:00Z",
+        },
       ],
     },
   });
   const q = quota(r);
   expect(q[0]?.text).toBe("10% used · pace unavailable");
-  expect(q[1]?.text).toBe("10% used · ~7% elapsed (12h) · +3 pp");
+  expect(q[0]?.stale).toBe(false);
+  expect(q[1]?.text).toBe("10% used · 7% elapsed · 3 points ahead");
   expect(q[1]?.ahead).toBe(false);
+  expect(q[1]?.stale).toBe(false);
+  expect(q[2]?.text).toBe("50% used · 7% elapsed · 43 points ahead · as of 1h 30m ago");
+  expect(q[2]?.ahead).toBe(true);
+  expect(q[2]?.stale).toBe(true);
+  expect(quotaNote(q.slice(0, 2))).toBe("machine-wide · tick = week elapsed");
+  expect(quotaNote(q)).toBe("machine-wide · old readings marked · tick = week elapsed");
+});
+
+test("spells out churn, hides all-zero version-control rows, and formats no-landed wording", () => {
+  const rows = harnessQualityRows(report);
+  expect(rows.map((r) => r.harness)).not.toContain("claude");
+  expect(qualityChurnText(rows[0]!)).toBe("4 send-backs · 2 tickets");
+  expect(
+    versionControlRows(
+      normalizeInsights({
+        version_control: { harnesses: [{ harness: "claude", landed_commits: 0 }] },
+      }),
+    ),
+  ).toEqual([]);
+  expect(noLandedText(normalizeInsights({ window: { hours: 168 } }))).toBe(
+    "No tickets landed in 7 days.",
+  );
+  expect(noLandedText(normalizeInsights({ window: { hours: 24 } }))).toBe(
+    "No tickets landed in 24 hours.",
+  );
+  expect(noLandedText(normalizeInsights({ window: { hours: 1 } }))).toBe(
+    "No tickets landed in 1 hour.",
+  );
 });
 
 test("harness quality rows match the shared fixture", () => {
@@ -159,9 +208,13 @@ test("harness quality rows match the shared fixture", () => {
 test("harness quality sorting keeps unknown values last", () => {
   const rows = harnessQualityRows(report);
   const byLanded = sortHarnessQualityRows(rows, "landed", "desc");
-  expect(byLanded.map((r) => r.landed)).toEqual([6, 4, 2, 2, 0]);
-  const byFirstPass = sortHarnessQualityRows(rows, "first_pass", "asc");
-  expect(byFirstPass[byFirstPass.length - 1]?.first_pass_rate).toBeNull();
+  expect(byLanded.map((r) => r.landed)).toEqual([6, 4, 2, 2]);
+  const byFirstPass = sortHarnessQualityRows(
+    [...rows, { ...rows[0]!, id: "null-first-pass", first_pass_rate: null }],
+    "first_pass",
+    "asc",
+  );
+  expect(byFirstPass[byFirstPass.length - 1]?.id).toBe("null-first-pass");
   const flat = [...rows, { ...rows[0]!, id: "null-active", active_seconds: null }];
   const byActive = sortHarnessQualityRows(flat, "active", "asc");
   expect(byActive[0]?.active_seconds).not.toBeNull();
@@ -194,7 +247,6 @@ test("harness quality sorting keeps each harness's model rows adjacent", () => {
     "1:opencode",
     "0:codex",
     "1:codex",
-    "0:claude",
   ]);
   for (let i = 0; i < sorted.length; i++) {
     if (sorted[i]?.depth === 1) {

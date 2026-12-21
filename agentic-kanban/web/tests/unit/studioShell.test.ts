@@ -198,6 +198,7 @@ import {
   usageCompactSummary,
   usageHarnessFreshness,
   usageHarnessTooltip,
+  usageHarnessWindows,
   usageWorkerGroups,
   workerDurationSeconds,
 } from "@/components/studio/shell";
@@ -373,6 +374,39 @@ describe("header usage helpers", () => {
     const tip = usageHarnessTooltip(codex, now);
     expect(tip).toContain("Weekly limit: 17%");
     expect(tip).toContain("Session limit: 42% · resets in 3h 12m");
+    expect(usageHarnessWindows(codex, now)).toEqual([
+      { label: "Session limit", text: "42% · resets in 3h 12m" },
+      { label: "Weekly limit", text: "17%" },
+    ]);
+  });
+
+  test("lists both Claude windows with reset times and observation age for the popover", () => {
+    const now = Date.parse("2026-12-19T18:05:00Z");
+    const claude = {
+      id: "claude",
+      label: "Claude Code",
+      used: 1,
+      plan: {
+        source: "claude-mixed",
+        session_percent: 35,
+        session_resets_at: "2026-12-19T21:05:00Z",
+        session_as_of: "2026-12-19T16:35:00Z",
+        session_stale: true,
+        weekly_percent: 91,
+        weekly_resets_at: "2026-12-22T18:05:00Z",
+        weekly_as_of: "2026-12-19T18:00:00Z",
+      },
+    };
+    expect(usageHarnessWindows(claude, now)).toEqual([
+      {
+        label: "5-hour session limit",
+        text: "35% · resets in 3h · stale · as of 1h ago",
+      },
+      {
+        label: "Weekly limit",
+        text: "91% · resets in 3d · as of 5m ago",
+      },
+    ]);
   });
 
   test("tooltips carry reset time, last seen and token details", () => {

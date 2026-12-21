@@ -368,4 +368,45 @@ mod tests {
             "2d ago"
         );
     }
+
+    #[test]
+    fn usage_window_rows_and_freshness_cover_both_windows_and_stale() {
+        let mut claude: HarnessUsage = serde_json::from_str(
+            r#"{"id":"claude","label":"Claude Code","used":1,"plan":{
+                "source":"claude-mixed",
+                "session_percent":35,
+                "session_resets_at":"2026-12-19T21:05:00Z",
+                "session_as_of":"2026-12-19T16:35:00Z",
+                "session_stale":true,
+                "weekly_percent":91,
+                "weekly_resets_at":"2026-12-22T18:05:00Z",
+                "weekly_as_of":"2026-12-19T18:00:00Z",
+                "last_seen_at":"2026-12-19T16:35:00Z",
+                "stale":true}}"#,
+        )
+        .expect("parse claude usage");
+        let now = parse_rfc3339_unix("2026-12-19T18:05:00Z").unwrap();
+        assert_eq!(
+            claude.window_rows_at(now),
+            vec![
+                UsageWindowRow {
+                    label: "5-hour session limit".to_string(),
+                    text: "35% · resets in 3h · stale · as of 1h ago".to_string(),
+                },
+                UsageWindowRow {
+                    label: "Weekly limit".to_string(),
+                    text: "91% · resets in 3d · as of 5m ago".to_string(),
+                },
+            ]
+        );
+        assert_eq!(
+            claude.freshness_text_at(now).as_deref(),
+            Some("stale · as of 1h ago")
+        );
+        claude.plan.as_mut().unwrap().stale = false;
+        assert_eq!(
+            claude.freshness_text_at(now).as_deref(),
+            Some("as of 1h ago")
+        );
+    }
 }

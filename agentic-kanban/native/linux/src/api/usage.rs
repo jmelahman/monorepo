@@ -26,6 +26,8 @@ pub struct PlanUsage {
     #[serde(default)]
     pub last_seen_at: Option<String>,
     #[serde(default)]
+    pub stale: bool,
+    #[serde(default)]
     pub weekly_percent: Option<f64>,
     #[serde(default)]
     pub weekly_resets_at: Option<String>,
@@ -75,6 +77,13 @@ pub struct HarnessUsage {
     pub limit: Option<i64>,
     #[serde(default)]
     pub plan: Option<PlanUsage>,
+}
+
+/// One plan window line shown in the usage popover.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct UsageWindowRow {
+    pub label: String,
+    pub text: String,
 }
 
 #[derive(Debug, Clone, Default, Deserialize, PartialEq)]
@@ -195,15 +204,6 @@ pub fn format_iso_time(s: &str) -> String {
     trimmed.to_string()
 }
 
-impl PlanUsage {
-    pub fn last_seen_text(&self) -> String {
-        self.last_seen_at
-            .as_deref()
-            .map(format_iso_time)
-            .unwrap_or_default()
-    }
-}
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Window {
     Session,
@@ -320,6 +320,76 @@ impl HarnessUsage {
         self.tooltip_at(now_unix())
     }
 
+    pub fn freshness_text(&self) -> Option<String> {
+        self.freshness_text_at(now_unix())
+    }
+
+    pub fn freshness_text_at(&self, now: i64) -> Option<String> {
+        let p = self.plan.as_ref()?;
+        let as_of = p.last_seen_at.as_deref()?;
+        let age = format_observation_age(as_of, now);
+        Some(if p.stale {
+            format!("stale · as of {age}")
+        } else {
+            format!("as of {age}")
+        })
+    }
+
+    pub fn window_rows(&self) -> Vec<UsageWindowRow> {
+        self.window_rows_at(now_unix())
+    }
+
+    /// Each plan window with its reset time and observation age, listed in
+    /// the usage popover instead of living only in a hover tooltip.
+    pub fn window_rows_at(&self, now: i64) -> Vec<UsageWindowRow> {
+        let Some(p) = &self.plan else {
+            return Vec::new();
+        };
+        let mut rows = Vec::new();
+        if let Some(pct) = p.session_percent {
+            let reset = reset_suffix(
+                p.session_resets_at.as_deref(),
+                p.session_reset_text.as_deref(),
+                now,
+            );
+            let as_of = format_observation(p.session_as_of.as_deref(), p.session_stale, now);
+            let label = if self.id == "claude" {
+                "5-hour session limit"
+            } else {
+                "Session limit"
+            };
+            rows.push(UsageWindowRow {
+                label: label.to_string(),
+                text: format!("{}{reset}{as_of}", format_percent(pct)),
+            });
+        }
+        if let Some(pct) = p.weekly_percent {
+            let reset = reset_suffix(
+                p.weekly_resets_at.as_deref(),
+                p.weekly_reset_text.as_deref(),
+                now,
+            );
+            let as_of = format_observation(p.weekly_as_of.as_deref(), p.weekly_stale, now);
+            rows.push(UsageWindowRow {
+                label: "Weekly limit".to_string(),
+                text: format!("{}{reset}{as_of}", format_percent(pct)),
+            });
+        }
+        if let Some(pct) = p.monthly_percent {
+            let reset = reset_suffix(
+                p.monthly_resets_at.as_deref(),
+                p.monthly_reset_text.as_deref(),
+                now,
+            );
+            let as_of = format_observation(p.monthly_as_of.as_deref(), p.monthly_stale, now);
+            rows.push(UsageWindowRow {
+                label: "Monthly limit".to_string(),
+                text: format!("{}{reset}{as_of}", format_percent(pct)),
+            });
+        }
+        rows
+    }
+
     pub fn tooltip_at(&self, now: i64) -> String {
         let label = if self.label.is_empty() {
             harness_short_label(&self.id, &self.id)
@@ -332,43 +402,8 @@ impl HarnessUsage {
         };
         let mut lines = vec![format!("{label}: {cap} workers")];
         if let Some(p) = &self.plan {
-            if let Some(pct) = p.weekly_percent {
-                let reset = reset_suffix(
-                    p.weekly_resets_at.as_deref(),
-                    p.weekly_reset_text.as_deref(),
-                    now,
-                );
-                let as_of = format_observation(p.weekly_as_of.as_deref(), p.weekly_stale, now);
-                lines.push(format!(
-                    "Weekly limit: {}{reset}{as_of}",
-                    format_percent(pct)
-                ));
-            }
-            if let Some(pct) = p.session_percent {
-                let reset = reset_suffix(
-                    p.session_resets_at.as_deref(),
-                    p.session_reset_text.as_deref(),
-                    now,
-                );
-                let as_of = format_observation(p.session_as_of.as_deref(), p.session_stale, now);
-                let limit = if self.id == "claude" {
-                    "5-hour session limit"
-                } else {
-                    "Session limit"
-                };
-                lines.push(format!("{limit}: {}{reset}{as_of}", format_percent(pct)));
-            }
-            if let Some(pct) = p.monthly_percent {
-                let reset = reset_suffix(
-                    p.monthly_resets_at.as_deref(),
-                    p.monthly_reset_text.as_deref(),
-                    now,
-                );
-                let as_of = format_observation(p.monthly_as_of.as_deref(), p.monthly_stale, now);
-                lines.push(format!(
-                    "Monthly limit: {}{reset}{as_of}",
-                    format_percent(pct)
-                ));
+            for row in self.window_rows_at(now) {
+                lines.push(format!("{}: {}", row.label, row.text));
             }
             let mut parts: Vec<String> = Vec::new();
             if let Some(cost) = p.cost_usd {

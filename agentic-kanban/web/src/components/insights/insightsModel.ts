@@ -61,6 +61,10 @@ export function harnessShortLabel(id: string, fallback = ""): string {
   return known[id] ?? (fallback || id);
 }
 
+function countWord(n: number, singular: string, plural: string): string {
+  return `${n} ${n === 1 ? singular : plural}`;
+}
+
 function percent(n: number, d: number): number | undefined {
   return d > 0 ? (100 * n) / d : undefined;
 }
@@ -98,7 +102,7 @@ export function kpis(r: InsightsReport): Kpi[] {
     {
       label: "Doing → Done",
       value: cycle === undefined ? "—" : formatHumanDuration(cycle),
-      caption: `median · n=${t.doing_to_done_tickets}`,
+      caption: `median · ${countWord(t.doing_to_done_tickets, "ticket", "tickets")}`,
       tone: cycleTone,
     },
     {
@@ -307,7 +311,7 @@ export function stages(r: InsightsReport): Stage[] {
   ).map(([label, seconds, n]) => ({
     label,
     seconds: seconds ?? null,
-    text: `${seconds == null ? "—" : formatHumanDuration(seconds)} · n=${n}`,
+    text: `${seconds == null ? "—" : formatHumanDuration(seconds)} · ${countWord(n, "ticket", "tickets")}`,
   }));
 }
 
@@ -349,12 +353,29 @@ export type Quota = {
   elapsed: number | null;
   text: string;
   ahead: boolean;
+  stale: boolean;
 };
+
+/** Readings older than this are marked with their age instead of "now". */
+const STALE_AFTER_SECONDS = 30 * 60;
+
+export function quotaNote(rows: Quota[]): string {
+  return rows.some((q) => q.stale)
+    ? "machine-wide · old readings marked · tick = week elapsed"
+    : "machine-wide · tick = week elapsed";
+}
 
 function unixSeconds(ts?: string | null): number | undefined {
   if (!ts) return undefined;
   const ms = Date.parse(ts);
   return Number.isNaN(ms) ? undefined : Math.floor(ms / 1000);
+}
+
+function formatAgo(seconds: number): string {
+  const s = Math.max(0, Math.round(seconds));
+  if (s < 60) return "just now";
+  if (s < 3600) return `${Math.round(s / 60)}m ago`;
+  return `${formatHumanDuration(s)} ago`;
 }
 
 /** Weekly quota bullets per provider: fill is used, tick is week elapsed. */
@@ -369,21 +390,38 @@ export function quota(r: InsightsReport): Quota[] {
     const valid = remaining !== undefined && remaining > 0 && remaining <= WEEK_SECONDS;
     const usedText = `${Math.round(used)}% used`;
     const label = harnessShortLabel(h.id, h.label);
+    const seen = unixSeconds(h.last_seen_at);
+    const age = generated !== undefined && seen !== undefined ? generated - seen : undefined;
+    const stale = age !== undefined && age > STALE_AFTER_SECONDS;
+    const ageSuffix = stale ? ` · as of ${formatAgo(age)}` : "";
     if (!valid) {
-      return [{ label, used, elapsed: null, text: `${usedText} · pace unavailable`, ahead: false }];
+      return [
+        {
+          label,
+          used,
+          elapsed: null,
+          text: `${usedText} · pace unavailable${ageSuffix}`,
+          ahead: false,
+          stale,
+        },
+      ];
     }
     const elapsed = 100 * (1 - remaining / WEEK_SECONDS);
     const diff = used - elapsed;
     const pp = Math.round(diff);
-    const sign = pp < 0 ? "−" : "+";
-    const hours = Math.round((WEEK_SECONDS - remaining) / 3600);
+    const absPp = Math.abs(pp);
+    const pace =
+      pp === 0
+        ? "on pace"
+        : `${countWord(absPp, "point", "points")} ${pp > 0 ? "ahead" : "behind"}`;
     return [
       {
         label,
         used,
         elapsed,
-        text: `${usedText} · ~${Math.round(elapsed)}% elapsed (${hours}h) · ${sign}${Math.abs(pp)} pp`,
+        text: `${usedText} · ${Math.round(elapsed)}% elapsed · ${pace}${ageSuffix}`,
         ahead: diff > 10,
+        stale,
       },
     ];
   });
@@ -401,8 +439,8 @@ export function reportIsEmpty(r: InsightsReport): boolean {
     r.efficiency.landed_tickets === 0 &&
     r.quality_loop.auto_review_rounds === 0 &&
     quota(r).length === 0 &&
-    r.harness_quality.harnesses.length === 0 &&
-    r.version_control.harnesses.length === 0
+    harnessQualityRows(r).length === 0 &&
+    versionControlRows(r).length === 0
   );
 }
 
@@ -480,7 +518,7 @@ function qualityBucket(raw: InsightsHarnessChurnBucket): HarnessQualityBucket {
     churned_tickets: raw.churned_tickets,
     first_pass_tickets: firstPass,
     first_pass_rate: tickets > 0 ? firstPass / tickets : null,
-    text: `${tickets}t·${raw.review_churn}sb`,
+    text: `${countWord(tickets, "ticket", "tickets")}, ${countWord(raw.review_churn, "send-back", "send-backs")}`,
   };
 }
 
@@ -506,10 +544,25 @@ function qualityRow(
   const tokensText = tokensPer == null ? "—" : formatTokenCount(tokensPer);
   const lines = raw.median_diff_lines ?? null;
   const files = raw.median_diff_files ?? null;
-  const sizeText = lines == null ? "—" : `${Math.round(lines)} ln / ${Math.round(files ?? 0)} f`;
+  const roundedLines = lines == null ? 0 : Math.round(lines);
+  const roundedFiles = Math.round(files ?? 0);
+  const sizeText =
+    lines == null
+      ? "—"
+      : `${countWord(roundedLines, "line", "lines")} / ${countWord(roundedFiles, "file", "files")}`;
   const small = qualityBucket(raw.churn_by_size.small);
   const medium = qualityBucket(raw.churn_by_size.medium);
   const large = qualityBucket(raw.churn_by_size.large);
+  const sizeParts = (
+    [
+      ["S", small],
+      ["M", medium],
+      ["L", large],
+    ] as const
+  )
+    .filter(([, b]) => b.tickets > 0 || b.review_churn > 0)
+    .map(([name, b]) => `${name} ${b.text}`);
+  const churnBySizeText = sizeParts.length > 0 ? sizeParts.join(" · ") : "—";
   return {
     id: depth === 0 ? harness : `${harness}/${model}`,
     harness,
@@ -541,20 +594,51 @@ function qualityRow(
     diff_size_tickets: raw.diff_size_tickets,
     size_text: sizeText,
     churn_by_size: { small, medium, large },
-    churn_by_size_text: `S ${small.text} · M ${medium.text} · L ${large.text}`,
+    churn_by_size_text: churnBySizeText,
   };
+}
+
+function qualityRowIsZero(raw: InsightsHarnessQualityRow): boolean {
+  const b = raw.churn_by_size;
+  return (
+    raw.landed_tickets === 0 &&
+    raw.abandoned_tickets === 0 &&
+    raw.reopened_tickets === 0 &&
+    raw.review_churn === 0 &&
+    raw.churned_tickets === 0 &&
+    raw.first_pass_tickets === 0 &&
+    raw.post_land_defects == null &&
+    raw.time_to_land_tickets === 0 &&
+    raw.median_time_to_land_seconds == null &&
+    raw.active_time_tickets === 0 &&
+    raw.median_active_seconds == null &&
+    raw.token_tickets === 0 &&
+    raw.tokens_per_landed_ticket == null &&
+    raw.diff_size_tickets === 0 &&
+    raw.median_diff_lines == null &&
+    [b.small, b.medium, b.large].every(
+      (x) => x.tickets === 0 && x.review_churn === 0 && x.churned_tickets === 0,
+    )
+  );
 }
 
 /** Per-harness rows with nested known-model rows, in server order. */
 export function harnessQualityRows(r: InsightsReport): HarnessQualityRow[] {
   const rows: HarnessQualityRow[] = [];
   for (const h of r.harness_quality.harnesses) {
+    if (qualityRowIsZero(h)) continue;
     rows.push(qualityRow(h, "", 0));
     for (const m of h.models ?? []) {
+      if (qualityRowIsZero(m)) continue;
       rows.push(qualityRow(m, m.observed_model || "Unknown", 1));
     }
   }
   return rows;
+}
+
+/** Churn cell text with its units spelled out. */
+export function qualityChurnText(row: HarnessQualityRow): string {
+  return `${countWord(row.review_churn, "send-back", "send-backs")} · ${countWord(row.churned, "ticket", "tickets")}`;
 }
 
 export type HarnessQualitySortKey =
@@ -720,10 +804,12 @@ function versionControlRow(
       : `${Math.round(followRate * 100)}% · ${raw.follow_up_fix_tickets}/${raw.landed_tickets}`;
   const lines = raw.median_change_lines ?? null;
   const files = raw.median_change_files ?? null;
+  const roundedLines = lines == null ? 0 : Math.round(lines);
+  const roundedFiles = Math.round(files ?? 0);
   const sizeText =
     lines == null
       ? "—"
-      : `${Math.round(lines)} ln / ${Math.round(files ?? 0)} f · n=${raw.change_size_tickets}`;
+      : `${countWord(roundedLines, "line", "lines")} / ${countWord(roundedFiles, "file", "files")} · ${countWord(raw.change_size_tickets, "ticket", "tickets")}`;
   return {
     id: depth === 0 ? harness : `${harness}/${model}`,
     harness,
@@ -753,14 +839,43 @@ function versionControlRow(
   };
 }
 
+function versionControlRowIsZero(raw: InsightsVersionControlRow): boolean {
+  return (
+    raw.landed_commits === 0 &&
+    raw.landed_tickets === 0 &&
+    raw.files_touched === 0 &&
+    raw.lines_added === 0 &&
+    raw.lines_removed === 0 &&
+    raw.reworked_lines === 0 &&
+    raw.follow_up_fix_tickets === 0 &&
+    raw.change_size_tickets === 0
+  );
+}
+
 /** Per-harness version-control rows with nested observed-model rows, in server order. */
 export function versionControlRows(r: InsightsReport): VersionControlRow[] {
   const rows: VersionControlRow[] = [];
   for (const h of r.version_control.harnesses) {
+    if (versionControlRowIsZero(h)) continue;
     rows.push(versionControlRow(h, "", 0));
     for (const m of h.models ?? []) {
+      if (versionControlRowIsZero(m)) continue;
       rows.push(versionControlRow(m, m.observed_model || "Unknown", 1));
     }
   }
   return rows;
+}
+
+/** Plain message in place of dash-only landed-ticket tables. */
+export function noLandedText(r: InsightsReport): string {
+  const hours = r.window.hours;
+  const span =
+    hours === 1
+      ? "1 hour"
+      : hours === 24
+        ? "24 hours"
+        : hours % 24 !== 0
+          ? `${hours} hours`
+          : `${countWord(hours / 24, "day", "days")}`;
+  return `No tickets landed in ${span}.`;
 }

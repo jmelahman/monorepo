@@ -18,6 +18,7 @@ import {
   usageCompactSummary,
   usageHarnessFreshness,
   usageHarnessTooltip,
+  usageHarnessWindows,
   usageWorkerGroups,
   usageWorkerGroupsFromWorkers,
   workerDurationSeconds,
@@ -147,11 +148,12 @@ export function QueueChip({
               <ul className="flex flex-col gap-1">
                 {usage.harnesses.map((h) => {
                   const freshness = usageHarnessFreshness(h);
+                  const windows = usageHarnessWindows(h);
                   return (
                     <li
                       key={h.id}
                       title={usageHarnessTooltip(h)}
-                      className={`flex items-center justify-between gap-2 ${
+                      className={`flex flex-col gap-0.5 ${
                         harnessUsageWarning(h)
                           ? "text-warning"
                           : h.plan?.stale
@@ -159,14 +161,26 @@ export function QueueChip({
                             : "text-fg"
                       }`}
                     >
-                      <span className="truncate">{harnessUsageChip(h)}</span>
-                      {freshness && (
-                        <span
-                          title={usageHarnessTooltip(h)}
-                          className="shrink-0 text-[10px] text-fg-dim"
-                        >
-                          {freshness}
-                        </span>
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="truncate">{harnessUsageChip(h)}</span>
+                        {freshness && (
+                          <span
+                            title={usageHarnessTooltip(h)}
+                            className="shrink-0 text-[10px] text-fg-dim"
+                          >
+                            {freshness}
+                          </span>
+                        )}
+                      </div>
+                      {windows.length > 0 && (
+                        <ul className="flex flex-col gap-0.5 pl-2 text-[11px] text-fg-muted">
+                          {windows.map((w) => (
+                            <li key={w.label} className="flex items-baseline justify-between gap-3">
+                              <span className="shrink-0">{w.label}</span>
+                              <span className="text-right">{w.text}</span>
+                            </li>
+                          ))}
+                        </ul>
                       )}
                     </li>
                   );

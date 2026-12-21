@@ -18,8 +18,11 @@ import {
   layoutColumns,
   modelDonut,
   modelSplitAvailable,
+  noLandedText,
   PALETTE,
+  qualityChurnText,
   quota,
+  quotaNote,
   reportIsEmpty,
   review,
   sortHarnessQualityRows,
@@ -154,16 +157,23 @@ function Report({
     <ReviewCard key="review" data={data} />,
     <QuotaCard key="quota" data={data} />,
   ];
+  const hasLanded = data.throughput.done_tickets > 0 || data.efficiency.landed_tickets > 0;
   return (
     <>
-      <div
-        className="grid gap-2.5"
-        style={{ gridTemplateColumns: `repeat(${kpiColumns}, minmax(0, 1fr))` }}
-      >
-        {kpis(data).map((k) => (
-          <KpiCard key={k.label} kpi={k} />
-        ))}
-      </div>
+      {hasLanded ? (
+        <div
+          className="grid gap-2.5"
+          style={{ gridTemplateColumns: `repeat(${kpiColumns}, minmax(0, 1fr))` }}
+        >
+          {kpis(data).map((k) => (
+            <KpiCard key={k.label} kpi={k} />
+          ))}
+        </div>
+      ) : (
+        <p className="border border-border bg-surface-1 px-3 py-2 font-mono text-sm text-fg-muted">
+          {noLandedText(data)}
+        </p>
+      )}
       <div
         className="grid items-start gap-x-7 gap-y-5"
         style={{ gridTemplateColumns: `repeat(${chartColumns}, minmax(0, 1fr))` }}
@@ -553,7 +563,7 @@ function QuotaCard({ data }: { data: InsightsReport }) {
   if (rows.length === 0) return null;
   const rowH = 44;
   return (
-    <Card title="Weekly quota" note="machine-wide, now · tick = week elapsed">
+    <Card title="Weekly quota" note={quotaNote(rows)}>
       <Figure
         label={rows.map((q) => `${q.label}: ${q.text}`).join("\n")}
         height={rows.length * rowH}
@@ -562,7 +572,7 @@ function QuotaCard({ data }: { data: InsightsReport }) {
           const y = i * rowH;
           const color = q.ahead ? { fill: AHEAD } : {};
           return (
-            <g key={q.label} fontSize={12} fontFamily="var(--font-mono, monospace)">
+            <g key={q.label} fontSize={11} fontFamily="var(--font-mono, monospace)">
               <text x={0} y={y + 13} className="fill-fg">
                 {q.label}
               </text>
@@ -617,7 +627,7 @@ const qualityColumns: QualityColumn[] = [
   },
   {
     key: "abandoned",
-    label: "Aband/Reopen",
+    label: "Abandoned / Reopened",
     title: "Archived after work started without landing / landed then moved out of Done",
     defaultDir: "desc",
   },
@@ -698,7 +708,7 @@ function qualityCell(row: HarnessQualityRow, key: HarnessQualitySortKey): string
     case "abandoned":
       return `${row.abandoned}/${row.reopened}`;
     case "churn":
-      return `${row.review_churn} sb · ${row.churned}t`;
+      return qualityChurnText(row);
     case "first_pass":
       return row.first_pass_text;
     case "time":
@@ -797,7 +807,7 @@ function HarnessQualityTable({ data }: { data: InsightsReport }) {
                             className="ml-1.5 text-fg-muted"
                             title="fewer than 5 landed tickets"
                           >
-                            n&lt;5
+                            &lt;5 tickets
                           </span>
                         )}
                       </>
@@ -912,7 +922,7 @@ function VersionControlTable({ data }: { data: InsightsReport }) {
                             className="ml-1.5 text-fg-muted"
                             title="fewer than 5 landed commits"
                           >
-                            n&lt;5
+                            &lt;5 commits
                           </span>
                         )}
                       </>

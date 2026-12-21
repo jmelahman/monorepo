@@ -1,9 +1,9 @@
 use super::formatting::{empty_report_text, window_scope_text};
 use super::view_model::{
     daily, harness_colors, harness_donut, harness_quality_rows, kpis, model_donut,
-    model_split_available, quota, report_is_empty, review, sort_harness_quality_rows, stages,
-    unattributed_done, version_control_rows, Donut, HarnessQualityRow, Kpi, QualitySortKey,
-    VersionControlRow, NARROW_WIDTH, PALETTE,
+    model_split_available, no_landed_text, quality_churn_text, quota, quota_note, report_is_empty,
+    review, sort_harness_quality_rows, stages, unattributed_done, version_control_rows, Donut,
+    HarnessQualityRow, Kpi, QualitySortKey, VersionControlRow, NARROW_WIDTH, PALETTE,
 };
 use super::{insights_window_index, DEFAULT_INSIGHTS_HOURS, INSIGHTS_WINDOWS};
 use crate::api::{harness_short_label, InsightsResponse};
@@ -36,6 +36,7 @@ pub struct InsightsWidgets {
     empty_text: gtk4::Label,
     pub window_dropdown: gtk4::DropDown,
     kpi_flow: gtk4::FlowBox,
+    no_landed_label: gtk4::Label,
     chart_flow: gtk4::FlowBox,
     quality_box: gtk4::Box,
 }
@@ -141,7 +142,11 @@ pub fn build_insights_page() -> InsightsWidgets {
         .spacing(0)
         .hexpand(true)
         .build();
+    let no_landed_label = label("", &["mono", "text-dim", "insights-empty"]);
+    no_landed_label.set_wrap(true);
+    no_landed_label.set_visible(false);
     sections_box.append(&kpi_flow);
+    sections_box.append(&no_landed_label);
     sections_box.append(&chart_flow);
     sections_box.append(&quality_box);
 
@@ -185,6 +190,7 @@ pub fn build_insights_page() -> InsightsWidgets {
         scope_label,
         window_dropdown,
         kpi_flow,
+        no_landed_label,
         chart_flow,
         quality_box,
     }
@@ -490,10 +496,7 @@ fn quota_card(resp: &InsightsResponse, accent: Accent) -> Option<gtk4::Box> {
     if rows.is_empty() {
         return None;
     }
-    let (card, body) = chart_card(
-        "Weekly quota",
-        Some("machine-wide, now · tick = week elapsed"),
-    );
+    let (card, body) = chart_card("Weekly quota", Some(quota_note(&rows)));
     let summary = rows
         .iter()
         .map(|q| format!("{}: {}", q.label, q.text))
@@ -526,12 +529,12 @@ fn quality_cell_text(row: &HarnessQualityRow, key: QualitySortKey) -> String {
     match key {
         QualitySortKey::Label => {
             let prefix = if row.depth > 0 { "└ " } else { "" };
-            let sample = if row.small_sample { " n<5" } else { "" };
+            let sample = if row.small_sample { "  <5 tickets" } else { "" };
             format!("{prefix}{}{sample}", row.label)
         }
         QualitySortKey::Landed => row.landed.to_string(),
         QualitySortKey::Abandoned => format!("{} / {}", row.abandoned, row.reopened),
-        QualitySortKey::Churn => format!("{} sb · {}t", row.review_churn, row.churned),
+        QualitySortKey::Churn => quality_churn_text(row),
         QualitySortKey::FirstPass => row.first_pass_text.clone(),
         QualitySortKey::TimeToLand => row.time_to_land_text.clone(),
         QualitySortKey::Active => row.active_text.clone(),
@@ -671,7 +674,7 @@ fn version_control_cell_text(row: &VersionControlRow, col: usize) -> String {
     match col {
         0 => {
             let prefix = if row.depth > 0 { "└ " } else { "" };
-            let sample = if row.small_sample { " n<5" } else { "" };
+            let sample = if row.small_sample { "  <5 commits" } else { "" };
             format!("{prefix}{}{sample}", row.label)
         }
         1 => row.commits.to_string(),
@@ -800,6 +803,7 @@ impl StudioWindow {
         clear_box(&self.insights.quality_box);
         if report_is_empty(&resp) {
             kpi_flow.set_visible(false);
+            self.insights.no_landed_label.set_visible(false);
             let message = label(
                 &empty_report_text(&resp.window, filtered),
                 &["mono", "text-dim", "insights-empty"],
@@ -808,9 +812,19 @@ impl StudioWindow {
             chart_flow.insert(&message, -1);
             return;
         }
-        kpi_flow.set_visible(true);
-        for kpi in kpis(&resp) {
-            kpi_flow.insert(&kpi_card(&kpi), -1);
+        let has_landed = resp.throughput.done_tickets > 0 || resp.efficiency.landed_tickets > 0;
+        if has_landed {
+            self.insights.no_landed_label.set_visible(false);
+            kpi_flow.set_visible(true);
+            for kpi in kpis(&resp) {
+                kpi_flow.insert(&kpi_card(&kpi), -1);
+            }
+        } else {
+            kpi_flow.set_visible(false);
+            self.insights
+                .no_landed_label
+                .set_text(&no_landed_text(&resp));
+            self.insights.no_landed_label.set_visible(true);
         }
         let cards = [
             harness_card(&resp),

@@ -64,6 +64,10 @@ pub struct Kpi {
     pub tone: Tone,
 }
 
+fn count_word(n: i64, singular: &str, plural: &str) -> String {
+    format!("{n} {}", if n == 1 { singular } else { plural })
+}
+
 fn percent(n: i64, d: i64) -> Option<f64> {
     (d > 0).then(|| 100.0 * n as f64 / d as f64)
 }
@@ -110,7 +114,10 @@ pub fn kpis(resp: &InsightsResponse) -> Vec<Kpi> {
             value: t
                 .median_doing_to_done_seconds
                 .map_or("—".to_string(), format_human_duration),
-            caption: format!("median · n={}", t.doing_to_done_tickets),
+            caption: format!(
+                "median · {}",
+                count_word(t.doing_to_done_tickets, "ticket", "tickets")
+            ),
             tone: cycle_tone,
         },
         Kpi {
@@ -399,8 +406,9 @@ pub fn stages(resp: &InsightsResponse) -> Vec<Stage> {
         label,
         seconds,
         text: format!(
-            "{} · n={n}",
-            seconds.map_or("—".to_string(), format_human_duration)
+            "{} · {}",
+            seconds.map_or("—".to_string(), format_human_duration),
+            count_word(n, "ticket", "tickets")
         ),
     })
     .collect()
@@ -464,6 +472,30 @@ pub struct Quota {
     pub text: String,
     /// Used is more than 10 points ahead of elapsed.
     pub ahead: bool,
+    /// Reading is older than [`STALE_AFTER_SECONDS`] at report generation time.
+    pub stale: bool,
+}
+
+/// Readings older than this are marked with their age instead of "now".
+const STALE_AFTER_SECONDS: i64 = 30 * 60;
+
+fn format_ago(seconds: i64) -> String {
+    let s = seconds.max(0);
+    if s < 60 {
+        "just now".to_string()
+    } else if s < 3600 {
+        format!("{}m ago", (s as f64 / 60.0).round() as i64)
+    } else {
+        format!("{} ago", format_human_duration(s as f64))
+    }
+}
+
+pub fn quota_note(rows: &[Quota]) -> &'static str {
+    if rows.iter().any(|q| q.stale) {
+        "machine-wide · old readings marked · tick = week elapsed"
+    } else {
+        "machine-wide · tick = week elapsed"
+    }
 }
 
 /// Weekly quota bullets per provider: fill is used, tick is elapsed.
@@ -480,22 +512,37 @@ pub fn quota(resp: &InsightsResponse) -> Vec<Quota> {
                 .filter(|r| *r > 0.0 && *r <= WEEK_SECONDS);
             let elapsed = remaining.map(|r| 100.0 * (1.0 - r / WEEK_SECONDS));
             let used_text = format!("{}% used", used.round() as i64);
-            let (text, ahead) = match (elapsed, remaining) {
-                (Some(el), Some(rem)) => {
+            let age = generated
+                .zip(h.last_seen_at.as_deref().and_then(parse_rfc3339_unix))
+                .map(|(g, s)| g - s);
+            let stale = age.is_some_and(|a| a > STALE_AFTER_SECONDS);
+            let age_suffix = match age {
+                Some(a) if stale => format!(" · as of {}", format_ago(a)),
+                _ => String::new(),
+            };
+            let (text, ahead) = match elapsed {
+                Some(el) => {
                     let diff = used - el;
                     let pp = diff.round() as i64;
-                    let sign = if pp < 0 { "−" } else { "+" };
+                    let pace = if pp == 0 {
+                        "on pace".to_string()
+                    } else {
+                        let abs_pp = pp.abs();
+                        format!(
+                            "{} {}",
+                            count_word(abs_pp, "point", "points"),
+                            if pp > 0 { "ahead" } else { "behind" }
+                        )
+                    };
                     (
                         format!(
-                            "{used_text} · ~{}% elapsed ({}h) · {sign}{} pp",
-                            el.round() as i64,
-                            ((WEEK_SECONDS - rem) / 3600.0).round() as i64,
-                            pp.abs()
+                            "{used_text} · {}% elapsed · {pace}{age_suffix}",
+                            el.round() as i64
                         ),
                         diff > 10.0,
                     )
                 }
-                _ => (format!("{used_text} · pace unavailable"), false),
+                None => (format!("{used_text} · pace unavailable{age_suffix}"), false),
             };
             Some(Quota {
                 label: h.display_label(),
@@ -503,6 +550,7 @@ pub fn quota(resp: &InsightsResponse) -> Vec<Quota> {
                 elapsed,
                 text,
                 ahead,
+                stale,
             })
         })
         .collect()
@@ -594,7 +642,7 @@ impl QualitySortKey {
         match self {
             QualitySortKey::Label => "Harness / model",
             QualitySortKey::Landed => "Landed",
-            QualitySortKey::Abandoned => "Aband / Reopen",
+            QualitySortKey::Abandoned => "Abandoned / Reopened",
             QualitySortKey::Churn => "Churn",
             QualitySortKey::FirstPass => "First-pass",
             QualitySortKey::TimeToLand => "Time to land",
@@ -783,7 +831,11 @@ fn quality_bucket(raw: &InsightsHarnessChurnBucket) -> HarnessQualityBucket {
         churned_tickets: raw.churned_tickets,
         first_pass_tickets: first_pass,
         first_pass_rate: (tickets > 0).then(|| first_pass as f64 / tickets as f64),
-        text: format!("{tickets}t·{}sb", raw.review_churn),
+        text: format!(
+            "{}, {}",
+            count_word(tickets, "ticket", "tickets"),
+            count_word(raw.review_churn, "send-back", "send-backs")
+        ),
     }
 }
 
@@ -826,15 +878,24 @@ fn quality_row(
     let files = raw.median_diff_files;
     let size_text = lines.map_or("—".to_string(), |l| {
         format!(
-            "{} ln / {} f",
-            l.round() as i64,
-            files.unwrap_or(0.0).round() as i64
+            "{} / {}",
+            count_word(l.round() as i64, "line", "lines"),
+            count_word(files.unwrap_or(0.0).round() as i64, "file", "files")
         )
     });
     let small = quality_bucket(&raw.churn_by_size.small);
     let medium = quality_bucket(&raw.churn_by_size.medium);
     let large = quality_bucket(&raw.churn_by_size.large);
-    let churn_by_size_text = format!("S {} · M {} · L {}", small.text, medium.text, large.text);
+    let size_parts: Vec<String> = [("S", &small), ("M", &medium), ("L", &large)]
+        .into_iter()
+        .filter(|(_, b)| b.tickets > 0 || b.review_churn > 0)
+        .map(|(name, b)| format!("{name} {}", b.text))
+        .collect();
+    let churn_by_size_text = if size_parts.is_empty() {
+        "—".to_string()
+    } else {
+        size_parts.join(" · ")
+    };
     HarnessQualityRow {
         id: if depth == 0 {
             harness.to_string()
@@ -878,12 +939,49 @@ fn quality_row(
     }
 }
 
+fn quality_row_is_zero(raw: &InsightsHarnessQualityRow) -> bool {
+    let b = &raw.churn_by_size;
+    raw.landed_tickets == 0
+        && raw.abandoned_tickets == 0
+        && raw.reopened_tickets == 0
+        && raw.review_churn == 0
+        && raw.churned_tickets == 0
+        && raw.first_pass_tickets == 0
+        && raw.post_land_defects.is_none()
+        && raw.time_to_land_tickets == 0
+        && raw.median_time_to_land_seconds.is_none()
+        && raw.active_time_tickets == 0
+        && raw.median_active_seconds.is_none()
+        && raw.token_tickets == 0
+        && raw.tokens_per_landed_ticket.is_none()
+        && raw.diff_size_tickets == 0
+        && raw.median_diff_lines.is_none()
+        && [&b.small, &b.medium, &b.large]
+            .into_iter()
+            .all(|x| x.tickets == 0 && x.review_churn == 0 && x.churned_tickets == 0)
+}
+
+/// Churn cell text with its units spelled out.
+pub fn quality_churn_text(row: &HarnessQualityRow) -> String {
+    format!(
+        "{} · {}",
+        count_word(row.review_churn, "send-back", "send-backs"),
+        count_word(row.churned, "ticket", "tickets")
+    )
+}
+
 /// Per-harness rows with nested known-model rows, in server order.
 pub fn harness_quality_rows(resp: &InsightsResponse) -> Vec<HarnessQualityRow> {
     let mut rows = Vec::new();
     for h in &resp.harness_quality.harnesses {
+        if quality_row_is_zero(h) {
+            continue;
+        }
         rows.push(quality_row(h, "", 0));
         for m in &h.models {
+            if quality_row_is_zero(m) {
+                continue;
+            }
             let observed = if m.observed_model.is_empty() {
                 "Unknown"
             } else {
@@ -964,10 +1062,10 @@ fn version_control_row(
     let files = raw.median_change_files;
     let size_text = lines.map_or("—".to_string(), |l| {
         format!(
-            "{} ln / {} f · n={}",
-            l.round() as i64,
-            files.unwrap_or(0.0).round() as i64,
-            raw.change_size_tickets
+            "{} / {} · {}",
+            count_word(l.round() as i64, "line", "lines"),
+            count_word(files.unwrap_or(0.0).round() as i64, "file", "files"),
+            count_word(raw.change_size_tickets, "ticket", "tickets")
         )
     });
     VersionControlRow {
@@ -1006,12 +1104,29 @@ fn version_control_row(
     }
 }
 
+fn version_control_row_is_zero(raw: &InsightsVersionControlRow) -> bool {
+    raw.landed_commits == 0
+        && raw.landed_tickets == 0
+        && raw.files_touched == 0
+        && raw.lines_added == 0
+        && raw.lines_removed == 0
+        && raw.reworked_lines == 0
+        && raw.follow_up_fix_tickets == 0
+        && raw.change_size_tickets == 0
+}
+
 /// Per-harness version-control rows with nested observed-model rows, in server order.
 pub fn version_control_rows(resp: &InsightsResponse) -> Vec<VersionControlRow> {
     let mut rows = Vec::new();
     for h in &resp.version_control.harnesses {
+        if version_control_row_is_zero(h) {
+            continue;
+        }
         rows.push(version_control_row(h, "", 0));
         for m in &h.models {
+            if version_control_row_is_zero(m) {
+                continue;
+            }
             let observed = if m.observed_model.is_empty() {
                 "Unknown"
             } else {
@@ -1021,6 +1136,21 @@ pub fn version_control_rows(resp: &InsightsResponse) -> Vec<VersionControlRow> {
         }
     }
     rows
+}
+
+/// Plain message in place of dash-only landed-ticket KPIs/tables.
+pub fn no_landed_text(resp: &InsightsResponse) -> String {
+    let hours = resp.window.hours;
+    let span = if hours == 1 {
+        "1 hour".to_string()
+    } else if hours == 24 {
+        "24 hours".to_string()
+    } else if hours % 24 != 0 {
+        format!("{hours} hours")
+    } else {
+        count_word(hours / 24, "day", "days")
+    };
+    format!("No tickets landed in {span}.")
 }
 
 /// KPI and chart columns for a logical width.
@@ -1039,8 +1169,8 @@ pub fn report_is_empty(resp: &InsightsResponse) -> bool {
         && resp.efficiency.landed_tickets == 0
         && resp.quality_loop.auto_review_rounds == 0
         && quota(resp).is_empty()
-        && resp.harness_quality.harnesses.is_empty()
-        && resp.version_control.harnesses.is_empty()
+        && harness_quality_rows(resp).is_empty()
+        && version_control_rows(resp).is_empty()
 }
 
 #[cfg(test)]
@@ -1146,7 +1276,7 @@ mod tests {
         assert_eq!(got, Some(ex["review"].clone()));
         let got: Vec<Value> = quota(&resp)
             .iter()
-            .map(|q| serde_json::json!({"label": q.label, "used": q.used, "elapsed": q.elapsed, "text": q.text, "ahead": q.ahead}))
+            .map(|q| serde_json::json!({"label": q.label, "used": q.used, "elapsed": q.elapsed, "text": q.text, "ahead": q.ahead, "stale": q.stale}))
             .collect();
         assert_eq!(Value::Array(got), ex["quota"]);
     }
@@ -1166,12 +1296,22 @@ mod tests {
     fn empty_and_zero_denominators_show_dashes() {
         let resp = InsightsResponse::default();
         assert!(report_is_empty(&resp));
+        let mut zero_quality_only = InsightsResponse::default();
+        zero_quality_only
+            .harness_quality
+            .harnesses
+            .push(InsightsHarnessQualityRow {
+                harness: "opencode".to_string(),
+                ..Default::default()
+            });
+        assert!(report_is_empty(&zero_quality_only));
         let mut quality_only = InsightsResponse::default();
         quality_only
             .harness_quality
             .harnesses
             .push(InsightsHarnessQualityRow {
                 harness: "opencode".to_string(),
+                landed_tickets: 1,
                 ..Default::default()
             });
         assert!(!report_is_empty(&quality_only));
@@ -1234,17 +1374,50 @@ mod tests {
     }
 
     #[test]
-    fn quota_rejects_resets_beyond_a_week() {
+    fn quota_rejects_resets_beyond_a_week_and_marks_old_readings() {
         let resp: InsightsResponse = serde_json::from_str(
             r#"{"generated_at":"2026-12-17T12:00:00Z","spend":{"harnesses":[
                 {"id":"claude","weekly_percent":10,"weekly_resets_at":"2026-12-30T12:00:00Z"},
-                {"id":"codex","weekly_percent":10,"weekly_resets_at":"2026-12-24T00:00:00Z"}]}}"#,
+                {"id":"codex","weekly_percent":10,"weekly_resets_at":"2026-12-24T00:00:00Z","last_seen_at":"2026-12-17T11:45:00Z"},
+                {"id":"opencode","weekly_percent":50,"weekly_resets_at":"2026-12-24T00:00:00Z","last_seen_at":"2026-12-17T10:30:00Z"}]}}"#,
         )
         .unwrap_or_default();
         let q = quota(&resp);
         assert_eq!(q[0].text, "10% used · pace unavailable");
-        assert_eq!(q[1].text, "10% used · ~7% elapsed (12h) · +3 pp");
+        assert!(!q[0].stale);
+        assert_eq!(q[1].text, "10% used · 7% elapsed · 3 points ahead");
         assert!(!q[1].ahead);
+        assert!(!q[1].stale);
+        assert_eq!(
+            q[2].text,
+            "50% used · 7% elapsed · 43 points ahead · as of 1h 30m ago"
+        );
+        assert!(q[2].ahead);
+        assert!(q[2].stale);
+        assert_eq!(quota_note(&q[..2]), "machine-wide · tick = week elapsed");
+        assert_eq!(
+            quota_note(&q),
+            "machine-wide · old readings marked · tick = week elapsed"
+        );
+    }
+
+    #[test]
+    fn spells_out_churn_hides_zero_vc_rows_and_formats_no_landed() {
+        let (resp, _) = fixture();
+        let rows = harness_quality_rows(&resp);
+        assert!(rows.iter().all(|r| r.harness != "claude"));
+        assert_eq!(quality_churn_text(&rows[0]), "4 send-backs · 2 tickets");
+        let zero_vc: InsightsResponse = serde_json::from_str(
+            r#"{"version_control":{"harnesses":[{"harness":"claude","landed_commits":0}]}}"#,
+        )
+        .unwrap_or_default();
+        assert!(version_control_rows(&zero_vc).is_empty());
+        let w7: InsightsResponse = serde_json::from_str(r#"{"window":{"hours":168}}"#).unwrap();
+        let w1d: InsightsResponse = serde_json::from_str(r#"{"window":{"hours":24}}"#).unwrap();
+        let w1h: InsightsResponse = serde_json::from_str(r#"{"window":{"hours":1}}"#).unwrap();
+        assert_eq!(no_landed_text(&w7), "No tickets landed in 7 days.");
+        assert_eq!(no_landed_text(&w1d), "No tickets landed in 24 hours.");
+        assert_eq!(no_landed_text(&w1h), "No tickets landed in 1 hour.");
     }
     #[test]
     fn harness_quality_rows_match_fixture() {
@@ -1270,13 +1443,7 @@ mod tests {
         let shape: Vec<(i32, &str)> = rows.iter().map(|r| (r.depth, r.harness.as_str())).collect();
         assert_eq!(
             shape,
-            vec![
-                (0, "opencode"),
-                (1, "opencode"),
-                (0, "codex"),
-                (1, "codex"),
-                (0, "claude"),
-            ]
+            vec![(0, "opencode"), (1, "opencode"), (0, "codex"), (1, "codex"),]
         );
         for pair in rows.windows(2) {
             if pair[1].depth == 1 {
@@ -1292,7 +1459,7 @@ mod tests {
         let mut rows = harness_quality_rows(&resp);
         sort_harness_quality_rows(&mut rows, QualitySortKey::Landed, true);
         let landed: Vec<i64> = rows.iter().map(|r| r.landed).collect();
-        assert_eq!(landed, vec![6, 4, 2, 2, 0]);
+        assert_eq!(landed, vec![6, 4, 2, 2]);
         let mut rows = harness_quality_rows(&resp);
         sort_harness_quality_rows(&mut rows, QualitySortKey::Active, false);
         assert_eq!(rows.last().map(|r| r.active_seconds), Some(None));

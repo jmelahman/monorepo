@@ -314,27 +314,55 @@ function observation(asOf: string | undefined, stale: boolean | undefined, now: 
   return stale ? ` · stale · as of ${age}` : ` · as of ${age}`;
 }
 
+export type UsageWindowRow = { label: string; text: string };
+
+// usageHarnessWindows is the plain list of each plan window with its reset
+// time and freshness: shown in the usage popover, not hidden in a tooltip.
+export function usageHarnessWindows(h: HarnessUsage, now = Date.now()): UsageWindowRow[] {
+  const p = h.plan;
+  if (!p) return [];
+  const rows: UsageWindowRow[] = [];
+  if (p.session_percent != null) {
+    rows.push({
+      label: h.id === "claude" ? "5-hour session limit" : "Session limit",
+      text: `${formatPercent(p.session_percent)}${resetSuffix(
+        p.session_resets_at,
+        p.session_reset_text,
+        now,
+      )}${observation(p.session_as_of, p.session_stale, now)}`,
+    });
+  }
+  if (p.weekly_percent != null) {
+    rows.push({
+      label: "Weekly limit",
+      text: `${formatPercent(p.weekly_percent)}${resetSuffix(
+        p.weekly_resets_at,
+        p.weekly_reset_text,
+        now,
+      )}${observation(p.weekly_as_of, p.weekly_stale, now)}`,
+    });
+  }
+  if (p.monthly_percent != null) {
+    rows.push({
+      label: "Monthly limit",
+      text: `${formatPercent(p.monthly_percent)}${resetSuffix(
+        p.monthly_resets_at,
+        p.monthly_reset_text,
+        now,
+      )}${observation(p.monthly_as_of, p.monthly_stale, now)}`,
+    });
+  }
+  return rows;
+}
+
 export function usageHarnessTooltip(h: HarnessUsage, now = Date.now()): string {
   const label = h.label || harnessShortLabel(h.id);
   const cap = h.limit != null ? `${h.used}/${h.limit}` : `${h.used}`;
   const lines = [`${label}: ${cap} workers`];
   const p = h.plan;
   if (p) {
-    if (p.weekly_percent != null) {
-      const reset = resetSuffix(p.weekly_resets_at, p.weekly_reset_text, now);
-      const asOf = observation(p.weekly_as_of, p.weekly_stale, now);
-      lines.push(`Weekly limit: ${formatPercent(p.weekly_percent)}${reset}${asOf}`);
-    }
-    if (p.session_percent != null) {
-      const reset = resetSuffix(p.session_resets_at, p.session_reset_text, now);
-      const asOf = observation(p.session_as_of, p.session_stale, now);
-      const limit = h.id === "claude" ? "5-hour session limit" : "Session limit";
-      lines.push(`${limit}: ${formatPercent(p.session_percent)}${reset}${asOf}`);
-    }
-    if (p.monthly_percent != null) {
-      const reset = resetSuffix(p.monthly_resets_at, p.monthly_reset_text, now);
-      const asOf = observation(p.monthly_as_of, p.monthly_stale, now);
-      lines.push(`Monthly limit: ${formatPercent(p.monthly_percent)}${reset}${asOf}`);
+    for (const row of usageHarnessWindows(h, now)) {
+      lines.push(`${row.label}: ${row.text}`);
     }
     if (p.cost_usd != null || p.tokens != null) {
       const days = p.window_days ?? 7;

@@ -208,10 +208,14 @@ impl StudioWindow {
             bx.append(&none);
         } else {
             for h in &harnesses {
+                let entry = gtk4::Box::builder()
+                    .orientation(gtk4::Orientation::Vertical)
+                    .spacing(2)
+                    .css_classes(["usage-row"])
+                    .build();
                 let row = gtk4::Box::builder()
                     .orientation(gtk4::Orientation::Horizontal)
                     .spacing(8)
-                    .css_classes(["usage-row"])
                     .build();
                 let chip = gtk4::Label::builder()
                     .label(h.chip_text())
@@ -225,19 +229,41 @@ impl StudioWindow {
                     .xalign(0.0)
                     .build();
                 row.append(&chip);
-                if let Some(p) = &h.plan {
-                    let seen = p.last_seen_text();
-                    if !seen.is_empty() {
-                        let tag = gtk4::Label::builder()
-                            .label("last seen")
-                            .css_classes(["usage-dim"])
-                            .halign(gtk4::Align::End)
-                            .build();
-                        row.append(&tag);
-                    }
+                if let Some(freshness) = h.freshness_text() {
+                    let tag = gtk4::Label::builder()
+                        .label(freshness)
+                        .css_classes(["usage-dim"])
+                        .halign(gtk4::Align::End)
+                        .build();
+                    row.append(&tag);
                 }
-                row.set_tooltip_text(Some(&h.tooltip()));
-                bx.append(&row);
+                entry.append(&row);
+                for window in h.window_rows() {
+                    let detail = gtk4::Box::builder()
+                        .orientation(gtk4::Orientation::Horizontal)
+                        .spacing(8)
+                        .margin_start(8)
+                        .css_classes(["usage-dim"])
+                        .build();
+                    let window_label = gtk4::Label::builder()
+                        .label(&window.label)
+                        .halign(gtk4::Align::Start)
+                        .valign(gtk4::Align::Start)
+                        .build();
+                    let window_text = gtk4::Label::builder()
+                        .label(&window.text)
+                        .halign(gtk4::Align::End)
+                        .hexpand(true)
+                        .wrap(true)
+                        .justify(gtk4::Justification::Right)
+                        .xalign(1.0)
+                        .build();
+                    detail.append(&window_label);
+                    detail.append(&window_text);
+                    entry.append(&detail);
+                }
+                entry.set_tooltip_text(Some(&h.tooltip()));
+                bx.append(&entry);
             }
         }
 

@@ -13,6 +13,7 @@ type InsightsHarnessSpend = {
   label: string;
   weekly_percent?: number | null;
   weekly_resets_at?: string | null;
+  last_seen_at?: string | null;
 };
 
 type InsightsTrendBucket = { start: string; days: number; done_tickets: number };
