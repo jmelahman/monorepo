@@ -89,7 +89,7 @@ agents' state in the home directory (`~/.claude`, `~/.gemini` and the like), and
 (Go, Bun and Cargo build caches are shared across worktrees; `CARGO_TARGET_DIR`
 is a shared per-repo target directory under `~/.cache/kanban/cargo-target`).
 `~/.cargo`'s config and credentials and the `~/.rustup` toolchains stay
-read-only. It shares the host's network. Each session also gets `~/.local/bin` and `~/.cargo/bin` first on `PATH` (`~/.bun/bin` is excluded because `~/.bun` is session-writable), and an ignored `node_modules` is seeded by copying the board checkout's installed copy when the manifest and lockfile match; only a changed lockfile or an uninstalled package needs `bun install --frozen-lockfile` (cached).
+read-only. It shares the host's network. Each session also gets `~/.local/bin` and `~/.cargo/bin` first on `PATH` unless inside a writable mount, inherited entries under session-writable mounts (`~/.bun/bin`, `~/go/bin`, the worktree) are dropped, and an ignored `node_modules` is seeded by copying the board checkout's installed copy when the manifest and lockfile match; only a changed lockfile or an uninstalled package needs `bun install --frozen-lockfile` (cached).
 
 Add to that only what the project needs:
 

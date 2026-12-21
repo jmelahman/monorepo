@@ -6,8 +6,9 @@ below translate `.vscode/tasks.json` (the source of truth) for shell use.
 ## Worker toolchain
 
 Worker sessions get their toolchain without setup: the server puts
-`~/.local/bin` and `~/.cargo/bin` first on their `PATH` (not session-writable
-`~/.bun/bin`), seeds each worktree's ignored `node_modules` by copying the
+`~/.local/bin` and `~/.cargo/bin` first on their `PATH`, drops inherited
+entries under session-writable mounts (such as `~/.bun/bin`, `~/go/bin` and
+the worktree), seeds each worktree's ignored `node_modules` by copying the
 board checkout's installed copy when `package.json` and the lockfile match
 (never hardlinking into the read-only checkout; only a changed lockfile or an
 uninstalled package needs a cached `bun install --frozen-lockfile`), and

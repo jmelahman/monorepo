@@ -225,31 +225,78 @@ func UserToolDirs(home string) []string {
 	}
 }
 
-// PrependToolPath puts the existing UserToolDirs first on pathEnv, preserving
-// the order of any directory already present.
-func PrependToolPath(pathEnv, home string) string {
-	dirs := UserToolDirs(home)
-	if len(dirs) == 0 {
-		return pathEnv
+// SessionWritableDirs returns the host directories a sandbox mounts
+// writable whose paths could also appear in PATH: every writable bind, plus
+// the dedicated state home and its mounted $HOME destination when the
+// restricted profile replaces the home directory.
+func (s *Spec) SessionWritableDirs(home string) []string {
+	out := append([]string(nil), s.Binds...)
+	if s.StateHome != "" {
+		out = append(out, s.StateHome)
+		if home != "" {
+			out = append(out, home)
+		}
+	}
+	return out
+}
+
+// PrependToolPath puts the existing UserToolDirs first on pathEnv and drops
+// entries under session-writable mounts (spec.Binds, including HomeBinds such
+// as ~/.bun, ~/go and ~/.cache) from both those tool directories and the
+// inherited PATH, unless a read-only bind covers the entry. The remaining
+// inherited entries keep their original order.
+func PrependToolPath(pathEnv, home string, writableDirs, readOnlyDirs []string) string {
+	writable := cleanPathRoots(writableDirs)
+	readOnly := cleanPathRoots(readOnlyDirs)
+	blocked := func(p string) bool {
+		if p == "" || !filepath.IsAbs(p) {
+			return false
+		}
+		cp := filepath.Clean(p)
+		for _, ro := range readOnly {
+			if pathEqualsOrAncestor(ro, cp) {
+				return false
+			}
+		}
+		for _, w := range writable {
+			if pathEqualsOrAncestor(w, cp) {
+				return true
+			}
+		}
+		return false
 	}
 	var parts []string
 	seen := map[string]bool{}
 	add := func(p string) {
-		if p == "" || seen[p] {
+		if blocked(p) || seen[p] {
 			return
 		}
 		seen[p] = true
 		parts = append(parts, p)
 	}
-	for _, dir := range dirs {
+	for _, dir := range UserToolDirs(home) {
 		if info, err := os.Stat(dir); err == nil && info.IsDir() {
 			add(dir)
 		}
 	}
 	for _, part := range filepath.SplitList(pathEnv) {
+		if part == "" {
+			continue
+		}
 		add(part)
 	}
 	return strings.Join(parts, string(filepath.ListSeparator))
+}
+
+func cleanPathRoots(paths []string) []string {
+	out := make([]string, 0, len(paths))
+	for _, p := range paths {
+		if p == "" || !filepath.IsAbs(p) {
+			continue
+		}
+		out = append(out, filepath.Clean(p))
+	}
+	return out
 }
 
 // bunWorktreeKey identifies a worktree's node_modules store directory.

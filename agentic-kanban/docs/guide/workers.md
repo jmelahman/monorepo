@@ -6,12 +6,16 @@ the worktree.
 
 ## What a fresh worktree has
 
-- **User tool directories on `PATH`.** Every session process (agent, shell,
-  task) gets `~/.local/bin` and `~/.cargo/bin` ahead of the server's `PATH`,
-  even when the server itself runs under a minimal systemd `PATH`. That is
-  where `kanban` and rustup's `cargo` live. `~/.bun/bin` is deliberately not
-  on `PATH`: `~/.bun` is session-writable, so a previous session could plant a
-  binary there; Bun comes from the project devShell instead.
+- **Read-only user tool directories on `PATH`.** Every session process
+  (agent, shell, task) gets `~/.local/bin` and `~/.cargo/bin` ahead of the
+  server's `PATH`, even when the server itself runs under a minimal systemd
+  `PATH`. That is where `kanban` and rustup's `cargo` live. Entries under any
+  session-writable mount (the worktree, `~/.bun`, `~/go`, `~/.cache`, custom
+  binds, and `~/.cargo/bin` when `~/.cargo` is bound writable) are dropped
+  from both those tool directories and the inherited `PATH`, so a previous
+  session cannot plant a binary there and hijack a later one. Read-only
+  entries keep their original order; Bun comes from the project devShell
+  rather than `~/.bun/bin`.
 - **The project devShell when configured.** If the project has a `flake.nix`
   devShell, set `[sandbox] nix_develop` in [`.kanban.toml`](./configuration#sandbox)
   (this repository's `.config/kanban/config.toml` sets

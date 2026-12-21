@@ -1302,9 +1302,16 @@ sessions trust. A changed manifest leaves the store empty so
 `bun install --frozen-lockfile` runs against the new lockfile instead of
 silently using stale packages.
 
-Also never put session-writable `~/.bun/bin` on `PATH`: a session can plant
-`bun`/`bunx`/tool-named binaries there and poison every later session. Prepend
-only `~/.local/bin` and `~/.cargo/bin`, which stay read-only in the sandbox.
+Also never put session-writable directories on `PATH`, whether prepended or
+inherited from the server: a session can plant `bun`/`bunx`/tool-named
+binaries there and poison every later session. Prepend only `~/.local/bin`
+and `~/.cargo/bin` when they are outside writable mounts, and filter inherited
+`PATH` entries against the sandbox's writable mounts (`Spec.Binds` and
+`HomeBinds`, plus `StateHome` and its mounted `$HOME` destination in the
+restricted profile, and project `[sandbox].binds`). That drops `~/.bun/bin`,
+`~/go/bin`, `~/.cache/...`, worktree paths, and `~/.cargo/bin` when `~/.cargo`
+is bound writable, while entries under read-only binds and other read-only
+entries stay in their original order.
 
 ### Filesync archive cleanup follows the archive write
 

@@ -894,7 +894,7 @@ func TestPrependToolPathPutsUserToolsFirst(t *testing.T) {
 	cargo := filepath.Join(home, ".cargo", "bin")
 	bun := filepath.Join(home, ".bun", "bin")
 	base := "/usr/bin:" + local
-	got := PrependToolPath(base, home)
+	got := PrependToolPath(base, home, HomeBinds(home), nil)
 	want := strings.Join([]string{local, cargo, "/usr/bin"}, ":")
 	if got != want {
 		t.Fatalf("PrependToolPath(%q) = %q, want %q", base, got, want)
@@ -906,11 +906,51 @@ func TestPrependToolPathPutsUserToolsFirst(t *testing.T) {
 	// Missing tool directories are skipped; existing order is kept,
 	// duplicates are dropped, and a missing home is a no-op.
 	emptyHome := t.TempDir()
-	if got, want := PrependToolPath("/usr/bin:/bin", emptyHome), "/usr/bin:/bin"; got != want {
+	if got, want := PrependToolPath("/usr/bin:/bin", emptyHome, HomeBinds(emptyHome), nil), "/usr/bin:/bin"; got != want {
 		t.Errorf("PrependToolPath with no tool dirs = %q, want %q", got, want)
 	}
-	if got := PrependToolPath(base, ""); got != base {
+	if got := PrependToolPath(base, "", nil, nil); got != base {
 		t.Errorf("PrependToolPath with empty home = %q, want %q", got, base)
+	}
+}
+
+func TestPrependToolPathStripsInheritedWritableEntries(t *testing.T) {
+	home := t.TempDir()
+	for _, rel := range []string{".local/bin", ".cargo/bin", ".bun/bin", "go/bin", ".cache/tools/bin"} {
+		if err := os.MkdirAll(filepath.Join(home, filepath.FromSlash(rel)), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	worktree := t.TempDir()
+	extraBind := t.TempDir()
+	local := filepath.Join(home, ".local", "bin")
+	cargo := filepath.Join(home, ".cargo", "bin")
+	bun := filepath.Join(home, ".bun", "bin")
+	goBin := filepath.Join(home, "go", "bin")
+	cacheBin := filepath.Join(home, ".cache", "tools", "bin")
+	worktreeBin := filepath.Join(worktree, "bin")
+	extraBin := filepath.Join(extraBind, "bin")
+	outside := filepath.Join(t.TempDir(), "bin")
+	base := strings.Join([]string{
+		"/usr/bin", bun, goBin, local, "/bin", cargo, cacheBin, worktreeBin, extraBin, outside,
+	}, ":")
+	writable := append(HomeBinds(home), worktree, extraBind)
+	got := PrependToolPath(base, home, writable, nil)
+	want := strings.Join([]string{local, cargo, "/usr/bin", "/bin", outside}, ":")
+	if got != want {
+		t.Fatalf("PrependToolPath = %q, want %q", got, want)
+	}
+
+	// A read-only bind nested inside a writable mount keeps that entry.
+	roRoot := t.TempDir()
+	roKept := filepath.Join(roRoot, "ro-bin")
+	if err := os.MkdirAll(roKept, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	roBase := "/usr/bin:" + roKept + ":" + filepath.Join(roRoot, "rw-bin")
+	got = PrependToolPath(roBase, "", []string{roRoot}, []string{roKept})
+	if want := "/usr/bin:" + roKept; got != want {
+		t.Fatalf("PrependToolPath with read-only bind = %q, want %q", got, want)
 	}
 }
 
