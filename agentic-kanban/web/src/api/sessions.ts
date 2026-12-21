@@ -12,6 +12,8 @@ export type Session = {
   container_name?: string;
   status: string;
   activity?: string;
+  // How the last agent ended when it exited on its own; -1 for a signal.
+  agent_exit_code?: number;
   started_at?: number;
   stopped_at?: number;
   pr_state?: PRState | "";

@@ -43,12 +43,13 @@ export function InfoPanel({
       ? fileTicket.needs_user.question
       : undefined;
   const answered = answeredQuestion(fileTicket?.needs_user);
-  const statusDisplay = statusText(
-    openQuestion,
-    session?.status,
-    columnName,
-    session?.worktree_cleaned_at != null,
-  );
+  const statusDisplay = statusText({
+    question: openQuestion,
+    column: columnName,
+    session,
+    wait: ticket?.progress?.wait,
+    cleanedUp: session?.worktree_cleaned_at != null,
+  });
   const notes = latestNotes(fileTicket?.notes, 3);
   const body = (fileTicket?.body?.trim() ? fileTicket.body : (ticket?.body ?? "")).trim();
   const reporter = (fileTicket?.reporter ?? ticket?.reporter ?? "").trim();

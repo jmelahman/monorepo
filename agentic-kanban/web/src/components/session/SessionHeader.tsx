@@ -8,6 +8,8 @@ export function SessionHeader({
   ticketTitle,
   progress,
   session,
+  columnName,
+  needsAnswer,
   onClose,
   onExpand,
 }: {
@@ -15,7 +17,12 @@ export function SessionHeader({
   ticketId: number;
   ticketTitle: string | undefined;
   progress?: TicketProgress | null;
-  session?: Pick<Session, "id" | "status" | "activity" | "harness" | "model" | "started_at"> | null;
+  session?: Pick<
+    Session,
+    "id" | "status" | "activity" | "agent_exit_code" | "harness" | "model" | "started_at"
+  > | null;
+  columnName?: string;
+  needsAnswer?: boolean;
   onClose: () => void;
   onExpand?: () => void;
 }) {
@@ -28,7 +35,12 @@ export function SessionHeader({
               {metaTag}
             </div>
           )}
-          <TicketProgressChip progress={progress} session={session} />
+          <TicketProgressChip
+            progress={progress}
+            session={session}
+            column={columnName}
+            needsAnswer={needsAnswer}
+          />
         </div>
         <div className="mt-0.5 truncate text-[19px] font-medium text-fg">
           {ticketTitle ?? `#${ticketId}`}

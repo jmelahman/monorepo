@@ -6,7 +6,8 @@ import { useBoardSubscription } from "@/hooks/useBoardSubscription";
 import { fetchBoardStructure, type BoardStructure, useSession, useTicket } from "@/store";
 import { projectLabel } from "./studioHelpers";
 import { HarnessIcon, harnessClass } from "./HarnessBadge";
-import { type SidebarFlagTone, ticketStatusTag } from "./studio/ticketPane";
+import { AGENT_TONE_CLASS } from "./studio/agentState";
+import { ticketStatusTag } from "./studio/ticketPane";
 
 function columnRank(name: string): number {
   const n = name.trim().toLowerCase();
@@ -29,15 +30,6 @@ function orderColumns(columns: Column[], selectedColumnId: number | null): Colum
       return a.position - b.position;
     });
 }
-
-const FLAG_TONE_CLASS: Record<SidebarFlagTone, string> = {
-  waiting: "text-accent-500",
-  review: "text-accent-500",
-  working: "text-success",
-  stalled: "text-danger",
-  attention: "text-warning",
-  session: "text-fg-dim",
-};
 
 export function StudioOverview({
   boards,
@@ -234,7 +226,7 @@ function StudioTicketRow({
   if (!ticket) return null;
 
   const isWaiting = Boolean(ticket.slug && waitingSlugs.has(ticket.slug));
-  const tag = ticketStatusTag(columnName, isWaiting, session);
+  const tag = ticketStatusTag(columnName, isWaiting, session, ticket.progress?.wait);
 
   return (
     <button
@@ -255,8 +247,8 @@ function StudioTicketRow({
           title={tag.tooltip}
           className={`inline-flex shrink-0 items-center gap-1 font-mono text-[11px] font-medium tracking-[0.04em] ${
             tag.harness
-              ? (harnessClass(tag.harness) ?? FLAG_TONE_CLASS[tag.tone])
-              : FLAG_TONE_CLASS[tag.tone]
+              ? (harnessClass(tag.harness) ?? AGENT_TONE_CLASS[tag.tone])
+              : AGENT_TONE_CLASS[tag.tone]
           }`}
         >
           {tag.harness && <HarnessIcon harness={tag.harness} size={11} />}

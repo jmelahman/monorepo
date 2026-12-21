@@ -1,3 +1,4 @@
+import { agentState } from "@/components/studio/agentState";
 import { describe, expect, test } from "bun:test";
 import {
   sessionPtyWsPath,
@@ -93,64 +94,100 @@ describe("headerTag and agentLine", () => {
   });
 });
 
-describe("ticketStatusTag", () => {
-  test("prioritizes waiting on you, then session activity/status, then column", () => {
-    const working = { status: "working", activity: "working", harness: "claude" };
-    expect(ticketStatusTag("Review", true, working)).toEqual({
-      label: "waiting on you",
-      tone: "waiting",
-      tooltip: "Needs your answer",
+describe("agentState", () => {
+  const idle = { status: "idle", activity: "" };
+  const waiting = { status: "idle", activity: "waiting-for-input" };
+  const exited = { status: "idle", activity: "exited" };
+  const cases: [string, Parameters<typeof agentState>[0], string | null, string?][] = [
+    ["an open question wins", { needsAnswer: true, session: idle }, "waiting on you", "waiting"],
+    ["working", { session: { status: "working", activity: "working" } }, "working", "working"],
+    ["starting", { session: { status: "starting" } }, "starting", "working"],
+    ["reviewing", { session: { status: "reviewing" } }, "reviewing", "working"],
+    ["auto-review wait", { session: idle, wait: { kind: "auto-review" } }, "reviewing"],
+    ["fixing", { wait: { kind: "worker-fixing" } }, "fixing review findings", "working"],
+    ["limited", { session: waiting, wait: { kind: "limited" } }, "limited", "attention"],
+    ["landing blocked", { wait: { kind: "landing-blocked" } }, "landing blocked", "attention"],
+    [
+      "permission prompt",
+      { session: { status: "working", activity: "prompt-blocked" } },
+      "waiting for permission",
+      "attention",
+    ],
+    ["waiting in Doing", { column: "Doing", session: waiting }, "waiting for input", "attention"],
+    ["waiting in Review", { column: "Review", session: waiting }, "ready for review", "review"],
+    ["waiting in Done", { column: "Done", session: waiting }, "done", "neutral"],
+    [
+      "exit 0 in Review",
+      { column: "Review", session: { ...exited, agent_exit_code: 0 } },
+      "ready for review",
+      "review",
+    ],
+    [
+      "exit 0 in Done",
+      { column: "Done", session: { ...exited, agent_exit_code: 0 } },
+      "done",
+      "neutral",
+    ],
+    ["stopped in Review", { column: "Review", session: { status: "stopped" } }, "ready for review"],
+    [
+      "non-zero exit in Review",
+      { column: "Review", session: { ...exited, agent_exit_code: 2 } },
+      "crashed",
+      "error",
+    ],
+    [
+      "killed in Done",
+      { column: "Done", session: { ...exited, agent_exit_code: -1 } },
+      "crashed",
+      "error",
+    ],
+    ["exit in Doing", { column: "Doing", session: exited }, "exited", "error"],
+    ["failed session", { column: "Review", session: { status: "error" } }, "error", "error"],
+    ["idle", { column: "Doing", session: idle }, "idle", "neutral"],
+    ["review without a session", { column: "Review" }, "ready for review", "review"],
+    ["no agent", { column: "Doing", wait: { kind: "stale" } }, "no agent", "neutral"],
+    ["blocked column", { column: "Blocked" }, "blocked", "error"],
+    ["nothing to say", { column: "Backlog" }, null],
+    ["done without a session", { column: "Done" }, null],
+  ];
+  for (const [name, input, label, tone] of cases) {
+    test(name, () => {
+      const got = agentState(input);
+      expect(got?.label ?? null).toBe(label);
+      if (tone) expect(got?.tone as string).toBe(tone);
     });
+  }
+});
 
-    expect(ticketStatusTag("Doing", false, working)?.label).toBe("● working");
-    expect(
-      ticketStatusTag("Doing", false, {
-        status: "working",
-        activity: "prompt-blocked",
-        harness: "agy",
-      })?.label,
-    ).toBe("● blocked");
-    expect(
-      ticketStatusTag("Doing", false, {
-        status: "idle",
-        activity: "waiting-for-input",
-        harness: "agy",
-      })?.label,
-    ).toBe("● waiting");
-    expect(
-      ticketStatusTag("Doing", false, { status: "idle", activity: "exited", harness: "claude" }),
-    ).toEqual({
-      label: "● exited",
-      tone: "stalled",
-      tooltip: "Harness: claude",
-    });
+describe("ticketStatusTag", () => {
+  test("adds the harness to the shared state", () => {
     expect(
       ticketStatusTag("Doing", false, { status: "idle", activity: "", harness: "claude" }),
     ).toEqual({
-      label: "claude",
-      tone: "session",
-      tooltip: "Harness: claude",
+      label: "idle",
+      tone: "neutral",
+      tooltip: "Its agent is idle. Harness: claude",
       harness: "claude",
     });
-    expect(ticketStatusTag("Doing", false, { status: "idle", activity: "" })?.label).toBe("● idle");
-
-    expect(ticketStatusTag("Review", false, null)).toEqual({
-      label: "review",
-      tone: "review",
-    });
-    expect(ticketStatusTag("Blocked", false, null)?.label).toBe("blocked");
+    expect(ticketStatusTag("Review", true, null)?.label).toBe("waiting on you");
     expect(ticketStatusTag("Backlog", false, null)).toBeNull();
   });
 });
 
 describe("Info tab helpers", () => {
-  test("statusText puts open question first, then session status and column", () => {
-    expect(statusText("Pick A or B?", "working", "Doing")).toBe("Waiting on you: Pick A or B?");
-    expect(statusText(null, "idle", "Doing")).toBe("Agent idle · Doing");
-    expect(statusText(null, "working", "Doing")).toBe("Agent working · Doing");
-    expect(statusText(null, "stopped", "Done")).toBe("No agent running · Done");
-    expect(statusText(null, null, "Ready")).toBe("No session · Ready");
-    expect(statusText(" ", null, "")).toBe("No session");
+  test("statusText puts an open question first, then the agent state and column", () => {
+    const working = { status: "working" };
+    expect(statusText({ question: "Pick A or B?", session: working, column: "Doing" })).toBe(
+      "Waiting on you: Pick A or B?",
+    );
+    expect(statusText({ session: working, column: "Doing" })).toBe("Working · Doing");
+    expect(statusText({ session: { status: "stopped" }, column: "Review" })).toBe(
+      "Ready for review · Review",
+    );
+    expect(statusText({ session: { status: "stopped" }, column: "Done" })).toBe("Done");
+    expect(statusText({ column: "Ready" })).toBe("No session · Ready");
+    expect(statusText({ cleanedUp: true, column: "Done" })).toBe("Cleaned up · Done");
+    expect(statusText({ question: " " })).toBe("No session");
   });
 
   test("answeredQuestion returns a saved answer with its question", () => {

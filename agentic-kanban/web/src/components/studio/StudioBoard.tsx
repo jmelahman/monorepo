@@ -162,6 +162,7 @@ export function StudioBoard({
                       key={`${boardId}:${ticket.id}`}
                       boardId={boardId}
                       ticketId={ticket.id}
+                      columnName={col.name}
                       sessionId={sessionIdByTicket.get(`${boardId}:${ticket.id}`) ?? null}
                       defaultHarness={defaultHarnessByBoardId.get(boardId)}
                       projectLabel={showProject ? (projectByBoardId.get(boardId) ?? null) : null}
@@ -188,6 +189,7 @@ function BoardSubscription({ boardId }: { boardId: number }) {
 function StudioBoardCard({
   boardId,
   ticketId,
+  columnName,
   sessionId,
   defaultHarness,
   projectLabel,
@@ -197,6 +199,7 @@ function StudioBoardCard({
 }: {
   boardId: number;
   ticketId: number;
+  columnName: string;
   sessionId: number | null;
   defaultHarness?: string;
   projectLabel: string | null;
@@ -237,7 +240,9 @@ function StudioBoardCard({
         />
         {badge && <TicketCardBadge badge={badge} />}
       </div>
-      <TicketProgressChip progress={ticket.progress} session={session} />
+      {!isWaiting && (
+        <TicketProgressChip progress={ticket.progress} session={session} column={columnName} />
+      )}
       {(ticket.labels?.length ?? 0) > 0 && (
         <div className="flex flex-wrap items-center gap-1.5 font-mono text-[10px] tracking-[0.04em] text-fg-dim">
           {(ticket.labels ?? []).map((l) => (

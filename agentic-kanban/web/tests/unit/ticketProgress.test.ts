@@ -7,7 +7,7 @@ import {
 } from "@/components/studio/ticketPane";
 
 describe("ticketProgressChip", () => {
-  test("formats the waiting phrase and keeps doing, review and worker details in the tooltip", () => {
+  test("says the shared state and keeps doing, review and worker details in the tooltip", () => {
     const chip = ticketProgressChip(
       {
         doing_since: 1_000,
@@ -26,12 +26,11 @@ describe("ticketProgressChip", () => {
       },
       2_560,
     );
-    expect(chip?.text).toBe("worker running 21 min");
+    expect(chip?.text).toBe("working 21 min");
     expect(chip?.tone).toBe("working");
-    expect(chip?.tooltip).toContain("Waiting: worker running 21 min");
+    expect(chip?.tooltip).toContain("Its agent is working.");
     expect(chip?.tooltip).toContain("In Doing for 26 min");
     expect(chip?.tooltip).toContain("Auto-review: round 2");
-    expect(chip?.tooltip).toContain("Worker: working");
     expect(chip?.tooltip).toContain("Harness: codex · gpt-5.2-codex");
     expect(chip?.tooltip).toContain(
       `Started: ${formatClockDateTime(1_300)} (${formatDurationSecs(2_560 - 1_300)} ago)`,
@@ -62,7 +61,7 @@ describe("ticketProgressChip", () => {
       model: "gemini",
       started_at: 1_000,
     });
-    expect(live?.text).toBe("working");
+    expect(live?.text).toBe("working 16 min");
     expect(live?.tooltip).toContain("Harness: agy · gemini");
     expect(live?.tooltip).toContain(
       `Started: ${formatClockDateTime(1_000)} (${formatDurationSecs(1_000)} ago)`,
@@ -82,7 +81,7 @@ describe("ticketProgressChip", () => {
       2_000,
     );
     expect(idle?.text).toBe("idle 5 min");
-    expect(idle?.tone).toBe("idle");
+    expect(idle?.tone).toBe("neutral");
 
     const secs = Date.UTC(2026, 11, 20, 22, 5, 0) / 1000;
     expect(formatClockTime(secs)).toMatch(/^\d{2}:\d{2}$/);
@@ -102,9 +101,9 @@ describe("ticketProgressChip", () => {
         100,
       ),
     ).toEqual({
-      text: "blocked",
-      tone: "waiting",
-      tooltip: "Worker: blocked",
+      text: "waiting for permission",
+      tone: "attention",
+      tooltip: "Its agent is waiting for permission.",
     });
     expect(
       ticketProgressChip(
@@ -117,41 +116,40 @@ describe("ticketProgressChip", () => {
         },
         100,
       )?.text,
-    ).toBe("waiting");
+    ).toBe("waiting for input");
     expect(
       ticketProgressChip(
         {
           worker: { session_id: 1, status: "reviewing", activity: "reviewing" },
         },
         100,
-      )?.tone,
+      )?.text,
     ).toBe("reviewing");
   });
 
-  test("formats every server waiting phrase", () => {
+  test("words every server wait with the shared labels", () => {
     const cases = [
-      [{ kind: "auto-review", round: 2 }, "auto-review round 2 running", "reviewing"],
-      [{ kind: "worker-fixing" }, "worker fixing review findings", "working"],
-      [{ kind: "worker-idle" }, "worker idle", "idle"],
-      [{ kind: "limited", until: 4_000 }, `limited until ${formatClockTime(4_000)}`, "waiting"],
-      [{ kind: "waiting-input" }, "waiting for input", "waiting"],
-      [{ kind: "waiting-permission" }, "waiting for permission", "waiting"],
+      [{ kind: "auto-review", round: 2 }, "reviewing · round 2", "working"],
+      [{ kind: "worker-fixing" }, "fixing review findings", "working"],
+      [{ kind: "worker-idle" }, "idle", "neutral"],
+      [{ kind: "limited", until: 4_000 }, `limited until ${formatClockTime(4_000)}`, "attention"],
+      [{ kind: "waiting-input" }, "waiting for input", "attention"],
+      [{ kind: "waiting-permission" }, "waiting for permission", "attention"],
       [
         { kind: "landing-blocked", reason: "needs director review" },
         "landing blocked: needs director review",
-        "waiting",
+        "attention",
       ],
-      [{ kind: "waiting-director" }, "waiting for director review", "neutral"],
-      [{ kind: "stale" }, "no session \u2014 stale", "idle"],
+      [{ kind: "waiting-director" }, "ready for review", "review"],
+      [{ kind: "stale" }, "no agent", "neutral"],
     ] as const;
     for (const [wait, text, tone] of cases) {
       const chip = ticketProgressChip({ wait }, 2_000);
       expect(chip?.text).toBe(text);
-      expect(chip?.tone).toBe(tone);
-      expect(chip?.tooltip).toBe(`Waiting: ${text}`);
+      expect(chip?.tone as string).toBe(tone);
     }
     const noSince = ticketProgressChip({ wait: { kind: "worker-running" } }, 2_000);
-    expect(noSince?.text).toBe("worker running");
+    expect(noSince?.text).toBe("working");
     expect(
       ticketProgressChip(
         { wait: { kind: "limited", until: 4_000 }, worker: { session_id: 1, status: "working" } },
@@ -175,7 +173,7 @@ describe("ticketProgressChip", () => {
       },
       2_560,
     );
-    expect(chip?.text).toBe("Doing 26 min \u00b7 review r2 \u00b7 working");
+    expect(chip?.text).toBe("Doing 26 min \u00b7 review r2 \u00b7 working 21 min");
   });
 
   test("returns null without progress or session", () => {

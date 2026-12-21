@@ -243,7 +243,7 @@ studioTest.describe("Studio ticket pane", () => {
       await ticketPane.getByRole("button", { name: /B · rust · Rust streaks/ }).click();
       await expect(imgB).toBeVisible();
 
-      await expect(ticketPane.getByText("No session · Doing")).toBeVisible();
+      await expect(ticketPane.getByText("No agent · Doing")).toBeVisible();
       await expect(ticketPane.getByText("worker · 2026-12-16 05:28")).toBeVisible();
       await expect(
         ticketPane.getByText("Rendered two variants. B adds rust streaks running down the rail."),
@@ -281,7 +281,7 @@ studioTest.describe("Studio ticket pane", () => {
   );
 
   studioTest(
-    "an exited agent shows ● exited in the sidebar and the exited state on the Agent tab",
+    "an exited agent shows exited in the sidebar and the exited state on the Agent tab",
     async ({ page, studioBoard: { board } }) => {
       await standInDirector(page, board.id);
       const state = await api.boardState(board.id);
@@ -318,7 +318,7 @@ studioTest.describe("Studio ticket pane", () => {
       await studio.goto(board.id);
 
       const row = studio.overview.getByRole("button", { name: /Bound the job queue/ });
-      await expect(row).toContainText("● exited");
+      await expect(row).toContainText("exited");
       await row.click();
 
       const ticketPane = studio.ticketPane.root;
@@ -601,7 +601,7 @@ studioTest.describe("Studio ticket pane", () => {
       await studio.goto(board.id);
 
       const row = studio.overview.getByRole("button", { name: /Active worker ticket/ });
-      await expect(row).toContainText("● working");
+      await expect(row).toContainText("working");
       await row.click();
 
       const ticketPane = studio.ticketPane.root;

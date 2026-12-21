@@ -1,4 +1,13 @@
-import type { FileAttachment, FileNote, Job, PRDetail, Session, TaskRun } from "@/api/client";
+import type {
+  FileAttachment,
+  FileNote,
+  Job,
+  PRDetail,
+  Session,
+  TaskRun,
+  TicketProgress,
+} from "@/api/client";
+import { type AgentStateSession, type AgentTone, agentState } from "./agentState";
 
 const LIVE_SESSION_STATUSES: ReadonlySet<string> = new Set([
   "working",
@@ -69,139 +78,58 @@ export function agentLine(driver?: string | null, worktree?: string | null): str
   return w ? `${d} · ${w}` : d;
 }
 
-export type SidebarFlagTone =
-  "waiting" | "attention" | "review" | "session" | "working" | "stalled";
-
 export type SidebarFlag = {
   label: string;
-  tone: SidebarFlagTone;
+  tone: AgentTone;
   tooltip?: string;
   harness?: string;
 };
 
-// ticketStatusTag computes the colored mono status flag shown at the right edge
-// of a Studio sidebar row, matching native/linux/src/ui/overview.rs.
+// ticketStatusTag is the status flag at the right edge of a Studio sidebar
+// row. An idle agent carries its harness icon.
 export function ticketStatusTag(
   columnName: string,
   isWaiting: boolean,
-  session: Pick<Session, "status" | "activity" | "harness"> | null | undefined,
-  defaultHarness?: string | null,
+  session: (AgentStateSession & { harness?: string }) | null | undefined,
+  wait?: TicketProgress["wait"] | null,
 ): SidebarFlag | null {
-  if (isWaiting) {
-    return {
-      label: "waiting on you",
-      tone: "waiting",
-      tooltip: "Needs your answer",
-    };
-  }
-
-  if (session) {
-    const harness = (session.harness ?? defaultHarness ?? "").trim() || undefined;
-    const harnessTip = harness ? `Harness: ${harness}` : undefined;
-    const activity = (session.activity ?? "").trim();
-    if (activity === "reviewing" || session.status === "reviewing") {
-      return {
-        label: "● reviewing",
-        tone: "working",
-        tooltip: harness ? `Auto-review in progress (${harness})` : "Auto-review in progress",
-      };
-    }
-    if (activity === "working") {
-      return { label: "● working", tone: "working", tooltip: harnessTip };
-    }
-    if (activity === "prompt-blocked") {
-      return {
-        label: "● blocked",
-        tone: "stalled",
-        tooltip: harness ? `Permission prompt blocked (${harness})` : "Permission prompt blocked",
-      };
-    }
-    if (activity === "waiting-for-input") {
-      return {
-        label: "● waiting",
-        tone: "attention",
-        tooltip: harness ? `Waiting for input (${harness})` : "Waiting for input",
-      };
-    }
-    if (activity === "exited" && session.status !== "stopped") {
-      return { label: "● exited", tone: "stalled", tooltip: harnessTip };
-    }
-    if (!activity) {
-      switch (session.status) {
-        case "working":
-          return { label: "● working", tone: "working", tooltip: harnessTip };
-        case "starting":
-          return { label: "● starting", tone: "working", tooltip: harnessTip };
-        case "awaiting_perm":
-          return { label: "● blocked", tone: "stalled", tooltip: "Waiting for permission" };
-        case "error":
-          return { label: "● error", tone: "stalled", tooltip: harnessTip };
-        case "idle":
-          return harness
-            ? {
-                label: harness,
-                tone: "session",
-                tooltip: harnessTip,
-                harness,
-              }
-            : {
-                label: "● idle",
-                tone: "session",
-                tooltip: harnessTip,
-              };
-      }
-    }
-  }
-
-  const col = columnName.trim().toLowerCase();
-  if (col === "review" || col === "in review") {
-    return { label: "review", tone: "review" };
-  }
-  if (col === "blocked") {
-    return { label: "blocked", tone: "stalled" };
-  }
-  return null;
+  const shown = agentState({ column: columnName, session, wait, needsAnswer: isWaiting });
+  if (!shown) return null;
+  const harness = isWaiting ? "" : (session?.harness ?? "").trim();
+  return {
+    label: shown.label,
+    tone: shown.tone,
+    tooltip: harness ? `${shown.reason} Harness: ${harness}` : shown.reason,
+    ...(harness && shown.label === "idle" ? { harness } : {}),
+  };
 }
 
 // statusText formats the Info tab's STATUS line: an open question first, then
-// what the agent is doing, then the column.
-export function statusText(
-  openQuestion?: string | null,
-  sessionStatus?: string | null,
-  columnName?: string | null,
+// the agent state, then the column.
+export function statusText({
+  question,
+  column,
+  session,
+  wait,
   cleanedUp = false,
-): string {
-  const q = (openQuestion ?? "").trim();
+}: {
+  question?: string | null;
+  column?: string | null;
+  session?: AgentStateSession | null;
+  wait?: TicketProgress["wait"] | null;
+  cleanedUp?: boolean;
+}): string {
+  const q = (question ?? "").trim();
   if (q) return `Waiting on you: ${q}`;
 
-  let agent: string;
-  if (cleanedUp) {
-    agent = "Cleaned up";
-  } else {
-    switch ((sessionStatus ?? "").trim()) {
-      case "working":
-        agent = "Agent working";
-        break;
-      case "reviewing":
-        agent = "Auto-reviewing";
-        break;
-      case "awaiting_perm":
-        agent = "Agent waiting for permission";
-        break;
-      case "idle":
-        agent = "Agent idle";
-        break;
-      case "":
-        agent = "No session";
-        break;
-      default:
-        agent = "No agent running";
-        break;
-    }
-  }
-
-  const col = (columnName ?? "").trim();
-  return col ? `${agent} · ${col}` : agent;
+  const shown = cleanedUp ? null : agentState({ column, session, wait });
+  const label = cleanedUp
+    ? "cleaned up"
+    : (shown?.label ?? (session ? "no agent running" : "no session"));
+  const agent = label.charAt(0).toUpperCase() + label.slice(1);
+  const col = (column ?? "").trim();
+  if (!col) return agent;
+  return col.toLowerCase() === label ? col : `${agent} · ${col}`;
 }
 
 export type AnsweredQuestion = { question: string; answer: string };

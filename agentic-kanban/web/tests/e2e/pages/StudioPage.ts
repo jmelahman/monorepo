@@ -82,7 +82,8 @@ export class StudioPage {
   }
 
   overviewTicket(title: string) {
-    return this.overview.getByRole("button", { name: title, exact: true });
+    // By its title attribute: the accessible name also carries the status flag.
+    return this.overview.locator(`button[title=${JSON.stringify(title)}]`);
   }
 
   async expectBoardTicket(title: string, visible: boolean) {

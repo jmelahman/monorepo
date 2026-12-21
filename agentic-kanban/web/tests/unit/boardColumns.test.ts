@@ -170,7 +170,7 @@ describe("ticketCardBadge", () => {
     });
   });
 
-  test("shows harness or status for active sessions and hides stopped ones", () => {
+  test("shows the harness of active sessions and hides stopped ones", () => {
     expect(sessionHarnessLabel({ harness: "claude" }, "agy")).toBe("claude");
     expect(sessionHarnessLabel({ harness: "" }, "agy")).toBe("agy");
     expect(sessionHarnessLabel(null, undefined)).toBeNull();
@@ -195,7 +195,7 @@ describe("ticketCardBadge", () => {
         session: { status: "awaiting_perm" },
         waiting: false,
       }),
-    ).toEqual({ text: "● awaiting", tone: "session" });
+    ).toBeNull();
 
     expect(
       ticketCardBadge({

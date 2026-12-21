@@ -9,6 +9,7 @@ import {
   useSession,
   useTicket,
 } from "@/store";
+import { agentState } from "./studio/agentState";
 import {
   agentAttachable,
   agentLine,
@@ -139,13 +140,18 @@ export function SessionView({
       ? formatApiError(startMut.error)
       : null;
 
+  const needsUser = fileTicketQ.data?.needs_user;
+  const needsAnswer = Boolean(needsUser && !needsUser.answer);
   const agentIdleReason = !session
     ? "This ticket has no session."
     : cleanedUp
       ? "Its worktree was cleaned up after the ticket landed."
-      : session.activity === "exited"
-        ? "Its agent exited."
-        : `Its session is ${session.status}.`;
+      : (agentState({
+          column: columnName,
+          session,
+          wait: ticket?.progress?.wait,
+          needsAnswer,
+        })?.reason ?? `Its session is ${session.status}.`);
 
   return (
     <div data-session-view className="flex h-full min-h-0 flex-col bg-bg">
@@ -155,6 +161,8 @@ export function SessionView({
         ticketTitle={ticket?.title}
         progress={ticket?.progress}
         session={session}
+        columnName={columnName}
+        needsAnswer={needsAnswer}
         onClose={onClose}
         onExpand={onExpand}
       />
