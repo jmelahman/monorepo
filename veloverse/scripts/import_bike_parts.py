@@ -7,7 +7,7 @@ Two stages, as import_trees.py, because Interchange rewrites a mesh's slots afte
 The FBX is regenerated, not committed: OC_BIKE_FBX names its folder (default
 /workspace/ue/fab_prep/bike), which also holds the T_*.png textures.
 
-Each part (SM_Bike_Frame, _Fork, _WheelFront, _WheelRear, _Cranks, _PedalL, _PedalR, _Chain) keeps
+Each part (Frame, Fork, Computer, WheelFront, WheelRear, Cranks, PedalL, PedalR, Chain) keeps
 the bike's frame: origin on the ground under the bottom bracket, +X forward, the drive side +Y.
 RidePawn turns the moving ones about their pivots (bike/README.md) and logs nothing if they're
 missing: it falls back to make_bike.py's SM_Bike. The assign stage logs each part's bounds as
@@ -83,6 +83,14 @@ def texture(stem, kind):
 
 
 def import_stage():
+    # A mistyped OC_BIKE_FBX must not wipe the shared bike.
+    required = ["bike.fbx"]
+    required.extend(
+        f"T_{stem}_{kind}.png" for stem in ("Carbon", "Rubber") for kind in ("BaseColor", "Normal")
+    )
+    for name in required:
+        if not os.path.isfile(f"{SRC}/{name}") or not os.path.getsize(f"{SRC}/{name}"):
+            raise RuntimeError(f"missing or empty bike export: {SRC}/{name}")
     if lib.assets.does_directory_exist(FOLDER):
         lib.assets.delete_directory(FOLDER)
     for stem in ("Carbon", "Rubber"):

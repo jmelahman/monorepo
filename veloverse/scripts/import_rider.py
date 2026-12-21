@@ -43,7 +43,7 @@ SUFFIX = {
 }
 LINEAR = ("R", "M", "M2", "S")  # data, not colour: sRGB off, compressed as masks
 # The tint masks' channels per stem (rider/README.md's "Tint masks"), in the order RidePawn's
-# kit sets C1..C6: the body's T_Body_Mask then T_Body_Mask2, the helmet's and shoe's one mask.
+# kit sets C1..C7: the body's T_Body_Mask then T_Body_Mask2, the helmet's and shoe's one mask.
 CHANNELS = {
     "Body": (
         ("T_Body_Mask", ("jersey", "accent", "shorts")),
@@ -105,6 +105,13 @@ def texture(stem, kind):
 
 
 def import_stage():
+    # Check the complete Kit export before deleting the shared, working rider.
+    kit_defaults()
+    required = ["rider.fbx", "T_Body_Mask2.png", "T_Body_Shade.png"]
+    required.extend(f"T_{stem}_{SUFFIX[kind]}.png" for stem in STEMS for kind in ("D", "N", "M"))
+    for name in required:
+        if not os.path.isfile(f"{SRC}/{name}") or not os.path.getsize(f"{SRC}/{name}"):
+            raise RuntimeError(f"missing or empty rider export: {SRC}/{name}")
     if lib.assets.does_directory_exist(FOLDER):
         lib.assets.delete_directory(FOLDER)
     for stem in STEMS:
@@ -160,9 +167,9 @@ LUMA = (0.2126, 0.7152, 0.0722)
 def tint_master(rough_map, mask_map):
     """M_RiderTint: the textured master with its colour from the tint masks, so RidePawn can
     recolour the skin, hair, kit, helmet and shoes (the profile's kit) with a dynamic instance and
-    no new textures. Colour = (M1.rgb, M2.rgb) . (C1..C6), times a shade that keeps the baked
+    no new textures. Colour = (M1.rgb, M2.rgba) . (C1..C7), times a shade that keeps the baked
     detail: the body's T_Body_Shade / 0.5 (UseShade 1), or else the baked colour's luminance over
-    that of the same sum with the export's own colours (D1..D6), which the base colour holds."""
+    that of the same sum with the export's own colours (D1..D7), which the base colour holds."""
     g = lib.Graph("M_RiderTint", FOLDER)
 
     def sampler(name, default, kind=unreal.MaterialSamplerType.SAMPLERTYPE_MASKS):
@@ -309,8 +316,9 @@ def assign_stage():
         if name in named:
             raise RuntimeError(f"two takes for {name}: {named[name]} and {path}")
         named[name] = path
-    if "A_Rider_Pedal" not in named:
-        raise RuntimeError(f"no Pedal take among {[t for t, _ in takes]}")
+    expected = {"A_Rider_Pedal", "A_Rider_Pedal_Easy", "A_Rider_Pedal_Hard", "A_Rider_Cockpit"}
+    if missing := expected.difference(named):
+        raise RuntimeError(f"missing rider takes: {sorted(missing)}")
     bare, mesh = meshes[0]
     slots, unpainted = [], []
     for s in mesh.get_editor_property("materials"):

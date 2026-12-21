@@ -72,4 +72,6 @@ while kill -0 "$editor" 2>/dev/null; do
 	wait $!
 done
 wait "$editor"
+status=$?
 grep -E "LogPython|Error" "$2" | grep -v -E "Deprecation|LogPython: (Warning|Display)" | cut -c30- | tail -"${OC_TAIL:-40}"
+exit "$status"
