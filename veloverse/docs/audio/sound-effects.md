@@ -34,6 +34,18 @@ description. Gains are untested starting points for wiring, as linear playback g
 
 Not covered: gear shift, brake rub, wet-road tyre (the game synthesises wet spray).
 
+### Ride interface (Suno Sounds), picked 2026-12-21
+
+4 credits for two takes each. Loop off, model chosen by Suno. Made on the paid Pro plan.
+The user's picks "don't sound bad". Not downloaded or prepared yet.
+
+- Countdown tick, take A: `6aa7b0dd-2c28-4395-8aa5-79b5e7d8a3ad` (2 s). Prompt:
+  `single short dry woodblock tick, one hit only, warm natural wood, clean, no reverb tail, no music, no voices`.
+  Not chosen: `108d5b6b-05f6-41d0-a289-bdba9c46a2f9`.
+- Lap or segment start, take A: `f9d2fb66-ae11-47d2-8268-130caa252db8` (2.8 s). Prompt:
+  `short warm two note rising kalimba and marimba signal for the start of a lap, bright but gentle, all acoustic, natural short ring-out, no synth, no voices`.
+  Not chosen: `9ddd0eb6-379a-40ec-b52f-eae5d73c49c0`.
+
 ## Rejected rounds (not downloaded)
 
 ### Bike, Suno Sounds, loop on, 2026-12-21 (user: "pretty bad")
