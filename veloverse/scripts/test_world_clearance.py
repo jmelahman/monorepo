@@ -60,8 +60,9 @@ def test_greenwood_fine_alpha_does_not_unfold_plants_at_oblique_edge(tmp_path, m
     f = (1.95 + 1.2) / (spacing * np.sqrt(2))
     weights = np.array([(1 - f) ** 2, f * (1 - f), f * (1 - f), f**2])
     distances = np.abs(signed)
-    legacy = world.fine_distance_alpha(distances, False, spacing)
-    forest = world.fine_distance_alpha(distances, True, spacing)
+    scale = np.ones(4)  # asphalt; only stretched dirt paths are wider
+    legacy = world.fine_distance_alpha(distances, False, spacing, scale)
+    forest = world.fine_distance_alpha(distances, True, spacing, scale)
     assert weights @ signed == pytest.approx(1.95)
     assert weights @ legacy > 1.99
     assert weights @ forest < 1.95
