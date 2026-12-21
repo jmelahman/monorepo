@@ -1,6 +1,7 @@
 package session
 
 import (
+	"context"
 	"time"
 
 	"github.com/jmelahman/kanban/internal/harness"
@@ -34,6 +35,34 @@ func (m *Manager) SetActivityNotifier(fn ActivityNotifier) {
 	m.brokers.mu.Lock()
 	m.brokers.onActivity = fn
 	m.brokers.mu.Unlock()
+}
+
+// ActivityReconciler re-derives a worker's live activity from its screen and
+// session row. A sessionID of 0 reconciles every active session; a positive id
+// reconciles just that one after a client reconnects.
+type ActivityReconciler func(ctx context.Context, sessionID int64)
+
+// SetActivityReconciler registers fn to re-derive worker activity after a
+// server restart or reconnect. Call it before the server starts accepting
+// requests and before Recover.
+func (m *Manager) SetActivityReconciler(fn ActivityReconciler) {
+	m.brokers.mu.Lock()
+	m.brokers.onReconcile = fn
+	m.brokers.mu.Unlock()
+}
+
+// ReconcileActivity runs the registered activity reconciler. It does nothing
+// when none is registered.
+func (m *Manager) ReconcileActivity(ctx context.Context, sessionID int64) {
+	if m == nil {
+		return
+	}
+	m.brokers.mu.Lock()
+	fn := m.brokers.onReconcile
+	m.brokers.mu.Unlock()
+	if fn != nil {
+		fn(ctx, sessionID)
+	}
 }
 
 // TurnNotifier receives observed per-turn Codex rollout metadata for a worker

@@ -54,6 +54,32 @@ is internal and kept out of the published `docs/` site.
   `UpsertSession`, from any path that doesn't own every column.
 - Refetch before publishing `session_updated` (`publishSessionUpdated`).
 
+### Server restart reconciles worker activity and idle prompts
+
+- Startup runs `Manager.Recover` **after** `api.NewMux` wires the session
+  manager's notifiers and activity reconciler. Recovering earlier reattaches
+  PTYs without permission/rollout watchers and without a way to re-derive
+  activity. `Recover` itself sets `hasOutput` from replay but leaves
+  `lastOutput` zero, so idle detection must come from rendered screen markers,
+  not output recency alone.
+- After `Director.Autostart`, the server reconciles every active running
+  session whose DB status is `working`. A rendered ready prompt
+  (`› Ask Codex to do anything`, OpenCode's `Ask anything…`, Claude/agy
+  prompts, or a bare `>`/`❯`/`›` line in the bottom rendered lines) applies
+  `finished`; a rendered permission dialog applies `waiting`. The DB status
+  transition is the dedupe: later restarts and reconnects see `idle` or
+  `awaiting_perm` and send nothing. `wsPTY` reconnect to an already-running
+  agent calls the same reconciliation.
+- Status-line repaints (for example Codex's `5h limit` footer) bump
+  `last_output_at` while the worker is idle, so the strong idle prompt check
+  must run before recent-output/busy-status fallbacks. Don't add a bare
+  `>`/`❯ ` prefix rule to the general legacy raw-tail path: an approval
+  dialog's `> 1. Yes, run command` starts with the same glyph. Render the
+  screen at the PTY's cols/rows (`vtscreen.Render`) instead of stripping
+  escapes from the raw stream, and when a ready prompt is visible scan
+  permission-dialog patterns only on rendered lines newer than it so old
+  answered prompts in scrollback don't look blocked.
+
 ### `sessions` rows don't track sandbox liveness
 
 - Before acting on a session's sandbox from the row alone, call

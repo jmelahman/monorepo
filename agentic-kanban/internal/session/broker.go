@@ -168,6 +168,9 @@ type brokerSet struct {
 	// onActivity hears rollout-derived turn activity from Codex agents; see
 	// watchCodexRollout. Nil when nothing is listening.
 	onActivity ActivityNotifier
+	// onReconcile re-derives worker activity at startup and on reconnect; see
+	// Manager.ReconcileActivity. Nil when nothing is listening.
+	onReconcile ActivityReconciler
 	// onTurns receives observed per-turn metadata and usage from Codex
 	// rollouts so the manager can persist attributed evidence. onTurnsSet
 	// distinguishes an explicit SetTurnNotifier override (including nil to
@@ -306,17 +309,18 @@ func (s *brokerSet) attachExisting(key brokerKey, proc ptyProc, harnessID, marke
 		buf.Write(replay)
 	}
 	b := &sessionPTY{
-		key:     key,
-		proc:    proc,
-		set:     s,
-		harness: harnessID,
-		marker:  marker,
-		started: time.Now(),
-		ready:   true, // it was running before the server restarted
-		buf:     buf,
-		cols:    cols,
-		rows:    rows,
-		clients: map[*websocket.Conn]*clientView{},
+		key:       key,
+		proc:      proc,
+		set:       s,
+		harness:   harnessID,
+		marker:    marker,
+		started:   time.Now(),
+		ready:     true, // it was running before the server restarted
+		hasOutput: len(replay) > 0,
+		buf:       buf,
+		cols:      cols,
+		rows:      rows,
+		clients:   map[*websocket.Conn]*clientView{},
 	}
 	s.perSess[key] = b
 	onPermission := s.onPermission

@@ -30,11 +30,12 @@ func (h *handlers) wsPTY(w http.ResponseWriter, r *http.Request) {
 	// attaching otherwise launches it, and a client that only opened the
 	// ticket must not start an agent. See REGRESSIONS.md: "Opening a ticket
 	// starts its agent".
-	if r.URL.Query().Get("attach") == "existing" && !h.sessions.AgentRunning(sess.ID) {
+	running := h.sessions.AgentRunning(sess.ID)
+	if r.URL.Query().Get("attach") == "existing" && !running {
 		h.httpError(w, errors.New("no agent is running for this session"), http.StatusConflict)
 		return
 	}
-	if h.paused() && !h.sessions.AgentRunning(sess.ID) {
+	if h.paused() && !running {
 		h.httpError(w, director.ErrPaused, http.StatusConflict)
 		return
 	}
@@ -45,6 +46,14 @@ func (h *handlers) wsPTY(w http.ResponseWriter, r *http.Request) {
 	}
 	if err := h.sessions.AttachAgent(r.Context(), sess, w, r, harnessID, cmd, sess.WorkspaceDir()); err != nil {
 		h.reconcileAfterAttach(r.Context(), sess)
+		return
+	}
+	if running {
+		// Reconnecting to a live agent re-derives its state: it may have
+		// gone idle or stopped at a prompt while no client or server was
+		// delivering notices. See REGRESSIONS.md: "Server restart reconciles
+		// worker activity and idle prompts".
+		h.reconcileSessionActivity(r.Context(), sess.ID)
 	}
 }
 

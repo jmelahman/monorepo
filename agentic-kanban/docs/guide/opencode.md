@@ -20,6 +20,8 @@ Kanban starts `opencode --standalone --auto --prompt "<brief>"`:
 
 A small plugin, written to `~/.cache/kanban/opencode-plugin`, reports the worker's turns and permission prompts to `POST /api/sessions/{id}/activity`. The director therefore hears `finished` and `waiting` from an OpenCode worker just as it does from the other harnesses.
 
+The server also renders the OpenCode screen at the PTY's size to recognize its idle prompt (`Ask anything…`) and spinner/`esc to interrupt` busy line. An idle OpenCode screen therefore shows `waiting-for-input` even if a stale hook left the session `working`, and after a server restart a recovered session that finished while the server was down reports its missed finish notice once.
+
 OpenCode workers don't write commit messages for the **Commit** button, and they don't resume a previous conversation: each start is fresh. An OpenCode director does resume: Kanban gives it a `ses_` session ID with `--session` and reuses it across restarts. Pick OpenCode for the director with the driver chip in the director pane or **Settings → director**.
 
 ## Review before landing

@@ -16,10 +16,21 @@ func agyTestScreen(t *testing.T, name string) string {
 	return string(raw)
 }
 
+func activityTestFixture(t *testing.T, path string) string {
+	t.Helper()
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(raw)
+}
+
 func TestClassifyActivity(t *testing.T) {
 	now := time.Date(2026, 12, 15, 20, 0, 0, 0, time.UTC)
 	bgScreen := agyTestScreen(t, "agy-background-task.raw")
 	settledScreen := agyTestScreen(t, "agy-settled.raw")
+	opencodeIdle := activityTestFixture(t, "../vtscreen/testdata/opencode-home.raw")
+	codexIdle := agyTestScreen(t, "codex-idle.raw")
 
 	tests := []struct {
 		name      string
@@ -143,6 +154,46 @@ func TestClassifyActivity(t *testing.T) {
 			lastOut:   now.Add(-3 * time.Minute),
 			screen:    "Thinking...",
 			wantState: ActivityWaitingForInput,
+		},
+		{
+			name:      "captured OpenCode idle prompt overrides stale working and repaint",
+			running:   true,
+			dbStatus:  "working",
+			harness:   "opencode",
+			startedAt: now.Add(-2 * time.Hour),
+			lastOut:   now.Add(-1 * time.Second),
+			screen:    opencodeIdle,
+			wantState: ActivityWaitingForInput,
+		},
+		{
+			name:      "captured OpenCode idle prompt with idle hook is waiting-for-input",
+			running:   true,
+			dbStatus:  "idle",
+			harness:   "opencode",
+			startedAt: now.Add(-2 * time.Hour),
+			lastOut:   now.Add(-2 * time.Second),
+			screen:    opencodeIdle,
+			wantState: ActivityWaitingForInput,
+		},
+		{
+			name:      "idle Codex prompt overrides stale working and status-line repaint",
+			running:   true,
+			dbStatus:  "working",
+			harness:   "codex",
+			startedAt: now.Add(-2 * time.Hour),
+			lastOut:   now.Add(-1 * time.Second),
+			screen:    codexIdle,
+			wantState: ActivityWaitingForInput,
+		},
+		{
+			name:      "Codex working status above Ask Codex placeholder stays working",
+			running:   true,
+			dbStatus:  "working",
+			harness:   "codex",
+			startedAt: now.Add(-2 * time.Hour),
+			lastOut:   now.Add(-1 * time.Minute),
+			screen:    "\x1b[1m› Ask Codex to do anything\x1b[0m\r\n\r\n  \x1b[2m? for shortcuts\x1b[0m\r\n  • Working (12s • esc to interrupt)\r\n",
+			wantState: ActivityWorking,
 		},
 	}
 

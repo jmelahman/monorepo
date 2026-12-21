@@ -278,9 +278,6 @@ func run(addr, dataDirOverride, worktreesDirOverride string, inMemory bool) erro
 	sessionMgr.SetBeforeWorktreeRemoval(attachstore.New(cfg.DataDir).RescueBoard)
 	if !inMemory {
 		sessionMgr.SetPTYDir(filepath.Join(cfg.DataDir, "ptys"))
-		if n := sessionMgr.Recover(context.Background()); n > 0 {
-			log.Printf("recovered %d running session PTY(s)", n)
-		}
 	}
 
 	bus := api.NewEventBus()
@@ -396,6 +393,13 @@ func run(addr, dataDirOverride, worktreesDirOverride string, inMemory bool) erro
 	})
 
 	if !inMemory {
+		// Recover after NewMux wires the session manager's watchers and
+		// activity reconciler, so recovered PTYs get permission/rollout
+		// watchers and startup reconciliation.
+		// See REGRESSIONS.md: "Server restart reconciles worker activity and idle prompts".
+		if n := sessionMgr.Recover(context.Background()); n > 0 {
+			log.Printf("recovered %d running session PTY(s)", n)
+		}
 		go func() {
 			if err := syncer.Run(syncCtx); err != nil {
 				log.Printf("filesync: %v", err)
@@ -447,7 +451,7 @@ func run(addr, dataDirOverride, worktreesDirOverride string, inMemory bool) erro
 	// background and never holds up or fails the launch.
 	autostartCtx, cancelAutostart := context.WithCancel(context.Background())
 	defer cancelAutostart()
-	go autostartDirectors(autostartCtx, directors, inMemory)
+	go autostartDirectors(autostartCtx, directors, sessionMgr, inMemory)
 	go directors.RunCheckins(autostartCtx)
 
 	stop := make(chan os.Signal, 1)
@@ -478,7 +482,7 @@ func run(addr, dataDirOverride, worktreesDirOverride string, inMemory bool) erro
 // logged rather than taking the server down. --in-memory starts from an empty
 // database, so the director state under the data dir names boards this server
 // doesn't have: it's skipped.
-func autostartDirectors(ctx context.Context, directors *director.Director, inMemory bool) {
+func autostartDirectors(ctx context.Context, directors *director.Director, sessions *session.Manager, inMemory bool) {
 	if inMemory {
 		return
 	}
@@ -488,6 +492,12 @@ func autostartDirectors(ctx context.Context, directors *director.Director, inMem
 		}
 	}()
 	directors.Autostart(ctx)
+	if sessions != nil {
+		// After directors are running, reconcile recovered workers so a turn
+		// that went idle while the server was down sends one missed notice.
+		// See REGRESSIONS.md: "Server restart reconciles worker activity and idle prompts".
+		sessions.ReconcileActivity(ctx, 0)
+	}
 }
 
 func newServeHTTPServer(addr string, handler http.Handler, protocols *http.Protocols, baseCtx context.Context) *http.Server {

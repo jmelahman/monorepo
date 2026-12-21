@@ -207,6 +207,30 @@ func (s *Store) RepointSessionBranch(ctx context.Context, id int64, branch strin
 	return affectedOrNotFound(res)
 }
 
+// ListActiveSessions returns every session whose lifecycle is not stopped or
+// errored, with its hook-reported activity status. Startup activity
+// reconciliation uses it to find workers whose finish or prompt was missed
+// while the server or director was unavailable.
+func (s *Store) ListActiveSessions(ctx context.Context) ([]Session, error) {
+	rows, err := s.db.QueryContext(ctx,
+		`SELECT id, ticket_id, worktree_path, branch_name, container_id, container_name, status, started_at, stopped_at, pr_state, pr_number, pr_url, pr_title, claude_session_id, harness, model, COALESCE(task_category,''), workspace_folder, worktree_cleaned_at FROM sessions WHERE status NOT IN (?, ?) ORDER BY id`,
+		SessionStatusStopped, SessionStatusError,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []Session
+	for rows.Next() {
+		sess, err := scanSessionWithCategory(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, *sess)
+	}
+	return out, rows.Err()
+}
+
 func (s *Store) GetSession(ctx context.Context, id int64) (*Session, error) {
 	sess, err := scanSessionWithCategory(s.db.QueryRowContext(ctx,
 		`SELECT id, ticket_id, worktree_path, branch_name, container_id, container_name, status, started_at, stopped_at, pr_state, pr_number, pr_url, pr_title, claude_session_id, harness, model, COALESCE(task_category,''), workspace_folder, worktree_cleaned_at FROM sessions WHERE id=?`, id))

@@ -5,6 +5,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/jmelahman/kanban/internal/vtscreen"
 )
 
 // Activity states for a session's agent PTY.
@@ -40,10 +42,10 @@ type ActivityInfo struct {
 	Harness      string     `json:"harness,omitempty"`
 }
 
-func (b *sessionPTY) activitySnapshot() (harnessID string, startedAt, lastOutputAt time.Time, screen []byte) {
+func (b *sessionPTY) activitySnapshot() (harnessID string, startedAt, lastOutputAt time.Time, screen []byte, cols, rows uint) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	return b.harness, b.started, b.lastOutput, b.buf.Snapshot()
+	return b.harness, b.started, b.lastOutput, b.buf.Snapshot(), b.cols, b.rows
 }
 
 // SessionActivity classifies the live activity of a session's agent PTY using
@@ -56,13 +58,20 @@ func (m *Manager) SessionActivity(id int64, dbStatus string) ActivityInfo {
 	if b == nil {
 		return ClassifyActivity(time.Now().UTC(), false, dbStatus, "", time.Time{}, time.Time{}, nil)
 	}
-	harnessID, startedAt, lastOutputAt, screen := b.activitySnapshot()
-	return ClassifyActivity(time.Now().UTC(), true, dbStatus, harnessID, startedAt, lastOutputAt, screen)
+	harnessID, startedAt, lastOutputAt, screen, cols, rows := b.activitySnapshot()
+	return ClassifyActivitySize(time.Now().UTC(), true, dbStatus, harnessID, startedAt, lastOutputAt, screen, int(cols), int(rows))
 }
 
-// ClassifyActivity computes an ActivityInfo from raw broker observations.
-// Exposed for deterministic unit tests.
+// ClassifyActivity computes an ActivityInfo from raw broker observations at
+// the default terminal size. Exposed for deterministic unit tests.
 func ClassifyActivity(now time.Time, running bool, dbStatus, harnessID string, startedAt, lastOutputAt time.Time, rawScreen []byte) ActivityInfo {
+	return ClassifyActivitySize(now, running, dbStatus, harnessID, startedAt, lastOutputAt, rawScreen, 0, 0)
+}
+
+// ClassifyActivitySize is ClassifyActivity with the PTY's terminal size, so
+// full-screen TUIs are rendered as the user saw them before their prompt and
+// busy markers are classified.
+func ClassifyActivitySize(now time.Time, running bool, dbStatus, harnessID string, startedAt, lastOutputAt time.Time, rawScreen []byte, cols, rows int) ActivityInfo {
 	if !running {
 		state := ActivityExited
 		if dbStatus == ActivityReviewing {
@@ -104,7 +113,17 @@ func ClassifyActivity(now time.Time, running bool, dbStatus, harnessID string, s
 	}
 
 	tailLines := screenTailLines(rawScreen)
-	if idle >= PromptBlockedGrace && looksPromptBlocked(tailLines) {
+	rendered := renderedTailLines(rawScreen, cols, rows)
+	idleAt := renderedIdlePromptIndex(rendered)
+
+	// A permission dialog's options and old scrollback must not look like an
+	// idle prompt. When a rendered ready prompt is visible, only dialog lines
+	// newer than it can still be asking for permission.
+	blockScan := min(len(rendered), promptTailLines)
+	if idleAt >= 0 {
+		blockScan = min(blockScan, idleAt)
+	}
+	if idle >= PromptBlockedGrace && looksPromptBlocked(rendered[:blockScan]) {
 		info.State = ActivityPromptBlocked
 		return info
 	}
@@ -118,14 +137,29 @@ func ClassifyActivity(now time.Time, running bool, dbStatus, harnessID string, s
 		return info
 	}
 
-	if harnessID == "opencode" && len(tailLines) > 0 && OpenCodeBusyLine(tailLines[0]) {
+	if harnessID == "opencode" && len(rendered) > 0 && OpenCodeBusyLine(rendered[0]) {
+		info.State = ActivityWorking
+		return info
+	}
+	if harnessID == "codex" && codexBusy(rendered) {
 		info.State = ActivityWorking
 		return info
 	}
 
-	// If a harness hook explicitly reported idle and the screen shows a ready
-	// input prompt, report waiting-for-input immediately rather than waiting
-	// for WorkingWindow to expire.
+	// A ready prompt on the rendered screen means the agent is waiting for
+	// input even when a hook left the DB status working or status-line
+	// repaints (such as a usage-limit banner) kept lastOutput recent.
+	// See REGRESSIONS.md: "Server restart reconciles worker activity and idle prompts"
+	if idleAt >= 0 {
+		info.State = ActivityWaitingForInput
+		return info
+	}
+
+	// If a harness hook explicitly reported idle and the raw tail shows a
+	// ready input prompt, report waiting-for-input immediately rather than
+	// waiting for WorkingWindow to expire. Bare prompt glyphs stay limited to
+	// this idle-hook path: an approval dialog's "> 1. Yes" option starts with
+	// one too.
 	if dbStatus == "idle" && looksWaitingForInput(harnessID, tailLines) {
 		info.State = ActivityWaitingForInput
 		return info
@@ -183,6 +217,11 @@ const (
 	// agyFooterLines bounds the fallback search when no prompt line anchors
 	// the live footer, so old scrollback frames can't keep a worker working.
 	agyFooterLines = 5
+	// renderedPromptLines bounds the rendered screen lines searched for an
+	// idle prompt or busy status: enough to include OpenCode's input box
+	// above its footer and Codex's status line above its prompt, but not old
+	// scrollback.
+	renderedPromptLines = 8
 )
 
 var promptBlockedPatterns = []string{
@@ -238,6 +277,8 @@ func looksPromptBlocked(tailLines []string) bool {
 var readyPromptMarkers = []string{
 	"type your message",
 	"ask anything",
+	"ask codex",
+	"ask a follow-up question",
 	"send a message",
 	"enter a prompt",
 	"? for shortcuts",
@@ -321,6 +362,63 @@ func isAgyShortcutsFooter(lines []string, i int) bool {
 		strings.EqualFold(lines[i], "shortcuts") &&
 		strings.EqualFold(lines[i+1], "for") &&
 		lines[i+2] == "?"
+}
+
+// renderedTailLines replays the raw PTY stream through the terminal emulator
+// and returns the visible non-empty lines newest first, trimmed.
+func renderedTailLines(raw []byte, cols, rows int) []string {
+	if len(raw) == 0 {
+		return nil
+	}
+	text := vtscreen.Render(raw, cols, rows)
+	parts := strings.Split(text, "\n")
+	lines := make([]string, 0, len(parts))
+	for _, part := range slices.Backward(parts) {
+		if line := strings.TrimSpace(part); line != "" {
+			lines = append(lines, line)
+		}
+	}
+	return lines
+}
+
+// renderedIdlePromptIndex returns the newest rendered line index showing an
+// explicit idle prompt, or -1. Only the bottom renderedPromptLines lines are
+// checked so scrollback and old redraw frames can't revive a stale prompt,
+// and arbitrary "> text" prefixes are not treated as prompts because an
+// approval option (" > 1. Yes, run command") starts with the same glyph.
+func renderedIdlePromptIndex(lines []string) int {
+	limit := min(len(lines), renderedPromptLines)
+	for i, line := range lines[:limit] {
+		if line == ">" || line == "❯" || line == "›" {
+			return i
+		}
+		lower := strings.ToLower(line)
+		for _, pat := range readyPromptMarkers {
+			if strings.Contains(lower, pat) {
+				return i
+			}
+		}
+	}
+	return -1
+}
+
+// codexBusy reports whether Codex's live status/footer still shows a turn in
+// progress, even if its input placeholder remains visible.
+func codexBusy(lines []string) bool {
+	limit := min(len(lines), renderedPromptLines)
+	for i, line := range lines[:limit] {
+		lower := strings.ToLower(line)
+		if strings.Contains(lower, "esc to interrupt") || strings.Contains(lower, "ctrl+c to interrupt") ||
+			strings.Contains(lower, "twice to interrupt") || strings.Contains(lower, "working (") {
+			return true
+		}
+		// A spinner belongs to the live bottom status, not stale scrollback
+		// a few lines above the idle prompt.
+		if i < 3 && strings.ContainsAny(line, "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏") {
+			return true
+		}
+	}
+	return false
 }
 
 func looksWaitingForInput(_ string, tailLines []string) bool {

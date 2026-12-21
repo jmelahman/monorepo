@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"github.com/gorilla/websocket"
+	"github.com/jmelahman/kanban/internal/kanbantest"
 )
 
 func freeLoopbackAddr(t *testing.T) string {
@@ -453,5 +454,224 @@ func TestServerRestartKeepsWorkerAgentRunning(t *testing.T) {
 
 			stopKanbanServer(t, srv2, syscall.SIGTERM)
 		})
+	}
+}
+
+// A worker whose turn finishes while the server is down must get exactly one
+// finish notice after the server restarts: recovery re-derives its state from
+// the rendered screen, then autostart has the director running to receive it.
+// A later restart sees the idle status and sends nothing again.
+func TestServerRestartReconcilesIdleWorkerAndNotifiesOnce(t *testing.T) {
+	// Keep Unix socket paths below sun_path's limit in Nix shells, whose
+	// TMPDIR can itself be long. Set this before the first t.TempDir call.
+	t.Setenv("TMPDIR", "/tmp")
+	projDir := t.TempDir()
+	kanbantest.MustGit(t, "", "init", "-q", "-b", "main", projDir)
+	kanbantest.MustGit(t, projDir, "config", "user.email", "test@example.com")
+	kanbantest.MustGit(t, projDir, "config", "user.name", "Test")
+	kanbantest.MustGit(t, projDir, "commit", "--allow-empty", "-q", "-m", "init")
+	if err := os.WriteFile(filepath.Join(projDir, ".kanban.toml"), []byte("[sandbox]\nenabled = false\n"), 0o644); err != nil {
+		t.Fatalf("write .kanban.toml: %v", err)
+	}
+
+	binDir := t.TempDir()
+	kanbanBin := filepath.Join(binDir, "kanban")
+	build := exec.Command("go", "build", "-o", kanbanBin, "../..")
+	if out, err := build.CombinedOutput(); err != nil {
+		t.Fatalf("go build kanban: %v\n%s", err, string(out))
+	}
+
+	recv := filepath.Join(t.TempDir(), "director-input")
+	idleMarker := filepath.Join(t.TempDir(), "worker-idle")
+	idledMarker := filepath.Join(t.TempDir(), "worker-idled")
+	pidsDir := t.TempDir()
+	script := `#!/bin/sh
+printf '%s\n' "$$" >> "` + pidsDir + `/pids"
+case "$KANBAN_ACTOR" in
+director)
+  printf '> Type your message\n'
+  while IFS= read -r line; do
+    printf '%s\n' "$line" >> "` + recv + `"
+  done
+  ;;
+*)
+  printf 'WORKER_STARTED\n'
+  while [ ! -f "` + idleMarker + `" ]; do sleep 0.05; done
+  printf '\033[2J\033[1;1H> Type your message\n'
+  : > "` + idledMarker + `"
+  sleep 60
+  ;;
+esac
+`
+	if err := os.WriteFile(filepath.Join(binDir, "claude"), []byte(script), 0o755); err != nil {
+		t.Fatalf("write fake claude: %v", err)
+	}
+	t.Cleanup(func() {
+		data, _ := os.ReadFile(filepath.Join(pidsDir, "pids"))
+		for line := range strings.FieldsSeq(string(data)) {
+			if pid, err := strconv.Atoi(line); err == nil && pid > 0 {
+				_ = syscall.Kill(-pid, syscall.SIGKILL)
+				_ = syscall.Kill(pid, syscall.SIGKILL)
+			}
+		}
+	})
+
+	dataDir := t.TempDir()
+	cfgPath := filepath.Join(t.TempDir(), "config.toml")
+	addr := freeLoopbackAddr(t)
+	baseURL := "http://" + addr
+	env := cleanServerEnv(
+		"TMPDIR=/tmp",
+		"PATH="+binDir+string(os.PathListSeparator)+os.Getenv("PATH"),
+		"KANBAN_CONFIG="+cfgPath,
+		"KANBAN_BOARD_COMMIT=0",
+		"KANBAN_NO_SYSTEMD_SCOPE=1",
+	)
+
+	srv1 := startKanbanServer(t, kanbanBin, addr, dataDir, env)
+	var boardRow struct {
+		ID int64 `json:"id"`
+	}
+	apiJSON(t, baseURL+"/api/boards", map[string]any{
+		"name":        "Restart Notices",
+		"repo_path":   projDir,
+		"base_branch": "main",
+	}, &boardRow)
+
+	var ticket struct {
+		ID int64 `json:"id"`
+	}
+	apiJSON(t, fmt.Sprintf("%s/api/boards/%d/tickets", baseURL, boardRow.ID), map[string]any{
+		"title": "Finish while server down",
+	}, &ticket)
+
+	var sess struct {
+		ID     int64  `json:"id"`
+		Status string `json:"status"`
+	}
+	// Materialize the .board mirror before changing director settings so the
+	// restarted server's filesync finds the same board and ticket.
+	resp, err := http.Get(fmt.Sprintf("%s/api/boards/%d/files", baseURL, boardRow.ID))
+	if err != nil {
+		t.Fatalf("GET board files: %v", err)
+	}
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("GET board files: status %d", resp.StatusCode)
+	}
+	req, err := http.NewRequest(http.MethodPatch, fmt.Sprintf("%s/api/boards/%d/director/limits", baseURL, boardRow.ID), strings.NewReader(`{"mode":"operator"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Content-Type", "application/json")
+	resp, err = http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatalf("PATCH director limits: %v", err)
+	}
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("PATCH director limits: status %d", resp.StatusCode)
+	}
+
+	apiJSON(t, fmt.Sprintf("%s/api/tickets/%d/session", baseURL, ticket.ID), nil, &sess)
+	apiJSON(t, fmt.Sprintf("%s/api/sessions/%d/start", baseURL, sess.ID), nil, &sess)
+
+	ws1 := dialAttachWS(t, addr, sess.ID)
+	readWSUntil(t, ws1, "WORKER_STARTED")
+	_ = ws1.Close()
+
+	// A worker turn reported itself working before the outage. The fake agent
+	// has no lifecycle hooks, so the DB status stays working until startup
+	// reconciliation derives the finished turn from its screen.
+	apiJSON(t, fmt.Sprintf("%s/api/sessions/%d/activity", baseURL, sess.ID), map[string]string{"state": "working"}, nil)
+
+	apiJSON(t, fmt.Sprintf("%s/api/boards/%d/director/agent", baseURL, boardRow.ID), map[string]string{"agent": "claude"}, nil)
+	apiJSON(t, fmt.Sprintf("%s/api/boards/%d/director/start", baseURL, boardRow.ID), nil, nil)
+
+	stopKanbanServer(t, srv1, syscall.SIGTERM)
+
+	// The worker finishes while no server is listening.
+	if err := os.WriteFile(idleMarker, []byte("idle\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	waitFile(t, idledMarker, 5*time.Second)
+	time.Sleep(200 * time.Millisecond)
+
+	srv2 := startKanbanServer(t, kanbanBin, addr, dataDir, env)
+	waitForNoticeCount := func(want int, timeout time.Duration) {
+		t.Helper()
+		deadline := time.Now().Add(timeout)
+		for {
+			data, _ := os.ReadFile(recv)
+			if n := strings.Count(string(data), "[kanban] session"); n >= want {
+				return
+			}
+			if time.Now().After(deadline) {
+				t.Fatalf("director received %d finish notices, want %d; input:\n%s", strings.Count(string(data), "[kanban] session"), want, data)
+			}
+			time.Sleep(50 * time.Millisecond)
+		}
+	}
+	waitForNoticeCount(1, 15*time.Second)
+
+	// Reconnecting to the same live agent re-derives its state but must not
+	// send the already-delivered notice again.
+	ws2 := dialAttachWS(t, addr, sess.ID)
+	readWSUntil(t, ws2, "Type your message")
+	_ = ws2.Close()
+	time.Sleep(1500 * time.Millisecond)
+	data, _ := os.ReadFile(recv)
+	if got := strings.Count(string(data), "[kanban] session"); got != 1 {
+		t.Fatalf("finish notices after restart = %d, want exactly 1; input:\n%s", got, data)
+	}
+	if !strings.Contains(string(data), fmt.Sprintf("[kanban] session %d", sess.ID)) || !strings.Contains(string(data), "finished") {
+		t.Fatalf("director input missing finished notice for session %d: %q", sess.ID, data)
+	}
+
+	// Reconcile persisted the finished state, so the next restart sends no
+	// duplicate notice.
+	stopKanbanServer(t, srv2, syscall.SIGTERM)
+	if err := os.WriteFile(recv, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	srv3 := startKanbanServer(t, kanbanBin, addr, dataDir, env)
+	t.Cleanup(func() { stopKanbanServer(t, srv3, syscall.SIGTERM) })
+
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		var st struct {
+			Running bool `json:"running"`
+		}
+		resp, err := http.Get(fmt.Sprintf("%s/api/boards/%d/director", baseURL, boardRow.ID))
+		if err == nil {
+			_ = json.NewDecoder(resp.Body).Decode(&st)
+			resp.Body.Close()
+		}
+		if st.Running || time.Now().After(deadline) {
+			if !st.Running {
+				t.Fatal("director did not autostart on the third server")
+			}
+			break
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	time.Sleep(2 * time.Second)
+	data, _ = os.ReadFile(recv)
+	if strings.Contains(string(data), "[kanban] session") {
+		t.Fatalf("second restart sent a duplicate notice: %q", data)
+	}
+}
+
+func waitFile(t *testing.T, path string, timeout time.Duration) {
+	t.Helper()
+	deadline := time.Now().Add(timeout)
+	for {
+		if _, err := os.Stat(path); err == nil {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("file %s was not created within %s", path, timeout)
+		}
+		time.Sleep(50 * time.Millisecond)
 	}
 }
