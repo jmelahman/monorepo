@@ -78,7 +78,7 @@ func writeAgyConversation(t *testing.T, dir, name string, modTime time.Time, blo
 	}
 }
 
-func TestReadAgyDBsSumsTokensAndContextPercent(t *testing.T) {
+func TestReadAgyDBsSumsTokensWithoutContextPercent(t *testing.T) {
 	ClearCache()
 	t.Cleanup(ClearCache)
 	dir := filepath.Join(t.TempDir(), "conversations")
@@ -131,19 +131,14 @@ func TestReadAgyDBsSumsTokensAndContextPercent(t *testing.T) {
 	if tok.Total != tok.Input+tok.CacheRead+tok.Output+tok.Reasoning {
 		t.Errorf("total = %d", tok.Total)
 	}
-	// The session percentage is the latest context pair of the fullest
-	// recent conversation: 10000/512000.
-	if plan.SessionPercent == nil || *plan.SessionPercent < 1.95 || *plan.SessionPercent > 1.96 {
-		t.Errorf("session percent = %v", plan.SessionPercent)
-	}
-	if plan.WeeklyPercent != nil {
-		t.Errorf("weekly percent = %v, want nil", plan.WeeklyPercent)
+	// The context pair is a compaction gauge, not plan quota: it must not
+	// be exposed as a session percentage.
+	if plan.SessionPercent != nil || plan.WeeklyPercent != nil || plan.MonthlyPercent != nil {
+		t.Errorf("unexpected quota percentages: session=%v weekly=%v monthly=%v",
+			plan.SessionPercent, plan.WeeklyPercent, plan.MonthlyPercent)
 	}
 	if plan.LastSeenAt == nil || !plan.LastSeenAt.Equal(now) {
 		t.Errorf("last seen = %v", plan.LastSeenAt)
-	}
-	if plan.SessionAsOf == nil || !plan.SessionAsOf.Equal(now.Add(-time.Hour)) {
-		t.Errorf("session as of = %v", plan.SessionAsOf)
 	}
 	if plan.CostUSD != nil {
 		t.Errorf("cost = %v, want nil", plan.CostUSD)
@@ -176,6 +171,173 @@ func TestReadAgyDBsMissingDir(t *testing.T) {
 	}
 	if _, err := ReadAgyDBs("", now, 7); err == nil {
 		t.Fatal("empty dir should error")
+	}
+}
+
+func TestParseAgyUsageQuota(t *testing.T) {
+	now := time.Date(2026, 12, 21, 10, 0, 0, 0, time.UTC)
+	weeklyReset := time.Date(2026, 12, 21, 22, 7, 53, 0, time.UTC)
+	raw := []byte(`{
+	  "status": "SUCCESS",
+	  "command": {"name": "usage", "data": {"groups": [
+	    {"name": "Gemini Models", "buckets": [
+	      {"id": "gemini-weekly", "window": "weekly", "remaining_fraction": 0.25, "reset_time": "2026-12-21T22:07:53Z"},
+	      {"id": "gemini-5h", "window": "5h", "remaining_fraction": 1, "disabled": true}
+	    ]},
+	    {"name": "Claude and GPT models", "buckets": [
+	      {"id": "3p-weekly", "window": "weekly", "remaining_fraction": 0.5},
+	      {"id": "3p-5h", "window": "5h", "remaining_fraction": 0.9}
+	    ]}
+	  ]}}
+	}`)
+	plan := ParseAgyUsage(raw, now)
+	if plan == nil || plan.Source != "agy-usage" || plan.LastSeenAt == nil || !plan.LastSeenAt.Equal(now) {
+		t.Fatalf("plan = %+v", plan)
+	}
+	// The binding quota is the fullest window across groups: Gemini weekly
+	// 75% used beats the other group's 50%; the disabled Gemini 5h bucket is
+	// skipped and the 3p 5h bucket gives session 10%.
+	if plan.WeeklyPercent == nil || *plan.WeeklyPercent != 75 {
+		t.Fatalf("weekly percent = %v, want 75", plan.WeeklyPercent)
+	}
+	if plan.WeeklyResetsAt == nil || !plan.WeeklyResetsAt.Equal(weeklyReset) ||
+		plan.WeeklyAsOf == nil || !plan.WeeklyAsOf.Equal(now) || plan.WeeklySource != "agy-usage" {
+		t.Fatalf("weekly metadata = reset %v asof %v source %q", plan.WeeklyResetsAt, plan.WeeklyAsOf, plan.WeeklySource)
+	}
+	if plan.SessionPercent == nil || *plan.SessionPercent != 10 {
+		t.Fatalf("session percent = %v, want 10", plan.SessionPercent)
+	}
+	if plan.WeeklyStale || plan.SessionStale || plan.Stale {
+		t.Fatalf("fresh plan marked stale: %+v", plan)
+	}
+
+	// Zero remaining is a full 100% quota with its reset, not 0%.
+	raw = []byte(`{"command":{"data":{"groups":[{"buckets":[
+	  {"window":"weekly","remaining_fraction":0,"reset_time":"2026-12-21T22:07:53Z"}
+	]}]}}}`)
+	plan = ParseAgyUsage(raw, now)
+	if plan == nil || plan.WeeklyPercent == nil || *plan.WeeklyPercent != 100 ||
+		plan.WeeklyResetsAt == nil || !plan.WeeklyResetsAt.Equal(weeklyReset) {
+		t.Fatalf("blocked plan = %+v", plan)
+	}
+
+	if got := ParseAgyUsage([]byte("not json"), now); got != nil {
+		t.Fatalf("invalid JSON plan = %+v", got)
+	}
+	if got := ParseAgyUsage([]byte(`{"command":{"data":{"groups":[{"buckets":[
+	  {"window":"5h","remaining_fraction":1,"disabled":true}
+	]}]}}}`), now); got != nil {
+		t.Fatalf("all-disabled plan = %+v", got)
+	}
+}
+
+func TestRunAgyUsageRunsCLIAndCaches(t *testing.T) {
+	ClearCache()
+	t.Cleanup(ClearCache)
+	dir := t.TempDir()
+	script := "#!/bin/sh\ncat <<'EOF'\n{\"status\":\"SUCCESS\",\"command\":{\"name\":\"usage\",\"data\":{\"groups\":[{\"buckets\":[{\"window\":\"weekly\",\"remaining_fraction\":0.21,\"reset_time\":\"2026-12-21T22:07:53Z\"}]}]}}}\nEOF\n"
+	bin := filepath.Join(dir, "agy")
+	if err := os.WriteFile(bin, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Date(2026, 12, 21, 10, 0, 0, 0, time.UTC)
+	plan := RunAgyUsage(t.Context(), bin, now)
+	if plan == nil || plan.WeeklyPercent == nil || *plan.WeeklyPercent < 78.9 || *plan.WeeklyPercent > 79.1 {
+		t.Fatalf("plan = %+v", plan)
+	}
+	// Within the cache TTL the CLI is not spawned again.
+	different := "#!/bin/sh\necho '{\"command\":{\"data\":{\"groups\":[{\"buckets\":[{\"window\":\"weekly\",\"remaining_fraction\":0}]}]}}}'\n"
+	if err := os.WriteFile(bin, []byte(different), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if again := RunAgyUsage(t.Context(), bin, now); again == nil || again.WeeklyPercent == nil || *again.WeeklyPercent < 78.9 || *again.WeeklyPercent > 79.1 {
+		t.Fatalf("cached plan = %+v", again)
+	}
+	// Past the TTL the new binary is read.
+	later := now.Add(agyUsageCacheTTL + time.Second)
+	if fresh := RunAgyUsage(t.Context(), bin, later); fresh == nil || fresh.WeeklyPercent == nil || *fresh.WeeklyPercent != 100 {
+		t.Fatalf("plan after TTL = %+v", fresh)
+	}
+	if got := RunAgyUsage(t.Context(), "", now); got != nil {
+		t.Fatalf("empty bin plan = %+v", got)
+	}
+}
+
+func TestRunAgyUsageKeepsLastPlanOnFailure(t *testing.T) {
+	ClearCache()
+	t.Cleanup(ClearCache)
+	dir := t.TempDir()
+	bin := filepath.Join(dir, "agy")
+	script := "#!/bin/sh\necho '{\"command\":{\"data\":{\"groups\":[{\"buckets\":[{\"window\":\"weekly\",\"remaining_fraction\":0,\"reset_time\":\"2026-12-21T22:07:53Z\"}]}]}}}'\n"
+	if err := os.WriteFile(bin, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Date(2026, 12, 21, 10, 0, 0, 0, time.UTC)
+	if plan := RunAgyUsage(t.Context(), bin, now); plan == nil || plan.WeeklyPercent == nil || *plan.WeeklyPercent != 100 {
+		t.Fatalf("initial plan = %+v", plan)
+	}
+	if err := os.WriteFile(bin, []byte("#!/bin/sh\nexit 1\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	later := now.Add(agyUsageCacheTTL + time.Second)
+	plan := RunAgyUsage(t.Context(), bin, later)
+	if plan == nil || plan.WeeklyPercent == nil || *plan.WeeklyPercent != 100 ||
+		plan.WeeklyResetsAt == nil || !plan.WeeklyResetsAt.Equal(time.Date(2026, 12, 21, 22, 7, 53, 0, time.UTC)) {
+		t.Fatalf("plan after failure = %+v", plan)
+	}
+}
+
+func TestParseAgyScreenLimit(t *testing.T) {
+	text := "\x1b[31mIndividual quota reached. Please upgrade your subscription to increase your limits. Resets in 6h 4m.\x1b[0m\n"
+	limits := ParseAgyScreen(text)
+	if len(limits) != 1 || limits[0].Kind != "weekly" || limits[0].Percent != 100 ||
+		limits[0].ResetIn != 6*time.Hour+4*time.Minute || limits[0].ResetText != "6h 4m" {
+		t.Fatalf("limits = %+v", limits)
+	}
+	now := time.Date(2026, 12, 21, 16, 0, 0, 0, time.UTC)
+	plan, changed := MergeAgyScreenTracked(nil, limits, now)
+	if !changed || plan == nil || plan.WeeklyPercent == nil || *plan.WeeklyPercent != 100 ||
+		plan.WeeklyResetsAt == nil || !plan.WeeklyResetsAt.Equal(now.Add(6*time.Hour+4*time.Minute)) {
+		t.Fatalf("merged = changed %v plan %+v", changed, plan)
+	}
+	// The same unchanged banner on an idle screen must not roll forward after
+	// its reset.
+	after := plan.WeeklyResetsAt.Add(time.Hour)
+	merged, changed := MergeAgyScreenTracked(plan, ParseAgyScreen(text), after)
+	if changed {
+		t.Fatalf("unchanged banner re-applied: %+v", merged)
+	}
+	if live := MergePlans(merged, nil, after); live != nil && live.WeeklyPercent != nil {
+		t.Fatalf("expired banner still present: %+v", live)
+	}
+}
+
+func TestMergeAgyPlansKeepsReachedLimitUntilReset(t *testing.T) {
+	now := time.Date(2026, 12, 21, 16, 0, 0, 0, time.UTC)
+	reset := now.Add(6 * time.Hour)
+	limits := []AgyLimit{{Kind: "weekly", Percent: 100, ResetIn: 6 * time.Hour, ResetText: "6h"}}
+	screen, changed := MergeAgyScreenTracked(nil, limits, now)
+	if !changed || screen == nil {
+		t.Fatalf("screen = %+v changed=%v", screen, changed)
+	}
+	ok := ParseAgyUsage([]byte(`{"command":{"data":{"groups":[{"buckets":[
+	  {"window":"weekly","remaining_fraction":0.5}
+	]}]}}}`), now.Add(time.Minute).UTC())
+	if ok == nil || ok.WeeklyPercent == nil || *ok.WeeklyPercent != 50 {
+		t.Fatalf("ok plan = %+v", ok)
+	}
+	// A newer CLI reading showing quota available must not clear the limit
+	// reached with a known reset.
+	merged := MergeAgyPlans(ok, screen, now.Add(time.Minute))
+	if merged == nil || merged.WeeklyPercent == nil || *merged.WeeklyPercent != 100 ||
+		merged.WeeklyResetsAt == nil || !merged.WeeklyResetsAt.Equal(reset) {
+		t.Fatalf("merged before reset = %+v", merged)
+	}
+	// After the reset the blocked window expires and the fresh reading shows.
+	after := reset.Add(time.Minute)
+	merged = MergeAgyPlans(ok, screen, after)
+	if merged == nil || merged.WeeklyPercent == nil || *merged.WeeklyPercent != 50 {
+		t.Fatalf("merged after reset = %+v", merged)
 	}
 }
 

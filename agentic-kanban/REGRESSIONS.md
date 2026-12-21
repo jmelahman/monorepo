@@ -944,6 +944,35 @@ is internal and kept out of the published `docs/` site.
   Antigravity conversation can update token totals without updating the
   fullest conversation. Use relative reset times in endpoint fixtures.
 
+### Stopping an idle worker is not harness usage
+
+- A plan reading's freshness compares its observation time with the harness's
+  last real activity. A session's `stopped_at` is not usage: stopping an idle
+  Codex worker after its last rollout wrote a fresh snapshot dimmed that
+  accurate reading as stale. Inactive sessions contribute no activity (a
+  stopped PTY carries no last-output time); running sessions use their last
+  PTY output, falling back to start/now when no output timestamp exists.
+
+### Antigravity's context gauge is not plan quota
+
+- The generation context pair in Antigravity's conversation databases
+  (`~/.gemini/antigravity-cli/conversations/*.db`) measures conversation
+  occupancy against the compaction ceiling (~512000 tokens), not the account's
+  plan allowance. Never report it as `session_percent`.
+- Antigravity's plan quota comes from the installed CLI's `agy usage --json`
+  command: each enabled quota group bucket reports `remaining_fraction`,
+  `window` (`weekly` / `5h`) and `reset_time`; convert to used percent, take
+  the fullest window across groups, skip disabled buckets (Antigravity
+  disables 5h while weekly is exhausted), cache the CLI result for a minute,
+  and keep the last successful reading across transient CLI failures.
+- Worker screens showing `Individual quota reached ... Resets in ...` are also
+  collected for `agy` and persisted in `<data-dir>/usage-agy-screen.json` as a
+  100% weekly limit with its reset. Deduplicate the banner text in
+  `reached_seen` so an unchanged idle screen cannot roll a relative countdown
+  forward after the reset. A detected 100% limit with a known future reset
+  outranks a newer OK CLI/other-group reading until that reset passes
+  (`MergeAgyPlans`).
+
 ### Claude usage freshness belongs to each limit
 
 - Compare the response time with Claude's `fetchedAtMs`, not the file mtime

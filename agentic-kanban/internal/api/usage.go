@@ -78,7 +78,7 @@ func (h *handlers) collectUsage(ctx context.Context, now time.Time, quotasOnly b
 	used := map[string]int{}
 	lastActivity := map[string]time.Time{}
 	workers := []UsageWorker{}
-	var claudeScreens, opencodeScreens, codexScreens [][]byte
+	var claudeScreens, opencodeScreens, codexScreens, agyScreens [][]byte
 
 	for _, b := range boards {
 		if !quotasOnly {
@@ -113,16 +113,18 @@ func (h *handlers) collectUsage(ctx context.Context, now time.Time, quotasOnly b
 				harnessID = resolveHarness(s.Harness)
 			}
 			if !info.AgentRunning && status != db.SessionStatusReviewing {
-				if s.StoppedAt != nil {
-					if at := time.Unix(*s.StoppedAt, 0); at.After(lastActivity[harnessID]) {
-						lastActivity[harnessID] = at
-					}
-				}
+				// Stopping an idle worker is not harness usage: its stop time
+				// must not count as activity or an untouched harness's accurate
+				// reading turns stale. A stopped PTY carries no last-output time.
+				// See REGRESSIONS.md: "Stopping an idle worker is not harness usage".
 				continue
 			}
-			lastActivity[harnessID] = now
+			at := workerActivityAt(info.LastOutputAt, s.StartedAt, now)
+			if at.After(lastActivity[harnessID]) {
+				lastActivity[harnessID] = at
+			}
 			if info.AgentRunning {
-				h.collectAgentScreen(harnessID, s.ID, &claudeScreens, &opencodeScreens, &codexScreens)
+				h.collectAgentScreen(harnessID, s.ID, &claudeScreens, &opencodeScreens, &codexScreens, &agyScreens)
 			}
 			if quotasOnly {
 				continue
@@ -170,13 +172,13 @@ func (h *handlers) collectUsage(ctx context.Context, now time.Time, quotasOnly b
 		"claude": h.claudePlan(home, claudeScreens, now),
 		"codex":  h.codexPlan(codexScreens, now, lastActivity["codex"]),
 	}
-	// Token totals (including the opencode stats subprocess) and agy's
-	// conversation context percentage are not subscription quotas.
+	// Token totals (including the opencode stats subprocess) are not
+	// subscription quotas.
 	if quotasOnly {
 		plans["opencode"] = usage.MergePlans(nil, h.opencodeQuotaPlan(home, opencodeScreens, now), now)
 	} else {
 		plans["opencode"] = h.opencodePlan(ctx, home, opencodeScreens, now)
-		plans["agy"] = h.agyPlan(home, now)
+		plans["agy"] = h.agyPlan(ctx, home, agyScreens, now)
 	}
 
 	seen := map[string]bool{}
@@ -220,8 +222,20 @@ func (h *handlers) collectUsage(ctx context.Context, now time.Time, quotasOnly b
 	return out, nil
 }
 
-func (h *handlers) collectAgentScreen(harnessID string, sessionID int64, claudeScreens, opencodeScreens, codexScreens *[][]byte) {
-	if harnessID != "claude" && harnessID != "opencode" && harnessID != "codex" {
+// workerActivityAt is when a running worker last did real work: its last PTY
+// output, else its start time, else now.
+func workerActivityAt(lastOutputAt *time.Time, startedAt *int64, now time.Time) time.Time {
+	if lastOutputAt != nil {
+		return *lastOutputAt
+	}
+	if startedAt != nil && *startedAt > 0 {
+		return time.Unix(*startedAt, 0)
+	}
+	return now
+}
+
+func (h *handlers) collectAgentScreen(harnessID string, sessionID int64, claudeScreens, opencodeScreens, codexScreens, agyScreens *[][]byte) {
+	if harnessID != "claude" && harnessID != "opencode" && harnessID != "codex" && harnessID != "agy" {
 		return
 	}
 	raw, err := h.sessions.AgentScreen(sessionID)
@@ -235,6 +249,8 @@ func (h *handlers) collectAgentScreen(harnessID string, sessionID int64, claudeS
 		*opencodeScreens = append(*opencodeScreens, raw)
 	case "codex":
 		*codexScreens = append(*codexScreens, raw)
+	case "agy":
+		*agyScreens = append(*agyScreens, raw)
 	}
 }
 
@@ -443,13 +459,45 @@ func (h *handlers) opencodeScreenPlan(home string, screens [][]byte, now time.Ti
 	return existing
 }
 
-// agyPlan reads the token counts Antigravity records per conversation under
-// ~/.gemini/antigravity-cli/conversations. See usage.ReadAgyDBs for what that
-// covers; no local signal (no conversation in the window) returns nil.
-func (h *handlers) agyPlan(home string, now time.Time) *usage.PlanUsage {
-	plan, err := usage.ReadAgyDBs(usage.AgyConversationsDir(home), now, 7)
-	if err != nil {
-		return nil
+// agyPlan combines Antigravity's local conversation token totals with its
+// account quota (from `agy usage --json`) and any quota-limit banner on a
+// worker screen. The conversation context pair is a compaction gauge, not
+// plan usage, so it is never reported as a percentage.
+// See REGRESSIONS.md: "Antigravity's context gauge is not plan quota".
+func (h *handlers) agyPlan(ctx context.Context, home string, screens [][]byte, now time.Time) *usage.PlanUsage {
+	var dbPlan *usage.PlanUsage
+	if plan, err := usage.ReadAgyDBs(usage.AgyConversationsDir(home), now, 7); err == nil {
+		dbPlan = plan
 	}
-	return usage.MergePlans(plan, nil, now)
+	var quota *usage.PlanUsage
+	if bin, err := harness.ResolveBinary("agy"); err == nil {
+		quota = usage.RunAgyUsage(ctx, bin, now)
+	}
+	plan := usage.MergePlans(dbPlan, quota, now)
+	return usage.MergeAgyPlans(plan, h.agyScreenPlan(screens, now), now)
+}
+
+// agyScreenPlan merges Antigravity's quota-limit banner from worker screens
+// into the persisted screen cache so the detected limit survives the screen
+// scrolling away or the worker stopping, and holds until its reset.
+func (h *handlers) agyScreenPlan(screens [][]byte, now time.Time) *usage.PlanUsage {
+	limits := make([]usage.AgyLimit, 0, len(screens))
+	for _, raw := range screens {
+		limits = append(limits, usage.ParseAgyScreen(plainText(raw))...)
+	}
+	cachePath := ""
+	if h.config != nil && h.config.DataDir != "" {
+		cachePath = filepath.Join(h.config.DataDir, "usage-agy-screen.json")
+	}
+	var existing *usage.PlanUsage
+	if cachePath != "" {
+		h.usageMu.Lock()
+		defer h.usageMu.Unlock()
+		existing = usage.ReadAgyScreenCache(cachePath)
+	}
+	merged, changed := usage.MergeAgyScreenTracked(existing, limits, now)
+	if changed && cachePath != "" {
+		_ = usage.WriteAgyScreenCache(cachePath, merged)
+	}
+	return merged
 }

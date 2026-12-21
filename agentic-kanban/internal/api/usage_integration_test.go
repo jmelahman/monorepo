@@ -15,6 +15,7 @@ import (
 	"github.com/jmelahman/kanban/internal/api"
 	"github.com/jmelahman/kanban/internal/board"
 	"github.com/jmelahman/kanban/internal/db"
+	"github.com/jmelahman/kanban/internal/kanbantest"
 	"github.com/jmelahman/kanban/internal/sandbox"
 	"github.com/jmelahman/kanban/internal/usage"
 )
@@ -89,6 +90,26 @@ func TestUsageEndpointAggregatesHarnessesPlansAndWorkers(t *testing.T) {
 	t.Setenv("XDG_DATA_HOME", dataHome)
 	t.Setenv("CLAUDE_CONFIG_DIR", "")
 	t.Setenv("CODEX_HOME", "")
+	binDir := t.TempDir()
+	agyReset := time.Now().UTC().Truncate(time.Second).Add(6 * time.Hour)
+	agyScript := fmt.Sprintf(`#!/bin/sh
+cat <<'JSON'
+{"status":"SUCCESS","command":{"name":"usage","data":{"groups":[
+  {"name":"Gemini Models","buckets":[
+    {"id":"gemini-weekly","window":"weekly","remaining_fraction":0.21,"reset_time":%q},
+    {"id":"gemini-5h","window":"5h","remaining_fraction":1,"disabled":true}
+  ]},
+  {"name":"Claude and GPT models","buckets":[
+    {"id":"3p-weekly","window":"weekly","remaining_fraction":1},
+    {"id":"3p-5h","window":"5h","remaining_fraction":1}
+  ]}
+]}}}
+JSON
+`, agyReset.Format(time.RFC3339))
+	if err := os.WriteFile(filepath.Join(binDir, "agy"), []byte(agyScript), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("KANBAN_AGENTS_BIN", binDir)
 	fetchedAt := time.Now().UTC().Truncate(time.Second).Add(-time.Hour)
 	weeklyReset := fetchedAt.Add(48 * time.Hour)
 	if err := os.WriteFile(filepath.Join(home, ".claude.json"), fmt.Appendf(nil, `{
@@ -273,10 +294,15 @@ func TestUsageEndpointAggregatesHarnessesPlansAndWorkers(t *testing.T) {
 	if ag.Tokens.Total != 19314 {
 		t.Fatalf("agy token total = %d", ag.Tokens.Total)
 	}
-	// The session percentage is the conversation's latest context pair:
-	// 10000 of the 512000-token compaction ceiling.
-	if ag.SessionPercent == nil || *ag.SessionPercent < 1.95 || *ag.SessionPercent > 1.96 {
-		t.Fatalf("agy session percent = %v", ag.SessionPercent)
+	// The plan quota comes from `agy usage --json`, not the conversation's
+	// context pair (10000/512000 would be ~1.95%). The binding weekly quota
+	// is 79% used with its reset; the enabled 5h bucket is 0% used.
+	if ag.WeeklyPercent == nil || *ag.WeeklyPercent != 79 ||
+		ag.WeeklyResetsAt == nil || !ag.WeeklyResetsAt.Equal(agyReset) || ag.WeeklySource != "agy-usage" {
+		t.Fatalf("agy weekly quota = %+v", ag)
+	}
+	if ag.SessionPercent == nil || *ag.SessionPercent != 0 {
+		t.Fatalf("agy session percent = %v, want 0 from the enabled 5h bucket", ag.SessionPercent)
 	}
 	if ag.CostUSD != nil {
 		t.Fatalf("agy plan should expose no cost, got %+v", ag.CostUSD)
@@ -803,5 +829,164 @@ func TestUsageOpencodeScreenLimitReachedShowsFull(t *testing.T) {
 	}
 	if plan.ReachedSeen != nil {
 		t.Fatalf("cache-only memo served: %+v", plan.ReachedSeen)
+	}
+}
+
+// Stopping an idle Codex worker is not new harness activity: an accurate
+// rollout reading older than the stale threshold must not be dimmed stale
+// just because the session stopped after it.
+func TestStoppedIdleWorkerDoesNotMakeCodexUsageStale(t *testing.T) {
+	now := time.Date(2026, 12, 21, 15, 0, 0, 0, time.UTC)
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("CODEX_HOME", home)
+	t.Setenv("XDG_DATA_HOME", t.TempDir())
+	t.Setenv("CLAUDE_CONFIG_DIR", "")
+	t.Setenv("KANBAN_AGENTS_BIN", t.TempDir())
+
+	asOf := now.Add(-time.Hour)
+	sessionReset := now.Add(2 * time.Hour)
+	weeklyReset := now.Add(72 * time.Hour)
+	day := filepath.Join(home, "sessions", asOf.Format("2006"), asOf.Format("01"), asOf.Format("02"))
+	if err := os.MkdirAll(day, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	rollout := fmt.Sprintf(`{"timestamp":%q,"type":"event_msg","payload":{"type":"token_count","rate_limits":{"limit_id":"codex","primary":{"used_percent":28,"window_minutes":300,"resets_at":%d},"secondary":{"used_percent":79,"window_minutes":10080,"resets_at":%d}}}}`+"\n",
+		asOf.Format(time.RFC3339Nano), sessionReset.Unix(), weeklyReset.Unix())
+	path := filepath.Join(day, "rollout-idle.jsonl")
+	if err := os.WriteFile(path, []byte(rollout), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chtimes(path, asOf, asOf); err != nil {
+		t.Fatal(err)
+	}
+
+	e := newEnvWith(t, kanbantest.Options{UsageNow: func() time.Time { return now }})
+	b := e.seedBoard("Codex Idle")
+	e.initBoardFiles("Codex Idle", &board.Director{})
+	tk := e.seedTicket(b, "Idle codex task")
+	sess := e.seedSession(tk)
+	if err := e.store.UpdateSessionHarness(t.Context(), sess.ID, "codex"); err != nil {
+		t.Fatal(err)
+	}
+	started := now.Add(-2 * time.Hour).Unix()
+	stopped := now.Add(-5 * time.Minute).Unix()
+	if err := e.store.UpdateSessionLifecycle(t.Context(), sess.ID, db.SessionStatusStopped, nil, &started, &stopped, nil); err != nil {
+		t.Fatal(err)
+	}
+
+	var got api.UsageResponse
+	resp := e.get("/api/usage")
+	if err := json.NewDecoder(resp.Body).Decode(&got); err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	var codex *api.HarnessUsage
+	for i := range got.Harnesses {
+		if got.Harnesses[i].ID == "codex" {
+			codex = &got.Harnesses[i]
+		}
+	}
+	if codex == nil || codex.Plan == nil {
+		t.Fatalf("missing codex plan in %+v", got.Harnesses)
+	}
+	p := codex.Plan
+	if p.WeeklyPercent == nil || *p.WeeklyPercent != 79 || p.SessionPercent == nil || *p.SessionPercent != 28 {
+		t.Fatalf("codex percentages = %+v", p)
+	}
+	if p.WeeklyStale || p.SessionStale || p.Stale {
+		t.Fatalf("stopping an idle worker marked fresh codex usage stale: %+v", p)
+	}
+}
+
+// An Antigravity quota-limit banner on a worker screen blocks its weekly
+// window with the printed reset, survives the worker stopping, and lifts only
+// once that reset passes.
+func TestUsageAgyScreenLimitSurvivesStopUntilReset(t *testing.T) {
+	now := time.Date(2026, 12, 21, 16, 0, 0, 0, time.UTC)
+	home := t.TempDir()
+	binDir := t.TempDir()
+	// The CLI reports an available weekly quota (20% used); the worker screen
+	// banner's 100% reached limit must keep winning until its reset passes.
+	agyScript := "#!/bin/sh\ncat <<'JSON'\n{\"status\":\"SUCCESS\",\"command\":{\"name\":\"usage\",\"data\":{\"groups\":[{\"buckets\":[{\"window\":\"weekly\",\"remaining_fraction\":0.8}]}]}}}\nJSON\n"
+	if err := os.WriteFile(filepath.Join(binDir, "agy"), []byte(agyScript), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("HOME", home)
+	t.Setenv("XDG_DATA_HOME", t.TempDir())
+	t.Setenv("CLAUDE_CONFIG_DIR", "")
+	t.Setenv("CODEX_HOME", "")
+	t.Setenv("KANBAN_AGENTS_BIN", binDir)
+
+	e := newEnvWith(t, kanbantest.Options{UsageNow: func() time.Time { return now }})
+	b := e.seedBoard("Agy Limit")
+	if _, err := board.Init(e.repoPath, board.Board{Name: "Agy Limit", Columns: []string{"Doing"}}); err != nil {
+		t.Fatal(err)
+	}
+	tk := e.seedTicket(b, "Agy quota task")
+	sess := e.seedSession(tk)
+	m := e.sessions
+	m.SetDirect(true)
+	sb := &sandbox.Sandbox{ID: "usage-agy-limit", Spec: sandbox.Spec{Dir: e.dir, Direct: true}}
+	script := `printf "Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 2h 3m.\n"; sleep 30`
+	started, err := m.StartStandalone(sess.ID, sb, "agy", []string{"bash", "-c", script}, e.dir)
+	if err != nil || !started {
+		t.Fatalf("StartStandalone = %v, %v", started, err)
+	}
+	t.Cleanup(func() { m.StopAgent(context.Background(), sess.ID) })
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		raw, _ := m.AgentScreen(sess.ID)
+		if strings.Contains(string(raw), "quota reached") || time.Now().After(deadline) {
+			break
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+
+	wantReset := now.Add(2*time.Hour + 3*time.Minute)
+	readAgy := func() *usage.PlanUsage {
+		t.Helper()
+		resp := e.get("/api/usage")
+		defer resp.Body.Close()
+		var got api.UsageResponse
+		if err := json.NewDecoder(resp.Body).Decode(&got); err != nil {
+			t.Fatal(err)
+		}
+		for _, h := range got.Harnesses {
+			if h.ID == "agy" {
+				return h.Plan
+			}
+		}
+		t.Fatal("missing agy harness")
+		return nil
+	}
+	plan := readAgy()
+	if plan == nil || plan.WeeklyPercent == nil || *plan.WeeklyPercent != 100 ||
+		plan.WeeklyResetsAt == nil || !plan.WeeklyResetsAt.Equal(wantReset) {
+		t.Fatalf("agy plan while limited = %+v", plan)
+	}
+	if _, err := os.Stat(filepath.Join(e.dir, "usage-agy-screen.json")); err != nil {
+		t.Fatalf("agy screen cache not written: %v", err)
+	}
+
+	m.StopAgent(context.Background(), sess.ID)
+	deadline = time.Now().Add(5 * time.Second)
+	for m.AgentRunning(sess.ID) {
+		if time.Now().After(deadline) {
+			t.Fatal("agent did not stop")
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	plan = readAgy()
+	if plan == nil || plan.WeeklyPercent == nil || *plan.WeeklyPercent != 100 ||
+		plan.WeeklyResetsAt == nil || !plan.WeeklyResetsAt.Equal(wantReset) {
+		t.Fatalf("agy limit dropped after stop = %+v", plan)
+	}
+
+	now = wantReset.Add(time.Minute)
+	plan = readAgy()
+	if plan == nil || plan.WeeklyPercent == nil || *plan.WeeklyPercent != 20 ||
+		plan.WeeklySource != "agy-usage" {
+		t.Fatalf("agy limit after reset = %+v, want CLI quota 20%%", plan)
 	}
 }

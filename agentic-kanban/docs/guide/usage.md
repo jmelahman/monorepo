@@ -40,24 +40,27 @@ ring still stands out. The tooltip includes the `session`, `weekly` and
 
 ## Where the numbers come from
 
-Kanban reads only local files and makes no provider network requests for
-usage. The OpenCode worker plugin reads OpenCode's limits through OpenCode's
-own authenticated client (the same call behind its `/usage` dialog) and
-forwards the response to kanban. The web chip polls while the tab is visible,
-and the native Studio polls even when there is no director board. Polling does
-not force Claude to fetch from its provider. When neither the local cache nor a
+Kanban reads local files and local harness commands for usage and makes no
+provider network requests of its own. The OpenCode worker plugin reads
+OpenCode's limits through OpenCode's own authenticated client (the same call
+behind its `/usage` dialog) and forwards the response to kanban. Antigravity's
+account quota is queried through the installed `agy usage --json` command
+(cached for a minute). The web chip polls while the tab is visible, and the
+native Studio polls even when there is no director board. Polling does not
+force Claude to fetch from its provider. When neither the local cache nor a
 worker screen changes, the last observed figures stay visible **until their
 reset**. At the reset the window disappears rather than reporting 0% or
 carrying the old percentage forward. If no percentage remains, the ring falls
 back to worker slots.
 
 A reading is **stale** if it is more than 30 minutes old and a worker of
-that harness has been active since the observation. Readings without a
-known observation time are also marked stale. The header labels a stale
-headline instead of giving it the high-usage warning, dims the harness row,
-and shows its age (for example `stale · as of 2d ago`), while the native ring
-dims. Hover for each window's status and observation time. A new session
-reading does not make a weekly reading current.
+that harness has been active since the observation. Activity means real agent
+output (or a newly started worker); stopping an idle worker is not activity.
+Readings without a known observation time are also marked stale. The header
+labels a stale headline instead of giving it the high-usage warning, dims the
+harness row, and shows its age (for example `stale · as of 2d ago`), while the
+native ring dims. Hover for each window's status and observation time. A new
+session reading does not make a weekly reading current.
 
 ### Workers vs caps
 
@@ -158,9 +161,26 @@ disk on every refresh.
 
 ### Antigravity (`agy`)
 
-Antigravity keeps no quota figures locally — its 5-hour and weekly limits are
-fetched from Google's servers, which kanban never contacts — but every
-conversation's SQLite database under
+Antigravity's plan quota comes from the installed CLI's local
+`agy usage --json` command (resolved like any harness binary, so
+`KANBAN_AGENTS_BIN` / `[agents].bin_dir` pinning applies). Kanban reads each
+enabled quota group bucket's remaining fraction, window (`weekly` / `5h`) and
+reset time, converts it to a used percentage, and reports the fullest window
+across groups. Disabled buckets are skipped: Antigravity disables the 5-hour
+bucket while its weekly limit is exhausted, so a hit weekly limit shows as
+100% with its reset. The CLI result is cached for a minute; if a later run
+fails transiently, the last successful reading is kept instead of erasing a
+detected limit before its reset.
+
+A running worker screen showing `Individual quota reached ... Resets in ...`
+is also read as a 100% weekly limit with its reset and cached in
+`<data-dir>/usage-agy-screen.json`, so the limit survives the screen scrolling
+away or the worker stopping. The banner text is remembered so an unchanged idle
+screen does not roll its countdown forward after the reset. A reached limit
+with a known reset outranks a newer OK reading (from the CLI or another quota
+group) until that reset passes.
+
+Separately, every conversation's SQLite database under
 `~/.gemini/antigravity-cli/conversations/<id>.db` records what the CLI itself
 knows about each model generation. Kanban reads the databases modified in the
 last 7 days (read-only) and sums, over all of their generations:
@@ -176,18 +196,16 @@ No dollar cost is reported for Antigravity: nothing local prices it.
 
 The generation records also carry how many context tokens the conversation has
 consumed against Antigravity's compaction ceiling (512,000 tokens for the
-Gemini 4 models). Kanban shows the fullest recent conversation's fraction as
-the session percentage — the same gauge as the CLI's own context ring — so a
-worker heading for Antigravity's automatic compaction is visible before it
-stalls there. There is no reset time; compaction drops the conversation's
-context, not a quota.
+Gemini 4 models). That is a conversation occupancy gauge, not plan quota, so
+it is not presented as a usage percentage.
 
 Two approximations apply, in the same spirit as OpenCode's: a conversation
 touched inside the window contributes all of its generations (the records
 carry no timestamps), and the token counts come from a protobuf layout Google
 does not document — a CLI update can silently change them, in which case the
-plan degrades to zeros or disappears rather than failing. When no conversation
-was modified in the window, `agy` shows running workers vs its cap only.
+plan degrades to zeros or disappears rather than failing. When neither a quota
+nor a conversation in the window is available, `agy` shows running workers vs
+its cap only.
 
 ### Codex
 

@@ -1,10 +1,11 @@
 // Package usage reads local plan-usage signals for the harnesses kanban runs.
-// It never makes network calls: Claude Code's cached utilization slide or a
-// worker screen's limit line, OpenCode's local SQLite history (or the JSON
-// from `opencode stats --json` when that database can't be read) and the
-// plan-limit cache filled by OpenCode's own worker plugin, the token counts
-// Antigravity records per conversation, and the rate_limits snapshots Codex
-// writes into its rollout files are all it looks at.
+// It makes no network calls of its own: it reads Claude Code's cached
+// utilization slide or a worker screen's limit line, OpenCode's local SQLite
+// history (or the JSON from its `opencode stats --json` command when that
+// database can't be read) and the plan-limit cache filled by OpenCode's own
+// worker plugin, Antigravity's token counts per conversation plus its account
+// quota from the installed `agy usage --json` command and quota-limit screens,
+// and the rate_limits snapshots Codex writes into its rollout files.
 package usage
 
 import (
@@ -30,6 +31,7 @@ var (
 	claudeCacheMemo    = map[string]cachedPlan{}
 	opencodeCache      = map[string]cachedPlan{}
 	agyCache           = map[string]cachedPlan{}
+	agyUsageCache      = map[string]cachedPlan{}
 	opencodeStatsCache = map[string]cachedPlan{}
 	codexCache         = map[string]cachedPlan{}
 )
@@ -42,6 +44,7 @@ func ClearCache() {
 	clear(claudeCacheMemo)
 	clear(opencodeCache)
 	clear(agyCache)
+	clear(agyUsageCache)
 	clear(opencodeStatsCache)
 	clear(codexCache)
 	clear(opencodeLogCache)
@@ -123,6 +126,20 @@ func WriteOpencodeScreenCache(path string, plan *PlanUsage) error {
 // ReadOpencodeScreenCache reads the persisted OpenCode screen percentages.
 func ReadOpencodeScreenCache(path string) *PlanUsage {
 	return readScreenCache(path, "opencode-screen")
+}
+
+// WriteAgyScreenCache writes the last-seen Antigravity limit banner.
+func WriteAgyScreenCache(path string, plan *PlanUsage) error {
+	return writeScreenCache(path, plan)
+}
+
+// ReadAgyScreenCache reads the persisted Antigravity limit banner.
+func ReadAgyScreenCache(path string) *PlanUsage {
+	plan := readScreenCache(path, "agy-screen")
+	if plan != nil {
+		plan.initWindows()
+	}
+	return plan
 }
 
 // WriteCodexScreenCache writes the last-seen Codex limit banner.

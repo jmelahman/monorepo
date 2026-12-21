@@ -1,11 +1,19 @@
 package usage
 
 import (
+	"bytes"
+	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"regexp"
+	"strconv"
+	"strings"
 	"time"
 )
 
@@ -36,7 +44,9 @@ var errNoAgyConversations = errors.New("agy: no conversations modified in the wi
 // blob head read here. The databases are opened read-only, and only the head
 // of each record is read to keep the scan off the multi-megabyte replay
 // payloads. No plan is returned when no conversation was modified in the
-// window.
+// window. The context pair in these records measures conversation context
+// against the compaction ceiling, not plan quota, so it is not reported as a
+// usage percentage.
 func ReadAgyDBs(dir string, now time.Time, days int) (*PlanUsage, error) {
 	if days <= 0 {
 		days = 7
@@ -60,8 +70,6 @@ func ReadAgyDBs(dir string, now time.Time, days int) (*PlanUsage, error) {
 	cutoff := now.Add(-time.Duration(days) * 24 * time.Hour)
 	var tok Tokens
 	var lastSeen time.Time
-	var ctxPct *float64
-	var ctxAt *time.Time
 	scanned := 0
 	for _, e := range entries {
 		if e.IsDir() || filepath.Ext(e.Name()) != ".db" {
@@ -88,8 +96,6 @@ func ReadAgyDBs(dir string, now time.Time, days int) (*PlanUsage, error) {
 			db.Close()
 			continue
 		}
-		var convoCtxPct float64
-		haveCtx := false
 		for rows.Next() {
 			var head []byte
 			if err := rows.Scan(&head); err != nil {
@@ -103,20 +109,9 @@ func ReadAgyDBs(dir string, now time.Time, days int) (*PlanUsage, error) {
 			tok.CacheRead += int64(u.cached)
 			tok.Output += int64(u.output)
 			tok.Reasoning += int64(u.reasoning)
-			// Rows come in idx order, so the last pair found is the
-			// conversation's latest context usage.
-			if u.contextLimit > 0 {
-				convoCtxPct = float64(u.contextUsed) / float64(u.contextLimit) * 100
-				haveCtx = true
-			}
 		}
 		rows.Close()
 		db.Close()
-		if haveCtx && (ctxPct == nil || convoCtxPct > *ctxPct) {
-			p := convoCtxPct
-			ctxPct = &p
-			ctxAt = new(fi.ModTime().UTC())
-		}
 	}
 	if scanned == 0 {
 		cacheNil(agyCache, cacheKey, now)
@@ -133,15 +128,289 @@ func ReadAgyDBs(dir string, now time.Time, days int) (*PlanUsage, error) {
 		WindowDays: days,
 		Tokens:     &tok,
 	}
-	// The plan's session percentage is the fullest recent conversation's
-	// context window: Antigravity compacts a conversation near the limit,
-	// so this shows a worker about to lose its context before it stalls.
-	plan.setWindow("session", Window{Percent: ctxPct, AsOf: ctxAt, Source: plan.Source})
 	usageCacheMu.Lock()
 	agyCache[cacheKey] = cachedPlan{plan: clonePlan(plan), expires: now.Add(cacheTTL)}
 	usageCacheMu.Unlock()
 	return plan, nil
 }
+
+// MergeAgyPlans overlays Antigravity's quota and screen-limit readings while
+// keeping a detected 100% window with a known future reset in force. A newer
+// OK reading from the CLI or another quota group must not clear the reached
+// limit until its reset passes; expired windows are still dropped.
+func MergeAgyPlans(base, overlay *PlanUsage, now time.Time) *PlanUsage {
+	out := MergePlans(base, overlay, now)
+	if out == nil {
+		return nil
+	}
+	for _, kind := range windowKinds {
+		if out.window(kind).blocked(now) {
+			continue
+		}
+		for _, src := range []*PlanUsage{base, overlay} {
+			w := src.window(kind)
+			if !w.blocked(now) || w.ResetsAt == nil || !w.ResetsAt.After(now) {
+				continue
+			}
+			out.initWindows()
+			out.setWindow(kind, w)
+			if out.Source == "" || out.Source == "agy-usage" || out.Source == "agy-screen" {
+				out.Source = w.Source
+			}
+			if w.AsOf != nil && (out.LastSeenAt == nil || w.AsOf.After(*out.LastSeenAt)) {
+				out.LastSeenAt = copyTimePtr(w.AsOf)
+			}
+			break
+		}
+	}
+	return out
+}
+
+// AgyLimit is one quota-limit banner parsed from an Antigravity worker
+// screen: "Individual quota reached. ... Resets in 43m45s." The account's
+// quota is a weekly limit (Antigravity disables the 5-hour bucket while the
+// weekly one is exhausted), so an unlabeled banner maps to the weekly window.
+type AgyLimit struct {
+	Kind      string // "weekly" or "session"
+	Percent   float64
+	ResetIn   time.Duration
+	ResetText string
+}
+
+var (
+	agyAnsiSeq     = regexp.MustCompile(`\x1b(\[[0-?]*[ -/]*[@-~]|\][^\x07\x1b]*(\x07|\x1b\\)|[@-Z\\-_])`)
+	agyReachedRe   = regexp.MustCompile(`(?is)(?:individual\s+quota\s+reached|usage\s+limit\s+reached|weekly\s+limit\s+(?:reached|hit))[\s\S]{0,240}?\bresets?\s+in\s+((?:\d+\s*[a-z]+\s*)+)`)
+	agyCountdownRe = regexp.MustCompile(`(?i)(\d+)\s*(d|h|m|s)`)
+)
+
+func parseAgyCountdown(text string) time.Duration {
+	var d time.Duration
+	for _, m := range agyCountdownRe.FindAllStringSubmatch(text, -1) {
+		n, _ := strconv.Atoi(m[1])
+		switch strings.ToLower(m[2]) {
+		case "d":
+			d += time.Duration(n) * 24 * time.Hour
+		case "h":
+			d += time.Duration(n) * time.Hour
+		case "m":
+			d += time.Duration(n) * time.Minute
+		case "s":
+			d += time.Duration(n) * time.Second
+		}
+	}
+	return d
+}
+
+// ParseAgyScreen finds Antigravity's quota-limit banner in a worker's screen
+// text and returns a 100% reading with the printed countdown. A relative
+// countdown is resolved by MergeAgyScreenTracked against the observation time.
+func ParseAgyScreen(text string) []AgyLimit {
+	cleaned := agyAnsiSeq.ReplaceAllString(text, "")
+	matches := agyReachedRe.FindAllStringSubmatch(cleaned, -1)
+	out := make([]AgyLimit, 0, len(matches))
+	for _, m := range matches {
+		kind := "weekly"
+		lower := strings.ToLower(m[0])
+		if strings.Contains(lower, "5-hour") || strings.Contains(lower, "5 hour") || strings.Contains(lower, "session") {
+			kind = "session"
+		}
+		reset := strings.Join(strings.Fields(m[1]), " ")
+		out = append(out, AgyLimit{
+			Kind:      kind,
+			Percent:   100,
+			ResetIn:   parseAgyCountdown(reset),
+			ResetText: reset,
+		})
+	}
+	return out
+}
+
+// MergeAgyScreen overlays Antigravity screen limit banners onto base.
+func MergeAgyScreen(base *PlanUsage, limits []AgyLimit, now time.Time) *PlanUsage {
+	merged, _ := MergeAgyScreenTracked(base, limits, now)
+	return merged
+}
+
+// MergeAgyScreenTracked overlays Antigravity screen limit banners and reports
+// whether the persisted plan changed. Each observed banner text is remembered
+// in ReachedSeen so an unchanged idle screen left up after its reset cannot
+// re-apply the old limit, while a new banner with a new reset can.
+// See REGRESSIONS.md: "Antigravity's context gauge is not plan quota".
+func MergeAgyScreenTracked(base *PlanUsage, limits []AgyLimit, now time.Time) (*PlanUsage, bool) {
+	if base == nil && len(limits) == 0 {
+		return nil, false
+	}
+	out := clonePlan(base)
+	if out == nil {
+		out = &PlanUsage{Source: "agy-screen"}
+	}
+	if out.Source == "" {
+		out.Source = "agy-screen"
+	}
+	if out.ReachedSeen == nil {
+		out.ReachedSeen = map[string]string{}
+	}
+	changed := false
+	for _, lim := range limits {
+		if lim.Kind == "" {
+			lim.Kind = "weekly"
+		}
+		if lim.Percent == 0 {
+			lim.Percent = 100
+		}
+		if out.ReachedSeen[lim.Kind] == lim.ResetText {
+			continue
+		}
+		out.ReachedSeen[lim.Kind] = lim.ResetText
+		changed = true
+		var resets *time.Time
+		if lim.ResetIn > 0 {
+			t := now.Add(lim.ResetIn).UTC()
+			resets = &t
+		}
+		p := lim.Percent
+		at := now.UTC()
+		out.setWindow(lim.Kind, Window{
+			Percent:   &p,
+			AsOf:      &at,
+			ResetsAt:  resets,
+			ResetText: lim.ResetText,
+			Source:    "agy-screen",
+		})
+		if out.LastSeenAt == nil || at.After(*out.LastSeenAt) {
+			out.LastSeenAt = &at
+		}
+	}
+	return out, changed
+}
+
+// agyUsageJSON is the subset of `agy usage --json` kanban reads: the quota
+// groups and their remaining-fraction buckets.
+type agyUsageJSON struct {
+	Status  string `json:"status"`
+	Command struct {
+		Name string `json:"name"`
+		Data struct {
+			Groups []struct {
+				Name    string `json:"name"`
+				Buckets []struct {
+					ID                string   `json:"id"`
+					Window            string   `json:"window"`
+					RemainingFraction *float64 `json:"remaining_fraction"`
+					ResetTime         string   `json:"reset_time"`
+					Disabled          bool     `json:"disabled"`
+				} `json:"buckets"`
+			} `json:"groups"`
+		} `json:"data"`
+	} `json:"command"`
+}
+
+// ParseAgyUsage parses `agy usage --json` into plan windows. Each enabled
+// bucket's remaining_fraction is converted to a used percentage; when quota
+// groups overlap, the fullest window across groups is reported (the binding
+// quota). Disabled buckets are skipped because Antigravity reports the
+// 5-hour bucket disabled while a weekly limit is in force.
+func ParseAgyUsage(data []byte, now time.Time) *PlanUsage {
+	var out agyUsageJSON
+	if err := json.Unmarshal(data, &out); err != nil {
+		return nil
+	}
+	at := now.UTC()
+	best := map[string]Window{}
+	for _, group := range out.Command.Data.Groups {
+		for _, bucket := range group.Buckets {
+			if bucket.Disabled || bucket.RemainingFraction == nil {
+				continue
+			}
+			var kind string
+			switch strings.ToLower(strings.TrimSpace(bucket.Window)) {
+			case "weekly", "7d", "week":
+				kind = "weekly"
+			case "5h", "5-hour", "five-hour", "session", "hourly":
+				kind = "session"
+			case "monthly", "30d", "month":
+				kind = "monthly"
+			default:
+				continue
+			}
+			used := (1 - *bucket.RemainingFraction) * 100
+			if used < 0 {
+				used = 0
+			}
+			if used > 100 {
+				used = 100
+			}
+			used = math.Round(used*100) / 100
+			var reset *time.Time
+			if bucket.ResetTime != "" {
+				if t, err := time.Parse(time.RFC3339Nano, bucket.ResetTime); err == nil {
+					t = t.UTC()
+					reset = &t
+				}
+			}
+			cur := best[kind]
+			if cur.Percent != nil && used < *cur.Percent {
+				continue
+			}
+			if cur.Percent != nil && used == *cur.Percent && cur.ResetsAt != nil && reset == nil {
+				continue
+			}
+			p := used
+			best[kind] = Window{Percent: &p, ResetsAt: reset, AsOf: &at, Source: "agy-usage"}
+		}
+	}
+	if len(best) == 0 {
+		return nil
+	}
+	plan := &PlanUsage{Source: "agy-usage", LastSeenAt: &at}
+	for _, kind := range windowKinds {
+		if w, ok := best[kind]; ok {
+			plan.setWindow(kind, w)
+		}
+	}
+	return plan
+}
+
+// RunAgyUsage runs `<bin> usage --json` and parses the account quota with
+// ParseAgyUsage. The result (including nil) is cached for agyUsageCacheTTL so
+// header polling doesn't spawn the CLI on every request. A failed run keeps
+// the last successful reading so a transient network error doesn't erase a
+// detected limit before its reset.
+func RunAgyUsage(ctx context.Context, bin string, now time.Time) *PlanUsage {
+	if bin == "" {
+		return nil
+	}
+	cacheKey := "usage:" + bin
+	usageCacheMu.Lock()
+	prev, hadPrev := agyUsageCache[cacheKey]
+	if hadPrev && now.Before(prev.expires) {
+		plan := clonePlan(prev.plan)
+		usageCacheMu.Unlock()
+		return plan
+	}
+	usageCacheMu.Unlock()
+
+	runCtx, cancel := context.WithTimeout(ctx, agyUsageTimeout)
+	defer cancel()
+	var out bytes.Buffer
+	cmd := exec.CommandContext(runCtx, bin, "usage", "--json")
+	cmd.Stdout = &out
+	plan := (*PlanUsage)(nil)
+	if err := cmd.Run(); err == nil {
+		plan = ParseAgyUsage(out.Bytes(), now)
+	} else if hadPrev {
+		plan = clonePlan(prev.plan)
+	}
+	usageCacheMu.Lock()
+	agyUsageCache[cacheKey] = cachedPlan{plan: clonePlan(plan), expires: now.Add(agyUsageCacheTTL)}
+	usageCacheMu.Unlock()
+	return plan
+}
+
+const (
+	agyUsageTimeout  = 15 * time.Second
+	agyUsageCacheTTL = time.Minute
+)
 
 // agyGenUsage is the token accounting one gen_metadata row records. Antigravity
 // does not publish this format; the field numbers were read off its own
