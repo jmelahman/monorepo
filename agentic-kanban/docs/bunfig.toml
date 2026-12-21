@@ -1,3 +1,8 @@
 # Run package binaries on Bun rather than Node.
 [run]
 bun = true
+
+# Hardlink node_modules files from the shared Bun cache (~/.bun/install/cache)
+# so worktrees on the same filesystem share package bytes instead of copying them.
+[install]
+backend = "hardlink"

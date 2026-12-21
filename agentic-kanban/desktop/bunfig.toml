@@ -5,3 +5,8 @@ bun = true
 [fmt]
 printWidth = 100
 ignorePatterns = ["**/*.md", "**/*.html"]
+
+# Hardlink node_modules files from the shared Bun cache (~/.bun/install/cache)
+# so worktrees on the same filesystem share package bytes instead of copying them.
+[install]
+backend = "hardlink"

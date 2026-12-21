@@ -91,6 +91,67 @@ var DefaultHomeBinds = []string{
 	"go",
 	".npm",
 	".bun",
+	// Cargo's registry/git cache and rustup toolchains are shared across
+	// worktrees, like the Go and Bun caches above.
+	".cargo",
+	".rustup",
+}
+
+// SharedCacheDirs are the per-user build caches every default-profile worker
+// sandbox shares with the host and with other worktrees. They are created
+// before the sandbox mounts HomeBinds so bubblewrap never skips a missing
+// bind and tools can write to them from the first run.
+var SharedCacheDirs = []string{
+	".cache",
+	".cache/go-build",
+	".cache/kanban",
+	".cache/kanban/cargo-target",
+	"go",
+	"go/pkg/mod",
+	".npm",
+	".bun",
+	".bun/install/cache",
+	".cargo",
+	".rustup",
+}
+
+// EnsureSharedCaches creates the shared cache directories under home that
+// HomeBinds mounts read-write. A missing path is skipped by bwrap's bind, so
+// without this the first sandboxed build would look read-only.
+func EnsureSharedCaches(home string) error {
+	if home == "" {
+		return nil
+	}
+	for _, rel := range SharedCacheDirs {
+		if err := os.MkdirAll(filepath.Join(home, filepath.FromSlash(rel)), 0o755); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// CacheEnv returns the shared build-cache environment for a default-profile
+// session in repoPath. Go, Bun and Cargo read and write the host caches
+// mounted by HomeBinds; CARGO_TARGET_DIR is shared per repository so compiled
+// dependencies are reused across that repo's worktrees without two unrelated
+// projects colliding in one target directory. Callers layer explicit
+// [sandbox].env and board env vars over these defaults.
+func CacheEnv(home, repoPath string) map[string]string {
+	if home == "" {
+		return nil
+	}
+	key := "default"
+	if repoPath != "" {
+		sum := sha256.Sum256([]byte(filepath.Clean(repoPath)))
+		key = hex.EncodeToString(sum[:8])
+	}
+	return map[string]string{
+		"GOCACHE":               filepath.Join(home, ".cache", "go-build"),
+		"GOMODCACHE":            filepath.Join(home, "go", "pkg", "mod"),
+		"BUN_INSTALL_CACHE_DIR": filepath.Join(home, ".bun", "install", "cache"),
+		"CARGO_HOME":            filepath.Join(home, ".cargo"),
+		"CARGO_TARGET_DIR":      filepath.Join(home, ".cache", "kanban", "cargo-target", key),
+	}
 }
 
 // ClaudeConfigDir readies home/.claude as Claude Code's config directory and

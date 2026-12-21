@@ -266,6 +266,9 @@ func (m *Manager) StandaloneSpec(ctx context.Context, b *db.Board, dir string, b
 	}
 	home, _ := os.UserHomeDir()
 	if !restricted {
+		if err := sandbox.EnsureSharedCaches(home); err != nil {
+			log.Printf("standalone sandbox for board %d: prepare shared caches: %v", b.ID, err)
+		}
 		spec.Binds = append(spec.Binds, sandbox.HomeBinds(home)...)
 		for _, p := range cfg.Binds {
 			spec.Binds = append(spec.Binds, expandPath(p))
@@ -277,6 +280,13 @@ func (m *Manager) StandaloneSpec(ctx context.Context, b *db.Board, dir string, b
 	env := maps.Clone(cfg.Env)
 	if env == nil {
 		env = map[string]string{}
+	}
+	if !restricted && home != "" {
+		for k, v := range sandbox.CacheEnv(home, paths.RepoPath) {
+			if _, set := env[k]; !set {
+				env[k] = v
+			}
+		}
 	}
 	if _, set := env["CLAUDE_CONFIG_DIR"]; !set && !spec.Direct && home != "" {
 		if restricted {

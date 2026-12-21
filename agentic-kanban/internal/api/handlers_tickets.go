@@ -250,6 +250,7 @@ func (h *handlers) archiveTicket(w http.ResponseWriter, r *http.Request) {
 		h.httpError(w, err, 500)
 		return
 	}
+	h.cleanupArchivedSessionForTicket(r.Context(), id)
 	h.publishTicketArchived(r.Context(), t)
 	w.WriteHeader(http.StatusNoContent)
 }
@@ -325,6 +326,9 @@ func (h *handlers) archiveColumnTickets(w http.ResponseWriter, r *http.Request) 
 	if _, err := h.store.ArchiveTicketsInColumn(r.Context(), columnID); err != nil {
 		h.httpError(w, err, 500)
 		return
+	}
+	for i := range tickets {
+		h.cleanupArchivedSessionForTicket(r.Context(), tickets[i].ID)
 	}
 	for i := range tickets {
 		h.publishTicketArchived(r.Context(), &tickets[i])

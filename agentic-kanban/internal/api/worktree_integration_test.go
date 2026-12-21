@@ -519,6 +519,111 @@ func TestWorktreePruneRemovesOrphanDirsAndWorktrees(t *testing.T) {
 	}
 }
 
+func TestArchiveTicketRemovesMergedWorktree(t *testing.T) {
+	p := newPruneFixture(t, "Archive Cleanup", false, true)
+	resp := p.e.post(fmt.Sprintf("/api/tickets/%d/archive", p.ticket.ID), nil)
+	assertStatus(t, resp, http.StatusNoContent)
+	if _, err := os.Stat(p.wt); !os.IsNotExist(err) {
+		t.Fatalf("archived merged worktree still exists: %v", err)
+	}
+	if branchExists(t, p.e.repoPath, p.branch) {
+		t.Fatalf("archived merged branch %s still exists", p.branch)
+	}
+	sess, err := p.e.store.GetSession(context.Background(), p.sess.ID)
+	if err != nil {
+		t.Fatalf("session row should be kept after archive cleanup: %v", err)
+	}
+	if sess.WorktreeCleanedAt == nil {
+		t.Fatalf("archived session was not marked cleaned up: %+v", sess)
+	}
+}
+
+func TestArchiveTicketKeepsUnmergedCommits(t *testing.T) {
+	p := newPruneFixture(t, "Archive Unmerged", false, false)
+	resp := p.e.post(fmt.Sprintf("/api/tickets/%d/archive", p.ticket.ID), nil)
+	assertStatus(t, resp, http.StatusNoContent)
+	if _, err := os.Stat(p.wt); err != nil {
+		t.Fatalf("archived worktree with unmerged commits was removed: %v", err)
+	}
+	if !branchExists(t, p.e.repoPath, p.branch) {
+		t.Fatalf("archived branch with unmerged commits was deleted")
+	}
+	resp = p.e.sendAs(http.MethodGet, fmt.Sprintf("/api/worktrees/report?board=%d", p.board.ID), nil, map[string]string{api.ActorHeader: director.Actor})
+	assertStatus(t, resp, http.StatusOK)
+	res := decodeJSON[client.WorktreePruneResult](t, resp)
+	entry := findPruneEntry(res, p.wt)
+	if entry == nil || entry.Action != "keep" || !strings.Contains(entry.Reason, "commits not in main") {
+		t.Fatalf("report entry = %+v, want keep with unmerged branch reason", entry)
+	}
+}
+
+func TestWorktreeReportAndPruneIdleDays(t *testing.T) {
+	p := newPruneFixture(t, "Idle Worktree", false, true)
+	old := time.Now().Add(-40 * 24 * time.Hour).Unix()
+	if err := p.e.store.UpdateSessionLifecycle(context.Background(), p.sess.ID, db.SessionStatusStopped, nil, &old, &old, nil); err != nil {
+		t.Fatal(err)
+	}
+
+	// Without idle_days a non-Done worktree is not selected.
+	resp := p.e.sendAs(http.MethodPost, "/api/worktrees/prune", map[string]any{"board": p.board.ID}, map[string]string{api.ActorHeader: director.Actor})
+	assertStatus(t, resp, http.StatusOK)
+	noIdle := decodeJSON[client.WorktreePruneResult](t, resp)
+	if entry := findPruneEntry(noIdle, p.wt); entry == nil || entry.Action != "keep" || !strings.Contains(entry.Reason, "not in Done") {
+		t.Fatalf("without idle_days entry = %+v, want keep not in Done", entry)
+	}
+	if _, err := os.Stat(p.wt); err != nil {
+		t.Fatalf("prune without idle_days removed worktree: %v", err)
+	}
+
+	// The GET report endpoint lists it as a would-remove entry without deleting it.
+	resp = p.e.sendAs(http.MethodGet, fmt.Sprintf("/api/worktrees/report?board=%d&idle_days=30", p.board.ID), nil, map[string]string{api.ActorHeader: director.Actor})
+	assertStatus(t, resp, http.StatusOK)
+	report := decodeJSON[client.WorktreePruneResult](t, resp)
+	if !report.DryRun {
+		t.Fatalf("report did not set dry_run: %+v", report)
+	}
+	entry := findPruneEntry(report, p.wt)
+	if entry == nil || entry.Action != "remove" || !strings.Contains(entry.Reason, "idle since") {
+		t.Fatalf("report entry = %+v, want would remove idle worktree", entry)
+	}
+	if _, err := os.Stat(p.wt); err != nil {
+		t.Fatalf("report removed worktree: %v", err)
+	}
+
+	// Prune with idle_days removes it now that it is merged and stopped.
+	resp = p.e.sendAs(http.MethodPost, "/api/worktrees/prune", map[string]any{"board": p.board.ID, "idle_days": 30}, map[string]string{api.ActorHeader: director.Actor})
+	assertStatus(t, resp, http.StatusOK)
+	pruned := decodeJSON[client.WorktreePruneResult](t, resp)
+	entry = findPruneEntry(pruned, p.wt)
+	if entry == nil || !entry.Removed || entry.Action != "remove" {
+		t.Fatalf("prune entry = %+v, want removed idle worktree", entry)
+	}
+	if _, err := os.Stat(p.wt); !os.IsNotExist(err) {
+		t.Fatalf("idle worktree still exists: %v", err)
+	}
+}
+
+func TestWorktreeIdlePruneKeepsUnmergedCommits(t *testing.T) {
+	p := newPruneFixture(t, "Idle Unmerged", false, false)
+	old := time.Now().Add(-40 * 24 * time.Hour).Unix()
+	if err := p.e.store.UpdateSessionLifecycle(context.Background(), p.sess.ID, db.SessionStatusStopped, nil, &old, &old, nil); err != nil {
+		t.Fatal(err)
+	}
+	resp := p.e.sendAs(http.MethodPost, "/api/worktrees/prune", map[string]any{"board": p.board.ID, "idle_days": 30}, map[string]string{api.ActorHeader: director.Actor})
+	assertStatus(t, resp, http.StatusOK)
+	res := decodeJSON[client.WorktreePruneResult](t, resp)
+	if _, err := os.Stat(p.wt); err != nil {
+		t.Fatalf("idle worktree with unmerged commits was removed: %v", err)
+	}
+	if !branchExists(t, p.e.repoPath, p.branch) {
+		t.Fatalf("idle branch with unmerged commits was deleted")
+	}
+	entry := findPruneEntry(res, p.wt)
+	if entry == nil || entry.Action != "keep" || !strings.Contains(entry.Reason, "commits not in main") {
+		t.Fatalf("idle unmerged entry = %+v, want keep with unmerged reason", entry)
+	}
+}
+
 func TestWorktreePruneAuthorization(t *testing.T) {
 	p := newPruneFixture(t, "Auth", true, true)
 	for _, headers := range []map[string]string{

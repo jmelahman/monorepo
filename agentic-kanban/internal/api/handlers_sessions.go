@@ -213,6 +213,16 @@ func (l sessionLifecycle) StopSessionForTicket(ctx context.Context, ticketID int
 	return l.h.stopSessionForTicketErr(ctx, ticketID)
 }
 
+// ArchiveSessionForTicket stops the ticket's session and then removes its
+// worktree if safe, so archiving from the board files cleans up like the API.
+func (l sessionLifecycle) ArchiveSessionForTicket(ctx context.Context, ticketID int64) error {
+	if err := l.h.stopSessionForTicketErr(ctx, ticketID); err != nil {
+		log.Printf("stop session for archived ticket %d: %v", ticketID, err)
+	}
+	l.h.cleanupArchivedSessionForTicket(ctx, ticketID)
+	return nil
+}
+
 func (l sessionLifecycle) DestroySessionForTicket(ctx context.Context, ticketID int64) error {
 	return l.h.destroySessionForTicketErr(ctx, ticketID)
 }

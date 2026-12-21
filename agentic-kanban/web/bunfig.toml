@@ -6,3 +6,8 @@ bun = true
 printWidth = 100
 # What Biome covered: Markdown, YAML, TOML and HTML stay hand-formatted.
 ignorePatterns = ["**/*.md", "**/*.yaml", "**/*.yml", "**/*.toml", "**/*.html"]
+
+# Hardlink node_modules files from the shared Bun cache (~/.bun/install/cache)
+# so worktrees on the same filesystem share package bytes instead of copying them.
+[install]
+backend = "hardlink"

@@ -4,12 +4,15 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"net/url"
+	"strconv"
 )
 
 // PruneWorktreesArgs is the request body for POST /api/worktrees/prune.
 type PruneWorktreesArgs struct {
-	Board  int64 `json:"board,omitempty"`
-	DryRun bool  `json:"dry_run,omitempty"`
+	Board    int64 `json:"board,omitempty"`
+	DryRun   bool  `json:"dry_run,omitempty"`
+	IdleDays int   `json:"idle_days,omitempty"`
 }
 
 // WorktreePruneEntry is one path considered by PruneWorktrees.
@@ -37,6 +40,31 @@ type WorktreePruneResult struct {
 // and branches for Done tickets plus orphan worktree directories.
 func (c *Client) PruneWorktrees(ctx context.Context, args PruneWorktreesArgs) (*WorktreePruneResult, error) {
 	raw, err := c.do(ctx, http.MethodPost, "/api/worktrees/prune", args, http.StatusOK)
+	if err != nil {
+		return nil, err
+	}
+	var res WorktreePruneResult
+	if err := json.Unmarshal(raw, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+// ReportWorktrees calls GET /api/worktrees/report, which runs the same
+// selection and safety checks as prune without removing anything.
+func (c *Client) ReportWorktrees(ctx context.Context, args PruneWorktreesArgs) (*WorktreePruneResult, error) {
+	q := url.Values{}
+	if args.Board > 0 {
+		q.Set("board", strconv.FormatInt(args.Board, 10))
+	}
+	if args.IdleDays > 0 {
+		q.Set("idle_days", strconv.Itoa(args.IdleDays))
+	}
+	path := "/api/worktrees/report"
+	if enc := q.Encode(); enc != "" {
+		path += "?" + enc
+	}
+	raw, err := c.do(ctx, http.MethodGet, path, nil, http.StatusOK)
 	if err != nil {
 		return nil, err
 	}

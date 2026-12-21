@@ -151,7 +151,7 @@ func (s *Syncer) archive(ctx context.Context, boardID, id int64, archived bool) 
 	typ := "ticket_archived"
 	var err error
 	if archived {
-		s.stopSessionForTicket(ctx, id)
+		s.archiveSessionForTicket(ctx, id)
 		err = s.db.ArchiveTicket(ctx, id)
 	} else {
 		typ = "ticket_unarchived"
@@ -166,13 +166,23 @@ func (s *Syncer) archive(ctx context.Context, boardID, id int64, archived bool) 
 	return nil
 }
 
-// stopSessionForTicket best-effort stops the session attached to ticketID
-// before its ticket is archived from the files.
-func (s *Syncer) stopSessionForTicket(ctx context.Context, ticketID int64) {
-	if l := s.sessionLifecycle(); l != nil {
-		if err := l.StopSessionForTicket(ctx, ticketID); err != nil {
-			log.Printf("filesync: stop session for ticket %d: %v", ticketID, err)
+// archiveSessionForTicket stops the session and, when the lifecycle supports
+// it, cleans up its worktree if safe before the ticket is archived.
+func (s *Syncer) archiveSessionForTicket(ctx context.Context, ticketID int64) {
+	l := s.sessionLifecycle()
+	if l == nil {
+		return
+	}
+	if a, ok := l.(interface {
+		ArchiveSessionForTicket(context.Context, int64) error
+	}); ok {
+		if err := a.ArchiveSessionForTicket(ctx, ticketID); err != nil {
+			log.Printf("filesync: archive session for ticket %d: %v", ticketID, err)
 		}
+		return
+	}
+	if err := l.StopSessionForTicket(ctx, ticketID); err != nil {
+		log.Printf("filesync: stop session for ticket %d: %v", ticketID, err)
 	}
 }
 

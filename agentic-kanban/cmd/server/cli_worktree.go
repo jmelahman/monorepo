@@ -20,28 +20,31 @@ func worktreeCmd() *cobra.Command {
 	addServerFlag(parent, &serverURL)
 
 	var (
-		wpBoard  string
-		wpDryRun bool
-		wpJSON   bool
+		wpBoard    string
+		wpDryRun   bool
+		wpJSON     bool
+		wpIdleDays int
 	)
 	prune := &cobra.Command{
 		Use:   "prune",
 		Short: "Remove merged worktrees for Done tickets and orphan worktree directories",
-		Long: `Remove worktrees and branches for sessions whose ticket is in Done and
-whose branch is fully merged (patch-equivalent in the base branch), plus
-orphan directories under the boards' worktree roots. Worktrees with
-uncommitted tracked changes or unmerged commits are kept with a warning;
-untracked files don't block removal. Tickets not in Done are never touched.
+		Long: `Remove worktrees and branches for sessions whose ticket is in Done or
+archived, plus worktrees idle for more than --idle-days days, when their branch
+is fully merged (patch-equivalent in the base branch), plus orphan directories
+under the boards' worktree roots. Worktrees with uncommitted tracked changes or
+unmerged commits are kept with a warning; untracked files don't block removal.
+Tickets not in Done or archived are only considered with --idle-days.
 
 Only the board director or user may prune. Without --board, every board is
 pruned. With --dry-run nothing is removed: each path is listed with its size
-and why it would be kept or removed.`,
+and why it would be kept or removed. Use "kanban worktree report" for a
+read-only lifecycle report.`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			ctx := cmd.Context()
 			url := resolveURL(cmd, serverURL)
 			c := client.New(url, nil)
-			argsReq := client.PruneWorktreesArgs{DryRun: wpDryRun}
+			argsReq := client.PruneWorktreesArgs{DryRun: wpDryRun, IdleDays: wpIdleDays}
 			if strings.TrimSpace(wpBoard) != "" {
 				id, err := c.ResolveBoardID(ctx, strings.TrimSpace(wpBoard))
 				if err != nil {
@@ -78,7 +81,66 @@ and why it would be kept or removed.`,
 	}
 	prune.Flags().StringVar(&wpBoard, "board", "", "Board id or slug to prune (default: all boards)")
 	prune.Flags().BoolVar(&wpDryRun, "dry-run", false, "List paths, sizes and reasons without removing anything")
+	prune.Flags().IntVar(&wpIdleDays, "idle-days", 0, "Also consider worktrees idle for at least N days (0 disables)")
 	prune.Flags().BoolVar(&wpJSON, "json", false, "Print the result as JSON")
 	parent.AddCommand(prune)
+
+	var (
+		rpBoard    string
+		rpIdleDays int
+		rpJSON     bool
+	)
+	report := &cobra.Command{
+		Use:   "report",
+		Short: "Report Done, archived and idle worktrees and what prune would do",
+		Long: `Read-only lifecycle report: runs the same selection and safety checks as
+"kanban worktree prune" without removing anything. Done and archived tickets'
+worktrees are listed, plus worktrees idle for more than --idle-days days.
+Unmerged branches (commits not in the base branch) and dirty worktrees are
+listed as kept with the reason.
+
+Only the board director or user may run it. Without --board, every board is
+reported.`,
+		Args: cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, args []string) error {
+			ctx := cmd.Context()
+			url := resolveURL(cmd, serverURL)
+			c := client.New(url, nil)
+			argsReq := client.PruneWorktreesArgs{IdleDays: rpIdleDays}
+			if strings.TrimSpace(rpBoard) != "" {
+				id, err := c.ResolveBoardID(ctx, strings.TrimSpace(rpBoard))
+				if err != nil {
+					return err
+				}
+				argsReq.Board = id
+			}
+			res, err := c.ReportWorktrees(ctx, argsReq)
+			if err != nil {
+				return err
+			}
+			out := cmd.OutOrStdout()
+			if rpJSON {
+				return writeJSONOut(out, res)
+			}
+			for _, e := range res.Entries {
+				action := "keep"
+				if e.Action == "remove" {
+					action = "would remove"
+				}
+				fmt.Fprintf(out, "%s %s (%d bytes): %s\n", action, e.Path, e.Size, e.Reason)
+			}
+			for _, w := range res.Warnings {
+				fmt.Fprintf(out, "warning: %s\n", w)
+			}
+			if len(res.Entries) == 0 {
+				fmt.Fprintln(out, "nothing to report")
+			}
+			return nil
+		},
+	}
+	report.Flags().StringVar(&rpBoard, "board", "", "Board id or slug to report (default: all boards)")
+	report.Flags().IntVar(&rpIdleDays, "idle-days", 0, "Also include worktrees idle for at least N days (0 disables)")
+	report.Flags().BoolVar(&rpJSON, "json", false, "Print the result as JSON")
+	parent.AddCommand(report)
 	return parent
 }

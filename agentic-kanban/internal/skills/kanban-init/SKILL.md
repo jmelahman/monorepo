@@ -85,7 +85,10 @@ Kanban reads each setting from a specific place:
 Sessions run in a bubblewrap sandbox on the server's machine. It sees the whole
 filesystem read-only and can write to the worktree, the repo's `.git`, the
 agents' state in the home directory (`~/.claude`, `~/.gemini` and the like), and
-`~/.cache`, `~/go`, `~/.npm` and `~/.bun`. It shares the host's network.
+`~/.cache`, `~/go`, `~/.npm`, `~/.bun`, `~/.cargo` and `~/.rustup` (Go, Bun and
+Cargo build caches are shared across worktrees; `CARGO_TARGET_DIR` is a shared
+per-repo target directory under `~/.cache/kanban/cargo-target`). It shares the
+host's network.
 
 Add to that only what the project needs:
 

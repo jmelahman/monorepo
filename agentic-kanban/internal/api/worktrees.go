@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"log"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -31,6 +32,39 @@ type worktreeCleanupOutcome struct {
 	RemovedBranches []string
 	SkippedReason   string
 	Warnings        []string
+}
+
+// cleanupArchivedSessionForTicket removes the archived ticket's worktree and
+// branch when doing so cannot lose work, keeping the session row marked
+// cleaned up like landing does. Unmerged commits or tracked changes keep the
+// worktree with a log warning.
+func (h *handlers) cleanupArchivedSessionForTicket(ctx context.Context, ticketID int64) {
+	if h.sessions == nil || h.store == nil {
+		return
+	}
+	sess, err := h.store.GetSessionByTicket(ctx, ticketID)
+	if err != nil || sess == nil || sess.WorktreeCleanedAt != nil {
+		return
+	}
+	t, err := h.store.GetTicket(ctx, ticketID)
+	if err != nil {
+		return
+	}
+	b, err := h.store.GetBoard(ctx, t.BoardID)
+	if err != nil {
+		return
+	}
+	paths := session.ResolvePaths(b, sess)
+	if !paths.HasRepo || paths.RepoPath == "" || sess.WorktreePath == "" {
+		return
+	}
+	out := h.cleanupSessionWorktree(ctx, sess, b, resolveBoardBase(b, paths.RepoPath))
+	if out.SkippedReason != "" {
+		log.Printf("archive cleanup kept worktree %s: %s", sess.WorktreePath, out.SkippedReason)
+	}
+	for _, w := range out.Warnings {
+		log.Printf("archive cleanup for ticket %d: %s", ticketID, w)
+	}
 }
 
 // cleanupSessionWorktree stops the session and removes its worktree and
@@ -106,6 +140,8 @@ func pruneBranchesToDelete(repoPath, worktreePath, originalBranch, base string) 
 			warnings = append(warnings, fmt.Sprintf("keep branch %s: check commits against %s and %s: %v", originalBranch, base, headRef, err))
 		} else if contained {
 			add(originalBranch)
+		} else {
+			warnings = append(warnings, fmt.Sprintf("keep branch %s: it has commits not in %s or %s", originalBranch, base, headRef))
 		}
 	}
 	return branches, warnings
@@ -191,8 +227,58 @@ func resolveBoardBase(b *db.Board, repoPath string) string {
 // Worktree prune request/response shapes.
 
 type pruneWorktreesReq struct {
-	Board  json.RawMessage `json:"board,omitempty"`
-	DryRun bool            `json:"dry_run,omitempty"`
+	Board    json.RawMessage `json:"board,omitempty"`
+	DryRun   bool            `json:"dry_run,omitempty"`
+	IdleDays int             `json:"idle_days,omitempty"`
+}
+
+// isActiveSessionStatus reports whether a session still has a live or
+// starting sandbox. Idle-day pruning only considers stopped/error sessions so
+// it never yanks a worktree out from under a running agent.
+func isActiveSessionStatus(status string) bool {
+	switch status {
+	case db.SessionStatusStarting, db.SessionStatusIdle, db.SessionStatusWorking, db.SessionStatusAwaitingPerm:
+		return true
+	default:
+		return false
+	}
+}
+
+// pruneSessionSelection decides whether a ticket's worktree is eligible for
+// prune/report consideration. Done and archived tickets are eligible without
+// an age flag; other tickets become eligible only with idle_days > 0 and no
+// recent activity. Merge safety is checked separately before any removal.
+func pruneSessionSelection(t *db.Ticket, sess *db.Session, doneColID int64, idleDays int, now, lastActivity time.Time) (bool, string) {
+	if doneColID != 0 && t.ColumnID == doneColID {
+		return true, fmt.Sprintf("ticket #%d (%s) is in Done", t.ID, t.Slug)
+	}
+	if t.ArchivedAt != nil {
+		return true, fmt.Sprintf("ticket #%d (%s) is archived", t.ID, t.Slug)
+	}
+	if idleDays > 0 && !isActiveSessionStatus(sess.Status) && !lastActivity.IsZero() {
+		if now.Sub(lastActivity) >= time.Duration(idleDays)*24*time.Hour {
+			return true, fmt.Sprintf("worktree idle since %s (%d+ days)", lastActivity.UTC().Format(time.RFC3339), idleDays)
+		}
+	}
+	return false, fmt.Sprintf("ticket #%d (%s) is not in Done", t.ID, t.Slug)
+}
+
+// sessionActivityTime returns the later of the session's start/stop times
+// when present, falling back to the worktree directory's mtime for rows that
+// never recorded a lifecycle timestamp. Used as the idle clock.
+func sessionActivityTime(sess *db.Session, pathMod time.Time) time.Time {
+	var latest time.Time
+	for _, ts := range []*int64{sess.StartedAt, sess.StoppedAt} {
+		if ts != nil && *ts > 0 {
+			if t := time.Unix(*ts, 0); t.After(latest) {
+				latest = t
+			}
+		}
+	}
+	if !latest.IsZero() {
+		return latest
+	}
+	return pathMod
 }
 
 type worktreePruneEntry struct {
@@ -220,6 +306,17 @@ type worktreePruneResult struct {
 // why it would be kept or removed:
 // POST /api/worktrees/prune.
 func (h *handlers) pruneWorktrees(w http.ResponseWriter, r *http.Request) {
+	h.worktreesPrune(w, r, false)
+}
+
+// reportWorktrees is GET /api/worktrees/report: the same selection and safety
+// checks as prune, always in dry-run mode, for a lifecycle report of idle,
+// Done and archived worktrees.
+func (h *handlers) reportWorktrees(w http.ResponseWriter, r *http.Request) {
+	h.worktreesPrune(w, r, true)
+}
+
+func (h *handlers) worktreesPrune(w http.ResponseWriter, r *http.Request, forceDryRun bool) {
 	if _, err := authorizeLand(r); err != nil {
 		h.httpError(w, err, http.StatusForbidden)
 		return
@@ -229,8 +326,20 @@ func (h *handlers) pruneWorktrees(w http.ResponseWriter, r *http.Request) {
 		h.httpError(w, err, http.StatusBadRequest)
 		return
 	}
-	if r.URL.Query().Get("dry_run") == "true" {
+	if r.URL.Query().Get("dry_run") == "true" || forceDryRun {
 		req.DryRun = true
+	}
+	if raw := strings.TrimSpace(r.URL.Query().Get("idle_days")); raw != "" {
+		n, err := strconv.Atoi(raw)
+		if err != nil || n < 0 {
+			h.httpError(w, errors.New("idle_days must be a non-negative integer"), http.StatusBadRequest)
+			return
+		}
+		req.IdleDays = n
+	}
+	if req.IdleDays < 0 {
+		h.httpError(w, errors.New("idle_days must be a non-negative integer"), http.StatusBadRequest)
+		return
 	}
 	boardIdent := ""
 	if len(req.Board) > 0 && string(req.Board) != "null" {
@@ -314,7 +423,7 @@ func (h *handlers) pruneWorktrees(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 
-		h.pruneBoardSessions(ctx, b, base, doneColID, req.DryRun, &res, seenEntries)
+		h.pruneBoardSessions(ctx, b, base, doneColID, req.IdleDays, req.DryRun, &res, seenEntries)
 		h.pruneOrphanDirs(ctx, b, base, doneColID, req.DryRun, referenced, protected, seenEntries, &res)
 
 		if req.DryRun {
@@ -332,18 +441,18 @@ func (h *handlers) pruneWorktrees(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, res)
 }
 
-func (h *handlers) pruneBoardSessions(ctx context.Context, b *db.Board, base string, doneColID int64, dryRun bool, res *worktreePruneResult, seen map[string]bool) {
+func (h *handlers) pruneBoardSessions(ctx context.Context, b *db.Board, base string, doneColID int64, idleDays int, dryRun bool, res *worktreePruneResult, seen map[string]bool) {
 	sessions, err := h.store.ListSessionsByBoard(ctx, b.ID)
 	if err != nil {
 		res.Warnings = append(res.Warnings, fmt.Sprintf("list sessions for board %d: %v", b.ID, err))
 		return
 	}
 	for j := range sessions {
-		h.pruneSessionWorktree(ctx, b, base, doneColID, dryRun, &sessions[j], res, seen)
+		h.pruneSessionWorktree(ctx, b, base, doneColID, idleDays, dryRun, &sessions[j], res, seen)
 	}
 }
 
-func (h *handlers) pruneSessionWorktree(ctx context.Context, b *db.Board, base string, doneColID int64, dryRun bool, sess *db.Session, res *worktreePruneResult, seen map[string]bool) {
+func (h *handlers) pruneSessionWorktree(ctx context.Context, b *db.Board, base string, doneColID int64, idleDays int, dryRun bool, sess *db.Session, res *worktreePruneResult, seen map[string]bool) {
 	t, err := h.store.GetTicket(ctx, sess.TicketID)
 	if err != nil {
 		return
@@ -351,7 +460,14 @@ func (h *handlers) pruneSessionWorktree(ctx context.Context, b *db.Board, base s
 	path := sess.WorktreePath
 	size := pathSize(path)
 	kind := "session"
-	if doneColID == 0 || t.ColumnID != doneColID {
+	var pathMod time.Time
+	if path != "" {
+		if fi, statErr := os.Stat(path); statErr == nil {
+			pathMod = fi.ModTime()
+		}
+	}
+	selected, selectionReason := pruneSessionSelection(t, sess, doneColID, idleDays, time.Now(), sessionActivityTime(sess, pathMod))
+	if !selected {
 		if path == "" {
 			return
 		}
@@ -366,7 +482,7 @@ func (h *handlers) pruneSessionWorktree(ctx context.Context, b *db.Board, base s
 		res.Entries = append(res.Entries, worktreePruneEntry{
 			Path: path, Size: size, Action: "keep", Kind: kind, BoardID: b.ID, SessionID: sess.ID,
 			Branch: sess.BranchName,
-			Reason: fmt.Sprintf("ticket #%d (%s) is not in Done", t.ID, t.Slug),
+			Reason: selectionReason,
 		})
 		return
 	}
@@ -403,7 +519,7 @@ func (h *handlers) pruneSessionWorktree(ctx context.Context, b *db.Board, base s
 			mergedBranch = head
 		}
 	}
-	reason := fmt.Sprintf("ticket #%d (%s) is in Done and branch %s is merged into %s", t.ID, t.Slug, mergedBranch, base)
+	reason := fmt.Sprintf("%s and branch %s is merged into %s", selectionReason, mergedBranch, base)
 	if dryRun {
 		if key != "" {
 			seen[key] = true
