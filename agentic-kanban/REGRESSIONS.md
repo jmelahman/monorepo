@@ -433,6 +433,11 @@ is internal and kept out of the published `docs/` site.
 - Resolve fallback harness/model configuration once per board per poll, not
   for every historical session. Keep this request-scoped so edits apply on
   the next poll. Queue counts don't need a sorted copy of ticket rows.
+- Share that one merged config load between the fallback-harness resolve and
+  worker-model resolution. Giving another harness a model flag (claude, after
+  codex) makes the sessions poll load the same files twice per request — once
+  via `harness.Resolve`, once for models — which once pushed every sessions
+  allocs budget over; `perf/budgets.json` caught it.
 
 ### Codex turn persistence must not rewrite or invalidate on every poll
 
