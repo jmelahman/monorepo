@@ -490,7 +490,7 @@ def test_stop_kills_a_frozen_editor_that_never_reads_the_stop_job():
                 "pid": 400,
                 "boot": "b1",
                 "map": "",
-                "time": oc.time.time() - 300,
+                "time": oc.time.time() - 700,
                 "job": "old",
             }
             world = {"pids": [400], "up": True}
@@ -555,50 +555,66 @@ def test_stop_does_not_kill_a_healthy_editor():
             _restore_oc_paths(saved)
 
 
-def test_fresh_boot_within_shader_compile_grace_is_not_killed():
+def test_stop_does_not_kill_a_busy_editor_with_a_300s_heartbeat():
+    with tempfile.TemporaryDirectory() as tmp:
+        _oc_dir, jobs, saved = _patch_oc_paths(tmp)
+        try:
+            (jobs / "stop_job.json").write_text("{}")
+            busy = {
+                "pid": 510,
+                "boot": "b3",
+                "map": "",
+                "time": oc.time.time() - 300,
+                "job": "build",
+            }
+            with (
+                patch.object(oc, "editor_pids", return_value=[510]),
+                patch.object(oc, "our_server", return_value=busy),
+                patch.object(oc, "supervisor_running", return_value=True),
+                patch.object(oc, "wait", return_value=oc.TIMEOUT),
+                patch.object(oc, "submit", return_value="stop_job"),
+                patch.object(oc.os, "kill") as kill,
+                patch.object(oc.time, "sleep"),
+            ):
+                code = oc.stop_pipeline(5)
+            assert code == oc.TIMEOUT
+            kill.assert_not_called()
+        finally:
+            _restore_oc_paths(saved)
+
+
+def test_ensure_editor_waits_out_a_busy_editor_with_a_300s_heartbeat():
     with tempfile.TemporaryDirectory() as tmp:
         oc_dir, _jobs, saved = _patch_oc_paths(tmp)
         try:
             (oc_dir / "supervisor.owner").write_text("/worktrees/mine\n")
-            world = {"pids": [], "up": False, "state": None, "polls": 0}
-
-            def editor_pids():
-                return list(world["pids"])
+            busy = {
+                "pid": 600,
+                "boot": "busy",
+                "map": "",
+                "time": oc.time.time() - 300,
+                "job": "build",
+            }
+            fresh = dict(busy, time=oc.time.time())
+            world = {"polls": 0}
 
             def our_server(pids):
-                state = world["state"]
-                if state and state["pid"] in pids:
+                if 600 in pids:
                     world["polls"] += 1
-                    if world["polls"] == 1:  # compiling shaders: heartbeat stalled
-                        return dict(state, time=oc.time.time() - 300)
-                    return dict(state, time=oc.time.time())
+                    return busy if world["polls"] == 1 else fresh
                 return None
 
-            def supervisor_running():
-                return world["up"]
-
-            def fake_start():
-                world["pids"] = [600]
-                world["up"] = True
-                world["state"] = {
-                    "pid": 600,
-                    "boot": "fresh",
-                    "map": "",
-                    "time": oc.time.time(),
-                    "job": None,
-                }
-
             with (
-                patch.object(oc, "editor_pids", side_effect=editor_pids),
+                patch.object(oc, "editor_pids", return_value=[600]),
                 patch.object(oc, "our_server", side_effect=our_server),
-                patch.object(oc, "supervisor_running", side_effect=supervisor_running),
-                patch.object(oc, "start_supervisor", side_effect=fake_start),
+                patch.object(oc, "supervisor_running", return_value=True),
                 patch.object(oc.os, "kill") as kill,
                 patch.object(oc.time, "sleep"),
                 patch.dict(os.environ, {"VV_WORKSPACE": "/worktrees/mine"}),
             ):
                 got = oc.ensure_editor(5)
-            assert got["pid"] == 600
+            assert got == fresh
+            assert world["polls"] == 2
             kill.assert_not_called()
         finally:
             _restore_oc_paths(saved)
@@ -613,8 +629,8 @@ def test_ensure_editor_recovers_frozen_editor_and_starts_fresh():
                 "pid": 700,
                 "boot": "old",
                 "map": "",
-                "time": oc.time.time() - 300,
-                "job": None,
+                "time": oc.time.time() - 700,
+                "job": "build",
             }
             fresh = {"pid": 701, "boot": "new", "map": "", "time": oc.time.time(), "job": None}
             world = {"pids": [700], "up": True, "started": 0}
@@ -650,7 +666,6 @@ def test_ensure_editor_recovers_frozen_editor_and_starts_fresh():
                 patch.object(oc, "start_supervisor", side_effect=fake_start),
                 patch.object(oc.os, "kill", side_effect=kill) as kill_mock,
                 patch.object(oc.time, "sleep"),
-                patch.object(oc, "BOOT_GRACE", 0),
                 patch.dict(os.environ, {"VV_WORKSPACE": "/worktrees/mine"}),
             ):
                 got = oc.ensure_editor(5)

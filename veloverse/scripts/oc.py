@@ -51,9 +51,11 @@ OWNER = f"{DIR}/supervisor.owner"
 LOG = f"{DIR}/editor.log"
 SUPERVISOR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "oc_supervisor.sh")
 OK, FAILED, CRASHED, TIMEOUT, NO_EDITOR = 0, 1, 2, 3, 4
-# An editor whose heartbeat is older than this is frozen, unless it is still in its boot grace.
+# A stale heartbeat is only a hint in the timeout message: long job steps pump frames themselves
+# and can leave the slate tick (and its heartbeat) minutes old while the editor works normally.
 HEARTBEAT_STALE = 120.0
-BOOT_GRACE = 180.0
+# Only a heartbeat this old can mean the editor is actually frozen, so only this triggers a kill.
+FROZEN_KILL = 600.0
 # How long a frozen editor gets to exit after SIGTERM before SIGKILL.
 KILL_WAIT = 20.0
 # What in a log tail says why an editor died. (r.GPUCrashDebugging is a config line, not a crash.)
@@ -287,6 +289,11 @@ def heartbeat_stale(state, limit=HEARTBEAT_STALE):
     return beat > 0 and time.time() - beat > limit
 
 
+def heartbeat_frozen(state):
+    """Old enough to kill: a busy job step can legitimately stall the heartbeat for minutes."""
+    return heartbeat_stale(state, FROZEN_KILL)
+
+
 def mark_crashed():
     """A .running job whose editor is gone is .crashed, with the log tail (the supervisor does
     this too; whichever is first)."""
@@ -378,7 +385,7 @@ def stop_pipeline(boot_timeout):
             names = set(os.listdir(JOBS)) if os.path.isdir(JOBS) else set()
             pids = editor_pids()
             state = our_server(pids)
-            if job_status(names, jid) == "queued" and state and heartbeat_stale(state):
+            if job_status(names, jid) == "queued" and state and heartbeat_frozen(state):
                 if not kill_frozen_editor(pids, heartbeat_age(state)):
                     return TIMEOUT
             else:
@@ -406,7 +413,6 @@ def ensure_editor(boot_timeout):
     deadline = time.time() + boot_timeout
     started = 0.0  # when we started the supervisor
     last = 0.0
-    boot_seen = {}  # boot id -> when we first saw its heartbeat healthy (or started it)
     while True:
         pids = editor_pids()
         state = our_server(pids)
@@ -429,18 +435,13 @@ def ensure_editor(boot_timeout):
             age = heartbeat_age(state)
             if not heartbeat_stale(state):
                 return state
-            boot = state.get("boot")
-            seen = boot_seen.setdefault(boot, time.time())
-            if time.time() - seen < BOOT_GRACE:
-                pass  # a fresh boot compiling shaders: give it its grace before calling it frozen
-            else:
+            if heartbeat_frozen(state):
                 say(f"editor heartbeat is {age:.0f} s old: recovering the frozen editor")
                 if not kill_frozen_editor(pids, age):
                     say("NO EDITOR: could not stop the frozen editor and its supervisor")
                     sys.exit(NO_EDITOR)
                 clear_stale_jobs()
                 started = 0.0
-                boot_seen.clear()
                 pids = editor_pids()
                 state = our_server(pids)
                 up = supervisor_running()
