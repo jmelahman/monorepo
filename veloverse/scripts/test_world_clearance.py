@@ -65,3 +65,21 @@ def test_greenwood_fine_alpha_does_not_unfold_plants_at_oblique_edge(tmp_path, m
     assert weights @ signed == pytest.approx(1.95)
     assert weights @ legacy > 1.99
     assert weights @ forest < 1.95
+
+
+def test_city_kits_missing_source_fails_before_silent_drop(tmp_path):
+    # city() skips a building when its kit did not copy; a missing source folder once left
+    # every avenue block without buildings. make_features must fail on the missing source.
+    name, (folder, *_rest) = next(iter(features.CITY_KITS.items()))
+    assert len(features._missing_city_kits(tmp_path)) == len(features.CITY_KITS)
+    assert any(name in path for path in features._missing_city_kits(tmp_path))
+    for kit, (kit_folder, *_rest) in features.CITY_KITS.items():
+        path = tmp_path / kit_folder / f"feat_{kit}.gltf"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("{}")
+    assert features._missing_city_kits(tmp_path) == []
+    features._require_city_kits(tmp_path)
+    (tmp_path / folder / f"feat_{name}.gltf").unlink()
+    assert features._missing_city_kits(tmp_path) == [f"{folder}/feat_{name}.gltf"]
+    with pytest.raises(SystemExit, match=f"{folder}/feat_{name}"):
+        features._require_city_kits(tmp_path)

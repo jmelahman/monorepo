@@ -4815,6 +4815,31 @@ CITY_KITS = {
     "skyline_podium_base": ("chicago_skyline_props", 40.0, 34.2, -1, 15.7),
 }
 
+
+def _missing_city_kits(src=SRC):
+    """Source glTFs of CITY_KITS missing from src/<kit folder>; empty when all are present.
+
+    city() skips any building whose kit did not copy, so a missing source folder silently
+    empties the core and collar (no buildings on the avenue blocks) instead of failing."""
+    return [
+        f"{folder}/feat_{name}.gltf"
+        for name, (folder, *_rest) in CITY_KITS.items()
+        if not os.path.isfile(f"{src}/{folder}/feat_{name}.gltf")
+    ]
+
+
+def _require_city_kits(src=SRC):
+    """Fail before the build if any city kit source is missing (see _missing_city_kits)."""
+    missing = _missing_city_kits(src)
+    if missing:
+        listed = "\n  ".join(missing)
+        raise SystemExit(
+            f"missing {len(missing)} city kit source(s) under {src}:\n  {listed}\n"
+            "city() would silently drop these buildings; restore or rebuild the kit folders "
+            "(scripts/kits/README.md) before running make_features.py."
+        )
+
+
 # Exact brick-wall coordinates (local metres, front wall at y = -wall_d / 2, outward = -Y) for
 # mounting Deko_MatrixDemo Nanite window AC units, wall lamps, and facade banners cleanly on
 # Chicago walk-ups without colliding with built-in fire escapes or storefront awnings.
@@ -5243,6 +5268,7 @@ def city(out, g, rng, taken, road):
         plan = json.load(f).get("city")
     if not plan:
         return
+    _require_city_kits()
     import city as city_plan  # the plan's constants: one source for the walks and the yards
 
     has = {k: _copy_kit_dir(out, v[0], k, CITY_KIT_ALBEDO) for k, v in CITY_KITS.items()}
@@ -7157,6 +7183,7 @@ def fab_foliage(out, g, bio, road, rng, taken=None):
 
 
 def main():
+    _require_city_kits()
     for name in os.listdir(SRC):
         if name.startswith("feat_") and name.endswith(".gltf"):
             os.remove(f"{SRC}/{name}")
