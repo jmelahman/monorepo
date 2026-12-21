@@ -20,14 +20,35 @@ rm -rf "$OUT" && mkdir -p "$OUT" && chmod a+rwx "$OUT"
 # a test ride on another preset (or one the graphics suggestion stepped) would leave it for the
 # next on-screen play.sh. Put the player's copy back afterwards.
 gus=/workspace/ue/Veloverse/Saved/Config/LinuxEditor/GameUserSettings.ini
+gus_keep=
+# Workers' ~/.config/Epic is read-only: give Unreal a private writable home, as ue_run.sh does.
+ue_home=$(python3 "$here/ue_config.py") || exit 1
+config_env=()
+ddc=${UE_LocalDataCachePath:-/workspace/ddc}
+if [ -n "$ue_home" ]; then
+	config_env=("HOME=$ue_home" "XDG_CONFIG_HOME=$ue_home/.config")
+	if [ "$ddc" = /workspace/ddc ] && [ ! -w "$ddc" ]; then
+		ddc="${ue_home%/*}/ddc"
+		mkdir -p -- "$ddc" || exit 1
+	fi
+fi
+cleanup() {
+	if [ -n "$gus_keep" ]; then
+		cp -p "$gus_keep" "$gus"
+		rm -f "$gus_keep"
+	fi
+	if [ -n "$ue_home" ]; then
+		rm -rf -- "$ue_home"
+	fi
+}
+trap cleanup EXIT
 if [ -f "$gus" ]; then
 	gus_keep=$(mktemp)
 	cp -p "$gus" "$gus_keep"
-	trap 'cp -p "$gus_keep" "$gus"; rm -f "$gus_keep"' EXIT
 fi
 cvars=${OC_CVARS:+-dpcvars=${OC_CVARS//;/,}}
 # shellcheck disable=SC2024,SC2086 # the log is written as the caller; cvars is empty or one word
-timeout "${OC_TIMEOUT:-900}" env UE-LocalDataCachePath=/workspace/ddc \
+timeout "${OC_TIMEOUT:-900}" env "${config_env[@]}" UE_LocalDataCachePath="$ddc" \
 	"$UE/UnrealEditor" "$PROJECT" "${OC_MAP:-/Game/Coast/L_Coast}" -game -RenderOffscreen -Unattended -NoLoadingScreen \
 	-windowed -ForceRes -resx="${res%x*}" -resy="${res#*x}" -nosplash -log -stdout -FullStdOutLogOutput $cvars \
 	"${ride[@]}" "${@:4}" \
