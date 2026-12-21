@@ -89,7 +89,11 @@
           rel=''${PWD#"$ws"}
           if [[ $rel != "$PWD" ]]; then start=/workspace$rel; else start=$PWD; fi
           # shellcheck disable=SC2016 # expanded by the inner shell
-          exec ${fhs}/bin/vv-fhs -c 'cd "$0" && exec "$@"' "$start" "$@"
+          # A kanban job's command runs through job_run.sh, which closes the editor the job started.
+          exec ${fhs}/bin/vv-fhs -c 'cd "$0" || exit
+            job=/workspace/veloverse/scripts/job_run.sh
+            if [[ -n ''${KANBAN_JOB_ID:-} && -f $job ]]; then exec bash "$job" "$@"; fi
+            exec "$@"' "$start" "$@"
         '';
       };
     in {

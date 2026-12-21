@@ -9,6 +9,7 @@ is done, failed, crashed, or a hard timeout passed, and says which, in the last 
     python3 scripts/oc.py ride-track
     python3 scripts/oc.py road-look
     python3 scripts/oc.py wait JOB | log [N] | restart | stop
+    python3 scripts/oc.py job-end [--wait SECONDS] [--after PID]
 
 It makes sure one supervised warm editor is up (oc_supervisor.sh runs oc_server.py in it; a second
 Unreal is never started), writes a job file, and polls for the result. No log watcher to forget.
@@ -16,9 +17,10 @@ Exit status: 0 done, 1 failed (traceback printed), 2 crashed (log tail printed),
 job is NOT cancelled: `oc.py wait JOB` resumes), 4 no usable editor.
 
 --timeout is the limit in seconds for waiting on the job (default 360), --boot-timeout for the
-editor to start (default 600). rebuild-ground is two jobs, each with its own limit: the rebuild,
-on an editor restarted onto the empty map, then stills (the first opening of the level after a
-rebuild compiles the landscape's shaders, which can take minutes).
+editor to start (default 600). job-end (run by job_run.sh after a kanban job's command) stops the
+editor that job started and waits for it to exit. rebuild-ground is two jobs, each with its own
+limit: the rebuild, on an editor restarted onto the empty map, then stills (the first opening of
+the level after a rebuild compiles the landscape's shaders, which can take minutes).
 """
 
 import argparse
@@ -34,6 +36,7 @@ import subprocess
 import sys
 import time
 
+import editor_slot
 import scratch
 
 # Shared scratch helpers, re-exported here so callers and tests can reach them through oc.py.
@@ -57,7 +60,10 @@ HEARTBEAT_STALE = 120.0
 # Only a heartbeat this old can mean the editor is actually frozen, so only this triggers a kill.
 FROZEN_KILL = 600.0
 # How long a frozen editor gets to exit after SIGTERM before SIGKILL.
-KILL_WAIT = 20.0
+KILL_WAIT = float(os.environ.get("OC_KILL_WAIT") or 20.0)
+# How long job-end waits for the editor to close by itself. A teardown that hangs takes ue_run.sh
+# a minute or two to kill.
+JOB_END_WAIT = 300.0
 # What in a log tail says why an editor died. (r.GPUCrashDebugging is a config line, not a crash.)
 CRASH_WORDS = re.compile(
     r"Fatal error|DEVICE_LOST|SIGSEGV|signal 11|Assertion failed|Ensure condition|out of memory"
@@ -136,9 +142,7 @@ def tail(path, count=60):
 
 
 def editor_pids():
-    out = subprocess.run(["pgrep", "-x", "UnrealEditor"], capture_output=True, text=True)
-    cmd = subprocess.run(["pgrep", "-x", "UnrealEditor-Cmd"], capture_output=True, text=True)
-    return [int(p) for p in (out.stdout + cmd.stdout).split()]
+    return editor_slot.editor_pids()
 
 
 def read_state():
@@ -269,7 +273,7 @@ def start_supervisor():
     os.chmod(DIR, 0o777)
     os.chmod(JOBS, 0o777)
     with open(f"{DIR}/supervisor.log", "a") as log:
-        subprocess.Popen(
+        supervisor = subprocess.Popen(
             ["bash", SUPERVISOR],
             stdout=log,
             stderr=log,
@@ -277,6 +281,42 @@ def start_supervisor():
             start_new_session=True,
             env={**os.environ, "OC_DIR": DIR},
         )
+    write_starter(supervisor.pid)
+
+
+def write_starter(pid):
+    """Which kanban job (if any) started the supervisor, and its pid, which is also the session
+    id of everything it runs."""
+    with open(f"{DIR}/supervisor.job", "w") as f:
+        f.write(f"{os.environ.get('KANBAN_JOB_ID', '')} {pid}\n")
+    os.chmod(f"{DIR}/supervisor.job", 0o666)
+
+
+def started_by(job):
+    """The session of the supervisor that kanban job `job` started, else None."""
+    try:
+        with open(f"{DIR}/supervisor.job") as f:
+            starter, _, pid = f.read().rstrip("\n").partition(" ")
+        return int(pid) if job and starter == job else None
+    except (OSError, ValueError):
+        return None
+
+
+def session_processes(sid):
+    """The supervisor `sid` and the editors in its session that are still alive."""
+    pids = [p for p in editor_pids() if editor_slot.session_of(p) == sid]
+    if editor_slot.session_of(sid) == sid:
+        pids.append(sid)
+    return pids
+
+
+def wait_session_gone(sid, seconds):
+    deadline = time.monotonic() + seconds
+    while session_processes(sid):
+        if time.monotonic() >= deadline:
+            return False
+        time.sleep(0.2)
+    return True
 
 
 def heartbeat_age(state):
@@ -386,7 +426,7 @@ def stop_pipeline(boot_timeout):
             pids = editor_pids()
             state = our_server(pids)
             if job_status(names, jid) == "queued" and state and heartbeat_frozen(state):
-                if not kill_frozen_editor(pids, heartbeat_age(state)):
+                if not kill_frozen_editor([state["pid"]], heartbeat_age(state)):
                     return TIMEOUT
             else:
                 say("stop failed")
@@ -403,6 +443,37 @@ def stop_pipeline(boot_timeout):
         say("stop: the editor is still quitting after 180 s")
         return TIMEOUT
     say("DONE: the editor and supervisor have stopped")
+    return OK
+
+
+def end_job(limit):
+    """Stops the supervisor and editor this kanban job started, and waits for them to exit.
+    Whatever is still there after `limit` seconds is terminated, then killed: they're ours.
+    Touches nothing another job or a session started."""
+    sid = started_by(os.environ.get("KANBAN_JOB_ID"))
+    pids = session_processes(sid) if sid else []
+    if not pids:
+        return OK
+    say("job-end: closing the editor this job started")
+    if sid in pids:
+        write_stop_file()
+    state = our_server(pids)
+    if state and not heartbeat_stale(state):
+        submit("stop", {})
+    if not wait_session_gone(sid, limit):
+        for sig in (signal.SIGTERM, signal.SIGKILL):
+            say(f"job-end: still running; sending {sig.name} to:")
+            for pid in session_processes(sid):
+                say(f"  {editor_slot.describe(pid)}")
+                with contextlib.suppress(ProcessLookupError):
+                    os.kill(pid, sig)
+            if wait_session_gone(sid, KILL_WAIT):
+                break
+        else:
+            say(f"FAILED: job-end could not stop pid(s) {session_processes(sid)}")
+            return TIMEOUT
+        mark_crashed()
+    say("DONE: the editor this job started has exited")
     return OK
 
 
@@ -437,7 +508,7 @@ def ensure_editor(boot_timeout):
                 return state
             if heartbeat_frozen(state):
                 say(f"editor heartbeat is {age:.0f} s old: recovering the frozen editor")
-                if not kill_frozen_editor(pids, age):
+                if not kill_frozen_editor([state["pid"]], age):
                     say("NO EDITOR: could not stop the frozen editor and its supervisor")
                     sys.exit(NO_EDITOR)
                 clear_stale_jobs()
@@ -448,13 +519,16 @@ def ensure_editor(boot_timeout):
                 if state:
                     return state
         if pids and not up:
-            say(
-                f"NO EDITOR: an Unreal (pid {', '.join(map(str, pids))}) is running that this "
-                "pipeline does not control (no oc server heartbeat, no supervisor). Not starting "
-                "a second one. Quit it (the old server: touch /workspace/ue/out/cmd/quit.py) "
-                "and run this again."
+            # Most often an editor on its way out: give it time before giving up.
+            waiting = time.time()
+            left = editor_slot.wait_free(
+                probe=lambda: [] if supervisor_running() else editor_pids()
             )
-            sys.exit(NO_EDITOR)
+            if left:
+                say(f"NO EDITOR: {editor_slot.busy_message(left, editor_slot.slot_wait())}")
+                sys.exit(NO_EDITOR)
+            deadline += time.time() - waiting
+            continue
         if not up:
             if started and time.time() - started > 15:
                 say("NO EDITOR: the supervisor stopped (three exits in ten minutes?). Its log:")
@@ -602,6 +676,12 @@ def restart_clean(ns):
 
 
 # --- commands --------------------------------------------------------------------------------
+
+
+def cmd_job_end(ns):
+    while ns.after and editor_slot.session_of(ns.after) is not None:
+        time.sleep(0.5)
+    return end_job(ns.wait)
 
 
 def cmd_scratch_prune(ns):
@@ -1110,6 +1190,9 @@ def main(argv=None):
     s.add_argument("lines", nargs="?", type=int, default=60)
     add("restart", cmd_restart, help="restart the editor onto the empty map")
     add("stop", cmd_stop, help="stop the editor and the supervisor")
+    s = add("job-end", cmd_job_end, help="close the editor this kanban job started")
+    s.add_argument("--wait", type=float, default=JOB_END_WAIT)
+    s.add_argument("--after", type=int, help="first wait for this process to exit")
     ns = p.parse_args(argv)
     prepare_scratch_env()
     if ns.cmd in (

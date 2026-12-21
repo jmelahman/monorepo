@@ -3,9 +3,13 @@
 import importlib.util
 import os
 import pathlib
+import shlex
+import shutil
 import signal
 import subprocess
+import sys
 import tempfile
+import time
 from types import SimpleNamespace
 from unittest.mock import patch
 
@@ -674,6 +678,192 @@ def test_ensure_editor_recovers_frozen_editor_and_starts_fresh():
             assert [c.args for c in kill_mock.call_args_list] == [(700, signal.SIGTERM)]
         finally:
             _restore_oc_paths(saved)
+
+
+# --- the editor slot and a job's end, with a fake editor under its own process name -------------
+
+SCRIPTS = os.path.dirname(os.path.abspath(__file__))
+
+
+def _slot_env(**extra):
+    tmp = tempfile.mkdtemp()
+    name = f"FakeEditor-{os.path.basename(tmp)}"  # no real editor, or other test, matches it
+    env = {**os.environ, "OC_DIR": tmp, "OC_EDITOR_NAMES": name, "OC_SCRATCH_ROOT": tmp}
+    env.pop("KANBAN_JOB_ID", None)
+    return pathlib.Path(tmp), {**env, **extra}
+
+
+def _fake_editor(env, seconds):
+    """A process whose argv[0] is the fake editor's name, that exits after `seconds`."""
+    proc = subprocess.Popen(
+        [env["OC_EDITOR_NAMES"], "-c", f"echo up; read -r -t {seconds}; true"],
+        executable=shutil.which("bash"),
+        env=env,
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+    )
+    assert proc.stdout.readline() == b"up\n"
+    return proc
+
+
+def _slot(env, *args):
+    return subprocess.run(
+        [sys.executable, f"{SCRIPTS}/editor_slot.py", *args],
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=30,
+    )
+
+
+def test_slot_check_waits_for_a_closing_editor_then_continues():
+    _tmp, env = _slot_env()
+    with _fake_editor(env, 1.5) as editor:
+        got = _slot(env, "--wait", "20")
+        assert got.returncode == 0, got.stderr
+        assert editor.poll() == 0  # it exited by itself: nothing signalled it
+        assert f"pid {editor.pid}" in got.stdout
+
+
+def test_slot_check_fails_clearly_and_leaves_the_editor_running():
+    _tmp, env = _slot_env(OC_SLOT_WAIT="0.5", KANBAN_JOB_ID="198")
+    with _fake_editor(env, 30) as editor:
+        try:
+            got = _slot(env)
+            assert got.returncode == 1
+            assert "An editor is running" in got.stderr
+            assert f"pid {editor.pid} (kanban job 198" in got.stderr
+            assert env["OC_EDITOR_NAMES"] in got.stderr
+            assert editor.poll() is None
+        finally:
+            editor.kill()
+
+
+FAKE_SUPERVISOR = """exec 9>"$OC_DIR/supervisor.lock"
+flock -n 9 || exit 0
+(exec -a "$OC_EDITOR_NAMES" bash -c "$FAKE_EDITOR") 9>&-
+"""
+# Takes a second to close once asked, as a real editor's teardown takes a while.
+CLOSING = 'while [ ! -e "$OC_DIR/stop" ]; do sleep 0.1; done; sleep 1; : >"$OC_DIR/closed"'
+HUNG = 'trap "" TERM; while :; do sleep 0.1; done'
+
+
+def _start_editor_command(tmp):
+    """A job's command that starts a (fake) supervised editor and returns, leaving it warm."""
+    (tmp / "supervisor.sh").write_text(FAKE_SUPERVISOR)
+    code = f"""
+import sys, time
+sys.path.insert(0, {SCRIPTS!r})
+import oc
+oc.SUPERVISOR = {str(tmp / "supervisor.sh")!r}
+oc.start_supervisor()
+while not oc.editor_pids():
+    time.sleep(0.05)
+"""
+    return [sys.executable, "-c", code]
+
+
+def _editors(env):
+    with patch.object(oc.editor_slot, "NAMES", (env["OC_EDITOR_NAMES"],)):
+        return oc.editor_slot.editor_pids()
+
+
+def _kill_fakes(env):
+    for pid in _editors(env):
+        os.kill(pid, signal.SIGKILL)
+
+
+def test_job_waits_for_the_editor_it_started_to_exit():
+    tmp, env = _slot_env(KANBAN_JOB_ID="7", FAKE_EDITOR=CLOSING)
+    try:
+        got = subprocess.run(
+            ["bash", f"{SCRIPTS}/job_run.sh", *_start_editor_command(tmp)],
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=60,
+        )
+        assert got.returncode == 0, got.stdout + got.stderr
+        assert (tmp / "closed").exists()
+        assert not _editors(env)
+        assert "the editor this job started has exited" in got.stdout
+    finally:
+        _kill_fakes(env)
+
+
+def test_canceled_job_still_closes_the_editor_it_started():
+    tmp, env = _slot_env(KANBAN_JOB_ID="7", FAKE_EDITOR=CLOSING)
+    start = shlex.join(_start_editor_command(tmp))
+    command = ["bash", "-c", f"{start}; : >{tmp}/started; sleep 60"]
+    job = subprocess.Popen(
+        ["bash", f"{SCRIPTS}/job_run.sh", *command], env=env, start_new_session=True
+    )
+
+    def wait_for(done):
+        deadline = time.monotonic() + 30
+        while not done():
+            assert time.monotonic() < deadline
+            time.sleep(0.1)
+
+    try:
+        wait_for((tmp / "started").exists)
+        # The harshest end the job queue gives: KILL to the job's whole process group.
+        os.killpg(job.pid, signal.SIGKILL)
+        job.wait(timeout=30)
+        wait_for(lambda: not _editors(env))
+        assert (tmp / "closed").exists()  # asked to stop and given time, not just signalled
+    finally:
+        _kill_fakes(env)
+
+
+def test_job_end_leaves_another_jobs_editor_and_kills_its_own_hung_one():
+    tmp, env = _slot_env(KANBAN_JOB_ID="7", FAKE_EDITOR=HUNG, OC_KILL_WAIT="0.5")
+
+    def job_end(job):
+        return subprocess.run(
+            [sys.executable, f"{SCRIPTS}/oc.py", "job-end", "--wait", "0.5"],
+            env={**env, "KANBAN_JOB_ID": job},
+            capture_output=True,
+            text=True,
+            timeout=60,
+        )
+
+    try:
+        subprocess.run(_start_editor_command(tmp), env=env, check=True, timeout=60)
+        other = job_end("8")
+        assert other.returncode == 0 and not other.stdout, other.stdout + other.stderr
+        assert _editors(env) and not (tmp / "stop").exists()
+        own = job_end("7")
+        assert own.returncode == 0, own.stdout + own.stderr
+        assert "sending SIGKILL" in own.stdout
+        assert not _editors(env)
+    finally:
+        _kill_fakes(env)
+
+
+def test_ensure_editor_waits_out_a_closing_editor_it_does_not_control():
+    world = {"pids": [700], "up": False, "state": None}
+
+    def closed(**kwargs):
+        assert kwargs["probe"]() == [700]
+        world["pids"] = []
+        return []
+
+    def start():
+        world.update(pids=[900], up=True, state={"pid": 900, "boot": "b", "time": time.time()})
+
+    with (
+        patch.object(oc, "JOBS", tempfile.mkdtemp()),
+        patch.object(oc, "editor_pids", lambda: list(world["pids"])),
+        patch.object(oc, "supervisor_running", lambda: world["up"]),
+        patch.object(oc, "our_server", lambda pids: world["state"]),
+        patch.object(oc, "read_supervisor_owner", lambda: oc.current_namespace()),
+        patch.object(oc, "mark_crashed", lambda: None),
+        patch.object(oc, "start_supervisor", start),
+        patch.object(oc.editor_slot, "wait_free", closed),
+        patch.object(oc.time, "sleep", lambda _: None),
+    ):
+        assert oc.ensure_editor(5)["pid"] == 900
 
 
 if __name__ == "__main__":
