@@ -234,6 +234,10 @@ func BunNodeModulesStore(home, worktreePath string) string {
 	return filepath.Join(home, filepath.FromSlash(BunNodeModulesStoreDir), bunWorktreeKey(worktreePath))
 }
 
+// cacheGitCommandTimeout bounds host-side Git invocations that inspect
+// session-writable paths, so a planted blocking file cannot hang startup.
+const cacheGitCommandTimeout = 5 * time.Second
+
 // PrepareBunNodeModules links each ignored, currently-missing node_modules next
 // to a tracked package.json in worktreePath to a directory on the ~/.bun mount.
 // Bun follows an existing node_modules symlink and installs into the target, so
@@ -271,6 +275,11 @@ func PrepareBunNodeModules(ctx context.Context, home, repoPath, worktreePath str
 	if err != nil {
 		return err
 	}
+	// Reject a symlink, hardlink, or blocking FIFO at info/exclude before Git
+	// can open it and hang.
+	if err := validateGitExclude(repoAbs); err != nil {
+		return err
+	}
 	homeFd, err := openRootDir(home)
 	if err != nil {
 		return err
@@ -280,7 +289,9 @@ func PrepareBunNodeModules(ctx context.Context, home, repoPath, worktreePath str
 	if err != nil {
 		return err
 	}
-	out, err := exec.CommandContext(ctx, "git", "-C", worktreeAbs, "ls-files", "-z", "--", "*package.json").Output()
+	lsCtx, cancel := context.WithTimeout(ctx, cacheGitCommandTimeout)
+	defer cancel()
+	out, err := exec.CommandContext(lsCtx, "git", "-C", worktreeAbs, "ls-files", "-z", "--", "*package.json").Output()
 	if err != nil {
 		return fmt.Errorf("list tracked package.json files: %w", err)
 	}
@@ -377,7 +388,9 @@ func prepareBunNodeModuleDir(ctx context.Context, home, repoAbs, gitDir, worktre
 }
 
 func gitCheckIgnored(ctx context.Context, gitDir, worktreePath, rel string) (bool, error) {
-	cmd := exec.CommandContext(ctx, "git", "--git-dir", gitDir, "--work-tree", worktreePath, "check-ignore", "-q", "--", rel)
+	checkCtx, cancel := context.WithTimeout(ctx, cacheGitCommandTimeout)
+	defer cancel()
+	cmd := exec.CommandContext(checkCtx, "git", "--git-dir", gitDir, "--work-tree", worktreePath, "check-ignore", "-q", "--", rel)
 	err := cmd.Run()
 	if err == nil {
 		return true, nil
@@ -425,12 +438,32 @@ func appendGitExclude(repoPath, rel string) error {
 	return replaceGitExclude(infoFd, []byte(content), mode)
 }
 
+// validateGitExclude checks info/exclude in the trusted repo without letting
+// Git or appendGitExclude block on a planted special file.
+func validateGitExclude(repoPath string) error {
+	gitFd, err := openTrustedGitDir(repoPath)
+	if err != nil {
+		return err
+	}
+	defer closeFD(gitFd)
+	infoFd, err := openDirAt(gitFd, "info")
+	if errors.Is(err, syscall.ENOENT) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("git info dir: %w", err)
+	}
+	defer closeFD(infoFd)
+	_, _, err = readGitExclude(infoFd)
+	return err
+}
+
 // readGitExclude reads info/exclude through a read-only no-follow descriptor.
 // It refuses a symlink, a non-regular file, or a file with extra hardlinks so a
 // planted link can never make the host read or rewrite another inode.
 func readGitExclude(infoFd int) ([]byte, uint32, error) {
 	fd, err := syscall.Openat(infoFd, "exclude",
-		syscall.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_CLOEXEC, 0)
+		syscall.O_RDONLY|syscall.O_NONBLOCK|syscall.O_NOFOLLOW|syscall.O_CLOEXEC, 0)
 	if errors.Is(err, syscall.ENOENT) {
 		return nil, 0o644, nil
 	}

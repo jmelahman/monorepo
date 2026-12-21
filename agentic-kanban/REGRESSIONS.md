@@ -1145,10 +1145,12 @@ on the target outside the sandbox mount. A `Lstat` check before a path-based
 operation is also racy: the session can swap the checked parent before the
 operation resolves the path again. Traverse every component with
 descriptor-based no-follow `openat`/`mkdirat`/`symlinkat`/`unlinkat`, read
-exclude files relative to a held git-dir fd with `O_NOFOLLOW`, refuse an
-exclude with multiple hardlinks, and replace it atomically by renaming a fresh
+exclude files relative to a held git-dir fd with `O_NOFOLLOW|O_NONBLOCK` (a
+planted FIFO would otherwise block open without a writer), refuse an exclude
+with multiple hardlinks, and replace it atomically by renaming a fresh
 `O_EXCL|O_NOFOLLOW` file in the held `info` directory rather than rewriting the
-existing inode. Derive the exclude path from the board's trusted repo checkout
+existing inode. Bound host-side Git commands (`ls-files`/`check-ignore`) with a
+timeout because Git can block on the same session-writable FIFOs. Derive the exclude path from the board's trusted repo checkout
 rather than the writable worktree's git metadata, and test with planted
 symlinks and hardlinks.
 `RemoveBunNodeModules` is called during prune on host paths, so never remove

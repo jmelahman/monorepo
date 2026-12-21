@@ -7,7 +7,9 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 	"testing"
+	"time"
 )
 
 func TestClaudeConfigDir(t *testing.T) {
@@ -694,6 +696,40 @@ func TestPrepareBunNodeModulesRejectsPlantedSymlinks(t *testing.T) {
 		}
 		if string(got) != "keep\n" {
 			t.Fatalf("PrepareBunNodeModules modified hardlinked exclude target: %q", got)
+		}
+	})
+	t.Run("git exclude fifo", func(t *testing.T) {
+		home := t.TempDir()
+		repo := newBunCacheRepo(t, baseFiles)
+		excludeDir := filepath.Join(repo, ".git", "info")
+		if err := os.RemoveAll(excludeDir); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.MkdirAll(excludeDir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		excludePath := filepath.Join(excludeDir, "exclude")
+		if err := syscall.Mkfifo(excludePath, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		done := make(chan error, 1)
+		go func() {
+			done <- PrepareBunNodeModules(context.Background(), home, repo, repo)
+		}()
+		select {
+		case err := <-done:
+			if err == nil {
+				t.Fatal("PrepareBunNodeModules accepted FIFO .git/info/exclude")
+			}
+		case <-time.After(8 * time.Second):
+			// Unblock a blocked FIFO reader so later tests can take the exclude mutex.
+			if wfd, err := syscall.Open(excludePath, syscall.O_WRONLY|syscall.O_NONBLOCK, 0); err == nil {
+				_ = syscall.Close(wfd)
+			}
+			t.Fatal("PrepareBunNodeModules blocked opening FIFO .git/info/exclude")
+		}
+		if _, err := os.Lstat(filepath.Join(repo, "node_modules")); !os.IsNotExist(err) {
+			t.Fatalf("failed ignore update still created node_modules symlink: %v", err)
 		}
 	})
 }
