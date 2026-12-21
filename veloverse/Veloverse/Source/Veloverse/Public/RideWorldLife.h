@@ -6,7 +6,22 @@
 #include "UObject/Object.h"
 #include "RideWorldLife.generated.h"
 
-class AActor;
+class ARidePawn;
+class UPoseableMeshComponent;
+class UStaticMeshComponent;
+class USkeletalMeshComponent;
+
+// The same animated bike and rider for pacers and ambient traffic.
+struct FRideCyclistVisual
+{
+	TObjectPtr<UStaticMeshComponent> Bike;
+	TArray<TObjectPtr<UStaticMeshComponent>> Parts;
+	TObjectPtr<USkeletalMeshComponent> Rider;
+
+	void Roll(double DistanceCm, float PedalPhase, float Effort);
+	void Destroy();
+};
+
 class AWindDirectionalSource;
 class UInstancedStaticMeshComponent;
 class UProceduralMeshComponent;
@@ -18,11 +33,18 @@ class VELOVERSE_API URideWorldLife : public UObject
 	GENERATED_BODY()
 
 public:
-	void Init(UWorld* World, AActor* Owner, const FVector& InitialFocus);
+	void Init(UWorld* World, ARidePawn* Owner, const FVector& InitialFocus);
 	void Tick(float Dt, const FVector& RiderLoc, bool bCoastal);
 	void Shutdown();
 
 private:
+	FRideCyclistVisual Passing;
+	UPROPERTY(Transient) TArray<TObjectPtr<UPoseableMeshComponent>> Walkers;
+	TArray<FTransform> RestPose;
+	FTransform Bench;
+	void InitPromenade(ARidePawn* Owner, const FTransform& Anchor);
+	void TickPromenade(double Seconds);
+
 	struct FBoatGroup
 	{
 		TWeakObjectPtr<UInstancedStaticMeshComponent> Comp;

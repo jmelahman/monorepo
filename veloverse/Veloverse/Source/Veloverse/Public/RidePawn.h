@@ -18,6 +18,7 @@
 #include "Styling/SlateBrush.h"
 #include "RouteGraph.h"
 #include "UObject/ObjectKey.h"
+#include "RideWorldLife.h"
 #include "RidePawn.generated.h"
 
 class UCameraComponent;
@@ -38,7 +39,6 @@ class UTextureRenderTarget2D;
 class ULocalLightComponent;
 class USpotLightComponent;
 class URideAudio;
-class URideWorldLife;
 class FExposureWatch;
 
 // Where the camera rides. Eyes: the rider's, with the body's motion (a line that wanders across the
@@ -61,6 +61,7 @@ class VELOVERSE_API ARidePawn : public APawn
 
 public:
 	ARidePawn();
+	FRideCyclistVisual CreateCyclist(FLinearColor JerseyCol, FLinearColor AccentCol);
 
 	virtual void BeginPlay() override;
 	virtual void Tick(float Dt) override;
@@ -118,15 +119,9 @@ public:
 	UPROPERTY(Transient) TObjectPtr<USkeletalMeshComponent> RiderBody;
 	UPROPERTY(Transient) TObjectPtr<USkeletalMeshComponent> RiderArms;
 	// RoboPacer & pack companions: each has a bike + animated rider riding along Track.
-	struct FPacerVisual
-	{
-		TObjectPtr<UStaticMeshComponent> Bike;
-		TArray<TObjectPtr<UStaticMeshComponent>> Parts;
-		TObjectPtr<USkeletalMeshComponent> Rider;
-	};
 	Veloverse::FPacerGroup Pacer;
-	TArray<FPacerVisual> PacerVisuals;
-	FPacerVisual PrGhostVisual;
+	TArray<FRideCyclistVisual> PacerVisuals;
+	FRideCyclistVisual PrGhostVisual;
 	float GhostPedalPhase = 0.f;
 	void SetupPacer(bool bWithLeadIn = true);
 	void PlacePacer();

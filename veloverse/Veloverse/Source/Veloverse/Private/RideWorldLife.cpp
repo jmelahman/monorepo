@@ -1,5 +1,9 @@
 #include "RideWorldLife.h"
 
+#include "RidePawn.h"
+#include "Components/PoseableMeshComponent.h"
+#include "Components/SkeletalMeshComponent.h"
+#include "Materials/MaterialInstanceDynamic.h"
 #include "Components/InstancedStaticMeshComponent.h"
 #include "Components/WindDirectionalSourceComponent.h"
 #include "Engine/StaticMesh.h"
@@ -8,7 +12,7 @@
 #include "Materials/Material.h"
 #include "ProceduralMeshComponent.h"
 
-void URideWorldLife::Init(UWorld* World, AActor* Owner, const FVector& InitialFocus)
+void URideWorldLife::Init(UWorld* World, ARidePawn* Owner, const FVector& InitialFocus)
 {
 	if (!World || !Owner)
 	{
@@ -33,6 +37,21 @@ void URideWorldLife::Init(UWorld* World, AActor* Owner, const FVector& InitialFo
 			continue;
 		}
 		const FString Name = Mesh->GetName().ToLower();
+		// HarbourProps: the water-facing bench 33 m ahead of ride_00_harbor.
+		// Bind to the built instance, not the current route or the player's direction.
+		if (Name == TEXT("sm_tp2_bench") && !Passing.Bike)
+		{
+			for (int32 I = 0; I < Comp->GetInstanceCount(); ++I)
+			{
+				FTransform Anchor;
+				if (Comp->GetInstanceTransform(I, Anchor, true) &&
+				    FVector::DistSquaredXY(Anchor.GetLocation(), FVector(142878, 359072, 0)) < 50 * 50)
+				{
+					InitPromenade(Owner, Anchor);
+					break;
+				}
+			}
+		}
 		if (!Name.Contains(TEXT("boat_")) || Name.Contains(TEXT("boathouse")))
 		{
 			continue;
@@ -168,6 +187,10 @@ void URideWorldLife::BuildBirdMesh(UProceduralMeshComponent* Comp, float Wingspa
 void URideWorldLife::Tick(float Dt, const FVector& RiderLoc, bool bCoastal)
 {
 	Clock += Dt;
+	if (Passing.Bike)
+	{
+		TickPromenade(Clock);
+	}
 	const float T = static_cast<float>(Clock);
 
 	// 1. Gently bob & roll moored harbour boats.
@@ -254,4 +277,190 @@ void URideWorldLife::Shutdown()
 	}
 	Birds.Reset();
 	BoatGroups.Reset();
+	Passing.Destroy();
+	for (UPoseableMeshComponent* Walker : Walkers)
+	{
+		Walker->DestroyComponent();
+	}
+	Walkers.Reset();
+	RestPose.Reset();
+}
+
+void URideWorldLife::InitPromenade(ARidePawn* Owner, const FTransform& Anchor)
+{
+	// make_features.revetment: this run is level at 3 m, top slab 2 cm down.
+	// The bench pivot is sunk into the slab; use only its XY and tangent.
+	Bench = FTransform(FRotator(0, Anchor.Rotator().Yaw, 0), FVector(Anchor.GetLocation().X, Anchor.GetLocation().Y, 298));
+	Passing = Owner->CreateCyclist(FLinearColor(0.95f, 0.35f, 0.04f), FLinearColor::White);
+	USkeletalMesh* Mesh = Passing.Rider ? Passing.Rider->GetSkeletalMeshAsset() : nullptr;
+	if (!Mesh || Passing.Parts.IsEmpty())
+	{
+		Passing.Destroy();
+		return;
+	}
+
+	const FReferenceSkeleton& Ref = Mesh->GetRefSkeleton();
+	// Walk indexes the bind pose directly. Skip the encounter rather than
+	// dereferencing INDEX_NONE if a replacement rider uses another rig.
+	for (const TCHAR* Joint : {TEXT("pelvis"), TEXT("thigh_l"), TEXT("thigh_r"), TEXT("calf_l"), TEXT("calf_r"),
+	                           TEXT("foot_l"), TEXT("foot_r"), TEXT("upperarm_l"), TEXT("upperarm_r"),
+	                           TEXT("lowerarm_l"), TEXT("lowerarm_r"), TEXT("hand_l"), TEXT("hand_r")})
+	{
+		if (Ref.FindBoneIndex(Joint) == INDEX_NONE)
+		{
+			Passing.Destroy();
+			return;
+		}
+	}
+	RestPose = Ref.GetRefBonePose();
+	for (int32 Bone = 1; Bone < RestPose.Num(); ++Bone)
+	{
+		RestPose[Bone] *= RestPose[Ref.GetParentIndex(Bone)];
+	}
+	for (const FLinearColor Jersey : {FLinearColor(0.04f, 0.45f, 0.48f), FLinearColor(0.76f, 0.06f, 0.17f)})
+	{
+		auto* Walker = NewObject<UPoseableMeshComponent>(Owner);
+		Walker->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+		Walker->SetSkinnedAssetAndUpdate(Mesh);
+		Walker->RegisterComponent();
+		for (int32 M = 0; M < Walker->GetNumMaterials(); ++M)
+		{
+			UMaterialInterface* Mat = Walker->GetMaterial(M);
+			if (Mat && Mat->GetName().Contains(TEXT("MI_Rider_Kit")))
+			{
+				if (UMaterialInstanceDynamic* Tint = Walker->CreateDynamicMaterialInstance(M))
+				{
+					Tint->SetVectorParameterValue(TEXT("C1"), Jersey);
+				}
+			}
+		}
+		Walkers.Add(Walker);
+	}
+	UE_LOG(LogTemp, Display, TEXT("RIDE promenade: %s"), *Bench.ToString());
+}
+
+namespace
+{
+// Bench space (cm): X along shore, Y inland. Walk between the lamp at
+// X=-24 m and the seat. Ease into each stop before turning back.
+FTransform WalkPath(double Seconds, int32 Index)
+{
+	const double Trip = FMath::Fmod(Seconds + 5, 44.);
+	const bool Returning = Trip >= 22;
+	const double T = Trip - (Returning ? 22 : 0);
+	const double Turn = FMath::SmoothStep(18., 21., T);
+	const double Remaining = FMath::Max(0., 17.5 - T);
+	const double Along = 110 * (T < 0.5 ? T * T : T < 17 ? T - 0.25 : 17 - Remaining * Remaining);
+	const double X = (Returning ? -235 - Along : -2105 + Along) - Index * 30;
+	return FTransform(FRotator(0, (Returning + Turn) * 180, 0), FVector(X, 40 + Index * 91, 0));
+}
+
+void Walk(UPoseableMeshComponent& Body, const TArray<FTransform>& Rest, double Seconds, int32 Index,
+          const FTransform& Bench)
+{
+	const double Scale = Index ? 0.92 : 1.;
+	const FTransform Path = WalkPath(Seconds, Index);
+	FTransform WorldPose = Path * Bench;
+	WorldPose.SetScale3D(FVector(Scale));
+	Body.SetWorldTransform(WorldPose);
+	const double Period = 1.12 * Scale;
+	const double Phase = FMath::Frac(Seconds / Period + Index * 0.31);
+	const double Speed = FVector::Distance(WalkPath(Seconds + 0.1, Index).GetLocation(),
+	                                      WalkPath(Seconds - 0.1, Index).GetLocation()) / 0.2;
+	const double Weight = Speed / 110;
+	const double Swing = FMath::Cos(Phase * TWO_PI);
+	const double Drop = 1.0 + Weight * (0.6 + 4.2 * Swing * Swing);
+	auto Bone = [&](FName Name) { return Rest[Body.GetBoneIndex(Name)]; };
+	auto Place = [&](FName Name, FTransform Xf)
+	{
+		Body.SetBoneTransformByName(Name, Xf, EBoneSpaces::ComponentSpace);
+	};
+	FTransform Pelvis = Bone("pelvis");
+	Pelvis.AddToTranslation(FVector(0, 0, -Drop));
+	Place("pelvis", Pelvis);
+
+	// Rotate the bind-pose segment onto a solved limb, preserving its twist.
+	auto Aim = [&](FName Joint, FName Child, FVector Start, FVector End)
+	{
+		FTransform Xf = Bone(Joint);
+		const FVector Axis = Bone(Child).GetLocation() - Xf.GetLocation();
+		Xf.SetRotation(FQuat::FindBetweenVectors(Axis, End - Start) * Xf.GetRotation());
+		Xf.SetLocation(Start);
+		Place(Joint, Xf);
+	};
+	for (int32 Side : {-1, 1})
+	{
+		const bool Left = Side < 0;
+		const FName Thigh = Left ? TEXT("thigh_l") : TEXT("thigh_r");
+		const FName Calf = Left ? TEXT("calf_l") : TEXT("calf_r");
+		const FName Foot = Left ? TEXT("foot_l") : TEXT("foot_r");
+		const double P = FMath::Frac(Phase + (Left ? 0.0 : 0.5));
+		const double U = FMath::Max(0.0, 2 * P - 1);
+		// Each foot owns a fixed point on the slab for half a stride. Sample
+		// both plants in bench space so the stance also holds through turns.
+		const double PlantTime = Seconds + (0.25 - P) * Period;
+		const FTransform From = WalkPath(PlantTime, Index);
+		const FTransform To = WalkPath(PlantTime + Period, Index);
+		FTransform Plant;
+		Plant.Blend(From, To, FMath::SmoothStep(0., 1., U));
+		const FTransform Relative = Plant.GetRelativeTransform(Path);
+		const FVector Hip = Bone(Thigh).GetLocation() - FVector(0, 0, Drop);
+		FTransform Shoe = Bone(Foot);
+		FVector Ankle = Relative.TransformPosition(FVector(0, Side * 8 * Scale, 0)) / Scale;
+		const double Step = FVector::Distance(From.GetLocation(), To.GetLocation());
+		const double Lift = FMath::Min(10., Step * 0.1 + 4 * From.GetRotation().AngularDistance(To.GetRotation()));
+		Ankle.Z = Shoe.GetLocation().Z + 1.1 + Lift * FMath::Sin(PI * U);
+		Shoe.SetRotation(Relative.GetRotation() * Shoe.GetRotation());
+		const FVector Leg = Ankle - Hip;
+		const double UpperSq = FVector::DistSquared(Bone(Thigh).GetLocation(), Bone(Calf).GetLocation());
+		const double LowerSq = FVector::DistSquared(Bone(Calf).GetLocation(), Shoe.GetLocation());
+		const double Along = (UpperSq - LowerSq + Leg.SizeSquared()) / (2 * Leg.Size());
+		const FVector Bend = FVector::VectorPlaneProject(FVector::ForwardVector, Leg.GetSafeNormal()).GetSafeNormal();
+		const FVector Knee = Hip + Leg.GetSafeNormal() * Along + Bend * FMath::Sqrt(FMath::Max(0., UpperSq - Along * Along));
+		Aim(Thigh, Calf, Hip, Knee);
+		Aim(Calf, Foot, Knee, Ankle);
+		Shoe.SetLocation(Ankle);
+		Place(Foot, Shoe);
+
+		const FName Arm = Left ? TEXT("upperarm_l") : TEXT("upperarm_r");
+		const FName Forearm = Left ? TEXT("lowerarm_l") : TEXT("lowerarm_r");
+		const FName Hand = Left ? TEXT("hand_l") : TEXT("hand_r");
+		const FVector Shoulder = Bone(Arm).GetLocation() - FVector(0, 0, Drop);
+		const double Sweep = Side * Weight * Swing * 0.33;
+		const FVector Elbow = Shoulder + FVector(Sweep - 0.14, Side * 0.1, -1).GetSafeNormal() * 25.3;
+		Aim(Arm, Forearm, Shoulder, Elbow);
+		Aim(Forearm, Hand, Elbow, Elbow + FVector(Sweep + 0.24, 0, -1));
+	}
+}
+} // namespace
+
+void URideWorldLife::TickPromenade(double Seconds)
+{
+	for (int32 I = 0; I < Walkers.Num(); ++I)
+	{
+		Walk(*Walkers[I], RestPose, Seconds, I, Bench);
+	}
+
+	// The bench is 3.8 m out from the trail centre. Bike lines at 5.05
+	// and 6.65 m leave 75 cm before the first step down at 7.4 m.
+	// Continuous out-and-back on the water side, with rounded turns. Integrate
+	// the speed ramps so neither the wheel phase nor position resets at the seam.
+	constexpr double Radius = 80, HalfLength = 3100, Cruise = 300, Slow = 90;
+	constexpr double Ramp = 2, RampLength = (Cruise + Slow) * Ramp / 2;
+	constexpr double Straight = 2 * Ramp + (2 * HalfLength - 2 * RampLength) / Cruise;
+	constexpr double HalfTime = Straight + PI * Radius / Slow;
+	const double Legs = (Seconds + 4) / HalfTime;
+	const double Time = FMath::Frac(Legs) * HalfTime;
+	const double Sign = FMath::Fmod(Legs, 2.) < 1 ? 1 : -1;
+	auto Accelerate = [&](double S) { return S * (Slow + (Cruise - Slow) * S / (2 * Ramp)); };
+	const double Line = Time < Ramp ? Accelerate(Time) :
+	    Time < Straight - Ramp ? RampLength + Cruise * (Time - Ramp) :
+	    2 * HalfLength - Accelerate(FMath::Max(0., Straight - Time));
+	const double Angle = FMath::Max(0., Time - Straight) * Slow / Radius;
+	const double Distance = FMath::FloorToDouble(Legs) * (2 * HalfLength + PI * Radius) + Line + Radius * Angle;
+	const FVector Local(Sign * (Line - HalfLength + Radius * FMath::Sin(Angle)), -205 + Sign * Radius * FMath::Cos(Angle), 0);
+	const double Yaw = Bench.Rotator().Yaw + (Sign < 0 ? 180 : 0) - FMath::RadiansToDegrees(Angle);
+	Passing.Bike->SetWorldLocationAndRotation(Bench.TransformPosition(Local), FRotator(0, Yaw, 0));
+	// 3.7 m rollout per crank revolution; rider clips are two seconds long.
+	Passing.Roll(Distance, FMath::Fmod(Distance / 185., 2.), 0.3f);
 }
