@@ -167,7 +167,7 @@ func (h *handlers) collectUsage(ctx context.Context, now time.Time, quotasOnly b
 	home, _ := os.UserHomeDir()
 	plans := map[string]*usage.PlanUsage{
 		"claude": h.claudePlan(home, claudeScreens, now),
-		"codex":  h.codexPlan(codexScreens, now),
+		"codex":  h.codexPlan(codexScreens, now, lastActivity["codex"]),
 	}
 	// Token totals (including the opencode stats subprocess) and agy's
 	// conversation context percentage are not subscription quotas.
@@ -287,8 +287,11 @@ func (h *handlers) claudeScreenPlan(screens [][]byte, now time.Time) *usage.Plan
 // codexPlan merges Codex's rollout rate limits with any usage-limit banner on
 // a worker screen. A banner re-detects the limit even when the rollout has no
 // fresh snapshot, and its parsed reset survives the worker stopping.
-func (h *handlers) codexPlan(screens [][]byte, now time.Time) *usage.PlanUsage {
+func (h *handlers) codexPlan(screens [][]byte, now, lastActivity time.Time) *usage.PlanUsage {
 	rollout := usage.ReadCodexRollouts(usage.CodexSessionsDir(harness.CodexHome(nil)), now)
+	if rollout != nil {
+		rollout.MarkStale(now, lastActivity)
+	}
 	return usage.MergePlans(rollout, h.codexScreenPlan(screens, rollout, now), now)
 }
 

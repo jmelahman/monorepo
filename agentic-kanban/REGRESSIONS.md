@@ -787,16 +787,22 @@ is internal and kept out of the published `docs/` site.
 - Codex re-detects its usage-limit banner from worker screens and persists the
   parsed local-time reset in `usage-codex-screen.json`; an expired idle banner
   must not roll forward to tomorrow or let a session restart clear it. Track
-  banner observations by observed screen digest in the cache (including
-  rejected rolled banners, with seen-only cache entries still persisted) and
-  reject a clock-only reset beyond the 5-hour session window so an unchanged
-  idle screen cannot overwrite a newer banner or re-apply when its next-day
-  clock enters the window, while a changed screen showing the same printed
-  clock time on a later day is still accepted.
-- A fresh Codex rollout reading showing session quota available must supersede
-  and persist over an older screen-detected 100% limit in the screen cache;
-  otherwise a later missing or unreadable rollout resurrects the old banner
-  block until its reset.
+  each observed screen/banner occurrence independently in the cache by screen
+  digest (and resolved reset) with its original observation time, including
+  rejected rolled banners and seen-only cache entries, so multiple workers
+  showing the same reset text neither overwrite each other nor rewrite the
+  cache on every poll. Reject a clock-only reset beyond the 5-hour session
+  window so an unchanged idle screen cannot re-apply when its next-day clock
+  enters the window, while a changed screen showing the same printed clock
+  time on a later day is still accepted. Do not restamp a re-parsed banner's
+  as-of time to the current poll: unrelated screen text changes must not make
+  an old banner look newer than fresh available rollout evidence.
+- A fresh, non-stale Codex rollout reading showing session quota available must
+  supersede and persist over an older screen-detected 100% limit in the screen
+  cache; otherwise a later missing or unreadable rollout resurrects the old
+  banner block until its reset. Mark rollout windows stale against harness
+  activity before superseding and never let a stale available window clear a
+  detected limit.
 
 ### Usage resets expire even on a cache hit
 

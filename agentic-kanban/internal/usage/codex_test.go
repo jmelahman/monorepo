@@ -225,4 +225,112 @@ func TestSupersedeCodexScreenLimit(t *testing.T) {
 	if next, changed := SupersedeCodexScreenLimit(screenPlan, older); changed || next.SessionPercent == nil || *next.SessionPercent != 100 {
 		t.Fatalf("older rollout superseded screen: changed=%v plan=%+v", changed, next)
 	}
+	// A stale available rollout window cannot supersede the detected limit either.
+	stale := clonePlan(rollout)
+	stale.SessionStale = true
+	if next, changed := SupersedeCodexScreenLimit(screenPlan, stale); changed || next.SessionPercent == nil || *next.SessionPercent != 100 {
+		t.Fatalf("stale rollout superseded screen: changed=%v plan=%+v", changed, next)
+	}
+	oldRollout := &PlanUsage{
+		Source:          "codex-rollout",
+		SessionPercent:  new(20.0),
+		SessionResetsAt: &freshReset,
+		SessionAsOf:     new(screenAt.Add(-time.Hour)),
+	}
+	oldRollout.MarkStale(screenAt, screenAt)
+	if !oldRollout.SessionStale {
+		t.Fatal("old active rollout was not marked stale")
+	}
+	if next, changed := SupersedeCodexScreenLimit(screenPlan, oldRollout); changed || next.SessionPercent == nil || *next.SessionPercent != 100 {
+		t.Fatalf("aged active rollout superseded screen: changed=%v plan=%+v", changed, next)
+	}
+}
+
+func TestCodexScreenMultipleScreensSameBanner(t *testing.T) {
+	loc, err := time.LoadLocation("America/Chicago")
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Date(2026, 12, 20, 12, 35, 0, 0, loc)
+	banner := "You've hit your usage limit. Upgrade to Plus to continue using Codex, or try again at 3:32 PM.\n"
+	screenA := banner + "worker A\n"
+	screenB := banner + "worker B\n"
+	limitsA := ParseCodexScreen(screenA, now)
+	limitsB := ParseCodexScreen(screenB, now)
+	if len(limitsA) != 1 || len(limitsB) != 1 || limitsA[0].screenHash == limitsB[0].screenHash {
+		t.Fatalf("screen digests not distinct: %+v %+v", limitsA, limitsB)
+	}
+	want := time.Date(2026, 12, 20, 21, 32, 0, 0, time.UTC)
+	limits := append(limitsA, limitsB...)
+	cached, changed := MergeCodexScreenTracked(nil, limits, now)
+	if !changed || cached.SessionResetsAt == nil || !cached.SessionResetsAt.Equal(want) {
+		t.Fatalf("multi-screen banner not applied: changed=%v plan=%+v", changed, cached)
+	}
+	// Both workers' occurrences are remembered independently, so polling the
+	// same screens does not rewrite the cache on every request.
+	again, changed := MergeCodexScreenTracked(cached, limits, now.Add(time.Minute))
+	if changed || again.SessionResetsAt == nil || !again.SessionResetsAt.Equal(want) {
+		t.Fatalf("same screens rewritten on poll: changed=%v plan=%+v", changed, again)
+	}
+	// Neither unchanged screen may re-apply when the next-day clock enters the
+	// 5-hour window.
+	nextMorning := time.Date(2026, 12, 21, 10, 27, 0, 0, loc)
+	nextLimits := append(ParseCodexScreen(screenA, nextMorning), ParseCodexScreen(screenB, nextMorning)...)
+	next, changed := MergeCodexScreenTracked(cached, nextLimits, nextMorning)
+	if changed || next.SessionResetsAt == nil || !next.SessionResetsAt.Equal(want) {
+		t.Fatalf("unchanged multi-screen banner re-applied next day: changed=%v plan=%+v", changed, next)
+	}
+	if plan := MergePlans(next, nil, nextMorning); plan != nil && plan.SessionPercent != nil {
+		t.Fatalf("expired multi-screen limit still present: %+v", plan)
+	}
+}
+
+func TestSupersededCodexScreenNotRestamped(t *testing.T) {
+	loc, err := time.LoadLocation("America/Chicago")
+	if err != nil {
+		t.Fatal(err)
+	}
+	screenAt := time.Date(2026, 12, 20, 12, 35, 0, 0, loc)
+	want := time.Date(2026, 12, 20, 21, 32, 0, 0, time.UTC)
+	screen := "You've hit your usage limit. Upgrade to Plus to continue using Codex, or try again at 3:32 PM.\n"
+	cached, changed := MergeCodexScreenTracked(nil, ParseCodexScreen(screen, screenAt), screenAt)
+	if !changed || cached.SessionResetsAt == nil || !cached.SessionResetsAt.Equal(want) {
+		t.Fatalf("initial banner not applied: changed=%v plan=%+v", changed, cached)
+	}
+	freshAt := screenAt.Add(time.Minute)
+	rollout := &PlanUsage{
+		Source:          "codex-rollout",
+		SessionPercent:  new(20.0),
+		SessionResetsAt: &want,
+		SessionAsOf:     &freshAt,
+	}
+	cached, changed = SupersedeCodexScreenLimit(cached, rollout)
+	if !changed || cached.SessionPercent == nil || *cached.SessionPercent != 20 {
+		t.Fatalf("fresh rollout did not supersede screen: changed=%v plan=%+v", changed, cached)
+	}
+	// Unrelated output changes the screen text, but the old banner is the same
+	// occurrence: it keeps its original observation time and must not outrank
+	// the fresher available rollout or re-block dispatch.
+	changedScreen := screen + "unrelated task output\n"
+	later := screenAt.Add(2 * time.Minute)
+	cached, changed = MergeCodexScreenTracked(cached, ParseCodexScreen(changedScreen, later), later)
+	if !changed || cached.SessionPercent == nil || *cached.SessionPercent != 20 ||
+		cached.SessionAsOf == nil || !cached.SessionAsOf.Equal(freshAt) ||
+		cached.SessionResetsAt == nil || !cached.SessionResetsAt.Equal(want) {
+		t.Fatalf("re-parsed banner restamped over available rollout: changed=%v plan=%+v", changed, cached)
+	}
+	if l := cached.LimitAt(later); !l.Until.IsZero() {
+		t.Fatalf("old banner re-blocked dispatch: %+v", l)
+	}
+	merged := MergePlans(rollout, cached, later)
+	if merged == nil || merged.SessionPercent == nil || *merged.SessionPercent != 20 {
+		t.Fatalf("merged plan re-blocked: %+v", merged)
+	}
+	if l := merged.LimitAt(later); !l.Until.IsZero() {
+		t.Fatalf("merged plan limited: %+v", l)
+	}
+	// The changed screen is remembered too, so polling it again is a no-op.
+	if _, changed := MergeCodexScreenTracked(cached, ParseCodexScreen(changedScreen, later.Add(time.Minute)), later.Add(time.Minute)); changed {
+		t.Fatal("changed screen rewritten on next poll")
+	}
 }
