@@ -19,7 +19,7 @@ rm -f "$DIR/stop"
 crashes=()
 while [ ! -e "$DIR/stop" ]; do
 	# One Unreal at a time on this machine, across every session.
-	while pgrep -x UnrealEditor >/dev/null || pgrep -x UnrealEditor-Cmd >/dev/null; do
+	while ! python3 "$here/editor_slot.py" --quiet; do
 		[ -e "$DIR/stop" ] && break 2
 		echo "$(date +%T) another Unreal is running; waiting"
 		sleep 10

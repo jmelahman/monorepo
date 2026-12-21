@@ -27,10 +27,7 @@ CSVDIR=${GAME%/Binaries/*}/Saved/Profiling/CSV
 	echo "no package at $GAME"
 	exit 1
 }
-if pgrep -x UnrealEditor >/dev/null || pgrep -x "$(basename "$GAME")" >/dev/null; then
-	echo "another Unreal is running"
-	exit 1
-fi
+python3 "$(dirname "$0")/editor_slot.py" --also "$(basename "$GAME")" || exit 1
 mkdir -p "$OUT" && chmod a+rwx "$OUT"
 
 # key, title, length in km (the routes' info.json; the game logs the exact length)

@@ -9,10 +9,8 @@
 set -u
 limit=${1:-900}
 log=/workspace/ue/build_editor.log
-if pgrep -x UnrealEditor >/dev/null; then
-	echo "An editor is running; let it finish before compiling." >&2
-	exit 1
-fi
+# Waits for a closing editor, then names what holds the slot.
+python3 "$(dirname "$0")/editor_slot.py" || exit 1
 # UnrealBuildTool writes under ~/.config/Epic; a worker's home can be read-only, so use the
 # same private seeded home as ue_run.sh.
 ue_home=$(python3 "$(dirname "$0")/ue_config.py") || exit 1

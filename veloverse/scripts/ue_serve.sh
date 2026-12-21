@@ -12,7 +12,7 @@ mkdir -p "$CMD" out/serve_logs
 crashes=()
 while true; do
 	# One Unreal at a time on this machine, across every session.
-	while pgrep -x UnrealEditor >/dev/null || pgrep -x UnrealEditor-Cmd >/dev/null; do
+	while ! python3 scripts/editor_slot.py --quiet; do
 		echo "$(date +%T) another Unreal is running; waiting"
 		sleep 30 &
 		wait $!
