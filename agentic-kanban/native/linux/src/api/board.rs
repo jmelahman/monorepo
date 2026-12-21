@@ -60,6 +60,18 @@ pub struct TicketWorkerProgress {
 }
 
 #[derive(Debug, Clone, Default, Deserialize, PartialEq, Eq)]
+pub struct TicketWait {
+    #[serde(default)]
+    pub kind: String,
+    #[serde(default)]
+    pub since: Option<i64>,
+    #[serde(default)]
+    pub round: Option<i64>,
+    #[serde(default)]
+    pub reason: String,
+}
+
+#[derive(Debug, Clone, Default, Deserialize, PartialEq, Eq)]
 pub struct TicketProgress {
     #[serde(default)]
     pub doing_since: i64,
@@ -67,6 +79,8 @@ pub struct TicketProgress {
     pub review_round: i64,
     #[serde(default)]
     pub worker: Option<TicketWorkerProgress>,
+    #[serde(default)]
+    pub wait: Option<TicketWait>,
 }
 
 #[derive(Debug, Clone, Deserialize)]

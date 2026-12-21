@@ -40,10 +40,13 @@ type ticketSortState struct {
 	info   fileStamp
 	loaded bool
 	moves  map[string]time.Time
-	// doingAt is the latest move/creation into a Doing column, and
-	// reviewRound the latest auto-review round note in the ticket file.
+	// doingAt is the latest move/creation into a Doing column,
+	// reviewRound the latest auto-review round note in the ticket file, and
+	// waiting records an unanswered question for the user.
 	doingAt     time.Time
 	reviewRound int
+	waiting     bool
+	waitingAt   time.Time
 }
 
 var autoReviewRoundNoteRe = regexp.MustCompile(`^Auto-review \(round (\d+)\):`)
@@ -120,16 +123,17 @@ func (c *columnSortCache) ticketStateLocked(st *columnSortState, slug string) *t
 	entry.info, entry.loaded = info, true
 	t, err := st.store.Get(slug)
 	if err != nil {
-		entry.moves, entry.doingAt, entry.reviewRound = nil, time.Time{}, 0
+		entry.moves, entry.doingAt, entry.reviewRound, entry.waiting, entry.waitingAt = nil, time.Time{}, 0, false, time.Time{}
 		return entry
 	}
-	entry.moves, entry.doingAt, entry.reviewRound = parseTicketFile(t)
+	entry.moves, entry.doingAt, entry.reviewRound, entry.waiting, entry.waitingAt = parseTicketFile(t)
 	return entry
 }
 
 // parseTicketFile extracts the last move into each normalized column, the
-// latest entry into Doing, and the latest auto-review round note.
-func parseTicketFile(t board.Ticket) (map[string]time.Time, time.Time, int) {
+// latest entry into Doing, the latest auto-review round note, and whether an
+// unanswered user question is open.
+func parseTicketFile(t board.Ticket) (map[string]time.Time, time.Time, int, bool, time.Time) {
 	var moves map[string]time.Time
 	var doingAt time.Time
 	for _, ev := range t.History {
@@ -169,7 +173,12 @@ func parseTicketFile(t board.Ticket) (map[string]time.Time, time.Time, int) {
 			reviewRound, reviewAt = round, note.At
 		}
 	}
-	return moves, doingAt, reviewRound
+	waiting := t.Waiting()
+	var waitingAt time.Time
+	if waiting && t.NeedsUser != nil {
+		waitingAt = t.NeedsUser.Asked
+	}
+	return moves, doingAt, reviewRound, waiting, waitingAt
 }
 
 // lastMovesLocked returns slug's last move time into each normalized column
@@ -183,20 +192,28 @@ func (c *columnSortCache) lastMovesLocked(st *columnSortState, slug string) map[
 	return entry.moves
 }
 
-// ticketProgressLocked returns slug's cached doing-entry time and latest
-// auto-review round, reading its file only when its stat stamp changed. The
-// caller holds c.mu.
-func (c *columnSortCache) ticketProgressLocked(st *columnSortState, slug string) (time.Time, int) {
+// ticketProgressLocked returns slug's cached doing-entry time, latest
+// auto-review round and open-question state, reading its file only when its
+// stat stamp changed. The caller holds c.mu.
+func (c *columnSortCache) ticketProgressLocked(st *columnSortState, slug string) (time.Time, int, bool, time.Time) {
 	entry := c.ticketStateLocked(st, slug)
 	if entry == nil {
-		return time.Time{}, 0
+		return time.Time{}, 0, false, time.Time{}
 	}
-	return entry.doingAt, entry.reviewRound
+	return entry.doingAt, entry.reviewRound, entry.waiting, entry.waitingAt
 }
 
 func isDoingColumnName(name string) bool {
 	switch normalizeColumnName(name) {
 	case "doing", "in progress", "active":
+		return true
+	}
+	return false
+}
+
+func isReviewColumnName(name string) bool {
+	switch normalizeColumnName(name) {
+	case "review", "in review":
 		return true
 	}
 	return false

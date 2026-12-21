@@ -68,7 +68,15 @@ export function applyBoardEvent(
   switch (type) {
     case "ticket_updated": {
       const t = data as Ticket | null;
-      if (t) ticketStore.set(t.id, withPreservedProgress(t));
+      if (t) {
+        // A filesync-origin payload normally arrives decorated by the server;
+        // if a raw update lacks progress while we hold derived progress for
+        // this ticket, refetch board state rather than leaving Doing time /
+        // review round stale behind the preserved chip.
+        const hadProgress = Boolean(ticketStore.get(t.id)?.progress);
+        ticketStore.set(t.id, withPreservedProgress(t));
+        if (!t.progress && hadProgress) invalidateStructure();
+      }
       return;
     }
     case "ticket_created":

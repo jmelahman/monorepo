@@ -143,6 +143,7 @@ func NewMux(d Deps) http.Handler {
 	if d.Syncer != nil {
 		d.Syncer.SetSessionLifecycle(sessionLifecycle{h: h})
 		d.Syncer.SetFileChangeNotifier(h.invalidateInsights)
+		d.Syncer.SetTicketEventDecorator(h.decorateTicket)
 	}
 
 	mux.HandleFunc("GET /health", h.health)

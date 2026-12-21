@@ -12,10 +12,26 @@ export type TicketWorkerProgress = {
   limited_until?: number;
 };
 
+export type TicketWait = {
+  kind:
+    | "worker-running"
+    | "auto-review"
+    | "worker-fixing"
+    | "waiting-input"
+    | "waiting-permission"
+    | "landing-blocked"
+    | "waiting-director"
+    | "stale";
+  since?: number;
+  round?: number;
+  reason?: string;
+};
+
 export type TicketProgress = {
   doing_since?: number;
   review_round?: number;
   worker?: TicketWorkerProgress;
+  wait?: TicketWait;
 };
 
 export type Ticket = {

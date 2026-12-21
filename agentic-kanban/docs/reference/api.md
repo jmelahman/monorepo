@@ -91,7 +91,7 @@ Returns the board with all its columns, tickets, and sessions in one response. E
 
 ### Ticket progress fields
 
-Ticket responses (`/state` and single-ticket reads) may include a `progress` object derived at read time from the ticket file's history and notes and the ticket's active session. API-published `ticket_created`/`ticket_updated`/`ticket_moved` event payloads carry the same field; file-sync events built from raw database rows may omit it, so clients keep their previous progress until the next state fetch. It is never persisted, and is absent when neither Doing time, a review round, nor a live worker exists.
+Ticket responses (`/state` and single-ticket reads) may include a `progress` object derived at read time from the ticket file's history and notes and the ticket's active session. API-published `ticket_created`/`ticket_updated`/`ticket_moved` event payloads carry the same field, including file-sync events and a `ticket_updated` published when a file edit changes a ticket's notes or history. Clients still refetch board state if a progress-less `ticket_updated` arrives. It is never persisted, and is absent when a ticket has no Doing time, review round, live worker, or Doing/Review waiting state.
 
 | Field | Type | Notes |
 | ----- | ---- | ----- |
@@ -107,8 +107,13 @@ Ticket responses (`/state` and single-ticket reads) may include a `progress` obj
 | `worker.last_output_at` | integer | Unix seconds of the worker's most recent output. |
 | `worker.idle_seconds` | integer | Seconds since the last observed activity when no output timestamp is available. |
 | `worker.limited_until` | integer | Unix seconds when the harness's current usage limit resets; present only while the harness is capped. |
+| `wait` | object | What the ticket is waiting on while it sits in Doing or Review, derived from server state. |
+| `wait.kind` | string | One of `worker-running`, `auto-review`, `worker-fixing`, `waiting-input`, `waiting-permission`, `landing-blocked`, `waiting-director`, `stale`. |
+| `wait.since` | integer | Unix seconds when the current wait began, when known (open question, worker start). |
+| `wait.round` | integer | Live auto-review round when `wait.kind` is `auto-review`. |
+| `wait.reason` | string | Short refusal detail when `wait.kind` is `landing-blocked`, such as `needs director review` or `branch missing`. |
 
-These fields drive duration and worker-state chips in the web and native clients; timestamps are epoch seconds and clients format elapsed time locally.
+These fields drive the compact progress chip on web and native board cards and ticket headers. The chip shows one waiting phrase from `wait` (for example `worker running 12 min`, `auto-review round 2 running`, `worker fixing review findings`, `waiting for input`, `waiting for director review`, `landing blocked: needs director review`, or `no session — stale`) and puts Doing time, review round, worker state, harness/model, start and last-activity times, and rate-limit reset in its tooltip. Timestamps are epoch seconds and clients format elapsed and local clock times locally.
 
 ### `POST /api/boards`
 

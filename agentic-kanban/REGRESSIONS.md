@@ -363,9 +363,22 @@ is internal and kept out of the published `docs/` site.
 - Any API handler that publishes a loaded `db.Ticket` over SSE must decorate it
   first (`decorateTicket`/`decorateTicketsWithProgress`); otherwise web clients
   that store the event payload directly lose the progress chip until the next
-  state fetch. File-sync events are raw database rows, so the web client keeps
-  the last known progress (dropping `doing_since` on a column change) until its
-  structural refetch.
+  state fetch. File-sync events also go through the API decorator and a file
+  note/history edit publishes a decorated `ticket_updated`; the web client
+  keeps the last known progress for a progress-less payload and refetches
+  board state as a fallback.
+- Decoration takes a pre-snapshotted live-review map (round plus active and
+  awaiting-fix flags); it must not re-lock `reviewMu`, because auto-review
+  outcome/send-back publication runs while `activityMu` is held and can sit on
+  a locked path. Snapshot inside the existing `reviewMu` section
+  (`liveAutoReviewSnapshotsLocked`) or before decorating from non-locked
+  handlers (`publishTicketProgress`).
+- The `wait` phrase is derived too: Doing with no live working/reviewing
+  worker is `stale`, Review with no active work is `waiting-director` unless a
+  guarded harness needs a director review for the branch head. Keep the
+  landing-blocked check gated on `review_required_for` and read-only so `/state`
+  does not spawn git lookups on ordinary boards or mutate branches while
+  rendering chips.
 
 ### Hot session polls must not redo per-row work
 

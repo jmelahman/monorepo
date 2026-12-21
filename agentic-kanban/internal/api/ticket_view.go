@@ -37,6 +37,13 @@ func (h *handlers) sessionNotExited(sess *db.Session) bool {
 // decorateTicket fills ActiveSessionID when the ticket has a session that
 // hasn't exited.
 func (h *handlers) decorateTicket(ctx context.Context, t *db.Ticket) {
+	h.decorateTicketWithRounds(ctx, t, h.liveAutoReviewSnapshots())
+}
+
+// decorateTicketWithRounds decorates a ticket using a pre-snapshotted
+// live-rounds map, so auto-review paths can publish while holding activityMu
+// without re-entering reviewMu.
+func (h *handlers) decorateTicketWithRounds(ctx context.Context, t *db.Ticket, liveReviews map[int64]autoReviewSnapshot) {
 	if t == nil || h.store == nil {
 		return
 	}
@@ -47,7 +54,7 @@ func (h *handlers) decorateTicket(ctx context.Context, t *db.Ticket) {
 		id := sess.ID
 		t.ActiveSessionID = &id
 	}
-	h.decorateTicketProgress(ctx, t)
+	h.decorateTicketProgress(ctx, t, liveReviews)
 }
 
 func (h *handlers) decorateTickets(ctx context.Context, boardID int64, tickets []db.Ticket) {
@@ -70,7 +77,7 @@ func (h *handlers) decorateTickets(ctx context.Context, boardID int64, tickets [
 	if err != nil {
 		return
 	}
-	h.decorateTicketsWithProgress(ctx, b, cols, tickets, sessions, byTicket)
+	h.decorateTicketsWithProgress(ctx, b, cols, tickets, sessions, byTicket, h.liveAutoReviewSnapshots())
 }
 
 // decorateTicketsWithSessions fills ActiveSessionID for a batch of tickets

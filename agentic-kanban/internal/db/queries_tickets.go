@@ -65,6 +65,20 @@ func (s *Store) GetTicket(ctx context.Context, id int64) (*Ticket, error) {
 	return t, nil
 }
 
+// GetTicketBySlug returns the ticket with slug on boardID, archived or not.
+func (s *Store) GetTicketBySlug(ctx context.Context, boardID int64, slug string) (*Ticket, error) {
+	t := &Ticket{}
+	err := scanTicket(s.db.QueryRowContext(ctx,
+		`SELECT `+ticketCols+` FROM tickets WHERE board_id=? AND slug=?`, boardID, slug), t)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, ErrNotFound
+	}
+	if err != nil {
+		return nil, err
+	}
+	return t, nil
+}
+
 // FindOpenTicketByFingerprint returns the open (non-archived) ticket on
 // boardID whose fingerprint matches, or ErrNotFound if none exists. Used by
 // errreport for dedup: a recurring error updates the existing ticket rather

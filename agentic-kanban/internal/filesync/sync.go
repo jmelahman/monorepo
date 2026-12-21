@@ -165,13 +165,16 @@ func (s *Syncer) Sync(ctx context.Context, boardID int64) error {
 	// Whoever wrote the files, they may now differ from git; the commit
 	// finds out.
 	fb.dirty, fb.lastWr = true, time.Now()
-	s.report(fb)
+	s.report(ctx, fb)
 	return nil
 }
 
 // report publishes the history events and notes added to the files since the
-// last report, as activity for agents waiting on the board.
-func (s *Syncer) report(fb *fileBoard) {
+// last report, as activity for agents waiting on the board. A ticket whose
+// notes or history changed also emits a decorated ticket_updated so progress
+// derived from them (Doing time, auto-review round) refreshes in clients.
+// See REGRESSIONS.md: "Ticket progress is derived, not stored, and must ride every ticket response".
+func (s *Syncer) report(ctx context.Context, fb *fileBoard) {
 	ts, _, err := fb.store.List(true)
 	if err != nil {
 		return
@@ -184,7 +187,9 @@ func (s *Syncer) report(fb *fileBoard) {
 		if first {
 			continue
 		}
-		was := fb.seen[t.Slug]
+		was, known := fb.seen[t.Slug]
+		historyChanged := len(t.History) > was[0]
+		notesChanged := len(t.Notes) > was[1]
 		for _, ev := range t.History[min(was[0], len(t.History)):] {
 			e := activity.Entry{At: ev.At, Kind: ev.Kind, Slug: t.Slug, Actor: ev.Actor}
 			switch ev.Kind {
@@ -204,6 +209,11 @@ func (s *Syncer) report(fb *fileBoard) {
 			s.bus.Publish(fb.id, activity.EventType, activity.Entry{
 				At: n.At, Kind: activity.KindNoted, Slug: t.Slug, Actor: n.Author, Text: n.Text,
 			})
+		}
+		if known && (historyChanged || notesChanged) {
+			if ticket, err := s.db.GetTicketBySlug(ctx, fb.id, t.Slug); err == nil {
+				s.publishTicket(ctx, fb.id, "ticket_updated", ticket)
+			}
 		}
 	}
 	fb.seen = seen

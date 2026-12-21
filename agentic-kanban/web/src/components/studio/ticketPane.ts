@@ -301,6 +301,20 @@ export function formatDurationSecs(secs: number): string {
   return mins === 0 ? `${hours} h` : `${hours} h ${mins} m`;
 }
 
+// formatClockTime formats a Unix-seconds timestamp as local 24-hour HH:MM.
+export function formatClockTime(unixSecs: number): string {
+  const d = new Date(unixSecs * 1000);
+  return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
+}
+
+// formatClockDateTime formats a Unix-seconds timestamp as local
+// YYYY-MM-DD HH:MM for tooltips where the date matters.
+export function formatClockDateTime(unixSecs: number): string {
+  const d = new Date(unixSecs * 1000);
+  const date = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+  return `${date} ${formatClockTime(unixSecs)}`;
+}
+
 function jobTitle(job: Job): string {
   const base = (job.name ?? "").trim() || job.command.trim();
   const resource = (job.resource ?? "").trim();

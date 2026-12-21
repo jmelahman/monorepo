@@ -188,6 +188,41 @@ func (h *handlers) refuseUntriagedLand(ctx context.Context, t *db.Ticket, actor 
 	return nil
 }
 
+// landingBlockedReason returns a short reason a ticket in Review cannot be
+// landed yet from cheap server state, for the progress chip. need is the
+// board's director.review_required_for list. It runs a read-only git lookup
+// only when a guarded harness actually applies.
+func (h *handlers) landingBlockedReason(ctx context.Context, b *db.Board, slug string, sess *db.Session, need []string) string {
+	if len(need) == 0 || sess == nil {
+		return ""
+	}
+	harnessID := ""
+	if h.sessions != nil {
+		if id, running := h.sessions.AgentHarness(sess.ID); running && id != "" {
+			harnessID = id
+		}
+	}
+	if harnessID == "" {
+		repoPath := session.ResolvePaths(b, nil).RepoPath
+		harnessID = harness.ForSession(sess.Harness, repoPath).ID
+	}
+	if !slices.Contains(need, harnessID) {
+		return ""
+	}
+	head := sessionBranchHead(ctx, b, sess)
+	if head == "" {
+		return "branch missing"
+	}
+	if root := filesync.Root(b); root != "" {
+		if fs, err := board.Open(root); err == nil {
+			if ft, err := fs.Get(slug); err == nil && ft.HasReview(head) {
+				return ""
+			}
+		}
+	}
+	return "needs director review"
+}
+
 // checkReviewed returns a commit validator only for guarded harnesses.
 func (h *handlers) checkReviewed(ctx context.Context, b *db.Board, t *db.Ticket, slug string) func(string) error {
 	need := h.directorLimits(ctx, b.ID).ReviewRequiredFor

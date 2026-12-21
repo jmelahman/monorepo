@@ -98,7 +98,7 @@ func (s *Syncer) toDB(ctx context.Context, boardID int64, sl string, f state, fo
 		if err := s.db.DeleteTicket(ctx, t.ID); err != nil {
 			return err
 		}
-		s.bus.Publish(boardID, "ticket_deleted", &t)
+		s.publishTicket(ctx, boardID, "ticket_deleted", &t)
 		return nil
 	}
 	col, err := s.db.FindColumnByName(ctx, boardID, f.Column)
@@ -115,7 +115,7 @@ func (s *Syncer) toDB(ctx context.Context, boardID int64, sl string, f state, fo
 			_ = s.db.DeleteTicket(ctx, t.ID)
 			return fmt.Errorf("slug %s is taken in the database", sl)
 		}
-		s.bus.Publish(boardID, "ticket_created", &t)
+		s.publishTicket(ctx, boardID, "ticket_created", &t)
 		if f.Archived {
 			return s.archive(ctx, boardID, t.ID, true)
 		}
@@ -127,7 +127,7 @@ func (s *Syncer) toDB(ctx context.Context, boardID int64, sl string, f state, fo
 		if err := s.db.UpdateTicket(ctx, &t); err != nil {
 			return err
 		}
-		s.bus.Publish(boardID, "ticket_updated", &t)
+		s.publishTicket(ctx, boardID, "ticket_updated", &t)
 	}
 	if t.ColumnID != col.ID {
 		maxPos, err := s.db.MaxTicketPosition(ctx, col.ID)
@@ -138,7 +138,7 @@ func (s *Syncer) toDB(ctx context.Context, boardID int64, sl string, f state, fo
 			return err
 		}
 		if moved, err := s.db.GetTicket(ctx, t.ID); err == nil {
-			s.bus.Publish(boardID, "ticket_moved", moved)
+			s.publishTicket(ctx, boardID, "ticket_moved", moved)
 		}
 	}
 	if (t.ArchivedAt != nil) != f.Archived {
@@ -164,7 +164,7 @@ func (s *Syncer) archive(ctx context.Context, boardID, id int64, archived bool) 
 		s.cleanupArchivedSessionForTicket(ctx, id)
 	}
 	if t, err := s.db.GetTicket(ctx, id); err == nil {
-		s.bus.Publish(boardID, typ, t)
+		s.publishTicket(ctx, boardID, typ, t)
 	}
 	return nil
 }
@@ -293,7 +293,7 @@ func (s *Syncer) reorderDB(ctx context.Context, boardID int64, col string, want 
 	}
 	if tickets, err := s.db.ListTicketsInColumn(ctx, c.ID); err == nil {
 		for i := range tickets {
-			s.bus.Publish(boardID, "ticket_moved", &tickets[i])
+			s.publishTicket(ctx, boardID, "ticket_moved", &tickets[i])
 		}
 	}
 	return nil

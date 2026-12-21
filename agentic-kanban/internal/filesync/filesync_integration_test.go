@@ -18,21 +18,41 @@ import (
 	"github.com/jmelahman/kanban/internal/session"
 )
 
-// recorder is a real Publisher that keeps the event types it saw.
-type recorder struct {
-	mu    sync.Mutex
-	types []string
-	kick  func(int64)
+type recordedTicketEvent struct {
+	typ    string
+	ticket db.Ticket
 }
 
-func (r *recorder) Publish(boardID int64, typ string, _ any) {
+// recorder is a real Publisher that keeps the event types and ticket payloads it saw.
+type recorder struct {
+	mu      sync.Mutex
+	types   []string
+	tickets []recordedTicketEvent
+	kick    func(int64)
+}
+
+func (r *recorder) Publish(boardID int64, typ string, data any) {
+	var tk *db.Ticket
+	if t, ok := data.(*db.Ticket); ok && t != nil {
+		copied := *t
+		tk = &copied
+	}
 	r.mu.Lock()
 	r.types = append(r.types, typ)
+	if tk != nil {
+		r.tickets = append(r.tickets, recordedTicketEvent{typ: typ, ticket: *tk})
+	}
 	kick := r.kick
 	r.mu.Unlock()
 	if kick != nil {
 		kick(boardID)
 	}
+}
+
+func (r *recorder) ticketEvents() []recordedTicketEvent {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return slices.Clone(r.tickets)
 }
 
 type fixture struct {
@@ -1101,4 +1121,33 @@ func TestAdoptedCreationActorMatchesReporter(t *testing.T) {
 	if ft.Reporter != "director" || ft.History[0].Kind != board.EventCreated || ft.History[0].Actor != "director" {
 		t.Fatalf("file reporter=%q history[0]=%+v, want reporter and created actor director", ft.Reporter, ft.History[0])
 	}
+}
+
+func TestFileNoteEditsPublishDecoratedTicketProgress(t *testing.T) {
+	f := newFixture(t)
+	f.newTicket("Watched", "watched", "Doing")
+	s := f.startWithOptions(Options{})
+	// Install after start so the initial adopt/report has already run.
+	s.SetTicketEventDecorator(func(_ context.Context, tk *db.Ticket) {
+		tk.Progress = &db.TicketProgress{ReviewRound: 7}
+	})
+	fs := f.files()
+	f.eventually("watched ticket file", func() bool { _, err := fs.Get("watched"); return err == nil })
+	before := len(f.rec.ticketEvents())
+
+	if _, err := fs.AddNote("watched", board.Note{
+		At: time.Now().UTC(), Author: "auto-review", Text: "Auto-review (round 7): LGTM",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	f.eventually("decorated ticket_updated for the note edit", func() bool {
+		events := f.rec.ticketEvents()
+		for _, ev := range events[min(before, len(events)):] {
+			if ev.typ == "ticket_updated" && ev.ticket.Slug == "watched" &&
+				ev.ticket.Progress != nil && ev.ticket.Progress.ReviewRound == 7 {
+				return true
+			}
+		}
+		return false
+	})
 }

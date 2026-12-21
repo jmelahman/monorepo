@@ -132,6 +132,7 @@ func (h *handlers) sessionStartOrRestart(
 	}
 	h.publishSessionUpdated(r.Context(), sess.ID)
 	h.autoMoveToDoing(r.Context(), sess.TicketID, doingFromEarlier)
+	h.publishTicketProgress(r.Context(), sess.TicketID)
 	writeJSON(w, 200, sess)
 }
 
@@ -153,6 +154,9 @@ func (h *handlers) stopSession(w http.ResponseWriter, r *http.Request) {
 	h.publishSessionUpdated(r.Context(), id)
 	if before != nil && wasWorking(before.Status) {
 		h.autoMoveToReview(r.Context(), before)
+	}
+	if before != nil {
+		h.publishTicketProgress(r.Context(), before.TicketID)
 	}
 	w.WriteHeader(http.StatusNoContent)
 }
@@ -324,6 +328,7 @@ func (h *handlers) updateSessionStatus(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	h.publishSessionUpdated(r.Context(), sess.ID)
+	h.publishTicketProgress(r.Context(), sess.TicketID)
 	// sess is the row from before the update, so these fire on a
 	// transition: hooks re-report the same status freely and must not
 	// re-notify. Claude's Notification hook also reports awaiting_perm when

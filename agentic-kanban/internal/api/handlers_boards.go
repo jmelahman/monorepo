@@ -421,7 +421,7 @@ func (h *handlers) boardState(w http.ResponseWriter, r *http.Request) {
 	// rewrites their status/activity: sessionNotExited distinguishes stopped and
 	// errored sessions by raw status and must not see a review overlay there.
 	byTicket := h.decorateTicketsWithSessions(tickets, sessions)
-	h.decorateTicketsWithProgress(r.Context(), board, cols, tickets, sessions, byTicket)
+	h.decorateTicketsWithProgress(r.Context(), board, cols, tickets, sessions, byTicket, h.liveAutoReviewSnapshots())
 	if h.sessions != nil {
 		for i := range sessions {
 			sessions[i].Status = h.sessionViewStatus(&sessions[i])

@@ -174,7 +174,7 @@ func (h *handlers) applySessionActivityLocked(ctx context.Context, id int64, req
 		})
 	}
 	h.publishSessionUpdated(ctx, sess.ID)
-	if ticket != nil && (autoRun != nil || req.State == "working") {
+	if ticket != nil {
 		h.publishTicketProgress(ctx, ticket.ID)
 	}
 

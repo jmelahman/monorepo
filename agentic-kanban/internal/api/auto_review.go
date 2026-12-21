@@ -392,6 +392,7 @@ func (h *handlers) autoReviewSendBack(run *autoReviewRun, output string) {
 		st.awaitingFix = true
 		st.awaitingHead = run.head
 	}
+	liveRounds := h.liveAutoReviewSnapshotsLocked()
 	h.reviewMu.Unlock()
 	if run.cancel != nil {
 		run.cancel()
@@ -400,7 +401,7 @@ func (h *handlers) autoReviewSendBack(run *autoReviewRun, output string) {
 	// See REGRESSIONS.md: "Auto-review send-backs count as rounds"
 	h.addAutoReviewNote(ctx, run, autoReviewChangesOutcome(run, output).noteText)
 	h.publishSessionUpdated(ctx, run.sessionID)
-	h.publishTicketProgress(ctx, run.ticketID)
+	h.publishTicketProgressWithRounds(ctx, run.ticketID, liveRounds)
 }
 
 // autoReviewSendBackText is the message typed into the worker session for

@@ -79,6 +79,22 @@ type TicketProgress struct {
 	ReviewRound int `json:"review_round,omitempty"`
 	// Worker is the ticket's active worker session, if one is still live.
 	Worker *TicketWorkerProgress `json:"worker,omitempty"`
+	// Wait is what the ticket is waiting on while it sits in Doing or Review,
+	// computed from server state for the compact progress chip.
+	Wait *TicketWait `json:"wait,omitempty"`
+}
+
+// TicketWait is the one-phrase waiting state for a ticket in Doing or Review.
+// Kind is one of: worker-running, auto-review, worker-fixing, waiting-input,
+// waiting-permission, landing-blocked, waiting-director, stale.
+type TicketWait struct {
+	Kind string `json:"kind"`
+	// Since is when the current wait began (Unix seconds), when known.
+	Since int64 `json:"since,omitempty"`
+	// Round is the live auto-review round for Kind "auto-review".
+	Round int `json:"round,omitempty"`
+	// Reason is the short refusal detail for Kind "landing-blocked".
+	Reason string `json:"reason,omitempty"`
 }
 
 // TicketWorkerProgress is the live state of a ticket's active worker session.

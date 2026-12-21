@@ -63,10 +63,11 @@ type Syncer struct {
 	runCtx      context.Context
 
 	// callbacksMu guards the API callbacks, which can be set after New.
-	callbacksMu  sync.RWMutex
-	sessions     SessionLifecycle
-	onFileChange func()
-	onWatchReady func()
+	callbacksMu     sync.RWMutex
+	sessions        SessionLifecycle
+	onFileChange    func()
+	onWatchReady    func()
+	ticketDecorator func(context.Context, *db.Ticket)
 }
 
 type fileBoard struct {
@@ -126,6 +127,28 @@ func (s *Syncer) SetFileChangeNotifier(fn func()) {
 	s.callbacksMu.Lock()
 	defer s.callbacksMu.Unlock()
 	s.onFileChange = fn
+}
+
+// SetTicketEventDecorator installs the API's ticket decoration (active
+// session and derived progress) so filesync-origin ticket events carry the
+// same fields as API responses and SSE payloads.
+// See REGRESSIONS.md: "Ticket progress is derived, not stored, and must ride every ticket response".
+func (s *Syncer) SetTicketEventDecorator(fn func(context.Context, *db.Ticket)) {
+	s.callbacksMu.Lock()
+	defer s.callbacksMu.Unlock()
+	s.ticketDecorator = fn
+}
+
+func (s *Syncer) publishTicket(ctx context.Context, boardID int64, typ string, t *db.Ticket) {
+	if t != nil && typ != "ticket_deleted" && typ != "ticket_archived" {
+		s.callbacksMu.RLock()
+		decorate := s.ticketDecorator
+		s.callbacksMu.RUnlock()
+		if decorate != nil {
+			decorate(ctx, t)
+		}
+	}
+	s.bus.Publish(boardID, typ, t)
 }
 
 // Root is where a board's .board/ lives, or "" for a board kept only in the
@@ -350,7 +373,7 @@ func (s *Syncer) adopt(ctx context.Context, b *db.Board, root string) (*fileBoar
 	if fbBoard, err := fs.Board(); err == nil {
 		fb.known = &fbBoard
 	}
-	s.report(fb) // remember what's there, so only later activity is reported
+	s.report(ctx, fb) // remember what's there, so only later activity is reported
 	// Like the tickets, the columns start as the database's, so a column
 	// taken out of board.json while the server was down is removed.
 	dbCols, err := s.db.ListColumns(ctx, b.ID)

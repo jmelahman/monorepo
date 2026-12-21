@@ -1,6 +1,6 @@
 import type { Session, TicketProgress } from "@/api/client";
 import { useNowSecs } from "@/hooks/useNowSecs";
-import { formatDurationSecs } from "./studio/ticketPane";
+import { formatClockDateTime, formatClockTime, formatDurationSecs } from "./studio/ticketPane";
 import { HarnessIcon, harnessClass } from "./HarnessBadge";
 
 // Display text for session statuses whose enum value doesn't read well.
@@ -120,13 +120,66 @@ function progressWorkerState(worker: NonNullable<TicketProgress["worker"]>): {
     return { label: "exited", tone: "neutral" };
   }
   if (status === "idle") {
-    return { label: "idle", tone: "idle" };
+    const idle =
+      worker.idle_seconds && worker.idle_seconds > 0
+        ? ` ${formatDurationSecs(worker.idle_seconds)}`
+        : "";
+    return { label: `idle${idle}`, tone: "idle" };
   }
   return { label: activity || status || "worker", tone: "neutral" };
 }
 
+function ticketWaitPhrase(
+  wait: NonNullable<TicketProgress["wait"]>,
+  nowSecs: number,
+  worker?: TicketProgress["worker"] | null,
+): string {
+  switch (wait.kind) {
+    case "worker-running": {
+      const since = wait.since || worker?.started_at;
+      return since ? `worker running ${formatDurationSecs(nowSecs - since)}` : "worker running";
+    }
+    case "auto-review":
+      return wait.round ? `auto-review round ${wait.round} running` : "auto-review running";
+    case "worker-fixing":
+      return "worker fixing review findings";
+    case "waiting-input":
+      return "waiting for input";
+    case "waiting-permission":
+      return "waiting for permission";
+    case "landing-blocked":
+      return `landing blocked: ${wait.reason || "unknown"}`;
+    case "waiting-director":
+      return "waiting for director review";
+    case "stale":
+      return "no session — stale";
+    default:
+      return "";
+  }
+}
+
+function ticketWaitTone(wait: NonNullable<TicketProgress["wait"]>): TicketProgressChipInfo["tone"] {
+  switch (wait.kind) {
+    case "worker-running":
+    case "worker-fixing":
+      return "working";
+    case "auto-review":
+      return "reviewing";
+    case "waiting-input":
+    case "waiting-permission":
+    case "landing-blocked":
+      return "waiting";
+    case "stale":
+      return "idle";
+    default:
+      return "neutral";
+  }
+}
+
 // ticketProgressChip formats a ticket's compact progress chip from its
 // server-derived progress plus the live session (which SSE keeps current).
+// The chip text is the server's single waiting phrase; the tooltip keeps the
+// detailed Doing/review/worker context.
 export function ticketProgressChip(
   progress: TicketProgress | null | undefined,
   nowSecs: number,
@@ -159,29 +212,50 @@ export function ticketProgressChip(
     parts.push(`review r${progress.review_round}`);
     lines.push(`Auto-review: round ${progress.review_round}`);
   }
-  let tone: TicketProgressChipInfo["tone"] = "neutral";
+  let workerTone: TicketProgressChipInfo["tone"] = "neutral";
   if (worker) {
     const state = progressWorkerState(worker);
-    tone = state.tone;
+    workerTone = state.tone;
     parts.push(state.label);
     lines.push(`Worker: ${state.label}`);
     const harnessModel = [worker.harness?.trim(), worker.model?.trim()].filter(Boolean).join(" · ");
     if (harnessModel) lines.push(`Harness: ${harnessModel}`);
     if (worker.started_at) {
-      lines.push(`Started: ${formatDurationSecs(nowSecs - worker.started_at)} ago`);
+      lines.push(
+        `Started: ${formatClockDateTime(worker.started_at)} (${formatDurationSecs(nowSecs - worker.started_at)} ago)`,
+      );
     }
     if (worker.last_output_at) {
       lines.push(`Last activity: ${formatDurationSecs(nowSecs - worker.last_output_at)} ago`);
     } else if (worker.idle_seconds) {
       lines.push(`Idle: ${formatDurationSecs(worker.idle_seconds)}`);
     }
-    if (worker.limited_until && worker.limited_until > nowSecs) {
-      parts.push("limited");
-      lines.push(`Rate limited: resets in ${formatDurationSecs(worker.limited_until - nowSecs)}`);
+  }
+  if (worker?.limited_until && worker.limited_until > nowSecs) {
+    const limited = `limited until ${formatClockTime(worker.limited_until)}`;
+    parts.push(limited);
+    lines.push(
+      `Rate limited: resets at ${formatClockDateTime(worker.limited_until)} (${formatDurationSecs(worker.limited_until - nowSecs)})`,
+    );
+  }
+  const wait = progress?.wait;
+  if (wait) {
+    const phrase = ticketWaitPhrase(wait, nowSecs, worker);
+    if (phrase) {
+      lines.unshift(`Waiting: ${phrase}`);
+      return {
+        text: phrase,
+        tooltip: lines.join("\n"),
+        tone: ticketWaitTone(wait),
+      };
     }
   }
   if (parts.length === 0) return null;
-  return { text: parts.join(" · "), tooltip: lines.join("\n"), tone };
+  return {
+    text: parts.join(" · "),
+    tooltip: lines.join("\n"),
+    tone: workerTone,
+  };
 }
 
 export function TicketProgressChip({

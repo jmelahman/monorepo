@@ -116,6 +116,7 @@ func (h *handlers) finishAutoReviewLocked(run *autoReviewRun, out autoReviewOutc
 	st.awaitingHead = ""
 	st.settled = true
 	st.settledHead = run.head
+	liveRounds := h.liveAutoReviewSnapshotsLocked()
 	h.reviewMu.Unlock()
 	if run.cancel != nil {
 		run.cancel()
@@ -136,7 +137,7 @@ func (h *handlers) finishAutoReviewLocked(run *autoReviewRun, out autoReviewOutc
 		Summary:   out.feedSummary,
 	})
 	h.publishSessionUpdated(ctx, run.sessionID)
-	h.publishTicketProgress(ctx, run.ticketID)
+	h.publishTicketProgressWithRounds(ctx, run.ticketID, liveRounds)
 	boardID := run.boardID
 	h.hooks.Fire(&boardID, hooks.EventSessionFinished, map[string]string{
 		"session_id": strconv.FormatInt(run.sessionID, 10),

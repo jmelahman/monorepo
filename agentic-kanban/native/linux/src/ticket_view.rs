@@ -2,7 +2,8 @@
 //! tab say, kept apart from GTK so they can be unit tested.
 
 use crate::api::{
-    FileAttachment, FileNote, Job, PRDetail, Session, TaskRun, TicketProgress, TicketWorkerProgress,
+    FileAttachment, FileNote, Job, PRDetail, Session, TaskRun, TicketProgress, TicketWait,
+    TicketWorkerProgress,
 };
 
 /// Session statuses whose sandbox is up, so its agent and shell sockets can
@@ -85,10 +86,54 @@ fn worker_state(worker: &TicketWorkerProgress) -> (&str, &'static str) {
     ("worker", "neutral")
 }
 
-/// Compact progress chip for a ticket card or ticket header: time in Doing,
-/// auto-review round, and live worker state. `session` overlays live status,
-/// activity and harness from the board's session stream, matching the web
-/// client's `ticketProgressChip`.
+fn wait_phrase(wait: &TicketWait, worker: Option<&TicketWorkerProgress>, now: i64) -> String {
+    match wait.kind.trim() {
+        "worker-running" => {
+            let since = wait
+                .since
+                .filter(|&s| s > 0)
+                .or_else(|| worker.and_then(|w| w.started_at).filter(|&s| s > 0));
+            match since {
+                Some(since) => format!("worker running {}", format_duration_secs(now - since)),
+                None => "worker running".into(),
+            }
+        }
+        "auto-review" => match wait.round.filter(|&r| r > 0) {
+            Some(round) => format!("auto-review round {round} running"),
+            None => "auto-review running".into(),
+        },
+        "worker-fixing" => "worker fixing review findings".into(),
+        "waiting-input" => "waiting for input".into(),
+        "waiting-permission" => "waiting for permission".into(),
+        "landing-blocked" => {
+            let reason = wait.reason.trim();
+            if reason.is_empty() {
+                "landing blocked: unknown".into()
+            } else {
+                format!("landing blocked: {reason}")
+            }
+        }
+        "waiting-director" => "waiting for director review".into(),
+        "stale" => "no session \u{2014} stale".into(),
+        _ => String::new(),
+    }
+}
+
+fn wait_tone(kind: &str) -> &'static str {
+    match kind.trim() {
+        "worker-running" | "worker-fixing" => "working",
+        "auto-review" => "reviewing",
+        "waiting-input" | "waiting-permission" | "landing-blocked" => "waiting",
+        "stale" => "idle",
+        _ => "neutral",
+    }
+}
+
+/// Compact progress chip for a ticket card or ticket header: the server's
+/// single waiting phrase in Doing or Review, with Doing time, auto-review
+/// round, worker state and harness/model in the tooltip. `session` overlays
+/// live status, activity and harness from the board's session stream, matching
+/// the web client's `ticketProgressChip`.
 pub fn ticket_progress_chip(
     progress: Option<&TicketProgress>,
     session: Option<&Session>,
@@ -144,8 +189,14 @@ pub fn ticket_progress_chip(
     if let Some(w) = worker.as_ref() {
         let (state, state_tone) = worker_state(w);
         tone = state_tone;
-        parts.push(state.to_string());
-        lines.push(format!("Worker: {state}"));
+        let mut label = state.to_string();
+        if state == "idle" {
+            if let Some(idle) = w.idle_seconds.filter(|&s| s > 0) {
+                label = format!("idle {}", format_duration_secs(idle));
+            }
+        }
+        parts.push(label.clone());
+        lines.push(format!("Worker: {label}"));
         let harness_model = [w.harness.trim(), w.model.trim()]
             .into_iter()
             .filter(|s| !s.is_empty())
@@ -156,7 +207,8 @@ pub fn ticket_progress_chip(
         }
         if let Some(started) = w.started_at.filter(|&t| t > 0) {
             lines.push(format!(
-                "Started: {} ago",
+                "Started: {} ({} ago)",
+                format_clock_datetime(started),
                 format_duration_secs(now - started)
             ));
         }
@@ -169,11 +221,23 @@ pub fn ticket_progress_chip(
             lines.push(format!("Idle: {}", format_duration_secs(idle)));
         }
         if let Some(until) = w.limited_until.filter(|&t| t > now) {
-            parts.push("limited".to_string());
+            parts.push(format!("limited until {}", format_clock_time(until)));
             lines.push(format!(
-                "Rate limited: resets in {}",
+                "Rate limited: resets at {} ({})",
+                format_clock_datetime(until),
                 format_duration_secs(until - now)
             ));
+        }
+    }
+    if let Some(wait) = progress.and_then(|p| p.wait.as_ref()) {
+        let phrase = wait_phrase(wait, worker.as_ref(), now);
+        if !phrase.is_empty() {
+            lines.insert(0, format!("Waiting: {phrase}"));
+            return Some(ProgressChip {
+                text: phrase,
+                tooltip: lines.join("\n"),
+                tone: wait_tone(&wait.kind),
+            });
         }
     }
     if parts.is_empty() {
@@ -512,6 +576,24 @@ pub struct TaskRow {
     pub tone: TaskStateTone,
     sort_bucket: u8,
     sort_ts: i64,
+}
+
+fn format_local_clock(ts: i64, format: &str) -> String {
+    gtk4::glib::DateTime::from_unix_local(ts)
+        .ok()
+        .and_then(|t| t.format(format).ok())
+        .map(|s| s.to_string())
+        .unwrap_or_default()
+}
+
+/// Formats a Unix-seconds timestamp as local 24-hour `HH:MM`.
+fn format_clock_time(ts: i64) -> String {
+    format_local_clock(ts, "%H:%M")
+}
+
+/// Formats a Unix-seconds timestamp as local `YYYY-MM-DD HH:MM` for tooltips.
+fn format_clock_datetime(ts: i64) -> String {
+    format_local_clock(ts, "%Y-%m-%d %H:%M")
 }
 
 /// Formats a non-negative duration in seconds concisely (`38 s`, `4 min`, `1 h 12 m`).
@@ -1046,12 +1128,17 @@ Binary files a/bin.png and b/bin.png differ
     }
 
     #[test]
-    fn progress_chip_formats_doing_review_and_worker() {
-        use crate::api::{TicketProgress, TicketWorkerProgress};
+    fn progress_chip_formats_waiting_phrase_and_tooltip() {
+        use crate::api::{TicketProgress, TicketWait, TicketWorkerProgress};
 
         let progress = TicketProgress {
             doing_since: 1_000,
             review_round: 2,
+            wait: Some(TicketWait {
+                kind: "worker-running".into(),
+                since: Some(1_300),
+                ..Default::default()
+            }),
             worker: Some(TicketWorkerProgress {
                 session_id: 7,
                 status: "working".into(),
@@ -1065,15 +1152,24 @@ Binary files a/bin.png and b/bin.png differ
             }),
         };
         let chip = ticket_progress_chip(Some(&progress), None, 2_560).expect("progress chip");
-        assert_eq!(chip.text, "Doing 26 min · review r2 · working · limited");
+        assert_eq!(chip.text, "worker running 21 min");
         assert_eq!(chip.tone, "working");
+        assert!(chip.tooltip.contains("Waiting: worker running 21 min"));
         assert!(chip.tooltip.contains("In Doing for 26 min"));
         assert!(chip.tooltip.contains("Auto-review: round 2"));
         assert!(chip.tooltip.contains("Worker: working"));
         assert!(chip.tooltip.contains("Harness: codex · gpt-5.2-codex"));
-        assert!(chip.tooltip.contains("Started: 21 min ago"));
+        assert!(chip.tooltip.contains(&format!(
+            "Started: {} (21 min ago)",
+            format_clock_datetime(1_300)
+        )));
         assert!(chip.tooltip.contains("Last activity: 1 min ago"));
-        assert!(chip.tooltip.contains("Rate limited: resets in 24 min"));
+        assert!(chip.tooltip.contains(&format!(
+            "Rate limited: resets at {} (24 min)",
+            format_clock_datetime(4_000)
+        )));
+        assert_eq!(format_clock_time(4_000).len(), 5);
+        assert_eq!(format_clock_datetime(4_000).len(), 16);
     }
 
     #[test]
@@ -1095,6 +1191,7 @@ Binary files a/bin.png and b/bin.png differ
         let progress = TicketProgress {
             doing_since: 0,
             review_round: 1,
+            wait: None,
             worker: Some(TicketWorkerProgress {
                 session_id: 7,
                 status: "working".into(),
@@ -1115,7 +1212,10 @@ Binary files a/bin.png and b/bin.png differ
         assert_eq!(chip.text, "working");
         assert_eq!(chip.tone, "working");
         assert!(chip.tooltip.contains("Harness: agy · gemini"));
-        assert!(chip.tooltip.contains("Started: 16 min ago"));
+        assert!(chip.tooltip.contains(&format!(
+            "Started: {} (16 min ago)",
+            format_clock_datetime(1_000)
+        )));
     }
 
     #[test]
@@ -1135,10 +1235,93 @@ Binary files a/bin.png and b/bin.png differ
         assert_eq!(chip.text, "blocked");
         assert_eq!(chip.tone, "waiting");
         assert_eq!(chip.tooltip, "Worker: blocked");
+
+        let idle = TicketProgress {
+            worker: Some(TicketWorkerProgress {
+                session_id: 2,
+                status: "idle".into(),
+                idle_seconds: Some(300),
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        let chip = ticket_progress_chip(Some(&idle), None, 100).unwrap();
+        assert_eq!(chip.text, "idle 5 min");
+        assert_eq!(chip.tone, "idle");
+
         assert_eq!(ticket_progress_chip(None, None, 100), None);
         assert_eq!(
             ticket_progress_chip(Some(&TicketProgress::default()), None, 100),
             None
+        );
+    }
+
+    #[test]
+    fn progress_chip_formats_all_wait_kinds() {
+        use crate::api::{TicketProgress, TicketWait};
+
+        let cases: [(&str, &str, &str, &str); 7] = [
+            (
+                "auto-review",
+                "auto-review round 2 running",
+                "reviewing",
+                "",
+            ),
+            (
+                "worker-fixing",
+                "worker fixing review findings",
+                "working",
+                "",
+            ),
+            ("waiting-input", "waiting for input", "waiting", ""),
+            (
+                "waiting-permission",
+                "waiting for permission",
+                "waiting",
+                "",
+            ),
+            (
+                "landing-blocked",
+                "landing blocked: needs director review",
+                "waiting",
+                "needs director review",
+            ),
+            (
+                "waiting-director",
+                "waiting for director review",
+                "neutral",
+                "",
+            ),
+            ("stale", "no session \u{2014} stale", "idle", ""),
+        ];
+        for (kind, text, tone, reason) in cases {
+            let wait = TicketWait {
+                kind: kind.into(),
+                round: (kind == "auto-review").then_some(2),
+                reason: reason.into(),
+                ..Default::default()
+            };
+            let progress = TicketProgress {
+                wait: Some(wait),
+                ..Default::default()
+            };
+            let chip = ticket_progress_chip(Some(&progress), None, 2_000).unwrap();
+            assert_eq!(chip.text, text);
+            assert_eq!(chip.tone, tone);
+            assert_eq!(chip.tooltip, format!("Waiting: {text}"));
+        }
+        let no_since = TicketProgress {
+            wait: Some(TicketWait {
+                kind: "worker-running".into(),
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        assert_eq!(
+            ticket_progress_chip(Some(&no_since), None, 2_000)
+                .unwrap()
+                .text,
+            "worker running"
         );
     }
 }

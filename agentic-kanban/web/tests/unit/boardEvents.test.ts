@@ -28,7 +28,7 @@ describe("board SSE events", () => {
   });
 });
 
-test("ticket_updated without progress keeps the last derived progress", () => {
+test("ticket_updated without progress preserves it and refetches board state", () => {
   ticketStore.set(50, {
     id: 50,
     board_id: 1,
@@ -40,6 +40,7 @@ test("ticket_updated without progress keeps the last derived progress", () => {
     created_at: 0,
     progress: { doing_since: 1_000, review_round: 2 },
   });
+  let refetches = 0;
   try {
     applyBoardEvent(
       1,
@@ -54,10 +55,13 @@ test("ticket_updated without progress keeps the last derived progress", () => {
         position: 0,
         created_at: 0,
       },
-      () => {},
+      () => {
+        refetches++;
+      },
     );
     expect(ticketStore.get(50)?.title).toBe("New");
     expect(ticketStore.get(50)?.progress).toEqual({ doing_since: 1_000, review_round: 2 });
+    expect(refetches).toBe(1);
 
     applyBoardEvent(
       1,
@@ -72,9 +76,33 @@ test("ticket_updated without progress keeps the last derived progress", () => {
         position: 0,
         created_at: 0,
       },
-      () => {},
+      () => {
+        refetches++;
+      },
     );
     expect(ticketStore.get(50)?.progress).toEqual({ review_round: 2 });
+    expect(refetches).toBe(2);
+
+    applyBoardEvent(
+      1,
+      "ticket_updated",
+      {
+        id: 50,
+        board_id: 1,
+        column_id: 4,
+        title: "Fresh",
+        slug: "old",
+        body: "",
+        position: 0,
+        created_at: 0,
+        progress: { doing_since: 500, review_round: 3 },
+      },
+      () => {
+        refetches++;
+      },
+    );
+    expect(ticketStore.get(50)?.progress).toEqual({ doing_since: 500, review_round: 3 });
+    expect(refetches).toBe(2);
   } finally {
     ticketStore.delete(50);
   }
