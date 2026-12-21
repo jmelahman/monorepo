@@ -97,7 +97,9 @@ which runs `go test` and `golangci-lint` over only the packages the commit
 changes plus the packages that import them. A commit that touches `go.mod` or
 `go.sum`, vendored code, `internal/db` migrations, anything a `go:embed`
 pattern pulls in, or that deletes a Go package falls back to the whole module,
-and commits with no Go changes skip the Go hooks.
+and commits with no Go changes skip the Go hooks. Both hooks run with
+`require_serial: true` so prek passes the whole file list in one invocation
+instead of splitting large commits into parallel runs.
 
 Nothing is silently skipped: `prek run --all-files` still checks every file,
 which for the Go hooks means the whole module. Run it once before landing a

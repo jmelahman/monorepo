@@ -78,9 +78,10 @@ starts from zero and shutdown discards everything.
   `web/tests/e2e/README.md` before adding or modifying a spec.
 - Pre-commit hooks: the `go-test` and `golangci-lint-full` hooks check only
   what the commit affects — the changed Go packages plus the packages that
-  import them, via `scripts/go-check-affected.sh`, which falls back to the
-  whole module when `go.mod`, vendored code, migrations or embedded data
-  change. Before landing, run the full suite once with
+  import them, via `scripts/go-check-affected.sh` (with `require_serial: true`
+  so prek runs each hook once instead of batching in parallel), which falls
+  back to the whole module when `go.mod`, vendored code, migrations or
+  embedded data change. Before landing, run the full suite once with
   `prek run --all-files` (CI runs the same on pushes).
 - DB perf: `go test -tags=perfbench -run TestPerfReport -v ./internal/db/`
   times hot queries with vs. without `idx_*` indexes. Run it for

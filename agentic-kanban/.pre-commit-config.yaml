@@ -73,9 +73,13 @@ repos:
         # when go.mod, vendored code, migrations or embedded data change. It
         # also clears Git's repo-local vars (GIT_DIR, GIT_INDEX_FILE, ...),
         # so temp-repo tests cannot write into the checkout.
+        # Upstream go-test sets pass_filenames: false without require_serial;
+        # keep it serial so prek does not split large file lists into parallel
+        # test-suite runs.
         entry: scripts/go-check-affected.sh test
         args: []
         pass_filenames: true
+        require_serial: true
         types: [file]
         include_deleted: true
       - id: govulncheck
