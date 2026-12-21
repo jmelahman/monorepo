@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/usr/bin/env bash
 # Runs one of our Python scripts in the editor commandlet, passing every OC_* variable. Run it
 # inside vv (the repo's flake), which sets UE_ROOT.
 # Usage: scripts/ue_run.sh SCRIPT.py LOG

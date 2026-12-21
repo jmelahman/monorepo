@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/usr/bin/env bash
 # Opens the Unreal editor on the host's Wayland display. Run it inside vv (the repo's flake).
 cd /workspace/ue || exit 1
 # shellcheck disable=SC2024 # the log redirect is meant to run as the calling user

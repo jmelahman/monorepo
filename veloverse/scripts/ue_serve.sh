@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/usr/bin/env bash
 # Keeps the editor server (ue_serve.py) up: when the editor dies, the command it was running is
 # marked .crashed (its log tail in .crashed.txt) and a fresh editor starts on the light map, so a
 # crash costs a minute's restart instead of a stopped loop. It stops after quit.py, or after three

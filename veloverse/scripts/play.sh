@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/usr/bin/env bash
 # Rides the coast in the editor's -game mode, windowed on the host's Wayland display (as editor.sh).
 # Extra arguments pass through, e.g. -RideStart=1200 -RideWatts=220. OC_MAP picks the level, e.g.
 # OC_MAP=/Game/World/L_World for the ride round the whole world (make_world_level.py).

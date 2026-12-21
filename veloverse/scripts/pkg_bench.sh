@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/usr/bin/env bash
 # Benches the packaged game (out/package_snap): rides each route from points along it at a held
 # power, offscreen at 1920x1080 and uncapped, and keeps the CSV profiler's frame, game, render and
 # GPU times, the peak RAM and the load time: shared scratch/<ticket>/pkg_bench/<tag>/

@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/usr/bin/env bash
 # QA rides in the packaged game (out/package_snap): launches each route from a point every
 # OC_STEP km (default 2.5), rides at OC_WATTS (default 300) and takes HUD stills at OC_SHOTS seconds
 # (default "6,15"), offscreen at 1920x1080 on a fresh HOME. Keeps the stills as

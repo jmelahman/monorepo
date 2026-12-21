@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/usr/bin/env bash
 # Builds and runs the engine-free tests of the ride's C++ (physics) with the system compiler.
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)

@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/usr/bin/env bash
 # Keeps exactly one warm editor (oc_server.py) up. Started by oc.py, never by hand. One supervisor
 # at a time: it holds a lock on OC_DIR/supervisor.lock for as long as it runs.
 #

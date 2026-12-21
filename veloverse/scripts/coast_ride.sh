@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/usr/bin/env bash
 # Builds the coast sequence (make_coast_ride.py; OC_* settings pass through) and renders it
 # offscreen into OC_OUT. In stills mode it then keeps only the last frame of each held shot,
 # as still_NN.png.

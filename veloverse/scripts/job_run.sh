@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/usr/bin/env bash
 # Runs a kanban job's command, then waits for the editor the job started (oc.py's warm editor,
 # which outlives each oc.py call) to close, so the next job finds the slot free. vv runs every
 # command through this when KANBAN_JOB_ID is set. An editor the job didn't start is left alone.

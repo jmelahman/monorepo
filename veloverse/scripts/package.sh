@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/usr/bin/env bash
 # Builds, cooks and stages a standalone Linux build of the ride into out/package.
 # OC_PKG_PROJECT packages another copy of the project (package_snapshot.sh's frozen one, so a
 # build can cook while the editor keeps saving the live project); OC_PKG_OUT archives elsewhere.

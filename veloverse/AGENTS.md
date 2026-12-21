@@ -309,8 +309,12 @@ These came from the old laptop. Keep the ones that protect data; re-test the siz
   - Never push, amend or bypass hooks.
 - **Not yours:** leave `scripts/make_trial_world.py` and `scripts/trial_world.py` alone. Don't
   enable the Epic MCP plugin.
-- **Lint and tests:** `uvx -q ruff check`, `uvx -q ruff format` (line length 100), and
-  `uvx -q --with pytest pytest -q scripts/test_oc.py`.
+- **Lint and tests:** from `veloverse/`, with ruff and pytest from the flake's dev shell (`uvx`
+  binaries don't start on NixOS):
+  - `nix develop -c ruff check`
+  - `nix develop -c ruff format` (line length 100)
+  - `nix develop -c pytest -q scripts/test_oc.py`
+  - `tests/run.sh` (the C++ tests)
 - **Cloud:** none. The user dropped the Runpod pods and the R2 bucket (5 Dec); everything builds
   on this machine.
 - **Credentials:**

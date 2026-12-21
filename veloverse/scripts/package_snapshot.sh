@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/usr/bin/env bash
 # Packages a frozen copy of the project, so a release cooks while the editor keeps building and
 # saving the live one: copies Veloverse (less Saved and the DDC) to /workspace/ue/snap, packages
 # that with package.sh into out/package_snap, and tars it as out/veloverse-linux-<time>.tar.gz.

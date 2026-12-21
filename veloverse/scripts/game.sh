@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/usr/bin/env bash
 # Runs the packaged game that package.sh built, on the host or in the devcontainer.
 # The Unreal checkout is ~/.cache/opencycle on the host and /workspace/ue in the container;
 # OC_UE points somewhere else. Extra arguments pass through, e.g. -RideTrainer=sim -RideFtp=230.

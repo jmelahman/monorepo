@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/usr/bin/env bash
 # Compiles the editor's C++ (VeloverseEditor) under a hard time limit, and prints the errors and
 # the result. Run it inside vv. Usage: scripts/build_editor.sh [LIMIT_SECONDS] (default 900).
 # The log is /workspace/ue/build_editor.log. Exit 124 means it hit the limit and was stopped.
