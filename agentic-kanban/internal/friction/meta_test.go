@@ -8,8 +8,11 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
+	"unicode"
 
 	"github.com/jmelahman/kanban/internal/board"
 	"github.com/jmelahman/kanban/internal/db"
@@ -505,5 +508,139 @@ func TestReviewSessionRejectsUnusableVerdict(t *testing.T) {
 				t.Fatalf("stored verdict after refusal: %+v, %v", stored, err)
 			}
 		})
+	}
+}
+
+func TestMetaReviewCapCountsAttempts(t *testing.T) {
+	verdictFor := func(evidence string) string {
+		return fmt.Sprintf(`{"category":"environment","root_cause":"go test loops because the vendor directory is missing","evidence":[%q],"cause":"environment","suggested_fix":"Point GOFLAGS at module mode","confidence":0.87}`, evidence)
+	}
+
+	t.Run("invalid output consumes an attempt", func(t *testing.T) {
+		fx := newMetaFixture(t, &board.MetaReview{Enabled: true, MaxPerDay: 1})
+		sess := fx.addSession("loop", 12, "")
+		calls := 0
+		reviewer := &MetaReviewer{Store: fx.store, Runner: func(context.Context, ModelRequest) (string, error) {
+			calls++
+			return `not json`, nil
+		}}
+		if _, err := reviewer.ReviewSession(t.Context(), sess.ID, false); err == nil || errors.Is(err, ErrMetaReviewDailyCap) {
+			t.Fatalf("invalid output error = %v; want a parse error", err)
+		}
+		if _, err := reviewer.ReviewSession(t.Context(), sess.ID, false); !errors.Is(err, ErrMetaReviewDailyCap) {
+			t.Fatalf("second call error = %v; want ErrMetaReviewDailyCap", err)
+		}
+		if calls != 1 {
+			t.Fatalf("model calls = %d; want 1", calls)
+		}
+	})
+
+	t.Run("repeated session consumes an attempt", func(t *testing.T) {
+		fx := newMetaFixture(t, &board.MetaReview{Enabled: true, MaxPerDay: 1})
+		sess := fx.addSession("loop", 12, "")
+		dry, err := (&MetaReviewer{Store: fx.store}).ReviewSession(t.Context(), sess.ID, true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ref := dry.Condensed.Events[0].Ref
+		calls := 0
+		reviewer := &MetaReviewer{Store: fx.store, Runner: func(context.Context, ModelRequest) (string, error) {
+			calls++
+			return verdictFor(ref), nil
+		}}
+		if _, err := reviewer.ReviewSession(t.Context(), sess.ID, false); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := reviewer.ReviewSession(t.Context(), sess.ID, false); !errors.Is(err, ErrMetaReviewDailyCap) {
+			t.Fatalf("repeat error = %v; want ErrMetaReviewDailyCap", err)
+		}
+		if calls != 1 {
+			t.Fatalf("model calls = %d; want 1", calls)
+		}
+	})
+
+	t.Run("concurrent reviews respect the cap", func(t *testing.T) {
+		const maxPerDay = 2
+		const total = 8
+		fx := newMetaFixture(t, &board.MetaReview{Enabled: true, MaxPerDay: maxPerDay})
+		sessions := make([]*db.Session, total)
+		refs := make(map[int64]string, total)
+		for i := range total {
+			sessions[i] = fx.addSession(fmt.Sprintf("loop-%d", i), 12, "")
+			dry, err := (&MetaReviewer{Store: fx.store}).ReviewSession(t.Context(), sessions[i].ID, true)
+			if err != nil {
+				t.Fatal(err)
+			}
+			refs[sessions[i].ID] = dry.Condensed.Events[0].Ref
+		}
+		entered := make(chan struct{}, total)
+		release := make(chan struct{})
+		var calls atomic.Int32
+		reviewer := &MetaReviewer{Store: fx.store, Runner: func(_ context.Context, req ModelRequest) (string, error) {
+			calls.Add(1)
+			entered <- struct{}{}
+			<-release
+			return verdictFor(refs[req.SessionID]), nil
+		}}
+		start := make(chan struct{})
+		var wg sync.WaitGroup
+		errs := make([]error, total)
+		for i, sess := range sessions {
+			wg.Add(1)
+			go func(i int, id int64) {
+				defer wg.Done()
+				<-start
+				_, errs[i] = reviewer.ReviewSession(t.Context(), id, false)
+			}(i, sess.ID)
+		}
+		close(start)
+		for range maxPerDay {
+			select {
+			case <-entered:
+			case <-time.After(5 * time.Second):
+				close(release)
+				wg.Wait()
+				t.Fatalf("only %d model calls entered; want %d", calls.Load(), maxPerDay)
+			}
+		}
+		close(release)
+		wg.Wait()
+		var ok, capped int
+		for _, err := range errs {
+			switch {
+			case err == nil:
+				ok++
+			case errors.Is(err, ErrMetaReviewDailyCap):
+				capped++
+			default:
+				t.Fatalf("unexpected review error: %v", err)
+			}
+		}
+		if ok != maxPerDay || capped != total-maxPerDay || calls.Load() != maxPerDay {
+			t.Fatalf("ok=%d capped=%d calls=%d; want %d, %d, %d", ok, capped, calls.Load(), maxPerDay, total-maxPerDay, maxPerDay)
+		}
+	})
+}
+
+func TestParseMetaVerdictStripsModelControls(t *testing.T) {
+	refs := map[string]bool{"r:1": true}
+	output := "\x1b[33m{\x1b[0m\"category\":\"tests\",\"root_cause\":\"bad \u0007 \u001b[31mred\u001b[0m \u009b2Jend \u0000now\",\"evidence\":[\"\\u001b[31mr:1\\u001b[0m\"],\"cause\":\"agent\",\"suggested_fix\":\"fix\u0008 it\\nnow\",\"confidence\":0.5}"
+	// Unescape the deliberately escaped ANSI prefix in the evidence ref.
+	output = strings.ReplaceAll(output, `\u001b`, "\u001b")
+	v, err := ParseMetaVerdict(output, refs)
+	if err != nil {
+		t.Fatalf("ParseMetaVerdict: %v", err)
+	}
+	if v.RootCause != "bad red end now" || v.SuggestedFix != "fix it now" || len(v.Evidence) != 1 || v.Evidence[0] != "r:1" {
+		t.Fatalf("sanitized verdict = %+v", v)
+	}
+	for name, text := range map[string]string{
+		"root_cause": v.RootCause, "suggested_fix": v.SuggestedFix, "evidence": v.Evidence[0],
+	} {
+		for _, r := range text {
+			if unicode.IsControl(r) || (r >= 0x80 && r <= 0x9f) {
+				t.Fatalf("%s still contains control %U: %q", name, r, text)
+			}
+		}
 	}
 }

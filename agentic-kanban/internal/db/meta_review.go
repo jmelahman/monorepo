@@ -28,6 +28,25 @@ type MetaReview struct {
 	CreatedAt    time.Time `json:"created_at"`
 }
 
+// AddMetaReviewAttempts creates the session_meta_review_attempts ledger and
+// seeds it from already-stored verdicts, so upgrading preserves today's cap.
+func addMetaReviewAttempts(tx *sql.Tx) error {
+	if _, err := tx.Exec(`
+CREATE TABLE IF NOT EXISTS session_meta_review_attempts (
+  id INTEGER PRIMARY KEY,
+  board_id INTEGER NOT NULL,
+  session_id INTEGER NOT NULL DEFAULT 0,
+  attempted_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_session_meta_review_attempts_board_time
+  ON session_meta_review_attempts(board_id, attempted_at);
+INSERT INTO session_meta_review_attempts (board_id, session_id, attempted_at)
+  SELECT board_id, session_id, created_at FROM session_meta_reviews WHERE board_id IS NOT NULL;`); err != nil {
+		return fmt.Errorf("create session_meta_review_attempts: %w", err)
+	}
+	return nil
+}
+
 // AddMetaReviews creates the session_meta_reviews table.
 func addMetaReviews(tx *sql.Tx) error {
 	if _, err := tx.Exec(`
@@ -132,6 +151,54 @@ func (s *Store) ListMetaReviews(ctx context.Context, f MetaReviewFilter) ([]Meta
 		return nil, err
 	}
 	return scanMetaReviews(rows)
+}
+
+// ReserveMetaReviewAttempt atomically records one model-review attempt for
+// boardID at at, if fewer than maxPerDay attempts have been recorded since
+// dayStart. It returns false and the current count when the cap is reached.
+// Attempts are counted, not verdicts, so invalid output, repeated reviews and
+// concurrent requests all consume the budget before the model is called.
+func (s *Store) ReserveMetaReviewAttempt(ctx context.Context, boardID, sessionID int64, dayStart, at time.Time, maxPerDay int) (bool, int, error) {
+	if maxPerDay <= 0 {
+		return false, 0, nil
+	}
+	res, err := s.db.ExecContext(ctx, `
+INSERT INTO session_meta_review_attempts (board_id, session_id, attempted_at)
+SELECT ?, ?, ?
+WHERE (
+  SELECT COUNT(*) FROM session_meta_review_attempts
+  WHERE board_id = ? AND attempted_at >= ?
+) < ?`,
+		boardID, sessionID, at.UTC().UnixNano(), boardID, dayStart.UTC().UnixNano(), maxPerDay)
+	if err != nil {
+		return false, 0, err
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return false, 0, err
+	}
+	if n > 0 {
+		return true, 0, nil
+	}
+	today, err := s.CountMetaReviewAttemptsSince(ctx, boardID, dayStart)
+	if err != nil {
+		return false, 0, err
+	}
+	return false, today, nil
+}
+
+// CountMetaReviewAttemptsSince counts model-review attempts recorded for
+// boardID at or after since. boardID 0 counts every board.
+func (s *Store) CountMetaReviewAttemptsSince(ctx context.Context, boardID int64, since time.Time) (int, error) {
+	q := `SELECT COUNT(*) FROM session_meta_review_attempts WHERE attempted_at >= ?`
+	args := []any{since.UTC().UnixNano()}
+	if boardID != 0 {
+		q += ` AND board_id = ?`
+		args = append(args, boardID)
+	}
+	var n int
+	err := s.db.QueryRowContext(ctx, q, args...).Scan(&n)
+	return n, err
 }
 
 // CountMetaReviewsSince counts verdicts stored for boardID at or after since.

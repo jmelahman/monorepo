@@ -14,6 +14,7 @@ import (
 
 	"github.com/jmelahman/kanban/internal/board"
 	"github.com/jmelahman/kanban/internal/filesync"
+	"github.com/jmelahman/kanban/internal/modeltext"
 	"github.com/jmelahman/kanban/internal/session"
 	"github.com/jmelahman/kanban/internal/systemone"
 )
@@ -97,6 +98,7 @@ func FormatNotice(n WorkerNotice) string {
 // sanitizeInline collapses s onto a single printable line and trims it to at
 // most maxRunes runes.
 func sanitizeInline(s string, maxRunes int) string {
+	s = modeltext.Strip(s)
 	var b strings.Builder
 	b.Grow(len(s))
 	lastSpace := true

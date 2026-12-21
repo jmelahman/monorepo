@@ -3,15 +3,15 @@ package api
 import (
 	"slices"
 	"strings"
+
+	"github.com/jmelahman/kanban/internal/modeltext"
 )
 
 // cleanReviewerOutput removes terminal escapes and opencode's leading
 // "> <agent> · <model>" header line so the verdict and details are clean text
 // before parsing, notes, feeds, notices, or worker feedback.
 func cleanReviewerOutput(output string) string {
-	s := ansiSeq.ReplaceAllString(output, "")
-	s = strings.ReplaceAll(s, "\r\n", "\n")
-	s = strings.ReplaceAll(s, "\r", "\n")
+	s := modeltext.Strip(output)
 	lines := strings.Split(s, "\n")
 	start := 0
 	for start < len(lines) {

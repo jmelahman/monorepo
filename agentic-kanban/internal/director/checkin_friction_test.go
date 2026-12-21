@@ -6,6 +6,8 @@ import (
 	"testing"
 	"time"
 
+	"unicode"
+
 	"github.com/jmelahman/kanban/internal/db"
 	"github.com/jmelahman/kanban/internal/session"
 )
@@ -122,6 +124,22 @@ func TestSummarizeMetaReviews(t *testing.T) {
 	want := "4 meta-reviews: #9 spec/spec 0.70, #8 environment/environment 0.90 (duplicate of ticket:fix-vendor), #7 tests/agent 0.50 (duplicate of report:2), +1 more (kanban friction sessions)"
 	if got != want {
 		t.Fatalf("four verdicts =\n %q\nwant\n %q", got, want)
+	}
+}
+
+func TestSummarizeMetaReviewsStripsControls(t *testing.T) {
+	got := summarizeMetaReviews([]db.MetaReview{{
+		SessionID: 3, Category: "\x1b[31mtests\x1b[0m\x07", Cause: "agent\u009b2J",
+		Confidence: 0.85, DuplicateOf: "ticket:\x1b[31mfix\x1b[0m",
+	}}, 1)
+	if strings.ContainsFunc(got, func(r rune) bool { return unicode.IsControl(r) || (r >= 0x80 && r <= 0x9f) }) {
+		t.Fatalf("summary carried control characters: %q", got)
+	}
+	if strings.Contains(got, "[31m") || strings.Contains(got, "2J") {
+		t.Fatalf("summary carried escape payload: %q", got)
+	}
+	if want := "1 meta-review: #3 tests/agent 0.85 (duplicate of ticket:fix) (kanban friction sessions)"; got != want {
+		t.Fatalf("summary = %q, want %q", got, want)
 	}
 }
 

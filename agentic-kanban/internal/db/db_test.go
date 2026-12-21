@@ -25,6 +25,7 @@ var expectedTables = []string{
 	"push_subscriptions",
 	"push_vapid",
 	"session_friction",
+	"session_meta_review_attempts",
 	"session_meta_reviews",
 	"sessions",
 	"task_runs",

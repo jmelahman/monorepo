@@ -3,6 +3,8 @@ package db_test
 import (
 	"context"
 	"encoding/json"
+	"path/filepath"
+	"sync"
 	"testing"
 	"time"
 
@@ -131,5 +133,82 @@ func TestMetaReviewStore(t *testing.T) {
 	}
 	if gone, err := store.GetMetaReview(ctx, s2.ID); err != nil || gone != nil {
 		t.Fatalf("verdict survived session delete: %+v, %v", gone, err)
+	}
+}
+
+func TestReserveMetaReviewAttempt(t *testing.T) {
+	store, err := db.Open(":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	ctx := context.Background()
+	mkBoard := func(slug string) int64 {
+		t.Helper()
+		b := &db.Board{Name: slug, Slug: slug, BaseBranch: "main"}
+		if err := store.CreateBoard(ctx, b); err != nil {
+			t.Fatal(err)
+		}
+		return b.ID
+	}
+	boardA, boardB := mkBoard("a"), mkBoard("b")
+	day := time.Date(2026, 12, 21, 0, 0, 0, 0, time.UTC)
+	at := day.Add(12 * time.Hour)
+
+	for i := 1; i <= 2; i++ {
+		ok, count, err := store.ReserveMetaReviewAttempt(ctx, boardA, int64(i), day, at.Add(time.Duration(i)*time.Second), 2)
+		if err != nil || !ok || count != 0 {
+			t.Fatalf("reserve %d = %v, %d, %v", i, ok, count, err)
+		}
+	}
+	if ok, count, err := store.ReserveMetaReviewAttempt(ctx, boardA, 3, day, at, 2); err != nil || ok || count != 2 {
+		t.Fatalf("over cap = %v, %d, %v; want false, 2, nil", ok, count, err)
+	}
+	// Another board and the next UTC day have their own budgets.
+	if ok, _, err := store.ReserveMetaReviewAttempt(ctx, boardB, 1, day, at, 1); err != nil || !ok {
+		t.Fatalf("other board = %v, %v", ok, err)
+	}
+	next := day.Add(24 * time.Hour)
+	if ok, _, err := store.ReserveMetaReviewAttempt(ctx, boardA, 1, next, next.Add(time.Hour), 2); err != nil || !ok {
+		t.Fatalf("next day = %v, %v", ok, err)
+	}
+	if n, err := store.CountMetaReviewAttemptsSince(ctx, boardA, day); err != nil || n != 3 {
+		t.Fatalf("attempts today = %d, %v; want 3", n, err)
+	}
+
+	// Concurrent reservations over a pool of connections never exceed the cap.
+	disk, err := db.Open(filepath.Join(t.TempDir(), "meta.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = disk.Close() })
+	boardC := &db.Board{Name: "c", Slug: "c", BaseBranch: "main"}
+	if err := disk.CreateBoard(ctx, boardC); err != nil {
+		t.Fatal(err)
+	}
+	const racers = 24
+	var wg sync.WaitGroup
+	results := make(chan bool, racers)
+	for i := range racers {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			ok, _, err := disk.ReserveMetaReviewAttempt(ctx, boardC.ID, int64(i+1), day, at, 3)
+			if err != nil {
+				t.Errorf("reserve: %v", err)
+			}
+			results <- ok
+		}(i)
+	}
+	wg.Wait()
+	close(results)
+	reserved := 0
+	for ok := range results {
+		if ok {
+			reserved++
+		}
+	}
+	if reserved != 3 {
+		t.Fatalf("concurrent reservations = %d; want 3", reserved)
 	}
 }

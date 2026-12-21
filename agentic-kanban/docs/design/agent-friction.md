@@ -61,7 +61,9 @@ harness arguments, and must return one JSON verdict:
 `cause` is `agent`, `environment` or `spec`, `category` is a friction
 category, `confidence` is 0–1, and every `evidence` ref must appear in the
 condensed trace or its signals (for example `r:42` or `session:7`). Invalid or
-out-of-range answers are refused rather than stored.
+out-of-range answers are refused rather than stored. Terminal escape sequences
+and C0/C1 control characters are stripped from model output and every verdict
+field before storing or displaying it.
 
 Verdicts live in their own `session_meta_reviews` table keyed by session
 (removed with the session, replacing an earlier verdict on re-review) and
@@ -70,11 +72,14 @@ deterministic `dedupe_key` and checks for duplicates among open friction
 tickets (Done or the last column is closed), friction reports on the board and
 earlier verdicts; a match records `duplicate_of` (`ticket:<slug>`,
 `report:<id>` or `verdict:#<session>`). A per-board UTC daily cap
-(`max_per_day`, default 5) bounds spend. `kanban friction meta-review --session
-N [--dry-run]` inspects the condensed trace (dry-run never calls a model or
-requires opt-in) or runs a review directly; stored verdicts are shown in
-`kanban friction sessions` and summarized in the director's check-in so the
-director can file a ticket from the suggested fix.
+(`max_per_day`, default 5) bounds spend: each attempt is atomically reserved
+in a database ledger before the model is called, so invalid output, repeated
+reviews of one session and concurrent requests all consume the day's budget.
+`kanban friction meta-review --session N [--dry-run]` inspects the condensed
+trace (dry-run never calls a model or requires opt-in) or runs a review
+directly; stored verdicts are shown in `kanban friction sessions` and
+summarized in the director's check-in so the director can file a ticket from
+the suggested fix.
 
 Sampling a small random share of clean sessions is a possible calibration
 extension for false negatives; it is deliberately off: the implementation

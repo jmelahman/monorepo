@@ -18,6 +18,7 @@ import (
 	"github.com/jmelahman/kanban/internal/board"
 	"github.com/jmelahman/kanban/internal/db"
 	"github.com/jmelahman/kanban/internal/filesync"
+	"github.com/jmelahman/kanban/internal/modeltext"
 )
 
 //go:embed meta_rubric.md
@@ -132,15 +133,6 @@ func (m *MetaReviewer) ReviewSession(ctx context.Context, sessionID int64, dryRu
 	if !res.Flagged {
 		return out, ErrMetaReviewNotFlagged
 	}
-	now := m.now().UTC()
-	dayStart := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.UTC)
-	today, err := m.Store.CountMetaReviewsSince(ctx, in.b.ID, dayStart)
-	if err != nil {
-		return out, err
-	}
-	if today >= settings.MaxPerDay {
-		return out, fmt.Errorf("%w (%d/%d today)", ErrMetaReviewDailyCap, today, settings.MaxPerDay)
-	}
 	if m.Runner == nil {
 		return out, errors.New("no meta-review model runner configured")
 	}
@@ -153,12 +145,21 @@ func (m *MetaReviewer) ReviewSession(ctx context.Context, sessionID int64, dryRu
 	if workDir == "" {
 		workDir = in.b.RepoPath
 	}
+	now := m.now().UTC()
+	dayStart := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.UTC)
+	reserved, today, err := m.Store.ReserveMetaReviewAttempt(ctx, in.b.ID, in.sess.ID, dayStart, now, settings.MaxPerDay)
+	if err != nil {
+		return out, err
+	}
+	if !reserved {
+		return out, fmt.Errorf("%w (%d/%d today)", ErrMetaReviewDailyCap, today, settings.MaxPerDay)
+	}
 	output, err := m.Runner(ctx, ModelRequest{
 		BoardID: in.b.ID, SessionID: in.sess.ID, Harness: settings.Harness,
 		Model: settings.Model, WorkDir: workDir, Prompt: prompt,
 	})
 	if err != nil {
-		return out, fmt.Errorf("meta-review model: %w", err)
+		return out, fmt.Errorf("meta-review model: %s", modeltext.Inline(err.Error()))
 	}
 	verdict, err := ParseMetaVerdict(output, condensedRefs(&condensed))
 	if err != nil {
@@ -188,7 +189,7 @@ func (m *MetaReviewer) ReviewSession(ctx context.Context, sessionID int64, dryRu
 // ParseMetaVerdict extracts and validates the model's JSON verdict. refs, when
 // non-nil, is the set of evidence pointers allowed from the input trace.
 func ParseMetaVerdict(output string, refs map[string]bool) (MetaVerdict, error) {
-	trimmed := strings.TrimSpace(output)
+	trimmed := strings.TrimSpace(modeltext.Strip(output))
 	if i := strings.Index(trimmed, "{"); i >= 0 {
 		trimmed = trimmed[i:]
 	}
@@ -208,10 +209,10 @@ func ParseMetaVerdict(output string, refs map[string]bool) (MetaVerdict, error) 
 		return MetaVerdict{}, fmt.Errorf("meta-review verdict is not valid JSON: %w", err)
 	}
 	v := MetaVerdict{
-		Category:     strings.ToLower(strings.TrimSpace(raw.Category)),
-		RootCause:    strings.TrimSpace(firstNonEmpty(raw.RootCause, raw.RootCauseAlt)),
-		Cause:        normalizeCause(raw.Cause),
-		SuggestedFix: strings.TrimSpace(firstNonEmpty(raw.SuggestedFix, raw.Recommendation)),
+		Category:     strings.ToLower(modeltext.Inline(raw.Category)),
+		RootCause:    modeltext.Inline(firstNonEmpty(raw.RootCause, raw.RootCauseAlt)),
+		Cause:        normalizeCause(modeltext.Inline(raw.Cause)),
+		SuggestedFix: modeltext.Inline(firstNonEmpty(raw.SuggestedFix, raw.Recommendation)),
 	}
 	if raw.Confidence == nil || math.IsNaN(*raw.Confidence) || math.IsInf(*raw.Confidence, 0) ||
 		*raw.Confidence < 0 || *raw.Confidence > 1 {
@@ -244,7 +245,7 @@ func ParseMetaVerdict(output string, refs map[string]bool) (MetaVerdict, error) 
 	seen := map[string]bool{}
 	var clean []string
 	for _, ref := range evidence {
-		ref = strings.TrimSpace(ref)
+		ref = modeltext.Inline(ref)
 		if ref == "" || seen[ref] {
 			continue
 		}

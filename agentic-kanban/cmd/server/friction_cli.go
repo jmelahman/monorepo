@@ -15,6 +15,7 @@ import (
 
 	"github.com/jmelahman/kanban/internal/client"
 	"github.com/jmelahman/kanban/internal/db"
+	"github.com/jmelahman/kanban/internal/modeltext"
 )
 
 // frictionCmd is `kanban friction`: workers report what slowed them down,
@@ -302,13 +303,18 @@ calls a model. The board must opt in through director.meta_review in
 func formatMetaVerdict(w io.Writer, v *db.MetaReview) {
 	dup := ""
 	if v.DuplicateOf != "" {
-		dup = " (duplicate of " + v.DuplicateOf + ")"
+		dup = " (duplicate of " + modeltext.Inline(v.DuplicateOf) + ")"
 	}
-	fmt.Fprintf(w, "meta-review session %d: %s/%s confidence %.2f%s\n", v.SessionID, v.Category, v.Cause, v.Confidence, dup)
-	fmt.Fprintf(w, "root cause: %s\n", v.RootCause)
-	fmt.Fprintf(w, "suggested fix: %s\n", v.SuggestedFix)
+	fmt.Fprintf(w, "meta-review session %d: %s/%s confidence %.2f%s\n", v.SessionID,
+		modeltext.Inline(v.Category), modeltext.Inline(v.Cause), v.Confidence, dup)
+	fmt.Fprintf(w, "root cause: %s\n", modeltext.Inline(v.RootCause))
+	fmt.Fprintf(w, "suggested fix: %s\n", modeltext.Inline(v.SuggestedFix))
 	if len(v.Evidence) > 0 {
-		fmt.Fprintf(w, "evidence: %s\n", strings.Join(v.Evidence, ", "))
+		ev := make([]string, len(v.Evidence))
+		for i, ref := range v.Evidence {
+			ev[i] = modeltext.Inline(ref)
+		}
+		fmt.Fprintf(w, "evidence: %s\n", strings.Join(ev, ", "))
 	}
 }
 
@@ -318,9 +324,9 @@ func formatSessionFriction(w io.Writer, rows []db.SessionFriction) {
 	for _, r := range rows {
 		meta := "-"
 		if m := r.MetaReview; m != nil {
-			meta = fmt.Sprintf("%s/%s %.2f", m.Category, m.Cause, m.Confidence)
+			meta = fmt.Sprintf("%s/%s %.2f", modeltext.Inline(m.Category), modeltext.Inline(m.Cause), m.Confidence)
 			if m.DuplicateOf != "" {
-				meta += " (dup " + m.DuplicateOf + ")"
+				meta += " (dup " + modeltext.Inline(m.DuplicateOf) + ")"
 			}
 		}
 		fmt.Fprintf(tw, "%d\t%d\t%t\t%s\t%s\t%d\t%s\n", r.SessionID, r.Score, r.Flagged, r.Harness, r.TicketSlug, len(r.Sources), meta)

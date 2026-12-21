@@ -13,6 +13,8 @@ import (
 	"testing"
 	"time"
 
+	"unicode"
+
 	"github.com/jmelahman/kanban/internal/board"
 	"github.com/jmelahman/kanban/internal/db"
 	"github.com/jmelahman/kanban/internal/friction"
@@ -270,7 +272,7 @@ func TestMetaReviewCLI(t *testing.T) {
 		mu.Lock()
 		defer mu.Unlock()
 		calls++
-		return fmt.Sprintf(`{"category":"environment","root_cause":"go test loops because the vendor directory is missing","evidence":[%q],"cause":"environment","suggested_fix":"Point GOFLAGS at module mode","confidence":0.87}`, evidenceRef), nil
+		return fmt.Sprintf("{\"category\":\"environment\",\"root_cause\":\"\\u001b[31mgo test loops because the vendor directory is missing\\u001b[0m\\u0007\",\"evidence\":[%q],\"cause\":\"environment\",\"suggested_fix\":\"Point GOFLAGS at module mode\\u009b2J\",\"confidence\":0.87}", evidenceRef), nil
 	}
 	env := kanbantest.NewWithOptions(t, kanbantest.Options{MetaReviewRunner: runner})
 	codexHome := t.TempDir()
@@ -362,6 +364,11 @@ func TestMetaReviewCLI(t *testing.T) {
 			t.Errorf("meta-review output missing %q:\n%s", want, out)
 		}
 	}
+	for line := range strings.SplitSeq(out, "\n") {
+		if strings.ContainsFunc(line, func(r rune) bool { return unicode.IsControl(r) || (r >= 0x80 && r <= 0x9f) }) {
+			t.Fatalf("meta-review output carried control characters: %q", out)
+		}
+	}
 	mu.Lock()
 	if calls != 1 {
 		mu.Unlock()
@@ -407,7 +414,9 @@ func TestMetaReviewCLI(t *testing.T) {
 		t.Fatalf("sessions --json: %v\n%s", err, out)
 	}
 	if len(rows) != 1 || rows[0].SessionID != sess.ID || rows[0].MetaReview == nil ||
-		rows[0].MetaReview.Category != "environment" || rows[0].MetaReview.Evidence[0] != evidenceRef {
+		rows[0].MetaReview.Category != "environment" || rows[0].MetaReview.Evidence[0] != evidenceRef ||
+		rows[0].MetaReview.RootCause != "go test loops because the vendor directory is missing" ||
+		rows[0].MetaReview.SuggestedFix != "Point GOFLAGS at module mode" {
 		t.Fatalf("sessions --json = %+v", rows)
 	}
 }

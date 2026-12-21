@@ -219,7 +219,7 @@ func TestCleanReviewerOutputOpencodeSample(t *testing.T) {
 }
 
 func TestCleanReviewerOutputStripsANSIAndHeaderFromFindings(t *testing.T) {
-	sample := "\x1b[1;32m> build · deepseek-v4.1-flash\x1b[0m\n\x1b[0m\nCHANGES NEEDED\n\x1b[31m- fix foo.go\x1b[0m\n"
+	sample := "\x1b[1;32m> build · deepseek-v4.1-flash\x1b[0m\x07\n\x1b[0m\nCHANGES NEEDED\u009b2J\n\x1b[31m- fix foo.go\x1b[0m\u0085\n"
 	got := cleanReviewerOutput(sample)
 	want := "CHANGES NEEDED\n- fix foo.go"
 	if got != want {
