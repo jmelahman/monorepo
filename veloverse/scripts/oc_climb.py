@@ -852,6 +852,15 @@ PLANT_SLUG_LOOK = {
     "lady_fern": {"TranslucencyTint": (0.04, 0.06, 0.02), "Specular": 0.06},
     "common_fern": {"TranslucencyTint": (0.04, 0.06, 0.02), "Specular": 0.06},
     "bracken_fern": {"TranslucencyTint": (0.04, 0.06, 0.02), "Specular": 0.06},
+    # Leather fern's scan is 5-10x brighter than the other ferns (linear mean 0.09, 0.11, 0.004);
+    # untinted in Litter/Undergrowth pockets it blew out to white in sun flecks (fix 9 review).
+    # Dark olive tint plus the other ferns' low translucency/specular and a rough floor.
+    "leather_fern": {
+        "Tint": (0.32, 0.36, 0.28),
+        "TranslucencyTint": (0.04, 0.06, 0.02),
+        "Specular": 0.06,
+        "Rough floor": 0.72,
+    },
 }
 PROP_LOOK = {
     "tundra_boulder": {"Tint": (0.3, 0.29, 0.26), "Moss amount": 1.0},
@@ -1367,28 +1376,29 @@ BIOME = _biome()
 # Under the crowns the cover is ferns, bracken and low litter plants, with no blades at all.
 if "Litter" in SURFACES and "Forest floor" in GRASS:
     GRASS["Litter"] = (
-        ("forest", "english_ivy", 2.0, 3000, 4500),
-        ("forest", "wood_sorrel", 3.0, 2000, 3500),
-        ("forest", "lingonberry", 2.0, 9500, 14500),
-        ("shared", "lesser_periwinkle", 1.5, 2500, 4000),
-        ("shared", "blackberry", 0.25, 11000, 16500),
-        ("forest", "nordic_forest_ledge_moss_small_02", 0.12, 6000, 8000),
-        ("forest", "bolete_mushrooms", 0.5, 1500, 2500),
-        ("forest", "puffball_mushrooms", 0.5, 1500, 2500),
-        ("forest", "small_pine_cones", 1.2, 1500, 2500),
+        ("forest", "english_ivy", 4.0, 3000, 4500),
+        ("forest", "wood_sorrel", 5.0, 2000, 3500),
+        ("forest", "lingonberry", 4.0, 9500, 14500),
+        ("shared", "lesser_periwinkle", 3.0, 2500, 4000),
+        ("shared", "blackberry", 0.4, 11000, 16500),
+        ("forest", "nordic_forest_ledge_moss_small_02", 0.2, 6000, 8000),
+        ("forest", "bolete_mushrooms", 0.8, 1500, 2500),
+        ("forest", "puffball_mushrooms", 0.8, 1500, 2500),
+        ("forest", "small_pine_cones", 2.0, 1500, 2500),
         # Ferns carry the shaded floor: the same scans as Forest floor, denser because no blades
-        # surround them, plus leather fern (never on the open floor).
-        ("shared", "fern", 2.0, 11000, 16500),
-        ("shared", "lady_fern", 1.6, 11000, 16500),
-        ("shared", "common_fern", 1.5, 11000, 16500),
-        ("shared", "leather_fern", 1.0, 11000, 16500),
-        ("shared", "bracken_fern", 1.0, 4000, 6000),
-        ("mountain", "alpine_bearberry", 1.5, 9500, 14500),
-        ("desert", "dead_shrubs", 0.2, 11000, 16500),
+        # surround them, plus leather fern (never on the open floor). Fix 9 review: 2/1.6/1.5/1
+        # fern rows left the widened Litter ground reading as bare dark soil, so ~4x the ferns.
+        ("shared", "fern", 8.0, 11000, 16500),
+        ("shared", "lady_fern", 7.0, 11000, 16500),
+        ("shared", "common_fern", 5.0, 11000, 16500),
+        ("shared", "leather_fern", 3.0, 11000, 16500),
+        ("shared", "bracken_fern", 4.0, 4000, 6000),
+        ("mountain", "alpine_bearberry", 2.5, 9500, 14500),
+        ("desert", "dead_shrubs", 0.3, 11000, 16500),
         # Leaf mould and the floor's debris, so the ground between the ferns is never bare.
-        ("forest", "dead_leaves", 2.6, 2000, 3500),
-        ("forest", "wooden_sticks_and_twigs", 0.8, 2000, 3500),
-        ("forest", "scatter_mushroom_set", 0.25, 1500, 2500),
+        ("forest", "dead_leaves", 9.0, 2000, 3500),
+        ("forest", "wooden_sticks_and_twigs", 3.0, 2000, 3500),
+        ("forest", "scatter_mushroom_set", 0.5, 1500, 2500),
         ("mountain", "tundra_boulder", 0.04, 12000, 15000),
         ("forest", "nordic_forest_ground_patch_root", 0.2, 9000, 12000),
         ("forest", "mossy_rocks", 0.15, 9000, 12000),
@@ -2238,6 +2248,37 @@ LIGHT_LOOK = {
     "exposure": 0.6,
     "fog_start": 0,
     "volumetric": 1,
+}
+
+# The accepted daylight rig for art review: the user's choice of the Astra trial from ticket
+# #982 (middle rig's locked EV -2.2, exposure 0, sun 3.0, clouds 0.45, temp 5000, sky_warm
+# 0.25, sky_lum 0.5 and FOG_LOOK, plus sky 2.8 and Local Exposure shadow contrast 0.82), with the
+# level's saved sun rotation (-16/44) and the atmosphere values the accepted reference stills
+# carried. production_light bakes it into every fresh level, so `build-level`'s fresh_level can't
+# reset the sun to the OpenWorld template (-40.1/61.5) and lose the frozen light (fix 9 review).
+# LIGHT_LOOK's own defaults stay as they are here until #982 lands.
+ACCEPTED_LIGHT = {
+    **LIGHT_LOOK,
+    "ev": -2.2,
+    "temp": 5000,
+    "sun": 3.0,
+    "sky": 2.8,
+    "sky_warm": 0.25,
+    "sky_lum": 0.5,
+    "clouds": 0.45,
+    "exposure": 0.0,
+    "fog_start": 0,
+    "volumetric": 1,
+    "shadow_contrast": 0.82,
+    "sun_pitch": -16.0,
+    "sun_yaw": 44.0,
+    "fog_inscatter": 0.6,
+    "cloud_bottom": 5.0,
+    "cloud_density": 0.03,
+    "cloud_wind": 0.0,
+    "shafts": 1.0,
+    "aerial": 1.0,
+    "contact": 0.05,
 }
 
 # The game's midday fog (RidePawn Weather 1: density 0.008 above 18 deg sun, falloff 0.02,

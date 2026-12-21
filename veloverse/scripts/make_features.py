@@ -7006,7 +7006,7 @@ FERN_EDGE = tuple(f"{MS}/shared/bracken_fern/SM_bracken_fern_{v}" for v in ("Var
 UNDERGROWTH_REACH = 55.0  # m from the road
 UNDERGROWTH_OVERLAP = 10.0  # m: stems within this count as overlapping crowns
 UNDERGROWTH_WOOD = 3  # stems within UNDERGROWTH_OVERLAP (including the pocket's own stem)
-UNDERGROWTH_SHARE = 0.34  # of overlapping stems near the road that get a pocket
+UNDERGROWTH_SHARE = 0.62  # of overlapping stems near the road that get a pocket
 UNDERGROWTH_CLEAR = 5.8  # m from the road centre: fronds reach ~0.8 m, keeping the lane clear
 UNDERGROWTH_LITTER = 135  # of 255: place only where paint_litter turned the floor to litter
 
@@ -7074,7 +7074,7 @@ def undergrowth(out, g, road, rng, taken):
             else FERN_SHADE[int(rng.integers(len(FERN_SHADE)))]
         )
         secondary = FERN_SHADE[int(rng.integers(len(FERN_SHADE)))]
-        k = int(rng.integers(3, 7))
+        k = int(rng.integers(5, 10))
         ox = cx + rng.normal(0.0, 1.3, k)
         oy = cy + rng.normal(0.0, 1.3, k)
         rd = road.dist(ox, oy)
