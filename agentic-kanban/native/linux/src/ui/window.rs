@@ -176,14 +176,14 @@ impl StudioWindow {
             .margin_bottom(8)
             .margin_start(8)
             .margin_end(8)
-            .width_request(360)
+            .width_request(440)
             .build();
         let queue_scroll = gtk4::ScrolledWindow::builder()
             .hscrollbar_policy(gtk4::PolicyType::Never)
             .vscrollbar_policy(gtk4::PolicyType::Automatic)
             .propagate_natural_height(true)
             .max_content_height(520)
-            .min_content_width(360)
+            .min_content_width(440)
             .child(&queue_popover_box)
             .build();
         let queue_popover = gtk4::Popover::builder()

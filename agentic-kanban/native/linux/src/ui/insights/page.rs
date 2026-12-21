@@ -276,7 +276,7 @@ fn legend(entries: &[(String, String)]) -> gtk4::FlowBox {
     let flow = gtk4::FlowBox::builder()
         .selection_mode(gtk4::SelectionMode::None)
         .max_children_per_line(4)
-        .column_spacing(14)
+        .column_spacing(10)
         .row_spacing(2)
         .css_classes(["insights-legend"])
         .build();
@@ -539,7 +539,7 @@ fn quality_cell_text(row: &HarnessQualityRow, key: QualitySortKey) -> String {
         QualitySortKey::TimeToLand => row.time_to_land_text.clone(),
         QualitySortKey::Active => row.active_text.clone(),
         QualitySortKey::Size => row.size_text.clone(),
-        QualitySortKey::SizeChurn => row.churn_by_size_text.clone(),
+        QualitySortKey::SizeChurn => row.churn_by_size_text.replace(" · ", "\n"),
         QualitySortKey::Tokens => row.tokens_text.clone(),
         QualitySortKey::Defects => row
             .post_land_defects
@@ -572,7 +572,7 @@ fn render_quality_grid(
     sort_harness_quality_rows(&mut ordered, state.key, state.desc);
     let grid = gtk4::Grid::builder()
         .hexpand(true)
-        .column_spacing(14)
+        .column_spacing(10)
         .row_spacing(3)
         .css_classes(["insights-quality-grid"])
         .build();
@@ -586,7 +586,14 @@ fn render_quality_grid(
         } else {
             ""
         };
-        let text = format!("{}{arrow}", key.label());
+        let label_text = match key {
+            QualitySortKey::Abandoned => "Abandoned /\nReopened".to_string(),
+            QualitySortKey::TimeToLand => "Time to\nland".to_string(),
+            QualitySortKey::Tokens => "Tokens /\nlanded".to_string(),
+            QualitySortKey::Defects => "Post-land\ndefects".to_string(),
+            _ => key.label().to_string(),
+        };
+        let text = format!("{label_text}{arrow}");
         let button = gtk4::Button::builder()
             .css_classes(["flat", "insights-quality-head"])
             .tooltip_text(key.title())
@@ -622,6 +629,7 @@ fn render_quality_grid(
             };
             let text = quality_cell_text(row, *key);
             let cell = label(&text, &["mono", class]);
+            cell.set_valign(gtk4::Align::Start);
             if *key == QualitySortKey::Label {
                 let tip = if row.small_sample {
                     format!("{} landed tickets — small sample (under 5)", row.landed)
@@ -697,7 +705,7 @@ fn version_control_card(resp: &InsightsResponse) -> Option<gtk4::Box> {
     );
     let grid = gtk4::Grid::builder()
         .hexpand(true)
-        .column_spacing(14)
+        .column_spacing(10)
         .row_spacing(3)
         .css_classes(["insights-quality-grid"])
         .build();

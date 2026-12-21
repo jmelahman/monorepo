@@ -240,26 +240,37 @@ impl StudioWindow {
                 entry.append(&row);
                 for window in h.window_rows() {
                     let detail = gtk4::Box::builder()
-                        .orientation(gtk4::Orientation::Horizontal)
-                        .spacing(8)
+                        .orientation(gtk4::Orientation::Vertical)
+                        .spacing(0)
                         .margin_start(8)
                         .css_classes(["usage-dim"])
+                        .build();
+                    let top = gtk4::Box::builder()
+                        .orientation(gtk4::Orientation::Horizontal)
+                        .spacing(8)
                         .build();
                     let window_label = gtk4::Label::builder()
                         .label(&window.label)
                         .halign(gtk4::Align::Start)
-                        .valign(gtk4::Align::Start)
                         .build();
-                    let window_text = gtk4::Label::builder()
-                        .label(&window.text)
+                    let (pct, rest) = window.text.split_once(" · ").unwrap_or((&window.text, ""));
+                    let window_pct = gtk4::Label::builder()
+                        .label(pct)
                         .halign(gtk4::Align::End)
                         .hexpand(true)
-                        .wrap(true)
-                        .justify(gtk4::Justification::Right)
                         .xalign(1.0)
                         .build();
-                    detail.append(&window_label);
-                    detail.append(&window_text);
+                    top.append(&window_label);
+                    top.append(&window_pct);
+                    detail.append(&top);
+                    if !rest.is_empty() {
+                        let window_meta = gtk4::Label::builder()
+                            .label(rest)
+                            .halign(gtk4::Align::End)
+                            .xalign(1.0)
+                            .build();
+                        detail.append(&window_meta);
+                    }
                     entry.append(&detail);
                 }
                 entry.set_tooltip_text(Some(&h.tooltip()));

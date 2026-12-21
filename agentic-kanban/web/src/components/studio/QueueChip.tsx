@@ -114,7 +114,7 @@ export function QueueChip({
         <dialog
           open
           aria-label="Agent status and usage"
-          className="absolute left-auto right-0 top-full z-(--z-popover) m-0 mt-1 max-h-[75vh] w-[360px] max-w-[calc(100vw-2rem)] overflow-y-auto border border-border-strong bg-bg p-3 font-mono text-[12px] text-fg shadow-lg"
+          className="absolute left-auto right-0 top-full z-(--z-popover) m-0 mt-1 max-h-[75vh] w-[440px] max-w-[calc(100vw-2rem)] overflow-y-auto border border-border-strong bg-bg p-3 font-mono text-[12px] text-fg shadow-lg"
         >
           <section aria-label="Queue">
             <div className="flex items-center justify-between gap-2">
@@ -175,9 +175,12 @@ export function QueueChip({
                       {windows.length > 0 && (
                         <ul className="flex flex-col gap-0.5 pl-2 text-[11px] text-fg-muted">
                           {windows.map((w) => (
-                            <li key={w.label} className="flex items-baseline justify-between gap-3">
-                              <span className="shrink-0">{w.label}</span>
-                              <span className="text-right">{w.text}</span>
+                            <li
+                              key={w.label}
+                              className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5"
+                            >
+                              <span className="shrink-0 whitespace-nowrap">{w.label}</span>
+                              <span className="ml-auto whitespace-nowrap text-right">{w.text}</span>
                             </li>
                           ))}
                         </ul>

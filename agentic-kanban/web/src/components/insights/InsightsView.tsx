@@ -484,8 +484,8 @@ function StagesCard({ data }: { data: InsightsReport }) {
   if (rows.every((s) => s.seconds === null)) return null;
   const max = Math.max(0, ...rows.map((s) => s.seconds ?? 0));
   const rowH = 26;
-  // Label column, then a bar track of 50% of the width with its value after it.
-  const [labelW, trackW] = [30, 50];
+  // Label column, then a bar track of 44% of the width with its value after it.
+  const [labelW, trackW] = [26, 44];
   return (
     <Card title="Stage medians" note="landed tickets">
       <Figure
@@ -750,7 +750,7 @@ function HarnessQualityTable({ data }: { data: InsightsReport }) {
           <thead>
             <tr className="border-b border-border text-fg-muted">
               {qualityColumns.map((c) => (
-                <th key={c.key} scope="col" className="whitespace-nowrap px-1.5 py-1 font-normal">
+                <th key={c.key} scope="col" className="whitespace-nowrap px-1 py-1 font-normal">
                   <button
                     type="button"
                     title={c.title}
@@ -762,6 +762,24 @@ function HarnessQualityTable({ data }: { data: InsightsReport }) {
                         Post-land
                         <br />
                         defects
+                      </span>
+                    ) : c.key === "abandoned" ? (
+                      <span className="leading-tight text-left">
+                        Abandoned /
+                        <br />
+                        Reopened
+                      </span>
+                    ) : c.key === "time" ? (
+                      <span className="leading-tight text-left">
+                        Time to
+                        <br />
+                        land
+                      </span>
+                    ) : c.key === "tokens" ? (
+                      <span className="leading-tight text-left">
+                        Tokens /
+                        <br />
+                        landed
                       </span>
                     ) : (
                       c.label
@@ -791,7 +809,11 @@ function HarnessQualityTable({ data }: { data: InsightsReport }) {
                   <td
                     key={c.key}
                     title={qualityCellTitle(row, c.key)}
-                    className="whitespace-nowrap px-1.5 py-1"
+                    className={
+                      c.key === "size_churn"
+                        ? "whitespace-pre px-1 py-1"
+                        : "whitespace-nowrap px-1 py-1"
+                    }
                     style={c.key === "label" ? { paddingLeft: row.depth ? 18 : 6 } : undefined}
                   >
                     {c.key === "label" ? (
@@ -811,6 +833,8 @@ function HarnessQualityTable({ data }: { data: InsightsReport }) {
                           </span>
                         )}
                       </>
+                    ) : c.key === "size_churn" ? (
+                      row.churn_by_size_text.replaceAll(" · ", "\n")
                     ) : (
                       qualityCell(row, c.key)
                     )}
