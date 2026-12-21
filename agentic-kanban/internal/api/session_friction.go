@@ -66,7 +66,9 @@ func (f *frictionAnalyzer) OnStop(timeout time.Duration) func(sessionID int64) {
 		if !row.Flagged || f.meta == nil {
 			return
 		}
-		if _, err := f.meta.ReviewSession(ctx, sessionID, false); err != nil &&
+		reviewCtx, cancel := context.WithTimeout(context.Background(), metaReviewModelTimeout)
+		defer cancel()
+		if _, err := f.meta.ReviewSession(reviewCtx, sessionID, false); err != nil &&
 			!errors.Is(err, friction.ErrMetaReviewDisabled) &&
 			!errors.Is(err, friction.ErrMetaReviewNotFlagged) &&
 			!errors.Is(err, friction.ErrMetaReviewDailyCap) {
@@ -153,11 +155,15 @@ func (h *handlers) analyzeFriction(w http.ResponseWriter, r *http.Request) {
 		}
 		resp.Errors = strings.Split(err.Error(), "\n")
 	}
-	for _, f := range resp.Sessions {
+	for i := range resp.Sessions {
 		if ctx.Err() != nil {
 			break
 		}
-		h.maybeMetaReview(ctx, f)
+		f := &resp.Sessions[i]
+		h.maybeMetaReview(ctx, *f)
+		if fresh, err := h.store.GetSessionFriction(ctx, f.SessionID); err == nil && fresh != nil {
+			*f = *fresh
+		}
 	}
 	sortSessionFriction(resp.Sessions)
 	writeJSON(w, http.StatusOK, resp)

@@ -152,6 +152,31 @@ func TestMetaReviewAPI(t *testing.T) {
 	}
 	mu.Unlock()
 
+	// A backfill also returns the stored verdict on its session row.
+	resp = e.post("/api/friction/analyze", map[string]any{"since": time.Now().Add(-24 * time.Hour).UTC().Format(time.RFC3339)})
+	assertStatus(t, resp, http.StatusOK)
+	backfilled := decodeJSON[struct {
+		Sessions []db.SessionFriction `json:"sessions"`
+	}](t, resp)
+	foundBackfill := false
+	for _, r := range backfilled.Sessions {
+		if r.SessionID == sess.ID {
+			foundBackfill = true
+			if r.MetaReview == nil || r.MetaReview.RootCause != "go test loops because the vendor directory is missing" {
+				t.Fatalf("backfill verdict = %+v", r.MetaReview)
+			}
+		}
+	}
+	if !foundBackfill {
+		t.Fatalf("backfill missing reviewed session: %+v", backfilled.Sessions)
+	}
+	mu.Lock()
+	if calls != 1 {
+		mu.Unlock()
+		t.Fatalf("backfill cap still called the model: %d calls", calls)
+	}
+	mu.Unlock()
+
 	// Sessions listing includes the stored verdict.
 	resp = e.get(fmt.Sprintf("/api/friction/sessions?board_id=%d", b.ID))
 	assertStatus(t, resp, http.StatusOK)
@@ -223,4 +248,56 @@ func TestMetaReviewAPIDisabledAndDryRun(t *testing.T) {
 	if out.Condensed == nil || !out.Condensed.Flagged || out.Verdict != nil || calls != 0 {
 		t.Fatalf("disabled dry-run = %+v calls=%d", out, calls)
 	}
+}
+
+// TestMetaReviewOnStop drives a real session stop through the configured stop
+// notifier: a flagged session is analyzed and, on an opted-in board, meta
+// reviewed in the background with the stub runner.
+func TestMetaReviewOnStop(t *testing.T) {
+	var mu sync.Mutex
+	calls := 0
+	runner := func(ctx context.Context, req friction.ModelRequest) (string, error) {
+		mu.Lock()
+		calls++
+		mu.Unlock()
+		return fmt.Sprintf(`{"category":"tests","root_cause":"go test loops after a failed command","evidence":["session:%d"],"cause":"agent","suggested_fix":"Fix the failing test","confidence":0.7}`, req.SessionID), nil
+	}
+	e := newEnvWith(t, kanbantest.Options{MetaReviewRunner: runner})
+	t.Setenv("CODEX_HOME", t.TempDir())
+	e.seedBoard("OnStop")
+	e.initBoardFiles("OnStop", &board.Director{MetaReview: &board.MetaReview{Enabled: true, Harness: "claude", Model: "small"}})
+	b, err := e.store.GetBoardBySlug(t.Context(), "onstop")
+	if err != nil {
+		t.Fatal(err)
+	}
+	sess := metaSession(t, e, b, "loop", 12)
+	if err := e.sessions.Stop(t.Context(), sess.ID); err != nil {
+		t.Fatalf("stop: %v", err)
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	var review *db.MetaReview
+	for time.Now().Before(deadline) {
+		review, err = e.store.GetMetaReview(t.Context(), sess.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if review != nil {
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	if review == nil {
+		t.Fatal("stop did not store a meta-review verdict")
+	}
+	if review.Category != "tests" || review.Cause != "agent" || review.Confidence != 0.7 ||
+		review.SuggestedFix != "Fix the failing test" || len(review.Evidence) != 1 ||
+		review.Evidence[0] != fmt.Sprintf("session:%d", sess.ID) || review.Harness != "claude" || review.Model != "small" {
+		t.Fatalf("verdict = %+v", review)
+	}
+	mu.Lock()
+	if calls != 1 {
+		mu.Unlock()
+		t.Fatalf("stop meta-review calls = %d; want 1", calls)
+	}
+	mu.Unlock()
 }

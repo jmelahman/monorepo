@@ -26,6 +26,11 @@ type metaFixture struct {
 
 func newMetaFixture(t *testing.T, meta *board.MetaReview) *metaFixture {
 	t.Helper()
+	return newMetaFixtureCols(t, meta, []string{"Ready", "Closed"})
+}
+
+func newMetaFixtureCols(t *testing.T, meta *board.MetaReview, columns []string) *metaFixture {
+	t.Helper()
 	store, err := db.Open(":memory:")
 	if err != nil {
 		t.Fatal(err)
@@ -36,7 +41,7 @@ func newMetaFixture(t *testing.T, meta *board.MetaReview) *metaFixture {
 	if meta != nil {
 		dir.MetaReview = meta
 	}
-	if _, err := board.Init(root, board.Board{Name: "Meta", Columns: []string{"Ready", "Closed"}, Director: dir}); err != nil {
+	if _, err := board.Init(root, board.Board{Name: "Meta", Columns: columns, Director: dir}); err != nil {
 		t.Fatal(err)
 	}
 	b := &db.Board{Name: "Meta", Slug: "meta", RepoPath: root, BaseBranch: "main"}
@@ -416,6 +421,37 @@ func TestReviewSessionDedupesOpenTicketAndReports(t *testing.T) {
 		}
 		if out.Verdict.DuplicateOf != "ticket:fix-vendor" {
 			t.Fatalf("DuplicateOf = %q; want ticket:fix-vendor", out.Verdict.DuplicateOf)
+		}
+	})
+
+	t.Run("done column takes precedence over last", func(t *testing.T) {
+		fx := newMetaFixtureCols(t, &board.MetaReview{Enabled: true}, []string{"Ready", "Done", "Archive"})
+		sess := fx.addSession("loop", 12, "")
+		for _, tc := range []struct {
+			slug string
+			col  int
+		}{
+			{"done-vendor", 1},
+			{"archive-vendor", 2},
+		} {
+			tk := &db.Ticket{
+				BoardID: fx.board.ID, ColumnID: fx.cols[tc.col].ID, Slug: tc.slug, Title: "Fix missing vendor directory in go test",
+				Body: "go test loops because the vendor directory is missing", Labels: []string{"friction", "environment"},
+			}
+			if err := fx.store.CreateTicket(t.Context(), tk); err != nil {
+				t.Fatal(err)
+			}
+		}
+		reviewer := &MetaReviewer{Store: fx.store, Runner: func(context.Context, ModelRequest) (string, error) {
+			dry, _ := (&MetaReviewer{Store: fx.store}).ReviewSession(t.Context(), sess.ID, true)
+			return verdictJSON(dry.Condensed.Events[0].Ref), nil
+		}}
+		out, err := reviewer.ReviewSession(t.Context(), sess.ID, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if out.Verdict.DuplicateOf != "ticket:archive-vendor" {
+			t.Fatalf("DuplicateOf = %q; want ticket:archive-vendor", out.Verdict.DuplicateOf)
 		}
 	})
 

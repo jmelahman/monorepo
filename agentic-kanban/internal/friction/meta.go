@@ -355,17 +355,29 @@ type duplicateTicket struct {
 // with the board files so an unsynced ticket still dedupes.
 func (m *MetaReviewer) openTickets(ctx context.Context, in sessionInput) map[string]duplicateTicket {
 	bySlug := map[string]duplicateTicket{}
-	lastCol := ""
+	doneCol := ""
+	doneColumn := func(names []string) string {
+		last := ""
+		for _, name := range names {
+			name = strings.TrimSpace(name)
+			last = name
+			if strings.EqualFold(name, "Done") {
+				return name
+			}
+		}
+		return last
+	}
 	closed := func(col string) bool {
-		col = strings.TrimSpace(col)
-		return strings.EqualFold(col, "Done") || (lastCol != "" && strings.EqualFold(col, lastCol))
+		return doneCol != "" && strings.EqualFold(strings.TrimSpace(col), doneCol)
 	}
 	if cols, err := m.Store.ListColumns(ctx, in.b.ID); err == nil {
 		colName := map[int64]string{}
+		names := make([]string, 0, len(cols))
 		for _, c := range cols {
 			colName[c.ID] = c.Name
-			lastCol = c.Name
+			names = append(names, c.Name)
 		}
+		doneCol = doneColumn(names)
 		if tickets, err := m.Store.ListTickets(ctx, in.b.ID); err == nil {
 			for _, t := range tickets {
 				cl := colName[t.ColumnID]
@@ -378,8 +390,8 @@ func (m *MetaReviewer) openTickets(ctx context.Context, in sessionInput) map[str
 	}
 	if root := filesync.Root(in.b); root != "" {
 		if fs, err := board.Open(root); err == nil {
-			if b, err := fs.Board(); err == nil && len(b.Columns) > 0 && lastCol == "" {
-				lastCol = b.Columns[len(b.Columns)-1]
+			if b, err := fs.Board(); err == nil && doneCol == "" && len(b.Columns) > 0 {
+				doneCol = doneColumn(b.Columns)
 			}
 			if tickets, _, err := fs.List(false); err == nil {
 				for _, t := range tickets {
