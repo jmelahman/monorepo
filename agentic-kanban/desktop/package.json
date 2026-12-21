@@ -39,5 +39,9 @@
   "devDependencies": {
     "electron": "45.2.1",
     "electron-builder": "26.18.0"
+  },
+  "overrides": {
+    "cross-spawn": "7.1.2",
+    "tar": "8.1.12"
   }
 }
