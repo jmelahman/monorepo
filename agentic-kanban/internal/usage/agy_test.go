@@ -350,19 +350,63 @@ func TestParseAgyScreenLimit(t *testing.T) {
 	}
 	now := time.Date(2026, 12, 21, 16, 0, 0, 0, time.UTC)
 	plan, changed := MergeAgyScreenTracked(nil, limits, now)
+	reset := now.Add(6*time.Hour + 4*time.Minute)
 	if !changed || plan == nil || plan.WeeklyPercent == nil || *plan.WeeklyPercent != 100 ||
-		plan.WeeklyResetsAt == nil || !plan.WeeklyResetsAt.Equal(now.Add(6*time.Hour+4*time.Minute)) {
+		plan.WeeklyResetsAt == nil || !plan.WeeklyResetsAt.Equal(reset) {
 		t.Fatalf("merged = changed %v plan %+v", changed, plan)
 	}
-	// The same unchanged banner on an idle screen must not roll forward after
-	// its reset.
-	after := plan.WeeklyResetsAt.Add(time.Hour)
-	merged, changed := MergeAgyScreenTracked(plan, ParseAgyScreen(text), after)
-	if changed {
-		t.Fatalf("unchanged banner re-applied: %+v", merged)
+	// The same unchanged banner on an idle screen before its reset must not
+	// re-apply or roll the reset forward.
+	before := reset.Add(-time.Hour)
+	merged, changed := MergeAgyScreenTracked(plan, ParseAgyScreen(text), before)
+	if changed || merged.WeeklyResetsAt == nil || !merged.WeeklyResetsAt.Equal(reset) {
+		t.Fatalf("unchanged banner re-applied before reset: changed=%v plan=%+v", changed, merged)
 	}
-	if live := MergePlans(merged, nil, after); live != nil && live.WeeklyPercent != nil {
-		t.Fatalf("expired banner still present: %+v", live)
+	// Once the recorded reset has passed, the same banner text is a new limit
+	// whose reset is computed from the new observation.
+	after := reset.Add(time.Hour)
+	renewed, changed := MergeAgyScreenTracked(plan, ParseAgyScreen(text), after)
+	wantRenewed := after.Add(6*time.Hour + 4*time.Minute)
+	if !changed || renewed == nil || renewed.WeeklyPercent == nil || *renewed.WeeklyPercent != 100 ||
+		renewed.WeeklyResetsAt == nil || !renewed.WeeklyResetsAt.Equal(wantRenewed) ||
+		renewed.WeeklyAsOf == nil || !renewed.WeeklyAsOf.Equal(after) {
+		t.Fatalf("same banner after reset not accepted: changed=%v plan=%+v want reset %v", changed, renewed, wantRenewed)
+	}
+}
+
+// Alternating stale screen texts must not recompute or push the limit's
+// reset forward on each poll.
+func TestMergeAgyScreenTrackedAlternatingTextsKeepReset(t *testing.T) {
+	now := time.Date(2026, 12, 21, 16, 0, 0, 0, time.UTC)
+	textA := "Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 6h 4m."
+	textB := "Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 6h 3m."
+	wantReset := now.Add(6*time.Hour + 4*time.Minute)
+	plan, changed := MergeAgyScreenTracked(nil, ParseAgyScreen(textA), now)
+	if !changed || plan.WeeklyResetsAt == nil || !plan.WeeklyResetsAt.Equal(wantReset) {
+		t.Fatalf("initial = changed %v plan %+v", changed, plan)
+	}
+	steps := []struct {
+		at   time.Time
+		text string
+	}{
+		{now.Add(time.Minute), textB},
+		{now.Add(2 * time.Minute), textA},
+		{now.Add(3 * time.Minute), textB},
+		{now.Add(4 * time.Minute), textA},
+	}
+	for _, step := range steps {
+		plan, changed = MergeAgyScreenTracked(plan, ParseAgyScreen(step.text), step.at)
+		if plan == nil || plan.WeeklyPercent == nil || *plan.WeeklyPercent != 100 ||
+			plan.WeeklyResetsAt == nil || !plan.WeeklyResetsAt.Equal(wantReset) {
+			t.Fatalf("at %v changed=%v plan=%+v, want stable reset %v", step.at, changed, plan, wantReset)
+		}
+	}
+	// An unseen stale text with a longer countdown must also keep the
+	// earliest computed reset rather than pushing it forward.
+	stale := "Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 7h."
+	plan, _ = MergeAgyScreenTracked(plan, ParseAgyScreen(stale), now.Add(5*time.Minute))
+	if plan.WeeklyResetsAt == nil || !plan.WeeklyResetsAt.Equal(wantReset) {
+		t.Fatalf("stale longer countdown pushed reset forward: %+v want %v", plan, wantReset)
 	}
 }
 

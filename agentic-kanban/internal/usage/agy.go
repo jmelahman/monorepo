@@ -231,10 +231,86 @@ func MergeAgyScreen(base *PlanUsage, limits []AgyLimit, now time.Time) *PlanUsag
 	return merged
 }
 
+// agySeenKey identifies one Antigravity banner signature: its window and its
+// printed countdown text. The "\x00" separator keeps these entries distinct
+// from OpenCode's window-keyed reset-text entries in ReachedSeen.
+func agySeenKey(kind, resetText string) string {
+	return kind + "\x00" + resetText
+}
+
+// pruneAgySeen drops expired entries and any legacy reset-text-only entries
+// from older caches that cannot be scoped to an absolute reset.
+func pruneAgySeen(seen map[string]string, now time.Time) bool {
+	changed := false
+	for key, val := range seen {
+		t, err := time.Parse(time.RFC3339Nano, val)
+		if !strings.Contains(key, "\x00") || err != nil || !t.After(now) {
+			delete(seen, key)
+			changed = true
+		}
+	}
+	return changed
+}
+
+// agySeenReset returns the recorded future reset for an active signature.
+func agySeenReset(seen map[string]string, sig string, now time.Time) *time.Time {
+	raw, ok := seen[sig]
+	if !ok {
+		return nil
+	}
+	t, err := time.Parse(time.RFC3339Nano, raw)
+	if err != nil || !t.After(now) {
+		return nil
+	}
+	t = t.UTC()
+	return &t
+}
+
+// agyEarliestReset returns the earliest known future reset for kind across
+// its active screen window and banner signatures.
+func agyEarliestReset(out *PlanUsage, kind string, now time.Time) *time.Time {
+	var earliest *time.Time
+	if w := out.window(kind); w.blocked(now) && w.ResetsAt != nil && w.ResetsAt.After(now) {
+		earliest = copyTimePtr(w.ResetsAt)
+	}
+	prefix := kind + "\x00"
+	for key, val := range out.ReachedSeen {
+		if !strings.HasPrefix(key, prefix) {
+			continue
+		}
+		t, err := time.Parse(time.RFC3339Nano, val)
+		if err != nil || !t.After(now) {
+			continue
+		}
+		if earliest == nil || t.Before(*earliest) {
+			t = t.UTC()
+			earliest = &t
+		}
+	}
+	return earliest
+}
+
+func agyScreenWindowMatches(cur Window, percent float64, resetText string, resets *time.Time, now time.Time) bool {
+	if !cur.blocked(now) || cur.Source != "agy-screen" || cur.Percent == nil || *cur.Percent != percent {
+		return false
+	}
+	if cur.ResetText != resetText {
+		return false
+	}
+	if cur.ResetsAt == nil || resets == nil {
+		return cur.ResetsAt == nil && resets == nil
+	}
+	return cur.ResetsAt.Equal(*resets)
+}
+
 // MergeAgyScreenTracked overlays Antigravity screen limit banners and reports
-// whether the persisted plan changed. Each observed banner text is remembered
-// in ReachedSeen so an unchanged idle screen left up after its reset cannot
-// re-apply the old limit, while a new banner with a new reset can.
+// whether the persisted plan changed. Each banner signature is remembered in
+// ReachedSeen with the absolute reset time first computed for it. An active
+// signature is not re-applied (so an idle screen, even one alternating between
+// several stale texts, cannot roll a countdown forward); its entry is cleared
+// once that reset passes so the same banner after a reset counts as a new
+// limit. New signatures while a limit is active inherit the earliest known
+// reset rather than pushing it later.
 // See REGRESSIONS.md: "Antigravity's context gauge is not plan quota".
 func MergeAgyScreenTracked(base *PlanUsage, limits []AgyLimit, now time.Time) (*PlanUsage, bool) {
 	if base == nil && len(limits) == 0 {
@@ -250,7 +326,7 @@ func MergeAgyScreenTracked(base *PlanUsage, limits []AgyLimit, now time.Time) (*
 	if out.ReachedSeen == nil {
 		out.ReachedSeen = map[string]string{}
 	}
-	changed := false
+	changed := pruneAgySeen(out.ReachedSeen, now)
 	for _, lim := range limits {
 		if lim.Kind == "" {
 			lim.Kind = "weekly"
@@ -258,18 +334,32 @@ func MergeAgyScreenTracked(base *PlanUsage, limits []AgyLimit, now time.Time) (*
 		if lim.Percent == 0 {
 			lim.Percent = 100
 		}
-		if out.ReachedSeen[lim.Kind] == lim.ResetText {
+		sig := agySeenKey(lim.Kind, lim.ResetText)
+		resets := agySeenReset(out.ReachedSeen, sig, now)
+		if resets != nil && out.window(lim.Kind).blocked(now) {
 			continue
 		}
-		out.ReachedSeen[lim.Kind] = lim.ResetText
-		changed = true
-		var resets *time.Time
-		if lim.ResetIn > 0 {
+		if resets == nil && lim.ResetIn > 0 {
 			t := now.Add(lim.ResetIn).UTC()
 			resets = &t
 		}
+		// Do not let an unseen stale text push an active limit's reset
+		// later: inherit the earliest known future reset for this window.
+		if earliest := agyEarliestReset(out, lim.Kind, now); earliest != nil && (resets == nil || earliest.Before(*resets)) {
+			resets = copyTimePtr(earliest)
+		}
+		if resets != nil {
+			val := resets.Format(time.RFC3339Nano)
+			if out.ReachedSeen[sig] != val {
+				out.ReachedSeen[sig] = val
+				changed = true
+			}
+		}
 		p := lim.Percent
 		at := now.UTC()
+		if agyScreenWindowMatches(out.window(lim.Kind), p, lim.ResetText, resets, now) {
+			continue
+		}
 		out.setWindow(lim.Kind, Window{
 			Percent:   &p,
 			AsOf:      &at,
@@ -277,6 +367,7 @@ func MergeAgyScreenTracked(base *PlanUsage, limits []AgyLimit, now time.Time) (*
 			ResetText: lim.ResetText,
 			Source:    "agy-screen",
 		})
+		changed = true
 		if out.LastSeenAt == nil || at.After(*out.LastSeenAt) {
 			out.LastSeenAt = &at
 		}

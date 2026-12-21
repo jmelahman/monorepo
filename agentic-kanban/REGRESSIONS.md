@@ -969,11 +969,14 @@ is internal and kept out of the published `docs/` site.
   and keep the last successful reading across transient CLI failures.
 - Worker screens showing `Individual quota reached ... Resets in ...` are also
   collected for `agy` and persisted in `<data-dir>/usage-agy-screen.json` as a
-  100% weekly limit with its reset. Deduplicate the banner text in
-  `reached_seen` so an unchanged idle screen cannot roll a relative countdown
-  forward after the reset. A detected 100% limit with a known future reset
-  outranks a newer OK CLI/other-group reading until that reset passes
-  (`MergeAgyPlans`).
+  100% weekly limit with its reset. Remember each banner signature (window +
+  reset text) in `reached_seen` with the absolute reset first computed for it,
+  and never recompute that reset from the relative countdown on later polls or
+  let alternating stale texts push it forward. Clear the entry once that reset
+  passes so the same text after a reset is accepted as a new limit, while an
+  unchanged screen before the reset is still ignored. A detected 100% limit
+  with a known future reset outranks a newer OK CLI/other-group reading until
+  that reset passes (`MergeAgyPlans`).
 
 ### Claude usage freshness belongs to each limit
 
