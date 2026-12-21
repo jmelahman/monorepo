@@ -40,9 +40,13 @@ func TestCommitNumstatsBatchesAndIgnoresInvalid(t *testing.T) {
 	runGitTest(t, dir, "commit", "-q", "-m", "second")
 	second := runGitTest(t, dir, "rev-parse", "HEAD")
 
-	stats := CommitNumstats(context.Background(), dir, []string{first, second, "not-a-sha", strings.ToUpper(first)})
+	missing := strings.Repeat("a", 40)
+	stats := CommitNumstats(context.Background(), dir, []string{first, second, "not-a-sha", missing, strings.ToUpper(first)})
 	if len(stats) != 2 {
-		t.Fatalf("stats = %+v, want 2 commits", stats)
+		t.Fatalf("stats = %+v, want 2 commits even with a missing one in the batch", stats)
+	}
+	if _, ok := stats[missing]; ok {
+		t.Fatalf("missing commit got a stat: %+v", stats[missing])
 	}
 	if st := stats[first]; st.Lines != 2 || st.Files != 1 {
 		t.Fatalf("first = %+v, want 2 lines / 1 file", st)

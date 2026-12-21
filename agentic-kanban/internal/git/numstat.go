@@ -48,15 +48,30 @@ func CommitNumstats(ctx context.Context, repo string, shas []string) map[string]
 		return out
 	}
 	const chunk = 128
+	show := func(shas []string) ([]byte, error) {
+		args := make([]string, 0, 8+len(shas))
+		args = append(args, "-C", repo, "show", "--no-ext-diff", "--no-textconv", "--numstat", "--format=@@%H", "--end-of-options")
+		args = append(args, shas...)
+		return exec.CommandContext(ctx, "git", args...).Output()
+	}
 	for start := 0; start < len(want); start += chunk {
 		end := min(start+chunk, len(want))
-		args := []string{"-C", repo, "show", "--no-ext-diff", "--no-textconv", "--numstat", "--format=@@%H", "--end-of-options"}
-		args = append(args, want[start:end]...)
-		raw, err := exec.CommandContext(ctx, "git", args...).Output()
-		if err != nil {
+		raw, err := show(want[start:end])
+		if err == nil {
+			parseNumstat(string(raw), out)
 			continue
 		}
-		parseNumstat(string(raw), out)
+		// One missing or unreadable commit makes git show fail for the whole
+		// batch. Retry individually so the other commits in the chunk still
+		// get measurements and only the missing commit is unavailable.
+		for _, sha := range want[start:end] {
+			if ctx.Err() != nil {
+				return out
+			}
+			if raw, err := show([]string{sha}); err == nil {
+				parseNumstat(string(raw), out)
+			}
+		}
 	}
 	return out
 }

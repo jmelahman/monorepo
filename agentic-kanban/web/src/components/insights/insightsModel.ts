@@ -574,19 +574,29 @@ export type HarnessQualitySortKey =
 
 export type SortDir = "asc" | "desc";
 
-function qualitySortValue(
-  row: HarnessQualityRow,
-  key: HarnessQualitySortKey,
-): string | number | null {
+type QualitySortValue = string | number | [number, number] | null;
+
+function compareQualitySortValues(
+  a: string | number | [number, number],
+  b: string | number | [number, number],
+): number {
+  if (Array.isArray(a) && Array.isArray(b)) {
+    return a[0] !== b[0] ? a[0] - b[0] : a[1] - b[1];
+  }
+  if (typeof a === "number" && typeof b === "number") return a - b;
+  return String(a).localeCompare(String(b));
+}
+
+function qualitySortValue(row: HarnessQualityRow, key: HarnessQualitySortKey): QualitySortValue {
   switch (key) {
     case "label":
       return row.label.toLowerCase();
     case "landed":
       return row.landed;
     case "abandoned":
-      return row.abandoned * 1000 + row.reopened;
+      return [row.abandoned, row.reopened];
     case "churn":
-      return row.review_churn * 1000 + row.churned;
+      return [row.review_churn, row.churned];
     case "first_pass":
       return row.first_pass_rate;
     case "time":
@@ -620,10 +630,7 @@ export function sortHarnessQualityRows(
       if (av == null && bv == null) return 0;
       return av == null ? 1 : -1;
     }
-    const order =
-      typeof av === "number" && typeof bv === "number"
-        ? av - bv
-        : String(av).localeCompare(String(bv));
+    const order = compareQualitySortValues(av, bv);
     return dir === "asc" ? order : -order;
   });
 }

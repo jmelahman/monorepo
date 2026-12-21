@@ -119,3 +119,56 @@ func TestHarnessQualityRowMetricsAndSizeBuckets(t *testing.T) {
 		t.Fatal("four landed tickets should be a small sample")
 	}
 }
+
+func TestHarnessQualityMixedModelStaysOnHarnessRow(t *testing.T) {
+	accs := map[string]*harnessQualityAcc{}
+	accumulateHarnessQuality([]harnessQualityTicket{
+		{key: ticketTurnKey{boardID: 1, slug: "mixed"}, harness: "codex", model: breakdownMixed},
+	}, nil, accs)
+	row := accs["codex"].row("codex", "")
+	if row.LandedTickets != 1 {
+		t.Fatalf("landed = %d, want 1", row.LandedTickets)
+	}
+	if len(row.Models) != 0 {
+		t.Fatalf("mixed model ticket created nested rows: %+v", row.Models)
+	}
+}
+
+func TestHarnessQualityAttemptedAndAbandonedRows(t *testing.T) {
+	now := time.Unix(1_000_000, 0).UTC()
+	since := now.Add(-24 * time.Hour)
+	ptr := func(v int64) *int64 { return &v }
+	files := []insightsFileBoard{{id: 7, tickets: []board.Ticket{
+		// Archived without any dispatch or Doing work: no phantom row.
+		{Slug: "untouched", History: []board.Event{
+			{At: now.Add(-2 * time.Hour), Kind: board.EventCreated, To: "Backlog"},
+			{At: now.Add(-time.Hour), Kind: board.EventArchived},
+		}},
+		// Worked on Codex, then archived without landing: counted as
+		// abandoned for both the harness and its known observed model.
+		{Slug: "dropped", History: []board.Event{
+			{At: now.Add(-3 * time.Hour), Kind: board.EventMoved, To: "Doing"},
+			{At: now.Add(-3 * time.Hour), Kind: board.EventDispatched, Harness: "codex"},
+			{At: now.Add(-time.Hour), Kind: board.EventArchived},
+		}},
+	}}}
+	turnsByKey := map[ticketTurnKey][]db.WorkerTurn{
+		{boardID: 7, slug: "dropped"}: {
+			{StartedAt: ptr(now.Add(-3 * time.Hour).Unix()), EndedAt: ptr(now.Add(-2 * time.Hour).Unix()),
+				ObservedModel: "deepseek", Status: "completed"},
+		},
+	}
+	accs := map[string]*harnessQualityAcc{}
+	addAttemptedHarnesses(files, accs, turnsByKey, map[ticketTurnKey]map[string]bool{}, since, now)
+	if _, ok := accs[breakdownUnknown]; ok {
+		t.Fatalf("untouched archive created a phantom row: %+v", accs[breakdownUnknown].row(breakdownUnknown, ""))
+	}
+	codex := accs["codex"]
+	if codex == nil || codex.abandoned != 1 || codex.landed != 0 {
+		t.Fatalf("codex acc = %+v, want 1 abandoned and 0 landed", codex)
+	}
+	model := codex.models["deepseek"]
+	if model == nil || model.abandoned != 1 || model.landed != 0 {
+		t.Fatalf("deepseek model acc = %+v, want 1 abandoned and 0 landed", model)
+	}
+}

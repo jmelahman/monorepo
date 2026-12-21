@@ -576,7 +576,9 @@ func accumulateHarnessQuality(items []harnessQualityTicket, stats map[ticketTurn
 		}
 		a := accForHarness(accs, item.harness)
 		a.addLanded(*item)
-		if item.model != "" {
+		// Mixed-model tickets stay on the harness row; "Mixed" is a label, not
+		// an observed model that should appear as a nested model row.
+		if item.model != "" && item.model != breakdownMixed {
 			a.model(item.model).addLanded(*item)
 		}
 	}
@@ -621,19 +623,29 @@ func turnsBeforeCutoff(turns []db.WorkerTurn, cutoff time.Time) []db.WorkerTurn 
 func addAttemptedHarnesses(files []insightsFileBoard, accs map[string]*harnessQualityAcc, turnsByKey map[ticketTurnKey][]db.WorkerTurn, sessionSets map[ticketTurnKey]map[string]bool, since, now time.Time) {
 	for _, fb := range files {
 		for _, tk := range fb.tickets {
-			attempted, archivedAt := ticketAttemptInWindow(tk, since, now)
-			if !attempted && archivedAt.IsZero() {
-				continue
-			}
 			key := ticketTurnKey{boardID: fb.id, slug: tk.Slug}
+			attempted, archivedAt := ticketAttemptInWindow(tk, since, now)
 			cutoff := now
 			if !archivedAt.IsZero() {
 				cutoff = archivedAt
 			}
-			harnessID := qualityTicketHarness(tk.History, cutoff, sessionSets, key, turnsBeforeCutoff(turnsByKey[key], cutoff))
+			worked := ticketWorkedBefore(tk.History, cutoff)
+			abandoned := !archivedAt.IsZero() && worked && !ticketLandedAtOrBefore(tk.Notes, archivedAt)
+			// An archive event alone is not work: an untouched archived ticket,
+			// or one archived after an earlier landing, must not create a
+			// zero row. In-window dispatch/Doing work or an abandoned worked
+			// ticket does make the harness visible.
+			if !attempted && !abandoned {
+				continue
+			}
+			turns := turnsBeforeCutoff(turnsByKey[key], cutoff)
+			harnessID := qualityTicketHarness(tk.History, cutoff, sessionSets, key, turns)
 			a := accForHarness(accs, harnessID)
-			if !archivedAt.IsZero() && ticketWorkedBefore(tk.History, archivedAt) && !ticketLandedAtOrBefore(tk.Notes, archivedAt) {
+			if abandoned {
 				a.abandoned++
+				if model := qualityTicketModel(turns); model != "" && model != breakdownMixed {
+					a.model(model).abandoned++
+				}
 			}
 		}
 	}
