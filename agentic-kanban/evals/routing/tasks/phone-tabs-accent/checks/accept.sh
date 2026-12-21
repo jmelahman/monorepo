@@ -1,4 +1,4 @@
 #!/usr/bin/env bash
 set -euo pipefail
-cd "$WORKTREE"
-bash "$CHECKS/checks/source_checks.txt"
+cd "$WORKTREE/web"
+bun -e "$(cat "$CHECKS/checks/classes.js.txt")"

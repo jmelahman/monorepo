@@ -23,3 +23,8 @@ Relevant code: `internal/api/auto_review_prompt.go`, `internal/api/auto_review.g
 `internal/harness/opencode.go`, `internal/session/headless.go`,
 `internal/session/start.go`. Add or update focused tests and run them with
 `go test ./internal/api ./internal/harness ./internal/session`.
+
+Prompt copy contract (case and whitespace may vary): include “Review only the
+ticket body, notes, and git diff supplied below.” and “Do not modify files,
+run tests or builds, run shell commands, or search the repository” in the
+generated reviewer prompt. Preserve existing non-policy CLI options.

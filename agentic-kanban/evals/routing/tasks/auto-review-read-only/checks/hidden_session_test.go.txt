@@ -1,0 +1,41 @@
+package session
+
+import (
+	"encoding/json"
+	"path/filepath"
+	"reflect"
+	"testing"
+
+	"github.com/jmelahman/kanban/internal/db"
+	"github.com/jmelahman/kanban/internal/harness"
+)
+
+func TestRoutingEvalReviewerEnvironment(t *testing.T) {
+	t.Setenv("KANBAN_CONFIG", filepath.Join(t.TempDir(), "missing.toml"))
+	t.Setenv("OPENCODE_CONFIG_CONTENT", "{}")
+	spec, err := (&Manager{}).ReviewerSpec(&db.Board{RepoPath: t.TempDir(), BaseBranch: "main"}, t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	policy := func(raw string) any {
+		var cfg struct {
+			Agents map[string]struct {
+				Mode        string
+				Permissions any
+			}
+		}
+		if err := json.Unmarshal([]byte(raw), &cfg); err != nil {
+			t.Fatal(err)
+		}
+		agent := cfg.Agents["auto-review"]
+		if agent.Mode != "primary" || agent.Permissions == nil {
+			t.Fatalf("missing reviewer policy: %s", raw)
+		}
+		return agent.Permissions
+	}
+	got := policy(spec.Env["OPENCODE_CONFIG_CONTENT"])
+	want := policy(harness.OpencodeReviewerConfig("", ""))
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("launched policy = %v, want %v", got, want)
+	}
+}

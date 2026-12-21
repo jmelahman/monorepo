@@ -62,8 +62,12 @@ func TestRoutingEvalSendAgentIfIdleSkipsMissingOrAlreadySending(t *testing.T) {
 	b.sendMu.Lock()
 	defer b.sendMu.Unlock()
 	for _, id := range []int64{1, 2} {
-		if err := m.SendAgentIfIdle(id, db.SessionStatusIdle, "notice"); err != nil {
-			t.Errorf("SendAgentIfIdle(%d) = %v", id, err)
+		done := make(chan struct{})
+		go func() { defer close(done); _ = m.SendAgentIfIdle(id, db.SessionStatusIdle, "notice") }()
+		select {
+		case <-done:
+		case <-time.After(time.Second):
+			t.Fatalf("SendAgentIfIdle(%d) blocked", id)
 		}
 	}
 }

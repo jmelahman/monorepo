@@ -1,0 +1,18 @@
+// Source contract only. Parse TSX to discard comments and check complete
+// tokens, not prefixes (like /10 in /100) or an ordered class string.
+const transpiler = new Bun.Transpiler({ loader: "tsx" });
+const accent = "text-accent-500";
+const background = "bg-accent-500/10";
+for (const [name, required] of Object.entries({
+  PhoneStudio: ["useTerminalPrefs", "terminalColors", accent],
+  Tab: [accent, background],
+  StudioOverview: [accent, background],
+  PhoneTickets: [accent, background, "border-accent-500"],
+})) {
+  const src = await Bun.file("src/components/" + name + ".tsx").text();
+  const js = transpiler.transformSync(src);
+  const tokens = new Set(js.match(/[\w:/-]+/g));
+  for (const token of required) {
+    if (!tokens.has(token)) throw new Error(name + " missing " + token);
+  }
+}

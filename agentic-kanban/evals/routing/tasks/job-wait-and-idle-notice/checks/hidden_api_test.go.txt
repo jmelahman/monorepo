@@ -1,7 +1,9 @@
 package api
 
 import (
+	"strings"
 	"testing"
+	"unicode"
 
 	"github.com/jmelahman/kanban/internal/jobs"
 )
@@ -18,7 +20,16 @@ func TestRoutingEvalJobCompletionText(t *testing.T) {
 	} {
 		j := jobs.Job{ID: 42, Name: tc.name, State: tc.state}
 		want := "[kanban] job 42 (" + tc.label + ") finished: " + string(tc.state) + "; continue your task"
-		if got := jobCompletionText(j); got != want {
+		got := jobCompletionText(j)
+		if strings.Contains(tc.name, "\n") {
+			// Sanitizers may discard control characters or replace them.
+			prefix, suffix := "[kanban] job 42 (", ") finished: failed; continue your task"
+			if !strings.HasPrefix(got, prefix) || !strings.HasSuffix(got, suffix) || strings.IndexFunc(got, func(r rune) bool { return !unicode.IsPrint(r) }) >= 0 || !strings.Contains(got, "build") || !strings.Contains(got, "Linux") {
+				t.Errorf("unsafe or malformed notice: %q", got)
+			}
+			continue
+		}
+		if got != want {
 			t.Errorf("jobCompletionText(%q) = %q, want %q", tc.name, got, want)
 		}
 	}

@@ -1,9 +1,16 @@
 package api
 
 import (
+	"maps"
+	"os"
+	"os/exec"
+	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 
+	"github.com/jmelahman/kanban/internal/board"
+	"github.com/jmelahman/kanban/internal/db"
 	"github.com/jmelahman/kanban/internal/harness"
 )
 
@@ -21,11 +28,11 @@ func TestRoutingEvalAutoReviewerArgv(t *testing.T) {
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			got, err := autoReviewerArgv(tc.reviewer, tc.model)
+			got, err := autoReviewerArgv(tc.reviewer, " "+tc.model+" ")
 			if err != nil {
 				t.Fatal(err)
 			}
-			if !slices.Equal(got, tc.want) {
+			if !routingEvalArgsMatch(got, tc.want) {
 				t.Fatalf("argv = %v, want %v", got, tc.want)
 			}
 		})
@@ -35,5 +42,83 @@ func TestRoutingEvalAutoReviewerArgv(t *testing.T) {
 	}
 	if harness.OpencodeReviewerAgent != "auto-review" {
 		t.Fatalf("OpencodeReviewerAgent = %q", harness.OpencodeReviewerAgent)
+	}
+}
+
+// Compare whole options, not their positions or the order of Claude's tools.
+func routingEvalArgsMatch(got, want []string) bool {
+	if len(got) == 0 || got[0] != want[0] {
+		return false
+	}
+	flags := func(args []string) map[string]string {
+		result := map[string]string{}
+		for len(args) > 0 {
+			key, value, hasValue := strings.Cut(args[0], "=")
+			args = args[1:]
+			if _, duplicate := result[key]; duplicate {
+				return nil
+			}
+			switch key {
+			case "run", "-p", "--archived", "--standalone":
+				if hasValue {
+					return nil
+				}
+			default:
+				if !hasValue {
+					if len(args) == 0 {
+						return nil
+					}
+					value, args = args[0], args[1:]
+				}
+			}
+			if key == "--tools" {
+				tools := strings.Split(value, ",")
+				slices.Sort(tools)
+				value = strings.Join(tools, ",")
+			}
+			result[key] = value
+		}
+		return result
+	}
+	return maps.Equal(flags(got[1:]), flags(want[1:]))
+}
+
+func TestRoutingEvalBoundedPrompt(t *testing.T) {
+	repo := t.TempDir()
+	git := func(args ...string) {
+		cmd := exec.Command("git", args...)
+		cmd.Dir = repo
+		cmd.Env = append(os.Environ(), "GIT_AUTHOR_NAME=test", "GIT_AUTHOR_EMAIL=test@example.org", "GIT_COMMITTER_NAME=test", "GIT_COMMITTER_EMAIL=test@example.org")
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("%v: %v: %s", args, err, out)
+		}
+	}
+	git("init", "-q")
+	git("commit", "--allow-empty", "-qm", "base")
+	if err := os.WriteFile(filepath.Join(repo, "change"), []byte("diff-marker\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	git("add", "change")
+	git("commit", "-qm", "change")
+	store, err := board.Init(repo, board.Board{Name: "Review", Columns: []string{"Doing"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ticket, err := store.Create(board.Ticket{Title: "Check", Column: "Doing", Body: "body-marker"}, "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.AddNote(ticket.Slug, board.Note{Author: "user", Text: "note-marker"}); err != nil {
+		t.Fatal(err)
+	}
+	prompt, _, err := (&handlers{}).buildAutoReviewPrompt(t.Context(), &db.Board{RepoPath: repo, BaseBranch: "HEAD~1"}, &db.Ticket{Slug: ticket.Slug}, &autoReviewRun{head: "HEAD"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	normalized := strings.Join(strings.Fields(strings.ToLower(prompt)), " ")
+	for _, required := range []string{"body-marker", "note-marker", "+diff-marker", "review only the ticket body, notes, and git diff supplied below.", "do not modify files, run tests or builds, run shell commands, or search the repository"} {
+		if !strings.Contains(normalized, required) {
+			t.Errorf("generated reviewer prompt missing %q: %s", required, prompt)
+		}
 	}
 }

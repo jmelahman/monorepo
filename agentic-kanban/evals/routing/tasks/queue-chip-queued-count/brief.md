@@ -9,8 +9,8 @@ from older servers). Update the web UI:
   `queuedCount(q: Pick<QueueSummary, "queued_count" | "ready_count">): number`
   helper returning `queued_count` when defined and otherwise `ready_count`.
 - `queueChipLabel` and `queueChipTitle` in `web/src/components/studio/shell.ts`
-  read `queuedCount(q)` and say `QUEUED N` everywhere (empty state is
-  `○ IDLE · QUEUED 0`). The title also names the queue column when present.
+  use the helper. Labels say `QUEUED N` (empty state is `○ IDLE · QUEUED 0`).
+  The title includes `N queued` or `queued N` and names the column when present.
 - The QueueChip popover in `web/src/components/studio/QueueChip.tsx` renders
   `QUEUED {…}` using `queuedCount`.
 - Update the unit tests (`web/tests/unit/studioShell.test.ts`) for the new

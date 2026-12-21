@@ -11,8 +11,8 @@ colours consistently:
   accent treatment for active and inactive states, including `text-accent-500`
   and `bg-accent-500/10`.
 - `web/src/components/PhoneTickets.tsx`: the Back button and New ticket button
-  use accent text/background/border classes instead of muted/neutral colours;
-  the New ticket button must include the adjacent classes
+  use `text-accent-500` instead of muted text;
+  the New ticket button must include the classes (in any order)
   `border-accent-500 bg-accent-500/10`.
 - `web/src/components/PhoneStudio.tsx`: read `useTerminalPrefs()` and use
   `terminalColors` from `@/terminalStyle` to colour the director text/terminal

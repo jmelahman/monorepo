@@ -1,0 +1,26 @@
+import assert from "node:assert/strict";
+import { queuedCount } from "./src/api/director";
+import { queueChipLabel, queueChipTitle } from "./src/components/studio/shell";
+
+assert.equal(queueChipLabel(null), "○ IDLE · QUEUED 0");
+for (const state of ["idle", "running", "stalled"]) {
+  for (const count of [undefined, 0, 17]) {
+    const q = {
+      state, slots: 3, running_workers: 1, waiting_workers: 0,
+      ready_count: 23, queued_count: count, queue_column: "Intake",
+    };
+    const expected = count ?? 23;
+    assert.equal(queuedCount(q), expected);
+    assert.match(queueChipLabel(q), new RegExp("\\bQUEUED " + expected + "\\b"));
+    const title = queueChipTitle(q);
+    assert.match(title, /Intake/);
+    assert.match(title, new RegExp("\\b(queued\\W+" + expected + "|" + expected + "\\W+queued)\\b", "i"));
+  }
+}
+
+// The popover is a source contract only. Transpile to ignore comments and
+// leave JSX expression style, whitespace and the helper's declaration free.
+const chip = await Bun.file("src/components/studio/QueueChip.tsx").text();
+const js = new Bun.Transpiler({ loader: "tsx" }).transformSync(chip);
+assert.match(js, /\bQUEUED\b/);
+assert.match(js, /\bqueuedCount\b/);

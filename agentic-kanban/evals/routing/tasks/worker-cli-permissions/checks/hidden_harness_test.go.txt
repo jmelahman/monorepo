@@ -1,21 +1,29 @@
 package harness
 
 import (
+	"os"
 	"strings"
 	"testing"
 )
 
 func TestRoutingEvalWorkerInstructionPermissions(t *testing.T) {
-	for _, phrase := range []string{
-		"kanban files note", "kanban friction report", "kanban job submit",
-		"allowed and expected", "direct HTTP to 127.0.0.1:7474",
-		"kanban.service", "~/.local/bin", "kanban server deploy",
-	} {
-		if !strings.Contains(WorkerInstruction, phrase) {
-			t.Errorf("WorkerInstruction missing %q", phrase)
+	guide, err := os.ReadFile("../../docs/guide/director.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, raw := range map[string]string{"guide": string(guide), "instruction": WorkerInstruction} {
+		text := strings.Join(strings.Fields(strings.ToLower(strings.ReplaceAll(raw, "`", ""))), " ")
+		for _, phrase := range []string{
+			"kanban files note", "kanban friction report", "kanban job submit",
+			"allowed and expected", "http", "127.0.0.1:7474",
+			"kanban.service", "~/.local/bin", "kanban server deploy",
+		} {
+			if !strings.Contains(text, phrase) {
+				t.Errorf("%s missing %q", name, phrase)
+			}
 		}
 	}
-	if n := strings.Count(WorkerInstruction, "\n") + 1; n >= 6 {
+	if n := strings.Count(strings.TrimSpace(WorkerInstruction), "\n") + 1; n >= 6 {
 		t.Fatalf("WorkerInstruction is %d lines, keep it under 6", n)
 	}
 }

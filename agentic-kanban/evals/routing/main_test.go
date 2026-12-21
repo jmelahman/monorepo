@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -69,8 +70,8 @@ func TestEmbeddedTaskSetAndPlan(t *testing.T) {
 		if len(task.RouteIDs) == 0 {
 			t.Errorf("task %s has no routes", task.ID)
 		}
-		if len(task.Checks) == 0 {
-			t.Errorf("task %s has no checks", task.ID)
+		if !slices.Contains(task.Checks, "accept") || !slices.Contains(task.Checks, "regression") {
+			t.Errorf("task %s missing acceptance or regression coverage: %v", task.ID, task.Checks)
 		}
 		if task.Category == categoryVis && task.CheckKind != checksSourceContract {
 			t.Errorf("visual task %s check kind = %q, want source-contract", task.ID, task.CheckKind)
@@ -632,7 +633,7 @@ func TestSummarizeResultsPerRouteMeansAndMetrics(t *testing.T) {
 	if sol.FirstPass != 1 || sol.FirstPassWilson.K != 1 || sol.FirstPassWilson.N != 2 {
 		t.Fatalf("sol first-pass = %d %+v", sol.FirstPass, sol.FirstPassWilson)
 	}
-	if sol.Regression != 1 || rep.Total.Attempts != 3 {
+	if sol.Regression != 1 || sol.RegressionSeen != 1 || rep.Total.RegressionSeen != 1 || rep.Total.Attempts != 3 {
 		t.Fatalf("sol regression = %d total = %+v", sol.Regression, rep.Total)
 	}
 	// Per-route means use separate seen denominators; input-only and
@@ -664,6 +665,18 @@ func TestSummarizeResultsPerRouteMeansAndMetrics(t *testing.T) {
 		if !strings.Contains(out.String(), want) {
 			t.Fatalf("report missing %q: %s", want, out.String())
 		}
+	}
+}
+
+func TestFailedRegressionAfterPassingAcceptance(t *testing.T) {
+	task := Task{Checks: []string{"accept", "regression"}, ChecksFS: fstest.MapFS{
+		"checks/accept.sh":     {Data: []byte("exit 0")},
+		"checks/regression.sh": {Data: []byte("exit 1")},
+	}}
+	checks := runChecks(t.Context(), task, t.TempDir(), 5*time.Second)
+	state, regression := evaluateChecks(checks)
+	if len(checks) != 2 || !checks[0].Passed || state != "check_failed" || !regression {
+		t.Fatalf("checks=%+v state=%s regression=%v", checks, state, regression)
 	}
 }
 
@@ -1067,20 +1080,27 @@ func TestBlindBundleFailsOnMissingArtifacts(t *testing.T) {
 	attempt := AttemptResult{ID: "task/sol", BlindID: "b-3333333333333333", TaskRef: "t-1", State: "passed",
 		RouteID: "sol", RouteLabel: "Sol 6.2", Harness: "agy", Model: "sol-6.2",
 		Tries: []TryResult{{Try: 1, State: "passed"}}}
-	src := t.TempDir()
-	if err := writeBlindBundle(filepath.Join(src, "blind"), Results{SourceDir: src, Attempts: []AttemptResult{attempt}}); err == nil {
-		t.Fatal("writeBlindBundle succeeded with missing artifacts directory")
-	}
-	if err := os.MkdirAll(filepath.Join(src, "artifacts"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	for _, name := range []string{attempt.BlindID + ".patch", attempt.BlindID + ".log"} {
-		if err := os.WriteFile(filepath.Join(src, "artifacts", name), []byte("x\n"), 0o644); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if err := writeBlindBundle(filepath.Join(src, "blind2"), Results{SourceDir: src, Attempts: []AttemptResult{attempt}}); err == nil {
-		t.Fatal("writeBlindBundle succeeded with missing per-try log")
+	attempt.Tries[0].ArtifactPatch = "artifacts/" + attempt.BlindID + ".try1.patch"
+	suffixes := []string{".patch", ".log", ".try1.log", ".try1.patch"}
+	for _, missing := range suffixes {
+		t.Run(missing, func(t *testing.T) {
+			src := t.TempDir()
+			if err := os.Mkdir(filepath.Join(src, "artifacts"), 0755); err != nil {
+				t.Fatal(err)
+			}
+			for _, suffix := range suffixes {
+				if suffix == missing {
+					continue
+				}
+				if err := os.WriteFile(filepath.Join(src, "artifacts", attempt.BlindID+suffix), []byte("x\n"), 0644); err != nil {
+					t.Fatal(err)
+				}
+			}
+			err := writeBlindBundle(filepath.Join(src, "blind"), Results{SourceDir: src, Attempts: []AttemptResult{attempt}})
+			if err == nil || !strings.Contains(err.Error(), attempt.BlindID+missing) {
+				t.Fatalf("missing %s: got %v", missing, err)
+			}
+		})
 	}
 }
 

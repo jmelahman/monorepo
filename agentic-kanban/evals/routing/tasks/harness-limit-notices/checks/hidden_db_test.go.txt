@@ -12,6 +12,7 @@ func TestRoutingEvalHarnessLimitNoticesSurviveReopen(t *testing.T) {
 	notices := map[string]HarnessLimitNotice{
 		"codex":  {Until: until, Source: "weekly"},
 		"claude": {Until: until.Add(time.Hour), Source: "manual"},
+		"empty":  {},
 	}
 	s, err := Open(path)
 	if err != nil {
@@ -20,6 +21,7 @@ func TestRoutingEvalHarnessLimitNoticesSurviveReopen(t *testing.T) {
 	if err := s.SetHarnessLimitNotices(t.Context(), notices); err != nil {
 		t.Fatal(err)
 	}
+	delete(notices, "empty")
 	if err := s.Close(); err != nil {
 		t.Fatal(err)
 	}

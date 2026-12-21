@@ -103,17 +103,17 @@ or models.
 Ten real past tickets from this repository, each pinned to the commit before
 its real fix (`BaseCommit`) and the real fix commit (`ReferenceCommit`).
 Hidden acceptance checks live in `evals/routing/tasks/<id>/checks/`; each
-script fails at the base commit and passes at the reference commit (verified
+`accept.sh` fails at the base commit and passes at the reference commit (verified
 locally).
 
 ### Implementation — Sol 6.2 vs Astra 6.3 (4 tasks × 2 routes)
 
 | Task | Base → Reference | Behaviour checked |
 | --- | --- | --- |
-| `auto-review-read-only` | `6f4843d89d3f` → `6aa302f2e766` | `autoReviewerArgv(reviewer, model)`; opencode `--agent auto-review` via `OpencodeReviewerAgent`; claude plan mode with `Read,Grep,Glob`; `OpencodeReviewerConfig` read-only agent permissions. |
+| `auto-review-read-only` | `6f4843d89d3f` → `6aa302f2e766` | `autoReviewerArgv(reviewer, model)`; opencode `--agent auto-review` via `OpencodeReviewerAgent`; claude plan mode with `Read,Grep,Glob`; `OpencodeReviewerConfig` read-only permissions in both the config and the reviewer session environment; generated prompt policy and real ticket, note and diff content. |
 | `harness-quality-fixes` | `2230b5b003cd` → `4024ccfd5de7` | Mixed model stays on harness row; untouched archives make no phantom row; abandoned worked tickets count for harness + observed model; missing SHA retry keeps other numstats. |
 | `harness-limit-notices` | `29b437d57537` → `6f4843d89d3f` | New `HarnessLimitNotice` store round-trip; director does not resend unchanged limits across restart, notifies on new/changed/source/lift, and does not resend a lift. |
-| `job-wait-and-idle-notice` | `291f47d29c89` → `941643a33e1d` | `job submit` wait hint and `job wait --timeout`; `jobCompletionText`; `idlePromptShown`/`idleAtPrompt`/`SendAgentIfIdle` safety; worker instruction. |
+| `job-wait-and-idle-notice` | `291f47d29c89` → `941643a33e1d` | `job submit` wait hint and negative and expiring `job wait --timeout`, wrapped deadline and successful re-wait on the same job; real queue-to-PTY delivery to an idle but not a busy prompt; `jobCompletionText`; `idlePromptShown`/`idleAtPrompt`/`SendAgentIfIdle` safety; worker instruction. |
 
 ### Trivial — Luna 6 vs OpenCode DeepSeek (4 tasks × 2 routes)
 
@@ -121,26 +121,23 @@ locally).
 | --- | --- | --- |
 | `numstat-idempotent` | `59db69db33d4` → `e71e6aaae00d` | Duplicate numstat block does not double count; short+full SHA dedup in batch and fallback. |
 | `numstat-prefix-mapping` | `4024ccfd5de7` → `aada5ae62055` | Short SHA lookups map to the commit stat; landed tickets skipped by attempted rows. |
-| `worker-cli-permissions` | `e9a3ae4dcec8` → `4dff22bd9058` | `WorkerInstruction` names allowed CLI commands and forbidden actions, stays under 6 lines. |
-| `terminal-zdotdir-wrapper` | `abd86c449589` → `41578d7adf7a` | `.zlogin` wrapped; `.zshrc`/`.zlogin` pin HISTFILE and restore wrapper `ZDOTDIR` for nested/login zsh; `.zshenv`/`.zprofile` keep wrapper. |
+| `worker-cli-permissions` | `e9a3ae4dcec8` → `4dff22bd9058` | Instruction and guide name CLI commands and prohibited targets; instruction stays under 6 lines. |
+| `terminal-zdotdir-wrapper` | `abd86c449589` → `41578d7adf7a` | Real zsh sources user files and observes temporary user `ZDOTDIR` in rc/login; `.zshrc`/`.zlogin` pin HISTFILE and restore wrapper `ZDOTDIR` for nested/login zsh; `.zshenv`/`.zprofile` keep wrapper. |
 
 ### Visual QA source-contract — Terra 6.1 (2 tasks × 1 route)
 
 | Task | Base → Reference | Source contract checked |
 | --- | --- | --- |
-| `queue-chip-queued-count` | `8d0a31039e44` → `73999c7abd7e` | `queuedCount` fallback helper and types; `QUEUED N` labels in shell/title/popover; no `READY` label left. |
-| `phone-tabs-accent` | `58fdf4f64597` → `4f78ba3cf447` | Phone controls/tabs use the exact accent classes named in the brief (`text-accent-500`, `bg-accent-500/10`, `border-accent-500 bg-accent-500/10`); PhoneStudio uses `useTerminalPrefs`/`terminalColors`. |
+| `queue-chip-queued-count` | `8d0a31039e44` → `73999c7abd7e` | Bun executes count precedence (including zero), fallback, labels and column-aware titles; popover source mentions `QUEUED` and `queuedCount`. |
+| `phone-tabs-accent` | `58fdf4f64597` → `4f78ba3cf447` | Component files contain the accent classes named in the brief (`text-accent-500`, `bg-accent-500/10`, `border-accent-500`, any order); PhoneStudio mentions `useTerminalPrefs`/`terminalColors`. |
 
 These two tasks are **source-contract checks, not rendered visual-QA
-evidence**. Neither `bun` nor Node is installed in this worker environment, so
-the acceptance checks are substring/source assertions (`CheckKind:
-"source-contract"`, shown in the plan) over the observable label/class
-contracts of the real commits. They can pass without rendering a component and
-must not be used to claim Terra was compared on visual quality. The briefs name
-the expected files and behaviours so an agent is not asked to guess hidden
-identifiers. Phase 2 can replace or supplement them with rendered DOM/component
-or screenshot checks when Playwright/bun tooling is available; the runner
-already treats them as ordinary checks, so only the task scripts change.
+evidence**. The scripts need Bun (available through `nix develop`).
+They do not verify TypeScript types, which element receives a class, or
+what renders. Those details need blind review. The zsh task requires zsh;
+missing tools are check failures, not evidence of a model regression.
+Both generated prompt copy and the new worker instruction have explicit
+text contracts in the briefs; the checks don't judge equivalent prose.
 
 ## 3. Runner and dry-run plan
 
@@ -190,10 +187,12 @@ already treats them as ordinary checks, so only the task scripts change.
   Missing usage stays absent, never zero.
 - **Metrics.** Each attempt records `first_pass` (passed on the first try with
   no retry), final `state`, `regression` (failed check named `regression*`),
-  retries, active duration, and `review_duration_ms`. No phase-1 task includes a
-  regression check yet; regression detection is wired to a check named
-  `regression*.sh` so phase 2 can add baseline/regression scripts without
-  changing the runner. Blind-review elapsed time is recorded with
+  retries, active duration, and `review_duration_ms`. After hidden tests are removed,
+  each task runs `regression.sh` independently, even on acceptance failure:
+  affected Go packages (focused API tests for the relevant feature) or the existing Studio shell unit suite for web tasks.
+  The regression rate counts attempts failing that suite among attempts that
+  ran it. This includes build failures, timeouts and newly added failing tests;
+  it is not a baseline-subtracted estimate of new bugs. Blind-review elapsed time is recorded with
   `go run ./evals/routing review --results <results.json> --blind-id <id>
   --duration 5m`; the report adds it to mean time and shows the review column.
 - **Blind bundle.** Blind IDs (`b-<16 random hex>`) and task refs

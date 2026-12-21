@@ -9,3 +9,7 @@ allowed and expected, and that workers must not use direct HTTP to
 `kanban server deploy`. Update the director guide wording to match.
 
 Relevant code: `internal/harness/worker_instruction.go`, `docs/guide/director.md`.
+
+Text contract for both the guide and the instruction: name the listed commands
+and prohibited targets literally, and use the words “allowed and expected” for
+the permitted commands. Markdown backticks, line wrapping and case may vary.

@@ -60,6 +60,7 @@ type RouteReport struct {
 	Passed            int
 	FirstPass         int
 	Regression        int
+	RegressionSeen    int
 	CheckFailed       int
 	AgentFailed       int
 	Timeouts          int
@@ -151,6 +152,9 @@ func summarizeResults(results Results) ResultsReport {
 		firstPass := a.FirstPass || (a.State == "passed" && a.Retries == 0)
 		if firstPass {
 			dst.FirstPass++
+		}
+		if slices.ContainsFunc(a.Checks, func(c CheckResult) bool { return strings.HasPrefix(c.Name, "regression") }) {
+			dst.RegressionSeen++
 		}
 		if a.Regression {
 			dst.Regression++
@@ -247,8 +251,8 @@ func tokenStat(mean, lo, hi int64, seen, attempts int) string {
 
 func renderRoute(out io.Writer, r RouteReport) {
 	fmt.Fprintf(out, "%s (%s) — %s/%s\n", r.RouteID, r.Label, r.Harness, r.Model)
-	fmt.Fprintf(out, "  attempts: %d; first-pass: %s; final pass: %s; regressions: %d; retries: %d\n",
-		r.Attempts, r.FirstPassWilson.percent(), r.Pass.percent(), r.Regression, r.Retries)
+	fmt.Fprintf(out, "  attempts: %d; first-pass: %s; final pass: %s; regressions: %s; retries: %d\n",
+		r.Attempts, r.FirstPassWilson.percent(), r.Pass.percent(), wilson(r.Regression, r.RegressionSeen).percent(), r.Retries)
 	fmt.Fprintf(out, "  checks: %s; active+review time: mean %s; review: mean %s\n",
 		r.Checks.percent(), meanTime(r), reviewTime(r))
 	fmt.Fprintf(out, "  tokens all tries: in %s, out %s, total %s; sums: in=%d out=%d total=%d\n",
@@ -278,7 +282,7 @@ func renderReport(out io.Writer, results Results) error {
 	}
 	renderRoute(out, rep.Total)
 	fmt.Fprintln(out, "\nFirst-pass is attempts whose checks passed on the first try (no retry); final pass includes retried successes.")
-	fmt.Fprintln(out, "Intervals are 95% Wilson. Regressions count failed checks named regression*; no phase-1 task adds one yet.")
+	fmt.Fprintln(out, "Intervals are 95% Wilson. Regressions count attempts with a failed regression* check among attempts that ran such checks.")
 	fmt.Fprintln(out, "Time includes each attempt's agent+check duration plus recorded review time.")
 	fmt.Fprintln(out, "Token/review means show (seen/attempts) and [min-max] over reporting attempts; missing fields stay absent, never zero.")
 	fmt.Fprintln(out, "Blind-review mapping lives in private-mapping.json; share only the blind/ bundle with reviewers.")

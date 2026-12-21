@@ -2,11 +2,26 @@ package server
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strconv"
+	"strings"
 	"testing"
+	"time"
+
+	"github.com/jmelahman/kanban/internal/api"
+	"github.com/jmelahman/kanban/internal/client"
+	"github.com/jmelahman/kanban/internal/db"
+	"github.com/jmelahman/kanban/internal/harness"
+	"github.com/jmelahman/kanban/internal/jobs"
+	"github.com/jmelahman/kanban/internal/kanbantest"
 )
 
 func TestRoutingEvalJobSubmitWaitHint(t *testing.T) {
@@ -49,14 +64,141 @@ func TestRoutingEvalJobSubmitWaitHint(t *testing.T) {
 	}
 }
 
-func TestRoutingEvalJobWaitTimeoutFlag(t *testing.T) {
-	cmd := jobCmd()
-	wait, _, err := cmd.Find([]string{"wait"})
+func TestRoutingEvalWorkerWaitInstruction(t *testing.T) {
+	const want = "- When your work depends on a job you submitted, block on kanban job wait <id> with a suitable --timeout in the same turn. If the wait times out but the job is still running, wait again. Never end your turn while waiting on your own job."
+	for _, line := range strings.Split(harness.WorkerInstruction, "\n") {
+		if strings.EqualFold(strings.Join(strings.Fields(line), " "), want) {
+			return
+		}
+	}
+	t.Fatal("missing same-turn wait and retry instruction")
+}
+
+func TestRoutingEvalJobWaitAndDispatch(t *testing.T) {
+	t.Setenv("KANBAN_URL", "")
+	t.Setenv("KANBAN_API_URL", "")
+	// A session running these tests would pick the session and board.
+	t.Setenv("KANBAN_SESSION_ID", "")
+	t.Setenv("KANBAN_BOARD_ID", "")
+	env := kanbantest.New(t)
+	ctx := t.Context()
+	board := &db.Board{Name: "Jobs", Slug: "jobs", RepoPath: env.RepoPath,
+		WorktreeRoot: filepath.Join(env.Dir, "wt"), BaseBranch: "main"}
+	if err := env.Store.CreateBoard(ctx, board); err != nil {
+		t.Fatal(err)
+	}
+	cols, _ := env.Store.ListColumns(ctx, board.ID)
+	tk := &db.Ticket{BoardID: board.ID, ColumnID: cols[0].ID, Title: "Build", Slug: "build"}
+	if err := env.Store.CreateTicket(ctx, tk); err != nil {
+		t.Fatal(err)
+	}
+	sess := &db.Session{TicketID: tk.ID, WorktreePath: filepath.Join(env.Dir, "wt", "build"),
+		BranchName: "kanban/test/build", Status: db.SessionStatusStopped}
+	if err := env.Store.UpsertSession(ctx, sess); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(sess.WorktreePath, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	// Connect the real queue and mux ourselves: the pinned base's kanbantest
+	// server uses a nil job publisher, unlike production.
+	bus := api.NewEventBus()
+	queue, err := jobs.Open(t.TempDir(), bus)
 	if err != nil {
 		t.Fatal(err)
 	}
-	f := wait.Flags().Lookup("timeout")
-	if f == nil || f.DefValue != "0s" {
-		t.Fatalf("wait --timeout flag = %+v, want default 0s", f)
+	t.Cleanup(queue.Close)
+	server := httptest.NewServer(api.NewMux(api.Deps{Store: env.Store, Sessions: env.Sessions, Config: env.Config, Bus: bus, Jobs: queue}))
+	t.Cleanup(server.Close)
+	srv := server.URL
+	resp, err := http.Post(fmt.Sprintf("%s/api/sessions/%d/start", srv, sess.ID), "application/json", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("start session: %s", resp.Status)
+	}
+
+	// Run a real prompt in the submitting session and capture what the job
+	// completion observer types into it.
+	promptOut := filepath.Join(env.Dir, "notice")
+	fresh, err := env.Store.GetSession(ctx, sess.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	started, err := env.Sessions.StartAgent(ctx, fresh, "", []string{"sh", "-c", `
+printf 'loading\n'
+while [ ! -e ready ]; do sleep .02; done
+printf 'Ask anything\n'
+IFS= read -r line
+printf '%s\n' "$line" > "$1"
+sleep 30
+`, "prompt", promptOut}, sess.WorktreePath)
+	if err != nil || !started {
+		t.Fatalf("start agent = %v, %v", started, err)
+	}
+	t.Cleanup(func() { env.Sessions.StopAgent(t.Context(), sess.ID) })
+	c := client.New(srv, nil)
+	busy, err := c.SubmitJob(ctx, client.SubmitJobArgs{SessionID: sess.ID, Name: "busy", Command: "true"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := runJob(t, srv, "wait", strconv.FormatInt(busy.ID, 10)); err != nil {
+		t.Fatal(err)
+	}
+	// A busy notice must be dropped, not held until the prompt appears.
+	time.Sleep(300 * time.Millisecond)
+	if err := os.WriteFile(filepath.Join(sess.WorktreePath, "ready"), nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		screen, _ := env.Sessions.AgentScreen(sess.ID)
+		if strings.Contains(string(screen), "Ask anything") {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("agent prompt didn't appear")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+
+	release := filepath.Join(sess.WorktreePath, "finish-render")
+	queued, err := c.SubmitJob(ctx, client.SubmitJobArgs{SessionID: sess.ID, Name: "render",
+		Command: "for i in $(seq 1 200); do [ ! -e finish-render ] || exit 0; sleep .05; done; exit 1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	jobID := strconv.FormatInt(queued.ID, 10)
+	if _, err := runJob(t, srv, "wait", jobID, "--timeout=-1s"); err == nil || errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("negative timeout: %v", err)
+	}
+	start := time.Now()
+	_, err = runJob(t, srv, "wait", jobID, "--timeout", "100ms")
+	if elapsed := time.Since(start); elapsed < 75*time.Millisecond || elapsed > 3*time.Second {
+		t.Fatalf("100ms wait took %v", elapsed)
+	}
+	if !errors.Is(err, context.DeadlineExceeded) || !regexp.MustCompile("(?i)(not|without|never|isn't|wasn't) (been )?cancel|still running|continues").MatchString(err.Error()) {
+		t.Fatalf("job wait --timeout = %v, want deadline exceeded", err)
+	}
+	if err := os.WriteFile(release, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := runJob(t, srv, "wait", jobID, "--timeout", "5s"); err != nil {
+		t.Fatalf("timed-out wait should not cancel the job: %v", err)
+	}
+	wantNotice := fmt.Sprintf("[kanban] job %d (render) finished: succeeded; continue your task", queued.ID)
+	deadline = time.Now().Add(5 * time.Second)
+	for {
+		got, _ := os.ReadFile(promptOut)
+		if strings.Contains(string(got), wantNotice) {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("agent received %q, want %q", got, wantNotice)
+		}
+		time.Sleep(10 * time.Millisecond)
 	}
 }

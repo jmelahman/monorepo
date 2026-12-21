@@ -41,10 +41,15 @@ replace the agent with a scripted stub and never call a model.
   `ReferenceCommit` live in `tasks.go`.
 - `tasks/<id>/checks/accept.sh` — the scripted acceptance check. It copies
   hidden Go tests (stored as `*.go.txt` so `go test ./...` does not treat the
-  task fixtures as packages) or runs source assertions from `$CHECKS/checks/`,
+  task fixtures as packages) or runs web checks from `$CHECKS/checks/`,
   then removes anything it injected; the runner also strips injected files
   before collecting patches and kills the check's process group on timeout.
-  Every check fails at the base commit and passes at the reference commit.
+  Every acceptance check fails at the base commit and passes at the reference commit.
+  Each separate `regression.sh` runs existing package tests after hidden
+  fixtures are removed (Studio shell unit tests for web tasks). Regression
+  rates use only attempts that reached those checks. Inspect failures for
+  infrastructure errors before attributing them to a route.
+  Use `nix develop` for Bun and ensure zsh is on PATH for the shell task.
   The two visual-QA tasks are marked `source-contract` (not rendered visual
   evidence) until bun/Playwright rendered checks are available.
 - `plan`/`run`/`report`/`review` — embedded runner (`tasks.go`, `runner.go`,
@@ -65,9 +70,9 @@ replace the agent with a scripted stub and never call a model.
   refs and are shuffled with `crypto/rand` so neither refs nor order encode route
   pairing or identify Terra, and missing attempt/per-try artifacts fail bundle
   creation instead of emitting blank files.
-- The two visual-QA briefs spell out the exact source class contracts their
-  checks assert (`phone-tabs-accent`: `text-accent-500`, `bg-accent-500/10`,
-  `border-accent-500 bg-accent-500/10`); these remain source-contract only.
+- Bun runs the queue helper, label and title against new and legacy counts.
+  Popover identifiers and phone classes are source checks only; no ordering
+  of CSS classes is required. Component rendering needs separate review.
 - Results under `--out` (default `evals/results/routing`) are local artifacts,
   not source; do not commit them. Share the redacted bundle or a written
   summary, not a private mapping.

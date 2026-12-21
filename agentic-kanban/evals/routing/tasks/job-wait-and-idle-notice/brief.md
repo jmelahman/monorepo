@@ -28,3 +28,9 @@ Acceptance criteria:
 Relevant code: `cmd/server/job.go`, `internal/api/api.go`,
 `internal/api/job_notice.go`, `internal/session/headless.go`,
 `internal/session/idle_prompt.go`, `internal/harness/worker_instruction.go`.
+
+Standing instruction copy (use this line, ignoring case and whitespace):
+- When your work depends on a job you submitted, block on kanban job wait <id> with a suitable --timeout in the same turn. If the wait times out but the job is still running, wait again. Never end your turn while waiting on your own job.
+
+Update existing tests for the extra line. The timeout message should explicitly
+say “not canceled” (or “not cancelled”) or that the job is still running.
