@@ -26,6 +26,14 @@ When the on-screen keyboard opens, the session terminal shrinks to the space abo
 
 A session's terminal has one size shared by every browser attached to it. While your phone's keyboard is open, a desktop browser viewing the same session shows the shorter terminal too.
 
+## Dictating a director note
+
+On **PhoneStudio**, the mic button beside the director note box uses the browser's Web Speech API when it is available. If the browser doesn't provide `SpeechRecognition` or `webkitSpeechRecognition`, the button and its hint are hidden and the box works as a plain text field.
+
+Tap the mic to start dictating and tap it again to stop. Recognised speech is added to the existing draft in the note box; it is never sent automatically. Review and edit the text, then press Enter or send it yourself.
+
+Speech recognition may send your audio to a cloud service run by the browser vendor, so the composer shows a short privacy hint near the mic button. Check whether your browser's speech service meets your privacy needs before dictating sensitive notes.
+
 ## Install the app
 
 Open kanban over HTTPS, then:
