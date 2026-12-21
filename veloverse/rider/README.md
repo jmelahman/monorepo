@@ -42,6 +42,33 @@ full-build stats are in `rider/stats.json`, and the matched stills are under
 - `render_*.png`: renders with the bike: 1600 px wide, or 1280×720 for the game's views.
 - `stats.json`: the checks listed below.
 
+## Replacing the shared Unreal rider and bike
+
+The import stages **delete** their destination folders. Inside a queued `unreal` job in
+`vv`, with the editor closed, set `OC_RIDER_FBX` and `OC_BIKE_FBX` to the two export
+directories and `S` to a fresh ticket scratch directory. Archive the entire pair first.
+Don't use `cp -a` into scratch: the next render prunes files by their original mtime, so
+even a brand-new copy of an older import can disappear immediately.
+
+```sh
+set -e
+content=/workspace/ue/Veloverse/Content
+test ! -e "$S/Rider.tar"
+tar -C "$content" -cf "$S/Rider.tar" Rider
+tar -C "$content" -df "$S/Rider.tar"
+for asset in rider bike_parts; do
+    for stage in import assign; do
+        OC_STAGE=$stage timeout 600 bash scripts/ue_run.sh "import_$asset.py" "$S/${asset}_$stage.log"
+    done
+done
+```
+
+Check the assign logs for four takes, seven rider slots, nine bike parts and no unpainted
+slots. The archive is temporary (scratch age and size limits apply). To roll back with
+Unreal closed, verify `tar -tf "$S/Rider.tar"`, move the current `$content/Rider` aside
+to a new location, then run `tar -C "$content" -xf "$S/Rider.tar"`. Don't extract over
+the new import: it can contain additional assets, such as the helmet roughness map.
+
 ## Rider variants
 
 Omit `--variant` or use `--variant male` for the original rider. Either rider accepts
