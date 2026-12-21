@@ -245,6 +245,34 @@ def test_scratch_pruning_respects_age_cap_root_and_committed_files():
         assert tracked.exists() and not untracked.exists()
 
 
+def test_scratch_pruning_uses_arrival_time_for_age_and_cap_order():
+    with tempfile.TemporaryDirectory() as tmp:
+        base = pathlib.Path(tmp)
+        root = base / "shared"
+        day = 86400.0
+        now = time.time()
+
+        # Created first (earlier ctime), normal fresh mtime.
+        fresh = base / "shared" / "t1" / "fresh.png"
+        fresh.parent.mkdir(parents=True)
+        fresh.write_bytes(b"f" * 100)
+        time.sleep(0.05)
+        # Copied in later with an old mtime, like cp -a; ctime is now, so it just arrived.
+        backup = base / "shared" / "t1" / "backup.png"
+        backup.write_bytes(b"b" * 100)
+        old_stamp = now - 30 * day
+        os.utime(backup, (old_stamp, old_stamp))
+
+        # The old-mtime copy survives the age limit.
+        assert oc.prune_scratch(root=str(root), max_bytes=10**9, max_age_days=7) == []
+        assert fresh.exists() and backup.exists()
+
+        # Over the cap, the later-arriving backup is not the first to go.
+        removed = oc.prune_scratch(root=str(root), max_bytes=100, max_age_days=7)
+        assert removed == [str(fresh)]
+        assert backup.exists() and not fresh.exists()
+
+
 def test_biome_tables_are_tables():
     # biomes.apply lays each preset's tables over oc_climb's globals with .update(): a global
     # of the same name that isn't a dict failed every op on load (CANOPY, g7e).

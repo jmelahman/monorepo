@@ -47,8 +47,8 @@ full-build stats are in `rider/stats.json`, and the matched stills are under
 The import stages **delete** their destination folders. Inside a queued `unreal` job in
 `vv`, with the editor closed, set `OC_RIDER_FBX` and `OC_BIKE_FBX` to the two export
 directories and `S` to a fresh ticket scratch directory. Archive the entire pair first.
-Don't use `cp -a` into scratch: the next render prunes files by their original mtime, so
-even a brand-new copy of an older import can disappear immediately.
+`cp -a` into scratch is fine: pruning judges a file's age by when it arrived there (the newer
+of mtime and ctime), not just its original mtime.
 
 ```sh
 set -e

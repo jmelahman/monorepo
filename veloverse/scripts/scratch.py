@@ -17,7 +17,8 @@ Environment:
 
 Cleanup only ever unlinks regular files under the shared root, walking no symlinks, skipping
 .git and files tracked by git, removing files past the age limit first and then the oldest
-files until the cap is met.
+files until the cap is met. A file's age is judged by when it arrived in scratch: the newer of
+its mtime and ctime, so a freshly copied backup with an old mtime is not pruned at once.
 """
 
 from __future__ import annotations
@@ -188,7 +189,11 @@ def _tracked_files(root):
 
 
 def _scratch_files(root):
-    """Regular, untracked files under ROOT as (path, size, mtime); never follows symlinks."""
+    """Regular, untracked files under ROOT as (path, size, arrived); never follows symlinks.
+
+    The arrival time is the newer of mtime and ctime: copying a file with cp -a keeps its old
+    mtime, but ctime moves to now.
+    """
     tracked = _tracked_files(root)
     files = []
     for dirpath, dirnames, filenames in os.walk(root, followlinks=False):
@@ -212,7 +217,8 @@ def _scratch_files(root):
             real = os.path.realpath(path)
             if not _inside(root, real) or real in tracked:
                 continue
-            files.append((path, info.st_size, info.st_mtime))
+            arrived = max(info.st_mtime, info.st_ctime)
+            files.append((path, info.st_size, arrived))
     return files
 
 
@@ -248,7 +254,7 @@ def prune_scratch(
     deleted = []
 
     def remove(entry):
-        path, _size, _mtime = entry
+        path, _size, _arrived = entry
         real = os.path.realpath(path)
         if not _inside(root_real, real) or real == root_real:
             return False
@@ -280,7 +286,7 @@ def prune_scratch(
         remaining = list(files)
 
     # Then the cap: oldest first until the total is within the size limit.
-    total = sum(size for _path, size, _mtime in remaining)
+    total = sum(size for _path, size, _arrived in remaining)
     if cap >= 0 and total > cap:
         for entry in sorted(remaining, key=lambda f: (f[2], f[0])):
             if total <= cap:
