@@ -85,7 +85,6 @@ WINTER_BOULDER_RADIUS = {
 }
 WINTER_PROPS = "/Game/ANGRY_MESH/NaturePack_WinterEnvironment/Meshes/Props"
 WINTER_TREES = "/Game/ANGRY_MESH/NaturePack_WinterEnvironment/Meshes/Trees"
-WINTER_GRASS = "/Game/ANGRY_MESH/NaturePack_WinterEnvironment/Meshes/Grasses"
 COAST_CLIFFS = "/Game/Coast_Dunes_Environment_Set/Cliffs/Meshes"
 COAST_FENCES = "/Game/Coast_Dunes_Environment_Set/Fences/Meshes"
 COAST_DETAILS = "/Game/Coast_Dunes_Environment_Set/Details/Meshes"
@@ -6992,10 +6991,10 @@ def tree_feet(out, g, road, rng):
 
 def fab_foliage(out, g, bio, road, rng, taken=None):
     """3D wildflowers (PN_MeadowFlowers) on The Moor / meadows, coastal bluff grass + wild
-    roses (Coast_Dunes) along Big Sur & island shorelines, and frosted winter bushes + winter
-    grasses (ANGRY_MESH) in Frostholm. Keeps >=4.7 m off road centres (>=5.8 m on coast/rail
-    runs), avoids `taken` footprints & `town` biome, and gives 1.6-2.1 m bushes shadows + 250 m
-    cull so they never pop in shadowless."""
+    roses (Coast_Dunes) along Big Sur & island shorelines, and frosted winter bushes
+    (ANGRY_MESH) in Frostholm. Keeps >=4.7 m off road centres (>=5.8 m on coast/rail runs),
+    avoids `taken` footprints & `town` biome, and gives 1.6-2.1 m bushes shadows + 250 m cull
+    so they never pop in shadowless."""
     # Taller 0.6 m flower_02 rises above knee-high grass (weighted 2x vs 0.3 m flower_01/08).
     flowers = [f"{MEADOW_FLOWERS}/flower_02_{v:02d}" for v in (1, 2, 3, 4)] * 2 + [
         f"{MEADOW_FLOWERS}/flower_{k:02d}_{v:02d}" for k in (1, 8) for v in (1, 2, 3, 4)
@@ -7112,10 +7111,11 @@ def fab_foliage(out, g, bio, road, rng, taken=None):
                 )
                 n_cg += 1
 
-    # 3. Frostholm winter bushes & winter grasses (ANGRY_MESH) along snowy roadsides.
+    # 3. Frostholm winter bushes (ANGRY_MESH) along snowy roadsides. The old winter grass scatter
+    # (SM_Grass_A/B) was removed: those meshes render as bright green summer tufts on the snow
+    # (Brief 3). The skipped grass sites still consume the same RNG draws so every bush stays put.
     winter_bushes = [f"{WINTER_TREES}/SM_Bush_A_{i:02d}" for i in range(1, 6)]
-    winter_grass = [f"{WINTER_GRASS}/SM_Grass_{g}_{i:02d}" for g in ("A", "B") for i in range(1, 5)]
-    n_wb, n_wg = 0, 0
+    n_wb = 0
     snow_idx = np.where(biomes == "snow")[0]
     for idx in snow_idx[::2]:
         cx, cy = rpts[idx]
@@ -7143,22 +7143,15 @@ def fab_foliage(out, g, bio, road, rng, taken=None):
                 )
                 n_wb += 1
             else:
-                mesh = winter_grass[int(rng.integers(len(winter_grass)))]
-                sc = float(rng.uniform(0.8, 1.4))
-                out.add(
-                    "FabCoastFoliage",
-                    mesh,
-                    float(x),
-                    float(y),
-                    float(z) - 0.04,
-                    float(rng.uniform(0, 360)),
-                    sc,
-                )
-                n_wg += 1
+                # The removed winter grass branch drew three values per skipped site (mesh pick,
+                # scale, yaw); draw them here so later frost bush positions stay deterministic.
+                _ = rng.integers(8)
+                rng.uniform(0.8, 1.4)
+                rng.uniform(0, 360)
 
     print(
         f"fab_foliage: {n_flw} wildflowers, {n_cg} coastal grass, {n_cr} beach roses, "
-        f"{n_wb} winter bushes, {n_wg} winter grass",
+        f"{n_wb} winter bushes",
         flush=True,
     )
 
