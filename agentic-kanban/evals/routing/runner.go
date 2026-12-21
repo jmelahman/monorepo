@@ -190,10 +190,8 @@ func executePlan(ctx context.Context, plan Plan, opts RunOptions, out io.Writer)
 		SourceDir:   opts.OutDir,
 	}
 	taskByID := map[string]Task{}
-	taskRefs := map[string]string{}
 	for _, t := range plan.Tasks {
 		taskByID[t.ID] = t
-		taskRefs[t.ID] = newTaskRef()
 	}
 	var mapping []map[string]any
 	for _, pa := range plan.Attempts {
@@ -204,11 +202,9 @@ func executePlan(ctx context.Context, plan Plan, opts RunOptions, out io.Writer)
 		if !ok {
 			return fmt.Errorf("plan attempt %s references unknown task", pa.ID)
 		}
-		taskRef := taskRefs[pa.TaskID]
-		if taskRef == "" {
-			taskRef = newTaskRef()
-			taskRefs[pa.TaskID] = taskRef
-		}
+		// Task refs are opaque per-attempt identifiers. Shared refs would make
+		// unpaired visual-QA attempts identifiable as Terra in the blind bundle.
+		taskRef := newTaskRef()
 		res, err := runAttempt(ctx, repoRoot, task, pa, opts, newBlindID(), taskRef)
 		if err != nil {
 			return err
@@ -1073,9 +1069,27 @@ func writeBlindBundle(blindDir string, results Results) error {
 	}
 	items := []blindItem{}
 	artifactsDir := filepath.Join(results.SourceDir, "artifacts")
+	// Keep existing task refs only when every attempt already has a unique
+	// opaque ref (current runs). Otherwise assign fresh per-attempt refs so
+	// shared pair refs or singleton visual-QA refs cannot reveal routes.
+	useExistingRefs := len(results.Attempts) > 0
+	seenRefs := map[string]bool{}
 	for _, a := range results.Attempts {
-		patch, _ := os.ReadFile(filepath.Join(artifactsDir, a.BlindID+".patch"))
-		log, _ := os.ReadFile(filepath.Join(artifactsDir, a.BlindID+".log"))
+		if a.TaskRef == "" || seenRefs[a.TaskRef] {
+			useExistingRefs = false
+			break
+		}
+		seenRefs[a.TaskRef] = true
+	}
+	for _, a := range results.Attempts {
+		patch, err := readBlindArtifact(filepath.Join(artifactsDir, a.BlindID+".patch"))
+		if err != nil {
+			return err
+		}
+		log, err := readBlindArtifact(filepath.Join(artifactsDir, a.BlindID+".log"))
+		if err != nil {
+			return err
+		}
 		repl := blindIdentifiers(a)
 		paths := blindPaths(a)
 		safeLog := sanitizeForBlind(string(log), repl, paths)
@@ -1102,14 +1116,21 @@ func writeBlindBundle(blindDir string, results Results) error {
 				DurationMS: tr.DurationMS, Tokens: btTokens,
 			}
 			tryLogName := fmt.Sprintf("%s.try%d.log", a.BlindID, tr.Try)
-			tryLog, _ := os.ReadFile(filepath.Join(artifactsDir, tryLogName))
+			tryLog, err := readBlindArtifact(filepath.Join(artifactsDir, tryLogName))
+			if err != nil {
+				return err
+			}
 			safeTryLog := sanitizeForBlind(string(tryLog), repl, paths)
 			if err := os.WriteFile(filepath.Join(blindDir, tryLogName), []byte(safeTryLog), 0o644); err != nil {
 				return err
 			}
 			bt.Log = tryLogName
 			tryPatchName := fmt.Sprintf("%s.try%d.patch", a.BlindID, tr.Try)
-			if tryPatch, err := os.ReadFile(filepath.Join(artifactsDir, tryPatchName)); err == nil {
+			tryPatch, err := os.ReadFile(filepath.Join(artifactsDir, tryPatchName))
+			if err != nil && (tr.ArtifactPatch != "" || !os.IsNotExist(err)) {
+				return fmt.Errorf("read blind artifact %s: %w", tryPatchName, err)
+			}
+			if err == nil {
 				safeTryPatch := sanitizeForBlind(string(tryPatch), repl, paths)
 				if err := os.WriteFile(filepath.Join(blindDir, tryPatchName), []byte(safeTryPatch), 0o644); err != nil {
 					return err
@@ -1119,7 +1140,7 @@ func writeBlindBundle(blindDir string, results Results) error {
 			tries = append(tries, bt)
 		}
 		taskRef := a.TaskRef
-		if taskRef == "" {
+		if !useExistingRefs || taskRef == "" {
 			taskRef = newTaskRef()
 		}
 		items = append(items, blindItem{
@@ -1147,6 +1168,14 @@ func writeBlindBundle(blindDir string, results Results) error {
 		return err
 	}
 	return os.WriteFile(filepath.Join(blindDir, "index.json"), append(raw, '\n'), 0o644)
+}
+
+func readBlindArtifact(path string) ([]byte, error) {
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return nil, fmt.Errorf("read blind artifact %s: %w", path, err)
+	}
+	return raw, nil
 }
 
 func shuffleBlindItems[T any](items []T) error {

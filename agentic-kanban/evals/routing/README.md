@@ -61,8 +61,10 @@ replace the agent with a scripted stub and never call a model.
   ranges so small or partial samples are explicit. Blind sanitization redacts
   whole case-insensitive identifiers and actual runtime paths (including
   `worktrees/<runID>/<blindID>-tryN`) without rewriting ordinary code words or
-  literal `worktrees/` text; blind index items are shuffled with `crypto/rand`
-  so their order does not encode route pairing.
+  literal `worktrees/` text; blind index items get fresh opaque per-attempt task
+  refs and are shuffled with `crypto/rand` so neither refs nor order encode route
+  pairing or identify Terra, and missing attempt/per-try artifacts fail bundle
+  creation instead of emitting blank files.
 - The two visual-QA briefs spell out the exact source class contracts their
   checks assert (`phone-tabs-accent`: `text-accent-500`, `bg-accent-500/10`,
   `border-accent-500 bg-accent-500/10`); these remain source-contract only.

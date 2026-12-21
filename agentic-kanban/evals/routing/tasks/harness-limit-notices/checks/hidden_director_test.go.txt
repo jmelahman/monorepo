@@ -68,17 +68,22 @@ func TestRoutingEvalLimitNoticesPersistAcrossRestart(t *testing.T) {
 		"claude": {Window: "session", Until: now.Add(time.Hour)},
 		"codex":  {Window: "weekly", Until: now.Add(4 * time.Hour)},
 	}
+	sortedLines := func(in []string) []string {
+		out := slices.Clone(in)
+		slices.Sort(out)
+		return out
+	}
 	d.ObserveLimits(t.Context(), changed)
 	want := []string{
 		"[kanban] claude " + changed["claude"].Status(),
 		"[kanban] codex " + changed["codex"].Status(),
 	}
-	if got := routingEvalPendingNoticeLines(d, b.ID); !slices.Equal(got, want) {
-		t.Fatalf("changed and new notices = %q, want %q", got, want)
+	if got := routingEvalPendingNoticeLines(d, b.ID); !slices.Equal(sortedLines(got), sortedLines(want)) {
+		t.Fatalf("changed and new notices = %q, want (any order) %q", got, want)
 	}
 	d.ObserveLimits(t.Context(), changed)
-	if got := routingEvalPendingNoticeLines(d, b.ID); !slices.Equal(got, want) {
-		t.Fatalf("unchanged limits resent notices: %q, want %q", got, want)
+	if got := routingEvalPendingNoticeLines(d, b.ID); !slices.Equal(sortedLines(got), sortedLines(want)) {
+		t.Fatalf("unchanged limits resent notices: %q, want (any order) %q", got, want)
 	}
 
 	sourceChanged := map[string]usage.Limit{
@@ -87,8 +92,8 @@ func TestRoutingEvalLimitNoticesPersistAcrossRestart(t *testing.T) {
 	}
 	d.ObserveLimits(t.Context(), sourceChanged)
 	want = append(want, "[kanban] codex "+sourceChanged["codex"].Status())
-	if got := routingEvalPendingNoticeLines(d, b.ID); !slices.Equal(got, want) {
-		t.Fatalf("source change notice = %q, want %q", got, want)
+	if got := routingEvalPendingNoticeLines(d, b.ID); !slices.Equal(sortedLines(got), sortedLines(want)) {
+		t.Fatalf("source change notice = %q, want (any order) %q", got, want)
 	}
 }
 

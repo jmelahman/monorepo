@@ -956,6 +956,9 @@ func TestExecutePlanResolvesRelativeOutFromSubdirectory(t *testing.T) {
 
 func TestBlindIndexOrderIsRandomizedNotPlanOrder(t *testing.T) {
 	base := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(base, "artifacts"), 0o755); err != nil {
+		t.Fatal(err)
+	}
 	attempts := make([]AttemptResult, 10)
 	planOrder := make([]string, len(attempts))
 	for i := range attempts {
@@ -963,6 +966,12 @@ func TestBlindIndexOrderIsRandomizedNotPlanOrder(t *testing.T) {
 		attempts[i] = AttemptResult{
 			ID: "task/" + strconv.Itoa(i), BlindID: id, TaskRef: "t-" + strconv.Itoa(i), State: "passed",
 			RouteID: "sol", RouteLabel: "Sol 6.2", Harness: "agy", Model: "sol-6.2",
+		}
+		if err := os.WriteFile(filepath.Join(base, "artifacts", id+".patch"), []byte("patch "+id+"\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(base, "artifacts", id+".log"), []byte("log "+id+"\n"), 0o644); err != nil {
+			t.Fatal(err)
 		}
 		planOrder[i] = id
 	}
@@ -1006,6 +1015,72 @@ func TestBlindIndexOrderIsRandomizedNotPlanOrder(t *testing.T) {
 	}
 	if !sawDifferent {
 		t.Fatal("blind index order always matched plan order; shuffle did not take effect")
+	}
+}
+
+func TestBlindBundleUsesPerAttemptTaskRefsForSharedResultRefs(t *testing.T) {
+	src := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(src, "artifacts"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	a := AttemptResult{ID: "task/sol", BlindID: "b-1111111111111111", TaskRef: "t-shared", State: "passed",
+		RouteID: "sol", RouteLabel: "Sol 6.2", Harness: "agy", Model: "sol-6.2"}
+	b := AttemptResult{ID: "task/astra", BlindID: "b-2222222222222222", TaskRef: "t-shared", State: "passed",
+		RouteID: "astra", RouteLabel: "Astra 6.3", Harness: "agy", Model: "astra-6.3"}
+	for _, id := range []string{a.BlindID, b.BlindID} {
+		if err := os.WriteFile(filepath.Join(src, "artifacts", id+".patch"), []byte("diff\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(src, "artifacts", id+".log"), []byte("log\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	blindDir := filepath.Join(src, "blind")
+	if err := writeBlindBundle(blindDir, Results{SourceDir: src, Attempts: []AttemptResult{a, b}}); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := os.ReadFile(filepath.Join(blindDir, "index.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var idx struct {
+		Items []struct {
+			ID      string `json:"id"`
+			TaskRef string `json:"task_ref"`
+		} `json:"items"`
+	}
+	if err := json.Unmarshal(raw, &idx); err != nil {
+		t.Fatal(err)
+	}
+	if len(idx.Items) != 2 {
+		t.Fatalf("items = %+v", idx.Items)
+	}
+	if idx.Items[0].TaskRef == "" || idx.Items[1].TaskRef == "" {
+		t.Fatalf("empty task ref: %+v", idx.Items)
+	}
+	if idx.Items[0].TaskRef == idx.Items[1].TaskRef || idx.Items[0].TaskRef == "t-shared" || idx.Items[1].TaskRef == "t-shared" {
+		t.Fatalf("shared/result task ref leaked into blind index: %+v", idx.Items)
+	}
+}
+
+func TestBlindBundleFailsOnMissingArtifacts(t *testing.T) {
+	attempt := AttemptResult{ID: "task/sol", BlindID: "b-3333333333333333", TaskRef: "t-1", State: "passed",
+		RouteID: "sol", RouteLabel: "Sol 6.2", Harness: "agy", Model: "sol-6.2",
+		Tries: []TryResult{{Try: 1, State: "passed"}}}
+	src := t.TempDir()
+	if err := writeBlindBundle(filepath.Join(src, "blind"), Results{SourceDir: src, Attempts: []AttemptResult{attempt}}); err == nil {
+		t.Fatal("writeBlindBundle succeeded with missing artifacts directory")
+	}
+	if err := os.MkdirAll(filepath.Join(src, "artifacts"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{attempt.BlindID + ".patch", attempt.BlindID + ".log"} {
+		if err := os.WriteFile(filepath.Join(src, "artifacts", name), []byte("x\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := writeBlindBundle(filepath.Join(src, "blind2"), Results{SourceDir: src, Attempts: []AttemptResult{attempt}}); err == nil {
+		t.Fatal("writeBlindBundle succeeded with missing per-try log")
 	}
 }
 

@@ -206,10 +206,14 @@ already treats them as ordinary checks, so only the task scripts change.
   replaces only actual runtime worktree/check temp paths — including the real
   `worktrees/<runID>/<blindID>-tryN` layout, not ordinary patch text mentioning
   `worktrees/` — in patches, logs, per-try artifacts and the
-  entire `blind/index.json` including every `CheckResult.Output`; the index
-  omits `category` so visual tasks cannot be mapped to Terra. `blind/index.json`
-  items are shuffled with `crypto/rand` before writing, so position cannot reveal
-  fixed pair order (Sol/Astra, Luna/DeepSeek) or unpaired Terra tasks.
+  entire `blind/index.json` including every `CheckResult.Output`. Missing
+  attempt or per-try artifacts (patch/log) fail bundle creation instead of
+  emitting blank entries; the index
+  omits `category` and assigns a fresh opaque task ref to every attempt (the
+  runner also generates per-attempt refs), so neither shared pairs nor singleton
+  visual-QA refs can map items to Terra. `blind/index.json` items are shuffled
+  with `crypto/rand` before writing, so position cannot reveal fixed pair order
+  (Sol/Astra, Luna/DeepSeek) or unpaired Terra tasks.
 - **Report.** `report --results <results.json> [--blind-out <dir>]` prints
   per-route first-pass and final pass rates with 95% Wilson intervals,
   regressions, retries, mean active/review/total time, check pass rate/interval,
