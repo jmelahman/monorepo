@@ -1112,3 +1112,192 @@ func TestPrepareBunNodeModulesSeedsFromBoardCheckout(t *testing.T) {
 		t.Fatalf("seeded through symlinked checkout node_modules: %v", err)
 	}
 }
+
+func writeExec(t *testing.T, dir, name string) string {
+	t.Helper()
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	p := filepath.Join(dir, name)
+	if err := os.WriteFile(p, []byte("#!/bin/sh\necho ok\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	return p
+}
+
+func TestCLIBinDirResolution(t *testing.T) {
+	argsDir := filepath.Join(t.TempDir(), "args-bin")
+	argsTargetDir := filepath.Join(t.TempDir(), "target-bin")
+	argsTarget := writeExec(t, argsTargetDir, "kanban-server")
+	if err := os.MkdirAll(argsDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	argsLink := filepath.Join(argsDir, "kanban")
+	if err := os.Symlink(argsTarget, argsLink); err != nil {
+		t.Fatal(err)
+	}
+
+	lookDir := filepath.Join(t.TempDir(), "look-bin")
+	lookBin := writeExec(t, lookDir, "kanban")
+
+	exeDir := filepath.Join(t.TempDir(), "exe-bin")
+	exeBin := writeExec(t, exeDir, "kanban")
+
+	siblingDir := filepath.Join(t.TempDir(), "sibling-bin")
+	siblingServer := writeExec(t, siblingDir, "kanban-server")
+	writeExec(t, siblingDir, "kanban")
+
+	nonExecDir := filepath.Join(t.TempDir(), "nonexec-bin")
+	if err := os.MkdirAll(nonExecDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	nonExec := filepath.Join(nonExecDir, "kanban")
+	if err := os.WriteFile(nonExec, []byte("nope"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	noLook := func(string) (string, error) { return "", exec.ErrNotFound }
+	noExe := func() (string, error) { return "", os.ErrNotExist }
+
+	if got := cliBinDir([]string{argsLink}, func(string) (string, error) { return lookBin, nil }, func() (string, error) { return exeBin, nil }); got != argsDir {
+		t.Errorf("symlink os.Args[0] = %q, want symlink dir %q", got, argsDir)
+	}
+	if got := cliBinDir([]string{"kanban"}, func(string) (string, error) { return lookBin, nil }, func() (string, error) { return exeBin, nil }); got != lookDir {
+		t.Errorf("bare os.Args[0] fell back to LookPath = %q, want %q", got, lookDir)
+	}
+	if got := cliBinDir([]string{"/tmp/kanban-server"}, func(string) (string, error) { return lookBin, nil }, noExe); got != lookDir {
+		t.Errorf("non-kanban os.Args[0] = %q, want LookPath %q", got, lookDir)
+	}
+	if got := cliBinDir([]string{"/tmp/foo.test"}, noLook, func() (string, error) { return exeBin, nil }); got != exeDir {
+		t.Errorf("os.Executable() named kanban = %q, want %q", got, exeDir)
+	}
+	if got := cliBinDir([]string{"/tmp/foo.test"}, noLook, func() (string, error) { return siblingServer, nil }); got != siblingDir {
+		t.Errorf("os.Executable() sibling kanban = %q, want %q", got, siblingDir)
+	}
+	if got := cliBinDir([]string{nonExec}, func(string) (string, error) { return nonExec, nil }, func() (string, error) { return nonExec, nil }); got != "" {
+		t.Errorf("non-executable kanban = %q, want empty", got)
+	}
+	if got := cliBinDir([]string{"/tmp/foo.test"}, noLook, func() (string, error) { return "/tmp/foo.test", nil }); got != "" {
+		t.Errorf("no matching kanban = %q, want empty", got)
+	}
+}
+
+func TestEnsureCLIOnPath(t *testing.T) {
+	cliDir := filepath.Join(t.TempDir(), "cli")
+	if err := os.MkdirAll(cliDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	// Appends without shadowing earlier entries.
+	if got, want := EnsureCLIOnPath("/devshell/bin:/usr/bin", cliDir, nil, nil), "/devshell/bin:/usr/bin:"+cliDir; got != want {
+		t.Errorf("append = %q, want %q", got, want)
+	}
+	// Does not duplicate (including uncleaned path forms).
+	already := "/devshell/bin:" + cliDir + "/:/usr/bin"
+	if got := EnsureCLIOnPath(already, cliDir, nil, nil); got != already {
+		t.Errorf("dedup = %q, want %q", got, already)
+	}
+	// Empty base PATH.
+	if got := EnsureCLIOnPath("", cliDir, nil, nil); got != cliDir {
+		t.Errorf("empty PATH = %q, want %q", got, cliDir)
+	}
+	// Blocked inside a writable mount unless covered by an RO bind.
+	writableRoot := t.TempDir()
+	writableCLI := filepath.Join(writableRoot, "bin")
+	if got := EnsureCLIOnPath("/usr/bin", writableCLI, []string{writableRoot}, nil); got != "/usr/bin" {
+		t.Errorf("writable CLI dir = %q, want unchanged", got)
+	}
+	if got, want := EnsureCLIOnPath("/usr/bin", writableCLI, []string{writableRoot}, []string{writableCLI}), "/usr/bin:"+writableCLI; got != want {
+		t.Errorf("RO-bound CLI dir inside writable root = %q, want %q", got, want)
+	}
+}
+
+func TestProcessEnvIncludesCLIAndSurvivesLoginShell(t *testing.T) {
+	cliDir := filepath.Join(t.TempDir(), "kanban-cli")
+	cliBin := writeExec(t, cliDir, "kanban")
+	earlyDir := filepath.Join(t.TempDir(), "early-bin")
+	if err := os.MkdirAll(earlyDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	origPath := os.Getenv("PATH")
+	var baseParts []string
+	for _, p := range filepath.SplitList(origPath) {
+		if _, err := os.Stat(filepath.Join(p, "kanban")); err == nil {
+			continue
+		}
+		baseParts = append(baseParts, p)
+	}
+	basePath := strings.Join(baseParts, string(os.PathListSeparator))
+	t.Setenv("PATH", cliDir+string(os.PathListSeparator)+basePath)
+	t.Setenv("__NIXOS_SET_ENVIRONMENT_DONE", "")
+
+	// Explicit PATH without cliDir: both PTYCommand and Command must append cliDir once.
+	sb := &Sandbox{Spec: Spec{
+		Dir:    t.TempDir(),
+		Direct: true,
+		Env:    map[string]string{"PATH": earlyDir + string(os.PathListSeparator) + basePath},
+	}}
+	assertEnv := func(label string, kvs []string, wantEarlier string) {
+		t.Helper()
+		m := envMap(kvs)
+		parts := filepath.SplitList(m["PATH"])
+		cliIdx, earlyIdx, count := -1, -1, 0
+		for i, p := range parts {
+			cp := filepath.Clean(p)
+			if cp == filepath.Clean(cliDir) {
+				if cliIdx == -1 {
+					cliIdx = i
+				}
+				count++
+			}
+			if wantEarlier != "" && cp == filepath.Clean(wantEarlier) && earlyIdx == -1 {
+				earlyIdx = i
+			}
+		}
+		if count != 1 {
+			t.Fatalf("%s: PATH contains %q %d times, want 1: %q", label, cliDir, count, m["PATH"])
+		}
+		if wantEarlier != "" && (earlyIdx == -1 || cliIdx < earlyIdx) {
+			t.Fatalf("%s: cliDir index %d shadowed earlier %q index %d: %q", label, cliIdx, wantEarlier, earlyIdx, m["PATH"])
+		}
+		if m[nixosSetEnvDoneEnv] != "1" {
+			t.Fatalf("%s: %s = %q, want 1", label, nixosSetEnvDoneEnv, m[nixosSetEnvDoneEnv])
+		}
+	}
+
+	_, _, ptyEnv, err := sb.PTYCommand([]string{"true"}, "", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertEnv("PTYCommand", ptyEnv, earlyDir)
+
+	cmd, err := sb.Command(context.Background(), []string{"true"}, "", []string{"PATH=" + earlyDir + string(os.PathListSeparator) + basePath})
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertEnv("Command", cmd.Env, earlyDir)
+
+	// An explicit value in extraEnv is preserved instead of overwritten.
+	customEnv, err := sb.Command(context.Background(), []string{"true"}, "", []string{nixosSetEnvDoneEnv + "=custom"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := envMap(customEnv.Env)[nixosSetEnvDoneEnv]; got != "custom" {
+		t.Errorf("explicit %s = %q, want custom", nixosSetEnvDoneEnv, got)
+	}
+
+	// Real bash -lc must still resolve kanban and keep earlyDir ahead of cliDir.
+	if _, err := exec.LookPath("bash"); err != nil {
+		t.Skip("bash not on PATH")
+	}
+	out, err := sb.Run(context.Background(), []string{"bash", "-lc", `printf '%s\n%s\n' "$(command -v kanban)" "$PATH"`}, "")
+	if err != nil {
+		t.Fatalf("bash -lc failed: %v\nout: %s", err, out)
+	}
+	lines := strings.SplitN(strings.TrimSpace(out), "\n", 2)
+	if len(lines) != 2 {
+		t.Fatalf("unexpected output: %q", out)
+	}
+	if lines[0] != cliBin {
+		t.Fatalf("bash -lc command -v kanban = %q, want %q (PATH=%q)", lines[0], cliBin, lines[1])
+	}
+}

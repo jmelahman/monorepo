@@ -367,3 +367,70 @@ func TestSubmitValidates(t *testing.T) {
 		}
 	}
 }
+
+func TestJobPathIncludesCLIBinDirAndSurvivesLoginShell(t *testing.T) {
+	// Use tempDir so a detached systemd --user unit can see the fake kanban binary too.
+	cliDir := tempDir(t)
+	cliBin := filepath.Join(cliDir, "kanban")
+	if err := os.WriteFile(cliBin, []byte("#!/bin/sh\necho from-test-cli\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	earlyDir := tempDir(t)
+	var baseParts []string
+	for _, p := range filepath.SplitList(os.Getenv("PATH")) {
+		if _, err := os.Stat(filepath.Join(p, "kanban")); err == nil {
+			continue
+		}
+		baseParts = append(baseParts, p)
+	}
+	basePath := strings.Join(baseParts, string(os.PathListSeparator))
+	t.Setenv("PATH", cliDir+string(os.PathListSeparator)+basePath)
+	t.Setenv("__NIXOS_SET_ENVIRONMENT_DONE", "")
+
+	q, _, sb := open(t)
+	// Submit with a job PATH that omits cliDir and puts earlyDir first, and with
+	// a bare Spec.Env so the job path must be populated by the shared helper.
+	j, err := q.Submit(Spec{
+		BoardID: 1, SessionID: 1, Sandbox: sb,
+		Env:     []string{"PATH=" + earlyDir + string(os.PathListSeparator) + basePath},
+		Command: `bash -lc 'printf "%s\n%s\n" "$(command -v kanban)" "$PATH"'`,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	done := wait(t, q, j.ID)
+	logBytes, err := os.ReadFile(done.LogPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if done.State != Succeeded {
+		t.Fatalf("job state = %s (err=%q), log:\n%s", done.State, done.Error, logBytes)
+	}
+	lines := strings.SplitN(strings.TrimSpace(string(logBytes)), "\n", 2)
+	if len(lines) != 2 {
+		t.Fatalf("unexpected job output: %q", string(logBytes))
+	}
+	if lines[0] != cliBin {
+		t.Fatalf("job bash -lc command -v kanban = %q, want %q (PATH=%q)", lines[0], cliBin, lines[1])
+	}
+	parts := filepath.SplitList(lines[1])
+	cliIdx, earlyIdx, count := -1, -1, 0
+	for i, p := range parts {
+		cp := filepath.Clean(p)
+		if cp == filepath.Clean(cliDir) {
+			if cliIdx == -1 {
+				cliIdx = i
+			}
+			count++
+		}
+		if cp == filepath.Clean(earlyDir) && earlyIdx == -1 {
+			earlyIdx = i
+		}
+	}
+	if count != 1 {
+		t.Fatalf("job PATH contains %q %d times, want 1: %q", cliDir, count, lines[1])
+	}
+	if earlyIdx == -1 || cliIdx < earlyIdx {
+		t.Fatalf("job PATH cliDir index %d shadowed earlier %q index %d: %q", cliIdx, earlyDir, earlyIdx, lines[1])
+	}
+}

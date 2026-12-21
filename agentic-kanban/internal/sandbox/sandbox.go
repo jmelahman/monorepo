@@ -239,6 +239,116 @@ func UserToolDirs(home string) []string {
 	}
 }
 
+// nixosSetEnvDoneEnv is checked by NixOS's /etc/profile (bash -lc, sh -l) and
+// /etc/zshenv (zsh -c, zsh -lc) before sourcing set-environment, which
+// unconditionally overwrites PATH and drops both the kanban CLI directory and
+// any nix develop devShell tools.
+// See REGRESSIONS.md: "NixOS login shells reset PATH unless __NIXOS_SET_ENVIRONMENT_DONE is set".
+const nixosSetEnvDoneEnv = "__NIXOS_SET_ENVIRONMENT_DONE"
+
+// CLIBinDir returns the directory containing the kanban CLI executable, or ""
+// when it cannot be resolved. It prefers an explicit os.Args[0] path to a
+// "kanban" executable (preserving symlink directories before exec resolution,
+// such as a symlink to kanban-server), then exec.LookPath("kanban"), then
+// os.Executable() when it is named "kanban" or sits alongside one.
+func CLIBinDir() string {
+	return cliBinDir(os.Args, exec.LookPath, os.Executable)
+}
+
+func cliBinDir(args []string, lookPath func(string) (string, error), executable func() (string, error)) string {
+	if len(args) > 0 && strings.ContainsRune(args[0], filepath.Separator) {
+		if abs, err := filepath.Abs(args[0]); err == nil && filepath.Base(abs) == "kanban" && isExecutableFile(abs) {
+			return filepath.Dir(abs)
+		}
+	}
+	if p, err := lookPath("kanban"); err == nil && p != "" {
+		if abs, err := filepath.Abs(p); err == nil && isExecutableFile(abs) {
+			return filepath.Dir(abs)
+		}
+	}
+	if exe, err := executable(); err == nil && exe != "" {
+		dir := filepath.Dir(exe)
+		if filepath.Base(exe) == "kanban" && isExecutableFile(exe) {
+			return dir
+		}
+		if isExecutableFile(filepath.Join(dir, "kanban")) {
+			return dir
+		}
+	}
+	return ""
+}
+
+func isExecutableFile(p string) bool {
+	info, err := os.Stat(p)
+	return err == nil && !info.IsDir() && info.Mode()&0o111 != 0
+}
+
+// EnsureCLIOnPath appends dir to pathEnv unless dir is empty, already present
+// on pathEnv (compared via filepath.Clean), or inside a session-writable mount
+// not covered by readOnlyDirs. Appending keeps devShell and user tools earlier
+// on PATH from being shadowed.
+func EnsureCLIOnPath(pathEnv, dir string, writableDirs, readOnlyDirs []string) string {
+	if dir == "" {
+		return pathEnv
+	}
+	dir = filepath.Clean(dir)
+	if pathBlocklist(writableDirs, readOnlyDirs)(dir) {
+		return pathEnv
+	}
+	var parts []string
+	for _, part := range filepath.SplitList(pathEnv) {
+		if part == "" {
+			continue
+		}
+		if filepath.Clean(part) == dir {
+			return pathEnv
+		}
+		parts = append(parts, part)
+	}
+	parts = append(parts, dir)
+	return strings.Join(parts, string(filepath.ListSeparator))
+}
+
+// ApplyCLIEnv ensures the resolved kanban CLI directory is on env["PATH"]
+// (appended, without duplicating, and never inside a writable mount) and sets
+// __NIXOS_SET_ENVIRONMENT_DONE=1 when unset so NixOS /etc/profile (bash -lc)
+// and /etc/zshenv (zsh -c/-lc) do not reset PATH by sourcing set-environment.
+func ApplyCLIEnv(env map[string]string, home string, spec Spec) {
+	if env == nil {
+		return
+	}
+	basePath, ok := env["PATH"]
+	if !ok {
+		basePath = os.Getenv("PATH")
+	}
+	env["PATH"] = EnsureCLIOnPath(basePath, CLIBinDir(), spec.SessionWritableDirs(home), spec.ROBinds)
+	if _, set := env[nixosSetEnvDoneEnv]; !set {
+		env[nixosSetEnvDoneEnv] = "1"
+	}
+}
+
+func pathBlocklist(writableDirs, readOnlyDirs []string) func(string) bool {
+	writable := cleanPathRoots(writableDirs)
+	readOnly := cleanPathRoots(readOnlyDirs)
+	return func(p string) bool {
+		if p == "" || !filepath.IsAbs(p) {
+			return false
+		}
+		cp := filepath.Clean(p)
+		for _, ro := range readOnly {
+			if pathEqualsOrAncestor(ro, cp) {
+				return false
+			}
+		}
+		for _, w := range writable {
+			if pathEqualsOrAncestor(w, cp) {
+				return true
+			}
+		}
+		return false
+	}
+}
+
 // SessionWritableDirs returns the host directories a sandbox mounts
 // writable whose paths could also appear in PATH: every writable bind, plus
 // the dedicated state home and its mounted $HOME destination when the
@@ -260,25 +370,7 @@ func (s *Spec) SessionWritableDirs(home string) []string {
 // inherited PATH, unless a read-only bind covers the entry. The remaining
 // inherited entries keep their original order.
 func PrependToolPath(pathEnv, home string, writableDirs, readOnlyDirs []string) string {
-	writable := cleanPathRoots(writableDirs)
-	readOnly := cleanPathRoots(readOnlyDirs)
-	blocked := func(p string) bool {
-		if p == "" || !filepath.IsAbs(p) {
-			return false
-		}
-		cp := filepath.Clean(p)
-		for _, ro := range readOnly {
-			if pathEqualsOrAncestor(ro, cp) {
-				return false
-			}
-		}
-		for _, w := range writable {
-			if pathEqualsOrAncestor(w, cp) {
-				return true
-			}
-		}
-		return false
-	}
+	blocked := pathBlocklist(writableDirs, readOnlyDirs)
 	var parts []string
 	seen := map[string]bool{}
 	add := func(p string) {
@@ -1463,9 +1555,18 @@ func (s *Sandbox) Command(ctx context.Context, argv []string, dir string, extraE
 			cmd.Dir = s.Spec.Dir
 		}
 	}
-	cmd.Env = mergeEnv(BaseEnv(), s.Spec.Env, extraEnv, s.Spec.Unset, s.Spec.UnsetPrefixes)
+	cmd.Env = s.processEnv(extraEnv)
 	newGroup(cmd)
 	return cmd, nil
+}
+
+// processEnv builds the sorted environment for a process launched in s,
+// ensuring the kanban CLI directory is on PATH and survives NixOS login shells.
+func (s *Sandbox) processEnv(extraEnv []string) []string {
+	m := mergeEnvMap(BaseEnv(), s.Spec.Env, extraEnv)
+	home, _ := os.UserHomeDir()
+	ApplyCLIEnv(m, home, s.Spec)
+	return finalizeEnvMap(m, s.Spec.Unset, s.Spec.UnsetPrefixes)
 }
 
 // Run runs argv in the sandbox and returns its combined output.
@@ -1490,6 +1591,10 @@ func MergeEnv(base []string, layer map[string]string, extra []string) []string {
 }
 
 func mergeEnv(base []string, layer map[string]string, extra []string, unset, unsetPrefixes []string) []string {
+	return finalizeEnvMap(mergeEnvMap(base, layer, extra), unset, unsetPrefixes)
+}
+
+func mergeEnvMap(base []string, layer map[string]string, extra []string) map[string]string {
 	m := map[string]string{}
 	add := func(kvs []string) {
 		for _, kv := range kvs {
@@ -1501,6 +1606,10 @@ func mergeEnv(base []string, layer map[string]string, extra []string, unset, uns
 	add(base)
 	maps.Copy(m, layer)
 	add(extra)
+	return m
+}
+
+func finalizeEnvMap(m map[string]string, unset, unsetPrefixes []string) []string {
 	for _, k := range unset {
 		delete(m, k)
 	}

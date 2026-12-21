@@ -1408,3 +1408,17 @@ under that lock, so an unarchive between the write and cleanup wins.
   subscript form. And `go list -f '{{.ImportPath}}\t...'` prints the `\t`
   literally, so `FS = "\t"` saw a single field and package dirs never
   matched — build the template with `printf '%b'`.
+
+### NixOS login shells reset PATH unless `__NIXOS_SET_ENVIRONMENT_DONE` is set
+
+On NixOS, `/etc/profile` (read by `bash -lc` and `sh -l`) and `/etc/zshenv`
+(read by every `zsh` invocation) source `set-environment` whenever
+`__NIXOS_SET_ENVIRONMENT_DONE` is unset. `set-environment` unconditionally
+overwrites `PATH` with the system/profile directories, wiping out `~/.local/bin`
+(or any custom `kanban` CLI directory), `KANBAN_AGENTS_BIN`, `~/.cargo/bin`, and
+any `nix develop` devShell tools. `sandbox.BaseEnv()` previously dropped
+`__NIXOS_SET_ENVIRONMENT_DONE`, and systemd user services do not set it. Keep
+`sandbox.ApplyCLIEnv` setting `__NIXOS_SET_ENVIRONMENT_DONE=1` when unset (used
+by both `session` specs and `Sandbox.Command` / `Sandbox.PTYCommand` so workers
+and transient-unit jobs share one helper), and keep it appending the resolved
+`kanban` CLI directory without duplicating it or shadowing devShell tools.

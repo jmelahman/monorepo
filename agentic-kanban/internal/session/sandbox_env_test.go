@@ -48,3 +48,57 @@ func TestWorkerSpecSetsWritableUVCacheEnvironment(t *testing.T) {
 		}
 	}
 }
+
+func TestWorkerAndStandaloneSpecsIncludeCLIBinDirWithoutDuplication(t *testing.T) {
+	t.Setenv("KANBAN_CONFIG", filepath.Join(t.TempDir(), "missing.toml"))
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	cliDir := filepath.Join(t.TempDir(), "cli-bin")
+	if err := os.MkdirAll(cliDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(cliDir, "kanban"), []byte("#!/bin/sh\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	otherBin := filepath.Join(t.TempDir(), "other-bin")
+	if err := os.MkdirAll(otherBin, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", cliDir+string(os.PathListSeparator)+otherBin+string(os.PathListSeparator)+cliDir)
+
+	worktree := t.TempDir()
+	store, err := db.Open(filepath.Join(t.TempDir(), "kanban.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	board := &db.Board{Name: "CLI", Slug: "cli", RepoPath: worktree, BaseBranch: "main"}
+	if err := store.CreateBoard(context.Background(), board); err != nil {
+		t.Fatal(err)
+	}
+	m := &Manager{store: store, stateDir: t.TempDir()}
+	sess := &db.Session{ID: 11, WorktreePath: worktree}
+
+	workerSpec, err := m.sandboxSpec(context.Background(), board, sess, ResolvedPaths{RepoPath: worktree, HasRepo: true}, worktree)
+	if err != nil {
+		t.Fatal(err)
+	}
+	standaloneSpec, err := m.StandaloneSpec(context.Background(), board, worktree, nil, nil, "director-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for label, spec := range map[string]sandbox.Spec{"worker": workerSpec, "standalone": standaloneSpec} {
+		count := 0
+		for _, p := range filepath.SplitList(spec.Env["PATH"]) {
+			if filepath.Clean(p) == filepath.Clean(cliDir) {
+				count++
+			}
+		}
+		if count != 1 {
+			t.Errorf("%s PATH contains %q %d times, want 1: %q", label, cliDir, count, spec.Env["PATH"])
+		}
+		if spec.Env["__NIXOS_SET_ENVIRONMENT_DONE"] != "1" {
+			t.Errorf("%s __NIXOS_SET_ENVIRONMENT_DONE = %q, want 1", label, spec.Env["__NIXOS_SET_ENVIRONMENT_DONE"])
+		}
+	}
+}

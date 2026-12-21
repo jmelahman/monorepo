@@ -271,13 +271,16 @@ func prepareSharedCaches(ctx context.Context, home string, sessionID int64, hasR
 // when the server itself runs with a minimal systemd PATH. Inherited PATH
 // entries under any session-writable mount (including ~/.bun/bin, ~/go/bin
 // and the worktree) are dropped, so a previous session cannot plant a binary
-// there and hijack a later one.
+// there and hijack a later one. It also applies the shared CLI environment
+// (resolved kanban directory appended without duplication, plus the NixOS
+// login-shell guard).
 func applySessionPath(env map[string]string, home string, spec sandbox.Spec) {
 	basePath, ok := env["PATH"]
 	if !ok {
 		basePath = os.Getenv("PATH")
 	}
 	env["PATH"] = sandbox.PrependToolPath(basePath, home, spec.SessionWritableDirs(home), spec.ROBinds)
+	sandbox.ApplyCLIEnv(env, home, spec)
 }
 
 // applyAgentsBinPath puts the configured pinned-agents bin directory first on
