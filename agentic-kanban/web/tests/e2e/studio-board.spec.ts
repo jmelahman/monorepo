@@ -162,6 +162,49 @@ test.describe("Studio board view", () => {
     await expect(ticketPane).toContainText("Alpha active work");
   });
 
+  test("Ticket view fills the main area instead of the saved sidebar width", async ({
+    page,
+    projects: { director },
+  }) => {
+    await standInDirector(page, director.id);
+    const studio = new StudioPage(page);
+    await studio.goto(director.id);
+    // A narrow remembered Board sidebar: the Ticket view must ignore it and
+    // fill everything beside the Overview column, while Board keeps using it.
+    await page.evaluate(() => localStorage.setItem("studio.ticketSidebar.width", "400"));
+    await studio.reload();
+
+    await studio.topBar.boardSwitch.click();
+    await studio.topBar.expectMainView("board");
+    const card = studio.boardView.locator('[data-ticket-card="true"]', {
+      hasText: "Alpha active work",
+    });
+    await card.click();
+    await studio.ticketSidebar.expectOpen("Alpha active work");
+    await studio.ticketSidebar.expectWidth(400);
+
+    // The Board sidebar still resizes by dragging its handle.
+    await studio.ticketSidebar.resizeBy(-80);
+    await studio.ticketSidebar.expectWidthGreaterThan(400);
+
+    await studio.ticketSidebar.expand();
+    await studio.topBar.expectMainView("ticket");
+    await expect(studio.overview).toBeVisible();
+    await studio.ticketPane.expectFillsTicketRegion();
+    await studio.ticketPane.expectWidth(
+      page.viewportSize()!.width - (await studio.overview.boundingBox())!.width,
+    );
+    await expect
+      .poll(async () => Math.round((await studio.ticketPane.root.boundingBox())?.width ?? 0))
+      .toBeGreaterThan(400);
+
+    // Switching back to Board restores the resized sidebar width.
+    await studio.topBar.boardSwitch.click();
+    await studio.topBar.expectMainView("board");
+    await studio.ticketSidebar.expectOpen("Alpha active work");
+    await studio.ticketSidebar.expectWidthGreaterThan(400);
+  });
+
   test("N creates in the selected project, and A archives the open ticket", async ({
     page,
     projects: { director, alpha },

@@ -103,6 +103,27 @@ export class TicketPane {
     this.header = this.root.locator(":scope > header");
   }
 
+  async expectWidth(width: number) {
+    await expect
+      .poll(async () => Math.round((await this.root.boundingBox())?.width ?? 0))
+      .toBe(width);
+  }
+
+  // The Ticket main view pane fills its region (all width beside the
+  // Overview column), never the narrower saved Board-sidebar width.
+  async expectFillsTicketRegion() {
+    const region = this.page.getByRole("region", { name: "Ticket" });
+    await expect
+      .poll(async () => {
+        const [paneBox, regionBox] = await Promise.all([
+          this.root.boundingBox(),
+          region.boundingBox(),
+        ]);
+        return paneBox && regionBox ? Math.round(paneBox.width - regionBox.width) : null;
+      })
+      .toBe(0);
+  }
+
   async expectHeaderControls(expandable: boolean) {
     const names = expandable ? ["Expand", "Close ticket"] : ["Close ticket"];
     const buttons = this.header.getByRole("button");
@@ -170,6 +191,29 @@ export class TicketSidebar {
   async expectOpen(ticketTitle: string) {
     await expect(this.root).toBeVisible();
     await expect(this.root).toContainText(ticketTitle);
+  }
+
+  async expectWidth(width: number) {
+    await expect
+      .poll(async () => Math.round((await this.root.boundingBox())?.width ?? 0))
+      .toBe(width);
+  }
+
+  async expectWidthGreaterThan(width: number) {
+    await expect
+      .poll(async () => Math.round((await this.root.boundingBox())?.width ?? 0))
+      .toBeGreaterThan(width);
+  }
+
+  async resizeBy(dx: number) {
+    const handle = this.page.locator("[data-ticket-sidebar-divider]");
+    const box = (await handle.boundingBox())!;
+    const x = box.x + box.width / 2;
+    const y = box.y + box.height / 2;
+    await this.page.mouse.move(x, y);
+    await this.page.mouse.down();
+    await this.page.mouse.move(x + dx, y, { steps: 5 });
+    await this.page.mouse.up();
   }
 
   async expectClosed() {
