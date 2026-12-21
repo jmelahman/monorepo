@@ -354,3 +354,57 @@ func TestCheckinMetaReviewDuringModelCallNotMissed(t *testing.T) {
 		t.Fatalf("next check-in missed verdict completed after last advanced: %q", got)
 	}
 }
+
+// TestCheckinMetaReviewPersistedAfterWindow checks a verdict written after a
+// check-in already computed its previous window (with a created_at older than
+// that check-in) is still announced by the next check-in.
+func TestCheckinMetaReviewPersistedAfterWindow(t *testing.T) {
+	store, err := db.Open(":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	b, col := capacityTestBoard(t, store, "board", t.TempDir(), "", 60)
+	pty := newFakePTY()
+	d := New(Config{Store: store, AgentIO: pty, StateDir: t.TempDir()})
+	t.Cleanup(func() { d.notices.Clear(b.ID) })
+	pty.set(b.ID, session.AgentActivity{Running: true, UserTyping: true})
+	now := time.Now()
+	tick := func(m int) { d.checkinTick(t.Context(), now.Add(time.Duration(m)*time.Minute)) }
+	lines := func() []string {
+		d.notices.mu.Lock()
+		defer d.notices.mu.Unlock()
+		var out []string
+		if target := d.notices.targets[ptyID(b.ID)]; target != nil {
+			for _, item := range target.items {
+				out = append(out, item.line)
+			}
+		}
+		return out
+	}
+	tk := &db.Ticket{BoardID: b.ID, ColumnID: col.ID, Title: "trace", Slug: "trace"}
+	if err := store.CreateTicket(t.Context(), tk); err != nil {
+		t.Fatal(err)
+	}
+	sess := &db.Session{TicketID: tk.ID, Status: db.SessionStatusStopped}
+	if err := store.UpsertSession(t.Context(), sess); err != nil {
+		t.Fatal(err)
+	}
+	tick(0)
+	tick(60) // check-in computes its window with no verdict yet
+	d.notices.Clear(b.ID)
+	if _, err := store.UpsertMetaReview(t.Context(), db.MetaReview{
+		SessionID: sess.ID, BoardID: b.ID, TicketSlug: "trace",
+		Category: "tests", RootCause: "go test looped", Evidence: []string{"r:1"},
+		Cause: "agent", SuggestedFix: "Fix the test", Confidence: 0.85,
+		// Older than the check-in that just ran.
+		CreatedAt: now.Add(30 * time.Minute),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	tick(120)
+	got := lines()
+	if len(got) == 0 || !strings.Contains(strings.Join(got, " "), "1 meta-review: #"+strconv.FormatInt(sess.ID, 10)+" tests/agent 0.85") {
+		t.Fatalf("next check-in missed verdict persisted after prior window: %q", got)
+	}
+}

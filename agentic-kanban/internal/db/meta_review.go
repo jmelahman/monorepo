@@ -47,6 +47,26 @@ INSERT INTO session_meta_review_attempts (board_id, session_id, attempted_at)
 	return nil
 }
 
+// AddMetaReviewAnnounced adds the check-in announcement cursor to stored
+// verdicts. Existing verdicts were announced before the cursor existed (or
+// predate this feature's check-in summary), so they start announced.
+func addMetaReviewAnnounced(tx *sql.Tx) error {
+	exists, err := hasColumn(tx, "session_meta_reviews", "announced_at")
+	if err != nil {
+		return fmt.Errorf("inspect session_meta_reviews: %w", err)
+	}
+	if exists {
+		return nil
+	}
+	if _, err := tx.Exec(`ALTER TABLE session_meta_reviews ADD COLUMN announced_at INTEGER`); err != nil {
+		return fmt.Errorf("add session_meta_reviews.announced_at: %w", err)
+	}
+	if _, err := tx.Exec(`UPDATE session_meta_reviews SET announced_at = created_at`); err != nil {
+		return fmt.Errorf("mark existing meta-reviews announced: %w", err)
+	}
+	return nil
+}
+
 // AddMetaReviews creates the session_meta_reviews table.
 func addMetaReviews(tx *sql.Tx) error {
 	if _, err := tx.Exec(`
@@ -102,7 +122,7 @@ func (s *Store) UpsertMetaReview(ctx context.Context, m MetaReview) (MetaReview,
    root_cause = excluded.root_cause, evidence = excluded.evidence, cause = excluded.cause,
    suggested_fix = excluded.suggested_fix, confidence = excluded.confidence,
    dedupe_key = excluded.dedupe_key, duplicate_of = excluded.duplicate_of,
-   created_at = excluded.created_at`,
+   created_at = excluded.created_at, announced_at = NULL`,
 		m.SessionID, nullID(m.BoardID), m.TicketSlug, m.Harness, m.Model, m.Category,
 		m.RootCause, string(evidence), m.Cause, m.SuggestedFix, m.Confidence,
 		m.DedupeKey, m.DuplicateOf, m.CreatedAt.Unix())
@@ -151,6 +171,67 @@ func (s *Store) ListMetaReviews(ctx context.Context, f MetaReviewFilter) ([]Meta
 		return nil, err
 	}
 	return scanMetaReviews(rows)
+}
+
+// ClaimNewMetaReviews atomically marks up to limit unannounced verdicts for
+// boardID as announced and returns them newest first together with the total
+// number of unannounced verdicts before claiming. Check-ins use this instead
+// of a created_at cursor, so a verdict persisted after a check-in computed its
+// window is still announced by the next check-in.
+func (s *Store) ClaimNewMetaReviews(ctx context.Context, boardID int64, limit int, at time.Time) ([]MetaReview, int, error) {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return nil, 0, err
+	}
+	defer tx.Rollback()
+	// Reserve SQLite's write lock before reading so concurrent check-ins and
+	// verdict writes wait instead of failing with SQLITE_BUSY.
+	// See REGRESSIONS.md: "SQLite write transactions must reserve the lock before reading".
+	if _, err := tx.ExecContext(ctx, `UPDATE session_meta_reviews SET announced_at = announced_at WHERE 0`); err != nil {
+		return nil, 0, err
+	}
+	var total int
+	if err := tx.QueryRowContext(ctx,
+		`SELECT COUNT(*) FROM session_meta_reviews WHERE board_id = ? AND announced_at IS NULL`, boardID,
+	).Scan(&total); err != nil {
+		return nil, 0, err
+	}
+	q := `SELECT ` + metaReviewCols + ` FROM session_meta_reviews
+  WHERE board_id = ? AND announced_at IS NULL
+  ORDER BY created_at DESC, session_id DESC`
+	args := []any{boardID}
+	if limit > 0 {
+		q += ` LIMIT ?`
+		args = append(args, limit)
+	}
+	rows, err := tx.QueryContext(ctx, q, args...)
+	if err != nil {
+		return nil, 0, err
+	}
+	reviews, err := scanMetaReviews(rows)
+	if err != nil {
+		return nil, 0, err
+	}
+	if len(reviews) > 0 {
+		placeholders := make([]string, len(reviews))
+		updateArgs := make([]any, 0, len(reviews)+2)
+		updateArgs = append(updateArgs, at.UTC().Unix(), boardID)
+		for i, r := range reviews {
+			placeholders[i] = "?"
+			updateArgs = append(updateArgs, r.SessionID)
+		}
+		if _, err := tx.ExecContext(ctx,
+			`UPDATE session_meta_reviews SET announced_at = ?
+  WHERE board_id = ? AND announced_at IS NULL AND session_id IN (`+strings.Join(placeholders, ",")+`)`,
+			updateArgs...,
+		); err != nil {
+			return nil, 0, err
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, 0, err
+	}
+	return reviews, total, nil
 }
 
 // ReserveMetaReviewAttempt atomically records one model-review attempt for

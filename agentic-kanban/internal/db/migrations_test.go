@@ -480,3 +480,67 @@ func TestMigrateAddMetaReviewAttemptsSeedsExistingVerdicts(t *testing.T) {
 		t.Fatalf("reserve with cap 1 = %v, %d, %v; want false, 1, nil", reserved, count, err)
 	}
 }
+
+// TestMigrateAddMetaReviewAnnouncedMarksExistingAnnounced checks upgrading
+// marks pre-existing verdicts announced so the next check-in does not
+// re-announce old verdicts, while newly stored verdicts are unannounced.
+func TestMigrateAddMetaReviewAnnouncedMarksExistingAnnounced(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "kanban.db")
+	store, err := Open(path)
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	ctx := context.Background()
+	b := &Board{Name: "meta", Slug: "meta", BaseBranch: "main"}
+	if err := store.CreateBoard(ctx, b); err != nil {
+		t.Fatal(err)
+	}
+	cols, err := store.ListColumns(ctx, b.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tk := &Ticket{BoardID: b.ID, ColumnID: cols[0].ID, Title: "trace", Slug: "trace"}
+	if err := store.CreateTicket(ctx, tk); err != nil {
+		t.Fatal(err)
+	}
+	sess := &Session{TicketID: tk.ID, Status: SessionStatusStopped}
+	if err := store.UpsertSession(ctx, sess); err != nil {
+		t.Fatal(err)
+	}
+	at := time.Date(2026, 12, 21, 12, 0, 0, 0, time.UTC)
+	rev := MetaReview{
+		SessionID: sess.ID, BoardID: b.ID, TicketSlug: "trace",
+		Category: "tests", RootCause: "go test looped", Evidence: []string{"r:1"},
+		Cause: "agent", SuggestedFix: "Fix the test", Confidence: 0.8, CreatedAt: at,
+	}
+	if _, err := store.UpsertMetaReview(ctx, rev); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.DB().Exec(`ALTER TABLE session_meta_reviews DROP COLUMN announced_at`); err != nil {
+		t.Fatalf("drop announced_at: %v", err)
+	}
+	before := migrationBefore(t, "add meta review announced")
+	if _, err := store.DB().Exec(fmt.Sprintf(`PRAGMA user_version = %d`, before)); err != nil {
+		t.Fatalf("reset user_version: %v", err)
+	}
+	if err := store.Close(); err != nil {
+		t.Fatalf("close: %v", err)
+	}
+
+	store, err = Open(path)
+	if err != nil {
+		t.Fatalf("Open (migrate): %v", err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	if got, total, err := store.ClaimNewMetaReviews(ctx, b.ID, 3, at.Add(time.Minute)); err != nil || len(got) != 0 || total != 0 {
+		t.Fatalf("existing verdict claim = %+v total=%d err=%v; want already announced", got, total, err)
+	}
+	rev.CreatedAt = at.Add(2 * time.Minute)
+	rev.RootCause = "updated"
+	if _, err := store.UpsertMetaReview(ctx, rev); err != nil {
+		t.Fatal(err)
+	}
+	if got, total, err := store.ClaimNewMetaReviews(ctx, b.ID, 3, at.Add(3*time.Minute)); err != nil || len(got) != 1 || total != 1 || got[0].SessionID != sess.ID {
+		t.Fatalf("new verdict claim = %+v total=%d err=%v; want one unannounced", got, total, err)
+	}
+}

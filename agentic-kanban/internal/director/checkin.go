@@ -585,14 +585,9 @@ func (d *Director) checkinTick(ctx context.Context, now time.Time) {
 			}
 			c.Friction = strings.TrimPrefix(c.Friction+" · newly flagged: "+strings.Join(parts, ", ")+" (kanban friction sessions --flagged)", " · ")
 		}
-		if reviews, err := d.cfg.Store.ListMetaReviews(ctx, db.MetaReviewFilter{BoardID: b.ID, Since: last, Limit: 3}); err != nil {
+		if reviews, total, err := d.cfg.Store.ClaimNewMetaReviews(ctx, b.ID, 3, now); err != nil {
 			log.Printf("director: board %d: check-in: meta-reviews: %v", b.ID, err)
 		} else if len(reviews) > 0 {
-			total, err := d.cfg.Store.CountMetaReviewsSince(ctx, b.ID, last)
-			if err != nil {
-				log.Printf("director: board %d: check-in: meta-review count: %v", b.ID, err)
-				total = len(reviews)
-			}
 			c.MetaReview = summarizeMetaReviews(reviews, total)
 		}
 		if c.Empty() {

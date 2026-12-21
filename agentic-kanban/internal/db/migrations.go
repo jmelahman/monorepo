@@ -50,6 +50,7 @@ var migrations = []migration{
 	}},
 	{name: "add meta reviews", apply: addMetaReviews},
 	{name: "add meta review attempts", apply: addMetaReviewAttempts},
+	{name: "add meta review announced", apply: addMetaReviewAnnounced},
 }
 
 // addBoardTicketIdentities gives boards and tickets non-reusable identities

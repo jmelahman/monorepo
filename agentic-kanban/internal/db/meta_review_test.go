@@ -212,3 +212,82 @@ func TestReserveMetaReviewAttempt(t *testing.T) {
 		t.Fatalf("concurrent reservations = %d; want 3", reserved)
 	}
 }
+
+func TestClaimNewMetaReviews(t *testing.T) {
+	store, err := db.Open(":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	ctx := context.Background()
+	mkBoard := func(slug string) *db.Board {
+		t.Helper()
+		b := &db.Board{Name: slug, Slug: slug, BaseBranch: "main"}
+		if err := store.CreateBoard(ctx, b); err != nil {
+			t.Fatal(err)
+		}
+		return b
+	}
+	b := mkBoard("a")
+	other := mkBoard("b")
+	mkSess := func(boardID, columnID int64, slug string) int64 {
+		t.Helper()
+		tk := &db.Ticket{BoardID: boardID, ColumnID: columnID, Title: slug, Slug: slug}
+		if err := store.CreateTicket(ctx, tk); err != nil {
+			t.Fatal(err)
+		}
+		s := &db.Session{TicketID: tk.ID, Status: db.SessionStatusStopped}
+		if err := store.UpsertSession(ctx, s); err != nil {
+			t.Fatal(err)
+		}
+		return s.ID
+	}
+	t0 := time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)
+	upsert := func(boardID, sessionID int64, minute int) {
+		t.Helper()
+		if _, err := store.UpsertMetaReview(ctx, db.MetaReview{
+			SessionID: sessionID, BoardID: boardID, TicketSlug: "trace",
+			Category: "tests", RootCause: "go test looped", Evidence: []string{"r:1"},
+			Cause: "agent", SuggestedFix: "Fix the test", Confidence: 0.8,
+			CreatedAt: t0.Add(time.Duration(minute) * time.Minute),
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	colsA, err := store.ListColumns(ctx, b.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	colsB, err := store.ListColumns(ctx, other.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s1 := mkSess(b.ID, colsA[0].ID, "one")
+	s2 := mkSess(b.ID, colsA[0].ID, "two")
+	s3 := mkSess(b.ID, colsA[0].ID, "three")
+	sOther := mkSess(other.ID, colsB[0].ID, "other")
+	upsert(b.ID, s1, 0)
+	upsert(b.ID, s2, 60)
+	upsert(b.ID, s3, 120)
+	upsert(other.ID, sOther, 0)
+
+	got, total, err := store.ClaimNewMetaReviews(ctx, b.ID, 2, t0.Add(3*time.Hour))
+	if err != nil || total != 3 || len(got) != 2 || got[0].SessionID != s3 || got[1].SessionID != s2 {
+		t.Fatalf("first claim = %+v total=%d err=%v; want newest 2 of 3", got, total, err)
+	}
+	got, total, err = store.ClaimNewMetaReviews(ctx, b.ID, 2, t0.Add(3*time.Hour))
+	if err != nil || total != 1 || len(got) != 1 || got[0].SessionID != s1 {
+		t.Fatalf("second claim = %+v total=%d err=%v; want remaining s1", got, total, err)
+	}
+	if got, total, err := store.ClaimNewMetaReviews(ctx, b.ID, 2, t0.Add(3*time.Hour)); err != nil || total != 0 || len(got) != 0 {
+		t.Fatalf("third claim = %+v total=%d err=%v; want none", got, total, err)
+	}
+	if got, total, err := store.ClaimNewMetaReviews(ctx, other.ID, 2, t0.Add(3*time.Hour)); err != nil || total != 1 || len(got) != 1 || got[0].SessionID != sOther {
+		t.Fatalf("other board claim = %+v total=%d err=%v", got, total, err)
+	}
+	// A replacement verdict for an announced session is unannounced again.
+	upsert(b.ID, s2, 240)
+	if got, total, err := store.ClaimNewMetaReviews(ctx, b.ID, 2, t0.Add(4*time.Hour)); err != nil || total != 1 || len(got) != 1 || got[0].SessionID != s2 {
+		t.Fatalf("replacement claim = %+v total=%d err=%v; want s2", got, total, err)
+	}
+}
