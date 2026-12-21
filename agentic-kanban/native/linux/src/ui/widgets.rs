@@ -1,6 +1,7 @@
 //! Small shared widget builders so native chrome doesn't drift between panes.
 
 use gtk4::prelude::*;
+use std::cell::RefCell;
 
 /// Window-style icons shared by the Director and ticket pane headers.
 pub const EXPAND_ICON: &str = "window-maximize-symbolic";
@@ -149,5 +150,61 @@ mod filter_summary_tests {
             filter_summary_label(active_filter_count(true, true, true)),
             "Filters · 3"
         );
+    }
+}
+
+pub(super) fn ellipsizing_dropdown_factory(max_width_chars: i32) -> gtk4::SignalListItemFactory {
+    let factory = gtk4::SignalListItemFactory::new();
+    factory.connect_setup(move |_, object| {
+        let Some(item) = object.downcast_ref::<gtk4::ListItem>() else {
+            return;
+        };
+        let label = gtk4::Label::builder()
+            .xalign(0.0)
+            .hexpand(true)
+            .ellipsize(gtk4::pango::EllipsizeMode::End)
+            .max_width_chars(max_width_chars)
+            .build();
+        item.set_child(Some(&label));
+    });
+    factory.connect_bind(|_, object| {
+        let Some(item) = object.downcast_ref::<gtk4::ListItem>() else {
+            return;
+        };
+        let Some(string) = item.item().and_downcast::<gtk4::StringObject>() else {
+            return;
+        };
+        let Some(label) = item.child().and_downcast::<gtk4::Label>() else {
+            return;
+        };
+        label.set_text(&string.string());
+    });
+    factory
+}
+
+/// Replaces a `DropDown`'s `StringList` model only when its labels actually
+/// changed, and updates its selection only when needed. Repeatedly calling
+/// `DropDown::set_model(Some(&StringList::new(...)))` on every poll churns
+/// GTK4's internal selection/expression `GWeakRef`s on the long-lived widget.
+pub(super) fn sync_dropdown_model(
+    dropdown: &gtk4::DropDown,
+    cached_labels: &RefCell<Vec<String>>,
+    new_labels: Vec<String>,
+    selected_idx: u32,
+) {
+    let mut cached = cached_labels.borrow_mut();
+    if *cached != new_labels {
+        let refs: Vec<&str> = new_labels.iter().map(String::as_str).collect();
+        dropdown.set_model(Some(&gtk4::StringList::new(&refs)));
+        *cached = new_labels;
+    }
+    if dropdown.selected() != selected_idx {
+        dropdown.set_selected(selected_idx);
+    }
+}
+
+pub(super) fn clear_box(container: &gtk4::Box) {
+    while let Some(child) = container.first_child() {
+        container.remove(&child);
     }
 }
