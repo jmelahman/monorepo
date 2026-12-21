@@ -232,6 +232,24 @@ the hood body, and the index and middle fingers wrap the hood's body. The ring f
 the hood's lower edge and the little finger curls round the bar below it, and the thumb wraps
 under the hood's inside. The grip log gives the minimum clearance for each digit. `Cockpit` has its own grip, in the drops (below).
 
+## The bars the fit measures
+
+The palm and the drops' hook are not at fixed heights: they are measured from the bike's own
+bars (`BikeRef.palm_x` / `drop_z`), so a frame with a taller head tube or a shorter stem fits
+without new constants. The palm sits a hand's width behind the hood's front (`HOOD_BACK_FROM_FRONT`)
+and the Cockpit grip a hand's depth below the tape's top end (`HOOK_BELOW_TAPE_TOP`), both
+calibrated on the road bike to the old absolute targets (0.542 m, 0.802 m). `--stage contacts`
+prints any bike blend's landmarks before a fit build.
+
+Aerobars have no hoods and no drops (`BikeRef.is_aero`: the grip tape runs to the tips). The
+aero grip (`place_aero`) rests each palm on its extension's taped run, a hand's width back
+from the ski-tip plug, palms down along the tube's measured rise with the wrist cocked past
+it, and holds each effort's back `AERO_FLATTER` degrees flatter for the tuck. The elbows
+drop toward the arm cups, and a bisection on the arm pole's height holds the forearm's
+nearest vertex 0.8 mm above the pad, so the elbow neither floats nor sinks through the cup,
+whatever the body's arm length. `Cockpit` keeps the same grip: the close-up rides the
+extensions too.
+
 ## Skeleton
 
 MPFB's `game_engine` rig has **53 bones, all deforming**. The bone axes are MPFB's.
