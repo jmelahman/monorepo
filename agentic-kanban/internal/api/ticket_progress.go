@@ -265,10 +265,20 @@ func (h *handlers) buildWorkerProgress(
 			quotas = limits
 		}
 	}
-	resolveHarness := sessionHarnessForBoard(b.RepoPath)
+	// Share the poll's one merged config load between the fallback-harness
+	// resolution and worker-model resolution.
+	// See REGRESSIONS.md: "Hot session polls must not redo per-row work".
 	projectPath := boardProjectPath(b)
-	var modelConfig *kanbantoml.HarnessSection
-	var modelConfigLoaded bool
+	var config kanbantoml.File
+	var configLoaded bool
+	loadConfig := func() kanbantoml.File {
+		if !configLoaded {
+			config = kanbantoml.LoadFrom(b.RepoPath, projectPath)
+			configLoaded = true
+		}
+		return config
+	}
+	resolveHarness := sessionHarnessForBoard(b.RepoPath, projectPath, loadConfig)
 
 	workers := make(map[int64]*db.TicketWorkerProgress, len(active))
 	for _, sess := range active {
@@ -287,11 +297,7 @@ func (h *handlers) buildWorkerProgress(
 		if harness.Get(harnessID).SupportsModel() {
 			model = strings.TrimSpace(sess.Model)
 			if model == "" {
-				if !modelConfigLoaded {
-					modelConfig = kanbantoml.LoadFrom(b.RepoPath, projectPath).Harness
-					modelConfigLoaded = true
-				}
-				model = harness.WorkerModelFromConfig(modelConfig, harnessID)
+				model = harness.WorkerModelFromConfig(loadConfig().Harness, harnessID)
 			}
 		}
 		wp := &db.TicketWorkerProgress{

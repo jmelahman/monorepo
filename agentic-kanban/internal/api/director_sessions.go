@@ -14,15 +14,24 @@ import (
 // sessionHarnessForBoard resolves the fallback harness at most once per
 // board in a poll. Old rows have no stored harness; resolving them one by
 // one rereads the same user and project config for every row.
+//
+// shared, when non-nil, is the poll's already merged
+// kanbantoml.LoadFrom(repoPath, projectPath) config, and is reused only
+// when there is no subproject layer: the fallback must match a session
+// start, which resolves the unlayered merge.
 // See REGRESSIONS.md: "Hot session polls must not redo per-row work".
-func sessionHarnessForBoard(repoPath string) func(string) string {
+func sessionHarnessForBoard(repoPath, projectPath string, shared func() kanbantoml.File) func(string) string {
 	var fallback string
 	return func(id string) string {
 		if harness.IsKnown(id) {
 			return id
 		}
 		if fallback == "" {
-			fallback = harness.Resolve(repoPath).ID
+			if shared != nil && (projectPath == "" || projectPath == repoPath) {
+				fallback = harness.ResolveMerged(shared()).ID
+			} else {
+				fallback = harness.Resolve(repoPath).ID
+			}
 		}
 		return fallback
 	}
@@ -54,11 +63,21 @@ func (h *handlers) listBoardSessions(w http.ResponseWriter, r *http.Request) {
 		LastOutputAt *time.Time `json:"last_output_at,omitempty"`
 		IdleSeconds  int64      `json:"idle_seconds,omitempty"`
 	}
-	resolveHarness := sessionHarnessForBoard(repoPath)
-	// Load the merged model config once, even on a board with mixed harnesses.
+	// Load the merged model config once per poll, even on a board with mixed
+	// harnesses, and share that one load with the fallback-harness
+	// resolution: on a plain board both read the same files, and loading
+	// them twice doubles the config reads on every hot poll.
 	// See REGRESSIONS.md: "Hot session polls must not redo per-row work".
-	var modelConfig *kanbantoml.HarnessSection
-	var modelConfigLoaded bool
+	var config kanbantoml.File
+	var configLoaded bool
+	loadConfig := func() kanbantoml.File {
+		if !configLoaded {
+			config = kanbantoml.LoadFrom(repoPath, projectPath)
+			configLoaded = true
+		}
+		return config
+	}
+	resolveHarness := sessionHarnessForBoard(repoPath, projectPath, loadConfig)
 	out := make([]row, 0, len(sessions))
 	for _, s := range sessions {
 		id, running := h.sessions.AgentHarness(s.ID)
@@ -69,11 +88,7 @@ func (h *handlers) listBoardSessions(w http.ResponseWriter, r *http.Request) {
 		if harness.Get(id).SupportsModel() {
 			model = strings.TrimSpace(s.Model)
 			if model == "" {
-				if !modelConfigLoaded {
-					modelConfig = kanbantoml.LoadFrom(repoPath, projectPath).Harness
-					modelConfigLoaded = true
-				}
-				model = harness.WorkerModelFromConfig(modelConfig, id)
+				model = harness.WorkerModelFromConfig(loadConfig().Harness, id)
 			}
 		}
 		s.Status = h.sessionViewStatus(&s)

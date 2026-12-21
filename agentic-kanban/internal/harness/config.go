@@ -17,7 +17,13 @@ func ReadUserHarness() (string, bool) {
 // then the per-repo project config, then the default. Unknown IDs fall
 // through to the next layer so a stale entry doesn't strand the user.
 func Resolve(repoPath string) Harness {
-	merged := kanbantoml.Load(repoPath)
+	return ResolveMerged(kanbantoml.Load(repoPath))
+}
+
+// ResolveMerged picks the effective harness from an already merged config,
+// saving a hot caller that just loaded it (to resolve worker models, say)
+// a second reread of the same files.
+func ResolveMerged(merged kanbantoml.File) Harness {
 	if merged.Harness != nil && merged.Harness.ID != nil {
 		if id := *merged.Harness.ID; IsKnown(id) {
 			return Get(id)

@@ -258,7 +258,7 @@ func (h *handlers) computeQueueSummary(ctx context.Context, boardID int64) (Queu
 		repoPath = b.RepoPath
 	}
 
-	resolveHarness := sessionHarnessForBoard(repoPath)
+	resolveHarness := sessionHarnessForBoard(repoPath, "", nil)
 	var workers []QueueWorker
 	var exitedDoing []QueueWorker
 	for _, s := range sessions {
