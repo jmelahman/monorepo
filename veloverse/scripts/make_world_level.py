@@ -515,16 +515,21 @@ def scaled_nearest(groups, here):
     return idx, np.isfinite(best)
 
 
-def fine_distance_alpha(raw_d, verge, spacing):
+def fine_distance_alpha(raw_d, verge, spacing, scale):
     """Keep the scalar fallback from unfolding plants too early on isolated forest asphalt.
 
     Bilinear interpolation of unsigned distances across a straight centreline fills in
     its V-shaped minimum. The RG offsets stay linear there. For A, subtract the maximum
     weighted texel-centre distance (half a texel diagonal), plus lookup/UNORM slack,
-    so A cannot report windrows of roots on the pavement as off-road. Leave the cancellation guard
-    elsewhere, especially at pads where RG can point to different roads.
+    so A cannot report windrows of roots on the pavement as off-road. A stretched offset
+    (scale > 1, the dirt paths) scales that texel-centre error too: at 1.40x the old 0.25 m
+    bias let A reach 2.2 m on the path between 3.5 m texels, past Road clear (1.99 m), so
+    blades grew across Vael's bends. Subtract the scaled half diagonal for those groups;
+    leave the unscaled 0.25 m cancellation guard elsewhere, especially at road pads.
     """
-    bias = np.where(verge, spacing / math.sqrt(2) + 0.20, 0.25)
+    texel = spacing / math.sqrt(2)
+    bias = np.where(verge, texel + 0.20, 0.25)
+    bias = np.where(scale > 1.0, np.maximum(bias, scale * texel + 0.20), bias)
     return np.maximum(raw_d - bias, 0.0)
 
 
@@ -546,7 +551,7 @@ def fine_distance(pts, scale, groups, grow, verge):
     # 45-degree asphalt edge reads (1.90 m at 0.25 offset) strictly below ROAD_REACH (2.05 m) and
     # letting grass hug asphalt dirt/grass shoulders ~30 cm closer than the old 0.55 offset.
     raw_d = np.hypot(v[:, 0], v[:, 1])
-    clamped_d = fine_distance_alpha(raw_d, verge[idx], SPACING / 2)
+    clamped_d = fine_distance_alpha(raw_d, verge[idx], SPACING / 2, scale[idx])
     dist = np.where(hit, clamped_d / DIST_NEAR, 1.0)
     out = np.zeros((FINE_SIZE, FINE_SIZE, 4), np.uint8)
     out[..., :2] = 128
