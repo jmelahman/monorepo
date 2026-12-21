@@ -331,6 +331,10 @@ is internal and kept out of the published `docs/` site.
 - Version-control insights must not run git on every request: cache commit
   history and blame per repo and clear that cache in `invalidateInsights`
   alongside the rendered report.
+- Rework blame must follow renames to the path's location at the cutoff
+  revision, and a git failure or timeout must never be cached or counted as
+  zero surviving lines (which would read as 100% rework). Only a path that
+  exists at neither its original nor renamed location is a real deletion.
 - SQL can drop terminal sessions that ended before the window, but must
   keep sessions that overlap the cutoff or may still be active. For a
   legacy file-backed Errors board, list once rather than calling `Get`

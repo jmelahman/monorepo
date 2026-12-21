@@ -91,7 +91,7 @@ func (a *versionControlAcc) model(name string) *versionControlAcc {
 	return m
 }
 
-func (a *versionControlAcc) addCommit(c git.CommitChange, r insightsRework) {
+func (a *versionControlAcc) addCommit(c git.CommitChange, r insightsRework, reworkOK bool) {
 	a.commits++
 	for _, path := range c.Paths {
 		a.files[path] = struct{}{}
@@ -100,8 +100,10 @@ func (a *versionControlAcc) addCommit(c git.CommitChange, r insightsRework) {
 	a.deletions += c.Deletions
 	a.testAdditions += c.TestAdditions
 	a.testDeletions += c.TestDeletions
-	a.reworkAdded += r.added
-	a.reworked += r.reworked
+	if reworkOK {
+		a.reworkAdded += r.added
+		a.reworked += r.reworked
+	}
 }
 
 func (a *versionControlAcc) row(harnessID, model string) InsightsVersionControlRow {
@@ -164,6 +166,14 @@ func requestMatchesSHA(request, sha string) bool {
 	return request != "" && strings.HasPrefix(sha, request)
 }
 
+// landedVersionControlTicket reports whether the cohort item actually landed
+// in the report window. Harness quality keeps attempted/abandoned items in the
+// same list; version control must not count them as landed tickets.
+func landedVersionControlTicket(item harnessQualityTicket, since, now time.Time) bool {
+	landedAt := item.et.landedAt
+	return !landedAt.IsZero() && !landedAt.Before(since) && !landedAt.After(now)
+}
+
 func (a *versionControlAcc) addTicket(item harnessQualityTicket, stats map[ticketTurnKey]git.CommitNumstat, commits []git.CommitChange, requested []string, now time.Time) {
 	a.landedTickets++
 	until := item.et.landedAt.Add(insightsFollowUpWindow)
@@ -209,7 +219,23 @@ func (a *versionControlAcc) addTicket(item harnessQualityTicket, stats map[ticke
 // version-control section from the same landed-ticket attribution, ticket
 // commit SHAs and diff-size measurements that aggregateHarnessQuality already
 // computed, plus one cached git history read per repository.
-func (h *handlers) aggregateVersionControl(ctx context.Context, resp *InsightsResponse, files []insightsFileBoard, items []harnessQualityTicket, commitsByTicket map[ticketTurnKey][]string, stats map[ticketTurnKey]git.CommitNumstat, since, now time.Time) {
+func anyRequestMatches(requested []string, sha string) bool {
+	for _, req := range requested {
+		if requestMatchesSHA(req, sha) {
+			return true
+		}
+	}
+	return false
+}
+
+// aggregateVersionControl builds the per-harness and per-observed-model
+// version-control section from the same landed-ticket attribution, ticket
+// commit SHAs and diff-size measurements that aggregateHarnessQuality already
+// computed, plus one cached git history read per repository. attributionFiles
+// includes every board sharing those repositories (even when the report is
+// board-scoped), so commits claimed by out-of-scope tickets are not mislabelled
+// as Manual; they are left out of the scoped report instead.
+func (h *handlers) aggregateVersionControl(ctx context.Context, resp *InsightsResponse, files, attributionFiles []insightsFileBoard, items []harnessQualityTicket, commitsByTicket map[ticketTurnKey][]string, stats map[ticketTurnKey]git.CommitNumstat, since, now time.Time) {
 	repoByBoard := map[int64]string{}
 	for _, fb := range files {
 		if strings.TrimSpace(fb.repo) != "" {
@@ -218,6 +244,9 @@ func (h *handlers) aggregateVersionControl(ctx context.Context, resp *InsightsRe
 	}
 	repoItems := map[string][]harnessQualityTicket{}
 	for _, item := range items {
+		if !landedVersionControlTicket(item, since, now) {
+			continue
+		}
 		repo := repoByBoard[item.et.boardID]
 		if repo == "" {
 			continue
@@ -233,6 +262,12 @@ func (h *handlers) aggregateVersionControl(ctx context.Context, resp *InsightsRe
 		rangeCommits := entry.commitsInRange(since, now)
 		if len(rangeCommits) == 0 {
 			continue
+		}
+		itemByKey := make(map[ticketTurnKey]harnessQualityTicket, len(repoItems))
+		selectedKeys := make(map[ticketTurnKey]bool, len(repoItems))
+		for _, item := range repoItems {
+			itemByKey[item.key] = item
+			selectedKeys[item.key] = true
 		}
 		type commitRequest struct {
 			sha string
@@ -256,9 +291,29 @@ func (h *handlers) aggregateVersionControl(ctx context.Context, resp *InsightsRe
 				}
 			}
 		}
-		itemByKey := make(map[ticketTurnKey]harnessQualityTicket, len(repoItems))
-		for _, item := range repoItems {
-			itemByKey[item.key] = item
+		// Collect landing commits from tickets on all boards sharing this
+		// repository, not just the report's selected boards.
+		var outOfScopeClaims []string
+		for _, fb := range attributionFiles {
+			if strings.TrimSpace(fb.repo) != repo {
+				continue
+			}
+			for _, tk := range fb.tickets {
+				key := ticketTurnKey{boardID: fb.id, slug: tk.Slug}
+				if selectedKeys[key] {
+					continue
+				}
+				landedAt, ok := latestLandingTime(tk.Notes, now)
+				if !ok {
+					continue
+				}
+				for _, sha := range latestLandingCommits(tk.Notes, landedAt) {
+					sha = strings.ToLower(strings.TrimSpace(sha))
+					if sha != "" {
+						outOfScopeClaims = append(outOfScopeClaims, sha)
+					}
+				}
+			}
 		}
 		for _, c := range rangeCommits {
 			harnessID, modelID := versionControlManual, ""
@@ -268,12 +323,16 @@ func (h *handlers) aggregateVersionControl(ctx context.Context, resp *InsightsRe
 				if item.model != "" && item.model != breakdownMixed {
 					modelID = item.model
 				}
+			} else if anyRequestMatches(outOfScopeClaims, c.SHA) {
+				// The commit belongs to a ticket outside this report's scope;
+				// exclude it rather than calling it Manual.
+				continue
 			}
-			r := entry.reworkForCommit(ctx, repo, c)
+			r, reworkOK := entry.reworkForCommit(ctx, repo, c)
 			a := versionControlAccFor(accs, harnessID)
-			a.addCommit(c, r)
+			a.addCommit(c, r, reworkOK)
 			if modelID != "" {
-				a.model(modelID).addCommit(c, r)
+				a.model(modelID).addCommit(c, r, reworkOK)
 			}
 		}
 		for _, item := range repoItems {

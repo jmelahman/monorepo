@@ -123,9 +123,9 @@ func parseRepoCommits(raw string) []CommitChange {
 }
 
 // BlameLineCounts returns how many lines currently in path at rev are blamed
-// to each originating commit SHA. A path absent at rev returns an empty map
-// and no error is not required: callers treat a failed blame as zero
-// surviving lines.
+// to each originating commit SHA. A non-nil error means git could not produce
+// blame output (for example a timeout); callers must not treat that as a path
+// with zero surviving lines. Missing paths are checked with PathAtRev first.
 func BlameLineCounts(ctx context.Context, repo, rev, path string) (map[string]int, error) {
 	if strings.TrimSpace(repo) == "" || strings.TrimSpace(rev) == "" || strings.TrimSpace(path) == "" {
 		return map[string]int{}, nil
@@ -159,6 +159,98 @@ func BlameLineCounts(ctx context.Context, repo, rev, path string) (map[string]in
 		counts[strings.ToLower(sha)]++
 	}
 	return counts, nil
+}
+
+// PathAtRev resolves where path (as it existed at fromRev) lives at rev.
+// It returns exists=false when the path was genuinely deleted; an error means
+// git could not inspect the revisions. Renames between the two revisions are
+// followed through the cumulative diff, so a file renamed after the commit
+// that touched it still reports the lines that survive at its new path.
+func PathAtRev(ctx context.Context, repo, fromRev, rev, path string) (string, bool, error) {
+	if strings.TrimSpace(repo) == "" || strings.TrimSpace(fromRev) == "" || strings.TrimSpace(rev) == "" || strings.TrimSpace(path) == "" {
+		return "", false, nil
+	}
+	exists, err := pathExistsAt(ctx, repo, rev, path)
+	if err != nil {
+		return "", false, err
+	}
+	if exists {
+		return path, true, nil
+	}
+	renames, err := renamedPathsBetween(ctx, repo, fromRev, rev)
+	if err != nil {
+		return "", false, err
+	}
+	cur := path
+	seen := map[string]bool{cur: true}
+	for {
+		next, ok := renames[cur]
+		if !ok || seen[next] {
+			break
+		}
+		seen[next] = true
+		cur = next
+	}
+	if cur == path {
+		return "", false, nil
+	}
+	exists, err = pathExistsAt(ctx, repo, rev, cur)
+	if err != nil {
+		return "", false, err
+	}
+	if !exists {
+		return "", false, nil
+	}
+	return cur, true, nil
+}
+
+func pathExistsAt(ctx context.Context, repo, rev, path string) (bool, error) {
+	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	out, err := exec.CommandContext(ctx, "git", "-C", repo, "--literal-pathspecs", "ls-tree", "-z", "--full-tree", rev, "--", path).Output()
+	if err != nil {
+		return false, err
+	}
+	for rec := range strings.SplitSeq(string(out), "\x00") {
+		if i := strings.IndexByte(rec, '\t'); i >= 0 && rec[i+1:] == path {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+func renamedPathsBetween(ctx context.Context, repo, fromRev, rev string) (map[string]string, error) {
+	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	out, err := exec.CommandContext(ctx, "git", "-C", repo, "diff", "--name-status", "-z", "-M", "--no-ext-diff", fromRev, rev).Output()
+	if err != nil {
+		return nil, err
+	}
+	renames := map[string]string{}
+	tokens := strings.Split(string(out), "\x00")
+	for i := 0; i < len(tokens); {
+		status := tokens[i]
+		i++
+		if status == "" {
+			continue
+		}
+		if status[0] == 'R' || status[0] == 'C' {
+			if i+1 >= len(tokens) {
+				break
+			}
+			oldPath, newPath := tokens[i], tokens[i+1]
+			i += 2
+			if status[0] == 'R' {
+				renames[oldPath] = newPath
+			}
+			continue
+		}
+		if i >= len(tokens) {
+			break
+		}
+		i++
+	}
+	return renames, nil
 }
 
 func isHexSHA(s string) bool {

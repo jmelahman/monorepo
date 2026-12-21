@@ -379,6 +379,31 @@ func (h *handlers) collectInsights(ctx context.Context, now time.Time, hours int
 	for _, b := range boards {
 		files = append(files, insightsFileBoard{id: b.ID, repo: b.RepoPath, tickets: insightsTickets(&b)})
 	}
+	// Version-control attribution needs the landing notes of every board that
+	// shares a selected board's repository, even in a board-scoped report.
+	attributionFiles := files
+	if scope != "server" {
+		selected := make(map[int64]bool, len(boards))
+		repos := map[string]bool{}
+		for _, b := range boards {
+			selected[b.ID] = true
+			if repo := strings.TrimSpace(b.RepoPath); repo != "" {
+				repos[repo] = true
+			}
+		}
+		var shared []insightsFileBoard
+		for _, b := range allBoards {
+			if selected[b.ID] {
+				continue
+			}
+			if repo := strings.TrimSpace(b.RepoPath); repo != "" && repos[repo] {
+				shared = append(shared, insightsFileBoard{id: b.ID, repo: b.RepoPath, tickets: insightsTickets(&b)})
+			}
+		}
+		if len(shared) > 0 {
+			attributionFiles = append(shared, files...)
+		}
+	}
 
 	doneEvents := aggregateThroughput(&resp, files, hours, since, now)
 	aggregateQuality(&resp, files, since, now)
@@ -397,7 +422,7 @@ func (h *handlers) collectInsights(ctx context.Context, now time.Time, hours int
 		return InsightsResponse{}, err
 	}
 	aggregateDoneBreakdown(&resp, doneEvents, turns, sessions)
-	h.aggregateHarnessQuality(ctx, &resp, files, cohort, turns, sessions, since, now)
+	h.aggregateHarnessQuality(ctx, &resp, files, attributionFiles, cohort, turns, sessions, since, now)
 	h.aggregateWorkforce(ctx, &resp, boards, files, sessions, since, now)
 	h.aggregateSpend(ctx, &resp, now)
 	if err := h.aggregateReliability(ctx, &resp, allBoards, files, since, now); err != nil {

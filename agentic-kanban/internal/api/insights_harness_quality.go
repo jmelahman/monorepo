@@ -676,13 +676,13 @@ func addAttemptedHarnesses(files []insightsFileBoard, accs map[string]*harnessQu
 // comparison over landed tickets in the window. It reads board files already
 // loaded by the report, the worker turns and sessions loaded for the other
 // sections, and batched read-only git numstat calls for landed diff sizes.
-func (h *handlers) aggregateHarnessQuality(ctx context.Context, resp *InsightsResponse, files []insightsFileBoard, cohort []efficiencyTicket, turns []db.WorkerTurn, sessions map[int64][]db.TicketSession, since, now time.Time) {
+func (h *handlers) aggregateHarnessQuality(ctx context.Context, resp *InsightsResponse, files, attributionFiles []insightsFileBoard, cohort []efficiencyTicket, turns []db.WorkerTurn, sessions map[int64][]db.TicketSession, since, now time.Time) {
 	sessionSets := sessionHarnesses(sessions)
 	turnsByKey := turnsByTicketKey(turns)
 	ticketByKey := boardTicketsByKey(files)
 	items, commitsByTicket := buildHarnessQualityItems(cohort, ticketByKey, turnsByKey, sessionSets, now)
 	stats := diffSizesByTicket(ctx, files, items, commitsByTicket)
-	h.aggregateVersionControl(ctx, resp, files, items, commitsByTicket, stats, since, now)
+	h.aggregateVersionControl(ctx, resp, files, attributionFiles, items, commitsByTicket, stats, since, now)
 	accs := map[string]*harnessQualityAcc{}
 	accumulateHarnessQuality(items, stats, accs)
 	landed := make(map[ticketTurnKey]bool, len(items))

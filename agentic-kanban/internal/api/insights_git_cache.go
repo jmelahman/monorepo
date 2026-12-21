@@ -33,8 +33,14 @@ type insightsGitEntry struct {
 	commits []git.CommitChange
 
 	mu     sync.Mutex
+	paths  map[string]insightsPathResolution
 	blame  map[string]map[string]int
 	rework map[string]insightsRework
+}
+
+type insightsPathResolution struct {
+	path   string
+	exists bool
 }
 
 type insightsGitCache struct {
@@ -81,6 +87,7 @@ func (c *insightsGitCache) get(ctx context.Context, repo string) (*insightsGitEn
 		head, commits, err := git.RepoCommits(ctx, repo, time.Now().Add(-insightsGitRetention))
 		entry.head = head
 		entry.commits = commits
+		entry.paths = map[string]insightsPathResolution{}
 		entry.blame = map[string]map[string]int{}
 		entry.rework = map[string]insightsRework{}
 
@@ -116,46 +123,92 @@ func (e *insightsGitEntry) revAt(cutoff time.Time) string {
 	return rev
 }
 
-func (e *insightsGitEntry) blameAt(ctx context.Context, repo, rev, path string) map[string]int {
+func (e *insightsGitEntry) pathAt(ctx context.Context, repo, fromRev, rev, path string) (string, bool, error) {
+	key := fromRev + "\x00" + rev + "\x00" + path
+	e.mu.Lock()
+	if res, ok := e.paths[key]; ok {
+		e.mu.Unlock()
+		return res.path, res.exists, nil
+	}
+	e.mu.Unlock()
+	resolved, exists, err := git.PathAtRev(ctx, repo, fromRev, rev, path)
+	if err == nil && ctx.Err() != nil {
+		err = ctx.Err()
+	}
+	if err != nil {
+		return "", false, err
+	}
+	e.mu.Lock()
+	if e.paths == nil {
+		e.paths = map[string]insightsPathResolution{}
+	}
+	e.paths[key] = insightsPathResolution{path: resolved, exists: exists}
+	e.mu.Unlock()
+	return resolved, exists, nil
+}
+
+func (e *insightsGitEntry) blameAt(ctx context.Context, repo, rev, path string) (map[string]int, error) {
 	key := rev + "\x00" + path
 	e.mu.Lock()
 	if counts, ok := e.blame[key]; ok {
 		e.mu.Unlock()
-		return counts
+		return counts, nil
 	}
 	e.mu.Unlock()
 	counts, err := git.BlameLineCounts(ctx, repo, rev, path)
-	if err != nil || ctx.Err() != nil {
-		return map[string]int{}
+	if err == nil && ctx.Err() != nil {
+		err = ctx.Err()
+	}
+	if err != nil {
+		return nil, err
 	}
 	e.mu.Lock()
+	if e.blame == nil {
+		e.blame = map[string]map[string]int{}
+	}
 	e.blame[key] = counts
 	e.mu.Unlock()
-	return counts
+	return counts, nil
 }
 
 // reworkForCommit counts lines added by c that do not survive blame at the
-// commit fourteen days after c (or at HEAD when c is younger than that).
-func (e *insightsGitEntry) reworkForCommit(ctx context.Context, repo string, c git.CommitChange) insightsRework {
+// commit fourteen days after c (or at HEAD when c is younger than that). The
+// boolean is false when git failed to answer; callers omit that commit's
+// rework from the aggregate rather than reporting a false 100% rework rate.
+func (e *insightsGitEntry) reworkForCommit(ctx context.Context, repo string, c git.CommitChange) (insightsRework, bool) {
 	e.mu.Lock()
 	if r, ok := e.rework[c.SHA]; ok {
 		e.mu.Unlock()
-		return r
+		return r, true
 	}
 	e.mu.Unlock()
 	rev := e.revAt(c.CommittedAt.Add(insightsReworkWindow))
 	surviving := 0
 	for _, path := range c.Paths {
-		surviving += e.blameAt(ctx, repo, rev, path)[c.SHA]
+		resolved, exists, err := e.pathAt(ctx, repo, c.SHA, rev, path)
+		if err != nil {
+			return insightsRework{}, false
+		}
+		// A path that is really gone from rev had its surviving lines removed;
+		// its missing blame is legitimately zero survival.
+		if !exists {
+			continue
+		}
+		counts, err := e.blameAt(ctx, repo, rev, resolved)
+		if err != nil {
+			return insightsRework{}, false
+		}
+		surviving += counts[c.SHA]
 	}
 	reworked := max(c.Additions-surviving, 0)
 	r := insightsRework{added: c.Additions, reworked: reworked}
-	if ctx.Err() == nil {
-		e.mu.Lock()
-		e.rework[c.SHA] = r
-		e.mu.Unlock()
+	e.mu.Lock()
+	if e.rework == nil {
+		e.rework = map[string]insightsRework{}
 	}
-	return r
+	e.rework[c.SHA] = r
+	e.mu.Unlock()
+	return r, true
 }
 
 // commitsInRange returns the cached commits whose committer time is in the

@@ -125,6 +125,39 @@ func TestInsightsVersionControlAttributesCommitsModelsReworkAndFollowUps(t *test
 		{At: at(-7 * day), Actor: "director", Kind: board.EventMoved, From: "Done", To: "Doing"},
 	})
 
+	// An abandoned ticket and an in-flight ticket on the same harness must
+	// not count as landed tickets in the version-control row.
+	abandoned, err := fs.Create(board.Ticket{Title: "Codex abandoned", Column: "Backlog"}, "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := fs.Update(abandoned.Slug, "test", func(t *board.Ticket) error {
+		t.Archived = true
+		t.History = []board.Event{
+			{At: at(-4 * day), Actor: "director", Kind: board.EventCreated, To: "Backlog"},
+			{At: at(-3 * day), Actor: "director", Kind: board.EventMoved, From: "Backlog", To: "Doing"},
+			{At: at(-3 * day), Actor: "kanban", Kind: board.EventDispatched, Harness: "codex"},
+			{At: at(-2 * day), Actor: "director", Kind: board.EventArchived},
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	inFlight, err := fs.Create(board.Ticket{Title: "Codex in flight", Column: "Doing"}, "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := fs.Update(inFlight.Slug, "test", func(t *board.Ticket) error {
+		t.History = []board.Event{
+			{At: at(-8 * time.Hour), Actor: "director", Kind: board.EventCreated, To: "Backlog"},
+			{At: at(-6 * time.Hour), Actor: "director", Kind: board.EventMoved, From: "Backlog", To: "Doing"},
+			{At: at(-6 * time.Hour), Actor: "kanban", Kind: board.EventDispatched, Harness: "codex"},
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+
 	ptr := func(v int64) *int64 { return &v }
 	turn := func(id int64, slug, model string, landedAt time.Time, tokens int64) db.WorkerTurn {
 		return db.WorkerTurn{
@@ -234,5 +267,214 @@ func TestInsightsVersionControlAttributesCommitsModelsReworkAndFollowUps(t *test
 		if _, err := exec.Command("git", "-C", e.repoPath, "cat-file", "-e", sha).CombinedOutput(); err != nil {
 			t.Fatalf("commit %s missing: %v", sha, err)
 		}
+	}
+}
+
+func TestInsightsVersionControlSharedRepositoryBoardScope(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("XDG_DATA_HOME", t.TempDir())
+	t.Setenv("CLAUDE_CONFIG_DIR", "")
+	t.Setenv("KANBAN_AGENTS_BIN", t.TempDir())
+	e := newEnv(t)
+	now := time.Now().UTC().Truncate(time.Second)
+	at := func(d time.Duration) time.Time { return now.Add(d) }
+	day := 24 * time.Hour
+
+	cols := []string{"Backlog", "Ready", "Doing", "Review", "Done"}
+	makeBoard := func(name, projectDir string) (*db.Board, *board.Store) {
+		t.Helper()
+		b := &db.Board{
+			Name: name, Slug: projectDir, RepoPath: e.repoPath, ProjectDir: projectDir,
+			WorktreeRoot: filepath.Join(e.dir, "worktrees", projectDir), BaseBranch: "main",
+		}
+		if err := e.store.CreateBoard(t.Context(), b); err != nil {
+			t.Fatal(err)
+		}
+		fs, err := board.Init(filepath.Join(e.repoPath, projectDir), board.Board{Name: name, Columns: cols})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return b, fs
+	}
+	boardA, fsA := makeBoard("Shared A", "shared-a")
+	boardB, fsB := makeBoard("Shared B", "shared-b")
+
+	commitAt := func(when time.Time, message, name, content string) string {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(e.repoPath, name), []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		mustGit(t, e.repoPath, "add", name)
+		cmd := exec.Command("git", "commit", "-q", "-m", message)
+		cmd.Dir = e.repoPath
+		stamp := when.UTC().Format(time.RFC3339)
+		cmd.Env = append(os.Environ(), "GIT_AUTHOR_DATE="+stamp, "GIT_COMMITTER_DATE="+stamp)
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git commit: %v: %s", err, out)
+		}
+		return strings.TrimSpace(gitOut(t, e.repoPath, "rev-parse", "HEAD"))
+	}
+	shaA := commitAt(at(-5*day), "feat: board a", "shared-a.go", "a1\na2\n")
+	shaB := commitAt(at(-4*day), "feat: board b", "shared-b.go", "b1\nb2\nb3\n")
+	commitAt(at(-3*day), "chore: manual", "shared-manual.go", "m1\n")
+
+	landTicket := func(fs *board.Store, title, sha, harness string, landedAt time.Time) {
+		t.Helper()
+		tk, err := fs.Create(board.Ticket{Title: title, Column: "Done"}, "test")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := fs.Update(tk.Slug, "test", func(t *board.Ticket) error {
+			t.History = []board.Event{
+				{At: landedAt.Add(-2 * time.Hour), Actor: "director", Kind: board.EventCreated, To: "Backlog"},
+				{At: landedAt.Add(-time.Hour), Actor: "director", Kind: board.EventMoved, From: "Backlog", To: "Review"},
+				{At: landedAt.Add(time.Minute), Actor: "director", Kind: board.EventMoved, From: "Review", To: "Done"},
+				{At: landedAt.Add(-time.Hour), Actor: "kanban", Kind: board.EventDispatched, Harness: harness},
+			}
+			t.Notes = []board.Note{
+				{At: landedAt, Author: "director", Text: fmt.Sprintf("Landed branch onto main (%s):\n- %s change", sha, sha[:7])},
+			}
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	landTicket(fsA, "Board A ticket", shaA, "codex", at(-5*day))
+	landTicket(fsB, "Board B ticket", shaB, "claude", at(-4*day))
+
+	query := func(boardID int64) map[string]api.InsightsVersionControlRow {
+		t.Helper()
+		resp := e.get("/api/insights?hours=720&board_id=" + strconv.FormatInt(boardID, 10))
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("GET /api/insights status=%d: %s", resp.StatusCode, readBody(t, resp))
+		}
+		defer resp.Body.Close()
+		var got api.InsightsResponse
+		if err := json.NewDecoder(resp.Body).Decode(&got); err != nil {
+			t.Fatal(err)
+		}
+		rows := map[string]api.InsightsVersionControlRow{}
+		for _, row := range got.VersionControl.Harnesses {
+			rows[row.Harness] = row
+		}
+		return rows
+	}
+
+	rowsA := query(boardA.ID)
+	if _, ok := rowsA["claude"]; ok {
+		t.Fatalf("board A report included board B's harness: %+v", rowsA)
+	}
+	if rowsA["codex"].LandedCommits != 1 || rowsA["codex"].LandedTickets != 1 {
+		t.Fatalf("board A codex row = %+v", rowsA["codex"])
+	}
+	if manual := rowsA["Manual"]; manual.LandedCommits != 1 || manual.FilesTouched != 1 ||
+		manual.LinesAdded != 1 || manual.LinesRemoved != 0 {
+		t.Fatalf("board A Manual row = %+v, want only the unclaimed commit", manual)
+	}
+
+	rowsB := query(boardB.ID)
+	if _, ok := rowsB["codex"]; ok {
+		t.Fatalf("board B report included board A's harness: %+v", rowsB)
+	}
+	if rowsB["claude"].LandedCommits != 1 || rowsB["claude"].LandedTickets != 1 {
+		t.Fatalf("board B claude row = %+v", rowsB["claude"])
+	}
+	if manual := rowsB["Manual"]; manual.LandedCommits != 1 || manual.FilesTouched != 1 ||
+		manual.LinesAdded != 1 || manual.LinesRemoved != 0 {
+		t.Fatalf("board B Manual row = %+v, want only the unclaimed commit", manual)
+	}
+}
+
+func TestInsightsVersionControlFollowsRenamesForRework(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("XDG_DATA_HOME", t.TempDir())
+	t.Setenv("CLAUDE_CONFIG_DIR", "")
+	t.Setenv("KANBAN_AGENTS_BIN", t.TempDir())
+	e := newEnv(t)
+	now := time.Now().UTC().Truncate(time.Second)
+	at := func(d time.Duration) time.Time { return now.Add(d) }
+	day := 24 * time.Hour
+
+	b := e.seedBoard("Version Control Rename")
+	fs, err := board.Init(e.repoPath, board.Board{
+		Name: "Version Control Rename", Columns: []string{"Backlog", "Ready", "Doing", "Review", "Done"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	commitAt := func(when time.Time, message string, files map[string]string) string {
+		t.Helper()
+		for name, content := range files {
+			if content == "" {
+				continue
+			}
+			if err := os.WriteFile(filepath.Join(e.repoPath, name), []byte(content), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			mustGit(t, e.repoPath, "add", name)
+		}
+		cmd := exec.Command("git", "commit", "-q", "-m", message)
+		cmd.Dir = e.repoPath
+		stamp := when.UTC().Format(time.RFC3339)
+		cmd.Env = append(os.Environ(), "GIT_AUTHOR_DATE="+stamp, "GIT_COMMITTER_DATE="+stamp)
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git commit: %v: %s", err, out)
+		}
+		return strings.TrimSpace(gitOut(t, e.repoPath, "rev-parse", "HEAD"))
+	}
+	sha := commitAt(at(-10*day), "feat: add file", map[string]string{
+		"old_name.go": "one\ntwo\nthree\nfour\n",
+	})
+	mustGit(t, e.repoPath, "mv", "old_name.go", "new_name.go")
+	cmd := exec.Command("git", "commit", "-q", "-m", "chore: rename file")
+	cmd.Dir = e.repoPath
+	stamp := at(-5 * day).UTC().Format(time.RFC3339)
+	cmd.Env = append(os.Environ(), "GIT_AUTHOR_DATE="+stamp, "GIT_COMMITTER_DATE="+stamp)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("git commit rename: %v: %s", err, out)
+	}
+
+	tk, err := fs.Create(board.Ticket{Title: "Rename source", Column: "Done"}, "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	landedAt := at(-10 * day)
+	if _, err := fs.Update(tk.Slug, "test", func(t *board.Ticket) error {
+		t.History = []board.Event{
+			{At: landedAt.Add(-2 * time.Hour), Actor: "director", Kind: board.EventCreated, To: "Backlog"},
+			{At: landedAt.Add(-time.Hour), Actor: "director", Kind: board.EventMoved, From: "Backlog", To: "Review"},
+			{At: landedAt.Add(time.Minute), Actor: "director", Kind: board.EventMoved, From: "Review", To: "Done"},
+			{At: landedAt.Add(-time.Hour), Actor: "kanban", Kind: board.EventDispatched, Harness: "codex"},
+		}
+		t.Notes = []board.Note{
+			{At: landedAt, Author: "director", Text: fmt.Sprintf("Landed branch onto main (%s):\n- %s change", sha, sha[:7])},
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	resp := e.get("/api/insights?hours=720&board_id=" + strconv.FormatInt(b.ID, 10))
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("GET /api/insights status=%d: %s", resp.StatusCode, readBody(t, resp))
+	}
+	defer resp.Body.Close()
+	var got api.InsightsResponse
+	if err := json.NewDecoder(resp.Body).Decode(&got); err != nil {
+		t.Fatal(err)
+	}
+	var codex *api.InsightsVersionControlRow
+	for i := range got.VersionControl.Harnesses {
+		if got.VersionControl.Harnesses[i].Harness == "codex" {
+			codex = &got.VersionControl.Harnesses[i]
+		}
+	}
+	if codex == nil {
+		t.Fatalf("missing codex row: %+v", got.VersionControl.Harnesses)
+	}
+	if codex.LandedCommits != 1 || codex.FilesTouched != 1 || codex.LinesAdded != 4 ||
+		codex.ReworkAddedLines != 4 || codex.ReworkedLines != 0 ||
+		codex.ReworkRate == nil || *codex.ReworkRate != 0 {
+		t.Fatalf("renamed file rework = %+v, want all 4 lines surviving", *codex)
 	}
 }

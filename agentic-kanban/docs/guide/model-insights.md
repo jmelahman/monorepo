@@ -62,13 +62,15 @@ Both clients show the same page, computed from one shared fixture:
 
 - **Version control**: landed commits per harness, with observed-model rows
   nested where turn evidence exists, and commits no ticket claims are grouped
-  under **Manual**. Columns show commits, distinct files touched, lines
-  added/removed split into non-test and test lines, 14-day rework (the share
-  of added lines that do not survive `git blame` at the commit 14 days later),
-  7-day follow-up fixes (landed tickets whose files get a `fix(...)` commit or
-  that are reopened within 7 days), and median change size per ticket. Git
-  history and blame are cached per repository, so repeated polls do not run
-  git.
+  under **Manual**. On a board-scoped report, commits claimed by tickets on
+  another board sharing the repository are left out rather than counted as
+  Manual. Columns show commits, distinct files touched, lines added/removed
+  split into non-test and test lines, 14-day rework (the share of added lines
+  that do not survive `git blame` at the commit 14 days later, following file
+  renames), 7-day follow-up fixes (landed tickets whose files get a
+  `fix(...)` commit or that are reopened within 7 days), and median change
+  size per ticket. Git history and blame are cached per repository, so
+  repeated polls do not run git.
 
 Every value is printed on the chart. Hovering a chart or focusing it with the
 keyboard shows the same breakdown as a list. Under 900px the KPIs wrap two
