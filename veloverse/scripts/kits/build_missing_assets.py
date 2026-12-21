@@ -13,6 +13,7 @@ from PIL import Image, ImageDraw
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
+from build_chicago_walkups_kit import build_rooftop_hvac_cluster, build_rooftop_water_tower  # noqa: E402
 from kit_pbr import ArchKit, make_pbr_material  # noqa: E402
 
 
@@ -115,6 +116,92 @@ def conifers():
             yield spruce(*spec, lod)
 
 
+IRON = "steel_iron_railing"
+ZINC = "metal_hvac"
+
+
+def rack():
+    k = ArchKit("bike_rack")
+    for y in (-0.8, 0, 0.8):
+        for side in (-1, 1):
+            x = 0.42 * side
+            k.cyl(IRON, (x, y, 0), (x, y, 0.018), 0.086, seg=20)
+            for i in range(3):
+                a = tau * i / 3
+                u, v = x + 0.059 * cos(a), y + 0.059 * sin(a)
+                k.cyl(ZINC, (u, v, 0.018), (u, v, 0.03), 0.011, seg=6)
+            k.cyl(IRON, (x, y, 0.018), (x, y, 0.72), 0.028)
+            for i in range(8):
+
+                def bend(j, side=side, y=y):
+                    return (
+                        side * (0.29 + 0.13 * cos(j * tau / 32)),
+                        y,
+                        0.72 + 0.13 * sin(j * tau / 32),
+                    )
+
+                k.cyl(IRON, bend(i - 0.12), bend(i + 1.12), 0.028)
+        k.cyl(IRON, (-0.29, y, 0.85), (0.29, y, 0.85), 0.028)
+        k.cyl(IRON, (-0.42, y, 0.5), (0.42, y, 0.5), 0.017)
+    return k
+
+
+def lantern():
+    k = ArchKit("trail_lamp")
+    for lo, hi, r, s in [
+        (0, 0.09, 0.22, 0.22),
+        (0.09, 0.21, 0.2, 0.15),
+        (0.21, 0.68, 0.15, 0.13),
+        (0.68, 0.77, 0.16, 0.10),
+        (0.77, 3.62, 0.092, 0.06),
+        (3.62, 3.71, 0.1, 0.1),
+        (3.71, 3.94, 0.09, 0.28),
+        (3.94, 3.99, 0.31, 0.31),
+        (4.56, 4.62, 0.42, 0.42),
+        (4.62, 4.86, 0.4, 0.065),
+        (4.86, 4.99, 0.065, 0.012),
+    ]:
+        k.cyl(IRON, (0, 0, lo), (0, 0, hi), r, s, seg=24)
+    k.cyl("warm_glass_emissive", (0, 0, 3.99), (0, 0, 4.56), 0.238, 0.324, seg=8, smooth=False)
+    for i in range(8):
+        x, y = cos(i * tau / 8), sin(i * tau / 8)
+        k.cyl(IRON, (0.24 * x, 0.24 * y, 3.98), (0.33 * x, 0.33 * y, 4.57), 0.018)
+        k.cyl(IRON, (0.143 * x, 0.143 * y, 0.21), (0.124 * x, 0.124 * y, 0.69), 0.015)
+    return k
+
+
+def vent():
+    k = ArchKit("roof_vent")
+    k.box("tar_roof", (0, 0, 0.035), (1, 1, 0.07))
+    k.box(ZINC, (0, 0, 0.22), (0.78, 0.78, 0.32))
+    k.box(ZINC, (0, 0, 0.38), (0.86, 0.86, 0.06))
+    k.cyl(IRON, (0, 0, 0.41), (0, 0, 0.83), 0.32, seg=32)
+    for i in range(5):
+        z = 0.41 + i * 0.076
+        k.cyl(ZINC, (0, 0, z), (0, 0, z + 0.06), 0.46, 0.33, seg=32, cap=False)
+    k.cyl(ZINC, (0, 0, 0.79), (0, 0, 0.86), 0.54, seg=32)
+    k.cyl(ZINC, (0, 0, 0.86), (0, 0, 0.99), 0.54, 0.16, seg=32)
+    for x in (-0.34, 0.34):
+        for y in (-0.34, 0.34):
+            k.box(IRON, (x, y, 0.6), (0.036, 0.036, 0.4))
+    return k
+
+
+def city():
+    yield rack()
+    yield vent()
+    yield lantern()
+    yield build_rooftop_water_tower()
+    plant = build_rooftop_hvac_cluster()
+    for i in range(11):
+        plant.box(ZINC, (-0.65, -0.978, 0.52 + i * 0.08), (1.74, 0.06, 0.025), rot=(24, 0, 0))
+    for x, z in ((-1.2, 1.89), (-0.1, 1.89), (1.45, 1.28)):
+        for i in range(8):
+            plant.box(ZINC, (x, 0, z), (0.72, 0.012, 0.014), rot=(0, 0, i * 22.5))
+        plant.cyl(ZINC, (x, 0, z - 0.025), (x, 0, z + 0.02), 0.095, seg=16)
+    yield plant
+
+
 def panel(path, size, angle):
     bpy.ops.wm.read_factory_settings(use_empty=True)
     scene = bpy.context.scene
@@ -182,6 +269,21 @@ def main():
         for y in (0, 450)
     ]
     build(out, "conifers", conifers(), layout, {"spruce_needles": spray()}, opts.render)
+    angle = (0.66, -1, 0.52)
+    build(
+        out,
+        "street",
+        city(),
+        [
+            (0, 0, 545, 450, angle),
+            (0, 450, 545, 450, angle),
+            (545, 0, 240, 900, (0.4, -1, 0.13)),
+            (785, 0, 385, 900, (0.48, -1, 0.24)),
+            (1170, 0, 430, 900, angle),
+        ],
+        {},
+        opts.render,
+    )
 
 
 if __name__ == "__main__":

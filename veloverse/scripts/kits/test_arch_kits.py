@@ -115,6 +115,12 @@ def validate_missing_assets(base):
             uri = doc["images"][doc["textures"][tex]["source"]]["uri"]
             assert base64.b64decode(uri.split(",")[1])[25] == 6  # PNG IHDR: RGBA
         assert 0 < counts[1] < counts[0] / 4
+    check("bike_rack", 0.88, "steel_iron_railing")
+    check("roof_vent", 0.99, "metal_hvac")
+    check("rooftop_hvac_cluster", 1.91, "metal_hvac")
+    check("rooftop_water_tower", 9.54, "cedar_water_tower")
+    check("trail_lamp", 4.99, "warm_glass_emissive")
+    validate_gltf(os.path.join(base, "feat_trail_lamp.gltf"), "warm_glass_emissive")
 
 
 def main():
