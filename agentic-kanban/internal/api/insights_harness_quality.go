@@ -620,10 +620,16 @@ func turnsBeforeCutoff(turns []db.WorkerTurn, cutoff time.Time) []db.WorkerTurn 
 // addAttemptedHarnesses includes harnesses with attempted work or abandoned
 // tickets in the window even when they landed nothing, so a zero-landed
 // harness is visible instead of silently missing from the comparison.
-func addAttemptedHarnesses(files []insightsFileBoard, accs map[string]*harnessQualityAcc, turnsByKey map[ticketTurnKey][]db.WorkerTurn, sessionSets map[ticketTurnKey]map[string]bool, since, now time.Time) {
+func addAttemptedHarnesses(files []insightsFileBoard, accs map[string]*harnessQualityAcc, turnsByKey map[ticketTurnKey][]db.WorkerTurn, sessionSets map[ticketTurnKey]map[string]bool, landed map[ticketTurnKey]bool, since, now time.Time) {
 	for _, fb := range files {
 		for _, tk := range fb.tickets {
 			key := ticketTurnKey{boardID: fb.id, slug: tk.Slug}
+			// Landed tickets are already counted under the harness that landed
+			// them. A later reopen/redispatch must not add an attempted row at
+			// now under another harness (or Mixed) with all-zero metrics.
+			if landed[key] {
+				continue
+			}
 			attempted, archivedAt := ticketAttemptInWindow(tk, since, now)
 			cutoff := now
 			if !archivedAt.IsZero() {
@@ -663,7 +669,11 @@ func (h *handlers) aggregateHarnessQuality(ctx context.Context, resp *InsightsRe
 	stats := diffSizesByTicket(ctx, files, items, commitsByTicket)
 	accs := map[string]*harnessQualityAcc{}
 	accumulateHarnessQuality(items, stats, accs)
-	addAttemptedHarnesses(files, accs, turnsByKey, sessionSets, since, now)
+	landed := make(map[ticketTurnKey]bool, len(items))
+	for _, item := range items {
+		landed[item.key] = true
+	}
+	addAttemptedHarnesses(files, accs, turnsByKey, sessionSets, landed, since, now)
 
 	rows := make([]InsightsHarnessQualityRow, 0, len(accs))
 	for id, a := range accs {

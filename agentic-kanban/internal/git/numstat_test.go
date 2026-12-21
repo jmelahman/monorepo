@@ -48,6 +48,14 @@ func TestCommitNumstatsBatchesAndIgnoresInvalid(t *testing.T) {
 	if _, ok := stats[missing]; ok {
 		t.Fatalf("missing commit got a stat: %+v", stats[missing])
 	}
+	shortFirst := first[:7]
+	abbrev := CommitNumstats(context.Background(), dir, []string{shortFirst, first})
+	if st := abbrev[shortFirst]; st.Lines != 2 || st.Files != 1 {
+		t.Fatalf("abbreviated first = %+v, want 2 lines / 1 file", st)
+	}
+	if st := abbrev[first]; st.Lines != 2 || st.Files != 1 {
+		t.Fatalf("full first alongside short = %+v, want 2 lines / 1 file", st)
+	}
 	if st := stats[first]; st.Lines != 2 || st.Files != 1 {
 		t.Fatalf("first = %+v, want 2 lines / 1 file", st)
 	}

@@ -54,11 +54,12 @@ func CommitNumstats(ctx context.Context, repo string, shas []string) map[string]
 		args = append(args, shas...)
 		return exec.CommandContext(ctx, "git", args...).Output()
 	}
+	rawStats := map[string]CommitNumstat{}
 	for start := 0; start < len(want); start += chunk {
 		end := min(start+chunk, len(want))
 		raw, err := show(want[start:end])
 		if err == nil {
-			parseNumstat(string(raw), out)
+			parseNumstat(string(raw), rawStats)
 			continue
 		}
 		// One missing or unreadable commit makes git show fail for the whole
@@ -69,7 +70,18 @@ func CommitNumstats(ctx context.Context, repo string, shas []string) map[string]
 				return out
 			}
 			if raw, err := show([]string{sha}); err == nil {
-				parseNumstat(string(raw), out)
+				parseNumstat(string(raw), rawStats)
+			}
+		}
+	}
+	// git show reports full commit IDs; key results by the requested SHA
+	// (which may be an abbreviated landing-note prefix) so callers hit their
+	// own lookup key even when a note mixes short and full forms.
+	for _, requested := range want {
+		for full, stat := range rawStats {
+			if strings.HasPrefix(full, requested) {
+				out[requested] = stat
+				break
 			}
 		}
 	}

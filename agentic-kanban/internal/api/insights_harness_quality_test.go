@@ -159,7 +159,7 @@ func TestHarnessQualityAttemptedAndAbandonedRows(t *testing.T) {
 		},
 	}
 	accs := map[string]*harnessQualityAcc{}
-	addAttemptedHarnesses(files, accs, turnsByKey, map[ticketTurnKey]map[string]bool{}, since, now)
+	addAttemptedHarnesses(files, accs, turnsByKey, map[ticketTurnKey]map[string]bool{}, map[ticketTurnKey]bool{}, since, now)
 	if _, ok := accs[breakdownUnknown]; ok {
 		t.Fatalf("untouched archive created a phantom row: %+v", accs[breakdownUnknown].row(breakdownUnknown, ""))
 	}
@@ -170,5 +170,32 @@ func TestHarnessQualityAttemptedAndAbandonedRows(t *testing.T) {
 	model := codex.models["deepseek"]
 	if model == nil || model.abandoned != 1 || model.landed != 0 {
 		t.Fatalf("deepseek model acc = %+v, want 1 abandoned and 0 landed", model)
+	}
+}
+
+func TestHarnessQualityAttemptedSkipsLandedTickets(t *testing.T) {
+	now := time.Unix(1_000_000, 0).UTC()
+	since := now.Add(-24 * time.Hour)
+	key := ticketTurnKey{boardID: 7, slug: "landed-then-reopened"}
+	files := []insightsFileBoard{{id: 7, tickets: []board.Ticket{{
+		Slug: "landed-then-reopened",
+		History: []board.Event{
+			{At: now.Add(-3 * time.Hour), Kind: board.EventMoved, To: "Doing"},
+			{At: now.Add(-3 * time.Hour), Kind: board.EventDispatched, Harness: "opencode"},
+			{At: now.Add(-2 * time.Hour), Kind: board.EventMoved, From: "Doing", To: "Done"},
+			{At: now.Add(-time.Hour), Kind: board.EventMoved, From: "Done", To: "Doing"},
+			{At: now.Add(-time.Hour), Kind: board.EventDispatched, Harness: "codex"},
+		},
+	}}}}
+	accs := map[string]*harnessQualityAcc{"opencode": newHarnessQualityAcc()}
+	addAttemptedHarnesses(files, accs, nil, map[ticketTurnKey]map[string]bool{}, map[ticketTurnKey]bool{key: true}, since, now)
+	if _, ok := accs["codex"]; ok {
+		t.Fatalf("reopened landed ticket created a codex row: %+v", accs["codex"].row("codex", ""))
+	}
+	if _, ok := accs[breakdownMixed]; ok {
+		t.Fatalf("reopened landed ticket created a Mixed row: %+v", accs[breakdownMixed].row(breakdownMixed, ""))
+	}
+	if len(accs) != 1 {
+		t.Fatalf("accs = %+v, want only the landing harness", accs)
 	}
 }
