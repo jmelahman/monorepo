@@ -244,11 +244,13 @@ prints any bike blend's landmarks before a fit build.
 Aerobars have no hoods and no drops (`BikeRef.is_aero`: the grip tape runs to the tips). The
 aero grip (`place_aero`) rests each palm on its extension's taped run, a hand's width back
 from the ski-tip plug, palms down along the tube's measured rise with the wrist cocked past
-it, and holds each effort's back `AERO_FLATTER` degrees flatter for the tuck. The elbows
-drop toward the arm cups, and a bisection on the arm pole's height holds the forearm's
-nearest vertex 0.8 mm above the pad, so the elbow neither floats nor sinks through the cup,
-whatever the body's arm length. `Cockpit` keeps the same grip: the close-up rides the
-extensions too.
+it, and holds each effort's back `AERO_FLATTER` degrees flatter for the tuck. The forearms
+press along the extensions' level run behind the hands (`settle_forearms`, the arm pole's
+height bisected on the forearm's nearest vertex): the pursuit rest. On these bars the wing
+pads sit 5-6 cm below the extension run, too low for the elbows to reach at any hand
+position, so the arms take the run itself as their rest and sink about 9 mm into the tube
+near the wrist — the pose's one measured gap, hidden under the forearm from the side.
+`Cockpit` keeps the same grip: the close-up rides the extensions too.
 
 ## Skeleton
 
