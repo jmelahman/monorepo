@@ -6,10 +6,11 @@ below translate `.vscode/tasks.json` (the source of truth) for shell use.
 ## Worker toolchain
 
 Worker sessions get their toolchain without setup: the server puts
-`~/.local/bin`, `~/.bun/bin` and `~/.cargo/bin` first on their `PATH`, seeds
-each worktree's ignored `node_modules` from the board checkout's installed copy
-(hardlinked when `package.json` and the lockfile match; only a changed lockfile
-or an uninstalled package needs a cached `bun install --frozen-lockfile`), and
+`~/.local/bin` and `~/.cargo/bin` first on their `PATH` (not session-writable
+`~/.bun/bin`), seeds each worktree's ignored `node_modules` by copying the
+board checkout's installed copy when `package.json` and the lockfile match
+(never hardlinking into the read-only checkout; only a changed lockfile or an
+uninstalled package needs a cached `bun install --frozen-lockfile`), and
 this repo's `.config/kanban/config.toml` sets `nix_develop = ".#default"`, whose
 devShell provides Go, Bun, Cargo/Rust, pkg-config and the native GTK inputs.
 Canonical checks from the project root, all working in a fresh worktree:

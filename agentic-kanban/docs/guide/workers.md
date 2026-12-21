@@ -7,10 +7,11 @@ the worktree.
 ## What a fresh worktree has
 
 - **User tool directories on `PATH`.** Every session process (agent, shell,
-  task) gets `~/.local/bin`, `~/.bun/bin` and `~/.cargo/bin` ahead of the
-  server's `PATH`, even when the server itself runs under a minimal systemd
-  `PATH`. That is where `kanban`, a user-installed `bun` and rustup's `cargo`
-  live.
+  task) gets `~/.local/bin` and `~/.cargo/bin` ahead of the server's `PATH`,
+  even when the server itself runs under a minimal systemd `PATH`. That is
+  where `kanban` and rustup's `cargo` live. `~/.bun/bin` is deliberately not
+  on `PATH`: `~/.bun` is session-writable, so a previous session could plant a
+  binary there; Bun comes from the project devShell instead.
 - **The project devShell when configured.** If the project has a `flake.nix`
   devShell, set `[sandbox] nix_develop` in [`.kanban.toml`](./configuration#sandbox)
   (this repository's `.config/kanban/config.toml` sets
@@ -19,9 +20,12 @@ the worktree.
 - **Installed `node_modules`.** Each tracked `package.json`'s ignored
   `node_modules` is linked to that worktree's store under
   `~/.bun/install/kanban-node-modules/<worktree-hash>`. On session start the
-  store is seeded from the board checkout's installed `node_modules` with
-  hardlinks (recreating symlinks without following them) when the package's
-  `package.json` and lockfile match. Seeding takes well under a second, so
+  store is seeded by copying files (never hardlinking, so the session cannot
+  write back into the read-only board checkout) from the board checkout's
+  installed `node_modules`, recreating symlinks without following them, when
+  the package's `package.json` and lockfile match. The copy goes into a
+  temporary sibling directory renamed into place only on success, so a failed
+  seed leaves an empty store to retry. Seeding takes about a second, so
   `bun test`, `bun x tsc --noEmit` and Vite work in a brand-new worktree
   without running `bun install`.
 

@@ -25,15 +25,12 @@ import (
 	"os/exec"
 	"path"
 	"path/filepath"
-	"runtime"
 	"slices"
 	"sort"
-	"strconv"
 	"strings"
 	"sync"
 	"syscall"
 	"time"
-	"unsafe"
 
 	"github.com/jmelahman/kanban/internal/kanbantoml"
 )
@@ -215,15 +212,15 @@ func CacheEnv(home, repoPath string) map[string]string {
 
 // UserToolDirs are the per-user tool directories a session shell needs on
 // PATH even when the server's own (systemd) PATH is minimal: kanban lives in
-// ~/.local/bin, a user-installed Bun in ~/.bun/bin, and rustup's Cargo in
-// ~/.cargo/bin.
+// ~/.local/bin and rustup's Cargo in ~/.cargo/bin. ~/.bun/bin is deliberately
+// excluded: ~/.bun is mounted session-writable, so a previous session could
+// plant binary names there and persist a PATH hijack into later sessions.
 func UserToolDirs(home string) []string {
 	if home == "" {
 		return nil
 	}
 	return []string{
 		filepath.Join(home, ".local", "bin"),
-		filepath.Join(home, ".bun", "bin"),
 		filepath.Join(home, ".cargo", "bin"),
 	}
 }
@@ -288,10 +285,12 @@ const cacheGitCommandTimeout = 5 * time.Second
 // to a tracked package.json in worktreePath to a directory on the ~/.bun mount.
 // Bun follows an existing node_modules symlink and installs into the target, so
 // its package files are hardlinked from ~/.bun/install/cache within one mount.
-// Paths whose node_modules is not gitignored are left alone so the worktree
-// never gains untracked files. repoPath is the board's trusted repository
-// checkout; excludes are derived from its git directory, never from git
-// metadata inside the writable worktree.
+// An empty target is first seeded by copying the board checkout's installed
+// package node_modules when manifests and lockfiles match. Paths whose
+// node_modules is not gitignored are left alone so the worktree never gains
+// untracked files. repoPath is the board's trusted repository checkout;
+// excludes are derived from its git directory, never from git metadata inside
+// the writable worktree.
 //
 // See REGRESSIONS.md: "Bun hardlinks need one mount" and "Host-side cache
 // operations must not follow sandbox-planted symlinks".
@@ -454,17 +453,26 @@ var bunManifestFiles = []string{
 
 // seedBunNodeModules fills an empty worktree node_modules store from the
 // board checkout's installed node_modules for the same package directory. It
-// hardlinks regular files (copying across filesystems), recreates symlinks
+// copies regular files (never hardlinks them, so a session writing through its
+// symlink cannot mutate the read-only board checkout), recreates symlinks
 // verbatim without following them, and skips the seed when any manifest or
-// lockfile differs. Seeding is a few thousand hardlinks, so session start
-// stays fast without running bun install.
+// lockfile differs. Files are written to a temporary sibling directory and
+// renamed into place only after the full copy succeeds, so a failed or partial
+// seed never leaves a non-empty store for later sessions to trust.
 func seedBunNodeModules(repoAbs, dirRel string, dirFd, homeFd int, storeRel string) error {
-	targetFd, err := openDirRelAt(homeFd, storeRel)
+	parentRel := filepath.Dir(filepath.FromSlash(storeRel))
+	base := filepath.Base(filepath.FromSlash(storeRel))
+	parentFd, err := openDirRelAt(homeFd, parentRel)
 	if err != nil {
 		return err
 	}
-	defer closeFD(targetFd)
+	defer closeFD(parentFd)
+	targetFd, err := openDirAt(parentFd, base)
+	if err != nil {
+		return err
+	}
 	empty, err := dirIsEmpty(targetFd)
+	closeFD(targetFd)
 	if err != nil || !empty {
 		return err
 	}
@@ -489,7 +497,57 @@ func seedBunNodeModules(repoAbs, dirRel string, dirFd, homeFd int, storeRel stri
 		return nil
 	}
 	defer closeFD(srcFd)
-	return cloneDirContents(srcFd, targetFd)
+	tmpName := base + ".seed-tmp"
+	if err := removePathAt(parentFd, tmpName); err != nil {
+		return err
+	}
+	tmpFd, err := ensureDirAt(parentFd, tmpName)
+	if err != nil {
+		return err
+	}
+	copyErr := cloneDirContents(srcFd, tmpFd)
+	if closeErr := syscall.Close(tmpFd); copyErr == nil {
+		copyErr = closeErr
+	}
+	if copyErr != nil {
+		_ = removePathAt(parentFd, tmpName)
+		return copyErr
+	}
+	if err := syscall.Renameat(parentFd, tmpName, parentFd, base); err != nil {
+		_ = removePathAt(parentFd, tmpName)
+		return fmt.Errorf("install seeded node_modules: %w", err)
+	}
+	return nil
+}
+
+// removePathAt removes name under dirFd without following a symlink at the
+// final component, so a stale seed temp file or directory is safely cleaned.
+func removePathAt(dirFd int, name string) error {
+	child, err := openDirAt(dirFd, name)
+	if err == nil {
+		removeErr := removeDirContents(child)
+		closeErr := syscall.Close(child)
+		if removeErr != nil {
+			return removeErr
+		}
+		if closeErr != nil {
+			return closeErr
+		}
+		if err := unlinkAt(dirFd, name, atRemoveDir); err != nil && !errors.Is(err, syscall.ENOENT) {
+			return err
+		}
+		return nil
+	}
+	if errors.Is(err, syscall.ENOENT) {
+		return nil
+	}
+	if errors.Is(err, syscall.ELOOP) || errors.Is(err, syscall.ENOTDIR) {
+		if err := unlinkAt(dirFd, name, 0); err != nil && !errors.Is(err, syscall.ENOENT) {
+			return err
+		}
+		return nil
+	}
+	return err
 }
 
 func dirIsEmpty(dirFd int) (bool, error) {
@@ -511,7 +569,7 @@ func dirIsEmpty(dirFd int) (bool, error) {
 
 // bunManifestsMatch compares the package.json and any lockfiles in the repo
 // and worktree package directories. A missing file in either is a mismatch
-// only when the other side has it.
+// when the other side has it.
 func bunManifestsMatch(repoDirFd, worktreeDirFd int) bool {
 	for _, name := range bunManifestFiles {
 		a, aOK, err := readSmallRegularAt(repoDirFd, name)
@@ -529,10 +587,7 @@ func bunManifestsMatch(repoDirFd, worktreeDirFd int) bool {
 	return true
 }
 
-const (
-	maxBunManifestSize = 4 << 20
-	atSymlinkFollow    = 0x400
-)
+const maxBunManifestSize = 4 << 20
 
 // readSmallRegularAt reads name under dirFd without following symlinks and
 // without blocking on a planted FIFO. Missing files return (nil, false, nil).
@@ -564,8 +619,8 @@ func readSmallRegularAt(dirFd int, name string) ([]byte, bool, error) {
 }
 
 // cloneDirContents recursively copies directory contents from srcFd to
-// dstFd. Regular files are hardlinked (falling back to copying on EXDEV),
-// symlinks are recreated verbatim, and special files are skipped.
+// dstFd. Regular files are copied into fresh inodes, symlinks are recreated
+// verbatim, and special files are skipped.
 func cloneDirContents(srcFd, dstFd int) error {
 	dup, err := syscall.Dup(srcFd)
 	if err != nil {
@@ -610,7 +665,7 @@ func cloneDirContents(srcFd, dstFd int) error {
 				return err
 			}
 		case syscall.S_IFREG:
-			if err := cloneRegularFileAt(srcFd, name, st.Mode&0o777, dstFd); err != nil {
+			if err := copyRegularFileAt(srcFd, name, st.Mode&0o777, dstFd); err != nil {
 				return err
 			}
 		case syscall.S_IFLNK:
@@ -626,7 +681,7 @@ func cloneDirContents(srcFd, dstFd int) error {
 	return nil
 }
 
-func cloneRegularFileAt(srcDirFd int, name string, mode uint32, dstDirFd int) error {
+func copyRegularFileAt(srcDirFd int, name string, mode uint32, dstDirFd int) error {
 	srcFd, err := syscall.Openat(srcDirFd, name, syscall.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_CLOEXEC, 0)
 	if err != nil {
 		return err
@@ -639,35 +694,6 @@ func cloneRegularFileAt(srcDirFd int, name string, mode uint32, dstDirFd int) er
 	if st.Mode&syscall.S_IFMT != syscall.S_IFREG {
 		return nil
 	}
-	// Link through /proc/self/fd so the destination is linked to the exact
-	// verified inode, relative to the held destination directory fd.
-	procPath := "/proc/self/fd/" + strconv.Itoa(srcFd)
-	oldPtr, err := syscall.BytePtrFromString(procPath)
-	if err != nil {
-		return err
-	}
-	newPtr, err := syscall.BytePtrFromString(name)
-	if err != nil {
-		return err
-	}
-	fdcwd := -100
-	_, _, errno := syscall.Syscall6(syscall.SYS_LINKAT,
-		uintptr(fdcwd), uintptr(unsafe.Pointer(oldPtr)),
-		uintptr(dstDirFd), uintptr(unsafe.Pointer(newPtr)),
-		atSymlinkFollow, 0)
-	runtime.KeepAlive(oldPtr)
-	runtime.KeepAlive(newPtr)
-	if errno == 0 {
-		return nil
-	}
-	if errors.Is(errno, syscall.EEXIST) {
-		return nil
-	}
-	// Different filesystem or hardlink limit: copy instead.
-	if !errors.Is(errno, syscall.EXDEV) && !errors.Is(errno, syscall.EPERM) &&
-		!errors.Is(errno, syscall.EMLINK) && !errors.Is(errno, syscall.ENOENT) {
-		return errno
-	}
 	dstFd, err := syscall.Openat(dstDirFd, name, syscall.O_WRONLY|syscall.O_CREAT|syscall.O_EXCL|syscall.O_NOFOLLOW|syscall.O_CLOEXEC, mode)
 	if err != nil {
 		if errors.Is(err, syscall.EEXIST) {
@@ -675,11 +701,7 @@ func cloneRegularFileAt(srcDirFd int, name string, mode uint32, dstDirFd int) er
 		}
 		return err
 	}
-	if _, err := syscall.Seek(srcFd, 0, io.SeekStart); err != nil {
-		_ = syscall.Close(dstFd)
-		return err
-	}
-	buf := make([]byte, 32*1024)
+	buf := make([]byte, 128*1024)
 	for {
 		n, rerr := syscall.Read(srcFd, buf)
 		if n > 0 {
@@ -713,7 +735,11 @@ func cloneRegularFileAt(srcDirFd int, name string, mode uint32, dstDirFd int) er
 		_ = unlinkAt(dstDirFd, name, 0)
 		return err
 	}
-	return syscall.Close(dstFd)
+	if err := syscall.Close(dstFd); err != nil {
+		_ = unlinkAt(dstDirFd, name, 0)
+		return err
+	}
+	return nil
 }
 
 func gitCheckIgnored(ctx context.Context, gitDir, worktreePath, rel string) (bool, error) {

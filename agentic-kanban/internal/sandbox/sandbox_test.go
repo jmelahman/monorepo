@@ -885,25 +885,30 @@ func TestRemoveBunNodeModulesRejectsPlantedSymlinks(t *testing.T) {
 
 func TestPrependToolPathPutsUserToolsFirst(t *testing.T) {
 	home := t.TempDir()
-	for _, rel := range []string{".local/bin", ".bun/bin"} {
+	for _, rel := range []string{".local/bin", ".cargo/bin", ".bun/bin"} {
 		if err := os.MkdirAll(filepath.Join(home, filepath.FromSlash(rel)), 0o755); err != nil {
 			t.Fatal(err)
 		}
 	}
 	local := filepath.Join(home, ".local", "bin")
-	bun := filepath.Join(home, ".bun", "bin")
 	cargo := filepath.Join(home, ".cargo", "bin")
+	bun := filepath.Join(home, ".bun", "bin")
 	base := "/usr/bin:" + local
 	got := PrependToolPath(base, home)
-	want := strings.Join([]string{local, bun, "/usr/bin"}, ":")
+	want := strings.Join([]string{local, cargo, "/usr/bin"}, ":")
 	if got != want {
 		t.Fatalf("PrependToolPath(%q) = %q, want %q", base, got, want)
 	}
-	if strings.Contains(got, cargo) {
-		t.Errorf("PrependToolPath included missing %q: %q", cargo, got)
+	if strings.Contains(got, bun) {
+		t.Errorf("PrependToolPath put session-writable %q on PATH: %q", bun, got)
 	}
 
-	// Existing order is kept, duplicates are dropped, and a missing home is a no-op.
+	// Missing tool directories are skipped; existing order is kept,
+	// duplicates are dropped, and a missing home is a no-op.
+	emptyHome := t.TempDir()
+	if got, want := PrependToolPath("/usr/bin:/bin", emptyHome), "/usr/bin:/bin"; got != want {
+		t.Errorf("PrependToolPath with no tool dirs = %q, want %q", got, want)
+	}
 	if got := PrependToolPath(base, ""); got != base {
 		t.Errorf("PrependToolPath with empty home = %q, want %q", got, base)
 	}
@@ -947,8 +952,10 @@ func TestPrepareBunNodeModulesSeedsFromBoardCheckout(t *testing.T) {
 	if string(got) != `{"name":"pkg"}` {
 		t.Fatalf("seeded package = %q", got)
 	}
-	// The seed hardlinks the checkout's files when they share a filesystem.
-	srcInfo, err := os.Stat(filepath.Join(repo, "web/node_modules/pkg/package.json"))
+	// The seed copies into fresh inodes, so writing through the worktree
+	// symlink cannot mutate the board checkout's installed files.
+	srcPath := filepath.Join(repo, "web/node_modules/pkg/package.json")
+	srcInfo, err := os.Stat(srcPath)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -956,8 +963,14 @@ func TestPrepareBunNodeModulesSeedsFromBoardCheckout(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !os.SameFile(srcInfo, dstInfo) {
-		t.Errorf("seeded package is not a hardlink to the checkout's installed file")
+	if os.SameFile(srcInfo, dstInfo) {
+		t.Fatalf("seeded package is hardlinked to the checkout's installed file")
+	}
+	if err := os.WriteFile(seededPkg, []byte(`{"name":"mutated"}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if srcGot, err := os.ReadFile(srcPath); err != nil || string(srcGot) != `{"name":"pkg"}` {
+		t.Fatalf("writing seeded package changed checkout file: %q, err = %v", srcGot, err)
 	}
 	runInfo, err := os.Stat(filepath.Join(link, "pkg", "bin", "run.sh"))
 	if err != nil {
@@ -975,6 +988,47 @@ func TestPrepareBunNodeModulesSeedsFromBoardCheckout(t *testing.T) {
 	}
 	if got, err := os.Readlink(filepath.Join(link, "pkg", "bin-link")); err != nil || got != "../pkg/bin/run.sh" {
 		t.Errorf("seeded bin-link -> %q, err = %v", got, err)
+	}
+
+	// A stale temp directory from a crashed seed is replaced, not trusted.
+	staleWT := newBunCacheRepo(t, files)
+	staleParent := filepath.Join(BunNodeModulesStore(home, staleWT), "web")
+	writeTestFile(t, filepath.Join(staleParent, "node_modules.seed-tmp", "junk"), "partial")
+	if err := PrepareBunNodeModules(ctx, home, repo, staleWT); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(staleParent, "node_modules", "pkg", "package.json")); err != nil {
+		t.Fatalf("stale temp seed did not install fresh modules: %v", err)
+	}
+	if _, err := os.Lstat(filepath.Join(staleParent, "node_modules.seed-tmp")); !os.IsNotExist(err) {
+		t.Errorf("seed temp directory left behind: %v", err)
+	}
+
+	// A seed that fails midway leaves the store empty and removes its temp
+	// directory, so the next session retries instead of trusting a partial copy.
+	if os.Geteuid() != 0 {
+		badRepo := newBunCacheRepo(t, files)
+		writeTestFile(t, filepath.Join(badRepo, "web/node_modules/a-ok"), "ok")
+		badFile := filepath.Join(badRepo, "web/node_modules/z-unreadable")
+		writeTestFile(t, badFile, "secret")
+		if err := os.Chmod(badFile, 0); err != nil {
+			t.Fatal(err)
+		}
+		badWT := newBunCacheRepo(t, files)
+		if err := PrepareBunNodeModules(ctx, home, badRepo, badWT); err == nil {
+			t.Fatal("PrepareBunNodeModules accepted unreadable seed file")
+		}
+		badStore := filepath.Join(BunNodeModulesStore(home, badWT), "web", "node_modules")
+		badEntries, err := os.ReadDir(badStore)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(badEntries) != 0 {
+			t.Errorf("failed seed left %d entries in store", len(badEntries))
+		}
+		if _, err := os.Lstat(filepath.Join(filepath.Dir(badStore), "node_modules.seed-tmp")); !os.IsNotExist(err) {
+			t.Errorf("failed seed left temp directory behind: %v", err)
+		}
 	}
 
 	// A worktree whose manifest or lockfile differs is left empty for its own

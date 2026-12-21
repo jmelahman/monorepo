@@ -1289,12 +1289,22 @@ put the store in Git's tracked tree.
 `PrepareBunNodeModules` points each ignored `node_modules` at the worktree's
 store and fills an empty store from the board checkout's installed
 `node_modules` for that package directory, but only when `package.json` and
-lockfiles match between checkout and worktree. Seed with hardlinks and
-recreate symlinks verbatim without following them; never follow a symlinked
-checkout `node_modules`, and never overwrite a non-empty store (the worktree
-already installed its own deps). A changed manifest leaves the store empty so
+lockfiles match between checkout and worktree. Copy regular files
+into the session-writable store; never hardlink from the board checkout,
+because a session writing through its `node_modules` symlink would mutate the
+checkout's supposedly read-only inode and poison future seeds. Recreate
+symlinks verbatim without following them; never follow a symlinked checkout
+`node_modules`, and never overwrite a non-empty store (the worktree already
+installed its own deps). Stage the copy in a temporary sibling directory and
+rename it over the target only after the whole copy succeeds, cleaning the
+temp on error, so a partial seed can never leave a non-empty store that later
+sessions trust. A changed manifest leaves the store empty so
 `bun install --frozen-lockfile` runs against the new lockfile instead of
 silently using stale packages.
+
+Also never put session-writable `~/.bun/bin` on `PATH`: a session can plant
+`bun`/`bunx`/tool-named binaries there and poison every later session. Prepend
+only `~/.local/bin` and `~/.cargo/bin`, which stay read-only in the sandbox.
 
 ### Filesync archive cleanup follows the archive write
 
