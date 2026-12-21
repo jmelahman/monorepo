@@ -48,15 +48,18 @@ application error yourself.
      enough that the next reader can tell why it was closed.
    - **Slow / abandoned route:** tickets with source `slow-route` or
      `abandoned-route` mean an API route was repeatedly slow (over 5s by
-     default; 30s and 5 occurrences for `POST /api/boards/{id}/run`) or
-     clients kept disconnecting before a response, over a 15-minute window.
-     The body records the route pattern, count, typical and worst duration,
-     first seen, and server commit. Compare **first seen** with recent
-     landings/merges (and deploys) in the project checkout; if a recent
-     landing plausibly introduced the slowdown, file a bug on the owning
-     board with that commit context. A later recovery note means the route is
-     answering normally again, but keep the ticket for triage if the episode
-     is suspicious.
+     default; over 30s and 5 occurrences for session/director startup routes)
+     or clients repeatedly abandoned requests after waiting at least 2s,
+     within a 15-minute window. Quick cancellations (for example changing
+     Insights filters) are ignored. The body records the route pattern,
+     count, typical and worst duration, first seen, and server commit.
+     Compare **first seen** with recent landings/merges (and deploys) in the
+     project checkout; if a recent landing plausibly introduced the slowdown,
+     file a bug on the owning board with that commit context. A recovery note
+     is only added after a full 15-minute quiet window with no slow or
+     long-abandoned request and a normal response, so an alternating
+     slow/fast cached route stays on the same ticket without recovery spam;
+     keep the ticket for triage if the episode is suspicious.
    - **Scoped bug:** file one concrete bug ticket on the owning project board
      with the `kanban files new` CLI, linking back to the error ticket:
 

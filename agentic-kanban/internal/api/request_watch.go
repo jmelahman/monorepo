@@ -21,8 +21,10 @@ import (
 const (
 	stateSlowAfter      = 5 * time.Second
 	stateSlowThreshold  = 3
+	stateAbandonAfter   = 2 * time.Second
 	stateAbandonLimit   = 3
 	stateWatchWindow    = 15 * time.Minute
+	stateQuietWindow    = 15 * time.Minute
 	stateWatchSource    = "slow-route"
 	stateAbandonSource  = "abandoned-route"
 	stateSessionSlow    = 30 * time.Second
@@ -34,12 +36,14 @@ const (
 type routeLimits struct {
 	slowAfter     time.Duration
 	slowThreshold int
+	abandonAfter  time.Duration
 	abandonLimit  int
 }
 
 var defaultRouteLimits = routeLimits{
 	slowAfter:     stateSlowAfter,
 	slowThreshold: stateSlowThreshold,
+	abandonAfter:  stateAbandonAfter,
 	abandonLimit:  stateAbandonLimit,
 }
 
@@ -67,17 +71,25 @@ var exemptRoutePatterns = map[string]bool{
 	"POST /api/server/deploy":                   true,
 	"POST /api/server/rollback":                 true,
 	"POST /api/boards/{id}/tickets/{slug}/land": true,
+	"POST /api/tickets/{id}/merge":              true,
 	"POST /api/worktrees/prune":                 true,
 }
 
-// Session start does real worktree/agent startup; give it a higher slow limit
-// and a higher repeat count before filing instead of exempting it outright.
+// Session and director startup does real worktree/agent startup; give those
+// routes a higher slow limit and a higher repeat count before filing instead
+// of exempting them outright.
+var sessionStartRouteLimits = routeLimits{
+	slowAfter:     stateSessionSlow,
+	slowThreshold: stateSessionLimit,
+	abandonAfter:  stateAbandonAfter,
+	abandonLimit:  stateSessionLimit,
+}
+
 var routeLimitOverrides = map[string]routeLimits{
-	"POST /api/boards/{id}/run": {
-		slowAfter:     stateSessionSlow,
-		slowThreshold: stateSessionLimit,
-		abandonLimit:  stateSessionLimit,
-	},
+	"POST /api/boards/{id}/run":            sessionStartRouteLimits,
+	"POST /api/sessions/{id}/start":        sessionStartRouteLimits,
+	"POST /api/sessions/{id}/restart":      sessionStartRouteLimits,
+	"POST /api/boards/{id}/director/start": sessionStartRouteLimits,
 }
 
 func routeLimitsFor(pattern string) routeLimits {
@@ -110,8 +122,9 @@ type watchObservation struct {
 }
 
 type routeWatchState struct {
-	slow      routeKindWatch
-	abandoned routeKindWatch
+	slow            routeKindWatch
+	abandoned       routeKindWatch
+	lastDisturbance time.Time
 }
 
 type routeKindWatch struct {
@@ -119,8 +132,16 @@ type routeKindWatch struct {
 	alerted      bool
 }
 
+// watchReporter is the slice of the error reporter the route watcher uses.
+// Keeping it an interface lets tests block a report while proving requests
+// still complete without the watcher lock held.
+type watchReporter interface {
+	Report(ctx context.Context, source, title, stack string, meta map[string]string)
+	AddNote(ctx context.Context, source, title, stack, note string)
+}
+
 type requestWatcher struct {
-	reporter *errreport.Reporter
+	reporter watchReporter
 	build    BuildInfo
 	now      func() time.Time
 
@@ -129,6 +150,14 @@ type requestWatcher struct {
 }
 
 func newRequestWatcher(reporter *errreport.Reporter, build BuildInfo, now func() time.Time) *requestWatcher {
+	var r watchReporter
+	if reporter != nil {
+		r = reporter
+	}
+	return newRequestWatcherWithReporter(r, build, now)
+}
+
+func newRequestWatcherWithReporter(reporter watchReporter, build BuildInfo, now func() time.Time) *requestWatcher {
 	if now == nil {
 		now = time.Now
 	}
@@ -152,18 +181,20 @@ func (w *requestWatcher) wrap(next http.Handler) http.Handler {
 		if pattern == "" || !apiPattern(pattern) || routeExempt(pattern) {
 			return
 		}
+		limits := routeLimitsFor(pattern)
 		if r.Context().Err() != nil {
-			w.observeAbandoned(pattern, start, elapsed)
+			// React Query and similar clients cancel in-flight requests when
+			// filters change or a view unmounts. Only count cancellations
+			// after the client waited long enough to look like a real stall.
+			if elapsed >= limits.abandonAfter {
+				w.observeAbandoned(pattern, start, elapsed)
+			}
 			return
 		}
-		limits := routeLimitsFor(pattern)
 		if elapsed > limits.slowAfter {
 			w.observeSlow(pattern, start, elapsed)
+			return
 		}
-		// A slower-than-normal completed response still proves the route
-		// answers, so recovery runs here as well. It only clears a slow
-		// episode on a non-slow response; abandonment recovers on any
-		// completed response.
 		w.observeRecovery(pattern, start, elapsed)
 	})
 }
@@ -176,17 +207,25 @@ func (w *requestWatcher) observeAbandoned(pattern string, at time.Time, elapsed 
 	w.observe(pattern, false, at, elapsed)
 }
 
+type watchReport struct {
+	source  string
+	title   string
+	pattern string
+	obs     []watchObservation
+}
+
 func (w *requestWatcher) observe(pattern string, slow bool, at time.Time, elapsed time.Duration) {
 	now := w.now()
 	limits := routeLimitsFor(pattern)
 
+	var pending *watchReport
 	w.mu.Lock()
-	defer w.mu.Unlock()
 	state := w.routes[pattern]
 	if state == nil {
 		state = &routeWatchState{}
 		w.routes[pattern] = state
 	}
+	state.lastDisturbance = now
 	kind := &state.slow
 	source := stateWatchSource
 	title := fmt.Sprintf("%s: %s", stateWatchTitleSlow, pattern)
@@ -197,64 +236,101 @@ func (w *requestWatcher) observe(pattern string, slow bool, at time.Time, elapse
 		title = fmt.Sprintf("%s: %s", stateWatchTitleDrop, pattern)
 		threshold = limits.abandonLimit
 	}
-	if kind.alerted {
-		return
+	if !kind.alerted {
+		kind.observations = pruneObservations(kind.observations, now, stateWatchWindow)
+		kind.observations = append(kind.observations, watchObservation{at: at, duration: elapsed})
+		if len(kind.observations) >= threshold {
+			pending = &watchReport{
+				source:  source,
+				title:   title,
+				pattern: pattern,
+				obs:     slices.Clone(kind.observations),
+			}
+			kind.observations = nil
+			kind.alerted = true
+		}
 	}
-	kind.observations = pruneObservations(kind.observations, now, stateWatchWindow)
-	kind.observations = append(kind.observations, watchObservation{at: at, duration: elapsed})
-	if len(kind.observations) < threshold {
-		return
-	}
-	obs := slices.Clone(kind.observations)
-	kind.observations = nil
-	kind.alerted = true
+	w.mu.Unlock()
 
-	w.reportSlowRoute(source, title, pattern, obs)
+	if pending != nil {
+		w.reportSlowRoute(*pending)
+	}
 }
 
-// observeRecovery clears an alerted episode once a normal completed request
-// proves the route is answering again, and records that recovery on the error
-// ticket. A completed request recovers abandonment even if it is itself slow.
+type watchRecovery struct {
+	source      string
+	titlePrefix string
+	pattern     string
+	at          time.Time
+	elapsed     time.Duration
+}
+
+// observeRecovery clears alerted episodes only after a full quiet window with
+// no slow or long-abandoned request and at least one normal response. A cached
+// route that alternates slow and fast therefore stays on one open episode
+// instead of flapping with recovery notes and recurrences.
 func (w *requestWatcher) observeRecovery(pattern string, at time.Time, elapsed time.Duration) {
-	limits := routeLimitsFor(pattern)
+	now := w.now()
+	var pending []watchRecovery
+
 	w.mu.Lock()
-	defer w.mu.Unlock()
 	state := w.routes[pattern]
-	if state == nil {
-		return
+	if state != nil {
+		state.slow.observations = pruneObservations(state.slow.observations, now, stateWatchWindow)
+		state.abandoned.observations = pruneObservations(state.abandoned.observations, now, stateWatchWindow)
+		quiet := !state.lastDisturbance.IsZero() && now.Sub(state.lastDisturbance) >= stateQuietWindow
+		if quiet {
+			if state.slow.alerted {
+				state.slow = routeKindWatch{}
+				pending = append(pending, watchRecovery{
+					source:      stateWatchSource,
+					titlePrefix: stateWatchTitleSlow,
+					pattern:     pattern,
+					at:          at,
+					elapsed:     elapsed,
+				})
+			}
+			if state.abandoned.alerted {
+				state.abandoned = routeKindWatch{}
+				pending = append(pending, watchRecovery{
+					source:      stateAbandonSource,
+					titlePrefix: stateWatchTitleDrop,
+					pattern:     pattern,
+					at:          at,
+					elapsed:     elapsed,
+				})
+			}
+		}
+		if len(state.slow.observations) == 0 && len(state.abandoned.observations) == 0 &&
+			!state.slow.alerted && !state.abandoned.alerted {
+			delete(w.routes, pattern)
+		}
 	}
-	if state.slow.alerted && elapsed <= limits.slowAfter {
-		state.slow = routeKindWatch{}
-		w.noteRecovery(stateWatchSource, stateWatchTitleSlow, pattern, at, elapsed)
-	}
-	if state.abandoned.alerted {
-		state.abandoned = routeKindWatch{}
-		w.noteRecovery(stateAbandonSource, stateWatchTitleDrop, pattern, at, elapsed)
-	}
-	if len(state.slow.observations) == 0 && len(state.abandoned.observations) == 0 &&
-		!state.slow.alerted && !state.abandoned.alerted {
-		delete(w.routes, pattern)
+	w.mu.Unlock()
+
+	for _, recovery := range pending {
+		w.noteRecovery(recovery)
 	}
 }
 
-func (w *requestWatcher) reportSlowRoute(source, title, pattern string, obs []watchObservation) {
+func (w *requestWatcher) reportSlowRoute(rep watchReport) {
 	if w.reporter == nil {
 		return
 	}
-	meta := routeWatchMeta(pattern, obs, w.build.Commit)
+	meta := routeWatchMeta(rep.pattern, rep.obs, w.build.Commit)
 	// The fingerprint hashes source + title + stack, so keep the title stable
 	// across episodes; the latest counts and timings go in the ticket body.
-	w.reporter.Report(context.Background(), source, title, "", meta)
+	w.reporter.Report(context.Background(), rep.source, rep.title, "", meta)
 }
 
-func (w *requestWatcher) noteRecovery(source, titlePrefix, pattern string, at time.Time, elapsed time.Duration) {
+func (w *requestWatcher) noteRecovery(rec watchRecovery) {
 	if w.reporter == nil {
 		return
 	}
-	title := fmt.Sprintf("%s: %s", titlePrefix, pattern)
+	title := fmt.Sprintf("%s: %s", rec.titlePrefix, rec.pattern)
 	note := fmt.Sprintf("Recovered at %s: %s completed in %s",
-		at.UTC().Format(time.RFC3339), pattern, formatWatchDuration(elapsed))
-	w.reporter.AddNote(context.Background(), source, title, "", note)
+		rec.at.UTC().Format(time.RFC3339), rec.pattern, formatWatchDuration(rec.elapsed))
+	w.reporter.AddNote(context.Background(), rec.source, title, "", note)
 }
 
 func pruneObservations(obs []watchObservation, now time.Time, window time.Duration) []watchObservation {

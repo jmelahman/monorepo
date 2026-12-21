@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -74,8 +75,16 @@ type routeWatchHarness struct {
 }
 
 func newRouteWatchHarness(reporter *errreport.Reporter, build BuildInfo) *routeWatchHarness {
+	var r watchReporter
+	if reporter != nil {
+		r = reporter
+	}
+	return newRouteWatchHarnessWithReporter(r, build)
+}
+
+func newRouteWatchHarnessWithReporter(reporter watchReporter, build BuildInfo) *routeWatchHarness {
 	clock := &routeWatchTestClock{now: time.Date(2026, 12, 21, 12, 0, 0, 0, time.UTC)}
-	watcher := newRequestWatcher(reporter, build, clock.Now)
+	watcher := newRequestWatcherWithReporter(reporter, build, clock.Now)
 	mux := http.NewServeMux()
 	return &routeWatchHarness{
 		clock:   clock,
@@ -189,7 +198,7 @@ func TestRequestWatchAbandonedFilesTicket(t *testing.T) {
 	store, reporter := newRouteWatchTestReporter(t)
 	watcher := newRouteWatchHarness(reporter, BuildInfo{Commit: "deadbeef"})
 	watcher.handle("GET /api/abandoned", func(c *routeWatchTestClock, w http.ResponseWriter, _ *http.Request) {
-		c.Advance(time.Second)
+		c.Advance(3 * time.Second)
 		w.WriteHeader(http.StatusOK)
 	})
 	for range 2 {
@@ -211,13 +220,47 @@ func TestRequestWatchAbandonedFilesTicket(t *testing.T) {
 		"source:** `abandoned-route`",
 		"**route:** GET /api/abandoned",
 		"**count:** 3",
-		"**typical:** 1s",
-		"**worst:** 1s",
+		"**typical:** 3s",
+		"**worst:** 3s",
 		"**server commit:** deadbeef",
 	} {
 		if !strings.Contains(tk.Body, want) {
 			t.Errorf("ticket body missing %q:\n%s", want, tk.Body)
 		}
+	}
+}
+
+func TestRequestWatchQuickAbandonedIgnored(t *testing.T) {
+	store, reporter := newRouteWatchTestReporter(t)
+	watcher := newRouteWatchHarness(reporter, BuildInfo{Commit: "abc1234"})
+	wait := 500 * time.Millisecond
+	watcher.handle("GET /api/cancel", func(c *routeWatchTestClock, w http.ResponseWriter, _ *http.Request) {
+		c.Advance(wait)
+		w.WriteHeader(http.StatusOK)
+	})
+	// Quick cancellations from filter changes or leaving a page must not
+	// accumulate into an abandoned-route ticket.
+	for range 20 {
+		watcher.do(http.MethodGet, "/api/cancel", 0, true)
+	}
+	if got := len(routeWatchTickets(t, store)); got != 0 {
+		t.Fatalf("quick cancellations got %d tickets; want 0", got)
+	}
+	// Long waits that cancel still file once after the threshold.
+	wait = 3 * time.Second
+	for range 2 {
+		watcher.do(http.MethodGet, "/api/cancel", 0, true)
+		if got := len(routeWatchTickets(t, store)); got != 0 {
+			t.Fatalf("long cancellations below threshold got %d tickets; want 0", got)
+		}
+	}
+	watcher.do(http.MethodGet, "/api/cancel", 0, true)
+	tickets := routeWatchTickets(t, store)
+	if len(tickets) != 1 {
+		t.Fatalf("long cancellations got %d tickets; want 1", len(tickets))
+	}
+	if !strings.Contains(tickets[0].Body, "**count:** 3") {
+		t.Fatalf("ticket body = %q; want count 3 (quick cancels ignored)", tickets[0].Body)
 	}
 }
 
@@ -243,39 +286,50 @@ func TestRequestWatchExemptRoutes(t *testing.T) {
 	}
 }
 
-func TestRequestWatchSessionRunHigherLimit(t *testing.T) {
-	store, reporter := newRouteWatchTestReporter(t)
-	watcher := newRouteWatchHarness(reporter, BuildInfo{Commit: "abc1234"})
-	const pattern = "POST /api/boards/{id}/run"
-	dur := 6 * time.Second
-	watcher.handle(pattern, func(c *routeWatchTestClock, w http.ResponseWriter, _ *http.Request) {
-		c.Advance(dur)
-		w.WriteHeader(http.StatusOK)
-	})
-	// Three 6-second starts are under the session-start's higher slow limit.
-	for range 3 {
-		watcher.do(http.MethodPost, "/api/boards/1/run", 0, false)
+func TestRequestWatchSessionStartsUseHigherLimit(t *testing.T) {
+	patterns := []string{
+		"POST /api/boards/{id}/run",
+		"POST /api/sessions/{id}/start",
+		"POST /api/sessions/{id}/restart",
+		"POST /api/boards/{id}/director/start",
 	}
-	if got := len(routeWatchTickets(t, store)); got != 0 {
-		t.Fatalf("6s session starts got %d tickets; want 0 under higher limit", got)
-	}
-	// Repeated starts over the higher 30s limit still file, after 5.
-	dur = 31 * time.Second
-	for i := range 4 {
-		watcher.clock.Advance(31 * time.Second)
-		watcher.do(http.MethodPost, "/api/boards/1/run", 0, false)
-		if got := len(routeWatchTickets(t, store)); got != 0 {
-			t.Fatalf("after %d slow session starts got %d tickets; want 0", i+1, got)
-		}
-	}
-	watcher.clock.Advance(31 * time.Second)
-	watcher.do(http.MethodPost, "/api/boards/1/run", 0, false)
-	tickets := routeWatchTickets(t, store)
-	if len(tickets) != 1 {
-		t.Fatalf("after 5 slow session starts got %d tickets; want 1", len(tickets))
-	}
-	if !strings.Contains(tickets[0].Body, "**count:** 5") || !strings.Contains(tickets[0].Body, "**worst:** 31s") {
-		t.Fatalf("session-start ticket body = %q", tickets[0].Body)
+	for _, pattern := range patterns {
+		t.Run(pattern, func(t *testing.T) {
+			store, reporter := newRouteWatchTestReporter(t)
+			watcher := newRouteWatchHarness(reporter, BuildInfo{Commit: "abc1234"})
+			method, _ := patternRequestParts(pattern)
+			path := patternRequestPath(pattern)
+			dur := 6 * time.Second
+			watcher.handle(pattern, func(c *routeWatchTestClock, w http.ResponseWriter, _ *http.Request) {
+				c.Advance(dur)
+				w.WriteHeader(http.StatusOK)
+			})
+			// Three 6-second starts are under the startup routes' higher limit.
+			for range 3 {
+				watcher.do(method, path, 0, false)
+			}
+			if got := len(routeWatchTickets(t, store)); got != 0 {
+				t.Fatalf("6s starts got %d tickets; want 0 under higher limit", got)
+			}
+			// Repeated starts over the higher 30s limit still file, after 5.
+			dur = 31 * time.Second
+			for i := range 4 {
+				watcher.clock.Advance(31 * time.Second)
+				watcher.do(method, path, 0, false)
+				if got := len(routeWatchTickets(t, store)); got != 0 {
+					t.Fatalf("after %d slow starts got %d tickets; want 0", i+1, got)
+				}
+			}
+			watcher.clock.Advance(31 * time.Second)
+			watcher.do(method, path, 0, false)
+			tickets := routeWatchTickets(t, store)
+			if len(tickets) != 1 {
+				t.Fatalf("after 5 slow starts got %d tickets; want 1", len(tickets))
+			}
+			if !strings.Contains(tickets[0].Body, "**count:** 5") || !strings.Contains(tickets[0].Body, "**worst:** 31s") {
+				t.Fatalf("startup ticket body = %q", tickets[0].Body)
+			}
+		})
 	}
 }
 
@@ -303,9 +357,20 @@ func TestRequestWatchRecoveryAndDedupe(t *testing.T) {
 		t.Fatalf("first episode got %d tickets; want 1", len(tickets))
 	}
 
-	// A normal response ends the slow episode and records recovery on the
-	// existing ticket.
+	// One normal response inside the quiet window is not recovery yet.
 	slow = false
+	watcher.do(http.MethodGet, "/api/flaky", 0, false)
+	tickets = routeWatchTickets(t, store)
+	if len(tickets) != 1 {
+		t.Fatalf("early recovery created a new ticket: %d", len(tickets))
+	}
+	if strings.Contains(tickets[0].Body, "Recovered at ") {
+		t.Fatalf("recovery noted before quiet window:\n%s", tickets[0].Body)
+	}
+
+	// After a full quiet window with no slow request, a normal response
+	// records recovery on the existing ticket.
+	watcher.clock.Advance(16 * time.Minute)
 	watcher.do(http.MethodGet, "/api/flaky", 0, false)
 	tickets = routeWatchTickets(t, store)
 	if len(tickets) != 1 {
@@ -331,6 +396,140 @@ func TestRequestWatchRecoveryAndDedupe(t *testing.T) {
 	}
 	if strings.Count(tickets[0].Body, "Recovered at ") != 1 {
 		t.Fatalf("unexpected recovery notes:\n%s", tickets[0].Body)
+	}
+}
+
+func TestRequestWatchCachedRouteAlternatingDoesNotRecover(t *testing.T) {
+	store, reporter := newRouteWatchTestReporter(t)
+	watcher := newRouteWatchHarness(reporter, BuildInfo{Commit: "abc1234"})
+	dur := 6 * time.Second
+	watcher.handle("GET /api/insights", func(c *routeWatchTestClock, w http.ResponseWriter, _ *http.Request) {
+		c.Advance(dur)
+		w.WriteHeader(http.StatusOK)
+	})
+	for range 3 {
+		watcher.do(http.MethodGet, "/api/insights", 0, false)
+	}
+	if got := len(routeWatchTickets(t, store)); got != 1 {
+		t.Fatalf("initial slow requests got %d tickets; want 1", got)
+	}
+
+	// A cached route alternates slow 6s and fast 200ms responses. No gap is a
+	// full quiet window, so it must stay one ticket with no recovery note.
+	for range 5 {
+		watcher.clock.Advance(time.Minute)
+		dur = 200 * time.Millisecond
+		watcher.do(http.MethodGet, "/api/insights", 0, false)
+		watcher.clock.Advance(time.Minute)
+		dur = 6 * time.Second
+		watcher.do(http.MethodGet, "/api/insights", 0, false)
+	}
+	tickets := routeWatchTickets(t, store)
+	if len(tickets) != 1 {
+		t.Fatalf("alternating route got %d tickets; want 1", len(tickets))
+	}
+	if strings.Contains(tickets[0].Body, "Recovered at ") {
+		t.Fatalf("alternating route wrote a recovery note:\n%s", tickets[0].Body)
+	}
+	if strings.Contains(tickets[0].Title, "×") || strings.Contains(tickets[0].Body, "Seen again at") {
+		t.Fatalf("alternating route produced a recurrence: %+v", tickets[0])
+	}
+}
+
+type blockingWatchReporter struct {
+	started chan struct{}
+	release chan struct{}
+	once    sync.Once
+}
+
+func (b *blockingWatchReporter) Report(context.Context, string, string, string, map[string]string) {
+	b.once.Do(func() { close(b.started) })
+	<-b.release
+}
+
+func (b *blockingWatchReporter) AddNote(context.Context, string, string, string, string) {}
+
+func TestRequestWatchBlockedReporterDoesNotStallRequests(t *testing.T) {
+	blocker := &blockingWatchReporter{
+		started: make(chan struct{}),
+		release: make(chan struct{}),
+	}
+	watcher := newRouteWatchHarnessWithReporter(blocker, BuildInfo{Commit: "abc1234"})
+	slowDur := 6 * time.Second
+	watcher.handle("GET /api/slow", func(c *routeWatchTestClock, w http.ResponseWriter, _ *http.Request) {
+		c.Advance(slowDur)
+		w.WriteHeader(http.StatusOK)
+	})
+	watcher.handle("GET /api/fast", func(c *routeWatchTestClock, w http.ResponseWriter, _ *http.Request) {
+		c.Advance(100 * time.Millisecond)
+		w.WriteHeader(http.StatusOK)
+	})
+	for range 2 {
+		watcher.do(http.MethodGet, "/api/slow", 0, false)
+	}
+	slowDone := make(chan struct{})
+	go func() {
+		watcher.do(http.MethodGet, "/api/slow", 0, false)
+		close(slowDone)
+	}()
+	select {
+	case <-blocker.started:
+	case <-time.After(2 * time.Second):
+		t.Fatal("slow route never reached the reporter")
+	}
+
+	// The reporter is blocked in its ticket write; an ordinary request must
+	// still complete because the watcher lock was released first.
+	fastDone := make(chan struct{})
+	go func() {
+		watcher.do(http.MethodGet, "/api/fast", 0, false)
+		close(fastDone)
+	}()
+	select {
+	case <-fastDone:
+	case <-time.After(1 * time.Second):
+		t.Fatal("normal request stalled while reporter was blocked")
+	}
+	close(blocker.release)
+	select {
+	case <-slowDone:
+	case <-time.After(1 * time.Second):
+		t.Fatal("slow request did not finish after reporter release")
+	}
+}
+
+func TestRequestWatchRoutePatternsAreRegistered(t *testing.T) {
+	data, err := os.ReadFile("api.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	registered := map[string]bool{}
+	re := regexp.MustCompile(`mux\.HandleFunc\("([^"]+)"`)
+	for _, m := range re.FindAllStringSubmatch(string(data), -1) {
+		registered[m[1]] = true
+	}
+	for pattern := range exemptRoutePatterns {
+		if !registered[pattern] {
+			t.Errorf("exempt route pattern %q is not registered in api.go", pattern)
+		}
+	}
+	for pattern := range routeLimitOverrides {
+		if !registered[pattern] {
+			t.Errorf("route limit override %q is not registered in api.go", pattern)
+		}
+	}
+	if !exemptRoutePatterns["POST /api/tickets/{id}/merge"] {
+		t.Error("POST /api/tickets/{id}/merge must be exempt")
+	}
+	for _, pattern := range []string{
+		"POST /api/boards/{id}/run",
+		"POST /api/sessions/{id}/start",
+		"POST /api/sessions/{id}/restart",
+		"POST /api/boards/{id}/director/start",
+	} {
+		if _, ok := routeLimitOverrides[pattern]; !ok {
+			t.Errorf("startup route %q needs a higher route limit", pattern)
+		}
 	}
 }
 
