@@ -119,6 +119,7 @@ func MergePlans(base, overlay *PlanUsage, now time.Time) *PlanUsage {
 	if base != nil && (base.Tokens != nil || base.CostUSD != nil) {
 		*out = *base
 		out.ReachedSeen = nil
+		out.CodexSeen = nil
 	}
 	for _, kind := range windowKinds {
 		w := base.window(kind).overlay(overlay.window(kind))

@@ -166,7 +166,8 @@ func TestCodexScreenLimitSurvivesRestart(t *testing.T) {
 	t.Setenv("XDG_DATA_HOME", filepath.Join(home, ".local", "share"))
 	t.Setenv("CLAUDE_CONFIG_DIR", "")
 	t.Setenv("KANBAN_AGENTS_BIN", "")
-	script := "#!/bin/sh\nprintf \"You've hit your usage limit. Upgrade to Plus to continue using Codex, or try again at 3:32 PM.\\n\"\nexec sleep 30\n"
+	marker := filepath.Join(bin, "banner-shown")
+	script := fmt.Sprintf("#!/bin/sh\nif [ ! -e '%s' ]; then\n  : > '%s'\n  printf \"You've hit your usage limit. Upgrade to Plus to continue using Codex, or try again at 3:32 PM.\\n\"\nfi\nexec sleep 30\n", marker, marker)
 	if err := os.WriteFile(filepath.Join(bin, "codex"), []byte(script), 0o755); err != nil {
 		t.Fatal(err)
 	}

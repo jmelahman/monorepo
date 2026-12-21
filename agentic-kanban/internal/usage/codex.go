@@ -256,7 +256,13 @@ type CodexLimit struct {
 	Percent   float64
 	ResetsAt  *time.Time
 	ResetText string
+	TimeOnly  bool // ResetsAt came from a clock time without a date
 }
+
+// codexSessionWindowMax bounds how far ahead a clock-only reset can be. Codex's
+// 5-hour session window never resets more than 5 hours after the banner that
+// reports it, so a rolled next-day occurrence is an old banner left on screen.
+const codexSessionWindowMax = 5*time.Hour + 5*time.Minute
 
 var codexUsageLimitLine = regexp.MustCompile(`(?is)you(?:'|’)?ve\s+hit\s+your\s+usage\s+limit.{0,300}?try\s+again\s+at\s+([^\r\n]+)`)
 
@@ -271,12 +277,14 @@ func ParseCodexScreen(text string, now time.Time) []CodexLimit {
 		fragment := strings.TrimSpace(m[1])
 		resetText := fragment
 		var resetsAt *time.Time
+		timeOnly := false
 		words := strings.Fields(fragment)
 		for n := len(words); n > 0; n-- {
 			candidate := strings.Join(words[:n], " ")
-			if t := parseResetText(candidate, now); t != nil {
+			if t, ok := parseResetTextKind(candidate, now); t != nil {
 				resetsAt = t
 				resetText = strings.TrimRight(candidate, ".·•|")
+				timeOnly = ok
 				break
 			}
 		}
@@ -285,6 +293,7 @@ func ParseCodexScreen(text string, now time.Time) []CodexLimit {
 			Percent:   100,
 			ResetsAt:  resetsAt,
 			ResetText: resetText,
+			TimeOnly:  timeOnly,
 		})
 	}
 	return out
@@ -297,8 +306,10 @@ func MergeCodexScreen(base *PlanUsage, limits []CodexLimit, now time.Time) *Plan
 }
 
 // MergeCodexScreenTracked is MergeCodexScreen with whether the plan changed.
-// A banner left on an idle worker's screen after its reset has passed is
-// ignored instead of being rolled forward to tomorrow.
+// A banner left on an idle worker's screen after its reset is ignored instead
+// of being rolled forward to tomorrow, and each applied banner occurrence is
+// remembered in the cache-only CodexSeen map so an idle screen cannot
+// overwrite a newer banner after the cache changes.
 func MergeCodexScreenTracked(base *PlanUsage, limits []CodexLimit, now time.Time) (*PlanUsage, bool) {
 	if len(limits) == 0 {
 		return clonePlan(base), false
@@ -308,27 +319,71 @@ func MergeCodexScreenTracked(base *PlanUsage, limits []CodexLimit, now time.Time
 		out = &PlanUsage{}
 	}
 	out.initWindows()
-	changed := false
+	windowChanged, seenChanged := false, false
 	for _, lim := range limits {
 		if lim.Kind != "session" {
 			continue
 		}
-		if base != nil {
-			w := base.window(lim.Kind)
-			if w.ResetText != "" && w.ResetText == lim.ResetText &&
-				w.ResetsAt != nil && !w.ResetsAt.After(now) {
+		if lim.ResetsAt != nil {
+			if !lim.ResetsAt.After(now) {
+				continue
+			}
+			// A clock-only reset next seen more than a session window away is
+			// yesterday's banner, rolled forward by the parser.
+			if lim.TimeOnly && lim.ResetsAt.After(now.Add(codexSessionWindowMax)) {
 				continue
 			}
 		}
-		next := Window{Percent: &lim.Percent, AsOf: new(now.UTC()), ResetsAt: lim.ResetsAt, ResetText: lim.ResetText, Source: "codex-screen"}
-		changed = out.observe(lim.Kind, next) || changed
+		key := lim.Kind + "|" + lim.ResetText
+		identity := "unknown"
+		if lim.ResetsAt != nil {
+			identity = lim.ResetsAt.UTC().Format(time.RFC3339Nano)
+		}
+		if out.CodexSeen != nil && out.CodexSeen[key] == identity {
+			continue
+		}
+		sameWindow := false
+		if base != nil {
+			w := base.window(lim.Kind)
+			sameReset := (w.ResetsAt == nil && lim.ResetsAt == nil) ||
+				(w.ResetsAt != nil && lim.ResetsAt != nil && w.ResetsAt.Equal(*lim.ResetsAt))
+			sameWindow = w.Percent != nil && *w.Percent >= 100 &&
+				w.ResetText == lim.ResetText && sameReset
+		}
+		if !sameWindow {
+			next := Window{Percent: &lim.Percent, AsOf: new(now.UTC()), ResetsAt: lim.ResetsAt, ResetText: lim.ResetText, Source: "codex-screen"}
+			w := out.window(lim.Kind)
+			if next.ResetsAt == nil && w.ResetsAt != nil && !w.expired(*next.AsOf) {
+				next.ResetsAt = w.ResetsAt
+			}
+			if next.ResetText == "" {
+				next.ResetText = w.ResetText
+			}
+			// Unlike a relative countdown, the same printed clock time can be a
+			// new banner on a later day, so do not let observe() suppress a
+			// changed reset just because the text matches.
+			if !next.olderThan(w) {
+				out.setWindow(lim.Kind, next)
+				windowChanged = true
+			}
+		}
+		if out.CodexSeen == nil {
+			out.CodexSeen = map[string]string{}
+		}
+		if out.CodexSeen[key] != identity {
+			out.CodexSeen[key] = identity
+			seenChanged = true
+		}
 	}
-	if changed {
+	if !windowChanged && !seenChanged {
+		return clonePlan(base), false
+	}
+	if windowChanged {
 		out.Source = "codex-screen"
 		if out.LastSeenAt == nil || now.After(*out.LastSeenAt) {
 			t := now.UTC()
 			out.LastSeenAt = &t
 		}
 	}
-	return out, changed
+	return out, true
 }

@@ -114,7 +114,7 @@ func TestParseCodexScreenUsageLimit(t *testing.T) {
 	}
 
 	// A banner left on an idle screen after its reset must not roll forward
-	// to the next day and re-apply the limit.
+	// to the next day and re-apply the limit, even with no cached plan.
 	cached := MergeCodexScreen(nil, got, now)
 	after := want.Add(time.Hour)
 	merged, changed := MergeCodexScreenTracked(cached, ParseCodexScreen(screen, after), after)
@@ -123,6 +123,36 @@ func TestParseCodexScreenUsageLimit(t *testing.T) {
 	}
 	if plan := MergePlans(merged, nil, after); plan != nil && plan.SessionPercent != nil {
 		t.Fatalf("expired limit still present: %+v", plan)
+	}
+	if plan, changed := MergeCodexScreenTracked(nil, ParseCodexScreen(screen, after), after); plan != nil || changed {
+		t.Fatalf("cold cache re-applied stale banner: changed=%v plan=%+v", changed, plan)
+	}
+
+	// An old idle screen showing banner A must not overwrite a fresh banner B
+	// after the cache has moved on to B.
+	freshNow := time.Date(2026, 12, 20, 16, 0, 0, 0, loc)
+	screenB := "You've hit your usage limit. Upgrade to Plus to continue using Codex, or try again at 9:00 PM.\n"
+	wantB := time.Date(2026, 12, 21, 3, 0, 0, 0, time.UTC)
+	limits := append(ParseCodexScreen(screen, freshNow), ParseCodexScreen(screenB, freshNow)...)
+	withB, changed := MergeCodexScreenTracked(cached, limits, freshNow)
+	if !changed || withB.SessionResetsAt == nil || !withB.SessionResetsAt.Equal(wantB) {
+		t.Fatalf("fresh banner B not applied: changed=%v plan=%+v", changed, withB)
+	}
+	again, changed := MergeCodexScreenTracked(withB, limits, freshNow.Add(time.Minute))
+	if changed || again.SessionResetsAt == nil || !again.SessionResetsAt.Equal(wantB) {
+		t.Fatalf("old banner A overwrote B: changed=%v plan=%+v", changed, again)
+	}
+	if served := MergePlans(nil, again, freshNow); served == nil || served.CodexSeen != nil {
+		t.Fatalf("cache-only seen map served: %+v", served)
+	}
+
+	// The same printed clock time on a later day is a new banner and must
+	// still be accepted.
+	nextDay := time.Date(2026, 12, 21, 12, 35, 0, 0, loc)
+	wantNext := time.Date(2026, 12, 21, 21, 32, 0, 0, time.UTC)
+	next, changed := MergeCodexScreenTracked(cached, ParseCodexScreen(screen, nextDay), nextDay)
+	if !changed || next.SessionResetsAt == nil || !next.SessionResetsAt.Equal(wantNext) {
+		t.Fatalf("same-clock next-day banner skipped: changed=%v plan=%+v", changed, next)
 	}
 
 	// A clock time earlier in the day means the next occurrence.

@@ -786,7 +786,10 @@ is internal and kept out of the published `docs/` site.
   quota available is what clears a limit early.
 - Codex re-detects its usage-limit banner from worker screens and persists the
   parsed local-time reset in `usage-codex-screen.json`; an expired idle banner
-  must not roll forward to tomorrow or let a session restart clear it.
+  must not roll forward to tomorrow or let a session restart clear it. Track
+  applied banner occurrences in the cache and reject a clock-only reset beyond
+  the 5-hour session window so an old idle screen cannot overwrite a newer
+  banner, while the same printed clock time on a later day is still accepted.
 
 ### Usage resets expire even on a cache hit
 

@@ -89,6 +89,10 @@ func clonePlan(p *PlanUsage) *PlanUsage {
 		out.ReachedSeen = make(map[string]string, len(p.ReachedSeen))
 		maps.Copy(out.ReachedSeen, p.ReachedSeen)
 	}
+	if p.CodexSeen != nil {
+		out.CodexSeen = make(map[string]string, len(p.CodexSeen))
+		maps.Copy(out.CodexSeen, p.CodexSeen)
+	}
 	out.CostUSD = copyFloatPtr(p.CostUSD)
 	if p.Tokens != nil {
 		t := *p.Tokens

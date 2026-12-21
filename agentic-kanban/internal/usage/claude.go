@@ -334,9 +334,17 @@ func resolveOffsetToken(token string) (*time.Location, bool) {
 // timezone offset. Unrecognized fragments return nil; the raw text is still
 // kept for display.
 func parseResetText(text string, now time.Time) *time.Time {
+	t, _ := parseResetTextKind(text, now)
+	return t
+}
+
+// parseResetTextKind also reports whether text was a bare clock time, which
+// callers that know the window length can use to reject tomorrow's rolled
+// occurrence of an old banner.
+func parseResetTextKind(text string, now time.Time) (*time.Time, bool) {
 	s := strings.TrimSpace(text)
 	if s == "" {
-		return nil
+		return nil, false
 	}
 	if m := inDurationRe.FindStringSubmatch(s); m != nil {
 		var d time.Duration
@@ -355,7 +363,7 @@ func parseResetText(text string, now time.Time) *time.Time {
 		}
 		if d > 0 {
 			t := now.Add(d)
-			return &t
+			return &t, false
 		}
 	}
 	cleaned := strings.TrimSpace(s)
@@ -388,7 +396,7 @@ func parseResetText(text string, now time.Time) *time.Time {
 			if cand.Before(now.Add(-24 * time.Hour)) {
 				cand = cand.AddDate(1, 0, 0)
 			}
-			return &cand
+			return &cand, false
 		}
 	}
 	for _, layout := range timeOnlyLayouts {
@@ -399,8 +407,8 @@ func parseResetText(text string, now time.Time) *time.Time {
 			if cand.Before(now.Add(-time.Minute)) {
 				cand = cand.AddDate(0, 0, 1)
 			}
-			return &cand
+			return &cand, true
 		}
 	}
-	return nil
+	return nil, false
 }

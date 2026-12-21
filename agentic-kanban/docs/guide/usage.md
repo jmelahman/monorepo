@@ -198,5 +198,7 @@ again at 3:32 PM` banner, kanban re-detects the 5-hour session limit at 100%
 and resolves the printed clock time in the server's local timezone, or uses a
 full date when the banner includes one. The parsed banner is cached in
 `<data-dir>/usage-codex-screen.json`, so it survives the screen scrolling away
-or the worker session restarting, and an old banner left after its reset does
-not roll forward to the next day.
+or the worker session restarting. A clock-only reset is only accepted within
+the 5-hour session window, and applied banner occurrences are remembered in
+the cache, so an old banner left on an idle screen after its reset cannot roll
+forward to the next day or overwrite a newer banner.
