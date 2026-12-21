@@ -268,11 +268,34 @@ export function usageCompactSummary(usage: UsageResponse | null | undefined): st
   return parts.join(" · ");
 }
 
-function observation(asOf?: string, stale?: boolean): string {
-  return (stale ? " · stale" : "") + (asOf ? ` · as of ${asOf}` : "");
+export function formatObservationAge(
+  asOf: string | undefined,
+  now = Date.now(),
+): string | undefined {
+  if (!asOf) return undefined;
+  const observed = Date.parse(asOf);
+  if (!Number.isFinite(observed)) return asOf;
+  const seconds = Math.max(0, Math.floor((now - observed) / 1000));
+  if (seconds < 60) return "just now";
+  if (seconds < 3600) return `${Math.floor(seconds / 60)}m ago`;
+  if (seconds < 86400) return `${Math.floor(seconds / 3600)}h ago`;
+  return `${Math.floor(seconds / 86400)}d ago`;
 }
 
-export function usageHarnessTooltip(h: HarnessUsage): string {
+export function usageHarnessFreshness(h: HarnessUsage, now = Date.now()): string | undefined {
+  const asOf = h.plan?.last_seen_at;
+  if (!asOf) return undefined;
+  const age = formatObservationAge(asOf, now);
+  return h.plan?.stale ? `stale · as of ${age}` : `as of ${age}`;
+}
+
+function observation(asOf: string | undefined, stale: boolean | undefined, now: number): string {
+  if (!asOf) return stale ? " · stale" : "";
+  const age = formatObservationAge(asOf, now);
+  return stale ? ` · stale · as of ${age} (${asOf})` : ` · as of ${asOf} (${age})`;
+}
+
+export function usageHarnessTooltip(h: HarnessUsage, now = Date.now()): string {
   const label = h.label || harnessShortLabel(h.id);
   const cap = h.limit != null ? `${h.used}/${h.limit}` : `${h.used}`;
   const lines = [`${label}: ${cap} workers`];
@@ -280,14 +303,14 @@ export function usageHarnessTooltip(h: HarnessUsage): string {
   if (p) {
     if (p.weekly_percent != null) {
       const reset = p.weekly_resets_at ?? p.weekly_reset_text;
-      const asOf = observation(p.weekly_as_of, p.weekly_stale);
+      const asOf = observation(p.weekly_as_of, p.weekly_stale, now);
       lines.push(
         `Weekly limit: ${formatPercent(p.weekly_percent)}${reset ? ` · resets ${reset}` : ""}${asOf}`,
       );
     }
     if (p.session_percent != null) {
       const reset = p.session_resets_at ?? p.session_reset_text;
-      const asOf = observation(p.session_as_of, p.session_stale);
+      const asOf = observation(p.session_as_of, p.session_stale, now);
       const limit = h.id === "claude" ? "5-hour session limit" : "Session limit";
       lines.push(
         `${limit}: ${formatPercent(p.session_percent)}${reset ? ` · resets ${reset}` : ""}${asOf}`,
@@ -295,7 +318,7 @@ export function usageHarnessTooltip(h: HarnessUsage): string {
     }
     if (p.monthly_percent != null) {
       const reset = p.monthly_resets_at ?? p.monthly_reset_text;
-      const asOf = observation(p.monthly_as_of, p.monthly_stale);
+      const asOf = observation(p.monthly_as_of, p.monthly_stale, now);
       lines.push(
         `Monthly limit: ${formatPercent(p.monthly_percent)}${reset ? ` · resets ${reset}` : ""}${asOf}`,
       );

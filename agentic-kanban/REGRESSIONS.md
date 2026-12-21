@@ -975,6 +975,26 @@ is internal and kept out of the published `docs/` site.
 - OpenCode's log grows by megabytes a day (mostly `--version` probes). Read it
   incrementally from the last offset, not as a fixed tail.
 
+### OpenCode 2.5.0 removed the footer usage text
+
+- OpenCode 2.5.0 no longer draws the `1h · 7d · 30d` footer on worker TUIs, so
+  the screen scraper silently stopped updating (leaving a day-old stale cache).
+  The authoritative source is the CLI's experimental usage-limits API, which
+  kanban's OpenCode worker package exposes as a `./tui` module: it calls
+  `context.client.experimental.usage.limits()` through OpenCode's own
+  authenticated client and posts the response to
+  `POST /api/sessions/{id}/opencode-limits`. Kanban must not read provider
+  credentials itself or assume workers expose the HTTP server.
+- The plugin package needs `"./tui":"./tui.js"` in its `package.json` exports
+  or OpenCode won't load the TUI module. The response's `resetsAt` is Unix
+  milliseconds (not the ISO Date used by `/zen/go/v1/usage`); cache it in
+  `<data-dir>/usage-opencode-limits.json` with source `opencode-limits`.
+- Each successful limits report is a new observation, so update the window's
+  as-of time even when the percentage is unchanged; otherwise an active
+  worker's dial goes stale beside the plugin's healthy refresh. Keep the old
+  screen-footer/log parser as fallback and let the newest as-of per window
+  win, so a newer logged reached-limit error still outranks an older report.
+
 ### Codex's rollout JSONL schema varies across releases
 
 - The server watches `~/.codex/sessions/YYYY/MM/DD/rollout-*.jsonl` for turn

@@ -191,10 +191,12 @@ import {
   activityLabel,
   fallbackUsageWorkers,
   formatDuration,
+  formatObservationAge,
   formatTokens,
   harnessUsageChip,
   harnessUsageWarning,
   usageCompactSummary,
+  usageHarnessFreshness,
   usageHarnessTooltip,
   usageWorkerGroups,
   workerDurationSeconds,
@@ -300,6 +302,25 @@ describe("header usage helpers", () => {
     h.plan!.session_percent = 20;
     expect(harnessUsageChip(h)).toBe("Claude 0/0 · 92.5% wk");
     expect(usageHarnessTooltip(h)).toContain("20% · stale");
+  });
+
+  test("shows stale readings as as-of ages and dims them", () => {
+    const now = Date.parse("2026-12-21T16:00:00Z");
+    const u = usage();
+    const h = u.harnesses[2];
+    h.plan!.stale = true;
+    h.plan!.weekly_stale = true;
+    h.plan!.last_seen_at = "2026-12-19T16:00:00Z";
+    h.plan!.weekly_as_of = "2026-12-19T16:00:00Z";
+    h.plan!.weekly_percent = 34;
+    expect(formatObservationAge("2026-12-19T16:00:00Z", now)).toBe("2d ago");
+    expect(formatObservationAge("2026-12-21T15:40:00Z", now)).toBe("20m ago");
+    expect(usageHarnessFreshness(h, now)).toBe("stale · as of 2d ago");
+    const tip = usageHarnessTooltip(h, now);
+    expect(tip).toContain("34% · stale · as of 2d ago (2026-12-19T16:00:00Z)");
+    h.plan!.stale = false;
+    h.plan!.weekly_stale = false;
+    expect(usageHarnessFreshness(h, now)).toBe("as of 2d ago");
   });
 
   test("formats per-harness chips and warnings", () => {

@@ -258,6 +258,7 @@ Returns the bottom `lines` (default 40) of the agent's terminal as plain text, r
 ### Used by agent hooks
 
 - `POST /api/sessions/{id}/activity` reports worker turn activity. OpenCode finishes are deferred while the last screen line shows a spinner or interrupt hint. Body: `{ "state": "working" | "finished" | "waiting", "summary"?: "<last line>" }`. Updates the session's status, emits `session.finished` or `session.waiting` on the board's event stream and activity feed, and queues a one-line notice for the running director when `director.notify` is enabled. Unless the board sets `auto_columns: false`, `working` moves a ticket left of Doing to Doing, and `finished` after a turn moves it from Doing to Review when its branch has commits ahead of the base branch. When `director.auto_review` matches the worker's harness and its branch has commits ahead of base, `finished` starts a review round instead: the ticket stays in Doing, the session reports `reviewing`, the intermediate notice is suppressed, and `session.finished`, the move to Review (respecting `auto_columns`), and the director notice happen only after the reviewer returns `LGTM`, hits `max_rounds`, or errors. A new `working` report cancels an in-flight review; duplicate `finished` hooks while awaiting a fix or after a settled outcome at the same commit are suppressed.
+- `POST /api/sessions/{id}/opencode-limits` accepts the JSON response of OpenCode 2.5.0's `/api/experimental/usage/limits` (`UsageLimits.Info`: `workspace`, optional `go` with `rolling`/`weekly`/`monthly` meters, `budgets`), forwarded by kanban's OpenCode worker plugin. It updates `<data-dir>/usage-opencode-limits.json` and returns 204; a response with no `go` meters is accepted as a no-op, malformed JSON is 400, and an unknown session is 404. Kanban makes no provider request itself; OpenCode's authenticated client did.
 - `PATCH /api/sessions/{id}/status` reports the agent's status (`working`, `idle`, `awaiting_perm`).
 - `PATCH /api/sessions/{id}/claude-session` saves the Claude Code conversation ID so it can resume. Body: `{ "claude_session_id": "<uuid>" }`.
 
@@ -366,7 +367,7 @@ deadlines, or 403 from a worker session. Overrides persist in SQLite.
 ### `GET /api/usage`
 
 Returns per-harness running workers vs caps plus local plan usage:
-`{ "generated_at", "harnesses": [{ "id", "label", "used", "limit", "plan" }], "workers": [{ "session_id", "board_id", "project", "ticket_id", "slug", "title", "harness", "activity", "idle_seconds", "running_seconds", "last_output_at" }] }`. `used` counts running worker agents across all boards and `limit` is the sum of `director.harness_limits` values for that harness across boards (omitted when no board caps it), overridden to zero during a detected or manual limit. Every registered harness appears. `plan` is present when kanban can read local usage without network calls: Claude Code's cached weekly/session percentages and resets (or a last-seen value parsed from worker screens and cached under the data dir), OpenCode's 7-day cost and tokens from its local SQLite database (or from `opencode stats --days 7 --json` when that database is unreadable) plus session/weekly/monthly percentages parsed from the `1h`/`7d`/`30d` footer on running worker screens and cached under the data dir, Antigravity's 7-day tokens plus the fullest recent conversation's context-window percentage, read from its local conversation databases, or Codex's session (5-hour) and weekly percentages and resets from the newest `rate_limits` snapshot in its recent rollout files, plus a 100% session limit re-detected from the usage-limit banner on running worker screens and cached under the data dir. Each plan carries `source` and `last_seen_at`. See [Header usage](/guide/usage).
+`{ "generated_at", "harnesses": [{ "id", "label", "used", "limit", "plan" }], "workers": [{ "session_id", "board_id", "project", "ticket_id", "slug", "title", "harness", "activity", "idle_seconds", "running_seconds", "last_output_at" }] }`. `used` counts running worker agents across all boards and `limit` is the sum of `director.harness_limits` values for that harness across boards (omitted when no board caps it), overridden to zero during a detected or manual limit. Every registered harness appears. `plan` is present when kanban can read local usage without network calls: Claude Code's cached weekly/session percentages and resets (or a last-seen value parsed from worker screens and cached under the data dir), OpenCode's 7-day cost and tokens from its local SQLite database (or from `opencode stats --days 7 --json` when that database is unreadable) plus session/weekly/monthly percentages from the worker plugin's cached `/api/experimental/usage/limits` report (falling back to the `1h`/`7d`/`30d` screen footer and reached-limit messages), Antigravity's 7-day tokens plus the fullest recent conversation's context-window percentage, read from its local conversation databases, or Codex's session (5-hour) and weekly percentages and resets from the newest `rate_limits` snapshot in its recent rollout files, plus a 100% session limit re-detected from the usage-limit banner on running worker screens and cached under the data dir. Each plan carries `source` and `last_seen_at`. See [Header usage](/guide/usage).
 
 For all harnesses, each reported window (`session`, `weekly`, `monthly`)
 has `*_percent` and `*_source`, with optional `*_resets_at`, `*_reset_text`
@@ -387,11 +388,18 @@ per limit regardless of the snapshot's age, unless the screen reading comes
 from an older reset window.
 
 For OpenCode, `session_as_of`, `weekly_as_of` and `monthly_as_of` time each
-window's reading. A window whose limit OpenCode reported as reached ("usage
-limit reached (weekly, resets in …)", read from worker screens or OpenCode's
-log) is `100` with `*_resets_at` and `*_reset_text` (for example
-`"in 23h 34m"`) until that reset passes. Footer observations use
-`opencode-screen`; timestamped reached messages use `opencode-log`.
+window's reading. The worker plugin's forwarded OpenCode 2.5.0 limits report
+(rolling/weekly/monthly Go meters, with the meter's `resetsAt` in Unix
+milliseconds) is cached in `<data-dir>/usage-opencode-limits.json` and uses
+source `opencode-limits`; each successful report refreshes the window's as-of
+time even when the percentage is unchanged. A window OpenCode reported as
+reached — either a `limited` meter or "usage limit reached (weekly, resets in
+…)" read from worker screens or OpenCode's log — is `100` with
+`*_resets_at` and optionally `*_reset_text` (for example `"in 23h 34m"`)
+until that reset passes. Footer observations use `opencode-screen`;
+timestamped reached messages use `opencode-log`. Per window, the latest
+observation wins, so a fresh limits report replaces an old footer while a
+newer reached-limit log line still wins.
 
 For Codex, the source is `codex-rollout`, `codex-screen`, or `codex-mixed`
 when both supply windows. A worker screen showing `You've hit your usage
@@ -424,11 +432,16 @@ requests or inspecting credentials:
   usage menu references `/api/oauth/usage`: a fresh fetch needs an
   authenticated provider request. No offline refresh command was verified.
 - **OpenCode (2.5.0):** local session totals and `stats` are not subscription
-  allowances. The CLI's experimental `/api/experimental/usage/limits` route
-  exposes Go rolling, weekly and monthly meters (percent, limited, reset).
-  Even via a local server its implementation resolves the active account and
-  fetches remote data, including `/zen/go/v1/usage`. It is not a passive DB
-  lookup, nor can Kanban assume workers expose a server.
+  allowances, and the old `1h · 7d · 30d` footer is no longer rendered by
+  default. The CLI's experimental `/api/experimental/usage/limits` route
+  exposes Go rolling, weekly and monthly meters (percent, limited, resetsAt in
+  Unix milliseconds). Its implementation resolves the active account and
+  fetches remote data, including `/zen/go/v1/usage`, so it is not a passive DB
+  lookup. Kanban's OpenCode worker TUI plugin calls the same API through
+  `context.client.experimental.usage.limits()` using OpenCode's own
+  authenticated client, then posts the JSON to
+  `POST /api/sessions/{id}/opencode-limits`; kanban only reads its local cache
+  and never handles credentials or makes the provider request.
 - **Codex:** timestamped rollout `token_count.rate_limits` events already
   carry provider snapshots from model calls, and a worker screen's usage-limit
   banner re-detects an active 5-hour limit with its printed reset. No

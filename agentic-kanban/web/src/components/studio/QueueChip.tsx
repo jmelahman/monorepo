@@ -16,6 +16,7 @@ import {
   queueChipTitle,
   queueTone,
   usageCompactSummary,
+  usageHarnessFreshness,
   usageHarnessTooltip,
   usageWorkerGroups,
   usageWorkerGroupsFromWorkers,
@@ -144,25 +145,32 @@ export function QueueChip({
                 Harnesses
               </div>
               <ul className="flex flex-col gap-1">
-                {usage.harnesses.map((h) => (
-                  <li
-                    key={h.id}
-                    title={usageHarnessTooltip(h)}
-                    className={`flex items-center justify-between gap-2 ${
-                      harnessUsageWarning(h) ? "text-warning" : "text-fg"
-                    }`}
-                  >
-                    <span className="truncate">{harnessUsageChip(h)}</span>
-                    {h.plan?.last_seen_at && (
-                      <span
-                        title={usageHarnessTooltip(h)}
-                        className="shrink-0 text-[10px] text-fg-dim"
-                      >
-                        last seen
-                      </span>
-                    )}
-                  </li>
-                ))}
+                {usage.harnesses.map((h) => {
+                  const freshness = usageHarnessFreshness(h);
+                  return (
+                    <li
+                      key={h.id}
+                      title={usageHarnessTooltip(h)}
+                      className={`flex items-center justify-between gap-2 ${
+                        harnessUsageWarning(h)
+                          ? "text-warning"
+                          : h.plan?.stale
+                            ? "text-fg-dim"
+                            : "text-fg"
+                      }`}
+                    >
+                      <span className="truncate">{harnessUsageChip(h)}</span>
+                      {freshness && (
+                        <span
+                          title={usageHarnessTooltip(h)}
+                          className="shrink-0 text-[10px] text-fg-dim"
+                        >
+                          {freshness}
+                        </span>
+                      )}
+                    </li>
+                  );
+                })}
               </ul>
             </section>
           )}

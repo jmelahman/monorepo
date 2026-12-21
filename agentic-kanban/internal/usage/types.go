@@ -92,13 +92,17 @@ type claudeLimit struct {
 }
 
 // OpencodeLimit is one subscription-window reading from OpenCode: a
-// percentage from the TUI footer "1h N% · 7d M% · 30d K%", or a reached limit
-// from "OpenCode Go usage limit reached (weekly, resets in 23h 34m)".
+// percentage from the v2.5.0 limits API, the TUI footer "1h N% · 7d M% ·
+// 30d K%", or a reached limit from "OpenCode Go usage limit reached (weekly,
+// resets in 23h 34m)".
 type OpencodeLimit struct {
 	Kind    string // "session" (1h), "weekly" (7d), or "monthly" (30d)
 	Percent float64
-	// Reached marks a "usage limit reached" message: Percent is 100.
+	// Reached marks a "usage limit reached" message or a meter reported as
+	// limited: Percent is 100.
 	Reached bool
+	// ResetsAt is the absolute reset time reported by the limits API.
+	ResetsAt *time.Time
 	// ResetIn is the countdown the reached message gives, and ResetText its
 	// wording ("in 23h 34m"). Zero/empty when the message names none.
 	ResetIn   time.Duration

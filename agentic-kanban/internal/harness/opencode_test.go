@@ -171,10 +171,20 @@ func TestWriteOpencodePlugin(t *testing.T) {
 	if err != nil || !strings.Contains(string(index), "/activity") {
 		t.Fatalf("index.js = %q, %v", index, err)
 	}
-	var pkg map[string]any
+	tui, err := os.ReadFile(filepath.Join(dir, "tui.js"))
+	if err != nil || !strings.Contains(string(tui), "experimental?.usage") ||
+		!strings.Contains(string(tui), "/opencode-limits") {
+		t.Fatalf("tui.js = %q, %v", tui, err)
+	}
+	var pkg struct {
+		Exports map[string]string `json:"exports"`
+	}
 	data, err := os.ReadFile(filepath.Join(dir, "package.json"))
 	if err != nil || json.Unmarshal(data, &pkg) != nil {
 		t.Fatalf("package.json = %q, %v", data, err)
+	}
+	if pkg.Exports["."] != "./index.js" || pkg.Exports["./tui"] != "./tui.js" {
+		t.Fatalf("package.json exports = %+v", pkg.Exports)
 	}
 
 	// A second write leaves matching files untouched.
@@ -189,7 +199,7 @@ func TestWriteOpencodePlugin(t *testing.T) {
 		t.Errorf("index.js rewritten although unchanged")
 	}
 	entries, _ := os.ReadDir(dir)
-	if len(entries) != 2 {
-		t.Errorf("plugin dir holds %d entries, want 2 (no temp files left)", len(entries))
+	if len(entries) != 3 {
+		t.Errorf("plugin dir holds %d entries, want 3 (no temp files left)", len(entries))
 	}
 }

@@ -40,18 +40,22 @@ ring still stands out. The tooltip includes the `session`, `weekly` and
 
 ## Where the numbers come from
 
-Kanban reads only local files and processes no network requests for usage.
-The web chip polls while the tab is visible, and the native Studio polls even
-when there is no director board. Polling does not force Claude to fetch from
-its provider. When neither the local cache nor a worker screen changes, the
-last observed figures stay visible **until their reset**. At the reset the
-window disappears rather than reporting 0% or carrying the old percentage
-forward. If no percentage remains, the ring falls back to worker slots.
+Kanban reads only local files and makes no provider network requests for
+usage. The OpenCode worker plugin reads OpenCode's limits through OpenCode's
+own authenticated client (the same call behind its `/usage` dialog) and
+forwards the response to kanban. The web chip polls while the tab is visible,
+and the native Studio polls even when there is no director board. Polling does
+not force Claude to fetch from its provider. When neither the local cache nor a
+worker screen changes, the last observed figures stay visible **until their
+reset**. At the reset the window disappears rather than reporting 0% or
+carrying the old percentage forward. If no percentage remains, the ring falls
+back to worker slots.
 
 A reading is **stale** if it is more than 30 minutes old and a worker of
 that harness has been active since the observation. Readings without a
 known observation time are also marked stale. The header labels a stale
-headline instead of giving it the high-usage warning, and the native ring
+headline instead of giving it the high-usage warning, dims the harness row,
+and shows its age (for example `stale · as of 2d ago`), while the native ring
 dims. Hover for each window's status and observation time. A new session
 reading does not make a weekly reading current.
 
@@ -115,30 +119,37 @@ cached for a minute, so an unreadable database can't turn every header poll
 into a subprocess. Only when both the database read and the CLI run fail is
 no plan shown.
 
-OpenCode's rolling subscription percentages come from the
-`1h N% · 7d M% · 30d K%` footer shown on running OpenCode worker screens (kanban
-does not read them from `opencode stats`). Kanban maps `1h` to
-`session_percent`, `7d` to `weekly_percent`, and `30d` to `monthly_percent`;
-these labels mean OpenCode's 1h, 7d and 30d subscription windows (the native
-header's `ses` / `wk` / `mo` labels are approximations of those rolling
-windows). The native header headline picks the fullest of the three windows and
-its tooltip shows the monthly value as `Monthly limit: N%`. The parsed
-percentages and the time they were seen are cached in
-`<data-dir>/usage-opencode-screen.json`, so the last seen value survives the
-footer scrolling away or the worker stopping. Cost and tokens still come from
-the database or `opencode stats` fallback as above; when percentages are
-present they take priority over cost in the native header headline.
+OpenCode 2.5.0's primary subscription source is its
+`/api/experimental/usage/limits` response: the Go `rolling`, `weekly` and
+`monthly` meters (`percent`, `limited`, `resetsAt`). Kanban's OpenCode worker
+plugin runs a TUI module that reads the same meters through
+`context.client.experimental.usage.limits()` and posts the response to
+`POST /api/sessions/{id}/opencode-limits`; kanban caches them in
+`<data-dir>/usage-opencode-limits.json`. The plugin refreshes at startup, every
+five minutes, and shortly after OpenCode reports `session.usage.updated`, so an
+active worker keeps the dials current without kanban touching provider
+credentials. Kanban maps `rolling` to `session_percent`, `weekly` to
+`weekly_percent`, and `monthly` to `monthly_percent`; the native header's
+`ses` / `wk` / `mo` labels are approximations of those windows. A meter marked
+`limited` reads as 100%. The native header headline picks the fullest of the
+three windows and its tooltip shows the monthly value as `Monthly limit: N%`.
+Cost and tokens still come from the database or `opencode stats` fallback as
+above; when percentages are present they take priority over cost in the native
+header headline.
 
-When a window runs out, OpenCode stops updating the footer and instead reports
-`OpenCode Go usage limit reached (weekly, resets in 23h 34m)`. Kanban reads
-that message from worker screens and from OpenCode's own log
-(`$XDG_DATA_HOME/opencode/log/*.log`, whose lines are timestamped), and shows
-the window as full (100%) with its reset time in both the web and native
-header dials. While the limit stands, footer percentages for that window are
-ignored, since they are the stale pre-failure reading. Once the reset time
-passes the 100% reading is dropped until a new footer is seen. Each window
-keeps its own as-of time (`weekly_as_of` and so on), so an old reading does
-not pass as current.
+The older worker-screen footer `1h N% · 7d M% · 30d K%` (which OpenCode 2.5.0
+no longer renders by default) remains a fallback, cached in
+`<data-dir>/usage-opencode-screen.json`. Kanban also still reads
+`OpenCode Go usage limit reached (weekly, resets in 23h 34m)` from worker
+screens and from OpenCode's own log (`$XDG_DATA_HOME/opencode/log/*.log`,
+whose lines are timestamped), showing the window as full (100%) with its reset
+time. A newer timestamped observation wins per window: a fresh limits report
+replaces an old footer or old reached-limit cache, while a newer logged
+reached-limit error still wins over an older report. While a reached limit
+stands, footer percentages for that window are ignored, since they are the
+stale pre-failure reading. Once the reset time passes the 100% reading is
+dropped until a new observation arrives. Each window keeps its own as-of time
+(`weekly_as_of` and so on), so an old reading does not pass as current.
 
 The Claude `.claude.json` read, the OpenCode database query and the
 Antigravity conversation scan are cached in memory for a few seconds, so

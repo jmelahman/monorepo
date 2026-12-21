@@ -27,20 +27,25 @@ const OpencodeConfigEnv = "OPENCODE_CONFIG_CONTENT"
 //go:embed opencode_plugin.js
 var opencodePlugin []byte
 
-const opencodePluginPackage = `{"name":"kanban-activity","version":"0.0.0","private":true,"type":"module","exports":{".":"./index.js"}}
+//go:embed opencode_plugin_tui.js
+var opencodePluginTUI []byte
+
+const opencodePluginPackage = `{"name":"kanban-activity","version":"0.0.0","private":true,"type":"module","exports":{".":"./index.js","./tui":"./tui.js"}}
 `
 
 // WriteOpencodePlugin writes the kanban-activity OpenCode plugin into dir,
 // leaving files that already hold the same bytes alone. OpenCode loads a
-// plugin from a package directory, not a lone file. The plugin reports the
-// worker's turns and permission prompts to the kanban API, as agy's hooks
-// do.
+// plugin from a package directory, not a lone file. The server plugin reports
+// the worker's turns and permission prompts to the kanban API, as agy's hooks
+// do; the TUI plugin forwards OpenCode 2.5.0's plan limits from the client's
+// own usage API.
 func WriteOpencodePlugin(dir string) error {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return err
 	}
 	for name, data := range map[string][]byte{
 		"index.js":     opencodePlugin,
+		"tui.js":       opencodePluginTUI,
 		"package.json": []byte(opencodePluginPackage),
 	} {
 		path := filepath.Join(dir, name)

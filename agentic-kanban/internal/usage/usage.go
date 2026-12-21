@@ -1,9 +1,10 @@
 // Package usage reads local plan-usage signals for the harnesses kanban runs.
 // It never makes network calls: Claude Code's cached utilization slide or a
 // worker screen's limit line, OpenCode's local SQLite history (or the JSON
-// from `opencode stats --json` when that database can't be read), and the
-// token counts Antigravity records per conversation, and the rate_limits
-// snapshots Codex writes into its rollout files are all it looks at.
+// from `opencode stats --json` when that database can't be read) and the
+// plan-limit cache filled by OpenCode's own worker plugin, the token counts
+// Antigravity records per conversation, and the rate_limits snapshots Codex
+// writes into its rollout files are all it looks at.
 package usage
 
 import (

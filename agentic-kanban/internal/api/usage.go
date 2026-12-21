@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -172,7 +173,7 @@ func (h *handlers) collectUsage(ctx context.Context, now time.Time, quotasOnly b
 	// Token totals (including the opencode stats subprocess) and agy's
 	// conversation context percentage are not subscription quotas.
 	if quotasOnly {
-		plans["opencode"] = usage.MergePlans(nil, h.opencodeScreenPlan(home, opencodeScreens, now), now)
+		plans["opencode"] = usage.MergePlans(nil, h.opencodeQuotaPlan(home, opencodeScreens, now), now)
 	} else {
 		plans["opencode"] = h.opencodePlan(ctx, home, opencodeScreens, now)
 		plans["agy"] = h.agyPlan(home, now)
@@ -329,12 +330,11 @@ func (h *handlers) codexScreenPlan(screens [][]byte, rollout *usage.PlanUsage, n
 // opencodePlan prefers OpenCode's local SQLite history. When the database
 // can't be read — missing, locked, or a schema kanban doesn't know — it falls
 // back to running `opencode stats --days 7 --json` (resolved like any harness
-// binary) and parsing that. Subscription percentages are scraped from the
-// "1h N% · 7d M% · 30d K%" footer on running OpenCode worker screens, and a
-// "usage limit reached" message (on a screen or in OpenCode's log) reads as
-// 100% until its reset; they are cached under the data dir, so they survive the
-// footer scrolling away or the worker stopping. Cost/tokens stay from the
-// database (or stats fallback).
+// binary) and parsing that. Subscription percentages come from the v2.5.0
+// limits API via kanban's OpenCode worker plugin (cached under the data dir),
+// with the old screen footer and "usage limit reached" messages (on a screen
+// or in OpenCode's log) as the fallback; a reached limit reads as 100% until
+// its reset. Cost/tokens stay from the database (or stats fallback).
 func (h *handlers) opencodePlan(ctx context.Context, home string, screens [][]byte, now time.Time) *usage.PlanUsage {
 	var base *usage.PlanUsage
 	path := usage.OpencodeDBPath(home)
@@ -344,7 +344,73 @@ func (h *handlers) opencodePlan(ctx context.Context, home string, screens [][]by
 		base = usage.RunOpencodeStats(ctx, bin, now, 7)
 	}
 
-	return usage.MergePlans(base, h.opencodeScreenPlan(home, screens, now), now)
+	return usage.MergePlans(base, h.opencodeQuotaPlan(home, screens, now), now)
+}
+
+// opencodeQuotaPlan combines the newest subscription observations: the
+// v2.5.0 limits API cache first, then worker-screen and log readings. MergePlans
+// keeps the later observation per window, so a fresh limits report outranks an
+// old footer while a newer logged reached-limit error still wins.
+func (h *handlers) opencodeQuotaPlan(home string, screens [][]byte, now time.Time) *usage.PlanUsage {
+	return usage.MergePlans(h.opencodeLimitsPlan(), h.opencodeScreenPlan(home, screens, now), now)
+}
+
+func (h *handlers) opencodeLimitsCachePath() string {
+	if h.config == nil || h.config.DataDir == "" {
+		return ""
+	}
+	return filepath.Join(h.config.DataDir, "usage-opencode-limits.json")
+}
+
+// opencodeLimitsPlan reads the plan-limit cache filled by the OpenCode TUI
+// plugin's POST /api/sessions/{id}/opencode-limits reports.
+func (h *handlers) opencodeLimitsPlan() *usage.PlanUsage {
+	path := h.opencodeLimitsCachePath()
+	if path == "" {
+		return nil
+	}
+	h.usageMu.Lock()
+	defer h.usageMu.Unlock()
+	return usage.ReadOpencodeLimitsCache(path)
+}
+
+// reportOpencodeLimits accepts OpenCode 2.5.0's /api/experimental/usage/limits
+// response forwarded by kanban's OpenCode worker plugin and caches the Go
+// meters as the current subscription reading. Kanban itself stays offline:
+// OpenCode's authenticated client made the provider request.
+// See REGRESSIONS.md: "OpenCode 2.5.0 removed the footer usage text".
+func (h *handlers) reportOpencodeLimits(w http.ResponseWriter, r *http.Request) {
+	raw, err := decodeBody[json.RawMessage](r)
+	if err != nil {
+		h.httpError(w, err, http.StatusBadRequest)
+		return
+	}
+	if _, err := h.store.GetSession(r.Context(), pathID(r)); err != nil {
+		h.httpError(w, err, http.StatusNotFound)
+		return
+	}
+	now := h.quotas.now()
+	limits, err := usage.ParseOpencodeLimits(raw, now)
+	if err != nil {
+		h.httpError(w, err, http.StatusBadRequest)
+		return
+	}
+	if len(limits) == 0 {
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
+	path := h.opencodeLimitsCachePath()
+	h.usageMu.Lock()
+	defer h.usageMu.Unlock()
+	var existing *usage.PlanUsage
+	if path != "" {
+		existing = usage.ReadOpencodeLimitsCache(path)
+	}
+	merged := usage.MergeOpencodeLimits(existing, limits, now)
+	if path != "" {
+		_ = usage.WriteOpencodeLimitsCache(path, merged)
+	}
+	w.WriteHeader(http.StatusNoContent)
 }
 
 // opencodeScreenPlan merges OpenCode's subscription readings — footer
