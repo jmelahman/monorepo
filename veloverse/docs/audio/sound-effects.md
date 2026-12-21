@@ -39,7 +39,7 @@ Not covered: gear shift, brake rub, wet-road tyre (the game synthesises wet spra
 4 credits for two takes each. Loop off, model chosen by Suno. Made on the paid Pro plan.
 The user's picks "don't sound bad". Downloaded as WAV (48 kHz 16-bit stereo; 2 download
 credits), originals in `~/.cache/veloverse-sfx/originals/suno_*.wav`. Author: the user, with
-Suno. Prepared as 44.1 kHz 16-bit stereo one-shots, peak -6 dBFS, no loop. Gains are untested
+Suno. Licence: Suno paid-plan output under Suno's terms. Prepared as 44.1 kHz 16-bit stereo one-shots, peak -6 dBFS, no loop. Gains are untested
 starting points; wiring should put these under Music, beside the ride cues.
 
 | File | Use | Source and cut | Edits | Length | Gain |
@@ -67,3 +67,26 @@ starting points; wiring should put these under Music, beside the ride cues.
   `40debfc1-04ab-4871-bd41-569f2a93c389`, `c6f3a8c4-11ee-415c-848f-bb458ac34fdc`
 - Wet-road tyre: `bicycle tyres hissing on a wet road, steady fine water spray, close microphone near the wheel, no rainfall, no cars, field recording, no music, no voices`:
   `2ba9bc3b-18a9-4540-9411-fd2aba32df35`, `008f0d36-36f2-43bc-8fcc-70a1c945ab45`
+
+### Places, Suno Sounds, 2026-12-21 (user: "I don't love these")
+
+8 credits, two takes each. Loop on except the sheep. The user expects Freesound recordings to
+do better here; none were searched for. Same private playlist and song URL form.
+
+- City avenue: `calm city avenue ambience heard from a lakefront bike path, distant traffic wash, faint far-off footsteps and murmur, no horns, no sirens, no clear speech, field recording, no music`:
+  `0fd1311c-9732-48f7-8d8a-29ff36ff96a9`, `60fe70ef-8ce6-42a3-987c-d3c2e3872ebd`
+- Evening insects: `warm summer evening in a meadow, gentle crickets chirping steadily, soft and spacious, no birds, no wind noise, field recording, no music, no voices`:
+  `83c36eed-2d63-4b16-b88d-418270ecd8d9`, `f5ff8b65-a351-4232-9e95-b375a7111e0a`
+- Moor sheep: `one sheep bleating twice in the distance on an open windy moor, natural field recording, no music, no voices`:
+  `e86c7fa4-4d35-4c2a-92a6-9f8e69e97954`, `febe4aa1-cd63-40d6-b6ff-2b2c17bbb4ff`
+- Harbour boats: `quiet small harbour, wooden boat hulls creaking, mooring ropes straining, rigging tapping softly on masts, gentle water, field recording, no gulls, no music, no voices`:
+  `963b7d57-a8d2-49d4-8edd-093ecb483cf0`, `632e885f-b303-4a15-b98a-42dd63ab73e9`
+
+## Still to do
+
+- Places: city avenue, evening insects, Moor sheep, harbour rigging and boats (try Freesound,
+  CC0 or CC BY).
+- Passing: a cyclist going by, light traffic (useful once the Lakefront life ticket lands).
+- Interface: select, confirm, back (not generated).
+- Bike: gear shift, brake rub, wet-road tyre. The game has no gear-shift or brake events yet.
+- Wiring the chosen files into `RideAudio.cpp` is a follow-up ticket.
