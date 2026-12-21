@@ -515,9 +515,14 @@ def cmd_build_test(ns):
 
 def cmd_render_test(ns):
     """Render test level NAME at its one fixed view under the production look: restart onto the
-    empty map, open the test level, apply the hub's light/fog and shoot into OC_STILLS."""
+    empty map, open the test level, apply the hub's light/fog and shoot into OC_STILLS. A cold
+    job starts the editor directly on this level's env, skipping a redundant second boot."""
     _src, stills = use_test_level(ns.name, ns.out)
-    restart_clean(ns)
+    if editor_pids():
+        restart_clean(ns)  # a warm editor may be holding another level's env
+    else:
+        write_level_env()
+        ensure_editor(ns.boot_timeout)
     # op_look's defaults: production LIGHT_LOOK and FOG_LOOK, no parameter changes, all the
     # source's views (the one fixed view make_test_levels.py kept).
     return run("look", {"stills": True, "out": stills}, ns)
