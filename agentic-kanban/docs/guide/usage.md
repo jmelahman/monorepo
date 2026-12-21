@@ -175,10 +175,11 @@ detected limit before its reset.
 A running worker screen showing `Individual quota reached ... Resets in ...`
 is also read as a 100% weekly limit with its reset and cached in
 `<data-dir>/usage-agy-screen.json`, so the limit survives the screen scrolling
-away or the worker stopping. The banner text is remembered so an unchanged idle
-screen does not roll its countdown forward after the reset. A reached limit
-with a known reset outranks a newer OK reading (from the CLI or another quota
-group) until that reset passes.
+away or the worker stopping. The banner text and observed screen are remembered
+so an unchanged idle screen does not roll its countdown forward before or after
+the reset; only a new banner occurrence re-arms the limit. A reached limit with
+a known reset outranks a newer OK reading (from the CLI or another quota group)
+until that reset passes.
 
 Separately, every conversation's SQLite database under
 `~/.gemini/antigravity-cli/conversations/<id>.db` records what the CLI itself

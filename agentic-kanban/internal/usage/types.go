@@ -40,9 +40,10 @@ type PlanUsage struct {
 	// ReachedSeen remembers screen-limit sightings that must not re-apply
 	// while active. OpenCode stores, per window, the reset text of the last
 	// "usage limit reached" line; Antigravity stores, per "window\x00reset
-	// text" signature, the RFC 3339 absolute reset first computed for it and
-	// clears entries whose reset has passed. Kept in the screen cache file
-	// only and never served.
+	// text" signature, the absolute reset first computed for it plus the
+	// observed screen identities kept as tombstones after that reset so an
+	// unchanged stale screen cannot re-arm the limit. Kept in the screen cache
+	// file only and never served.
 	ReachedSeen map[string]string `json:"reached_seen,omitempty"`
 	// CodexSeen remembers each observed Codex screen/banner occurrence
 	// independently, keyed by banner text plus screen digest (and by resolved

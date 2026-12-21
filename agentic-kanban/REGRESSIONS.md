@@ -970,11 +970,12 @@ is internal and kept out of the published `docs/` site.
 - Worker screens showing `Individual quota reached ... Resets in ...` are also
   collected for `agy` and persisted in `<data-dir>/usage-agy-screen.json` as a
   100% weekly limit with its reset. Remember each banner signature (window +
-  reset text) in `reached_seen` with the absolute reset first computed for it,
-  and never recompute that reset from the relative countdown on later polls or
-  let alternating stale texts push it forward. Clear the entry once that reset
-  passes so the same text after a reset is accepted as a new limit, while an
-  unchanged screen before the reset is still ignored. A detected 100% limit
+  reset text) in `reached_seen` with the absolute reset first computed for it
+  and the screen digests that displayed it, and never recompute that reset from
+  the relative countdown on later polls or let alternating stale texts push it
+  forward. Retain those screen identities as tombstones after the reset so the
+  same unchanged screen still present past the reset stays ignored; only a new
+  banner occurrence on changed screen output re-arms it. A detected 100% limit
   with a known future reset outranks a newer OK CLI/other-group reading until
   that reset passes (`MergeAgyPlans`).
 
