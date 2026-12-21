@@ -204,8 +204,15 @@ PRESETS["world"] = {
         # The woods' floor under the crowns (make_world_level.paint_litter): Forest's litter with
         # no grass patches, so the deadfall and the trunks' feet show (v129: a lawn hid them).
         "Litter": ("forest", "forest_floor", (0.5, 0.46, 0.44)),
+        # Vael's rock walls (art-direction row 8): the cliff-face scan, whose large fractured
+        # planes and cracks read as bedded granite. granite_rocky_ground is a 2 m prop scan of
+        # rock clumps on black padding; tiled on a wall it read as repeated cells.
+        "Rock": ("coast", "granite_cliff_rivav", (0.85, 0.85, 0.85)),
     },
     "MIXES": {
+        # Large slabs of a second cliff scan break up the granite wall's tiling (no soil patches:
+        # rocky_forest_path's 2 m dark clumps made the wall's cells).
+        "Rock": ("mountain", "sharp_cliff", "patches", 55.0, (-1.4, 1.8)),
         "Heath": ("shared", "gravel_on_soil", "patches", 6.0, (-2.6, 1.6)),
         "Desert": ("desert", "dry_mud_ground", "patches", 30.0),
         # Wet sand along the water (the sea is at 0): below 1.2 m, fading over the next 0.6 m.
@@ -237,9 +244,13 @@ PRESETS["world"] = {
         # read white.
         "Snow": (1.30, 1.27, 1.22),
         # Grey granite, not LOOK_TINTS' warm (0.45, 0.42, 0.37), which read as beige clay.
-        "Rock": (0.2, 0.2, 0.21),
+        "Rock": (0.32, 0.33, 0.36),
+        "Rock mix": (0.30, 0.31, 0.34),
     },
     "LOOK_GREYS": {
+        # Cliff scans carry warm tan stains; grey them almost fully so the wall stays cool granite.
+        "Rock": 0.85,
+        "Rock mix": 0.85,
         "Desert": 0.4,
         "Desert mix": 0.4,
         "Verge": 0.4,
@@ -278,6 +289,10 @@ PRESETS["world"] = {
     # grass is dimmer on slopes, where it read lime in the sun; and the faces' scans are sampled
     # larger far off, as the tops' are (SIDE_FAR, below).
     "MIX_EDGE": {"Desert": 0.15},
+    # Cliff-scan tiles in cm (their scans are 20-30 m faces, not 2 m ground patches): near
+    # planes and cracks read first, and the far 6x sample tiles at ~75 m so one face spans the
+    # wall rather than repeating cell-sized clumps.
+    "TILE_CM": {"granite_cliff_rivav": 1200.0, "sharp_cliff": 1300.0},
     "EDGE_NOISE": {"Rock": 1.6},
     "SIDE_FAR": True,
     "KEEP_GRASS": ("Grass", "Forest", "Forest floor", "Rock"),
@@ -367,6 +382,7 @@ LAID_OVER = (
     "BLADE_LOOK",
     "PROP_LOOK",
     "MIX_EDGE",
+    "TILE_CM",
     "EDGE_NOISE",
     "CANOPY_SLOPE",
     "STRATA",
