@@ -38,7 +38,11 @@ test("ticket_updated without progress preserves it and refetches board state", (
     body: "",
     position: 0,
     created_at: 0,
-    progress: { doing_since: 1_000, review_round: 2 },
+    progress: {
+      doing_since: 1_000,
+      review_round: 2,
+      wait: { kind: "worker-running", since: 1_000 },
+    },
   });
   let refetches = 0;
   try {
@@ -60,7 +64,11 @@ test("ticket_updated without progress preserves it and refetches board state", (
       },
     );
     expect(ticketStore.get(50)?.title).toBe("New");
-    expect(ticketStore.get(50)?.progress).toEqual({ doing_since: 1_000, review_round: 2 });
+    expect(ticketStore.get(50)?.progress).toEqual({
+      doing_since: 1_000,
+      review_round: 2,
+      wait: { kind: "worker-running", since: 1_000 },
+    });
     expect(refetches).toBe(1);
 
     applyBoardEvent(
@@ -95,13 +103,21 @@ test("ticket_updated without progress preserves it and refetches board state", (
         body: "",
         position: 0,
         created_at: 0,
-        progress: { doing_since: 500, review_round: 3 },
+        progress: {
+          doing_since: 500,
+          review_round: 3,
+          wait: { kind: "waiting-director" },
+        },
       },
       () => {
         refetches++;
       },
     );
-    expect(ticketStore.get(50)?.progress).toEqual({ doing_since: 500, review_round: 3 });
+    expect(ticketStore.get(50)?.progress).toEqual({
+      doing_since: 500,
+      review_round: 3,
+      wait: { kind: "waiting-director" },
+    });
     expect(refetches).toBe(2);
   } finally {
     ticketStore.delete(50);

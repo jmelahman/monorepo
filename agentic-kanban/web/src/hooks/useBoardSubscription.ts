@@ -47,8 +47,9 @@ export function useBoardSubscription(
 // boardStructure query so it refetches and rebuilds the index.
 // Some ticket event payloads (e.g. filesync mirroring an external edit) are
 // built from database rows without the server-derived progress object. Keep
-// the last known progress and drop Doing time if the ticket changed columns;
-// the structural refetch for moves fills in the authoritative value.
+// the last known progress, but drop column-specific Doing time and wait phrase
+// if the ticket changed columns; the structural refetch for moves fills in the
+// authoritative value.
 function withPreservedProgress(t: Ticket): Ticket {
   if (t.progress) return t;
   const existing = ticketStore.get(t.id);
@@ -56,7 +57,7 @@ function withPreservedProgress(t: Ticket): Ticket {
   const progress =
     existing.column_id === t.column_id
       ? existing.progress
-      : { ...existing.progress, doing_since: undefined };
+      : { ...existing.progress, doing_since: undefined, wait: undefined };
   return { ...t, progress };
 }
 

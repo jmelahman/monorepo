@@ -279,9 +279,6 @@ func TestTicketWaitStates(t *testing.T) {
 	run := seed("worker-running", "Doing", nil)
 	sessFor(run, db.SessionStatusWorking, "codex", "", started)
 
-	fix := seed("worker-fixing", "Doing", nil)
-	fixSess := sessFor(fix, db.SessionStatusWorking, "codex", "", started)
-
 	ask := seed("waiting-input", "Doing", &board.Question{
 		Question: "Which option?", Options: []string{"A", "B"}, Asked: now.Add(-3 * time.Hour),
 	})
@@ -324,7 +321,6 @@ func TestTicketWaitStates(t *testing.T) {
 	h := &handlers{
 		store: store,
 		autoReviews: map[int64]*autoReviewState{
-			fixSess.ID:  {round: 1, awaitingFix: true},
 			autoSess.ID: {round: 2, active: &autoReviewRun{sessionID: autoSess.ID}},
 		},
 	}
@@ -362,7 +358,6 @@ func TestTicketWaitStates(t *testing.T) {
 			t.Errorf("worker-running since = %d, want %d", w.Since, started)
 		}
 	})
-	check("worker-fixing", "worker-fixing", nil)
 	check("waiting-input", "waiting-input", func(w *db.TicketWait) {
 		if w.Since != now.Add(-3*time.Hour).Unix() {
 			t.Errorf("waiting-input since = %d", w.Since)

@@ -390,6 +390,66 @@ fi
 	}
 }
 
+func TestAutoReviewSendBackShowsWorkerFixingWait(t *testing.T) {
+	rec := &kanbantest.NoticeRecorder{}
+	a := newAutoReviewBoard(t, rec)
+	workerInput := filepath.Join(a.e.dir, "worker-input.txt")
+	writeReviewerScript(t, `
+printf 'CHANGES NEEDED\n- fix the send-back wait state\n'
+`)
+
+	a.put(t, "Doing")
+	sess := useHarness(t, a, a.session(t, db.SessionStatusWorking))
+	startWorkerAgent(t, a, sess, workerInput)
+	a.commitOn(t, sess.BranchName)
+	a.activity(t, sess, "finished")
+
+	waitFor(t, 5*time.Second, "findings fed back to worker", func() bool {
+		b, err := os.ReadFile(workerInput)
+		return err == nil && strings.Contains(string(b), "fix the send-back wait state")
+	})
+
+	// Sending findings back ends the live review and marks the worker as
+	// fixing, so the published progress must carry worker-fixing rather than
+	// an active auto-review round.
+	var wait db.TicketWait
+	waitFor(t, 2*time.Second, "worker-fixing wait progress", func() bool {
+		resp, err := http.Get(fmt.Sprintf("%s/api/boards/%d/state", a.e.srv.URL, a.board.ID))
+		if err != nil {
+			return false
+		}
+		defer resp.Body.Close()
+		if resp.StatusCode != http.StatusOK {
+			return false
+		}
+		var st struct {
+			Tickets []db.Ticket `json:"tickets"`
+		}
+		if err := json.NewDecoder(resp.Body).Decode(&st); err != nil {
+			return false
+		}
+		for _, tk := range st.Tickets {
+			if tk.ID != a.tk.ID || tk.Progress == nil || tk.Progress.Wait == nil {
+				continue
+			}
+			wait = *tk.Progress.Wait
+			return wait.Kind == "worker-fixing"
+		}
+		return false
+	})
+	if wait.Kind != "worker-fixing" {
+		t.Fatalf("wait after send-back = %+v, want worker-fixing", wait)
+	}
+	for _, s := range autoReviewStateSessions(t, a) {
+		if s.ID == sess.ID && (s.Status == "reviewing" || s.Activity == "reviewing") {
+			t.Fatalf("session %d still reviewing after send-back: %+v", sess.ID, s)
+		}
+	}
+	if notices := rec.Notices(); len(notices) != 0 {
+		t.Fatalf("director notified on send-back: %v", notices)
+	}
+}
+
 func TestAutoReviewMaxRoundsEscalation(t *testing.T) {
 	rec := &kanbantest.NoticeRecorder{}
 	a := newAutoReviewBoard(t, rec)
