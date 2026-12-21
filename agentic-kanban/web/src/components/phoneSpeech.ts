@@ -2,7 +2,7 @@
 // separate from React so the transcript-to-composer behaviour is testable with
 // a stubbed recognizer.
 
-export type SpeechResultAlternativeLike = { transcript?: string };
+type SpeechResultAlternativeLike = { transcript?: string };
 export type SpeechResultLike = ArrayLike<SpeechResultAlternativeLike> & { isFinal: boolean };
 export type SpeechResultEventLike = { results: ArrayLike<SpeechResultLike> };
 export type SpeechErrorEventLike = { error?: string; message?: string };

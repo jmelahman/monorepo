@@ -9,7 +9,7 @@ describe("board SSE events", () => {
 
   test("applyBoardEvent refetches board structure on board_updated", () => {
     let invalidated = 0;
-    applyBoardEvent(1, "board_updated", { id: 1 }, () => {
+    applyBoardEvent("board_updated", { id: 1 }, () => {
       invalidated++;
     });
     expect(invalidated).toBe(1);
@@ -17,10 +17,10 @@ describe("board SSE events", () => {
 
   test("applyBoardEvent leaves ready/unknown events alone", () => {
     let invalidated = 0;
-    applyBoardEvent(1, "ready", {}, () => {
+    applyBoardEvent("ready", {}, () => {
       invalidated++;
     });
-    applyBoardEvent(1, "unknown", {}, () => {
+    applyBoardEvent("unknown", {}, () => {
       invalidated++;
     });
     expect(invalidated).toBe(0);

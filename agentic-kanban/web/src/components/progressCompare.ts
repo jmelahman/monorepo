@@ -19,7 +19,7 @@ export const COMPARE_MODES: { mode: CompareMode; label: string }[] = [
 // wrap as many per row as fit, so the largest step still gives two columns on
 // a wide desktop.
 // See REGRESSIONS.md: "Progress scale changes only the preview images".
-export const GRID_CARD_WIDTH_PERCENT = [20, 25, 30, 39, 48] as const;
+const GRID_CARD_WIDTH_PERCENT = [20, 25, 30, 39, 48] as const;
 export const GRID_CARD_MIN_WIDTH = 120;
 
 export function previewWidthPercent(step: number): number {
@@ -67,7 +67,7 @@ export const DIFF_MAX_PIXELS = 1_000_000;
 
 // A channel has to move more than this (0–255) for a pixel to count as
 // changed in the summary, so JPEG noise doesn't read as a change.
-export const CHANGE_THRESHOLD = 16;
+const CHANGE_THRESHOLD = 16;
 
 export function clampIndex(idx: number, len: number): number {
   if (len <= 0) return 0;

@@ -23,7 +23,7 @@ import {
 } from "./shell";
 import type { FocusTicket } from "./WaitingOnYou";
 
-export const DIRECTOR_HEIGHT_KEY = "studio.director.height";
+const DIRECTOR_HEIGHT_KEY = "studio.director.height";
 
 function shortcutHint(actionId: string): string {
   const b = getBinding(actionId);

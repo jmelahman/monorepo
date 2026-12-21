@@ -1,6 +1,6 @@
 import type { Binding } from "./types";
 
-export function normalizeKey(key: string): string {
+function normalizeKey(key: string): string {
   if (key.length === 1) return key.toUpperCase();
   return key;
 }

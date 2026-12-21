@@ -1,21 +1,21 @@
 // InsightsReport is the part of GET /api/insights the Insights page reads.
 // normalizeInsights fills what older servers omit so the page can derive
 // its numbers without null checks.
-export type InsightsDoneBreakdownRow = {
+type InsightsDoneBreakdownRow = {
   day_utc: string;
   harness: string;
   observed_model: string;
   count: number;
 };
 
-export type InsightsHarnessSpend = {
+type InsightsHarnessSpend = {
   id: string;
   label: string;
   weekly_percent?: number | null;
   weekly_resets_at?: string | null;
 };
 
-export type InsightsTrendBucket = { start: string; days: number; done_tickets: number };
+type InsightsTrendBucket = { start: string; days: number; done_tickets: number };
 
 export type InsightsHarnessChurnBucket = {
   tickets: number;
@@ -25,7 +25,7 @@ export type InsightsHarnessChurnBucket = {
   first_pass_rate?: number | null;
 };
 
-export type InsightsHarnessChurnBySize = {
+type InsightsHarnessChurnBySize = {
   small: InsightsHarnessChurnBucket;
   medium: InsightsHarnessChurnBucket;
   large: InsightsHarnessChurnBucket;
@@ -59,7 +59,7 @@ export type InsightsHarnessQualityRow = {
   models?: InsightsHarnessQualityRow[];
 };
 
-export type InsightsHarnessQuality = {
+type InsightsHarnessQuality = {
   harnesses: InsightsHarnessQualityRow[];
 };
 
@@ -87,7 +87,7 @@ export type InsightsVersionControlRow = {
   models?: InsightsVersionControlRow[];
 };
 
-export type InsightsVersionControl = {
+type InsightsVersionControl = {
   harnesses: InsightsVersionControlRow[];
 };
 

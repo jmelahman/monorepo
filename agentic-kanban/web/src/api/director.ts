@@ -8,7 +8,7 @@ export type DirectorAgent = "claude" | "agy" | "opencode" | "codex";
 export type DirectorAct = "workers" | "jobs" | "land";
 
 // DirectorLimits is the director block of the board's .board/board.json.
-export type DirectorLimits = {
+type DirectorLimits = {
   max_sessions?: number;
   max_jobs_per_hour?: number;
   autocompact_tokens?: number;
@@ -54,10 +54,10 @@ export type DirectorStatus = {
 };
 
 // DirectorWorker is a worker session running on the director's board.
-export type DirectorWorker = { session_id: number; slug: string; title: string; status: string };
+type DirectorWorker = { session_id: number; slug: string; title: string; status: string };
 
 // DirectorJob is a queued or running job on the director's board.
-export type DirectorJob = {
+type DirectorJob = {
   id: number;
   name?: string;
   command: string;

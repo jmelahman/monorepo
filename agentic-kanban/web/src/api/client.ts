@@ -8,51 +8,26 @@ import { settingsApi } from "./settings";
 import { ticketsApi } from "./tickets";
 import { usageApi } from "./usage";
 
-export type { Board, BoardState, Column } from "./boards";
+export type { Board, Column } from "./boards";
 export type {
   DirectorAct,
   DirectorAgent,
-  DirectorBrief,
-  DirectorJob,
-  DirectorLimits,
   DirectorSettingsPatch,
   DirectorStatus,
-  DirectorWorker,
   InboxItem,
   PauseState,
   QueueSummary,
   QueueWorker,
-  Turn,
 } from "./director";
 export { ApiError, formatApiError, postError } from "./errors";
 export { BOARD_EVENT_TYPES, subscribeBoard } from "./events";
-export type { SubscribeOptions } from "./events";
 export { attachmentUrl, jobOutputUrl, sessionPtyWsPath } from "./http";
 export type { Job, Lab, LabParam } from "./jobs";
 export { PUSH_EVENTS } from "./push";
 export type { PushEvent } from "./push";
-export type { SessionDiff } from "./sessionFiles";
-export type {
-  PRCheckEntry,
-  PRChecks,
-  PRDetail,
-  PRReviewDecision,
-  PRState,
-  Session,
-  TaskRun,
-} from "./sessions";
-export { PR_STATE_COLOR } from "./sessions";
-export type { ConfigEntry, ConfigScope, ConfigView, Harness } from "./settings";
-export type {
-  FileAttachment,
-  FileEvent,
-  FileNote,
-  FileQuestion,
-  FileTicket,
-  ProgressStill,
-  Ticket,
-} from "./tickets";
-export type { HarnessUsage, PlanUsage, UsageResponse, UsageTokens, UsageWorker } from "./usage";
+export type { PRDetail, Session, TaskRun } from "./sessions";
+export type { FileAttachment, FileNote, ProgressStill, Ticket } from "./tickets";
+export type { HarnessUsage, PlanUsage, UsageResponse, UsageWorker } from "./usage";
 
 export const api = {
   ...boardsApi,

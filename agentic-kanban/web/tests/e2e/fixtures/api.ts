@@ -15,7 +15,7 @@ export type Board = {
   base_branch: string;
 };
 
-export type Column = { id: number; board_id: number; name: string; position: number };
+type Column = { id: number; board_id: number; name: string; position: number };
 
 export type Ticket = { id: number; board_id: number; column_id: number; title: string };
 

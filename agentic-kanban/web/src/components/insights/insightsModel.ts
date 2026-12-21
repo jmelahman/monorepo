@@ -9,19 +9,19 @@ import type {
   InsightsVersionControlRow,
 } from "@/api/insights";
 
-export const MIXED = "Mixed";
-export const UNKNOWN = "Unknown";
+const MIXED = "Mixed";
+const UNKNOWN = "Unknown";
 export const PALETTE = ["#5b8def", "#f2a541", "#3fb68b", "#c774e8", "#e5646e", "#46b8d0"];
 export const MIXED_COLOR = "#8a8a93";
 export const UNKNOWN_COLOR = "#4a4a52";
-export const REVIEW_COLORS: Record<string, string> = {
+const REVIEW_COLORS: Record<string, string> = {
   LGTM: "#3fb68b",
   "Changes needed": "#f2a541",
   "Timed out": "#c774e8",
   Error: "#e5646e",
 };
 /** Below this width KPIs wrap and charts stack in reading order. */
-export const NARROW_WIDTH = 900;
+const NARROW_WIDTH = 900;
 
 const WEEK_SECONDS = 168 * 3600;
 /** Rates and medians with fewer samples than this stay neutral. */
@@ -36,7 +36,7 @@ export function toneStatus(tone: Tone): string {
 export type Kpi = { label: string; value: string; caption: string; tone: Tone };
 
 /** Humanizes seconds: `45s`, `12m`, `2h 15m`, `1d 3h`. */
-export function formatHumanDuration(seconds: number): string {
+function formatHumanDuration(seconds: number): string {
   if (!Number.isFinite(seconds) || seconds < 0) return "—";
   const s = Math.round(seconds);
   if (s < 60) return `${s}s`;
@@ -209,7 +209,7 @@ function ordered(counts: Map<string, number>): { id: string; count: number; colo
   return known;
 }
 
-export type Slice = { id: string; label: string; count: number; legend: string; color: string };
+type Slice = { id: string; label: string; count: number; legend: string; color: string };
 export type Donut = { total: number; slices: Slice[] };
 
 function harnessLabel(id: string): string {
@@ -266,7 +266,7 @@ export function modelSplitAvailable(r: InsightsReport): boolean {
   return total > 0 && known * 5 >= total * 4;
 }
 
-export type DailyColumn = {
+type DailyColumn = {
   start: string;
   total: number;
   partial: boolean;
@@ -411,7 +411,7 @@ export function harnessColors(r: InsightsReport): Map<string, string> {
   return new Map(harnessDonut(r).slices.map((s) => [s.id, s.color]));
 }
 
-export type HarnessQualityBucket = {
+type HarnessQualityBucket = {
   tickets: number;
   review_churn: number;
   churned_tickets: number;
@@ -458,7 +458,7 @@ export type HarnessQualityRow = {
   churn_by_size_text: string;
 };
 
-export function formatTokenCount(n: number): string {
+function formatTokenCount(n: number): string {
   if (!Number.isFinite(n) || n < 0) return "—";
   if (n >= 1_000_000) {
     const scaled = Math.round(n / 10_000);

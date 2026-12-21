@@ -44,7 +44,7 @@ export function WaitingOnYou({
   );
 }
 
-export function NeedsYouRow({
+function NeedsYouRow({
   item,
   busy,
   onAnswer,

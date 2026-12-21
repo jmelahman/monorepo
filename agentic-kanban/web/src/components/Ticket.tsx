@@ -1,25 +1,14 @@
 import type { Session } from "@/api/client";
 import { HarnessIcon, harnessClass } from "./HarnessBadge";
 
-export const STATUS_BG: Record<string, string> = {
-  stopped: "bg-fg-muted",
-  starting: "bg-warning",
-  stopping: "bg-warning",
-  idle: "bg-success",
-  working: "bg-info",
-  reviewing: "bg-info",
-  awaiting_perm: "bg-attention",
-  error: "bg-danger",
-};
-
 // Display text for session statuses whose enum value doesn't read well.
-export const STATUS_LABEL: Record<string, string> = {
+const STATUS_LABEL: Record<string, string> = {
   awaiting_perm: "awaiting",
   reviewing: "reviewing",
 };
 
 // Session statuses considered live on a board card, matching native's board.rs.
-export const ACTIVE_SESSION_STATUSES: ReadonlySet<string> = new Set([
+const ACTIVE_SESSION_STATUSES: ReadonlySet<string> = new Set([
   "working",
   "reviewing",
   "idle",

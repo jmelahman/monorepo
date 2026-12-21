@@ -51,7 +51,7 @@ export type MergeableBoardState<T extends MergeableTicket = Ticket> = {
   tickets: readonly T[];
 };
 
-export type MergedColumnTicket<T extends MergeableTicket = Ticket> = {
+type MergedColumnTicket<T extends MergeableTicket = Ticket> = {
   boardId: number;
   ticket: T;
 };

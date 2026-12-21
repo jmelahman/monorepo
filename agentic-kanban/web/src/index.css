@@ -182,77 +182,15 @@ body {
     transform: scale(0.97);
   }
 }
-@keyframes dialog-drawer-in {
-  from {
-    transform: translateX(24px);
-    opacity: 0;
-  }
-}
 .animate-backdrop-in {
   animation: dialog-backdrop-in 150ms var(--ease-out);
 }
 .animate-modal-in {
   animation: dialog-modal-in 180ms var(--ease-out);
 }
-.animate-drawer-in {
-  animation: dialog-drawer-in 200ms var(--ease-out);
-}
 @media (prefers-reduced-motion: reduce) {
-  .animate-modal-in,
-  .animate-drawer-in {
+  .animate-modal-in {
     animation: dialog-backdrop-in 150ms linear;
-  }
-}
-
-/*
- * Loading skeleton blocks: a slow opacity breath, static under reduced motion.
- */
-@keyframes skeleton-breathe {
-  50% {
-    opacity: 0.55;
-  }
-}
-.skeleton {
-  background-color: var(--color-surface-2);
-  animation: skeleton-breathe 1.6s ease-in-out infinite;
-}
-@media (prefers-reduced-motion: reduce) {
-  .skeleton {
-    animation: none;
-  }
-}
-
-/*
- * Pride Month easter egg: the wordmark flows through a rainbow gradient during
- * June (applied via the .rainbow-text class, see App.tsx). The gradient is
- * clipped to the text; animation pans it horizontally for a shimmer.
- */
-@keyframes rainbow-text-pan {
-  to {
-    background-position: 200% center;
-  }
-}
-.rainbow-text {
-  background-image: linear-gradient(
-    90deg,
-    #e40303,
-    #ff8c00,
-    #ffed00,
-    #008026,
-    #004dff,
-    #750787,
-    #e40303
-  );
-  background-size: 200% auto;
-  background-clip: text;
-  -webkit-background-clip: text;
-  color: transparent;
-  -webkit-text-fill-color: transparent;
-  animation: rainbow-text-pan 4s linear infinite;
-}
-@media (prefers-reduced-motion: reduce) {
-  .rainbow-text {
-    animation: none;
   }
 }
 

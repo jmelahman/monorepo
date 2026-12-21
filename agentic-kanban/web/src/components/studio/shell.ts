@@ -186,11 +186,11 @@ export function harnessShortLabel(id: string, fallback?: string): string {
   return HARNESS_SHORT[id] ?? fallback ?? id;
 }
 
-export function formatPercent(p: number): string {
+function formatPercent(p: number): string {
   return Number.isInteger(p) ? `${p}%` : `${p.toFixed(1)}%`;
 }
 
-export function formatCost(usd: number): string {
+function formatCost(usd: number): string {
   return `$${usd.toFixed(2)}`;
 }
 
@@ -231,7 +231,7 @@ function usageHeadline(h: HarnessUsage): string | undefined {
   return `${window.stale ? "stale " : ""}${formatPercent(window.percent)} ${label}`;
 }
 
-export function usagePlanWarning(plan: PlanUsage | undefined): boolean {
+function usagePlanWarning(plan: PlanUsage | undefined): boolean {
   const window = fullestWindow(plan);
   return !!window && !window.stale && window.percent > 80;
 }

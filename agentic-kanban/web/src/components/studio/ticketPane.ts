@@ -213,7 +213,7 @@ export function shortTime(at: string): string {
 
 const IMAGE_EXT_RE = /\.(png|jpe?g|webp|gif)$/i;
 
-export type PickedStill = {
+type PickedStill = {
   index: number;
   attachment: FileAttachment;
   label: string;
@@ -236,7 +236,7 @@ function baseName(path: string): string {
   return parts[parts.length - 1] || path;
 }
 
-export function formatStillLabel(att: FileAttachment): string {
+function formatStillLabel(att: FileAttachment): string {
   const caption = (att.caption ?? "").trim();
   const name = caption || baseName(att.path);
   const group = (att.group ?? "").trim();

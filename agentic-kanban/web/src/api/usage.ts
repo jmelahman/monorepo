@@ -2,7 +2,7 @@ import { normalizeInsights } from "./insights";
 import { request } from "./http";
 
 // UsageTokens breaks down OpenCode's token usage over a rolling window.
-export type UsageTokens = {
+type UsageTokens = {
   input: number;
   output: number;
   reasoning: number;

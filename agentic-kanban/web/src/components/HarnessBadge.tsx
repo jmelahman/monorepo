@@ -83,26 +83,3 @@ export function HarnessIcon({ harness, size = 12 }: { harness: string; size?: nu
     </svg>
   );
 }
-
-// Wraps a harness's icon + label in the shared color class.
-export function HarnessBadge({
-  harness,
-  size = 12,
-  className,
-  children,
-}: {
-  harness: string;
-  size?: number;
-  className?: string;
-  children: ReactNode;
-}) {
-  const colorClass = harnessClass(harness);
-  return (
-    <span
-      className={`inline-flex items-center gap-1 ${colorClass ?? ""} ${className ?? ""}`.trim()}
-    >
-      <HarnessIcon harness={harness} size={size} />
-      {children}
-    </span>
-  );
-}

@@ -6,7 +6,7 @@
 export type DiffLineKind = "hunk" | "add" | "del" | "context" | "meta";
 
 // `n` is the line's position within its file, a stable render key.
-export type DiffLine = { n: number; kind: DiffLineKind; text: string };
+type DiffLine = { n: number; kind: DiffLineKind; text: string };
 
 export type DiffFile = {
   path: string;

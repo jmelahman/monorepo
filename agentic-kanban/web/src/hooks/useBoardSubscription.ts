@@ -22,7 +22,7 @@ export function useBoardSubscription(
     const key = queryKeys.board(boardId);
     return subscribeBoard(boardId, {
       onEvent: (type, data) => {
-        applyBoardEvent(boardId, type, data, () => qc.invalidateQueries({ queryKey: key }));
+        applyBoardEvent(type, data, () => qc.invalidateQueries({ queryKey: key }));
         if (type === "board_updated") {
           qc.invalidateQueries({ queryKey: queryKeys.boards });
           qc.invalidateQueries({ queryKey: queryKeys.progress(boardId) });
@@ -46,7 +46,6 @@ export function useBoardSubscription(
 // that adds, removes, or reorders ticket-ids in a column — invalidate the
 // boardStructure query so it refetches and rebuilds the index.
 export function applyBoardEvent(
-  boardId: number,
   type: string,
   data: unknown,
   invalidateStructure: () => void,

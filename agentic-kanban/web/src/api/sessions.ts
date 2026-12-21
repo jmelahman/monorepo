@@ -1,14 +1,7 @@
 import type { WorkerModels } from "./modelInsights";
 import { request } from "./http";
 
-export type PRState = "draft" | "open" | "merged" | "closed";
-
-export const PR_STATE_COLOR: Record<PRState, string> = {
-  draft: "text-fg-muted",
-  open: "text-success",
-  merged: "text-merged",
-  closed: "text-danger",
-};
+type PRState = "draft" | "open" | "merged" | "closed";
 
 export type Session = {
   id: number;
@@ -31,11 +24,11 @@ export type Session = {
   worktree_cleaned_at?: number;
 };
 
-export type PRReviewDecision = "approved" | "changes_requested" | "review_required" | "";
+type PRReviewDecision = "approved" | "changes_requested" | "review_required" | "";
 
-export type PRCheckEntry = { name: string; url?: string };
+type PRCheckEntry = { name: string; url?: string };
 
-export type PRChecks = {
+type PRChecks = {
   total: number;
   success: number;
   failure: number;

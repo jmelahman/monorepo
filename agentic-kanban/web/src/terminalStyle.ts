@@ -18,7 +18,7 @@ export type TerminalPrefs = {
   useBackground: boolean;
 };
 
-export const DEFAULT_TERMINAL_PREFS: TerminalPrefs = { useBackground: false };
+const DEFAULT_TERMINAL_PREFS: TerminalPrefs = { useBackground: false };
 
 // Studio's terminal font: IBM Plex Mono 13px, falling back to DejaVu Sans Mono.
 export const BUILTIN_FONT_FAMILY = "IBM Plex Mono, DejaVu Sans Mono";
@@ -30,7 +30,7 @@ const FALLBACK_FONTS = ["IBM Plex Mono", "DejaVu Sans Mono"];
 
 // isHexColor accepts "#rgb" or "#rrggbb", the forms <input type="color"> and
 // ghostty's theme parser both understand.
-export function isHexColor(v: unknown): v is string {
+function isHexColor(v: unknown): v is string {
   return typeof v === "string" && /^#(?:[0-9a-f]{3}|[0-9a-f]{6})$/i.test(v);
 }
 

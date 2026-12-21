@@ -29,24 +29,13 @@ export function Modal({
   wide = false,
 }: Common & { wide?: boolean }) {
   return (
-    <DialogShell open={open} onClose={onClose} busy={busy} flavor="modal">
+    <DialogShell open={open} onClose={onClose} busy={busy}>
       <div
         className={`relative ${wide ? "w-[820px]" : "w-[520px]"} max-h-full max-w-full overflow-y-auto animate-modal-in border border-border-strong bg-surface`}
       >
         <DialogHeader title={title} onClose={onClose} busy={busy} />
         {children}
       </div>
-    </DialogShell>
-  );
-}
-
-export function Drawer({ open, onClose, title, children, busy = false }: Common) {
-  return (
-    <DialogShell open={open} onClose={onClose} busy={busy} flavor="drawer">
-      <aside className="animate-drawer-in flex w-[480px] max-w-[calc(100vw-2rem)] flex-col border-l border-border-strong bg-surface">
-        <DialogHeader title={title} onClose={onClose} busy={busy} />
-        {children}
-      </aside>
     </DialogShell>
   );
 }
@@ -109,13 +98,11 @@ function DialogShell({
   open,
   onClose,
   busy,
-  flavor,
   children,
 }: {
   open: boolean;
   onClose: () => void;
   busy: boolean;
-  flavor: "modal" | "drawer";
   children: ReactNode;
 }) {
   useEscapeClose(open && !busy, onClose);
@@ -138,27 +125,16 @@ function DialogShell({
   // dialog and its buttons stay above the mobile soft keyboard.
   // See REGRESSIONS.md: "Soft keyboard covers the terminal".
   const layoutClass =
-    flavor === "modal"
-      ? "fixed inset-x-0 top-0 z-(--z-overlay) flex h-(--app-height,100%) items-center justify-center p-4 outline-none"
-      : "fixed inset-x-0 top-0 z-(--z-overlay) flex h-(--app-height,100%) outline-none";
-  const backdrop =
-    flavor === "modal" ? (
-      <button
-        type="button"
-        aria-label="Close"
-        tabIndex={-1}
-        className="animate-backdrop-in absolute inset-0 bg-black/70"
-        onClick={busy ? undefined : onClose}
-      />
-    ) : (
-      <button
-        type="button"
-        aria-label="Close"
-        tabIndex={-1}
-        className="animate-backdrop-in flex-1 bg-black/70"
-        onClick={busy ? undefined : onClose}
-      />
-    );
+    "fixed inset-x-0 top-0 z-(--z-overlay) flex h-(--app-height,100%) items-center justify-center p-4 outline-none";
+  const backdrop = (
+    <button
+      type="button"
+      aria-label="Close"
+      tabIndex={-1}
+      className="animate-backdrop-in absolute inset-0 bg-black/70"
+      onClick={busy ? undefined : onClose}
+    />
+  );
 
   return createPortal(
     <div

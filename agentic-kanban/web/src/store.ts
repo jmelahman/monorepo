@@ -62,8 +62,7 @@ export class EntityStore<T> {
   };
 }
 
-// A single value with subscribe/select. `useScalarSelector` is the hot path:
-// each subscriber renders only when its derived selection changes (`Object.is`).
+// A single value with subscribe/select.
 export class ScalarStore<T> {
   private value: T;
   private listeners = new Set<() => void>();
@@ -89,7 +88,7 @@ export class ScalarStore<T> {
   };
 }
 
-export function useEntity<T>(store: EntityStore<T>, id: number): T | undefined {
+function useEntity<T>(store: EntityStore<T>, id: number): T | undefined {
   const subscribe = useCallback((cb: () => void) => store.subscribe(id, cb), [store, id]);
   const getSnapshot = useCallback(() => store.get(id), [store, id]);
   return useSyncExternalStore(subscribe, getSnapshot);
@@ -103,11 +102,6 @@ export function useEntityStoreRevision<T>(store: EntityStore<T>): number {
 
 export function useScalarStore<T>(store: ScalarStore<T>): T {
   return useSyncExternalStore(store.subscribe, store.get);
-}
-
-export function useScalarSelector<T, S>(store: ScalarStore<T>, select: (v: T) => S): S {
-  const getSnapshot = useCallback(() => select(store.get()), [store, select]);
-  return useSyncExternalStore(store.subscribe, getSnapshot);
 }
 
 // Singletons. Tickets and sessions live here; the boardStructure query in
@@ -129,13 +123,13 @@ export type TerminalSlot = {
   agent: HTMLDivElement | null;
   shell: HTMLDivElement | null;
 };
-export const terminalSlotStore = new EntityStore<TerminalSlot>();
+const terminalSlotStore = new EntityStore<TerminalSlot>();
 
 // Sessions for which the user explicitly clicked Start Session: their agent
 // PTY WebSocket omits `?attach=existing` so the server may launch (or relaunch)
 // the agent. Every other attach passes `?attach=existing`.
 // See REGRESSIONS.md: "Opening a ticket starts its agent".
-export const agentSpawnStore = new EntityStore<boolean>();
+const agentSpawnStore = new EntityStore<boolean>();
 
 export function requestAgentSpawn(sessionId: number): void {
   agentSpawnStore.set(sessionId, true);

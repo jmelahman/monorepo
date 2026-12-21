@@ -32,7 +32,7 @@ const TONE_CLASS: Record<QueueTone, string> = {
 };
 
 // useQueue polls a board's work queue summary (GET /api/boards/{id}/queue).
-export function useQueue(boardId: number | null) {
+function useQueue(boardId: number | null) {
   return useQuery({
     queryKey: queryKeys.queue(boardId ?? 0),
     queryFn: () => api.queue(boardId!),

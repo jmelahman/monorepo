@@ -35,7 +35,7 @@ class Signal<T> {
 // Number of HTTP requests currently in flight through the api client's
 // request() wrapper. Long-lived SSE/WebSocket streams are tracked separately
 // (see sseStatus) and intentionally excluded.
-export const inflightRequests = new Signal(0);
+const inflightRequests = new Signal(0);
 
 export function trackRequestStart(): void {
   inflightRequests.set(inflightRequests.get() + 1);

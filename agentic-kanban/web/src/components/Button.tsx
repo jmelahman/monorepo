@@ -34,7 +34,7 @@ const SIZES: Record<Size, string> = {
 };
 
 // Shared with non-<button> elements (e.g. links) that should look like a Button.
-export function buttonClass(variant: Variant = "neutral", size: Size = "md"): string {
+function buttonClass(variant: Variant = "neutral", size: Size = "md"): string {
   return `${BASE} ${VARIANTS[variant]} ${SIZES[size]}`;
 }
 
@@ -69,7 +69,7 @@ export function Button({
   );
 }
 
-export function Spinner({ className = "" }: { className?: string }) {
+function Spinner({ className = "" }: { className?: string }) {
   return (
     <span
       role="status"

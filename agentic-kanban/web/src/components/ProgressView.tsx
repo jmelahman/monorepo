@@ -40,20 +40,13 @@ import {
 } from "@/components/progress/helpers";
 
 export {
-  clampZoom,
-  DEFAULT_THUMB_ZOOM,
   formatShortDate,
   groupByCaption,
-  indexAfterDelete,
-  isBackKey,
-  progressKeyStep,
   stillKey,
-  THUMB_ZOOM_STEPS,
   versionLabel,
   visibleStills,
-  zoomKeyStep,
 } from "@/components/progress/helpers";
-export type { BoardProgressStill, CaptionGroup } from "@/components/progress/helpers";
+export type { BoardProgressStill } from "@/components/progress/helpers";
 
 function isTypingTarget(target: EventTarget | null): boolean {
   if (!(target instanceof HTMLElement)) return false;

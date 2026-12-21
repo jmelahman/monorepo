@@ -31,7 +31,7 @@ export type FileNote = {
   y?: number;
 };
 
-export type FileQuestion = {
+type FileQuestion = {
   question: string;
   options?: string[];
   recommended?: string;
@@ -39,7 +39,7 @@ export type FileQuestion = {
   asked: string;
 };
 
-export type FileEvent = {
+type FileEvent = {
   at: string;
   actor: string;
   kind: string;
@@ -81,11 +81,7 @@ export const ticketsApi = {
       method: "POST",
       body: JSON.stringify(input),
     }),
-  moveTicket: (id: number, input: { column_id: number; position: number }) =>
-    request<void>(`/api/tickets/${id}/move`, { method: "PATCH", body: JSON.stringify(input) }),
   archiveTicket: (id: number) => request<void>(`/api/tickets/${id}/archive`, { method: "POST" }),
-  archiveColumnTickets: (columnId: number) =>
-    request<void>(`/api/columns/${columnId}/archive-all`, { method: "POST" }),
   boardProgress: (boardId: number, caption?: string) =>
     request<ProgressStill[]>(
       `/api/boards/${boardId}/progress${caption ? `?caption=${encodeURIComponent(caption)}` : ""}`,
@@ -104,14 +100,5 @@ export const ticketsApi = {
     request<unknown>(`/api/boards/${boardId}/files/${encodeURIComponent(slug)}/answer`, {
       method: "POST",
       body: JSON.stringify({ text }),
-    }),
-  addFileNote: (
-    boardId: number,
-    slug: string,
-    input: { text: string; as?: string; on?: string; x?: number; y?: number },
-  ) =>
-    request<FileTicket>(`/api/boards/${boardId}/files/${encodeURIComponent(slug)}/note`, {
-      method: "POST",
-      body: JSON.stringify(input),
     }),
 };
