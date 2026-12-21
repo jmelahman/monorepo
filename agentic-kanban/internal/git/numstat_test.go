@@ -78,3 +78,49 @@ func TestCommitNumstatsBatchesAndIgnoresInvalid(t *testing.T) {
 		t.Fatalf("empty shas stats = %+v, want empty", got)
 	}
 }
+
+func TestParseNumstatSkipsDuplicateCommitBlock(t *testing.T) {
+	out := map[string]CommitNumstat{}
+	parseNumstat("@@aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\n1\t2\tfile\n@@aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\n1\t2\tfile\n", out)
+	got := out["aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"]
+	if got.Lines != 3 || got.Files != 1 {
+		t.Fatalf("duplicate block = %+v, want 3 lines / 1 file", got)
+	}
+}
+
+func TestCommitNumstatsDeduplicatesShortAndFullInBatchAndFallback(t *testing.T) {
+	dir := t.TempDir()
+	runGitTest(t, dir, "init", "-q")
+	runGitTest(t, dir, "config", "user.name", "test")
+	runGitTest(t, dir, "config", "user.email", "test@example.com")
+	if err := os.WriteFile(filepath.Join(dir, "a.txt"), []byte("one\ntwo\nthree\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	runGitTest(t, dir, "add", "a.txt")
+	runGitTest(t, dir, "commit", "-q", "-m", "single")
+	full := runGitTest(t, dir, "rev-parse", "HEAD")
+	short := full[:7]
+	missing := strings.Repeat("b", 40)
+
+	cases := []struct {
+		name string
+		shas []string
+	}{
+		{"batch", []string{short, full}},
+		{"fallback", []string{missing, short, full}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			stats, resolved := CommitNumstats(context.Background(), dir, tc.shas)
+			for _, key := range []string{short, full} {
+				st := stats[key]
+				if st.Lines != 3 || st.Files != 1 {
+					t.Fatalf("%s stat for %s = %+v, want 3 lines / 1 file", tc.name, key, st)
+				}
+				if resolved[key] != full {
+					t.Fatalf("%s resolved[%s] = %q, want %q", tc.name, key, resolved[key], full)
+				}
+			}
+		})
+	}
+}

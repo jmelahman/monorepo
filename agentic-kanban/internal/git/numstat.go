@@ -95,18 +95,22 @@ func CommitNumstats(ctx context.Context, repo string, shas []string) (map[string
 
 func parseNumstat(raw string, out map[string]CommitNumstat) {
 	current := ""
+	skip := false
 	for line := range strings.SplitSeq(raw, "\n") {
 		line = strings.TrimSuffix(line, "\r")
 		if after, ok := strings.CutPrefix(line, "@@"); ok {
 			current = strings.ToLower(strings.TrimSpace(after))
+			skip = false
 			if current != "" {
-				if _, ok := out[current]; !ok {
+				if _, ok := out[current]; ok {
+					skip = true
+				} else {
 					out[current] = CommitNumstat{}
 				}
 			}
 			continue
 		}
-		if current == "" || line == "" {
+		if current == "" || skip || line == "" {
 			continue
 		}
 		fields := strings.Split(line, "\t")
