@@ -3586,17 +3586,17 @@ void ARidePawn::UseLook(bool bLiveRepoint)
 	namespace S = Veloverse::Shapes;
 	const FString BodyKey = ShotBody.IsEmpty() ? Profile.Body : ShotBody;
 	const FString BikeKey = ShotBike.IsEmpty() ? Profile.Bike : ShotBike;
-	int32 Body = S::BodyIndex(TCHAR_TO_UTF8(*BodyKey));
-	int32 Bike = S::BikeIndex(TCHAR_TO_UTF8(*BikeKey));
+	int32 BodyIdx = S::BodyIndex(TCHAR_TO_UTF8(*BodyKey));
+	int32 BikeIdx = S::BikeIndex(TCHAR_TO_UTF8(*BikeKey));
 	auto MeshPath = [](int32 BI) { return FString(UTF8_TO_TCHAR(S::Bodies[BI].Mesh)); };
 	// Everything falls back towards today's look: a locked bike, a body or takes that aren't
 	// there, an unknown key. Each step is logged, and the last one (male, Road Midnight, its own
 	// fit) is what the game has shipped with, so a ride always has a rider on a bike.
-	if (Bike > 0 && !S::BikeUnlocked(S::Bikes[Bike], Profile.Xp))
+	if (BikeIdx > 0 && !S::BikeUnlocked(S::Bikes[BikeIdx], Profile.Xp))
 	{
 		UE_LOG(LogTemp, Warning, TEXT("RIDE look: %s needs level %d, riding Road Midnight"),
-		       UTF8_TO_TCHAR(S::Bikes[Bike].Name), S::Bikes[Bike].Level);
-		Bike = 0;
+		       UTF8_TO_TCHAR(S::Bikes[BikeIdx].Name), S::Bikes[BikeIdx].Level);
+		BikeIdx = 0;
 	}
 	auto PartsThere = [](const char* Folder)
 	{
@@ -3609,16 +3609,17 @@ void ARidePawn::UseLook(bool bLiveRepoint)
 		}
 		return true;
 	};
-	if (!PartsThere(S::Bikes[Bike].Folder))
+	if (!PartsThere(S::Bikes[BikeIdx].Folder))
 	{
 		UE_LOG(LogTemp, Warning, TEXT("RIDE look: no bike parts at %s, riding Road Midnight"),
-		       UTF8_TO_TCHAR(S::Bikes[Bike].Folder));
-		Bike = 0;
+		       UTF8_TO_TCHAR(S::Bikes[BikeIdx].Folder));
+		BikeIdx = 0;
 	}
-	if (!Cast<USkeletalMesh>(FSoftObjectPath(MeshPath(Body)).TryLoad()))
+	if (!Cast<USkeletalMesh>(FSoftObjectPath(MeshPath(BodyIdx)).TryLoad()))
 	{
-		UE_LOG(LogTemp, Warning, TEXT("RIDE look: no body mesh at %s, riding the male body"), *MeshPath(Body));
-		Body = 0;
+		UE_LOG(LogTemp, Warning, TEXT("RIDE look: no body mesh at %s, riding the male body"),
+		       *MeshPath(BodyIdx));
+		BodyIdx = 0;
 	}
 	auto TakesThere = [](const char* Folder, TArray<FString>* Out)
 	{
@@ -3637,35 +3638,36 @@ void ARidePawn::UseLook(bool bLiveRepoint)
 		return true;
 	};
 	TArray<FString> Takes;
-	if (!TakesThere(S::Bikes[Bike].Takes[Body], &Takes))
+	if (!TakesThere(S::Bikes[BikeIdx].Takes[BodyIdx], &Takes))
 	{
 		UE_LOG(LogTemp, Warning, TEXT("RIDE look: no %s takes at %s, trying the male body's"),
-		       UTF8_TO_TCHAR(S::Bodies[Body].Name), UTF8_TO_TCHAR(S::Bikes[Bike].Takes[Body]));
-		Body = 0;
-		if (!TakesThere(S::Bikes[Bike].Takes[Body], &Takes))
+		       UTF8_TO_TCHAR(S::Bodies[BodyIdx].Name), UTF8_TO_TCHAR(S::Bikes[BikeIdx].Takes[BodyIdx]));
+		BodyIdx = 0;
+		if (!TakesThere(S::Bikes[BikeIdx].Takes[BodyIdx], &Takes))
 		{
 			UE_LOG(LogTemp, Warning, TEXT("RIDE look: no takes at %s either, riding Road Midnight's"),
-			       UTF8_TO_TCHAR(S::Bikes[Bike].Takes[Body]));
-			Bike = 0;
-			TakesThere(S::Bikes[0].Takes[Body], &Takes);
+			       UTF8_TO_TCHAR(S::Bikes[BikeIdx].Takes[BodyIdx]));
+			BikeIdx = 0;
+			TakesThere(S::Bikes[0].Takes[BodyIdx], &Takes);
 		}
 	}
-	if (Body == LookBody && Bike == LookBike && !LookBikeFolder.IsEmpty())
+	if (BodyIdx == LookBody && BikeIdx == LookBike && !LookBikeFolder.IsEmpty())
 	{
 		return; // the resolved look didn't change: nothing to re-point
 	}
-	LookBody = Body;
-	LookBike = Bike;
-	LookBodyMesh = MeshPath(Body);
+	LookBody = BodyIdx;
+	LookBike = BikeIdx;
+	LookBodyMesh = MeshPath(BodyIdx);
 	LookTakes[0] = Takes[0];
 	LookTakes[1] = Takes[1];
 	LookTakes[2] = Takes[2];
 	LookCockpit = Takes[3];
-	LookBikeFolder = FString(UTF8_TO_TCHAR(S::Bikes[Bike].Folder));
-	LookScreen = FVector(S::Bikes[Bike].Screen[0], S::Bikes[Bike].Screen[1], S::Bikes[Bike].Screen[2]);
+	LookBikeFolder = FString(UTF8_TO_TCHAR(S::Bikes[BikeIdx].Folder));
+	LookScreen = FVector(S::Bikes[BikeIdx].Screen[0], S::Bikes[BikeIdx].Screen[1],
+	                      S::Bikes[BikeIdx].Screen[2]);
 	UE_LOG(LogTemp, Display, TEXT("RIDE look: %s body, %s bike, takes %s"),
-	       UTF8_TO_TCHAR(S::Bodies[Body].Name), UTF8_TO_TCHAR(S::Bikes[Bike].Name),
-	       UTF8_TO_TCHAR(S::Bikes[Bike].Takes[Body]));
+	       UTF8_TO_TCHAR(S::Bodies[BodyIdx].Name), UTF8_TO_TCHAR(S::Bikes[BikeIdx].Name),
+	       UTF8_TO_TCHAR(S::Bikes[BikeIdx].Takes[BodyIdx]));
 	if (!bLiveRepoint)
 	{
 		return; // the components aren't made yet: MakeBikeParts and MakeRider take it from here
