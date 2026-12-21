@@ -63,12 +63,16 @@ type taskMeta struct {
 	BaseCommit      string
 	ReferenceCommit string
 	RouteIDs        []string
+	CheckKind       string
 }
 
 const (
 	categoryImpl = "implementation-matched"
 	categoryTriv = "trivial-matched"
 	categoryVis  = "visual-qa"
+
+	checksBehavior       = "behavior"
+	checksSourceContract = "source-contract"
 )
 
 var taskMetas = []taskMeta{
@@ -129,14 +133,14 @@ var taskMetas = []taskMeta{
 		RouteIDs:        []string{"luna", "deepseek"},
 	},
 	{
-		ID: "queue-chip-queued-count", Category: categoryVis,
+		ID: "queue-chip-queued-count", Category: categoryVis, CheckKind: checksSourceContract,
 		Title:           "Show the queue as QUEUED N in the web queue chip, popover and tooltip",
 		BaseCommit:      "8d0a31039e44b7a85f173c0e407c81dfd0a53aeb",
 		ReferenceCommit: "73999c7abd7e1dabea6c5bd9bfd3d40bf381f2df",
 		RouteIDs:        []string{"terra"},
 	},
 	{
-		ID: "phone-tabs-accent", Category: categoryVis,
+		ID: "phone-tabs-accent", Category: categoryVis, CheckKind: checksSourceContract,
 		Title:           "Accent phone tabs and buttons and match director text to terminal colors",
 		BaseCommit:      "58fdf4f645975464ed1b55f172cb84e9a4badb5b",
 		ReferenceCommit: "4f78ba3cf447b834ee28fa878295196294871dfa",
@@ -198,6 +202,9 @@ func loadTask(root fs.FS, meta taskMeta) (Task, error) {
 	if len(checks) == 0 {
 		return Task{}, fmt.Errorf("task %s has no checks", meta.ID)
 	}
+	if meta.CheckKind == "" {
+		meta.CheckKind = checksBehavior
+	}
 	return Task{
 		taskMeta: meta,
 		Brief:    strings.TrimSpace(string(brief)) + "\n",
@@ -236,6 +243,7 @@ type PlannedAttempt struct {
 	EstimatedOutput int      `json:"estimated_output_tokens"`
 	EstimatedCost   float64  `json:"estimated_cost_usd"`
 	Checks          []string `json:"checks"`
+	CheckKind       string   `json:"check_kind"`
 	Retries         int      `json:"retry_budget"`
 }
 
@@ -248,7 +256,7 @@ func buildPlan(tasks []Task) Plan {
 		MaxRetries:    1,
 		Assumptions: []string{
 			"Estimated tokens/cost are planning placeholders, not measured usage; real runs record actual time, tokens and retries.",
-			"One retry per attempt is budgeted for transient harness failures only; a failed acceptance check is recorded as a failure, not retried.",
+			"At most one retry per attempt for transient harness failures only (timeouts, rate limits/5xx, exit 75); deterministic failures (missing binary, bad model, auth/permission/usage errors, generic non-zero exit) are recorded once without retry, and a failed acceptance check is never retried.",
 			"Each attempt gets an independent git worktree at its task's base commit; checks are injected only when scoring.",
 			"Sol/Astra/Luna/Terra use the agy harness and DeepSeek uses opencode; confirm the model IDs with `agy models` before a paid run.",
 			"No command here touches 127.0.0.1:7474, kanban.service, ~/.local/bin or ~/.local/share/kanban.",
@@ -277,6 +285,7 @@ func buildPlan(tasks []Task) Plan {
 				EstimatedOutput: r.OutputTokens,
 				EstimatedCost:   r.EstCostUSD,
 				Checks:          append([]string(nil), task.Checks...),
+				CheckKind:       task.CheckKind,
 				Retries:         plan.MaxRetries,
 			})
 			plan.TotalInput += r.InputTokens
@@ -329,7 +338,11 @@ func renderPlan(out io.Writer, p Plan) error {
 		fmt.Fprintf(out, "    base=%s  reference=%s\n", shortSHA(a.BaseCommit), shortSHA(a.ReferenceCommit))
 		fmt.Fprintf(out, "    estimate=%dk in / %dk out, ~$%.2f; attempts=1 (+%d retry for harness failure)\n",
 			a.EstimatedInput/1000, a.EstimatedOutput/1000, a.EstimatedCost, a.Retries)
-		fmt.Fprintf(out, "    checks=%s\n", strings.Join(a.Checks, ", "))
+		if a.CheckKind == checksSourceContract {
+			fmt.Fprintf(out, "    checks=%s (source-contract only; not rendered visual evidence)\n", strings.Join(a.Checks, ", "))
+		} else {
+			fmt.Fprintf(out, "    checks=%s\n", strings.Join(a.Checks, ", "))
+		}
 	}
 	fmt.Fprintln(out, "\nAssumptions:")
 	for _, a := range p.Assumptions {

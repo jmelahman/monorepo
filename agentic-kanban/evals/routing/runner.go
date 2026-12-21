@@ -3,7 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
-	"crypto/sha256"
+	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -15,6 +15,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 )
 
@@ -31,6 +32,7 @@ type RunOptions struct {
 	RepoRoot      string
 	AgentCommand  func(PlannedAttempt, string) (argv []string, stdin string)
 	SkipWorktree  bool // tests only
+	RunID         string
 }
 
 type TokenUsage struct {
@@ -46,6 +48,30 @@ func (t TokenUsage) available() bool {
 	return t.InputTokens != nil || t.OutputTokens != nil || t.TotalTokens != nil || t.CachedInput != nil || t.ReasoningTokens != nil
 }
 
+// addUsage sums each token field independently; missing fields stay missing
+// rather than becoming zero.
+func addUsage(dst *TokenUsage, src TokenUsage) {
+	add := func(d **int64, v *int64) {
+		if v == nil {
+			return
+		}
+		if *d == nil {
+			n := *v
+			*d = &n
+			return
+		}
+		**d += *v
+	}
+	add(&dst.InputTokens, src.InputTokens)
+	add(&dst.OutputTokens, src.OutputTokens)
+	add(&dst.TotalTokens, src.TotalTokens)
+	add(&dst.CachedInput, src.CachedInput)
+	add(&dst.ReasoningTokens, src.ReasoningTokens)
+	if src.Source != "" {
+		dst.Source = src.Source
+	}
+}
+
 type CheckResult struct {
 	Name       string `json:"name"`
 	Passed     bool   `json:"passed"`
@@ -53,31 +79,53 @@ type CheckResult struct {
 	Output     string `json:"output,omitempty"`
 }
 
+// TryResult records one paid agent invocation, including failed tries that
+// were retried, so their logs and token usage are not lost.
+type TryResult struct {
+	Try           int        `json:"try"`
+	State         string     `json:"state"`
+	ExitCode      int        `json:"exit_code"`
+	DurationMS    int64      `json:"duration_ms"`
+	Retryable     bool       `json:"retryable,omitempty"`
+	Tokens        TokenUsage `json:"tokens"`
+	ArtifactLog   string     `json:"artifact_log,omitempty"`
+	ArtifactPatch string     `json:"artifact_patch,omitempty"`
+	Log           string     `json:"-"`
+	Patch         string     `json:"-"`
+}
+
 type AttemptResult struct {
-	ID              string        `json:"id"`
-	TaskID          string        `json:"task_id"`
-	TaskTitle       string        `json:"task_title"`
-	Category        string        `json:"category"`
-	RouteID         string        `json:"route_id"`
-	RouteLabel      string        `json:"route_label"`
-	Harness         string        `json:"harness"`
-	Model           string        `json:"model"`
-	BaseCommit      string        `json:"base_commit"`
-	ReferenceCommit string        `json:"reference_commit"`
-	State           string        `json:"state"`
-	ExitCode        int           `json:"exit_code"`
-	Retries         int           `json:"retries"`
-	StartedAt       string        `json:"started_at"`
-	FinishedAt      string        `json:"finished_at"`
-	DurationMS      int64         `json:"duration_ms"`
-	Tokens          TokenUsage    `json:"tokens"`
-	Checks          []CheckResult `json:"checks"`
-	Brief           string        `json:"brief,omitempty"`
-	Patch           string        `json:"-"` // stored as an artifact; never embedded in results.json
-	Log             string        `json:"-"`
-	BlindID         string        `json:"blind_id"`
-	ArtifactPatch   string        `json:"artifact_patch,omitempty"`
-	ArtifactLog     string        `json:"artifact_log,omitempty"`
+	ID               string        `json:"id"`
+	TaskID           string        `json:"task_id"`
+	TaskRef          string        `json:"task_ref"`
+	TaskTitle        string        `json:"task_title"`
+	Category         string        `json:"category"`
+	RouteID          string        `json:"route_id"`
+	RouteLabel       string        `json:"route_label"`
+	Harness          string        `json:"harness"`
+	Model            string        `json:"model"`
+	BaseCommit       string        `json:"base_commit"`
+	ReferenceCommit  string        `json:"reference_commit"`
+	State            string        `json:"state"`
+	ExitCode         int           `json:"exit_code"`
+	Retries          int           `json:"retries"`
+	FirstPass        bool          `json:"first_pass"`
+	Regression       bool          `json:"regression"`
+	StartedAt        string        `json:"started_at"`
+	FinishedAt       string        `json:"finished_at"`
+	DurationMS       int64         `json:"duration_ms"`
+	ReviewDurationMS int64         `json:"review_duration_ms,omitempty"`
+	Tokens           TokenUsage    `json:"tokens"`           // all tries aggregated
+	FirstTryTokens   TokenUsage    `json:"first_try_tokens"` // first paid attempt only
+	Tries            []TryResult   `json:"tries,omitempty"`
+	Checks           []CheckResult `json:"checks"`
+	Brief            string        `json:"brief,omitempty"`
+	Patch            string        `json:"-"` // stored as an artifact; never embedded in results.json
+	Log              string        `json:"-"`
+	BlindID          string        `json:"blind_id"`
+	ArtifactPatch    string        `json:"artifact_patch,omitempty"`
+	ArtifactLog      string        `json:"artifact_log,omitempty"`
+	WorktreeDirs     []string      `json:"worktree_dirs,omitempty"`
 }
 
 type Results struct {
@@ -85,6 +133,12 @@ type Results struct {
 	GeneratedAt string          `json:"generated_at"`
 	Attempts    []AttemptResult `json:"attempts"`
 	SourceDir   string          `json:"-"`
+}
+
+type PrivateMapping struct {
+	Schema   int              `json:"schema"`
+	RunSalt  string           `json:"run_salt"`
+	Attempts []map[string]any `json:"attempts"`
 }
 
 func executePlan(ctx context.Context, plan Plan, opts RunOptions, out io.Writer) error {
@@ -100,6 +154,9 @@ func executePlan(ctx context.Context, plan Plan, opts RunOptions, out io.Writer)
 	if opts.OutDir == "" {
 		return errors.New("output directory is required")
 	}
+	if opts.RunID == "" {
+		opts.RunID = time.Now().UTC().Format("20060102T150405") + "-" + randomHex(4)
+	}
 	repoRoot := opts.RepoRoot
 	if opts.RepoRoot == "" {
 		var err error
@@ -112,6 +169,9 @@ func executePlan(ctx context.Context, plan Plan, opts RunOptions, out io.Writer)
 		if err := gitValidateBase(ctx, repoRoot, plan); err != nil {
 			return err
 		}
+		// Clear worktree metadata left by an interrupted run. Attempt paths
+		// are unique per run, so pruning cannot disturb active worktrees.
+		_ = exec.CommandContext(ctx, "git", "-C", repoRoot, "worktree", "prune").Run()
 	}
 	if err := os.MkdirAll(opts.OutDir, 0o755); err != nil {
 		return err
@@ -123,8 +183,10 @@ func executePlan(ctx context.Context, plan Plan, opts RunOptions, out io.Writer)
 		SourceDir:   opts.OutDir,
 	}
 	taskByID := map[string]Task{}
+	taskRefs := map[string]string{}
 	for _, t := range plan.Tasks {
 		taskByID[t.ID] = t
+		taskRefs[t.ID] = newTaskRef()
 	}
 	var mapping []map[string]any
 	for _, pa := range plan.Attempts {
@@ -135,20 +197,28 @@ func executePlan(ctx context.Context, plan Plan, opts RunOptions, out io.Writer)
 		if !ok {
 			return fmt.Errorf("plan attempt %s references unknown task", pa.ID)
 		}
-		res, err := runAttempt(ctx, repoRoot, task, pa, opts)
+		taskRef := taskRefs[pa.TaskID]
+		if taskRef == "" {
+			taskRef = newTaskRef()
+			taskRefs[pa.TaskID] = taskRef
+		}
+		res, err := runAttempt(ctx, repoRoot, task, pa, opts, newBlindID(), taskRef)
 		if err != nil {
 			return err
 		}
 		results.Attempts = append(results.Attempts, res)
 		mapping = append(mapping, map[string]any{
-			"blind_id": res.BlindID,
-			"id":       res.ID,
-			"task_id":  res.TaskID,
-			"route_id": res.RouteID,
-			"label":    res.RouteLabel,
-			"harness":  res.Harness,
-			"model":    res.Model,
-			"state":    res.State,
+			"blind_id":   res.BlindID,
+			"task_ref":   res.TaskRef,
+			"id":         res.ID,
+			"task_id":    res.TaskID,
+			"route_id":   res.RouteID,
+			"label":      res.RouteLabel,
+			"harness":    res.Harness,
+			"model":      res.Model,
+			"state":      res.State,
+			"retries":    res.Retries,
+			"first_pass": res.FirstPass,
 		})
 		if err := saveResults(filepath.Join(opts.OutDir, "results.json"), results); err != nil {
 			return err
@@ -157,7 +227,11 @@ func executePlan(ctx context.Context, plan Plan, opts RunOptions, out io.Writer)
 	if err := os.MkdirAll(filepath.Join(opts.OutDir, "artifacts"), 0o755); err != nil {
 		return err
 	}
-	if err := writePrivateMapping(filepath.Join(opts.OutDir, "private-mapping.json"), mapping); err != nil {
+	if err := writePrivateMapping(filepath.Join(opts.OutDir, "private-mapping.json"), PrivateMapping{
+		Schema:   1,
+		RunSalt:  randomHex(16),
+		Attempts: mapping,
+	}); err != nil {
 		return err
 	}
 	if err := writeBlindBundle(filepath.Join(opts.OutDir, "blind"), results); err != nil {
@@ -192,12 +266,21 @@ func gitValidateBase(ctx context.Context, repoRoot string, plan Plan) error {
 	return nil
 }
 
-func runAttempt(ctx context.Context, repoRoot string, task Task, pa PlannedAttempt, opts RunOptions) (AttemptResult, error) {
+func runAttempt(ctx context.Context, repoRoot string, task Task, pa PlannedAttempt, opts RunOptions, blindID, taskRef string) (AttemptResult, error) {
 	started := time.Now().UTC()
-	blindID := blindIDFor(pa.ID)
+	if blindID == "" {
+		blindID = newBlindID()
+	}
+	if taskRef == "" {
+		taskRef = newTaskRef()
+	}
+	if opts.RunID == "" {
+		opts.RunID = time.Now().UTC().Format("20060102T150405") + "-" + randomHex(4)
+	}
 	res := AttemptResult{
 		ID:              pa.ID,
 		TaskID:          pa.TaskID,
+		TaskRef:         taskRef,
 		TaskTitle:       pa.Title,
 		Category:        pa.Category,
 		RouteID:         pa.RouteID,
@@ -210,35 +293,38 @@ func runAttempt(ctx context.Context, repoRoot string, task Task, pa PlannedAttem
 		BlindID:         blindID,
 		StartedAt:       started.Format(time.RFC3339),
 		Checks:          []CheckResult{},
+		Tries:           []TryResult{},
 	}
-	var lastLog bytes.Buffer
-	var lastPatch string
+	var combinedLog bytes.Buffer
+	var finalPatch string
 	maxTries := 1 + pa.Retries
-	var finalErr error
 	for try := 1; try <= maxTries; try++ {
 		if try > 1 {
 			res.Retries++
 		}
-		worktreeDir := filepath.Join(opts.OutDir, "worktrees", safeName(pa.ID)+fmt.Sprintf("-try%d", try))
+		tryStart := time.Now()
+		worktreeRoot := filepath.Join(opts.OutDir, "worktrees", opts.RunID)
+		// Route-neutral worktree name: the random blind id never encodes the
+		// task or route.
+		worktreeDir := filepath.Join(worktreeRoot, fmt.Sprintf("%s-try%d", blindID, try))
 		var taskDir string
-		cleanup := func() {}
 		if !opts.SkipWorktree {
-			_ = os.RemoveAll(worktreeDir)
-			if err := addWorktree(ctx, repoRoot, worktreeDir, pa.BaseCommit); err != nil {
+			if err := prepareWorktree(ctx, repoRoot, worktreeDir, pa.BaseCommit); err != nil {
 				return res, err
 			}
+			res.WorktreeDirs = append(res.WorktreeDirs, worktreeDir)
 			taskDir = filepath.Join(worktreeDir, "agentic-kanban")
 			if st, err := os.Stat(filepath.Join(taskDir, "go.mod")); err != nil || st.IsDir() {
 				taskDir = worktreeDir
 			}
-			cleanup = func() {
-				if opts.KeepWorktrees {
-					return
-				}
-				_ = removeWorktree(context.Background(), repoRoot, worktreeDir)
-			}
 		} else {
 			taskDir = repoRoot
+		}
+		cleanup := func() {
+			if opts.SkipWorktree || opts.KeepWorktrees {
+				return
+			}
+			_ = removeWorktree(context.Background(), repoRoot, worktreeDir)
 		}
 
 		attemptCtx, cancel := context.WithTimeout(ctx, opts.Timeout)
@@ -246,101 +332,232 @@ func runAttempt(ctx context.Context, repoRoot string, task Task, pa PlannedAttem
 		if opts.AgentCommand != nil {
 			argv, stdin = opts.AgentCommand(pa, task.Brief)
 		}
-		cmd := exec.CommandContext(attemptCtx, argv[0], argv[1:]...)
-		cmd.Dir = taskDir
-		cmd.Env = sanitizedEnv(os.Environ())
-		if stdin != "" {
-			cmd.Stdin = strings.NewReader(stdin)
-		}
-		var stdout, stderr bytes.Buffer
-		cmd.Stdout = &stdout
-		cmd.Stderr = &stderr
-		runErr := cmd.Run()
+		stdout, stderr, runErr := runCommand(attemptCtx, argv, taskDir, sanitizedEnv(os.Environ()), stdin)
+		timedOut := errors.Is(attemptCtx.Err(), context.DeadlineExceeded) || errors.Is(ctx.Err(), context.DeadlineExceeded)
 		cancel()
-		exitCode := 0
-		state := ""
-		if runErr != nil {
-			if ee, ok := errors.AsType[*exec.ExitError](runErr); ok {
-				exitCode = ee.ExitCode()
-			} else {
-				exitCode = -1
-			}
-			if errors.Is(attemptCtx.Err(), context.DeadlineExceeded) || errors.Is(ctx.Err(), context.DeadlineExceeded) {
-				state = "timeout"
-			} else {
-				state = "agent_failed"
-			}
-		}
+		elapsedMS := time.Since(tryStart).Milliseconds()
+		state, exitCode := agentOutcome(runErr, timedOut)
+		tryLog := combineOutput(stdout.String(), stderr.String())
 		if state != "" {
-			lastLog.Reset()
-			lastLog.WriteString(stdout.String())
-			if stderr.Len() > 0 {
-				if lastLog.Len() > 0 {
-					lastLog.WriteString("\n--- stderr ---\n")
-				}
-				lastLog.WriteString(stderr.String())
+			tokens := attemptTokens(pa.Harness, stdout.Bytes(), tryLog)
+			patch := capturePatch(ctx, opts.SkipWorktree, taskDir, worktreeDir, pa.BaseCommit)
+			retryable := shouldRetry(state, exitCode, tryLog, runErr)
+			tryRes := TryResult{
+				Try:        try,
+				State:      state,
+				ExitCode:   exitCode,
+				DurationMS: elapsedMS,
+				Retryable:  retryable,
+				Tokens:     tokens,
+				Log:        tryLog,
+				Patch:      patch,
 			}
-			if try < maxTries {
+			res.Tries = append(res.Tries, tryRes)
+			appendTryLog(&combinedLog, tryRes)
+			if retryable && try < maxTries {
 				cleanup()
 				continue
 			}
 			res.State = state
 			res.ExitCode = exitCode
-			finalErr = runErr
-			if !opts.SkipWorktree {
-				lastPatch = collectPatch(ctx, worktreeDir, pa.BaseCommit)
-			}
+			finalPatch = patch
 			cleanup()
 			break
 		}
-		lastLog.Reset()
-		lastLog.WriteString(stdout.String())
-		if stderr.Len() > 0 {
-			if lastLog.Len() > 0 {
-				lastLog.WriteString("\n--- stderr ---\n")
-			}
-			lastLog.WriteString(stderr.String())
-		}
-		res.Tokens = extractTokens(stdout.Bytes())
-		if !res.Tokens.available() {
-			res.Tokens = extractTokens(lastLog.Bytes())
-		}
-		res.Checks = runChecks(ctx, task, taskDir, opts.CheckTimeout)
-		allPassed := len(res.Checks) > 0
-		for _, c := range res.Checks {
-			if !c.Passed {
-				allPassed = false
-			}
-		}
-		if allPassed {
-			res.State = "passed"
-		} else {
-			res.State = "check_failed"
-		}
+
+		// Capture the agent's patch before checks inject hidden test files,
+		// so a timeout or crash inside a check cannot leak them into the
+		// artifact patch.
+		patch := capturePatch(ctx, opts.SkipWorktree, taskDir, worktreeDir, pa.BaseCommit)
+		checks := runChecks(ctx, task, taskDir, opts.CheckTimeout)
+		tokens := attemptTokens(pa.Harness, stdout.Bytes(), tryLog)
+		res.State, res.Regression = evaluateChecks(checks)
 		res.ExitCode = exitCode
-		if !opts.SkipWorktree {
-			lastPatch = collectPatch(ctx, worktreeDir, pa.BaseCommit)
-		}
+		res.Checks = checks
+		res.Tries = append(res.Tries, TryResult{
+			Try:        try,
+			State:      res.State,
+			ExitCode:   exitCode,
+			DurationMS: elapsedMS,
+			Tokens:     tokens,
+			Log:        tryLog,
+			Patch:      patch,
+		})
+		appendTryLog(&combinedLog, res.Tries[len(res.Tries)-1])
+		finalPatch = patch
 		cleanup()
 		break
 	}
 	finished := time.Now().UTC()
 	res.FinishedAt = finished.Format(time.RFC3339)
 	res.DurationMS = finished.Sub(started).Milliseconds()
-	res.Log = lastLog.String()
-	res.Patch = lastPatch
-	if finalErr != nil && res.State == "" {
+	res.Log = combinedLog.String()
+	res.Patch = finalPatch
+	res.FirstPass = res.State == "passed" && res.Retries == 0
+	if len(res.Tries) > 0 {
+		res.FirstTryTokens = res.Tries[0].Tokens
+		for _, tr := range res.Tries {
+			addUsage(&res.Tokens, tr.Tokens)
+		}
+	}
+	if res.State == "" {
 		res.State = "agent_failed"
 	}
-	if err := writeArtifacts(opts.OutDir, blindID, lastPatch, res.Log); err != nil {
+	if err := writeAttemptArtifacts(opts.OutDir, blindID, finalPatch, res.Log, res.Tries); err != nil {
 		return res, err
 	}
 	res.ArtifactPatch = filepath.ToSlash(filepath.Join("artifacts", blindID+".patch"))
 	res.ArtifactLog = filepath.ToSlash(filepath.Join("artifacts", blindID+".log"))
+	for i := range res.Tries {
+		res.Tries[i].ArtifactLog = filepath.ToSlash(filepath.Join("artifacts", fmt.Sprintf("%s.try%d.log", blindID, res.Tries[i].Try)))
+		if res.Tries[i].Patch != "" {
+			res.Tries[i].ArtifactPatch = filepath.ToSlash(filepath.Join("artifacts", fmt.Sprintf("%s.try%d.patch", blindID, res.Tries[i].Try)))
+		}
+	}
 	if res.Brief == "" {
 		res.Brief = task.Brief
 	}
 	return res, nil
+}
+
+func agentOutcome(runErr error, timedOut bool) (string, int) {
+	if runErr == nil {
+		return "", 0
+	}
+	exitCode := -1
+	if ee, ok := errors.AsType[*exec.ExitError](runErr); ok {
+		exitCode = ee.ExitCode()
+	}
+	if timedOut {
+		return "timeout", exitCode
+	}
+	return "agent_failed", exitCode
+}
+
+func attemptTokens(harness string, stdout []byte, log string) TokenUsage {
+	tokens := extractTokens(harness, stdout)
+	if !tokens.available() {
+		tokens = extractTokens(harness, []byte(log))
+	}
+	return tokens
+}
+
+func capturePatch(ctx context.Context, skipWorktree bool, taskDir, worktreeDir, base string) string {
+	if skipWorktree {
+		return ""
+	}
+	cleanInjected(taskDir)
+	return collectPatch(ctx, worktreeDir, base)
+}
+
+func evaluateChecks(checks []CheckResult) (string, bool) {
+	allPassed := len(checks) > 0
+	regression := false
+	for _, c := range checks {
+		if !c.Passed {
+			allPassed = false
+		}
+		if strings.HasPrefix(c.Name, "regression") && !c.Passed {
+			regression = true
+		}
+	}
+	if allPassed {
+		return "passed", regression
+	}
+	return "check_failed", regression
+}
+
+func combineOutput(stdout, stderr string) string {
+	if stderr == "" {
+		return stdout
+	}
+	if stdout == "" {
+		return stderr
+	}
+	return stdout + "\n--- stderr ---\n" + stderr
+}
+
+func appendTryLog(dst *bytes.Buffer, tr TryResult) {
+	if dst.Len() > 0 {
+		dst.WriteString("\n")
+	}
+	fmt.Fprintf(dst, "--- try %d (%s, exit %d) ---\n", tr.Try, tr.State, tr.ExitCode)
+	dst.WriteString(tr.Log)
+	if !strings.HasSuffix(tr.Log, "\n") {
+		dst.WriteString("\n")
+	}
+}
+
+// runCommand runs argv in its own process group and kills the whole group on
+// timeout/cancellation and after return, so child processes cannot survive a
+// killed shell.
+func runCommand(ctx context.Context, argv []string, dir string, env []string, stdin string) (bytes.Buffer, bytes.Buffer, error) {
+	var stdout, stderr bytes.Buffer
+	cmd := exec.CommandContext(ctx, argv[0], argv[1:]...)
+	cmd.Dir = dir
+	cmd.Env = env
+	if stdin != "" {
+		cmd.Stdin = strings.NewReader(stdin)
+	}
+	cmd.Stdout = &stdout
+	cmd.Stderr = &stderr
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	cmd.Cancel = func() error {
+		if cmd.Process == nil {
+			return nil
+		}
+		return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
+	}
+	cmd.WaitDelay = 2 * time.Second
+	err := cmd.Run()
+	if cmd.Process != nil {
+		_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
+	}
+	return stdout, stderr, err
+}
+
+// shouldRetry classifies transient harness/agent failures. Deterministic
+// failures (missing binary, bad model id, auth/permission errors, usage
+// errors, generic non-zero exits) are recorded once and never retried.
+func shouldRetry(state string, exitCode int, output string, err error) bool {
+	if err == nil {
+		return false
+	}
+	if errors.Is(err, context.Canceled) || errors.Is(err, exec.ErrNotFound) || errors.Is(err, os.ErrNotExist) {
+		return false
+	}
+	if exitCode == 126 || exitCode == 127 || exitCode == 2 {
+		return false
+	}
+	lower := strings.ToLower(output)
+	deterministic := []string{
+		"invalid api key", "unauthorized", "authentication failed", "not authenticated",
+		"not logged in", "permission denied", "invalid model", "model not found",
+		"unknown model", "no such model", "executable file not found", "command not found",
+		"missing binary", "usage:", "unknown flag", "invalid argument",
+	}
+	for _, marker := range deterministic {
+		if strings.Contains(lower, marker) {
+			return false
+		}
+	}
+	if state == "timeout" {
+		return true
+	}
+	if exitCode == 429 || exitCode == 502 || exitCode == 503 || exitCode == 504 || exitCode == 75 {
+		return true
+	}
+	transient := []string{
+		"rate limit", "rate_limit", "too many requests", "overloaded",
+		"temporarily unavailable", "temporary failure", "try again",
+		"connection reset", "econnreset", "service unavailable", "gateway timeout",
+	}
+	for _, marker := range transient {
+		if strings.Contains(lower, marker) {
+			return true
+		}
+	}
+	return false
 }
 
 func agentInvocation(pa PlannedAttempt, brief string) ([]string, string) {
@@ -385,6 +602,22 @@ func sanitizedEnv(env []string) []string {
 	return append(out, "GIT_TERMINAL_PROMPT=0")
 }
 
+// prepareWorktree prunes stale registrations and removes any previous
+// registration at dir before adding a fresh detached worktree. Unique
+// run/attempt paths mean an interrupted --keep-worktrees run cannot collide
+// with the next run.
+func prepareWorktree(ctx context.Context, repoRoot, dir, base string) error {
+	_ = exec.CommandContext(ctx, "git", "-C", repoRoot, "worktree", "prune").Run()
+	_ = removeWorktree(ctx, repoRoot, dir)
+	_ = os.RemoveAll(dir)
+	if err := addWorktree(ctx, repoRoot, dir, base); err != nil {
+		_ = exec.CommandContext(ctx, "git", "-C", repoRoot, "worktree", "prune").Run()
+		_ = os.RemoveAll(dir)
+		return addWorktree(ctx, repoRoot, dir, base)
+	}
+	return nil
+}
+
 func addWorktree(ctx context.Context, repoRoot, dir, base string) error {
 	if err := os.MkdirAll(filepath.Dir(dir), 0o755); err != nil {
 		return err
@@ -401,9 +634,32 @@ func removeWorktree(ctx context.Context, repoRoot, dir string) error {
 	out, err := cmd.CombinedOutput()
 	if err != nil {
 		_ = os.RemoveAll(dir)
+		_ = exec.CommandContext(ctx, "git", "-C", repoRoot, "worktree", "prune").Run()
 		return fmt.Errorf("git worktree remove %s: %w: %s", dir, err, strings.TrimSpace(string(out)))
 	}
 	return nil
+}
+
+// cleanInjected removes hidden check files (reserved zz_routing_eval_ prefix)
+// from a worktree so they can never end up in a collected patch, even if a
+// killed check script missed its EXIT trap.
+func cleanInjected(taskDir string) {
+	_ = filepath.WalkDir(taskDir, func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if d.IsDir() {
+			if d.Name() == ".git" {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		name := d.Name()
+		if strings.HasPrefix(name, "zz_routing_eval_") || strings.HasSuffix(name, "_routing_eval_test.go") {
+			_ = os.Remove(path)
+		}
+		return nil
+	})
 }
 
 func collectPatch(ctx context.Context, worktreeDir, base string) string {
@@ -432,19 +688,22 @@ func runChecks(ctx context.Context, task Task, taskDir string, timeout time.Dura
 		start := time.Now()
 		script := filepath.Join(checkRoot, "checks", name+".sh")
 		cctx, cancel := context.WithTimeout(ctx, timeout)
-		cmd := exec.CommandContext(cctx, "bash", script)
-		cmd.Dir = taskDir
-		cmd.Env = append(sanitizedEnv(os.Environ()),
+		stdout, stderr, err := runCommand(cctx, []string{"bash", script}, taskDir, append(sanitizedEnv(os.Environ()),
 			"WORKTREE="+taskDir,
 			"CHECKS="+checkRoot,
-		)
-		raw, err := cmd.CombinedOutput()
+		), "")
+		timedOut := errors.Is(cctx.Err(), context.DeadlineExceeded)
 		cancel()
+		cleanInjected(taskDir)
+		output := combineOutput(stdout.String(), stderr.String())
+		if timedOut {
+			output += "\ncheck timed out"
+		}
 		out = append(out, CheckResult{
 			Name:       name,
-			Passed:     err == nil,
+			Passed:     err == nil && !timedOut,
 			DurationMS: time.Since(start).Milliseconds(),
-			Output:     truncate(string(raw), 8000),
+			Output:     truncate(output, 8000),
 		})
 	}
 	return out
@@ -481,37 +740,38 @@ func truncate(s string, n int) string {
 	return s[:n] + "\n… truncated"
 }
 
-func blindIDFor(attemptID string) string {
-	h := sha256.Sum256([]byte("routing-eval-blind-v1:" + attemptID))
-	return "b-" + hex.EncodeToString(h[:6])
-}
-
-func safeName(s string) string {
-	var b strings.Builder
-	for _, r := range s {
-		switch {
-		case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9', r == '-', r == '_':
-			b.WriteRune(r)
-		default:
-			b.WriteByte('-')
-		}
+func randomHex(nBytes int) string {
+	buf := make([]byte, nBytes)
+	if _, err := rand.Read(buf); err != nil {
+		panic(fmt.Sprintf("crypto/rand: %v", err))
 	}
-	return b.String()
+	return hex.EncodeToString(buf)
 }
 
-func extractTokens(raw []byte) TokenUsage {
-	var usage TokenUsage
-	text := string(raw)
+func newBlindID() string {
+	return "b-" + randomHex(8)
+}
+
+func newTaskRef() string {
+	return "t-" + randomHex(4)
+}
+
+// extractTokens parses harness token usage with per-harness semantics:
+// JSON/JSONL records carrying per-call usage are summed; a record carrying an
+// authoritative cumulative total replaces earlier per-call sums. Missing
+// fields stay absent rather than zero.
+func extractTokens(harness string, raw []byte) TokenUsage {
+	var records []any
+	text := strings.TrimSpace(string(raw))
 	dec := json.NewDecoder(strings.NewReader(text))
 	for {
 		var v any
 		if err := dec.Decode(&v); err != nil {
 			break
 		}
-		collectUsage(v, &usage)
+		records = append(records, v)
 	}
-	if !usage.available() {
-		// Harness output is often JSONL with prose mixed in; scan each line.
+	if len(records) == 0 {
 		for line := range strings.SplitSeq(text, "\n") {
 			line = strings.TrimSpace(line)
 			if !strings.HasPrefix(line, "{") {
@@ -519,42 +779,112 @@ func extractTokens(raw []byte) TokenUsage {
 			}
 			var v any
 			if json.Unmarshal([]byte(line), &v) == nil {
-				collectUsage(v, &usage)
+				records = append(records, v)
 			}
 		}
 	}
+	var summed, cumulative TokenUsage
+	hasCumulative := false
+	for _, rec := range records {
+		u, cum, ok := usageFromRecord(rec)
+		if !ok {
+			continue
+		}
+		if cum {
+			cumulative = u
+			hasCumulative = true
+		} else {
+			addUsage(&summed, u)
+		}
+	}
+	usage := summed
+	if hasCumulative {
+		usage = cumulative
+	}
 	if usage.available() {
 		usage.Source = "harness-output"
+		if harness != "" {
+			usage.Source += ":" + harness
+		}
 	}
 	return usage
 }
 
-func collectUsage(v any, usage *TokenUsage) {
-	switch x := v.(type) {
-	case map[string]any:
-		for k, val := range x {
-			key := strings.ToLower(k)
-			if n, ok := numberOf(val); ok {
-				switch key {
-				case "input_tokens", "prompt_tokens", "inputtokens", "prompttokens":
-					setMax(&usage.InputTokens, n)
-				case "output_tokens", "completion_tokens", "outputtokens", "completiontokens":
-					setMax(&usage.OutputTokens, n)
-				case "total_tokens", "totaltokens":
-					setMax(&usage.TotalTokens, n)
-				case "cache_read_input_tokens", "cached_input_tokens", "cachedinputtokens", "cache_read_tokens":
-					setMax(&usage.CachedInput, n)
-				case "reasoning_output_tokens", "reasoning_tokens", "reasoningtokens":
-					setMax(&usage.ReasoningTokens, n)
-				}
-			}
-			collectUsage(val, usage)
-		}
-	case []any:
-		for _, item := range x {
-			collectUsage(item, usage)
+// usageFromRecord finds one usage object in a record, avoiding double counting
+// nested duplicates. A total_token_usage/thread_token_usage snapshot is
+// treated as an authoritative cumulative total.
+func usageFromRecord(v any) (TokenUsage, bool, bool) {
+	m, ok := v.(map[string]any)
+	if !ok {
+		return TokenUsage{}, false, false
+	}
+	for _, key := range []string{"total_token_usage", "thread_token_usage"} {
+		if sub, ok := m[key].(map[string]any); ok {
+			return parseUsageMap(sub), true, true
 		}
 	}
+	for _, key := range []string{"usage", "tokens", "token_usage"} {
+		if sub, ok := m[key].(map[string]any); ok {
+			u, ok := parseUsageMapStrict(sub)
+			if ok {
+				return u, false, true
+			}
+		}
+	}
+	if u, ok := parseUsageMapStrict(m); ok {
+		return u, false, true
+	}
+	for _, key := range []string{"part", "payload", "info", "message", "data", "result"} {
+		if sub, ok := m[key]; ok {
+			if u, cum, ok := usageFromRecord(sub); ok {
+				return u, cum, true
+			}
+		}
+	}
+	return TokenUsage{}, false, false
+}
+
+func parseUsageMap(m map[string]any) TokenUsage {
+	u, _ := parseUsageMapStrict(m)
+	return u
+}
+
+func parseUsageMapStrict(m map[string]any) (TokenUsage, bool) {
+	var u TokenUsage
+	seen := false
+	set := func(dst **int64, v any) {
+		n, ok := numberOf(v)
+		if !ok {
+			return
+		}
+		val := n
+		*dst = &val
+		seen = true
+	}
+	for k, val := range m {
+		key := strings.ToLower(k)
+		switch key {
+		case "input_tokens", "prompt_tokens", "inputtokens", "prompttokens", "input":
+			set(&u.InputTokens, val)
+		case "output_tokens", "completion_tokens", "outputtokens", "completiontokens", "output":
+			set(&u.OutputTokens, val)
+		case "total_tokens", "totaltokens", "total":
+			set(&u.TotalTokens, val)
+		case "cache_read_input_tokens", "cached_input_tokens", "cachedinputtokens", "cache_read_tokens":
+			set(&u.CachedInput, val)
+		case "reasoning_output_tokens", "reasoning_tokens", "reasoningtokens", "reasoning":
+			set(&u.ReasoningTokens, val)
+		case "cache":
+			if cache, ok := val.(map[string]any); ok {
+				if n, ok := numberOf(cache["read"]); ok {
+					v := n
+					u.CachedInput = &v
+					seen = true
+				}
+			}
+		}
+	}
+	return u, seen
 }
 
 func numberOf(v any) (int64, bool) {
@@ -571,14 +901,7 @@ func numberOf(v any) (int64, bool) {
 	return 0, false
 }
 
-func setMax(dst **int64, n int64) {
-	if *dst == nil || n > **dst {
-		v := n
-		*dst = &v
-	}
-}
-
-func writeArtifacts(outDir, blindID, patch, log string) error {
+func writeAttemptArtifacts(outDir, blindID, patch, log string, tries []TryResult) error {
 	dir := filepath.Join(outDir, "artifacts")
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return err
@@ -586,7 +909,20 @@ func writeArtifacts(outDir, blindID, patch, log string) error {
 	if err := os.WriteFile(filepath.Join(dir, blindID+".patch"), []byte(patch), 0o644); err != nil {
 		return err
 	}
-	return os.WriteFile(filepath.Join(dir, blindID+".log"), []byte(log), 0o644)
+	if err := os.WriteFile(filepath.Join(dir, blindID+".log"), []byte(log), 0o644); err != nil {
+		return err
+	}
+	for _, tr := range tries {
+		if err := os.WriteFile(filepath.Join(dir, fmt.Sprintf("%s.try%d.log", blindID, tr.Try)), []byte(tr.Log), 0o644); err != nil {
+			return err
+		}
+		if tr.Patch != "" {
+			if err := os.WriteFile(filepath.Join(dir, fmt.Sprintf("%s.try%d.patch", blindID, tr.Try)), []byte(tr.Patch), 0o644); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }
 
 func saveResults(path string, results Results) error {
@@ -616,8 +952,9 @@ func loadResults(path string) (Results, error) {
 	return r, nil
 }
 
-// sanitizeForBlind removes route labels, model IDs, harness IDs and task IDs
-// from free-form logs before a blind reviewer sees them.
+// sanitizeForBlind removes route labels, model IDs, harness IDs, task IDs,
+// worktree paths and check-temp paths from free-form output before a blind
+// reviewer sees it.
 func sanitizeForBlind(text string, replacements []string) string {
 	for _, needle := range replacements {
 		needle = strings.TrimSpace(needle)
@@ -626,34 +963,100 @@ func sanitizeForBlind(text string, replacements []string) string {
 		}
 		text = strings.ReplaceAll(text, needle, "[redacted]")
 	}
+	// Worktree/check temp paths can contain task/route names from older runs;
+	// scrub any remaining path under a worktrees directory or check temp dir.
+	text = scrubPaths(text)
 	return text
 }
 
+func scrubPaths(text string) string {
+	for _, marker := range []string{"/worktrees/", "worktrees/", "eval-routing-checks-"} {
+		for {
+			idx := strings.Index(text, marker)
+			if idx < 0 {
+				break
+			}
+			start := idx
+			for start > 0 && !isPathSep(text[start-1]) && text[start-1] != '"' && text[start-1] != '\'' && text[start-1] != ' ' && text[start-1] != '\t' && text[start-1] != '(' {
+				start--
+			}
+			end := idx + len(marker)
+			for end < len(text) && !isPathSep(text[end]) && text[end] != '"' && text[end] != '\'' && text[end] != '\n' && text[end] != ' ' && text[end] != ')' {
+				end++
+			}
+			// Include the suffix belonging to eval-routing-checks-*.
+			if marker == "eval-routing-checks-" {
+				for end < len(text) && text[end] != '/' && text[end] != '"' && text[end] != '\'' && text[end] != '\n' && text[end] != ' ' && text[end] != ')' {
+					end++
+				}
+			}
+			text = text[:start] + "[worktree]" + text[end:]
+		}
+	}
+	return text
+}
+
+func isPathSep(b byte) bool {
+	return b == '/' || b == '\\'
+}
+
 func routeReplacements(a AttemptResult) []string {
-	return []string{a.RouteLabel, a.Model, a.Harness, a.RouteID, a.TaskID}
+	repl := make([]string, 0, 8+2*len(a.WorktreeDirs))
+	repl = append(repl,
+		a.RouteLabel, a.Model, a.Harness, a.RouteID, a.TaskID, a.TaskTitle, a.Category, a.ID,
+	)
+	repl = append(repl, a.WorktreeDirs...)
+	// Also add the parent so a truncated path is replaced.
+	for _, dir := range a.WorktreeDirs {
+		repl = append(repl, filepath.Dir(dir))
+	}
+	return uniqueStrings(repl)
+}
+
+func uniqueStrings(in []string) []string {
+	seen := map[string]bool{}
+	out := make([]string, 0, len(in))
+	for _, s := range in {
+		s = strings.TrimSpace(s)
+		if s == "" || seen[s] {
+			continue
+		}
+		seen[s] = true
+		out = append(out, s)
+	}
+	return out
 }
 
 func writeBlindBundle(blindDir string, results Results) error {
 	if err := os.MkdirAll(blindDir, 0o755); err != nil {
 		return err
 	}
+	type blindTry struct {
+		Try        int        `json:"try"`
+		State      string     `json:"state"`
+		ExitCode   int        `json:"exit_code"`
+		DurationMS int64      `json:"duration_ms"`
+		Tokens     TokenUsage `json:"tokens"`
+		Log        string     `json:"log,omitempty"`
+		Patch      string     `json:"patch,omitempty"`
+	}
 	type blindItem struct {
 		ID         string        `json:"id"`
 		TaskRef    string        `json:"task_ref"`
-		Category   string        `json:"category"`
 		Patch      string        `json:"patch"`
 		Log        string        `json:"log"`
 		Checks     []CheckResult `json:"checks"`
+		Tries      []blindTry    `json:"tries,omitempty"`
 		CheckState string        `json:"state"`
 	}
 	items := []blindItem{}
+	artifactsDir := filepath.Join(results.SourceDir, "artifacts")
 	for _, a := range results.Attempts {
-		artifactsDir := filepath.Join(results.SourceDir, "artifacts")
 		patch, _ := os.ReadFile(filepath.Join(artifactsDir, a.BlindID+".patch"))
 		log, _ := os.ReadFile(filepath.Join(artifactsDir, a.BlindID+".log"))
 		repl := routeReplacements(a)
 		safeLog := sanitizeForBlind(string(log), repl)
-		safePatch := sanitizeForBlind(string(patch), []string{a.RouteLabel, a.Model, a.Harness})
+		safePatch := sanitizeForBlind(string(patch), repl)
 		patchName := a.BlindID + ".patch"
 		logName := a.BlindID + ".log"
 		if err := os.WriteFile(filepath.Join(blindDir, patchName), []byte(safePatch), 0o644); err != nil {
@@ -662,19 +1065,53 @@ func writeBlindBundle(blindDir string, results Results) error {
 		if err := os.WriteFile(filepath.Join(blindDir, logName), []byte(safeLog), 0o644); err != nil {
 			return err
 		}
+		safeChecks := make([]CheckResult, len(a.Checks))
+		for i, c := range a.Checks {
+			c.Output = sanitizeForBlind(c.Output, repl)
+			safeChecks[i] = c
+		}
+		var tries []blindTry
+		for _, tr := range a.Tries {
+			btTokens := tr.Tokens
+			btTokens.Source = strings.SplitN(btTokens.Source, ":", 2)[0]
+			bt := blindTry{
+				Try: tr.Try, State: tr.State, ExitCode: tr.ExitCode,
+				DurationMS: tr.DurationMS, Tokens: btTokens,
+			}
+			tryLogName := fmt.Sprintf("%s.try%d.log", a.BlindID, tr.Try)
+			tryLog, _ := os.ReadFile(filepath.Join(artifactsDir, tryLogName))
+			safeTryLog := sanitizeForBlind(string(tryLog), repl)
+			if err := os.WriteFile(filepath.Join(blindDir, tryLogName), []byte(safeTryLog), 0o644); err != nil {
+				return err
+			}
+			bt.Log = tryLogName
+			tryPatchName := fmt.Sprintf("%s.try%d.patch", a.BlindID, tr.Try)
+			if tryPatch, err := os.ReadFile(filepath.Join(artifactsDir, tryPatchName)); err == nil {
+				safeTryPatch := sanitizeForBlind(string(tryPatch), repl)
+				if err := os.WriteFile(filepath.Join(blindDir, tryPatchName), []byte(safeTryPatch), 0o644); err != nil {
+					return err
+				}
+				bt.Patch = tryPatchName
+			}
+			tries = append(tries, bt)
+		}
+		taskRef := a.TaskRef
+		if taskRef == "" {
+			taskRef = newTaskRef()
+		}
 		items = append(items, blindItem{
 			ID:         a.BlindID,
-			TaskRef:    taskRef(a.TaskID),
-			Category:   a.Category,
+			TaskRef:    taskRef,
 			Patch:      patchName,
 			Log:        logName,
-			Checks:     a.Checks,
+			Checks:     safeChecks,
+			Tries:      tries,
 			CheckState: a.State,
 		})
 	}
 	raw, err := json.MarshalIndent(map[string]any{
 		"schema": 1,
-		"note":   "Blind bundle: route/model/harness labels removed; mapping kept in private-mapping.json.",
+		"note":   "Blind bundle: route/model/harness/task labels and paths removed; mapping kept in private-mapping.json.",
 		"items":  items,
 	}, "", "  ")
 	if err != nil {
@@ -683,12 +1120,7 @@ func writeBlindBundle(blindDir string, results Results) error {
 	return os.WriteFile(filepath.Join(blindDir, "index.json"), append(raw, '\n'), 0o644)
 }
 
-func taskRef(taskID string) string {
-	h := sha256.Sum256([]byte("routing-eval-task-v1:" + taskID))
-	return "t-" + hex.EncodeToString(h[:4])
-}
-
-func writePrivateMapping(path string, mapping []map[string]any) error {
+func writePrivateMapping(path string, mapping PrivateMapping) error {
 	raw, err := json.MarshalIndent(mapping, "", "  ")
 	if err != nil {
 		return err

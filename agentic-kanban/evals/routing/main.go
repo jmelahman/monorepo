@@ -5,6 +5,7 @@
 //	plan   print the fixed task set and attempt plan (never starts a model)
 //	run    print the plan by default; only --execute --confirm-paid starts agents
 //	report summarise recorded results and write an anonymised blind-review bundle
+//	review record elapsed blind-review time against one blind item
 //
 // No command in this package touches the live kanban server, its service or
 // its data directory. Starting paid attempts is always an explicit command the
@@ -31,7 +32,7 @@ func main() {
 
 func run(ctx context.Context, args []string, out, stderr io.Writer) error {
 	if len(args) == 0 {
-		return usageError(errors.New("expected a subcommand: plan, run or report"))
+		return usageError(errors.New("expected a subcommand: plan, run, report or review"))
 	}
 	switch args[0] {
 	case "plan":
@@ -128,13 +129,48 @@ func run(ctx context.Context, args []string, out, stderr io.Writer) error {
 			}
 		}
 		return renderReport(out, results)
+	case "review":
+		fs := flag.NewFlagSet("review", flag.ContinueOnError)
+		fs.SetOutput(stderr)
+		resultsPath := fs.String("results", filepath.Join(defaultOutDir, "results.json"), "recorded results.json")
+		blindID := fs.String("blind-id", "", "blind item id being reviewed (keeps review blind)")
+		duration := fs.Duration("duration", 0, "elapsed time spent reviewing the blind item")
+		if err := fs.Parse(args[1:]); err != nil {
+			return err
+		}
+		if *blindID == "" {
+			return errors.New("--blind-id is required")
+		}
+		if *duration <= 0 {
+			return errors.New("--duration must be positive")
+		}
+		results, err := loadResults(*resultsPath)
+		if err != nil {
+			return err
+		}
+		found := false
+		for i := range results.Attempts {
+			if results.Attempts[i].BlindID == *blindID {
+				results.Attempts[i].ReviewDurationMS = duration.Milliseconds()
+				found = true
+				break
+			}
+		}
+		if !found {
+			return fmt.Errorf("unknown blind id %q", *blindID)
+		}
+		if err := saveResults(*resultsPath, results); err != nil {
+			return err
+		}
+		fmt.Fprintf(out, "recorded review time %s for %s\n", *duration, *blindID)
+		return nil
 	default:
-		return usageError(fmt.Errorf("unknown subcommand %q (use plan, run or report)", args[0]))
+		return usageError(fmt.Errorf("unknown subcommand %q (use plan, run, report or review)", args[0]))
 	}
 }
 
 func usageError(err error) error {
-	return fmt.Errorf("%w\nusage: go run ./evals/routing <plan|run|report> [flags]", err)
+	return fmt.Errorf("%w\nusage: go run ./evals/routing <plan|run|report|review> [flags]", err)
 }
 
 func filterTasks(tasks []Task, keep func(Task) bool) []Task {

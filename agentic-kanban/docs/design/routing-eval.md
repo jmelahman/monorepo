@@ -124,17 +124,23 @@ locally).
 | `worker-cli-permissions` | `e9a3ae4dcec8` → `4dff22bd9058` | `WorkerInstruction` names allowed CLI commands and forbidden actions, stays under 6 lines. |
 | `terminal-zdotdir-wrapper` | `abd86c449589` → `41578d7adf7a` | `.zlogin` wrapped; `.zshrc`/`.zlogin` pin HISTFILE and restore wrapper `ZDOTDIR` for nested/login zsh; `.zshenv`/`.zprofile` keep wrapper. |
 
-### Visual QA — Terra 6.1 (2 tasks × 1 route)
+### Visual QA source-contract — Terra 6.1 (2 tasks × 1 route)
 
-| Task | Base → Reference | Behaviour checked |
+| Task | Base → Reference | Source contract checked |
 | --- | --- | --- |
 | `queue-chip-queued-count` | `8d0a31039e44` → `73999c7abd7e` | `queuedCount` fallback helper and types; `QUEUED N` labels in shell/title/popover; no `READY` label left. |
 | `phone-tabs-accent` | `58fdf4f64597` → `4f78ba3cf447` | Phone controls/tabs use accent classes and active accent backgrounds; PhoneStudio uses `useTerminalPrefs`/`terminalColors`. |
 
-Visual tasks use source assertions because `bun` is not available in this
-environment; they encode the observable label/class contracts of the real
-commits. The briefs name the expected files and behaviours so an agent is not
-asked to guess hidden identifiers.
+These two tasks are **source-contract checks, not rendered visual-QA
+evidence**. Neither `bun` nor Node is installed in this worker environment, so
+the acceptance checks are substring/source assertions (`CheckKind:
+"source-contract"`, shown in the plan) over the observable label/class
+contracts of the real commits. They can pass without rendering a component and
+must not be used to claim Terra was compared on visual quality. The briefs name
+the expected files and behaviours so an agent is not asked to guess hidden
+identifiers. Phase 2 can replace or supplement them with rendered DOM/component
+or screenshot checks when Playwright/bun tooling is available; the runner
+already treats them as ordinary checks, so only the task scripts change.
 
 ## 3. Runner and dry-run plan
 
@@ -142,27 +148,60 @@ asked to guess hidden identifiers.
 
 - `plan` (and `plan --json`, `run --dry-run`, and bare `run`) prints the full
   plan: 10 tasks, 18 attempts, route/harness/model, base/reference SHAs,
-  estimates, checks and retry budget. It starts nothing.
+  estimates, checks, check kind and retry budget. It starts nothing.
 - `run --execute --confirm-paid --out <dir>` is the only path that starts
   agents. Without `--confirm-paid` it errors. It validates every base commit,
   creates an independent detached git worktree per attempt, strips inherited
   `KANBAN_*` env vars, enforces per-attempt and per-check timeouts, and allows
-  at most **one** retry for a harness/agent failure (a failed acceptance check
-  is recorded, not retried).
-- Each attempt records: route harness/model/labels, task/category, base/ref
-  SHAs, state (`passed`, `check_failed`, `timeout`, `agent_failed`), exit code,
-  retries, start/finish/duration, harness-reported token usage when present,
-  and per-check pass/output. Tokens are parsed from harness JSON/JSONL output
-  (`input_tokens`/`prompt_tokens`, `output_tokens`/`completion_tokens`,
-  cached/reasoning/total variants); missing usage stays absent, not zero.
-- Artifacts: `artifacts/<blind-id>.patch` (staged diff including untracked
-  files) and `.log`, plus `private-mapping.json` (mode 0600). The `blind/`
-  bundle rewrites route label/model/harness/route/task IDs out of patches and
-  logs, uses stable hashed blind IDs and task refs, and keeps check results in
-  `blind/index.json` without route labels for blind review.
-- `report --results <results.json> [--blind-out <dir>]` prints per-route
-  attempts, task pass rate with 95% Wilson interval, mean time, retries, check
-  pass rate/interval and mean tokens, and can rewrite the blind bundle.
+  at most **one** retry per attempt.
+- **Retry classification (transient only).** Timeouts, exit codes 75/429/502/
+  503/504, and explicit transient output (rate limit, too many requests,
+  overloaded, temporarily unavailable, connection reset, service unavailable)
+  may retry once. Missing binaries, exit 2/126/127, auth/permission failures,
+  invalid/unknown model IDs, usage/flag errors and generic non-zero exits are
+  recorded once without retrying. A failed acceptance check is never retried,
+  so placeholder model IDs cannot silently double paid cost.
+- **Process isolation and hidden checks.** Agent and check commands each run in
+  their own process group; timeout/cancellation kills the whole group (and
+  remaining children are killed after return). The agent's patch is captured
+  **before** checks inject hidden test files, and the runner also removes any
+  `zz_routing_eval_*` / `*_routing_eval_test.go` files unconditionally before
+  collecting a patch. A killed check therefore cannot leak hidden tests into
+  the patch artifact.
+- **Worktrees.** Each run gets a unique `worktrees/<run-id>/` directory and
+  each attempt a route-neutral name `<blind-id>-tryN`. The runner runs
+  `git worktree prune` / removes stale registrations before adding, so an
+  interrupted `--keep-worktrees` run or deleted worktree directory cannot
+  block the next attempt.
+- **Tokens.** `extractTokens` parses harness output with per-harness semantics:
+  JSONL/JSON records carrying per-call usage are summed (including nested
+  `part.tokens` and `cache.read`), while an authoritative cumulative snapshot
+  (`total_token_usage`/`thread_token_usage`) replaces earlier sums. Each paid
+  try is recorded in `tries[]` with its own state, exit code, duration, tokens,
+  log and patch, including failed tries that were retried. `tokens` is the
+  all-tries aggregate; `first_try_tokens` is the first paid attempt only.
+  Missing usage stays absent, never zero.
+- **Metrics.** Each attempt records `first_pass` (passed on the first try with
+  no retry), final `state`, `regression` (failed check named `regression*`),
+  retries, active duration, and `review_duration_ms`. No phase-1 task includes a
+  regression check yet; regression detection is wired to a check named
+  `regression*.sh` so phase 2 can add baseline/regression scripts without
+  changing the runner. Blind-review elapsed time is recorded with
+  `go run ./evals/routing review --results <results.json> --blind-id <id>
+  --duration 5m`; the report adds it to mean time and shows the review column.
+- **Blind bundle.** Blind IDs (`b-<16 random hex>`) and task refs
+  (`t-<8 random hex>`) are generated with `crypto/rand` per run, not derived
+  from public attempt/task IDs, so they cannot be enumerated from the task
+  list. `private-mapping.json` (mode 0600) holds the mapping and a random run
+  salt; `blind/` strips route/model/harness/task IDs/titles/categories and
+  worktree/check temp paths from patches, logs, per-try artifacts and the
+  entire `blind/index.json` including every `CheckResult.Output`; the index
+  omits `category` so visual tasks cannot be mapped to Terra.
+- **Report.** `report --results <results.json> [--blind-out <dir>]` prints
+  per-route first-pass and final pass rates with 95% Wilson intervals,
+  regressions, retries, mean active/review/total time, check pass rate/interval,
+  and token means over attempts that reported each field (separate input/output
+  denominators, all-tries and first-try), plus an `all` row.
 
 ### Planned routes and estimates
 
@@ -201,7 +240,10 @@ Before any paid run:
 4. Director explicitly runs:
    `go run ./evals/routing run --execute --confirm-paid --out evals/results/routing`
 5. Score with `report`, review `blind/` without opening `private-mapping.json`,
-   then combine pass/check/time/retry/token results with Wilson intervals.
+   record each review with `review --duration`, then combine first-pass/final
+   pass/regression/check/time/retry/token results with Wilson intervals. Treat
+   the two Terra tasks as source-contract checks unless rendered checks are
+   added first.
 6. Freeze the results and window; do not compare against the single
    pre-existing Insights window as if it were a controlled baseline.
 

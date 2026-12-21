@@ -44,6 +44,7 @@ desktop/node_modules/
 
 # Local planning artifacts
 plans/
+evals/results/
 .playwright-mcp/
 
 # Block all PNGs by default to keep dev/Playwright screenshots out of commits.
