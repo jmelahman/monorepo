@@ -116,6 +116,27 @@ func metaReviewSettings(b *db.Board) board.MetaReview {
 // runs the configured harness headlessly, validates the verdict, dedupes it
 // against open friction tickets, reports and earlier verdicts, and stores it.
 func (m *MetaReviewer) ReviewSession(ctx context.Context, sessionID int64, dryRun bool) (MetaReviewOutcome, error) {
+	var settings board.MetaReview
+	if !dryRun {
+		// Gate opt-out boards (the default) before load reads logs or Analyze
+		// scans the trace: only the cheap session/ticket/board rows are read.
+		sess, err := m.Store.GetSession(ctx, sessionID)
+		if err != nil {
+			return MetaReviewOutcome{}, err
+		}
+		tk, err := m.Store.GetTicket(ctx, sess.TicketID)
+		if err != nil {
+			return MetaReviewOutcome{}, err
+		}
+		b, err := m.Store.GetBoard(ctx, tk.BoardID)
+		if err != nil {
+			return MetaReviewOutcome{}, err
+		}
+		settings = metaReviewSettings(b)
+		if !settings.Enabled {
+			return MetaReviewOutcome{SessionID: sessionID}, ErrMetaReviewDisabled
+		}
+	}
 	in, err := m.analyzer().load(ctx, sessionID)
 	if err != nil {
 		return MetaReviewOutcome{}, err
@@ -125,10 +146,6 @@ func (m *MetaReviewer) ReviewSession(ctx context.Context, sessionID int64, dryRu
 	out := MetaReviewOutcome{SessionID: sessionID, DryRun: dryRun, Condensed: &condensed}
 	if dryRun {
 		return out, nil
-	}
-	settings := metaReviewSettings(in.b)
-	if !settings.Enabled {
-		return out, ErrMetaReviewDisabled
 	}
 	if !res.Flagged {
 		return out, ErrMetaReviewNotFlagged

@@ -311,6 +311,31 @@ func TestReviewSessionDryRunAndSkips(t *testing.T) {
 	}
 }
 
+func TestReviewSessionDisabledSkipsLoadAndAnalyze(t *testing.T) {
+	fx := newMetaFixture(t, nil) // meta_review is off by default
+	sess := fx.addSession("loop", 12, "")
+	loads := 0
+	a := &Analyzer{Store: fx.store, State: func(context.Context, *db.Session) (string, map[string]string) {
+		loads++
+		return "", nil
+	}}
+	calls := 0
+	reviewer := &MetaReviewer{Store: fx.store, Analyzer: a, Runner: func(context.Context, ModelRequest) (string, error) {
+		calls++
+		return "", errors.New("must not run")
+	}}
+	out, err := reviewer.ReviewSession(t.Context(), sess.ID, false)
+	if !errors.Is(err, ErrMetaReviewDisabled) {
+		t.Fatalf("disabled board error = %v; want ErrMetaReviewDisabled", err)
+	}
+	if loads != 0 || out.Condensed != nil {
+		t.Fatalf("disabled board loaded the trace (state calls=%d, condensed=%v)", loads, out.Condensed != nil)
+	}
+	if calls != 0 {
+		t.Fatalf("disabled board called the model %d times", calls)
+	}
+}
+
 func TestReviewSessionStoresVerdictDedupesAndCaps(t *testing.T) {
 	fx := newMetaFixture(t, &board.MetaReview{Enabled: true, Harness: "claude", Model: "small", MaxPerDay: 1})
 	sess := fx.addSession("loop", 12, "supersecret123")
