@@ -95,7 +95,7 @@ type RunResult struct {
 
 // RunTicket gives a ticket (slug or id) to a worker session with a prompt.
 // A non-empty harnessID sets the session's harness before its agent starts.
-// An optional model sets a persisted per-session model override (Codex and agy).
+// An optional model sets a persisted per-session model override (Claude, Codex and agy).
 func (c *Client) RunTicket(ctx context.Context, boardID int64, ticket, prompt, harnessID string, model ...string) (RunResult, error) {
 	var out RunResult
 	body := map[string]string{"ticket": ticket, "prompt": prompt}

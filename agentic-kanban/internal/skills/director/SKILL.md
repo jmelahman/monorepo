@@ -88,7 +88,7 @@ difficulty and risk:
 - **Luna 6** — small, predictable tasks.
 - **OpenCode DeepSeek** — only trivial, well-specified work.
 
-For Codex and Antigravity (`agy`) workers, `--model <id>` sets a persisted
+For Claude, Codex and Antigravity (`agy`) workers, `--model <id>` sets a persisted
 per-session override; leave it off on a new session to use the configured
 worker model. Use `agy models` for Antigravity model IDs. Switching the
 session to another harness or passing `--model default` clears the override. Changing a

@@ -171,7 +171,7 @@ func TestRunTicketCodexModel(t *testing.T) {
 
 	// Incompatible harnesses are refused before changing the session.
 	for _, body := range []map[string]any{
-		{"ticket": tk.Slug, "prompt": "no", "harness": "claude", "model": "override-c"},
+		{"ticket": tk.Slug, "prompt": "no", "harness": "opencode", "model": "override-c"},
 	} {
 		resp := e.post(runPath, body)
 		assertStatus(t, resp, http.StatusBadRequest)
@@ -198,10 +198,10 @@ func TestRunTicketCodexModel(t *testing.T) {
 		t.Fatalf("invalid model request changed session = %+v", stored)
 	}
 
-	// A brand-new ticket on the default (Claude) harness refuses --model
+	// A brand-new ticket on an unsupported harness (OpenCode) refuses --model
 	// without creating a session.
-	tk2 := e.seedTicket(b, "Default harness")
-	resp := e.post(runPath, map[string]any{"ticket": tk2.Slug, "prompt": "no", "model": "override-c"})
+	tk2 := e.seedTicket(b, "Unsupported harness")
+	resp := e.post(runPath, map[string]any{"ticket": tk2.Slug, "prompt": "no", "harness": "opencode", "model": "override-c"})
 	assertStatus(t, resp, http.StatusBadRequest)
 	if _, err := e.store.GetSessionByTicket(t.Context(), tk2.ID); err == nil {
 		t.Error("refused model run created a session")
@@ -252,6 +252,98 @@ func TestRunTicketCodexModel(t *testing.T) {
 	}
 	if slices.Contains(argv, "override-d") {
 		t.Fatalf("cleared override leaked into argv: %q", argv)
+	}
+}
+
+func TestRunTicketClaudeModel(t *testing.T) {
+	e := newEnv(t)
+	args := kanbantest.RecordAgentArgv(t, "claude")
+	b := e.seedBoard("Claude Models")
+	tk := e.seedTicket(b, "Use claude model")
+	runPath := fmt.Sprintf("/api/boards/%d/run", b.ID)
+	t.Cleanup(func() {
+		ctx := context.WithoutCancel(t.Context())
+		if sess, err := e.store.GetSessionByTicket(ctx, tk.ID); err == nil {
+			_ = e.sessions.Stop(ctx, sess.ID)
+		}
+	})
+
+	type runResp struct {
+		Session db.Session `json:"session"`
+		Started bool       `json:"started"`
+	}
+	run := func(body map[string]any) runResp {
+		t.Helper()
+		apiClearArgv(t, args)
+		resp := e.post(runPath, body)
+		assertStatus(t, resp, http.StatusOK)
+		return decodeJSON[runResp](t, resp)
+	}
+
+	// The default Claude harness accepts --model and passes the value through.
+	res := run(map[string]any{"ticket": tk.Slug, "prompt": "first", "model": "opus"})
+	if res.Session.Model != "opus" || !res.Started {
+		t.Fatalf("override session = %+v, started %v; want claude override opus and started", res.Session, res.Started)
+	}
+	argv := apiWaitArgv(t, args)
+	if got, ok := apiModelFlag(argv); !ok || got != "opus" {
+		t.Fatalf("override argv --model = (%q, %v), want opus; argv=%q", got, ok, argv)
+	}
+	sessID := res.Session.ID
+	stored, err := e.store.GetSession(t.Context(), sessID)
+	if err != nil || stored.Model != "opus" {
+		t.Fatalf("stored session = %+v, %v; want model override opus", stored, err)
+	}
+
+	// Changing the model of a running agent restarts it on the new model.
+	res = run(map[string]any{"ticket": tk.Slug, "prompt": "second", "model": "claude-sonnet-5-6"})
+	if res.Session.Model != "claude-sonnet-5-6" || !res.Started {
+		t.Fatalf("changed model session = %+v, started %v; want a new launch", res.Session, res.Started)
+	}
+	argv = apiWaitArgv(t, args)
+	if got, ok := apiModelFlag(argv); !ok || got != "claude-sonnet-5-6" {
+		t.Fatalf("changed argv --model = (%q, %v), want claude-sonnet-5-6; argv=%q", got, ok, argv)
+	}
+
+	// The override survives a stop/start launch without --model.
+	assertStatus(t, e.post(fmt.Sprintf("/api/sessions/%d/stop", sessID), nil), http.StatusNoContent)
+	res = run(map[string]any{"ticket": tk.Slug, "prompt": "third"})
+	if res.Session.Model != "claude-sonnet-5-6" || !res.Started {
+		t.Fatalf("resumed session = %+v, started %v; want persisted override", res.Session, res.Started)
+	}
+	argv = apiWaitArgv(t, args)
+	if got, ok := apiModelFlag(argv); !ok || got != "claude-sonnet-5-6" {
+		t.Fatalf("resumed argv --model = (%q, %v), want claude-sonnet-5-6; argv=%q", got, ok, argv)
+	}
+
+	// "default" clears the override and starts Claude without --model.
+	res = run(map[string]any{"ticket": tk.Slug, "prompt": "fourth", "model": "default"})
+	if res.Session.Model != "" || !res.Started {
+		t.Fatalf("cleared session = %+v, started %v; want empty model and a fresh launch", res.Session, res.Started)
+	}
+	argv = apiWaitArgv(t, args)
+	if got, ok := apiModelFlag(argv); ok || slices.Contains(argv, "--model") {
+		t.Fatalf("cleared argv --model = (%q, %v); want no --model flag; argv=%q", got, ok, argv)
+	}
+
+	// Switching harness clears the override; switching back starts without one.
+	res = run(map[string]any{"ticket": tk.Slug, "prompt": "fifth", "model": "haiku"})
+	if res.Session.Model != "haiku" {
+		t.Fatalf("re-overridden session = %+v, want override haiku", res.Session)
+	}
+	resp := e.put(fmt.Sprintf("/api/sessions/%d/harness", sessID), map[string]string{"harness": "opencode"})
+	assertStatus(t, resp, http.StatusOK)
+	if got := decodeJSON[db.Session](t, resp); got.Model != "" {
+		t.Fatalf("harness switch kept model override %q", got.Model)
+	}
+	assertStatus(t, e.put(fmt.Sprintf("/api/sessions/%d/harness", sessID), map[string]string{"harness": "claude"}), http.StatusOK)
+	res = run(map[string]any{"ticket": tk.Slug, "prompt": "sixth"})
+	if res.Session.Model != "" || !res.Started {
+		t.Fatalf("session after harness switch = %+v, started %v; want cleared model", res.Session, res.Started)
+	}
+	argv = apiWaitArgv(t, args)
+	if _, ok := apiModelFlag(argv); ok || slices.Contains(argv, "--model") {
+		t.Fatalf("argv after harness switch = %q; want no --model flag", argv)
 	}
 }
 

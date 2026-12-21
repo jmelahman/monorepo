@@ -73,12 +73,15 @@ func TestCodexCommandWithModel(t *testing.T) {
 	}
 
 	// Harnesses without a model flag ignore model config.
-	if !h.SupportsModel() || Get("claude").SupportsModel() {
-		t.Errorf("SupportsModel: codex=%v claude=%v, want true, false", h.SupportsModel(), Get("claude").SupportsModel())
+	if !h.SupportsModel() || !Get("claude").SupportsModel() {
+		t.Errorf("SupportsModel: codex=%v claude=%v, want true, true", h.SupportsModel(), Get("claude").SupportsModel())
 	}
-	claudeBase := append([]string(nil), Get("claude").PTYCommand...)
-	if got := Get("claude").CommandWithModel(claudeBase, "some-model"); !slices.Equal(got, claudeBase) {
-		t.Errorf("claude model = %q, want unchanged %q", got, claudeBase)
+	if Get("opencode").SupportsModel() {
+		t.Error("opencode SupportsModel = true, want false")
+	}
+	opencodeBase := append([]string(nil), Get("opencode").PTYCommand...)
+	if got := Get("opencode").CommandWithModel(opencodeBase, "some-model"); !slices.Equal(got, opencodeBase) {
+		t.Errorf("opencode model = %q, want unchanged %q", got, opencodeBase)
 	}
 }
 
@@ -214,7 +217,7 @@ func TestCodexRoleModelResolution(t *testing.T) {
 		t.Errorf("unset director = %q, want empty", got)
 	}
 	if got := DirectorModelFor(repo, "claude"); got != "" {
-		t.Errorf("non-codex worker = %q, want empty", got)
+		t.Errorf("claude director (no director model key) = %q, want empty", got)
 	}
 	if got := DirectorModelFor(repo, "opencode"); got != "" {
 		t.Errorf("non-codex director = %q, want empty", got)

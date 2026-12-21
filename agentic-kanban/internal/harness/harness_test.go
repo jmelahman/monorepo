@@ -66,6 +66,39 @@ func TestRenderCommitScript(t *testing.T) {
 	})
 }
 
+func TestClaudeCommandWithModel(t *testing.T) {
+	h := Get("claude")
+	if h.ModelFlag != "--model" || !h.SupportsModel() {
+		t.Errorf("ModelFlag = %q, SupportsModel = %v; want --model, true", h.ModelFlag, h.SupportsModel())
+	}
+	base := append([]string(nil), h.PTYCommand...)
+
+	if got := h.CommandWithModel(base, ""); !slices.Equal(got, base) {
+		t.Errorf("empty model = %q, want unchanged %q", got, base)
+	}
+	if got := h.CommandWithModel(base, "   "); !slices.Equal(got, base) {
+		t.Errorf("blank model = %q, want unchanged %q", got, base)
+	}
+	if slices.Contains(base, "--model") {
+		t.Fatalf("base mutated: %q", base)
+	}
+
+	got := h.CommandWithModel(base, "opus")
+	want := append(append([]string(nil), base...), "--model", "opus")
+	if !slices.Equal(got, want) {
+		t.Errorf("CommandWithModel = %q, want %q", got, want)
+	}
+	if slices.Contains(base, "--model") {
+		t.Errorf("base mutated by CommandWithModel: %q", base)
+	}
+
+	got = h.CommandWithModel(base, "claude-opus-5-6")
+	want = append(append([]string(nil), base...), "--model", "claude-opus-5-6")
+	if !slices.Equal(got, want) {
+		t.Errorf("full model ID = %q, want %q", got, want)
+	}
+}
+
 func TestAgyHarnessRegistered(t *testing.T) {
 	if !IsKnown("agy") {
 		t.Fatal(`IsKnown("agy") = false; want true`)

@@ -58,6 +58,7 @@ var Registry = []Harness{
 		// that way against a user gitconfig that would scope it.
 		CommitMsgTemplate: `cd {{.WorkDir}} && git -c diff.relative=false diff --staged --no-color | claude --model haiku -p {{.Prompt}}`,
 		PromptPositional:  true,
+		ModelFlag:         "--model",
 		// No ReadyMarker: Claude Code's footer hint changes with its
 		// permission mode ("? for shortcuts", "bypass permissions on", ...),
 		// and its first message goes on the command line anyway.

@@ -313,6 +313,8 @@ A value that matches no board, or more than one, is an error, and commands don't
 
 `[harness].agy_worker_model` picks the model Antigravity (`agy`) workers run, for example `"gemini-helium-high"` (run `agy models` for IDs). Kanban passes it as `--model` without editing Antigravity settings. When the key is unset or empty, kanban passes no model flag and agy uses its own default. Override it for one session with `kanban session run --harness agy --model <id>`; `--model default` clears that override. This key does not affect the director.
 
+Claude Code has no global worker model key. Set a per-session override with `kanban session run --harness claude --model <id>`, passing aliases such as `opus` or `sonnet` or a full model ID as `claude --model <id>`. `--model default` clears the override so Claude uses the model from your `~/.claude/settings.json`; kanban does not edit that file.
+
 `[agents].bin_dir` (user config only, overridden by `$KANBAN_AGENTS_BIN`) points the server at a directory of pinned agent CLIs (`claude`, `agy`, `opencode`), such as `~/.local/share/kanban/agents/bin` built by `nix build .#agents` / `scripts/update-agents.sh`. The directory is placed first on each session's `PATH` and used to resolve the harness binary directly; if a harness binary is missing there, starting it fails with an error instead of silently falling back to an unpinned copy on `PATH`. The flake's `.#agents` package does not pin Codex yet: to run Codex workers with `bin_dir` set, put a `codex` binary in that directory alongside the pinned three. When `bin_dir` is unset, the server falls back to `PATH`. Update the flake-pinned versions with `nix flake update`.
 
 ## Sync and merge

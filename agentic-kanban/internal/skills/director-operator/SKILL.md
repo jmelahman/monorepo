@@ -163,7 +163,7 @@ difficulty and risk:
   one-line config change, a rename), with exact files and checks in the brief;
   expect to send it back more often.
 
-For Codex and Antigravity (`agy`) workers, `--model <id>` sets a persisted
+For Claude, Codex and Antigravity (`agy`) workers, `--model <id>` sets a persisted
 per-session override; leave it off on a new session to use the configured
 worker model. Use `agy models` for Antigravity model IDs. Switching the
 session to another harness or passing `--model default` clears the override. Changing a

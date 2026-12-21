@@ -321,11 +321,13 @@ func sessionAgentCmds(serverURL *string) []*cobra.Command {
 running and its agent with the prompt, or type the prompt into the agent that
 already is. --harness picks the harness the session's agent runs (stopping one
 running another harness); without it the session keeps its current one.
---model sets a persisted per-session model override for Codex and Antigravity
-(agy). A running agent is restarted when the requested model changes, and
---model default clears the override so the session uses its configured worker
-model. Use agy models to list Antigravity model IDs. A model must be one word
-without whitespace and must not start with "-".
+--model sets a persisted per-session model override for Claude Code, Codex and
+Antigravity (agy). A running agent is restarted when the requested model
+changes, and --model default clears the override so the session uses its
+configured worker model (for Claude, the model in your settings.json). Use agy
+models to list Antigravity model IDs; Claude accepts aliases such as opus or
+sonnet and full model IDs. A model must be one word without whitespace and
+must not start with "-".
 
 The board's director.max_sessions caps how many agents run at once, and
 director.harness_limits how many run each harness; a full cap is refused
@@ -370,7 +372,7 @@ director.harness_limits how many run each harness; a full cap is refused
 	run.Flags().StringVar(&runPrompt, "prompt", "", "What to tell the agent")
 	run.Flags().BoolVar(&runPromptStdin, "prompt-stdin", false, "Read the prompt from stdin")
 	run.Flags().StringVar(&runHarness, "harness", "", "Harness the worker runs, such as claude, agy, opencode or codex (default: the session's current one)")
-	run.Flags().StringVar(&runModel, "model", "", "Model override for a Codex or Antigravity (agy) worker, saved on the session; \"default\" clears it")
+	run.Flags().StringVar(&runModel, "model", "", "Model override for a Claude, Codex or Antigravity (agy) worker, saved on the session; \"default\" clears it")
 	run.Flags().BoolVar(&runJSON, "json", false, "Print JSON")
 	_ = run.MarkFlagRequired("ticket")
 
