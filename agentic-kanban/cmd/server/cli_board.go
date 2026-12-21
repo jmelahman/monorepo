@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"path"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"text/tabwriter"
 
@@ -104,11 +105,20 @@ Explicit flags always win; inference only fills in what you omit.`,
 		buName, buRepo, buMount, buProjectDir        string
 		buWorktreeRoot, buBaseBranch, buBranchPrefix string
 		buJSON                                       bool
+		buMaxSessions                                int
+		buHarnessLimits                              []string
 	)
 	update := &cobra.Command{
 		Use:   "update <id>",
 		Short: "Update fields on a board",
-		Args:  cobra.ExactArgs(1),
+		Long: `Update fields on a board.
+
+Worker limits live in the board's .board/board.json: --max-sessions caps
+concurrent workers and --harness-limit caps one harness (repeatable, as
+HARNESS=N). Other keys in board.json are kept. Only the user may change
+worker limits; a worker session or the director asking to raise them is
+refused with the command for the user to run.`,
+		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			a := client.UpdateBoardArgs{}
 			if cmd.Flags().Changed("name") {
@@ -132,6 +142,17 @@ Explicit flags always win; inference only fills in what you omit.`,
 			if cmd.Flags().Changed("branch-prefix") {
 				a.BranchPrefix = &buBranchPrefix
 			}
+			if cmd.Flags().Changed("max-sessions") {
+				maxSessions := buMaxSessions
+				a.MaxSessions = &maxSessions
+			}
+			if len(buHarnessLimits) > 0 {
+				limits, err := parseHarnessLimits(buHarnessLimits)
+				if err != nil {
+					return err
+				}
+				a.HarnessLimits = &limits
+			}
 			return runBoardUpdate(cmd.Context(), resolveURL(cmd, serverURL), cmd.OutOrStdout(), args[0], a, buJSON)
 		},
 	}
@@ -142,6 +163,8 @@ Explicit flags always win; inference only fills in what you omit.`,
 	update.Flags().StringVar(&buWorktreeRoot, "worktree-root", "", "Update worktree root")
 	update.Flags().StringVar(&buBaseBranch, "base-branch", "", "Update base branch")
 	update.Flags().StringVar(&buBranchPrefix, "branch-prefix", "", "Update branch prefix")
+	update.Flags().IntVar(&buMaxSessions, "max-sessions", 0, "Cap how many worker agents run at once (director.max_sessions in board.json)")
+	update.Flags().StringArrayVar(&buHarnessLimits, "harness-limit", nil, "Cap workers of one harness at once, as HARNESS=N (repeatable; director.harness_limits in board.json)")
 	update.Flags().BoolVar(&buJSON, "json", false, "Print the full board JSON instead of a one-line summary")
 
 	del := &cobra.Command{
@@ -246,6 +269,26 @@ func runBoardGet(ctx context.Context, url string, out io.Writer, ident string, a
 		return err
 	}
 	return printBoardSummary(out, raw, asJSON)
+}
+
+// parseHarnessLimits parses repeated --harness-limit HARNESS=N flags into the
+// map PATCH /api/boards/{id} expects. The server validates the harness name
+// and the range so bad input gets its usual error there.
+func parseHarnessLimits(specs []string) (map[string]int, error) {
+	out := make(map[string]int, len(specs))
+	for _, spec := range specs {
+		name, count, ok := strings.Cut(spec, "=")
+		if !ok {
+			return nil, fmt.Errorf("invalid --harness-limit %q: want HARNESS=N", spec)
+		}
+		name = strings.TrimSpace(name)
+		n, err := strconv.Atoi(strings.TrimSpace(count))
+		if err != nil {
+			return nil, fmt.Errorf("invalid --harness-limit %q: %q is not an integer", spec, count)
+		}
+		out[name] = n
+	}
+	return out, nil
 }
 
 func runBoardUpdate(ctx context.Context, url string, out io.Writer, ident string, args client.UpdateBoardArgs, asJSON bool) error {

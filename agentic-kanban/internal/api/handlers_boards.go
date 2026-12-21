@@ -11,6 +11,7 @@ import (
 
 	"github.com/jmelahman/kanban/internal/board"
 	"github.com/jmelahman/kanban/internal/db"
+	"github.com/jmelahman/kanban/internal/director"
 	"github.com/jmelahman/kanban/internal/filesync"
 	"github.com/jmelahman/kanban/internal/git"
 	"github.com/jmelahman/kanban/internal/harness"
@@ -139,6 +140,10 @@ type updateBoardReq struct {
 	BranchPrefix   *string `json:"branch_prefix"`
 	GitAuthorName  *string `json:"git_author_name"`
 	GitAuthorEmail *string `json:"git_author_email"`
+	// MaxSessions and HarnessLimits change director.max_sessions and merge
+	// into director.harness_limits in .board/board.json.
+	MaxSessions   *int            `json:"max_sessions"`
+	HarnessLimits *map[string]int `json:"harness_limits"`
 }
 
 func (h *handlers) updateBoard(w http.ResponseWriter, r *http.Request) {
@@ -153,6 +158,13 @@ func (h *handlers) updateBoard(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		h.httpError(w, err, 400)
 		return
+	}
+	if req.MaxSessions != nil || req.HarnessLimits != nil {
+		limitReq := director.Settings{MaxSessions: req.MaxSessions, HarnessLimits: req.HarnessLimits}
+		if err := limitChangeUserOnly(r, id, limitReq); err != nil {
+			h.httpError(w, err, http.StatusForbidden)
+			return
+		}
 	}
 	if req.Name != nil {
 		name := strings.TrimSpace(*req.Name)
@@ -203,6 +215,17 @@ func (h *handlers) updateBoard(w http.ResponseWriter, r *http.Request) {
 	}
 	if req.GitAuthorEmail != nil {
 		board.GitAuthorEmail = strings.TrimSpace(*req.GitAuthorEmail)
+	}
+	if req.MaxSessions != nil || (req.HarnessLimits != nil && len(*req.HarnessLimits) > 0) {
+		if h.director == nil {
+			h.httpError(w, errors.New("director is not available"), http.StatusServiceUnavailable)
+			return
+		}
+		limits := director.Settings{MaxSessions: req.MaxSessions, HarnessLimitChanges: req.HarnessLimits}
+		if _, err := h.director.SetLimits(r.Context(), id, limits); err != nil {
+			h.httpError(w, err, 400)
+			return
+		}
 	}
 	if err := h.store.UpdateBoard(r.Context(), board); err != nil {
 		h.httpError(w, err, 500)

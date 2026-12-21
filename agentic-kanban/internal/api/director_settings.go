@@ -29,16 +29,25 @@ func (h *handlers) directorLimits(ctx context.Context, boardID int64) board.Dire
 // .board/board.json: PATCH /api/boards/{id}/director/limits. Fields left out
 // keep their values.
 func (h *handlers) directorSetLimits(w http.ResponseWriter, r *http.Request) {
-	if err := userOnly(r, "change the director's settings"); err != nil {
-		h.httpError(w, err, http.StatusForbidden)
-		return
-	}
 	req, err := decodeBody[director.Settings](r)
 	if err != nil {
 		h.httpError(w, err, 400)
 		return
 	}
-	st, err := h.director.SetLimits(r.Context(), pathID(r), req)
+	id := pathID(r)
+	onlyLimits := (req.MaxSessions != nil || req.HarnessLimits != nil) &&
+		req.MaxJobsPerHour == nil && req.AutocompactTokens == nil && req.Mode == nil &&
+		req.WorkerHarness == nil && req.Forbid == nil && req.MetaReview == nil
+	if onlyLimits {
+		if err := limitChangeUserOnly(r, id, req); err != nil {
+			h.httpError(w, err, http.StatusForbidden)
+			return
+		}
+	} else if err := userOnly(r, "change the director's settings"); err != nil {
+		h.httpError(w, err, http.StatusForbidden)
+		return
+	}
+	st, err := h.director.SetLimits(r.Context(), id, req)
 	if err != nil {
 		h.httpError(w, err, 400)
 		return

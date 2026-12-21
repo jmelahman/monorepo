@@ -53,6 +53,10 @@ type UpdateBoardArgs struct {
 	BranchPrefix   *string `json:"branch_prefix,omitempty"`
 	GitAuthorName  *string `json:"git_author_name,omitempty"`
 	GitAuthorEmail *string `json:"git_author_email,omitempty"`
+	// MaxSessions caps concurrent workers (director.max_sessions).
+	MaxSessions *int `json:"max_sessions,omitempty"`
+	// HarnessLimits merges per-harness caps (director.harness_limits).
+	HarnessLimits *map[string]int `json:"harness_limits,omitempty"`
 }
 
 // ListBoards calls GET /api/boards.

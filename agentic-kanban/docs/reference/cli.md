@@ -191,7 +191,14 @@ Prints a board.
 
 ### `board update <id> [flags]`
 
-Changes the board settings you pass. Takes the same flags as `board create`.
+Changes the board settings you pass. Takes the same flags as `board create`, plus the worker-limit flags:
+
+| Flag | Description |
+| ---- | ----------- |
+| `--max-sessions N` | Cap how many worker agents run at once (`director.max_sessions` in `.board/board.json`). |
+| `--harness-limit HARNESS=N` | Cap how many workers run one harness at once (`director.harness_limits` in `.board/board.json`). Repeatable; other harness caps are kept. |
+
+The limits go through the server, are validated (known harness names, `max_sessions >= 1`, harness caps `>= 0`), and write `.board/board.json` without disturbing its other keys. Only the user may change worker limits; a worker session or the director is refused with the command for the user to run.
 
 ### `board delete <id>`
 

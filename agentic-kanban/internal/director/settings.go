@@ -20,9 +20,13 @@ type Settings struct {
 	MaxSessions *int `json:"max_sessions,omitempty"`
 	// HarnessLimits replaces the per-harness worker session caps. An empty map
 	// clears all per-harness caps; nil leaves them unchanged.
-	HarnessLimits     *map[string]int `json:"harness_limits,omitempty"`
-	MaxJobsPerHour    *int            `json:"max_jobs_per_hour,omitempty"`
-	AutocompactTokens *int            `json:"autocompact_tokens,omitempty"`
+	HarnessLimits *map[string]int `json:"harness_limits,omitempty"`
+	// HarnessLimitChanges merges the listed per-harness caps into the board's
+	// existing harness_limits instead of replacing the map. Nil leaves them
+	// unchanged. It is not decoded from the API's PATCH /director/limits body.
+	HarnessLimitChanges *map[string]int `json:"-"`
+	MaxJobsPerHour      *int            `json:"max_jobs_per_hour,omitempty"`
+	AutocompactTokens   *int            `json:"autocompact_tokens,omitempty"`
 	// Mode is board.ModeInteractive or board.ModeOperator.
 	Mode *string `json:"mode,omitempty"`
 	// WorkerHarness is a harness id, or "" to let the director pick.
@@ -37,8 +41,11 @@ func (c Settings) validate() error {
 	if c.MaxSessions != nil && *c.MaxSessions < 1 {
 		return errors.New("max_sessions must be at least 1")
 	}
-	if c.HarnessLimits != nil {
-		for id, limit := range *c.HarnessLimits {
+	for _, limits := range []*map[string]int{c.HarnessLimits, c.HarnessLimitChanges} {
+		if limits == nil {
+			continue
+		}
+		for id, limit := range *limits {
 			if !harness.IsKnown(id) {
 				return fmt.Errorf("unknown harness %q in harness_limits", id)
 			}
@@ -101,6 +108,12 @@ func (d *Director) SetLimits(ctx context.Context, boardID int64, c Settings) (*S
 			} else {
 				dir.HarnessLimits = maps.Clone(*c.HarnessLimits)
 			}
+		}
+		if c.HarnessLimitChanges != nil {
+			if dir.HarnessLimits == nil {
+				dir.HarnessLimits = map[string]int{}
+			}
+			maps.Copy(dir.HarnessLimits, *c.HarnessLimitChanges)
 		}
 		if c.MaxJobsPerHour != nil {
 			dir.MaxJobsPerHour = *c.MaxJobsPerHour

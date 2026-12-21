@@ -3,7 +3,10 @@ package api
 import (
 	"context"
 	"fmt"
+	"maps"
 	"net/http"
+	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/jmelahman/kanban/internal/board"
@@ -20,6 +23,32 @@ func userOnly(r *http.Request, what string) error {
 		return fmt.Errorf("%s may not %s; only the user may", actor, what)
 	}
 	return nil
+}
+
+// limitChangeUserOnly refuses a request from a worker session or the director
+// that changes worker limits. Changing them is the user's decision; the error
+// names the CLI command for the user to run.
+func limitChangeUserOnly(r *http.Request, boardID int64, s director.Settings) error {
+	if err := userOnly(r, "change worker limits"); err == nil {
+		return nil
+	}
+	parts := make([]string, 0, 3)
+	if s.MaxSessions != nil {
+		parts = append(parts, "--max-sessions "+strconv.Itoa(*s.MaxSessions))
+	}
+	for _, limits := range []*map[string]int{s.HarnessLimits, s.HarnessLimitChanges} {
+		if limits == nil {
+			continue
+		}
+		for _, id := range slices.Sorted(maps.Keys(*limits)) {
+			parts = append(parts, "--harness-limit "+id+"="+strconv.Itoa((*limits)[id]))
+		}
+	}
+	if len(parts) == 0 {
+		parts = append(parts, "--max-sessions N")
+	}
+	cmd := "kanban board update " + strconv.FormatInt(boardID, 10) + " " + strings.Join(parts, " ")
+	return fmt.Errorf("changing worker limits is the user's decision: ask the user to run `%s`", cmd)
 }
 
 // actWords says in words what each board.Act is, for refusals.

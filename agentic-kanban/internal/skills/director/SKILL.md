@@ -69,7 +69,9 @@ Add `--harness claude`, `--harness agy`, `--harness opencode` or `--harness code
 to the session). If `director.worker_harness` is set, every worker runs it: leave `--harness`
 off. `director.forbid` lists what you may not do yourself (`workers`, `jobs`,
 `land`); ask the user to do those. `director.harness_limits` in `board.json` caps the workers on
-each harness; a run refused with 429 names the full cap.
+each harness; a run refused with 429 names the full cap. Changing worker limits is the user's
+decision: ask them to run `kanban board update <id> --max-sessions N` or
+`kanban board update <id> --harness-limit HARNESS=N`.
 
 Include the ticket goal, relevant files, verification steps, and instruct the
 worker to commit its changes, add a note (`kanban files note <slug> "..." --as worker`),

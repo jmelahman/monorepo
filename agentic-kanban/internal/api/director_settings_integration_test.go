@@ -139,6 +139,101 @@ func TestDirectorSettingsPatch(t *testing.T) {
 	assertStatus(t, e.sendAs("PATCH", limits, map[string]any{"max_sessions": 1}, map[string]string{api.SessionIDHeader: "7"}), http.StatusForbidden)
 }
 
+// Worker limits can be set through PATCH /api/boards/{id}: the board file
+// keeps everything else, the server validates them, and only the user may
+// change them.
+func TestBoardUpdateWorkerLimits(t *testing.T) {
+	e := newEnv(t)
+	b := e.seedBoard("Worker Limits")
+	if _, err := board.Init(e.repoPath, board.Board{
+		Name:       "Worker Limits",
+		Columns:    []string{"Backlog", "Doing"},
+		Lanes:      []string{"Core"},
+		ColumnSort: map[string]string{"Doing": board.ColumnSortNewestFirst},
+		Director: &board.Director{
+			Mode:           board.ModeOperator,
+			MaxSessions:    2,
+			HarnessLimits:  map[string]int{"agy": 2},
+			MaxJobsPerHour: 9,
+			AllowedTools:   []string{"Bash(make:*)"},
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	path := fmt.Sprintf("/api/boards/%d", b.ID)
+
+	// Set max_sessions and add a harness cap without dropping the existing one.
+	resp := e.patch(path, map[string]any{
+		"max_sessions":   6,
+		"harness_limits": map[string]int{"claude": 2},
+	})
+	assertStatus(t, resp, http.StatusOK)
+	wantCaps := map[string]int{"agy": 2, "claude": 2}
+	fb := e.boardFile()
+	if fb.Director.MaxSessions != 6 || !maps.Equal(fb.Director.HarnessLimits, wantCaps) ||
+		fb.Director.Mode != board.ModeOperator || fb.Director.MaxJobsPerHour != 9 ||
+		!slices.Equal(fb.Director.AllowedTools, []string{"Bash(make:*)"}) {
+		t.Fatalf("board.json director after set = %+v", fb.Director)
+	}
+	if fb.Name != "Worker Limits" || !slices.Equal(fb.Columns, []string{"Backlog", "Doing"}) ||
+		!slices.Equal(fb.Lanes, []string{"Core"}) ||
+		fb.ColumnSort["Doing"] != board.ColumnSortNewestFirst {
+		t.Fatalf("board.json keys not preserved: %+v", fb)
+	}
+
+	// Change both values.
+	resp = e.patch(path, map[string]any{
+		"max_sessions":   4,
+		"harness_limits": map[string]int{"claude": 1},
+	})
+	assertStatus(t, resp, http.StatusOK)
+	if got := e.boardFile().Director; got.MaxSessions != 4 || !maps.Equal(got.HarnessLimits, map[string]int{"agy": 2, "claude": 1}) {
+		t.Fatalf("board.json director after change = %+v", got)
+	}
+	// The change is visible at once through the director status.
+	st := decodeJSON[statusView](t, e.get(fmt.Sprintf("/api/boards/%d/director", b.ID)))
+	if st.Limits.MaxSessions != 4 || !maps.Equal(st.Limits.HarnessLimits, map[string]int{"agy": 2, "claude": 1}) {
+		t.Fatalf("director status limits after change = %+v", st.Limits)
+	}
+
+	// Bad harness names and out-of-range limits are rejected without writing.
+	for _, bad := range []map[string]any{
+		{"harness_limits": map[string]int{"nope": 2}},
+		{"harness_limits": map[string]int{"claude": -1}},
+		{"max_sessions": 0},
+		{"max_sessions": -1},
+	} {
+		assertStatus(t, e.patch(path, bad), http.StatusBadRequest)
+	}
+	if got := e.boardFile().Director; got.MaxSessions != 4 || !maps.Equal(got.HarnessLimits, map[string]int{"agy": 2, "claude": 1}) {
+		t.Fatalf("a refused patch changed board.json: %+v", got)
+	}
+
+	// Worker sessions and the director may not change limits; the refusal
+	// names the command for the user.
+	for _, headers := range []map[string]string{
+		{api.SessionIDHeader: "7"},
+		{api.ActorHeader: director.Actor},
+	} {
+		resp = e.sendAs("PATCH", path, map[string]any{"max_sessions": 9, "harness_limits": map[string]int{"claude": 9}}, headers)
+		assertStatus(t, resp, http.StatusForbidden)
+		if body := string(readBody(t, resp)); !strings.Contains(body, "kanban board update") ||
+			!strings.Contains(body, "--max-sessions 9") || !strings.Contains(body, "--harness-limit claude=9") {
+			t.Errorf("403 body = %q, want the command for the user to run", body)
+		}
+	}
+	if got := e.boardFile().Director; got.MaxSessions != 4 || !maps.Equal(got.HarnessLimits, map[string]int{"agy": 2, "claude": 1}) {
+		t.Fatalf("a refused patch changed board.json: %+v", got)
+	}
+
+	// PATCH /director/limits names the same command when refusing a worker.
+	resp = e.sendAs("PATCH", fmt.Sprintf("/api/boards/%d/director/limits", b.ID), map[string]any{"max_sessions": 9}, map[string]string{api.SessionIDHeader: "7"})
+	assertStatus(t, resp, http.StatusForbidden)
+	if body := string(readBody(t, resp)); !strings.Contains(body, "kanban board update") || !strings.Contains(body, "--max-sessions 9") {
+		t.Errorf("403 body = %q, want the command for the user to run", body)
+	}
+}
+
 // The brief reads and writes .board/director.md.
 func TestDirectorBrief(t *testing.T) {
 	e := newEnv(t)
