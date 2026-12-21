@@ -3,6 +3,7 @@
 import importlib.util
 import os
 import pathlib
+import signal
 import subprocess
 import tempfile
 from types import SimpleNamespace
@@ -474,6 +475,188 @@ def test_start_supervisor_records_owner_and_clears_stale_jobs():
             popen.assert_called_once()
             assert (oc_dir / "supervisor.owner").read_text().strip() == "/worktrees/mine"
             assert not (jobs / "stale.json").exists()
+        finally:
+            _restore_oc_paths(saved)
+
+
+def test_stop_kills_a_frozen_editor_that_never_reads_the_stop_job():
+    with tempfile.TemporaryDirectory() as tmp:
+        oc_dir, jobs, saved = _patch_oc_paths(tmp)
+        try:
+            (jobs / "stop_job.json").write_text("{}")
+            (jobs / "old.running").write_text("{}")
+            (oc_dir / "editor.log").write_text("Fatal error: frozen\n")
+            frozen = {
+                "pid": 400,
+                "boot": "b1",
+                "map": "",
+                "time": oc.time.time() - 300,
+                "job": "old",
+            }
+            world = {"pids": [400], "up": True}
+            kills = []
+
+            def editor_pids():
+                return list(world["pids"])
+
+            def our_server(pids):
+                return frozen if 400 in pids else None
+
+            def supervisor_running():
+                if (oc_dir / "stop").exists():
+                    world["up"] = False
+                return world["up"]
+
+            def kill(pid, sig):
+                kills.append((pid, sig))
+                if sig == signal.SIGKILL:
+                    world["pids"] = []
+                    world["up"] = False
+
+            with (
+                patch.object(oc, "editor_pids", side_effect=editor_pids),
+                patch.object(oc, "our_server", side_effect=our_server),
+                patch.object(oc, "supervisor_running", side_effect=supervisor_running),
+                patch.object(oc, "wait", return_value=oc.TIMEOUT),
+                patch.object(oc, "submit", return_value="stop_job"),
+                patch.object(oc.os, "kill", side_effect=kill),
+                patch.object(oc.time, "sleep"),
+            ):
+                code = oc.stop_pipeline(5)
+            assert code == oc.OK
+            assert kills == [(400, signal.SIGTERM), (400, signal.SIGKILL)]
+            assert (oc_dir / "stop").exists()
+            assert not (jobs / "old.running").exists()
+            assert (jobs / "old.crashed").exists()
+            assert "Fatal error" in (jobs / "old.crashed").read_text()
+        finally:
+            _restore_oc_paths(saved)
+
+
+def test_stop_does_not_kill_a_healthy_editor():
+    with tempfile.TemporaryDirectory() as tmp:
+        _oc_dir, jobs, saved = _patch_oc_paths(tmp)
+        try:
+            (jobs / "stop_job.json").write_text("{}")
+            fresh = {"pid": 500, "boot": "b2", "map": "", "time": oc.time.time(), "job": None}
+            with (
+                patch.object(oc, "editor_pids", return_value=[500]),
+                patch.object(oc, "our_server", return_value=fresh),
+                patch.object(oc, "supervisor_running", return_value=True),
+                patch.object(oc, "wait", return_value=oc.TIMEOUT),
+                patch.object(oc, "submit", return_value="stop_job"),
+                patch.object(oc.os, "kill") as kill,
+                patch.object(oc.time, "sleep"),
+            ):
+                code = oc.stop_pipeline(5)
+            assert code == oc.TIMEOUT
+            kill.assert_not_called()
+        finally:
+            _restore_oc_paths(saved)
+
+
+def test_fresh_boot_within_shader_compile_grace_is_not_killed():
+    with tempfile.TemporaryDirectory() as tmp:
+        oc_dir, _jobs, saved = _patch_oc_paths(tmp)
+        try:
+            (oc_dir / "supervisor.owner").write_text("/worktrees/mine\n")
+            world = {"pids": [], "up": False, "state": None, "polls": 0}
+
+            def editor_pids():
+                return list(world["pids"])
+
+            def our_server(pids):
+                state = world["state"]
+                if state and state["pid"] in pids:
+                    world["polls"] += 1
+                    if world["polls"] == 1:  # compiling shaders: heartbeat stalled
+                        return dict(state, time=oc.time.time() - 300)
+                    return dict(state, time=oc.time.time())
+                return None
+
+            def supervisor_running():
+                return world["up"]
+
+            def fake_start():
+                world["pids"] = [600]
+                world["up"] = True
+                world["state"] = {
+                    "pid": 600,
+                    "boot": "fresh",
+                    "map": "",
+                    "time": oc.time.time(),
+                    "job": None,
+                }
+
+            with (
+                patch.object(oc, "editor_pids", side_effect=editor_pids),
+                patch.object(oc, "our_server", side_effect=our_server),
+                patch.object(oc, "supervisor_running", side_effect=supervisor_running),
+                patch.object(oc, "start_supervisor", side_effect=fake_start),
+                patch.object(oc.os, "kill") as kill,
+                patch.object(oc.time, "sleep"),
+                patch.dict(os.environ, {"VV_WORKSPACE": "/worktrees/mine"}),
+            ):
+                got = oc.ensure_editor(5)
+            assert got["pid"] == 600
+            kill.assert_not_called()
+        finally:
+            _restore_oc_paths(saved)
+
+
+def test_ensure_editor_recovers_frozen_editor_and_starts_fresh():
+    with tempfile.TemporaryDirectory() as tmp:
+        oc_dir, _jobs, saved = _patch_oc_paths(tmp)
+        try:
+            (oc_dir / "supervisor.owner").write_text("/worktrees/mine\n")
+            stale = {
+                "pid": 700,
+                "boot": "old",
+                "map": "",
+                "time": oc.time.time() - 300,
+                "job": None,
+            }
+            fresh = {"pid": 701, "boot": "new", "map": "", "time": oc.time.time(), "job": None}
+            world = {"pids": [700], "up": True, "started": 0}
+
+            def editor_pids():
+                return list(world["pids"])
+
+            def our_server(pids):
+                for state in (stale, fresh):
+                    if state["pid"] in pids:
+                        return state
+                return None
+
+            def supervisor_running():
+                if (oc_dir / "stop").exists():
+                    world["up"] = False
+                return world["up"]
+
+            def kill(pid, sig):
+                if sig == signal.SIGTERM:
+                    world["pids"] = []
+                    world["up"] = False
+
+            def fake_start():
+                world["started"] += 1
+                world["pids"] = [701]
+                world["up"] = True
+
+            with (
+                patch.object(oc, "editor_pids", side_effect=editor_pids),
+                patch.object(oc, "our_server", side_effect=our_server),
+                patch.object(oc, "supervisor_running", side_effect=supervisor_running),
+                patch.object(oc, "start_supervisor", side_effect=fake_start),
+                patch.object(oc.os, "kill", side_effect=kill) as kill_mock,
+                patch.object(oc.time, "sleep"),
+                patch.object(oc, "BOOT_GRACE", 0),
+                patch.dict(os.environ, {"VV_WORKSPACE": "/worktrees/mine"}),
+            ):
+                got = oc.ensure_editor(5)
+            assert got == fresh
+            assert world["started"] == 1
+            assert [c.args for c in kill_mock.call_args_list] == [(700, signal.SIGTERM)]
         finally:
             _restore_oc_paths(saved)
 

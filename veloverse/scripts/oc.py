@@ -22,12 +22,14 @@ rebuild compiles the landscape's shaders, which can take minutes).
 """
 
 import argparse
+import contextlib
 import fcntl
 import json
 import os
 import re
 import shlex
 import shutil
+import signal
 import subprocess
 import sys
 import time
@@ -49,6 +51,11 @@ OWNER = f"{DIR}/supervisor.owner"
 LOG = f"{DIR}/editor.log"
 SUPERVISOR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "oc_supervisor.sh")
 OK, FAILED, CRASHED, TIMEOUT, NO_EDITOR = 0, 1, 2, 3, 4
+# An editor whose heartbeat is older than this is frozen, unless it is still in its boot grace.
+HEARTBEAT_STALE = 120.0
+BOOT_GRACE = 180.0
+# How long a frozen editor gets to exit after SIGTERM before SIGKILL.
+KILL_WAIT = 20.0
 # What in a log tail says why an editor died. (r.GPUCrashDebugging is a config line, not a crash.)
 CRASH_WORDS = re.compile(
     r"Fatal error|DEVICE_LOST|SIGSEGV|signal 11|Assertion failed|Ensure condition|out of memory"
@@ -270,10 +277,24 @@ def start_supervisor():
         )
 
 
+def heartbeat_age(state):
+    """Seconds since our server last wrote its heartbeat."""
+    return time.time() - state.get("time", 0)
+
+
+def heartbeat_stale(state, limit=HEARTBEAT_STALE):
+    beat = state.get("time", 0)
+    return beat > 0 and time.time() - beat > limit
+
+
 def mark_crashed():
     """A .running job whose editor is gone is .crashed, with the log tail (the supervisor does
     this too; whichever is first)."""
-    for name in os.listdir(JOBS):
+    try:
+        names = os.listdir(JOBS)
+    except OSError:
+        return
+    for name in names:
         if name.endswith(".running"):
             base = f"{JOBS}/{name[:-8]}"
             with open(f"{base}.crashed", "w") as f:
@@ -282,34 +303,98 @@ def mark_crashed():
             os.remove(f"{base}.running")
 
 
+def write_stop_file():
+    """Ask the supervisor not to restart the editor (it removes the file when it exits)."""
+    os.makedirs(DIR, exist_ok=True)
+    open(f"{DIR}/stop", "w").close()
+    os.chmod(f"{DIR}/stop", 0o666)
+
+
+def live_editor_pids(pids):
+    """Only pids that editor_pids() still identifies as an Unreal editor, never anything else."""
+    current = set(editor_pids())
+    return [p for p in pids if p in current and p > 1]
+
+
+def signal_editor_pids(pids, sig):
+    """Send sig to the subset of pids that are still Unreal editors; returns those signalled."""
+    targets = live_editor_pids(pids)
+    for pid in targets:
+        with contextlib.suppress(ProcessLookupError):
+            os.kill(pid, sig)
+    return targets
+
+
+def kill_frozen_editor(pids, age):
+    """Force-stop a frozen editor owned by this pipeline's supervisor: stop file, SIGTERM, wait
+    KILL_WAIT seconds, SIGKILL survivors, mark running jobs crashed, and confirm the supervisor
+    exits. Returns True when the supervisor is gone."""
+    pids = [p for p in pids if p > 1]
+    write_stop_file()
+    say(
+        f"editor frozen (heartbeat {age:.0f} s old): stopping Unreal pid(s) "
+        f"{', '.join(map(str, pids)) or 'none'}"
+    )
+    sent = signal_editor_pids(pids, signal.SIGTERM)
+    say(f"SIGTERM sent to Unreal pid(s) {', '.join(map(str, sent)) or 'none'}")
+    for _ in range(int(KILL_WAIT)):
+        if not live_editor_pids(pids):
+            break
+        time.sleep(1)
+    survivors = live_editor_pids(pids)
+    if survivors:
+        killed = signal_editor_pids(survivors, signal.SIGKILL)
+        say(f"SIGKILL sent to Unreal pid(s) {', '.join(map(str, killed)) or 'none'}")
+        for _ in range(5):
+            if not live_editor_pids(survivors):
+                break
+            time.sleep(1)
+    mark_crashed()
+    for _ in range(30):
+        if not supervisor_running():
+            say(f"killed frozen Unreal pid(s) {', '.join(map(str, pids)) or 'none'}")
+            return True
+        time.sleep(1)
+    say("the supervisor is still running after the frozen editor was killed")
+    return False
+
+
 def stop_pipeline(boot_timeout):
     """Stop our editor (gracefully, via a stop job) and its supervisor, including a supervisor
-    that has no editor of ours running."""
+    that has no editor of ours running. A frozen editor that never reads the stop job is killed."""
     pids = editor_pids()
     ours = our_server(pids)
     up = supervisor_running()
     if not ours and not up:
         say("no editor of ours is running")
         return OK
-    open(f"{DIR}/stop", "w").close()
-    os.chmod(f"{DIR}/stop", 0o666)
+    write_stop_file()
     if ours:
         # A booting editor (the supervisor restarting one that died on its way out, as at 18:04 on
         # 27 Nov) takes the stop only once it's up: a fixed 60 s failed h3c_v166_retry.
-        code = wait(submit("stop", {}), max(60.0, boot_timeout))
+        jid = submit("stop", {})
+        code = wait(jid, max(60.0, boot_timeout))
         if code != OK:
-            say("stop failed")
-            return code
+            names = set(os.listdir(JOBS)) if os.path.isdir(JOBS) else set()
+            pids = editor_pids()
+            state = our_server(pids)
+            if job_status(names, jid) == "queued" and state and heartbeat_stale(state):
+                if not kill_frozen_editor(pids, heartbeat_age(state)):
+                    return TIMEOUT
+            else:
+                say("stop failed")
+                return code
     else:
         say("stopping the supervisor (no editor of ours is running)")
     # Wait for them to be gone: a ride or restart started while the editor is still quitting
     # shares the GPU with it (7 fps rides) or finds a dead server (the 11 Nov bisect timed out).
-    deadline = time.time() + 180
-    while supervisor_running() or (ours and editor_pids()):
-        if time.time() > deadline:
-            say("stop: the editor is still quitting after 180 s")
-            return TIMEOUT
+    for _ in range(90):  # 180 s
+        if not supervisor_running() and not (ours and editor_pids()):
+            break
         time.sleep(2)
+    else:
+        say("stop: the editor is still quitting after 180 s")
+        return TIMEOUT
     say("DONE: the editor and supervisor have stopped")
     return OK
 
@@ -321,6 +406,7 @@ def ensure_editor(boot_timeout):
     deadline = time.time() + boot_timeout
     started = 0.0  # when we started the supervisor
     last = 0.0
+    boot_seen = {}  # boot id -> when we first saw its heartbeat healthy (or started it)
     while True:
         pids = editor_pids()
         state = our_server(pids)
@@ -340,7 +426,26 @@ def ensure_editor(boot_timeout):
             state = our_server(pids)
             up = supervisor_running()
         if state:
-            return state
+            age = heartbeat_age(state)
+            if not heartbeat_stale(state):
+                return state
+            boot = state.get("boot")
+            seen = boot_seen.setdefault(boot, time.time())
+            if time.time() - seen < BOOT_GRACE:
+                pass  # a fresh boot compiling shaders: give it its grace before calling it frozen
+            else:
+                say(f"editor heartbeat is {age:.0f} s old: recovering the frozen editor")
+                if not kill_frozen_editor(pids, age):
+                    say("NO EDITOR: could not stop the frozen editor and its supervisor")
+                    sys.exit(NO_EDITOR)
+                clear_stale_jobs()
+                started = 0.0
+                boot_seen.clear()
+                pids = editor_pids()
+                state = our_server(pids)
+                up = supervisor_running()
+                if state:
+                    return state
         if pids and not up:
             say(
                 f"NO EDITOR: an Unreal (pid {', '.join(map(str, pids))}) is running that this "
@@ -442,14 +547,14 @@ def wait(jid, timeout):
             continue
         if time.time() - start > timeout:
             state = our_server(pids) or {}
-            age = time.time() - state.get("time", 0)
+            age = heartbeat_age(state)
             say(
                 f"TIMEOUT: {jid} is still {status} after {timeout:.0f} s (editor "
                 f"{'up' if pids else 'DOWN'}, heartbeat {age:.0f} s old"
-                f"{', frozen?' if pids and age > 120 else ''}). Not cancelled. Resume with "
-                f"`oc.py wait {jid}`; `oc.py log` shows the editor; `oc.py restart` abandons it. "
-                "A first open of the level after a ground rebuild compiles the landscape's "
-                "shaders for minutes."
+                f"{', frozen?' if pids and heartbeat_stale(state) else ''}). Not cancelled. "
+                f"Resume with `oc.py wait {jid}`; `oc.py log` shows the editor; `oc.py restart` "
+                "abandons it. A first open of the level after a ground rebuild compiles the "
+                "landscape's shaders for minutes."
             )
             return TIMEOUT
         if time.time() - beat > 30:
