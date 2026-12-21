@@ -65,6 +65,10 @@ test("layouts match the shared fixture at both widths", () => {
 test("an empty report shows dashes and neutral tones", () => {
   const empty = normalizeInsights({});
   expect(reportIsEmpty(empty)).toBe(true);
+  const qualityOnly = normalizeInsights({
+    harness_quality: { harnesses: [{ harness: "opencode", landed_tickets: 0 }] },
+  });
+  expect(reportIsEmpty(qualityOnly)).toBe(false);
   const k = kpis(empty);
   expect(k.slice(1).map((x) => x.value)).toEqual(["—", "—", "—"]);
   expect(k.every((x) => x.tone === "neutral")).toBe(true);
@@ -174,4 +178,23 @@ test("churn-by-size sorting follows the bucket totals shown in the column", () =
   const rows = [row("overall-only", 100, 1, 1), row("bucket-heavy", 0, 4, 3)];
   const sorted = sortHarnessQualityRows(rows, "size_churn", "desc");
   expect(sorted.map((r) => r.id)).toEqual(["bucket-heavy", "overall-only"]);
+});
+
+test("harness quality sorting keeps each harness's model rows adjacent", () => {
+  const rows = harnessQualityRows(report);
+  const sorted = sortHarnessQualityRows(rows, "label", "desc");
+  expect(sorted.map((r) => `${r.depth}:${r.harness}`)).toEqual([
+    "0:opencode",
+    "1:opencode",
+    "0:codex",
+    "1:codex",
+    "0:claude",
+  ]);
+  for (let i = 0; i < sorted.length; i++) {
+    if (sorted[i]?.depth === 1) {
+      const parent = sorted[i - 1];
+      expect(parent?.depth).toBe(0);
+      expect(parent?.harness).toBe(sorted[i]?.harness);
+    }
+  }
 });

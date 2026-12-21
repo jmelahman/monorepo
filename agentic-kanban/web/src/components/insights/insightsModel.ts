@@ -399,7 +399,8 @@ export function reportIsEmpty(r: InsightsReport): boolean {
     r.throughput.done_tickets === 0 &&
     r.efficiency.landed_tickets === 0 &&
     r.quality_loop.auto_review_rounds === 0 &&
-    quota(r).length === 0
+    quota(r).length === 0 &&
+    r.harness_quality.harnesses.length === 0
   );
 }
 
@@ -625,19 +626,45 @@ function qualitySortValue(row: HarnessQualityRow, key: HarnessQualitySortKey): Q
  * Sorts comparison rows by one metric. Unknown values (dash) always sink to
  * the end in both directions, so a missing sample never tops a "worst" sort.
  */
+function compareQualityRows(
+  a: HarnessQualityRow,
+  b: HarnessQualityRow,
+  key: HarnessQualitySortKey,
+  dir: SortDir,
+): number {
+  const av = qualitySortValue(a, key);
+  const bv = qualitySortValue(b, key);
+  if (av == null || bv == null) {
+    if (av == null && bv == null) return 0;
+    return av == null ? 1 : -1;
+  }
+  const order = compareQualitySortValues(av, bv);
+  return dir === "asc" ? order : -order;
+}
+
+/**
+ * Sorts parent harness rows by one metric while keeping each harness's
+ * nested model rows adjacent; models sort among themselves by the same
+ * metric. Unknown values (dash) always sink to the end in both directions.
+ */
 export function sortHarnessQualityRows(
   rows: HarnessQualityRow[],
   key: HarnessQualitySortKey,
   dir: SortDir,
 ): HarnessQualityRow[] {
-  return [...rows].sort((a, b) => {
-    const av = qualitySortValue(a, key);
-    const bv = qualitySortValue(b, key);
-    if (av == null || bv == null) {
-      if (av == null && bv == null) return 0;
-      return av == null ? 1 : -1;
+  const groups: HarnessQualityRow[][] = [];
+  for (const row of rows) {
+    if (row.depth === 0 || groups.length === 0) {
+      groups.push([row]);
+    } else {
+      groups[groups.length - 1]!.push(row);
     }
-    const order = compareQualitySortValues(av, bv);
-    return dir === "asc" ? order : -order;
-  });
+  }
+  for (const group of groups) {
+    const [parent, ...models] = group;
+    models.sort((a, b) => compareQualityRows(a, b, key, dir));
+    group.splice(0, group.length, parent!, ...models);
+  }
+  groups.sort((a, b) => compareQualityRows(a[0]!, b[0]!, key, dir));
+  return groups.flat();
 }

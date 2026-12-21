@@ -680,9 +680,14 @@ fn scalar_order<T: Ord>(a: T, b: T, desc: bool) -> std::cmp::Ordering {
     }
 }
 
-pub fn sort_harness_quality_rows(rows: &mut [HarnessQualityRow], key: QualitySortKey, desc: bool) {
+fn compare_quality_rows(
+    a: &HarnessQualityRow,
+    b: &HarnessQualityRow,
+    key: QualitySortKey,
+    desc: bool,
+) -> std::cmp::Ordering {
     use std::cmp::Ordering;
-    rows.sort_by(|a, b| match key {
+    match key {
         QualitySortKey::Label => scalar_order(a.label.to_lowercase(), b.label.to_lowercase(), desc),
         QualitySortKey::Landed => scalar_order(a.landed, b.landed, desc),
         QualitySortKey::Abandoned => {
@@ -729,7 +734,29 @@ pub fn sort_harness_quality_rows(rows: &mut [HarnessQualityRow], key: QualitySor
             opt_f64_order(a.tokens_per_landed_ticket, b.tokens_per_landed_ticket, desc)
         }
         QualitySortKey::Defects => opt_i64_order(a.post_land_defects, b.post_land_defects, desc),
-    });
+    }
+}
+
+/// Sorts parent harness rows by one metric, keeping each harness's nested
+/// model rows adjacent and sorted among themselves by the same metric.
+pub fn sort_harness_quality_rows(rows: &mut [HarnessQualityRow], key: QualitySortKey, desc: bool) {
+    let mut groups: Vec<Vec<HarnessQualityRow>> = Vec::new();
+    for row in rows.iter().cloned() {
+        if row.depth == 0 || groups.is_empty() {
+            groups.push(vec![row]);
+        } else if let Some(group) = groups.last_mut() {
+            group.push(row);
+        }
+    }
+    for group in &mut groups {
+        if group.len() > 1 {
+            group[1..].sort_by(|a, b| compare_quality_rows(a, b, key, desc));
+        }
+    }
+    groups.sort_by(|a, b| compare_quality_rows(&a[0], &b[0], key, desc));
+    for (slot, row) in rows.iter_mut().zip(groups.into_iter().flatten()) {
+        *slot = row;
+    }
 }
 
 pub fn format_token_count(n: f64) -> String {
@@ -894,6 +921,7 @@ pub fn report_is_empty(resp: &InsightsResponse) -> bool {
         && resp.efficiency.landed_tickets == 0
         && resp.quality_loop.auto_review_rounds == 0
         && quota(resp).is_empty()
+        && resp.harness_quality.harnesses.is_empty()
 }
 
 #[cfg(test)]
@@ -1019,6 +1047,15 @@ mod tests {
     fn empty_and_zero_denominators_show_dashes() {
         let resp = InsightsResponse::default();
         assert!(report_is_empty(&resp));
+        let mut quality_only = InsightsResponse::default();
+        quality_only
+            .harness_quality
+            .harnesses
+            .push(InsightsHarnessQualityRow {
+                harness: "opencode".to_string(),
+                ..Default::default()
+            });
+        assert!(!report_is_empty(&quality_only));
         let k = kpis(&resp);
         assert_eq!(k[1].value, "—");
         assert_eq!(k[2].value, "—");
@@ -1096,6 +1133,30 @@ mod tests {
         let got = serde_json::to_value(harness_quality_rows(&resp)).unwrap_or_default();
         assert_eq!(got, ex["harness_quality"]);
         assert!(harness_quality_rows(&InsightsResponse::default()).is_empty());
+    }
+
+    #[test]
+    fn harness_quality_sort_keeps_model_rows_adjacent() {
+        let (resp, _) = fixture();
+        let mut rows = harness_quality_rows(&resp);
+        sort_harness_quality_rows(&mut rows, QualitySortKey::Label, true);
+        let shape: Vec<(i32, &str)> = rows.iter().map(|r| (r.depth, r.harness.as_str())).collect();
+        assert_eq!(
+            shape,
+            vec![
+                (0, "opencode"),
+                (1, "opencode"),
+                (0, "codex"),
+                (1, "codex"),
+                (0, "claude"),
+            ]
+        );
+        for pair in rows.windows(2) {
+            if pair[1].depth == 1 {
+                assert_eq!(pair[0].depth, 0);
+                assert_eq!(pair[0].harness, pair[1].harness);
+            }
+        }
     }
 
     #[test]

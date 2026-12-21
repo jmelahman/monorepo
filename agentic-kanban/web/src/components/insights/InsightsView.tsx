@@ -689,12 +689,15 @@ function qualityCell(row: HarnessQualityRow, key: HarnessQualitySortKey): string
 
 function HarnessQualityTable({ data }: { data: InsightsReport }) {
   const rows = harnessQualityRows(data);
-  const [sort, setSort] = useState<{ key: HarnessQualitySortKey; dir: SortDir } | null>(null);
+  const [sort, setSort] = useState<{ key: HarnessQualitySortKey; dir: SortDir }>({
+    key: "landed",
+    dir: "desc",
+  });
   if (rows.length === 0) return null;
-  const sorted = sort ? sortHarnessQualityRows(rows, sort.key, sort.dir) : rows;
+  const sorted = sortHarnessQualityRows(rows, sort.key, sort.dir);
   const toggle = (c: QualityColumn) =>
     setSort((cur) =>
-      cur?.key === c.key
+      cur.key === c.key
         ? { key: c.key, dir: cur.dir === "asc" ? "desc" : "asc" }
         : { key: c.key, dir: c.defaultDir },
     );
@@ -724,7 +727,7 @@ function HarnessQualityTable({ data }: { data: InsightsReport }) {
                     ) : (
                       c.label
                     )}
-                    {sort?.key === c.key && (
+                    {sort.key === c.key && (
                       <span aria-hidden>{sort.dir === "asc" ? "▲" : "▼"}</span>
                     )}
                   </button>
