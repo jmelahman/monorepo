@@ -31,6 +31,7 @@ func TestClassifyActivity(t *testing.T) {
 	settledScreen := agyTestScreen(t, "agy-settled.raw")
 	opencodeIdle := activityTestFixture(t, "../vtscreen/testdata/opencode-home.raw")
 	codexIdle := agyTestScreen(t, "codex-idle.raw")
+	codexInterruptHelpIdle := agyTestScreen(t, "codex-idle-interrupt-help.raw")
 
 	tests := []struct {
 		name      string
@@ -208,18 +209,28 @@ func TestClassifyActivity(t *testing.T) {
 			wantState: ActivityPromptBlocked,
 		},
 		{
-			name:      "permission dialog above real Codex Ask Codex prompt is prompt-blocked",
+			name:      "permission dialog above real Codex Ask Codex prompt is prompt-blocked before grace",
 			running:   true,
 			dbStatus:  "working",
 			harness:   "codex",
 			startedAt: now.Add(-2 * time.Minute),
-			lastOut:   now.Add(-10 * time.Second),
+			lastOut:   now.Add(-1 * time.Second),
 			screen: "Would you like to run the following command?\r\n$ rm -rf node_modules\r\n\r\n" +
 				"1. Yes, proceed (y)\r\n2. No, and tell Codex what to do differently (esc)\r\n\r\n" +
 				"Press enter to confirm or esc to cancel\r\n\r\n" +
 				"  \x1b[1m› Ask Codex to do anything\x1b[0m\r\n\r\n" +
 				"  \x1b[2m? for shortcuts\x1b[0m\r\n",
 			wantState: ActivityPromptBlocked,
+		},
+		{
+			name:      "idle Codex screen whose transcript says Press Ctrl+C to interrupt is waiting-for-input",
+			running:   true,
+			dbStatus:  "working",
+			harness:   "codex",
+			startedAt: now.Add(-2 * time.Hour),
+			lastOut:   now.Add(-1 * time.Second),
+			screen:    codexInterruptHelpIdle,
+			wantState: ActivityWaitingForInput,
 		},
 		{
 			name:      "idle Codex screen whose transcript says working (tests pass) is waiting-for-input",

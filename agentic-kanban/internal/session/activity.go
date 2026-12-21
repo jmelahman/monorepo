@@ -117,8 +117,10 @@ func ClassifyActivitySize(now time.Time, running bool, dbStatus, harnessID strin
 	// dialog and misreport the worker as waiting-for-input.
 	blockScan := min(len(rendered), promptTailLines)
 	blocked := looksPromptBlocked(rendered[:blockScan])
-	if (dbStatus == "awaiting_perm" && blocked) ||
-		(idle >= PromptBlockedGrace && blocked) {
+	// A visible ready prompt below the dialog is the normal layout for a
+	// Codex approval dialog; don't let it mask the dialog before the grace
+	// period or rely on the stored awaiting_perm status.
+	if blocked && (dbStatus == "awaiting_perm" || idleAt >= 0 || idle >= PromptBlockedGrace) {
 		info.State = ActivityPromptBlocked
 		return info
 	}
@@ -417,17 +419,24 @@ func renderedIdlePromptIndex(lines []string) int {
 // keep an idle screen classified as working.
 var codexWorkingStatusRe = regexp.MustCompile(`(?i)^(?:[•●◦○*]\s*)?working\s*\([^)]*(?:interrupt|\d+\s*[smh])[^)]*\)`)
 
+// codexBulletStatusRe matches other bulleted Codex live status lines such as
+// "• Thinking (3s • esc to interrupt)" or "• Running command (esc to
+// interrupt)", while an unbulleted transcript line like "Press Ctrl+C to
+// interrupt" is left to the transcript.
+var codexBulletStatusRe = regexp.MustCompile(`(?i)^[•●◦○*]\s*[^()]{1,40}\([^)]*\b(?:esc|ctrl\+c|twice)\s+to\s+interrupt\b[^)]*\)`)
+
+// codexInterruptFooterRe matches a standalone interrupt footer hint.
+var codexInterruptFooterRe = regexp.MustCompile(`(?i)^(?:esc|ctrl\+c|twice)\s+to\s+interrupt\b`)
+
 // codexBusy reports whether Codex's live status/footer still shows a turn in
-// progress, even if its input placeholder remains visible.
+// progress, even if its input placeholder remains visible. Matches are
+// anchored so ordinary transcript prose mentioning interrupt keys does not
+// keep an idle screen classified as working.
 func codexBusy(lines []string) bool {
 	limit := min(len(lines), renderedPromptLines)
 	for i, line := range lines[:limit] {
-		if codexWorkingStatusRe.MatchString(line) {
-			return true
-		}
-		lower := strings.ToLower(line)
-		if strings.Contains(lower, "esc to interrupt") || strings.Contains(lower, "ctrl+c to interrupt") ||
-			strings.Contains(lower, "twice to interrupt") {
+		if codexWorkingStatusRe.MatchString(line) || codexBulletStatusRe.MatchString(line) ||
+			codexInterruptFooterRe.MatchString(line) {
 			return true
 		}
 		// A spinner belongs to the live bottom status, not stale scrollback

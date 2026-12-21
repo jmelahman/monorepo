@@ -93,12 +93,17 @@ is internal and kept out of the published `docs/` site.
   escapes from the raw stream. Scan rendered permission-dialog patterns
   independently of a visible ready prompt: Codex keeps `› Ask Codex to do
   anything` below an active approval dialog, so truncating the scan at the
-  prompt hides the dialog and misreports the worker as waiting-for-input.
+  prompt hides the dialog and misreports the worker as waiting-for-input. A
+  rendered dialog above a visible prompt must classify as `prompt-blocked`
+  regardless of `dbStatus` or `PromptBlockedGrace`; otherwise a working
+  session falls through to the prompt and appears `waiting-for-input`.
   Persistent footer hints (`? for shortcuts`, `shift+tab to cycle`) are not
   ready-prompt anchors: they stay visible while busy and are not input
-  placeholders. Keep Codex busy detection anchored to its status line
-  (`• Working (12s • esc to interrupt)`); a substring match on `working (`
-  matches ordinary transcript prose and hides a missed finish notice.
+  placeholders. Keep Codex busy detection anchored to its status line or
+  standalone footer (`• Working (12s • esc to interrupt)`), not unanchored
+  interrupt-key substrings: ordinary transcript prose such as `Press Ctrl+C
+  to interrupt` would otherwise keep an idle screen classified as working
+  and hide a missed finish notice.
 
 ### `sessions` rows don't track sandbox liveness
 
