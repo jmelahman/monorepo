@@ -187,6 +187,32 @@ func TestCondenseBoundsAndRedacts(t *testing.T) {
 	}
 }
 
+func TestCondenseMarksOmittedEvents(t *testing.T) {
+	base := time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)
+	total := maxCondensedEvents + 25
+	events := make([]Event, 0, total)
+	for i := range total {
+		events = append(events, Event{
+			Kind: KindPrompt,
+			At:   base.Add(time.Duration(i) * time.Second),
+			Ref:  fmt.Sprintf("r:%d", i+1),
+		})
+	}
+	ct := Condense(Trace{Harness: "codex", Events: events}, Result{})
+	if len(ct.Events) != maxCondensedEvents {
+		t.Fatalf("condensed %d events; cap is %d", len(ct.Events), maxCondensedEvents)
+	}
+	if !ct.Truncated {
+		t.Fatal("Truncated is false although events were omitted")
+	}
+	if ct.OmittedEvents != total-len(ct.Events) {
+		t.Fatalf("OmittedEvents = %d; want %d", ct.OmittedEvents, total-len(ct.Events))
+	}
+	if small := Condense(Trace{Harness: "codex", Events: events[:10]}, Result{}); small.Truncated || small.OmittedEvents != 0 {
+		t.Fatalf("small trace = truncated:%v omitted:%d; want false, 0", small.Truncated, small.OmittedEvents)
+	}
+}
+
 func TestMetaRubric(t *testing.T) {
 	rubric := MetaRubric()
 	for _, want := range []string{

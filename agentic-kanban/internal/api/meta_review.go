@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/jmelahman/kanban/internal/db"
@@ -16,6 +17,25 @@ import (
 )
 
 const metaReviewModelTimeout = 5 * time.Minute
+
+var metaReviewSandboxSeq atomic.Uint64
+
+// nextMetaReviewSandboxID returns an ID unique to one review invocation. The
+// session ID alone collides when the same session is reviewed concurrently.
+func nextMetaReviewSandboxID(sessionID int64) string {
+	return fmt.Sprintf("meta-review-%d-%d-%d", sessionID, time.Now().UnixNano(), metaReviewSandboxSeq.Add(1))
+}
+
+// newMetaReviewSandbox builds one invocation's sandbox, passing the same unique
+// ID to the reviewer spec (its restricted state-home key) and the sandbox.
+func newMetaReviewSandbox(sessionID int64, specFor func(string) (sandbox.Spec, error)) (*sandbox.Sandbox, error) {
+	id := nextMetaReviewSandboxID(sessionID)
+	spec, err := specFor(id)
+	if err != nil {
+		return nil, err
+	}
+	return &sandbox.Sandbox{ID: id, Spec: spec}, nil
+}
 
 // metaReviewFriction runs (or dry-runs) the opt-in decision-model review of
 // one session's condensed trace.
@@ -76,16 +96,17 @@ func (h *handlers) runMetaReviewModel(ctx context.Context, req friction.ModelReq
 	}
 	runCtx, cancel := context.WithTimeout(ctx, metaReviewModelTimeout)
 	defer cancel()
-	spec, err := h.sessions.ReviewerSpec(b, workDir, fmt.Sprintf("meta-review-%d", req.SessionID))
+	sb, err := newMetaReviewSandbox(req.SessionID, func(key string) (sandbox.Spec, error) {
+		return h.sessions.ReviewerSpec(b, workDir, key)
+	})
 	if err != nil {
 		return "", err
 	}
-	if !spec.Direct {
+	if !sb.Spec.Direct {
 		if err := sandbox.Available(); err != nil {
 			return "", err
 		}
 	}
-	sb := &sandbox.Sandbox{ID: fmt.Sprintf("meta-review-%d", req.SessionID), Spec: spec}
 	out, err := runAutoReviewer(runCtx, req.Harness, req.Model, req.Prompt, sb, workDir)
 	if err != nil {
 		return "", err

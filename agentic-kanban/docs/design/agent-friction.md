@@ -51,8 +51,9 @@ same `Analyze` result and event stream: deterministic signals and score plus at
 most 80 selected events (signal-cited events first, then failures, errors,
 compactions, approvals and the trace boundaries) in original order. Commands,
 files and excerpts are bounded and redacted with the analyzer's secret/home
-patterns before anything leaves the server; the trace is labeled untrusted
-data in the prompt.
+patterns before anything leaves the server; if events are omitted to fit the
+cap, the condensed trace is marked `truncated` with an `omitted_events` count,
+and the trace is labeled untrusted data in the prompt.
 
 The prompt is a fixed checked-in rubric (`internal/friction/meta_rubric.md`).
 The reviewer runs headlessly in a read-only sandbox, reusing the auto-review

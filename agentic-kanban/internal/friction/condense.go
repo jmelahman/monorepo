@@ -37,16 +37,17 @@ type CondensedEvent struct {
 // meta-review model: deterministic signals and score plus bounded, redacted
 // excerpts of the events that explain them.
 type CondensedTrace struct {
-	SessionID    int64            `json:"session_id"`
-	Harness      string           `json:"harness,omitempty"`
-	Ticket       string           `json:"ticket,omitempty"`
-	TaskCategory string           `json:"task_category,omitempty"`
-	Score        int              `json:"score"`
-	Flagged      bool             `json:"flagged"`
-	Signal       Result           `json:"signals"`
-	Sources      []string         `json:"sources,omitempty"`
-	Truncated    bool             `json:"truncated,omitempty"`
-	Events       []CondensedEvent `json:"events"`
+	SessionID     int64            `json:"session_id"`
+	Harness       string           `json:"harness,omitempty"`
+	Ticket        string           `json:"ticket,omitempty"`
+	TaskCategory  string           `json:"task_category,omitempty"`
+	Score         int              `json:"score"`
+	Flagged       bool             `json:"flagged"`
+	Signal        Result           `json:"signals"`
+	Sources       []string         `json:"sources,omitempty"`
+	Truncated     bool             `json:"truncated,omitempty"`
+	OmittedEvents int              `json:"omitted_events,omitempty"`
+	Events        []CondensedEvent `json:"events"`
 }
 
 // Condense builds the bounded, redacted prompt input from a trace and its
@@ -61,14 +62,16 @@ func Condense(tr Trace, res Result) CondensedTrace {
 	for _, i := range selected {
 		events = append(events, condenseEvent(tr.Events[i]))
 	}
+	omitted := max(0, len(tr.Events)-len(selected))
 	return CondensedTrace{
-		Harness:   tr.Harness,
-		Score:     res.Score,
-		Flagged:   res.Flagged,
-		Signal:    result,
-		Sources:   redactAll(tr.Sources),
-		Truncated: tr.Truncated,
-		Events:    events,
+		Harness:       tr.Harness,
+		Score:         res.Score,
+		Flagged:       res.Flagged,
+		Signal:        result,
+		Sources:       redactAll(tr.Sources),
+		Truncated:     tr.Truncated || omitted > 0,
+		OmittedEvents: omitted,
+		Events:        events,
 	}
 }
 
