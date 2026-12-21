@@ -6968,6 +6968,39 @@ def log_floor(g, floors):
     print(f"log floor: {int((share > 0.5).sum())} samples under {len(floors)} logs")
 
 
+LOG_DIST_MAX = 16.0  # m, the grey level 255 of log_dist.png (oc_climb.LOG_DIST_MAX)
+
+
+def log_dist(items):
+    """SRC/log_dist.png: each texel's distance to the nearest fallen trunk among `items`
+    (features.json's), on road_fine's grid (texel j at (j - (size - 1)) * spacing / 2), which
+    M_MS_Plant reads to thin the ferns round each log. A log lies along its yaw, 0.7 * scale m
+    to either side of its middle."""
+    with open(f"{SRC}/info.json") as f:
+        info = json.load(f)
+    texels, sp, mid = 8192, info["spacing"] / 200, info["size"] - 1  # sp in m
+    out = np.full((texels, texels), 255, np.uint8)
+    logs = 0
+    for group, mesh, x, y, _z, yaw, scale, *_ in items:
+        if group != "Deadfall" or not ("fallen" in mesh or "log" in mesh):
+            continue
+        logs += 1
+        x, y, half = x / 100, y / 100, 0.7 * scale
+        ux, uy = math.cos(math.radians(yaw)), math.sin(math.radians(yaw))
+        c0, r0 = x / sp + mid, y / sp + mid
+        k = math.ceil((half + 10.0) / sp)
+        cs = np.arange(max(0, int(c0) - k), min(texels, int(c0) + k + 2))
+        rs = np.arange(max(0, int(r0) - k), min(texels, int(r0) + k + 2))
+        dx, dy = (cs[None, :] - c0) * sp, (rs[:, None] - r0) * sp
+        along = np.clip(dx * ux + dy * uy, -half, half)
+        d = np.hypot(dx - along * ux, dy - along * uy)
+        v = np.round(np.minimum(d / LOG_DIST_MAX, 1.0) * 255).astype(np.uint8)
+        sub = out[rs[0] : rs[-1] + 1, cs[0] : cs[-1] + 1]
+        np.minimum(sub, v, out=sub)
+    Image.fromarray(out, "L").save(f"{SRC}/log_dist.png")
+    print(f"log distance: {logs} logs", flush=True)
+
+
 def birch_view(out, g, road):
     """feat_birch: a still of the birch stand with the most birches 15-35 m from the road, so
     the leaves' tint is judged on a stand (the ride views hold one or two at most)."""
@@ -7352,6 +7385,7 @@ def main():
             },
             f,
         )
+    log_dist(out.items)
     preview(g, road, out)
     print(
         f"{SRC}/features.json: {len(out.items)} placed, {len(out.spin)} rotors,"
@@ -7376,4 +7410,8 @@ def _stretch_starts(key=None):
 
 
 if __name__ == "__main__":
-    main()
+    if sys.argv[1:] == ["--log-dist"]:  # only log_dist.png, from the features.json there is
+        with open(f"{SRC}/features.json") as f:
+            log_dist(json.load(f)["items"])
+    else:
+        main()

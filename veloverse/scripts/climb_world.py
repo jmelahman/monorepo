@@ -2712,13 +2712,13 @@ def undress():
 
 
 def production_light():
-    """Bake the accepted daylight (oc_climb's ACCEPTED_LIGHT and FOG_LOOK) into a fresh level,
-    test or hub, so its saved lighting survives fresh_level instead of reverting to the OpenWorld
-    template's sun and atmosphere and losing the frozen look before every build."""
+    """Bake the daylight (oc_climb's HUB_LIGHT and FOG_LOOK) into a fresh level, test or hub, so
+    its saved lighting is the game's without a look after every build, and the sun isn't left
+    where the OpenWorld template has it."""
     oc = sibling("oc_climb")
     oc._fog(oc.FOG_LOOK)
     yield 10
-    oc._post(oc.ACCEPTED_LIGHT)
+    oc._post(oc.HUB_LIGHT)
     yield 10
 
 

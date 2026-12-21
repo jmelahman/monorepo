@@ -862,6 +862,10 @@ PLANT_SLUG_LOOK = {
         "Rough floor": 0.72,
     },
 }
+# Ferns thin out within about this many m of a fallen trunk (M_MS_Plant's "Log clear", off for
+# every other plant): Litter's dense ferns buried the logs (feat_deadfall).
+for _slug in ("fern", "lady_fern", "common_fern", "leather_fern", "bracken_fern"):
+    PLANT_SLUG_LOOK[_slug]["Log clear"] = 3.0
 PROP_LOOK = {
     "tundra_boulder": {"Tint": (0.3, 0.29, 0.26), "Moss amount": 1.0},
     # v19: the pointed grey rocks by the bench and at 95% are these scans (0.34 sRGB, untinted).
@@ -924,9 +928,16 @@ ROAD_TOWN = f"{SRC}/road_town.png"
 # Clear asphalt tarmac edges (1.75 + 0.24 = 1.99 m, growing purely from the dirt verge) and
 # keep Moor/Vael dirt path loose gravel open (1.40x in road_dist -> fold starts at 1.42 m).
 ROAD_REACH = {"blade": 0.24, "plant": 0.34, "prop": 1.35}
+# A fern's fronds reach far past its base, which is all the fold sees: its "Road clear" is the
+# road's half width plus its widest mesh's reach at the largest scale it is placed at (Litter
+# grass 1.4, make_features' Undergrowth 1.55), plus a margin for the map's error.
+FERN_SCALE, FERN_MARGIN = 1.55, 0.1
+# Distance to the nearest fallen trunk (make_features.log_dist): road_fine's texel grid, grey
+# 0..255 = 0..LOG_DIST_MAX m.
+LOG_DIST, LOG_DIST_MAX = f"{SRC}/log_dist.png", 16.0
 
 
-def _map_texture(path):
+def _map_texture(path, grey=False):
     """A source map (road_dist.png, canopy.png) imported afresh into /Game/Climb/Road (None
     without one): linear 8-bit, no mips and never streamed, as a vertex shader reads its top
     mip. Once per editor session: each master reads the same one."""
@@ -937,8 +948,10 @@ def _map_texture(path):
     done = getattr(unreal, "_oc_maps", set())
     if tex is None or name not in done:
         tex = next(a for a in lib.import_file(path, folder) if isinstance(a, unreal.Texture))
+        compression = unreal.TextureCompressionSettings
         tex.set_editor_property(
-            "compression_settings", unreal.TextureCompressionSettings.TC_VECTOR_DISPLACEMENTMAP
+            "compression_settings",
+            compression.TC_GRAYSCALE if grey else compression.TC_VECTOR_DISPLACEMENTMAP,
         )
         tex.set_editor_property("srgb", False)
         tex.set_editor_property("mip_gen_settings", unreal.TextureMipGenSettings.TMGS_NO_MIPMAPS)
@@ -1227,6 +1240,40 @@ def _prop_master():
     log("rebuilt M_MS_Prop with a moss cap")
 
 
+def _log_fold(g, offset):
+    """`offset` (the road fold) with a plant also folded to its base within "Log clear" m of a
+    fallen trunk (0, the default: never), each at its own 0.6-1.4 of it so the edge is ragged."""
+    tex = _map_texture(LOG_DIST, grey=True)
+    if tex is None:
+        return offset
+    with open(f"{SRC}/info.json") as f:
+        info = json.load(f)
+    spacing, half = info["spacing"] / 2, info["size"] - 1  # as road_fine (_road_fold)
+    base = _instance_base(g)
+    shift = g.node(
+        unreal.MaterialExpressionConstant2Vector,
+        r=(half + 0.5) / ROAD_FINE_SIZE,
+        g=(half + 0.5) / ROAD_FINE_SIZE,
+    )
+    size = g.const(float(spacing * ROAD_FINE_SIZE))
+    uv = g.add(g.op(unreal.MaterialExpressionDivide, g.mask(base, "rg"), size), shift)
+    sample = g.sample(tex, uv, "mask")
+    sample.set_editor_property(
+        "sampler_source", unreal.SamplerSourceMode.SSM_CLAMP_WORLD_GROUP_SETTINGS
+    )
+    sample.set_editor_property("mip_value_mode", unreal.TextureMipValueMode.TMVM_MIP_LEVEL)
+    sample.set_editor_property("const_mip_value", 0)
+    metres = g.mul(g.mask(sample, "r"), LOG_DIST_MAX)
+    rnd = g.node(unreal.MaterialExpressionPerInstanceRandom)
+    share = g.add(g.mul(g.link(g.mul(rnd, 5.31), g.node(unreal.MaterialExpressionFrac)), 0.8), 0.6)
+    reach = g.mul(g.param("Log clear", 0.0), share)
+    hide = g.saturate(g.mul(g.add(reach, g.mul(metres, -1.0)), 4.0))
+    fold = g.op(
+        unreal.MaterialExpressionSubtract, base, g.node(unreal.MaterialExpressionWorldPosition)
+    )
+    return g.mul(fold, hide) if offset is None else g.lerp(offset, fold, hide)
+
+
 def _plant_master():
     """M_MS_Plant rebuilt in place (its instances keep their parent), as megascans.py builds it
     but varied per instance: brightness by "Variation", and about one plant in "Dry share" turned
@@ -1278,7 +1325,7 @@ def _plant_master():
         subsurface=g.mul(sss, root),
         ao=g.mul(g.mask(m, "r"), root),
     )
-    _wire_wpo(name, _road_fold(g, "plant"))
+    _wire_wpo(name, _log_fold(g, _road_fold(g, "plant")))
     material = g.material
     material.set_editor_property("tangent_space_normal", False)
     material.set_editor_property("blend_mode", unreal.BlendMode.BLEND_MASKED)
@@ -2048,7 +2095,7 @@ def op_rebuild_ground(rebuild_grass=False):
     yield 10
     _prop_master()
     yield 10
-    _plant_params(PLANT_LOOK)
+    _plant_params({**_road_look("plant"), **PLANT_LOOK})
     _plant_params(PLANT_SLUG_LOOK)
     _prop_params(PROP_LOOK)
     _tree_look()
@@ -2250,27 +2297,13 @@ LIGHT_LOOK = {
     "volumetric": 1,
 }
 
-# The accepted daylight rig for art review: the user's choice of the Astra trial from ticket
-# #982 (middle rig's locked EV -2.2, exposure 0, sun 3.0, clouds 0.45, temp 5000, sky_warm
-# 0.25, sky_lum 0.5 and FOG_LOOK, plus sky 2.8 and Local Exposure shadow contrast 0.82), with the
-# hub's saved sun rotation (-50/43.7, the high late-morning sun the accepted reference stills
-# were taken under) and the atmosphere values those stills carried. production_light bakes it
-# into every fresh level, so `build-level`'s fresh_level can't reset the sun to the OpenWorld
-# template (-16.3/43.7) and lose the frozen light (fix 9 review). LIGHT_LOOK's own defaults stay
-# as they are here until #982 lands.
-ACCEPTED_LIGHT = {
+# The hub's baked light (production_light): LIGHT_LOOK as it stands on master, plus the hub's own
+# sun rotation (-50/43.7, a high late-morning sun) and atmosphere values, so `build-level`'s
+# fresh_level can't leave the sun on the OpenWorld template's (-16.3/43.7). The light and grade
+# for art review are still open in ticket #982: pass trial values to `look --post`, don't bake
+# them here.
+HUB_LIGHT = {
     **LIGHT_LOOK,
-    "ev": -2.2,
-    "temp": 5000,
-    "sun": 3.0,
-    "sky": 2.8,
-    "sky_warm": 0.25,
-    "sky_lum": 0.5,
-    "clouds": 0.45,
-    "exposure": 0.0,
-    "fog_start": 0,
-    "volumetric": 1,
-    "shadow_contrast": 0.82,
     "sun_pitch": -50.0,
     "sun_yaw": 43.7,
     "fog_inscatter": 0.6,
@@ -2814,6 +2847,24 @@ def _tree_look(look=None):
         log(f"tree look {kind}: {slots}")
 
 
+def _fern_clear(biome, slug):
+    """The "Road clear" (m) that keeps this fern's fronds off the tarmac (FERN_SCALE)."""
+    reach = 0.0
+    for path in assets.list_assets(_mesh_folder(biome, slug), recursive=True):
+        asset = unreal.load_asset(path)
+        if isinstance(asset, unreal.StaticMesh):
+            box = asset.get_bounding_box()
+            xs, ys = (box.min.x, box.max.x), (box.min.y, box.max.y)
+            reach = max(reach, *(abs(v) for v in xs + ys))
+    if not reach:
+        raise RuntimeError(f"no meshes for {slug}: cannot size its road clearance")
+    with open(f"{SRC}/info.json") as f:
+        half = json.load(f)["road_half"]
+    clear = half + reach / 100 * FERN_SCALE + FERN_MARGIN
+    log(f"{slug}: fronds reach {reach / 100:.2f} m at scale 1, Road clear {clear:.2f} m")
+    return clear
+
+
 def _plant_params(params, save=True):
     """Sets the same parameters on every plant's MI (see _plant_master for the names), or, given
     {slug: params} (PLANT_SLUG_LOOK), each named plant's own."""
@@ -2824,6 +2875,9 @@ def _plant_params(params, save=True):
         own = params.get(r["slug"]) if by_slug else params
         path = f"{MS}/{r['biome']}/{r['slug']}/MI_{r['slug']}"
         if own and assets.does_asset_exist(path):
+            if "Road clear" in own and "fern" in r["slug"]:
+                clear = max(own["Road clear"], _fern_clear(r["biome"], r["slug"]))
+                own = {**own, "Road clear": clear}
             _set_params(unreal.load_asset(path), own, save)
 
 
