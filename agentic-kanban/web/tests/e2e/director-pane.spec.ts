@@ -197,7 +197,7 @@ test.describe("Director pane", () => {
     await studio.director.expectHidden(false);
   });
 
-  test("answering a WAITING ON YOU question posts the answer and clears the row", async ({
+  test("answering a WAITING ON YOU question posts the answer and confirms it", async ({
     page,
     directorBoard: { board, repo },
   }) => {
@@ -221,13 +221,15 @@ test.describe("Director pane", () => {
 
     // Click an option button to answer the first question.
     await studio.director.waitingOnYou.getByRole("button", { name: "Red" }).click();
-    await expect(studio.director.question("pick-a-colour")).toBeHidden();
+    await expect(studio.director.answered.root).toContainText("You answered: Red");
 
-    // Submit a free-text answer to clear the last question and hide the column.
+    // Submit a free-text answer to the last question; Done hides the column.
     await studio.director.waitingOnYou
       .getByRole("textbox", { name: "Answer: free-text-note" })
       .fill("Ship it");
     await studio.director.waitingOnYou.getByRole("button", { name: "Answer" }).click();
+    await expect(studio.director.answered.root).toContainText("You answered: Ship it");
+    await studio.director.answered.next.click();
     await expect(studio.director.waitingOnYou).toBeHidden();
   });
 

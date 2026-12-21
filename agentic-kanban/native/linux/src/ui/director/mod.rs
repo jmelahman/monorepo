@@ -1,8 +1,10 @@
 mod actions;
+mod answers;
 mod build;
 mod model;
 mod view;
 
+pub use answers::AnswerState;
 pub use build::build_director_pane;
 pub use model::{clamp_director_height, DirectorWidgets, StaffProbe, DIRECTOR_DEFAULT_HEIGHT};
 

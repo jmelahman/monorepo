@@ -1,8 +1,10 @@
+use super::answers::Answered;
 use super::build::{build_staff_pane, staff_page_name};
 use super::model::{
     director_fullscreen_button, director_state_text, format_driver_chip, selected_driver_index,
     StaffPane, StaffProbe,
 };
+use crate::api::InboxItem;
 use crate::api::{staff_ws_path, Board, DirectorStatus};
 use crate::ui::widgets::set_active;
 use crate::ui::{clear_box, DirectorTab, StudioWindow, TicketTab};
@@ -317,23 +319,51 @@ impl StudioWindow {
         }
 
         // Update waiting counters (top bar + folded strip)
-        self.update_waiting_counter(inbox.len());
+        let dir_id = dir_board.as_ref().map(|b| b.id).unwrap_or(0);
+        // An item without a board of its own belongs to the director's.
+        let items: Vec<InboxItem> = inbox
+            .iter()
+            .cloned()
+            .map(|mut item| {
+                if item.board_id <= 0 {
+                    item.board_id = dir_id;
+                }
+                item
+            })
+            .collect();
+        let (open, answered, revision) = {
+            let answers = self.answers.borrow();
+            let open: Vec<InboxItem> = answers.open(&items).into_iter().cloned().collect();
+            (open, answers.answered().cloned(), answers.revision())
+        };
+        self.update_waiting_counter(open.len());
 
         // Needs you inbox list (only rebuild when board or items actually change)
-        let inbox_key = (dir_board.as_ref().map(|b| b.id), inbox.clone());
+        let inbox_key = (dir_board.as_ref().map(|b| b.id), inbox.clone(), revision);
         if *self.last_rendered_inbox.borrow() != inbox_key {
             *self.last_rendered_inbox.borrow_mut() = inbox_key;
             clear_box(&self.director.needs_you_list);
-            if inbox.is_empty() {
+            if open.is_empty() && answered.is_none() {
                 self.director.needs_you_frame.set_visible(false);
             } else {
                 self.director
                     .needs_you_count
-                    .set_text(&inbox.len().to_string());
+                    .set_text(&open.len().to_string());
                 self.director.needs_you_frame.set_visible(true);
-                let dir_id = dir_board.as_ref().map(|b| b.id).unwrap_or(0);
+                if let Some(answered) = &answered {
+                    let card = self.answered_card(answered, !open.is_empty());
+                    self.director.needs_you_list.append(&card);
+                }
 
-                for item in inbox {
+                for item in open {
+                    let (sending, failure, draft) = {
+                        let answers = self.answers.borrow();
+                        (
+                            answers.is_sending(&item),
+                            answers.failure(&item),
+                            answers.draft(&item).to_string(),
+                        )
+                    };
                     let card = gtk4::Box::builder()
                         .orientation(gtk4::Orientation::Vertical)
                         .spacing(6)
@@ -385,21 +415,13 @@ impl StudioWindow {
                             } else {
                                 "studio-btn"
                             });
+                            btn.set_sensitive(!sending);
                             let weak = Rc::downgrade(self);
-                            let item_board_id = if item.board_id > 0 {
-                                item.board_id
-                            } else {
-                                dir_id
-                            };
-                            let slug = item.slug.clone();
+                            let item = item.clone();
                             let answer_text = opt.clone();
                             btn.connect_clicked(move |_| {
                                 if let Some(s) = weak.upgrade() {
-                                    s.answer_inbox_question(
-                                        item_board_id,
-                                        slug.clone(),
-                                        answer_text.clone(),
-                                    );
+                                    s.answer_inbox_question(item.clone(), answer_text.clone());
                                 }
                             });
                             opts_box.append(&btn);
@@ -419,23 +441,29 @@ impl StudioWindow {
                             .label("Answer")
                             .css_classes(["studio-btn-primary"])
                             .build();
+                        entry.set_text(&draft);
+                        entry.set_sensitive(!sending);
+                        send_btn.set_sensitive(!sending);
+                        {
+                            let weak = Rc::downgrade(self);
+                            let item = item.clone();
+                            entry.connect_changed(move |e| {
+                                if let Some(s) = weak.upgrade() {
+                                    s.answers.borrow_mut().set_draft(&item, &e.text());
+                                }
+                            });
+                        }
                         let submit = {
                             let weak = Rc::downgrade(self);
-                            let item_board_id = if item.board_id > 0 {
-                                item.board_id
-                            } else {
-                                dir_id
-                            };
-                            let slug = item.slug.clone();
+                            let item = item.clone();
                             let e = entry.clone();
                             move || {
                                 let text = e.text().trim().to_string();
                                 if text.is_empty() {
                                     return;
                                 }
-                                e.set_text("");
                                 if let Some(s) = weak.upgrade() {
-                                    s.answer_inbox_question(item_board_id, slug.clone(), text);
+                                    s.answer_inbox_question(item.clone(), text);
                                 }
                             }
                         };
@@ -447,6 +475,18 @@ impl StudioWindow {
                         form.append(&entry);
                         form.append(&send_btn);
                         card.append(&form);
+                    }
+
+                    if let Some(message) = failure {
+                        let err = gtk4::Label::builder()
+                            .label(message)
+                            .css_classes(["text-error"])
+                            .halign(gtk4::Align::Start)
+                            .wrap(true)
+                            .max_width_chars(44)
+                            .xalign(0.0)
+                            .build();
+                        card.append(&err);
                     }
 
                     self.director.needs_you_list.append(&card);
@@ -587,5 +627,60 @@ impl StudioWindow {
                 }
             }
         }
+    }
+
+    /// The confirmation that stands where the answered question was.
+    fn answered_card(self: &Rc<Self>, answered: &Answered, has_next: bool) -> gtk4::Box {
+        let card = gtk4::Box::builder()
+            .orientation(gtk4::Orientation::Vertical)
+            .spacing(6)
+            .css_classes(["needs-you-card"])
+            .build();
+        let title_btn = gtk4::Button::builder()
+            .label(&answered.item.title)
+            .halign(gtk4::Align::Start)
+            .css_classes(["studio-btn-quiet", "text-primary"])
+            .build();
+        {
+            let weak = Rc::downgrade(self);
+            let slug = answered.item.slug.clone();
+            title_btn.connect_clicked(move |_| {
+                if let Some(s) = weak.upgrade() {
+                    s.open_ticket_by_slug(&slug, TicketTab::Info);
+                }
+            });
+        }
+        card.append(&title_btn);
+        let line = |text: &str, class: &str| {
+            gtk4::Label::builder()
+                .label(text)
+                .css_classes([class])
+                .halign(gtk4::Align::Start)
+                .wrap(true)
+                .max_width_chars(44)
+                .xalign(0.0)
+                .build()
+        };
+        card.append(&line(&answered.item.question, "text-term"));
+        card.append(&line(
+            &format!("You answered: {}", answered.answer),
+            "text-term",
+        ));
+        if !answered.delivered {
+            card.append(&line(
+                "Saved, but the director was not told: it is stopped or its notifications are off.",
+                "text-error",
+            ));
+        }
+        let next = gtk4::Button::with_label(if has_next { "Next question" } else { "Done" });
+        next.add_css_class("studio-btn");
+        let weak = Rc::downgrade(self);
+        next.connect_clicked(move |_| {
+            if let Some(s) = weak.upgrade() {
+                s.next_inbox_question();
+            }
+        });
+        card.append(&next);
+        card
     }
 }

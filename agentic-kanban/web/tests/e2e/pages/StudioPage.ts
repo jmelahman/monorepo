@@ -294,6 +294,7 @@ export class DirectorPane {
   readonly driverMenu: Locator;
   readonly directorBoardSelect: Locator;
   readonly waitingOnYou: Locator;
+  readonly answered: AnsweredCard;
   readonly startButton: Locator;
   readonly fullscreenButton: Locator;
   readonly hideButton: Locator;
@@ -311,6 +312,7 @@ export class DirectorPane {
     this.driverMenu = this.root.getByRole("dialog", { name: "Director controls" });
     this.directorBoardSelect = this.driverMenu.getByRole("combobox", { name: "Director board" });
     this.waitingOnYou = this.root.getByRole("region", { name: "Waiting on you" });
+    this.answered = new AnsweredCard(page);
     this.startButton = this.root.getByRole("button", { name: /^Start Director$/ });
     this.fullscreenButton = this.root.getByRole("button", { name: /^(Fullscreen|Restore)$/ });
     this.hideButton = this.root.getByRole("button", { name: "Hide" });
@@ -393,11 +395,30 @@ export class DirectorPane {
   }
 }
 
+// A confirmed answer: what was asked, what was said, and the way onward.
+export class AnsweredCard {
+  readonly root: Locator;
+  readonly next: Locator;
+
+  constructor(page: Page) {
+    this.root = page.locator("[data-answered-card]");
+    this.next = this.root.getByRole("button", { name: /^(Next question|Done)$/ });
+  }
+}
+
 export class PhoneDirector {
   readonly composer: Locator;
   readonly root: Locator;
+  readonly answered: AnsweredCard;
+  readonly later: Locator;
+  readonly other: Locator;
+  readonly showPutOff: Locator;
 
   constructor(readonly page: Page) {
+    this.answered = new AnsweredCard(page);
+    this.later = page.getByRole("button", { name: "Later", exact: true });
+    this.other = page.getByRole("button", { name: "Other…" });
+    this.showPutOff = page.getByRole("button", { name: "Show", exact: true });
     this.composer = page.getByRole("textbox", { name: "Talk to the director" });
     this.root = page.locator("main");
   }
@@ -422,6 +443,23 @@ export class PhoneDirector {
 
   async send() {
     await this.page.keyboard.press("Enter");
+  }
+
+  option(name: string): Locator {
+    return this.root.getByRole("button", { name, exact: true });
+  }
+
+  answerField(slug: string): Locator {
+    return this.root.getByRole("textbox", { name: `Answer: ${slug}` });
+  }
+
+  async answer(slug: string, text: string) {
+    await this.answerField(slug).fill(text);
+    await this.root.getByRole("button", { name: "Answer", exact: true }).click();
+  }
+
+  ticketLink(title: string): Locator {
+    return this.root.getByRole("button", { name: title, exact: true });
   }
 
   async expectMessage(text: string) {

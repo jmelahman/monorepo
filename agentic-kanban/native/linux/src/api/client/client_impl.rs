@@ -304,12 +304,14 @@ impl ApiClient {
         Self::parse_json(resp).await
     }
 
+    /// Answers a ticket's question. False means the answer was saved but no
+    /// director was told.
     pub async fn answer_question(
         &self,
         board_id: i64,
         slug: &str,
         text: &str,
-    ) -> Result<(), String> {
+    ) -> Result<bool, String> {
         #[derive(Serialize)]
         struct Body<'a> {
             text: &'a str,
@@ -322,7 +324,12 @@ impl ApiClient {
             .await
             .map_err(|e| format!("answer question: {e}"))?;
         if resp.status().is_success() {
-            Ok(())
+            #[derive(Deserialize)]
+            struct Answer {
+                director_notified: Option<bool>,
+            }
+            let saved: Answer = Self::parse_json(resp).await?;
+            Ok(saved.director_notified != Some(false))
         } else {
             let status = resp.status();
             let body = resp.text().await.unwrap_or_default();

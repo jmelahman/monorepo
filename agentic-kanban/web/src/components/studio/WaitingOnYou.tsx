@@ -1,24 +1,54 @@
 import { useState } from "react";
 import type { InboxItem } from "@/api/client";
 import { Button } from "../Button";
+import { AnsweredCard } from "./AnsweredCard";
 import { NEEDS_YOU_WIDTH } from "./shell";
+import { type Answered, questionKey } from "./useAnswer";
 
 export type FocusTicket = (slug: string, opts?: { tab?: "info" | "agent" }) => void;
 
 // WaitingOnYou is the right-hand inbox column beside the director terminal:
 // each open question renders as a card with its options, or a free-text
-// answer form, and stays until it is answered.
+// answer form, and stays until it is answered. The last answer is confirmed
+// where its question was, until the user moves on.
 export function WaitingOnYou({
   items,
+  answered,
   busy,
   onAnswer,
+  onNext,
   onFocusTicket,
 }: {
   items: InboxItem[];
+  answered: Answered | null;
   busy: boolean;
-  onAnswer: (slug: string, answer: string) => void;
+  onAnswer: (item: InboxItem, answer: string, index: number) => void;
+  onNext: (next: InboxItem | undefined) => void;
   onFocusTicket?: FocusTicket;
 }) {
+  const at = answered ? Math.min(answered.index, items.length) : 0;
+  const rows = items.map((item, index) => (
+    <NeedsYouRow
+      key={questionKey(item)}
+      item={item}
+      busy={busy}
+      onAnswer={(answer) => onAnswer(item, answer, index)}
+      onFocusTicket={onFocusTicket}
+    />
+  ));
+  if (answered) {
+    rows.splice(
+      at,
+      0,
+      <AnsweredCard
+        key="answered"
+        answered={answered}
+        hasNext={items.length > 0}
+        onNext={() => onNext(items[at] ?? items[0])}
+        onOpenTicket={onFocusTicket && (() => onFocusTicket(answered.item.slug, { tab: "info" }))}
+      />,
+    );
+  }
   return (
     <section
       aria-label="Waiting on you"
@@ -29,17 +59,7 @@ export function WaitingOnYou({
         <span className="font-medium uppercase tracking-[0.08em] text-fg">Waiting on you</span>
         <span className="text-accent-500">{items.length}</span>
       </div>
-      <div className="mt-2 flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto">
-        {items.map((item) => (
-          <NeedsYouRow
-            key={item.slug}
-            item={item}
-            busy={busy}
-            onAnswer={(answer) => onAnswer(item.slug, answer)}
-            onFocusTicket={onFocusTicket}
-          />
-        ))}
-      </div>
+      <div className="mt-2 flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto">{rows}</div>
     </section>
   );
 }
@@ -78,7 +98,9 @@ function NeedsYouRow({
                 key={opt}
                 type="button"
                 disabled={busy}
-                onClick={() => onAnswer(opt)}
+                onClick={(e) => {
+                  if (e.detail <= 1) onAnswer(opt);
+                }}
                 className={`w-full border px-3 py-1.5 text-center font-mono text-[12px] transition-[color,background-color,border-color,transform] duration-150 ease-(--ease-out) enabled:active:scale-[0.98] motion-reduce:enabled:active:scale-100 disabled:cursor-not-allowed disabled:opacity-50 ${
                   isRecommended
                     ? "border-accent-500 bg-accent-600 font-medium text-primary-fg enabled:hover:border-accent-400 enabled:hover:bg-accent-500"
@@ -96,8 +118,8 @@ function NeedsYouRow({
           onSubmit={(e) => {
             e.preventDefault();
             if (customAnswer.trim() && !busy) {
+              // Kept until the send succeeds, which removes this row.
               onAnswer(customAnswer.trim());
-              setCustomAnswer("");
             }
           }}
         >

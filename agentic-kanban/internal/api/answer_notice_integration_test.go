@@ -1,6 +1,7 @@
 package api_test
 
 import (
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"os"
@@ -142,5 +143,34 @@ func TestProjectBoardAnswerRoutesToRootDirector(t *testing.T) {
 	}
 	if got := rec.SentTo(-sub.ID); len(got) != 0 {
 		t.Fatalf("subproject director received answer notice: %q", got)
+	}
+}
+
+// The answer response says whether a director will be told, so a client can
+// report an answer that was saved but not delivered.
+func TestAnswerResponseReportsDirectorDelivery(t *testing.T) {
+	off := false
+	for name, tc := range map[string]struct {
+		notify *bool
+		want   bool
+	}{
+		"delivered":  {want: true},
+		"notify off": {notify: &off, want: false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			rec := &kanbantest.NoticeRecorder{}
+			e, b, tk := answerNoticeBoard(t, rec, &board.Director{Mode: board.ModeOperator, Notify: tc.notify})
+			resp := e.post(fmt.Sprintf("/api/boards/%d/files/%s/answer", b.ID, tk.Slug), map[string]string{"text": "Red"})
+			assertStatus(t, resp, http.StatusOK)
+			var out struct {
+				DirectorNotified *bool `json:"director_notified"`
+			}
+			if err := json.NewDecoder(resp.Body).Decode(&out); err != nil {
+				t.Fatal(err)
+			}
+			if out.DirectorNotified == nil || *out.DirectorNotified != tc.want {
+				t.Fatalf("director_notified = %v, want %v", out.DirectorNotified, tc.want)
+			}
+		})
 	}
 }

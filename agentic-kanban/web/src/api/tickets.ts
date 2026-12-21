@@ -86,6 +86,8 @@ type FileEvent = {
 };
 
 export type FileTicket = {
+  // The ticket's database id, once the server has synced it.
+  id?: number;
   slug: string;
   title: string;
   column: string;
@@ -135,8 +137,11 @@ export const ticketsApi = {
       body: JSON.stringify({ labels }),
     }),
   answerQuestion: (boardId: number, slug: string, text: string) =>
-    request<unknown>(`/api/boards/${boardId}/files/${encodeURIComponent(slug)}/answer`, {
-      method: "POST",
-      body: JSON.stringify({ text }),
-    }),
+    request<{ director_notified?: boolean }>(
+      `/api/boards/${boardId}/files/${encodeURIComponent(slug)}/answer`,
+      {
+        method: "POST",
+        body: JSON.stringify({ text }),
+      },
+    ),
 };

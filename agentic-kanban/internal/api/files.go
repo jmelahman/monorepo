@@ -325,6 +325,9 @@ type fileTicketResp struct {
 	Slug            string `json:"slug"`
 	ID              int64  `json:"id,omitempty"`
 	ActiveSessionID *int64 `json:"active_session_id,omitempty"`
+	// DirectorNotified is set by the answer route for a user's answer:
+	// false means it was saved but no director will be told.
+	DirectorNotified *bool `json:"director_notified,omitempty"`
 	board.Ticket
 }
 
@@ -618,16 +621,18 @@ type fileMoveReq struct {
 // answerQuestion settles a ticket's open question:
 // POST /api/boards/{id}/files/{slug}/answer {"text": "..."}.
 func (h *handlers) answerQuestion(w http.ResponseWriter, r *http.Request) {
+	var notified *bool
 	h.editFile(w, r, func(fs *board.Store, slug string, req fileEditReq) (board.Ticket, error) {
 		t, err := fs.Answer(slug, req.Text, req.As)
 		if err != nil {
 			return t, err
 		}
 		if h.director != nil && !strings.EqualFold(strings.TrimSpace(req.As), director.Actor) && t.NeedsUser != nil {
-			h.director.NotifyAnswer(r.Context(), pathID(r), t.Slug, t.NeedsUser.Answer, t.NeedsUser.Question)
+			sent := h.director.NotifyAnswer(r.Context(), pathID(r), t.Slug, t.NeedsUser.Answer, t.NeedsUser.Question)
+			notified = &sent
 		}
 		return t, nil
-	})
+	}, func(resp *fileTicketResp) { resp.DirectorNotified = notified })
 }
 
 // askFileQuestion puts a question to the user on a ticket:
@@ -747,7 +752,7 @@ func (h *handlers) addFileNote(w http.ResponseWriter, r *http.Request) {
 }
 
 // editFile makes an edit that takes a text, such as a note or an answer.
-func (h *handlers) editFile(w http.ResponseWriter, r *http.Request, edit func(*board.Store, string, fileEditReq) (board.Ticket, error)) {
+func (h *handlers) editFile(w http.ResponseWriter, r *http.Request, edit func(*board.Store, string, fileEditReq) (board.Ticket, error), decorate ...func(*fileTicketResp)) {
 	slug, ok := h.fileSlug(w, r)
 	if !ok {
 		return
@@ -765,12 +770,12 @@ func (h *handlers) editFile(w http.ResponseWriter, r *http.Request, edit func(*b
 	req.As = requestActor(r, req.As)
 	h.writeFile(w, r, http.StatusOK, func(fs *board.Store) (board.Ticket, error) {
 		return edit(fs, slug, req)
-	})
+	}, decorate...)
 }
 
 // writeFile runs a write on the board's files, wakes the syncer and returns
 // the ticket with code.
-func (h *handlers) writeFile(w http.ResponseWriter, r *http.Request, code int, write func(*board.Store) (board.Ticket, error)) {
+func (h *handlers) writeFile(w http.ResponseWriter, r *http.Request, code int, write func(*board.Store) (board.Ticket, error), decorate ...func(*fileTicketResp)) {
 	fs, status, err := h.boardFiles(r)
 	if err != nil {
 		h.httpError(w, err, status)
@@ -796,5 +801,9 @@ func (h *handlers) writeFile(w http.ResponseWriter, r *http.Request, code int, w
 		h.kick(pathID(r))
 	}
 	id, active := h.fileTicketMeta(r.Context(), pathID(r), t.Slug)
-	writeJSON(w, code, fileTicketResp{Slug: t.Slug, ID: id, ActiveSessionID: active, Ticket: t})
+	resp := fileTicketResp{Slug: t.Slug, ID: id, ActiveSessionID: active, Ticket: t}
+	for _, d := range decorate {
+		d(&resp)
+	}
+	writeJSON(w, code, resp)
 }

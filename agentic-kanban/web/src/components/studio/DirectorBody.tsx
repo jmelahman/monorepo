@@ -1,9 +1,7 @@
-import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { api, type DirectorStatus } from "@/api/client";
-import { queryKeys } from "@/api/keys";
-import { useToast } from "@/toast";
+import type { DirectorStatus } from "@/api/client";
 import { Button } from "../Button";
+import { questionKey, useAnswer } from "./useAnswer";
 import { useInbox } from "./useInbox";
 import { PtyTerminal } from "../PtyTerminal";
 import { directorAgentLabel } from "./shell";
@@ -32,8 +30,6 @@ export function DirectorBody({
   onFocusTicket?: FocusTicket;
   tab?: DirectorTab;
 }) {
-  const qc = useQueryClient();
-  const { push } = useToast();
   const inboxQ = useInbox(boardId, true);
   const activePaneRef = useRef<HTMLDivElement | null>(null);
   const running = Boolean(status?.running);
@@ -43,21 +39,11 @@ export function DirectorBody({
     terminal?.focus({ preventScroll: true });
   }, [tab, boardId, running]);
 
-  const inbox = useMemo(() => inboxQ.data ?? [], [inboxQ.data]);
-
-  const answerMut = useMutation({
-    mutationFn: ({ slug, answer }: { slug: string; answer: string }) =>
-      api.answerQuestion(boardId, slug, answer),
-    onSuccess: (_data, vars) => {
-      void qc.invalidateQueries({ queryKey: queryKeys.inbox(boardId) });
-      void qc.invalidateQueries({ queryKey: queryKeys.fileTicket(boardId, vars.slug) });
-      const next = inbox.find((q) => q.slug !== vars.slug);
-      if (next) {
-        onFocusTicket?.(next.slug, { tab: "info" });
-      }
-    },
-    onError: (e) => push("error", String(e)),
-  });
+  const { answered, settled, sending, answer, dismiss } = useAnswer(boardId);
+  const inbox = useMemo(
+    () => (inboxQ.data ?? []).filter((q) => !settled.has(questionKey(q))),
+    [inboxQ.data, settled],
+  );
 
   const agent = directorAgentLabel(status?.agent);
 
@@ -89,11 +75,16 @@ export function DirectorBody({
         )}
       </div>
 
-      {inbox.length > 0 && (
+      {(inbox.length > 0 || answered) && (
         <WaitingOnYou
           items={inbox}
-          busy={answerMut.isPending}
-          onAnswer={(slug, answer) => answerMut.mutate({ slug, answer })}
+          answered={answered}
+          busy={sending}
+          onAnswer={answer}
+          onNext={(next) => {
+            dismiss();
+            if (next) onFocusTicket?.(next.slug, { tab: "info" });
+          }}
           onFocusTicket={onFocusTicket}
         />
       )}

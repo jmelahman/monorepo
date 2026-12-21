@@ -69,8 +69,8 @@ function Root() {
         },
       }),
       mutationCache: new MutationCache({
-        onError: (err) => {
-          push("error", formatApiError(err));
+        onError: (err, _vars, _ctx, mutation) => {
+          if (!mutation.meta?.ownError) push("error", formatApiError(err));
           reportRuntimeError(err, "react-query");
         },
       }),

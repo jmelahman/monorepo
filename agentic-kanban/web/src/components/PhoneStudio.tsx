@@ -6,6 +6,8 @@ import { useAutoGrow } from "@/hooks/useAutoGrow";
 import { useTerminalPrefs } from "@/hooks/useTerminalPrefs";
 import { terminalColors } from "@/terminalStyle";
 import { useToast } from "@/toast";
+import { AnsweredCard } from "./studio/AnsweredCard";
+import { questionKey, useAnswer } from "./studio/useAnswer";
 import { useInbox } from "./studio/useInbox";
 import { ignoreNotFound } from "./studioHelpers";
 import { PhoneDictation } from "./PhoneDictation";
@@ -64,10 +66,12 @@ export function PhoneStudio({
   director,
   onOpenSettings,
   onOpenTickets,
+  onOpenTicket,
 }: {
   director: Board | null;
   onOpenSettings: () => void;
   onOpenTickets: () => void;
+  onOpenTicket: (boardId: number, ticketId: number) => void;
 }) {
   const qc = useQueryClient();
   const { push } = useToast();
@@ -96,43 +100,42 @@ export function PhoneStudio({
   const [deferred, setDeferred] = useState<string[]>([]);
   const [flip, setFlip] = useState<"a" | "b">("b");
   const [composer, setComposer] = useState("");
-  const [lastLocal, setLastLocal] = useState<string | null>(null);
+  // The director's latest reply when a question was put off; the note about it
+  // goes away once there is a newer one.
+  const [putOffAfter, setPutOffAfter] = useState<string | null>(null);
+  // The question whose "Other" field is open.
+  const [otherFor, setOtherFor] = useState("");
   const rootRef = useRef<HTMLDivElement>(null);
   const composerRef = useRef<HTMLTextAreaElement>(null);
   useAutoGrow(composerRef, rootRef, composer);
 
-  const inbox = useMemo(() => inboxQ.data ?? [], [inboxQ.data]);
+  const { answered, settled, sending, answer, dismiss } = useAnswer(boardId);
+  const inbox = useMemo(
+    () => (inboxQ.data ?? []).filter((q) => !settled.has(questionKey(q))),
+    [inboxQ.data, settled],
+  );
   const activeInbox = useMemo(
-    () => inbox.filter((q) => !deferred.includes(q.slug)),
+    () => inbox.filter((q) => !deferred.includes(questionKey(q))),
     [inbox, deferred],
   );
-  const current = activeInbox[0] ?? null;
+  const putOff = inbox.length - activeInbox.length;
+  // The next question waits behind the confirmation of the last one.
+  const current = answered ? null : (activeInbox[0] ?? null);
+  const currentKey = current ? questionKey(current) : "";
   const totalCount = inbox.length;
   const currentIndex = current ? inbox.findIndex((q) => q.slug === current.slug) : -1;
 
+  // The ticket on screen: the one just answered, else the one being asked about.
+  const shownSlug = answered?.item.slug ?? current?.slug ?? "";
   const fileQ = useQuery({
-    queryKey: queryKeys.fileTicket(boardId, current?.slug ?? ""),
-    queryFn: () => ignoreNotFound(() => api.getFileTicket(boardId, current!.slug), null),
-    enabled: boardId > 0 && !!current,
+    queryKey: queryKeys.fileTicket(boardId, shownSlug),
+    queryFn: () => ignoreNotFound(() => api.getFileTicket(boardId, shownSlug), null),
+    enabled: boardId > 0 && !!shownSlug,
     retry: false,
   });
 
   const attachments = fileQ.data?.attachments;
-  const pair = useMemo(() => {
-    if (!current || !attachments) return null;
-    return latestPair(boardId, current.slug, attachments);
-  }, [boardId, current, attachments]);
-
-  const answerMut = useMutation({
-    mutationFn: ({ slug, answer }: { slug: string; answer: string }) =>
-      api.answerQuestion(boardId, slug, answer),
-    onSuccess: (_data, vars) => {
-      setFlip("b");
-      setLastLocal(`Answered: ${vars.answer}`);
-      void qc.invalidateQueries({ queryKey: queryKeys.inbox(boardId) });
-    },
-    onError: (e) => push("error", String(e)),
-  });
+  const pair = current && attachments ? latestPair(boardId, current.slug, attachments) : null;
 
   const sendMut = useMutation({
     mutationFn: (text: string) => api.sendDirector(boardId, text),
@@ -143,21 +146,15 @@ export function PhoneStudio({
     onError: (e) => push("error", String(e)),
   });
 
-  const lastAssistant = useMemo(() => {
-    if (lastLocal) return lastLocal;
-    const turns = logQ.data ?? [];
-    for (let i = turns.length - 1; i >= 0; i--) {
-      if (turns[i].role === "assistant" && turns[i].text.trim()) {
-        return turns[i].text.trim();
-      }
-    }
-    if (totalCount > 0) {
-      return `I need you for ${totalCount} ${totalCount === 1 ? "thing" : "things"}.`;
-    }
-    return statusQ.data?.running
-      ? "Watching the board. Nothing needs you right now."
-      : "The director is stopped.";
-  }, [lastLocal, logQ.data, totalCount, statusQ.data?.running]);
+  const replies = (logQ.data ?? []).filter((t) => t.role === "assistant" && t.text.trim());
+  const latestReply = replies.at(-1)?.text.trim() ?? "";
+  const lastAssistant =
+    latestReply ||
+    (totalCount > 0
+      ? `I need you for ${totalCount} ${totalCount === 1 ? "thing" : "things"}.`
+      : statusQ.data?.running
+        ? "Watching the board. Nothing needs you right now."
+        : "The director is stopped.");
 
   const shownStill = pair ? (flip === "a" ? pair.a : pair.b) : null;
   const waitingLabel = activeInbox.length > 0 ? `${activeInbox.length} waiting` : "Nothing waiting";
@@ -165,7 +162,15 @@ export function PhoneStudio({
   const sendMessage = () => {
     const text = composer.trim();
     if (!text || !boardId || sendMut.isPending) return;
+    setPutOffAfter(null);
+    dismiss();
     sendMut.mutate(text);
+  };
+  const sendAnswer = (text: string) => {
+    if (!current) return;
+    setFlip("b");
+    setPutOffAfter(null);
+    answer(current, text, 0);
   };
 
   return (
@@ -199,11 +204,50 @@ export function PhoneStudio({
           <span>●</span> {lastAssistant}
         </div>
 
+        {putOffAfter === latestReply && (
+          <p className="font-mono text-[12px] text-fg-muted">I will ask again later.</p>
+        )}
+        {putOff > 0 && (
+          <div className="flex items-center justify-between gap-2 font-mono text-[12px] text-fg">
+            <span>{putOff} put off</span>
+            <button
+              type="button"
+              onClick={() => {
+                setDeferred([]);
+                setPutOffAfter(null);
+              }}
+              className="min-h-[44px] px-2 text-accent-500 hover:text-fg"
+            >
+              Show
+            </button>
+          </div>
+        )}
+
+        {answered && (
+          <AnsweredCard
+            answered={answered}
+            hasNext={activeInbox.length > 0}
+            onNext={dismiss}
+            onOpenTicket={fileQ.data?.id ? () => onOpenTicket(boardId, fileQ.data!.id!) : undefined}
+          />
+        )}
+
         {current ? (
           <>
             <div className="font-mono text-[12px] text-fg-dim">
               {currentIndex + 1} of {totalCount}
             </div>
+            {fileQ.data?.id ? (
+              <button
+                type="button"
+                onClick={() => onOpenTicket(boardId, fileQ.data!.id!)}
+                className="text-left font-mono text-[13px] text-accent-500 underline"
+              >
+                {current.title}
+              </button>
+            ) : (
+              <div className="font-mono text-[13px] text-fg-muted">{current.title}</div>
+            )}
             <div className="text-[18px] leading-[1.35] text-fg">{current.question}</div>
 
             {shownStill && pair && (
@@ -255,8 +299,10 @@ export function PhoneStudio({
                   <button
                     key={opt}
                     type="button"
-                    disabled={answerMut.isPending}
-                    onClick={() => answerMut.mutate({ slug: current.slug, answer: opt })}
+                    disabled={sending}
+                    onClick={(e) => {
+                      if (e.detail <= 1) sendAnswer(opt);
+                    }}
                     className={`flex min-h-[48px] items-center justify-between gap-2 border px-4 text-left text-sm transition-colors focus-visible:border-accent-500 disabled:opacity-50 ${
                       isRecommended
                         ? "border-accent-500 bg-accent-500 font-medium text-bg"
@@ -272,12 +318,28 @@ export function PhoneStudio({
                   </button>
                 );
               })}
+              {!current.options?.length || otherFor === currentKey ? (
+                <AnswerField
+                  key={currentKey}
+                  label={`Answer: ${current.title}`}
+                  busy={sending}
+                  onSubmit={sendAnswer}
+                />
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => setOtherFor(currentKey)}
+                  className="min-h-[48px] border border-accent-500 bg-accent-500/5 px-4 text-left text-sm text-fg hover:bg-accent-500/15"
+                >
+                  Other…
+                </button>
+              )}
               <button
                 type="button"
                 onClick={() => {
-                  setDeferred((prev) => [...prev, current.slug]);
+                  setDeferred((prev) => [...prev, currentKey]);
                   setFlip("b");
-                  setLastLocal("I will ask again later.");
+                  setPutOffAfter(latestReply);
                 }}
                 className="min-h-[44px] text-center text-sm text-accent-500 hover:bg-accent-500/10 hover:text-fg"
               >
@@ -308,5 +370,43 @@ export function PhoneStudio({
         <PhoneDictation value={composer} onChange={setComposer} />
       </div>
     </div>
+  );
+}
+
+// AnswerField holds a typed answer until its question leaves the screen, which
+// a successful send does; a failed one keeps the text.
+function AnswerField({
+  label,
+  busy,
+  onSubmit,
+}: {
+  label: string;
+  busy: boolean;
+  onSubmit: (text: string) => void;
+}) {
+  const [text, setText] = useState("");
+  return (
+    <form
+      className="flex gap-2"
+      onSubmit={(e) => {
+        e.preventDefault();
+        if (text.trim() && !busy) onSubmit(text.trim());
+      }}
+    >
+      <input
+        value={text}
+        onChange={(e) => setText(e.target.value)}
+        aria-label={label}
+        placeholder="Type your answer…"
+        className="min-h-[48px] min-w-0 flex-1 border border-border-strong bg-bg px-3 text-[16px] text-fg outline-none focus:border-accent-500"
+      />
+      <button
+        type="submit"
+        disabled={!text.trim() || busy}
+        className="min-h-[48px] border border-accent-500 bg-accent-500 px-4 text-sm font-medium text-bg disabled:opacity-50"
+      >
+        Answer
+      </button>
+    </form>
   );
 }

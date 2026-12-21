@@ -95,7 +95,8 @@ impl StudioWindow {
         }
         self.image_cache.borrow_mut().clear();
         self.image_in_flight.borrow_mut().clear();
-        *self.last_rendered_inbox.borrow_mut() = (None, Vec::new());
+        *self.answers.borrow_mut() = Default::default();
+        *self.last_rendered_inbox.borrow_mut() = (None, Vec::new(), 0);
         *self.last_rendered_board.borrow_mut() = None;
         *self.last_rendered_overview_filters.borrow_mut() = None;
         *self.last_rendered_overview.borrow_mut() = None;

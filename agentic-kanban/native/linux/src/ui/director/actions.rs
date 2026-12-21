@@ -1,9 +1,11 @@
 use super::model::{StaffPane, StaffProbe};
+use crate::api::InboxItem;
 use crate::api::StaffScreen;
-use crate::ui::{DirectorTab, StudioWindow};
+use crate::ui::{DirectorTab, StudioWindow, TicketTab};
 use gtk4::glib;
 use gtk4::prelude::*;
 use std::rc::Rc;
+use std::time::Instant;
 
 impl StudioWindow {
     pub(crate) fn start_director(self: &Rc<Self>) {
@@ -243,26 +245,50 @@ impl StudioWindow {
         });
     }
 
-    pub(super) fn answer_inbox_question(
-        self: &Rc<Self>,
-        board_id: i64,
-        slug: String,
-        answer: String,
-    ) {
+    /// Sends an answer once: a second click while it is out does nothing.
+    pub(super) fn answer_inbox_question(self: &Rc<Self>, item: InboxItem, answer: String) {
         let Some(api) = self.state.borrow().api.clone() else {
             return;
         };
+        if !self.answers.borrow_mut().begin(&item) {
+            return;
+        }
+        self.render_director();
         let tokio = self.tokio.clone();
         let weak = Rc::downgrade(self);
         glib::MainContext::default().spawn_local(async move {
+            let (board_id, slug, text) = (item.board_id, item.slug.clone(), answer.clone());
             let res = tokio
-                .spawn(async move { api.answer_question(board_id, &slug, &answer).await })
-                .await;
+                .spawn(async move { api.answer_question(board_id, &slug, &text).await })
+                .await
+                .unwrap_or_else(|e| Err(e.to_string()));
             let Some(s) = weak.upgrade() else { return };
-            if let Ok(Ok(())) = res {
-                s.refresh_director_and_inbox();
-                s.refresh_single_board(board_id);
-            }
+            s.answers
+                .borrow_mut()
+                .finish(item, answer, res, Instant::now());
+            s.render_director();
+            // A failure refreshes too: the question may be answered already.
+            s.refresh_director_and_inbox();
+            s.refresh_single_board(board_id);
         });
+    }
+
+    /// Puts the confirmation away and opens the next question's ticket.
+    pub(super) fn next_inbox_question(self: &Rc<Self>) {
+        if !self.answers.borrow_mut().dismiss(Instant::now()) {
+            return;
+        }
+        let next = {
+            let st = self.state.borrow();
+            let answers = self.answers.borrow();
+            answers
+                .open(&st.inbox)
+                .first()
+                .map(|item| item.slug.clone())
+        };
+        self.render_director();
+        if let Some(slug) = next {
+            self.open_ticket_by_slug(&slug, TicketTab::Info);
+        }
     }
 }

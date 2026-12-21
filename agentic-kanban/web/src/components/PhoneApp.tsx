@@ -61,6 +61,9 @@ export function PhoneApp({
           director={director}
           onOpenSettings={onOpenSettings}
           onOpenTickets={() => setScreen({ kind: "tickets" })}
+          onOpenTicket={(boardId, ticketId) =>
+            setScreen({ kind: "ticket", boardId, ticketId, from: "home" })
+          }
         />
       </div>
 

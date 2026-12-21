@@ -35,7 +35,7 @@ use crate::config::AppConfig;
 use crate::protocol::{project_boards_for, staff_board};
 use board::BoardViewWidgets;
 use dialogs::{ApiVersionBanner, OfflineWidgets, SettingsOverlay};
-use director::{DirectorWidgets, StaffProbe};
+use director::{AnswerState, DirectorWidgets, StaffProbe};
 use director_prefs::{BriefEditor, DirectorPrefs};
 use form_modal::FormModal;
 use gtk4::gdk;
@@ -250,7 +250,8 @@ pub struct StudioWindow {
     staff_tabs_key: RefCell<Option<(i64, Vec<String>)>>,
     /// Board id + staff tab + director running state last probed for liveness.
     last_staff_probe: RefCell<Option<(i64, String, bool)>>,
-    last_rendered_inbox: RefCell<(Option<i64>, Vec<InboxItem>)>,
+    answers: RefCell<AnswerState>,
+    last_rendered_inbox: RefCell<(Option<i64>, Vec<InboxItem>, u64)>,
     last_rendered_board: RefCell<Option<Vec<BoardColumnKey>>>,
     last_rendered_overview_filters: RefCell<Option<OverviewFiltersKey>>,
     last_rendered_overview: RefCell<Option<Vec<OverviewBoardKey>>>,

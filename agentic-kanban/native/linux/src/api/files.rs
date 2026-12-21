@@ -11,6 +11,9 @@ pub struct InboxItem {
     pub options: Vec<String>,
     #[serde(default)]
     pub recommended: Option<String>,
+    /// When it was asked, which tells a re-asked question from the last one.
+    #[serde(default)]
+    pub asked: String,
 }
 
 #[derive(Debug, Clone, Deserialize)]

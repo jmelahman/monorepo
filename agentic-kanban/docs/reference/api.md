@@ -540,6 +540,8 @@ Lists the board's unanswered questions, oldest first: `[{ "slug", "title", "colu
 
 ### `POST /api/boards/{id}/files/{slug}/answer`, `POST /api/boards/{id}/files/{slug}/note`, `POST /api/boards/{id}/files/{slug}/ask`
 
+Answering as the user also returns `"director_notified"`: `false` means the answer was saved but no director is running (or none takes notices) to be told. `true` means the notice was queued, not that the director has read it.
+
 Answers a ticket's open question, adds a note, or asks the user a question, in the board's `.board/` files: `{ "text", "as" }`, where `as` names the writer for the history (default `user`). A note may add `"on"` (one of the ticket's attachment paths) with `"x"` and `"y"` between 0 and 1 to pin it. A question may add `"options": ["..."]`. Each returns the ticket with its `slug`.
 
 For a `Review:` note from `director` without a worker session header, the server records the ticket branch’s full commit ID as `reviewed_sha` when it can resolve the branch. Legacy notes without this field remain visible but cannot authorize landing.
