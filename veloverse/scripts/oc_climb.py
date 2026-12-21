@@ -485,6 +485,17 @@ def _graph(name, folder):
     g = lib.Graph.__new__(lib.Graph)
     g.material, g.name, g.y = existing, name, 0
     lib.edit.delete_all_material_expressions(existing)
+    # delete_all leaves expressions it cannot reach from the output in place: rebuilding M_Blade
+    # kept 186 stale nodes, including broken AppendVectors that failed the compile and left the
+    # grass with no material. Remove every leftover until the material is empty.
+    for _ in range(64):
+        left = list(lib.edit.get_material_expressions(existing))
+        if not left:
+            break
+        for expression in left:
+            lib.edit.delete_material_expression(existing, expression)
+    if lib.edit.get_num_material_expressions(existing):
+        raise RuntimeError(f"could not empty {name} before rebuilding it")
     return g
 
 
