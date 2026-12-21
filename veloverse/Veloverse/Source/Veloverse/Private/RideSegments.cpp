@@ -78,7 +78,13 @@ void FRideSegments::Tick(double DistanceM, double Now, double Watts)
 {
 	for (int32 I = 0; I < Timers.Num(); ++I)
 	{
-		if (std::optional<Veloverse::FSegmentEffort> Effort = Timers[I].Update(DistanceM, Now, Watts))
+		const bool bWasRunning = Timers[I].Running();
+		std::optional<Veloverse::FSegmentEffort> Effort = Timers[I].Update(DistanceM, Now, Watts);
+		if (!bWasRunning && Timers[I].Running())
+		{
+			++Started;
+		}
+		if (Effort)
 		{
 			FSegmentResult R;
 			R.Name = Names[I];

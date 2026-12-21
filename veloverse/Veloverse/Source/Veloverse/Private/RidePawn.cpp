@@ -1427,6 +1427,8 @@ void ARidePawn::ReadCommandLine()
 	{
 		Legs.Watts = Watts;
 	}
+	// Stop pedalling after this many ride seconds, to test coasting to a stop.
+	FParse::Value(Line, TEXT("RideStopAt="), RideStopAt);
 	FString Shots;
 	if (FParse::Value(Line, TEXT("RideShots="), Shots, false))
 	{
@@ -2073,6 +2075,10 @@ void ARidePawn::MouseLook(APlayerController& Player)
 void ARidePawn::Ride(float Dt)
 {
 	Legs.Tick(Dt);
+	if (RideStopAt >= 0.f && Elapsed >= RideStopAt)
+	{
+		Legs.Watts = 0.0;
+	}
 	Trainer->Tick(Dt);
 	Reading = Trainer->Read();
 	Grade = Track->Grade(Track->Wrap(static_cast<float>(Distance)));
@@ -2762,7 +2768,16 @@ void ARidePawn::Place()
 			// ride starts, stays silent through pause and summary, and comes back with a fresh pawn
 			// on Restart. Automated stills/tests and bench runs play none of it.
 			AState.bMenuMusic = !bStarted;
-			AState.bMusicAllowed = !Automated();
+			// -RideMusic lets an automated test ride play the interface sounds.
+			AState.bMusicAllowed = !Automated() || FParse::Param(FCommandLine::Get(), TEXT("RideMusic"));
+			if (Workout.Active() && !Workout.Done())
+			{
+				AState.WorkoutStep = static_cast<int32>(Workout.StepIndex());
+				AState.StepLeft = static_cast<float>(Workout.StepLeft());
+			}
+			AState.RideMetres = Distance / 100.0;
+			AState.LapMetres = Track->bClosed ? Track->Length() / 100.0 : 0.0;
+			AState.SegmentStarts = Segments.Starts();
 			AState.Rain = CurrentRain;
 			AState.Wet = CurrentWet;
 			// Songbirds by the time of day: a chorus in the morning, the day's calls at midday,

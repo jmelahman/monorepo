@@ -49,6 +49,8 @@ public:
 
 	const TArray<FSegmentResult>& Results() const { return Finished; }
 	int32 Num() const { return Timers.Num(); }
+	// Segment timers started so far; it only goes up.
+	int32 Starts() const { return Started; }
 	const Veloverse::FSegment& Segment(int32 I) const { return Timers[I].Seg(); }
 	const FString& Name(int32 I) const { return Names[I]; }
 
@@ -66,6 +68,7 @@ private:
 	double TrackLength = 0.0; // metres
 	bool bClosed = false;
 	TArray<Veloverse::FSegmentTimer> Timers;
+	int32 Started = 0;
 	TArray<FString> Keys;    // the history's key for each: route title and where it starts
 	TArray<FString> Names;
 	TMap<FString, FHistory> History;

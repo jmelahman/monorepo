@@ -266,6 +266,27 @@ void URideAudio::LoadLoops()
 	TryCue(TEXT("workout_complete.wav"), CueWorkoutDone);
 	TryCue(TEXT("pr_chime.wav"), CuePr);
 
+	// Bike and interface sounds: each is optional and a missing one stays silent (the ticking
+	// loop's place is then taken by the synthesised freehub).
+	auto TrySound = [&](const TCHAR* Name, FWavLoop& Dst)
+	{
+		if (LoadWavFile(Dir / Name, Dst))
+		{
+			UE_LOG(LogTemp, Display, TEXT("RIDE audio sound %s: loaded (%.2f s)"), Name,
+			       Dst.Frames / static_cast<double>(SampleRate));
+		}
+		else
+		{
+			UE_LOG(LogTemp, Display, TEXT("RIDE audio sound %s: not found"), Name);
+		}
+	};
+	TrySound(TEXT("bike_pedal_loop.wav"), LoopPedal);
+	TrySound(TEXT("bike_coast_loop.wav"), LoopCoast);
+	TrySound(TEXT("bike_ticking_loop.wav"), LoopTicking);
+	TrySound(TEXT("bike_spindown.wav"), ShotSpindown);
+	TrySound(TEXT("ui_countdown_tick.wav"), ShotTick);
+	TrySound(TEXT("ui_lap_start.wav"), ShotLap);
+
 	const bool bHasField = LoadSoundField(Dir / TEXT("sound_field.bin"), SoundField);
 	UE_LOG(LogTemp, Display,
 	       TEXT("RIDE audio: loaded %d/8 beds, %d/5 spatial bird one-shots, menu_music=%s, cues=%d/3, "
@@ -428,6 +449,62 @@ void URideAudio::TrySpawnSpatialBirds(float ChunkSec, float ForestProx, const FV
 	}
 }
 
+void URideAudio::UpdateSounds()
+{
+	namespace Sounds = Veloverse::Sounds;
+	const Sounds::FBikeTargets Bike = Sounds::BikeTargets(Cur.Speed, Cur.Cadence, Cur.Watts, Cur.bActive);
+	auto Note = [](const FWavLoop& Clip) { return Clip.Loaded() ? TEXT("") : TEXT(" (no file)"); };
+	if (Bike.bPedaling != bWasPedaling)
+	{
+		bWasPedaling = Bike.bPedaling;
+		UE_LOG(LogTemp, Display, TEXT("RIDE audio event: pedal loop %s at %.0f W, %.0f rpm%s"),
+		       bWasPedaling ? TEXT("on") : TEXT("off"), Cur.Watts, Cur.Cadence, Note(LoopPedal));
+	}
+	if (Bike.bCoasting != bWasCoasting)
+	{
+		bWasCoasting = Bike.bCoasting;
+		UE_LOG(LogTemp, Display, TEXT("RIDE audio event: coast loops %s at %.1f m/s, coast%s, %s"),
+		       bWasCoasting ? TEXT("on") : TEXT("off"), Cur.Speed, Note(LoopCoast),
+		       LoopTicking.Loaded() ? TEXT("ticking recording") : TEXT("synth freehub"));
+	}
+	if (Spindown.Update(Cur.Speed, Cur.Cadence, Cur.bActive))
+	{
+		SpindownPos = 0.0;
+		SpindownLevel = 1.f;
+		UE_LOG(LogTemp, Display, TEXT("RIDE audio event: spindown at %.1f m/s%s"), Cur.Speed, Note(ShotSpindown));
+	}
+
+	// The interface sounds are music as far as the sliders go: none in automated runs.
+	auto PlayShot = [&](const FWavLoop& Clip, double& Pos, const FString& What)
+	{
+		const bool bPlays = Clip.Loaded() && Cur.bMusicAllowed;
+		if (bPlays)
+		{
+			Pos = 0.0;
+		}
+		UE_LOG(LogTemp, Display, TEXT("RIDE audio event: %s%s"), *What,
+		       bPlays ? TEXT("") : Clip.Loaded() ? TEXT(" (muted: automated run)") : TEXT(" (no file)"));
+	};
+	if (Cur.WorkoutStep < 0)
+	{
+		Countdown.Reset();
+	}
+	else if (Cur.bActive)
+	{
+		if (const int32 Second = Countdown.Update(Cur.WorkoutStep, Cur.StepLeft))
+		{
+			PlayShot(ShotTick, TickPos, FString::Printf(TEXT("countdown tick %d, step %d"), Second, Cur.WorkoutStep));
+		}
+	}
+	const Sounds::FLapStart::FEvent Start = LapStart.Update(Cur.RideMetres, Cur.LapMetres, Cur.SegmentStarts);
+	if (Cur.bActive && (Start.bLap || Start.bSegment))
+	{
+		PlayShot(ShotLap, LapPos,
+		         FString::Printf(TEXT("%s start at %.0f m"), Start.bLap ? TEXT("lap") : TEXT("segment"),
+		                         Cur.RideMetres));
+	}
+}
+
 void URideAudio::Update(float Dt, const FRideAudioState& State)
 {
 	Cur = State;
@@ -435,6 +512,7 @@ void URideAudio::Update(float Dt, const FRideAudioState& State)
 	{
 		return;
 	}
+	UpdateSounds();
 	if (!Component->IsPlaying())
 	{
 		Component->Play();
@@ -537,10 +615,12 @@ void URideAudio::SynthesizeChunk(int32 NumFrames, TArray<int16>& OutPcm)
 
 	const float TargetActive = Cur.bActive ? 1.f : 0.f;
 	const float TargetSpeed = Cur.bActive ? FMath::Clamp(Cur.Speed, 0.f, 25.f) : 0.f;
-	const bool bCoasting = Cur.bActive && TargetSpeed > 2.0f && Cur.Cadence < 10.f;
-	const bool bPedaling = Cur.bActive && Cur.Cadence >= 10.f && TargetSpeed > 0.3f;
-	const float TargetCoast = bCoasting ? 1.f : 0.f;
-	const float TargetPedal = bPedaling ? FMath::Clamp(Cur.Watts / 220.f, 0.25f, 1.4f) : 0.f;
+	namespace Sounds = Veloverse::Sounds;
+	const Sounds::FBikeTargets Bike = Sounds::BikeTargets(TargetSpeed, Cur.Cadence, Cur.Watts, Cur.bActive);
+	const float TargetCoast = Bike.Coast;
+	const float TargetPedal = Bike.Pedal;
+	// The spindown gives way if the rider pedals off again, or pauses.
+	const float TargetSpindown = (Cur.bActive && !Bike.bPedaling) ? 1.f : 0.f;
 	// Harbor uses calm lapping water near shore; open coast uses cliffside surf near shore.
 	const float TargetHarbour = (Cur.bActive && Cur.bHarbour) ? OceanProx : 0.f;
 	const float TargetSurf = (Cur.bActive && !Cur.bHarbour) ? OceanProx : 0.f;
@@ -573,6 +653,9 @@ void URideAudio::SynthesizeChunk(int32 NumFrames, TArray<int16>& OutPcm)
 		SmoothSpeed += (TargetSpeed - SmoothSpeed) * Slew;
 		SmoothCoast += (TargetCoast - SmoothCoast) * Slew;
 		SmoothPedal += (TargetPedal - SmoothPedal) * Slew;
+		SmoothPedalRate += (Bike.PedalRate - SmoothPedalRate) * Slew;
+		SmoothTickingRate += (Bike.TickingRate - SmoothTickingRate) * Slew;
+		SpindownLevel += (TargetSpindown - SpindownLevel) * Slew;
 		SmoothSurf += (TargetSurf - SmoothSurf) * BedSlew;
 		SmoothSurfPan += (TargetSurfPan - SmoothSurfPan) * PanSlew;
 		SmoothSurfFocus += (TargetSurfFocus - SmoothSurfFocus) * PanSlew;
@@ -630,7 +713,7 @@ void URideAudio::SynthesizeChunk(int32 NumFrames, TArray<int16>& OutPcm)
 
 		// 3. Road Freehub Ratchet (crisp damped clicks per wheel rev when genuinely coasting)
 		float FreehubSample = 0.f;
-		if (SmoothCoast > 0.005f)
+		if (SmoothCoast > 0.005f && !LoopTicking.Loaded())
 		{
 			const double ClicksPerSec = FMath::Clamp(static_cast<double>(SmoothSpeed) * (24.0 / 2.11), 8.0, 160.0);
 			FreehubPhase += ClicksPerSec * InvSampleRate;
@@ -766,6 +849,49 @@ void URideAudio::SynthesizeChunk(int32 NumFrames, TArray<int16>& OutPcm)
 			}
 		}
 
+		// Recorded drivetrain: pedalling and coasting crossfade on the smoothed levels above.
+		float BikeL = 0.f, BikeR = 0.f;
+		auto AddBike = [&](float L, float R, float Gain)
+		{
+			BikeL += L * Gain;
+			BikeR += R * Gain;
+		};
+		float L = 0.f, R = 0.f;
+		if (LoopPedal.Loaded() && SmoothPedal > 0.005f)
+		{
+			LoopPedal.Sample(SmoothPedalRate, L, R);
+			AddBike(L, R, Sounds::PedalLoopGain(SmoothPedal));
+		}
+		if (LoopCoast.Loaded() && SmoothCoast > 0.005f)
+		{
+			LoopCoast.Sample(1.0, L, R);
+			AddBike(L, R, Sounds::CoastGain * SmoothCoast);
+		}
+		if (LoopTicking.Loaded() && SmoothCoast > 0.005f)
+		{
+			LoopTicking.Sample(SmoothTickingRate, L, R);
+			AddBike(L, R, Sounds::TickingGain * SmoothCoast);
+		}
+		auto Shot = [](const FWavLoop& Clip, double& Pos, float& OutL, float& OutR)
+		{
+			if (Pos < 0.0)
+			{
+				return false;
+			}
+			if (Pos >= static_cast<double>(Clip.Frames - 1))
+			{
+				Pos = -1.0;
+				return false;
+			}
+			Clip.SampleAt(Pos, OutL, OutR);
+			Pos += 1.0;
+			return true;
+		};
+		if (Shot(ShotSpindown, SpindownPos, L, R))
+		{
+			AddBike(L, R, Sounds::SpindownGain * SpindownLevel);
+		}
+
 		// Directional & proximity-attenuated ambience beds
 		float WavAmbL = 0.f, WavAmbR = 0.f;
 
@@ -869,6 +995,7 @@ void URideAudio::SynthesizeChunk(int32 NumFrames, TArray<int16>& OutPcm)
 		const float SynthTireScale = TireAsphalt.Loaded() ? 0.35f : 1.f;
 		const float SynthGravelScale = TireGravel.Loaded() ? 0.25f : 1.f;
 		const float SynthRainScale = BedRain.Loaded() ? 0.25f : 1.f;
+		const float SynthChainScale = LoopPedal.Loaded() ? 0.35f : 1.f;
 
 		// Music: the looping menu track and at most one cue, both under Master and Music volume.
 		MenuMusicLevel += (TargetMenu - MenuMusicLevel) * MenuSlew;
@@ -897,6 +1024,16 @@ void URideAudio::SynthesizeChunk(int32 NumFrames, TArray<int16>& OutPcm)
 					ActiveCue = nullptr;
 				}
 			}
+			if (Shot(ShotTick, TickPos, L, R))
+			{
+				MusicL += L * Sounds::CountdownGain;
+				MusicR += R * Sounds::CountdownGain;
+			}
+			if (Shot(ShotLap, LapPos, L, R))
+			{
+				MusicL += L * Sounds::LapGain;
+				MusicR += R * Sounds::LapGain;
+			}
 		}
 
 		// Master stereo mix with per-category volume gains and gentle soft-clip saturation
@@ -909,12 +1046,12 @@ void URideAudio::SynthesizeChunk(int32 NumFrames, TArray<int16>& OutPcm)
 		const float MusicMix = FMath::Clamp(Cur.MusicGain, 0.f, 1.5f);
 		const float MixL = Master * (BikeMix * (WindBpL * WindGain + TireLp * TireGain * SynthTireScale +
 		                                        GravelSample * SynthGravelScale + WavTireL +
-		                                        SpraySample + FreehubSample + ChainSample) +
+		                                        SpraySample + FreehubSample + ChainSample * SynthChainScale + BikeL) +
 		                             AmbMix * (SurfL + BirdL + RainL * SynthRainScale + WavAmbL) +
 		                             MusicMix * MusicL);
 		const float MixR = Master * (BikeMix * (WindBpR * WindGain + TireLp * TireGain * SynthTireScale +
 		                                        GravelSample * SynthGravelScale + WavTireR +
-		                                        SpraySample + FreehubSample + ChainSample) +
+		                                        SpraySample + FreehubSample + ChainSample * SynthChainScale + BikeR) +
 		                             AmbMix * (SurfR + BirdR + RainR * SynthRainScale + WavAmbR) +
 		                             MusicMix * MusicR);
 		const float OutL = FMath::Tanh(MixL * 1.15f);

@@ -82,6 +82,25 @@ do better here; none were searched for. Same private playlist and song URL form.
 - Harbour boats: `quiet small harbour, wooden boat hulls creaking, mooring ropes straining, rigging tapping softly on masts, gentle water, field recording, no gulls, no music, no voices`:
   `963b7d57-a8d2-49d4-8edd-093ecb483cf0`, `632e885f-b303-4a15-b98a-42dd63ab73e9`
 
+## In the game
+
+`RideAudio.cpp` loads these from `Content/Audio/` beside the beds and cues, at the gains above.
+The audio isn't in git: copy the files there, and keep their lines in `CREDITS.txt`.
+
+    cp -n ~/.cache/veloverse-sfx/{bike,ui}_*.wav Veloverse/Content/Audio/
+
+A missing file stays silent; without the ticking loop the synthesised freehub plays instead. The
+rules for what plays are in `Public/RideSounds.h`.
+
+- Bike sounds (Bike volume): the pedal loop while pedalling, louder with power and a little
+  faster with cadence; the coast and ticking loops while coasting; the spindown once when a
+  coasting bike slows below 2 m/s. `bike_brake` is unused: the game has no brake event.
+- Interface sounds (Music volume, off in automated runs unless `-RideMusic`): the tick at 5, 4,
+  3, 2 and 1 s left of a workout block; the lap start when a climb segment's timer starts or a
+  looping route passes its own start. A new workout block alone plays nothing.
+- Test rides: `-RideStopAt=SEC` stops pedalling after that many ride seconds. The log lines start
+  `RIDE audio`.
+
 ## Still to do
 
 - Places: city avenue, evening insects, Moor sheep, harbour rigging and boats (try Freesound,
@@ -89,4 +108,3 @@ do better here; none were searched for. Same private playlist and song URL form.
 - Passing: a cyclist going by, light traffic (useful once the Lakefront life ticket lands).
 - Interface: select, confirm, back (not generated).
 - Bike: gear shift, brake rub, wet-road tyre. The game has no gear-shift or brake events yet.
-- Wiring the chosen files into `RideAudio.cpp` is a follow-up ticket.

@@ -4,6 +4,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "RideSounds.h"
 #include "UObject/Object.h"
 #include "RideAudio.generated.h"
 
@@ -43,6 +44,11 @@ struct FRideAudioState
 	float Rain = 0.f;            // 0..1 active rainfall intensity
 	float Wet = 0.f;             // 0..1 wet road surface (tire spray hiss)
 	float BirdLevel = 1.f;       // songbirds by time of day and place: 0 none, 1 a day's, >1 a dawn chorus
+	int32 WorkoutStep = -1;      // the running workout's step, -1 with none
+	float StepLeft = 0.f;        // seconds left of it
+	double RideMetres = 0.0;     // unwrapped distance along the route
+	double LapMetres = 0.0;      // the route's length, 0 when it doesn't loop
+	int32 SegmentStarts = 0;     // segment timers started so far
 };
 
 UCLASS()
@@ -57,6 +63,8 @@ public:
 	void Stop();
 
 private:
+	// The chosen bike and interface sounds' events, checked every frame.
+	void UpdateSounds();
 	void SynthesizeChunk(int32 NumFrames, TArray<int16>& OutPcm);
 	float NextRand();
 	float NextPink(float& b0, float& b1, float& b2, float& b3, float& b4, float& b5, float& b6);
@@ -171,6 +179,20 @@ private:
 	FWavLoop TireAsphalt, TireGravel;
 	FWavLoop MenuMusic;
 	FWavLoop CueRideComplete, CueWorkoutDone, CuePr;
+	// Bike loops and interface one-shots (docs/audio/sound-effects.md). A loop's Pos only moves
+	// while it is heard, so it picks up where it left off; a one-shot's position is -1 when idle.
+	FWavLoop LoopPedal, LoopCoast, LoopTicking, ShotSpindown, ShotTick, ShotLap;
+	double SpindownPos = -1.0;
+	double TickPos = -1.0;
+	double LapPos = -1.0;
+	float SpindownLevel = 0.f;
+	float SmoothPedalRate = 1.f;
+	float SmoothTickingRate = 1.f;
+	bool bWasPedaling = false;
+	bool bWasCoasting = false;
+	Veloverse::Sounds::FSpindown Spindown;
+	Veloverse::Sounds::FCountdown Countdown;
+	Veloverse::Sounds::FLapStart LapStart;
 	const FWavLoop* ActiveCue = nullptr;
 	double CuePos = 0.0;
 	float MenuMusicLevel = 0.f;
