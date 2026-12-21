@@ -66,6 +66,7 @@ type Syncer struct {
 	callbacksMu  sync.RWMutex
 	sessions     SessionLifecycle
 	onFileChange func()
+	onWatchReady func()
 }
 
 type fileBoard struct {
@@ -228,9 +229,22 @@ func (s *Syncer) startWatchLocked(parent context.Context, id int64, slug string,
 	done := make(chan struct{})
 	fb.watchCancel = cancel
 	fb.watchDone = done
+	ready := make(chan struct{})
 	go func() {
 		defer close(done)
-		if err := fb.store.Watch(watchCtx, func(board.Change) {
+		if err := fb.store.WatchReady(watchCtx, func() {
+			s.callbacksMu.RLock()
+			notify := s.onWatchReady
+			s.callbacksMu.RUnlock()
+			if notify != nil {
+				notify()
+			}
+			select {
+			case <-ready:
+			default:
+				close(ready)
+			}
+		}, func(board.Change) {
 			s.callbacksMu.RLock()
 			notify := s.onFileChange
 			s.callbacksMu.RUnlock()
@@ -242,6 +256,13 @@ func (s *Syncer) startWatchLocked(parent context.Context, id int64, slug string,
 			log.Printf("filesync: watch board %s: %v", slug, err)
 		}
 	}()
+	// Don't expose the board or let a sync run until the watcher is actually
+	// registered; otherwise an edit right after adopt can be missed.
+	select {
+	case <-ready:
+	case <-done:
+	case <-parent.Done():
+	}
 }
 
 // detachLocked removes a board's entry, stops its watcher and waits for an

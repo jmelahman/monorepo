@@ -36,12 +36,13 @@ func (r *recorder) Publish(boardID int64, typ string, _ any) {
 }
 
 type fixture struct {
-	t     *testing.T
-	db    *db.Store
-	board *db.Board
-	root  string
-	rec   *recorder
-	cols  map[string]int64
+	t          *testing.T
+	db         *db.Store
+	board      *db.Board
+	root       string
+	rec        *recorder
+	cols       map[string]int64
+	watchReady chan struct{}
 }
 
 func newFixture(t *testing.T) *fixture {
@@ -60,7 +61,7 @@ func newFixture(t *testing.T) *fixture {
 	if err != nil {
 		t.Fatal(err)
 	}
-	f := &fixture{t: t, db: store, board: b, root: root, rec: &recorder{}, cols: map[string]int64{}}
+	f := &fixture{t: t, db: store, board: b, root: root, rec: &recorder{}, cols: map[string]int64{}, watchReady: make(chan struct{}, 4)}
 	for _, c := range cols {
 		f.cols[c.Name] = c.ID
 	}
@@ -80,6 +81,12 @@ func (f *fixture) startWithOptions(opts Options) *Syncer {
 	f.rec.mu.Lock()
 	f.rec.kick = s.Kick
 	f.rec.mu.Unlock()
+	s.onWatchReady = func() {
+		select {
+		case f.watchReady <- struct{}{}:
+		default:
+		}
+	}
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
 	go func() {
@@ -365,12 +372,13 @@ func TestEditsWhileStoppedWinOnStart(t *testing.T) {
 // missing files from the database.
 func TestDeletedMirrorIsReExportedFromDatabase(t *testing.T) {
 	for _, tc := range []struct {
-		name   string
-		remove string
+		name        string
+		remove      string
+		waitRewatch bool
 	}{
-		{"tickets dir", filepath.Join(board.Dir, "tickets")},
-		{"board.json", filepath.Join(board.Dir, "board.json")},
-		{"whole .board dir", board.Dir},
+		{"tickets dir", filepath.Join(board.Dir, "tickets"), true},
+		{"board.json", filepath.Join(board.Dir, "board.json"), false},
+		{"whole .board dir", board.Dir, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newFixture(t)
@@ -383,6 +391,13 @@ func TestDeletedMirrorIsReExportedFromDatabase(t *testing.T) {
 				_, errB := fs.Get("second")
 				return errA == nil && errB == nil
 			})
+			// Consume the initial watcher-ready signal; the next one is the
+			// watcher re-attaching after the mirror is recreated.
+			select {
+			case <-f.watchReady:
+			case <-time.After(5 * time.Second):
+				t.Fatal("watcher did not become ready")
+			}
 
 			if err := os.RemoveAll(filepath.Join(f.root, tc.remove)); err != nil {
 				t.Fatal(err)
@@ -408,8 +423,16 @@ func TestDeletedMirrorIsReExportedFromDatabase(t *testing.T) {
 			if err != nil || len(cols) != 5 {
 				t.Errorf("columns = %d, %v; want 5", len(cols), err)
 			}
-			// The recreated mirror is still watched: a later file edit syncs.
-			time.Sleep(100 * time.Millisecond)
+			// The recreated mirror is still watched: if its directory was
+			// replaced, wait for the watcher to re-attach, then a later file
+			// edit syncs.
+			if tc.waitRewatch {
+				select {
+				case <-f.watchReady:
+				case <-time.After(5 * time.Second):
+					t.Fatal("watcher did not re-attach after the mirror was restored")
+				}
+			}
 			if _, err := restored.Update("first", "director", func(t *board.Ticket) error {
 				t.Title = "Edited after restore"
 				return nil
@@ -434,8 +457,9 @@ func TestBrokenFileLeavesItsTicketAlone(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(f.root, board.Dir, "tickets", "fragile.json"), []byte("{oops"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	s.Kick(f.board.ID)
-	time.Sleep(200 * time.Millisecond)
+	if err := s.Sync(context.Background(), f.board.ID); err != nil {
+		t.Fatal(err)
+	}
 	if _, ok := f.dbTicket("fragile"); !ok {
 		t.Fatal("a broken file deleted its ticket")
 	}
@@ -666,9 +690,10 @@ func TestColumnRemovedFromFilesLeavesTheDatabase(t *testing.T) {
 		t.Errorf("broken ticket files: %v", problems)
 	}
 
-	// The column stays gone: board.json doesn't get it back.
-	s.Kick(f.board.ID)
-	time.Sleep(100 * time.Millisecond)
+	// The column stays gone: another sync doesn't put it back in board.json.
+	if err := s.Sync(context.Background(), f.board.ID); err != nil {
+		t.Fatal(err)
+	}
 	b, _ := fs.Board()
 	if slices.Contains(b.Columns, "Doing") {
 		t.Errorf("board.json columns = %v, Doing came back", b.Columns)
@@ -771,7 +796,9 @@ func TestReboardMovesWatcherToTheNewRoot(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	time.Sleep(150 * time.Millisecond)
+	if err := s.Sync(context.Background(), f.board.ID); err != nil {
+		t.Fatal(err)
+	}
 	if tk, ok := f.dbTicket("mover"); !ok || tk.Title == "Old root edit" {
 		t.Errorf("old root edit reached the database: %+v, %v", tk, ok)
 	}

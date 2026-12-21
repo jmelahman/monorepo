@@ -34,6 +34,13 @@ const settle = 75 * time.Millisecond
 // reported once its file has been quiet for a moment; a removal is reported
 // as ChangeRemoved. Temporary files and the lock are ignored.
 func (s *Store) Watch(ctx context.Context, report func(Change)) error {
+	return s.WatchReady(ctx, nil, report)
+}
+
+// WatchReady is Watch, calling ready each time the watcher has (re)attached
+// its watches to the board's directories, so a caller can wait for the
+// watcher to be receiving events before relying on it.
+func (s *Store) WatchReady(ctx context.Context, ready func(), report func(Change)) error {
 	w, err := fsnotify.NewWatcher()
 	if err != nil {
 		return err
@@ -46,6 +53,9 @@ func (s *Store) Watch(ctx context.Context, report func(Change)) error {
 		if err := w.Add(d); err != nil {
 			return err
 		}
+	}
+	if ready != nil {
+		ready()
 	}
 	// A deleted and recreated .board/ (or .board/tickets/) gets new inodes.
 	// Keep watching the existing paths, re-adding any that were recreated.
@@ -93,6 +103,9 @@ func (s *Store) Watch(ctx context.Context, report func(Change)) error {
 			return err
 		case now := <-tick.C:
 			if rewatch() {
+				if ready != nil {
+					ready()
+				}
 				report(Change{Kind: ChangeBoard})
 			}
 			for path, at := range pending {

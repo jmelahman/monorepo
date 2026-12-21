@@ -111,6 +111,10 @@ is internal and kept out of the published `docs/` site.
   empty board over a database board.
 - Recreated `.board/` directories have new inodes: `board.Store.Watch` re-adds
   the directories when they come back, or later edits stop syncing.
+- `Syncer.startWatchLocked` waits for `board.Store.WatchReady` to signal that
+  fsnotify has attached before exposing the board or running the adopt sync.
+  Without that handshake, an edit made right after adopt (before the watcher
+  goroutine calls `w.Add`) is missed until some unrelated kick.
 
 ### Native terminal replay must not answer replayed queries
 
@@ -963,3 +967,20 @@ the base. Never infer a legacy note’s commit from the current branch.
   plugin reports completion. Check the last visible line before publishing
   the finish, so the director never gets a spinner as the turn summary.
   Let the deferred finish watcher deliver the turn once the screen settles.
+
+### Filesync reporter backfill must not overwrite a newer ticket
+
+When a mirror file gains a reporter the database row lacks, `filesync.toFile`
+must only fill that empty reporter (`BackfillTicketReporter`), never call
+`UpdateTicket` with the stale full ticket snapshot loaded at the start of the
+sync. A concurrent `MoveTicket`/`UpdateTicket` during the file write would
+otherwise be clobbered by the older title, body, labels and position, leaving
+the file stuck without the newer edit.
+
+### SQLite write transactions must reserve the lock before reading
+
+`MoveTicket` and `UnarchiveTicket` begin a deferred transaction and read the
+ticket first. If another connection writes between that read and the later
+write, SQLite returns `SQLITE_BUSY` immediately (`busy_timeout` does not apply
+to a read-to-write upgrade). Start such transactions with a no-op `UPDATE` so
+they hold the write lock before the read, as `migrations.beginLocked` does.

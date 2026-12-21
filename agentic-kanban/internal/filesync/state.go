@@ -239,8 +239,7 @@ func (s *Syncer) toFile(ctx context.Context, fs *board.Store, sl string, d state
 	}
 	if t.Reporter == "" {
 		if written, gerr := fs.Get(sl); gerr == nil && strings.TrimSpace(written.Reporter) != "" {
-			t.Reporter = written.Reporter
-			if uerr := s.db.UpdateTicket(ctx, &t); uerr != nil {
+			if uerr := s.db.BackfillTicketReporter(ctx, t.ID, written.Reporter); uerr != nil {
 				log.Printf("filesync: board ticket %s reporter: %v", sl, uerr)
 			}
 		}

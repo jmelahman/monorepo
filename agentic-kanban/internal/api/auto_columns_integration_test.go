@@ -11,6 +11,7 @@ import (
 	"github.com/jmelahman/kanban/internal/board"
 	"github.com/jmelahman/kanban/internal/db"
 	"github.com/jmelahman/kanban/internal/filesync"
+	"github.com/jmelahman/kanban/internal/kanbantest"
 )
 
 // autoBoard is a board kept in .board/ files as well as the database, with
@@ -245,6 +246,9 @@ func TestAutoColumnsBoardWithoutDoingIsANoOp(t *testing.T) {
 // A director sending a reviewed ticket back to work brings it to Doing;
 // a Done ticket stays done.
 func TestAutoColumnsRunSendsReviewBackToDoing(t *testing.T) {
+	// The run endpoint launches the worker harness; use a recording agent
+	// instead of whatever CLI is installed on the host.
+	kanbantest.RecordAgentArgv(t, "claude")
 	a := newAutoBoard(t, nil)
 	run := fmt.Sprintf("/api/boards/%d/run", a.board.ID)
 	stop := func() {

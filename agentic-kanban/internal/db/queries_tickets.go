@@ -104,12 +104,33 @@ func (s *Store) UpdateTicket(ctx context.Context, t *Ticket) error {
 	return affectedOrNotFound(res)
 }
 
+// BackfillTicketReporter records reporter on a ticket that has none yet,
+// without touching its other fields. It is used when the mirror file carries
+// a reporter the database row predates; a concurrent edit to the ticket must
+// not be overwritten by the sync's older snapshot.
+func (s *Store) BackfillTicketReporter(ctx context.Context, id int64, reporter string) error {
+	if strings.TrimSpace(reporter) == "" {
+		return nil
+	}
+	_, err := s.db.ExecContext(ctx,
+		`UPDATE tickets SET reporter=? WHERE id=? AND COALESCE(reporter,'')=''`,
+		reporter, id,
+	)
+	return err
+}
+
 func (s *Store) MoveTicket(ctx context.Context, ticketID, columnID int64, position int) error {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
+	// Reserve SQLite's write lock before the read below. A deferred
+	// transaction that reads first cannot wait for a concurrent writer and
+	// fails immediately as SQLITE_BUSY (busy_timeout does not apply).
+	if _, err := tx.ExecContext(ctx, `UPDATE tickets SET position=position WHERE id=?`, ticketID); err != nil {
+		return err
+	}
 
 	var oldCol int64
 	var oldPos int
@@ -204,6 +225,10 @@ func (s *Store) UnarchiveTicket(ctx context.Context, id int64) error {
 		return err
 	}
 	defer tx.Rollback()
+	// Reserve the write lock before reading; see MoveTicket.
+	if _, err := tx.ExecContext(ctx, `UPDATE tickets SET archived_at=archived_at WHERE id=?`, id); err != nil {
+		return err
+	}
 
 	var columnID int64
 	if err := tx.QueryRowContext(ctx, `SELECT column_id FROM tickets WHERE id=?`, id).Scan(&columnID); err != nil {
