@@ -26,13 +26,7 @@ export type { Job, Lab, LabParam } from "./jobs";
 export { PUSH_EVENTS } from "./push";
 export type { PushEvent } from "./push";
 export type { PRDetail, Session, TaskRun } from "./sessions";
-export type {
-  FileAttachment,
-  FileNote,
-  ProgressStill,
-  Ticket,
-  TicketProgress,
-} from "./tickets";
+export type { FileAttachment, FileNote, ProgressStill, Ticket, TicketProgress } from "./tickets";
 export type { HarnessUsage, PlanUsage, UsageResponse, UsageWorker } from "./usage";
 
 export const api = {

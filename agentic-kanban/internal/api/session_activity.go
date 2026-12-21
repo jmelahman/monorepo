@@ -380,13 +380,18 @@ func (h *handlers) watchWaitingIdle(ctx context.Context, sessionID int64, w *wai
 				h.activityMu.Unlock()
 				return
 			}
-			_, err = h.applySessionActivityLocked(context.Background(), sessionID, sessionActivityReq{
+			var ticketID int64
+			ticketID, _, err = h.applySessionActivityLocked(context.Background(), sessionID, sessionActivityReq{
 				State:   "finished",
 				Summary: w.summary,
 			})
 			h.activityMu.Unlock()
 			if err != nil {
 				log.Printf("session %d: apply waiting-to-finished transition: %v", sessionID, err)
+				return
+			}
+			if ticketID > 0 {
+				h.publishTicketProgress(context.Background(), ticketID)
 			}
 			return
 		case session.ActivityPromptBlocked:

@@ -47,7 +47,6 @@ test("ticket_updated without progress preserves it and refetches board state", (
   let refetches = 0;
   try {
     applyBoardEvent(
-      1,
       "ticket_updated",
       {
         id: 50,
@@ -72,7 +71,6 @@ test("ticket_updated without progress preserves it and refetches board state", (
     expect(refetches).toBe(1);
 
     applyBoardEvent(
-      1,
       "ticket_updated",
       {
         id: 50,
@@ -92,7 +90,6 @@ test("ticket_updated without progress preserves it and refetches board state", (
     expect(refetches).toBe(2);
 
     applyBoardEvent(
-      1,
       "ticket_updated",
       {
         id: 50,
