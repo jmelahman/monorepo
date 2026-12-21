@@ -5,12 +5,15 @@ The **agent status** chip in the native and web Studio header (for example
 
 - **Queue:** whether the board's queue is running, stalled or idle, its reason
   when stalled, the queued count (see [The queue](/guide/director#the-queue)) and how many slots are in use.
+  A queue is stalled only when tickets are queued, a slot is free and no agent is
+  working or reviewing. A finished worker waiting in Review or Done is never the
+  reason. When the reason names a worker, click it to open the ticket.
 - **Harnesses:** each harness's running workers vs its `director.harness_limits`
   cap, summed across project boards. A harness with no configured cap shows
   just its running count. Plan usage appears beside the cap where kanban can
   read it locally; current figures past 80% are shown in the warning color.
 - **Running workers:** grouped by harness, with each worker's ticket title,
-  project, activity (`working`, `waiting` or `prompt-blocked`) and duration.
+  project, state (worded as on its ticket, such as `working` or `ready for review`) and duration.
   Click a worker to open its ticket in the Studio ticket view (or the Board's
   ticket pane once it is open there).
 
