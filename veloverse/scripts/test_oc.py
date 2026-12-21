@@ -390,12 +390,12 @@ def test_namespace_mismatch_stops_foreign_supervisor_and_starts_own():
             _restore_oc_paths(saved)
 
 
-def test_same_worktree_reuses_warm_editor_and_clears_stale_jobs():
+def test_same_worktree_reuses_warm_editor_and_keeps_pending_jobs():
     with tempfile.TemporaryDirectory() as tmp:
         oc_dir, jobs, saved = _patch_oc_paths(tmp)
         try:
             (oc_dir / "supervisor.owner").write_text("/worktrees/mine\n")
-            (jobs / "stale_look.json").write_text("{}")
+            (jobs / "pending.json").write_text("{}")
             (jobs / "live_look.running").write_text("{}")
             warm = {"pid": 300, "boot": "warm", "map": "", "time": 0, "job": None}
             with (
@@ -410,7 +410,7 @@ def test_same_worktree_reuses_warm_editor_and_clears_stale_jobs():
             assert got == warm
             start.assert_not_called()
             wait.assert_not_called()
-            assert not (jobs / "stale_look.json").exists()
+            assert (jobs / "pending.json").exists()
             assert (jobs / "live_look.running").exists()
         finally:
             _restore_oc_paths(saved)

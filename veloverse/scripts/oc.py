@@ -318,7 +318,6 @@ def ensure_editor(boot_timeout):
     """Returns the server's state once a supervised editor of ours is up, or exits with NO_EDITOR.
     Never starts an Unreal itself, and the supervisor never starts a second."""
     os.makedirs(JOBS, exist_ok=True)
-    clear_stale_jobs()
     deadline = time.time() + boot_timeout
     started = 0.0  # when we started the supervisor
     last = 0.0
@@ -336,6 +335,7 @@ def ensure_editor(boot_timeout):
             if code != OK:
                 say("NO EDITOR: could not stop the supervisor from another worktree")
                 sys.exit(NO_EDITOR)
+            clear_stale_jobs()
             pids = editor_pids()
             state = our_server(pids)
             up = supervisor_running()
