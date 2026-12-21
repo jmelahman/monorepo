@@ -203,10 +203,13 @@ already treats them as ordinary checks, so only the task scripts change.
   salt; `blind/` strips route/model/harness/task identifiers as whole,
   case-insensitive tokens (so `Sol`, `Astra`, `OpenCode`, `DeepSeek`, `Agy`
   are redacted, while code such as `console` and `resolve` is untouched) and
-  replaces only actual runtime worktree/check temp paths — not ordinary patch
-  text mentioning `worktrees/` — in patches, logs, per-try artifacts and the
+  replaces only actual runtime worktree/check temp paths — including the real
+  `worktrees/<runID>/<blindID>-tryN` layout, not ordinary patch text mentioning
+  `worktrees/` — in patches, logs, per-try artifacts and the
   entire `blind/index.json` including every `CheckResult.Output`; the index
-  omits `category` so visual tasks cannot be mapped to Terra.
+  omits `category` so visual tasks cannot be mapped to Terra. `blind/index.json`
+  items are shuffled with `crypto/rand` before writing, so position cannot reveal
+  fixed pair order (Sol/Astra, Luna/DeepSeek) or unpaired Terra tasks.
 - **Report.** `report --results <results.json> [--blind-out <dir>]` prints
   per-route first-pass and final pass rates with 95% Wilson intervals,
   regressions, retries, mean active/review/total time, check pass rate/interval,

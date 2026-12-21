@@ -178,7 +178,7 @@ func stubTask(id, category string) Task {
 		Brief:    "make target.txt say hello\n",
 		Checks:   []string{"accept"},
 		ChecksFS: fstest.MapFS{"checks/accept.sh": &fstest.MapFile{
-			Data: []byte("#!/usr/bin/env bash\nset -e\ngrep -q hello target.txt\necho 'checked sol-6.2 agy " + id + " in /tmp/x/worktrees/b-1234567890abc-try1'\n"),
+			Data: []byte("#!/usr/bin/env bash\nset -e\ngrep -q hello target.txt\necho 'checked sol-6.2 agy " + id + " in /tmp/x/worktrees/20261221T000000-abcd/b-1234567890abc-try1'\n"),
 			Mode: 0o755,
 		}},
 	}
@@ -198,7 +198,7 @@ func TestStubAttemptRecordsTokensChecksAndBlindBundle(t *testing.T) {
 	attempt := stubAttempt("stub-task", categoryTriv)
 	plan := Plan{Schema: 1, Tasks: []Task{task}, Attempts: []PlannedAttempt{attempt}}
 	script := "printf 'hello\\n' > target.txt\n" +
-		"printf 'sol-6.2 agy fixed at /tmp/run/worktrees/b-1234567890abc-try1\\n'\n" +
+		"printf 'sol-6.2 agy fixed at /tmp/run/worktrees/20261221T000000-abcd/b-1234567890abc-try1\\n'\n" +
 		"printf '{\"type\":\"result\",\"usage\":{\"input_tokens\":123,\"output_tokens\":45,\"total_tokens\":168}}\\n'"
 	opts := RunOptions{
 		OutDir:       outDir,
@@ -951,6 +951,118 @@ func TestExecutePlanResolvesRelativeOutFromSubdirectory(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(repo, "out-results")); !os.IsNotExist(err) {
 		t.Fatalf("relative out was resolved against repo root instead of cwd: %v", err)
+	}
+}
+
+func TestBlindIndexOrderIsRandomizedNotPlanOrder(t *testing.T) {
+	base := t.TempDir()
+	attempts := make([]AttemptResult, 10)
+	planOrder := make([]string, len(attempts))
+	for i := range attempts {
+		id := "b-" + strconv.FormatInt(int64(i+1), 16) + "000000000000000"
+		attempts[i] = AttemptResult{
+			ID: "task/" + strconv.Itoa(i), BlindID: id, TaskRef: "t-" + strconv.Itoa(i), State: "passed",
+			RouteID: "sol", RouteLabel: "Sol 6.2", Harness: "agy", Model: "sol-6.2",
+		}
+		planOrder[i] = id
+	}
+	wantPlan := strings.Join(planOrder, ",")
+	sawDifferent := false
+	for trial := range 16 {
+		blindDir := filepath.Join(base, strconv.Itoa(trial), "blind")
+		if err := writeBlindBundle(blindDir, Results{SourceDir: base, Attempts: attempts}); err != nil {
+			t.Fatal(err)
+		}
+		raw, err := os.ReadFile(filepath.Join(blindDir, "index.json"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var idx struct {
+			Items []struct {
+				ID string `json:"id"`
+			} `json:"items"`
+		}
+		if err := json.Unmarshal(raw, &idx); err != nil {
+			t.Fatal(err)
+		}
+		if len(idx.Items) != len(attempts) {
+			t.Fatalf("trial %d items = %d, want %d", trial, len(idx.Items), len(attempts))
+		}
+		got := make([]string, len(idx.Items))
+		seen := map[string]bool{}
+		for i, it := range idx.Items {
+			got[i] = it.ID
+			if seen[it.ID] {
+				t.Fatalf("duplicate blind id %q in index", it.ID)
+			}
+			seen[it.ID] = true
+		}
+		if len(seen) != len(attempts) {
+			t.Fatalf("index lost items: %v", got)
+		}
+		if strings.Join(got, ",") != wantPlan {
+			sawDifferent = true
+		}
+	}
+	if !sawDifferent {
+		t.Fatal("blind index order always matched plan order; shuffle did not take effect")
+	}
+}
+
+func TestRuntimeWorktreePathSanitizerMatchesRunAttemptLayout(t *testing.T) {
+	repo, base := initTestRepo(t)
+	outDir := t.TempDir()
+	res, err := runAttempt(context.Background(), repo, Task{
+		ID: "layout-task", Category: categoryImpl, Title: "Layout task", Brief: "make it\n",
+		Checks: []string{"accept"},
+		ChecksFS: fstest.MapFS{"checks/accept.sh": &fstest.MapFile{
+			Data: []byte("#!/usr/bin/env bash\nset -e\ngrep -q changed README.md\n"), Mode: 0o755,
+		}},
+	}, PlannedAttempt{
+		ID: "layout-task/sol", TaskID: "layout-task", Title: "Layout task", Category: categoryImpl,
+		BaseCommit: base, ReferenceCommit: base, RouteID: "sol", RouteLabel: "Sol 6.2", Harness: "agy", Model: "sol-6.2",
+		Checks: []string{"accept"},
+	}, RunOptions{
+		OutDir: outDir, RepoRoot: repo, ConfirmPaid: true, KeepWorktrees: true,
+		Timeout: time.Minute, CheckTimeout: time.Minute,
+		AgentCommand: func(pa PlannedAttempt, brief string) ([]string, string) {
+			return []string{"bash", "-c", "printf 'changed\n' > README.md"}, ""
+		},
+	}, "b-0123456789abcdef", "t-12345678")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(res.WorktreeDirs) != 1 {
+		t.Fatalf("worktree dirs = %v", res.WorktreeDirs)
+	}
+	worktree := res.WorktreeDirs[0]
+	parts := strings.Split(filepath.ToSlash(worktree), "/")
+	if len(parts) < 2 || parts[len(parts)-2] != "worktrees" {
+		// Real layout is .../worktrees/<runID>/<blindID>-tryN.
+		if len(parts) < 3 || parts[len(parts)-3] != "worktrees" || parts[len(parts)-2] == "" {
+			t.Fatalf("unexpected real worktree path layout: %s", worktree)
+		}
+	}
+	if !runtimeWorktreePath.MatchString(worktree) {
+		t.Fatalf("runtimeWorktreePath does not match real worktree path %q", worktree)
+	}
+	if !runtimeWorktreePath.MatchString(worktree + "/agentic-kanban/file.go") {
+		t.Fatalf("runtimeWorktreePath does not match real nested worktree path %q", worktree+"/agentic-kanban/file.go")
+	}
+	if runtimeWorktreePath.MatchString("web/features/worktrees/foo/bar.go") {
+		t.Fatal("runtimeWorktreePath matched ordinary source path")
+	}
+	// With no explicit path list, the regex must still scrub a real path.
+	input := "changed " + worktree + "/agentic-kanban/file.go while keeping resolve() and worktrees/foo"
+	got := sanitizeForBlind(input, nil, nil)
+	if strings.Contains(got, worktree) || strings.Contains(got, res.BlindID) {
+		t.Fatalf("real worktree path leaked: %s", got)
+	}
+	if !strings.Contains(got, "resolve()") || !strings.Contains(got, "worktrees/foo") {
+		t.Fatalf("sanitizer corrupted ordinary text: %s", got)
+	}
+	if err := removeWorktree(context.Background(), repo, worktree); err != nil {
+		t.Fatal(err)
 	}
 }
 

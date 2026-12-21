@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"math/big"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -968,7 +969,7 @@ func loadResults(path string) (Results, error) {
 // intact.
 var (
 	checkTempDirPattern = regexp.MustCompile(`(?:/tmp/)?eval-routing-checks-[A-Za-z0-9_-]+`)
-	runtimeWorktreePath = regexp.MustCompile(`(?:/[A-Za-z0-9._-]+)+/worktrees/b-[0-9a-f]+-try[0-9]+`)
+	runtimeWorktreePath = regexp.MustCompile(`(?:/[A-Za-z0-9._+-]+)+/worktrees/[A-Za-z0-9._+-]+/b-[0-9a-f]+-try[0-9]+`)
 )
 
 func sanitizeForBlind(text string, identifiers, paths []string) string {
@@ -1131,6 +1132,12 @@ func writeBlindBundle(blindDir string, results Results) error {
 			CheckState: a.State,
 		})
 	}
+	// Shuffle with crypto/rand so item order cannot reveal route/tier pairing
+	// (implementation pairs were emitted Sol then Astra, trivial pairs Luna
+	// then DeepSeek, visual tasks only Terra).
+	if err := shuffleBlindItems(items); err != nil {
+		return err
+	}
 	raw, err := json.MarshalIndent(map[string]any{
 		"schema": 1,
 		"note":   "Blind bundle: route/model/harness/task labels and paths removed; mapping kept in private-mapping.json.",
@@ -1140,6 +1147,18 @@ func writeBlindBundle(blindDir string, results Results) error {
 		return err
 	}
 	return os.WriteFile(filepath.Join(blindDir, "index.json"), append(raw, '\n'), 0o644)
+}
+
+func shuffleBlindItems[T any](items []T) error {
+	for i := len(items) - 1; i > 0; i-- {
+		n, err := rand.Int(rand.Reader, big.NewInt(int64(i+1)))
+		if err != nil {
+			return fmt.Errorf("shuffle blind items: %w", err)
+		}
+		j := int(n.Int64())
+		items[i], items[j] = items[j], items[i]
+	}
+	return nil
 }
 
 func writePrivateMapping(path string, mapping PrivateMapping) error {

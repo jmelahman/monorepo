@@ -59,8 +59,10 @@ replace the agent with a scripted stub and never call a model.
   sums including total tokens (all tries vs first try), all with Wilson
   intervals for rates. Token/review means show `(seen/attempts)` and `[min-max]`
   ranges so small or partial samples are explicit. Blind sanitization redacts
-  whole case-insensitive identifiers and actual runtime paths without rewriting
-  ordinary code words or literal `worktrees/` text.
+  whole case-insensitive identifiers and actual runtime paths (including
+  `worktrees/<runID>/<blindID>-tryN`) without rewriting ordinary code words or
+  literal `worktrees/` text; blind index items are shuffled with `crypto/rand`
+  so their order does not encode route pairing.
 - The two visual-QA briefs spell out the exact source class contracts their
   checks assert (`phone-tabs-accent`: `text-accent-500`, `bg-accent-500/10`,
   `border-accent-500 bg-accent-500/10`); these remain source-contract only.
