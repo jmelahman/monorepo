@@ -56,7 +56,7 @@ export function DirectorDock({
 }) {
   const qc = useQueryClient();
   const { push } = useToast();
-  const waiting = useInbox(director.id, true).data?.length ?? 0;
+  const waiting = useInbox(true).data?.length ?? 0;
   const statusQ = useQuery({
     queryKey: queryKeys.director(director.id),
     queryFn: () => api.director(director.id),

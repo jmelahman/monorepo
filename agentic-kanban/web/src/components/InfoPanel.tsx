@@ -1,16 +1,19 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { type ReactNode, useState } from "react";
-import { api, type Session } from "@/api/client";
+import { api, type InboxItem, type Session } from "@/api/client";
 import { queryKeys } from "@/api/keys";
 import { ticketStore, useTicket } from "@/store";
 import { Button } from "./Button";
 import { StillsSection } from "./StillsSection";
 import { ignoreNotFound } from "./studioHelpers";
 import { DEFAULT_LABEL_TAXONOMY } from "./studio/boardFilter";
+import { AnsweredCard } from "./studio/AnsweredCard";
 import { answeredQuestion, latestNotes, shortTime, statusText } from "./studio/ticketPane";
+import { questionKey, useAnswer } from "./studio/useAnswer";
+import { QuestionCard } from "./studio/WaitingOnYou";
 
 // InfoPanel mirrors native `native/linux/src/ui/ticket/render.rs`
-// `render_ticket_info`: stills, STATUS / WHAT CHANGED, a read-only plain
+// `render_ticket_info`: the open question, stills, STATUS / WHAT CHANGED, a read-only plain
 // DESCRIPTION, REPORTED BY, and the labels editor. Nothing else.
 
 export function InfoPanel({
@@ -50,6 +53,22 @@ export function InfoPanel({
     wait: ticket?.progress?.wait,
     cleanedUp: session?.worktree_cleaned_at != null,
   });
+  const answer = useAnswer();
+  const question: InboxItem | null =
+    ticket && fileTicket?.needs_user && !fileTicket.needs_user.answer
+      ? {
+          ...fileTicket.needs_user,
+          board_id: boardId,
+          slug: ticket.slug,
+          title: fileTicket.title,
+          column: fileTicket.column,
+        }
+      : null;
+  const pending = question && !answer.settled.has(questionKey(question)) ? question : null;
+  const justAnswered =
+    answer.answered?.item.board_id === boardId && answer.answered.item.slug === ticket?.slug
+      ? answer.answered
+      : null;
   const notes = latestNotes(fileTicket?.notes, 3);
   const body = (fileTicket?.body?.trim() ? fileTicket.body : (ticket?.body ?? "")).trim();
   const reporter = (fileTicket?.reporter ?? ticket?.reporter ?? "").trim();
@@ -58,6 +77,25 @@ export function InfoPanel({
 
   return (
     <div className="flex h-full flex-col gap-3.5 overflow-y-auto px-5 py-4 text-sm [scrollbar-gutter:stable]">
+      {(pending || justAnswered) && (
+        <div className="max-w-[920px] shrink-0" data-ticket-question>
+          <Section title="Waiting on you" headingTone={headingTone}>
+            {justAnswered ? (
+              <AnsweredCard answered={justAnswered} hasNext={false} onNext={answer.dismiss} />
+            ) : (
+              pending && (
+                <QuestionCard
+                  key={questionKey(pending)}
+                  item={pending}
+                  busy={answer.sending}
+                  onAnswer={(text) => answer.answer(pending, text, 0)}
+                />
+              )
+            )}
+          </Section>
+        </div>
+      )}
+
       {ticket && ticket.slug && <StillsSection boardId={boardId} slug={ticket.slug} />}
 
       <div className="mt-1.5 grid max-w-[920px] grid-cols-1 gap-5 sm:grid-cols-2">
@@ -103,7 +141,7 @@ export function InfoPanel({
         </div>
       </div>
 
-      {answered && (
+      {answered && !justAnswered && (
         <div className="max-w-[920px]">
           <Section title="Answer" headingTone={headingTone}>
             {answered.question && <div className="text-fg-dim">{answered.question}</div>}

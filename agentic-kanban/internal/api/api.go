@@ -190,6 +190,7 @@ func NewMux(d Deps) http.Handler {
 		mux.HandleFunc("POST /api/boards/{id}/labs/{name}/run", h.runLab)
 	}
 
+	mux.HandleFunc("GET /api/inbox", h.inbox)
 	mux.HandleFunc("GET /api/boards/{id}/inbox", h.boardInbox)
 	mux.HandleFunc("GET /api/boards/{id}/progress", h.boardProgress)
 	mux.HandleFunc("GET /api/boards/{id}/labs", h.listLabs)

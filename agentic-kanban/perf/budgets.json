@@ -7,6 +7,11 @@
       "queries": 1,
       "opens": 402
     },
+    "L/inbox-all": {
+      "allocs": 27903,
+      "queries": 1,
+      "opens": 12
+    },
     "L/insights-168h-all": {
       "allocs": 26,
       "queries": 0,
@@ -57,6 +62,11 @@
       "queries": 1,
       "opens": 122
     },
+    "M/inbox-all": {
+      "allocs": 4559,
+      "queries": 1,
+      "opens": 6
+    },
     "M/insights-168h-all": {
       "allocs": 26,
       "queries": 0,
@@ -106,6 +116,11 @@
       "allocs": 994,
       "queries": 1,
       "opens": 27
+    },
+    "S/inbox-all": {
+      "allocs": 534,
+      "queries": 1,
+      "opens": 2
     },
     "S/insights-168h-all": {
       "allocs": 26,

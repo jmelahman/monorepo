@@ -10,18 +10,16 @@ use super::default_ticket_tab;
 use super::model::{StillKey, WorkerKey, WorkerRequest};
 
 impl StudioWindow {
-    pub(crate) fn open_ticket_by_slug(self: &Rc<Self>, slug: &str, tab: TicketTab) {
-        let found = {
-            let st = self.state.borrow();
-            st.board_states.iter().find_map(|(&bid, bs)| {
-                bs.tickets
-                    .iter()
-                    .find(|t| t.slug == slug)
-                    .map(|t| (bid, t.id))
-            })
-        };
-        if let Some((bid, tid)) = found {
-            self.open_ticket(bid, tid, Some(tab));
+    pub(crate) fn open_ticket_by_slug(self: &Rc<Self>, board_id: i64, slug: &str, tab: TicketTab) {
+        let found = self
+            .state
+            .borrow()
+            .board_states
+            .get(&board_id)
+            .and_then(|bs| bs.tickets.iter().find(|t| t.slug == slug))
+            .map(|t| t.id);
+        if let Some(ticket_id) = found {
+            self.open_ticket(board_id, ticket_id, Some(tab));
         }
     }
 
@@ -45,7 +43,11 @@ impl StudioWindow {
                 .board_states
                 .get(&board_id)
                 .and_then(|bs| bs.tickets.iter().find(|t| t.id == ticket_id))
-                .is_some_and(|t| st.inbox.iter().any(|q| q.slug == t.slug));
+                .is_some_and(|t| {
+                    st.inbox
+                        .iter()
+                        .any(|q| q.board_id == board_id && q.slug == t.slug)
+                });
             let session = st
                 .board_states
                 .get(&board_id)
@@ -86,6 +88,7 @@ impl StudioWindow {
 
         self.render_tickets_list();
         self.sync_ticket_view(true);
+        self.render_ticket_question();
         self.fetch_selected_file_ticket(board_id, ticket_id);
         self.fetch_active_ticket_tab_data();
     }

@@ -2,6 +2,7 @@ import { useQuery } from "@tanstack/react-query";
 import { queryKeys } from "@/api/keys";
 import { fetchBoardStructure, useTicket } from "@/store";
 import { SessionView } from "../SessionView";
+import { ticketKey } from "../studioHelpers";
 
 // TicketPane is the Studio ticket view shared by the desktop Ticket main view
 // and the phone's full-screen ticket drill-in.
@@ -9,7 +10,7 @@ export function TicketPane({
   boardId,
   ticketId,
   projectName,
-  waitingSlugs,
+  waitingTickets,
   requestedTab,
   onClose,
   onExpand,
@@ -17,7 +18,7 @@ export function TicketPane({
   boardId: number;
   ticketId: number;
   projectName: string;
-  waitingSlugs: ReadonlySet<string>;
+  waitingTickets: ReadonlySet<string>;
   requestedTab: { tab: "info" | "agent"; seq: number } | null;
   onClose: () => void;
   onExpand?: () => void;
@@ -36,7 +37,7 @@ export function TicketPane({
     );
   }
   const columnName = s.columns.find((c) => c.id === ticket?.column_id)?.name ?? "";
-  const asking = Boolean(ticket?.slug && waitingSlugs.has(ticket.slug));
+  const asking = Boolean(ticket?.slug && waitingTickets.has(ticketKey(boardId, ticket.slug)));
 
   return (
     <SessionView

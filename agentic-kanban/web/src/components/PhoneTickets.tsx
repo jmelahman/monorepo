@@ -14,13 +14,13 @@ import { StudioOverview } from "./StudioOverview";
 export function PhoneTickets({
   boards,
   director,
-  waitingSlugs,
+  waitingTickets,
   onBack,
   onSelectTicket,
 }: {
   boards: Board[];
   director: Board | null;
-  waitingSlugs: ReadonlySet<string>;
+  waitingTickets: ReadonlySet<string>;
   onBack: () => void;
   onSelectTicket: (boardId: number, ticketId: number) => void;
 }) {
@@ -59,7 +59,7 @@ export function PhoneTickets({
           director={director}
           selectedProject={selectedProject}
           onSelectProject={setSelectedProject}
-          waitingSlugs={waitingSlugs}
+          waitingTickets={waitingTickets}
           selectedTicketId={null}
           onSelectTicket={(boardId, ticketId) => onSelectTicket(boardId, ticketId)}
         />

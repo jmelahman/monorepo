@@ -10,7 +10,7 @@ import {
   useSession,
   useTicket,
 } from "@/store";
-import { projectLabel } from "../studioHelpers";
+import { projectLabel, ticketKey } from "../studioHelpers";
 import { TicketCardBadge, TicketCardTitle, TicketProgressChip, ticketCardBadge } from "../Ticket";
 import { BOARD_COLUMN_MIN_WIDTH, mergeColumns, type MergeableBoardState } from "./boardColumns";
 import { type BoardTicketFilters, ticketMatchesFilters } from "./boardFilter";
@@ -19,7 +19,7 @@ type StudioBoardProps = {
   boards: Board[];
   director: Board | null;
   selectedProject?: string;
-  waitingSlugs: ReadonlySet<string>;
+  waitingTickets: ReadonlySet<string>;
   selectedTicketId: number | null;
   onSelectTicket: (boardId: number, ticketId: number, opts?: { tab?: "info" | "agent" }) => void;
   // Label and reporter filters, set from the top bar's Filters popover.
@@ -33,7 +33,7 @@ export function StudioBoard({
   boards,
   director,
   selectedProject,
-  waitingSlugs,
+  waitingTickets,
   selectedTicketId,
   onSelectTicket,
   filters,
@@ -166,7 +166,7 @@ export function StudioBoard({
                       sessionId={sessionIdByTicket.get(`${boardId}:${ticket.id}`) ?? null}
                       defaultHarness={defaultHarnessByBoardId.get(boardId)}
                       projectLabel={showProject ? (projectByBoardId.get(boardId) ?? null) : null}
-                      waitingSlugs={waitingSlugs}
+                      waitingTickets={waitingTickets}
                       selected={selectedTicketId === ticket.id}
                       onSelect={onSelectTicket}
                     />
@@ -193,7 +193,7 @@ function StudioBoardCard({
   sessionId,
   defaultHarness,
   projectLabel,
-  waitingSlugs,
+  waitingTickets,
   selected,
   onSelect,
 }: {
@@ -203,7 +203,7 @@ function StudioBoardCard({
   sessionId: number | null;
   defaultHarness?: string;
   projectLabel: string | null;
-  waitingSlugs: ReadonlySet<string>;
+  waitingTickets: ReadonlySet<string>;
   selected: boolean;
   onSelect: (boardId: number, ticketId: number, opts?: { tab?: "info" | "agent" }) => void;
 }) {
@@ -211,7 +211,7 @@ function StudioBoardCard({
   const session = useSession(sessionId);
   if (!ticket) return null;
 
-  const isWaiting = Boolean(ticket.slug && waitingSlugs.has(ticket.slug));
+  const isWaiting = Boolean(ticket.slug && waitingTickets.has(ticketKey(boardId, ticket.slug)));
   const badge = ticketCardBadge({
     session: session ?? null,
     defaultHarness,

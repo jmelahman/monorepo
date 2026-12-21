@@ -2,7 +2,7 @@ use serde::Deserialize;
 
 #[derive(Debug, Clone, Deserialize, PartialEq, Eq)]
 pub struct InboxItem {
-    #[serde(default)]
+    /// A slug is only unique within a board, so the two name the ticket.
     pub board_id: i64,
     pub slug: String,
     pub title: String,

@@ -66,6 +66,7 @@ pub struct TicketWidgets {
     pub diff_box: gtk4::Box,
     pub tasks_box: gtk4::Box,
     pub info_box: gtk4::Box,
+    pub question_box: gtk4::Box,
     /// Which still the Info tab shows: A (the earlier) or B (the latest).
     pub(super) show_still_a: Cell<bool>,
     pub(super) stills: RefCell<HashMap<StillKey, gdk::Texture>>,

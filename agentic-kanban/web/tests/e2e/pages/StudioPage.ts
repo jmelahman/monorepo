@@ -105,9 +105,14 @@ export class TicketPane {
   readonly header: Locator;
   readonly description: Locator;
   readonly startButton: Locator;
+  // The Info tab's open question, and its confirmation once answered.
+  readonly question: Locator;
+  readonly answered: AnsweredCard;
 
   constructor(readonly page: Page) {
     this.root = page.locator("[data-session-view]");
+    this.question = this.root.locator("[data-ticket-question]");
+    this.answered = new AnsweredCard(page, this.root);
     this.tabs = this.root.getByRole("navigation", { name: "Ticket views" }).getByRole("button");
     this.header = this.root.locator(":scope > header");
     this.description = this.root.locator("[data-ticket-description]");
@@ -329,7 +334,7 @@ export class DirectorPane {
     this.driverMenu = this.root.getByRole("dialog", { name: "Director controls" });
     this.directorBoardSelect = this.driverMenu.getByRole("combobox", { name: "Director board" });
     this.waitingOnYou = this.root.getByRole("region", { name: "Waiting on you" });
-    this.answered = new AnsweredCard(page);
+    this.answered = new AnsweredCard(page, this.root);
     this.startButton = this.root.getByRole("button", { name: /^Start Director$/ });
     this.fullscreenButton = this.root.getByRole("button", { name: /^(Fullscreen|Restore)$/ });
     this.hideButton = this.root.getByRole("button", { name: "Hide" });
@@ -339,6 +344,11 @@ export class DirectorPane {
 
   question(slug: string): Locator {
     return this.waitingOnYou.getByText(slug);
+  }
+
+  // The inbox card asking the given question.
+  card(question: string): Locator {
+    return this.waitingOnYou.locator("[data-question-card]").filter({ hasText: question });
   }
 
   async typeInTerminal(text: string) {
@@ -417,8 +427,8 @@ export class AnsweredCard {
   readonly root: Locator;
   readonly next: Locator;
 
-  constructor(page: Page) {
-    this.root = page.locator("[data-answered-card]");
+  constructor(page: Page, within?: Locator) {
+    this.root = (within ?? page).locator("[data-answered-card]");
     this.next = this.root.getByRole("button", { name: /^(Next question|Done)$/ });
   }
 }

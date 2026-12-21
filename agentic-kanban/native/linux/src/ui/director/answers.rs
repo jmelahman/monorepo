@@ -23,6 +23,13 @@ pub struct Answered {
     at: Instant,
 }
 
+/// What the open ticket shows about its question.
+#[derive(Debug, Clone)]
+pub enum TicketCard {
+    Open(InboxItem),
+    Answered(Answered),
+}
+
 #[derive(Debug, Default)]
 pub struct AnswerState {
     drafts: HashMap<Key, String>,
@@ -128,6 +135,24 @@ impl AnswerState {
         }
     }
 
+    /// The card for one ticket: the confirmation of its answer until that is
+    /// dismissed, otherwise its open question.
+    pub fn ticket_card(
+        &self,
+        inbox: &[InboxItem],
+        board_id: i64,
+        slug: &str,
+    ) -> Option<TicketCard> {
+        let here = |item: &InboxItem| item.board_id == board_id && item.slug == slug;
+        if let Some(answered) = self.answered.as_ref().filter(|a| here(&a.item)) {
+            return Some(TicketCard::Answered(answered.clone()));
+        }
+        self.open(inbox)
+            .into_iter()
+            .find(|item| here(item))
+            .map(|item| TicketCard::Open(item.clone()))
+    }
+
     /// The inbox without the questions already answered here.
     pub fn open<'a>(&self, inbox: &'a [InboxItem]) -> Vec<&'a InboxItem> {
         inbox
@@ -209,6 +234,40 @@ mod tests {
         // The same ticket asking again is a new question.
         let again = item("colour", "2");
         assert_eq!(st.open(std::slice::from_ref(&again)), vec![&again]);
+    }
+
+    #[test]
+    fn each_board_answers_its_own_question_from_the_inbox_and_the_ticket() {
+        // A second repo's board and a root board, with the same slug.
+        let on = |board_id| InboxItem {
+            board_id,
+            ..item("colour", "1")
+        };
+        let (second, root) = (on(2), on(3));
+        let inbox = [second.clone(), root.clone()];
+        let mut st = AnswerState::default();
+        let mut now = Instant::now();
+        let shown = |st: &AnswerState, board_id| st.ticket_card(&inbox, board_id, "colour");
+
+        for (q, other) in [(&second, &root), (&root, &second)] {
+            assert!(matches!(shown(&st, q.board_id), Some(TicketCard::Open(i)) if i == *q));
+            st.set_draft(q, "Red");
+            assert_eq!(st.draft(other), "");
+            assert!(st.begin(q));
+            assert!(!st.is_sending(other));
+            st.finish(q.clone(), "Red".into(), Ok(true), now);
+            assert!(!st.open(&inbox).contains(&q));
+            assert!(
+                matches!(shown(&st, q.board_id), Some(TicketCard::Answered(a)) if a.item == *q)
+            );
+            now += Duration::from_secs(1);
+            assert!(st.dismiss(now));
+            assert!(
+                shown(&st, q.board_id).is_none(),
+                "a stale poll cannot bring it back"
+            );
+        }
+        assert!(st.ticket_card(&inbox, 1, "colour").is_none());
     }
 
     #[test]

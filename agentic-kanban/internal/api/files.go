@@ -33,6 +33,11 @@ func (h *handlers) boardFiles(r *http.Request) (*board.Store, int, error) {
 	if err != nil {
 		return nil, http.StatusNotFound, err
 	}
+	return h.openBoardFiles(r.Context(), b)
+}
+
+// openBoardFiles opens b's .board/ files, restoring them if they are missing.
+func (h *handlers) openBoardFiles(ctx context.Context, b *db.Board) (*board.Store, int, error) {
 	root := filesync.Root(b)
 	if root == "" {
 		return nil, http.StatusNotFound, fmt.Errorf("board %d keeps no files", b.ID)
@@ -58,9 +63,9 @@ func (h *handlers) boardFiles(r *http.Request) (*board.Store, int, error) {
 		return nil, http.StatusNotFound, err
 	}
 	if h.syncer != nil {
-		err = h.syncer.Ensure(r.Context(), b.ID)
+		err = h.syncer.Ensure(ctx, b.ID)
 	} else {
-		err = filesync.Ensure(r.Context(), h.store, b)
+		err = filesync.Ensure(ctx, h.store, b)
 	}
 	if err != nil {
 		return nil, http.StatusInternalServerError, err
@@ -163,8 +168,10 @@ func (h *handlers) fileSlug(w http.ResponseWriter, r *http.Request) (string, boo
 	return sl, true
 }
 
-// InboxItem is a question waiting on the user.
+// InboxItem is a question waiting on the user. A slug is only unique within a
+// board, so an item is identified by board and slug together.
 type InboxItem struct {
+	BoardID     int64     `json:"board_id"`
 	Slug        string    `json:"slug"`
 	Title       string    `json:"title"`
 	Column      string    `json:"column"`
@@ -172,6 +179,32 @@ type InboxItem struct {
 	Options     []string  `json:"options,omitempty"`
 	Recommended string    `json:"recommended,omitempty"`
 	Asked       time.Time `json:"asked"`
+}
+
+// openQuestions lists the unanswered questions in one board's files.
+func openQuestions(boardID int64, fs *board.Store) ([]InboxItem, error) {
+	tickets, _, err := fs.List(false)
+	if err != nil {
+		return nil, err
+	}
+	out := []InboxItem{}
+	for _, t := range tickets {
+		if !t.Waiting() {
+			continue
+		}
+		out = append(out, InboxItem{
+			BoardID: boardID, Slug: t.Slug, Title: t.Title, Column: t.Column,
+			Question: t.NeedsUser.Question, Options: t.NeedsUser.Options,
+			Recommended: t.NeedsUser.Recommended, Asked: t.NeedsUser.Asked,
+		})
+	}
+	return out, nil
+}
+
+// writeInbox sends questions oldest first: those have waited longest.
+func writeInbox(w http.ResponseWriter, items []InboxItem) {
+	slices.SortStableFunc(items, func(a, b InboxItem) int { return a.Asked.Compare(b.Asked) })
+	writeJSON(w, http.StatusOK, items)
 }
 
 // boardInbox lists a board's unanswered questions, oldest first:
@@ -182,25 +215,48 @@ func (h *handlers) boardInbox(w http.ResponseWriter, r *http.Request) {
 		h.httpError(w, err, code)
 		return
 	}
-	tickets, _, err := fs.List(false)
+	out, err := openQuestions(pathID(r), fs)
 	if err != nil {
-		h.httpError(w, err, 500)
+		h.httpError(w, err, http.StatusInternalServerError)
+		return
+	}
+	writeInbox(w, out)
+}
+
+// inbox lists the unanswered questions of every board, oldest first:
+// GET /api/inbox. A board whose files can't be read is left out rather than
+// hiding everyone else's questions.
+func (h *handlers) inbox(w http.ResponseWriter, r *http.Request) {
+	boards, err := h.store.ListBoards(r.Context())
+	if err != nil {
+		h.httpError(w, err, http.StatusInternalServerError)
 		return
 	}
 	out := []InboxItem{}
-	for _, t := range tickets {
-		if !t.Waiting() {
+	// Two boards on one directory share its files: list them once.
+	seen := map[string]bool{}
+	for i := range boards {
+		b := &boards[i]
+		root := filesync.Root(b)
+		if root == "" || seen[root] {
 			continue
 		}
-		out = append(out, InboxItem{
-			Slug: t.Slug, Title: t.Title, Column: t.Column,
-			Question: t.NeedsUser.Question, Options: t.NeedsUser.Options,
-			Recommended: t.NeedsUser.Recommended, Asked: t.NeedsUser.Asked,
-		})
+		seen[root] = true
+		fs, code, err := h.openBoardFiles(r.Context(), b)
+		if err != nil {
+			if code != http.StatusNotFound {
+				log.Printf("inbox: board %d: %v", b.ID, err)
+			}
+			continue
+		}
+		items, err := openQuestions(b.ID, fs)
+		if err != nil {
+			log.Printf("inbox: board %d: %v", b.ID, err)
+			continue
+		}
+		out = append(out, items...)
 	}
-	// Oldest first: the director has waited longest on those.
-	slices.SortStableFunc(out, func(a, b InboxItem) int { return a.Asked.Compare(b.Asked) })
-	writeJSON(w, 200, out)
+	writeInbox(w, out)
 }
 
 // ProgressStill is one captioned image attachment in a board-wide timeline.

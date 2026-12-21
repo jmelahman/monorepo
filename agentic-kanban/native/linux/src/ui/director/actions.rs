@@ -246,7 +246,7 @@ impl StudioWindow {
     }
 
     /// Sends an answer once: a second click while it is out does nothing.
-    pub(super) fn answer_inbox_question(self: &Rc<Self>, item: InboxItem, answer: String) {
+    pub(in crate::ui) fn answer_inbox_question(self: &Rc<Self>, item: InboxItem, answer: String) {
         let Some(api) = self.state.borrow().api.clone() else {
             return;
         };
@@ -273,6 +273,13 @@ impl StudioWindow {
         });
     }
 
+    /// Puts the confirmation away where it is, on the answered ticket.
+    pub(in crate::ui) fn dismiss_answer(self: &Rc<Self>) {
+        if self.answers.borrow_mut().dismiss(Instant::now()) {
+            self.render_director();
+        }
+    }
+
     /// Puts the confirmation away and opens the next question's ticket.
     pub(super) fn next_inbox_question(self: &Rc<Self>) {
         if !self.answers.borrow_mut().dismiss(Instant::now()) {
@@ -284,11 +291,11 @@ impl StudioWindow {
             answers
                 .open(&st.inbox)
                 .first()
-                .map(|item| item.slug.clone())
+                .map(|item| (item.board_id, item.slug.clone()))
         };
         self.render_director();
-        if let Some(slug) = next {
-            self.open_ticket_by_slug(&slug, TicketTab::Info);
+        if let Some((board_id, slug)) = next {
+            self.open_ticket_by_slug(board_id, &slug, TicketTab::Info);
         }
     }
 }

@@ -29,19 +29,6 @@ impl StudioWindow {
         ids
     }
 
-    pub(super) fn inbox_board_ids(st: &AppState) -> Vec<i64> {
-        let mut ids = Vec::new();
-        if let Some(dir) = st.director_board.as_ref() {
-            ids.push(dir.id);
-        }
-        for b in st.project_boards() {
-            if !ids.contains(&b.id) {
-                ids.push(b.id);
-            }
-        }
-        ids
-    }
-
     pub(super) fn effective_queue_summary(st: &AppState) -> Option<QueueSummary> {
         if let Some(q) = &st.queue_summary {
             return Some(q.clone());

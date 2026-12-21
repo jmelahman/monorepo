@@ -5,7 +5,11 @@ import { AnsweredCard } from "./AnsweredCard";
 import { NEEDS_YOU_WIDTH } from "./shell";
 import { type Answered, questionKey } from "./useAnswer";
 
-export type FocusTicket = (slug: string, opts?: { tab?: "info" | "agent" }) => void;
+export type FocusTicket = (
+  boardId: number,
+  slug: string,
+  opts?: { tab?: "info" | "agent" },
+) => void;
 
 // WaitingOnYou is the right-hand inbox column beside the director terminal:
 // each open question renders as a card with its options, or a free-text
@@ -28,12 +32,14 @@ export function WaitingOnYou({
 }) {
   const at = answered ? Math.min(answered.index, items.length) : 0;
   const rows = items.map((item, index) => (
-    <NeedsYouRow
+    <QuestionCard
       key={questionKey(item)}
       item={item}
       busy={busy}
       onAnswer={(answer) => onAnswer(item, answer, index)}
-      onFocusTicket={onFocusTicket}
+      onOpenTicket={
+        onFocusTicket && (() => onFocusTicket(item.board_id, item.slug, { tab: "info" }))
+      }
     />
   ));
   if (answered) {
@@ -45,7 +51,10 @@ export function WaitingOnYou({
         answered={answered}
         hasNext={items.length > 0}
         onNext={() => onNext(items[at] ?? items[0])}
-        onOpenTicket={onFocusTicket && (() => onFocusTicket(answered.item.slug, { tab: "info" }))}
+        onOpenTicket={
+          onFocusTicket &&
+          (() => onFocusTicket(answered.item.board_id, answered.item.slug, { tab: "info" }))
+        }
       />,
     );
   }
@@ -64,30 +73,37 @@ export function WaitingOnYou({
   );
 }
 
-function NeedsYouRow({
+// QuestionCard is one open question. Without onOpenTicket it is already on
+// its ticket, so it leaves the title out.
+export function QuestionCard({
   item,
   busy,
   onAnswer,
-  onFocusTicket,
+  onOpenTicket,
 }: {
   item: InboxItem;
   busy: boolean;
   onAnswer: (answer: string) => void;
-  onFocusTicket?: FocusTicket;
+  onOpenTicket?: () => void;
 }) {
   const [customAnswer, setCustomAnswer] = useState("");
 
   const options = item.options ?? [];
 
   return (
-    <div className="flex flex-col gap-2 border border-border bg-surface px-3 py-2.5 font-mono text-[12px]">
-      <button
-        type="button"
-        onClick={() => onFocusTicket?.(item.slug, { tab: "info" })}
-        className="truncate text-left font-mono text-[12px] text-accent-500 hover:underline"
-      >
-        {item.title}
-      </button>
+    <div
+      data-question-card
+      className="flex flex-col gap-2 border border-border bg-surface px-3 py-2.5 font-mono text-[12px]"
+    >
+      {onOpenTicket && (
+        <button
+          type="button"
+          onClick={onOpenTicket}
+          className="truncate text-left font-mono text-[12px] text-accent-500 hover:underline"
+        >
+          {item.title}
+        </button>
+      )}
       <div className="text-[13px] text-fg">{item.question}</div>
       {options.length > 0 ? (
         <div className="flex flex-col gap-1.5 pt-0.5">

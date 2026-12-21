@@ -101,6 +101,7 @@ impl StudioWindow {
         *self.last_rendered_overview_filters.borrow_mut() = None;
         *self.last_rendered_overview.borrow_mut() = None;
         *self.last_rendered_ticket_info.borrow_mut() = None;
+        *self.last_rendered_ticket_question.borrow_mut() = None;
         *self.last_rendered_progress_thumbs.borrow_mut() = None;
         *self.last_rendered_progress_pairs.borrow_mut() = None;
         *self.last_rendered_progress_sidebar.borrow_mut() = None;
@@ -344,7 +345,7 @@ impl StudioWindow {
     }
 
     pub(super) fn refresh_director_and_inbox(self: &Rc<Self>) {
-        let (api, dir_id, primary_queue_id, queue_board_ids, inbox_board_ids) = {
+        let (api, dir_id, primary_queue_id, queue_board_ids) = {
             let st = self.state.borrow();
             let Some(api) = st.api.clone() else { return };
             let Some(dir) = st.director_board.as_ref() else {
@@ -352,8 +353,7 @@ impl StudioWindow {
             };
             let primary_qid = st.selected_project_filter.unwrap_or(dir.id);
             let qids = Self::queue_board_ids(&st);
-            let iids = Self::inbox_board_ids(&st);
-            (api, dir.id, primary_qid, qids, iids)
+            (api, dir.id, primary_qid, qids)
         };
         let tokio = self.tokio.clone();
         let weak = Rc::downgrade(self);
@@ -371,17 +371,9 @@ impl StudioWindow {
                     if let Err(err) = &pause_res {
                         failures.push(("/api/pause", err.clone()));
                     }
-                    let mut inbox = Vec::new();
-                    for bid in inbox_board_ids {
-                        match api.inbox(bid).await {
-                            Ok(mut items) => {
-                                for item in &mut items {
-                                    item.board_id = bid;
-                                }
-                                inbox.extend(items);
-                            }
-                            Err(err) => failures.push(("/api/boards/{id}/inbox", err)),
-                        }
+                    let inbox = api.inbox().await;
+                    if let Err(err) = &inbox {
+                        failures.push(("/api/inbox", err.clone()));
                     }
                     let mut queues = Vec::new();
                     for bid in queue_board_ids {
@@ -407,7 +399,10 @@ impl StudioWindow {
                         if let Ok(pause) = pause_res {
                             st.global_paused = Some(pause.paused);
                         }
-                        st.inbox = inbox;
+                        // A failed poll keeps the questions already shown.
+                        if let Ok(inbox) = inbox {
+                            st.inbox = inbox;
+                        }
                         st.queue_summary = if queues.is_empty() {
                             None
                         } else {
@@ -421,6 +416,7 @@ impl StudioWindow {
                     s.render_queue_chip();
                     s.render_director();
                     s.render_tickets_list();
+                    s.render_ticket_question();
                 }
                 Err(err) => {
                     s.report_load_failure(

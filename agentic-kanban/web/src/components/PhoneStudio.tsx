@@ -82,7 +82,7 @@ export function PhoneStudio({
     foreground: "var(--color-fg)",
   }).foreground;
 
-  const inboxQ = useInbox(boardId, true);
+  const inboxQ = useInbox(true);
   const statusQ = useQuery({
     queryKey: queryKeys.director(boardId),
     queryFn: () => api.director(boardId),
@@ -109,7 +109,7 @@ export function PhoneStudio({
   const composerRef = useRef<HTMLTextAreaElement>(null);
   useAutoGrow(composerRef, rootRef, composer);
 
-  const { answered, settled, sending, answer, dismiss } = useAnswer(boardId);
+  const { answered, settled, sending, answer, dismiss } = useAnswer();
   const inbox = useMemo(
     () => (inboxQ.data ?? []).filter((q) => !settled.has(questionKey(q))),
     [inboxQ.data, settled],
@@ -123,19 +123,22 @@ export function PhoneStudio({
   const current = answered ? null : (activeInbox[0] ?? null);
   const currentKey = current ? questionKey(current) : "";
   const totalCount = inbox.length;
-  const currentIndex = current ? inbox.findIndex((q) => q.slug === current.slug) : -1;
+  const currentIndex = current ? inbox.findIndex((q) => questionKey(q) === currentKey) : -1;
 
   // The ticket on screen: the one just answered, else the one being asked about.
-  const shownSlug = answered?.item.slug ?? current?.slug ?? "";
+  const shownQuestion = answered?.item ?? current;
+  const shownBoardId = shownQuestion?.board_id ?? 0;
+  const shownSlug = shownQuestion?.slug ?? "";
   const fileQ = useQuery({
-    queryKey: queryKeys.fileTicket(boardId, shownSlug),
-    queryFn: () => ignoreNotFound(() => api.getFileTicket(boardId, shownSlug), null),
-    enabled: boardId > 0 && !!shownSlug,
+    queryKey: queryKeys.fileTicket(shownBoardId, shownSlug),
+    queryFn: () => ignoreNotFound(() => api.getFileTicket(shownBoardId, shownSlug), null),
+    enabled: shownBoardId > 0 && !!shownSlug,
     retry: false,
   });
 
   const attachments = fileQ.data?.attachments;
-  const pair = current && attachments ? latestPair(boardId, current.slug, attachments) : null;
+  const pair =
+    current && attachments ? latestPair(current.board_id, current.slug, attachments) : null;
 
   const sendMut = useMutation({
     mutationFn: (text: string) => api.sendDirector(boardId, text),
@@ -228,7 +231,9 @@ export function PhoneStudio({
             answered={answered}
             hasNext={activeInbox.length > 0}
             onNext={dismiss}
-            onOpenTicket={fileQ.data?.id ? () => onOpenTicket(boardId, fileQ.data!.id!) : undefined}
+            onOpenTicket={
+              fileQ.data?.id ? () => onOpenTicket(shownBoardId, fileQ.data!.id!) : undefined
+            }
           />
         )}
 
@@ -240,7 +245,7 @@ export function PhoneStudio({
             {fileQ.data?.id ? (
               <button
                 type="button"
-                onClick={() => onOpenTicket(boardId, fileQ.data!.id!)}
+                onClick={() => onOpenTicket(shownBoardId, fileQ.data!.id!)}
                 className="text-left font-mono text-[13px] text-accent-500 underline"
               >
                 {current.title}

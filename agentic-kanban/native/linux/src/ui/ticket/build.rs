@@ -200,10 +200,19 @@ pub fn build_ticket_pane(tokio: TokioHandle) -> TicketWidgets {
         .spacing(14)
         .css_classes(["ticket-info-body"])
         .build();
+    let question_box = gtk4::Box::builder()
+        .orientation(gtk4::Orientation::Vertical)
+        .spacing(6)
+        .css_classes(["ticket-info-body"])
+        .visible(false)
+        .build();
+    let info_column = gtk4::Box::new(gtk4::Orientation::Vertical, 0);
+    info_column.append(&question_box);
+    info_column.append(&info_box);
     let info_scroll = gtk4::ScrolledWindow::builder()
         .vexpand(true)
         .hscrollbar_policy(gtk4::PolicyType::Never)
-        .child(&info_box)
+        .child(&info_column)
         .build();
 
     let body_stack = gtk4::Stack::builder().hexpand(true).vexpand(true).build();
@@ -248,6 +257,7 @@ pub fn build_ticket_pane(tokio: TokioHandle) -> TicketWidgets {
         diff_box,
         tasks_box,
         info_box,
+        question_box,
         show_still_a: Cell::new(false),
         stills: RefCell::new(HashMap::new()),
         stills_loading: RefCell::new(Vec::new()),

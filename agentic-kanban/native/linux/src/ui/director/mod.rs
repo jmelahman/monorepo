@@ -5,8 +5,10 @@ mod model;
 mod view;
 
 pub use answers::AnswerState;
+pub(in crate::ui) use answers::TicketCard;
 pub use build::build_director_pane;
 pub use model::{clamp_director_height, DirectorWidgets, StaffProbe, DIRECTOR_DEFAULT_HEIGHT};
+pub(in crate::ui) use view::CardPlace;
 
 #[cfg(test)]
 mod tests {

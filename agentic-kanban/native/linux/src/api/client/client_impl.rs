@@ -303,17 +303,9 @@ impl ApiClient {
             .await
     }
 
-    pub async fn inbox(&self, board_id: i64) -> Result<Vec<InboxItem>, String> {
-        let resp = self
-            .http
-            .get(self.url(&format!("/api/boards/{board_id}/inbox")))
-            .send()
-            .await
-            .map_err(|e| format!("inbox request: {e}"))?;
-        if resp.status() == reqwest::StatusCode::NOT_FOUND {
-            return Ok(Vec::new());
-        }
-        Self::parse_json(resp).await
+    /// Every board's open questions, oldest first.
+    pub async fn inbox(&self) -> Result<Vec<InboxItem>, String> {
+        self.get_json("/api/inbox").await
     }
 
     /// Answers a ticket's question. False means the answer was saved but no

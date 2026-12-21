@@ -536,9 +536,13 @@ Streams the named staff agent's terminal, like `/ws/boards/{id}/director`: text 
 
 `/director` is the director agent's terminal, like a session's PTY socket, and needs the director running. `/shell` is a plain shell at the board's checkout (its repo root, or `project_dir` for a project board), with its own sandbox built from the board's `[sandbox]` config like a ticket session's shell: the checkout and the repo's `.git` are writable, the usual home binds and `[sandbox]` binds/env/`nix_develop` apply, and `[sandbox] enabled = false` runs it on the host. It sets `KANBAN_BOARD_ID` and `KANBAN_API_URL` but not `KANBAN_SESSION_ID`. The shell is brokered per board independently of the director agent (starting, pausing or stopping the director doesn't close it), and stays alive across WebSocket reconnects with recent output replayed until it exits or the server stops.
 
+### `GET /api/inbox`
+
+Lists the unanswered questions of every board, oldest first: `[{ "board_id", "slug", "title", "column", "question", "options", "recommended", "asked" }]`. A slug is only unique within a board, so identify a question by `board_id` and `slug`, and answer it on that board. Boards that keep no `.board/` files, or whose files can't be read, are left out; boards sharing one directory are listed once.
+
 ### `GET /api/boards/{id}/inbox`
 
-Lists the board's unanswered questions, oldest first: `[{ "slug", "title", "column", "question", "options", "asked" }]`. It answers 404 for a board that keeps no `.board/` files.
+The same, for one board. It answers 404 for a board that keeps no `.board/` files.
 
 ### `POST /api/boards/{id}/files/{slug}/answer`, `POST /api/boards/{id}/files/{slug}/note`, `POST /api/boards/{id}/files/{slug}/ask`
 

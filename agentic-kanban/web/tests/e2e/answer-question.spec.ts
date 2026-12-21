@@ -1,9 +1,10 @@
 import { test as base, expect, type Page } from "@playwright/test";
-import { rm } from "node:fs/promises";
+import { cp, readFile, rm } from "node:fs/promises";
+import { join } from "node:path";
 import { api, type Board } from "./fixtures/api";
 import { askUser, createDirectorRepo, standInDirector } from "./fixtures/director";
 import { mountRootFromConfig } from "./fixtures/seed";
-import { PhoneDirector, StudioPage } from "./pages/StudioPage";
+import { PhoneDirector, StudioPage, TicketPane } from "./pages/StudioPage";
 
 // Answering a director's question, on desktop and phone: one send per answer,
 // the typed text survives a failure, and the answer is confirmed in place.
@@ -249,5 +250,104 @@ test.describe("Answering on a phone", () => {
     await expect(page.getByRole("alert")).toHaveCount(1);
     await expect(phone.answerField("free-text-note")).toHaveValue("Ship it");
     expect(sent).toEqual(["Ship it"]);
+  });
+});
+
+// A monorepo (a root board, which runs the director and is not shown on the
+// board, over one project board) and a second repo the director doesn't watch.
+// Every board asks under the same ticket slug.
+const everyBoard = test.extend<{
+  boards: { root: Board; other: Board; rootDir: string; otherRepo: string };
+}>({
+  boards: async ({}, use, testInfo) => {
+    const parent = mountRootFromConfig(testInfo);
+    const repo = await createDirectorRepo(parent);
+    const otherRepo = await createDirectorRepo(parent);
+    const sub = join(repo, "sub");
+    await cp(join(repo, ".board"), join(sub, ".board"), { recursive: true });
+    const name = `e2e-every-${Date.now()}-${testInfo.workerIndex}`;
+    const root = await api.createBoard({ name, repo_path: repo });
+    const project = await api.createBoard({
+      name: `${name}-sub`,
+      repo_path: repo,
+      project_dir: "sub",
+    });
+    const other = await api.createBoard({ name: `${name}-other`, repo_path: otherRepo });
+    await use({ root, other, rootDir: repo, otherRepo });
+    for (const b of [other, project, root]) await api.deleteBoard(b.id).catch(() => {});
+    for (const dir of [repo, otherRepo]) {
+      await rm(dir, { recursive: true, force: true }).catch(() => {});
+    }
+  },
+});
+
+async function answerOnDisk(repo: string, slug: string): Promise<string | undefined> {
+  const raw = await readFile(join(repo, ".board", "tickets", `${slug}.json`), "utf8");
+  return (JSON.parse(raw) as { needs_user?: { answer?: string } }).needs_user?.answer;
+}
+
+everyBoard.describe("Questions from every board", () => {
+  everyBoard.beforeEach(async ({ page, boards: { root, other, rootDir, otherRepo } }) => {
+    await standInDirector(page, root.id);
+    await askOnOpenableTicket(root, rootDir, "pick-one", "On the root?", ["Yes", "No"]);
+    await askOnOpenableTicket(other, otherRepo, "pick-one", "On the other repo?", ["Yes", "No"]);
+  });
+
+  const cases = [
+    { where: "a root board", question: "On the root?" },
+    { where: "a second repo's board", question: "On the other repo?" },
+  ];
+
+  for (const { where, question } of cases) {
+    everyBoard(`answers ${where} from the inbox`, async ({ page, boards }) => {
+      const studio = new StudioPage(page);
+      await studio.goto(boards.root.id);
+      const card = studio.director.card(question);
+
+      await card.getByRole("button", { name: "No" }).click();
+      await expect(studio.director.answered.root).toContainText("You answered: No");
+      await expect(studio.director.card(question)).toHaveCount(0);
+
+      const onRoot = where === "a root board";
+      await expect
+        .poll(() => answerOnDisk(boards.rootDir, "pick-one"))
+        .toBe(onRoot ? "No" : undefined);
+      await expect
+        .poll(() => answerOnDisk(boards.otherRepo, "pick-one"))
+        .toBe(onRoot ? undefined : "No");
+    });
+
+    everyBoard(`answers ${where} from the ticket`, async ({ page, boards }) => {
+      const studio = new StudioPage(page);
+      await studio.goto(boards.root.id);
+
+      await studio.director.card(question).getByRole("button", { name: "pick-one" }).click();
+      await expect(studio.ticketPane.question).toContainText(question);
+      await studio.ticketPane.question.getByRole("button", { name: "Yes" }).click();
+      await expect(studio.ticketPane.answered.root).toContainText("You answered: Yes");
+      await expect(studio.director.card(question)).toHaveCount(0);
+
+      await studio.ticketPane.answered.next.click();
+      await expect(studio.ticketPane.question).toHaveCount(0);
+      const [mine, theirs] =
+        where === "a root board"
+          ? [boards.rootDir, boards.otherRepo]
+          : [boards.otherRepo, boards.rootDir];
+      expect(await answerOnDisk(mine, "pick-one")).toBe("Yes");
+      expect(await answerOnDisk(theirs, "pick-one")).toBeUndefined();
+    });
+  }
+
+  everyBoard("answers from the ticket on a phone", async ({ page, boards }) => {
+    const phone = new PhoneDirector(page);
+    await phone.goto(boards.root.id);
+
+    // Both were asked in turn; the older one, on the root board, is up first.
+    await phone.ticketLink("pick-one").click();
+    const ticket = new TicketPane(page);
+    await ticket.question.getByRole("button", { name: "Yes" }).click();
+    await expect(ticket.answered.root).toContainText("You answered: Yes");
+    await expect.poll(() => answerOnDisk(boards.rootDir, "pick-one")).toBe("Yes");
+    expect(await answerOnDisk(boards.otherRepo, "pick-one")).toBeUndefined();
   });
 });

@@ -305,7 +305,11 @@ impl StudioWindow {
         let board_keys: Vec<OverviewBoardKey> = {
             let st = self.state.borrow();
             let projects = st.project_boards();
-            let waiting_slugs: HashSet<&str> = st.inbox.iter().map(|q| q.slug.as_str()).collect();
+            let waiting: HashSet<(i64, &str)> = st
+                .inbox
+                .iter()
+                .map(|q| (q.board_id, q.slug.as_str()))
+                .collect();
             let selected = st.selected_ticket.clone();
 
             let visible_boards: Vec<&Board> = projects
@@ -355,7 +359,7 @@ impl StudioWindow {
 
                     let mut ticket_keys = Vec::with_capacity(tickets.len());
                     for ticket in tickets {
-                        let is_waiting = waiting_slugs.contains(ticket.slug.as_str());
+                        let is_waiting = waiting.contains(&(board.id, ticket.slug.as_str()));
                         let sess = session_by_ticket.get(&ticket.id).copied();
                         let harness = sess.and_then(|s| bs.session_harness(s));
                         let tag = ticket_status_tag(

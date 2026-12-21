@@ -118,8 +118,10 @@ export function queuedCount(q: Pick<QueueSummary, "queued_count" | "ready_count"
 // Turn is one message of an agent's conversation.
 export type Turn = { role: "user" | "assistant" | string; text: string };
 
-// InboxItem is a question the director put to the user.
+// InboxItem is a question waiting on the user. A slug is only unique within a
+// board, so board_id and slug together name the ticket.
 export type InboxItem = {
+  board_id: number;
   slug: string;
   title: string;
   column: string;
@@ -168,5 +170,6 @@ export const directorApi = {
     }),
   directorLog: (boardId: number, n: number) =>
     request<Turn[]>(`/api/boards/${boardId}/director/log?n=${n}`),
-  inbox: (boardId: number) => request<InboxItem[]>(`/api/boards/${boardId}/inbox`),
+  // Every board's open questions, oldest first.
+  inbox: () => request<InboxItem[]>("/api/inbox"),
 };

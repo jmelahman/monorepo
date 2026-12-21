@@ -4,7 +4,7 @@ import { useBoardSubscription } from "@/hooks/useBoardSubscription";
 import { openTicketRequestStore, useScalarStore } from "@/store";
 import { PhoneStudio } from "./PhoneStudio";
 import { PhoneTickets } from "./PhoneTickets";
-import { projectLabel } from "./studioHelpers";
+import { projectLabel, ticketKey } from "./studioHelpers";
 import { TicketPane } from "./studio/TicketView";
 import { useInbox } from "./studio/useInbox";
 
@@ -30,9 +30,12 @@ export function PhoneApp({
   onOpenSettings: () => void;
 }) {
   const [screen, setScreen] = useState<PhoneScreen>({ kind: "home" });
-  const inboxQ = useInbox(director?.id ?? 0, true);
+  const inboxQ = useInbox(true);
   const inbox = useMemo(() => inboxQ.data ?? [], [inboxQ.data]);
-  const waitingSlugs = useMemo(() => new Set(inbox.map((q) => q.slug)), [inbox]);
+  const waitingTickets = useMemo(
+    () => new Set(inbox.map((q) => ticketKey(q.board_id, q.slug))),
+    [inbox],
+  );
 
   // Keep live updates coming while the ticket pane is open and PhoneTickets'
   // own board subscriptions are unmounted.
@@ -72,7 +75,7 @@ export function PhoneApp({
           <PhoneTickets
             boards={projectBoards}
             director={director}
-            waitingSlugs={waitingSlugs}
+            waitingTickets={waitingTickets}
             onBack={() => setScreen({ kind: "home" })}
             onSelectTicket={(boardId, ticketId) =>
               setScreen({ kind: "ticket", boardId, ticketId, from: "tickets" })
@@ -88,7 +91,7 @@ export function PhoneApp({
             boardId={screen.boardId}
             ticketId={screen.ticketId}
             projectName={board ? projectLabel(board, director) : ""}
-            waitingSlugs={waitingSlugs}
+            waitingTickets={waitingTickets}
             requestedTab={null}
             onClose={() =>
               setScreen(screen.from === "tickets" ? { kind: "tickets" } : { kind: "home" })

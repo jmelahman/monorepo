@@ -1,9 +1,11 @@
-import { useQueries, useQuery } from "@tanstack/react-query";
+import { useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent } from "react";
 import { api } from "@/api/client";
 import { queryKeys } from "@/api/keys";
+import { useBoardSubscription } from "@/hooks/useBoardSubscription";
 import { useShortcut } from "@/keys/useShortcut";
-import { fetchBoardStructure, openTicketRequestStore, ticketStore, useScalarStore } from "@/store";
+import { fetchBoardStructure, openTicketRequestStore, useScalarStore } from "@/store";
+import { useToast } from "@/toast";
 import { NewTicketModal } from "./NewTicketModal";
 import { useInbox } from "./studio/useInbox";
 import { DirectorDock } from "./studio/DirectorDock";
@@ -25,6 +27,7 @@ import {
   projectBoardsFor,
   projectLabel,
   readJSON,
+  ticketKey,
   writeJSON,
 } from "./studioHelpers";
 import { StudioOverview } from "./StudioOverview";
@@ -74,6 +77,8 @@ function DesktopStudio({
   request,
   onRequestHandled,
 }: StudioProps) {
+  const qc = useQueryClient();
+  const { push } = useToast();
   const boardsQ = useQuery({ queryKey: queryKeys.boards, queryFn: api.listBoards });
   const [fullscreen, setFullscreen] = useState(() => readJSON(DIRECTOR_FULLSCREEN_KEY, false));
   const [hidden, setHidden] = useState(() => readJSON(DIRECTOR_HIDDEN_KEY, false));
@@ -139,9 +144,12 @@ function DesktopStudio({
     [boards, director, selectedProject],
   );
 
-  const inboxQ = useInbox(director?.id ?? 0, true);
+  const inboxQ = useInbox(true);
   const inbox = useMemo(() => inboxQ.data ?? [], [inboxQ.data]);
-  const waitingSlugs = useMemo(() => new Set(inbox.map((q) => q.slug)), [inbox]);
+  const waitingTickets = useMemo(
+    () => new Set(inbox.map((q) => ticketKey(q.board_id, q.slug))),
+    [inbox],
+  );
 
   const newTicketBoard = newTicketBoardFor(projectBoards, director, selectedProject);
   // A monorepo director can be the target even when only its projects are
@@ -157,25 +165,6 @@ function DesktopStudio({
       queryFn: () => fetchBoardStructure(b.id),
     })),
   });
-
-  const findTicketBySlug = useCallback(
-    (slug: string): Active | null => {
-      for (let i = 0; i < projectBoards.length; i++) {
-        const st = structures[i]?.data;
-        if (!st) continue;
-        for (const ids of Object.values(st.ticketIdsByColumn)) {
-          for (const tid of ids) {
-            const t = ticketStore.get(tid);
-            if (t?.slug === slug) {
-              return { boardId: projectBoards[i].id, ticketId: tid };
-            }
-          }
-        }
-      }
-      return null;
-    },
-    [projectBoards, structures],
-  );
 
   // Opening a ticket shows it in the current main view: the sidebar docked
   // over the Board, or the full-width Ticket view. The director leaves
@@ -195,14 +184,21 @@ function DesktopStudio({
     [],
   );
 
+  // Questions name their ticket by board and slug. The server resolves the
+  // pair, so the ticket opens whether or not its board is shown (the repo's
+  // root board isn't).
   const focusTicketBySlug = useCallback(
-    (slug: string, opts?: { tab?: "info" | "agent" }) => {
-      const match = findTicketBySlug(slug);
-      if (match) {
-        selectTicket(match.boardId, match.ticketId, opts);
-      }
+    async (boardId: number, slug: string, opts?: { tab?: "info" | "agent" }) => {
+      // A failed lookup gets the global error toast.
+      const file = await qc.fetchQuery({
+        queryKey: queryKeys.fileTicket(boardId, slug),
+        queryFn: () => api.getFileTicket(boardId, slug),
+        staleTime: 0,
+      });
+      if (file.id) selectTicket(boardId, file.id, opts);
+      else push("error", "That ticket can't be opened yet. Please try again.");
     },
-    [findTicketBySlug, selectTicket],
+    [qc, push, selectTicket],
   );
 
   // The queue chip brings the director back and opens the stalled worker's
@@ -214,7 +210,7 @@ function DesktopStudio({
     if (reveal.target) {
       selectTicket(reveal.target.boardId, reveal.target.ticketId);
     } else if (inbox[0]) {
-      focusTicketBySlug(inbox[0].slug, { tab: "info" });
+      void focusTicketBySlug(inbox[0].board_id, inbox[0].slug, { tab: "info" });
     }
     // oxlint-disable-next-line react-hooks/exhaustive-deps
   }, [reveal?.seq]);
@@ -250,6 +246,11 @@ function DesktopStudio({
   // A ticket on a board that's gone stays closed.
   const shown = active && boards.some((b) => b.id === active.boardId) ? active : null;
   const shownBoard = shown ? (boards.find((b) => b.id === shown.boardId) ?? null) : null;
+  // The overview and board keep shown boards live; a ticket on any other
+  // board needs its own subscription.
+  useBoardSubscription(
+    shown && !projectBoards.some((b) => b.id === shown.boardId) ? shown.boardId : null,
+  );
 
   useShortcut("studio.closeTicket", () => setActive(null), { enabled: shown !== null });
 
@@ -298,7 +299,7 @@ function DesktopStudio({
                 boards={projectBoards}
                 director={director}
                 selectedProject={selectedProject}
-                waitingSlugs={waitingSlugs}
+                waitingTickets={waitingTickets}
                 selectedTicketId={shown?.ticketId ?? null}
                 onSelectTicket={selectTicket}
                 filters={boardFilters}
@@ -321,7 +322,7 @@ function DesktopStudio({
                       boardId={shown.boardId}
                       ticketId={shown.ticketId}
                       projectName={shownBoard ? projectLabel(shownBoard, director) : ""}
-                      waitingSlugs={waitingSlugs}
+                      waitingTickets={waitingTickets}
                       requestedTab={
                         requestedTab && requestedTab.ticketId === shown.ticketId
                           ? requestedTab
@@ -349,7 +350,7 @@ function DesktopStudio({
                   director={director}
                   selectedProject={selectedProject}
                   onSelectProject={onSelectProject}
-                  waitingSlugs={waitingSlugs}
+                  waitingTickets={waitingTickets}
                   selectedTicketId={shown?.ticketId ?? null}
                   onSelectTicket={selectTicket}
                 />
@@ -361,7 +362,7 @@ function DesktopStudio({
                     boardId={shown.boardId}
                     ticketId={shown.ticketId}
                     projectName={shownBoard ? projectLabel(shownBoard, director) : ""}
-                    waitingSlugs={waitingSlugs}
+                    waitingTickets={waitingTickets}
                     requestedTab={
                       requestedTab && requestedTab.ticketId === shown.ticketId ? requestedTab : null
                     }

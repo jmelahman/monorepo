@@ -4,7 +4,7 @@ import type { Board, Column } from "@/api/client";
 import { queryKeys } from "@/api/keys";
 import { useBoardSubscription } from "@/hooks/useBoardSubscription";
 import { fetchBoardStructure, type BoardStructure, useSession, useTicket } from "@/store";
-import { projectLabel } from "./studioHelpers";
+import { projectLabel, ticketKey } from "./studioHelpers";
 import { HarnessIcon, harnessClass } from "./HarnessBadge";
 import { AGENT_TONE_CLASS } from "./studio/agentState";
 import { ticketStatusTag } from "./studio/ticketPane";
@@ -36,7 +36,7 @@ export function StudioOverview({
   director,
   selectedProject: controlledProject,
   onSelectProject,
-  waitingSlugs,
+  waitingTickets,
   selectedTicketId,
   onSelectTicket,
 }: {
@@ -44,7 +44,7 @@ export function StudioOverview({
   director: Board | null;
   selectedProject?: string;
   onSelectProject?: (project: string) => void;
-  waitingSlugs: ReadonlySet<string>;
+  waitingTickets: ReadonlySet<string>;
   selectedTicketId: number | null;
   onSelectTicket: (boardId: number, ticketId: number, opts?: { tab?: "info" | "agent" }) => void;
 }) {
@@ -124,7 +124,7 @@ export function StudioOverview({
               board={p.board}
               label={p.label}
               structure={p.structure}
-              waitingSlugs={waitingSlugs}
+              waitingTickets={waitingTickets}
               selectedTicketId={selectedTicketId}
               onSelectTicket={onSelectTicket}
             />
@@ -139,14 +139,14 @@ function ProjectSection({
   board,
   label,
   structure,
-  waitingSlugs,
+  waitingTickets,
   selectedTicketId,
   onSelectTicket,
 }: {
   board: Board;
   label: string;
   structure: BoardStructure | undefined;
-  waitingSlugs: ReadonlySet<string>;
+  waitingTickets: ReadonlySet<string>;
   selectedTicketId: number | null;
   onSelectTicket: (boardId: number, ticketId: number, opts?: { tab?: "info" | "agent" }) => void;
 }) {
@@ -192,7 +192,7 @@ function ProjectSection({
                 ticketId={tid}
                 columnName={col.name}
                 sessionId={structure?.sessionIdByTicket[tid] ?? null}
-                waitingSlugs={waitingSlugs}
+                waitingTickets={waitingTickets}
                 selected={selectedTicketId === tid}
                 onSelect={onSelectTicket}
               />
@@ -209,7 +209,7 @@ function StudioTicketRow({
   ticketId,
   columnName,
   sessionId,
-  waitingSlugs,
+  waitingTickets,
   selected,
   onSelect,
 }: {
@@ -217,7 +217,7 @@ function StudioTicketRow({
   ticketId: number;
   columnName: string;
   sessionId: number | null;
-  waitingSlugs: ReadonlySet<string>;
+  waitingTickets: ReadonlySet<string>;
   selected: boolean;
   onSelect: (boardId: number, ticketId: number, opts?: { tab?: "info" | "agent" }) => void;
 }) {
@@ -225,7 +225,7 @@ function StudioTicketRow({
   const session = useSession(sessionId);
   if (!ticket) return null;
 
-  const isWaiting = Boolean(ticket.slug && waitingSlugs.has(ticket.slug));
+  const isWaiting = Boolean(ticket.slug && waitingTickets.has(ticketKey(boardId, ticket.slug)));
   const tag = ticketStatusTag(columnName, isWaiting, session, ticket.progress?.wait);
 
   return (

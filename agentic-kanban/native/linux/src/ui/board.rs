@@ -223,7 +223,11 @@ impl StudioWindow {
                 .iter()
                 .map(|b| (b.id, project_label(*b, st.director_board.as_ref())))
                 .collect();
-            let waiting: HashSet<&str> = st.inbox.iter().map(|q| q.slug.as_str()).collect();
+            let waiting: HashSet<(i64, &str)> = st
+                .inbox
+                .iter()
+                .map(|q| (q.board_id, q.slug.as_str()))
+                .collect();
             let staff: Vec<String> = visible
                 .iter()
                 .flat_map(|b| b.staff.iter().cloned())
@@ -255,7 +259,7 @@ impl StudioWindow {
                             .map(|d| d.as_secs() as i64)
                             .unwrap_or(0);
                         let live_session = sessions.get(&(board_id, ticket.id)).map(|(_, s)| *s);
-                        let is_waiting = waiting.contains(ticket.slug.as_str());
+                        let is_waiting = waiting.contains(&(board_id, ticket.slug.as_str()));
                         // A waiting card says so in its badge; no chip repeats it.
                         let progress = ticket_progress_chip(
                             ticket.progress.as_ref(),

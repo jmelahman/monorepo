@@ -257,6 +257,7 @@ pub struct StudioWindow {
     last_rendered_overview_filters: RefCell<Option<OverviewFiltersKey>>,
     last_rendered_overview: RefCell<Option<Vec<OverviewBoardKey>>>,
     last_rendered_ticket_info: RefCell<Option<TicketInfoKey>>,
+    last_rendered_ticket_question: RefCell<Option<(InboxItem, u64)>>,
     last_rendered_ticket_diff: RefCell<Option<TicketDiffKey>>,
     last_rendered_ticket_tasks: RefCell<Option<TicketTasksKey>>,
     updating_progress_scrubber: RefCell<bool>,

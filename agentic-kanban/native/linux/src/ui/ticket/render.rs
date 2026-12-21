@@ -6,12 +6,14 @@ use crate::ticket_view::{
     ticket_progress_chip, AgentStateSession, Still, TaskStateTone, PROGRESS_CLASSES,
 };
 use crate::ui::board::DEFAULT_TAXONOMY;
+use crate::ui::director::{CardPlace, TicketCard};
 use crate::ui::widgets::set_active;
 use crate::ui::{
     clear_box, StudioWindow, TicketDiffKey, TicketDiffState, TicketInfoKey, TicketTab,
     TicketTasksKey,
 };
 use gtk4::prelude::*;
+use std::rc::Rc;
 
 use super::build::{build_diff_file_code, empty_tab_card, section_heading};
 use super::model::{now_unix_secs, StillKey, WorkerKey};
@@ -333,6 +335,45 @@ impl StudioWindow {
 
     /// Renders the Info tab, skipping the rebuild when nothing it shows has
     /// changed so polls don't churn its widgets.
+    /// Draws the open ticket's question, or the confirmation of its answer,
+    /// above the rest of the Info tab. It has a box of its own, so a status
+    /// update doesn't rebuild the answer field under the user's cursor.
+    pub(in crate::ui) fn render_ticket_question(self: &Rc<Self>) {
+        let (card, revision) = {
+            let st = self.state.borrow();
+            let answers = self.answers.borrow();
+            let card = st.selected_ticket.as_ref().and_then(|sel| {
+                let bs = st.board_states.get(&sel.board_id)?;
+                let ticket = bs.tickets.iter().find(|t| t.id == sel.ticket_id)?;
+                answers.ticket_card(&st.inbox, sel.board_id, &ticket.slug)
+            });
+            (card, answers.revision())
+        };
+        let key = card.as_ref().map(|card| match card {
+            TicketCard::Open(item) => (item.clone(), revision),
+            TicketCard::Answered(answered) => (answered.item.clone(), revision),
+        });
+        if *self.last_rendered_ticket_question.borrow() == key {
+            return;
+        }
+        self.last_rendered_ticket_question.replace(key);
+        let container = &self.ticket.question_box;
+        // Removing the focused button would send focus to the text further
+        // down and scroll the card out of sight, so the box holds it instead.
+        if container.focus_child().is_some() {
+            container.set_focusable(true);
+            container.grab_focus();
+        }
+        clear_box(container);
+        container.set_visible(card.is_some());
+        let Some(card) = card else { return };
+        container.append(&section_heading("WAITING ON YOU"));
+        container.append(&match card {
+            TicketCard::Open(item) => self.question_card(&item, false),
+            TicketCard::Answered(answered) => self.answered_card(&answered, CardPlace::Ticket),
+        });
+    }
+
     pub(super) fn render_ticket_info(&self) {
         let Some(info) = self.ticket_info_key() else {
             *self.last_rendered_ticket_info.borrow_mut() = None;

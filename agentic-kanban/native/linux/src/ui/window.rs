@@ -499,6 +499,7 @@ impl StudioWindow {
             last_rendered_overview_filters: RefCell::new(None),
             last_rendered_overview: RefCell::new(None),
             last_rendered_ticket_info: RefCell::new(None),
+            last_rendered_ticket_question: RefCell::new(None),
             last_rendered_ticket_diff: RefCell::new(None),
             last_rendered_ticket_tasks: RefCell::new(None),
             updating_progress_scrubber: RefCell::new(false),

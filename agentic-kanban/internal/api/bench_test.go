@@ -30,6 +30,7 @@ func hotEndpoints() []hotEndpoint {
 		{"sessions", func(f *perffixture.Fixture) string { return fmt.Sprintf("/api/boards/%d/sessions", first(f)) }},
 		{"tickets", func(f *perffixture.Fixture) string { return fmt.Sprintf("/api/boards/%d/state", first(f)) }},
 		{"inbox", func(f *perffixture.Fixture) string { return fmt.Sprintf("/api/boards/%d/inbox", first(f)) }},
+		{"inbox-all", func(*perffixture.Fixture) string { return "/api/inbox" }},
 		{"queue", func(f *perffixture.Fixture) string { return fmt.Sprintf("/api/boards/%d/queue", first(f)) }},
 		{"research", func(f *perffixture.Fixture) string { return fmt.Sprintf("/api/boards/%d/research", first(f)) }},
 	}

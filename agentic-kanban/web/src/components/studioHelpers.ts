@@ -12,6 +12,11 @@ export async function ignoreNotFound<T>(fn: () => Promise<T>, fallback: T): Prom
   }
 }
 
+// ticketKey names a ticket across boards: two boards can hold the same slug.
+export function ticketKey(boardId: number, slug: string): string {
+  return `${boardId}:${slug}`;
+}
+
 // directors returns the boards that run a director: each repo's root board
 // (which also runs the boards in that repo's project directories), or each
 // board of a repo that has no root board.

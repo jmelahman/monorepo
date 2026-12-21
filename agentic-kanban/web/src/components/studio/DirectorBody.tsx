@@ -30,7 +30,7 @@ export function DirectorBody({
   onFocusTicket?: FocusTicket;
   tab?: DirectorTab;
 }) {
-  const inboxQ = useInbox(boardId, true);
+  const inboxQ = useInbox(true);
   const activePaneRef = useRef<HTMLDivElement | null>(null);
   const running = Boolean(status?.running);
 
@@ -39,7 +39,7 @@ export function DirectorBody({
     terminal?.focus({ preventScroll: true });
   }, [tab, boardId, running]);
 
-  const { answered, settled, sending, answer, dismiss } = useAnswer(boardId);
+  const { answered, settled, sending, answer, dismiss } = useAnswer();
   const inbox = useMemo(
     () => (inboxQ.data ?? []).filter((q) => !settled.has(questionKey(q))),
     [inboxQ.data, settled],
@@ -83,7 +83,7 @@ export function DirectorBody({
           onAnswer={answer}
           onNext={(next) => {
             dismiss();
-            if (next) onFocusTicket?.(next.slug, { tab: "info" });
+            if (next) onFocusTicket?.(next.board_id, next.slug, { tab: "info" });
           }}
           onFocusTicket={onFocusTicket}
         />
