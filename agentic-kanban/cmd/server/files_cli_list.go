@@ -10,10 +10,11 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/jmelahman/kanban/internal/board"
+	"github.com/jmelahman/kanban/internal/client"
 )
 
 func (o *filesOpts) listCmd() *cobra.Command {
-	var all, inbox bool
+	var all, inbox, summary bool
 	var column, lane, reporter string
 	var labels []string
 	c := &cobra.Command{
@@ -45,7 +46,10 @@ func (o *filesOpts) listCmd() *cobra.Command {
 				if !missing {
 					return err
 				}
-				tsj, problems, serverStaff, ok, serr := o.serverList(ctx, all)
+				tsj, problems, serverStaff, ok, serr := o.serverList(ctx, client.FileListQuery{
+					All: all, Summary: !o.asJSON || summary,
+					Column: column, Lane: lane, Reporter: reporter, Labels: labels, Inbox: inbox,
+				})
 				if !ok {
 					return err
 				}
@@ -64,6 +68,11 @@ func (o *filesOpts) listCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
+			if summary || !o.asJSON {
+				for i := range ts {
+					ts[i] = ts[i].Summary()
+				}
+			}
 			tsj := toJSON(ts)
 			if o.asJSON {
 				o.annotateTickets(ctx, tsj)
@@ -73,6 +82,7 @@ func (o *filesOpts) listCmd() *cobra.Command {
 	}
 	c.Flags().BoolVar(&all, "all", false, "include archived tickets")
 	c.Flags().BoolVar(&inbox, "inbox", false, "only tickets waiting on the user's answer")
+	c.Flags().BoolVar(&summary, "summary", false, "with --json, omit body, notes and history from each ticket")
 	c.Flags().StringVar(&column, "column", "", "only this column")
 	c.Flags().StringVar(&lane, "lane", "", "only this lane")
 	c.Flags().StringSliceVar(&labels, "label", nil, "only tickets carrying all these labels")

@@ -433,9 +433,54 @@ func (c *Client) GetFileTicket(ctx context.Context, boardID int64, slug string) 
 // ListFileTickets lists a board's .board/ tickets and broken files, restoring
 // a missing mirror from the database first: GET /api/boards/{id}/files.
 func (c *Client) ListFileTickets(ctx context.Context, boardID int64, all bool) (json.RawMessage, error) {
+	return c.ListFileTicketsQuery(ctx, boardID, FileListQuery{All: all})
+}
+
+// ListFileTicketsSummary is ListFileTickets with summary=1, omitting each
+// ticket's body, notes and history from the response.
+func (c *Client) ListFileTicketsSummary(ctx context.Context, boardID int64, all bool) (json.RawMessage, error) {
+	return c.ListFileTicketsQuery(ctx, boardID, FileListQuery{All: all, Summary: true})
+}
+
+// FileListQuery selects the filters and shape of GET /api/boards/{id}/files.
+type FileListQuery struct {
+	All      bool
+	Summary  bool
+	Column   string
+	Lane     string
+	Reporter string
+	Labels   []string
+	Inbox    bool
+}
+
+// ListFileTicketsQuery lists a board's .board/ tickets with the query's
+// filters, restoring a missing mirror from the database first.
+func (c *Client) ListFileTicketsQuery(ctx context.Context, boardID int64, opts FileListQuery) (json.RawMessage, error) {
 	path := fmt.Sprintf("/api/boards/%d/files", boardID)
-	if all {
-		path += "?all=1"
+	q := url.Values{}
+	if opts.All {
+		q.Set("all", "1")
+	}
+	if opts.Summary {
+		q.Set("summary", "1")
+	}
+	if opts.Column != "" {
+		q.Set("column", opts.Column)
+	}
+	if opts.Lane != "" {
+		q.Set("lane", opts.Lane)
+	}
+	if opts.Reporter != "" {
+		q.Set("reporter", opts.Reporter)
+	}
+	for _, l := range opts.Labels {
+		q.Add("label", l)
+	}
+	if opts.Inbox {
+		q.Set("inbox", "1")
+	}
+	if enc := q.Encode(); enc != "" {
+		path += "?" + enc
 	}
 	return c.do(ctx, http.MethodGet, path, nil, http.StatusOK)
 }

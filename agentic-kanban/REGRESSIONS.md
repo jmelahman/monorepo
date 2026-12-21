@@ -390,6 +390,24 @@ is internal and kept out of the published `docs/` site.
   from the cache under a short lock, derive blocked reasons outside it (or cache
   per head), then assemble progress.
 
+### Ticket listing must not query per ticket or reparse unchanged files
+
+- `GET /api/boards/{id}/files` must load database ticket ids and active
+  sessions once per request (`ListTickets`, `ListArchivedTickets`,
+  `ListSessionsByBoard`), never per listed ticket: `fileTicketMeta` scanning
+  all board tickets for each row made listing a Done-heavy board spend most
+  of the request in SQLite.
+- `board.Store.List` caches each parsed ticket file by path and stat identity
+  (size, mtime, same-file inode) and clones cache entries when returning.
+  Validation still runs against the current `board.json` on every list, broken
+  files report their cached parse error, and write/read-modify-write paths
+  read fresh from disk. Without the identity check an outside edit (even one
+  keeping the same size) would be hidden; without revalidation a board.json
+  column/lane edit would not reject stale cached tickets.
+- `GET /api/boards/{id}/files?summary=1` and `kanban files list --summary`
+  omit `body`, `notes` and `history`; keep the default API and
+  `kanban files list --json` responses complete.
+
 ### Hot session polls must not redo per-row work
 
 - Keep `task_category` out of the board-list session projection: it is used for

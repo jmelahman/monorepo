@@ -155,7 +155,23 @@ func (s *Store) List(withArchived bool) ([]Ticket, []Problem, error) {
 		if !ok || e.IsDir() {
 			continue
 		}
-		t, err := s.read(&b, sl)
+		path, err := s.ticketPath(sl)
+		if err != nil {
+			problems = append(problems, Problem{Slug: sl, Err: err.Error()})
+			continue
+		}
+		info, err := os.Stat(path)
+		if err != nil {
+			if errors.Is(err, fs.ErrNotExist) {
+				err = fmt.Errorf("%s: %w", sl, ErrNotFound)
+			}
+			problems = append(problems, Problem{Slug: sl, Err: err.Error()})
+			continue
+		}
+		t, err := cachedTicket(path, sl, info)
+		if err == nil {
+			err = t.validate(&b)
+		}
 		if err != nil {
 			problems = append(problems, Problem{Slug: sl, Err: err.Error()})
 			continue
@@ -599,15 +615,10 @@ func (s *Store) read(b *Board, sl string) (Ticket, error) {
 	if err != nil {
 		return Ticket{}, err
 	}
-	var t Ticket
-	if err := readJSON(path, &t); err != nil {
-		if errors.Is(err, fs.ErrNotExist) {
-			return t, fmt.Errorf("%s: %w", sl, ErrNotFound)
-		}
+	t, err := parseTicket(path, sl)
+	if err != nil {
 		return t, err
 	}
-	t.Slug = sl
-	t.deriveReporter()
 	if err := t.validate(b); err != nil {
 		return t, err
 	}

@@ -130,6 +130,47 @@ func TestFilesCLIListFilters(t *testing.T) {
 	}
 }
 
+// TestFilesCLIListSummaryCompatibility checks files list --json still prints
+// the full ticket by default and --summary omits body, notes and history.
+func TestFilesCLIListSummaryCompatibility(t *testing.T) {
+	root := t.TempDir()
+	mustFiles(t, root, "init", "--name", "Demo")
+	mustFiles(t, root, "new", "One", "--body", "the body")
+	mustFiles(t, root, "note", "one", "a note")
+	check := func(args []string) map[string]any {
+		t.Helper()
+		var got struct {
+			Tickets []map[string]any `json:"tickets"`
+		}
+		if err := json.Unmarshal([]byte(mustFiles(t, root, append([]string{"list", "--json"}, args...)...)), &got); err != nil {
+			t.Fatal(err)
+		}
+		if len(got.Tickets) != 1 || got.Tickets[0]["slug"] != "one" {
+			t.Fatalf("list %v = %+v", args, got.Tickets)
+		}
+		return got.Tickets[0]
+	}
+	full := check(nil)
+	if full["body"] != "the body" {
+		t.Fatalf("default list body = %v, want the body", full["body"])
+	}
+	if notes, _ := full["notes"].([]any); len(notes) != 1 {
+		t.Fatalf("default list notes = %v, want one", full["notes"])
+	}
+	if hist, _ := full["history"].([]any); len(hist) == 0 {
+		t.Fatalf("default list history = %v, want non-empty", full["history"])
+	}
+	lean := check([]string{"--summary"})
+	if lean["title"] != "One" || lean["column"] != "Backlog" {
+		t.Fatalf("summary ticket = %+v", lean)
+	}
+	for _, field := range []string{"body", "notes", "history"} {
+		if _, ok := lean[field]; ok {
+			t.Errorf("summary ticket has %q: %+v", field, lean)
+		}
+	}
+}
+
 // TestFilesCLIRefusesBadInput checks that bad input fails without a usage dump.
 func TestFilesCLIRefusesBadInput(t *testing.T) {
 	root := t.TempDir()

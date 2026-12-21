@@ -717,6 +717,7 @@ Lists tickets by column and rank as `COLUMN SLUG TITLE`, marking tickets with an
 | `--label`  | all     | Only tickets carrying all these labels (comma-separated or repeated, case-insensitive). |
 | `--reporter` | all   | Only tickets reported by `user`, `agent`, or an actor name such as `director`, `worker` or a staff agent. |
 | `--inbox`  | `false` | Only tickets waiting on your answer. |
+| `--summary` | `false` | With `--json`, omit each ticket's `body`, `notes` and `history` and print only its listing fields. The default `--json` keeps them. |
 
 ### `files show <slug>`
 

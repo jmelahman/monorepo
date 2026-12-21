@@ -590,7 +590,7 @@ Read-only lifecycle report: same authorization and query parameters as prune (`b
 
 ### `GET /api/boards/{id}/files`
 
-Lists the board's `.board/` tickets and any broken ticket files as `{ "tickets", "problems" }`; `?all=1` includes archived tickets. Query filters `column`, `lane`, `label` (repeatable/comma-separated), `reporter` (`user`, `agent` or an actor name) and `inbox=1` narrow the list like `kanban files list`. If `.board/board.json`, `.board/tickets/` or the whole directory is missing, the server first re-exports the missing mirror from the database without removing any database ticket, column or lane. The other `.board/` read routes restore a missing mirror the same way.
+Lists the board's `.board/` tickets and any broken ticket files as `{ "tickets", "problems" }`; `?all=1` includes archived tickets. Query filters `column`, `lane`, `label` (repeatable/comma-separated), `reporter` (`user`, `agent` or an actor name) and `inbox=1` narrow the list like `kanban files list`. `summary=1` omits each ticket's `body`, `notes` and `history` for callers that only need a listing row; the default response keeps them. If `.board/board.json`, `.board/tickets/` or the whole directory is missing, the server first re-exports the missing mirror from the database without removing any database ticket, column or lane. The other `.board/` read routes restore a missing mirror the same way.
 
 ### `GET /api/boards/{id}/files/{slug}`
 

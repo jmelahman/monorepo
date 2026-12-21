@@ -83,8 +83,8 @@ func TestHotHandlersFixture(t *testing.T) {
 		} else if counts.Queries == 0 {
 			t.Errorf("%s: counted no SQL statements", ep.name)
 		}
-		if perftest.FilesSupported && ep.name == "inbox" && counts.Opens < float64(perffixture.S.Tickets) {
-			t.Errorf("%s: counted %v file opens, want at least one per ticket (%d)", ep.name, counts.Opens, perffixture.S.Tickets)
+		if perftest.FilesSupported && ep.name == "inbox" && counts.Opens >= float64(perffixture.S.Tickets) {
+			t.Errorf("%s: counted %v file opens, want fewer than one per ticket (%d) on a warm cached poll", ep.name, counts.Opens, perffixture.S.Tickets)
 		}
 	}
 }
@@ -92,12 +92,15 @@ func TestHotHandlersFixture(t *testing.T) {
 // TestInsightsPollAvoidsFixtureIO measures both sides of the cache on the
 // large benchmark fixture. A cached poll should not reopen any board files.
 func TestInsightsPollAvoidsFixtureIO(t *testing.T) {
-	f := perffixture.New(t, perffixture.L)
 	for _, ep := range hotEndpoints() {
 		if !strings.HasPrefix(ep.name, "insights-") {
 			continue
 		}
 		t.Run(ep.name, func(t *testing.T) {
+			// One fixture per endpoint: the parsed-ticket cache is shared by
+			// path, so an earlier endpoint's board scan would make this
+			// endpoint's cold call look cached.
+			f := perffixture.New(t, perffixture.L)
 			get := func() { f.Get(t, ep.path(f)) }
 			if _, err := f.Files.Drain(); err != nil {
 				t.Fatal(err)

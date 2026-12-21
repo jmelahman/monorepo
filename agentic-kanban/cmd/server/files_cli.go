@@ -281,12 +281,12 @@ func (o *filesOpts) readServerBoard(ctx context.Context) (*client.Client, int64,
 
 // serverList reads the board's ticket list from the server, which restores a
 // missing mirror from the database first. ok is false without a server board.
-func (o *filesOpts) serverList(ctx context.Context, all bool) (tickets []ticketJSON, problems []board.Problem, staff []string, ok bool, err error) {
+func (o *filesOpts) serverList(ctx context.Context, q client.FileListQuery) (tickets []ticketJSON, problems []board.Problem, staff []string, ok bool, err error) {
 	c, id, ok, err := o.readServerBoard(ctx)
 	if !ok || err != nil {
 		return nil, nil, nil, ok, err
 	}
-	raw, err := c.ListFileTickets(ctx, id, all)
+	raw, err := c.ListFileTicketsQuery(ctx, id, q)
 	if err != nil {
 		return nil, nil, nil, true, err
 	}

@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"log"
@@ -80,6 +81,7 @@ func (h *handlers) listFileTickets(w http.ResponseWriter, r *http.Request) {
 	}
 	q := r.URL.Query()
 	all := q.Get("all") == "1"
+	summary := q.Get("summary") == "1"
 	tickets, problems, err := fs.List(all)
 	if err != nil {
 		h.httpError(w, err, http.StatusInternalServerError)
@@ -101,7 +103,7 @@ func (h *handlers) listFileTickets(w http.ResponseWriter, r *http.Request) {
 			staff = append(staff, st.Name)
 		}
 	}
-	out := make([]fileTicketResp, 0, len(tickets))
+	selected := make([]board.Ticket, 0, len(tickets))
 	for _, t := range tickets {
 		if column != "" && !strings.EqualFold(t.Column, column) {
 			continue
@@ -125,8 +127,21 @@ func (h *handlers) listFileTickets(w http.ResponseWriter, r *http.Request) {
 		if missingLabel {
 			continue
 		}
-		id, active := h.fileTicketMeta(r.Context(), pathID(r), t.Slug)
-		out = append(out, fileTicketResp{Slug: t.Slug, ID: id, ActiveSessionID: active, Ticket: t})
+		selected = append(selected, t)
+	}
+	// Load each ticket's database id and active session once for the whole
+	// list instead of scanning all board tickets per returned row.
+	var metas map[string]fileTicketMeta
+	if len(selected) > 0 {
+		metas = h.fileTicketMetas(r.Context(), pathID(r))
+	}
+	out := make([]fileTicketResp, 0, len(selected))
+	for _, t := range selected {
+		m := metas[t.Slug]
+		if summary {
+			t = t.Summary()
+		}
+		out = append(out, fileTicketResp{Slug: t.Slug, ID: m.id, ActiveSessionID: m.active, Ticket: t})
 	}
 	if problems == nil {
 		problems = []board.Problem{}
@@ -245,6 +260,51 @@ func (h *handlers) boardProgress(w http.ResponseWriter, r *http.Request) {
 	}
 	slices.SortStableFunc(out, func(a, b ProgressStill) int { return a.Added.Compare(b.Added) })
 	writeJSON(w, http.StatusOK, out)
+}
+
+// fileTicketMeta is a file ticket's database number and active session id.
+type fileTicketMeta struct {
+	id     int64
+	active *int64
+}
+
+// fileTicketMetas loads the database ids and active session ids of every
+// ticket on a board in one pass, for listFileTickets. It avoids a full
+// board-ticket scan (and progress decoration) per listed ticket.
+func (h *handlers) fileTicketMetas(ctx context.Context, boardID int64) map[string]fileTicketMeta {
+	out := map[string]fileTicketMeta{}
+	active, err := h.store.ListTickets(ctx, boardID)
+	if err != nil {
+		active = nil
+	}
+	archived, err := h.store.ListArchivedTickets(ctx, boardID)
+	if err != nil {
+		archived = nil
+	}
+	sessions, err := h.store.ListSessionsByBoard(ctx, boardID)
+	if err != nil {
+		sessions = nil
+	}
+	byTicket := make(map[int64]*db.Session, len(sessions))
+	for i := range sessions {
+		byTicket[sessions[i].TicketID] = &sessions[i]
+	}
+	add := func(ts []db.Ticket) {
+		for i := range ts {
+			if _, seen := out[ts[i].Slug]; seen {
+				continue
+			}
+			var activeID *int64
+			if sess := byTicket[ts[i].ID]; sess != nil && h.sessionNotExited(sess) {
+				id := sess.ID
+				activeID = &id
+			}
+			out[ts[i].Slug] = fileTicketMeta{id: ts[i].ID, active: activeID}
+		}
+	}
+	add(active)
+	add(archived)
+	return out
 }
 
 type fileTicketResp struct {
