@@ -497,14 +497,16 @@ director)
 *)
   printf 'WORKER_STARTED\n'
   while [ ! -f "` + idleMarker + `" ]; do sleep 0.05; done
-  printf '\033[2J\033[1;1H> Type your message\n'
+  printf '\033[2J\033[1;1H› Ask Codex to do anything\n'
   : > "` + idledMarker + `"
   sleep 60
   ;;
 esac
 `
-	if err := os.WriteFile(filepath.Join(binDir, "claude"), []byte(script), 0o755); err != nil {
-		t.Fatalf("write fake claude: %v", err)
+	for _, name := range []string{"claude", "codex"} {
+		if err := os.WriteFile(filepath.Join(binDir, name), []byte(script), 0o755); err != nil {
+			t.Fatalf("write fake %s: %v", name, err)
+		}
 	}
 	t.Cleanup(func() {
 		data, _ := os.ReadFile(filepath.Join(pidsDir, "pids"))
@@ -573,7 +575,7 @@ esac
 		t.Fatalf("PATCH director limits: status %d", resp.StatusCode)
 	}
 
-	apiJSON(t, fmt.Sprintf("%s/api/tickets/%d/session", baseURL, ticket.ID), nil, &sess)
+	apiJSON(t, fmt.Sprintf("%s/api/tickets/%d/session", baseURL, ticket.ID), map[string]string{"harness": "codex"}, &sess)
 	apiJSON(t, fmt.Sprintf("%s/api/sessions/%d/start", baseURL, sess.ID), nil, &sess)
 
 	ws1 := dialAttachWS(t, addr, sess.ID)
@@ -617,7 +619,7 @@ esac
 	// Reconnecting while the persisted state is already idle must not send
 	// the delivered notice again, even with the websocket still open.
 	ws2 := dialAttachWS(t, addr, sess.ID)
-	readWSUntil(t, ws2, "Type your message")
+	readWSUntil(t, ws2, "Ask Codex to do anything")
 	time.Sleep(1500 * time.Millisecond)
 	data, _ := os.ReadFile(recv)
 	if got := strings.Count(string(data), "[kanban] session"); got != 1 {
@@ -629,19 +631,52 @@ esac
 	_ = ws2.Close()
 
 	// Put the session back into a stale working state on the same idle
-	// screen, then reconnect and keep the websocket open while waiting for
-	// the reconciled finish notice.
+	// screen, clear the delivered notices, then reconnect and keep the
+	// websocket open while waiting for the newly reconciled finish notice.
+	if err := os.WriteFile(recv, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
 	apiJSON(t, fmt.Sprintf("%s/api/sessions/%d/activity", baseURL, sess.ID), map[string]string{"state": "working"}, nil)
 	ws3 := dialAttachWS(t, addr, sess.ID)
-	readWSUntil(t, ws3, "Type your message")
-	waitForNoticeCount(2, 10*time.Second)
+	readWSUntil(t, ws3, "Ask Codex to do anything")
+	waitForNoticeCount(1, 10*time.Second)
 	time.Sleep(300 * time.Millisecond)
 	data, _ = os.ReadFile(recv)
-	if got := strings.Count(string(data), "[kanban] session"); got != 2 {
-		t.Fatalf("finish notices after reconnect = %d, want exactly 2; input:\n%s", got, data)
+	var sessionNotices []string
+	for line := range strings.SplitSeq(string(data), "\n") {
+		if strings.Contains(line, "[kanban] session") {
+			sessionNotices = append(sessionNotices, strings.TrimSpace(line))
+		}
 	}
-	if !strings.Contains(string(data), fmt.Sprintf("[kanban] session %d", sess.ID)) || !strings.Contains(string(data), "finished") {
-		t.Fatalf("director input missing reconnect finished notice for session %d: %q", sess.ID, data)
+	if len(sessionNotices) != 1 {
+		t.Fatalf("session notices after reconnect = %d, want exactly 1; input:\n%s", len(sessionNotices), data)
+	}
+	line := sessionNotices[0]
+	if !strings.Contains(line, fmt.Sprintf("[kanban] session %d", sess.ID)) || !strings.Contains(line, "finished") {
+		t.Fatalf("reconnect notice = %q, want finished notice for session %d", line, sess.ID)
+	}
+	resp, err = http.Get(fmt.Sprintf("%s/api/boards/%d/sessions", baseURL, boardRow.ID))
+	if err != nil {
+		t.Fatalf("GET board sessions: %v", err)
+	}
+	var boardSessions []struct {
+		ID     int64  `json:"id"`
+		Status string `json:"status"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&boardSessions); err != nil {
+		resp.Body.Close()
+		t.Fatalf("decode board sessions: %v", err)
+	}
+	resp.Body.Close()
+	status := ""
+	for _, s := range boardSessions {
+		if s.ID == sess.ID {
+			status = s.Status
+			break
+		}
+	}
+	if status != "idle" {
+		t.Fatalf("session %d status after reconnect = %q, want idle", sess.ID, status)
 	}
 	_ = ws3.Close()
 

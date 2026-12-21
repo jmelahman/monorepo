@@ -63,16 +63,17 @@ is internal and kept out of the published `docs/` site.
   `lastOutput` zero, so idle detection must come from rendered screen markers,
   not output recency alone.
 - After `Director.Autostart`, the server reconciles every running session in
-  an active DB status, not just `working`: a rendered ready prompt
-  (`› Ask Codex to do anything`, OpenCode's `Ask anything…`, Claude/agy
-  prompts, or a bare `>`/`❯`/`›` line in the bottom rendered lines) applies
-  the missed `finished` transition; a rendered permission dialog applies
-  `waiting`; a busy screen applies `working` (for example an `awaiting_perm`
-  worker approved while disconnected, or an `idle` worker that resumed). The
-  derived target status is the dedupe: later restarts and reconnects see the
-  row already there and send nothing. A stored `awaiting_perm` is overridden
-  only by a positive busy signal (agy background tasks, an OpenCode
-  spinner/busy line, Codex's working status) or a rendered idle prompt.
+  an active DB status, not just `working`: a rendered ready prompt applies
+  the missed `finished` transition immediately on Codex (`› Ask Codex to do
+  anything` or a bare `>`/`❯`/`›` line) and OpenCode (`Ask anything…` or a
+  bare glyph), and on Claude/agy when the idle hook reported idle; a rendered
+  permission dialog applies `waiting`; a busy screen applies
+  `working` (for example an `awaiting_perm` worker approved while
+  disconnected, or an `idle` worker that resumed). The derived target status
+  is the dedupe: later restarts and reconnects see the row already there and
+  send nothing. A stored `awaiting_perm` is overridden only by a positive busy
+  signal (agy background tasks, an OpenCode spinner/busy line, Codex's
+  working status) or an OpenCode/Codex rendered idle prompt.
   Recent output alone—including startup grace on a recovered PTY—must not
   override it: an unrecognized dialog screen keeps `prompt-blocked` rather
   than sending a spurious `working` notice.
@@ -85,10 +86,16 @@ is internal and kept out of the published `docs/` site.
   `starting`, `idle`, `working` and `awaiting_perm` reconcile, or a lingering
   PTY could revive an inactive session.
 - Status-line repaints (for example Codex's `5h limit` footer) bump
-  `last_output_at` while the worker is idle, so the strong idle prompt check
-  must run before recent-output/busy-status fallbacks. Don't add a bare
-  `>`/`❯ ` prefix rule to the general legacy raw-tail path: an approval
-  dialog's `> 1. Yes, run command` starts with the same glyph. Render the
+  `last_output_at` while the worker is idle, so Codex/OpenCode's rendered
+  idle prompt check must run before recent-output/busy-status fallbacks.
+  Scope that unconditional rendered-prompt override to harnesses with a
+  complete positive busy-screen signal (`codex`, `opencode`): Claude and agy
+  can render their composer prompt or bare glyph while a turn is still
+  running, and agy's busy detector only covers background tasks/spinner, so
+  keep the idle-hook gate for them or fresh output with a working hook gets
+  misclassified as waiting/finished. Don't add a bare `>`/`❯ ` prefix rule to
+  the general legacy raw-tail path: an approval dialog's `> 1. Yes, run
+  command` starts with the same glyph. Render the
   screen at the PTY's cols/rows (`vtscreen.Render`) instead of stripping
   escapes from the raw stream. Scan rendered permission-dialog patterns
   independently of a visible ready prompt: Codex keeps `› Ask Codex to do

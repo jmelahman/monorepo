@@ -143,11 +143,13 @@ func ClassifyActivitySize(now time.Time, running bool, dbStatus, harnessID strin
 		return info
 	}
 
-	// A ready prompt on the rendered screen means the agent is waiting for
-	// input even when a hook left the DB status working or status-line
-	// repaints (such as a usage-limit banner) kept lastOutput recent.
+	// TUIs with a complete busy-screen signal (Codex and OpenCode) can trust
+	// a rendered ready prompt over a stale working hook or recent status-line
+	// repaint. Claude and agy keep their composer prompt or bare glyph visible
+	// while a turn is still running, so for them only trust a prompt when the
+	// idle hook reported idle; fresh output keeps the worker working.
 	// See REGRESSIONS.md: "Server restart reconciles worker activity and idle prompts"
-	if idleAt >= 0 {
+	if idleAt >= 0 && (renderedPromptOverridesWorking(harnessID) || dbStatus == "idle") {
 		info.State = ActivityWaitingForInput
 		return info
 	}
@@ -390,6 +392,14 @@ func renderedTailLines(raw []byte, cols, rows int) []string {
 		}
 	}
 	return lines
+}
+
+// renderedPromptOverridesWorking reports whether a harness has a complete
+// positive screen busy signal, so a rendered ready prompt can override fresh
+// output and a working hook. Claude has no screen busy detector and agy only
+// detects background tasks/spinner, so both keep their idle-hook prompt gate.
+func renderedPromptOverridesWorking(harnessID string) bool {
+	return harnessID == "codex" || harnessID == "opencode"
 }
 
 // renderedIdlePromptIndex returns the newest rendered line index showing an
