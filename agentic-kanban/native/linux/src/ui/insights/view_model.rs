@@ -787,10 +787,8 @@ fn quality_bucket(raw: &InsightsHarnessChurnBucket) -> HarnessQualityBucket {
     }
 }
 
-fn duration_text(seconds: Option<f64>, n: i64) -> String {
-    seconds.map_or("—".to_string(), |s| {
-        format!("{} · n={n}", format_human_duration(s))
-    })
+fn duration_text(seconds: Option<f64>) -> String {
+    seconds.map_or("—".to_string(), format_human_duration)
 }
 
 fn quality_row(
@@ -814,7 +812,7 @@ fn quality_row(
     let first_pass_rate = (landed > 0).then(|| first_pass as f64 / landed as f64);
     let first_pass_text = if landed > 0 {
         format!(
-            "{}% · {first_pass}/{landed}",
+            "{}%",
             ((100.0 * first_pass as f64) / landed as f64).round() as i64
         )
     } else {
@@ -823,22 +821,14 @@ fn quality_row(
     let time_seconds = raw.median_time_to_land_seconds;
     let active_seconds = raw.median_active_seconds;
     let tokens_per = raw.tokens_per_landed_ticket;
-    let tokens_text = tokens_per.map_or("—".to_string(), |per| {
-        format!(
-            "{} · n={}/{}",
-            format_token_count(per),
-            raw.token_tickets,
-            landed
-        )
-    });
+    let tokens_text = tokens_per.map_or("—".to_string(), format_token_count);
     let lines = raw.median_diff_lines;
     let files = raw.median_diff_files;
     let size_text = lines.map_or("—".to_string(), |l| {
         format!(
-            "{} ln / {} f · n={}",
+            "{} ln / {} f",
             l.round() as i64,
-            files.unwrap_or(0.0).round() as i64,
-            raw.diff_size_tickets
+            files.unwrap_or(0.0).round() as i64
         )
     });
     let small = quality_bucket(&raw.churn_by_size.small);
@@ -867,10 +857,10 @@ fn quality_row(
         post_land_defects: raw.post_land_defects,
         time_to_land_seconds: time_seconds,
         time_to_land_n: raw.time_to_land_tickets,
-        time_to_land_text: duration_text(time_seconds, raw.time_to_land_tickets),
+        time_to_land_text: duration_text(time_seconds),
         active_seconds,
         active_n: raw.active_time_tickets,
-        active_text: duration_text(active_seconds, raw.active_time_tickets),
+        active_text: duration_text(active_seconds),
         tokens_per_landed_ticket: tokens_per,
         token_tickets: raw.token_tickets,
         token_coverage: raw.token_coverage,

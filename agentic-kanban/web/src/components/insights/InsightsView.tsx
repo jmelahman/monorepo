@@ -660,6 +660,23 @@ const qualityColumns: QualityColumn[] = [
   },
 ];
 
+function qualityCellTitle(row: HarnessQualityRow, key: HarnessQualitySortKey): string | undefined {
+  const sample = (n: number, hasValue: boolean) =>
+    hasValue && n < row.landed ? `${n}/${row.landed} landed tickets` : undefined;
+  switch (key) {
+    case "time":
+      return sample(row.time_to_land_n, row.time_to_land_seconds != null);
+    case "active":
+      return sample(row.active_n, row.active_seconds != null);
+    case "size":
+      return sample(row.diff_size_tickets, row.median_diff_lines != null);
+    case "tokens":
+      return sample(row.token_tickets, row.tokens_per_landed_ticket != null);
+    default:
+      return undefined;
+  }
+}
+
 function qualityCell(row: HarnessQualityRow, key: HarnessQualitySortKey): string {
   switch (key) {
     case "label":
@@ -751,6 +768,7 @@ function HarnessQualityTable({ data }: { data: InsightsReport }) {
                 {qualityColumns.map((c) => (
                   <td
                     key={c.key}
+                    title={qualityCellTitle(row, c.key)}
                     className="whitespace-nowrap px-1.5 py-1"
                     style={c.key === "label" ? { paddingLeft: row.depth ? 18 : 6 } : undefined}
                   >

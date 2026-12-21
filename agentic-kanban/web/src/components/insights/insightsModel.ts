@@ -495,21 +495,16 @@ function qualityRow(
   const landed = raw.landed_tickets;
   const firstPass = raw.first_pass_tickets;
   const firstPassRate = landed > 0 ? firstPass / landed : null;
-  const firstPassText =
-    landed > 0 ? `${Math.round((100 * firstPass) / landed)}% · ${firstPass}/${landed}` : "—";
-  const durationText = (seconds: number | null | undefined, n: number) =>
-    seconds == null ? "—" : `${formatHumanDuration(seconds)} · n=${n}`;
+  const firstPassText = landed > 0 ? `${Math.round((100 * firstPass) / landed)}%` : "—";
+  const durationText = (seconds: number | null | undefined) =>
+    seconds == null ? "—" : formatHumanDuration(seconds);
   const timeSeconds = raw.median_time_to_land_seconds ?? null;
   const activeSeconds = raw.median_active_seconds ?? null;
   const tokensPer = raw.tokens_per_landed_ticket ?? null;
-  const tokensText =
-    tokensPer == null ? "—" : `${formatTokenCount(tokensPer)} · n=${raw.token_tickets}/${landed}`;
+  const tokensText = tokensPer == null ? "—" : formatTokenCount(tokensPer);
   const lines = raw.median_diff_lines ?? null;
   const files = raw.median_diff_files ?? null;
-  const sizeText =
-    lines == null
-      ? "—"
-      : `${Math.round(lines)} ln / ${Math.round(files ?? 0)} f · n=${raw.diff_size_tickets}`;
+  const sizeText = lines == null ? "—" : `${Math.round(lines)} ln / ${Math.round(files ?? 0)} f`;
   const small = qualityBucket(raw.churn_by_size.small);
   const medium = qualityBucket(raw.churn_by_size.medium);
   const large = qualityBucket(raw.churn_by_size.large);
@@ -531,10 +526,10 @@ function qualityRow(
     post_land_defects: raw.post_land_defects,
     time_to_land_seconds: timeSeconds,
     time_to_land_n: raw.time_to_land_tickets,
-    time_to_land_text: durationText(timeSeconds, raw.time_to_land_tickets),
+    time_to_land_text: durationText(timeSeconds),
     active_seconds: activeSeconds,
     active_n: raw.active_time_tickets,
-    active_text: durationText(activeSeconds, raw.active_time_tickets),
+    active_text: durationText(activeSeconds),
     tokens_per_landed_ticket: tokensPer,
     token_tickets: raw.token_tickets,
     token_coverage: raw.token_coverage ?? null,

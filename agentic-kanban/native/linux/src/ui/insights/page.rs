@@ -532,6 +532,21 @@ fn quality_cell_text(row: &HarnessQualityRow, key: QualitySortKey) -> String {
     }
 }
 
+fn quality_cell_tooltip(row: &HarnessQualityRow, key: QualitySortKey) -> Option<String> {
+    let sample = |n: i64, has_value: bool| {
+        (has_value && n < row.landed).then(|| format!("{n}/{} landed tickets", row.landed))
+    };
+    match key {
+        QualitySortKey::TimeToLand => {
+            sample(row.time_to_land_n, row.time_to_land_seconds.is_some())
+        }
+        QualitySortKey::Active => sample(row.active_n, row.active_seconds.is_some()),
+        QualitySortKey::Size => sample(row.diff_size_tickets, row.median_diff_lines.is_some()),
+        QualitySortKey::Tokens => sample(row.token_tickets, row.tokens_per_landed_ticket.is_some()),
+        _ => None,
+    }
+}
+
 fn render_quality_grid(
     rows: Rc<Vec<HarnessQualityRow>>,
     sort: Rc<RefCell<QualitySortState>>,
@@ -598,6 +613,8 @@ fn render_quality_grid(
                 } else {
                     format!("{} landed tickets", row.landed)
                 };
+                cell.set_tooltip_text(Some(&tip));
+            } else if let Some(tip) = quality_cell_tooltip(row, *key) {
                 cell.set_tooltip_text(Some(&tip));
             }
             grid.attach(&cell, col as i32, row_idx as i32 + 1, 1, 1);
