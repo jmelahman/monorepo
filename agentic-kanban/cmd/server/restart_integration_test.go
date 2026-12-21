@@ -508,6 +508,14 @@ esac
 			t.Fatalf("write fake %s: %v", name, err)
 		}
 	}
+	// The server samples harness quotas on the activity reports below; answer
+	// `agy usage --json` from the fake instead of a host CLI so the test never
+	// reads this machine's real account state.
+	// See REGRESSIONS.md: "Host usage limits change dispatch and notices".
+	agyScript := "#!/bin/sh\nif [ \"$1\" = usage ] && [ \"$2\" = --json ]; then printf '%s' '{\"status\":\"SUCCESS\",\"command\":{\"name\":\"usage\",\"data\":{\"groups\":[]}}}'; exit 0; fi\nexec sleep 60\n"
+	if err := os.WriteFile(filepath.Join(binDir, "agy"), []byte(agyScript), 0o755); err != nil {
+		t.Fatalf("write fake agy: %v", err)
+	}
 	t.Cleanup(func() {
 		data, _ := os.ReadFile(filepath.Join(pidsDir, "pids"))
 		for line := range strings.FieldsSeq(string(data)) {
@@ -524,6 +532,7 @@ esac
 	baseURL := "http://" + addr
 	env := cleanServerEnv(
 		"TMPDIR=/tmp",
+		"HOME="+t.TempDir(),
 		"PATH="+binDir+string(os.PathListSeparator)+os.Getenv("PATH"),
 		"KANBAN_CONFIG="+cfgPath,
 		"KANBAN_BOARD_COMMIT=0",

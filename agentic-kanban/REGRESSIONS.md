@@ -681,6 +681,16 @@ is internal and kept out of the published `docs/` site.
   tests on a temporary home, clear the provider path overrides, and point
   `KANBAN_AGENTS_BIN` at an empty dir; set those paths explicitly for quota
   fixtures.
+- The activity-report endpoint samples quotas synchronously before answering,
+  so a bare-`api.NewMux` test without an isolated agents dir blocked on the
+  host's `agy usage --json` (measured 1.7s) and saw the host's real limit as a
+  director notice line. `internal/api`'s TestMain now points
+  `KANBAN_AGENTS_BIN` at an empty dir for the whole package, and
+  `kanbantest.RecordAgentArgv` pins its fake agent as the bin dir (its script
+  answers `usage --json` with no plan); a test that needs PATH resolution
+  clears the variable with `t.Setenv("KANBAN_AGENTS_BIN", "")`. A spawned
+  `kanban serve` inherits the test's env, so give it the same fake and a
+  temporary `HOME`.
 
 ### A push subscription is tied to one VAPID key
 
@@ -1254,6 +1264,23 @@ must only fill that empty reporter (`BackfillTicketReporter`), never call
 sync. A concurrent `MoveTicket`/`UpdateTicket` during the file write would
 otherwise be clobbered by the older title, body, labels and position, leaving
 the file stuck without the newer edit.
+
+### A file edit between a sync's write and its snapshot is un-synced, not carried
+
+`Sync` records what it wrote to a ticket file in its snapshot so its own
+write is not read back as a pending file change (otherwise every later
+database edit would lose to "both sides changed, files win"). The record must
+be the state `board.Store.Put` returns — what the sync put in the file,
+including fields Put derives, such as a reporter inferred from the creation
+history — never a fresh read of the file. `keepWrittenFile` re-read the file
+instead, so an edit landing between the write and that read (an agent
+archiving a ticket right after the first sync creates its file is the one
+that kept failing under load) was recorded as already synced; the next sync
+then saw only the database as changed and reverted the edit. Tests that edit
+a file the sync just wrote must first wait for a completed sync (the
+`waitBaselined` helper), or their edit lands before the sync's activity
+baseline and is treated as made while the server was down: activity, but no
+ticket event.
 
 ### SQLite write transactions must reserve the lock before reading
 

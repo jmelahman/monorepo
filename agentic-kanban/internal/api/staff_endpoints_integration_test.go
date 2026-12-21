@@ -147,6 +147,7 @@ func TestStaffEndpointsRunning(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	t.Setenv("KANBAN_AGENTS_BIN", bin)
 
 	e := newEnv(t)
 	b := seedStaffBoard(t, e, "Staff Running", e.repoPath, []board.StaffAgent{

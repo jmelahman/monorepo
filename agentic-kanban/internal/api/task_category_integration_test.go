@@ -21,6 +21,7 @@ func TestRunTicketSnapshotsTaskCategoryAtDispatch(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	t.Setenv("KANBAN_AGENTS_BIN", bin)
 
 	b := e.seedBoard("Categories")
 	cols, err := e.store.ListColumns(t.Context(), b.ID)

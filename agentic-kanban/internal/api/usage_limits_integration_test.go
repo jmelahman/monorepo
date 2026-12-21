@@ -35,6 +35,7 @@ func TestRunUsageReset(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Setenv("PATH", home+":"+os.Getenv("PATH"))
+	t.Setenv("KANBAN_AGENTS_BIN", home)
 	b := e.seedBoard("Caps")
 	e.initBoardFiles("Caps", &board.Director{HarnessLimits: map[string]int{"codex": 2}})
 	tk := e.seedTicket(b, "Do it")

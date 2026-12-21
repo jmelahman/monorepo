@@ -18,6 +18,18 @@ func TestMain(m *testing.M) {
 		panic(err)
 	}
 	os.Setenv("HOME", home)
+	// Usage sampling runs on activity reports, dispatch and queue reads, so
+	// every test in this package must keep it off the host's installed CLIs:
+	// a host `agy usage --json` reports the caller's real account quota. An
+	// empty pinned-agents dir makes every harness unresolvable, which the
+	// samplers treat as no plan. Tests that spawn a fake agent point
+	// KANBAN_AGENTS_BIN at their own dir (kanbantest.RecordAgentArgv does)
+	// or clear it to fall back to PATH.
+	agentsBin, err := os.MkdirTemp("", "kanban-api-agents-bin")
+	if err != nil {
+		panic(err)
+	}
+	os.Setenv("KANBAN_AGENTS_BIN", agentsBin)
 	for _, key := range []string{"XDG_DATA_HOME", "CLAUDE_CONFIG_DIR", "CODEX_HOME"} {
 		os.Unsetenv(key)
 	}
@@ -26,5 +38,6 @@ func TestMain(m *testing.M) {
 	}
 	code := m.Run()
 	_ = os.RemoveAll(home)
+	_ = os.RemoveAll(agentsBin)
 	os.Exit(code)
 }
