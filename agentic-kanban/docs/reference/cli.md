@@ -421,13 +421,13 @@ This works like `session restart`, but it takes a ticket ID.
 
 ## `worktree report [--board <id>] [--idle-days N] [--json]`
 
-Read-only lifecycle report of worktrees: runs the same selection and safety checks as `worktree prune` without removing anything. Lists `Done` and archived tickets' worktrees, plus worktrees idle for at least `N` days when `--idle-days` is set, with each path's byte size and whether prune would keep or remove it. Branches with commits not in the base branch are listed as kept with the reason.
+Read-only lifecycle report of worktrees: runs the same selection and safety checks as `worktree prune` without removing anything. Lists `Done` and archived tickets' worktrees, plus worktrees idle for at least `N` days when `--idle-days` is set (0 to 3650), with each path's byte size and whether prune would keep or remove it. Branches with commits not in the base branch are listed as kept with the reason.
 
 ## `worktree prune [--board <id>] [--dry-run] [--idle-days N] [--json]`
 
 Backfills cleanup for existing sessions and leftover directories:
 
-- Removes the worktree and deletes the branch for each session whose ticket is in `Done` or archived, and with `--idle-days N` for stopped/error sessions whose worktree has been idle for at least `N` days (recorded lifecycle timestamps, else the worktree directory's mtime), when the branch is fully merged into the board's base branch (`git cherry` patch-equivalence).
+- Removes the worktree and deletes the branch for each session whose ticket is in `Done` or archived, and with `--idle-days N` (0 to 3650) for stopped/error sessions whose worktree has been idle for at least `N` days (recorded lifecycle timestamps, else the worktree directory's mtime), when the branch is fully merged into the board's base branch (`git cherry` patch-equivalence).
 - Treats a worktree as merged when the branch checked out there (its HEAD) is merged into the base, removes that HEAD branch, and keeps the original ticket branch when it has commits not contained in the base or HEAD branch.
 - Removes orphan paths under the boards' worktree roots that no session references: only registered worktrees of the board's repo are removed as worktrees, and plain directories only when empty. Unrelated repos, non-empty directories, and worktrees whose branch belongs to a non-`Done`, non-archived ticket are kept; paths modified in the last 10 minutes are skipped to avoid racing a starting session. Afterwards it runs `git worktree prune` for the repo.
 - Never deletes unmerged commits: any branch with commits not in the base branch is kept and skipped with a warning. Also skips worktrees with uncommitted tracked changes; untracked files don't block removal. Tickets not in `Done` or archived are only considered with `--idle-days`.

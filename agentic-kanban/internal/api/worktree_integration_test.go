@@ -603,6 +603,34 @@ func TestWorktreeReportAndPruneIdleDays(t *testing.T) {
 	}
 }
 
+func TestWorktreeIdleDaysRejectsInvalidAndOverflowingValues(t *testing.T) {
+	p := newPruneFixture(t, "Invalid Idle", false, true)
+	auth := map[string]string{api.ActorHeader: director.Actor}
+	for _, body := range []map[string]any{
+		{"board": p.board.ID, "idle_days": -1},
+		{"board": p.board.ID, "idle_days": 3651},
+	} {
+		resp := p.e.sendAs(http.MethodPost, "/api/worktrees/prune", body, auth)
+		assertStatus(t, resp, http.StatusBadRequest)
+	}
+	for _, query := range []string{"idle_days=-1", "idle_days=3651", "idle_days=notanint"} {
+		for _, path := range []string{
+			fmt.Sprintf("/api/worktrees/report?board=%d&%s", p.board.ID, query),
+			fmt.Sprintf("/api/worktrees/prune?board=%d&%s", p.board.ID, query),
+		} {
+			method := http.MethodGet
+			if strings.Contains(path, "/prune") {
+				method = http.MethodPost
+			}
+			resp := p.e.sendAs(method, path, nil, auth)
+			assertStatus(t, resp, http.StatusBadRequest)
+		}
+	}
+	if _, err := os.Stat(p.wt); err != nil {
+		t.Fatalf("invalid idle_days request removed worktree: %v", err)
+	}
+}
+
 func TestWorktreeIdlePruneKeepsUnmergedCommits(t *testing.T) {
 	p := newPruneFixture(t, "Idle Unmerged", false, false)
 	old := time.Now().Add(-40 * 24 * time.Hour).Unix()

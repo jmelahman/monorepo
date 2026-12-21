@@ -19,6 +19,7 @@ import (
 	"github.com/jmelahman/kanban/internal/board"
 	"github.com/jmelahman/kanban/internal/db"
 	"github.com/jmelahman/kanban/internal/git"
+	"github.com/jmelahman/kanban/internal/sandbox"
 	"github.com/jmelahman/kanban/internal/session"
 )
 
@@ -195,6 +196,11 @@ func (h *handlers) removeSessionWorktree(ctx context.Context, sess *db.Session, 
 			out.SkippedReason = "worktree removal failed"
 			return out
 		}
+		if home, err := os.UserHomeDir(); err == nil {
+			if err := sandbox.RemoveBunNodeModules(home, sess.WorktreePath); err != nil {
+				out.Warnings = append(out.Warnings, fmt.Sprintf("remove bun node_modules store for %s: %v", sess.WorktreePath, err))
+			}
+		}
 		out.RemovedPath = sess.WorktreePath
 	}
 
@@ -244,6 +250,30 @@ func isActiveSessionStatus(status string) bool {
 	}
 }
 
+// maxIdleDays caps idle_days so the duration cannot overflow and clients
+// cannot ask for absurd idle windows. It is 10 years.
+const maxIdleDays = 3650
+
+// validateIdleDays rejects negative or unreasonably large idle-day windows.
+func validateIdleDays(days int) error {
+	if days < 0 || days > maxIdleDays {
+		return fmt.Errorf("idle_days must be between 0 and %d", maxIdleDays)
+	}
+	return nil
+}
+
+// idleThreshold converts idle days to a safe Duration. Callers validate first;
+// clamping here also keeps direct callers from overflowing a Duration.
+func idleThreshold(days int) time.Duration {
+	if days <= 0 {
+		return 0
+	}
+	if days > maxIdleDays {
+		days = maxIdleDays
+	}
+	return time.Duration(days) * 24 * time.Hour
+}
+
 // pruneSessionSelection decides whether a ticket's worktree is eligible for
 // prune/report consideration. Done and archived tickets are eligible without
 // an age flag; other tickets become eligible only with idle_days > 0 and no
@@ -256,7 +286,7 @@ func pruneSessionSelection(t *db.Ticket, sess *db.Session, doneColID int64, idle
 		return true, fmt.Sprintf("ticket #%d (%s) is archived", t.ID, t.Slug)
 	}
 	if idleDays > 0 && !isActiveSessionStatus(sess.Status) && !lastActivity.IsZero() {
-		if now.Sub(lastActivity) >= time.Duration(idleDays)*24*time.Hour {
+		if now.Sub(lastActivity) >= idleThreshold(idleDays) {
 			return true, fmt.Sprintf("worktree idle since %s (%d+ days)", lastActivity.UTC().Format(time.RFC3339), idleDays)
 		}
 	}
@@ -331,14 +361,14 @@ func (h *handlers) worktreesPrune(w http.ResponseWriter, r *http.Request, forceD
 	}
 	if raw := strings.TrimSpace(r.URL.Query().Get("idle_days")); raw != "" {
 		n, err := strconv.Atoi(raw)
-		if err != nil || n < 0 {
-			h.httpError(w, errors.New("idle_days must be a non-negative integer"), http.StatusBadRequest)
+		if err != nil {
+			h.httpError(w, fmt.Errorf("idle_days must be an integer between 0 and %d", maxIdleDays), http.StatusBadRequest)
 			return
 		}
 		req.IdleDays = n
 	}
-	if req.IdleDays < 0 {
-		h.httpError(w, errors.New("idle_days must be a non-negative integer"), http.StatusBadRequest)
+	if err := validateIdleDays(req.IdleDays); err != nil {
+		h.httpError(w, err, http.StatusBadRequest)
 		return
 	}
 	boardIdent := ""
@@ -645,6 +675,9 @@ func (h *handlers) pruneOrphanWorktree(b *db.Board, base string, dryRun bool, p,
 	if err := os.RemoveAll(p); err != nil {
 		keep("kept: removal failed: "+err.Error(), true)
 		return
+	}
+	if home, err := os.UserHomeDir(); err == nil {
+		_ = sandbox.RemoveBunNodeModules(home, p)
 	}
 	seen[key] = true
 	res.Entries = append(res.Entries, worktreePruneEntry{

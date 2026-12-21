@@ -21,6 +21,7 @@ import (
 	"maps"
 	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
 	"slices"
 	"sort"
@@ -91,10 +92,11 @@ var DefaultHomeBinds = []string{
 	"go",
 	".npm",
 	".bun",
-	// Cargo's registry/git cache and rustup toolchains are shared across
-	// worktrees, like the Go and Bun caches above.
-	".cargo",
-	".rustup",
+	// Only Cargo's registry and git caches are writable. ~/.cargo's config and
+	// credentials and the ~/.rustup toolchains stay read-only through the
+	// sandbox's read-only root view.
+	".cargo/registry",
+	".cargo/git",
 }
 
 // SharedCacheDirs are the per-user build caches every default-profile worker
@@ -111,9 +113,14 @@ var SharedCacheDirs = []string{
 	".npm",
 	".bun",
 	".bun/install/cache",
-	".cargo",
-	".rustup",
+	".cargo/registry",
+	".cargo/git",
 }
+
+// BunNodeModulesStoreDir is the per-worktree node_modules store inside the
+// ~/.bun bind. It lives on the Bun cache's mount so hardlinks created by Bun
+// inside a sandbox work even when the worktree is a separate bind mount.
+const BunNodeModulesStoreDir = ".bun/install/kanban-node-modules"
 
 // EnsureSharedCaches creates the shared cache directories under home that
 // HomeBinds mounts read-write. A missing path is skipped by bwrap's bind, so
@@ -132,10 +139,12 @@ func EnsureSharedCaches(home string) error {
 
 // CacheEnv returns the shared build-cache environment for a default-profile
 // session in repoPath. Go, Bun and Cargo read and write the host caches
-// mounted by HomeBinds; CARGO_TARGET_DIR is shared per repository so compiled
-// dependencies are reused across that repo's worktrees without two unrelated
-// projects colliding in one target directory. Callers layer explicit
-// [sandbox].env and board env vars over these defaults.
+// mounted by HomeBinds (Cargo's CARGO_HOME stays ~/.cargo so its config and
+// credentials remain readable, while only registry and git are writable);
+// CARGO_TARGET_DIR is shared per repository so compiled dependencies are
+// reused across that repo's worktrees without two unrelated projects
+// colliding in one target directory. Callers layer explicit [sandbox].env and
+// board env vars over these defaults.
 func CacheEnv(home, repoPath string) map[string]string {
 	if home == "" {
 		return nil
@@ -152,6 +161,100 @@ func CacheEnv(home, repoPath string) map[string]string {
 		"CARGO_HOME":            filepath.Join(home, ".cargo"),
 		"CARGO_TARGET_DIR":      filepath.Join(home, ".cache", "kanban", "cargo-target", key),
 	}
+}
+
+// bunWorktreeKey identifies a worktree's node_modules store directory.
+func bunWorktreeKey(worktreePath string) string {
+	if worktreePath == "" {
+		return ""
+	}
+	abs, err := filepath.Abs(worktreePath)
+	if err != nil {
+		abs = worktreePath
+	}
+	sum := sha256.Sum256([]byte(filepath.Clean(abs)))
+	return hex.EncodeToString(sum[:12])
+}
+
+// BunNodeModulesStore returns the host directory that backs worktreePath's
+// node_modules symlinks. It is on the ~/.bun mount, next to the shared Bun
+// package cache, so sandboxed Bun installs can hardlink package files from the
+// cache without crossing a bind-mount boundary. The directory is removed when
+// the worktree is removed.
+func BunNodeModulesStore(home, worktreePath string) string {
+	if home == "" || worktreePath == "" {
+		return ""
+	}
+	return filepath.Join(home, filepath.FromSlash(BunNodeModulesStoreDir), bunWorktreeKey(worktreePath))
+}
+
+// PrepareBunNodeModules links each ignored, currently-missing node_modules next
+// to a tracked package.json in worktreePath to a directory on the ~/.bun mount.
+// Bun follows an existing node_modules symlink and installs into the target, so
+// its package files are hardlinked from ~/.bun/install/cache within one mount.
+// Paths whose node_modules is not gitignored are left alone so the worktree
+// never gains untracked files.
+//
+// See REGRESSIONS.md: "Bun hardlinks need one mount".
+func PrepareBunNodeModules(ctx context.Context, home, worktreePath string) error {
+	if home == "" || worktreePath == "" {
+		return nil
+	}
+	if _, err := os.Stat(worktreePath); err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil
+		}
+		return err
+	}
+	out, err := exec.CommandContext(ctx, "git", "-C", worktreePath, "ls-files", "-z", "--", "*package.json").Output()
+	if err != nil {
+		return fmt.Errorf("list tracked package.json files: %w", err)
+	}
+	store := BunNodeModulesStore(home, worktreePath)
+	for rel := range strings.SplitSeq(string(out), "\x00") {
+		rel = filepath.ToSlash(rel)
+		if rel == "" || (rel != "package.json" && !strings.HasSuffix(rel, "/package.json")) {
+			continue
+		}
+		pkgPath := filepath.Join(worktreePath, filepath.FromSlash(rel))
+		if info, err := os.Stat(pkgPath); err != nil || info.IsDir() {
+			continue
+		}
+		dirRel := path.Dir(rel)
+		if dirRel == "." {
+			dirRel = ""
+		}
+		nmRel := path.Join(dirRel, "node_modules")
+		linkPath := filepath.Join(worktreePath, filepath.FromSlash(nmRel))
+		if _, err := os.Lstat(linkPath); err == nil {
+			continue
+		} else if !errors.Is(err, fs.ErrNotExist) {
+			return err
+		}
+		// Trailing slash makes check-ignore match directory patterns for a
+		// path that does not exist yet.
+		if err := exec.CommandContext(ctx, "git", "-C", worktreePath, "check-ignore", "-q", "--", nmRel+"/").Run(); err != nil {
+			continue
+		}
+		target := filepath.Join(store, filepath.FromSlash(nmRel))
+		if err := os.MkdirAll(target, 0o755); err != nil {
+			return err
+		}
+		if err := os.Symlink(target, linkPath); err != nil && !errors.Is(err, fs.ErrExist) {
+			return err
+		}
+	}
+	return nil
+}
+
+// RemoveBunNodeModules deletes the store directory backing worktreePath's
+// node_modules symlinks when the worktree is removed.
+func RemoveBunNodeModules(home, worktreePath string) error {
+	store := BunNodeModulesStore(home, worktreePath)
+	if store == "" {
+		return nil
+	}
+	return os.RemoveAll(store)
 }
 
 // ClaudeConfigDir readies home/.claude as Claude Code's config directory and

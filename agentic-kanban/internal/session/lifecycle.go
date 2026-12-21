@@ -11,6 +11,7 @@ import (
 	"github.com/jmelahman/kanban/internal/db"
 	"github.com/jmelahman/kanban/internal/git"
 	"github.com/jmelahman/kanban/internal/hooks"
+	"github.com/jmelahman/kanban/internal/sandbox"
 )
 
 // Reconcile squares a session row with the live sandboxes. The row's status
@@ -223,6 +224,9 @@ func (m *Manager) Destroy(ctx context.Context, sessionID int64) error {
 		}
 		_ = git.RemoveWorktree(paths.RepoPath, sess.WorktreePath)
 		_ = os.RemoveAll(sess.WorktreePath)
+		if home, err := os.UserHomeDir(); err == nil {
+			_ = sandbox.RemoveBunNodeModules(home, sess.WorktreePath)
+		}
 		if sess.BranchName != "" {
 			_ = git.DeleteBranch(paths.RepoPath, sess.BranchName)
 		}

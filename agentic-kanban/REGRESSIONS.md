@@ -1129,3 +1129,24 @@ promise to pick up later. The completion prompt is only a backstop. Don't
 send it based on PTY silence or an old ready footer: a quiet worker may
 still be waiting inside a tool. Require idle status and a visible input
 prompt, and skip busy or disconnected agents rather than force delivery.
+
+### Bun hardlinks need one mount
+
+Linux `link()` returns `EXDEV` across distinct bind mounts even when both
+mounts are the same host filesystem, so Bun silently falls back to copying
+when `~/.bun` and the worktree are separate sandbox binds. Keep the target
+`node_modules` on the `~/.bun` mount: `PrepareBunNodeModules` points each
+ignored `node_modules` at `~/.bun/install/kanban-node-modules/<hash>` before
+the sandbox starts, and worktree removal deletes that store. Only link paths
+where `node_modules` is gitignored, and never replace an existing path or
+put the store in Git's tracked tree.
+
+### Filesync archive cleanup follows the archive write
+
+Filesync may stop a ticket's session before writing the archive so the
+worker doesn't keep running, but removing the worktree and branch must wait
+for `ArchiveTicket` to succeed. If the write fails, cleanup would strip an
+active ticket's worktree while the file and database still disagree. Keep
+`StopSessionForTicket` and `CleanupArchivedSessionForTicket` separate in
+`internal/filesync/state.go` and only call cleanup after the archive write
+returns nil.

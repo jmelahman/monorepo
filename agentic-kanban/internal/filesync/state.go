@@ -151,7 +151,7 @@ func (s *Syncer) archive(ctx context.Context, boardID, id int64, archived bool) 
 	typ := "ticket_archived"
 	var err error
 	if archived {
-		s.archiveSessionForTicket(ctx, id)
+		s.stopSessionForTicket(ctx, id)
 		err = s.db.ArchiveTicket(ctx, id)
 	} else {
 		typ = "ticket_unarchived"
@@ -160,29 +160,40 @@ func (s *Syncer) archive(ctx context.Context, boardID, id int64, archived bool) 
 	if err != nil {
 		return err
 	}
+	if archived {
+		s.cleanupArchivedSessionForTicket(ctx, id)
+	}
 	if t, err := s.db.GetTicket(ctx, id); err == nil {
 		s.bus.Publish(boardID, typ, t)
 	}
 	return nil
 }
 
-// archiveSessionForTicket stops the session and, when the lifecycle supports
-// it, cleans up its worktree if safe before the ticket is archived.
-func (s *Syncer) archiveSessionForTicket(ctx context.Context, ticketID int64) {
+// stopSessionForTicket best-effort stops the session attached to ticketID
+// before the ticket archive is written.
+func (s *Syncer) stopSessionForTicket(ctx context.Context, ticketID int64) {
+	if l := s.sessionLifecycle(); l != nil {
+		if err := l.StopSessionForTicket(ctx, ticketID); err != nil {
+			log.Printf("filesync: stop session for ticket %d: %v", ticketID, err)
+		}
+	}
+}
+
+// cleanupArchivedSessionForTicket removes the archived ticket's worktree and
+// branch when safe, only after the archive write succeeded.
+//
+// See REGRESSIONS.md: "Filesync archive cleanup follows the archive write".
+func (s *Syncer) cleanupArchivedSessionForTicket(ctx context.Context, ticketID int64) {
 	l := s.sessionLifecycle()
 	if l == nil {
 		return
 	}
-	if a, ok := l.(interface {
-		ArchiveSessionForTicket(context.Context, int64) error
+	if c, ok := l.(interface {
+		CleanupArchivedSessionForTicket(context.Context, int64) error
 	}); ok {
-		if err := a.ArchiveSessionForTicket(ctx, ticketID); err != nil {
-			log.Printf("filesync: archive session for ticket %d: %v", ticketID, err)
+		if err := c.CleanupArchivedSessionForTicket(ctx, ticketID); err != nil {
+			log.Printf("filesync: cleanup archived session for ticket %d: %v", ticketID, err)
 		}
-		return
-	}
-	if err := l.StopSessionForTicket(ctx, ticketID); err != nil {
-		log.Printf("filesync: stop session for ticket %d: %v", ticketID, err)
 	}
 }
 

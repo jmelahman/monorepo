@@ -116,6 +116,26 @@ func TestPruneSessionSelection(t *testing.T) {
 	}
 }
 
+func TestIdleDaysValidationAndThreshold(t *testing.T) {
+	for _, days := range []int{0, 1, 30, maxIdleDays} {
+		if err := validateIdleDays(days); err != nil {
+			t.Errorf("validateIdleDays(%d) = %v, want nil", days, err)
+		}
+	}
+	for _, days := range []int{-1, maxIdleDays + 1} {
+		if err := validateIdleDays(days); err == nil {
+			t.Errorf("validateIdleDays(%d) = nil, want error", days)
+		}
+	}
+	maxInt := int(^uint(0) >> 1)
+	if got, want := idleThreshold(maxInt), time.Duration(maxIdleDays)*24*time.Hour; got != want {
+		t.Errorf("idleThreshold(maxInt) = %v, want clamped %v", got, want)
+	}
+	if got := idleThreshold(-3); got != 0 {
+		t.Errorf("idleThreshold(-3) = %v, want 0", got)
+	}
+}
+
 func TestSessionActivityTime(t *testing.T) {
 	start, stop := int64(100), int64(300)
 	sess := &db.Session{StartedAt: &start, StoppedAt: &stop}

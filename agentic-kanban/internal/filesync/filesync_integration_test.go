@@ -710,6 +710,93 @@ func TestColumnRemovedFromFilesLeavesTheDatabase(t *testing.T) {
 	})
 }
 
+// archiveLifecycleRecorder records the session lifecycle calls filesync makes
+// while archiving a ticket.
+type archiveLifecycleRecorder struct {
+	mu       sync.Mutex
+	stops    int
+	cleanups int
+}
+
+func (r *archiveLifecycleRecorder) StopSessionForTicket(context.Context, int64) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.stops++
+	return nil
+}
+
+func (r *archiveLifecycleRecorder) DestroySessionForTicket(context.Context, int64) error {
+	return nil
+}
+
+func (r *archiveLifecycleRecorder) CleanupArchivedSessionForTicket(context.Context, int64) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.cleanups++
+	return nil
+}
+
+func (r *archiveLifecycleRecorder) counts() (int, int) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.stops, r.cleanups
+}
+
+func TestArchiveCleanupFollowsSuccessfulArchiveWrite(t *testing.T) {
+	f := newFixture(t)
+	tk := f.newTicket("Archive me", "archive-me", "Backlog")
+	rec := &archiveLifecycleRecorder{}
+	s := f.startWithOptions(Options{Sessions: rec})
+	fs := f.files()
+	f.eventually("the archive-me ticket file", func() bool {
+		_, err := fs.Get("archive-me")
+		return err == nil
+	})
+	ctx := context.Background()
+
+	// A failing archive write must stop the session but keep its worktree
+	// cleanup from running against a still-active ticket.
+	if _, err := f.db.DB().Exec(`CREATE TRIGGER block_archive BEFORE UPDATE OF archived_at ON tickets BEGIN SELECT RAISE(ABORT, 'archive blocked'); END`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := fs.Update("archive-me", "agent", func(tk *board.Ticket) error {
+		tk.Archived = true
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Sync(ctx, f.board.ID); err != nil {
+		t.Fatal(err)
+	}
+	got, err := f.db.GetTicket(ctx, tk.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.ArchivedAt != nil {
+		t.Fatalf("blocked archive still wrote archived_at: %v", got.ArchivedAt)
+	}
+	if stops, cleanups := rec.counts(); stops == 0 || cleanups != 0 {
+		t.Fatalf("after failed archive stops=%d cleanups=%d, want stop with no cleanup", stops, cleanups)
+	}
+
+	if _, err := f.db.DB().Exec(`DROP TRIGGER block_archive`); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Sync(ctx, f.board.ID); err != nil {
+		t.Fatal(err)
+	}
+	got, err = f.db.GetTicket(ctx, tk.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.ArchivedAt == nil {
+		t.Fatal("retry did not archive the ticket")
+	}
+	if _, cleanups := rec.counts(); cleanups != 1 {
+		t.Fatalf("after successful archive cleanups=%d, want 1", cleanups)
+	}
+}
+
 func TestFileDeleteAndArchiveTearDownSessions(t *testing.T) {
 	f := newFixture(t)
 	archived := f.newTicket("Archive me", "archive-me", "Backlog")

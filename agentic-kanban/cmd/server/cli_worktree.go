@@ -11,6 +11,15 @@ import (
 
 // ---------- worktree ----------
 
+const maxWorktreeIdleDays = 3650
+
+func validateWorktreeIdleDays(days int) error {
+	if days < 0 || days > maxWorktreeIdleDays {
+		return fmt.Errorf("--idle-days must be between 0 and %d", maxWorktreeIdleDays)
+	}
+	return nil
+}
+
 func worktreeCmd() *cobra.Command {
 	var serverURL string
 	parent := &cobra.Command{
@@ -41,6 +50,9 @@ and why it would be kept or removed. Use "kanban worktree report" for a
 read-only lifecycle report.`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
+			if err := validateWorktreeIdleDays(wpIdleDays); err != nil {
+				return err
+			}
 			ctx := cmd.Context()
 			url := resolveURL(cmd, serverURL)
 			c := client.New(url, nil)
@@ -103,6 +115,9 @@ Only the board director or user may run it. Without --board, every board is
 reported.`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
+			if err := validateWorktreeIdleDays(rpIdleDays); err != nil {
+				return err
+			}
 			ctx := cmd.Context()
 			url := resolveURL(cmd, serverURL)
 			c := client.New(url, nil)

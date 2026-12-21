@@ -1,7 +1,9 @@
 package sandbox
 
 import (
+	"context"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -72,6 +74,148 @@ func TestCodexBindsInDefaultHome(t *testing.T) {
 	}
 	if !found {
 		t.Errorf("HomeBinds(%q) = %v; missing %q for Codex auth, config and session rollouts", dir, HomeBinds(dir), want)
+	}
+}
+
+func TestSharedCachesKeepCargoConfigAndToolchainsReadOnly(t *testing.T) {
+	home := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(home, ".rustup", "toolchains"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	binds := HomeBinds(home)
+	for _, forbidden := range []string{".cargo", ".rustup"} {
+		if slices.Contains(binds, filepath.Join(home, forbidden)) {
+			t.Errorf("HomeBinds mounted %s read-write: %v", forbidden, binds)
+		}
+	}
+	for _, want := range []string{".cargo/registry", ".cargo/git"} {
+		if !slices.Contains(binds, filepath.Join(home, filepath.FromSlash(want))) {
+			t.Errorf("HomeBinds missing writable cache %s: %v", want, binds)
+		}
+	}
+	if err := EnsureSharedCaches(home); err != nil {
+		t.Fatal(err)
+	}
+	for _, rel := range []string{".cargo/registry", ".cargo/git"} {
+		if info, err := os.Stat(filepath.Join(home, filepath.FromSlash(rel))); err != nil || !info.IsDir() {
+			t.Errorf("shared cache %s not created: %v", rel, err)
+		}
+	}
+	if env := CacheEnv(home, "/repo"); env["CARGO_HOME"] != filepath.Join(home, ".cargo") {
+		t.Errorf("CARGO_HOME = %q, want read-only ~/.cargo", env["CARGO_HOME"])
+	}
+
+	dir := t.TempDir()
+	sb := &Sandbox{Spec: Spec{Dir: dir, Binds: HomeBinds(home)}}
+	args, err := sb.Args([]string{"true"}, dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	isBind := func(src string) bool {
+		for i := 0; i+2 < len(args); i++ {
+			if args[i] == "--bind" && args[i+1] == src && args[i+2] == src {
+				return true
+			}
+		}
+		return false
+	}
+	for _, forbidden := range []string{".cargo", ".rustup"} {
+		if isBind(filepath.Join(home, forbidden)) {
+			t.Errorf("bwrap args mount %s read-write: %v", forbidden, args)
+		}
+	}
+	for _, want := range []string{".cargo/registry", ".cargo/git"} {
+		if !isBind(filepath.Join(home, filepath.FromSlash(want))) {
+			t.Errorf("bwrap args missing writable cargo cache %s: %v", want, args)
+		}
+	}
+}
+
+func TestPrepareBunNodeModulesLinksIntoBunMount(t *testing.T) {
+	write := func(path, content string) {
+		t.Helper()
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	git := func(dir string, args ...string) {
+		t.Helper()
+		cmd := exec.Command("git", args...)
+		cmd.Dir = dir
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v: %s", args, err, out)
+		}
+	}
+	newRepo := func(ignore string) string {
+		t.Helper()
+		dir := t.TempDir()
+		git(dir, "init", "-q")
+		write(filepath.Join(dir, ".gitignore"), ignore)
+		write(filepath.Join(dir, "package.json"), `{}`)
+		write(filepath.Join(dir, "web/package.json"), `{}`)
+		git(dir, "add", ".gitignore", "package.json", "web/package.json")
+		return dir
+	}
+
+	home := t.TempDir()
+	wt := newRepo("node_modules/\n")
+	write(filepath.Join(wt, "untracked/package.json"), `{}`)
+	if err := PrepareBunNodeModules(context.Background(), home, wt); err != nil {
+		t.Fatal(err)
+	}
+	store := BunNodeModulesStore(home, wt)
+	if store != filepath.Join(home, filepath.FromSlash(BunNodeModulesStoreDir), bunWorktreeKey(wt)) {
+		t.Fatalf("BunNodeModulesStore = %q, want under %s", store, BunNodeModulesStoreDir)
+	}
+	for _, rel := range []string{"node_modules", "web/node_modules"} {
+		link := filepath.Join(wt, filepath.FromSlash(rel))
+		target := filepath.Join(store, filepath.FromSlash(rel))
+		got, err := os.Readlink(link)
+		if err != nil {
+			t.Fatalf("%s not a symlink: %v", rel, err)
+		}
+		if got != target {
+			t.Errorf("%s -> %q, want %q", rel, got, target)
+		}
+		if info, err := os.Stat(link); err != nil || !info.IsDir() {
+			t.Errorf("%s target not a directory: %v", rel, err)
+		}
+	}
+	if _, err := os.Lstat(filepath.Join(wt, "untracked", "node_modules")); !os.IsNotExist(err) {
+		t.Errorf("untracked package.json got node_modules symlink: %v", err)
+	}
+
+	// An existing node_modules path is never replaced.
+	if err := os.Remove(filepath.Join(wt, "node_modules")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(filepath.Join(wt, "node_modules"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := PrepareBunNodeModules(context.Background(), home, wt); err != nil {
+		t.Fatal(err)
+	}
+	if info, err := os.Lstat(filepath.Join(wt, "node_modules")); err != nil || !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
+		t.Errorf("existing node_modules replaced or missing: %v, %v", info, err)
+	}
+
+	// node_modules that is not gitignored is left alone.
+	plain := newRepo("*.log\n")
+	if err := PrepareBunNodeModules(context.Background(), home, plain); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Lstat(filepath.Join(plain, "node_modules")); !os.IsNotExist(err) {
+		t.Errorf("non-ignored node_modules symlink created: %v", err)
+	}
+
+	if err := RemoveBunNodeModules(home, wt); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(store); !os.IsNotExist(err) {
+		t.Errorf("Bun node_modules store still exists after removal: %v", err)
 	}
 }
 
