@@ -50,6 +50,7 @@ func TestAgyPermissionPromptWakesWaiters(t *testing.T) {
 
 func testAgyPermissionNotice(t *testing.T, p float64, fail, annotated bool) {
 	t.Setenv("HOME", t.TempDir())
+	t.Setenv("KANBAN_AGENTS_BIN", t.TempDir())
 	dir := t.TempDir()
 	store, err := db.Open(filepath.Join(dir, "kanban.db"))
 	if err != nil {

@@ -13,6 +13,7 @@ import (
 )
 
 func TestBoardQueueEndpoint(t *testing.T) {
+	t.Setenv("KANBAN_AGENTS_BIN", t.TempDir())
 	env := newEnv(t)
 	ctx := context.Background()
 	b := env.seedBoard("Queue Test")

@@ -637,9 +637,11 @@ is internal and kept out of the published `docs/` site.
 
 - Queue reads, dispatch and director capacity checks sample local quotas even
   without a browser polling usage. A real OpenCode limit in the caller's log
-  changed queue fixtures and inserted a notice ahead of a review result.
-  Keep API tests on a temporary home and clear the provider path overrides;
-  set those paths explicitly for quota fixtures.
+  changed queue fixtures and inserted a notice ahead of a review result, and a
+  host-installed `agy` reports real quota through `agy usage --json`. Keep API
+  tests on a temporary home, clear the provider path overrides, and point
+  `KANBAN_AGENTS_BIN` at an empty dir; set those paths explicitly for quota
+  fixtures.
 
 ### A push subscription is tied to one VAPID key
 

@@ -309,11 +309,26 @@ type agyUsageJSON struct {
 // bucket's remaining_fraction is converted to a used percentage; when quota
 // groups overlap, the fullest window across groups is reported (the binding
 // quota). Disabled buckets are skipped because Antigravity reports the
-// 5-hour bucket disabled while a weekly limit is in force.
+// 5-hour bucket disabled while a weekly limit is in force. It returns nil
+// unless the payload is a successful response; a successful response with
+// no enabled buckets also returns nil. Use parseAgyUsage to distinguish an
+// unparseable or failed response from a valid empty one.
 func ParseAgyUsage(data []byte, now time.Time) *PlanUsage {
+	plan, _ := parseAgyUsage(data, now)
+	return plan
+}
+
+// parseAgyUsage returns ok=false when data is not a successful `agy usage
+// --json` response (malformed JSON, a non-SUCCESS status, or a missing groups
+// shape), and ok=true with a nil plan when the response is valid but has no
+// enabled quota buckets.
+func parseAgyUsage(data []byte, now time.Time) (*PlanUsage, bool) {
 	var out agyUsageJSON
 	if err := json.Unmarshal(data, &out); err != nil {
-		return nil
+		return nil, false
+	}
+	if !strings.EqualFold(strings.TrimSpace(out.Status), "SUCCESS") || out.Command.Data.Groups == nil {
+		return nil, false
 	}
 	at := now.UTC()
 	best := map[string]Window{}
@@ -360,7 +375,7 @@ func ParseAgyUsage(data []byte, now time.Time) *PlanUsage {
 		}
 	}
 	if len(best) == 0 {
-		return nil
+		return nil, true
 	}
 	plan := &PlanUsage{Source: "agy-usage", LastSeenAt: &at}
 	for _, kind := range windowKinds {
@@ -368,14 +383,15 @@ func ParseAgyUsage(data []byte, now time.Time) *PlanUsage {
 			plan.setWindow(kind, w)
 		}
 	}
-	return plan
+	return plan, true
 }
 
 // RunAgyUsage runs `<bin> usage --json` and parses the account quota with
-// ParseAgyUsage. The result (including nil) is cached for agyUsageCacheTTL so
-// header polling doesn't spawn the CLI on every request. A failed run keeps
-// the last successful reading so a transient network error doesn't erase a
-// detected limit before its reset.
+// parseAgyUsage. The result (including nil from a valid response with no
+// enabled buckets) is cached for agyUsageCacheTTL so header polling doesn't
+// spawn the CLI on every request. A failed run or unparseable/non-SUCCESS
+// output keeps the last successful reading so a transient network error
+// doesn't erase a detected limit before its reset.
 func RunAgyUsage(ctx context.Context, bin string, now time.Time) *PlanUsage {
 	if bin == "" {
 		return nil
@@ -397,7 +413,11 @@ func RunAgyUsage(ctx context.Context, bin string, now time.Time) *PlanUsage {
 	cmd.Stdout = &out
 	plan := (*PlanUsage)(nil)
 	if err := cmd.Run(); err == nil {
-		plan = ParseAgyUsage(out.Bytes(), now)
+		if parsed, ok := parseAgyUsage(out.Bytes(), now); ok {
+			plan = parsed
+		} else if hadPrev {
+			plan = clonePlan(prev.plan)
+		}
 	} else if hadPrev {
 		plan = clonePlan(prev.plan)
 	}

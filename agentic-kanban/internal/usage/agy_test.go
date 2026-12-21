@@ -212,7 +212,7 @@ func TestParseAgyUsageQuota(t *testing.T) {
 	}
 
 	// Zero remaining is a full 100% quota with its reset, not 0%.
-	raw = []byte(`{"command":{"data":{"groups":[{"buckets":[
+	raw = []byte(`{"status":"SUCCESS","command":{"data":{"groups":[{"buckets":[
 	  {"window":"weekly","remaining_fraction":0,"reset_time":"2026-12-21T22:07:53Z"}
 	]}]}}}`)
 	plan = ParseAgyUsage(raw, now)
@@ -224,7 +224,13 @@ func TestParseAgyUsageQuota(t *testing.T) {
 	if got := ParseAgyUsage([]byte("not json"), now); got != nil {
 		t.Fatalf("invalid JSON plan = %+v", got)
 	}
-	if got := ParseAgyUsage([]byte(`{"command":{"data":{"groups":[{"buckets":[
+	if got := ParseAgyUsage([]byte(`{"status":"ERROR","command":{"data":{"groups":[{"buckets":[{"window":"weekly","remaining_fraction":0.5}]}]}}}`), now); got != nil {
+		t.Fatalf("error status plan = %+v", got)
+	}
+	if got := ParseAgyUsage([]byte(`{"status":"SUCCESS"}`), now); got != nil {
+		t.Fatalf("missing groups plan = %+v", got)
+	}
+	if got := ParseAgyUsage([]byte(`{"status":"SUCCESS","command":{"data":{"groups":[{"buckets":[
 	  {"window":"5h","remaining_fraction":1,"disabled":true}
 	]}]}}}`), now); got != nil {
 		t.Fatalf("all-disabled plan = %+v", got)
@@ -246,7 +252,7 @@ func TestRunAgyUsageRunsCLIAndCaches(t *testing.T) {
 		t.Fatalf("plan = %+v", plan)
 	}
 	// Within the cache TTL the CLI is not spawned again.
-	different := "#!/bin/sh\necho '{\"command\":{\"data\":{\"groups\":[{\"buckets\":[{\"window\":\"weekly\",\"remaining_fraction\":0}]}]}}}'\n"
+	different := "#!/bin/sh\necho '{\"status\":\"SUCCESS\",\"command\":{\"data\":{\"groups\":[{\"buckets\":[{\"window\":\"weekly\",\"remaining_fraction\":0}]}]}}}'\n"
 	if err := os.WriteFile(bin, []byte(different), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -268,7 +274,7 @@ func TestRunAgyUsageKeepsLastPlanOnFailure(t *testing.T) {
 	t.Cleanup(ClearCache)
 	dir := t.TempDir()
 	bin := filepath.Join(dir, "agy")
-	script := "#!/bin/sh\necho '{\"command\":{\"data\":{\"groups\":[{\"buckets\":[{\"window\":\"weekly\",\"remaining_fraction\":0,\"reset_time\":\"2026-12-21T22:07:53Z\"}]}]}}}'\n"
+	script := "#!/bin/sh\necho '{\"status\":\"SUCCESS\",\"command\":{\"data\":{\"groups\":[{\"buckets\":[{\"window\":\"weekly\",\"remaining_fraction\":0,\"reset_time\":\"2026-12-21T22:07:53Z\"}]}]}}}'\n"
 	if err := os.WriteFile(bin, []byte(script), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -284,6 +290,54 @@ func TestRunAgyUsageKeepsLastPlanOnFailure(t *testing.T) {
 	if plan == nil || plan.WeeklyPercent == nil || *plan.WeeklyPercent != 100 ||
 		plan.WeeklyResetsAt == nil || !plan.WeeklyResetsAt.Equal(time.Date(2026, 12, 21, 22, 7, 53, 0, time.UTC)) {
 		t.Fatalf("plan after failure = %+v", plan)
+	}
+}
+
+func TestRunAgyUsageKeepsLastPlanOnFailedEnvelopes(t *testing.T) {
+	ClearCache()
+	t.Cleanup(ClearCache)
+	dir := t.TempDir()
+	bin := filepath.Join(dir, "agy")
+	write := func(body string) {
+		t.Helper()
+		script := "#!/bin/sh\ncat <<'EOF'\n" + body + "\nEOF\n"
+		if err := os.WriteFile(bin, []byte(script), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	now := time.Date(2026, 12, 21, 10, 0, 0, 0, time.UTC)
+	write(`{"status":"SUCCESS","command":{"name":"usage","data":{"groups":[{"buckets":[{"window":"weekly","remaining_fraction":0,"reset_time":"2026-12-21T22:07:53Z"}]}]}}}`)
+	if plan := RunAgyUsage(t.Context(), bin, now); plan == nil || plan.WeeklyPercent == nil || *plan.WeeklyPercent != 100 {
+		t.Fatalf("initial plan = %+v", plan)
+	}
+	keep := func(label, body string, at time.Time) {
+		t.Helper()
+		write(body)
+		plan := RunAgyUsage(t.Context(), bin, at)
+		if plan == nil || plan.WeeklyPercent == nil || *plan.WeeklyPercent != 100 ||
+			plan.WeeklyResetsAt == nil || !plan.WeeklyResetsAt.Equal(time.Date(2026, 12, 21, 22, 7, 53, 0, time.UTC)) {
+			t.Fatalf("%s: plan after failed envelope = %+v", label, plan)
+		}
+	}
+	at := now.Add(agyUsageCacheTTL + time.Second)
+	keep("error status", `{"status":"ERROR","command":{"name":"usage","error":"network down"}}`, at)
+	at = at.Add(agyUsageCacheTTL + time.Second)
+	keep("malformed json", `not json`, at)
+	at = at.Add(agyUsageCacheTTL + time.Second)
+	keep("unexpected shape", `{"status":"SUCCESS","command":{"name":"usage","data":{}}}`, at)
+	at = at.Add(agyUsageCacheTTL + time.Second)
+	keep("missing status", `{"command":{"data":{"groups":[{"buckets":[{"window":"weekly","remaining_fraction":0.5}]}]}}}`, at)
+
+	// A valid successful response with no enabled buckets clears the reading.
+	write(`{"status":"SUCCESS","command":{"name":"usage","data":{"groups":[{"buckets":[{"window":"5h","remaining_fraction":1,"disabled":true}]}]}}}`)
+	at = at.Add(agyUsageCacheTTL + time.Second)
+	if plan := RunAgyUsage(t.Context(), bin, at); plan != nil {
+		t.Fatalf("valid empty response did not clear previous plan: %+v", plan)
+	}
+	// The cleared result is cached too, so the old plan doesn't flicker back.
+	write(`{"status":"ERROR"}`)
+	if plan := RunAgyUsage(t.Context(), bin, at.Add(agyUsageCacheTTL/2)); plan != nil {
+		t.Fatalf("cleared plan came back inside cache TTL: %+v", plan)
 	}
 }
 
@@ -320,7 +374,7 @@ func TestMergeAgyPlansKeepsReachedLimitUntilReset(t *testing.T) {
 	if !changed || screen == nil {
 		t.Fatalf("screen = %+v changed=%v", screen, changed)
 	}
-	ok := ParseAgyUsage([]byte(`{"command":{"data":{"groups":[{"buckets":[
+	ok := ParseAgyUsage([]byte(`{"status":"SUCCESS","command":{"data":{"groups":[{"buckets":[
 	  {"window":"weekly","remaining_fraction":0.5}
 	]}]}}}`), now.Add(time.Minute).UTC())
 	if ok == nil || ok.WeeklyPercent == nil || *ok.WeeklyPercent != 50 {

@@ -172,10 +172,11 @@ func (h *handlers) collectUsage(ctx context.Context, now time.Time, quotasOnly b
 		"claude": h.claudePlan(home, claudeScreens, now),
 		"codex":  h.codexPlan(codexScreens, now, lastActivity["codex"]),
 	}
-	// Token totals (including the opencode stats subprocess) are not
-	// subscription quotas.
+	// Token totals (including the opencode stats subprocess and the agy
+	// conversation database scan) are not subscription quotas.
 	if quotasOnly {
 		plans["opencode"] = usage.MergePlans(nil, h.opencodeQuotaPlan(home, opencodeScreens, now), now)
+		plans["agy"] = h.agyQuotaPlan(ctx, agyScreens, now)
 	} else {
 		plans["opencode"] = h.opencodePlan(ctx, home, opencodeScreens, now)
 		plans["agy"] = h.agyPlan(ctx, home, agyScreens, now)
@@ -469,12 +470,19 @@ func (h *handlers) agyPlan(ctx context.Context, home string, screens [][]byte, n
 	if plan, err := usage.ReadAgyDBs(usage.AgyConversationsDir(home), now, 7); err == nil {
 		dbPlan = plan
 	}
+	return usage.MergePlans(dbPlan, h.agyQuotaPlan(ctx, screens, now), now)
+}
+
+// agyQuotaPlan combines Antigravity's subscription quota from `agy usage
+// --json` with any quota-limit banner on worker screens and the persisted
+// screen cache. It carries no token totals, so quotasOnly responses include
+// it too.
+func (h *handlers) agyQuotaPlan(ctx context.Context, screens [][]byte, now time.Time) *usage.PlanUsage {
 	var quota *usage.PlanUsage
 	if bin, err := harness.ResolveBinary("agy"); err == nil {
 		quota = usage.RunAgyUsage(ctx, bin, now)
 	}
-	plan := usage.MergePlans(dbPlan, quota, now)
-	return usage.MergeAgyPlans(plan, h.agyScreenPlan(screens, now), now)
+	return usage.MergeAgyPlans(quota, h.agyScreenPlan(screens, now), now)
 }
 
 // agyScreenPlan merges Antigravity's quota-limit banner from worker screens

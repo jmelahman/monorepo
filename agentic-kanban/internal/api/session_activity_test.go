@@ -44,6 +44,7 @@ func (f *fakeDirectorPTY) SendAgent(_ int64, text string) error {
 }
 
 func TestSessionActivityEndpointEmitsEventsAndNotifiesDirector(t *testing.T) {
+	t.Setenv("KANBAN_AGENTS_BIN", t.TempDir())
 	store, err := db.Open(":memory:")
 	if err != nil {
 		t.Fatalf("open db: %v", err)

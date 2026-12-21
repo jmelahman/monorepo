@@ -14,6 +14,7 @@ import (
 	"github.com/jmelahman/kanban/internal/board"
 	"github.com/jmelahman/kanban/internal/db"
 	"github.com/jmelahman/kanban/internal/kanbantest"
+	"github.com/jmelahman/kanban/internal/usage"
 )
 
 func TestRunUsageReset(t *testing.T) {
@@ -72,6 +73,7 @@ func TestRunUsageReset(t *testing.T) {
 }
 
 func TestManualHarnessLimit(t *testing.T) {
+	t.Setenv("KANBAN_AGENTS_BIN", t.TempDir())
 	now := time.Now().UTC().Truncate(time.Second)
 	e := newEnvWith(t, kanbantest.Options{UsageNow: func() time.Time { return now }})
 	b := e.seedBoard("Manual")
@@ -106,6 +108,67 @@ func TestManualHarnessLimit(t *testing.T) {
 	now = reset
 	if len(list()) != 0 || *slot().Limit != 2 {
 		t.Fatal("expiry failed")
+	}
+}
+
+// An Antigravity quota limit detected from a worker screen or `agy usage
+// --json` reaches quotasOnly consumers such as board queue slots without
+// scanning conversation token totals.
+func TestAgyQuotaLimitInQuotasOnlyQueue(t *testing.T) {
+	usage.ClearCache()
+	t.Cleanup(usage.ClearCache)
+	now := time.Date(2026, 12, 21, 16, 0, 0, 0, time.UTC)
+	home := t.TempDir()
+	binDir := t.TempDir()
+	respFile := filepath.Join(binDir, "usage.json")
+	// Initially the CLI reports available quota; the screen banner's reached
+	// limit must still drive the queue slot until its reset.
+	if err := os.WriteFile(respFile, []byte(`{"status":"SUCCESS","command":{"name":"usage","data":{"groups":[{"buckets":[{"window":"weekly","remaining_fraction":0.8}]}]}}}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	script := "#!/bin/sh\ncat '" + respFile + "'\n"
+	if err := os.WriteFile(filepath.Join(binDir, "agy"), []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("HOME", home)
+	t.Setenv("XDG_DATA_HOME", t.TempDir())
+	t.Setenv("CLAUDE_CONFIG_DIR", "")
+	t.Setenv("CODEX_HOME", "")
+	t.Setenv("KANBAN_AGENTS_BIN", binDir)
+
+	e := newEnvWith(t, kanbantest.Options{UsageNow: func() time.Time { return now }})
+	b := e.seedBoard("Agy Queue Quota")
+	e.initBoardFiles("Agy Queue Quota", &board.Director{HarnessLimits: map[string]int{"agy": 2}})
+	path := fmt.Sprintf("/api/boards/%d/queue", b.ID)
+	slot := func() api.HarnessSlot {
+		return decodeJSON[api.QueueSummary](t, e.get(path)).HarnessSlots["agy"]
+	}
+
+	screenReset := now.Add(2 * time.Hour)
+	screenPlan, changed := usage.MergeAgyScreenTracked(nil, []usage.AgyLimit{{
+		Kind: "weekly", Percent: 100, ResetIn: 2 * time.Hour, ResetText: "2h",
+	}}, now)
+	if !changed || screenPlan == nil {
+		t.Fatalf("screen plan = %+v changed=%v", screenPlan, changed)
+	}
+	if err := usage.WriteAgyScreenCache(filepath.Join(e.dir, "usage-agy-screen.json"), screenPlan); err != nil {
+		t.Fatal(err)
+	}
+	if s := slot(); s.Limit == nil || *s.Limit != 0 || s.LimitedUntil == nil ||
+		!s.LimitedUntil.Equal(screenReset) || !strings.Contains(s.UsageStatus, "(weekly)") {
+		t.Fatalf("screen limit missing from quota-only queue slot: %+v", s)
+	}
+
+	// After the screen limit resets, the queue must still see a reached
+	// limit reported by `agy usage --json` (quota-only excludes token scans).
+	cliReset := screenReset.Add(3 * time.Hour)
+	now = screenReset.Add(time.Minute)
+	if err := os.WriteFile(respFile, []byte(`{"status":"SUCCESS","command":{"name":"usage","data":{"groups":[{"buckets":[{"window":"weekly","remaining_fraction":0,"reset_time":"`+cliReset.Format(time.RFC3339)+`"}]}]}}}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if s := slot(); s.Limit == nil || *s.Limit != 0 || s.LimitedUntil == nil ||
+		!s.LimitedUntil.Equal(cliReset) || !strings.Contains(s.UsageStatus, "(weekly)") {
+		t.Fatalf("CLI quota limit missing from quota-only queue slot: %+v", s)
 	}
 }
 
