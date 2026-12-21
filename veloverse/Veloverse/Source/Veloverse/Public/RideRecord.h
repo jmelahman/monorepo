@@ -4,6 +4,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "ProfileVolumes.h"
 #include "RideReview.h"
 #include "RideStats.h"
 #include "RiderKit.h"
@@ -64,9 +65,10 @@ struct FRideProfile
 	bool bBikeComputer = true; // optional out-front GPS cycling computer on the stem
 	bool bGraphs = false;      // power and heart rate across the foot of the screen (G)
 	bool bFps = false;         // the frame rate in the ride's bottom-right corner (Graphics)
-	float MasterVolume = 85.f;   // 0..100% overall audio volume
-	float BikeVolume = 100.f;    // 0..100% wind, tires, freehub & drivetrain
-	float AmbienceVolume = 100.f;// 0..100% coastal surf & park/forest birdsong
+	float MasterVolume = Veloverse::DefaultMasterVolume;       // 0..100% overall audio volume
+	float BikeVolume = Veloverse::DefaultBikeVolume;           // 0..100% wind, tires, freehub & drivetrain
+	float AmbienceVolume = Veloverse::DefaultAmbienceVolume;   // 0..100% coastal surf & park/forest birdsong
+	float MusicVolume = Veloverse::DefaultMusicVolume;         // 0..100% menu music & ride cues
 	int32 GraphicsQuality = 2;   // 0 Low, 1 Medium, 2 High (default), 3 Epic; -1 custom
 	int32 Upscaling = 1;         // 0 Off (100%), 1 Quality (75%), 2 Balanced (67%), 3 Performance (50%)
 	bool bTuneGraphics = false;  // the first rides still tune GraphicsQuality to the frame rate (QualityTuner.h)

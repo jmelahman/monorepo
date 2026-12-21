@@ -1606,6 +1606,8 @@ void URideMenu::PaintSettings(FPaintContext& C) const
 	{
 		Slide(TEXT("mastervol"), Row(TEXT("Master volume"), TEXT("Overall ride volume")),
 		      &FRideProfile::MasterVolume, 0.f, 100.f, 5.f, TEXT("%"));
+		Slide(TEXT("musicvol"), Row(TEXT("Music"), TEXT("Menu music and ride cues")),
+		      &FRideProfile::MusicVolume, 0.f, 100.f, 5.f, TEXT("%"));
 		Slide(TEXT("bikevol"),
 		      Row(TEXT("Bike & wind"), TEXT("Wind, tires, freehub and chain")),
 		      &FRideProfile::BikeVolume, 0.f, 100.f, 5.f, TEXT("%"));

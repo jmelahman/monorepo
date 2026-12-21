@@ -23,7 +23,11 @@ bongos, no synths, no brass or Latin colour. Every prompt below also sent a nega
 - Negative style: `Latin, salsa, congas, synthesizer, synth pads, electronic, EDM, chillhop, lo-fi beats, drum machine, arpeggiator, vocals`
 - Take 1 (`menu_main_take1.wav`): `3b8288fa-ed70-4d73-9e7d-99a7d5711bbb`, 2:12 (user's first pick)
 - Take 2 (`menu_main_take2.wav`): `f9d4898c-1e4d-4da2-a3b0-27aa5d88e2ef`, 2:03 (second pick)
-- Loop points: not found yet. Neither take was trimmed, and Suno doesn't guarantee a seamless loop.
+- Loop points (take 1, prepared as `menu_main.wav`): 0.200 s to 127.400 s, a 127.200 s loop,
+  with the script's 1.5 s equal-power crossfade folding the final chord (from 127.400 s) into
+  the opening phrase. `scripts/prepare_audio.py` measures the seam when it builds the loop:
+  first/last 50 ms RMS 0.1420/0.1445 (-0.16 dB level jump) and waveform jump 0.0009 at the join,
+  against normal adjacent-sample step RMS 0.0143 (p99.9 0.0999). Take 2 was not looped.
 
 ### menu_alt (loops) — chosen take 1
 
@@ -70,7 +74,19 @@ Suno library.
 
 The optional `ride_*` playlist tracks were skipped (user has not asked for them).
 
-## Still to do
+## Prepared files
 
-- Loop in/out sample points for `menu_main` and `menu_alt`.
-- Move the WAVs to `~/Music/veloverse-suno/` (the sandbox's read-only home blocked it).
+`scripts/prepare_audio.py` (run with `--suno-only` to skip the Freesound beds) reads the chosen
+takes from `~/Music/veloverse-suno/` (fallback `~/.cache/veloverse-suno/`) without modifying
+them and writes 44.1 kHz 16-bit stereo WAVs into `Veloverse/Content/Audio/`:
+
+- `menu_main.wav` from `menu_main_take1.wav`: the loop above.
+- `ride_complete.wav` from `ride_complete_take1.wav`: ride finish cue.
+- `workout_complete.wav` from `workout_complete_take1.wav`: workout done cue.
+- `pr_chime.wav` from `pr_chime_take1.wav`: new-PR cue.
+
+That folder is gitignored for `*.wav`, so the prepared files live only in the working checkout
+(and in packaged snapshots, which copy `Veloverse/Content/Audio/*`); the originals stay in
+`~/Music/veloverse-suno/`. In the game the menu loop plays on the start screen and fades out when
+a ride starts; the three cues play one at a time, never stacked, under Master and the saved Music
+volume (Settings > Sounds). Missing WAVs stay silent, and automated/bench runs play no music.

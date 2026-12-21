@@ -248,18 +248,19 @@ FRideProfile FRideProfile::Load()
 		O->TryGetBoolField(TEXT("graphs"), Profile.bGraphs);
 		O->TryGetBoolField(TEXT("fps"), Profile.bFps);
 		O->TryGetBoolField(TEXT("tune_graphics"), Profile.bTuneGraphics);
-		if (O->TryGetNumberField(TEXT("master_vol"), Value))
-		{
-			Profile.MasterVolume = FMath::Clamp(static_cast<float>(Value), 0.f, 100.f);
-		}
-		if (O->TryGetNumberField(TEXT("bike_vol"), Value))
-		{
-			Profile.BikeVolume = FMath::Clamp(static_cast<float>(Value), 0.f, 100.f);
-		}
-		if (O->TryGetNumberField(TEXT("ambience_vol"), Value))
-		{
-			Profile.AmbienceVolume = FMath::Clamp(static_cast<float>(Value), 0.f, 100.f);
-		}
+		Veloverse::FProfileAudio Audio;
+		Veloverse::ReadProfileAudio(
+		    [&](const char* Key)
+		    {
+			    double Read = 0.0;
+			    return O->TryGetNumberField(UTF8_TO_TCHAR(Key), Read) ? std::optional<double>(Read)
+			                                                           : std::optional<double>();
+		    },
+		    Audio);
+		Profile.MasterVolume = Audio.MasterVolume;
+		Profile.BikeVolume = Audio.BikeVolume;
+		Profile.AmbienceVolume = Audio.AmbienceVolume;
+		Profile.MusicVolume = Audio.MusicVolume;
 		if (O->TryGetNumberField(TEXT("graphics_quality"), Value))
 		{
 			Profile.GraphicsQuality = FMath::Clamp(static_cast<int32>(Value), -1, 3);
@@ -333,9 +334,9 @@ void FRideProfile::Save() const
 	O->SetBoolField(TEXT("bike_computer"), bBikeComputer);
 	O->SetBoolField(TEXT("graphs"), bGraphs);
 	O->SetBoolField(TEXT("fps"), bFps);
-	O->SetNumberField(TEXT("master_vol"), MasterVolume);
-	O->SetNumberField(TEXT("bike_vol"), BikeVolume);
-	O->SetNumberField(TEXT("ambience_vol"), AmbienceVolume);
+	Veloverse::WriteProfileAudio(
+	    {MasterVolume, BikeVolume, AmbienceVolume, MusicVolume},
+	    [O](const char* Key, double Value) { O->SetNumberField(UTF8_TO_TCHAR(Key), Value); });
 	O->SetNumberField(TEXT("graphics_quality"), GraphicsQuality);
 	O->SetNumberField(TEXT("upscaling"), Upscaling);
 	O->SetBoolField(TEXT("tune_graphics"), bTuneGraphics);

@@ -13,10 +13,19 @@ if pgrep -x UnrealEditor >/dev/null; then
 	echo "An editor is running; let it finish before compiling." >&2
 	exit 1
 fi
+# UnrealBuildTool writes under ~/.config/Epic; a worker's home can be read-only, so use the
+# same private seeded home as ue_run.sh.
+ue_home=$(python3 "$(dirname "$0")/ue_config.py") || exit 1
+config_env=()
+if [ -n "$ue_home" ]; then
+	config_env=("HOME=$ue_home" "XDG_CONFIG_HOME=$ue_home/.config")
+	trap 'rm -rf -- "$ue_home"' EXIT
+fi
 start=$SECONDS
 # setsid gives the build its own process group, so timeout's signal reaches dotnet and the
 # compilers too.
-(cd "${UE_ROOT:?run inside vv}" && timeout -k 30 "$limit" setsid Engine/Build/BatchFiles/Linux/Build.sh \
+(cd "${UE_ROOT:?run inside vv}" && timeout -k 30 "$limit" env "${config_env[@]}" setsid \
+	Engine/Build/BatchFiles/Linux/Build.sh \
 	VeloverseEditor Linux Development -project=/workspace/ue/Veloverse/Veloverse.uproject -NoUBA) \
 	>"$log" 2>&1
 code=$?

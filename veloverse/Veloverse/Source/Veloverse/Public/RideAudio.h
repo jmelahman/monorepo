@@ -10,6 +10,13 @@
 class UAudioComponent;
 class USoundWaveProcedural;
 
+enum class ERideMusicCue : uint8
+{
+	RideComplete,
+	WorkoutDone,
+	PrChime,
+};
+
 struct FRideAudioState
 {
 	float Speed = 0.f;      // m/s
@@ -30,6 +37,9 @@ struct FRideAudioState
 	float MasterGain = 0.85f;
 	float BikeGain = 1.f;
 	float AmbienceGain = 1.f;
+	float MusicGain = 0.8f;
+	bool bMenuMusic = false;   // the start screen/backdrop loop; off once a ride starts
+	bool bMusicAllowed = true; // false for automated stills/tests and bench runs
 	float Rain = 0.f;            // 0..1 active rainfall intensity
 	float Wet = 0.f;             // 0..1 wet road surface (tire spray hiss)
 	float BirdLevel = 1.f;       // songbirds by time of day and place: 0 none, 1 a day's, >1 a dawn chorus
@@ -43,6 +53,7 @@ class VELOVERSE_API URideAudio : public UObject
 public:
 	void Start(AActor* Owner);
 	void Update(float Dt, const FRideAudioState& State);
+	void PlayCue(ERideMusicCue Cue);
 	void Stop();
 
 private:
@@ -97,6 +108,19 @@ private:
 				Pos = FMath::Fmod(Pos, static_cast<double>(Frames));
 			}
 		}
+		void SampleAt(double At, float& OutL, float& OutR) const
+		{
+			if (Frames <= 1)
+			{
+				OutL = OutR = 0.f;
+				return;
+			}
+			const int32 I0 = FMath::Clamp(static_cast<int32>(At), 0, Frames - 1);
+			const int32 I1 = FMath::Min(I0 + 1, Frames - 1);
+			const float Frac = static_cast<float>(At - static_cast<double>(I0));
+			OutL = FMath::Lerp(Samples[I0 * 2], Samples[I1 * 2], Frac);
+			OutR = FMath::Lerp(Samples[I0 * 2 + 1], Samples[I1 * 2 + 1], Frac);
+		}
 	};
 
 	// Mono 44.1 kHz one-shot clips for 3D spatialized birds & coastal gulls.
@@ -145,6 +169,11 @@ private:
 	FSoundField SoundField;
 	FWavLoop BedHarbour, BedCoast, BedForest, BedMoor, BedDesert, BedRain;
 	FWavLoop TireAsphalt, TireGravel;
+	FWavLoop MenuMusic;
+	FWavLoop CueRideComplete, CueWorkoutDone, CuePr;
+	const FWavLoop* ActiveCue = nullptr;
+	double CuePos = 0.0;
+	float MenuMusicLevel = 0.f;
 	FWavOneShot BirdWood[3];
 	FWavOneShot BirdGull[2];
 	static constexpr int32 MaxVoices = 3;

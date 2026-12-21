@@ -1147,6 +1147,10 @@ FString ARidePawn::EndRide()
 		return SavedRide;
 	}
 	bRideSaved = true;
+	if (Audio)
+	{
+		Audio->PlayCue(ERideMusicCue::RideComplete);
+	}
 	if (!Automated() || FParse::Param(FCommandLine::Get(), TEXT("RideRecord")))
 	{
 		FRideProfile Used = Profile;
@@ -1516,6 +1520,10 @@ void ARidePawn::FinishRampTestEarly()
 	}
 	Workout.FinishEarly();
 	bWorkoutDoneShown = true;
+	if (Audio)
+	{
+		Audio->PlayCue(ERideMusicCue::WorkoutDone);
+	}
 	if (!Profile.ActivePlanId.IsEmpty())
 	{
 		const std::vector<Veloverse::FTrainingPlan> Plans = Veloverse::BuiltInPlans();
@@ -2082,6 +2090,10 @@ void ARidePawn::Ride(float Dt)
 		if (!bWasDone && Workout.Done() && !bWorkoutDoneShown)
 		{
 			bWorkoutDoneShown = true;
+			if (Audio)
+			{
+				Audio->PlayCue(ERideMusicCue::WorkoutDone);
+			}
 			if (!Profile.ActivePlanId.IsEmpty())
 			{
 				const std::vector<Veloverse::FTrainingPlan> Plans = Veloverse::BuiltInPlans();
@@ -2140,7 +2152,16 @@ void ARidePawn::Ride(float Dt)
 	{
 		Segments.Use(*Track);
 	}
+	const int32 ResultsBefore = Segments.Results().Num();
 	Segments.Tick(Distance / 100.0, Elapsed, Reading.Watts);
+	for (int32 I = ResultsBefore; I < Segments.Results().Num(); ++I)
+	{
+		const FSegmentResult& Result = Segments.Results()[I];
+		if (Result.Ranking.Pr(Result.Effort.Seconds) && Audio)
+		{
+			Audio->PlayCue(ERideMusicCue::PrChime);
+		}
+	}
 	ClimbedMetres += FMath::Max(0.f, Track->Height(Track->Wrap(static_cast<float>(Distance))) - Before) / 100.f;
 	Joules += Reading.Watts * Dt;
 	ZoneSeconds[Zone(Reading.Watts)] += Dt;
@@ -2731,6 +2752,12 @@ void ARidePawn::Place()
 			AState.MasterGain = Profile.MasterVolume / 100.f;
 			AState.BikeGain = Profile.BikeVolume / 100.f;
 			AState.AmbienceGain = Profile.AmbienceVolume / 100.f;
+			AState.MusicGain = Profile.MusicVolume / 100.f;
+			// The menu loop belongs to the start screen (the backdrop view): it fades out when a
+			// ride starts, stays silent through pause and summary, and comes back with a fresh pawn
+			// on Restart. Automated stills/tests and bench runs play none of it.
+			AState.bMenuMusic = !bStarted;
+			AState.bMusicAllowed = !Automated();
 			AState.Rain = CurrentRain;
 			AState.Wet = CurrentWet;
 			// Songbirds by the time of day: a chorus in the morning, the day's calls at midday,

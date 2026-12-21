@@ -253,11 +253,44 @@ void URideAudio::LoadLoops()
 	TryOneShot(TEXT("bird_gull_1.wav"), BirdGull[0]);
 	TryOneShot(TEXT("bird_gull_2.wav"), BirdGull[1]);
 
+	const bool bMenuMusic = LoadWavFile(Dir / TEXT("menu_main.wav"), MenuMusic);
+	int32 CueCount = 0;
+	auto TryCue = [&](const TCHAR* Name, FWavLoop& Dst)
+	{
+		if (LoadWavFile(Dir / Name, Dst))
+		{
+			++CueCount;
+		}
+	};
+	TryCue(TEXT("ride_complete.wav"), CueRideComplete);
+	TryCue(TEXT("workout_complete.wav"), CueWorkoutDone);
+	TryCue(TEXT("pr_chime.wav"), CuePr);
+
 	const bool bHasField = LoadSoundField(Dir / TEXT("sound_field.bin"), SoundField);
 	UE_LOG(LogTemp, Display,
-	       TEXT("RIDE audio: loaded %d/8 beds, %d/5 spatial bird one-shots, sound_field=%s (%dx%d) from %s"),
-	       LoadedCount, OneShotCount, bHasField ? TEXT("yes") : TEXT("no"), SoundField.Width, SoundField.Height,
-	       *Dir);
+	       TEXT("RIDE audio: loaded %d/8 beds, %d/5 spatial bird one-shots, menu_music=%s, cues=%d/3, "
+	            "sound_field=%s (%dx%d) from %s"),
+	       LoadedCount, OneShotCount, bMenuMusic ? TEXT("yes") : TEXT("no"), CueCount,
+	       bHasField ? TEXT("yes") : TEXT("no"), SoundField.Width, SoundField.Height, *Dir);
+}
+
+void URideAudio::PlayCue(ERideMusicCue Cue)
+{
+	if (!Cur.bMusicAllowed || ActiveCue)
+	{
+		return; // no music in automated runs; one cue at a time so they never stack
+	}
+	const FWavLoop* Clip = Cue == ERideMusicCue::RideComplete ? &CueRideComplete
+	                      : Cue == ERideMusicCue::WorkoutDone ? &CueWorkoutDone
+	                                                          : &CuePr;
+	if (!Clip->Loaded())
+	{
+		return; // a missing file stays silent
+	}
+	ActiveCue = Clip;
+	CuePos = 0.0;
+	UE_LOG(LogTemp, Display, TEXT("RIDE audio cue %d (%.1f s)"), static_cast<int32>(Cue),
+	       Clip->Frames / static_cast<double>(SampleRate));
 }
 
 void URideAudio::Stop()
@@ -530,6 +563,9 @@ void URideAudio::SynthesizeChunk(int32 NumFrames, TArray<int16>& OutPcm)
 	// Luxurious ~4.5 s crossfade between biome beds so transitions never feel abrupt.
 	const float BedSlew = 1.f - FMath::Exp(-0.22f * InvSampleRate);
 	const float PanSlew = 1.f - FMath::Exp(-3.5f * InvSampleRate);
+	// Menu loop fades out over about a second when a ride starts and back in on returning.
+	const float TargetMenu = (Cur.bMusicAllowed && Cur.bMenuMusic) ? 1.f : 0.f;
+	const float MenuSlew = 1.f - FMath::Exp(-InvSampleRate / 0.65f);
 
 	for (int32 i = 0; i < NumFrames; ++i)
 	{
@@ -834,6 +870,35 @@ void URideAudio::SynthesizeChunk(int32 NumFrames, TArray<int16>& OutPcm)
 		const float SynthGravelScale = TireGravel.Loaded() ? 0.25f : 1.f;
 		const float SynthRainScale = BedRain.Loaded() ? 0.25f : 1.f;
 
+		// Music: the looping menu track and at most one cue, both under Master and Music volume.
+		MenuMusicLevel += (TargetMenu - MenuMusicLevel) * MenuSlew;
+		float MusicL = 0.f, MusicR = 0.f;
+		if (Cur.bMusicAllowed)
+		{
+			if (MenuMusic.Loaded() && (Cur.bMenuMusic || MenuMusicLevel > 0.0001f))
+			{
+				float L = 0.f, R = 0.f;
+				MenuMusic.Sample(1.0, L, R);
+				MusicL += L * MenuMusicLevel;
+				MusicR += R * MenuMusicLevel;
+			}
+			if (ActiveCue)
+			{
+				if (CuePos < static_cast<double>(ActiveCue->Frames - 1))
+				{
+					float L = 0.f, R = 0.f;
+					ActiveCue->SampleAt(CuePos, L, R);
+					CuePos += 1.0;
+					MusicL += L;
+					MusicR += R;
+				}
+				else
+				{
+					ActiveCue = nullptr;
+				}
+			}
+		}
+
 		// Master stereo mix with per-category volume gains and gentle soft-clip saturation
 		const float Master = FMath::Clamp(Cur.MasterGain, 0.f, 1.5f);
 		// The bike's slider at 100% is 0.8 of the old level: it sat a little loud over the
@@ -841,14 +906,17 @@ void URideAudio::SynthesizeChunk(int32 NumFrames, TArray<int16>& OutPcm)
 		constexpr float BikeTrim = 0.8f;
 		const float BikeMix = BikeTrim * FMath::Clamp(Cur.BikeGain, 0.f, 1.5f);
 		const float AmbMix = FMath::Clamp(Cur.AmbienceGain, 0.f, 1.5f);
+		const float MusicMix = FMath::Clamp(Cur.MusicGain, 0.f, 1.5f);
 		const float MixL = Master * (BikeMix * (WindBpL * WindGain + TireLp * TireGain * SynthTireScale +
 		                                        GravelSample * SynthGravelScale + WavTireL +
 		                                        SpraySample + FreehubSample + ChainSample) +
-		                             AmbMix * (SurfL + BirdL + RainL * SynthRainScale + WavAmbL));
+		                             AmbMix * (SurfL + BirdL + RainL * SynthRainScale + WavAmbL) +
+		                             MusicMix * MusicL);
 		const float MixR = Master * (BikeMix * (WindBpR * WindGain + TireLp * TireGain * SynthTireScale +
 		                                        GravelSample * SynthGravelScale + WavTireR +
 		                                        SpraySample + FreehubSample + ChainSample) +
-		                             AmbMix * (SurfR + BirdR + RainR * SynthRainScale + WavAmbR));
+		                             AmbMix * (SurfR + BirdR + RainR * SynthRainScale + WavAmbR) +
+		                             MusicMix * MusicR);
 		const float OutL = FMath::Tanh(MixL * 1.15f);
 		const float OutR = FMath::Tanh(MixR * 1.15f);
 

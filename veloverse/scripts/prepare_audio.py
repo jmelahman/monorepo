@@ -1,22 +1,61 @@
 """Build seamless 44.1 kHz 16-bit stereo WAV loops for Veloverse/Content/Audio from the
-curated Freesound downloads in /workspace/ue/fab/audio, plus a compiled CREDITS.txt."""
+curated Freesound downloads in /workspace/ue/fab/audio and the Suno tracks in
+~/Music/veloverse-suno (fallback ~/.cache/veloverse-suno), plus CREDITS.txt.
+
+With --suno-only (or when the Freesound folder is absent) it prepares only the Suno menu loop
+and cues. The WAVs in Veloverse/Content/Audio are gitignored.
+"""
 
 from __future__ import annotations
 
 import os
+import sys
 import wave
 
 import numpy as np
 from scipy import signal
 from scipy.io import wavfile
 
+REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SRC = "/workspace/ue/fab/audio"
-OUT = "/workspace/.claude/worktrees/verge/veloverse/Veloverse/Content/Audio"
+OUT = os.path.join(REPO, "Veloverse", "Content", "Audio")
+SUNO_DIRS = (
+    os.path.expanduser("~/Music/veloverse-suno"),
+    os.path.expanduser("~/.cache/veloverse-suno"),
+)
 TARGET_SR = 44100
+
+# menu_main_take1: the opening phrase to the final chord ringing out. Loop points chosen on
+# phrase boundaries; the 1.5 s equal-power crossfade folds the ending chord into the opening.
+MENU_LOOP_START_SEC = 0.2
+MENU_LOOP_END_SEC = 127.4
+MENU_LOOP_XFADE_SEC = 1.5
+MENU_LOOP_DUR_SEC = MENU_LOOP_END_SEC - MENU_LOOP_START_SEC
+
+SUNO_CREDITS = [
+    "Music and cues generated with Suno (paid plan), 2026-12-21. "
+    "Details: docs/audio/suno-tracks.md",
+    "[menu_main] Generated with Suno (paid plan), 2026-12-21.",
+    "[menu_alt] Generated with Suno (paid plan), 2026-12-21.",
+    "[ride_complete] Generated with Suno (paid plan), 2026-12-21.",
+    "[workout_complete] Generated with Suno (paid plan), 2026-12-21.",
+    "[pr_chime] Generated with Suno (paid plan), 2026-12-21.",
+]
+
+
+def suno_path(name: str) -> str:
+    for folder in SUNO_DIRS:
+        path = os.path.join(folder, name)
+        if os.path.isfile(path):
+            return path
+    raise FileNotFoundError(f"{name} not in any of {', '.join(SUNO_DIRS)}")
 
 
 def load_stereo_f32(rel_path: str) -> np.ndarray:
-    path = os.path.join(SRC, rel_path)
+    return load_wav_f32(os.path.join(SRC, rel_path))
+
+
+def load_wav_f32(path: str) -> np.ndarray:
     sr, data = wavfile.read(path)
     if data.dtype == np.int16:
         x = data.astype(np.float32) / 32768.0
@@ -93,6 +132,60 @@ def write_wav(name: str, audio: np.ndarray) -> None:
     print(f"wrote {name:22s} {len(pcm) / TARGET_SR:5.1f}s  {kb:6.0f} KB")
 
 
+def measure_loop_seam(loop: np.ndarray, label: str) -> None:
+    """Print the level and waveform jump across the loop's last-to-first sample join."""
+    win = min(int(0.05 * TARGET_SR), len(loop) // 2)
+    rms_first = float(np.sqrt(np.mean(loop[:win] ** 2) + 1e-12))
+    rms_last = float(np.sqrt(np.mean(loop[-win:] ** 2) + 1e-12))
+    level_db = 20.0 * np.log10(rms_first / rms_last)
+    jump = float(np.max(np.abs(loop[0] - loop[-1])))
+    steps = np.abs(np.diff(loop, axis=0))
+    step_rms = float(np.sqrt(np.mean(steps**2)))
+    step_p999 = float(np.percentile(steps, 99.9))
+    print(
+        f"seam {label}: level first/last 50 ms {rms_first:.4f}/{rms_last:.4f} "
+        f"({level_db:+.2f} dB); waveform jump {jump:.4f} "
+        f"(normal sample step rms {step_rms:.4f}, p99.9 {step_p999:.4f})"
+    )
+
+
+def write_suno_cues() -> None:
+    cues = [
+        ("ride_complete_take1.wav", "ride_complete.wav", 0.005, 0.05),
+        ("workout_complete_take1.wav", "workout_complete.wav", 0.005, 0.03),
+        ("pr_chime_take1.wav", "pr_chime.wav", 0.005, 0.05),
+    ]
+    for src_name, out_name, fade_in, fade_out in cues:
+        x = load_wav_f32(suno_path(src_name)).copy()
+        n_in = min(int(fade_in * TARGET_SR), len(x) // 4)
+        n_out = min(int(fade_out * TARGET_SR), len(x) // 4)
+        if n_in > 1:
+            x[:n_in] *= np.sin(np.linspace(0.0, 0.5 * np.pi, n_in, dtype=np.float32))[:, None]
+        if n_out > 1:
+            x[-n_out:] *= np.cos(np.linspace(0.0, 0.5 * np.pi, n_out, dtype=np.float32))[:, None]
+        peak = float(np.max(np.abs(x)))
+        if peak > 1e-6:
+            x *= 0.85 / peak
+        write_wav(out_name, x)
+
+
+def write_suno_tracks() -> None:
+    raw = load_wav_f32(suno_path("menu_main_take1.wav"))
+    loop = make_seamless_loop(
+        raw,
+        MENU_LOOP_DUR_SEC,
+        start_sec=MENU_LOOP_START_SEC,
+        xfade_sec=MENU_LOOP_XFADE_SEC,
+    )
+    print(
+        f"menu_main loop points: {MENU_LOOP_START_SEC:.3f} s .. {MENU_LOOP_END_SEC:.3f} s "
+        f"({MENU_LOOP_DUR_SEC:.3f} s), {MENU_LOOP_XFADE_SEC:.1f} s equal-power crossfade"
+    )
+    measure_loop_seam(loop, "menu_main.wav")
+    write_wav("menu_main.wav", loop)
+    write_suno_cues()
+
+
 def collect_credit(rel_path: str) -> str | None:
     cred = os.path.join(SRC, os.path.dirname(rel_path), "CREDIT.txt")
     if os.path.isfile(cred):
@@ -141,6 +234,16 @@ def write_mono_oneshot(
 
 
 def main() -> None:
+    suno_only = "--suno-only" in sys.argv[1:]
+    credits: list[str] = ["Veloverse Audio Credits (Freesound.org)", "=" * 40, ""]
+    built_beds = False
+    if suno_only:
+        print("skipping Freesound beds (--suno-only)")
+    elif not os.path.isdir(SRC):
+        print(f"skipping Freesound beds: {SRC} is not here (use --suno-only to skip quietly)")
+    else:
+        built_beds = True
+
     sources = [
         (
             "bed_harbour_lake.wav",
@@ -291,34 +394,51 @@ def main() -> None:
         ),
     ]
 
-    credits: list[str] = ["Veloverse Audio Credits (Freesound.org)", "=" * 40, ""]
-    for out_name, layers, dur, rms in sources:
-        mix = np.zeros((int(dur * TARGET_SR), 2), dtype=np.float32)
-        for rel, gain, hp, lp in layers:
-            raw = load_stereo_f32(rel)
-            loop = make_seamless_loop(
-                raw, dur, start_sec=3.0, xfade_sec=1.5, hp_hz=hp, lp_hz=lp, target_rms=rms
-            )
-            mix += loop * gain
+    if built_beds:
+        for out_name, layers, dur, rms in sources:
+            mix = np.zeros((int(dur * TARGET_SR), 2), dtype=np.float32)
+            for rel, gain, hp, lp in layers:
+                raw = load_stereo_f32(rel)
+                loop = make_seamless_loop(
+                    raw, dur, start_sec=3.0, xfade_sec=1.5, hp_hz=hp, lp_hz=lp, target_rms=rms
+                )
+                mix += loop * gain
+                c = collect_credit(rel)
+                if c:
+                    credits.append(f"[{out_name}] {c}")
+            # Final normalize mix
+            m_rms = float(np.sqrt(np.mean(mix * mix) + 1e-12))
+            if m_rms > 1e-6:
+                mix *= rms / m_rms
+            peak = float(np.max(np.abs(mix)))
+            if peak > 0.92:
+                mix *= 0.92 / peak
+            write_wav(out_name, mix)
+
+        for out_name, rel, start_s, dur_s, hp, lp in oneshots:
+            write_mono_oneshot(out_name, rel, start_s, dur_s, hp_hz=hp, lp_hz=lp)
             c = collect_credit(rel)
             if c:
                 credits.append(f"[{out_name}] {c}")
-        # Final normalize mix
-        m_rms = float(np.sqrt(np.mean(mix * mix) + 1e-12))
-        if m_rms > 1e-6:
-            mix *= rms / m_rms
-        peak = float(np.max(np.abs(mix)))
-        if peak > 0.92:
-            mix *= 0.92 / peak
-        write_wav(out_name, mix)
 
-    for out_name, rel, start_s, dur_s, hp, lp in oneshots:
-        write_mono_oneshot(out_name, rel, start_s, dur_s, hp_hz=hp, lp_hz=lp)
-        c = collect_credit(rel)
-        if c:
-            credits.append(f"[{out_name}] {c}")
+    write_suno_tracks()
 
-    with open(os.path.join(OUT, "CREDITS.txt"), "w", encoding="utf-8") as f:
+    credits_file = os.path.join(OUT, "CREDITS.txt")
+    if not built_beds and os.path.isfile(credits_file):
+        with open(credits_file, encoding="utf-8") as f:
+            lines = f.read().splitlines()
+        lines = [
+            line
+            for line in lines
+            if line not in SUNO_CREDITS
+            and not line.startswith("Music and cues generated with Suno")
+        ]
+        while lines and not lines[-1].strip():
+            lines.pop()
+        credits = [*lines, "", *SUNO_CREDITS]
+    else:
+        credits += SUNO_CREDITS
+    with open(credits_file, "w", encoding="utf-8") as f:
         f.write("\n".join(credits) + "\n")
     print(f"wrote CREDITS.txt ({len(credits)} lines)")
 
