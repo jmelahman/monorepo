@@ -2,6 +2,7 @@ package session
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -14,30 +15,26 @@ import (
 // core.worktree ...` in a linked worktree without --worktree writes there and
 // makes git in the main checkout act on another directory.
 //
-// config.worktree is always protected, even when absent: with
-// extensions.worktreeConfig enabled the main checkout reads it, and a writable
-// .git bind would let a worker create it (directly or with `git config
-// --worktree`) to configure the main checkout. When missing, seed an empty
-// placeholder so it can be mounted read-only too.
+// Both config files are always protected, even when absent: a writable .git
+// bind would let a worker create them to configure the main checkout. When
+// missing, seed an empty regular placeholder that can be mounted read-only
+// too; if one cannot be protected, fail closed rather than leave it writable.
 //
 // See REGRESSIONS.md: "core.worktree in the shared git config".
-func gitConfigReadOnlyBinds(repoPath string) []string {
+func gitConfigReadOnlyBinds(repoPath string) ([]string, error) {
 	common := gitCommonDir(repoPath)
 	if common == "" {
-		return nil
+		return nil, nil
 	}
 	var binds []string
-	config := filepath.Join(common, "config")
-	if info, err := os.Stat(config); err == nil && info.Mode().IsRegular() {
-		binds = append(binds, config)
-	}
-	configWorktree := filepath.Join(common, "config.worktree")
-	if err := ensureEmptyRegularFile(configWorktree); err == nil {
-		if info, statErr := os.Stat(configWorktree); statErr == nil && info.Mode().IsRegular() {
-			binds = append(binds, configWorktree)
+	for _, name := range []string{"config", "config.worktree"} {
+		path := filepath.Join(common, name)
+		if err := ensureEmptyRegularFile(path); err != nil {
+			return nil, fmt.Errorf("protect shared git %s: %w", name, err)
 		}
+		binds = append(binds, path)
 	}
-	return binds
+	return binds, nil
 }
 
 // ensureEmptyRegularFile leaves path as an existing regular file, creating an

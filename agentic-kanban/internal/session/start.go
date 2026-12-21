@@ -181,7 +181,11 @@ func (m *Manager) sandboxSpec(ctx context.Context, board *db.Board, sess *db.Ses
 		}
 		// The shared config rides inside the writable .git bind; keep it
 		// read-only so a worker can't set core.worktree for every checkout.
-		spec.ROBinds = append(spec.ROBinds, gitConfigReadOnlyBinds(paths.RepoPath)...)
+		gitConfigBinds, err := gitConfigReadOnlyBinds(paths.RepoPath)
+		if err != nil {
+			return sandbox.Spec{}, err
+		}
+		spec.ROBinds = append(spec.ROBinds, gitConfigBinds...)
 	}
 	home, _ := os.UserHomeDir()
 	if !restricted {

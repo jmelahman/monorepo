@@ -520,11 +520,12 @@ is internal and kept out of the published `docs/` site.
 - Worker, standalone (director/staff/lab) and board-shell sandboxes mount the
   repo's common `.git` read-write for refs/objects/worktree admin data, but
   re-mount its shared `config` and `config.worktree` read-only over it,
-  seeding an empty placeholder for a missing `config.worktree` so workers can't
-  create it even after `extensions.worktreeConfig` is enabled. `git config
-  core.worktree ...` (or `--worktree` targeting the main checkout) in a
-  sandboxed worker fails loudly and leaves the shared config unchanged; commit
-  and rebase still work.
+  seeding an empty placeholder for either file when missing and failing closed
+  if one cannot be protected. Workers cannot create `config` or
+  `config.worktree` (even after `extensions.worktreeConfig` is enabled) or set
+  `core.worktree` for the main checkout; `git config core.worktree ...` (or
+  `--worktree` targeting the main checkout) in a sandboxed worker fails loudly
+  and leaves the shared config unchanged, while commit and rebase still work.
 - `git.CheckWorkTree` detects a pre-existing bad value: Land refuses and the
   server warns at start.
 
@@ -559,8 +560,8 @@ is internal and kept out of the published `docs/` site.
   `git add` would write to the commit in progress. Without isolation, `git
   init` in a hook's `go test` wrote `core.bare` into the shared config.
 - The pre-commit `go-test` hook in the shared Go profile clears those same
-  repo-local `GIT_*` vars before `go test`; hooks still propagate them to
-  every package.
+  repo-local `GIT_*` vars before running the hook's original `go test ./...`
+  command; hooks still propagate them to every package.
 - `internal/gittest`'s `TestEveryTestPackageThatRunsGitIsolatesEnv` scans Go
   packages and fails when one runs git without calling `IsolateEnv` in
   `TestMain`.
