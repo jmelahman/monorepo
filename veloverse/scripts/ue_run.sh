@@ -66,7 +66,7 @@ while kill -0 "$editor" 2>/dev/null; do
 	if [ "${exits:-0}" -gt "${reports:-0}" ] || grep -a -q -E "Tearing down SDL|double free or corruption" "$2" 2>/dev/null; then
 		exited=$((exited + 1))
 		[ "$exited" -eq 13 ] && echo "ue_run: editor hung after exiting; stopping it" && kill "$editor"
-		[ "$exited" -eq 25 ] && echo "ue_run: editor ignored TERM; killing it" && pkill -KILL -P "$editor"
+		[ "$exited" -eq 25 ] && echo "ue_run: editor ignored TERM; killing it" && kill -KILL "$editor"
 	fi
 	sleep 5 &
 	wait $!
