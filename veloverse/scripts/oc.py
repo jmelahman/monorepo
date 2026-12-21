@@ -45,6 +45,7 @@ prune_scratch_now = scratch.prune_scratch
 DIR = os.environ.get("OC_DIR") or "/workspace/ue/out/oc"
 JOBS = f"{DIR}/jobs"
 STATE = f"{DIR}/state.json"
+OWNER = f"{DIR}/supervisor.owner"
 LOG = f"{DIR}/editor.log"
 SUPERVISOR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "oc_supervisor.sh")
 OK, FAILED, CRASHED, TIMEOUT, NO_EDITOR = 0, 1, 2, 3, 4
@@ -155,6 +156,56 @@ def supervisor_running():
         return False
 
 
+def current_namespace(environ=None):
+    """The worktree/workspace this job belongs to, stable across jobs from the same checkout.
+
+    vv binds VV_WORKSPACE at /workspace, so /workspace itself looks identical from every job.
+    VV_WORKSPACE is the host path of the worktree that owns the sandbox; outside vv fall back to
+    the checkout containing this script."""
+    env = os.environ if environ is None else environ
+    workspace = env.get("VV_WORKSPACE")
+    if workspace:
+        return os.path.realpath(workspace)
+    repo = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+    return os.path.realpath(repo)
+
+
+def write_supervisor_owner():
+    os.makedirs(DIR, exist_ok=True)
+    tmp = f"{OWNER}.tmp"
+    with open(tmp, "w") as f:
+        f.write(current_namespace() + "\n")
+    os.chmod(tmp, 0o666)
+    os.replace(tmp, OWNER)
+
+
+def read_supervisor_owner():
+    try:
+        with open(OWNER) as f:
+            return f.read().strip()
+    except OSError:
+        return None
+
+
+def clear_stale_jobs():
+    """Drop queued job files left by a dead client, and temp files, before an editor runs them."""
+    try:
+        names = os.listdir(JOBS)
+    except OSError:
+        return []
+    removed = []
+    for name in names:
+        if not name.endswith((".json", ".tmp")):
+            continue
+        path = f"{JOBS}/{name}"
+        try:
+            os.remove(path)
+        except FileNotFoundError:
+            continue
+        removed.append(name)
+    return removed
+
+
 # The level a run works on. The supervisor keeps the environment it was started with, so these
 # reach the editor through a file it sources before each start: set them on the command that
 # restarts (`OC_SRC=... oc.py restart`), and a restart without them goes back to the hero.
@@ -204,6 +255,8 @@ def prune_scratch_quiet():
 def start_supervisor():
     write_level_env()
     os.makedirs(JOBS, exist_ok=True)
+    clear_stale_jobs()
+    write_supervisor_owner()
     os.chmod(DIR, 0o777)
     os.chmod(JOBS, 0o777)
     with open(f"{DIR}/supervisor.log", "a") as log:
@@ -229,19 +282,65 @@ def mark_crashed():
             os.remove(f"{base}.running")
 
 
+def stop_pipeline(boot_timeout):
+    """Stop our editor (gracefully, via a stop job) and its supervisor, including a supervisor
+    that has no editor of ours running."""
+    pids = editor_pids()
+    ours = our_server(pids)
+    up = supervisor_running()
+    if not ours and not up:
+        say("no editor of ours is running")
+        return OK
+    open(f"{DIR}/stop", "w").close()
+    os.chmod(f"{DIR}/stop", 0o666)
+    if ours:
+        # A booting editor (the supervisor restarting one that died on its way out, as at 18:04 on
+        # 27 Nov) takes the stop only once it's up: a fixed 60 s failed h3c_v166_retry.
+        code = wait(submit("stop", {}), max(60.0, boot_timeout))
+        if code != OK:
+            say("stop failed")
+            return code
+    else:
+        say("stopping the supervisor (no editor of ours is running)")
+    # Wait for them to be gone: a ride or restart started while the editor is still quitting
+    # shares the GPU with it (7 fps rides) or finds a dead server (the 11 Nov bisect timed out).
+    deadline = time.time() + 180
+    while supervisor_running() or (ours and editor_pids()):
+        if time.time() > deadline:
+            say("stop: the editor is still quitting after 180 s")
+            return TIMEOUT
+        time.sleep(2)
+    say("DONE: the editor and supervisor have stopped")
+    return OK
+
+
 def ensure_editor(boot_timeout):
     """Returns the server's state once a supervised editor of ours is up, or exits with NO_EDITOR.
     Never starts an Unreal itself, and the supervisor never starts a second."""
     os.makedirs(JOBS, exist_ok=True)
+    clear_stale_jobs()
     deadline = time.time() + boot_timeout
     started = 0.0  # when we started the supervisor
     last = 0.0
     while True:
         pids = editor_pids()
         state = our_server(pids)
+        up = supervisor_running()
+        owner = read_supervisor_owner()
+        if (state or up) and owner != current_namespace():
+            say(
+                f"supervisor belongs to {owner or 'an unknown worktree'}, not "
+                f"{current_namespace()}: stopping it and starting our own"
+            )
+            code = stop_pipeline(boot_timeout)
+            if code != OK:
+                say("NO EDITOR: could not stop the supervisor from another worktree")
+                sys.exit(NO_EDITOR)
+            pids = editor_pids()
+            state = our_server(pids)
+            up = supervisor_running()
         if state:
             return state
-        up = supervisor_running()
         if pids and not up:
             say(
                 f"NO EDITOR: an Unreal (pid {', '.join(map(str, pids))}) is running that this "
@@ -721,27 +820,7 @@ def cmd_restart(ns):
 
 
 def cmd_stop(ns):
-    if not editor_pids() or not our_server(editor_pids()):
-        say("no editor of ours is running")
-        return OK
-    open(f"{DIR}/stop", "w").close()
-    os.chmod(f"{DIR}/stop", 0o666)
-    # A booting editor (the supervisor restarting one that died on its way out, as at 18:04 on
-    # 27 Nov) takes the stop only once it's up: a fixed 60 s failed h3c_v166_retry.
-    code = wait(submit("stop", {}), max(60.0, ns.boot_timeout))
-    if code != OK:
-        say("stop failed")
-        return code
-    # Wait for them to be gone: a ride or restart started while the editor is still quitting
-    # shares the GPU with it (7 fps rides) or finds a dead server (the 11 Nov bisect timed out).
-    deadline = time.time() + 180
-    while editor_pids() or supervisor_running():
-        if time.time() > deadline:
-            say("stop: the editor is still quitting after 180 s")
-            return TIMEOUT
-        time.sleep(2)
-    say("DONE: the editor and supervisor have stopped")
-    return OK
+    return stop_pipeline(ns.boot_timeout)
 
 
 def known_views():

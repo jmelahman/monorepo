@@ -5,6 +5,7 @@ import os
 import pathlib
 import subprocess
 import tempfile
+from types import SimpleNamespace
 from unittest.mock import patch
 
 import ue_config
@@ -307,6 +308,174 @@ def test_unreal_home_creates_epic_when_parent_is_read_only():
         access.assert_called_once_with(config, os.W_OK | os.X_OK)
         assert (scratch / ".config" / "Epic").is_dir()
         assert not (config / "Epic").exists()
+
+
+def _patch_oc_paths(tmp):
+    base = pathlib.Path(tmp)
+    oc_dir = base / "oc"
+    jobs = oc_dir / "jobs"
+    jobs.mkdir(parents=True)
+    saved = {name: getattr(oc, name) for name in ("DIR", "JOBS", "STATE", "OWNER", "LOG")}
+    oc.DIR = str(oc_dir)
+    oc.JOBS = str(jobs)
+    oc.STATE = str(oc_dir / "state.json")
+    oc.OWNER = str(oc_dir / "supervisor.owner")
+    oc.LOG = str(oc_dir / "editor.log")
+    return oc_dir, jobs, saved
+
+
+def _restore_oc_paths(saved):
+    for name, value in saved.items():
+        setattr(oc, name, value)
+
+
+def test_namespace_mismatch_stops_foreign_supervisor_and_starts_own():
+    with tempfile.TemporaryDirectory() as tmp:
+        oc_dir, jobs, saved = _patch_oc_paths(tmp)
+        try:
+            (oc_dir / "supervisor.owner").write_text("/worktrees/other\n")
+            (jobs / "stale_look.json").write_text("{}")
+            (jobs / "half.tmp").write_text("")
+            (jobs / "old_look.done").write_text("{}")
+            foreign = {"pid": 100, "boot": "old", "map": "", "time": 0, "job": None}
+            own = {"pid": 200, "boot": "new", "map": "", "time": 0, "job": None}
+            world = {"pids": [100], "up": True}
+            started = []
+
+            def editor_pids():
+                return list(world["pids"])
+
+            def our_server(pids):
+                if 100 in pids:
+                    return foreign
+                if 200 in pids:
+                    return own
+                return None
+
+            def supervisor_running():
+                return world["up"]
+
+            def fake_wait(jid, _timeout):
+                assert jid == "stop_job"
+                world["pids"] = []
+                world["up"] = False
+                return oc.OK
+
+            def fake_start():
+                started.append(True)
+                oc.clear_stale_jobs()
+                oc.write_supervisor_owner()
+                world["pids"] = [200]
+                world["up"] = True
+
+            with (
+                patch.object(oc, "editor_pids", side_effect=editor_pids),
+                patch.object(oc, "our_server", side_effect=our_server),
+                patch.object(oc, "supervisor_running", side_effect=supervisor_running),
+                patch.object(oc, "wait", side_effect=fake_wait),
+                patch.object(oc, "submit", side_effect=lambda op, args=None: f"{op}_job"),
+                patch.object(oc, "start_supervisor", side_effect=fake_start),
+                patch.object(oc.time, "sleep"),
+                patch.dict(os.environ, {"VV_WORKSPACE": "/worktrees/mine"}),
+            ):
+                got = oc.ensure_editor(5)
+            assert got == own
+            assert started == [True]
+            assert (oc_dir / "stop").exists()
+            assert not (jobs / "stale_look.json").exists()
+            assert not (jobs / "half.tmp").exists()
+            assert (jobs / "old_look.done").exists()
+            assert (oc_dir / "supervisor.owner").read_text().strip() == "/worktrees/mine"
+        finally:
+            _restore_oc_paths(saved)
+
+
+def test_same_worktree_reuses_warm_editor_and_clears_stale_jobs():
+    with tempfile.TemporaryDirectory() as tmp:
+        oc_dir, jobs, saved = _patch_oc_paths(tmp)
+        try:
+            (oc_dir / "supervisor.owner").write_text("/worktrees/mine\n")
+            (jobs / "stale_look.json").write_text("{}")
+            (jobs / "live_look.running").write_text("{}")
+            warm = {"pid": 300, "boot": "warm", "map": "", "time": 0, "job": None}
+            with (
+                patch.object(oc, "editor_pids", return_value=[300]),
+                patch.object(oc, "our_server", return_value=warm),
+                patch.object(oc, "supervisor_running", return_value=True),
+                patch.object(oc, "start_supervisor") as start,
+                patch.object(oc, "wait") as wait,
+                patch.dict(os.environ, {"VV_WORKSPACE": "/worktrees/mine"}),
+            ):
+                got = oc.ensure_editor(5)
+            assert got == warm
+            start.assert_not_called()
+            wait.assert_not_called()
+            assert not (jobs / "stale_look.json").exists()
+            assert (jobs / "live_look.running").exists()
+        finally:
+            _restore_oc_paths(saved)
+
+
+def test_stop_handles_supervisor_without_an_editor():
+    with tempfile.TemporaryDirectory() as tmp:
+        oc_dir, _jobs, saved = _patch_oc_paths(tmp)
+        try:
+            up = [True]
+
+            def supervisor_running():
+                if (oc_dir / "stop").exists():
+                    up[0] = False
+                return up[0]
+
+            with (
+                patch.object(oc, "editor_pids", return_value=[]),
+                patch.object(oc, "our_server", return_value=None),
+                patch.object(oc, "supervisor_running", side_effect=supervisor_running),
+                patch.object(oc, "submit", side_effect=AssertionError("must not queue a job")),
+                patch.object(oc.time, "sleep"),
+            ):
+                code = oc.cmd_stop(SimpleNamespace(boot_timeout=5))
+            assert code == oc.OK
+            assert (oc_dir / "stop").exists()
+            assert not up[0]
+        finally:
+            _restore_oc_paths(saved)
+
+
+def test_clear_stale_jobs_drops_only_queued_and_temp_files():
+    with tempfile.TemporaryDirectory() as tmp:
+        _oc_dir, jobs, saved = _patch_oc_paths(tmp)
+        try:
+            for name in ("a.json", "b.tmp", "c.done", "d.failed", "e.crashed", "f.running"):
+                (jobs / name).write_text("{}")
+            removed = oc.clear_stale_jobs()
+            assert sorted(removed) == ["a.json", "b.tmp"]
+            assert sorted(p.name for p in jobs.iterdir()) == [
+                "c.done",
+                "d.failed",
+                "e.crashed",
+                "f.running",
+            ]
+        finally:
+            _restore_oc_paths(saved)
+
+
+def test_start_supervisor_records_owner_and_clears_stale_jobs():
+    with tempfile.TemporaryDirectory() as tmp:
+        oc_dir, jobs, saved = _patch_oc_paths(tmp)
+        try:
+            (jobs / "stale.json").write_text("{}")
+            with (
+                patch.object(oc, "write_level_env"),
+                patch.object(oc.subprocess, "Popen") as popen,
+                patch.dict(os.environ, {"VV_WORKSPACE": "/worktrees/mine"}),
+            ):
+                oc.start_supervisor()
+            popen.assert_called_once()
+            assert (oc_dir / "supervisor.owner").read_text().strip() == "/worktrees/mine"
+            assert not (jobs / "stale.json").exists()
+        finally:
+            _restore_oc_paths(saved)
 
 
 if __name__ == "__main__":
