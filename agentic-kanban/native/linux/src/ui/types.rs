@@ -34,6 +34,9 @@ pub(crate) struct BoardCardKey {
     pub badge_class: Option<&'static str>,
     pub badge_tooltip: Option<String>,
     pub badge_harness: Option<String>,
+    pub progress_text: Option<String>,
+    pub progress_tooltip: Option<String>,
+    pub progress_tone: Option<&'static str>,
     pub selected: bool,
 }
 

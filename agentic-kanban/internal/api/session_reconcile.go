@@ -82,12 +82,18 @@ func (h *handlers) reconcileOneSessionActivity(ctx context.Context, sess *db.Ses
 		return
 	}
 	h.activityMu.Lock()
-	defer h.activityMu.Unlock()
 	fresh, err := h.store.GetSession(ctx, sess.ID)
 	if err != nil || fresh.Status != sess.Status || fresh.Status == wantStatus {
+		h.activityMu.Unlock()
 		return
 	}
-	if _, err := h.applySessionActivityLocked(ctx, sess.ID, req); err != nil {
+	ticketID, _, err := h.applySessionActivityLocked(ctx, sess.ID, req)
+	h.activityMu.Unlock()
+	if err != nil {
 		log.Printf("session %d: reconcile activity: %v", sess.ID, err)
+		return
+	}
+	if ticketID > 0 {
+		h.publishTicketProgress(ctx, ticketID)
 	}
 }

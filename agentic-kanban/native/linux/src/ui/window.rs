@@ -555,6 +555,34 @@ impl StudioWindow {
             glib::ControlFlow::Continue
         });
 
+        // Refresh duration text on progress chips without refetching data.
+        let weak_progress_tick = Rc::downgrade(&studio);
+        glib::timeout_add_local(Duration::from_secs(15), move || {
+            let Some(s) = weak_progress_tick.upgrade() else {
+                return glib::ControlFlow::Break;
+            };
+            if s.root_stack.visible_child_name().as_deref() == Some("studio") {
+                let (top_view, main_view, sidebar_open, selected) = {
+                    let st = s.state.borrow();
+                    (
+                        st.top_view,
+                        st.main_view,
+                        st.ticket_sidebar_open,
+                        st.selected_ticket.is_some(),
+                    )
+                };
+                if top_view == TopView::Board {
+                    if main_view == MainView::Board {
+                        s.render_board_view();
+                    }
+                    if selected && (main_view == MainView::Ticket || sidebar_open) {
+                        s.sync_ticket_view(false);
+                    }
+                }
+            }
+            glib::ControlFlow::Continue
+        });
+
         // Insights and Research do not need the light status poll's cadence.
         // See REGRESSIONS.md: "Insights polling must not rescan the board".
         let weak_report_poll = Rc::downgrade(&studio);
