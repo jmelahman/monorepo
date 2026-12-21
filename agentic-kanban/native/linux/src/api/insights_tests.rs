@@ -3,6 +3,18 @@ mod tests {
     use crate::api::*;
 
     #[test]
+    fn insights_preparing_is_not_a_report_or_an_error() {
+        let body = r#"{"error":"Insights report is being prepared","status":"preparing"}"#;
+        assert_eq!(parse_insights(503, body), Ok(None));
+        assert!(parse_insights(503, r#"{"error":"down"}"#).is_err());
+        assert!(parse_insights(500, body).is_err());
+        let report = parse_insights(200, r#"{"window":{"hours":24}}"#)
+            .unwrap()
+            .unwrap();
+        assert_eq!(report.window.hours, 24);
+    }
+
+    #[test]
     fn insights_response_parses_and_formats() {
         let insights: InsightsResponse = serde_json::from_str(
             r#"{

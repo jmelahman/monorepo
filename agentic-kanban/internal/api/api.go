@@ -31,6 +31,9 @@ type BuildInfo struct {
 
 // Deps wires together the dependencies for the HTTP layer.
 type Deps struct {
+	// Context ends work that outlives a request, such as building an insights
+	// report; nil never ends it.
+	Context  context.Context
 	UsageNow func() time.Time
 	Store    *db.Store
 	Sessions *session.Manager
@@ -98,6 +101,7 @@ func NewMux(d Deps) http.Handler {
 		d.UsageNow = time.Now
 	}
 	h := &handlers{
+		insightsCache:    insightsCache{ctx: d.Context},
 		quotas:           usageCache{now: d.UsageNow},
 		push:             pushSvc,
 		store:            d.Store,

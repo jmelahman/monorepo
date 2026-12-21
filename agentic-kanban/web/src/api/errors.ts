@@ -9,6 +9,17 @@ export class ApiError extends Error {
   }
 }
 
+// isPreparing reports a 503 that says the server is still building the
+// answer: ask again shortly instead of showing an error.
+export function isPreparing(err: unknown): boolean {
+  if (!(err instanceof ApiError) || err.status !== 503) return false;
+  try {
+    return JSON.parse(err.body)?.status === "preparing";
+  } catch {
+    return false;
+  }
+}
+
 // Error-handling convention: mutations should not call toast.push("error", ...)
 // for the default case. The QueryClient in main.tsx is configured with a global
 // onError handler that toasts every mutation/query failure via this helper.

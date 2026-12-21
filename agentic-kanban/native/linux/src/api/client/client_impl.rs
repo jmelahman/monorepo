@@ -125,12 +125,13 @@ impl ApiClient {
     }
 
     /// Fetches `GET /api/insights?hours=N`, scoped to the given board IDs.
-    /// An empty slice asks for the server-wide report.
+    /// An empty slice asks for the server-wide report. `None` means the server
+    /// is still preparing the first report for this scope and window.
     pub async fn insights(
         &self,
         board_ids: &[i64],
         hours: i64,
-    ) -> Result<InsightsResponse, String> {
+    ) -> Result<Option<InsightsResponse>, String> {
         let mut path = format!("/api/insights?hours={hours}");
         match board_ids {
             [] => {}
@@ -140,7 +141,15 @@ impl ApiClient {
                 path.push_str(&format!("&board_ids={list}"));
             }
         }
-        self.get_json(&path).await
+        let resp = self
+            .http
+            .get(self.url(&path))
+            .send()
+            .await
+            .map_err(|e| format!("GET {path}: {e}"))?;
+        let status = resp.status();
+        let text = resp.text().await.map_err(|e| format!("read body: {e}"))?;
+        parse_insights(status.as_u16(), &text)
     }
 
     pub async fn start_director(&self, board_id: i64) -> Result<DirectorStatus, String> {

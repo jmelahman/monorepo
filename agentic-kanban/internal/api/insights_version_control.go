@@ -323,6 +323,13 @@ func (h *handlers) aggregateVersionControl(ctx context.Context, resp *InsightsRe
 			// Collect landing commits from tickets on all boards sharing this
 			// repository, not just the report's selected boards.
 			outOfScopeClaims := outOfScopeLandingClaims(attributionFiles, repo, selectedKeys, now)
+			rangeCommits = slices.DeleteFunc(rangeCommits, func(c git.CommitChange) bool {
+				// The commit belongs to a ticket outside this report's scope;
+				// exclude it rather than calling it Manual.
+				_, ok := attributed[c.SHA]
+				return !ok && anyRequestMatches(outOfScopeClaims, c.SHA)
+			})
+			rework := entry.rework(ctx, rangeCommits)
 			for _, c := range rangeCommits {
 				harnessID, modelID := versionControlManual, ""
 				if key, ok := attributed[c.SHA]; ok {
@@ -331,12 +338,8 @@ func (h *handlers) aggregateVersionControl(ctx context.Context, resp *InsightsRe
 					if item.model != "" && item.model != breakdownMixed {
 						modelID = item.model
 					}
-				} else if anyRequestMatches(outOfScopeClaims, c.SHA) {
-					// The commit belongs to a ticket outside this report's scope;
-					// exclude it rather than calling it Manual.
-					continue
 				}
-				r, reworkOK := entry.reworkForCommit(ctx, repo, c)
+				r, reworkOK := rework[c.SHA]
 				a := versionControlAccFor(accs, harnessID)
 				a.addCommit(repo, c, r, reworkOK)
 				if modelID != "" {

@@ -1,6 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { type ReactNode, useEffect, useRef, useState } from "react";
-import { api } from "@/api/client";
+import { api, ApiError, isPreparing } from "@/api/client";
 import type { InsightsReport } from "@/api/insights";
 import type { ProjectOption } from "../studio/TopBar";
 import {
@@ -56,6 +56,11 @@ export function InsightsView({
     queryFn: ({ signal }) => api.insights(boardIds, hours, signal),
     enabled: boardIds.length > 0,
     refetchInterval: 30_000,
+    // A report being prepared is retried until it is there. Anything else
+    // keeps the app-wide rule from main.tsx.
+    retry: (count, err) =>
+      isPreparing(err) || (!(err instanceof ApiError && err.status < 500) && count < 3),
+    retryDelay: (count, err) => (isPreparing(err) ? 2_000 : Math.min(1_000 * 2 ** count, 30_000)),
   });
   const ref = useRef<HTMLDivElement>(null);
   const width = useWidth(ref);
@@ -98,7 +103,11 @@ export function InsightsView({
             </button>
           </p>
         ) : report.isPending ? (
-          <output>Loading report…</output>
+          <output>
+            {isPreparing(report.failureReason)
+              ? "Preparing this report for the first time. It appears here when it is ready…"
+              : "Loading report…"}
+          </output>
         ) : null}
         {report.data &&
           (reportIsEmpty(report.data) ? (

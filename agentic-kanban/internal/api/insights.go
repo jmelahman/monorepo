@@ -279,14 +279,22 @@ func (h *handlers) insights(w http.ResponseWriter, r *http.Request) {
 		scope = strconv.AppendInt(scope, id, 10)
 		scope = append(scope, ',')
 	}
-	body, err := h.insightsCache.get(r.Context(), insightsKey{hours: hours, scope: string(scope)}, func() ([]byte, error) {
-		resp, err := h.collectInsights(r.Context(), time.Now().UTC(), hours, boardIDs)
+	body, err := h.insightsCache.get(r.Context(), insightsKey{hours: hours, scope: string(scope)}, insightsFirstWait, func(ctx context.Context) ([]byte, error) {
+		resp, err := h.collectInsights(ctx, time.Now().UTC(), hours, boardIDs)
 		if err != nil {
 			return nil, err
 		}
 		data, err := json.Marshal(resp)
 		return append(data, '\n'), err
 	})
+	if errors.Is(err, errInsightsPreparing) {
+		// Not httpError: a report in progress is no server error to file.
+		w.Header().Set("Content-Type", "application/json")
+		w.Header().Set("Retry-After", "2")
+		w.WriteHeader(http.StatusServiceUnavailable)
+		_ = json.NewEncoder(w).Encode(map[string]string{"error": err.Error(), "status": "preparing"})
+		return
+	}
 	if err != nil {
 		code := http.StatusInternalServerError
 		if errors.Is(err, db.ErrNotFound) {

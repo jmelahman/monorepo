@@ -500,10 +500,13 @@ sleep 30
 		time.Sleep(50 * time.Millisecond)
 	}
 
-	// Same cache key: the persisted turn must have invalidated the snapshot,
-	// so this immediate follow-up reflects the new evidence without waiting
-	// out the 35s TTL.
+	// Same cache key: the persisted turn must have marked the snapshot stale,
+	// so the follow-ups reflect the new evidence once it is rebuilt behind
+	// them, without waiting out the 35s TTL.
 	after := fetch()
+	for deadline := time.Now().Add(10 * time.Second); after.ModelEfficiency.UnfinishedTurns == 0 && time.Now().Before(deadline); after = fetch() {
+		time.Sleep(50 * time.Millisecond)
+	}
 	if got := fetchWorker(); got.Requested != "requested-before-rollout" || len(got.Observed) != 1 || got.Observed[0] != "live-model" {
 		t.Fatalf("worker after observations: %+v", got)
 	}

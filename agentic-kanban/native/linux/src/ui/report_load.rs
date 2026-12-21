@@ -22,6 +22,8 @@ pub(super) struct Load<T> {
     pub request: Generation,
     pub value: Option<T>,
     pub error: Option<String>,
+    /// The server is still preparing the first report.
+    pub preparing: bool,
     last_success: Option<String>,
 }
 
@@ -35,6 +37,7 @@ impl<T> Load<T> {
         if !self.request.matches(request) {
             return false;
         }
+        self.preparing = false;
         match result {
             Ok(value) => {
                 self.value = Some(value);
@@ -43,6 +46,17 @@ impl<T> Load<T> {
             }
             Err(error) => self.error = Some(error),
         }
+        true
+    }
+
+    /// Records that the server is still preparing the report, so the caller
+    /// should ask again soon. A value already loaded stays.
+    pub fn wait(&mut self, request: &Generation) -> bool {
+        if !self.request.matches(request) {
+            return false;
+        }
+        self.preparing = true;
+        self.error = None;
         true
     }
 
@@ -75,6 +89,20 @@ mod tests {
         assert!(!b.finish(&a, Ok("A"), String::new));
         assert_eq!(b.value, Some("B"));
         assert_eq!(b.warning("Insights"), None);
+    }
+
+    #[test]
+    fn preparing_is_not_an_error_and_ends_with_the_report() {
+        let mut load = Load::default();
+        let first = load.request.advance();
+        assert!(load.wait(&first));
+        assert!(load.preparing);
+        assert_eq!(load.warning("Insights"), None);
+        let retry = load.request.advance();
+        assert!(!load.wait(&first));
+        assert!(load.finish(&retry, Ok("report"), String::new));
+        assert!(!load.preparing);
+        assert_eq!(load.value, Some("report"));
     }
 
     #[test]

@@ -605,7 +605,9 @@ func TestInsightsCachesSpendReadsByScopeAndHours(t *testing.T) {
 	get("", 2)
 	get(scoped, 0)
 
-	// A real ticket mutation publishes an SSE event, invalidating both scopes.
+	wide := get("", 0)
+
+	// A real ticket mutation publishes an SSE event, marking both scopes stale.
 	w := httptest.NewRecorder()
 	req := httptest.NewRequest(http.MethodPatch, fmt.Sprintf("http://localhost/api/tickets/%d", tk.ID),
 		strings.NewReader(`{"body":"Updated body"}`))
@@ -614,8 +616,28 @@ func TestInsightsCachesSpendReadsByScopeAndHours(t *testing.T) {
 	if w.Code != http.StatusOK {
 		t.Fatalf("PATCH ticket: status=%d: %s", w.Code, w.Body)
 	}
-	get(scoped, 2)
-	get("", 2)
+	// Each scope still answers with its last report while one rebuild, reading
+	// each harness's screen cache once, replaces it.
+	for q, last := range map[string]string{scoped: first, "": wide} {
+		var reads int64
+		deadline := time.Now().Add(10 * time.Second)
+		for body := last; body == last; {
+			if time.Now().After(deadline) {
+				t.Fatalf("GET %s: report was not rebuilt after an edit", q)
+			}
+			w := httptest.NewRecorder()
+			h.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "http://localhost/api/insights"+q, nil))
+			if w.Code != http.StatusOK {
+				t.Fatalf("GET %s: status=%d: %s", q, w.Code, w.Body)
+			}
+			body = w.Body.String()
+			reads += count()
+			time.Sleep(10 * time.Millisecond)
+		}
+		if reads != 2 {
+			t.Errorf("GET %s: %d spend cache file opens after an edit, want 2", q, reads)
+		}
+	}
 }
 
 func TestInsightsInvalidatedByFileOnlyEdit(t *testing.T) {

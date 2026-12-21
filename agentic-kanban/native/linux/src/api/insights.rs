@@ -392,3 +392,24 @@ pub fn format_human_duration(seconds: f64) -> String {
         }
     }
 }
+
+/// Reads a `GET /api/insights` answer. `None` means the server is still
+/// preparing the first report, which it says with a 503 and a status.
+pub(super) fn parse_insights(status: u16, body: &str) -> Result<Option<InsightsResponse>, String> {
+    #[derive(Deserialize)]
+    struct Progress {
+        #[serde(default)]
+        status: String,
+    }
+    if status == 503
+        && serde_json::from_str::<Progress>(body).is_ok_and(|p| p.status == "preparing")
+    {
+        return Ok(None);
+    }
+    if !(200..300).contains(&status) {
+        return Err(format!("HTTP {status}: {body}"));
+    }
+    serde_json::from_str(body)
+        .map(Some)
+        .map_err(|e| format!("decode json: {e}"))
+}

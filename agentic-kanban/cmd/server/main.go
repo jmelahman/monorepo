@@ -371,6 +371,7 @@ func run(addr, dataDirOverride, worktreesDirOverride string, inMemory bool) erro
 
 	restartCh := make(chan struct{}, 1)
 	mux := api.NewMux(api.Deps{
+		Context:  syncCtx,
 		Store:    store,
 		Sessions: sessionMgr,
 		Hooks:    hookRunner,

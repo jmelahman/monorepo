@@ -7,8 +7,6 @@ import (
 	"path/filepath"
 	"testing"
 	"time"
-
-	"github.com/jmelahman/kanban/internal/git"
 )
 
 func TestLandedVersionControlTicketRequiresLandingInWindow(t *testing.T) {
@@ -30,29 +28,6 @@ func TestLandedVersionControlTicketRequiresLandingInWindow(t *testing.T) {
 		if landedVersionControlTicket(itemAt(at), since, now) {
 			t.Fatalf("%s landing was accepted", name)
 		}
-	}
-}
-
-func TestReworkForCommitDoesNotCacheGitFailure(t *testing.T) {
-	entry := &insightsGitEntry{
-		head:   "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-		paths:  map[string]insightsPathResolution{},
-		blame:  map[string]map[string]int{},
-		rework: map[string]insightsRework{},
-	}
-	c := git.CommitChange{
-		SHA:         "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-		CommittedAt: time.Unix(1000, 0),
-		Additions:   3,
-		Paths:       []string{"a.go"},
-	}
-	ctx, cancel := context.WithCancel(context.Background())
-	cancel()
-	if _, ok := entry.reworkForCommit(ctx, t.TempDir(), c); ok {
-		t.Fatal("canceled git call reported a successful rework measurement")
-	}
-	if len(entry.rework) != 0 {
-		t.Fatalf("failed rework was cached: %+v", entry.rework)
 	}
 }
 
@@ -80,7 +55,7 @@ func TestInsightsGitCacheDoesNotCacheRepoError(t *testing.T) {
 	if _, err := cache.get(context.Background(), repo); err == nil {
 		t.Fatal("cache.get treated failed git log as success")
 	}
-	if len(cache.entries) != 0 {
-		t.Fatalf("failed repository was cached: %+v", cache.entries)
+	if history := cache.repo(repo).history; history != nil {
+		t.Fatalf("failed repository was cached: %+v", history)
 	}
 }

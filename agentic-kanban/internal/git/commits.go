@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"os/exec"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -22,55 +23,91 @@ type CommitChange struct {
 	TestDeletions int
 	Files         int
 	Paths         []string
+	// Renames lists the files this commit renamed, as git's rename detection
+	// (-M) reported them. Paths holds only the new names.
+	Renames []PathRename
 }
 
-// RepoCommits reads commits reachable from HEAD with committer time at or
-// after since, newest last. Commits outside since are filtered by git; a
-// buffer is requested to avoid timezone-boundary surprises. It returns an
-// empty slice for a missing or non-git repo. The returned head is HEAD's full
-// SHA, or empty when unavailable.
-func RepoCommits(ctx context.Context, repo string, since time.Time) (string, []CommitChange, error) {
+// PathRename is one file rename made by a commit.
+type PathRename struct {
+	Old, New string
+}
+
+// HeadSHA returns HEAD's full SHA, or an empty string for a missing or
+// non-git repo and for one without commits. A non-nil error means git was
+// interrupted and the answer is unknown.
+func HeadSHA(ctx context.Context, repo string) (string, error) {
 	if strings.TrimSpace(repo) == "" {
-		return "", nil, nil
+		return "", nil
 	}
 	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
-	if err := exec.CommandContext(ctx, "git", "-C", repo, "rev-parse", "--git-dir").Run(); err != nil {
-		if ctx.Err() != nil {
-			return "", nil, ctx.Err()
-		}
-		return "", nil, nil
-	}
-	headBytes, err := exec.CommandContext(ctx, "git", "-C", repo, "rev-parse", "HEAD").Output()
+	out, err := exec.CommandContext(ctx, "git", "-C", repo, "rev-parse", "--verify", "--quiet", "--end-of-options", "HEAD^{commit}").Output()
 	if err != nil {
-		if ctx.Err() != nil {
-			return "", nil, ctx.Err()
-		}
-		return "", nil, nil
+		// Only an interrupted call is an error; anything else means there is
+		// no history to read.
+		return "", ctx.Err()
 	}
-	head := strings.TrimSpace(string(headBytes))
-	args := []string{
+	return strings.TrimSpace(string(out)), nil
+}
+
+// RepoCommits reads commits reachable from HEAD with committer time at or
+// after since, ordered by committer time. Commits outside since are filtered
+// by git; a buffer is requested to avoid timezone-boundary surprises. It
+// returns an empty slice for a missing or non-git repo. The returned head is
+// HEAD's full SHA, or empty when unavailable.
+func RepoCommits(ctx context.Context, repo string, since time.Time) (string, []CommitChange, error) {
+	head, err := HeadSHA(ctx, repo)
+	if err != nil || head == "" {
+		return "", nil, err
+	}
+	commits, err := logCommits(ctx, repo, "--since="+since.Add(-48*time.Hour).Format(time.RFC3339), "--end-of-options", head)
+	return head, commits, err
+}
+
+// CommitsBetween reads the commits reachable from newRev but not from oldRev,
+// ordered by committer time. The boolean is false when oldRev is not an
+// ancestor of newRev, so history was rewritten or another branch was checked
+// out and newRev does not simply extend oldRev.
+func CommitsBetween(ctx context.Context, repo, oldRev, newRev string) ([]CommitChange, bool, error) {
+	checkCtx, cancel := context.WithTimeout(ctx, 20*time.Second)
+	defer cancel()
+	if err := exec.CommandContext(checkCtx, "git", "-C", repo, "merge-base", "--is-ancestor", oldRev, newRev).Run(); err != nil {
+		return nil, false, checkCtx.Err()
+	}
+	commits, err := logCommits(ctx, repo, "--end-of-options", oldRev+".."+newRev)
+	return commits, err == nil, err
+}
+
+func logCommits(ctx context.Context, repo string, revArgs ...string) ([]CommitChange, error) {
+	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
+	defer cancel()
+	args := append([]string{
 		"-C", repo, "log",
 		"--no-ext-diff", "--no-textconv", "-M", "--no-color",
-		"--format=@@%H%x09%ct%x09%s",
-		"--since=" + since.Add(-48*time.Hour).Format(time.RFC3339),
-		"--numstat", "-z",
-		"--end-of-options", "HEAD",
-	}
+		"--format=@@%H%x09%ct%x09%s", "--numstat", "-z",
+	}, revArgs...)
 	raw, err := exec.CommandContext(ctx, "git", args...).Output()
 	if err != nil {
 		if ctx.Err() != nil {
-			return head, nil, ctx.Err()
+			return nil, ctx.Err()
 		}
-		return head, nil, fmt.Errorf("git log %s: %w", repo, err)
+		return nil, fmt.Errorf("git log %s: %w", repo, err)
 	}
 	commits := parseRepoCommits(string(raw))
 	// git log is newest first; expose chronological order for cutoffs and
 	// follow-up scans.
-	for i, j := 0, len(commits)-1; i < j; i, j = i+1, j-1 {
-		commits[i], commits[j] = commits[j], commits[i]
-	}
-	return head, commits, nil
+	slices.Reverse(commits)
+	SortCommits(commits)
+	return commits, nil
+}
+
+// SortCommits orders commits by committer time, keeping the given order for
+// commits made in the same second.
+func SortCommits(commits []CommitChange) {
+	slices.SortStableFunc(commits, func(a, b CommitChange) int {
+		return a.CommittedAt.Compare(b.CommittedAt)
+	})
 }
 
 func parseRepoCommits(raw string) []CommitChange {
@@ -123,6 +160,7 @@ func parseRepoCommits(raw string) []CommitChange {
 				break
 			}
 			path = tokens[i+2]
+			c.Renames = append(c.Renames, PathRename{Old: tokens[i+1], New: path})
 			i += 2
 		}
 		if path != "" {
@@ -152,132 +190,58 @@ func parseRepoCommits(raw string) []CommitChange {
 // BlameLineCounts returns how many lines currently in path at rev are blamed
 // to each originating commit SHA. A non-nil error means git could not produce
 // blame output (for example a timeout); callers must not treat that as a path
-// with zero surviving lines. Missing paths are checked with PathAtRev first.
+// with zero surviving lines. Check that the path exists with TreeBlobs first.
 func BlameLineCounts(ctx context.Context, repo, rev, path string) (map[string]int, error) {
 	if strings.TrimSpace(repo) == "" || strings.TrimSpace(rev) == "" || strings.TrimSpace(path) == "" {
 		return map[string]int{}, nil
 	}
 	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
-	out, err := exec.CommandContext(ctx, "git", "-C", repo, "blame", "--line-porcelain", "--no-progress", rev, "--", path).Output()
+	// --incremental reports each run of lines once and leaves out their
+	// content, so a large file costs no more to parse than a small one.
+	out, err := exec.CommandContext(ctx, "git", "-C", repo, "blame", "--incremental", rev, "--", path).Output()
 	if err != nil {
-		return map[string]int{}, err
+		return nil, err
 	}
 	counts := map[string]int{}
 	for line := range strings.SplitSeq(string(out), "\n") {
-		line = strings.TrimSuffix(line, "\r")
-		if len(line) < 42 || line[40] != ' ' {
+		// A run starts with "<sha> <original line> <final line> <line count>".
+		// Every other line starts with a lowercase keyword and a space.
+		if len(line) < 42 || line[40] != ' ' || !isHexSHA(line[:40]) {
 			continue
 		}
-		sha := line[:40]
-		if !isHexSHA(sha) {
+		fields := strings.Fields(line[41:])
+		if len(fields) != 3 {
 			continue
 		}
-		rest := strings.Fields(line[41:])
-		if len(rest) < 2 {
-			continue
+		if n, err := strconv.Atoi(fields[2]); err == nil {
+			counts[strings.ToLower(line[:40])] += n
 		}
-		if _, err := strconv.Atoi(rest[0]); err != nil {
-			continue
-		}
-		if _, err := strconv.Atoi(rest[1]); err != nil {
-			continue
-		}
-		counts[strings.ToLower(sha)]++
 	}
 	return counts, nil
 }
 
-// PathAtRev resolves where path (as it existed at fromRev) lives at rev.
-// It returns exists=false when the path was genuinely deleted; an error means
-// git could not inspect the revisions. Renames between the two revisions are
-// followed through the cumulative diff, so a file renamed after the commit
-// that touched it still reports the lines that survive at its new path.
-func PathAtRev(ctx context.Context, repo, fromRev, rev, path string) (string, bool, error) {
-	if strings.TrimSpace(repo) == "" || strings.TrimSpace(fromRev) == "" || strings.TrimSpace(rev) == "" || strings.TrimSpace(path) == "" {
-		return "", false, nil
-	}
-	exists, err := pathExistsAt(ctx, repo, rev, path)
-	if err != nil {
-		return "", false, err
-	}
-	if exists {
-		return path, true, nil
-	}
-	renames, err := renamedPathsBetween(ctx, repo, fromRev, rev)
-	if err != nil {
-		return "", false, err
-	}
-	cur := path
-	seen := map[string]bool{cur: true}
-	for {
-		next, ok := renames[cur]
-		if !ok || seen[next] {
-			break
-		}
-		seen[next] = true
-		cur = next
-	}
-	if cur == path {
-		return "", false, nil
-	}
-	exists, err = pathExistsAt(ctx, repo, rev, cur)
-	if err != nil {
-		return "", false, err
-	}
-	if !exists {
-		return "", false, nil
-	}
-	return cur, true, nil
-}
-
-func pathExistsAt(ctx context.Context, repo, rev, path string) (bool, error) {
+// TreeBlobs lists every file at rev with its blob ID. One call answers all
+// "does this path exist at rev" questions for that revision.
+func TreeBlobs(ctx context.Context, repo, rev string) (map[string]string, error) {
 	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
-	out, err := exec.CommandContext(ctx, "git", "-C", repo, "--literal-pathspecs", "ls-tree", "-z", "--full-tree", rev, "--", path).Output()
-	if err != nil {
-		return false, err
-	}
-	for rec := range strings.SplitSeq(string(out), "\x00") {
-		if i := strings.IndexByte(rec, '\t'); i >= 0 && rec[i+1:] == path {
-			return true, nil
-		}
-	}
-	return false, nil
-}
-
-func renamedPathsBetween(ctx context.Context, repo, fromRev, rev string) (map[string]string, error) {
-	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
-	defer cancel()
-	out, err := exec.CommandContext(ctx, "git", "-C", repo, "diff", "--name-status", "-z", "-M", "--no-ext-diff", fromRev, rev).Output()
+	out, err := exec.CommandContext(ctx, "git", "-C", repo, "ls-tree", "-r", "-z", "--full-tree", rev).Output()
 	if err != nil {
 		return nil, err
 	}
-	renames := map[string]string{}
-	tokens := strings.Split(string(out), "\x00")
-	for i := 0; i < len(tokens); {
-		status := tokens[i]
-		i++
-		if status == "" {
+	blobs := map[string]string{}
+	for rec := range strings.SplitSeq(string(out), "\x00") {
+		// "<mode> <type> <object>\t<path>"
+		meta, path, ok := strings.Cut(rec, "\t")
+		if !ok {
 			continue
 		}
-		if status[0] == 'R' || status[0] == 'C' {
-			if i+1 >= len(tokens) {
-				break
-			}
-			oldPath, newPath := tokens[i], tokens[i+1]
-			i += 2
-			if status[0] == 'R' {
-				renames[oldPath] = newPath
-			}
-			continue
+		if _, after, ok := strings.CutLast(meta, " "); ok {
+			blobs[path] = after
 		}
-		if i >= len(tokens) {
-			break
-		}
-		i++
 	}
-	return renames, nil
+	return blobs, nil
 }
 
 func isHexSHA(s string) bool {

@@ -19,7 +19,7 @@ export type {
   QueueSummary,
   QueueWorker,
 } from "./director";
-export { ApiError, formatApiError, postError } from "./errors";
+export { ApiError, formatApiError, isPreparing, postError } from "./errors";
 export { BOARD_EVENT_TYPES, subscribeBoard } from "./events";
 export { attachmentUrl, jobOutputUrl, sessionPtyWsPath } from "./http";
 export type { Job, Lab, LabParam } from "./jobs";

@@ -58,6 +58,8 @@ use widgets::{clear_box, sync_dropdown_model};
 use window::{report_time, show_report_warning};
 
 const REPORT_POLL_INTERVAL: Duration = Duration::from_secs(30);
+/// How soon to ask again for an Insights report the server is preparing.
+const INSIGHTS_PREPARING_RETRY: Duration = Duration::from_secs(2);
 const IMAGE_RETRY_COOLDOWN: Duration = Duration::from_secs(30);
 /// Below this window width the header status chip uses its compact label.
 const QUEUE_CHIP_COMPACT_WIDTH: i32 = 1100;

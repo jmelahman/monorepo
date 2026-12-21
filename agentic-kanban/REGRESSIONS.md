@@ -326,12 +326,13 @@ is internal and kept out of the published `docs/` site.
   interval is at least 30 seconds; refresh immediately on tab entry or
   scope/window changes. Keep Research staff reprobes on the slow tick too.
 - Reuse the full snapshot for equivalent scopes and windows. Ticket SSE and
-  the filesync watcher invalidate it: note/history edits can leave the DB
-  mirror unchanged and may not emit any ticket SSE. Never cache a load
-  that was invalidated while it ran.
+  the filesync watcher mark it stale: note/history edits can leave the DB
+  mirror unchanged and may not emit any ticket SSE. A load that was
+  invalidated while it ran is stale as soon as it is stored.
 - Version-control insights must not run git on every request: cache commit
-  history and blame per repo and clear that cache in `invalidateInsights`
-  alongside the rendered report. Never cache a failed `git log` as an empty
+  history and blame per repo, checked against `HEAD` rather than cleared by
+  board edits (see "Insights reports are built once, behind the request").
+  Never cache a failed `git log` as an empty
   history, qualify `files_touched` by repository, and include landed tickets
   whose landing commit predates a short report window.
 - Rework blame must follow renames to the path's location at the cutoff
@@ -342,6 +343,21 @@ is internal and kept out of the published `docs/` site.
   keep sessions that overlap the cutoff or may still be active. For a
   legacy file-backed Errors board, list once rather than calling `Get`
   for every DB ticket.
+
+### Insights reports are built once, behind the request
+
+- On a busy board a cold report took 30 to 110 seconds, nearly all of it in
+  `git blame`, `ls-tree` and `diff`, while the native client gives up after 15.
+  The build ran under the request, so leaving cancelled it, and every ticket
+  edit deleted the report and the git results. No client ever got an answer.
+- Build under the server's context, once per key, never under a request's.
+  Edits and age only mark a report stale: serve it at once and rebuild behind
+  it. A failed rebuild keeps the last good report.
+- With no report yet, wait less than any client's timeout, then answer 503
+  with `"status": "preparing"`. Clients ask again; it is not an error.
+- Key git results by commit, so a landing only costs its own commits. Don't
+  drop them in `invalidateInsights`. Don't run git per file or per ticket for
+  something one call per repo or commit can answer, and bound what runs at once.
 
 ### Board state column_sort must not rescan ticket files
 

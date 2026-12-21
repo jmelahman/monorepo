@@ -19,10 +19,21 @@ use libadwaita::prelude::*;
 use std::cell::RefCell;
 use std::rc::Rc;
 
+const NO_REPORT: (&str, &str) = (
+    "No insights yet",
+    "Connect to a kanban server to see Done tickets, cycle time, review outcomes and weekly quota over the last 24 hours to 90 days.",
+);
+const PREPARING: (&str, &str) = (
+    "Preparing the report",
+    "The server is building this report for the first time. It appears here when it is ready.",
+);
+
 pub struct InsightsWidgets {
     pub root: gtk4::Stack,
     pub retry: gtk4::Button,
     pub scope_label: gtk4::Label,
+    empty_heading: gtk4::Label,
+    empty_text: gtk4::Label,
     pub window_dropdown: gtk4::DropDown,
     kpi_flow: gtk4::FlowBox,
     chart_flow: gtk4::FlowBox,
@@ -50,23 +61,21 @@ pub fn build_insights_page() -> InsightsWidgets {
         .width_request(560)
         .css_classes(["studio-empty-state"])
         .build();
-    empty_outer.append(
-        &gtk4::Label::builder()
-            .label("No insights yet")
-            .css_classes(["placeholder-heading"])
-            .halign(gtk4::Align::Start)
-            .build(),
-    );
-    empty_outer.append(
-        &gtk4::Label::builder()
-            .label("Connect to a kanban server to see Done tickets, cycle time, review outcomes and weekly quota over the last 24 hours to 90 days.")
-            .css_classes(["text-dim", "mono"])
-            .halign(gtk4::Align::Start)
-            .xalign(0.0)
-            .wrap(true)
-            .max_width_chars(68)
-            .build(),
-    );
+    let empty_heading = gtk4::Label::builder()
+        .label(NO_REPORT.0)
+        .css_classes(["placeholder-heading"])
+        .halign(gtk4::Align::Start)
+        .build();
+    empty_outer.append(&empty_heading);
+    let empty_text = gtk4::Label::builder()
+        .label(NO_REPORT.1)
+        .css_classes(["text-dim", "mono"])
+        .halign(gtk4::Align::Start)
+        .xalign(0.0)
+        .wrap(true)
+        .max_width_chars(68)
+        .build();
+    empty_outer.append(&empty_text);
 
     let content = gtk4::Box::builder()
         .orientation(gtk4::Orientation::Vertical)
@@ -169,6 +178,8 @@ pub fn build_insights_page() -> InsightsWidgets {
     root.set_visible_child_name("empty");
 
     InsightsWidgets {
+        empty_heading,
+        empty_text,
         retry: gtk4::Button::new(),
         root,
         scope_label,
@@ -746,7 +757,7 @@ impl StudioWindow {
         if self.state.borrow().top_view != TopView::Insights {
             return;
         }
-        let (key, hours, accent, filtered, response, warning) = {
+        let (key, hours, accent, filtered, response, warning, preparing) = {
             let st = self.state.borrow();
             let hours = st.insights_hours;
             let filtered = st.selected_project_filter.is_some();
@@ -760,10 +771,14 @@ impl StudioWindow {
                 st.insights_by_board
                     .get(&key)
                     .and_then(|l| l.warning("Insights")),
+                st.insights_by_board.get(&key).is_some_and(|l| l.preparing),
             )
         };
         super::super::show_report_warning(&self.insights.retry, warning.into_iter().collect());
         let Some(resp) = response.filter(|r| r.window.hours == hours) else {
+            let (heading, text) = if preparing { PREPARING } else { NO_REPORT };
+            self.insights.empty_heading.set_text(heading);
+            self.insights.empty_text.set_text(text);
             self.insights.root.set_visible_child_name("empty");
             *self.last_rendered_insights.borrow_mut() = None;
             return;

@@ -559,7 +559,7 @@ func ticketCommitStats(stats map[string]git.CommitNumstat, resolved map[string]s
 
 // diffSizesByTicket measures landed diff sizes in one batch per board/commit
 // set. Tickets whose commits are missing from the repo are left out.
-func diffSizesByTicket(ctx context.Context, files []insightsFileBoard, items []harnessQualityTicket, commitsByTicket map[ticketTurnKey][]string) map[ticketTurnKey]git.CommitNumstat {
+func (h *handlers) diffSizesByTicket(ctx context.Context, files []insightsFileBoard, items []harnessQualityTicket, commitsByTicket map[ticketTurnKey][]string) map[ticketTurnKey]git.CommitNumstat {
 	out := map[ticketTurnKey]git.CommitNumstat{}
 	commitsByBoard := map[int64][]string{}
 	for _, item := range items {
@@ -570,7 +570,7 @@ func diffSizesByTicket(ctx context.Context, files []insightsFileBoard, items []h
 		if len(shas) == 0 || strings.TrimSpace(fb.repo) == "" {
 			continue
 		}
-		stats, resolved := git.CommitNumstats(ctx, fb.repo, shas)
+		stats, resolved := h.insightsGit.numstats(ctx, fb.repo, shas)
 		for _, item := range items {
 			if item.et.boardID != fb.id {
 				continue
@@ -681,7 +681,7 @@ func (h *handlers) aggregateHarnessQuality(ctx context.Context, resp *InsightsRe
 	turnsByKey := turnsByTicketKey(turns)
 	ticketByKey := boardTicketsByKey(files)
 	items, commitsByTicket := buildHarnessQualityItems(cohort, ticketByKey, turnsByKey, sessionSets, now)
-	stats := diffSizesByTicket(ctx, files, items, commitsByTicket)
+	stats := h.diffSizesByTicket(ctx, files, items, commitsByTicket)
 	h.aggregateVersionControl(ctx, resp, files, attributionFiles, items, commitsByTicket, stats, since, now)
 	accs := map[string]*harnessQualityAcc{}
 	accumulateHarnessQuality(items, stats, accs)

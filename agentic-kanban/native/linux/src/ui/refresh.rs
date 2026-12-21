@@ -1,7 +1,7 @@
 use super::director::StaffProbe;
 use super::{
-    report_time, ImageCacheEntry, PendingImageTarget, StudioWindow, IMAGE_MISSING,
-    IMAGE_RETRY_COOLDOWN,
+    report_time, ImageCacheEntry, PendingImageTarget, StudioWindow, TopView, IMAGE_MISSING,
+    IMAGE_RETRY_COOLDOWN, INSIGHTS_PREPARING_RETRY,
 };
 use crate::api::{api_version_banner, run_sse_stream, ApiClient, QueueSummary, SseNotification};
 use crate::config::{normalize_server_url, SUGGESTED_LOCAL_URL};
@@ -452,14 +452,37 @@ impl StudioWindow {
                 .await;
             let Some(s) = weak.upgrade() else { return };
             let result = res.unwrap_or_else(|e| Err(e.to_string()));
+            let preparing = matches!(result, Ok(None));
             let accepted = s
                 .state
                 .borrow_mut()
                 .insights_by_board
                 .get_mut(&key)
-                .is_some_and(|load| load.finish(&request, result, report_time));
+                .is_some_and(|load| match result.transpose() {
+                    Some(result) => load.finish(&request, result, report_time),
+                    None => load.wait(&request),
+                });
             if accepted {
                 s.render_insights_page();
+            }
+            if !(accepted && preparing) {
+                return;
+            }
+            drop(s);
+            glib::timeout_future(INSIGHTS_PREPARING_RETRY).await;
+            let Some(s) = weak.upgrade() else { return };
+            // Another request, scope, window or tab has taken over otherwise.
+            let current = {
+                let st = s.state.borrow();
+                st.top_view == TopView::Insights
+                    && key == (st.selected_project_filter.unwrap_or(0), st.insights_hours)
+                    && st
+                        .insights_by_board
+                        .get(&key)
+                        .is_some_and(|load| load.request.matches(&request))
+            };
+            if current {
+                s.refresh_insights();
             }
         });
     }

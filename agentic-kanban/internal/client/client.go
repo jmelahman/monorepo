@@ -69,9 +69,13 @@ func (c *Client) do(ctx context.Context, method, path string, body any, expectSt
 func (c *Client) readError(resp *http.Response) error {
 	b, _ := io.ReadAll(resp.Body)
 	var e struct {
-		Error string `json:"error"`
+		Error  string `json:"error"`
+		Status string `json:"status"`
 	}
 	if json.Unmarshal(b, &e) == nil && e.Error != "" {
+		if resp.StatusCode == http.StatusServiceUnavailable && e.Status == "preparing" {
+			return errPreparing
+		}
 		return fmt.Errorf("%s: %s", resp.Status, e.Error)
 	}
 	return fmt.Errorf("%s: %s", resp.Status, strings.TrimSpace(string(b)))
