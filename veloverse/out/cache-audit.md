@@ -22,7 +22,7 @@
 | `Veloverse/Binaries/` | **615M** | Compiled editor/game module binaries | Yes (`scripts/build_editor.sh`) | **DELETE if disk needed** | **0.6G** |
 | `Veloverse/Build`, `Config` | **4.8M / 72K** | Project build/config glue | Keep | **KEEP** | 0 |
 | `fab_prep/` | **13G** | 2K packed PNG/FBX derivative of `fab/` (236 Megascans + trees + rider/bike/kits) | Yes for Megascans/trees via `prep_megascans.py` / `prep_trees.py`; rider/bike/kits via their builders | **KEEP normally; DELETE if more space needed** | **13G** (optional) |
-| `out/` (all) | **12G** | Captures, queue/logs, trailer media, release, benchmarks | Captures/logs/benchmarks yes; release/trailer media keep or review | **Delete old captures + logs; keep release/qa; review trailer** | **~7.3G safe** (+4.5G optional trailer) |
+| `out/` (all) | **12G** | Captures, queue/logs, trailer media, release, benchmarks | Captures/logs/benchmarks yes; release/trailer media keep or review | **Delete old captures + logs; keep release/qa; review trailer** | **~7.3G safe** (= old captures 5.9G + out/oc 1.1G + pkg_bench 0.27G; broken out in rows below, so not additive) (+4.5G optional trailer) |
 | `out/` old capture dirs | **5.9G** | 426 dated still/ride capture dirs (see §7) | Yes (`oc.py look`, rides, reviews) | **DELETE** | **5.9G** |
 | `out/oc/` | **1.1G** | OC editor logs, jobs, queue state | Yes (recreated by `oc.py`/queue) | **DELETE/prune when idle** | **1.1G** |
 | `out/release/` | **42M** | v1.0.0 release metadata/symbols | Release workflow outputs; keep | **KEEP** | 0 |
@@ -40,7 +40,7 @@
 | `gg_tmp/`, `gg_bindtest/`, `scripts_tmp/` | **12K** | Empty scratch dirs | Empty | **DELETE dirs** | 0 |
 | top-level logs/scratch files | **34.7M** (129 files) | Old `.log`, `.out`, `.txt`, `.done` files in cache root | Logs are disposable; **keep `local.env`** (sourced by `ride_test.sh:12`) | **DELETE logs/scratch; keep `local.env`** | **34.7M** |
 
-**Safe immediate reclaim:** ~**31G** (Saved 8.5 + Intermediate 1.7 + DDC 1.2 + Binaries 0.6 + old out captures 5.9 + out/oc 1.1 + pkg_bench 0.27 + gg_epic_rw 5.7 + old world_gen 1.5 + logs/scraps ~0.035) before touching `fab`, `fab_prep`, `Content`, or `out/trailer`. With `fab_prep` (regenerable) that rises to ~**44G**; `out/trailer` adds another ~4.5G only if its unique media is not needed.
+**Safe immediate reclaim:** ~**26.5G** (Saved 8.5 + Intermediate 1.7 + DDC 1.2 + Binaries 0.6 + old out captures 5.9 + out/oc 1.1 + pkg_bench 0.27 + gg_epic_rw 5.7 + old world_gen 1.5 + logs/scraps ~0.035) before touching `fab`, `fab_prep`, `Content`, or `out/trailer`. The `out/` rows above are a breakdown of part of this figure, not additional savings: old captures + `out/oc` + `pkg_bench` = 5.9 + 1.1 + 0.27 = ~7.3G of the 26.5G. With `fab_prep` (regenerable) the total rises to ~**39.5G**; `out/trailer` adds another ~4.5G only if its unique media is not needed.
 
 **Do not delete for space without an explicit decision:** `fab` (87G) and `Veloverse/Content` (46G). They are the two large irreplaceable/manual asset layers. Deleting `fab` saves the most but loses the locked raw downloads (the Fab Standard licence forbids republishing, and rebuilding `fab_prep`/`Content` later requires manually re-downloading hundreds of listings and matching `assets.lock.toml`).
 
@@ -191,7 +191,7 @@ Storage is large mainly because the same assets exist at three layers: raw Fab d
 
 **Preconditions:** stop/close UnrealEditor and the OC queue before cleaning editor/runtime caches or moving the cache (`pgrep -a UnrealEditor`; `veloverse/scripts/oc_queue.sh list` should be idle). These commands are recommendations only.
 
-### A. Safe immediate cleanup (~31G)
+### A. Safe immediate cleanup (~26.5G)
 
 ```bash
 # 1. Unreal Saved caches (keep Saved/Config)
