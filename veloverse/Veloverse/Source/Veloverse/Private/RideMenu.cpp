@@ -196,6 +196,8 @@ void URideMenu::Show(ERideMenuPage Page)
 	}
 	bDraftNaming = false;
 	bRouteNaming = false;
+	StravaField = 0;
+	StravaSecret.Reset();
 	if (Pawn && Pawn->bStarted)
 	{
 		Pawn->bPaused = (Page != ERideMenuPage::Routes);
@@ -213,6 +215,8 @@ void URideMenu::Show(ERideMenuPage Page)
 void URideMenu::SetTab(ERideSettingsTab Now)
 {
 	Tab = Now;
+	StravaField = 0;
+	StravaSecret.Reset();
 	Focus = DefaultFocus();
 }
 
@@ -363,6 +367,10 @@ FString* URideMenu::Typing()
 	if (Current == ERideMenuPage::RouteBuilder && bRouteNaming)
 	{
 		return &RouteName;
+	}
+	if (Current == ERideMenuPage::Settings && Tab == ERideSettingsTab::Strava && StravaField != 0)
+	{
+		return StravaField == 1 ? &StravaId : &StravaSecret;
 	}
 	return nullptr;
 }
@@ -705,10 +713,15 @@ FReply URideMenu::NativeOnKeyDown(const FGeometry& Geometry, const FKeyEvent& Ev
 		{
 			bDraftNaming = false;
 			bRouteNaming = false;
+			StravaField = 0;
 			if (Key != EKeys::Escape && Key != EKeys::Enter && Key != EKeys::Gamepad_FaceButton_Right)
 			{
 				return NativeOnKeyDown(Geometry, Event);
 			}
+		}
+		else if (Key == EKeys::V && Event.IsControlDown())
+		{
+			PasteText(*Text);
 		}
 		else
 		{

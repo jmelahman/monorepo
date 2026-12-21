@@ -46,6 +46,7 @@ enum class ERideSettingsTab : uint8
 	Sounds,
 	Rider,
 	Kit,
+	Strava,
 	Credits,
 	Count,
 };
@@ -316,7 +317,6 @@ private:
 	bool bFromStats = false; // the review was opened from the stats page
 	FString IoStatus;        // transient feedback banner for import / export / Strava upload
 	float IoStatusTimer = 0.f;
-	bool bStravaUploading = false;
 	void SetIoStatus(const FString& Msg, float Seconds = 6.f)
 	{
 		IoStatus = Msg;
@@ -351,6 +351,11 @@ private:
 	void PaintStatsAdvanced(FPaintContext& C, float Margin, float RightEdge, float TotalW, float ScrollTop,
 	                        float ScrollBottom, float ScrollH, float ScrollY) const;
 	void PaintPause(FPaintContext& C) const;
+	// Settings > Strava (RideMenuStrava.cpp), and what's typed into its boxes: 1 the id, 2 the secret.
+	void PaintStravaSettings(FPaintContext& C, float Left, float Right, float Y) const;
+	void PasteText(FString& Into) const;
+	FString StravaId, StravaSecret;
+	int32 StravaField = 0;
 	void PaintReview(FPaintContext& C) const;
 	void PaintWorkoutDone(FPaintContext& C) const;
 	void PaintWorkoutBuilder(FPaintContext& C) const;

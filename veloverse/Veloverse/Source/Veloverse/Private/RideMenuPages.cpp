@@ -11,6 +11,7 @@
 #include "Progress.h"
 #include "RideMenu.h"
 #include "RideMenuStyle.h"
+#include "RideStrava.h"
 #include "TrainingPlan.h"
 #include "RidePawn.h"
 #include "RidePlayerController.h"
@@ -1367,8 +1368,8 @@ void URideMenu::PaintSettings(FPaintContext& C) const
 	// The tabs.
 	C.Panel(64.f, 150.f, 320.f, 866.f);
 	constexpr int32 Tabs = static_cast<int32>(ERideSettingsTab::Count);
-	const TCHAR* Names[Tabs] = {TEXT("Graphics"), TEXT("Detail"), TEXT("World"), TEXT("Ride"), TEXT("Sounds"), TEXT("Rider"), TEXT("Kit"), TEXT("Credits")};
-	const TCHAR* TabIcons[Tabs] = {Icons::Screen, Icons::Sliders, Icons::Globe, Icons::Bike, Icons::Signal, Icons::Rider, Icons::Kit, Icons::HeartIcon};
+	const TCHAR* Names[Tabs] = {TEXT("Graphics"), TEXT("Detail"), TEXT("World"), TEXT("Ride"), TEXT("Sounds"), TEXT("Rider"), TEXT("Kit"), TEXT("Strava"), TEXT("Credits")};
+	const TCHAR* TabIcons[Tabs] = {Icons::Screen, Icons::Sliders, Icons::Globe, Icons::Bike, Icons::Signal, Icons::Rider, Icons::Kit, Icons::Pulse, Icons::HeartIcon};
 	const FLinearColor TabInk = FMath::Lerp(C.Accent, FLinearColor::White, 0.45f);
 	for (int32 I = 0; I < Tabs; ++I)
 	{
@@ -1735,6 +1736,10 @@ void URideMenu::PaintSettings(FPaintContext& C) const
 			            [Edit](int32 I) { Edit([I](FRideProfile& Pr) { Pr.bBikeComputer = I == 1; }); }, 40.f, 15.f,
 			            88.f);
 		}
+	}
+	else if (Tab == ERideSettingsTab::Strava)
+	{
+		PaintStravaSettings(C, Left, Right, Y);
 	}
 	else if (Tab == ERideSettingsTab::Credits)
 	{
@@ -2481,6 +2486,7 @@ void URideMenu::PaintReview(FPaintContext& C) const
 	const FString ActiveRideFile = !Review.Saved.IsEmpty()
 	                                   ? Review.Saved
 	                                   : (History.IsValidIndex(Review.Entry) ? History[Review.Entry].File : FString());
+	FString StravaStatus;
 	if (Review.bValid && !ActiveRideFile.IsEmpty())
 	{
 		const FString RideFileCopy = ActiveRideFile;
@@ -2501,32 +2507,42 @@ void URideMenu::PaintReview(FPaintContext& C) const
 			            }
 		            },
 		            nullptr);
-		RightButton(TEXT("strava_up"), TEXT("Upload to Strava"), EButton::Outline,
-		            [M, RideFileCopy, RideTitleCopy]
+		const FRideStrava::FRideState Strava = FRideStrava::Ride(RideFileCopy);
+		const bool bStravaSignedIn = FRideStrava::Account().bConnected;
+		const TCHAR* StravaLabel = Strava.State == FRideStrava::ERide::Busy         ? TEXT("Uploading...")
+		                           : Strava.State == FRideStrava::ERide::Uploaded   ? TEXT("View on Strava")
+		                           : Strava.State == FRideStrava::ERide::Processing ? TEXT("Check Strava")
+		                           : Strava.State == FRideStrava::ERide::Failed && bStravaSignedIn
+		                               ? TEXT("Retry upload")
+		                               : TEXT("Upload to Strava");
+		RightButton(TEXT("strava_up"), StravaLabel, EButton::Outline,
+		            [Strava, bStravaSignedIn, RideFileCopy, RideTitleCopy]
 		            {
-			            if (M->bStravaUploading)
+			            if (Strava.State == FRideStrava::ERide::Uploaded)
 			            {
-				            return;
+				            FPlatformProcess::LaunchURL(*Strava.Url, nullptr, nullptr);
 			            }
-			            M->bStravaUploading = true;
-			            M->SetIoStatus(TEXT("Uploading to Strava..."), 30.f);
-			            TWeakObjectPtr<URideMenu> WeakM(M);
-			            FRideRecorder::UploadToStrava(
-			                RideFileCopy, RideTitleCopy,
-			                [WeakM](bool, FString Msg)
-			                {
-				                if (URideMenu* StrongM = WeakM.Get())
-				                {
-					                StrongM->bStravaUploading = false;
-					                StrongM->SetIoStatus(Msg, 8.f);
-				                }
-			                });
+			            else if (bStravaSignedIn)
+			            {
+				            FRideStrava::Upload(RideFileCopy, RideTitleCopy);
+			            }
+			            else
+			            {
+				            FRideStrava::OpenManualUpload(RideFileCopy);
+			            }
 		            },
 		            Icons::Arrow);
+		if (Strava.State == FRideStrava::ERide::Failed && bStravaSignedIn)
+		{
+			RightButton(TEXT("strava_manual"), TEXT("Upload by hand"), EButton::Outline,
+			            [RideFileCopy] { FRideStrava::OpenManualUpload(RideFileCopy); }, nullptr);
+		}
+		StravaStatus = Strava.Message;
 	}
-	if (!IoStatus.IsEmpty())
+	const FString& Status = IoStatus.IsEmpty() ? StravaStatus : IoStatus;
+	if (!Status.IsEmpty())
 	{
-		P.Text(RightEdge, 118.f, IoStatus, P.Font("Bold", 13.f), C.Accent, EAlign::Right);
+		P.Text(RightEdge, 118.f, Status, P.Font("Bold", 13.f), C.Accent, EAlign::Right);
 	}
 	if (!Review.bValid)
 	{

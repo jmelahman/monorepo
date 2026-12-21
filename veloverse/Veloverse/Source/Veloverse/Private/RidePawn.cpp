@@ -71,6 +71,7 @@
 #include "RidePlayerController.h"
 #include "RiderAnim.h"
 #include "RHI.h"
+#include "RideStrava.h"
 #include "RideTrack.h"
 #include "UnrealClient.h"
 #include "InputCoreTypes.h"
@@ -1171,6 +1172,10 @@ FString ARidePawn::EndRide()
 		Segments.Save(FDateTime::Now().ToIso8601());
 		if (!SavedRide.IsEmpty())
 		{
+			if (!Automated())
+			{
+				FRideStrava::AutoUpload(SavedRide, Route);
+			}
 			EarnedXp = Earned;
 			XpBefore = Profile.Xp;
 			Profile.Xp += EarnedXp.Total();

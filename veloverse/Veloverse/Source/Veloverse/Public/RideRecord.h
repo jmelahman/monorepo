@@ -176,11 +176,6 @@ public:
 	// Export a saved ride to a .gpx file beside its .json/.fit; returns the .gpx path or "".
 	static FString ExportGpx(const FString& RideJsonFile, const FString& RouteTitle, const FDateTime& Started);
 
-	// Upload a saved ride's .fit file to Strava via API (if ~/.config/Veloverse/strava.json has a token),
-	// or open Strava's upload page + reveal the .fit file's folder when unconfigured.
-	static void UploadToStrava(const FString& RideJsonFile, const FString& RouteTitle,
-	                           TFunction<void(bool bOk, FString Message)> OnDone);
-
 private:
 	std::vector<Veloverse::FSample> Recorded;
 	FDateTime Started;
