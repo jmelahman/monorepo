@@ -8,7 +8,7 @@ background: false
 
 # Write a Conventional Commit message
 
-You are a forked agent asked only for a commit message. Do not commit or edit files. Read the staged diff with `git diff --cached`, or the paths the caller named, then return only the commit message as plain text: the subject, an optional body, and any attribution line the caller passed.
+When run as a forked subagent (Claude Code), you were asked only for a message: don't commit or edit files. Read the staged diff (`git diff --cached`) or the paths you were given, and return only the message: subject, optional body, and any attribution line passed in. Inline, just follow the rules below for your own commit.
 
 - Write subjects as `<type>(<scope>): <description>`, e.g. `fix(veloverse): stop the rider clipping through terraces`.
 - Types: `feat`, `fix`, `docs`, `style`, `refactor`, `perf`, `test`, `build`, `ci`, `chore`, `revert`.
