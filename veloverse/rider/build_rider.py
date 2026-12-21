@@ -1773,11 +1773,31 @@ def place_hands(rider, P):
     rider.hood = {s: tuple(P["hood"][s]) for s, _ in SIDES}
 
 
+def settle_forearms(rider, P):
+    """The forearms on the cups: raise or drop the elbows (the arm pole's z) until the
+    forearm's nearest vertex rests GRIP_GAP above the pad, so the elbow neither floats nor
+    sinks through the cup, whatever the body's arm length and the pose's shoulders. Run after
+    the fit has settled the shoulders it wants: the bend follows the contact, not the reverse."""
+    ax, ay, _az = P["arm_pole"]
+    lo, hi = -0.6, 0.2  # z offsets that sink the elbows into the pads .. hold them clear
+    for _ in range(12):
+        P["arm_pole"] = (ax, ay, 0.5 * (lo + hi))
+        rider.pose(0, P)
+        nearest = min(forearm_contact(rider).values())
+        if nearest > GRIP_GAP:
+            hi = 0.5 * (lo + hi)
+        else:
+            lo = 0.5 * (lo + hi)
+    log(f"aero: forearms on the cups at pole z {P['arm_pole'][2]:+.3f}")
+    rider.calibrate_poles(P)
+    rider.pose(0, P)
+
+
 def place_aero(rider, P):
     """The aerobar grip: each palm rests on its extension's taped run, a hand's width back
     from the ski-tip plug, the hand pitched along the tube's rise with the palm down and the
-    wrist cocked a little further, and the elbows dropped toward the arm cups. Then the
-    fingers close round the tube."""
+    wrist cocked a little further. Then the fingers close round the tube, and the elbows are
+    settled toward the arm cups (settle_forearms, once the fit has what it wants)."""
     rise = rider.bike.aero_grip(1)[3]
     P["hand_angles"] = (0.0, -(rise + AERO_COCK), AERO_ROLL)
     P["arm_pole"] = ARM_POLE_AERO
@@ -1852,6 +1872,8 @@ def solve_proportions(bike, iters=8):
     place_grip(rider, P)
     # the hands moved: fit the shoulders again so the elbows keep ELBOW_BEND
     P = solve_fit(rider, bike, P0=P)
+    if bike.is_aero():
+        settle_forearms(rider, P)  # the elbows' contact with the cups, after the refit
     return rider, P
 
 
@@ -1882,6 +1904,7 @@ def fit_cockpit(rider, P):
     rider.calibrate_poles(Q)
     if rider.bike.is_aero():
         place_aero(rider, Q)  # no drops: the cockpit close-up rides the extensions too
+        settle_forearms(rider, Q)
     else:
         place_drops(rider, Q)
     views, miss = [], 0.0
@@ -1971,8 +1994,10 @@ def forearm_contact(rider):
     """The forearms' skin against the cockpit (m): the signed distance of the nearest forearm
     vertex to the bars, negative inside. On aerobars the forearm rests along its arm cup, so
     the nearest vertex should sit a millimetre or two above it; on drop bars nothing touches."""
-    names = [b.name for b in rider.rig.data.bones]
-    W = vertex_weights(rider.mesh, names)
+    if not hasattr(rider, "_forearm_rows"):
+        names = [b.name for b in rider.rig.data.bones]
+        rider._forearm_rows = (names, vertex_weights(rider.mesh, names))
+    names, W = rider._forearm_rows
     co = mesh_co(rider.mesh, evaluated=True)
     out = {}
     for s, _side in SIDES:
