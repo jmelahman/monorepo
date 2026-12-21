@@ -37,7 +37,15 @@ Not covered: gear shift, brake rub, wet-road tyre (the game synthesises wet spra
 ### Ride interface (Suno Sounds), picked 2026-12-21
 
 4 credits for two takes each. Loop off, model chosen by Suno. Made on the paid Pro plan.
-The user's picks "don't sound bad". Not downloaded or prepared yet.
+The user's picks "don't sound bad". Downloaded as WAV (48 kHz 16-bit stereo; 2 download
+credits), originals in `~/.cache/veloverse-sfx/originals/suno_*.wav`. Author: the user, with
+Suno. Prepared as 44.1 kHz 16-bit stereo one-shots, peak -6 dBFS, no loop. Gains are untested
+starting points; wiring should put these under Music, beside the ride cues.
+
+| File | Use | Source and cut | Edits | Length | Gain |
+| --- | --- | --- | --- | --- | --- |
+| `ui_countdown_tick.wav` | interval countdown, once per second | tick A, 0.047-0.245 s (drops a second hit at 1.1 s) | resampled, -3.5 dB, 2 ms in / 50 ms out fades | 0.20 s | 0.35 |
+| `ui_lap_start.wav` | lap or segment start | lap A, 0.115-2.800 s | resampled, -0.8 dB, 2 ms in / 300 ms out fades | 2.69 s | 0.35 |
 
 - Countdown tick, take A: `6aa7b0dd-2c28-4395-8aa5-79b5e7d8a3ad` (2 s). Prompt:
   `single short dry woodblock tick, one hit only, warm natural wood, clean, no reverb tail, no music, no voices`.
