@@ -1660,8 +1660,9 @@ void URideMenu::PaintSettings(FPaintContext& C) const
 	}
 	else if (Tab == ERideSettingsTab::Kit && Pawn)
 	{
-		// The rider on a turntable at the left, in what they wear; at the right a row of swatches per
-		// part, each named by the one under the pointer, else the one worn.
+		// The rider on a turntable at the left, in what they wear; at the right the rider's body
+		// and bike shape, then a row of swatches per part, each named by the one under the
+		// pointer, else the one worn.
 		namespace K = Veloverse::Kit;
 		// The swatches keep their size; the card gives up width to them and the names on narrow
 		// screens, keeping its shape (the preview renders at 520 x 706).
@@ -1683,8 +1684,84 @@ void URideMenu::PaintSettings(FPaintContext& C) const
 		}
 		P.Border(Left, CardTop, CardW, CardH, 16.f, InkA(0.1f));
 		const float RowLeft = Left + CardW + 48.f;
-		constexpr float RowH = 70.f;
+		constexpr float RowH = 56.f;
 		float RowY = 232.f;
+		// The rider's body, then the bike's shape: both re-point the preview's rider live (the
+		// pawn's UseLook). Both bodies are open; a bike that still needs a level shows it under
+		// its dot and stays unpickable until the rider is there (RiderShapes.h).
+		{
+			namespace S = Veloverse::Shapes;
+			const int32 WornBike = S::BikeIndex(TCHAR_TO_UTF8(*Pawn->Profile.Bike));
+			const int32 Count = static_cast<int32>(S::BikeCount);
+			FString Named = UTF8_TO_TCHAR(S::Bikes[WornBike].Name);
+			for (int32 I = 0; I < Count; ++I)
+			{
+				if (C.Hot(FString::Printf(TEXT("kitbike%d"), I)))
+				{
+					const S::FBike& B = S::Bikes[I];
+					Named = S::BikeUnlocked(B, Pawn->Profile.Xp)
+					            ? UTF8_TO_TCHAR(B.Name)
+					            : FString::Printf(TEXT("%s (needs level %d)"), UTF8_TO_TCHAR(B.Name), B.Level);
+				}
+			}
+			TArray<FString> BodyOpts;
+			for (const S::FBody& B : S::Bodies)
+			{
+				BodyOpts.Add(UTF8_TO_TCHAR(B.Name));
+			}
+			const float BodyW = C.SegmentedWidth(BodyOpts, 15.f, 88.f);
+			{
+				const float Cy = RowY + 35.f;
+				const FSlateFontInfo HintFont = P.Font("Medium", 13.5f);
+				const float TextMaxW = FMath::Max(0.f, Right - BodyW - 24.f - RowLeft);
+				P.Text(RowLeft, Cy - 4.f, TEXT("Body"), P.Font("Bold", 17.f), Ink);
+				P.Text(RowLeft, Cy + 16.f, P.Fit(TEXT("The rider on the bike"), HintFont, TextMaxW), HintFont, Muted);
+				P.Rect(RowLeft, RowY + 70.f, Right - RowLeft, 1.f, InkA(0.08f));
+				C.Segmented(TEXT("kitbody"), Right - BodyW, Cy - 26.f, BodyOpts,
+				            S::BodyIndex(TCHAR_TO_UTF8(*Pawn->Profile.Body)),
+				            [Edit](int32 I) { Edit([I](FRideProfile& Pr) { Pr.Body = UTF8_TO_TCHAR(S::Bodies[I].Key); }); },
+				            40.f, 15.f, 88.f);
+			}
+			RowY += 70.f;
+			{
+				const float Cy = RowY + 35.f;
+				const FSlateFontInfo HintFont = P.Font("Medium", 13.5f);
+				const float TextMaxW = FMath::Max(0.f, Right - Count * 44.f - 24.f - RowLeft);
+				P.Text(RowLeft, Cy - 4.f, TEXT("Bike"), P.Font("Bold", 17.f), Ink);
+				P.Text(RowLeft, Cy + 16.f,
+				       P.Fit(FString::Printf(TEXT("%s: the frame you ride"), *Named), HintFont, TextMaxW), HintFont, Muted);
+				P.Rect(RowLeft, RowY + 70.f, Right - RowLeft, 1.f, InkA(0.08f));
+				float X = Right - Count * 44.f + 8.f;
+				for (int32 I = 0; I < Count; ++I)
+				{
+					const S::FBike& B = S::Bikes[I];
+					const bool bLocked = !S::BikeUnlocked(B, Pawn->Profile.Xp);
+					const FString Key = FString::Printf(TEXT("kitbike%d"), I);
+					if (I == WornBike)
+					{
+						P.Border(X - 4.f, Cy - 21.f, 42.f, 42.f, 21.f, Ink, 2.f);
+					}
+					P.Disc(X + 17.f, Cy, 15.f, FLinearColor(B.Paint[0], B.Paint[1], B.Paint[2]));
+					P.Border(X + 2.f, Cy - 15.f, 30.f, 30.f, 15.f, bLocked ? InkA(0.4f) : InkA(0.18f), 1.f);
+					if (bLocked)
+					{
+						P.Text(X + 17.f, Cy + 20.f, FString::Printf(TEXT("Lv %d"), B.Level), P.Font("Medium", 11.f),
+						       Muted, EAlign::Centre);
+					}
+					C.Ring(Key, X - 2.f, Cy - 19.f, 38.f, 38.f, 19.f);
+					C.Hit(Key, X - 2.f, Cy - 19.f, 38.f, 38.f).OnClick = [Edit, I, bLocked]
+					{
+						if (bLocked)
+						{
+							return; // the row names the level it needs; it opens when the rider reaches it
+						}
+						Edit([I](FRideProfile& Pr) { Pr.Bike = UTF8_TO_TCHAR(S::Bikes[I].Key); });
+					};
+					X += 44.f;
+				}
+			}
+			RowY += 70.f;
+		}
 		for (int32 Part = 0; Part < K::Parts; ++Part)
 		{
 			const K::FPart& Kp = K::Part(Part);

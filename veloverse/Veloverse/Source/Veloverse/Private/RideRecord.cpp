@@ -287,6 +287,8 @@ FRideProfile FRideProfile::Load()
 		{
 			Profile.ActivePlanMask = (uint64{1} << Profile.ActivePlanDone) - 1;
 		}
+		O->TryGetStringField(TEXT("body"), Profile.Body);
+		O->TryGetStringField(TEXT("bike"), Profile.Bike);
 		const TSharedPtr<FJsonObject>* Kit = nullptr;
 		if (O->TryGetObjectField(TEXT("kit"), Kit) && Kit)
 		{
@@ -342,6 +344,8 @@ void FRideProfile::Save() const
 	O->SetStringField(TEXT("active_plan"), ActivePlanId);
 	O->SetNumberField(TEXT("active_plan_done"), ActivePlanDone);
 	O->SetNumberField(TEXT("active_plan_mask"), static_cast<double>(ActivePlanMask));
+	O->SetStringField(TEXT("body"), Body);
+	O->SetStringField(TEXT("bike"), Bike);
 	TSharedRef<FJsonObject> KitO = MakeShared<FJsonObject>();
 	for (int32 I = 0; I < Veloverse::Kit::Parts; ++I)
 	{

@@ -454,9 +454,10 @@ void ARidePawn::BeginPlay()
 	{
 		UE_LOG(LogTemp, Warning, TEXT("RIDE 3D rain: M_RainDrop not found, using legacy rain shell"));
 	}
+	// The profile first: the rider and the bike are made in the look it keeps (RiderShapes.h).
+	ReadCommandLine();
 	MakeBikeParts();
 	MakeRider();
-	ReadCommandLine();
 	bStarted = bStarted || Automated();
 	if (!bStartGiven)
 	{
@@ -1191,12 +1192,17 @@ FString ARidePawn::EndRide()
 
 void ARidePawn::SetProfile(const FRideProfile& Changed)
 {
+	const bool bLookChanged = Changed.Body != Profile.Body || Changed.Bike != Profile.Bike;
 	Profile = Changed;
 	Profile.Save();
 	Ftp = Profile.Ftp;
 	Rider.MassKg = Profile.WeightKg + Profile.BikeKg;
 	UseSettings();
 	ApplyWeather();
+	if (bLookChanged)
+	{
+		UseLook(true); // the rider and the bike change with the choice, live
+	}
 	ApplyKit();
 }
 
@@ -1382,11 +1388,17 @@ void ARidePawn::ReadCommandLine()
 	// For test rides: the time of day (1 morning, 2 midday, 3 evening) without touching the profile.
 	FParse::Value(Line, TEXT("RideTimeOfDay="), Profile.TimeOfDay);
 	FParse::Value(Line, TEXT("RideWeather="), Profile.Weather);
+	// For stills and tests: pin the rider's body and bike without saving either to the profile.
+	FParse::Value(Line, TEXT("RideBody="), ShotBody);
+	FParse::Value(Line, TEXT("RideBike="), ShotBike);
+	UseLook(false);
 	bTuneTest = FParse::Param(Line, TEXT("RideTune"));
 	Ftp = Profile.Ftp;
 	Rider.MassKg = Profile.WeightKg + Profile.BikeKg;
 	UseSettings();
-	ApplyKit(); // the rider was dressed before the profile was read, in the export's own colours
+	// The rider and its kit are made after this (MakeBikeParts and MakeRider follow): MakeRider
+	// applies the kit itself, and UseLook above has already picked the body and bike.
+	ApplyKit();
 	FParse::Value(Line, TEXT("RideFtp="), Ftp);
 	bSway = FParse::Param(Line, TEXT("RideSway"));
 	// For captures: the motion level (0 Off, 1 Low, 2 Medium, 3 High) without touching the profile.
@@ -3569,12 +3581,159 @@ void SyncRiderPose(USkeletalMeshComponent* Mesh, float TimeSec, float EffortVal)
 }
 } // namespace
 
+void ARidePawn::UseLook(bool bLiveRepoint)
+{
+	namespace S = Veloverse::Shapes;
+	const FString BodyKey = ShotBody.IsEmpty() ? Profile.Body : ShotBody;
+	const FString BikeKey = ShotBike.IsEmpty() ? Profile.Bike : ShotBike;
+	int32 Body = S::BodyIndex(TCHAR_TO_UTF8(*BodyKey));
+	int32 Bike = S::BikeIndex(TCHAR_TO_UTF8(*BikeKey));
+	auto MeshPath = [](int32 BI) { return FString(UTF8_TO_TCHAR(S::Bodies[BI].Mesh)); };
+	// Everything falls back towards today's look: a locked bike, a body or takes that aren't
+	// there, an unknown key. Each step is logged, and the last one (male, Road Midnight, its own
+	// fit) is what the game has shipped with, so a ride always has a rider on a bike.
+	if (Bike > 0 && !S::BikeUnlocked(S::Bikes[Bike], Profile.Xp))
+	{
+		UE_LOG(LogTemp, Warning, TEXT("RIDE look: %s needs level %d, riding Road Midnight"),
+		       UTF8_TO_TCHAR(S::Bikes[Bike].Name), S::Bikes[Bike].Level);
+		Bike = 0;
+	}
+	auto PartsThere = [](const char* Folder)
+	{
+		for (const TCHAR* Name : BikePartNames)
+		{
+			if (!MeshAt(*FString::Printf(TEXT("%s/SM_Bike_%s.SM_Bike_%s"), UTF8_TO_TCHAR(Folder), Name, Name)))
+			{
+				return false;
+			}
+		}
+		return true;
+	};
+	if (!PartsThere(S::Bikes[Bike].Folder))
+	{
+		UE_LOG(LogTemp, Warning, TEXT("RIDE look: no bike parts at %s, riding Road Midnight"),
+		       UTF8_TO_TCHAR(S::Bikes[Bike].Folder));
+		Bike = 0;
+	}
+	if (!Cast<USkeletalMesh>(FSoftObjectPath(MeshPath(Body)).TryLoad()))
+	{
+		UE_LOG(LogTemp, Warning, TEXT("RIDE look: no body mesh at %s, riding the male body"), *MeshPath(Body));
+		Body = 0;
+	}
+	auto TakesThere = [](const char* Folder, TArray<FString>* Out)
+	{
+		Out->Reset();
+		static const TCHAR* Names[4] = {
+			TEXT("A_Rider_Pedal_Easy"), TEXT("A_Rider_Pedal"), TEXT("A_Rider_Pedal_Hard"), TEXT("A_Rider_Cockpit")};
+		for (const TCHAR* Name : Names)
+		{
+			const FString Path = *FString::Printf(TEXT("%s/%s.%s"), UTF8_TO_TCHAR(Folder), Name, Name);
+			if (!Cast<UAnimSequence>(FSoftObjectPath(Path).TryLoad()))
+			{
+				return false;
+			}
+			Out->Add(Path);
+		}
+		return true;
+	};
+	TArray<FString> Takes;
+	if (!TakesThere(S::Bikes[Bike].Takes[Body], &Takes))
+	{
+		UE_LOG(LogTemp, Warning, TEXT("RIDE look: no %s takes at %s, trying the male body's"),
+		       UTF8_TO_TCHAR(S::Bodies[Body].Name), UTF8_TO_TCHAR(S::Bikes[Bike].Takes[Body]));
+		Body = 0;
+		if (!TakesThere(S::Bikes[Bike].Takes[Body], &Takes))
+		{
+			UE_LOG(LogTemp, Warning, TEXT("RIDE look: no takes at %s either, riding Road Midnight's"),
+			       UTF8_TO_TCHAR(S::Bikes[Bike].Takes[Body]));
+			Bike = 0;
+			TakesThere(S::Bikes[0].Takes[Body], &Takes);
+		}
+	}
+	if (Body == LookBody && Bike == LookBike && !LookBikeFolder.IsEmpty())
+	{
+		return; // the resolved look didn't change: nothing to re-point
+	}
+	LookBody = Body;
+	LookBike = Bike;
+	LookBodyMesh = MeshPath(Body);
+	LookTakes[0] = Takes[0];
+	LookTakes[1] = Takes[1];
+	LookTakes[2] = Takes[2];
+	LookCockpit = Takes[3];
+	LookBikeFolder = FString(UTF8_TO_TCHAR(S::Bikes[Bike].Folder));
+	LookScreen = FVector(S::Bikes[Bike].Screen[0], S::Bikes[Bike].Screen[1], S::Bikes[Bike].Screen[2]);
+	UE_LOG(LogTemp, Display, TEXT("RIDE look: %s body, %s bike, takes %s"),
+	       UTF8_TO_TCHAR(S::Bodies[Body].Name), UTF8_TO_TCHAR(S::Bikes[Bike].Name),
+	       UTF8_TO_TCHAR(S::Bikes[Bike].Takes[Body]));
+	if (!bLiveRepoint)
+	{
+		return; // the components aren't made yet: MakeBikeParts and MakeRider take it from here
+	}
+	// Re-point what is already on screen: the ride's rider and parts, and the Kit preview's.
+	USkeletalMesh* Mesh = Cast<USkeletalMesh>(FSoftObjectPath(LookBodyMesh).TryLoad());
+	TArray<UAnimSequence*> Plays;
+	for (const FString& Path : LookTakes)
+	{
+		if (UAnimSequence* Take = Cast<UAnimSequence>(FSoftObjectPath(Path).TryLoad()))
+		{
+			Plays.Add(Take);
+		}
+	}
+	UAnimSequence* CockpitTake = Cast<UAnimSequence>(FSoftObjectPath(LookCockpit).TryLoad());
+	if (Mesh && Plays.Num() == 3 && RiderBody && RiderArms)
+	{
+		RiderBody->SetSkeletalMesh(Mesh);
+		RiderArms->SetSkeletalMesh(Mesh);
+		RiderPedal = Plays[1];
+		bArmsCockpit = CockpitTake != nullptr;
+		if (bArmsCockpit && !bArmsTiltGiven)
+		{
+			ArmsTilt = 0.f;
+		}
+		if (URiderAnim* Anim = Cast<URiderAnim>(RiderBody->GetAnimInstance()))
+		{
+			Anim->Takes = Plays;
+		}
+		if (URiderAnim* Anim = Cast<URiderAnim>(RiderArms->GetAnimInstance()))
+		{
+			Anim->Takes = bArmsCockpit ? TArray<UAnimSequence*>{CockpitTake} : Plays;
+		}
+		if (StudioRider)
+		{
+			StudioRider->SetSkeletalMesh(Mesh);
+			if (URiderAnim* Anim = Cast<URiderAnim>(StudioRider->GetAnimInstance()))
+			{
+				Anim->Takes = Plays;
+			}
+		}
+	}
+	else
+	{
+		UE_LOG(LogTemp, Warning, TEXT("RIDE look: %s didn't load, keeping the rider as is"), *LookBodyMesh);
+	}
+	for (int32 Part = 0; Part < PartCount && Part < BikeParts.Num(); ++Part)
+	{
+		BikeParts[Part]->SetStaticMesh(
+			MeshAt(*FString::Printf(TEXT("%s/SM_Bike_%s.SM_Bike_%s"), *LookBikeFolder, BikePartNames[Part], BikePartNames[Part])));
+		if (StudioParts.IsValidIndex(Part) && StudioParts[Part])
+		{
+			StudioParts[Part]->SetStaticMesh(BikeParts[Part]->GetStaticMesh());
+		}
+	}
+	if (BikeScreen && BikeParts.IsValidIndex(BikeComputer) && BikeParts[BikeComputer])
+	{
+		BikeScreen->SetRelativeLocation(LookScreen);
+	}
+	ApplyKit(); // the new mesh needs its tint materials set again
+}
+
 void ARidePawn::MakeBikeParts()
 {
 	TArray<UStaticMesh*> Meshes;
 	for (const TCHAR* Name : BikePartNames)
 	{
-		UStaticMesh* Mesh = MeshAt(*FString::Printf(TEXT("/Game/Rider/Bike/SM_Bike_%s.SM_Bike_%s"), Name, Name));
+		UStaticMesh* Mesh = MeshAt(*FString::Printf(TEXT("%s/SM_Bike_%s.SM_Bike_%s"), *LookBikeFolder, Name, Name));
 		if (!Mesh)
 		{
 			return; // not imported yet: SM_Bike, if it's there
@@ -3599,7 +3758,7 @@ void ARidePawn::MakeBikeParts()
 	if (BikeScreen && BikeParts.IsValidIndex(BikeComputer) && BikeParts[BikeComputer])
 	{
 		BikeScreen->AttachToComponent(BikeParts[BikeComputer], FAttachmentTransformRules::KeepRelativeTransform);
-		BikeScreen->SetRelativeLocation(FVector(55.806f, 0.f, 90.589f));
+		BikeScreen->SetRelativeLocation(LookScreen);
 		BikeScreen->SetRelativeRotation(
 			FRotationMatrix::MakeFromXZ(FVector(-0.54464f, 0.f, 0.83867f), FVector(0.83867f, 0.f, 0.54464f)).Rotator());
 		// Drawn at twice its layout size, so the native-resolution copy over it (DrawBikeScreen)
@@ -3682,16 +3841,16 @@ void ARidePawn::PoseBike()
 
 void ARidePawn::MakeRider()
 {
-	USkeletalMesh* Mesh = Cast<USkeletalMesh>(FSoftObjectPath(RiderMesh).TryLoad());
+	USkeletalMesh* Mesh = Cast<USkeletalMesh>(FSoftObjectPath(LookBodyMesh).TryLoad());
 	TArray<UAnimSequence*> Takes;
-	for (const TCHAR* Path : RiderTakes)
+	for (const FString& Path : LookTakes)
 	{
 		if (UAnimSequence* Take = Cast<UAnimSequence>(FSoftObjectPath(Path).TryLoad()))
 		{
 			Takes.Add(Take);
 		}
 	}
-	UAnimSequence* Loop = Cast<UAnimSequence>(FSoftObjectPath(RiderTakes[1]).TryLoad());
+	UAnimSequence* Loop = Takes.IsValidIndex(1) ? Takes[1] : nullptr;
 	if (BikeParts.Num() != PartCount || !Mesh || !Loop)
 	{
 		return; // not imported yet, or no bike to sit on
@@ -3728,7 +3887,7 @@ void ARidePawn::MakeRider()
 	RiderArms->SetRelativeLocation(PartsOrigin);
 	RiderArms->SetVisibility(false);
 	RiderArms->SetCastShadow(false); // folded or tipped back, its shadow would be wrong: RiderBody casts
-	UAnimSequence* Arms = Cast<UAnimSequence>(FSoftObjectPath(RiderCockpit).TryLoad());
+	UAnimSequence* Arms = Cast<UAnimSequence>(FSoftObjectPath(LookCockpit).TryLoad());
 	bArmsCockpit = Arms != nullptr;
 	if (bArmsCockpit && !bArmsTiltGiven)
 	{

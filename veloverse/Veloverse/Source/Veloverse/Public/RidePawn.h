@@ -9,6 +9,7 @@
 #include "RideRain.h"
 #include "PacerGroup.h"
 #include "RideRecord.h"
+#include "RiderShapes.h"
 #include "Trainer.h"
 #include "Progress.h"
 #include "QualityTuner.h"
@@ -513,6 +514,18 @@ private:
 	void MakeRider();
 	void PoseBike();
 	bool HasBike() const;
+	// The profile's body and bike (RiderShapes.h) resolved to assets that exist, falling back one
+	// step at a time to today's look (the male body, Road Midnight, its own takes). Called once
+	// the profile is read, before the parts and rider are made, and again from SetProfile when the
+	// choice changes (bLiveRepoint: the ride's and the Kit preview's meshes move with it).
+	void UseLook(bool bLiveRepoint);
+	int32 LookBody = 0, LookBike = 0;   // into Veloverse::Shapes' tables
+	FString LookBodyMesh;               // the body's skeletal mesh
+	FString LookTakes[3];               // its efforts on this bike's bars, easiest first
+	FString LookCockpit;                // its arms over the bars
+	FString LookBikeFolder;             // the bike's nine parts
+	FVector LookScreen = FVector(55.806f, 0.f, 90.589f); // the GPS head unit's quad on the computer
+	FString ShotBody, ShotBike;         // -RideBody= / -RideBike= pin the look for stills and tests
 	void FindWeather();
 	void ApplyWeather();
 	// The profile's settings: the units, the view, ERG and the grass's reach.

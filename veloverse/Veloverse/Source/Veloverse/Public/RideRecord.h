@@ -108,6 +108,11 @@ struct FRideProfile
 	}
 	// The rider's look (RiderKit.h): a swatch per part, -1 for the rider's own colour (Settings > Kit).
 	int32 Kit[Veloverse::Kit::Parts] = {-1, -1, -1, -1, -1, -1, -1, -1};
+	// The rider's body and bike shape (RiderShapes.h), picked in Settings > Kit. Empty is today's
+	// look: the male body and the Road Midnight bike, which is also what an unknown key or a
+	// missing asset falls back to. A locked bike can't be equipped (Veloverse::Shapes::BikeUnlocked).
+	FString Body;
+	FString Bike;
 
 	// The theme's colour, or Ember's when the theme isn't known or isn't unlocked.
 	FLinearColor Accent() const;

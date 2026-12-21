@@ -379,6 +379,16 @@ class BikeRef:
         near = h[np.abs(h[:, 0] - x) < r]
         return near[:, 2].max(), 0.5 * (near[:, 1].max() + near[:, 1].min())
 
+    def palm_x(self, side):
+        """The palm point along the hood: a hand's width behind the hood's front (the horn and
+        lever tip), on its body. Measured, so bars that sit elsewhere still fit."""
+        return float(self.hood_verts[side][:, 0].max()) - HOOD_BACK_FROM_FRONT
+
+    def drop_z(self, side):
+        """The Cockpit grip's height in the drop's hook: a hand's depth below the tape's top
+        end (where it leaves the bar for the drop). Measured, as the palm point is."""
+        return float(self.tape_verts[side][:, 2].max()) - HOOK_BELOW_TAPE_TOP
+
     def hook(self, side, z, r=0.004):
         """The taped bar where the drop's hook passes height z: its centre (x, y, z) and its
         radius. Between the bar's top and the drop's lower run only the hook is at z."""
@@ -1081,7 +1091,13 @@ SPINE_SHARE = (0.42, 0.35, 0.23)
 # until the palm and knuckles rest on it. Then each joint, knuckle first, closes from its
 # relaxed curl about its bone's X until the skin comes GRIP_GAP off the hood, lever or bar,
 # within its (open, closed) range in degrees.
-HOOD_CONTACT_X = 0.542  # m, the palm point along the hood: on its body, behind the horn
+# The fit's contact points are measured from the bike's own bars (BikeRef.palm_x/drop_z), so a
+# taller head tube or a shorter stem (the endurance build: its bars sit 26 mm back and 19 mm up)
+# needs no new constants. The two offsets below are calibrated on the road bike to keep the
+# palm and the hook exactly where the old absolute constants had them (0.542 m, 0.802 m): the
+# palm behind the hood's front (the horn and lever tip), the Cockpit grip below the tape's top.
+HOOD_BACK_FROM_FRONT = 0.0742  # m, palm behind the hood's front (road: 0.6162 - 0.542)
+HOOK_BELOW_TAPE_TOP = 0.0924  # m, drop hook below the tape's top (road: 0.8944 - 0.802)
 HOOD_OUT = 0.0  # m, the palm point outboard of the hood's middle
 HOOD_LIFT = 0.009  # m, palm point above the hood's top: the thenar pad bulges below it
 HOOD_LIFT_RANGE = (-0.015, 0.045)  # m, the lift searched on top of HOOD_LIFT
@@ -1105,11 +1121,11 @@ HAND_PITCH = 2.0
 HAND_ROLL = 88.0
 # The Cockpit action's hands, in the hooks of the drops: a fist round a tube reads at a glance
 # from the cockpit camera, where the hoods' handshake grip showed only the thumb's edge of a
-# hand hovering over a small hood. The palm meets the hook's outside at DROP_Z, DROP_BACK
-# behind the tube's middle: far enough back that the thumb's base clears the tape and the
-# thumb closes round the inside of the bar (further forward it lay through the tape); (yaw,
-# pitch, roll).
-DROP_Z = 0.802
+# hand hovering over a small hood. The palm meets the hook's outside at BikeRef.drop_z (a
+# measured height now, not this file's old 0.802), DROP_BACK behind the tube's middle: far
+# enough back that the thumb's base clears the tape and the thumb closes round the inside of
+# the bar (further forward it lay through the tape); (yaw, pitch, roll).
+DROP_BACK = 0.010
 DROP_BACK = 0.010
 DROP_ANGLES = (0.0, -10.0, 105.0)
 # the elbows' direction from the shoulder-wrist midpoint (x, out, z): back and down, in the
@@ -1588,7 +1604,7 @@ def solve_fit(rider, bike, effort=DEFAULT_EFFORT, P0=None, iters=8):
         return _fit_loop(rider, copy.deepcopy(P0), effort, iters)
     hood = {}
     for s, side in SIDES:
-        hood[s] = hood_point(bike, HOOD_CONTACT_X, side)
+        hood[s] = hood_point(bike, bike.palm_x(side), side)
     rider.hood = hood
     P: dict[str, Any] = {
         "hip": [HIP_X, 1.13],
@@ -1711,7 +1727,7 @@ def place_hands(rider, P):
     seat_palms(
         rider,
         P,
-        lambda side, dz: hood_point(rider.bike, HOOD_CONTACT_X, side, dz),
+        lambda side, dz: hood_point(rider.bike, rider.bike.palm_x(side), side, dz),
         HOOD_LIFT_RANGE,
         palm_rows(rider, True),
         "hoods",
@@ -1721,12 +1737,12 @@ def place_hands(rider, P):
 
 def place_drops(rider, P):
     """The Cockpit action's grip, in the hooks of the drops: the palm against the outside of
-    the hook at DROP_Z, backed off along its own normal until it rests on the tape, then the
-    fingers close round the front of the bar and the thumb round the back."""
+    the hook at the measured drop_z, backed off along its own normal until it rests on the
+    tape, then the fingers close round the front of the bar and the thumb round the back."""
     P["hand_angles"] = DROP_ANGLES
 
     def point(side, d):
-        c, r = rider.bike.hook(side, DROP_Z)
+        c, r = rider.bike.hook(side, rider.bike.drop_z(side))
         F = hand_frame(side, DROP_ANGLES)
         return Vector(c) - Vector(F.col[2]) * (r + d) - Vector(F.col[0]) * DROP_BACK
 
@@ -3644,8 +3660,9 @@ def frame0_stats(rider, bike):
     bpy.context.scene.frame_set(0)
     hood = {}
     for s, side in SIDES:
-        z, y = bike.hood_top(side, HOOD_CONTACT_X)
-        hood[s] = [round(HOOD_CONTACT_X, 4), round(float(y), 4), round(float(z), 4)]
+        x = bike.palm_x(side)
+        z, y = bike.hood_top(side, x)
+        hood[s] = [round(x, 4), round(float(y), 4), round(float(z), 4)]
     return {
         "back_deg_hip_to_neck_base": round(rider.back_angle(), 2),
         "eye_point": [round(c, 4) for c in rider.eye_point()],
@@ -3915,6 +3932,41 @@ def stage_probe(opts):
     bpy.ops.wm.save_as_mainfile(filepath=os.path.join(opts["out"], "probe.blend"))
 
 
+def stage_contacts(opts):
+    """Prints the bars' measured landmarks (the fit's contact targets are taken from these,
+    not from constants): the hoods' crest and profile, the tape's extent and the hook's run.
+    Run per bike blend to calibrate before a fit build:
+        blender -b -P build_rider.py -- --stage contacts --bike-blend <bike.blend>"""
+    bike_objs, _ = load_bike(opts["bike_blend"], opts["out"])
+    bike = BikeRef(bike_objs)
+    for _s, side in SIDES:
+        h = bike.hood_verts[side]
+        t = bike.tape_verts[side]
+        crest = h[np.argmax(h[:, 2])] if len(h) else np.zeros(3)
+        log(
+            f"hoods side {side}: {len(h)} verts, "
+            f"bbox {h.min(0).round(4).tolist()} .. {h.max(0).round(4).tolist()}"
+        )
+        log(f"hoods side {side}: crest at x={crest[0]:.4f} z={crest[2]:.4f}")
+        prof = []
+        for x in np.arange(0.45, 0.62, 0.005):
+            near = h[np.abs(h[:, 0] - x) < 0.004]
+            prof.append(f"{x:.3f}:{near[:, 2].max():.3f}" if len(near) else f"{x:.3f}:-")
+        log(f"hoods side {side}: top profile " + " ".join(prof))
+        log(
+            f"tape side {side}: {len(t)} verts, "
+            f"bbox {t.min(0).round(4).tolist()} .. {t.max(0).round(4).tolist()}"
+        )
+        for z in np.arange(0.72, 0.94, 0.01):
+            near = t[np.abs(t[:, 2] - z) < 0.004]
+            if len(near):
+                log(
+                    f"hook side {side} z={z:.2f}: "
+                    f"x {near[:, 0].min():.4f}..{near[:, 0].max():.4f}, "
+                    f"y {near[:, 1].min():.4f}..{near[:, 1].max():.4f}"
+                )
+
+
 def stage_fit(opts):
     bike_objs, _ = load_bike(opts["bike_blend"], opts["out"])
     bike = BikeRef(bike_objs)
@@ -4001,9 +4053,14 @@ def main():
     CUT = CUTS[opts["variant"]]
     os.makedirs(opts["out"], exist_ok=True)
     bpy.ops.wm.read_homefile(use_empty=True)
+    if opts["stage"] == "contacts":
+        stage_contacts(opts)  # the bars only: no body, so MPFB isn't needed
+        return
     mpfb()  # fail before the bike or a long build if MPFB is missing
     if opts["stage"] == "probe":
         stage_probe(opts)
+    elif opts["stage"] == "contacts":
+        stage_contacts(opts)
     elif opts["stage"] == "fit":
         stage_fit(opts)
     else:

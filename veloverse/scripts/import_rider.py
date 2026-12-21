@@ -3,6 +3,10 @@
     OC_STAGE=import bash scripts/ue_run.sh import_rider.py rider_import.log
     OC_STAGE=assign bash scripts/ue_run.sh import_rider.py rider_assign.log
 
+    OC_RIDER_DEST=/Game/Rider/Body_Female imports another variant beside the shared one instead
+    of replacing it (choose-rider-body-and-bike-in-settings-kit-m); the destination folder is
+    deleted first, so never point it at the live folder with a different OC_RIDER_FBX.
+
 Two stages, as import_bike_parts.py, because Interchange rewrites a mesh's slots after import
 returns. The FBX is regenerated, not committed: OC_RIDER_FBX names its folder (default
 /workspace/ue/fab_prep/rider), which also holds the T_*.png textures. A stem's
@@ -30,7 +34,7 @@ lib = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(lib)
 
 SRC = os.environ.get("OC_RIDER_FBX", "/workspace/ue/fab_prep/rider")
-FOLDER = "/Game/Rider/Body"
+FOLDER = os.environ.get("OC_RIDER_DEST", "/Game/Rider/Body")
 STAGE = os.environ.get("OC_STAGE", "import")
 STEMS = ("Body", "Helmet", "Shoe")
 SUFFIX = {

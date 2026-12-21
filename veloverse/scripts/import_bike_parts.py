@@ -3,6 +3,10 @@
     OC_STAGE=import bash scripts/ue_run.sh import_bike_parts.py bike_import.log
     OC_STAGE=assign bash scripts/ue_run.sh import_bike_parts.py bike_assign.log
 
+    OC_BIKE_DEST=/Game/Rider/Bikes/Endurance_Jade imports a variant beside the shared bike
+    instead of replacing it; the destination folder is deleted first, so never point it at the
+    live folder with a different OC_BIKE_FBX.
+
 Two stages, as import_trees.py, because Interchange rewrites a mesh's slots after import returns.
 The FBX is regenerated, not committed: OC_BIKE_FBX names its folder (default
 /workspace/ue/fab_prep/bike), which also holds the T_*.png textures.
@@ -25,7 +29,7 @@ lib = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(lib)
 
 SRC = os.environ.get("OC_BIKE_FBX", "/workspace/ue/fab_prep/bike")
-FOLDER = "/Game/Rider/Bike"
+FOLDER = os.environ.get("OC_BIKE_DEST", "/Game/Rider/Bike")
 STAGE = os.environ.get("OC_STAGE", "import")
 PARTS = (
     "Frame",
