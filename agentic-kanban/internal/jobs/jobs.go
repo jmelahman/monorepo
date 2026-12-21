@@ -638,11 +638,6 @@ func (q *Queue) startUnit(e *entry, cmd *exec.Cmd) {
 // attach resumes watching a detached job that was running when the earlier
 // server stopped. Callers hold q.mu.
 func (q *Queue) attach(e *entry) {
-	if q.unitGone(e.run, q.now().Add(MaxTimeout)) {
-		// It ended while the server was down, so its limit no longer applies.
-		q.watchUnit(e)
-		return
-	}
 	e.signal = q.unitSignal(e.run.Unit)
 	remaining := time.Duration(e.job.TimeoutSec) * time.Second
 	if e.job.StartedAt != nil {
@@ -661,9 +656,15 @@ func (q *Queue) arm(e *entry, remaining time.Duration) {
 		q.mu.Lock()
 		defer q.mu.Unlock()
 		// A closed queue leaves its detached jobs to the next server.
-		if !q.closed {
-			q.stopLocked(e, TimedOut)
+		if q.closed {
+			return
 		}
+		// A command that already ended kept its limit, even if its unit is
+		// still winding down or no server was up to see it end.
+		if _, ended := readExit(q.file(e.job.ID, ".exit")); ended {
+			return
+		}
+		q.stopLocked(e, TimedOut)
 	})
 	stop := q.watchStall(e)
 	var once sync.Once
