@@ -150,6 +150,90 @@ pub struct InsightsEfficiency {
 }
 
 #[derive(Debug, Clone, Default, Deserialize, PartialEq)]
+pub struct InsightsHarnessChurnBucket {
+    #[serde(default)]
+    pub tickets: i64,
+    #[serde(default)]
+    pub review_churn: i64,
+    #[serde(default)]
+    pub churned_tickets: i64,
+    #[serde(default)]
+    pub first_pass_tickets: i64,
+    #[serde(default)]
+    pub first_pass_rate: Option<f64>,
+}
+
+#[derive(Debug, Clone, Default, Deserialize, PartialEq)]
+pub struct InsightsHarnessChurnBySize {
+    #[serde(default)]
+    pub small: InsightsHarnessChurnBucket,
+    #[serde(default)]
+    pub medium: InsightsHarnessChurnBucket,
+    #[serde(default)]
+    pub large: InsightsHarnessChurnBucket,
+}
+
+#[derive(Debug, Clone, Default, Deserialize, PartialEq)]
+pub struct InsightsHarnessQualityRow {
+    #[serde(default)]
+    pub harness: String,
+    #[serde(default)]
+    pub observed_model: String,
+    #[serde(default)]
+    pub small_sample: bool,
+    #[serde(default)]
+    pub landed_tickets: i64,
+    #[serde(default)]
+    pub abandoned_tickets: i64,
+    #[serde(default)]
+    pub reopened_tickets: i64,
+    #[serde(default)]
+    pub review_churn: i64,
+    #[serde(default)]
+    pub churned_tickets: i64,
+    #[serde(default)]
+    pub first_pass_tickets: i64,
+    #[serde(default)]
+    pub first_pass_rate: Option<f64>,
+    #[serde(default)]
+    pub post_land_defects: Option<i64>,
+    #[serde(default)]
+    pub post_land_defect_rate: Option<f64>,
+    #[serde(default)]
+    pub time_to_land_tickets: i64,
+    #[serde(default)]
+    pub median_time_to_land_seconds: Option<f64>,
+    #[serde(default)]
+    pub active_time_tickets: i64,
+    #[serde(default)]
+    pub median_active_seconds: Option<f64>,
+    #[serde(default)]
+    pub token_tickets: i64,
+    #[serde(default)]
+    pub token_coverage: Option<f64>,
+    #[serde(default)]
+    pub total_tokens: Option<i64>,
+    #[serde(default)]
+    pub tokens_per_landed_ticket: Option<f64>,
+    #[serde(default)]
+    pub diff_size_tickets: i64,
+    #[serde(default)]
+    pub median_diff_lines: Option<f64>,
+    #[serde(default)]
+    pub median_diff_files: Option<f64>,
+    #[serde(default)]
+    pub churn_by_size: InsightsHarnessChurnBySize,
+    #[serde(default)]
+    pub models: Vec<InsightsHarnessQualityRow>,
+}
+
+#[derive(Debug, Clone, Default, Deserialize, PartialEq)]
+pub struct InsightsHarnessQuality {
+    #[serde(default)]
+    pub harnesses: Vec<InsightsHarnessQualityRow>,
+}
+
+#[derive(Debug, Clone, Default, Deserialize, PartialEq)]
 pub struct InsightsResponse {
     #[serde(default)]
     pub generated_at: String,
@@ -166,6 +250,9 @@ pub struct InsightsResponse {
     /// Per-day or per-week series; empty from servers older than trends.
     #[serde(default)]
     pub trends: InsightsTrends,
+    /// Per-harness and per-model quality comparison; empty from older servers.
+    #[serde(default)]
+    pub harness_quality: InsightsHarnessQuality,
 }
 
 /// One day or week of `trends.buckets`; `start` is its first UTC day.

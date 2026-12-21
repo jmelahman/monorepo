@@ -226,6 +226,7 @@ type InsightsResponse struct {
 	QualityLoop     InsightsQuality         `json:"quality_loop"`
 	Efficiency      InsightsEfficiency      `json:"efficiency"`
 	ModelEfficiency InsightsModelEfficiency `json:"model_efficiency"`
+	HarnessQuality  InsightsHarnessQuality  `json:"harness_quality"`
 	Workforce       InsightsWorkforce       `json:"workforce"`
 	Reliability     InsightsReliability     `json:"reliability"`
 	Decision        InsightsDecision        `json:"decision"`
@@ -234,6 +235,7 @@ type InsightsResponse struct {
 
 type insightsFileBoard struct {
 	id      int64
+	repo    string
 	tickets []board.Ticket
 }
 
@@ -353,6 +355,9 @@ func (h *handlers) collectInsights(ctx context.Context, now time.Time, hours int
 			Models:      []InsightsModelEfficiencyRow{},
 			Comparisons: []InsightsModelComparison{},
 		},
+		HarnessQuality: InsightsHarnessQuality{
+			Harnesses: []InsightsHarnessQualityRow{},
+		},
 		Workforce: InsightsWorkforce{
 			WorkerSecondsPerDay: map[string]int64{},
 			Harnesses:           []InsightsHarnessWorkforce{},
@@ -368,7 +373,7 @@ func (h *handlers) collectInsights(ctx context.Context, now time.Time, hours int
 
 	files := make([]insightsFileBoard, 0, len(boards))
 	for _, b := range boards {
-		files = append(files, insightsFileBoard{id: b.ID, tickets: insightsTickets(&b)})
+		files = append(files, insightsFileBoard{id: b.ID, repo: b.RepoPath, tickets: insightsTickets(&b)})
 	}
 
 	doneEvents := aggregateThroughput(&resp, files, hours, since, now)
@@ -388,6 +393,7 @@ func (h *handlers) collectInsights(ctx context.Context, now time.Time, hours int
 		return InsightsResponse{}, err
 	}
 	aggregateDoneBreakdown(&resp, doneEvents, turns, sessions)
+	h.aggregateHarnessQuality(ctx, &resp, files, cohort, turns, sessions, since, now)
 	h.aggregateWorkforce(ctx, &resp, boards, files, sessions, since, now)
 	h.aggregateSpend(ctx, &resp, now)
 	if err := h.aggregateReliability(ctx, &resp, allBoards, files, since, now); err != nil {

@@ -313,6 +313,14 @@ var (
 	hexRE = regexp.MustCompile(`^[0-9a-f]{7,40}$`)
 )
 
+// IsDirectorSendBack reports whether a ticket note reads as the director
+// sending work back to its worker. Insights uses the same rule so its review
+// churn counts agree with friction signals.
+func IsDirectorSendBack(author, text string) bool {
+	return strings.EqualFold(strings.TrimSpace(author), "director") &&
+		directorSendBackRE.MatchString(strings.TrimSpace(text))
+}
+
 // NoteContext reads send-backs, conflicts and the landed diff size from a
 // ticket's notes. repo, when set, is where landed commits are measured.
 func NoteContext(ctx context.Context, notes []board.Note, repo string) Context {
@@ -325,7 +333,7 @@ func NoteContext(ctx context.Context, notes []board.Note, repo string) Context {
 		switch {
 		case autoReviewChangesRE.MatchString(text):
 			c.SendBacks.add(ref)
-		case n.Author == "director" && directorSendBackRE.MatchString(text):
+		case IsDirectorSendBack(n.Author, text):
 			c.SendBacks.add(ref)
 		}
 		if landedRE.MatchString(text) {

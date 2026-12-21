@@ -65,6 +65,52 @@ type insightsModelEfficiencyReport struct {
 	Models                  []insightsModelRowReport `json:"models"`
 }
 
+type insightsHarnessChurnBucketReport struct {
+	Tickets          int      `json:"tickets"`
+	ReviewChurn      int      `json:"review_churn"`
+	ChurnedTickets   int      `json:"churned_tickets"`
+	FirstPassTickets int      `json:"first_pass_tickets"`
+	FirstPassRate    *float64 `json:"first_pass_rate,omitempty"`
+}
+
+type insightsHarnessChurnBySizeReport struct {
+	Small  insightsHarnessChurnBucketReport `json:"small"`
+	Medium insightsHarnessChurnBucketReport `json:"medium"`
+	Large  insightsHarnessChurnBucketReport `json:"large"`
+}
+
+type insightsHarnessQualityRowReport struct {
+	Harness                 string                            `json:"harness"`
+	ObservedModel           string                            `json:"observed_model,omitempty"`
+	SmallSample             bool                              `json:"small_sample"`
+	LandedTickets           int                               `json:"landed_tickets"`
+	AbandonedTickets        int                               `json:"abandoned_tickets"`
+	ReopenedTickets         int                               `json:"reopened_tickets"`
+	ReviewChurn             int                               `json:"review_churn"`
+	ChurnedTickets          int                               `json:"churned_tickets"`
+	FirstPassTickets        int                               `json:"first_pass_tickets"`
+	FirstPassRate           *float64                          `json:"first_pass_rate,omitempty"`
+	PostLandDefects         *int                              `json:"post_land_defects"`
+	PostLandDefectRate      *float64                          `json:"post_land_defect_rate,omitempty"`
+	TimeToLandTickets       int                               `json:"time_to_land_tickets"`
+	MedianTimeToLandSeconds *float64                          `json:"median_time_to_land_seconds,omitempty"`
+	ActiveTimeTickets       int                               `json:"active_time_tickets"`
+	MedianActiveSeconds     *float64                          `json:"median_active_seconds,omitempty"`
+	TokenTickets            int                               `json:"token_tickets"`
+	TokenCoverage           *float64                          `json:"token_coverage,omitempty"`
+	TotalTokens             *int64                            `json:"total_tokens,omitempty"`
+	TokensPerLandedTicket   *float64                          `json:"tokens_per_landed_ticket,omitempty"`
+	DiffSizeTickets         int                               `json:"diff_size_tickets"`
+	MedianDiffLines         *float64                          `json:"median_diff_lines,omitempty"`
+	MedianDiffFiles         *float64                          `json:"median_diff_files,omitempty"`
+	ChurnBySize             insightsHarnessChurnBySizeReport  `json:"churn_by_size"`
+	Models                  []insightsHarnessQualityRowReport `json:"models,omitempty"`
+}
+
+type insightsHarnessQualityReport struct {
+	Harnesses []insightsHarnessQualityRowReport `json:"harnesses"`
+}
+
 type insightsReport struct {
 	GeneratedAt time.Time `json:"generated_at"`
 	Window      struct {
@@ -152,7 +198,8 @@ type insightsReport struct {
 		ErrorTicketsFiled         int    `json:"error_tickets_filed"`
 		ErrorTicketsClosedAsNoise int    `json:"error_tickets_closed_as_noise"`
 	} `json:"reliability"`
-	Decision insightsDecisionReport `json:"decision"`
+	Decision       insightsDecisionReport       `json:"decision"`
+	HarnessQuality insightsHarnessQualityReport `json:"harness_quality"`
 }
 
 type insightsDecisionReport struct {
@@ -199,9 +246,10 @@ func insightsCmd() *cobra.Command {
 
 Aggregates ticket moves, landed commits, auto-review and review notes, session
 time, local harness usage, Errors-board tickets, and recorded decision-model
-calls. Read-only: nothing is recorded or collected in the background. --board
-limits board-derived metrics to one board; local spend, reliability and
-decision calls are always global.`,
+calls, plus a per-harness and per-observed-model quality comparison. Read-only:
+nothing is recorded or collected in the background. --board limits
+board-derived metrics to one board; local spend, reliability and decision calls
+are always global.`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			raw, err := client.New(resolveURL(cmd, serverURL), nil).Insights(cmd.Context(), hours, boardID)
@@ -339,6 +387,7 @@ func formatInsights(w io.Writer, r insightsReport) {
 			ex.BaselineN, ex.CurrentN, formatEfficiencyValue(ex.Metric, ex.Delta), slugs)
 	}
 	formatModelEfficiency(tw, r.ModelEfficiency)
+	formatHarnessQuality(tw, r.HarnessQuality, rate)
 	fmt.Fprintf(tw, "Worker-hours\t%.2fh (%d started, %d stopped)\n",
 		r.Workforce.WorkerHours, r.Workforce.SessionsStarted, r.Workforce.SessionsStopped)
 	for _, h := range r.Workforce.Harnesses {
@@ -362,6 +411,58 @@ func formatInsights(w io.Writer, r insightsReport) {
 	fmt.Fprintf(tw, "Reliability\t%s\n", rel)
 	formatDecision(tw, r.Decision, rate)
 	_ = tw.Flush()
+}
+
+// formatHarnessQuality prints the per-harness (and nested model) comparison:
+// landed/abandoned/reopened counts, review churn, first-pass rate, time to
+// land, active time, diff size and churn by size, token use, and post-land
+// defects (unavailable until a tracked defect link exists).
+func formatHarnessQuality(tw *tabwriter.Writer, hq insightsHarnessQualityReport, rate func(*float64) string) {
+	formatRow := func(label string, r insightsHarnessQualityRowReport) {
+		small := ""
+		if r.SmallSample {
+			small = " (small sample)"
+		}
+		firstPass := "n/a"
+		if r.FirstPassRate != nil {
+			firstPass = fmt.Sprintf("%s (%d/%d)", rate(r.FirstPassRate), r.FirstPassTickets, r.LandedTickets)
+		}
+		timeToLand := "n/a"
+		if r.MedianTimeToLandSeconds != nil {
+			timeToLand = fmt.Sprintf("%s (n=%d)", formatSeconds(*r.MedianTimeToLandSeconds), r.TimeToLandTickets)
+		}
+		active := "n/a"
+		if r.MedianActiveSeconds != nil {
+			active = fmt.Sprintf("%s (n=%d)", formatSeconds(*r.MedianActiveSeconds), r.ActiveTimeTickets)
+		}
+		size := "n/a"
+		if r.MedianDiffLines != nil && r.MedianDiffFiles != nil {
+			size = fmt.Sprintf("%.0f ln / %.0f f (n=%d)", *r.MedianDiffLines, *r.MedianDiffFiles, r.DiffSizeTickets)
+		}
+		buckets := r.ChurnBySize
+		bySize := fmt.Sprintf("S %d·%dsb · M %d·%dsb · L %d·%dsb",
+			buckets.Small.Tickets, buckets.Small.ReviewChurn,
+			buckets.Medium.Tickets, buckets.Medium.ReviewChurn,
+			buckets.Large.Tickets, buckets.Large.ReviewChurn)
+		tokens := "n/a"
+		if r.TokensPerLandedTicket != nil {
+			tokens = fmt.Sprintf("%s/landed (n=%d/%d, coverage %s)", formatTokens(int64(*r.TokensPerLandedTicket)), r.TokenTickets, r.LandedTickets, rate(r.TokenCoverage))
+		}
+		defects := "unavailable (not tracked)"
+		if r.PostLandDefects != nil {
+			defects = strconv.Itoa(*r.PostLandDefects)
+		}
+		fmt.Fprintf(tw,
+			"Quality %s\t%d landed%s, %d abandoned, %d reopened, churn %d sb (%d tickets), first-pass %s; time to land %s; active %s; size %s; churn by size %s; tokens %s; post-land defects %s\n",
+			label, r.LandedTickets, small, r.AbandonedTickets, r.ReopenedTickets,
+			r.ReviewChurn, r.ChurnedTickets, firstPass, timeToLand, active, size, bySize, tokens, defects)
+	}
+	for _, h := range hq.Harnesses {
+		formatRow(h.Harness, h)
+		for _, m := range h.Models {
+			formatRow(h.Harness+" / "+m.ObservedModel, m)
+		}
+	}
 }
 
 // formatDecision prints the decision-model section: hit rate and p95 latency

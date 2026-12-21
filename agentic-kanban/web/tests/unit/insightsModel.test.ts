@@ -3,6 +3,7 @@ import { normalizeInsights } from "@/api/insights";
 import {
   daily,
   harnessDonut,
+  harnessQualityRows,
   kpis,
   layoutColumns,
   MIXED_COLOR,
@@ -12,6 +13,7 @@ import {
   quota,
   reportIsEmpty,
   review,
+  sortHarnessQualityRows,
   stages,
   toneStatus,
   UNKNOWN_COLOR,
@@ -134,4 +136,24 @@ test("quota rejects resets beyond a week and paces valid ones", () => {
   expect(q[0]?.text).toBe("10% used · pace unavailable");
   expect(q[1]?.text).toBe("10% used · ~7% elapsed (12h) · +3 pp");
   expect(q[1]?.ahead).toBe(false);
+});
+
+test("harness quality rows match the shared fixture", () => {
+  expect(harnessQualityRows(report)).toEqual(
+    expected.harness_quality as ReturnType<typeof harnessQualityRows>,
+  );
+  const empty = harnessQualityRows(normalizeInsights({}));
+  expect(empty).toEqual([]);
+});
+
+test("harness quality sorting keeps unknown values last", () => {
+  const rows = harnessQualityRows(report);
+  const byLanded = sortHarnessQualityRows(rows, "landed", "desc");
+  expect(byLanded.map((r) => r.landed)).toEqual([6, 4, 2, 2, 0]);
+  const byFirstPass = sortHarnessQualityRows(rows, "first_pass", "asc");
+  expect(byFirstPass[byFirstPass.length - 1]?.first_pass_rate).toBeNull();
+  const flat = [...rows, { ...rows[0]!, id: "null-active", active_seconds: null }];
+  const byActive = sortHarnessQualityRows(flat, "active", "asc");
+  expect(byActive[0]?.active_seconds).not.toBeNull();
+  expect(byActive[byActive.length - 1]?.id).toBe("null-active");
 });

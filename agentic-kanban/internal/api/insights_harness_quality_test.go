@@ -1,0 +1,121 @@
+package api
+
+import (
+	"math"
+	"testing"
+	"time"
+
+	"github.com/jmelahman/kanban/internal/board"
+	"github.com/jmelahman/kanban/internal/db"
+	"github.com/jmelahman/kanban/internal/friction"
+)
+
+func TestHarnessQualitySendBacksAndFirstPass(t *testing.T) {
+	at := time.Unix(1000, 0)
+	notes := []board.Note{
+		{At: at, Author: "auto-review", Text: "Auto-review (round 1): CHANGES NEEDED — fix it"},
+		{At: at.Add(time.Second), Author: "director", Text: "Sent back to worker: changes needed"},
+		{At: at.Add(2 * time.Second), Author: "director", Text: "Review: looks good"},
+		{At: at.Add(3 * time.Second), Author: "auto-review", Text: "Auto-review (round 2): LGTM"},
+		{At: at.Add(4 * time.Second), Author: "director", Text: "Landed branch onto master (abcdef1)"},
+		// After landing must not count.
+		{At: at.Add(5 * time.Second), Author: "auto-review", Text: "Auto-review (round 1): CHANGES NEEDED"},
+	}
+	if got := ticketSendBacks(notes, at.Add(4*time.Second)); got != 2 {
+		t.Fatalf("ticketSendBacks = %d, want 2", got)
+	}
+	// Director "changes needed" without send-back wording counts only when
+	// it matches the shared friction rule; here the note says "changes needed".
+	if !friction.IsDirectorSendBack("director", "Sent back to worker: changes needed") {
+		t.Fatal("expected director send-back")
+	}
+	if friction.IsDirectorSendBack("worker", "Sent back to worker") {
+		t.Fatal("worker note must not count as a director send-back")
+	}
+}
+
+func TestHarnessQualityModelAndReopen(t *testing.T) {
+	ptr := func(v int64) *int64 { return &v }
+	start, end := ptr(10), ptr(20)
+	turns := make([]db.WorkerTurn, 0, 2)
+	turns = append(turns, db.WorkerTurn{StartedAt: start, EndedAt: end, ObservedModel: "deepseek", TotalTokens: ptr(42), Status: "completed"})
+	if got := qualityTicketModel(turns); got != "deepseek" {
+		t.Fatalf("model = %q, want deepseek", got)
+	}
+	turns = append(turns, db.WorkerTurn{StartedAt: ptr(11), EndedAt: ptr(12), ObservedModel: "other", Status: "completed"})
+	if got := qualityTicketModel(turns); got != breakdownMixed {
+		t.Fatalf("mixed model = %q, want %s", got, breakdownMixed)
+	}
+	if got := qualityTicketModel(nil); got != "" {
+		t.Fatalf("no-turn model = %q, want empty", got)
+	}
+
+	landed := time.Unix(100, 0)
+	history := []board.Event{
+		{At: landed.Add(-time.Hour), Kind: board.EventMoved, To: "Doing"},
+		{At: landed.Add(time.Second), Kind: board.EventMoved, From: "Doing", To: "Done"},
+		{At: landed.Add(2 * time.Second), Kind: board.EventMoved, From: "Done", To: "Doing"},
+	}
+	if !ticketReopenedAfter(history, landed, landed.Add(time.Hour)) {
+		t.Fatal("expected reopen after landing")
+	}
+	if ticketReopenedAfter(history, landed.Add(3*time.Second), landed.Add(time.Hour)) {
+		t.Fatal("reopen before latest landing must not count")
+	}
+}
+
+func TestHarnessQualityRowMetricsAndSizeBuckets(t *testing.T) {
+	a := newHarnessQualityAcc()
+	day := 24 * time.Hour
+	add := func(sendBacks int, lines int, timeToLand time.Duration, active bool, tokens *int64) {
+		tk := harnessQualityTicket{
+			sendBacks:     sendBacks,
+			diffLines:     lines,
+			diffFiles:     1,
+			hasDiffSize:   true,
+			timeToLand:    timeToLand,
+			hasTimeToLand: true,
+			active:        time.Duration(30) * time.Second,
+			hasActive:     active,
+			tokens:        tokens,
+		}
+		a.addLanded(tk)
+	}
+	tok := int64(100)
+	add(0, 20, day, true, &tok)     // small, first pass
+	add(1, 100, 3*day, true, nil)   // small boundary, churned
+	add(2, 500, 2*day, false, &tok) // medium boundary
+	add(0, 501, 4*day, false, nil)  // large
+	a.abandoned = 1
+	a.reopened = 1
+
+	row := a.row("opencode", "")
+	if row.LandedTickets != 4 || row.FirstPassTickets != 2 || row.ChurnedTickets != 2 ||
+		row.ReviewChurn != 3 || row.AbandonedTickets != 1 || row.ReopenedTickets != 1 {
+		t.Fatalf("counts = %+v", row)
+	}
+	if row.FirstPassRate == nil || math.Abs(*row.FirstPassRate-0.5) > 1e-9 {
+		t.Fatalf("first pass rate = %v, want 0.5", row.FirstPassRate)
+	}
+	if row.PostLandDefects != nil || row.PostLandDefectRate != nil {
+		t.Fatalf("post-land defects must be unavailable, not guessed: %v", row.PostLandDefects)
+	}
+	if row.TimeToLandTickets != 4 || row.MedianTimeToLandSeconds == nil || *row.MedianTimeToLandSeconds != 2.5*day.Seconds() {
+		t.Fatalf("time to land = %v n=%d", row.MedianTimeToLandSeconds, row.TimeToLandTickets)
+	}
+	if row.ActiveTimeTickets != 2 || row.MedianActiveSeconds == nil || *row.MedianActiveSeconds != 30 {
+		t.Fatalf("active = %v n=%d", row.MedianActiveSeconds, row.ActiveTimeTickets)
+	}
+	if row.TokenTickets != 2 || row.TokenCoverage == nil || *row.TokenCoverage != 0.5 || *row.TokensPerLandedTicket != 50 {
+		t.Fatalf("tokens = total %v per %v coverage %v tickets %d", row.TotalTokens, row.TokensPerLandedTicket, row.TokenCoverage, row.TokenTickets)
+	}
+	if row.DiffSizeTickets != 4 || *row.MedianDiffLines != 300 || *row.MedianDiffFiles != 1 {
+		t.Fatalf("diff medians = %v lines / %v files n=%d", row.MedianDiffLines, row.MedianDiffFiles, row.DiffSizeTickets)
+	}
+	if b := row.ChurnBySize; b.Small.Tickets != 2 || b.Small.ReviewChurn != 1 || b.Medium.Tickets != 1 || b.Medium.ReviewChurn != 2 || b.Large.Tickets != 1 || b.Large.ReviewChurn != 0 {
+		t.Fatalf("churn by size = %+v", b)
+	}
+	if row.SmallSample != true {
+		t.Fatal("four landed tickets should be a small sample")
+	}
+}

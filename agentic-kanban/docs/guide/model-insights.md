@@ -36,6 +36,25 @@ Both clients show the same page, computed from one shared fixture:
   marks how much of the week has passed, and a bar more than 10 points
   ahead of it turns red. Without a reset time in the coming week, the
   label reads **pace unavailable**.
+- **Harness quality**: a compact, sortable comparison of landed tickets per
+  worker harness, with known observed-model rows nested underneath where
+  turn evidence exists. Click a column header to sort; every row carries its
+  landed-ticket count, and samples under five tickets are marked `n<5` so a
+  small sample is obvious. Columns show abandoned/reopened tickets, review
+  churn (auto-review `CHANGES NEEDED` plus director send-backs; `sb` is the
+  send-back count and `t` the tickets with at least one), first-pass rate
+  (landed tickets with zero send-backs), median time to land, median active
+  worker time, median diff size (changed lines/files from the landing
+  commits), churn split by small/medium/large diff size (≤100 / ≤500 / >500
+  lines), tokens per landed ticket where worker-turn usage exists, and
+  post-land defects. Missing evidence shows **—** rather than zero; a
+  zero-landed harness with attempted work still appears so underuse is
+  visible. **Post-land defects** always shows **—** for now: defects are not
+  yet linked back to landing tickets (TODO: derive from a tracked defect
+  link), and the API returns `post_land_defects: null` instead of a guessed
+  number. Director send-backs are derived from director ticket notes using
+  the same rule as friction signals; ad-hoc `session send` messages are not
+  persisted yet, so they are not counted.
 
 Every value is printed on the chart. Hovering a chart or focusing it with the
 keyboard shows the same breakdown as a list. Under 900px the KPIs wrap two

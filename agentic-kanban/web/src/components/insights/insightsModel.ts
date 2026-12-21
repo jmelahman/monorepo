@@ -2,7 +2,11 @@
 // the data of its five charts. Mirrors native/linux/src/ui/insights/view_model.rs;
 // both are tested against native/linux/tests/fixtures/insights-redesign.json so
 // ordering, colors, rounding and legend text stay identical.
-import type { InsightsReport } from "@/api/insights";
+import type {
+  InsightsHarnessChurnBucket,
+  InsightsHarnessQualityRow,
+  InsightsReport,
+} from "@/api/insights";
 
 export const MIXED = "Mixed";
 export const UNKNOWN = "Unknown";
@@ -402,4 +406,224 @@ export function reportIsEmpty(r: InsightsReport): boolean {
 /** Color for each harness, shared by the donut and the stacked columns. */
 export function harnessColors(r: InsightsReport): Map<string, string> {
   return new Map(harnessDonut(r).slices.map((s) => [s.id, s.color]));
+}
+
+export type HarnessQualityBucket = {
+  tickets: number;
+  review_churn: number;
+  churned_tickets: number;
+  first_pass_tickets: number;
+  first_pass_rate: number | null;
+  text: string;
+};
+
+export type HarnessQualityRow = {
+  id: string;
+  harness: string;
+  model: string;
+  label: string;
+  depth: number;
+  small_sample: boolean;
+  landed: number;
+  abandoned: number;
+  reopened: number;
+  review_churn: number;
+  churned: number;
+  first_pass_count: number;
+  first_pass_rate: number | null;
+  first_pass_text: string;
+  post_land_defects: number | null;
+  time_to_land_seconds: number | null;
+  time_to_land_n: number;
+  time_to_land_text: string;
+  active_seconds: number | null;
+  active_n: number;
+  active_text: string;
+  tokens_per_landed_ticket: number | null;
+  token_tickets: number;
+  token_coverage: number | null;
+  tokens_text: string;
+  median_diff_lines: number | null;
+  median_diff_files: number | null;
+  diff_size_tickets: number;
+  size_text: string;
+  churn_by_size: {
+    small: HarnessQualityBucket;
+    medium: HarnessQualityBucket;
+    large: HarnessQualityBucket;
+  };
+  churn_by_size_text: string;
+};
+
+export function formatTokenCount(n: number): string {
+  if (!Number.isFinite(n) || n < 0) return "—";
+  if (n >= 1_000_000) {
+    const scaled = Math.round(n / 10_000);
+    return `${Math.floor(scaled / 100)}.${String(scaled % 100).padStart(2, "0")}M`;
+  }
+  if (n >= 1000) {
+    const scaled = Math.round(n / 100);
+    return `${Math.floor(scaled / 10)}.${scaled % 10}K`;
+  }
+  return String(Math.round(n));
+}
+
+function qualityBucket(raw: InsightsHarnessChurnBucket): HarnessQualityBucket {
+  const tickets = raw.tickets;
+  const firstPass = raw.first_pass_tickets;
+  return {
+    tickets,
+    review_churn: raw.review_churn,
+    churned_tickets: raw.churned_tickets,
+    first_pass_tickets: firstPass,
+    first_pass_rate: tickets > 0 ? firstPass / tickets : null,
+    text: `${tickets}t·${raw.review_churn}sb`,
+  };
+}
+
+function qualityRow(
+  raw: InsightsHarnessQualityRow,
+  observedModel: string,
+  depth: number,
+): HarnessQualityRow {
+  const harness = raw.harness;
+  const model = depth === 0 ? "" : observedModel;
+  const harnessLabel =
+    harness === MIXED || harness === UNKNOWN ? harness : harnessShortLabel(harness, harness);
+  const label = depth === 0 ? harnessLabel : model;
+  const landed = raw.landed_tickets;
+  const firstPass = raw.first_pass_tickets;
+  const firstPassRate = landed > 0 ? firstPass / landed : null;
+  const firstPassText =
+    landed > 0 ? `${Math.round((100 * firstPass) / landed)}% · ${firstPass}/${landed}` : "—";
+  const durationText = (seconds: number | null | undefined, n: number) =>
+    seconds == null ? "—" : `${formatHumanDuration(seconds)} · n=${n}`;
+  const timeSeconds = raw.median_time_to_land_seconds ?? null;
+  const activeSeconds = raw.median_active_seconds ?? null;
+  const tokensPer = raw.tokens_per_landed_ticket ?? null;
+  const tokensText =
+    tokensPer == null ? "—" : `${formatTokenCount(tokensPer)} · n=${raw.token_tickets}/${landed}`;
+  const lines = raw.median_diff_lines ?? null;
+  const files = raw.median_diff_files ?? null;
+  const sizeText =
+    lines == null
+      ? "—"
+      : `${Math.round(lines)} ln / ${Math.round(files ?? 0)} f · n=${raw.diff_size_tickets}`;
+  const small = qualityBucket(raw.churn_by_size.small);
+  const medium = qualityBucket(raw.churn_by_size.medium);
+  const large = qualityBucket(raw.churn_by_size.large);
+  return {
+    id: depth === 0 ? harness : `${harness}/${model}`,
+    harness,
+    model,
+    label,
+    depth,
+    small_sample: raw.small_sample,
+    landed,
+    abandoned: raw.abandoned_tickets,
+    reopened: raw.reopened_tickets,
+    review_churn: raw.review_churn,
+    churned: raw.churned_tickets,
+    first_pass_count: firstPass,
+    first_pass_rate: firstPassRate,
+    first_pass_text: firstPassText,
+    post_land_defects: raw.post_land_defects,
+    time_to_land_seconds: timeSeconds,
+    time_to_land_n: raw.time_to_land_tickets,
+    time_to_land_text: durationText(timeSeconds, raw.time_to_land_tickets),
+    active_seconds: activeSeconds,
+    active_n: raw.active_time_tickets,
+    active_text: durationText(activeSeconds, raw.active_time_tickets),
+    tokens_per_landed_ticket: tokensPer,
+    token_tickets: raw.token_tickets,
+    token_coverage: raw.token_coverage ?? null,
+    tokens_text: tokensText,
+    median_diff_lines: lines,
+    median_diff_files: files,
+    diff_size_tickets: raw.diff_size_tickets,
+    size_text: sizeText,
+    churn_by_size: { small, medium, large },
+    churn_by_size_text: `S ${small.text} · M ${medium.text} · L ${large.text}`,
+  };
+}
+
+/** Per-harness rows with nested known-model rows, in server order. */
+export function harnessQualityRows(r: InsightsReport): HarnessQualityRow[] {
+  const rows: HarnessQualityRow[] = [];
+  for (const h of r.harness_quality.harnesses) {
+    rows.push(qualityRow(h, "", 0));
+    for (const m of h.models ?? []) {
+      rows.push(qualityRow(m, m.observed_model || "Unknown", 1));
+    }
+  }
+  return rows;
+}
+
+export type HarnessQualitySortKey =
+  | "label"
+  | "landed"
+  | "abandoned"
+  | "churn"
+  | "first_pass"
+  | "time"
+  | "active"
+  | "size"
+  | "size_churn"
+  | "tokens"
+  | "defects";
+
+export type SortDir = "asc" | "desc";
+
+function qualitySortValue(
+  row: HarnessQualityRow,
+  key: HarnessQualitySortKey,
+): string | number | null {
+  switch (key) {
+    case "label":
+      return row.label.toLowerCase();
+    case "landed":
+      return row.landed;
+    case "abandoned":
+      return row.abandoned * 1000 + row.reopened;
+    case "churn":
+      return row.review_churn * 1000 + row.churned;
+    case "first_pass":
+      return row.first_pass_rate;
+    case "time":
+      return row.time_to_land_seconds;
+    case "active":
+      return row.active_seconds;
+    case "size":
+      return row.median_diff_lines;
+    case "size_churn":
+      return row.review_churn;
+    case "tokens":
+      return row.tokens_per_landed_ticket;
+    case "defects":
+      return row.post_land_defects;
+  }
+}
+
+/**
+ * Sorts comparison rows by one metric. Unknown values (dash) always sink to
+ * the end in both directions, so a missing sample never tops a "worst" sort.
+ */
+export function sortHarnessQualityRows(
+  rows: HarnessQualityRow[],
+  key: HarnessQualitySortKey,
+  dir: SortDir,
+): HarnessQualityRow[] {
+  return [...rows].sort((a, b) => {
+    const av = qualitySortValue(a, key);
+    const bv = qualitySortValue(b, key);
+    if (av == null || bv == null) {
+      if (av == null && bv == null) return 0;
+      return av == null ? 1 : -1;
+    }
+    const order =
+      typeof av === "number" && typeof bv === "number"
+        ? av - bv
+        : String(av).localeCompare(String(bv));
+    return dir === "asc" ? order : -order;
+  });
 }

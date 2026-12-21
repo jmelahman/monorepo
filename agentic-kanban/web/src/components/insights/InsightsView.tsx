@@ -8,6 +8,10 @@ import {
   daily,
   harnessColors,
   harnessDonut,
+  harnessQualityRows,
+  type HarnessQualityRow,
+  type HarnessQualitySortKey,
+  type SortDir,
   harnessShortLabel,
   type Kpi,
   kpis,
@@ -18,6 +22,7 @@ import {
   quota,
   reportIsEmpty,
   review,
+  sortHarnessQualityRows,
   stages,
   unattributedDone,
   toneStatus,
@@ -154,6 +159,7 @@ function Report({
       >
         {cards}
       </div>
+      <HarnessQualityTable data={data} />
     </>
   );
 }
@@ -579,6 +585,199 @@ function QuotaCard({ data }: { data: InsightsReport }) {
           );
         })}
       </Figure>
+    </Card>
+  );
+}
+
+type QualityColumn = {
+  key: HarnessQualitySortKey;
+  label: string;
+  title?: string;
+  defaultDir: SortDir;
+};
+
+const qualityColumns: QualityColumn[] = [
+  { key: "label", label: "Harness / model", defaultDir: "asc" },
+  {
+    key: "landed",
+    label: "Landed",
+    defaultDir: "desc",
+  },
+  {
+    key: "abandoned",
+    label: "Aband/Reopen",
+    title: "Archived after work started without landing / landed then moved out of Done",
+    defaultDir: "desc",
+  },
+  {
+    key: "churn",
+    label: "Churn",
+    title:
+      "Send-backs (auto-review CHANGES NEEDED + director send-backs) · tickets with at least one",
+    defaultDir: "desc",
+  },
+  {
+    key: "first_pass",
+    label: "First-pass",
+    title: "Landed with zero send-backs",
+    defaultDir: "desc",
+  },
+  {
+    key: "time",
+    label: "Time to land",
+    title: "First dispatch or Doing start to landing, median",
+    defaultDir: "asc",
+  },
+  {
+    key: "active",
+    label: "Active",
+    title: "Median observed worker turn time; unavailable without turn evidence",
+    defaultDir: "asc",
+  },
+  {
+    key: "size",
+    label: "Size/ticket",
+    title: "Median landed diff lines / files",
+    defaultDir: "asc",
+  },
+  {
+    key: "size_churn",
+    label: "Churn by size",
+    title: "S ≤100 lines · M ≤500 · L >500: tickets and send-backs",
+    defaultDir: "desc",
+  },
+  {
+    key: "tokens",
+    label: "Tokens/landed",
+    title: "Known turn tokens per landed ticket · covered tickets",
+    defaultDir: "desc",
+  },
+  {
+    key: "defects",
+    label: "Post-land defects",
+    title: "Not tracked yet; shown as — rather than guessed",
+    defaultDir: "desc",
+  },
+];
+
+function qualityCell(row: HarnessQualityRow, key: HarnessQualitySortKey): string {
+  switch (key) {
+    case "label":
+      return row.label;
+    case "landed":
+      return String(row.landed);
+    case "abandoned":
+      return `${row.abandoned}/${row.reopened}`;
+    case "churn":
+      return `${row.review_churn} sb · ${row.churned}t`;
+    case "first_pass":
+      return row.first_pass_text;
+    case "time":
+      return row.time_to_land_text;
+    case "active":
+      return row.active_text;
+    case "size":
+      return row.size_text;
+    case "size_churn":
+      return row.churn_by_size_text;
+    case "tokens":
+      return row.tokens_text;
+    case "defects":
+      return row.post_land_defects == null ? "—" : String(row.post_land_defects);
+  }
+}
+
+function HarnessQualityTable({ data }: { data: InsightsReport }) {
+  const rows = harnessQualityRows(data);
+  const [sort, setSort] = useState<{ key: HarnessQualitySortKey; dir: SortDir } | null>(null);
+  if (rows.length === 0) return null;
+  const sorted = sort ? sortHarnessQualityRows(rows, sort.key, sort.dir) : rows;
+  const toggle = (c: QualityColumn) =>
+    setSort((cur) =>
+      cur?.key === c.key
+        ? { key: c.key, dir: cur.dir === "asc" ? "desc" : "asc" }
+        : { key: c.key, dir: c.defaultDir },
+    );
+  return (
+    <Card
+      title="Harness quality"
+      note="landed tickets · click a header to sort · counts show sample size · size = changed lines"
+    >
+      <div className="overflow-x-auto">
+        <table className="w-full border-collapse text-left font-mono text-[11px]">
+          <thead>
+            <tr className="border-b border-border text-fg-muted">
+              {qualityColumns.map((c) => (
+                <th key={c.key} scope="col" className="whitespace-nowrap px-1.5 py-1 font-normal">
+                  <button
+                    type="button"
+                    title={c.title}
+                    className="inline-flex items-center gap-1 hover:text-fg"
+                    onClick={() => toggle(c)}
+                  >
+                    {c.key === "defects" ? (
+                      <span className="leading-tight">
+                        Post-land
+                        <br />
+                        defects
+                      </span>
+                    ) : (
+                      c.label
+                    )}
+                    {sort?.key === c.key && (
+                      <span aria-hidden>{sort.dir === "asc" ? "▲" : "▼"}</span>
+                    )}
+                  </button>
+                </th>
+              ))}
+            </tr>
+          </thead>
+          <tbody>
+            {sorted.map((row) => (
+              <tr
+                key={row.id}
+                title={
+                  row.small_sample
+                    ? `${row.landed} landed tickets — small sample (under 5)`
+                    : `${row.landed} landed tickets`
+                }
+                className={`border-b border-border/60 ${
+                  row.depth === 0 ? "align-top" : "align-top text-fg-muted"
+                }`}
+              >
+                {qualityColumns.map((c) => (
+                  <td
+                    key={c.key}
+                    className="whitespace-nowrap px-1.5 py-1"
+                    style={c.key === "label" ? { paddingLeft: row.depth ? 18 : 6 } : undefined}
+                  >
+                    {c.key === "label" ? (
+                      <>
+                        {row.depth > 0 && (
+                          <span aria-hidden className="mr-1">
+                            └
+                          </span>
+                        )}
+                        {row.label}
+                        {row.small_sample && (
+                          <span
+                            className="ml-1.5 text-fg-muted"
+                            title="fewer than 5 landed tickets"
+                          >
+                            n&lt;5
+                          </span>
+                        )}
+                      </>
+                    ) : (
+                      qualityCell(row, c.key)
+                    )}
+                  </td>
+                ))}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
     </Card>
   );
 }

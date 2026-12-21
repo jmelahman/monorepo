@@ -4,8 +4,12 @@
 //! `tests/fixtures/insights-redesign.json` so ordering, colors, rounding and
 //! legend text stay identical.
 
-use crate::api::{format_human_duration, harness_short_label, InsightsResponse};
+use crate::api::{
+    format_human_duration, harness_short_label, InsightsHarnessChurnBucket,
+    InsightsHarnessQualityRow, InsightsResponse,
+};
 use crate::ticket_view::parse_rfc3339_unix;
+use serde::Serialize;
 use std::collections::BTreeMap;
 
 /// Breakdown identity for several known harnesses or models.
@@ -504,6 +508,335 @@ pub fn quota(resp: &InsightsResponse) -> Vec<Quota> {
         .collect()
 }
 
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct HarnessQualityBucket {
+    pub tickets: i64,
+    pub review_churn: i64,
+    pub churned_tickets: i64,
+    pub first_pass_tickets: i64,
+    pub first_pass_rate: Option<f64>,
+    pub text: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct HarnessQualityBuckets {
+    pub small: HarnessQualityBucket,
+    pub medium: HarnessQualityBucket,
+    pub large: HarnessQualityBucket,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct HarnessQualityRow {
+    pub id: String,
+    pub harness: String,
+    pub model: String,
+    pub label: String,
+    pub depth: i32,
+    pub small_sample: bool,
+    pub landed: i64,
+    pub abandoned: i64,
+    pub reopened: i64,
+    pub review_churn: i64,
+    pub churned: i64,
+    pub first_pass_count: i64,
+    pub first_pass_rate: Option<f64>,
+    pub first_pass_text: String,
+    pub post_land_defects: Option<i64>,
+    pub time_to_land_seconds: Option<f64>,
+    pub time_to_land_n: i64,
+    pub time_to_land_text: String,
+    pub active_seconds: Option<f64>,
+    pub active_n: i64,
+    pub active_text: String,
+    pub tokens_per_landed_ticket: Option<f64>,
+    pub token_tickets: i64,
+    pub token_coverage: Option<f64>,
+    pub tokens_text: String,
+    pub median_diff_lines: Option<f64>,
+    pub median_diff_files: Option<f64>,
+    pub diff_size_tickets: i64,
+    pub size_text: String,
+    pub churn_by_size: HarnessQualityBuckets,
+    pub churn_by_size_text: String,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum QualitySortKey {
+    Label,
+    Landed,
+    Abandoned,
+    Churn,
+    FirstPass,
+    TimeToLand,
+    Active,
+    Size,
+    SizeChurn,
+    Tokens,
+    Defects,
+}
+
+impl QualitySortKey {
+    pub const ALL: [QualitySortKey; 11] = [
+        QualitySortKey::Label,
+        QualitySortKey::Landed,
+        QualitySortKey::Abandoned,
+        QualitySortKey::Churn,
+        QualitySortKey::FirstPass,
+        QualitySortKey::TimeToLand,
+        QualitySortKey::Active,
+        QualitySortKey::Size,
+        QualitySortKey::SizeChurn,
+        QualitySortKey::Tokens,
+        QualitySortKey::Defects,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            QualitySortKey::Label => "Harness / model",
+            QualitySortKey::Landed => "Landed",
+            QualitySortKey::Abandoned => "Aband / Reopen",
+            QualitySortKey::Churn => "Churn",
+            QualitySortKey::FirstPass => "First-pass",
+            QualitySortKey::TimeToLand => "Time to land",
+            QualitySortKey::Active => "Active",
+            QualitySortKey::Size => "Size / ticket",
+            QualitySortKey::SizeChurn => "Churn by size",
+            QualitySortKey::Tokens => "Tokens / landed",
+            QualitySortKey::Defects => "Post-land defects",
+        }
+    }
+
+    pub fn title(self) -> &'static str {
+        match self {
+            QualitySortKey::Label => "Harness, with known observed models nested underneath",
+            QualitySortKey::Landed => "Landed tickets in the window",
+            QualitySortKey::Abandoned => {
+                "Archived after work started without landing / landed then moved out of Done"
+            }
+            QualitySortKey::Churn => {
+                "Send-backs (auto-review CHANGES NEEDED + director send-backs) · churned tickets"
+            }
+            QualitySortKey::FirstPass => "Landed with zero send-backs",
+            QualitySortKey::TimeToLand => "First dispatch or Doing start to landing, median",
+            QualitySortKey::Active => "Median observed worker turn time; unavailable without turn evidence",
+            QualitySortKey::Size => "Median landed diff lines / files",
+            QualitySortKey::SizeChurn => "S ≤100 lines · M ≤500 · L >500: tickets and send-backs",
+            QualitySortKey::Tokens => "Known turn tokens per landed ticket · covered tickets",
+            QualitySortKey::Defects => "Not tracked yet; shown as — rather than guessed",
+        }
+    }
+
+    pub fn default_desc(self) -> bool {
+        !matches!(self, QualitySortKey::Label | QualitySortKey::TimeToLand | QualitySortKey::Active | QualitySortKey::Size)
+    }
+}
+
+fn opt_f64_order(a: Option<f64>, b: Option<f64>, desc: bool) -> std::cmp::Ordering {
+    use std::cmp::Ordering;
+    match (a, b) {
+        (None, None) => Ordering::Equal,
+        (None, Some(_)) => Ordering::Greater,
+        (Some(_), None) => Ordering::Less,
+        (Some(x), Some(y)) => {
+            let ord = x.partial_cmp(&y).unwrap_or(Ordering::Equal);
+            if desc { ord.reverse() } else { ord }
+        }
+    }
+}
+
+fn opt_i64_order(a: Option<i64>, b: Option<i64>, desc: bool) -> std::cmp::Ordering {
+    use std::cmp::Ordering;
+    match (a, b) {
+        (None, None) => Ordering::Equal,
+        (None, Some(_)) => Ordering::Greater,
+        (Some(_), None) => Ordering::Less,
+        (Some(x), Some(y)) => if desc { y.cmp(&x) } else { x.cmp(&y) },
+    }
+}
+
+fn scalar_order<T: Ord>(a: T, b: T, desc: bool) -> std::cmp::Ordering {
+    if desc { b.cmp(&a) } else { a.cmp(&b) }
+}
+
+pub fn sort_harness_quality_rows(rows: &mut [HarnessQualityRow], key: QualitySortKey, desc: bool) {
+    use std::cmp::Ordering;
+    rows.sort_by(|a, b| {
+        let ord = match key {
+            QualitySortKey::Label => {
+                scalar_order(a.label.to_lowercase(), b.label.to_lowercase(), desc)
+            }
+            QualitySortKey::Landed => scalar_order(a.landed, b.landed, desc),
+            QualitySortKey::Abandoned => match (a.abandoned, a.reopened).cmp(&(b.abandoned, b.reopened)) {
+                Ordering::Equal => Ordering::Equal,
+                other => if desc { other.reverse() } else { other },
+            },
+            QualitySortKey::Churn => match (a.review_churn, a.churned).cmp(&(b.review_churn, b.churned)) {
+                Ordering::Equal => Ordering::Equal,
+                other => if desc { other.reverse() } else { other },
+            },
+            QualitySortKey::FirstPass => opt_f64_order(a.first_pass_rate, b.first_pass_rate, desc),
+            QualitySortKey::TimeToLand => opt_f64_order(a.time_to_land_seconds, b.time_to_land_seconds, desc),
+            QualitySortKey::Active => opt_f64_order(a.active_seconds, b.active_seconds, desc),
+            QualitySortKey::Size => opt_f64_order(a.median_diff_lines, b.median_diff_lines, desc),
+            QualitySortKey::SizeChurn => scalar_order(a.review_churn, b.review_churn, desc),
+            QualitySortKey::Tokens => {
+                opt_f64_order(a.tokens_per_landed_ticket, b.tokens_per_landed_ticket, desc)
+            }
+            QualitySortKey::Defects => opt_i64_order(a.post_land_defects, b.post_land_defects, desc),
+        };
+        ord
+    });
+}
+
+pub fn format_token_count(n: f64) -> String {
+    if !n.is_finite() || n < 0.0 {
+        return "—".to_string();
+    }
+    if n >= 1_000_000.0 {
+        let scaled = (n / 10_000.0).round() as i64;
+        format!("{}.{:02}M", scaled / 100, scaled % 100)
+    } else if n >= 1000.0 {
+        let scaled = (n / 100.0).round() as i64;
+        format!("{}.{}K", scaled / 10, scaled % 10)
+    } else {
+        format!("{}", n.round() as i64)
+    }
+}
+
+fn quality_bucket(raw: &InsightsHarnessChurnBucket) -> HarnessQualityBucket {
+    let tickets = raw.tickets;
+    let first_pass = raw.first_pass_tickets;
+    HarnessQualityBucket {
+        tickets,
+        review_churn: raw.review_churn,
+        churned_tickets: raw.churned_tickets,
+        first_pass_tickets: first_pass,
+        first_pass_rate: (tickets > 0).then(|| first_pass as f64 / tickets as f64),
+        text: format!("{tickets}t·{}sb", raw.review_churn),
+    }
+}
+
+fn duration_text(seconds: Option<f64>, n: i64) -> String {
+    seconds.map_or("—".to_string(), |s| {
+        format!("{} · n={n}", format_human_duration(s))
+    })
+}
+
+fn quality_row(
+    raw: &InsightsHarnessQualityRow,
+    observed_model: &str,
+    depth: i32,
+) -> HarnessQualityRow {
+    let harness = raw.harness.as_str();
+    let model = if depth == 0 { "" } else { observed_model };
+    let label = if depth == 0 {
+        if harness == MIXED || harness == UNKNOWN {
+            harness.to_string()
+        } else {
+            harness_short_label(harness, harness)
+        }
+    } else {
+        model.to_string()
+    };
+    let landed = raw.landed_tickets;
+    let first_pass = raw.first_pass_tickets;
+    let first_pass_rate = (landed > 0).then(|| first_pass as f64 / landed as f64);
+    let first_pass_text = if landed > 0 {
+        format!(
+            "{}% · {first_pass}/{landed}",
+            ((100.0 * first_pass as f64) / landed as f64).round() as i64
+        )
+    } else {
+        "—".to_string()
+    };
+    let time_seconds = raw.median_time_to_land_seconds;
+    let active_seconds = raw.median_active_seconds;
+    let tokens_per = raw.tokens_per_landed_ticket;
+    let tokens_text = tokens_per.map_or("—".to_string(), |per| {
+        format!(
+            "{} · n={}/{}",
+            format_token_count(per),
+            raw.token_tickets,
+            landed
+        )
+    });
+    let lines = raw.median_diff_lines;
+    let files = raw.median_diff_files;
+    let size_text = lines.map_or("—".to_string(), |l| {
+        format!(
+            "{} ln / {} f · n={}",
+            l.round() as i64,
+            files.unwrap_or(0.0).round() as i64,
+            raw.diff_size_tickets
+        )
+    });
+    let small = quality_bucket(&raw.churn_by_size.small);
+    let medium = quality_bucket(&raw.churn_by_size.medium);
+    let large = quality_bucket(&raw.churn_by_size.large);
+    let churn_by_size_text = format!(
+        "S {} · M {} · L {}",
+        small.text, medium.text, large.text
+    );
+    HarnessQualityRow {
+        id: if depth == 0 {
+            harness.to_string()
+        } else {
+            format!("{harness}/{model}")
+        },
+        harness: harness.to_string(),
+        model: model.to_string(),
+        label,
+        depth,
+        small_sample: raw.small_sample,
+        landed,
+        abandoned: raw.abandoned_tickets,
+        reopened: raw.reopened_tickets,
+        review_churn: raw.review_churn,
+        churned: raw.churned_tickets,
+        first_pass_count: first_pass,
+        first_pass_rate,
+        first_pass_text,
+        post_land_defects: raw.post_land_defects,
+        time_to_land_seconds: time_seconds,
+        time_to_land_n: raw.time_to_land_tickets,
+        time_to_land_text: duration_text(time_seconds, raw.time_to_land_tickets),
+        active_seconds,
+        active_n: raw.active_time_tickets,
+        active_text: duration_text(active_seconds, raw.active_time_tickets),
+        tokens_per_landed_ticket: tokens_per,
+        token_tickets: raw.token_tickets,
+        token_coverage: raw.token_coverage,
+        tokens_text,
+        median_diff_lines: lines,
+        median_diff_files: files,
+        diff_size_tickets: raw.diff_size_tickets,
+        size_text,
+        churn_by_size: HarnessQualityBuckets {
+            small,
+            medium,
+            large,
+        },
+        churn_by_size_text,
+    }
+}
+
+/// Per-harness rows with nested known-model rows, in server order.
+pub fn harness_quality_rows(resp: &InsightsResponse) -> Vec<HarnessQualityRow> {
+    let mut rows = Vec::new();
+    for h in &resp.harness_quality.harnesses {
+        rows.push(quality_row(h, "", 0));
+        for m in &h.models {
+            let observed = if m.observed_model.is_empty() {
+                "Unknown"
+            } else {
+                m.observed_model.as_str()
+            };
+            rows.push(quality_row(m, observed, 1));
+        }
+    }
+    rows
+}
+
 /// KPI and chart columns for a logical width.
 pub fn layout_columns(width: i32) -> (u32, u32) {
     if width >= NARROW_WIDTH {
@@ -716,4 +1049,26 @@ mod tests {
         assert_eq!(q[1].text, "10% used · ~7% elapsed (12h) · +3 pp");
         assert!(!q[1].ahead);
     }
+    #[test]
+    fn harness_quality_rows_match_fixture() {
+        let (resp, ex) = fixture();
+        let got = serde_json::to_value(harness_quality_rows(&resp)).unwrap_or_default();
+        assert_eq!(got, ex["harness_quality"]);
+        assert!(harness_quality_rows(&InsightsResponse::default()).is_empty());
+    }
+
+    #[test]
+    fn harness_quality_sort_keeps_unknown_values_last() {
+        let (resp, _) = fixture();
+        let mut rows = harness_quality_rows(&resp);
+        sort_harness_quality_rows(&mut rows, QualitySortKey::Landed, true);
+        let landed: Vec<i64> = rows.iter().map(|r| r.landed).collect();
+        assert_eq!(landed, vec![6, 4, 2, 2, 0]);
+        let mut rows = harness_quality_rows(&resp);
+        sort_harness_quality_rows(&mut rows, QualitySortKey::Active, false);
+        assert_eq!(rows.last().map(|r| r.active_seconds), Some(None));
+        let first_some = rows.first().and_then(|r| r.active_seconds);
+        assert!(first_some.is_some());
+    }
+
 }
