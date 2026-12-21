@@ -1,4 +1,4 @@
-"""Build a 2024-style aero road bike in Blender from numbers alone, and export it for UE5.
+"""Build a 56 cm bike in Blender from numbers alone, and export it for UE5.
 
 Everything is generated here: no imported models or textures, so the result is ours outright.
 
@@ -18,6 +18,7 @@ or a new bike should need.
 
 from __future__ import annotations
 
+import argparse
 import contextlib
 import json
 import math
@@ -31,6 +32,57 @@ import bmesh  # ty: ignore[unresolved-import]
 import bpy  # ty: ignore[unresolved-import]
 import numpy as np  # ty: ignore[unresolved-import]
 from mathutils import Matrix  # ty: ignore[unresolved-import]
+
+# Linear frame enamel and contrasting decal pairs. First colour is the preset default.
+COLORWAYS = {
+    "road": {
+        "midnight": ((0.010, 0.024, 0.075), (0.80, 0.22, 0.05)),
+        "coral": ((0.87, 0.055, 0.032), (1.0, 0.74, 0.46)),
+    },
+    "endurance": {
+        "jade": ((0.012, 0.26, 0.18), (0.95, 0.61, 0.16)),
+        "pearl": ((0.88, 0.82, 0.68), (0.31, 0.012, 0.045)),
+    },
+    "gravel": {
+        "ochre": ((0.81, 0.33, 0.025), (0.045, 0.085, 0.08)),
+        "sage": ((0.29, 0.43, 0.25), (0.97, 0.78, 0.47)),
+    },
+    "tt": {
+        "ion": ((0.025, 0.16, 0.88), (0.73, 0.97, 0.035)),
+        "orchid": ((0.49, 0.028, 0.36), (0.11, 0.94, 0.86)),
+    },
+}
+
+
+def parse_args(argv):
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "--out", type=os.path.abspath, default=os.path.dirname(os.path.abspath(__file__))
+    )
+    parser.add_argument("--no-render", action="store_true")
+    parser.add_argument("--quick", action="store_true")
+    parser.add_argument("--variant", choices=COLORWAYS, default="road")
+    parser.add_argument("--colorway")
+    parser.add_argument(
+        "--views",
+        nargs="+",
+        choices=("hero", "drive_side", "non_drive_side", "drivetrain", "cockpit", "chase_cam"),
+    )
+    args = parser.parse_args(argv)
+    colors = COLORWAYS[args.variant]
+    if args.colorway is None:
+        args.colorway = next(iter(colors))
+    if args.colorway not in colors:
+        parser.error(f"{args.variant} colorways: {', '.join(colors)}")
+    return args
+
+
+# The rider generator imports this module for geometry; never consume its arguments.
+opts = parse_args(
+    sys.argv[sys.argv.index("--") + 1 :] if __name__ == "__main__" and "--" in sys.argv else []
+)
+VARIANT = opts.variant
+PAINT_COLOR, DECAL_COLOR = COLORWAYS[VARIANT][opts.colorway]
 
 # =============================================================================================
 # Geometry (mm and degrees). A 56 cm modern aero race bike.
@@ -46,15 +98,17 @@ FORK_OFFSET = 43.0
 SEAT_TUBE = 560.0  # BB centre to the top of the seat tube, along it
 TOP_TUBE_JOIN = 520.0  # where the top tube's centreline meets the seat tube, from the BB
 TOP_TUBE_DROP = 24.0  # the top tube's centreline meets the head tube this far below its top
-SEAT_STAY_JOIN = 330.0  # the dropped seat stays meet the seat tube this far up from the BB
+SEAT_STAY_JOIN = {"endurance": 510, "gravel": 440}.get(
+    VARIANT, 330
+)  # the dropped seat stays meet the seat tube this far up from the BB
 SADDLE_HEIGHT = 740.0  # BB centre to the saddle's top, along the seat tube
 
 # Wheels
 BSD = 622.0  # rim bead seat diameter
-RIM_DEPTH = 50.0
+RIM_DEPTH = {"road": 50, "endurance": 30, "gravel": 35, "tt": 82}[VARIANT]
 RIM_INNER_WIDTH = 21.0
 RIM_OUTER_WIDTH = 30.0
-TYRE_WIDTH = 28.0
+TYRE_WIDTH = 38 if VARIANT == "gravel" else 28
 WHEEL_DIAMETER = 678.0
 SPOKES_FRONT = 24
 SPOKES_REAR = 24
@@ -89,10 +143,10 @@ PEDAL_BODY_CENTRE = 52.0  # from the crank face
 BAR_WIDTH = 400.0  # centre to centre at the hoods
 BAR_REACH = 75.0
 BAR_DROP = 120.0
-BAR_FLARE = 14.0  # extra half-width at the drop ends
-STEM_LENGTH = 110.0
+BAR_FLARE = 58 if VARIANT == "gravel" else 14  # extra half-width at the drop ends
+STEM_LENGTH = 90 if VARIANT == "endurance" else 110
 STEM_ANGLE = -12.0  # from perpendicular to the steerer
-SPACERS = 10.0
+SPACERS = 32 if VARIANT == "endurance" else 10
 HEADSET_COVER = 8.0
 
 # Saddle
@@ -105,10 +159,6 @@ WHEEL_SEG = 512  # around the rims and tyres
 VOXEL_FRAME = 0.9  # mm, the frame's union remesh
 VOXEL_FORK = 0.7
 VOXEL_COCKPIT = 0.6
-
-# Paint
-PAINT_COLOR = (0.010, 0.024, 0.075)  # deep metallic midnight blue (linear)
-DECAL_COLOR = (0.80, 0.22, 0.05)  # signal orange stripe
 
 # =============================================================================================
 # Small vector helpers
@@ -929,7 +979,9 @@ def build_frame_body():
     dt_lead = lead_perp(dt_dir, X - 0.3 * Z)
 
     def dt_prof(si, i):
-        k = kamm(lerp(66, 56, si), lerp(44, 50, si), trunc=0.80)
+        if VARIANT == "endurance":
+            return circle(38)
+        k = kamm(lerp(84 if VARIANT == "tt" else 66, 56, si), lerp(44, 50, si), trunc=0.80)
         box = superellipse(56, 64, 3.2)
         return lerp(k, box, smoothstep(0.72, 1.0, si))
 
@@ -946,6 +998,9 @@ def build_frame_body():
     for i, si in enumerate(s):
         chord, width = lerp(60, 48, si), lerp(46, 32, si)
         k = kamm(chord, width, trunc=0.80, lead=0.5)
+        if VARIANT == "endurance":
+            chord = 32
+            k = circle(chord)
         if si < 0.08:
             k = lerp(superellipse(52, 56, 3.0), k, smoothstep(0.0, 0.08, si))
         # rear tyre clearance: the trailing face must stay 7 mm off the tyre
@@ -966,7 +1021,11 @@ def build_frame_body():
     pcs.append(
         tube(
             [tt_a, tt_b],
-            lambda si, i: superellipse(lerp(44, 34, si), lerp(36, 28, si), 2.6),
+            lambda si, i: (
+                circle(29)
+                if VARIANT == "endurance"
+                else superellipse(lerp(44, 34, si), lerp(36, 28, si), 2.6)
+            ),
             PAINT,
             60,
             hint=lead_perp(tt_dir, Z),
@@ -981,7 +1040,7 @@ def build_frame_body():
         yy = lambda v, side=side: side * v  # noqa: E731
         pts = [
             G.BB + xz(-8, 4, yy(24)),
-            G.BB + xz(-80, 12, yy(26)),
+            G.BB + xz(-80, 12, yy(30 if VARIANT == "gravel" else 26)),
             G.BB + xz(-150, 26, yy(32)),
             G.RA + xz(140, -16, yy(56)),
             G.RA + xz(8, -2, yy(73)),
@@ -997,6 +1056,8 @@ def build_frame_body():
         ss_dir = unit(ss_pts[-1] - ss_pts[0])
 
         def ss_prof(si, i):
+            if VARIANT == "endurance":
+                return circle(15)
             return kamm(lerp(20, 26, si), lerp(12, 15, si), trunc=0.82, corner=0.5)
 
         pcs.append(tube(ss_pts, ss_prof, PAINT, 60, hint=lead_perp(ss_dir, X - 0.4 * Z)))
@@ -1299,7 +1360,10 @@ def build_saddle(part):
     C = spline([sp_a, sp_b], 20)
     A = np.broadcast_to(G.st_fwd, C.shape)
     T = np.broadcast_to(G.st, C.shape)
-    part.add(loft(C, A, kamm(44, 24, trunc=0.84, corner=0.45, lead=0.55), PAINT, T=T))
+    post = (
+        circle(27.2) if VARIANT == "endurance" else kamm(44, 24, trunc=0.84, corner=0.45, lead=0.55)
+    )
+    part.add(loft(C, A, post, PAINT, T=T))
     head = [loc + xz(-30, -42, 0), loc + xz(30, -42, 0)]
     part.add(tube(head, lambda si, i: superellipse(18, 52, 3.5), PAINT, 20, hint=Z))
 
@@ -1366,10 +1430,12 @@ def bar_path(n=260):
         (50, HW - 9, -4),
         (BR - 9, HW, -15),
         (BR, HW + 3, -45),
-        (BR - 12, HW + 7, -BD + 14),
-        (BR - 52, HW + 10, -BD),
+        (BR - 12, HW + BAR_FLARE / 2, -BD + 14),
+        (BR - 52, HW + BAR_FLARE * 5 / 7, -BD),
         (BR - 132, HW + BAR_FLARE, -BD + 4),
     ]
+    if VARIANT == "tt":
+        half = [*half[:4], (42, 191, -8), (90, 195, -11), (134, 195, 4)]
     half = np.array(half, float)
     pts = np.vstack([half[::-1] * [1, -1, 1], half[1:]])
     C = spline(pts, n)
@@ -1501,6 +1567,9 @@ def build_cockpit(part):
                 G.stem_base + xz(9, -18, side * 16),
             ],
         )
+        if VARIANT == "tt":
+            build_aerobar(part, side, end)
+            continue
         # hood: body over the bar's front bend, horn up front; lever blade down the drop
         hw = BAR_WIDTH / 2
         base_pt = G.BC + xz(BAR_REACH - 22, 0, side * hw)
@@ -1538,6 +1607,36 @@ def build_cockpit(part):
         )
         socket(part, base_pt + xz(54, -8, side * 7.5), side * Y, 4.2)
     return part
+
+
+def build_aerobar(part, side, end):
+    """Bullhorn brake, riser, padded arm cup and ski-tip extension on the steering assembly."""
+    lever = [end, end + xz(9, -20), end + xz(-8, -52), end + xz(-46, -73)]
+    part.add(tube(lever, lambda s, i: superellipse(14 - 6 * s, 10), PLASTIC, 32, hint=Y))
+    foot = G.BC + side * 83 * Y
+    pad = foot + xz(-26, 56)
+    part.add(tube([foot, pad], lambda s, i: kamm(42, 21), CARBON, 12, hint=X))
+    for height, material in ((0, CARBON), (6, TAPE)):
+        centre = pad + height * Z
+        part.add(
+            tube(
+                [centre - 5 * Z, centre + 5 * Z],
+                lambda s, i: superellipse(92, 71, 3) * (1 - 0.12 * (2 * s - 1) ** 2),
+                material,
+                10,
+                hint=X,
+            )
+        )
+    path = [
+        foot + xz(x, z, side * y)
+        for x, z, y in [(-28, 35, 0), (38, 36, -4), (170, 47, -29), (198, 59, -34), (249, 112, -39)]
+    ]
+    part.add(tube(path, lambda s, i: circle(22), CARBON, 64, hint=Y))
+    grip = unit(path[-1] - path[-2])
+    tip = path[-1]
+    part.add(cylinder(tip - 68 * grip, tip, 12.5, TAPE))
+    part.add(cylinder(tip - 69 * grip, tip - 64 * grip, 12.8, DECAL))
+    part.add(cylinder(tip, tip + 9 * grip, 12, PLASTIC, r1=9))
 
 
 def build_fork_body():
@@ -1678,10 +1777,14 @@ def rim_tyre_profiles():
             (bed, 0.0),
         ]
     )
+    # Keep the shoulder and spoke bed ordered on low-profile rims.
+    if RIM_DEPTH < 42:
+        side[3:5, 0] = hook_r - np.array([0.30, 0.49]) * RIM_DEPTH
     half = spline(side, 34)
     rim = np.vstack([half, half[-2::-1] * [1, -1]])
     tr = WHEEL_DIAMETER / 2
-    cr = tr - TYRE_WIDTH / 2
+    # Widen the casing laterally only: keep both axle pivots and ground contact.
+    cr = tr - 14
     psi = np.linspace(rad(-25), rad(205), 72)
     tyre = np.stack([cr + (tr - cr) * np.sin(psi), (TYRE_WIDTH / 2 + 0.6) * np.cos(psi)], 1)
     tyre = np.vstack(
@@ -1774,20 +1877,24 @@ def wheel_marks(part, bed):
     # than repeating in every tread tile. The two rim flashes index the valve at speed.
     bars = ("ab", "bc", "cd", "de", "ef", "fa", "fc")
     nodes = dict(a=(0, 3), b=(3, 3), c=(3, 0), d=(3, -3), e=(0, -3), f=(0, 0))
-    glyphs = {"2": "01643", "8": "0123456", "-": "6", "6": "054326"}
+    glyphs = {"3": "01236", "2": "01643", "8": "0123456", "-": "6", "6": "054326"}
     for side in (-1, 1):
 
         def patch(u0, u1, v0, v1, radius, mat, side=side):
             pts = []
             for u, v in ((u0, v0), (u1, v0), (u1, v1), (u0, v1)):
                 a = -side * u / radius
-                y = 14.6 * math.sqrt(1 - (v / 14) ** 2) if mat == PLASTIC else RIM_OUTER_WIDTH / 2
+                y = (
+                    (TYRE_WIDTH / 2 + 0.6) * math.sqrt(1 - (v / 14) ** 2)
+                    if mat == PLASTIC
+                    else RIM_OUTER_WIDTH / 2
+                )
                 pts.append(
                     xz((radius + v) * math.sin(a), (radius + v) * math.cos(a), side * (y + 0.21))
                 )
             part.add(Piece(pts).add([[0, 1, 2, 3]], mat), orient=False)
 
-        for i, char in enumerate("28-622"):
+        for i, char in enumerate(f"{TYRE_WIDTH}-622"):
             for bar in glyphs[char]:
                 (x0, z0), (x1, z1) = (nodes[k] for k in bars[int(bar)])
                 u = 5 * i - 14
@@ -2432,7 +2539,7 @@ def setup_render_scene(quick):
     return cam, [floor]
 
 
-def render_views(out, cam, quick):
+def render_views(out, cam, selected):
     from mathutils import Vector  # ty: ignore[unresolved-import]
 
     views = {
@@ -2446,6 +2553,8 @@ def render_views(out, cam, quick):
     sc = bpy.context.scene
     paths = []
     for name, (loc, tgt, lens) in views.items():
+        if selected and name.removeprefix("render_") not in selected:
+            continue
         cam.location = loc
         d = Vector(tgt) - Vector(loc)
         cam.rotation_euler = d.to_track_quat("-Z", "Y").to_euler()
@@ -2464,26 +2573,8 @@ def render_views(out, cam, quick):
 # =============================================================================================
 
 
-def parse_args():
-    argv = sys.argv[sys.argv.index("--") + 1 :] if "--" in sys.argv else []
-    out = os.path.dirname(os.path.abspath(__file__))
-    opts = {"out": out, "render": True, "quick": False}
-    i = 0
-    while i < len(argv):
-        if argv[i] == "--out":
-            opts["out"] = os.path.abspath(argv[i + 1])
-            i += 1
-        elif argv[i] == "--no-render":
-            opts["render"] = False
-        elif argv[i] == "--quick":
-            opts["quick"] = True
-        i += 1
-    return opts
-
-
 def main():
-    opts = parse_args()
-    out = opts["out"]
+    out = opts.out
     os.makedirs(out, exist_ok=True)
     t_start = time.time()
     bpy.ops.wm.read_factory_settings(use_empty=True)
@@ -2553,6 +2644,9 @@ def main():
             "rotation_deg": [round(math.degrees(a), 3) for a in ob.matrix_world.to_euler()],
         }
     geo = {
+        "variant": VARIANT,
+        "rim_depth_mm": RIM_DEPTH,
+        "tyre_width_mm": TYRE_WIDTH,
         "wheelbase_mm": round(G.wheelbase, 1),
         "axle_to_crown_mm": round(G.axle_to_crown, 1),
         "chain_links": len(pins),
@@ -2593,9 +2687,9 @@ def main():
     bpy.ops.wm.save_as_mainfile(filepath=os.path.join(out, "bike.blend"), compress=True)
     print(f"built and exported in {time.time() - t_start:.0f}s")
 
-    if opts["render"]:
-        cam, _helpers = setup_render_scene(opts["quick"])
-        render_views(out, cam, opts["quick"])
+    if not opts.no_render:
+        cam, _helpers = setup_render_scene(opts.quick)
+        render_views(out, cam, opts.views)
     print(f"done in {time.time() - t_start:.0f}s")
 
 
