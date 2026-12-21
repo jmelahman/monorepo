@@ -50,6 +50,8 @@ pub struct ProgressWidgets {
     pub thumbs_scroll: gtk4::ScrolledWindow,
     pub thumbs_box: gtk4::Box,
     // Preview zoom.
+    pub zoom_row: gtk4::Box,
+    pub zoom_controls: gtk4::Box,
     pub zoom: Cell<u8>,
     pub zoom_scale: gtk4::Scale,
     pub zoom_out_btn: gtk4::Button,
@@ -98,13 +100,19 @@ pub struct ProgressWidgets {
 }
 
 impl ProgressWidgets {
+    /// The overview previews follow the scale slider.
     pub(crate) fn resize_previews(&self, zoom: u8) {
-        self.stage_preview.set_zoom(zoom);
-        self.compare_previews.set_zoom(zoom);
-        self.overlay_preview.set_zoom(zoom);
         for pair in self.grid_previews.borrow().iter() {
             pair.set_zoom(zoom);
         }
+    }
+
+    /// The detail stage always fills the available width.
+    pub(crate) fn set_detail_previews_full_width(&self) {
+        let zoom = super::THUMB_ZOOM_STEPS - 1;
+        self.stage_preview.set_zoom(zoom);
+        self.compare_previews.set_zoom(zoom);
+        self.overlay_preview.set_zoom(zoom);
     }
 }
 

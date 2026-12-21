@@ -81,10 +81,10 @@ pub fn build_progress_page() -> ProgressWidgets {
         .build();
     header_row.prepend(&back_btn);
 
-    // Stage row: 16:9 main still on left, metadata + prev/next on right
+    // Stage row: 16:9 main still on top, metadata + prev/next below
     let stage_row = gtk4::Box::builder()
-        .orientation(gtk4::Orientation::Horizontal)
-        .spacing(20)
+        .orientation(gtk4::Orientation::Vertical)
+        .spacing(16)
         .hexpand(true)
         .build();
 
@@ -201,7 +201,7 @@ pub fn build_progress_page() -> ProgressWidgets {
         .orientation(gtk4::Orientation::Vertical)
         .spacing(8)
         .valign(gtk4::Align::Start)
-        .width_request(280)
+        .hexpand(true)
         .css_classes(["progress-meta-col"])
         .build();
 
@@ -408,6 +408,11 @@ pub fn build_progress_page() -> ProgressWidgets {
         .spacing(6)
         .css_classes(["progress-zoom-row"])
         .build();
+    let zoom_controls = gtk4::Box::builder()
+        .orientation(gtk4::Orientation::Horizontal)
+        .spacing(6)
+        .valign(gtk4::Align::Center)
+        .build();
     let zoom_btn = |label: &str, tip: &str, name: &str| {
         let b = gtk4::Button::builder()
             .label(label)
@@ -435,15 +440,16 @@ pub fn build_progress_page() -> ProgressWidgets {
     zoom_scale.set_value(f64::from(DEFAULT_THUMB_ZOOM));
     zoom_scale.set_tooltip_text(Some("Preview scale (Ctrl+scroll, + / −, Ctrl+0 resets)"));
     zoom_scale.update_property(&[gtk4::accessible::Property::Label("Preview scale")]);
-    zoom_row.append(
+    zoom_controls.append(
         &gtk4::Label::builder()
             .label("Preview scale")
             .css_classes(["mono", "text-dim"])
             .build(),
     );
-    zoom_row.append(&zoom_out_btn);
-    zoom_row.append(&zoom_scale);
-    zoom_row.append(&zoom_in_btn);
+    zoom_controls.append(&zoom_out_btn);
+    zoom_controls.append(&zoom_scale);
+    zoom_controls.append(&zoom_in_btn);
+    zoom_row.append(&zoom_controls);
     zoom_row.append(&gtk4::Box::builder().hexpand(true).build());
     let select_btn = gtk4::ToggleButton::builder()
         .label("Select")
@@ -529,6 +535,8 @@ pub fn build_progress_page() -> ProgressWidgets {
         scrubber_count_label,
         thumbs_scroll,
         thumbs_box,
+        zoom_row,
+        zoom_controls,
         zoom: Cell::new(DEFAULT_THUMB_ZOOM),
         zoom_scale,
         zoom_out_btn,

@@ -38,14 +38,19 @@ test("Progress uses two columns only at minimum scale and confirms bulk deletion
     await progress.expectPairLayout(pair, 55, "stacked", "overview");
     await progress.chooseScale(0);
     await progress.expectPairLayout(pair, 40, "columns", "overview");
-    await progress.openCamera(pair);
-    await progress.showStacked();
-    await progress.expectPairLayout(pair, 40, "columns", "compare");
     const sidebar = await progress.cameraSidebarSize();
     await progress.chooseScale(4);
-    await progress.expectPairLayout(pair, 100, "stacked", "compare");
+    await progress.expectPairLayout(pair, 100, "stacked", "overview");
     expect(await progress.cameraSidebarSize()).toEqual(sidebar);
     await progress.expectNoSelection();
+
+    // The detail view has no scale slider or Select; compare still fills
+    // the available width.
+    await progress.openCamera(pair);
+    await progress.expectDetailChromeHidden();
+    await progress.showStacked();
+    await progress.expectPairLayout(pair, 100, "stacked", "compare");
+    await progress.backToAll();
 
     await progress.startSelection();
     await progress.chooseStill(`Select ${pair} (v1)`);

@@ -274,6 +274,7 @@ impl StudioWindow {
     }
 
     fn render_progress_detail(self: &Rc<Self>, active_group: &CaptionGroup) {
+        self.progress.set_detail_previews_full_width();
         let items = &active_group.items;
         let version_idx = {
             let mut st = self.state.borrow_mut();

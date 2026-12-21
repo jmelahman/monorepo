@@ -89,6 +89,7 @@ export function ProgressView({
       ? (groups.find((g) => g.items.some((i) => i.still.slug === currentSlug))?.key ?? null)
       : null,
   );
+  const activeGroup = (chosenKey != null && groups.find((g) => g.key === chosenKey)) || null;
   // The camera last left with "← All cameras", so reopening it shows the
   // same image and the overview can point at it.
   const [lastCamera, setLastCamera] = useState<LastCamera | null>(null);
@@ -123,7 +124,7 @@ export function ProgressView({
     if (!el) return;
     let acc = 0;
     const onWheel = (e: WheelEvent) => {
-      if (!e.ctrlKey) return;
+      if (activeGroup || !e.ctrlKey) return;
       e.preventDefault();
       acc += e.deltaY;
       if (Math.abs(acc) < 40) return;
@@ -131,6 +132,7 @@ export function ProgressView({
       acc = 0;
     };
     const onKey = (e: KeyboardEvent) => {
+      if (activeGroup) return;
       const isSlider = e.target instanceof HTMLInputElement && e.target.type === "range";
       if (e.defaultPrevented || (!isSlider && isTypingTarget(e.target))) return;
       if (e.target instanceof Element && e.target.closest('[role="dialog"]')) return;
@@ -145,7 +147,7 @@ export function ProgressView({
       el.removeEventListener("wheel", onWheel);
       window.removeEventListener("keydown", onKey);
     };
-  }, [hasGroups]);
+  }, [hasGroups, activeGroup]);
   const qc = useQueryClient();
   const { push } = useToast();
   const deleteMut = useMutation({
@@ -213,7 +215,6 @@ export function ProgressView({
       }
     : null;
 
-  const activeGroup = (chosenKey != null && groups.find((g) => g.key === chosenKey)) || null;
   const items = activeGroup?.items ?? [];
   // The shown version, which is B in compare mode: the latest by default.
   const versionIdx =
@@ -312,66 +313,74 @@ export function ProgressView({
           onOpen={openCamera}
           onBroken={markBroken}
         />
-        <div className="col-start-2 row-start-1 flex flex-wrap items-center gap-2 border-b border-border px-7 py-2.5">
-          <label htmlFor={scaleId} className="font-mono text-[12px] text-fg-muted">
-            Preview scale
-          </label>
-          <button
-            type="button"
-            aria-label="Smaller previews"
-            title="Smaller previews (−)"
-            disabled={zoom <= 0}
-            onClick={() => zoomBy(-1)}
-            className={BTN}
-          >
-            −
-          </button>
-          <input
-            id={scaleId}
-            type="range"
-            title="Preview scale (Ctrl+scroll, + / −)"
-            min={0}
-            max={THUMB_ZOOM_STEPS - 1}
-            step={1}
-            value={zoom}
-            aria-valuetext={`${previewWidthPercent(zoom)}%`}
-            onChange={(e) => setZoom(Number(e.target.value))}
-            className="h-1 w-28 min-w-0 cursor-pointer [accent-color:var(--color-fg)]"
-          />
-          <button
-            type="button"
-            aria-label="Larger previews"
-            title="Larger previews (+)"
-            disabled={zoom >= THUMB_ZOOM_STEPS - 1}
-            onClick={() => zoomBy(1)}
-            className={BTN}
-          >
-            +
-          </button>
-          {selected ? (
-            <>
-              <button type="button" className={`${BTN} ml-auto`} onClick={closeSelection}>
-                Cancel
-              </button>
-              <button
-                type="button"
-                className={`${BTN} text-danger`}
-                disabled={targets.length === 0}
-                onClick={() => setPendingDelete(targets)}
-              >
-                Delete {targets.length}
-              </button>
-            </>
-          ) : (
-            <button
-              type="button"
-              onClick={() => setSelected(new Set())}
-              className={`${BTN} ml-auto`}
-            >
-              Select
-            </button>
-          )}
-        </div>
+        {(!activeGroup || selected) && (
+          <div className="col-start-2 row-start-1 flex flex-wrap items-center gap-2 border-b border-border px-7 py-2.5">
+            {!activeGroup && (
+              <>
+                <label htmlFor={scaleId} className="font-mono text-[12px] text-fg-muted">
+                  Preview scale
+                </label>
+                <button
+                  type="button"
+                  aria-label="Smaller previews"
+                  title="Smaller previews (−)"
+                  disabled={zoom <= 0}
+                  onClick={() => zoomBy(-1)}
+                  className={BTN}
+                >
+                  −
+                </button>
+                <input
+                  id={scaleId}
+                  type="range"
+                  title="Preview scale (Ctrl+scroll, + / −)"
+                  min={0}
+                  max={THUMB_ZOOM_STEPS - 1}
+                  step={1}
+                  value={zoom}
+                  aria-valuetext={`${previewWidthPercent(zoom)}%`}
+                  onChange={(e) => setZoom(Number(e.target.value))}
+                  className="h-1 w-28 min-w-0 cursor-pointer [accent-color:var(--color-fg)]"
+                />
+                <button
+                  type="button"
+                  aria-label="Larger previews"
+                  title="Larger previews (+)"
+                  disabled={zoom >= THUMB_ZOOM_STEPS - 1}
+                  onClick={() => zoomBy(1)}
+                  className={BTN}
+                >
+                  +
+                </button>
+              </>
+            )}
+            {selected ? (
+              <>
+                <button type="button" className={`${BTN} ml-auto`} onClick={closeSelection}>
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  className={`${BTN} text-danger`}
+                  disabled={targets.length === 0}
+                  onClick={() => setPendingDelete(targets)}
+                >
+                  Delete {targets.length}
+                </button>
+              </>
+            ) : (
+              !activeGroup && (
+                <button
+                  type="button"
+                  onClick={() => setSelected(new Set())}
+                  className={`${BTN} ml-auto`}
+                >
+                  Select
+                </button>
+              )
+            )}
+          </div>
+        )}
         {activeGroup ? (
           <div className="col-start-2 row-start-2 flex min-w-0 flex-col gap-4 overflow-y-auto px-7 py-6 [scrollbar-gutter:stable]">
             <div className="flex flex-wrap items-baseline gap-3.5">
@@ -486,70 +495,61 @@ export function ProgressView({
               </div>
             )}
 
-            <div className="flex flex-col items-start gap-5 xl:flex-row">
-              <div className="w-full min-w-0 xl:flex-1">
-                <div
-                  style={{
-                    width:
-                      comparing && mode === "stacked" ? "100%" : `${previewWidthPercent(zoom)}%`,
-                  }}
-                >
-                  {comparing ? (
-                    <CompareStage
-                      zoom={zoom}
-                      mode={mode}
-                      a={aItem}
-                      aName={aName}
-                      b={chosen}
-                      bName={chosenName}
-                      wipe={wipe}
-                      onWipe={setWipe}
-                      diffStyle={diffStyle}
-                      gain={gain}
-                      onBroken={markBroken}
+            <div className="flex w-full min-w-0 flex-col gap-5">
+              <div className="w-full min-w-0">
+                {comparing ? (
+                  <CompareStage
+                    zoom={THUMB_ZOOM_STEPS - 1}
+                    mode={mode}
+                    a={aItem}
+                    aName={aName}
+                    b={chosen}
+                    bName={chosenName}
+                    wipe={wipe}
+                    onWipe={setWipe}
+                    diffStyle={diffStyle}
+                    gain={gain}
+                    onBroken={markBroken}
+                  />
+                ) : (
+                  // The stage is a click target for the pointer in select
+                  // mode; its checkbox is the keyboard path.
+                  // eslint-disable-next-line jsx-a11y/click-events-have-key-events, jsx-a11y/no-static-element-interactions
+                  <div
+                    onClick={chosen ? () => selection?.toggle(chosenStillKey) : undefined}
+                    className={`group relative aspect-video max-h-[calc(100dvh-10rem)] w-full overflow-hidden bg-bg ${choosing ? "cursor-pointer" : ""} ${
+                      choosing && selection?.selected.has(chosenStillKey) ? stillSelectedClass : ""
+                    }`}
+                  >
+                    <img
+                      src={stillUrl(chosen)}
+                      alt={`${chosen.still.caption} (${chosenName})`}
+                      onError={() => markBroken(chosen)}
+                      className="h-full w-full object-contain"
                     />
-                  ) : (
-                    // The stage is a click target for the pointer in select
-                    // mode; its checkbox is the keyboard path.
-                    // eslint-disable-next-line jsx-a11y/click-events-have-key-events, jsx-a11y/no-static-element-interactions
-                    <div
-                      onClick={chosen ? () => selection?.toggle(chosenStillKey) : undefined}
-                      className={`group relative aspect-video overflow-hidden bg-bg ${choosing ? "cursor-pointer" : ""} ${
-                        choosing && selection?.selected.has(chosenStillKey)
-                          ? stillSelectedClass
-                          : ""
-                      }`}
-                    >
-                      <img
-                        src={stillUrl(chosen)}
-                        alt={`${chosen.still.caption} (${chosenName})`}
-                        onError={() => markBroken(chosen)}
-                        className="h-full w-full object-contain"
-                      />
-                      <div className="pointer-events-none absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/75 via-black/30 to-transparent px-3 pb-2.5 pt-6 font-mono text-sm text-fg-soft">
-                        {chosenName}
-                      </div>
-                      <StillCheckbox item={chosen} version={chosenName} />
-                      {items.length > 1 && !choosing && (
-                        <>
-                          <StageNav
-                            side="prev"
-                            disabled={versionIdx <= 0}
-                            onClick={() => selectVersion(versionIdx - 1)}
-                          />
-                          <StageNav
-                            side="next"
-                            disabled={versionIdx + 1 >= items.length}
-                            onClick={() => selectVersion(versionIdx + 1)}
-                          />
-                        </>
-                      )}
+                    <div className="pointer-events-none absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/75 via-black/30 to-transparent px-3 pb-2.5 pt-6 font-mono text-sm text-fg-soft">
+                      {chosenName}
                     </div>
-                  )}
-                </div>
+                    <StillCheckbox item={chosen} version={chosenName} />
+                    {items.length > 1 && !choosing && (
+                      <>
+                        <StageNav
+                          side="prev"
+                          disabled={versionIdx <= 0}
+                          onClick={() => selectVersion(versionIdx - 1)}
+                        />
+                        <StageNav
+                          side="next"
+                          disabled={versionIdx + 1 >= items.length}
+                          onClick={() => selectVersion(versionIdx + 1)}
+                        />
+                      </>
+                    )}
+                  </div>
+                )}
               </div>
 
-              <div className="w-full max-w-[280px] shrink-0 pt-1">
+              <div className="w-full pt-1">
                 <div className="font-mono text-[13px] text-fg-muted">
                   {comparing ? `${aName} → ${chosenName}` : chosenName}
                 </div>

@@ -97,6 +97,15 @@ export class ProgressPage {
     await expect(this.page.getByRole("button", { name: "Stacked", exact: true })).toHaveCount(0);
   }
 
+  async backToAll() {
+    await this.page.getByRole("button", { name: "← All cameras" }).click();
+  }
+
+  async expectDetailChromeHidden() {
+    await expect(this.page.getByRole("slider", { name: "Preview scale" })).toHaveCount(0);
+    await expect(this.page.getByRole("button", { name: "Select", exact: true })).toHaveCount(0);
+  }
+
   async expectNoSelection() {
     await expect(this.page.getByRole("checkbox", { name: /^Select / })).toHaveCount(0);
     await expect(this.page.getByRole("button", { name: /^Delete / })).toHaveCount(0);

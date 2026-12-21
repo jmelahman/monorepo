@@ -164,13 +164,19 @@ impl StudioWindow {
         let p = &self.progress;
         p.selection.sync();
         let count = p.selection.selected.borrow().len();
+        let active = p.selection.active.get();
+        // The detail view has no scale slider or Select button; while a
+        // selection is active it still shows Cancel and Delete.
+        let grid = self.state.borrow().progress_selected_camera.is_none();
+        p.zoom_controls.set_visible(grid);
+        p.zoom_row.set_visible(grid || active);
         p.delete_btn.set_label(&format!("Delete {count}"));
         p.delete_btn.set_sensitive(count > 0);
         // While selecting, the toolbar shows only Cancel and Delete N;
         // Cancel brings Select back.
-        p.select_btn.set_visible(!p.selection.active.get());
-        p.delete_btn.set_visible(p.selection.active.get());
-        p.cancel_select_btn.set_visible(p.selection.active.get());
+        p.select_btn.set_visible(grid && !active);
+        p.delete_btn.set_visible(active);
+        p.cancel_select_btn.set_visible(active);
     }
 }
 
