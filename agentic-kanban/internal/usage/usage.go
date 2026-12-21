@@ -120,6 +120,20 @@ func ReadOpencodeScreenCache(path string) *PlanUsage {
 	return readScreenCache(path, "opencode-screen")
 }
 
+// WriteCodexScreenCache writes the last-seen Codex limit banner.
+func WriteCodexScreenCache(path string, plan *PlanUsage) error {
+	return writeScreenCache(path, plan)
+}
+
+// ReadCodexScreenCache reads the persisted Codex limit banner.
+func ReadCodexScreenCache(path string) *PlanUsage {
+	plan := readScreenCache(path, "codex-screen")
+	if plan != nil {
+		plan.initWindows()
+	}
+	return plan
+}
+
 func writeScreenCache(path string, plan *PlanUsage) error {
 	if plan == nil {
 		return nil

@@ -267,6 +267,15 @@ var dateTimeLayouts = []string{
 	"Jan 2 at 3:04pm",
 }
 
+// timeOnlyLayouts are clock times without a date, used by Codex's "try again
+// at 3:32 PM" banner. They resolve to the next occurrence in the local zone.
+var timeOnlyLayouts = []string{
+	"3pm",
+	"3:04pm",
+}
+
+var clockAmPmSuffix = regexp.MustCompile(`(?i)\s*([ap])\.?m\.?$`)
+
 func resolveZoneToken(token string) (*time.Location, bool) {
 	up := strings.ToUpper(strings.TrimSpace(token))
 	if up == "" || up == "AM" || up == "PM" || up == "A.M." || up == "P.M." {
@@ -350,12 +359,12 @@ func parseResetText(text string, now time.Time) *time.Time {
 		}
 	}
 	cleaned := strings.TrimSpace(s)
-	cleaned = strings.TrimRight(cleaned, ".·•|")
-	// Normalize "12 p.m."/"12pm" punctuation.
+	// Normalize "12 p.m."/"12pm" punctuation before trimming the final dot.
 	cleaned = strings.ReplaceAll(cleaned, "p.m.", "pm")
 	cleaned = strings.ReplaceAll(cleaned, "a.m.", "am")
 	cleaned = strings.ReplaceAll(cleaned, "P.M.", "pm")
 	cleaned = strings.ReplaceAll(cleaned, "A.M.", "am")
+	cleaned = strings.TrimRight(cleaned, ".·•|")
 	loc := now.Location()
 	if loc == nil {
 		loc = time.Local
@@ -368,6 +377,9 @@ func parseResetText(text string, now time.Time) *time.Time {
 		}
 	}
 	cleaned = strings.ReplaceAll(cleaned, " at ", " ")
+	cleaned = clockAmPmSuffix.ReplaceAllStringFunc(cleaned, func(s string) string {
+		return strings.ToLower(strings.ReplaceAll(strings.ReplaceAll(s, ".", ""), " ", ""))
+	})
 	for _, layout := range dateTimeLayouts {
 		if t, err := time.ParseInLocation(layout, cleaned, loc); err == nil {
 			// Claude prints month/day without a year. If that date is far in
@@ -375,6 +387,17 @@ func parseResetText(text string, now time.Time) *time.Time {
 			cand := time.Date(now.Year(), t.Month(), t.Day(), t.Hour(), t.Minute(), 0, 0, loc)
 			if cand.Before(now.Add(-24 * time.Hour)) {
 				cand = cand.AddDate(1, 0, 0)
+			}
+			return &cand
+		}
+	}
+	for _, layout := range timeOnlyLayouts {
+		if t, err := time.ParseInLocation(layout, cleaned, loc); err == nil {
+			cand := time.Date(now.Year(), now.Month(), now.Day(), t.Hour(), t.Minute(), 0, 0, loc)
+			// A clock time that has already passed means the next occurrence.
+			// Keep a time within the last minute as today (minute rounding).
+			if cand.Before(now.Add(-time.Minute)) {
+				cand = cand.AddDate(0, 0, 1)
 			}
 			return &cand
 		}

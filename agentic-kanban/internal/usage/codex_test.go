@@ -96,3 +96,39 @@ func TestReadCodexRolloutsMissingDir(t *testing.T) {
 		t.Fatalf("plan = %+v, want nil", p)
 	}
 }
+
+func TestParseCodexScreenUsageLimit(t *testing.T) {
+	loc, err := time.LoadLocation("America/Chicago")
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Date(2026, 12, 20, 12, 35, 0, 0, loc)
+	screen := "You've hit your usage limit. Upgrade to Plus to continue using Codex, or try again at 3:32 PM.\n"
+	got := ParseCodexScreen(screen, now)
+	if len(got) != 1 || got[0].Kind != "session" || got[0].Percent != 100 {
+		t.Fatalf("limits = %+v", got)
+	}
+	want := time.Date(2026, 12, 20, 21, 32, 0, 0, time.UTC)
+	if got[0].ResetText != "3:32 PM" || got[0].ResetsAt == nil || !got[0].ResetsAt.Equal(want) {
+		t.Fatalf("reset = %v text %q, want %v", got[0].ResetsAt, got[0].ResetText, want)
+	}
+
+	// A banner left on an idle screen after its reset must not roll forward
+	// to the next day and re-apply the limit.
+	cached := MergeCodexScreen(nil, got, now)
+	after := want.Add(time.Hour)
+	merged, changed := MergeCodexScreenTracked(cached, ParseCodexScreen(screen, after), after)
+	if changed || merged.SessionResetsAt == nil || !merged.SessionResetsAt.Equal(want) {
+		t.Fatalf("stale banner re-applied: changed=%v plan=%+v", changed, merged)
+	}
+	if plan := MergePlans(merged, nil, after); plan != nil && plan.SessionPercent != nil {
+		t.Fatalf("expired limit still present: %+v", plan)
+	}
+
+	// A clock time earlier in the day means the next occurrence.
+	night := time.Date(2026, 12, 20, 23, 0, 0, 0, loc)
+	late := ParseCodexScreen("You've hit your usage limit. Try again at 2 AM.", night)
+	if len(late) != 1 || late[0].ResetsAt == nil || !late[0].ResetsAt.Equal(time.Date(2026, 12, 21, 8, 0, 0, 0, time.UTC)) {
+		t.Fatalf("next-day reset = %+v", late)
+	}
+}

@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strings"
 	"time"
@@ -247,4 +248,87 @@ func codexWindow(w *codexRateWindow, at time.Time) (*float64, *time.Time) {
 		reset = &t
 	}
 	return &p, reset
+}
+
+// CodexLimit is one usage-limit banner parsed from a Codex worker screen.
+type CodexLimit struct {
+	Kind      string // always "session" (Codex's 5-hour window)
+	Percent   float64
+	ResetsAt  *time.Time
+	ResetText string
+}
+
+var codexUsageLimitLine = regexp.MustCompile(`(?is)you(?:'|’)?ve\s+hit\s+your\s+usage\s+limit.{0,300}?try\s+again\s+at\s+([^\r\n]+)`)
+
+// ParseCodexScreen finds Codex's "You've hit your usage limit ... try again
+// at 3:32 PM" banner in a worker's screen text. A bare clock time resolves in
+// now's location, matching the zone Codex prints it in.
+func ParseCodexScreen(text string, now time.Time) []CodexLimit {
+	cleaned := opencodeAnsiSeq.ReplaceAllString(text, "")
+	matches := codexUsageLimitLine.FindAllStringSubmatch(cleaned, -1)
+	out := make([]CodexLimit, 0, len(matches))
+	for _, m := range matches {
+		fragment := strings.TrimSpace(m[1])
+		resetText := fragment
+		var resetsAt *time.Time
+		words := strings.Fields(fragment)
+		for n := len(words); n > 0; n-- {
+			candidate := strings.Join(words[:n], " ")
+			if t := parseResetText(candidate, now); t != nil {
+				resetsAt = t
+				resetText = strings.TrimRight(candidate, ".·•|")
+				break
+			}
+		}
+		out = append(out, CodexLimit{
+			Kind:      "session",
+			Percent:   100,
+			ResetsAt:  resetsAt,
+			ResetText: resetText,
+		})
+	}
+	return out
+}
+
+// MergeCodexScreen overlays Codex screen banners onto a plan usage.
+func MergeCodexScreen(base *PlanUsage, limits []CodexLimit, now time.Time) *PlanUsage {
+	merged, _ := MergeCodexScreenTracked(base, limits, now)
+	return merged
+}
+
+// MergeCodexScreenTracked is MergeCodexScreen with whether the plan changed.
+// A banner left on an idle worker's screen after its reset has passed is
+// ignored instead of being rolled forward to tomorrow.
+func MergeCodexScreenTracked(base *PlanUsage, limits []CodexLimit, now time.Time) (*PlanUsage, bool) {
+	if len(limits) == 0 {
+		return clonePlan(base), false
+	}
+	out := clonePlan(base)
+	if out == nil {
+		out = &PlanUsage{}
+	}
+	out.initWindows()
+	changed := false
+	for _, lim := range limits {
+		if lim.Kind != "session" {
+			continue
+		}
+		if base != nil {
+			w := base.window(lim.Kind)
+			if w.ResetText != "" && w.ResetText == lim.ResetText &&
+				w.ResetsAt != nil && !w.ResetsAt.After(now) {
+				continue
+			}
+		}
+		next := Window{Percent: &lim.Percent, AsOf: new(now.UTC()), ResetsAt: lim.ResetsAt, ResetText: lim.ResetText, Source: "codex-screen"}
+		changed = out.observe(lim.Kind, next) || changed
+	}
+	if changed {
+		out.Source = "codex-screen"
+		if out.LastSeenAt == nil || now.After(*out.LastSeenAt) {
+			t := now.UTC()
+			out.LastSeenAt = &t
+		}
+	}
+	return out, changed
 }

@@ -61,13 +61,16 @@ reading does not make a weekly reading current.
 sums each board's `director.harness_limits` caps. A harness missing from every
 board's limits has no cap shown; `0` is a real cap (that harness is disabled).
 
-A fresh plan window at 100% with a known future reset temporarily sets
+A plan window at 100% with a known future reset temporarily sets
 the harness cap to **zero across all boards**, including otherwise uncapped
 boards. Running workers are not stopped. The queue tooltip and director
 check-ins show the reset; directors taking notices hear when a limit starts
 and lifts. The last-notified limit per harness is persisted, so restarting the
-server does not resend an unchanged limit notice. Stale readings, missing percentages and unknown reset times never
-block dispatch. The queue flags uncertain readings on listed harnesses.
+server does not resend an unchanged limit notice. A detected limit stays in
+force until its reset even when the usage reading goes stale or the worker
+session restarts; only fresher usage that positively shows quota available, or
+the reset passing, clears it. Missing percentages and unknown reset times
+never block dispatch. The queue flags uncertain readings on listed harnesses.
 
 For unreported quotas use [`kanban harness limit`](/reference/cli#harness).
 When windows or manual limits overlap, the last active deadline wins.
@@ -189,3 +192,11 @@ limit ids, are skipped.
 To keep polling cheap, kanban lists only the two newest day directories and
 reads the last 1 MiB of the six most recently modified rollouts. With no
 unexpired window, `codex` shows running workers vs its cap only.
+
+When a Codex worker's screen shows its `You've hit your usage limit ... try
+again at 3:32 PM` banner, kanban re-detects the 5-hour session limit at 100%
+and resolves the printed clock time in the server's local timezone, or uses a
+full date when the banner includes one. The parsed banner is cached in
+`<data-dir>/usage-codex-screen.json`, so it survives the screen scrolling away
+or the worker session restarting, and an old banner left after its reset does
+not roll forward to the next day.

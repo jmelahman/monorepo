@@ -77,7 +77,7 @@ func (h *handlers) collectUsage(ctx context.Context, now time.Time, quotasOnly b
 	used := map[string]int{}
 	lastActivity := map[string]time.Time{}
 	workers := []UsageWorker{}
-	var claudeScreens, opencodeScreens [][]byte
+	var claudeScreens, opencodeScreens, codexScreens [][]byte
 
 	for _, b := range boards {
 		if !quotasOnly {
@@ -121,7 +121,7 @@ func (h *handlers) collectUsage(ctx context.Context, now time.Time, quotasOnly b
 			}
 			lastActivity[harnessID] = now
 			if info.AgentRunning {
-				h.collectAgentScreen(harnessID, s.ID, &claudeScreens, &opencodeScreens)
+				h.collectAgentScreen(harnessID, s.ID, &claudeScreens, &opencodeScreens, &codexScreens)
 			}
 			if quotasOnly {
 				continue
@@ -167,7 +167,7 @@ func (h *handlers) collectUsage(ctx context.Context, now time.Time, quotasOnly b
 	home, _ := os.UserHomeDir()
 	plans := map[string]*usage.PlanUsage{
 		"claude": h.claudePlan(home, claudeScreens, now),
-		"codex":  usage.ReadCodexRollouts(usage.CodexSessionsDir(harness.CodexHome(nil)), now),
+		"codex":  h.codexPlan(codexScreens, now),
 	}
 	// Token totals (including the opencode stats subprocess) and agy's
 	// conversation context percentage are not subscription quotas.
@@ -219,19 +219,22 @@ func (h *handlers) collectUsage(ctx context.Context, now time.Time, quotasOnly b
 	return out, nil
 }
 
-func (h *handlers) collectAgentScreen(harnessID string, sessionID int64, claudeScreens, opencodeScreens *[][]byte) {
-	if harnessID != "claude" && harnessID != "opencode" {
+func (h *handlers) collectAgentScreen(harnessID string, sessionID int64, claudeScreens, opencodeScreens, codexScreens *[][]byte) {
+	if harnessID != "claude" && harnessID != "opencode" && harnessID != "codex" {
 		return
 	}
 	raw, err := h.sessions.AgentScreen(sessionID)
 	if err != nil || len(raw) == 0 {
 		return
 	}
-	if harnessID == "claude" {
+	switch harnessID {
+	case "claude":
 		*claudeScreens = append(*claudeScreens, raw)
-		return
+	case "opencode":
+		*opencodeScreens = append(*opencodeScreens, raw)
+	case "codex":
+		*codexScreens = append(*codexScreens, raw)
 	}
-	*opencodeScreens = append(*opencodeScreens, raw)
 }
 
 func harnessOrder(id string) int {
@@ -275,6 +278,39 @@ func (h *handlers) claudeScreenPlan(screens [][]byte, now time.Time) *usage.Plan
 		merged, changed := usage.MergeClaudeScreenTracked(existing, limits, now)
 		if changed && cachePath != "" {
 			_ = usage.WriteClaudeScreenCache(cachePath, merged)
+		}
+		return merged
+	}
+	return existing
+}
+
+// codexPlan merges Codex's rollout rate limits with any usage-limit banner on
+// a worker screen. A banner re-detects the limit even when the rollout has no
+// fresh snapshot, and its parsed reset survives the worker stopping.
+func (h *handlers) codexPlan(screens [][]byte, now time.Time) *usage.PlanUsage {
+	rollout := usage.ReadCodexRollouts(usage.CodexSessionsDir(harness.CodexHome(nil)), now)
+	return usage.MergePlans(rollout, h.codexScreenPlan(screens, now), now)
+}
+
+func (h *handlers) codexScreenPlan(screens [][]byte, now time.Time) *usage.PlanUsage {
+	limits := make([]usage.CodexLimit, 0, len(screens))
+	for _, raw := range screens {
+		limits = append(limits, usage.ParseCodexScreen(plainText(raw), now)...)
+	}
+	cachePath := ""
+	if h.config != nil && h.config.DataDir != "" {
+		cachePath = filepath.Join(h.config.DataDir, "usage-codex-screen.json")
+	}
+	var existing *usage.PlanUsage
+	if cachePath != "" {
+		h.usageMu.Lock()
+		defer h.usageMu.Unlock()
+		existing = usage.ReadCodexScreenCache(cachePath)
+	}
+	if len(limits) > 0 {
+		merged, changed := usage.MergeCodexScreenTracked(existing, limits, now)
+		if changed && cachePath != "" {
+			_ = usage.WriteCodexScreenCache(cachePath, merged)
 		}
 		return merged
 	}

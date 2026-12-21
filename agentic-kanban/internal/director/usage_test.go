@@ -205,6 +205,6 @@ func TestEffectiveLimits(t *testing.T) {
 	check(plan.LimitAt(now), 0)
 	check(plan.LimitAt(reset), 2)
 	plan.SessionStale = true
-	check(plan.LimitAt(now), 2)
+	check(plan.LimitAt(now), 0)
 	check(plan.LimitAt(now).WithOverride(now, reset), 0)
 }

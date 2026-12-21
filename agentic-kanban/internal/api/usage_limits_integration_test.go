@@ -1,6 +1,7 @@
 package api_test
 
 import (
+	"context"
 	"fmt"
 	"net/http"
 	"os"
@@ -11,6 +12,7 @@ import (
 
 	"github.com/jmelahman/kanban/internal/api"
 	"github.com/jmelahman/kanban/internal/board"
+	"github.com/jmelahman/kanban/internal/db"
 	"github.com/jmelahman/kanban/internal/kanbantest"
 )
 
@@ -104,5 +106,113 @@ func TestManualHarnessLimit(t *testing.T) {
 	now = reset
 	if len(list()) != 0 || *slot().Limit != 2 {
 		t.Fatal("expiry failed")
+	}
+}
+
+func TestStaleUsageDoesNotClearDetectedLimit(t *testing.T) {
+	now := time.Date(2026, 12, 20, 18, 35, 0, 0, time.UTC)
+	reset := now.Add(3 * time.Hour)
+	snapshot := now.Add(-2 * time.Hour)
+	home := t.TempDir()
+	t.Setenv("CODEX_HOME", home)
+	t.Setenv("HOME", home)
+	t.Setenv("XDG_DATA_HOME", t.TempDir())
+	t.Setenv("CLAUDE_CONFIG_DIR", "")
+	e := newEnvWith(t, kanbantest.Options{UsageNow: func() time.Time { return now }})
+	day := filepath.Join(home, "sessions", snapshot.Format("2006/01/02"))
+	if err := os.MkdirAll(day, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	data := fmt.Appendf(nil, `{"timestamp":%q,"type":"event_msg","payload":{"type":"token_count","rate_limits":{"limit_id":"codex","primary":{"used_percent":100,"window_minutes":300,"resets_at":%d}}}}`, snapshot.Format(time.RFC3339), reset.Unix())
+	if err := os.WriteFile(filepath.Join(day, "rollout-stale.jsonl"), data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	b := e.seedBoard("Stale")
+	e.initBoardFiles("Stale", &board.Director{HarnessLimits: map[string]int{"codex": 2}})
+	tk := e.seedTicket(b, "Do it")
+	sess := e.seedSession(tk)
+	started := now.Add(-3 * time.Hour).Unix()
+	stopped := now.Add(-time.Hour).Unix()
+	if err := e.store.UpdateSessionLifecycle(t.Context(), sess.ID, db.SessionStatusStopped, nil, &started, &stopped, nil); err != nil {
+		t.Fatal(err)
+	}
+	path := fmt.Sprintf("/api/boards/%d/queue", b.ID)
+	slot := func() api.HarnessSlot {
+		return decodeJSON[api.QueueSummary](t, e.get(path)).HarnessSlots["codex"]
+	}
+	if s := slot(); s.LimitedUntil == nil || !s.LimitedUntil.Equal(reset) || s.Limit == nil || *s.Limit != 0 || !strings.Contains(s.UsageStatus, "(session)") {
+		t.Fatalf("stale limit cleared early: %+v", s)
+	}
+	if body := string(readBody(t, e.post(fmt.Sprintf("/api/boards/%d/run", b.ID), map[string]string{"ticket": tk.Slug, "prompt": "go", "harness": "codex"}))); !strings.Contains(body, "codex limited until "+reset.Format("2006-01-02 15:04:05Z")+" (session)") {
+		t.Fatal(body)
+	}
+	now = reset
+	if s := slot(); s.LimitedUntil != nil || s.Limit == nil || *s.Limit != 2 {
+		t.Fatalf("limit did not lift at reset: %+v", s)
+	}
+}
+
+func TestCodexScreenLimitSurvivesRestart(t *testing.T) {
+	loc, err := time.LoadLocation("America/Chicago")
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Date(2026, 12, 20, 12, 35, 0, 0, loc)
+	want := time.Date(2026, 12, 20, 21, 32, 0, 0, time.UTC)
+	home := t.TempDir()
+	bin := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("CODEX_HOME", filepath.Join(home, ".codex"))
+	t.Setenv("XDG_DATA_HOME", filepath.Join(home, ".local", "share"))
+	t.Setenv("CLAUDE_CONFIG_DIR", "")
+	t.Setenv("KANBAN_AGENTS_BIN", "")
+	script := "#!/bin/sh\nprintf \"You've hit your usage limit. Upgrade to Plus to continue using Codex, or try again at 3:32 PM.\\n\"\nexec sleep 30\n"
+	if err := os.WriteFile(filepath.Join(bin, "codex"), []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+":"+os.Getenv("PATH"))
+
+	e := newEnvWith(t, kanbantest.Options{UsageNow: func() time.Time { return now }})
+	b := e.seedBoard("CodexScreen")
+	e.initBoardFiles("CodexScreen", &board.Director{HarnessLimits: map[string]int{"codex": 2}})
+	tk := e.seedTicket(b, "Do it")
+	path := fmt.Sprintf("/api/boards/%d/", b.ID)
+	resp := e.post(path+"run", map[string]string{"ticket": tk.Slug, "prompt": "go", "harness": "codex"})
+	assertStatus(t, resp, http.StatusOK)
+	sess, err := e.store.GetSessionByTicket(t.Context(), tk.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if sess, err := e.store.GetSessionByTicket(context.Background(), tk.ID); err == nil {
+			_ = e.sessions.Stop(context.Background(), sess.ID)
+		}
+	})
+	slot := func() api.HarnessSlot {
+		return decodeJSON[api.QueueSummary](t, e.get(path+"queue")).HarnessSlots["codex"]
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		if s := slot(); s.LimitedUntil != nil && s.LimitedUntil.Equal(want) && s.Limit != nil && *s.Limit == 0 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("banner not detected: %+v", slot())
+		}
+		now = now.Add(6 * time.Second)
+		time.Sleep(50 * time.Millisecond)
+	}
+
+	// A session restart tears down the worker screen; the cached banner
+	// still blocks until the parsed reset.
+	assertStatus(t, e.post(fmt.Sprintf("/api/sessions/%d/restart", sess.ID), nil), http.StatusOK)
+	now = now.Add(6 * time.Second)
+	if s := slot(); s.LimitedUntil == nil || !s.LimitedUntil.Equal(want) || s.Limit == nil || *s.Limit != 0 {
+		t.Fatalf("restart cleared the detected limit: %+v", s)
+	}
+
+	now = want
+	if s := slot(); s.LimitedUntil != nil || s.Limit == nil || *s.Limit != 2 {
+		t.Fatalf("limit did not lift at reset: %+v", s)
 	}
 }

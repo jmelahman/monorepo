@@ -778,6 +778,16 @@ is internal and kept out of the published `docs/` site.
   through `internal/vtscreen` at the PTY's tracked size (`AgentScreenSize`).
   Initialize and recover that size (120x40 default) rather than assuming zero.
 
+### Stale usage does not clear detected limits
+
+- A blocked plan window at 100% with a known future reset stays in force until
+  that reset even when its observation goes stale or a worker waits without
+  writing new usage. Stale readings only warn below 100%; fresher data showing
+  quota available is what clears a limit early.
+- Codex re-detects its usage-limit banner from worker screens and persists the
+  parsed local-time reset in `usage-codex-screen.json`; an expired idle banner
+  must not roll forward to tomorrow or let a session restart clear it.
+
 ### Usage resets expire even on a cache hit
 
 - Apply the shared window rules at response time, including on a memo hit.
