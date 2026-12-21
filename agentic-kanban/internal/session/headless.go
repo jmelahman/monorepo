@@ -266,14 +266,7 @@ func (m *Manager) StandaloneSpec(ctx context.Context, b *db.Board, dir string, b
 	}
 	home, _ := os.UserHomeDir()
 	if !restricted {
-		if err := sandbox.EnsureSharedCaches(home); err != nil {
-			log.Printf("standalone sandbox for board %d: prepare shared caches: %v", b.ID, err)
-		}
-		if !spec.Direct && paths.HasRepo && root != "" {
-			if err := sandbox.PrepareBunNodeModules(ctx, home, paths.RepoPath, root); err != nil {
-				log.Printf("standalone sandbox for board %d: prepare bun node_modules: %v", b.ID, err)
-			}
-		}
+		prepareStandaloneCaches(ctx, b.ID, home, paths.RepoPath, root, paths.HasRepo, spec.Direct)
 		spec.Binds = append(spec.Binds, sandbox.HomeBinds(home)...)
 		for _, p := range cfg.Binds {
 			spec.Binds = append(spec.Binds, expandPath(p))
@@ -312,6 +305,17 @@ func (m *Manager) StandaloneSpec(ctx context.Context, b *db.Board, dir string, b
 	spec.Env = mergeEnv(env, protect)
 	applyAgentsBinPath(spec.Env)
 	return spec, nil
+}
+
+func prepareStandaloneCaches(ctx context.Context, boardID int64, home, repoPath, root string, hasRepo, direct bool) {
+	if err := sandbox.EnsureSharedCaches(home); err != nil {
+		log.Printf("standalone sandbox for board %d: prepare shared caches: %v", boardID, err)
+	}
+	if !direct && hasRepo && root != "" {
+		if err := sandbox.PrepareBunNodeModules(ctx, home, repoPath, root); err != nil {
+			log.Printf("standalone sandbox for board %d: prepare bun node_modules: %v", boardID, err)
+		}
+	}
 }
 
 // ReviewerSpec is the read-only sandbox for the headless first-pass peer

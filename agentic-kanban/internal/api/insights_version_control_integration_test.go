@@ -617,7 +617,7 @@ func TestInsightsVersionControlQualifiesFilesByRepository(t *testing.T) {
 		return tk.Slug
 	}
 
-	var turns []db.WorkerTurn
+	turns := make([]db.WorkerTurn, 0, 2)
 	for i, dirName := range []string{"repo-shared-a", "repo-shared-b"} {
 		b, fs, repoDir := makeRepoBoard("Shared Filenames "+dirName, dirName)
 		when := at(-4 * day)

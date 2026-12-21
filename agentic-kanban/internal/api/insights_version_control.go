@@ -224,6 +224,32 @@ func anyRequestMatches(requested []string, sha string) bool {
 	return false
 }
 
+func outOfScopeLandingClaims(files []insightsFileBoard, repo string, selectedKeys map[ticketTurnKey]bool, now time.Time) []string {
+	var claims []string
+	for _, fb := range files {
+		if strings.TrimSpace(fb.repo) != repo {
+			continue
+		}
+		for _, tk := range fb.tickets {
+			key := ticketTurnKey{boardID: fb.id, slug: tk.Slug}
+			if selectedKeys[key] {
+				continue
+			}
+			landedAt, ok := latestLandingTime(tk.Notes, now)
+			if !ok {
+				continue
+			}
+			for _, sha := range latestLandingCommits(tk.Notes, landedAt) {
+				sha = strings.ToLower(strings.TrimSpace(sha))
+				if sha != "" {
+					claims = append(claims, sha)
+				}
+			}
+		}
+	}
+	return claims
+}
+
 // aggregateVersionControl builds the per-harness and per-observed-model
 // version-control section from the same landed-ticket attribution, ticket
 // commit SHAs and diff-size measurements that aggregateHarnessQuality already
@@ -296,28 +322,7 @@ func (h *handlers) aggregateVersionControl(ctx context.Context, resp *InsightsRe
 			}
 			// Collect landing commits from tickets on all boards sharing this
 			// repository, not just the report's selected boards.
-			var outOfScopeClaims []string
-			for _, fb := range attributionFiles {
-				if strings.TrimSpace(fb.repo) != repo {
-					continue
-				}
-				for _, tk := range fb.tickets {
-					key := ticketTurnKey{boardID: fb.id, slug: tk.Slug}
-					if selectedKeys[key] {
-						continue
-					}
-					landedAt, ok := latestLandingTime(tk.Notes, now)
-					if !ok {
-						continue
-					}
-					for _, sha := range latestLandingCommits(tk.Notes, landedAt) {
-						sha = strings.ToLower(strings.TrimSpace(sha))
-						if sha != "" {
-							outOfScopeClaims = append(outOfScopeClaims, sha)
-						}
-					}
-				}
-			}
+			outOfScopeClaims := outOfScopeLandingClaims(attributionFiles, repo, selectedKeys, now)
 			for _, c := range rangeCommits {
 				harnessID, modelID := versionControlManual, ""
 				if key, ok := attributed[c.SHA]; ok {
