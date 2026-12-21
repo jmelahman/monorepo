@@ -187,7 +187,7 @@ Antigravity fires no hook when it stops to ask before running a command, so the 
 
 The server also reads the rendered screen (at the PTY's current size) for an idle prompt, such as OpenCode's input box, Codex's `› Ask Codex to do anything` prompt, or Claude Code's prompt. A ready prompt makes the session show `waiting-for-input` even if a hook left its status `working` and status-line repaints (for example a usage-limit banner) kept output recent, and even while its agent stays running.
 
-When the server starts after a restart, and when a client reconnects to a running agent, it re-derives each live worker's activity from the rendered screen. A worker whose turn finished or stopped at a permission prompt while the server or director was unavailable gets one `finished` or `waiting` report at that point, so the director receives the missed notice once the director is running again. The session status changes to `idle` or `awaiting_perm` as it is applied, so repeated restarts and reconnects don't resend a notice already sent. Recovered PTYs also get their permission-prompt watchers again.
+When the server starts after a restart, and when a client reconnects to a running agent, it re-derives each live worker's activity from the rendered screen. A worker whose turn finished, stopped at a permission prompt, or resumed working while the server or director was unavailable gets one `finished`, `waiting`, or `working` report at that point, so the director receives the missed notice once the director is running again. The session status changes as the report is applied, so repeated restarts and reconnects don't resend a notice already sent. Recovered PTYs also get their permission-prompt watchers again.
 
 When a worker reports `finished` or `waiting`:
 

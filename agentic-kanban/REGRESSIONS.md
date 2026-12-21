@@ -62,14 +62,22 @@ is internal and kept out of the published `docs/` site.
   activity. `Recover` itself sets `hasOutput` from replay but leaves
   `lastOutput` zero, so idle detection must come from rendered screen markers,
   not output recency alone.
-- After `Director.Autostart`, the server reconciles every active running
-  session whose DB status is `working`. A rendered ready prompt
+- After `Director.Autostart`, the server reconciles every running session in
+  an active DB status, not just `working`: a rendered ready prompt
   (`› Ask Codex to do anything`, OpenCode's `Ask anything…`, Claude/agy
   prompts, or a bare `>`/`❯`/`›` line in the bottom rendered lines) applies
-  `finished`; a rendered permission dialog applies `waiting`. The DB status
-  transition is the dedupe: later restarts and reconnects see `idle` or
-  `awaiting_perm` and send nothing. `wsPTY` reconnect to an already-running
-  agent calls the same reconciliation.
+  the missed `finished` transition; a rendered permission dialog applies
+  `waiting`; a busy screen applies `working` (for example an `awaiting_perm`
+  worker approved while disconnected, or an `idle` worker that resumed). The
+  derived target status is the dedupe: later restarts and reconnects see the
+  row already there and send nothing. A stored `awaiting_perm` still wins on
+  an empty/unrecognized screen, but a rendered prompt, idle screen, or busy
+  output overrides it.
+- `wsPTY` reconnect reconciliation runs before `AttachAgent` with a
+  socket-independent context. `AttachAgent` only returns when the websocket
+  disconnects, and `r.Context()` may already be canceled by then, so running
+  reconciliation after it can silently skip the missed notice. Keep the
+  websocket open in reconnect tests while waiting for the notice.
 - Status-line repaints (for example Codex's `5h limit` footer) bump
   `last_output_at` while the worker is idle, so the strong idle prompt check
   must run before recent-output/busy-status fallbacks. Don't add a bare

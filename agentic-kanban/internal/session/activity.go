@@ -107,11 +107,6 @@ func ClassifyActivitySize(now time.Time, running bool, dbStatus, harnessID strin
 		return info
 	}
 
-	if dbStatus == "awaiting_perm" {
-		info.State = ActivityPromptBlocked
-		return info
-	}
-
 	tailLines := screenTailLines(rawScreen)
 	rendered := renderedTailLines(rawScreen, cols, rows)
 	idleAt := renderedIdlePromptIndex(rendered)
@@ -123,7 +118,9 @@ func ClassifyActivitySize(now time.Time, running bool, dbStatus, harnessID strin
 	if idleAt >= 0 {
 		blockScan = min(blockScan, idleAt)
 	}
-	if idle >= PromptBlockedGrace && looksPromptBlocked(rendered[:blockScan]) {
+	blocked := looksPromptBlocked(rendered[:blockScan])
+	if (dbStatus == "awaiting_perm" && blocked) ||
+		(idle >= PromptBlockedGrace && blocked) {
 		info.State = ActivityPromptBlocked
 		return info
 	}
@@ -165,11 +162,16 @@ func ClassifyActivitySize(now time.Time, running bool, dbStatus, harnessID strin
 		return info
 	}
 
-	if !lastOutputAt.IsZero() && idle <= WorkingWindow {
+	// A stored awaiting_perm state can be stale after the prompt was answered
+	// while the server or director was unavailable. Only non-empty rendered
+	// screen content (recent output or a busy status above) overrides it; an
+	// empty or unrecognized screen keeps trusting the stored prompt state.
+	awaitingPermFallback := dbStatus == "awaiting_perm"
+	if !lastOutputAt.IsZero() && idle <= WorkingWindow && (!awaitingPermFallback || len(rendered) > 0) {
 		info.State = ActivityWorking
 		return info
 	}
-	if lastOutputAt.IsZero() && !startedAt.IsZero() && idle <= StartupGrace {
+	if lastOutputAt.IsZero() && !startedAt.IsZero() && idle <= StartupGrace && (!awaitingPermFallback || len(rendered) > 0) {
 		info.State = ActivityWorking
 		return info
 	}
@@ -178,6 +180,10 @@ func ClassifyActivitySize(now time.Time, running bool, dbStatus, harnessID strin
 		return info
 	}
 
+	if awaitingPermFallback {
+		info.State = ActivityPromptBlocked
+		return info
+	}
 	info.State = ActivityWaitingForInput
 	return info
 }

@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/jmelahman/kanban/internal/db"
 	"github.com/jmelahman/kanban/internal/director"
@@ -44,16 +45,21 @@ func (h *handlers) wsPTY(w http.ResponseWriter, r *http.Request) {
 		h.httpError(w, err, http.StatusInternalServerError)
 		return
 	}
+	if running {
+		// Reconnecting to a live agent re-derives its state before the
+		// attachment goes live: it may have gone idle, stopped at a prompt,
+		// or resumed working while no client or server was delivering
+		// notices. Do it before AttachAgent, which only returns on disconnect
+		// (when r.Context() may already be canceled), and with a context not
+		// tied to the socket. See REGRESSIONS.md: "Server restart reconciles
+		// worker activity and idle prompts".
+		reconcileCtx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), 10*time.Second)
+		h.reconcileSessionActivity(reconcileCtx, sess.ID)
+		cancel()
+	}
 	if err := h.sessions.AttachAgent(r.Context(), sess, w, r, harnessID, cmd, sess.WorkspaceDir()); err != nil {
 		h.reconcileAfterAttach(r.Context(), sess)
 		return
-	}
-	if running {
-		// Reconnecting to a live agent re-derives its state: it may have
-		// gone idle or stopped at a prompt while no client or server was
-		// delivering notices. See REGRESSIONS.md: "Server restart reconciles
-		// worker activity and idle prompts".
-		h.reconcileSessionActivity(r.Context(), sess.ID)
 	}
 }
 

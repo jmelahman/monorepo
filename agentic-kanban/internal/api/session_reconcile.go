@@ -15,12 +15,14 @@ const permissionPromptSummary = "Waiting for permission: a prompt is on its scre
 // active session, which runs after startup autostart; a positive id is used
 // when a client reconnects to a live PTY.
 //
-// Sessions whose DB status is working can be left stale after hooks or
-// notices failed to reach the server (an outage, a restart, or a status-line
-// repaint keeping output recent). If the screen now shows the ready prompt,
-// apply the missed finished report; if it shows a permission prompt, apply
-// waiting. The DB status transition dedupes: a later startup or reconnect sees
-// idle/awaiting_perm and sends nothing again.
+// Any active session can be stale after hooks or notices failed to reach the
+// server (an outage, a restart, or a status-line repaint keeping output
+// recent). If the rendered screen now shows the ready prompt, apply the missed
+// finished report; if it shows a permission prompt, apply waiting; if it is
+// busy again (for example after an awaiting_perm prompt was approved while
+// disconnected), apply working. The target DB status is the dedupe: a later
+// startup or reconnect sees the row already in that state and sends nothing
+// again.
 // See REGRESSIONS.md: "Server restart reconciles worker activity and idle prompts".
 func (h *handlers) reconcileSessionActivity(ctx context.Context, sessionID int64) {
 	if h == nil || h.store == nil || h.sessions == nil {
@@ -47,23 +49,34 @@ func (h *handlers) reconcileSessionActivity(ctx context.Context, sessionID int64
 }
 
 func (h *handlers) reconcileOneSessionActivity(ctx context.Context, sess *db.Session) {
-	if sess.Status != db.SessionStatusWorking || !h.sessions.AgentRunning(sess.ID) {
+	if !h.sessions.AgentRunning(sess.ID) {
 		return
 	}
 	info := h.sessions.SessionActivity(sess.ID, sess.Status)
-	var req sessionActivityReq
+	var (
+		req        sessionActivityReq
+		wantStatus string
+	)
 	switch info.State {
 	case session.ActivityWaitingForInput:
 		req = sessionActivityReq{State: "finished"}
+		wantStatus = db.SessionStatusIdle
 	case session.ActivityPromptBlocked:
 		req = sessionActivityReq{State: "waiting", Summary: permissionPromptSummary}
+		wantStatus = db.SessionStatusAwaitingPerm
+	case session.ActivityWorking:
+		req = sessionActivityReq{State: "working"}
+		wantStatus = db.SessionStatusWorking
 	default:
+		return
+	}
+	if sess.Status == wantStatus {
 		return
 	}
 	h.activityMu.Lock()
 	defer h.activityMu.Unlock()
 	fresh, err := h.store.GetSession(ctx, sess.ID)
-	if err != nil || fresh.Status != db.SessionStatusWorking {
+	if err != nil || fresh.Status != sess.Status || fresh.Status == wantStatus {
 		return
 	}
 	if _, err := h.applySessionActivityLocked(ctx, sess.ID, req); err != nil {

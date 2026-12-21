@@ -614,11 +614,10 @@ esac
 	}
 	waitForNoticeCount(1, 15*time.Second)
 
-	// Reconnecting to the same live agent re-derives its state but must not
-	// send the already-delivered notice again.
+	// Reconnecting while the persisted state is already idle must not send
+	// the delivered notice again, even with the websocket still open.
 	ws2 := dialAttachWS(t, addr, sess.ID)
 	readWSUntil(t, ws2, "Type your message")
-	_ = ws2.Close()
 	time.Sleep(1500 * time.Millisecond)
 	data, _ := os.ReadFile(recv)
 	if got := strings.Count(string(data), "[kanban] session"); got != 1 {
@@ -627,6 +626,24 @@ esac
 	if !strings.Contains(string(data), fmt.Sprintf("[kanban] session %d", sess.ID)) || !strings.Contains(string(data), "finished") {
 		t.Fatalf("director input missing finished notice for session %d: %q", sess.ID, data)
 	}
+	_ = ws2.Close()
+
+	// Put the session back into a stale working state on the same idle
+	// screen, then reconnect and keep the websocket open while waiting for
+	// the reconciled finish notice.
+	apiJSON(t, fmt.Sprintf("%s/api/sessions/%d/activity", baseURL, sess.ID), map[string]string{"state": "working"}, nil)
+	ws3 := dialAttachWS(t, addr, sess.ID)
+	readWSUntil(t, ws3, "Type your message")
+	waitForNoticeCount(2, 10*time.Second)
+	time.Sleep(300 * time.Millisecond)
+	data, _ = os.ReadFile(recv)
+	if got := strings.Count(string(data), "[kanban] session"); got != 2 {
+		t.Fatalf("finish notices after reconnect = %d, want exactly 2; input:\n%s", got, data)
+	}
+	if !strings.Contains(string(data), fmt.Sprintf("[kanban] session %d", sess.ID)) || !strings.Contains(string(data), "finished") {
+		t.Fatalf("director input missing reconnect finished notice for session %d: %q", sess.ID, data)
+	}
+	_ = ws3.Close()
 
 	// Reconcile persisted the finished state, so the next restart sends no
 	// duplicate notice.
