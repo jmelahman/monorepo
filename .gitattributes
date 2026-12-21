@@ -24,7 +24,9 @@ local-preview/docs/bunfig.toml -diff linguist-generated
 templates/fullstack-template/web/bunfig.toml -diff linguist-generated
 templates/fullstack-template/web/.oxlintrc.json -diff linguist-generated
 templates/fullstack-template/docs/bunfig.toml -diff linguist-generated
-agentic-kanban/.golangci.yml -diff linguist-generated
+# agentic-kanban/.golangci.yml is missing here on purpose: that subtree owns
+# its copy locally (see .config/git-orchard/subtrees), so its diffs should
+# show.
 agilecbt/.golangci.yml -diff linguist-generated
 check-symlinks/.golangci.yml -diff linguist-generated
 connections/.golangci.yml -diff linguist-generated

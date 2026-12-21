@@ -88,3 +88,18 @@ nix develop ./native/linux -c cargo test
 `KANBAN_E2E_CHROMIUM` is already set to the devShell's Nix-native Chromium; the
 Playwright-bundled headless shell cannot run on NixOS. See
 `web/tests/e2e/README.md` for E2E ports and fixture setup.
+
+## Commit hooks
+
+The pre-commit hooks are scoped so a small commit finishes fast: `go-test` and
+`golangci-lint-full` run [`scripts/go-check-affected.sh`](https://github.com/jmelahman/agentic-kanban/blob/master/scripts/go-check-affected.sh),
+which runs `go test` and `golangci-lint` over only the packages the commit
+changes plus the packages that import them. A commit that touches `go.mod` or
+`go.sum`, vendored code, `internal/db` migrations, anything a `go:embed`
+pattern pulls in, or that deletes a Go package falls back to the whole module,
+and commits with no Go changes skip the Go hooks.
+
+Nothing is silently skipped: `prek run --all-files` still checks every file,
+which for the Go hooks means the whole module. Run it once before landing a
+branch; CI runs the same thing on pushes (and only the changed files' hooks on
+pull requests).

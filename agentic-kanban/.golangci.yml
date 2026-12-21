@@ -1,6 +1,9 @@
-# Shared by Go subtrees: .config/git-orchard/shared/go in the monorepo
-# (https://github.com/jmelahman/monorepo). Edit it there; `git orchard sync`
-# copies it here.
+# Locally owned copy of .config/git-orchard/shared/go/.golangci.yml from the
+# monorepo (https://github.com/jmelahman/monorepo): this subtree stopped
+# listing the `go` profile in .config/git-orchard/subtrees so its commit
+# hooks could test and lint only what a commit affects, and `git orchard
+# sync` no longer rewrites this file. Keep it in step with the shared copy
+# by hand when the shared one changes.
 version: "2"
 
 formatters:

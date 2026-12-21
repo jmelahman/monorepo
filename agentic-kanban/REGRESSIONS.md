@@ -1395,3 +1395,16 @@ active ticket's worktree while the file and database still disagree. Keep
 returns nil. Archive writes, unarchive writes and cleanup share a per-ticket
 lock on the DB store, and cleanup re-checks that the ticket is still archived
 under that lock, so an unarchive between the write and cleanup wins.
+
+### awk arrays create on reference, and `i "," j` is not `i, j`
+
+- The affected-package awk in `scripts/go-check-affected.sh` has bitten three
+  ways, each silently: testing `changed[ip[i]]` creates that element (awk
+  arrays autovivify on reference), so every package looked changed and the
+  "scoped" run was the whole module — use `ip[i] in changed`. Storing under
+  `emb[np "," j]` while reading `emb[i, j]` reads a different array (a
+  one-string key vs a SUBSEP key), so `go:embed` matches never fired and
+  commits touching embedded data skipped the full-module fallback — use one
+  subscript form. And `go list -f '{{.ImportPath}}\t...'` prints the `\t`
+  literally, so `FS = "\t"` saw a single field and package dirs never
+  matched — build the template with `printf '%b'`.

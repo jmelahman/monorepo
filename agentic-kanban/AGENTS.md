@@ -76,7 +76,12 @@ starts from zero and shutdown discards everything.
   servers already on :17474/:5174; when another checkout's suite may hold
   them, set `KANBAN_E2E_BACKEND_PORT`/`KANBAN_E2E_FRONTEND_PORT`. Read
   `web/tests/e2e/README.md` before adding or modifying a spec.
-- Pre-commit hooks: `prek run --all-files` (run before committing).
+- Pre-commit hooks: the `go-test` and `golangci-lint-full` hooks check only
+  what the commit affects — the changed Go packages plus the packages that
+  import them, via `scripts/go-check-affected.sh`, which falls back to the
+  whole module when `go.mod`, vendored code, migrations or embedded data
+  change. Before landing, run the full suite once with
+  `prek run --all-files` (CI runs the same on pushes).
 - DB perf: `go test -tags=perfbench -run TestPerfReport -v ./internal/db/`
   times hot queries with vs. without `idx_*` indexes. Run it for
   schema/query changes; `MaxPosition`/`ListArchived` regressing is the canary.
