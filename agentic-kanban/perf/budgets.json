@@ -38,7 +38,7 @@
       "opens": 27
     },
     "L/sessions": {
-      "allocs": 2582,
+      "allocs": 2591,
       "queries": 3,
       "opens": 0
     },
@@ -88,7 +88,7 @@
       "opens": 12
     },
     "M/sessions": {
-      "allocs": 1105,
+      "allocs": 1114,
       "queries": 3,
       "opens": 0
     },
@@ -138,7 +138,7 @@
       "opens": 5
     },
     "S/sessions": {
-      "allocs": 578,
+      "allocs": 587,
       "queries": 3,
       "opens": 0
     },
