@@ -22,7 +22,8 @@ The seven paint layers are fixed names; a preset says what each one *is* in that
 | Snow   | snow                | (unused)                | wet beach at the waterline|
 
 A preset's keys are oc_climb table names. SURFACES, MIXES, LOOK_TINTS, LOOK_GREYS, STEEP,
-BLADE_LOOK and PROP_LOOK are laid over the base key by key; FLAT and GRASS replace the base
+SHADE, BLADE_LOOK and PROP_LOOK are laid over the base key by key; FLAT and GRASS replace the
+base
 (GRASS keeps the base's layers named in KEEP_GRASS). Rows are oc_climb's: see GRASS there.
 
 Every value below is a first guess that has been built once at most. Tune with `oc.py look`
@@ -211,7 +212,8 @@ PRESETS["world"] = {
         "Sand": ("coast", "thai_wet_beach_sand", "wet", 120.0),
         "Dirt": ("shared", "lawn_grass", "patches", 30.0),
     },
-    "FLAT": {
+    "FLAT": {},
+    "SHADE": {
         # Snow's scan colour multiplied by the blue low to white high shade of its height map
         # (brighter than the base wet-sand preset so the scan stays white).
         "Snow": ((0.70, 0.77, 0.89), (0.98, 1.0, 1.04)),
@@ -361,6 +363,7 @@ LAID_OVER = (
     "LOOK_TINTS",
     "LOOK_GREYS",
     "STEEP",
+    "SHADE",
     "BLADE_LOOK",
     "PROP_LOOK",
     "MIX_EDGE",

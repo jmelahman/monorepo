@@ -203,10 +203,13 @@ STEEP = {
 # each band strays from 1), as bedded rock is, the bands wandering a metre or two up and down: a
 # cut through one even grey reads as plaster in the sun (gap 7).
 STRATA = {}
-# Snow keeps its scan's relief, normal and albedo: its colour is multiplied by a blue low to
-# white high shade of its height map, so drifts keep their granular relief and dirty melt
-# flecks (FLAT replaces the tint when no scan colour is wanted, as on the base Snow layer).
+# Snow keeps wet sand's relief but not its colour: shaded from the first colour in its hollows to
+# the second on its crests, replacing the scan colour ("<layer> tint" scales the shade). Layers
+# that should keep their scanned albedo under the shade use SHADE instead.
 FLAT = {"Snow": ((0.62, 0.68, 0.78), (0.86, 0.89, 0.93))}
+# Ground layers whose scan colour is multiplied by a low-to-high shade of their height map: the
+# World's snow cover keeps its albedo and dirty melt flecks under a blue low to white high shade.
+SHADE = {}
 # Ground tiles (cm) for a scan whose asset.json reports no scan area (prop scans used as ground
 # layers, e.g. the World's snow cover), keyed by slug: _tile_cm falls back to 2 m otherwise.
 TILE_CM = {"snow_pile_xgxhcjxqx": 520.0}
@@ -631,6 +634,10 @@ class Ground:
             base = {k: g.lerp(base[k], other[k], alpha) for k in base}
         if name in FLAT:
             low, high = FLAT[name]
+            shade = g.lerp(g.const(low), g.const(high), base["height"])
+            base["colour"] = g.mul(shade, g.param(f"{name} tint", tint))
+        if name in SHADE:
+            low, high = SHADE[name]
             shade = g.lerp(g.const(low), g.const(high), base["height"])
             base["colour"] = g.mul(base["colour"], shade)
         if name in ROUGHNESS:
