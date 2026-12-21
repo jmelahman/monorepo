@@ -1,0 +1,188 @@
+"""Build standalone world assets and render the exported glTFs in Blender. See kits/README.md."""
+
+import argparse
+import random
+import sys
+from math import cos, sin, tau
+from pathlib import Path
+
+import bpy
+import numpy as np
+from mathutils import Vector
+from PIL import Image, ImageDraw
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+from kit_pbr import ArchKit, make_pbr_material  # noqa: E402
+
+
+def spray():
+    """One cutout per bough: lateral shoots with feathered, staggered tips."""
+    rng = random.Random(861)
+    im = Image.new("RGBA", (512, 512), (42, 79, 61, 0))
+    pen = ImageDraw.Draw(im)
+    pen.line((4, 256, 494, 256), (83, 61, 44), 6)
+    for side in (-1, 1):
+        for i in range(26):
+            x = 12 + i * 18
+            reach = min(205, (493 - x) * 1.4, 60 + 5 * x) * rng.uniform(0.58, 1)
+            dx = min(486 - x, reach * rng.uniform(0.42, 0.83))
+            dy = reach * side
+            pen.line((x, 256, x + dx, 256 + dy), (58, 73, 46), 4)
+            for j in range(24):
+                t = j / 24
+                a = x + t * dx
+                b = 256 + t * dy
+                f = rng.uniform(0.68, 1.15) * (0.84 + 0.32 * t)
+                color = (int(76 * f), int(123 * f), int(88 * f))
+                for sign in (-1, 1):
+                    u = a + dx * 0.09 + sign * rng.uniform(6, 25)
+                    v = b + dy * 0.09 - sign * side * 7
+                    pen.line((a, b, u, v), color, 5)
+                    for _ in range(5):
+                        pen.line(
+                            (u, v, u + rng.uniform(-9, 12), v + side * rng.uniform(2, 13)), color, 2
+                        )
+    mat = make_pbr_material("spruce_needles", 512)
+    mat.albedo_rgb = np.asarray(im)
+    mat.double_sided = True
+    return mat
+
+
+def spruce(name, height, radius, skirt, seed, lod):
+    k = ArchKit(name + ("_lod1" if lod else ""))
+    k.cyl("boards_timber", (0, 0, 0), (0, 0, height), height * 0.014, 0.014, seg=8 if lod else 14)
+    leaves = k.part("spruce_needles")
+    # Independent streams keep the same silhouette and branch tips at both distances.
+    rng = random.Random(seed)
+    for level in range(int(height * 2.1)):
+        t = level / (int(height * 2.1) - 1)
+        z = skirt + (height - skirt - 0.18) * t
+        phase = rng.random() * tau
+        count = 8 if t < 0.84 else 5
+        for i in range(count):
+            angle = phase + tau * (i + rng.uniform(-0.24, 0.24)) / count
+            length = radius * (1 - 0.96 * t) ** 0.79 * rng.uniform(0.72, 1.16)
+            start = Vector((0, 0, z + rng.uniform(-0.13, 0.13)))
+            axis = Vector((cos(angle), sin(angle), 0.48 * t - rng.uniform(0.07, 0.36))) * length
+            across = Vector((-sin(angle), cos(angle), 0))
+            up = axis.normalized().cross(across)
+            if not lod:
+                k.cyl(
+                    "boards_timber",
+                    start,
+                    start + axis * 0.86,
+                    0.014 * length,
+                    0.004,
+                    seg=5,
+                    cap=False,
+                )
+            for tilt in (0.85 * (-1) ** i,) if lod else (-1.08, 0, 1.08):
+                wing = (across * cos(tilt) + up * sin(tilt)) * length * (0.34 if lod else 0.25)
+                normal = tuple(axis.cross(wing).normalized())
+                steps = 1 if lod else 3
+                for j in range(steps):
+                    coords = []
+                    uv = []
+                    for u, s in ((j, -1), (j + 1, -1), (j + 1, 1), (j, 1)):
+                        f = u / steps
+                        p = start + axis * f + wing * s
+                        p.z -= length * 0.32 * f * (1 - f)
+                        coords.append(tuple(p))
+                        uv.append((f, (1 + s) / 2))
+                    for a, b, c in ((0, 1, 2), (0, 2, 3)):
+                        leaves.add_tri(
+                            coords[a],
+                            coords[b],
+                            coords[c],
+                            normal,
+                            normal,
+                            normal,
+                            uv[a],
+                            uv[b],
+                            uv[c],
+                        )
+    return k
+
+
+def conifers():
+    for spec in (
+        ("spruce_valley", 13, 3.2, 2.9, 71),
+        ("spruce_ridge", 17, 2.8, 3.9, 99),
+        ("spruce_young", 7, 2, 1.85, 51),
+    ):
+        for lod in (False, True):
+            yield spruce(*spec, lod)
+
+
+def panel(path, size, angle):
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+    scene = bpy.context.scene
+    scene.render.engine = "CYCLES"
+    scene.cycles.samples = 12
+    scene.cycles.transparent_max_bounces = 48
+    scene.cycles.use_denoising = True
+    scene.render.resolution_x, scene.render.resolution_y = size
+    scene.render.resolution_percentage = 100
+    scene.world = bpy.data.worlds.new("Sky")
+    scene.world.use_nodes = True
+    scene.world.node_tree.nodes["Background"].inputs[0].default_value = (0.75, 0.84, 1, 1)
+    bpy.ops.import_scene.gltf(filepath=str(path))
+    obj = next(o for o in scene.objects if o.type == "MESH")
+    bpy.ops.object.camera_add()
+    cam = scene.camera = bpy.context.object
+    cam.data.type = "ORTHO"
+    q = Vector(angle).to_track_quat("Z", "Y")
+    cam.rotation_euler = q.to_euler()
+    points = np.array([tuple(q.inverted() @ (obj.matrix_world @ v.co)) for v in obj.data.vertices])
+    center = Vector((points.min(0) + points.max(0)) * 0.5)
+    cam.location = q @ (center + Vector((0, 0, 40)))
+    w, h = size
+    dx, dy, _ = np.ptp(points, axis=0)
+    cam.data.ortho_scale = max(dx / w, dy / h) * max(w, h) * 1.13
+    bpy.ops.mesh.primitive_plane_add(size=2000)
+    bpy.ops.object.light_add(type="SUN")
+    sun = bpy.context.object
+    sun.rotation_euler = Vector((0.6, 0.55, -1)).to_track_quat("-Z", "Y").to_euler()
+    sun.data.energy = 3.6
+    sun.data.angle = 0.18
+    temp = path.with_suffix(".png")
+    scene.render.filepath = str(temp)
+    bpy.ops.render.render(write_still=True)
+    with Image.open(temp) as image:
+        result = image.convert("RGB")
+    temp.unlink()
+    return result
+
+
+def build(out, title, kits, layout, cache, render):
+    sheet = Image.new("RGB", (1600, 900), "#182833")
+    for kit, (x, y, w, h, angle) in zip(kits, layout, strict=True):
+        path = out / f"feat_{kit.name}.gltf"
+        kit.write_gltf(str(path), tex_size=128, mat_cache=cache)
+        if render:
+            sheet.paste(panel(path, (w - 4, h - 40), angle), (x + 2, y + 2))
+            ImageDraw.Draw(sheet).text(
+                (x + 14, y + h - 31), kit.name.replace("_", " ").upper(), fill="white", font_size=19
+            )
+    if render:
+        sheet.save(out / f"{title}.png")
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--out", type=Path, default=Path("out/missing-assets"))
+    parser.add_argument("--render", action="store_true")
+    opts = parser.parse_args(sys.argv[sys.argv.index("--") + 1 :])
+    out = opts.out.resolve()
+    out.mkdir(exist_ok=True, parents=True)
+    layout = [
+        (x, y, w, 450, (0, -1, 0.035))
+        for x, w in ((0, 533), (533, 534), (1067, 533))
+        for y in (0, 450)
+    ]
+    build(out, "conifers", conifers(), layout, {"spruce_needles": spray()}, opts.render)
+
+
+if __name__ == "__main__":
+    main()

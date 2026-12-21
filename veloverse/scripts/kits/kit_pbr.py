@@ -149,14 +149,14 @@ def _height_to_normal(height: np.ndarray, strength: float = 2.0) -> np.ndarray:
 
 def _png_bytes(arr: np.ndarray) -> bytes:
     buf = io.BytesIO()
-    Image.fromarray(arr, mode="RGB").save(buf, format="PNG", optimize=True)
+    Image.fromarray(arr).save(buf, format="PNG", optimize=True)
     return buf.getvalue()
 
 
 @dataclass
 class PBRMaterialSpec:
     name: str
-    albedo_rgb: np.ndarray  # (H, W, 3) uint8
+    albedo_rgb: np.ndarray  # RGB or cutout RGBA uint8
     normal_rgb: np.ndarray  # (H, W, 3) uint8
     mr_rgb: np.ndarray  # (H, W, 3) uint8 -> R=AO(255), G=Roughness, B=Metallic
     emissive_rgb: np.ndarray | None = None
@@ -1016,6 +1016,8 @@ class ArchKit:
                 "normalTexture": {"index": nor_tex, "scale": 1.0},
                 "doubleSided": mspec.double_sided,
             }
+            if mspec.albedo_rgb.shape[2] == 4:
+                gmat["alphaMode"] = "MASK"
             if mspec.emissive_rgb is not None:
                 em_tex = add_png_texture(mspec.emissive_rgb, f"{mat_name}_emissive.png")
                 gmat["emissiveTexture"] = {"index": em_tex}

@@ -91,7 +91,36 @@ def validate_gltf(path: str, require_emissive_slot: str | None = None):
     return _mesh_bbox_metres(doc), sorted(mat_names)
 
 
+def validate_missing_assets(base):
+    def check(name, height, material):
+        path = os.path.join(base, f"feat_{name}.gltf")
+        bb, mats = validate_gltf(path)
+        assert abs(bb[2]) < 0.01 and abs(bb[3] - height) < 0.15, (name, bb)
+        assert material in mats, (name, mats)
+        doc = _load_gltf(path)
+        triangles = sum(
+            doc["accessors"][p["indices"]]["count"] // 3 for p in doc["meshes"][0]["primitives"]
+        )
+        print(f"OK {name}: {_dims(bb)}, {triangles} tris")
+        return doc, triangles
+
+    for tree, height in (("valley", 13), ("ridge", 17), ("young", 7)):
+        counts = []
+        for suffix in ("", "_lod1"):
+            doc, count = check(f"spruce_{tree}{suffix}", height, "spruce_needles")
+            counts.append(count)
+            leaves = next(m for m in doc["materials"] if m["name"] == "spruce_needles")
+            assert leaves["alphaMode"] == "MASK" and leaves["doubleSided"]
+            tex = leaves["pbrMetallicRoughness"]["baseColorTexture"]["index"]
+            uri = doc["images"][doc["textures"][tex]["source"]]["uri"]
+            assert base64.b64decode(uri.split(",")[1])[25] == 6  # PNG IHDR: RGBA
+        assert 0 < counts[1] < counts[0] / 4
+
+
 def main():
+    if sys.argv[1:2] == ["--missing"]:
+        validate_missing_assets(sys.argv[2])
+        return
     base = sys.argv[1] if len(sys.argv) > 1 else "assets"
 
     # 1. Validate 606 / Bloomingdale Trail Elevated Kit
