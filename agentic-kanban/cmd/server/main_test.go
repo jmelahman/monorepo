@@ -14,6 +14,12 @@ import (
 // repo being committed to.
 func TestMain(m *testing.M) {
 	kanbantest.IsolateEnv()
+	// Jobs run as systemd units when a user manager is reachable, but these
+	// tests keep job files under the private /tmp, which a unit can't see.
+	// Run jobs as the fallback child processes here; detached runs are tested
+	// in internal/jobs. See REGRESSIONS.md: "Detached jobs run as units, so
+	// their files must be visible to systemd".
+	os.Unsetenv("XDG_RUNTIME_DIR")
 	os.Exit(m.Run())
 }
 

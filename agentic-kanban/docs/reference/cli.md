@@ -802,10 +802,11 @@ Queues long-running commands, such as builds, renders and test suites, so agents
 - A job runs `sh -c <command>` in a copy of its session's sandbox. It can do only what the session can, and it keeps running if the session stops.
 - Without a session, `--board` runs it at the board's checkout in the director's sandbox. The director must be running, and the board's [`director.max_jobs_per_hour`](/guide/board-files#board-json) caps how many such jobs start in an hour.
 - Jobs that name the same `--resource` run one at a time, oldest first. Use it for anything only one job may use at once, such as a game editor or a GPU. Jobs without a resource start at once.
-- Every job has a time limit (`--timeout`, default 1h, at most 24h). When it runs out, the job's whole process group gets SIGTERM, then SIGKILL 10 seconds later.
+- Every job has a time limit (`--timeout`, default 1h, at most 24h). When it runs out, the job's whole process group (or unit) gets SIGTERM, then SIGKILL 10 seconds later.
 - `--stall 8m` marks the job as stalled when its log hasn't grown for 8 minutes. It keeps running, so whoever watches it can decide.
 - `--artifact '<glob>'` lists the files the job made when it ends, relative to its directory.
-- Jobs don't survive a server restart. The new server marks them failed.
+- Jobs survive a server restart when systemd's user manager is running: each job runs as a transient user unit outside the server's cgroup, and the new server reattaches to it, keeps queued jobs in order and keeps their resource. Queued jobs also run after a restart. Without systemd, a job ends with the server and the new one marks it failed.
+- `job wait` keeps waiting through a server restart rather than failing on the dropped connection.
 
 ```sh
 # Queue an editor build, then wait for it.

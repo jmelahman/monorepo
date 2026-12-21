@@ -1266,6 +1266,14 @@ send it based on PTY silence or an old ready footer: a quiet worker may
 still be waiting inside a tool. Require idle status and a visible input
 prompt, and skip busy or disconnected agents rather than force delivery.
 
+### Detached jobs run as units, so their files must be visible to systemd
+
+A job's unit runs in the user manager's mount namespace, not the server's. A
+job dir, log, script or sandbox under a private `/tmp` is invisible to it, and
+the job fails at once. Tests for detached jobs use `$HOME`-based temp dirs. A
+reattached job is identified by its boot ID, PID start time and unit name, not
+PID alone.
+
 ### Host-side cache operations must not follow sandbox-planted symlinks
 
 `EnsureSharedCaches`, `PrepareBunNodeModules`, `ensureGitIgnored` and

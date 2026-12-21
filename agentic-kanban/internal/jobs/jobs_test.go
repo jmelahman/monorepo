@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -32,15 +33,34 @@ func (b *recBus) Publish(_ int64, typ string, data any) {
 	}
 }
 
+// tempDir is a directory that a systemd user unit can also see. Units run
+// outside the test's private /tmp, so job files must live under $HOME.
+func tempDir(t *testing.T) string {
+	t.Helper()
+	base, err := os.UserCacheDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(base, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	dir, err := os.MkdirTemp(base, "kanban-jobs-test-") //nolint:usetesting // units cannot see t.TempDir() under the private /tmp
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	return dir
+}
+
 func open(t *testing.T) (*Queue, *recBus, *sandbox.Sandbox) {
 	t.Helper()
 	bus := &recBus{}
-	q, err := Open(t.TempDir(), bus)
+	q, err := Open(tempDir(t), bus)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(q.Close)
-	sb := &sandbox.Sandbox{ID: "sbx-test", Spec: sandbox.Spec{Direct: true, Dir: t.TempDir()}}
+	sb := &sandbox.Sandbox{ID: "sbx-test", Spec: sandbox.Spec{Direct: true, Dir: tempDir(t)}}
 	return q, bus, sb
 }
 
@@ -189,18 +209,18 @@ func TestStallIsFlaggedNotKilled(t *testing.T) {
 }
 
 func TestReopenFailsUnfinishedJobs(t *testing.T) {
-	dir := t.TempDir()
+	dir := tempDir(t)
 	q, err := Open(dir, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	sb := &sandbox.Sandbox{Spec: sandbox.Spec{Direct: true, Dir: t.TempDir()}}
+	sb := &sandbox.Sandbox{Spec: sandbox.Spec{Direct: true, Dir: tempDir(t)}}
 	done, _ := q.Submit(Spec{Sandbox: sb, Command: "true"})
 	wait(t, q, done.ID)
 	// Leave a job file claiming to run, as a crashed server would.
 	j, _ := q.Get(done.ID)
 	j.ID, j.State, j.ExitCode, j.FinishedAt = 2, Running, nil, nil
-	if err := q.save(&j); err != nil {
+	if err := q.save(&entry{job: j}); err != nil {
 		t.Fatal(err)
 	}
 
@@ -228,7 +248,7 @@ func TestFinishPrunesFinishedJobsAtRuntime(t *testing.T) {
 	for id := int64(1); id <= keep+1; id++ {
 		e := &entry{
 			job: Job{
-				ID: id, State: Queued, Command: "true", Dir: t.TempDir(),
+				ID: id, State: Queued, Command: "true", Dir: tempDir(t),
 				LogPath: filepath.Join(q.dir, strconv.FormatInt(id, 10)+".log"),
 			},
 			done: make(chan struct{}),
@@ -287,8 +307,8 @@ func TestWaitAndCancelAfterEviction(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		q, _, _ := open(t)
 		e := &entry{job: Job{ID: 1, State: Running}, done: make(chan struct{})}
-		requested := make(chan State, 1)
-		e.cancel = func(state State) { requested <- state }
+		requested := make(chan syscall.Signal, 2)
+		e.signal = func(sig syscall.Signal) { requested <- sig }
 		q.jobs[1] = e
 		results := make(chan Job, 2)
 		go func() {
@@ -307,7 +327,8 @@ func TestWaitAndCancelAfterEviction(t *testing.T) {
 		}()
 		synctest.Wait()
 		q.mu.Lock()
-		q.finish(e, <-requested, nil, "")
+		<-requested
+		q.finish(e, Canceled, nil, "")
 		// Evict before either caller can reacquire the lock.
 		delete(q.jobs, 1)
 		q.mu.Unlock()

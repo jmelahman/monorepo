@@ -8,8 +8,14 @@
 // Every job has a time limit and an optional stall limit: a job whose log
 // hasn't grown for that long is flagged as stalled (not killed), so whoever
 // watches it can look. Jobs live in <dir>/<id>.json and <id>.log, written as
-// they change. Jobs don't survive a server restart, because their sandboxes
-// end with the server; the next server marks them failed.
+// they change.
+//
+// When systemd's user manager is reachable, a job runs as a transient unit
+// outside the server's cgroup, so restarting the server (or its service)
+// doesn't kill it. Its exit status lands in <id>.exit, and the next server
+// reattaches to it by its recorded identity (boot ID, PID, PID start time
+// and unit name). Without systemd, a job is a child of the server and the
+// next server marks it failed.
 package jobs
 
 import (
@@ -20,6 +26,7 @@ import (
 	"fmt"
 	"log"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -59,6 +66,10 @@ const (
 	killGrace = 10 * time.Second
 	// keep is how many finished jobs are kept on disk.
 	keep = 500
+	// runnerSystemd marks a job running as a transient user unit.
+	runnerSystemd = "systemd"
+	// pollEvery is how often a detached job's unit is checked.
+	pollEvery = 250 * time.Millisecond
 )
 
 // Job is one queued command and what became of it.
@@ -98,6 +109,28 @@ type Job struct {
 	LogPath string `json:"log_path"`
 }
 
+// runState is how a running job is held, persisted so a restarted server can
+// find it again. It is not part of the API's Job.
+type runState struct {
+	// Runner is runnerSystemd for a detached job, "" for a child of the server.
+	Runner string `json:"runner,omitempty"`
+	Unit   string `json:"unit,omitempty"`
+	// PID, PIDStart (/proc/<pid>/stat field 22) and BootID identify the unit's
+	// main process, so a reused PID is never mistaken for the job.
+	PID      int    `json:"pid,omitempty"`
+	PIDStart uint64 `json:"pid_start,omitempty"`
+	BootID   string `json:"boot_id,omitempty"`
+	// StopReason is set before a cancel or timeout signals the job, so the
+	// state survives a restart.
+	StopReason State `json:"stop_reason,omitempty"`
+}
+
+// record is a job's file on disk.
+type record struct {
+	Job
+	Run runState `json:"run"`
+}
+
 // Spec is a job to submit.
 type Spec struct {
 	Name      string
@@ -121,6 +154,15 @@ type Queue struct {
 	bus eventbus.Publisher
 	now func() time.Time
 
+	// systemd is set when jobs run as transient user units. systemdRun and
+	// systemctl are their paths.
+	systemd    bool
+	systemdRun string
+	systemctl  string
+	// quit closes when the queue is closed, so detached watchers stop.
+	quit     chan struct{}
+	quitOnce sync.Once
+
 	mu     sync.Mutex
 	jobs   map[int64]*entry
 	nextID int64
@@ -129,69 +171,105 @@ type Queue struct {
 
 type entry struct {
 	job  Job
+	run  runState
 	sb   *sandbox.Sandbox
 	done chan struct{}
-	// cancel asks a running job to stop; set once it starts.
-	cancel func(State)
+	// signal sends a signal to the job's processes; set once it runs.
+	signal func(syscall.Signal)
+	// timer ends the job at its time limit; watch stops the stall watch;
+	// killTimer sends SIGKILL after killGrace. halt stops all three.
+	timer     *time.Timer
+	watch     func()
+	killTimer *time.Timer
 }
 
-// Open loads the jobs in dir, creating it if needed. Jobs left queued or
-// running by an earlier server are marked failed.
+// halt stops the job's timers and stall watch without ending the job.
+func (e *entry) halt() {
+	if e.timer != nil {
+		e.timer.Stop()
+	}
+	if e.watch != nil {
+		e.watch()
+	}
+	if e.killTimer != nil {
+		e.killTimer.Stop()
+	}
+}
+
+// Open loads the jobs in dir, creating it if needed. Queued jobs stay queued
+// and run in order; running detached jobs are reattached to; other running
+// jobs, which died with the earlier server, are marked failed.
 func Open(dir string, bus eventbus.Publisher) (*Queue, error) {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return nil, err
 	}
-	q := &Queue{dir: dir, bus: bus, now: time.Now, jobs: map[int64]*entry{}, nextID: 1}
+	q := &Queue{dir: dir, bus: bus, now: time.Now, jobs: map[int64]*entry{}, nextID: 1, quit: make(chan struct{})}
+	q.systemdRun, q.systemctl = systemdTools()
+	q.systemd = q.systemdRun != "" && q.systemctl != ""
+	if !q.systemd {
+		log.Printf("jobs: systemd user units unavailable; running jobs end with the server")
+	}
 	names, err := filepath.Glob(filepath.Join(dir, "*.json"))
 	if err != nil {
 		return nil, err
 	}
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	var detached []*entry
 	for _, name := range names {
 		data, err := os.ReadFile(name)
 		if err != nil {
 			return nil, err
 		}
-		var j Job
-		if err := json.Unmarshal(data, &j); err != nil || j.ID == 0 {
+		var rec record
+		if err := json.Unmarshal(data, &rec); err != nil || rec.ID == 0 {
 			log.Printf("jobs: skipping %s: %v", name, err)
 			continue
 		}
-		e := &entry{job: j, done: make(chan struct{})}
-		if !j.State.Done() {
-			e.job.State = Failed
-			e.job.Error = "the server restarted while the job was " + string(j.State)
-			t := q.now()
-			e.job.FinishedAt = &t
-			if err := q.save(&e.job); err != nil {
-				return nil, err
+		e := &entry{job: rec.Job, run: rec.Run, done: make(chan struct{})}
+		q.jobs[e.job.ID] = e
+		q.nextID = max(q.nextID, e.job.ID+1)
+		switch {
+		case e.job.State.Done():
+			close(e.done)
+		case e.job.State == Queued:
+			spec, err := q.loadSpec(e.job.ID)
+			if err != nil {
+				q.finish(e, Failed, nil, "the server restarted and the job's sandbox could not be read: "+err.Error())
+				continue
 			}
+			e.sb = &sandbox.Sandbox{ID: "job-" + strconv.FormatInt(e.job.ID, 10), Spec: spec}
+		case e.run.Runner == runnerSystemd && q.reattachable(e):
+			detached = append(detached, e)
+		default:
+			q.finish(e, Failed, nil, "the server restarted while the job was "+string(e.job.State))
 		}
-		close(e.done)
-		q.jobs[j.ID] = e
-		q.nextID = max(q.nextID, j.ID+1)
 	}
 	q.prune()
+	for _, e := range detached {
+		q.attach(e)
+	}
+	q.schedule()
 	return q, nil
 }
 
-// Close cancels every job and waits for running ones to end.
+// Close stops watching the jobs and stops taking new ones. Detached jobs keep
+// running for the next server; queued jobs stay queued. Jobs run as children
+// of the server are canceled and waited for.
 func (q *Queue) Close() {
 	q.mu.Lock()
 	q.closed = true
-	var running []*entry
+	q.quitOnce.Do(func() { close(q.quit) })
+	var children []*entry
 	for _, e := range q.jobs {
-		switch e.job.State {
-		case Queued:
-			q.finish(e, Canceled, nil, "the server stopped")
-		case Running:
-			e.cancel(Canceled)
-			running = append(running, e)
-		case Succeeded, Failed, TimedOut, Canceled:
-			// Already over.
+		if e.job.State == Running && e.run.Runner != runnerSystemd {
+			q.stopLocked(e, Canceled)
+			children = append(children, e)
 		}
+		e.halt()
 	}
 	q.mu.Unlock()
-	for _, e := range running {
+	for _, e := range children {
 		<-e.done
 	}
 }
@@ -246,14 +324,19 @@ func (q *Queue) Submit(s Spec) (Job, error) {
 			Artifacts:  s.Artifacts,
 			State:      Queued,
 			CreatedAt:  q.now(),
-			LogPath:    filepath.Join(q.dir, strconv.FormatInt(id, 10)+".log"),
+			LogPath:    q.file(id, ".log"),
 		},
 		sb:   &sandbox.Sandbox{ID: "job-" + strconv.FormatInt(id, 10), Spec: s.Sandbox.Spec},
 		done: make(chan struct{}),
 	}
 	q.jobs[id] = e
-	if err := q.save(&e.job); err != nil {
+	if err := q.saveSpec(id, s.Sandbox.Spec); err != nil {
 		delete(q.jobs, id)
+		return Job{}, err
+	}
+	if err := q.save(e); err != nil {
+		delete(q.jobs, id)
+		_ = os.Remove(q.file(id, ".spec"))
 		return Job{}, err
 	}
 	q.publish(e)
@@ -335,15 +418,23 @@ func (q *Queue) Cancel(id int64) (Job, error) {
 		q.finish(e, Canceled, nil, "")
 		q.schedule()
 	case Running:
-		e.cancel(Canceled)
+		q.stopLocked(e, Canceled)
 	case Succeeded, Failed, TimedOut, Canceled:
 		// Already over.
 	}
 	q.mu.Unlock()
 	if running {
-		<-e.done
+		q.waitEnd(e)
 	}
 	return q.snapshot(e), nil
+}
+
+// waitEnd waits for a running job to end, or for the queue to close.
+func (q *Queue) waitEnd(e *entry) {
+	select {
+	case <-e.done:
+	case <-q.quit:
+	}
 }
 
 // snapshot reads the entry held by Wait or Cancel even after pruning.
@@ -416,11 +507,15 @@ func (q *Queue) start(e *entry) {
 		return
 	}
 	env := append([]string{"KANBAN_JOB_ID=" + strconv.FormatInt(j.ID, 10)}, j.Env...)
-	// The job's own timer ends it, not a context.
 	cmd, err := e.sb.Command(context.Background(), []string{"sh", "-c", j.Command}, j.Dir, env)
 	if err != nil {
 		logf.Close()
 		q.finish(e, Failed, nil, "sandbox: "+err.Error())
+		return
+	}
+	if q.systemd {
+		logf.Close()
+		q.startUnit(e, cmd)
 		return
 	}
 	// An *os.File, not a pipe: a daemonizing child keeping a pipe open would
@@ -436,55 +531,234 @@ func (q *Queue) start(e *entry) {
 	t := q.now()
 	j.State = Running
 	j.StartedAt = &t
-	if err := q.save(j); err != nil {
+	if err := q.save(e); err != nil {
 		log.Printf("jobs: save job %d: %v", j.ID, err)
 	}
 	q.publish(e)
 
 	pid := cmd.Process.Pid
-	var once sync.Once
-	stopping := make(chan State, 1)
-	e.cancel = func(why State) {
-		once.Do(func() {
-			stopping <- why
-			_ = sandbox.SignalGroup(pid, syscall.SIGTERM)
-			time.AfterFunc(killGrace, func() { _ = sandbox.SignalGroup(pid, syscall.SIGKILL) })
-		})
-	}
-	timeout := time.AfterFunc(time.Duration(j.TimeoutSec)*time.Second, func() { e.cancel(TimedOut) })
-	stopWatch := q.watchStall(e)
+	e.signal = func(sig syscall.Signal) { _ = sandbox.SignalGroup(pid, sig) }
+	q.arm(e, time.Duration(j.TimeoutSec)*time.Second)
 
 	go func() {
 		werr := cmd.Wait()
 		logf.Close()
-		timeout.Stop()
-		stopWatch()
 		code := exitCode(werr)
-		state, msg := Succeeded, ""
-		select {
-		case state = <-stopping:
-			if state == TimedOut {
-				msg = fmt.Sprintf("ran past its %s time limit", time.Duration(j.TimeoutSec)*time.Second)
-			}
-		default:
-			if code != 0 {
-				state = Failed
-				if code < 0 {
-					msg = werr.Error()
-				}
-			}
+		msg := ""
+		if code < 0 && werr != nil {
+			msg = werr.Error()
 		}
 		// Kill anything the job left behind in its group.
 		_ = sandbox.SignalGroup(pid, syscall.SIGKILL)
-		var codeP *int
-		if code >= 0 {
-			codeP = &code
-		}
 		q.mu.Lock()
 		defer q.mu.Unlock()
-		q.finish(e, state, codeP, msg)
-		q.schedule()
+		q.complete(e, code, msg)
 	}()
+}
+
+// startUnit launches a queued job as a transient user unit, outside the
+// server's cgroup, so it outlives the server. The unit's files must be
+// visible to systemd. See REGRESSIONS.md: "Detached jobs run as units, so
+// their files must be visible to systemd". Callers hold q.mu.
+func (q *Queue) startUnit(e *entry, cmd *exec.Cmd) {
+	j := &e.job
+	unit := "kanban-job-" + strconv.FormatInt(j.ID, 10) + "-" + strconv.FormatInt(q.now().UnixNano(), 36)
+	if err := q.writeRunScript(e, cmd); err != nil {
+		q.finish(e, Failed, nil, "write run script: "+err.Error())
+		return
+	}
+	sh, err := exec.LookPath("sh")
+	if err != nil {
+		q.finish(e, Failed, nil, "start unit: "+err.Error())
+		return
+	}
+	if out, err := runCmd(q.systemdRun, "--user", "--unit="+unit, "--quiet", "--collect", "--service-type=exec", "--", sh, q.file(j.ID, ".run")); err != nil {
+		q.finish(e, Failed, nil, fmt.Sprintf("start unit: %v: %s", err, strings.TrimSpace(out)))
+		return
+	}
+	e.run = runState{Runner: runnerSystemd, Unit: unit, BootID: bootID()}
+	e.run.PID = q.mainPID(unit, q.file(j.ID, ".exit"))
+	e.run.PIDStart = procStartTime(e.run.PID)
+	t := q.now()
+	j.State = Running
+	j.StartedAt = &t
+	if err := q.save(e); err != nil {
+		log.Printf("jobs: save job %d: %v", j.ID, err)
+	}
+	q.publish(e)
+	e.signal = q.unitSignal(unit)
+	q.arm(e, time.Duration(j.TimeoutSec)*time.Second)
+	q.watchUnit(e)
+}
+
+// attach resumes watching a detached job that was running when the earlier
+// server stopped. Callers hold q.mu.
+func (q *Queue) attach(e *entry) {
+	e.signal = q.unitSignal(e.run.Unit)
+	remaining := time.Duration(e.job.TimeoutSec) * time.Second
+	if e.job.StartedAt != nil {
+		remaining -= q.now().Sub(*e.job.StartedAt)
+	}
+	q.arm(e, remaining)
+	if e.run.StopReason != "" {
+		q.signalStop(e)
+	}
+	q.watchUnit(e)
+}
+
+// arm starts a running job's time limit and stall watch. Callers hold q.mu.
+func (q *Queue) arm(e *entry, remaining time.Duration) {
+	e.timer = time.AfterFunc(remaining, func() {
+		q.mu.Lock()
+		defer q.mu.Unlock()
+		q.stopLocked(e, TimedOut)
+	})
+	stop := q.watchStall(e)
+	var once sync.Once
+	e.watch = func() { once.Do(stop) }
+}
+
+// stopLocked asks a running job to end as why. The reason is saved first, so
+// a restarted server still ends the job that way. Callers hold q.mu.
+func (q *Queue) stopLocked(e *entry, why State) {
+	if e.job.State != Running || e.run.StopReason != "" {
+		return
+	}
+	e.run.StopReason = why
+	if err := q.save(e); err != nil {
+		log.Printf("jobs: save job %d: %v", e.job.ID, err)
+	}
+	q.signalStop(e)
+}
+
+// signalStop terminates the job's processes, then kills them after killGrace.
+// Callers hold q.mu.
+func (q *Queue) signalStop(e *entry) {
+	if e.signal == nil {
+		return
+	}
+	sig := e.signal
+	go sig(syscall.SIGTERM)
+	e.killTimer = time.AfterFunc(killGrace, func() { sig(syscall.SIGKILL) })
+}
+
+// unitSignal signals every process in a transient unit.
+func (q *Queue) unitSignal(unit string) func(syscall.Signal) {
+	return func(sig syscall.Signal) {
+		name := "SIGTERM"
+		if sig == syscall.SIGKILL {
+			name = "SIGKILL"
+		}
+		if _, err := runCmd(q.systemctl, "--user", "kill", "--kill-who=all", "--signal="+name, unit); err != nil {
+			log.Printf("jobs: signal unit %s: %v", unit, err)
+		}
+	}
+}
+
+// watchUnit ends a detached job when its exit status lands or its process is
+// gone, checking every pollEvery. Callers hold q.mu.
+func (q *Queue) watchUnit(e *entry) {
+	// The watcher reads the unit's identity only: StopReason changes under
+	// q.mu, and the watcher runs without it.
+	id, run := e.job.ID, e.run
+	go func() {
+		tick := time.NewTicker(pollEvery)
+		defer tick.Stop()
+		for {
+			if done, code, msg := q.unitStatus(id, run); done {
+				q.mu.Lock()
+				q.complete(e, code, msg)
+				q.mu.Unlock()
+				return
+			}
+			select {
+			case <-q.quit:
+				return
+			case <-tick.C:
+			}
+		}
+	}()
+}
+
+// unitStatus reports whether a detached job has ended, and its exit code.
+func (q *Queue) unitStatus(id int64, run runState) (done bool, code int, msg string) {
+	exitPath := q.file(id, ".exit")
+	if code, ok := readExit(exitPath); ok {
+		return true, code, ""
+	}
+	if unitAlive(run) {
+		return false, 0, ""
+	}
+	// It may have exited between the two checks.
+	if code, ok := readExit(exitPath); ok {
+		return true, code, ""
+	}
+	return true, -1, "the job's process ended without recording an exit status"
+}
+
+// reattachable reports whether a detached job from an earlier server is still
+// running or has an exit status to collect.
+func (q *Queue) reattachable(e *entry) bool {
+	if _, ok := readExit(q.file(e.job.ID, ".exit")); ok {
+		return true
+	}
+	return unitAlive(e.run)
+}
+
+// unitAlive reports whether the job's main process is still the one recorded:
+// same boot, same PID start time, and still in the job's unit.
+func unitAlive(r runState) bool {
+	if r.Runner != runnerSystemd || r.PID <= 0 || r.PIDStart == 0 || r.BootID != bootID() {
+		return false
+	}
+	if procStartTime(r.PID) != r.PIDStart {
+		return false
+	}
+	cgroup, err := os.ReadFile(fmt.Sprintf("/proc/%d/cgroup", r.PID))
+	return err == nil && strings.Contains(string(cgroup), r.Unit+".service")
+}
+
+// mainPID returns the main PID of a unit just started, or 0 when the unit
+// has already ended (its exit file is then the answer).
+func (q *Queue) mainPID(unit, exitPath string) int {
+	for range 5 {
+		if out, err := runCmd(q.systemctl, "--user", "show", "--property=MainPID", "--value", unit); err == nil {
+			if pid, _ := strconv.Atoi(strings.TrimSpace(out)); pid > 0 {
+				return pid
+			}
+		}
+		if _, err := os.Stat(exitPath); err == nil {
+			return 0
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	return 0
+}
+
+// writeRunScript writes the script a detached job's unit runs: the job's
+// sandboxed command with the same environment and log, then its exit status.
+func (q *Queue) writeRunScript(e *entry, cmd *exec.Cmd) error {
+	envBin, err := exec.LookPath("env")
+	if err != nil {
+		return err
+	}
+	var b strings.Builder
+	b.WriteString("#!/bin/sh\n")
+	if cmd.Dir != "" {
+		fmt.Fprintf(&b, "cd %s || exit 126\n", shQuote(cmd.Dir))
+	}
+	b.WriteString(shQuote(envBin) + " -i")
+	for _, kv := range cmd.Env {
+		b.WriteString(" " + shQuote(kv))
+	}
+	b.WriteString(" " + shQuote(cmd.Path))
+	for _, a := range cmd.Args[1:] {
+		b.WriteString(" " + shQuote(a))
+	}
+	fmt.Fprintf(&b, " </dev/null >>%s 2>&1\n", shQuote(e.job.LogPath))
+	exit := shQuote(q.file(e.job.ID, ".exit"))
+	fmt.Fprintf(&b, "rc=$?\nprintf '%%s\\n' \"$rc\" >%s.tmp && mv -f %s.tmp %s\n", exit, exit, exit)
+	return os.WriteFile(q.file(e.job.ID, ".run"), []byte(b.String()), 0o700)
 }
 
 // watchStall flags the job as stalled while its log doesn't grow for
@@ -513,7 +787,7 @@ func (q *Queue) watchStall(e *entry) func() {
 			q.mu.Lock()
 			if e.job.State == Running && e.job.Stalled != stalled {
 				e.job.Stalled = stalled
-				if err := q.save(&e.job); err != nil {
+				if err := q.save(e); err != nil {
 					log.Printf("jobs: save job %d: %v", e.job.ID, err)
 				}
 				q.publish(e)
@@ -524,14 +798,40 @@ func (q *Queue) watchStall(e *entry) func() {
 	return func() { close(stop) }
 }
 
+// complete ends a running job from its exit code, or from code -1 with msg
+// when it never reported one. A requested stop decides the state. Callers
+// hold q.mu.
+func (q *Queue) complete(e *entry, code int, msg string) {
+	state := Succeeded
+	switch {
+	case e.run.StopReason != "":
+		state, msg = e.run.StopReason, ""
+		if state == TimedOut {
+			msg = fmt.Sprintf("ran past its %s time limit", time.Duration(e.job.TimeoutSec)*time.Second)
+		}
+	case code != 0:
+		state = Failed
+	}
+	var codeP *int
+	if code >= 0 {
+		codeP = &code
+	}
+	q.finish(e, state, codeP, msg)
+	q.schedule()
+}
+
 // finish records a job's end. Callers hold q.mu.
 func (q *Queue) finish(e *entry, state State, code *int, msg string) {
+	e.halt()
 	j := &e.job
 	t := q.now()
 	j.State, j.ExitCode, j.Error, j.FinishedAt, j.Stalled = state, code, msg, &t, false
 	j.Outputs = matchArtifacts(j.Dir, j.Artifacts)
-	if err := q.save(j); err != nil {
+	if err := q.save(e); err != nil {
 		log.Printf("jobs: save job %d: %v", j.ID, err)
+	}
+	for _, ext := range []string{".spec", ".run", ".exit"} {
+		_ = os.Remove(q.file(j.ID, ext))
 	}
 	q.publish(e)
 	close(e.done)
@@ -557,18 +857,48 @@ func (q *Queue) publish(e *entry) {
 	}
 }
 
-// save writes a job's file atomically.
-func (q *Queue) save(j *Job) error {
-	data, err := json.MarshalIndent(j, "", "  ")
+// file is the path of a job's file with the given extension.
+func (q *Queue) file(id int64, ext string) string {
+	return filepath.Join(q.dir, strconv.FormatInt(id, 10)+ext)
+}
+
+// save writes a job's record atomically.
+func (q *Queue) save(e *entry) error {
+	data, err := json.MarshalIndent(record{Job: e.job, Run: e.run}, "", "  ")
 	if err != nil {
 		return err
 	}
-	path := filepath.Join(q.dir, strconv.FormatInt(j.ID, 10)+".json")
+	path := q.file(e.job.ID, ".json")
 	tmp := path + ".tmp"
 	if err := os.WriteFile(tmp, data, 0o600); err != nil {
 		return err
 	}
 	return os.Rename(tmp, path)
+}
+
+// saveSpec writes the sandbox a queued job will run in, so it can start after
+// a restart. It is kept out of the record the API serves.
+func (q *Queue) saveSpec(id int64, spec sandbox.Spec) error {
+	data, err := json.Marshal(spec)
+	if err != nil {
+		return err
+	}
+	path := q.file(id, ".spec")
+	tmp := path + ".tmp"
+	if err := os.WriteFile(tmp, data, 0o600); err != nil {
+		return err
+	}
+	return os.Rename(tmp, path)
+}
+
+func (q *Queue) loadSpec(id int64) (sandbox.Spec, error) {
+	var spec sandbox.Spec
+	data, err := os.ReadFile(q.file(id, ".spec"))
+	if err != nil {
+		return spec, err
+	}
+	err = json.Unmarshal(data, &spec)
+	return spec, err
 }
 
 // prune deletes the files of all but the newest keep finished jobs.
@@ -592,11 +922,90 @@ func (q *Queue) prune() {
 		return cmp.Or(finished(a).Compare(finished(b)), cmp.Compare(a, b))
 	})
 	for _, id := range done[:len(done)-keep] {
-		base := filepath.Join(q.dir, strconv.FormatInt(id, 10))
-		_ = os.Remove(base + ".json")
-		_ = os.Remove(base + ".log")
+		for _, ext := range []string{".json", ".log", ".spec", ".run", ".exit"} {
+			_ = os.Remove(q.file(id, ext))
+		}
 		delete(q.jobs, id)
 	}
+}
+
+// systemdTools returns the paths of systemd-run and systemctl when a user
+// manager is reachable, and "" otherwise.
+func systemdTools() (run, ctl string) {
+	runtime := os.Getenv("XDG_RUNTIME_DIR")
+	if runtime == "" {
+		return "", ""
+	}
+	if _, err := os.Stat(filepath.Join(runtime, "bus")); err != nil {
+		return "", ""
+	}
+	run, err := exec.LookPath("systemd-run")
+	if err != nil {
+		return "", ""
+	}
+	ctl, err = exec.LookPath("systemctl")
+	if err != nil {
+		return "", ""
+	}
+	return run, ctl
+}
+
+// runCmd runs a short command and returns its combined output.
+func runCmd(name string, args ...string) (string, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	out, err := exec.CommandContext(ctx, name, args...).CombinedOutput()
+	if err != nil {
+		return string(out), fmt.Errorf("%s: %w", name, err)
+	}
+	return string(out), nil
+}
+
+// readExit reads a job's exit status file, if it has been written.
+func readExit(path string) (int, bool) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return 0, false
+	}
+	code, err := strconv.Atoi(strings.TrimSpace(string(data)))
+	return code, err == nil
+}
+
+// bootID identifies the running kernel, so PIDs from before a reboot never match.
+func bootID() string {
+	data, err := os.ReadFile("/proc/sys/kernel/random/boot_id")
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(string(data))
+}
+
+// procStartTime is a process's start time in clock ticks since boot, or 0
+// when it isn't running.
+func procStartTime(pid int) uint64 {
+	if pid <= 0 {
+		return 0
+	}
+	data, err := os.ReadFile(fmt.Sprintf("/proc/%d/stat", pid))
+	if err != nil {
+		return 0
+	}
+	s := string(data)
+	_, after, ok := strings.CutLast(s, ")")
+	if !ok {
+		return 0
+	}
+	fields := strings.Fields(after)
+	if len(fields) < 20 {
+		return 0
+	}
+	start, _ := strconv.ParseUint(fields[19], 10, 64)
+	return start
+}
+
+// shQuote quotes s for a POSIX shell.
+func shQuote(s string) string {
+	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
 }
 
 // exitCode is the process's exit code, 128+signal for a killed one, or -1

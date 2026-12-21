@@ -3,6 +3,7 @@ package client
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -81,7 +82,11 @@ func (c *Client) CancelJob(ctx context.Context, id int64) (Job, error) {
 // survives waits longer than the server holds one request.
 func (c *Client) WaitJob(ctx context.Context, id int64) (Job, error) {
 	for {
-		j, err := c.job(ctx, http.MethodGet, jobPath(id, "/wait?timeout=240"), nil, http.StatusOK)
+		var j Job
+		err := retryTransport(ctx, func() (err error) {
+			j, err = c.job(ctx, http.MethodGet, jobPath(id, "/wait?timeout=240"), nil, http.StatusOK)
+			return err
+		})
 		if err != nil || j.Done() {
 			return j, err
 		}
@@ -121,6 +126,18 @@ func (c *Client) ListJobs(ctx context.Context, args ListJobsArgs) ([]Job, error)
 // JobLog writes the job's log from offset on to w and returns the offset
 // to read from next and the job's state.
 func (c *Client) JobLog(ctx context.Context, id, offset int64, w io.Writer) (next int64, state string, err error) {
+	next = offset
+	err = retryTransport(ctx, func() error {
+		n, st, err := c.jobLogOnce(ctx, id, next, w)
+		next, state = n, st
+		return err
+	})
+	return next, state, err
+}
+
+// jobLogOnce fetches the job's log from offset. On a failed copy it returns
+// the offset reached, so a retry doesn't repeat bytes already written to w.
+func (c *Client) jobLogOnce(ctx context.Context, id, offset int64, w io.Writer) (int64, string, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet,
 		c.baseURL+jobPath(id, "/log?offset="+strconv.FormatInt(offset, 10)), nil)
 	if err != nil {
@@ -134,14 +151,35 @@ func (c *Client) JobLog(ctx context.Context, id, offset int64, w io.Writer) (nex
 	if resp.StatusCode != http.StatusOK {
 		return offset, "", c.readError(resp)
 	}
-	next, err = strconv.ParseInt(resp.Header.Get("X-Log-Offset"), 10, 64)
+	next, err := strconv.ParseInt(resp.Header.Get("X-Log-Offset"), 10, 64)
 	if err != nil {
 		return offset, "", fmt.Errorf("bad X-Log-Offset: %w", err)
 	}
-	if _, err := io.Copy(w, resp.Body); err != nil {
-		return offset, "", err
+	n, err := io.Copy(w, resp.Body)
+	if err != nil {
+		return offset + n, "", err
 	}
 	return next, resp.Header.Get("X-Job-State"), nil
+}
+
+// retryTransport calls fn until it returns without a transport error, or ctx
+// ends. A transport error means the server is down or restarting, so a wait
+// rides it out rather than failing.
+func retryTransport(ctx context.Context, fn func() error) error {
+	backoff := 250 * time.Millisecond
+	for {
+		err := fn()
+		var ue *url.Error
+		if err == nil || !errors.As(err, &ue) || ctx.Err() != nil {
+			return err
+		}
+		select {
+		case <-ctx.Done():
+			return err
+		case <-time.After(backoff):
+		}
+		backoff = min(backoff*2, 5*time.Second)
+	}
 }
 
 func (c *Client) job(ctx context.Context, method, path string, body any, expect int) (Job, error) {
