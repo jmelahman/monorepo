@@ -19,20 +19,20 @@ from kit_pbr import ArchKit, make_pbr_material  # noqa: E402
 
 
 def spray():
-    """One cutout per bough: lateral shoots with feathered, staggered tips."""
+    """One cutout per twig: lateral shoots with feathered, staggered tips."""
     rng = random.Random(861)
     im = Image.new("RGBA", (512, 512), (42, 79, 61, 0))
     pen = ImageDraw.Draw(im)
     pen.line((4, 256, 494, 256), (83, 61, 44), 6)
     for side in (-1, 1):
-        for i in range(26):
-            x = 12 + i * 18
+        for i in range(18):
+            x = 12 + i * 26
             reach = min(205, (493 - x) * 1.4, 60 + 5 * x) * rng.uniform(0.58, 1)
             dx = min(486 - x, reach * rng.uniform(0.42, 0.83))
             dy = reach * side
             pen.line((x, 256, x + dx, 256 + dy), (58, 73, 46), 4)
-            for j in range(24):
-                t = j / 24
+            for j in range(17):
+                t = j / 17
                 a = x + t * dx
                 b = 256 + t * dy
                 f = rng.uniform(0.68, 1.15) * (0.84 + 0.32 * t)
@@ -40,7 +40,7 @@ def spray():
                 for sign in (-1, 1):
                     u = a + dx * 0.09 + sign * rng.uniform(6, 25)
                     v = b + dy * 0.09 - sign * side * 7
-                    pen.line((a, b, u, v), color, 5)
+                    pen.line((a, b, u, v), color, 4)
                     for _ in range(5):
                         pen.line(
                             (u, v, u + rng.uniform(-9, 12), v + side * rng.uniform(2, 13)), color, 2
@@ -51,67 +51,92 @@ def spray():
     return mat
 
 
+def tuft(leaves, root, axis, wing, lod):
+    """A small hanging spray, bowed along the midrib near the observer."""
+    n = tuple(axis.cross(wing).normalized())
+    steps = 1 if lod else 4
+    for j in range(steps):
+        points = []
+        uv = []
+        for index, side in ((j, -1), (j + 1, -1), (j + 1, 1), (j, 1)):
+            f = index / steps
+            p = root + axis * f + wing * side * (1 - 0.55 * f)
+            p.z -= axis.length * 0.24 * f * (1 - f)
+            points.append(tuple(p))
+            uv.append((f, (1 + side) / 2))
+        for a, b, c in ((0, 1, 2), (0, 2, 3)):
+            leaves.add_tri(points[a], points[b], points[c], n, n, n, uv[a], uv[b], uv[c])
+
+
 def spruce(name, height, radius, skirt, seed, lod):
     k = ArchKit(name + ("_lod1" if lod else ""))
-    k.cyl("boards_timber", (0, 0, 0), (0, 0, height), height * 0.014, 0.014, seg=8 if lod else 14)
+    k.cyl("boards_timber", (0, 0, 0), (0, 0, height), height * 0.017, 0.01, seg=8 if lod else 14)
     leaves = k.part("spruce_needles")
-    # Replaying the same seed keeps the same silhouette and branch tips at both distances.
     rng = random.Random(seed)
-    for level in range(int(height * 2.1)):
-        t = level / (int(height * 2.1) - 1)
-        z = skirt + (height - skirt - 0.18) * t
-        phase = rng.random() * tau
-        count = 8 if t < 0.84 else 5
+    up = Vector((0, 0, 1))
+    # Whorls tighten vertically at the apex. Keep the seed stream, spray anchors,
+    # texture and orientations identical at both distances.
+    levels = max(29, round(height * 1.8 + 10))
+    for level in range(levels):
+        t = 1 - (1 - level / levels) ** 1.7
+        z = skirt + (height - skirt) * t
+        phase = level * 2.4 + rng.uniform(-0.24, 0.24)
+        count = 9 if t < 0.8 else 7
+        span = radius * (1 - t) ** 0.77 * rng.uniform(0.95, 1.035)
         for i in range(count):
-            angle = phase + tau * (i + rng.uniform(-0.24, 0.24)) / count
-            length = radius * (1 - 0.96 * t) ** 0.79 * rng.uniform(0.72, 1.16)
-            start = Vector((0, 0, z + rng.uniform(-0.13, 0.13)))
-            axis = Vector((cos(angle), sin(angle), 0.48 * t - rng.uniform(0.07, 0.36))) * length
-            across = Vector((-sin(angle), cos(angle), 0))
-            up = axis.normalized().cross(across)
+            angle = phase + tau * (i + rng.uniform(-0.12, 0.12)) / count
+            radial = Vector((cos(angle), sin(angle), 0))
+            across = up.cross(radial)
+            length = span * rng.uniform(0.89, 1.04)
+            rise = 0.26 * t**4 + rng.uniform(-0.23, -0.025)
+            step = (height - skirt) * 1.7 * (1 - t) ** 0.41 / levels
+            start = up * (z + step * ((i + 0.5) / count - 0.5 + rng.uniform(-0.16, 0.16)))
+            # A dipping branch with a turned-up growing tip.
+            spine = [
+                start + length * (radial * f + up * (rise * f - 0.4 * f * (1 - f)))
+                for f in (0, 0.33, 0.67, 1)
+            ]
             if not lod:
-                k.cyl(
-                    "boards_timber",
-                    start,
-                    start + axis * 0.86,
-                    0.014 * length,
-                    0.004,
-                    seg=5,
-                    cap=False,
+                for j in range(3):
+                    k.cyl(
+                        "boards_timber",
+                        spine[j],
+                        spine[j + 1],
+                        length * (0.016 - 0.005 * j),
+                        length * (0.011 - 0.005 * j),
+                        seg=5,
+                        cap=False,
+                    )
+            for j in range(6):
+                f = 0.04 + 0.164 * j
+                anchor = spine[int(f * 3)].lerp(spine[int(f * 3) + 1], f * 3 % 1)
+                for side in (-1, 1):
+                    reach = length * (0.39 - 0.18 * f) * rng.uniform(0.8, 1.13)
+                    drop = rng.uniform(0.45, 1.18) + t * min(1.8, step / reach)
+                    axis = reach * (
+                        radial * 0.65 + side * across * rng.uniform(0.44, 0.9) - up * drop
+                    )
+                    wing = (
+                        axis.normalized().cross(radial + up * rng.uniform(-0.5, 0.9)).normalized()
+                    )
+                    tuft(leaves, anchor, axis, wing * reach * 0.53, lod)
+            # Dense growing tips continue the cone above the last full branch.
+            for wing in (across, up):
+                tuft(
+                    leaves,
+                    spine[2],
+                    spine[3] - spine[2] + (radial * 0.036 - up * 0.09) * length,
+                    wing * 0.082 * length,
+                    lod,
                 )
-            for tilt in (0.85 * (-1) ** i,) if lod else (-1.08, 0, 1.08):
-                wing = (across * cos(tilt) + up * sin(tilt)) * length * (0.34 if lod else 0.25)
-                normal = tuple(axis.cross(wing).normalized())
-                steps = 1 if lod else 3
-                for j in range(steps):
-                    coords = []
-                    uv = []
-                    for u, s in ((j, -1), (j + 1, -1), (j + 1, 1), (j, 1)):
-                        f = u / steps
-                        p = start + axis * f + wing * s
-                        p.z -= length * 0.32 * f * (1 - f)
-                        coords.append(tuple(p))
-                        uv.append((f, (1 + s) / 2))
-                    for a, b, c in ((0, 1, 2), (0, 2, 3)):
-                        leaves.add_tri(
-                            coords[a],
-                            coords[b],
-                            coords[c],
-                            normal,
-                            normal,
-                            normal,
-                            uv[a],
-                            uv[b],
-                            uv[c],
-                        )
     return k
 
 
 def conifers():
     for spec in (
-        ("spruce_valley", 13, 3.2, 2.9, 71),
-        ("spruce_ridge", 17, 2.8, 3.9, 99),
-        ("spruce_young", 7, 2, 1.85, 51),
+        ("spruce_valley", 13, 2.63, 1.85, 71),
+        ("spruce_ridge", 17, 2.84, 1.98, 99),
+        ("spruce_young", 7, 1.38, 1.02, 51),
     ):
         for lod in (False, True):
             yield spruce(*spec, lod)
@@ -261,6 +286,7 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--out", type=Path, default=Path("out/missing-assets"))
     parser.add_argument("--render", action="store_true")
+    parser.add_argument("--only", choices=("conifers", "background"))
     opts = parser.parse_args(sys.argv[sys.argv.index("--") + 1 :])
     out = opts.out.resolve()
     out.mkdir(exist_ok=True, parents=True)
@@ -269,22 +295,26 @@ def main():
         for x, w in ((0, 533), (533, 534), (1067, 533))
         for y in (0, 450)
     ]
-    build(out, "conifers", conifers(), layout, {"spruce_needles": spray()}, opts.render)
-    angle = (0.66, -1, 0.52)
-    build(
-        out,
-        "street",
-        city(),
-        [
-            (0, 0, 545, 450, angle),
-            (0, 450, 545, 450, angle),
-            (545, 0, 240, 900, (0.4, -1, 0.13)),
-            (785, 0, 385, 900, (0.48, -1, 0.24)),
-            (1170, 0, 430, 900, angle),
-        ],
-        {},
-        opts.render,
-    )
+    if opts.only != "background":
+        build(out, "conifers", conifers(), layout, {"spruce_needles": spray()}, opts.render)
+    if opts.only == "conifers":
+        return
+    if not opts.only:
+        angle = (0.66, -1, 0.52)
+        build(
+            out,
+            "street",
+            city(),
+            [
+                (0, 0, 545, 450, angle),
+                (0, 450, 545, 450, angle),
+                (545, 0, 240, 900, (0.4, -1, 0.13)),
+                (785, 0, 385, 900, (0.48, -1, 0.24)),
+                (1170, 0, 430, 900, angle),
+            ],
+            {},
+            opts.render,
+        )
 
     cache = {}
     build(
@@ -295,7 +325,7 @@ def main():
             (0, 0, 700, 450, (0.42, -1, 0.16)),
             (0, 450, 700, 450, (0.65, -1, 0.16)),
             (700, 0, 450, 900, (0.68, -1, 0.1)),
-            (1150, 0, 450, 900, (0.75, -1, 0.1)),
+            (1150, 0, 450, 900, (0.44, 1, 0.1)),
         ],
         cache,
         opts.render,

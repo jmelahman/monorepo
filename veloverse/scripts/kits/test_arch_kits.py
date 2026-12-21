@@ -106,6 +106,7 @@ def validate_missing_assets(base):
 
     for tree, height in (("valley", 13), ("ridge", 17), ("young", 7)):
         counts = []
+        lod_pairs = []
         for suffix in ("", "_lod1"):
             doc, count = check(f"spruce_{tree}{suffix}", height, "spruce_needles")
             counts.append(count)
@@ -114,6 +115,18 @@ def validate_missing_assets(base):
             tex = leaves["pbrMetallicRoughness"]["baseColorTexture"]["index"]
             uri = doc["images"][doc["textures"][tex]["source"]]["uri"]
             assert base64.b64decode(uri.split(",")[1])[25] == 6  # PNG IHDR: RGBA
+            primitive = next(
+                p
+                for p in doc["meshes"][0]["primitives"]
+                if doc["materials"][p["material"]] is leaves
+            )
+            position = doc["accessors"][primitive["attributes"]["POSITION"]]
+            assert position["min"][1] < 0.085 * height
+            assert position["max"][1] > 0.99 * height
+            lod_pairs.append((uri, position["min"], position["max"]))
+        assert lod_pairs[0][0] == lod_pairs[1][0], "Needle texture changed across LODs"
+        for near, far in zip(lod_pairs[0][1:], lod_pairs[1][1:], strict=True):
+            assert all(abs(x - y) < 0.05 for x, y in zip(near, far, strict=True)), (tree, near, far)
         assert 0 < counts[1] < counts[0] / 4
     check("bike_rack", 0.88, "steel_iron_railing")
     check("roof_vent", 0.99, "metal_hvac")
@@ -123,9 +136,11 @@ def validate_missing_assets(base):
     validate_gltf(os.path.join(base, "feat_trail_lamp.gltf"), "warm_glass_emissive")
     for name in ("cyclist_berry", "cyclist_pine", "walker_navy", "walker_berry"):
         riding = name.startswith("cyclist")
-        doc, triangles = check(name, 1.57 if riding else 1.85, "jersey")
+        height = {"cyclist_berry": 1.65, "cyclist_pine": 1.77}.get(name, 1.82)
+        doc, triangles = check(name, height, "jersey")
         assert 0 < triangles < 5000, (name, triangles)
         bb = _mesh_bbox_metres(doc)
+        assert abs(bb[3] - height) < 0.03, name
         assert (bb[1] - bb[0] > 1.5) == riding, name
 
 

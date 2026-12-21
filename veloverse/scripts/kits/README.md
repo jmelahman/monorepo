@@ -31,7 +31,9 @@ PYTHONPATH="$pillow/lib/python3.13/site-packages" blender -b --python-exit-code 
 python3 scripts/kits/test_arch_kits.py --missing out/missing-assets
 ```
 
-Omit `--render` for just the embedded glTFs. The 1600×900 sheets reimport the exports into
+Omit `--render` for just the embedded glTFs. For a visual iteration, add `--only conifers`
+or `--only background` to rebuild just that lineup after the first full run.
+The 1600×900 sheets reimport the exports into
 Cycles and frame each asset separately. Spruce pairs share branch placement; use the
 `_lod1` mesh at distance. The city set reuses the walkup kit's tank and adds grilles to
 its HVAC cluster. Pines, benches, bins and bollards already have Fab entries. Figures are
