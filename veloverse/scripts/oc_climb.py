@@ -888,8 +888,8 @@ ROAD_FINE, ROAD_FINE_SIZE = f"{SRC}/road_fine.png", 8192
 # The town's own fold map at 0.875 m (make_world_level.town_distance): at 3.5 m, blades grew in
 # the middle of the 1.2 m front walks (v168).
 ROAD_TOWN = f"{SRC}/road_town.png"
-# Clear asphalt tarmac edges (1.75 + 0.24 = 1.99 m, growing purely from the dirt verge) and keep
-# Moor/Vael dirt path lane centers open (1.2 m half-width scaled 1.46x in road_dist -> 1.36 m).
+# Clear asphalt tarmac edges (1.75 + 0.24 = 1.99 m, growing purely from the dirt verge) and
+# keep Moor/Vael dirt path loose gravel open (1.40x in road_dist -> fold starts at 1.42 m).
 ROAD_REACH = {"blade": 0.24, "plant": 0.34, "prop": 1.35}
 
 

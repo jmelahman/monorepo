@@ -378,9 +378,12 @@ def road_distance(lines, narrow=None, sandy=None, closed=None, scales=None, fore
         s = np.ones(len(p))
         if narrow is not None and key in narrow:
             # Asphalt clears to ROAD_HALF + 0.40 (2.15 m, off the shoulder), while dirt paths
-            # Keep dirt paths at 1.22x stretch so grass hugs Moor/Vael dirt shoulders tightly
-            # without encroaching onto curved mountain dirt trails (1.32x crossed ride_03_vael).
-            s[narrow[key]] = 1.22
+            # clear to their mesh's visible edge: the 2 cm top ends at PATH_HALF (1.2 m) and
+            # the 10 cm skirt runs out to 1.4 m, where it meets the ground. "Road clear"
+            # (ROAD_HALF + blade reach = 1.99 map-m) starts the grass at 1.99 / 1.40 = 1.42 m,
+            # 2 cm outside the skirt, full by 1.55 m. 1.22 left a 23 cm strip of bare ground
+            # (teal on Vael, pale/grey on Moor); stretching past 1.42 m folds onto the skirt.
+            s[narrow[key]] = 1.40
         scale += [s] * 4
         on = np.zeros(len(p), bool) if sandy is None or key not in sandy else sandy[key]
         sand += [on] * 4
