@@ -49,6 +49,14 @@ func (h *handlers) reconcileSessionActivity(ctx context.Context, sessionID int64
 }
 
 func (h *handlers) reconcileOneSessionActivity(ctx context.Context, sess *db.Session) {
+	// The startup path lists active sessions, but a positive-ID reconnect
+	// loads its row directly. Never resurrect a stopped or errored session
+	// from a lingering PTY.
+	switch sess.Status {
+	case db.SessionStatusStarting, db.SessionStatusIdle, db.SessionStatusWorking, db.SessionStatusAwaitingPerm:
+	default:
+		return
+	}
 	if !h.sessions.AgentRunning(sess.ID) {
 		return
 	}

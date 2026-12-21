@@ -70,29 +70,35 @@ is internal and kept out of the published `docs/` site.
   `waiting`; a busy screen applies `working` (for example an `awaiting_perm`
   worker approved while disconnected, or an `idle` worker that resumed). The
   derived target status is the dedupe: later restarts and reconnects see the
-  row already there and send nothing. A stored `awaiting_perm` still wins on
-  an empty/unrecognized screen, but a rendered prompt, idle screen, or busy
-  output overrides it.
+  row already there and send nothing. A stored `awaiting_perm` is overridden
+  only by a positive busy signal (agy background tasks, an OpenCode
+  spinner/busy line, Codex's working status) or a rendered idle prompt.
+  Recent output alone—including startup grace on a recovered PTY—must not
+  override it: an unrecognized dialog screen keeps `prompt-blocked` rather
+  than sending a spurious `working` notice.
 - `wsPTY` reconnect reconciliation runs before `AttachAgent` with a
   socket-independent context. `AttachAgent` only returns when the websocket
   disconnects, and `r.Context()` may already be canceled by then, so running
   reconciliation after it can silently skip the missed notice. Keep the
-  websocket open in reconnect tests while waiting for the notice.
+  websocket open in reconnect tests while waiting for the notice. A
+  positive-ID reconnect also skips `stopped` and `error` rows: only
+  `starting`, `idle`, `working` and `awaiting_perm` reconcile, or a lingering
+  PTY could revive an inactive session.
 - Status-line repaints (for example Codex's `5h limit` footer) bump
   `last_output_at` while the worker is idle, so the strong idle prompt check
   must run before recent-output/busy-status fallbacks. Don't add a bare
   `>`/`❯ ` prefix rule to the general legacy raw-tail path: an approval
   dialog's `> 1. Yes, run command` starts with the same glyph. Render the
   screen at the PTY's cols/rows (`vtscreen.Render`) instead of stripping
-  escapes from the raw stream, and when a real ready prompt is visible scan
-  permission-dialog patterns only on rendered lines newer than it so old
-  answered prompts in scrollback don't look blocked. Persistent footer hints
-  (`? for shortcuts`, `shift+tab to cycle`) are not ready-prompt anchors:
-  they stay visible while busy, and treating one as an idle prompt would
-  truncate the permission scan above it. Keep Codex busy detection anchored
-  to its status line (`• Working (12s • esc to interrupt)`); a substring
-  match on `working (` matches ordinary transcript prose and hides a missed
-  finish notice.
+  escapes from the raw stream. Scan rendered permission-dialog patterns
+  independently of a visible ready prompt: Codex keeps `› Ask Codex to do
+  anything` below an active approval dialog, so truncating the scan at the
+  prompt hides the dialog and misreports the worker as waiting-for-input.
+  Persistent footer hints (`? for shortcuts`, `shift+tab to cycle`) are not
+  ready-prompt anchors: they stay visible while busy and are not input
+  placeholders. Keep Codex busy detection anchored to its status line
+  (`• Working (12s • esc to interrupt)`); a substring match on `working (`
+  matches ordinary transcript prose and hides a missed finish notice.
 
 ### `sessions` rows don't track sandbox liveness
 

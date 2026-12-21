@@ -208,6 +208,20 @@ func TestClassifyActivity(t *testing.T) {
 			wantState: ActivityPromptBlocked,
 		},
 		{
+			name:      "permission dialog above real Codex Ask Codex prompt is prompt-blocked",
+			running:   true,
+			dbStatus:  "working",
+			harness:   "codex",
+			startedAt: now.Add(-2 * time.Minute),
+			lastOut:   now.Add(-10 * time.Second),
+			screen: "Would you like to run the following command?\r\n$ rm -rf node_modules\r\n\r\n" +
+				"1. Yes, proceed (y)\r\n2. No, and tell Codex what to do differently (esc)\r\n\r\n" +
+				"Press enter to confirm or esc to cancel\r\n\r\n" +
+				"  \x1b[1m› Ask Codex to do anything\x1b[0m\r\n\r\n" +
+				"  \x1b[2m? for shortcuts\x1b[0m\r\n",
+			wantState: ActivityPromptBlocked,
+		},
+		{
 			name:      "idle Codex screen whose transcript says working (tests pass) is waiting-for-input",
 			running:   true,
 			dbStatus:  "working",
@@ -230,13 +244,33 @@ func TestClassifyActivity(t *testing.T) {
 			wantState: ActivityWaitingForInput,
 		},
 		{
-			name:      "stale awaiting_perm with busy screen output becomes working",
+			name:      "stale awaiting_perm with recent unrecognized output stays prompt-blocked",
 			running:   true,
 			dbStatus:  "awaiting_perm",
 			harness:   "claude",
 			startedAt: now.Add(-2 * time.Hour),
 			lastOut:   now.Add(-1 * time.Second),
 			screen:    "Compiling main.go\r\n",
+			wantState: ActivityPromptBlocked,
+		},
+		{
+			name:      "stale awaiting_perm with recent output and non-matching dialog stays prompt-blocked",
+			running:   true,
+			dbStatus:  "awaiting_perm",
+			harness:   "claude",
+			startedAt: now.Add(-2 * time.Hour),
+			lastOut:   now.Add(-1 * time.Second),
+			screen:    "Allow Codex to apply this patch?\r\nsrc/main.go\r\n\r\nContinue\r\nCancel\r\n",
+			wantState: ActivityPromptBlocked,
+		},
+		{
+			name:      "stale awaiting_perm with OpenCode spinner becomes working",
+			running:   true,
+			dbStatus:  "awaiting_perm",
+			harness:   "opencode",
+			startedAt: now.Add(-2 * time.Hour),
+			lastOut:   now.Add(-1 * time.Second),
+			screen:    "\x1b[33m\u280b\x1b[0m\r\n",
 			wantState: ActivityWorking,
 		},
 		{

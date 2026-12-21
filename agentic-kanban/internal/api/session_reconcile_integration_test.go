@@ -24,6 +24,7 @@ func TestReconcileSessionActivityAppliesActiveStateTransitions(t *testing.T) {
 		harness      string
 		command      []string
 		waitFor      string
+		positiveID   bool
 		wantStatus   string
 		wantFinished int
 	}{
@@ -37,12 +38,20 @@ func TestReconcileSessionActivityAppliesActiveStateTransitions(t *testing.T) {
 			wantFinished: 1,
 		},
 		{
-			name:       "awaiting_perm screen busy becomes working",
+			name:       "awaiting_perm screen positive busy signal becomes working",
+			status:     db.SessionStatusAwaitingPerm,
+			harness:    "opencode",
+			command:    []string{"bash", "-c", `printf '\xe2\xa0\x8b\n'; sleep 30`},
+			waitFor:    "\u280b",
+			wantStatus: db.SessionStatusWorking,
+		},
+		{
+			name:       "awaiting_perm recent unrecognized output stays awaiting_perm",
 			status:     db.SessionStatusAwaitingPerm,
 			harness:    "claude",
 			command:    []string{"bash", "-c", `printf 'Compiling main.go\n'; sleep 30`},
 			waitFor:    "Compiling main.go",
-			wantStatus: db.SessionStatusWorking,
+			wantStatus: db.SessionStatusAwaitingPerm,
 		},
 		{
 			name:       "idle screen busy becomes working",
@@ -59,6 +68,26 @@ func TestReconcileSessionActivityAppliesActiveStateTransitions(t *testing.T) {
 			command:      []string{"bash", "-c", `cat "$1"; sleep 30`, "screen", "fixture"},
 			waitFor:      "Ask Codex to do anything",
 			wantStatus:   db.SessionStatusIdle,
+			wantFinished: 0,
+		},
+		{
+			name:         "reconnect skips stopped session",
+			status:       db.SessionStatusStopped,
+			harness:      "codex",
+			command:      []string{"bash", "-c", `cat "$1"; sleep 30`, "screen", "fixture"},
+			waitFor:      "Ask Codex to do anything",
+			positiveID:   true,
+			wantStatus:   db.SessionStatusStopped,
+			wantFinished: 0,
+		},
+		{
+			name:         "reconnect skips errored session",
+			status:       db.SessionStatusError,
+			harness:      "codex",
+			command:      []string{"bash", "-c", `cat "$1"; sleep 30`, "screen", "fixture"},
+			waitFor:      "Ask Codex to do anything",
+			positiveID:   true,
+			wantStatus:   db.SessionStatusError,
 			wantFinished: 0,
 		},
 	}
@@ -103,7 +132,11 @@ func TestReconcileSessionActivityAppliesActiveStateTransitions(t *testing.T) {
 				time.Sleep(25 * time.Millisecond)
 			}
 
-			e.sessions.ReconcileActivity(t.Context(), 0)
+			reconcileID := int64(0)
+			if tc.positiveID {
+				reconcileID = sess.ID
+			}
+			e.sessions.ReconcileActivity(t.Context(), reconcileID)
 			got, err := e.store.GetSession(t.Context(), sess.ID)
 			if err != nil {
 				t.Fatal(err)
@@ -114,7 +147,7 @@ func TestReconcileSessionActivityAppliesActiveStateTransitions(t *testing.T) {
 
 			// Reconciling again is a no-op: the status is already at the
 			// derived target, so it must not re-emit the finished event.
-			e.sessions.ReconcileActivity(t.Context(), 0)
+			e.sessions.ReconcileActivity(t.Context(), reconcileID)
 			resp, err := http.Get(fmt.Sprintf("%s/api/boards/%d/activity?kinds=session.finished", e.srv.URL, board.ID))
 			if err != nil {
 				t.Fatal(err)

@@ -111,13 +111,11 @@ func ClassifyActivitySize(now time.Time, running bool, dbStatus, harnessID strin
 	rendered := renderedTailLines(rawScreen, cols, rows)
 	idleAt := renderedIdlePromptIndex(rendered)
 
-	// A permission dialog's options and old scrollback must not look like an
-	// idle prompt. When a rendered ready prompt is visible, only dialog lines
-	// newer than it can still be asking for permission.
+	// Scan rendered permission-dialog lines independently of a visible idle
+	// prompt: Codex keeps its "› Ask Codex to do anything" placeholder below an
+	// active approval dialog, so truncating at the prompt would hide the
+	// dialog and misreport the worker as waiting-for-input.
 	blockScan := min(len(rendered), promptTailLines)
-	if idleAt >= 0 {
-		blockScan = min(blockScan, idleAt)
-	}
 	blocked := looksPromptBlocked(rendered[:blockScan])
 	if (dbStatus == "awaiting_perm" && blocked) ||
 		(idle >= PromptBlockedGrace && blocked) {
@@ -163,15 +161,18 @@ func ClassifyActivitySize(now time.Time, running bool, dbStatus, harnessID strin
 	}
 
 	// A stored awaiting_perm state can be stale after the prompt was answered
-	// while the server or director was unavailable. Only non-empty rendered
-	// screen content (recent output or a busy status above) overrides it; an
-	// empty or unrecognized screen keeps trusting the stored prompt state.
+	// while the server or director was unavailable. A positive busy signal
+	// (agy background tasks, an OpenCode spinner/busy line, or Codex's working
+	// status, checked above) or a rendered idle prompt overrides it. Recent
+	// output alone, including startup grace on a recovered PTY, must not: an
+	// unrecognized dialog or screen keeps the stored prompt-blocked state
+	// rather than inventing a working report.
 	awaitingPermFallback := dbStatus == "awaiting_perm"
-	if !lastOutputAt.IsZero() && idle <= WorkingWindow && (!awaitingPermFallback || len(rendered) > 0) {
+	if !awaitingPermFallback && !lastOutputAt.IsZero() && idle <= WorkingWindow {
 		info.State = ActivityWorking
 		return info
 	}
-	if lastOutputAt.IsZero() && !startedAt.IsZero() && idle <= StartupGrace && (!awaitingPermFallback || len(rendered) > 0) {
+	if !awaitingPermFallback && lastOutputAt.IsZero() && !startedAt.IsZero() && idle <= StartupGrace {
 		info.State = ActivityWorking
 		return info
 	}
