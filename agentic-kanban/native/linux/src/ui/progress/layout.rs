@@ -53,29 +53,46 @@ fn still_contents(width: i32, height: i32) -> (gtk4::Overlay, gtk4::Picture) {
     (overlay, picture)
 }
 
-/// Preview zoom is a percentage of the available column, independent of
-/// the image's intrinsic width and of the sidebar and filmstrip.
+/// Preview zoom picks each overview card's minimum width; the grid fits as
+/// many columns as the container allows. The largest step still gives two
+/// columns on a wide desktop.
 pub(crate) const THUMB_ZOOM_STEPS: u8 = 5;
 pub(crate) const DEFAULT_THUMB_ZOOM: u8 = 1;
 pub(super) const SIDEBAR_THUMB_SIZE: (i32, i32) = (64, 36);
 pub(super) const FILM_THUMB_SIZE: (i32, i32) = (176, 99);
-const VIDEO_RATIO: f64 = 16.0 / 9.0;
+pub(crate) const GRID_CARD_MIN_WIDTH: [i32; 5] = [220, 275, 340, 400, 460];
+const GRID_GAP: i32 = 16;
+const DEFAULT_RATIO: f64 = 16.0 / 9.0;
 
 pub(crate) fn clamp_thumb_zoom(step: i32) -> u8 {
     step.clamp(0, i32::from(THUMB_ZOOM_STEPS) - 1) as u8
 }
 
 // See REGRESSIONS.md: "Progress scale changes only the preview images".
-pub(crate) fn preview_width(available: i32, zoom: u8, half_slot: bool) -> i32 {
-    let percent = 40 + 15 * i64::from(clamp_thumb_zoom(i32::from(zoom)));
-    // Two-column pairs measure in half-width slots. Keep the frames near
-    // 40% of the full preview area, rather than 40% of each slot.
-    let percent = if half_slot {
-        (percent * 2).min(100)
+pub(crate) fn grid_columns(zoom: u8, available: i32) -> usize {
+    let min_width = GRID_CARD_MIN_WIDTH
+        [usize::from(clamp_thumb_zoom(i32::from(zoom))).min(GRID_CARD_MIN_WIDTH.len() - 1)];
+    let available = available.max(0);
+    (((available + GRID_GAP) / (min_width + GRID_GAP)).max(1)) as usize
+}
+
+/// Fits a still of `ratio` (width / height) inside an available box, capping
+/// width by both the box width and the height's room (which keeps the detail
+/// image from forcing the page to scroll), and lets the height follow.
+pub(crate) fn fit_size(available_w: i32, available_h: i32, ratio: f64) -> (i32, i32) {
+    let aw = available_w.max(0);
+    let ah = available_h.max(0);
+    let r = if ratio.is_finite() && ratio > 0.0 {
+        ratio
     } else {
-        percent
+        DEFAULT_RATIO
     };
-    (i64::from(available.max(0)) * percent / 100) as i32
+    if aw == 0 || ah == 0 {
+        return (0, 0);
+    }
+    let width = ((f64::from(ah) * r).floor() as i32).min(aw);
+    let height = ((f64::from(width) / r).ceil() as i32).min(ah).max(0);
+    (width, height)
 }
 
 mod imp {
@@ -83,9 +100,10 @@ mod imp {
 
     #[derive(Default)]
     pub struct PreviewFrameInner {
-        pub(super) zoom: Cell<u8>,
         pub(super) ratio: Cell<f64>,
-        pub(super) half_slot: Cell<bool>,
+        /// Detail single mode: fit inside the allocated width *and* height
+        /// instead of deriving width from the zoom step.
+        pub(super) fit: Cell<bool>,
     }
 
     #[glib::object_subclass]
@@ -110,7 +128,7 @@ mod imp {
 
         fn measure(&self, orientation: gtk4::Orientation, width: i32) -> (i32, i32, i32, i32) {
             let size = match orientation {
-                gtk4::Orientation::Vertical => self.preview_size(width).1,
+                gtk4::Orientation::Vertical if !self.fit.get() => self.preview_size(width).1,
                 _ => 0,
             };
             (0, size, -1, -1)
@@ -118,17 +136,21 @@ mod imp {
 
         fn size_allocate(&self, width: i32, height: i32, _: i32) {
             if let Some(child) = self.obj().first_child() {
-                let (w, h) = self.preview_size(width);
+                let (w, h) = if self.fit.get() {
+                    fit_size(width, height, self.ratio.get())
+                } else {
+                    self.preview_size(width)
+                };
                 child.measure(gtk4::Orientation::Horizontal, -1);
                 child.measure(gtk4::Orientation::Vertical, w);
-                child.allocate(w, h.min(height), -1, None);
+                child.allocate(w, h.max(0), -1, None);
             }
         }
     }
 
     impl PreviewFrameInner {
         fn preview_size(&self, available: i32) -> (i32, i32) {
-            let width = preview_width(available, self.zoom.get(), self.half_slot.get());
+            let width = available.max(0);
             let height = (f64::from(width) / self.ratio.get()).ceil() as i32;
             (width, height)
         }
@@ -136,19 +158,20 @@ mod imp {
 }
 
 glib::wrapper! {
-    /// A full-width layout slot with a left-aligned, proportionally sized still.
-    /// Height-for-width lets tall stacks scroll vertically rather than forcing
-    /// the viewport (and sidebar) wider via image minimum-size requests.
+    /// A card-width preview slot whose height follows the loaded still's
+    /// aspect ratio, or (in detail fit mode) whose width fits the allocated
+    /// height and ratio. Height-for-width lets the overview cards size to
+    /// their content and lets tall stacks scroll vertically rather than
+    /// forcing the viewport wider via image minimum-size requests.
     pub struct PreviewFrame(ObjectSubclass<imp::PreviewFrameInner>)
         @extends gtk4::Widget,
         @implements gtk4::Accessible, gtk4::Buildable, gtk4::ConstraintTarget;
 }
 
 impl PreviewFrame {
-    pub(super) fn new(zoom: u8) -> (Self, gtk4::Overlay, gtk4::Picture) {
+    pub(super) fn new(_zoom: u8) -> (Self, gtk4::Overlay, gtk4::Picture) {
         let frame: Self = glib::Object::new();
-        frame.imp().zoom.set(zoom);
-        frame.imp().ratio.set(VIDEO_RATIO);
+        frame.imp().ratio.set(DEFAULT_RATIO);
         frame.set_hexpand(true);
         let (overlay, picture) = still_contents(0, 0);
         overlay.remove_css_class("still-frame");
@@ -157,21 +180,41 @@ impl PreviewFrame {
         (frame, overlay, picture)
     }
 
-    pub(crate) fn set_zoom(&self, zoom: u8) {
-        self.set_slot_zoom(zoom, false);
-    }
-
-    fn set_slot_zoom(&self, zoom: u8, half_slot: bool) {
-        let previous_zoom = self.imp().zoom.replace(zoom);
-        let previous_slot = self.imp().half_slot.replace(half_slot);
-        if previous_zoom != zoom || previous_slot != half_slot {
+    pub(crate) fn set_fit(&self, fit: bool) {
+        if self.imp().fit.replace(fit) != fit {
             self.queue_resize();
         }
     }
 
     pub(crate) fn set_ratio(&self, ratio: f64) {
-        if self.imp().ratio.replace(ratio) != ratio {
+        let ratio = if ratio.is_finite() && ratio > 0.0 {
+            ratio
+        } else {
+            DEFAULT_RATIO
+        };
+        let previous = self.imp().ratio.replace(ratio);
+        if (previous - ratio).abs() > f64::EPSILON {
             self.queue_resize();
+        }
+    }
+
+    /// Keeps the box's aspect ratio in step with the still loaded into
+    /// `picture`, so the card grows to the image instead of letterboxing it.
+    pub(crate) fn follow_picture_ratio(&self, picture: &gtk4::Picture) {
+        self.sync_ratio(picture);
+        let weak = self.downgrade();
+        picture.connect_paintable_notify(move |pic| {
+            if let Some(frame) = weak.upgrade() {
+                frame.sync_ratio(pic);
+            }
+        });
+    }
+
+    fn sync_ratio(&self, picture: &gtk4::Picture) {
+        if let Some(tex) = picture.paintable().and_downcast::<gdk::Texture>() {
+            if tex.width() > 0 && tex.height() > 0 {
+                self.set_ratio(f64::from(tex.width()) / f64::from(tex.height()));
+            }
         }
     }
 }
@@ -191,9 +234,6 @@ impl PreviewPair {
             gtk4::Orientation::Vertical
         });
         self.row.set_homogeneous(columns);
-        for frame in &self.frames {
-            frame.set_slot_zoom(zoom, columns);
-        }
     }
 }
 

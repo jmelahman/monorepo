@@ -28,7 +28,6 @@ export class ProgressPage {
 
   async expectPairLayout(
     camera: string,
-    ratio: number,
     layout: "columns" | "stacked",
     view: "overview" | "compare",
   ) {
@@ -37,35 +36,75 @@ export class ProgressPage {
     await expect(a).toBeVisible();
     await expect
       .poll(() =>
-        a.evaluate(
-          (image, { view, ratio }) => {
-            const first = image.parentElement!;
-            const second = first.nextElementSibling!;
-            const wrapper = first.parentElement!.parentElement!;
-            const column = view === "overview" ? wrapper : wrapper.parentElement!;
-            const { paddingLeft, paddingRight } = getComputedStyle(column);
-            const available =
-              column.clientWidth - parseFloat(paddingLeft) - parseFloat(paddingRight);
-            const ap = first.getBoundingClientRect();
-            const bp = second.getBoundingClientRect();
-            return {
-              // Half-width slots leave room for the inter-column gap.
-              scaled: Math.abs((ap.width / available) * 100 - ratio) < 1,
-              layout:
-                Math.abs(ap.width - bp.width) > 1
-                  ? "unequal"
-                  : ap.bottom < bp.top && ap.left === bp.left
-                    ? "stacked"
-                    : ap.right < bp.left && ap.top === bp.top
-                      ? "columns"
-                      : "overlap",
-              overflows: column.scrollWidth > column.clientWidth,
-            };
-          },
-          { view, ratio },
+        a.evaluate((image) => {
+          const first = image.parentElement!;
+          const second = first.nextElementSibling!;
+          const ap = first.getBoundingClientRect();
+          const bp = second.getBoundingClientRect();
+          return {
+            layout:
+              Math.abs(ap.width - bp.width) > 1
+                ? "unequal"
+                : ap.bottom <= bp.top + 1
+                  ? "stacked"
+                  : ap.right <= bp.left + 1
+                    ? "columns"
+                    : "overlap",
+            overflows: document.documentElement.scrollWidth > document.documentElement.clientWidth,
+          };
+        }),
+      )
+      .toEqual({ layout, overflows: false });
+  }
+
+  async expectGridColumns(count: number) {
+    const grid = this.page.getByRole("list", { name: "Camera cards" });
+    await expect
+      .poll(() =>
+        grid.evaluate(
+          (el) => getComputedStyle(el).gridTemplateColumns.split(/\s+/).filter(Boolean).length,
         ),
       )
-      .toEqual({ scaled: true, layout, overflows: false });
+      .toBe(count);
+  }
+
+  // Every overview card wraps its still without adding a fixed-ratio box
+  // around it: the rendered image keeps its natural aspect and the card's
+  // height is exactly its header plus image plus padding and gap.
+  async expectCardFitsContent(camera: string) {
+    const card = this.page
+      .locator('[aria-label="Camera cards"] > li')
+      .filter({ hasText: camera })
+      .first();
+    await expect(card).toBeVisible();
+    await expect
+      .poll(() =>
+        card.evaluate((li) => {
+          const img = li.querySelector("img")!;
+          const inner = li.firstElementChild as HTMLElement;
+          const r = img.getBoundingClientRect();
+          const innerRect = inner.getBoundingClientRect();
+          const cs = getComputedStyle(inner);
+          const kids = Array.from(inner.children).filter(
+            (el): el is HTMLElement =>
+              el instanceof HTMLElement && getComputedStyle(el).display !== "none",
+          );
+          const content =
+            (parseFloat(cs.borderTopWidth) || 0) +
+            (parseFloat(cs.borderBottomWidth) || 0) +
+            (parseFloat(cs.paddingTop) || 0) +
+            (parseFloat(cs.paddingBottom) || 0) +
+            (parseFloat(cs.rowGap) || 0) * Math.max(0, kids.length - 1) +
+            kids.reduce((sum, el) => sum + el.getBoundingClientRect().height, 0);
+          const natural = img.naturalWidth / img.naturalHeight;
+          return {
+            ratioOk: r.height > 0 && Math.abs(r.width / r.height - natural) < 0.03,
+            noExtraHeight: Math.abs(innerRect.height - content) < 2,
+            notStretched: Math.abs(li.getBoundingClientRect().height - innerRect.height) < 2,
+          };
+        }),
+      )
+      .toEqual({ ratioOk: true, noExtraHeight: true, notStretched: true });
   }
 
   async cameraSidebarSize() {
@@ -78,22 +117,40 @@ export class ProgressPage {
     }));
   }
 
-  async expectSingleAtFullWidth(camera: string) {
+  async expectSingleFitted(camera: string) {
     const image = this.page.getByRole("img", { name: `${camera} (solo)`, exact: true });
     await expect(image).toHaveCount(1);
     await expect(image).toBeVisible();
     await expect
       .poll(() =>
         image.evaluate((img) => {
-          const column = img.parentElement!.parentElement!.parentElement!;
-          return (
-            img.getBoundingClientRect().width === column.getBoundingClientRect().width &&
-            column.querySelectorAll("img").length === 1 &&
-            column.scrollWidth === column.clientWidth
-          );
+          const box = img.parentElement!;
+          const host = box.parentElement!;
+          const column = host.parentElement!;
+          const meta = host.nextElementSibling as HTMLElement;
+          const br = box.getBoundingClientRect();
+          const natural = img.naturalWidth / img.naturalHeight;
+          const metaRect = meta.getBoundingClientRect();
+          return {
+            ratioOk: br.height > 0 && Math.abs(br.width / br.height - natural) < 0.03,
+            notFullWidth: br.width < column.clientWidth - 2,
+            fitsViewport: br.bottom <= window.innerHeight + 1,
+            metaBelowImage: metaRect.top >= br.bottom - 1,
+            metaInViewport: metaRect.bottom <= window.innerHeight + 1,
+            noVerticalScroll: column.scrollHeight <= column.clientHeight + 1,
+            noHorizontalScroll: column.scrollWidth <= column.clientWidth + 1,
+          };
         }),
       )
-      .toBe(true);
+      .toEqual({
+        ratioOk: true,
+        notFullWidth: true,
+        fitsViewport: true,
+        metaBelowImage: true,
+        metaInViewport: true,
+        noVerticalScroll: true,
+        noHorizontalScroll: true,
+      });
     await expect(this.page.getByRole("button", { name: "Stacked", exact: true })).toHaveCount(0);
   }
 

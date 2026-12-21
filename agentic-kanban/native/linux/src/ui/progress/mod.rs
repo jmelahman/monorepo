@@ -31,4 +31,4 @@ pub(super) use self::model::{
 };
 
 #[cfg(test)]
-pub(super) use layout::preview_width;
+pub(super) use layout::{fit_size, grid_columns, GRID_CARD_MIN_WIDTH};

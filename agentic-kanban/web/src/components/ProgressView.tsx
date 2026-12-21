@@ -1,4 +1,4 @@
-import { useEffect, useId, useMemo, useRef, useState } from "react";
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { api } from "@/api/client";
 import { queryKeys } from "@/api/keys";
@@ -8,6 +8,7 @@ import { ConfirmModal } from "@/components/Modal";
 import {
   clampIndex,
   COMPARE_MODES,
+  fitWithin,
   previewWidthPercent,
   type CompareMode,
   type DiffStyle,
@@ -118,6 +119,11 @@ export function ProgressView({
   // the previews. The wheel listener isn't passive, so Ctrl+scroll
   // doesn't zoom the page as well.
   const rootRef = useRef<HTMLDivElement>(null);
+  const detailColRef = useRef<HTMLDivElement>(null);
+  const stageHostRef = useRef<HTMLDivElement>(null);
+  const stageImgRef = useRef<HTMLImageElement>(null);
+  const [stageFit, setStageFit] = useState<{ width: number; height: number } | null>(null);
+  const [stageAspect, setStageAspect] = useState<{ url: string; ratio: number } | null>(null);
   const hasGroups = groups.length > 0;
   useEffect(() => {
     const el = rootRef.current;
@@ -272,6 +278,68 @@ export function ProgressView({
     return () => window.removeEventListener("keydown", onKey);
   }, [activeKey, modalOpen, comparing, aIdx, compareAIdx, versionIdx, itemCount, selected]);
 
+  const stageUrl = items[versionIdx] ? stillUrl(items[versionIdx]) : "";
+  const stageRatio = stageAspect?.url === stageUrl ? stageAspect.ratio : 16 / 9;
+
+  // The single detail still fits inside the height left by the header and
+  // ticket text, capped at the stage's width; it is never stretched to fill
+  // the column when that would make the page scroll.
+  useLayoutEffect(() => {
+    const col = detailColRef.current;
+    const host = stageHostRef.current;
+    if (!col || !host || activeKey == null || comparing) {
+      setStageFit((prev) => (prev === null ? prev : null));
+      return;
+    }
+    const measure = () => {
+      const img = stageImgRef.current;
+      if (img?.complete && img.naturalWidth > 0 && img.naturalHeight > 0) {
+        const ratio = img.naturalWidth / img.naturalHeight;
+        setStageAspect((prev) =>
+          prev?.url === stageUrl && Math.abs(prev.ratio - ratio) < 1e-6
+            ? prev
+            : { url: stageUrl, ratio },
+        );
+      }
+      const cs = getComputedStyle(col);
+      const padY = (parseFloat(cs.paddingTop) || 0) + (parseFloat(cs.paddingBottom) || 0);
+      const gap = parseFloat(cs.rowGap) || 0;
+      const children = Array.from(col.children).filter(
+        (child): child is HTMLElement =>
+          child instanceof HTMLElement && getComputedStyle(child).display !== "none",
+      );
+      let used = 0;
+      for (const child of children) {
+        if (child === host) continue;
+        const style = getComputedStyle(child);
+        used +=
+          child.getBoundingClientRect().height +
+          (parseFloat(style.marginTop) || 0) +
+          (parseFloat(style.marginBottom) || 0);
+      }
+      const availableHeight =
+        col.clientHeight - padY - used - gap * Math.max(0, children.length - 1);
+      const size = fitWithin(host.clientWidth, Math.max(0, availableHeight), stageRatio);
+      setStageFit((prev) =>
+        prev && Math.abs(prev.width - size.width) < 0.5 && Math.abs(prev.height - size.height) < 0.5
+          ? prev
+          : size,
+      );
+    };
+    measure();
+    const ro = new ResizeObserver(measure);
+    ro.observe(col);
+    ro.observe(host);
+    for (const child of Array.from(col.children)) {
+      if (child !== host) ro.observe(child);
+    }
+    window.addEventListener("resize", measure);
+    return () => {
+      ro.disconnect();
+      window.removeEventListener("resize", measure);
+    };
+  }, [activeKey, comparing, stageRatio, stageUrl, versionIdx, itemCount, mode]);
+
   if (groups.length === 0 && !pendingDelete) {
     return (
       <div className="flex h-full items-center justify-center bg-bg px-7 py-6">
@@ -382,7 +450,10 @@ export function ProgressView({
           </div>
         )}
         {activeGroup ? (
-          <div className="col-start-2 row-start-2 flex min-w-0 flex-col gap-4 overflow-y-auto px-7 py-6 [scrollbar-gutter:stable]">
+          <div
+            ref={detailColRef}
+            className="col-start-2 row-start-2 flex min-w-0 flex-col gap-4 overflow-y-auto px-7 py-6 [scrollbar-gutter:stable]"
+          >
             <div className="flex flex-wrap items-baseline gap-3.5">
               <button
                 type="button"
@@ -495,101 +566,113 @@ export function ProgressView({
               </div>
             )}
 
-            <div className="flex w-full min-w-0 flex-col gap-5">
-              <div className="w-full min-w-0">
-                {comparing ? (
-                  <CompareStage
-                    zoom={THUMB_ZOOM_STEPS - 1}
-                    mode={mode}
-                    a={aItem}
-                    aName={aName}
-                    b={chosen}
-                    bName={chosenName}
-                    wipe={wipe}
-                    onWipe={setWipe}
-                    diffStyle={diffStyle}
-                    gain={gain}
-                    onBroken={markBroken}
+            <div ref={stageHostRef} className="w-full min-w-0">
+              {comparing ? (
+                <CompareStage
+                  zoom={THUMB_ZOOM_STEPS - 1}
+                  mode={mode}
+                  a={aItem}
+                  aName={aName}
+                  b={chosen}
+                  bName={chosenName}
+                  wipe={wipe}
+                  onWipe={setWipe}
+                  diffStyle={diffStyle}
+                  gain={gain}
+                  onBroken={markBroken}
+                />
+              ) : (
+                // The stage is a click target for the pointer in select
+                // mode; its checkbox is the keyboard path.
+                // eslint-disable-next-line jsx-a11y/click-events-have-key-events, jsx-a11y/no-static-element-interactions
+                <div
+                  onClick={chosen ? () => selection?.toggle(chosenStillKey) : undefined}
+                  style={{
+                    width: stageFit ? `${stageFit.width}px` : "100%",
+                    aspectRatio: stageRatio,
+                  }}
+                  className={`group relative max-w-full overflow-hidden bg-bg ${choosing ? "cursor-pointer" : ""} ${
+                    choosing && selection?.selected.has(chosenStillKey) ? stillSelectedClass : ""
+                  }`}
+                >
+                  <img
+                    ref={stageImgRef}
+                    src={stageUrl}
+                    alt={`${chosen.still.caption} (${chosenName})`}
+                    onLoad={(e) => {
+                      const img = e.currentTarget;
+                      if (img.naturalWidth > 0 && img.naturalHeight > 0) {
+                        setStageAspect({
+                          url: stageUrl,
+                          ratio: img.naturalWidth / img.naturalHeight,
+                        });
+                      }
+                    }}
+                    onError={() => markBroken(chosen)}
+                    className="block h-full w-full object-contain"
                   />
-                ) : (
-                  // The stage is a click target for the pointer in select
-                  // mode; its checkbox is the keyboard path.
-                  // eslint-disable-next-line jsx-a11y/click-events-have-key-events, jsx-a11y/no-static-element-interactions
-                  <div
-                    onClick={chosen ? () => selection?.toggle(chosenStillKey) : undefined}
-                    className={`group relative aspect-video max-h-[calc(100dvh-10rem)] w-full overflow-hidden bg-bg ${choosing ? "cursor-pointer" : ""} ${
-                      choosing && selection?.selected.has(chosenStillKey) ? stillSelectedClass : ""
-                    }`}
-                  >
-                    <img
-                      src={stillUrl(chosen)}
-                      alt={`${chosen.still.caption} (${chosenName})`}
-                      onError={() => markBroken(chosen)}
-                      className="h-full w-full object-contain"
-                    />
-                    <div className="pointer-events-none absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/75 via-black/30 to-transparent px-3 pb-2.5 pt-6 font-mono text-sm text-fg-soft">
-                      {chosenName}
-                    </div>
-                    <StillCheckbox item={chosen} version={chosenName} />
-                    {items.length > 1 && !choosing && (
-                      <>
-                        <StageNav
-                          side="prev"
-                          disabled={versionIdx <= 0}
-                          onClick={() => selectVersion(versionIdx - 1)}
-                        />
-                        <StageNav
-                          side="next"
-                          disabled={versionIdx + 1 >= items.length}
-                          onClick={() => selectVersion(versionIdx + 1)}
-                        />
-                      </>
-                    )}
+                  <div className="pointer-events-none absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/75 via-black/30 to-transparent px-3 pb-2.5 pt-6 font-mono text-sm text-fg-soft">
+                    {chosenName}
                   </div>
-                )}
-              </div>
-
-              <div className="w-full pt-1">
-                <div className="font-mono text-[13px] text-fg-muted">
-                  {comparing ? `${aName} → ${chosenName}` : chosenName}
+                  <StillCheckbox item={chosen} version={chosenName} />
+                  {items.length > 1 && !choosing && (
+                    <>
+                      <StageNav
+                        side="prev"
+                        disabled={versionIdx <= 0}
+                        onClick={() => selectVersion(versionIdx - 1)}
+                      />
+                      <StageNav
+                        side="next"
+                        disabled={versionIdx + 1 >= items.length}
+                        onClick={() => selectVersion(versionIdx + 1)}
+                      />
+                    </>
+                  )}
                 </div>
-                <div className="mt-1 text-[18px] leading-snug text-fg">{chosen.still.title}</div>
-                {formattedDate && (
-                  <div className="mt-2 font-mono text-[12px] text-fg-dim">{formattedDate}</div>
-                )}
-                {chosen.still.slug && (
-                  <div className="mt-1 break-all font-mono text-[12px] text-fg-dim">
-                    {chosen.still.slug}
-                  </div>
-                )}
-                {items.length > 1 && (
-                  <div className="mt-3 flex gap-2">
-                    <button
-                      type="button"
-                      onClick={() => selectVersion(versionIdx - 1)}
-                      disabled={versionIdx <= 0}
-                      className={BTN}
-                    >
-                      ← {comparing ? "B" : "Prev"}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => selectVersion(versionIdx + 1)}
-                      disabled={versionIdx + 1 >= items.length}
-                      className={BTN}
-                    >
-                      {comparing ? "B" : "Next"} →
-                    </button>
-                  </div>
-                )}
-                {items.length > 1 && (
-                  <p className="mt-3 font-mono text-[11px] leading-relaxed text-fg-dim">
-                    {comparing
-                      ? "← → change B · Shift+← → change A · click a frame for B, Shift+click for A"
-                      : "← → step through versions"}
-                  </p>
-                )}
+              )}
+            </div>
+
+            <div className="w-full pt-1">
+              <div className="font-mono text-[13px] text-fg-muted">
+                {comparing ? `${aName} → ${chosenName}` : chosenName}
               </div>
+              <div className="mt-1 text-[18px] leading-snug text-fg">{chosen.still.title}</div>
+              {formattedDate && (
+                <div className="mt-2 font-mono text-[12px] text-fg-dim">{formattedDate}</div>
+              )}
+              {chosen.still.slug && (
+                <div className="mt-1 break-all font-mono text-[12px] text-fg-dim">
+                  {chosen.still.slug}
+                </div>
+              )}
+              {items.length > 1 && (
+                <div className="mt-3 flex gap-2">
+                  <button
+                    type="button"
+                    onClick={() => selectVersion(versionIdx - 1)}
+                    disabled={versionIdx <= 0}
+                    className={BTN}
+                  >
+                    ← {comparing ? "B" : "Prev"}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => selectVersion(versionIdx + 1)}
+                    disabled={versionIdx + 1 >= items.length}
+                    className={BTN}
+                  >
+                    {comparing ? "B" : "Next"} →
+                  </button>
+                </div>
+              )}
+              {items.length > 1 && (
+                <p className="mt-3 font-mono text-[11px] leading-relaxed text-fg-dim">
+                  {comparing
+                    ? "← → change B · Shift+← → change A · click a frame for B, Shift+click for A"
+                    : "← → step through versions"}
+                </p>
+              )}
             </div>
 
             {items.length > 1 && (

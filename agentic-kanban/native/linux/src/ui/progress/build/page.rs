@@ -45,13 +45,13 @@ pub fn build_progress_page() -> ProgressWidgets {
     grid_header.append(&grid_spacer);
     grid_header.append(&grid_count_label);
 
-    let pairs_box = gtk4::FlowBox::builder()
-        .selection_mode(gtk4::SelectionMode::None)
-        .homogeneous(true)
-        .min_children_per_line(1)
-        .max_children_per_line(1)
+    let pairs_box = gtk4::Grid::builder()
         .column_spacing(16)
         .row_spacing(16)
+        .column_homogeneous(true)
+        .row_homogeneous(false)
+        .hexpand(true)
+        .halign(gtk4::Align::Fill)
         .valign(gtk4::Align::Start)
         .build();
 
@@ -81,14 +81,18 @@ pub fn build_progress_page() -> ProgressWidgets {
         .build();
     header_row.prepend(&back_btn);
 
-    // Stage row: 16:9 main still on top, metadata + prev/next below
+    // Stage row: fitted main still on top, metadata + prev/next below
     let stage_row = gtk4::Box::builder()
         .orientation(gtk4::Orientation::Vertical)
         .spacing(16)
         .hexpand(true)
+        .vexpand(true)
         .build();
 
     let (stage, stage_overlay, stage_picture) = PreviewFrame::new(DEFAULT_THUMB_ZOOM);
+    stage.set_fit(true);
+    stage.set_vexpand(true);
+    stage.follow_picture_ratio(&stage_picture);
 
     let check_slot = || {
         gtk4::Box::builder()
@@ -128,6 +132,8 @@ pub fn build_progress_page() -> ProgressWidgets {
         .build();
     let (side_a, side_a_overlay, side_a_picture) = PreviewFrame::new(DEFAULT_THUMB_ZOOM);
     let (side_b, side_b_overlay, side_b_picture) = PreviewFrame::new(DEFAULT_THUMB_ZOOM);
+    side_a.follow_picture_ratio(&side_a_picture);
+    side_b.follow_picture_ratio(&side_b_picture);
     let side_a_tag = compare_tag(gtk4::Align::Start);
     let side_b_tag = compare_tag(gtk4::Align::Start);
     side_a_overlay.add_overlay(&side_a_tag);
@@ -192,6 +198,7 @@ pub fn build_progress_page() -> ProgressWidgets {
         .hhomogeneous(false)
         .vhomogeneous(false)
         .hexpand(true)
+        .vexpand(true)
         .build();
     stage_stack.add_named(&stage, Some("single"));
     stage_stack.add_named(&side_row, Some("stacked"));
@@ -543,6 +550,9 @@ pub fn build_progress_page() -> ProgressWidgets {
         zoom_in_btn,
         updating_zoom: Cell::new(false),
         grid_previews: RefCell::new(Vec::new()),
+        grid_cards: RefCell::new(Vec::new()),
+        grid_cols: Cell::new(0),
+        grid_attached: Cell::new(false),
         stage_preview: stage,
         compare_previews: PreviewPair {
             row: side_row,

@@ -8,23 +8,37 @@ mod progress {
         BoardProgressStill,
     };
     use crate::ui::progress::{
-        clamp_thumb_zoom, preview_width, zoom_key_step, ZoomKey, DEFAULT_THUMB_ZOOM,
+        clamp_thumb_zoom, fit_size, grid_columns, zoom_key_step, ZoomKey, GRID_CARD_MIN_WIDTH,
         THUMB_ZOOM_STEPS,
     };
     use crate::ui::progress_actions::{arrow_step, drop_missing_stills, CompareTarget, PairCache};
     use gtk4::gdk;
 
     #[test]
-    fn preview_zoom_scales_to_exactly_the_available_width() {
-        let widths = (0..THUMB_ZOOM_STEPS)
-            .map(|step| preview_width(1237, step, false))
-            .collect::<Vec<_>>();
-        assert_eq!(widths, [494, 680, 865, 1051, 1237]);
-        assert_eq!(preview_width(600, 0, true), preview_width(1200, 0, false));
-        assert_eq!(preview_width(220, 99, false), 220);
-        assert_eq!(preview_width(0, DEFAULT_THUMB_ZOOM, false), 0);
+    fn preview_zoom_grid_fits_two_columns_at_max_when_wide_enough() {
+        // A 1129px preview column fits two max-width cards with the 16px gap.
+        let max = GRID_CARD_MIN_WIDTH[usize::from(THUMB_ZOOM_STEPS - 1)];
+        assert!(2 * max + 16 <= 1129);
+        assert_eq!(grid_columns(THUMB_ZOOM_STEPS - 1, 1129), 2);
+        assert_eq!(grid_columns(THUMB_ZOOM_STEPS - 1, 2 * max + 16), 2);
+        assert_eq!(grid_columns(THUMB_ZOOM_STEPS - 1, 2 * max + 15), 1);
+        assert_eq!(grid_columns(0, 1129), 4);
+        assert_eq!(grid_columns(0, 0), 1);
         assert_eq!(clamp_thumb_zoom(-1), 0);
         assert_eq!(clamp_thumb_zoom(99), THUMB_ZOOM_STEPS - 1);
+    }
+
+    #[test]
+    fn detail_fit_keeps_ratio_and_fits_both_axes() {
+        let (w, h) = fit_size(1000, 500, 4.0);
+        assert_eq!((w, h), (1000, 250));
+        let (w, h) = fit_size(1000, 500, 0.5);
+        assert_eq!((w, h), (250, 500));
+        assert_eq!(fit_size(0, 500, 2.0), (0, 0));
+        assert_eq!(fit_size(1000, 0, 2.0), (0, 0));
+        let (w, h) = fit_size(1000, 500, f64::NAN);
+        assert!(w > 0 && h > 0);
+        assert!((f64::from(w) / f64::from(h) - 16.0 / 9.0).abs() < 0.01);
     }
 
     #[test]

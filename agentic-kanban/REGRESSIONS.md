@@ -150,26 +150,34 @@ is internal and kept out of the published `docs/` site.
 ### Progress stills must not crop to fill their box
 
 - Before and after are only comparable if both render the same way. With
-  `gtk4::ContentFit::Cover`, a 1:1 or 9:16 still in a 16:9 box is cropped and
-  zoomed while a 16:9 one is not, so one side looks zoomed in. A `Picture` as
-  a container's main child also sizes the box from its image, so differently
-  shaped stills got different-sized boxes.
+  `gtk4::ContentFit::Cover`, a 1:1 or 9:16 still in a box sized by a fixed
+  16:9 ratio is cropped and zoomed while a 16:9 one is not, so one side looks
+  zoomed in. Fitting `Contain` into a fixed 16:9 box also leaves horizontal or
+  vertical letterbox whitespace inside the card; overview cards must take their
+  height from the loaded image's own aspect ratio.
 - Stills in `native/linux/src/ui/progress/layout.rs` share `still_contents`:
-  the fit is `STILL_FIT` (`Contain`) and the `Picture` is an `Overlay` child,
-  which `Overlay` leaves out of its measurement, so the box size comes only
-  from its layout slot, not the loaded image. `progress_stills_letterbox_instead_of_cropping`
+  the fit is `STILL_FIT` (`Contain`), the `Picture` is an `Overlay` child so the
+  box size comes from its layout slot rather than the image's natural request,
+  and each `PreviewFrame` follows its picture's paintable ratio. Web overview
+  images use `h-auto w-full` with no fixed aspect box. `progress_stills_letterbox_instead_of_cropping`
   fails on `ContentFit::Cover` or a `.content_fit(gtk4::...)` there.
 
 ### Progress scale changes only the preview images
 
 - Measure scale against the space left for the preview, not against a fixed
-  pixel cap or the still's intrinsic size. At 100% both frames must fill
-  their column without forcing the column to grow.
-- Stack the before/after preview frames except at the smallest scale, where
-  pairs use two side-by-side columns. A single still needs no second column.
-  Keep the sidebar and filmstrip outside the scaled layout. In GTK, measure
-  preview height from the allocated width and reflow and resize in place
-  rather than rebuilding the cards.
+  pixel cap or the still's intrinsic size. The overview grid's columns come
+  from per-step minimum card widths: the largest step must still fit two
+  columns when the container is wide enough, not collapse to one full-width
+  column. Cards take their height from their content (top-aligned grid, no
+  equal-height stretching/FlowBox homogeneity). Stack a camera's before/after
+  previews except at the smallest scale, where pairs use two side-by-side
+  columns. A single still needs no second column. Keep the sidebar and
+  filmstrip outside the scaled layout. In GTK, measure preview height from the
+  allocated width and reflow cards in place rather than rebuilding them.
+- In one camera's detail view the single still must not be forced to the full
+  column width: cap its width by the container width and the viewport height
+  left after the header and ticket panel, keep the image's ratio, and leave no
+  vertical scrolling. Compare modes keep their full-width stage.
 
 ### Bulk progress deletion must work from the highest index down
 

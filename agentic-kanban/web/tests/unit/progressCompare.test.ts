@@ -15,6 +15,10 @@ import {
   clampIndex,
   DIFF_MAX_PIXELS,
   diffSize,
+  fitWithin,
+  GRID_CARD_MIN_WIDTH,
+  overviewGridTemplate,
+  pairPreviewLayout,
   previewWidthPercent,
 } from "@/components/progressCompare";
 
@@ -90,6 +94,42 @@ describe("preview zoom", () => {
     ).toEqual([40, 55, 70, 85, 100]);
     expect(previewWidthPercent(-1)).toBe(40);
     expect(previewWidthPercent(100)).toBe(100);
+  });
+
+  test("the overview grid widens cards with the scale and keeps the max at two columns when wide enough", () => {
+    const templates = Array.from({ length: THUMB_ZOOM_STEPS }, (_, step) =>
+      overviewGridTemplate(step),
+    );
+    templates.forEach((template, step) => {
+      expect(template).toBe(
+        `repeat(auto-fill, minmax(min(100%, ${GRID_CARD_MIN_WIDTH[step]}px), 1fr))`,
+      );
+    });
+    // A 1129px preview column fits two max-width cards with the 16px gap.
+    const maxMin = GRID_CARD_MIN_WIDTH[THUMB_ZOOM_STEPS - 1];
+    expect(2 * maxMin + 16).toBeLessThanOrEqual(1129);
+    expect(2 * GRID_CARD_MIN_WIDTH[THUMB_ZOOM_STEPS - 2] + 16).toBeLessThanOrEqual(1129);
+  });
+
+  test("pairs are side by side only at the smallest scale", () => {
+    expect(pairPreviewLayout(0, true).className).toBe("grid grid-cols-2");
+    expect(pairPreviewLayout(1, true).className).toBe("grid grid-cols-1");
+    expect(pairPreviewLayout(THUMB_ZOOM_STEPS - 1, true).className).toBe("grid grid-cols-1");
+    expect(pairPreviewLayout(0, false).className).toBe("grid grid-cols-1");
+    expect(pairPreviewLayout(3, true).width).toBe("100%");
+  });
+
+  test("fitWithin caps width by both container width and available height", () => {
+    // Wide image fits the width first.
+    expect(fitWithin(1000, 500, 4)).toEqual({ width: 1000, height: 250 });
+    // Tall image fits the available height first.
+    const tall = fitWithin(1000, 500, 0.5);
+    expect(tall.width).toBe(250);
+    expect(tall.height).toBe(500);
+    expect(fitWithin(1000, 500, 16 / 9).width).toBeCloseTo(888.888, 2);
+    expect(fitWithin(0, 500, 2)).toEqual({ width: 0, height: 0 });
+    expect(fitWithin(1000, 0, 2)).toEqual({ width: 0, height: 0 });
+    expect(fitWithin(1000, 500, Number.NaN).width).toBeGreaterThan(0);
   });
 
   const key = (k: string, mods: Partial<KeyboardEvent> = {}) => ({

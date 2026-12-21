@@ -6,13 +6,17 @@ import { createMonorepo } from "./fixtures/repo";
 import { mountRootFromConfig } from "./fixtures/seed";
 import { ProgressPage } from "./pages/ProgressPage";
 
-// 1×1 PNG; the frames are sized by the UI rather than the input dimensions.
+// 8×2 (4:1) and 4×3 (4:3) PNGs; the frames follow the image's own shape.
 const PNG = Buffer.from(
-  "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jvK0AAAAASUVORK5CYII=",
+  "iVBORw0KGgoAAAANSUhEUgAAAAgAAAACCAIAAADq9gq6AAAAEUlEQVR42mMQ0QjAihhwSQAA1zIIwVYPUnIAAAAASUVORK5CYII=",
+  "base64",
+);
+const TALL_PNG = Buffer.from(
+  "iVBORw0KGgoAAAANSUhEUgAAAAQAAAADCAIAAAA7ljmRAAAAEElEQVR42mMQ0QiAIwacHAB9TwaRzJ8t5QAAAABJRU5ErkJggg==",
   "base64",
 );
 
-test("Progress uses two columns only at minimum scale and confirms bulk deletion", async ({
+test("Progress cards fit their still, max scale keeps two columns, and bulk deletion works", async ({
   page,
 }, testInfo) => {
   const repo = await createMonorepo(mountRootFromConfig(testInfo), "project");
@@ -28,28 +32,33 @@ test("Progress uses two columns only at minimum scale and confirms bulk deletion
       [pair, "v2"],
     ]) {
       const path = join(repo, `${group}.png`);
-      await writeFile(path, PNG);
+      await writeFile(path, group === "solo" ? TALL_PNG : PNG);
       await api.attachStill(board.id, slug, path, caption, group);
     }
 
     const progress = new ProgressPage(page);
     await progress.open(board.id);
     await progress.chooseScale(1);
-    await progress.expectPairLayout(pair, 55, "stacked", "overview");
+    await progress.expectPairLayout(pair, "stacked", "overview");
+    await progress.expectCardFitsContent(pair);
     await progress.chooseScale(0);
-    await progress.expectPairLayout(pair, 40, "columns", "overview");
+    await progress.expectPairLayout(pair, "columns", "overview");
+    await progress.expectCardFitsContent(pair);
     const sidebar = await progress.cameraSidebarSize();
     await progress.chooseScale(4);
-    await progress.expectPairLayout(pair, 100, "stacked", "overview");
+    await progress.expectPairLayout(pair, "stacked", "overview");
+    await progress.expectGridColumns(2);
+    await progress.expectCardFitsContent(pair);
+    await progress.expectCardFitsContent(single);
     expect(await progress.cameraSidebarSize()).toEqual(sidebar);
     await progress.expectNoSelection();
 
-    // The detail view has no scale slider or Select; compare still fills
-    // the available width.
+    // The detail view has no scale slider or Select; a single still is fitted
+    // to the room beside the ticket text rather than stretched full-width.
     await progress.openCamera(pair);
     await progress.expectDetailChromeHidden();
     await progress.showStacked();
-    await progress.expectPairLayout(pair, 100, "stacked", "compare");
+    await progress.expectPairLayout(pair, "stacked", "compare");
     await progress.backToAll();
 
     await progress.startSelection();
@@ -77,7 +86,7 @@ test("Progress uses two columns only at minimum scale and confirms bulk deletion
         },
       ]);
     await progress.openCamera(single);
-    await progress.expectSingleAtFullWidth(single);
+    await progress.expectSingleFitted(single);
   } finally {
     await api.deleteBoard(board.id);
     await rm(repo, { recursive: true, force: true });

@@ -186,13 +186,17 @@ impl StudioWindow {
         while let Some(child) = self.progress.pairs_box.first_child() {
             self.progress.pairs_box.remove(&child);
         }
+        self.progress.grid_cards.borrow_mut().clear();
+        self.progress.grid_attached.set(false);
 
         let zoom = self.progress.zoom.get();
         let mut previews = Vec::with_capacity(pairs.len());
+        let mut cards = Vec::with_capacity(pairs.len());
         for pair in &pairs {
             let card = gtk4::Box::builder()
                 .orientation(gtk4::Orientation::Vertical)
                 .spacing(10)
+                .hexpand(true)
                 .build();
 
             let head = gtk4::Box::builder()
@@ -265,12 +269,14 @@ impl StudioWindow {
             card.add_css_class("progress-pair");
             card.append(&btn);
             card.append(&sides);
-            self.progress.pairs_box.append(&card);
+            cards.push(card.clone().upcast::<gtk4::Widget>());
             let preview = PreviewPair { row: sides, frames };
             preview.set_zoom(zoom);
             previews.push(preview);
         }
+        *self.progress.grid_cards.borrow_mut() = cards;
         *self.progress.grid_previews.borrow_mut() = previews;
+        self.progress.reflow_grid();
     }
 
     fn render_progress_detail(self: &Rc<Self>, active_group: &CaptionGroup) {

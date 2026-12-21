@@ -128,7 +128,7 @@ export function CompareStage({
             item={item}
             name={name}
             tag={tag}
-            width={layout.frameWidth}
+            width={layout.width}
             onBroken={onBroken}
           />
         ))}

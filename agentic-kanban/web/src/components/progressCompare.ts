@@ -14,21 +14,45 @@ export const COMPARE_MODES: { mode: CompareMode; label: string }[] = [
   { mode: "diff", label: "Difference" },
 ];
 
-// Width relative to the preview column, shared by the overview and detail.
+// Width relative to the preview column, shown in the scale control's label.
 // See REGRESSIONS.md: "Progress scale changes only the preview images".
 export function previewWidthPercent(step: number): number {
   return 40 + 15 * clampZoom(step);
 }
 
-// A pair uses two equal layout slots at the minimum scale. Double the
-// percentage within each half-width slot to keep each still at ~40%.
+// Minimum card width at each scale. The overview grid fits as many columns as
+// the container allows; the largest step still gives two columns on a wide
+// desktop when the container is wide enough.
+export const GRID_CARD_MIN_WIDTH = [220, 275, 340, 400, 460] as const;
+
+export function overviewGridTemplate(zoom: number): string {
+  const width = GRID_CARD_MIN_WIDTH[clampZoom(zoom)];
+  return `repeat(auto-fill, minmax(min(100%, ${width}px), 1fr))`;
+}
+
+// A pair uses two equal layout slots at the minimum scale.
 export function pairPreviewLayout(zoom: number, paired = true) {
   const columns = zoom === 0 && paired;
   return {
     className: columns ? "grid grid-cols-2" : "grid grid-cols-1",
-    width: columns ? "100%" : `${previewWidthPercent(zoom)}%`,
-    frameWidth: columns ? `${2 * previewWidthPercent(zoom)}%` : undefined,
+    width: "100%",
   };
+}
+
+// Fits an image of `ratio` (width / height) into a box without cropping or
+// growing either dimension: the width is capped by both the container width
+// and the height the viewport leaves, and the height follows the ratio.
+export function fitWithin(
+  containerWidth: number,
+  containerHeight: number,
+  ratio: number,
+): { width: number; height: number } {
+  const cw = Math.max(0, containerWidth);
+  const ch = Math.max(0, containerHeight);
+  const r = Number.isFinite(ratio) && ratio > 0 ? ratio : 16 / 9;
+  if (cw <= 0 || ch <= 0) return { width: 0, height: 0 };
+  const width = Math.min(cw, ch * r);
+  return { width, height: width / r };
 }
 
 export type DiffStyle = "abs" | "tint";

@@ -6,7 +6,7 @@ use gtk4::prelude::*;
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
-use super::layout::{PreviewFrame, PreviewPair};
+use super::layout::{grid_columns, PreviewFrame, PreviewPair};
 use super::{selection::Selection, BoardProgressStill};
 
 pub struct ProgressWidgets {
@@ -16,7 +16,7 @@ pub struct ProgressWidgets {
     pub view_stack: gtk4::Stack,
     pub camera_list_box: gtk4::Box,
     pub grid_count_label: gtk4::Label,
-    pub pairs_box: gtk4::FlowBox,
+    pub pairs_box: gtk4::Grid,
     pub title_label: gtk4::Label,
     /// "← All cameras": leaves one camera's timeline for the overview.
     pub back_btn: gtk4::Button,
@@ -58,6 +58,9 @@ pub struct ProgressWidgets {
     pub zoom_in_btn: gtk4::Button,
     pub(crate) updating_zoom: Cell<bool>,
     pub(super) grid_previews: RefCell<Vec<PreviewPair>>,
+    pub(crate) grid_cards: RefCell<Vec<gtk4::Widget>>,
+    pub(super) grid_cols: Cell<usize>,
+    pub(super) grid_attached: Cell<bool>,
     pub(super) stage_preview: PreviewFrame,
     pub(super) compare_previews: PreviewPair,
     pub(crate) overlay_preview: PreviewFrame,
@@ -105,14 +108,46 @@ impl ProgressWidgets {
         for pair in self.grid_previews.borrow().iter() {
             pair.set_zoom(zoom);
         }
+        self.reflow_grid();
     }
 
-    /// The detail stage always fills the available width.
+    /// Reassigns overview cards to the grid's current column count.
+    pub(crate) fn reflow_grid(&self) {
+        let cards = self.grid_cards.borrow();
+        if cards.is_empty() {
+            return;
+        }
+        let cols = grid_columns(self.grid_cols_zoom(), self.pairs_box.width());
+        if self.grid_attached.get() && self.grid_cols.get() == cols {
+            return;
+        }
+        for card in cards.iter() {
+            self.pairs_box.remove(card);
+        }
+        for (idx, card) in cards.iter().enumerate() {
+            self.pairs_box.attach(
+                card,
+                (idx % cols) as i32,
+                (idx / cols) as i32,
+                1,
+                1,
+            );
+        }
+        self.grid_cols.set(cols);
+        self.grid_attached.set(true);
+    }
+
+    fn grid_cols_zoom(&self) -> u8 {
+        // Kept in sync by render/resize; the widget field above is the source.
+        self.zoom.get()
+    }
+
+    /// The detail stage follows the viewport and image ratio, while compare
+    /// modes keep their full-width previews.
     pub(crate) fn set_detail_previews_full_width(&self) {
         let zoom = super::THUMB_ZOOM_STEPS - 1;
-        self.stage_preview.set_zoom(zoom);
+        self.stage_preview.set_fit(true);
         self.compare_previews.set_zoom(zoom);
-        self.overlay_preview.set_zoom(zoom);
     }
 }
 
@@ -135,6 +170,7 @@ pub(super) fn pair_side(
         .ellipsize(gtk4::pango::EllipsizeMode::End)
         .build();
     let (frame, overlay, picture) = PreviewFrame::new(zoom);
+    frame.follow_picture_ratio(&picture);
     side.append(&tag_label);
     side.append(&frame);
     (side, picture, frame, overlay)
