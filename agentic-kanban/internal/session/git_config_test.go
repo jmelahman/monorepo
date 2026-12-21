@@ -1,0 +1,251 @@
+package session
+
+import (
+	"context"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/jmelahman/kanban/internal/db"
+	"github.com/jmelahman/kanban/internal/gittest"
+	"github.com/jmelahman/kanban/internal/sandbox"
+)
+
+func TestMain(m *testing.M) {
+	gittest.IsolateEnv()
+	os.Exit(m.Run())
+}
+
+// runGitTest runs git in dir and fails the test on error. TestMain isolates
+// the environment from the caller's git config, so repo-local identity is
+// required for commits.
+func runGitTest(t *testing.T, dir string, args ...string) string {
+	t.Helper()
+	cmd := exec.Command("git", args...)
+	if dir != "" {
+		cmd.Dir = dir
+	}
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("git %s in %q: %v: %s", strings.Join(args, " "), dir, err, out)
+	}
+	return strings.TrimSpace(string(out))
+}
+
+func runGitTestErr(dir string, args ...string) (string, error) {
+	cmd := exec.Command("git", args...)
+	if dir != "" {
+		cmd.Dir = dir
+	}
+	out, err := cmd.CombinedOutput()
+	return strings.TrimSpace(string(out)), err
+}
+
+func initGitRepo(t *testing.T, dir string) string {
+	t.Helper()
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	runGitTest(t, dir, "init", "-q", "-b", "master")
+	runGitTest(t, dir, "config", "user.name", "Seed")
+	runGitTest(t, dir, "config", "user.email", "seed@example.com")
+	if err := os.WriteFile(filepath.Join(dir, "tracked.txt"), []byte("seed\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	runGitTest(t, dir, "add", "tracked.txt")
+	runGitTest(t, dir, "commit", "-q", "-m", "init")
+	return dir
+}
+
+// tempDirOutsideTmp creates a temp directory that bwrap's private /tmp still
+// lets tests see: sandbox.Args mounts a tmpfs over /tmp, so a repo under /tmp
+// would disappear inside the sandbox.
+func tempDirOutsideTmp(t *testing.T) string {
+	t.Helper()
+	for _, base := range []string{"/var/tmp", "/dev/shm"} {
+		if info, err := os.Stat(base); err != nil || !info.IsDir() {
+			continue
+		}
+		//nolint:usetesting // bwrap mounts a private /tmp, so the repo must live outside it.
+		dir, err := os.MkdirTemp(base, "kanban-sandbox-test-*")
+		if err != nil {
+			continue
+		}
+		t.Cleanup(func() { _ = os.RemoveAll(dir) })
+		return dir
+	}
+	t.Skip("no writable temp directory outside /tmp for the bwrap test")
+	return ""
+}
+
+func TestGitConfigReadOnlyBinds(t *testing.T) {
+	repo := initGitRepo(t, t.TempDir())
+	config := filepath.Join(repo, ".git", "config")
+	if got := gitConfigReadOnlyBinds(repo); !slices.Contains(got, config) {
+		t.Fatalf("gitConfigReadOnlyBinds(primary repo) = %v; want %q", got, config)
+	}
+
+	// A linked worktree's .git is a file; resolving commondir must still find
+	// the shared config in the main repo.
+	wt := filepath.Join(t.TempDir(), "wt")
+	runGitTest(t, repo, "worktree", "add", "-q", "-b", "ticket", wt, "master")
+	if got := gitConfigReadOnlyBinds(wt); !slices.Contains(got, config) {
+		t.Fatalf("gitConfigReadOnlyBinds(linked worktree) = %v; want shared %q", got, config)
+	}
+
+	configWorktree := filepath.Join(repo, ".git", "config.worktree")
+	if err := os.WriteFile(configWorktree, []byte("[core]\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if got := gitConfigReadOnlyBinds(repo); !slices.Contains(got, configWorktree) {
+		t.Fatalf("gitConfigReadOnlyBinds = %v; want existing config.worktree %q", got, configWorktree)
+	}
+
+	if got := gitConfigReadOnlyBinds(t.TempDir()); got != nil {
+		t.Fatalf("gitConfigReadOnlyBinds(non-repo) = %v; want nil", got)
+	}
+}
+
+func TestWorkerAndStandaloneSpecsMountSharedGitConfigReadOnly(t *testing.T) {
+	t.Setenv("KANBAN_CONFIG", filepath.Join(t.TempDir(), "missing.toml"))
+	root := tempDirOutsideTmp(t)
+	repo := initGitRepo(t, filepath.Join(root, "repo"))
+	body := "[sandbox]\nprofile = \"restricted\"\n"
+	if err := os.WriteFile(filepath.Join(repo, ".kanban.toml"), []byte(body), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	wt := filepath.Join(root, "wt")
+	runGitTest(t, repo, "worktree", "add", "-q", "-b", "ticket", wt, "master")
+	config := filepath.Join(repo, ".git", "config")
+
+	m := &Manager{stateDir: filepath.Join(root, "state"), store: &db.Store{}}
+	b := &db.Board{ID: 1, RepoPath: repo, BaseBranch: "master"}
+	paths := ResolvedPaths{RepoPath: repo, MountPath: wt, HasRepo: true}
+	sess := &db.Session{ID: 12, WorktreePath: wt}
+
+	worker, err := m.sandboxSpec(context.Background(), b, sess, paths, wt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	standalone, err := m.StandaloneSpec(context.Background(), b, repo, []string{wt}, map[string]string{}, "staff-1-test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, spec := range map[string]sandbox.Spec{"worker": worker, "standalone": standalone} {
+		if !slices.Contains(spec.ROBinds, config) {
+			t.Errorf("%s ROBinds = %v; want shared git config %q read-only", name, spec.ROBinds, config)
+		}
+		sb := &sandbox.Sandbox{Spec: spec}
+		args, err := sb.Args([]string{"true"}, wt)
+		if err != nil {
+			t.Fatalf("%s Args: %v", name, err)
+		}
+		// A later ro-bind over the writable .git bind is what stops writes.
+		want := []string{"--ro-bind", config, config}
+		found := false
+		for i := 0; i+len(want) <= len(args); i++ {
+			if slices.Equal(args[i:i+len(want)], want) {
+				found = true
+				break
+			}
+		}
+		if !found {
+			t.Errorf("%s args %v missing %v", name, args, want)
+		}
+	}
+}
+
+func TestWorkerSandboxCannotWriteSharedGitConfig(t *testing.T) {
+	if err := sandbox.Available(); err != nil {
+		t.Skipf("bwrap not available: %v", err)
+	}
+	t.Setenv("KANBAN_CONFIG", filepath.Join(t.TempDir(), "missing.toml"))
+	// bwrap mounts a private tmpfs at /tmp; an inherited TMPDIR from nix
+	// develop (/tmp/nix-shell.*) would not exist inside it.
+	t.Setenv("TMPDIR", "/tmp")
+	root := tempDirOutsideTmp(t)
+	repo := initGitRepo(t, filepath.Join(root, "repo"))
+	body := "[sandbox]\nprofile = \"restricted\"\n"
+	if err := os.WriteFile(filepath.Join(repo, ".kanban.toml"), []byte(body), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	wt := filepath.Join(root, "wt")
+	runGitTest(t, repo, "worktree", "add", "-q", "-b", "ticket", wt, "master")
+
+	m := &Manager{stateDir: filepath.Join(root, "state"), store: &db.Store{}}
+	b := &db.Board{ID: 1, RepoPath: repo, BaseBranch: "master"}
+	paths := ResolvedPaths{RepoPath: repo, MountPath: wt, HasRepo: true}
+	sess := &db.Session{ID: 12, WorktreePath: wt}
+	spec, err := m.sandboxSpec(context.Background(), b, sess, paths, wt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sb := &sandbox.Sandbox{ID: "test-worker", Spec: spec}
+	ctx := context.Background()
+	if _, err := sb.Run(ctx, []string{"true"}, wt); err != nil {
+		t.Skipf("bwrap cannot run in this environment: %v", err)
+	}
+
+	config := filepath.Join(repo, ".git", "config")
+	before, err := os.ReadFile(config)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// The regression: a worker worktree runs plain `git config` (no
+	// --worktree), which writes the shared config and breaks the main
+	// checkout. Inside the sandbox it must fail and leave the file untouched.
+	out, err := sb.Run(ctx, []string{"git", "-C", wt, "config", "core.worktree", wt}, wt)
+	if err == nil {
+		t.Fatalf("git config core.worktree succeeded in sandbox: %s", out)
+	}
+	if got, _ := runGitTestErr(repo, "config", "--get", "core.worktree"); got != "" {
+		t.Fatalf("shared core.worktree = %q; want unset", got)
+	}
+	after, err := os.ReadFile(config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(after) != string(before) {
+		t.Fatalf("shared git config changed after sandbox write attempt:\nbefore:\n%s\nafter:\n%s", before, after)
+	}
+
+	// The same sandbox must still be able to commit and rebase in its linked
+	// worktree: refs, objects and worktree admin data live in the writable
+	// .git bind next to the read-only config.
+	if err := os.WriteFile(filepath.Join(wt, "worker.txt"), []byte("from the sandbox\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := sb.Run(ctx, []string{"git", "-C", wt, "add", "-A"}, wt); err != nil {
+		t.Fatalf("git add in sandbox: %v: %s", err, out)
+	}
+	if out, err := sb.Run(ctx, []string{"git", "-C", wt, "commit", "-q", "-m", "worker change"}, wt); err != nil {
+		t.Fatalf("git commit in sandbox: %v: %s", err, out)
+	}
+	if got := runGitTest(t, wt, "log", "-1", "--pretty=%s"); got != "worker change" {
+		t.Fatalf("commit subject in worktree = %q; want %q", got, "worker change")
+	}
+
+	if err := os.WriteFile(filepath.Join(repo, "master.txt"), []byte("base moved\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	runGitTest(t, repo, "add", "-A")
+	runGitTest(t, repo, "commit", "-q", "-m", "master advances")
+	if out, err := sb.Run(ctx, []string{"git", "-C", wt, "rebase", "master"}, wt); err != nil {
+		t.Fatalf("git rebase in sandbox: %v: %s", err, out)
+	}
+	if got := runGitTest(t, wt, "log", "-1", "--pretty=%s"); got != "worker change" {
+		t.Fatalf("commit subject after rebase = %q; want %q", got, "worker change")
+	}
+
+	final, err := os.ReadFile(config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(final) != string(before) {
+		t.Fatalf("shared git config changed during sandbox commit/rebase:\nbefore:\n%s\nafter:\n%s", before, final)
+	}
+}

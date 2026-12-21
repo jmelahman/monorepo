@@ -179,6 +179,9 @@ func (m *Manager) sandboxSpec(ctx context.Context, board *db.Board, sess *db.Ses
 		if gitDir := filepath.Join(paths.RepoPath, ".git"); isDir(gitDir) {
 			spec.Binds = append(spec.Binds, gitDir)
 		}
+		// The shared config rides inside the writable .git bind; keep it
+		// read-only so a worker can't set core.worktree for every checkout.
+		spec.ROBinds = append(spec.ROBinds, gitConfigReadOnlyBinds(paths.RepoPath)...)
 	}
 	home, _ := os.UserHomeDir()
 	if !restricted {

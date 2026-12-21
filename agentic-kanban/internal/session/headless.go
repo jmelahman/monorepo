@@ -255,6 +255,11 @@ func (m *Manager) StandaloneSpec(ctx context.Context, b *db.Board, dir string, b
 		spec.StateHome = home
 	}
 	spec.Binds = append(spec.Binds, binds...)
+	if paths.HasRepo {
+		// Role binds (the board shell) may include the repo's .git writable;
+		// keep the shared config read-only there too.
+		spec.ROBinds = append(spec.ROBinds, gitConfigReadOnlyBinds(paths.RepoPath)...)
+	}
 	home, _ := os.UserHomeDir()
 	if !restricted {
 		spec.Binds = append(spec.Binds, sandbox.HomeBinds(home)...)
