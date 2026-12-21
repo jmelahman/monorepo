@@ -24,7 +24,7 @@ Each board chooses how much its director acts on its own via `director.mode` in 
 - **`operator`** — runs under the bundled `director-operator` skill. It owns day-to-day operations within the board's limits:
   - keeps a constant queue by starting the top queued ticket with a full brief whenever a worker slot is free (see [The queue](#the-queue));
   - receives immediate one-line notices from the server (`director.notify` defaults to `true` in operator mode) the moment a worker finishes a turn or waits for input, removing the need for a background `kanban wait` loop;
-  - on server restart, resumes its conversation, checks the board and active workers, and refills open slots;
+  - on server restart, resumes its conversation with one compact resumed-state summary (running commit and `.prev`, active harness limits, and per board its active workers, free harness slots, and top queued ticket), then refills open slots from that summary;
   - resends a brief if a worker sits at an empty prompt;
   - reviews finished diffs, reruns checks, decides when a ticket is `Done`, and lands it on `master` with linear history (`kanban ticket land` once available);
   - brokers worker permission prompts (approving only commands within the worker's task, never anything touching the live server, pushing, or rewriting history);
@@ -68,7 +68,7 @@ kanban resume   # restart the directors and lift the blocks
 
 When the server launches, it resumes directors by itself, so a board keeps running after a restart or `kanban server deploy` without anyone attaching:
 
-- A director that was on when the server stopped is **resumed**: the same conversation, plus, in operator mode, the prompt "The kanban server restarted; carry on." sent to the director itself. Your terminal and the web UI aren't interrupted; reattach whenever you like.
+- A director that was on when the server stopped is **resumed**: the same conversation, plus, in operator mode, one compact resumed-state prompt starting `The kanban server restarted; carry on.` and followed by the resumed-state summary. The summary names the running commit and `.prev` backup, active harness limits, and for each board its active workers (session id, slug, harness and activity), free slots per harness (used/limit and any limited-until time), and the top queued ticket. It fits in a single read so the director can refill open slots without querying every board first. `kanban director status --all-boards` prints the same summary on demand. Your terminal and the web UI aren't interrupted; reattach whenever you like.
 - Only directors that were running come back. Nothing new is spawned: a board whose director never ran, in either mode, waits for `kanban director start`. A director you stopped with `kanban director stop` stays stopped, and nothing starts while everything is paused.
 
 It's idempotent: a director already running is left alone. Directors start in the background after the server is listening, so launch isn't slowed; a director that fails to start is logged and the server keeps running. Worker caps (`max_sessions`, `harness_limits`) still apply to what an autostarted director spawns. To opt a board out, set `director.autostart` to `false` in `.board/board.json`:

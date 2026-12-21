@@ -3,6 +3,7 @@ package director
 import (
 	"context"
 	"log"
+	"strings"
 
 	"github.com/jmelahman/kanban/internal/board"
 )
@@ -56,12 +57,16 @@ func (d *Director) Autostart(ctx context.Context) []int64 {
 		log.Printf("director: autostart skipped: everything is paused")
 		return nil
 	}
+	// Build the resumed-state summary once per restart and hand the same text
+	// to every director autostarted now. Manual start and a later Autostart
+	// call don't pass one, so each director sees it exactly once.
+	summary := d.resumedSummaryPrompt(ctx)
 	var started []int64
 	for _, id := range d.boardIDs() {
 		if ctx.Err() != nil {
 			return started
 		}
-		ok, err := d.autostartBoard(ctx, id)
+		ok, err := d.autostartBoard(ctx, id, summary)
 		switch {
 		case err != nil:
 			log.Printf("director: board %d: autostart: %v", id, err)
@@ -75,10 +80,21 @@ func (d *Director) Autostart(ctx context.Context) []int64 {
 	return started
 }
 
+// resumedSummaryPrompt renders the restart summary for the resume prompt, or
+// empty if it can't be built.
+func (d *Director) resumedSummaryPrompt(ctx context.Context) string {
+	summary, err := d.ResumedSummary(ctx)
+	if err != nil {
+		log.Printf("director: autostart resumed summary: %v", err)
+		return ""
+	}
+	return strings.TrimSpace(summary.Text())
+}
+
 // autostartBoard resumes the board's director when the autostart decision
 // says so. The decision is made under the start/stop lock, so a director
 // started or attached meanwhile isn't started twice.
-func (d *Director) autostartBoard(ctx context.Context, boardID int64) (bool, error) {
+func (d *Director) autostartBoard(ctx context.Context, boardID int64, summary string) (bool, error) {
 	d.life.Lock()
 	defer d.life.Unlock()
 	st := d.load(boardID)
@@ -98,7 +114,7 @@ func (d *Director) autostartBoard(ctx context.Context, boardID int64) (bool, err
 	if autostartDecision(in) != autostartResume {
 		return false, nil
 	}
-	if _, err := d.startLocked(ctx, boardID); err != nil {
+	if _, err := d.startLockedWithSummary(ctx, boardID, summary); err != nil {
 		return false, err
 	}
 	return true, nil

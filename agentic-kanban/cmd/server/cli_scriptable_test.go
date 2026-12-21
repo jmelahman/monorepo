@@ -33,6 +33,8 @@ func TestReadCommandsJSONShapes(t *testing.T) {
 			fmt.Fprint(w, `[{"id":1,"name":"Main","slug":"main","repo_path":"/repo","project_dir":""}]`)
 		case r.Method == http.MethodGet && r.URL.Path == "/api/boards/7/queue":
 			fmt.Fprint(w, `{"board_id":7,"state":"running","running_workers":1,"slots":2,"ready_count":3,"workers":[]}`)
+		case r.Method == http.MethodGet && r.URL.Path == "/api/director/resumed":
+			fmt.Fprint(w, `{"version":{"short":"abc12345","has_prev":true,"previous_short":"def67890"},"harness_limits":[],"boards":[{"board_id":7,"name":"Main","slug":"main","slots":2,"used_slots":0,"workers":[],"queued":1,"top_queued":{"id":3,"slug":"next","title":"Next"}}]}`)
 		case r.Method == http.MethodGet && r.URL.Path == "/api/server/version":
 			fmt.Fprint(w, `{"version":"1.2.3","commit":"abc123"}`)
 		case r.Method == http.MethodGet && r.URL.Path == "/api/insights":
@@ -74,6 +76,37 @@ func TestReadCommandsJSONShapes(t *testing.T) {
 		}
 		if q["state"] != "running" || q["board_id"] != float64(7) {
 			t.Fatalf("queue = %v", q)
+		}
+	})
+
+	t.Run("director status --all-boards", func(t *testing.T) {
+		out, err := runCLICommand(t, directorCmd(), "status", "--all-boards", "--server", srv.URL)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, want := range []string{
+			"resumed server: commit abc12345 (prev def67890)",
+			"board 7 main",
+			"top queued: next — Next (1 queued)",
+		} {
+			if !strings.Contains(out, want) {
+				t.Errorf("director status --all-boards missing %q:\n%s", want, out)
+			}
+		}
+	})
+
+	t.Run("director status --all-boards --json", func(t *testing.T) {
+		out, err := runCLICommand(t, directorCmd(), "status", "--all-boards", "--json", "--server", srv.URL)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var summary map[string]any
+		if err := json.Unmarshal([]byte(out), &summary); err != nil {
+			t.Fatalf("director status --all-boards --json = %q: %v", out, err)
+		}
+		boards, _ := summary["boards"].([]any)
+		if len(boards) != 1 {
+			t.Fatalf("summary boards = %v", summary["boards"])
 		}
 	})
 

@@ -55,6 +55,15 @@ func (h *handlers) directorStatus(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, h.directorView(r.Context(), st))
 }
 
+func (h *handlers) directorResumedSummary(w http.ResponseWriter, r *http.Request) {
+	summary, err := h.director.ResumedSummary(r.Context())
+	if err != nil {
+		h.httpError(w, err, 500)
+		return
+	}
+	writeJSON(w, 200, summary)
+}
+
 func (h *handlers) directorStart(w http.ResponseWriter, r *http.Request) {
 	h.feed.Mark(pathID(r), activity.Consumer(director.Actor, pathID(r)))
 	st, err := h.director.Start(r.Context(), pathID(r))

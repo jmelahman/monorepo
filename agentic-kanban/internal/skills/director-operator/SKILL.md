@@ -82,10 +82,13 @@ continual progress without waiting to be asked.
 
 ## After a restart
 
-When the kanban server restarts and resumes your conversation, immediately check
-the current board state and active workers, and refill any open worker slots
-from the top of the queue. Worker finish and waiting notices resume automatically without
-restarting a wait loop.
+When the kanban server restarts and resumes your conversation, use the compact
+resumed-state summary included in the restart prompt as your first check: the
+running commit and `.prev`, active harness limits, and every board's active
+workers, free slots per harness, and top queued ticket. Refill any open worker
+slots from the top of the queue. `kanban director status --all-boards` prints
+the same summary again if you need it later. Worker finish and waiting notices
+resume automatically without restarting a wait loop.
 
 ## Environment
 

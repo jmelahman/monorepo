@@ -136,12 +136,21 @@ type commandPlan struct {
 }
 
 func (d *Director) commandPlan(h harness.Harness, st *State, fb *board.Board, projects []db.Board, root, stateHome string, stateEnv map[string]string) (commandPlan, error) {
+	return d.commandPlanResume(h, st, fb, projects, root, stateHome, stateEnv, "")
+}
+
+// commandPlanResume is commandPlan with an optional restart resumed-state
+// summary appended to the operator resume prompt.
+func (d *Director) commandPlanResume(h harness.Harness, st *State, fb *board.Board, projects []db.Board, root, stateHome string, stateEnv map[string]string, restartSummary string) (commandPlan, error) {
 	limits := fb.Limits()
 	skillName := "director"
 	start, resume := startPrompt, ""
 	if limits.Mode == board.ModeOperator {
 		skillName = "director-operator"
 		start, resume = operatorStartPrompt, operatorResumePrompt
+		if s := strings.TrimSpace(restartSummary); s != "" {
+			resume += "\n\n" + s
+		}
 	}
 	brief, err := skills.Body(skillName)
 	if err != nil {

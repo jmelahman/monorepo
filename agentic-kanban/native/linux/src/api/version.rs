@@ -3,7 +3,7 @@ use serde::Deserialize;
 /// The HTTP API version this app was built for. Bump it with `APIVersion` in
 /// `internal/api/apiversion.go`; a Go test fails until they agree. See
 /// `docs/guide/api-versions.md`.
-pub const API_VERSION: u32 = 7;
+pub const API_VERSION: u32 = 8;
 
 /// `GET /api/version`: the server's build and the API version it speaks.
 #[derive(Debug, Clone, Default, Deserialize, PartialEq, Eq)]

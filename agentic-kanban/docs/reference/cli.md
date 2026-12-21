@@ -553,13 +553,13 @@ Runs a board's [director](/guide/director). Every command takes `--board`, which
 | ------------------------------- | ----------- |
 | `director start`                | Starts the director, resuming its last conversation. |
 | `director stop`                 | Stops it and turns it off. |
-| `director status`               | Shows whether it's running, off, or on but not running (it exited on its own), its checkout, whether `.board/director.md` exists, and its budgets. |
+| `director status [--all-boards]` | Shows whether it's running, off, or on but not running (it exited on its own), its checkout, whether `.board/director.md` exists, and its budgets. With `--all-boards`, prints the compact resumed-state summary (running commit and `.prev`, active harness limits, and each board's active workers, free slots per harness, and top queued ticket) without needing `--board`. |
 | `director send <text>...`       | Types a message to it. The words are joined with spaces. |
 | `director log [-n 10]`          | Prints its last messages. `-n`, `--n` sets how many. |
 | `director screen [--lines 40]`  | Prints the bottom of its terminal as plain text. |
 | `director attach`               | Connects your terminal to its PTY. See below. |
 
-`start`, `stop` and `status` print the status, or the full status as JSON with `--json`. The budgets come from [`board.json`](/guide/board-files#board-json).
+`start`, `stop` and `status` print the status, or the full status as JSON with `--json`. `director status --all-boards` ignores `--board` and prints the same compact resumed-state summary that operator directors receive after a restart, which is useful after an interactive director resumes or when checking state by hand; add `--json` for the structured form. The budgets come from [`board.json`](/guide/board-files#board-json).
 
 ### `director attach`
 

@@ -211,6 +211,7 @@ func NewMux(d Deps) http.Handler {
 		mux.HandleFunc("POST /api/pause", h.postPause)
 		mux.HandleFunc("DELETE /api/pause", h.deletePause)
 		mux.HandleFunc("POST /api/resume", h.resumeEverything)
+		mux.HandleFunc("GET /api/director/resumed", h.directorResumedSummary)
 		mux.HandleFunc("GET /api/boards/{id}/director", h.directorStatus)
 		mux.HandleFunc("POST /api/boards/{id}/director/start", h.directorStart)
 		mux.HandleFunc("POST /api/boards/{id}/director/stop", h.directorStop)

@@ -60,6 +60,9 @@ type Config struct {
 	StateDir string
 	// APIBase is the server URL the director's CLI calls.
 	APIBase string
+	// ServerVersion reports the running binary metadata for the restart
+	// resumed-state summary. Nil leaves the commit unknown.
+	ServerVersion func() ServerVersion
 }
 
 // State is what the server remembers about a board's director.
@@ -190,6 +193,12 @@ func (d *Director) Start(ctx context.Context, boardID int64) (*Status, error) {
 }
 
 func (d *Director) startLocked(ctx context.Context, boardID int64) (*Status, error) {
+	return d.startLockedWithSummary(ctx, boardID, "")
+}
+
+// startLockedWithSummary starts the board's director, passing restartSummary
+// in the operator resume prompt when a restart is what started it.
+func (d *Director) startLockedWithSummary(ctx context.Context, boardID int64, restartSummary string) (*Status, error) {
 	if d.Paused() {
 		return nil, ErrPaused
 	}
@@ -229,7 +238,12 @@ func (d *Director) startLocked(ctx context.Context, boardID int64) (*Status, err
 				st.codexPath = ""
 			}
 		}
-		plan, err := d.commandPlan(h, &st, fb, projects, root, spec.StateHome, spec.Env)
+		var plan commandPlan
+		if restartSummary == "" {
+			plan, err = d.commandPlan(h, &st, fb, projects, root, spec.StateHome, spec.Env)
+		} else {
+			plan, err = d.commandPlanResume(h, &st, fb, projects, root, spec.StateHome, spec.Env, restartSummary)
+		}
 		if err != nil {
 			return nil, err
 		}

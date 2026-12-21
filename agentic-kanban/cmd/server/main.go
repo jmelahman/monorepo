@@ -22,6 +22,7 @@ import (
 	"github.com/jmelahman/kanban/internal/attachstore"
 	"github.com/jmelahman/kanban/internal/config"
 	"github.com/jmelahman/kanban/internal/db"
+	"github.com/jmelahman/kanban/internal/deploy"
 	"github.com/jmelahman/kanban/internal/director"
 	"github.com/jmelahman/kanban/internal/errreport"
 	"github.com/jmelahman/kanban/internal/filesync"
@@ -353,6 +354,10 @@ func run(addr, dataDirOverride, worktreesDirOverride string, inMemory bool) erro
 		Bus:                  bus,
 		StateDir:             filepath.Join(cfg.DataDir, "director"),
 		APIBase:              apiBase,
+		ServerVersion: func() director.ServerVersion {
+			build := Build()
+			return director.ServerVersionFor(build.Version, build.Commit, deploy.ResolveBinPath(cfg.DataDir))
+		},
 	})
 	// SRE alerts go through the staff-session API. The compiler enforces
 	// *director.Director.SendStaff; delivery is asynchronous inside the

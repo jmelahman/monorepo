@@ -616,10 +616,45 @@ only you can decide. Its budgets are board.json's "director" settings.`,
 		c.Flags().BoolVar(&asJSON, "json", false, "Print JSON")
 		return c
 	}
-	status := statusCmd("status", "Show whether the director runs, and its budgets",
-		func(ctx context.Context, c *client.Client, id int64) (client.DirectorStatus, error) {
-			return c.Director(ctx, id)
-		})
+	var (
+		statusAllBoards bool
+		statusJSON      bool
+	)
+	status := &cobra.Command{
+		Use:   "status",
+		Short: "Show whether the director runs, and its budgets",
+		Args:  cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			c := client.New(resolveURL(cmd, serverURL), nil)
+			out := cmd.OutOrStdout()
+			if statusAllBoards {
+				summary, err := c.ResumedSummary(cmd.Context())
+				if err != nil {
+					return err
+				}
+				if statusJSON {
+					return writeJSONOut(out, summary)
+				}
+				_, err = fmt.Fprint(out, summary.Text())
+				return err
+			}
+			id, err := envBoard(boardID)
+			if err != nil {
+				return err
+			}
+			st, err := c.Director(cmd.Context(), id)
+			if err != nil {
+				return err
+			}
+			if statusJSON {
+				return writeJSONOut(out, st)
+			}
+			printDirector(out, st)
+			return nil
+		},
+	}
+	status.Flags().BoolVar(&statusAllBoards, "all-boards", false, "Show the compact resumed-state summary for every board")
+	status.Flags().BoolVar(&statusJSON, "json", false, "Print JSON")
 	start := statusCmd("start", "Start the director, resuming its conversation",
 		func(ctx context.Context, c *client.Client, id int64) (client.DirectorStatus, error) {
 			return c.StartDirector(ctx, id)

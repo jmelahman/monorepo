@@ -10,6 +10,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/jmelahman/kanban/internal/resumed"
 )
 
 // Activity mirrors activity.Entry: one thing that happened on a board.
@@ -237,6 +239,20 @@ func (c *Client) text(ctx context.Context, path string, w io.Writer) error {
 	}
 	_, err = io.Copy(w, resp.Body)
 	return err
+}
+
+// ResumedSummary is the all-boards state summary after a restart.
+type ResumedSummary = resumed.Summary
+
+// ResumedSummary fetches the compact all-boards resumed state summary:
+// GET /api/director/resumed.
+func (c *Client) ResumedSummary(ctx context.Context) (ResumedSummary, error) {
+	var out ResumedSummary
+	raw, err := c.do(ctx, http.MethodGet, "/api/director/resumed", nil, http.StatusOK)
+	if err != nil {
+		return out, err
+	}
+	return out, json.Unmarshal(raw, &out)
 }
 
 // DirectorStatus mirrors director.Status.

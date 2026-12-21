@@ -90,6 +90,8 @@ type Options struct {
 	// Sandbox leaves sessions non-direct so restricted-profile state/config
 	// tests exercise the real sandbox spec without starting bubblewrap.
 	Sandbox bool
+	// ServerVersion supplies build metadata for resumed-state summaries.
+	ServerVersion func() director.ServerVersion
 }
 
 // NoticeRecorder is a director AgentIO that records notices sent to it, for
@@ -184,7 +186,7 @@ func NewWithOptions(t testing.TB, opts Options) *Env {
 
 	directors := director.New(director.Config{
 		Store: store, Sessions: sessionMgr, AgentIO: opts.DirectorIO, Decision: opts.Decision,
-		StateDir: filepath.Join(dir, "director"),
+		StateDir: filepath.Join(dir, "director"), ServerVersion: opts.ServerVersion,
 	})
 
 	handler := api.NewMux(api.Deps{

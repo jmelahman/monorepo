@@ -2,6 +2,7 @@ package director_test
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -73,7 +74,15 @@ func TestAutostartResumesOnlyRunningDirectors(t *testing.T) {
 		ids[c.name] = b.ID
 	}
 
-	cfg := director.Config{Store: e.Store, Sessions: e.Sessions, StateDir: filepath.Join(e.Dir, "director"), APIBase: e.Server.URL}
+	cfg := director.Config{
+		Store: e.Store, Sessions: e.Sessions, StateDir: filepath.Join(e.Dir, "director"), APIBase: e.Server.URL,
+		ServerVersion: func() director.ServerVersion {
+			return director.ServerVersion{
+				Version: "v1", Commit: "0123456789abcdef", Short: "01234567",
+				PreviousCommit: "fedcba9876543210", PreviousShort: "fedcba98", HasPrev: true,
+			}
+		},
+	}
 	d := director.New(cfg)
 	for _, name := range []string{"resumed", "optout", "stopped"} {
 		if _, err := d.SetAgent(ctx, ids[name], "claude"); err != nil {
@@ -132,7 +141,27 @@ func TestAutostartResumesOnlyRunningDirectors(t *testing.T) {
 	if i := slices.Index(argv, "--resume"); i < 0 || i+1 >= len(argv) || argv[i+1] != conv {
 		t.Fatalf("resumed director doesn't resume conversation %s: %q", conv, argv)
 	}
-	if !slices.Contains(argv, "The kanban server restarted; carry on.") {
+	foundPrompt := false
+	for _, arg := range argv {
+		if strings.HasPrefix(arg, "The kanban server restarted; carry on.") {
+			foundPrompt = true
+			if n := strings.Count(arg, "resumed server:"); n != 1 {
+				t.Fatalf("resume prompt has %d resumed-state summaries, want exactly 1: %q", n, arg)
+			}
+			for _, want := range []string{
+				"resumed server: commit 01234567 (prev fedcba98)",
+				"harness limits: none",
+				fmt.Sprintf("board %d resumed", ids["resumed"]),
+				"slots: 0/2 used, 2 free",
+				"top queued: none (0 queued)",
+			} {
+				if !strings.Contains(arg, want) {
+					t.Errorf("resume prompt missing %q:\n%s", want, arg)
+				}
+			}
+		}
+	}
+	if !foundPrompt {
 		t.Fatalf("resumed director wasn't given the resume prompt: %q", argv)
 	}
 

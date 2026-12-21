@@ -306,6 +306,10 @@ Returns the director's status: `{ "board_id", "enabled", "running", "agent", "cl
 - `jobs` are the board's queued and running jobs.
 - `enabled` without `running` means it exited on its own.
 
+### `GET /api/director/resumed`
+
+Returns the compact all-boards resumed-state summary sent to operator directors after a server restart and printed by `kanban director status --all-boards`: `{ "version", "harness_limits", "boards" }`. `version` carries the running build's `version`, `commit`, `short`, and, when a `.prev` backup exists, `previous_commit`, `previous_short` and `has_prev`. `harness_limits` lists active global limits as `{ "harness", "until", "status" }`. Each board has `"board_id"`, `"name"`, `"slug"`, `"slots"`, `"used_slots"`, `"harnesses"` (per-harness `used`, optional `limit`, `limited_until` and `usage_status`), `"workers"` (`session_id`, `slug`, `harness`, `activity`), `"queued"`, and optional `"top_queued"` (`id`, `slug`, `title`).
+
 ### `POST /api/boards/{id}/director/start`, `POST /api/boards/{id}/director/stop`
 
 Starts the director, or stops it and turns it off. Both return the status. Starting fails with 400 while everything is paused.
