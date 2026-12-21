@@ -3,6 +3,7 @@ import { type ReactNode, useState } from "react";
 import { api, type Session } from "@/api/client";
 import { queryKeys } from "@/api/keys";
 import { ticketStore, useTicket } from "@/store";
+import { Button } from "./Button";
 import { StillsSection } from "./StillsSection";
 import { ignoreNotFound } from "./studioHelpers";
 import { DEFAULT_LABEL_TAXONOMY } from "./studio/boardFilter";
@@ -17,11 +18,15 @@ export function InfoPanel({
   boardId,
   session,
   columnName,
+  canStart = false,
+  onStart,
 }: {
   ticketId: number;
   boardId: number;
   session: Session | null;
   columnName?: string;
+  canStart?: boolean;
+  onStart?: () => void;
 }) {
   const ticket = useTicket(ticketId);
   const fileQ = useQuery({
@@ -62,6 +67,13 @@ export function InfoPanel({
             Status
           </h2>
           <div className="text-fg">{statusDisplay}</div>
+          {canStart && onStart && (
+            <div className="mt-2.5">
+              <Button type="button" variant="primary" size="md" onClick={onStart}>
+                Start Session
+              </Button>
+            </div>
+          )}
         </div>
         <div>
           <h2

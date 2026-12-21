@@ -2,6 +2,20 @@ use crate::api::*;
 use serde::{Deserialize, Serialize};
 use std::time::Duration;
 
+/// Builds the JSON payload for `POST /api/boards/{id}/tickets`, omitting an
+/// empty description.
+pub fn create_ticket_payload(column_id: i64, title: &str, body: &str) -> serde_json::Value {
+    let mut payload = serde_json::json!({
+        "column_id": column_id,
+        "title": title,
+    });
+    let body = body.trim();
+    if !body.is_empty() {
+        payload["body"] = serde_json::Value::String(body.to_string());
+    }
+    payload
+}
+
 impl ApiClient {
     pub fn new(base_url: String) -> Result<Self, String> {
         let http = reqwest::Client::builder()
@@ -76,14 +90,12 @@ impl ApiClient {
         board_id: i64,
         column_id: i64,
         title: &str,
+        body: &str,
     ) -> Result<Ticket, String> {
         self.send_json(
             reqwest::Method::POST,
             &format!("/api/boards/{board_id}/tickets"),
-            &serde_json::json!({
-                "column_id": column_id,
-                "title": title,
-            }),
+            &create_ticket_payload(column_id, title, body),
         )
         .await
     }

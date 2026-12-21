@@ -101,6 +101,7 @@ pub(crate) struct TicketInfoKey {
     pub col_name: String,
     pub slug: String,
     pub session_status: Option<String>,
+    pub can_start: bool,
     pub open_question: Option<String>,
     /// Whether the ticket's `.board/` file has loaded (notes say "Loading…"
     /// until then).

@@ -259,4 +259,16 @@ mod tests {
         assert_eq!(fallback.active_workers, 1);
         assert_eq!(fallback.chip_label(), "● REVIEWING 1/2 · QUEUED 0");
     }
+
+    #[test]
+    fn create_ticket_payload_includes_non_empty_description() {
+        assert_eq!(
+            create_ticket_payload(3, "Fix bug", "   "),
+            serde_json::json!({"column_id": 3, "title": "Fix bug"})
+        );
+        assert_eq!(
+            create_ticket_payload(3, "Fix bug", "  Details here\nline two  "),
+            serde_json::json!({"column_id": 3, "title": "Fix bug", "body": "Details here\nline two"})
+        );
+    }
 }

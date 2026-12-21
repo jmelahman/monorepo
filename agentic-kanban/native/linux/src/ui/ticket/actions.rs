@@ -96,6 +96,8 @@ impl StudioWindow {
         let Some(sel) = self.state.borrow().selected_ticket.clone() else {
             return;
         };
+        self.state.borrow_mut().ticket_tab = TicketTab::Agent;
+        self.set_ticket_tab_active(TicketTab::Agent);
         self.ticket.show_idle(
             "STARTING SESSION…",
             "Preparing the ticket's agent terminal.",

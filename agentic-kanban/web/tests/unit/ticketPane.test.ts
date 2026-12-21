@@ -12,6 +12,7 @@ import {
   agentLine,
   answeredQuestion,
   buildTaskRows,
+  canStartSession,
   defaultTicketTab,
   formatDurationSecs,
   formatJobRows,
@@ -43,6 +44,21 @@ describe("session lifecycle helpers", () => {
     expect(agentAttachable("idle", "exited", false)).toBe(false);
     expect(agentAttachable("idle", "exited", true)).toBe(true);
     expect(agentAttachable("stopped", "", true)).toBe(false);
+  });
+
+  test("canStartSession offers Start only when no agent is running, starting, or cleaned up", () => {
+    expect(canStartSession(null)).toBe(true);
+    expect(canStartSession({ status: "stopped", activity: "" })).toBe(true);
+    expect(canStartSession({ status: "error", activity: "" })).toBe(true);
+    expect(canStartSession({ status: "idle", activity: "exited" })).toBe(true);
+    expect(canStartSession({ status: "idle", activity: "exited" }, true)).toBe(false);
+    expect(canStartSession({ status: "starting", activity: "" })).toBe(false);
+    expect(canStartSession({ status: "working", activity: "working" })).toBe(false);
+    expect(canStartSession({ status: "idle", activity: "" })).toBe(false);
+    expect(canStartSession({ status: "stopped", activity: "", worktree_cleaned_at: 123 })).toBe(
+      false,
+    );
+    expect(canStartSession({ status: "stopped", activity: "" }, false, true)).toBe(false);
   });
 
   test("defaultTicketTab opens Agent only for a running, non-waiting worker", () => {

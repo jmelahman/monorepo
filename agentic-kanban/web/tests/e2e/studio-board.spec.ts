@@ -106,10 +106,10 @@ test.describe("Studio board view", () => {
     await studio.topBar.boardSwitch.click();
     await studio.topBar.expectMainView("board");
     await expect(studio.boardView).toBeVisible();
-    // Like native, the Board view has no header strip: no BOARD label, no
-    // New ticket button (N still opens the modal).
+    // Like native, the Board view has no header strip above the columns;
+    // the visible New ticket button lives in the top bar (and N still works).
     await expect(studio.boardHeader).toHaveCount(0);
-    await expect(studio.newTicketButton).toBeHidden();
+    await expect(studio.newTicketButton).toBeVisible();
 
     // Columns appear in native order, merged across alpha and beta (Doing + doing merged).
     const columnNames = studio.boardView.locator("[data-board-column]");
@@ -213,11 +213,11 @@ test.describe("Studio board view", () => {
     const studio = new StudioPage(page);
     await studio.goto(director.id);
     await expect(studio.overview).toBeVisible();
-    await expect(studio.newTicketButton).toHaveCount(0);
+    await expect(studio.newTicketButton).toBeVisible();
     await studio.topBar.selectProject(String(alpha.id));
 
     await studio.openNewTicketByKey();
-    await studio.newTicketModal.expectTitleOnly();
+    await studio.newTicketModal.expectFields();
     const title = "Create in the selected project";
     await studio.newTicketModal.create(`  ${title}  `);
     await expect(studio.ticketPane.root).toContainText(title);
@@ -236,6 +236,130 @@ test.describe("Studio board view", () => {
     await studio.ticketPane.archiveByKey();
     await studio.ticketSidebar.expectClosed();
     await studio.expectBoardTicket(title, false);
+  });
+
+  test("creates a ticket with a description and starts it using only visible controls", async ({
+    page,
+    projects: { director },
+  }, testInfo) => {
+    await standInDirector(page, director.id);
+
+    const sessionCreates: string[] = [];
+    const sessionStarts: string[] = [];
+    let createdTicketId = 0;
+    let mockSession: Record<string, unknown> | null = null;
+    await page.route(`**/api/boards/${director.id}/state`, async (route) => {
+      const response = await route.fetch();
+      if (!mockSession) return route.fulfill({ response });
+      const data = (await response.json()) as { sessions: unknown[] };
+      data.sessions = [...data.sessions, mockSession];
+      await route.fulfill({ json: data });
+    });
+    await page.route(`**/api/boards/${director.id}/tickets`, async (route) => {
+      if (route.request().method() !== "POST") return route.fallback();
+      const response = await route.fetch();
+      const ticket = (await response.json()) as { id: number };
+      createdTicketId = ticket.id;
+      await route.fulfill({ response });
+    });
+    await page.route("**/api/tickets/*/session", async (route) => {
+      if (route.request().method() !== "POST") return route.fallback();
+      sessionCreates.push(route.request().url());
+      mockSession = {
+        id: 941,
+        ticket_id: createdTicketId,
+        worktree_path: "/tmp/wt/visible-controls",
+        branch_name: "kanban/visible-controls",
+        status: "stopped",
+        harness: "claude",
+      };
+      return route.fulfill({ json: mockSession });
+    });
+    await page.route("**/api/sessions/941/start", async (route) => {
+      if (route.request().method() !== "POST") return route.fallback();
+      sessionStarts.push(route.request().url());
+      mockSession = {
+        id: 941,
+        ticket_id: createdTicketId,
+        worktree_path: "/tmp/wt/visible-controls",
+        branch_name: "kanban/visible-controls",
+        status: "idle",
+        activity: "",
+        harness: "claude",
+      };
+      return route.fulfill({ json: mockSession });
+    });
+    await page.route("**/api/sessions/941/worker-models", (route) =>
+      route.fulfill({
+        json: {
+          harness: "claude",
+          requested_model: "claude-sonnet-5-5",
+          observed_models: ["claude-sonnet-5-5"],
+        },
+      }),
+    );
+    await page.route("**/api/sessions/941/diff", (route) =>
+      route.fulfill({ json: { base: "master", patch: "" } }),
+    );
+    await page.routeWebSocket(/\/ws\/sessions\/941\/pty/, (ws) => {
+      ws.send("worker ready\r\n");
+    });
+
+    const studio = new StudioPage(page);
+    await studio.goto(director.id);
+    await studio.topBar.boardSwitch.click();
+    await studio.topBar.expectMainView("board");
+
+    // 1. Open New ticket modal via the visible top-bar button.
+    await studio.openNewTicketByButton();
+    const title = "Visible create and start";
+    const description = "Add a clear button and description field.\nThen start from Info.";
+    await studio.newTicketModal.title.fill(title);
+    await studio.newTicketModal.description.fill(description);
+    const modalShot = testInfo.outputPath("web-new-ticket-modal.png");
+    await page.screenshot({ path: modalShot });
+    await testInfo.attach("web-new-ticket-modal", { path: modalShot, contentType: "image/png" });
+
+    // 2. Submit using the visible Create button.
+    await studio.newTicketModal.submit.click();
+    await expect(studio.newTicketModal.root).toBeHidden();
+
+    // 3. Ticket opens on Info with description and visible Start Session button.
+    await studio.ticketPane.expectActiveTab("Info");
+    await expect(studio.ticketPane.description).toHaveText(description);
+    await expect(studio.ticketPane.startButton).toBeVisible();
+    expect(sessionCreates).toEqual([]);
+    expect(sessionStarts).toEqual([]);
+
+    const state = await api.boardState(director.id);
+    expect(state.tickets).toContainEqual(
+      expect.objectContaining({
+        id: createdTicketId,
+        title,
+        body: description,
+      }),
+    );
+
+    const infoShot = testInfo.outputPath("web-ticket-info-start.png");
+    await page.screenshot({ path: infoShot });
+    await testInfo.attach("web-ticket-info-start", { path: infoShot, contentType: "image/png" });
+
+    // 4. Start directly from the Info tab using its visible Start Session button.
+    await studio.ticketPane.startButton.click();
+    await studio.ticketPane.expectActiveTab("Agent");
+    await expect.poll(() => sessionCreates.length).toBe(1);
+    await expect.poll(() => sessionStarts.length).toBe(1);
+    await expect(
+      studio.ticketPane.root.getByText(/claude · Requested: claude-sonnet-5-5/),
+    ).toBeVisible();
+    await expect(studio.ticketPane.root.locator('[data-terminal="true"]')).toBeVisible();
+
+    const startedShot = testInfo.outputPath("web-ticket-started-agent.png");
+    await page.screenshot({ path: startedShot });
+    await testInfo.attach("web-ticket-started-agent", {
+      path: startedShot,
+      contentType: "image/png",
+    });
   });
 
   test("N creates on the director board when all projects are selected", async ({

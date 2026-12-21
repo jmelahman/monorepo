@@ -8,12 +8,22 @@ impl StudioWindow {
         self.form_modal_kind.set(FormModalKind::NewTicket);
         self.form_modal.open(
             "New ticket",
-            &[FieldSpec {
-                label: "TITLE",
-                placeholder: "ticket title",
-                value: "",
-                mono: false,
-            }],
+            &[
+                FieldSpec {
+                    label: "TITLE",
+                    placeholder: "ticket title",
+                    value: "",
+                    mono: false,
+                    multiline: false,
+                },
+                FieldSpec {
+                    label: "DESCRIPTION (OPTIONAL)",
+                    placeholder: "",
+                    value: "",
+                    mono: false,
+                    multiline: true,
+                },
+            ],
             "Create",
         );
     }
@@ -28,18 +38,21 @@ impl StudioWindow {
                     placeholder: "board name",
                     value: "",
                     mono: false,
+                    multiline: false,
                 },
                 FieldSpec {
                     label: "REPOSITORY PATH",
                     placeholder: "/host/path/to/repo",
                     value: "",
                     mono: true,
+                    multiline: false,
                 },
                 FieldSpec {
                     label: "PROJECT DIRECTORY (OPTIONAL)",
                     placeholder: "services/api",
                     value: "",
                     mono: true,
+                    multiline: false,
                 },
             ],
             "Create",
@@ -57,6 +70,10 @@ impl StudioWindow {
         let values = self.form_modal.values();
         let title = values
             .first()
+            .map(|s| s.trim().to_string())
+            .unwrap_or_default();
+        let description = values
+            .get(1)
             .map(|s| s.trim().to_string())
             .unwrap_or_default();
         if title.is_empty() {
@@ -99,7 +116,10 @@ impl StudioWindow {
         let weak = Rc::downgrade(self);
         glib::MainContext::default().spawn_local(async move {
             let res = tokio
-                .spawn(async move { api.create_ticket(board_id, column_id, &title).await })
+                .spawn(async move {
+                    api.create_ticket(board_id, column_id, &title, &description)
+                        .await
+                })
                 .await;
             let Some(s) = weak.upgrade() else { return };
             match res {

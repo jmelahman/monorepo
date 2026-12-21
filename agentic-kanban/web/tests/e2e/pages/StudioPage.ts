@@ -75,6 +75,12 @@ export class StudioPage {
     await expect(this.newTicketModal.title).toBeFocused();
   }
 
+  async openNewTicketByButton() {
+    await expect(this.newTicketButton).toBeVisible();
+    await this.newTicketButton.click();
+    await expect(this.newTicketModal.title).toBeFocused();
+  }
+
   overviewTicket(title: string) {
     return this.overview.getByRole("button", { name: title, exact: true });
   }
@@ -96,11 +102,15 @@ export class TicketPane {
   readonly root: Locator;
   readonly tabs: Locator;
   readonly header: Locator;
+  readonly description: Locator;
+  readonly startButton: Locator;
 
   constructor(readonly page: Page) {
     this.root = page.locator("[data-session-view]");
     this.tabs = this.root.getByRole("navigation", { name: "Ticket views" }).getByRole("button");
     this.header = this.root.locator(":scope > header");
+    this.description = this.root.locator("[data-ticket-description]");
+    this.startButton = this.root.getByRole("button", { name: "Start Session", exact: true });
   }
 
   async expectWidth(width: number) {
@@ -155,24 +165,30 @@ export class TicketPane {
 class NewTicketModal {
   readonly root: Locator;
   readonly title: Locator;
+  readonly description: Locator;
   readonly submit: Locator;
 
   constructor(page: Page) {
     this.root = page.getByRole("dialog", { name: "New ticket" });
     this.title = this.root.getByRole("textbox", { name: "Title" });
+    this.description = this.root.getByRole("textbox", { name: "Description" });
     this.submit = this.root.getByRole("button", { name: "Create", exact: true });
   }
 
-  async expectTitleOnly() {
+  async expectFields() {
     await expect(this.title).toHaveAttribute("placeholder", "ticket title");
-    await expect(this.root.locator("input, select, textarea")).toHaveCount(1);
+    await expect(this.description).toHaveAttribute("placeholder", "optional description");
+    await expect(this.root.locator("input, select, textarea")).toHaveCount(2);
     await expect(this.submit).toBeDisabled();
     await this.title.fill("   ");
     await expect(this.submit).toBeDisabled();
   }
 
-  async create(title: string) {
+  async create(title: string, description?: string) {
     await this.title.fill(title);
+    if (description !== undefined) {
+      await this.description.fill(description);
+    }
     await this.submit.click();
     await expect(this.root).toBeHidden();
   }

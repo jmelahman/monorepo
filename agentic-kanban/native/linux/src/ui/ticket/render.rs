@@ -17,7 +17,7 @@ use super::build::{build_diff_file_code, empty_tab_card, section_heading};
 use super::model::{now_unix_secs, StillKey, WorkerKey};
 
 impl StudioWindow {
-    fn set_ticket_tab_active(&self, tab: TicketTab) {
+    pub(super) fn set_ticket_tab_active(&self, tab: TicketTab) {
         let active = match tab {
             TicketTab::Agent => 0,
             TicketTab::Terminal => 1,
@@ -255,11 +255,12 @@ impl StudioWindow {
             .map(|c| c.name.clone())
             .unwrap_or_default();
         let ft = st.selected_file_ticket.as_ref();
-        let session_status = bs
-            .sessions
-            .iter()
-            .find(|s| s.ticket_id == sel.ticket_id)
-            .map(|s| s.status.clone());
+        let session = bs.sessions.iter().find(|s| s.ticket_id == sel.ticket_id);
+        let session_status = session.map(|s| s.status.clone());
+        let can_start = super::can_start_session(
+            session,
+            session.is_some_and(|s| self.ticket.spawn_agent_for.get() == Some(s.id)),
+        );
         let stills = ft.map(|f| pick_stills(&f.attachments)).unwrap_or_default();
         let show_a = self.ticket.show_still_a.get();
         let shown = if show_a {
@@ -298,6 +299,7 @@ impl StudioWindow {
             col_name,
             slug: ticket.slug.clone(),
             session_status,
+            can_start,
             open_question: ft.and_then(|f| f.open_question()).map(str::to_string),
             file_loaded: ft.is_some(),
             reporter,
@@ -368,7 +370,28 @@ impl StudioWindow {
             .xalign(0.0)
             .selectable(true)
             .build();
-        grid.attach(&status, 0, 1, 1, 1);
+        let status_col = gtk4::Box::builder()
+            .orientation(gtk4::Orientation::Vertical)
+            .spacing(10)
+            .halign(gtk4::Align::Start)
+            .valign(gtk4::Align::Start)
+            .build();
+        status_col.append(&status);
+        if info.can_start {
+            let start_btn = gtk4::Button::builder()
+                .label("Start Session")
+                .css_classes(["studio-btn-primary"])
+                .halign(gtk4::Align::Start)
+                .build();
+            let weak = self.self_weak.clone();
+            start_btn.connect_clicked(move |_| {
+                if let Some(s) = weak.upgrade() {
+                    s.start_selected_ticket_session();
+                }
+            });
+            status_col.append(&start_btn);
+        }
+        grid.attach(&status_col, 0, 1, 1, 1);
 
         let changed = gtk4::Box::builder()
             .orientation(gtk4::Orientation::Vertical)

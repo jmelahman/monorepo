@@ -19,6 +19,7 @@ export function NewTicketModal({
 }) {
   const qc = useQueryClient();
   const [title, setTitle] = useState("");
+  const [description, setDescription] = useState("");
   const titleInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
@@ -26,8 +27,12 @@ export function NewTicketModal({
   }, []);
 
   const createMut = useMutation({
-    mutationFn: (input: { boardId: number; columnId: number; title: string }) =>
-      api.createTicket(input.boardId, { column_id: input.columnId, title: input.title }),
+    mutationFn: (input: { boardId: number; columnId: number; title: string; body?: string }) =>
+      api.createTicket(input.boardId, {
+        column_id: input.columnId,
+        title: input.title,
+        ...(input.body ? { body: input.body } : {}),
+      }),
     // Wait for the refetch so the new ticket is in the cache before the
     // caller opens its ticket pane.
     onSuccess: async (ticket, vars) => {
@@ -42,7 +47,8 @@ export function NewTicketModal({
 
   function submit() {
     if (!canSubmit || boardId == null || columnId == null) return;
-    createMut.mutate({ boardId, columnId, title: title.trim() });
+    const body = description.trim();
+    createMut.mutate({ boardId, columnId, title: title.trim(), ...(body ? { body } : {}) });
   }
 
   return (
@@ -62,6 +68,16 @@ export function NewTicketModal({
             onChange={(e) => setTitle(e.target.value)}
             disabled={createMut.isPending}
             placeholder="ticket title"
+          />
+        </FormField>
+        <FormField label="Description" hint="Optional">
+          <textarea
+            className="min-h-24 resize-y rounded bg-surface-2 px-2 py-1"
+            value={description}
+            onChange={(e) => setDescription(e.target.value)}
+            disabled={createMut.isPending}
+            placeholder="optional description"
+            rows={4}
           />
         </FormField>
         <div className="flex justify-end gap-2 pt-1">

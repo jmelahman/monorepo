@@ -63,17 +63,20 @@ export class PhonePage {
 export class PhoneNewTicketModal {
   readonly root: Locator;
   readonly titleInput: Locator;
+  readonly descriptionInput: Locator;
   readonly submit: Locator;
 
   constructor(readonly page: Page) {
     this.root = page.getByRole("dialog", { name: "New ticket" });
     this.titleInput = this.root.getByRole("textbox", { name: "Title" });
+    this.descriptionInput = this.root.getByRole("textbox", { name: "Description" });
     this.submit = this.root.getByRole("button", { name: /^create/i });
   }
 
   async expectOpen() {
     await expect(this.titleInput).toBeFocused();
-    await expect(this.root.locator("input, select, textarea")).toHaveCount(1);
+    await expect(this.descriptionInput).toBeVisible();
+    await expect(this.root.locator("input, select, textarea")).toHaveCount(2);
   }
 
   async expectClosed() {

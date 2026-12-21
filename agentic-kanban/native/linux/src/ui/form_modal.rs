@@ -8,6 +8,43 @@ pub struct FieldSpec {
     pub placeholder: &'static str,
     pub value: &'static str,
     pub mono: bool,
+    pub multiline: bool,
+}
+
+enum FieldInput {
+    Entry(gtk4::Entry),
+    TextView(gtk4::TextView),
+}
+
+impl FieldInput {
+    fn text(&self) -> String {
+        match self {
+            FieldInput::Entry(entry) => entry.text().to_string(),
+            FieldInput::TextView(view) => {
+                let buf = view.buffer();
+                buf.text(&buf.start_iter(), &buf.end_iter(), false)
+                    .to_string()
+            }
+        }
+    }
+
+    fn set_sensitive(&self, sensitive: bool) {
+        match self {
+            FieldInput::Entry(entry) => entry.set_sensitive(sensitive),
+            FieldInput::TextView(view) => view.set_sensitive(sensitive),
+        }
+    }
+
+    fn grab_focus(&self) {
+        match self {
+            FieldInput::Entry(entry) => {
+                entry.grab_focus();
+            }
+            FieldInput::TextView(view) => {
+                view.grab_focus();
+            }
+        }
+    }
 }
 
 pub struct FormModal {
@@ -17,7 +54,7 @@ pub struct FormModal {
     error_label: gtk4::Label,
     pub submit_btn: gtk4::Button,
     pub cancel_btn: gtk4::Button,
-    entries: RefCell<Vec<gtk4::Entry>>,
+    inputs: RefCell<Vec<FieldInput>>,
 }
 
 pub fn build_form_modal() -> FormModal {
@@ -93,7 +130,7 @@ pub fn build_form_modal() -> FormModal {
         error_label,
         submit_btn,
         cancel_btn,
-        entries: RefCell::new(Vec::new()),
+        inputs: RefCell::new(Vec::new()),
     }
 }
 
@@ -106,33 +143,60 @@ impl FormModal {
         while let Some(child) = self.fields_box.first_child() {
             self.fields_box.remove(&child);
         }
-        let mut entries = Vec::with_capacity(fields.len());
+        let mut inputs = Vec::with_capacity(fields.len());
         for field in fields {
             let label = gtk4::Label::builder()
                 .label(field.label)
                 .css_classes(["section-label"])
                 .halign(gtk4::Align::Start)
                 .build();
-            let entry = gtk4::Entry::builder()
-                .placeholder_text(field.placeholder)
-                .text(field.value)
-                .hexpand(true)
-                .build();
-            if field.mono {
-                entry.add_css_class("mono");
-            }
-            entry.add_css_class("studio-entry");
-            let submit = self.submit_btn.clone();
-            entry.connect_activate(move |_| {
-                submit.activate();
-            });
             self.fields_box.append(&label);
-            self.fields_box.append(&entry);
-            entries.push(entry);
+            if field.multiline {
+                let view = gtk4::TextView::builder()
+                    .wrap_mode(gtk4::WrapMode::WordChar)
+                    .accepts_tab(false)
+                    .top_margin(7)
+                    .bottom_margin(7)
+                    .left_margin(10)
+                    .right_margin(10)
+                    .css_classes(["studio-textview"])
+                    .build();
+                if field.mono {
+                    view.set_monospace(true);
+                }
+                if !field.value.is_empty() {
+                    view.buffer().set_text(field.value);
+                }
+                let scroller = gtk4::ScrolledWindow::builder()
+                    .hscrollbar_policy(gtk4::PolicyType::Never)
+                    .min_content_height(104)
+                    .max_content_height(220)
+                    .css_classes(["studio-entry-scroll"])
+                    .child(&view)
+                    .build();
+                self.fields_box.append(&scroller);
+                inputs.push(FieldInput::TextView(view));
+            } else {
+                let entry = gtk4::Entry::builder()
+                    .placeholder_text(field.placeholder)
+                    .text(field.value)
+                    .hexpand(true)
+                    .build();
+                if field.mono {
+                    entry.add_css_class("mono");
+                }
+                entry.add_css_class("studio-entry");
+                let submit = self.submit_btn.clone();
+                entry.connect_activate(move |_| {
+                    submit.activate();
+                });
+                self.fields_box.append(&entry);
+                inputs.push(FieldInput::Entry(entry));
+            }
         }
-        *self.entries.borrow_mut() = entries;
+        *self.inputs.borrow_mut() = inputs;
         self.backdrop.set_visible(true);
-        if let Some(first) = self.entries.borrow().first() {
+        if let Some(first) = self.inputs.borrow().first() {
             first.grab_focus();
         }
     }
@@ -148,11 +212,7 @@ impl FormModal {
     }
 
     pub fn values(&self) -> Vec<String> {
-        self.entries
-            .borrow()
-            .iter()
-            .map(|entry| entry.text().to_string())
-            .collect()
+        self.inputs.borrow().iter().map(FieldInput::text).collect()
     }
 
     pub fn show_error(&self, message: &str) {
@@ -164,8 +224,8 @@ impl FormModal {
     pub fn set_busy(&self, busy: bool) {
         self.submit_btn.set_sensitive(!busy);
         self.cancel_btn.set_sensitive(!busy);
-        for entry in self.entries.borrow().iter() {
-            entry.set_sensitive(!busy);
+        for input in self.inputs.borrow().iter() {
+            input.set_sensitive(!busy);
         }
     }
 }

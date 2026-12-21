@@ -4,7 +4,7 @@ mod model;
 mod render;
 
 use crate::api::Session;
-use crate::ticket_view::session_is_live;
+use crate::ticket_view::{agent_attachable, session_is_live};
 use crate::ui::TicketTab;
 
 pub use self::build::build_ticket_pane;
@@ -13,6 +13,18 @@ pub use self::model::TicketWidgets;
 /// Returns true when a ticket's session already has a live PTY to attach to.
 pub fn is_session_attachable(session: Option<&Session>) -> bool {
     session.is_some_and(|s| session_is_live(&s.status))
+}
+
+/// Whether the ticket pane should offer a Start Session button: no running
+/// agent to attach to, and not currently starting.
+pub fn can_start_session(session: Option<&Session>, user_started: bool) -> bool {
+    match session {
+        None => true,
+        Some(sess) => {
+            sess.status != "starting"
+                && !agent_attachable(&sess.status, &sess.activity, user_started)
+        }
+    }
 }
 
 /// Picks the initial tab when opening a ticket without an explicit tab:
@@ -76,5 +88,20 @@ mod tests {
             default_ticket_tab(true, Some(&session("working"))),
             TicketTab::Info
         );
+    }
+
+    #[test]
+    fn can_start_session_offers_start_only_when_no_agent_is_running_or_starting() {
+        let mut exited = session("idle");
+        exited.activity = "exited".to_string();
+
+        assert!(can_start_session(None, false));
+        assert!(can_start_session(Some(&session("stopped")), false));
+        assert!(can_start_session(Some(&session("error")), false));
+        assert!(can_start_session(Some(&exited), false));
+        assert!(!can_start_session(Some(&exited), true));
+        assert!(!can_start_session(Some(&session("starting")), false));
+        assert!(!can_start_session(Some(&session("working")), false));
+        assert!(!can_start_session(Some(&session("idle")), false));
     }
 }

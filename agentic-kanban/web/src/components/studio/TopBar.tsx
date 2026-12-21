@@ -34,6 +34,7 @@ export function TopBar({
   queueBoardName,
   onOpenTicket,
   onOpenSettings,
+  onNewTicket,
 }: {
   view: TopView;
   onView: (view: TopView) => void;
@@ -51,8 +52,11 @@ export function TopBar({
   queueBoardName?: string;
   onOpenTicket: (boardId: number, ticketId: number) => void;
   onOpenSettings: () => void;
+  onNewTicket?: () => void;
 }) {
   const inStudio = view === "studio";
+  const newTicketKey = getBinding("ticket.create");
+  const newTicketHint = newTicketKey ? `New ticket (${formatBinding(newTicketKey)})` : "New ticket";
   return (
     <header className="flex h-9 shrink-0 items-center gap-6 border-b border-border bg-bg pr-5 font-mono text-[13px]">
       <nav aria-label="Views" className="flex h-full gap-6">
@@ -77,6 +81,17 @@ export function TopBar({
           onBoardFilters={onBoardFilters}
           boardFilterOptions={boardFilterOptions}
         />
+      )}
+
+      {inStudio && onNewTicket && (
+        <button
+          type="button"
+          onClick={onNewTicket}
+          title={newTicketHint}
+          className="flex h-7 shrink-0 items-center whitespace-nowrap border border-accent-500/70 bg-accent-500/10 px-2.5 font-mono text-[12px] font-medium text-accent-500 hover:border-accent-500 hover:bg-accent-500/20"
+        >
+          New ticket
+        </button>
       )}
 
       <span className="ml-auto flex min-w-0 items-center gap-1">

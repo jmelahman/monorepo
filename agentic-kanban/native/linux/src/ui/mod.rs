@@ -186,6 +186,7 @@ pub struct StudioWindow {
     palette: palette::PaletteWidgets,
     main_vbox: gtk4::Box,
     filter_btn: gtk4::MenuButton,
+    new_ticket_btn: gtk4::Button,
     queue_chip_btn: gtk4::MenuButton,
     queue_chip_label: gtk4::Label,
     queue_chip_compact: Cell<bool>,

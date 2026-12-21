@@ -24,6 +24,19 @@ export function agentAttachable(
   return sessionIsLive(status) && (userStarted || activity !== "exited");
 }
 
+// canStartSession reports whether the ticket pane should offer Start Session:
+// no running agent to attach to, not currently starting, and not cleaned up.
+export function canStartSession(
+  session: Pick<Session, "status" | "activity" | "worktree_cleaned_at"> | null | undefined,
+  userStarted = false,
+  isStarting = false,
+): boolean {
+  if (isStarting) return false;
+  if (!session) return true;
+  if (session.worktree_cleaned_at != null || session.status === "starting") return false;
+  return !agentAttachable(session.status, session.activity, userStarted);
+}
+
 // defaultTicketTab picks the initial tab when opening a ticket in Studio:
 // Agent when a live worker is running (and not waiting on you), else Info.
 export function defaultTicketTab(

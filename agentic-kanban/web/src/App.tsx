@@ -315,6 +315,7 @@ export default function App() {
         queueBoardName={queueBoardName}
         onOpenTicket={handleOpenTicket}
         onOpenSettings={() => setShowAppSettings(true)}
+        onNewTicket={() => goToStudio("new-ticket")}
       />
 
       <ApiVersionBanner />

@@ -306,6 +306,16 @@ impl StudioWindow {
             });
         }
 
+        // New ticket button in top bar
+        {
+            let weak = Rc::downgrade(self);
+            self.new_ticket_btn.connect_clicked(move |_| {
+                if let Some(s) = weak.upgrade() {
+                    s.open_new_ticket_modal();
+                }
+            });
+        }
+
         // Settings button + overlay controls
         {
             let weak = Rc::downgrade(self);

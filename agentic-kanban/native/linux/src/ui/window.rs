@@ -154,6 +154,13 @@ impl StudioWindow {
         style_dropdown(&filter_btn);
         flush_dropdown(&filter_btn);
 
+        let new_ticket_btn = gtk4::Button::builder()
+            .label("New ticket")
+            .css_classes(["new-ticket-btn"])
+            .valign(gtk4::Align::Center)
+            .tooltip_text("New ticket (N)")
+            .build();
+
         let top_spacer = gtk4::Box::builder().hexpand(true).build();
 
         let right_box = gtk4::Box::builder()
@@ -217,6 +224,7 @@ impl StudioWindow {
         top_bar.append(&nav_box);
         top_bar.append(&view_toggle);
         top_bar.append(&filter_btn);
+        top_bar.append(&new_ticket_btn);
         top_bar.append(&top_spacer);
         top_bar.append(&right_box);
 
@@ -439,6 +447,7 @@ impl StudioWindow {
             palette,
             main_vbox,
             filter_btn,
+            new_ticket_btn,
             queue_chip_btn,
             queue_chip_label,
             queue_chip_compact: Cell::new(false),
@@ -666,6 +675,7 @@ impl StudioWindow {
         };
         self.view_stack.set_visible_child_name(name);
         self.view_toggle.set_visible(view == TopView::Board);
+        self.new_ticket_btn.set_visible(view == TopView::Board);
         self.filter_btn.set_visible(true);
         match view {
             TopView::Progress => {

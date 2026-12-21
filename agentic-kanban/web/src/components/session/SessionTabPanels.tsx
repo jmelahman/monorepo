@@ -18,7 +18,9 @@ type SessionTabPanelsProps = {
   startError: string | null;
   agentIdleReason: string;
   cleanedUp: boolean;
+  canStart: boolean;
   onStart: () => void;
+  onStartFromInfo: () => void;
   ticketId: number;
   boardId: number;
   columnName?: string;
@@ -37,7 +39,9 @@ export function SessionTabPanels({
   startError,
   agentIdleReason,
   cleanedUp,
+  canStart,
   onStart,
+  onStartFromInfo,
   ticketId,
   boardId,
   columnName,
@@ -109,6 +113,8 @@ export function SessionTabPanels({
           boardId={boardId}
           session={session}
           columnName={columnName}
+          canStart={canStart}
+          onStart={onStartFromInfo}
         />
       )}
     </div>

@@ -9,7 +9,13 @@ import {
   useSession,
   useTicket,
 } from "@/store";
-import { agentAttachable, agentLine, headerTag, sessionIsLive } from "./studio/ticketPane";
+import {
+  agentAttachable,
+  agentLine,
+  canStartSession,
+  headerTag,
+  sessionIsLive,
+} from "./studio/ticketPane";
 import { SessionHeader } from "./session/SessionHeader";
 import { SessionTabBar } from "./session/SessionTabBar";
 import { SessionTabPanels } from "./session/SessionTabPanels";
@@ -122,6 +128,11 @@ export function SessionView({
     session != null && agentAttachable(session.status, session.activity, spawnRequested);
   const canAttachShell = session != null && sessionIsLive(session.status);
   const isStarting = status === "starting" || ensureMut.isPending || startMut.isPending;
+  const canStart = canStartSession(session, spawnRequested, isStarting);
+  const handleStartFromInfo = () => {
+    setTab("agent");
+    handleStartSession();
+  };
   const startError = ensureMut.isError
     ? formatApiError(ensureMut.error)
     : startMut.isError
@@ -161,7 +172,9 @@ export function SessionView({
         startError={startError}
         agentIdleReason={agentIdleReason}
         cleanedUp={cleanedUp}
+        canStart={canStart}
         onStart={handleStartSession}
+        onStartFromInfo={handleStartFromInfo}
         ticketId={ticketId}
         boardId={boardId}
         columnName={columnName}
