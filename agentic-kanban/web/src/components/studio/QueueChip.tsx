@@ -106,7 +106,7 @@ export function QueueChip({
         aria-expanded={open}
         title={usage ? `${queueChipTitle(q)}\n${compact}` : queueChipTitle(q)}
         onClick={() => setOpen((v) => !v)}
-        className={`max-w-[46vw] truncate border px-2.5 py-1 font-mono text-[12px] font-medium tracking-[0.03em] ${TONE_CLASS[tone]}`}
+        className={`block max-w-[min(46vw,100%)] truncate border px-2.5 py-1 font-mono text-[12px] font-medium tracking-[0.03em] ${TONE_CLASS[tone]}`}
       >
         {queueChipLabel(q, usage)}
       </button>

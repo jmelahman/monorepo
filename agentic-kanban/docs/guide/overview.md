@@ -7,7 +7,7 @@ The **Studio** tab is the main web view. It shows every project board at once ab
 
 The Studio talks to one director, picked as on native: the repo-root board's, else the first board that runs one. There's no board selector. The browser tab title stays **Agentic Kanban**; the waiting count shows in the dock.
 
-The top bar's queue chip opens the stalled worker's ticket (or the first waiting question), its stall reason names that worker by title and links to the ticket, and the sliders icon opens **Settings**, with the same tabs as the native client (minus its **Server** tab): **director** (per-board director settings), **terminal** (font and colours), **appearance** (theme and accent) and **shortcuts**.
+The top bar's queue chip opens the [agent status popover](/guide/usage), where a stall reason names the stalled worker by title and links to its ticket, and the sliders icon opens **Settings**, with the same tabs as the native client (minus its **Server** tab): **director** (per-board director settings), **terminal** (font and colours), **appearance** (theme and accent) and **shortcuts**.
 
 ## Boards, tickets, and archives
 
