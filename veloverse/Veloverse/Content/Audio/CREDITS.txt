@@ -14,3 +14,10 @@ Veloverse Audio Credits (Freesound.org)
 [bird_wood_3.wav] "edge forest 726AM 210221_0257" by klankbeeld (https://freesound.org/people/klankbeeld/sounds/593690/), licensed under CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/). Changes: none.
 [bird_gull_1.wav] Freesound: 510917__lydmakeren__seagulls_short.wav
 [bird_gull_2.wav] Freesound: 744592__genghisattenborough__herring-gull-passing-over-roof.wav
+
+Music and cues generated with Suno (paid plan), 2026-12-21. Details: docs/audio/suno-tracks.md
+[menu_main] Generated with Suno (paid plan), 2026-12-21.
+[menu_alt] Generated with Suno (paid plan), 2026-12-21.
+[ride_complete] Generated with Suno (paid plan), 2026-12-21.
+[workout_complete] Generated with Suno (paid plan), 2026-12-21.
+[pr_chime] Generated with Suno (paid plan), 2026-12-21.
