@@ -457,6 +457,72 @@ def cmd_stills(ns):
     return run("stills", {"shots": shots(ns)}, ns)
 
 
+# Small test levels (make_test_levels.py): one cropped biome/feature of the hub, with the hub's
+# fixed view and production materials and lighting. Each name maps to /Game/World/L_Test_<Name>
+# and its source under OC_TEST_ROOT (world_gen/ride_test_levels/<name> in /workspace/ue).
+TEST_LEVELS = {
+    "snow": "L_Test_Snow",
+    "gravel": "L_Test_Gravel",
+    "street": "L_Test_Street",
+}
+TEST_ROOT = "/workspace/ue/world_gen/ride_test_levels"
+TEST_STILLS = "/workspace/ue/out/test_stills"
+
+
+def test_target(name, root=None, stills=None):
+    """(source dir, level path, stills dir) for test level NAME, from OC_TEST_ROOT/OC_TEST_STILLS
+    unless given. Raises ValueError for a name not in TEST_LEVELS."""
+    if name not in TEST_LEVELS:
+        raise ValueError(f"unknown test level {name!r}: choose from {sorted(TEST_LEVELS)}")
+    root = root or os.environ.get("OC_TEST_ROOT") or TEST_ROOT
+    src = os.path.abspath(os.path.join(root, name))
+    level = f"/Game/World/{TEST_LEVELS[name]}"
+    out = stills or os.environ.get("OC_TEST_STILLS") or f"{TEST_STILLS}/{name}"
+    return src, level, os.path.abspath(out)
+
+
+def use_test_level(name, out=None):
+    """Point this process's level env (OC_SRC, OC_LEVEL, OC_STILLS) at test level NAME and return
+    its source dir and stills dir. Checks the generated source exists."""
+    src, level, stills = test_target(name, stills=out)
+    if not os.path.exists(f"{src}/info.json"):
+        raise ValueError(
+            f"no test source {src}: run scripts/make_test_levels.py first (or set OC_TEST_ROOT)"
+        )
+    os.environ["OC_SRC"] = src
+    os.environ["OC_LEVEL"] = level
+    os.environ["OC_STILLS"] = stills
+    os.environ.pop("OC_PATH", None)
+    return src, stills
+
+
+def cmd_build_test(ns):
+    """Build test level NAME from its generated source: ground (landscape + production light)
+    then dress (roads, features, trees), each on a restarted editor, no stills. Follow with
+    render-test NAME to shoot its fixed view under the production look."""
+    use_test_level(ns.name, ns.out)
+    for stage in ("ground", "dress"):
+        restart_clean(ns)
+        args = {"stage": stage}
+        if stage == "dress":
+            args["stills"] = False
+        code = wait(submit("build-level", args), ns.timeout)
+        if code != OK:
+            return code
+    say(f"DONE: built {os.environ['OC_LEVEL']}; render it with `oc.py render-test {ns.name}`")
+    return OK
+
+
+def cmd_render_test(ns):
+    """Render test level NAME at its one fixed view under the production look: restart onto the
+    empty map, open the test level, apply the hub's light/fog and shoot into OC_STILLS."""
+    _src, stills = use_test_level(ns.name, ns.out)
+    restart_clean(ns)
+    # op_look's defaults: production LIGHT_LOOK and FOG_LOOK, no parameter changes, all the
+    # source's views (the one fixed view make_test_levels.py kept).
+    return run("look", {"stills": True, "out": stills}, ns)
+
+
 CONTENT = os.environ.get("OC_CONTENT") or "/workspace/ue/Veloverse/Content"
 GROUND_BACKUP = os.environ.get("OC_GROUND_BACKUP") or "/workspace/ue/out/oc/ground_backup"
 
@@ -772,6 +838,16 @@ def main(argv=None):
         action="store_true",
         help="build even though a road or canopy map is newer than its imported texture",
     )
+    s = add("build-test", cmd_build_test, help="build a small test level (snow, gravel, street)")
+    s.set_defaults(timeout=1800.0)
+    s.add_argument("name", choices=tuple(TEST_LEVELS))
+    s.add_argument(
+        "--out", help="stills dir for a later render-test (default out/test_stills/NAME)"
+    )
+    s = add("render-test", cmd_render_test, help="render a named test level at its fixed view")
+    s.set_defaults(timeout=1200.0)
+    s.add_argument("name", choices=tuple(TEST_LEVELS))
+    s.add_argument("--out", help="output dir for the still (default out/test_stills/NAME)")
     add("static-trees", cmd_static_trees, help="static Nanite copies of the PVE trees")
     add("ride-track", cmd_ride_track, help="rewrite the level's DA_RideTrack only")
     add("road-look", cmd_road_look, help="rebuild the road and path materials only")

@@ -34,10 +34,13 @@ def _ground_names(level):
     """The level's own ground material: (folder, material, instance). L_Hero keeps
     /Game/Climb/M_ClimbGround; any other level gets M_<name>Ground beside it, so building or
     retinting one level's ground never touches another's (L_World shared L_Hero's until 11 Nov,
-    and each one's rebuild undid the other's look). climb_world.py names it the same way."""
+    and each one's rebuild undid the other's look). climb_world.py names it the same way. Test
+    levels (L_Test_*) reuse the hub's production ground and road instances."""
     folder, name = level.rsplit("/", 1)
     if level.lower() == f"{FOLDER}/L_Hero".lower():
         return FOLDER, "M_ClimbGround", "MI_ClimbGround"
+    if name.startswith("L_Test_"):
+        return "/Game/World", "M_WorldGround", "MI_WorldGround"
     stem = name.removeprefix("L_")
     return folder, f"M_{stem}Ground", f"MI_{stem}Ground"
 

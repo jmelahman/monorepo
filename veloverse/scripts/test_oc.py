@@ -70,6 +70,48 @@ def test_stale_maps():
     assert oc.stale_maps(str(src), str(assets)) == ["road_dist", "road_fine"]
 
 
+def test_test_level_targets():
+    tmp = pathlib.Path(tempfile.mkdtemp())
+    src, level, stills = oc.test_target("snow", root=str(tmp), stills=str(tmp / "out"))
+    assert src == str(tmp / "snow")
+    assert level == "/Game/World/L_Test_Snow"
+    assert stills == str(tmp / "out")
+    try:
+        oc.test_target("lava")
+    except ValueError as e:
+        assert "unknown test level" in str(e)
+    else:
+        raise AssertionError("lava")
+    saved = {k: os.environ.get(k) for k in (*oc.LEVEL_ENV, "OC_TEST_STILLS", "OC_TEST_ROOT")}
+    try:
+        os.environ["OC_TEST_ROOT"] = str(tmp)
+        os.environ["OC_SRC"] = "x"
+        os.environ["OC_LEVEL"] = "/Game/World/L_World"
+        os.environ["OC_STILLS"] = "x"
+        os.environ["OC_PATH"] = "road"
+        (tmp / "snow").mkdir()
+        try:
+            oc.use_test_level("snow")
+        except ValueError as e:
+            assert "no test source" in str(e)
+        else:
+            raise AssertionError("missing info.json accepted")
+        (tmp / "snow" / "info.json").write_text("{}")
+        os.environ["OC_TEST_STILLS"] = ""
+        got = oc.use_test_level("snow", out=str(tmp / "stills"))
+        assert got == (str(tmp / "snow"), str(tmp / "stills"))
+        assert os.environ["OC_SRC"] == str(tmp / "snow")
+        assert os.environ["OC_LEVEL"] == "/Game/World/L_Test_Snow"
+        assert os.environ["OC_STILLS"] == str(tmp / "stills")
+        assert "OC_PATH" not in os.environ
+    finally:
+        for k, v in saved.items():
+            if v is None:
+                os.environ.pop(k, None)
+            else:
+                os.environ[k] = v
+
+
 def test_ground_backup_restores_a_deleted_ground():
     tmp = pathlib.Path(tempfile.mkdtemp())
     content, backup = tmp / "Content", tmp / "backup"

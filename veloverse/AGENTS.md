@@ -126,6 +126,40 @@ scripts/oc.py restart && scripts/oc.py rebuild-ground --rebuild-grass --no-still
 - **No routine releases:** the storybook is the QA channel. Package only when the user asks,
   with `scripts/package_snapshot.sh` (a frozen copy, so it's safe while the editor builds), and
   delete the older tarballs, `snap/` and `out/package*` afterwards: disk is tight.
+
+### Small test levels (fast visual iteration)
+
+Three small levels cropped from the hub, each streaming one biome or feature around a single
+fixed camera, with the hub's production materials, lighting and world coordinates:
+
+| Name | Level | Fixed view | Shows |
+| --- | --- | --- | --- |
+| `snow` | `/Game/World/L_Test_Snow` | `ride_04_frostholm` | snowy road, rocks and pines |
+| `gravel` | `/Game/World/L_Test_Gravel` | `ride_03_vael` | alpine dirt path and meadow |
+| `street` | `/Game/World/L_Test_Street` | `feat_city_avenue` | downtown avenue |
+
+`scripts/make_test_levels.py` writes their sources to
+`/workspace/ue/world_gen/ride_test_levels/<name>` from `ride_hub`. Each is an 8×8 component
+(1017-sample, 7.1 km) crop aligned to the hub grid, keeping the same world positions so
+`M_WorldGround`, `MI_WorldGround`, `MI_WorldRoad`, grass types, road meshes and feature kits
+are reused rather than rebuilt (`OC_TEST_ROOT` overrides the output root).
+
+```
+python3 -I scripts/make_test_levels.py [snow|gravel|street]   # all three by default
+scripts/oc.py build-test snow                                 # ground + dress, no stills
+scripts/oc.py render-test snow                                # production light, fixed view
+```
+
+`render-test NAME` restarts the editor, loads the test level, applies the production
+`LIGHT_LOOK`/`FOG_LOOK` and writes its still to `out/test_stills/<name>/` (`--out DIR` or
+`OC_TEST_STILLS` overrides). Use it for visual checks instead of `L_World`: it is much faster
+and stills match the hub's corresponding view in look. `build-test` and `render-test` accept
+`--timeout`/`--boot-timeout`; a cold editor still needs its usual boot allowance.
+The hub's `L_World` stills remain the A/B reference. Test levels have no ride track and share
+the production materials: never run `rebuild-ground` or `road-look` with a test `OC_LEVEL`,
+and remember a look's saved material edits are global to `L_World` too.
+For other ops (`look`, `stills`, ...) point `OC_SRC` at `ride_test_levels/<name>` and
+`OC_LEVEL` at the level above, or use `render-test`.
 - The world's surfaces and grass rows are `biomes.PRESETS["world"]`. Its ground material and
   grass types live in `/Game/Climb`.
 

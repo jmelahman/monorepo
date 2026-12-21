@@ -70,6 +70,10 @@ STILLS = os.environ.get("OC_STILLS") or "/workspace/ue/out/climb_stills"
 SHOTS = (0.08, 0.3, 0.5, 0.72, 0.95)  # fractions of the way up, for the road-level stills
 FOLDER = "/Game/Climb"
 LEVEL = os.environ.get("OC_LEVEL") or f"{FOLDER}/L_Hero"  # e.g. /Game/World/L_World
+# Small test levels (/Game/World/L_Test_Snow etc, make_test_levels.py) crop the hub and share
+# its production materials and feature kits, so building or looking at one compiles and bakes
+# nothing: they load M_WorldGround/MI_WorldGround/MI_WorldRoad and every saved prop material.
+TEST = LEVEL.rsplit("/", 1)[-1].startswith("L_Test_")
 # The ride track's folder: RidePawn loads <the level's folder>/Ride/DA_RideTrack.
 RIDE = f"{LEVEL.rsplit('/', 1)[0]}/Ride"
 # The level's own ground material, named as oc_climb._ground_names does: L_Hero keeps
@@ -77,6 +81,8 @@ RIDE = f"{LEVEL.rsplit('/', 1)[0]}/Ride"
 # /Game/World/M_WorldGround), so one level's build never re-bakes another's ground.
 if LEVEL.lower() == f"{FOLDER}/L_Hero".lower():
     GROUND, MATERIAL, INSTANCE = FOLDER, "M_ClimbGround", "MI_ClimbGround"
+elif TEST:
+    GROUND, MATERIAL, INSTANCE = "/Game/World", "M_WorldGround", "MI_WorldGround"
 else:
     _stem = LEVEL.rsplit("/", 1)[1].removeprefix("L_")
     GROUND, MATERIAL, INSTANCE = LEVEL.rsplit("/", 1)[0], f"M_{_stem}Ground", f"MI_{_stem}Ground"
@@ -296,6 +302,28 @@ def log(message):
     unreal.log(f"CLIMB {message}")
 
 
+def _saved(path):
+    """A test level's existing shared material, or None when not in test-level reuse mode."""
+    if not TEST:
+        return None
+    return unreal.load_asset(path) if assets.does_asset_exist(path) else None
+
+
+def _landscape_origin(info):
+    """(origin x, origin y, half extent) in cm of the landscape, honouring info.json's crop
+    window [r0, c0, full_size]: a test level keeps the hub's world positions."""
+    spacing = float(info["spacing"])
+    window = info.get("window")
+    if window:
+        r0, c0, full = (int(v) for v in window)
+        half = (full - 1) * spacing / 2.0
+        ox, oy = -half + c0 * spacing, -half + r0 * spacing
+    else:
+        half = (int(info["size"]) - 1) * spacing / 2.0
+        ox, oy = -half, -half
+    return ox, oy, (int(info["size"]) - 1) * spacing / 2.0
+
+
 # The island's rock (stony soil) renders red-brown on the cut banks and its dirt (gravel on soil
 # with dirt road) as yellow sand on the shoulders: a mountain road's are grey granite and gravel.
 SURFACES = {
@@ -329,6 +357,8 @@ def ground_material():
     Only with no landscape loaded: under one, the editor recompiled every section's material in
     one frame for six minutes and the Radeon driver lost the device (twice). To recolour, use
     tune(), which compiles nothing."""
+    if TEST:
+        raise RuntimeError(f"{LEVEL} is a test level: it reuses the hub's {GROUND}/{MATERIAL}")
     if landscape_loaded():
         raise RuntimeError(
             "ground_material: a landscape using it is loaded; rebuilding under it crashes the GPU. "
@@ -356,6 +386,10 @@ def ground_instance(parent):
     """INSTANCE, the landscape's material: MATERIAL with its tints set by tune()."""
     path = f"{GROUND}/{INSTANCE}"
     mi = unreal.load_asset(path)
+    if TEST:
+        if mi is None:
+            raise RuntimeError(f"no shared production ground instance {path}")
+        return mi
     if mi is None:
         mi = unreal.AssetToolsHelpers.get_asset_tools().create_asset(
             INSTANCE,
@@ -390,7 +424,7 @@ def materials():
     island.FOLDER = FOLDER
     ground = unreal.load_asset(f"{GROUND}/{MATERIAL}")
     road = unreal.load_asset(f"{FOLDER}/Road/M_ClimbRoad")
-    if ground and road and not os.environ.get("OC_REBUILD"):
+    if ground and road and (TEST or not os.environ.get("OC_REBUILD")):
         log("materials: reusing the saved ones")
         return ground_instance(ground), road
     return ground_instance(ground_material()), road_material()
@@ -406,14 +440,14 @@ def landscape(world, ground):
     layers = [
         unreal.WorldBuilderLibrary.make_layer_info(f"{FOLDER}/Layers/LI_{n}", n) for n in names
     ]
-    half = (size - 1) * spacing / 2
+    ox, oy, _extent = _landscape_origin(info)
     land = unreal.WorldBuilderLibrary.make_landscape(
         world,
         f"{SRC}/height.r16",
         comps,
         comps,
         QUADS,
-        unreal.Vector(-half, -half, 0),
+        unreal.Vector(ox, oy, 0),
         unreal.Vector(spacing, spacing, z_scale),
         ground,
         layers,
@@ -482,11 +516,11 @@ def rvt_volume():
     # From the source, not the actor: under world partition the landscape's own bounds are empty.
     with open(f"{SRC}/info.json") as f:
         info = json.load(f)
-    half = (info["size"] - 1) * info["spacing"] / 2
+    ox, oy, half = _landscape_origin(info)
     low, tall = -50000.0, 300000.0  # cm: below the sea floor to above the peaks
     extent = unreal.Vector(half, half, tall / 2)
     volume = actors.spawn_actor_from_class(
-        unreal.RuntimeVirtualTextureVolume, unreal.Vector(-half, -half, low)
+        unreal.RuntimeVirtualTextureVolume, unreal.Vector(ox, oy, low)
     )
     volume.set_actor_label("RVT_Ground")
     volume.set_folder_path("Road")
@@ -501,6 +535,11 @@ def road_instance(parent):
     """ROAD_INSTANCE, the level's road material: `parent` at this road's half width (info.json's
     road_half, m; the climb's path when it has none) and its road_look, scalars and colours by
     parameter name (the world's lighter asphalt with a centre line)."""
+    if TEST:
+        saved = _saved(f"{GROUND}/{ROAD_INSTANCE}")
+        if saved is None:
+            raise RuntimeError(f"no shared production road instance {GROUND}/{ROAD_INSTANCE}")
+        return saved
     with open(f"{SRC}/info.json") as f:
         info = json.load(f)
     scalars = {"road half": float(info.get("road_half", ROAD_HALF))}
@@ -522,24 +561,30 @@ def roads(material, path=None, trail=None):
         surface = path if (path is not None and name.startswith("road_path_")) else material
         if trail is not None and name.startswith("road_trail_"):
             surface = trail
-        task = unreal.AssetImportTask()
-        task.filename = f"{SRC}/{name}"
-        task.destination_path = f"{FOLDER}/Road"
-        task.destination_name = f"SM_{name[:-5]}"
-        task.replace_existing = True
-        task.automated = True
-        task.save = False
-        lib.tools.import_asset_tasks([task])
-        mesh = next(
-            a
-            for a in map(unreal.load_asset, task.get_editor_property("imported_object_paths"))
-            if isinstance(a, unreal.StaticMesh)
-        )
-        nanite = mesh.get_editor_property("nanite_settings")
-        nanite.set_editor_property("enabled", True)
-        mesh.set_editor_property("nanite_settings", nanite)
-        assets.save_loaded_asset(mesh, False)
-        actor = lib.mesh_actor(mesh, label=name[:-5], folder="Road", materials={0: surface})
+        stem = name[:-5]
+        mesh = None
+        if TEST:
+            # The hub's road pieces are already imported: place those, without reimporting.
+            mesh = unreal.load_asset(f"{FOLDER}/Road/{stem}/StaticMeshes/SM_{stem}")
+        if mesh is None:
+            task = unreal.AssetImportTask()
+            task.filename = f"{SRC}/{name}"
+            task.destination_path = f"{FOLDER}/Road"
+            task.destination_name = f"SM_{stem}"
+            task.replace_existing = True
+            task.automated = True
+            task.save = False
+            lib.tools.import_asset_tasks([task])
+            mesh = next(
+                a
+                for a in map(unreal.load_asset, task.get_editor_property("imported_object_paths"))
+                if isinstance(a, unreal.StaticMesh)
+            )
+            nanite = mesh.get_editor_property("nanite_settings")
+            nanite.set_editor_property("enabled", True)
+            mesh.set_editor_property("nanite_settings", nanite)
+            assets.save_loaded_asset(mesh, False)
+        actor = lib.mesh_actor(mesh, label=stem, folder="Road", materials={0: surface})
         if path is not None:
             # The world's road stands on an earth bank (road_mesh.section): cast, the low sun
             # laid the tarmac's shadow down the bank's far side as a dark stripe.
@@ -590,6 +635,9 @@ def sea_material():
     breaking shoreline surf foam driven by SRC/shore_dist.png (when present)."""
     if sea_level() is None:
         return None
+    saved = _saved(f"{FOLDER}/Sea/M_ClimbSea")
+    if saved is not None:
+        return saved
     g = lib.Graph("M_ClimbSea", f"{FOLDER}/Sea")
     tex = lib.texture(
         "T_SeaWaves_N", "normal", source=f"{lib.TEXTURES}/T_SeaWaves_N.png", folder=f"{FOLDER}/Sea"
@@ -756,11 +804,12 @@ def sea(material):
         return
     with open(f"{SRC}/info.json") as f:
         info = json.load(f)
+    ox, oy, extent = _landscape_origin(info)
     # The engine plane is 1 m: 4 km of water, or the map and a margin round it.
     metres = max(4000.0, info["size"] * info["spacing"] / 100 * 1.3)
     actor = lib.mesh_actor(
         unreal.load_asset("/Engine/BasicShapes/Plane"),
-        (0, 0, level),
+        (ox + extent, oy + extent, level),
         scale=(metres, metres, 1),
         label="Sea",
         folder="Sea",
@@ -894,6 +943,9 @@ def _weathered(g, colour, grain_space):
 def timber_material(name, stretch):
     """Weathered timber for the fence and the bench: grey-brown with grain along the local axis
     that `stretch` shortens, damp and darker near the ground."""
+    saved = _saved(f"{FOLDER}/Rail/{name}")
+    if saved is not None:
+        return saved
     g = lib.Graph(name, f"{FOLDER}/Rail")
     local = g.node(unreal.MaterialExpressionLocalPosition)
     grain_space = g.mul(local, g.const(stretch))
@@ -922,6 +974,9 @@ def post_material():
 def log_material():
     """Cut logs in a stack: dark bark down the length (the cylinder's local Z), pale greyed cut
     ends with rings."""
+    saved = _saved(f"{FOLDER}/Props/M_StackedLog")
+    if saved is not None:
+        return saved
     g = lib.Graph("M_StackedLog", f"{FOLDER}/Props")
     local = g.node(unreal.MaterialExpressionLocalPosition)
     bark = g.mul(
@@ -1027,6 +1082,9 @@ def _wet_road(g, colour, rough, normal=None, wet_rough=0.12):
 
 def road_material():
     """The island's Megascans asphalt, world-mapped, darkened for the bike path."""
+    saved = _saved(f"{FOLDER}/Road/M_ClimbRoad")
+    if saved is not None:
+        return saved
     g = lib.Graph("M_ClimbRoad", f"{FOLDER}/Road")
     tile = island.tile_cm("urban", "asphalt_road")
     d, n, m = (island.ms_texture("urban", "asphalt_road", k) for k in ("D", "N", "M"))
@@ -1200,6 +1258,8 @@ def path_instance(parent):
     values (the edge, the bank's shade, the ground's share) with no compile."""
     path = f"{FOLDER}/Road/{PATH_INSTANCE}"
     mi = unreal.load_asset(path)
+    if TEST and mi is not None:
+        return mi
     if mi is None:
         mi = unreal.AssetToolsHelpers.get_asset_tools().create_asset(
             PATH_INSTANCE,
@@ -1227,6 +1287,9 @@ def path_material():
     """The remote country's path: compacted dirt with patches of gravel, worn smoother in the
     middle, its edges loose and darker. Opaque: a masked Nanite material's rasteriser shader
     overflows the shader compiler's stack on this machine (the v0.1.1 world build crash)."""
+    saved = _saved(f"{FOLDER}/Road/M_ClimbPath")
+    if saved is not None:
+        return saved
     g = lib.Graph("M_ClimbPath", f"{FOLDER}/Road")
     d, n, m = (island.ms_texture("forest", "rocky_forest_path", k) for k in ("D", "N", "M"))
     gd, gn = (island.ms_texture("shared", "gravel_on_soil", k) for k in ("D", "N"))
@@ -1334,6 +1397,9 @@ def trail_materials():
 
 def trail_material():
     """The trail's deck: U is metres across, V metres along (road_mesh)."""
+    saved = _saved(f"{FOLDER}/Road/M_Trail")
+    if saved is not None:
+        return saved
     with open(f"{SRC}/info.json") as f:
         half = float(json.load(f).get("road_half", ROAD_HALF))
     g = lib.Graph("M_Trail", f"{FOLDER}/Road")
@@ -1412,6 +1478,9 @@ def trail_material():
 
 def steel_material():
     """Galvanised steel, a little mottled."""
+    saved = _saved(f"{FOLDER}/Props/M_TrailSteel")
+    if saved is not None:
+        return saved
     g = lib.Graph("M_TrailSteel", f"{FOLDER}/Props")
     colour = g.mul(g.const(TRAIL_STEEL), g.world_noise(0.02, 0.88, 1.08, 2))
     g.output(colour, rough=0.45, specular=0.5, metallic=0.85)
@@ -1447,6 +1516,9 @@ def _lamps(g):
 def lamp_glass(name, glow, base=(1.0, 0.84, 0.55), rough=0.15):
     """A lamp's glass: `base` and unlit by day, glowing warmly through UE5's physical exposure
     (via EyeAdaptationInverse) as MPC_Grass's "Lamps" rises in morning/evening/storm."""
+    saved = _saved(f"{FOLDER}/Props/{name}")
+    if saved is not None:
+        return saved
     g = lib.Graph(name, f"{FOLDER}/Props")
     lamps = _lamps(g)
     # Normalise legacy linear RGB glow into post-exposure luminance (peak ~4.0 for clean bloom).
@@ -1545,6 +1617,11 @@ def _has_roundabouts():
 
 def roundabout_materials():
     """(stone, bronze, flame, kerb, lawn), built before the level loads."""
+    if TEST:
+        names = ("M_RoundStone", "M_RoundBronze", "M_RoundFlame", "M_RoundKerb", "M_RoundLawn")
+        saved = [_saved(f"{FOLDER}/Props/{n}") for n in names]
+        if all(saved):
+            return tuple(saved)
     out = []
     for name, colour, rough, metal in (
         ("M_RoundStone", ROUND_STONE, 0.8, 0.0),
@@ -1957,6 +2034,25 @@ def feature_material_steps(out):
     if not spec:
         return
     folder = f"{LEVEL.rsplit('/', 1)[0]}/Features"
+    if TEST:
+        # Shared production feature materials in /Game/World/Features: paint instances are built
+        # from the saved set, so a test level never overwrites them or compiles a shader.
+        special = {
+            "concrete": "M_FeatureConcrete",
+            "warm_glass": "M_FeatureWarmGlass",
+            "asphalt": "M_FeatureAsphalt",
+        }
+        saved = {"guardrail": _saved(f"{folder}/M_FeatureGuardrail")}
+        for slot in spec["paints"]:
+            saved[slot] = _saved(f"{folder}/{special.get(slot, f'MI_Feature_{slot}')}")
+        for slot in spec.get("textures", {}):
+            saved[slot] = _saved(f"{folder}/M_Feature_{slot}")
+        missing = [slot for slot, material in saved.items() if material is None]
+        if missing:
+            raise RuntimeError(f"shared feature materials missing from {folder}: {missing}")
+        out.update(saved)
+        yield
+        return
     g = lib.Graph("M_FeaturePaint", folder)
     colour = g.param("colour", (0.5, 0.5, 0.5))
     g.output(colour, rough=g.param("rough", 0.6), metallic=g.param("metal", 0.0), specular=0.4)
@@ -2211,6 +2307,10 @@ def _turf_blade(folder):
     the parkway sits inside the town's fold map (make_world_level.town_strips), which folds the
     ground's own blades under it. One per build."""
     if folder not in _TURF:
+        saved = _saved(f"{folder}/MI_BladeTurf")
+        if saved is not None:
+            _TURF[folder] = saved
+            return saved
         parent = unreal.load_asset("/Game/Climb/Blades/MI_Blade")
         _TURF[folder] = lib.instance(
             "MI_BladeTurf", parent, folder, scalars={"Road clear": -1.0, "Road lean": 0.0}
@@ -2320,7 +2420,8 @@ def features(paints):
         spin.set_editor_property("rotation_rate", unreal.Rotator(rate, 0.0, 0.0))  # roll: about X
         spin.set_editor_property("rotation_in_local_space", True)
     log(f"features: {count} placed, {len(spec['spin'])} rotors")
-    _prune_hashed_features(folder, used_hashed)
+    if not TEST:  # a test level uses a subset; never prune the hub's other kits
+        _prune_hashed_features(folder, used_hashed)
 
 
 def _snap_stretches_to_nodes(centre, raw_stretches, network):
@@ -2569,6 +2670,18 @@ def undress():
     return world
 
 
+def production_light():
+    """Bake the production daylight (oc_climb's LIGHT_LOOK and FOG_LOOK) into a fresh test level,
+    so its saved lighting is the hub's without a look after every build."""
+    if not TEST:
+        return
+    oc = sibling("oc_climb")
+    oc._fog(oc.FOG_LOOK)
+    yield 10
+    oc._post(oc.LIGHT_LOOK)
+    yield 10
+
+
 def main():
     """The build as steps. Each yield hands the editor frames (GAP, or the number yielded) before
     the next step."""
@@ -2629,6 +2742,8 @@ def main():
         yield from feature_material_steps(paints)
         yield
         world = fresh_level(ground)
+    if STAGE in ("all", "ground"):
+        yield from production_light()
     yield
     save(world)
     if STAGE == "ground":
@@ -2671,7 +2786,8 @@ def _dress_roads(road, path, trail, rounds, dressing, water, horizon):
         trail_dressing(trail[1], trail[2])
     if rounds is not None:
         roundabouts(*rounds)
-    track()
+    if not TEST:
+        track()
     sea(water)
     if horizon is not None:
         far(horizon)
