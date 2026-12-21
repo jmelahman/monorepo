@@ -472,9 +472,6 @@ func (m *MetaReviewer) findDuplicate(ctx context.Context, in sessionInput, v Met
 	}
 	slices.Sort(slugs)
 	for _, slug := range slugs {
-		if slug == in.tk.Slug {
-			continue
-		}
 		if ticketMatchesDuplicate(bySlug[slug], v, key, normRoot, rootTokens) {
 			return "ticket:" + slug, nil
 		}

@@ -468,6 +468,32 @@ func TestReviewSessionDedupesOpenTicketAndReports(t *testing.T) {
 		}
 	})
 
+	t.Run("session's own open friction ticket", func(t *testing.T) {
+		fx := newMetaFixture(t, &board.MetaReview{Enabled: true})
+		sess := fx.addSession("loop", 12, "")
+		own, err := fx.store.GetTicket(t.Context(), sess.TicketID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		own.Title = "Fix missing vendor directory in go test"
+		own.Body = "friction: go test loops because the vendor directory is missing"
+		own.Labels = []string{"friction", "environment"}
+		if err := fx.store.UpdateTicket(t.Context(), own); err != nil {
+			t.Fatal(err)
+		}
+		reviewer := &MetaReviewer{Store: fx.store, Runner: func(context.Context, ModelRequest) (string, error) {
+			dry, _ := (&MetaReviewer{Store: fx.store}).ReviewSession(t.Context(), sess.ID, true)
+			return verdictJSON(dry.Condensed.Events[0].Ref), nil
+		}}
+		out, err := reviewer.ReviewSession(t.Context(), sess.ID, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if out.Verdict.DuplicateOf != "ticket:loop" {
+			t.Fatalf("DuplicateOf = %q; want ticket:loop", out.Verdict.DuplicateOf)
+		}
+	})
+
 	t.Run("done column takes precedence over last", func(t *testing.T) {
 		fx := newMetaFixtureCols(t, &board.MetaReview{Enabled: true}, []string{"Ready", "Done", "Archive"})
 		sess := fx.addSession("loop", 12, "")
