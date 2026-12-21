@@ -1,0 +1,135 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Review timeouts · Insights to Research prototype</title>
+<style>
+  :root { color-scheme: dark; font: 16px/1.55 system-ui, sans-serif; background: #11151d; color: #eaf0fb; }
+  body { margin: 0; }
+  header { background: #191f2b; border-bottom: 1px solid #384357; }
+  header div, main { max-width: 1080px; margin: auto; padding: 1rem 1.5rem; }
+  header div { display: flex; justify-content: space-between; gap: 1rem; flex-wrap: wrap; }
+  a { color: #a7caff; }
+  h1, h2, h3, p { margin: 0 0 .65rem; }
+  h1 { font-size: 2.15rem; line-height: 1.15; }
+  h2 { font-size: 1.15rem; }
+  .muted { color: #b4c0d2; }
+  .eyebrow { color: #ffce8b; text-transform: uppercase; letter-spacing: .09em; font-size: .75rem; font-weight: 750; }
+  .card { background: #191f2b; border: 1px solid #384357; border-radius: 12px; padding: 1.15rem; }
+  .hero { border-left: 4px solid #edae66; margin: .5rem 0 1rem; }
+  .hero p:last-child { margin: 0; }
+  .grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 1rem; align-items: start; }
+  table { border-collapse: collapse; width: 100%; font-size: .85rem; }
+  td, th { padding: .5rem 0; border-bottom: 1px solid #384357; text-align: left; }
+  td:first-child { overflow-wrap: anywhere; }
+  td:last-child, th:last-child { text-align: right; padding-left: .65rem; }
+  .rows { max-height: 22rem; overflow: auto; }
+  select, button { font: inherit; border-radius: 6px; padding: .4rem .6rem; }
+  select { width: 100%; color: inherit; background: #11151d; border: 1px solid #66768f; margin: .3rem 0 .65rem; }
+  button { background: #a7caff; color: #11151d; border: 0; font-weight: 650; cursor: pointer; }
+  button:disabled { opacity: .65; cursor: default; }
+  :focus-visible { outline: 2px solid #ffce8b; outline-offset: 3px; }
+  #status { color: #a7caff; margin: .7rem 0; }
+  #report, #draft { overflow-wrap: anywhere; border-top: 1px solid #384357; margin-top: 1rem; padding-top: .8rem; }
+  summary { cursor: pointer; color: #a7caff; }
+  @media (max-width: 760px) { .grid { grid-template-columns: 1fr; } }
+</style>
+<header>
+  <div><strong>Insights → Research</strong><span class="muted">Offline proposal · no server or model calls</span></div>
+</header>
+<main>
+  <p><a href="insights-cleanup-after-native.png">Current Insights reference</a> · <a href="insights-to-research.md">Design and evaluation plan</a></p>
+  <section class="card hero" aria-labelledby="exception">
+    <p class="eyebrow">Review exception · audit fallback</p>
+    <h1 id="exception">22 of 131 review rounds timed out (16.8%)</h1>
+    <p><strong>agentic-kanban</strong> · Observed Dec 17 19:46 – Dec 19 23:54 UTC, 2026</p>
+    <p class="muted">Rounds with a recorded timeout, not latest outcomes per ticket. The separate 32-ticket sample is unavailable.</p>
+  </section>
+  <div class="grid">
+    <section class="card" aria-labelledby="evidence">
+      <h2 id="evidence">Evidence · 17 affected tickets</h2>
+      <p class="muted">Exact slugs and timeout counts from the
+        <a href="auto-review-failures.md#headline-result">committed audit</a>.
+        Raw note links are not in this export.</p>
+      <div class="rows" tabindex="0" role="region" aria-label="Affected tickets and timeout counts">
+        <table>
+          <thead><tr><th scope="col">Ticket slug</th><th scope="col">Timeouts</th></tr></thead>
+          <tbody id="tickets"></tbody>
+        </table>
+      </div>
+    </section>
+    <section class="card" aria-labelledby="research">
+      <h2 id="research">Research this exception</h2>
+      <p class="muted">Scope is locked to this board, period and audit. The walkthrough runs over bundled evidence only.</p>
+      <label for="question">Choose a scoped question</label>
+      <select id="question">
+        <option value="next">What should we measure after bounding reviewer scope?</option>
+        <option value="repeat">Which tickets absorbed repeated timeout rounds?</option>
+      </select>
+      <button id="run" type="button">Preview research run</button>
+      <p id="status" role="status">Not started</p>
+      <div id="report" hidden>
+        <h3>Research preview</h3>
+        <p id="finding"></p>
+        <p><strong>Sources:</strong> <a href="auto-review-failures.md#scope-and-evidence">Audit scope</a> ·
+          <a href="auto-review-failures.md#headline-result">Per-ticket counts</a> ·
+          <a href="auto-review-failures.md#root-causes-ranked-by-frequency-and-impact">Reviewer activity and cases</a>.</p>
+        <p class="muted">Historical audit only. It does not establish that the bounded reviewer improved outcomes.</p>
+        <a href="#draft">Open proposed follow-up ticket</a>
+        <section id="draft" tabindex="-1" aria-label="Proposed follow-up ticket">
+          <p class="eyebrow">Draft only · not filed</p>
+          <strong>Measure bounded auto-review on comparable changes</strong>
+          <p>Compare timeout rounds, review duration and manual re-review by reviewer configuration and diff size.</p>
+          <a href="#exception">Back to exception</a>
+        </section>
+      </div>
+    </section>
+  </div>
+</main>
+<script>
+  // Transcribed from auto-review-failures.md, “Error counts by ticket”.
+  const tickets = [
+    ['untriaged-column-reporter-and-labels-let-the-user-triage-agent-filed-tickets', 3],
+    ['add-staff-sessions-long-running-specialist-agents-beside-the-director', 2],
+    ['sre-staff-agent-route-application-errors-to-a-long-running-responder', 2],
+    ['triage-finished-work-decision-model-score-sets-review-depth-and-urgency', 2],
+    ['block-path-traversal-in-board-ticket-slugs-and-symlinked-hook-dirs', 1],
+    ['cap-agy-and-opencode-director-contexts-like-claude-s-100-200k', 1],
+    ['ceo-insights-throughput-spend-and-quality-metrics-report', 1],
+    ['design-a-cheap-prompt-eval-suite-with-a-local-model-canary-run', 1],
+    ['fix-agy-and-opencode-usage-tracking', 1],
+    ['fix-docs-drift-sse-event-list-board-id-slug-contract-config-layer-scope', 1],
+    ['fix-session-lifecycle-races-filesync-delete-archive-teardown-late-status-resurre', 1],
+    ['keep-tickets-safe-when-board-is-deleted-the-database-is-the-durable-store', 1],
+    ['native-ui-flush-nav-tab-underlines-and-os-style-fullscreen-hide-icon-buttons', 1],
+    ['rank-pending-director-notices-with-a-decision-model-attention-score', 1],
+    ['replace-per-board-director-pause-with-one-global-pause', 1],
+    ['sre-pre-triage-score-errors-with-a-local-kev-decision-model', 1],
+    ['staff-agent-panes-director-dock-tabs-for-scout-sre-with-live-terminals', 1],
+  ];
+  const get = id => document.getElementById(id);
+  for (const [slug, count] of tickets) {
+    const row = get('tickets').insertRow();
+    row.insertCell().textContent = slug;
+    row.insertCell().textContent = count;
+  }
+  const pause = () => new Promise(resolve => setTimeout(resolve, 500));
+  get('run').addEventListener('click', async () => {
+    const question = get('question');
+    const selected = question.value;
+    question.disabled = get('run').disabled = true;
+    get('report').hidden = true;
+    get('status').textContent = 'Gathering · matching the locked audit evidence';
+    await pause();
+    const repeats = tickets.filter(([, count]) => count > 1);
+    get('status').textContent = 'Writing · adding citations and a draft follow-up';
+    await pause();
+    get('finding').textContent = selected === 'repeat'
+      ? repeats.map(([slug, count]) => slug + ' (' + count + ')').join('; ') + '. Counts are rounds, not retries within a round.'
+      : 'The audit found extensive reviewer tool use even on small diffs. Measure timeout rate and time to verdict after bounding scope, and check that manual re-review does not rise.';
+    get('status').textContent = 'Complete · local preview, no ticket created';
+    get('report').hidden = false;
+    question.disabled = get('run').disabled = false;
+  });
+</script>
+</html>
