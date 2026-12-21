@@ -285,17 +285,16 @@ func (h *handlers) fileTicketMetas(ctx context.Context, boardID int64) map[strin
 	if err != nil {
 		sessions = nil
 	}
-	byTicket := make(map[int64]*db.Session, len(sessions))
-	for i := range sessions {
-		byTicket[sessions[i].TicketID] = &sessions[i]
-	}
+	// Index only live sessions: a historical stopped/error row must never
+	// overwrite or hide an active session for the same ticket.
+	byTicket := h.activeSessionsByTicket(sessions)
 	add := func(ts []db.Ticket) {
 		for i := range ts {
 			if _, seen := out[ts[i].Slug]; seen {
 				continue
 			}
 			var activeID *int64
-			if sess := byTicket[ts[i].ID]; sess != nil && h.sessionNotExited(sess) {
+			if sess := byTicket[ts[i].ID]; sess != nil {
 				id := sess.ID
 				activeID = &id
 			}
@@ -305,6 +304,21 @@ func (h *handlers) fileTicketMetas(ctx context.Context, boardID int64) map[strin
 	add(active)
 	add(archived)
 	return out
+}
+
+// activeSessionsByTicket indexes only sessions whose agent has not exited.
+// The schema currently keeps one session per ticket, but selection stays
+// defensive for imported or legacy rows: an exited row must never replace a
+// live one with the same ticket id.
+func (h *handlers) activeSessionsByTicket(sessions []db.Session) map[int64]*db.Session {
+	byTicket := make(map[int64]*db.Session, len(sessions))
+	for i := range sessions {
+		if !h.sessionNotExited(&sessions[i]) {
+			continue
+		}
+		byTicket[sessions[i].TicketID] = &sessions[i]
+	}
+	return byTicket
 }
 
 type fileTicketResp struct {
