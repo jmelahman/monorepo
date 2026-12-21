@@ -775,6 +775,91 @@ func TestExecutePlanCleansStaleWorktreeAndUniqueDirs(t *testing.T) {
 	}
 }
 
+func TestReportTokenMeansNotDoubleDivided(t *testing.T) {
+	in1, out1 := int64(100), int64(40)
+	in2, out2 := int64(300), int64(20)
+	res := Results{
+		GeneratedAt: "2026-12-21T00:00:00Z",
+		Attempts: []AttemptResult{
+			{RouteID: "sol", RouteLabel: "Sol 6.2", Harness: "agy", Model: "sol-6.2", State: "passed", FirstPass: true,
+				Checks:         []CheckResult{{Name: "accept", Passed: true}},
+				Tokens:         TokenUsage{InputTokens: &in1, OutputTokens: &out1},
+				FirstTryTokens: TokenUsage{InputTokens: &in1, OutputTokens: &out1}},
+			{RouteID: "sol", RouteLabel: "Sol 6.2", Harness: "agy", Model: "sol-6.2", State: "passed", FirstPass: true,
+				Checks:         []CheckResult{{Name: "accept", Passed: true}},
+				Tokens:         TokenUsage{InputTokens: &in2, OutputTokens: &out2},
+				FirstTryTokens: TokenUsage{InputTokens: &in2, OutputTokens: &out2}},
+		},
+	}
+	rep := summarizeResults(res)
+	if len(rep.Routes) != 1 {
+		t.Fatalf("routes = %+v", rep.Routes)
+	}
+	if rep.Routes[0].InputTokens != 200 || rep.Routes[0].OutputTokens != 30 {
+		t.Fatalf("sol means = %d/%d, want 200/30", rep.Routes[0].InputTokens, rep.Routes[0].OutputTokens)
+	}
+	var out bytes.Buffer
+	if err := renderReport(&out, res); err != nil {
+		t.Fatal(err)
+	}
+	text := out.String()
+	if !strings.Contains(text, "200/30") || strings.Contains(text, "100/15") {
+		t.Fatalf("report did not print stored means directly:\n%s", text)
+	}
+	// Both the route row and the all row must show the same mean, twice.
+	if strings.Count(text, "200/30") < 4 {
+		t.Fatalf("expected route and all rows to show mean in both token columns:\n%s", text)
+	}
+}
+
+func TestExecutePlanResolvesRelativeOutFromSubdirectory(t *testing.T) {
+	repo, base := initTestRepo(t)
+	cwd := filepath.Join(repo, "nested", "subdir")
+	if err := os.MkdirAll(cwd, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(cwd)
+	task := Task{
+		ID: "relative-out-task", Category: categoryImpl, Title: "Relative out task", Brief: "make it\n",
+		Checks:   []string{"accept"},
+		ChecksFS: fstest.MapFS{"checks/accept.sh": &fstest.MapFile{Data: []byte("#!/usr/bin/env bash\nset -e\ngrep -q changed README.md\n"), Mode: 0o755}},
+	}
+	attempt := PlannedAttempt{
+		ID: "relative-out-task/sol", TaskID: "relative-out-task", Title: "Relative out task", Category: categoryImpl,
+		BaseCommit: base, ReferenceCommit: base, RouteID: "sol", RouteLabel: "Sol 6.2", Harness: "agy", Model: "sol-6.2",
+		Checks: []string{"accept"},
+	}
+	plan := Plan{Schema: 1, Tasks: []Task{task}, Attempts: []PlannedAttempt{attempt}}
+	opts := RunOptions{
+		OutDir: "out-results", RepoRoot: repo, ConfirmPaid: true,
+		Timeout: time.Minute, CheckTimeout: time.Minute,
+		AgentCommand: func(pa PlannedAttempt, brief string) ([]string, string) {
+			return []string{"bash", "-c", "printf 'changed\n' > README.md"}, ""
+		},
+	}
+	if err := executePlan(context.Background(), plan, opts, &bytes.Buffer{}); err != nil {
+		t.Fatal(err)
+	}
+	outDir := filepath.Join(cwd, "out-results")
+	results, err := loadResults(filepath.Join(outDir, "results.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	res := results.Attempts[0]
+	if res.State != "passed" || !res.FirstPass {
+		t.Fatalf("result = %+v", res)
+	}
+	if len(res.WorktreeDirs) != 1 || !filepath.IsAbs(res.WorktreeDirs[0]) || !strings.HasPrefix(res.WorktreeDirs[0], outDir) {
+		t.Fatalf("worktree dirs = %v, want absolute under %s", res.WorktreeDirs, outDir)
+	}
+	if _, err := os.Stat(filepath.Join(outDir, res.ArtifactPatch)); err != nil {
+		t.Fatalf("artifact not written under cwd-relative out: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(repo, "out-results")); !os.IsNotExist(err) {
+		t.Fatalf("relative out was resolved against repo root instead of cwd: %v", err)
+	}
+}
+
 // Keep fs imported: fstest.MapFS implements fs.FS and catches accidental
 // changes to Task.ChecksFS's type.
 var _ fs.FS = fstest.MapFS{}

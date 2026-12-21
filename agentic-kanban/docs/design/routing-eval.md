@@ -150,7 +150,9 @@ already treats them as ordinary checks, so only the task scripts change.
   plan: 10 tasks, 18 attempts, route/harness/model, base/reference SHAs,
   estimates, checks, check kind and retry budget. It starts nothing.
 - `run --execute --confirm-paid --out <dir>` is the only path that starts
-  agents. Without `--confirm-paid` it errors. It validates every base commit,
+  agents. Without `--confirm-paid` it errors. It resolves `--out` to an absolute
+  path before any git/worktree or artifact operation, so a relative `--out`
+  works from any cwd (including a subdirectory). It validates every base commit,
   creates an independent detached git worktree per attempt, strips inherited
   `KANBAN_*` env vars, enforces per-attempt and per-check timeouts, and allows
   at most **one** retry per attempt.

@@ -154,12 +154,16 @@ func executePlan(ctx context.Context, plan Plan, opts RunOptions, out io.Writer)
 	if opts.OutDir == "" {
 		return errors.New("output directory is required")
 	}
+	absOut, err := filepath.Abs(opts.OutDir)
+	if err != nil {
+		return fmt.Errorf("resolve output directory %q: %w", opts.OutDir, err)
+	}
+	opts.OutDir = absOut
 	if opts.RunID == "" {
 		opts.RunID = time.Now().UTC().Format("20060102T150405") + "-" + randomHex(4)
 	}
 	repoRoot := opts.RepoRoot
 	if opts.RepoRoot == "" {
-		var err error
 		repoRoot, err = gitTopLevel(ctx, ".")
 		if err != nil {
 			return fmt.Errorf("find git repository: %w", err)

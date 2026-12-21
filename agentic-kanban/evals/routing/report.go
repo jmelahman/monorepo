@@ -208,11 +208,11 @@ func meanReviewMS(r RouteReport) string {
 	return fmt.Sprintf("%.1fs", float64(r.ReviewMS)/float64(r.Attempts)/1000)
 }
 
-func meanTokens(sum int64, seen int) string {
+func formatMean(mean int64, seen int) string {
 	if seen == 0 {
 		return "—"
 	}
-	return strconv.FormatInt(sum/int64(seen), 10)
+	return strconv.FormatInt(mean, 10)
 }
 
 func renderReport(out io.Writer, results Results) error {
@@ -236,10 +236,10 @@ func renderReport(out io.Writer, results Results) error {
 			r.RouteID, r.Harness, model, r.Attempts,
 			r.FirstPassWilson.percent(), r.Pass.percent(), r.Regression,
 			meanMS(r), meanReviewMS(r), r.Retries, r.Checks.percent(),
-			meanTokens(r.InputTokens, r.InputTokensSeen)+"/"+
-				meanTokens(r.OutputTokens, r.OutputTokensSeen),
-			meanTokens(r.FirstInputTokens, r.FirstInputSeen)+"/"+
-				meanTokens(r.FirstOutputTokens, r.FirstOutputSeen))
+			formatMean(r.InputTokens, r.InputTokensSeen)+"/"+
+				formatMean(r.OutputTokens, r.OutputTokensSeen),
+			formatMean(r.FirstInputTokens, r.FirstInputSeen)+"/"+
+				formatMean(r.FirstOutputTokens, r.FirstOutputSeen))
 	}
 	for _, r := range rep.Routes {
 		writeRow(r)
