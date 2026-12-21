@@ -174,6 +174,97 @@ func TestColumnSortNewestFirst(t *testing.T) {
 		}
 	})
 
+	t.Run("cached order sees later ticket file and board file edits", func(t *testing.T) {
+		sb := setup(t, nil)
+		if got, _ := doneOrder(t, sb); fmt.Sprint(got) != fmt.Sprint([]string{"C", "B", "A", "D"}) {
+			t.Fatalf("warm Done order = %v, want [C B A D]", got)
+		}
+		// Editing the ticket file directly (without a syncer) must re-time A
+		// even though the previous /state request cached the old history.
+		if _, err := sb.fs.Update(sb.slugs["A"], "test", func(tk *board.Ticket) error {
+			tk.History = []board.Event{{
+				At: time.Now().UTC(), Actor: "test", Kind: board.EventMoved, From: "Backlog", To: "Done",
+			}}
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if got, _ := doneOrder(t, sb); fmt.Sprint(got) != fmt.Sprint([]string{"A", "C", "B", "D"}) {
+			t.Fatalf("Done order after file edit = %v, want [A C B D]", got)
+		}
+
+		cols, err := sb.e.store.ListColumns(t.Context(), sb.board.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var backlogID int64
+		for _, c := range cols {
+			if c.Name == "Backlog" {
+				backlogID = c.ID
+			}
+		}
+		bySlug := map[string]string{}
+		now := time.Now().UTC()
+		for _, item := range []struct {
+			title string
+			at    time.Time
+		}{{"X", now.Add(-2 * time.Hour)}, {"Y", now.Add(-time.Hour)}} {
+			ft, err := sb.fs.Create(board.Ticket{Title: item.title, Column: "Backlog"}, "test")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := sb.fs.Update(ft.Slug, "test", func(tk *board.Ticket) error {
+				tk.History = []board.Event{{
+					At: item.at, Actor: "test", Kind: board.EventMoved, From: "Doing", To: "Backlog",
+				}}
+				return nil
+			}); err != nil {
+				t.Fatal(err)
+			}
+			dt := &db.Ticket{BoardID: sb.board.ID, ColumnID: backlogID, Title: item.title, Slug: ft.Slug}
+			if err := sb.e.store.CreateTicket(t.Context(), dt); err != nil {
+				t.Fatal(err)
+			}
+			bySlug[ft.Slug] = item.title
+		}
+		backlogOrder := func() []string {
+			resp := sb.e.get(fmt.Sprintf("/api/boards/%d/state", sb.board.ID))
+			assertStatus(t, resp, 200)
+			state := decodeJSON[struct {
+				Tickets []db.Ticket `json:"tickets"`
+			}](t, resp)
+			slices.SortStableFunc(state.Tickets, func(a, b db.Ticket) int {
+				switch {
+				case a.Position < b.Position:
+					return -1
+				case a.Position > b.Position:
+					return 1
+				}
+				return 0
+			})
+			var order []string
+			for _, tk := range state.Tickets {
+				if tk.ColumnID == backlogID {
+					order = append(order, bySlug[tk.Slug])
+				}
+			}
+			return order
+		}
+		if got := backlogOrder(); fmt.Sprint(got) != fmt.Sprint([]string{"X", "Y"}) {
+			t.Fatalf("Backlog rank order before column_sort = %v, want [X Y]", got)
+		}
+		// A board.json column_sort edit must take effect without restarting.
+		if _, err := sb.fs.UpdateBoard(func(fb *board.Board) error {
+			fb.ColumnSort = map[string]string{"Backlog": board.ColumnSortNewestFirst}
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if got := backlogOrder(); fmt.Sprint(got) != fmt.Sprint([]string{"Y", "X"}) {
+			t.Fatalf("Backlog order after column_sort edit = %v, want [Y X]", got)
+		}
+	})
+
 	t.Run("moving a Done ticket out and back through the API re-times it", func(t *testing.T) {
 		e := newEnv(t)
 		b := e.seedBoard("Sorted Move")

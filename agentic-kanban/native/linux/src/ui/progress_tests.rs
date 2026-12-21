@@ -186,6 +186,18 @@ mod progress {
     }
 
     #[test]
+    fn groups_cameras_by_fractional_seconds_within_one_second() {
+        let mut early = sample_still(1, "early", "Harbour", "v1");
+        early.still.added = "2026-12-12T10:00:00.100Z".into();
+        let mut late = sample_still(2, "late", "Coast", "v1");
+        late.still.added = "2026-12-12T10:00:00.900Z".into();
+        let groups = group_stills_by_caption(&[early, late]);
+        assert_eq!(groups.len(), 2);
+        assert_eq!(groups[0].label, "Coast");
+        assert_eq!(groups[1].label, "Harbour");
+    }
+
+    #[test]
     fn drops_stills_whose_file_is_missing() {
         let a = sample_still(1, "a", "Coast", "v1");
         let b = sample_still(1, "b", "Coast", "v2");

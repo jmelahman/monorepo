@@ -2,10 +2,8 @@ package api
 
 import (
 	"slices"
-	"strings"
 	"time"
 
-	"github.com/jmelahman/kanban/internal/board"
 	"github.com/jmelahman/kanban/internal/db"
 	"github.com/jmelahman/kanban/internal/filesync"
 )
@@ -20,53 +18,38 @@ func (h *handlers) sortTicketsForBoard(b *db.Board, cols []db.Column, tickets []
 	if root == "" || len(tickets) < 2 {
 		return
 	}
-	fs, err := board.Open(root)
+	h.columnSortCache.mu.Lock()
+	defer h.columnSortCache.mu.Unlock()
+	st, err := h.columnSortCache.stateLocked(root)
 	if err != nil {
 		return
 	}
-	fb, err := fs.Board()
-	if err != nil {
-		return
-	}
-	colName := make(map[int64]string, len(cols))
-	sortCols := map[int64]bool{}
-	for i := range cols {
-		colName[cols[i].ID] = cols[i].Name
-		if fb.NewestFirst(cols[i].Name) {
-			sortCols[cols[i].ID] = true
-		}
-	}
+	sortCols := sortableColumns(&st.board, cols)
 	if len(sortCols) == 0 {
 		return
 	}
-	fileTickets, _, err := fs.List(true)
-	if err != nil {
-		return
-	}
-	bySlug := make(map[string]board.Ticket, len(fileTickets))
-	for _, t := range fileTickets {
-		bySlug[t.Slug] = t
-	}
 
-	// Gather each configured column's tickets by their original positions so
+	// Gather each sorted column's tickets by their original positions so
 	// sorting one column never moves it relative to another.
 	indices := map[int64][]int{}
 	values := map[int64][]db.Ticket{}
 	for i, t := range tickets {
-		if sortCols[t.ColumnID] {
+		if _, ok := sortCols[t.ColumnID]; ok {
 			indices[t.ColumnID] = append(indices[t.ColumnID], i)
 			values[t.ColumnID] = append(values[t.ColumnID], t)
 		}
 	}
 	for colID, vals := range values {
-		name := colName[colID]
+		name := sortCols[colID]
 		positions := make([]int, len(vals))
 		lastMove := make(map[string]time.Time, len(vals))
 		hasMove := make(map[string]bool, len(vals))
 		for i, t := range vals {
 			positions[i] = t.Position
-			if ft, ok := bySlug[t.Slug]; ok {
-				lastMove[t.Slug], hasMove[t.Slug] = lastMoveTo(ft, name)
+			if moves := h.columnSortCache.lastMovesLocked(st, t.Slug); moves != nil {
+				if at, ok := moves[name]; ok {
+					lastMove[t.Slug], hasMove[t.Slug] = at, true
+				}
 			}
 		}
 		slices.Sort(positions)
@@ -99,20 +82,4 @@ func (h *handlers) sortTicketsForBoard(b *db.Board, cols []db.Column, tickets []
 			tickets[idx] = t
 		}
 	}
-}
-
-// lastMoveTo returns the time of the ticket's last moved event into column,
-// and whether it has one.
-func lastMoveTo(t board.Ticket, column string) (time.Time, bool) {
-	var last time.Time
-	found := false
-	for _, ev := range t.History {
-		if ev.Kind != board.EventMoved || !strings.EqualFold(ev.To, column) {
-			continue
-		}
-		if !found || ev.At.After(last) {
-			last, found = ev.At, true
-		}
-	}
-	return last, found
 }

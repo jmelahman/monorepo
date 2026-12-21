@@ -1,5 +1,5 @@
 use crate::api::ProgressStill;
-use crate::ticket_view::parse_rfc3339_unix;
+use crate::ticket_view::parse_rfc3339_unix_nanos;
 use std::collections::HashMap;
 
 /// A progress still paired with the board it belongs to.
@@ -46,7 +46,7 @@ pub fn group_stills_by_caption(stills: &[BoardProgressStill]) -> Vec<CaptionGrou
             group
                 .items
                 .iter()
-                .filter_map(|item| parse_rfc3339_unix(&item.still.added))
+                .filter_map(|item| parse_rfc3339_unix_nanos(&item.still.added))
                 .max()
                 .unwrap_or(0)
         };

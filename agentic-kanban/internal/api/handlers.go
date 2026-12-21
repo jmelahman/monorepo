@@ -20,7 +20,8 @@ import (
 )
 
 type handlers struct {
-	insightsCache insightsCache
+	insightsCache   insightsCache
+	columnSortCache columnSortCache
 	// friction is the session trace analyzer.
 	friction *frictionAnalyzer
 	// budget holds the director's budget checks and what they allow

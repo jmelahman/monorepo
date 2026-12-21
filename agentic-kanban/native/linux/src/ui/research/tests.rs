@@ -22,6 +22,26 @@ fn research_reports_are_sorted_newest_first_with_slug_tie_break() {
 }
 
 #[test]
+fn research_reports_order_fractional_seconds_within_one_second() {
+    let summary = |slug: &str, updated_at: &str| ResearchReportSummary {
+        slug: slug.into(),
+        title: slug.into(),
+        updated_at: updated_at.into(),
+        bytes: 0,
+    };
+    let mut reports = vec![
+        summary("early", "2026-12-18T10:00:00.100Z"),
+        summary("late", "2026-12-18T10:00:00.900Z"),
+        summary("whole", "2026-12-18T10:00:00Z"),
+    ];
+    super::report::sort_reports_newest_first(&mut reports);
+    assert_eq!(
+        reports.iter().map(|r| r.slug.as_str()).collect::<Vec<_>>(),
+        ["late", "early", "whole"]
+    );
+}
+
+#[test]
 fn report_load_new_list_does_not_relabel_cached_text() {
     let active = BoardResearch {
         board_id: 42,

@@ -4,7 +4,7 @@ use super::markdown::{
 };
 use super::sidebar::{BoardResearch, ResearchListItemKey};
 use crate::protocol::project_label;
-use crate::ticket_view::parse_rfc3339_unix;
+use crate::ticket_view::parse_rfc3339_unix_nanos;
 use crate::ui::{clear_box, StudioWindow, TopView};
 use gtk4::prelude::*;
 use gtk4::{gio, glib};
@@ -168,8 +168,8 @@ fn append_markdown_block(body: &gtk4::Box, block: &MarkdownBlock) {
 /// sorting here keeps the sidebar right even if a response is stale.
 pub(super) fn sort_reports_newest_first(reports: &mut [crate::api::ResearchReportSummary]) {
     reports.sort_by(|a, b| {
-        let at = parse_rfc3339_unix(&a.updated_at).unwrap_or(0);
-        let bt = parse_rfc3339_unix(&b.updated_at).unwrap_or(0);
+        let at = parse_rfc3339_unix_nanos(&a.updated_at).unwrap_or(0);
+        let bt = parse_rfc3339_unix_nanos(&b.updated_at).unwrap_or(0);
         bt.cmp(&at).then_with(|| a.slug.cmp(&b.slug))
     });
 }

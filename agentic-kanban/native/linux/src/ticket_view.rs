@@ -376,6 +376,17 @@ pub fn format_duration_secs(secs: i64) -> String {
 /// Parses an RFC 3339 timestamp (`YYYY-MM-DDTHH:MM:SS[.frac](Z|+HH:MM|-HH:MM)`)
 /// into Unix epoch seconds without external date crates.
 pub fn parse_rfc3339_unix(ts: &str) -> Option<i64> {
+    parse_rfc3339_parts(ts).map(|(secs, _)| secs)
+}
+
+/// Parses an RFC 3339 timestamp into Unix epoch nanoseconds so fractional
+/// seconds keep their ordering beyond whole-second resolution.
+pub fn parse_rfc3339_unix_nanos(ts: &str) -> Option<i128> {
+    parse_rfc3339_parts(ts)
+        .map(|(secs, nanos)| i128::from(secs) * 1_000_000_000 + i128::from(nanos))
+}
+
+fn parse_rfc3339_parts(ts: &str) -> Option<(i64, u32)> {
     let s = ts.trim();
     if s.len() < 20 {
         return None;
@@ -404,10 +415,15 @@ pub fn parse_rfc3339_unix(ts: &str) -> Option<i64> {
         return None;
     }
 
-    // Skip optional fractional seconds (`.123456`).
+    // Keep the optional fractional seconds (`.123456`) as nanoseconds while
+    // advancing past every fractional digit.
     let mut rest = s.get(19..)?;
+    let mut nanos = 0u32;
     if let Some(after_dot) = rest.strip_prefix('.') {
         let digits = after_dot.bytes().take_while(|b| b.is_ascii_digit()).count();
+        for (i, b) in after_dot.bytes().take(digits.min(9)).enumerate() {
+            nanos += u32::from(b - b'0') * 10u32.pow(8 - i as u32);
+        }
         rest = after_dot.get(digits..)?;
     }
 
@@ -434,7 +450,10 @@ pub fn parse_rfc3339_unix(ts: &str) -> Option<i64> {
     let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
     let days = era * 146_097 + doe - 719_468;
 
-    Some(days * 86_400 + hour * 3600 + min * 60 + sec - offset_secs)
+    Some((
+        days * 86_400 + hour * 3600 + min * 60 + sec - offset_secs,
+        nanos,
+    ))
 }
 
 fn job_title(job: &Job) -> String {
@@ -781,6 +800,22 @@ Binary files a/bin.png and b/bin.png differ
             parse_rfc3339_unix("2026-12-15T20:17:44-06:00")
         );
         assert_eq!(parse_rfc3339_unix("not-a-time"), None);
+    }
+
+    #[test]
+    fn rfc3339_parser_preserves_fractional_seconds() {
+        assert_eq!(
+            parse_rfc3339_unix_nanos("1970-01-01T00:00:00.000000001Z"),
+            Some(1)
+        );
+        assert!(
+            parse_rfc3339_unix_nanos("2026-12-16T02:17:44.2Z")
+                > parse_rfc3339_unix_nanos("2026-12-16T02:17:44.19Z")
+        );
+        assert_eq!(
+            parse_rfc3339_unix_nanos("2026-12-16T02:17:44.123456789Z"),
+            parse_rfc3339_unix_nanos("2026-12-15T20:17:44.123456789-06:00")
+        );
     }
 
     #[test]

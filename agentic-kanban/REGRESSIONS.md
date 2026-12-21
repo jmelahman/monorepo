@@ -255,6 +255,17 @@ is internal and kept out of the published `docs/` site.
   legacy file-backed Errors board, list once rather than calling `Get`
   for every DB ticket.
 
+### Board state column_sort must not rescan ticket files
+
+- `/api/boards/{id}/state` can include the default Done newest-first sort, so
+  it must not call `fs.List(true)` on every poll: that reads every ticket file
+  and multiplies opens/op and allocs/op with board size. Cache each board's
+  `column_sort` and per-ticket last-move times, validating board.json and ticket
+  files by mtime/size so later API or on-disk edits still take effect.
+- `parse_rfc3339_unix` keeps whole seconds for callers that need epoch seconds;
+  native Progress and Research ordering must use the fractional-second key
+  (`parse_rfc3339_unix_nanos`) or same-second updates sort by timestamp lost.
+
 ### Hot session polls must not redo per-row work
 
 - Keep `task_category` out of the board-list session projection: it is used for
