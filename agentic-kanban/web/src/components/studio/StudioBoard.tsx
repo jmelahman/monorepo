@@ -11,7 +11,7 @@ import {
   useTicket,
 } from "@/store";
 import { projectLabel } from "../studioHelpers";
-import { TicketCardBadge, TicketCardTitle, ticketCardBadge } from "../Ticket";
+import { TicketCardBadge, TicketCardTitle, TicketProgressChip, ticketCardBadge } from "../Ticket";
 import { BOARD_COLUMN_MIN_WIDTH, mergeColumns, type MergeableBoardState } from "./boardColumns";
 import { type BoardTicketFilters, ticketMatchesFilters } from "./boardFilter";
 
@@ -237,6 +237,7 @@ function StudioBoardCard({
         />
         {badge && <TicketCardBadge badge={badge} />}
       </div>
+      <TicketProgressChip progress={ticket.progress} session={session} />
       {(ticket.labels?.length ?? 0) > 0 && (
         <div className="flex flex-wrap items-center gap-1.5 font-mono text-[10px] tracking-[0.04em] text-fg-dim">
           {(ticket.labels ?? []).map((l) => (

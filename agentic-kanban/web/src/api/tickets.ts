@@ -1,5 +1,23 @@
 import { attachmentUrl, request } from "./http";
 
+export type TicketWorkerProgress = {
+  session_id: number;
+  status: string;
+  activity?: string;
+  harness?: string;
+  model?: string;
+  started_at?: number;
+  last_output_at?: number;
+  idle_seconds?: number;
+  limited_until?: number;
+};
+
+export type TicketProgress = {
+  doing_since?: number;
+  review_round?: number;
+  worker?: TicketWorkerProgress;
+};
+
 export type Ticket = {
   id: number;
   board_id: number;
@@ -12,6 +30,7 @@ export type Ticket = {
   archived_at?: number;
   labels?: string[];
   reporter?: string;
+  progress?: TicketProgress;
 };
 
 export type FileAttachment = {

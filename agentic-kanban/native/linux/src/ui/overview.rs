@@ -615,6 +615,7 @@ mod tests {
             activity: activity.to_string(),
             harness: harness.map(str::to_string),
             model: None,
+            started_at: None,
             pr_number: None,
         }
     }

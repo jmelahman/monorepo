@@ -37,6 +37,38 @@ pub struct Column {
     pub position: i64,
 }
 
+#[derive(Debug, Clone, Default, Deserialize, PartialEq, Eq)]
+pub struct TicketWorkerProgress {
+    #[serde(default)]
+    pub session_id: i64,
+    #[serde(default)]
+    pub status: String,
+    #[serde(default)]
+    pub activity: String,
+    #[serde(default)]
+    pub harness: String,
+    #[serde(default)]
+    pub model: String,
+    #[serde(default)]
+    pub started_at: Option<i64>,
+    #[serde(default)]
+    pub last_output_at: Option<i64>,
+    #[serde(default)]
+    pub idle_seconds: Option<i64>,
+    #[serde(default)]
+    pub limited_until: Option<i64>,
+}
+
+#[derive(Debug, Clone, Default, Deserialize, PartialEq, Eq)]
+pub struct TicketProgress {
+    #[serde(default)]
+    pub doing_since: i64,
+    #[serde(default)]
+    pub review_round: i64,
+    #[serde(default)]
+    pub worker: Option<TicketWorkerProgress>,
+}
+
 #[derive(Debug, Clone, Deserialize)]
 pub struct Ticket {
     pub id: i64,
@@ -54,6 +86,8 @@ pub struct Ticket {
     pub labels: Vec<String>,
     #[serde(default)]
     pub reporter: String,
+    #[serde(default)]
+    pub progress: Option<TicketProgress>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -72,6 +106,8 @@ pub struct Session {
     pub harness: Option<String>,
     #[serde(default)]
     pub model: Option<String>,
+    #[serde(default)]
+    pub started_at: Option<i64>,
     #[serde(default)]
     pub pr_number: Option<i64>,
 }

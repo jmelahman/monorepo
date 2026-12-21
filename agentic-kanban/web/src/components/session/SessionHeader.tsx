@@ -1,26 +1,35 @@
+import type { Session, TicketProgress } from "@/api/client";
 import { WINDOW_ICON_BUTTON_CLASS, WindowMaximizeIcon, XIcon } from "@/icons";
+import { TicketProgressChip } from "../Ticket";
 
 export function SessionHeader({
   metaTag,
   ticketId,
   ticketTitle,
+  progress,
+  session,
   onClose,
   onExpand,
 }: {
   metaTag: string;
   ticketId: number;
   ticketTitle: string | undefined;
+  progress?: TicketProgress | null;
+  session?: Pick<Session, "id" | "status" | "activity" | "harness" | "model" | "started_at"> | null;
   onClose: () => void;
   onExpand?: () => void;
 }) {
   return (
     <header className="flex items-start gap-3 px-5 pt-3">
       <div className="min-w-0 flex-1">
-        {metaTag && (
-          <div className="truncate font-mono text-[11px] font-medium tracking-[0.04em] text-fg-dim">
-            {metaTag}
-          </div>
-        )}
+        <div className="flex min-w-0 items-center gap-2">
+          {metaTag && (
+            <div className="min-w-0 truncate font-mono text-[11px] font-medium tracking-[0.04em] text-fg-dim">
+              {metaTag}
+            </div>
+          )}
+          <TicketProgressChip progress={progress} session={session} />
+        </div>
         <div className="mt-0.5 truncate text-[19px] font-medium text-fg">
           {ticketTitle ?? `#${ticketId}`}
         </div>

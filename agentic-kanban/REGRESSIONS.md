@@ -353,6 +353,20 @@ is internal and kept out of the published `docs/` site.
   native Progress and Research ordering must use the fractional-second key
   (`parse_rfc3339_unix_nanos`) or same-second updates sort by timestamp lost.
 
+### Ticket progress is derived, not stored, and must ride every ticket response
+
+- `Ticket.Progress` is response-only; never persist it or add it to insert/update
+  statements. Derive Doing time and review rounds from the ticket file's history
+  and notes via the stat-stamped `columnSortCache` (same cache as `column_sort`),
+  and the worker from the active session and live auto-review state, so `/state`
+  still reads each ticket file at most when its stamp changes.
+- Any API handler that publishes a loaded `db.Ticket` over SSE must decorate it
+  first (`decorateTicket`/`decorateTicketsWithProgress`); otherwise web clients
+  that store the event payload directly lose the progress chip until the next
+  state fetch. File-sync events are raw database rows, so the web client keeps
+  the last known progress (dropping `doing_since` on a column change) until its
+  structural refetch.
+
 ### Hot session polls must not redo per-row work
 
 - Keep `task_category` out of the board-list session projection: it is used for

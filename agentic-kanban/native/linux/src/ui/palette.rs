@@ -612,6 +612,7 @@ mod tests {
             archived_at: None,
             labels: vec![],
             reporter: String::new(),
+            progress: None,
         };
         let mention = Ticket {
             id: 85,

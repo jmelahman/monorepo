@@ -400,6 +400,7 @@ func (h *handlers) autoReviewSendBack(run *autoReviewRun, output string) {
 	// See REGRESSIONS.md: "Auto-review send-backs count as rounds"
 	h.addAutoReviewNote(ctx, run, autoReviewChangesOutcome(run, output).noteText)
 	h.publishSessionUpdated(ctx, run.sessionID)
+	h.publishTicketProgress(ctx, run.ticketID)
 }
 
 // autoReviewSendBackText is the message typed into the worker session for

@@ -71,7 +71,22 @@ pub fn build_ticket_pane(tokio: TokioHandle) -> TicketWidgets {
         .halign(gtk4::Align::Start)
         .ellipsize(gtk4::pango::EllipsizeMode::End)
         .build();
-    titles.append(&meta_label);
+    let progress_label = gtk4::Label::builder()
+        .label("")
+        .css_classes(["ticket-progress-chip"])
+        .halign(gtk4::Align::End)
+        .valign(gtk4::Align::Center)
+        .ellipsize(gtk4::pango::EllipsizeMode::End)
+        .build();
+    progress_label.set_visible(false);
+    let meta_row = gtk4::Box::builder()
+        .orientation(gtk4::Orientation::Horizontal)
+        .spacing(8)
+        .build();
+    meta_label.set_hexpand(true);
+    meta_row.append(&meta_label);
+    meta_row.append(&progress_label);
+    titles.append(&meta_row);
     titles.append(&title_label);
 
     let expand_btn = gtk4::Button::builder()
@@ -214,6 +229,7 @@ pub fn build_ticket_pane(tokio: TokioHandle) -> TicketWidgets {
         root,
         content_stack,
         meta_label,
+        progress_label,
         title_label,
         expand_btn,
         tab_agent_btn,

@@ -1,6 +1,7 @@
 use crate::api::{BoardState, Session, Ticket};
 use crate::harness;
 use crate::protocol::project_label;
+use crate::ticket_view::{progress_tone_class, ticket_progress_chip};
 use crate::ui::{clear_box, BoardCardKey, BoardColumnKey, SelectedTicket, StudioWindow};
 use gtk4::prelude::*;
 use std::collections::{HashMap, HashSet};
@@ -249,6 +250,13 @@ impl StudioWindow {
                     .into_iter()
                     .map(|(board_id, ticket)| {
                         let proj = labels.get(&board_id).filter(|_| show_project).cloned();
+                        let now = std::time::SystemTime::now()
+                            .duration_since(std::time::UNIX_EPOCH)
+                            .map(|d| d.as_secs() as i64)
+                            .unwrap_or(0);
+                        let live_session = sessions.get(&(board_id, ticket.id)).map(|(_, s)| *s);
+                        let progress =
+                            ticket_progress_chip(ticket.progress.as_ref(), live_session, now);
                         let (badge_text, badge_class, badge_tooltip, badge_harness) =
                             if waiting.contains(ticket.slug.as_str()) {
                                 (
@@ -298,6 +306,9 @@ impl StudioWindow {
                             badge_class,
                             badge_tooltip,
                             badge_harness,
+                            progress_text: progress.as_ref().map(|p| p.text.clone()),
+                            progress_tooltip: progress.as_ref().map(|p| p.tooltip.clone()),
+                            progress_tone: progress.as_ref().map(|p| p.tone),
                             selected: is_selected,
                         }
                     })
@@ -395,6 +406,21 @@ impl StudioWindow {
                     header.append(&badge);
                 }
                 card_box.append(&header);
+
+                if let Some(text) = ticket.progress_text.as_deref() {
+                    let chip = gtk4::Label::builder()
+                        .label(text)
+                        .css_classes(["board-card-progress"])
+                        .halign(gtk4::Align::Start)
+                        .build();
+                    if let Some(tone) = ticket.progress_tone {
+                        chip.add_css_class(progress_tone_class(tone));
+                    }
+                    if let Some(tip) = ticket.progress_tooltip.as_deref() {
+                        chip.set_tooltip_text(Some(tip));
+                    }
+                    card_box.append(&chip);
+                }
 
                 if !ticket.labels.is_empty() {
                     let labels_row = gtk4::Box::builder()

@@ -338,6 +338,7 @@ func (h *handlers) markTicketLandedDone(ctx context.Context, b *db.Board, t *db.
 				} else {
 					moved = true
 					if updated, _ := h.store.GetTicket(ctx, t.ID); updated != nil {
+						h.decorateTicket(ctx, updated)
 						h.bus.Publish(updated.BoardID, "ticket_moved", updated)
 					}
 				}

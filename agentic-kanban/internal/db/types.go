@@ -61,6 +61,39 @@ type Ticket struct {
 	// ActiveSessionID is the id of the ticket's session whose agent is not
 	// exited, populated at read time by the API layer and never persisted.
 	ActiveSessionID *int64 `json:"active_session_id,omitempty"`
+	// Progress is per-ticket work progress shown on board cards and in the
+	// ticket header: time in Doing, the latest auto-review round, and the
+	// active worker's live state. Populated at read time by the API layer and
+	// never persisted.
+	Progress *TicketProgress `json:"progress,omitempty"`
+}
+
+// TicketProgress is the view of a ticket's work in flight for cards and the
+// ticket header. Timestamps are Unix epoch seconds; zero means unknown.
+type TicketProgress struct {
+	// DoingSince is when the ticket last entered Doing (or In Progress), set
+	// only while it currently sits in that column.
+	DoingSince int64 `json:"doing_since,omitempty"`
+	// ReviewRound is the latest automatic peer-review round for the ticket,
+	// or 0 when no review round has run.
+	ReviewRound int `json:"review_round,omitempty"`
+	// Worker is the ticket's active worker session, if one is still live.
+	Worker *TicketWorkerProgress `json:"worker,omitempty"`
+}
+
+// TicketWorkerProgress is the live state of a ticket's active worker session.
+type TicketWorkerProgress struct {
+	SessionID    int64  `json:"session_id"`
+	Status       string `json:"status"`
+	Activity     string `json:"activity,omitempty"`
+	Harness      string `json:"harness,omitempty"`
+	Model        string `json:"model,omitempty"`
+	StartedAt    int64  `json:"started_at,omitempty"`
+	LastOutputAt int64  `json:"last_output_at,omitempty"`
+	IdleSeconds  int64  `json:"idle_seconds,omitempty"`
+	// LimitedUntil is when a harness usage limit lifts, when the worker's
+	// harness is currently capped.
+	LimitedUntil int64 `json:"limited_until,omitempty"`
 }
 
 type Session struct {

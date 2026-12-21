@@ -193,6 +193,7 @@ func (h *handlers) autoMove(ctx context.Context, b *db.Board, t *db.Ticket, col 
 		return
 	}
 	if moved, _ := h.store.GetTicket(ctx, t.ID); moved != nil {
+		h.decorateTicket(ctx, moved)
 		h.bus.Publish(b.ID, "ticket_moved", moved)
 	}
 	if h.kick != nil {

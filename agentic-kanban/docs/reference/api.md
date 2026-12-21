@@ -49,7 +49,7 @@ curl -fsS -X POST http://localhost:7474/api/boards/playground/tickets \
 
 ### `GET /api/tickets/{id}`
 
-Returns one ticket, including its `board_id`, `column_id`, `labels`, `reporter`, and `active_session_id` when one of its sessions' agents hasn't exited. The ticket `id` is the number session listings show as `ticket_id` and `kanban ticket` commands accept.
+Returns one ticket, including its `board_id`, `column_id`, `labels`, `reporter`, and `active_session_id` when one of its sessions' agents hasn't exited. It may also carry read-only `progress` (see [`GET /api/boards/{id}/state`](#get-api-boards-id-state)); see [Ticket progress fields](#ticket-progress-fields). The ticket `id` is the number session listings show as `ticket_id` and `kanban ticket` commands accept.
 
 ### `PATCH /api/tickets/{id}`
 
@@ -87,7 +87,28 @@ Returns one board, including its `staff` names.
 
 ### `GET /api/boards/{id}/state`
 
-Returns the board with all its columns, tickets, and sessions in one response. Each ticket carries its `labels` and `reporter` (the actor of its creation history entry). `board.staff` lists the board's configured staff agent names. While an automatic peer review is running, its session reports `status` and `activity` as `"reviewing"`. A `Done` column's tickets are ordered by their last move into the column, newest first, with tickets that have no move event after them preserving their rank order; other columns keep rank order. Setting `column_sort` for a column to `"newest-first"` in `.board/board.json` applies the same ordering to that column, and an explicit entry wins. The response's `position` values in a newest-first column follow this sorted order for clients, while the stored database positions and ticket files' `rank` values are unchanged.
+Returns the board with all its columns, tickets, and sessions in one response. Each ticket carries its `labels` and `reporter` (the actor of its creation history entry), plus read-only `progress` fields when there is something to show (see [Ticket progress fields](#ticket-progress-fields)). `board.staff` lists the board's configured staff agent names. While an automatic peer review is running, its session reports `status` and `activity` as `"reviewing"`. A `Done` column's tickets are ordered by their last move into the column, newest first, with tickets that have no move event after them preserving their rank order; other columns keep rank order. Setting `column_sort` for a column to `"newest-first"` in `.board/board.json` applies the same ordering to that column, and an explicit entry wins. The response's `position` values in a newest-first column follow this sorted order for clients, while the stored database positions and ticket files' `rank` values are unchanged.
+
+### Ticket progress fields
+
+Ticket responses (`/state` and single-ticket reads) may include a `progress` object derived at read time from the ticket file's history and notes and the ticket's active session. API-published `ticket_created`/`ticket_updated`/`ticket_moved` event payloads carry the same field; file-sync events built from raw database rows may omit it, so clients keep their previous progress until the next state fetch. It is never persisted, and is absent when neither Doing time, a review round, nor a live worker exists.
+
+| Field | Type | Notes |
+| ----- | ---- | ----- |
+| `doing_since` | integer | Unix seconds when the ticket last moved into a Doing/In Progress/Active column (or was created there). Present only while the ticket is currently in such a column. |
+| `review_round` | integer | Latest automatic peer-review round for the ticket: the latest `Auto-review (round N): ...` note, or the live review round while a review is in progress. |
+| `worker` | object | The ticket's active session while its worker hasn't exited. |
+| `worker.session_id` | integer | Session ID. |
+| `worker.status` | string | Display status, with automatic review showing `"reviewing"`. |
+| `worker.activity` | string | Current worker activity, e.g. `"working"`, `"reviewing"`, `"prompt-blocked"`, or `"waiting-for-input"`. |
+| `worker.harness` | string | Harness ID (e.g. `"claude"`, `"codex"`). |
+| `worker.model` | string | Model in use, from the session or the board's harness model configuration. |
+| `worker.started_at` | integer | Unix seconds when the session started. |
+| `worker.last_output_at` | integer | Unix seconds of the worker's most recent output. |
+| `worker.idle_seconds` | integer | Seconds since the last observed activity when no output timestamp is available. |
+| `worker.limited_until` | integer | Unix seconds when the harness's current usage limit resets; present only while the harness is capped. |
+
+These fields drive duration and worker-state chips in the web and native clients; timestamps are epoch seconds and clients format elapsed time locally.
 
 ### `POST /api/boards`
 

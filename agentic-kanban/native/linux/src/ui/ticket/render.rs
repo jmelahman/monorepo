@@ -2,7 +2,8 @@ use crate::api::WorkerModels;
 use crate::protocol::project_label;
 use crate::ticket_view::{
     agent_attachable, agent_line, build_task_rows, header_tag, latest_notes, parse_unified_diff,
-    pick_stills, session_is_live, short_time, status_text, Still, TaskStateTone,
+    pick_stills, progress_tone_class, session_is_live, short_time, status_text,
+    ticket_progress_chip, Still, TaskStateTone,
 };
 use crate::ui::board::DEFAULT_TAXONOMY;
 use crate::ui::widgets::set_active;
@@ -91,6 +92,28 @@ impl StudioWindow {
         self.ticket
             .meta_label
             .set_text(&header_tag(&project_name, &lane, &col_name));
+        let progress =
+            ticket_progress_chip(ticket.progress.as_ref(), session.as_ref(), now_unix_secs());
+        self.ticket.progress_label.set_visible(progress.is_some());
+        if let Some(chip) = progress {
+            for class in [
+                "progress-working",
+                "progress-waiting",
+                "progress-idle",
+                "progress-neutral",
+            ] {
+                self.ticket.progress_label.remove_css_class(class);
+            }
+            self.ticket
+                .progress_label
+                .add_css_class(progress_tone_class(chip.tone));
+            self.ticket.progress_label.set_text(&chip.text);
+            self.ticket
+                .progress_label
+                .set_tooltip_text(Some(&chip.tooltip));
+        } else {
+            self.ticket.progress_label.set_tooltip_text(None);
+        }
         self.set_ticket_tab_active(tab);
 
         let live = session

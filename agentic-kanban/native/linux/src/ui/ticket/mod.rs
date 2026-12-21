@@ -56,6 +56,7 @@ mod tests {
             activity: String::new(),
             harness: None,
             model: None,
+            started_at: None,
             pr_number: None,
         }
     }

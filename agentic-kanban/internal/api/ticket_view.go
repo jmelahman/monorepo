@@ -43,10 +43,11 @@ func (h *handlers) decorateTicket(ctx context.Context, t *db.Ticket) {
 	sess, err := h.store.GetSessionByTicket(ctx, t.ID)
 	if err != nil || sess == nil || !h.sessionNotExited(sess) {
 		t.ActiveSessionID = nil
-		return
+	} else {
+		id := sess.ID
+		t.ActiveSessionID = &id
 	}
-	id := sess.ID
-	t.ActiveSessionID = &id
+	h.decorateTicketProgress(ctx, t)
 }
 
 func (h *handlers) decorateTickets(ctx context.Context, boardID int64, tickets []db.Ticket) {
@@ -60,12 +61,22 @@ func (h *handlers) decorateTickets(ctx context.Context, boardID int64, tickets [
 		}
 		return
 	}
-	h.decorateTicketsWithSessions(tickets, sessions)
+	byTicket := h.decorateTicketsWithSessions(tickets, sessions)
+	b, err := h.store.GetBoard(ctx, boardID)
+	if err != nil {
+		return
+	}
+	cols, err := h.store.ListColumns(ctx, boardID)
+	if err != nil {
+		return
+	}
+	h.decorateTicketsWithProgress(ctx, b, cols, tickets, sessions, byTicket)
 }
 
 // decorateTicketsWithSessions fills ActiveSessionID for a batch of tickets
 // from sessions already loaded for their board, avoiding a per-ticket query.
-func (h *handlers) decorateTicketsWithSessions(tickets []db.Ticket, sessions []db.Session) {
+// It returns the sessions indexed by ticket id for progress decoration.
+func (h *handlers) decorateTicketsWithSessions(tickets []db.Ticket, sessions []db.Session) map[int64]*db.Session {
 	byTicket := make(map[int64]*db.Session, len(sessions))
 	for i := range sessions {
 		byTicket[sessions[i].TicketID] = &sessions[i]
@@ -79,6 +90,7 @@ func (h *handlers) decorateTicketsWithSessions(tickets []db.Ticket, sessions []d
 		id := sess.ID
 		tickets[i].ActiveSessionID = &id
 	}
+	return byTicket
 }
 
 // fileTicketMeta looks up a file ticket's database row for its number and

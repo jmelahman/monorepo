@@ -420,7 +420,8 @@ func (h *handlers) boardState(w http.ResponseWriter, r *http.Request) {
 	// Decorate tickets from the raw session rows, before the response overlay
 	// rewrites their status/activity: sessionNotExited distinguishes stopped and
 	// errored sessions by raw status and must not see a review overlay there.
-	h.decorateTicketsWithSessions(tickets, sessions)
+	byTicket := h.decorateTicketsWithSessions(tickets, sessions)
+	h.decorateTicketsWithProgress(r.Context(), board, cols, tickets, sessions, byTicket)
 	if h.sessions != nil {
 		for i := range sessions {
 			sessions[i].Status = h.sessionViewStatus(&sessions[i])

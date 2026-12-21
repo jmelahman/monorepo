@@ -136,6 +136,7 @@ func (h *handlers) finishAutoReviewLocked(run *autoReviewRun, out autoReviewOutc
 		Summary:   out.feedSummary,
 	})
 	h.publishSessionUpdated(ctx, run.sessionID)
+	h.publishTicketProgress(ctx, run.ticketID)
 	boardID := run.boardID
 	h.hooks.Fire(&boardID, hooks.EventSessionFinished, map[string]string{
 		"session_id": strconv.FormatInt(run.sessionID, 10),

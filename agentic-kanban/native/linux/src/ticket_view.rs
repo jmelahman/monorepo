@@ -1,7 +1,9 @@
 //! Pure helpers for the ticket pane: what its header, Agent line and Info
 //! tab say, kept apart from GTK so they can be unit tested.
 
-use crate::api::{FileAttachment, FileNote, Job, PRDetail, TaskRun};
+use crate::api::{
+    FileAttachment, FileNote, Job, PRDetail, Session, TaskRun, TicketProgress, TicketWorkerProgress,
+};
 
 /// Session statuses whose sandbox is up, so its agent and shell sockets can
 /// be attached to.
@@ -25,6 +27,163 @@ pub fn header_tag(project: &str, lane: &str, column: &str) -> String {
         .filter(|s| !s.is_empty())
         .collect::<Vec<_>>()
         .join(" · ")
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProgressChip {
+    pub text: String,
+    pub tooltip: String,
+    pub tone: &'static str,
+}
+
+pub fn progress_tone_class(tone: &str) -> &'static str {
+    match tone {
+        "working" | "reviewing" => "progress-working",
+        "waiting" => "progress-waiting",
+        "idle" => "progress-idle",
+        _ => "progress-neutral",
+    }
+}
+
+fn progress_session_active(status: &str) -> bool {
+    matches!(
+        status.trim(),
+        "working" | "reviewing" | "idle" | "awaiting_perm" | "starting"
+    )
+}
+
+fn worker_state(worker: &TicketWorkerProgress) -> (&str, &'static str) {
+    let activity = worker.activity.trim();
+    let status = worker.status.trim();
+    if status == "reviewing" || activity == "reviewing" {
+        return ("reviewing", "reviewing");
+    }
+    if activity == "working" || status == "working" {
+        return ("working", "working");
+    }
+    if activity == "prompt-blocked" || status == "awaiting_perm" {
+        return ("blocked", "waiting");
+    }
+    if activity == "waiting-for-input" {
+        return ("waiting", "waiting");
+    }
+    if status == "starting" {
+        return ("starting", "working");
+    }
+    if activity == "exited" {
+        return ("exited", "neutral");
+    }
+    if status == "idle" {
+        return ("idle", "idle");
+    }
+    if !activity.is_empty() {
+        return (activity, "neutral");
+    }
+    if !status.is_empty() {
+        return (status, "neutral");
+    }
+    ("worker", "neutral")
+}
+
+/// Compact progress chip for a ticket card or ticket header: time in Doing,
+/// auto-review round, and live worker state. `session` overlays live status,
+/// activity and harness from the board's session stream, matching the web
+/// client's `ticketProgressChip`.
+pub fn ticket_progress_chip(
+    progress: Option<&TicketProgress>,
+    session: Option<&Session>,
+    now: i64,
+) -> Option<ProgressChip> {
+    let mut worker = progress.and_then(|p| p.worker.clone());
+    if let Some(sess) = session {
+        if !progress_session_active(&sess.status) {
+            worker = None;
+        } else {
+            let mut merged = worker.unwrap_or_default();
+            merged.session_id = sess.id;
+            merged.status = sess.status.clone();
+            let activity = sess.activity.trim();
+            if !activity.is_empty() {
+                merged.activity = activity.to_string();
+            }
+            if let Some(harness) = sess
+                .harness
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+            {
+                merged.harness = harness.to_string();
+            }
+            if let Some(model) = sess
+                .model
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+            {
+                merged.model = model.to_string();
+            }
+            if sess.started_at.is_some() {
+                merged.started_at = sess.started_at;
+            }
+            worker = Some(merged);
+        }
+    }
+
+    let mut parts: Vec<String> = Vec::new();
+    let mut lines: Vec<String> = Vec::new();
+    if let Some(since) = progress.map(|p| p.doing_since).filter(|&t| t > 0) {
+        let elapsed = format_duration_secs(now - since);
+        parts.push(format!("Doing {elapsed}"));
+        lines.push(format!("In Doing for {elapsed}"));
+    }
+    if let Some(round) = progress.map(|p| p.review_round).filter(|&r| r > 0) {
+        parts.push(format!("review r{round}"));
+        lines.push(format!("Auto-review: round {round}"));
+    }
+    let mut tone = "neutral";
+    if let Some(w) = worker.as_ref() {
+        let (state, state_tone) = worker_state(w);
+        tone = state_tone;
+        parts.push(state.to_string());
+        lines.push(format!("Worker: {state}"));
+        let harness_model = [w.harness.trim(), w.model.trim()]
+            .into_iter()
+            .filter(|s| !s.is_empty())
+            .collect::<Vec<_>>()
+            .join(" · ");
+        if !harness_model.is_empty() {
+            lines.push(format!("Harness: {harness_model}"));
+        }
+        if let Some(started) = w.started_at.filter(|&t| t > 0) {
+            lines.push(format!(
+                "Started: {} ago",
+                format_duration_secs(now - started)
+            ));
+        }
+        if let Some(last) = w.last_output_at.filter(|&t| t > 0) {
+            lines.push(format!(
+                "Last activity: {} ago",
+                format_duration_secs(now - last)
+            ));
+        } else if let Some(idle) = w.idle_seconds.filter(|&s| s > 0) {
+            lines.push(format!("Idle: {}", format_duration_secs(idle)));
+        }
+        if let Some(until) = w.limited_until.filter(|&t| t > now) {
+            parts.push("limited".to_string());
+            lines.push(format!(
+                "Rate limited: resets in {}",
+                format_duration_secs(until - now)
+            ));
+        }
+    }
+    if parts.is_empty() {
+        return None;
+    }
+    Some(ProgressChip {
+        text: parts.join(" · "),
+        tooltip: lines.join("\n"),
+        tone,
+    })
 }
 
 /// The line above the Agent terminal: `driver · worktree`.
@@ -884,5 +1043,102 @@ Binary files a/bin.png and b/bin.png differ
         assert_eq!(rows[2].title, "Unreal: build-level, dress stage");
         assert_eq!(rows[2].meta, "done · 31 min");
         assert_eq!(rows[2].tone, TaskStateTone::Passed);
+    }
+
+    #[test]
+    fn progress_chip_formats_doing_review_and_worker() {
+        use crate::api::{TicketProgress, TicketWorkerProgress};
+
+        let progress = TicketProgress {
+            doing_since: 1_000,
+            review_round: 2,
+            worker: Some(TicketWorkerProgress {
+                session_id: 7,
+                status: "working".into(),
+                activity: "working".into(),
+                harness: "codex".into(),
+                model: "gpt-5.2-codex".into(),
+                started_at: Some(1_300),
+                last_output_at: Some(2_500),
+                idle_seconds: None,
+                limited_until: Some(4_000),
+            }),
+        };
+        let chip = ticket_progress_chip(Some(&progress), None, 2_560).expect("progress chip");
+        assert_eq!(chip.text, "Doing 26 min · review r2 · working · limited");
+        assert_eq!(chip.tone, "working");
+        assert!(chip.tooltip.contains("In Doing for 26 min"));
+        assert!(chip.tooltip.contains("Auto-review: round 2"));
+        assert!(chip.tooltip.contains("Worker: working"));
+        assert!(chip.tooltip.contains("Harness: codex · gpt-5.2-codex"));
+        assert!(chip.tooltip.contains("Started: 21 min ago"));
+        assert!(chip.tooltip.contains("Last activity: 1 min ago"));
+        assert!(chip.tooltip.contains("Rate limited: resets in 24 min"));
+    }
+
+    #[test]
+    fn progress_chip_overlays_live_session_and_drops_stopped_worker() {
+        use crate::api::{TicketProgress, TicketWorkerProgress};
+
+        let mut sess = Session {
+            id: 7,
+            ticket_id: 5,
+            worktree_path: String::new(),
+            branch_name: String::new(),
+            status: "stopped".into(),
+            activity: "exited".into(),
+            harness: Some("claude".into()),
+            model: None,
+            started_at: None,
+            pr_number: None,
+        };
+        let progress = TicketProgress {
+            doing_since: 0,
+            review_round: 1,
+            worker: Some(TicketWorkerProgress {
+                session_id: 7,
+                status: "working".into(),
+                activity: "working".into(),
+                ..Default::default()
+            }),
+        };
+        let chip = ticket_progress_chip(Some(&progress), Some(&sess), 2_000).unwrap();
+        assert_eq!(chip.text, "review r1");
+        assert_eq!(chip.tone, "neutral");
+
+        sess.status = "working".into();
+        sess.activity = "working".into();
+        sess.harness = Some("agy".into());
+        sess.model = Some("gemini".into());
+        sess.started_at = Some(1_000);
+        let chip = ticket_progress_chip(None, Some(&sess), 2_000).unwrap();
+        assert_eq!(chip.text, "working");
+        assert_eq!(chip.tone, "working");
+        assert!(chip.tooltip.contains("Harness: agy · gemini"));
+        assert!(chip.tooltip.contains("Started: 16 min ago"));
+    }
+
+    #[test]
+    fn progress_chip_maps_blocked_waiting_and_empty() {
+        use crate::api::{TicketProgress, TicketWorkerProgress};
+
+        let blocked = TicketProgress {
+            worker: Some(TicketWorkerProgress {
+                session_id: 1,
+                status: "awaiting_perm".into(),
+                activity: "prompt-blocked".into(),
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        let chip = ticket_progress_chip(Some(&blocked), None, 100).unwrap();
+        assert_eq!(chip.text, "blocked");
+        assert_eq!(chip.tone, "waiting");
+        assert_eq!(chip.tooltip, "Worker: blocked");
+        assert_eq!(ticket_progress_chip(None, None, 100), None);
+        assert_eq!(
+            ticket_progress_chip(Some(&TicketProgress::default()), None, 100),
+            None
+        );
     }
 }

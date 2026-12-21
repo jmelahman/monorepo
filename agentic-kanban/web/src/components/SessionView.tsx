@@ -142,6 +142,8 @@ export function SessionView({
         metaTag={studioMetaTag}
         ticketId={ticketId}
         ticketTitle={ticket?.title}
+        progress={ticket?.progress}
+        session={session}
         onClose={onClose}
         onExpand={onExpand}
       />

@@ -45,6 +45,21 @@ export function useBoardSubscription(
 // straight to the entity stores (no cascade). Structural changes — anything
 // that adds, removes, or reorders ticket-ids in a column — invalidate the
 // boardStructure query so it refetches and rebuilds the index.
+// Some ticket event payloads (e.g. filesync mirroring an external edit) are
+// built from database rows without the server-derived progress object. Keep
+// the last known progress and drop Doing time if the ticket changed columns;
+// the structural refetch for moves fills in the authoritative value.
+function withPreservedProgress(t: Ticket): Ticket {
+  if (t.progress) return t;
+  const existing = ticketStore.get(t.id);
+  if (!existing?.progress) return t;
+  const progress =
+    existing.column_id === t.column_id
+      ? existing.progress
+      : { ...existing.progress, doing_since: undefined };
+  return { ...t, progress };
+}
+
 export function applyBoardEvent(
   type: string,
   data: unknown,
@@ -53,14 +68,14 @@ export function applyBoardEvent(
   switch (type) {
     case "ticket_updated": {
       const t = data as Ticket | null;
-      if (t) ticketStore.set(t.id, t);
+      if (t) ticketStore.set(t.id, withPreservedProgress(t));
       return;
     }
     case "ticket_created":
     case "ticket_moved":
     case "ticket_unarchived": {
       const t = data as Ticket | null;
-      if (t) ticketStore.set(t.id, t);
+      if (t) ticketStore.set(t.id, withPreservedProgress(t));
       invalidateStructure();
       return;
     }
