@@ -121,6 +121,12 @@ def validate_missing_assets(base):
     check("rooftop_water_tower", 9.54, "cedar_water_tower")
     check("trail_lamp", 4.99, "warm_glass_emissive")
     validate_gltf(os.path.join(base, "feat_trail_lamp.gltf"), "warm_glass_emissive")
+    for name in ("cyclist_berry", "cyclist_pine", "walker_navy", "walker_berry"):
+        riding = name.startswith("cyclist")
+        doc, triangles = check(name, 1.57 if riding else 1.85, "jersey")
+        assert 0 < triangles < 5000, (name, triangles)
+        bb = _mesh_bbox_metres(doc)
+        assert (bb[1] - bb[0] > 1.5) == riding, name
 
 
 def main():

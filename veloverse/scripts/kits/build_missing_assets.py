@@ -13,6 +13,7 @@ from PIL import Image, ImageDraw
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
+from background_life import figures  # noqa: E402
 from build_chicago_walkups_kit import build_rooftop_hvac_cluster, build_rooftop_water_tower  # noqa: E402
 from kit_pbr import ArchKit, make_pbr_material  # noqa: E402
 
@@ -54,7 +55,7 @@ def spruce(name, height, radius, skirt, seed, lod):
     k = ArchKit(name + ("_lod1" if lod else ""))
     k.cyl("boards_timber", (0, 0, 0), (0, 0, height), height * 0.014, 0.014, seg=8 if lod else 14)
     leaves = k.part("spruce_needles")
-    # Independent streams keep the same silhouette and branch tips at both distances.
+    # Replaying the same seed keeps the same silhouette and branch tips at both distances.
     rng = random.Random(seed)
     for level in range(int(height * 2.1)):
         t = level / (int(height * 2.1) - 1)
@@ -282,6 +283,21 @@ def main():
             (1170, 0, 430, 900, angle),
         ],
         {},
+        opts.render,
+    )
+
+    cache = {}
+    build(
+        out,
+        "background",
+        figures(cache),
+        [
+            (0, 0, 700, 450, (0.42, -1, 0.16)),
+            (0, 450, 700, 450, (0.65, -1, 0.16)),
+            (700, 0, 450, 900, (0.68, -1, 0.1)),
+            (1150, 0, 450, 900, (0.75, -1, 0.1)),
+        ],
+        cache,
         opts.render,
     )
 

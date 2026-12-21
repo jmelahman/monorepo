@@ -17,3 +17,23 @@ scripts/blender_job.sh status harbour-kit    # or wait / tail
 ```
 
 The log, PID and exit status are in `out/jobs/harbour-kit.{log,pid,exit}`.
+
+## Missing world assets (Blender)
+
+From veloverse in the dev shell, put the pinned Blender Python's Pillow first **only for
+Blender** (the shell's regular Python uses a different ABI):
+
+```sh
+pillow=$(nix build --no-link --print-out-paths --impure --expr \
+  '(builtins.getFlake (toString ./.)).inputs.nixpkgs.legacyPackages.x86_64-linux.python313Packages.pillow')
+PYTHONPATH="$pillow/lib/python3.13/site-packages" blender -b --python-exit-code 1 \
+  -P scripts/kits/build_missing_assets.py -- --out out/missing-assets --render
+python3 scripts/kits/test_arch_kits.py --missing out/missing-assets
+```
+
+Omit `--render` for just the embedded glTFs. The 1600×900 sheets reimport the exports into
+Cycles and frame each asset separately. Spruce pairs share branch placement; use the
+`_lod1` mesh at distance. The city set reuses the walkup kit's tank and adds grilles to
+its HVAC cluster. Pines, benches, bins and bollards already have Fab entries. Figures are
+static background meshes, not animated characters: the builder poses reduced limb chains
+using the player rig's IK, kit colours and committed rider/bike fit data before baking.
