@@ -4,6 +4,9 @@ import importlib.util
 import os
 import pathlib
 import tempfile
+from unittest.mock import patch
+
+import ue_config
 
 spec = importlib.util.spec_from_file_location(
     "oc", os.path.join(os.path.dirname(__file__), "oc.py")
@@ -86,13 +89,6 @@ def test_ground_backup_restores_a_deleted_ground():
     assert [pathlib.Path(f).read_text() for f in files] == ["old", "new"]
 
 
-if __name__ == "__main__":
-    for name, fn in list(globals().items()):
-        if name.startswith("test_"):
-            fn()
-    print("ok")
-
-
 def test_biome_tables_are_tables():
     # biomes.apply lays each preset's tables over oc_climb's globals with .update(): a global
     # of the same name that isn't a dict failed every op on load (CANOPY, g7e).
@@ -109,3 +105,62 @@ def test_biome_tables_are_tables():
             for target in node.targets:
                 if isinstance(target, ast.Name) and target.id in biomes.LAID_OVER:
                     assert isinstance(node.value, ast.Dict), target.id
+
+
+def test_unreal_home_keeps_writable_or_creatable_epic_config():
+    with tempfile.TemporaryDirectory() as tmp:
+        home = pathlib.Path(tmp)
+        cache = home / "cache"
+        assert ue_config.prepare_unreal_home(home, cache) is None
+        (home / ".config" / "Epic").mkdir(parents=True)
+        assert ue_config.prepare_unreal_home(home, cache) is None
+        assert not cache.exists()
+
+
+def test_unreal_home_seeds_private_copy_without_caches_or_links():
+    with tempfile.TemporaryDirectory() as tmp:
+        home = pathlib.Path(tmp)
+        epic = home / ".config" / "Epic"
+        common = epic / "UnrealEngine" / "Common"
+        common.mkdir(parents=True)
+        original = common / "settings.ini"
+        original.write_text("original")
+        original.chmod(0o444)
+        for cache_name in ("DerivedDataCache", "Zen"):
+            (common / cache_name).mkdir()
+            (common / cache_name / "payload").touch()
+        (common / "linked.ini").symlink_to(original)
+
+        cache = home / "cache"
+        with patch.object(ue_config.os, "access", return_value=False) as access:
+            first = ue_config.prepare_unreal_home(home, cache)
+            second = ue_config.prepare_unreal_home(home, cache)
+        access.assert_called_with(epic, os.W_OK | os.X_OK)
+        assert first.parent == cache / "veloverse" / "unreal"
+        assert first != second
+        assert first.stat().st_mode & 0o777 == 0o700
+        copied = first / ".config" / "Epic" / "UnrealEngine" / "Common"
+        assert sorted(path.name for path in copied.iterdir()) == ["settings.ini"]
+        assert (copied / "settings.ini").read_text() == "original"
+        (copied / "settings.ini").write_text("changed")
+        assert original.read_text() == "original"
+        assert (second / ".config/Epic/UnrealEngine/Common/settings.ini").read_text() == "original"
+
+
+def test_unreal_home_creates_epic_when_parent_is_read_only():
+    with tempfile.TemporaryDirectory() as tmp:
+        home = pathlib.Path(tmp)
+        config = home / ".config"
+        config.mkdir()
+        with patch.object(ue_config.os, "access", return_value=False) as access:
+            scratch = ue_config.prepare_unreal_home(home, home / "cache")
+        access.assert_called_once_with(config, os.W_OK | os.X_OK)
+        assert (scratch / ".config" / "Epic").is_dir()
+        assert not (config / "Epic").exists()
+
+
+if __name__ == "__main__":
+    for name, fn in list(globals().items()):
+        if name.startswith("test_"):
+            fn()
+    print("ok")

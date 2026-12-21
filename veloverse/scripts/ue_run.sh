@@ -3,6 +3,7 @@
 # inside vv (the repo's flake), which sets UE_ROOT.
 # Usage: scripts/ue_run.sh SCRIPT.py LOG
 set -u
+here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd) || exit 1
 UE=${UE_ROOT:?run inside vv}/Engine/Binaries/Linux
 PROJECT=/workspace/ue/Veloverse/Veloverse.uproject
 # SCRIPT is relative to scripts/, or absolute (a read-only probe in out/qa).
@@ -27,8 +28,16 @@ run+=("${extra[@]}")
 if [ -n "${OC_START_MAP:-}" ]; then
 	run+=("-ini:Engine:[/Script/EngineSettings.GameMapsSettings]:EditorStartupMap=$OC_START_MAP")
 fi
+# UE on Linux reads $HOME/.config/Epic, even when XDG_CONFIG_HOME is set.
+ue_home=$(python3 "$here/ue_config.py") || exit 1
+config_env=()
+if [[ -n $ue_home ]]; then
+	echo "ue_run: using a private writable Epic config at $ue_home/.config/Epic"
+	config_env=("HOME=$ue_home" "XDG_CONFIG_HOME=$ue_home/.config")
+	trap 'rm -rf -- "$ue_home"' EXIT
+fi
 # shellcheck disable=SC2024 # the log redirect is meant to run as the calling user
-env UE-LocalDataCachePath=/workspace/ddc "${vars[@]}" \
+env "${config_env[@]}" UE-LocalDataCachePath=/workspace/ddc "${vars[@]}" \
 	"${run[@]}" -unattended -nosplash -stdout -FullStdOutLogOutput >"$2" 2>&1 </dev/null &
 editor=$!
 # The editor can crash tearing down ("double free or corruption") and then hang for good, holding

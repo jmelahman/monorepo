@@ -27,7 +27,7 @@ import unreal
 
 DIR = os.environ.get("OC_DIR") or "/workspace/ue/out/oc"
 JOBS = f"{DIR}/jobs"
-SCRIPTS = "/workspace/ue/scripts"
+SCRIPTS = os.path.dirname(os.path.abspath(__file__))
 GAP = 10  # editor frames between steps
 LOW_MEMORY_GB = 6.0  # the machine's RAM killer acts near 3 GB free
 BOOT = uuid.uuid4().hex[:8]

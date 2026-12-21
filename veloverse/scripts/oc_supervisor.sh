@@ -7,6 +7,7 @@
 # the log tail inside. It stops when OC_DIR/stop exists, or after three exits in ten minutes
 # (something a restart won't fix).
 set -u
+here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd) || exit 1
 cd /workspace/ue || exit 1
 DIR=${OC_DIR:-/workspace/ue/out/oc}
 LOG=$DIR/editor.log
@@ -34,7 +35,7 @@ while [ ! -e "$DIR/stop" ]; do
 	fi
 	# fd 9 (the lock) is closed for the editor, or a hung editor would hold the lock.
 	OC_EDITOR=1 OC_START_MAP=/Engine/Maps/Templates/OpenWorld OC_TAIL=0 \
-		bash scripts/ue_run.sh oc_server.py "$LOG" 9>&-
+		bash "$here/ue_run.sh" "$here/oc_server.py" "$LOG" 9>&-
 	stamp=$(date +%Y%m%d-%H%M%S)
 	cp "$LOG" "$DIR/logs/editor-$stamp.log"
 	# serve logs hold NUL bytes, and r.GPUCrashDebugging is a config line, not a crash.

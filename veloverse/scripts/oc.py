@@ -36,7 +36,7 @@ DIR = os.environ.get("OC_DIR") or "/workspace/ue/out/oc"
 JOBS = f"{DIR}/jobs"
 STATE = f"{DIR}/state.json"
 LOG = f"{DIR}/editor.log"
-SUPERVISOR = "/workspace/ue/scripts/oc_supervisor.sh"
+SUPERVISOR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "oc_supervisor.sh")
 OK, FAILED, CRASHED, TIMEOUT, NO_EDITOR = 0, 1, 2, 3, 4
 # What in a log tail says why an editor died. (r.GPUCrashDebugging is a config line, not a crash.)
 CRASH_WORDS = re.compile(
