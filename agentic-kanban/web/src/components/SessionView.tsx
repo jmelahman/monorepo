@@ -136,11 +136,8 @@ export function SessionView({
         ? "Its agent exited."
         : `Its session is ${session.status}.`;
 
-  // w-full so a pane outside the Board's fixed-width sidebar wrapper (the
-  // Ticket main view and phone drill-in) fills its host; the Board sidebar
-  // controls its own width on the wrapper in Studio.tsx.
   return (
-    <div data-session-view className="flex h-full min-h-0 w-full min-w-0 flex-col bg-bg">
+    <div data-session-view className="flex h-full min-h-0 flex-col bg-bg">
       <SessionHeader
         metaTag={studioMetaTag}
         ticketId={ticketId}

@@ -162,7 +162,7 @@ test.describe("Studio board view", () => {
     await expect(ticketPane).toContainText("Alpha active work");
   });
 
-  test("Ticket view fills the main area instead of the saved sidebar width", async ({
+  test("keeps the Board sidebar width separate from the full-width Ticket view", async ({
     page,
     projects: { director },
   }) => {

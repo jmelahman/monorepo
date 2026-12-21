@@ -109,8 +109,9 @@ export class TicketPane {
       .toBe(width);
   }
 
-  // The Ticket main view pane fills its region (all width beside the
-  // Overview column), never the narrower saved Board-sidebar width.
+  // Guards the web Ticket main view layout: the pane is a stretched flex
+  // child of the Ticket section, so it fills all width beside the Overview
+  // column instead of the narrower saved Board-sidebar width.
   async expectFillsTicketRegion() {
     const region = this.page.getByRole("region", { name: "Ticket" });
     await expect

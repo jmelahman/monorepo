@@ -120,6 +120,13 @@ pub(super) fn ticket_sidebar_rect(
     gdk::Rectangle::new(overlay_width - width, 0, width, total_height.max(0))
 }
 
+/// The overlay child must fill the rectangle from `ticket_sidebar_rect`.
+/// `Align::End` shrinks it back to its natural/saved sidebar width, leaving
+/// the Ticket view narrow and blank beside the overview.
+pub(super) fn ticket_sidebar_align() -> gtk4::Align {
+    gtk4::Align::Fill
+}
+
 /// Applies a ticket selection in the current main view: the Board view opens
 /// (or keeps) the ticket sidebar, while the Ticket view keeps its existing
 /// sidebar-open state. Returns whether the selected ticket changed.
@@ -817,7 +824,10 @@ impl StudioWindow {
             .orientation(gtk4::Orientation::Horizontal)
             .hexpand(false)
             .vexpand(true)
-            .halign(gtk4::Align::End)
+            // The overlay positions and sizes this child with
+            // ticket_sidebar_rect (right-docked in Board view, full area
+            // beside the overview in Ticket view); the child must fill it.
+            .halign(ticket_sidebar_align())
             .valign(gtk4::Align::Fill)
             .css_classes(["ticket-sidebar"])
             .build();
@@ -1382,6 +1392,16 @@ mod tests {
         let tight_rect = ticket_sidebar_rect(300, 700, tight_width);
         assert_eq!(tight_rect.x(), 300);
         assert_eq!(tight_rect.width(), 0);
+    }
+
+    #[test]
+    fn ticket_sidebar_overlay_child_fills_its_allocated_rect() {
+        // The overlay callback allocates the full Ticket region beside the
+        // overview (or the clamped Board drawer); the child must stretch to
+        // that rect rather than align End at its saved/natural sidebar width.
+        let align = ticket_sidebar_align();
+        assert_eq!(align, gtk4::Align::Fill);
+        assert_ne!(align, gtk4::Align::End);
     }
 
     #[test]
