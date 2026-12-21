@@ -43,12 +43,17 @@ func (h *handlers) cleanupArchivedSessionForTicket(ctx context.Context, ticketID
 	if h.sessions == nil || h.store == nil {
 		return
 	}
-	sess, err := h.store.GetSessionByTicket(ctx, ticketID)
-	if err != nil || sess == nil || sess.WorktreeCleanedAt != nil {
+	// Serialize with unarchive and re-check the ticket is still archived before
+	// stopping its session or removing its worktree; an unarchive between the
+	// archive write and this cleanup wins.
+	unlock := h.store.LockTicketArchive(ticketID)
+	defer unlock()
+	t, err := h.store.GetTicket(ctx, ticketID)
+	if err != nil || t.ArchivedAt == nil {
 		return
 	}
-	t, err := h.store.GetTicket(ctx, ticketID)
-	if err != nil {
+	sess, err := h.store.GetSessionByTicket(ctx, ticketID)
+	if err != nil || sess == nil || sess.WorktreeCleanedAt != nil {
 		return
 	}
 	b, err := h.store.GetBoard(ctx, t.BoardID)

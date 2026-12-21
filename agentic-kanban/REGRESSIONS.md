@@ -1141,10 +1141,15 @@ prompt, and skip busy or disconnected agents rather than force delivery.
 directories and worktrees. A session can replace `.cache/kanban`, a Bun store
 directory, `.git/info`, `info/exclude`, or a package directory with a symlink;
 a plain `os.MkdirAll`, `os.Symlink`, `os.OpenFile` or `os.RemoveAll` then acts
-on the target outside the sandbox mount. Walk every component with `Lstat`
-and refuse symlinks before creating or removing anything, open exclude files
-with `O_NOFOLLOW`, and test with planted symlinks. `RemoveBunNodeModules` is
-called during prune on host paths, so never remove through a symlink.
+on the target outside the sandbox mount. A `Lstat` check before a path-based
+operation is also racy: the session can swap the checked parent before the
+operation resolves the path again. Traverse every component with
+descriptor-based no-follow `openat`/`mkdirat`/`symlinkat`/`unlinkat`, open
+exclude files relative to a held git-dir fd with `O_NOFOLLOW`, derive the
+exclude path from the board's trusted repo checkout rather than the writable
+worktree's git metadata, and test with planted symlinks.
+`RemoveBunNodeModules` is called during prune on host paths, so never remove
+through a symlink.
 
 ### Cargo needs a writable cache home
 
@@ -1156,6 +1161,14 @@ Keep `CARGO_HOME` in the writable shared cache
 `~/.cargo/registry` and `~/.cargo/git` so those remain the shared caches, and
 symlink existing `config*`/`credentials*` files from `~/.cargo` so Cargo still
 reads them through the read-only root view.
+
+### Bun node_modules symlinks need their ignore state repaired
+
+`PrepareBunNodeModules` must ensure the `node_modules` symlink is ignored
+before creating it and verify Git agrees afterward, removing the link if not.
+Later starts must also revalidate the ignore state for an existing symlink
+that targets the store, because a transient failed ignore update must not
+leave an untracked symlink that blocks worktree cleanup.
 
 ### Bun hardlinks need one mount
 
@@ -1176,4 +1189,6 @@ for `ArchiveTicket` to succeed. If the write fails, cleanup would strip an
 active ticket's worktree while the file and database still disagree. Keep
 `StopSessionForTicket` and `CleanupArchivedSessionForTicket` separate in
 `internal/filesync/state.go` and only call cleanup after the archive write
-returns nil.
+returns nil. Archive writes, unarchive writes and cleanup share a per-ticket
+lock on the DB store, and cleanup re-checks that the ticket is still archived
+under that lock, so an unarchive between the write and cleanup wins.

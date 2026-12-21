@@ -145,10 +145,14 @@ func EnsureSharedCaches(home string) error {
 			return err
 		}
 	}
-	cargoHome := filepath.Join(home, filepath.FromSlash(CargoHomeDir))
 	cargoHost := filepath.Join(home, ".cargo")
+	cargoHomeFd, err := openDirUnderRoot(home, CargoHomeDir, false)
+	if err != nil {
+		return err
+	}
+	defer closeFD(cargoHomeFd)
 	for _, name := range []string{"registry", "git"} {
-		if err := ensureSymlink(filepath.Join(cargoHome, name), filepath.Join(cargoHost, name)); err != nil {
+		if err := ensureSymlinkAt(cargoHomeFd, name, filepath.Join(cargoHost, name)); err != nil {
 			return err
 		}
 	}
@@ -160,30 +164,11 @@ func EnsureSharedCaches(home string) error {
 			}
 			return err
 		}
-		if err := ensureSymlink(filepath.Join(cargoHome, name), src); err != nil {
+		if err := ensureSymlinkAt(cargoHomeFd, name, src); err != nil {
 			return err
 		}
 	}
 	return nil
-}
-
-// ensureSymlink points link at target, replacing a stale symlink but never
-// replacing an existing real file or directory.
-func ensureSymlink(link, target string) error {
-	if info, err := os.Lstat(link); err == nil {
-		if info.Mode()&os.ModeSymlink == 0 {
-			return nil
-		}
-		if current, err := os.Readlink(link); err == nil && current == target {
-			return nil
-		}
-		if err := os.Remove(link); err != nil {
-			return err
-		}
-	} else if !errors.Is(err, fs.ErrNotExist) {
-		return err
-	}
-	return os.Symlink(target, link)
 }
 
 func cleanRelativeUnderRoot(rel string) (string, error) {
@@ -195,127 +180,6 @@ func cleanRelativeUnderRoot(rel string) (string, error) {
 		return "", fmt.Errorf("path %q escapes root", rel)
 	}
 	return rel, nil
-}
-
-func checkRealDir(root, p string, info fs.FileInfo) error {
-	if info.Mode()&os.ModeSymlink != 0 {
-		return fmt.Errorf("refusing symlinked path %q under %q", p, root)
-	}
-	if !info.IsDir() {
-		return fmt.Errorf("path %q under %q is not a directory", p, root)
-	}
-	return nil
-}
-
-// walkRealDirUnder validates each component of rel below root with Lstat,
-// optionally creating missing directories one at a time. It never follows a
-// symlink a sandbox could have planted in a writable directory.
-//
-// See REGRESSIONS.md: "Host-side cache operations must not follow
-// sandbox-planted symlinks".
-func walkRealDirUnder(root, rel string, create bool) error {
-	rel, err := cleanRelativeUnderRoot(rel)
-	if err != nil {
-		return err
-	}
-	if info, err := os.Stat(root); err != nil {
-		return err
-	} else if !info.IsDir() {
-		return fmt.Errorf("root %q is not a directory", root)
-	}
-	if rel == "" {
-		return nil
-	}
-	cur := root
-	for part := range strings.SplitSeq(rel, string(filepath.Separator)) {
-		if part == "" || part == "." {
-			continue
-		}
-		cur = filepath.Join(cur, part)
-		info, err := os.Lstat(cur)
-		switch {
-		case err == nil:
-			if err := checkRealDir(root, cur, info); err != nil {
-				return err
-			}
-		case errors.Is(err, fs.ErrNotExist):
-			if !create {
-				return fmt.Errorf("%q under %q does not exist", cur, root)
-			}
-			if err := os.Mkdir(cur, 0o755); err != nil {
-				if !errors.Is(err, fs.ErrExist) {
-					return err
-				}
-				info, lerr := os.Lstat(cur)
-				if lerr != nil {
-					return lerr
-				}
-				if err := checkRealDir(root, cur, info); err != nil {
-					return err
-				}
-			}
-		default:
-			return err
-		}
-	}
-	return nil
-}
-
-// ensureRealDirUnder creates rel under root without traversing symlinks.
-func ensureRealDirUnder(root, rel string) error {
-	return walkRealDirUnder(root, rel, true)
-}
-
-// verifyRealDirUnder checks that rel under root exists and is a real
-// directory, without creating anything or following symlinks.
-func verifyRealDirUnder(root, rel string) error {
-	return walkRealDirUnder(root, rel, false)
-}
-
-// removeRealDirUnder deletes rel under root with os.RemoveAll only after
-// verifying every component is a real directory, never a symlink. Missing
-// components are a no-op.
-func removeRealDirUnder(root, rel string) error {
-	rel, err := cleanRelativeUnderRoot(rel)
-	if err != nil {
-		return err
-	}
-	if rel == "" {
-		return errors.New("refusing to remove the root directory")
-	}
-	if info, err := os.Stat(root); err != nil {
-		return err
-	} else if !info.IsDir() {
-		return fmt.Errorf("root %q is not a directory", root)
-	}
-	parts := strings.Split(rel, string(filepath.Separator))
-	cur := root
-	for i, part := range parts {
-		if part == "" || part == "." {
-			continue
-		}
-		cur = filepath.Join(cur, part)
-		info, err := os.Lstat(cur)
-		if errors.Is(err, fs.ErrNotExist) {
-			return nil
-		}
-		if err != nil {
-			return err
-		}
-		if info.Mode()&os.ModeSymlink != 0 {
-			return fmt.Errorf("refusing to traverse symlink %q under %q", cur, root)
-		}
-		if i == len(parts)-1 {
-			if !info.IsDir() {
-				return nil
-			}
-			return os.RemoveAll(cur)
-		}
-		if !info.IsDir() {
-			return nil
-		}
-	}
-	return nil
 }
 
 // CacheEnv returns the shared build-cache environment for a default-profile
@@ -375,27 +239,52 @@ func BunNodeModulesStore(home, worktreePath string) string {
 // Bun follows an existing node_modules symlink and installs into the target, so
 // its package files are hardlinked from ~/.bun/install/cache within one mount.
 // Paths whose node_modules is not gitignored are left alone so the worktree
-// never gains untracked files.
+// never gains untracked files. repoPath is the board's trusted repository
+// checkout; excludes are derived from its git directory, never from git
+// metadata inside the writable worktree.
 //
-// See REGRESSIONS.md: "Bun hardlinks need one mount".
-func PrepareBunNodeModules(ctx context.Context, home, worktreePath string) error {
-	if home == "" || worktreePath == "" {
+// See REGRESSIONS.md: "Bun hardlinks need one mount" and "Host-side cache
+// operations must not follow sandbox-planted symlinks".
+func PrepareBunNodeModules(ctx context.Context, home, repoPath, worktreePath string) error {
+	if home == "" || repoPath == "" || worktreePath == "" {
 		return nil
 	}
-	info, err := os.Lstat(worktreePath)
+	worktreeFd, err := openDirPathNoFollow(worktreePath)
 	if err != nil {
-		if errors.Is(err, fs.ErrNotExist) {
+		switch {
+		case errors.Is(err, syscall.ENOENT):
 			return nil
+		case errors.Is(err, syscall.ELOOP):
+			return fmt.Errorf("worktree %q is a symlink", worktreePath)
+		case errors.Is(err, syscall.ENOTDIR):
+			return fmt.Errorf("worktree %q is not a directory", worktreePath)
+		default:
+			return err
 		}
+	}
+	defer closeFD(worktreeFd)
+	repoAbs, err := filepath.Abs(repoPath)
+	if err != nil {
 		return err
 	}
-	if info.Mode()&os.ModeSymlink != 0 || !info.IsDir() {
-		return fmt.Errorf("worktree %q is not a real directory", worktreePath)
+	gitDir, err := trustedGitDirPath(repoAbs)
+	if err != nil {
+		return err
 	}
-	out, err := exec.CommandContext(ctx, "git", "-C", worktreePath, "ls-files", "-z", "--", "*package.json").Output()
+	homeFd, err := openRootDir(home)
+	if err != nil {
+		return err
+	}
+	defer closeFD(homeFd)
+	worktreeAbs, err := filepath.Abs(worktreePath)
+	if err != nil {
+		return err
+	}
+	out, err := exec.CommandContext(ctx, "git", "-C", worktreeAbs, "ls-files", "-z", "--", "*package.json").Output()
 	if err != nil {
 		return fmt.Errorf("list tracked package.json files: %w", err)
 	}
+	storeRelBase := filepath.FromSlash(path.Join(BunNodeModulesStoreDir, bunWorktreeKey(worktreePath)))
 	for rel := range strings.SplitSeq(string(out), "\x00") {
 		rel = filepath.ToSlash(rel)
 		if rel == "" || path.IsAbs(rel) || rel == ".." || strings.HasPrefix(rel, "../") ||
@@ -405,111 +294,139 @@ func PrepareBunNodeModules(ctx context.Context, home, worktreePath string) error
 		dirRel := path.Dir(rel)
 		if dirRel == "." {
 			dirRel = ""
-		} else if err := verifyRealDirUnder(worktreePath, dirRel); err != nil {
+		}
+		dirFd, err := openDirRelAt(worktreeFd, filepath.FromSlash(dirRel))
+		if err != nil {
 			return fmt.Errorf("prepare node_modules for %s: %w", rel, err)
 		}
-		pkgPath := filepath.Join(worktreePath, filepath.FromSlash(rel))
-		if info, err := os.Lstat(pkgPath); err != nil || info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
-			continue
-		}
-		nmRel := path.Join(dirRel, "node_modules")
-		linkPath := filepath.Join(worktreePath, filepath.FromSlash(nmRel))
-		if _, err := os.Lstat(linkPath); err == nil {
-			continue
-		} else if !errors.Is(err, fs.ErrNotExist) {
+		if err := prepareBunNodeModuleDir(ctx, home, repoAbs, gitDir, worktreeAbs, storeRelBase, rel, dirRel, dirFd, homeFd); err != nil {
+			closeFD(dirFd)
 			return err
 		}
-		// Trailing slash makes check-ignore match directory patterns for a
-		// path that does not exist yet.
-		if err := exec.CommandContext(ctx, "git", "-C", worktreePath, "check-ignore", "-q", "--", nmRel+"/").Run(); err != nil {
-			continue
-		}
-		storeRel := filepath.FromSlash(path.Join(BunNodeModulesStoreDir, bunWorktreeKey(worktreePath), nmRel))
-		if err := ensureRealDirUnder(home, storeRel); err != nil {
-			return err
-		}
-		target := filepath.Join(home, storeRel)
-		if dirRel != "" {
-			if err := verifyRealDirUnder(worktreePath, dirRel); err != nil {
-				return fmt.Errorf("prepare node_modules for %s: %w", rel, err)
-			}
-		}
-		if err := os.Symlink(target, linkPath); err != nil && !errors.Is(err, fs.ErrExist) {
-			return err
-		}
-		if err := ensureGitIgnored(ctx, worktreePath, nmRel); err != nil {
-			return err
-		}
+		closeFD(dirFd)
 	}
 	return nil
 }
 
-// ensureGitIgnored makes sure rel is ignored as a symlink. A .gitignore
-// pattern like "node_modules/" only matches directories, not the symlink
-// PrepareBunNodeModules creates, so add an anchored pattern for it to the
-// repository's info/exclude when needed.
-func ensureGitIgnored(ctx context.Context, worktreePath, rel string) error {
-	err := exec.CommandContext(ctx, "git", "-C", worktreePath, "check-ignore", "-q", "--", rel).Run()
-	if err == nil {
+// prepareBunNodeModuleDir handles one tracked package.json's directory. dirFd
+// is the opened package directory; the caller closes it.
+func prepareBunNodeModuleDir(ctx context.Context, home, repoAbs, gitDir, worktreeAbs, storeRelBase, rel, dirRel string, dirFd, homeFd int) error {
+	pkgSt, err := lstatAt(dirFd, path.Base(rel))
+	if err != nil {
+		if errors.Is(err, syscall.ENOENT) {
+			return nil
+		}
+		return err
+	}
+	if pkgSt.Mode&syscall.S_IFMT != syscall.S_IFREG {
 		return nil
 	}
-	var exitErr *exec.ExitError
-	if !errors.As(err, &exitErr) || exitErr.ExitCode() != 1 {
-		return fmt.Errorf("check git ignore for %s: %w", rel, err)
+	nmRel := path.Join(dirRel, "node_modules")
+	nmSt, nmErr := lstatAt(dirFd, "node_modules")
+	if nmErr == nil {
+		if nmSt.Mode&syscall.S_IFMT == syscall.S_IFLNK {
+			target := filepath.Join(home, storeRelBase, filepath.FromSlash(nmRel))
+			current, rerr := readlinkAt(dirFd, "node_modules")
+			if rerr == nil && current == target {
+				// Revalidate an existing target symlink too: a previous run may
+				// have left it behind when the exclude write failed.
+				if err := ensureGitIgnored(ctx, repoAbs, worktreeAbs, nmRel); err != nil {
+					return err
+				}
+			}
+		}
+		return nil
 	}
-	out, err := exec.CommandContext(ctx, "git", "-C", worktreePath, "rev-parse", "--git-path", "info/exclude").Output()
+	if !errors.Is(nmErr, syscall.ENOENT) {
+		return nmErr
+	}
+	ignoredAsDir, err := gitCheckIgnored(ctx, gitDir, worktreeAbs, nmRel+"/")
 	if err != nil {
-		return fmt.Errorf("find git exclude file: %w", err)
+		return err
 	}
-	excludePath := strings.TrimSpace(string(out))
-	if excludePath == "" {
-		return errors.New("git exclude file path is empty")
+	if !ignoredAsDir {
+		return nil
 	}
-	if !filepath.IsAbs(excludePath) {
-		excludePath = filepath.Join(worktreePath, excludePath)
+	// Make sure the symlink itself is ignored before creating it, so a
+	// failed exclude update can never leave an untracked symlink behind.
+	if err := ensureGitIgnored(ctx, repoAbs, worktreeAbs, nmRel); err != nil {
+		return err
 	}
-	excludePath = filepath.Clean(excludePath)
-	commonOut, err := exec.CommandContext(ctx, "git", "-C", worktreePath, "rev-parse", "--path-format=absolute", "--git-common-dir").Output()
+	storeRel := filepath.Join(storeRelBase, filepath.FromSlash(nmRel))
+	targetFd, err := ensureDirRelAt(homeFd, storeRel)
 	if err != nil {
-		return fmt.Errorf("find git common dir: %w", err)
+		return err
 	}
-	commonDir := strings.TrimSpace(string(commonOut))
-	if !filepath.IsAbs(commonDir) {
-		commonDir = filepath.Join(worktreePath, commonDir)
+	closeFD(targetFd)
+	target := filepath.Join(home, storeRel)
+	if err := symlinkAt(target, dirFd, "node_modules"); err != nil {
+		if errors.Is(err, syscall.EEXIST) {
+			return nil
+		}
+		return err
 	}
-	commonDir = filepath.Clean(commonDir)
-	info, err := os.Lstat(commonDir)
-	if err != nil {
-		return fmt.Errorf("inspect git common dir %q: %w", commonDir, err)
-	}
-	if info.Mode()&os.ModeSymlink != 0 || !info.IsDir() {
-		return fmt.Errorf("git common dir %q is not a real directory", commonDir)
-	}
-	relExclude, err := filepath.Rel(commonDir, excludePath)
-	if err != nil || filepath.IsAbs(relExclude) || relExclude == ".." || strings.HasPrefix(relExclude, ".."+string(filepath.Separator)) {
-		return fmt.Errorf("git exclude path %q is outside git common dir %q", excludePath, commonDir)
-	}
-	if parent := filepath.Dir(relExclude); parent != "." && parent != "" {
-		if err := ensureRealDirUnder(commonDir, parent); err != nil {
+	ignored, err := gitCheckIgnored(ctx, gitDir, worktreeAbs, nmRel)
+	if err != nil || !ignored {
+		_ = unlinkAt(dirFd, "node_modules", 0)
+		if err != nil {
 			return err
 		}
+		return fmt.Errorf("%s is not ignored after creating node_modules symlink", nmRel)
 	}
-	if info, err := os.Lstat(excludePath); err == nil {
-		if info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() {
-			return fmt.Errorf("git exclude path %q is not a regular file", excludePath)
-		}
-	} else if !errors.Is(err, fs.ErrNotExist) {
-		return err
+	return nil
+}
+
+func gitCheckIgnored(ctx context.Context, gitDir, worktreePath, rel string) (bool, error) {
+	cmd := exec.CommandContext(ctx, "git", "--git-dir", gitDir, "--work-tree", worktreePath, "check-ignore", "-q", "--", rel)
+	err := cmd.Run()
+	if err == nil {
+		return true, nil
 	}
-	f, err := os.OpenFile(excludePath, os.O_CREATE|os.O_RDWR|syscall.O_NOFOLLOW, 0o644)
+	var exitErr *exec.ExitError
+	if errors.As(err, &exitErr) && exitErr.ExitCode() == 1 {
+		return false, nil
+	}
+	return false, fmt.Errorf("check git ignore for %s: %w", rel, err)
+}
+
+func appendGitExclude(repoPath, rel string) error {
+	repoAbs, err := filepath.Abs(repoPath)
 	if err != nil {
 		return err
 	}
-	defer f.Close()
-	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX); err != nil {
+	gitFd, err := openTrustedGitDir(repoAbs)
+	if err != nil {
 		return err
 	}
-	defer func() { _ = syscall.Flock(int(f.Fd()), syscall.LOCK_UN) }()
+	defer closeFD(gitFd)
+	infoFd, err := ensureDirAt(gitFd, "info")
+	if err != nil {
+		return fmt.Errorf("git info dir: %w", err)
+	}
+	defer closeFD(infoFd)
+	fd, err := syscall.Openat(infoFd, "exclude",
+		syscall.O_RDWR|syscall.O_CREAT|syscall.O_NOFOLLOW|syscall.O_CLOEXEC, 0o644)
+	if err != nil {
+		if errors.Is(err, syscall.ELOOP) {
+			return errors.New("git exclude file is a symlink")
+		}
+		return fmt.Errorf("open git exclude: %w", err)
+	}
+	var st syscall.Stat_t
+	if err := syscall.Fstat(fd, &st); err != nil {
+		closeFD(fd)
+		return err
+	}
+	if st.Mode&syscall.S_IFMT != syscall.S_IFREG {
+		closeFD(fd)
+		return errors.New("git exclude path is not a regular file")
+	}
+	f := os.NewFile(uintptr(fd), "exclude")
+	defer f.Close()
+	if err := syscall.Flock(fd, syscall.LOCK_EX); err != nil {
+		return err
+	}
+	defer func() { _ = syscall.Flock(fd, syscall.LOCK_UN) }()
 	data, err := io.ReadAll(f)
 	if err != nil {
 		return err
@@ -528,6 +445,46 @@ func ensureGitIgnored(ctx context.Context, worktreePath, rel string) error {
 	}
 	_, err = f.WriteString(content)
 	return err
+}
+
+// ensureGitIgnored makes sure rel is ignored as a symlink. A .gitignore
+// pattern like "node_modules/" only matches directories, not the symlink
+// PrepareBunNodeModules creates, so add an anchored pattern for it to the
+// repository's trusted info/exclude when needed, then verify Git agrees.
+func ensureGitIgnored(ctx context.Context, repoPath, worktreePath, rel string) error {
+	cleanRel, err := cleanRelativeUnderRoot(rel)
+	if err != nil {
+		return err
+	}
+	gitRel := filepath.ToSlash(cleanRel)
+	if gitRel == "" {
+		return errors.New("refusing to ignore the worktree root")
+	}
+	gitDir, err := trustedGitDirPath(repoPath)
+	if err != nil {
+		return err
+	}
+	worktreeAbs, err := filepath.Abs(worktreePath)
+	if err != nil {
+		return err
+	}
+	ignored, err := gitCheckIgnored(ctx, gitDir, worktreeAbs, gitRel)
+	if err != nil {
+		return err
+	}
+	if !ignored {
+		if err := appendGitExclude(repoPath, gitRel); err != nil {
+			return err
+		}
+		ignored, err = gitCheckIgnored(ctx, gitDir, worktreeAbs, gitRel)
+		if err != nil {
+			return err
+		}
+	}
+	if !ignored {
+		return fmt.Errorf("%s is still not ignored", gitRel)
+	}
+	return nil
 }
 
 // RemoveBunNodeModules deletes the store directory backing worktreePath's

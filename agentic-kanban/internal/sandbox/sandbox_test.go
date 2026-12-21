@@ -198,7 +198,7 @@ func TestPrepareBunNodeModulesLinksIntoBunMount(t *testing.T) {
 	}
 	home := t.TempDir()
 	clean := newRepo("node_modules/\n")
-	if err := PrepareBunNodeModules(context.Background(), home, clean); err != nil {
+	if err := PrepareBunNodeModules(context.Background(), home, clean, clean); err != nil {
 		t.Fatal(err)
 	}
 	if got := status(clean); got != "" {
@@ -206,7 +206,7 @@ func TestPrepareBunNodeModulesLinksIntoBunMount(t *testing.T) {
 	}
 	wt := newRepo("node_modules/\n")
 	write(filepath.Join(wt, "untracked/package.json"), `{}`)
-	if err := PrepareBunNodeModules(context.Background(), home, wt); err != nil {
+	if err := PrepareBunNodeModules(context.Background(), home, wt, wt); err != nil {
 		t.Fatal(err)
 	}
 	store := BunNodeModulesStore(home, wt)
@@ -238,7 +238,7 @@ func TestPrepareBunNodeModulesLinksIntoBunMount(t *testing.T) {
 	if err := os.Mkdir(filepath.Join(wt, "node_modules"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := PrepareBunNodeModules(context.Background(), home, wt); err != nil {
+	if err := PrepareBunNodeModules(context.Background(), home, wt, wt); err != nil {
 		t.Fatal(err)
 	}
 	if info, err := os.Lstat(filepath.Join(wt, "node_modules")); err != nil || !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
@@ -247,7 +247,7 @@ func TestPrepareBunNodeModulesLinksIntoBunMount(t *testing.T) {
 
 	// node_modules that is not gitignored is left alone.
 	plain := newRepo("*.log\n")
-	if err := PrepareBunNodeModules(context.Background(), home, plain); err != nil {
+	if err := PrepareBunNodeModules(context.Background(), home, plain, plain); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Lstat(filepath.Join(plain, "node_modules")); !os.IsNotExist(err) {
@@ -575,7 +575,7 @@ func TestPrepareBunNodeModulesRejectsPlantedSymlinks(t *testing.T) {
 		if err := os.Symlink(outside, filepath.Join(home, ".bun", "install", "kanban-node-modules")); err != nil {
 			t.Fatal(err)
 		}
-		if err := PrepareBunNodeModules(context.Background(), home, repo); err == nil {
+		if err := PrepareBunNodeModules(context.Background(), home, repo, repo); err == nil {
 			t.Fatal("PrepareBunNodeModules followed symlinked store parent")
 		}
 		entries, _ := os.ReadDir(outside)
@@ -593,7 +593,7 @@ func TestPrepareBunNodeModulesRejectsPlantedSymlinks(t *testing.T) {
 		if err := os.Symlink(outside, filepath.Join(storeParent, bunWorktreeKey(repo))); err != nil {
 			t.Fatal(err)
 		}
-		if err := PrepareBunNodeModules(context.Background(), home, repo); err == nil {
+		if err := PrepareBunNodeModules(context.Background(), home, repo, repo); err == nil {
 			t.Fatal("PrepareBunNodeModules followed symlinked store hash")
 		}
 		entries, _ := os.ReadDir(outside)
@@ -614,7 +614,7 @@ func TestPrepareBunNodeModulesRejectsPlantedSymlinks(t *testing.T) {
 		if err := os.Symlink(outside, filepath.Join(repo, "web")); err != nil {
 			t.Fatal(err)
 		}
-		if err := PrepareBunNodeModules(context.Background(), home, repo); err == nil {
+		if err := PrepareBunNodeModules(context.Background(), home, repo, repo); err == nil {
 			t.Fatal("PrepareBunNodeModules followed symlinked package dir")
 		}
 		if _, err := os.Lstat(filepath.Join(outside, "node_modules")); !os.IsNotExist(err) {
@@ -630,7 +630,7 @@ func TestPrepareBunNodeModulesRejectsPlantedSymlinks(t *testing.T) {
 		if err := os.Symlink(outside, filepath.Join(repo, ".git", "info")); err != nil {
 			t.Fatal(err)
 		}
-		if err := PrepareBunNodeModules(context.Background(), home, repo); err == nil {
+		if err := PrepareBunNodeModules(context.Background(), home, repo, repo); err == nil {
 			t.Fatal("PrepareBunNodeModules wrote through symlinked .git/info")
 		}
 		entries, _ := os.ReadDir(outside)
@@ -653,8 +653,11 @@ func TestPrepareBunNodeModulesRejectsPlantedSymlinks(t *testing.T) {
 		if err := os.Symlink(sentinel, filepath.Join(excludeDir, "exclude")); err != nil {
 			t.Fatal(err)
 		}
-		if err := PrepareBunNodeModules(context.Background(), home, repo); err == nil {
+		if err := PrepareBunNodeModules(context.Background(), home, repo, repo); err == nil {
 			t.Fatal("PrepareBunNodeModules followed symlinked .git/info/exclude")
+		}
+		if _, err := os.Lstat(filepath.Join(repo, "node_modules")); !os.IsNotExist(err) {
+			t.Fatalf("failed ignore update still created node_modules symlink: %v", err)
 		}
 		got, err := os.ReadFile(sentinel)
 		if err != nil {
@@ -664,6 +667,76 @@ func TestPrepareBunNodeModulesRejectsPlantedSymlinks(t *testing.T) {
 			t.Fatalf("PrepareBunNodeModules modified symlinked exclude target: %q", got)
 		}
 	})
+}
+
+func TestPrepareBunNodeModulesIgnoresWorktreeGitRedirect(t *testing.T) {
+	home := t.TempDir()
+	trusted := newBunCacheRepo(t, map[string]string{
+		".gitignore":   "node_modules/\n",
+		"package.json": "{}\n",
+	})
+	evil := newBunCacheRepo(t, map[string]string{
+		".gitignore":   "*.log\n",
+		"package.json": "{}\n",
+	})
+	wt := t.TempDir()
+	writeTestFile(t, filepath.Join(wt, ".gitignore"), "node_modules/\n")
+	writeTestFile(t, filepath.Join(wt, "package.json"), "{}\n")
+	writeTestFile(t, filepath.Join(wt, ".git"), "gitdir: "+filepath.Join(evil, ".git")+"\n")
+	if err := PrepareBunNodeModules(context.Background(), home, trusted, wt); err != nil {
+		t.Fatal(err)
+	}
+	exclude, err := os.ReadFile(filepath.Join(trusted, ".git", "info", "exclude"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(exclude), "/node_modules") {
+		t.Fatalf("trusted repo exclude = %q, want /node_modules", exclude)
+	}
+	if data, err := os.ReadFile(filepath.Join(evil, ".git", "info", "exclude")); err == nil && strings.Contains(string(data), "node_modules") {
+		t.Fatalf("worktree-redirected git exclude was modified: %q", data)
+	}
+	link := filepath.Join(wt, "node_modules")
+	target, err := os.Readlink(link)
+	if err != nil {
+		t.Fatalf("node_modules not linked: %v", err)
+	}
+	if want := filepath.Join(home, filepath.FromSlash(BunNodeModulesStoreDir), bunWorktreeKey(wt), "node_modules"); target != want {
+		t.Fatalf("node_modules -> %q, want %q", target, want)
+	}
+}
+
+func TestPrepareBunNodeModulesRepairsExistingTargetSymlink(t *testing.T) {
+	home := t.TempDir()
+	repo := newBunCacheRepo(t, map[string]string{
+		".gitignore":   "node_modules/\n",
+		"package.json": "{}\n",
+	})
+	target := filepath.Join(BunNodeModulesStore(home, repo), "node_modules")
+	if err := os.MkdirAll(target, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(target, filepath.Join(repo, "node_modules")); err != nil {
+		t.Fatal(err)
+	}
+	if err := PrepareBunNodeModules(context.Background(), home, repo, repo); err != nil {
+		t.Fatal(err)
+	}
+	exclude, err := os.ReadFile(filepath.Join(repo, ".git", "info", "exclude"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(exclude), "/node_modules") {
+		t.Fatalf("existing target symlink ignore state was not repaired: %q", exclude)
+	}
+	cmd := exec.Command("git", "-C", repo, "status", "--porcelain")
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("git status: %v: %s", err, out)
+	}
+	if got := strings.TrimSpace(string(out)); got != "" {
+		t.Fatalf("git status after repaired symlink ignore = %q, want clean", got)
+	}
 }
 
 func TestRemoveBunNodeModulesRejectsPlantedSymlinks(t *testing.T) {

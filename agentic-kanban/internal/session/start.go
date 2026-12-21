@@ -189,7 +189,7 @@ func (m *Manager) sandboxSpec(ctx context.Context, board *db.Board, sess *db.Ses
 	}
 	home, _ := os.UserHomeDir()
 	if !restricted {
-		prepareSharedCaches(ctx, home, sess.ID, paths.HasRepo, sess.WorktreePath, spec.Direct)
+		prepareSharedCaches(ctx, home, sess.ID, paths.HasRepo, paths.RepoPath, sess.WorktreePath, spec.Direct)
 		spec.Binds = append(spec.Binds, sandbox.HomeBinds(home)...)
 		for _, b := range cfg.Binds {
 			spec.Binds = append(spec.Binds, expandPath(b))
@@ -254,12 +254,12 @@ func (m *Manager) sandboxSpec(ctx context.Context, board *db.Board, sess *db.Ses
 // prepareSharedCaches creates the host cache directories mounted into an
 // unrestricted sandbox and arranges a worktree's ignored node_modules to live
 // on the ~/.bun mount so Bun installs hardlink within one mount.
-func prepareSharedCaches(ctx context.Context, home string, sessionID int64, hasRepo bool, worktreePath string, direct bool) {
+func prepareSharedCaches(ctx context.Context, home string, sessionID int64, hasRepo bool, repoPath, worktreePath string, direct bool) {
 	if err := sandbox.EnsureSharedCaches(home); err != nil {
 		log.Printf("session %d: prepare shared caches: %v", sessionID, err)
 	}
-	if !direct && hasRepo && worktreePath != "" {
-		if err := sandbox.PrepareBunNodeModules(ctx, home, worktreePath); err != nil {
+	if !direct && hasRepo && repoPath != "" && worktreePath != "" {
+		if err := sandbox.PrepareBunNodeModules(ctx, home, repoPath, worktreePath); err != nil {
 			log.Printf("session %d: prepare bun node_modules: %v", sessionID, err)
 		}
 	}

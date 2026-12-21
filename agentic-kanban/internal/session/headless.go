@@ -270,7 +270,7 @@ func (m *Manager) StandaloneSpec(ctx context.Context, b *db.Board, dir string, b
 			log.Printf("standalone sandbox for board %d: prepare shared caches: %v", b.ID, err)
 		}
 		if !spec.Direct && paths.HasRepo && root != "" {
-			if err := sandbox.PrepareBunNodeModules(ctx, home, root); err != nil {
+			if err := sandbox.PrepareBunNodeModules(ctx, home, paths.RepoPath, root); err != nil {
 				log.Printf("standalone sandbox for board %d: prepare bun node_modules: %v", b.ID, err)
 			}
 		}

@@ -5,7 +5,9 @@ import (
 	"fmt"
 	"log"
 	"path/filepath"
+	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 
 	"database/sql"
@@ -42,6 +44,50 @@ type Store struct {
 	// plaintext never reaches disk. Set via SetEnvCipher; the env var methods
 	// refuse to run without it (no silent-plaintext fallback).
 	envCipher *secrets.Box
+	// archiveMu guards archiveLocks, which serializes archive/unarchive writes
+	// and archive cleanup per ticket across the API handlers and filesync.
+	archiveMu    sync.Mutex
+	archiveLocks map[int64]*sync.Mutex
+}
+
+// LockTicketArchive blocks archive/unarchive transitions and archive cleanup
+// for ticket id until the returned unlock function is called. The lock is
+// shared by every caller using this Store and must not be acquired reentrantly.
+func (s *Store) LockTicketArchive(id int64) func() {
+	s.archiveMu.Lock()
+	if s.archiveLocks == nil {
+		s.archiveLocks = make(map[int64]*sync.Mutex)
+	}
+	mu, ok := s.archiveLocks[id]
+	if !ok {
+		mu = &sync.Mutex{}
+		s.archiveLocks[id] = mu
+	}
+	s.archiveMu.Unlock()
+	mu.Lock()
+	return mu.Unlock
+}
+
+// WithTicketArchiveLock runs fn while holding the archive transition lock for
+// ticket id.
+func (s *Store) WithTicketArchiveLock(id int64, fn func() error) error {
+	unlock := s.LockTicketArchive(id)
+	defer unlock()
+	return fn()
+}
+
+// WithTicketArchiveLocks runs fn while holding the archive transition locks
+// for every ticket in ids, acquired in ascending order so concurrent
+// multi-ticket operations cannot deadlock.
+func (s *Store) WithTicketArchiveLocks(ids []int64, fn func() error) error {
+	sorted := slices.Clone(ids)
+	slices.Sort(sorted)
+	sorted = slices.Compact(sorted)
+	for _, id := range sorted {
+		unlock := s.LockTicketArchive(id)
+		defer unlock()
+	}
+	return fn()
 }
 
 // SetEnvCipher configures the cipher used for board env var values. Must be

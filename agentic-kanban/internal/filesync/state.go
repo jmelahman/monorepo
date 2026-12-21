@@ -149,14 +149,14 @@ func (s *Syncer) toDB(ctx context.Context, boardID int64, sl string, f state, fo
 
 func (s *Syncer) archive(ctx context.Context, boardID, id int64, archived bool) error {
 	typ := "ticket_archived"
-	var err error
-	if archived {
-		s.stopSessionForTicket(ctx, id)
-		err = s.db.ArchiveTicket(ctx, id)
-	} else {
+	err := s.db.WithTicketArchiveLock(id, func() error {
+		if archived {
+			s.stopSessionForTicket(ctx, id)
+			return s.db.ArchiveTicket(ctx, id)
+		}
 		typ = "ticket_unarchived"
-		err = s.db.UnarchiveTicket(ctx, id)
-	}
+		return s.db.UnarchiveTicket(ctx, id)
+	})
 	if err != nil {
 		return err
 	}

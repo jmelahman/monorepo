@@ -240,16 +240,22 @@ func (h *handlers) moveTicket(w http.ResponseWriter, r *http.Request) {
 
 func (h *handlers) archiveTicket(w http.ResponseWriter, r *http.Request) {
 	id := pathID(r)
+	unlock := h.store.LockTicketArchive(id)
 	t, err := h.store.GetTicket(r.Context(), id)
 	if err != nil {
+		unlock()
 		h.httpError(w, err, 404)
 		return
 	}
 	h.stopSessionForTicket(r.Context(), id)
 	if err := h.store.ArchiveTicket(r.Context(), id); err != nil {
+		unlock()
 		h.httpError(w, err, 500)
 		return
 	}
+	unlock()
+	// Cleanup re-checks that the ticket is still archived under the same lock,
+	// so an unarchive that lands after the write keeps the session and worktree.
 	h.cleanupArchivedSessionForTicket(r.Context(), id)
 	h.publishTicketArchived(r.Context(), t)
 	w.WriteHeader(http.StatusNoContent)
@@ -257,19 +263,24 @@ func (h *handlers) archiveTicket(w http.ResponseWriter, r *http.Request) {
 
 func (h *handlers) unarchiveTicket(w http.ResponseWriter, r *http.Request) {
 	id := pathID(r)
+	unlock := h.store.LockTicketArchive(id)
 	t, err := h.store.GetTicket(r.Context(), id)
 	if err != nil {
+		unlock()
 		h.httpError(w, err, 404)
 		return
 	}
 	if t.ArchivedAt == nil {
+		unlock()
 		h.httpError(w, errors.New("ticket is not archived"), 400)
 		return
 	}
 	if err := h.store.UnarchiveTicket(r.Context(), id); err != nil {
+		unlock()
 		h.httpError(w, err, 500)
 		return
 	}
+	unlock()
 	updated, _ := h.store.GetTicket(r.Context(), id)
 	if updated != nil {
 		h.decorateTicket(r.Context(), updated)
@@ -320,10 +331,18 @@ func (h *handlers) archiveColumnTickets(w http.ResponseWriter, r *http.Request) 
 		h.httpError(w, err, 500)
 		return
 	}
+	ids := make([]int64, 0, len(tickets))
 	for _, t := range tickets {
-		h.stopSessionForTicket(r.Context(), t.ID)
+		ids = append(ids, t.ID)
 	}
-	if _, err := h.store.ArchiveTicketsInColumn(r.Context(), columnID); err != nil {
+	err = h.store.WithTicketArchiveLocks(ids, func() error {
+		for _, t := range tickets {
+			h.stopSessionForTicket(r.Context(), t.ID)
+		}
+		_, err := h.store.ArchiveTicketsInColumn(r.Context(), columnID)
+		return err
+	})
+	if err != nil {
 		h.httpError(w, err, 500)
 		return
 	}
