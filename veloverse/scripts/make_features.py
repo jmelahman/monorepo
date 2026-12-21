@@ -910,16 +910,6 @@ CLIFFS = {
         [(ms("forest", "mossy_rocks"), 3.0, (1.0, 2.0))],
     ),
 }
-# granite_cliff_rivav is a 1-sided shell: its pale open backs read as detached white wedges and
-# slivers against Vael's notch (art-direction row 8). Mountain faces keep the old granite's
-# placement footprint and RNG stream, but emit the closed 360-degree coastal monolith scaled to
-# the same length (13.7 m mesh to 29.6 m, so its 8.9 m height matches the granite's 16.7 m).
-CLIFF_SWAP = {
-    ("mountain", ms("coast", "granite_cliff_rivav")): (
-        ms("coast", "huge_nordic_coastal_cliff"),
-        13.7,
-    ),
-}
 CLIFF_REACH = 1800.0  # m from the road: past it, no one sees a face's detail
 # Sea stacks off the cliffed shores (make_chain's SEA_CLIFF on the hub, the Moor's and Vael's
 # cliffs): (mesh, size m, scale range); how far out (m); how high the shore must stand within
@@ -1040,15 +1030,12 @@ def cliffs(out, g, bio, road, rng, taken):
         if biome == "snow" and mesh in WINTER_BOULDER_RADIUS:
             radius = WINTER_BOULDER_RADIUS[mesh] * scale
             z = seated_boulder_z(g, x[k], y[k], z, radius, yaw, pitch, roll)
-        if z is not None:
-            out_mesh, out_scale = mesh, scale
-            swap = CLIFF_SWAP.get((biome, mesh))
-            if swap:
-                out_mesh, swap_size = swap
-                out_scale = scale * size / swap_size
-            out.add(
-                "Cliffs", out_mesh, x[k], y[k], z, yaw, out_scale, pitch, roll, mark=(170, 160, 150)
-            )
+        # Vael's mountain walls are carried by the landscape Rock's bedding planes now: the
+        # mountain cliff-face props read as pasted-on shells and slabs against that wall
+        # (art-direction row 8), so leave the faces out and keep only the scree below. The claim,
+        # count and rng draws still run, so the scree heaps stay exactly where they were.
+        if z is not None and biome != "mountain":
+            out.add("Cliffs", mesh, x[k], y[k], z, yaw, scale, pitch, roll, mark=(170, 160, 150))
         # Scree: two to four heaps down the fall line from the face's foot, laid on the slope:
         # facing downhill (within 20 degrees) and pitched down it. Laid level and sunk by 15%,
         # a 4 m slab on a 45 degree slope stood out of it as a shelf (Vael, v91-v95, G8).
