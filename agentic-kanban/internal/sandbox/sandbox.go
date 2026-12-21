@@ -118,7 +118,18 @@ var SharedCacheDirs = []string{
 	".cargo/registry",
 	".cargo/git",
 	".cache/kanban/cargo-home",
+	".cache/kanban/uv",
+	UVToolDir,
+	UVCacheDir,
 }
+
+// UVToolDir and UVCacheDir are uv's writable tool-install and download cache
+// directories under the shared ~/.cache mount. uv otherwise writes tools to
+// ~/.local/share/uv, which stays read-only in the sandbox.
+const (
+	UVToolDir  = ".cache/kanban/uv/tools"
+	UVCacheDir = ".cache/kanban/uv/cache"
+)
 
 // CargoHomeDir is the writable CARGO_HOME inside the shared ~/.cache bind.
 // Cargo keeps lock files and its global cache database directly in CARGO_HOME,
@@ -207,6 +218,8 @@ func CacheEnv(home, repoPath string) map[string]string {
 		"BUN_INSTALL_CACHE_DIR": filepath.Join(home, ".bun", "install", "cache"),
 		"CARGO_HOME":            filepath.Join(home, filepath.FromSlash(CargoHomeDir)),
 		"CARGO_TARGET_DIR":      filepath.Join(home, ".cache", "kanban", "cargo-target", key),
+		"UV_TOOL_DIR":           filepath.Join(home, filepath.FromSlash(UVToolDir)),
+		"UV_CACHE_DIR":          filepath.Join(home, filepath.FromSlash(UVCacheDir)),
 	}
 }
 

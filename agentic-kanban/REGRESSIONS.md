@@ -1265,6 +1265,18 @@ Keep `CARGO_HOME` in the writable shared cache
 symlink existing `config*`/`credentials*` files from `~/.cargo` so Cargo still
 reads them through the read-only root view.
 
+### uv tools and cache need writable shared directories
+
+uv writes installed tools to `~/.local/share/uv/tools` by default, which is
+read-only inside the default sandbox because `~/.local/share` itself is not a
+writable bind (only `~/.local/share/opencode` is). Keep `UV_TOOL_DIR` and
+`UV_CACHE_DIR` under the shared `~/.cache` mount (`~/.cache/kanban/uv/tools`
+and `~/.cache/kanban/uv/cache`) and pre-create them with `EnsureSharedCaches`
+so the first `uvx` run works without making `~/.local/share` writable. A
+uvx-downloaded generic Linux binary (such as ruff) still cannot start on
+NixOS; provide those tools from the project devShell (Nix-native ruff and
+Chromium) instead of relying on uvx.
+
 ### Bun node_modules symlinks need their ignore state repaired
 
 `PrepareBunNodeModules` must ensure the `node_modules` symlink is ignored

@@ -13,7 +13,12 @@ board checkout's installed copy when `package.json` and the lockfile match
 (never hardlinking into the read-only checkout; only a changed lockfile or an
 uninstalled package needs a cached `bun install --frozen-lockfile`), and
 this repo's `.config/kanban/config.toml` sets `nix_develop = ".#default"`, whose
-devShell provides Go, Bun, Cargo/Rust, pkg-config and the native GTK inputs.
+devShell provides Go, Bun, Cargo/Rust, pkg-config, the native GTK inputs,
+`ruff` and a Nix-native Chromium (exported as `KANBAN_E2E_CHROMIUM`). `uvx`
+state is redirected to writable shared dirs under `~/.cache/kanban/uv`
+(`UV_TOOL_DIR`, `UV_CACHE_DIR`), so `uvx` runs without touching read-only
+`~/.local/share`; uvx-downloaded Linux binaries still cannot run on NixOS, so
+use the devShell's `ruff` instead of `uvx ruff`.
 Canonical checks from the project root, all working in a fresh worktree:
 
 ```bash
@@ -21,6 +26,8 @@ go test ./...                                   # or touched packages
 cd web && bun test                              # unit tests
 cd web && bun x tsc --noEmit                    # types
 cd web && bun run lint && bun run format:check
+ruff check .                                    # Nix-native, not uvx ruff
+cd web && bun run test:e2e                      # KANBAN_E2E_CHROMIUM from devShell
 cd native/linux && cargo test                   # root devShell has GTK/pkg-config
 ```
 

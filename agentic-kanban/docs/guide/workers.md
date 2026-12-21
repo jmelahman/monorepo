@@ -20,7 +20,16 @@ the worktree.
   devShell, set `[sandbox] nix_develop` in [`.kanban.toml`](./configuration#sandbox)
   (this repository's `.config/kanban/config.toml` sets
   `nix_develop = ".#default"`). Each session process then runs as
-  `nix develop <ref> -c <command>`.
+  `nix develop <ref> -c <command>`. This repository's devShell includes
+  Nix-native `ruff` and `chromium` and exports `KANBAN_E2E_CHROMIUM` to that
+  Chromium, so Playwright runs without a workaround.
+- **Writable `uvx` tools and cache.** The session sets `UV_TOOL_DIR` to
+  `~/.cache/kanban/uv/tools` and `UV_CACHE_DIR` to `~/.cache/kanban/uv/cache`,
+  both under the shared writable `~/.cache` bind, instead of uv's default
+  read-only `~/.local/share/uv`. `uvx` can install and run Python tools
+  without a setup step. On NixOS a uvx-downloaded Linux binary such as ruff
+  still cannot start: use the devShell's Nix-native `ruff` command rather
+  than `uvx ruff`.
 - **Installed `node_modules`.** Each tracked `package.json`'s ignored
   `node_modules` is linked to that worktree's store under
   `~/.bun/install/kanban-node-modules/<worktree-hash>`. On session start the
@@ -56,6 +65,14 @@ bun x tsc --noEmit     # types (bun run typecheck is equivalent)
 bun run lint
 bun run format:check
 
+# Python linting (Nix-native ruff from the devShell; uvx ruff downloads a
+# generic Linux binary that cannot run on NixOS)
+ruff check .
+
+# Playwright E2E (uses KANBAN_E2E_CHROMIUM exported by the devShell)
+cd web
+bun run test:e2e
+
 # Native Linux client (the root devShell includes cargo, rustc, pkg-config and
 # the GTK/libadwaita/VTE build inputs, so no second nix develop is needed)
 cd native/linux
@@ -68,6 +85,6 @@ Outside a worker session, run the native checks explicitly in its shell:
 nix develop ./native/linux -c cargo test
 ```
 
-For Playwright E2E on NixOS, set `KANBAN_E2E_CHROMIUM` to the nixpkgs
-`chromium` binary; the bundled headless shell cannot run there. See
+`KANBAN_E2E_CHROMIUM` is already set to the devShell's Nix-native Chromium; the
+Playwright-bundled headless shell cannot run on NixOS. See
 `web/tests/e2e/README.md` for E2E ports and fixture setup.

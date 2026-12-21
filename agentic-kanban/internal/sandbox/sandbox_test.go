@@ -107,7 +107,7 @@ func TestSharedCachesKeepCargoConfigAndToolchainsReadOnly(t *testing.T) {
 	if err := EnsureSharedCaches(home); err != nil {
 		t.Fatal(err)
 	}
-	for _, rel := range []string{".cargo/registry", ".cargo/git", CargoHomeDir} {
+	for _, rel := range []string{".cargo/registry", ".cargo/git", CargoHomeDir, UVToolDir, UVCacheDir} {
 		if info, err := os.Stat(filepath.Join(home, filepath.FromSlash(rel))); err != nil || !info.IsDir() {
 			t.Errorf("shared cache %s not created: %v", rel, err)
 		}
@@ -126,6 +126,11 @@ func TestSharedCachesKeepCargoConfigAndToolchainsReadOnly(t *testing.T) {
 	}
 	if env := CacheEnv(home, "/repo"); env["CARGO_HOME"] != cargoHome {
 		t.Errorf("CARGO_HOME = %q, want writable %q", env["CARGO_HOME"], cargoHome)
+	}
+	if env := CacheEnv(home, "/repo"); env["UV_TOOL_DIR"] != filepath.Join(home, filepath.FromSlash(UVToolDir)) ||
+		env["UV_CACHE_DIR"] != filepath.Join(home, filepath.FromSlash(UVCacheDir)) {
+		t.Errorf("CacheEnv uv dirs = %q, %q; want writable dirs under ~/.cache/kanban/uv",
+			env["UV_TOOL_DIR"], env["UV_CACHE_DIR"])
 	}
 
 	dir := t.TempDir()

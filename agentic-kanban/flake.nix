@@ -88,6 +88,8 @@
             clippy
             rustfmt
             pkg-config
+            ruff
+            chromium
           ];
           buildInputs = with pkgs; [
             gtk4
@@ -107,6 +109,7 @@
           # where -mod=mod is not accepted by the Go toolchain.
           shellHook = ''
             unset GOFLAGS
+            export KANBAN_E2E_CHROMIUM="${pkgs.chromium}/bin/chromium"
           '';
         };
       });
