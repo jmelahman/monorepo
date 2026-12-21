@@ -6,9 +6,12 @@
 #include "Materials/MaterialInstanceDynamic.h"
 #include "Components/InstancedStaticMeshComponent.h"
 #include "Components/WindDirectionalSourceComponent.h"
+#include "Engine/Level.h"
 #include "Engine/StaticMesh.h"
 #include "Engine/WindDirectionalSource.h"
+#include "Engine/World.h"
 #include "EngineUtils.h"
+#include "GameFramework/Actor.h"
 #include "Materials/Material.h"
 #include "ProceduralMeshComponent.h"
 
@@ -21,9 +24,14 @@ void URideWorldLife::Init(UWorld* World, ARidePawn* Owner, const FVector& Initia
 	BoatGroups.Reset();
 	Birds.Reset();
 	Clock = 0.0;
+	PromenadeComp = nullptr;
+	PromenadeLevel = nullptr;
 
-	// 1. Discover floating harbour boats (feat_boat_sloop, feat_boat_trawler, feat_boat_dinghy, feat_boat_launch).
-	int32 TotalBoats = 0;
+	// 1. Discover floating harbour boats (feat_boat_sloop, feat_boat_trawler, feat_boat_dinghy, feat_boat_launch)
+	// in the levels already loaded, and follow cells as World Partition streams them in and out.
+	UnbindWorld();
+	BindWorld(World);
+	OwnerPawn = Owner;
 	for (TObjectIterator<UInstancedStaticMeshComponent> It; It; ++It)
 	{
 		UInstancedStaticMeshComponent* Comp = *It;
@@ -31,53 +39,16 @@ void URideWorldLife::Init(UWorld* World, ARidePawn* Owner, const FVector& Initia
 		{
 			continue;
 		}
-		const UStaticMesh* Mesh = Comp->GetStaticMesh();
-		if (!Mesh)
+		ULevel* Level = nullptr;
+		if (const AActor* Actor = Comp->GetOwner())
 		{
-			continue;
+			Level = Actor->GetLevel();
 		}
-		const FString Name = Mesh->GetName().ToLower();
-		// HarbourProps: the water-facing bench 33 m ahead of ride_00_harbor.
-		// Bind to the built instance, not the current route or the player's direction.
-		if (Name == TEXT("sm_tp2_bench") && !Passing.Bike)
+		if (!Level)
 		{
-			for (int32 I = 0; I < Comp->GetInstanceCount(); ++I)
-			{
-				FTransform Anchor;
-				if (Comp->GetInstanceTransform(I, Anchor, true) &&
-				    FVector::DistSquaredXY(Anchor.GetLocation(), FVector(142878, 359072, 0)) < 50 * 50)
-				{
-					InitPromenade(Owner, Anchor);
-					break;
-				}
-			}
+			Level = Comp->GetTypedOuter<ULevel>();
 		}
-		if (!Name.Contains(TEXT("boat_")) || Name.Contains(TEXT("boathouse")))
-		{
-			continue;
-		}
-		const int32 Count = Comp->GetInstanceCount();
-		if (Count <= 0)
-		{
-			continue;
-		}
-		FBoatGroup Group;
-		Group.Comp = Comp;
-		Group.BaseTransforms.Reserve(Count);
-		Group.Phases.Reserve(Count);
-		Group.Periods.Reserve(Count);
-		for (int32 I = 0; I < Count; ++I)
-		{
-			FTransform Xf;
-			Comp->GetInstanceTransform(I, Xf, true);
-			Group.BaseTransforms.Add(Xf);
-			const FVector Loc = Xf.GetLocation();
-			const float Hash = FMath::Frac(FMath::Sin(Loc.X * 0.00137f + Loc.Y * 0.00291f) * 43758.5453f);
-			Group.Phases.Add(Hash * TWO_PI);
-			Group.Periods.Add(3.2f + Hash * 1.8f);
-		}
-		TotalBoats += Count;
-		BoatGroups.Add(MoveTemp(Group));
+		DiscoverComponent(Comp, Level);
 	}
 
 	// 2. Discover WindDirectionalSource for gentle organic sea-breeze gusts.
@@ -132,7 +103,195 @@ void URideWorldLife::Init(UWorld* World, ARidePawn* Owner, const FVector& Initia
 	}
 
 	UE_LOG(LogTemp, Display, TEXT("RIDE world life: %d bobbing boats (%d groups), %d soaring birds, wind=%s"),
-	       TotalBoats, BoatGroups.Num(), Birds.Num(), WindSource.IsValid() ? TEXT("yes") : TEXT("no"));
+	       ActiveBoatCount(), ActiveGroupCount(), Birds.Num(), WindSource.IsValid() ? TEXT("yes") : TEXT("no"));
+}
+
+void URideWorldLife::BindWorld(UWorld* World)
+{
+	if (!World)
+	{
+		return;
+	}
+	BoundWorld = World;
+	LevelAddedHandle = FWorldDelegates::LevelAddedToWorld.AddUObject(this, &URideWorldLife::OnLevelAdded);
+	LevelRemovedHandle =
+	    FWorldDelegates::PreLevelRemovedFromWorld.AddUObject(this, &URideWorldLife::OnLevelRemoved);
+}
+
+void URideWorldLife::UnbindWorld()
+{
+	if (LevelAddedHandle.IsValid())
+	{
+		FWorldDelegates::LevelAddedToWorld.Remove(LevelAddedHandle);
+	}
+	if (LevelRemovedHandle.IsValid())
+	{
+		FWorldDelegates::PreLevelRemovedFromWorld.Remove(LevelRemovedHandle);
+	}
+	LevelAddedHandle.Reset();
+	LevelRemovedHandle.Reset();
+}
+
+int32 URideWorldLife::ActiveBoatCount() const
+{
+	int32 Total = 0;
+	for (const FBoatGroup& G : BoatGroups)
+	{
+		if (G.bActive)
+		{
+			Total += G.BaseTransforms.Num();
+		}
+	}
+	return Total;
+}
+
+int32 URideWorldLife::ActiveGroupCount() const
+{
+	int32 Groups = 0;
+	for (const FBoatGroup& G : BoatGroups)
+	{
+		if (G.bActive)
+		{
+			++Groups;
+		}
+	}
+	return Groups;
+}
+
+void URideWorldLife::LogBoatCount(const TCHAR* When) const
+{
+	UE_LOG(LogTemp, Display, TEXT("RIDE world life: %d bobbing boats (%d groups) %s"), ActiveBoatCount(),
+	       ActiveGroupCount(), When);
+}
+
+void URideWorldLife::DiscoverComponent(UInstancedStaticMeshComponent* Comp, ULevel* Level)
+{
+	if (!Comp)
+	{
+		return;
+	}
+	const UStaticMesh* Mesh = Comp->GetStaticMesh();
+	if (!Mesh)
+	{
+		return;
+	}
+	const FString Name = Mesh->GetName().ToLower();
+	// HarbourProps: the water-facing bench 33 m ahead of ride_00_harbor.
+	// Bind to the built instance, not the current route or the player's direction.
+	if (Name == TEXT("sm_tp2_bench"))
+	{
+		if (PromenadeComp.IsValid())
+		{
+			return;
+		}
+		for (int32 I = 0; I < Comp->GetInstanceCount(); ++I)
+		{
+			FTransform Anchor;
+			if (Comp->GetInstanceTransform(I, Anchor, true) &&
+			    FVector::DistSquaredXY(Anchor.GetLocation(), FVector(142878, 359072, 0)) < 50 * 50)
+			{
+				if (ARidePawn* Owner = OwnerPawn.Get())
+				{
+					ClearPromenade();
+					InitPromenade(Owner, Anchor);
+					PromenadeComp = Comp;
+					PromenadeLevel = Level;
+				}
+				break;
+			}
+		}
+		return;
+	}
+	if (!Name.Contains(TEXT("boat_")) || Name.Contains(TEXT("boathouse")))
+	{
+		return;
+	}
+	const int32 Count = Comp->GetInstanceCount();
+	if (Count <= 0)
+	{
+		return;
+	}
+	for (FBoatGroup& G : BoatGroups)
+	{
+		if (G.Comp.Get() == Comp)
+		{
+			// Re-streamed cell: reuse the rest transforms cached on first sight so motion never accumulates.
+			G.bActive = true;
+			G.Level = Level;
+			return;
+		}
+	}
+	FBoatGroup Group;
+	Group.Comp = Comp;
+	Group.Level = Level;
+	Group.bActive = true;
+	Group.BaseTransforms.Reserve(Count);
+	Group.Phases.Reserve(Count);
+	Group.Periods.Reserve(Count);
+	for (int32 I = 0; I < Count; ++I)
+	{
+		FTransform Xf;
+		Comp->GetInstanceTransform(I, Xf, true);
+		Group.BaseTransforms.Add(Xf);
+		const FVector Loc = Xf.GetLocation();
+		const float Hash = FMath::Frac(FMath::Sin(Loc.X * 0.00137f + Loc.Y * 0.00291f) * 43758.5453f);
+		Group.Phases.Add(Hash * TWO_PI);
+		Group.Periods.Add(3.2f + Hash * 1.8f);
+	}
+	BoatGroups.Add(MoveTemp(Group));
+}
+
+void URideWorldLife::OnLevelAdded(ULevel* Level, UWorld* World)
+{
+	if (!Level || World != BoundWorld.Get())
+	{
+		return;
+	}
+	BoatGroups.RemoveAll([](const FBoatGroup& G) { return !G.bActive && !G.Comp.IsValid(); });
+	const int32 BeforeGroups = ActiveGroupCount();
+	const int32 BeforeBoats = ActiveBoatCount();
+	for (AActor* Actor : Level->Actors)
+	{
+		if (!Actor)
+		{
+			continue;
+		}
+		TInlineComponentArray<UInstancedStaticMeshComponent*> Comps(Actor);
+		for (UInstancedStaticMeshComponent* Comp : Comps)
+		{
+			DiscoverComponent(Comp, Level);
+		}
+	}
+	if (ActiveGroupCount() != BeforeGroups || ActiveBoatCount() != BeforeBoats)
+	{
+		LogBoatCount(TEXT("after a level streamed in"));
+	}
+}
+
+void URideWorldLife::OnLevelRemoved(ULevel* Level, UWorld* World)
+{
+	if (!Level || World != BoundWorld.Get())
+	{
+		return;
+	}
+	const int32 BeforeGroups = ActiveGroupCount();
+	const int32 BeforeBoats = ActiveBoatCount();
+	for (FBoatGroup& G : BoatGroups)
+	{
+		if (G.bActive && G.Level.Get() == Level)
+		{
+			G.bActive = false;
+		}
+	}
+	if (ActiveGroupCount() != BeforeGroups || ActiveBoatCount() != BeforeBoats)
+	{
+		LogBoatCount(TEXT("after a level streamed out"));
+	}
+	if (PromenadeLevel.IsValid() && PromenadeLevel.Get() == Level)
+	{
+		ClearPromenade();
+		UE_LOG(LogTemp, Display, TEXT("RIDE promenade: unregistered after a level streamed out"));
+	}
 }
 
 void URideWorldLife::BuildBirdMesh(UProceduralMeshComponent* Comp, float Wingspan, float WingLift, bool bDark)
@@ -196,9 +355,14 @@ void URideWorldLife::Tick(float Dt, const FVector& RiderLoc, bool bCoastal)
 	// 1. Gently bob & roll moored harbour boats.
 	for (FBoatGroup& G : BoatGroups)
 	{
+		if (!G.bActive)
+		{
+			continue;
+		}
 		UInstancedStaticMeshComponent* Comp = G.Comp.Get();
 		if (!Comp)
 		{
+			G.bActive = false;
 			continue;
 		}
 		const int32 N = FMath::Min(G.BaseTransforms.Num(), Comp->GetInstanceCount());
@@ -268,6 +432,9 @@ void URideWorldLife::Tick(float Dt, const FVector& RiderLoc, bool bCoastal)
 
 void URideWorldLife::Shutdown()
 {
+	UnbindWorld();
+	BoundWorld = nullptr;
+	OwnerPawn = nullptr;
 	for (FBird& B : Birds)
 	{
 		if (B.Mesh)
@@ -277,13 +444,24 @@ void URideWorldLife::Shutdown()
 	}
 	Birds.Reset();
 	BoatGroups.Reset();
+	ClearPromenade();
+}
+
+void URideWorldLife::ClearPromenade()
+{
 	Passing.Destroy();
 	for (UPoseableMeshComponent* Walker : Walkers)
 	{
-		Walker->DestroyComponent();
+		if (Walker)
+		{
+			Walker->DestroyComponent();
+		}
 	}
 	Walkers.Reset();
 	RestPose.Reset();
+	Bench = FTransform::Identity;
+	PromenadeComp = nullptr;
+	PromenadeLevel = nullptr;
 }
 
 void URideWorldLife::InitPromenade(ARidePawn* Owner, const FTransform& Anchor)

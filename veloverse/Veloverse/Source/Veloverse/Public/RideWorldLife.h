@@ -24,6 +24,7 @@ struct FRideCyclistVisual
 
 class AWindDirectionalSource;
 class UInstancedStaticMeshComponent;
+class ULevel;
 class UProceduralMeshComponent;
 class UWorld;
 
@@ -44,15 +45,32 @@ private:
 	FTransform Bench;
 	void InitPromenade(ARidePawn* Owner, const FTransform& Anchor);
 	void TickPromenade(double Seconds);
+	void ClearPromenade();
+	void BindWorld(UWorld* World);
+	void UnbindWorld();
+	void DiscoverComponent(UInstancedStaticMeshComponent* Comp, ULevel* Level);
+	void OnLevelAdded(ULevel* Level, UWorld* World);
+	void OnLevelRemoved(ULevel* Level, UWorld* World);
+	int32 ActiveBoatCount() const;
+	int32 ActiveGroupCount() const;
+	void LogBoatCount(const TCHAR* When) const;
 
 	struct FBoatGroup
 	{
 		TWeakObjectPtr<UInstancedStaticMeshComponent> Comp;
+		TWeakObjectPtr<ULevel> Level;
 		TArray<FTransform> BaseTransforms;
 		TArray<float> Phases;
 		TArray<float> Periods;
+		bool bActive = true;
 	};
 	TArray<FBoatGroup> BoatGroups;
+	TWeakObjectPtr<UWorld> BoundWorld;
+	TWeakObjectPtr<ARidePawn> OwnerPawn;
+	TWeakObjectPtr<UInstancedStaticMeshComponent> PromenadeComp;
+	TWeakObjectPtr<ULevel> PromenadeLevel;
+	FDelegateHandle LevelAddedHandle;
+	FDelegateHandle LevelRemovedHandle;
 
 	struct FBird
 	{
