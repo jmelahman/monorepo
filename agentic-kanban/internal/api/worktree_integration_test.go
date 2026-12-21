@@ -15,6 +15,7 @@ import (
 	"github.com/jmelahman/kanban/internal/client"
 	"github.com/jmelahman/kanban/internal/db"
 	"github.com/jmelahman/kanban/internal/director"
+	"github.com/jmelahman/kanban/internal/sandbox"
 )
 
 func branchExists(t *testing.T, repo, branch string) bool {
@@ -348,6 +349,35 @@ func TestWorktreePruneRemovesDoneWorktreeWhenHeadLandBranchIsMerged(t *testing.T
 	}
 }
 
+func TestWorktreeReportWarnsWhenBranchWillBeKept(t *testing.T) {
+	p := newPruneFixture(t, "Report Kept Branch", true, false)
+	landBranch := p.branch + "-land"
+
+	// The checked-out HEAD is merged, while the original ticket branch still
+	// has its unmerged commit. The report should say the worktree would be
+	// removed but warn that the original branch will be kept.
+	mustGit(t, p.wt, "checkout", "-q", "-b", landBranch, "main")
+	commitFile(t, p.wt, "landed.txt", "landed\n", "feat: landed via -land")
+	mustGit(t, p.e.repoPath, "merge", "--ff-only", landBranch)
+
+	resp := p.e.sendAs(http.MethodGet, fmt.Sprintf("/api/worktrees/report?board=%d", p.board.ID), nil, map[string]string{api.ActorHeader: director.Actor})
+	assertStatus(t, resp, http.StatusOK)
+	res := decodeJSON[client.WorktreePruneResult](t, resp)
+	entry := findPruneEntry(res, p.wt)
+	if entry == nil || entry.Action != "remove" || entry.Removed {
+		t.Fatalf("report entry = %+v, want would-remove entry (warnings=%v)", entry, res.Warnings)
+	}
+	if !strings.Contains(strings.Join(res.Warnings, " "), "keep branch "+p.branch) {
+		t.Fatalf("report warnings = %v, want warning that branch %s will be kept", res.Warnings, p.branch)
+	}
+	if _, err := os.Stat(p.wt); err != nil {
+		t.Fatalf("report removed worktree: %v", err)
+	}
+	if !branchExists(t, p.e.repoPath, p.branch) {
+		t.Fatalf("report removed original branch %s", p.branch)
+	}
+}
+
 func TestWorktreePruneRemovesOriginalBranchWhenContainedInMergedHead(t *testing.T) {
 	p := newPruneFixture(t, "Contained Original", true, false)
 	landBranch := p.branch + "-land"
@@ -597,6 +627,65 @@ func TestArchiveTicketKeepsUntrackedFiles(t *testing.T) {
 	if !branchExists(t, p.e.repoPath, p.branch) {
 		t.Fatalf("archived branch with untracked files was deleted")
 	}
+}
+
+func TestArchiveTicketKeepsSwitchedUnmergedHead(t *testing.T) {
+	p := newPruneFixture(t, "Archive Switched", false, true)
+	headBranch := "unmerged-head"
+	mustGit(t, p.wt, "checkout", "-q", "-b", headBranch, "main")
+	commitFile(t, p.wt, "extra.txt", "extra\n", "feat: unmerged switched head")
+
+	resp := p.e.post(fmt.Sprintf("/api/tickets/%d/archive", p.ticket.ID), nil)
+	assertStatus(t, resp, http.StatusNoContent)
+	if _, err := os.Stat(p.wt); err != nil {
+		t.Fatalf("archived worktree with unmerged switched HEAD was removed: %v", err)
+	}
+	if !branchExists(t, p.e.repoPath, headBranch) {
+		t.Fatalf("archived unmerged switched HEAD branch %s was deleted", headBranch)
+	}
+	sess, err := p.e.store.GetSession(context.Background(), p.sess.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sess.WorktreeCleanedAt != nil {
+		t.Fatalf("archived session with unmerged switched HEAD was marked cleaned up: %v", sess.WorktreeCleanedAt)
+	}
+}
+
+func TestWorktreeCleanupRemovesBunStoreWhenPathMissing(t *testing.T) {
+	t.Run("archive", func(t *testing.T) {
+		home := t.TempDir()
+		t.Setenv("HOME", home)
+		p := newPruneFixture(t, "Archive Missing Store", false, true)
+		store := sandbox.BunNodeModulesStore(home, p.wt)
+		if err := os.MkdirAll(filepath.Join(store, "node_modules"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.RemoveAll(p.wt); err != nil {
+			t.Fatal(err)
+		}
+		resp := p.e.post(fmt.Sprintf("/api/tickets/%d/archive", p.ticket.ID), nil)
+		assertStatus(t, resp, http.StatusNoContent)
+		if _, err := os.Stat(store); !os.IsNotExist(err) {
+			t.Fatalf("archive cleanup left Bun store for missing worktree %s: %v", p.wt, err)
+		}
+	})
+	t.Run("prune", func(t *testing.T) {
+		home := t.TempDir()
+		t.Setenv("HOME", home)
+		p := newPruneFixture(t, "Prune Missing Store", true, true)
+		store := sandbox.BunNodeModulesStore(home, p.wt)
+		if err := os.MkdirAll(filepath.Join(store, "node_modules"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.RemoveAll(p.wt); err != nil {
+			t.Fatal(err)
+		}
+		p.postPrune(t, false)
+		if _, err := os.Stat(store); !os.IsNotExist(err) {
+			t.Fatalf("prune left Bun store for missing worktree %s: %v", p.wt, err)
+		}
+	})
 }
 
 func TestArchiveTicketKeepsUnmergedCommits(t *testing.T) {

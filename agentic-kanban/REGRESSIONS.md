@@ -430,13 +430,19 @@ is internal and kept out of the published `docs/` site.
   through a separate `<branch>-land` branch leaves the original branch on
   stale pre-rebase commits. It removes the HEAD branch and keeps the original
   branch unless all its commits are contained in the base or HEAD branch.
+  Archived-ticket cleanup uses the same HEAD-based safety check, and the
+  read-only report/dry-run path simulates that branch selection so warnings
+  about kept unmerged branches appear before anything is removed.
 - Idle pruning uses the newest of the session lifecycle timestamps and any
   file mtime recursively under the worktree, never the session stop time
   alone; an unreadable worktree or unknown activity is kept, not pruned.
 - Remove with `git.RemoveWorktree` (`--force --force` for locked worktrees) plus
   `os.RemoveAll`, then delete the branch. Keep the session row and set
   `worktree_cleaned_at`; `Manager.Start` refuses cleaned sessions with a clear
-  error instead of failing later on a missing worktree.
+  error instead of failing later on a missing worktree. Also remove the
+  worktree's Bun `node_modules` store whenever the session has a worktree path,
+  even if that directory was already deleted externally, or the store leaks.
+
 - Prune only sessions whose ticket is in a column named `Done` (case-insensitive)
   and only scan direct children of each board's `worktree_root`; never sweep a
   board's `repo_path` or a path any session references. `worktree_root` is

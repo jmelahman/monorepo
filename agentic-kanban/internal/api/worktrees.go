@@ -64,7 +64,7 @@ func (h *handlers) cleanupArchivedSessionForTicket(ctx context.Context, ticketID
 	if !paths.HasRepo || paths.RepoPath == "" || sess.WorktreePath == "" {
 		return
 	}
-	out := h.cleanupSessionWorktree(ctx, sess, b, resolveBoardBase(b, paths.RepoPath))
+	out := h.cleanupPruneSessionWorktree(ctx, sess, b, resolveBoardBase(b, paths.RepoPath))
 	if out.SkippedReason != "" {
 		log.Printf("archive cleanup kept worktree %s: %s", sess.WorktreePath, out.SkippedReason)
 	}
@@ -88,11 +88,11 @@ func (h *handlers) cleanupSessionWorktree(ctx context.Context, sess *db.Session,
 	return h.removeSessionWorktree(ctx, sess, b, paths.RepoPath, base, blocked, []string{sess.BranchName})
 }
 
-// cleanupPruneSessionWorktree removes a Done ticket's worktree when the branch
-// checked out there (its HEAD) is merged into base, even if the original ticket
-// branch still holds stale pre-rebase commits. The HEAD branch is removed; the
-// original branch is kept unless all its commits are contained in base or the
-// HEAD branch.
+// cleanupPruneSessionWorktree removes a Done or archived ticket's worktree
+// when the branch checked out there (its HEAD) is merged into base, even if
+// the original ticket branch still holds stale pre-rebase commits. The HEAD
+// branch is removed; the original branch is kept unless all its commits are
+// contained in base or the HEAD branch.
 func (h *handlers) cleanupPruneSessionWorktree(ctx context.Context, sess *db.Session, b *db.Board, base string) worktreeCleanupOutcome {
 	paths := session.ResolvePaths(b, sess)
 	if !paths.HasRepo || paths.RepoPath == "" || sess.WorktreePath == "" {
@@ -184,6 +184,9 @@ func (h *handlers) removeSessionWorktree(ctx context.Context, sess *db.Session, 
 			existingBranches = append(existingBranches, branch)
 		}
 	}
+	if !pathExists {
+		h.removeBunNodeModulesStore(&out, sess.WorktreePath)
+	}
 	if !pathExists && len(existingBranches) == 0 {
 		if sess.WorktreeCleanedAt == nil {
 			if err := h.store.UpdateSessionWorktreeCleaned(ctx, sess.ID, time.Now().Unix()); err == nil {
@@ -215,11 +218,7 @@ func (h *handlers) removeSessionWorktree(ctx context.Context, sess *db.Session, 
 			out.SkippedReason = "worktree removal failed"
 			return out
 		}
-		if home, err := os.UserHomeDir(); err == nil {
-			if err := sandbox.RemoveBunNodeModules(home, sess.WorktreePath); err != nil {
-				out.Warnings = append(out.Warnings, fmt.Sprintf("remove bun node_modules store for %s: %v", sess.WorktreePath, err))
-			}
-		}
+		h.removeBunNodeModulesStore(&out, sess.WorktreePath)
 		out.RemovedPath = sess.WorktreePath
 	}
 
@@ -236,6 +235,19 @@ func (h *handlers) removeSessionWorktree(ctx context.Context, sess *db.Session, 
 	}
 	h.publishSessionUpdated(ctx, sess.ID)
 	return out
+}
+
+func (h *handlers) removeBunNodeModulesStore(out *worktreeCleanupOutcome, worktreePath string) {
+	if worktreePath == "" {
+		return
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return
+	}
+	if err := sandbox.RemoveBunNodeModules(home, worktreePath); err != nil {
+		out.Warnings = append(out.Warnings, fmt.Sprintf("remove bun node_modules store for %s: %v", worktreePath, err))
+	}
 }
 
 func resolveBoardBase(b *db.Board, repoPath string) string {
@@ -611,6 +623,8 @@ func (h *handlers) pruneSessionWorktree(ctx context.Context, b *db.Board, base s
 	}
 	reason := fmt.Sprintf("%s and branch %s is merged into %s", selectionReason, mergedBranch, base)
 	if dryRun {
+		_, warnings := pruneBranchesToDelete(b.RepoPath, path, sess.BranchName, base)
+		res.Warnings = append(res.Warnings, warnings...)
 		if key != "" {
 			seen[key] = true
 		}
