@@ -3,6 +3,13 @@
 # copies it here.
 version: "2"
 
+formatters:
+  # Run in the same golangci-lint --fix pass as the linters, so an autofix that
+  # adds a stdlib call (perfsprint's fmt.Sprint -> strconv.FormatInt) also adds
+  # the import it needs and leaves the code compiling.
+  enable:
+    - goimports
+
 linters:
   # The standard set (errcheck, govet, ineffassign, staticcheck, unused) plus
   # the linters below. The golangci-lint hook fails a commit on any finding, in
