@@ -330,7 +330,7 @@ func (m *Manager) ReviewerSpec(b *db.Board, dir string, roleKey ...string) (sand
 		}
 	}
 	if home != "" {
-		env[harness.OpencodeConfigEnv] = opencodeConfigFor(spec.StateHome, home, file.Harness)
+		env[harness.OpencodeConfigEnv] = opencodeReviewerConfigFor(spec.StateHome, home, file.Harness)
 	}
 	applyAgentsBinPath(env)
 	if err := spec.Validate(); err != nil {

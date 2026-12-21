@@ -506,6 +506,7 @@ A repo board also keeps its tickets as JSON in the repo's `.board/`, and the ser
       "enabled": true,
       "for": ["opencode"],
       "reviewer": "opencode",
+      "model": "opencode-go/deepseek-v4.1-flash",
       "max_rounds": 2,
       "timeout": "10m"
     }
@@ -513,7 +514,7 @@ A repo board also keeps its tickets as JSON in the repo's `.board/`, and the ser
 }
 ```
 
-`enabled` defaults to `false`. `for` selects worker harnesses to review, `reviewer` picks the reviewer harness (default `"opencode"`, which runs `opencode run --archived --format json`; `"claude"` runs `claude -p --output-format json`), `max_rounds` defaults to `2`, and `timeout` (a Go duration string such as `"10m"`, maximum `"60m"`) defaults to `"10m"`. `timeout` applies to each reviewer attempt for diffs up to 1000 lines; larger diffs scale it proportionally, up to three times the configured value and never past 60m. A reviewer that times out is retried once in the same round, so a hang does not use up `max_rounds`; a second timeout ends the round with an error. Each auto-review note ends with the reviewer's duration, attempts, prompt size and diff size, such as `[reviewer 2m14s, 2 attempts, prompt 48213 bytes, diff 1310 lines]`. See [Automatic peer review](/guide/director#budgets) for the full loop.
+`enabled` defaults to `false`. `for` selects worker harnesses to review, `reviewer` picks the reviewer harness (default `"opencode"`, which runs `opencode run --archived --format json --agent auto-review`; `"claude"` runs `claude -p --output-format json --permission-mode plan --tools Read,Grep,Glob`), and `model` optionally pins the reviewer model in that harness's syntax by passing `--model` (otherwise the harness default applies). Both reviewers are read-only and receive only the ticket body, notes, and diff on stdin, with no shell, edit or write access; the prompt tells them not to run tests, builds, or repository-wide searches. `max_rounds` defaults to `2`, and `timeout` (a Go duration string such as `"10m"`, maximum `"60m"`) defaults to `"10m"`. `timeout` applies to each reviewer attempt for diffs up to 1000 lines; larger diffs scale it proportionally, up to three times the configured value and never past 60m. A reviewer that times out is retried once in the same round, so a hang does not use up `max_rounds`; a second timeout ends the round with an error. Each auto-review note ends with the reviewer's duration, attempts, prompt size and diff size, such as `[reviewer 2m14s, 2 attempts, prompt 48213 bytes, diff 1310 lines]`. See [Automatic peer review](/guide/director#budgets) for the full loop.
 
 ### Automatic column moves
 

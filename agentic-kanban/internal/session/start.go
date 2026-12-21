@@ -283,6 +283,16 @@ func opencodeConfigFor(stateHome, home string, h *kanbantoml.HarnessSection) str
 	return harness.OpencodeConfig(model, opencodePluginDirFor(stateHome, home))
 }
 
+// opencodeReviewerConfigFor is opencodeConfigFor with the read-only reviewer
+// agent definition that auto-review runs.
+func opencodeReviewerConfigFor(stateHome, home string, h *kanbantoml.HarnessSection) string {
+	model := ""
+	if h != nil && h.OpencodeModel != nil {
+		model = *h.OpencodeModel
+	}
+	return harness.OpencodeReviewerConfig(model, opencodePluginDirFor(stateHome, home))
+}
+
 func opencodePluginDirFor(stateHome, home string) string {
 	if home == "" {
 		return ""

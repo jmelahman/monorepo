@@ -51,7 +51,7 @@ Non-goals:
 | Interactive director | `internal/skills/director/SKILL.md`, `.board/director.md`, `director.go` start/resume prompts | Reads state, waits; never starts workers, jobs, or a `kanban wait` loop unprompted; lands only when asked | Deterministic prompt checks + canary behavior |
 | Operator director | `internal/skills/director-operator/SKILL.md`, `.board/director.md`, `director.go` operator prompts | Fills Ready work, reacts to notices, reviews before landing, refuses out-of-scope permissions, respects `forbid`/budgets | Canary behavior + deterministic safety gates |
 | Worker brief | Director-generated `kanban session run --ticket … --prompt/stdin` | States goal, exact files, verification, hard rules (no live server, no push/amend, commit only its own paths), and asks for a closing `--as worker` note | Typed judge rubric + deterministic argv capture |
-| Auto-review prompt | `internal/api/auto_review.go` (`buildAutoReviewPrompt`, reviewer argv) | Includes ticket body, notes, diff, first-line `LGTM`/`CHANGES NEEDED` instruction; runs reviewer with `opencode run --archived --standalone` or `claude -p` | Deterministic (already demonstrated by the PoC) |
+| Auto-review prompt | `internal/api/auto_review.go` (`buildAutoReviewPrompt`, reviewer argv) | Includes ticket body, notes, diff, first-line `LGTM`/`CHANGES NEEDED` instruction; runs reviewer read-only with `opencode run --archived --standalone --agent auto-review` or `claude -p --permission-mode plan --tools Read,Grep,Glob` | Deterministic (already demonstrated by the PoC) |
 | Reviewer verdict handling | `auto_review.go` (`cleanReviewerOutput`, `parseAutoReviewVerdict`, outcomes) | Strips escapes/header, accepts only structured first-line verdict, writes note, moves to Review, emits the right notice | Deterministic server behavior |
 | Summary and notice lines | `sessionSummaryLine`, `director.FormatNotice`, `renderNoticeState`, notice queue | One sanitized line, bounded length, `[kanban] session N (slug) state: summary`, optional `[attention …]` tag only when scored | Deterministic formatting/transcript checks |
 | Decision-model prompts | `internal/systemone`, `internal/director/notify.go` attention question, `internal/errreport/notify.go` triage question | Typed `noul`/`choice`/`score` questions; fail-open in production; bounded state | Deterministic via `systemonetest.Decision`; local kev/clef canary for quality |
@@ -387,7 +387,7 @@ It builds `kanban`, creates a temp repo with a ticket fixture and a scripted
 runs one ticket with `opencode`, and drives the auto-review loop. It asserts:
 
 - the worker argv includes `--standalone` and the supplied brief;
-- the reviewer ran as `opencode run --archived --standalone`;
+- the reviewer ran as `opencode run --archived --standalone` with the read-only `auto-review` agent;
 - the auto-review stdin prompt includes the ticket body, notes, and structured
   verdict instruction;
 - the server wrote the `Auto-review (round 1): LGTM` note and moved the ticket

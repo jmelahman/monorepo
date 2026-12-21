@@ -20,6 +20,7 @@ func (a *AutoReview) UnmarshalJSON(data []byte) error {
 		Enabled   bool            `json:"enabled,omitempty"`
 		For       []string        `json:"for,omitempty"`
 		Reviewer  string          `json:"reviewer,omitempty"`
+		Model     string          `json:"model,omitempty"`
 		MaxRounds int             `json:"max_rounds,omitempty"`
 		Timeout   json.RawMessage `json:"timeout,omitempty"`
 	}
@@ -45,6 +46,7 @@ func (a *AutoReview) UnmarshalJSON(data []byte) error {
 		Enabled:   w.Enabled,
 		For:       w.For,
 		Reviewer:  w.Reviewer,
+		Model:     w.Model,
 		MaxRounds: w.MaxRounds,
 		Timeout:   timeout,
 	}
@@ -57,6 +59,7 @@ func (a AutoReview) MarshalJSON() ([]byte, error) {
 		Enabled   bool     `json:"enabled,omitempty"`
 		For       []string `json:"for,omitempty"`
 		Reviewer  string   `json:"reviewer,omitempty"`
+		Model     string   `json:"model,omitempty"`
 		MaxRounds int      `json:"max_rounds,omitempty"`
 		Timeout   string   `json:"timeout,omitempty"`
 	}
@@ -64,6 +67,7 @@ func (a AutoReview) MarshalJSON() ([]byte, error) {
 		Enabled:   a.Enabled,
 		For:       a.For,
 		Reviewer:  a.Reviewer,
+		Model:     a.Model,
 		MaxRounds: a.MaxRounds,
 	}
 	if a.Timeout != 0 {

@@ -38,6 +38,7 @@ type autoReviewRun struct {
 	round     int
 	maxRounds int
 	reviewer  string
+	model     string
 	timeout   time.Duration
 	head      string
 	ctx       context.Context
@@ -190,6 +191,7 @@ func (h *handlers) beginAutoReviewLocked(ctx context.Context, sess *db.Session) 
 		round:     round,
 		maxRounds: settings.MaxRounds,
 		reviewer:  settings.Reviewer,
+		model:     settings.Model,
 		timeout:   settings.Timeout,
 		head:      head,
 		ctx:       runCtx,
@@ -323,7 +325,7 @@ func (h *handlers) runAutoReview(run *autoReviewRun) {
 	for attempt := 1; attempt <= autoReviewTimeoutAttempts; attempt++ {
 		run.attempts = attempt
 		attemptCtx, cancelAttempt := context.WithTimeout(run.ctx, timeout)
-		output, err = runAutoReviewer(attemptCtx, run.reviewer, prompt, sb, workDir)
+		output, err = runAutoReviewer(attemptCtx, run.reviewer, run.model, prompt, sb, workDir)
 		timedOut = err != nil && errors.Is(attemptCtx.Err(), context.DeadlineExceeded)
 		cancelAttempt()
 		if run.ctx.Err() != nil || !timedOut {

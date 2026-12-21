@@ -138,6 +138,9 @@ type AutoReview struct {
 	// Reviewer is the harness run as the fresh-context reviewer. Empty uses
 	// DefaultAutoReviewReviewer ("opencode").
 	Reviewer string `json:"reviewer,omitempty"`
+	// Model is the model the reviewer runs, in the harness's own syntax such
+	// as "provider/model". Empty uses the reviewer harness's default.
+	Model string `json:"model,omitempty"`
 	// MaxRounds caps review rounds, counting the first review. Empty or
 	// non-positive uses DefaultAutoReviewMaxRounds (2).
 	MaxRounds int `json:"max_rounds,omitempty"`

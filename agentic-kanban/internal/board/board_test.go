@@ -194,17 +194,17 @@ func TestAutoReviewValidation(t *testing.T) {
 
 func TestAutoReviewTimeoutJSON(t *testing.T) {
 	var a AutoReview
-	if err := json.Unmarshal([]byte(`{"enabled":true,"timeout":"2m30s"}`), &a); err != nil {
+	if err := json.Unmarshal([]byte(`{"enabled":true,"model":"opencode-go/test","timeout":"2m30s"}`), &a); err != nil {
 		t.Fatalf("unmarshal timeout string: %v", err)
 	}
-	if a.Timeout != 2*time.Minute+30*time.Second {
-		t.Fatalf("timeout = %s, want 2m30s", a.Timeout)
+	if a.Timeout != 2*time.Minute+30*time.Second || a.Model != "opencode-go/test" {
+		t.Fatalf("settings = %+v, want model opencode-go/test and timeout 2m30s", a)
 	}
 	out, err := json.Marshal(a)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if string(out) != `{"enabled":true,"timeout":"2m30s"}` {
+	if string(out) != `{"enabled":true,"model":"opencode-go/test","timeout":"2m30s"}` {
 		t.Fatalf("marshal = %s", out)
 	}
 	if err := json.Unmarshal([]byte(`{"timeout":"nope"}`), &a); err == nil {

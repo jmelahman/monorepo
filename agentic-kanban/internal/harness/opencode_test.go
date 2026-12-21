@@ -53,6 +53,47 @@ func TestOpencodeConfig(t *testing.T) {
 	}
 }
 
+func TestOpencodeReviewerConfigReadOnlyAgent(t *testing.T) {
+	raw := OpencodeReviewerConfig("", "/p")
+	var cfg struct {
+		Model   string   `json:"model"`
+		Plugins []string `json:"plugins"`
+		Agents  map[string]struct {
+			Mode        string `json:"mode"`
+			Permissions []struct {
+				Action   string `json:"action"`
+				Resource string `json:"resource"`
+				Effect   string `json:"effect"`
+			} `json:"permissions"`
+		} `json:"agents"`
+	}
+	if err := json.Unmarshal([]byte(raw), &cfg); err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Model != OpencodeDefaultModel || !slices.Equal(cfg.Plugins, []string{"/p"}) {
+		t.Errorf("reviewer config lost base settings: %+v", cfg)
+	}
+	agent, ok := cfg.Agents[OpencodeReviewerAgent]
+	if !ok || agent.Mode != "primary" {
+		t.Fatalf("reviewer agent missing or wrong mode: %s", raw)
+	}
+	want := []struct{ action, resource, effect string }{
+		{"*", "*", "deny"},
+		{"read", "*", "allow"},
+		{"grep", "*", "allow"},
+		{"glob", "*", "allow"},
+	}
+	if len(agent.Permissions) != len(want) {
+		t.Fatalf("reviewer permissions = %+v, want %+v", agent.Permissions, want)
+	}
+	for i, w := range want {
+		got := agent.Permissions[i]
+		if got.Action != w.action || got.Resource != w.resource || got.Effect != w.effect {
+			t.Errorf("permission %d = %+v, want %+v", i, got, w)
+		}
+	}
+}
+
 func TestOpencodeSessionConfig(t *testing.T) {
 	const plugin = "/kanban/activity"
 	const base = `{"model":"opencode-go/picked","compaction":{"auto":false,"keep":{"tokens":9000}},"plugins":["user-plugin","/kanban/activity"]}`

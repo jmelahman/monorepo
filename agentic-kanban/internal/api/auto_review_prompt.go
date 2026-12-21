@@ -98,23 +98,34 @@ func (h *handlers) buildAutoReviewPrompt(ctx context.Context, b *db.Board, t *db
 	}
 	var p strings.Builder
 	fmt.Fprintf(&p, "You are a fresh-context peer reviewer. Review the worker's branch for ticket %q (%s).\n", title, t.Slug)
-	fmt.Fprintf(&p, "Read the ticket body, notes, and git diff below. Do not modify any files.\n\n")
+	fmt.Fprintf(&p, "Review only the ticket body, notes, and git diff supplied below. Do not modify files, run tests or builds, run shell commands, or search the repository; reason from the supplied diff alone.\n\n")
 	fmt.Fprintf(&p, "Ticket body:\n%s\n\nTicket notes:\n%s\n\n", body, notesText)
-	fmt.Fprintf(&p, "End your response with the verdict block and put nothing after it: a line with exactly `LGTM` if the changes are correct and ready, or a line with exactly `CHANGES NEEDED` followed by concrete, actionable findings. Do not repeat commands you ran or their output in the verdict block.\n\n")
+	fmt.Fprintf(&p, "End your response with the verdict block and put nothing after it: a line with exactly `LGTM` if the changes are correct and ready, or a line with exactly `CHANGES NEEDED` followed by concrete, actionable findings. Do not repeat commands or tool output in the verdict block.\n\n")
 	fmt.Fprintf(&p, "Diff (git diff %s...%s):\n%s\n", base, head, diff)
 	return p.String(), diffLines, nil
 }
 
 // autoReviewerArgv returns the command for a fresh-context headless reviewer.
-func autoReviewerArgv(reviewer string) ([]string, error) {
+// Both harnesses run a bounded, read-only review: opencode uses a server-
+// supplied agent that allows only read/grep/glob, and claude runs in plan
+// mode with only Read, Grep and Glob available. Model is passed only when
+// configured, in the harness's own syntax.
+// See REGRESSIONS.md: "Auto-review stays a bounded read-only reviewer".
+func autoReviewerArgv(reviewer, model string) ([]string, error) {
+	model = strings.TrimSpace(model)
+	var argv []string
 	switch strings.TrimSpace(reviewer) {
 	case "opencode":
-		return []string{"opencode", "run", "--archived", "--standalone", "--format", "json"}, nil
+		argv = []string{"opencode", "run", "--archived", "--standalone", "--format", "json", "--agent", harness.OpencodeReviewerAgent}
 	case "claude":
-		return []string{"claude", "-p", "--output-format", "json"}, nil
+		argv = []string{"claude", "-p", "--output-format", "json", "--permission-mode", "plan", "--tools", "Read,Grep,Glob"}
 	default:
 		return nil, fmt.Errorf("auto-review reviewer harness %q is not supported (use opencode or claude)", reviewer)
 	}
+	if model != "" {
+		argv = append(argv, "--model", model)
+	}
+	return argv, nil
 }
 
 // runAutoReviewer executes the reviewer with prompt on stdin and returns the
@@ -122,8 +133,8 @@ func autoReviewerArgv(reviewer string) ([]string, error) {
 // stdout. Stderr (logs, progress) only goes into the error. The child gets its
 // own process group so cancellation and timeout end any helper processes it
 // started too.
-func runAutoReviewer(ctx context.Context, reviewer, prompt string, sb *sandbox.Sandbox, workDir string) (string, error) {
-	argv, err := autoReviewerArgv(reviewer)
+func runAutoReviewer(ctx context.Context, reviewer, model, prompt string, sb *sandbox.Sandbox, workDir string) (string, error) {
+	argv, err := autoReviewerArgv(reviewer, model)
 	if err != nil {
 		return "", err
 	}

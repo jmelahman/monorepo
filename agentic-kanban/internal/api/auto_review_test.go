@@ -1,12 +1,14 @@
 package api
 
 import (
+	"slices"
 	"strings"
 	"testing"
 	"time"
 	"unicode/utf8"
 
 	"github.com/jmelahman/kanban/internal/board"
+	"github.com/jmelahman/kanban/internal/harness"
 )
 
 func TestParseAutoReviewVerdict(t *testing.T) {
@@ -132,21 +134,75 @@ func TestParseAutoReviewVerdict(t *testing.T) {
 }
 
 func TestAutoReviewerArgv(t *testing.T) {
-	argv, err := autoReviewerArgv("opencode")
+	tests := []struct {
+		name     string
+		reviewer string
+		model    string
+		want     []string
+	}{
+		{
+			name:     "opencode read-only agent",
+			reviewer: "opencode",
+			want:     []string{"opencode", "run", "--archived", "--standalone", "--format", "json", "--agent", "auto-review"},
+		},
+		{
+			name:     "opencode configured model",
+			reviewer: "opencode",
+			model:    "opencode-go/test-model",
+			want:     []string{"opencode", "run", "--archived", "--standalone", "--format", "json", "--agent", "auto-review", "--model", "opencode-go/test-model"},
+		},
+		{
+			name:     "claude read-only tools and plan mode",
+			reviewer: "claude",
+			want:     []string{"claude", "-p", "--output-format", "json", "--permission-mode", "plan", "--tools", "Read,Grep,Glob"},
+		},
+		{
+			name:     "claude configured model",
+			reviewer: "claude",
+			model:    "sonnet",
+			want:     []string{"claude", "-p", "--output-format", "json", "--permission-mode", "plan", "--tools", "Read,Grep,Glob", "--model", "sonnet"},
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			argv, err := autoReviewerArgv(tc.reviewer, tc.model)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(argv) != len(tc.want) {
+				t.Fatalf("argv = %v, want %v", argv, tc.want)
+			}
+			for i := range tc.want {
+				if argv[i] != tc.want[i] {
+					t.Fatalf("argv = %v, want %v", argv, tc.want)
+				}
+			}
+		})
+	}
+	if _, err := autoReviewerArgv("nope", ""); err == nil {
+		t.Fatal("unsupported reviewer should error")
+	}
+}
+
+func TestAutoReviewerArgvRestrictsHarnesses(t *testing.T) {
+	opencode, err := autoReviewerArgv("opencode", "")
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := []string{"opencode", "run", "--archived", "--standalone", "--format", "json"}
-	if len(argv) != len(want) {
-		t.Fatalf("argv = %v, want %v", argv, want)
+	if !slices.Contains(opencode, "--agent") || !slices.Contains(opencode, harness.OpencodeReviewerAgent) {
+		t.Errorf("opencode reviewer argv %v lacks the read-only agent", opencode)
 	}
-	for i := range want {
-		if argv[i] != want[i] {
-			t.Fatalf("argv = %v, want %v", argv, want)
+	claude, err := autoReviewerArgv("claude", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, flag := range []string{"--permission-mode", "plan", "--tools", "Read,Grep,Glob"} {
+		if !slices.Contains(claude, flag) {
+			t.Errorf("claude reviewer argv %v lacks %q", claude, flag)
 		}
 	}
-	if _, err := autoReviewerArgv("nope"); err == nil {
-		t.Fatal("unsupported reviewer should error")
+	if slices.Contains(claude, "Bash") {
+		t.Errorf("claude reviewer argv %v allows Bash", claude)
 	}
 }
 

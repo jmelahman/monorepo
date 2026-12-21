@@ -3,6 +3,7 @@ package session
 import (
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/jmelahman/kanban/internal/db"
@@ -17,6 +18,9 @@ func TestReviewerSpecReadOnlyAndCleanEnv(t *testing.T) {
 	spec, err := m.ReviewerSpec(b, worktree)
 	if err != nil {
 		t.Fatal(err)
+	}
+	if cfg := spec.Env["OPENCODE_CONFIG_CONTENT"]; !strings.Contains(cfg, `"auto-review"`) || !strings.Contains(cfg, `"action":"read"`) {
+		t.Fatalf("reviewer config lacks read-only auto-review agent: %s", cfg)
 	}
 	if spec.Direct {
 		t.Fatal("reviewer sandbox should use bwrap by default")

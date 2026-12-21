@@ -923,6 +923,17 @@ take the last verdict line, drop `$ ` lines, and cap the send-back while
 keeping its tail. A reviewer timeout retries within the same round; never let
 it consume `max_rounds`.
 
+### Auto-review stays a bounded read-only reviewer
+
+An unconstrained reviewer agent spends 30–160 tool calls per review running
+tests, builds, and repo-wide searches, hitting the timeout on normal diffs.
+Run `opencode` with the server-supplied `auto-review` agent (`--agent
+auto-review`) whose permissions deny everything except `read`, `grep`, and
+`glob`, and `claude` with `--permission-mode plan --tools Read,Grep,Glob`.
+Keep the prompt scoped to the supplied ticket, notes, and diff (no tests,
+builds, shell commands, or repository-wide searches), pass `--model` only when
+`auto_review.model` is configured, and keep the timeout as a safety net.
+
 ### Required reviews follow the ticket commit
 
 A historical `Review:` note used to authorize later worker commits. Only a

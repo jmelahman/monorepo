@@ -87,6 +87,40 @@ func OpencodeConfig(model, pluginDir string) string {
 	return string(b)
 }
 
+// OpencodeReviewerAgent is the dedicated read-only agent auto-review runs.
+const OpencodeReviewerAgent = "auto-review"
+
+// OpencodeReviewerConfig is OpencodeConfig plus the read-only auto-review
+// agent: it may read, grep and glob the supplied directory, and no other tool
+// (no shell, edits, writes, web access or subagents) is permitted. OpenCode
+// denies actions without a matching allow rule, and the last matching rule
+// wins, so the leading deny covers every tool the later allows don't name.
+// See REGRESSIONS.md: "Auto-review stays a bounded read-only reviewer".
+func OpencodeReviewerConfig(model, pluginDir string) string {
+	cfg := map[string]any{}
+	if err := json.Unmarshal([]byte(OpencodeConfig(model, pluginDir)), &cfg); err != nil {
+		return OpencodeConfig(model, pluginDir)
+	}
+	cfg["agents"] = map[string]any{
+		OpencodeReviewerAgent: map[string]any{
+			"description": "Read-only diff reviewer",
+			"mode":        "primary",
+			"system":      "You are a read-only code reviewer. Review only the supplied ticket, notes and diff; do not run commands, tests or builds, or search the repository.",
+			"permissions": []map[string]string{
+				{"action": "*", "resource": "*", "effect": "deny"},
+				{"action": "read", "resource": "*", "effect": "allow"},
+				{"action": "grep", "resource": "*", "effect": "allow"},
+				{"action": "glob", "resource": "*", "effect": "allow"},
+			},
+		},
+	}
+	b, err := json.Marshal(cfg)
+	if err != nil {
+		return OpencodeConfig(model, pluginDir)
+	}
+	return string(b)
+}
+
 // OpencodeSessionConfig layers board settings on top of the session's inline
 // config. The plugin clamps each model's input window to the requested
 // threshold plus the buffer OpenCode subtracts from that window.

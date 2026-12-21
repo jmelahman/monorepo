@@ -151,7 +151,8 @@ The director's mode and limits live in `board.json`:
 - `auto_review` runs a first-pass peer review before the director is woken about a finished worker:
   - `enabled` (default `false`) turns the automatic review loop on.
   - `for` lists the worker harnesses to auto-review, such as `["opencode"]`.
-  - `reviewer` (default `"opencode"`) is the harness run as a fresh-context headless reviewer. For `opencode` the server runs `opencode run --archived` with the ticket body, notes, and `git diff <base>...<branch>` on stdin.
+  - `reviewer` (default `"opencode"`) is the harness run as a fresh-context headless reviewer. `opencode` runs `opencode run --archived --format json --agent auto-review` with a server-supplied read-only agent that allows only `read`, `grep`, and `glob`; `claude` runs `claude -p --output-format json --permission-mode plan --tools Read,Grep,Glob`. Both get the ticket body, notes, and `git diff <base>...<branch>` on stdin and are told to review only that input, without running tests, builds, shell commands, or repository-wide searches.
+  - `model` (unset by default) pins the reviewer model by passing `--model <model>` in the reviewer harness's syntax, such as `"opencode-go/deepseek-v4.1-flash"`; unset leaves the harness default.
   - `max_rounds` (default `2`) caps review rounds, counting the first review.
   - `timeout` (default `"10m"`, maximum `"60m"`) bounds one reviewer run as a Go duration string such as `"10m"` or `"2m30s"`.
 
