@@ -1,6 +1,7 @@
 #[cfg(test)]
 mod tests {
     use crate::api::*;
+    use crate::ticket_view::parse_rfc3339_unix;
 
     #[test]
     fn stale_follows_the_fullest_window() {
@@ -10,11 +11,14 @@ mod tests {
             "session_percent":12}}]}"#,
         )
         .unwrap();
-        let ring = &harness_rings(Some(&usage))[0];
+        let now = parse_rfc3339_unix("2026-12-19T03:21:00Z").unwrap();
+        let ring = &harness_rings_at(Some(&usage), now)[0];
         assert!(ring.stale);
-        assert!(ring
-            .tooltip
-            .contains("89% · stale · as of 2026-12-19 03:16 UTC"));
+        assert!(
+            ring.tooltip.contains("89% · stale · as of 5m ago"),
+            "{}",
+            ring.tooltip
+        );
         let h = &mut usage.harnesses[0];
         assert!(h.chip_text().contains("stale 89% wk"));
         assert!(!h.warning());
@@ -64,19 +68,31 @@ mod tests {
         assert_eq!(usage.harnesses[2].chip_text(), "OpenCode 1/4 · $0.42 7d");
         assert!(usage.harnesses[0].warning());
         assert!(!usage.harnesses[1].warning());
-        let claude = usage.harnesses[0].tooltip();
-        assert!(claude.contains("as of 2026-12-16 17:00 UTC"));
-        assert!(claude.contains("5-hour session limit: 99% · as of 2026-12-16 18:00 UTC"));
-        assert!(claude.contains("Weekly limit: 92.5%"));
-        assert!(claude.contains("2026-12-18 18:00 UTC"));
-        assert!(claude.contains("Last seen at 2026-12-16 18:00 UTC (claude-cache)"));
+        let now = parse_rfc3339_unix("2026-12-16T18:00:00Z").unwrap();
+        let claude = usage.harnesses[0].tooltip_at(now);
+        assert!(
+            claude.contains("Weekly limit: 92.5% · resets in 2d · as of 1h ago"),
+            "{claude}"
+        );
+        assert!(
+            claude.contains("5-hour session limit: 99% · as of just now"),
+            "{claude}"
+        );
+        assert!(!claude.contains("2026-12-16 17:00 UTC"), "{claude}");
+        assert!(
+            claude.contains("Last seen just now (claude-cache)"),
+            "{claude}"
+        );
         assert!(usage.harnesses[2]
-            .tooltip()
+            .tooltip_at(now)
             .contains("Last 7 days: $0.42 · 1.1k tokens"));
-        let agy = usage.harnesses[1].tooltip();
-        assert!(agy.contains("Session limit: 79.1%"));
-        assert!(agy.contains("Last 7 days: 182.0k tokens (50000 in, 9000 out)"));
-        assert!(agy.contains("Last seen at 2026-12-16 16:30 UTC (agy-db)"));
+        let agy = usage.harnesses[1].tooltip_at(now);
+        assert!(agy.contains("Session limit: 79.1%"), "{agy}");
+        assert!(
+            agy.contains("Last 7 days: 182.0k tokens (50000 in, 9000 out)"),
+            "{agy}"
+        );
+        assert!(agy.contains("Last seen 1h ago (agy-db)"), "{agy}");
         let groups = usage.worker_groups();
         assert_eq!(groups.len(), 2);
         assert_eq!(groups[0].harness, "claude");
@@ -207,7 +223,8 @@ mod tests {
             ],
             ..Default::default()
         };
-        let rings = harness_rings(Some(&usage));
+        let now = parse_rfc3339_unix("2026-12-16T18:00:00Z").unwrap();
+        let rings = harness_rings_at(Some(&usage), now);
         assert_eq!(
             rings.iter().map(|r| r.id).collect::<Vec<_>>(),
             vec!["claude", "agy", "opencode", "codex"]
@@ -277,7 +294,8 @@ mod tests {
             harnesses: vec![monthly_fullest, weekly_fullest, monthly_only, slots],
             ..Default::default()
         };
-        let rings = harness_rings(Some(&usage));
+        let now = parse_rfc3339_unix("2026-12-16T18:00:00Z").unwrap();
+        let rings = harness_rings_at(Some(&usage), now);
         assert_eq!(rings[0].window, Some(Window::Monthly));
         assert_eq!(rings[1].window, None);
         assert_eq!(rings[2].window, Some(Window::Monthly));
@@ -302,14 +320,52 @@ mod tests {
         assert_eq!(opencode.plan_headline(), Some((100.0, Window::Weekly)));
         assert!((opencode.usage_fraction() - 1.0).abs() < 1e-9);
         assert!(opencode.warning());
-        let tip = opencode.tooltip();
+        let now = parse_rfc3339_unix("2026-12-20T00:27:16Z").unwrap();
+        let tip = opencode.tooltip_at(now);
         assert!(
-            tip.contains("Weekly limit: 100% · resets 2026-12-21 00:00 UTC"),
+            tip.contains("Weekly limit: 100% · resets in 23h 33m · as of just now"),
             "{tip}"
         );
         assert!(
-            tip.contains("Monthly limit: 100% · resets 2026-12-30 00:00 UTC"),
+            tip.contains("Monthly limit: 100% · resets in 9d 23h"),
             "{tip}"
+        );
+        assert!(!tip.contains("2026-12-21 00:00 UTC"), "{tip}");
+    }
+
+    #[test]
+    fn usage_tooltip_formats_due_resets_and_keeps_free_text() {
+        let opencode: HarnessUsage = serde_json::from_str(
+            r#"{"id":"opencode","label":"OpenCode","used":2,"limit":28,
+                "plan":{"source":"opencode-screen","weekly_percent":100,
+                "weekly_resets_at":"2026-12-25T02:00:00Z",
+                "weekly_as_of":"2026-12-21T00:00:00Z","session_percent":50,
+                "session_resets_at":"2026-12-20T23:00:00Z","monthly_percent":40,
+                "monthly_reset_text":"in 2h 30m"}}"#,
+        )
+        .expect("parse reached usage");
+        let now = parse_rfc3339_unix("2026-12-21T00:00:00Z").unwrap();
+        let tip = opencode.tooltip_at(now);
+        assert!(
+            tip.contains("Weekly limit: 100% · resets in 4d 2h · as of just now"),
+            "{tip}"
+        );
+        assert!(tip.contains("Session limit: 50% · reset due"), "{tip}");
+        assert!(
+            tip.contains("Monthly limit: 40% · resets in 2h 30m"),
+            "{tip}"
+        );
+        assert_eq!(
+            format_observation_age("2026-12-20T23:40:00Z", now),
+            "20m ago"
+        );
+        assert_eq!(
+            format_observation_age("2026-12-21T00:00:00Z", now),
+            "just now"
+        );
+        assert_eq!(
+            format_observation_age("2026-12-19T00:00:00Z", now),
+            "2d ago"
         );
     }
 }

@@ -317,7 +317,8 @@ describe("header usage helpers", () => {
     expect(formatObservationAge("2026-12-21T15:40:00Z", now)).toBe("20m ago");
     expect(usageHarnessFreshness(h, now)).toBe("stale · as of 2d ago");
     const tip = usageHarnessTooltip(h, now);
-    expect(tip).toContain("34% · stale · as of 2d ago (2026-12-19T16:00:00Z)");
+    expect(tip).toContain("34% · stale · as of 2d ago");
+    expect(tip).not.toContain("2026-12-19T16:00:00Z");
     h.plan!.stale = false;
     h.plan!.weekly_stale = false;
     expect(usageHarnessFreshness(h, now)).toBe("as of 2d ago");
@@ -368,24 +369,51 @@ describe("header usage helpers", () => {
       },
     };
     expect(harnessUsageChip(codex)).toBe("Codex 1 · 42% ses");
-    const tip = usageHarnessTooltip(codex);
+    const now = Date.parse("2026-12-18T15:48:00Z");
+    const tip = usageHarnessTooltip(codex, now);
     expect(tip).toContain("Weekly limit: 17%");
-    expect(tip).toContain("Session limit: 42% · resets 2026-12-18T19:00:00Z");
+    expect(tip).toContain("Session limit: 42% · resets in 3h 12m");
   });
 
   test("tooltips carry reset time, last seen and token details", () => {
     const u = usage();
-    const claude = usageHarnessTooltip(u.harnesses[0]);
+    const now = Date.parse("2026-12-16T18:00:00Z");
+    const claude = usageHarnessTooltip(u.harnesses[0], now);
     expect(claude).toContain("Claude Code: 0/0 workers");
-    expect(claude).toContain("Weekly limit: 92.5%");
-    expect(claude).toContain("2026-12-18T18:00:00Z");
-    expect(claude).toContain("Last seen at 2026-12-16T18:00:00Z (claude-cache)");
-    const opencode = usageHarnessTooltip(u.harnesses[2]);
+    expect(claude).toContain("Weekly limit: 92.5% · resets in 2d");
+    expect(claude).not.toContain("2026-12-18T18:00:00Z");
+    expect(claude).toContain("Last seen just now (claude-cache)");
+    const opencode = usageHarnessTooltip(u.harnesses[2], now);
     expect(opencode).toContain("Last 7 days: $0.42 · 1.1k tokens");
-    const agy = usageHarnessTooltip(u.harnesses[1]);
+    expect(opencode).toContain("Last seen 1h ago (opencode-db)");
+    const agy = usageHarnessTooltip(u.harnesses[1], now);
     expect(agy).toContain("Session limit: 79.1%");
     expect(agy).toContain("Last 7 days: 182.0k tokens (50000 in, 9000 out)");
-    expect(agy).toContain("Last seen at 2026-12-16T16:30:00Z (agy-db)");
+    expect(agy).toContain("Last seen 1h ago (agy-db)");
+  });
+
+  test("usage resets show day/hour deltas, due resets, and keep free text", () => {
+    const base = {
+      id: "opencode",
+      label: "OpenCode",
+      used: 2,
+      limit: 28,
+      plan: {
+        source: "opencode-screen",
+        weekly_percent: 100,
+        weekly_resets_at: "2026-12-25T02:00:00Z",
+        weekly_as_of: "2026-12-21T00:00:00Z",
+        session_percent: 50,
+        session_resets_at: "2026-12-20T23:00:00Z",
+        monthly_percent: 40,
+        monthly_reset_text: "in 2h 30m",
+      },
+    };
+    const now = Date.parse("2026-12-21T00:00:00Z");
+    const tip = usageHarnessTooltip(base, now);
+    expect(tip).toContain("Weekly limit: 100% · resets in 4d 2h · as of just now");
+    expect(tip).toContain("Session limit: 50% · reset due");
+    expect(tip).toContain("Monthly limit: 40% · resets in 2h 30m");
   });
 
   test("a reached OpenCode limit reads full with its reset", () => {
@@ -411,28 +439,30 @@ describe("header usage helpers", () => {
     };
     expect(harnessUsageChip(opencode)).toBe("OpenCode 2/28 · 100% wk · $0.00 7d");
     expect(harnessUsageWarning(opencode)).toBe(true);
-    const tip = usageHarnessTooltip(opencode);
-    expect(tip).toContain(
-      "Weekly limit: 100% · resets 2026-12-21T00:00:16Z · as of 2026-12-20T00:27:16Z",
-    );
-    expect(tip).toContain("Monthly limit: 100% · resets 2026-12-30T00:00:00Z");
+    const tip = usageHarnessTooltip(opencode, Date.parse("2026-12-20T00:27:16Z"));
+    expect(tip).toContain("Weekly limit: 100% · resets in 23h 33m · as of just now");
+    expect(tip).toContain("Monthly limit: 100% · resets in 9d 23h");
   });
 
   test("Claude tooltip shows each limit's observation time", () => {
-    const tip = usageHarnessTooltip({
-      id: "claude",
-      label: "Claude Code",
-      used: 1,
-      plan: {
-        source: "claude-mixed",
-        weekly_percent: 91,
-        weekly_as_of: "2026-12-19T18:00:00Z",
-        session_percent: 35,
-        session_as_of: "2026-12-19T16:00:00Z",
+    const tip = usageHarnessTooltip(
+      {
+        id: "claude",
+        label: "Claude Code",
+        used: 1,
+        plan: {
+          source: "claude-mixed",
+          weekly_percent: 91,
+          weekly_as_of: "2026-12-19T18:00:00Z",
+          session_percent: 35,
+          session_as_of: "2026-12-19T16:00:00Z",
+        },
       },
-    });
-    expect(tip).toContain("Weekly limit: 91% · as of 2026-12-19T18:00:00Z");
-    expect(tip).toContain("5-hour session limit: 35% · as of 2026-12-19T16:00:00Z");
+      Date.parse("2026-12-19T18:05:00Z"),
+    );
+    expect(tip).toContain("Weekly limit: 91% · as of 5m ago");
+    expect(tip).toContain("5-hour session limit: 35% · as of 2h ago");
+    expect(tip).not.toContain("2026-12-19T18:00:00Z");
   });
 
   test("groups workers by harness in harness order", () => {

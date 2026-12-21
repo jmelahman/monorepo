@@ -1,4 +1,6 @@
+use super::queue::{format_countdown, now_unix};
 use super::QueueSummary;
+use crate::ticket_view::parse_rfc3339_unix;
 use serde::Deserialize;
 
 #[derive(Debug, Clone, Default, Deserialize, PartialEq)]
@@ -315,6 +317,10 @@ impl HarnessUsage {
     }
 
     pub fn tooltip(&self) -> String {
+        self.tooltip_at(now_unix())
+    }
+
+    pub fn tooltip_at(&self, now: i64) -> String {
         let label = if self.label.is_empty() {
             harness_short_label(&self.id, &self.id)
         } else {
@@ -327,26 +333,24 @@ impl HarnessUsage {
         let mut lines = vec![format!("{label}: {cap} workers")];
         if let Some(p) = &self.plan {
             if let Some(pct) = p.weekly_percent {
-                let reset = p
-                    .weekly_resets_at
-                    .as_deref()
-                    .map(format_iso_time)
-                    .or_else(|| p.weekly_reset_text.clone());
-                let reset = reset.map(|r| format!(" · resets {r}")).unwrap_or_default();
-                let as_of = format_observation(p.weekly_as_of.as_deref(), p.weekly_stale);
+                let reset = reset_suffix(
+                    p.weekly_resets_at.as_deref(),
+                    p.weekly_reset_text.as_deref(),
+                    now,
+                );
+                let as_of = format_observation(p.weekly_as_of.as_deref(), p.weekly_stale, now);
                 lines.push(format!(
                     "Weekly limit: {}{reset}{as_of}",
                     format_percent(pct)
                 ));
             }
             if let Some(pct) = p.session_percent {
-                let reset = p
-                    .session_resets_at
-                    .as_deref()
-                    .map(format_iso_time)
-                    .or_else(|| p.session_reset_text.clone());
-                let reset = reset.map(|r| format!(" · resets {r}")).unwrap_or_default();
-                let as_of = format_observation(p.session_as_of.as_deref(), p.session_stale);
+                let reset = reset_suffix(
+                    p.session_resets_at.as_deref(),
+                    p.session_reset_text.as_deref(),
+                    now,
+                );
+                let as_of = format_observation(p.session_as_of.as_deref(), p.session_stale, now);
                 let limit = if self.id == "claude" {
                     "5-hour session limit"
                 } else {
@@ -355,13 +359,12 @@ impl HarnessUsage {
                 lines.push(format!("{limit}: {}{reset}{as_of}", format_percent(pct)));
             }
             if let Some(pct) = p.monthly_percent {
-                let reset = p
-                    .monthly_resets_at
-                    .as_deref()
-                    .map(format_iso_time)
-                    .or_else(|| p.monthly_reset_text.clone());
-                let reset = reset.map(|r| format!(" · resets {r}")).unwrap_or_default();
-                let as_of = format_observation(p.monthly_as_of.as_deref(), p.monthly_stale);
+                let reset = reset_suffix(
+                    p.monthly_resets_at.as_deref(),
+                    p.monthly_reset_text.as_deref(),
+                    now,
+                );
+                let as_of = format_observation(p.monthly_as_of.as_deref(), p.monthly_stale, now);
                 lines.push(format!(
                     "Monthly limit: {}{reset}{as_of}",
                     format_percent(pct)
@@ -392,21 +395,56 @@ impl HarnessUsage {
                 } else {
                     format!(" ({})", p.source)
                 };
-                lines.push(format!("Last seen at {}{}", format_iso_time(seen), source));
+                lines.push(format!(
+                    "Last seen {}{}",
+                    format_observation_age(seen, now),
+                    source
+                ));
             }
         }
         lines.join("\n")
     }
 }
 
-fn format_observation(as_of: Option<&str>, stale: bool) -> String {
+fn reset_suffix(resets_at: Option<&str>, reset_text: Option<&str>, now: i64) -> String {
+    if let Some(at) = resets_at {
+        let Some(reset) = parse_rfc3339_unix(at) else {
+            return format!(" · resets {}", format_iso_time(at));
+        };
+        if reset <= now {
+            return " · reset due".to_string();
+        }
+        return format!(" · resets in {}", format_countdown(reset - now));
+    }
+    reset_text
+        .map(|r| format!(" · resets {r}"))
+        .unwrap_or_default()
+}
+
+pub(crate) fn format_observation_age(as_of: &str, now: i64) -> String {
+    let Some(observed) = parse_rfc3339_unix(as_of) else {
+        return as_of.to_string();
+    };
+    let seconds = (now - observed).max(0);
+    if seconds < 60 {
+        "just now".to_string()
+    } else if seconds < 3600 {
+        format!("{}m ago", seconds / 60)
+    } else if seconds < 86400 {
+        format!("{}h ago", seconds / 3600)
+    } else {
+        format!("{}d ago", seconds / 86400)
+    }
+}
+
+fn format_observation(as_of: Option<&str>, stale: bool, now: i64) -> String {
     let mut text = if stale {
         " · stale".to_owned()
     } else {
         String::new()
     };
     if let Some(time) = as_of {
-        text.push_str(&format!(" · as of {}", format_iso_time(time)));
+        text.push_str(&format!(" · as of {}", format_observation_age(time, now)));
     }
     text
 }
@@ -510,6 +548,10 @@ pub struct HarnessRing {
 /// Builds the header rings for `claude`, `agy`, `opencode` and `codex`. Missing
 /// harnesses or a missing usage response still produce an empty, dimmed ring.
 pub fn harness_rings(usage: Option<&UsageResponse>) -> Vec<HarnessRing> {
+    harness_rings_at(usage, now_unix())
+}
+
+pub fn harness_rings_at(usage: Option<&UsageResponse>, now: i64) -> Vec<HarnessRing> {
     HEADER_HARNESS_IDS
         .iter()
         .map(|&id| {
@@ -521,7 +563,7 @@ pub fn harness_rings(usage: Option<&UsageResponse>) -> Vec<HarnessRing> {
                     dimmed: h.ring_dimmed(),
                     stale: h.headline_stale(),
                     window: h.plan_window(),
-                    tooltip: h.tooltip(),
+                    tooltip: h.tooltip_at(now),
                 };
             }
             let label = harness_short_label(id, id);

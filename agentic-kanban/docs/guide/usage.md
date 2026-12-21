@@ -59,8 +59,12 @@ output (or a newly started worker); stopping an idle worker is not activity.
 Readings without a known observation time are also marked stale. The header
 labels a stale headline instead of giving it the high-usage warning, dims the
 harness row, and shows its age (for example `stale · as of 2d ago`), while the
-native ring dims. Hover for each window's status and observation time. A new
-session reading does not make a weekly reading current.
+native ring dims. Hover for each window's status and observation time: reset
+times are relative countdowns (for example `resets in 3h 12m` or
+`resets in 4d 2h`, with a passed reset shown as `reset due`), and observation
+times show their age (for example `as of 5m ago` or `stale · as of 2h ago`).
+Free-text reset text is shown as provided. A new session reading does not make
+a weekly reading current.
 
 ### Workers vs caps
 

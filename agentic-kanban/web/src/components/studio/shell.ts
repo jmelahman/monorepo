@@ -55,6 +55,20 @@ export function queueTone(q: QueueSummary | null | undefined): QueueTone {
   return "idle";
 }
 
+// formatCountdown formats a positive remaining duration as e.g. "29h 3m" or
+// "4d 2h". Use hours for the last two days so e.g. 29h 3m stays precise.
+export function formatCountdown(remainingMs: number): string {
+  const minutes = Math.floor(remainingMs / 60_000);
+  const hours = Math.floor(minutes / 60);
+  const duration =
+    hours >= 48
+      ? [`${Math.floor(hours / 24)}d`, hours % 24 ? `${hours % 24}h` : ""]
+      : hours > 0
+        ? [`${hours}h`, minutes % 60 ? `${minutes % 60}m` : ""]
+        : [minutes > 0 ? `${minutes}m` : "<1m"];
+  return duration.filter(Boolean).join(" ");
+}
+
 // formatQueueUsageStatus keeps warnings verbatim and shows active limits as a
 // countdown. Older servers may only supply the timestamp in usage_status.
 export function formatQueueUsageStatus(
@@ -69,16 +83,7 @@ export function formatQueueUsageStatus(
   const window = legacy?.[2] ?? "";
   if (!Number.isFinite(remaining)) return `limited${window}`;
   if (remaining <= 0) return "";
-  const minutes = Math.floor(remaining / 60_000);
-  const hours = Math.floor(minutes / 60);
-  // Use hours for the last two days, so e.g. 29h 3m stays precise.
-  const duration =
-    hours >= 48
-      ? [`${Math.floor(hours / 24)}d`, hours % 24 ? `${hours % 24}h` : ""]
-      : hours > 0
-        ? [`${hours}h`, minutes % 60 ? `${minutes % 60}m` : ""]
-        : [minutes > 0 ? `${minutes}m` : "<1m"];
-  return `limited · resets in ${duration.filter(Boolean).join(" ")}${window}`;
+  return `limited · resets in ${formatCountdown(remaining)}${window}`;
 }
 
 // queueChipTitle is the chip's tooltip: the counts behind the label.
@@ -289,10 +294,24 @@ export function usageHarnessFreshness(h: HarnessUsage, now = Date.now()): string
   return h.plan?.stale ? `stale · as of ${age}` : `as of ${age}`;
 }
 
+function resetSuffix(
+  resetsAt: string | undefined,
+  resetText: string | undefined,
+  now: number,
+): string {
+  if (resetsAt) {
+    const reset = Date.parse(resetsAt);
+    if (!Number.isFinite(reset)) return ` · resets ${resetsAt}`;
+    if (reset <= now) return " · reset due";
+    return ` · resets in ${formatCountdown(reset - now)}`;
+  }
+  return resetText ? ` · resets ${resetText}` : "";
+}
+
 function observation(asOf: string | undefined, stale: boolean | undefined, now: number): string {
   if (!asOf) return stale ? " · stale" : "";
   const age = formatObservationAge(asOf, now);
-  return stale ? ` · stale · as of ${age} (${asOf})` : ` · as of ${asOf} (${age})`;
+  return stale ? ` · stale · as of ${age}` : ` · as of ${age}`;
 }
 
 export function usageHarnessTooltip(h: HarnessUsage, now = Date.now()): string {
@@ -302,26 +321,20 @@ export function usageHarnessTooltip(h: HarnessUsage, now = Date.now()): string {
   const p = h.plan;
   if (p) {
     if (p.weekly_percent != null) {
-      const reset = p.weekly_resets_at ?? p.weekly_reset_text;
+      const reset = resetSuffix(p.weekly_resets_at, p.weekly_reset_text, now);
       const asOf = observation(p.weekly_as_of, p.weekly_stale, now);
-      lines.push(
-        `Weekly limit: ${formatPercent(p.weekly_percent)}${reset ? ` · resets ${reset}` : ""}${asOf}`,
-      );
+      lines.push(`Weekly limit: ${formatPercent(p.weekly_percent)}${reset}${asOf}`);
     }
     if (p.session_percent != null) {
-      const reset = p.session_resets_at ?? p.session_reset_text;
+      const reset = resetSuffix(p.session_resets_at, p.session_reset_text, now);
       const asOf = observation(p.session_as_of, p.session_stale, now);
       const limit = h.id === "claude" ? "5-hour session limit" : "Session limit";
-      lines.push(
-        `${limit}: ${formatPercent(p.session_percent)}${reset ? ` · resets ${reset}` : ""}${asOf}`,
-      );
+      lines.push(`${limit}: ${formatPercent(p.session_percent)}${reset}${asOf}`);
     }
     if (p.monthly_percent != null) {
-      const reset = p.monthly_resets_at ?? p.monthly_reset_text;
+      const reset = resetSuffix(p.monthly_resets_at, p.monthly_reset_text, now);
       const asOf = observation(p.monthly_as_of, p.monthly_stale, now);
-      lines.push(
-        `Monthly limit: ${formatPercent(p.monthly_percent)}${reset ? ` · resets ${reset}` : ""}${asOf}`,
-      );
+      lines.push(`Monthly limit: ${formatPercent(p.monthly_percent)}${reset}${asOf}`);
     }
     if (p.cost_usd != null || p.tokens != null) {
       const days = p.window_days ?? 7;
@@ -336,7 +349,8 @@ export function usageHarnessTooltip(h: HarnessUsage, now = Date.now()): string {
     }
     if (p.last_seen_at) {
       const source = p.source ? ` (${p.source})` : "";
-      lines.push(`Last seen at ${p.last_seen_at}${source}`);
+      const age = formatObservationAge(p.last_seen_at, now) ?? p.last_seen_at;
+      lines.push(`Last seen ${age}${source}`);
     }
   }
   return lines.join("\n");

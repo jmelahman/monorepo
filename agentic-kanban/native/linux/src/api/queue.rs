@@ -45,6 +45,27 @@ pub struct HarnessSlot {
     pub limited_until: Option<String>,
 }
 
+pub(crate) fn now_unix() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs() as i64)
+}
+
+/// Formats a positive remaining duration as e.g. `29h 3m` or `4d 2h`.
+/// Use hours for the last two days, so e.g. 29h 3m stays precise.
+pub(crate) fn format_countdown(seconds: i64) -> String {
+    let minutes = seconds.max(0) / 60;
+    let hours = minutes / 60;
+    match (hours, minutes % 60) {
+        (h, _) if h >= 48 && h % 24 > 0 => format!("{}d {}h", h / 24, h % 24),
+        (h, _) if h >= 48 => format!("{}d", h / 24),
+        (0, 0) => "<1m".to_string(),
+        (0, m) => format!("{m}m"),
+        (h, 0) => format!("{h}h"),
+        (h, m) => format!("{h}h {m}m"),
+    }
+}
+
 impl HarnessSlot {
     fn tooltip_status(&self, now: i64) -> String {
         // Older servers may only supply the timestamp in usage_status.
@@ -67,17 +88,7 @@ impl HarnessSlot {
         if reset <= now {
             return String::new();
         }
-        let minutes = (reset - now) / 60;
-        let hours = minutes / 60;
-        // Use hours for the last two days, so e.g. 29h 3m stays precise.
-        let duration = match (hours, minutes % 60) {
-            (h, _) if h >= 48 && h % 24 > 0 => format!("{}d {}h", h / 24, h % 24),
-            (h, _) if h >= 48 => format!("{}d", h / 24),
-            (0, 0) => "<1m".to_string(),
-            (0, m) => format!("{m}m"),
-            (h, 0) => format!("{h}h"),
-            (h, m) => format!("{h}h {m}m"),
-        };
+        let duration = format_countdown(reset - now);
         format!("limited · resets in {duration}{window}")
     }
 }
@@ -216,10 +227,7 @@ impl QueueSummary {
     }
 
     pub fn chip_tooltip(&self) -> String {
-        let now = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map_or(0, |d| d.as_secs() as i64);
-        self.chip_tooltip_at(now)
+        self.chip_tooltip_at(now_unix())
     }
 
     pub(super) fn chip_tooltip_at(&self, now: i64) -> String {
