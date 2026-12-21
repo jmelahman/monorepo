@@ -301,3 +301,61 @@ func TestMetaReviewOnStop(t *testing.T) {
 	}
 	mu.Unlock()
 }
+
+// TestMetaReviewOnStopDoesNotStallAnalysis blocks the first session's model
+// review and asserts a second stopped session is still analyzed promptly.
+func TestMetaReviewOnStopDoesNotStallAnalysis(t *testing.T) {
+	entered := make(chan int64, 2)
+	release := make(chan struct{})
+	var releaseOnce sync.Once
+	releaseModel := func() { releaseOnce.Do(func() { close(release) }) }
+	defer releaseModel()
+	runner := func(ctx context.Context, req friction.ModelRequest) (string, error) {
+		entered <- req.SessionID
+		select {
+		case <-release:
+		case <-ctx.Done():
+			return "", ctx.Err()
+		}
+		return fmt.Sprintf(`{"category":"tests","root_cause":"go test loops after a failed command","evidence":["session:%d"],"cause":"agent","suggested_fix":"Fix the failing test","confidence":0.7}`, req.SessionID), nil
+	}
+	e := newEnvWith(t, kanbantest.Options{MetaReviewRunner: runner})
+	t.Setenv("CODEX_HOME", t.TempDir())
+	e.seedBoard("OnStopSlow")
+	e.initBoardFiles("OnStopSlow", &board.Director{MetaReview: &board.MetaReview{Enabled: true}})
+	b, err := e.store.GetBoardBySlug(t.Context(), "onstopslow")
+	if err != nil {
+		t.Fatal(err)
+	}
+	slow := metaSession(t, e, b, "slow", 12)
+	fast := metaSession(t, e, b, "fast", 12)
+	if err := e.sessions.Stop(t.Context(), slow.ID); err != nil {
+		t.Fatalf("stop slow: %v", err)
+	}
+	select {
+	case id := <-entered:
+		if id != slow.ID {
+			t.Fatalf("runner entered for session %d; want slow session %d", id, slow.ID)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("slow session's meta-review never started")
+	}
+	if err := e.sessions.Stop(t.Context(), fast.ID); err != nil {
+		t.Fatalf("stop fast: %v", err)
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		row, err := e.store.GetSessionFriction(t.Context(), fast.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if row != nil && row.Flagged {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("second session's deterministic analysis was stalled by the first session's model review")
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	releaseModel()
+}

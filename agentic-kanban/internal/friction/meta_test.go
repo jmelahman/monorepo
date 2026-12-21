@@ -251,6 +251,22 @@ func TestParseMetaVerdict(t *testing.T) {
 	}
 }
 
+func TestParseMetaVerdictCauseErrorStripsControls(t *testing.T) {
+	refs := map[string]bool{"r:1": true}
+	_, err := ParseMetaVerdict(`{"category":"tests","root_cause":"x","evidence":["r:1"],"cause":"\u001b[31maliens\u001b[0m","suggested_fix":"y","confidence":0.5}`, refs)
+	if err == nil {
+		t.Fatal("accepted invalid cause")
+	}
+	for _, r := range err.Error() {
+		if unicode.IsControl(r) || (r >= 0x80 && r <= 0x9f) {
+			t.Fatalf("cause error carried control %U: %q", r, err.Error())
+		}
+	}
+	if strings.Contains(err.Error(), "[31m") {
+		t.Fatalf("cause error carried escape payload: %q", err.Error())
+	}
+}
+
 func TestReviewSessionDryRunAndSkips(t *testing.T) {
 	calls := 0
 	runner := func(ctx context.Context, req ModelRequest) (string, error) {

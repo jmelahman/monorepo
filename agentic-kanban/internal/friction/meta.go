@@ -234,7 +234,7 @@ func ParseMetaVerdict(output string, refs map[string]bool) (MetaVerdict, error) 
 	case v.RootCause == "":
 		return MetaVerdict{}, errors.New("meta-review verdict root_cause is required")
 	case v.Cause != CauseAgent && v.Cause != CauseEnvironment && v.Cause != CauseSpec:
-		return MetaVerdict{}, fmt.Errorf("meta-review verdict cause %q must be agent, environment or spec", raw.Cause)
+		return MetaVerdict{}, fmt.Errorf("meta-review verdict cause %q must be agent, environment or spec", v.Cause)
 	case v.SuggestedFix == "":
 		return MetaVerdict{}, errors.New("meta-review verdict suggested_fix is required")
 	case len(evidence) == 0:

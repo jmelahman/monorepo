@@ -107,7 +107,8 @@ func (d Director) MetaReviewSettings() MetaReview {
 	if d.MetaReview != nil {
 		m = *d.MetaReview
 	}
-	if strings.TrimSpace(m.Harness) == "" {
+	m.Harness = strings.TrimSpace(m.Harness)
+	if m.Harness == "" {
 		m.Harness = DefaultMetaReviewHarness
 	}
 	if m.MaxPerDay <= 0 {

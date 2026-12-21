@@ -205,6 +205,9 @@ func TestMetaReviewSettingsAndValidation(t *testing.T) {
 	if got := (Director{MetaReview: &MetaReview{Enabled: true}}).MetaReviewSettings(); got.MaxPerDay != DefaultMetaReviewMaxPerDay {
 		t.Fatalf("zero max_per_day = %d; want default %d", got.MaxPerDay, DefaultMetaReviewMaxPerDay)
 	}
+	if got := (Director{MetaReview: &MetaReview{Enabled: true, Harness: "  claude\t"}}).MetaReviewSettings(); got.Harness != "claude" {
+		t.Fatalf("whitespace-padded harness = %q; want claude", got.Harness)
+	}
 
 	if _, err := Init(t.TempDir(), Board{
 		Name: "Bad", Columns: []string{"Backlog"},

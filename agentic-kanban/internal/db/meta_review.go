@@ -41,7 +41,7 @@ CREATE TABLE IF NOT EXISTS session_meta_review_attempts (
 CREATE INDEX IF NOT EXISTS idx_session_meta_review_attempts_board_time
   ON session_meta_review_attempts(board_id, attempted_at);
 INSERT INTO session_meta_review_attempts (board_id, session_id, attempted_at)
-  SELECT board_id, session_id, created_at FROM session_meta_reviews WHERE board_id IS NOT NULL;`); err != nil {
+  SELECT board_id, session_id, created_at * 1000000000 FROM session_meta_reviews WHERE board_id IS NOT NULL;`); err != nil {
 		return fmt.Errorf("create session_meta_review_attempts: %w", err)
 	}
 	return nil

@@ -1,6 +1,7 @@
 package db
 
 import (
+	"context"
 	"crypto/sha256"
 	"database/sql"
 	"encoding/hex"
@@ -11,6 +12,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 )
 
 // setMigrations swaps the package-level migration list for one test. Tests
@@ -414,5 +416,67 @@ func TestMigrateAddsSessionModel(t *testing.T) {
 	}
 	if got := userVersion(t, store.DB()); got != schemaVersion() {
 		t.Errorf("user_version = %d, want %d", got, schemaVersion())
+	}
+}
+
+// TestMigrateAddMetaReviewAttemptsSeedsExistingVerdicts checks the attempts
+// ledger is seeded from verdict rows using nanoseconds: verdict timestamps are
+// stored in Unix seconds, while attempts are counted in Unix nanoseconds.
+func TestMigrateAddMetaReviewAttemptsSeedsExistingVerdicts(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "kanban.db")
+	store, err := Open(path)
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	ctx := context.Background()
+	b := &Board{Name: "meta", Slug: "meta", BaseBranch: "main"}
+	if err := store.CreateBoard(ctx, b); err != nil {
+		t.Fatal(err)
+	}
+	cols, err := store.ListColumns(ctx, b.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tk := &Ticket{BoardID: b.ID, ColumnID: cols[0].ID, Title: "trace", Slug: "trace"}
+	if err := store.CreateTicket(ctx, tk); err != nil {
+		t.Fatal(err)
+	}
+	sess := &Session{TicketID: tk.ID, Status: SessionStatusStopped}
+	if err := store.UpsertSession(ctx, sess); err != nil {
+		t.Fatal(err)
+	}
+	at := time.Date(2026, 12, 21, 12, 0, 0, 0, time.UTC)
+	if _, err := store.UpsertMetaReview(ctx, MetaReview{
+		SessionID: sess.ID, BoardID: b.ID, TicketSlug: "trace",
+		Category: "tests", RootCause: "go test looped", Evidence: []string{"r:1"},
+		Cause: "agent", SuggestedFix: "Fix the test", Confidence: 0.8, CreatedAt: at,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	// Remove the attempts ledger and rewind to just before its migration so
+	// reopening reseeds it from the pre-existing verdict row.
+	if _, err := store.DB().Exec(`DROP TABLE session_meta_review_attempts`); err != nil {
+		t.Fatalf("drop attempts: %v", err)
+	}
+	before := migrationBefore(t, "add meta review attempts")
+	if _, err := store.DB().Exec(fmt.Sprintf(`PRAGMA user_version = %d`, before)); err != nil {
+		t.Fatalf("reset user_version: %v", err)
+	}
+	if err := store.Close(); err != nil {
+		t.Fatalf("close: %v", err)
+	}
+
+	store, err = Open(path)
+	if err != nil {
+		t.Fatalf("Open (migrate): %v", err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	dayStart := time.Date(at.Year(), at.Month(), at.Day(), 0, 0, 0, 0, time.UTC)
+	if n, err := store.CountMetaReviewAttemptsSince(ctx, b.ID, dayStart); err != nil || n != 1 {
+		t.Fatalf("seeded attempts today = %d, %v; want 1", n, err)
+	}
+	reserved, count, err := store.ReserveMetaReviewAttempt(ctx, b.ID, sess.ID, dayStart, at.Add(time.Minute), 1)
+	if err != nil || reserved || count != 1 {
+		t.Fatalf("reserve with cap 1 = %v, %d, %v; want false, 1, nil", reserved, count, err)
 	}
 }

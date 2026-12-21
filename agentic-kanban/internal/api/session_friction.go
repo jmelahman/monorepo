@@ -54,11 +54,13 @@ func newFrictionAnalyzer(h *handlers) *frictionAnalyzer {
 func (f *frictionAnalyzer) OnStop(timeout time.Duration) func(sessionID int64) {
 	sem := make(chan struct{}, 1)
 	return func(sessionID int64) {
-		sem <- struct{}{}
-		defer func() { <-sem }()
-		ctx, cancel := context.WithTimeout(context.Background(), timeout)
-		defer cancel()
-		row, err := f.AnalyzeSession(ctx, sessionID)
+		row, err := func() (db.SessionFriction, error) {
+			sem <- struct{}{}
+			defer func() { <-sem }()
+			ctx, cancel := context.WithTimeout(context.Background(), timeout)
+			defer cancel()
+			return f.AnalyzeSession(ctx, sessionID)
+		}()
 		if err != nil {
 			log.Printf("friction: analyze session %d: %v", sessionID, err)
 			return
@@ -66,6 +68,9 @@ func (f *frictionAnalyzer) OnStop(timeout time.Duration) func(sessionID int64) {
 		if !row.Flagged || f.meta == nil {
 			return
 		}
+		// The stop notifier already runs each session in its own goroutine;
+		// analysis stays serialized above, but a slow model review must not
+		// hold up the next session's deterministic analysis.
 		reviewCtx, cancel := context.WithTimeout(context.Background(), metaReviewModelTimeout)
 		defer cancel()
 		if _, err := f.meta.ReviewSession(reviewCtx, sessionID, false); err != nil &&
