@@ -5,7 +5,15 @@ Prepared WAVs (44.1 kHz 16-bit) go in `~/.cache/veloverse-sfx/`; audio is not in
 
 ## Chosen
 
-None yet.
+Picked by ear on 2026-12-21 from the Freesound page previews. Originals not downloaded yet,
+so there are no prepared files, levels or loop points.
+
+- Bike, coasting and drivetrain: "Bike Pedal and Chain" by JZProductions,
+  https://freesound.org/people/JZProductions/sounds/147380/, CC BY 4.0, AIFF 48 kHz 16-bit,
+  11 s. User: "pretty clean".
+- Bike, pedalling, coasting, braking: "Bicycle Pedalling Rolling Braking_01" by
+  Rudmer_Rotteveel, https://freesound.org/people/Rudmer_Rotteveel/sounds/719482/, CC0,
+  WAV 44.1 kHz 16-bit, 28 s. User: "sounds good", to be cut into its parts.
 
 ## Rejected rounds (not downloaded)
 
