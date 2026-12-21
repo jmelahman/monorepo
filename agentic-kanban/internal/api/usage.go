@@ -289,10 +289,10 @@ func (h *handlers) claudeScreenPlan(screens [][]byte, now time.Time) *usage.Plan
 // fresh snapshot, and its parsed reset survives the worker stopping.
 func (h *handlers) codexPlan(screens [][]byte, now time.Time) *usage.PlanUsage {
 	rollout := usage.ReadCodexRollouts(usage.CodexSessionsDir(harness.CodexHome(nil)), now)
-	return usage.MergePlans(rollout, h.codexScreenPlan(screens, now), now)
+	return usage.MergePlans(rollout, h.codexScreenPlan(screens, rollout, now), now)
 }
 
-func (h *handlers) codexScreenPlan(screens [][]byte, now time.Time) *usage.PlanUsage {
+func (h *handlers) codexScreenPlan(screens [][]byte, rollout *usage.PlanUsage, now time.Time) *usage.PlanUsage {
 	limits := make([]usage.CodexLimit, 0, len(screens))
 	for _, raw := range screens {
 		limits = append(limits, usage.ParseCodexScreen(plainText(raw), now)...)
@@ -307,14 +307,20 @@ func (h *handlers) codexScreenPlan(screens [][]byte, now time.Time) *usage.PlanU
 		defer h.usageMu.Unlock()
 		existing = usage.ReadCodexScreenCache(cachePath)
 	}
+	merged := existing
+	changed := false
 	if len(limits) > 0 {
-		merged, changed := usage.MergeCodexScreenTracked(existing, limits, now)
-		if changed && cachePath != "" {
-			_ = usage.WriteCodexScreenCache(cachePath, merged)
-		}
-		return merged
+		merged, changed = usage.MergeCodexScreenTracked(existing, limits, now)
 	}
-	return existing
+	if superseded, ok := usage.SupersedeCodexScreenLimit(merged, rollout); ok {
+		merged, changed = superseded, true
+	} else if superseded != nil {
+		merged = superseded
+	}
+	if changed && cachePath != "" {
+		_ = usage.WriteCodexScreenCache(cachePath, merged)
+	}
+	return merged
 }
 
 // opencodePlan prefers OpenCode's local SQLite history. When the database

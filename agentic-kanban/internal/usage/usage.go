@@ -165,7 +165,8 @@ func readScreenCache(path, defaultSource string) *PlanUsage {
 	if err := json.Unmarshal(raw, &p); err != nil {
 		return nil
 	}
-	if p.WeeklyPercent == nil && p.SessionPercent == nil && p.MonthlyPercent == nil {
+	if p.WeeklyPercent == nil && p.SessionPercent == nil && p.MonthlyPercent == nil &&
+		len(p.CodexSeen) == 0 && len(p.ReachedSeen) == 0 {
 		return nil
 	}
 	if p.Source == "" {

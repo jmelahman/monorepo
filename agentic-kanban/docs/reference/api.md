@@ -367,9 +367,13 @@ when both supply windows. A worker screen showing `You've hit your usage
 limit ... try again at 3:32 PM` re-detects the 5-hour session window as `100`
 with its reset parsed in the server's local timezone (or from a full date when
 printed); the banner is cached in `<data-dir>/usage-codex-screen.json`. A clock
-time is only accepted within Codex's 5-hour window, and applied banner
-occurrences are remembered in the cache so an idle screen left after its reset
-cannot roll forward and overwrite a newer banner.
+time is only accepted within Codex's 5-hour window, and banner observations are
+remembered in the cache by observed screen digest so an unchanged idle screen
+left after its reset cannot roll forward or overwrite a newer banner, while a
+changed screen showing the same clock time on a later day is still accepted.
+A fresher available rollout reading supersedes and persists over an older
+screen-detected 100% limit so it cannot resurrect if rollout data later goes
+missing.
 
 #### Freshness source investigation
 

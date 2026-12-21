@@ -217,3 +217,78 @@ func TestCodexScreenLimitSurvivesRestart(t *testing.T) {
 		t.Fatalf("limit did not lift at reset: %+v", s)
 	}
 }
+
+func TestFreshCodexRolloutClearsCachedScreenLimit(t *testing.T) {
+	loc, err := time.LoadLocation("America/Chicago")
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Date(2026, 12, 20, 12, 35, 0, 0, loc)
+	want := time.Date(2026, 12, 20, 21, 32, 0, 0, time.UTC)
+	home := t.TempDir()
+	bin := t.TempDir()
+	codexHome := filepath.Join(home, ".codex")
+	t.Setenv("HOME", home)
+	t.Setenv("CODEX_HOME", codexHome)
+	t.Setenv("XDG_DATA_HOME", filepath.Join(home, ".local", "share"))
+	t.Setenv("CLAUDE_CONFIG_DIR", "")
+	t.Setenv("KANBAN_AGENTS_BIN", "")
+	script := "#!/bin/sh\nprintf \"You've hit your usage limit. Upgrade to Plus to continue using Codex, or try again at 3:32 PM.\\n\"\nexec sleep 30\n"
+	if err := os.WriteFile(filepath.Join(bin, "codex"), []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+":"+os.Getenv("PATH"))
+
+	e := newEnvWith(t, kanbantest.Options{UsageNow: func() time.Time { return now }})
+	b := e.seedBoard("CodexFresh")
+	e.initBoardFiles("CodexFresh", &board.Director{HarnessLimits: map[string]int{"codex": 2}})
+	tk := e.seedTicket(b, "Do it")
+	path := fmt.Sprintf("/api/boards/%d/", b.ID)
+	resp := e.post(path+"run", map[string]string{"ticket": tk.Slug, "prompt": "go", "harness": "codex"})
+	assertStatus(t, resp, http.StatusOK)
+	t.Cleanup(func() {
+		if sess, err := e.store.GetSessionByTicket(context.Background(), tk.ID); err == nil {
+			_ = e.sessions.Stop(context.Background(), sess.ID)
+		}
+	})
+	slot := func() api.HarnessSlot {
+		return decodeJSON[api.QueueSummary](t, e.get(path+"queue")).HarnessSlots["codex"]
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		if s := slot(); s.LimitedUntil != nil && s.LimitedUntil.Equal(want) && s.Limit != nil && *s.Limit == 0 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("banner not detected: %+v", slot())
+		}
+		now = now.Add(6 * time.Second)
+		time.Sleep(50 * time.Millisecond)
+	}
+
+	// A fresher rollout reading with quota available clears the cached screen
+	// limit, and it must stay cleared when rollout data then goes away.
+	rolloutAt := now.Add(6 * time.Second)
+	day := filepath.Join(codexHome, "sessions", rolloutAt.UTC().Format("2006/01/02"))
+	if err := os.MkdirAll(day, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	data := fmt.Appendf(nil, `{"timestamp":%q,"type":"event_msg","payload":{"type":"token_count","rate_limits":{"limit_id":"codex","primary":{"used_percent":20,"window_minutes":300,"resets_at":%d}}}}`,
+		rolloutAt.UTC().Format(time.RFC3339), want.Unix())
+	rolloutPath := filepath.Join(day, "rollout-fresh.jsonl")
+	if err := os.WriteFile(rolloutPath, data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	now = rolloutAt
+	if s := slot(); s.LimitedUntil != nil || s.Limit == nil || *s.Limit != 2 {
+		t.Fatalf("fresh available rollout did not clear limit: %+v", s)
+	}
+
+	if err := os.Remove(rolloutPath); err != nil {
+		t.Fatal(err)
+	}
+	now = rolloutAt.Add(6 * time.Second)
+	if s := slot(); s.LimitedUntil != nil || s.Limit == nil || *s.Limit != 2 {
+		t.Fatalf("old screen limit resurrected without rollout data: %+v", s)
+	}
+}

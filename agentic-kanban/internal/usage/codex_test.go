@@ -114,8 +114,11 @@ func TestParseCodexScreenUsageLimit(t *testing.T) {
 	}
 
 	// A banner left on an idle screen after its reset must not roll forward
-	// to the next day and re-apply the limit, even with no cached plan.
-	cached := MergeCodexScreen(nil, got, now)
+	// to the next day and re-apply the limit.
+	cached, changed := MergeCodexScreenTracked(nil, got, now)
+	if !changed || cached.SessionResetsAt == nil || !cached.SessionResetsAt.Equal(want) {
+		t.Fatalf("initial banner not applied: changed=%v plan=%+v", changed, cached)
+	}
 	after := want.Add(time.Hour)
 	merged, changed := MergeCodexScreenTracked(cached, ParseCodexScreen(screen, after), after)
 	if changed || merged.SessionResetsAt == nil || !merged.SessionResetsAt.Equal(want) {
@@ -124,8 +127,31 @@ func TestParseCodexScreenUsageLimit(t *testing.T) {
 	if plan := MergePlans(merged, nil, after); plan != nil && plan.SessionPercent != nil {
 		t.Fatalf("expired limit still present: %+v", plan)
 	}
-	if plan, changed := MergeCodexScreenTracked(nil, ParseCodexScreen(screen, after), after); plan != nil || changed {
-		t.Fatalf("cold cache re-applied stale banner: changed=%v plan=%+v", changed, plan)
+
+	// A rejected rolled banner still records its unchanged screen, so the
+	// same screen is not accepted once the next-day clock enters the 5-hour
+	// window, even when the cache starts cold. The seen-only cache survives
+	// a round trip through disk.
+	cold, changed := MergeCodexScreenTracked(nil, ParseCodexScreen(screen, after), after)
+	if !changed || cold == nil || cold.SessionPercent != nil || len(cold.CodexSeen) == 0 {
+		t.Fatalf("rejected banner not remembered: changed=%v plan=%+v", changed, cold)
+	}
+	cachePath := filepath.Join(t.TempDir(), "usage-codex-screen.json")
+	if err := WriteCodexScreenCache(cachePath, cold); err != nil {
+		t.Fatal(err)
+	}
+	reloaded := ReadCodexScreenCache(cachePath)
+	if reloaded == nil || len(reloaded.CodexSeen) == 0 {
+		t.Fatalf("seen-only cache lost on disk: %+v", reloaded)
+	}
+	nextMorning := time.Date(2026, 12, 21, 10, 27, 0, 0, loc)
+	still, changed := MergeCodexScreenTracked(reloaded, ParseCodexScreen(screen, nextMorning), nextMorning)
+	if changed || still.SessionPercent != nil {
+		t.Fatalf("same untouched screen re-applied next morning: changed=%v plan=%+v", changed, still)
+	}
+	sameNextDay, changed := MergeCodexScreenTracked(cached, ParseCodexScreen(screen, nextMorning), nextMorning)
+	if changed || sameNextDay.SessionResetsAt == nil || !sameNextDay.SessionResetsAt.Equal(want) {
+		t.Fatalf("same untouched screen rolled forward: changed=%v plan=%+v", changed, sameNextDay)
 	}
 
 	// An old idle screen showing banner A must not overwrite a fresh banner B
@@ -146,13 +172,18 @@ func TestParseCodexScreenUsageLimit(t *testing.T) {
 		t.Fatalf("cache-only seen map served: %+v", served)
 	}
 
-	// The same printed clock time on a later day is a new banner and must
-	// still be accepted.
+	// The same printed clock time on a later day is a new banner when the
+	// observed screen changed, and must still be accepted.
 	nextDay := time.Date(2026, 12, 21, 12, 35, 0, 0, loc)
 	wantNext := time.Date(2026, 12, 21, 21, 32, 0, 0, time.UTC)
-	next, changed := MergeCodexScreenTracked(cached, ParseCodexScreen(screen, nextDay), nextDay)
+	newScreen := "worker restarted\n" + screen
+	next, changed := MergeCodexScreenTracked(cached, ParseCodexScreen(newScreen, nextDay), nextDay)
 	if !changed || next.SessionResetsAt == nil || !next.SessionResetsAt.Equal(wantNext) {
-		t.Fatalf("same-clock next-day banner skipped: changed=%v plan=%+v", changed, next)
+		t.Fatalf("changed-screen next-day banner skipped: changed=%v plan=%+v", changed, next)
+	}
+	nextAgain, changed := MergeCodexScreenTracked(next, ParseCodexScreen(newScreen, nextDay.Add(time.Minute)), nextDay.Add(time.Minute))
+	if changed || nextAgain.SessionResetsAt == nil || !nextAgain.SessionResetsAt.Equal(wantNext) {
+		t.Fatalf("unchanged new-day screen re-applied: changed=%v plan=%+v", changed, nextAgain)
 	}
 
 	// A clock time earlier in the day means the next occurrence.
@@ -160,5 +191,38 @@ func TestParseCodexScreenUsageLimit(t *testing.T) {
 	late := ParseCodexScreen("You've hit your usage limit. Try again at 2 AM.", night)
 	if len(late) != 1 || late[0].ResetsAt == nil || !late[0].ResetsAt.Equal(time.Date(2026, 12, 21, 8, 0, 0, 0, time.UTC)) {
 		t.Fatalf("next-day reset = %+v", late)
+	}
+}
+
+func TestSupersedeCodexScreenLimit(t *testing.T) {
+	screenAt := time.Date(2026, 12, 20, 18, 35, 0, 0, time.UTC)
+	reset := screenAt.Add(3 * time.Hour)
+	screenPlan, _ := MergeCodexScreenTracked(nil, []CodexLimit{{
+		Kind:      "session",
+		Percent:   100,
+		ResetsAt:  &reset,
+		ResetText: "3:32 PM",
+	}}, screenAt)
+	freshAt := screenAt.Add(time.Minute)
+	freshReset := freshAt.Add(2 * time.Hour)
+	rollout := &PlanUsage{
+		Source:          "codex-rollout",
+		SessionPercent:  new(20.0),
+		SessionResetsAt: &freshReset,
+		SessionAsOf:     &freshAt,
+	}
+	superseded, changed := SupersedeCodexScreenLimit(screenPlan, rollout)
+	if !changed || superseded == nil || superseded.SessionPercent == nil || *superseded.SessionPercent != 20 ||
+		superseded.SessionAsOf == nil || !superseded.SessionAsOf.Equal(freshAt) || len(superseded.CodexSeen) == 0 {
+		t.Fatalf("screen limit not superseded: changed=%v plan=%+v", changed, superseded)
+	}
+	if blocked := superseded.LimitAt(freshAt); !blocked.Until.IsZero() {
+		t.Fatalf("superseded plan still blocked: %+v", blocked)
+	}
+	// An older rollout reading cannot override a newer screen observation.
+	oldAt := screenAt.Add(-time.Minute)
+	older := &PlanUsage{Source: "codex-rollout", SessionPercent: new(10.0), SessionAsOf: &oldAt}
+	if next, changed := SupersedeCodexScreenLimit(screenPlan, older); changed || next.SessionPercent == nil || *next.SessionPercent != 100 {
+		t.Fatalf("older rollout superseded screen: changed=%v plan=%+v", changed, next)
 	}
 }

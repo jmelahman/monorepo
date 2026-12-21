@@ -42,9 +42,10 @@ type PlanUsage struct {
 	// still showing that line doesn't re-apply it after the limit resets. It
 	// is kept in the screen cache file only and never served.
 	ReachedSeen map[string]string `json:"reached_seen,omitempty"`
-	// CodexSeen remembers, per Codex banner text, the resolved reset instant
-	// last applied from a worker screen, so an idle screen still showing an
-	// old banner doesn't re-apply it after its reset. Cache-only; never served.
+	// CodexSeen remembers, per Codex banner text, the screen digest of the
+	// last applied or rejected observation from a worker screen, so an
+	// unchanged idle screen cannot re-apply an old banner after its reset or
+	// at the next-day clock occurrence. Cache-only; never served.
 	CodexSeen map[string]string `json:"codex_seen,omitempty"`
 	// OpenCode's rolling window.
 	WindowDays int      `json:"window_days,omitempty"`

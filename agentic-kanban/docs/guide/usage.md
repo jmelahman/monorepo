@@ -199,6 +199,10 @@ and resolves the printed clock time in the server's local timezone, or uses a
 full date when the banner includes one. The parsed banner is cached in
 `<data-dir>/usage-codex-screen.json`, so it survives the screen scrolling away
 or the worker session restarting. A clock-only reset is only accepted within
-the 5-hour session window, and applied banner occurrences are remembered in
-the cache, so an old banner left on an idle screen after its reset cannot roll
-forward to the next day or overwrite a newer banner.
+the 5-hour session window, and banner observations are tracked by the observed
+screen digest in the cache, so the same unchanged screen left idle after its
+reset cannot roll forward to the next day or overwrite a newer banner; a new
+screen showing the same clock time on a later day is still accepted. A fresher
+rollout reading that shows session quota available supersedes and persists
+over an older screen-detected 100% limit, so the banner cannot resurrect if
+rollout data later goes missing.

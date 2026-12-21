@@ -787,9 +787,16 @@ is internal and kept out of the published `docs/` site.
 - Codex re-detects its usage-limit banner from worker screens and persists the
   parsed local-time reset in `usage-codex-screen.json`; an expired idle banner
   must not roll forward to tomorrow or let a session restart clear it. Track
-  applied banner occurrences in the cache and reject a clock-only reset beyond
-  the 5-hour session window so an old idle screen cannot overwrite a newer
-  banner, while the same printed clock time on a later day is still accepted.
+  banner observations by observed screen digest in the cache (including
+  rejected rolled banners, with seen-only cache entries still persisted) and
+  reject a clock-only reset beyond the 5-hour session window so an unchanged
+  idle screen cannot overwrite a newer banner or re-apply when its next-day
+  clock enters the window, while a changed screen showing the same printed
+  clock time on a later day is still accepted.
+- A fresh Codex rollout reading showing session quota available must supersede
+  and persist over an older screen-detected 100% limit in the screen cache;
+  otherwise a later missing or unreadable rollout resurrects the old banner
+  block until its reset.
 
 ### Usage resets expire even on a cache hit
 
