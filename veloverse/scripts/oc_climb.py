@@ -1360,10 +1360,47 @@ def _biome():
 
 BIOME = _biome()
 # The woods' floor under the crowns (the world's "Litter" layer, painted from the near trees'
-# cover by make_world_level.paint_litter) grows the litter's low plants, not the patches' blades.
+# cover by make_world_level.paint_litter) grows leaf mould undergrowth, not the patches' turf.
 # A canopy texture sampled in the ground material for this hung the grass build (g7f, v130).
+# Fix 9: copying Forest floor brought its 45 blade_short and 10 grass_clumps per 100 m^2 under
+# the closed crowns, so the densest cover still read as bright lawn (ride_02's right bank).
+# Under the crowns the cover is ferns, bracken and low litter plants, with no blades at all.
 if "Litter" in SURFACES and "Forest floor" in GRASS:
-    GRASS["Litter"] = GRASS["Forest floor"]
+    GRASS["Litter"] = (
+        ("forest", "english_ivy", 2.0, 3000, 4500),
+        ("forest", "wood_sorrel", 3.0, 2000, 3500),
+        ("forest", "lingonberry", 2.0, 9500, 14500),
+        ("shared", "lesser_periwinkle", 1.5, 2500, 4000),
+        ("shared", "blackberry", 0.25, 11000, 16500),
+        ("forest", "nordic_forest_ledge_moss_small_02", 0.12, 6000, 8000),
+        ("forest", "bolete_mushrooms", 0.5, 1500, 2500),
+        ("forest", "puffball_mushrooms", 0.5, 1500, 2500),
+        ("forest", "small_pine_cones", 1.2, 1500, 2500),
+        # Ferns carry the shaded floor: the same scans as Forest floor, denser because no blades
+        # surround them, plus leather fern (never on the open floor).
+        ("shared", "fern", 2.0, 11000, 16500),
+        ("shared", "lady_fern", 1.6, 11000, 16500),
+        ("shared", "common_fern", 1.5, 11000, 16500),
+        ("shared", "leather_fern", 1.0, 11000, 16500),
+        ("shared", "bracken_fern", 1.0, 4000, 6000),
+        ("mountain", "alpine_bearberry", 1.5, 9500, 14500),
+        ("desert", "dead_shrubs", 0.2, 11000, 16500),
+        # Leaf mould and the floor's debris, so the ground between the ferns is never bare.
+        ("forest", "dead_leaves", 2.6, 2000, 3500),
+        ("forest", "wooden_sticks_and_twigs", 0.8, 2000, 3500),
+        ("forest", "scatter_mushroom_set", 0.25, 1500, 2500),
+        ("mountain", "tundra_boulder", 0.04, 12000, 15000),
+        ("forest", "nordic_forest_ground_patch_root", 0.2, 9000, 12000),
+        ("forest", "mossy_rocks", 0.15, 9000, 12000),
+        ("forest", "nordic_forest_rock_small", 0.4, 6000, 8000),
+        ("forest", "mossy_wood_stump", 0.06, 9000, 12000),
+        ("forest", "fallen_log", 0.05, 12000, 15000),
+        ("forest", "fallen_pine_tree", 0.025, 12000, 15000),
+        ("forest", "lichen_stump", 0.03, 9000, 12000),
+        ("forest", "pine_tree_stump", 0.03, 9000, 12000),
+        ("forest", "mossy_rock_formation", 0.015, 12000, 15000),
+        ("climb", "dead_birch_snag_01", 0.004, 15000, 20000),
+    )
 
 
 def _blade_instances(material=None, params=None):
@@ -2149,6 +2186,7 @@ POST_KEYS = {
     "ev": "post volume: exposure locked at this EV100 (about -4.5 for the 6 lux sun); 99 frees it",
     "contrast": "post volume: colour contrast, 1 neutral",
     "saturation": "post volume: colour saturation, 1 neutral",
+    "shadow_contrast": "post volume: local exposure shadow contrast (0.82 opens deep shade; 1 off)",
     "vignette": "post volume: vignette intensity",
     "fog_start": "height fog: metres from the camera before it starts",
     "volumetric": "height fog: volumetric fog (light shafts through the canopy), 0 or 1",
@@ -2237,6 +2275,7 @@ def _post(post):
         "ev",
         "contrast",
         "saturation",
+        "shadow_contrast",
         "vignette",
         "temp",
         "bloom",
@@ -2275,6 +2314,11 @@ def _post(post):
                 v = float(grade[key])
                 st.set_editor_property(f"override_{prop}", True)
                 st.set_editor_property(prop, unreal.Vector4(v, v, v, 1.0))
+        if "shadow_contrast" in grade:
+            st.set_editor_property("override_local_exposure_shadow_contrast_scale", True)
+            st.set_editor_property(
+                "local_exposure_shadow_contrast_scale", float(grade["shadow_contrast"])
+            )
         if "vignette" in grade:
             st.set_editor_property("override_vignette_intensity", True)
             st.set_editor_property("vignette_intensity", float(grade["vignette"]))

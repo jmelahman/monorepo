@@ -567,8 +567,11 @@ def fine_distance(pts, scale, groups, grow, verge):
 # near trees' crowns, 0 to 1. The woods' floor grows its grass patches only where it is low, so
 # under the trunks it is litter and the deadfall reads, and the grass keeps to the light between
 # them: at one share everywhere, knee-high blades buried every log (v129, g7c; Gemini, g7).
-CANOPY_SIGMA = 0.8  # samples (7 m): a crown's spread, smoothed
-CANOPY_GAIN = 1.6  # stems per smoothed sample for e^-1 open sky: a lone tree shades about half
+# A broadleaf's crown is 10-16 m across, not the old 0.8-sample (5.6 m) sigma's footprint: that
+# narrow blur left neighbouring beech and pine crowns at cover 0.2-0.4 even under a closed
+# tunnel, so paint_litter kept bright grass under them (art-direction fix 9).
+CANOPY_SIGMA = 1.4  # samples (7 m): a crown's spread, smoothed
+CANOPY_GAIN = 1.8  # stems per smoothed sample for e^-1 open sky: a lone tree shades about half
 
 
 def canopy_map(stems):
@@ -600,7 +603,9 @@ LITTER_COVER = (0.15, 0.45)
 # The road's wooded margin is the Grass layer (paint_band), and it ran under the crowns to the
 # deadfall 10-20 m off, hiding it (v130): under the crowns it turns to Litter too, from
 # LITTER_VERGE m off the road's centre (fully by the second), so a sunny verge stays at the edge.
-LITTER_VERGE = (7.0, 10.0)
+# Fix 9: 7-10 m still left a 3-5 m bright lawn strip under the closed tunnel in ride_02; the
+# shoulder ends at ~4.1 m, so the leaf mould now begins just past the dirt verge (4.5-7 m).
+LITTER_VERGE = (4.5, 7.0)
 
 
 def written_road_distance():

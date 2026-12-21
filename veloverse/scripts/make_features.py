@@ -6993,6 +6993,118 @@ def birch_view(out, g, road):
 FEET_REACH = 70.0  # m from the road
 
 
+# Fern pockets under overlapping crowns (art-direction fix 9): the Litter layer now grows its
+# own ferns, but deliberate rosette pockets under the deepest cover read as undergrowth rather
+# than an even scatter, and keep the floor occupied where trunks crowd the road.
+FERN_SHADE = (
+    tuple(f"{MS}/shared/lady_fern/SM_lady_fern_{v}" for v in ("VarA", "VarC", "VarE", "VarG"))
+    + tuple(f"{MS}/shared/fern/SM_fern_{v}" for v in ("VarA", "VarB", "VarC", "VarD"))
+    + tuple(f"{MS}/shared/common_fern/SM_common_fern_{v}" for v in ("VarA", "VarB"))
+    + tuple(f"{MS}/shared/leather_fern/SM_leather_fern_{v}" for v in ("VarA", "VarB"))
+)
+FERN_EDGE = tuple(f"{MS}/shared/bracken_fern/SM_bracken_fern_{v}" for v in ("VarA", "VarB", "VarF"))
+UNDERGROWTH_REACH = 55.0  # m from the road
+UNDERGROWTH_OVERLAP = 10.0  # m: stems within this count as overlapping crowns
+UNDERGROWTH_WOOD = 3  # stems within UNDERGROWTH_OVERLAP (including the pocket's own stem)
+UNDERGROWTH_SHARE = 0.34  # of overlapping stems near the road that get a pocket
+UNDERGROWTH_CLEAR = 5.8  # m from the road centre: fronds reach ~0.8 m, keeping the lane clear
+UNDERGROWTH_LITTER = 135  # of 255: place only where paint_litter turned the floor to litter
+
+
+def _litter_layer(g):
+    """The Litter .r8 layer as written by make_world_level.paint_litter and log_floor."""
+    return np.memmap(f"{SRC}/Litter.r8", np.uint8, "r", shape=(g.n, g.n))
+
+
+def _litter_at(litter, g, x, y):
+    n, sp = g.n, g.spacing
+    c = np.clip(np.round(np.asarray(x) / sp + (n - 1) / 2).astype(int), 0, n - 1)
+    r = np.clip(np.round(np.asarray(y) / sp + (n - 1) / 2).astype(int), 0, n - 1)
+    return litter[r, c]
+
+
+def undergrowth(out, g, road, rng, taken):
+    """Fern rosettes in pockets under overlapping trunks within UNDERGROWTH_REACH of the road,
+    on the Litter layer and outside the road corridor."""
+    out.group("Undergrowth", cull=11000)
+    with open(f"{SRC}/trees.json") as f:
+        stems = [r for r in json.load(f) if r[0] != "snag"]
+    xy = np.array([[r[1] / 100, r[2] / 100] for r in stems], dtype=float)
+    neighbours = cKDTree(xy).query_ball_point(xy, UNDERGROWTH_OVERLAP)
+    litter = _litter_layer(g)
+    tk_arr = np.array(taken, float) if taken else None
+    tk_tree = cKDTree(tk_arr[:, :2]) if tk_arr is not None and len(tk_arr) else None
+    logs = np.array(
+        [[it[2] / 100, it[3] / 100] for it in out.items if it[0] == "Deadfall"], dtype=float
+    ).reshape(-1, 2)
+    log_tree = cKDTree(logs) if len(logs) else None
+    placed, pocket_count = 0, 0
+    for (_kind, x, y, _z, _yaw, size), near in zip(stems, neighbours, strict=True):
+        roll = rng.random()
+        x, y = x / 100, y / 100
+        if roll >= UNDERGROWTH_SHARE or len(near) < UNDERGROWTH_WOOD:
+            continue
+        if road.dist(x, y) > UNDERGROWTH_REACH:
+            continue
+        center = None
+        for _ in range(4):
+            angle = rng.uniform(0, 2 * math.pi)
+            radius = rng.uniform(1.8, 5.0) * max(size, 0.75)
+            cx, cy = x + radius * math.cos(angle), y + radius * math.sin(angle)
+            if road.dist(cx, cy) < UNDERGROWTH_CLEAR:
+                continue
+            if float(g.at(g.slope, cx, cy)) > 0.65:
+                continue
+            if _litter_at(litter, g, cx, cy) < UNDERGROWTH_LITTER:
+                continue
+            if tk_tree is not None:
+                d, i = tk_tree.query((cx, cy))
+                if d <= tk_arr[i, 2] + 1.0:
+                    continue
+            if log_tree is not None and log_tree.query((cx, cy))[0] < 2.0:
+                continue
+            center = (cx, cy)
+            break
+        if center is None:
+            continue
+        cx, cy = center
+        primary = (
+            FERN_EDGE[int(rng.integers(len(FERN_EDGE)))]
+            if rng.random() < 0.14
+            else FERN_SHADE[int(rng.integers(len(FERN_SHADE)))]
+        )
+        secondary = FERN_SHADE[int(rng.integers(len(FERN_SHADE)))]
+        k = int(rng.integers(3, 7))
+        ox = cx + rng.normal(0.0, 1.3, k)
+        oy = cy + rng.normal(0.0, 1.3, k)
+        rd = road.dist(ox, oy)
+        lit = _litter_at(litter, g, ox, oy)
+        oz, sl = g.z(ox, oy), g.at(g.slope, ox, oy)
+        ok = (rd > UNDERGROWTH_CLEAR) & (lit >= UNDERGROWTH_LITTER - 25) & (sl < 0.65)
+        if not np.any(ok):
+            continue
+        count = 0
+        for px, py, pz in zip(ox[ok], oy[ok], oz[ok], strict=True):
+            mesh = primary if rng.random() < 0.72 else secondary
+            out.add(
+                "Undergrowth",
+                mesh,
+                float(px),
+                float(py),
+                float(pz) - 0.04,
+                float(rng.uniform(0, 360)),
+                float(rng.uniform(0.9, 1.55)),
+            )
+            count += 1
+        if count:
+            placed += count
+            pocket_count += 1
+    print(
+        f"undergrowth: {placed} ferns in {pocket_count} pockets under {len(stems)} stems",
+        flush=True,
+    )
+
+
 def tree_feet(out, g, road, rng):
     """A root patch under each stem within FEET_REACH of the road."""
     out.group("TreeFeet", cull=9000)
@@ -7221,6 +7333,7 @@ def main():
     world_landmarks(out, g, bio, road, np.random.default_rng(SEED + 16), taken)
     roadside_dressing(out, g, bio, road, np.random.default_rng(SEED + 15), taken)
     deadfall(out, g, road, np.random.default_rng(SEED + 19), taken)
+    undergrowth(out, g, road, np.random.default_rng(SEED + 26), taken)
     tree_feet(out, g, road, np.random.default_rng(SEED + 20))
     fab_foliage(out, g, bio, road, np.random.default_rng(SEED + 25), taken)
     birch_view(out, g, road)
