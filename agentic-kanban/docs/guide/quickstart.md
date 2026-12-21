@@ -44,9 +44,22 @@ The ticket has several tabs:
 
 The **diff** tab shows the branch's changes as a unified diff. Each changed file has a header with its path and its added and removed line counts, then the file's hunks with added lines in green and removed lines in red.
 
-## 6. Sync and merge
+## 6. Review and land
 
-**Sync** brings the base branch into the ticket's branch, by rebase or merge. **Merge** lands the ticket's branch on the base branch as a merge commit, a squash, or a rebase. You can limit which options appear in [`.kanban.toml`](./configuration).
+The ticket moves to `Review` when its worker finishes with commits. Review the branch's commits, diffstat, and whether it rebases cleanly with:
+
+```sh
+kanban ticket review <slug>
+```
+
+Once you're happy with the changes, land the branch onto the base branch with linear history (no merge commits, pushing, or force-updating):
+
+```sh
+kanban ticket land <slug> --dry-run   # preview the rebased commits
+kanban ticket land <slug> --done      # fast-forward the base branch and move the ticket to Done
+```
+
+`--done` also stops the session and safely cleans up the worktree and branch when there are no unmerged commits or uncommitted changes. Landing uses `git merge --ff-only` when the main checkout has the base branch checked out, and only the board director or the user may run it. See the [CLI reference](/reference/cli) for details on `ticket review` and `ticket land`.
 
 ## Next steps
 
