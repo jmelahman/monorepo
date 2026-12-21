@@ -72,7 +72,9 @@ func TestInsightsHarnessQualityComparesHarnessesModelsAndSizes(t *testing.T) {
 		if commit != "" {
 			notes = append(notes, board.Note{
 				At: landedAt, Author: "director",
-				Text: fmt.Sprintf("Landed branch onto main (%s):\n- %s feat: change", commit, commit),
+				// Landed notes can mention the same commit by abbreviated
+				// bullet and full tip SHA; diff size must count it once.
+				Text: fmt.Sprintf("Landed branch onto main (%s):\n- %s feat: change\n- %s docs: landed", commit, commit[:7], commit),
 			})
 		}
 		if _, err := fs.Update(tk.Slug, "test", func(t *board.Ticket) error {

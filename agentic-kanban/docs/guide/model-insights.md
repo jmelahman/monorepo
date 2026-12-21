@@ -52,9 +52,13 @@ Both clients show the same page, computed from one shared fixture:
   visible. **Post-land defects** always shows **—** for now: defects are not
   yet linked back to landing tickets (TODO: derive from a tracked defect
   link), and the API returns `post_land_defects: null` instead of a guessed
-  number. Director send-backs are derived from director ticket notes using
-  the same rule as friction signals; ad-hoc `session send` messages are not
-  persisted yet, so they are not counted.
+  number. **Spend per landed ticket** is unavailable: persisted worker turns
+  carry token counts but no per-turn cost evidence, and machine-wide harness
+  spend cannot be attributed to individual tickets, so the table shows tokens
+  rather than a cost column and the API emits no spend field. Director
+  send-backs are derived from director ticket notes using the same rule as
+  friction signals; ad-hoc `session send` messages are not persisted yet, so
+  they are not counted.
 
 Every value is printed on the chart. Hovering a chart or focusing it with the
 keyboard shows the same breakdown as a list. Under 900px the KPIs wrap two

@@ -41,20 +41,29 @@ func TestCommitNumstatsBatchesAndIgnoresInvalid(t *testing.T) {
 	second := runGitTest(t, dir, "rev-parse", "HEAD")
 
 	missing := strings.Repeat("a", 40)
-	stats := CommitNumstats(context.Background(), dir, []string{first, second, "not-a-sha", missing, strings.ToUpper(first)})
+	stats, resolved := CommitNumstats(context.Background(), dir, []string{first, second, "not-a-sha", missing, strings.ToUpper(first)})
 	if len(stats) != 2 {
 		t.Fatalf("stats = %+v, want 2 commits even with a missing one in the batch", stats)
 	}
 	if _, ok := stats[missing]; ok {
 		t.Fatalf("missing commit got a stat: %+v", stats[missing])
 	}
+	if got := resolved[first]; got != first {
+		t.Fatalf("resolved full = %q, want %q", got, first)
+	}
+	if got := resolved[strings.ToLower(first)]; got != first {
+		t.Fatalf("resolved uppercase full = %q, want %q", got, first)
+	}
 	shortFirst := first[:7]
-	abbrev := CommitNumstats(context.Background(), dir, []string{shortFirst, first})
+	abbrev, abbrevResolved := CommitNumstats(context.Background(), dir, []string{shortFirst, first})
 	if st := abbrev[shortFirst]; st.Lines != 2 || st.Files != 1 {
 		t.Fatalf("abbreviated first = %+v, want 2 lines / 1 file", st)
 	}
 	if st := abbrev[first]; st.Lines != 2 || st.Files != 1 {
 		t.Fatalf("full first alongside short = %+v, want 2 lines / 1 file", st)
+	}
+	if abbrevResolved[shortFirst] != first || abbrevResolved[first] != first {
+		t.Fatalf("resolved = %+v, want short and full both mapped to %s", abbrevResolved, first)
 	}
 	if st := stats[first]; st.Lines != 2 || st.Files != 1 {
 		t.Fatalf("first = %+v, want 2 lines / 1 file", st)
@@ -62,10 +71,10 @@ func TestCommitNumstatsBatchesAndIgnoresInvalid(t *testing.T) {
 	if st := stats[second]; st.Lines != 1 || st.Files != 1 {
 		t.Fatalf("second = %+v, want 1 line / 1 file", st)
 	}
-	if got := CommitNumstats(context.Background(), t.TempDir(), []string{first}); len(got) != 0 {
+	if got, _ := CommitNumstats(context.Background(), t.TempDir(), []string{first}); len(got) != 0 {
 		t.Fatalf("non-git repo stats = %+v, want empty", got)
 	}
-	if got := CommitNumstats(context.Background(), dir, nil); len(got) != 0 {
+	if got, _ := CommitNumstats(context.Background(), dir, nil); len(got) != 0 {
 		t.Fatalf("empty shas stats = %+v, want empty", got)
 	}
 }

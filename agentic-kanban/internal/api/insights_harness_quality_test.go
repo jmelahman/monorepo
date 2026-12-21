@@ -8,6 +8,7 @@ import (
 	"github.com/jmelahman/kanban/internal/board"
 	"github.com/jmelahman/kanban/internal/db"
 	"github.com/jmelahman/kanban/internal/friction"
+	"github.com/jmelahman/kanban/internal/git"
 )
 
 func TestHarnessQualitySendBacksAndFirstPass(t *testing.T) {
@@ -197,5 +198,22 @@ func TestHarnessQualityAttemptedSkipsLandedTickets(t *testing.T) {
 	}
 	if len(accs) != 1 {
 		t.Fatalf("accs = %+v, want only the landing harness", accs)
+	}
+}
+
+func TestHarnessQualityTicketCommitStatsDedupesShortAndFullSHA(t *testing.T) {
+	full := "abcdef1234567890abcdef1234567890abcdef12"
+	short := full[:7]
+	stats := map[string]git.CommitNumstat{
+		short: {Lines: 12, Files: 2},
+		full:  {Lines: 12, Files: 2},
+	}
+	resolved := map[string]string{short: full, full: full}
+	got, ok := ticketCommitStats(stats, resolved, []string{short, full})
+	if !ok || got.Lines != 12 || got.Files != 2 {
+		t.Fatalf("short+full stats = %+v ok=%v, want 12 lines / 2 files once", got, ok)
+	}
+	if got, ok := ticketCommitStats(stats, resolved, []string{short, "deadbeef"}); ok || got != (git.CommitNumstat{}) {
+		t.Fatalf("missing commit stats = %+v ok=%v, want unavailable", got, ok)
 	}
 }

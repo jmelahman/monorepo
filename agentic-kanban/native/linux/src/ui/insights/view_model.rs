@@ -678,7 +678,16 @@ pub fn sort_harness_quality_rows(rows: &mut [HarnessQualityRow], key: QualitySor
             QualitySortKey::TimeToLand => opt_f64_order(a.time_to_land_seconds, b.time_to_land_seconds, desc),
             QualitySortKey::Active => opt_f64_order(a.active_seconds, b.active_seconds, desc),
             QualitySortKey::Size => opt_f64_order(a.median_diff_lines, b.median_diff_lines, desc),
-            QualitySortKey::SizeChurn => scalar_order(a.review_churn, b.review_churn, desc),
+            QualitySortKey::SizeChurn => {
+                let totals = |r: &HarnessQualityRow| {
+                    let b = &r.churn_by_size;
+                    (
+                        b.small.review_churn + b.medium.review_churn + b.large.review_churn,
+                        b.small.tickets + b.medium.tickets + b.large.tickets,
+                    )
+                };
+                scalar_order(totals(a), totals(b), desc)
+            }
             QualitySortKey::Tokens => {
                 opt_f64_order(a.tokens_per_landed_ticket, b.tokens_per_landed_ticket, desc)
             }
@@ -1069,6 +1078,31 @@ mod tests {
         assert_eq!(rows.last().map(|r| r.active_seconds), Some(None));
         let first_some = rows.first().and_then(|r| r.active_seconds);
         assert!(first_some.is_some());
+    }
+
+    #[test]
+    fn harness_quality_size_churn_sort_uses_bucket_totals() {
+        let (resp, _) = fixture();
+        let base = harness_quality_rows(&resp)[0].clone();
+        let make = |id: &str, overall: i64, bucket_churn: i64, bucket_tickets: i64| {
+            let mut row = base.clone();
+            row.id = id.to_string();
+            row.review_churn = overall;
+            row.churn_by_size.small.review_churn = bucket_churn;
+            row.churn_by_size.small.tickets = bucket_tickets;
+            row.churn_by_size.medium.review_churn = 0;
+            row.churn_by_size.medium.tickets = 0;
+            row.churn_by_size.large.review_churn = 0;
+            row.churn_by_size.large.tickets = 0;
+            row
+        };
+        let mut rows = vec![
+            make("overall-only", 100, 1, 1),
+            make("bucket-heavy", 0, 4, 3),
+        ];
+        sort_harness_quality_rows(&mut rows, QualitySortKey::SizeChurn, true);
+        let ids: Vec<&str> = rows.iter().map(|r| r.id.as_str()).collect();
+        assert_eq!(ids, vec!["bucket-heavy", "overall-only"]);
     }
 
 }

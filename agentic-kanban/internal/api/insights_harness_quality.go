@@ -526,16 +526,26 @@ func buildHarnessQualityItems(cohort []efficiencyTicket, ticketByKey map[ticketT
 	return items, commitsByTicket
 }
 
-func ticketCommitStats(stats map[string]git.CommitNumstat, shas []string) (git.CommitNumstat, bool) {
+func ticketCommitStats(stats map[string]git.CommitNumstat, resolved map[string]string, shas []string) (git.CommitNumstat, bool) {
 	if len(shas) == 0 {
 		return git.CommitNumstat{}, false
 	}
 	var total git.CommitNumstat
+	seen := map[string]bool{}
 	for _, sha := range shas {
-		st, found := stats[strings.ToLower(sha)]
+		key := strings.ToLower(sha)
+		st, found := stats[key]
 		if !found {
 			return git.CommitNumstat{}, false
 		}
+		canonical := resolved[key]
+		if canonical == "" {
+			canonical = key
+		}
+		if seen[canonical] {
+			continue
+		}
+		seen[canonical] = true
 		total.Lines += st.Lines
 		total.Files += st.Files
 	}
@@ -555,12 +565,12 @@ func diffSizesByTicket(ctx context.Context, files []insightsFileBoard, items []h
 		if len(shas) == 0 || strings.TrimSpace(fb.repo) == "" {
 			continue
 		}
-		stats := git.CommitNumstats(ctx, fb.repo, shas)
+		stats, resolved := git.CommitNumstats(ctx, fb.repo, shas)
 		for _, item := range items {
 			if item.et.boardID != fb.id {
 				continue
 			}
-			if st, ok := ticketCommitStats(stats, commitsByTicket[item.key]); ok {
+			if st, ok := ticketCommitStats(stats, resolved, commitsByTicket[item.key]); ok {
 				out[item.key] = st
 			}
 		}

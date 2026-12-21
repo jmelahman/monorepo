@@ -606,7 +606,14 @@ function qualitySortValue(row: HarnessQualityRow, key: HarnessQualitySortKey): Q
     case "size":
       return row.median_diff_lines;
     case "size_churn":
-      return row.review_churn;
+      return [
+        row.churn_by_size.small.review_churn +
+          row.churn_by_size.medium.review_churn +
+          row.churn_by_size.large.review_churn,
+        row.churn_by_size.small.tickets +
+          row.churn_by_size.medium.tickets +
+          row.churn_by_size.large.tickets,
+      ];
     case "tokens":
       return row.tokens_per_landed_ticket;
     case "defects":

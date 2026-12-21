@@ -157,3 +157,21 @@ test("harness quality sorting keeps unknown values last", () => {
   expect(byActive[0]?.active_seconds).not.toBeNull();
   expect(byActive[byActive.length - 1]?.id).toBe("null-active");
 });
+
+test("churn-by-size sorting follows the bucket totals shown in the column", () => {
+  const base = harnessQualityRows(report)[0]!;
+  const bucket = base.churn_by_size.small;
+  const row = (id: string, reviewChurn: number, bucketChurn: number, bucketTickets: number) => ({
+    ...base,
+    id,
+    review_churn: reviewChurn,
+    churn_by_size: {
+      small: { ...bucket, tickets: bucketTickets, review_churn: bucketChurn },
+      medium: { ...bucket, tickets: 0, review_churn: 0 },
+      large: { ...bucket, tickets: 0, review_churn: 0 },
+    },
+  });
+  const rows = [row("overall-only", 100, 1, 1), row("bucket-heavy", 0, 4, 3)];
+  const sorted = sortHarnessQualityRows(rows, "size_churn", "desc");
+  expect(sorted.map((r) => r.id)).toEqual(["bucket-heavy", "overall-only"]);
+});
