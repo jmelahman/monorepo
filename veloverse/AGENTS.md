@@ -114,8 +114,9 @@ scripts/oc.py restart && scripts/oc.py rebuild-ground --rebuild-grass --no-still
   `~/.config/Epic` is read-only, only Unreal and its children get a private `HOME` under
   `${XDG_CACHE_HOME:-$HOME/.cache}/veloverse/unreal`. It is seeded from Epic's config without
   links, Zen data or the DDC and removed when the process exits normally. Config changes are
-  not copied back. Use the normal `vv` runtime for jobs; an already-running editor keeps its
-  launch environment.
+  not copied back. If no DDC is configured and `/workspace/ddc` isn't writable, these launches
+  use a persistent DDC next to the temporary homes. Use the normal `vv` runtime for jobs; an
+  already-running editor keeps its launch environment.
 - `oc_server.py` doesn't reload `oc_climb.py`: restart after you edit it.
 - Looks can run back to back on one editor (`g2a2_two_looks`, 24 Nov: 64 s then 70 s, no GPU
   loss); the old laptop needed a restart before each. Restart only after a build or a crash.

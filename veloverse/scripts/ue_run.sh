@@ -31,13 +31,23 @@ fi
 # UE on Linux reads $HOME/.config/Epic, even when XDG_CONFIG_HOME is set.
 ue_home=$(python3 "$here/ue_config.py") || exit 1
 config_env=()
+ddc=$(printenv UE-LocalDataCachePath || true)
+if [[ -z $ddc ]]; then
+	ddc=/workspace/ddc
+fi
 if [[ -n $ue_home ]]; then
 	echo "ue_run: using a private writable Epic config at $ue_home/.config/Epic"
 	config_env=("HOME=$ue_home" "XDG_CONFIG_HOME=$ue_home/.config")
 	trap 'rm -rf -- "$ue_home"' EXIT
+	# Stock vv may not bind /workspace/ddc. Keep generated data outside the
+	# temporary home so the next worker launch doesn't compile from scratch.
+	if [[ $ddc == /workspace/ddc && ! -w $ddc ]]; then
+		ddc="${ue_home%/*}/ddc"
+		mkdir -p -- "$ddc" || exit 1
+	fi
 fi
 # shellcheck disable=SC2024 # the log redirect is meant to run as the calling user
-env "${config_env[@]}" UE-LocalDataCachePath=/workspace/ddc "${vars[@]}" \
+env "${config_env[@]}" UE-LocalDataCachePath="$ddc" "${vars[@]}" \
 	"${run[@]}" -unattended -nosplash -stdout -FullStdOutLogOutput >"$2" 2>&1 </dev/null &
 editor=$!
 # The editor can crash tearing down ("double free or corruption") and then hang for good, holding
