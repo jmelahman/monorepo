@@ -3782,13 +3782,16 @@ def effort_stats(rider, P, rider_ob, bike, bike_objs, rec, slot):
 
 def frame0_stats(rider, bike):
     """The assigned action at frame 0: the back, the eye point, the palm points, the head
-    bone's head, and the hood points under the palms (the hood's top at the palm's x, across
-    the hood's middle)."""
+    bone's head, and the bar contact under the palms: the hood's top at the palm's x, or
+    the extension grip's measured point on an aerobar (no hoods to ask)."""
     bpy.context.scene.frame_set(0)
     hood = {}
     for s, side in SIDES:
-        x = bike.palm_x(side)
-        z, y = bike.hood_top(side, x)
+        if bike.is_aero():
+            x, y, z, _rise = bike.aero_grip(side)
+        else:
+            x = bike.palm_x(side)
+            z, y = bike.hood_top(side, x)
         hood[s] = [round(x, 4), round(float(y), 4), round(float(z), 4)]
     return {
         "back_deg_hip_to_neck_base": round(rider.back_angle(), 2),
