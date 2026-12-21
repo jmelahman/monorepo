@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"errors"
+	"log"
 	"net/http"
 	"slices"
 	"strconv"
@@ -28,7 +29,8 @@ const (
 // mutex keeps two backfills from reading the same logs at once.
 type frictionAnalyzer struct {
 	*friction.Analyzer
-	mu sync.Mutex
+	meta *friction.MetaReviewer
+	mu   sync.Mutex
 }
 
 func newFrictionAnalyzer(h *handlers) *frictionAnalyzer {
@@ -39,7 +41,52 @@ func newFrictionAnalyzer(h *handlers) *frictionAnalyzer {
 			return st.Home, st.Env
 		}
 	}
-	return &frictionAnalyzer{Analyzer: a}
+	runner := h.metaReviewRunner
+	if runner == nil {
+		runner = h.runMetaReviewModel
+	}
+	h.metaReview = &friction.MetaReviewer{Store: h.store, Analyzer: a, Runner: runner}
+	return &frictionAnalyzer{Analyzer: a, meta: h.metaReview}
+}
+
+// OnStop analyzes a stopped session in the background and, when its board
+// opted into meta-review and it was flagged, runs the meta-review too.
+func (f *frictionAnalyzer) OnStop(timeout time.Duration) func(sessionID int64) {
+	sem := make(chan struct{}, 1)
+	return func(sessionID int64) {
+		sem <- struct{}{}
+		defer func() { <-sem }()
+		ctx, cancel := context.WithTimeout(context.Background(), timeout)
+		defer cancel()
+		row, err := f.AnalyzeSession(ctx, sessionID)
+		if err != nil {
+			log.Printf("friction: analyze session %d: %v", sessionID, err)
+			return
+		}
+		if !row.Flagged || f.meta == nil {
+			return
+		}
+		if _, err := f.meta.ReviewSession(ctx, sessionID, false); err != nil &&
+			!errors.Is(err, friction.ErrMetaReviewDisabled) &&
+			!errors.Is(err, friction.ErrMetaReviewNotFlagged) &&
+			!errors.Is(err, friction.ErrMetaReviewDailyCap) {
+			log.Printf("friction: meta-review session %d: %v", sessionID, err)
+		}
+	}
+}
+
+// maybeMetaReview runs meta-review for a just-analyzed flagged session when
+// the board opted in. Disabled boards and cap/not-flagged skips are silent.
+func (h *handlers) maybeMetaReview(ctx context.Context, row db.SessionFriction) {
+	if !row.Flagged || h.metaReview == nil {
+		return
+	}
+	if _, err := h.metaReview.ReviewSession(ctx, row.SessionID, false); err != nil &&
+		!errors.Is(err, friction.ErrMetaReviewDisabled) &&
+		!errors.Is(err, friction.ErrMetaReviewNotFlagged) &&
+		!errors.Is(err, friction.ErrMetaReviewDailyCap) {
+		log.Printf("friction: meta-review session %d: %v", row.SessionID, err)
+	}
 }
 
 type analyzeFrictionReq struct {
@@ -78,6 +125,10 @@ func (h *handlers) analyzeFriction(w http.ResponseWriter, r *http.Request) {
 			h.httpError(w, err, http.StatusInternalServerError)
 			return
 		}
+		h.maybeMetaReview(ctx, f)
+		if fresh, err := h.store.GetSessionFriction(ctx, f.SessionID); err == nil && fresh != nil {
+			f = *fresh
+		}
 		writeJSON(w, http.StatusOK, frictionAnalyzeResp{Sessions: []db.SessionFriction{f}})
 		return
 	}
@@ -101,6 +152,12 @@ func (h *handlers) analyzeFriction(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		resp.Errors = strings.Split(err.Error(), "\n")
+	}
+	for _, f := range resp.Sessions {
+		if ctx.Err() != nil {
+			break
+		}
+		h.maybeMetaReview(ctx, f)
 	}
 	sortSessionFriction(resp.Sessions)
 	writeJSON(w, http.StatusOK, resp)

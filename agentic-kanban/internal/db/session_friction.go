@@ -31,6 +31,9 @@ type SessionFriction struct {
 	DiffLines   int       `json:"diff_lines,omitempty"`
 	WallSeconds int64     `json:"wall_seconds,omitempty"`
 	AnalyzedAt  time.Time `json:"analyzed_at"`
+	// MetaReview is the opt-in decision model's verdict on this session,
+	// when one has been stored.
+	MetaReview *MetaReview `json:"meta_review,omitempty"`
 }
 
 // Delete the score with its session: SQLite can reuse session IDs.
@@ -132,6 +135,9 @@ func (s *Store) GetSessionFriction(ctx context.Context, sessionID int64) (*Sessi
 	if err != nil || len(out) == 0 {
 		return nil, err
 	}
+	if err := attachMetaReviews(ctx, s.db, out); err != nil {
+		return nil, err
+	}
 	return &out[0], nil
 }
 
@@ -161,7 +167,14 @@ func (s *Store) ListSessionFriction(ctx context.Context, f SessionFrictionFilter
 	if err != nil {
 		return nil, err
 	}
-	return scanSessionFriction(rows)
+	out, err := scanSessionFriction(rows)
+	if err != nil {
+		return nil, err
+	}
+	if err := attachMetaReviews(ctx, s.db, out); err != nil {
+		return nil, err
+	}
+	return out, nil
 }
 
 func scanSessionFriction(rows *sql.Rows) ([]SessionFriction, error) {

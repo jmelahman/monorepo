@@ -1,6 +1,7 @@
 package server
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -29,7 +30,7 @@ session the server fills in the board, ticket, harness and model. The
 director's check-ins summarise recent reports; kanban friction list shows them.`,
 	}
 	addServerFlag(cmd, &serverURL)
-	cmd.AddCommand(frictionReportCmd(&serverURL), frictionListCmd(&serverURL), frictionAnalyzeCmd(&serverURL), frictionSessionsCmd(&serverURL))
+	cmd.AddCommand(frictionReportCmd(&serverURL), frictionListCmd(&serverURL), frictionAnalyzeCmd(&serverURL), frictionSessionsCmd(&serverURL), frictionMetaReviewCmd(&serverURL))
 	return cmd
 }
 
@@ -242,11 +243,93 @@ func frictionSessionsCmd(serverURL *string) *cobra.Command {
 	return cmd
 }
 
+func frictionMetaReviewCmd(serverURL *string) *cobra.Command {
+	var sessionID int64
+	var dryRun, asJSON bool
+	cmd := &cobra.Command{
+		Use:   "meta-review --session N [--dry-run] [--json]",
+		Short: "Run the opt-in decision-model review of a flagged session trace",
+		Long: `Builds the bounded, redacted condensed trace for a session and, unless
+--dry-run is set, sends it to the board's configured reviewer harness with the
+fixed friction rubric. --dry-run prints only the condensed trace and never
+calls a model. The board must opt in through director.meta_review in
+.board/board.json.`,
+		Args: cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			if sessionID <= 0 {
+				return errors.New("--session must be positive")
+			}
+			raw, err := client.New(resolveURL(cmd, *serverURL), nil).MetaReviewFriction(cmd.Context(), sessionID, dryRun)
+			if err != nil {
+				return err
+			}
+			if asJSON {
+				_, err = fmt.Fprintln(cmd.OutOrStdout(), strings.TrimSpace(string(raw)))
+				return err
+			}
+			var out struct {
+				SessionID int64           `json:"session_id"`
+				DryRun    bool            `json:"dry_run"`
+				Condensed json.RawMessage `json:"condensed_trace"`
+				Verdict   *db.MetaReview  `json:"verdict"`
+			}
+			if err := json.Unmarshal(raw, &out); err != nil {
+				return fmt.Errorf("the server's reply: %w", err)
+			}
+			if dryRun {
+				var pretty bytes.Buffer
+				if err := json.Indent(&pretty, out.Condensed, "", "  "); err != nil {
+					return fmt.Errorf("the server's condensed trace: %w", err)
+				}
+				_, err = fmt.Fprintln(cmd.OutOrStdout(), pretty.String())
+				return err
+			}
+			if out.Verdict == nil {
+				_, err = fmt.Fprintln(cmd.OutOrStdout(), strings.TrimSpace(string(raw)))
+				return err
+			}
+			formatMetaVerdict(cmd.OutOrStdout(), out.Verdict)
+			return nil
+		},
+	}
+	cmd.Flags().Int64Var(&sessionID, "session", 0, "session id to review (required)")
+	cmd.Flags().BoolVar(&dryRun, "dry-run", false, "print the condensed trace without calling a model")
+	cmd.Flags().BoolVar(&asJSON, "json", false, "print the full response as JSON")
+	_ = cmd.MarkFlagRequired("session")
+	return cmd
+}
+
+func formatMetaVerdict(w io.Writer, v *db.MetaReview) {
+	dup := ""
+	if v.DuplicateOf != "" {
+		dup = " (duplicate of " + v.DuplicateOf + ")"
+	}
+	fmt.Fprintf(w, "meta-review session %d: %s/%s confidence %.2f%s\n", v.SessionID, v.Category, v.Cause, v.Confidence, dup)
+	fmt.Fprintf(w, "root cause: %s\n", v.RootCause)
+	fmt.Fprintf(w, "suggested fix: %s\n", v.SuggestedFix)
+	if len(v.Evidence) > 0 {
+		fmt.Fprintf(w, "evidence: %s\n", strings.Join(v.Evidence, ", "))
+	}
+}
+
 func formatSessionFriction(w io.Writer, rows []db.SessionFriction) {
 	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
-	fmt.Fprintln(tw, "SESSION\tSCORE\tFLAGGED\tHARNESS\tTICKET\tLOGS")
+	fmt.Fprintln(tw, "SESSION\tSCORE\tFLAGGED\tHARNESS\tTICKET\tLOGS\tMETA-REVIEW")
 	for _, r := range rows {
-		fmt.Fprintf(tw, "%d\t%d\t%t\t%s\t%s\t%d\n", r.SessionID, r.Score, r.Flagged, r.Harness, r.TicketSlug, len(r.Sources))
+		meta := "-"
+		if m := r.MetaReview; m != nil {
+			meta = fmt.Sprintf("%s/%s %.2f", m.Category, m.Cause, m.Confidence)
+			if m.DuplicateOf != "" {
+				meta += " (dup " + m.DuplicateOf + ")"
+			}
+		}
+		fmt.Fprintf(tw, "%d\t%d\t%t\t%s\t%s\t%d\t%s\n", r.SessionID, r.Score, r.Flagged, r.Harness, r.TicketSlug, len(r.Sources), meta)
 	}
 	_ = tw.Flush()
+	for _, r := range rows {
+		if r.MetaReview != nil {
+			fmt.Fprintln(w)
+			formatMetaVerdict(w, r.MetaReview)
+		}
+	}
 }

@@ -100,6 +100,22 @@ func (a AutoReview) ShouldAutoReview(harnessID string) bool {
 	return a.Enabled && slices.Contains(a.For, harnessID)
 }
 
+// MetaReviewSettings returns the board's meta-review settings with defaults
+// filled in. Enabled stays false unless the board explicitly opts in.
+func (d Director) MetaReviewSettings() MetaReview {
+	var m MetaReview
+	if d.MetaReview != nil {
+		m = *d.MetaReview
+	}
+	if strings.TrimSpace(m.Harness) == "" {
+		m.Harness = DefaultMetaReviewHarness
+	}
+	if m.MaxPerDay <= 0 {
+		m.MaxPerDay = DefaultMetaReviewMaxPerDay
+	}
+	return m
+}
+
 // What a director may be forbidden to do, in Director.Forbid.
 const (
 	// ActWorkers is starting, stopping and restarting worker sessions.

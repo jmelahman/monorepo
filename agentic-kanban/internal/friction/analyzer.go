@@ -49,20 +49,30 @@ type Analyzer struct {
 	State func(ctx context.Context, sess *db.Session) (home string, env map[string]string)
 }
 
-// AnalyzeSession reads one session's logs and ticket, scores it and stores
-// the result.
-func (a *Analyzer) AnalyzeSession(ctx context.Context, sessionID int64) (db.SessionFriction, error) {
+// sessionInput is everything Analyze and the meta-reviewer read for one
+// session: its rows, resolved harness, normalized trace and note context.
+type sessionInput struct {
+	sess *db.Session
+	tk   *db.Ticket
+	b    *db.Board
+	hid  string
+	tr   Trace
+	ctx  Context
+}
+
+// load reads one session's logs, ticket notes and peer context.
+func (a *Analyzer) load(ctx context.Context, sessionID int64) (sessionInput, error) {
 	sess, err := a.Store.GetSession(ctx, sessionID)
 	if err != nil {
-		return db.SessionFriction{}, err
+		return sessionInput{}, err
 	}
 	tk, err := a.Store.GetTicket(ctx, sess.TicketID)
 	if err != nil {
-		return db.SessionFriction{}, err
+		return sessionInput{}, err
 	}
 	b, err := a.Store.GetBoard(ctx, tk.BoardID)
 	if err != nil {
-		return db.SessionFriction{}, err
+		return sessionInput{}, err
 	}
 	hid := harness.ForSession(sess.Harness, b.RepoPath).ID
 	var home string
@@ -72,7 +82,7 @@ func (a *Analyzer) AnalyzeSession(ctx context.Context, sessionID int64) (db.Sess
 	}
 	tr, err := Locate(ctx, hid, home, env, sess)
 	if err != nil {
-		return db.SessionFriction{}, err
+		return sessionInput{}, err
 	}
 	c := NoteContext(ctx, notesFor(b, tk.Slug), b.RepoPath)
 	if sess.StartedAt != nil && sess.TaskCategory != "" {
@@ -83,21 +93,31 @@ func (a *Analyzer) AnalyzeSession(ctx context.Context, sessionID int64) (db.Sess
 	if hid == "codex" && tr.Tokens == 0 {
 		tr.Tokens, tr.TokenRef, err = a.Store.SessionTurnTokens(ctx, sess.ID)
 		if err != nil {
-			return db.SessionFriction{}, err
+			return sessionInput{}, err
 		}
 	}
-	res := Analyze(tr, c)
+	return sessionInput{sess: sess, tk: tk, b: b, hid: hid, tr: tr, ctx: c}, nil
+}
+
+// AnalyzeSession reads one session's logs and ticket, scores it and stores
+// the result.
+func (a *Analyzer) AnalyzeSession(ctx context.Context, sessionID int64) (db.SessionFriction, error) {
+	in, err := a.load(ctx, sessionID)
+	if err != nil {
+		return db.SessionFriction{}, err
+	}
+	res := Analyze(in.tr, in.ctx)
 	signals, err := json.Marshal(res)
 	if err != nil {
 		return db.SessionFriction{}, err
 	}
-	sources := make([]string, len(tr.Sources))
-	for i, s := range tr.Sources {
+	sources := make([]string, len(in.tr.Sources))
+	for i, s := range in.tr.Sources {
 		sources[i] = Redact(s)
 	}
 	return a.Store.UpsertSessionFriction(ctx, db.SessionFriction{
-		SessionID: sess.ID, BoardID: b.ID, TicketSlug: tk.Slug, Harness: hid,
-		TaskCategory: sess.TaskCategory, Score: res.Score, Flagged: res.Flagged,
+		SessionID: in.sess.ID, BoardID: in.b.ID, TicketSlug: in.tk.Slug, Harness: in.hid,
+		TaskCategory: in.sess.TaskCategory, Score: res.Score, Flagged: res.Flagged,
 		Signals: signals, Sources: sources, Tokens: res.Tokens,
 		DiffLines: res.DiffLines, WallSeconds: res.WallSeconds,
 	})

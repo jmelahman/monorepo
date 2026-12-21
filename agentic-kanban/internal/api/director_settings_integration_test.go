@@ -82,18 +82,21 @@ func TestDirectorSettingsPatch(t *testing.T) {
 		"mode":              "operator",
 		"worker_harness":    "claude",
 		"forbid":            []string{"land", "jobs", "land"},
+		"meta_review":       map[string]any{"enabled": true, "harness": "claude", "model": "small", "max_per_day": 3},
 	})
 	assertStatus(t, resp, http.StatusOK)
 	wantCaps := map[string]int{"claude": 0, "agy": 2, "opencode": 4}
 	st := decodeJSON[statusView](t, resp)
+	wantMeta := &board.MetaReview{Enabled: true, Harness: "claude", Model: "small", MaxPerDay: 3}
 	if st.Limits.MaxSessions != 5 || st.Limits.MaxJobsPerHour != 12 || st.Limits.Mode != board.ModeOperator ||
 		st.Limits.WorkerHarness != "claude" || !slices.Equal(st.Limits.Forbid, []string{"jobs", "land"}) ||
-		!maps.Equal(st.Limits.HarnessLimits, wantCaps) {
+		!maps.Equal(st.Limits.HarnessLimits, wantCaps) || st.Limits.MetaReview == nil || *st.Limits.MetaReview != *wantMeta {
 		t.Fatalf("limits after patch = %+v", st.Limits)
 	}
 	got := e.boardFile().Director
 	if got.MaxSessions != 5 || got.WorkerHarness != "claude" || !slices.Equal(got.Forbid, []string{"jobs", "land"}) ||
-		!slices.Equal(got.AllowedTools, []string{"Bash(make:*)"}) || !maps.Equal(got.HarnessLimits, wantCaps) {
+		!slices.Equal(got.AllowedTools, []string{"Bash(make:*)"}) || !maps.Equal(got.HarnessLimits, wantCaps) ||
+		got.MetaReview == nil || *got.MetaReview != *wantMeta {
 		t.Fatalf("board.json director = %+v", got)
 	}
 
@@ -121,10 +124,13 @@ func TestDirectorSettingsPatch(t *testing.T) {
 		{"max_sessions": 0},
 		{"harness_limits": map[string]int{"agy": -1}},
 		{"harness_limits": map[string]int{"nope": 2}},
+		{"meta_review": map[string]any{"max_per_day": -1}},
+		{"meta_review": map[string]any{"harness": "codex"}},
 	} {
 		assertStatus(t, e.patch(limits, bad), http.StatusBadRequest)
 	}
-	if got := e.boardFile().Director; got.Mode != board.ModeOperator || got.MaxSessions != 5 || !maps.Equal(got.HarnessLimits, wantCaps) {
+	if got := e.boardFile().Director; got.Mode != board.ModeOperator || got.MaxSessions != 5 || !maps.Equal(got.HarnessLimits, wantCaps) ||
+		got.MetaReview == nil || *got.MetaReview != *wantMeta {
 		t.Fatalf("a refused patch changed board.json: %+v", got)
 	}
 

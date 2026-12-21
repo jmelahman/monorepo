@@ -99,6 +99,9 @@ type Checkin struct {
 	// Friction summarises the friction reports workers filed since the
 	// last check-in; empty when there were none.
 	Friction string
+	// MetaReview summarises new decision-model verdicts since the last
+	// check-in; empty when there were none.
+	MetaReview string
 	// AllProgressing is set when every running worker was scored as
 	// progressing at or above the configured threshold.
 	AllProgressing bool
@@ -106,7 +109,7 @@ type Checkin struct {
 
 // Empty reports whether the check-in has nothing to list.
 func (c Checkin) Empty() bool {
-	return len(c.Running) == 0 && len(c.Idle) == 0 && c.Limits == "" && c.Capacity == "" && c.Friction == ""
+	return len(c.Running) == 0 && len(c.Idle) == 0 && c.Limits == "" && c.Capacity == "" && c.Friction == "" && c.MetaReview == ""
 }
 
 // maxFrictionCategories caps the categories a check-in names.
@@ -161,6 +164,34 @@ func summarizeFriction(reports []db.FrictionReport) string {
 		noun = "friction report"
 	}
 	return fmt.Sprintf("%d %s: %s (kanban friction list)", len(reports), noun, strings.Join(parts, ", "))
+}
+
+// summarizeMetaReviews renders new meta-review verdicts as one line, newest
+// first, with a duplicate marker when a verdict matched an open item. total
+// counts every verdict in the window, which may exceed len(reviews).
+func summarizeMetaReviews(reviews []db.MetaReview, total int) string {
+	if len(reviews) == 0 || total == 0 {
+		return ""
+	}
+	parts := make([]string, 0, min(len(reviews), 3)+1)
+	for i, r := range reviews {
+		if i == 3 {
+			break
+		}
+		p := fmt.Sprintf("#%d %s/%s %.2f", r.SessionID, sanitizeInline(r.Category, 30), sanitizeInline(r.Cause, 30), r.Confidence)
+		if r.DuplicateOf != "" {
+			p += " (duplicate of " + sanitizeInline(r.DuplicateOf, 60) + ")"
+		}
+		parts = append(parts, p)
+	}
+	if total > min(len(reviews), 3) {
+		parts = append(parts, fmt.Sprintf("+%d more", total-min(len(reviews), 3)))
+	}
+	noun := "meta-reviews"
+	if total == 1 {
+		noun = "meta-review"
+	}
+	return fmt.Sprintf("%d %s: %s (kanban friction sessions)", total, noun, strings.Join(parts, ", "))
 }
 
 // selectCheckin picks, deterministically, the workers working for at least
@@ -372,6 +403,9 @@ func FormatCheckin(c Checkin) string {
 	if c.Friction != "" {
 		sections = append(sections, c.Friction)
 	}
+	if c.MetaReview != "" {
+		sections = append(sections, c.MetaReview)
+	}
 	if len(sections) == 0 {
 		b.WriteString(" nothing running over " + after)
 		return b.String()
@@ -550,6 +584,16 @@ func (d *Director) checkinTick(ctx context.Context, now time.Time) {
 				parts = append(parts, "…")
 			}
 			c.Friction = strings.TrimPrefix(c.Friction+" · newly flagged: "+strings.Join(parts, ", ")+" (kanban friction sessions --flagged)", " · ")
+		}
+		if reviews, err := d.cfg.Store.ListMetaReviews(ctx, db.MetaReviewFilter{BoardID: b.ID, Since: last, Limit: 3}); err != nil {
+			log.Printf("director: board %d: check-in: meta-reviews: %v", b.ID, err)
+		} else if len(reviews) > 0 {
+			total, err := d.cfg.Store.CountMetaReviewsSince(ctx, b.ID, last)
+			if err != nil {
+				log.Printf("director: board %d: check-in: meta-review count: %v", b.ID, err)
+				total = len(reviews)
+			}
+			c.MetaReview = summarizeMetaReviews(reviews, total)
 		}
 		if c.Empty() {
 			continue

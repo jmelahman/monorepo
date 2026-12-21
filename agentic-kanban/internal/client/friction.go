@@ -48,6 +48,16 @@ func (c *Client) AnalyzeFriction(ctx context.Context, sessionID int64, since tim
 	return c.do(ctx, http.MethodPost, "/api/friction/analyze", body, http.StatusOK)
 }
 
+// MetaReviewFriction runs or dry-runs the opt-in decision-model review of one
+// session's condensed trace.
+func (c *Client) MetaReviewFriction(ctx context.Context, sessionID int64, dryRun bool) (json.RawMessage, error) {
+	body := map[string]any{"session_id": sessionID}
+	if dryRun {
+		body["dry_run"] = true
+	}
+	return c.do(ctx, http.MethodPost, "/api/friction/meta-review", body, http.StatusOK)
+}
+
 // ListSessionFriction returns stored session analyses, highest score first.
 // boardID 0 means every board; a zero since means any time.
 func (c *Client) ListSessionFriction(ctx context.Context, boardID int64, flagged bool, since time.Time) (json.RawMessage, error) {

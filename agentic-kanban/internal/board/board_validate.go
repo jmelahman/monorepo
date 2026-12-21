@@ -85,6 +85,14 @@ func (b *Board) validate(root string) error {
 				}
 			}
 		}
+		if m := b.Director.MetaReview; m != nil {
+			if m.MaxPerDay < 0 {
+				return fmt.Errorf("director meta_review.max_per_day must be >= 0, got %d", m.MaxPerDay)
+			}
+			if h := strings.TrimSpace(m.Harness); h != "" && h != "opencode" && h != "claude" {
+				return fmt.Errorf("director meta_review.harness %q is not supported (use opencode or claude)", m.Harness)
+			}
+		}
 		if err := validateStaff(root, b.Director.Staff); err != nil {
 			return err
 		}

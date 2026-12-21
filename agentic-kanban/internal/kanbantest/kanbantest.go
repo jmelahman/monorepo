@@ -19,6 +19,7 @@ import (
 	"github.com/jmelahman/kanban/internal/config"
 	"github.com/jmelahman/kanban/internal/db"
 	"github.com/jmelahman/kanban/internal/director"
+	"github.com/jmelahman/kanban/internal/friction"
 	"github.com/jmelahman/kanban/internal/gittest"
 	"github.com/jmelahman/kanban/internal/hooks"
 	"github.com/jmelahman/kanban/internal/jobs"
@@ -85,6 +86,9 @@ type Options struct {
 	DirectorIO director.AgentIO
 	// Triage overrides the finished-work decision-model seam; nil disables it.
 	Triage systemone.Asker
+	// MetaReviewRunner overrides the headless reviewer for friction
+	// meta-reviews; nil uses the configured harness CLI.
+	MetaReviewRunner friction.Runner
 	// Decision overrides the pending-notice attention scorer; nil disables it.
 	Decision systemone.Asker
 	// Sandbox leaves sessions non-direct so restricted-profile state/config
@@ -193,6 +197,7 @@ func NewWithOptions(t testing.TB, opts Options) *Env {
 		UsageNow: opts.UsageNow,
 		Store:    store, Sessions: sessionMgr, Hooks: hookRunner, Config: cfg,
 		Bus: bus, Push: pushSvc, Jobs: jobQueue, Director: directors, Triage: opts.Triage,
+		MetaReviewRunner: opts.MetaReviewRunner,
 	})
 	srv := httptest.NewServer(handler)
 	t.Cleanup(srv.Close)

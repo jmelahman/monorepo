@@ -106,6 +106,9 @@ type Director struct {
 	// AutoReview runs a fresh-context reviewer before notifying the director
 	// that a worker finished. Unset means no automatic review.
 	AutoReview *AutoReview `json:"auto_review,omitempty"`
+	// MetaReview opts in to a model-assisted review of flagged worker session
+	// traces. Unset means off: no model is called.
+	MetaReview *MetaReview `json:"meta_review,omitempty"`
 	// Forbid lists what the director may not do on its own: ActWorkers,
 	// ActJobs or ActLand. The user still may.
 	Forbid []string `json:"forbid,omitempty"`
@@ -148,6 +151,28 @@ type AutoReview struct {
 	// Zero or negative uses DefaultAutoReviewTimeout (10m).
 	Timeout time.Duration `json:"timeout,omitempty"`
 }
+
+// MetaReview configures the opt-in decision-model review of flagged worker
+// sessions. It is off by default because it spends model quota.
+type MetaReview struct {
+	// Enabled turns the meta-review on. Board files default to false.
+	Enabled bool `json:"enabled,omitempty"`
+	// Harness is the agent harness run headlessly as the reviewer. Empty uses
+	// DefaultMetaReviewHarness ("opencode").
+	Harness string `json:"harness,omitempty"`
+	// Model is the model passed to the harness, in its own syntax. Empty uses
+	// the harness default.
+	Model string `json:"model,omitempty"`
+	// MaxPerDay caps how many sessions a board may meta-review per UTC day.
+	// Zero uses DefaultMetaReviewMaxPerDay.
+	MaxPerDay int `json:"max_per_day,omitempty"`
+}
+
+// Meta-review defaults.
+const (
+	DefaultMetaReviewHarness   = "opencode"
+	DefaultMetaReviewMaxPerDay = 5
+)
 
 // Auto-review defaults and limits.
 const (

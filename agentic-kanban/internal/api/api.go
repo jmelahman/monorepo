@@ -12,6 +12,7 @@ import (
 	"github.com/jmelahman/kanban/internal/director"
 	"github.com/jmelahman/kanban/internal/errreport"
 	"github.com/jmelahman/kanban/internal/filesync"
+	"github.com/jmelahman/kanban/internal/friction"
 	"github.com/jmelahman/kanban/internal/hooks"
 	"github.com/jmelahman/kanban/internal/jobs"
 	"github.com/jmelahman/kanban/internal/push"
@@ -47,6 +48,9 @@ type Deps struct {
 	// Triage is the optional decision-model seam that scores finished worker
 	// notices; nil leaves notices unchanged.
 	Triage systemone.Asker
+	// MetaReviewRunner overrides the headless model runner for friction
+	// meta-reviews. Nil uses the configured harness CLI.
+	MetaReviewRunner friction.Runner
 	// Deploy customizes /api/server/* self-deploy routes; nil uses defaults.
 	Deploy *DeployConfig
 	// Kick asks for a board's files to be synced soon, after a route edits
@@ -94,26 +98,27 @@ func NewMux(d Deps) http.Handler {
 		d.UsageNow = time.Now
 	}
 	h := &handlers{
-		quotas:      usageCache{now: d.UsageNow},
-		push:        pushSvc,
-		store:       d.Store,
-		sessions:    d.Sessions,
-		hooks:       d.Hooks,
-		config:      d.Config,
-		tasks:       taskRunner,
-		bus:         bus,
-		build:       d.Build,
-		reporter:    d.Reporter,
-		jobs:        d.Jobs,
-		director:    d.Director,
-		triage:      systemone.Record(d.Triage, systemone.SiteFinishedTriage, d.Store),
-		deployCfg:   d.Deploy,
-		feed:        activity.New(),
-		kick:        d.Kick,
-		sync:        d.Sync,
-		forgetBoard: d.ForgetBoard,
-		reboard:     d.Reboard,
-		syncer:      d.Syncer,
+		quotas:           usageCache{now: d.UsageNow},
+		push:             pushSvc,
+		store:            d.Store,
+		sessions:         d.Sessions,
+		hooks:            d.Hooks,
+		config:           d.Config,
+		tasks:            taskRunner,
+		bus:              bus,
+		build:            d.Build,
+		reporter:         d.Reporter,
+		jobs:             d.Jobs,
+		director:         d.Director,
+		triage:           systemone.Record(d.Triage, systemone.SiteFinishedTriage, d.Store),
+		metaReviewRunner: d.MetaReviewRunner,
+		deployCfg:        d.Deploy,
+		feed:             activity.New(),
+		kick:             d.Kick,
+		sync:             d.Sync,
+		forgetBoard:      d.ForgetBoard,
+		reboard:          d.Reboard,
+		syncer:           d.Syncer,
 	}
 	if h.director != nil {
 		h.director.SetUsageReader(func(ctx context.Context) (map[string]usage.Limit, error) { return h.usageLimits(ctx, false) })
@@ -158,6 +163,7 @@ func NewMux(d Deps) http.Handler {
 	mux.HandleFunc("POST /api/friction", h.addFriction)
 	mux.HandleFunc("GET /api/friction/sessions", h.listSessionFriction)
 	mux.HandleFunc("POST /api/friction/analyze", h.analyzeFriction)
+	mux.HandleFunc("POST /api/friction/meta-review", h.metaReviewFriction)
 	mux.HandleFunc("GET /api/server/version", h.serverVersion)
 	mux.HandleFunc("POST /api/server/deploy", h.serverDeploy)
 	mux.HandleFunc("POST /api/server/rollback", h.serverRollback)

@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -256,5 +257,157 @@ func TestTraceCLI(t *testing.T) {
 	}
 	if r.MedianWallSeconds != 100 || r.TokensPerDiffLine != 250 || r.DiffRef != "note:1" || r.TokenRef != "turn:t1" {
 		t.Fatalf("backfill: %+v", r)
+	}
+}
+
+// TestMetaReviewCLI drives the dry-run, opt-in review and sessions
+// presentation through the real CLI and server with a stub model.
+func TestMetaReviewCLI(t *testing.T) {
+	var mu sync.Mutex
+	calls := 0
+	evidenceRef := ""
+	runner := func(ctx context.Context, req friction.ModelRequest) (string, error) {
+		mu.Lock()
+		defer mu.Unlock()
+		calls++
+		return fmt.Sprintf(`{"category":"environment","root_cause":"go test loops because the vendor directory is missing","evidence":[%q],"cause":"environment","suggested_fix":"Point GOFLAGS at module mode","confidence":0.87}`, evidenceRef), nil
+	}
+	env := kanbantest.NewWithOptions(t, kanbantest.Options{MetaReviewRunner: runner})
+	codexHome := t.TempDir()
+	t.Setenv("CODEX_HOME", codexHome)
+	t.Setenv("KANBAN_API_URL", env.Server.URL)
+	t.Setenv("KANBAN_URL", env.Server.URL)
+	t.Setenv("KANBAN_SESSION_ID", "")
+	ctx := context.Background()
+	if _, err := board.Init(env.RepoPath, board.Board{
+		Name: "meta", Columns: []string{"Ready", "Done"},
+		Director: &board.Director{MetaReview: &board.MetaReview{Enabled: true, Harness: "claude", Model: "small", MaxPerDay: 1}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	b := &db.Board{Name: "meta", Slug: "meta", RepoPath: env.RepoPath, BaseBranch: "main"}
+	if err := env.Store.CreateBoard(ctx, b); err != nil {
+		t.Fatal(err)
+	}
+	cols, err := env.Store.ListColumns(ctx, b.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tk := &db.Ticket{BoardID: b.ID, ColumnID: cols[0].ID, Slug: "loop", Title: "Loop"}
+	if err := env.Store.CreateTicket(ctx, tk); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC()
+	start := now.Add(-2 * time.Hour).Unix()
+	stop := now.Add(-time.Hour).Unix()
+	wt := filepath.Join(env.Dir, "wt", "loop")
+	sess := &db.Session{
+		TicketID: tk.ID, WorktreePath: wt, BranchName: "kanban/test/loop",
+		Status: db.SessionStatusStopped, StartedAt: &start, StoppedAt: &stop,
+	}
+	if err := env.Store.UpsertSession(ctx, sess); err != nil {
+		t.Fatal(err)
+	}
+	if err := env.Store.UpdateSessionHarness(ctx, sess.ID, "codex"); err != nil {
+		t.Fatal(err)
+	}
+	day := filepath.Join(codexHome, "sessions", time.Unix(start, 0).UTC().Format("2006/01/02"))
+	if err := os.MkdirAll(day, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	cmd := "go test ./... API_KEY=supersecret123"
+	line := fmt.Sprintf(`{"timestamp":%q,"type":"event_msg","payload":{"type":"exec_command_end","command":%q,"exit_code":1,"aggregated_output":"failure at /home/alice/project"}}`,
+		time.Unix(start, 0).UTC().Format(time.RFC3339), cmd)
+	header := fmt.Sprintf(`{"type":"session_meta","payload":{"id":"loop","cwd":%q}}`, wt)
+	log := header + "\n" + strings.Repeat(line+"\n", 12) + `{"type":"compacted"}` + "\n"
+	if err := os.WriteFile(filepath.Join(day, "rollout-cli-loop.jsonl"), []byte(log), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	id := strconv.FormatInt(sess.ID, 10)
+
+	out, err := runFriction(t, "meta-review", "--session", id, "--dry-run")
+	if err != nil {
+		t.Fatalf("meta-review --dry-run: %v\n%s", err, out)
+	}
+	if strings.Contains(out, "supersecret123") || strings.Contains(out, "/home/alice") {
+		t.Fatalf("dry-run leaked secrets/home: %s", out)
+	}
+	var condensed friction.CondensedTrace
+	if err := json.Unmarshal([]byte(out), &condensed); err != nil {
+		t.Fatalf("dry-run output is not a condensed trace: %v\n%s", err, out)
+	}
+	if condensed.SessionID != sess.ID || !condensed.Flagged || condensed.Score < friction.FlagScore || len(condensed.Events) == 0 {
+		t.Fatalf("condensed trace = %+v", condensed)
+	}
+	mu.Lock()
+	if calls != 0 {
+		mu.Unlock()
+		t.Fatalf("dry-run called the model %d times", calls)
+	}
+	evidenceRef = condensed.Events[len(condensed.Events)-1].Ref
+	mu.Unlock()
+
+	out, err = runFriction(t, "meta-review", "--session", id)
+	if err != nil {
+		t.Fatalf("meta-review: %v\n%s", err, out)
+	}
+	for _, want := range []string{
+		"meta-review session " + id,
+		"environment/environment confidence 0.87",
+		"root cause: go test loops because the vendor directory is missing",
+		"suggested fix: Point GOFLAGS at module mode",
+		"evidence: " + evidenceRef,
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("meta-review output missing %q:\n%s", want, out)
+		}
+	}
+	mu.Lock()
+	if calls != 1 {
+		mu.Unlock()
+		t.Fatalf("meta-review called the model %d times; want 1", calls)
+	}
+	mu.Unlock()
+
+	// Analyzer backfill stores the session row; the daily cap keeps it from
+	// invoking the model a second time and it keeps the stored verdict.
+	out, err = runFriction(t, "analyze", "--session", id)
+	if err != nil {
+		t.Fatalf("analyze: %v\n%s", err, out)
+	}
+	if !strings.Contains(out, "META-REVIEW") || !strings.Contains(out, "environment/environment 0.87") {
+		t.Fatalf("analyze output missing verdict:\n%s", out)
+	}
+	mu.Lock()
+	if calls != 1 {
+		mu.Unlock()
+		t.Fatalf("analyze called the model again: %d calls", calls)
+	}
+	mu.Unlock()
+
+	out, err = runFriction(t, "sessions", "--flagged")
+	if err != nil {
+		t.Fatalf("sessions: %v\n%s", err, out)
+	}
+	for _, want := range []string{
+		"META-REVIEW", "environment/environment 0.87", "loop",
+		"root cause: go test loops because the vendor directory is missing",
+		"suggested fix: Point GOFLAGS at module mode",
+	} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("sessions output missing %q:\n%s", want, out)
+		}
+	}
+	out, err = runFriction(t, "sessions", "--flagged", "--json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var rows []db.SessionFriction
+	if err := json.Unmarshal([]byte(out), &rows); err != nil {
+		t.Fatalf("sessions --json: %v\n%s", err, out)
+	}
+	if len(rows) != 1 || rows[0].SessionID != sess.ID || rows[0].MetaReview == nil ||
+		rows[0].MetaReview.Category != "environment" || rows[0].MetaReview.Evidence[0] != evidenceRef {
+		t.Fatalf("sessions --json = %+v", rows)
 	}
 }

@@ -48,6 +48,7 @@ var migrations = []migration{
 		_, err := tx.Exec("CREATE TABLE IF NOT EXISTS harness_limit_notices (harness TEXT PRIMARY KEY, until_unix_nano INTEGER NOT NULL, source TEXT NOT NULL)")
 		return err
 	}},
+	{name: "add meta reviews", apply: addMetaReviews},
 }
 
 // addBoardTicketIdentities gives boards and tickets non-reusable identities

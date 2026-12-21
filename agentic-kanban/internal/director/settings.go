@@ -29,6 +29,8 @@ type Settings struct {
 	WorkerHarness *string `json:"worker_harness,omitempty"`
 	// Forbid replaces the list of what the director may not do.
 	Forbid *[]string `json:"forbid,omitempty"`
+	// MetaReview replaces the board's opt-in meta-review settings.
+	MetaReview *board.MetaReview `json:"meta_review,omitempty"`
 }
 
 func (c Settings) validate() error {
@@ -62,6 +64,14 @@ func (c Settings) validate() error {
 			if !slices.Contains(board.Acts, act) {
 				return fmt.Errorf("forbid takes %v, not %q", board.Acts, act)
 			}
+		}
+	}
+	if c.MetaReview != nil {
+		if c.MetaReview.MaxPerDay < 0 {
+			return errors.New("meta_review.max_per_day must be at least 0")
+		}
+		if h := strings.TrimSpace(c.MetaReview.Harness); h != "" && h != "opencode" && h != "claude" {
+			return fmt.Errorf("meta_review.harness %q is not supported (use opencode or claude)", c.MetaReview.Harness)
 		}
 	}
 	return nil
@@ -112,6 +122,10 @@ func (d *Director) SetLimits(ctx context.Context, boardID int64, c Settings) (*S
 					dir.Forbid = append(dir.Forbid, act)
 				}
 			}
+		}
+		if c.MetaReview != nil {
+			m := *c.MetaReview
+			dir.MetaReview = &m
 		}
 	})
 	if err != nil {

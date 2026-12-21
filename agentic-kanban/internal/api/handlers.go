@@ -11,6 +11,7 @@ import (
 	"github.com/jmelahman/kanban/internal/director"
 	"github.com/jmelahman/kanban/internal/errreport"
 	"github.com/jmelahman/kanban/internal/filesync"
+	"github.com/jmelahman/kanban/internal/friction"
 	"github.com/jmelahman/kanban/internal/hooks"
 	"github.com/jmelahman/kanban/internal/jobs"
 	"github.com/jmelahman/kanban/internal/push"
@@ -25,6 +26,9 @@ type handlers struct {
 	columnSortCache columnSortCache
 	// friction is the session trace analyzer.
 	friction *frictionAnalyzer
+	// metaReview turns flagged traces into stored model verdicts.
+	metaReview       *friction.MetaReviewer
+	metaReviewRunner friction.Runner
 	// budget holds the director's budget checks and what they allow
 	// together, so two requests at once can't both pass a limit.
 	budget sync.Mutex

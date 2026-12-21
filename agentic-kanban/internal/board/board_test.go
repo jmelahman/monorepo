@@ -192,6 +192,53 @@ func TestAutoReviewValidation(t *testing.T) {
 	}
 }
 
+func TestMetaReviewSettingsAndValidation(t *testing.T) {
+	none := (*Board)(nil).Limits().MetaReviewSettings()
+	if none.Enabled || none.Harness != DefaultMetaReviewHarness || none.MaxPerDay != DefaultMetaReviewMaxPerDay {
+		t.Fatalf("unset meta_review = %+v; want disabled with defaults", none)
+	}
+	custom := (Director{MetaReview: &MetaReview{Enabled: true, Harness: "claude", Model: "small", MaxPerDay: 2}}).MetaReviewSettings()
+	if !custom.Enabled || custom.Harness != "claude" || custom.Model != "small" || custom.MaxPerDay != 2 {
+		t.Fatalf("custom meta_review = %+v", custom)
+	}
+	// A zero cap takes the conservative default rather than meaning unlimited.
+	if got := (Director{MetaReview: &MetaReview{Enabled: true}}).MetaReviewSettings(); got.MaxPerDay != DefaultMetaReviewMaxPerDay {
+		t.Fatalf("zero max_per_day = %d; want default %d", got.MaxPerDay, DefaultMetaReviewMaxPerDay)
+	}
+
+	if _, err := Init(t.TempDir(), Board{
+		Name: "Bad", Columns: []string{"Backlog"},
+		Director: &Director{MetaReview: &MetaReview{Enabled: true, MaxPerDay: -1}},
+	}); err == nil {
+		t.Fatal("negative meta_review.max_per_day should fail validation")
+	}
+	if _, err := Init(t.TempDir(), Board{
+		Name: "Bad", Columns: []string{"Backlog"},
+		Director: &Director{MetaReview: &MetaReview{Enabled: true, Harness: "codex"}},
+	}); err == nil {
+		t.Fatal("unsupported meta_review.harness should fail validation")
+	}
+	root := t.TempDir()
+	if _, err := Init(root, Board{
+		Name: "OK", Columns: []string{"Backlog"},
+		Director: &Director{MetaReview: &MetaReview{Enabled: true, Harness: "claude", Model: "small", MaxPerDay: 1}},
+	}); err != nil {
+		t.Fatalf("valid meta_review rejected: %v", err)
+	}
+	fs, err := Open(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := fs.Board()
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := got.Director.MetaReview
+	if m == nil || !m.Enabled || m.Harness != "claude" || m.Model != "small" || m.MaxPerDay != 1 {
+		t.Fatalf("meta_review round trip = %+v", m)
+	}
+}
+
 func TestAutoReviewTimeoutJSON(t *testing.T) {
 	var a AutoReview
 	if err := json.Unmarshal([]byte(`{"enabled":true,"model":"opencode-go/test","timeout":"2m30s"}`), &a); err != nil {

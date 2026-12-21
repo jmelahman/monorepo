@@ -495,7 +495,7 @@ Resume relies on a hook in `.claude/settings.local.json`, which kanban writes in
 
 ## Board files
 
-A repo board also keeps its tickets as JSON in the repo's `.board/`, and the server commits changes there to git about 30 seconds after they stop. Set `KANBAN_BOARD_COMMIT=0` before `kanban serve` to commit them yourself. The board's columns, lanes, director budgets and auto-review (`director.max_sessions`, `director.harness_limits`, e.g. `{"claude": 0, "agy": 2, "opencode": 4}`, `director.max_jobs_per_hour`, `director.autocompact_tokens`, `director.auto_review`, and `auto_columns`) live in `.board/board.json`, not in these TOML files. See [Board files](/guide/board-files) and [Budgets](/guide/director#budgets).
+A repo board also keeps its tickets as JSON in the repo's `.board/`, and the server commits changes there to git about 30 seconds after they stop. Set `KANBAN_BOARD_COMMIT=0` before `kanban serve` to commit them yourself. The board's columns, lanes, director budgets, auto-review and friction meta-review (`director.max_sessions`, `director.harness_limits`, e.g. `{"claude": 0, "agy": 2, "opencode": 4}`, `director.max_jobs_per_hour`, `director.autocompact_tokens`, `director.auto_review`, `director.meta_review`, and `auto_columns`) live in `.board/board.json`, not in these TOML files. See [Board files](/guide/board-files) and [Budgets](/guide/director#budgets).
 
 `director.auto_review` runs a fresh-context reviewer before the director is notified that a matching worker finished:
 
@@ -515,6 +515,23 @@ A repo board also keeps its tickets as JSON in the repo's `.board/`, and the ser
 ```
 
 `enabled` defaults to `false`. `for` selects worker harnesses to review, `reviewer` picks the reviewer harness (default `"opencode"`, which runs `opencode run --archived --format json --agent auto-review`; `"claude"` runs `claude -p --output-format json --permission-mode plan --tools Read,Grep,Glob`), and `model` optionally pins the reviewer model in that harness's syntax by passing `--model` (otherwise the harness default applies). Both reviewers are read-only and receive only the ticket body, notes, and diff on stdin, with no shell, edit or write access; the prompt tells them not to run tests, builds, or repository-wide searches. `max_rounds` defaults to `2`, and `timeout` (a Go duration string such as `"10m"`, maximum `"60m"`) defaults to `"10m"`. `timeout` applies to each reviewer attempt for diffs up to 1000 lines; larger diffs scale it proportionally, up to three times the configured value and never past 60m. A reviewer that times out is retried once in the same round, so a hang does not use up `max_rounds`; a second timeout ends the round with an error. Each auto-review note ends with the reviewer's duration, attempts, prompt size and diff size, such as `[reviewer 2m14s, 2 attempts, prompt 48213 bytes, diff 1310 lines]`. See [Automatic peer review](/guide/director#budgets) for the full loop.
+
+`director.meta_review` opts a board into a model-assisted review of flagged worker session traces. It is off by default because it spends model quota:
+
+```json
+{
+  "director": {
+    "meta_review": {
+      "enabled": true,
+      "harness": "claude",
+      "model": "small",
+      "max_per_day": 3
+    }
+  }
+}
+```
+
+`enabled` defaults to `false`. `harness` chooses `"opencode"` or `"claude"` (default `"opencode"`), `model` optionally pins the model in that harness's syntax, and `max_per_day` defaults to `5` and must be `>= 0`. The reviewer runs read-only in the same sandbox style as auto-review, gets a bounded, redacted condensed trace (signals plus selected event excerpts) with a checked-in fixed rubric, and returns JSON `{category, root_cause, evidence, cause, suggested_fix, confidence}`. It runs after a flagged session is analyzed on stop or by `kanban friction analyze`; it never runs for clean sessions or when no board opted in. Verdicts are stored on the session, deduplicated against open friction tickets, friction reports and earlier verdicts, shown in `kanban friction sessions`, announced in the next check-in, and can be inspected and dry-run with `kanban friction meta-review --session N [--dry-run]`. See [Agent friction](/design/agent-friction).
 
 ### Automatic column moves
 

@@ -43,9 +43,39 @@ Keep counts, source names, sampled references and score components, not
 transcripts, command arguments or tool output. Preserve the first flag time
 while flagged so check-ins announce new flags only.
 
-A future reviewer can resolve selected references locally, redact and bound
-excerpts, then submit `{session_id, score, signals, events:[{ref, at, kind,
-exit_code, excerpt}]}` as untrusted data. Require a JSON verdict such as
-`{"verdict":"actionable","category":"tests","confidence":0.85,"refs":["r:42"],"recommendation":"Document the test dependency"}`.
-Validate the verdict (actionable, expected or uncertain), confidence (0–1)
-and cited refs against the input. Keep it separate from deterministic scores.
+Decision-model meta-review is opt-in per board through
+`director.meta_review` (`enabled`, `harness`, `model`, `max_per_day`; off by
+default). When enabled, after the analyzer flags a session on stop or during
+`POST /api/friction/analyze`, the server builds a condensed trace from the
+same `Analyze` result and event stream: deterministic signals and score plus at
+most 80 selected events (signal-cited events first, then failures, errors,
+compactions, approvals and the trace boundaries) in original order. Commands,
+files and excerpts are bounded and redacted with the analyzer's secret/home
+patterns before anything leaves the server; the trace is labeled untrusted
+data in the prompt.
+
+The prompt is a fixed checked-in rubric (`internal/friction/meta_rubric.md`).
+The reviewer runs headlessly in a read-only sandbox, reusing the auto-review
+harness arguments, and must return one JSON verdict:
+`{category, root_cause, evidence, cause, suggested_fix, confidence}` where
+`cause` is `agent`, `environment` or `spec`, `category` is a friction
+category, `confidence` is 0–1, and every `evidence` ref must appear in the
+condensed trace or its signals (for example `r:42` or `session:7`). Invalid or
+out-of-range answers are refused rather than stored.
+
+Verdicts live in their own `session_meta_reviews` table keyed by session
+(removed with the session, replacing an earlier verdict on re-review) and
+attach to session-friction responses as `meta_review`. Each stores a
+deterministic `dedupe_key` and checks for duplicates among open friction
+tickets (Done or the last column is closed), friction reports on the board and
+earlier verdicts; a match records `duplicate_of` (`ticket:<slug>`,
+`report:<id>` or `verdict:#<session>`). A per-board UTC daily cap
+(`max_per_day`, default 5) bounds spend. `kanban friction meta-review --session
+N [--dry-run]` inspects the condensed trace (dry-run never calls a model or
+requires opt-in) or runs a review directly; stored verdicts are shown in
+`kanban friction sessions` and summarized in the director's check-in so the
+director can file a ticket from the suggested fix.
+
+Sampling a small random share of clean sessions is a possible calibration
+extension for false negatives; it is deliberately off: the implementation
+reviews only flagged sessions.
