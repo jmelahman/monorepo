@@ -1,0 +1,56 @@
+package git
+
+import (
+	"context"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+func routingEvalRunGit(t *testing.T, dir string, args ...string) string {
+	t.Helper()
+	cmd := exec.Command("git", args...)
+	if dir != "" {
+		cmd.Dir = dir
+	}
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("git %s: %v: %s", strings.Join(args, " "), err, out)
+	}
+	return strings.TrimSpace(string(out))
+}
+
+func TestRoutingEvalCommitNumstatsMissingCommitFallback(t *testing.T) {
+	dir := t.TempDir()
+	routingEvalRunGit(t, dir, "init", "-q")
+	routingEvalRunGit(t, dir, "config", "user.name", "test")
+	routingEvalRunGit(t, dir, "config", "user.email", "test@example.com")
+	if err := os.WriteFile(filepath.Join(dir, "a.txt"), []byte("one\ntwo\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	routingEvalRunGit(t, dir, "add", "a.txt")
+	routingEvalRunGit(t, dir, "commit", "-q", "-m", "first")
+	first := routingEvalRunGit(t, dir, "rev-parse", "HEAD")
+	if err := os.WriteFile(filepath.Join(dir, "b.txt"), []byte("three\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	routingEvalRunGit(t, dir, "add", "b.txt")
+	routingEvalRunGit(t, dir, "commit", "-q", "-m", "second")
+	second := routingEvalRunGit(t, dir, "rev-parse", "HEAD")
+	missing := strings.Repeat("a", 40)
+	stats := CommitNumstats(context.Background(), dir, []string{first, second, "not-a-sha", missing, strings.ToUpper(first)})
+	if len(stats) != 2 {
+		t.Fatalf("stats = %+v, want 2 commits even with a missing one in the batch", stats)
+	}
+	if _, ok := stats[missing]; ok {
+		t.Fatalf("missing commit got a stat: %+v", stats[missing])
+	}
+	if st := stats[first]; st.Lines != 2 || st.Files != 1 {
+		t.Fatalf("first = %+v, want 2 lines / 1 file", st)
+	}
+	if st := stats[second]; st.Lines != 1 || st.Files != 1 {
+		t.Fatalf("second = %+v, want 1 line / 1 file", st)
+	}
+}

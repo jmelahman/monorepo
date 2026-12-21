@@ -1,0 +1,44 @@
+package git
+
+import (
+	"context"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+func routingEvalRunGit(t *testing.T, dir string, args ...string) string {
+	t.Helper()
+	cmd := exec.Command("git", args...)
+	if dir != "" {
+		cmd.Dir = dir
+	}
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("git %s: %v: %s", strings.Join(args, " "), err, out)
+	}
+	return strings.TrimSpace(string(out))
+}
+
+func TestRoutingEvalCommitNumstatsMapsShortPrefixes(t *testing.T) {
+	dir := t.TempDir()
+	routingEvalRunGit(t, dir, "init", "-q")
+	routingEvalRunGit(t, dir, "config", "user.name", "test")
+	routingEvalRunGit(t, dir, "config", "user.email", "test@example.com")
+	if err := os.WriteFile(filepath.Join(dir, "a.txt"), []byte("one\ntwo\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	routingEvalRunGit(t, dir, "add", "a.txt")
+	routingEvalRunGit(t, dir, "commit", "-q", "-m", "first")
+	first := routingEvalRunGit(t, dir, "rev-parse", "HEAD")
+	shortFirst := first[:7]
+	stats := CommitNumstats(context.Background(), dir, []string{shortFirst, first})
+	if st := stats[shortFirst]; st.Lines != 2 || st.Files != 1 {
+		t.Fatalf("abbreviated first = %+v, want 2 lines / 1 file (stats=%+v)", st, stats)
+	}
+	if st := stats[first]; st.Lines != 2 || st.Files != 1 {
+		t.Fatalf("full first alongside short = %+v, want 2 lines / 1 file", st)
+	}
+}

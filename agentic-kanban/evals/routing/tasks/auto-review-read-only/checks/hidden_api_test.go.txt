@@ -1,0 +1,39 @@
+package api
+
+import (
+	"slices"
+	"testing"
+
+	"github.com/jmelahman/kanban/internal/harness"
+)
+
+func TestRoutingEvalAutoReviewerArgv(t *testing.T) {
+	tests := []struct {
+		name     string
+		reviewer string
+		model    string
+		want     []string
+	}{
+		{"opencode read-only agent", "opencode", "", []string{"opencode", "run", "--archived", "--standalone", "--format", "json", "--agent", "auto-review"}},
+		{"opencode configured model", "opencode", "opencode-go/test-model", []string{"opencode", "run", "--archived", "--standalone", "--format", "json", "--agent", "auto-review", "--model", "opencode-go/test-model"}},
+		{"claude plan mode", "claude", "", []string{"claude", "-p", "--output-format", "json", "--permission-mode", "plan", "--tools", "Read,Grep,Glob"}},
+		{"claude configured model", "claude", "sonnet", []string{"claude", "-p", "--output-format", "json", "--permission-mode", "plan", "--tools", "Read,Grep,Glob", "--model", "sonnet"}},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := autoReviewerArgv(tc.reviewer, tc.model)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !slices.Equal(got, tc.want) {
+				t.Fatalf("argv = %v, want %v", got, tc.want)
+			}
+		})
+	}
+	if _, err := autoReviewerArgv("nope", ""); err == nil {
+		t.Fatal("unsupported reviewer should error")
+	}
+	if harness.OpencodeReviewerAgent != "auto-review" {
+		t.Fatalf("OpencodeReviewerAgent = %q", harness.OpencodeReviewerAgent)
+	}
+}

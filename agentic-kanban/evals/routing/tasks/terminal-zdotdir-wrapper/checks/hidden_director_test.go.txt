@@ -1,0 +1,43 @@
+package director
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+func TestRoutingEvalZdotdirKeepsWrapperAndWrapsZlogin(t *testing.T) {
+	historyDir := t.TempDir()
+	userDir := t.TempDir()
+	zdotdir, histfile, err := prepareBoardShellZdotdir(historyDir, userDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	read := func(name string) string {
+		t.Helper()
+		raw, err := os.ReadFile(filepath.Join(zdotdir, name))
+		if err != nil {
+			t.Fatalf("read %s: %v", name, err)
+		}
+		return string(raw)
+	}
+	wrapperPin := "ZDOTDIR='" + zdotdir + "'"
+	if !strings.Contains(read(".zlogin"), histfile) {
+		t.Fatal(".zlogin does not pin HISTFILE")
+	}
+	if !strings.Contains(read(".zlogin"), wrapperPin) {
+		t.Fatal(".zlogin does not restore wrapper ZDOTDIR")
+	}
+	if !strings.Contains(read(".zshrc"), wrapperPin) {
+		t.Fatal(".zshrc does not restore wrapper ZDOTDIR")
+	}
+	if !strings.Contains(read(".zshrc"), histfile) {
+		t.Fatal(".zshrc does not pin HISTFILE")
+	}
+	for _, name := range []string{".zshenv", ".zprofile"} {
+		if !strings.Contains(read(name), wrapperPin) {
+			t.Fatalf("%s does not keep wrapper ZDOTDIR", name)
+		}
+	}
+}

@@ -1,0 +1,6 @@
+#!/usr/bin/env bash
+set -euo pipefail
+cp "$CHECKS/checks/hidden_harness_test.go.txt" "$WORKTREE/internal/harness/zz_routing_eval_test.go"
+trap 'rm -f "$WORKTREE/internal/harness/zz_routing_eval_test.go"' EXIT
+cd "$WORKTREE"
+go test ./internal/harness -run '^TestRoutingEval' -count=1
