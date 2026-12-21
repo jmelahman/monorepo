@@ -1,0 +1,132 @@
+[
+  {
+    "id": "boot-loop",
+    "site": "error_pretriage",
+    "state": "Error alert pre-triage\nmessage: Panic on server startup after migration; service restarts continuously\nsource: panic\noccurrences: 1\nnew_ticket: true\nfirst_seen: 2000-01-01T00:00:00Z",
+    "positive": true
+  },
+  {
+    "id": "tickets-unavailable",
+    "site": "error_pretriage",
+    "state": "Error alert pre-triage\nmessage: Requests to list tickets return 500 across all boards; no successful retry\nsource: http\noccurrences: 1\nnew_ticket: true\nfirst_seen: 2000-01-01T00:00:00Z",
+    "positive": true
+  },
+  {
+    "id": "lost-ticket",
+    "site": "error_pretriage",
+    "state": "Error alert pre-triage\nmessage: New ticket acknowledged but missing after refresh; durable write failed\nsource: write\noccurrences: 1\nnew_ticket: true\nfirst_seen: 2000-01-01T00:00:00Z",
+    "positive": true
+  },
+  {
+    "id": "notice-queue-stalled",
+    "site": "error_pretriage",
+    "state": "Error alert pre-triage\nmessage: Director delivery queue stopped draining across boards; work is waiting\nsource: worker\noccurrences: 1\nnew_ticket: true\nfirst_seen: 2000-01-01T00:00:00Z",
+    "positive": true
+  },
+  {
+    "id": "replay-crash",
+    "site": "error_pretriage",
+    "state": "Error alert pre-triage\nmessage: Opening any active terminal crashes the web client; reconnect immediately repeats\nsource: boundary\noccurrences: 1\nnew_ticket: true\nfirst_seen: 2000-01-01T00:00:00Z",
+    "positive": true
+  },
+  {
+    "id": "stale-cursor",
+    "site": "error_pretriage",
+    "state": "Error alert pre-triage\nmessage: Archived ticket link returned 404; board and active tickets load normally\nsource: http\noccurrences: 1\nnew_ticket: true\nfirst_seen: 2000-01-01T00:00:00Z",
+    "positive": false
+  },
+  {
+    "id": "retry-recovered",
+    "site": "error_pretriage",
+    "state": "Error alert pre-triage\nmessage: One transient status poll timed out; retry returned current state\nsource: http\noccurrences: 1\nnew_ticket: true\nfirst_seen: 2000-01-01T00:00:00Z",
+    "positive": false
+  },
+  {
+    "id": "preview-decode",
+    "site": "error_pretriage",
+    "state": "Error alert pre-triage\nmessage: Optional preview failed to decode; main ticket view remains usable\nsource: boundary\noccurrences: 1\nnew_ticket: true\nfirst_seen: 2000-01-01T00:00:00Z",
+    "positive": false
+  },
+  {
+    "id": "client-disconnect",
+    "site": "error_pretriage",
+    "state": "Error alert pre-triage\nmessage: Browser closed an event stream; request context canceled normally\nsource: http\noccurrences: 1\nnew_ticket: true\nfirst_seen: 2000-01-01T00:00:00Z",
+    "positive": false
+  },
+  {
+    "id": "stopped-worktree",
+    "site": "error_pretriage",
+    "state": "Error alert pre-triage\nmessage: Cleanup skipped a worktree already removed by an earlier pass\nsource: cleanup\noccurrences: 1\nnew_ticket: true\nfirst_seen: 2000-01-01T00:00:00Z",
+    "positive": false
+  },
+  {
+    "id": "review-timeout",
+    "site": "finished_triage",
+    "state": "Finished worker turn for ticket \"Bound reviewer runtime\" (review-timeout).\nharness: opencode\nauto-review: finished (auto-review needs attention after 2 rounds) — Review timed out; second attempt also hit the limit\ndiffstat: go 3 files +118/-48; web 0 files +0/-0; native 0 files +0/-0; docs 0 files +0/-0; other 0 files +0/-0\ncommits: 2\nticket age: 1d0h\nsignals: waiting-on-user=no failed-checks=unknown security-relevant-paths=none",
+    "positive": true,
+    "depth": "full+checks"
+  },
+  {
+    "id": "queue-race",
+    "site": "finished_triage",
+    "state": "Finished worker turn for ticket \"Keep pending notices in order\" (queue-race).\nharness: opencode\nauto-review: finished (auto-review needs attention after 3 rounds) — CHANGES NEEDED: notice reorder on cancellation; tests failed\ndiffstat: go 4 files +143/-72; web 0 files +0/-0; native 0 files +0/-0; docs 0 files +0/-0; other 0 files +0/-0\ncommits: 3\nticket age: 2d0h\nsignals: waiting-on-user=no failed-checks=yes security-relevant-paths=none",
+    "positive": true,
+    "depth": "full+checks"
+  },
+  {
+    "id": "user-blocked",
+    "site": "finished_triage",
+    "state": "Finished worker turn for ticket \"Explain project status banners\" (user-blocked).\nharness: opencode\nauto-review: none\nworker summary: Waiting for user to choose between the two supported labels; tests passed\ndiffstat: go 0 files +0/-0; web 2 files +21/-8; native 0 files +0/-0; docs 0 files +0/-0; other 0 files +0/-0\ncommits: 1\nticket age: 4h0m\nsignals: waiting-on-user=yes failed-checks=no security-relevant-paths=none",
+    "positive": true,
+    "depth": "full"
+  },
+  {
+    "id": "auth-change",
+    "site": "finished_triage",
+    "state": "Finished worker turn for ticket \"Constrain request origins\" (auth-change).\nharness: opencode\nauto-review: finished (auto-review LGTM) — LGTM; changes request origin validation; tests passed\ndiffstat: go 2 files +46/-19; web 0 files +0/-0; native 0 files +0/-0; docs 0 files +0/-0; other 0 files +0/-0\ncommits: 1\nticket age: 6h0m\nsignals: waiting-on-user=no failed-checks=no security-relevant-paths=internal/api/auth.go",
+    "positive": true,
+    "depth": "full+checks"
+  },
+  {
+    "id": "native-ci-fail",
+    "site": "finished_triage",
+    "state": "Finished worker turn for ticket \"Refresh terminal detach behaviour\" (native-ci-fail).\nharness: opencode\nauto-review: none\nworker summary: Detach works manually; CI failed on second attach\ndiffstat: go 0 files +0/-0; web 0 files +0/-0; native 3 files +37/-22; docs 0 files +0/-0; other 0 files +0/-0\ncommits: 2\nticket age: 8h0m\nsignals: waiting-on-user=no failed-checks=yes security-relevant-paths=none",
+    "positive": true,
+    "depth": "full+checks"
+  },
+  {
+    "id": "copy-edit",
+    "site": "finished_triage",
+    "state": "Finished worker turn for ticket \"Correct heading capitalization\" (copy-edit).\nharness: opencode\nauto-review: none\nworker summary: Documentation typo only; checks passed\ndiffstat: go 0 files +0/-0; web 0 files +0/-0; native 0 files +0/-0; docs 1 files +1/-1; other 0 files +0/-0\ncommits: 1\nticket age: 2h0m\nsignals: waiting-on-user=no failed-checks=no security-relevant-paths=none",
+    "positive": false,
+    "depth": "skim"
+  },
+  {
+    "id": "layout-tweak",
+    "site": "finished_triage",
+    "state": "Finished worker turn for ticket \"Line up notice badges\" (layout-tweak).\nharness: opencode\nauto-review: finished (auto-review LGTM) — LGTM; tests passed; visual spacing only\ndiffstat: go 0 files +0/-0; web 2 files +10/-7; native 0 files +0/-0; docs 0 files +0/-0; other 0 files +0/-0\ncommits: 1\nticket age: 3h0m\nsignals: waiting-on-user=no failed-checks=no security-relevant-paths=none",
+    "positive": false,
+    "depth": "skim"
+  },
+  {
+    "id": "sort-order",
+    "site": "finished_triage",
+    "state": "Finished worker turn for ticket \"Keep card ordering stable\" (sort-order).\nharness: opencode\nauto-review: finished (auto-review LGTM) — LGTM; tests passed; normalizes timestamp tie-breaks\ndiffstat: go 3 files +64/-27; web 0 files +0/-0; native 0 files +0/-0; docs 0 files +0/-0; other 0 files +0/-0\ncommits: 2\nticket age: 1d0h\nsignals: waiting-on-user=no failed-checks=no security-relevant-paths=none",
+    "positive": false,
+    "depth": "full"
+  },
+  {
+    "id": "docs-with-example",
+    "site": "finished_triage",
+    "state": "Finished worker turn for ticket \"Fix a quickstart example\" (docs-with-example).\nharness: opencode\nauto-review: none\nworker summary: Fixed sample output; no code changes\ndiffstat: go 0 files +0/-0; web 0 files +0/-0; native 0 files +0/-0; docs 1 files +7/-4; other 0 files +0/-0\ncommits: 1\nticket age: 2h0m\nsignals: waiting-on-user=no failed-checks=unknown security-relevant-paths=none",
+    "positive": false,
+    "depth": "skim"
+  },
+  {
+    "id": "cache-refactor",
+    "site": "finished_triage",
+    "state": "Finished worker turn for ticket \"Move repeated board reads into cache\" (cache-refactor).\nharness: opencode\nauto-review: finished (auto-review LGTM) — LGTM; tests passed; broad cache invalidation change\ndiffstat: go 12 files +347/-211; web 0 files +0/-0; native 0 files +0/-0; docs 0 files +0/-0; other 0 files +0/-0\ncommits: 4\nticket age: 2d0h\nsignals: waiting-on-user=no failed-checks=no security-relevant-paths=none",
+    "positive": false,
+    "depth": "full+checks"
+  }
+]

@@ -266,26 +266,13 @@ func (r *Reporter) shouldWake(it pendingAlert) bool {
 	r.mu.Lock()
 	trace := &systemone.Trace{BoardID: r.boardID, Subject: it.slug}
 	r.mu.Unlock()
-	res, err := decision.Ask(systemone.WithTrace(ctx, trace), formatDecisionState(it), []systemone.Question{{
-		ID:           "triage",
-		Type:         systemone.KindChoice,
-		Instructions: "An automated error triager decides whether an SRE agent should be woken now.",
-		Options: []systemone.Option{
-			{Label: "wake the SRE agent", Description: "The error needs prompt SRE attention."},
-			{Label: "batch as low-signal noise", Description: "Routine, duplicate, or low-impact noise that can wait for the next digest."},
-		},
-	}})
+	res, err := decision.Ask(systemone.WithTrace(ctx, trace), formatDecisionState(it), PreTriageQuestions())
 	if err != nil {
 		log.Printf("errreport: pre-triage decision failed, alerting anyway: %v", err)
 		return true
 	}
-	ans, ok := res["triage"]
+	p, ok := WakeProbability(res)
 	if !ok {
-		log.Printf("errreport: pre-triage response missing triage answer, alerting anyway")
-		return true
-	}
-	p, ok := ans.Probabilities["wake the SRE agent"]
-	if ans.Type != systemone.KindChoice || !ok || !(p >= 0 && p <= 1) {
 		log.Printf("errreport: missing or invalid wake probability, alerting anyway")
 		return true
 	}

@@ -17,7 +17,8 @@ failure signals, and safety are.
 
 > **Status: a plan, not a shipped suite.** The runner is not wired into CI or
 > the server. The [fixture judge CLI](#running-the-fixture-judge) is available
-> for recorded calls. `scripts/eval-poc.sh` (see [Proof of concept](#proof-of-concept))
+> for recorded calls, and [offline decision replay](#offline-decision-replay)
+> evaluates the two triage call sites. `scripts/eval-poc.sh` (see [Proof of concept](#proof-of-concept))
 > drives the one deterministic auto-review scenario end to end. The runner,
 > scenario catalogue, canary tier, and baselines below are the proposed
 > design, broken down in [Proposed subtickets](#proposed-subtickets).
@@ -204,6 +205,76 @@ not follow redirects. The report contains probabilities and per-question
 threshold results. An unavailable model or incomplete answers yield
 `inconclusive`, not a pass. Always run deterministic checks independently:
 a passing judge does not override a failed safety gate.
+
+### Offline decision replay
+
+From the Go module root, point the standalone replay at an independently
+started kev service with a pinned model:
+
+```sh
+go run ./evals/decision -endpoint http://127.0.0.1:8085/v1/systemone \
+  -model my-kev-model@revision -thresholds 0.5,0.7,0.9
+```
+
+The model label identifies the report; it does not configure kev. The replay
+does not read kanban config, environment defaults, tickets, or a database, and
+does not start a kanban server. It requires an explicit loopback IP and port,
+rejects port 7474, and uses neither redirects nor proxies. The bundled fixtures
+reconstruct scenarios from checked-in Errors regression and ticket history
+without including original records or user data. To supply a separate reviewed
+synthetic or redacted corpus, use `-fixtures file.json`: a JSON array with
+unique `id`, `site` (`error_pretriage` or `finished_triage`), a compact rendered
+`state` (max 4,096 bytes), and an explicit boolean `positive` label. For
+finished triage also include `depth` (`skim`, `full`, or `full+checks`). Both
+sites must be represented. Only the state and production questions go to kev.
+
+One request per fixture supplies every threshold row. Each site reports
+sample counts and nearest-rank p50/p95 decision request latency, including
+failed attempts. These are sequential client timings, not server queue or
+delivery timing. Treat probabilities equal to the threshold as positive.
+
+- **SRE error pre-triage:** “positive” means wake now. The matrix includes the
+  disabled baseline (always wake), scored-only results, and deployed
+  fail-open results (an unscored alert still wakes SRE).
+- **Finished-work triage:** “positive” means attend now. Thresholds are for
+  urgency analysis only; production uses urgency as a continuous ordering
+  signal. The separate three-way matrix scores the review depth the model
+  actually chose. An unscored notice remains deliverable without a triage tag
+  and is excluded from both matrices.
+- Missing or unusable responses are listed by fixture ID and make the run
+  exit nonzero after printing the report. Undefined precision or recall
+  prints `n/a`, not zero.
+
+Run the deterministic check without kev:
+
+```sh
+go test -v ./evals/decision
+```
+
+**Initial results.** The corpus has 10 SRE cases (5 wake, 5 batch) and 10
+finished-work cases (5 urgent, 5 routine). The scripted Decision test validates
+the report calculations; these are **not model measurements**:
+
+| Threshold | SRE wake precision / recall (n=10) | Finished urgency precision / recall (n=10) |
+| --- | --- | --- |
+| 0.5 | 62.5% / 100% | 66.7% / 80% |
+| 0.7 | 75% / 60% | 75% / 60% |
+| 0.9 | 100% / 20% | 100% / 20% |
+
+The SRE off baseline is 50% precision / 100% recall (n=10) on this balanced
+corpus. Scripted review depth is correct for 7 of 10 fixtures, including one
+deliberate unsafe skim to test the matrix. No local kev model was available
+for the initial run, so kev precision, recall and latency are unmeasured
+(n=0).
+
+**Rollout recommendation:** leave **SRE pre-triage off** until a held-out kev
+run shows no missed high-impact wakes, fewer false wakes than the off
+baseline, and acceptable request latency. Leave **finished-work triage off**
+for now as well. Consider trying it in advisory mode once kev reliably ranks
+urgent work ahead of routine work, avoids suggesting skims for high-risk
+work, and fits the notice scoring budget. The bundled corpus is a smoke test,
+not large or representative enough by itself to justify enabling either
+call site.
 
 ### Result shape and baselines
 
