@@ -49,7 +49,10 @@
           agents = pkgs.symlinkJoin {
             name = "kanban-agents";
             paths = [
-              agentPkgs.claude-code
+              # Remove the pin once nixpkgs ships >= 2.1.354.
+              (agentPkgs.claude-code.override {
+                manifest = nixpkgs.lib.importJSON ./nix/claude-code-manifest.json;
+              })
               agentPkgs.antigravity-cli
               agentPkgs.opencode
               # codex is free-licensed, so it needs no unfreeAgents entry.

@@ -1,5 +1,11 @@
-{ config, pkgs, ... }:
+{ config, lib, pkgs, ... }:
 
+let
+  # Remove the pin once nixpkgs ships >= 2.1.354.
+  claudeCodePinned = pkgs.claude-code.override {
+    manifest = lib.importJSON ../claude-code-manifest.json;
+  };
+in
 {
   boot.loader = {
     systemd-boot.enable = true;
@@ -73,7 +79,7 @@
   environment.systemPackages = with pkgs; [
     antigravity-cli
     bat
-    claude-code
+    claudeCodePinned
     ethtool
     fd
     fzf
