@@ -626,14 +626,15 @@ struct FTune
 	double Elbow = 1.0; // the elbows' swing
 	double Flex = 14.0; // degrees an elbow may bend or straighten from the take's
 	bool bOver = false; // the arms seen over the bars: standing, they go with the view
-	// On a TT's base bar: how far the elbow swings, from up over the pads to out and back, and how
-	// far the skin's hinge is from the way a take's all but straight arm happens to bow.
-	double Swing = 0.0, Hinge = 0.0;
+	// On a TT's base bar, degrees: how far the elbow swings round the arm, and how far the skin's
+	// hinge is from the way the take's arm bows; and how far the shoulders sink under the view, cm.
+	double Swing = 0.0, Hinge = 0.0, Sink = 0.0;
+	double Pads = 0.0; // 1 where arm rests hold the elbows, and the shoulder blades take up the body's movement
 };
 inline constexpr FTune RoadTune{1.0, 1.0, 14.0};
-inline constexpr FTune AeroTune{0.4, 0.4, 5.0, false, 170.0};    // the forearms rest on the pads
+inline constexpr FTune AeroTune{0.4, 0.4, 5.0, false, 0.0, 0.0, 0.0, 1.0};
 inline constexpr FTune CockpitTune{0.55, 1.0, 9.0, true}; // the folded shoulders stay out of the frame
-inline constexpr FTune AeroCockpitTune{0.3, 0.4, 5.0, true, 110.0, 75.0};
+inline constexpr FTune AeroCockpitTune{0.3, 0.4, 5.0, true, -140.0, 120.0, 6.0};
 
 // Turns a bone about its own joint, or moves it, with every bone below it.
 inline void Move(FPose& P, int Bone, const FRot& R, const FVec& Shift = {})
@@ -702,27 +703,29 @@ struct FGrip
 {
 	FVec At, Along;
 };
-inline constexpr FGrip Extension{{71.25, 4.63, 96.85}, {0.692, -0.068, 0.719}};
+inline constexpr FGrip Extension{{67.24, 5.5, 105.37}, {0.459, 0.0, 0.888}};
 inline constexpr FGrip BaseBar{{57.5, 18.6, 88.3}, {0.995, 0.0, 0.1}};
 
-// A hand part way from the extension (T 0) to the base bar (1): lifted clear, over, and down, with
-// the fist turned from the one bar to the other: palm down on the extension, and in on the base
-// bar's horn, as on a road bike's hoods.
-inline constexpr double PalmIn = 88.0;
-// Where the bar lies in a right hand's own frame. The cockpit's fists sit further back along the
-// extensions than the chase view's, so the turn is about the palm, not a place on the bar.
-inline constexpr FVec Palm{-0.1, -8.0, 5.1};
+// Where the bar lies in a right hand's own frame.
+inline constexpr FVec Palm{-0.42, -10.22, 3.78};
+// A fist holds the extension's rising end thumb up, palm in. From outside it holds the base bar's
+// horn just so, tipped forward. Over the bars, where the elbows stay low and wide, that would break
+// the wrist: there it tips only part of the way and rolls over the horn, degrees, palm down.
+inline constexpr double OverTip = 0.2, OverRoll = 20.0;
 inline FVec PalmOf(const FBone& Hand, bool bRight)
 {
 	return Hand.Rot * (bRight ? Palm : FVec{-Palm.X, Palm.Y, Palm.Z});
 }
-inline FBone Regrip(const FBone& Hand, bool bRight, double T)
+// A hand part way from the extension (T 0) to the base bar (1): lifted clear, over, and down, the
+// fist turning about its palm from the one bar to the other.
+inline FBone Regrip(const FBone& Hand, bool bRight, double T, bool bOver = false)
 {
 	const auto Mirror = [bRight](const FVec& V) { return bRight ? V : FVec{V.X, -V.Y, V.Z}; };
 	const FVec From = Hand.At + PalmOf(Hand, bRight), To = Mirror(BaseBar.At);
 	const FVec Horn = Unit(Mirror(BaseBar.Along), {1.0, 0.0, 0.0});
 	const FRot Whole = Between(Unit(Mirror(Extension.Along), {1.0, 0.0, 0.0}), Horn);
-	const FRot Turn = About(Horn, (bRight ? -PalmIn : PalmIn) * T * Rad) * Mix(FRot{}, Whole, T);
+	const double Tip = bOver ? OverTip : 1.0, Roll = bOver ? (bRight ? OverRoll : -OverRoll) : 0.0;
+	const FRot Turn = About(Horn, Roll * T * Rad) * Mix(FRot{}, Whole, Tip * T);
 	const FVec Fist = Lerp(From, To, T) + FVec{0.0, 0.0, 16.0 * T * T * (1.0 - T) * (1.0 - T) * 5.0};
 	return {Fist + Turn * (Hand.At - From), (Turn * Hand.Rot).Normal()};
 }
@@ -741,7 +744,7 @@ inline FContacts Standing(FContacts On, const FOffsets& O, bool bOver = false)
 	{
 		if (O.Base[S] > 0.0)
 		{
-			On.Hand[S] = Regrip(On.Hand[S], S == 1, O.Base[S]);
+			On.Hand[S] = Regrip(On.Hand[S], S == 1, O.Base[S], bOver);
 		}
 		if (O.Stand > 0.0 && !bOver)
 		{
@@ -775,7 +778,7 @@ inline double SoftMin(double A, double B, double K)
 inline constexpr FVec StandShift{17.0, 0.0, 4.0};
 inline constexpr double StandElbow = 38.0, StandStill = 0.85;
 // The base bar is wider and lower than the hoods, and the far elbow would lock at full rock.
-inline constexpr double BaseElbow = 52.0;
+inline constexpr double BaseElbow = 60.0;
 inline double StandBend(double Base) { return StandElbow + (BaseElbow - StandElbow) * Base; }
 
 // How far to tip the body back about the hips for the elbows to bend by Bend, degrees, nose
@@ -811,7 +814,7 @@ inline void Solve(FPose& P, const FContacts& Held, const FOffsets& O, double Ste
 	{
 		if (Tune.bOver)
 		{
-			Shift = Shift + O.Eye;
+			Shift = Shift + O.Eye - FVec{0.0, 0.0, Tune.Sink * std::min(O.Base[0], O.Base[1])};
 		}
 		else
 		{
@@ -862,7 +865,7 @@ inline void Solve(FPose& P, const FContacts& Held, const FOffsets& O, double Ste
 		const double Took = BendOf(A, B, Length(Was[Upper + 2].At - Was[Upper].At));
 		// The base bar is nearer than the extensions, so a TT rider's elbows fold until the hips rise,
 		// and over the bars, whose view stays low, they stay folded.
-		const double Folded = Took + (Tune.bOver ? 60.0 : 35.0) * O.Base[S];
+		const double Folded = Took + 24.0 * O.Base[S];
 		const double Bend = Tune.bOver ? Folded : Folded + (StandBend(O.Base[S]) - Folded) * Up;
 		// Stood up, and with a hand on its way between grips, the arm is free of the take's bend.
 		// It frees up as soon as the hand leaves, or the first of the reach would tug the shoulder.
@@ -871,6 +874,8 @@ inline void Solve(FPose& P, const FContacts& Held, const FOffsets& O, double Ste
 		const double Flex = (Tune.Flex + O.Flex * Tune.Elbow) * (1.0 - Free) + 34.0 * Free + 1.2 * std::abs(Steer);
 		const double Far = Span(A, B, std::max(Bend - Flex, std::min(Bend, 10.0 + 4.0 * Free)));
 		const double Near = Span(A, B, std::min(Bend + Flex, 125.0));
+		const double Rests = O.bActive ? Tune.Pads * (1.0 - Free) : 0.0;
+		const FVec Rest = SteerPivot + Bars * (Was[Upper + 1].At - SteerPivot);
 		const FVec Root = P[Collar].At;
 		const double Bone = Length(P[Upper].At - Root);
 		FVec Joint = P[Upper].At;
@@ -879,12 +884,22 @@ inline void Solve(FPose& P, const FContacts& Held, const FOffsets& O, double Ste
 			const double D = Length(Joint - Hand.At);
 			// Standing, the shoulders move enough to come up against both limits every stroke.
 			const double Reach = -SoftMin(-SoftMin(D, Far, 4.0 * Free), -Near, 4.0 * Free);
-			const FVec Want = Hand.At + (Joint - Hand.At) * (Reach / std::max(D, 1e-6));
+			const FVec Hung = Hand.At + (Joint - Hand.At) * (Reach / std::max(D, 1e-6));
+			const FVec Want = Lerp(Hung, Rest + Unit(Joint - Rest, {0.0, 0.0, 1.0}) * A, Rests);
 			Joint = Root + Unit(Want - Root, {0.0, Side, 0.0}) * Bone;
 		}
 		Move(P, Collar, Between(Unit(P[Upper].At - Root, {0.0, Side, 0.0}), Unit(Joint - Root, {0.0, Side, 0.0})));
 		const double Out = std::clamp(O.Elbow[S] * Tune.Elbow, -12.0, 20.0) + (Tune.Swing + Tune.Hinge) * O.Base[S];
-		PlaceLimb(P, Was, Upper, Hand, O.bActive ? -Side * Out : 0.0, O.bActive ? Side * Tune.Hinge * O.Base[S] : 0.0);
+		const double Swivel = O.bActive ? -Side * Out : 0.0, Hinge = O.bActive ? Side * Tune.Hinge * O.Base[S] : 0.0;
+		PlaceLimb(P, Was, Upper, Hand, Swivel, Hinge);
+		if (Rests > 0.0)
+		{
+			// Swing the elbow on to its rest.
+			const FVec Arm = Unit(Hand.At - P[Upper].At, {1.0, 0.0, 0.0});
+			const FVec Is = P[Upper + 1].At - P[Upper].At, Want = Rest - P[Upper].At;
+			const double Off = std::atan2(Dot(Cross(Is, Want), Arm), Dot(Is, Want) - Dot(Is, Arm) * Dot(Want, Arm));
+			PlaceLimb(P, Was, Upper, Hand, Swivel + Rests * Off / Rad, Hinge);
+		}
 		PlaceLimb(P, Was, S == 0 ? ThighL : ThighR, On.Foot[S], O.bActive ? -Side * std::clamp(O.Knee[S], -4.0, 12.0) : 0.0);
 	}
 }

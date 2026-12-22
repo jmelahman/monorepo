@@ -42,7 +42,7 @@ default). Use a separate output folder per combination: filenames are shared.
 | `road` | `midnight`, `coral` | Original dropped stays, 50 mm rims, compact drops |
 | `endurance` | `jade`, `pearl` | Round main tubes, stays and post, high stay junction, 30 mm rims, 90 mm stem and 32 mm spacers |
 | `gravel` | `ochre`, `sage` | 38 mm casing, more chainstay clearance, higher seat stays, 35 mm rims, drops flared to 516 mm |
-| `tt` | `ion`, `orchid` | Deeper down tube, 82 mm rims, bullhorn base bar, brake blades, padded rests and ski-tip extensions |
+| `tt` | `ion`, `orchid` | Deeper down tube, 82 mm rims, bullhorn base bar, brake blades, hollow padded arm rests and extensions that rise to an upright grip |
 
 ```sh
 blender -b -P build_bike.py -- --variant gravel --colorway sage --out ../out/bike-variants/gravel-sage --views hero
@@ -56,8 +56,9 @@ The TT Ion folder also contains the matched drive-side view.
 
 All presets retain the road wheelbase, pivots, axes, drivetrain, root and nine mesh
 names below. The gravel tyre gains width, not height, to keep the axles and ground
-contact fixed. The TT controls steer with `Fork`. Different hand positions on the
-endurance and TT bikes will need rider pose adjustments before use in-game.
+contact fixed. The TT controls steer with `Fork`. The endurance and TT
+bikes have rider fits of their own (`rider/build_rider.py --bike-blend`). After moving the TT rests or
+extensions, fit both riders again, dump their takes and update the grips in `RiderMotion.h`.
 
 ## Road geometry (mm)
 

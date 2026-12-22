@@ -256,14 +256,12 @@ calibrated on the road bike to the old absolute targets (0.542 m, 0.802 m). `--s
 prints any bike blend's landmarks before a fit build.
 
 Aerobars have no hoods and no drops (`BikeRef.is_aero`: the grip tape runs to the tips). The
-aero grip (`place_aero`) rests each palm on its extension's taped run, a hand's width back
-from the ski-tip plug, palms down along the tube's measured rise with the wrist cocked past
-it, and holds each effort's back `AERO_FLATTER` degrees flatter for the tuck. The forearms
-press along the extensions' level run behind the hands (`settle_forearms`, the arm pole's
-height bisected on the forearm's nearest vertex): the pursuit rest. On these bars the wing
-pads sit 5-6 cm below the extension run, too low for the elbows to reach at any hand
-position, so the arms take the run itself as their rest and sink about 9 mm into the tube
-near the wrist — the pose's one measured gap, hidden under the forearm from the side.
+aero grip (`place_aero`) closes a fist round each extension's upright taped run, palms facing in,
+thumb over the top and wrist nearly straight, and holds each effort's back `AERO_FLATTER` degrees
+flatter for the tuck. The forearms lie in the padded rests just ahead of the elbows
+(`settle_forearms`), nearly parallel, with the elbows bent 65-75 degrees from straight. The
+extensions and rests were moved to suit that arm (`bike/build_bike.py`), not the arm to suit them.
+As the hips rock, the flesh presses at most 3.5 mm into the padding.
 `Cockpit` keeps the same grip: the close-up rides the extensions too.
 
 ## Skeleton
@@ -353,8 +351,8 @@ elbow, looks to the exit with the head nearer level, pedals through the shoulder
 effort and drifts on noise that never repeats. It moves the pelvis, back, shoulder blades and head,
 then two-bone IK puts the hands on the steered bars and the feet on the pedals. The takes say where
 those are, so a new body or bike needs only its own takes. The Motion setting scales it; Off, the
-pacers, the PR ghost and the Kit preview play the takes alone. TT fits move less (`AeroTune`), as
-their arms are nearly straight and rest on the pads.
+pacers, the PR ghost and the Kit preview play the takes alone. TT fits move less (`AeroTune`), and
+their elbows stay on the arm rests while the back moves above them (`FTune::Pads`).
 
 Speed adds its own part to the effort's. From 35 km/h, growing with the speed squared to 70, gusts
 nudge the head and shoulders and the rider makes small corrections. Fast with little power, the torso
@@ -366,8 +364,8 @@ forward and 4 cm up, over the bottom bracket, the arms straighter (elbows bent a
 hoods, 52 on a TT base bar), the heels 8 degrees higher and the bike rocking 6 to 8 degrees each way,
 away from the pushing leg. The same solver keeps the hands and feet on the bike. On a TT bike one hand,
 then the other, goes to the base bar before the hips rise, and back after they are down. On the
-extensions the palms face down; on the base bar's horns they face in, as on the hoods, and the elbows
-swing out and back (`FTune::Swing` and `Hinge`). The fist turns about its own palm (`PalmOf`). Up takes
+extensions and on the base bar's horns the palms face in; in the cockpit view the standing fist rolls
+partly palm down (`OverTip`, `OverRoll`), with the elbows out (`FTune::Swing` and `Hinge`). The fist turns about its own palm (`PalmOf`). Up takes
 about 1.5 turns of the pedals and down 1.75, both starting as a pedal comes over the top.
 
 The rider stands (`FStand`; powers are shares of FTP):

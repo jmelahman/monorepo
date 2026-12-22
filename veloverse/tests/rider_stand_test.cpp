@@ -317,7 +317,6 @@ static void Pose()
 			FWorst W;
 			double KneeIn = 1e9, Below = 180.0, Ahead = -1.0, High = -1e9, Off = 0.0;
 			const FPose Fists = Take(Fit, 1, 0); // round the extensions, on a TT bike
-			const FPose Hoods = Take(0, Seat ? 3 : 1, 0); // on the base bar, the wrists of a road bike's hoods
 			int Poses = 0;
 			// Every effort, crank angle, rock and steer, right up and part of the way.
 			for (double Effort : {0.0, 0.5, 1.0, 1.5, 2.0})
@@ -364,7 +363,7 @@ static void Pose()
 									Solve(P, On, O, Steer, Tune);
 									// Between the two grips the wrist is on its way, and WholeRide() minds its pace.
 									const double Wrist = W.Wrist;
-									Measure(W, Was, P, Standing(On, O, Tune.bOver), Steer, Base > 0.0 ? &Hoods : nullptr);
+									Measure(W, Was, P, Standing(On, O, Tune.bOver), Steer);
 									W.Wrist = Base > 0.0 && Base < 1.0 ? Wrist : W.Wrist;
 									for (int Hand : {HandL, HandR})
 									{

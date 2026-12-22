@@ -4,8 +4,95 @@
 // was. Run with tests/run.sh.
 #include "rider_fits.h"
 
+// The TT bike's arm rests (bike/build_bike.py's AERO_PAD), right side: the middle of the padded
+// hollow, the way it slopes and half its length.
+constexpr FVec PadAt{36.45, 9.5, 91.79}, PadAlong{0.985, 0.0, 0.174};
+constexpr double PadHalf = 4.6;
+// From the elbow-to-wrist line down to the skin that bears on the rest, just ahead of the elbow
+// in the takes, where both riders' meshes press at most 3.5 mm into the 8 mm of padding.
+constexpr double ArmDeep = 2.2;
+
+// Seated on the extensions: the bar runs through both fists, wrists nearly straight, and the
+// forearms lie in their rests, neither through them nor off them, in the takes and in motion.
+static void Aerobars()
+{
+	for (int Fit = 0; Fit < Fits; ++Fit)
+	{
+		for (int Seat = 0; IsAero(Fit) && Seat < 2; ++Seat)
+		{
+			double Fist = 0.0, Tilt = 0.0, Low = 1e9, High = -1e9, Aside = 0.0, Apart = 0.0, BendLeast = 180.0, BendMost = 0.0;
+			int Poses = 0;
+			for (int Which = Seat ? 3 : 0; Which < (Seat ? 4 : 3); ++Which)
+			{
+				for (int Frame = 0; Frame < TakeFrames; ++Frame)
+				{
+					const FPose Was = Take(Fit, Which, Frame);
+					for (double Scale : {0.0, 0.6, 1.0, 1.5}) // 0 is the take itself
+					{
+						for (double Wind : {0.0, 1.0})
+						{
+							FMotion M;
+							M.Time = 37.0 * ++Poses;
+							M.BreathPhase = std::fmod(0.31 * Poses, 1.0);
+							M.Labour = 0.5 * Which;
+							M.Scale = Scale;
+							M.Rough = 1.0;
+							M.Pedalling.X = 1.0;
+							M.Wind = M.Tuck.X = Wind;
+							FInput In;
+							In.Scale = Scale;
+							In.Effort = std::min(Which, 2);
+							In.Crank = 2.0 * Pi * Frame / TakeFrames;
+							FPose P = Was;
+							if (Scale > 0.0)
+							{
+								Solve(P, ContactsOf(Was), M.Offsets(In), 0.0, Seat ? AeroCockpitTune : AeroTune);
+							}
+							FVec Fore[2];
+							for (int S = 0; S < 2; ++S)
+							{
+								const double Side = S ? 1.0 : -1.0;
+								const int Hand = S ? HandR : HandL;
+								const auto Mirror = [Side](const FVec& V) { return FVec{V.X, Side * V.Y, V.Z}; };
+								const FVec Elbow = P[Hand - 1].At, Wrist = P[Hand].At;
+								// How far the bar's line passes from the middle of the fist's hollow.
+								const FVec Off = Wrist + PalmOf(P[Hand], S == 1) - Mirror(Extension.At);
+								Fist = std::max(Fist, Length(Off - Mirror(Extension.Along) * Dot(Off, Mirror(Extension.Along))));
+								Fore[S] = Unit(Wrist - Elbow, {1.0, 0.0, 0.0});
+								Tilt = std::max(Tilt, AngleBetween(P[Hand - 1].Rot.Inverse() * P[Hand].Rot,
+								                                   Was[Hand - 1].Rot.Inverse() * Was[Hand].Rot));
+								for (double Along : {-PadHalf + 1.0, 0.0, PadHalf})
+								{
+									const FVec Pad = Mirror(PadAt) + PadAlong * Along;
+									const FVec Over = Lerp(Elbow, Wrist, (Pad.X - Elbow.X) / (Wrist.X - Elbow.X));
+									const double Up = (Over.Z - Pad.Z) * PadAlong.X;
+									Low = std::min(Low, Up);
+									High = std::max(High, Up);
+									Aside = std::max(Aside, std::abs(Over.Y - Pad.Y));
+								}
+								BendLeast = std::min(BendLeast, Bent(P, Hand - 2));
+								BendMost = std::max(BendMost, Bent(P, Hand - 2));
+							}
+							Apart = std::max(Apart, std::acos(std::clamp(Dot(Fore[0], Fore[1]), -1.0, 1.0)) / Rad);
+						}
+					}
+				}
+			}
+			std::printf("-- %s%s on the extensions, %d poses\n", FitNames[Fit], Seat ? " cockpit" : "", Poses);
+			Check(Fist < 0.3, "the extensions run through the fists, cm off", Fist);
+			Check(Tilt < 10.0, "wrists stay near the take's, degrees", Tilt);
+			Check(Low > ArmDeep - 0.3, "forearms lie on the rests, not in them, cm", Low - ArmDeep);
+			Check(High < ArmDeep + 3.0, "nor off them, cm", High - ArmDeep);
+			Check(Aside < 2.5, "and between their sides, cm from the middle", Aside);
+			Check(Apart < 10.0, "forearms roughly parallel, degrees apart", Apart);
+			std::printf("   elbows bent %.0f to %.0f degrees\n", BendLeast, BendMost);
+		}
+	}
+}
+
 int main()
 {
+	Aerobars();
 	// Every fit, effort, crank angle, steer, bend and Motion level at once, at moments all through
 	// the drifts: the hands and feet, and the joints.
 	for (int Fit = 0; Fit < Fits; ++Fit)

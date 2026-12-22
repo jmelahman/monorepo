@@ -81,11 +81,9 @@ struct FWorst
 	double Wrist = 0.0, HeadTurn = 0.0, Collar = 0.0, Saddle = 0.0;
 };
 
-// Grip is the pose whose wrists these should be near, if not the take's own.
-static void Measure(FWorst& W, const FPose& Was, const FPose& P, const FContacts& On, double Steer, const FPose* Grip = nullptr)
+static void Measure(FWorst& W, const FPose& Was, const FPose& P, const FContacts& On, double Steer)
 {
 	const FRot Bars = Steered(Steer);
-	const FPose& Held = Grip ? *Grip : Was;
 	for (int S = 0; S < 2; ++S)
 	{
 		const int Upper = S ? UpperArmR : UpperArmL, Thigh = S ? ThighR : ThighL;
@@ -103,7 +101,7 @@ static void Measure(FWorst& W, const FPose& Was, const FPose& P, const FContacts
 		W.KneeMin = std::min(W.KneeMin, Bent(P, Thigh));
 		W.KneeMax = std::max(W.KneeMax, Bent(P, Thigh));
 		W.Wrist = std::max(W.Wrist, AngleBetween(P[Hand - 1].Rot.Inverse() * P[Hand].Rot,
-		                                         Held[Hand - 1].Rot.Inverse() * Held[Hand].Rot));
+		                                         Was[Hand - 1].Rot.Inverse() * Was[Hand].Rot));
 		const int Collar = Upper - 1;
 		W.Collar = std::max(W.Collar, AngleBetween(P[Spine3].Rot.Inverse() * P[Collar].Rot,
 		                                           Was[Spine3].Rot.Inverse() * Was[Collar].Rot));
