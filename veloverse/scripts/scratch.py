@@ -15,10 +15,15 @@ Environment:
     OC_SCRATCH_MAX_BYTES        cap in bytes, overrides OC_SCRATCH_MAX_GB
     OC_SCRATCH_MAX_AGE_DAYS     delete scratch files older than this (default 7)
 
+A file that arrived less than 24 hours ago is never deleted, whatever the limits say, and nor is
+anything in a ticket folder holding a keep marker (`touch <root>/<ticket>/.keep`). When that
+leaves the root over its cap, cleanup warns on stderr, naming the largest ticket folders.
+
 Cleanup only ever unlinks regular files under the shared root, walking no symlinks, skipping
 .git and files tracked by git, removing files past the age limit first and then the oldest
-files until the cap is met. A file's age is judged by when it arrived in scratch: the newer of
-its mtime and ctime, so a freshly copied backup with an old mtime is not pruned at once.
+files until the cap is met, subject to the 24-hour floor and keep markers above. A file's age is
+judged by when it arrived in scratch: the newer of its mtime and ctime, so a freshly copied
+backup with an old mtime is not pruned at once.
 """
 
 from __future__ import annotations
@@ -33,6 +38,9 @@ import time
 DEFAULT_ROOT = "/workspace/ue/scratch"
 DEFAULT_MAX_GB = 5.0
 DEFAULT_MAX_AGE_DAYS = 7.0
+# Captures can wait over an hour for Unreal, so younger files may still be another ticket's inputs.
+MIN_AGE_SECONDS = 86400.0
+KEEP_MARKER = ".keep"
 TICKET_ENVS = ("OC_SCRATCH_TICKET", "KANBAN_TICKET", "KANBAN_TICKET_SLUG", "OC_TICKET")
 
 
@@ -222,6 +230,35 @@ def _scratch_files(root):
     return files
 
 
+def _ticket_of(root, path):
+    """The ticket folder under ROOT that holds PATH, or "" for a file in ROOT itself."""
+    parts = os.path.relpath(path, root).split(os.sep)
+    return parts[0] if len(parts) > 1 else ""
+
+
+def _kept(root, ticket):
+    return bool(ticket) and os.path.lexists(os.path.join(root, ticket, KEEP_MARKER))
+
+
+def _warn_over_cap(root, total, cap, files):
+    """Say on stderr that ROOT stays over CAP, and which folders hold the most."""
+    sizes = {}
+    for path, size, _arrived in files:
+        ticket = _ticket_of(root, path)
+        sizes[ticket] = sizes.get(ticket, 0) + size
+    gib = 1024**3
+    print(
+        f"scratch: WARNING: {root} stays at {total / gib:.2f} GiB, over its {cap / gib:.2f} GiB "
+        f"cap: files under 24 hours old and folders with a {KEEP_MARKER} marker are not deleted. "
+        "Largest ticket folders:",
+        file=sys.stderr,
+    )
+    for ticket, size in sorted(sizes.items(), key=lambda item: (-item[1], item[0]))[:5]:
+        kept = f" ({KEEP_MARKER})" if _kept(root, ticket) else ""
+        name = ticket or "(files in the root)"
+        print(f"scratch:   {size / gib:.2f} GiB  {name}{kept}", file=sys.stderr)
+
+
 def prune_scratch(
     root=None,
     max_bytes=None,
@@ -234,7 +271,9 @@ def prune_scratch(
 
     Only regular, untracked files inside ROOT are ever unlinked. Files older than
     max_age_days go first; if the remaining total still exceeds max_bytes, the oldest files go
-    until it fits. Symlinks, .git and files tracked by git are never touched.
+    until it fits. Symlinks, .git and files tracked by git are never touched, nor are files that
+    arrived less than 24 hours ago or ticket folders with a keep marker; if those hold the root
+    over the cap, that is reported on stderr.
     """
     env = _env(environ)
     root_arg = root if root is not None else scratch_root(env)
@@ -263,6 +302,11 @@ def prune_scratch(
         except OSError:
             return False
         if not stat.S_ISREG(info.st_mode):
+            return False
+        # Judged from this lstat, so a file rewritten since the scan counts as fresh.
+        if max(info.st_mtime, info.st_ctime) > now - MIN_AGE_SECONDS:
+            return False
+        if _kept(root_real, _ticket_of(root_real, path)):
             return False
         if not dry_run:
             try:
@@ -293,6 +337,10 @@ def prune_scratch(
                 break
             if remove(entry):
                 total -= entry[1]
+
+    if cap >= 0 and total > cap:
+        gone = set(deleted)
+        _warn_over_cap(root_real, total, cap, [f for f in remaining if f[0] not in gone])
 
     return deleted
 

@@ -186,6 +186,10 @@ clips, probes and QA logs) goes to one shared location outside the worktrees, ke
 - Render commands prune the shared root first; `scripts/oc.py scratch-prune` does it by hand.
   Files older than `OC_SCRATCH_MAX_AGE_DAYS` (default 7) go first, then the oldest untracked
   files until the root fits `OC_SCRATCH_MAX_GB` (default 5; `OC_SCRATCH_MAX_BYTES` overrides).
+- A file that arrived less than 24 hours ago is never pruned, even over the cap; cleanup then
+  warns and names the largest ticket folders. Delete what you no longer need from your own.
+- To hold files past 24 hours (a "before" set, job scripts in a long queue), run
+  `touch <scratch>/<ticket>/.keep`: nothing in that ticket's folder is pruned until you remove it.
   Cleanup only ever unlinks regular untracked files inside that root (never symlinks, `.git` or
   files tracked by git), and never touches worktree files or anything outside the root.
 

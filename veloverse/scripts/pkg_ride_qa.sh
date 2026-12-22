@@ -19,7 +19,7 @@ GAME=$PKG/Veloverse/Binaries/Linux/Veloverse
 [ -x "$GAME" ] || [ ! -x "$PKG/VeloverseUE/Binaries/Linux/VeloverseUE" ] ||
 	GAME=$PKG/VeloverseUE/Binaries/Linux/VeloverseUE
 OUT=$(python3 "$here/scratch.py" path pkg_qa "$tag")
-python3 "$here/scratch.py" prune >/dev/null 2>&1 || true
+python3 "$here/scratch.py" prune >/dev/null || true
 [ -x "$GAME" ] || {
 	echo "no package at $GAME"
 	exit 1

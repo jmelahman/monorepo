@@ -64,7 +64,8 @@ done
 ```
 
 Check the assign logs for four takes, seven rider slots, nine bike parts and no unpainted
-slots. The archive is temporary (scratch age and size limits apply). To roll back with
+slots. The archive is temporary (scratch age and size limits apply;
+`touch` a `.keep` file in the ticket's scratch folder to hold it). To roll back with
 Unreal closed, verify `tar -tf "$S/Rider.tar"`, move the current `$content/Rider` aside
 to a new location, then run `tar -C "$content" -xf "$S/Rider.tar"`. Don't extract over
 the new import: it can contain additional assets, such as the helmet roughness map.

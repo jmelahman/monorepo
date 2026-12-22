@@ -8,7 +8,7 @@ here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd) || exit 1
 UE=${UE_ROOT:?run inside vv}/Engine/Binaries/Linux
 PROJECT=/workspace/ue/Veloverse/Veloverse.uproject
 OUT=${OC_OUT:-$(python3 "$here/scratch.py" path ride_test)}
-python3 "$here/scratch.py" prune >/dev/null 2>&1 || true
+python3 "$here/scratch.py" prune >/dev/null || true
 cd /workspace/ue || exit 1
 # shellcheck source=/dev/null
 [ -f local.env ] && . ./local.env

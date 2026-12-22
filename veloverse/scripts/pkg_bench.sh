@@ -20,7 +20,7 @@ GAME=$PKG/Veloverse/Binaries/Linux/Veloverse
 [ -x "$GAME" ] || [ ! -x "$PKG/VeloverseUE/Binaries/Linux/VeloverseUE" ] ||
 	GAME=$PKG/VeloverseUE/Binaries/Linux/VeloverseUE
 OUT=$(python3 "$here/scratch.py" path pkg_bench "$tag")
-python3 "$here/scratch.py" prune >/dev/null 2>&1 || true
+python3 "$here/scratch.py" prune >/dev/null || true
 read -ra extra <<<"${OC_ARGS:-}"
 CSVDIR=${GAME%/Binaries/*}/Saved/Profiling/CSV
 [ -x "$GAME" ] || {

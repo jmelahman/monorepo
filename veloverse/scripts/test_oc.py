@@ -2,6 +2,7 @@
 
 import contextlib
 import importlib.util
+import io
 import os
 import pathlib
 import re
@@ -240,7 +241,7 @@ def test_scratch_pruning_respects_age_cap_root_and_committed_files():
         old = put("shared/t1/stills/old.png", 50, 10)
         oldest = put("shared/t1/a.png", 100, 3)
         middle = put("shared/t2/b.png", 100, 2)
-        newest = put("shared/t2/c.png", 100, 1)
+        newest = put("shared/t2/c.png", 100, 1.5)
         outside = put("outside.png", 100, 30)
         link = base / "shared" / "t1" / "link.png"
         link.symlink_to(outside)
@@ -300,10 +301,57 @@ def test_scratch_pruning_uses_arrival_time_for_age_and_cap_order():
         assert oc.prune_scratch(root=str(root), max_bytes=10**9, max_age_days=7) == []
         assert fresh.exists() and backup.exists()
 
-        # Over the cap, the later-arriving backup is not the first to go.
-        removed = oc.prune_scratch(root=str(root), max_bytes=100, max_age_days=7)
+        # Over the cap two days on, the later-arriving backup is not the first to go.
+        removed = oc.prune_scratch(
+            root=str(root), max_bytes=100, max_age_days=7, now=time.time() + 2 * day
+        )
         assert removed == [str(fresh)]
         assert backup.exists() and not fresh.exists()
+
+
+def test_scratch_pruning_spares_fresh_and_kept_files_and_reports_over_cap():
+    with tempfile.TemporaryDirectory() as tmp:
+        root = pathlib.Path(tmp) / "shared"
+        now = 2_000_000_000.0
+        hour = 3600.0
+
+        def put(rel, size, age_hours):
+            path = root / rel
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(b"x" * size)
+            stamp = now - age_hours * hour
+            os.utime(path, (stamp, stamp))
+            return path
+
+        def prune(**limits):
+            err = io.StringIO()
+            with contextlib.redirect_stderr(err):
+                removed = oc.prune_scratch(root=str(root), now=now, **limits)
+            return removed, err.getvalue()
+
+        fresh = put("big/frames/f.raw", 3000, 23)
+        script = put("small/clips.sh", 10, 1)
+        older = put("small/older.png", 100, 30)
+        oldest = put("big/oldest.png", 100, 48)
+        kept = put("held/before.png", 500, 24 * 30)
+        marker = put("held/.keep", 0, 24 * 30)
+
+        # Old files over the cap go oldest first, only until it fits, and nothing is said.
+        removed, said = prune(max_bytes=3650, max_age_days=100)
+        assert removed == [str(oldest)] and said == ""
+
+        # Neither a zero cap nor a zero age limit takes fresh or kept files; both are reported.
+        removed, said = prune(max_bytes=0, max_age_days=0)
+        assert removed == [str(older)]
+        assert all(p.exists() for p in (fresh, script, kept, marker))
+        assert "WARNING" in said and "over its" in said
+        assert said.index(" big\n") < said.index(" held (.keep)\n") < said.index(" small\n")
+        assert "GiB" in said
+
+        # Without its marker the folder is ordinary again.
+        marker.unlink()
+        removed, _said = prune(max_bytes=0, max_age_days=100)
+        assert removed == [str(kept)]
 
 
 def test_biome_tables_are_tables():
