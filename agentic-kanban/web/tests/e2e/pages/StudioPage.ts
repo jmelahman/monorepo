@@ -363,6 +363,10 @@ export class DirectorPane {
     return this.waitingOnYou.getByText(slug);
   }
 
+  textAnswer(slug: string): Locator {
+    return this.waitingOnYou.getByRole("textbox", { name: `Answer: ${slug}` });
+  }
+
   // The inbox card asking the given question.
   card(question: string): Locator {
     return this.waitingOnYou.locator("[data-question-card]").filter({ hasText: question });

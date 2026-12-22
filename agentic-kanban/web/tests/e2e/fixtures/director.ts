@@ -22,6 +22,9 @@ export type DirectorStandIn = {
   reply: (text: string) => void;
   // sent is what the phone composer posted to the director.
   sent: () => string[];
+  // setRunning flips the status the poll reports, as starting or stopping the
+  // director elsewhere would.
+  setRunning: (running: boolean) => void;
 };
 
 export type StandInOptions = {
@@ -107,6 +110,9 @@ export async function standInDirector(
       lastReply = text;
     },
     sent: () => [...sent],
+    setRunning: (next) => {
+      running = next;
+    },
   };
 }
 

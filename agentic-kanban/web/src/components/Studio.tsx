@@ -97,6 +97,13 @@ function DesktopStudio({
     return Number.isFinite(raw) ? clampTicketSidebarWidth(raw, 2000) : TICKET_SIDEBAR_DEFAULT_WIDTH;
   });
   const [directorTab, setDirectorTab] = useState<"director" | "terminal">("director");
+  // The director terminal only takes focus for a direct action, so actions
+  // that open or switch to it set this one-shot request instead of the
+  // terminal claiming focus whenever it connects or remounts.
+  // See REGRESSIONS.md: "Director terminal takes focus only for a direct action".
+  const [directorFocusPending, setDirectorFocusPending] = useState(false);
+  const requestDirectorFocus = useCallback(() => setDirectorFocusPending(true), []);
+  const handleDirectorFocus = useCallback(() => setDirectorFocusPending(false), []);
   useEffect(() => {
     if (!request) return;
     switch (request) {
@@ -109,21 +116,24 @@ function DesktopStudio({
       case "terminal":
         setHidden(false);
         setDirectorTab(request);
+        requestDirectorFocus();
         break;
       case "toggle-director":
         setFullscreen(false);
         setHidden(!hidden);
+        if (hidden) requestDirectorFocus();
         break;
       case "fullscreen-director":
         setHidden(false);
         setFullscreen(!fullscreen);
+        if (!fullscreen || hidden) requestDirectorFocus();
         break;
       case "new-ticket":
         setNewTicketOpen(true);
         break;
     }
     onRequestHandled?.();
-  }, [request, fullscreen, hidden, setMainView, onRequestHandled]);
+  }, [request, fullscreen, hidden, setMainView, onRequestHandled, requestDirectorFocus]);
 
   const [newTicketOpen, setNewTicketOpen] = useState(false);
   const [requestedTab, setRequestedTab] = useState<{
@@ -227,16 +237,20 @@ function DesktopStudio({
   useShortcut(
     "director.fullscreen",
     () => {
+      const opening = !fullscreen || hidden;
       setHidden(false);
-      setFullscreen((v) => !v);
+      setFullscreen(!fullscreen);
+      if (opening) requestDirectorFocus();
     },
     { enabled: hasDirector },
   );
   useShortcut(
     "director.hide",
     () => {
+      const showing = hidden;
       setFullscreen(false);
-      setHidden((v) => !v);
+      setHidden(!hidden);
+      if (showing) requestDirectorFocus();
     },
     { enabled: hasDirector },
   );
@@ -386,12 +400,22 @@ function DesktopStudio({
           onHiddenChange={(h) => {
             setHidden(h);
             if (h) setFullscreen(false);
+            else requestDirectorFocus();
           }}
           fullscreen={isFullscreen}
-          onFullscreenChange={setFullscreen}
+          onFullscreenChange={(f) => {
+            setFullscreen(f);
+            if (f) requestDirectorFocus();
+          }}
           onFocusTicket={focusTicketBySlug}
           tab={directorTab}
-          onTabChange={setDirectorTab}
+          onTabChange={(tab) => {
+            if (tab === directorTab) return;
+            setDirectorTab(tab);
+            requestDirectorFocus();
+          }}
+          focusPending={directorFocusPending}
+          onFocusHandled={handleDirectorFocus}
         />
       )}
       {newTicketOpen && (

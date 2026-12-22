@@ -44,6 +44,8 @@ export function DirectorDock({
   onFocusTicket,
   tab,
   onTabChange,
+  focusPending,
+  onFocusHandled,
 }: {
   director: Board;
   hidden: boolean;
@@ -53,6 +55,8 @@ export function DirectorDock({
   onFocusTicket: FocusTicket;
   tab: DirectorTab;
   onTabChange: (tab: DirectorTab) => void;
+  focusPending: boolean;
+  onFocusHandled: () => void;
 }) {
   const qc = useQueryClient();
   const { push } = useToast();
@@ -204,10 +208,13 @@ export function DirectorDock({
         key={director.id}
         boardId={director.id}
         status={statusQ.data}
+        statusReady={statusQ.isSuccess || statusQ.isError}
         busy={busy}
         onStart={() => powerMut.mutate("start")}
         onFocusTicket={onFocusTicket}
         tab={tab}
+        focusPending={focusPending}
+        onFocusHandled={onFocusHandled}
       />
     </aside>
   );

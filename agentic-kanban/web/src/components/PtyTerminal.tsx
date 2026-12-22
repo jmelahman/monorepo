@@ -44,6 +44,13 @@ type Props = {
   // opening a ticket joins a running agent without starting a new one.
   // See REGRESSIONS.md: "Opening a ticket starts its agent".
   attachExisting?: boolean;
+  // focusRequested focuses the terminal as it mounts (the default). Pass false
+  // for a terminal that should only take focus from a direct user action; set
+  // it when that action happens.
+  focusRequested?: boolean;
+  // onFocusRequested runs once the terminal has actually taken the requested
+  // focus, so the owner can clear its one-shot request.
+  onFocusRequested?: () => void;
 };
 
 export function PtyTerminal({
@@ -52,11 +59,20 @@ export function PtyTerminal({
   mountTarget,
   wsPath,
   attachExisting = true,
+  focusRequested = true,
+  onFocusRequested,
 }: Props) {
   const wrapperRef = useRef<HTMLDivElement | null>(null);
   const hostRef = useRef<HTMLDivElement | null>(null);
   const fitRef = useRef<(() => void) | null>(null);
   const termRef = useRef<GhosttyTerminal | null>(null);
+  const focusHostRef = useRef<((options?: FocusOptions) => void) | null>(null);
+  const focusRequestedRef = useRef(focusRequested);
+  const onFocusRequestedRef = useRef(onFocusRequested);
+  useEffect(() => {
+    focusRequestedRef.current = focusRequested;
+    onFocusRequestedRef.current = onFocusRequested;
+  }, [focusRequested, onFocusRequested]);
 
   useEffect(() => {
     let cancelled = false;
@@ -87,7 +103,23 @@ export function PtyTerminal({
         theme: getTerminalTheme(),
       });
       termRef.current = term;
+      // ghostty's open() focuses the host and schedules another focus on the
+      // next tick. When this terminal isn't allowed to take focus yet, swallow
+      // both calls so a field elsewhere keeps the keyboard.
+      const nativeFocus = host.focus.bind(host);
+      focusHostRef.current = nativeFocus;
+      let suppressGhosttyFocus = !focusRequestedRef.current;
+      if (suppressGhosttyFocus) {
+        host.focus = (options?: FocusOptions) => {
+          if (!suppressGhosttyFocus) nativeFocus(options);
+        };
+      }
       term.open(host);
+      if (suppressGhosttyFocus) {
+        window.setTimeout(() => {
+          suppressGhosttyFocus = false;
+        }, 0);
+      }
       // open() makes the host editable; keep phone keyboards from capitalising
       // or "correcting" what is typed into it.
       host.setAttribute("autocapitalize", "off");
@@ -136,7 +168,10 @@ export function PtyTerminal({
       // browser scrolls the host into view. With the mobile soft keyboard
       // open the visual viewport is short, so that scroll lands the terminal
       // in the middle of the screen instead of pinned to the top of the pane.
-      if (wrapper.parentElement !== getOffscreenContainer()) host.focus({ preventScroll: true });
+      if (wrapper.parentElement !== getOffscreenContainer() && focusRequestedRef.current) {
+        focusHostRef.current?.({ preventScroll: true });
+        onFocusRequestedRef.current?.();
+      }
 
       const proto = window.location.protocol === "https:" ? "wss:" : "ws:";
       const resolvedPath =
@@ -259,6 +294,7 @@ export function PtyTerminal({
       hostRef.current = null;
       fitRef.current = null;
       termRef.current = null;
+      focusHostRef.current = null;
     };
   }, [sessionId, kind, wsPath, attachExisting]);
 
@@ -269,8 +305,24 @@ export function PtyTerminal({
     if (wrapper.parentElement === target) return;
     target.appendChild(wrapper);
     fitRef.current?.();
-    if (mountTarget) hostRef.current?.focus({ preventScroll: true });
+    if (mountTarget && focusRequestedRef.current && focusHostRef.current) {
+      focusHostRef.current({ preventScroll: true });
+      onFocusRequestedRef.current?.();
+    }
   }, [mountTarget]);
+
+  // A one-shot focus request can arrive after the terminal is already mounted
+  // (for example its shortcut while it is already showing) or before ghostty
+  // finishes loading; the latter waits for loadGhostty to consume it.
+  // See REGRESSIONS.md: "Director terminal takes focus only for a direct action".
+  useEffect(() => {
+    if (!focusRequested) return;
+    const wrapper = wrapperRef.current;
+    const host = focusHostRef.current;
+    if (!wrapper || !host || !mountTarget || wrapper.parentElement !== mountTarget) return;
+    host({ preventScroll: true });
+    onFocusRequestedRef.current?.();
+  }, [focusRequested, mountTarget]);
 
   return null;
 }

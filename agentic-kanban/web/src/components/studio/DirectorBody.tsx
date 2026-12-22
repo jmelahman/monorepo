@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import type { DirectorStatus } from "@/api/client";
 import { Button } from "../Button";
 import { questionKey, useAnswer } from "./useAnswer";
@@ -22,6 +22,9 @@ export function DirectorBody({
   onStart,
   onFocusTicket,
   tab = "director",
+  focusPending = false,
+  onFocusHandled,
+  statusReady = true,
 }: {
   boardId: number;
   status: DirectorStatus | undefined;
@@ -29,15 +32,20 @@ export function DirectorBody({
   onStart: () => void;
   onFocusTicket?: FocusTicket;
   tab?: DirectorTab;
+  // focusPending is a one-shot request from a direct action (opening the
+  // pane, switching tabs, its shortcut). The mounted terminal consumes it
+  // once it has focus; connecting or reconnecting on its own never does.
+  focusPending?: boolean;
+  onFocusHandled?: () => void;
+  statusReady?: boolean;
 }) {
   const inboxQ = useInbox(true);
-  const activePaneRef = useRef<HTMLDivElement | null>(null);
   const running = Boolean(status?.running);
+  const terminalShown = tab === "terminal" || running;
 
   useEffect(() => {
-    const terminal = activePaneRef.current?.querySelector<HTMLElement>('[data-terminal="true"]');
-    terminal?.focus({ preventScroll: true });
-  }, [tab, boardId, running]);
+    if (focusPending && !terminalShown && statusReady) onFocusHandled?.();
+  }, [focusPending, terminalShown, statusReady, onFocusHandled]);
 
   const { answered, settled, sending, answer, dismiss } = useAnswer();
   const inbox = useMemo(
@@ -49,11 +57,21 @@ export function DirectorBody({
 
   return (
     <div className="flex min-h-0 flex-1 flex-row bg-bg">
-      <div ref={activePaneRef} className="flex min-h-0 min-w-0 flex-1 flex-col">
+      <div className="flex min-h-0 min-w-0 flex-1 flex-col">
         {tab === "terminal" ? (
-          <DirectorShellTerminal key={`${boardId}:shell`} boardId={boardId} />
+          <DirectorShellTerminal
+            key={`${boardId}:shell`}
+            boardId={boardId}
+            focusPending={focusPending}
+            onFocusHandled={onFocusHandled}
+          />
         ) : status?.running ? (
-          <DirectorTerminal key={`${boardId}:${agent}`} boardId={boardId} />
+          <DirectorTerminal
+            key={`${boardId}:${agent}`}
+            boardId={boardId}
+            focusPending={focusPending}
+            onFocusHandled={onFocusHandled}
+          />
         ) : (
           <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-2.5 px-6 text-center font-mono">
             <p className="text-[14px] font-medium uppercase tracking-[0.08em] text-fg">
@@ -92,7 +110,15 @@ export function DirectorBody({
   );
 }
 
-function DirectorTerminal({ boardId }: { boardId: number }) {
+function DirectorTerminal({
+  boardId,
+  focusPending,
+  onFocusHandled,
+}: {
+  boardId: number;
+  focusPending: boolean;
+  onFocusHandled?: () => void;
+}) {
   const [host, setHost] = useState<HTMLDivElement | null>(null);
   return (
     <div className="flex min-h-0 min-w-0 flex-1 bg-bg py-2 pr-2 pl-5">
@@ -102,13 +128,23 @@ function DirectorTerminal({ boardId }: { boardId: number }) {
           kind="agent"
           mountTarget={host}
           wsPath={`/ws/boards/${boardId}/director`}
+          focusRequested={focusPending}
+          onFocusRequested={onFocusHandled}
         />
       </div>
     </div>
   );
 }
 
-function DirectorShellTerminal({ boardId }: { boardId: number }) {
+function DirectorShellTerminal({
+  boardId,
+  focusPending,
+  onFocusHandled,
+}: {
+  boardId: number;
+  focusPending: boolean;
+  onFocusHandled?: () => void;
+}) {
   const [host, setHost] = useState<HTMLDivElement | null>(null);
   return (
     <div className="flex min-h-0 min-w-0 flex-1 bg-bg py-2 pr-2 pl-5">
@@ -118,6 +154,8 @@ function DirectorShellTerminal({ boardId }: { boardId: number }) {
           kind="shell"
           mountTarget={host}
           wsPath={`/ws/boards/${boardId}/shell`}
+          focusRequested={focusPending}
+          onFocusRequested={onFocusHandled}
         />
       </div>
     </div>

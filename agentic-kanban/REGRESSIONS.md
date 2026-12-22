@@ -23,6 +23,19 @@ is internal and kept out of the published `docs/` site.
 - Keep the fit in JS, not CSS `!important`. If a package bump resets the
   inline canvas size somewhere besides `term.resize()`, re-apply it there.
 
+### Director terminal takes focus only for a direct action
+
+- `PtyTerminal` autofocuses on mount, and ghostty's `open()` also focuses its
+  host synchronously and again on the next tick. The director terminal passes
+  a one-shot `focusRequested` request instead: opening/showing the pane, switching
+  tabs, or its shortcut sets it; connecting, reconnecting, status polls and
+  new output must not.
+- `DirectorBody` clears a pending request when there is no terminal to focus
+  (director stopped), so a later connect does not spend it. Keep the
+  `director-pane.spec.ts` test "connecting, reconnecting and redrawing never
+  takes focus from a text field" passing, and keep clicking the terminal and
+  opening the pane moving focus into it.
+
 ### Soft keyboard covers the terminal
 
 - Full-screen surfaces that can hold a focused input size to `--app-height`

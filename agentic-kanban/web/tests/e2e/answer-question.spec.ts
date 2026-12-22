@@ -111,12 +111,8 @@ test.describe("Answering on desktop", () => {
     const field = studio.director.waitingOnYou.getByRole("textbox", {
       name: "Answer: free-text-note",
     });
-    // The director's terminal takes focus as it attaches, which can swallow a
-    // fill made at the same moment.
-    await expect(async () => {
-      await field.fill("Ship it");
-      await expect(field).toHaveValue("Ship it", { timeout: 1000 });
-    }).toPass();
+    await field.fill("Ship it");
+    await expect(field).toHaveValue("Ship it");
     await studio.director.waitingOnYou.getByRole("button", { name: "Answer" }).click();
     await expect(page.getByRole("alert")).toContainText("Your answer was not sent");
     await expect(page.getByRole("alert")).toHaveCount(1);

@@ -53,6 +53,44 @@ test.describe("Director pane", () => {
     await expect.poll(() => director.typed()).toBe("hello world");
   });
 
+  test("connecting, reconnecting and redrawing never takes focus from a text field", async ({
+    page,
+    directorBoard: { board, repo },
+  }) => {
+    const director = await standInDirector(page, board.id, { running: false });
+    await askUser(repo, "free-text-note", "What should the tagline be?", []);
+    const studio = new StudioPage(page);
+    await studio.goto(board.id);
+    await expect(studio.director.root).toContainText("Director is stopped");
+    const field = studio.director.textAnswer("free-text-note");
+    await field.fill("ship");
+    await expect(field).toBeFocused();
+
+    // The director connects while the text field is in use.
+    director.setRunning(true);
+    await expect.poll(() => director.connections()).toBe(1);
+    await expect(studio.director.terminal).toBeVisible();
+    await expect(field).toBeFocused();
+    await page.keyboard.type(" it");
+    await expect(field).toHaveValue("ship it");
+
+    // It reconnects after a stop/start cycle.
+    director.setRunning(false);
+    await expect(studio.director.root).toContainText("Director is stopped");
+    director.setRunning(true);
+    await expect.poll(() => director.connections()).toBe(2);
+    await expect(studio.director.terminal).toBeVisible();
+    await expect(field).toBeFocused();
+    await page.keyboard.type(" now");
+    await expect(field).toHaveValue("ship it now");
+
+    // New output redraws the terminal.
+    director.say("an update");
+    await expect(field).toBeFocused();
+    await page.keyboard.type("!");
+    await expect(field).toHaveValue("ship it now!");
+  });
+
   test("the Terminal tab attaches and focuses a shell PTY", async ({
     page,
     directorBoard: { board },
@@ -130,10 +168,12 @@ test.describe("Director pane", () => {
 
     await studio.director.toggleHiddenByKey();
     await studio.director.expectHidden(false);
+    await expect(studio.director.terminal).toBeFocused();
     await studio.director.toggleHiddenByKey();
     await studio.director.expectHidden(true);
     await studio.director.folded.click();
     await studio.director.expectHidden(false);
+    await expect(studio.director.terminal).toBeFocused();
 
     // Hiding leaves fullscreen, so showing again restores the split.
     await studio.director.toggleFullscreenByKey();
