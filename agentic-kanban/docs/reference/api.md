@@ -585,6 +585,14 @@ Answers a ticket's open question, adds a note, or asks the user a question, in t
 
 For a `Review:` note from `director` without a worker session header, the server records the ticket branch’s full commit ID as `reviewed_sha` when it can resolve the branch. Legacy notes without this field remain visible but cannot authorize landing.
 
+### `POST /api/boards/{id}/files/{slug}/dismiss`, `POST /api/boards/{id}/files/{slug}/withdraw`
+
+Both close a ticket's open question without answering it: `{ "reason", "as" }`, both optional. `needs_user` is removed, and the history gets a `dismissed` or `withdrawn` event with the question in `from` and the reason in `to`. Each returns the ticket, and fails when there's no open question. Neither touches an agent's own permission prompt.
+
+`/dismiss` is the user's: requests from a worker session, a director or staff agent, or an agent actor return `403`. The director is sent `[kanban] question dismissed on <slug> (question: ...)`, followed by `reason: ...` when one was given, and `"director_notified"` reports it as for `answer`.
+
+`/withdraw` is for a question settled some other way. A request from a worker session may only withdraw its own ticket's question (otherwise `403`) and is recorded as `worker`. It sends no notice.
+
 ### `POST /api/boards/{id}/files/{slug}/attach`
 
 Attaches a file to the ticket: `{ "path", "kind", "caption", "group", "as" }`. `path` must be absolute and name a regular file beneath the board's repo, its `worktree_root`, the server's worktrees directory, or its attachment store. Files are opened through `os.OpenRoot` (with `O_NONBLOCK` so FIFOs never block) to prevent check-then-open gaps; escaping symlinks, secret locations (`.ssh`, `.gnupg`, `.aws`, `.kube`, `.netrc`, `secrets.key`, `.env`), and any path outside those roots (including elsewhere in `<data dir>`) return `403` naming the allowed folders. Non-regular files and missing paths return `400`. An image up to 25 MiB is copied into `<data dir>/attachments/<board id>/<slug>/`; the attachment's `path` is the copy and `source` the original. Attaching the same `path` or `source` again replaces its entry. Returns the ticket.

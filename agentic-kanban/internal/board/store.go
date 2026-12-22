@@ -807,6 +807,36 @@ func (s *Store) Answer(sl, answer, actor string) (Ticket, error) {
 	})
 }
 
+// Dismiss closes a ticket's open question without an answer, for the user. It
+// returns the question that was closed.
+func (s *Store) Dismiss(sl, reason, actor string) (Ticket, Question, error) {
+	return s.closeQuestion(sl, EventDismissed, reason, actor)
+}
+
+// Withdraw is Dismiss for whoever takes a question back because it was settled
+// some other way.
+func (s *Store) Withdraw(sl, reason, actor string) (Ticket, Question, error) {
+	return s.closeQuestion(sl, EventWithdrawn, reason, actor)
+}
+
+// closeQuestion removes the question and keeps its text in the history. It adds
+// no key to the file: older servers refuse a ticket with one they don't know.
+func (s *Store) closeQuestion(sl, kind, reason, actor string) (Ticket, Question, error) {
+	var closed Question
+	t, err := s.Update(sl, actor, func(t *Ticket) error {
+		if !t.Waiting() {
+			return errors.New("no open question")
+		}
+		closed = *t.NeedsUser
+		t.NeedsUser = nil
+		t.History = append(t.History, Event{
+			At: s.stamp(), Actor: actor, Kind: kind, From: closed.Question, To: strings.TrimSpace(reason),
+		})
+		return nil
+	})
+	return t, closed, err
+}
+
 func (s *Store) read(b *Board, sl string) (Ticket, error) {
 	path, err := s.ticketPath(sl)
 	if err != nil {

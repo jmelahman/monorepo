@@ -341,6 +341,24 @@ impl ApiClient {
         }
     }
 
+    /// Closes a question that needs no answer. It is not recorded as one.
+    pub async fn dismiss_question(&self, board_id: i64, slug: &str) -> Result<(), String> {
+        let resp = self
+            .http
+            .post(self.url(&format!("/api/boards/{board_id}/files/{slug}/dismiss")))
+            .json(&serde_json::json!({}))
+            .send()
+            .await
+            .map_err(|e| format!("dismiss question: {e}"))?;
+        if resp.status().is_success() {
+            Ok(())
+        } else {
+            let status = resp.status();
+            let body = resp.text().await.unwrap_or_default();
+            Err(format!("HTTP {status}: {body}"))
+        }
+    }
+
     pub async fn get_file_ticket(
         &self,
         board_id: i64,

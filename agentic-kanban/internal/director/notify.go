@@ -122,6 +122,23 @@ func FormatAnswerNotice(slug, answer, question string) string {
 	return b.String()
 }
 
+// FormatDismissedNotice is the line for a dismissed question. It carries no
+// quoted answer, so it can't be read as a choice.
+func FormatDismissedNotice(slug, reason, question string) string {
+	s := sanitizeInline(slug, 80)
+	if s == "" {
+		s = "ticket"
+	}
+	line := "[kanban] question dismissed on " + s
+	if q := sanitizeInline(question, maxNoticeSummaryRunes); q != "" {
+		line += " (question: " + q + ")"
+	}
+	if r := sanitizeInline(reason, maxNoticeSummaryRunes); r != "" {
+		line += " reason: " + r
+	}
+	return line
+}
+
 // sanitizeInline collapses s onto a single printable line and trims it to at
 // most maxRunes runes.
 func sanitizeInline(s string, maxRunes int) string {
@@ -937,6 +954,22 @@ func (d *Director) NotifyAnswer(ctx context.Context, boardID int64, slug, answer
 	}
 	key := fmt.Sprintf("answer:%s:%d", slug, answerNoticeSeq.Add(1))
 	d.notices.enqueueLine(ptyID(target), key, FormatAnswerNotice(slug, answer, question))
+	return true
+}
+
+// NotifyDismissed is NotifyAnswer for a question the user closed without
+// answering it.
+func (d *Director) NotifyDismissed(ctx context.Context, boardID int64, slug, reason, question string) bool {
+	if d == nil || d.notices == nil {
+		return false
+	}
+	target, why := d.routeNotice(ctx, boardID)
+	if target == 0 {
+		log.Printf("director notices: board %d: dismissal on %s not delivered: %s", boardID, slug, why)
+		return false
+	}
+	key := fmt.Sprintf("dismiss:%s:%d", slug, answerNoticeSeq.Add(1))
+	d.notices.enqueueLine(ptyID(target), key, FormatDismissedNotice(slug, reason, question))
 	return true
 }
 

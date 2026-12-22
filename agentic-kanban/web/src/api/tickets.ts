@@ -147,4 +147,10 @@ export const ticketsApi = {
         body: JSON.stringify({ text }),
       },
     ),
+  // Closes a question that needs no answer. It is not recorded as one.
+  dismissQuestion: (boardId: number, slug: string) =>
+    request<{ director_notified?: boolean }>(
+      `/api/boards/${boardId}/files/${encodeURIComponent(slug)}/dismiss`,
+      { method: "POST", body: JSON.stringify({}) },
+    ),
 };

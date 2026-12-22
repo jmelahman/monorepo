@@ -137,6 +137,9 @@ Use `kanban files` to keep the board clean and actionable:
 - Attach files or screenshots: `kanban files attach <slug> <path> --caption "..."`
 - Ask a structured question for user decisions:
   `kanban files ask <slug> "<question>" --option "<choice>" --option "<choice>"`
+- When the user settles an open question some other way, such as by answering
+  in a worker's session, withdraw it: `kanban files ask <slug> --withdraw`. A
+  "question dismissed" notice means no answer is needed; don't treat it as a choice.
 
 Write tickets with a clear outcome in the title, concise what/why in the body,
 and how to verify it's done, sized so a worker can finish in one sitting. Group

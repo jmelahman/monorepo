@@ -648,6 +648,24 @@ impl StudioWindow {
             card.append(&form);
         }
 
+        let dismiss = gtk4::Button::builder()
+            .label("Dismiss")
+            .tooltip_text("Close this question without answering it")
+            .halign(gtk4::Align::End)
+            .css_classes(["studio-btn-quiet"])
+            .sensitive(!sending)
+            .build();
+        {
+            let weak = Rc::downgrade(self);
+            let item = item.clone();
+            dismiss.connect_clicked(move |_| {
+                if let Some(s) = weak.upgrade() {
+                    s.dismiss_inbox_question(item.clone());
+                }
+            });
+        }
+        card.append(&dismiss);
+
         if let Some(message) = failure {
             let err = gtk4::Label::builder()
                 .label(message)

@@ -45,11 +45,11 @@ fn key(item: &InboxItem) -> Key {
     (item.board_id, item.slug.clone(), item.asked.clone())
 }
 
-fn error_message(err: &str) -> &'static str {
+fn error_message(err: &str, failed: &'static str) -> &'static str {
     if err.contains("no open question") {
-        "That question was already answered."
+        "That question was already closed."
     } else {
-        "Your answer was not sent. Please try again."
+        failed
     }
 }
 
@@ -112,7 +112,28 @@ impl AnswerState {
                 });
             }
             Err(err) => {
-                self.failed.insert(k, error_message(&err));
+                let message = error_message(&err, "Your answer was not sent. Please try again.");
+                self.failed.insert(k, message);
+            }
+        }
+        self.revision += 1;
+    }
+
+    /// Records how a dismissal ended. There is no answer to confirm.
+    pub fn finish_dismiss(&mut self, item: &InboxItem, result: Result<(), String>) {
+        let k = key(item);
+        if !self.sending.remove(&k) {
+            return;
+        }
+        match result {
+            Ok(()) => {
+                self.drafts.remove(&k);
+                self.settled.insert(k);
+            }
+            Err(err) => {
+                let message =
+                    error_message(&err, "The question was not dismissed. Please try again.");
+                self.failed.insert(k, message);
             }
         }
         self.revision += 1;
@@ -269,6 +290,22 @@ mod tests {
             );
         }
         assert!(st.ticket_card(&inbox, 1, "colour").is_none());
+    }
+
+    #[test]
+    fn a_dismissed_question_goes_without_a_confirmation() {
+        let mut st = AnswerState::default();
+        let q = item("colour", "1");
+        assert!(st.begin(&q));
+        st.finish_dismiss(&q, Err("HTTP 500: boom".into()));
+        assert_eq!(
+            st.failure(&q),
+            Some("The question was not dismissed. Please try again.")
+        );
+        assert!(st.begin(&q));
+        st.finish_dismiss(&q, Ok(()));
+        assert!(st.answered().is_none());
+        assert!(st.open(std::slice::from_ref(&q)).is_empty());
     }
 
     #[test]

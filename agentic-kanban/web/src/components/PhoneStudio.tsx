@@ -110,7 +110,7 @@ export function PhoneStudio({
   const composerRef = useRef<HTMLTextAreaElement>(null);
   useAutoGrow(composerRef, rootRef, composer);
 
-  const { answered, settled, sending, answer, dismiss } = useAnswer();
+  const { answered, settled, sending, answer, dismiss, dismissQuestion } = useAnswer();
   const inbox = useMemo(
     () => (inboxQ.data ?? []).filter((q) => !settled.has(questionKey(q))),
     [inboxQ.data, settled],
@@ -345,17 +345,32 @@ export function PhoneStudio({
                   Other…
                 </button>
               )}
-              <button
-                type="button"
-                onClick={() => {
-                  setDeferred((prev) => [...prev, currentKey]);
-                  setFlip("b");
-                  setPutOffAfter(latestReply);
-                }}
-                className="min-h-[44px] text-center text-sm text-accent-500 hover:bg-accent-500/10 hover:text-fg"
-              >
-                Later
-              </button>
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setDeferred((prev) => [...prev, currentKey]);
+                    setFlip("b");
+                    setPutOffAfter(latestReply);
+                  }}
+                  className="min-h-[44px] text-center text-sm text-accent-500 hover:bg-accent-500/10 hover:text-fg"
+                >
+                  Later
+                </button>
+                <button
+                  type="button"
+                  disabled={sending}
+                  onClick={(e) => {
+                    if (e.detail > 1) return;
+                    setFlip("b");
+                    setPutOffAfter(null);
+                    dismissQuestion(current);
+                  }}
+                  className="min-h-[44px] text-center text-sm text-fg-muted hover:bg-accent-500/10 hover:text-fg disabled:opacity-50"
+                >
+                  Dismiss
+                </button>
+              </div>
             </div>
           </>
         ) : null}

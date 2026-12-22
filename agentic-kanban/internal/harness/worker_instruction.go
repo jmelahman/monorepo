@@ -9,7 +9,7 @@ const WorkerInstruction = `Standing kanban worker instruction:
   kanban friction report --category <tooling|environment|permissions|spec|tests|flaky|review|other> [--minutes N] "what happened; what would have helped"
 - When submitting a job, pass --expect <duration> (e.g. 5m) so short jobs can run ahead of long ones; when your work depends on a job you submitted, block on kanban job wait <id> with a --timeout shorter than your shell tool's limit (it exits 75 while still queued or running instead of 143/SIGTERM). If it exits 75, wait again. Never end your turn while waiting on your own job.
 - End your closing note with a "Friction:" line ("Friction: none" is fine).
-- The kanban CLI commands you're told to run (including kanban files note, kanban friction report, and kanban job submit) are allowed and expected; don't use direct HTTP to 127.0.0.1:7474, touch kanban.service or ~/.local/bin, or run kanban server deploy.`
+- If the user settles your ticket's open question by talking to you, run kanban files ask <slug> --withdraw. The kanban CLI commands you're told to run (including kanban files note, kanban friction report, and kanban job submit) are allowed and expected; don't use direct HTTP to 127.0.0.1:7474, touch kanban.service or ~/.local/bin, or run kanban server deploy.`
 
 // WorkerStart returns the argv and first message that start a worker on
 // prompt, carrying WorkerInstruction the way the harness takes it: Claude

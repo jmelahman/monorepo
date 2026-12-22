@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 
 	"github.com/spf13/cobra"
@@ -46,14 +47,65 @@ func (o *filesOpts) noteCmd() *cobra.Command {
 
 func (o *filesOpts) askCmd() *cobra.Command {
 	var options []string
-	c := o.editCmdVia("ask SLUG QUESTION", "Put a decision to the user; the ticket shows in their inbox until answered", 2, func(s *board.Store, args []string) (board.Ticket, error) {
+	var withdraw bool
+	c := o.editCmdVia("ask SLUG QUESTION | ask SLUG --withdraw [REASON]", "Put a decision to the user; the ticket shows in their inbox until answered", 2, func(s *board.Store, args []string) (board.Ticket, error) {
 		return s.Ask(args[0], args[1], options, o.actor)
 	}, func(ctx context.Context, c *client.Client, id int64, args []string) (json.RawMessage, bool, error) {
 		raw, err := c.AskFileQuestion(ctx, id, args[0], args[1], options, o.actor)
 		return raw, true, err
 	}, false)
 	c.Flags().StringArrayVar(&options, "option", nil, "an answer to offer (repeatable)")
+	c.Flags().BoolVar(&withdraw, "withdraw", false, "take back the open question, which was settled some other way")
+	c.MarkFlagsMutuallyExclusive("option", "withdraw")
+	ask, take := c.RunE, o.withdrawCmd().RunE
+	c.Args = func(cmd *cobra.Command, args []string) error {
+		if withdraw {
+			return cobra.RangeArgs(1, 2)(cmd, args)
+		}
+		return cobra.ExactArgs(2)(cmd, args)
+	}
+	c.RunE = func(cmd *cobra.Command, args []string) error {
+		if withdraw {
+			return take(cmd, args)
+		}
+		return ask(cmd, args)
+	}
 	return c
+}
+
+// withdrawCmd is `ask --withdraw`. A session's goes to the server first, which
+// holds a worker to its own ticket.
+func (o *filesOpts) withdrawCmd() *cobra.Command {
+	return o.editCmdVia("withdraw SLUG [REASON]", "", 2, func(s *board.Store, args []string) (board.Ticket, error) {
+		t, _, err := s.Withdraw(args[0], reasonArg(args), o.actor)
+		return t, err
+	}, func(ctx context.Context, c *client.Client, id int64, args []string) (json.RawMessage, bool, error) {
+		raw, err := c.WithdrawQuestion(ctx, id, args[0], reasonArg(args), o.actor)
+		return raw, true, err
+	}, true)
+}
+
+func (o *filesOpts) dismissCmd() *cobra.Command {
+	c := o.editCmdVia("dismiss SLUG [REASON]", "Close a ticket's open question without answering it (the user only)", 2, func(s *board.Store, args []string) (board.Ticket, error) {
+		if os.Getenv("KANBAN_SESSION_ID") != "" || os.Getenv("KANBAN_ACTOR") != "" || board.IsAgentActor(o.actor) {
+			return board.Ticket{}, errors.New("only the user can dismiss a question; use `kanban files ask SLUG --withdraw`")
+		}
+		t, _, err := s.Dismiss(args[0], reasonArg(args), o.actor)
+		return t, err
+	}, func(ctx context.Context, c *client.Client, id int64, args []string) (json.RawMessage, bool, error) {
+		raw, err := c.DismissQuestion(ctx, id, args[0], reasonArg(args), o.actor)
+		return raw, true, err
+	}, true)
+	c.Args = cobra.RangeArgs(1, 2)
+	return c
+}
+
+// reasonArg is the optional REASON after the slug.
+func reasonArg(args []string) string {
+	if len(args) > 1 {
+		return args[1]
+	}
+	return ""
 }
 
 func (o *filesOpts) answerCmd() *cobra.Command {

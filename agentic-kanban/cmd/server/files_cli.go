@@ -363,7 +363,7 @@ and record them in the ticket's history.`,
 
 	parent.AddCommand(
 		o.initCmd(), o.listCmd(), o.showCmd(), o.newCmd(), o.editTicketCmd(), o.difficultyCmd(), o.moveCmd(), o.noteCmd(),
-		o.askCmd(), o.answerCmd(), o.attachCmd(), o.detachCmd(), o.archiveCmd(), o.watchCmd(),
+		o.askCmd(), o.answerCmd(), o.dismissCmd(), o.attachCmd(), o.detachCmd(), o.archiveCmd(), o.watchCmd(),
 	)
 	// A missing ticket or a refused edit isn't a usage error.
 	for _, c := range parent.Commands() {

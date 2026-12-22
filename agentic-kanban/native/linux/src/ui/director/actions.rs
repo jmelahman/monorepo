@@ -273,6 +273,32 @@ impl StudioWindow {
         });
     }
 
+    /// Closes a question without answering it, once.
+    pub(in crate::ui) fn dismiss_inbox_question(self: &Rc<Self>, item: InboxItem) {
+        let Some(api) = self.state.borrow().api.clone() else {
+            return;
+        };
+        if !self.answers.borrow_mut().begin(&item) {
+            return;
+        }
+        self.render_director();
+        let tokio = self.tokio.clone();
+        let weak = Rc::downgrade(self);
+        glib::MainContext::default().spawn_local(async move {
+            let (board_id, slug) = (item.board_id, item.slug.clone());
+            let res = tokio
+                .spawn(async move { api.dismiss_question(board_id, &slug).await })
+                .await
+                .unwrap_or_else(|e| Err(e.to_string()));
+            let Some(s) = weak.upgrade() else { return };
+            s.answers.borrow_mut().finish_dismiss(&item, res);
+            s.render_director();
+            // A failure refreshes too: the question may be closed already.
+            s.refresh_director_and_inbox();
+            s.refresh_single_board(board_id);
+        });
+    }
+
     /// Puts the confirmation away where it is, on the answered ticket.
     pub(in crate::ui) fn dismiss_answer(self: &Rc<Self>) {
         if self.answers.borrow_mut().dismiss(Instant::now()) {

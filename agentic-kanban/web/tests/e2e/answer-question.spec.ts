@@ -52,6 +52,23 @@ async function askOnOpenableTicket(
   await askUser(repo, slug, question, options);
 }
 
+async function ticketOnDisk(repo: string, slug: string) {
+  const raw = await readFile(join(repo, ".board", "tickets", `${slug}.json`), "utf8");
+  return JSON.parse(raw) as {
+    needs_user?: unknown;
+    history?: { kind: string; actor: string; from?: string }[];
+  };
+}
+
+async function expectDismissed(repo: string, slug: string, question: string) {
+  await expect.poll(async () => (await ticketOnDisk(repo, slug)).needs_user).toBeUndefined();
+  expect((await ticketOnDisk(repo, slug)).history?.at(-1)).toMatchObject({
+    kind: "dismissed",
+    actor: "user",
+    from: question,
+  });
+}
+
 async function twoQuestions(repo: string) {
   await askUser(repo, "pick-a-colour", "Red or blue?", ["Red", "Blue"]);
   await askUser(repo, "pick-a-size", "Small or large?", ["Small", "Large"]);
@@ -133,6 +150,52 @@ test.describe("Answering on desktop", () => {
     await expect(studio.director.answered.root).toContainText(
       "Saved, but the director was not told",
     );
+  });
+});
+
+test.describe("Dismissing a question", () => {
+  test("from the inbox closes it without an answer", async ({
+    page,
+    directorBoard: { board, repo },
+  }) => {
+    await standInDirector(page, board.id);
+    const sent = await watchAnswers(page);
+    await twoQuestions(repo);
+    const studio = new StudioPage(page);
+    await studio.goto(board.id);
+    const director = studio.director;
+
+    await director.card("Red or blue?").getByRole("button", { name: "Dismiss" }).click();
+    await expect(director.card("Red or blue?")).toHaveCount(0);
+    await expect(director.card("Small or large?")).toBeVisible();
+    await expect(director.answered.root).toHaveCount(0);
+    await expectDismissed(repo, "pick-a-colour", "Red or blue?");
+    expect(sent).toEqual([]);
+  });
+
+  test("from the ticket", async ({ page, directorBoard: { board, repo } }) => {
+    await standInDirector(page, board.id);
+    await askOnOpenableTicket(board, repo, "pick-a-colour", "Red or blue?", ["Red", "Blue"]);
+    const studio = new StudioPage(page);
+    await studio.goto(board.id);
+
+    await studio.director.waitingOnYou.getByRole("button", { name: "pick-a-colour" }).click();
+    await studio.ticketPane.question.getByRole("button", { name: "Dismiss" }).click();
+    await expect(studio.ticketPane.question).toHaveCount(0);
+    await expect(studio.director.card("Red or blue?")).toHaveCount(0);
+    await expectDismissed(repo, "pick-a-colour", "Red or blue?");
+  });
+
+  test("on a phone", async ({ page, directorBoard: { board, repo } }) => {
+    await standInDirector(page, board.id);
+    await askUser(repo, "free-text-note", "What should the tagline be?", []);
+    const phone = new PhoneDirector(page);
+    await phone.goto(board.id);
+
+    await phone.option("Dismiss").click();
+    await expect(phone.answerField("free-text-note")).toHaveCount(0);
+    await expect(phone.answered.root).toHaveCount(0);
+    await expectDismissed(repo, "free-text-note", "What should the tagline be?");
   });
 });
 

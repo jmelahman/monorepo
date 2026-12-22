@@ -94,6 +94,7 @@ export function InfoPanel({
                   item={pending}
                   busy={answer.sending}
                   onAnswer={(text) => answer.answer(pending, text, 0)}
+                  onDismiss={() => answer.dismissQuestion(pending)}
                 />
               )
             )}

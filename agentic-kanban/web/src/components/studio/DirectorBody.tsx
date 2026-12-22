@@ -47,7 +47,7 @@ export function DirectorBody({
     if (focusPending && !terminalShown && statusReady) onFocusHandled?.();
   }, [focusPending, terminalShown, statusReady, onFocusHandled]);
 
-  const { answered, settled, sending, answer, dismiss } = useAnswer();
+  const { answered, settled, sending, answer, dismiss, dismissQuestion } = useAnswer();
   const inbox = useMemo(
     () => (inboxQ.data ?? []).filter((q) => !settled.has(questionKey(q))),
     [inboxQ.data, settled],
@@ -99,6 +99,7 @@ export function DirectorBody({
           answered={answered}
           busy={sending}
           onAnswer={answer}
+          onDismiss={dismissQuestion}
           onNext={(next) => {
             dismiss();
             if (next) onFocusTicket?.(next.board_id, next.slug, { tab: "info" });

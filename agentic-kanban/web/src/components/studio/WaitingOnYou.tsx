@@ -21,6 +21,7 @@ export function WaitingOnYou({
   answered,
   busy,
   onAnswer,
+  onDismiss,
   onNext,
   onFocusTicket,
 }: {
@@ -28,6 +29,7 @@ export function WaitingOnYou({
   answered: Answered | null;
   busy: boolean;
   onAnswer: (item: InboxItem, answer: string, index: number) => void;
+  onDismiss: (item: InboxItem) => void;
   onNext: (next: InboxItem | undefined) => void;
   onFocusTicket?: FocusTicket;
 }) {
@@ -38,6 +40,7 @@ export function WaitingOnYou({
       item={item}
       busy={busy}
       onAnswer={(answer) => onAnswer(item, answer, index)}
+      onDismiss={() => onDismiss(item)}
       onOpenTicket={
         onFocusTicket && (() => onFocusTicket(item.board_id, item.slug, { tab: "info" }))
       }
@@ -80,11 +83,13 @@ export function QuestionCard({
   item,
   busy,
   onAnswer,
+  onDismiss,
   onOpenTicket,
 }: {
   item: InboxItem;
   busy: boolean;
   onAnswer: (answer: string) => void;
+  onDismiss: () => void;
   onOpenTicket?: () => void;
 }) {
   const [customAnswer, setCustomAnswer] = useState("");
@@ -157,6 +162,17 @@ export function QuestionCard({
           </Button>
         </form>
       )}
+      <button
+        type="button"
+        disabled={busy}
+        onClick={(e) => {
+          if (e.detail <= 1) onDismiss();
+        }}
+        title="Close this question without answering it"
+        className="self-end px-1.5 py-0.5 font-mono text-[11px] text-fg-muted underline enabled:hover:text-fg disabled:cursor-not-allowed disabled:opacity-50"
+      >
+        Dismiss
+      </button>
     </div>
   );
 }

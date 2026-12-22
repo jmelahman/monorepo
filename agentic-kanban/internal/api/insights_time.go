@@ -247,7 +247,7 @@ func (tr *timeRecords) split(key db.TicketKey, t board.Ticket, start, done time.
 			if asked.IsZero() {
 				asked = ev.At
 			}
-		case board.EventAnswered:
+		case board.EventAnswered, board.EventDismissed, board.EventWithdrawn:
 			if !asked.IsZero() {
 				records[partWaiting] = append(records[partWaiting], spanOf(asked, ev.At))
 				asked = time.Time{}

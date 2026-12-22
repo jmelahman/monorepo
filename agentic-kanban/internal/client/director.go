@@ -423,6 +423,16 @@ func (c *Client) AnswerQuestion(ctx context.Context, boardID int64, slug, text, 
 	return c.fileEdit(ctx, boardID, slug, "answer", map[string]string{"text": text, "as": as})
 }
 
+// DismissQuestion closes a ticket's open question for the user, unanswered.
+func (c *Client) DismissQuestion(ctx context.Context, boardID int64, slug, reason, as string) (json.RawMessage, error) {
+	return c.fileEdit(ctx, boardID, slug, "dismiss", map[string]string{"reason": reason, "as": as})
+}
+
+// WithdrawQuestion takes back a ticket's open question.
+func (c *Client) WithdrawQuestion(ctx context.Context, boardID int64, slug, reason, as string) (json.RawMessage, error) {
+	return c.fileEdit(ctx, boardID, slug, "withdraw", map[string]string{"reason": reason, "as": as})
+}
+
 // FileNote is a note for AddFileNote; On, X and Y pin it to an attachment.
 type FileNote struct {
 	Text string   `json:"text"`

@@ -300,6 +300,11 @@ const (
 	EventArchived = "archived"
 	EventAsked    = "asked"
 	EventAnswered = "answered"
+	// EventDismissed records the user closing a question without answering it,
+	// and EventWithdrawn an actor taking one back. From is the question and To
+	// the reason, if any.
+	EventDismissed = "dismissed"
+	EventWithdrawn = "withdrawn"
 	// EventDispatched records a successful run handoff, independent of columns.
 	EventDispatched = "dispatched"
 	// EventEstimated records a difficulty estimate, From the one before.

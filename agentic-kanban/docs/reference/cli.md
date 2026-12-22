@@ -763,7 +763,7 @@ Without `--json`, commands that change a ticket print it: its slug, column and t
 
 ### Inside a session
 
-A worker's worktree holds its branch's copy of `.board/`, which the board never reads, may have no `.board/` mirror at all, and its sandbox may mount the board's checkout read-only. So when `$KANBAN_SESSION_ID` is set and you omit `--root` (or pass `--root` naming the session's board or its linked worktree), `files note`, `files attach`, `files detach` and `files answer` save the edit through the server, using `$KANBAN_URL` (or `$KANBAN_API_URL`) and `$KANBAN_BOARD_ID`, which the server sets in every session. They print the saved ticket like the other `files` commands.
+A worker's worktree holds its branch's copy of `.board/`, which the board never reads, may have no `.board/` mirror at all, and its sandbox may mount the board's checkout read-only. So when `$KANBAN_SESSION_ID` is set and you omit `--root` (or pass `--root` naming the session's board or its linked worktree), `files note`, `files attach`, `files detach`, `files answer`, `files dismiss` and `files ask --withdraw` save the edit through the server, using `$KANBAN_URL` (or `$KANBAN_API_URL`) and `$KANBAN_BOARD_ID`, which the server sets in every session. They print the saved ticket like the other `files` commands.
 
 Outside a session, and for `files new`, `edit`, `difficulty`, `move`, `ask` and pinned notes too, they fall back to the server when they can't find, take the lock on, or write the board's files, such as when `.board/` is missing or a sandbox mounts it read-only, as long as `$KANBAN_BOARD_ID` and a server URL are set. The other `files` commands always write the local files. In a worker's worktree, that's the branch's copy of `.board/`, which reaches the board only if the branch is merged. With `--root`, an edit goes through the server only when the root (or its matching main-checkout path from a linked worktree) is the session's own board or one of `$KANBAN_PROJECT_BOARDS`, so it never reaches another board.
 
@@ -856,9 +856,15 @@ Puts a decision to the user. Until it's answered, the ticket is in the **Needs y
 kanban files ask coast-descent "Which fog?" --option "Keep v12" --option "Use v11"
 ```
 
+`files ask <slug> --withdraw [reason]` takes the open question back, because it was settled some other way. The history records who withdrew it. In a worker session it goes through the server, which only allows the worker's own ticket.
+
 ### `files answer <slug> <answer>`
 
 Answers the ticket's open question. It fails if there's none.
+
+### `files dismiss <slug> [reason]`
+
+Closes the ticket's open question without answering it. It leaves the inbox, the history records it as `dismissed`, and, when it goes through the server, the director is told that no answer is needed. Only you can dismiss: it's refused in agent sessions and wherever `$KANBAN_ACTOR` is set, which use `files ask <slug> --withdraw`.
 
 ### `files attach <slug> <path>`
 
@@ -1063,4 +1069,4 @@ These have no flag:
 
 Sessions also get `KANBAN_API_URL`, `KANBAN_SESSION_ID` and `KANBAN_BOARD_ID`, which the commands above use as defaults. With them set, `files note` and `files answer` write through the server instead of the worktree's copy of `.board/`. See [Inside a session](#inside-a-session).
 
-With `KANBAN_BOARD_ID` and a server set, `files new`, `edit`, `difficulty`, `move`, `note`, `ask`, `answer`, `attach` and `detach` also write through the server whenever they can't find, take the lock on, or write `.board/`, such as when the mirror is missing or a sandbox mounts it read-only. With `--root`, they do this only when the root (or its matching main-checkout path from a linked worktree) is that board's directory or the directory of a board in `KANBAN_PROJECT_BOARDS`, the project boards a repo-root director runs.
+With `KANBAN_BOARD_ID` and a server set, `files new`, `edit`, `difficulty`, `move`, `note`, `ask`, `answer`, `dismiss`, `attach` and `detach` also write through the server whenever they can't find, take the lock on, or write `.board/`, such as when the mirror is missing or a sandbox mounts it read-only. With `--root`, they do this only when the root (or its matching main-checkout path from a linked worktree) is that board's directory or the directory of a board in `KANBAN_PROJECT_BOARDS`, the project boards a repo-root director runs.

@@ -43,6 +43,8 @@ The work queue is the top of `Backlog` that isn't waiting on a question. Every B
 
 Hover the Studio queue chip in the web or Linux app to see the total queued and any active harness limits. Reset times are countdowns, such as `resets in 29h 3m (manual)`, and disappear once the limit expires.
 
+If a question no longer needs an answer, press **Dismiss** beside it. It leaves the inbox and the director is told that no answer is needed. When you settle a question by talking to a worker, the worker or the director withdraws it with `kanban files ask <slug> --withdraw`.
+
 ## Staff agents
 
 A board can also run long-lived specialist **staff** agents beside the director, configured in `board.json`'s `director.staff`. They start, stop and resume with the director, keep their own conversations across server restarts, and are messaged with `kanban staff send <name> --board <id> --prompt "..."`. The worked examples are a **scout** that scopes queued tickets into precise worker briefs and an **SRE** that triages errors from the Errors board. See [Staff agents](/guide/staff-agents).

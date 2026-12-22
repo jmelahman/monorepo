@@ -19,15 +19,18 @@ const settledStore = new ScalarStore<ReadonlySet<string>>(new Set());
 
 export type Answered = { item: InboxItem; answer: string; index: number; delivered: boolean };
 
-export function answerErrorMessage(err: unknown): string {
+export function answerErrorMessage(
+  err: unknown,
+  failed = "Your answer was not sent. Please try again.",
+): string {
   if (err instanceof ApiError && err.message.includes("no open question")) {
-    return "That question was already answered.";
+    return "That question was already closed.";
   }
-  return "Your answer was not sent. Please try again.";
+  return failed;
 }
 
 // useAnswer sends answers one at a time and keeps the last one on screen until
-// it is dismissed. A second tap while one is in flight does nothing.
+// the user moves on. A second tap while one is in flight does nothing.
 export function useAnswer() {
   const qc = useQueryClient();
   const { push } = useToast();
@@ -56,17 +59,44 @@ export function useAnswer() {
     },
   });
 
+  // Dismissing a question is not an answer, so nothing is left to confirm.
+  const dismissMut = useMutation({
+    mutationFn: (item: InboxItem) => api.dismissQuestion(item.board_id, item.slug),
+    meta: { ownError: true },
+    onSuccess: (_data, item) => {
+      settledStore.set((prev) => new Set(prev).add(questionKey(item)));
+      void qc.invalidateQueries({ queryKey: queryKeys.inbox });
+      void qc.invalidateQueries({ queryKey: queryKeys.fileTicket(item.board_id, item.slug) });
+    },
+    onError: (e) => {
+      push("error", answerErrorMessage(e, "The question was not dismissed. Please try again."));
+      void qc.invalidateQueries({ queryKey: queryKeys.inbox });
+    },
+    onSettled: (_data, _err, item) => {
+      inFlight.current = false;
+      sendingQuestions.delete(questionKey(item));
+    },
+  });
+
+  // claim marks a question as being sent, unless something already is.
+  const claim = (item: InboxItem) => {
+    const key = questionKey(item);
+    if (inFlight.current || sendingQuestions.has(key)) return false;
+    inFlight.current = true;
+    sendingQuestions.add(key);
+    return true;
+  };
+
   return {
     answered,
     settled,
-    sending: mut.isPending,
+    sending: mut.isPending || dismissMut.isPending,
     dismiss: () => setAnswered(null),
+    dismissQuestion: (item: InboxItem) => {
+      if (claim(item)) dismissMut.mutate(item);
+    },
     answer: (item: InboxItem, answer: string, index: number) => {
-      const key = questionKey(item);
-      if (inFlight.current || sendingQuestions.has(key)) return;
-      inFlight.current = true;
-      sendingQuestions.add(key);
-      mut.mutate({ item, answer, index });
+      if (claim(item)) mut.mutate({ item, answer, index });
     },
   };
 }

@@ -414,7 +414,7 @@ type fileTicketResp struct {
 	Slug            string `json:"slug"`
 	ID              int64  `json:"id,omitempty"`
 	ActiveSessionID *int64 `json:"active_session_id,omitempty"`
-	// DirectorNotified is set by the answer route for a user's answer:
+	// DirectorNotified is set by the answer and dismiss routes for the user:
 	// false means it was saved but no director will be told.
 	DirectorNotified *bool `json:"director_notified,omitempty"`
 	board.Ticket
@@ -922,6 +922,84 @@ func (h *handlers) answerQuestion(w http.ResponseWriter, r *http.Request) {
 		}
 		return t, nil
 	}, func(resp *fileTicketResp) { resp.DirectorNotified = notified })
+}
+
+// fileCloseReq closes a question without answering it. Reason is optional.
+type fileCloseReq struct {
+	Reason string `json:"reason,omitempty"`
+	As     string `json:"as,omitempty"`
+}
+
+// dismissQuestion is the user closing a question that needs no answer:
+// POST /api/boards/{id}/files/{slug}/dismiss {"reason": "..."}. Agents are
+// refused; they withdraw instead, so the history never shows their doing as the
+// user's. It only touches the ticket's question, never an agent's permission
+// prompt.
+func (h *handlers) dismissQuestion(w http.ResponseWriter, r *http.Request) {
+	slug, ok := h.fileSlug(w, r)
+	if !ok {
+		return
+	}
+	req, err := decodeBody[fileCloseReq](r)
+	if err != nil {
+		h.httpError(w, err, 400)
+		return
+	}
+	actor := requestActor(r, req.As)
+	if r.Header.Get(SessionIDHeader) != "" || r.Header.Get(ActorHeader) != "" || board.IsAgentActor(actor) {
+		h.httpError(w, errors.New("only the user can dismiss a question; agents use `kanban files ask <slug> --withdraw`"), http.StatusForbidden)
+		return
+	}
+	var notified *bool
+	h.writeFile(w, r, http.StatusOK, func(fs *board.Store) (board.Ticket, error) {
+		t, q, err := fs.Dismiss(slug, req.Reason, actor)
+		if err == nil && h.director != nil {
+			sent := h.director.NotifyDismissed(r.Context(), pathID(r), t.Slug, req.Reason, q.Question)
+			notified = &sent
+		}
+		return t, err
+	}, func(resp *fileTicketResp) { resp.DirectorNotified = notified })
+}
+
+// withdrawQuestion takes back a question that was settled some other way:
+// POST /api/boards/{id}/files/{slug}/withdraw {"reason": "...", "as": "director"}.
+// A worker session may only do so on its own ticket, and is recorded as worker.
+func (h *handlers) withdrawQuestion(w http.ResponseWriter, r *http.Request) {
+	slug, ok := h.fileSlug(w, r)
+	if !ok {
+		return
+	}
+	req, err := decodeBody[fileCloseReq](r)
+	if err != nil {
+		h.httpError(w, err, 400)
+		return
+	}
+	actor := requestActor(r, req.As)
+	if sid := r.Header.Get(SessionIDHeader); sid != "" {
+		if !h.sessionOwnsTicket(r.Context(), sid, pathID(r), slug) {
+			h.httpError(w, errors.New("a worker can only withdraw its own ticket's question"), http.StatusForbidden)
+			return
+		}
+		actor = "worker"
+	}
+	h.writeFile(w, r, http.StatusOK, func(fs *board.Store) (board.Ticket, error) {
+		t, _, err := fs.Withdraw(slug, req.Reason, actor)
+		return t, err
+	})
+}
+
+// sessionOwnsTicket reports whether the session sid works on that board's ticket.
+func (h *handlers) sessionOwnsTicket(ctx context.Context, sid string, boardID int64, slug string) bool {
+	id, err := strconv.ParseInt(strings.TrimSpace(sid), 10, 64)
+	if err != nil {
+		return false
+	}
+	sess, err := h.store.GetSession(ctx, id)
+	if err != nil || sess == nil {
+		return false
+	}
+	t, err := h.store.GetTicket(ctx, sess.TicketID)
+	return err == nil && t != nil && t.BoardID == boardID && t.Slug == slug
 }
 
 // askFileQuestion puts a question to the user on a ticket:
