@@ -1200,6 +1200,53 @@ def test_job_end_closes_a_marker_editor_gracefully_without_a_started_by_session(
         _kill_fakes(env)
 
 
+# Stands in for the game: checks what unlock_stills.sh set up, then takes the "stills".
+FAKE_GAME = """#!/usr/bin/env bash
+set -eu
+[ "$(cat "$XDG_CONFIG_HOME/Epic/UnrealEngine/Install.ini")" = seeded ]
+cp "$XDG_CONFIG_HOME/Veloverse/profile.json" "$SEEN/"
+ls "$XDG_CONFIG_HOME/Veloverse/Rides" >"$SEEN/rides"
+for arg; do case $arg in -RideTour=*) out=${arg#-RideTour=} ;; esac; done
+for shot in $FAKE_SHOTS; do echo png >"$out/$shot.png"; done
+exit "$FAKE_STATUS"
+"""
+
+
+def test_unlock_stills_sets_up_a_private_home_and_fails_with_its_still_run():
+    every = "menu_0_start menu_10_summary menu_11_kit"
+    with tempfile.TemporaryDirectory() as name:
+        tmp = pathlib.Path(name)
+        epic = tmp / "home/.config/Epic/UnrealEngine"
+        epic.mkdir(parents=True)
+        (epic / "Install.ini").write_text("seeded")
+        game = tmp / "ue/Engine/Binaries/Linux/UnrealEditor"
+        game.parent.mkdir(parents=True)
+        game.write_text(FAKE_GAME)
+        game.chmod(0o755)
+        env = {
+            **os.environ,
+            "HOME": str(tmp / "home"),
+            "UE_ROOT": str(tmp / "ue"),
+            "UE_LocalDataCachePath": str(tmp),
+            "OC_OUT": str(tmp / "out"),
+            "OC_SCRATCH_ROOT": str(tmp / "scratch"),
+            "UNLOCK_GUS": str(tmp / "GameUserSettings.ini"),
+            "UNLOCK_XP": "123",
+            "SEEN": str(tmp),
+        }
+        for shots, status, want in ((every, 0, 0), (every, 3, 3), ("menu_0_start", 0, 1)):
+            got = subprocess.run(
+                ["bash", f"{SCRIPTS}/unlock_stills.sh"],
+                env={**env, "FAKE_SHOTS": shots, "FAKE_STATUS": str(status)},
+                capture_output=True,
+                text=True,
+                timeout=60,
+            )
+            assert got.returncode == want, got.stdout + got.stderr
+        assert (tmp / "profile.json").read_text() == '{"xp": 123}\n'
+        assert len((tmp / "rides").read_text().split()) == 7
+
+
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_"):

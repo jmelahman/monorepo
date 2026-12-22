@@ -7,6 +7,7 @@
 # only there (Automated rides save with -RideRecord).
 # Usage (inside vv): scripts/unlock_stills.sh [MAP]
 # Stills land in OC_OUT (default the shared scratch's unlock_stills/); the log beside them.
+# Exits non-zero when the setup or the game fails, or a still the unlock screens need is missing.
 set -u
 here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd) || exit 1
 UE=${UE_ROOT:?run inside vv}/Engine/Binaries/Linux
@@ -26,13 +27,14 @@ sys.path.insert(0, "'"$here"'")
 from ue_config import seed_epic
 src = pathlib.Path.home() / ".config" / "Epic"
 dst = pathlib.Path("'"$home"'") / ".config" / "Epic"
-dst.mkdir(mode=0o700, parents=True, exist_ok=True)
+# seed_epic creates dst itself, so only its parent is made here.
+dst.parent.mkdir(parents=True, exist_ok=True)
 if src.is_dir():
 	seed_epic(src, dst)
 ' || exit 1
 
 # The profile and the seven rides the goals read.
-python3 - "$home" "$OUT" "${UNLOCK_XP:-495}" <<'PYEOF'
+python3 - "$home" "$OUT" "${UNLOCK_XP:-495}" <<'PYEOF' || exit 1
 import datetime as dt
 import json
 import pathlib
@@ -72,8 +74,9 @@ PYEOF
 
 # The engine saves the live scalability to the editor's GameUserSettings.ini as the game exits;
 # put the player's copy back afterwards, as ride_test.sh does.
-gus=/workspace/ue/Veloverse/Saved/Config/LinuxEditor/GameUserSettings.ini
+gus=${UNLOCK_GUS:-/workspace/ue/Veloverse/Saved/Config/LinuxEditor/GameUserSettings.ini}
 gus_keep=
+# shellcheck disable=SC2329 # run by the EXIT trap
 cleanup() {
 	if [ -n "$gus_keep" ]; then
 		cp -p "$gus_keep" "$gus"
@@ -98,6 +101,14 @@ timeout "${OC_TIMEOUT:-900}" env HOME="$home" XDG_CONFIG_HOME="$home/.config" \
 	-windowed -ForceRes -resx="${UNLOCK_RESX:-1920}" -resy="${UNLOCK_RESY:-1080}" -nosplash -log -stdout -FullStdOutLogOutput \
 	-RideTrainer=sim -RideRecord -RideTour="$OUT" -RideTourRide=60 -RideTourSettle=30 \
 	>"$OUT/unlock_stills.log" 2>&1 </dev/null
-echo "exit $?"
+status=$?
+echo "exit $status"
 grep -a -E "RIDE (saved|shot|tour|look)|Unlock|Error|Fatal" "$OUT/unlock_stills.log" | cut -c30- | tail -30
 ls "$OUT"
+for shot in menu_0_start menu_10_summary menu_11_kit; do
+	if [ ! -s "$OUT/$shot.png" ]; then
+		echo "unlock_stills: no $shot.png" >&2
+		[ "$status" -ne 0 ] || status=1
+	fi
+done
+exit "$status"
