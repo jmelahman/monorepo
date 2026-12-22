@@ -326,6 +326,37 @@ func writeAgyConvDB(t *testing.T, home, id, assistantText string) {
 	}
 }
 
+func writeAgyConvTurns(t *testing.T, home, id string, turns []struct{ role, text string }) {
+	t.Helper()
+	dir := filepath.Join(home, ".gemini", "antigravity-cli", "conversations")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, id+".db")
+	dbConn, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer dbConn.Close()
+	if _, err := dbConn.Exec(`CREATE TABLE steps (idx INTEGER PRIMARY KEY, step_type INTEGER, step_payload BLOB)`); err != nil {
+		t.Fatal(err)
+	}
+	for i, turn := range turns {
+		var stepType int
+		var payload []byte
+		if turn.role == "user" {
+			stepType = 14
+			payload = pbFieldBytes(19, pbFieldBytes(2, []byte(turn.text)))
+		} else {
+			stepType = 15
+			payload = pbFieldBytes(20, pbFieldBytes(1, []byte(turn.text)))
+		}
+		if _, err := dbConn.Exec(`INSERT INTO steps (idx, step_type, step_payload) VALUES (?, ?, ?)`, i+1, stepType, payload); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
 func TestClaudeTurnWithBackgroundTasksWaitsForRealFinish(t *testing.T) {
 	f := newFinishHarness(t, 15*time.Minute)
 	marker := f.startAgent("claude", `printf 'All clear.\r\n❯\r\n'; sleep 30`)
@@ -749,4 +780,198 @@ func TestAgyFullyIdleTrueStillDefersWhileTasksRunAndFiltersTaskLine(t *testing.T
 	if strings.Contains(got, "[08:50:23]") || strings.Contains(got, "kanban job wait 291") {
 		t.Errorf("notice %q leaked running task status line", got)
 	}
+}
+
+func TestAgyUsageLimitDoesNotSwallowRealFinish(t *testing.T) {
+	const errorID = "e3c0fcdd-fa43-4cfe-97a4-e9176b125fc4-222"
+	const bannerMsg = "Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 14m23s.\n\nError ID: " + errorID
+
+	sessionNotices := func(f *finishHarness) []string {
+		var out []string
+		for _, n := range f.sink.workerNotices() {
+			if strings.HasPrefix(n, "[kanban] session ") {
+				out = append(out, n)
+			}
+		}
+		return out
+	}
+
+	// (a) Limit, resume, real finish with a closing note while the old banner
+	// is still in the last 4 DB turns — both before and after the reset time.
+	for _, tc := range []struct {
+		name   string
+		offset time.Duration
+	}{
+		{"before reset", 5 * time.Minute},
+		{"after reset", 20 * time.Minute},
+	} {
+		t.Run("old banner in DB with closing note "+tc.name, func(t *testing.T) {
+			f := newFinishHarness(t, 15*time.Minute)
+			if err := f.store.UpdateSessionHarness(context.Background(), f.sess.ID, "agy"); err != nil {
+				t.Fatal(err)
+			}
+			now := time.Date(2026, 12, 22, 15, 0, 0, 0, time.UTC)
+			f.h.quotas.now = func() time.Time { return now }
+
+			const convID = "conv-resume-note"
+			// Simulate turn 1 hitting the limit and persisting it.
+			writeAgyConvTurns(t, f.home, convID, []struct{ role, text string }{
+				{"user", "implement feature"},
+				{"assistant", bannerMsg},
+			})
+			f.postActivity("", map[string]any{"state": "working"})
+			f.postActivity("?state=finished", map[string]any{
+				"fullyIdle":      true,
+				"conversationId": convID,
+			})
+			f.waitFor(5*time.Second, "initial limit notice", func() bool {
+				return len(sessionNotices(f)) == 1
+			})
+
+			// Resume after tc.offset: write new user turn + real assistant finish
+			// (old banner is still inside the last 4 DB entries) + closing note.
+			now = now.Add(tc.offset)
+			if err := os.Remove(filepath.Join(f.home, ".gemini", "antigravity-cli", "conversations", convID+".db")); err != nil {
+				t.Fatal(err)
+			}
+			writeAgyConvTurns(t, f.home, convID, []struct{ role, text string }{
+				{"user", "implement feature"},
+				{"assistant", bannerMsg},
+				{"user", "resume and finish"},
+				{"assistant", "Finished the implementation and all tests pass."},
+			})
+			f.postActivity("", map[string]any{"state": "working"})
+			if _, err := f.fs.AddNote(f.ticket.Slug, board.Note{
+				Author: "worker",
+				Text:   "Completed the feature and verified tests.",
+			}); err != nil {
+				t.Fatal(err)
+			}
+			f.postActivity("?state=finished", map[string]any{
+				"fullyIdle":      true,
+				"conversationId": convID,
+			})
+			f.waitFor(5*time.Second, "real finish notice", func() bool {
+				return len(sessionNotices(f)) == 2
+			})
+			want := fmt.Sprintf("[kanban] session %d (%s) finished: Completed the feature and verified tests.", f.sess.ID, f.ticket.Slug)
+			if got := sessionNotices(f)[1]; got != want {
+				t.Fatalf("second notice = %q, want %q", got, want)
+			}
+			if col := f.ticketColumn(); col != "Review" {
+				t.Fatalf("ticket column = %q, want Review", col)
+			}
+		})
+	}
+
+	// (b) Same without a closing note, after the reset.
+	t.Run("old banner in DB without closing note after reset", func(t *testing.T) {
+		f := newFinishHarness(t, 15*time.Minute)
+		if err := f.store.UpdateSessionHarness(context.Background(), f.sess.ID, "agy"); err != nil {
+			t.Fatal(err)
+		}
+		now := time.Date(2026, 12, 22, 15, 0, 0, 0, time.UTC)
+		f.h.quotas.now = func() time.Time { return now }
+
+		const convID = "conv-resume-no-note"
+		writeAgyConvTurns(t, f.home, convID, []struct{ role, text string }{
+			{"user", "implement feature"},
+			{"assistant", bannerMsg},
+		})
+		f.postActivity("", map[string]any{"state": "working"})
+		f.postActivity("?state=finished", map[string]any{
+			"fullyIdle":      true,
+			"conversationId": convID,
+		})
+		f.waitFor(5*time.Second, "initial limit notice", func() bool {
+			return len(sessionNotices(f)) == 1
+		})
+
+		now = now.Add(20 * time.Minute)
+		if err := os.Remove(filepath.Join(f.home, ".gemini", "antigravity-cli", "conversations", convID+".db")); err != nil {
+			t.Fatal(err)
+		}
+		writeAgyConvTurns(t, f.home, convID, []struct{ role, text string }{
+			{"user", "implement feature"},
+			{"assistant", bannerMsg},
+			{"user", "resume and finish"},
+			{"assistant", "Finished after quota reset."},
+		})
+		f.postActivity("", map[string]any{"state": "working"})
+		f.postActivity("?state=finished", map[string]any{
+			"fullyIdle":      true,
+			"conversationId": convID,
+		})
+		f.waitFor(5*time.Second, "real finish after reset without note", func() bool {
+			return len(sessionNotices(f)) == 2
+		})
+		want := fmt.Sprintf("[kanban] session %d (%s) finished: Finished after quota reset. (no closing note)", f.sess.ID, f.ticket.Slug)
+		if got := sessionNotices(f)[1]; got != want {
+			t.Fatalf("second notice = %q, want %q", got, want)
+		}
+		if col := f.ticketColumn(); col != "Review" {
+			t.Fatalf("ticket column = %q, want Review", col)
+		}
+	})
+
+	// (c) Final message quotes the banner in the middle of a normal summary.
+	t.Run("final message quoting banner in middle reports finished", func(t *testing.T) {
+		f := newFinishHarness(t, 15*time.Minute)
+		if err := f.store.UpdateSessionHarness(context.Background(), f.sess.ID, "agy"); err != nil {
+			t.Fatal(err)
+		}
+		now := time.Date(2026, 12, 22, 15, 0, 0, 0, time.UTC)
+		f.h.quotas.now = func() time.Time { return now }
+
+		f.postActivity("", map[string]any{"state": "working"})
+		f.postActivity("?state=finished", map[string]any{
+			"fullyIdle":              true,
+			"last_assistant_message": "Fixed parsing for \"Individual quota reached. Resets in 14m23s.\" so it no longer says weekly.",
+		})
+		f.waitFor(5*time.Second, "quoted banner finished notice", func() bool {
+			return len(sessionNotices(f)) == 1
+		})
+		want := fmt.Sprintf("[kanban] session %d (%s) finished: Fixed parsing for \"Individual quota reached. Resets in 14m23s.\" so it no longer says weekly. (no closing note)", f.sess.ID, f.ticket.Slug)
+		if got := sessionNotices(f)[0]; got != want {
+			t.Fatalf("notice = %q, want %q", got, want)
+		}
+		if col := f.ticketColumn(); col != "Review" {
+			t.Fatalf("ticket column = %q, want Review", col)
+		}
+		// Must not arm a global limit from quoted prose.
+		if f.h.atUsageLimit("agy") {
+			t.Fatal("quoted banner armed global agy usage limit")
+		}
+	})
+
+	// (d) Real limit stop found only in the conversation DB still reports usage limit.
+	t.Run("real limit stop only in conversation DB reports usage limit", func(t *testing.T) {
+		f := newFinishHarness(t, 15*time.Minute)
+		if err := f.store.UpdateSessionHarness(context.Background(), f.sess.ID, "agy"); err != nil {
+			t.Fatal(err)
+		}
+		now := time.Date(2026, 12, 22, 15, 0, 0, 0, time.UTC)
+		f.h.quotas.now = func() time.Time { return now }
+
+		const convID = "conv-db-only-limit"
+		writeAgyConvTurns(t, f.home, convID, []struct{ role, text string }{
+			{"user", "implement feature"},
+			{"assistant", bannerMsg},
+		})
+		f.postActivity("", map[string]any{"state": "working"})
+		f.postActivity("?state=finished", map[string]any{
+			"fullyIdle":      true,
+			"conversationId": convID,
+		})
+		f.waitFor(5*time.Second, "db-only limit notice", func() bool {
+			return len(sessionNotices(f)) == 1
+		})
+		want := fmt.Sprintf("[kanban] session %d (%s) hit a usage limit: resets 2026-12-22 15:14:23Z (in 14m23s)", f.sess.ID, f.ticket.Slug)
+		if got := sessionNotices(f)[0]; got != want {
+			t.Fatalf("notice = %q, want %q", got, want)
+		}
+		if col := f.ticketColumn(); col != "Doing" {
+			t.Fatalf("ticket column = %q, want Doing", col)
+		}
+	})
 }

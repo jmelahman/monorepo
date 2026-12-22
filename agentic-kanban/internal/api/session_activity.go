@@ -216,7 +216,7 @@ func (h *handlers) applySessionActivityLocked(ctx context.Context, id int64, req
 	ticket, _ := h.store.GetTicket(ctx, sess.TicketID)
 	var limitStop *usage.Limit
 	if req.State == "finished" {
-		limitStop = h.workerUsageLimitStop(ctx, sess, ticket, req, turn)
+		limitStop = h.workerUsageLimitStop(ctx, sess, req)
 	}
 	var autoRun *autoReviewRun
 	suppressFinished := false
@@ -918,11 +918,74 @@ func (h *handlers) quotaNow() time.Time {
 	return time.Now().UTC()
 }
 
+// currentAgyTurnMessage returns the current turn's own final assistant message
+// from the activity report or, when omitted, from the Antigravity conversation
+// DB. When reading the DB it stops at the newest user message and never looks
+// past the newest assistant message, so an older turn's banner cannot bleed in.
+func (h *handlers) currentAgyTurnMessage(ctx context.Context, sess *db.Session, req sessionActivityReq) string {
+	if strings.TrimSpace(req.Summary) != "" {
+		return req.Summary
+	}
+	if strings.TrimSpace(req.LastAssistantMessage) != "" {
+		return req.LastAssistantMessage
+	}
+	if req.ConversationID == "" {
+		return ""
+	}
+	var state session.SandboxState
+	if h.sessions != nil {
+		state = h.sessions.SessionSandboxState(ctx, sess)
+	}
+	path := harness.AgyConversationFor(state.Home, req.ConversationID)
+	if path == "" {
+		return ""
+	}
+	turns, err := harness.AgyTail(path, 4)
+	if err != nil {
+		return ""
+	}
+	for _, t := range slices.Backward(turns) {
+		switch t.Role {
+		case "user":
+			return ""
+		case "assistant":
+			return t.Text
+		}
+	}
+	return ""
+}
+
+// agyBannerEndsText reports whether text ends with an Antigravity quota-limit
+// banner (and optional Error ID line). On a live rendered screen, trailing
+// prompt, box-drawing, and footer status lines are ignored; in a message,
+// nothing meaningful or non-blank may follow.
+func agyBannerEndsText(text string, allowStatusTail bool) bool {
+	if text == "" {
+		return false
+	}
+	_, tail, ok := usage.ParseAgyTrailingLimit(text)
+	if !ok {
+		return false
+	}
+	if !allowStatusTail {
+		return strings.TrimSpace(tail) == ""
+	}
+	for line := range strings.SplitSeq(tail, "\n") {
+		if strings.TrimSpace(line) != "" && !session.IsSpinnerOrStatusLine(line) {
+			return false
+		}
+	}
+	return true
+}
+
 // workerUsageLimitStop reports the active usage limit when an Antigravity
 // worker's turn stopped on a quota banner instead of finishing normally.
-// It persists any observed screen banner immediately so queue slots and
-// dispatch limits reflect the real reset time right away.
-func (h *handlers) workerUsageLimitStop(ctx context.Context, sess *db.Session, ticket *db.Ticket, req sessionActivityReq, turn turnMarker) *usage.Limit {
+// Only a banner that actually ends the current turn's own last assistant
+// message or the live rendered screen counts, and an expired or previously
+// seen banner never synthesizes a new limit. It persists any newly observed
+// banner immediately so queue slots and dispatch limits reflect the real reset
+// time right away.
+func (h *handlers) workerUsageLimitStop(ctx context.Context, sess *db.Session, req sessionActivityReq) *usage.Limit {
 	harnessID := sess.Harness
 	if h.sessions != nil {
 		if id, running := h.sessions.AgentHarness(sess.ID); running && id != "" {
@@ -936,41 +999,21 @@ func (h *handlers) workerUsageLimitStop(ctx context.Context, sess *db.Session, t
 		return nil
 	}
 
-	var turnBannerText string
-	for _, candidate := range []string{req.Summary, req.LastAssistantMessage} {
-		if candidate != "" && len(usage.ParseAgyScreen(candidate)) > 0 {
-			turnBannerText = candidate
-			break
-		}
-	}
-	if turnBannerText == "" && req.ConversationID != "" {
-		var state session.SandboxState
-		if h.sessions != nil {
-			state = h.sessions.SessionSandboxState(ctx, sess)
-		}
-		if path := harness.AgyConversationFor(state.Home, req.ConversationID); path != "" {
-			if turns, err := harness.AgyTail(path, 4); err == nil {
-				for _, t := range slices.Backward(turns) {
-					if t.Role == "assistant" && len(usage.ParseAgyScreen(t.Text)) > 0 {
-						turnBannerText = t.Text
-						break
-					}
-				}
-			}
-		}
-	}
+	msgText := h.currentAgyTurnMessage(ctx, sess, req)
+	msgEndedOnBanner := agyBannerEndsText(msgText, false)
 
 	var screenRaw []byte
-	var renderedScreen string
+	screenEndedOnBanner := false
 	if h.sessions != nil {
 		if raw, cols, rows, err := h.sessions.AgentScreenSize(sess.ID); err == nil && len(raw) > 0 {
-			if len(usage.ParseAgyScreen(plainText(raw))) > 0 {
+			rendered := vtscreen.Render(raw, int(cols), int(rows))
+			if agyBannerEndsText(rendered, true) {
 				screenRaw = raw
-				renderedScreen = vtscreen.Render(raw, int(cols), int(rows))
+				screenEndedOnBanner = true
 			}
 		}
 	}
-	if turnBannerText == "" && len(screenRaw) == 0 {
+	if !msgEndedOnBanner && !screenEndedOnBanner {
 		return nil
 	}
 
@@ -978,10 +1021,10 @@ func (h *handlers) workerUsageLimitStop(ctx context.Context, sess *db.Session, t
 	var screens [][]byte
 	// Prefer the live screen so MergeAgyScreenTracked sees the banner's Error ID
 	// instead of first recording a hash-only entry for a substring message.
-	if len(screenRaw) > 0 {
+	if screenEndedOnBanner {
 		screens = [][]byte{screenRaw}
 	} else {
-		screens = [][]byte{[]byte(turnBannerText)}
+		screens = [][]byte{[]byte(msgText)}
 	}
 	plan := h.agyScreenPlan(screens, now)
 	// Force the next usageLimits call to re-read the updated screen cache
@@ -992,28 +1035,8 @@ func (h *handlers) workerUsageLimitStop(ctx context.Context, sess *db.Session, t
 
 	lim := plan.LimitAt(now)
 	if lim.Until.IsZero() {
-		if turnBannerText == "" {
-			// Only an expired banner from an earlier turn sits in scrollback.
-			return nil
-		}
-		parsed := usage.ParseAgyScreen(turnBannerText)
-		if len(parsed) == 0 {
-			return nil
-		}
-		last := parsed[len(parsed)-1]
-		lim = usage.Limit{Window: last.Kind, ResetText: last.ResetText}
-		if last.ResetIn > 0 {
-			lim.Until = now.Add(last.ResetIn).UTC()
-		}
-	}
-	// If the banner only appeared on the live screen (not in the turn's own
-	// output) and the worker wrote a closing note, keep the finish unless the
-	// trailing screen line itself is the banner's Error ID.
-	if turnBannerText == "" && h.turnClosingNoteLine(ctx, ticket, turn) != "" {
-		lastLine := lastSummaryLine(renderedScreen)
-		if !strings.HasPrefix(strings.ToLower(lastLine), "error id:") {
-			return nil
-		}
+		// Never synthesize a new limit from an expired or stale banner.
+		return nil
 	}
 	return &lim
 }

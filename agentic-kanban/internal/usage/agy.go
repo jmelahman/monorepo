@@ -253,6 +253,49 @@ func ParseAgyScreen(text string) []AgyLimit {
 	return out
 }
 
+// ParseAgyTrailingLimit parses the last Antigravity quota-limit banner in text
+// and returns the parsed limit plus any text remaining after the banner (and
+// any immediately following Error ID line). Callers use the trailing text to
+// distinguish a turn that actually ended on a banner from prose quoting one.
+func ParseAgyTrailingLimit(text string) (AgyLimit, string, bool) {
+	cleaned := agyAnsiSeq.ReplaceAllString(text, "")
+	cleaned = strings.ReplaceAll(cleaned, "\r\n", "\n")
+	cleaned = strings.ReplaceAll(cleaned, "\r", "\n")
+	matches := agyReachedRe.FindAllStringSubmatchIndex(cleaned, -1)
+	if len(matches) == 0 {
+		return AgyLimit{}, "", false
+	}
+	m := matches[len(matches)-1]
+	kind := "quota"
+	lower := strings.ToLower(cleaned[m[0]:m[1]])
+	switch {
+	case strings.Contains(lower, "5-hour") || strings.Contains(lower, "5 hour") || strings.Contains(lower, "session"):
+		kind = "session"
+	case strings.Contains(lower, "weekly"):
+		kind = "weekly"
+	case strings.Contains(lower, "monthly"):
+		kind = "monthly"
+	}
+	reset := strings.Join(strings.Fields(cleaned[m[2]:m[3]]), " ")
+	tail := cleaned[m[1]:]
+	errorID := ""
+	if id := agyErrorIDRe.FindStringSubmatchIndex(tail); id != nil {
+		errorID = strings.ToLower(strings.Join(strings.Fields(tail[id[2]:id[3]]), ""))
+		tail = tail[id[1]:]
+	} else {
+		tail = strings.TrimLeft(tail, ".! \t\n")
+	}
+	sum := sha256.Sum256([]byte(cleaned))
+	return AgyLimit{
+		Kind:       kind,
+		Percent:    100,
+		ResetIn:    parseAgyCountdown(reset),
+		ResetText:  reset,
+		ErrorID:    errorID,
+		screenHash: hex.EncodeToString(sum[:]),
+	}, tail, true
+}
+
 // MergeAgyScreen overlays Antigravity screen limit banners onto base.
 func MergeAgyScreen(base *PlanUsage, limits []AgyLimit, now time.Time) *PlanUsage {
 	merged, _ := MergeAgyScreenTracked(base, limits, now)
