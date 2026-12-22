@@ -9,7 +9,6 @@ import (
 	"slices"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"testing"
 	"time"
 
@@ -57,15 +56,16 @@ func (r *recorder) ticketEvents() []recordedTicketEvent {
 }
 
 type fixture struct {
-	t          *testing.T
-	db         *db.Store
-	board      *db.Board
-	root       string
-	rec        *recorder
-	cols       map[string]int64
-	syncer     *Syncer
-	watchReady chan struct{}
-	syncsDone  atomic.Int64
+	t           *testing.T
+	db          *db.Store
+	board       *db.Board
+	root        string
+	rec         *recorder
+	cols        map[string]int64
+	syncer      *Syncer
+	watchReady  chan struct{}
+	started     chan struct{}
+	startedOnce sync.Once
 }
 
 func newFixture(t *testing.T) *fixture {
@@ -84,7 +84,7 @@ func newFixture(t *testing.T) *fixture {
 	if err != nil {
 		t.Fatal(err)
 	}
-	f := &fixture{t: t, db: store, board: b, root: root, rec: &recorder{}, cols: map[string]int64{}, watchReady: make(chan struct{}, 4)}
+	f := &fixture{t: t, db: store, board: b, root: root, rec: &recorder{}, cols: map[string]int64{}, watchReady: make(chan struct{}, 4), started: make(chan struct{})}
 	for _, c := range cols {
 		f.cols[c.Name] = c.ID
 	}
@@ -106,12 +106,12 @@ func (f *fixture) startWithOptions(opts Options) *Syncer {
 	f.rec.kick = s.Kick
 	f.rec.mu.Unlock()
 	s.onWatchReady = func() {
+		f.startedOnce.Do(func() { close(f.started) })
 		select {
 		case f.watchReady <- struct{}{}:
 		default:
 		}
 	}
-	s.onSyncDone = func() { f.syncsDone.Add(1) }
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
 	go func() {
@@ -193,9 +193,28 @@ func (f *fixture) eventually(what string, ok func() bool) {
 // its snapshot is un-synced, not carried".
 func (f *fixture) waitBaselined() {
 	f.t.Helper()
-	done := f.syncsDone.Load()
-	f.syncer.Kick(f.board.ID)
-	f.eventually("a completed sync", func() bool { return f.syncsDone.Load() > done })
+	f.sync()
+}
+
+// waitStarted waits until the syncer has adopted the board and its watcher is
+// ready.
+func (f *fixture) waitStarted() {
+	f.t.Helper()
+	select {
+	case <-f.started:
+	case <-time.After(5 * time.Second):
+		f.t.Fatal("syncer did not start watching the board")
+	}
+}
+
+// sync runs a board sync and waits for it to finish, so tests don't depend on
+// the watcher debounce or the syncer's settle timer to pick up their edits.
+func (f *fixture) sync() {
+	f.t.Helper()
+	f.waitStarted()
+	if err := f.syncer.Sync(context.Background(), f.board.ID); err != nil {
+		f.t.Fatal(err)
+	}
 }
 
 func TestAdoptWritesTheDatabasesTickets(t *testing.T) {
@@ -328,11 +347,11 @@ func TestFileEditsReachTheDatabase(t *testing.T) {
 
 func TestDatabaseEditsReachTheFiles(t *testing.T) {
 	f := newFixture(t)
-	s := f.start()
+	f.start()
 	fs := f.files()
 
 	tk := f.newTicket("From the UI", "from-the-ui", "Backlog")
-	s.Kick(f.board.ID)
+	f.sync()
 	f.eventually("its file", func() bool { _, err := fs.Get("from-the-ui"); return err == nil })
 
 	// Agents' notes survive the server rewriting the ticket.
@@ -346,7 +365,7 @@ func TestDatabaseEditsReachTheFiles(t *testing.T) {
 	if err := f.db.UpdateTicket(context.Background(), &tk); err != nil {
 		t.Fatal(err)
 	}
-	s.Kick(f.board.ID)
+	f.sync()
 	f.eventually("the move and body in the file", func() bool {
 		ft, err := fs.Get("from-the-ui")
 		return err == nil && ft.Column == "Doing" && ft.Body == "now with a body"
@@ -362,7 +381,7 @@ func TestDatabaseEditsReachTheFiles(t *testing.T) {
 	if err := f.db.DeleteTicket(context.Background(), tk.ID); err != nil {
 		t.Fatal(err)
 	}
-	s.Kick(f.board.ID)
+	f.sync()
 	f.eventually("the file removed", func() bool { _, err := fs.Get("from-the-ui"); return err != nil })
 }
 
@@ -621,7 +640,7 @@ func historyKinds(t board.Ticket) []string {
 // database's columns, and an existing board follows board.json's reorder.
 func TestColumnsFollowBoardJSONOrder(t *testing.T) {
 	f := newFixture(t)
-	s := f.start()
+	f.start()
 	fs := f.files()
 	f.eventually("board.json", func() bool {
 		_, err := fs.Board()
@@ -652,7 +671,7 @@ func TestColumnsFollowBoardJSONOrder(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	s.Kick(f.board.ID)
+	f.sync()
 	f.eventually("Blocked in the middle", func() bool {
 		return slices.Equal(columns(), []string{"Backlog", "Ready", "Blocked", "Doing", "Review", "Done"})
 	})
@@ -663,7 +682,7 @@ func TestColumnsFollowBoardJSONOrder(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	s.Kick(f.board.ID)
+	f.sync()
 	f.eventually("existing columns reordered", func() bool {
 		return slices.Equal(columns(), []string{"Backlog", "Review", "Done", "Ready", "Blocked", "Doing"})
 	})
@@ -680,7 +699,7 @@ func TestColumnRemovedFromFilesLeavesTheDatabase(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.newTicket("Queued", "queued", "Backlog")
-	s := f.start()
+	f.start()
 	fs := f.files()
 	f.eventually("three ticket files", func() bool {
 		ts, _, err := fs.List(true)
@@ -693,7 +712,7 @@ func TestColumnRemovedFromFilesLeavesTheDatabase(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	s.Kick(f.board.ID)
+	f.sync()
 
 	f.eventually("Doing gone from the database", func() bool {
 		_, err := f.db.FindColumnByName(context.Background(), f.board.ID, "Doing")
@@ -729,9 +748,7 @@ func TestColumnRemovedFromFilesLeavesTheDatabase(t *testing.T) {
 	}
 
 	// The column stays gone: another sync doesn't put it back in board.json.
-	if err := s.Sync(context.Background(), f.board.ID); err != nil {
-		t.Fatal(err)
-	}
+	f.sync()
 	b, _ := fs.Board()
 	if slices.Contains(b.Columns, "Doing") {
 		t.Errorf("board.json columns = %v, Doing came back", b.Columns)
@@ -741,7 +758,7 @@ func TestColumnRemovedFromFilesLeavesTheDatabase(t *testing.T) {
 	if err := f.db.CreateColumn(context.Background(), &db.Column{BoardID: f.board.ID, Name: "Parked", Position: 99}); err != nil {
 		t.Fatal(err)
 	}
-	s.Kick(f.board.ID)
+	f.sync()
 	f.eventually("Parked in board.json", func() bool {
 		b, err := fs.Board()
 		return err == nil && slices.Contains(b.Columns, "Parked")
@@ -1027,7 +1044,7 @@ func TestReboardBeforeRunWaitsForScan(t *testing.T) {
 // Labels and reporter travel with a ticket both ways.
 func TestLabelsAndReporterSyncBothWays(t *testing.T) {
 	f := newFixture(t)
-	s := f.start()
+	f.start()
 	f.eventually("board files", func() bool {
 		_, err := board.Open(f.root)
 		return err == nil
@@ -1040,7 +1057,7 @@ func TestLabelsAndReporterSyncBothWays(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	s.Kick(f.board.ID)
+	f.sync()
 	f.eventually("labels and reporter in the database", func() bool {
 		dt, ok := f.dbTicket(tk.Slug)
 		return ok && dt.Reporter == "director" && slices.Equal(dt.Labels, []string{"bug", "performance"})
@@ -1050,7 +1067,7 @@ func TestLabelsAndReporterSyncBothWays(t *testing.T) {
 	if err := f.db.UpdateTicket(context.Background(), &dt); err != nil {
 		t.Fatal(err)
 	}
-	s.Kick(f.board.ID)
+	f.sync()
 	f.eventually("labels from the database in the file", func() bool {
 		ft, err := fs.Get(tk.Slug)
 		return err == nil && slices.Equal(ft.Labels, []string{"chore"}) && ft.Reporter == "director"
@@ -1061,7 +1078,7 @@ func TestLabelsAndReporterSyncBothWays(t *testing.T) {
 // not into the Untriaged review queue.
 func TestRemovedColumnRehomesPastUntriaged(t *testing.T) {
 	f := newFixture(t)
-	s := f.start()
+	f.start()
 	f.eventually("board files", func() bool {
 		_, err := board.Open(f.root)
 		return err == nil
@@ -1076,7 +1093,7 @@ func TestRemovedColumnRehomesPastUntriaged(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	s.Kick(f.board.ID)
+	f.sync()
 	f.eventually("Untriaged in the database", func() bool {
 		_, err := f.db.FindColumnByName(context.Background(), f.board.ID, "Untriaged")
 		return err == nil
@@ -1085,7 +1102,7 @@ func TestRemovedColumnRehomesPastUntriaged(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	s.Kick(f.board.ID)
+	f.sync()
 	f.eventually("Mover in Doing in the database", func() bool {
 		dt, ok := f.dbTicket(tk.Slug)
 		return ok && dt.ColumnID == f.cols["Doing"]
@@ -1096,7 +1113,7 @@ func TestRemovedColumnRehomesPastUntriaged(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	s.Kick(f.board.ID)
+	f.sync()
 	f.eventually("Mover rehomed to Backlog, not Untriaged", func() bool {
 		ft, err := fs.Get(tk.Slug)
 		if err != nil || ft.Column != "Backlog" {
@@ -1150,7 +1167,6 @@ func TestFileNoteEditsPublishDecoratedTicketProgress(t *testing.T) {
 		tk.Progress = &db.TicketProgress{ReviewRound: 7}
 	})
 	fs := f.files()
-	f.eventually("watched ticket file", func() bool { _, err := fs.Get("watched"); return err == nil })
 	// The sync that wrote the file baselines it on its next report; a note
 	// added before that reads as made while the server was down (activity
 	// only, no ticket event). Wait for a completed sync before editing.
@@ -1162,14 +1178,15 @@ func TestFileNoteEditsPublishDecoratedTicketProgress(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	f.eventually("decorated ticket_updated for the note edit", func() bool {
-		events := f.rec.ticketEvents()
-		for _, ev := range events[min(before, len(events)):] {
-			if ev.typ == "ticket_updated" && ev.ticket.Slug == "watched" &&
-				ev.ticket.Progress != nil && ev.ticket.Progress.ReviewRound == 7 {
-				return true
-			}
+	// Trigger the sync directly instead of waiting for the file watcher and
+	// its settle debounce; the next sync publishes the ticket event.
+	f.sync()
+	events := f.rec.ticketEvents()
+	for _, ev := range events[min(before, len(events)):] {
+		if ev.typ == "ticket_updated" && ev.ticket.Slug == "watched" &&
+			ev.ticket.Progress != nil && ev.ticket.Progress.ReviewRound == 7 {
+			return
 		}
-		return false
-	})
+	}
+	t.Fatalf("no decorated ticket_updated for the note edit; events = %+v", events[min(before, len(events)):])
 }
