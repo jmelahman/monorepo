@@ -96,9 +96,9 @@ A short gathered ponytail uses the existing hair and strap materials, rigid to `
 The detailed build notes and measurements below describe the default rider unless noted.
 
 The female full-build [stats and matched views](../out/asset-pass/female/) include a
-standing rest view (`render_standing.png`). The mesh has 63,914 triangles, seven slots
+standing rest view (`render_standing.png`). The mesh has 68,884 triangles, seven slots
 and at most four influences. Across Easy / Pedal / Hard, maximum kit penetration at
-the saddle is 6.2 / 6.0 / 5.7 mm. Palm error rounds to 0.00 mm and cleat error peaks
+the saddle is 7.9 / 8.0 / 8.0 mm. Palm error rounds to 0.00 mm and cleat error peaks
 at 0.10 mm (0.11 mm including the folded-away Cockpit pose). As for the default rider,
 the saddle check measures penetration, not a guarantee of continuous 3 mm compression.
 
@@ -488,13 +488,13 @@ to charcoal for older exports.
 
 | | |
 |---|---|
-| Triangles | **61,836**: Skin 19,896, Kit 5,992, Helmet 13,272, Strap 15,472, Shoe 5,000, Lens 1,804, Hair 400 |
+| Triangles | **67,382**: Skin 19,896, Kit 11,538, Helmet 13,272, Strap 15,472, Shoe 5,000, Lens 1,804, Hair 400 |
 | Bones | 53 |
 | Most influences per vertex | 4 |
 | Largest cleat-to-axle distance | 0.10 mm in the efforts; 0.11 mm in `Cockpit` |
 | Knee angle, min / max | 70.8° / 144.2° in `Pedal`; 71.8° / 147.4° in `Pedal_Easy`; 69.8° / 141.3° in `Pedal_Hard` |
 | Largest hand-to-grip distance | 0.0 mm (to the palm point: the hoods, or the drops in `Cockpit`), every action |
-| Interpenetration deeper than 5 mm | kit into `Frame` (includes the saddle): 6.3 mm Easy, 6.1 mm Pedal, 5.7 mm Hard; folded-away body and helmet in `Cockpit`: up to 20.2 mm (hidden in game) |
+| Interpenetration deeper than 5 mm | kit into `Frame` (includes the saddle): 7.9 mm Easy, 7.8 mm Pedal, 8.0 mm Hard; folded-away body and helmet in `Cockpit`: up to 20.2 mm, and kit into `WheelRear` 14 mm (hidden in game) |
 | Hand and foot drift at a halfway blend | 3.8 mm Easy/Pedal, 5.6 mm Pedal/Hard |
 | Forearm, width × depth (`forearm_m`) | 9.2 × 6.5 cm below the elbow (t 0.12), 8.1 × 5.5 cm mid (t 0.5), 5.4 × 4.0 cm at the wrist (t 0.95), both sides |
 

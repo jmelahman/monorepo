@@ -2,14 +2,14 @@
   "triangles": {
     "per_slot": {
       "M_Skin": 20374,
-      "M_Kit": 5586,
+      "M_Kit": 10556,
       "M_Lens": 1772,
       "M_Hair": 2198,
       "M_Helmet": 13272,
       "M_Strap": 15712,
       "M_Shoe": 5000
     },
-    "total": 63914
+    "total": 68884
   },
   "bones": 53,
   "max_influences": 4,
@@ -162,12 +162,12 @@
         "l": [
           0.5514,
           0.2271,
-          0.7946
+          0.7945
         ],
         "r": [
           0.5514,
           -0.2271,
-          0.7946
+          0.7945
         ]
       },
       "head_bone": [
@@ -238,9 +238,9 @@
         {
           "bike_part": "Frame",
           "rider_slot": "M_Kit",
-          "vertices": 4,
-          "frames": 10,
-          "max_depth_mm": 6.0
+          "vertices": 49,
+          "frames": 56,
+          "max_depth_mm": 8.0
         }
       ],
       "eye_point_frame0": [
@@ -278,9 +278,9 @@
         {
           "bike_part": "Frame",
           "rider_slot": "M_Kit",
-          "vertices": 3,
-          "frames": 18,
-          "max_depth_mm": 6.2
+          "vertices": 14,
+          "frames": 52,
+          "max_depth_mm": 7.9
         }
       ],
       "eye_point_frame0": [
@@ -318,9 +318,9 @@
         {
           "bike_part": "Frame",
           "rider_slot": "M_Kit",
-          "vertices": 6,
-          "frames": 14,
-          "max_depth_mm": 5.7
+          "vertices": 94,
+          "frames": 60,
+          "max_depth_mm": 8.0
         }
       ],
       "eye_point_frame0": [
@@ -382,6 +382,13 @@
           "vertices": 94,
           "frames": 60,
           "max_depth_mm": 17.5
+        },
+        {
+          "bike_part": "WheelRear",
+          "rider_slot": "M_Kit",
+          "vertices": 18,
+          "frames": 60,
+          "max_depth_mm": 14.0
         }
       ],
       "eye_point_frame0": [
@@ -567,12 +574,12 @@
       "M_Strap"
     ],
     "max_influences": 4,
-    "triangles": 63914,
+    "triangles": 68884,
     "armature_scale": [
       1.0,
       1.0,
       1.0
     ]
   },
-  "build_seconds": 172
+  "build_seconds": 167
 }
