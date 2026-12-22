@@ -231,6 +231,8 @@ clips, probes and QA logs) goes to one shared location outside the worktrees, ke
     with no progress. Diagnose a STALL at once; compare step times to spot slower iteration.
   - Compile the C++ with `scripts/build_editor.sh` (15-minute limit, build accelerator off).
     Don't call `Build.sh` directly.
+    It and `package.sh` run `scripts/source_stamp.sh` first, which touches `Source` when another
+    checkout built last, so its generated headers aren't reused.
   - When you start a background job, say how long it should take. Once it's past that, read its
     log's tail: if it's not progressing, stop it (it's your own confirmed-hung run), fix the
     cause in the tooling, and rerun.
