@@ -148,7 +148,7 @@ contents() {
 		list "$home" "$pkg_in" "$qa_in/containers.csv" >"$qa/unrealpak.log" 2>&1 ||
 		die "UnrealPak couldn't list the containers"
 	rm -rf "$qa/pak_home"
-	local header=Veloverse/Source/Veloverse/Public/RiderShapes.h folder takes n=0
+	local header=Veloverse/Source/Veloverse/Public/RiderShapes.h folder parts takes n=0
 	[ -f "$header" ] || die "no $header: is the picker (#1115) on this branch?"
 	# A body's mesh, a bike's folder or a takes folder.
 	for folder in $(grep -o '"/Game/Rider[^"]*"' "$header" | tr -d '"' | sort -u); do
@@ -158,10 +158,11 @@ contents() {
 			n=$((n + 1))
 			continue
 		fi
-		takes=0
-		grep -a -q "$f/SM_Bike_[A-Za-z]*\.uasset" "$qa/containers.csv" && takes=1
-		grep -a -q "$f/A_Rider_Pedal\.uasset" "$qa/containers.csv" && takes=1
-		[ "$takes" = 1 ] || die "neither bike parts nor takes under $folder"
+		# Nine parts in a bike's folder, four takes in a takes folder.
+		parts=$(grep -a -o "$f/SM_Bike_[A-Za-z_]*\.uasset" "$qa/containers.csv" | sort -u | wc -l)
+		takes=$(grep -a -o "$f/A_Rider_[A-Za-z_]*\.uasset" "$qa/containers.csv" | sort -u | wc -l)
+		[ "$parts" = 9 ] || [ "$takes" = 4 ] || die "$folder holds $parts bike parts and $takes takes"
+		say "contents: $folder: $parts bike parts, $takes takes"
 		n=$((n + 1))
 	done
 	grep -a -o "Content/Rider[A-Za-z0-9_/]*\.uasset" "$qa/containers.csv" | sort -u >"$qa/rider_assets.txt"
@@ -226,7 +227,8 @@ smoke() {
 		mkdir -p "$qa/shots_$bike"
 		game "ride_$bike" -RideNoMenu -RideRoute="Harbor & Viaduct Loop" -RideWatts=220 -RideBody="$body" \
 			-RideBike="$bike" -RideShots=12 -RideShotDir="$qa/shots_$bike"
-		grep -a -i -q "RIDE look: $body body" "$qa/ride_$bike.log" || die "no $body look line for $bike"
+		grep -a -i -q "RIDE look: $body body, ${bike//_/ } bike" "$qa/ride_$bike.log" ||
+			die "the game didn't ride the $body body on $bike"
 		compgen -G "$qa/shots_$bike/*.png" >/dev/null || die "no still from $bike"
 		say "smoke: $(grep -a -o "RIDE look: .*" "$qa/ride_$bike.log" | tail -1)"
 	done
