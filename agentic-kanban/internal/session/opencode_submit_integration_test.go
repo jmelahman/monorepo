@@ -18,7 +18,7 @@ import (
 // $1.extra.
 const droppingTUI = `
 stty -echo
-printf 'ctrl+p commands\r\n'
+printf '┃\r\n╹▀▀▀▀\r\nctrl+p commands\r\n'
 IFS= read -r first
 printf '\033[2J\033[H┃\r\n┃  work the ticket\r\n┃\r\n╹▀▀▀▀\r\nctrl+p commands'
 IFS= read -r second

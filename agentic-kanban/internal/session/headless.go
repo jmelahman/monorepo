@@ -197,14 +197,19 @@ func (b *sessionPTY) sendPrompt(text string) error {
 		return err
 	}
 	time.Sleep(pasteSettle)
-	opencode := b.harness == "opencode"
-	seen := opencode && opencodeComposerHolds(b.view().lines, text)
+	// Only a composer on screen can be seen to keep the text.
+	var before []string
+	if b.harness == "opencode" {
+		before = b.view().lines
+	}
+	confirm := opencodeComposerEnd(before) >= 0
+	seen := confirm && opencodeComposerHolds(before, text)
 	_, err := b.currentProc().Write([]byte("\r"))
 	b.mu.Lock()
 	b.lastInput = time.Now()
 	b.submittedAt = b.lastInput
 	b.mu.Unlock()
-	if err != nil || !opencode {
+	if err != nil || !confirm {
 		return err
 	}
 	return b.confirmOpencodeSubmit(text, seen)

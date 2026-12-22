@@ -52,12 +52,18 @@ func (b *sessionPTY) confirmOpencodeSubmit(text string, seen bool) error {
 	}
 }
 
+// opencodeComposerEnd returns the index of the "╹" line that closes
+// OpenCode's composer, or -1 when none shows. lines are the rendered screen,
+// newest first.
+func opencodeComposerEnd(lines []string) int {
+	return slices.IndexFunc(lines, func(l string) bool { return strings.HasPrefix(l, "╹") })
+}
+
 // opencodeComposerHolds reports whether text sits in OpenCode's composer: the
 // "┃" block that the "╹" line closes, which the transcript's blocks lack.
-// lines are the rendered screen, newest first. OpenCode shows a long paste as
-// a "[Pasted ~N lines]" placeholder.
+// OpenCode shows a long paste as a "[Pasted ~N lines]" placeholder.
 func opencodeComposerHolds(lines []string, text string) bool {
-	end := slices.IndexFunc(lines, func(l string) bool { return strings.HasPrefix(l, "╹") })
+	end := opencodeComposerEnd(lines)
 	if end < 0 {
 		return false
 	}
