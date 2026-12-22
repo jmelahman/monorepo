@@ -5,11 +5,17 @@
 # Take the snapshot when no build is saving (the queue between steps, or during rides).
 set -eu
 snap=/workspace/ue/snap/Veloverse
-rm -rf "$snap" && install -d "$snap"
-# -h: Source, Config and the .uproject are links into the repo, and a copied link would build
-# whatever the source is when the compile reaches it, edits in progress and all.
-tar -h -C /workspace/ue/Veloverse --exclude ./Saved --exclude ./DerivedDataCache -cf - . |
-	tar -C "$snap" -xf -
+# OC_SNAP_REUSE retries on a failed package's snapshot, once its copy was complete.
+if [ -n "${OC_SNAP_REUSE:-}" ] && [ -e "$snap/.snapshot_complete" ]; then
+	echo "reusing the snapshot in $snap"
+else
+	rm -rf "$snap" && install -d "$snap"
+	# -h: Source, Config and the .uproject are links into the repo, and a copied link would build
+	# whatever the source is when the compile reaches it, edits in progress and all.
+	tar -h -C /workspace/ue/Veloverse --exclude ./Saved --exclude ./DerivedDataCache -cf - . |
+		tar -C "$snap" -xf -
+	touch "$snap/.snapshot_complete"
+fi
 # Straight from the repo: config files the live project doesn't link (DefaultScalability.ini went
 # unpackaged that way), the cursors and the icon font, read as loose files from Content/Menu.
 repo=$(cd "$(dirname "$(readlink -f "$0")")/.." && pwd -P) # scripts/ is linked from /workspace/ue

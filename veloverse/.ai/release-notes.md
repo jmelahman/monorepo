@@ -1,6 +1,6 @@
 # Veloverse test build (after 1.0.0)
 
-Veloverse is a free, open cycling sim built in Unreal Engine 5.6 for Linux (Vulkan). Clip into a
+Veloverse is a free, open cycling sim built in Unreal Engine 5.8 for Linux (Vulkan). Clip into a
 Bluetooth smart trainer, bridge one through your phone, or ride with the keyboard.
 
 ## The world
@@ -84,9 +84,11 @@ frame-rate cap and VSync.
 - **New rider and bikes:** a more detailed rider and road bike. In Settings > Kit you can now
   choose a male or female rider and one of eight bikes (road, endurance, gravel and time trial,
   two colors each).
-- **New sounds:** recorded chain, pedal and coasting sounds, a freewheel that winds down as you
-  stop, a tick counting down the end of a workout interval and a signal as a lap or segment
-  starts.
+- **New sounds:** the bike now sounds like a bike. A pedalling loop follows your cadence and
+  power, coasting and freewheel ticking fade in when you stop pedalling, and the wheel winds down
+  as you roll to a stop. A tick counts down the last five seconds of each workout block, and a
+  chime marks the start of a timed climb or a new lap of a looping route. The bike sounds follow
+  the Bike slider; the ticks and chime follow Music volume.
 - **Strava:** connect your account in Settings > Strava, then upload a ride from its review and
   open it with View on Strava, or turn on automatic upload. You need your own free Strava API app
   (Strava asks for a subscription); the page walks you through it.
@@ -106,8 +108,14 @@ frame-rate cap and VSync.
    Look for hands, feet and hips coming off the bike, the bike computer sitting wrong, and kit
    colors landing on the wrong part.
 3. **Choices stick:** pick a rider and bike, quit, start again.
-4. **Sounds:** pedal, coast, then stop. Are the bike sounds too loud under the wind and tires, and
-   can you hear the joins? In a workout, listen for the countdown; then for the lap signal.
+4. **Sounds** (nobody has listened to them in the game yet):
+   - Can you hear the bike under the wind and tires, especially at speed?
+   - Stop pedalling and start again. Is the fade between pedalling and coasting clean?
+   - On a long pedal and a long coast, is there a click or restart where a loop repeats?
+   - While coasting, the recorded ticking replaces the old clicking. Does it sound right?
+   - Roll to a stop. Does the wind-down sound natural?
+   - In a workout, listen for the countdown ticks; on a climb or a new lap, the chime. Are they
+     the right volume, and is the chime too long?
 5. **Strava:** connect, upload one ride, open the link, then upload the same ride again.
 6. **Harbor boats:** start in Greenwood and ride into the harbor. Are the boats moving?
 7. **Greenwood:** does the forest floor look right, is anything growing on the road, and is the
