@@ -1358,6 +1358,7 @@ void ARidePawn::ReadCommandLine()
 		SetFreeLook(true);
 	}
 	bFrameLog = FParse::Param(Line, TEXT("RideFrameLog"));
+	NextGrassSample = FParse::Param(Line, TEXT("RideGrassLog")) ? 0.f : -1.f;
 	FParse::Value(Line, TEXT("RideFrameShots="), BurstAt);
 	if (FParse::Value(Line, TEXT("RideArmsTilt="), ArmsTilt))
 	{
@@ -1873,8 +1874,52 @@ void ARidePawn::LogFrame(float Dt)
 	       CamIn.X, CamIn.Y, CamIn.Z, BikeIn.X, BikeIn.Y, BikeIn.Z, RiderIn.X, RiderIn.Y, RiderIn.Z);
 }
 
+void ARidePawn::LogGrass()
+{
+	NextGrassSample = Elapsed + 0.25f;
+	const auto Value = [](const TCHAR* Name)
+	{
+		const IConsoleVariable* Var = IConsoleManager::Get().FindConsoleVariable(Name);
+		return Var ? Var->GetFloat() : -1.f;
+	};
+	const float View = Value(TEXT("r.ViewDistanceScale"));
+	const float Cull = Value(TEXT("grass.CullDistanceScale"));
+	TSet<uint32> Batches;
+	int64 Instances = 0;
+	int32 Added = 0;
+	double Nearest = DBL_MAX;
+	for (TActorIterator<ALandscapeProxy> It(GetWorld()); It; ++It)
+	{
+		TInlineComponentArray<UHierarchicalInstancedStaticMeshComponent*> Groups(*It);
+		for (const auto* Group : Groups)
+		{
+			// Grass accepts a prebuilt render tree; its CPU instance array can be empty.
+			if (!Group->IsRegistered() || Group->InstanceCountToRender <= 0)
+			{
+				continue;
+			}
+			Instances += Group->InstanceCountToRender;
+			Batches.Add(Group->GetUniqueID());
+			if (!LastGrassBatches.Contains(Group->GetUniqueID()))
+			{
+				++Added;
+				const double Dist = FMath::Sqrt(Group->Bounds.GetBox().ComputeSquaredDistanceToPoint(GetActorLocation()));
+				Nearest = FMath::Min(Nearest, Dist);
+			}
+		}
+	}
+	LastGrassBatches = MoveTemp(Batches);
+	UE_LOG(LogTemp, Display, TEXT("RIDE grass t=%.2f view=%.3f cull=%.3f effective=%.3f density=%.3f instances=%lld batches=%d added=%d nearestBoundsM=%.1f"),
+	       Elapsed, View, Cull, View * Cull, Value(TEXT("grass.DensityScale")), Instances,
+	       LastGrassBatches.Num(), Added, Added ? Nearest / 100.0 : -1.0);
+}
+
 void ARidePawn::Automate(float Dt)
 {
+	if (NextGrassSample >= 0.f && Elapsed >= NextGrassSample)
+	{
+		LogGrass();
+	}
 	LogClock += Dt;
 	SlowestFrame = FMath::Max(SlowestFrame, Dt);
 	Hitches += Dt > 0.05f ? 1 : 0;
