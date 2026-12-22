@@ -79,7 +79,7 @@ struct FMoments
 		}
 		switch (Kind)
 		{
-		case Drink: return bLegs && Asked < 0.85 && std::abs(Grade) < 0.025 && In.Speed < 12.5;
+		case Drink: return In.bBottle && bLegs && Asked < 0.85 && std::abs(Grade) < 0.025 && In.Speed < 12.5;
 		case Shake: return Asked < 1.0 && Grade > -0.03 && Grade < 0.06 && In.Speed < 12.5;
 		case Glance: return Grade > -0.04 && In.Speed < 14.0;
 		case Drops: return In.bAero ? Asked < 1.0 && Grade > -0.03 && In.Speed < 12.5
@@ -241,7 +241,7 @@ struct FMoments
 	{
 		if (In.Ask != 0)
 		{
-			if (In.Ask > 0 && In.Ask <= KindCount)
+			if (In.Ask > 1 && In.Ask <= KindCount && (In.bBottle || In.Ask != 1 + Drink))
 			{
 				Start(EKind(In.Ask - 1), In.bAskLeft, Seed);
 			}

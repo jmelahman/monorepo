@@ -186,9 +186,9 @@ struct FStand
 		{
 			bGently = !bUp && Up() < 0.01 && (bGently || Moments.bBase || std::max(Grip[0].At(), Grip[1].At()) < 0.01);
 			const bool bHands = bUp || Up() > 0.15 || Moments.bBase;
-			const double Each = bGently ? 1.3 : 0.74 * Seconds, Next = bGently ? 0.985 : 0.6;
+			const double Each = bGently ? 1.3 : 0.74 * Seconds, Along = bGently ? 0.985 : 0.6;
 			Grip[1].Step(bHands ? 1.0 : 0.0, Each, Dt);
-			Grip[0].Step((bHands ? Grip[1].At() > Next : Grip[1].At() > (bGently ? 0.015 : 0.4)) ? 1.0 : 0.0, Each, Dt);
+			Grip[0].Step((bHands ? Grip[1].At() > Along : Grip[1].At() > (bGently ? 0.015 : 0.4)) ? 1.0 : 0.0, Each, Dt);
 		}
 		else
 		{

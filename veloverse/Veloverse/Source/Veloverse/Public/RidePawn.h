@@ -100,6 +100,11 @@ public:
 	// its one mesh when all are there: the wheels turn with the distance, the cranks with Crank
 	// and the pedals stay level. In EBikePart's order.
 	UPROPERTY(Transient) TArray<TObjectPtr<UStaticMeshComponent>> BikeParts;
+	// The rider's bottle (/Game/Rider/Bottle, import_bottle.py): in its cage on the down tube, or in
+	// the hand while they drink. None until it's imported.
+	UPROPERTY(Transient) TObjectPtr<UStaticMeshComponent> Bottle;
+	UPROPERTY(Transient) TObjectPtr<UStaticMeshComponent> BottleCage;
+	void PlaceBottle();
 	UPROPERTY(Transient) TObjectPtr<class UWidgetComponent> BikeScreen;
 	// The view's auto-exposure, read as each frame is set up, to hold the screen at one brightness on
 	// the display whatever the light (LightBikeScreen).
@@ -424,6 +429,14 @@ private:
 	float RideStopAt = -1.f;
 	// Stands the rider between these ride seconds and keeps them seated outside them, for captures.
 	FVector2f RideStand = FVector2f(-1.f, -1.f);
+	// One-off movements asked for at these ride seconds (-RideMoments=), for captures.
+	struct FMomentCue
+	{
+		float At = 0.f;
+		int32 Ask = 0; // as FInput::Ask
+		bool bLeft = false;
+	};
+	TArray<FMomentCue> MomentCues; // soonest first
 	// The body on the bike: the crank's angle (radians), which drives a pedalling sway, and the
 	// roll into a bend, eased, both in degrees. The sway's size follows the effort. In every view
 	// but Steady; tests and stills ride steady unless they start with -RideSway.

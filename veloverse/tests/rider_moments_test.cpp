@@ -131,6 +131,10 @@ static void Choosing()
 	Check(Tally(Off, 3.0).Did.empty(), "Motion Off: none");
 	Check(Few < 0.7 * double(Flat.Did.size()) && Many > 1.2 * double(Flat.Did.size()), "and the setting scales how often", Few);
 
+	FRide Dry{0.6, 85.0, 0.0, 9.0};
+	Dry.In.bBottle = false;
+	Dry = Tally(Dry, 2.0);
+	Check(Dry.Count(M::Drink) == 0.0 && Dry.Did.size() > 20, "no bottle: no drinks, and the rest go on");
 	Check(Tally({1.6, 95.0, 0.0, 12.0}, 1.0).Did.empty(), "an hour's sprint: none");
 	Check(Tally({0.3, 80.0, -0.08, 15.0}, 1.0).Did.empty(), "an hour down 8%: none while pedalling");
 	FRide Bend{0.6, 85.0, 0.0, 9.0};

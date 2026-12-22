@@ -224,6 +224,7 @@ struct FInput
 	double Grade = 0.0;    // the road's slope, 0.08 for 8%
 	bool bAero = false;    // hands on aero extensions, so they go to the base bar before standing
 	int Hold = 0;          // captures: 1 stands and -1 sits, whatever the ride is doing
+	bool bBottle = true;   // there is a bottle to drink from
 	int Ask = 0;           // captures: 1 + an FMoments::EKind to start now, -1 to break it off
 	bool bAskLeft = false; // and whether on the left
 };

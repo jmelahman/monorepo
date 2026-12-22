@@ -1499,6 +1499,37 @@ void ARidePawn::ReadCommandLine()
 			UE_LOG(LogTemp, Display, TEXT("RIDE stands from %.1f to %.1f s"), RideStand.X, RideStand.Y);
 		}
 	}
+	// -RideMoments=drink@12,shake-left@20,stop@22: starts these one-off movements (FMoments::Names) at
+	// these ride seconds; stop breaks off the one there is, as a sprint would.
+	FString Cues;
+	if (FParse::Value(Line, TEXT("RideMoments="), Cues, false))
+	{
+		using FMoments = Veloverse::Rider::FMoments;
+		TArray<FString> Parts;
+		Cues.ParseIntoArray(Parts, TEXT(","));
+		for (const FString& Part : Parts)
+		{
+			FString Name, At;
+			FMomentCue Cue;
+			if (Part.Split(TEXT("@"), &Name, &At))
+			{
+				Cue.At = FCString::Atof(*At);
+				Cue.bLeft = Name.RemoveFromEnd(TEXT("-left"));
+				Cue.Ask = Name == TEXT("stop") ? -1 : 0;
+				for (int32 Kind = FMoments::None + 1; Kind < FMoments::KindCount; ++Kind)
+				{
+					Cue.Ask = Name == ANSI_TO_TCHAR(FMoments::Names[Kind]) ? 1 + Kind : Cue.Ask;
+				}
+			}
+			if (Cue.Ask == 0)
+			{
+				UE_LOG(LogTemp, Warning, TEXT("RIDE -RideMoments: no movement in \"%s\""), *Part);
+				continue;
+			}
+			MomentCues.Add(Cue);
+		}
+		MomentCues.StableSort([](const FMomentCue& A, const FMomentCue& B) { return A.At < B.At; });
+	}
 	FString Shots;
 	if (FParse::Value(Line, TEXT("RideShots="), Shots, false))
 	{
@@ -3157,11 +3188,33 @@ void ARidePawn::Place()
 			RiderRide.Grade = Grade;
 			RiderRide.bAero = Veloverse::Shapes::IsAero(Veloverse::Shapes::Bikes[LookBike]);
 			RiderRide.Hold = RideStand.X < 0.f ? 0 : Elapsed >= RideStand.X && Elapsed < RideStand.Y ? 1 : -1;
+			RiderRide.bBottle = Bottle != nullptr;
+			RiderRide.Ask = 0;
+			if (!MomentCues.IsEmpty() && Elapsed >= MomentCues[0].At)
+			{
+				RiderRide.Ask = MomentCues[0].Ask;
+				RiderRide.bAskLeft = MomentCues[0].bLeft;
+				MomentCues.RemoveAt(0);
+			}
 			const bool bWasUp = RiderMotion.Stand.bUp;
+			const Veloverse::Rider::FMoments& Moments = RiderMotion.Moments;
+			const int32 WasDoing = Moments.Now, WasTimes = Moments.Times;
+			const bool bWasGoing = Moments.bGoing;
 			RiderMotion.Step(RiderRide);
+			if (Moments.Times != WasTimes)
+			{
+				UE_LOG(LogTemp, Display, TEXT("RIDE %s%s at %.1f s: %.2f x FTP, %.1f km/h, %.1f%%"),
+				       ANSI_TO_TCHAR(Moments.Names[Moments.Now]), Moments.bLeft ? TEXT(" left") : TEXT(""), Elapsed,
+				       RiderRide.Power, Speed * 3.6f, Grade * 100.f);
+			}
+			else if (WasDoing != Moments.None && (Moments.Now == Moments.None || (bWasGoing && !Moments.bGoing)))
+			{
+				UE_LOG(LogTemp, Display, TEXT("RIDE %s %s at %.1f s"), ANSI_TO_TCHAR(Moments.Names[WasDoing]),
+				       Moments.Now == Moments.None ? TEXT("over") : TEXT("ending"), Elapsed);
+			}
 			if (RiderMotion.Stand.bUp != bWasUp)
 			{
-				static const TCHAR* const Why[4] = {TEXT("seated"), TEXT("sprint"), TEXT("climb"), TEXT("stretch")};
+				static const TCHAR* const Why[5] = {TEXT("seated"), TEXT("sprint"), TEXT("climb"), TEXT("stretch"), TEXT("coast")};
 				UE_LOG(LogTemp, Display, TEXT("RIDE %s at %.1f s (%s): %.2f x FTP, %.0f rpm, %.1f%%"),
 				       RiderMotion.Stand.bUp ? TEXT("stands") : TEXT("sits"), Elapsed, Why[RiderMotion.Stand.Why],
 				       RiderRide.Power, SmoothCadence, Grade * 100.f);
@@ -3392,7 +3445,7 @@ void ARidePawn::Place()
 		const Veloverse::Rider::FOffsets Stood =
 		    Seen == ERideView::Cockpit ? RiderMotion.Offsets(RiderRide) : Veloverse::Rider::FOffsets();
 		const FQuat CamQuat =
-		    HeadQuat * FRotator(LookPitch + CockpitTilt - float(Stood.EyeTip), LookYaw, 0.f).Quaternion();
+		    HeadQuat * FRotator(LookPitch + CockpitTilt - float(Stood.EyeTip), LookYaw + float(Stood.EyeYaw), 0.f).Quaternion();
 		if (Seen == ERideView::Cockpit && bParts)
 		{
 			// Bike leans, rocks, bounces, and judders on the road under BikeSway; camera stays
@@ -3949,10 +4002,12 @@ void ARidePawn::UseLook(bool bLiveRepoint)
 		if (URiderAnim* Anim = Cast<URiderAnim>(RiderBody->GetAnimInstance()))
 		{
 			Anim->Takes = Plays;
+			Anim->Other = CockpitTake;
 		}
 		if (URiderAnim* Anim = Cast<URiderAnim>(RiderArms->GetAnimInstance()))
 		{
 			Anim->Takes = bArmsCockpit ? TArray<UAnimSequence*>{CockpitTake} : Plays;
+			Anim->Other = Plays[1];
 		}
 		if (StudioRider)
 		{
@@ -4009,6 +4064,26 @@ void ARidePawn::MakeBikeParts()
 		BikeParts.Add(C);
 	}
 	Bike->SetStaticMesh(nullptr);
+	const auto Carry = [this](const TCHAR* Name, const TCHAR* Path) -> UStaticMeshComponent*
+	{
+		UStaticMesh* Mesh = MeshAt(Path);
+		if (!Mesh)
+		{
+			return nullptr; // not imported yet: the rider doesn't drink
+		}
+		UStaticMeshComponent* C = NewObject<UStaticMeshComponent>(this, Name);
+		C->SetMobility(EComponentMobility::Movable);
+		C->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+		C->bCastContactShadow = true;
+		C->SetStaticMesh(Mesh);
+		C->SetupAttachment(Bike);
+		C->SetVisibility(false);
+		C->RegisterComponent();
+		return C;
+	};
+	BottleCage = Carry(TEXT("BottleCage"), TEXT("/Game/Rider/Bottle/SM_Cage.SM_Cage"));
+	Bottle = Carry(TEXT("Bottle"), TEXT("/Game/Rider/Bottle/SM_Bottle.SM_Bottle"));
+	PlaceBottle();
 	// Mount the constructor-created BikeScreen flush onto SM_Bike_Computer (v90 28-deg GPS_SCREEN in cm).
 	if (BikeScreen && BikeParts.IsValidIndex(BikeComputer) && BikeParts[BikeComputer])
 	{
@@ -4031,6 +4106,34 @@ void ARidePawn::MakeBikeParts()
 bool ARidePawn::HasBike() const
 {
 	return BikeParts.Num() == PartCount || (Bike && Bike->GetStaticMesh());
+}
+
+// In its cage, or in the hand of the rider that's shown: called once they're posed.
+void ARidePawn::PlaceBottle()
+{
+	namespace R = Veloverse::Rider;
+	const auto Place = [](UStaticMeshComponent* C, const R::FBone& At, const FTransform& From)
+	{
+		if (C)
+		{
+			const FTransform To = FTransform(FQuat(At.Rot.X, At.Rot.Y, At.Rot.Z, At.Rot.W), FVector(At.At.X, At.At.Y, At.At.Z)) * From;
+			C->SetRelativeLocationAndRotation(To.GetLocation(), To.GetRotation());
+		}
+	};
+	const FTransform Parts(PartsOrigin);
+	Place(BottleCage, R::InCage(), Parts);
+	const USkeletalMeshComponent* Shown = RiderArms && RiderArms->GetVisibleFlag() && bArmsCockpit ? RiderArms : RiderBody;
+	const int32 Hand = Shown ? Shown->GetBoneIndex(TEXT("hand_r")) : INDEX_NONE;
+	const TArray<FTransform>* Bones = Shown ? &Shown->GetComponentSpaceTransforms() : nullptr;
+	if (!RiderMotion.Moments.HasBottle() || !Bones || !Bones->IsValidIndex(Hand))
+	{
+		Place(Bottle, R::InCage(), Parts);
+		return;
+	}
+	const FVector At = (*Bones)[Hand].GetTranslation();
+	const FQuat Turn = (*Bones)[Hand].GetRotation();
+	Place(Bottle, R::InHand({{At.X, At.Y, At.Z}, {Turn.X, Turn.Y, Turn.Z, Turn.W}}),
+	      FTransform(Shown->GetRelativeRotation(), Shown->GetRelativeLocation()));
 }
 
 void ARidePawn::PoseBike()
@@ -4109,6 +4212,7 @@ void ARidePawn::PoseBike()
 			RiderArms->SetRelativeLocationAndRotation(PartsOrigin + Grip - R.RotateVector(Grip), R);
 		}
 	}
+	PlaceBottle();
 }
 
 void ARidePawn::MakeRider()
@@ -4128,7 +4232,7 @@ void ARidePawn::MakeRider()
 		return; // not imported yet, or no bike to sit on
 	}
 	// Both copies play the efforts through URiderAnim; PoseBike sets its time and effort.
-	auto Animate = [this](USkeletalMeshComponent* C, const TArray<UAnimSequence*>& Plays)
+	auto Animate = [this](USkeletalMeshComponent* C, const TArray<UAnimSequence*>& Plays, UAnimSequence* Other)
 	{
 		C->SetAnimationMode(EAnimationMode::AnimationBlueprint);
 		C->SetAnimInstanceClass(URiderAnim::StaticClass());
@@ -4138,8 +4242,10 @@ void ARidePawn::MakeRider()
 		if (URiderAnim* Anim = Cast<URiderAnim>(C->GetAnimInstance()))
 		{
 			Anim->Takes = Plays;
+			Anim->Other = Other;
 		}
 	};
+	UAnimSequence* Arms = Cast<UAnimSequence>(FSoftObjectPath(LookCockpit).TryLoad());
 	RiderBody = NewObject<USkeletalMeshComponent>(this, TEXT("RiderBody"));
 	RiderBody->SetMobility(EComponentMobility::Movable);
 	RiderBody->SetCollisionEnabled(ECollisionEnabled::NoCollision);
@@ -4147,7 +4253,7 @@ void ARidePawn::MakeRider()
 	RiderBody->SetupAttachment(Bike);
 	RiderBody->SetRelativeLocation(PartsOrigin); // its origin is the bike's: the ground under the BB
 	RiderBody->SetVisibility(false);
-	Animate(RiderBody, Takes);
+	Animate(RiderBody, Takes, Arms);
 	// Hidden over the bars, it still poses for its shadow and for RiderArms' grip.
 	RiderBody->VisibilityBasedAnimTickOption = EVisibilityBasedAnimTickOption::AlwaysTickPoseAndRefreshBones;
 	RiderPedal = Loop;
@@ -4159,13 +4265,12 @@ void ARidePawn::MakeRider()
 	RiderArms->SetRelativeLocation(PartsOrigin);
 	RiderArms->SetVisibility(false);
 	RiderArms->SetCastShadow(false); // folded or tipped back, its shadow would be wrong: RiderBody casts
-	UAnimSequence* Arms = Cast<UAnimSequence>(FSoftObjectPath(LookCockpit).TryLoad());
 	bArmsCockpit = Arms != nullptr;
 	if (bArmsCockpit && !bArmsTiltGiven)
 	{
 		ArmsTilt = 0.f; // Cockpit's shoulders are already out of the frame
 	}
-	Animate(RiderArms, bArmsCockpit ? TArray<UAnimSequence*>{Arms} : Takes);
+	Animate(RiderArms, bArmsCockpit ? TArray<UAnimSequence*>{Arms} : Takes, Loop);
 	for (const TCHAR* Bone : {TEXT("neck_01"), TEXT("thigh_l"), TEXT("thigh_r")})
 	{
 		RiderArms->HideBoneByName(Bone, EPhysBodyOp::PBO_None); // and all below it

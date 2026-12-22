@@ -36,10 +36,14 @@ struct FRiderAnimProxy : public FAnimInstanceProxy
 	float Time = 0.f;
 	float LoopLength = 2.f;
 	float Effort = 1.f;
+	const UAnimSequence* Other = nullptr;
 	FRiderLayer Layer;
 
 private:
+	static constexpr int32 FingerBones = 15; // three to each finger and thumb
 	bool FindBones(const FBoneContainer& Container);
+	void PoseFingers(const Veloverse::Rider::FHands& Hands, const FCompactPose& OtherPose, FCompactPose& Pose) const;
+	FCompactPoseBoneIndex Fingers[2][FingerBones];
 	FCompactPoseBoneIndex Bones[Veloverse::Rider::BoneCount]; // the layer's bones in this pose
 	uint16 BonesSerial = 0;                                  // the bone container they were found in
 	bool bBonesFound = false;
@@ -53,6 +57,9 @@ class VELOVERSE_API URiderAnim : public UAnimInstance
 public:
 	// Easiest first. Effort is an index into them: 0 Easy, 1 Pedal, 2 Hard, fractions between.
 	UPROPERTY(Transient) TArray<TObjectPtr<UAnimSequence>> Takes;
+	// The take whose hands hold the bars' other grip (the drops for the hoods' and the hoods for the
+	// drops'), for the rider's changes of grip. None: they stay on their own.
+	UPROPERTY(Transient) TObjectPtr<UAnimSequence> Other;
 	float Time = 0.f;       // seconds into the loop [0, LoopLength)
 	float LoopLength = 2.f; // full revolution duration (60 frames at 30 fps)
 	float Effort = 1.f;
