@@ -163,6 +163,14 @@ func ClassifyActivitySize(now time.Time, running bool, dbStatus, harnessID strin
 	// unrecognized dialog or screen keeps the stored prompt-blocked state
 	// rather than inventing a working report.
 	awaitingPermFallback := dbStatus == "awaiting_perm"
+	// Claude Code fires no hook when a prompt is dismissed, and its idle
+	// reminder reports waiting too: its input box, quiet and with no dialog,
+	// outranks the stored status, as in classifyTurn.
+	if awaitingPermFallback && harnessID == "claude" && idle >= PromptBlockedGrace &&
+		claudeInputIndex(rendered) >= 0 && !dialogShown(harnessID, rendered) && !busyShown(harnessID, rendered) {
+		info.State = ActivityWaitingForInput
+		return info
+	}
 	if !awaitingPermFallback && !lastOutputAt.IsZero() && idle <= WorkingWindow {
 		info.State = ActivityWorking
 		return info
@@ -559,6 +567,7 @@ func renderedTailLines(raw []byte, cols, rows int) []string {
 	}
 	text := vtscreen.Render(raw, cols, rows)
 	parts := strings.Split(text, "\n")
+	blankClaudeSuggestion(parts, raw, cols, rows)
 	lines := make([]string, 0, len(parts))
 	for _, part := range slices.Backward(parts) {
 		if line := strings.TrimSpace(part); line != "" {
@@ -566,6 +575,49 @@ func renderedTailLines(raw []byte, cols, rows int) []string {
 		}
 	}
 	return lines
+}
+
+// claudeComposerPrefix starts Claude Code's input line. The space is a
+// no-break one, unlike the one in a dialog's "❯ 1. Yes".
+const claudeComposerPrefix = "❯\u00a0"
+
+// blankClaudeSuggestion cuts the input line of an empty Claude Code composer
+// back to "❯" when all it shows is Claude's own faint suggestion or
+// placeholder, under the inverse cursor on its first letter. Every detector
+// takes the bare glyph for the input box, so without this a suggested reply
+// reads as a screen with no box, and a stored awaiting_perm (Claude's idle
+// reminder sets it) as a dialog. Typed text isn't faint and is left alone, as
+// is anything not framed by the box's rules.
+func blankClaudeSuggestion(lines []string, raw []byte, cols, rows int) {
+	var styles []string
+	for i := 1; i < len(lines); i++ {
+		if !strings.HasPrefix(lines[i], claudeComposerPrefix) || !isRuleLine(lines[i-1]) {
+			continue
+		}
+		end := i + 1
+		for end < len(lines) && lines[end] != "" && !isRuleLine(lines[end]) {
+			end++
+		}
+		if end == len(lines) || !isRuleLine(lines[end]) {
+			continue
+		}
+		if styles == nil {
+			styles = strings.Split(vtscreen.RenderStyles(raw, cols, rows), "\n")
+		}
+		// The first field is the prompt glyph; a wrapped suggestion runs on to
+		// the lower rule.
+		text := strings.Join(strings.Fields(strings.Join(styles[i:end], " "))[1:], "")
+		text = strings.TrimPrefix(text, string(vtscreen.StyleInverse))
+		if text != "" && strings.Trim(text, string(vtscreen.StyleFaint)) == "" {
+			lines[i] = "❯"
+		}
+	}
+}
+
+// isRuleLine reports whether line is one of the composer's horizontal rules,
+// which may carry a title.
+func isRuleLine(line string) bool {
+	return strings.HasPrefix(line, "───") && strings.HasSuffix(line, "─")
 }
 
 // renderedPromptOverridesWorking reports whether a harness has a complete

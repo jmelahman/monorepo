@@ -153,9 +153,7 @@ func (h *handlers) applySessionActivityLocked(ctx context.Context, id int64, req
 	if err != nil {
 		return 0, http.StatusNotFound, err
 	}
-	if sess.Status == db.SessionStatusStopped || sess.Status == db.SessionStatusError {
-		// A late hook must not resurrect a session whose sandbox is gone,
-		// nor emit finished/waiting events or notifications for it.
+	if h.ignoresActivity(sess, req) {
 		return 0, http.StatusOK, nil
 	}
 	runID, ok := h.resolveActivityRunID(id, req.PTYID)
@@ -255,6 +253,26 @@ func (h *handlers) applySessionActivityLocked(ctx context.Context, id int64, req
 		go h.runAutoReview(autoRun)
 	}
 	return ticketID, http.StatusOK, nil
+}
+
+// ignoresActivity reports whether req changes nothing for sess.
+func (h *handlers) ignoresActivity(sess *db.Session, req sessionActivityReq) bool {
+	// A late hook must not resurrect a session whose sandbox is gone, nor emit
+	// finished/waiting events or notifications for it.
+	return sess.Status == db.SessionStatusStopped || sess.Status == db.SessionStatusError ||
+		h.isClaudeIdleReminder(sess, req)
+}
+
+// isClaudeIdleReminder reports whether req is the "waiting" Claude Code sends
+// a minute after a finished turn: its agent sits quiet at the input box with no
+// dialog. Stored as awaiting_perm, the quiet-composer check would then finish
+// the same turn a second time.
+func (h *handlers) isClaudeIdleReminder(sess *db.Session, req sessionActivityReq) bool {
+	if req.State != "waiting" || req.Question || sess.Status != db.SessionStatusIdle || h.sessions == nil {
+		return false
+	}
+	info := h.sessions.SessionActivity(sess.ID, db.SessionStatusAwaitingPerm)
+	return info.Harness == "claude" && info.State == session.ActivityWaitingForInput
 }
 
 // publishAndNotifyActivityLocked emits the activity event (when any),

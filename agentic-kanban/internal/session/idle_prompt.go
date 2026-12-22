@@ -5,7 +5,6 @@ import (
 	"time"
 
 	"github.com/jmelahman/kanban/internal/db"
-	"github.com/jmelahman/kanban/internal/vtscreen"
 )
 
 // idleAtPrompt is stricter than SessionActivity's waiting-for-input
@@ -26,7 +25,8 @@ func (b *sessionPTY) idleAtPrompt(status string) bool {
 func idlePromptShown(harnessID string, raw []byte, cols, rows int) bool {
 	// Read the current screen rather than matching a stale footer in raw
 	// PTY history.
-	lines := screenTailLines([]byte(vtscreen.Render(raw, cols, rows)))
+	lines := renderedTailLines(raw, cols, rows)
+	lines = lines[:min(len(lines), promptTailLines)]
 	if len(lines) == 0 || looksPromptBlocked(lines) {
 		return false
 	}

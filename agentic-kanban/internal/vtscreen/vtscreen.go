@@ -60,6 +60,8 @@ func (b *buffer) clearCell(row, col, cols int) {
 type cursorState struct {
 	row, col    int
 	wrapPending bool
+
+	faint, inverse bool
 }
 
 type emu struct {
@@ -75,12 +77,33 @@ type emu struct {
 	scrollBottom int
 
 	saved cursorState
+
+	// faint and inverse are the current SGR styles; mask is set by RenderStyles.
+	faint, inverse bool
+	mask           bool
 }
 
 // Render replays raw terminal output on a cols x rows emulator and returns the
 // visible text as lines: trailing spaces and blank borders removed, runs of
 // blank lines collapsed to one.
 func Render(raw []byte, cols, rows int) string {
+	return render(raw, cols, rows, false)
+}
+
+// Cells in a RenderStyles screen.
+const (
+	StylePlain   = 'x'
+	StyleFaint   = 'f'
+	StyleInverse = 'i'
+)
+
+// RenderStyles is Render with every visible character replaced by the style it
+// is drawn in, so its lines pair up with Render's.
+func RenderStyles(raw []byte, cols, rows int) string {
+	return render(raw, cols, rows, true)
+}
+
+func render(raw []byte, cols, rows int, mask bool) string {
 	if cols <= 0 {
 		cols = DefaultCols
 	}
@@ -98,6 +121,7 @@ func Render(raw []byte, cols, rows int) string {
 		alt:          newBuffer(cols, rows),
 		wrapEnabled:  true,
 		scrollBottom: rows - 1,
+		mask:         mask,
 	}
 	e.cur = e.main
 
@@ -276,6 +300,8 @@ func (e *emu) csi(s string, final byte) {
 		return
 	}
 	switch final {
+	case 'm':
+		e.sgr(params)
 	case 'J':
 		e.eraseDisplay(param(params, 0, 0))
 	case 'K':
@@ -322,6 +348,34 @@ func (e *emu) csi(s string, final byte) {
 	case 'h':
 		// LNM etc. ignored.
 	case 'l':
+	}
+}
+
+// sgr tracks the two styles RenderStyles reports.
+func (e *emu) sgr(params []int) {
+	if len(params) == 0 {
+		params = []int{0}
+	}
+	for i := 0; i < len(params); i++ {
+		switch params[i] {
+		case 0:
+			e.faint, e.inverse = false, false
+		case 2:
+			e.faint = true
+		case 22:
+			e.faint = false
+		case 7:
+			e.inverse = true
+		case 27:
+			e.inverse = false
+		case 38, 48, 58:
+			// Skip an extended color's arguments: "38;2;r;g;b" is not faint.
+			if i+1 < len(params) && params[i+1] == 5 {
+				i += 2
+			} else if i+1 < len(params) && params[i+1] == 2 {
+				i += 4
+			}
+		}
 	}
 }
 
@@ -397,16 +451,18 @@ func (e *emu) reset() {
 	e.wrapEnabled = true
 	e.scrollTop, e.scrollBottom = 0, e.rows-1
 	e.saved = cursorState{}
+	e.faint, e.inverse = false, false
 }
 
 func (e *emu) saveCursor() {
-	e.saved = cursorState{row: e.row, col: e.col, wrapPending: e.wrapPending}
+	e.saved = cursorState{row: e.row, col: e.col, wrapPending: e.wrapPending, faint: e.faint, inverse: e.inverse}
 }
 
 func (e *emu) restoreCursor() {
 	e.row = clamp(e.saved.row, 0, e.rows-1)
 	e.col = clamp(e.saved.col, 0, e.cols-1)
 	e.wrapPending = e.saved.wrapPending
+	e.faint, e.inverse = e.saved.faint, e.saved.inverse
 }
 
 func (e *emu) enterAlt(fresh bool) {
@@ -461,6 +517,9 @@ func (e *emu) reverseIndex() {
 
 func (e *emu) writeGrapheme(g string, w int) {
 	if w <= 0 {
+		if e.mask {
+			return
+		}
 		// Combining mark with no base in this run: attach to the previous cell.
 		col := e.col - 1
 		if e.wrapPending {
@@ -479,6 +538,25 @@ func (e *emu) writeGrapheme(g string, w int) {
 	if w > e.cols {
 		w = e.cols
 	}
+	if e.mask && g != " " && g != "\u00a0" {
+		style := StylePlain
+		switch {
+		case e.inverse:
+			style = StyleInverse
+		case e.faint:
+			style = StyleFaint
+		}
+		g = strings.Repeat(string(style), w)
+		for _, r := range g {
+			e.writeCell(string(r), 1)
+		}
+		return
+	}
+	e.writeCell(g, w)
+}
+
+// writeCell puts a grapheme w cells wide at the cursor.
+func (e *emu) writeCell(g string, w int) {
 	if e.wrapPending || e.col+w > e.cols {
 		if e.wrapEnabled {
 			e.col = 0

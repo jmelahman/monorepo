@@ -73,3 +73,10 @@ func TestRenderCapturedOpenCodeScreen(t *testing.T) {
 		}
 	}
 }
+
+func TestRenderStyles(t *testing.T) {
+	raw := []byte("a \x1b[7mb\x1b[27m\x1b[2mc 世\x1b[22md \x1b[38;2;2;7;2me\x1b[38;5;2mf\x1b[2mg\x1b[0mh")
+	if got, want := RenderStyles(raw, 40, 5), "x if ffx xxfx"; got != want {
+		t.Fatalf("RenderStyles = %q, want %q (screen %q)", got, want, Render(raw, 40, 5))
+	}
+}
