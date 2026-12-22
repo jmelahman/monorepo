@@ -4,7 +4,9 @@ import (
 	"context"
 	"fmt"
 	"log"
+	"maps"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -557,6 +559,31 @@ func filterCheckin(now time.Time, prev map[string]reportedCheckin, c Checkin, ha
 	return c, next
 }
 
+// pendingBoardSnapshot holds the pre-check-in state of one board so an
+// undelivered check-in dropped by Clear or a stopped director can be rebuilt
+// and delivered on the next tick without hiding entries or losing friction.
+type pendingBoardSnapshot struct {
+	last         time.Time
+	lastSeen     bool
+	frictionFrom time.Time
+	reported     map[string]reportedCheckin
+	idleCapacity bool
+}
+
+type pendingCheckinState struct {
+	prevLastTarget     time.Time
+	prevLastTargetSeen bool
+	boards             map[int64]pendingBoardSnapshot
+}
+
+type pendingIdleState struct {
+	prevLast time.Time
+}
+
+func checkinKey(target int64) string {
+	return fmt.Sprintf("checkin:%d", target)
+}
+
 // checkinTracker remembers, between samples, when each worker started its
 // current working stretch and when each board last had a check-in. It is in
 // memory: a server restart starts every clock again.
@@ -582,6 +609,10 @@ type checkinTracker struct {
 	// idleCapacity tracks whether each board currently has reported idle
 	// capacity, so repeated ticks stay quiet until it clears and recurs.
 	idleCapacity map[int64]bool
+	// pendingCheckins and pendingIdleCapacity hold rollback snapshots for
+	// queued check-in and idle-capacity notices until delivered or dropped.
+	pendingCheckins     map[int64]pendingCheckinState
+	pendingIdleCapacity map[int64]pendingIdleState
 	// Capacity clocks are keyed by the source board, not the destination PTY.
 	readySince         map[int64]time.Time
 	lastCapacityNotice map[int64]time.Time
@@ -589,15 +620,17 @@ type checkinTracker struct {
 
 func newCheckinTracker() *checkinTracker {
 	return &checkinTracker{
-		workingSince:       map[int64]time.Time{},
-		lastWorked:         map[int64]time.Time{},
-		last:               map[int64]time.Time{},
-		lastTarget:         map[int64]time.Time{},
-		frictionSince:      map[int64]time.Time{},
-		reported:           map[int64]map[string]reportedCheckin{},
-		idleCapacity:       map[int64]bool{},
-		readySince:         map[int64]time.Time{},
-		lastCapacityNotice: map[int64]time.Time{},
+		workingSince:        map[int64]time.Time{},
+		lastWorked:          map[int64]time.Time{},
+		last:                map[int64]time.Time{},
+		lastTarget:          map[int64]time.Time{},
+		frictionSince:       map[int64]time.Time{},
+		reported:            map[int64]map[string]reportedCheckin{},
+		idleCapacity:        map[int64]bool{},
+		pendingCheckins:     map[int64]pendingCheckinState{},
+		pendingIdleCapacity: map[int64]pendingIdleState{},
+		readySince:          map[int64]time.Time{},
+		lastCapacityNotice:  map[int64]time.Time{},
 	}
 }
 
@@ -650,7 +683,9 @@ func (d *Director) checkinTick(ctx context.Context, now time.Time) {
 	dueCheckin := false
 	var targetOrder []int64
 	byTarget := map[int64][]pendingCheckin{}
+	snapshots := map[int64]pendingCheckinState{}
 	activeTargets := map[int64]bool{}
+	pendingTargets := map[int64]bool{}
 	for _, b := range boards {
 		if ctx.Err() != nil {
 			return
@@ -676,6 +711,18 @@ func (d *Director) checkinTick(ctx context.Context, now time.Time) {
 		}
 		tickets := d.sampleCheckin(sample, now)
 		capacity, free, stallAfter, stallAge := d.sampleCheckinCapacity(b.ID, sample, lim, now)
+		// Never replace or advance state while a check-in is still waiting for
+		// this director's prompt; leave its boards due for the next tick after
+		// delivery so nothing is overwritten or hidden.
+		pending, checked := pendingTargets[target]
+		if !checked {
+			pending = d.notices.pendingKey(checkinKey(target))
+			pendingTargets[target] = pending
+		}
+		if pending {
+			continue
+		}
+		snap, prevTarget, prevTargetSeen := d.snapshotCheckinBoard(b.ID, target)
 		due, fSince := d.markCheckinDue(b.ID, target, now, interval)
 		if !due {
 			continue
@@ -685,14 +732,122 @@ func (d *Director) checkinTick(ctx context.Context, now time.Time) {
 		if c.Empty() {
 			continue
 		}
-		if _, ok := byTarget[target]; !ok {
+		st, ok := snapshots[target]
+		if !ok {
+			st = pendingCheckinState{
+				prevLastTarget:     prevTarget,
+				prevLastTargetSeen: prevTargetSeen,
+				boards:             map[int64]pendingBoardSnapshot{},
+			}
 			targetOrder = append(targetOrder, target)
 		}
+		st.boards[b.ID] = snap
+		snapshots[target] = st
 		byTarget[target] = append(byTarget[target], pendingCheckin{boardID: b.ID, slug: b.Slug, c: c})
 	}
-	d.flushCheckins(targetOrder, byTarget, activeTargets)
+	d.flushCheckins(targetOrder, byTarget, snapshots, activeTargets)
 	if dueCheckin {
 		d.refreshDiskBreakdown(ctx, now)
+	}
+}
+
+func (d *Director) snapshotCheckinBoard(boardID, target int64) (pendingBoardSnapshot, time.Time, bool) {
+	d.checkins.mu.Lock()
+	defer d.checkins.mu.Unlock()
+	last, lastSeen := d.checkins.last[boardID]
+	prevTarget, prevTargetSeen := d.checkins.lastTarget[target]
+	return pendingBoardSnapshot{
+		last:         last,
+		lastSeen:     lastSeen,
+		frictionFrom: d.checkins.frictionSince[boardID],
+		reported:     maps.Clone(d.checkins.reported[boardID]),
+		idleCapacity: d.checkins.idleCapacity[boardID],
+	}, prevTarget, prevTargetSeen
+}
+
+func (d *Director) onNoticeDropped(key string) {
+	if d == nil || d.checkins == nil {
+		return
+	}
+	if raw, ok := strings.CutPrefix(key, "checkin:"); ok {
+		target, err := strconv.ParseInt(raw, 10, 64)
+		if err != nil {
+			return
+		}
+		d.checkins.mu.Lock()
+		st, ok := d.checkins.pendingCheckins[target]
+		delete(d.checkins.pendingCheckins, target)
+		if ok {
+			if st.prevLastTargetSeen {
+				d.checkins.lastTarget[target] = st.prevLastTarget
+			} else {
+				delete(d.checkins.lastTarget, target)
+			}
+			for boardID, snap := range st.boards {
+				if snap.lastSeen {
+					d.checkins.last[boardID] = snap.last
+				} else {
+					delete(d.checkins.last, boardID)
+				}
+				if !snap.frictionFrom.IsZero() {
+					d.checkins.frictionSince[boardID] = snap.frictionFrom
+				}
+				if len(snap.reported) == 0 {
+					delete(d.checkins.reported, boardID)
+				} else {
+					d.checkins.reported[boardID] = snap.reported
+				}
+				if snap.idleCapacity {
+					d.checkins.idleCapacity[boardID] = true
+				} else {
+					delete(d.checkins.idleCapacity, boardID)
+				}
+			}
+		}
+		d.checkins.mu.Unlock()
+		return
+	}
+	if raw, ok := strings.CutPrefix(key, "idle-capacity:"); ok {
+		boardID, err := strconv.ParseInt(raw, 10, 64)
+		if err != nil {
+			return
+		}
+		d.checkins.mu.Lock()
+		if st, ok := d.checkins.pendingIdleCapacity[boardID]; ok {
+			delete(d.checkins.pendingIdleCapacity, boardID)
+			delete(d.checkins.idleCapacity, boardID)
+			if st.prevLast.IsZero() {
+				delete(d.checkins.lastCapacityNotice, boardID)
+			} else {
+				d.checkins.lastCapacityNotice[boardID] = st.prevLast
+			}
+		}
+		d.checkins.mu.Unlock()
+	}
+}
+
+func (d *Director) onNoticeDelivered(key string) {
+	if d == nil || d.checkins == nil {
+		return
+	}
+	if raw, ok := strings.CutPrefix(key, "checkin:"); ok {
+		target, err := strconv.ParseInt(raw, 10, 64)
+		if err != nil {
+			return
+		}
+		d.checkins.mu.Lock()
+		delete(d.checkins.pendingCheckins, target)
+		d.checkins.mu.Unlock()
+		return
+	}
+	if raw, ok := strings.CutPrefix(key, "idle-capacity:"); ok {
+		boardID, err := strconv.ParseInt(raw, 10, 64)
+		if err != nil {
+			return
+		}
+		d.checkins.mu.Lock()
+		delete(d.checkins.pendingIdleCapacity, boardID)
+		d.checkins.mu.Unlock()
 	}
 }
 
@@ -818,7 +973,7 @@ func (d *Director) attachCheckinSignals(ctx context.Context, boardID int64, now,
 	}
 }
 
-func (d *Director) flushCheckins(targetOrder []int64, byTarget map[int64][]pendingCheckin, activeTargets map[int64]bool) {
+func (d *Director) flushCheckins(targetOrder []int64, byTarget map[int64][]pendingCheckin, snapshots map[int64]pendingCheckinState, activeTargets map[int64]bool) {
 	d.checkins.mu.Lock()
 	for target := range d.checkins.lastTarget {
 		if !activeTargets[target] {
@@ -828,12 +983,18 @@ func (d *Director) flushCheckins(targetOrder []int64, byTarget map[int64][]pendi
 	d.checkins.mu.Unlock()
 	for _, target := range targetOrder {
 		items := byTarget[target]
+		key := checkinKey(target)
+		// Store rollback state before enqueueing so an immediate Clear or
+		// stopped-agent drop can restore the boards' pre-check-in state.
+		d.checkins.mu.Lock()
+		d.checkins.pendingCheckins[target] = snapshots[target]
+		d.checkins.mu.Unlock()
 		if len(items) == 1 {
 			item := items[0]
 			if target != item.boardID {
 				item.c.Board = item.slug
 			}
-			d.notices.enqueueLine(ptyID(target), fmt.Sprintf("checkin:%d", target), FormatCheckin(item.c))
+			d.notices.enqueueLine(ptyID(target), key, FormatCheckin(item.c))
 			continue
 		}
 		checkins := make([]Checkin, len(items))
@@ -841,7 +1002,7 @@ func (d *Director) flushCheckins(targetOrder []int64, byTarget map[int64][]pendi
 			item.c.Board = item.slug
 			checkins[i] = item.c
 		}
-		d.notices.enqueueLine(ptyID(target), fmt.Sprintf("checkin:%d", target), FormatCombinedCheckin(checkins))
+		d.notices.enqueueLine(ptyID(target), key, FormatCombinedCheckin(checkins))
 	}
 }
 

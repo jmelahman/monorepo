@@ -215,6 +215,11 @@ type noticeQueue struct {
 	// runID optionally returns the active $KANBAN_PTY_ID marker for a session
 	// so notices from a replaced agent run are dropped before delivery.
 	runID func(sessionID int64) (string, bool)
+	// onDrop and onDelivered report when a pending line leaves the queue
+	// undelivered (Clear, agent stopped, send error) or after SendAgent succeeds.
+	// Called without holding mu.
+	onDrop      func(key string)
+	onDelivered func(key string)
 
 	mu sync.Mutex
 	// targets keys one queue per destination PTY: the board's director
@@ -337,16 +342,24 @@ func (q *noticeQueue) clearTarget(target int64) {
 	if q == nil {
 		return
 	}
+	var dropped []string
 	q.mu.Lock()
 	if tq := q.targets[target]; tq != nil {
 		close(tq.cancel)
 		for _, item := range tq.items {
 			item.stopScoring()
+			dropped = append(dropped, item.key)
 		}
 		tq.items = nil
 		delete(q.targets, target)
 	}
+	onDrop := q.onDrop
 	q.mu.Unlock()
+	if onDrop != nil {
+		for _, key := range dropped {
+			onDrop(key)
+		}
+	}
 }
 
 // attentionQuestions asks the one decision-model question used to rank
@@ -837,6 +850,9 @@ func (q *noticeQueue) flushLoop(target int64, tq *targetNoticeQueue) {
 				q.mu.Unlock()
 				if !act.Running {
 					log.Printf("director notices: dropped %q for pty %d: agent not running", item.key, item.ptyID)
+					if q.onDrop != nil {
+						q.onDrop(item.key)
+					}
 					continue
 				}
 				err := q.io.SendAgent(item.ptyID, item.line)
@@ -847,6 +863,11 @@ func (q *noticeQueue) flushLoop(target int64, tq *targetNoticeQueue) {
 				}
 				if err != nil {
 					log.Printf("director notices: send %q to pty %d: %v", item.key, item.ptyID, err)
+					if q.onDrop != nil {
+						q.onDrop(item.key)
+					}
+				} else if q.onDelivered != nil {
+					q.onDelivered(item.key)
 				}
 				continue
 			}

@@ -62,6 +62,7 @@ func TestCheckinTickFriction(t *testing.T) {
 	other, _ := capacityTestBoard(t, store, "other", t.TempDir(), "", 60)
 	pty := newFakePTY()
 	d := New(Config{Store: store, AgentIO: pty, StateDir: t.TempDir()})
+	d.notices.quietWindow, d.notices.inputQuietWindow, d.notices.pollInterval = 0, 0, time.Millisecond
 	t.Cleanup(func() { d.notices.Clear(b.ID); d.notices.Clear(other.ID) })
 	pty.set(b.ID, session.AgentActivity{Running: true, UserTyping: true})
 	now := time.Now()
@@ -105,7 +106,8 @@ func TestCheckinTickFriction(t *testing.T) {
 	if len(got) != 1 || !strings.Contains(got[0], "newly flagged: #1 (53)") || !strings.Contains(got[0], "2 friction reports: tooling 2 (15m) (kanban friction list)") {
 		t.Fatalf("check-in lines = %q", got)
 	}
-	d.notices.Clear(b.ID)
+	// Deliver through flushLoop rather than Clear, which rolls back undelivered check-ins.
+	deliverPendingLines(t, d, pty, b.ID)
 	tick(120)
 	if got := lines(); strings.Contains(strings.Join(got, " "), "friction") {
 		t.Fatalf("second check-in repeats old friction: %q", got)

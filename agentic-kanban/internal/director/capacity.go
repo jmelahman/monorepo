@@ -182,11 +182,20 @@ func (d *Director) readyStallAfter() time.Duration {
 	return kanbantoml.DefaultReadyStallAfter
 }
 
+func idleCapacityKey(boardID int64) string {
+	return fmt.Sprintf("idle-capacity:%d", boardID)
+}
+
 // notifyIdleCapacity queues a deterministic line alongside a finish notice
 // without running the decision model or waiting for the next check-in.
 func (d *Director) notifyIdleCapacity(ctx context.Context, boardID, target int64) {
 	cooldown := d.idleCapacityCooldown()
 	if !d.capacityAlertsEnabled() || cooldown == 0 || d.cfg.Store == nil || d.Paused() {
+		return
+	}
+	key := idleCapacityKey(boardID)
+	// Leave an already-pending idle-capacity notice untouched until delivered or dropped.
+	if d.notices.pendingKey(key) {
 		return
 	}
 	now := d.notices.now()
@@ -227,7 +236,9 @@ func (d *Director) notifyIdleCapacity(ctx context.Context, boardID, target int64
 	if t.idleCapacity[boardID] || now.Sub(t.lastCapacityNotice[boardID]) < cooldown {
 		return
 	}
+	prevLast := t.lastCapacityNotice[boardID]
+	t.pendingIdleCapacity[boardID] = pendingIdleState{prevLast: prevLast}
 	t.idleCapacity[boardID] = true
 	t.lastCapacityNotice[boardID] = now
-	d.notices.enqueueLine(ptyID(target), fmt.Sprintf("idle-capacity:%d", boardID), title+idleCapacityLine(c.queue, free))
+	d.notices.enqueueLine(ptyID(target), key, title+idleCapacityLine(c.queue, free))
 }

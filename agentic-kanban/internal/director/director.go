@@ -201,6 +201,8 @@ func New(cfg Config) *Director {
 		agy:      map[int64]agyStart{},
 		staff:    map[staffKey]staffRun{},
 	}
+	notices.onDrop = d.onNoticeDropped
+	notices.onDelivered = d.onNoticeDelivered
 	d.paused = readPaused(cfg.StateDir)
 	return d
 }

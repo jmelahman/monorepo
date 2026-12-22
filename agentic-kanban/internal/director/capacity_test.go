@@ -79,6 +79,7 @@ func TestIdleCapacityFinishCooldownPerSourceBoard(t *testing.T) {
 	b, _ := capacityTestBoard(t, store, "second", root, "second", 60)
 	pty := newFakePTY()
 	d := New(Config{Store: store, AgentIO: pty, StateDir: t.TempDir()})
+	d.notices.quietWindow, d.notices.inputQuietWindow, d.notices.pollInterval = 0, 0, time.Millisecond
 	t.Cleanup(func() { d.notices.Clear(parent.ID) })
 	now := time.Now()
 	var advance atomic.Int64
@@ -108,6 +109,8 @@ func TestIdleCapacityFinishCooldownPerSourceBoard(t *testing.T) {
 		strings.Contains(lines[4], "idle capacity") {
 		t.Fatalf("unexpected notices: %q", lines)
 	}
+	// Deliver pending notices before testing post-cooldown idle capacity.
+	deliverPendingLines(t, d, pty, parent.ID)
 	// After cooldown while still idle, idle capacity is not resent until it
 	// clears and becomes true again.
 	advance.Store(int64(30 * time.Minute))
