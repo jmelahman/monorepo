@@ -3,7 +3,7 @@
 # package holds, then smoke-test the packaged game. Run it on the host, not inside vv:
 #   kanban job submit --resource unreal ... -- bash -lc 'cd .../veloverse && bash scripts/package_job.sh'
 # OC_JOB_PHASE=smoke skips the build and checks the package already in out/package_snap.
-# A failed build keeps the snapshot and its logs; the next run at the same commit reuses it.
+# A failed build keeps the snapshot and its logs; the next run reuses it if Veloverse/ is unchanged.
 # OC_SNAP_FRESH=1 copies it again (after a fix in the shared Content, say).
 set -u -o pipefail
 here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P) || exit 1
@@ -64,11 +64,12 @@ build() {
 	[ -d "$ddc" ] && [ -w "$ddc" ] || die "no writable warm cache at $ddc"
 	[ "$(du -sm "$ddc" | cut -f1)" -gt 4000 ] || die "the cache at $ddc is not warm (under 4 GB)"
 	say "warm cache $ddc: $(du -sh "$ddc" | cut -f1)"
-	local snap=$ue/snap/Veloverse marker=$ue/snap/.package_job reuse=''
-	[ ! -e "$snap" ] || grep -q "^$ticket " "$marker" 2>/dev/null ||
+	local snap=$ue/snap/Veloverse marker=$ue/snap/.package_job reuse='' owner='' built=''
+	read -r owner built 2>/dev/null <"$marker"
+	[ ! -e "$snap" ] || [ "$owner" = "$ticket" ] ||
 		die "$snap exists and this ticket did not make it"
 	if [ -e "$snap/.snapshot_complete" ] && [ -z "${OC_SNAP_FRESH:-}" ] &&
-		[ "$(cat "$marker")" = "$ticket $commit" ]; then
+		git diff --quiet "$built" "$commit" -- Veloverse; then
 		reuse=1
 		say "reusing the snapshot of the failed attempt"
 	fi
@@ -79,7 +80,8 @@ build() {
 	mkdir -p "$ue/snap" && echo "$ticket $commit" >"$marker"
 	rm -f "$ue/package_snap.log" # the last build's, which the checks below must not read
 
-	UE_LocalDataCachePath=$ddc uebp_LogFolder=$qa_in/uat OC_SNAP_REUSE=$reuse \
+	# UAT writes its logs under the engine by default, which a job's sandbox mounts read-only.
+	UE_LocalDataCachePath=$ddc uebp_LogFolder=$qa_in/uat uebp_EngineSavedFolder=$qa_in/uat OC_SNAP_REUSE=$reuse \
 		start_group "$qa/snapshot.log" nix run --offline . -- bash scripts/package_snapshot.sh
 	local run=$group size=0 seen=0 checked='' cook='' line='' now
 	while kill -0 "$run" 2>/dev/null; do
