@@ -17,6 +17,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 if HERE not in sys.path:
     sys.path.insert(0, HERE)
 
+import cache_dir  # noqa: E402
 from build_harbour_kit import KitBuilder, clear_scene, make_mat  # noqa: E402
 
 
@@ -532,7 +533,7 @@ def main():
     argv = sys.argv[sys.argv.index("--") + 1 :] if "--" in sys.argv else []
     ap = argparse.ArgumentParser()
     ap.add_argument(
-        "--out", default="/home/jamison/.cache/opencycle/world_gen/ride_hub/world_props"
+        "--out", default=os.path.join(cache_dir.ue_dir(), "world_gen/ride_hub/world_props")
     )
     ap.add_argument("--render", action="store_true")
     args = ap.parse_args(argv)

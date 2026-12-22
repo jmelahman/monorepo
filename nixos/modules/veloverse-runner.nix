@@ -3,7 +3,7 @@
 # Self-hosted Linux GitHub Actions runner for Veloverse/Veloverse releases
 # (the linux and publish jobs of veloverse/.github/workflows/release.yml). Runs as jamison so it can
 # reach rootless Docker (`ghcr.io/jmelahman/unreal-devcontainer:latest`),
-# `/home/jamison/.cache/opencycle`, and the host's Ed25519 release signing key
+# the Unreal folder under `/home/jamison/.cache`, and the host's Ed25519 release signing key
 # (~/.config/veloverse/release-signing.key).
 #
 # One-time setup before `nixos-rebuild switch`:
@@ -22,7 +22,6 @@
     extraEnvironment = {
       DOCKER_HOST = "unix:///run/user/1000/docker.sock";
       VELOVERSE_UE_IMAGE = "ghcr.io/jmelahman/unreal-devcontainer:latest";
-      VELOVERSE_UE_DIR = "/home/jamison/.cache/opencycle";
       VELOVERSE_UE_DDC_VOLUME = "opencycle-ue-ddc";
     };
     extraPackages = with pkgs; [
@@ -41,7 +40,10 @@
       ProtectHome = false;
       ReadWritePaths = [
         "/run/user/1000"
-        "/home/jamison/.cache/opencycle"
+        # The Unreal folder before and after veloverse/scripts/move_cache.py; the release
+        # workflow picks one. "-" lets either be missing. Restart the runner after the move.
+        "-/home/jamison/.cache/veloverse"
+        "-/home/jamison/.cache/opencycle"
       ];
     };
   };

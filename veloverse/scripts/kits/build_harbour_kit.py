@@ -1,6 +1,6 @@
 """Builds high-craft coastal harbour architecture, boats, piers, and lighthouse in Blender
-and writes self-contained glTF 2.0 meshes (`feat_*.gltf`) into OC_SRC (default
-`/home/jamison/.cache/opencycle/world_gen/ride_hub` or `/workspace/ue/world_gen/ride_hub`).
+and writes self-contained glTF 2.0 meshes (`feat_*.gltf`) into --out (default
+`world_gen/ride_hub/harbour_kit` under the host folder scripts/cache_dir.py names).
 
 Run headless with Blender 5.x:
     blender -b -P scripts/kits/build_harbour_kit.py -- --out /path/to/dir [--render]
@@ -25,6 +25,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 for _dir in (os.path.dirname(HERE), HERE):
     if _dir not in sys.path:
         sys.path.insert(0, _dir)
+import cache_dir  # noqa: E402
 import gltf_writer  # noqa: E402
 
 # ---------------------------------------------------------------------------------------------
@@ -2049,7 +2050,7 @@ def main():
     argv = sys.argv[sys.argv.index("--") + 1 :] if "--" in sys.argv else []
     ap = argparse.ArgumentParser()
     ap.add_argument(
-        "--out", default="/home/jamison/.cache/opencycle/world_gen/ride_hub/harbour_kit"
+        "--out", default=os.path.join(cache_dir.ue_dir(), "world_gen/ride_hub/harbour_kit")
     )
     ap.add_argument("--render", action="store_true")
     args = ap.parse_args(argv)

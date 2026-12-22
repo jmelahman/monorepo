@@ -3,6 +3,8 @@
 image = "ghcr.io/jmelahman/unreal-devcontainer:latest"
 # The host's display, GPU and audio, so Play can open a real window; the Unreal
 # checkout, which lives outside git; and the shader cache and OpenCode's data.
+# A mount can't choose: the old path works before the move and, as a link, after it. Change it to
+# .cache/veloverse once scripts/move_cache.py has run.
 mounts = [
   "type=bind,source=${localEnv:XDG_RUNTIME_DIR}/wayland-1,target=${localEnv:XDG_RUNTIME_DIR}/wayland-1",
   "type=bind,source=${localEnv:XDG_RUNTIME_DIR}/pulse/native,target=${localEnv:XDG_RUNTIME_DIR}/pulse/native",

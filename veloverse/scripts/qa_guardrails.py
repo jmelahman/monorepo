@@ -19,6 +19,8 @@ import struct
 import sys
 import zlib
 
+import cache_dir
+
 RAIL_GROUP = "PCHCoast"
 RAIL_MESH = "xb1icckdw"  # the two Megascans modular guardrail panel meshes
 BENT_MESH_PREFIX = "pch_rail_bent_"  # quantized curved guardrail panels
@@ -72,8 +74,11 @@ def _measure_fbx_beam_bounds(features_path):
             "fab_prep/coast/modular_metal_guardrail_kit/mesh/"
             "Modular_Metal_Guardrail_Kit_xb1icckdw_High.fbx",
         ),
-        "/home/jamison/.cache/opencycle/fab_prep/coast/modular_metal_guardrail_kit/mesh/"
-        "Modular_Metal_Guardrail_Kit_xb1icckdw_High.fbx",
+        os.path.join(
+            cache_dir.ue_dir(),
+            "fab_prep/coast/modular_metal_guardrail_kit/mesh/"
+            "Modular_Metal_Guardrail_Kit_xb1icckdw_High.fbx",
+        ),
     ]
     fbx_path = next((p for p in candidates if p and os.path.isfile(p)), None)
     if fbx_path is None:

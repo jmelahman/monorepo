@@ -11,14 +11,13 @@ from pathlib import Path
 import bench_compare
 import bench_summary
 import bench_telemetry
+import cache_dir
 import pytest
 
 HERE = Path(__file__).resolve().parent
-SAVED_ROOT = Path.home() / ".cache" / "opencycle" / "backups" / "promenade-vael-keep"
+SAVED_ROOT = Path(cache_dir.ue_dir()) / "backups" / "promenade-vael-keep"
 JOB286_SCRATCH = (
-    Path.home()
-    / ".cache"
-    / "opencycle"
+    Path(cache_dir.ue_dir())
     / "scratch"
     / "the-high-quality-frame-time-bench-can-tell-a-1-ms-change-from-noise"
     / "bench_ab"

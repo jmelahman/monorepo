@@ -14,7 +14,7 @@ here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P) || exit 1
 cd "$here/.." || exit 1
 # shellcheck source=ue_env.sh
 . "$here/ue_env.sh"
-ue=${VV_UE:-$HOME/.cache/opencycle}
+ue=${VV_UE:-$(bash "$here/cache_dir.sh")}
 ticket=$(git rev-parse --abbrev-ref HEAD) && ticket=${ticket##*/}
 commit=$(git rev-parse HEAD) || exit 1
 qa=$ue/scratch/$ticket/pkg_job/$(date +%m%d-%H%M%S)

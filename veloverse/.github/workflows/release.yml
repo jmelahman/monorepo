@@ -4,7 +4,8 @@
 # and the runners are machines of ours.
 #
 #   linux           package.sh + release.sh in the UE container: the .tar.xz parts, both
-#                   launchers and an unsigned latest.json, left in ~/.cache/opencycle/out/release/<tag>
+#                   launchers and an unsigned latest.json, left in out/release/<tag> under
+#                   the Unreal folder on amber (scripts/cache_dir.sh)
 #   windows         build.ps1 package on the VM: the .zip parts, windows-platform.json, Setup.exe
 #   windows-upload  attaches the Windows files to the tag's release, as a draft if it's new
 #   publish         the one approval (environment "release"): merges windows-platform.json into
@@ -68,7 +69,8 @@ jobs:
           fi
 
           UE_IMAGE="${VELOVERSE_UE_IMAGE:-ghcr.io/jmelahman/unreal-devcontainer:latest}"
-          UE_DIR="${VELOVERSE_UE_DIR:-/home/jamison/.cache/opencycle}"
+          UE_DIR="${VELOVERSE_UE_DIR:-$(bash scripts/cache_dir.sh /home/jamison 2>/dev/null ||
+            echo /home/jamison/.cache/opencycle)}"
           UE_DDC="${VELOVERSE_UE_DDC_VOLUME:-opencycle-ue-ddc}"
 
           # Build the static zero-dependency Go launcher BEFORE release.sh so its SHA-256 and
@@ -205,7 +207,8 @@ jobs:
             echo "invalid tag: $TAG" >&2
             exit 1
           }
-          UE_DIR="${VELOVERSE_UE_DIR:-/home/jamison/.cache/opencycle}"
+          UE_DIR="${VELOVERSE_UE_DIR:-$(bash scripts/cache_dir.sh /home/jamison 2>/dev/null ||
+            echo /home/jamison/.cache/opencycle)}"
           rel_dir="$UE_DIR/out/release/$TAG"
           ver="${TAG#v}"
 

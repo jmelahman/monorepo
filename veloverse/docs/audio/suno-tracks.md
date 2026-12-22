@@ -88,7 +88,8 @@ them and writes 44.1 kHz 16-bit stereo WAVs into `Veloverse/Content/Audio/`:
 That folder is gitignored for `*.wav`, so the prepared files live only in the working checkout
 (and in packaged snapshots, which copy `Veloverse/Content/Audio/*`); the originals stay in
 `~/Music/veloverse-suno/`. The editor and game read Audio from the shared cache
-(`~/.cache/opencycle/Veloverse/Content/Audio`, `/workspace/ue` in the sandbox), so when running
+(`Veloverse/Content/Audio` under the folder `scripts/cache_dir.sh` prints, `/workspace/ue` in
+the sandbox), so when running
 from a checkout also copy the four WAVs there and add their `CREDITS.txt` lines. In the game the menu loop plays on the start screen and fades out when
 a ride starts; the three cues play one at a time, never stacked, under Master and the saved Music
 volume (Settings > Sounds). Missing WAVs stay silent, and automated/bench runs play no music.

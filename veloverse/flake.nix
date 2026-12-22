@@ -67,7 +67,7 @@
           # vv CMD [ARGS...]   runs CMD there, from /workspace/veloverse unless --here
           #
           # VV_WORKSPACE  repo checkout bound at /workspace (default: the git checkout around $PWD)
-          # VV_UE         bound at /workspace/ue (default ~/.cache/opencycle)
+          # VV_UE         bound at /workspace/ue (default: what scripts/cache_dir.sh prints)
           # UE_ROOT       the engine (default ~/.local/share/unreal/UnrealEngine)
           here=0
           if [[ ''${1:-} == --here ]]; then here=1; shift; fi
@@ -77,7 +77,7 @@
             exit 2
           }
           export VV_WORKSPACE=$ws
-          export VV_UE=''${VV_UE:-$HOME/.cache/opencycle}
+          export VV_UE=''${VV_UE:-$(${pkgs.bash}/bin/bash ${./scripts/cache_dir.sh})}
           export UE_ROOT=''${UE_ROOT:-$HOME/.local/share/unreal/UnrealEngine}
           [[ -d $VV_UE ]] || { echo "vv: no $VV_UE" >&2; exit 2; }
           [[ -x $UE_ROOT/Engine/Binaries/Linux/UnrealEditor ]] || { echo "vv: no editor under $UE_ROOT" >&2; exit 2; }

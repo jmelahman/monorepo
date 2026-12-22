@@ -23,7 +23,8 @@ files and publishes. A cold Windows cook takes about three hours; with the cook 
 Windows half takes minutes.
 
 The code comes from the commit, but the Content is whatever is in amber's
-`~/.cache/opencycle/Veloverse/Content` when the job starts (R2 was retired on 5 Dec). Don't save in
+`~/.cache/veloverse/Veloverse/Content` (`opencycle` until
+`scripts/move_cache.py` has run) when the job starts (R2 was retired on 5 Dec). Don't save in
 the editor while a package build cooks.
 
 Output stays on the VM, in `C:\veloverse\out\<version>\`: `Windows\` is the game, `parts\` what

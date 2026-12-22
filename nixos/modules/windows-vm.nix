@@ -40,6 +40,7 @@ in
           exit 1
         fi
         iso=$(realpath "$1")
+        ue=$(${pkgs.bash}/bin/bash ${../../veloverse/scripts/cache_dir.sh} /home/jamison)
         export LIBVIRT_DEFAULT_URI=qemu:///system
 
         # The NAT network the VM uses. Pi-hole (a rootless Docker container)
@@ -87,7 +88,7 @@ in
           --disk ${pkgs.virtio-win.src},device=cdrom,bus=sata \
           --network network=default,model=e1000e \
           --channel unix,target.type=virtio,target.name=org.qemu.guest_agent.0 \
-          --filesystem type=mount,accessmode=passthrough,driver.type=virtiofs,source.dir=/home/jamison/.cache/opencycle/Veloverse/Content,target.dir=veloverse-content,readonly=yes \
+          --filesystem type=mount,accessmode=passthrough,driver.type=virtiofs,source.dir="$ue/Veloverse/Content",target.dir=veloverse-content,readonly=yes \
           --clock offset=utc \
           --graphics spice \
           --video qxl \

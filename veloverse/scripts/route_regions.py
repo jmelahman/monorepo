@@ -9,8 +9,10 @@ import json
 import math
 import os
 
+import cache_dir
+
 DEFAULT_SRC = "/workspace/ue/world_gen/ride_hub"
-HOST_FALLBACK_SRC = os.path.expanduser("~/.cache/opencycle/world_gen/ride_hub")
+HOST_FALLBACK_SRC = os.path.join(cache_dir.ue_dir(), "world_gen/ride_hub")
 
 
 def default_src():
