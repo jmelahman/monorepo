@@ -10,8 +10,7 @@ A board whose repo is set keeps its tickets in the repo as well as in the server
 ├── sre.md                the SRE staff agent's brief (optional, see Staff agents)
 ├── researcher.md         the researcher staff agent's brief (optional, see Staff agents)
 ├── tickets/<slug>.json   one file per ticket, named by its slug
-├── research/<slug>.md    research reports (optional, see Staff agents)
-└── labs/<name>.json      lab definitions (optional)
+└── research/<slug>.md    research reports (optional, see Staff agents)
 ```
 
 The project root is the repo, or the board's [project directory](/guide/monorepos) in a monorepo. `kanban files init` creates `.board/`, and the server writes it for a repo board that has none when it starts.
@@ -72,7 +71,7 @@ Every ticket exposes `reporter`, the actor of its creation history entry (`user`
 | `director.autostart` | Let the server resume the director when it launches, if it was on before a restart or redeploy. A director that wasn't running is never started. Default `true`; `false` leaves the director to a manual `kanban director start`. See [Autostart on server launch](/guide/director#autostart-on-server-launch). |
 | `director.max_sessions` | How many worker agents can run on the board at once. Default `2`. `kanban session run` past it fails with 429. Starting a session another way isn't counted against it. Only the user may change it; a worker or director request is refused and the user runs the command in their own terminal. A changed limit queues a one-line notice for the board's director. |
 | `director.harness_limits` | Optional per-harness worker caps, keyed by harness ID (e.g. `{"claude": 0, "agy": 2, "opencode": 4}`). Values must be `>= 0`; `0` allows none; unlisted harnesses are bounded only by `max_sessions`. Only the user may change them; a changed limit queues a one-line notice for the board's director. |
-| `director.max_jobs_per_hour` | How many board jobs can start in any hour: jobs submitted without a session (the director's own) and lab runs. Default `6`. Past it the job is refused with 429. |
+| `director.max_jobs_per_hour` | How many board jobs can start in any hour: jobs submitted without a session (the director's own). Default `6`. Past it the job is refused with 429. |
 | `director.lean_context` | Trim the Claude director's fixed context: no MCP servers or claude.ai connectors, no bundled skills, no plugins enabled in the user/project Claude settings, and only the `Bash`, `Read`, `Grep`, `Glob` and `REPL` built-in tools. User/project settings stay loaded, so the model, env and permissions still apply. Default `true`; set `false` to restore Claude Code's normal configuration. Ignored by Antigravity and OpenCode. See [Budgets](/guide/director#budgets). |
 | `director.allowed_tools` | Claude Code permission rules the director may use without asking, on top of `kanban`, read-only `git` and reading files. |
 | `director.auto_review` | Optional first-pass peer review before notifying the director: `{ "enabled", "for": ["opencode", "agy"], "reviewer": "opencode", "model": "provider/model#variant", "fallback_reviewer": "opencode", "fallback_model": "provider/model", "max_rounds": 2, "timeout": "10m" }`. `enabled` defaults to `false`, `reviewer` to `"opencode"`, `max_rounds` to `2`, and `timeout` to `"10m"`; `reviewer` and `fallback_reviewer` accept `"opencode"` or `"claude"`. When the primary reviewer shares the worker's model or family, kanban switches to the configured fallback (or between `opencode-go/gpt-6-luna#xhigh` and `opencode-go/deepseek-v4.1-flash` for `opencode` without an explicit fallback), or warns if it still matches. Reviewers run read-only without a shell, and `timeout` is a Go duration string such as `"10m"` or `"2m30s"`; zero takes the default, and negative values or values over `60m` are rejected. See [Budgets](/guide/director#budgets). |
@@ -142,38 +141,3 @@ The **Progress** view lines up every captioned image attachment on the board, in
 A shot's timeline, on web and native, can also compare two stills. **Single** shows one still. **Stacked** shows A above B, one image per row. **Wipe** lays B over A with a split you drag. **Difference** shows the per-pixel difference between them: either the raw delta, which **Amplify** brightens, or **Tint over B**, which marks the changed pixels in pink over a dimmed B. A defaults to the first still and B to the latest. Pick either one from its dropdown, or swap them with ⇄. In the filmstrip, click a frame to make it B and Shift+click to make it A. Left and Right step B, and with Shift they step A. Outside compare mode they step the timeline, and clicking either side of the still does the same. In the overlay modes B is scaled to A's size. The difference is worked out off the UI thread once per pair, at most about one megapixel, and kept, so moving the sliders doesn't recompute it.
 
 To remove screenshots, turn on **Select** in the Progress header, pick the images you want to remove, then choose **Delete N** and confirm. While selecting, a click anywhere on a still preview toggles it — the overview cards, the large preview, the stacked compare sides, the filmstrip frames — and selected previews get an outline. On the wipe and difference stages, which lay two stills over one image, the left half toggles A and the right half B. Each preview's checkbox remains the keyboard path and the visible marker, and clicking it toggles once, not once for the checkbox and once for the card. In select mode a click never does the preview's normal action (opening a camera, picking A or B, dragging the wipe). The header then shows only **Cancel** and **Delete N**; **Cancel** or Escape leaves selection mode, bringing **Select** back, without deleting. You can select from the overview, the large preview, or the filmstrip; selecting the same screenshot in more than one place counts it once. Confirming removes the attachments from their tickets (recorded in ticket history) and deletes the server’s stored copies, never the originals in your repo or worktree.
-
-## Labs
-
-A lab is a command with knobs that you run from the web UI to try a variation, such as a lighting change, and compare the result with the board's stills. Each lab is `.board/labs/<name>.json`, where `<name>` uses lowercase letters, digits, `-` and `_`:
-
-```json
-{
-  "title": "Sun lighting",
-  "params": [
-    { "name": "colour_warmth", "label": "Colour warmth", "type": "number",
-      "min": -1, "max": 1, "step": 0.1, "default": 0 },
-    { "name": "time", "type": "enum", "options": ["dawn", "noon", "dusk"] },
-    { "name": "fog", "type": "bool", "default": false }
-  ],
-  "command": "scripts/look.sh --warmth {colour_warmth} --time {time} --fog={fog}",
-  "resource": "gpu",
-  "shots": ["out/*.png"]
-}
-```
-
-| Key | Description |
-| --- | --- |
-| `title` | Shown in the UI. Defaults to the name. |
-| `params` | The knobs. Each has a `name`, an optional `label` (default: the name in words), a `type` and a `default`. `number` takes `min`, `max` and `step` and shows as a slider. `enum` needs `options` and shows as a menu. `bool` shows as a checkbox. |
-| `command` | Shell command to run. `{name}` is replaced by that param's value. Required. |
-| `resource` | The job's [resource](/reference/cli#job), so runs that share it go one at a time. |
-| `shots` | Globs of the images the command makes, relative to where it runs. |
-
-Running a lab queues a [job](/reference/cli#job) named `lab:<name>`. The server checks each value against its param, rejecting an unknown name, a number outside `min`/`max` or an option that isn't listed, and shell-quotes `enum` values, so a value can't inject commands. A command that uses a `{name}` with no param is refused. A run started with a session id (`POST /api/boards/{id}/labs/{name}/run` with `session_id`) goes in that ticket's session sandbox while the session runs. Otherwise, and from the **Labs** view, it runs at the board's checkout in the director's sandbox, or in a sandbox like it when the director isn't running. Lab runs count toward `director.max_jobs_per_hour`.
-
-A lab file that fails to parse or validate is left out of the list.
-
-In the web UI:
-
-- The **Labs** view lists the board's labs. Pick one, set its knobs and press **Render**. The newest run's first image shows next to a baseline: the latest progress still whose caption matches the image's file name, else one whose ticket or caption contains the lab's name, else the newest still.

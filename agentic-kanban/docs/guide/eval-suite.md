@@ -335,12 +335,10 @@ Cadence:
   on a dedicated scratch/eval board. Do not schedule it against the live work
   board by default.
 
-How to launch it from kanban: keep a lab definition template at
-`evals/lab.json` and copy it to `.board/labs/eval.json` on a board where the
-user wants a **Labs** button (`lab:eval` job), or run `kanban job submit` with
-the runner command from a scheduled job. Both run outside the server's Go code, in the
-board's sandbox; they still inherit its limits and should set the same
-isolation env themselves.
+How to launch it from kanban: run `kanban job submit` with the runner command,
+by hand or from a scheduled job. It runs outside the server's Go code, in the
+board's sandbox; it still inherits its limits and should set the same isolation
+env itself.
 
 Results and trends:
 
@@ -351,9 +349,8 @@ Results and trends:
   pinned local model or judge backend); the runner prints a compact pass/fail
   delta against the baseline. Raw transcripts stay local/CI artifacts rather
   than bloating git.
-- **Progress** is for captioned image stills and **Labs** is for ad-hoc render
-  commands with image outputs; neither stores metrics or trends, so do not
-  shoehorn eval JSON into ticket attachments. **Insights** (`GET /api/insights`
+- **Progress** is for captioned image stills and stores no metrics or trends, so
+  do not shoehorn eval JSON into ticket attachments. **Insights** (`GET /api/insights`
   / `kanban insights`) is the natural later surfacing point: add a small
   read-only `evals` section that reads the configured results directory and
   reports latest pass rate, safety-gate status, and delta versus baseline, with
@@ -501,7 +498,7 @@ run against a minimal scripted scenario.
 
 ### 2. `test(evals): add deterministic prompt scenarios`
 
-Add scenario definitions, fixtures, and the Labs/job recipe on top of ticket 1.
+Add scenario definitions, fixtures, and the job recipe on top of ticket 1.
 Scenarios are data plus fixtures; no model calls.
 
 Files:
@@ -517,7 +514,6 @@ Files:
   harness actor that records the start/resume argv.
 - `evals/fixtures/reviewer/` — clean and failing diff fixtures for verdict
   parsing/note handling.
-- `evals/lab.json` — template `.board/labs/eval.json` entry for the Labs view.
 - `docs/guide/eval-suite.md` — replace the PoC-only note with the actual
   deterministic runner usage and scenario list.
 

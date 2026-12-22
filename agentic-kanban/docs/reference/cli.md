@@ -885,7 +885,7 @@ Lists queued and running jobs, newest first. The server keeps the 500 most recen
 | `job wait <id> [--log] [--timeout <duration>]` | Waits for the job to end. It exits 0 if the job succeeded, with the job's own code if it failed, 124 if the job timed out and 130 if it was canceled. `--log` streams output, and `--json` prints the finished job. `--timeout` limits the wait without canceling the job; the default (0) waits indefinitely. |
 | `job cancel <id>`           | Stops a queued or running job. |
 
-The job's ID is in `$KANBAN_JOB_ID` while it runs. Its files are in the server's data directory under `jobs/`. [Labs](/guide/board-files#labs) queue jobs too, named `lab:<name>`.
+The job's ID is in `$KANBAN_JOB_ID` while it runs. Its files are in the server's data directory under `jobs/`.
 
 ## `eval judge`
 
