@@ -99,7 +99,6 @@ private:
 	Veloverse::Bridge::FFade BridgeFade;
 	Veloverse::Bridge::FGusts Gusts;
 	float SmoothBridgePlace = 0.f;
-	float HumLp = 0.f, HumBp = 0.f;
 	double NextBridgeLogSec = 0.0;
 
 	// Seamless 44.1 kHz stereo WAV loops loaded from Content/Audio/.
@@ -187,7 +186,7 @@ private:
 
 	FSoundField SoundField;
 	FWavLoop BedHarbour, BedCoast, BedForest, BedMoor, BedDesert, BedRain;
-	FWavLoop BedBridge; // the desert's wind again, from another place in the loop
+	FWavLoop BedBridge;
 	FWavLoop TireAsphalt, TireGravel;
 	FWavLoop MenuMusic;
 	FWavLoop CueRideComplete, CueWorkoutDone, CuePr;

@@ -241,9 +241,13 @@ void URideAudio::LoadLoops()
 	Try(TEXT("bed_rain.wav"), BedRain);
 	Try(TEXT("tire_asphalt.wav"), TireAsphalt);
 	Try(TEXT("tire_gravel.wav"), TireGravel);
-	// A stand-in until a bridge wind has been recorded.
-	BedBridge = BedDesert;
-	BedBridge.Pos = BedBridge.Frames / 2;
+	// A wind recorded on a bridge; without it, the desert's from another place in its loop.
+	if (!LoadWavFile(Dir / TEXT("bed_bridge.wav"), BedBridge))
+	{
+		BedBridge = BedDesert;
+		BedBridge.Pos = BedBridge.Frames / 2;
+		UE_LOG(LogTemp, Display, TEXT("RIDE audio: no bed_bridge.wav, using the desert's wind"));
+	}
 
 	int32 OneShotCount = 0;
 	auto TryOneShot = [&](const TCHAR* Name, FWavOneShot& Dst)
@@ -535,14 +539,24 @@ void URideAudio::Update(float Dt, const FRideAudioState& State)
 
 	// Keep ~100 ms buffered ahead of the audio thread so frame hitches never cause clicks.
 	const int32 BytesPerFrame = OutChannels * static_cast<int32>(sizeof(int16));
-	const int32 TargetBytes = (SampleRate / 10) * BytesPerFrame; // 100 ms
+	// 100 ms is queued, topped up once a frame. A slower frame leaves a gap, so a recorded ride
+	// that renders under 10 a second asks for more (-RideAudioQueueMs=).
+	static const int32 QueueMs = []
+	{
+		int32 Ms = 100;
+		FParse::Value(FCommandLine::Get(), TEXT("RideAudioQueueMs="), Ms);
+		return FMath::Clamp(Ms, 100, 1000);
+	}();
+	const int32 TargetBytes = (SampleRate * QueueMs / 1000) * BytesPerFrame;
 	const int32 Queued = Wave->GetAvailableAudioByteCount();
 	if (Queued >= TargetBytes)
 	{
 		return;
 	}
 
-	const int32 NeedFrames = FMath::Clamp((TargetBytes - Queued) / BytesPerFrame, 256, SampleRate / 8);
+	const int32 MaxFrames = SampleRate * FMath::Max(QueueMs, 125) / 1000;
+	const int32 NeedFrames =
+		FMath::Clamp((TargetBytes - Queued) / BytesPerFrame, 256, MaxFrames);
 	SynthesizeChunk(NeedFrames, ScratchPcm);
 	Wave->QueueAudio(reinterpret_cast<const uint8*>(ScratchPcm.GetData()),
 	                 ScratchPcm.Num() * static_cast<int32>(sizeof(int16)));
@@ -1005,21 +1019,15 @@ void URideAudio::SynthesizeChunk(int32 NumFrames, TArray<int16>& OutPcm)
 			WavAmbR += R * Gain;
 		}
 
-		// Gusty wind over open water, and its whistle through the rails.
+		// Gusty wind over open water.
 		const float DeckGust = Gusts.Step(InvSampleRate);
 		if (BedBridge.Loaded() && Deckness > 0.f)
 		{
 			float L = 0.f, R = 0.f;
 			BedBridge.Sample(1.0, L, R);
-			const float Level = Deckness * SmoothBridgePlace;
-			// The whistle rises in pitch and level with the gust.
-			const float HumF = TwoPi * (300.f + 140.f * DeckGust) * InvSampleRate;
-			const float HumHp = 0.5f * (L + R) - HumLp - 0.04f * HumBp;
-			HumBp += HumF * HumHp;
-			HumLp += HumF * HumBp;
-			const float Hum = HumBp * Bridge::HumGain * DeckGust * DeckGust * Level;
-			WavAmbL += L * Bridge::WindGain * DeckGust * Level + Hum;
-			WavAmbR += R * Bridge::WindGain * DeckGust * Level + Hum;
+			const float Gain = Bridge::WindGain * DeckGust * Deckness * SmoothBridgePlace;
+			WavAmbL += L * Gain;
+			WavAmbR += R * Gain;
 		}
 
 		// Desert breeze

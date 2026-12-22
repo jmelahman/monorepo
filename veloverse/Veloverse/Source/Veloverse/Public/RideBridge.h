@@ -23,16 +23,14 @@ inline constexpr float FadeSec = 1.5f;
 // A miss keeps the last answer for this long, and for as long as a deck is over water.
 inline constexpr float MissHoldSec = 2.f;
 
-// The bed's level on a high deck in open water, before gusts. The bed's RMS is 0.125, so this is
-// about 0.028, a little over the moor's bed.
+// The bed's level on a high deck in open water, before gusts. The bed's RMS is 0.13, so this is
+// about 0.029, a little over the moor's bed.
 inline constexpr float WindGain = 0.22f;
-// The whistle through the rails: a resonance picked out of the same bed, about 0.006 RMS.
-inline constexpr float HumGain = 0.009f;
 // The moor's grass is hushed by this much on a deck, over water.
 inline constexpr float MoorDuck = 0.7f;
-// Gusts swing between these.
-inline constexpr float GustMin = 0.55f;
-inline constexpr float GustMax = 1.3f;
+// Gusts swing between these, over the ones in the recording, so its 39 s loop is harder to hear.
+inline constexpr float GustMin = 0.75f;
+inline constexpr float GustMax = 1.2f;
 // The speed wind (RideAudio.cpp) takes over with speed, so the bridge's gives way: from all of it
 // at SlowMps to SpeedShareFast at FastMps (60 km/h). Together they are under 3 dB over the speed
 // wind alone there.

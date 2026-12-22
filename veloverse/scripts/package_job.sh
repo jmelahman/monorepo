@@ -163,12 +163,12 @@ contents() {
 	[ -f "$tarball" ] || die "no tarball to check"
 	tar -tzvf "$tarball" >"$qa/tarball.txt" || die "the tarball doesn't read"
 	for f in bike_pedal_loop bike_coast_loop bike_ticking_loop bike_spindown ui_countdown_tick \
-		ui_lap_start menu_main ride_complete workout_complete pr_chime; do
+		ui_lap_start menu_main ride_complete workout_complete pr_chime bed_bridge; do
 		cmp -s "$audio/$f.wav" "$ue/Veloverse/Content/Audio/$f.wav" || die "$f.wav missing or different"
 		grep -q "Content/Audio/$f.wav\$" "$qa/tarball.txt" || die "$f.wav not in the tarball"
 	done
 	grep -q " $name/README.md\$" "$qa/tarball.txt" || die "no README in the tarball"
-	say "contents: 10 sound and music files match the shared Content, byte for byte"
+	say "contents: 11 sound and music files match the shared Content, byte for byte"
 
 	local home=$qa_in/pak_home
 	# shellcheck disable=SC2016 # expands inside vv

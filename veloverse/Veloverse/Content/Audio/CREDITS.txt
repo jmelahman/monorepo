@@ -6,6 +6,7 @@ Veloverse Audio Credits (Freesound.org)
 [bed_forest.wav] "Wind in Pine Trees, Soft Rustle, Slaley Forest, ORTF Stereo" by Hear_it_use_it (https://freesound.org/people/Hear_it_use_it/sounds/849627/), licensed under CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/). Changes: none.
 [bed_moor.wav] "wind blows through marram grass 1229 PM 240726_0842" by klankbeeld (https://freesound.org/people/klankbeeld/sounds/768388/), licensed under CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/). Changes: none.
 [bed_desert.wav] "Kalgoorlie Wind #4" by kangaroovindaloo (https://freesound.org/people/kangaroovindaloo/sounds/180235/), licensed under CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/). Changes: none.
+[bed_bridge.wav] "Storm wind on bridge.wav" by juskiddink (https://freesound.org/people/juskiddink/sounds/81187/), licensed under CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/). Changes: high-passed, made into a loop, level set.
 [bed_rain.wav] Freesound: 719747__madamdata__rain-on-leaves-in-admiralty-park-em273-omni-with-bike-helmet-baffle.wav
 [tire_asphalt.wav] "bicycle ride clean.wav" by klankbeeld (https://freesound.org/people/klankbeeld/sounds/191427/), licensed under CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/). Changes: none.
 [tire_gravel.wav] "VEHBike_Bicycle Wheel Rides On Fine gravel.Close Up_EM" by newlocknew (https://freesound.org/people/newlocknew/sounds/715789/), licensed under CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/). Changes: none.

@@ -3,7 +3,8 @@ curated Freesound downloads in /workspace/ue/fab/audio and the Suno tracks in
 ~/Music/veloverse-suno (fallback ~/.cache/veloverse-suno), plus CREDITS.txt.
 
 With --suno-only (or when the Freesound folder is absent) it prepares only the Suno menu loop
-and cues. The WAVs in Veloverse/Content/Audio are gitignored.
+and cues. With --only NAME.wav it builds that one bed and writes nothing else. The WAVs in
+Veloverse/Content/Audio are gitignored.
 """
 
 from __future__ import annotations
@@ -233,7 +234,32 @@ def write_mono_oneshot(
     print(f"wrote {name:22s} {len(pcm) / TARGET_SR:5.2f}s  {kb:6.0f} KB (mono)")
 
 
+def write_bed(name: str, layers: list, dur: float, rms: float, start: float = 3.0) -> list[str]:
+    """Mix the layers into one seamless loop and return its credit lines."""
+    credits = []
+    mix = np.zeros((int(dur * TARGET_SR), 2), dtype=np.float32)
+    for rel, gain, hp, lp in layers:
+        raw = load_stereo_f32(rel)
+        loop = make_seamless_loop(
+            raw, dur, start_sec=start, xfade_sec=1.5, hp_hz=hp, lp_hz=lp, target_rms=rms
+        )
+        mix += loop * gain
+        c = collect_credit(rel)
+        if c:
+            credits.append(f"[{name}] {c}")
+    # Final normalize mix
+    m_rms = float(np.sqrt(np.mean(mix * mix) + 1e-12))
+    if m_rms > 1e-6:
+        mix *= rms / m_rms
+    peak = float(np.max(np.abs(mix)))
+    if peak > 0.92:
+        mix *= 0.92 / peak
+    write_wav(name, mix)
+    return credits
+
+
 def main() -> None:
+    only = sys.argv[sys.argv.index("--only") + 1] if "--only" in sys.argv[1:] else None
     suno_only = "--suno-only" in sys.argv[1:]
     credits: list[str] = ["Veloverse Audio Credits (Freesound.org)", "=" * 40, ""]
     built_beds = False
@@ -324,6 +350,21 @@ def main() -> None:
             0.14,
         ),
         (
+            # A short recording: from its first sample, to make the longest loop it can.
+            "bed_bridge.wav",
+            [
+                (
+                    "ambience/open/bridge_storm_wind/81187__juskiddink__storm-wind-on-bridge.wav",
+                    1.0,
+                    80.0,
+                    None,
+                ),
+            ],
+            39.0,
+            0.13,
+            0.0,
+        ),
+        (
             "tire_asphalt.wav",
             [
                 (
@@ -394,26 +435,16 @@ def main() -> None:
         ),
     ]
 
+    if only:
+        for bed in sources:
+            if bed[0] == only:
+                write_bed(*bed)
+                return
+        sys.exit(f"no bed called {only}")
+
     if built_beds:
-        for out_name, layers, dur, rms in sources:
-            mix = np.zeros((int(dur * TARGET_SR), 2), dtype=np.float32)
-            for rel, gain, hp, lp in layers:
-                raw = load_stereo_f32(rel)
-                loop = make_seamless_loop(
-                    raw, dur, start_sec=3.0, xfade_sec=1.5, hp_hz=hp, lp_hz=lp, target_rms=rms
-                )
-                mix += loop * gain
-                c = collect_credit(rel)
-                if c:
-                    credits.append(f"[{out_name}] {c}")
-            # Final normalize mix
-            m_rms = float(np.sqrt(np.mean(mix * mix) + 1e-12))
-            if m_rms > 1e-6:
-                mix *= rms / m_rms
-            peak = float(np.max(np.abs(mix)))
-            if peak > 0.92:
-                mix *= 0.92 / peak
-            write_wav(out_name, mix)
+        for bed in sources:
+            credits += write_bed(*bed)
 
         for out_name, rel, start_s, dur_s, hp, lp in oneshots:
             write_mono_oneshot(out_name, rel, start_s, dur_s, hp_hz=hp, lp_hz=lp)

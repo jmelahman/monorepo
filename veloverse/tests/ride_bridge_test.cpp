@@ -93,7 +93,7 @@ int main()
 			High = std::fmax(High, Level);
 			Last = Level;
 		}
-		Check(High - Low > 0.5f, "gusts swing");
+		Check(High - Low > 0.3f, "gusts swing");
 		Check(Count == 8 && Lengths[0] != Lengths[1] && Lengths[1] != Lengths[2], "irregular");
 	}
 
@@ -105,10 +105,9 @@ int main()
 	Check(Bridge::SpeedShare(Bridge::FastMps) == Bridge::SpeedShareFast, "gives way at speed");
 	{
 		// RMS at 60 km/h: the speed wind's (0.021, measured from RideAudio.cpp's filter) and the
-		// loudest gust on the best deck, wind and whistle (0.69 RMS out of the resonance).
+		// loudest gust on the best deck.
 		constexpr float SpeedWind = 0.021f;
-		const float Deck = std::hypot(0.125f * Bridge::WindGain * Bridge::GustMax,
-		                              0.69f * Bridge::HumGain * Bridge::GustMax * Bridge::GustMax) *
+		const float Deck = 0.13f * Bridge::WindGain * Bridge::GustMax *
 		                   Bridge::PlaceGain(20.f, 1.f, Bridge::FastMps);
 		Check(20.f * std::log10(std::hypot(SpeedWind, Deck) / SpeedWind) < 3.f,
 		      "under 3 dB over the speed wind at 60 km/h");

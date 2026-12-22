@@ -127,6 +127,9 @@ Set these around `scripts/ride_test.sh`; unattended offscreen rides are otherwis
 - It is headerless 48 kHz float32 with 6 channels (the ride's sound is in the first two),
   about 1.4 MB a second, from boot on. Cut it from the end to get the ride, then delete it.
 - `-RideSurfLog` prints the surf's inputs and gain once a second, to read the clip against.
+- Pass `-RideAudioQueueMs=400`, or the clip comes out choppy: an offscreen ride can render under
+  10 frames a second, and the ride's sound is queued 100 ms at a time, once a frame. Before handing
+  a clip over, check it for runs of exact zeros. `-RideBridgeLog` is the bridge wind's log.
 
 ## Jobs and packaged smoke tests
 
