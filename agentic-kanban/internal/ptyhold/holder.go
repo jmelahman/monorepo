@@ -24,13 +24,15 @@ import (
 const holderWriteTimeout = 5 * time.Second
 
 type holder struct {
-	spec      LaunchSpec
-	tty       *os.File
-	childPID  int
-	childDone chan struct{}
-	readDone  chan struct{}
-	cleaned   chan struct{}
-	ln        net.Listener
+	spec             LaunchSpec
+	tty              *os.File
+	holderStartTicks uint64
+	childPID         int
+	childStartTicks  uint64
+	childDone        chan struct{}
+	readDone         chan struct{}
+	cleaned          chan struct{}
+	ln               net.Listener
 
 	endOnce sync.Once
 
@@ -106,7 +108,9 @@ func Run(specPath string) error {
 
 	meta := spec.Meta
 	meta.HolderPID = os.Getpid()
+	meta.HolderStartTicks, _ = processStartTicks(meta.HolderPID)
 	meta.ChildPID = cmd.Process.Pid
+	meta.ChildStartTicks, _ = processStartTicks(meta.ChildPID)
 	meta.StartedAt = time.Now().Unix()
 	if spec.MetaPath != "" {
 		if err := writeMetaAtomic(spec.MetaPath, meta); err != nil {
@@ -120,16 +124,18 @@ func Run(specPath string) error {
 	}
 
 	h := &holder{
-		spec:      spec,
-		tty:       tty,
-		childPID:  cmd.Process.Pid,
-		childDone: make(chan struct{}),
-		readDone:  make(chan struct{}),
-		cleaned:   make(chan struct{}),
-		ln:        ln,
-		buf:       newRingBuffer(replayBufferSize),
-		cols:      cols,
-		rows:      rows,
+		spec:             spec,
+		tty:              tty,
+		holderStartTicks: meta.HolderStartTicks,
+		childPID:         cmd.Process.Pid,
+		childStartTicks:  meta.ChildStartTicks,
+		childDone:        make(chan struct{}),
+		readDone:         make(chan struct{}),
+		cleaned:          make(chan struct{}),
+		ln:               ln,
+		buf:              newRingBuffer(replayBufferSize),
+		cols:             cols,
+		rows:             rows,
 	}
 
 	go func() {
@@ -164,7 +170,7 @@ func Run(specPath string) error {
 	_ = h.ln.Close()
 	removeOwnSocket(spec.SockPath, sockInfo)
 	if spec.MetaPath != "" {
-		removeOwnMeta(spec.MetaPath, os.Getpid())
+		removeOwnMeta(spec.MetaPath, os.Getpid(), meta.HolderStartTicks)
 	}
 	close(h.cleaned)
 
@@ -242,10 +248,12 @@ func (h *holder) attachConn(conn net.Conn) {
 	}
 	h.conn = conn
 	hello, _ := json.Marshal(Hello{
-		HolderPID: os.Getpid(),
-		ChildPID:  h.childPID,
-		Cols:      h.cols,
-		Rows:      h.rows,
+		HolderPID:        os.Getpid(),
+		HolderStartTicks: h.holderStartTicks,
+		ChildPID:         h.childPID,
+		ChildStartTicks:  h.childStartTicks,
+		Cols:             h.cols,
+		Rows:             h.rows,
 	})
 	replay := h.buf.Snapshot()
 	_ = conn.SetWriteDeadline(time.Now().Add(holderWriteTimeout))
@@ -375,9 +383,13 @@ func removeOwnSocket(path string, expected os.FileInfo) {
 	}
 }
 
-func removeOwnMeta(path string, holderPID int) {
+func removeOwnMeta(path string, holderPID int, holderStartTicks uint64) {
 	meta, ok := ReadMeta(path)
-	if ok && meta.HolderPID == holderPID {
-		_ = os.Remove(path)
+	if !ok || meta.HolderPID != holderPID {
+		return
 	}
+	if holderStartTicks > 0 && meta.HolderStartTicks > 0 && meta.HolderStartTicks != holderStartTicks {
+		return
+	}
+	_ = os.Remove(path)
 }

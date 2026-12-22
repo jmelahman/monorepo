@@ -21,6 +21,7 @@ import (
 	"github.com/gorilla/websocket"
 
 	"github.com/jmelahman/kanban/internal/db"
+	"github.com/jmelahman/kanban/internal/harness"
 	"github.com/jmelahman/kanban/internal/hooks"
 	"github.com/jmelahman/kanban/internal/ptyhold"
 	"github.com/jmelahman/kanban/internal/sandbox"
@@ -170,9 +171,12 @@ func TestBrokerReconnectsAfterStallWithRealHolder(t *testing.T) {
 	workDir := t.TempDir()
 	cmd := []string{"sh", "-c", testAgentScript()}
 
-	b, err := set.attach(sb, 901, "agent", "sh", cmd, workDir)
+	b, started, err := set.attach(sb, 901, "agent", "sh", cmd, workDir)
 	if err != nil {
 		t.Fatalf("attach: %v", err)
+	}
+	if !started {
+		t.Fatalf("initial attach returned started=false; want true")
 	}
 	t.Cleanup(func() {
 		if cur := set.get(901, "agent"); cur != nil {
@@ -306,9 +310,12 @@ func TestBrokerReconnectsAfterStallWithRealHolder(t *testing.T) {
 	waitForBrokerOutput(t, cur, wantEcho, 5*time.Second)
 
 	// Re-attaching must return the same broker without starting a second agent.
-	b2, err := set.attach(sb, 901, "agent", "sh", cmd, workDir)
+	b2, started2, err := set.attach(sb, 901, "agent", "sh", cmd, workDir)
 	if err != nil {
 		t.Fatalf("second attach: %v", err)
+	}
+	if started2 {
+		t.Fatalf("second attach returned started=true; want false")
 	}
 	if b2 != cur || b2.marker != origMarker {
 		t.Fatalf("second attach replaced broker: got %p/%q want %p/%q", b2, b2.marker, cur, origMarker)
@@ -336,9 +343,12 @@ func TestBrokerRealExitRecordedWithRealHolder(t *testing.T) {
 		ID:   "sbx-exit-test",
 		Spec: sandbox.Spec{Direct: true},
 	}
-	b, err := set.attach(sb, 902, "agent", "sh", []string{"sh", "-c", testAgentScript()}, t.TempDir())
+	b, started, err := set.attach(sb, 902, "agent", "sh", []string{"sh", "-c", testAgentScript()}, t.TempDir())
 	if err != nil {
 		t.Fatalf("attach: %v", err)
+	}
+	if !started {
+		t.Fatalf("attach returned started=false; want true")
 	}
 	waitForBrokerOutput(t, b, "READY pid=", 5*time.Second)
 
@@ -401,9 +411,12 @@ func TestBrokerAttachRejoinsLiveHolderInsteadOfReplacing(t *testing.T) {
 		ID:   "sbx-rejoin-test",
 		Spec: sandbox.Spec{Direct: true},
 	}
-	b, err := set.attach(sb, 903, "agent", "sh", []string{"sh", "-c", testAgentScript()}, t.TempDir())
+	b, started, err := set.attach(sb, 903, "agent", "sh", []string{"sh", "-c", testAgentScript()}, t.TempDir())
 	if err != nil {
 		t.Fatalf("attach: %v", err)
+	}
+	if started {
+		t.Fatalf("attach returned started=true on rejoin; want false")
 	}
 	t.Cleanup(func() { b.shutdown() })
 
@@ -503,14 +516,251 @@ func TestStopEndsExtraLiveHolder(t *testing.T) {
 		"orphan holder":  c2.HolderPid(),
 	} {
 		deadline := time.Now().Add(3 * time.Second)
-		for time.Now().Before(deadline) && ptyhold.HolderAlive(pid) {
+		for time.Now().Before(deadline) && pidAlive(pid) {
 			time.Sleep(25 * time.Millisecond)
 		}
-		if ptyhold.HolderAlive(pid) {
+		if pidAlive(pid) {
 			t.Errorf("%s pid %d still alive after Stop", name, pid)
 		}
 	}
 	if holders := ptyhold.Discover(ptyDir); len(holders) != 0 {
 		t.Errorf("Discover after Stop = %+v; want empty", holders)
+	}
+}
+
+func pidAlive(pid int) bool {
+	if pid <= 0 {
+		return false
+	}
+	if err := syscall.Kill(pid, 0); err != nil {
+		return false
+	}
+	if stat, err := os.ReadFile(fmt.Sprintf("/proc/%d/stat", pid)); err == nil {
+		if idx := bytes.LastIndexByte(stat, ')'); idx >= 0 && idx+2 < len(stat) && stat[idx+2] == 'Z' {
+			return false
+		}
+	}
+	return true
+}
+
+func TestStartAgentRejoiningOpenCodeSkipsStartupAndPreservesState(t *testing.T) {
+	t.Setenv("KANBAN_NO_SYSTEMD_SCOPE", "1")
+	ptyDir := shortPTYDir(t)
+	ctx := context.Background()
+	store, err := db.Open(filepath.Join(t.TempDir(), "test.db"))
+	if err != nil {
+		t.Fatalf("db.Open: %v", err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+
+	board := &db.Board{Name: "OpenCode", Slug: "opencode"}
+	if err := store.CreateBoard(ctx, board); err != nil {
+		t.Fatalf("CreateBoard: %v", err)
+	}
+	cols, err := store.ListColumns(ctx, board.ID)
+	if err != nil || len(cols) == 0 {
+		t.Fatalf("ListColumns: %v", err)
+	}
+	ticket := &db.Ticket{BoardID: board.ID, ColumnID: cols[0].ID, Title: "OC rejoin", Slug: "oc-rejoin"}
+	if err := store.CreateTicket(ctx, ticket); err != nil {
+		t.Fatalf("CreateTicket: %v", err)
+	}
+	containerID := "sbx-oc-rejoin"
+	sess := &db.Session{
+		TicketID:     ticket.ID,
+		WorktreePath: t.TempDir(),
+		ContainerID:  &containerID,
+		Model:        "provider/other",
+		Status:       db.SessionStatusIdle,
+	}
+	if err := store.UpsertSession(ctx, sess); err != nil {
+		t.Fatalf("UpsertSession: %v", err)
+	}
+
+	stateHome := t.TempDir()
+	home := t.TempDir()
+	_, stateWriteDir := opencodeStateDirFor(stateHome, home, containerID)
+	if err := harness.WriteOpencodeModelState(stateWriteDir, "custom/keep-me"); err != nil {
+		t.Fatalf("WriteOpencodeModelState: %v", err)
+	}
+	modelStatePath := filepath.Join(stateWriteDir, "opencode", "model.json")
+	origState, err := os.ReadFile(modelStatePath)
+	if err != nil {
+		t.Fatalf("read model.json: %v", err)
+	}
+
+	// Start a live OpenCode holder with no in-memory broker.
+	const origMarker = "agent-OPENCODE-ORIG"
+	c, _, err := ptyhold.Start(ptyDir, ptyhold.StartOptions{
+		Argv:      []string{"sh", "-c", testAgentScript()},
+		Env:       append(os.Environ(), ptyMarkerEnv+"="+origMarker),
+		Cols:      80,
+		Rows:      24,
+		NoSystemd: true,
+		HolderCmd: testHolderCmd(),
+		Meta: ptyhold.Meta{
+			SessionID: sess.ID,
+			Kind:      "agent",
+			SandboxID: containerID,
+			Harness:   "opencode",
+			Marker:    origMarker,
+		},
+	})
+	if err != nil {
+		t.Fatalf("ptyhold.Start: %v", err)
+	}
+	t.Cleanup(func() { _ = c.End(context.Background(), 2*time.Second) })
+	c.Close()
+
+	mgr := NewManager(store, hooks.NewRunner(store))
+	mgr.SetPTYDir(ptyDir)
+	mgr.SetHolderCmd(testHolderCmd())
+	mgr.sbMu.Lock()
+	mgr.sandboxes[sess.ID] = &sandbox.Sandbox{
+		ID: containerID,
+		Spec: sandbox.Spec{
+			Direct:    true,
+			StateHome: stateHome,
+			Env: map[string]string{
+				"HOME":                    home,
+				"KANBAN_API_URL":          "http://127.0.0.1:1",
+				"KANBAN_SESSION_ID":       strconv.FormatInt(sess.ID, 10),
+				harness.OpencodeConfigEnv: `{"model":"provider/other"}`,
+			},
+		},
+	}
+	mgr.sbMu.Unlock()
+
+	started, err := mgr.StartAgent(ctx, sess, "opencode", []string{"sleep", "60"}, sess.WorktreePath)
+	if err != nil {
+		t.Fatalf("StartAgent: %v", err)
+	}
+	if started {
+		t.Fatalf("StartAgent returned started=true on rejoin; want false")
+	}
+	b := mgr.brokers.get(sess.ID, "agent")
+	if b == nil {
+		t.Fatal("broker missing after rejoin")
+	}
+	t.Cleanup(func() { b.shutdown() })
+	if b.marker != origMarker {
+		t.Fatalf("marker = %q; want %q", b.marker, origMarker)
+	}
+	b.mu.Lock()
+	ready, readyMarker, waitModel := b.ready, b.readyMarker, b.waitModelReady
+	b.mu.Unlock()
+	if !ready || readyMarker != "" || waitModel {
+		t.Fatalf("rejoined OpenCode broker state = ready:%v readyMarker:%q waitModelReady:%v; want true, \"\", false", ready, readyMarker, waitModel)
+	}
+	afterState, err := os.ReadFile(modelStatePath)
+	if err != nil {
+		t.Fatalf("read model.json after rejoin: %v", err)
+	}
+	if !bytes.Equal(origState, afterState) {
+		t.Fatalf("model.json was modified on rejoin:\nbefore: %s\nafter:  %s", origState, afterState)
+	}
+
+	// SendAgent must deliver immediately without waiting for model-ready or 15s fallback.
+	sendDone := make(chan error, 1)
+	go func() {
+		sendDone <- mgr.SendAgent(sess.ID, "hello-rejoined")
+	}()
+	select {
+	case err := <-sendDone:
+		if err != nil {
+			t.Fatalf("SendAgent: %v", err)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("SendAgent blocked waiting for startup/model-ready on rejoined OpenCode agent")
+	}
+	waitForBrokerOutput(t, b, fmt.Sprintf("ECHO:\x1b[200~hello-rejoined\x1b[201~ pid=%d marker=%s", c.Pid(), origMarker), 5*time.Second)
+}
+
+func TestBrokerKeepsRetryingLiveHolderPastFastWindow(t *testing.T) {
+	t.Setenv("KANBAN_NO_SYSTEMD_SCOPE", "1")
+	logs := captureLogs(t)
+	ptyDir := shortPTYDir(t)
+
+	set := newBrokerSet()
+	set.ptyDir = ptyDir
+	set.holderCmd = testHolderCmd()
+	set.reconnect = reconnectTiming{
+		fastWindow:   250 * time.Millisecond,
+		initialDelay: 25 * time.Millisecond,
+		maxFastDelay: 50 * time.Millisecond,
+		slowDelay:    100 * time.Millisecond,
+		dialTimeout:  150 * time.Millisecond,
+	}
+
+	sb := &sandbox.Sandbox{
+		ID:   "sbx-slow-retry",
+		Spec: sandbox.Spec{Direct: true},
+	}
+	b, started, err := set.attach(sb, 904, "agent", "sh", []string{"sh", "-c", testAgentScript()}, t.TempDir())
+	if err != nil {
+		t.Fatalf("attach: %v", err)
+	}
+	if !started {
+		t.Fatalf("attach returned started=false; want true")
+	}
+	oldClient, ok := b.currentProc().(*ptyhold.Client)
+	if !ok {
+		t.Fatalf("expected *ptyhold.Client, got %T", b.currentProc())
+	}
+	holderPID := oldClient.HolderPid()
+	origPID := oldClient.Pid()
+	t.Cleanup(func() {
+		_ = syscall.Kill(holderPID, syscall.SIGCONT)
+		_ = oldClient.End(context.Background(), 2*time.Second)
+		b.shutdown()
+	})
+
+	waitForBrokerOutput(t, b, fmt.Sprintf("READY pid=%d", origPID), 5*time.Second)
+
+	// Freeze the real holder so every Dial times out past fastWindow while the
+	// verified holder process remains alive.
+	if err := syscall.Kill(holderPID, syscall.SIGSTOP); err != nil {
+		t.Fatalf("SIGSTOP holder: %v", err)
+	}
+	type reconnectResult struct {
+		client *ptyhold.Client
+		err    error
+	}
+	resCh := make(chan reconnectResult, 1)
+	go func() {
+		c, _, rerr := b.reconnectHolder(oldClient)
+		resCh <- reconnectResult{client: c, err: rerr}
+	}()
+
+	waitForLog(t, logs, "continuing slow reconnect", 5*time.Second)
+
+	// Stay frozen well past fastWindow: reconnectHolder must NOT give up.
+	select {
+	case res := <-resCh:
+		if res.client != nil {
+			res.client.Close()
+		}
+		t.Fatalf("reconnectHolder gave up while verified holder was alive: %v", res.err)
+	case <-time.After(300 * time.Millisecond):
+	}
+	if b.isClosed() || set.get(904, "agent") != b {
+		t.Fatal("broker closed while holder was still alive")
+	}
+
+	// Unfreeze the holder; reconnectHolder must succeed on its next slow retry.
+	if err := syscall.Kill(holderPID, syscall.SIGCONT); err != nil {
+		t.Fatalf("SIGCONT holder: %v", err)
+	}
+	select {
+	case res := <-resCh:
+		if res.err != nil {
+			t.Fatalf("reconnectHolder failed after holder recovered: %v", res.err)
+		}
+		defer res.client.Close()
+		if res.client.Pid() != origPID {
+			t.Fatalf("reconnected pid = %d; want %d", res.client.Pid(), origPID)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out waiting for reconnectHolder to recover after SIGCONT")
 	}
 }

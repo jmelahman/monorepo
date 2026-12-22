@@ -57,9 +57,16 @@ func IsNotRunningError(err error) bool {
 	return errors.Is(err, os.ErrNotExist) || errors.Is(err, syscall.ENOENT) || errors.Is(err, syscall.ECONNREFUSED)
 }
 
-// HolderAlive reports whether pid refers to a live (non-zombie) process.
-func HolderAlive(pid int) bool {
-	return processAlive(pid)
+// HolderAlive reports whether meta's holder process is alive and verified to
+// be this session's holder under dir (never trusting a bare PID from metadata).
+func HolderAlive(dir string, meta Meta) bool {
+	return isVerifiedHolder(meta.HolderPID, meta, dir)
+}
+
+// HolderAlive reports whether this client's holder process is still alive and
+// verified to be the same holder (by start ticks or legacy cmdline/scope).
+func (c *Client) HolderAlive() bool {
+	return isVerifiedHolder(c.holderPID, c.meta, filepath.Dir(c.sockPath))
 }
 
 // ReadMeta reads and parses a holder metadata file.
@@ -150,7 +157,7 @@ func Start(dir string, opts StartOptions) (*Client, []byte, error) {
 	}
 	sockPath := SocketPath(dir, opts.Meta.SessionID, opts.Meta.Kind)
 	metaPath := MetaPath(dir, opts.Meta.SessionID, opts.Meta.Kind)
-	if existing, alive := holderProcessAlive(sockPath, metaPath); alive {
+	if existing, alive := holderProcessAlive(dir, sockPath, metaPath); alive {
 		return nil, nil, fmt.Errorf("%w: session %d %s (holder pid %d, child pid %d)", ErrAlreadyRunning, opts.Meta.SessionID, opts.Meta.Kind, existing.HolderPID, existing.ChildPID)
 	}
 	if _, err := os.Stat(sockPath); err == nil {
@@ -300,7 +307,11 @@ func Dial(ctx context.Context, sockPath, metaPath string, meta Meta) (*Client, [
 	if err != nil {
 		return nil, nil, err
 	}
-	_ = conn.SetReadDeadline(time.Now().Add(dialTimeout))
+	readDeadline := time.Now().Add(dialTimeout)
+	if dl, ok := ctx.Deadline(); ok && dl.Before(readDeadline) {
+		readDeadline = dl
+	}
+	_ = conn.SetReadDeadline(readDeadline)
 	typ, payload, err := readFrame(conn)
 	if err != nil {
 		_ = conn.Close()
@@ -336,7 +347,13 @@ func Dial(ctx context.Context, sockPath, metaPath string, meta Meta) (*Client, [
 	_ = conn.SetReadDeadline(time.Time{})
 
 	meta.HolderPID = hello.HolderPID
+	if hello.HolderStartTicks > 0 {
+		meta.HolderStartTicks = hello.HolderStartTicks
+	}
 	meta.ChildPID = hello.ChildPID
+	if hello.ChildStartTicks > 0 {
+		meta.ChildStartTicks = hello.ChildStartTicks
+	}
 	return &Client{
 		conn:      conn,
 		sockPath:  sockPath,
@@ -349,12 +366,12 @@ func Dial(ctx context.Context, sockPath, metaPath string, meta Meta) (*Client, [
 	}, replay, nil
 }
 
-func holderProcessAlive(sockPath, metaPath string) (Meta, bool) {
+func holderProcessAlive(dir, sockPath, metaPath string) (Meta, bool) {
 	if _, err := os.Stat(sockPath); err != nil {
 		return Meta{}, false
 	}
 	meta, ok := ReadMeta(metaPath)
-	if !ok || !processAlive(meta.HolderPID) {
+	if !ok || !isVerifiedHolder(meta.HolderPID, meta, dir) {
 		return Meta{}, false
 	}
 	return meta, true
@@ -427,21 +444,24 @@ func EndSessionHolders(ctx context.Context, dir string, sessionID int64, grace t
 			childPID:  e.meta.ChildPID,
 		}
 		_ = c.End(ctx, grace)
-		// If the holder PID is still alive (for example, its socket was
-		// replaced by a second holder), ask it to end cleanly and kill if it
-		// lingers.
-		if e.meta.HolderPID > 0 && processAlive(e.meta.HolderPID) {
+		// If the holder PID is still alive and verified to be this session's
+		// holder (for example, its socket was replaced by a second holder),
+		// ask it to end cleanly and kill if it lingers. Never signal a PID
+		// from metadata alone (PID reuse guard).
+		if e.meta.HolderPID > 0 && isVerifiedHolder(e.meta.HolderPID, e.meta, dir) {
 			_ = signalPID(e.meta.HolderPID, syscall.SIGTERM)
 			deadline := time.Now().Add(grace)
-			for time.Now().Before(deadline) && processAlive(e.meta.HolderPID) {
+			for time.Now().Before(deadline) && isVerifiedHolder(e.meta.HolderPID, e.meta, dir) {
 				time.Sleep(25 * time.Millisecond)
 			}
-			if processAlive(e.meta.HolderPID) {
-				if e.meta.ChildPID > 0 {
+			if isVerifiedHolder(e.meta.HolderPID, e.meta, dir) {
+				if isVerifiedChild(e.meta.ChildPID, e.meta.HolderPID, e.meta, dir) {
 					_ = sandbox.SignalGroup(e.meta.ChildPID, syscall.SIGKILL)
 				}
 				_ = signalPID(e.meta.HolderPID, syscall.SIGKILL)
 			}
+		} else if isVerifiedChild(e.meta.ChildPID, e.meta.HolderPID, e.meta, dir) {
+			_ = sandbox.SignalGroup(e.meta.ChildPID, syscall.SIGKILL)
 		}
 		_ = os.Remove(e.path)
 		CleanupStale(dir, e.meta)
@@ -597,15 +617,18 @@ func (c *Client) End(ctx context.Context, grace time.Duration) error {
 		}
 	}
 
-	// Fallback if the holder is unreachable or timed out: kill the child's
-	// process group and holder directly, and remove stale files.
-	if c.childPID > 0 {
+	// Fallback if the holder is unreachable or timed out: only signal
+	// processes verified to match this holder/child (never trust a bare PID
+	// from metadata if it could have been reused).
+	dir := filepath.Dir(c.sockPath)
+	holderVerified := isVerifiedHolder(c.holderPID, c.meta, dir)
+	if isVerifiedChild(c.childPID, c.holderPID, c.meta, dir) {
 		err := sandbox.SignalGroup(c.childPID, syscall.SIGKILL)
 		if err != nil && !errors.Is(err, syscall.ESRCH) {
 			return err
 		}
 	}
-	if c.holderPID > 0 {
+	if holderVerified {
 		_ = signalPID(c.holderPID, syscall.SIGKILL)
 	}
 	_ = os.Remove(c.sockPath)

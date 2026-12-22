@@ -8,6 +8,8 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
+	"path/filepath"
 	"strings"
 	"syscall"
 	"testing"
@@ -350,5 +352,119 @@ func TestParseSessionScopeUnits(t *testing.T) {
 	want := []string{"kanban-pty-36-agent-aaaa1111.scope", "kanban-pty-36-shell-cccc3333.scope"}
 	if strings.Join(got, ",") != strings.Join(want, ",") {
 		t.Fatalf("parseSessionScopeUnits(36) = %v; want %v", got, want)
+	}
+}
+
+func TestReusedPIDDoesNotBlockStartOrGetSignalled(t *testing.T) {
+	t.Setenv("KANBAN_NO_SYSTEMD_SCOPE", "1")
+	t.Setenv("TMPDIR", "/tmp")
+
+	// Start an unrelated process whose PID will be written into stale metadata
+	// (simulating PID reuse after a holder exited or was killed).
+	decoy := exec.Command("sleep", "60")
+	if err := decoy.Start(); err != nil {
+		t.Fatalf("start decoy: %v", err)
+	}
+	t.Cleanup(func() {
+		if decoy.Process != nil {
+			_ = decoy.Process.Kill()
+			_ = decoy.Wait()
+		}
+	})
+	decoyPID := decoy.Process.Pid
+	decoyTicks, ok := processStartTicks(decoyPID)
+	if !ok {
+		t.Fatalf("processStartTicks(%d) failed", decoyPID)
+	}
+
+	cases := []struct {
+		name string
+		meta Meta
+	}{
+		{
+			name: "mismatched_start_ticks",
+			meta: Meta{
+				SessionID:        77,
+				Kind:             "agent",
+				SandboxID:        "sbx-77",
+				Marker:           "agent-OLD-77",
+				HolderPID:        decoyPID,
+				HolderStartTicks: decoyTicks + 999,
+				ChildPID:         decoyPID,
+				ChildStartTicks:  decoyTicks + 999,
+			},
+		},
+		{
+			name: "legacy_meta_without_start_ticks",
+			meta: Meta{
+				SessionID: 78,
+				Kind:      "agent",
+				SandboxID: "sbx-78",
+				Marker:    "agent-OLD-78",
+				HolderPID: decoyPID,
+				ChildPID:  decoyPID,
+			},
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			metaPath := MetaPath(dir, tc.meta.SessionID, tc.meta.Kind)
+			sockPath := SocketPath(dir, tc.meta.SessionID, tc.meta.Kind)
+			if err := writeMetaAtomic(metaPath, tc.meta); err != nil {
+				t.Fatalf("writeMetaAtomic: %v", err)
+			}
+			// Create a placeholder file at sockPath (not a live listener) so
+			// holderProcessAlive is exercised too.
+			if err := os.WriteFile(sockPath, nil, 0o600); err != nil {
+				t.Fatalf("write placeholder sock: %v", err)
+			}
+
+			// EndSessionHolders must leave the unrelated process alive.
+			EndSessionHolders(context.Background(), dir, tc.meta.SessionID, 500*time.Millisecond, false)
+			if !processAlive(decoyPID) {
+				t.Fatalf("unrelated process pid %d was killed by EndSessionHolders", decoyPID)
+			}
+
+			// Client.End fallback must also leave the unrelated process alive.
+			c := &Client{
+				sockPath:  sockPath,
+				metaPath:  metaPath,
+				meta:      tc.meta,
+				holderPID: decoyPID,
+				childPID:  decoyPID,
+			}
+			_ = c.End(context.Background(), 500*time.Millisecond)
+			if !processAlive(decoyPID) {
+				t.Fatalf("unrelated process pid %d was killed by Client.End fallback", decoyPID)
+			}
+
+			// Re-create the stale metadata with a stale Unix socket path and
+			// confirm Start treats the reused PID as stale and launches cleanly.
+			_ = os.Remove(sockPath)
+			if err := writeMetaAtomic(metaPath, tc.meta); err != nil {
+				t.Fatalf("writeMetaAtomic 2: %v", err)
+			}
+			started, _, err := Start(dir, StartOptions{
+				Argv:      []string{"sh", "-c", "sleep 60"},
+				Meta:      Meta{SessionID: tc.meta.SessionID, Kind: tc.meta.Kind, SandboxID: "sbx-new", Marker: "agent-NEW"},
+				NoSystemd: true,
+				HolderCmd: testHolderCmd(),
+			})
+			if err != nil {
+				t.Fatalf("Start failed against reused PID: %v", err)
+			}
+			t.Cleanup(func() { _ = started.End(context.Background(), 2*time.Second) })
+			if !processAlive(decoyPID) {
+				t.Fatalf("unrelated process pid %d was killed by Start", decoyPID)
+			}
+			if started.HolderPid() == decoyPID {
+				t.Fatalf("new holder unexpectedly has decoy pid %d", decoyPID)
+			}
+			if _, err := os.Stat(filepath.Join(dir, fmt.Sprintf("%d-%s.json", tc.meta.SessionID, tc.meta.Kind))); err != nil {
+				t.Fatalf("expected new meta file: %v", err)
+			}
+		})
 	}
 }

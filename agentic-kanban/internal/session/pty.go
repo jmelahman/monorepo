@@ -31,6 +31,19 @@ type ptyControl struct {
 // later harness switch can tell whether the running agent needs replacing.
 // Both are ignored when the agent is already running.
 func (m *Manager) AttachAgent(ctx context.Context, sess *db.Session, w http.ResponseWriter, r *http.Request, harnessID string, command []string, workDir string) error {
+	if sb := m.sandboxFor(sess); sb != nil {
+		if b := m.brokers.get(sess.ID, "agent"); b != nil {
+			return m.serveBroker(b, w, r)
+		}
+		b, rejoined, err := m.brokers.rejoin(sb, sess.ID, "agent", harnessID, workDir)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusConflict)
+			return err
+		}
+		if rejoined && b != nil {
+			return m.serveBroker(b, w, r)
+		}
+	}
 	sb, command, err := m.workerAgentContext(ctx, sess, harnessID, command, workDir)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
@@ -66,7 +79,9 @@ func (m *Manager) attachSandbox(sb *sandbox.Sandbox, id int64, w http.ResponseWr
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return err
 	}
-	prepareHarness(kind, harnessID, sb, workDir)
+	if m.brokers.get(id, kind) == nil {
+		prepareHarness(kind, harnessID, sb, workDir)
+	}
 
 	conn, err := upgrader.Upgrade(w, r, nil)
 	if err != nil {
@@ -74,11 +89,24 @@ func (m *Manager) attachSandbox(sb *sandbox.Sandbox, id int64, w http.ResponseWr
 	}
 	defer conn.Close()
 
-	broker, err := m.brokers.attach(sb, id, kind, harnessID, command, workDir)
+	broker, _, err := m.brokers.attach(sb, id, kind, harnessID, command, workDir)
 	if err != nil {
 		_ = conn.WriteMessage(websocket.TextMessage, []byte("error: "+err.Error()))
 		return err
 	}
+	return m.pumpBroker(broker, conn)
+}
+
+func (m *Manager) serveBroker(broker *sessionPTY, w http.ResponseWriter, r *http.Request) error {
+	conn, err := upgrader.Upgrade(w, r, nil)
+	if err != nil {
+		return err
+	}
+	defer conn.Close()
+	return m.pumpBroker(broker, conn)
+}
+
+func (m *Manager) pumpBroker(broker *sessionPTY, conn *websocket.Conn) error {
 	if err := broker.register(conn); err != nil {
 		_ = conn.WriteMessage(websocket.TextMessage, []byte("error: "+err.Error()))
 		return err

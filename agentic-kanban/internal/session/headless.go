@@ -33,6 +33,18 @@ const pasteSettle = 150 * time.Millisecond
 // it started one: false means the agent was already running, and command was
 // not used.
 func (m *Manager) StartAgent(ctx context.Context, sess *db.Session, harnessID string, command []string, workDir string) (bool, error) {
+	if m.AgentRunning(sess.ID) {
+		return false, nil
+	}
+	if sb := m.sandboxFor(sess); sb != nil {
+		b, rejoined, err := m.brokers.rejoin(sb, sess.ID, "agent", harnessID, workDir)
+		if err != nil {
+			return false, err
+		}
+		if rejoined && b != nil {
+			return false, nil
+		}
+	}
 	sb, command, err := m.workerAgentContext(ctx, sess, harnessID, command, workDir)
 	if err != nil {
 		return false, err
@@ -51,10 +63,11 @@ func (m *Manager) startPTY(sb *sandbox.Sandbox, id int64, harnessID string, comm
 		return false, errors.New("no command configured")
 	}
 	prepareHarness("agent", harnessID, sb, workDir)
-	if _, err := m.brokers.attach(sb, id, "agent", harnessID, command, workDir); err != nil {
+	_, started, err := m.brokers.attach(sb, id, "agent", harnessID, command, workDir)
+	if err != nil {
 		return false, err
 	}
-	return true, nil
+	return started, nil
 }
 
 // prepareHarness answers the prompts a fresh agent would otherwise wait at

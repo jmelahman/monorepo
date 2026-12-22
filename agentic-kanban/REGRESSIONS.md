@@ -1714,12 +1714,26 @@ just its name.
 - `sessionPTY.readLoop` logs drops, reconnects with replay when the holder is
   still alive (verifying the child PID matches), logs the rejoin, and only
   records exit / shuts down when the child actually exits or the holder is
-  unreachable.
-- `brokerSet.attach` rejoins an existing live holder for `(sessionID, kind)`
-  (or refuses on sandbox/harness mismatch or unreachable live holder), and
-  `ptyhold.Start` refuses with `ErrAlreadyRunning` rather than removing a live
+  unreachable. After the initial 10s fast-backoff window, `reconnectHolder`
+  keeps retrying every 5s for as long as the verified holder process remains
+  alive and the broker is not closed.
+- `brokerSet.attach` / `brokerSet.rejoin` rejoin an existing live holder for
+  `(sessionID, kind)` (or refuse on sandbox/harness mismatch or unreachable live
+  holder) and return `started=false` so `dispatchTicketAgent` delivers any
+  argv prompt to the live agent instead of dropping it. `StartAgent` and
+  `AttachAgent` rejoin before calling `workerAgentContext` or `prepareHarness`
+  so a live OpenCode agent keeps its original `pty_id` marker, does not reset
+  its private `XDG_STATE_HOME/opencode/model.json`, and does not wait for
+  `model-ready` / the 15s fallback.
+- `ptyhold.Start` refuses with `ErrAlreadyRunning` rather than removing a live
   holder's socket or metadata. Exiting holders only remove their own socket
-  inode and metadata PID.
+  inode and metadata PID/start ticks.
+- Never signal or trust a PID from metadata alone: `Meta` and `Hello` record
+  kernel start ticks (`HolderStartTicks`, `ChildStartTicks`), and older
+  metadata without them is verified by scope cgroup / `--spec` cmdline (for
+  holders) or parent PID / `KANBAN_PTY_ID` environ (for children). Mismatches
+  are treated as stale in `Start`, `Client.End`, `EndSessionHolders`, and
+  `reconnectHolder`.
 - `Manager.stop` also calls `ptyhold.EndSessionHolders` to end any extra live
   holder metadata entries and matching `kanban-pty-<sessionID>-*.scope` units
   (strictly matching `<id>-` so session `36` never touches `361`).

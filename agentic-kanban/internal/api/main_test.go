@@ -1,16 +1,34 @@
 package api_test
 
 import (
+	"fmt"
 	"os"
 	"testing"
 
 	"github.com/jmelahman/kanban/internal/kanbantest"
+	"github.com/jmelahman/kanban/internal/ptyhold"
 	"github.com/jmelahman/kanban/internal/usagetest"
 )
 
 // TestMain isolates git, the kanban user config and docker from the caller's
 // machine; see kanbantest.IsolateEnv.
 func TestMain(m *testing.M) {
+	for i, arg := range os.Args {
+		if arg == "--pty-hold" {
+			var specPath string
+			for j := i + 1; j < len(os.Args)-1; j++ {
+				if os.Args[j] == "--spec" {
+					specPath = os.Args[j+1]
+					break
+				}
+			}
+			if err := ptyhold.Run(specPath); err != nil {
+				fmt.Fprintln(os.Stderr, err)
+				os.Exit(1)
+			}
+			os.Exit(0)
+		}
+	}
 	kanbantest.IsolateEnv()
 	// See REGRESSIONS.md: "Host usage limits change dispatch and notices".
 	home, err := os.MkdirTemp("", "kanban-api-home")

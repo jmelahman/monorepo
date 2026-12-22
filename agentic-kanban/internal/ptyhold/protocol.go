@@ -37,15 +37,17 @@ const (
 // Meta is persisted next to the holder's Unix socket (<id>-<kind>.json) so a
 // restarted server can discover and reattach to surviving PTYs.
 type Meta struct {
-	SessionID int64  `json:"session_id"`
-	Kind      string `json:"kind"`
-	SandboxID string `json:"sandbox_id"`
-	Harness   string `json:"harness,omitempty"`
-	Marker    string `json:"marker"`
-	HolderPID int    `json:"holder_pid"`
-	ChildPID  int    `json:"child_pid"`
-	ScopeUnit string `json:"scope_unit,omitempty"`
-	StartedAt int64  `json:"started_at"`
+	SessionID        int64  `json:"session_id"`
+	Kind             string `json:"kind"`
+	SandboxID        string `json:"sandbox_id"`
+	Harness          string `json:"harness,omitempty"`
+	Marker           string `json:"marker"`
+	HolderPID        int    `json:"holder_pid"`
+	HolderStartTicks uint64 `json:"holder_start_ticks,omitempty"`
+	ChildPID         int    `json:"child_pid"`
+	ChildStartTicks  uint64 `json:"child_start_ticks,omitempty"`
+	ScopeUnit        string `json:"scope_unit,omitempty"`
+	StartedAt        int64  `json:"started_at"`
 }
 
 // LaunchSpec is passed from kanban serve to the holder via a 0600 temp file
@@ -68,10 +70,12 @@ type LaunchSpec struct {
 
 // Hello is sent by the holder as the first frame on every connection.
 type Hello struct {
-	HolderPID int    `json:"holder_pid"`
-	ChildPID  int    `json:"child_pid"`
-	Cols      uint16 `json:"cols"`
-	Rows      uint16 `json:"rows"`
+	HolderPID        int    `json:"holder_pid"`
+	HolderStartTicks uint64 `json:"holder_start_ticks,omitempty"`
+	ChildPID         int    `json:"child_pid"`
+	ChildStartTicks  uint64 `json:"child_start_ticks,omitempty"`
+	Cols             uint16 `json:"cols"`
+	Rows             uint16 `json:"rows"`
 }
 
 func writeFrame(w io.Writer, typ byte, payload []byte) error {

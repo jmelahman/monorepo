@@ -31,9 +31,39 @@ const replayBufferSize = 64 * 1024
 // backing up the read loop and starving the other attached clients.
 const clientWriteTimeout = 5 * time.Second
 
-// holderReconnectWindow bounds how long readLoop retries reconnecting to a
-// live PTY holder after a dropped connection.
-const holderReconnectWindow = 10 * time.Second
+// reconnectTiming configures retry pacing when reconnecting to a live PTY
+// holder after a dropped connection. Zero values select production defaults.
+type reconnectTiming struct {
+	fastWindow   time.Duration // default 10s
+	initialDelay time.Duration // default 50ms
+	maxFastDelay time.Duration // default 500ms
+	slowDelay    time.Duration // default 5s
+	dialTimeout  time.Duration // default 0 (ptyhold.Dial default)
+}
+
+func (rt reconnectTiming) withDefaults() reconnectTiming {
+	if rt.fastWindow <= 0 {
+		rt.fastWindow = holderReconnectWindow
+	}
+	if rt.initialDelay <= 0 {
+		rt.initialDelay = 50 * time.Millisecond
+	}
+	if rt.maxFastDelay <= 0 {
+		rt.maxFastDelay = 500 * time.Millisecond
+	}
+	if rt.slowDelay <= 0 {
+		rt.slowDelay = holderReconnectSlowDelay
+	}
+	return rt
+}
+
+// holderReconnectWindow bounds the initial fast-backoff reconnect phase;
+// after it expires, readLoop keeps retrying every holderReconnectSlowDelay
+// while the verified holder process remains alive.
+const (
+	holderReconnectWindow    = 10 * time.Second
+	holderReconnectSlowDelay = 5 * time.Second
+)
 
 // ringBuffer retains the most-recent bytes written to it, up to a fixed
 // capacity. Not safe for concurrent use; the caller serializes access.
@@ -176,8 +206,9 @@ type brokerKey struct {
 type brokerSet struct {
 	mu        sync.Mutex
 	perSess   map[brokerKey]*sessionPTY
-	ptyDir    string   // when non-empty, sessionID > 0 PTYs run in detached ptyhold processes
-	holderCmd []string // optional holder binary override for tests
+	ptyDir    string          // when non-empty, sessionID > 0 PTYs run in detached ptyhold processes
+	holderCmd []string        // optional holder binary override for tests
+	reconnect reconnectTiming // retry timing overrides for tests; zero uses defaults
 	// onPermission hears about permission prompts on agents' screens; see
 	// watchPermission. Nil when nothing is listening.
 	onPermission PermissionNotifier
@@ -240,20 +271,106 @@ func (s *brokerSet) tryRejoinHolder(ptyDir, sbID string, sessionID int64, kind, 
 	return existing, existingReplay, meta.Harness, meta.Marker, cols, rows, true, nil
 }
 
-// attach returns the broker for this session and kind, creating it (and
-// starting its process in sb) on first use. Subsequent calls with the same
-// key return the existing broker: the harnessID, cmd and workDir arguments
-// are only honored at creation time.
-func (s *brokerSet) attach(sb *sandbox.Sandbox, sessionID int64, kind, harnessID string, cmd []string, workDir string) (*sessionPTY, error) {
+// rejoin attaches to an already-running broker or live detached holder for
+// (sessionID, kind) without launching a new process, touching harness state
+// directories, or running startup hooks. Returns (nil, false, nil) when no
+// live broker or holder exists, or an error when a live holder exists but
+// cannot safely be rejoined.
+func (s *brokerSet) rejoin(sb *sandbox.Sandbox, sessionID int64, kind, harnessID, workDir string) (*sessionPTY, bool, error) {
 	key := brokerKey{sessionID: sessionID, kind: kind}
 	s.mu.Lock()
 	if b, ok := s.perSess[key]; ok {
 		s.mu.Unlock()
-		return b, nil
+		return b, true, nil
+	}
+	ptyDir := s.ptyDir
+	if ptyDir == "" || sessionID <= 0 || sb == nil {
+		s.mu.Unlock()
+		return nil, false, nil
+	}
+	proc, replay, gotHarness, gotMarker, cols, rows, rejoined, err := s.tryRejoinHolder(ptyDir, sb.ID, sessionID, kind, harnessID)
+	if err != nil || !rejoined {
+		s.mu.Unlock()
+		return nil, false, err
+	}
+	if gotHarness != "" {
+		harnessID = gotHarness
+	}
+	if gotMarker == "" {
+		gotMarker = kind + "-" + rand.Text()
+	}
+	if cols == 0 || rows == 0 {
+		cols, rows = 120, 40
+	}
+	b := s.registerBrokerLocked(key, proc, harnessID, gotMarker, replay, cols, rows, true, false)
+	onPermission := s.onPermission
+	onActivity := s.onActivity
+	onTurns := s.turnNotifierLocked(sessionID)
+	s.mu.Unlock()
+	log.Printf("session %d: rejoined %s pty (pid %d, holder pid %d, marker %s)", sessionID, kind, procPID(proc), procHolderPID(proc), gotMarker)
+	go b.readLoop()
+	if onPermission != nil && watchesPermission(key.kind, harnessID) {
+		go b.watchPermission(onPermission, permissionPoll, PromptBlockedGrace)
+	}
+	b.startCodexWatcher(kind, harnessID, onActivity, onTurns, true, sb.Spec, "", nil, time.Time{}, workDir)
+	return b, true, nil
+}
+
+func (s *brokerSet) turnNotifierLocked(sessionID int64) TurnNotifier {
+	if s.onTurnsSet {
+		return s.onTurns
+	}
+	if s.turnRecorderFor != nil {
+		return s.turnRecorderFor(sessionID)
+	}
+	return nil
+}
+
+func (s *brokerSet) registerBrokerLocked(key brokerKey, proc ptyProc, harnessID, marker string, replay []byte, cols, rows uint, rejoined, waitModelReady bool) *sessionPTY {
+	buf := newRingBuffer(replayBufferSize)
+	if len(replay) > 0 {
+		buf.Write(replay)
+	}
+	readyMarker := readyMarkerFor(key.kind, harnessID)
+	if rejoined {
+		readyMarker = ""
+		waitModelReady = false
+	}
+	b := &sessionPTY{
+		key:            key,
+		proc:           proc,
+		set:            s,
+		harness:        harnessID,
+		marker:         marker,
+		readyMarker:    readyMarker,
+		waitModelReady: waitModelReady,
+		started:        time.Now(),
+		ready:          rejoined,
+		hasOutput:      rejoined && len(replay) > 0,
+		buf:            buf,
+		cols:           cols,
+		rows:           rows,
+		clients:        map[*websocket.Conn]*clientView{},
+		closedCh:       make(chan struct{}),
+	}
+	s.perSess[key] = b
+	return b
+}
+
+// attach returns the broker for this session and kind, creating it (and
+// starting its process in sb) on first use. The returned bool is true only
+// when a new process was started; false means an existing broker or live
+// detached holder was rejoined and cmd was not used.
+func (s *brokerSet) attach(sb *sandbox.Sandbox, sessionID int64, kind, harnessID string, cmd []string, workDir string) (*sessionPTY, bool, error) {
+	key := brokerKey{sessionID: sessionID, kind: kind}
+	s.mu.Lock()
+	if b, ok := s.perSess[key]; ok {
+		s.mu.Unlock()
+		return b, false, nil
 	}
 	if sb == nil {
 		s.mu.Unlock()
-		return nil, errors.New("session not running")
+		return nil, false, errors.New("session not running")
 	}
 	ptyDir := s.ptyDir
 	holderCmd := s.holderCmd
@@ -267,12 +384,7 @@ func (s *brokerSet) attach(sb *sandbox.Sandbox, sessionID int64, kind, harnessID
 		err      error
 	)
 	onActivity := s.onActivity
-	var onTurns TurnNotifier
-	if s.onTurnsSet {
-		onTurns = s.onTurns
-	} else if s.turnRecorderFor != nil {
-		onTurns = s.turnRecorderFor(sessionID)
-	}
+	onTurns := s.turnNotifierLocked(sessionID)
 	var (
 		codexHome   string
 		codexBefore map[string]bool
@@ -284,7 +396,7 @@ func (s *brokerSet) attach(sb *sandbox.Sandbox, sessionID int64, kind, harnessID
 		proc, replay, gotHarness, gotMarker, cols, rows, rejoined, err = s.tryRejoinHolder(ptyDir, sb.ID, sessionID, kind, harnessID)
 		if err != nil {
 			s.mu.Unlock()
-			return nil, err
+			return nil, false, err
 		}
 		if rejoined {
 			if gotHarness != "" {
@@ -308,7 +420,7 @@ func (s *brokerSet) attach(sb *sandbox.Sandbox, sessionID int64, kind, harnessID
 			cmdArgv, cmdDir, cmdEnv, cmdErr := sb.PTYCommand(cmd, workDir, []string{ptyMarkerEnv + "=" + marker})
 			if cmdErr != nil {
 				s.mu.Unlock()
-				return nil, cmdErr
+				return nil, false, cmdErr
 			}
 			program := ""
 			if len(cmd) > 0 {
@@ -336,37 +448,11 @@ func (s *brokerSet) attach(sb *sandbox.Sandbox, sessionID int64, kind, harnessID
 		}
 		if err != nil {
 			s.mu.Unlock()
-			return nil, err
+			return nil, false, err
 		}
 	}
-	buf := newRingBuffer(replayBufferSize)
-	if len(replay) > 0 {
-		buf.Write(replay)
-	}
-	b := &sessionPTY{
-		key:            key,
-		proc:           proc,
-		set:            s,
-		harness:        harnessID,
-		marker:         marker,
-		readyMarker:    readyMarkerFor(kind, harnessID),
-		waitModelReady: !rejoined && waitOpencodeModelReady(kind, harnessID, sb),
-		started:        time.Now(),
-		ready:          rejoined,
-		hasOutput:      rejoined && len(replay) > 0,
-		buf:            buf,
-		// New PTYs start at the holder/sandbox default size (120x40), before
-		// any attached client has sent a resize.
-		cols:     initCols,
-		rows:     initRows,
-		clients:  map[*websocket.Conn]*clientView{},
-		closedCh: make(chan struct{}),
-	}
-	if rejoined {
-		b.readyMarker = ""
-		b.waitModelReady = false
-	}
-	s.perSess[key] = b
+	waitModelReady := !rejoined && waitOpencodeModelReady(kind, harnessID, sb)
+	b := s.registerBrokerLocked(key, proc, harnessID, marker, replay, initCols, initRows, rejoined, waitModelReady)
 	onPermission := s.onPermission
 	s.mu.Unlock()
 	if rejoined {
@@ -383,7 +469,7 @@ func (s *brokerSet) attach(sb *sandbox.Sandbox, sessionID int64, kind, harnessID
 		go b.watchPermission(onPermission, permissionPoll, PromptBlockedGrace)
 	}
 	b.startCodexWatcher(kind, harnessID, onActivity, onTurns, rejoined, sb.Spec, codexHome, codexBefore, codexSince, workDir)
-	return b, nil
+	return b, !rejoined, nil
 }
 
 func logPTYStarted(sessionID int64, kind string, proc ptyProc, marker string) {
@@ -568,12 +654,16 @@ func (b *sessionPTY) reconnectHolder(old *ptyhold.Client) (*ptyhold.Client, []by
 	sockPath := old.SockPath()
 	metaPath := old.MetaPath()
 	meta := old.Meta()
-	holderPID := meta.HolderPID
-	if holderPID <= 0 {
-		holderPID = old.HolderPid()
+	var timing reconnectTiming
+	if b.set != nil {
+		b.set.mu.Lock()
+		timing = b.set.reconnect
+		b.set.mu.Unlock()
 	}
-	deadline := time.Now().Add(holderReconnectWindow)
+	timing = timing.withDefaults()
+	fastDeadline := time.Now().Add(timing.fastWindow)
 	delay := time.Duration(0)
+	loggedSlow := false
 	var notRunningAttempts int
 	for {
 		if b.isClosed() {
@@ -582,30 +672,47 @@ func (b *sessionPTY) reconnectHolder(old *ptyhold.Client) (*ptyhold.Client, []by
 		if delay > 0 && !b.waitRetry(delay) {
 			return nil, nil, errors.New("broker closed")
 		}
-		c, replay, err := ptyhold.Dial(context.Background(), sockPath, metaPath, meta)
+		ctx := context.Background()
+		var cancel context.CancelFunc
+		if timing.dialTimeout > 0 {
+			ctx, cancel = context.WithTimeout(ctx, timing.dialTimeout)
+		}
+		c, replay, err := ptyhold.Dial(ctx, sockPath, metaPath, meta)
+		if cancel != nil {
+			cancel()
+		}
 		if err == nil {
 			return c, replay, nil
 		}
 		if _, ok := errors.AsType[*ptyhold.ExitedError](err); ok {
 			return nil, nil, err
 		}
+		alive := old.HolderAlive()
+		if !alive {
+			return nil, nil, err
+		}
 		if ptyhold.IsNotRunningError(err) {
 			notRunningAttempts++
-			if !ptyhold.HolderAlive(holderPID) || notRunningAttempts >= 3 {
+			if notRunningAttempts >= 3 {
 				return nil, nil, err
 			}
 		}
-		if time.Now().After(deadline) {
-			return nil, nil, err
-		}
-		if delay == 0 {
-			delay = 50 * time.Millisecond
-		} else {
-			delay *= 2
-			if delay > 500*time.Millisecond {
-				delay = 500 * time.Millisecond
+		if time.Now().Before(fastDeadline) {
+			if delay == 0 {
+				delay = timing.initialDelay
+			} else {
+				delay *= 2
+				if delay > timing.maxFastDelay {
+					delay = timing.maxFastDelay
+				}
 			}
+			continue
 		}
+		if !loggedSlow {
+			loggedSlow = true
+			log.Printf("session %d: %s pty holder still alive (pid %d, holder pid %d) after %s; continuing slow reconnect every %s: %v", b.key.sessionID, b.key.kind, old.Pid(), old.HolderPid(), timing.fastWindow, timing.slowDelay, err)
+		}
+		delay = timing.slowDelay
 	}
 }
 
