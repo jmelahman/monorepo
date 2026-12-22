@@ -66,6 +66,7 @@ type Syncer struct {
 	callbacksMu     sync.RWMutex
 	sessions        SessionLifecycle
 	onFileChange    func()
+	onBoardChange   func(int64)
 	onWatchReady    func()
 	onSyncDone      func()
 	ticketDecorator func(context.Context, *db.Ticket)
@@ -128,6 +129,37 @@ func (s *Syncer) SetFileChangeNotifier(fn func()) {
 	s.callbacksMu.Lock()
 	defer s.callbacksMu.Unlock()
 	s.onFileChange = fn
+}
+
+// SetBoardChangeNotifier installs a callback for observed board.json changes
+// (including each board's initial adoption), so subscribers can react to
+// settings that live only in the board file, such as worker limits.
+func (s *Syncer) SetBoardChangeNotifier(fn func(boardID int64)) {
+	s.callbacksMu.Lock()
+	s.onBoardChange = fn
+	s.callbacksMu.Unlock()
+	if fn == nil {
+		return
+	}
+	// Seed subscribers for boards already adopted before registration.
+	s.mu.Lock()
+	ids := make([]int64, 0, len(s.boards))
+	for id := range s.boards {
+		ids = append(ids, id)
+	}
+	s.mu.Unlock()
+	for _, id := range ids {
+		fn(id)
+	}
+}
+
+func (s *Syncer) notifyBoardChange(boardID int64) {
+	s.callbacksMu.RLock()
+	notify := s.onBoardChange
+	s.callbacksMu.RUnlock()
+	if notify != nil {
+		notify(boardID)
+	}
 }
 
 // SetTicketEventDecorator installs the API's ticket decoration (active
@@ -280,12 +312,15 @@ func (s *Syncer) startWatchLocked(parent context.Context, id int64, slug string,
 			default:
 				close(ready)
 			}
-		}, func(board.Change) {
+		}, func(c board.Change) {
 			s.callbacksMu.RLock()
 			notify := s.onFileChange
 			s.callbacksMu.RUnlock()
 			if notify != nil {
 				notify()
+			}
+			if c.Kind == board.ChangeBoard {
+				s.notifyBoardChange(id)
 			}
 			s.Kick(id)
 		}); err != nil && watchCtx.Err() == nil {
@@ -438,6 +473,7 @@ func (s *Syncer) adopt(ctx context.Context, b *db.Board, root string) (*fileBoar
 	if fbBoard, err := fs.Board(); err == nil {
 		fb.known = &fbBoard
 	}
+	s.notifyBoardChange(b.ID)
 	s.report(ctx, fb) // remember what's there, so only later activity is reported
 	// Like the tickets, the columns start as the database's, so a column
 	// taken out of board.json while the server was down is removed.

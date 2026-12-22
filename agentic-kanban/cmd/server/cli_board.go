@@ -117,7 +117,10 @@ Worker limits live in the board's .board/board.json: --max-sessions caps
 concurrent workers and --harness-limit caps one harness (repeatable, as
 HARNESS=N). Other keys in board.json are kept. Only the user may change
 worker limits; a worker session or the director asking to raise them is
-refused with the command for the user to run.`,
+refused with a message saying this is a worker session or the director's
+session and the exact command for the user to run in their own terminal (not
+with ! in the agent's terminal).
+Changing limits notifies the board's running director with one line.`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			a := client.UpdateBoardArgs{}

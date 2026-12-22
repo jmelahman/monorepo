@@ -98,7 +98,14 @@ func (d *Director) SetLimits(ctx context.Context, boardID int64, c Settings) (*S
 	if err != nil {
 		return nil, err
 	}
-	_, err = fs.UpdateDirector(func(dir *board.Director) {
+	var before board.Director
+	captured := false
+	updated, err := fs.UpdateDirector(func(dir *board.Director) {
+		if !captured {
+			before = *dir
+			before.HarnessLimits = maps.Clone(dir.HarnessLimits)
+			captured = true
+		}
 		if c.MaxSessions != nil {
 			dir.MaxSessions = *c.MaxSessions
 		}
@@ -144,6 +151,7 @@ func (d *Director) SetLimits(ctx context.Context, boardID int64, c Settings) (*S
 	if err != nil {
 		return nil, err
 	}
+	d.noteLimitChange(ctx, boardID, limitStateOf((&board.Board{Director: &before}).Limits()), limitStateOf(updated.Limits()))
 	return d.published(ctx, boardID)
 }
 

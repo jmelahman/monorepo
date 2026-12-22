@@ -166,6 +166,13 @@ type Director struct {
 	life  sync.Mutex
 	codex map[int64]*codexStart // protected by life
 
+	// limitsMu guards the last observed worker limits and any notice burst
+	// being coalesced for a board.
+	limitsMu        sync.Mutex
+	limitsKnown     map[int64]limitState
+	limitBursts     map[int64]*limitBurst
+	limitQueuedBase map[int64]limitState
+
 	pauseMu sync.RWMutex
 	paused  bool
 }

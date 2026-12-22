@@ -157,6 +157,15 @@ func NewMux(d Deps) http.Handler {
 		d.Syncer.SetSessionLifecycle(sessionLifecycle{h: h})
 		d.Syncer.SetFileChangeNotifier(h.invalidateInsights)
 		d.Syncer.SetTicketEventDecorator(h.decorateTicket)
+		if d.Director != nil {
+			d.Syncer.SetBoardChangeNotifier(func(boardID int64) {
+				ctx := d.Context
+				if ctx == nil {
+					ctx = context.Background()
+				}
+				d.Director.ObserveLimitsFile(ctx, boardID)
+			})
+		}
 	}
 
 	mux.HandleFunc("GET /health", h.health)

@@ -156,7 +156,11 @@ off. `director.forbid` lists what you may not do yourself (`workers`, `jobs`,
 `land`); ask the user to do those. `director.harness_limits` in `board.json` caps the workers
 on each harness, such as `{"claude": 0, "agy": 2, "opencode": 4}`, on top of `max_sessions`.
 Changing worker limits is the user's decision: ask them to run
-`kanban board update <id> --max-sessions N` or `kanban board update <id> --harness-limit HARNESS=N`.
+`kanban board update <id> --max-sessions N` or `kanban board update <id> --harness-limit HARNESS=N`
+in their own terminal, not with `!` in yours (`!` runs it inside this
+director's session, where it is refused: the refusal says this is the
+director's session and tells the user to run the exact command in their own
+terminal).
 Check `kanban queue` (which shows per-harness `used/limit` slots) and pick a harness with a free slot (skip harnesses capped at `0`).
 A run refused with 429 names the full cap: start the ticket on a harness that
 has room, or wait for a worker to finish. To set a harness without starting the

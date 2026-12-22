@@ -495,6 +495,66 @@ func (q *noticeQueue) pendingTarget(target int64) int {
 	return 0
 }
 
+// pendingKey reports whether any target has a pending notice with key.
+func (q *noticeQueue) pendingKey(key string) bool {
+	if q == nil {
+		return false
+	}
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	for _, tq := range q.targets {
+		for _, item := range tq.items {
+			if item.key == key {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// deleteKey removes any pending notice with key from all targets.
+func (q *noticeQueue) deleteKey(key string) {
+	if q == nil {
+		return
+	}
+	q.mu.Lock()
+	q.deleteKeyLocked(key, 0)
+	q.mu.Unlock()
+}
+
+// replaceLine replaces any pending notice with key, removing it from other
+// targets if routing changed, and keeping its queued position on pty.
+func (q *noticeQueue) replaceLine(pty int64, key, line string) {
+	if q == nil || q.io == nil {
+		return
+	}
+	q.mu.Lock()
+	q.deleteKeyLocked(key, pty)
+	tq := q.insertLocked(pty, &queuedNotice{key: key, line: line, ptyID: pty, score: -1})
+	q.startLocked(pty, tq)
+	q.mu.Unlock()
+}
+
+// deleteKeyLocked removes pending notices with key from every target except
+// keepTarget (0 removes from all targets). Caller holds q.mu.
+func (q *noticeQueue) deleteKeyLocked(key string, keepTarget int64) {
+	for target, tq := range q.targets {
+		if keepTarget != 0 && target == keepTarget {
+			continue
+		}
+		i := slices.IndexFunc(tq.items, func(n *queuedNotice) bool { return n.key == key })
+		if i < 0 {
+			continue
+		}
+		tq.items[i].stopScoring()
+		tq.items = slices.Delete(tq.items, i, i+1)
+		if len(tq.items) == 0 {
+			close(tq.cancel)
+			delete(q.targets, target)
+		}
+	}
+}
+
 // PendingStats reports how many notices wait for the board's director and
 // when the oldest of them was first queued (zero when none wait).
 func (q *noticeQueue) PendingStats(boardID int64) (int, time.Time) {

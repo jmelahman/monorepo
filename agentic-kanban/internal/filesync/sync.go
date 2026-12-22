@@ -181,6 +181,7 @@ func (s *Syncer) syncBoard(ctx context.Context, fb *fileBoard) error {
 	// Whoever wrote the files, they may now differ from git; the commit
 	// finds out.
 	fb.dirty, fb.lastWr = true, time.Now()
+	s.notifyBoardChange(boardID)
 	s.report(ctx, fb)
 	s.notifySyncDone()
 	return nil

@@ -48,7 +48,15 @@ func limitChangeUserOnly(r *http.Request, boardID int64, s director.Settings) er
 		parts = append(parts, "--max-sessions N")
 	}
 	cmd := "kanban board update " + strconv.FormatInt(boardID, 10) + " " + strings.Join(parts, " ")
-	return fmt.Errorf("changing worker limits is the user's decision: ask the user to run `%s`", cmd)
+	who := "a worker session"
+	if strings.TrimSpace(r.Header.Get(SessionIDHeader)) == "" {
+		if actor := strings.TrimSpace(r.Header.Get(ActorHeader)); actor == director.Actor {
+			who = "the director's session"
+		} else if actor != "" {
+			who = actor + "'s session"
+		}
+	}
+	return fmt.Errorf("changing worker limits is the user's decision: this is %s; ask the user to run `%s` in their own terminal, not with `!` in the agent's terminal", who, cmd)
 }
 
 // actWords says in words what each board.Act is, for refusals.
