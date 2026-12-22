@@ -125,6 +125,7 @@ $KANBAN_API_URL.`,
 				return err
 			}
 			out := cmd.OutOrStdout()
+			printRunHistory(cmd.Context(), c, j, cmd.ErrOrStderr())
 			if !subWait {
 				if subJSON {
 					return printJob(out, j)
@@ -177,10 +178,11 @@ $KANBAN_API_URL.`,
 				return writeJSONOut(out, jobs)
 			}
 			tw := tabwriter.NewWriter(out, 0, 4, 2, ' ', 0)
-			fmt.Fprintln(tw, "ID\tSTATE\tRESOURCE\tEXPECT\tTICKET\tAGE\tNAME")
+			fmt.Fprintln(tw, "ID\tSTATE\tRESOURCE\tEXPECT\tLEFT\tTICKET\tAGE\tNAME")
+			now := time.Now()
 			for _, j := range jobs {
-				fmt.Fprintf(tw, "%d\t%s\t%s\t%s\t%d\t%s\t%s\n", j.ID, describeJobState(j), dash(j.Resource),
-					formatExpect(j.ExpectSec), j.TicketID, time.Since(j.CreatedAt).Round(time.Second), jobLabel(j))
+				fmt.Fprintf(tw, "%d\t%s\t%s\t%s\t%s\t%d\t%s\t%s\n", j.ID, describeJobState(j), dash(j.Resource),
+					formatExpect(j.ExpectSec), formatTimeLeft(j, now), j.TicketID, time.Since(j.CreatedAt).Round(time.Second), jobLabel(j))
 			}
 			return tw.Flush()
 		},
@@ -435,6 +437,27 @@ func formatExpect(sec int) string {
 		return fmt.Sprintf("%dm", d/time.Minute)
 	}
 	return d.String()
+}
+
+// formatTimeLeft says how much of a running job's expected time is left, or
+// how far past it the job is.
+func formatTimeLeft(j client.Job, now time.Time) string {
+	if j.State != "running" || j.StartedAt == nil || j.ExpectSec <= 0 {
+		return "-"
+	}
+	left := time.Duration(j.ExpectSec)*time.Second - now.Sub(*j.StartedAt)
+	if left < 0 {
+		return formatRuntime(-left) + " over"
+	}
+	return formatRuntime(left) + " left"
+}
+
+// formatRuntime prints d to the minute, or to the second under a minute.
+func formatRuntime(d time.Duration) string {
+	if d < time.Minute {
+		return d.Round(time.Second).String()
+	}
+	return strings.TrimSuffix(d.Round(time.Minute).String(), "0s")
 }
 
 func jobLabel(j client.Job) string {

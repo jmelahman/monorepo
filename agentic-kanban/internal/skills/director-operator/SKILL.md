@@ -215,7 +215,10 @@ down, or `none`), then stop. Workers also get a standing instruction to run
 happens; you don't need to repeat it.
 
 Queue builds and long-running checks as jobs (`kanban job submit --expect <duration>`) within
-`max_jobs_per_hour`.
+`max_jobs_per_hour`. In briefs for long capture work, ask for jobs of about 15
+minutes that can be picked up where they stopped, so others can run in between.
+A `[kanban] job N ... has run X, expected Y` notice means others are waiting on
+that resource; the job was not stopped.
 
 ## Landing reviewed branches
 

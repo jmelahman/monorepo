@@ -906,6 +906,8 @@ Queues long-running commands, such as builds, renders and test suites, so agents
 - `--stall 8m` marks the job as stalled when its log hasn't grown for 8 minutes. It keeps running, so whoever watches it can decide.
 - Boards can set `resource_min_memory_gb` in `.board/board.json` (for example `{"unreal": 12}`) to require at least that much `MemAvailable` (from `/proc/meminfo`, in GiB) before a job on that resource starts. A held job stays at the head of its resource queue and shows `queued (waiting for memory: 9 of 12 GB free)` in `job list` and `wait_reason` / `memory_wait_since` in `job show`. It starts as soon as enough memory is free, and after 10 minutes the director gets one notice. Unset or `0` keeps the default behavior (no memory check). Set it with `kanban board update <id> --job-min-memory RESOURCE=GB`.
 - If the kernel kills a detached job for memory (systemd `Result=oom-kill` or cgroup `oom_kill`), the job fails with `oom_killed: true` and `error: "killed by the kernel (out of memory)"`, and `job list` shows `failed (killed by kernel: out of memory)`.
+- A job that states `--expect`, holds a `--resource` and has run 1.5 times that long while other jobs wait for the resource is reported once to its worker and the director, with how long it has run, what it expected and how many jobs wait. It is not stopped. The worker's notice is typed even while its agent is busy (the harness queues it); a director's own job has only the director to tell. The notice isn't repeated after a server restart, and the director's follows `director.notify`.
+- Split long capture work into jobs of about 15 minutes that can be picked up where they stopped, so other jobs can run in between.
 - `--artifact '<glob>'` lists the files the job made when it ends, relative to its directory.
 - Jobs survive a server restart when systemd's user manager is running. Each runs as a transient user unit (`kanban-job-<id>-…`), and the new server reattaches to it: its log, time limit, `--stall` and `job cancel` keep working, and it keeps its resource. Queued jobs stay queued, in order.
 - Without systemd, or with `serve --in-memory`, a running job ends with the server; without systemd the new server marks it failed.
@@ -930,6 +932,8 @@ kanban job cancel 12
 
 Queues a job and prints its ID. In a worker session (`KANBAN_SESSION_ID` is set), plain asynchronous submission also prints a hint to run `kanban job wait <id>`. The hint is omitted with `--json` or `--wait`.
 
+For a job with a `--resource`, submit also prints to stderr how long your last 5 jobs on that resource really took beside what they expected, such as `Your recent unreal jobs, took/expected (newest first): 57m/30m, 22m/10m`. "Your" jobs are the same session's, or the director's on that board. Only jobs that stated `--expect` count, and of those that didn't succeed only the ones that ran past it. When at least two, and more than half, ran over by more than 10%, it also suggests a `--expect` scaled by their median overrun.
+
 If your work depends on the job, wait in the same turn. Use a `--timeout` shorter than your shell tool's command limit so `job wait` exits `75` cleanly instead of being killed with `143` (`SIGTERM`); if it exits `75` while the job is still queued or running, wait again. As a backstop, the server sends a completion notice to the job's worker session if it is idle at its agent prompt. It skips busy or gone sessions.
 
 | Flag         | Default              | Description |
@@ -949,7 +953,7 @@ If your work depends on the job, wait in the same turn. Use a `--timeout` shorte
 
 ### `job list`
 
-Lists running jobs first, queued jobs in their real start order (showing the `EXPECT` column), and finished jobs (with `--all`) newest first. The server keeps the 500 most recently finished jobs and their logs across all resources.
+Lists running jobs first, queued jobs in their real start order (showing the `EXPECT` column), and finished jobs (with `--all`) newest first. For a running job that stated `--expect`, the `LEFT` column shows the expected time left (`12m left`) or how far past it the job is (`27m over`). The server keeps the 500 most recently finished jobs and their logs across all resources.
 
 | Flag            | Default            | Description |
 | --------------- | ------------------ | ----------- |

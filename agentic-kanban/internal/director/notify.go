@@ -1052,6 +1052,22 @@ func (d *Director) NotifyJobMemoryWait(ctx context.Context, boardID, jobID int64
 	return true
 }
 
+// NotifyJobOverrun queues one line for the director that manages boardID when a
+// running job is far past its expected time while others wait for its
+// resource. It honours director.notify and routes like other notices.
+func (d *Director) NotifyJobOverrun(ctx context.Context, boardID, jobID int64, line string) bool {
+	if d == nil || d.notices == nil {
+		return false
+	}
+	target, why := d.routeNotice(ctx, boardID)
+	if target == 0 {
+		log.Printf("director notices: board %d: job %d overrun not delivered: %s", boardID, jobID, why)
+		return false
+	}
+	d.notices.enqueueLine(ptyID(target), fmt.Sprintf("job-overrun:%d", jobID), line)
+	return true
+}
+
 func formatWaitDuration(d time.Duration) string {
 	if d >= time.Minute {
 		return strings.TrimSuffix(d.Round(time.Minute).String(), "0s")

@@ -213,6 +213,7 @@ func NewMux(d Deps) http.Handler {
 				MinBytes: h.jobMinMemory,
 				OnWait:   h.notifyJobMemoryWait,
 			})
+			d.Jobs.SetOverrunNotice(h.notifyJobOverrun)
 		}
 		if d.Sessions != nil {
 			bus.OnEvent(h.observeJobCompletion)

@@ -48,18 +48,60 @@ func (h *handlers) notifyJobCompletion(j jobs.Job) {
 }
 
 func jobCompletionText(j jobs.Job) string {
-	// Job names are user-provided. Keep PTY control sequences and line
-	// breaks out of the paste, and never fall back to the command text.
-	name := strings.TrimSpace(strings.Map(func(r rune) rune {
+	return fmt.Sprintf("[kanban] job %d (%s) finished: %s; continue your task", j.ID, noticeText(j.Name), j.State)
+}
+
+// noticeText makes a user-provided job or resource name safe to paste into a
+// PTY: no control sequences or line breaks. An empty one reads "unnamed"; the
+// command text is never a fallback.
+func noticeText(s string) string {
+	s = strings.TrimSpace(strings.Map(func(r rune) rune {
 		if !unicode.IsPrint(r) {
 			return ' '
 		}
 		return r
-	}, j.Name))
-	if name == "" {
-		name = "unnamed"
+	}, s))
+	if s == "" {
+		return "unnamed"
 	}
-	return fmt.Sprintf("[kanban] job %d (%s) finished: %s; continue your task", j.ID, name, j.State)
+	return s
+}
+
+func jobOverrunText(o jobs.Overrun) string {
+	waiting := "1 job waits"
+	if o.Waiting != 1 {
+		waiting = fmt.Sprintf("%d jobs wait", o.Waiting)
+	}
+	return fmt.Sprintf("[kanban] job %d (%s) on %s has run %s, expected %s; %s for it. It was not stopped.",
+		o.Job.ID, noticeText(o.Job.Name), noticeText(o.Job.Resource),
+		o.Ran.Round(time.Second), time.Duration(o.Job.ExpectSec)*time.Second, waiting)
+}
+
+// notifyJobOverrun tells the job's worker and the director. The worker is
+// usually busy in `kanban job wait`, so unlike a completion notice this one is
+// typed without waiting for an idle prompt; the harness queues it.
+func (h *handlers) notifyJobOverrun(o jobs.Overrun) {
+	base := h.insightsCache.ctx
+	if base == nil {
+		base = context.Background()
+	}
+	ctx, cancel := context.WithTimeout(base, 5*time.Second)
+	defer cancel()
+	line := jobOverrunText(o)
+	if h.director != nil {
+		h.director.NotifyJobOverrun(ctx, o.Job.BoardID, o.Job.ID, line)
+	}
+	// A director's job has no worker session.
+	if o.Job.SessionID <= 0 || h.sessions == nil {
+		return
+	}
+	sess, err := h.store.GetSession(ctx, o.Job.SessionID)
+	if err != nil || sess.TicketID != o.Job.TicketID {
+		return
+	}
+	if err := h.sessions.SendAgentWhenClear(sess.ID, line); err != nil {
+		log.Printf("jobs: notify session %d of job %d overrun: %v", sess.ID, o.Job.ID, err)
+	}
 }
 
 func (h *handlers) jobMinMemory(boardID int64, resource string) int64 {

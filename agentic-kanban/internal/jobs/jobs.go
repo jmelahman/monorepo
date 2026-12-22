@@ -81,6 +81,9 @@ const (
 	// defaultMemoryNoticeAfter is how long a job waits for memory before the
 	// director is notified once.
 	defaultMemoryNoticeAfter = 10 * time.Minute
+	// overrunNoticeFactor is how many times its ExpectSec a job runs before it
+	// is reported, if others wait for its resource.
+	overrunNoticeFactor = 1.5
 	// ShortJobLimit is the maximum expected duration that may start ahead of
 	// longer or unstated jobs queued for the same resource.
 	ShortJobLimit = 10 * time.Minute
@@ -168,6 +171,9 @@ type runState struct {
 	// MemoryNoticed records that the director was already notified about this
 	// job waiting for memory, so restarts don't send a duplicate notice.
 	MemoryNoticed bool `json:"memory_noticed,omitempty"`
+	// OverrunNoticed records that this running job was already reported as
+	// holding its resource past its expected time, so it is reported once.
+	OverrunNoticed bool `json:"overrun_noticed,omitempty"`
 	// Cleanup identifies a temporary git worktree owned by the job that must
 	// be removed before the job is marked done, including after a restart.
 	Cleanup *WorktreeCleanup `json:"cleanup,omitempty"`
@@ -228,6 +234,23 @@ func (q *Queue) SetMemoryPolicy(p MemoryPolicy) {
 	q.mu.Unlock()
 }
 
+// Overrun describes a running job that is well past its expected time while
+// others wait for its resource.
+type Overrun struct {
+	Job     Job
+	Ran     time.Duration
+	Waiting int
+}
+
+// SetOverrunNotice registers a callback run once per job (in a goroutine, off
+// the queue's lock) when it has run 1.5 times its expected time while other
+// jobs wait for its resource. Call before Resume.
+func (q *Queue) SetOverrunNotice(fn func(Overrun)) {
+	q.mu.Lock()
+	q.onOverrun = fn
+	q.mu.Unlock()
+}
+
 // SetCleanup registers a callback invoked once (off q.mu) before a job with
 // WorktreeCleanup is marked done.
 func (q *Queue) SetCleanup(fn func(WorktreeCleanup)) {
@@ -255,6 +278,7 @@ type Queue struct {
 	// onMemoryWait is called once (off q.mu) when a job waits past
 	// memoryNoticeAfter.
 	onMemoryWait      func(Job)
+	onOverrun         func(Overrun)
 	memoryWaitPoll    time.Duration
 	memoryNoticeAfter time.Duration
 	// oomCheck reports whether a running unit's cgroup recorded an oom_kill.
@@ -284,6 +308,8 @@ type entry struct {
 	timer     *time.Timer
 	watch     func()
 	killTimer *time.Timer
+	// overrunTimer fires when the job reaches overrunNoticeFactor.
+	overrunTimer *time.Timer
 }
 
 // halt stops the job's timers and stall watch without ending the job.
@@ -296,6 +322,9 @@ func (e *entry) halt() {
 	}
 	if e.killTimer != nil {
 		e.killTimer.Stop()
+	}
+	if e.overrunTimer != nil {
+		e.overrunTimer.Stop()
 	}
 }
 
@@ -995,6 +1024,10 @@ func (q *Queue) scheduleJobs(alwaysPublish bool) {
 		q.start(head)
 	}
 	q.armMemoryPoll(waitingMem)
+	// A job may join the wait after the running one is already overdue.
+	for _, e := range q.jobs {
+		q.checkOverrun(e)
+	}
 	// Queue positions or wait reasons moved: tell watchers of waiting jobs.
 	for _, e := range queued {
 		if e.job.State == Queued && (alwaysPublish || moved || changed[e.job.ID]) {
@@ -1006,6 +1039,47 @@ func (q *Queue) scheduleJobs(alwaysPublish bool) {
 			go q.onMemoryWait(j)
 		}
 	}
+}
+
+// overrunAfter is how long j runs before it is overdue for a notice, or 0 when
+// it never is: it states no expected time or holds no resource.
+func overrunAfter(j *Job) time.Duration {
+	if j.Resource == "" || j.ExpectSec <= 0 {
+		return 0
+	}
+	return time.Duration(float64(j.ExpectSec) * overrunNoticeFactor * float64(time.Second))
+}
+
+// checkOverrun reports e once if it is overdue and others wait for its
+// resource. It doesn't stop the job. Callers hold q.mu.
+func (q *Queue) checkOverrun(e *entry) {
+	after := overrunAfter(&e.job)
+	if q.closed || q.onOverrun == nil || after == 0 || e.job.State != Running || e.run.StopReason != "" || e.run.OverrunNoticed {
+		return
+	}
+	now := q.now()
+	ran, ok := e.job.runDurationAt(now)
+	if !ok || ran < after {
+		return
+	}
+	// A detached job that ended while no server watched it no longer overruns.
+	if _, ended := readExit(q.file(e.job.ID, ".exit")); ended {
+		return
+	}
+	waiting := 0
+	for _, o := range q.jobs {
+		if o.job.State == Queued && o.job.Resource == e.job.Resource {
+			waiting++
+		}
+	}
+	if waiting == 0 {
+		return
+	}
+	e.run.OverrunNoticed = true
+	if err := q.save(e); err != nil {
+		log.Printf("jobs: save job %d: %v", e.job.ID, err)
+	}
+	go q.onOverrun(Overrun{Job: q.view(e), Ran: ran, Waiting: waiting})
 }
 
 // checkMemoryWait holds e at the head of its resource queue when the board's
@@ -1260,6 +1334,14 @@ func (q *Queue) arm(e *entry, remaining time.Duration) {
 		}
 		q.stopLocked(e, TimedOut)
 	})
+	// Waiters that arrive later are caught by scheduleJobs.
+	if after := overrunAfter(&e.job); after > 0 && e.job.StartedAt != nil {
+		e.overrunTimer = time.AfterFunc(after-q.now().Sub(*e.job.StartedAt), func() {
+			q.mu.Lock()
+			defer q.mu.Unlock()
+			q.checkOverrun(e)
+		})
+	}
 	stop := q.watchStall(e)
 	var once sync.Once
 	e.watch = func() { once.Do(stop) }
