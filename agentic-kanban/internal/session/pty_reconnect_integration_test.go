@@ -676,6 +676,21 @@ func TestStartAgentRejoiningOpenCodeSkipsStartupAndPreservesState(t *testing.T) 
 	waitForBrokerOutput(t, b, fmt.Sprintf("ECHO:\x1b[200~hello-rejoined\x1b[201~ pid=%d marker=%s", c.Pid(), origMarker), 5*time.Second)
 }
 
+func waitForProcessState(t *testing.T, pid int, want byte, timeout time.Duration) {
+	t.Helper()
+	deadline := time.Now().Add(timeout)
+	for time.Now().Before(deadline) {
+		if stat, err := os.ReadFile(fmt.Sprintf("/proc/%d/stat", pid)); err == nil {
+			if idx := bytes.LastIndexByte(stat, ')'); idx >= 0 && idx+2 < len(stat) && stat[idx+2] == want {
+				return
+			}
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	stat, _ := os.ReadFile(fmt.Sprintf("/proc/%d/stat", pid))
+	t.Fatalf("timed out waiting for pid %d state %q (stat=%q)", pid, want, string(stat))
+}
+
 func TestBrokerKeepsRetryingLiveHolderPastFastWindow(t *testing.T) {
 	t.Setenv("KANBAN_NO_SYSTEMD_SCOPE", "1")
 	logs := captureLogs(t)
@@ -710,18 +725,23 @@ func TestBrokerKeepsRetryingLiveHolderPastFastWindow(t *testing.T) {
 	holderPID := oldClient.HolderPid()
 	origPID := oldClient.Pid()
 	t.Cleanup(func() {
+		// Shut down the broker before waking/ending the holder so readLoop
+		// cannot race into a spurious reconnect during teardown.
+		b.shutdown()
 		_ = syscall.Kill(holderPID, syscall.SIGCONT)
 		_ = oldClient.End(context.Background(), 2*time.Second)
-		b.shutdown()
 	})
 
 	waitForBrokerOutput(t, b, fmt.Sprintf("READY pid=%d", origPID), 5*time.Second)
 
-	// Freeze the real holder so every Dial times out past fastWindow while the
-	// verified holder process remains alive.
+	// Freeze the real holder and wait until the kernel actually places it in
+	// stopped state ('T') before invoking reconnectHolder, so the initial Dial
+	// cannot race ahead of SIGSTOP delivery and kick oldClient off readLoop.
 	if err := syscall.Kill(holderPID, syscall.SIGSTOP); err != nil {
 		t.Fatalf("SIGSTOP holder: %v", err)
 	}
+	waitForProcessState(t, holderPID, 'T', 5*time.Second)
+
 	type reconnectResult struct {
 		client *ptyhold.Client
 		err    error
@@ -740,7 +760,8 @@ func TestBrokerKeepsRetryingLiveHolderPastFastWindow(t *testing.T) {
 		if res.client != nil {
 			res.client.Close()
 		}
-		t.Fatalf("reconnectHolder gave up while verified holder was alive: %v", res.err)
+		stat, _ := os.ReadFile(fmt.Sprintf("/proc/%d/stat", holderPID))
+		t.Fatalf("reconnectHolder gave up while verified holder was alive: %v (stat=%q, logs:\n%s)", res.err, string(stat), logs.String())
 	case <-time.After(300 * time.Millisecond):
 	}
 	if b.isClosed() || set.get(904, "agent") != b {
