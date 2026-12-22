@@ -4,6 +4,7 @@ import { Button } from "../Button";
 import { AnsweredCard } from "./AnsweredCard";
 import { NEEDS_YOU_WIDTH } from "./shell";
 import { type Answered, questionKey } from "./useAnswer";
+import { useProjectLabel } from "./useProjectLabel";
 
 export type FocusTicket = (
   boardId: number,
@@ -87,6 +88,7 @@ export function QuestionCard({
   onOpenTicket?: () => void;
 }) {
   const [customAnswer, setCustomAnswer] = useState("");
+  const board = useProjectLabel(item.board_id);
 
   const options = item.options ?? [];
 
@@ -95,6 +97,9 @@ export function QuestionCard({
       data-question-card
       className="flex flex-col gap-2 border border-border bg-surface px-3 py-2.5 font-mono text-[12px]"
     >
+      <div data-question-board className="truncate text-[11px] text-fg-muted">
+        {board}
+      </div>
       {onOpenTicket && (
         <button
           type="button"

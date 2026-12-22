@@ -303,9 +303,14 @@ everyBoard.describe("Questions from every board", () => {
       const studio = new StudioPage(page);
       await studio.goto(boards.root.id);
       const card = studio.director.card(question);
+      const boardName = (where === "a root board" ? boards.root : boards.other).name;
+      await expect(card.locator("[data-question-board]")).toHaveText(boardName);
 
       await card.getByRole("button", { name: "No" }).click();
       await expect(studio.director.answered.root).toContainText("You answered: No");
+      await expect(studio.director.answered.root.locator("[data-question-board]")).toHaveText(
+        boardName,
+      );
       await expect(studio.director.card(question)).toHaveCount(0);
 
       const onRoot = where === "a root board";
@@ -323,6 +328,9 @@ everyBoard.describe("Questions from every board", () => {
 
       await studio.director.card(question).getByRole("button", { name: "pick-one" }).click();
       await expect(studio.ticketPane.question).toContainText(question);
+      const boardName = (where === "a root board" ? boards.root : boards.other).name;
+      const onTicket = studio.ticketPane.question.locator("[data-question-board]");
+      await expect(onTicket).toHaveText(boardName);
       await studio.ticketPane.question.getByRole("button", { name: "Yes" }).click();
       await expect(studio.ticketPane.answered.root).toContainText("You answered: Yes");
       await expect(studio.director.card(question)).toHaveCount(0);
@@ -343,6 +351,7 @@ everyBoard.describe("Questions from every board", () => {
     await phone.goto(boards.root.id);
 
     // Both were asked in turn; the older one, on the root board, is up first.
+    await expect(phone.root.locator("[data-question-board]")).toHaveText(boards.root.name);
     await phone.ticketLink("pick-one").click();
     const ticket = new TicketPane(page);
     await ticket.question.getByRole("button", { name: "Yes" }).click();

@@ -494,7 +494,7 @@ impl StudioWindow {
             staff_tabs_key: RefCell::new(None),
             last_staff_probe: RefCell::new(None),
             answers: RefCell::new(Default::default()),
-            last_rendered_inbox: RefCell::new((None, Vec::new(), 0)),
+            last_rendered_inbox: RefCell::new((Vec::new(), Vec::new(), 0)),
             last_rendered_board: RefCell::new(None),
             last_rendered_overview_filters: RefCell::new(None),
             last_rendered_overview: RefCell::new(None),

@@ -9,6 +9,7 @@ import { useToast } from "@/toast";
 import { AnsweredCard } from "./studio/AnsweredCard";
 import { questionKey, useAnswer } from "./studio/useAnswer";
 import { useInbox } from "./studio/useInbox";
+import { useProjectLabel } from "./studio/useProjectLabel";
 import { ignoreNotFound } from "./studioHelpers";
 import { PhoneDictation } from "./PhoneDictation";
 
@@ -129,6 +130,7 @@ export function PhoneStudio({
   const shownQuestion = answered?.item ?? current;
   const shownBoardId = shownQuestion?.board_id ?? 0;
   const shownSlug = shownQuestion?.slug ?? "";
+  const shownBoardName = useProjectLabel(shownBoardId);
   const fileQ = useQuery({
     queryKey: queryKeys.fileTicket(shownBoardId, shownSlug),
     queryFn: () => ignoreNotFound(() => api.getFileTicket(shownBoardId, shownSlug), null),
@@ -241,6 +243,9 @@ export function PhoneStudio({
           <>
             <div className="font-mono text-[12px] text-fg-dim">
               {currentIndex + 1} of {totalCount}
+            </div>
+            <div data-question-board className="truncate font-mono text-[12px] text-fg-muted">
+              {shownBoardName}
             </div>
             {fileQ.data?.id ? (
               <button

@@ -1,4 +1,5 @@
 import type { Answered } from "./useAnswer";
+import { useProjectLabel } from "./useProjectLabel";
 
 // AnsweredCard confirms an answer in the place its question was.
 export function AnsweredCard({
@@ -12,11 +13,15 @@ export function AnsweredCard({
   onNext: () => void;
   onOpenTicket?: () => void;
 }) {
+  const board = useProjectLabel(answered.item.board_id);
   return (
     <output
       data-answered-card
       className="flex flex-col gap-2 border border-success-border bg-surface px-3 py-2.5 font-mono text-[12px]"
     >
+      <div data-question-board className="truncate text-[11px] text-fg-muted">
+        {board}
+      </div>
       {onOpenTicket ? (
         <button
           type="button"

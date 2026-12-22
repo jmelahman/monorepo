@@ -6,6 +6,7 @@ use super::model::{
 };
 use crate::api::InboxItem;
 use crate::api::{staff_ws_path, Board, DirectorStatus};
+use crate::protocol::project_label;
 use crate::ui::widgets::set_active;
 use crate::ui::{clear_box, DirectorTab, StudioWindow, TicketTab};
 use gtk4::glib;
@@ -335,8 +336,12 @@ impl StudioWindow {
         // The open ticket shows the same question and answer state.
         self.render_ticket_question();
 
-        // Needs you inbox list (only rebuild when board or items actually change)
-        let inbox_key = (dir_board.as_ref().map(|b| b.id), inbox.clone(), revision);
+        // Needs you inbox list (only rebuild when names or items actually change)
+        let names = inbox
+            .iter()
+            .map(|q| self.question_board_label(q.board_id))
+            .collect();
+        let inbox_key = (names, inbox.clone(), revision);
         if *self.last_rendered_inbox.borrow() != inbox_key {
             *self.last_rendered_inbox.borrow_mut() = inbox_key;
             clear_box(&self.director.needs_you_list);
@@ -499,6 +504,28 @@ impl StudioWindow {
         }
     }
 
+    /// Names the board a question came from: the inbox spans every board, so
+    /// a ticket title alone does not identify one.
+    pub(in crate::ui) fn question_board_label(&self, board_id: i64) -> String {
+        let st = self.state.borrow();
+        st.boards
+            .iter()
+            .find(|b| b.id == board_id)
+            .map(|b| project_label(b, st.director_board.as_ref()))
+            .unwrap_or_default()
+    }
+
+    fn board_name_line(&self, board_id: i64) -> gtk4::Label {
+        gtk4::Label::builder()
+            .label(self.question_board_label(board_id))
+            .css_classes(["mono-tag"])
+            .halign(gtk4::Align::Start)
+            .wrap(true)
+            .max_width_chars(44)
+            .xalign(0.0)
+            .build()
+    }
+
     /// One open question. The inbox titles it with its ticket; on the ticket
     /// itself the title is left out.
     pub(in crate::ui) fn question_card(
@@ -520,6 +547,7 @@ impl StudioWindow {
             .spacing(6)
             .css_classes(["needs-you-card"])
             .build();
+        card.append(&self.board_name_line(item.board_id));
 
         if with_title {
             let title_btn = gtk4::Button::builder()
@@ -654,6 +682,7 @@ impl StudioWindow {
             .spacing(6)
             .css_classes(["needs-you-card"])
             .build();
+        card.append(&self.board_name_line(answered.item.board_id));
         if let CardPlace::Inbox { .. } = place {
             let title_btn = gtk4::Button::builder()
                 .label(&answered.item.title)

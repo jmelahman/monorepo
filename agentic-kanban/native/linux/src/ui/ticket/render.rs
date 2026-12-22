@@ -349,9 +349,13 @@ impl StudioWindow {
             });
             (card, answers.revision())
         };
-        let key = card.as_ref().map(|card| match card {
-            TicketCard::Open(item) => (item.clone(), revision),
-            TicketCard::Answered(answered) => (answered.item.clone(), revision),
+        let key = card.as_ref().map(|card| {
+            let item = match card {
+                TicketCard::Open(item) => item,
+                TicketCard::Answered(answered) => &answered.item,
+            };
+            let name = self.question_board_label(item.board_id);
+            (name, item.clone(), revision)
         });
         if *self.last_rendered_ticket_question.borrow() == key {
             return;
