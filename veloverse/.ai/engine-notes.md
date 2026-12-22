@@ -85,7 +85,7 @@ Default layout is `${OC_SCRATCH_ROOT:-/workspace/ue/scratch}/<ticket>/<area>/...
 
 ## Packaging
 
-No routine releases: the storybook is the QA channel. Package only when the user asks, with `scripts/package_snapshot.sh` (a frozen copy, safe while the editor builds) or `scripts/package_job.sh` on the host (which calls `vv` itself and runs smoke tests). Never delete or overwrite an older tarball, `package_snap` or an unpacked package yourself: the user tests from those builds. List them with their sizes in the closing note and let the user or director decide.
+No routine releases: the storybook is the QA channel. Package only when the user asks, with `scripts/package_snapshot.sh` (a frozen copy, safe while the editor builds) or `scripts/package_job.sh` on the host (which calls `vv` itself and runs smoke tests). The job packages into `out/package_<date>` (`OC_PKG_NAME`) and hard-links Content into its snapshot to save its 47 GB; `package_snapshot.sh` run directly copies, and refuses to replace an existing package. Never delete or overwrite an older tarball, `package_snap` or an unpacked package yourself: the user tests from those builds. List them with their sizes in the closing note and let the user or director decide.
 
 ## Ride profiling
 

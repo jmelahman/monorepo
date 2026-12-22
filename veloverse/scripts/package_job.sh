@@ -2,8 +2,11 @@
 # The QA build as one kanban job: package a frozen snapshot (package_snapshot.sh), prove what the
 # package holds, then smoke-test the packaged game. Run it on the host, not inside vv:
 #   kanban job submit --resource unreal ... -- bash -lc 'cd .../veloverse && bash scripts/package_job.sh'
-# OC_JOB_PHASE=smoke skips the build and checks the package already in out/package_snap; rides
-# runs only that check's four rides.
+# OC_JOB_PHASE=smoke skips the build and checks the package this ticket already built; rides runs
+# only that check's rides.
+# The package goes to out/$OC_PKG_NAME (package_<date>), and the job won't replace a folder that
+# this ticket didn't make. Content is hard-linked into the snapshot (OC_SNAP_LINK= copies it), and
+# the build stops if free space falls to OC_PKG_MIN_FREE_GB (20).
 # A failed build keeps the snapshot and its logs; the next run reuses it if Veloverse/ is unchanged.
 # OC_SNAP_FRESH=1 copies it again (after a fix in the shared Content, say).
 set -u -o pipefail
@@ -17,8 +20,13 @@ commit=$(git rev-parse HEAD) || exit 1
 qa=$ue/scratch/$ticket/pkg_job/$(date +%m%d-%H%M%S)
 mkdir -p "$qa/uat" || exit 1
 qa_in=/workspace/ue${qa#"$ue"} # the same folder as vv sees it
-pkg=$ue/out/package_snap/Linux
-pkg_in=/workspace/ue/out/package_snap/Linux
+record=$ue/scratch/$ticket/pkg_job
+name=${OC_PKG_NAME:-$(cat "$record/name" 2>/dev/null || echo "package_$(date +%Y%m%d)")}
+pkg=$ue/out/$name/Linux
+pkg_in=/workspace/ue/out/$name/Linux
+link=${OC_SNAP_LINK-1}
+floor=${OC_PKG_MIN_FREE_GB:-20}
+free_gb() { df -BG --output=avail "$ue" | tail -1 | tr -dc '0-9'; }
 
 vv() { nix run --offline . -- "$@"; }
 say() { echo "[$(date +%H:%M:%S)] $*" | tee -a "$qa/result.txt"; }
@@ -66,7 +74,9 @@ build() {
 	ue_ddc
 	ddc=$UE_LocalDataCachePath
 	say "warm cache $ddc: $(du -sh "$ddc" | cut -f1)"
-	local snap=$ue/snap/Veloverse marker=$ue/snap/.package_job reuse='' owner='' built=''
+	local snap=$ue/snap/$name/Veloverse marker=$ue/snap/$name.owner reuse='' owner='' built=''
+	[ ! -e "$ue/out/$name" ] || [ -e "$record/made_$name" ] ||
+		die "$ue/out/$name exists and this ticket did not make it"
 	read -r owner built 2>/dev/null <"$marker"
 	[ ! -e "$snap" ] || [ "$owner" = "$ticket" ] ||
 		die "$snap exists and this ticket did not make it"
@@ -75,28 +85,43 @@ build() {
 		reuse=1
 		say "reusing the snapshot of the failed attempt"
 	fi
-	local free need=80
-	[ -n "$reuse" ] && need=40
-	free=$(df -BG --output=avail "$ue" | tail -1 | tr -dc '0-9')
+	# The cook, stage, archive and tarball took under 30 GB; a copied Content is its own size.
+	local free need=$((floor + 30))
+	[ -n "$reuse" ] || [ -n "$link" ] ||
+		need=$((need + $(du -s -BG "$ue/Veloverse/Content" | cut -f1 | tr -dc '0-9')))
+	free=$(free_gb)
 	[ "$free" -ge "$need" ] || die "only $free GB free, want $need"
+	say "$free GB free, stopping at $floor"
 	mkdir -p "$ue/snap" && echo "$ticket $commit" >"$marker"
-	rm -f "$ue/package_snap.log" # the last build's, which the checks below must not read
+	rm -f "$ue/$name.log" # the last attempt's, which the checks below must not read
+	echo "$name" >"$record/name"
+	touch "$record/made_$name"
 
 	# UAT writes its logs under the engine by default, which a job's sandbox mounts read-only.
 	UE_LocalDataCachePath=$ddc uebp_LogFolder=$qa_in/uat uebp_EngineSavedFolder=$qa_in/uat OC_SNAP_REUSE=$reuse \
+		OC_SNAP_LINK=$link OC_PKG_NAME=$name OC_PKG_REPLACE=1 \
 		start_group "$qa/snapshot.log" nix run --offline . -- bash scripts/package_snapshot.sh
-	local run=$group size=0 seen=0 checked='' cook='' line='' now
+	local run=$group size=0 seen=0 checked='' cook='' line='' now low=$free
 	while kill -0 "$run" 2>/dev/null; do
 		sleep 15
+		now=$(free_gb)
+		if [ "$now" -lt "$low" ]; then
+			low=$now
+			say "$low GB free"
+		fi
+		if [ "$now" -le "$floor" ]; then
+			end_group "$run"
+			die "only $now GB free; stopped the build"
+		fi
 		# Progress only when the log grows, so the job's stall flag still means a quiet build.
-		now=$(stat -c %s "$ue/package_snap.log" 2>/dev/null || echo 0)
+		now=$(stat -c %s "$ue/$name.log" 2>/dev/null || echo 0)
 		if [ "$now" != "$size" ]; then
 			size=$now
-			echo "[$(date +%H:%M:%S)] $(tail -n 1 "$ue/package_snap.log" | cut -c1-200)"
+			echo "[$(date +%H:%M:%S)] $(tail -n 1 "$ue/$name.log" | cut -c1-200)"
 		fi
 		[ -z "$checked" ] || continue
 		cook=$(find "$qa/uat" -name 'Cook-*.txt' -print -quit)
-		line=$(grep -a -h -m1 "Local: Using data cache path" ${cook:+"$cook"} "$ue/package_snap.log" 2>/dev/null)
+		line=$(grep -a -h -m1 "Local: Using data cache path" ${cook:+"$cook"} "$ue/$name.log" 2>/dev/null)
 		if [ -n "$line" ]; then
 			case $line in
 			*"Local: Using data cache path $ddc: Writable"*)
@@ -108,10 +133,10 @@ build() {
 				die "the cook uses the wrong cache: $line"
 				;;
 			esac
-		elif [ -n "$cook" ] || grep -a -q "COOK COMMAND STARTED" "$ue/package_snap.log" 2>/dev/null; then
+		elif [ -n "$cook" ] || grep -a -q "COOK COMMAND STARTED" "$ue/$name.log" 2>/dev/null; then
 			[ "$seen" -gt 0 ] || seen=$SECONDS
 			if [ $((SECONDS - seen)) -gt 300 ] ||
-				grep -a -q "Cooked packages [1-9][0-9][0-9]" "$ue/package_snap.log"; then
+				grep -a -q "Cooked packages [1-9][0-9][0-9]" "$ue/$name.log"; then
 				end_group "$run"
 				die "the cook log never said which data cache it uses"
 			fi
@@ -119,7 +144,7 @@ build() {
 	done
 	wait "$run"
 	local status=$?
-	cp "$ue/package_snap.log" "$qa/" 2>/dev/null
+	cp "$ue/$name.log" "$qa/package.log" 2>/dev/null
 	cat "$qa/snapshot.log"
 	[ "$status" -eq 0 ] || die "packaging exited $status; snapshot kept at $snap"
 	[ -n "$checked" ] || die "packaged without ever confirming the warm cache"
@@ -142,7 +167,7 @@ contents() {
 		cmp -s "$audio/$f.wav" "$ue/Veloverse/Content/Audio/$f.wav" || die "$f.wav missing or different"
 		grep -q "Content/Audio/$f.wav\$" "$qa/tarball.txt" || die "$f.wav not in the tarball"
 	done
-	grep -q 'package_snap/README.md$' "$qa/tarball.txt" || die "no README in the tarball"
+	grep -q " $name/README.md\$" "$qa/tarball.txt" || die "no README in the tarball"
 	say "contents: 10 sound and music files match the shared Content, byte for byte"
 
 	local home=$qa_in/pak_home
@@ -232,7 +257,8 @@ tour() {
 	say "smoke: tour passed, $(find "$qa/tour" -name '*.png' | wc -l) stills; sounds, music and cues loaded"
 }
 
-# The four rides, each seen from the side (Chase view, looking left) so its still shows the rider.
+# Four rides seen from the side (Chase view, looking left) so their stills show the rider, then the
+# harbour, the coast's guardrails and Vael from behind at midday.
 rides() {
 	[ -x "$pkg/Veloverse.sh" ] || die "no package at $pkg"
 	# Both riders and all four bike fits, ridden briefly.
@@ -246,6 +272,17 @@ rides() {
 			die "the game didn't ride the $body body on $bike"
 		compgen -G "$qa/shots_$bike/*.png" >/dev/null || die "no still from $bike"
 		say "smoke: $(grep -a -o "RIDE look: .*" "$qa/ride_$bike.log" | tail -1)"
+	done
+	local place route metres
+	for place in "harbour_a|Harbor & Viaduct Loop|300" "harbour_b|Harbor & Viaduct Loop|4200" \
+		"coast_a|The Grand Tour|2700" "coast_b|The Grand Tour|3600" \
+		"vael_a|Vael Alpine Loop|1500" "vael_b|Vael Alpine Loop|9000"; do
+		IFS='|' read -r place route metres <<<"$place"
+		mkdir -p "$qa/shots_$place"
+		game "ride_$place" -RideNoMenu -RideRoute="$route" -RideStart="$metres" -RideWatts=220 \
+			-RideView=2 -RideTimeOfDay=2 -RideShots=12,25 -RideShotDir="$qa/shots_$place"
+		compgen -G "$qa/shots_$place/*.png" >/dev/null || die "no still from $place"
+		say "smoke: stills at $place"
 	done
 }
 

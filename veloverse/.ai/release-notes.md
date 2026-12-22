@@ -40,18 +40,19 @@ Each route's climbs are timed separately, so a best on one doesn't count on anot
 ## Installing
 
 This is a test build for Linux x86-64 with a Vulkan GPU, packed as
-`veloverse-linux-<date>-<time>.tar.gz`. It unpacks to one folder, `package_snap`:
+`veloverse-linux-<date>-<time>.tar.gz`. It unpacks to one folder, `package_<date>`, so it sits
+beside an earlier build's `package_snap` without touching it:
 
 ```sh
 tar -xzf veloverse-linux-<date>-<time>.tar.gz
-cd package_snap/Linux && ./Veloverse.sh
+cd package_<date>/Linux && ./Veloverse.sh
 ```
 
 NixOS can't start the game directly. Run it through the repo's build environment instead, from
 `veloverse/` in a checkout:
 
 ```sh
-nix run . -- --here /full/path/to/package_snap/Linux/Veloverse.sh
+nix run . -- --here /full/path/to/package_<date>/Linux/Veloverse.sh
 ```
 
 The folder can sit anywhere, and you can delete it to uninstall. Your profile, rides, workouts
@@ -77,62 +78,57 @@ Bluetooth (BlueZ / libdbus), or bridge them through your phone over Wi-Fi. Video
 the start and pause menus: overall quality, individual scalability groups, render scale,
 frame-rate cap and VSync.
 
-## What's new since 1.0.0 (7 December)
+## What's new since the last test build (21 December)
 
-- **Music:** a menu theme that fades out as you set off, short tunes when you finish a ride or a
-  workout or set a new best, and a Music volume in Settings > Sounds.
-- **New rider and bikes:** a more detailed rider and road bike. In Settings > Kit you can now
-  choose a male or female rider and one of eight bikes (road, endurance, gravel and time trial,
-  two colors each).
-- **New sounds:** the bike now sounds like a bike. A pedalling loop follows your cadence and
-  power, coasting and freewheel ticking fade in when you stop pedalling, and the wheel winds down
-  as you roll to a stop. A tick counts down the last five seconds of each workout block, and a
-  chime marks the start of a timed climb or a new lap of a looping route. The bike sounds follow
-  the Bike slider; the ticks and chime follow Music volume.
-- **Strava:** connect your account in Settings > Strava, then upload a ride from its review and
-  open it with View on Strava, or turn on automatic upload. You need your own free Strava API app
-  (Strava asks for a subscription); the page walks you through it.
-- **Harbor Isle:** a walking pair and a passing cyclist on the promenade, and boats that keep
-  bobbing when you arrive at the harbor in the middle of a ride.
-- **Greenwood:** a floor of ferns and leaf litter under the trees.
-- **Coast and mountains:** continuous guardrails with finished ends on the coast road, repaired
-  sea cliffs at the turnouts, layered rock walls on Vael, and cleaner snow, rocks and road edges
-  on Frostholm.
-- **Paths:** grass now stops at the edge of the gravel paths.
-
+- **Unlocks:** riding now earns bikes and kits. Road Midnight is open from the start; the other
+  bikes open at rider levels 2, 3, 5, 7, 10, 13 and 16, three kits at levels 4, 6 and 9, and four
+  more kits for goals (ride every route, PRs on 3 climbs, 30 km in a week, 1,000 m climbed).
+  Settings > Kit says what opens each, the start menu and ride summary show goal progress, and the
+  summary offers "Try it on". A bike your profile already rides stays yours.
+- **Rider movement:** the rider now leans into bends, pedals through the shoulders, breathes and
+  reacts to speed and effort, with hands on the bars and feet on the pedals. The Motion setting
+  scales it; Off keeps the plain animation.
+- **Rider's hips:** the pinch at the hips and the faceted shorts are fixed, the shorts are matte,
+  and the rider's textures stay sharp.
+- **Power panel:** a grid of four stats you choose, under power, W/kg and zone. Set them in
+  Settings > Power panel, or click one while paused. A stat with no sensor shows a dash.
+- **Harbor promenade:** laid in concrete slabs with straight lawn edges, and a sharper dirt path.
+- **Coast guardrails:** fitted end to end, bent round tight corners, with their tops in line.
+- **Vael:** darker, more varied grass with no mint or blue cast, and more broken-up rock.
+- **Sea sound:** the surf now fades with distance, height and trees as you leave the coast.
+- **Grass:** how far grass is drawn is now separate from what is kept loaded, nearby grass arrives
+  first, and the Moor keeps more graphics memory free.
 ## Please check
 
-1. **Menu music and ride tunes:** the music loops without a jump, fades when you ride, and comes
-   back afterwards. Finish a ride and a workout. Is the Music slider right?
-2. **Rider and bikes** (Settings > Kit): try the male and the female rider, and all eight bikes:
-   Road Midnight, Road Coral, Endurance Jade, Endurance Pearl, Gravel Ochre, Gravel Sage, TT Ion
-   and TT Orchid. Look for hands, feet and hips coming off the bike, the bike computer sitting
-   wrong, and colors landing on the wrong part. Every bike is open for now; unlocking by level
-   comes later.
-3. **Choices stick:** pick a rider and bike, quit, start again. Are both still chosen?
-4. **Sounds** (nobody has listened to them in the game yet):
-   - Can you hear the bike under the wind and tires, especially at speed?
-   - Stop pedalling and start again. Is the crossfade between pedalling and coasting clean?
-   - On a long pedal and a long coast, is there a click where a loop repeats?
-   - Does the ticking sound right while coasting, and as you slow to a stop?
-   - In a workout, listen for the countdown ticks; on a climb or a new lap, the chime. Are they
-     the right volume? The chime lasts 2.7 seconds: is that too long?
-5. **Strava:** connect, upload one ride, open the link, then upload the same ride again.
-6. **Harbor boats:** start in Greenwood and ride into the harbor. Are the boats moving?
-7. **Greenwood:** does the forest floor look right, is anything growing on the road, and is the
-   frame rate still comfortable?
-
+1. **Unlocks:** finish a ride and read the summary. Do the level, unlock and goal bars make sense
+   and fit on screen? Open Settings > Kit: does each locked bike and kit say how to get it? To
+   look at a locked bike anyway, start with `-RideBike=tt_ion` (or another bike's name).
+2. **Rider** (Chase view, and look left or right): hips, thighs and shorts through the pedal
+   stroke, for both riders. Does the movement look natural in bends, at speed and coasting? Do
+   hands or feet slip off?
+3. **Power panel:** choose your four stats, quit and start again. Are they still there?
+4. **Harbor promenade:** ride the Harbor & Viaduct Loop. Do the slabs and lawn edges look real up
+   close?
+5. **Coast guardrails** (Grand Tour, from about 2.5 km): any gaps, steps, overlaps or rails
+   floating off the road?
+6. **Vael:** is the grass a believable colour, and the rock less blotchy?
+7. **Sea sound:** ride from the coast into Greenwood. Does the surf fade away smoothly?
+8. **Frame rate and grass:** especially on the Moor and on High, does it stay comfortable, and can
+   you see where the grass ends?
 ## Not in yet
 
-- **Unlocks on screen:** every bike and kit is open. The levels and goals that will earn them
-  aren't shown anywhere yet: no locks, progress or unlock messages.
+- **Standing pedalling:** the rider stays in the saddle.
+- **Wind on the bridges.**
+- **Vael's slopes:** only its grass and rock changed; the slopes themselves are still to do.
+- **Walkers:** no new ones since the last build.
+- **Gestures:** the rider doesn't wave or gesture.
 - **A brake sound:** the game has no braking to play it on.
 - **Windows:** this test build is Linux only.
-
 ## Known issues
 
 - Rare GPU device loss (about 1 in 50 rides).
 - Rare hang on load and rare crash on quit.
+- Small patches can show behind the female rider's knees.
 - The world's look is still being improved toward its target: verge grass is thin in places, and
   harbour buildings still repeat.
 
