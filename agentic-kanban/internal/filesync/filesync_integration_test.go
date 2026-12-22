@@ -334,6 +334,9 @@ func TestFileEditsReachTheDatabase(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.eventually("the delete", func() bool { _, ok := f.dbTicket("existing"); return !ok })
+	// The row goes before its event is published. This sync waits for the one
+	// that deleted it, which publishes while it still holds the board.
+	f.sync()
 
 	f.rec.mu.Lock()
 	types := slices.Clone(f.rec.types)
