@@ -39,8 +39,8 @@ async function watchAnswers(page: Page, opts: { fail?: boolean; delivered?: bool
   return sent;
 }
 
-// A question on a ticket the app can open. The in-memory server runs no file
-// sync, so the database row that gives a ticket its id is made here.
+// A question on a ticket the app can open: the database row that gives a ticket
+// its id is made here rather than waiting for file sync to adopt one.
 async function askOnOpenableTicket(
   board: Board,
   repo: string,

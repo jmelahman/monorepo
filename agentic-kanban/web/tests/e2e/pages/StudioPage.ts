@@ -64,6 +64,17 @@ export class StudioPage {
     this.newTicketButton = page.getByRole("button", { name: "New ticket", exact: true });
   }
 
+  // showOnlyBoard hides every other board on the server from the page, for a
+  // test of what Studio does with "the first board". Call it before goto.
+  async showOnlyBoard(boardId: number) {
+    await this.page.route("**/api/boards", async (route) => {
+      if (route.request().method() !== "GET") return route.fallback();
+      const response = await route.fetch();
+      const boards = (await response.json()) as { id: number }[];
+      await route.fulfill({ response, json: boards.filter((b) => b.id === boardId) });
+    });
+  }
+
   async goto(directorBoardId?: number) {
     if (directorBoardId != null) await primeStudio(this.page, directorBoardId);
     await this.page.goto("/");

@@ -436,6 +436,9 @@ test.describe("Studio board view", () => {
 
 seedTest("N creates on the first board when there is no director", async ({ page, seed }) => {
   const studio = new StudioPage(page);
+  // With no director, New ticket goes to the first board listed, which is any
+  // board an earlier test or a second suite left on the server.
+  await studio.showOnlyBoard(seed.board.id);
   await studio.goto();
   await expect(studio.overview).toContainText(seed.ticket.title);
 
