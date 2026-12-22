@@ -90,7 +90,7 @@ ue_private_home() {
 		if ! { exec {ue_home_fd}>>"$ue_home/.veloverse-lock" && flock -x -n "$ue_home_fd"; }; then
 			rc=1
 			if [ -n "$ue_home_fd" ]; then
-				exec {ue_home_fd}>&- 2>/dev/null || true
+				{ exec {ue_home_fd}>&-; } 2>/dev/null || true
 				ue_home_fd=
 			fi
 			rm -rf -- "$ue_home"
@@ -109,7 +109,7 @@ ue_home_release() {
 		ue_home=
 	fi
 	if [ -n "${ue_home_fd:-}" ]; then
-		exec {ue_home_fd}>&- 2>/dev/null || true
+		{ exec {ue_home_fd}>&-; } 2>/dev/null || true
 		ue_home_fd=
 	fi
 }

@@ -550,6 +550,26 @@ def test_unreal_home_legacy_pruning_checks_age_and_proc():
         assert ue_config.prune_unreal_homes(cache, now=now, proc=root / "no-proc") == []
         assert unused.exists()
 
+        # Missing self/ns/pid link keeps all legacy homes.
+        assert ue_config.prune_unreal_homes(cache, now=now, proc=proc) == []
+        assert unused.exists()
+
+        # Non-initial PID namespace keeps all legacy homes (sibling processes are invisible).
+        ns_link = proc / "self" / "ns" / "pid"
+        ns_link.parent.mkdir(parents=True)
+        ns_link.symlink_to("pid:[4026532222]")
+        assert ue_config.prune_unreal_homes(cache, now=now, proc=proc) == []
+        assert unused.exists()
+
+        # Switch to the initial PID namespace for the remaining checks.
+        ns_link.unlink()
+        ns_link.symlink_to(ue_config.INIT_PID_NS)
+
+        # Unreadable self/ns/pid keeps all legacy homes.
+        with patch.object(ue_config.os, "readlink", side_effect=PermissionError):
+            assert ue_config.prune_unreal_homes(cache, now=now, proc=proc) == []
+            assert unused.exists()
+
         # Unreadable same-UID environ keeps all legacy homes.
         bad_env = proc / "202" / "environ"
         bad_env.parent.mkdir(parents=True)
@@ -562,7 +582,7 @@ def test_unreal_home_legacy_pruning_checks_age_and_proc():
         finally:
             bad_env.chmod(0o600)
 
-        # Readable /proc removes only the >24 h unused legacy home.
+        # Initial PID namespace with readable /proc removes only the >24 h unused legacy home.
         removed = ue_config.prune_unreal_homes(cache, now=now, proc=proc)
         assert removed == [unused]
         assert not unused.exists()

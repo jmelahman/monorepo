@@ -23,6 +23,8 @@ EPIC_CACHES = {
 LOCK_NAME = ".veloverse-lock"
 PRUNE_LOCK_NAME = ".prune.lock"
 LEGACY_MAX_AGE_S = 24 * 60 * 60
+# Linux PROC_PID_INIT_INO: only the initial PID namespace sees every process on the host.
+INIT_PID_NS = "pid:[4026531836]"
 
 
 def seed_epic(source, target, relative=Path()):
@@ -64,7 +66,14 @@ def lock_home(scratch):
 
 
 def _proc_homes(proc=Path("/proc")):
-    """Return normalized HOME values across same-UID processes, or None if unreadable."""
+    """Return normalized HOME values across same-UID processes, or None if incomplete."""
+    # Inside another PID namespace, sibling sandboxes' processes are absent rather than unreadable.
+    try:
+        pid_ns = os.readlink(proc / "self" / "ns" / "pid")
+    except OSError:
+        return None
+    if pid_ns != INIT_PID_NS:
+        return None
     homes = set()
     uid = os.getuid()
     try:

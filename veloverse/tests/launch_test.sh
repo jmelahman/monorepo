@@ -147,9 +147,22 @@ if [ ! -w "$HOME/.config/Epic" ]; then
 	flock -x -n "$held_fd"
 	for opts in "set -eu" "set -u -o pipefail"; do
 		# shellcheck disable=SC2016 # expanded by the inner bash
-		run 0 bash -c "$opts"'; . "$1/ue_env.sh"; ue_private_home "$1"; [ -n "$ue_home" ]; [ -d "$ue_home/.config/Epic" ]; ue_home_release; [ -z "$ue_home" ]' \
+		run 0 bash -c "$opts"'; . "$1/ue_env.sh"; ue_private_home "$1"; [ -n "$ue_home" ]; [ -d "$ue_home/.config/Epic" ]; ue_home_release; [ -z "$ue_home" ]; echo "stderr-after-release" >&2' \
 			caller "$scripts"
+		says "stderr-after-release"
 	done
+	# A failed flock inside ue_private_home must leave the caller's stderr intact.
+	mkdir -p "$tmp/fakebin"
+	cat >"$tmp/fakebin/flock" <<'FLOCK_STUB'
+#!/usr/bin/env bash
+for arg; do [ "$arg" = "-n" ] && exit 1; done
+exit 0
+FLOCK_STUB
+	chmod +x "$tmp/fakebin/flock"
+	# shellcheck disable=SC2016 # expanded by the inner bash
+	run 0 env PATH="$tmp/fakebin:$PATH" bash -c 'set -u; . "$1/ue_env.sh"; if ue_private_home "$1"; then exit 99; fi; echo "stderr-after-fail" >&2' \
+		caller "$scripts"
+	says "stderr-after-fail"
 	[ ! -e "$unreal_cache/home-stale" ] || fail "unlocked leftover home was not removed"
 	[ -d "$unreal_cache/home-locked" ] || fail "locked home was removed"
 	[ -d "$persistent" ] || fail "ddc was touched"
