@@ -1084,6 +1084,79 @@ def cliffs(out, g, bio, road, rng, taken):
     print(f"cliffs: {counts}", flush=True)
 
 
+# The Moor's tors (art-direction fix 10): weathered rock breaking its smooth painted hillsides.
+TOR_BOX = (3000.0, 10000.0, -6400.0, -200.0)  # m: x from, x to, y from, y to
+TOR_SLOPE, TOR_LOW = 0.55, 40.0  # on slopes past this, above this height (m)
+TOR_SPACING, TOR_REACH, TOR_MOST = 36.0, (14.0, 120.0), 2000
+# (mesh, size m, scale range); a tor is one of the first and two to five of the rest.
+TOR_CROWNS = [
+    (f"{ROCK_PACK}/SM_Rock_C", 9.6, (0.5, 0.9)),
+    (f"{ROCK_PACK}/SM_Rock_A", 14.7, (0.3, 0.55)),
+]
+TOR_STONES = [
+    (ms("mountain", "tundra_boulder"), 2.9, (0.8, 1.9)),
+    (ms("mountain", "limestone_rocks"), 2.3, (0.9, 2.0)),
+    (f"{ROCK_PACK}/SM_Rock_C", 9.6, (0.2, 0.35)),
+]
+
+
+def moor_tors(out, g, road, rng):
+    """Clusters of rock standing out of the Moor's steep ground within sight of the road: a crown
+    and stones run out down the slope, leant with it so they stand proud instead of sinking in
+    (cliffs' faces there were wholly under the hillside). It draws from its own stream and
+    reads nothing placed before it, so it can be placed on its own."""
+    out.group("MoorTors", cull=0)
+    s = 2
+    idx = (np.arange(g.h[::s, ::s].shape[0]) * s - (g.n - 1) / 2) * g.spacing
+    y, x = np.meshgrid(idx, idx, indexing="ij")
+    x0, x1, y0, y1 = TOR_BOX
+    pick = (x > x0) & (x < x1) & (y > y0) & (y < y1)
+    pick &= (g.slope[::s, ::s] > TOR_SLOPE) & (g.h[::s, ::s] > TOR_LOW)
+    x, y = x[pick], y[pick]
+    near = road.dist(x, y)
+    keep = (near > TOR_REACH[0]) & (near < TOR_REACH[1])
+    x, y, near = x[keep], y[keep], near[keep]
+    taken, tors = {}, 0
+    gy, gx = np.gradient(g.h, g.spacing)
+
+    def seat(px, py, mesh, size, scale):
+        dx, dy = g.at(gx, px, py), g.at(gy, px, py)
+        lie = math.degrees(math.atan(math.hypot(dx, dy)))
+        down = math.degrees(math.atan2(-dy, -dx))
+        turn = rng.uniform(-35, 35)
+        z = g.surface(px, py) - size * scale * 0.12
+        pitch = -0.6 * lie * math.cos(math.radians(turn))
+        roll = rng.uniform(-8, 8)
+        out.add("MoorTors", mesh, px, py, z, down + turn, scale, pitch, roll, mark=(150, 140, 130))
+
+    for k in np.argsort(near + rng.uniform(0.0, 120.0, len(near))):
+        px, py = float(x[k]), float(y[k])
+        cx, cy = int(px // TOR_SPACING), int(py // TOR_SPACING)
+        if any(
+            math.hypot(px - qx, py - qy) < TOR_SPACING
+            for i in (cx - 1, cx, cx + 1)
+            for j in (cy - 1, cy, cy + 1)
+            for qx, qy in taken.get((i, j), ())
+        ):
+            continue
+        if float(road.rail_dist(px, py)) < 10.0 + RAIL_CLEAR_PAD:
+            continue
+        taken.setdefault((cx, cy), []).append((px, py))
+        mesh, size, scales = TOR_CROWNS[rng.integers(len(TOR_CROWNS))]
+        scale = rng.uniform(*scales)
+        seat(px, py, mesh, size, scale)
+        for _ in range(rng.integers(2, 6)):
+            mesh, size2, scales = TOR_STONES[rng.integers(len(TOR_STONES))]
+            a, d = rng.uniform(0, 2 * math.pi), rng.uniform(0.3, 0.9) * size * scale
+            sx, sy = px + math.cos(a) * d, py + math.sin(a) * d
+            if road.dist(sx, sy) > TOR_REACH[0]:
+                seat(sx, sy, mesh, size2, rng.uniform(*scales))
+        tors += 1
+        if tors >= TOR_MOST:
+            break
+    print(f"moor_tors: {tors} of {len(near)} sites", flush=True)
+
+
 def sea_stacks(out, g, bio, road, rng):
     """Stacks standing in the sea off the cliffed shores, within sight of the road, and rocks
     heaped at those cliffs' feet."""
@@ -7907,6 +7980,7 @@ def main(allow_guardrail_fallback=False):
     # world"); power_line() stays for a later setting that wants them.
     taken = taken + rocks(out, g, bio, road, np.random.default_rng([SEED, 3]))
     cliffs(out, g, bio, road, np.random.default_rng([SEED, 4]), taken)
+    moor_tors(out, g, road, np.random.default_rng([SEED, 32]))
     sea_stacks(out, g, bio, road, np.random.default_rng([SEED, 5]))
     # Their own stream, so adding them moved nothing placed before.
     cairns(out, g, bio, road, np.random.default_rng(SEED + 12), taken)

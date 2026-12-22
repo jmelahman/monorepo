@@ -194,9 +194,10 @@ PRESETS["world"] = {
         # Verge is the bare sand beside the road in the desert and on the beaches
         # (make_world_level.py): Desert's sand with no mix and no GRASS row, so nothing grows.
         "Verge": ("desert", "bright_desert_sand", (1.0, 1.0, 1.0)),
-        # The Moor's heath (make_world_level.py): a dull moss floor under the heather, as the
-        # alpine preset's "Desert" is, with gravel and bare soil through it.
-        "Heath": ("forest", "mossy_forest_floor", (1.0, 1.0, 1.0)),
+        # The Moor's heath (make_world_level.py): bare peat between the heather, with stony
+        # gravel through it. The moss floor used until 22 Dec was near black under its tint
+        # beside the pale gravel: the gaps between clumps read as holes (art-direction fix 10).
+        "Heath": ("forest", "soil_mud", (1.0, 1.0, 1.0)),
         # Frostholm's snow: the scanned snow cover (grain and dirty melt flecks in its D/N/M)
         # instead of smooth wet sand, tiled at drift scale (TILE_CM); its height shade keeps the
         # blue hollows and white crests.
@@ -232,9 +233,10 @@ PRESETS["world"] = {
         # 15 Nov: nearer the sand, as its patches read as dark blotches on the dunes (wf_70000).
         "Desert mix": (0.16, 0.115, 0.07),
         "Verge": (0.2, 0.15, 0.09),
-        # Heath: the alpine heath's floor, a little browner, and its grey-brown gravel.
-        "Heath": (0.20, 0.18, 0.085),
-        "Heath mix": (0.24, 0.21, 0.16),
+        # Heath: warm dark peat and grey-brown stones within twice its brightness, so the gaps
+        # read as ground and not as holes.
+        "Heath": (0.75, 0.72, 0.80),
+        "Heath mix": (0.20, 0.19, 0.18),
         # Darker and warmer than Forest's open floor, as shaded litter is (Gemini, g7).
         "Litter": (0.26, 0.18, 0.085),
         # Warm natural coastal beach sand instead of dark mud; wet waterline darker.
@@ -259,7 +261,7 @@ PRESETS["world"] = {
         "Dirt": 0.0,
         "Dirt mix": 0.0,
         "Heath": 0.2,
-        "Heath mix": 0.3,
+        "Heath mix": 0.45,
         "Litter": 0.25,
     },
     # Past the heather's cull the heath takes its colour (MI_Heath's olive and rust, a little
@@ -292,7 +294,7 @@ PRESETS["world"] = {
     # Cliff-scan tiles in cm (their scans are 20-30 m faces, not 2 m ground patches): near
     # planes and cracks read first, and the far 6x sample tiles at ~75 m so one face spans the
     # wall rather than repeating cell-sized clumps.
-    "TILE_CM": {"granite_cliff_rivav": 1200.0, "sharp_cliff": 1300.0},
+    "TILE_CM": {"granite_cliff_rivav": 1200.0, "sharp_cliff": 1300.0, "soil_mud": 220.0},
     "EDGE_NOISE": {"Rock": 1.6},
     "SIDE_FAR": True,
     # Vael's and the Moor's cut banks: broken stone close by, under the cliff scans' 12 m tiles.
@@ -355,6 +357,8 @@ PRESETS["world"] = {
             ("shared", "dense_flat_sedge", 4.5, 3200, 5500),
             ("mountain", "cotton_grass", 3.0, 3200, 5500),
             ("forest", "nordic_forest_rock_small", 0.5, 6000, 9000),
+            # Small stones lying in the peat between clumps, 8-35 cm (the scan is 0.6-1.2 m).
+            ("forest", "nordic_forest_rock_small", 4.0, 6000, 9000, (0.14, 0.32)),
             ("mountain", "tundra_boulder", 0.05, 12000, 16000),
         ),
         "Sand": (

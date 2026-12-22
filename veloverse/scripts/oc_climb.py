@@ -504,10 +504,12 @@ def _graph(name, folder):
 
 
 # A path on sand has no mesh (make_world_level.sandy_points): the ground draws it, packed flat,
-# a little darker and with two faint wheel ruts, so the dunes run into it with no edge. Every
-# mesh strip drew a ruled crease there however it was sunk, skirted or blended (v115 to v118).
+# in the path mesh's own dirt (climb_world.path_material) with two faint wheel ruts, so the dunes
+# run into it with no edge. Every mesh strip drew a ruled crease there however it was sunk,
+# skirted or blended (v115 to v118). The sand's colour merely darkened read as a paler tan track
+# where the brown one stopped (Moor & Sea Cliffs, 11,170 m).
 TRACK_HALF = 1.2  # m: make_world_level.PATH_HALF
-TRACK_DARK, TRACK_RUT, TRACK_FLAT = 0.58, 0.72, 1.0  # 0.84/0.9/0.75 barely read (v119, g5m)
+TRACK_RUT, TRACK_FLAT = 0.72, 0.6  # flat 1.0 left none of the dirt's pebbles
 TRACK_RUT_AT = 0.55  # m each side of the centre
 
 
@@ -527,13 +529,28 @@ def _sand_track(g, tex, colour, normal, rough):
     rut = g.link(g.add(across, -TRACK_RUT_AT), g.node(unreal.MaterialExpressionAbs))
     rut = g.saturate(g.add(g.mul(rut, -5.0), 1.0))  # 0.2 m each side of the rut's line
     rut = g.mul(rut, g.world_noise(0.01, 0.4, 1.0, 2))
-    shade = g.lerp(g.const(1.0), g.param("Track dark", TRACK_DARK), on)
-    shade = g.mul(shade, g.lerp(g.const(1.0), g.param("Track rut", TRACK_RUT), g.mul(rut, on)))
-    colour = g.mul(colour, shade)
+    # The path mesh's colour: its scan at its tile, tint, macro shade, worn middle and share of
+    # the ground's colour, so the two match where the mesh ends.
+    cw = _old_build()
+    scan = g.texture_set(cw.PATH_SCAN, cw.PATH_TILE)
+    dirt = g.mul(scan["diff"], g.world_noise(0.0015, 0.88, 1.1, 3))
+    worn = g.saturate(g.mul(g.add(g.mul(across, 1.0 / TRACK_HALF), -0.55), -2.5))
+    dirt = g.lerp(dirt, g.mul(dirt, 0.86), g.mul(worn, 0.8))
+    dirt = g.mul(dirt, g.param("Track tint", cw.PATH_TINT))
+    dirt = g.lerp(dirt, g.mul(colour, 0.38), g.const(cw.PATH_GROUND_SHARE))
+    dirt = g.mul(dirt, g.lerp(g.const(1.0), g.param("Track rut", TRACK_RUT), g.mul(rut, on)))
+    colour = g.lerp(colour, dirt, on)
     up = g.const((0.0, 0.0, 1.0))
-    normal = g.lerp(normal, up, g.mul(on, g.param("Track flat", TRACK_FLAT)))
-    rough = g.lerp(rough, g.const(0.9), on)
+    flat = g.lerp(scan["nor"], up, g.param("Track flat", TRACK_FLAT))
+    normal = g.lerp(normal, flat, on)
+    rough = g.lerp(rough, g.const(0.95), on)
     return colour, normal, rough
+
+
+# The Moor in the world level, as (start cm, soft edge cm) along +x, +y, -y and height.
+MOOR_WEST, MOOR_NORTH, MOOR_SOUTH = (300000, 60000), (-640000, 40000), (-20000, 60000)
+MOOR_LOW = (3000, 3000)
+MOOR_ROCK_HEATH = 0.85
 
 
 class Ground:
@@ -701,6 +718,27 @@ class Ground:
             base["colour"] = g.mul(base["colour"], _vael_tint(g, here, VAEL_TINT, VAEL_PATCH_TINT))
         return base
 
+    def moor_rock(self, rock, heath):
+        """Peat and heather growing over the Moor's steep rock in ragged patches. The landscape
+        paints whole hillsides Rock, which at 7 m a sample read as one smooth grey mound
+        (art-direction fix 10); the Moor's tors (make_features.moor_tors) are its hard rock."""
+        g = self.g
+        here = g.node(unreal.MaterialExpressionWorldPosition)
+
+        def ramp(value, start, span):
+            return g.saturate(g.mul(g.add(value, -start), 1.0 / span))
+
+        x, y = g.mask(here, "r"), g.mask(here, "g")
+        box = g.mul(ramp(x, *MOOR_WEST), ramp(y, *MOOR_NORTH))
+        box = g.mul(box, ramp(g.mul(y, -1.0), *MOOR_SOUTH))
+        box = g.mul(box, ramp(self.height, *MOOR_LOW))  # not the sea cliffs
+        # Patches tens of metres across with ragged edges a few metres wide.
+        noise = g.add(g.world_noise(1.0 / 1600, -1.3, 1.9, 4), g.world_noise(1.0 / 350, -0.8, 0.8))
+        grown = g.saturate(g.add(noise, g.add(heath["height"], g.mul(rock["height"], -1.0))))
+        share = g.mul(g.mul(grown, box), g.param("Moor rock heath", MOOR_ROCK_HEATH))
+        for key in ("colour", "normal", "rough"):
+            rock[key] = g.lerp(rock[key], heath[key], share)
+
     def near_detail(self, name, base):
         """Broken stone over a cliff scan close by (NEAR_DETAIL), on the same three planes: at 12 m
         a tile the scan alone has nothing smaller than a boulder, so a cut bank read as putty."""
@@ -736,6 +774,8 @@ class Ground:
                 amount = g.param(f"{name} edge noise", EDGE_NOISE[name])
                 wander = g.mul(g.world_noise(1.0 / 600, -0.5, 0.5, 3), amount)
                 edges[name] = g.add(layers[name]["height"], wander)
+        if GROUND == "/Game/World" and "Rock" in layers and "Heath" in layers:
+            self.moor_rock(layers["Rock"], layers["Heath"])
         outputs = {}
         for prop in ("colour", "normal", "rough"):
             blend = g.node(unreal.MaterialExpressionLandscapeLayerBlend)
