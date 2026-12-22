@@ -15,6 +15,7 @@ import (
 	"github.com/jmelahman/kanban/internal/client"
 	"github.com/jmelahman/kanban/internal/db"
 	"github.com/jmelahman/kanban/internal/director"
+	"github.com/jmelahman/kanban/internal/kanbantest"
 	"github.com/jmelahman/kanban/internal/sandbox"
 )
 
@@ -1020,29 +1021,269 @@ func TestLandDoneDryRunRemovesNothingWithChangedPatchID(t *testing.T) {
 	}
 }
 
-func TestLandDoneKeepsWorktreeWhenSessionStillRunning(t *testing.T) {
-	f := newLandFixture(t, "Running Session")
-	commitFile(t, f.wt(), "feature.txt", "feature\n", "feat(kanban): running session work")
+func TestLandDoneRemovesWorktreeWhenIdleAgentAndSandboxAlive(t *testing.T) {
+	f := newLandFixture(t, "Idle Live Agent")
+	commitFile(t, f.wt(), "feature.txt", "feature\n", "feat(kanban): idle live agent work")
 	branch := f.sess.BranchName
-	if err := f.e.store.UpdateSessionLifecycle(context.Background(), f.sess.ID, db.SessionStatusWorking, nil, nil, nil, nil); err != nil {
-		t.Fatal(err)
+	ctx := context.Background()
+
+	// Start the session and a real agent process so both SandboxRunning and
+	// AgentRunning genuinely return true while the session sits at idle.
+	resp := f.e.post(fmt.Sprintf("/api/sessions/%d/start", f.sess.ID), nil)
+	assertStatus(t, resp, http.StatusOK)
+	started := decodeJSON[db.Session](t, resp)
+	t.Cleanup(func() { _ = f.e.sessions.Stop(context.Background(), started.ID) })
+
+	ok, err := f.e.sessions.StartAgent(ctx, &started, "opencode", []string{"sleep", "60"}, f.wt())
+	if err != nil || !ok {
+		t.Fatalf("StartAgent = %v, %v; want true, nil", ok, err)
+	}
+	if started.Status != db.SessionStatusIdle {
+		t.Fatalf("started status = %q, want idle", started.Status)
+	}
+	if started.ContainerID == nil || *started.ContainerID == "" {
+		t.Fatalf("started session has no container id: %+v", started)
+	}
+	if !f.e.sessions.SandboxRunning(*started.ContainerID) {
+		t.Fatalf("expected SandboxRunning(%q) to be true", *started.ContainerID)
+	}
+	if !f.e.sessions.AgentRunning(started.ID) {
+		t.Fatalf("expected AgentRunning(%d) to be true", started.ID)
 	}
 
-	resp := f.postLand(t, map[string]any{"move_to_done": true}, map[string]string{
+	resp = f.postLand(t, map[string]any{"move_to_done": true}, map[string]string{
+		api.ActorHeader: director.Actor,
+	})
+	assertStatus(t, resp, http.StatusOK)
+	res := decodeJSON[client.LandResult](t, resp)
+	if res.RemovedWorktree != f.wt() {
+		t.Fatalf("removed_worktree = %q, want %q (warnings=%v)", res.RemovedWorktree, f.wt(), res.Warnings)
+	}
+	if _, err := os.Stat(f.wt()); !os.IsNotExist(err) {
+		t.Fatalf("worktree still exists after landing idle session: %v", err)
+	}
+	if branchExists(t, f.repo(), branch) {
+		t.Fatalf("branch %s still exists after landing idle session", branch)
+	}
+	if f.e.sessions.AgentRunning(started.ID) {
+		t.Fatalf("agent should be stopped after landing idle session")
+	}
+	if f.e.sessions.SandboxRunning(*started.ContainerID) {
+		t.Fatalf("sandbox should be stopped after landing idle session")
+	}
+	sess, err := f.e.store.GetSession(ctx, started.ID)
+	if err != nil {
+		t.Fatalf("session row should be kept: %v", err)
+	}
+	if sess.Status != db.SessionStatusStopped {
+		t.Fatalf("session status = %q, want stopped", sess.Status)
+	}
+	if sess.WorktreeCleanedAt == nil {
+		t.Fatalf("idle session was not marked cleaned up")
+	}
+}
+
+func TestLandDoneKeepsWorktreeWhenSessionBusy(t *testing.T) {
+	for _, status := range []string{
+		db.SessionStatusStarting,
+		db.SessionStatusWorking,
+		db.SessionStatusAwaitingPerm,
+	} {
+		t.Run(status, func(t *testing.T) {
+			f := newLandFixture(t, "Busy "+status)
+			commitFile(t, f.wt(), "feature.txt", "feature\n", "feat(kanban): busy session work")
+			branch := f.sess.BranchName
+			if err := f.e.store.UpdateSessionLifecycle(context.Background(), f.sess.ID, status, nil, nil, nil, nil); err != nil {
+				t.Fatal(err)
+			}
+
+			resp := f.postLand(t, map[string]any{"move_to_done": true}, map[string]string{
+				api.ActorHeader: director.Actor,
+			})
+			assertStatus(t, resp, http.StatusOK)
+			res := decodeJSON[client.LandResult](t, resp)
+			if res.RemovedWorktree != "" {
+				t.Fatalf("removed_worktree = %q, want none while session is %s", res.RemovedWorktree, status)
+			}
+			wantWarn := "session is " + status
+			if !strings.Contains(strings.Join(res.Warnings, " "), wantWarn) {
+				t.Fatalf("warnings = %v, want %q", res.Warnings, wantWarn)
+			}
+			if _, err := os.Stat(f.wt()); err != nil {
+				t.Fatalf("worktree of %s session should be kept: %v", status, err)
+			}
+			if !branchExists(t, f.repo(), branch) {
+				t.Fatalf("branch %s of %s session should be kept", branch, status)
+			}
+			sess, err := f.e.store.GetSession(context.Background(), f.sess.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if sess.WorktreeCleanedAt != nil {
+				t.Fatalf("busy (%s) session was marked cleaned up", status)
+			}
+		})
+	}
+}
+
+func TestLandDoneKeepsWorktreeWhenSessionReviewing(t *testing.T) {
+	rec := &kanbantest.NoticeRecorder{}
+	a := newAutoReviewBoard(t, rec)
+	started := filepath.Join(a.e.dir, "review-started")
+	release := filepath.Join(a.e.dir, "review-release")
+	t.Cleanup(func() {
+		_ = os.WriteFile(release, []byte("go\n"), 0o644)
+	})
+	writeReviewerScript(t, `
+cat > /dev/null
+: > `+shellQuote(started)+`
+while [ ! -f `+shellQuote(release)+` ]; do sleep 0.05; done
+printf 'LGTM\nlooks good\n'
+`)
+
+	a.put(t, "Doing")
+	resp := a.e.post(fmt.Sprintf("/api/tickets/%d/session", a.tk.ID), nil)
+	assertStatus(t, resp, http.StatusCreated)
+	sess := decodeJSON[db.Session](t, resp)
+	mustGit(t, sess.WorktreePath, "add", "-A")
+	mustGit(t, sess.WorktreePath, "commit", "-q", "-m", "session files")
+	commitFile(t, sess.WorktreePath, "feature.txt", "feature\n", "feat(kanban): reviewed work")
+	useHarness(t, a, &sess)
+	if err := a.e.store.UpdateSessionLifecycle(t.Context(), sess.ID, db.SessionStatusWorking, nil, nil, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	a.activity(t, &sess, "finished")
+
+	waitFor(t, 5*time.Second, "reviewer to start", func() bool {
+		_, err := os.Stat(started)
+		return err == nil
+	})
+	// Confirm the DB row stays idle while the reviewing overlay is active.
+	stored, err := a.e.store.GetSession(t.Context(), sess.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if stored.Status != db.SessionStatusIdle {
+		t.Fatalf("stored status = %q, want idle while reviewing overlay is active", stored.Status)
+	}
+	foundReviewing := false
+	for _, s := range autoReviewStateSessions(t, a) {
+		if s.ID == sess.ID && s.Status == db.SessionStatusReviewing {
+			foundReviewing = true
+		}
+	}
+	if !foundReviewing {
+		t.Fatalf("board state did not expose session %d as reviewing", sess.ID)
+	}
+
+	landPath := fmt.Sprintf("/api/boards/%d/tickets/%s/land", a.board.ID, a.tk.Slug)
+	resp = a.e.sendAs(http.MethodPost, landPath, map[string]any{"move_to_done": true}, map[string]string{
 		api.ActorHeader: director.Actor,
 	})
 	assertStatus(t, resp, http.StatusOK)
 	res := decodeJSON[client.LandResult](t, resp)
 	if res.RemovedWorktree != "" {
-		t.Fatalf("removed_worktree = %q, want none while session running", res.RemovedWorktree)
+		t.Fatalf("removed_worktree = %q, want none while session is reviewing", res.RemovedWorktree)
 	}
-	if !strings.Contains(strings.Join(res.Warnings, " "), "session is still running") {
-		t.Fatalf("warnings = %v, want running-session warning", res.Warnings)
+	if !strings.Contains(strings.Join(res.Warnings, " "), "session is reviewing") {
+		t.Fatalf("warnings = %v, want %q", res.Warnings, "session is reviewing")
 	}
-	if _, err := os.Stat(f.wt()); err != nil {
-		t.Fatalf("worktree of running session should be kept: %v", err)
+	if _, err := os.Stat(sess.WorktreePath); err != nil {
+		t.Fatalf("worktree of reviewing session should be kept: %v", err)
 	}
-	if !branchExists(t, f.repo(), branch) {
-		t.Fatalf("branch %s of running session should be kept", branch)
+	if !branchExists(t, a.e.repoPath, sess.BranchName) {
+		t.Fatalf("branch %s of reviewing session should be kept", sess.BranchName)
 	}
+	stored, err = a.e.store.GetSession(t.Context(), sess.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if stored.WorktreeCleanedAt != nil {
+		t.Fatalf("reviewing session was marked cleaned up")
+	}
+}
+
+func TestLandDoneKeepsWorktreeWhenWorktreeHeadDiffersFromSource(t *testing.T) {
+	t.Run("detached HEAD with extra commit", func(t *testing.T) {
+		f := newLandFixture(t, "Detached Head")
+		setupPatchIDChanged(t, f)
+		branch := f.sess.BranchName
+		sourceTip := gitOut(t, f.wt(), "rev-parse", "HEAD")
+
+		// Detach HEAD at the source commit and leave an extra commit there while
+		// the ticket branch stays at sourceTip.
+		mustGit(t, f.wt(), "checkout", "-q", "--detach", sourceTip)
+		commitFile(t, f.wt(), "detached.txt", "extra\n", "detached commit")
+		detachedHead := gitOut(t, f.wt(), "rev-parse", "HEAD")
+
+		resp := f.postLand(t, map[string]any{"move_to_done": true}, map[string]string{
+			api.ActorHeader: director.Actor,
+		})
+		assertStatus(t, resp, http.StatusOK)
+		res := decodeJSON[client.LandResult](t, resp)
+		if res.SourceSHA != sourceTip {
+			t.Fatalf("source_sha = %q, want %q", res.SourceSHA, sourceTip)
+		}
+		if res.RemovedWorktree != "" {
+			t.Fatalf("removed_worktree = %q, want none with detached HEAD commit", res.RemovedWorktree)
+		}
+		warnings := strings.Join(res.Warnings, " ")
+		if !strings.Contains(warnings, "worktree HEAD") || !strings.Contains(warnings, detachedHead) {
+			t.Fatalf("warnings = %v, want worktree HEAD warning naming %s", res.Warnings, detachedHead)
+		}
+		if _, err := os.Stat(f.wt()); err != nil {
+			t.Fatalf("worktree with detached HEAD commit should be kept: %v", err)
+		}
+		if !branchExists(t, f.repo(), branch) {
+			t.Fatalf("branch %s should be kept", branch)
+		}
+		sess, err := f.e.store.GetSession(context.Background(), f.sess.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if sess.WorktreeCleanedAt != nil {
+			t.Fatalf("session with detached HEAD commit was marked cleaned up")
+		}
+	})
+
+	t.Run("different branch checked out", func(t *testing.T) {
+		f := newLandFixture(t, "Other Branch Checked Out")
+		setupPatchIDChanged(t, f)
+		branch := f.sess.BranchName
+		sourceTip := gitOut(t, f.wt(), "rev-parse", "HEAD")
+
+		// Check out a different branch in the worktree while the ticket branch
+		// remains at sourceTip.
+		mustGit(t, f.wt(), "checkout", "-q", "-b", "other-work", "master")
+		otherHead := gitOut(t, f.wt(), "rev-parse", "HEAD")
+
+		resp := f.postLand(t, map[string]any{"move_to_done": true}, map[string]string{
+			api.ActorHeader: director.Actor,
+		})
+		assertStatus(t, resp, http.StatusOK)
+		res := decodeJSON[client.LandResult](t, resp)
+		if res.SourceSHA != sourceTip {
+			t.Fatalf("source_sha = %q, want %q", res.SourceSHA, sourceTip)
+		}
+		if res.RemovedWorktree != "" {
+			t.Fatalf("removed_worktree = %q, want none with different branch checked out", res.RemovedWorktree)
+		}
+		warnings := strings.Join(res.Warnings, " ")
+		if !strings.Contains(warnings, "worktree HEAD") || !strings.Contains(warnings, otherHead) {
+			t.Fatalf("warnings = %v, want worktree HEAD warning naming %s", res.Warnings, otherHead)
+		}
+		if _, err := os.Stat(f.wt()); err != nil {
+			t.Fatalf("worktree with different branch checked out should be kept: %v", err)
+		}
+		if !branchExists(t, f.repo(), branch) {
+			t.Fatalf("branch %s should be kept", branch)
+		}
+		sess, err := f.e.store.GetSession(context.Background(), f.sess.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if sess.WorktreeCleanedAt != nil {
+			t.Fatalf("session with different branch checked out was marked cleaned up")
+		}
+	})
 }

@@ -476,15 +476,20 @@ func WorktreeRemovalBlocked(repoPath, worktreePath, branch, base string) string 
 }
 
 // WorktreeRemovalBlockedWithSource is WorktreeRemovalBlocked for a branch that
-// was just landed from sourceSHA. When branch still points at sourceSHA, that
-// exact commit was rebased and landed onto base, so patch-equivalence is not
-// required: rebasing onto changed surrounding lines changes a commit's patch
-// id and makes git cherry report it as missing. If the branch moved since the
-// landing started, it is kept even if the new tip happens to be merged, since
-// the new work was not what the landing replayed.
+// was just landed from sourceSHA. When both branch and worktreePath's HEAD
+// still point at sourceSHA, that exact commit was rebased and landed onto
+// base, so patch-equivalence is not required: rebasing onto changed
+// surrounding lines changes a commit's patch id and makes git cherry report it
+// as missing. If the branch or worktree HEAD moved since the landing started
+// (for example another branch checked out or commits left on a detached HEAD),
+// it is kept even if the new tip happens to be merged, since the new work was
+// not what the landing replayed.
 func WorktreeRemovalBlockedWithSource(repoPath, worktreePath, branch, base, sourceSHA string) string {
+	worktreeExists := false
 	if worktreePath != "" {
-		if _, blocked := worktreeCleanBlocked(worktreePath); blocked != "" {
+		var blocked string
+		worktreeExists, blocked = worktreeCleanBlocked(worktreePath)
+		if blocked != "" {
 			return blocked
 		}
 	}
@@ -498,6 +503,15 @@ func WorktreeRemovalBlockedWithSource(repoPath, worktreePath, branch, base, sour
 	if sourceSHA != "" {
 		if tip != sourceSHA {
 			return fmt.Sprintf("branch %s moved after landing started (now %s, landed %s)", branch, tip, sourceSHA)
+		}
+		if worktreeExists {
+			head, err := revParse(worktreePath, "HEAD")
+			if err != nil {
+				return fmt.Sprintf("check worktree HEAD: %v", err)
+			}
+			if head != sourceSHA {
+				return fmt.Sprintf("worktree HEAD is at %s, not landed %s", head, sourceSHA)
+			}
 		}
 		return ""
 	}

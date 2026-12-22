@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"errors"
 	"os"
 	"path/filepath"
@@ -204,5 +205,52 @@ func TestNewestWorktreeActivity(t *testing.T) {
 	}
 	if _, err := newestWorktreeActivity(link); err == nil {
 		t.Fatal("newestWorktreeActivity followed a symlinked worktree root")
+	}
+}
+
+func TestSessionBusyReasonReadsFreshStatus(t *testing.T) {
+	ctx := context.Background()
+	store, err := db.Open(filepath.Join(t.TempDir(), "kanban.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+
+	b := &db.Board{Name: "Fresh", Slug: "fresh"}
+	if err := store.CreateBoard(ctx, b); err != nil {
+		t.Fatal(err)
+	}
+	cols, err := store.ListColumns(ctx, b.ID)
+	if err != nil || len(cols) == 0 {
+		t.Fatalf("columns: %v %v", cols, err)
+	}
+	tk := &db.Ticket{BoardID: b.ID, ColumnID: cols[0].ID, Title: "Fresh", Slug: "fresh"}
+	if err := store.CreateTicket(ctx, tk); err != nil {
+		t.Fatal(err)
+	}
+	sess := &db.Session{TicketID: tk.ID, Status: db.SessionStatusIdle}
+	if err := store.UpsertSession(ctx, sess); err != nil {
+		t.Fatal(err)
+	}
+
+	h := &handlers{store: store}
+	staleIdle := *sess
+
+	// Stale snapshot says idle while the store moved to working.
+	if err := store.UpdateSessionLifecycle(ctx, sess.ID, db.SessionStatusWorking, nil, nil, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	if got := h.sessionBusyReason(ctx, &staleIdle); got != "session is working" {
+		t.Fatalf("sessionBusyReason(stale idle over working) = %q, want %q", got, "session is working")
+	}
+
+	// Stale snapshot says working while the store moved back to idle.
+	staleWorking := *sess
+	staleWorking.Status = db.SessionStatusWorking
+	if err := store.UpdateSessionLifecycle(ctx, sess.ID, db.SessionStatusIdle, nil, nil, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	if got := h.sessionBusyReason(ctx, &staleWorking); got != "" {
+		t.Fatalf("sessionBusyReason(stale working over idle) = %q, want empty", got)
 	}
 }

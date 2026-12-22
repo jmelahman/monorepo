@@ -74,12 +74,14 @@ func (h *handlers) cleanupArchivedSessionForTicket(ctx context.Context, ticketID
 }
 
 // cleanupSessionWorktree stops the session and removes its worktree and
-// branch when doing so cannot lose work. A running session, uncommitted
-// changes, untracked files and commits not patch-equivalent in base keep it in
-// place with a warning/skip reason. sourceSHA is the exact commit the landing
-// just rebased from sess.BranchName: when the branch still points at it, the
-// commit landed even if rebasing onto changed surrounding lines changed its
-// patch id. If the branch moved after landing started, it is kept.
+// branch when doing so cannot lose work. A busy session (starting, working,
+// awaiting_perm, or reviewing — never idle), uncommitted changes, untracked
+// files and commits not patch-equivalent in base keep it in place with a
+// warning/skip reason. sourceSHA is the exact commit the landing just rebased
+// from sess.BranchName: when both the branch and the worktree's HEAD still
+// point at it, the commit landed even if rebasing onto changed surrounding
+// lines changed its patch id. If the branch or worktree HEAD moved after
+// landing started, it is kept.
 //
 // See REGRESSIONS.md: "Cleaning worktrees after landing".
 func (h *handlers) cleanupSessionWorktree(ctx context.Context, sess *db.Session, b *db.Board, base, landedBranch, sourceSHA string) worktreeCleanupOutcome {
@@ -87,8 +89,8 @@ func (h *handlers) cleanupSessionWorktree(ctx context.Context, sess *db.Session,
 	if !paths.HasRepo || paths.RepoPath == "" || sess.WorktreePath == "" {
 		return worktreeCleanupOutcome{SkippedReason: "session has no worktree in a git repository"}
 	}
-	if h.sessionStillRunning(sess) {
-		return worktreeCleanupOutcome{SkippedReason: "session is still running"}
+	if reason := h.sessionBusyReason(ctx, sess); reason != "" {
+		return worktreeCleanupOutcome{SkippedReason: reason}
 	}
 	source := ""
 	if landedBranch == sess.BranchName {
@@ -98,21 +100,30 @@ func (h *handlers) cleanupSessionWorktree(ctx context.Context, sess *db.Session,
 	return h.removeSessionWorktree(ctx, sess, b, paths.RepoPath, base, blocked, []string{sess.BranchName})
 }
 
-// sessionStillRunning reports whether sess has a live agent, sandbox or active
-// session status, so landing cleanup leaves it alone instead of stopping it.
-func (h *handlers) sessionStillRunning(sess *db.Session) bool {
+// sessionBusyReason reports why sess must not be stopped by post-land cleanup,
+// reading the session status fresh from the store and overlaying an active
+// auto-review. Only mid-turn or reviewing states block cleanup; an idle
+// session sitting at its prompt is stopped and removed even when its agent and
+// sandbox are still alive.
+func (h *handlers) sessionBusyReason(ctx context.Context, sess *db.Session) string {
 	if sess == nil {
-		return false
+		return ""
 	}
-	if h.sessions != nil {
-		if h.sessions.AgentRunning(sess.ID) {
-			return true
+	if h.store != nil {
+		fresh, err := h.store.GetSession(ctx, sess.ID)
+		if err != nil {
+			return fmt.Sprintf("check session status: %v", err)
 		}
-		if sess.ContainerID != nil && *sess.ContainerID != "" && h.sessions.SandboxRunning(*sess.ContainerID) {
-			return true
+		if fresh != nil {
+			sess = fresh
 		}
 	}
-	return isActiveSessionStatus(sess.Status) || sess.Status == db.SessionStatusReviewing
+	switch status := h.sessionViewStatus(sess); status {
+	case db.SessionStatusStarting, db.SessionStatusWorking, db.SessionStatusAwaitingPerm, db.SessionStatusReviewing:
+		return "session is " + status
+	default:
+		return ""
+	}
 }
 
 // cleanupPruneSessionWorktree removes a Done or archived ticket's worktree
