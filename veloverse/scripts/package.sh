@@ -30,8 +30,14 @@ if [ -n "$ue_home" ]; then
 		mkdir -p -- "$ddc" || exit 1
 	fi
 fi
+# A kanban job's sandbox mounts the engine read-only, and staging writes under it (at a fixed
+# path): then UAT sees the engine through a throwaway overlay, and the engine itself stays as it is.
+overlay=()
+if [ ! -w "$UE_ROOT"/Engine/Intermediate ]; then
+	overlay=(bwrap --dev-bind / / --overlay-src "$UE_ROOT"/Engine --tmp-overlay "$UE_ROOT"/Engine --)
+fi
 # shellcheck disable=SC2024 # the log redirect is meant to run as the calling user
-env "${config_env[@]}" UE_LocalDataCachePath="$ddc" \
+"${overlay[@]}" env "${config_env[@]}" UE_LocalDataCachePath="$ddc" \
 	"$UE_ROOT"/Engine/Build/BatchFiles/RunUAT.sh BuildCookRun \
 	-project="$proj"/Veloverse.uproject -platform=Linux -clientconfig=Development \
 	-build -cook -stage -pak -archive -archivedirectory="$out" -nop4 -utf8output \
