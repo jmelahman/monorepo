@@ -11,6 +11,7 @@ import (
 	"github.com/jmelahman/kanban/internal/db"
 	"github.com/jmelahman/kanban/internal/director"
 	"github.com/jmelahman/kanban/internal/session"
+	"github.com/jmelahman/kanban/internal/usage"
 )
 
 // Queue states returned by GET /api/boards/{id}/queue.
@@ -55,17 +56,23 @@ type HarnessSlot = board.HarnessSlot
 // still has one, otherwise Backlog minus tickets waiting on the user's answer
 // (see director.QueueColumn).
 type QueueSummary struct {
-	BoardID          int64                  `json:"board_id"`
-	State            string                 `json:"state"`
-	Reason           string                 `json:"reason,omitempty"`
-	RunningWorkers   int                    `json:"running_workers"`
-	WaitingWorkers   int                    `json:"waiting_workers"`
-	ReviewingWorkers int                    `json:"reviewing_workers"`
-	ActiveWorkers    int                    `json:"active_workers"`
-	Slots            int                    `json:"slots"`
-	HarnessSlots     map[string]HarnessSlot `json:"harness_slots,omitempty"`
-	QueuedCount      int                    `json:"queued_count"`
-	QueueColumn      string                 `json:"queue_column,omitempty"`
+	BoardID          int64  `json:"board_id"`
+	State            string `json:"state"`
+	Reason           string `json:"reason,omitempty"`
+	RunningWorkers   int    `json:"running_workers"`
+	WaitingWorkers   int    `json:"waiting_workers"`
+	ReviewingWorkers int    `json:"reviewing_workers"`
+	ActiveWorkers    int    `json:"active_workers"`
+	// Slots is director.max_sessions, or fewer when a global worker cap forbids
+	// some of those slots now.
+	Slots        int                    `json:"slots"`
+	HarnessSlots map[string]HarnessSlot `json:"harness_slots,omitempty"`
+	// GlobalUsed and GlobalLimit are the workers running on all boards and the
+	// global total cap, set only when there is one.
+	GlobalUsed  *int   `json:"global_used,omitempty"`
+	GlobalLimit *int   `json:"global_limit,omitempty"`
+	QueuedCount int    `json:"queued_count"`
+	QueueColumn string `json:"queue_column,omitempty"`
 	// ReadyCount is QueuedCount under its old name, kept for older clients.
 	//
 	// Deprecated: read QueuedCount.
@@ -84,6 +91,9 @@ type queueInput struct {
 	BoardID         int64
 	Slots           int
 	HarnessLimits   map[string]int
+	WorkerHarness   string
+	GlobalCaps      board.WorkerCaps
+	Elsewhere       []string // harness of each worker on other boards
 	QueuedCount     int
 	QueueColumn     string
 	DoingCount      int
@@ -100,9 +110,9 @@ type queueInput struct {
 // slot is free and no agent is working or reviewing.
 func EvaluateQueue(in queueInput) QueueSummary {
 	slots := board.NewWorkerSlots(in.Slots, in.HarnessLimits)
+	slots.WithGlobal(in.GlobalCaps, in.Elsewhere)
 	summary := QueueSummary{
 		BoardID:         in.BoardID,
-		Slots:           slots.Limit,
 		QueuedCount:     in.QueuedCount,
 		QueueColumn:     in.QueueColumn,
 		ReadyCount:      in.QueuedCount,
@@ -138,7 +148,9 @@ func EvaluateQueue(in queueInput) QueueSummary {
 		}
 	}
 	summary.ActiveWorkers = slots.Used
+	summary.Slots = slots.Reported(in.WorkerHarness)
 	summary.HarnessSlots = slots.ByHarness
+	summary.GlobalUsed, summary.GlobalLimit = slots.GlobalUsed, slots.GlobalLimit
 
 	// Queued work is only stuck when a slot could take it and nothing is
 	// moving. One idle agent beside working ones, or a full house, is not.
@@ -208,6 +220,16 @@ func formatShortDuration(d time.Duration) string {
 		return fmt.Sprintf("%dm", int(d.Minutes()))
 	}
 	return fmt.Sprintf("%dh%dm", int(d.Hours()), int(d.Minutes())%60)
+}
+
+// globalWorkerCaps returns the caps across all boards and, when any is set, the
+// harness of each worker outside the board whose sessions are given.
+func (h *handlers) globalWorkerCaps(ctx context.Context, own []db.Session) (board.WorkerCaps, []string, error) {
+	caps, err := h.store.WorkerCaps(ctx)
+	if err != nil || caps.Empty() {
+		return caps, nil, err
+	}
+	return caps, h.sessions.WorkersElsewhere(own), nil
 }
 
 func (h *handlers) computeQueueSummary(ctx context.Context, boardID int64) (QueueSummary, error) {
@@ -321,10 +343,17 @@ func (h *handlers) computeQueueSummary(ctx context.Context, boardID int64) (Queu
 		return QueueSummary{}, err
 	}
 	limits = director.EffectiveLimits(limits, quotas)
+	caps, elsewhere, err := h.globalWorkerCaps(ctx, sessions)
+	if err != nil {
+		return QueueSummary{}, err
+	}
 	summary := EvaluateQueue(queueInput{
 		BoardID:         boardID,
 		Slots:           limits.MaxSessions,
 		HarnessLimits:   limits.HarnessLimits,
+		WorkerHarness:   limits.WorkerHarness,
+		GlobalCaps:      caps,
+		Elsewhere:       elsewhere,
 		QueuedCount:     queuedCount,
 		QueueColumn:     queue.Name,
 		DoingCount:      doingCount,
@@ -334,6 +363,12 @@ func (h *handlers) computeQueueSummary(ctx context.Context, boardID int64) (Queu
 		Workers:         workers,
 		ExitedDoing:     exitedDoing,
 	})
+	summary.addUsage(quotas)
+	return summary, nil
+}
+
+// addUsage notes each harness's usage limits and warnings on its slot.
+func (summary *QueueSummary) addUsage(quotas map[string]usage.Limit) {
 	for id, l := range quotas {
 		slot, exists := summary.HarnessSlots[id]
 		if !l.Until.IsZero() {
@@ -347,7 +382,6 @@ func (h *handlers) computeQueueSummary(ctx context.Context, boardID int64) (Queu
 		}
 		summary.HarnessSlots[id] = slot
 	}
-	return summary, nil
 }
 
 // boardQueue handles GET /api/boards/{id}/queue.

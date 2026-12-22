@@ -534,7 +534,7 @@ The server judges this from the agent's hook status and its terminal at the mome
 
 `--interrupt` ends the running turn the way the harness supports (Escape for Claude Code and Codex, Escape twice for OpenCode) and then sends the message. An agent already at its prompt is just sent it. It refuses with an error, sending nothing, when a permission prompt or other dialog is showing, when the server can't tell whether a turn is running, and for Antigravity (`agy`), which has no safe interrupt. If a dialog appears after the interrupt, the command fails and says the message was not sent.
 
-`session run` is how the director starts workers, so the board's [`director.max_sessions`](/guide/board-files#board-json) caps it, and `harness_limits` caps each harness: when a cap is full, it fails with 429 naming it until one finishes or is stopped. While everything is paused, `session run`, `session start` and `session restart` fail with 409. `start` and `restart` aren't capped otherwise.
+`session run` is how the director starts workers, so the board's [`director.max_sessions`](/guide/board-files#board-json) caps it, and `harness_limits` caps each harness: when a cap is full, it fails with 429 naming it until one finishes or is stopped. The [limits across all boards](#worker-limits) apply on top. While everything is paused, `session run`, `session start` and `session restart` fail with 409. `start` and `restart` aren't capped otherwise; starting the agent itself obeys the limits across all boards, however it is started.
 
 ```sh
 kanban session run --ticket fix-guardrail --prompt "Read the ticket and do it."
@@ -548,6 +548,24 @@ Line one
 Line two
 EOF
 ```
+
+## `worker-limits`
+
+```sh
+kanban worker-limits
+kanban worker-limits set --total 8 --harness claude=4 --harness agy=2
+kanban worker-limits set --harness claude=none
+```
+
+Shows or sets how many workers may run at once across all boards. These limits add to each board's own (`kanban board update --max-sessions` and `--harness-limit`): a worker starts only when its board and these limits all have room. None is set at first, so only the boards' own limits apply.
+
+| Flag | Description |
+| ---- | ----------- |
+| `--total N` | Most workers of any harness. |
+| `--harness HARNESS=N` | Most workers of one harness. Repeatable; limits you don't name are kept. |
+| `--json` | Print the limits and the workers they count now as JSON. |
+
+`0` allows no workers and `none` removes the limit. Lowering a limit never stops a running worker. A start past one fails with 429, such as `claude is at its global limit (4/4 across all boards)`. Directors, staff agents and automatic reviews aren't workers and don't count. The limits are kept in the server's database, not in a board file. Anyone may read them, but only the user may change them: a worker session or the director is refused with the exact command for the user to run in their own terminal. `kanban harness limit` is something else: it blocks a harness until a time.
 
 ## `harness`
 
@@ -622,7 +640,7 @@ Runs a board's [director](/guide/director). Every command takes `--board`, which
 | `director screen [--lines 40]`  | Prints the bottom of its terminal as plain text. |
 | `director attach`               | Connects your terminal to its PTY. See below. |
 
-`start`, `stop` and `status` print the status, or the full status as JSON with `--json`. `director status --all-boards` ignores `--board` and prints the same compact resumed-state summary that operator directors receive after a restart, which is useful after an interactive director resumes or when checking state by hand; add `--json` for the structured form. The budgets come from [`board.json`](/guide/board-files#board-json). When free space is below the [`[disk]`](/guide/configuration#director-check-ins) warning limit, the output adds a `disk:` line with free space, the limit, and the sizes of Done worktrees, job logs, and caches; `--json` includes the structured `disk` object.
+`start`, `stop` and `status` print the status, or the full status as JSON with `--json`. `director status --all-boards` ignores `--board` and prints the same compact resumed-state summary that operator directors receive after a restart, which is useful after an interactive director resumes or when checking state by hand; add `--json` for the structured form. The budgets come from [`board.json`](/guide/board-files#board-json). When a [limit across all boards](#worker-limits) is set, a `worker slots:` line shows both counts, such as `1/2 here, 6/8 overall (claude 1/2 here, 4/4 overall)`. When free space is below the [`[disk]`](/guide/configuration#director-check-ins) warning limit, the output adds a `disk:` line with free space, the limit, and the sizes of Done worktrees, job logs, and caches; `--json` includes the structured `disk` object.
 
 ### `director attach`
 

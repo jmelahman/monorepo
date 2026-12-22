@@ -19,6 +19,10 @@ type checkinBoard struct {
 	// waiting reports whether a ticket holds an unanswered question; nil
 	// when no file is read (a board queueing from Ready).
 	waiting func(slug string) bool
+	// globalCaps are the caps counted across all boards, and elsewhere the
+	// harness of each worker on the other boards (nil without global caps).
+	globalCaps board.WorkerCaps
+	elsewhere  []string
 }
 
 func (d *Director) loadCheckinBoard(ctx context.Context, boardID int64) (checkinBoard, error) {
@@ -35,6 +39,12 @@ func (d *Director) loadCheckinBoard(ctx context.Context, boardID int64) (checkin
 		return checkinBoard{}, err
 	}
 	out := checkinBoard{columns: cols, tickets: tickets, sessions: sessions}
+	if out.globalCaps, err = d.cfg.Store.WorkerCaps(ctx); err != nil {
+		return checkinBoard{}, err
+	}
+	if !out.globalCaps.Empty() {
+		out.elsewhere = d.cfg.Sessions.WorkersElsewhere(sessions)
+	}
 	if q := QueueColumn(cols); q.ColumnID != 0 && !q.Legacy {
 		out.waiting = WaitingOnUser(ctx, d.cfg.Store, boardID)
 	}
@@ -52,6 +62,7 @@ type capacitySnapshot struct {
 
 func (d *Director) sampleCapacity(b checkinBoard, limits board.Director) capacitySnapshot {
 	c := capacitySnapshot{slots: board.NewWorkerSlots(limits.MaxSessions, limits.HarnessLimits)}
+	c.slots.WithGlobal(b.globalCaps, b.elsewhere)
 	c.queue = QueueColumn(b.columns)
 	if c.queue.ColumnID == 0 {
 		return c
@@ -72,13 +83,14 @@ func (d *Director) sampleCapacity(b checkinBoard, limits board.Director) capacit
 	return c
 }
 
-// freeCapacity describes the usable worker slots, respecting both the total
-// and per-harness caps and any fixed choice of worker harness.
+// freeCapacity describes the usable worker slots, respecting the total and
+// per-harness caps, the board's and the global ones, and any fixed choice of
+// worker harness.
 func (c capacitySnapshot) freeCapacity(limits board.Director) string {
-	if c.queue.ColumnID == 0 || !limits.May(board.ActWorkers) || c.slots.Used >= c.slots.Limit {
+	if c.queue.ColumnID == 0 || !limits.May(board.ActWorkers) || c.slots.Used >= c.slots.Total() {
 		return ""
 	}
-	overallFree := c.slots.Limit - c.slots.Used
+	overallFree := c.slots.Total() - c.slots.Used
 	hasUncapped := false
 	usableCap := 0
 	sumFree := 0
@@ -88,33 +100,32 @@ func (c capacitySnapshot) freeCapacity(limits board.Director) string {
 			continue
 		}
 		slot := c.slots.ByHarness[h.ID]
-		if slot.Limit == nil {
+		if limit, capped := slot.Cap(); !capped {
 			hasUncapped = true
 		} else {
-			if *slot.Limit <= 0 {
+			if limit <= 0 {
 				continue
 			}
-			usableCap += *slot.Limit
+			usableCap += limit
 		}
 		hFree := c.slots.Free(h.ID)
 		if hFree == 0 {
 			continue
 		}
 		sumFree += hFree
-		if slot.Limit == nil {
-			parts = append(parts, fmt.Sprintf("%s %d used", h.ID, slot.Used))
-		} else {
-			parts = append(parts, fmt.Sprintf("%s %d/%d used", h.ID, slot.Used, *slot.Limit))
-		}
+		parts = append(parts, fmt.Sprintf("%s %s used", h.ID, slot.Count()))
 	}
 	if len(parts) == 0 {
 		return ""
 	}
 	free := overallFree
-	total := c.slots.Limit
+	total := c.slots.Total()
 	if !hasUncapped {
 		free = min(overallFree, sumFree)
-		total = min(c.slots.Limit, usableCap)
+		total = min(total, usableCap)
+	}
+	if g := c.slots.GlobalLimit; g != nil {
+		parts = append(parts, fmt.Sprintf("all workers %d/%d overall", *c.slots.GlobalUsed, *g))
 	}
 	return fmt.Sprintf("%d/%d usable slots free (%s)", free, total, strings.Join(parts, ", "))
 }

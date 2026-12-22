@@ -35,6 +35,7 @@ var expectedTables = []string{
 	"turn_recording",
 	"work_attempts",
 	"work_backfills",
+	"worker_caps",
 	"worker_turns",
 }
 

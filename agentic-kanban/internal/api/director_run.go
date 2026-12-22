@@ -71,8 +71,10 @@ func (h *handlers) runTicket(w http.ResponseWriter, r *http.Request) {
 	}
 	want := req.Harness
 	var running []string
+	var own []db.Session
 	for _, s := range sessions {
 		if s.TicketID == t.ID {
+			own = append(own, s)
 			if want == "" {
 				want = harness.ForSession(s.Harness, b.RepoPath).ID
 			}
@@ -100,6 +102,10 @@ func (h *handlers) runTicket(w http.ResponseWriter, r *http.Request) {
 	}
 	if err := checkWorkerBudget(limits, running, want); err != nil {
 		h.httpError(w, err, http.StatusTooManyRequests)
+		return
+	}
+	if err := h.checkWorkerCaps(ctx, own, want); err != nil {
+		h.httpError(w, err, workerCapsStatus(err))
 		return
 	}
 	sess, err := h.sessions.Ensure(ctx, b, t)
@@ -224,6 +230,40 @@ func checkWorkerBudget(limits board.Director, running []string, want string) err
 	}
 	if n >= limit {
 		return fmt.Errorf("%d %s workers are running, the board's limit for %s (director.harness_limits in board.json): wait for one to finish, stop one, or pick another harness", n, want, want)
+	}
+	return nil
+}
+
+// workerCapError is a start refused by a global worker cap.
+type workerCapError struct{ error }
+
+func workerCapsStatus(err error) int {
+	if _, ok := errors.AsType[workerCapError](err); ok {
+		return http.StatusTooManyRequests
+	}
+	return http.StatusInternalServerError
+}
+
+// checkWorkerCaps says whether one more worker running harness want fits the
+// caps that count across all boards. own is the session(s) it would run in:
+// they don't count against it, and one already running want takes no new slot.
+// The caller holds h.budget until the agent has started, so two boards can't
+// both take the last slot.
+func (h *handlers) checkWorkerCaps(ctx context.Context, own []db.Session, want string) error {
+	caps, err := h.store.WorkerCaps(ctx)
+	if err != nil {
+		return fmt.Errorf("read global worker limits: %w", err)
+	}
+	if caps.Empty() {
+		return nil
+	}
+	for i := range own {
+		if id, ok := h.sessions.AgentHarness(own[i].ID); ok && id == want {
+			return nil
+		}
+	}
+	if err := caps.Refusal(h.sessions.WorkersElsewhere(own), want); err != nil {
+		return workerCapError{err}
 	}
 	return nil
 }

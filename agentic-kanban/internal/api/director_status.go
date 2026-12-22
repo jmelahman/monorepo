@@ -43,6 +43,15 @@ func (h *handlers) directorView(ctx context.Context, st *director.Status) direct
 			v.Jobs = append(v.Jobs, j)
 		}
 	}
+	if caps, err := h.store.WorkerCaps(ctx); err == nil && !caps.Empty() {
+		if q, err := h.computeQueueSummary(ctx, st.BoardID); err == nil {
+			v.Slots = &workerSlotsView{
+				Used: q.ActiveWorkers, Limit: q.Slots,
+				GlobalUsed: q.GlobalUsed, GlobalLimit: q.GlobalLimit,
+				HarnessSlots: q.HarnessSlots,
+			}
+		}
+	}
 	return v
 }
 

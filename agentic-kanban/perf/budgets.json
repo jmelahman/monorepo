@@ -34,7 +34,7 @@
     },
     "L/queue": {
       "allocs": 7039,
-      "queries": 10,
+      "queries": 11,
       "opens": 1
     },
     "L/research": {
@@ -54,7 +54,7 @@
     },
     "L/usage": {
       "allocs": 44785,
-      "queries": 24,
+      "queries": 25,
       "opens": 6
     },
     "M/inbox": {
@@ -89,7 +89,7 @@
     },
     "M/queue": {
       "allocs": 2751,
-      "queries": 10,
+      "queries": 11,
       "opens": 1
     },
     "M/research": {
@@ -109,7 +109,7 @@
     },
     "M/usage": {
       "allocs": 8138,
-      "queries": 15,
+      "queries": 16,
       "opens": 3
     },
     "S/inbox": {
@@ -144,7 +144,7 @@
     },
     "S/queue": {
       "allocs": 1310,
-      "queries": 10,
+      "queries": 11,
       "opens": 1
     },
     "S/research": {
@@ -164,7 +164,7 @@
     },
     "S/usage": {
       "allocs": 1577,
-      "queries": 9,
+      "queries": 10,
       "opens": 1
     }
   }

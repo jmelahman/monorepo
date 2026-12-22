@@ -68,6 +68,30 @@ func (h *handlers) usage(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, resp)
 }
 
+// addHarnessCaps adds one board's harness caps to the sums over boards.
+func addHarnessCaps(limits, caps map[string]int, hasCap map[string]bool) {
+	for id, limit := range limits {
+		caps[id] += max(limit, 0)
+		hasCap[id] = true
+	}
+}
+
+// narrowToGlobalCaps applies the caps across all boards to the boards' summed
+// harness caps: the global one is the real one when it is lower, or when no
+// board has one.
+func (h *handlers) narrowToGlobalCaps(ctx context.Context, caps map[string]int, hasCap map[string]bool) error {
+	global, err := h.store.WorkerCaps(ctx)
+	if err != nil {
+		return err
+	}
+	for id, limit := range global.Harnesses {
+		if !hasCap[id] || limit < caps[id] {
+			caps[id], hasCap[id] = limit, true
+		}
+	}
+	return nil
+}
+
 func (h *handlers) collectUsage(ctx context.Context, now time.Time, quotasOnly bool) (UsageResponse, error) {
 	boards, err := h.store.ListBoards(ctx)
 	if err != nil {
@@ -83,11 +107,7 @@ func (h *handlers) collectUsage(ctx context.Context, now time.Time, quotasOnly b
 
 	for _, b := range boards {
 		if !quotasOnly {
-			limits := h.directorLimits(ctx, b.ID)
-			for id, lim := range limits.HarnessLimits {
-				caps[id] += max(lim, 0)
-				hasCap[id] = true
-			}
+			addHarnessCaps(h.directorLimits(ctx, b.ID).HarnessLimits, caps, hasCap)
 		}
 		if h.sessions == nil {
 			continue
@@ -196,6 +216,9 @@ func (h *handlers) collectUsage(ctx context.Context, now time.Time, quotasOnly b
 	} else {
 		plans["opencode"] = h.opencodePlan(home, opencodeScreens, now)
 		plans["agy"] = h.agyPlan(home, agyScreens, now)
+		if err := h.narrowToGlobalCaps(ctx, caps, hasCap); err != nil {
+			return UsageResponse{}, err
+		}
 	}
 
 	seen := map[string]bool{}

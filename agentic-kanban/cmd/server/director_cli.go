@@ -18,6 +18,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/jmelahman/kanban/internal/activity"
+	"github.com/jmelahman/kanban/internal/board"
 	"github.com/jmelahman/kanban/internal/client"
 	"github.com/jmelahman/kanban/internal/director"
 )
@@ -76,27 +77,31 @@ func queueCmd() *cobra.Command {
 	return cmd
 }
 
+// formatHarnessSlots lists each harness's slot use in parentheses, such as
+// " (agy 0/2, claude 1/2 here, 4/4 overall)". It is empty for no slots.
+func formatHarnessSlots(slots map[string]client.HarnessSlot) string {
+	if len(slots) == 0 {
+		return ""
+	}
+	caps := make([]string, 0, len(slots))
+	for _, id := range slices.Sorted(maps.Keys(slots)) {
+		hs := slots[id]
+		count := id + " " + hs.Count()
+		if hs.UsageStatus != "" {
+			count += " (" + hs.UsageStatus + ")"
+		}
+		caps = append(caps, count)
+	}
+	return " (" + strings.Join(caps, ", ") + ")"
+}
+
 func formatQueueLine(q client.QueueSummary) string {
 	state := strings.ToUpper(q.State)
 	if state == "" {
 		state = "IDLE"
 	}
-	slotStr := fmt.Sprintf("%s %d/%d", state, q.RunningWorkers, q.Slots)
-	if len(q.HarnessSlots) > 0 {
-		caps := make([]string, 0, len(q.HarnessSlots))
-		for _, id := range slices.Sorted(maps.Keys(q.HarnessSlots)) {
-			hs := q.HarnessSlots[id]
-			if hs.Limit != nil {
-				caps = append(caps, fmt.Sprintf("%s %d/%d", id, hs.Used, *hs.Limit))
-			} else {
-				caps = append(caps, fmt.Sprintf("%s %d", id, hs.Used))
-			}
-			if hs.UsageStatus != "" {
-				caps[len(caps)-1] += " (" + hs.UsageStatus + ")"
-			}
-		}
-		slotStr += " (" + strings.Join(caps, ", ") + ")"
-	}
+	slotStr := state + " " + board.SlotCount(q.RunningWorkers, &q.Slots, q.GlobalUsed, q.GlobalLimit)
+	slotStr += formatHarnessSlots(q.HarnessSlots)
 	parts := []string{slotStr}
 	if q.WaitingWorkers > 0 {
 		parts = append(parts, fmt.Sprintf("%d waiting", q.WaitingWorkers))
@@ -331,7 +336,8 @@ must not start with "-".
 
 The board's director.max_sessions caps how many agents run at once, and
 director.harness_limits how many run each harness; a full cap is refused
-(HTTP 429) naming the limit. Agents that have exited don't count.`,
+(HTTP 429) naming the limit. Agents that have exited don't count. The limits
+across all boards apply on top; see ` + "`kanban worker-limits`" + `.`,
 		Example: `  kanban session run --ticket fix-guardrail --prompt "Read the ticket and do it."
   kanban session run --ticket fix-guardrail --harness claude --prompt "Read the ticket and do it."
   kanban session run --ticket fix-guardrail --harness codex --model gpt-5.2-codex --prompt "Read the ticket and do it."`,
@@ -805,6 +811,10 @@ func printDirector(w io.Writer, st client.DirectorStatus) {
 		sessions += " (" + strings.Join(caps, ", ") + ")"
 	}
 	fmt.Fprintf(w, "budgets: %s, %d jobs/hour\n", sessions, st.Limits.MaxJobsPerHour)
+	if ws := st.WorkerSlots; ws != nil {
+		fmt.Fprintf(w, "worker slots: %s%s\n",
+			board.SlotCount(ws.Used, &ws.Limit, ws.GlobalUsed, ws.GlobalLimit), formatHarnessSlots(ws.HarnessSlots))
+	}
 	if st.Disk != nil {
 		fmt.Fprintf(w, "disk: %s\n", director.FormatDiskSummary(
 			st.Disk.FreeBytes, st.Disk.TotalBytes, st.Disk.LimitBytes,

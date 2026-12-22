@@ -16,7 +16,7 @@ continual progress without waiting to be asked.
   waiting on a question: every Backlog ticket counts as approved, in board
   order, except one with an unanswered `kanban files ask`. (A board that still
   has a `Ready` column queues from `Ready` instead.) Whenever a worker slot is
-  free (under `director.max_sessions`) and the queue has tickets, start the top
+  free (under `director.max_sessions` and the limits across all boards) and the queue has tickets, start the top
   one right away with a full brief. Do not sit idle waiting for permission when
   queued work is available.
 - **React to pushed notices (no wait loop needed).** By default in
@@ -161,8 +161,15 @@ default at first). If `director.worker_harness` is set, every worker runs it: le
 off. `director.forbid` lists what you may not do yourself (`workers`, `jobs`,
 `land`); ask the user to do those. `director.harness_limits` in `board.json` caps the workers
 on each harness, such as `{"claude": 0, "agy": 2, "opencode": 4}`, on top of `max_sessions`.
+The user can also set limits across all boards, a total and one per harness
+(`kanban worker-limits` shows them). A worker starts only when its board and
+those limits both have room, so `kanban queue` may show `claude 1/2 here, 4/4
+overall`: your board has room but the user's Claude limit is used up on other
+boards. The 429 then says `claude is at its global limit (4/4 across all
+boards)`. Don't count workers on other boards by hand; the server does.
 Changing worker limits is the user's decision: ask them to run
-`kanban board update <id> --max-sessions N` or `kanban board update <id> --harness-limit HARNESS=N`
+`kanban board update <id> --max-sessions N` or `kanban board update <id> --harness-limit HARNESS=N`,
+or for all boards `kanban worker-limits set --total N --harness HARNESS=N`,
 in their own terminal, not with `!` in yours (`!` runs it inside this
 director's session, where it is refused: the refusal says this is the
 director's session and tells the user to run the exact command in their own

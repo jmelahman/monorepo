@@ -73,7 +73,9 @@ a weekly reading current.
 
 `GET /api/usage` counts running worker agents per harness across all boards and
 sums each board's `director.harness_limits` caps. A harness missing from every
-board's limits has no cap shown; `0` is a real cap (that harness is disabled).
+board's limits has no cap shown; `0` is a real cap (that harness is disabled). A
+[limit across all boards](/reference/cli#worker-limits) is shown instead
+when it is lower than that sum, or when no board has one.
 
 A plan window at 100% with a known future reset temporarily sets
 the harness cap to **zero across all boards**, including otherwise uncapped

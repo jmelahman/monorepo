@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"fmt"
+	"log"
 	"os"
 	"slices"
 	"sort"
@@ -160,11 +161,7 @@ func (h *handlers) aggregateWorkforce(ctx context.Context, resp *InsightsRespons
 	// board filter is set). WorkerSeconds is working time inside [since, now];
 	// see sessionWorkerSeconds for what counts.
 	for _, b := range boards {
-		limits := h.directorLimits(ctx, b.ID)
-		for id, lim := range limits.HarnessLimits {
-			caps[id] += max(lim, 0)
-			hasCap[id] = true
-		}
+		addHarnessCaps(h.directorLimits(ctx, b.ID).HarnessLimits, caps, hasCap)
 		histories := ticketsByBoard[b.ID]
 		for i := range sessionsByBoard[b.ID] {
 			s := &sessionsByBoard[b.ID][i].Session
@@ -200,6 +197,17 @@ func (h *handlers) aggregateWorkforce(ctx context.Context, resp *InsightsRespons
 		}
 	}
 	resp.Workforce.WorkerHours = float64(resp.Workforce.WorkerSeconds) / 3600
+
+	// A cap across all boards narrows what these boards allow together.
+	if global, err := h.store.WorkerCaps(ctx); err != nil {
+		log.Printf("insights: read global worker limits: %v", err)
+	} else {
+		for id, limit := range global.Harnesses {
+			if hasCap[id] {
+				caps[id] = min(caps[id], limit)
+			}
+		}
+	}
 
 	seen := map[string]bool{}
 	addHarness := func(id string) {

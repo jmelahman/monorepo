@@ -57,10 +57,43 @@ func (h *handlers) wsPTY(w http.ResponseWriter, r *http.Request) {
 		h.reconcileSessionActivity(reconcileCtx, sess.ID)
 		cancel()
 	}
+	if !running {
+		if code, err := h.startCappedAgent(r.Context(), sess, harnessID, cmd); err != nil {
+			h.httpError(w, err, code)
+			if code != http.StatusTooManyRequests {
+				h.reconcileAfterAttach(r.Context(), sess)
+			}
+			return
+		}
+	}
 	if err := h.sessions.AttachAgent(r.Context(), sess, w, r, harnessID, cmd, sess.WorkspaceDir()); err != nil {
 		h.reconcileAfterAttach(r.Context(), sess)
 		return
 	}
+}
+
+// startCappedAgent starts the session's agent when a global worker cap is set
+// and has room, so that AttachAgent then joins it. AttachAgent would start it
+// too, but only returns on disconnect, and the budget lock has to be held from
+// the check until the agent counts. With no global cap it does nothing and
+// AttachAgent starts the agent.
+func (h *handlers) startCappedAgent(ctx context.Context, sess *db.Session, harnessID string, cmd []string) (int, error) {
+	h.budget.Lock()
+	defer h.budget.Unlock()
+	caps, err := h.store.WorkerCaps(ctx)
+	if err != nil {
+		return http.StatusInternalServerError, err
+	}
+	if caps.Empty() {
+		return 0, nil
+	}
+	if err := h.checkWorkerCaps(ctx, []db.Session{*sess}, harnessID); err != nil {
+		return workerCapsStatus(err), err
+	}
+	if _, err := h.sessions.StartAgent(ctx, sess, harnessID, cmd, sess.WorkspaceDir()); err != nil {
+		return http.StatusInternalServerError, err
+	}
+	return 0, nil
 }
 
 // boardProjectPath returns the monorepo subproject directory for b, or "".

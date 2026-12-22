@@ -75,9 +75,17 @@ Add `--harness claude`, `--harness agy`, `--harness opencode` or `--harness code
 to the session). If `director.worker_harness` is set, every worker runs it: leave `--harness`
 off. `director.forbid` lists what you may not do yourself (`workers`, `jobs`,
 `land`); ask the user to do those. `director.harness_limits` in `board.json` caps the workers on
-each harness; a run refused with 429 names the full cap. Changing worker limits is the user's
+each harness; a run refused with 429 names the full cap.
+The user can also set limits across all boards, a total and one per harness
+(`kanban worker-limits` shows them). A worker starts only when its board and
+those limits both have room, so `kanban queue` may show `claude 1/2 here, 4/4
+overall`: your board has room but the user's Claude limit is used up on other
+boards. The 429 then says `claude is at its global limit (4/4 across all
+boards)`. Don't count workers on other boards by hand; the server does.
+Changing worker limits is the user's
 decision: ask them to run `kanban board update <id> --max-sessions N` or
-`kanban board update <id> --harness-limit HARNESS=N` in their own terminal,
+`kanban board update <id> --harness-limit HARNESS=N`, or for all boards
+`kanban worker-limits set --total N --harness HARNESS=N`, in their own terminal,
 not with `!` in yours (`!` runs it inside this director's session, where it is
 refused: the refusal says this is the director's session and tells the
 user to run the exact command in their own terminal).

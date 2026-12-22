@@ -40,6 +40,17 @@ type directorView struct {
 	Waiting bool         `json:"waiting"`
 	Workers []workerView `json:"workers"`
 	Jobs    []jobs.Job   `json:"jobs"`
+	// Slots is the board's worker slots as the queue reports them, set only
+	// when a global worker cap applies.
+	Slots *workerSlotsView `json:"worker_slots,omitempty"`
+}
+
+type workerSlotsView struct {
+	Used         int                    `json:"used"`
+	Limit        int                    `json:"limit"`
+	GlobalUsed   *int                   `json:"global_used,omitempty"`
+	GlobalLimit  *int                   `json:"global_limit,omitempty"`
+	HarnessSlots map[string]HarnessSlot `json:"harness_slots,omitempty"`
 }
 
 type workerView struct {

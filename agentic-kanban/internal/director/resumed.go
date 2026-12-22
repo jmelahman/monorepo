@@ -132,6 +132,13 @@ func (d *Director) resumedBoard(ctx context.Context, b db.Board, quotas map[stri
 
 	limits := EffectiveLimits(d.Limits(ctx, b.ID), quotas)
 	slots := board.NewWorkerSlots(limits.MaxSessions, limits.HarnessLimits)
+	caps, err := d.cfg.Store.WorkerCaps(ctx)
+	if err != nil {
+		return resumed.Board{}, err
+	}
+	if !caps.Empty() {
+		slots.WithGlobal(caps, d.cfg.Sessions.WorkersElsewhere(sessions))
+	}
 	fallbackHarness := harness.Resolve(b.RepoPath).ID
 	now := time.Now().UTC()
 	for i := range sessions {
@@ -169,7 +176,8 @@ func (d *Director) resumedBoard(ctx context.Context, b db.Board, quotas map[stri
 			return 0
 		}
 	})
-	rb.Slots = slots.Limit
+	rb.Slots = slots.Reported(limits.WorkerHarness)
+	rb.GlobalUsed, rb.GlobalLimit = slots.GlobalUsed, slots.GlobalLimit
 	rb.Used = slots.Used
 	byHarness := slots.ByHarness
 	for id, q := range quotas {
@@ -198,6 +206,7 @@ func (d *Director) resumedBoard(ctx context.Context, b db.Board, quotas map[stri
 		rb.Harnesses = append(rb.Harnesses, resumed.HarnessSlot{
 			Harness: id, Used: slot.Used, Limit: slot.Limit,
 			LimitedUntil: slot.LimitedUntil, UsageStatus: slot.UsageStatus,
+			GlobalUsed: slot.GlobalUsed, GlobalLimit: slot.GlobalLimit,
 		})
 	}
 	return rb, nil

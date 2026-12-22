@@ -99,6 +99,28 @@ func (m *Manager) AgentHarness(id int64) (string, bool) {
 	return b.harness, true
 }
 
+// WorkersElsewhere returns the harness of every running worker agent except
+// those of the given sessions, for counting against the global worker caps.
+// Directors and staff agents have negative ids and aren't workers.
+func (m *Manager) WorkersElsewhere(except []db.Session) []string {
+	if m == nil {
+		return nil
+	}
+	skip := make(map[int64]bool, len(except))
+	for i := range except {
+		skip[except[i].ID] = true
+	}
+	m.brokers.mu.Lock()
+	defer m.brokers.mu.Unlock()
+	var out []string
+	for key, b := range m.brokers.perSess {
+		if key.kind == "agent" && key.sessionID > 0 && !skip[key.sessionID] {
+			out = append(out, b.harness)
+		}
+	}
+	return out
+}
+
 // AgentMarker returns the unique $KANBAN_PTY_ID marker for the session's
 // running agent, and whether an agent is running. An agent that has exited
 // is not running.

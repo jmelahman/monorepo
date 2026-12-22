@@ -55,6 +55,10 @@ var migrations = []migration{
 	{name: "add work records", apply: addWorkRecords},
 	{name: "add turn recording dates", apply: addTurnRecording},
 	{name: "add friction report fix link", apply: addFrictionReportFixLink},
+	{name: "add worker caps", apply: func(tx *sql.Tx) error {
+		_, err := tx.Exec("CREATE TABLE IF NOT EXISTS worker_caps (harness TEXT PRIMARY KEY, max_workers INTEGER NOT NULL)")
+		return err
+	}},
 }
 
 // addFrictionReportFixLink lets a friction report link to the ticket meant to

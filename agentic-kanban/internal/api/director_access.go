@@ -57,7 +57,12 @@ func limitChangeUserOnly(r *http.Request, boardID int64, s director.Settings) er
 	if len(parts) == 0 {
 		parts = append(parts, "--max-sessions N")
 	}
-	cmd := "kanban board update " + strconv.FormatInt(boardID, 10) + " " + strings.Join(parts, " ")
+	return limitChangeRefusal(r, "kanban board update "+strconv.FormatInt(boardID, 10)+" "+strings.Join(parts, " "))
+}
+
+// limitChangeRefusal is the refusal of a worker-limit change by an agent,
+// naming the command for the user to run instead.
+func limitChangeRefusal(r *http.Request, cmd string) error {
 	who := "a worker session"
 	if strings.TrimSpace(r.Header.Get(SessionIDHeader)) == "" {
 		if actor := strings.TrimSpace(r.Header.Get(ActorHeader)); actor == director.Actor {

@@ -183,6 +183,8 @@ func NewMux(d Deps) http.Handler {
 	mux.HandleFunc("GET /api/harness-limits", h.harnessLimits)
 	mux.HandleFunc("PUT /api/harness-limits/{harness}", h.setHarnessLimit)
 	mux.HandleFunc("DELETE /api/harness-limits/{harness}", h.setHarnessLimit)
+	mux.HandleFunc("GET /api/worker-limits", h.workerLimits)
+	mux.HandleFunc("PATCH /api/worker-limits", h.setWorkerLimits)
 	mux.HandleFunc("GET /api/insights", h.insights)
 	mux.HandleFunc("GET /api/friction", h.listFriction)
 	mux.HandleFunc("POST /api/friction", h.addFriction)
@@ -308,6 +310,7 @@ func NewMux(d Deps) http.Handler {
 
 	mux.HandleFunc("POST /api/tickets/{id}/session", h.ensureSession)
 	mux.HandleFunc("POST /api/boards/{id}/session", h.ensureBoardSession)
+	mux.HandleFunc("GET /api/sessions/{id}/agent-start", h.agentStartCheck)
 	mux.HandleFunc("POST /api/sessions/{id}/start", h.startSession)
 	mux.HandleFunc("POST /api/sessions/{id}/stop", h.stopSession)
 	mux.HandleFunc("POST /api/sessions/{id}/restart", h.restartSession)

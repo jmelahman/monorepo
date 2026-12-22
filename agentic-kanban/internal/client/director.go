@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/jmelahman/kanban/internal/board"
 	"github.com/jmelahman/kanban/internal/resumed"
 )
 
@@ -152,12 +153,7 @@ type QueueWorker struct {
 // HarnessSlot reports how many active workers are running a harness and its
 // effective cap after usage limits (nil when uncapped beyond
 // director.max_sessions).
-type HarnessSlot struct {
-	UsageStatus  string     `json:"usage_status,omitempty"`
-	LimitedUntil *time.Time `json:"limited_until,omitempty"`
-	Used         int        `json:"used"`
-	Limit        *int       `json:"limit,omitempty"`
-}
+type HarnessSlot = board.HarnessSlot
 
 // QueueSummary is the response of GET /api/boards/{id}/queue.
 type QueueSummary struct {
@@ -169,6 +165,10 @@ type QueueSummary struct {
 	ActiveWorkers  int                    `json:"active_workers"`
 	Slots          int                    `json:"slots"`
 	HarnessSlots   map[string]HarnessSlot `json:"harness_slots,omitempty"`
+	// GlobalUsed and GlobalLimit count workers on all boards; nil without a
+	// global total cap.
+	GlobalUsed  *int `json:"global_used,omitempty"`
+	GlobalLimit *int `json:"global_limit,omitempty"`
 	// QueuedCount is nil from a server that predates it; Queued falls back
 	// to ReadyCount then.
 	QueuedCount *int   `json:"queued_count,omitempty"`
@@ -314,6 +314,17 @@ type DirectorStatus struct {
 		AllowedTools   []string       `json:"allowed_tools,omitempty"`
 	} `json:"limits"`
 	Disk *DirectorDiskStatus `json:"disk,omitempty"`
+	// WorkerSlots is set only when a global worker cap applies.
+	WorkerSlots *WorkerSlots `json:"worker_slots,omitempty"`
+}
+
+// WorkerSlots is a board's worker slot use next to the global one.
+type WorkerSlots struct {
+	Used         int                    `json:"used"`
+	Limit        int                    `json:"limit"`
+	GlobalUsed   *int                   `json:"global_used,omitempty"`
+	GlobalLimit  *int                   `json:"global_limit,omitempty"`
+	HarnessSlots map[string]HarnessSlot `json:"harness_slots,omitempty"`
 }
 
 // DirectorDiskStatus is the free-space warning shown by director status.
@@ -662,6 +673,40 @@ func (c *Client) HarnessLimits(ctx context.Context) (map[string]time.Time, error
 	var limits map[string]time.Time
 	err = json.Unmarshal(raw, &limits)
 	return limits, err
+}
+
+// WorkerLimit is one global worker cap (nil when unset) and the workers it
+// counts now, on all boards.
+type WorkerLimit struct {
+	Used  int  `json:"used"`
+	Limit *int `json:"limit"`
+}
+
+// WorkerLimits are the worker caps that count across all boards.
+type WorkerLimits struct {
+	Total     WorkerLimit            `json:"total"`
+	Harnesses map[string]WorkerLimit `json:"harnesses"`
+}
+
+// WorkerLimits returns the global worker caps and their current use.
+func (c *Client) WorkerLimits(ctx context.Context) (WorkerLimits, error) {
+	var out WorkerLimits
+	raw, err := c.do(ctx, http.MethodGet, "/api/worker-limits", nil, http.StatusOK)
+	if err != nil {
+		return out, err
+	}
+	return out, json.Unmarshal(raw, &out)
+}
+
+// SetWorkerLimits changes the global worker caps named in patch: "total", and
+// "harnesses" by harness id. A nil value removes that cap.
+func (c *Client) SetWorkerLimits(ctx context.Context, patch map[string]any) (WorkerLimits, error) {
+	var out WorkerLimits
+	raw, err := c.do(ctx, http.MethodPatch, "/api/worker-limits", patch, http.StatusOK)
+	if err != nil {
+		return out, err
+	}
+	return out, json.Unmarshal(raw, &out)
 }
 
 func (c *Client) SetHarnessLimit(ctx context.Context, id string, until time.Time) error {

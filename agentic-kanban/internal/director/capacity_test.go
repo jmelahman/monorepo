@@ -38,6 +38,32 @@ func TestFreeCapacity(t *testing.T) {
 	}
 }
 
+// The notices name no slot that a global cap forbids, and show both counts.
+func TestFreeCapacityGlobalCaps(t *testing.T) {
+	limits := board.Director{MaxSessions: 4, HarnessLimits: map[string]int{"claude": 2, "codex": 0, "opencode": 0}}
+	sample := func(caps board.WorkerCaps, elsewhere ...string) string {
+		c := capacitySnapshot{queue: QueueSource{ColumnID: 1, Name: "Backlog"}, slots: board.NewWorkerSlots(limits.MaxSessions, limits.HarnessLimits)}
+		c.slots.WithGlobal(caps, elsewhere)
+		c.slots.Occupy("claude")
+		return c.freeCapacity(limits)
+	}
+	caps := board.WorkerCaps{Harnesses: map[string]int{"claude": 4, "agy": 2}}
+	if got := sample(caps, "claude", "claude", "agy"); !strings.Contains(got, "claude 1/2 here, 3/4 overall used") ||
+		!strings.Contains(got, "agy 0 here, 1/2 overall used") {
+		t.Errorf("room for both = %q", got)
+	}
+	if got := sample(caps, "claude", "claude", "claude", "agy"); strings.Contains(got, "claude") || !strings.Contains(got, "agy") {
+		t.Errorf("claude full elsewhere = %q", got)
+	}
+	total := board.WorkerCaps{Total: new(3)}
+	if got := sample(total, "claude"); !strings.HasPrefix(got, "1/2 usable slots free") || !strings.Contains(got, "all workers 2/3 overall") {
+		t.Errorf("one slot under the total = %q", got)
+	}
+	if got := sample(total, "claude", "agy"); got != "" {
+		t.Errorf("total full = %q", got)
+	}
+}
+
 func capacityTestBoard(t *testing.T, store *db.Store, name, repo, project string, interval int) (*db.Board, *db.Column) {
 	t.Helper()
 	b := &db.Board{Name: name, Slug: name, RepoPath: repo, ProjectDir: project, BaseBranch: "main"}
@@ -225,6 +251,48 @@ func TestCheckinCapacityAndReadyStall(t *testing.T) {
 	expect("")
 	tick(37)
 	expect("")
+}
+
+// The stalled and check-in notices stay quiet while a global cap leaves the
+// board no slot, although its own caps have room.
+func TestCheckinCapacityGlobalCap(t *testing.T) {
+	store, err := db.Open(":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	b, _ := capacityTestBoard(t, store, "board", t.TempDir(), "", 1)
+	manager := session.NewManager(store, nil)
+	d := New(Config{Store: store, Sessions: manager, AgentIO: newFakePTY(), StateDir: t.TempDir()})
+	free := func() string {
+		t.Helper()
+		sample, err := d.loadCheckinBoard(t.Context(), b.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		limits := d.Limits(t.Context(), b.ID)
+		return d.sampleCapacity(sample, limits).freeCapacity(limits)
+	}
+	if free() == "" {
+		t.Fatal("no free slot without a global cap")
+	}
+	if err := store.SetWorkerCaps(t.Context(), board.WorkerCaps{Total: new(1)}); err != nil {
+		t.Fatal(err)
+	}
+	// A worker on some other board takes the only slot.
+	dir := t.TempDir()
+	sb := &sandbox.Sandbox{ID: "global-cap-test", Spec: sandbox.Spec{Dir: dir, Direct: true}}
+	if started, err := manager.StartStandalone(99, sb, "codex", []string{"sleep", "60"}, dir); err != nil || !started {
+		t.Fatalf("start worker = %v, %v", started, err)
+	}
+	t.Cleanup(func() { manager.StopAgent(t.Context(), 99) })
+	if got := free(); got != "" {
+		t.Fatalf("free = %q, want none", got)
+	}
+	rb, err := d.resumedBoard(t.Context(), *b, nil)
+	if err != nil || rb.Slots != 0 || *rb.GlobalUsed != 1 || *rb.GlobalLimit != 1 {
+		t.Fatalf("resumed board = %+v, %v", rb, err)
+	}
 }
 
 func TestQueueColumn(t *testing.T) {

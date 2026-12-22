@@ -7,6 +7,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/jmelahman/kanban/internal/board"
 )
 
 // ServerVersion is the build metadata in a resumed-state summary.
@@ -41,6 +43,10 @@ type HarnessSlot struct {
 	Limit        *int       `json:"limit,omitempty"`
 	LimitedUntil *time.Time `json:"limited_until,omitempty"`
 	UsageStatus  string     `json:"usage_status,omitempty"`
+	// GlobalUsed and GlobalLimit count every board's workers of this harness;
+	// nil without a global cap for it.
+	GlobalUsed  *int `json:"global_used,omitempty"`
+	GlobalLimit *int `json:"global_limit,omitempty"`
 }
 
 // Ticket is the top queued ticket on a board.
@@ -58,9 +64,13 @@ type Board struct {
 	Slots     int           `json:"slots"`
 	Used      int           `json:"used_slots"`
 	Harnesses []HarnessSlot `json:"harnesses,omitempty"`
-	Workers   []Worker      `json:"workers"`
-	Queued    int           `json:"queued"`
-	TopQueued *Ticket       `json:"top_queued,omitempty"`
+	// GlobalUsed and GlobalLimit count every board's workers; nil without a
+	// global total cap.
+	GlobalUsed  *int     `json:"global_used,omitempty"`
+	GlobalLimit *int     `json:"global_limit,omitempty"`
+	Workers     []Worker `json:"workers"`
+	Queued      int      `json:"queued"`
+	TopQueued   *Ticket  `json:"top_queued,omitempty"`
 }
 
 // Summary is the compact state a director needs to refill its slots after a
@@ -113,7 +123,7 @@ func (s Summary) Text() string {
 			}
 			fmt.Fprintf(&b, "  workers: %s\n", strings.Join(parts, "; "))
 		}
-		fmt.Fprintf(&b, "  slots: %d/%d used, %d free", rb.Used, rb.Slots, max(rb.Slots-rb.Used, 0))
+		fmt.Fprintf(&b, "  slots: %s used, %d free", board.SlotCount(rb.Used, &rb.Slots, rb.GlobalUsed, rb.GlobalLimit), max(rb.Slots-rb.Used, 0))
 		if len(rb.Harnesses) > 0 {
 			parts := make([]string, 0, len(rb.Harnesses))
 			for _, hs := range rb.Harnesses {
@@ -136,9 +146,10 @@ func (s Summary) Text() string {
 }
 
 func formatSlot(hs HarnessSlot) string {
-	s := hs.Harness + " " + strconv.Itoa(hs.Used)
-	if hs.Limit != nil {
-		s += "/" + strconv.Itoa(*hs.Limit) + " free " + strconv.Itoa(max(*hs.Limit-hs.Used, 0))
+	slot := board.HarnessSlot{Used: hs.Used, Limit: hs.Limit, GlobalUsed: hs.GlobalUsed, GlobalLimit: hs.GlobalLimit}
+	s := hs.Harness + " " + slot.Count()
+	if limit, capped := slot.Cap(); capped {
+		s += " free " + strconv.Itoa(max(limit-hs.Used, 0))
 	} else {
 		s += " (no cap)"
 	}
