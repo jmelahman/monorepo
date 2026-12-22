@@ -161,6 +161,11 @@ Megascans with FBX meshes go in three steps, chained in one background run:
   once crashed Vulkan). Give it `--timeout 2400`. It takes ~10 min (h9c, h9d, 30 Nov), with
   the editor log silent for ~6 min after "Failed to find object M_WorldGround": that's the
   prop meshes building at 100% of one core, not a hang.
+- **After a plant-material change, a plain `rebuild-ground` recompiles `M_MS_Plant`** (every
+  plant/fern MI's master, rebuilt in place by `_plant_master()`) and is slow: job 219
+  (21 Dec, `--timeout 1800`) took ~23 min (1383 s), with progress quiet ~8 min after
+  "OC built M_Blade" and ~12 min before "tuned ...". Give it `--timeout 2700` and run
+  `oc_watch.sh 600 1200` (20-min stall) rather than the default 8-min stall.
 - **The editor's GPU memory is system RAM.** This machine's GPU allocates from RAM (GTT): a
   freshly started editor holds ~25-28 GB of it (`/sys/class/drm/card*/device/mem_info_gtt_used`),
   and it grows with each still: 33 GB plus 11 GB of process RAM a few stills into a look, with

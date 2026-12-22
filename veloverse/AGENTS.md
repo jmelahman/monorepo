@@ -104,7 +104,7 @@ scripts/oc.py restart && scripts/oc.py rebuild-ground --rebuild-grass --no-still
 | Command | What it does | Time |
 | --- | --- | --- |
 | `look ... --shots a,b` | Sets material and post parameters without a rebuild, then takes stills. Use it to try values. | seconds per still |
-| `rebuild-ground [--rebuild-grass]` | The ground material, plus the grass types and the blade, plant and prop materials | 1 min, or 10 with grass |
+| `rebuild-ground [--rebuild-grass]` | The ground material, plus the grass types and the blade, plant and prop materials | 1 min, ~10 with grass; ~23 after a plant-master change |
 | `build-level` | The whole level from `OC_SRC`, ending with a still per view | about 30 min |
 | `probe <scratch>/<ticket>/qa/X.py` | A read-only script inside the editor | seconds |
 | `scratch-prune` | Prune old/over-cap scratch files (also runs before render commands) | seconds |
@@ -229,6 +229,10 @@ clips, probes and QA logs) goes to one shared location outside the worktrees, ke
   - Watch the queue with `scripts/oc_watch.sh` as a Monitor (re-arm it when it expires): it
     reports each step and job as it ends, a beat every 15 minutes, and a STALL after 8 minutes
     with no progress. Diagnose a STALL at once; compare step times to spot slower iteration.
+  - `rebuild-ground` is only ~1 min (~10 with `--rebuild-grass`), but after a plant-material
+    change `_plant_master()` recompiles `M_MS_Plant` and it took ~23 min in job 219. Give that
+    case `--timeout 2700` (45 min), and raise the watch stall to 20 min (`oc_watch.sh 600 1200`):
+    the log is quiet for up to ~12 min while it compiles.
   - Compile the C++ with `scripts/build_editor.sh` (15-minute limit, build accelerator off).
     Don't call `Build.sh` directly.
     It and `package.sh` run `scripts/source_stamp.sh` first, which touches `Source` when another
