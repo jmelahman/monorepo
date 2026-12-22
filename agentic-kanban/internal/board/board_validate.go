@@ -74,19 +74,8 @@ func (b *Board) validate(root string) error {
 			return fmt.Errorf("director checkin_after_minutes must be >= 0, got %d", b.Director.CheckinAfterMinutes)
 		}
 		if a := b.Director.AutoReview; a != nil {
-			if a.MaxRounds < 0 {
-				return fmt.Errorf("director auto_review.max_rounds must be >= 0, got %d", a.MaxRounds)
-			}
-			if a.Timeout < 0 {
-				return fmt.Errorf("director auto_review.timeout must be >= 0, got %s", a.Timeout)
-			}
-			if a.Timeout > MaxAutoReviewTimeout {
-				return fmt.Errorf("director auto_review.timeout must be at most %s, got %s", MaxAutoReviewTimeout, a.Timeout)
-			}
-			for _, id := range a.For {
-				if strings.TrimSpace(id) == "" {
-					return errors.New("director auto_review.for has empty harness name")
-				}
+			if err := validateAutoReview(a); err != nil {
+				return err
 			}
 		}
 		if m := b.Director.MetaReview; m != nil {
@@ -99,6 +88,30 @@ func (b *Board) validate(root string) error {
 		}
 		if err := validateStaff(root, b.Director.Staff); err != nil {
 			return err
+		}
+	}
+	return nil
+}
+
+func validateAutoReview(a *AutoReview) error {
+	if r := strings.TrimSpace(a.Reviewer); r != "" && r != "opencode" && r != "claude" {
+		return fmt.Errorf("director auto_review.reviewer %q is not supported (use opencode or claude)", a.Reviewer)
+	}
+	if r := strings.TrimSpace(a.FallbackReviewer); r != "" && r != "opencode" && r != "claude" {
+		return fmt.Errorf("director auto_review.fallback_reviewer %q is not supported (use opencode or claude)", a.FallbackReviewer)
+	}
+	if a.MaxRounds < 0 {
+		return fmt.Errorf("director auto_review.max_rounds must be >= 0, got %d", a.MaxRounds)
+	}
+	if a.Timeout < 0 {
+		return fmt.Errorf("director auto_review.timeout must be >= 0, got %s", a.Timeout)
+	}
+	if a.Timeout > MaxAutoReviewTimeout {
+		return fmt.Errorf("director auto_review.timeout must be at most %s, got %s", MaxAutoReviewTimeout, a.Timeout)
+	}
+	for _, id := range a.For {
+		if strings.TrimSpace(id) == "" {
+			return errors.New("director auto_review.for has empty harness name")
 		}
 	}
 	return nil

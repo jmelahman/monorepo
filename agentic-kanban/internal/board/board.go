@@ -160,8 +160,16 @@ type AutoReview struct {
 	// DefaultAutoReviewReviewer ("opencode").
 	Reviewer string `json:"reviewer,omitempty"`
 	// Model is the model the reviewer runs, in the harness's own syntax such
-	// as "provider/model". Empty uses the reviewer harness's default.
+	// as "provider/model" or "provider/model#variant". Empty uses the reviewer
+	// harness's default.
 	Model string `json:"model,omitempty"`
+	// FallbackReviewer is the reviewer harness used when the primary reviewer
+	// shares the worker's model or model family. Empty defaults to Reviewer
+	// when FallbackModel is set.
+	FallbackReviewer string `json:"fallback_reviewer,omitempty"`
+	// FallbackModel is the reviewer model used with FallbackReviewer when the
+	// primary reviewer shares the worker's model or model family.
+	FallbackModel string `json:"fallback_model,omitempty"`
 	// MaxRounds caps review rounds, counting the first review. Empty or
 	// non-positive uses DefaultAutoReviewMaxRounds (2).
 	MaxRounds int `json:"max_rounds,omitempty"`

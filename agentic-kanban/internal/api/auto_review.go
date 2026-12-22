@@ -31,19 +31,22 @@ type autoReviewState struct {
 
 // autoReviewRun is one round of automatic peer review.
 type autoReviewRun struct {
-	sessionID int64
-	runID     string
-	ticketID  int64
-	boardID   int64
-	slug      string
-	round     int
-	maxRounds int
-	reviewer  string
-	model     string
-	timeout   time.Duration
-	head      string
-	ctx       context.Context
-	cancel    context.CancelFunc
+	sessionID      int64
+	runID          string
+	ticketID       int64
+	boardID        int64
+	slug           string
+	round          int
+	maxRounds      int
+	reviewer       string
+	model          string
+	usedFallback   bool
+	fallbackReason string
+	warning        string
+	timeout        time.Duration
+	head           string
+	ctx            context.Context
+	cancel         context.CancelFunc
 
 	// Per-run measurements, written and read only by the runAutoReview
 	// goroutine, and recorded in the ticket note.
@@ -142,6 +145,9 @@ func (h *handlers) beginAutoReviewLocked(ctx context.Context, sess *db.Session) 
 	}
 	head := sessionBranchHead(ctx, b, sess)
 	runID, _ := h.sessions.AgentMarker(sess.ID)
+	defaultOpencodeModel, _ := h.requestedOpenCodeModel(ctx, b)
+	workerModel := h.autoReviewWorkerModel(ctx, b, sess, harnessID, defaultOpencodeModel)
+	choice := selectAutoReviewer(settings, harnessID, workerModel, defaultOpencodeModel)
 
 	h.reviewMu.Lock()
 	defer h.reviewMu.Unlock()
@@ -186,19 +192,22 @@ func (h *handlers) beginAutoReviewLocked(ctx context.Context, sess *db.Session) 
 	}
 	runCtx, cancel := context.WithCancel(context.Background())
 	run := &autoReviewRun{
-		sessionID: sess.ID,
-		runID:     runID,
-		ticketID:  ticket.ID,
-		boardID:   b.ID,
-		slug:      ticket.Slug,
-		round:     round,
-		maxRounds: settings.MaxRounds,
-		reviewer:  settings.Reviewer,
-		model:     settings.Model,
-		timeout:   settings.Timeout,
-		head:      head,
-		ctx:       runCtx,
-		cancel:    cancel,
+		sessionID:      sess.ID,
+		runID:          runID,
+		ticketID:       ticket.ID,
+		boardID:        b.ID,
+		slug:           ticket.Slug,
+		round:          round,
+		maxRounds:      settings.MaxRounds,
+		reviewer:       choice.reviewer,
+		model:          choice.model,
+		usedFallback:   choice.usedFallback,
+		fallbackReason: choice.fallbackReason,
+		warning:        choice.warning,
+		timeout:        settings.Timeout,
+		head:           head,
+		ctx:            runCtx,
+		cancel:         cancel,
 	}
 	st.round = round
 	st.active = run
@@ -310,7 +319,21 @@ func (h *handlers) runAutoReview(run *autoReviewRun) {
 	if info, statErr := os.Stat(workDir); statErr != nil || !info.IsDir() {
 		workDir = b.RepoPath
 	}
-	spec, err := h.sessions.ReviewerSpec(b, workDir, fmt.Sprintf("auto-review-%d", run.sessionID))
+	if run.usedFallback {
+		log.Printf("auto-review: session %d round %d: %s; falling back to %s",
+			run.sessionID, run.round, run.fallbackReason, formatReviewerLabel(run.reviewer, run.model))
+	}
+	if run.warning != "" {
+		log.Printf("auto-review: session %d round %d: WARNING: %s", run.sessionID, run.round, run.warning)
+		if h.director != nil {
+			h.director.NotifyAutoReviewWarning(ctx, run.boardID, run.sessionID, run.slug, run.warning)
+		}
+	}
+	specModel := ""
+	if run.reviewer == "opencode" {
+		specModel = run.model
+	}
+	spec, err := h.sessions.ReviewerSpecForModel(b, workDir, specModel, fmt.Sprintf("auto-review-%d", run.sessionID))
 	if err != nil {
 		h.finishAutoReview(run, autoReviewErrorOutcome(run, err.Error()))
 		return
@@ -342,7 +365,7 @@ func (h *handlers) runAutoReview(run *autoReviewRun) {
 		return // cancelled by stop/restart/delete/new working event
 	}
 	log.Printf("auto-review: session %d round %d: reviewer %s finished in %s after %d attempt(s), timeout %s, prompt %d bytes, diff %d lines, err=%v",
-		run.sessionID, run.round, run.reviewer, run.duration.Round(time.Millisecond), run.attempts, timeout, run.promptBytes, run.diffLines, err)
+		run.sessionID, run.round, formatReviewerLabel(run.reviewer, run.model), run.duration.Round(time.Millisecond), run.attempts, timeout, run.promptBytes, run.diffLines, err)
 	if err != nil {
 		msg := err.Error()
 		if timedOut {

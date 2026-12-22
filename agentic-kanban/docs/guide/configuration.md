@@ -512,9 +512,11 @@ A repo board also keeps its tickets as JSON in the repo's `.board/`, and the ser
   "director": {
     "auto_review": {
       "enabled": true,
-      "for": ["opencode"],
+      "for": ["opencode", "agy"],
       "reviewer": "opencode",
-      "model": "opencode-go/deepseek-v4.1-flash",
+      "model": "opencode-go/gpt-6-luna#xhigh",
+      "fallback_reviewer": "opencode",
+      "fallback_model": "opencode-go/deepseek-v4.1-flash",
       "max_rounds": 2,
       "timeout": "10m"
     }
@@ -522,7 +524,7 @@ A repo board also keeps its tickets as JSON in the repo's `.board/`, and the ser
 }
 ```
 
-`enabled` defaults to `false`. `for` selects worker harnesses to review, `reviewer` picks the reviewer harness (default `"opencode"`, which runs `opencode run --archived --format json --agent auto-review`; `"claude"` runs `claude -p --output-format json --permission-mode plan --tools Read,Grep,Glob`), and `model` optionally pins the reviewer model in that harness's syntax by passing `--model` (otherwise the harness default applies). Both reviewers are read-only and receive only the ticket body, notes, and diff on stdin, with no shell, edit or write access; the prompt tells them not to run tests, builds, or repository-wide searches. `max_rounds` defaults to `2`, and `timeout` (a Go duration string such as `"10m"`, maximum `"60m"`) defaults to `"10m"`. `timeout` applies to each reviewer attempt for diffs up to 1000 lines; larger diffs scale it proportionally, up to three times the configured value and never past 60m. A reviewer that times out is retried once in the same round, so a hang does not use up `max_rounds`; a second timeout ends the round with an error. Each auto-review note ends with the reviewer's duration, attempts, prompt size and diff size, such as `[reviewer 2m14s, 2 attempts, prompt 48213 bytes, diff 1310 lines]`. See [Automatic peer review](/guide/director#budgets) for the full loop.
+`enabled` defaults to `false`. `for` selects worker harnesses to review (such as `["opencode", "agy"]`), `reviewer` picks the reviewer harness (`"opencode"` default, or `"claude"`), and `model` optionally pins the reviewer model in that harness's syntax by passing `--model` (including `#variant` for OpenCode effort, which is also written into `OPENCODE_CONFIG_CONTENT` and an isolated per-reviewer `XDG_STATE_HOME/opencode/model.json`). `fallback_reviewer` (defaults to `reviewer` when `fallback_model` is set) and `fallback_model` override what auto-review falls back to when the primary reviewer runs the same model or model family as the worker (comparing observed worker model first, then per-session override, then configured default). When `reviewer` is `"opencode"` and no explicit fallback is configured, kanban automatically falls back between `opencode-go/gpt-6-luna#xhigh` and `opencode-go/deepseek-v4.1-flash` to pick a different family. If no different-family reviewer is available without overriding an explicit fallback (or without switching away from `claude`), kanban keeps the primary reviewer, logs a warning, appends `[warning: ...]` to the ticket note, and queues a deduplicated director warning notice. Both reviewers are read-only and receive only the ticket body, notes, and diff on stdin, with no shell, edit or write access; the prompt tells them not to run tests, builds, or repository-wide searches. `max_rounds` defaults to `2`, and `timeout` (a Go duration string such as `"10m"`, maximum `"60m"`) defaults to `"10m"`. `timeout` applies to each reviewer attempt for diffs up to 1000 lines; larger diffs scale it proportionally, up to three times the configured value and never past 60m. A reviewer that times out is retried once in the same round, so a hang does not use up `max_rounds`; a second timeout ends the round with an error. Each auto-review note ends with the reviewer's duration, attempts, prompt size and diff size, such as `[reviewer 2m14s, 2 attempts, prompt 48213 bytes, diff 1310 lines]`, followed by `[fallback: ...]` or `[warning: ...]` when applicable and `(reviewed <sha>)`. See [Automatic peer review](/guide/director#budgets) for the full loop.
 
 `director.meta_review` opts a board into a model-assisted review of flagged worker session traces. It is off by default because it spends model quota:
 

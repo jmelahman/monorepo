@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 )
 
@@ -412,4 +413,39 @@ WHERE w.session_id = ? AND (w.observed_model IS NOT NULL OR w.observed_models IS
 		out = append(out, row)
 	}
 	return out, rows.Err()
+}
+
+// LatestSessionObservedModel returns the most recently observed model for a
+// session from worker_turns, or "" when none has been recorded. It joins
+// board and ticket UIDs so reused IDs never leak models across deleted boards.
+func (s *Store) LatestSessionObservedModel(ctx context.Context, sessionID int64) (string, error) {
+	var observed, models string
+	err := s.db.QueryRowContext(ctx, `
+SELECT COALESCE(w.observed_model,''), COALESCE(w.observed_models,'')
+FROM worker_turns w
+JOIN sessions sess ON sess.id = w.session_id
+JOIN tickets t ON t.id = sess.ticket_id AND t.uid = w.ticket_uid
+JOIN boards b ON b.id = t.board_id AND b.uid = w.board_uid
+WHERE w.session_id = ? AND (w.observed_model IS NOT NULL OR w.observed_models IS NOT NULL)
+ORDER BY COALESCE(w.started_at, w.updated_at, w.first_seen_at) DESC, w.id DESC
+LIMIT 1`, sessionID).Scan(&observed, &models)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", nil
+	}
+	if err != nil {
+		return "", err
+	}
+	if m := strings.TrimSpace(observed); m != "" {
+		return m, nil
+	}
+	parsed, err := parseLabels(models)
+	if err != nil {
+		return "", err
+	}
+	for _, entry := range slices.Backward(parsed) {
+		if m := strings.TrimSpace(entry); m != "" {
+			return m, nil
+		}
+	}
+	return "", nil
 }

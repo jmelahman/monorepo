@@ -17,12 +17,14 @@ var staffHarnesses = []string{"claude", "agy", "opencode"}
 // UnmarshalJSON accepts timeout as a Go duration string such as "10m".
 func (a *AutoReview) UnmarshalJSON(data []byte) error {
 	type wire struct {
-		Enabled   bool            `json:"enabled,omitempty"`
-		For       []string        `json:"for,omitempty"`
-		Reviewer  string          `json:"reviewer,omitempty"`
-		Model     string          `json:"model,omitempty"`
-		MaxRounds int             `json:"max_rounds,omitempty"`
-		Timeout   json.RawMessage `json:"timeout,omitempty"`
+		Enabled          bool            `json:"enabled,omitempty"`
+		For              []string        `json:"for,omitempty"`
+		Reviewer         string          `json:"reviewer,omitempty"`
+		Model            string          `json:"model,omitempty"`
+		FallbackReviewer string          `json:"fallback_reviewer,omitempty"`
+		FallbackModel    string          `json:"fallback_model,omitempty"`
+		MaxRounds        int             `json:"max_rounds,omitempty"`
+		Timeout          json.RawMessage `json:"timeout,omitempty"`
 	}
 	var w wire
 	dec := json.NewDecoder(bytes.NewReader(data))
@@ -43,12 +45,14 @@ func (a *AutoReview) UnmarshalJSON(data []byte) error {
 		timeout = d
 	}
 	*a = AutoReview{
-		Enabled:   w.Enabled,
-		For:       w.For,
-		Reviewer:  w.Reviewer,
-		Model:     w.Model,
-		MaxRounds: w.MaxRounds,
-		Timeout:   timeout,
+		Enabled:          w.Enabled,
+		For:              w.For,
+		Reviewer:         w.Reviewer,
+		Model:            w.Model,
+		FallbackReviewer: w.FallbackReviewer,
+		FallbackModel:    w.FallbackModel,
+		MaxRounds:        w.MaxRounds,
+		Timeout:          timeout,
 	}
 	return nil
 }
@@ -56,19 +60,23 @@ func (a *AutoReview) UnmarshalJSON(data []byte) error {
 // MarshalJSON writes timeout as a Go duration string.
 func (a AutoReview) MarshalJSON() ([]byte, error) {
 	type wire struct {
-		Enabled   bool     `json:"enabled,omitempty"`
-		For       []string `json:"for,omitempty"`
-		Reviewer  string   `json:"reviewer,omitempty"`
-		Model     string   `json:"model,omitempty"`
-		MaxRounds int      `json:"max_rounds,omitempty"`
-		Timeout   string   `json:"timeout,omitempty"`
+		Enabled          bool     `json:"enabled,omitempty"`
+		For              []string `json:"for,omitempty"`
+		Reviewer         string   `json:"reviewer,omitempty"`
+		Model            string   `json:"model,omitempty"`
+		FallbackReviewer string   `json:"fallback_reviewer,omitempty"`
+		FallbackModel    string   `json:"fallback_model,omitempty"`
+		MaxRounds        int      `json:"max_rounds,omitempty"`
+		Timeout          string   `json:"timeout,omitempty"`
 	}
 	w := wire{
-		Enabled:   a.Enabled,
-		For:       a.For,
-		Reviewer:  a.Reviewer,
-		Model:     a.Model,
-		MaxRounds: a.MaxRounds,
+		Enabled:          a.Enabled,
+		For:              a.For,
+		Reviewer:         a.Reviewer,
+		Model:            a.Model,
+		FallbackReviewer: a.FallbackReviewer,
+		FallbackModel:    a.FallbackModel,
+		MaxRounds:        a.MaxRounds,
 	}
 	if a.Timeout != 0 {
 		w.Timeout = a.Timeout.String()
@@ -83,7 +91,11 @@ func (d Director) AutoReviewSettings() AutoReview {
 	if d.AutoReview != nil {
 		a = *d.AutoReview
 	}
-	if strings.TrimSpace(a.Reviewer) == "" {
+	a.Reviewer = strings.TrimSpace(a.Reviewer)
+	a.Model = strings.TrimSpace(a.Model)
+	a.FallbackReviewer = strings.TrimSpace(a.FallbackReviewer)
+	a.FallbackModel = strings.TrimSpace(a.FallbackModel)
+	if a.Reviewer == "" {
 		a.Reviewer = DefaultAutoReviewReviewer
 	}
 	if a.MaxRounds <= 0 {

@@ -20,6 +20,12 @@ import (
 // for trivial tickets.
 const OpencodeDefaultModel = "opencode-go/deepseek-v4.1-flash"
 
+// OpencodeReviewerFallbackModel is the default alternate-family OpenCode model
+// auto-review picks when an OpenCode reviewer would otherwise run the same
+// model family as the worker (such as DeepSeek reviewing DeepSeek). Effort
+// (#xhigh) is explicit so OpenCode's remembered variant cannot drift.
+const OpencodeReviewerFallbackModel = "opencode-go/gpt-6-luna#xhigh"
+
 // OpencodeReadyMarker is in OpenCode's footer once its TUI reads input.
 const OpencodeReadyMarker = "ctrl+p commands"
 

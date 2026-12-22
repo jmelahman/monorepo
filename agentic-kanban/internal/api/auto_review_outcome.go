@@ -206,6 +206,12 @@ func (h *handlers) addAutoReviewNote(ctx context.Context, run *autoReviewRun, te
 	if stats := autoReviewStats(run); stats != "" && text != "" {
 		text += " " + stats
 	}
+	if run.usedFallback && text != "" {
+		text += " [fallback: " + formatReviewerLabel(run.reviewer, run.model) + "]"
+	}
+	if run.warning != "" && text != "" {
+		text += " [warning: " + run.warning + "]"
+	}
 	if run.head != "" {
 		text += " (reviewed " + run.head + ")"
 	}

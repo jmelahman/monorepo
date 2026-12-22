@@ -225,6 +225,20 @@ func TestAutoReviewValidation(t *testing.T) {
 		t.Fatal("auto_review.timeout over cap should fail validation")
 	}
 	if _, err := Init(t.TempDir(), Board{
+		Name:     "Bad",
+		Columns:  []string{"Backlog"},
+		Director: &Director{AutoReview: &AutoReview{Enabled: true, Reviewer: "codex"}},
+	}); err == nil {
+		t.Fatal("unsupported auto_review.reviewer should fail validation")
+	}
+	if _, err := Init(t.TempDir(), Board{
+		Name:     "Bad",
+		Columns:  []string{"Backlog"},
+		Director: &Director{AutoReview: &AutoReview{Enabled: true, FallbackReviewer: "codex"}},
+	}); err == nil {
+		t.Fatal("unsupported auto_review.fallback_reviewer should fail validation")
+	}
+	if _, err := Init(t.TempDir(), Board{
 		Name:     "OK",
 		Columns:  []string{"Backlog"},
 		Director: &Director{AutoReview: &AutoReview{Enabled: true, Timeout: MaxAutoReviewTimeout}},
@@ -297,6 +311,13 @@ func TestAutoReviewTimeoutJSON(t *testing.T) {
 	}
 	if string(out) != `{"enabled":true,"model":"opencode-go/test","timeout":"2m30s"}` {
 		t.Fatalf("marshal = %s", out)
+	}
+	var fb AutoReview
+	if err := json.Unmarshal([]byte(`{"enabled":true,"reviewer":"opencode","model":"opencode-go/gpt-6-luna#xhigh","fallback_reviewer":"claude","fallback_model":"sonnet"}`), &fb); err != nil {
+		t.Fatalf("unmarshal fallback fields: %v", err)
+	}
+	if fb.FallbackReviewer != "claude" || fb.FallbackModel != "sonnet" {
+		t.Fatalf("fallback settings = %+v", fb)
 	}
 	if err := json.Unmarshal([]byte(`{"timeout":"nope"}`), &a); err == nil {
 		t.Fatal("invalid duration string should fail")

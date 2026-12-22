@@ -335,10 +335,11 @@ func opencodeConfigFor(stateHome, home string, h *kanbantoml.HarnessSection) str
 }
 
 // opencodeReviewerConfigFor is opencodeConfigFor with the read-only reviewer
-// agent definition that auto-review runs.
-func opencodeReviewerConfigFor(stateHome, home string, h *kanbantoml.HarnessSection) string {
-	model := ""
-	if h != nil && h.OpencodeModel != nil {
+// agent definition that auto-review runs. When modelOverride is non-empty it
+// overrides [harness].opencode_model for the reviewer process.
+func opencodeReviewerConfigFor(stateHome, home string, h *kanbantoml.HarnessSection, modelOverride string) string {
+	model := strings.TrimSpace(modelOverride)
+	if model == "" && h != nil && h.OpencodeModel != nil {
 		model = *h.OpencodeModel
 	}
 	return harness.OpencodeReviewerConfig(model, opencodePluginDirFor(stateHome, home))

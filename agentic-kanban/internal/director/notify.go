@@ -950,6 +950,29 @@ func (d *Director) NotifyModelMismatch(ctx context.Context, boardID, sessionID i
 	return true
 }
 
+// NotifyAutoReviewWarning queues a one-line notice for the director that
+// manages boardID when automatic review runs the same model or model family as
+// the worker. It honours director.notify and routes a project board's notice
+// to the repo-root director like other worker notices.
+func (d *Director) NotifyAutoReviewWarning(ctx context.Context, boardID, sessionID int64, slug, warning string) bool {
+	if d == nil || d.notices == nil {
+		return false
+	}
+	target, why := d.routeNotice(ctx, boardID)
+	if target == 0 {
+		log.Printf("director notices: board %d: session %d auto-review warning not delivered: %s", boardID, sessionID, why)
+		return false
+	}
+	key := fmt.Sprintf("auto-review-warning:%d:%d:%s", boardID, sessionID, warning)
+	label := fmt.Sprintf("session %d", sessionID)
+	if s := sanitizeInline(slug, 80); s != "" {
+		label = fmt.Sprintf("session %d (%s)", sessionID, s)
+	}
+	line := fmt.Sprintf("[kanban] %s auto-review warning: %s", label, sanitizeInline(warning, maxNoticeSummaryRunes))
+	d.notices.enqueueLine(ptyID(target), key, line)
+	return true
+}
+
 // NotifyJobMemoryWait queues a one-line notice for the director that manages
 // boardID when a queued job has been held for memory past the wait threshold.
 // It honours director.notify and routes a project board's notice to the

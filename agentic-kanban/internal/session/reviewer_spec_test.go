@@ -38,3 +38,24 @@ func TestReviewerSpecReadOnlyAndCleanEnv(t *testing.T) {
 		t.Fatalf("reviewer env should not carry KANBAN_SESSION_ID: %v", spec.Env)
 	}
 }
+
+func TestReviewerSpecForModelIsolatesModelState(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("KANBAN_CONFIG", filepath.Join(t.TempDir(), "missing.toml"))
+	repo := t.TempDir()
+	worktree := filepath.Join(t.TempDir(), "worktree")
+	m := &Manager{}
+	b := &db.Board{RepoPath: repo, BaseBranch: "main"}
+	spec, err := m.ReviewerSpecForModel(b, worktree, "opencode-go/gpt-6-luna#xhigh", "auto-review-42")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg := spec.Env["OPENCODE_CONFIG_CONTENT"]; !strings.Contains(cfg, `"model":"opencode-go/gpt-6-luna#xhigh"`) || !strings.Contains(cfg, `"auto-review"`) {
+		t.Fatalf("reviewer config mismatch: %s", cfg)
+	}
+	stateHome := spec.Env["XDG_STATE_HOME"]
+	if !strings.HasPrefix(stateHome, filepath.Join(home, ".cache", "kanban", "opencode-state")) {
+		t.Fatalf("XDG_STATE_HOME = %q, want under ~/.cache/kanban/opencode-state", stateHome)
+	}
+}

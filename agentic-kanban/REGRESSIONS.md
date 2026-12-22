@@ -1335,6 +1335,22 @@ Keep the prompt scoped to the supplied ticket, notes, and diff (no tests,
 builds, shell commands, or repository-wide searches), pass `--model` only when
 `auto_review.model` is configured, and keep the timeout as a safety net.
 
+### Auto-review picks a different model family than the worker
+
+With `reviewer: "opencode"` and no `model`, auto-review passed no `--model` and
+`ReviewerSpec` still injected the worker's `[harness].opencode_model` into
+`OPENCODE_CONFIG_CONTENT`, so DeepSeek reviewed DeepSeek's own diffs (and even
+with an explicit `auto_review.model`, OpenCode's config and user `model.json`
+still carried the worker model or remembered variant). Always resolve the
+worker's model (latest observed turn in `worker_turns`, then session override,
+then configured default), compare model families via `harness.ModelFamily`,
+apply `fallback_reviewer`/`fallback_model` (or the built-in OpenCode alternate
+between `opencode-go/gpt-6-luna#xhigh` and `opencode-go/deepseek-v4.1-flash`
+when no explicit fallback is set), pass the resolved OpenCode model into both
+`OPENCODE_CONFIG_CONTENT` and an isolated `XDG_STATE_HOME/opencode/model.json`,
+and warn (log, ticket note, and deduplicated director notice) whenever the
+final reviewer still shares the worker's model or family.
+
 ### Required reviews follow the ticket commit
 
 A historical `Review:` note used to authorize later worker commits. Only a

@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/jmelahman/kanban/internal/db"
@@ -352,6 +353,15 @@ func prepareStandaloneCaches(ctx context.Context, boardID int64, home, repoPath,
 // board env vars or KANBAN_* control variables from the server. It never
 // mounts the worktree, repo git dir, or project [sandbox].binds read-write.
 func (m *Manager) ReviewerSpec(b *db.Board, dir string, roleKey ...string) (sandbox.Spec, error) {
+	return m.ReviewerSpecForModel(b, dir, "", roleKey...)
+}
+
+// ReviewerSpecForModel is ReviewerSpec with an optional OpenCode model override
+// (in provider/model or provider/model#variant form). When set, the reviewer's
+// OPENCODE_CONFIG_CONTENT uses that model and gets an isolated
+// XDG_STATE_HOME/opencode/model.json so remembered variants in the user's
+// model.json cannot override the configured reviewer effort or model.
+func (m *Manager) ReviewerSpecForModel(b *db.Board, dir, opencodeModel string, roleKey ...string) (sandbox.Spec, error) {
 	paths := ResolvePaths(b, &db.Session{})
 	root := dir
 	if paths.HasRepo {
@@ -369,12 +379,12 @@ func (m *Manager) ReviewerSpec(b *db.Board, dir string, roleKey ...string) (sand
 	if cfg.NixDevelop != nil {
 		spec.NixDevelop = expandPath(*cfg.NixDevelop)
 	}
+	key := firstKey(roleKey)
+	if key == "" {
+		key = fmt.Sprintf("reviewer-%d-%s", b.ID, shortHash(dir))
+	}
 	restricted := !spec.Direct && sandbox.RestrictedProfile(cfg)
 	if restricted {
-		key := firstKey(roleKey)
-		if key == "" {
-			key = fmt.Sprintf("reviewer-%d-%s", b.ID, shortHash(dir))
-		}
 		home, err := m.restrictedStateHome(key)
 		if err != nil {
 			return sandbox.Spec{}, fmt.Errorf("create restricted sandbox state home: %w", err)
@@ -405,7 +415,17 @@ func (m *Manager) ReviewerSpec(b *db.Board, dir string, roleKey ...string) (sand
 		}
 	}
 	if home != "" {
-		env[harness.OpencodeConfigEnv] = opencodeReviewerConfigFor(spec.StateHome, home, file.Harness)
+		opencodeModel = strings.TrimSpace(opencodeModel)
+		env[harness.OpencodeConfigEnv] = opencodeReviewerConfigFor(spec.StateHome, home, file.Harness, opencodeModel)
+		if opencodeModel != "" && harness.ValidateOpencodeModel(opencodeModel) == nil {
+			// Isolate model.json so OpenCode's remembered variant cannot drift.
+			target, writeDir := opencodeStateDirFor(spec.StateHome, home, key)
+			if err := harness.WriteOpencodeModelState(writeDir, opencodeModel); err != nil {
+				log.Printf("write opencode reviewer model state for %s: %v", key, err)
+			} else {
+				env["XDG_STATE_HOME"] = target
+			}
+		}
 	}
 	applySessionPath(env, home, spec)
 	applyAgentsBinPath(env)
