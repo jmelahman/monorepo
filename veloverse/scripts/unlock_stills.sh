@@ -6,6 +6,7 @@
 # private home: the user's own profile and rides are never touched, and the tour's ride is kept
 # only there (Automated rides save with -RideRecord).
 # Usage (inside vv): scripts/unlock_stills.sh [MAP]
+# UNLOCK_CHECK=1 only checks that the derived data cache is writable and warm.
 # Stills land in OC_OUT (default the shared scratch's unlock_stills/); the log beside them.
 # Exits non-zero when the setup or the game fails, or a still the unlock screens need is missing.
 set -u
@@ -14,6 +15,21 @@ UE=${UE_ROOT:?run inside vv}/Engine/Binaries/Linux
 PROJECT=/workspace/ue/Veloverse/Veloverse.uproject
 OUT=${OC_OUT:-$(python3 "$here/scratch.py" path unlock_stills)}
 python3 "$here/scratch.py" prune >/dev/null 2>&1 || true
+# The private home must not mean an empty derived data cache: building every mesh again outlasts
+# the timeout. As ride_test.sh does, fall back to the workers' persistent cache under the real home,
+# and as package_job.sh does, refuse one too small to be warm.
+ddc=${UE_LocalDataCachePath:-/workspace/ddc}
+if [ ! -w "$ddc" ]; then
+	ddc=${XDG_CACHE_HOME:-$HOME/.cache}/veloverse/unreal/ddc
+fi
+min=${UNLOCK_DDC_MIN_MB:-4000}
+size=$(du -sm "$ddc" 2>/dev/null | cut -f1)
+if [ ! -d "$ddc" ] || [ ! -w "$ddc" ] || [ "${size:-0}" -lt "$min" ]; then
+	echo "unlock_stills: no writable warm cache at $ddc (${size:-0} MB, want $min)" >&2
+	exit 1
+fi
+echo "unlock_stills: cache $ddc (${size} MB)"
+[ -z "${UNLOCK_CHECK:-}" ] || exit 0
 MAP=${1:-/Game/World/L_World}
 rm -rf "$OUT" && mkdir -p "$OUT" && chmod a+rwx "$OUT"
 home=$OUT/home
@@ -89,14 +105,8 @@ if [ -f "$gus" ]; then
 	cp -p "$gus" "$gus_keep"
 fi
 
-# The private home must not mean an empty derived data cache: building every mesh again outlasts
-# the timeout. As ride_test.sh does, fall back to the workers' persistent cache under the real home.
-ddc=${UE_LocalDataCachePath:-/workspace/ddc}
-if [ ! -w "$ddc" ]; then
-	ddc=${XDG_CACHE_HOME:-$HOME/.cache}/veloverse/unreal/ddc
-	mkdir -p "$ddc" || exit 1
-fi
-
+# A game stopped by the timeout can crash on the way out; its core dump takes about 20 GB.
+ulimit -c 0
 timeout "${OC_TIMEOUT:-900}" env HOME="$home" XDG_CONFIG_HOME="$home/.config" \
 	UE_LocalDataCachePath="$ddc" SDL_AUDIODRIVER=dummy SDL_AUDIO_DRIVER=dummy \
 	"$UE/UnrealEditor" "$PROJECT" "$MAP" -game -RenderOffscreen -Unattended -NoLoadingScreen \

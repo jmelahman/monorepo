@@ -1203,6 +1203,7 @@ def test_job_end_closes_a_marker_editor_gracefully_without_a_started_by_session(
 # Stands in for the game: checks what unlock_stills.sh set up, then takes the "stills".
 FAKE_GAME = """#!/usr/bin/env bash
 set -eu
+[ "$(ulimit -c)" = 0 ]
 [ "$(cat "$XDG_CONFIG_HOME/Epic/UnrealEngine/Install.ini")" = seeded ]
 cp "$XDG_CONFIG_HOME/Veloverse/profile.json" "$SEEN/"
 ls "$XDG_CONFIG_HOME/Veloverse/Rides" >"$SEEN/rides"
@@ -1233,6 +1234,7 @@ def test_unlock_stills_sets_up_a_private_home_and_fails_with_its_still_run():
             "OC_SCRATCH_ROOT": str(tmp / "scratch"),
             "UNLOCK_GUS": str(tmp / "GameUserSettings.ini"),
             "UNLOCK_XP": "123",
+            "UNLOCK_DDC_MIN_MB": "0",
             "SEEN": str(tmp),
         }
         for shots, status, want in ((every, 0, 0), (every, 3, 3), ("menu_0_start", 0, 1)):
@@ -1247,10 +1249,24 @@ def test_unlock_stills_sets_up_a_private_home_and_fails_with_its_still_run():
         assert (tmp / "profile.json").read_text() == '{"xp": 123}\n'
         assert len((tmp / "rides").read_text().split()) == 7
 
+        # A cold cache fails before anything runs or the last stills are wiped.
+        (tmp / "rides").unlink()
+        cold = subprocess.run(
+            ["bash", f"{SCRIPTS}/unlock_stills.sh"],
+            env={**env, "UNLOCK_DDC_MIN_MB": "1000000000"},
+            capture_output=True,
+            text=True,
+            timeout=60,
+        )
+        assert cold.returncode == 1 and "no writable warm cache" in cold.stderr, cold.stderr
+        assert not (tmp / "rides").exists() and (tmp / "out/menu_0_start.png").exists()
+
         # With no cache named, the private home still reuses the real home's (vv has its own).
         if not os.access("/workspace/ddc", os.W_OK):
             del env["UE_LocalDataCachePath"]
             env.pop("XDG_CACHE_HOME", None)
+            shared = tmp / "home/.cache/veloverse/unreal/ddc"
+            shared.mkdir(parents=True)
             subprocess.run(
                 ["bash", f"{SCRIPTS}/unlock_stills.sh"],
                 env={**env, "FAKE_SHOTS": every, "FAKE_STATUS": "0"},
@@ -1258,7 +1274,6 @@ def test_unlock_stills_sets_up_a_private_home_and_fails_with_its_still_run():
                 capture_output=True,
                 timeout=60,
             )
-            shared = tmp / "home/.cache/veloverse/unreal/ddc"
             assert (tmp / "ddc").read_text().strip() == str(shared)
 
 
