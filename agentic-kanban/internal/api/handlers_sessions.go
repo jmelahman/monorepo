@@ -47,7 +47,11 @@ func (h *handlers) ensureBoardSession(w http.ResponseWriter, r *http.Request) {
 	}
 	board, err := h.store.GetBoard(r.Context(), pathID(r))
 	if err != nil {
-		h.httpError(w, err, 404)
+		if errors.Is(err, db.ErrNotFound) {
+			h.httpError(w, fmt.Errorf("board %d is not known yet (no such board in the database)", pathID(r)), 404)
+			return
+		}
+		h.httpError(w, fmt.Errorf("load board %d: %w", pathID(r), err), 500)
 		return
 	}
 	t, err := h.findTicket(r.Context(), board.ID, req.Ticket)

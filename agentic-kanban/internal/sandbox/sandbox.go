@@ -1580,6 +1580,9 @@ func (s *Sandbox) Command(ctx context.Context, argv []string, dir string, extraE
 		}
 	}
 	cmd.Env = s.processEnv(extraEnv)
+	if err := s.CheckProgram(argv, cmd.Env, dir); err != nil {
+		return nil, err
+	}
 	newGroup(cmd)
 	return cmd, nil
 }

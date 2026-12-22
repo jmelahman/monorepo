@@ -243,8 +243,13 @@ func (s *brokerSet) attach(sb *sandbox.Sandbox, sessionID int64, kind, harnessID
 			s.mu.Unlock()
 			return nil, cmdErr
 		}
+		program := ""
+		if len(cmd) > 0 {
+			program = cmd[0]
+		}
 		proc, replay, err = ptyhold.Start(ptyDir, ptyhold.StartOptions{
 			Argv:      cmdArgv,
+			Program:   program,
 			Dir:       cmdDir,
 			Env:       cmdEnv,
 			Cols:      120,

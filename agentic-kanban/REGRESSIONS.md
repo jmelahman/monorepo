@@ -164,6 +164,31 @@ is internal and kept out of the published `docs/` site.
   and auto-reviews first, or the reviewer can still write notes/notify/send
   into a stopped or deleted worker.
 
+### Sync adopts a late board before a lookup reads its files
+
+- A board created after the last rescan (or during the startup race before
+  `Run`'s first scan) is in the database but has no `fileBoard`. `Sync` used to
+  return `nil` for it, so a ticket lookup or `runTicket` for a ticket already
+  in `.board/tickets` failed as not known until the 30s rescan adopted it.
+- `Syncer.boardForSync` adopts on demand under `lifecycleMu` when `Run` is
+  active and the board's root exists, matching `Reboard`/`scan` watcher and
+  locking rules; callers only need `Sync` once.
+- Lookup misses say the board/ticket is not known yet (not a bare "not
+  found"), so a mistyped board slug is distinguishable from an adoption lag.
+
+### An early PTY exit must name the program and its last output
+
+- `ptyhold` writes `errPath` for setup failures only. When the child exits
+  immediately (for example bwrap cannot find a program hidden by the sandbox),
+  the holder exited `nil` and `Start` returned a bare "pty holder exited before
+  listening".
+- `sandbox.CheckProgram` now rejects a program missing or hidden in the
+  sandbox before the holder spawns (including the restricted state home
+  replacing `$HOME`), naming the program and path. `ptyhold` also records the
+  child's status, program and redacted output tail in `errPath` when it exits
+  before any client attaches, and `Start` includes the program on other holder
+  exits.
+
 ### A new board is mirrored before it has tickets
 
 - Adoption takes the database as the last synced state, so a ticket the files

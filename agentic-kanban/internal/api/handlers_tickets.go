@@ -164,7 +164,11 @@ func (h *handlers) resolveBoardIdent(ctx context.Context, ident string) (*db.Boa
 			return b, nil
 		}
 	}
-	return h.store.GetBoardBySlug(ctx, ident)
+	b, err := h.store.GetBoardBySlug(ctx, ident)
+	if errors.Is(err, db.ErrNotFound) {
+		return nil, fmt.Errorf("board %q is not known yet (no such board in the database)", ident)
+	}
+	return b, err
 }
 
 // resolveColumn picks a column for a new ticket. Precedence: numeric column_id

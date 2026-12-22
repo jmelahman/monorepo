@@ -29,7 +29,10 @@ const (
 
 // StartOptions configures launching a new PTY holder process.
 type StartOptions struct {
-	Argv      []string
+	Argv []string
+	// Program names the program Argv launches, for startup errors. Empty
+	// means Argv[0].
+	Program   string
 	Dir       string
 	Env       []string
 	Cols      uint16
@@ -138,8 +141,13 @@ func spawnAndDial(dir, sockPath, metaPath string, holderCmd []string, opts Start
 
 	meta := opts.Meta
 	meta.ScopeUnit = scopeUnit
+	program := opts.Program
+	if program == "" && len(opts.Argv) > 0 {
+		program = opts.Argv[0]
+	}
 	spec := LaunchSpec{
 		Argv:     opts.Argv,
+		Program:  program,
 		Dir:      opts.Dir,
 		Env:      opts.Env,
 		Cols:     opts.Cols,
@@ -194,7 +202,7 @@ func spawnAndDial(dir, sockPath, metaPath string, holderCmd []string, opts Start
 	for {
 		select {
 		case werr := <-waitCh:
-			if msg, rerr := os.ReadFile(errPath); rerr == nil && len(msg) > 0 {
+			if msg, rerr := os.ReadFile(errPath); rerr == nil && len(strings.TrimSpace(string(msg))) > 0 {
 				return nil, nil, false, errors.New(strings.TrimSpace(string(msg)))
 			}
 			// If specPath still exists, the holder never even started (e.g.
@@ -203,9 +211,9 @@ func spawnAndDial(dir, sockPath, metaPath string, holderCmd []string, opts Start
 			_, statErr := os.Stat(specPath)
 			canFallback := scopeUnit != "" && statErr == nil
 			if werr == nil {
-				return nil, nil, canFallback, errors.New("pty holder exited before listening")
+				return nil, nil, canFallback, fmt.Errorf("pty holder exited before listening while starting program %q", program)
 			}
-			return nil, nil, canFallback, fmt.Errorf("pty holder exited: %w", werr)
+			return nil, nil, canFallback, fmt.Errorf("pty holder exited while starting program %q: %w", program, werr)
 		default:
 		}
 
@@ -214,7 +222,7 @@ func spawnAndDial(dir, sockPath, metaPath string, holderCmd []string, opts Start
 			return client, replay, false, nil
 		}
 		if time.Now().After(deadline) {
-			return nil, nil, false, fmt.Errorf("timed out waiting for pty holder: %w", err)
+			return nil, nil, false, fmt.Errorf("timed out waiting for pty holder starting program %q: %w", program, err)
 		}
 		time.Sleep(15 * time.Millisecond)
 	}

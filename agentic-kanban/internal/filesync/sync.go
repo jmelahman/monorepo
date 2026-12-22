@@ -45,14 +45,23 @@ func (s *Syncer) Ensure(ctx context.Context, boardID int64) error {
 	return nil
 }
 
-// Sync carries each change since the last sync to the other side.
+// Sync carries each change since the last sync to the other side. A board
+// the syncer has not adopted yet is adopted first when Run is active and its
+// root exists, so callers needing freshly written files do not wait for the
+// next rescan.
 func (s *Syncer) Sync(ctx context.Context, boardID int64) error {
-	s.mu.Lock()
-	fb := s.boards[boardID]
-	s.mu.Unlock()
-	if fb == nil {
+	fb, ok, err := s.boardForSync(ctx, boardID)
+	if err != nil {
+		return err
+	}
+	if !ok {
 		return nil
 	}
+	return s.syncBoard(ctx, fb)
+}
+
+func (s *Syncer) syncBoard(ctx context.Context, fb *fileBoard) error {
+	boardID := fb.id
 	fb.mu.Lock()
 	defer fb.mu.Unlock()
 	if fb.detached {

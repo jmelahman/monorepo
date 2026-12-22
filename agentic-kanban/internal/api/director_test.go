@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"strings"
 	"testing"
 	"time"
 
@@ -58,9 +59,25 @@ func TestRunTicketUnknown(t *testing.T) {
 	e := newEnv(t)
 	b := e.seedBoard("Runs")
 	resp := e.post(fmt.Sprintf("/api/boards/%d/run", b.ID), map[string]string{"ticket": "nope", "prompt": "hi"})
-	defer resp.Body.Close()
+	body := string(readBody(t, resp))
 	if resp.StatusCode != http.StatusNotFound {
 		t.Fatalf("run unknown ticket = %s, want 404", resp.Status)
+	}
+	for _, want := range []string{"nope", fmt.Sprintf("board %d", b.ID), "not known yet"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("run unknown ticket body = %q, want it to mention %q", body, want)
+		}
+	}
+
+	resp = e.post("/api/boards/9999/run", map[string]string{"ticket": "nope", "prompt": "hi"})
+	body = string(readBody(t, resp))
+	if resp.StatusCode != http.StatusNotFound {
+		t.Fatalf("run unknown board = %s, want 404", resp.Status)
+	}
+	for _, want := range []string{"board 9999", "not known yet"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("run unknown board body = %q, want it to mention %q", body, want)
+		}
 	}
 }
 

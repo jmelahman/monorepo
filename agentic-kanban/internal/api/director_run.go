@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"net/http"
@@ -8,6 +9,7 @@ import (
 	"time"
 
 	"github.com/jmelahman/kanban/internal/board"
+	"github.com/jmelahman/kanban/internal/db"
 	"github.com/jmelahman/kanban/internal/director"
 	"github.com/jmelahman/kanban/internal/harness"
 	"github.com/jmelahman/kanban/internal/session"
@@ -38,9 +40,9 @@ func (h *handlers) runTicket(w http.ResponseWriter, r *http.Request) {
 		h.httpError(w, director.ErrPaused, http.StatusConflict)
 		return
 	}
-	b, err := h.store.GetBoard(ctx, pathID(r))
+	b, code, err := h.runBoard(ctx, pathID(r))
 	if err != nil {
-		h.httpError(w, err, 404)
+		h.httpError(w, err, code)
 		return
 	}
 	if err := h.directorMay(r, b.ID, board.ActWorkers); err != nil {
@@ -157,6 +159,19 @@ func (h *handlers) runTicket(w http.ResponseWriter, r *http.Request) {
 	h.recordWorkerDispatch(b, t, want, dispatchedAt)
 	h.director.RecordWorkerStart(b.ID, time.Now())
 	writeJSON(w, 200, resp)
+}
+
+// runBoard loads the board a run request targets, naming an unknown board and
+// keeping storage failures as 500 rather than a bare 404.
+func (h *handlers) runBoard(ctx context.Context, boardID int64) (*db.Board, int, error) {
+	b, err := h.store.GetBoard(ctx, boardID)
+	if err == nil {
+		return b, 0, nil
+	}
+	if errors.Is(err, db.ErrNotFound) {
+		return nil, 404, fmt.Errorf("board %d is not known yet (no such board in the database)", boardID)
+	}
+	return nil, 500, fmt.Errorf("load board %d: %w", boardID, err)
 }
 
 // applyWorkerHarness validates a run's requested harness against the

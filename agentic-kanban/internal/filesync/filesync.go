@@ -371,6 +371,59 @@ func (s *Syncer) Reboard(ctx context.Context, b *db.Board) error {
 	return nil
 }
 
+// boardForSync returns a board's adopted state, adopting it on demand when
+// the syncer is running and its repo root exists. An unadopted board comes
+// from a board created after the last rescan, or from the startup race before
+// Run's first scan; adopting it here lets a lookup or run that needs its files
+// now proceed instead of failing until the next rescan. Boards without a
+// usable root, or with no active Run context, still return nil.
+// See REGRESSIONS.md: "Sync adopts a late board before a lookup reads its files".
+func (s *Syncer) boardForSync(ctx context.Context, boardID int64) (*fileBoard, bool, error) {
+	s.mu.Lock()
+	fb := s.boards[boardID]
+	s.mu.Unlock()
+	if fb != nil {
+		return fb, true, nil
+	}
+	s.lifecycleMu.Lock()
+	defer s.lifecycleMu.Unlock()
+	s.mu.Lock()
+	fb = s.boards[boardID]
+	s.mu.Unlock()
+	if fb != nil {
+		return fb, true, nil
+	}
+	if s.runCtx == nil || s.runCtx.Err() != nil {
+		return nil, false, nil
+	}
+	b, err := s.db.GetBoard(ctx, boardID)
+	if err != nil {
+		if errors.Is(err, db.ErrNotFound) {
+			return nil, false, nil
+		}
+		return nil, false, err
+	}
+	root := Root(b)
+	if root == "" {
+		return nil, false, nil
+	}
+	if _, err := os.Stat(root); err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return nil, false, nil
+		}
+		return nil, false, err
+	}
+	fb, err = s.adopt(ctx, b, root)
+	if err != nil {
+		return nil, false, err
+	}
+	s.mu.Lock()
+	s.boards[b.ID] = fb
+	s.mu.Unlock()
+	s.startWatchLocked(s.runCtx, b.ID, b.Slug, fb)
+	return fb, true, nil
+}
+
 // adopt opens a board's files, first writing whatever is missing from the
 // database.
 func (s *Syncer) adopt(ctx context.Context, b *db.Board, root string) (*fileBoard, error) {

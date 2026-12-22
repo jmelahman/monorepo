@@ -27,7 +27,7 @@ func (h *handlers) findTicket(ctx context.Context, boardID int64, ref string) (*
 	return t, err
 }
 
-var errNoTicket = errors.New("no such ticket")
+var errNoTicket = errors.New("ticket not known")
 
 func (h *handlers) lookupTicket(ctx context.Context, boardID int64, ref string) (*db.Ticket, error) {
 	if numeric.MatchString(ref) {
@@ -45,7 +45,7 @@ func (h *handlers) lookupTicket(ctx context.Context, boardID int64, ref string) 
 			return &tickets[i], nil
 		}
 	}
-	return nil, fmt.Errorf("%w: %q on board %d", errNoTicket, ref, boardID)
+	return nil, fmt.Errorf("%w yet: %q on board %d (not in the database or the board's .board/tickets files)", errNoTicket, ref, boardID)
 }
 
 func ticketTaskCategory(labels []string) string { return board.TicketCategory(labels) }

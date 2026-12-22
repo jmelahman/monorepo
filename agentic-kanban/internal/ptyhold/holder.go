@@ -34,12 +34,13 @@ type holder struct {
 
 	endOnce sync.Once
 
-	mu     sync.Mutex
-	buf    *ringBuffer
-	cols   uint16
-	rows   uint16
-	conn   net.Conn
-	exited bool
+	mu           sync.Mutex
+	buf          *ringBuffer
+	cols         uint16
+	rows         uint16
+	conn         net.Conn
+	exited       bool
+	everAttached bool
 	// exitPayload is the child's exit code, sent with frameExited.
 	exitPayload []byte
 }
@@ -168,15 +169,26 @@ func Run(specPath string) error {
 
 	h.mu.Lock()
 	h.exited = true
-	h.exitPayload = []byte(strconv.Itoa(cmd.ProcessState.ExitCode()))
+	code := cmd.ProcessState.ExitCode()
+	h.exitPayload = []byte(strconv.Itoa(code))
 	conn := h.conn
 	h.conn = nil
+	attached := h.everAttached
+	output := h.buf.Snapshot()
 	h.mu.Unlock()
 
 	if conn != nil {
 		_ = conn.SetWriteDeadline(time.Now().Add(holderWriteTimeout))
 		_ = writeFrame(conn, frameExited, h.exitPayload)
 		_ = conn.Close()
+	}
+	if !attached && spec.ErrPath != "" {
+		program := spec.Program
+		if program == "" && len(spec.Argv) > 0 {
+			program = spec.Argv[0]
+		}
+		msg := formatHolderFailure(program, code, output, spec.Env)
+		_ = os.WriteFile(spec.ErrPath, []byte(msg), 0o600)
 	}
 	return nil
 }
@@ -248,6 +260,7 @@ func (h *holder) attachConn(conn net.Conn) {
 		h.mu.Unlock()
 		return
 	}
+	h.everAttached = true
 	h.mu.Unlock()
 
 	go h.handleConn(conn)

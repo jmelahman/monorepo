@@ -52,7 +52,10 @@ type Meta struct {
 // (so environment secrets never appear in /proc/<pid>/cmdline). The holder
 // removes the file immediately after reading it.
 type LaunchSpec struct {
-	Argv     []string `json:"argv"`
+	Argv []string `json:"argv"`
+	// Program is the user-facing program inside Argv (for example the agent
+	// binary behind a bwrap/nix wrapper), named in startup failures.
+	Program  string   `json:"program,omitempty"`
 	Dir      string   `json:"dir,omitempty"`
 	Env      []string `json:"env,omitempty"`
 	Cols     uint16   `json:"cols"`

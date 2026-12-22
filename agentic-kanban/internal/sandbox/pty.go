@@ -57,6 +57,9 @@ func (s *Sandbox) PTYCommand(argv []string, dir string, extraEnv []string) (cmdA
 		}
 	}
 	cmdEnv = s.processEnv(env)
+	if err := s.CheckProgram(argv, cmdEnv, dir); err != nil {
+		return nil, "", nil, err
+	}
 	return cmdArgv, cmdDir, cmdEnv, nil
 }
 
