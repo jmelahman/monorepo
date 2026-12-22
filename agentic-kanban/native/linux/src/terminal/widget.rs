@@ -165,7 +165,7 @@ impl PtyTerminalWidget {
                 // the end of the replayed snapshot arrives, then drop the
                 // sentinel itself. Otherwise stale replies to historical
                 // queries get injected into the PTY input and the line
-                // discipline can echo them as visible garbage. See
+                // discipline can echo them as visible garbage.
                 let replay = {
                     let awaiting = w.awaiting_replay.borrow();
                     awaiting.as_deref().map(|expected| text == expected)

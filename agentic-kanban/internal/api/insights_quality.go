@@ -25,8 +25,7 @@ const (
 
 // InsightsQuality is the quality section of GET /api/insights: did agents get
 // landed tickets right first time, and was the same code fixed again soon
-// after. The
-// totals cover every landed ticket; Models splits them by the model
+// after. The totals cover every landed ticket; Models splits them by the model
 // that did the work, so its rows add up to the totals.
 type InsightsQuality struct {
 	// DirectorReviewsSince is when director reviews began to be recorded.

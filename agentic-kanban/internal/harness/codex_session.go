@@ -328,7 +328,7 @@ func CodexTail(path string, n int) ([]Turn, error) {
 	return turns, err
 }
 
-// Keep these best-effort fields separate from worker activity. See
+// Keep these best-effort fields separate from worker activity.
 func codexHistory(path string, n int) (int, []Turn, error) {
 	f, err := os.Open(path)
 	if err != nil {

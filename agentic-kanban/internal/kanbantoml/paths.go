@@ -67,7 +67,7 @@ func ProjectPath(repoPath string) string {
 // ProjectFile is ProjectPath for a caller about to write the file: it
 // resolves any symlinks and refuses a result outside repoPath. A repo's
 // contents (upstream commits, or an agent's merged branch) can plant
-// `.kanban.toml -> /anywhere`, and EditFile writes through links. See
+// `.kanban.toml -> /anywhere`, and EditFile writes through links.
 func ProjectFile(repoPath string) (string, error) {
 	path := ProjectPath(repoPath)
 	if path == "" {

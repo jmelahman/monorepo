@@ -193,8 +193,8 @@ func (s *Store) UpdateSessionPR(ctx context.Context, id int64, prState string, p
 // old-branch PR disappears from the UI immediately; the GitHub poller matches
 // sessions to PRs by branch name and repopulates pr_* for the new branch on its
 // next tick. Column-scoped (branch_name + pr_*) so it doesn't clobber the
-// session-manager-owned lifecycle columns — see the "sessions row has multiple
-// writers" note in REGRESSIONS.md. Returns ErrNotFound when no row matches.
+// session-manager-owned lifecycle columns. Returns ErrNotFound when no row
+// matches. See REGRESSIONS.md: "`sessions` row has multiple writers".
 func (s *Store) RepointSessionBranch(ctx context.Context, id int64, branch string) error {
 	res, err := s.db.ExecContext(ctx,
 		`UPDATE sessions SET branch_name=?, pr_state=NULL, pr_number=NULL, pr_url=NULL, pr_title=NULL WHERE id=?`,

@@ -70,7 +70,7 @@ const (
 	// defaultNoticeForceAfter is how long a notice may be held for a soft
 	// reason (output or input not quiet, scoring) before the queue types it
 	// anyway: a director whose screen never settles, or whose prompt the
-	// broker never recognises, must not hide workers forever. See
+	// broker never recognises, must not hide workers forever.
 	defaultNoticeForceAfter = 10 * time.Minute
 	maxNoticeStateRunes     = 96
 	maxNoticeSummaryRunes   = 160
