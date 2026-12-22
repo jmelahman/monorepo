@@ -224,6 +224,7 @@ func NewMux(d Deps) http.Handler {
 	mux.HandleFunc("POST /api/boards/{id}/files/{slug}/detach", h.detachFile)
 	mux.HandleFunc("POST /api/boards/{id}/files/{slug}/ask", h.askFileQuestion)
 	mux.HandleFunc("POST /api/boards/{id}/files/{slug}/move", h.moveFileTicket)
+	mux.HandleFunc("POST /api/boards/{id}/files/{slug}/edit", h.editFileTicket)
 	mux.HandleFunc("POST /api/boards/{id}/files/{slug}/labels", h.setFileLabels)
 	mux.HandleFunc("POST /api/boards/{id}/files/{slug}/difficulty", h.setFileDifficulty)
 	mux.HandleFunc("POST /api/boards/{id}/files/{slug}/verdict", h.addFileVerdict)

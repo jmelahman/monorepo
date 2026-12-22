@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/jmelahman/kanban/internal/api"
 	"github.com/jmelahman/kanban/internal/board"
 	"github.com/jmelahman/kanban/internal/db"
 )
@@ -320,5 +321,40 @@ func TestCreateMoveAndAskFileTickets(t *testing.T) {
 	}
 	if len(got.History) == 0 || got.History[0].Actor != "director" {
 		t.Fatalf("history = %+v, want the director's edits", got.History)
+	}
+}
+
+func TestEditFileTicket(t *testing.T) {
+	e := newEnv(t)
+	b := e.seedBoard("Files")
+	fs, err := board.Init(e.repoPath, board.Board{Name: "Files", Columns: []string{"Backlog"}, Lanes: []string{"Core", "UI"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := fs.Create(board.Ticket{Title: "Coast road", Body: "old body", Lane: "Core"}, "director"); err != nil {
+		t.Fatal(err)
+	}
+	path := fmt.Sprintf("/api/boards/%d/files/coast-road/edit", b.ID)
+	missing := fmt.Sprintf("/api/boards/%d/files/missing/edit", b.ID)
+
+	// Worker session header, worker actor header, and worker body actor are all refused.
+	assertStatus(t, e.sendAs(http.MethodPost, path, map[string]string{"title": "Spoof", "as": "director"}, map[string]string{api.SessionIDHeader: "42"}), http.StatusForbidden)
+	assertStatus(t, e.sendAs(http.MethodPost, path, map[string]string{"title": "Spoof", "as": "director"}, map[string]string{api.ActorHeader: "worker"}), http.StatusForbidden)
+	assertStatus(t, e.post(path, map[string]string{"title": "Spoof", "as": "worker"}), http.StatusForbidden)
+
+	// Validation and not found.
+	assertStatus(t, e.post(path, map[string]string{"as": "director"}), http.StatusBadRequest)
+	assertStatus(t, e.post(path, map[string]string{"title": " ", "as": "director"}), http.StatusBadRequest)
+	assertStatus(t, e.post(missing, map[string]string{"title": "Nope", "as": "director"}), http.StatusNotFound)
+
+	// Valid partial update keeps untouched fields and records history.
+	body := ""
+	assertStatus(t, e.post(path, map[string]any{"title": "Cliff road", "body": body, "lane": "UI", "difficulty": "M", "as": "director"}), http.StatusOK)
+	got, err := fs.Get("coast-road")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Title != "Cliff road" || got.Body != "" || got.Lane != "UI" || got.Difficulty != "M" {
+		t.Fatalf("edited ticket = %+v", got)
 	}
 }

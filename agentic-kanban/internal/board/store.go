@@ -560,6 +560,69 @@ func (s *Store) SetDifficulty(sl, difficulty, actor string) (Ticket, error) {
 	})
 }
 
+// ErrEditForbidden is returned when a worker tries to edit a ticket's text or
+// metadata in place instead of leaving a note.
+var ErrEditForbidden = errors.New("only the director or the user may edit a ticket (workers use notes)")
+
+// TicketEdit holds the fields Edit replaces when non-nil.
+type TicketEdit struct {
+	Title      *string
+	Body       *string
+	Lane       *string
+	Difficulty *string
+}
+
+// Edit corrects selected fields of an existing ticket in place, keeping its
+// slug, notes and attachments, and records who edited in its history.
+func (s *Store) Edit(sl string, e TicketEdit, actor string) (Ticket, error) {
+	if strings.EqualFold(strings.TrimSpace(actor), "worker") {
+		return Ticket{}, ErrEditForbidden
+	}
+	return s.Update(sl, actor, func(t *Ticket) error {
+		var changed []string
+		if e.Title != nil {
+			title := strings.TrimSpace(*e.Title)
+			if title == "" {
+				return errors.New("title is empty")
+			}
+			if title != t.Title {
+				t.Title = title
+				changed = append(changed, "title")
+			}
+		}
+		if e.Body != nil {
+			if *e.Body != t.Body {
+				t.Body = *e.Body
+				changed = append(changed, "body")
+			}
+		}
+		if e.Lane != nil {
+			if *e.Lane != t.Lane {
+				t.Lane = *e.Lane
+				changed = append(changed, "lane")
+			}
+		}
+		if e.Difficulty != nil {
+			d, err := ParseDifficulty(*e.Difficulty)
+			if err != nil {
+				return err
+			}
+			t.Difficulty = d
+		}
+		if len(changed) > 0 {
+			// Record here rather than in changes() so Put/filesync writes do not
+			// synthesize duplicate edited events.
+			t.History = append(t.History, Event{
+				At:    s.stamp(),
+				Actor: actor,
+				Kind:  EventEdited,
+				To:    strings.Join(changed, ", "),
+			})
+		}
+		return nil
+	})
+}
+
 // Rehome moves every ticket file whose column is one of from, and no longer
 // on the board, to the bottom of column to, recording the move in its
 // history. It is for tickets left behind when a column is taken out of

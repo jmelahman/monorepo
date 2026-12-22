@@ -876,6 +876,15 @@ type fileMoveReq struct {
 	As     string `json:"as"`
 }
 
+// fileTicketEditReq changes selected fields of an existing ticket.
+type fileTicketEditReq struct {
+	Title      *string `json:"title,omitempty"`
+	Body       *string `json:"body,omitempty"`
+	Lane       *string `json:"lane,omitempty"`
+	Difficulty *string `json:"difficulty,omitempty"`
+	As         string  `json:"as"`
+}
+
 // answerQuestion settles a ticket's open question:
 // POST /api/boards/{id}/files/{slug}/answer {"text": "..."}.
 func (h *handlers) answerQuestion(w http.ResponseWriter, r *http.Request) {
@@ -939,6 +948,41 @@ func (h *handlers) moveFileTicket(w http.ResponseWriter, r *http.Request) {
 	}
 	h.writeFile(w, r, http.StatusOK, func(fs *board.Store) (board.Ticket, error) {
 		return fs.Move(slug, req.Column, req.Before, requestActor(r, req.As))
+	})
+}
+
+// editFileTicket corrects an existing ticket's title, body, lane or difficulty
+// in place; workers are refused:
+// POST /api/boards/{id}/files/{slug}/edit {"title": "...", "body": "...", "lane": "...", "difficulty": "M", "as": "director"}.
+func (h *handlers) editFileTicket(w http.ResponseWriter, r *http.Request) {
+	slug, ok := h.fileSlug(w, r)
+	if !ok {
+		return
+	}
+	if strings.TrimSpace(r.Header.Get(SessionIDHeader)) != "" {
+		h.httpError(w, board.ErrEditForbidden, http.StatusForbidden)
+		return
+	}
+	if strings.EqualFold(strings.TrimSpace(r.Header.Get(ActorHeader)), "worker") {
+		h.httpError(w, board.ErrEditForbidden, http.StatusForbidden)
+		return
+	}
+	req, err := decodeBody[fileTicketEditReq](r)
+	if err != nil {
+		h.httpError(w, err, 400)
+		return
+	}
+	if req.Title == nil && req.Body == nil && req.Lane == nil && req.Difficulty == nil {
+		h.httpError(w, errors.New("nothing to edit"), 400)
+		return
+	}
+	h.writeFile(w, r, http.StatusOK, func(fs *board.Store) (board.Ticket, error) {
+		return fs.Edit(slug, board.TicketEdit{
+			Title:      req.Title,
+			Body:       req.Body,
+			Lane:       req.Lane,
+			Difficulty: req.Difficulty,
+		}, requestActor(r, req.As))
 	})
 }
 
@@ -1038,7 +1082,7 @@ func (h *handlers) writeFile(w http.ResponseWriter, r *http.Request, code int, w
 	case errors.Is(err, board.ErrNotFound):
 		h.httpError(w, err, 404)
 		return
-	case errors.Is(err, board.ErrUntriaged):
+	case errors.Is(err, board.ErrUntriaged), errors.Is(err, board.ErrEditForbidden):
 		h.httpError(w, err, http.StatusForbidden)
 		return
 	case err != nil:

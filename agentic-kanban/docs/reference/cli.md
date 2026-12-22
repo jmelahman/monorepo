@@ -63,6 +63,7 @@ kanban
 │   ├── list           List tickets
 │   ├── show           Print one ticket
 │   ├── new            Add a ticket
+│   ├── edit           Correct a ticket in place
 │   ├── move           Move a ticket to a column
 │   ├── note           Add a note, optionally pinned to a still
 │   ├── ask            Put a decision to the user
@@ -726,7 +727,7 @@ Without `--json`, commands that change a ticket print it: its slug, column and t
 
 A worker's worktree holds its branch's copy of `.board/`, which the board never reads, may have no `.board/` mirror at all, and its sandbox may mount the board's checkout read-only. So when `$KANBAN_SESSION_ID` is set and you omit `--root` (or pass `--root` naming the session's board or its linked worktree), `files note`, `files attach`, `files detach` and `files answer` save the edit through the server, using `$KANBAN_URL` (or `$KANBAN_API_URL`) and `$KANBAN_BOARD_ID`, which the server sets in every session. They print the saved ticket like the other `files` commands.
 
-Outside a session, and for `files new`, `difficulty`, `move`, `ask` and pinned notes too, they fall back to the server when they can't find, take the lock on, or write the board's files, such as when `.board/` is missing or a sandbox mounts it read-only, as long as `$KANBAN_BOARD_ID` and a server URL are set. The other `files` commands always write the local files. In a worker's worktree, that's the branch's copy of `.board/`, which reaches the board only if the branch is merged. With `--root`, an edit goes through the server only when the root (or its matching main-checkout path from a linked worktree) is the session's own board or one of `$KANBAN_PROJECT_BOARDS`, so it never reaches another board.
+Outside a session, and for `files new`, `edit`, `difficulty`, `move`, `ask` and pinned notes too, they fall back to the server when they can't find, take the lock on, or write the board's files, such as when `.board/` is missing or a sandbox mounts it read-only, as long as `$KANBAN_BOARD_ID` and a server URL are set. The other `files` commands always write the local files. In a worker's worktree, that's the branch's copy of `.board/`, which reaches the board only if the branch is merged. With `--root`, an edit goes through the server only when the root (or its matching main-checkout path from a linked worktree) is the session's own board or one of `$KANBAN_PROJECT_BOARDS`, so it never reaches another board.
 
 ### `files init`
 
@@ -772,6 +773,18 @@ Adds a ticket at the bottom of its column. Its slug is made from the title, with
 | `--label`  | none             | Labels, comma-separated or repeated. Suggested taxonomy: `feature`, `bug`, `productivity`, `performance`, `chore`. |
 | `--parent` | none             | Slug of the ticket this was split from. |
 | `--difficulty` | none         | Difficulty estimate: `S`, `M` or `L`. |
+
+### `files edit <slug>`
+
+Corrects an existing ticket's title, body, lane or difficulty in place, keeping its slug, notes and attachments and recording who edited in its history. Only the director and the user may edit a ticket; worker sessions and `--as worker` are refused (workers use `files note`). At least one field flag is required, and `--body` and `--body-stdin` cannot be combined.
+
+| Flag | Default | Description |
+| ---- | ------- | ----------- |
+| `--title` | unchanged | New title. Must be non-empty. |
+| `--body` | unchanged | New markdown body. Pass `""` to clear it. |
+| `--body-stdin` | `false` | Read the new markdown body from stdin. |
+| `--lane` | unchanged | New roadmap lane. Pass `""` to clear it. |
+| `--difficulty` | unchanged | Difficulty estimate: `S`, `M` or `L`. Uses the same estimate recording path as `files difficulty`. |
 
 ### `files difficulty <slug> <S|M|L>`
 
@@ -1010,4 +1023,4 @@ These have no flag:
 
 Sessions also get `KANBAN_API_URL`, `KANBAN_SESSION_ID` and `KANBAN_BOARD_ID`, which the commands above use as defaults. With them set, `files note` and `files answer` write through the server instead of the worktree's copy of `.board/`. See [Inside a session](#inside-a-session).
 
-With `KANBAN_BOARD_ID` and a server set, `files new`, `difficulty`, `move`, `note`, `ask`, `answer`, `attach` and `detach` also write through the server whenever they can't find, take the lock on, or write `.board/`, such as when the mirror is missing or a sandbox mounts it read-only. With `--root`, they do this only when the root (or its matching main-checkout path from a linked worktree) is that board's directory or the directory of a board in `KANBAN_PROJECT_BOARDS`, the project boards a repo-root director runs.
+With `KANBAN_BOARD_ID` and a server set, `files new`, `edit`, `difficulty`, `move`, `note`, `ask`, `answer`, `attach` and `detach` also write through the server whenever they can't find, take the lock on, or write `.board/`, such as when the mirror is missing or a sandbox mounts it read-only. With `--root`, they do this only when the root (or its matching main-checkout path from a linked worktree) is that board's directory or the directory of a board in `KANBAN_PROJECT_BOARDS`, the project boards a repo-root director runs.

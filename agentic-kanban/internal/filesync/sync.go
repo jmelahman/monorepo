@@ -219,6 +219,8 @@ func (s *Syncer) report(ctx context.Context, fb *fileBoard) {
 			switch ev.Kind {
 			case board.EventMoved:
 				e.Text = ev.From + " → " + ev.To
+			case board.EventEdited:
+				e.Text = ev.To
 			case board.EventAsked, board.EventAnswered:
 				if q := t.NeedsUser; q != nil {
 					e.Text = q.Question

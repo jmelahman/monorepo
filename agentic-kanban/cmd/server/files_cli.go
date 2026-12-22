@@ -362,7 +362,7 @@ and record them in the ticket's history.`,
 	parent.PersistentFlags().BoolVar(&o.asJSON, "json", false, "print JSON")
 
 	parent.AddCommand(
-		o.initCmd(), o.listCmd(), o.showCmd(), o.newCmd(), o.difficultyCmd(), o.moveCmd(), o.noteCmd(),
+		o.initCmd(), o.listCmd(), o.showCmd(), o.newCmd(), o.editTicketCmd(), o.difficultyCmd(), o.moveCmd(), o.noteCmd(),
 		o.askCmd(), o.answerCmd(), o.attachCmd(), o.detachCmd(), o.archiveCmd(), o.watchCmd(),
 	)
 	// A missing ticket or a refused edit isn't a usage error.

@@ -296,6 +296,8 @@ const (
 	EventDispatched = "dispatched"
 	// EventEstimated records a difficulty estimate, From the one before.
 	EventEstimated = "estimated"
+	// EventEdited records an in-place ticket correction; To lists the changed fields.
+	EventEdited = "edited"
 	// EventDetached records an attachment removed; From is its path.
 	EventDetached = "detached"
 	// EventRepointed records an attachment moved to a durable copy; From is

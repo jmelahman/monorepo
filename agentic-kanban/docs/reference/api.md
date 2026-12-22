@@ -596,6 +596,10 @@ Moves a ticket to a column, at the bottom or just above another ticket: `{ "colu
 
 Replaces a ticket's labels: `{ "labels": ["bug", "performance"], "as": "user" }`. Labels are trimmed and de-duplicated. Returns the ticket.
 
+### `POST /api/boards/{id}/files/{slug}/edit`
+
+Corrects selected fields of an existing ticket in place: `{ "title", "body", "lane", "difficulty", "as" }`. Omitted fields are left unchanged; an explicit empty `"body"` or `"lane"` clears it, and `"title"` must be non-empty. Its slug, notes and attachments stay, and the history records an `edited` event with the changed fields (and an `estimated` event when `difficulty` changes). Requests from a worker session or the `worker` actor return `403`. Missing tickets return `404`; invalid input or no fields returns `400`. Returns the ticket.
+
 ### `POST /api/boards/{id}/files/{slug}/difficulty`
 
 Sets a ticket's difficulty estimate: `{ "difficulty": "S" | "M" | "L", "as": "director" }`. Another value returns `400`. Returns the ticket, whose `difficulty` is empty until it is estimated.

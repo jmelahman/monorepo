@@ -549,6 +549,20 @@ func (c *Client) MoveFileTicket(ctx context.Context, boardID int64, slug, column
 	return c.fileEdit(ctx, boardID, slug, "move", map[string]string{"column": column, "before": before, "as": as})
 }
 
+// FileTicketEdit holds the fields EditFileTicket replaces when non-nil.
+type FileTicketEdit struct {
+	Title      *string `json:"title,omitempty"`
+	Body       *string `json:"body,omitempty"`
+	Lane       *string `json:"lane,omitempty"`
+	Difficulty *string `json:"difficulty,omitempty"`
+	As         string  `json:"as"`
+}
+
+// EditFileTicket corrects an existing ticket's title, body, lane or difficulty in place.
+func (c *Client) EditFileTicket(ctx context.Context, boardID int64, slug string, edit FileTicketEdit) (json.RawMessage, error) {
+	return c.fileEdit(ctx, boardID, slug, "edit", edit)
+}
+
 // FileTicket is a new ticket for CreateFileTicket.
 type FileTicket struct {
 	Title      string   `json:"title"`
