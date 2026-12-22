@@ -1,0 +1,59 @@
+#!/usr/bin/env bash
+# Inside a vv Unreal job, after build_editor.sh:
+# scripts/grass_qa.sh before bench cliffs moor greenwood harbor sunset
+# Repeat with "after". Only bench runs uncapped; PNG readback distorts frame time.
+set -euo pipefail
+tag=${1:?expected a run tag}
+shift
+out=$(python3 scripts/scratch.py path grass_qa "$tag")
+export OC_MAP=/Game/World/L_World OC_TIMEOUT=300
+csv=/workspace/ue/Veloverse/Saved/Profiling/CSV
+mkdir -p "$out"
+python3 scripts/editor_slot.py
+for scene in "$@"; do
+	sun=2
+	case $scene in
+	cliffs | bench | switch) start=68000 ;;
+	sunset)
+		start=68000
+		sun=3
+		;;
+	moor) start=55500 ;;
+	greenwood) start=21600 ;;
+	harbor) start=900 ;;
+	*)
+		echo "Unknown scene: $scene" >&2
+		exit 2
+		;;
+	esac
+	for q in ${OC_PRESETS:-0 1 2 3}; do
+		base=$out/${scene}_q$q
+		export OC_OUT=$base.frames
+		args=(-RideQuality="$q" -RideGrassLog -RideTimeOfDay="$sun" -RideWeather=1 -RideView=1)
+		if [[ $scene == bench || $scene == switch ]]; then
+			args+=(-csvCaptureFrames=800 -ExitAfterCsvProfiling -csvGpuStats '-ExecCmds=t.MaxFPS 0,r.VSync 0')
+			if [[ $scene == switch ]]; then
+				args+=(-RideExecAt=4 "-RideExec=sg.ViewDistanceQuality $((3 - q))|sg.FoliageQuality $((3 - q))")
+			fi
+		else
+			args+=(-Benchmark -FPS=24 -RideClip="$OC_OUT" -RideClipStart=10 -RideClipFrames=72 -RideClipHud=0)
+		fi
+		echo "Grass QA $base $(date -Is)"
+		touch "$base.start"
+		scripts/ride_test.sh 400 999 "$start" "${args[@]}"
+		cp /workspace/ue/ride_test.log "$base.log"
+		grep 'RIDE grass ' "$base.log" | tail -2
+		if [[ $scene == bench || $scene == switch ]]; then
+			file=$(find "$csv" -name '*.csv' -newer "$base.start" -print -quit)
+			cp "$file" "$base.csv"
+			python3 scripts/bench_summary.py --table "$base.csv"
+		else
+			test -s "$OC_OUT/f_00071.png"
+			cp "$OC_OUT/f_00036.png" "$base.png"
+			ffmpeg -nostdin -loglevel error -y -framerate 24 -i "$OC_OUT/f_%05d.png" \
+				-c:v libx264 -preset fast -crf 15 -pix_fmt yuv420p "$base.mp4"
+			rm -- "$OC_OUT"/f_*.png
+		fi
+		rm "$base.start"
+	done
+done
