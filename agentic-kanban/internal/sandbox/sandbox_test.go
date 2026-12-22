@@ -1265,6 +1265,9 @@ func TestProcessEnvIncludesCLIAndSurvivesLoginShell(t *testing.T) {
 		if m[nixosSetEnvDoneEnv] != "1" {
 			t.Fatalf("%s: %s = %q, want 1", label, nixosSetEnvDoneEnv, m[nixosSetEnvDoneEnv])
 		}
+		if m[prekAllowNoConfigEnv] != "1" {
+			t.Fatalf("%s: %s = %q, want 1", label, prekAllowNoConfigEnv, m[prekAllowNoConfigEnv])
+		}
 	}
 
 	_, _, ptyEnv, err := sb.PTYCommand([]string{"true"}, "", nil)
@@ -1288,19 +1291,33 @@ func TestProcessEnvIncludesCLIAndSurvivesLoginShell(t *testing.T) {
 		t.Errorf("explicit %s = %q, want custom", nixosSetEnvDoneEnv, got)
 	}
 
-	// Real bash -lc must still resolve kanban and keep earlyDir ahead of cliDir.
+	// An explicit PREK_ALLOW_NO_CONFIG in extraEnv is preserved too, so a
+	// board or job can opt back into failing commits without a prek config.
+	prekEnv, err := sb.Command(context.Background(), []string{"true"}, "", []string{prekAllowNoConfigEnv + "=0"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := envMap(prekEnv.Env)[prekAllowNoConfigEnv]; got != "0" {
+		t.Errorf("explicit %s = %q, want 0", prekAllowNoConfigEnv, got)
+	}
+
+	// Real bash -lc must still resolve kanban, keep earlyDir ahead of cliDir,
+	// and carry the prek missing-config guard past /etc/profile.
 	if _, err := exec.LookPath("bash"); err != nil {
 		t.Skip("bash not on PATH")
 	}
-	out, err := sb.Run(context.Background(), []string{"bash", "-lc", `printf '%s\n%s\n' "$(command -v kanban)" "$PATH"`}, "")
+	out, err := sb.Run(context.Background(), []string{"bash", "-lc", `printf '%s\n%s\n%s\n' "$(command -v kanban)" "$PATH" "$PREK_ALLOW_NO_CONFIG"`}, "")
 	if err != nil {
 		t.Fatalf("bash -lc failed: %v\nout: %s", err, out)
 	}
-	lines := strings.SplitN(strings.TrimSpace(out), "\n", 2)
-	if len(lines) != 2 {
+	lines := strings.SplitN(strings.TrimSpace(out), "\n", 3)
+	if len(lines) != 3 {
 		t.Fatalf("unexpected output: %q", out)
 	}
 	if lines[0] != cliBin {
 		t.Fatalf("bash -lc command -v kanban = %q, want %q (PATH=%q)", lines[0], cliBin, lines[1])
+	}
+	if lines[2] != "1" {
+		t.Fatalf("bash -lc PREK_ALLOW_NO_CONFIG = %q, want 1", lines[2])
 	}
 }

@@ -434,3 +434,52 @@ func TestJobPathIncludesCLIBinDirAndSurvivesLoginShell(t *testing.T) {
 		t.Fatalf("job PATH cliDir index %d shadowed earlier %q index %d: %q", cliIdx, earlyDir, earlyIdx, lines[1])
 	}
 }
+
+func TestJobEnvCarriesPrekAllowNoConfig(t *testing.T) {
+	// The user's global prek hooksPath must not fail commits in the throwaway
+	// repositories a job creates, so every job's environment carries
+	// PREK_ALLOW_NO_CONFIG=1. Run it through a real login shell so /etc/profile
+	// cannot drop it, and check an explicit job Env still overrides it.
+	q, _, sb := open(t)
+
+	j, err := q.Submit(Spec{
+		BoardID: 1, SessionID: 1, Sandbox: sb,
+		Command: `bash -lc 'printf "%s" "$PREK_ALLOW_NO_CONFIG"'`,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	done := wait(t, q, j.ID)
+	if done.State != Succeeded {
+		logBytes, _ := os.ReadFile(done.LogPath)
+		t.Fatalf("job state = %s (err=%q), log:\n%s", done.State, done.Error, logBytes)
+	}
+	logBytes, err := os.ReadFile(done.LogPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.TrimSpace(string(logBytes)); got != "1" {
+		t.Fatalf("job PREK_ALLOW_NO_CONFIG = %q, want 1", got)
+	}
+
+	custom, err := q.Submit(Spec{
+		BoardID: 1, SessionID: 1, Sandbox: sb,
+		Env:     []string{"PREK_ALLOW_NO_CONFIG=0"},
+		Command: `printf "%s" "$PREK_ALLOW_NO_CONFIG"`,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	done = wait(t, q, custom.ID)
+	if done.State != Succeeded {
+		logBytes, _ := os.ReadFile(done.LogPath)
+		t.Fatalf("custom job state = %s (err=%q), log:\n%s", done.State, done.Error, logBytes)
+	}
+	logBytes, err = os.ReadFile(done.LogPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.TrimSpace(string(logBytes)); got != "0" {
+		t.Fatalf("job with explicit PREK_ALLOW_NO_CONFIG = %q, want 0", got)
+	}
+}

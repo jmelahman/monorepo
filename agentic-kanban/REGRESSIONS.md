@@ -1518,6 +1518,24 @@ by both `session` specs and `Sandbox.Command` / `Sandbox.PTYCommand` so workers
 and transient-unit jobs share one helper), and keep it appending the resolved
 `kanban` CLI directory without duplicating it or shadowing devShell tools.
 
+### Global prek hooks break throwaway repositories
+
+The user's global `core.hooksPath` runs prek in every repository, including
+throwaway ones that worker sessions and jobs create: test fixtures, seeded
+servers, prek's own cache clones. Those have no prek configuration, so the
+hook fails every commit, clone and checkout ("No prek configuration found",
+"invalid reference: main") unless `PREK_ALLOW_NO_CONFIG=1` is set — which the
+user's interactive zshrc does, but a worker's env does not. Keep
+`sandbox.ApplyCLIEnv` setting `PREK_ALLOW_NO_CONFIG=1` when unset (workers,
+agent PTYs and in-process or detached jobs all build env through it). It only
+silences the missing-config error: a repository that does have a prek config
+still runs every hook, failing hook included, so never treat it as a hook
+skip. An explicit board `[sandbox].env` or per-job `Env` value wins over the
+default. Separately, concurrent prek processes serialize on the
+`~/.cache/prek/.write.lock` store lock while a hook environment is being
+installed or a repo cloned — warm runs hold it for milliseconds — so a worker
+blocking on it is waiting behind someone's install, not a stuck cache.
+
 ### Cargo target directories are per worktree
 
 A `CARGO_TARGET_DIR` shared by a repository's worktrees made parallel builds wait

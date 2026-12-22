@@ -100,5 +100,8 @@ func TestWorkerAndStandaloneSpecsIncludeCLIBinDirWithoutDuplication(t *testing.T
 		if spec.Env["__NIXOS_SET_ENVIRONMENT_DONE"] != "1" {
 			t.Errorf("%s __NIXOS_SET_ENVIRONMENT_DONE = %q, want 1", label, spec.Env["__NIXOS_SET_ENVIRONMENT_DONE"])
 		}
+		if spec.Env["PREK_ALLOW_NO_CONFIG"] != "1" {
+			t.Errorf("%s PREK_ALLOW_NO_CONFIG = %q, want 1", label, spec.Env["PREK_ALLOW_NO_CONFIG"])
+		}
 	}
 }

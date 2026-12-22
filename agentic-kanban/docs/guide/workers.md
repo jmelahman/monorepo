@@ -16,6 +16,13 @@ the worktree.
   session cannot plant a binary there and hijack a later one. Read-only
   entries keep their original order; Bun comes from the project devShell
   rather than `~/.bun/bin`.
+- **`PREK_ALLOW_NO_CONFIG=1` for the global prek hook.** Every session
+  process and job carries `PREK_ALLOW_NO_CONFIG=1`, so the user's global
+  `core.hooksPath` prek shim exits 0 in the throwaway repositories a worker
+  creates (test fixtures, seeded servers, prek's own cache clones) instead of
+  failing their commits and checkouts. Repositories that have a prek
+  configuration still run every hook: nothing is skipped. A board's
+  `[sandbox].env` or a job's `Env` can override the value deliberately.
 - **The project devShell when configured.** If the project has a `flake.nix`
   devShell, set `[sandbox] nix_develop` in [`.kanban.toml`](./configuration#sandbox)
   (this repository's `.config/kanban/config.toml` sets

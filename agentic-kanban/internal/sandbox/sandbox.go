@@ -238,6 +238,17 @@ func UserToolDirs(home string) []string {
 // See REGRESSIONS.md: "NixOS login shells reset PATH unless __NIXOS_SET_ENVIRONMENT_DONE is set".
 const nixosSetEnvDoneEnv = "__NIXOS_SET_ENVIRONMENT_DONE"
 
+// prekAllowNoConfigEnv makes the user's global core.hooksPath prek shim exit
+// 0 in a repository with no prek configuration instead of failing every
+// commit, clone and checkout there. Worker sessions and jobs create throwaway
+// repositories (tests, seeded servers, prek's own cache clones) that have no
+// prek config, and only the user's interactive shell exports this variable.
+// A repository that does have a prek config still runs every hook: the
+// variable only silences the missing-config error. Set when unset, so a board
+// can override it deliberately via [sandbox].env or per-job Env.
+// See REGRESSIONS.md: "Global prek hooks break throwaway repositories".
+const prekAllowNoConfigEnv = "PREK_ALLOW_NO_CONFIG"
+
 // CLIBinDir returns the directory containing the kanban CLI executable, or ""
 // when it cannot be resolved. It prefers an explicit os.Args[0] path to a
 // "kanban" executable (preserving symlink directories before exec resolution,
@@ -302,9 +313,11 @@ func EnsureCLIOnPath(pathEnv, dir string, writableDirs, readOnlyDirs []string) s
 }
 
 // ApplyCLIEnv ensures the resolved kanban CLI directory is on env["PATH"]
-// (appended, without duplicating, and never inside a writable mount) and sets
+// (appended, without duplicating, and never inside a writable mount), sets
 // __NIXOS_SET_ENVIRONMENT_DONE=1 when unset so NixOS /etc/profile (bash -lc)
-// and /etc/zshenv (zsh -c/-lc) do not reset PATH by sourcing set-environment.
+// and /etc/zshenv (zsh -c/-lc) do not reset PATH by sourcing set-environment,
+// and sets PREK_ALLOW_NO_CONFIG=1 when unset so the user's global prek hook
+// does not fail commits in throwaway repositories without a prek config.
 func ApplyCLIEnv(env map[string]string, home string, spec Spec) {
 	if env == nil {
 		return
@@ -316,6 +329,9 @@ func ApplyCLIEnv(env map[string]string, home string, spec Spec) {
 	env["PATH"] = EnsureCLIOnPath(basePath, CLIBinDir(), spec.SessionWritableDirs(home), spec.ROBinds)
 	if _, set := env[nixosSetEnvDoneEnv]; !set {
 		env[nixosSetEnvDoneEnv] = "1"
+	}
+	if _, set := env[prekAllowNoConfigEnv]; !set {
+		env[prekAllowNoConfigEnv] = "1"
 	}
 }
 
