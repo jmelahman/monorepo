@@ -46,6 +46,20 @@ func testHolderCmd() []string {
 	return []string{os.Args[0], "--pty-hold"}
 }
 
+func endHolderAndWait(t *testing.T, c *Client) {
+	t.Helper()
+	if c == nil {
+		return
+	}
+	pids := []int{c.HolderPid(), c.Pid()}
+	_ = c.End(context.Background(), 2*time.Second)
+	for _, pid := range pids {
+		if !testenv.WaitPIDGone(pid, 3*time.Second) {
+			t.Errorf("holder process pid %d still alive after cleanup", pid)
+		}
+	}
+}
+
 func readUntil(t *testing.T, r io.Reader, substr string) string {
 	t.Helper()
 	const timeout = 5 * time.Second
@@ -103,7 +117,7 @@ func TestDetachReattachAndEnd(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Start: %v", err)
 	}
-	t.Cleanup(func() { _ = c1.End(context.Background(), 2*time.Second) })
+	t.Cleanup(func() { endHolderAndWait(t, c1) })
 
 	origPID := c1.Pid()
 	if origPID <= 0 {
@@ -180,6 +194,7 @@ func TestNaturalExitCleansUp(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Start: %v", err)
 	}
+	t.Cleanup(func() { endHolderAndWait(t, c) })
 	defer c.Close()
 
 	if _, err := c.Write([]byte("go\n")); err != nil {
@@ -229,7 +244,7 @@ func TestStartRefusesWhenHolderAlive(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Start: %v", err)
 	}
-	t.Cleanup(func() { _ = c1.End(context.Background(), 2*time.Second) })
+	t.Cleanup(func() { endHolderAndWait(t, c1) })
 	if !strings.Contains(string(initialReplay), "READY pid=") {
 		readUntil(t, c1, "READY pid=")
 	}
@@ -253,7 +268,7 @@ func TestStartRefusesWhenHolderAlive(t *testing.T) {
 		HolderCmd: testHolderCmd(),
 	})
 	if c2 != nil {
-		_ = c2.End(context.Background(), 2*time.Second)
+		endHolderAndWait(t, c2)
 	}
 	if !errors.Is(err, ErrAlreadyRunning) {
 		t.Fatalf("second Start err = %v; want ErrAlreadyRunning", err)
@@ -286,7 +301,7 @@ func TestReadReportsDisconnectWithoutExit(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Start: %v", err)
 	}
-	t.Cleanup(func() { _ = c1.End(context.Background(), 2*time.Second) })
+	t.Cleanup(func() { endHolderAndWait(t, c1) })
 	origPID := c1.Pid()
 
 	// Pump output while not reading c1 so the holder hits holderWriteTimeout (5s)
@@ -455,7 +470,7 @@ func TestReusedPIDDoesNotBlockStartOrGetSignalled(t *testing.T) {
 			if err != nil {
 				t.Fatalf("Start failed against reused PID: %v", err)
 			}
-			t.Cleanup(func() { _ = started.End(context.Background(), 2*time.Second) })
+			t.Cleanup(func() { endHolderAndWait(t, started) })
 			if !processAlive(decoyPID) {
 				t.Fatalf("unrelated process pid %d was killed by Start", decoyPID)
 			}

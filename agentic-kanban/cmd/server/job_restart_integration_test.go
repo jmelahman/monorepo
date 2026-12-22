@@ -77,7 +77,7 @@ func (s *jobServer) await(t *testing.T, id int64, state string) client.Job {
 func (s *jobServer) gate(t *testing.T) (wait string, open func()) {
 	t.Helper()
 	path := filepath.Join(s.dataDir, "gate")
-	return "while [ ! -e '" + path + "' ]; do sleep 0.1; done", func() {
+	return testenv.WaitForFileShell(path), func() {
 		t.Helper()
 		if err := os.WriteFile(path, nil, 0o600); err != nil {
 			t.Fatal(err)

@@ -558,7 +558,7 @@ director)
   ;;
 *)
   printf 'WORKER_STARTED\n'
-  while [ ! -f "` + idleMarker + `" ]; do sleep 0.05; done
+  ` + testenv.WaitForFileShell(idleMarker) + `
   printf '\033[2J\033[1;1H› Ask Codex to do anything\n'
   : > "` + idledMarker + `"
   sleep 60
@@ -579,13 +579,7 @@ esac
 		t.Fatalf("write fake agy: %v", err)
 	}
 	t.Cleanup(func() {
-		data, _ := os.ReadFile(filepath.Join(pidsDir, "pids"))
-		for line := range strings.FieldsSeq(string(data)) {
-			if pid, err := strconv.Atoi(line); err == nil && pid > 0 {
-				_ = syscall.Kill(-pid, syscall.SIGKILL)
-				_ = syscall.Kill(pid, syscall.SIGKILL)
-			}
-		}
+		testenv.StopPIDsFromFile(t, filepath.Join(pidsDir, "pids"), 0)
 	})
 
 	cfgPath := filepath.Join(t.TempDir(), "config.toml")

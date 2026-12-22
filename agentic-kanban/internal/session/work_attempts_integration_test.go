@@ -15,12 +15,14 @@ import (
 
 // attemptEnv is a session on a ticket, with real PTY holders.
 type attemptEnv struct {
-	t      *testing.T
-	store  *db.Store
-	ptyDir string
-	sess   *db.Session
-	uid    string
-	sb     *sandbox.Sandbox
+	t        *testing.T
+	store    *db.Store
+	ptyDir   string
+	sess     *db.Session
+	uid      string
+	sb       *sandbox.Sandbox
+	managers []*Manager
+	pids     []int
 }
 
 func newAttemptEnv(t *testing.T) *attemptEnv {
@@ -61,12 +63,17 @@ func newAttemptEnv(t *testing.T) *attemptEnv {
 		sb: &sandbox.Sandbox{ID: sandboxID, Spec: sandbox.Spec{Direct: true}},
 	}
 	t.Cleanup(func() {
-		for _, m := range ptyhold.Discover(e.ptyDir) {
-			c, _, err := ptyhold.Dial(context.Background(), ptyhold.SocketPath(e.ptyDir, m.SessionID, m.Kind), ptyhold.MetaPath(e.ptyDir, m.SessionID, m.Kind), m)
-			if err == nil {
-				_ = c.End(context.Background(), 2*time.Second)
-			}
+		// Shut down every manager's brokers first so readLoop cannot race
+		// reconnectHolder against EndSessionHolders while tearing down.
+		for _, m := range e.managers {
+			shutdownBrokerSet(m.brokers)
 		}
+		pids := append([]int(nil), e.pids...)
+		for _, m := range ptyhold.Discover(e.ptyDir) {
+			pids = append(pids, m.HolderPID, m.ChildPID)
+		}
+		ptyhold.EndSessionHolders(context.Background(), e.ptyDir, e.sess.ID, 2*time.Second, false)
+		waitHolderPIDsGone(t, pids)
 	})
 	return e
 }
@@ -76,6 +83,7 @@ func (e *attemptEnv) manager() *Manager {
 	m.SetDirect(true)
 	m.SetPTYDir(e.ptyDir)
 	m.SetHolderCmd(testHolderCmd())
+	e.managers = append(e.managers, m)
 	return m
 }
 
@@ -86,6 +94,9 @@ func (e *attemptEnv) start(m *Manager, harnessID string) *sessionPTY {
 		e.t.Fatalf("start %s = %v, %v", harnessID, started, err)
 	}
 	b := m.brokers.get(e.sess.ID, "agent")
+	if c, ok := b.currentProc().(*ptyhold.Client); ok {
+		e.pids = append(e.pids, c.HolderPid(), c.Pid())
+	}
 	waitForBrokerOutput(e.t, b, "READY pid=", 5*time.Second)
 	return b
 }

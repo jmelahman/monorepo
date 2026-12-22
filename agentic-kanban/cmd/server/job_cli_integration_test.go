@@ -19,6 +19,7 @@ import (
 	"github.com/jmelahman/kanban/internal/client"
 	"github.com/jmelahman/kanban/internal/db"
 	"github.com/jmelahman/kanban/internal/kanbantest"
+	"github.com/jmelahman/kanban/internal/testenv"
 )
 
 func runJob(t *testing.T, server string, args ...string) (string, error) {
@@ -156,7 +157,7 @@ sleep 30
 	c := client.New(srv, nil)
 	release := filepath.Join(sess.WorktreePath, "finish-render")
 	queued, err := c.SubmitJob(ctx, client.SubmitJobArgs{SessionID: sess.ID, Name: "render",
-		Command: "while [ ! -e finish-render ]; do sleep .05; done"})
+		Command: testenv.WaitForFileShell(release)})
 	if err != nil {
 		t.Fatal(err)
 	}

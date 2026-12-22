@@ -11,6 +11,7 @@ import (
 
 	"github.com/jmelahman/kanban/internal/db"
 	"github.com/jmelahman/kanban/internal/ptyhold"
+	"github.com/jmelahman/kanban/internal/testenv"
 )
 
 func TestRunTicketRejoiningLiveHolderDeliversPrompt(t *testing.T) {
@@ -38,7 +39,21 @@ func TestRunTicketRejoiningLiveHolderDeliversPrompt(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Start: %v", err)
 	}
-	t.Cleanup(func() { _ = f.e.sessions.Stop(context.Background(), sess.ID) })
+	var holder *ptyhold.Client
+	t.Cleanup(func() {
+		// Stop the session/broker first so readLoop cannot race reconnectHolder
+		// against holder.End during teardown.
+		_ = f.e.sessions.Stop(context.Background(), sess.ID)
+		if holder != nil {
+			pids := []int{holder.HolderPid(), holder.Pid()}
+			_ = holder.End(context.Background(), 2*time.Second)
+			for _, pid := range pids {
+				if !testenv.WaitPIDGone(pid, 3*time.Second) {
+					t.Errorf("holder process pid %d still alive after cleanup", pid)
+				}
+			}
+		}
+	})
 
 	// Start a live detached codex holder with NO in-memory broker yet (as after
 	// a dropped connection or server restart).
@@ -62,9 +77,9 @@ func TestRunTicketRejoiningLiveHolderDeliversPrompt(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ptyhold.Start: %v", err)
 	}
+	holder = c
 	origPID := c.Pid()
 	origHolderPID := c.HolderPid()
-	t.Cleanup(func() { _ = c.End(context.Background(), 2*time.Second) })
 	c.Close()
 
 	// Dispatch via POST /api/boards/{id}/run for codex (which puts the prompt

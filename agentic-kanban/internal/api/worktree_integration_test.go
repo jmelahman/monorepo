@@ -17,6 +17,7 @@ import (
 	"github.com/jmelahman/kanban/internal/director"
 	"github.com/jmelahman/kanban/internal/kanbantest"
 	"github.com/jmelahman/kanban/internal/sandbox"
+	"github.com/jmelahman/kanban/internal/testenv"
 )
 
 func branchExists(t *testing.T, repo, branch string) bool {
@@ -1131,13 +1132,17 @@ func TestLandDoneKeepsWorktreeWhenSessionReviewing(t *testing.T) {
 	a := newAutoReviewBoard(t, rec)
 	started := filepath.Join(a.e.dir, "review-started")
 	release := filepath.Join(a.e.dir, "review-release")
+	pidFile := filepath.Join(a.e.dir, "review.pids")
 	t.Cleanup(func() {
+		// Release the fake reviewer and wait for it to exit before t.TempDir removes a.e.dir.
 		_ = os.WriteFile(release, []byte("go\n"), 0o644)
+		testenv.StopPIDsFromFile(t, pidFile, 2*time.Second)
 	})
 	writeReviewerScript(t, `
+`+testenv.RecordPIDShell(pidFile)+`
 cat > /dev/null
 : > `+shellQuote(started)+`
-while [ ! -f `+shellQuote(release)+` ]; do sleep 0.05; done
+`+testenv.WaitForFileShell(release)+`
 printf 'LGTM\nlooks good\n'
 `)
 

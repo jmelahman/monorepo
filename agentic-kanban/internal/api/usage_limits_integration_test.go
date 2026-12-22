@@ -15,6 +15,7 @@ import (
 	"github.com/jmelahman/kanban/internal/board"
 	"github.com/jmelahman/kanban/internal/db"
 	"github.com/jmelahman/kanban/internal/kanbantest"
+	"github.com/jmelahman/kanban/internal/testenv"
 	"github.com/jmelahman/kanban/internal/usage"
 )
 
@@ -224,6 +225,12 @@ func TestSlowAgyUsageSampleIsAgedFromItsStart(t *testing.T) {
 	answer := filepath.Join(bin, "usage.json")
 	started := filepath.Join(bin, "started")
 	release := filepath.Join(bin, "release")
+	pidFile := filepath.Join(bin, "agy.pids")
+	t.Cleanup(func() {
+		// Release the fake usage probe and wait for it to exit before t.TempDir removes bin.
+		_ = os.WriteFile(release, nil, 0o644)
+		testenv.StopPIDsFromFile(t, pidFile, 2*time.Second)
+	})
 	writeAnswer := func(bucket string) {
 		data := `{"status":"SUCCESS","command":{"name":"usage","data":{"groups":[{"buckets":[` + bucket + `]}]}}}`
 		if err := os.WriteFile(answer, []byte(data), 0o644); err != nil {
@@ -232,7 +239,8 @@ func TestSlowAgyUsageSampleIsAgedFromItsStart(t *testing.T) {
 	}
 	writeAnswer(`{"window":"weekly","remaining_fraction":0.8}`)
 	// Reads its answer, then holds it until released.
-	script := fmt.Sprintf("#!/bin/sh\nout=$(cat '%s')\n: > '%s'\nwhile [ ! -e '%s' ]; do sleep 0.01; done\nprintf '%%s' \"$out\"\n", answer, started, release)
+	script := fmt.Sprintf("#!/bin/sh\n%s\nout=$(cat %s)\n: > %s\n%s\nprintf '%%s' \"$out\"\n",
+		testenv.RecordPIDShell(pidFile), testenv.ShellQuote(answer), testenv.ShellQuote(started), testenv.WaitForFileShell(release))
 	if err := os.WriteFile(filepath.Join(bin, "agy"), []byte(script), 0o755); err != nil {
 		t.Fatal(err)
 	}

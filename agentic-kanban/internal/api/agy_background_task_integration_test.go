@@ -13,17 +13,20 @@ import (
 
 	"github.com/jmelahman/kanban/internal/db"
 	"github.com/jmelahman/kanban/internal/sandbox"
+	"github.com/jmelahman/kanban/internal/testenv"
 )
 
 // agyTransitionCanvasTUI replays a captured background-task agy screen ($1),
-// waits until marker $3 exists, then replays the settled screen ($2) on the
-// same PTY, as agy does when a background task finishes.
-const agyTransitionCanvasTUI = `
+// waits until marker exists (or its directory is removed), then replays the
+// settled screen ($2) on the same PTY, as agy does when a background task finishes.
+func agyTransitionCanvasTUI(marker string) string {
+	return `
 cat "$1"
-while [ ! -f "$3" ]; do sleep 0.05; done
+` + testenv.WaitForFileShell(marker) + `
 cat "$2"
 sleep 30
 `
+}
 
 const agyCanvasTUI = `cat "$1"; sleep 30`
 
@@ -81,7 +84,7 @@ func testDeferredFinish(t *testing.T, harnessID, bgScreen, settledScreen, busyMa
 	dir := a.e.dir
 	sb := &sandbox.Sandbox{ID: fmt.Sprintf("agy-bg-%d", sess.ID), Spec: sandbox.Spec{Dir: dir, Direct: true}}
 	started, err := a.e.sessions.StartStandalone(sess.ID, sb, harnessID, []string{
-		"bash", "-c", agyTransitionCanvasTUI, "canvas", bgScreen, settledScreen, marker,
+		"bash", "-c", agyTransitionCanvasTUI(marker), "canvas", bgScreen, settledScreen,
 	}, dir)
 	if err != nil || !started {
 		t.Fatalf("StartStandalone = %v, %v; want started", started, err)

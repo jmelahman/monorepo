@@ -14,6 +14,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
@@ -58,6 +59,64 @@ func shortPTYDir(t *testing.T) string {
 	t.Helper()
 	t.Setenv("TMPDIR", "/tmp")
 	return t.TempDir()
+}
+
+func shutdownBrokerSet(set *brokerSet) {
+	if set == nil {
+		return
+	}
+	set.mu.Lock()
+	brokers := make([]*sessionPTY, 0, len(set.perSess))
+	for _, b := range set.perSess {
+		brokers = append(brokers, b)
+	}
+	set.mu.Unlock()
+	for _, b := range brokers {
+		b.shutdown()
+	}
+}
+
+func waitHolderPIDsGone(t *testing.T, pids []int) {
+	t.Helper()
+	for _, pid := range pids {
+		if !testenv.WaitPIDGone(pid, 3*time.Second) {
+			t.Errorf("holder process pid %d still alive after cleanup", pid)
+		}
+	}
+}
+
+func endHolderClientAndWait(t *testing.T, c *ptyhold.Client) {
+	t.Helper()
+	if c == nil {
+		return
+	}
+	pids := []int{c.HolderPid(), c.Pid()}
+	_ = c.End(context.Background(), 2*time.Second)
+	waitHolderPIDsGone(t, pids)
+}
+
+// cleanupHolders shuts down every broker in set before ending holders in ptyDir
+// so readLoop cannot race reconnectHolder against Client.End, then waits until
+// every discovered holder and child PID is gone.
+func cleanupHolders(t *testing.T, set *brokerSet, ptyDir string, beforeEnd ...func()) {
+	t.Helper()
+	t.Cleanup(func() {
+		shutdownBrokerSet(set)
+		for _, fn := range beforeEnd {
+			fn()
+		}
+		holders := ptyhold.Discover(ptyDir)
+		pids := make([]int, 0, len(holders)*2)
+		seenSessions := make(map[int64]bool, len(holders))
+		for _, m := range holders {
+			pids = append(pids, m.HolderPID, m.ChildPID)
+			if !seenSessions[m.SessionID] {
+				seenSessions[m.SessionID] = true
+				ptyhold.EndSessionHolders(context.Background(), ptyDir, m.SessionID, 2*time.Second, false)
+			}
+		}
+		waitHolderPIDsGone(t, pids)
+	})
 }
 
 func testHolderCmd() []string {
@@ -161,6 +220,7 @@ func TestBrokerReconnectsAfterStallWithRealHolder(t *testing.T) {
 	set := newBrokerSet()
 	set.ptyDir = ptyDir
 	set.holderCmd = testHolderCmd()
+	cleanupHolders(t, set, ptyDir)
 
 	sb := &sandbox.Sandbox{
 		ID: "sbx-stall-test",
@@ -178,21 +238,6 @@ func TestBrokerReconnectsAfterStallWithRealHolder(t *testing.T) {
 	if !started {
 		t.Fatalf("initial attach returned started=false; want true")
 	}
-	t.Cleanup(func() {
-		if cur := set.get(901, "agent"); cur != nil {
-			if p, ok := cur.proc.(*ptyhold.Client); ok {
-				_ = p.End(context.Background(), 2*time.Second)
-			}
-			cur.shutdown()
-		}
-		for _, m := range ptyhold.Discover(ptyDir) {
-			sock := ptyhold.SocketPath(ptyDir, m.SessionID, m.Kind)
-			meta := ptyhold.MetaPath(ptyDir, m.SessionID, m.Kind)
-			if c, _, derr := ptyhold.Dial(context.Background(), sock, meta, m); derr == nil {
-				_ = c.End(context.Background(), 2*time.Second)
-			}
-		}
-	})
 
 	readySnap := waitForBrokerOutput(t, b, "READY pid=", 5*time.Second)
 	matches := readyRe.FindStringSubmatch(readySnap)
@@ -259,7 +304,13 @@ func TestBrokerReconnectsAfterStallWithRealHolder(t *testing.T) {
 	// Keep the flood rolling past the socket buffer by writing a burst of
 	// echoed lines from a goroutine while the reader is stalled.
 	stopFlood := make(chan struct{})
+	var stopFloodOnce sync.Once
 	var floodWG sync.WaitGroup
+	stopFloodFn := func() {
+		stopFloodOnce.Do(func() { close(stopFlood) })
+		floodWG.Wait()
+	}
+	t.Cleanup(stopFloodFn)
 	floodWG.Go(func() {
 		big := bytes.Repeat([]byte("Z"), 2048)
 		big = append(big, '\n')
@@ -276,8 +327,7 @@ func TestBrokerReconnectsAfterStallWithRealHolder(t *testing.T) {
 
 	// Wait for the drop & rejoin log lines.
 	waitForLog(t, logs, fmt.Sprintf("session 901: agent pty connection dropped (pid %d", origPID), 20*time.Second)
-	close(stopFlood)
-	floodWG.Wait()
+	stopFloodFn()
 	waitForLog(t, logs, fmt.Sprintf("session 901: rejoined agent pty (pid %d", origPID), 10*time.Second)
 
 	// Broker must still be registered and running the exact same process and marker.
@@ -330,6 +380,7 @@ func TestBrokerRealExitRecordedWithRealHolder(t *testing.T) {
 	set := newBrokerSet()
 	set.ptyDir = ptyDir
 	set.holderCmd = testHolderCmd()
+	cleanupHolders(t, set, ptyDir)
 	set.onAgentExit = func(_ int64, code *int) {
 		if code != nil {
 			select {
@@ -400,12 +451,13 @@ func TestBrokerAttachRejoinsLiveHolderInsteadOfReplacing(t *testing.T) {
 	}
 	origPID := c.Pid()
 	origHolderPID := c.HolderPid()
-	t.Cleanup(func() { _ = c.End(context.Background(), 2*time.Second) })
+	t.Cleanup(func() { endHolderClientAndWait(t, c) })
 	c.Close()
 
 	set := newBrokerSet()
 	set.ptyDir = ptyDir
 	set.holderCmd = testHolderCmd()
+	cleanupHolders(t, set, ptyDir)
 
 	sb := &sandbox.Sandbox{
 		ID:   "sbx-rejoin-test",
@@ -465,6 +517,7 @@ func TestStopEndsExtraLiveHolder(t *testing.T) {
 	mgr := NewManager(store, hooks.NewRunner(store))
 	mgr.SetPTYDir(ptyDir)
 	mgr.SetHolderCmd(testHolderCmd())
+	cleanupHolders(t, mgr.brokers, ptyDir)
 
 	// Start an unattached "primary" holder for this session (not in mgr.brokers).
 	c1, _, err := ptyhold.Start(ptyDir, ptyhold.StartOptions{
@@ -476,7 +529,7 @@ func TestStopEndsExtraLiveHolder(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Start primary holder: %v", err)
 	}
-	t.Cleanup(func() { _ = c1.End(context.Background(), 2*time.Second) })
+	t.Cleanup(func() { endHolderClientAndWait(t, c1) })
 	c1.Close()
 
 	// Start an extra "orphan" holder in a separate subdir whose metadata is
@@ -492,7 +545,7 @@ func TestStopEndsExtraLiveHolder(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Start orphan holder: %v", err)
 	}
-	t.Cleanup(func() { _ = c2.End(context.Background(), 2*time.Second) })
+	t.Cleanup(func() { endHolderClientAndWait(t, c2) })
 	orphanMeta := c2.Meta()
 	c2.Close()
 
@@ -529,18 +582,7 @@ func TestStopEndsExtraLiveHolder(t *testing.T) {
 }
 
 func pidAlive(pid int) bool {
-	if pid <= 0 {
-		return false
-	}
-	if err := syscall.Kill(pid, 0); err != nil {
-		return false
-	}
-	if stat, err := os.ReadFile(fmt.Sprintf("/proc/%d/stat", pid)); err == nil {
-		if idx := bytes.LastIndexByte(stat, ')'); idx >= 0 && idx+2 < len(stat) && stat[idx+2] == 'Z' {
-			return false
-		}
-	}
-	return true
+	return testenv.PIDAlive(pid)
 }
 
 func TestStartAgentRejoiningOpenCodeSkipsStartupAndPreservesState(t *testing.T) {
@@ -609,12 +651,13 @@ func TestStartAgentRejoiningOpenCodeSkipsStartupAndPreservesState(t *testing.T) 
 	if err != nil {
 		t.Fatalf("ptyhold.Start: %v", err)
 	}
-	t.Cleanup(func() { _ = c.End(context.Background(), 2*time.Second) })
+	t.Cleanup(func() { endHolderClientAndWait(t, c) })
 	c.Close()
 
 	mgr := NewManager(store, hooks.NewRunner(store))
 	mgr.SetPTYDir(ptyDir)
 	mgr.SetHolderCmd(testHolderCmd())
+	cleanupHolders(t, mgr.brokers, ptyDir)
 	mgr.sbMu.Lock()
 	mgr.sandboxes[sess.ID] = &sandbox.Sandbox{
 		ID: containerID,
@@ -699,6 +742,12 @@ func TestBrokerKeepsRetryingLiveHolderPastFastWindow(t *testing.T) {
 	set := newBrokerSet()
 	set.ptyDir = ptyDir
 	set.holderCmd = testHolderCmd()
+	var frozenHolderPID atomic.Int64
+	cleanupHolders(t, set, ptyDir, func() {
+		if pid := int(frozenHolderPID.Load()); pid > 0 {
+			_ = syscall.Kill(pid, syscall.SIGCONT)
+		}
+	})
 	set.reconnect = reconnectTiming{
 		fastWindow:   250 * time.Millisecond,
 		initialDelay: 25 * time.Millisecond,
@@ -729,7 +778,7 @@ func TestBrokerKeepsRetryingLiveHolderPastFastWindow(t *testing.T) {
 		// cannot race into a spurious reconnect during teardown.
 		b.shutdown()
 		_ = syscall.Kill(holderPID, syscall.SIGCONT)
-		_ = oldClient.End(context.Background(), 2*time.Second)
+		endHolderClientAndWait(t, oldClient)
 	})
 
 	waitForBrokerOutput(t, b, fmt.Sprintf("READY pid=%d", origPID), 5*time.Second)
@@ -737,6 +786,7 @@ func TestBrokerKeepsRetryingLiveHolderPastFastWindow(t *testing.T) {
 	// Freeze the real holder and wait until the kernel actually places it in
 	// stopped state ('T') before invoking reconnectHolder, so the initial Dial
 	// cannot race ahead of SIGSTOP delivery and kick oldClient off readLoop.
+	frozenHolderPID.Store(int64(holderPID))
 	if err := syscall.Kill(holderPID, syscall.SIGSTOP); err != nil {
 		t.Fatalf("SIGSTOP holder: %v", err)
 	}

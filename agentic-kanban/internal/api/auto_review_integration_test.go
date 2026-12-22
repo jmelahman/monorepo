@@ -19,6 +19,7 @@ import (
 	"github.com/jmelahman/kanban/internal/kanbantest"
 	"github.com/jmelahman/kanban/internal/sandbox"
 	"github.com/jmelahman/kanban/internal/systemone"
+	"github.com/jmelahman/kanban/internal/testenv"
 )
 
 // Worker completion assertions exclude the separate board capacity line.
@@ -153,7 +154,7 @@ func findAutoReviewNote(notes []board.Note, prefix string) string {
 }
 
 func shellQuote(s string) string {
-	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
+	return testenv.ShellQuote(s)
 }
 
 func useHarness(t *testing.T, a *autoBoard, sess *db.Session) *db.Session {
@@ -192,10 +193,17 @@ func TestAutoReviewLGTMRoundOne(t *testing.T) {
 	input := filepath.Join(a.e.dir, "review-input.txt")
 	started := filepath.Join(a.e.dir, "review-started")
 	release := filepath.Join(a.e.dir, "review-release")
+	pidFile := filepath.Join(a.e.dir, "review.pids")
+	t.Cleanup(func() {
+		// Release the fake reviewer and wait for it to exit before t.TempDir removes a.e.dir.
+		_ = os.WriteFile(release, []byte("go\n"), 0o644)
+		testenv.StopPIDsFromFile(t, pidFile, 2*time.Second)
+	})
 	writeReviewerScript(t, `
+`+testenv.RecordPIDShell(pidFile)+`
 cat > `+shellQuote(input)+`
 : > `+shellQuote(started)+`
-while [ ! -f `+shellQuote(release)+` ]; do sleep 0.05; done
+`+testenv.WaitForFileShell(release)+`
 printf 'LGTM\nlooks good\n'
 `)
 

@@ -155,7 +155,7 @@ func TestJobsOnOneResourceRunInOrder(t *testing.T) {
 	q, _, sb := open(t)
 	release := filepath.Join(sb.Spec.Dir, "release")
 	first, err := q.Submit(Spec{Sandbox: sb, Resource: "unreal",
-		Command: `while [ ! -e release ]; do sleep 0.05; done; echo first >> order`})
+		Command: testenv.WaitForFileShell(release) + `; echo first >> order`})
 	if err != nil {
 		t.Fatal(err)
 	}
