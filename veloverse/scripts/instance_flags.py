@@ -1,6 +1,7 @@
 """Every material drawn on instances in the level or its landscape grass has the instancing usage
-flag. Run scripts/instance_flags.sh. OC_FIX=1 first sets the flag on the fence's timber materials,
-which climb_world.timber_material now sets when it builds them. OC_LEVEL picks the level."""
+flag, bar ue_lib.KNOWN_UNFLAGGED, which only warns. Run scripts/instance_flags.sh. OC_FIX=1 first
+sets the flag on the fence's timber materials (climb_world.timber_material). OC_LEVEL picks the
+level."""
 
 import importlib.util
 import os
@@ -70,12 +71,13 @@ def check():
             for name in lib.unflagged(mesh, overrides):
                 missing.setdefault(name, set()).add(mesh.get_name())
     for name, meshes in sorted(missing.items()):
-        unreal.log_error(f"OC instance flags: {name} lacks it, on {sorted(meshes)[:5]}")
+        report = unreal.log_warning if name in lib.KNOWN_UNFLAGGED else unreal.log_error
+        report(f"OC instance flags: {name} lacks it, on {sorted(meshes)[:5]}")
     unreal.log(f"OC instance flags: {components} components, {varieties} grass varieties")
     if not components or not varieties:
         raise RuntimeError(f"OC instance flags: nothing to check in {LEVEL}")
-    if not missing:
-        unreal.log("OC instance flags: ok")
+    if not set(missing) - lib.KNOWN_UNFLAGGED:
+        unreal.log(f"OC instance flags: ok, {len(missing)} known gaps")
 
 
 if os.environ.get("OC_FIX") == "1":

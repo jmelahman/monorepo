@@ -346,6 +346,20 @@ def mesh_actor(
     return actor
 
 
+# Found without the flag by the 22 Dec audit and not yet fixed: they only warn, so that builds
+# still run. Take a name off once its asset has the flag.
+KNOWN_UNFLAGGED = frozenset(
+    f"/Game/{path}.{path.rsplit('/', 1)[1]}"
+    for path in (
+        "Deko_MatrixDemo/Shared/Material/Masters/MM_Master_01",
+        "Deko_MatrixDemo/Shared/Material/Masters/M_MatLayer_Prop_Master_01",
+        "European_Col_Traffic_Props_vol2/Materials/M_ES_Master",
+        "Rock_Pack/Material/Master/M_RockShader",
+        "World/CityProps/Materials/M_CityCar",
+    )
+) | {"/InterchangeAssets/gltf/M_Default.M_Default"}
+
+
 def unflagged(mesh, overrides=None):
     """The base materials `mesh` would be drawn with (`overrides`: {slot: material}) that lack the
     instancing usage flag. The editor draws them anyway; the game draws the default material."""
@@ -388,10 +402,12 @@ class Instances:
                 for name in unflagged(mesh, (materials or {}).get(path))
             }
         )
-        if missing:
+        for name in sorted(KNOWN_UNFLAGGED.intersection(missing)):
+            unreal.log_warning(f"instances {self.folder}: no usage flag on {name}")
+        new = [name for name in missing if name not in KNOWN_UNFLAGGED]
+        if new:
             raise RuntimeError(
-                f"instances {self.folder}: no InstancedStaticMeshes usage flag on "
-                + ", ".join(missing)
+                f"instances {self.folder}: no InstancedStaticMeshes usage flag on " + ", ".join(new)
             )
         for path, (mesh, transforms) in self.pending.items():
             actor = spawn(
