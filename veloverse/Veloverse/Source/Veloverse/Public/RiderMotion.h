@@ -1,0 +1,474 @@
+// The rider's living movement, laid over the baked takes (RiderAnim.h): leaning into bends,
+// pedalling through the shoulders, breathing, and small drifts that never loop, with two-bone IK
+// that puts the hands back on the steered bars and the feet back on the pedals. No take is needed
+// per body or bike: the takes themselves say where the hands and feet belong. Plain C++, tested in
+// tests/rider_motion_test.cpp on the real skeletons.
+//
+// Two halves. FMotion::Step eases the ride's signals once a frame and gives FOffsets; Solve lays
+// them on a pose. Everything is in the rider mesh's component space, which is the bike's frame:
+// cm, +X ahead, +Y the drive side (the rider's right), +Z up. Angles are degrees; a roll, a yaw or
+// a steer is positive to the right, a pitch positive nose down.
+#pragma once
+
+#include <algorithm>
+#include <cmath>
+#include <cstdint>
+
+namespace Veloverse::Rider
+{
+inline constexpr double Pi = 3.14159265358979323846;
+inline constexpr double Rad = Pi / 180.0;
+
+struct FVec
+{
+	double X = 0.0, Y = 0.0, Z = 0.0;
+	FVec operator+(const FVec& B) const { return {X + B.X, Y + B.Y, Z + B.Z}; }
+	FVec operator-(const FVec& B) const { return {X - B.X, Y - B.Y, Z - B.Z}; }
+	FVec operator*(double S) const { return {X * S, Y * S, Z * S}; }
+};
+
+inline double Dot(const FVec& A, const FVec& B) { return A.X * B.X + A.Y * B.Y + A.Z * B.Z; }
+inline FVec Cross(const FVec& A, const FVec& B)
+{
+	return {A.Y * B.Z - A.Z * B.Y, A.Z * B.X - A.X * B.Z, A.X * B.Y - A.Y * B.X};
+}
+inline double Length(const FVec& A) { return std::sqrt(Dot(A, A)); }
+inline FVec Unit(const FVec& A, const FVec& Else)
+{
+	const double L = Length(A);
+	return L > 1e-9 ? A * (1.0 / L) : Else;
+}
+inline FVec Lerp(const FVec& A, const FVec& B, double T) { return A + (B - A) * T; }
+
+struct FRot
+{
+	double X = 0.0, Y = 0.0, Z = 0.0, W = 1.0;
+	FRot operator*(const FRot& B) const // B first, then this
+	{
+		return {W * B.X + X * B.W + Y * B.Z - Z * B.Y, W * B.Y - X * B.Z + Y * B.W + Z * B.X,
+		        W * B.Z + X * B.Y - Y * B.X + Z * B.W, W * B.W - X * B.X - Y * B.Y - Z * B.Z};
+	}
+	FRot Inverse() const { return {-X, -Y, -Z, W}; }
+	FVec operator*(const FVec& V) const
+	{
+		const FVec Q{X, Y, Z};
+		const FVec T = Cross(Q, V) * 2.0;
+		return V + T * W + Cross(Q, T);
+	}
+	FRot Normal() const
+	{
+		const double L = std::sqrt(X * X + Y * Y + Z * Z + W * W);
+		return L > 1e-12 ? FRot{X / L, Y / L, Z / L, W / L} : FRot{};
+	}
+};
+
+inline FRot About(const FVec& UnitAxis, double Radians)
+{
+	const double S = std::sin(Radians * 0.5);
+	return {UnitAxis.X * S, UnitAxis.Y * S, UnitAxis.Z * S, std::cos(Radians * 0.5)};
+}
+inline FRot Mix(const FRot& A, const FRot& B, double T)
+{
+	const double Sign = A.X * B.X + A.Y * B.Y + A.Z * B.Z + A.W * B.W < 0.0 ? -T : T;
+	const double Keep = 1.0 - T;
+	return FRot{A.X * Keep + B.X * Sign, A.Y * Keep + B.Y * Sign, A.Z * Keep + B.Z * Sign,
+	            A.W * Keep + B.W * Sign}.Normal();
+}
+// The shortest turn from one unit direction to another.
+inline FRot Between(const FVec& From, const FVec& To)
+{
+	const FVec C = Cross(From, To);
+	return FRot{C.X, C.Y, C.Z, 1.0 + Dot(From, To)}.Normal();
+}
+
+// A small turn of the body: right shoulder down, chest forward, facing right.
+struct FTurn
+{
+	double Roll = 0.0, Pitch = 0.0, Yaw = 0.0;
+	FTurn operator+(const FTurn& B) const { return {Roll + B.Roll, Pitch + B.Pitch, Yaw + B.Yaw}; }
+	FTurn operator*(double S) const { return {Roll * S, Pitch * S, Yaw * S}; }
+	FRot Rot() const
+	{
+		const FVec V{-Roll * Rad, Pitch * Rad, Yaw * Rad};
+		const double Angle = Length(V);
+		return Angle > 1e-12 ? About(V * (1.0 / Angle), Angle) : FRot{};
+	}
+};
+
+// The bones the layer moves, parents first. Fingers and toes follow the hand and the foot.
+enum EBone : int
+{
+	Pelvis, Spine1, Spine2, Spine3, Neck, Head,
+	ClavicleL, UpperArmL, LowerArmL, HandL,
+	ClavicleR, UpperArmR, LowerArmR, HandR,
+	ThighL, CalfL, FootL,
+	ThighR, CalfR, FootR,
+	BoneCount
+};
+inline constexpr const char* BoneNames[BoneCount] = {
+	"pelvis", "spine_01", "spine_02", "spine_03", "neck_01", "head",
+	"clavicle_l", "upperarm_l", "lowerarm_l", "hand_l",
+	"clavicle_r", "upperarm_r", "lowerarm_r", "hand_r",
+	"thigh_l", "calf_l", "foot_l",
+	"thigh_r", "calf_r", "foot_r",
+};
+inline constexpr int BoneParents[BoneCount] = {
+	-1, Pelvis, Spine1, Spine2, Spine3, Neck,
+	Spine3, ClavicleL, UpperArmL, LowerArmL,
+	Spine3, ClavicleR, UpperArmR, LowerArmR,
+	Pelvis, ThighL, CalfL,
+	Pelvis, ThighR, CalfR,
+};
+
+struct FBone
+{
+	FVec At;
+	FRot Rot;
+};
+struct FPose
+{
+	FBone Bones[BoneCount];
+	FBone& operator[](int I) { return Bones[I]; }
+	const FBone& operator[](int I) const { return Bones[I]; }
+};
+
+// Where the hands and feet belong, left then right, with the bars straight. Mixed from the two
+// takes' own hands and feet: blending a chain of joints instead lets them drift some millimetres.
+struct FContacts
+{
+	FBone Hand[2], Foot[2];
+};
+inline FContacts ContactsOf(const FPose& P) { return {{P[HandL], P[HandR]}, {P[FootL], P[FootR]}}; }
+inline FContacts Mix(const FContacts& A, const FContacts& B, double T)
+{
+	FContacts Out;
+	for (int S = 0; S < 2; ++S)
+	{
+		Out.Hand[S] = {Lerp(A.Hand[S].At, B.Hand[S].At, T), Mix(A.Hand[S].Rot, B.Hand[S].Rot, T)};
+		Out.Foot[S] = {Lerp(A.Foot[S].At, B.Foot[S].At, T), Mix(A.Foot[S].Rot, B.Foot[S].Rot, T)};
+	}
+	return Out;
+}
+
+// The head tube the bars turn about (RidePawn.cpp's HeadTube and SteerAxis).
+inline constexpr FVec SteerPivot{41.193, 0.0, 76.228};
+inline FRot Steered(double Degrees) { return About(Unit({-0.2924, 0.0, 0.9563}, {0.0, 0.0, 1.0}), Degrees * Rad); }
+
+// ---- The ride's signals, eased ----
+
+// A critically damped follower: no jump in speed when the target steps, no overshoot. The step is
+// exact, so the result doesn't depend on the frame rate.
+struct FFollow
+{
+	double X = 0.0, V = 0.0;
+	void Step(double To, double Rate, double Dt)
+	{
+		const double Off = X - To, C = V + Rate * Off, E = std::exp(-Rate * Dt);
+		X = To + (Off + C * Dt) * E;
+		V = (V - Rate * C * Dt) * E;
+	}
+};
+
+// Smooth noise in about -1..1 with one new random value a unit of T, so it never repeats.
+inline double Noise(double T, std::uint32_t Channel, std::uint32_t Seed)
+{
+	const double Cell = std::floor(T), F = T - Cell;
+	const auto At = [Channel, Seed](std::int64_t I)
+	{
+		std::uint64_t H = static_cast<std::uint64_t>(I) * 0x9E3779B97F4A7C15ull ^
+		                  (static_cast<std::uint64_t>(Seed) << 32 | Channel) * 0xD6E8FEB86659FD93ull;
+		H = (H ^ (H >> 30)) * 0xBF58476D1CE4E5B9ull;
+		H = (H ^ (H >> 27)) * 0x94D049BB133111EBull;
+		return static_cast<double>((H ^ (H >> 31)) >> 11) * (2.0 / 9007199254740992.0) - 1.0;
+	};
+	const double Ease = F * F * F * (F * (F * 6.0 - 15.0) + 10.0);
+	const std::int64_t I = static_cast<std::int64_t>(Cell);
+	return At(I) * (1.0 - Ease) + At(I + 1) * Ease;
+}
+
+// What the ride is doing this frame.
+struct FInput
+{
+	double Dt = 0.0;       // s; 0 holds everything (paused)
+	double Scale = 0.0;    // the Motion setting: 0 Off, 1 Medium
+	double Crank = 0.0;    // radians, 0 with the right pedal ahead
+	double Cadence = 0.0;  // rpm, 0 coasting
+	double Effort = 0.0;   // 0 easy .. 2 hard
+	double Speed = 0.0;    // m/s
+	double CurveSoon = 0.0; // the road's bend LeanLead s ahead, radians a metre, right positive
+	double CurveExit = 0.0; // and further on, where the rider looks
+	double BikeRoll = 0.0; // degrees the bike leans, all told
+	double Rough = 0.0;    // the road under the tyres, 0 smooth .. 1 dirt at speed
+};
+
+// The rider starts into a bend this long before the bike gets there.
+inline constexpr double LeanLead = 0.55;
+
+struct FOffsets
+{
+	bool bActive = false;     // false: Motion is Off, so only the steering moves the hands
+	FVec PelvisShift;
+	FTurn Pelvis, Spine;      // Spine is shared by its three bones
+	FTurn Head;               // against the bike, not the chest
+	double Shoulder[2] = {};  // each shoulder's lift, degrees about its collarbone's root
+	double Elbow[2] = {};     // each elbow's drop, degrees about the shoulder-wrist line
+	double Knee[2] = {};      // each knee's opening, degrees about the hip-ankle line
+	double Grip[2] = {};      // the wrist's roll over the bar, degrees
+};
+
+// Everything the rider's own movement remembers. Reset by assigning a fresh one.
+struct FMotion
+{
+	std::uint32_t Seed = 606;
+	double Time = 0.0;       // s of unpaused riding
+	double BreathPhase = 0.0; // breaths
+	double Labour = 0.0;     // effort as the lungs feel it: slower than the legs
+	double Scale = 0.0;
+	double Rough = 0.0;
+	FFollow Turn, Gaze, Pedalling, Coasting;
+
+	void Step(const FInput& In)
+	{
+		if (!(In.Dt > 0.0))
+		{
+			return;
+		}
+		const double Dt = std::min(In.Dt, 0.25); // a hitch mustn't throw the rider
+		const auto Ease = [Dt](double& X, double To, double Tau) { X += (To - X) * (1.0 - std::exp(-Dt / Tau)); };
+		const double Lean = std::atan(In.Speed * In.Speed * In.CurveSoon / 9.81) / Rad / 13.5;
+		const double Going = std::clamp((In.Speed - 1.0) / 3.0, 0.0, 1.0);
+		Turn.Step(std::clamp(Lean, -1.0, 1.0), 4.5, Dt);
+		Gaze.Step(std::clamp(In.CurveExit * 30.0, -1.0, 1.0) * Going, 4.0, Dt);
+		const double Legs = std::clamp(In.Cadence / 50.0, 0.0, 1.0);
+		Pedalling.Step(Legs, 6.0, Dt);
+		Coasting.Step((1.0 - Legs) * Going, 4.0, Dt);
+		Ease(Labour, std::clamp(In.Effort, 0.0, 2.0) * 0.5, 7.0);
+		Ease(Rough, std::clamp(In.Rough, 0.0, 1.0), 0.3);
+		Ease(Scale, std::max(In.Scale, 0.0), 0.4);
+		if (In.Scale <= 0.0 && Scale < 1e-3)
+		{
+			Scale = 0.0;
+		}
+		Time += Dt;
+		BreathPhase += Dt * (15.0 + 23.0 * Labour) / 60.0;
+		BreathPhase -= std::floor(BreathPhase);
+	}
+
+	FOffsets Offsets(const FInput& In) const
+	{
+		FOffsets O;
+		if (In.Scale <= 0.0) // Off is off at once
+		{
+			return O;
+		}
+		O.bActive = true;
+		const auto Drift = [this](std::uint32_t Channel, double Period)
+		{ return Noise(Time / Period + 0.37 * Channel, Channel, Seed); };
+		const double Hard = std::clamp(In.Effort, 0.0, 2.0) * 0.5;
+		const double Wander = 0.7 + 0.5 * Labour; // calm when easy, restless when hard
+		const double Bend = Turn.X, Look = Gaze.X;
+
+		// The stroke: +1 with the right leg pushing, -1 with the left. The chest goes with the
+		// pushing leg, and the arm on that side pulls.
+		const double Push = std::cos(In.Crank - 0.15) * Pedalling.X;
+		const double Twice = std::cos(2.0 * In.Crank - 0.5) * Pedalling.X;
+		const double Stroke = 0.25 + 0.75 * Hard;
+
+		// In quicker than out, with a rest between breaths when the effort is low.
+		const double P = BreathPhase, In0 = 0.42;
+		const double Lung = P < In0 ? 0.5 - 0.5 * std::cos(Pi * P / In0) : 0.5 + 0.5 * std::cos(Pi * (P - In0) / (1.0 - In0));
+		const double Breath = (Lung - 0.5) * (0.6 + 1.6 * Labour);
+
+		O.PelvisShift = {0.25 * Wander * Drift(1, 13.7),
+		                 0.55 * Wander * Drift(2, 11.3) + 0.25 * Wander * Drift(3, 4.7) + 0.9 * Bend, 0.0};
+		O.Pelvis = {0.5 * Wander * Drift(4, 9.1) + 0.8 * Bend, 0.0, 0.5 * Wander * Drift(5, 7.9) + 0.8 * Bend};
+		O.Spine = {1.1 * Stroke * Push + 0.7 * Wander * Drift(6, 6.7) + 4.0 * Bend,
+		           0.5 * Stroke * Twice + 0.8 * Wander * Drift(7, 10.3) - 0.8 * Breath + 0.8 * std::abs(Bend),
+		           0.9 * Stroke * Push + 0.7 * Wander * Drift(8, 8.9) + 2.5 * Bend + 2.0 * Look};
+		// The head stays closer to level than the bike, and looks where the road goes.
+		O.Head = {1.0 * Wander * Drift(9, 7.3) - 0.5 * std::clamp(In.BikeRoll, -22.0, 22.0),
+		          1.3 * Wander * Drift(10, 5.9) + 0.6 * Stroke * Twice - 0.3 * Breath,
+		          2.0 * Wander * Drift(11, 8.3) + 1.0 * Drift(12, 3.1) + 11.0 * Look};
+		for (int S = 0; S < 2; ++S)
+		{
+			const double Side = S == 0 ? -1.0 : 1.0;
+			const std::uint32_t Own = 20 + 10 * S;
+			const double Inside = std::max(Side * Bend, 0.0), Outside = std::max(-Side * Bend, 0.0);
+			const double Buzz = Rough * (0.7 * Drift(Own + 1, 0.29) + 0.5 * Drift(Own + 2, 0.47));
+			O.Shoulder[S] = 0.8 * Wander * Drift(Own + 3, S ? 5.3 : 6.1) + 1.4 * Breath -
+			                0.7 * Stroke * Side * Push - 1.5 * Inside + 0.3 * Buzz;
+			O.Elbow[S] = 1.8 * Wander * Drift(Own + 4, S ? 4.3 : 3.7) + 2.6 * Stroke * Side * Push +
+			             9.0 * Inside - 2.0 * Outside + 0.8 * Buzz - 0.8 * Breath;
+			O.Knee[S] = Coasting.X * 7.0 * Inside + 0.4 * Wander * Drift(Own + 5, S ? 6.9 : 8.1);
+			O.Grip[S] = 0.7 * Drift(Own + 6, S ? 9.7 : 12.1) + 0.25 * Buzz;
+		}
+		const double K = std::min(Scale, 1.6);
+		O.PelvisShift = O.PelvisShift * K;
+		O.Pelvis = O.Pelvis * K;
+		O.Spine = O.Spine * K;
+		O.Head = O.Head * std::min(K, 1.3);
+		for (int S = 0; S < 2; ++S)
+		{
+			O.Shoulder[S] *= K;
+			O.Elbow[S] *= K;
+			O.Knee[S] *= K;
+			O.Grip[S] *= std::min(K, 1.2);
+		}
+		return O;
+	}
+};
+
+// Coasting through a hard bend, the outside pedal goes down. Turns a free crank the short way to
+// it, no faster than an easy pedal stroke; Bend is FMotion's Turn. Returns the new crank angle.
+inline double OutsidePedalDown(double Crank, double Bend, double Dt)
+{
+	const double Want = std::clamp((std::abs(Bend) - 0.35) / 0.25, 0.0, 1.0);
+	if (Want <= 0.0 || !(Dt > 0.0))
+	{
+		return Crank;
+	}
+	const double Down = Bend < 0.0 ? 0.5 * Pi : 1.5 * Pi; // a left bend's outside pedal is the right
+	const double Off = std::remainder(Down - Crank, 2.0 * Pi);
+	const double Most = 3.5 * Want * Dt;
+	return Crank + std::clamp(Off * (1.0 - std::exp(-4.0 * Want * Dt)), -Most, Most);
+}
+
+// ---- The pose ----
+
+// How much of the movement a fit can take.
+struct FTune
+{
+	double Body = 1.0;  // the pelvis, back and shoulders
+	double Elbow = 1.0; // the elbows' swing
+	double Flex = 14.0; // degrees an elbow may bend or straighten from the take's
+};
+inline constexpr FTune RoadTune{1.0, 1.0, 14.0};
+inline constexpr FTune AeroTune{0.4, 0.4, 5.0};     // the forearms rest on the pads
+inline constexpr FTune CockpitTune{0.55, 1.0, 9.0}; // the folded shoulders stay out of the frame
+inline constexpr FTune AeroCockpitTune{0.3, 0.4, 5.0};
+
+// Turns a bone about its own joint, or moves it, with every bone below it.
+inline void Move(FPose& P, int Bone, const FRot& R, const FVec& Shift = {})
+{
+	bool Below[BoneCount] = {};
+	const FVec Pivot = P[Bone].At;
+	for (int I = Bone; I < BoneCount; ++I)
+	{
+		Below[I] = I == Bone || (BoneParents[I] >= 0 && Below[BoneParents[I]]);
+		if (Below[I])
+		{
+			P[I].At = Pivot + Shift + R * (P[I].At - Pivot);
+			P[I].Rot = (R * P[I].Rot).Normal();
+		}
+	}
+}
+
+// How far apart a limb's ends are with its middle joint bent by this much (0 is straight).
+inline double Span(double A, double B, double BendDeg)
+{
+	return std::sqrt(std::max(A * A + B * B + 2.0 * A * B * std::cos(BendDeg * Rad), 0.0));
+}
+inline double BendOf(double A, double B, double Apart)
+{
+	return std::acos(std::clamp((Apart * Apart - A * A - B * B) / (2.0 * A * B), -1.0, 1.0)) / Rad;
+}
+
+// Puts a limb's end on Goal: bends the middle joint and turns the upper bone, keeping the plane the
+// take bends it in, swung by Swivel. Was holds the take's limb. The bones never stretch.
+inline void PlaceLimb(FPose& P, const FPose& Was, int Upper, const FBone& Goal, double SwivelDeg)
+{
+	const int Mid = Upper + 1, End = Upper + 2;
+	const FVec S0 = Was[Upper].At, M0 = Was[Mid].At, E0 = Was[End].At;
+	const double A = Length(M0 - S0), B = Length(E0 - M0);
+	const FVec Ahead{1.0, 0.0, 0.0};
+	const FVec Axis0 = Unit(E0 - S0, Ahead);
+	const FVec Bow = (M0 - S0) - Axis0 * Dot(M0 - S0, Axis0);
+	const FVec Pole0 = Unit(Bow, {0.0, 0.0, -1.0});
+	const FVec S = P[Upper].At, Reach = Goal.At - S;
+	const FVec Axis = Unit(Reach, Axis0);
+	const FVec Pole = About(Axis, SwivelDeg * Rad) * (Between(Axis0, Axis) * Pole0);
+	const double D = std::clamp(Length(Reach), std::abs(A - B) + 0.01, A + B - 1e-6);
+	const double Along = (A * A - B * B + D * D) / (2.0 * D);
+	const FVec M = S + Axis * Along + Pole * std::sqrt(std::max(A * A - Along * Along, 0.0));
+	const FVec E = S + Axis * D;
+	// Each bone keeps the take's twist about the limb's plane.
+	const auto Turned = [](const FVec& From, const FVec& FromPole, const FVec& To, const FVec& ToPole)
+	{
+		const FRot Swing = Between(From, To);
+		const FVec X = Swing * FromPole;
+		const FVec Y = Unit(ToPole - To * Dot(ToPole, To), X);
+		return About(To, std::atan2(Dot(Cross(X, Y), To), Dot(X, Y))) * Swing;
+	};
+	const auto Square = [](const FVec& Off, const FVec& Dir) { return Unit(Off - Dir * Dot(Off, Dir), Off); };
+	const FVec U0 = Unit(M0 - S0, Axis0), L0 = Unit(E0 - M0, Axis0);
+	const FVec U = Unit(M - S, Axis), L = Unit(E - M, Axis);
+	P[Upper].Rot = (Turned(U0, Square(Pole0, U0), U, Pole) * Was[Upper].Rot).Normal();
+	P[Mid] = {M, (Turned(L0, Square(Pole0, L0), L, Pole) * Was[Mid].Rot).Normal()};
+	P[End] = {E, Goal.Rot};
+}
+
+// Lays the movement on a pose, then puts the hands on the bars turned by SteerDeg and the feet on
+// the pedals. With Motion Off and the bars straight the take comes back as it was.
+inline void Solve(FPose& P, const FContacts& On, const FOffsets& O, double SteerDeg, const FTune& Tune)
+{
+	const FPose Was = P;
+	const double Steer = std::clamp(SteerDeg, -22.0, 22.0);
+	const double Body = O.bActive ? Tune.Body : 0.0;
+	const FRot Bars = Steered(SteerDeg);
+
+	FVec Shift = O.PelvisShift * Body;
+	Shift.Y = std::clamp(Shift.Y, -2.5, 2.5); // still on the saddle
+	const FRot Hips = (O.Pelvis * Body).Rot();
+	if (O.bActive)
+	{
+		Move(P, Pelvis, Hips, Shift);
+	}
+	// The shoulders follow the bars round, so neither arm has to reach for them.
+	const FTurn Back = O.Spine * Body + FTurn{0.0, 0.0, 0.5 * Steer};
+	const FRot Third = (Back * (1.0 / 3.0)).Rot();
+	for (const int Bone : {Spine1, Spine2, Spine3})
+	{
+		Move(P, Bone, Third);
+	}
+	const FRot Chest = Third * Third * Third * Hips;
+	const FRot Face = O.Head.Rot(); // no turn when Off: the head looks up the road, not at the bars
+	Move(P, Neck, Mix(Chest, Face, 0.5) * Chest.Inverse());
+	Move(P, Head, Face * Mix(Chest, Face, 0.5).Inverse());
+
+	for (int S = 0; S < 2; ++S)
+	{
+		const double Side = S == 0 ? -1.0 : 1.0;
+		const int Collar = S == 0 ? ClavicleL : ClavicleR, Upper = Collar + 1;
+		// The hand turns with the bars; a change of grip rolls the wrist over the knuckles, which
+		// stay where they hold the bar.
+		FBone Hand{SteerPivot + Bars * (On.Hand[S].At - SteerPivot), (Bars * On.Hand[S].Rot).Normal()};
+		if (O.bActive)
+		{
+			Move(P, Collar, FTurn{-Side * O.Shoulder[S] * Body, 0.0, 0.0}.Rot());
+			const FVec Forearm = Unit(Was[Upper + 2].At - Was[Upper + 1].At, {1.0, 0.0, 0.0});
+			const FVec Knuckles = Hand.At + Bars * Forearm * 8.0;
+			const FRot Roll = About(Bars * FVec{0.0, 1.0, 0.0}, std::clamp(O.Grip[S], -1.5, 1.5) * Rad);
+			Hand = {Knuckles + Roll * (Hand.At - Knuckles), (Roll * Hand.Rot).Normal()};
+		}
+		// Bound how far the elbow bends or straightens, and let the shoulder blade give the rest:
+		// a nearly straight arm would otherwise throw its elbow out for a small move.
+		const double A = Length(Was[Upper + 1].At - Was[Upper].At), B = Length(Was[Upper + 2].At - Was[Upper + 1].At);
+		const double Bend = BendOf(A, B, Length(Was[Upper + 2].At - Was[Upper].At));
+		const double Flex = Tune.Flex + 1.2 * std::abs(Steer);
+		const double Far = Span(A, B, std::max(Bend - Flex, std::min(Bend, 10.0)));
+		const double Near = Span(A, B, std::min(Bend + Flex, 125.0));
+		const FVec Root = P[Collar].At;
+		const double Bone = Length(P[Upper].At - Root);
+		FVec Joint = P[Upper].At;
+		for (int Pass = 0; Pass < 6; ++Pass)
+		{
+			const double D = Length(Joint - Hand.At);
+			const FVec Want = Hand.At + (Joint - Hand.At) * (std::clamp(D, Near, Far) / std::max(D, 1e-6));
+			Joint = Root + Unit(Want - Root, {0.0, Side, 0.0}) * Bone;
+		}
+		Move(P, Collar, Between(Unit(P[Upper].At - Root, {0.0, Side, 0.0}), Unit(Joint - Root, {0.0, Side, 0.0})));
+		PlaceLimb(P, Was, Upper, Hand, O.bActive ? -Side * std::clamp(O.Elbow[S] * Tune.Elbow, -12.0, 20.0) : 0.0);
+		PlaceLimb(P, Was, S == 0 ? ThighL : ThighR, On.Foot[S], O.bActive ? -Side * std::clamp(O.Knee[S], -4.0, 12.0) : 0.0);
+	}
+}
+} // namespace Veloverse::Rider

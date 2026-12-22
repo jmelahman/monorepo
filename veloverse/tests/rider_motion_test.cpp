@@ -1,0 +1,434 @@
+// Checks RiderMotion.h without the engine, on the real skeletons (tests/data/rider_takes.inc, from
+// rider/dump_takes.py): the hands stay on the steered bars and the feet on the pedals in every pose,
+// the joints stay in range, the result doesn't depend on the frame rate, and Off is the take as it
+// was. Run with tests/run.sh.
+#include "RiderMotion.h"
+
+#include "data/rider_takes.inc"
+
+#include <chrono>
+#include <cstdio>
+#include <cstring>
+#include <vector>
+
+using namespace Veloverse::Rider;
+
+static int Failures = 0;
+
+static void Check(bool Ok, const char* What, double Got = 0.0)
+{
+	std::printf("%s %s (%.4f)\n", Ok ? "ok  " : "FAIL", What, Got);
+	Failures += Ok ? 0 : 1;
+}
+
+constexpr int Fits = int(sizeof(FitNames) / sizeof(FitNames[0]));
+static bool IsAero(int Fit) { return std::strstr(FitNames[Fit], "_tt") != nullptr; }
+
+// The dump's bones, in dump_takes.py's order.
+constexpr int Dumped[BoneCount] = {0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 15, 16, 17, 18, 11, 12, 13, 20, 21, 22};
+
+static FPose Take(int Fit, int Which, int Frame)
+{
+	FPose P;
+	for (int I = 0; I < BoneCount; ++I)
+	{
+		const float* R = Takes[Fit][Which][Frame % TakeFrames][Dumped[I]];
+		P[I] = {{R[0], R[1], R[2]}, FRot{R[3], R[4], R[5], R[6]}.Normal()};
+	}
+	return P;
+}
+
+// Mixes two takes as Unreal does, each bone against its parent, so the ends drift as they do there.
+static FPose Blend(const FPose& A, const FPose& B, double T)
+{
+	FPose Out;
+	const auto Local = [](const FPose& P, int I) -> FBone
+	{
+		const int Up = BoneParents[I];
+		if (Up < 0)
+		{
+			return P[I];
+		}
+		const FRot Inv = P[Up].Rot.Inverse();
+		return {Inv * (P[I].At - P[Up].At), Inv * P[I].Rot};
+	};
+	for (int I = 0; I < BoneCount; ++I)
+	{
+		const FBone X = Local(A, I), Y = Local(B, I);
+		const FBone L{Lerp(X.At, Y.At, T), Mix(X.Rot, Y.Rot, T)};
+		const int Up = BoneParents[I];
+		Out[I] = Up < 0 ? L : FBone{Out[Up].At + Out[Up].Rot * L.At, (Out[Up].Rot * L.Rot).Normal()};
+	}
+	return Out;
+}
+
+static double AngleBetween(const FRot& A, const FRot& B)
+{
+	const FRot D = A.Inverse() * B;
+	return 2.0 * std::atan2(Length({D.X, D.Y, D.Z}), std::abs(D.W)) / Rad;
+}
+
+static double Bent(const FPose& P, int Upper)
+{
+	return BendOf(Length(P[Upper + 1].At - P[Upper].At), Length(P[Upper + 2].At - P[Upper + 1].At),
+	              Length(P[Upper + 2].At - P[Upper].At));
+}
+
+struct FWorst
+{
+	double Hand = 0.0, Knuckle = 0.0, Foot = 0.0, FootTurn = 0.0, Stretch = 0.0;
+	double ElbowMin = 180.0, ElbowMax = 0.0, KneeMin = 180.0, KneeMax = 0.0;
+	double Wrist = 0.0, HeadTurn = 0.0, Collar = 0.0, Saddle = 0.0;
+};
+
+static void Measure(FWorst& W, const FPose& Was, const FPose& P, const FContacts& On, double Steer)
+{
+	const FRot Bars = Steered(Steer);
+	for (int S = 0; S < 2; ++S)
+	{
+		const int Upper = S ? UpperArmR : UpperArmL, Thigh = S ? ThighR : ThighL;
+		const int Hand = Upper + 2, Foot = Thigh + 2;
+		const FVec Goal = SteerPivot + Bars * (On.Hand[S].At - SteerPivot);
+		W.Hand = std::max(W.Hand, Length(P[Hand].At - Goal));
+		// The knuckles, 8 cm down the hand, are what hold the bar.
+		const FVec Fore = Unit(Was[Hand].At - Was[Hand - 1].At, {1, 0, 0}) * 8.0;
+		const FVec Tip = P[Hand].At + P[Hand].Rot * (On.Hand[S].Rot.Inverse() * Fore);
+		W.Knuckle = std::max(W.Knuckle, Length(Tip - (Goal + Bars * Fore)));
+		W.Foot = std::max(W.Foot, Length(P[Foot].At - On.Foot[S].At));
+		W.FootTurn = std::max(W.FootTurn, AngleBetween(P[Foot].Rot, On.Foot[S].Rot));
+		W.ElbowMin = std::min(W.ElbowMin, Bent(P, Upper));
+		W.ElbowMax = std::max(W.ElbowMax, Bent(P, Upper));
+		W.KneeMin = std::min(W.KneeMin, Bent(P, Thigh));
+		W.KneeMax = std::max(W.KneeMax, Bent(P, Thigh));
+		W.Wrist = std::max(W.Wrist, AngleBetween(P[Hand - 1].Rot.Inverse() * P[Hand].Rot,
+		                                         Was[Hand - 1].Rot.Inverse() * Was[Hand].Rot));
+		const int Collar = Upper - 1;
+		W.Collar = std::max(W.Collar, AngleBetween(P[Spine3].Rot.Inverse() * P[Collar].Rot,
+		                                           Was[Spine3].Rot.Inverse() * Was[Collar].Rot));
+	}
+	W.HeadTurn = std::max(W.HeadTurn, AngleBetween(P[Spine3].Rot.Inverse() * P[Head].Rot,
+	                                               Was[Spine3].Rot.Inverse() * Was[Head].Rot));
+	W.Saddle = std::max(W.Saddle, Length(P[Pelvis].At - Was[Pelvis].At));
+	for (int I = 1; I < BoneCount; ++I)
+	{
+		W.Stretch = std::max(W.Stretch, std::abs(Length(P[I].At - P[BoneParents[I]].At) -
+		                                         Length(Was[I].At - Was[BoneParents[I]].At)));
+	}
+}
+
+int main()
+{
+	// Every fit, effort, crank angle, steer, bend and Motion level at once, at moments all through
+	// the drifts: the hands and feet, and the joints.
+	for (int Fit = 0; Fit < Fits; ++Fit)
+	{
+		for (int Seat = 0; Seat < 2; ++Seat) // the whole rider, then the arms over the bars
+		{
+			const FTune Tune = Seat ? (IsAero(Fit) ? AeroCockpitTune : CockpitTune)
+			                        : (IsAero(Fit) ? AeroTune : RoadTune);
+			FWorst W;
+			double Behind = -1e9;
+			int Poses = 0;
+			for (double Effort = 0.0; Effort <= 2.0; Effort += Seat ? 1.0 : 0.25)
+			{
+				for (int Frame = 0; Frame < TakeFrames; ++Frame)
+				{
+					const int Low = std::min(int(Effort), 1);
+					const FPose A = Take(Fit, Seat ? 3 : Low, Seat ? 0 : Frame);
+					const FPose B = Take(Fit, Seat ? 3 : Low + 1, Seat ? 0 : Frame);
+					const FPose Was = Blend(A, B, Effort - Low);
+					const FContacts On = Mix(ContactsOf(A), ContactsOf(B), Effort - Low);
+					for (double Steer : {-21.5, -7.0, -1.0, 0.0, 1.0, 7.0, 21.5})
+					{
+						for (double Bend : {-1.0, -0.5, 0.0, 0.5, 1.0})
+						{
+							for (double Scale : {0.6, 1.0, 1.5})
+							{
+								FMotion M;
+								M.Time = 37.0 * ++Poses;
+								M.BreathPhase = std::fmod(0.31 * Poses, 1.0);
+								M.Labour = Effort * 0.5;
+								M.Scale = Scale;
+								M.Rough = 1.0;
+								M.Turn.X = M.Gaze.X = Bend;
+								M.Pedalling.X = Poses % 3 ? 1.0 : 0.0;
+								M.Coasting.X = 1.0 - M.Pedalling.X;
+								FInput In;
+								In.Scale = Scale;
+								In.Effort = Effort;
+								In.Crank = 2.0 * Pi * Frame / TakeFrames;
+								In.BikeRoll = 18.0 * Bend;
+								FPose P = Was;
+								Solve(P, On, M.Offsets(In), Steer, Tune);
+								Measure(W, Was, P, On, Steer);
+								if (Seat && std::abs(Steer) < 8.0)
+								{
+									// The cockpit camera (13.8, 0, 120) looks 5.5 degrees down.
+									for (int J : {UpperArmL, UpperArmR})
+									{
+										Behind = std::max(Behind, (P[J].At.X - 13.8) * std::cos(5.5 * Rad) -
+										                              (P[J].At.Z - 120.0) * std::sin(5.5 * Rad));
+									}
+								}
+							}
+						}
+					}
+				}
+			}
+			std::printf("-- %s%s, %d poses\n", FitNames[Fit], Seat ? " cockpit" : "", Poses);
+			Check(W.Hand < 0.5, "wrists within 5 mm of their place on the steered bars, cm", W.Hand);
+			Check(W.Knuckle < 0.05, "knuckles stay on the bar, cm", W.Knuckle);
+			Check(W.Foot < 0.5, "feet within 5 mm of the pedals, cm", W.Foot);
+			Check(W.FootTurn < 0.01, "shoes flush on the pedals, degrees", W.FootTurn);
+			Check(W.Stretch < 0.05, "no bone stretches, cm", W.Stretch);
+			Check(W.ElbowMin > 4.0 && W.ElbowMax < 126.0, "elbows never lock or fold", W.ElbowMin);
+			Check(W.KneeMin > 20.0 && W.KneeMax < 152.0, "knees in range", W.KneeMin);
+			Check(W.Wrist < 45.0, "wrists in range, degrees", W.Wrist);
+			Check(W.Collar < 25.0, "shoulder blades in range, degrees", W.Collar);
+			Check(W.HeadTurn < 45.0, "neck in range, degrees", W.HeadTurn);
+			Check(W.Saddle < 3.0, "hips on the saddle, cm", W.Saddle);
+			if (Seat)
+			{
+				Check(Behind < 0.0, "shoulders behind the cockpit camera, cm", Behind);
+			}
+		}
+	}
+
+	// Off and straight: the take, whatever the ride is doing.
+	{
+		double Worst = 0.0;
+		for (int Fit = 0; Fit < Fits; ++Fit)
+		{
+			for (int Which = 0; Which < 4; ++Which)
+			{
+				FMotion M;
+				FInput In;
+				In.Dt = 1.0 / 60.0;
+				In.Effort = 2.0;
+				In.Speed = 12.0;
+				In.CurveSoon = In.CurveExit = 0.05;
+				In.BikeRoll = 10.0;
+				for (int I = 0; I < 200; ++I)
+				{
+					M.Step(In);
+				}
+				const FPose Was = Take(Fit, Which, 3);
+				FPose P = Was;
+				Solve(P, ContactsOf(Was), M.Offsets(In), 0.0, IsAero(Fit) ? AeroTune : RoadTune);
+				for (int I = 0; I < BoneCount; ++I)
+				{
+					Worst = std::max({Worst, Length(P[I].At - Was[I].At), 0.1 * AngleBetween(P[I].Rot, Was[I].Rot)});
+				}
+			}
+		}
+		Check(Worst < 1e-3, "Motion Off is the take as it was, cm", Worst);
+	}
+
+	// A ride through an S-bend, for the checks on time: straight, right, left, straight.
+	const auto Curve = [](double T) { return T < 4.0 ? 0.0 : T < 8.0 ? 0.02 : T < 12.0 ? -0.02 : 0.0; };
+	const auto Ride = [&](double Fps, double Until, std::uint32_t Seed, std::vector<FPose>* Frames = nullptr,
+	                      double PauseAt = -1.0)
+	{
+		FMotion M;
+		M.Seed = Seed;
+		FPose P;
+		double T = 0.0;
+		const int Steps = int(std::lround(Until * Fps));
+		for (int I = 0; I < Steps; ++I)
+		{
+			FInput In;
+			In.Dt = 1.0 / Fps;
+			T = (I + 1) / Fps;
+			In.Scale = 1.0;
+			In.Crank = 2.0 * Pi * 85.0 / 60.0 * T;
+			In.Cadence = 85.0;
+			In.Effort = 1.0;
+			In.Speed = 10.0;
+			In.CurveSoon = Curve(T + LeanLead);
+			In.CurveExit = Curve(T + 1.8);
+			In.Rough = 0.5;
+			M.Step(In);
+			if (PauseAt >= 0.0 && T >= PauseAt)
+			{
+				PauseAt = -1.0;
+				for (int J = 0; J < 100; ++J)
+				{
+					FInput Held = In;
+					Held.Dt = 0.0;
+					M.Step(Held);
+				}
+			}
+			const FPose Was = Take(0, 1, 0);
+			P = Was;
+			Solve(P, ContactsOf(Was), M.Offsets(In), 0.0, RoadTune);
+			if (Frames)
+			{
+				Frames->push_back(P);
+			}
+		}
+		return P;
+	};
+	const auto Apart = [](const FPose& A, const FPose& B)
+	{
+		double D = 0.0;
+		for (int I = 0; I < BoneCount; ++I)
+		{
+			D = std::max(D, Length(A[I].At - B[I].At));
+		}
+		return D;
+	};
+	for (double Until : {3.0, 5.0, 9.0, 15.0})
+	{
+		const FPose Fine = Ride(240.0, Until, 606);
+		Check(Apart(Ride(30.0, Until, 606), Fine) < 0.12, "30 fps rides as 240 does, cm", Apart(Ride(30.0, Until, 606), Fine));
+		Check(Apart(Ride(60.0, Until, 606), Fine) < 0.06, "60 fps rides as 240 does, cm", Apart(Ride(60.0, Until, 606), Fine));
+	}
+	Check(Apart(Ride(60.0, 9.0, 606), Ride(60.0, 9.0, 606)) == 0.0, "the same seed repeats exactly");
+	Check(Apart(Ride(60.0, 9.0, 606), Ride(60.0, 9.0, 7)) > 0.05, "another seed doesn't");
+	Check(Apart(Ride(60.0, 9.0, 606, nullptr, 5.0), Ride(60.0, 9.0, 606)) == 0.0, "a pause leaves no trace");
+
+	// Nothing pops: at 60 fps no joint's speed changes sharply between frames.
+	{
+		std::vector<FPose> F;
+		Ride(60.0, 16.0, 606, &F);
+		double Jump = 0.0, Hands = 0.0;
+		for (std::size_t I = 2; I < F.size(); ++I)
+		{
+			for (int B = 0; B < BoneCount; ++B)
+			{
+				Jump = std::max(Jump, Length(F[I][B].At - F[I - 1][B].At * 2.0 + F[I - 2][B].At));
+			}
+			for (int B : {HandL, HandR})
+			{
+				Hands = std::max(Hands, Length(F[I][B].At - F[I - 1][B].At));
+			}
+		}
+		Check(Jump < 0.06, "no joint's speed jumps between frames, cm", Jump);
+		Check(Hands < 0.02, "the hands are still on the bars, cm a frame", Hands);
+	}
+
+	// Into a right bend: the rider goes before the bike, drops the inside elbow, looks to the exit
+	// and holds the head nearer level than the bike.
+	{
+		FMotion M;
+		FInput In;
+		In.Dt = 1.0 / 60.0;
+		In.Scale = 1.0;
+		In.Effort = 1.0;
+		In.Speed = 10.0;
+		double Bike = 0.0, BikeHalf = -1.0, RiderHalf = -1.0;
+		for (double T = 0.0; T < 8.0; T += In.Dt)
+		{
+			const auto Right = [](double At) { return At < 4.0 ? 0.0 : 0.024; };
+			In.CurveSoon = Right(T + LeanLead);
+			In.CurveExit = Right(T + 1.8);
+			const double Lean = std::min(std::atan(100.0 * Right(T) / 9.81) / Rad, 13.5);
+			Bike += (Lean - Bike) * (1.0 - std::exp(-In.Dt / 0.35)); // as ARidePawn::Place eases it
+			In.BikeRoll = Bike;
+			M.Step(In);
+			BikeHalf = BikeHalf < 0.0 && Bike > 6.7 ? T : BikeHalf;
+			RiderHalf = RiderHalf < 0.0 && M.Turn.X > 0.5 ? T : RiderHalf;
+		}
+		Check(BikeHalf - RiderHalf > 0.15 && BikeHalf - RiderHalf < 0.7, "the rider leans just before the bike, s",
+		      BikeHalf - RiderHalf);
+		const FPose Was = Take(0, 1, 0);
+		FPose P = Was;
+		Solve(P, ContactsOf(Was), M.Offsets(In), 0.0, RoadTune);
+		const double Inner = P[LowerArmR].At.Z - Was[LowerArmR].At.Z, Outer = P[LowerArmL].At.Z - Was[LowerArmL].At.Z;
+		Check(Inner < -0.5 && Inner < Outer - 0.5, "the inside elbow drops, cm", Inner);
+		Check(P[UpperArmR].At.Z < P[UpperArmL].At.Z - 0.5, "the inside shoulder is the lower, cm",
+		      P[UpperArmR].At.Z - P[UpperArmL].At.Z);
+		// Roll of the head against the world: the bike's lean and the head's own turn.
+		const FRot Turned = P[Head].Rot * Was[Head].Rot.Inverse();
+		const FVec Up = Turned * FVec{0.0, 0.0, 1.0}, Nose = Turned * FVec{1.0, 0.0, 0.0};
+		const double HeadLean = Bike + std::atan2(Up.Y, Up.Z) / Rad;
+		Check(HeadLean > 0.0 && HeadLean < 0.75 * Bike, "the head stays nearer level than the bike, degrees", HeadLean);
+		Check(Nose.Y > 0.05, "the head turns to the exit", Nose.Y);
+	}
+
+	// Coasting in a hard bend puts the outside pedal down; an easy bend leaves the crank alone.
+	{
+		for (double Bend : {-0.9, 0.9})
+		{
+			double Worst = 0.0;
+			for (double Start = 0.0; Start < 6.28; Start += 0.3)
+			{
+				double Crank = Start;
+				for (int I = 0; I < 180; ++I)
+				{
+					Crank = OutsidePedalDown(Crank, Bend, 1.0 / 60.0);
+				}
+				const double Outside = -std::sin(Crank) * (Bend < 0.0 ? 1.0 : -1.0); // its height, -1 lowest
+				Worst = std::max(Worst, Outside + 1.0);
+			}
+			Check(Worst < 0.01, Bend < 0.0 ? "left bend, right pedal down" : "right bend, left pedal down", Worst);
+		}
+		Check(OutsidePedalDown(1.0, 0.2, 0.1) == 1.0, "an easy bend leaves the crank alone");
+		Check(OutsidePedalDown(1.0, 0.9, 0.0) == 1.0, "a pause leaves the crank alone");
+	}
+
+	// Subtle when easy, laboured when hard, and never a loop.
+	{
+		const auto Travel = [](double Effort)
+		{
+			FMotion M;
+			FInput In;
+			In.Dt = 1.0 / 60.0;
+			In.Scale = 1.0;
+			In.Effort = Effort;
+			double Low = 1e9, High = -1e9;
+			const FPose Was = Take(0, 1, 0);
+			for (int I = 0; I < 3600; ++I)
+			{
+				M.Step(In);
+				FPose P = Was;
+				Solve(P, ContactsOf(Was), M.Offsets(In), 0.0, RoadTune);
+				Low = std::min(Low, P[UpperArmL].At.Z);
+				High = std::max(High, P[UpperArmL].At.Z);
+			}
+			return High - Low;
+		};
+		const double Easy = Travel(0.0), Hard = Travel(2.0);
+		Check(Easy > 0.2 && Easy < 2.5, "easy, the shoulders move a little, cm", Easy);
+		Check(Hard > 1.3 * Easy && Hard < 5.0, "hard, they move more, cm", Hard);
+		double Best = 0.0; // the closest any later stretch comes to repeating the first 20 s
+		for (double Lag = 20.0; Lag < 600.0; Lag += 0.5)
+		{
+			double XY = 0.0, XX = 0.0, YY = 0.0;
+			for (double T = 0.0; T < 20.0; T += 0.25)
+			{
+				const double X = Noise(T / 5.3, 2, 606) + Noise(T / 4.7, 3, 606);
+				const double Y = Noise((T + Lag) / 5.3, 2, 606) + Noise((T + Lag) / 4.7, 3, 606);
+				XY += X * Y;
+				XX += X * X;
+				YY += Y * Y;
+			}
+			Best = std::max(Best, XY / std::sqrt(XX * YY));
+		}
+		Check(Best < 0.995, "the drift doesn't come round again in ten minutes", Best);
+	}
+
+	{
+		const FPose Was = Take(0, 1, 0);
+		const FContacts On = ContactsOf(Was);
+		FMotion M;
+		FInput In;
+		In.Dt = 1.0 / 60.0;
+		In.Scale = 1.0;
+		In.Effort = 1.0;
+		double Sum = 0.0;
+		const auto Start = std::chrono::steady_clock::now();
+		for (int I = 0; I < 2000; ++I)
+		{
+			M.Step(In);
+			FPose P = Was;
+			Solve(P, On, M.Offsets(In), 3.0, RoadTune);
+			Sum += P[HandL].At.X;
+		}
+		const double Ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - Start).count() / 2000.0;
+		Check(Sum > 0.0 && Ms < 0.1, "a rider costs under 0.1 ms, unoptimised", Ms);
+	}
+
+	std::printf("%s\n", Failures == 0 ? "PASS" : "FAILED");
+	return Failures == 0 ? 0 : 1;
+}
