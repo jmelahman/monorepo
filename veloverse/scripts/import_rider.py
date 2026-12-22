@@ -46,6 +46,9 @@ SUFFIX = {
     "S": "Shade",
 }
 LINEAR = ("R", "M", "M2", "S")  # data, not colour: sRGB off, compressed as masks
+# The shorts' matte stretch fabric (the user, 21 Dec: "the pants are really shiny"). Black
+# shorts have next to no diffuse, so the default specular and a knit's roughness read as gloss.
+SHORTS_ROUGH, SHORTS_SPECULAR = 0.85, 0.2
 # The tint masks' channels per stem (rider/README.md's "Tint masks"), in the order RidePawn's
 # kit sets C1..C7: the body's T_Body_Mask then T_Body_Mask2, the helmet's and shoe's one mask.
 CHANNELS = {
@@ -106,6 +109,36 @@ def texture(stem, kind):
         )
     lib.assets.save_loaded_asset(tex, False)
     return tex
+
+
+def keep_loaded():
+    """Never stream the rider's textures. It is always close to the camera, and streamed mips left
+    the kit's borders blurred over centimetres in the game."""
+    for path in lib.assets.list_assets(FOLDER, recursive=False):
+        asset = unreal.load_asset(path)
+        if isinstance(asset, unreal.Texture2D):
+            asset.set_editor_property("never_stream", True)
+            lib.assets.save_loaded_asset(asset, False)
+
+
+def patch_stage():
+    """The material and texture settings alone, in place on an imported rider: the mesh, takes,
+    instances' colours and texture sources stay as they are."""
+    keep_loaded()
+    master = unreal.load_asset(f"{FOLDER}/M_RiderTint")
+    rmap = unreal.load_asset(f"{FOLDER}/T_Rider_Body_R")
+    mask = unreal.load_asset(f"{FOLDER}/T_Rider_Body_M")
+    if not (master and rmap and mask):
+        raise RuntimeError(f"no imported rider to patch in {FOLDER}")
+    lib.edit.delete_all_material_expressions(master)
+    lib.fresh = lambda *args: master  # rebuild in the asset the instances already point to
+    tint_master(rmap, mask)
+    for slot in ("Skin", "Kit"):
+        mi = unreal.load_asset(f"{FOLDER}/MI_Rider_{slot}")
+        lib.edit.set_material_instance_scalar_parameter_value(mi, "ShortsMatte", 1.0)
+        lib.edit.update_material_instance(mi)
+        lib.assets.save_loaded_asset(mi, False)
+    log(f"patched {FOLDER}")
 
 
 def import_stage():
@@ -227,7 +260,12 @@ def tint_master(rough_map, mask_map):
     if rough_map is not None:
         r = sampler("R", rough_map)
         rough = g.lerp(rough, g.mask(r, "r"), g.param("RMix", 0.0))
-    g.output(g.mul(colour, shade), g.mask(n, "rgb"), rough, specular=0.5)
+    # The shorts are the body's M1 blue; ShortsMatte is 0 on the helmet and shoes, whose blue
+    # is their vents and cleat.
+    shorts = g.mul(g.mask(m1, "b"), g.param("ShortsMatte", 0.0))
+    rough = g.lerp(rough, g.const(SHORTS_ROUGH), shorts)
+    specular = g.lerp(g.const(0.5), g.const(SHORTS_SPECULAR), shorts)
+    g.output(g.mul(colour, shade), g.mask(n, "rgb"), rough, specular=specular)
     g.material.set_editor_property("used_with_skeletal_mesh", True)
     return g.finish()
 
@@ -246,6 +284,7 @@ def kit_defaults():
 
 
 def assign_stage():
+    keep_loaded()
     rmaps = {s: unreal.load_asset(f"{FOLDER}/T_Rider_{s}_R") for s in STEMS}
     rmaps = {s: t for s, t in rmaps.items() if isinstance(t, unreal.Texture)}
     flat, tex = masters(next(iter(rmaps.values()), None))
@@ -273,6 +312,8 @@ def assign_stage():
             scalars["RMix"] = 1.0
         if tint is not None:
             textures["M1"] = masks[stem]
+            if stem == "Body":
+                scalars["ShortsMatte"] = 1.0
             m2 = unreal.load_asset(f"{FOLDER}/T_Rider_{stem}_M2")
             shade = unreal.load_asset(f"{FOLDER}/T_Rider_{stem}_S")
             if isinstance(m2, unreal.Texture):
@@ -358,5 +399,7 @@ if STAGE == "import":
     import_stage()
 elif STAGE == "assign":
     assign_stage()
+elif STAGE == "patch":
+    patch_stage()
 else:
     raise RuntimeError(f"unknown OC_STAGE {STAGE}")
