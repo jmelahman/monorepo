@@ -1087,9 +1087,9 @@ def cliffs(out, g, bio, road, rng, taken):
 # The Moor's tors (art-direction fix 10): weathered rock breaking its smooth painted hillsides.
 TOR_BOX = (3000.0, 10000.0, -6400.0, -200.0)  # m: x from, x to, y from, y to
 TOR_SLOPE, TOR_LOW = 0.55, 40.0  # on slopes past this, above this height (m)
+TOR_STEEPEST = 0.7  # and no steeper (35°): past it a rock hangs off the face with a shadow under it
 TOR_SPACING, TOR_REACH, TOR_MOST = 36.0, (14.0, 120.0), 3500
 TOR_NEAR, TOR_NEAR_SPACING = 90.0, 18.0  # m from the road: closer set, where it's seen
-TOR_FACE, TOR_FACE_REACH, TOR_FACE_SPACING = 1.0, 60.0, 10.0  # near walls this steep are bare
 # Into the slope, so a rock breaks out of it rather than sitting on it: a centre-pivoted mesh
 # keeps its centre TOR_PROUD half-heights out, a base-pivoted one sinks TOR_SINK of its size.
 TOR_PROUD, TOR_SINK = 0.1, 0.25
@@ -1101,30 +1101,34 @@ TOR_CROWNS = [
 ]
 TOR_STONES = [
     (ms("mountain", "tundra_boulder"), 2.9, (0.8, 1.9)),
-    (ms("mountain", "limestone_rocks"), 2.3, (0.9, 2.0)),
     (f"{ROCK_PACK}/SM_Rock_C", 9.6, (0.2, 0.35)),
 ]
 
 
 def moor_tors(out, g, road, rng):
-    """Clusters of rock standing out of the Moor's steep ground within sight of the road: a crown
+    """Clusters of rock standing out of the Moor's slopes within sight of the road: a crown
     and stones run out down the slope, leant with it and half bedded in it like broken ledges
-    (cliffs' faces there were wholly under the hillside). It draws from its own stream and
-    reads nothing placed before it, so it can be placed on its own."""
+    (cliffs' faces there were wholly under the hillside). The steep faces stay bare. It draws
+    from its own stream and reads nothing placed before it, so it can be placed on its own."""
     out.group("MoorTors", cull=0)
     idx = (np.arange(g.n) - (g.n - 1) / 2) * g.spacing
     y, x = np.meshgrid(idx, idx, indexing="ij")
     x0, x1, y0, y1 = TOR_BOX
     pick = (x > x0) & (x < x1) & (y > y0) & (y < y1)
-    pick &= (g.slope > TOR_SLOPE) & (g.h > TOR_LOW)
+    pick &= (g.slope > TOR_SLOPE) & (g.slope <= TOR_STEEPEST) & (g.h > TOR_LOW)
     x, y = x[pick], y[pick]
     near = road.dist(x, y)
     keep = (near > TOR_REACH[0]) & (near < TOR_REACH[1])
     x, y, near = x[keep], y[keep], near[keep]
-    taken, tors, walls = {}, 0, 0
+    taken, tors = {}, 0
     gy, gx = np.gradient(g.h, g.spacing)
 
     def seat(px, py, mesh, size, scale):
+        # Its whole footprint, not just its middle: a rock mustn't overhang a steeper face.
+        r = 0.5 * size * scale * TOR_WIDE
+        ring = ((0, 0), (r, 0), (-r, 0), (0, r), (0, -r))
+        if any(g.at(g.slope, px + u, py + v) > TOR_STEEPEST for u, v in ring):
+            return False
         dx, dy = g.at(gx, px, py), g.at(gy, px, py)
         lie = math.degrees(math.atan(math.hypot(dx, dy)))
         down = math.degrees(math.atan2(-dy, -dx))
@@ -1138,25 +1142,14 @@ def moor_tors(out, g, road, rng):
         roll = rng.uniform(-8, 8)
         scales = (scale, scale * TOR_WIDE, flat)
         out.add("MoorTors", mesh, px, py, z, down + turn, scales, pitch, roll, mark=(150, 140, 130))
+        return True
 
-    # The bare near faces first, so TOR_MOST never drops them; then nearest first, loosely. A
-    # face is narrow in plan, so it gets sites between the grid's too.
-    face = (near < TOR_FACE_REACH) & (g.at(g.slope, x, y) > TOR_FACE)
-    order = np.where(face, 0.0, 1000.0 + near)
-    fx, fy = x[face], y[face]
-    for _ in range(3):
-        x = np.append(x, fx + rng.uniform(-3.5, 3.5, len(fx)))
-        y = np.append(y, fy + rng.uniform(-3.5, 3.5, len(fy)))
-    extra = len(x) - len(near)
-    near = np.append(near, road.dist(x[len(near) :], y[len(near) :]))
-    order = np.append(order, np.zeros(extra))
-    for k in np.argsort(order + rng.uniform(0.0, 120.0, len(near))):
+    for k in np.argsort(near + rng.uniform(0.0, 120.0, len(near))):
         px, py = float(x[k]), float(y[k])
         cx, cy = int(px // TOR_SPACING), int(py // TOR_SPACING)
         spacing = TOR_SPACING
         if near[k] < TOR_NEAR:
-            steep = near[k] < TOR_FACE_REACH and g.at(g.slope, px, py) > TOR_FACE
-            spacing = TOR_FACE_SPACING if steep else TOR_NEAR_SPACING
+            spacing = TOR_NEAR_SPACING
         pz = float(g.surface(px, py))
         if any(
             math.hypot(px - qx, py - qy, pz - qz) < spacing
@@ -1167,10 +1160,11 @@ def moor_tors(out, g, road, rng):
             continue
         if float(road.rail_dist(px, py)) < 10.0 + RAIL_CLEAR_PAD:
             continue
-        taken.setdefault((cx, cy), []).append((px, py, pz))
         mesh, size, scales = TOR_CROWNS[rng.integers(len(TOR_CROWNS))]
         scale = rng.uniform(*scales)
-        seat(px, py, mesh, size, scale)
+        if not seat(px, py, mesh, size, scale):
+            continue
+        taken.setdefault((cx, cy), []).append((px, py, pz))
         for _ in range(rng.integers(2, 6)):
             mesh, size2, scales = TOR_STONES[rng.integers(len(TOR_STONES))]
             a, d = rng.uniform(0, 2 * math.pi), rng.uniform(0.3, 0.9) * size * scale
@@ -1178,10 +1172,10 @@ def moor_tors(out, g, road, rng):
             if road.dist(sx, sy) > TOR_REACH[0]:
                 seat(sx, sy, mesh, size2, rng.uniform(*scales))
         tors += 1
-        walls += order[k] == 0.0
         if tors >= TOR_MOST:
             break
-    print(f"moor_tors: {tors} of {len(near)} sites, {walls} on walls", flush=True)
+    rocks = sum(1 for i in out.items if i[0] == "MoorTors")
+    print(f"moor_tors: {rocks} rocks in {tors} tors of {len(near)} sites", flush=True)
 
 
 def sea_stacks(out, g, bio, road, rng):
