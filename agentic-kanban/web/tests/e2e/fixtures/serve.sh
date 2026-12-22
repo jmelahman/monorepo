@@ -4,10 +4,13 @@
 # global git hooks and live kanban never reach a spec. Not --in-memory, which
 # skips file sync and leaves hand-written .board tickets without a database id.
 #
-#   serve.sh <port>    (from the project root)
+#   serve.sh <port> [listen host]    (from the project root)
+#
+# scripts/demo-server.sh runs this too.
 set -euo pipefail
 
 port=$1
+host=${2:-}
 # Short and outside $TMPDIR: the PTY holders' Unix socket paths live under it.
 # Fixed per port, so each launch clears what the last one left.
 root=/tmp/kanban-e2e-server-$port
@@ -49,4 +52,4 @@ exec env HOME="$root/home" XDG_DATA_HOME="$root/home/.local/share" \
 	CLAUDE_CONFIG_DIR="$root/home/.claude" \
 	KANBAN_AGENTS_BIN="$root/agents" SSH_AUTH_SOCK= \
 	GIT_CONFIG_GLOBAL="$root/gitconfig" GIT_CONFIG_SYSTEM=/dev/null \
-	"$root/kanban" serve --addr=":$port" --data-dir="$root/data"
+	"$root/kanban" serve --addr="$host:$port" --data-dir="$root/data"

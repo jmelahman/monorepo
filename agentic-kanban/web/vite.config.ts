@@ -5,6 +5,8 @@ import tailwindcss from "@tailwindcss/vite";
 
 export default defineConfig({
   plugins: [react(), tailwindcss()],
+  // scripts/demo-server.sh gives each run its own, so two don't share one.
+  ...(process.env.KANBAN_VITE_CACHE_DIR && { cacheDir: process.env.KANBAN_VITE_CACHE_DIR }),
   resolve: {
     alias: {
       "@": fileURLToPath(new URL("./src", import.meta.url)),

@@ -56,6 +56,9 @@ For fresh-install issues, run `wgo run . serve --in-memory`: it logs
 `WARNING: --in-memory set` and uses an ephemeral SQLite DB — each launch
 starts from zero and shutdown discards everything.
 
+To look at the UI with sample data, run `scripts/demo-server.sh [port]` in the devShell and open the address it prints.
+It touches nothing of the live kanban and removes all it made on Ctrl-C; `scripts/demo-server_test.sh` checks that.
+
 ## Tests / typecheck / lint
 
 - Go: `go test ./...`
