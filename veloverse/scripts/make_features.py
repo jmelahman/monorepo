@@ -2174,6 +2174,7 @@ RAIL_POST_EMBED = 0.25  # m a post extension reaches below the shoulder ground
 RAIL_POST_MIN_DROP = 0.03  # m: ignore terrain gaps smaller than this
 RAIL_END_POST_X = 0.10  # m: final/terminal post centre from the exposed beam tip (local x=0)
 RAIL_CLEAR_PAD = 1.8  # m: keep boulders, cliff slabs and props this far clear of the rail line
+RAIL_MAX_EXTEND_M = 2.0  # m: max soft-margin extension to fit a short run within +/-3% panel scale
 
 
 def _sidewalk_seg_mesh():
@@ -5885,6 +5886,65 @@ def _rail_terminal_nose_mesh():
     return mesh
 
 
+def _rail_bent_panel_mesh(theta_deg):
+    """Curved W-beam guardrail panel for tight bends, matching xb1icckdw's local frame.
+
+    Spans arc length ``RAIL_PANEL_LEN`` from ``(0, 0)`` to ``(base_chord, 0)`` in unmirrored local
+    space, bowing toward ``-Y`` when ``theta_deg > 0`` so its unmirrored start/end tangents sit at
+    ``-/+ theta_deg / 2``. Placement mirrors local Y (``PANEL_Y_SCALE = -1``), putting the W-beam
+    face roadward and the baked post/blockout seaward just like the straight scan panels.
+    """
+    mesh = gltf_writer.Mesh()
+    steel = mesh.part("railsteel")
+    base_chord = rail_plan.bent_base_chord(theta_deg)
+    rad = math.radians(theta_deg)
+    steps = max(10, math.ceil(abs(theta_deg) / 2.0))
+    # Circular arc in XY: chord along +X from (0,0) to (base_chord,0), tangent turning by +rad.
+    arc_pts = []
+    if abs(rad) < 1e-6:
+        for i in range(steps + 1):
+            t = i / steps
+            arc_pts.append((base_chord * t * 100.0, 0.0, 50.0))
+    else:
+        radius = rail_plan.RAIL_PANEL_LEN / rad  # signed: >0 bows toward -Y
+        cx = base_chord * 0.5
+        cy = radius * math.cos(rad * 0.5)
+        a0 = -math.pi * 0.5 - rad * 0.5
+        for i in range(steps + 1):
+            ang = a0 + rad * (i / steps)
+            arc_pts.append(
+                ((cx + radius * math.cos(ang)) * 100.0, (cy + radius * math.sin(ang)) * 100.0, 50.0)
+            )
+    # Corrugated W-beam cross-section (cm, across/up): flat outer face + classic double ridge.
+    # Placed so the outer face faces -Y (roadward after PANEL_Y_SCALE = -1 flips Y).
+    profile = [
+        (3.5, -15.5),
+        (-0.5, -15.5),
+        (-3.5, -9.5),
+        (-1.2, -3.5),
+        (-1.2, 3.5),
+        (-3.5, 9.5),
+        (-0.5, 15.5),
+        (3.5, 15.5),
+    ]
+    sweep(steel, arc_pts, profile, closed=True)
+    # Baked steel post at the panel's chord-mapped post position (slightly seaward at +Y).
+    post_x_cm = rail_plan.bent_post_local_x(theta_deg) * 100.0
+    if abs(rad) < 1e-6:
+        post_y_cm = 12.0
+    else:
+        frac = rail_plan.RAIL_POST_X / rail_plan.RAIL_PANEL_LEN
+        ang = a0 + rad * frac
+        nx_p, ny_p = -math.sin(ang), math.cos(ang)  # outward (+Y) normal in unmirrored frame
+        # Make sure the post sits on the +Y (seaward) side of the beam.
+        if ny_p < 0.0:
+            nx_p, ny_p = -nx_p, -ny_p
+        post_y_cm = (cy + radius * math.sin(ang)) * 100.0 + ny_p * 12.0
+        post_x_cm = (cx + radius * math.cos(ang)) * 100.0 + nx_p * 12.0
+    box(steel, (post_x_cm, post_y_cm, 36.0), (11.0, 11.0, 72.0))
+    return mesh
+
+
 def pch_coast(out, g, bio, road, rng, taken):
     """Dresses Harbour Isle's outer coastal road (outside the Chicago Lakefront section) like
     California State Route 1 / Big Sur: seamless photoscanned 4K Megascans W-beam guardrails
@@ -5997,63 +6057,92 @@ def pch_coast(out, g, bio, road, rng, taken):
 
     # 3. Plan continuous runs: bridge short soft-only holes, never hard failures, drop <4 panels.
     runs = rail_plan.plan_rail_runs(stations)
+    by_k = {st["k"]: st for st in stations}
 
-    def rail_panel_yaw(st):
-        return rail_plan.rail_yaw(st["yaw"], st["sea_side"])
+    def _extend_budget(edge_st, neighbor_k, side):
+        """Allow <= RAIL_MAX_EXTEND_M extension only into gentle inland overshoot (never across
+        turnouts, junctions, low roads, ground drops, biome changes or shoulder flips)."""
+        nb = by_k.get(neighbor_k)
+        if nb is None:
+            return 0.0
+        if nb.get("hard") in ("turnout", "ground", "low", "biome", "harbour"):
+            return 0.0
+        if (
+            nb.get("hard") is None
+            and nb.get("sea_side") is not None
+            and (nb["sea_side"] > 0) != (side > 0)
+        ):
+            return 0.0
+        return RAIL_MAX_EXTEND_M
 
-    def rail_terminal_pitch(st):
-        return rail_plan.rail_pitch(st["road_pitch"], st["sea_side"])
-
-    # 4. Emit guardrail panels in run order (deterministic; alternates the two kit meshes).
-    # The scan puts the W-beam on local +Y and local +Y points seaward, so mirror local Y:
-    # the beam then faces the road and its posts sit behind it on the seaward side. Each run
-    # gets both exposed ends terminated from the boundary panel's local orientation: a final
-    # post + turned-down nose at the free tip, and a nose-only shoe on the far end's existing
-    # baked post.
-    rail_pts, terminals = [], 0
+    planned_runs = []
     for run in runs:
-        for st in run:
-            pz, gx, gy = st["pz"], st["gx"], st["gy"]
-            rail_yaw = rail_panel_yaw(st)
-            rail_pitch = rail_plan.rail_pitch(st["road_pitch"], st["sea_side"])
-            beam_z = rail_plan.rail_beam_z(pz)
+        side = run[0].get("sea_side", 1.0)
+        ext_s = _extend_budget(run[0], run[0]["k"] - 3, side)
+        ext_e = _extend_budget(run[-1], run[-1]["k"] + 3, side)
+        planned = rail_plan.plan_panel_run(
+            run, allow_extend_start_m=ext_s, allow_extend_end_m=ext_e
+        )
+        if planned is not None:
+            planned_runs.append(planned)
+
+    # Emit bent panel glTF meshes only for the bend buckets actually used by this build.
+    bent_meshes = {}
+    for planned in planned_runs:
+        for panel in planned["panels"]:
+            key = panel["mesh"]
+            if key is not None and key not in bent_meshes:
+                bent_meshes[key] = panel["theta_local"]
+                out.gltf(key, _rail_bent_panel_mesh(panel["theta_local"]))
+
+    # 4. Emit joint-fitted guardrail panels in run order (deterministic; straight panels alternate
+    # the two Megascans kit meshes, tight bends use quantized bent meshes). Each panel fits
+    # exactly between shared joints within +/-3% scale, mirroring local Y so the W-beam faces
+    # roadward and posts sit seaward. Both exposed ends get terminals matching the boundary
+    # panel's exact local axes, scale and bend.
+    rail_pts, terminals = [], 0
+    for planned in planned_runs:
+        for panel in planned["panels"]:
+            mesh_key = (
+                panel["mesh"] if panel["mesh"] is not None else ms_rails[rails % len(ms_rails)]
+            )
             out.add(
                 "PCHCoast",
-                ms_rails[rails % len(ms_rails)],
-                gx,
-                gy,
-                beam_z,
-                rail_yaw,
-                (1.0, rail_plan.PANEL_Y_SCALE, 1.0),
-                rail_pitch,
+                mesh_key,
+                panel["x"],
+                panel["y"],
+                panel["z"],
+                panel["yaw"],
+                (panel["sx"], panel["sy"], panel["sz"]),
+                panel["pitch"],
                 0.0,
                 mark=(200, 210, 220),
             )
             rails += 1
-            ux, uy = math.cos(math.radians(rail_yaw)), math.sin(math.radians(rail_yaw))
-            for s in np.linspace(0.0, rail_plan.RAIL_PANEL_LEN, 8):
-                rail_pts.append((gx + ux * s, gy + uy * s))
-            # The beam stays on the road profile; extend its baked post down to the shoulder
-            # ground wherever the terrain falls away (bury naturally where the bank rises above).
-            post_gz = float(g.z(gx + ux * RAIL_POST_X, gy + uy * RAIL_POST_X))
-            top_z = beam_z + math.sin(math.radians(rail_pitch)) * RAIL_POST_X
-            drop = top_z - post_gz
+            ax, _, _ = rail_plan.panel_axes(panel)
+            for s in np.linspace(0.0, panel["chord"], 8):
+                rail_pts.append((panel["x"] + ax[0] * s, panel["y"] + ax[1] * s))
+            # Extend the baked post down to the shoulder ground wherever terrain falls away.
+            post_pt = rail_plan.panel_post_world(panel)
+            post_gz = float(g.z(post_pt[0], post_pt[1]))
+            drop = post_pt[2] - post_gz
             if drop > RAIL_POST_MIN_DROP:
-                cos_p = max(math.cos(math.radians(rail_pitch)), 0.2)
+                cos_p = max(math.cos(math.radians(panel["pitch"])), 0.2)
                 ext = (drop + RAIL_POST_EMBED) / cos_p
+                post_scale_x = panel["sx"] * panel["base_chord"] / rail_plan.RAIL_PANEL_LEN
                 out.add(
                     "PCHCoast",
                     "pch_rail_post_ext",
-                    gx,
-                    gy,
-                    beam_z,
-                    rail_yaw,
-                    (1.0, 1.0, ext),
-                    rail_pitch,
+                    panel["x"],
+                    panel["y"],
+                    panel["z"],
+                    panel["yaw"],
+                    (post_scale_x, 1.0, ext),
+                    panel["pitch"],
                     0.0,
                 )
-        # Both ends from each boundary panel's local orientation (curved/reversed safe).
-        ends = rail_plan.terminal_placements(run, rail_panel_yaw, rail_terminal_pitch)
+        # Both ends from each boundary panel's local orientation, scale and bend.
+        ends = rail_plan.planned_terminal_placements(planned)
         for end in ("tip", "far"):
             place = ends[end]
             mesh_name = "pch_rail_terminal" if end == "tip" else "pch_rail_terminal_nose"
@@ -6095,11 +6184,11 @@ def pch_coast(out, g, bio, road, rng, taken):
                 )
 
     # Close-up review views of both terminal orientations, from actual run endpoints.
-    closeup_run = next((r for r in runs if 20 <= len(r) <= 120), None) or next(
-        (r for r in runs if len(r) >= 4), None
-    )
-    if closeup_run:
-        ends = rail_plan.terminal_placements(closeup_run, rail_panel_yaw, rail_terminal_pitch)
+    closeup_planned = next(
+        (p for p in planned_runs if 20 <= len(p["panels"]) <= 120), None
+    ) or next((p for p in planned_runs if len(p["panels"]) >= 4), None)
+    if closeup_planned:
+        ends = rail_plan.planned_terminal_placements(closeup_planned)
         for name, end in (
             ("feat_coast_rail_terminal_tip", "tip"),
             ("feat_coast_rail_terminal_far", "far"),
@@ -6122,6 +6211,69 @@ def pch_coast(out, g, bio, road, rng, taken):
                     [round(tx, 3), round(ty, 3), round(tz, 3)],
                 ]
             )
+
+    # Review views (rider's eye + side) for steepest crest, steepest dip, tightest bend & long run.
+    crest_pt, dip_pt, bend_pt, long_pt = None, None, None, None
+    for planned in planned_runs:
+        panels = planned["panels"]
+        if len(panels) < 2:
+            continue
+        sign = panels[0]["sign"]
+        for i in range(len(panels) - 1):
+            p0, p1 = (panels[i], panels[i + 1]) if sign > 0 else (panels[i + 1], panels[i])
+            dpitch = (p1["pitch"] - p0["pitch"] + 180.0) % 360.0 - 180.0
+            dyaw = abs((p1["yaw"] - p0["yaw"] + 180.0) % 360.0 - 180.0)
+            cand = (p0, p1)
+            if crest_pt is None or dpitch < crest_pt[0]:
+                crest_pt = (dpitch, cand)
+            if dip_pt is None or dpitch > dip_pt[0]:
+                dip_pt = (dpitch, cand)
+            if bend_pt is None or dyaw > bend_pt[0]:
+                bend_pt = (dyaw, cand)
+    if planned_runs:
+        longest = max(planned_runs, key=lambda pl: len(pl["panels"]))
+        mid = len(longest["panels"]) // 2
+        long_pt = (
+            longest["panels"][mid],
+            longest["panels"][min(mid + 1, len(longest["panels"]) - 1)],
+        )
+    for label, pair in (
+        ("crest", crest_pt[1] if crest_pt else None),
+        ("dip", dip_pt[1] if dip_pt else None),
+        ("bend", bend_pt[1] if bend_pt else None),
+        ("long", long_pt),
+    ):
+        if not pair:
+            continue
+        p0, p1 = pair
+        _, ay, _ = rail_plan.panel_axes(p0)
+        # Roadward unit normal (PANEL_Y_SCALE = -1 leaves +ay pointing seaward).
+        rw_x, rw_y = -ay[0], -ay[1]
+        yaw_r = math.radians(p0["yaw"])
+        fw_x, fw_y = math.cos(yaw_r), math.sin(yaw_r)
+        jx, jy, jz = p1["x"], p1["y"], p1["z"]
+        # Rider's eye height (~1.55 m above road) ~10 m back along the lane, looking past the joint.
+        rex = jx + rw_x * 2.4 - fw_x * 10.0
+        rey = jy + rw_y * 2.4 - fw_y * 10.0
+        rez = max(float(g.z(rex, rey)), jz + 0.12) + 1.55
+        out.views.append(
+            [
+                f"feat_coast_rail_{label}_rider",
+                [round(rex, 3), round(rey, 3), round(rez, 3)],
+                [round(jx + fw_x * 3.0, 3), round(jy + fw_y * 3.0, 3), round(jz + 0.45, 3)],
+            ]
+        )
+        # Side view ~7 m roadward, perpendicular to the rail, level with the W-beam top.
+        sex = jx + rw_x * 7.0
+        sey = jy + rw_y * 7.0
+        sez = max(float(g.z(sex, sey)), jz + 0.12) + 0.85
+        out.views.append(
+            [
+                f"feat_coast_rail_{label}_side",
+                [round(sex, 3), round(sey, 3), round(sez, 3)],
+                [round(jx, 3), round(jy, 3), round(jz + 0.45, 3)],
+            ]
+        )
 
     # Keep later boulders, cliff slabs and roadside props clear of the rail corridor.
     road.rail_tree = cKDTree(np.asarray(rail_pts, dtype=float)) if rail_pts else None

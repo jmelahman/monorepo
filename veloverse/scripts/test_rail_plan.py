@@ -353,3 +353,243 @@ def test_panel_mirror_keeps_beam_roadward_and_posts_seaward():
     # puts the beam road-side and the posts seaward behind it.
     assert rail_plan.PANEL_Y_SCALE < 0
     assert rail_plan.RAIL_PANEL_LEN > 3.4
+    assert rail_plan.PANEL_SCALE_MIN == 0.97
+    assert rail_plan.PANEL_SCALE_MAX == 1.03
+
+
+def test_panel_local_point_uses_all_three_origin_coords():
+    panel = {
+        "x": 10.0,
+        "y": 200.0,
+        "z": 35.0,
+        "yaw": 0.0,
+        "pitch": 0.0,
+        "sx": 1.0,
+        "sy": -1.0,
+        "sz": 1.0,
+    }
+    pt = rail_plan.panel_local_point(panel, 2.0, 0.5, 0.66)
+    assert math.isclose(pt[0], 12.0, abs_tol=1e-9)
+    assert math.isclose(pt[1], 199.5, abs_tol=1e-9)
+    assert math.isclose(pt[2], 35.66, abs_tol=1e-9)
+
+
+def test_planned_terminals_match_bent_and_reversed_boundary_panels():
+    for side in (1.0, -1.0):
+        # Gentle curve turning CCW so panels get non-zero bent meshes.
+        run = []
+        for i in range(10):
+            ang = math.radians(i * 12.0)
+            r = 12.0
+            run.append(
+                {
+                    "gx": r * math.cos(ang),
+                    "gy": r * math.sin(ang),
+                    "pz": 20.0 + 0.1 * i,
+                    "sea_side": side,
+                }
+            )
+        planned = rail_plan.plan_panel_run(run)
+        assert planned is not None
+        panels = planned["panels"]
+        assert any(p["mesh"] is not None for p in panels)
+        ends = rail_plan.planned_terminal_placements(planned)
+        tip_p = panels[0] if side > 0 else panels[-1]
+        far_p = panels[-1] if side > 0 else panels[0]
+        assert (
+            math.dist(
+                (ends["tip"]["x"], ends["tip"]["y"], ends["tip"]["z"]),
+                (tip_p["x"], tip_p["y"], tip_p["z"]),
+            )
+            < 1e-9
+        )
+        assert math.isclose(ends["tip"]["yaw"], rail_plan.panel_start_yaw(tip_p), abs_tol=1e-9)
+        post = rail_plan.panel_post_world(far_p)
+        assert math.dist((ends["far"]["x"], ends["far"]["y"], ends["far"]["z"]), post) < 1e-9
+        expected_far_yaw = (rail_plan.panel_end_yaw(far_p) + 180.0) % 360.0
+        assert math.isclose(ends["far"]["yaw"], expected_far_yaw, abs_tol=1e-9)
+
+
+def test_bend_solver_keeps_tight_hairpin_under_three_degrees():
+    # R = 7 m 90-degree hairpin (matches the tightest Big Sur inside-bend hairpins).
+    run = []
+    for k in range(20):
+        run.append({"gx": float(k * 3), "gy": 0.0, "pz": 30.0, "sea_side": -1.0})
+    cx, cy, r = 57.0, 7.0, 7.0
+    for deg in range(15, 91, 15):
+        a = -math.pi * 0.5 + math.radians(deg)
+        run.append(
+            {"gx": cx + r * math.cos(a), "gy": cy + r * math.sin(a), "pz": 30.0, "sea_side": -1.0}
+        )
+    for k in range(1, 20):
+        run.append({"gx": cx + r, "gy": cy + float(k * 3), "pz": 30.0, "sea_side": -1.0})
+    planned = rail_plan.plan_panel_run(run)
+    assert planned is not None
+    panels = planned["panels"]
+    assert all(rail_plan.PANEL_SCALE_MIN <= p["sx"] <= rail_plan.PANEL_SCALE_MAX for p in panels)
+    max_kink = 0.0
+    for i in range(len(panels) - 1):
+        p0, p1 = panels[i + 1], panels[i]  # sea_side == -1
+        end0 = rail_plan.panel_local_point(p0, p0["base_chord"], 0.0, 0.0)
+        assert math.dist(end0, (p1["x"], p1["y"], p1["z"])) < 1e-6
+        ey = math.radians(rail_plan.panel_end_yaw(p0))
+        sy = math.radians(rail_plan.panel_start_yaw(p1))
+        ep, sp = math.radians(p0["pitch"]), math.radians(p1["pitch"])
+        t0 = (math.cos(ep) * math.cos(ey), math.cos(ep) * math.sin(ey), math.sin(ep))
+        t1 = (math.cos(sp) * math.cos(sy), math.cos(sp) * math.sin(sy), math.sin(sp))
+        dot = max(-1.0, min(1.0, sum(t0[m] * t1[m] for m in range(3))))
+        max_kink = max(max_kink, math.degrees(math.acos(dot)))
+    assert max_kink <= 3.0, f"hairpin kink {max_kink:.2f} deg > 3.0 deg"
+
+
+def test_short_run_extends_trims_or_drops_within_three_percent():
+    # ~12.0 m run (short of 4 * 0.97 * 3.4925 = 13.55 m):
+    short_run = [{"gx": i * 3.0, "gy": 0.0, "pz": 20.0, "sea_side": 1.0} for i in range(5)]
+    # Without extend budget and too short to trim to 4 panels -> dropped.
+    assert rail_plan.plan_panel_run(short_run) is None
+    # With extend budget -> extended to 4 panels within +/-3%.
+    ext = rail_plan.plan_panel_run(short_run, allow_extend_start_m=1.5, allow_extend_end_m=1.5)
+    assert ext is not None and ext["mode"] == "extended" and len(ext["panels"]) == 4
+    assert all(
+        rail_plan.PANEL_SCALE_MIN <= p["sx"] <= rail_plan.PANEL_SCALE_MAX for p in ext["panels"]
+    )
+
+    # ~19.0 m run between hard boundaries: trims to 5 panels within +/-3%.
+    mid_run = [{"gx": i * 3.166, "gy": 0.0, "pz": 20.0, "sea_side": 1.0} for i in range(7)]
+    trimmed = rail_plan.plan_panel_run(mid_run, allow_extend_start_m=0.0, allow_extend_end_m=0.0)
+    assert trimmed is not None and trimmed["mode"] == "trimmed" and len(trimmed["panels"]) == 5
+    assert all(
+        rail_plan.PANEL_SCALE_MIN <= p["sx"] <= rail_plan.PANEL_SCALE_MAX for p in trimmed["panels"]
+    )
+
+
+def _qa_joint_fitted_case(side=1.0, bend=False):
+    line = []
+    run = []
+    for k in range(100):
+        if bend:
+            ang = math.radians(k * 1.2)
+            r = 16.0
+            x, y = r * math.cos(ang), r * math.sin(ang)
+        else:
+            x, y = float(k), 0.0
+        line.append([x, y, 15.0 + 0.02 * k])
+    for k in range(10, 65, 3):
+        px, py, pz = line[k]
+        tx = line[k + 1][0] - line[k - 1][0]
+        ty = line[k + 1][1] - line[k - 1][1]
+        nt = math.hypot(tx, ty) or 1.0
+        nx, ny = -ty / nt, tx / nt
+        run.append(
+            {"gx": px + nx * side * 3.65, "gy": py + ny * side * 3.65, "pz": pz, "sea_side": side}
+        )
+    planned = rail_plan.plan_panel_run(run)
+    assert planned is not None
+    items = []
+    for p in planned["panels"]:
+        mesh = p["mesh"] if p["mesh"] is not None else "xb1icckdw_LOD0_TIER1_000"
+        items.append(
+            [
+                "PCHCoast",
+                mesh,
+                p["x"] * 100.0,
+                p["y"] * 100.0,
+                p["z"] * 100.0,
+                p["yaw"],
+                [p["sx"], p["sy"], p["sz"]],
+                p["pitch"],
+                0.0,
+            ]
+        )
+    ends = rail_plan.planned_terminal_placements(planned)
+    for end, mesh in (("tip", "pch_rail_terminal"), ("far", "pch_rail_terminal_nose")):
+        pl = ends[end]
+        items.append(
+            [
+                "PCHCoast",
+                mesh,
+                pl["x"] * 100.0,
+                pl["y"] * 100.0,
+                pl["z"] * 100.0,
+                pl["yaw"],
+                1.0,
+                pl["pitch"],
+                0.0,
+            ]
+        )
+    tmp = tempfile.mkdtemp()
+    fp, rp = os.path.join(tmp, "features.json"), os.path.join(tmp, "routes.json")
+    with open(fp, "w") as f:
+        json.dump({"items": items}, f)
+    with open(rp, "w") as f:
+        json.dump({"island": line}, f)
+    return fp, rp, items
+
+
+def test_qa_passes_joint_fitted_and_fails_on_every_violation():
+    import pytest
+
+    for side, bend in ((1.0, False), (-1.0, False), (1.0, True), (-1.0, True)):
+        fp, rp, _ = _qa_joint_fitted_case(side=side, bend=bend)
+        stats = qa_guardrails.analyze(fp, rp)
+        assert stats["failures"] == [], (side, bend, stats["failures"])
+        assert stats["joints_over_gap_1cm"] == 0
+        assert stats["joints_over_top_step_1cm"] == 0
+        assert stats["joints_over_kink_3deg"] == 0
+        assert stats["orphan_runs"] == 0
+        assert stats["scale_out_of_band"] == 0
+
+    fp, rp, items = _qa_joint_fitted_case(side=1.0, bend=False)
+
+    # Gap > 1 cm fails (shift panel 2 by 2 cm along X)
+    bad_gap = [list(it) for it in items]
+    bad_gap[1] = list(bad_gap[1])
+    bad_gap[1][2] += 2.0
+    fp_gap = fp.replace("features.json", "gap.json")
+    with open(fp_gap, "w") as f:
+        json.dump({"items": bad_gap}, f)
+    assert qa_guardrails.analyze(fp_gap, rp)["joints_over_gap_1cm"] >= 1
+    with pytest.raises(SystemExit):
+        qa_guardrails.main([fp_gap, rp])
+
+    # Top step > 1 cm fails (shift panel 2 up by 2 cm)
+    bad_top = [list(it) for it in items]
+    bad_top[1] = list(bad_top[1])
+    bad_top[1][4] += 2.0
+    fp_top = fp.replace("features.json", "top.json")
+    with open(fp_top, "w") as f:
+        json.dump({"items": bad_top}, f)
+    assert qa_guardrails.analyze(fp_top, rp)["joints_over_top_step_1cm"] >= 1
+    with pytest.raises(SystemExit):
+        qa_guardrails.main([fp_top, rp])
+
+    # Kink > 3 deg fails (yaw panel 2 by 5 deg)
+    bad_kink = [list(it) for it in items]
+    bad_kink[1] = list(bad_kink[1])
+    bad_kink[1][5] += 5.0
+    fp_kink = fp.replace("features.json", "kink.json")
+    with open(fp_kink, "w") as f:
+        json.dump({"items": bad_kink}, f)
+    assert qa_guardrails.analyze(fp_kink, rp)["joints_over_kink_3deg"] >= 1
+    with pytest.raises(SystemExit):
+        qa_guardrails.main([fp_kink, rp])
+
+    # Run < 4 panels fails
+    bad_short = [list(it) for it in items if "xb1icckdw" in it[1]][:3]
+    fp_short = fp.replace("features.json", "short.json")
+    with open(fp_short, "w") as f:
+        json.dump({"items": bad_short}, f)
+    assert qa_guardrails.analyze(fp_short, rp)["orphan_runs"] == 1
+    with pytest.raises(SystemExit):
+        qa_guardrails.main([fp_short, rp])
+
+    # Scale outside +/-3% fails
+    bad_scale = [list(it) for it in items]
+    bad_scale[0] = list(bad_scale[0])
+    bad_scale[0][6] = [1.05, -1.0, 1.0]
+    fp_scale = fp.replace("features.json", "scale.json")
+    with open(fp_scale, "w") as f:
+        json.dump({"items": bad_scale}, f)
+    assert qa_guardrails.analyze(fp_scale, rp)["scale_out_of_band"] == 1
+    with pytest.raises(SystemExit):
+        qa_guardrails.main([fp_scale, rp])

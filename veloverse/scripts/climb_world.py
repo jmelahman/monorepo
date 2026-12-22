@@ -2400,7 +2400,9 @@ def features(paints):
             if source.startswith("/Game/Climb/Blades/"):  # the parkway's turf (main_street)
                 materials[mesh.get_path_name()] = {0: _turf_blade(folder)}
             # Coastal W-beam guardrails: dark galvanized steel instead of the bright scan MI.
-            if "/modular_metal_guardrail_kit/" in source and paints.get("guardrail") is not None:
+            if (
+                "/modular_metal_guardrail_kit/" in source or "pch_rail_bent_" in source
+            ) and paints.get("guardrail") is not None:
                 slots = mesh.get_editor_property("static_materials")
                 materials[mesh.get_path_name()] = {
                     i: paints["guardrail"] for i in range(len(slots))
