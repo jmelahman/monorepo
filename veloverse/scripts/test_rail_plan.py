@@ -691,3 +691,110 @@ def test_qa_fails_on_unshifted_seven_cm_scan_slit():
     assert any("real beam-end gap" in msg for msg in stats["failures"])
     with pytest.raises(SystemExit):
         qa_guardrails.main([fp, rp])
+
+
+def _load_make_features():
+    import importlib
+
+    import pytest
+
+    pytest.importorskip("numpy")
+    pytest.importorskip("scipy")
+    pytest.importorskip("PIL")
+    pytest.importorskip("shapely")
+    return importlib.import_module("make_features")
+
+
+def test_guardrail_post_ext_uses_railsteel_material():
+    mf = _load_make_features()
+    post_ext = mf._rail_post_ext_mesh()
+    end_ext = mf._rail_end_post_ext_mesh()
+    assert list(post_ext.parts.keys()) == ["railsteel"]
+    assert list(end_ext.parts.keys()) == ["railsteel"]
+
+
+def test_missing_guardrail_fbx_fails_unless_fallback_allowed(tmp_path, monkeypatch, capsys):
+    import pytest
+
+    mf = _load_make_features()
+    missing_src = tmp_path / "custom_world" / "world_gen" / "ride_hub"
+    missing_fab = tmp_path / "empty_fab_prep"
+    monkeypatch.setattr(mf, "SRC", str(missing_src))
+    monkeypatch.setenv("OC_FAB_PREP", str(missing_fab))
+
+    expected_src_fbx = str(tmp_path / "custom_world" / "fab_prep" / mf._GUARDRAIL_FBX_REL)
+    expected_env_fbx = str(missing_fab / mf._GUARDRAIL_FBX_REL)
+
+    with pytest.raises(FileNotFoundError) as exc:
+        mf._load_guardrail_fbx_corners()
+    msg = str(exc.value)
+    assert expected_src_fbx in msg
+    assert expected_env_fbx in msg
+    assert "--allow-guardrail-fallback" in msg
+
+    with pytest.raises(FileNotFoundError) as exc2:
+        mf._rail_bent_panel_mesh(10.0)
+    assert expected_env_fbx in str(exc2.value)
+
+    assert mf._load_guardrail_fbx_corners(allow_fallback=True) is None
+    err = capsys.readouterr().err
+    assert expected_env_fbx in err
+
+    fallback_mesh = mf._rail_bent_panel_mesh(10.0, allow_fallback=True)
+    assert "railsteel" in fallback_mesh.parts
+    assert len(fallback_mesh.parts["railsteel"].positions) > 0
+
+
+def test_bad_guardrail_fbx_header_fails_unless_fallback_allowed(tmp_path, monkeypatch):
+    import pytest
+
+    mf = _load_make_features()
+    bad_fbx = tmp_path / "fab_prep" / mf._GUARDRAIL_FBX_REL
+    bad_fbx.parent.mkdir(parents=True)
+    bad_fbx.write_bytes(b"not a binary fbx file")
+    monkeypatch.setenv("OC_FAB_PREP", str(tmp_path / "fab_prep"))
+    mf._GUARDRAIL_FBX_CACHE.clear()
+
+    with pytest.raises(ValueError) as exc:
+        mf._load_guardrail_fbx_corners()
+    assert str(bad_fbx) in str(exc.value)
+
+    assert mf._load_guardrail_fbx_corners(allow_fallback=True) is None
+
+
+def test_make_features_cli_fails_with_missing_fbx_path(tmp_path):
+    import subprocess
+
+    _load_make_features()
+    missing_fab = tmp_path / "no_fab"
+    env = dict(os.environ, OC_SRC=str(tmp_path / "wg" / "ride_hub"), OC_FAB_PREP=str(missing_fab))
+    script = os.path.join(os.path.dirname(os.path.abspath(__file__)), "make_features.py")
+    proc = subprocess.run(
+        [sys.executable, script],
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=30,
+    )
+    assert proc.returncode != 0
+    combined = proc.stdout + proc.stderr
+    assert "Modular_Metal_Guardrail_Kit_xb1icckdw_High.fbx" in combined
+    assert str(missing_fab) in combined
+
+    proc_fb = subprocess.run(
+        [sys.executable, script, "--allow-guardrail-fallback"],
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=30,
+    )
+    combined_fb = proc_fb.stdout + proc_fb.stderr
+    assert "WARNING:" in combined_fb
+    assert "missing 11 city kit source(s)" in combined_fb
+
+
+def test_rail_plant_clearance_constants():
+    mf = _load_make_features()
+    assert mf.RAIL_CLEAR_BUSH >= 2.5
+    assert mf.RAIL_CLEAR_FLOWER >= 2.0
+    assert mf.RAIL_CLEAR_FERN >= 2.0

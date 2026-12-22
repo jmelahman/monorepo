@@ -2276,6 +2276,9 @@ RAIL_POST_EMBED = 0.25  # m a post extension reaches below the shoulder ground
 RAIL_POST_MIN_DROP = 0.03  # m: ignore terrain gaps smaller than this
 RAIL_END_POST_X = 0.10  # m: final/terminal post centre from the exposed beam tip (local x=0)
 RAIL_CLEAR_PAD = 1.8  # m: keep boulders, cliff slabs and props this far clear of the rail line
+RAIL_CLEAR_BUSH = 3.0  # m: keep beach rose bushes clear so branches never poke through the rail
+RAIL_CLEAR_FLOWER = 2.5  # m: keep broad-leaved wildflowers clear of the rail line
+RAIL_CLEAR_FERN = 2.5  # m: keep fern rosettes clear of the rail line
 RAIL_MAX_EXTEND_M = 2.0  # m: max soft-margin extension to fit a short run within +/-3% panel scale
 
 
@@ -5930,7 +5933,7 @@ def city(out, g, rng, taken, road):
 def _rail_post_ext_mesh():
     """Steel post skirt under a guardrail panel's baked post (1 m tall, scaled in Z)."""
     mesh = gltf_writer.Mesh()
-    steel = mesh.part("steel")
+    steel = mesh.part("railsteel")
     box(steel, (RAIL_POST_X * 100.0, 0.0, -50.0), (11.0, 11.0, 100.0))
     return mesh
 
@@ -5989,26 +5992,37 @@ def _rail_terminal_nose_mesh():
 
 
 _GUARDRAIL_FBX_CACHE = {}
+_GUARDRAIL_FBX_REL = (
+    "coast/modular_metal_guardrail_kit/mesh/Modular_Metal_Guardrail_Kit_xb1icckdw_High.fbx"
+)
 
 
-def _load_guardrail_fbx_corners(geom_substr="xb1icckdw_00_LOD0"):
+def _guardrail_fbx_candidates():
+    """Candidate paths for the scanned Megascans guardrail FBX (OC_FAB_PREP, then SRC-relative)."""
+    out = []
+    fab_prep = os.environ.get("OC_FAB_PREP", "")
+    if fab_prep:
+        out.append(os.path.join(fab_prep, _GUARDRAIL_FBX_REL))
+    out.append(os.path.join(os.path.dirname(os.path.dirname(SRC)), "fab_prep", _GUARDRAIL_FBX_REL))
+    return out
+
+
+def _load_guardrail_fbx_corners(geom_substr="xb1icckdw_00_LOD0", allow_fallback=False):
     """Load triangulated (pos_cm, norm, uv) corners from the local Megascans guardrail FBX.
 
-    Returns None if the binary FBX is missing or unreadable so callers can fall back cleanly.
+    Raises FileNotFoundError (or ValueError for a bad FBX header) naming the missing path unless
+    `allow_fallback` is True, in which case it warns on stderr and returns None.
     """
-    candidates = [
-        os.path.join(
-            os.environ.get("OC_FAB_PREP", ""),
-            "coast/modular_metal_guardrail_kit/mesh/Modular_Metal_Guardrail_Kit_xb1icckdw_High.fbx",
-        ),
-        os.path.join(
-            os.path.dirname(os.path.dirname(SRC)),
-            "fab_prep/coast/modular_metal_guardrail_kit/mesh/"
-            "Modular_Metal_Guardrail_Kit_xb1icckdw_High.fbx",
-        ),
-    ]
+    candidates = _guardrail_fbx_candidates()
     fbx_path = next((p for p in candidates if p and os.path.isfile(p)), None)
     if fbx_path is None:
+        msg = (
+            f"Scanned guardrail FBX not found (checked: {', '.join(candidates)}). "
+            "Set OC_FAB_PREP or pass --allow-guardrail-fallback to use the crude sweep mesh."
+        )
+        if not allow_fallback:
+            raise FileNotFoundError(msg)
+        print(f"WARNING: {msg}", file=sys.stderr, flush=True)
         return None
     cache_key = (fbx_path, geom_substr)
     if cache_key in _GUARDRAIL_FBX_CACHE:
@@ -6020,6 +6034,13 @@ def _load_guardrail_fbx_corners(geom_substr="xb1icckdw_00_LOD0"):
     with open(fbx_path, "rb") as f:
         data = f.read()
     if data[:20] != b"Kaydara FBX Binary  ":
+        msg = (
+            f"Invalid binary FBX header in {fbx_path}. "
+            "Pass --allow-guardrail-fallback to use the crude sweep mesh."
+        )
+        if not allow_fallback:
+            raise ValueError(msg)
+        print(f"WARNING: {msg}", file=sys.stderr, flush=True)
         return None
     ver = struct.unpack_from("<I", data, 23)[0]
 
@@ -6126,12 +6147,13 @@ def _load_guardrail_fbx_corners(geom_substr="xb1icckdw_00_LOD0"):
     return corners
 
 
-def _rail_bent_panel_mesh(theta_deg):
+def _rail_bent_panel_mesh(theta_deg, allow_fallback=False):
     """Curved W-beam guardrail panel matching xb1icckdw_LOD0_TIER1_000's local frame.
 
-    Deforms the real scanned FBX geometry along the circular arc when the cache FBX is present
-    (keeping exact W-beam profile, bolts, post shape, UVs and normals). Falls back to a sweep
-    matched to the scan's measured bounds (beam z=30.7..65.7 cm, y=-0.5..5.6 cm, post 9x9 cm).
+    Deforms the real scanned FBX geometry along the circular arc (keeping exact W-beam profile,
+    bolts, post shape, UVs and normals). Raises if the FBX is missing unless `allow_fallback` is
+    True, in which case it falls back to a sweep matched to the scan's measured bounds (beam
+    z=30.7..65.7 cm, y=-0.5..5.6 cm, post 9x9 cm).
     """
     mesh = gltf_writer.Mesh()
     part = mesh.part("railsteel")
@@ -6146,7 +6168,7 @@ def _rail_bent_panel_mesh(theta_deg):
         cy = radius * math.cos(rad * 0.5)
         a0 = -math.pi * 0.5 - rad * 0.5
 
-    corners = _load_guardrail_fbx_corners()
+    corners = _load_guardrail_fbx_corners(allow_fallback=allow_fallback)
     if corners is not None:
         cache = {}
 
@@ -6246,7 +6268,7 @@ def _rail_bent_panel_mesh(theta_deg):
     return mesh
 
 
-def pch_coast(out, g, bio, road, rng, taken):
+def pch_coast(out, g, bio, road, rng, taken, allow_guardrail_fallback=False):
     """Dresses Harbour Isle's outer coastal road (outside the Chicago Lakefront section) like
     California State Route 1 / Big Sur: seamless photoscanned 4K Megascans W-beam guardrails
     along seaward bluffs, dark volcanic/granite rock-cut cliffs & coastal boulders along the
@@ -6394,7 +6416,12 @@ def pch_coast(out, g, bio, road, rng, taken):
             key = panel["mesh"]
             if key is not None and key not in bent_meshes:
                 bent_meshes[key] = panel["theta_local"]
-                out.gltf(key, _rail_bent_panel_mesh(panel["theta_local"]))
+                out.gltf(
+                    key,
+                    _rail_bent_panel_mesh(
+                        panel["theta_local"], allow_fallback=allow_guardrail_fallback
+                    ),
+                )
 
     # 4. Emit joint-fitted guardrail panels in run order (deterministic; straight panels alternate
     # the two Megascans kit meshes, tight bends use quantized bent meshes). Each panel fits
@@ -7561,6 +7588,8 @@ def undergrowth(out, g, road, rng, taken):
             cx, cy = x + radius * math.cos(angle), y + radius * math.sin(angle)
             if road.dist(cx, cy) < UNDERGROWTH_CLEAR:
                 continue
+            if float(road.rail_dist(cx, cy)) < RAIL_CLEAR_FERN:
+                continue
             if float(g.at(g.slope, cx, cy)) > 0.65:
                 continue
             if _litter_at(litter, g, cx, cy) < UNDERGROWTH_LITTER:
@@ -7588,7 +7617,12 @@ def undergrowth(out, g, road, rng, taken):
         rd = road.dist(ox, oy)
         lit = _litter_at(litter, g, ox, oy)
         oz, sl = g.z(ox, oy), g.at(g.slope, ox, oy)
-        ok = (rd > UNDERGROWTH_CLEAR) & (lit >= UNDERGROWTH_LITTER - 25) & (sl < 0.65)
+        ok = (
+            (rd > UNDERGROWTH_CLEAR)
+            & (road.rail_dist(ox, oy) >= RAIL_CLEAR_FERN)
+            & (lit >= UNDERGROWTH_LITTER - 25)
+            & (sl < 0.65)
+        )
         if not np.any(ok):
             continue
         count = 0
@@ -7698,7 +7732,13 @@ def fab_foliage(out, g, bio, road, rng, taken=None):
         rd = road.dist(ox, oy)
         oz = g.z(ox, oy)
         sl = g.at(g.slope, ox, oy)
-        ok = (rd > 4.7) & (oz > 1.5) & (sl < 0.70) & clear_taken(ox, oy)
+        ok = (
+            (rd > 4.7)
+            & (road.rail_dist(ox, oy) >= RAIL_CLEAR_FLOWER)
+            & (oz > 1.5)
+            & (sl < 0.70)
+            & clear_taken(ox, oy)
+        )
         if not np.any(ok):
             continue
         # Pick 1-2 species per drift so patches read naturally instead of random confetti.
@@ -7730,20 +7770,24 @@ def fab_foliage(out, g, bio, road, rng, taken=None):
         ox = cx + np.cos(ang) * dist
         oy = cy + np.sin(ang) * dist
         rd = road.dist(ox, oy)
+        rdist = road.rail_dist(ox, oy)
         oz = g.z(ox, oy)
         sl = g.at(g.slope, ox, oy)
         ok = (rd > 5.8) & (oz > 1.2) & (sl < 0.85) & clear_taken(ox, oy)
-        for x, y, z in zip(ox[ok], oy[ok], oz[ok], strict=True):
+        for x, y, z, r_d in zip(ox[ok], oy[ok], oz[ok], rdist[ok], strict=True):
             if rng.random() < 0.22:
                 mesh = beach_roses[int(rng.integers(len(beach_roses)))]
                 sc = float(rng.uniform(0.75, 1.25))
+                yaw = float(rng.uniform(0, 360))
+                if r_d < RAIL_CLEAR_BUSH:
+                    continue
                 out.add(
                     "FabBushes",
                     mesh,
                     float(x),
                     float(y),
                     float(z) - 0.05,
-                    float(rng.uniform(0, 360)),
+                    yaw,
                     sc,
                 )
                 n_cr += 1
@@ -7806,7 +7850,8 @@ def fab_foliage(out, g, bio, road, rng, taken=None):
     )
 
 
-def main():
+def main(allow_guardrail_fallback=False):
+    _load_guardrail_fbx_corners(allow_fallback=allow_guardrail_fallback)
     _require_city_kits()
     for name in os.listdir(SRC):
         if name.startswith("feat_") and name.endswith(".gltf"):
@@ -7824,7 +7869,15 @@ def main():
     revetment(out, road)
     city(out, g, np.random.default_rng(SEED + 17), taken, road)
     lakefront_park(out, g, bio, road, np.random.default_rng(SEED + 24), taken)
-    pch_coast(out, g, bio, road, np.random.default_rng(SEED + 18), taken)
+    pch_coast(
+        out,
+        g,
+        bio,
+        road,
+        np.random.default_rng(SEED + 18),
+        taken,
+        allow_guardrail_fallback=allow_guardrail_fallback,
+    )
     sea_cliffs(out, g, road, np.random.default_rng(SEED + 23), taken)
     road_markings(out, g, bio, road)
     junction_markings(out)
@@ -7885,8 +7938,22 @@ def _stretch_starts(key=None):
 
 
 if __name__ == "__main__":
-    if sys.argv[1:] == ["--log-dist"]:  # only log_dist.png, from the features.json there is
+    import argparse
+
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "--log-dist",
+        action="store_true",
+        help="Write only log_dist.png from the existing features.json.",
+    )
+    parser.add_argument(
+        "--allow-guardrail-fallback",
+        action="store_true",
+        help="Fall back to the procedural sweep mesh if the scanned guardrail FBX is missing.",
+    )
+    args = parser.parse_args()
+    if args.log_dist:
         with open(f"{SRC}/features.json") as f:
             log_dist(json.load(f)["items"])
     else:
-        main()
+        main(allow_guardrail_fallback=args.allow_guardrail_fallback)
