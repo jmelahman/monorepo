@@ -39,6 +39,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import city as city_plan
 import make_chain as mc
 import make_island as mi
+import road_cover
 import road_mesh
 import road_network
 import shapely
@@ -1531,6 +1532,27 @@ def sandy_points(line, closed=True):
     return sand.astype(bool)
 
 
+def ground_drawn(sand, spans):
+    """`sand` less the bridge and deck `spans`: there the sand is the sea's or the street's, far
+    under the road, and only the mesh can draw it."""
+    out = sand.copy()
+    for a, b in spans:
+        out[np.arange(a, b + 1) % len(out)] = False
+    return out
+
+
+def route_ground_drawn(route, edges):
+    """[(first, last)] points of a ride (road_network.Route) where the ground draws its path:
+    `edges` is {edge id: mask per edge point}. A junction's pad is always meshed."""
+    on = np.zeros(len(route.line), bool)
+    for eid, mask in edges.items():
+        here = route.edge == eid
+        on[here] = mask[np.clip(np.round(route.at[here]).astype(int), 0, len(mask) - 1)]
+    # A couple of points either side: the ride's line and the edge's points don't quite coincide.
+    on = ndimage.binary_dilation(on, iterations=2) & ~route.bridge
+    return road_cover.runs(on)
+
+
 def mesh_run(
     centre,
     a,
@@ -1548,12 +1570,13 @@ def mesh_run(
     """Road pieces for centre[a..b] (wrapping), split where bridges are; `sink` cm lower. A
     bridge span where `deck` (a mask per point) holds is the raised trail's deck, built as the
     trail (M_Trail) rather than a road bridge. A path
-    has none where `sand` (a mask per point) is set: the ground draws it there. `lift` (0..1 per
-    point) takes back that share of a path's PATH_SINK, where it meets an asphalt pad."""
+    has none where `sand` (a mask per point) is set ashore (ground_drawn): the ground draws it
+    there. `lift` (0..1 per point) takes back that share of a path's PATH_SINK, where it meets
+    an asphalt pad."""
     n = len(centre)
     if surface == "path" and sand is not None:
         k = np.arange(a, b + 1)
-        bare = sand[k % n]
+        bare = ground_drawn(sand, spans)[k % n]
         start = None
         for i, s in enumerate(np.append(bare, True)):
             if not s and start is None:
@@ -2590,6 +2613,7 @@ def main():
         if name.startswith(("road_", "far_")) and name.endswith(".gltf"):
             os.remove(f"{OUT}/{name}")
     count = {"asphalt": 0, "path": 0, "bridge": 0, "trail": 0}
+    drawn = {}  # {edge id: mask of where the ground draws the path instead of a mesh}
     # Each edge once, from mouth to mouth, on its own surfaces.
     for eid, e in net.edges.items():
         k0, k1 = e.span()
@@ -2629,6 +2653,9 @@ def main():
         for kind, a, b in runs:
             deck = None if raise_by[eid] is None else (raise_by[eid] > DECK_FILL) & ~e.bridge
             decked = e.bridge if deck is None else e.bridge | deck
+            if kind == "path":
+                on = drawn.setdefault(eid, np.zeros(n, bool))
+                on[a : b + 1] = ground_drawn(esand[eid], edge_spans(decked))[a : b + 1]
             mesh_run(
                 centre,
                 a,
@@ -2698,6 +2725,7 @@ def main():
     with open(f"{OUT}/roundabouts.json", "w") as f:
         json.dump(roundabouts(plan, centres), f)
     print(f"road pieces {count}", flush=True)
+    by_ground = {k: route_ground_drawn(net.routes[k], drawn) for k in keys}
     hub_asphalt = None
     if "harbour" in lines:
         _h_line, h_bridge = lines["harbour"]
@@ -2738,6 +2766,7 @@ def main():
                 "bridges": bridge_spans(bridge),
                 # Every route at 1 m, and every road (each edge whole, each pad's curb).
                 "routes": {k: v[0].round(2).tolist() for k, v in lines.items()},
+                "ground_drawn": by_ground,
                 "extra": [e.xyz.round(2).tolist() for e in net.edges.values()]
                 + [r.round(2).tolist() for r in rings.values()]
                 + (
@@ -2870,6 +2899,10 @@ def main():
     for r in rides:
         km = sum(m for _, m in r["stretches"]) / 1000
         print(f"ride {r['key']}: {r['title']}, {km:.1f} km, {r['stretches']}", flush=True)
+    # Last, with everything written to look into: a ride with a hole in its road is a failed build.
+    missing = road_cover.built_gaps(OUT)
+    if missing:
+        sys.exit(f"no road surface: {road_cover.describe(missing)}")
 
 
 if __name__ == "__main__":

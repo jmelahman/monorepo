@@ -33,6 +33,7 @@ scripts/oc.py restart && scripts/oc.py rebuild-ground --rebuild-grass --no-still
 | `route-regions [KEY]` | Real snapped region boundaries in m per route (no Unreal) | seconds |
 | `fps`, `stills`, `static-trees`, `ride-track`, `road-look`, `restart`, `status`, `log`, `wait JOB` | See `oc.py -h` and below | |
 
+- **Road gaps:** `make_world_level.py` fails if a route has a stretch with no road mesh (`road_cover.py [ride folder]` checks a built one). Only a dirt path over sand ashore is left to the ground; bridges and decks always get a piece.
 - **Region boundaries:** `info.json`'s `stretches` are before junction snapping; run `scripts/oc.py route-regions` for the real in-game metres (shared with `climb_world.py`).
 - `oc_server.py` reloads `oc_climb.py` afresh on every job (`load_ops()`), so edits there need no restart.
 - `build-level` drops fog and post settings, so re-run `look` after it.
