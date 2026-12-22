@@ -25,6 +25,7 @@
 #include "Serialization/JsonReader.h"
 #include "Serialization/JsonSerializer.h"
 #include "ShaderPipelineCache.h"
+#include "Units.h"
 #include "UnrealClient.h"
 #include "WorldPartition/WorldPartitionSubsystem.h"
 
