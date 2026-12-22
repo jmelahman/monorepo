@@ -15,7 +15,8 @@ export type UsageRow = {
   cost: string;
 };
 
-export const USAGE_COLUMNS = ["New input", "Cache read", "Cache written", "Output", "Est. cost"];
+// The cost comes first: the sidebar cuts off the last columns.
+export const USAGE_COLUMNS = ["Est. cost", "New input", "Cache read", "Cache written", "Output"];
 
 export function dollars(usd: number): string {
   return `$${usd.toFixed(usd > 0 && usd < 0.01 ? 4 : 2)}`;

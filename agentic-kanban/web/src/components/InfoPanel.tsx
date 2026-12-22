@@ -240,7 +240,7 @@ function UsageSection({ ticketId, headingTone }: { ticketId: number; headingTone
                     >
                       {r.label}
                     </th>
-                    {[...r.tokens, r.cost].map((cell, c) => (
+                    {[r.cost, ...r.tokens].map((cell, c) => (
                       <td
                         key={USAGE_COLUMNS[c]}
                         className="whitespace-nowrap py-1 pl-4 tabular-nums"

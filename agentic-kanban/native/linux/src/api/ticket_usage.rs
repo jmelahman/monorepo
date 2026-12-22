@@ -43,12 +43,13 @@ pub struct TicketUsage {
     pub prices_checked: String,
 }
 
+/// The cost comes first: a narrow ticket pane cuts off the last columns.
 pub const USAGE_COLUMNS: [&str; 5] = [
+    "Est. cost",
     "New input",
     "Cache read",
     "Cache written",
     "Output",
-    "Est. cost",
 ];
 
 /// One line of the Info tab's table. The web app says the same:
@@ -58,7 +59,7 @@ pub struct UsageRow {
     pub label: String,
     /// A total, or one model's part of the total above it.
     pub total: bool,
-    /// New input, cache reads, cache writes, output and cost.
+    /// Cost, new input, cache reads, cache writes and output.
     pub cells: [String; 5],
 }
 
@@ -84,11 +85,11 @@ fn row(label: &str, total: bool, t: &UsageTotals, partial: bool) -> UsageRow {
         label: label.into(),
         total,
         cells: [
+            cost_text(t, partial),
             format_tokens(t.input_tokens),
             format_tokens(t.cache_read_tokens),
             format_tokens(t.cache_write_tokens),
             format_tokens(t.output_tokens),
-            cost_text(t, partial),
         ],
     }
 }
@@ -163,7 +164,7 @@ mod tests {
         let rows = u.rows();
         let got: Vec<_> = rows
             .iter()
-            .map(|r| (r.label.as_str(), r.total, r.cells[4].as_str()))
+            .map(|r| (r.label.as_str(), r.total, r.cells[0].as_str()))
             .collect();
         assert_eq!(
             got,
@@ -175,7 +176,7 @@ mod tests {
                 ("unknown model", false, "no list price"),
             ]
         );
-        assert_eq!(rows[2].cells[..4], ["1.5k", "2.0M", "0", "0"]);
+        assert_eq!(rows[2].cells[1..], ["1.5k", "2.0M", "0", "0"]);
     }
 
     #[test]
@@ -191,7 +192,7 @@ mod tests {
             total,
             ..TicketUsage::default()
         };
-        assert_eq!(u.rows()[0].cells[4], "at least $0.0040");
+        assert_eq!(u.rows()[0].cells[0], "at least $0.0040");
         assert_eq!(u.notes()[0], "Partly known.");
         assert!(u.notes().last().unwrap().contains("not what you pay"));
     }
