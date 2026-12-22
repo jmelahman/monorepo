@@ -193,3 +193,9 @@ repos:
         language: bun
         files: ^desktop/(package\.json|bun\.lock)$
         pass_filenames: false
+      - id: check-regressions
+        name: check REGRESSIONS.md title references
+        entry: scripts/check-regressions.sh
+        language: script
+        files: ^(REGRESSIONS\.md|scripts/check-regressions\.sh|.*\.(go|ts|tsx|js|jsx|rs|sh|nix|css))$
+        pass_filenames: false
