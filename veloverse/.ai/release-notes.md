@@ -104,18 +104,19 @@ frame-rate cap and VSync.
 
 1. **Menu music and ride tunes:** the music loops without a jump, fades when you ride, and comes
    back afterwards. Finish a ride and a workout. Is the Music slider right?
-2. **Rider and bikes:** try both riders on a road, an endurance, a gravel and a time-trial bike.
-   Look for hands, feet and hips coming off the bike, the bike computer sitting wrong, and kit
-   colors landing on the wrong part.
-3. **Choices stick:** pick a rider and bike, quit, start again.
+2. **Rider and bikes** (Settings > Kit): try the male and the female rider, and all eight bikes:
+   Road Midnight, Road Coral, Endurance Jade, Endurance Pearl, Gravel Ochre, Gravel Sage, TT Ion
+   and TT Orchid. Look for hands, feet and hips coming off the bike, the bike computer sitting
+   wrong, and colors landing on the wrong part. Every bike is open for now; unlocking by level
+   comes later.
+3. **Choices stick:** pick a rider and bike, quit, start again. Are both still chosen?
 4. **Sounds** (nobody has listened to them in the game yet):
    - Can you hear the bike under the wind and tires, especially at speed?
-   - Stop pedalling and start again. Is the fade between pedalling and coasting clean?
-   - On a long pedal and a long coast, is there a click or restart where a loop repeats?
-   - While coasting, the recorded ticking replaces the old clicking. Does it sound right?
-   - Roll to a stop. Does the wind-down sound natural?
+   - Stop pedalling and start again. Is the crossfade between pedalling and coasting clean?
+   - On a long pedal and a long coast, is there a click where a loop repeats?
+   - Does the ticking sound right while coasting, and as you slow to a stop?
    - In a workout, listen for the countdown ticks; on a climb or a new lap, the chime. Are they
-     the right volume, and is the chime too long?
+     the right volume? The chime lasts 2.7 seconds: is that too long?
 5. **Strava:** connect, upload one ride, open the link, then upload the same ride again.
 6. **Harbor boats:** start in Greenwood and ride into the harbor. Are the boats moving?
 7. **Greenwood:** does the forest floor look right, is anything growing on the road, and is the
