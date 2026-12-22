@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log"
 	"net/http"
+	"os"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -125,6 +126,15 @@ func (h *handlers) createBoard(w http.ResponseWriter, r *http.Request) {
 		}
 		h.httpError(w, err, 500)
 		return
+	}
+	// Adopt existing files now, while the board has no tickets. Left to the
+	// next rescan, tickets created meanwhile read as deleted from the files.
+	// A repo without files waits for it: the rescan writes them from the
+	// database. See REGRESSIONS.md: "A new board is mirrored before it has tickets".
+	if h.reboard != nil && hasBoardFiles(board) {
+		if err := h.reboard(r.Context(), board); err != nil {
+			log.Printf("create board %d: adopt in filesync: %v", board.ID, err)
+		}
 	}
 	h.invalidateInsights()
 	writeJSON(w, 201, h.decorateBoard(board))
@@ -461,4 +471,14 @@ func (h *handlers) boardState(w http.ResponseWriter, r *http.Request) {
 		MergeConfig:    loadMergeConfig(board.RepoPath),
 		SyncConfig:     loadSyncConfig(board.RepoPath),
 	})
+}
+
+// hasBoardFiles reports whether b's root already holds a .board/ directory.
+func hasBoardFiles(b *db.Board) bool {
+	root := filesync.Root(b)
+	if root == "" {
+		return false
+	}
+	_, err := os.Stat(filepath.Join(root, board.Dir))
+	return err == nil
 }

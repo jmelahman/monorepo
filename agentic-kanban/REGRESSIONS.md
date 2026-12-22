@@ -151,6 +151,20 @@ is internal and kept out of the published `docs/` site.
   and auto-reviews first, or the reviewer can still write notes/notify/send
   into a stopped or deleted worker.
 
+### A new board is mirrored before it has tickets
+
+- Adoption takes the database as the last synced state, so a ticket the files
+  lack reads as deleted while the server was down. A board adopted by the
+  periodic rescan lost every ticket created through the API since it was made,
+  if its repo already had a `.board/`.
+- `createBoard` calls `Syncer.Reboard` so such a board is adopted while it is
+  still empty. Another path that creates boards in a running server must do
+  the same.
+- A repo without a `.board/` is left to the rescan, which writes the database's
+  tickets out. Writing the mirror at creation instead opens a window where a
+  restart deletes tickets the syncer has not flushed yet
+  (`TestServerRestartReconcilesIdleWorkerAndNotifiesOnce`).
+
 ### A missing `.board/` mirror is not a deletion
 
 - The database is the durable copy and `.board/` is a mirror. If
