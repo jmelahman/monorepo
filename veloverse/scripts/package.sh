@@ -15,6 +15,7 @@ rm -rf "$out" && install -d "$out" || exit 1
 for link in "$proj"/Config/*.ini "$proj"/Veloverse.uproject; do
 	[ -L "$link" ] && touch -h -r "$(readlink -f "$link")" "$link"
 done
+bash "$(dirname "$0")/source_stamp.sh" "$proj" || exit 1
 # shellcheck disable=SC2024 # the log redirect is meant to run as the calling user
 env UE-LocalDataCachePath=/workspace/ddc \
 	"$UE_ROOT"/Engine/Build/BatchFiles/RunUAT.sh BuildCookRun \

@@ -19,6 +19,7 @@ if [ -n "$ue_home" ]; then
 	config_env=("HOME=$ue_home" "XDG_CONFIG_HOME=$ue_home/.config")
 	trap 'rm -rf -- "$ue_home"' EXIT
 fi
+bash "$(dirname "$0")/source_stamp.sh" /workspace/ue/Veloverse || exit 1
 start=$SECONDS
 # setsid gives the build its own process group, so timeout's signal reaches dotnet and the
 # compilers too.
