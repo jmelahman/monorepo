@@ -41,6 +41,40 @@ func TestKanbanHookFiles(t *testing.T) {
 		}
 	})
 
+	t.Run("matches legacy agy hooks", func(t *testing.T) {
+		for i, legacy := range legacyAgyHooks {
+			dir := t.TempDir()
+			p := filepath.Join(dir, ".agents", "hooks.json")
+			if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(p, []byte(legacy), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			got := KanbanHookFiles(dir, "")
+			want := []string{".agents/hooks.json"}
+			if !slices.Equal(got, want) {
+				t.Fatalf("legacy %d: KanbanHookFiles = %v, want %v", i, got, want)
+			}
+		}
+	})
+
+	t.Run("omits modified legacy agy hooks", func(t *testing.T) {
+		for i, legacy := range legacyAgyHooks {
+			dir := t.TempDir()
+			p := filepath.Join(dir, ".agents", "hooks.json")
+			if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(p, []byte(legacy+"\n"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			if got := KanbanHookFiles(dir, ""); len(got) != 0 {
+				t.Fatalf("modified legacy %d: KanbanHookFiles = %v, want empty", i, got)
+			}
+		}
+	})
+
 	t.Run("omits user-authored or modified files", func(t *testing.T) {
 		dir := t.TempDir()
 		if err := writeClaudeSettings(dir); err != nil {

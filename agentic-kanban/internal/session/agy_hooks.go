@@ -1,5 +1,11 @@
 package session
 
+import (
+	"errors"
+	"io/fs"
+	"slices"
+)
+
 // agyHooks is the contents of .agents/hooks.json dropped into each worktree
 // for Antigravity (agy) workers. Hooks call back into the kanban API with the
 // session's activity state so the server learns immediately when an agy turn
@@ -10,8 +16,13 @@ package session
 // agent never blocks on a kanban outage, and prints the JSON object agy
 // expects on stdout.
 //
-// writeAgyHooks never overwrites an existing file, so a repo's hand-authored
-// .agents/hooks.json is left untouched.
+// writeAgyHooks never overwrites a file it didn't write, so a repo's
+// hand-authored .agents/hooks.json is left untouched. It does replace any
+// previous kanban-generated file in legacyAgyHooks.
+//
+// When changing this template, add the previous text to legacyAgyHooks so
+// worktree cleanup still matches hook files written by older kanban versions
+// (enforced by TestAgyHooksTemplateHashes).
 const agyHooks = `{
   "kanban-activity": {
     "PreInvocation": [
@@ -52,14 +63,62 @@ const agyHooks = `{
 }
 `
 
+// legacyAgyHooks holds the templates written by earlier versions of kanban
+// (before pty_id tagging).
+var legacyAgyHooks = []string{
+	legacyAgyHooksV1,
+}
+
+const legacyAgyHooksV1 = `{
+  "kanban-activity": {
+    "PreInvocation": [
+      {
+        "type": "command",
+        "command": "if [ -n \"$KANBAN_API_URL\" ] && [ -n \"$KANBAN_SESSION_ID\" ]; then curl -fsS -m 2 -X POST -H 'Content-Type: application/json' -d '{\"state\":\"working\"}' \"$KANBAN_API_URL/api/sessions/$KANBAN_SESSION_ID/activity\" >/dev/null 2>&1 || true; fi; printf '{}'"
+      }
+    ],
+    "PreToolUse": [
+      {
+        "matcher": "ask_question",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "if [ -n \"$KANBAN_API_URL\" ] && [ -n \"$KANBAN_SESSION_ID\" ]; then curl -fsS -m 2 -X POST -H 'Content-Type: application/json' -d '{\"state\":\"waiting\"}' \"$KANBAN_API_URL/api/sessions/$KANBAN_SESSION_ID/activity\" >/dev/null 2>&1 || true; fi; printf '{\"decision\":\"allow\"}'"
+          }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "ask_question",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "if [ -n \"$KANBAN_API_URL\" ] && [ -n \"$KANBAN_SESSION_ID\" ]; then curl -fsS -m 2 -X POST -H 'Content-Type: application/json' -d '{\"state\":\"working\"}' \"$KANBAN_API_URL/api/sessions/$KANBAN_SESSION_ID/activity\" >/dev/null 2>&1 || true; fi; printf '{}'"
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "type": "command",
+        "command": "if [ -n \"$KANBAN_API_URL\" ] && [ -n \"$KANBAN_SESSION_ID\" ]; then curl -fsS -m 2 -X POST -H 'Content-Type: application/json' -d '{\"state\":\"finished\"}' \"$KANBAN_API_URL/api/sessions/$KANBAN_SESSION_ID/activity\" >/dev/null 2>&1 || true; fi; printf '{}'"
+      }
+    ]
+  }
+}
+`
+
 var agyHooksSpec = worktreeHookSpec{
-	dirName:  ".agents",
-	fileName: "hooks.json",
-	content:  agyHooks,
+	dirName:        ".agents",
+	fileName:       "hooks.json",
+	content:        agyHooks,
+	legacyContents: legacyAgyHooks,
 }
 
 // writeAgyHooks writes .agents/hooks.json into the worktree when no file is
-// present. Anything already there is left untouched.
+// present, or when the file is byte-for-byte one an older kanban generated.
+// Anything else is left untouched.
 func writeAgyHooks(worktreePath string, projectDir ...string) error {
 	rel := ""
 	if len(projectDir) > 0 {
@@ -70,8 +129,12 @@ func writeAgyHooks(worktreePath string, projectDir ...string) error {
 		return err
 	}
 	defer hf.Close()
-	if hf.exists {
+	existing, err := hf.read()
+	if err == nil && !slices.Contains(agyHooksSpec.legacyContents, string(existing)) {
 		return nil
+	}
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
 	}
 	return hf.write([]byte(agyHooksSpec.content))
 }
