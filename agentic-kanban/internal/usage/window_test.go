@@ -70,7 +70,7 @@ func TestWindowPrecedence(t *testing.T) {
 
 func TestReachedWindow(t *testing.T) {
 	now := time.Date(2026, 12, 19, 4, 49, 0, 0, time.UTC)
-	for _, kind := range windowKinds {
+	for _, kind := range []string{"session", "weekly", "monthly"} {
 		t.Run(kind, func(t *testing.T) {
 			observed := now.Add(-time.Hour)
 			screen := MergeOpencodeScreen(nil, []OpencodeLimit{

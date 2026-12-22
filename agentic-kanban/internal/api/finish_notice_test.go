@@ -587,3 +587,166 @@ func TestBackgroundWaitLimitSendsOneWaitingNotice(t *testing.T) {
 		t.Fatalf("column after real finish = %q, want Review", got)
 	}
 }
+
+func TestAgyUsageLimitStopNotice(t *testing.T) {
+	const errorID = "e3c0fcdd-fa43-4cfe-97a4-e9176b125fc4-164"
+	const banner = "⚠ Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 14m23s.\r\n\r\nError ID: " + errorID + "\r\n\r\n──────\r\n"
+
+	t.Run("screen banner reports usage limit instead of finished work", func(t *testing.T) {
+		f := newFinishHarness(t, 15*time.Minute)
+		now := time.Date(2026, 12, 22, 15, 0, 0, 0, time.UTC)
+		f.h.quotas.now = func() time.Time { return now }
+
+		finishedEvents := make(chan any, 4)
+		f.bus.OnEvent(func(boardID int64, typ string, data any) {
+			if boardID == f.board.ID && typ == "session.finished" {
+				finishedEvents <- data
+			}
+		})
+
+		marker := f.startAgent("agy", fmt.Sprintf(`printf '%%b' %q; sleep 30`, banner))
+		f.waitFor(3*time.Second, "agy limit screen", func() bool {
+			raw, err := f.sessions.AgentScreen(f.sess.ID)
+			return err == nil && strings.Contains(string(raw), errorID)
+		})
+
+		f.postActivity("", map[string]any{"state": "working", "pty_id": marker})
+		f.postActivity("?state=finished&pty_id="+marker, map[string]any{
+			"fullyIdle": true,
+		})
+
+		sessionNotices := func() []string {
+			var out []string
+			for _, n := range f.sink.workerNotices() {
+				if strings.HasPrefix(n, "[kanban] session ") {
+					out = append(out, n)
+				}
+			}
+			return out
+		}
+		f.waitFor(5*time.Second, "usage limit notice", func() bool {
+			return len(sessionNotices()) == 1
+		})
+		got := sessionNotices()[0]
+		want := fmt.Sprintf("[kanban] session %d (%s) hit a usage limit: resets 2026-12-22 15:14:23Z (in 14m23s)", f.sess.ID, f.ticket.Slug)
+		if got != want {
+			t.Fatalf("notice = %q, want %q", got, want)
+		}
+		for _, bad := range []string{"finished", "Error ID", "no closing note", "weekly", "5-hour"} {
+			if strings.Contains(got, bad) {
+				t.Errorf("notice %q unexpectedly contains %q", got, bad)
+			}
+		}
+		if col := f.ticketColumn(); col != "Doing" {
+			t.Fatalf("ticket column = %q, want Doing", col)
+		}
+		select {
+		case ev := <-finishedEvents:
+			t.Fatalf("unexpected session.finished event emitted: %v", ev)
+		default:
+		}
+
+		// Queue slot reflects the real reset without labelling it weekly/5-hour.
+		limits, err := f.h.usageLimits(context.Background(), true)
+		if err != nil {
+			t.Fatalf("usageLimits: %v", err)
+		}
+		wantLimitStatus := "limited until 2026-12-22 15:14:23Z (resets in 14m23s)"
+		if st := limits["agy"].Status(); st != wantLimitStatus {
+			t.Fatalf("agy limit status = %q, want %q", st, wantLimitStatus)
+		}
+
+		// After the reset passes, the stale banner still on screen must not
+		// block a subsequent normal finish notice.
+		now = now.Add(20 * time.Minute)
+		f.postActivity("", map[string]any{"state": "working", "pty_id": marker})
+		f.postActivity("?state=finished&pty_id="+marker, map[string]any{
+			"fullyIdle": true,
+		})
+		f.waitFor(5*time.Second, "normal finish after reset", func() bool {
+			return len(sessionNotices()) == 2
+		})
+		if got := sessionNotices()[1]; !strings.Contains(got, "finished:") {
+			t.Fatalf("second notice after reset = %q, want finished notice", got)
+		}
+	})
+
+	t.Run("last_assistant_message banner without screen reports usage limit", func(t *testing.T) {
+		f := newFinishHarness(t, 15*time.Minute)
+		if err := f.store.UpdateSessionHarness(context.Background(), f.sess.ID, "agy"); err != nil {
+			t.Fatal(err)
+		}
+		now := time.Date(2026, 12, 22, 15, 0, 0, 0, time.UTC)
+		f.h.quotas.now = func() time.Time { return now }
+
+		f.postActivity("", map[string]any{"state": "working"})
+		f.postActivity("?state=finished", map[string]any{
+			"fullyIdle":              true,
+			"last_assistant_message": "Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 14m23s.\n\nError ID: " + errorID,
+		})
+		f.waitFor(5*time.Second, "usage limit notice from message", func() bool {
+			return len(f.sink.workerNotices()) == 1
+		})
+		want := fmt.Sprintf("[kanban] session %d (%s) hit a usage limit: resets 2026-12-22 15:14:23Z (in 14m23s)", f.sess.ID, f.ticket.Slug)
+		if got := f.sink.workerNotices()[0]; got != want {
+			t.Fatalf("notice = %q, want %q", got, want)
+		}
+		if col := f.ticketColumn(); col != "Doing" {
+			t.Fatalf("ticket column = %q, want Doing", col)
+		}
+	})
+}
+
+func TestAgyFullyIdleTrueStillDefersWhileTasksRunAndFiltersTaskLine(t *testing.T) {
+	f := newFinishHarness(t, 15*time.Minute)
+	settled := filepath.Join(t.TempDir(), "settled")
+	const bgFrame = "────────────────────────────────────────────────────────────\r\n" +
+		"> \r\n" +
+		"────────────────────────────────────────────────────────────\r\n" +
+		"  ● [08:53:11] bash tests/run.sh running\r\n" +
+		"  ● [08:50:23] timeout 1560 kanban job wait 291 --timeout 25m running\r\n" +
+		"────────────────────────────────────────────────────────────\r\n" +
+		"  ? for shortcuts · accept-edits · Gemini Helium · high · 2 task(s) · /tasks" +
+		"\x1b[5A\r\x1b[2K> "
+	script := fmt.Sprintf(`printf '%%b' %q; %s; printf '\x1b[2J\x1b[HAll done.\r\n> \r\n? for shortcuts\r\n'; sleep 30`,
+		bgFrame, testenv.WaitForFileShell(settled))
+	marker := f.startAgent("agy", script)
+	f.waitFor(3*time.Second, "agy task footer", func() bool {
+		raw, err := f.sessions.AgentScreen(f.sess.ID)
+		return err == nil && strings.Contains(string(raw), "2 task(s)")
+	})
+
+	// Even with fullyIdle:true and a partial prompt redraw hiding the footer
+	// from raw tail bytes, the rendered screen still shows 2 running tasks.
+	f.postActivity("", map[string]any{"state": "working", "pty_id": marker})
+	f.postActivity("?state=finished&pty_id="+marker, map[string]any{
+		"fullyIdle": true,
+	})
+	time.Sleep(700 * time.Millisecond)
+	if got := f.sessionStatus(); got != db.SessionStatusWorking {
+		t.Fatalf("status while tasks run (fullyIdle:true) = %q, want working", got)
+	}
+	if got := f.ticketColumn(); got != "Doing" {
+		t.Fatalf("column while tasks run (fullyIdle:true) = %q, want Doing", got)
+	}
+	if notices := f.sink.workerNotices(); len(notices) != 0 {
+		t.Fatalf("notices while tasks run = %v, want none", notices)
+	}
+
+	// Once the tasks clear from the rendered screen, the finish lands without
+	// quoting any running task status line.
+	if err := os.WriteFile(settled, []byte("done\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	f.waitFor(5*time.Second, "deferred finish after tasks clear", func() bool {
+		return len(f.sink.workerNotices()) == 1
+	})
+	got := f.sink.workerNotices()[0]
+	want := fmt.Sprintf("[kanban] session %d (%s) finished: All done. (no closing note)", f.sess.ID, f.ticket.Slug)
+	if got != want {
+		t.Fatalf("notice = %q, want %q", got, want)
+	}
+	if strings.Contains(got, "[08:50:23]") || strings.Contains(got, "kanban job wait 291") {
+		t.Errorf("notice %q leaked running task status line", got)
+	}
+}

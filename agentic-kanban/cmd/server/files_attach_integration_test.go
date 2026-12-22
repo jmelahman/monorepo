@@ -164,15 +164,25 @@ func TestFilesCLIAttachUploadsWorkerScratchImage(t *testing.T) {
 	}
 	mustNoRoot("attach", tk.Slug, agyShot, "--caption", "from agy scratch")
 
+	// 2b. Ticket's own shared cache scratch folder (~/.cache/opencycle/scratch/<slug>/) is uploaded.
+	ticketScratchShot := filepath.Join(home, ".cache", "opencycle", "scratch", tk.Slug, "still.png")
+	if err := os.MkdirAll(filepath.Dir(ticketScratchShot), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(ticketScratchShot, png, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	mustNoRoot("attach", tk.Slug, ticketScratchShot, "--caption", "from ticket scratch")
+
 	var got ticketJSON
 	if err := json.Unmarshal([]byte(mustNoRoot("show", tk.Slug, "--json")), &got); err != nil {
 		t.Fatal(err)
 	}
-	if len(got.Attachments) != 2 {
-		t.Fatalf("attachments = %+v, want 2", got.Attachments)
+	if len(got.Attachments) != 3 {
+		t.Fatalf("attachments = %+v, want 3", got.Attachments)
 	}
 	storePrefix := filepath.Join(env.Dir, "attachments", strconv.FormatInt(b.ID, 10), tk.Slug) + string(filepath.Separator)
-	for i, wantSrc := range []string{tmpShot, agyShot} {
+	for i, wantSrc := range []string{tmpShot, agyShot, ticketScratchShot} {
 		att := got.Attachments[i]
 		if !strings.HasPrefix(att.Path, storePrefix) || att.Source != wantSrc {
 			t.Fatalf("attachment[%d] = %+v, want stored copy under %s with source %s", i, att, storePrefix, wantSrc)
@@ -180,6 +190,29 @@ func TestFilesCLIAttachUploadsWorkerScratchImage(t *testing.T) {
 		if _, err := os.Stat(att.Path); err != nil {
 			t.Fatalf("stored copy %s missing: %v", att.Path, err)
 		}
+	}
+
+	// 2c. Refused: another ticket's shared scratch folder, with message naming allowed folders.
+	otherTicketShot := filepath.Join(home, ".cache", "opencycle", "scratch", "other-ticket", "still.png")
+	if err := os.MkdirAll(filepath.Dir(otherTicketShot), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(otherTicketShot, png, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := runNoRoot("attach", tk.Slug, otherTicketShot); err == nil {
+		t.Fatal("another ticket's scratch folder should be refused")
+	} else if msg := err.Error(); !strings.Contains(msg, "~/.cache/<project>/scratch/"+tk.Slug+"/") || !strings.Contains(msg, "/tmp") {
+		t.Fatalf("refusal error = %q, want allowed folders listed", msg)
+	}
+
+	// 2d. Refused: symlink inside ticket's scratch folder escaping to another ticket's scratch folder.
+	scratchEscapeLink := filepath.Join(home, ".cache", "opencycle", "scratch", tk.Slug, "escape.png")
+	if err := os.Symlink(otherTicketShot, scratchEscapeLink); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := runNoRoot("attach", tk.Slug, scratchEscapeLink); err == nil {
+		t.Fatal("symlink escaping ticket scratch folder should be refused")
 	}
 
 	// 3. Refused: symlink in /tmp escaping to a non-scratch outside dir.

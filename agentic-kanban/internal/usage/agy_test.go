@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -344,32 +345,33 @@ func TestRunAgyUsageKeepsLastPlanOnFailedEnvelopes(t *testing.T) {
 func TestParseAgyScreenLimit(t *testing.T) {
 	text := "\x1b[31mIndividual quota reached. Please upgrade your subscription to increase your limits. Resets in 6h 4m.\x1b[0m\n"
 	limits := ParseAgyScreen(text)
-	if len(limits) != 1 || limits[0].Kind != "weekly" || limits[0].Percent != 100 ||
+	if len(limits) != 1 || limits[0].Kind != "quota" || limits[0].Percent != 100 ||
 		limits[0].ResetIn != 6*time.Hour+4*time.Minute || limits[0].ResetText != "6h 4m" {
 		t.Fatalf("limits = %+v", limits)
 	}
 	now := time.Date(2026, 12, 21, 16, 0, 0, 0, time.UTC)
 	plan, changed := MergeAgyScreenTracked(nil, limits, now)
 	reset := now.Add(6*time.Hour + 4*time.Minute)
-	if !changed || plan == nil || plan.WeeklyPercent == nil || *plan.WeeklyPercent != 100 ||
-		plan.WeeklyResetsAt == nil || !plan.WeeklyResetsAt.Equal(reset) {
+	if !changed || plan == nil || plan.QuotaPercent == nil || *plan.QuotaPercent != 100 ||
+		plan.QuotaResetsAt == nil || !plan.QuotaResetsAt.Equal(reset) ||
+		plan.WeeklyPercent != nil || plan.SessionPercent != nil {
 		t.Fatalf("merged = changed %v plan %+v", changed, plan)
 	}
 	// The same unchanged banner on an idle screen before its reset must not
 	// re-apply or roll the reset forward.
 	before := reset.Add(-time.Hour)
 	merged, changed := MergeAgyScreenTracked(plan, ParseAgyScreen(text), before)
-	if changed || merged.WeeklyResetsAt == nil || !merged.WeeklyResetsAt.Equal(reset) {
+	if changed || merged.QuotaResetsAt == nil || !merged.QuotaResetsAt.Equal(reset) {
 		t.Fatalf("unchanged banner re-applied before reset: changed=%v plan=%+v", changed, merged)
 	}
 	// The same unchanged screen still present after its recorded reset is
 	// still ignored rather than re-armed with a fresh countdown.
 	after := reset.Add(time.Hour)
 	stale, changed := MergeAgyScreenTracked(plan, ParseAgyScreen(text), after)
-	if changed || stale.WeeklyResetsAt == nil || !stale.WeeklyResetsAt.Equal(reset) {
+	if changed || stale.QuotaResetsAt == nil || !stale.QuotaResetsAt.Equal(reset) {
 		t.Fatalf("same stale screen re-applied after reset: changed=%v plan=%+v", changed, stale)
 	}
-	if live := MergePlans(stale, nil, after); live != nil && live.WeeklyPercent != nil {
+	if live := MergePlans(stale, nil, after); live != nil && live.QuotaPercent != nil {
 		t.Fatalf("expired stale screen survived merge: %+v", live)
 	}
 	// A new screen occurrence showing the same banner re-arms the limit with
@@ -377,10 +379,69 @@ func TestParseAgyScreenLimit(t *testing.T) {
 	afterReset := text + "new prompt after reset\n"
 	renewed, changed := MergeAgyScreenTracked(plan, ParseAgyScreen(afterReset), after)
 	wantRenewed := after.Add(6*time.Hour + 4*time.Minute)
-	if !changed || renewed == nil || renewed.WeeklyPercent == nil || *renewed.WeeklyPercent != 100 ||
-		renewed.WeeklyResetsAt == nil || !renewed.WeeklyResetsAt.Equal(wantRenewed) ||
-		renewed.WeeklyAsOf == nil || !renewed.WeeklyAsOf.Equal(after) {
+	if !changed || renewed == nil || renewed.QuotaPercent == nil || *renewed.QuotaPercent != 100 ||
+		renewed.QuotaResetsAt == nil || !renewed.QuotaResetsAt.Equal(wantRenewed) ||
+		renewed.QuotaAsOf == nil || !renewed.QuotaAsOf.Equal(after) {
 		t.Fatalf("new banner occurrence after reset not accepted: changed=%v plan=%+v want reset %v", changed, renewed, wantRenewed)
+	}
+}
+
+func TestParseAgyScreenLimitKindsAndStatus(t *testing.T) {
+	now := time.Date(2026, 12, 22, 15, 0, 0, 0, time.UTC)
+	for _, tc := range []struct {
+		name       string
+		text       string
+		wantKind   string
+		wantReset  string
+		wantStatus string
+		forbid     []string
+	}{
+		{
+			name:       "unlabeled 14-minute banner",
+			text:       agyBanner("14m23s", agyIDA),
+			wantKind:   "quota",
+			wantReset:  "14m23s",
+			wantStatus: "limited until 2026-12-22 15:14:23Z (resets in 14m23s)",
+			forbid:     []string{"weekly", "5-hour", "session"},
+		},
+		{
+			name:       "explicit weekly banner",
+			text:       "Weekly limit reached. Resets in 2d 3h.",
+			wantKind:   "weekly",
+			wantReset:  "2d 3h",
+			wantStatus: "limited until 2026-12-24 18:00:00Z (weekly)",
+		},
+		{
+			name:       "explicit 5-hour banner",
+			text:       "Individual quota reached (5-hour limit). Resets in 2h 3m.",
+			wantKind:   "session",
+			wantReset:  "2h 3m",
+			wantStatus: "limited until 2026-12-22 17:03:00Z (session)",
+		},
+		{
+			name:       "explicit monthly banner",
+			text:       "Usage limit reached (monthly). Resets in 10d.",
+			wantKind:   "monthly",
+			wantReset:  "10d",
+			wantStatus: "limited until 2027-01-01 15:00:00Z (monthly)",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			limits := ParseAgyScreen(tc.text)
+			if len(limits) != 1 || limits[0].Kind != tc.wantKind || limits[0].ResetText != tc.wantReset {
+				t.Fatalf("limits = %+v, want kind %q reset %q", limits, tc.wantKind, tc.wantReset)
+			}
+			plan, _ := MergeAgyScreenTracked(nil, limits, now)
+			got := plan.LimitAt(now).Status()
+			if got != tc.wantStatus {
+				t.Fatalf("Status() = %q, want %q", got, tc.wantStatus)
+			}
+			for _, bad := range tc.forbid {
+				if strings.Contains(strings.ToLower(got), bad) {
+					t.Errorf("Status() = %q unexpectedly contains %q", got, bad)
+				}
+			}
+		})
 	}
 }
 
@@ -391,7 +452,7 @@ func TestMergeAgyScreenTrackedUnchangedScreenAcrossReset(t *testing.T) {
 	screen := "Antigravity worker\nIndividual quota reached. Please upgrade your subscription to increase your limits. Resets in 6h 4m.\n> "
 	plan, changed := MergeAgyScreenTracked(nil, ParseAgyScreen(screen), now)
 	reset := now.Add(6*time.Hour + 4*time.Minute)
-	if !changed || plan == nil || plan.WeeklyResetsAt == nil || !plan.WeeklyResetsAt.Equal(reset) {
+	if !changed || plan == nil || plan.QuotaResetsAt == nil || !plan.QuotaResetsAt.Equal(reset) {
 		t.Fatalf("initial = changed %v plan %+v", changed, plan)
 	}
 	for _, at := range []time.Time{
@@ -405,22 +466,22 @@ func TestMergeAgyScreenTrackedUnchangedScreenAcrossReset(t *testing.T) {
 		if changed {
 			t.Fatalf("unchanged screen at %v re-applied: %+v", at, merged)
 		}
-		if merged == nil || merged.WeeklyResetsAt == nil || !merged.WeeklyResetsAt.Equal(reset) {
+		if merged == nil || merged.QuotaResetsAt == nil || !merged.QuotaResetsAt.Equal(reset) {
 			t.Fatalf("unchanged screen at %v changed reset: %+v", at, merged)
 		}
 		plan = merged
 	}
 	// Past the reset the stale banner no longer blocks quota.
 	after := reset.Add(time.Hour)
-	if live := MergePlans(plan, nil, after); live != nil && live.WeeklyPercent != nil {
+	if live := MergePlans(plan, nil, after); live != nil && live.QuotaPercent != nil {
 		t.Fatalf("stale screen still blocks after reset: %+v", live)
 	}
 	// Fresh output on the worker screen is a new banner occurrence.
 	fresh := screen + "\nnew output\n"
 	renewed, changed := MergeAgyScreenTracked(plan, ParseAgyScreen(fresh), after)
 	wantReset := after.Add(6*time.Hour + 4*time.Minute)
-	if !changed || renewed == nil || renewed.WeeklyPercent == nil || *renewed.WeeklyPercent != 100 ||
-		renewed.WeeklyResetsAt == nil || !renewed.WeeklyResetsAt.Equal(wantReset) {
+	if !changed || renewed == nil || renewed.QuotaPercent == nil || *renewed.QuotaPercent != 100 ||
+		renewed.QuotaResetsAt == nil || !renewed.QuotaResetsAt.Equal(wantReset) {
 		t.Fatalf("fresh screen occurrence = changed %v plan %+v want reset %v", changed, renewed, wantReset)
 	}
 }
@@ -433,7 +494,7 @@ func TestMergeAgyScreenTrackedAlternatingTextsKeepReset(t *testing.T) {
 	textB := "Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 6h 3m."
 	wantReset := now.Add(6*time.Hour + 4*time.Minute)
 	plan, changed := MergeAgyScreenTracked(nil, ParseAgyScreen(textA), now)
-	if !changed || plan.WeeklyResetsAt == nil || !plan.WeeklyResetsAt.Equal(wantReset) {
+	if !changed || plan.QuotaResetsAt == nil || !plan.QuotaResetsAt.Equal(wantReset) {
 		t.Fatalf("initial = changed %v plan %+v", changed, plan)
 	}
 	steps := []struct {
@@ -447,8 +508,8 @@ func TestMergeAgyScreenTrackedAlternatingTextsKeepReset(t *testing.T) {
 	}
 	for _, step := range steps {
 		plan, changed = MergeAgyScreenTracked(plan, ParseAgyScreen(step.text), step.at)
-		if plan == nil || plan.WeeklyPercent == nil || *plan.WeeklyPercent != 100 ||
-			plan.WeeklyResetsAt == nil || !plan.WeeklyResetsAt.Equal(wantReset) {
+		if plan == nil || plan.QuotaPercent == nil || *plan.QuotaPercent != 100 ||
+			plan.QuotaResetsAt == nil || !plan.QuotaResetsAt.Equal(wantReset) {
 			t.Fatalf("at %v changed=%v plan=%+v, want stable reset %v", step.at, changed, plan, wantReset)
 		}
 	}
@@ -456,7 +517,7 @@ func TestMergeAgyScreenTrackedAlternatingTextsKeepReset(t *testing.T) {
 	// earliest computed reset rather than pushing it forward.
 	stale := "Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 7h."
 	plan, _ = MergeAgyScreenTracked(plan, ParseAgyScreen(stale), now.Add(5*time.Minute))
-	if plan.WeeklyResetsAt == nil || !plan.WeeklyResetsAt.Equal(wantReset) {
+	if plan.QuotaResetsAt == nil || !plan.QuotaResetsAt.Equal(wantReset) {
 		t.Fatalf("stale longer countdown pushed reset forward: %+v want %v", plan, wantReset)
 	}
 }
@@ -548,13 +609,13 @@ const (
 func agyBlockedUntil(t *testing.T, plan *PlanUsage, now time.Time) time.Time {
 	t.Helper()
 	live := MergePlans(plan, nil, now)
-	if live == nil || live.WeeklyPercent == nil || *live.WeeklyPercent < 100 {
+	if live == nil || live.QuotaPercent == nil || *live.QuotaPercent < 100 {
 		return time.Time{}
 	}
-	if live.WeeklyResetsAt == nil {
+	if live.QuotaResetsAt == nil {
 		t.Fatalf("blocked with no reset: %+v", live)
 	}
-	return *live.WeeklyResetsAt
+	return *live.QuotaResetsAt
 }
 
 func TestParseAgyScreenErrorID(t *testing.T) {

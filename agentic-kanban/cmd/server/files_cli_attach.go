@@ -57,7 +57,7 @@ func (o *filesOpts) attachCmd() *cobra.Command {
 			return nil, false, nil // an older server: attach locally
 		}
 		if strings.HasPrefix(err.Error(), "403 ") && os.Getenv("KANBAN_SESSION_ID") != "" && attachstore.IsImage(path) {
-			f, size, uerr := openUploadableScratchImage(path)
+			f, size, uerr := openUploadableScratchImage(args[0], path)
 			if uerr != nil {
 				return nil, true, fmt.Errorf("%w (upload skipped: %w)", err, uerr)
 			}
@@ -75,7 +75,8 @@ func (o *filesOpts) attachCmd() *cobra.Command {
 attachment store (<data dir>/attachments/<board>/<slug>/) and the ticket records
 the copy, so it outlives the worktree it was made in; "source" keeps the path it
 came from. In a session the server makes the copy, and images in the worker's
-own temp or scratch folder are uploaded to the server directly.`
+own temp folder, agent scratch folder, or the ticket's shared scratch folder
+(~/.cache/<project>/scratch/<slug>/) are uploaded to the server directly.`
 	c.Flags().StringVar(&kind, "kind", "", "what it is, e.g. still or log")
 	c.Flags().StringVar(&caption, "caption", "", "a caption")
 	c.Flags().StringVar(&group, "group", "", "the version it belongs to, for before/after")
@@ -157,7 +158,7 @@ func localAttachments() attachstore.Store {
 // dir (so server-side files such as secrets.key or kanban.db cannot be
 // uploaded), and opens the resolved file with O_NOFOLLOW|O_NONBLOCK inside
 // os.OpenRoot.
-func openUploadableScratchImage(path string) (*os.File, int64, error) {
+func openUploadableScratchImage(slug, path string) (*os.File, int64, error) {
 	if attachstore.IsSecretPath(path) {
 		return nil, 0, fmt.Errorf("%s is in a secret location", path)
 	}
@@ -173,8 +174,8 @@ func openUploadableScratchImage(path string) (*os.File, int64, error) {
 	if err == nil && cfg.DataDir != "" && attachstore.Within(cfg.DataDir, resolved) {
 		return nil, 0, fmt.Errorf("%s is inside the kanban data directory", path)
 	}
-	if !isClientScratchPath(resolved) {
-		return nil, 0, fmt.Errorf("%s is not in this worker's temp or scratch folder", path)
+	if !isClientScratchPath(slug, resolved) {
+		return nil, 0, fmt.Errorf("%s is not in an uploadable folder (allowed: $TMPDIR, /tmp, ~/.gemini/<app>/brain/<id>/scratch/, ~/.cache/<project>/scratch/%s/)", path, slug)
 	}
 	if lfi, lerr := os.Lstat(path); lerr == nil && lfi.Mode()&os.ModeSymlink != 0 && !attachstore.Within(filepath.Dir(path), resolved) {
 		return nil, 0, fmt.Errorf("%s is a symlink escaping its directory", path)
@@ -210,13 +211,14 @@ func openUploadableScratchImage(path string) (*os.File, int64, error) {
 
 // isClientScratchPath reports whether resolved (already symlink-resolved) lies
 // under the worker's own temp directory (os.TempDir(), /tmp — private tmpfs
-// inside bwrap) or an agent scratch folder (~/.gemini/<app>/brain/<id>/scratch).
-// Paths inside $HOME outside an agent scratch folder are rejected even if
-// $HOME itself lives under /tmp.
-func isClientScratchPath(resolved string) bool {
+// inside bwrap), an agent scratch folder (~/.gemini/<app>/brain/<id>/scratch),
+// or the ticket's shared scratch folder (~/.cache/<project>/scratch/<slug>).
+// Paths inside $HOME outside those scratch folders are rejected even if $HOME
+// itself lives under /tmp.
+func isClientScratchPath(slug, resolved string) bool {
 	home, homeErr := os.UserHomeDir()
 	if homeErr == nil && home != "" {
-		if isGeminiScratchPath(home, resolved) {
+		if isGeminiScratchPath(home, resolved) || isTicketScratchPath(home, slug, resolved) {
 			return true
 		}
 		if attachstore.Within(home, resolved) {
@@ -229,6 +231,35 @@ func isClientScratchPath(resolved string) bool {
 		}
 	}
 	return false
+}
+
+func evalSymlinksOrClean(p string) string {
+	if r, err := filepath.EvalSymlinks(p); err == nil {
+		return filepath.Clean(r)
+	}
+	return filepath.Clean(p)
+}
+
+func isTicketScratchPath(home, slug, resolved string) bool {
+	if !board.ValidSlug(slug) {
+		return false
+	}
+	cacheRoot := evalSymlinksOrClean(filepath.Join(home, ".cache"))
+	rel, err := filepath.Rel(cacheRoot, resolved)
+	if err != nil {
+		return false
+	}
+	parts := strings.Split(filepath.ToSlash(rel), "/")
+	// Expect <project>/scratch/<slug>/<file...>
+	if len(parts) < 4 || parts[1] != "scratch" || parts[2] != slug {
+		return false
+	}
+	for _, p := range parts[:3] {
+		if p == "" || p == "." || p == ".." {
+			return false
+		}
+	}
+	return true
 }
 
 func isGeminiScratchPath(home, resolved string) bool {

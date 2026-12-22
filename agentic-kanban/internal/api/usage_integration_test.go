@@ -1003,8 +1003,9 @@ func TestUsageAgyScreenLimitSurvivesStopUntilReset(t *testing.T) {
 		return nil
 	}
 	plan := readAgy()
-	if plan == nil || plan.WeeklyPercent == nil || *plan.WeeklyPercent != 100 ||
-		plan.WeeklyResetsAt == nil || !plan.WeeklyResetsAt.Equal(wantReset) {
+	if plan == nil || plan.QuotaPercent == nil || *plan.QuotaPercent != 100 ||
+		plan.QuotaResetsAt == nil || !plan.QuotaResetsAt.Equal(wantReset) ||
+		plan.QuotaResetText != "2h 3m" || plan.WeeklyPercent != nil {
 		t.Fatalf("agy plan while limited = %+v", plan)
 	}
 	if _, err := os.Stat(filepath.Join(e.dir, "usage-agy-screen.json")); err != nil {
@@ -1020,8 +1021,9 @@ func TestUsageAgyScreenLimitSurvivesStopUntilReset(t *testing.T) {
 		time.Sleep(50 * time.Millisecond)
 	}
 	plan = readAgy()
-	if plan == nil || plan.WeeklyPercent == nil || *plan.WeeklyPercent != 100 ||
-		plan.WeeklyResetsAt == nil || !plan.WeeklyResetsAt.Equal(wantReset) {
+	if plan == nil || plan.QuotaPercent == nil || *plan.QuotaPercent != 100 ||
+		plan.QuotaResetsAt == nil || !plan.QuotaResetsAt.Equal(wantReset) ||
+		plan.WeeklyPercent != nil {
 		t.Fatalf("agy limit dropped after stop = %+v", plan)
 	}
 

@@ -36,6 +36,12 @@ export type PlanUsage = {
   monthly_as_of?: string;
   monthly_source?: string;
   monthly_stale?: boolean;
+  quota_percent?: number;
+  quota_resets_at?: string;
+  quota_reset_text?: string;
+  quota_as_of?: string;
+  quota_source?: string;
+  quota_stale?: boolean;
   window_days?: number;
   cost_usd?: number;
   tokens?: UsageTokens;

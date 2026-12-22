@@ -1,12 +1,16 @@
 package usage
 
-import "time"
+import (
+	"strings"
+	"time"
+)
 
 // Limit is a dispatch decision, never persisted back to plan or board files.
 type Limit struct {
-	Until   time.Time
-	Window  string
-	Warning string
+	Until     time.Time
+	Window    string
+	ResetText string
+	Warning   string
 }
 
 // HasWarning reports an observed but unreliable window. Missing usage is
@@ -17,7 +21,17 @@ func (l Limit) Status() string {
 	if l.Until.IsZero() {
 		return l.Warning
 	}
-	return "limited until " + l.Until.UTC().Format("2006-01-02 15:04:05Z") + " (" + l.Window + ")"
+	switch l.Window {
+	case "":
+		return "limited until " + l.Until.UTC().Format("2006-01-02 15:04:05Z")
+	case "quota":
+		if text := strings.TrimPrefix(strings.TrimSpace(l.ResetText), "in "); text != "" {
+			return "limited until " + l.Until.UTC().Format("2006-01-02 15:04:05Z") + " (resets in " + text + ")"
+		}
+		return "limited until " + l.Until.UTC().Format("2006-01-02 15:04:05Z") + " (quota)"
+	default:
+		return "limited until " + l.Until.UTC().Format("2006-01-02 15:04:05Z") + " (" + l.Window + ")"
+	}
 }
 
 // LimitAt checks every window, not just the headline. An overlapping shorter
@@ -37,7 +51,7 @@ func (p *PlanUsage) LimitAt(now time.Time) Limit {
 		// A stale observation never clears a detected limit: it still holds
 		// until its known reset or until fresh usage shows quota available.
 		case w.blocked(now) && w.ResetsAt.After(l.Until):
-			l.Until, l.Window = *w.ResetsAt, kind
+			l.Until, l.Window, l.ResetText = *w.ResetsAt, kind, w.ResetText
 		case w.Stale || w.AsOf == nil:
 			l.Warning = "usage stale"
 		}

@@ -364,10 +364,34 @@ func TestAgyBackgroundTasksRunning(t *testing.T) {
 		{"multiple tasks", "12 task(s)\r\n", true},
 		{"zero tasks", "0 task(s)\r\n", false},
 		{"spinner alone", "> \x1b[33m⠹\x1b[0m\r\n", true},
+		{
+			"partial redraw of task line leaves footer out of raw tail",
+			"────────────────────────────────────────────────────────────\r\n" +
+				"> \r\n" +
+				"────────────────────────────────────────────────────────────\r\n" +
+				"  ● [08:53:11] bash tests/run.sh running\r\n" +
+				"  ● [08:50:23] timeout 1560 kanban job wait 291 --timeout 25m running\r\n" +
+				"────────────────────────────────────────────────────────────\r\n" +
+				"  ? for shortcuts · accept-edits · Gemini Helium · high · 2 task(s) · /tasks" +
+				strings.Repeat("\x1b[2A\r\x1b[2K  ● [08:50:23] timeout 1560 kanban job wait 291 --timeout 25m running\x1b[2B", 80),
+			true,
+		},
+		{
+			"partial redraw of prompt line hides footer below it",
+			"────────────────────────────────────────────────────────────\r\n" +
+				"> \r\n" +
+				"────────────────────────────────────────────────────────────\r\n" +
+				"  ● [08:53:11] bash tests/run.sh running\r\n" +
+				"  ● [08:50:23] timeout 1560 kanban job wait 291 --timeout 25m running\r\n" +
+				"────────────────────────────────────────────────────────────\r\n" +
+				"  ? for shortcuts · accept-edits · Gemini Helium · high · 2 task(s) · /tasks" +
+				"\x1b[5A\r\x1b[2K> ",
+			true,
+		},
 		{"empty", "", false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			if got := AgyBackgroundTasksRunning([]byte(tc.screen)); got != tc.want {
+			if got := AgyBackgroundTasksRunning([]byte(tc.screen), 120, 40); got != tc.want {
 				t.Fatalf("AgyBackgroundTasksRunning = %v, want %v", got, tc.want)
 			}
 		})
@@ -435,6 +459,9 @@ func TestIsSpinnerOrStatusLineRejectsPromptsAndBoxes(t *testing.T) {
 		"> Type your message",
 		"❯ Ask anything",
 		"· 1 shell still running · /tasks to view",
+		"  ● [08:53:11] bash tests/run.sh running",
+		"  ● [08:50:23] timeout 1560 kanban job wait 291 --timeout 25m running",
+		"  ? for shortcuts · accept-edits · Gemini Helium · high · 2 task(s) · /tasks",
 	} {
 		if !IsSpinnerOrStatusLine(line) {
 			t.Errorf("IsSpinnerOrStatusLine(%q) = false, want true", line)
@@ -445,6 +472,7 @@ func TestIsSpinnerOrStatusLineRejectsPromptsAndBoxes(t *testing.T) {
 		"● All done.",
 		"> Real blockquote summary",
 		"Fixed the bug where the ticket said \"1 shell still running\".",
+		"Saw ● [08:50:23] task running earlier, now finished.",
 	} {
 		if IsSpinnerOrStatusLine(line) {
 			t.Errorf("IsSpinnerOrStatusLine(%q) = true, want false", line)

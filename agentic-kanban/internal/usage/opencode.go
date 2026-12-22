@@ -110,6 +110,10 @@ func MergeOpencodeScreen(base *PlanUsage, limits []OpencodeLimit, now time.Time)
 	return merged
 }
 
+func isOpencodeWindowKind(kind string) bool {
+	return kind == "session" || kind == "weekly" || kind == "monthly"
+}
+
 // MergeOpencodeScreenTracked is MergeOpencodeScreen with whether the plan
 // changed. Each window keeps its own as-of time, so a day-old footer reading
 // is not mistaken for a current one. A reached limit is 100% until its reset:
@@ -119,7 +123,7 @@ func MergeOpencodeScreen(base *PlanUsage, limits []OpencodeLimit, now time.Time)
 func MergeOpencodeScreenTracked(base *PlanUsage, limits []OpencodeLimit, now time.Time) (*PlanUsage, bool) {
 	usable := false
 	for _, lim := range limits {
-		if slices.Contains(windowKinds[:], lim.Kind) {
+		if isOpencodeWindowKind(lim.Kind) {
 			usable = true
 			break
 		}
@@ -147,7 +151,7 @@ func MergeOpencodeScreenTracked(base *PlanUsage, limits []OpencodeLimit, now tim
 	changed := false
 	for _, lim := range ordered {
 		w := out.window(lim.Kind)
-		if !slices.Contains(windowKinds[:], lim.Kind) {
+		if !isOpencodeWindowKind(lim.Kind) {
 			continue
 		}
 		observed := now.UTC()

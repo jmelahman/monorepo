@@ -94,6 +94,9 @@ func clonePlan(p *PlanUsage) *PlanUsage {
 	out.MonthlyPercent = copyFloatPtr(p.MonthlyPercent)
 	out.MonthlyResetsAt = copyTimePtr(p.MonthlyResetsAt)
 	out.MonthlyAsOf = copyTimePtr(p.MonthlyAsOf)
+	out.QuotaPercent = copyFloatPtr(p.QuotaPercent)
+	out.QuotaResetsAt = copyTimePtr(p.QuotaResetsAt)
+	out.QuotaAsOf = copyTimePtr(p.QuotaAsOf)
 	if p.ReachedSeen != nil {
 		out.ReachedSeen = make(map[string]string, len(p.ReachedSeen))
 		maps.Copy(out.ReachedSeen, p.ReachedSeen)
@@ -188,7 +191,7 @@ func readScreenCache(path, defaultSource string) *PlanUsage {
 	if err := json.Unmarshal(raw, &p); err != nil {
 		return nil
 	}
-	if p.WeeklyPercent == nil && p.SessionPercent == nil && p.MonthlyPercent == nil &&
+	if p.WeeklyPercent == nil && p.SessionPercent == nil && p.MonthlyPercent == nil && p.QuotaPercent == nil &&
 		len(p.CodexSeen) == 0 && len(p.ReachedSeen) == 0 {
 		return nil
 	}

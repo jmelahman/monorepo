@@ -16,7 +16,7 @@ type Window struct {
 	Stale     bool
 }
 
-var windowKinds = [...]string{"session", "weekly", "monthly"}
+var windowKinds = [...]string{"session", "weekly", "monthly", "quota"}
 
 func (p *PlanUsage) window(kind string) Window {
 	if p == nil {
@@ -30,6 +30,8 @@ func (p *PlanUsage) window(kind string) Window {
 		w = Window{p.WeeklyPercent, p.WeeklyResetsAt, p.WeeklyResetText, p.WeeklyAsOf, p.WeeklySource, p.WeeklyStale}
 	case "monthly":
 		w = Window{p.MonthlyPercent, p.MonthlyResetsAt, p.MonthlyResetText, p.MonthlyAsOf, p.MonthlySource, p.MonthlyStale}
+	case "quota":
+		w = Window{p.QuotaPercent, p.QuotaResetsAt, p.QuotaResetText, p.QuotaAsOf, p.QuotaSource, p.QuotaStale}
 	}
 	if w.Percent == nil {
 		return Window{}
@@ -67,6 +69,13 @@ func (p *PlanUsage) setWindow(kind string, w Window) {
 		p.MonthlyAsOf = w.AsOf
 		p.MonthlySource = w.Source
 		p.MonthlyStale = w.Stale
+	case "quota":
+		p.QuotaPercent = w.Percent
+		p.QuotaResetsAt = w.ResetsAt
+		p.QuotaResetText = w.ResetText
+		p.QuotaAsOf = w.AsOf
+		p.QuotaSource = w.Source
+		p.QuotaStale = w.Stale
 	}
 }
 
@@ -136,7 +145,7 @@ func MergePlans(base, overlay *PlanUsage, now time.Time) *PlanUsage {
 			out.LastSeenAt = w.AsOf
 		}
 	}
-	if out.SessionPercent == nil && out.WeeklyPercent == nil && out.MonthlyPercent == nil && out.Tokens == nil && out.CostUSD == nil {
+	if out.SessionPercent == nil && out.WeeklyPercent == nil && out.MonthlyPercent == nil && out.QuotaPercent == nil && out.Tokens == nil && out.CostUSD == nil {
 		return nil
 	}
 	return out

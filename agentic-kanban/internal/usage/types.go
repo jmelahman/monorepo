@@ -37,6 +37,14 @@ type PlanUsage struct {
 	MonthlyAsOf      *time.Time `json:"monthly_as_of,omitempty"`
 	MonthlySource    string     `json:"monthly_source,omitempty"`
 	MonthlyStale     bool       `json:"monthly_stale,omitempty"`
+	// Quota holds a reached limit whose window the harness did not name
+	// (such as Antigravity's "Individual quota reached. ... Resets in 14m.").
+	QuotaPercent   *float64   `json:"quota_percent,omitempty"`
+	QuotaResetsAt  *time.Time `json:"quota_resets_at,omitempty"`
+	QuotaResetText string     `json:"quota_reset_text,omitempty"`
+	QuotaAsOf      *time.Time `json:"quota_as_of,omitempty"`
+	QuotaSource    string     `json:"quota_source,omitempty"`
+	QuotaStale     bool       `json:"quota_stale,omitempty"`
 	// ReachedSeen remembers screen-limit sightings that must not re-apply
 	// while active. OpenCode stores, per window, the reset text of the last
 	// "usage limit reached" line; Antigravity stores, per "window\x00reset

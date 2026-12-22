@@ -299,6 +299,7 @@ var (
 	statusFooterHintRe    = regexp.MustCompile(`(?i)(?:\bctrl\+p\s+commands\b|\bshift\+tab\s+(?:agents|to\s+cycle)\b|\?\s+for\s+shortcuts\b|\besc\s+(?:to\s+)?(?:cancel|dismiss|interrupt)\b)`)
 	bareVersionRe         = regexp.MustCompile(`^v?\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?$`)
 	bareAgyTaskCountRe    = regexp.MustCompile(`^[1-9][0-9]*\s*task\(s\)$`)
+	agyTaskStatusLineRe   = regexp.MustCompile(`(?i)^[●•◦○*]\s*\[\d{1,2}:\d{2}:\d{2}\]\s+.+\s+running$`)
 	claudeBackgroundRe    = regexp.MustCompile(`(?i)\b([1-9][0-9]*)\s+(?:background\s+)?(?:shell|task)s?\s+(?:still\s+)?running\b`)
 	claudeStatusSegmentRe = regexp.MustCompile(`(?i)(?:^|[·•│┃|])\s*[1-9][0-9]*\s+(?:background\s+)?(?:shell|task)s?\s+(?:still\s+)?running\b(?:\s*(?:[·•│┃|()]|$))`)
 )
@@ -343,7 +344,8 @@ func IsSpinnerOrStatusLine(line string) bool {
 	if statusFooterHintRe.MatchString(inner) || strings.EqualFold(inner, "ctrl+p") || strings.EqualFold(inner, "commands") {
 		return true
 	}
-	if bareVersionRe.MatchString(inner) || bareAgyTaskCountRe.MatchString(inner) || claudeStatusSegmentRe.MatchString(inner) {
+	if bareVersionRe.MatchString(inner) || bareAgyTaskCountRe.MatchString(inner) ||
+		agyTaskStatusLineRe.MatchString(inner) || claudeStatusSegmentRe.MatchString(inner) {
 		return true
 	}
 	return false
@@ -370,7 +372,7 @@ func isBoxBorderLine(s string) bool {
 func screenSignalsWorking(harnessID string, rawScreen []byte, rendered []string, cols, rows int) bool {
 	switch harnessID {
 	case "agy":
-		return AgyBackgroundTasksRunning(rawScreen)
+		return AgyBackgroundTasksRunning(rawScreen, cols, rows)
 	case "claude":
 		return ClaudeBackgroundTasksRunning(rawScreen, cols, rows)
 	case "opencode":
@@ -490,13 +492,15 @@ func opencodeReadyFooter(lines []string) bool {
 
 var agyTaskCountRe = regexp.MustCompile(`[1-9][0-9]*task\(s\)`)
 
-// AgyBackgroundTasksRunning reports whether an agy screen's live footer still
-// shows a running background task: its "<N> task(s)" footer or the spinner
-// glyph it animates with. A turn's Stop hook can fire while one is running.
-// Only the current footer/prompt area below the newest prompt line is
-// checked, so old redraw frames earlier in the raw PTY history are ignored.
-func AgyBackgroundTasksRunning(rawScreen []byte) bool {
-	lines := screenTailLines(rawScreen)
+// AgyBackgroundTasksRunning reports whether an agy screen's live rendered
+// footer still shows a running background task: its "<N> task(s)" footer, a
+// running task status line ("● [HH:MM:SS] ... running"), or the spinner glyph
+// it animates with. A turn's Stop hook can fire while one is running. Rendering
+// through vtscreen ensures partial redraws of a task line or the prompt don't
+// hide the live footer, while stopping at the newest prompt line ignores old
+// scrollback above it.
+func AgyBackgroundTasksRunning(rawScreen []byte, cols, rows int) bool {
+	lines := renderedTailLines(rawScreen, cols, rows)
 	if len(lines) == 0 {
 		return false
 	}
@@ -508,20 +512,17 @@ func AgyBackgroundTasksRunning(rawScreen []byte) bool {
 			anchored = true
 			break
 		}
-		if isAgyShortcutsFooter(lines, i) {
-			end = i + 3
-			anchored = true
-			break
-		}
 	}
 	if !anchored {
-		end = min(end, agyFooterLines)
+		end = min(end, renderedPromptLines)
 	}
-	// screenTailLines returns newest-first pieces. Reverse them, then strip
-	// escapes/whitespace so text the TUI split with cursor moves (such as
-	// "1 task(s)") still matches.
+	// renderedTailLines returns newest-first lines. Reverse them, then strip
+	// escapes/whitespace so a wrapped "2\ntask(s)" still matches.
 	var b strings.Builder
 	for i := end - 1; i >= 0; i-- {
+		if agyTaskStatusLineRe.MatchString(lines[i]) {
+			return true
+		}
 		b.WriteString(lines[i])
 	}
 	text := string(screenText([]byte(b.String())))
@@ -548,15 +549,6 @@ func isAgyPromptLine(line string) bool {
 		}
 	}
 	return false
-}
-
-// isAgyShortcutsFooter spots agy's "? for shortcuts" footer when cursor moves
-// split it into three screenTailLines pieces (newest-first: shortcuts, for, ?).
-func isAgyShortcutsFooter(lines []string, i int) bool {
-	return i+2 < len(lines) &&
-		strings.EqualFold(lines[i], "shortcuts") &&
-		strings.EqualFold(lines[i+1], "for") &&
-		lines[i+2] == "?"
 }
 
 // renderedTailLines replays the raw PTY stream through the terminal emulator

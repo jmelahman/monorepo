@@ -78,11 +78,11 @@ export function formatQueueUsageStatus(
   now: number,
 ): string {
   const status = slot.usage_status ?? "";
-  const legacy = /^limited until (\S+ \S+)( \([^)]+\))$/.exec(status);
+  const legacy = /^limited until (\S+ \S+)( \([^)]+\))?$/.exec(status);
   const reset = slot.limited_until ?? legacy?.[1].replace(" ", "T");
   if (!reset) return status;
   const remaining = Date.parse(reset) - now;
-  const window = legacy?.[2] ?? "";
+  const window = legacy?.[2] && !legacy[2].startsWith(" (resets in ") ? legacy[2] : "";
   if (!Number.isFinite(remaining)) return `limited${window}`;
   if (remaining <= 0) return "";
   return `limited · resets in ${formatCountdown(remaining)}${window}`;
@@ -351,6 +351,16 @@ export function usageHarnessWindows(h: HarnessUsage, now = Date.now()): UsageWin
         p.monthly_reset_text,
         now,
       )}${observation(p.monthly_as_of, p.monthly_stale, now)}`,
+    });
+  }
+  if (p.quota_percent != null) {
+    rows.push({
+      label: "Quota limit",
+      text: `${formatPercent(p.quota_percent)}${resetSuffix(
+        p.quota_resets_at,
+        p.quota_reset_text,
+        now,
+      )}${observation(p.quota_as_of, p.quota_stale, now)}`,
     });
   }
   return rows;

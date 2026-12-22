@@ -87,6 +87,10 @@ describe("queue chip", () => {
     expect(formatQueueUsageStatus({ used: 0, usage_status }, now)).toBe(
       "limited · resets in 12m (weekly)",
     );
+    const unlabeled = "limited until 2026-12-20 00:14:00Z (resets in 14m)";
+    expect(formatQueueUsageStatus({ used: 0, usage_status: unlabeled }, now)).toBe(
+      "limited · resets in 14m",
+    );
   });
 
   test("labels each state the way native does", () => {
@@ -448,6 +452,25 @@ describe("header usage helpers", () => {
     expect(tip).toContain("Weekly limit: 100% · resets in 4d 2h · as of just now");
     expect(tip).toContain("Session limit: 50% · reset due");
     expect(tip).toContain("Monthly limit: 40% · resets in 2h 30m");
+  });
+
+  test("shows an unlabeled quota limit without calling it weekly or 5-hour", () => {
+    const agy = {
+      id: "agy",
+      label: "Antigravity",
+      used: 1,
+      plan: {
+        source: "agy-screen",
+        quota_percent: 100,
+        quota_resets_at: "2026-12-22T15:14:23Z",
+        quota_reset_text: "14m23s",
+        quota_as_of: "2026-12-22T15:00:00Z",
+      },
+    };
+    const tip = usageHarnessTooltip(agy, Date.parse("2026-12-22T15:00:00Z"));
+    expect(tip).toContain("Quota limit: 100% · resets in 14m · as of just now");
+    expect(tip.toLowerCase()).not.toContain("weekly");
+    expect(tip.toLowerCase()).not.toContain("5-hour");
   });
 
   test("a reached OpenCode limit reads full with its reset", () => {

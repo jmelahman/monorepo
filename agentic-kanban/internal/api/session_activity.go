@@ -21,6 +21,7 @@ import (
 	"github.com/jmelahman/kanban/internal/hooks"
 	"github.com/jmelahman/kanban/internal/push"
 	"github.com/jmelahman/kanban/internal/session"
+	"github.com/jmelahman/kanban/internal/usage"
 	"github.com/jmelahman/kanban/internal/vtscreen"
 )
 
@@ -210,9 +211,16 @@ func (h *handlers) applySessionActivityLocked(ctx context.Context, id int64, req
 	// An eligible finished turn starts automatic peer review before the
 	// director is notified: the intermediate finished event and notice are
 	// suppressed until the reviewer (or max_rounds) settles the outcome.
+	// A worker that stopped on a usage limit is neither finished work nor
+	// eligible for auto-review or auto-move to Review.
+	ticket, _ := h.store.GetTicket(ctx, sess.TicketID)
+	var limitStop *usage.Limit
+	if req.State == "finished" {
+		limitStop = h.workerUsageLimitStop(ctx, sess, ticket, req, turn)
+	}
 	var autoRun *autoReviewRun
 	suppressFinished := false
-	if req.State == "finished" {
+	if req.State == "finished" && limitStop == nil {
 		autoRun, suppressFinished = h.beginAutoReviewLocked(ctx, sess)
 	}
 
@@ -222,7 +230,7 @@ func (h *handlers) applySessionActivityLocked(ctx context.Context, id int64, req
 	switch {
 	case req.State == "waiting" && sess.Status == db.SessionStatusWorking:
 		h.push.NotifySession(sess.ID, push.EventAwaitingPerm)
-	case req.State == "finished" && !suppressFinished &&
+	case req.State == "finished" && limitStop == nil && !suppressFinished &&
 		(sess.Status == db.SessionStatusWorking || sess.Status == db.SessionStatusAwaitingPerm):
 		h.push.NotifySession(sess.ID, push.EventFinished)
 	}
@@ -231,11 +239,40 @@ func (h *handlers) applySessionActivityLocked(ctx context.Context, id int64, req
 	switch {
 	case req.State == "working" && sess.Status != db.SessionStatusWorking:
 		h.autoMoveToDoing(ctx, sess.TicketID, doingFromEarlier)
-	case req.State == "finished" && !suppressFinished && wasWorking(sess.Status):
+	case req.State == "finished" && limitStop == nil && !suppressFinished && wasWorking(sess.Status):
 		h.autoMoveToReview(ctx, sess)
 	}
 
-	ticket, _ := h.store.GetTicket(ctx, sess.TicketID)
+	var ticketID int64
+	if ticket != nil {
+		ticketID = ticket.ID
+	}
+	h.publishAndNotifyActivityLocked(ctx, sess, ticket, req, turn, runID, eventKind, hookEvent, limitStop, suppressFinished)
+	if req.State == "waiting" && h.sessions != nil && h.sessions.AgentRunning(id) {
+		h.deferWaitingCheckLocked(id, runID, req.Summary)
+	}
+	if autoRun != nil {
+		go h.runAutoReview(autoRun)
+	}
+	return ticketID, http.StatusOK, nil
+}
+
+// publishAndNotifyActivityLocked emits the activity event (when any),
+// session_updated, hooks, and director notice for an applied activity report.
+func (h *handlers) publishAndNotifyActivityLocked(ctx context.Context, sess *db.Session, ticket *db.Ticket, req sessionActivityReq, turn turnMarker, runID, eventKind, hookEvent string, limitStop *usage.Limit, suppressFinished bool) {
+	if limitStop != nil {
+		h.publishSessionUpdated(ctx, sess.ID)
+		if ticket != nil && h.director != nil {
+			h.notifyWorker(ctx, ticket.BoardID, director.WorkerNotice{
+				SessionID: sess.ID,
+				RunID:     runID,
+				Slug:      ticket.Slug,
+				State:     "hit a usage limit",
+				Summary:   formatUsageLimitNotice(*limitStop),
+			})
+		}
+		return
+	}
 	var summary string
 	if eventKind != "" && ticket != nil && !suppressFinished {
 		summary = h.sessionSummaryLine(ctx, sess, ticket, req, turn)
@@ -251,19 +288,7 @@ func (h *handlers) applySessionActivityLocked(ctx context.Context, id int64, req
 		})
 	}
 	h.publishSessionUpdated(ctx, sess.ID)
-	var ticketID int64
-	if ticket != nil {
-		ticketID = ticket.ID
-	}
-
 	h.fireSessionActivity(ctx, sess, ticket, req, runID, eventKind, hookEvent, summary, suppressFinished)
-	if req.State == "waiting" && h.sessions != nil && h.sessions.AgentRunning(id) {
-		h.deferWaitingCheckLocked(id, runID, req.Summary)
-	}
-	if autoRun != nil {
-		go h.runAutoReview(autoRun)
-	}
-	return ticketID, http.StatusOK, nil
 }
 
 // fireSessionActivity fires the board hook and queues the director notice for
@@ -849,7 +874,12 @@ func (h *handlers) workerBackgroundBusy(sessionID int64, req sessionActivityReq)
 			}
 			return harnessID, runID, "background task(s) still running", true, true
 		}
-		return harnessID, runID, "", false, false
+		// Do not trust fullyIdle:true while agy's rendered footer still shows
+		// running tasks; fall through to the rendered screen check with
+		// screen-settled deferral so the finish lands once they clear.
+		if harnessID != "agy" || h.sessions == nil {
+			return harnessID, runID, "", false, false
+		}
 	}
 	if h.sessions == nil || (harnessID != "claude" && harnessID != "agy" && harnessID != "opencode") {
 		return harnessID, runID, "", false, false
@@ -864,7 +894,7 @@ func (h *handlers) workerBackgroundBusy(sessionID int64, req sessionActivityReq)
 			return harnessID, runID, "background shell still running", true, true
 		}
 	case "agy":
-		if session.AgyBackgroundTasksRunning(raw) {
+		if session.AgyBackgroundTasksRunning(raw, int(cols), int(rows)) {
 			return harnessID, runID, "background task(s) still running", false, true
 		}
 	case "opencode":
@@ -881,6 +911,133 @@ func (h *handlers) workerBackgroundBusy(sessionID int64, req sessionActivityReq)
 // falls back to explicit summary / hook last message / transcript (and only
 // then the drawn screen, skipping prompt and box-drawing lines), marking when
 // no closing note was written.
+func (h *handlers) quotaNow() time.Time {
+	if h != nil && h.quotas.now != nil {
+		return h.quotas.now()
+	}
+	return time.Now().UTC()
+}
+
+// workerUsageLimitStop reports the active usage limit when an Antigravity
+// worker's turn stopped on a quota banner instead of finishing normally.
+// It persists any observed screen banner immediately so queue slots and
+// dispatch limits reflect the real reset time right away.
+func (h *handlers) workerUsageLimitStop(ctx context.Context, sess *db.Session, ticket *db.Ticket, req sessionActivityReq, turn turnMarker) *usage.Limit {
+	harnessID := sess.Harness
+	if h.sessions != nil {
+		if id, running := h.sessions.AgentHarness(sess.ID); running && id != "" {
+			harnessID = id
+		}
+	}
+	if harnessID == "" && req.ConversationID != "" {
+		harnessID = "agy"
+	}
+	if harnessID != "agy" {
+		return nil
+	}
+
+	var turnBannerText string
+	for _, candidate := range []string{req.Summary, req.LastAssistantMessage} {
+		if candidate != "" && len(usage.ParseAgyScreen(candidate)) > 0 {
+			turnBannerText = candidate
+			break
+		}
+	}
+	if turnBannerText == "" && req.ConversationID != "" {
+		var state session.SandboxState
+		if h.sessions != nil {
+			state = h.sessions.SessionSandboxState(ctx, sess)
+		}
+		if path := harness.AgyConversationFor(state.Home, req.ConversationID); path != "" {
+			if turns, err := harness.AgyTail(path, 4); err == nil {
+				for _, t := range slices.Backward(turns) {
+					if t.Role == "assistant" && len(usage.ParseAgyScreen(t.Text)) > 0 {
+						turnBannerText = t.Text
+						break
+					}
+				}
+			}
+		}
+	}
+
+	var screenRaw []byte
+	var renderedScreen string
+	if h.sessions != nil {
+		if raw, cols, rows, err := h.sessions.AgentScreenSize(sess.ID); err == nil && len(raw) > 0 {
+			if len(usage.ParseAgyScreen(plainText(raw))) > 0 {
+				screenRaw = raw
+				renderedScreen = vtscreen.Render(raw, int(cols), int(rows))
+			}
+		}
+	}
+	if turnBannerText == "" && len(screenRaw) == 0 {
+		return nil
+	}
+
+	now := h.quotaNow()
+	var screens [][]byte
+	// Prefer the live screen so MergeAgyScreenTracked sees the banner's Error ID
+	// instead of first recording a hash-only entry for a substring message.
+	if len(screenRaw) > 0 {
+		screens = [][]byte{screenRaw}
+	} else {
+		screens = [][]byte{[]byte(turnBannerText)}
+	}
+	plan := h.agyScreenPlan(screens, now)
+	// Force the next usageLimits call to re-read the updated screen cache
+	// without blocking under activityMu.
+	h.quotas.mu.Lock()
+	h.quotas.sampled = time.Time{}
+	h.quotas.mu.Unlock()
+
+	lim := plan.LimitAt(now)
+	if lim.Until.IsZero() {
+		if turnBannerText == "" {
+			// Only an expired banner from an earlier turn sits in scrollback.
+			return nil
+		}
+		parsed := usage.ParseAgyScreen(turnBannerText)
+		if len(parsed) == 0 {
+			return nil
+		}
+		last := parsed[len(parsed)-1]
+		lim = usage.Limit{Window: last.Kind, ResetText: last.ResetText}
+		if last.ResetIn > 0 {
+			lim.Until = now.Add(last.ResetIn).UTC()
+		}
+	}
+	// If the banner only appeared on the live screen (not in the turn's own
+	// output) and the worker wrote a closing note, keep the finish unless the
+	// trailing screen line itself is the banner's Error ID.
+	if turnBannerText == "" && h.turnClosingNoteLine(ctx, ticket, turn) != "" {
+		lastLine := lastSummaryLine(renderedScreen)
+		if !strings.HasPrefix(strings.ToLower(lastLine), "error id:") {
+			return nil
+		}
+	}
+	return &lim
+}
+
+func formatUsageLimitNotice(l usage.Limit) string {
+	var parts []string
+	switch l.Window {
+	case "weekly", "monthly":
+		parts = append(parts, l.Window+" limit")
+	case "session":
+		parts = append(parts, "5-hour limit")
+	}
+	resetText := strings.TrimPrefix(strings.TrimSpace(l.ResetText), "in ")
+	switch {
+	case !l.Until.IsZero() && resetText != "":
+		parts = append(parts, fmt.Sprintf("resets %s (in %s)", l.Until.UTC().Format("2006-01-02 15:04:05Z"), resetText))
+	case !l.Until.IsZero():
+		parts = append(parts, "resets "+l.Until.UTC().Format("2006-01-02 15:04:05Z"))
+	case resetText != "":
+		parts = append(parts, "resets in "+resetText)
+	}
+	return strings.Join(parts, ", ")
+}
+
 func (h *handlers) sessionSummaryLine(ctx context.Context, sess *db.Session, ticket *db.Ticket, req sessionActivityReq, turn turnMarker) string {
 	if req.State == "finished" {
 		if noteLine := h.turnClosingNoteLine(ctx, ticket, turn); noteLine != "" {

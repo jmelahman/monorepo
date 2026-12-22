@@ -32,7 +32,7 @@ func idlePromptShown(harnessID string, raw []byte, cols, rows int) bool {
 	}
 	switch harnessID {
 	case "agy":
-		if AgyBackgroundTasksRunning(raw) {
+		if AgyBackgroundTasksRunning(raw, cols, rows) {
 			return false
 		}
 	case "claude":

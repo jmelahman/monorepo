@@ -170,11 +170,11 @@ func MergeAgyPlans(base, overlay *PlanUsage, now time.Time) *PlanUsage {
 }
 
 // AgyLimit is one quota-limit banner parsed from an Antigravity worker
-// screen: "Individual quota reached. ... Resets in 43m45s." The account's
-// quota is a weekly limit (Antigravity disables the 5-hour bucket while the
-// weekly one is exhausted), so an unlabeled banner maps to the weekly window.
+// screen: "Individual quota reached. ... Resets in 43m45s." An unlabeled
+// banner does not identify which window was exhausted, so its Kind is "quota";
+// it is only labeled "weekly", "session", or "monthly" when the banner says so.
 type AgyLimit struct {
-	Kind      string // "weekly" or "session"
+	Kind      string // "quota", "weekly", "session", or "monthly"
 	Percent   float64
 	ResetIn   time.Duration
 	ResetText string
@@ -226,10 +226,15 @@ func ParseAgyScreen(text string) []AgyLimit {
 	matches := agyReachedRe.FindAllStringSubmatchIndex(cleaned, -1)
 	out := make([]AgyLimit, 0, len(matches))
 	for _, m := range matches {
-		kind := "weekly"
+		kind := "quota"
 		lower := strings.ToLower(cleaned[m[0]:m[1]])
-		if strings.Contains(lower, "5-hour") || strings.Contains(lower, "5 hour") || strings.Contains(lower, "session") {
+		switch {
+		case strings.Contains(lower, "5-hour") || strings.Contains(lower, "5 hour") || strings.Contains(lower, "session"):
 			kind = "session"
+		case strings.Contains(lower, "weekly"):
+			kind = "weekly"
+		case strings.Contains(lower, "monthly"):
+			kind = "monthly"
 		}
 		reset := strings.Join(strings.Fields(cleaned[m[2]:m[3]]), " ")
 		errorID := ""
@@ -441,7 +446,14 @@ func agyTrackBanner(out *PlanUsage, lim AgyLimit, now time.Time) (resets *time.T
 	text := agySeenKey(lim.Kind, lim.ResetText)
 	if at, _, ok := parseAgySeen(out.ReachedSeen[text]); ok {
 		t, inherited = at, text
-	} else {
+	} else if lim.Kind == "quota" {
+		// Legacy caches stored unlabeled banners under "weekly".
+		legacyText := agySeenKey("weekly", lim.ResetText)
+		if at, _, ok := parseAgySeen(out.ReachedSeen[legacyText]); ok {
+			t, inherited = at, legacyText
+		}
+	}
+	if t.IsZero() {
 		t = now.Add(lim.ResetIn).UTC()
 		if earliest := agyEarliestReset(out, lim.Kind, now); earliest != nil && earliest.Before(t) {
 			t = *earliest
@@ -489,7 +501,7 @@ func MergeAgyScreenTracked(base *PlanUsage, limits []AgyLimit, now time.Time) (*
 	var inherited []string
 	for _, lim := range limits {
 		if lim.Kind == "" {
-			lim.Kind = "weekly"
+			lim.Kind = "quota"
 		}
 		if lim.Percent == 0 {
 			lim.Percent = 100
