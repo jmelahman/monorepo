@@ -78,15 +78,29 @@ func (c capacitySnapshot) freeCapacity(limits board.Director) string {
 	if c.queue.ColumnID == 0 || !limits.May(board.ActWorkers) || c.slots.Used >= c.slots.Limit {
 		return ""
 	}
+	overallFree := c.slots.Limit - c.slots.Used
+	hasUncapped := false
+	usableCap := 0
+	sumFree := 0
 	parts := make([]string, 0, len(harness.Registry))
 	for _, h := range harness.Registry {
 		if limits.WorkerHarness != "" && limits.WorkerHarness != h.ID {
 			continue
 		}
-		if c.slots.Free(h.ID) == 0 {
+		slot := c.slots.ByHarness[h.ID]
+		if slot.Limit == nil {
+			hasUncapped = true
+		} else {
+			if *slot.Limit <= 0 {
+				continue
+			}
+			usableCap += *slot.Limit
+		}
+		hFree := c.slots.Free(h.ID)
+		if hFree == 0 {
 			continue
 		}
-		slot := c.slots.ByHarness[h.ID]
+		sumFree += hFree
 		if slot.Limit == nil {
 			parts = append(parts, fmt.Sprintf("%s %d used", h.ID, slot.Used))
 		} else {
@@ -96,7 +110,13 @@ func (c capacitySnapshot) freeCapacity(limits board.Director) string {
 	if len(parts) == 0 {
 		return ""
 	}
-	return fmt.Sprintf("%d/%d slots free overall (%s)", c.slots.Limit-c.slots.Used, c.slots.Limit, strings.Join(parts, ", "))
+	free := overallFree
+	total := c.slots.Limit
+	if !hasUncapped {
+		free = min(overallFree, sumFree)
+		total = min(c.slots.Limit, usableCap)
+	}
+	return fmt.Sprintf("%d/%d usable slots free (%s)", free, total, strings.Join(parts, ", "))
 }
 
 func idleCapacityLine(q QueueSource, free string) string {
@@ -186,6 +206,9 @@ func (d *Director) notifyIdleCapacity(ctx context.Context, boardID, target int64
 	c := d.sampleCapacity(sample, limits)
 	free := c.freeCapacity(limits)
 	if c.queued != 0 || free == "" {
+		t.mu.Lock()
+		delete(t.idleCapacity, boardID)
+		t.mu.Unlock()
 		return
 	}
 
@@ -199,9 +222,12 @@ func (d *Director) notifyIdleCapacity(ctx context.Context, boardID, target int64
 	}
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	// Recheck under the lock: concurrent finish reports share a board budget.
-	if now.Sub(t.lastCapacityNotice[boardID]) >= cooldown {
-		t.lastCapacityNotice[boardID] = now
-		d.notices.enqueueLine(ptyID(target), fmt.Sprintf("idle-capacity:%d", boardID), title+idleCapacityLine(c.queue, free))
+	// Recheck under the lock: concurrent finish reports share a board budget,
+	// and idle capacity is sent only when it newly becomes true.
+	if t.idleCapacity[boardID] || now.Sub(t.lastCapacityNotice[boardID]) < cooldown {
+		return
 	}
+	t.idleCapacity[boardID] = true
+	t.lastCapacityNotice[boardID] = now
+	d.notices.enqueueLine(ptyID(target), fmt.Sprintf("idle-capacity:%d", boardID), title+idleCapacityLine(c.queue, free))
 }

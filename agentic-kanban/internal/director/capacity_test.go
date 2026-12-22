@@ -18,7 +18,7 @@ func TestFreeCapacity(t *testing.T) {
 	c := capacitySnapshot{queue: QueueSource{ColumnID: 1, Name: "Ready", Legacy: true}, slots: board.NewWorkerSlots(limits.MaxSessions, limits.HarnessLimits)}
 	c.slots.Occupy("agy")
 	c.slots.Occupy("codex")
-	if got := c.freeCapacity(limits); !strings.Contains(got, "1/3 slots free overall") ||
+	if got := c.freeCapacity(limits); !strings.Contains(got, "1/3 usable slots free") ||
 		!strings.Contains(got, "codex 1/2 used") || strings.Contains(got, "claude") || strings.Contains(got, "agy") {
 		t.Fatalf("freeCapacity = %q", got)
 	}
@@ -103,18 +103,47 @@ func TestIdleCapacityFinishCooldownPerSourceBoard(t *testing.T) {
 	}
 	d.notices.mu.Unlock()
 	if len(lines) != 5 ||
-		!strings.Contains(lines[1], "(first) idle capacity: 2/2 slots free overall (codex 0/1 used); queue is empty: nothing in Ready, groom Backlog into Ready") ||
+		!strings.Contains(lines[1], "(first) idle capacity: 1/1 usable slots free (codex 0/1 used); queue is empty: nothing in Ready, groom Backlog into Ready") ||
 		!strings.Contains(lines[3], "(second) idle capacity:") ||
 		strings.Contains(lines[4], "idle capacity") {
 		t.Fatalf("unexpected notices: %q", lines)
 	}
+	// After cooldown while still idle, idle capacity is not resent until it
+	// clears and becomes true again.
 	advance.Store(int64(30 * time.Minute))
 	finish(a.ID, 4)
 	d.checkins.mu.Lock()
 	last := d.checkins.lastCapacityNotice[a.ID]
 	d.checkins.mu.Unlock()
+	if !last.Equal(now) {
+		t.Fatalf("repeated idle capacity updated lastCapacityNotice: last = %v, want %v", last, now)
+	}
+	// Once idle capacity clears (ticket queued) and clears back to idle,
+	// finish notifies again after cooldown.
+	_, aReady := a, (*db.Column)(nil)
+	aCols, err := store.ListColumns(t.Context(), a.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := range aCols {
+		if aCols[i].Name == "Ready" {
+			aReady = &aCols[i]
+		}
+	}
+	tk := &db.Ticket{BoardID: a.ID, ColumnID: aReady.ID, Title: "work", Slug: "work"}
+	if err := store.CreateTicket(t.Context(), tk); err != nil {
+		t.Fatal(err)
+	}
+	finish(a.ID, 5) // clears idleCapacity[a.ID]
+	if err := store.MoveTicket(t.Context(), tk.ID, aCols[len(aCols)-1].ID, 0); err != nil {
+		t.Fatal(err)
+	}
+	finish(a.ID, 6)
+	d.checkins.mu.Lock()
+	last = d.checkins.lastCapacityNotice[a.ID]
+	d.checkins.mu.Unlock()
 	if want := now.Add(30 * time.Minute); !last.Equal(want) {
-		t.Fatalf("cooldown did not expire: last = %v, want %v", last, want)
+		t.Fatalf("newly idle after cooldown did not notify: last = %v, want %v", last, want)
 	}
 }
 

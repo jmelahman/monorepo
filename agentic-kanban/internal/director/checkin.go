@@ -9,6 +9,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/jmelahman/kanban/internal/board"
 	"github.com/jmelahman/kanban/internal/db"
 	"github.com/jmelahman/kanban/internal/kanbantoml"
 	"github.com/jmelahman/kanban/internal/session"
@@ -32,6 +33,9 @@ const (
 	maxCheckinEntries = 8
 	// checkinScreenLines is how many screen lines go to the decision model.
 	checkinScreenLines = 40
+	// checkinRepeatInterval is how long an unchanged running worker or idle
+	// ticket is suppressed before being reported again.
+	checkinRepeatInterval = 4 * time.Hour
 )
 
 // Columns whose tickets a check-in lists when they sit idle.
@@ -369,6 +373,45 @@ func FormatCheckin(c Checkin) string {
 	}
 	b.WriteString(":")
 	after := formatCheckinDuration(c.After)
+	sections := formatCheckinSections(c)
+	if len(sections) == 0 {
+		b.WriteString(" nothing running over " + after)
+		return b.String()
+	}
+	b.WriteString(" " + strings.Join(sections, " · "))
+	return b.String()
+}
+
+// FormatCombinedCheckin renders check-ins from one or more boards run by the
+// same director as a single line.
+func FormatCombinedCheckin(checkins []Checkin) string {
+	if len(checkins) == 0 {
+		return ""
+	}
+	if len(checkins) == 1 {
+		return FormatCheckin(checkins[0])
+	}
+	parts := make([]string, 0, len(checkins))
+	for _, c := range checkins {
+		sections := formatCheckinSections(c)
+		if len(sections) == 0 {
+			continue
+		}
+		body := strings.Join(sections, " · ")
+		if board := sanitizeInline(c.Board, 80); board != "" {
+			parts = append(parts, "("+board+") "+body)
+		} else {
+			parts = append(parts, body)
+		}
+	}
+	if len(parts) == 0 {
+		return ""
+	}
+	return "[kanban] check-in: " + strings.Join(parts, " | ")
+}
+
+func formatCheckinSections(c Checkin) []string {
+	after := formatCheckinDuration(c.After)
 	var sections []string
 	if n := len(c.Running); n > 0 {
 		head := fmt.Sprintf("%d running over %s", n, after)
@@ -407,12 +450,7 @@ func FormatCheckin(c Checkin) string {
 	if c.MetaReview != "" {
 		sections = append(sections, c.MetaReview)
 	}
-	if len(sections) == 0 {
-		b.WriteString(" nothing running over " + after)
-		return b.String()
-	}
-	b.WriteString(" " + strings.Join(sections, " · "))
-	return b.String()
+	return sections
 }
 
 func checkinName(e CheckinEntry) string {
@@ -445,6 +483,80 @@ func formatCheckinDuration(d time.Duration) string {
 	return fmt.Sprintf("%dh%02dm", m/60, m%60)
 }
 
+// reportedCheckin remembers the last reported state of a check-in entry so
+// unchanged workers and idle tickets repeat only after checkinRepeatInterval.
+type reportedCheckin struct {
+	sessionID int64
+	column    string
+	state     string
+	verdict   string
+	at        time.Time
+}
+
+func checkinEntryChanged(prev reportedCheckin, e CheckinEntry) bool {
+	if prev.sessionID != e.SessionID || prev.column != e.Column || prev.state != e.State {
+		return true
+	}
+	// Wake on a newly scored non-progressing verdict; ignore transient scorer
+	// errors and unchanged verdicts.
+	return e.Scored && e.Verdict != "progressing" && e.Verdict != prev.verdict
+}
+
+// filterCheckin keeps entries that are new, changed state, or were last
+// reported at least checkinRepeatInterval ago. Entries absent from c are
+// dropped from prev so a ticket that clears and returns reports immediately.
+// It returns the filtered check-in and the updated reported map.
+func filterCheckin(now time.Time, prev map[string]reportedCheckin, c Checkin, hasDecision bool, progressing float64) (Checkin, map[string]reportedCheckin) {
+	next := make(map[string]reportedCheckin, len(c.Running)+len(c.Idle))
+	keep := func(e CheckinEntry) bool {
+		p, ok := prev[e.Slug]
+		if !ok || checkinEntryChanged(p, e) || now.Sub(p.at) >= checkinRepeatInterval {
+			verdict := p.verdict
+			if e.Scored {
+				verdict = e.Verdict
+			} else if !ok || p.sessionID != e.SessionID || p.column != e.Column || p.state != e.State {
+				verdict = ""
+			}
+			next[e.Slug] = reportedCheckin{
+				sessionID: e.SessionID,
+				column:    e.Column,
+				state:     e.State,
+				verdict:   verdict,
+				at:        now,
+			}
+			return true
+		}
+		next[e.Slug] = p
+		return false
+	}
+	var running []CheckinEntry
+	for _, e := range c.Running {
+		if keep(e) {
+			running = append(running, e)
+		}
+	}
+	var idle []CheckinEntry
+	for _, e := range c.Idle {
+		if keep(e) {
+			idle = append(idle, e)
+		}
+	}
+	c.Running = running
+	c.Idle = idle
+	c.AllProgressing = false
+	if hasDecision && len(c.Running) > 0 {
+		all := true
+		for _, e := range c.Running {
+			if !e.Scored || e.Verdict != "progressing" || e.Confidence < progressing {
+				all = false
+				break
+			}
+		}
+		c.AllProgressing = all
+	}
+	return c, next
+}
+
 // checkinTracker remembers, between samples, when each worker started its
 // current working stretch and when each board last had a check-in. It is in
 // memory: a server restart starts every clock again.
@@ -458,6 +570,18 @@ type checkinTracker struct {
 	// last is when each board's check-in clock last started: its last
 	// check-in, or when its director was first seen taking notices.
 	last map[int64]time.Time
+	// lastTarget tracks each target director's shared check-in clock so
+	// boards run by the same director fire on the same tick.
+	lastTarget map[int64]time.Time
+	// frictionSince tracks the watermark for friction and flagged-session
+	// queries independently of check-in clock alignment.
+	frictionSince map[int64]time.Time
+	// reported tracks running and idle entries already sent for each board so
+	// unchanged entries are only repeated after checkinRepeatInterval.
+	reported map[int64]map[string]reportedCheckin
+	// idleCapacity tracks whether each board currently has reported idle
+	// capacity, so repeated ticks stay quiet until it clears and recurs.
+	idleCapacity map[int64]bool
 	// Capacity clocks are keyed by the source board, not the destination PTY.
 	readySince         map[int64]time.Time
 	lastCapacityNotice map[int64]time.Time
@@ -468,6 +592,10 @@ func newCheckinTracker() *checkinTracker {
 		workingSince:       map[int64]time.Time{},
 		lastWorked:         map[int64]time.Time{},
 		last:               map[int64]time.Time{},
+		lastTarget:         map[int64]time.Time{},
+		frictionSince:      map[int64]time.Time{},
+		reported:           map[int64]map[string]reportedCheckin{},
+		idleCapacity:       map[int64]bool{},
 		readySince:         map[int64]time.Time{},
 		lastCapacityNotice: map[int64]time.Time{},
 	}
@@ -494,6 +622,12 @@ func (d *Director) RunCheckins(ctx context.Context) {
 	}
 }
 
+type pendingCheckin struct {
+	boardID int64
+	slug    string
+	c       Checkin
+}
+
 // checkinTick runs one sample over every board whose notices reach a
 // running director, and sends the check-ins that are due.
 func (d *Director) checkinTick(ctx context.Context, now time.Time) {
@@ -514,24 +648,26 @@ func (d *Director) checkinTick(ctx context.Context, now time.Time) {
 	quotas := d.usageLimits(ctx)
 	d.checkDisk(ctx, d.diskTargets(ctx, boards, quotas), now)
 	dueCheckin := false
+	var targetOrder []int64
+	byTarget := map[int64][]pendingCheckin{}
+	activeTargets := map[int64]bool{}
 	for _, b := range boards {
 		if ctx.Err() != nil {
 			return
 		}
 		target := d.notifyTarget(ctx, b.ID)
 		if target == 0 {
-			d.checkins.mu.Lock()
-			delete(d.checkins.last, b.ID)
-			delete(d.checkins.readySince, b.ID)
-			d.checkins.mu.Unlock()
+			d.resetCheckinBoard(b.ID, true)
 			continue
 		}
 		lim := EffectiveLimits(d.Limits(ctx, b.ID), quotas)
 		interval := lim.CheckinInterval()
 		if interval <= 0 {
 			d.checkins.readyStallAge(b.ID, now, false, time.Time{})
+			d.resetCheckinBoard(b.ID, false)
 			continue
 		}
+		activeTargets[target] = true
 		sample, err := d.loadCheckinBoard(ctx, b.ID)
 		if err != nil {
 			d.checkins.readyStallAge(b.ID, now, false, time.Time{})
@@ -539,72 +675,173 @@ func (d *Director) checkinTick(ctx context.Context, now time.Time) {
 			continue
 		}
 		tickets := d.sampleCheckin(sample, now)
-		var capacity capacitySnapshot
-		var free string
-		var stallAge time.Duration
-		stallAfter := d.readyStallAfter()
-		if d.capacityAlertsEnabled() {
-			capacity = d.sampleCapacity(sample, lim)
-			free = capacity.freeCapacity(lim)
-			stallAge = d.checkins.readyStallAge(b.ID, now, stallAfter > 0 && free != "" && capacity.queued > 0, capacity.lastStarted)
-		}
-		d.checkins.mu.Lock()
-		last, seen := d.checkins.last[b.ID]
-		due := seen && now.Sub(last) >= interval
-		if !seen || due {
-			d.checkins.last[b.ID] = now
-		}
-		d.checkins.mu.Unlock()
+		capacity, free, stallAfter, stallAge := d.sampleCheckinCapacity(b.ID, sample, lim, now)
+		due, fSince := d.markCheckinDue(b.ID, target, now, interval)
 		if !due {
 			continue
 		}
 		dueCheckin = true
-		c := selectCheckin(now, lim.CheckinAfter(), tickets)
-		c.Limits = limitSummary(quotas)
-		if free != "" {
-			switch {
-			case capacity.queued == 0:
-				c.Capacity = idleCapacityLine(capacity.queue, free)
-			case stallAfter > 0 && stallAge > stallAfter:
-				c.Capacity = queueStalledLine(capacity, stallAge, free)
-			}
-		}
-		if reports, err := d.cfg.Store.ListFrictionReports(ctx, b.ID, last); err != nil {
-			log.Printf("director: board %d: check-in: friction reports: %v", b.ID, err)
-		} else {
-			c.Friction = summarizeFriction(reports)
-		}
-		flags, err := d.cfg.Store.ListSessionFriction(ctx, db.SessionFrictionFilter{
-			BoardID: b.ID, FlaggedOnly: true, Since: last, Limit: 4,
-		})
-		if err != nil {
-			log.Printf("director: board %d: check-in: flagged sessions: %v", b.ID, err)
-		} else if len(flags) > 0 {
-			var parts []string
-			for _, f := range flags[:min(3, len(flags))] {
-				parts = append(parts, fmt.Sprintf("#%d (%d)", f.SessionID, f.Score))
-			}
-			if len(flags) > 3 {
-				parts = append(parts, "…")
-			}
-			c.Friction = strings.TrimPrefix(c.Friction+" · newly flagged: "+strings.Join(parts, ", ")+" (kanban friction sessions --flagged)", " · ")
-		}
-		if reviews, total, err := d.cfg.Store.ClaimNewMetaReviews(ctx, b.ID, 3, now); err != nil {
-			log.Printf("director: board %d: check-in: meta-reviews: %v", b.ID, err)
-		} else if len(reviews) > 0 {
-			c.MetaReview = summarizeMetaReviews(reviews, total)
-		}
+		c := d.buildCheckin(ctx, b.ID, now, lim, quotas, tickets, capacity, free, stallAfter, stallAge, fSince)
 		if c.Empty() {
 			continue
 		}
-		if target != b.ID {
-			c.Board = b.Slug
+		if _, ok := byTarget[target]; !ok {
+			targetOrder = append(targetOrder, target)
 		}
-		c = annotateCheckin(ctx, d.cfg.Decision, c, d.checkinScreen, d.checkinProgressing())
-		d.notices.enqueueLine(ptyID(target), fmt.Sprintf("checkin:%d", b.ID), FormatCheckin(c))
+		byTarget[target] = append(byTarget[target], pendingCheckin{boardID: b.ID, slug: b.Slug, c: c})
 	}
+	d.flushCheckins(targetOrder, byTarget, activeTargets)
 	if dueCheckin {
 		d.refreshDiskBreakdown(ctx, now)
+	}
+}
+
+func (d *Director) resetCheckinBoard(boardID int64, clearReady bool) {
+	d.checkins.mu.Lock()
+	delete(d.checkins.last, boardID)
+	delete(d.checkins.frictionSince, boardID)
+	delete(d.checkins.reported, boardID)
+	delete(d.checkins.idleCapacity, boardID)
+	if clearReady {
+		delete(d.checkins.readySince, boardID)
+	}
+	d.checkins.mu.Unlock()
+}
+
+func (d *Director) sampleCheckinCapacity(boardID int64, sample checkinBoard, lim board.Director, now time.Time) (capacitySnapshot, string, time.Duration, time.Duration) {
+	stallAfter := d.readyStallAfter()
+	if !d.capacityAlertsEnabled() {
+		return capacitySnapshot{}, "", stallAfter, 0
+	}
+	capacity := d.sampleCapacity(sample, lim)
+	free := capacity.freeCapacity(lim)
+	stallAge := d.checkins.readyStallAge(boardID, now, stallAfter > 0 && free != "" && capacity.queued > 0, capacity.lastStarted)
+	if free == "" || capacity.queued != 0 {
+		d.checkins.mu.Lock()
+		delete(d.checkins.idleCapacity, boardID)
+		d.checkins.mu.Unlock()
+	}
+	return capacity, free, stallAfter, stallAge
+}
+
+func (d *Director) markCheckinDue(boardID, target int64, now time.Time, interval time.Duration) (bool, time.Time) {
+	d.checkins.mu.Lock()
+	defer d.checkins.mu.Unlock()
+	last, seen := d.checkins.last[boardID]
+	fSince := d.checkins.frictionSince[boardID]
+	if !seen {
+		// Align a newly seen board to its director's check-in clock so
+		// multiple boards managed by one director fire together.
+		if tl, ok := d.checkins.lastTarget[target]; ok {
+			last = tl
+			seen = true
+		} else {
+			last = now
+			d.checkins.lastTarget[target] = now
+		}
+		d.checkins.last[boardID] = last
+		fSince = now
+		d.checkins.frictionSince[boardID] = now
+	}
+	due := seen && now.Sub(last) >= interval
+	if due {
+		d.checkins.last[boardID] = now
+		d.checkins.lastTarget[target] = now
+		d.checkins.frictionSince[boardID] = now
+	}
+	return due, fSince
+}
+
+func (d *Director) buildCheckin(ctx context.Context, boardID int64, now time.Time, lim board.Director, quotas map[string]usage.Limit, tickets []checkinTicket, capacity capacitySnapshot, free string, stallAfter, stallAge time.Duration, fSince time.Time) Checkin {
+	c := selectCheckin(now, lim.CheckinAfter(), tickets)
+	c = annotateCheckin(ctx, d.cfg.Decision, c, d.checkinScreen, d.checkinProgressing())
+	d.checkins.mu.Lock()
+	c, nextReported := filterCheckin(now, d.checkins.reported[boardID], c, d.cfg.Decision != nil, d.checkinProgressing())
+	if len(nextReported) == 0 {
+		delete(d.checkins.reported, boardID)
+	} else {
+		d.checkins.reported[boardID] = nextReported
+	}
+	d.checkins.mu.Unlock()
+	// Active limits are already sent on start/change/lift by ObserveLimits;
+	// only repeat them in a check-in beside an actionable queue stall.
+	queueStalled := false
+	if free != "" {
+		switch {
+		case capacity.queued == 0:
+			d.checkins.mu.Lock()
+			alreadyIdle := d.checkins.idleCapacity[boardID]
+			if !alreadyIdle {
+				d.checkins.idleCapacity[boardID] = true
+			}
+			d.checkins.mu.Unlock()
+			if !alreadyIdle {
+				c.Capacity = idleCapacityLine(capacity.queue, free)
+			}
+		case stallAfter > 0 && stallAge > stallAfter:
+			c.Capacity = queueStalledLine(capacity, stallAge, free)
+			queueStalled = true
+		}
+	}
+	if queueStalled {
+		c.Limits = limitSummary(quotas)
+	}
+	d.attachCheckinSignals(ctx, boardID, now, fSince, &c)
+	return c
+}
+
+func (d *Director) attachCheckinSignals(ctx context.Context, boardID int64, now, fSince time.Time, c *Checkin) {
+	if reports, err := d.cfg.Store.ListFrictionReports(ctx, boardID, fSince); err != nil {
+		log.Printf("director: board %d: check-in: friction reports: %v", boardID, err)
+	} else {
+		c.Friction = summarizeFriction(reports)
+	}
+	flags, err := d.cfg.Store.ListSessionFriction(ctx, db.SessionFrictionFilter{
+		BoardID: boardID, FlaggedOnly: true, Since: fSince, Limit: 4,
+	})
+	if err != nil {
+		log.Printf("director: board %d: check-in: flagged sessions: %v", boardID, err)
+	} else if len(flags) > 0 {
+		var parts []string
+		for _, f := range flags[:min(3, len(flags))] {
+			parts = append(parts, fmt.Sprintf("#%d (%d)", f.SessionID, f.Score))
+		}
+		if len(flags) > 3 {
+			parts = append(parts, "…")
+		}
+		c.Friction = strings.TrimPrefix(c.Friction+" · newly flagged: "+strings.Join(parts, ", ")+" (kanban friction sessions --flagged)", " · ")
+	}
+	if reviews, total, err := d.cfg.Store.ClaimNewMetaReviews(ctx, boardID, 3, now); err != nil {
+		log.Printf("director: board %d: check-in: meta-reviews: %v", boardID, err)
+	} else if len(reviews) > 0 {
+		c.MetaReview = summarizeMetaReviews(reviews, total)
+	}
+}
+
+func (d *Director) flushCheckins(targetOrder []int64, byTarget map[int64][]pendingCheckin, activeTargets map[int64]bool) {
+	d.checkins.mu.Lock()
+	for target := range d.checkins.lastTarget {
+		if !activeTargets[target] {
+			delete(d.checkins.lastTarget, target)
+		}
+	}
+	d.checkins.mu.Unlock()
+	for _, target := range targetOrder {
+		items := byTarget[target]
+		if len(items) == 1 {
+			item := items[0]
+			if target != item.boardID {
+				item.c.Board = item.slug
+			}
+			d.notices.enqueueLine(ptyID(target), fmt.Sprintf("checkin:%d", target), FormatCheckin(item.c))
+			continue
+		}
+		checkins := make([]Checkin, len(items))
+		for i, item := range items {
+			item.c.Board = item.slug
+			checkins[i] = item.c
+		}
+		d.notices.enqueueLine(ptyID(target), fmt.Sprintf("checkin:%d", target), FormatCombinedCheckin(checkins))
 	}
 }
 

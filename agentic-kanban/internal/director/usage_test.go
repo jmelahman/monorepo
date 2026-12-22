@@ -4,7 +4,6 @@ import (
 	"context"
 	"path/filepath"
 	"slices"
-	"strings"
 	"testing"
 	"time"
 
@@ -44,7 +43,7 @@ func TestLimitNoticesAndCheckin(t *testing.T) {
 			lines = append(lines, item.line)
 		}
 	}
-	if len(lines) != 3 || lines[0] != "[kanban] "+status || !strings.Contains(lines[1], "check-in: "+status) || strings.Contains(lines[1], "idle capacity") || lines[2] != "[kanban] codex limit lifted" {
+	if len(lines) != 2 || lines[0] != "[kanban] "+status || lines[1] != "[kanban] codex limit lifted" {
 		t.Fatal(lines)
 	}
 }
