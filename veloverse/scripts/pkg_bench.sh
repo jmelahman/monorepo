@@ -5,7 +5,8 @@
 # q<preset>_<route>_<metres>.{csv,log}.
 # Each run starts on a fresh HOME, so no saved settings or first-launch prompt get in.
 #   scripts/pkg_bench.sh TAG                    presets 0 and 2, every route at 25% and 65%
-#   OC_PRESETS="2" OC_ROUTES="greenwood moor" OC_FRACS="0.5" OC_FRAMES=1500 scripts/pkg_bench.sh TAG
+#   OC_PKG=/path/to/Linux overrides /workspace/ue/out/package_snap/Linux.
+#   OC_PRESETS="2" OC_ROUTES="greenwood,moor" OC_FRACS="0.5" OC_FRAMES=1500 scripts/pkg_bench.sh TAG
 #   OC_CVARS="r.ScreenPercentage=75,r.Nanite.MaxPixelsPerEdge=2" sets console variables over the preset.
 #   OC_ARGS="-RideTreeSway=0" adds game arguments (split on spaces).
 # Then: python3 scripts/bench_summary.py --table <scratch>/<ticket>/pkg_bench/TAG/*.csv
@@ -16,7 +17,7 @@ here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd) || exit 1
 # shellcheck source=ue_env.sh
 . "$here/ue_env.sh"
 tag=${1:?usage: pkg_bench.sh TAG}
-PKG=/workspace/ue/out/package_snap/Linux
+PKG=${OC_PKG:-/workspace/ue/out/package_snap/Linux}
 GAME=$PKG/Veloverse/Binaries/Linux/Veloverse
 # A snapshot from before the project's rename (4 Dec 2026) is named VeloverseUE.
 [ -x "$GAME" ] || [ ! -x "$PKG/VeloverseUE/Binaries/Linux/VeloverseUE" ] ||
@@ -43,13 +44,16 @@ routes=(
 	"mainland|Mainland Classic|51.5"
 	"pass|Vael & Frostholm Pass|40.4"
 )
-want=" ${OC_ROUTES:-harbor greenwood moor vael frostholm grand mainland pass} "
+want_raw=${OC_ROUTES:-harbor greenwood moor vael frostholm grand mainland pass}
+want=" ${want_raw//,/ } "
+presets_raw=${OC_PRESETS:-0 2}
+fracs_raw=${OC_FRACS:-0.25 0.65}
 
-for preset in ${OC_PRESETS:-0 2}; do
+for preset in ${presets_raw//,/ }; do
 	for entry in "${routes[@]}"; do
 		IFS='|' read -r key title km <<<"$entry"
 		[[ $want == *" $key "* ]] || continue
-		for frac in ${OC_FRACS:-0.25 0.65}; do
+		for frac in ${fracs_raw//,/ }; do
 			metres=$(awk -v k="$km" -v f="$frac" 'BEGIN { printf "%d", k * f * 1000 }')
 			name=q${preset}_${key}_$metres
 			home=$OUT/home_$name
@@ -82,8 +86,8 @@ for preset in ${OC_PRESETS:-0 2}; do
 			rm -f -- "$tel_stop"
 			tel_line=$(python3 "$here/bench_telemetry.py" summarize --steady --line "$tel_path" 2>/dev/null || echo "telemetry: unavailable")
 			secs=$(awk -v s="$start" -v e="$(date +%s.%N)" 'BEGIN { printf "%.0f", e - s }')
-			# A packaged game writes its CSVs into the package's own Saved folder.
-			csv=$(find "$CSVDIR" -name '*.csv' -newermt "@${start%.*}" -printf '%T@ %p\n' 2>/dev/null | sort -n | tail -1 | cut -d' ' -f2-)
+			# A packaged game writes its CSVs into the package's own Saved folder (or $home on read-only).
+			csv=$(find "$CSVDIR" "$home" -name '*.csv' -newermt "@${start%.*}" -printf '%T@ %p\n' 2>/dev/null | sort -n | tail -1 | cut -d' ' -f2-)
 			# Load: the log's first line to the route being set up, by the log's own clock.
 			load=$(grep -a -oE "^\[[0-9.]+-[0-9.]+:[0-9]+\]" "$OUT/$name.log" | head -1)
 			ready=$(grep -a -m1 "RIDE route" "$OUT/$name.log" | grep -oE "^\[[0-9.]+-[0-9.]+:[0-9]+\]")
