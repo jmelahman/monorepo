@@ -6,6 +6,7 @@ import (
 	"log"
 	"os/exec"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/jmelahman/kanban/internal/db"
@@ -30,14 +31,20 @@ const (
 
 type Runner struct {
 	store *db.Store
+	// firing counts the Fire goroutines still running; they use the store.
+	firing sync.WaitGroup
 }
 
 func NewRunner(store *db.Store) *Runner { return &Runner{store: store} }
 
 // Fire executes all enabled hooks for the event in fire-and-forget goroutines.
 func (r *Runner) Fire(boardID *int64, event string, vars map[string]string) {
-	go r.fire(boardID, event, vars)
+	r.firing.Go(func() { r.fire(boardID, event, vars) })
 }
+
+// Wait blocks until the hooks fired so far have run. Call it before closing
+// the store.
+func (r *Runner) Wait() { r.firing.Wait() }
 
 func (r *Runner) fire(boardID *int64, event string, vars map[string]string) {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)

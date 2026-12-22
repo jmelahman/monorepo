@@ -186,6 +186,9 @@ func NewWithOptions(t testing.TB, opts Options) *Env {
 
 	cfg := &config.Config{DataDir: dir}
 	hookRunner := hooks.NewRunner(store)
+	// Hooks fire in the background and read the database, like the stop
+	// notifiers below.
+	t.Cleanup(hookRunner.Wait)
 	sessionMgr := session.NewManager(store, hookRunner)
 	// Stopping a session starts an analysis that keeps using the database;
 	// closing the store under it leaves files behind in the temp dir.
