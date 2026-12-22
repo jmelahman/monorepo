@@ -56,6 +56,14 @@ func TestRunTicketAdoptsUnadoptedBoardFiles(t *testing.T) {
 	bus := api.NewEventBus()
 	syncer := filesync.New(store, bus, filesync.Options{Rescan: time.Hour, Settle: 20 * time.Millisecond})
 	runCtx, cancelRun := context.WithCancel(context.Background())
+
+	// Create the sentinel before Run starts so its initial scan is guaranteed
+	// to see it; its mirrored board.json then proves that scan has completed.
+	sentinelRoot := t.TempDir()
+	sentinel := &db.Board{Name: "Sentinel", Slug: "sentinel", RepoPath: sentinelRoot, BaseBranch: "main"}
+	if err := store.CreateBoard(runCtx, sentinel); err != nil {
+		t.Fatal(err)
+	}
 	runDone := make(chan struct{})
 	go func() {
 		defer close(runDone)
@@ -65,12 +73,6 @@ func TestRunTicketAdoptsUnadoptedBoardFiles(t *testing.T) {
 	}()
 	t.Cleanup(func() { cancelRun(); <-runDone })
 
-	// A sentinel board proves the initial scan has finished.
-	sentinelRoot := t.TempDir()
-	sentinel := &db.Board{Name: "Sentinel", Slug: "sentinel", RepoPath: sentinelRoot, BaseBranch: "main"}
-	if err := store.CreateBoard(runCtx, sentinel); err != nil {
-		t.Fatal(err)
-	}
 	deadline := time.Now().Add(45 * time.Second)
 	for {
 		if _, err := os.Stat(filepath.Join(sentinelRoot, ".board", "board.json")); err == nil {

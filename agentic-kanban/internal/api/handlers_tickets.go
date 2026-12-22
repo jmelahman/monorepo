@@ -166,7 +166,7 @@ func (h *handlers) resolveBoardIdent(ctx context.Context, ident string) (*db.Boa
 	}
 	b, err := h.store.GetBoardBySlug(ctx, ident)
 	if errors.Is(err, db.ErrNotFound) {
-		return nil, fmt.Errorf("board %q is not known yet (no such board in the database)", ident)
+		return nil, fmt.Errorf("board %q is not known yet: %w", ident, err)
 	}
 	return b, err
 }
