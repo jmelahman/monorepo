@@ -9,6 +9,8 @@
 set -u -o pipefail
 here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P) || exit 1
 cd "$here/.." || exit 1
+# shellcheck source=ue_env.sh
+. "$here/ue_env.sh"
 ue=${VV_UE:-$HOME/.cache/opencycle}
 ticket=$(git rev-parse --abbrev-ref HEAD) && ticket=${ticket##*/}
 commit=$(git rev-parse HEAD) || exit 1
@@ -17,7 +19,6 @@ mkdir -p "$qa/uat" || exit 1
 qa_in=/workspace/ue${qa#"$ue"} # the same folder as vv sees it
 pkg=$ue/out/package_snap/Linux
 pkg_in=/workspace/ue/out/package_snap/Linux
-ddc=${UE_LocalDataCachePath:-$HOME/.cache/veloverse/unreal/ddc}
 
 vv() { nix run --offline . -- "$@"; }
 say() { echo "[$(date +%H:%M:%S)] $*" | tee -a "$qa/result.txt"; }
@@ -62,8 +63,8 @@ say "commit $commit, phase ${OC_JOB_PHASE:-all}, logs $qa"
 vv python3 scripts/editor_slot.py --also Veloverse --wait 1200 || die "Unreal is still in use"
 
 build() {
-	[ -d "$ddc" ] && [ -w "$ddc" ] || die "no writable warm cache at $ddc"
-	[ "$(du -sm "$ddc" | cut -f1)" -gt 4000 ] || die "the cache at $ddc is not warm (under 4 GB)"
+	ue_ddc
+	ddc=$UE_LocalDataCachePath
 	say "warm cache $ddc: $(du -sh "$ddc" | cut -f1)"
 	local snap=$ue/snap/Veloverse marker=$ue/snap/.package_job reuse='' owner='' built=''
 	read -r owner built 2>/dev/null <"$marker"

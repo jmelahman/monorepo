@@ -3,6 +3,10 @@
 # scripts/grass_qa.sh before bench cliffs moor greenwood harbor sunset
 # Repeat with "after". Bench and switch runs are uncapped; PNG readback distorts frame time.
 set -euo pipefail
+here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd) || exit 1
+# shellcheck source=ue_env.sh
+. "$here/ue_env.sh"
+ue_require_vv "$0" "$@"
 tag=${1:?expected a run tag}
 shift
 out=$(python3 scripts/scratch.py path grass_qa "$tag")
@@ -47,7 +51,7 @@ for scene in "$@"; do
 		fi
 		echo "Grass QA $base $(date -Is)"
 		scripts/ride_test.sh 400 999 "$start" "${args[@]}"
-		cp /workspace/ue/ride_test.log "$base.log"
+		cp "$UE_DIR/ride_test.log" "$base.log"
 		grep -a 'RIDE grass ' "$base.log" | tail -2
 		if [[ $scene == bench || $scene == *switch ]]; then
 			python3 scripts/bench_summary.py --table "$base.csv"

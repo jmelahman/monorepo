@@ -4,14 +4,18 @@
 # as still_NN.png.
 set -u
 here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd) || exit 1
-UE=${UE_ROOT:?run inside vv}/Engine/Binaries/Linux
-PROJECT=/workspace/ue/Veloverse/Veloverse.uproject
+# shellcheck source=ue_env.sh
+. "$here/ue_env.sh"
+ue_require_vv "$0" "$@"
+UE=$UE_ROOT/Engine/Binaries/Linux
+PROJECT=$UE_DIR/Veloverse/Veloverse.uproject
 export OC_OUT=${OC_OUT:-$(python3 "$here/scratch.py" path coast)}
 python3 "$here/scratch.py" prune >/dev/null || true
-cd /workspace/ue || exit 1
+cd "$UE_DIR" || exit 1
 # Local machine only: lighter, throttled renders (see local.env).
 # shellcheck source=/dev/null
 [ -f local.env ] && . ./local.env
+ue_ddc
 rm -rf "$OC_OUT" && mkdir -p "$OC_OUT" && chmod a+rwx "$OC_OUT"
 OC_TAIL=10 bash scripts/ue_run.sh make_coast_ride.py make_coast_ride.log | grep -E "RIDE|Error"
 grep -q "RIDE saved" make_coast_ride.log || exit 1
@@ -19,7 +23,7 @@ vars=()
 while IFS='=' read -r name _; do vars+=("$name=${!name}"); done < <(env | grep '^OC_')
 start=$(date +%s)
 # shellcheck disable=SC2024 # the log redirect is meant to run as the calling user
-env UE-LocalDataCachePath=/workspace/ddc "${vars[@]}" \
+env "${vars[@]}" \
 	"$UE/UnrealEditor" "$PROJECT" /Game/Coast/L_Coast -game -LevelSequence=/Game/Coast/SEQ_Coast \
 	-MoviePipelineConfig=/Game/Coast/MRQ_Coast -RenderOffscreen -Unattended -NoLoadingScreen -windowed \
 	-resx=1920 -resy=1080 -nosplash -log -stdout -FullStdOutLogOutput >coast_render.log 2>&1 </dev/null

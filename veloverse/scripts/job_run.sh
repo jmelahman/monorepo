@@ -7,6 +7,9 @@
 set -u
 [ -n "${KANBAN_JOB_ID:-}" ] || exec "$@"
 here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd) || exit 1
+# No core dumps from anything a job starts.
+# shellcheck source=ue_env.sh
+. "$here/ue_env.sh"
 # One marker for this invocation's command only: KANBAN_JOB_ID is shared by the whole job
 # (several vv calls, a tee, the job's host script), so matching it would kill siblings. Nested
 # job_run.sh invocations get their own marker; the inner watcher cleans the inner command when an

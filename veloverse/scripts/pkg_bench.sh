@@ -13,6 +13,8 @@
 # with each other, not with a gaming GPU's numbers.
 set -u
 here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd) || exit 1
+# shellcheck source=ue_env.sh
+. "$here/ue_env.sh"
 tag=${1:?usage: pkg_bench.sh TAG}
 PKG=/workspace/ue/out/package_snap/Linux
 GAME=$PKG/Veloverse/Binaries/Linux/Veloverse

@@ -439,8 +439,9 @@ def capture_shot(shot: Shot, width: int, height: int, fps: int, clips_dir: str) 
 
     frames = max(1, round(shot.seconds * fps))
     cmd = [
-        "env",
-        "UE-LocalDataCachePath=/workspace/ddc",
+        # The shared derived data cache, and no core dumps.
+        "bash",
+        os.path.join(os.path.dirname(os.path.abspath(__file__)), "ue_env.sh"),
         UE_BIN,
         PROJECT,
         MAP,

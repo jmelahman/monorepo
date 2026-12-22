@@ -1089,6 +1089,7 @@ def test_ensure_editor_waits_out_a_closing_editor_it_does_not_control():
         patch.object(oc, "start_supervisor", start),
         patch.object(oc.editor_slot, "wait_free", closed),
         patch.object(oc.time, "sleep", lambda _: None),
+        patch.object(oc, "require_runtime", lambda: None),  # no engine or cache here
     ):
         assert oc.ensure_editor(5)["pid"] == 900
 

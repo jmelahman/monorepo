@@ -48,7 +48,8 @@ stills_dir = scratch.stills_dir
 prune_scratch = scratch.prune_scratch
 prune_scratch_now = scratch.prune_scratch
 
-DIR = os.environ.get("OC_DIR") or "/workspace/ue/out/oc"
+DEFAULT_DIR = "/workspace/ue/out/oc"
+DIR = os.environ.get("OC_DIR") or DEFAULT_DIR
 JOBS = f"{DIR}/jobs"
 STATE = f"{DIR}/state.json"
 OWNER = f"{DIR}/supervisor.owner"
@@ -580,9 +581,21 @@ def end_job(limit, marker=None):
     return code
 
 
+def require_runtime():
+    """Fails at once outside vv or without a warm cache, not after the editor's boot timeout.
+    A test's own OC_DIR has no editor to check for."""
+    if DIR != DEFAULT_DIR:
+        return
+    env_sh = os.path.join(os.path.dirname(os.path.abspath(__file__)), "ue_env.sh")
+    check = '. "$1"; ue_require_vv oc.py "${@:2}"; ue_ddc'
+    if subprocess.run(["bash", "-c", check, "oc.py", env_sh, *sys.argv[1:]]).returncode:
+        sys.exit(NO_EDITOR)
+
+
 def ensure_editor(boot_timeout):
     """Returns the server's state once a supervised editor of ours is up, or exits with NO_EDITOR.
     Never starts an Unreal itself, and the supervisor never starts a second."""
+    require_runtime()
     os.makedirs(JOBS, exist_ok=True)
     deadline = time.time() + boot_timeout
     started = 0.0  # when we started the supervisor

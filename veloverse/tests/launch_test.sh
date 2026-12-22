@@ -1,0 +1,129 @@
+#!/usr/bin/env bash
+# The launch scripts (ue_env.sh and ride_test.sh) against a stub editor: flags, the cache checks,
+# saved CSV profiles and the missing vv prefix. No Unreal. Run by tests/run.sh.
+set -eu
+here=$(cd "$(dirname "$0")" && pwd -P)
+scripts=$here/../scripts
+tmp=$(mktemp -d)
+trap 'chmod -R u+w "$tmp"; rm -rf "$tmp"' EXIT
+# Nothing of the caller's may reach the scripts under test.
+for name in $(env | sed -n 's/^\(OC_[A-Za-z0-9_]*\)=.*/\1/p') UE_ROOT UE_LocalDataCachePath XDG_CACHE_HOME XDG_CONFIG_HOME; do
+	unset "$name"
+done
+
+fail() {
+	echo "FAIL: $*" >&2
+	sed 's/^/  | /' "$tmp/output" >&2
+	exit 1
+}
+# run STATUS COMMAND...: runs it, keeping its output, and checks how it exited.
+run() {
+	local want=$1 got=0
+	shift
+	"$@" >"$tmp/output" 2>&1 || got=$?
+	[ "$got" = "$want" ] || fail "exit $got, wanted $want: $*"
+}
+says() { grep -q -F -- "$1" "$tmp/output" || fail "did not say: $1"; }
+
+mkdir -p "$tmp/engine/Engine/Binaries/Linux" "$tmp/workspace/ue/Veloverse" "$tmp/home/.config/Epic"
+export HOME=$tmp/home OC_SCRATCH_ROOT=$tmp/scratch OC_SCRATCH_TICKET=launch
+ue=$tmp/workspace/ue
+# The stub records how it was started, and writes a CSV profile where a game would.
+cat >"$tmp/engine/Engine/Binaries/Linux/UnrealEditor" <<'STUB'
+#!/usr/bin/env bash
+printf '%s\n' "$@" >"$STUB/args"
+ulimit -c >"$STUB/core"
+printf '%s\n' "${UE_LocalDataCachePath:-}" >"$STUB/ddc"
+csv=$HOME/.config/Epic/Saved/Profiling/CSV/run.csv
+if [[ " $* " == *" -csvCaptureFrames="* && -z ${STUB_NO_CSV:-} ]]; then
+	mkdir -p "${csv%/*}"
+	echo "frame,ms" >"$csv"
+	[ -n "${STUB_HANG:-}" ] || echo "LogCsvProfiler: Display: Capture Ended. Writing CSV to file : $csv"
+fi
+[ -z "${STUB_HANG:-}" ] || exec sleep 30
+exit "${STUB_STATUS:-0}"
+STUB
+chmod +x "$tmp/engine/Engine/Binaries/Linux/UnrealEditor"
+export STUB=$tmp
+
+# Without the vv prefix: at once, with the command to use.
+run 2 env OC_UE_DIR="$ue" bash "$scripts/ride_test.sh" 220 10
+says "nix run --offline .#vv -- bash scripts/ride_test.sh '220' '10'"
+for script in coast_ride play editor package package_snapshot build_editor grass_qa ue_run; do
+	run 2 env OC_UE_DIR="$ue" bash "$scripts/$script.sh" x
+	says "nix run --offline .#vv -- bash scripts/$script.sh"
+done
+run 4 env OC_UE_DIR="$ue" python3 "$scripts/oc.py" restart
+says "nix run --offline .#vv -- python3 scripts/oc.py 'restart'"
+export UE_ROOT=$tmp/engine
+run 2 env OC_UE_DIR="$tmp/nowhere" bash "$scripts/ride_test.sh"
+says "it runs inside vv"
+export OC_UE_DIR=$ue
+
+# The cache: missing, cold and read-only ones fail before anything is touched.
+export OC_DDC_MIN_MB=1
+shared=$tmp/workspace/ddc persistent=$HOME/.cache/veloverse/unreal/ddc
+out=$tmp/scratch/launch/ride_test
+mkdir -p "$out" && echo kept >"$out/last_run"
+run 1 bash "$scripts/ride_test.sh"
+says "$shared is missing"
+says "$persistent is missing"
+[ -e "$out/last_run" ] || fail "a failed start removed the last run's results"
+[ ! -e "$tmp/args" ] || fail "the editor started without a cache"
+mkdir -p "$persistent"
+run 1 bash "$scripts/ride_test.sh"
+says "$persistent is cold"
+head -c 2000000 /dev/zero >"$persistent/data"
+chmod a-w "$persistent"
+if [ ! -w "$persistent" ]; then # root writes anyway
+	run 1 bash "$scripts/ride_test.sh"
+	says "$persistent is not writable"
+fi
+chmod u+w "$persistent"
+# An asked-for cache is the only one considered.
+run 1 env UE_LocalDataCachePath="$tmp/asked" bash "$scripts/ride_test.sh"
+says "$tmp/asked is missing"
+
+# A warm one: the persistent cache, or /workspace/ddc when that is warm; no core dumps.
+ulimit -S -c unlimited 2>/dev/null || true
+run 0 bash "$scripts/ride_test.sh" 250 5 100 -RideWeather=3
+[ "$(cat "$tmp/ddc")" = "$persistent" ] || fail "cache: $(cat "$tmp/ddc")"
+[ "$(cat "$tmp/core")" = 0 ] || fail "core dumps are on: $(cat "$tmp/core")"
+for arg in -RideWatts=250 -RideShots=5 -RideStart=100 -RideWeather=3; do
+	grep -qx -- "$arg" "$tmp/args" || fail "the editor wasn't given $arg"
+done
+mkdir -p "$shared" && cp "$persistent/data" "$shared/"
+run 0 bash "$scripts/ue_env.sh" printenv UE_LocalDataCachePath
+says "$shared"
+rm -rf "$shared"
+# Building a new cache is asked for.
+run 0 env OC_DDC_MIN_MB=0 UE_LocalDataCachePath="$tmp/new" bash "$scripts/ue_env.sh" printenv UE_LocalDataCachePath
+says "$tmp/new"
+
+# CSV profiles reach the scratch folder, from a writable home and from a worker's temporary one.
+csv_run() { # STATUS [VAR=VALUE...]
+	local want=$1
+	shift
+	run "$want" env "$@" bash "$scripts/ride_test.sh" 220 5 0 -csvCaptureFrames=10
+}
+csv_run 0
+[ -s "$out/run.csv" ] || fail "no CSV in $out"
+csv_run 0 OC_RIDE_CSV="$tmp/named.csv"
+[ -s "$tmp/named.csv" ] || fail "no OC_RIDE_CSV"
+csv_run 1 STUB_NO_CSV=1
+says "no CSV profile was written"
+csv_run 3 STUB_STATUS=3
+says "the game exited 3"
+[ -s "$out/run.csv" ] || fail "a failed game's CSV was lost"
+
+chmod a-w "$HOME/.config/Epic" "$HOME/.config"
+if [ ! -w "$HOME/.config/Epic" ]; then
+	rm -rf "$HOME/.config/Epic/Saved" 2>/dev/null || true
+	csv_run 0
+	[ -s "$out/run.csv" ] || fail "the temporary home's CSV was lost"
+	[ -z "$(find "$HOME/.cache/veloverse/unreal" -maxdepth 1 -name 'home-*')" ] || fail "temporary home left behind"
+	csv_run 124 STUB_HANG=1 OC_TIMEOUT=2
+	says "stopped at its 2 s limit"
+	[ -s "$out/run.csv" ] || fail "a timed-out run's CSV was lost"
+fi
+echo "launch: ok"

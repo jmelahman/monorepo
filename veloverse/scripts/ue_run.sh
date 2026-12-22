@@ -4,11 +4,15 @@
 # Usage: scripts/ue_run.sh SCRIPT.py LOG
 set -u
 here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd) || exit 1
-UE=${UE_ROOT:?run inside vv}/Engine/Binaries/Linux
-PROJECT=/workspace/ue/Veloverse/Veloverse.uproject
+# shellcheck source=ue_env.sh
+. "$here/ue_env.sh"
+ue_require_vv "$0" "$@"
+ue_ddc
+UE=$UE_ROOT/Engine/Binaries/Linux
+PROJECT=$UE_DIR/Veloverse/Veloverse.uproject
 # SCRIPT is relative to scripts/, or absolute (a read-only probe in out/qa).
 script="$1"
-[[ $script == /* ]] || script="/workspace/ue/scripts/$script"
+[[ $script == /* ]] || script="$UE_DIR/scripts/$script"
 vars=()
 while IFS='=' read -r name _; do vars+=("$name=${!name}"); done < <(env | grep '^OC_')
 # OC_EDITOR=1 runs the script in the whole editor, rendering offscreen, rather than the commandlet:
@@ -31,24 +35,13 @@ fi
 # UE on Linux reads $HOME/.config/Epic, even when XDG_CONFIG_HOME is set.
 ue_home=$(python3 "$here/ue_config.py") || exit 1
 config_env=()
-# The Linux platform layer translates hyphens in BaseEngine.ini env keys to underscores.
-ddc=${UE_LocalDataCachePath:-$(printenv UE-LocalDataCachePath || true)}
-if [[ -z $ddc ]]; then
-	ddc=/workspace/ddc
-fi
 if [[ -n $ue_home ]]; then
 	echo "ue_run: using a private writable Epic config at $ue_home/.config/Epic"
 	config_env=("HOME=$ue_home" "XDG_CONFIG_HOME=$ue_home/.config")
 	trap 'rm -rf -- "$ue_home"' EXIT
-	# Stock vv may not bind /workspace/ddc. Keep generated data outside the
-	# temporary home so the next worker launch doesn't compile from scratch.
-	if [[ $ddc == /workspace/ddc && ! -w $ddc ]]; then
-		ddc="${ue_home%/*}/ddc"
-		mkdir -p -- "$ddc" || exit 1
-	fi
 fi
 # shellcheck disable=SC2024 # the log redirect is meant to run as the calling user
-env "${config_env[@]}" UE_LocalDataCachePath="$ddc" "${vars[@]}" \
+env "${config_env[@]}" "${vars[@]}" \
 	"${run[@]}" -unattended -nosplash -stdout -FullStdOutLogOutput >"$2" 2>&1 </dev/null &
 editor=$!
 # The editor can crash tearing down ("double free or corruption") and then hang for good, holding

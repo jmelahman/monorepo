@@ -115,9 +115,15 @@ scripts/oc.py restart && scripts/oc.py rebuild-ground --rebuild-grass --no-still
   `~/.config/Epic` is read-only, only Unreal and its children get a private `HOME` under
   `${XDG_CACHE_HOME:-$HOME/.cache}/veloverse/unreal`. It is seeded from Epic's config without
   links, Zen data or the DDC and removed when the process exits normally. Config changes are
-  not copied back. If no DDC is configured and `/workspace/ddc` isn't writable, these launches
-  use a persistent DDC next to the temporary homes. Use the normal `vv` runtime for jobs; an
-  already-running editor keeps its launch environment.
+  not copied back. An already-running editor keeps its launch environment.
+- **Every launch goes through `scripts/ue_env.sh`:** no core dumps (one is about 20 GB), a
+  check that it runs inside `vv`, and the one choice of DDC: `/workspace/ddc` if warm, else
+  the persistent one next to the temporary homes. A cold or read-only one fails at once
+  (`OC_DDC_MIN_MB=0` builds a new one). New launch scripts source it.
+- **Every job command starts with the `vv` prefix**, from `veloverse/`:
+  `kanban job submit --resource unreal -- nix run --offline .#vv -- bash scripts/grass_qa.sh after bench`.
+  Without it there is no `/workspace/ue`. (`package_job.sh` is the exception: it runs on the
+  host and calls `vv` itself.)
 - **A kanban job closes the editor it started.** `vv` runs a job's command through
   `scripts/job_run.sh`, which ends with `oc.py job-end`, so the warm editor lasts only as long as
   the job. Editors the job didn't start are left alone. Launch checks go through

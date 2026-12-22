@@ -12,6 +12,8 @@
 # OC_CVARS="r.SSR.Quality=1" sets console variables for the ride (-RideCVars).
 set -u
 here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd) || exit 1
+# shellcheck source=ue_env.sh
+. "$here/ue_env.sh"
 tag=${1:?usage: pkg_ride_qa.sh TAG}
 PKG=/workspace/ue/out/package_snap/Linux
 GAME=$PKG/Veloverse/Binaries/Linux/Veloverse

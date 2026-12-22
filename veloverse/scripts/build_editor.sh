@@ -8,25 +8,29 @@
 # 46 minutes symbolizing the crashes into a 270 MB log without failing (23 Nov). Without it, an
 # overlay-only change compiles in about 10 s.
 set -u
+here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd) || exit 1
+# shellcheck source=ue_env.sh
+. "$here/ue_env.sh"
+ue_require_vv "$0" "$@"
 limit=${1:-900}
-log=/workspace/ue/build_editor.log
+log=$UE_DIR/build_editor.log
 # Waits for a closing editor, then names what holds the slot.
-python3 "$(dirname "$0")/editor_slot.py" || exit 1
+python3 "$here/editor_slot.py" || exit 1
 # UnrealBuildTool writes under ~/.config/Epic; a worker's home can be read-only, so use the
 # same private seeded home as ue_run.sh.
-ue_home=$(python3 "$(dirname "$0")/ue_config.py") || exit 1
+ue_home=$(python3 "$here/ue_config.py") || exit 1
 config_env=()
 if [ -n "$ue_home" ]; then
 	config_env=("HOME=$ue_home" "XDG_CONFIG_HOME=$ue_home/.config")
 	trap 'rm -rf -- "$ue_home"' EXIT
 fi
-bash "$(dirname "$0")/source_stamp.sh" /workspace/ue/Veloverse || exit 1
+bash "$here/source_stamp.sh" "$UE_DIR"/Veloverse || exit 1
 start=$SECONDS
 # setsid gives the build its own process group, so timeout's signal reaches dotnet and the
 # compilers too.
-(cd "${UE_ROOT:?run inside vv}" && timeout -k 30 "$limit" env "${config_env[@]}" setsid \
+(cd "$UE_ROOT" && timeout -k 30 "$limit" env "${config_env[@]}" setsid \
 	Engine/Build/BatchFiles/Linux/Build.sh \
-	VeloverseEditor Linux Development -project=/workspace/ue/Veloverse/Veloverse.uproject -NoUBA) \
+	VeloverseEditor Linux Development -project="$UE_DIR"/Veloverse/Veloverse.uproject -NoUBA) \
 	>"$log" 2>&1
 code=$?
 if [ "$code" = 124 ] || [ "$code" = 137 ]; then
