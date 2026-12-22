@@ -31,6 +31,7 @@ import (
 	"github.com/jmelahman/kanban/internal/session"
 	"github.com/jmelahman/kanban/internal/systemone"
 	"github.com/jmelahman/kanban/internal/testenv"
+	"github.com/jmelahman/kanban/internal/usagerecord"
 )
 
 // IsolateEnv is what every TestMain that boots the server calls: git is cut
@@ -76,6 +77,8 @@ type Env struct {
 	Server    *httptest.Server
 	Sessions  *session.Manager
 	Directors *director.Director
+	// Usage counts tokens once a test runs it.
+	Usage *usagerecord.Recorder
 }
 
 // Options customizes a test server.
@@ -220,6 +223,8 @@ func NewWithOptions(t testing.TB, opts Options) *Env {
 		StateDir: filepath.Join(dir, "director"), ServerVersion: opts.ServerVersion,
 	})
 
+	usage := usagerecord.New(store, sessionMgr)
+
 	apiCtx, cancelAPI := context.WithCancel(context.Background())
 	t.Cleanup(cancelAPI)
 
@@ -228,11 +233,11 @@ func NewWithOptions(t testing.TB, opts Options) *Env {
 		UsageNow: opts.UsageNow,
 		Store:    store, Sessions: sessionMgr, Hooks: hookRunner, Config: cfg,
 		Bus: bus, Push: pushSvc, Jobs: jobQueue, Director: directors, Triage: opts.Triage,
-		MetaReviewRunner: opts.MetaReviewRunner,
+		MetaReviewRunner: opts.MetaReviewRunner, Usage: usage,
 	})
 	srv := testenv.NewServer(t, handler)
 
-	return &Env{Dir: dir, RepoPath: repoPath, Store: store, Config: cfg, Server: srv, Sessions: sessionMgr, Directors: directors}
+	return &Env{Dir: dir, RepoPath: repoPath, Store: store, Config: cfg, Server: srv, Sessions: sessionMgr, Directors: directors, Usage: usage}
 }
 
 func writeJobs(t testing.TB, dir string, list []jobs.Job) {

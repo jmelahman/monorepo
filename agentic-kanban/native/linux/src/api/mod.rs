@@ -8,6 +8,7 @@ mod progress;
 mod queue;
 mod research;
 mod sse;
+mod ticket_usage;
 mod usage;
 mod version;
 
@@ -21,6 +22,7 @@ pub use progress::*;
 pub use queue::*;
 pub use research::*;
 pub use sse::*;
+pub use ticket_usage::*;
 pub use usage::*;
 pub use version::*;
 

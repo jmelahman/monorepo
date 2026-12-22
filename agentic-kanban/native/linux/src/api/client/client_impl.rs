@@ -133,6 +133,11 @@ impl ApiClient {
             .await
     }
 
+    pub async fn ticket_usage(&self, ticket_id: i64) -> Result<TicketUsage, String> {
+        self.get_json(&format!("/api/tickets/{ticket_id}/usage"))
+            .await
+    }
+
     pub async fn usage(&self) -> Result<UsageResponse, String> {
         self.get_json("/api/usage").await
     }

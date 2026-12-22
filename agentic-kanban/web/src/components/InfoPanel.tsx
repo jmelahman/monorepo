@@ -9,13 +9,14 @@ import { ignoreNotFound } from "./studioHelpers";
 import { DEFAULT_LABEL_TAXONOMY } from "./studio/boardFilter";
 import { AnsweredCard } from "./studio/AnsweredCard";
 import { answeredQuestion, latestNotes, shortTime, statusText } from "./studio/ticketPane";
+import { USAGE_COLUMNS, usageNotes, usageRows } from "./studio/ticketUsage";
 import { questionKey, useAnswer } from "./studio/useAnswer";
 import { useInbox } from "./studio/useInbox";
 import { QuestionCard } from "./studio/WaitingOnYou";
 
 // InfoPanel mirrors native `native/linux/src/ui/ticket/render.rs`
 // `render_ticket_info`: the open question, stills, STATUS / WHAT CHANGED, a read-only plain
-// DESCRIPTION, REPORTED BY, and the labels editor. Nothing else.
+// DESCRIPTION, TOKENS AND COST, REPORTED BY, and the labels editor. Nothing else.
 
 export function InfoPanel({
   ticketId,
@@ -174,6 +175,8 @@ export function InfoPanel({
         </div>
       )}
 
+      <UsageSection ticketId={ticketId} headingTone={headingTone} />
+
       <div className="max-w-[920px]">
         <Section title="Reported by" headingTone={headingTone}>
           <div data-ticket-reporter className="text-fg-soft select-text">
@@ -194,6 +197,69 @@ export function InfoPanel({
           />
         </div>
       )}
+    </div>
+  );
+}
+
+function UsageSection({ ticketId, headingTone }: { ticketId: number; headingTone: string }) {
+  // Counted when a turn ends, which sends ticket_updated.
+  const { data } = useQuery({
+    queryKey: queryKeys.ticketUsage(ticketId),
+    queryFn: () => api.ticketUsage(ticketId),
+    retry: false,
+  });
+  if (!data) return null;
+  const rows = usageRows(data);
+  return (
+    <div className="max-w-[920px]" data-ticket-usage={data.known}>
+      <Section title="Tokens and cost" headingTone={headingTone}>
+        {rows.length > 0 && (
+          <div className="overflow-x-auto">
+            <table className="w-full border-collapse font-mono text-[12px]">
+              <thead>
+                <tr className="text-right text-[11px] text-fg-dim">
+                  <th scope="col" className="text-left font-medium">
+                    Model
+                  </th>
+                  {USAGE_COLUMNS.map((c) => (
+                    <th key={c} scope="col" className="whitespace-nowrap py-1 pl-4 font-medium">
+                      {c}
+                    </th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody>
+                {rows.map((r) => (
+                  <tr
+                    key={`${r.group}/${r.label}`}
+                    className={`text-right ${r.total ? "border-t border-border text-fg" : "text-fg-muted"}`}
+                  >
+                    <th
+                      scope="row"
+                      className={`whitespace-nowrap py-1 text-left font-normal ${r.total ? "" : "pl-4"}`}
+                    >
+                      {r.label}
+                    </th>
+                    {[...r.tokens, r.cost].map((cell, c) => (
+                      <td
+                        key={USAGE_COLUMNS[c]}
+                        className="whitespace-nowrap py-1 pl-4 tabular-nums"
+                      >
+                        {cell}
+                      </td>
+                    ))}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+        {usageNotes(data).map((n) => (
+          <div key={n} className="text-[12px] text-fg-dim">
+            {n}
+          </div>
+        ))}
+      </Section>
     </div>
   );
 }

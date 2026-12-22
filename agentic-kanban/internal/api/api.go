@@ -309,6 +309,7 @@ func NewMux(d Deps) http.Handler {
 	mux.HandleFunc("DELETE /api/boards/{id}/archived", h.deleteAllArchived)
 	mux.HandleFunc("POST /api/columns/{id}/archive-all", h.archiveColumnTickets)
 	mux.HandleFunc("GET /api/tickets/{id}", h.getTicket)
+	mux.HandleFunc("GET /api/tickets/{id}/usage", h.ticketUsage)
 	mux.HandleFunc("PATCH /api/tickets/{id}", h.updateTicket)
 	mux.HandleFunc("PATCH /api/tickets/{id}/move", h.moveTicket)
 	mux.HandleFunc("POST /api/tickets/{id}/archive", h.archiveTicket)

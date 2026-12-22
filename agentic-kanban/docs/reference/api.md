@@ -51,6 +51,23 @@ curl -fsS -X POST http://localhost:7474/api/boards/playground/tickets \
 
 Returns one ticket, including its `board_id`, `column_id`, `labels`, `reporter`, and `active_session_id` when one of its sessions' agents hasn't exited. It may also carry read-only `progress` (see [`GET /api/boards/{id}/state`](#get-api-boards-id-state)); see [Ticket progress fields](#ticket-progress-fields). The ticket `id` is the number session listings show as `ticket_id` and `kanban ticket` commands accept.
 
+### `GET /api/tickets/{id}/usage`
+
+Returns the tokens a ticket took and what they would cost at the providers' public API prices.
+
+| Field | Meaning |
+|-------|---------|
+| `known` | `full`; `partial` when an attempt or automatic review has no tokens on record, so the real figures are higher; or `unknown`. |
+| `note` | What is missing, in words. Empty when `full`. |
+| `attempts` | How many times a worker was started on the ticket. |
+| `running` | An attempt still runs. Its tokens are added when a turn ends, which sends `ticket_updated`. |
+| `backfilled` | Some of it was read from logs of before the server recorded tokens. |
+| `work`, `reviews` | The workers' tokens over all attempts, and the automatic reviewers', each with `models`: the same totals per `model` (`""` when the harness didn't say). |
+| `total` | Both together. |
+| `prices_checked` | The day the prices were read, `YYYY-MM-DD`. |
+
+Totals are `input_tokens` (new input only), `cache_read_tokens`, `cache_write_tokens`, `output_tokens` (which includes `reasoning_tokens`), `cost_usd` and `unpriced_tokens`. `cost_usd` is an estimate at list prices, not what a subscription costs, and `null` when none of the models has a known price. `unpriced_tokens` are in no cost.
+
 ### `PATCH /api/tickets/{id}`
 
 Updates `title` and/or `body`.

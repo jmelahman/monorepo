@@ -19,6 +19,7 @@ import (
 	"github.com/jmelahman/kanban/internal/director"
 	"github.com/jmelahman/kanban/internal/kanbantest"
 	"github.com/jmelahman/kanban/internal/session"
+	"github.com/jmelahman/kanban/internal/usagerecord"
 )
 
 // testEnv wires up the full HTTP stack against ephemeral, real dependencies:
@@ -34,6 +35,7 @@ type testEnv struct {
 	srv       *httptest.Server
 	sessions  *session.Manager
 	directors *director.Director
+	usage     *usagerecord.Recorder
 }
 
 func newEnv(t *testing.T) *testEnv {
@@ -47,7 +49,7 @@ func newEnvWith(t *testing.T, opts kanbantest.Options) *testEnv {
 	return &testEnv{
 		t: t, dir: env.Dir, repoPath: env.RepoPath, store: env.Store,
 		cfg: env.Config, srv: env.Server, sessions: env.Sessions,
-		directors: env.Directors,
+		directors: env.Directors, usage: env.Usage,
 	}
 }
 

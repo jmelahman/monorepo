@@ -125,9 +125,46 @@ func TestTicketReviewAgainstInMemoryServer(t *testing.T) {
 		t.Fatal(err)
 	}
 	text := out.String()
-	for _, want := range []string{"Fix login", "Doing", "kanban/review-board/fix-login", "Add login", "app.txt", "rebase: clean", "last worker note:", "Review: login works"} {
+	for _, want := range []string{"Fix login", "Doing", "kanban/review-board/fix-login", "Add login", "app.txt", "rebase: clean", "last worker note:", "Review: login works", "tokens: unknown"} {
 		if !strings.Contains(text, want) {
 			t.Errorf("review text missing %q:\n%s", want, text)
+		}
+	}
+}
+
+func TestTicketReviewShowsTokensByModel(t *testing.T) {
+	f := setupReviewFixture(t, "fix-login")
+	tickets, err := f.env.Store.ListTickets(t.Context(), f.board.ID)
+	if err != nil || len(tickets) != 1 {
+		t.Fatalf("tickets = %v, %v", tickets, err)
+	}
+	id, start := tickets[0].ID, time.Now().Add(-2*time.Hour)
+	for _, run := range []string{"a", "b"} {
+		if err := f.env.Store.OpenAttempt(t.Context(), id, db.Attempt{RunID: run, Harness: "claude", StartedAt: start}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := f.env.Store.CloseAttempt(t.Context(), run, db.AttemptFinished, start.Add(time.Hour)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := f.env.Store.ReplaceTicketUsage(t.Context(), id, []db.TokenUsage{
+		{Role: db.UsageWorker, Harness: "claude", Conversation: "s", RunID: "a", Model: "claude-opus-5-6", Day: 20808, Calls: 2, Input: 1_000_000, CacheRead: 5_000_000, Output: 100_000, FirstAt: start, LastAt: start},
+		{Role: db.UsageReview, Harness: "opencode", Conversation: "r", Model: "space-bunny", Day: 20808, Calls: 1, Input: 1500, Output: 20, FirstAt: start, LastAt: start},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	var out bytes.Buffer
+	if err := runTicketReview(t.Context(), client.New(f.env.Server.URL, nil), &out, f.board.ID, f.slug, false); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		"cost: at least $7.00\nwork: $7.00\n  claude-opus-5-6: $7.00; 1.00M new in, 5.00M cache read, 0 cache written, 100.0K out\n",
+		"automatic reviews: no list price\n  space-bunny: no list price; 1.5K new in",
+		"estimates at public API list prices",
+		"Partly known, so the real figures are higher. No tokens on record for 1 of 2 attempts.",
+	} {
+		if !strings.Contains(out.String(), want) {
+			t.Errorf("review text missing %q:\n%s", want, out.String())
 		}
 	}
 }

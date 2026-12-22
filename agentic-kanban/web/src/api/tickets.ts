@@ -106,6 +106,30 @@ export type FileTicket = {
   archived?: boolean;
 };
 
+export type UsageTotals = {
+  input_tokens: number;
+  cache_read_tokens: number;
+  cache_write_tokens: number;
+  output_tokens: number;
+  reasoning_tokens: number;
+  cost_usd: number | null;
+  unpriced_tokens: number;
+};
+
+export type UsageSplit = UsageTotals & { models: (UsageTotals & { model: string })[] };
+
+export type TicketUsage = {
+  known: "full" | "partial" | "unknown";
+  note: string;
+  attempts: number;
+  running: boolean;
+  backfilled: boolean;
+  total: UsageTotals;
+  work: UsageSplit;
+  reviews: UsageSplit;
+  prices_checked: string;
+};
+
 export type ProgressStill = {
   slug: string;
   title: string;
@@ -126,6 +150,7 @@ export const ticketsApi = {
       method: "POST",
       body: JSON.stringify(input),
     }),
+  ticketUsage: (id: number) => request<TicketUsage>(`/api/tickets/${id}/usage`),
   archiveTicket: (id: number) => request<void>(`/api/tickets/${id}/archive`, { method: "POST" }),
   boardProgress: (boardId: number, caption?: string) =>
     request<ProgressStill[]>(

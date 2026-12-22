@@ -408,6 +408,7 @@ impl StudioWindow {
                 selected_reporter_filter: None,
                 selected_ticket: None,
                 selected_file_ticket: None,
+                selected_usage: None,
                 selected_diff: None,
                 selected_tasks: None,
                 ticket_tab: TicketTab::Agent,

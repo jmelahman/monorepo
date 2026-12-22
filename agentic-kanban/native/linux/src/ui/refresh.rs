@@ -286,6 +286,7 @@ impl StudioWindow {
                     s.render_tickets_list();
                     s.sync_ticket_view(false);
                     s.refresh_selected_file_ticket(board_id);
+                    s.refresh_selected_usage(board_id);
                     s.refresh_selected_ticket_diff(board_id);
                     s.refresh_selected_ticket_tasks(board_id);
                 }

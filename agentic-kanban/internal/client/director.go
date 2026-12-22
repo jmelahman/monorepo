@@ -205,6 +205,11 @@ func (c *Client) BoardSessions(ctx context.Context, boardID int64) ([]BoardSessi
 	return out, json.Unmarshal(raw, &out)
 }
 
+// TicketUsage returns the tokens and estimated cost of a ticket's work.
+func (c *Client) TicketUsage(ctx context.Context, id int64) (json.RawMessage, error) {
+	return c.do(ctx, http.MethodGet, fmt.Sprintf("/api/tickets/%d/usage", id), nil, http.StatusOK)
+}
+
 // SendReport says what became of a message sent to a session.
 type SendReport struct {
 	// Delivery is "delivered" (the agent was at its prompt), "queued" (behind

@@ -1,4 +1,4 @@
-use crate::api::WorkerModels;
+use crate::api::{UsageRow, WorkerModels, USAGE_COLUMNS};
 use crate::protocol::project_label;
 use crate::ticket_view::{
     agent_attachable, agent_line, agent_state, build_task_rows, header_tag, latest_notes,
@@ -326,6 +326,14 @@ impl StudioWindow {
             reporter,
             labels,
             body_text,
+            usage_rows: st
+                .selected_usage
+                .as_ref()
+                .map_or_else(Vec::new, |u| u.rows()),
+            usage_notes: st
+                .selected_usage
+                .as_ref()
+                .map_or_else(Vec::new, |u| u.notes()),
             notes,
             stills,
             shown,
@@ -505,6 +513,26 @@ impl StudioWindow {
                 .build();
             self.ticket.info_box.append(&body_hdr);
             self.ticket.info_box.append(&body_lbl);
+        }
+
+        if !info.usage_rows.is_empty() || !info.usage_notes.is_empty() {
+            let usage_hdr = section_heading("TOKENS AND COST");
+            usage_hdr.set_margin_top(10);
+            self.ticket.info_box.append(&usage_hdr);
+            if !info.usage_rows.is_empty() {
+                self.ticket.info_box.append(&usage_table(&info.usage_rows));
+            }
+            for note in &info.usage_notes {
+                self.ticket.info_box.append(
+                    &gtk4::Label::builder()
+                        .label(note)
+                        .css_classes(["text-dim"])
+                        .halign(gtk4::Align::Start)
+                        .wrap(true)
+                        .xalign(0.0)
+                        .build(),
+                );
+            }
         }
 
         // Reporter and labels editor.
@@ -921,4 +949,39 @@ impl StudioWindow {
         }
         self.ticket.tasks_box.append(&list);
     }
+}
+
+/// The table scrolls sideways, so a narrow ticket pane isn't forced wider.
+fn usage_table(rows: &[UsageRow]) -> gtk4::ScrolledWindow {
+    let grid = gtk4::Grid::builder()
+        .column_spacing(16)
+        .row_spacing(4)
+        .build();
+    let cell = |text: &str, class: &str, xalign: f32| {
+        gtk4::Label::builder()
+            .label(text)
+            .css_classes([class])
+            .xalign(xalign)
+            .build()
+    };
+    for (column, name) in (1..).zip(USAGE_COLUMNS) {
+        grid.attach(&cell(name, "mono-tag", 1.0), column, 0, 1, 1);
+    }
+    for (line, row) in (1..).zip(rows) {
+        let class = if row.total {
+            "text-term"
+        } else {
+            "text-secondary"
+        };
+        let label = cell(&row.label, class, 0.0);
+        label.set_margin_start(if row.total { 0 } else { 12 });
+        grid.attach(&label, 0, line, 1, 1);
+        for (column, text) in (1..).zip(&row.cells) {
+            grid.attach(&cell(text, class, 1.0), column, line, 1, 1);
+        }
+    }
+    gtk4::ScrolledWindow::builder()
+        .vscrollbar_policy(gtk4::PolicyType::Never)
+        .child(&grid)
+        .build()
 }

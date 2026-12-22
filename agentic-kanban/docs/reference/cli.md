@@ -365,7 +365,7 @@ The ticket needs a session with a worktree; if it has none, `ticket attach` crea
 
 ### `ticket review <slug> [--board <id>] [--json]`
 
-Prints a read-only review summary for one ticket in a single call: its title and column, its branch, the commits ahead of the board's base branch (`git log --oneline base..branch`), the diffstat, whether the branch rebases cleanly onto the base (using the same dry-run as `ticket land --dry-run`), the active session and its state, and the last worker note. `--json` prints the same summary as an object (`ticket`, `branch`, `base_branch`, `commits`, `diffstat`, `rebase_clean`, `active_session`, `last_worker_note`).
+Prints a read-only review summary for one ticket in a single call: its title and column, its branch, the commits ahead of the board's base branch (`git log --oneline base..branch`), the diffstat, whether the branch rebases cleanly onto the base (using the same dry-run as `ticket land --dry-run`), the active session and its state, the last worker note, and what the ticket took: tokens and estimated cost by model over all its attempts, with automatic reviews apart (see [tokens and cost](/guide/model-insights#tokens-and-cost)). `--json` prints the same summary as an object (`ticket`, `branch`, `base_branch`, `commits`, `diffstat`, `rebase_clean`, `active_session`, `last_worker_note`, `usage`). `usage` is the body of [`GET /api/tickets/{id}/usage`](/reference/api#get-api-tickets-id-usage).
 
 ### `ticket check <slug> [--board <id>] [--with <slug>...] [--branch <name>] [--timeout <duration>] [--json]`
 

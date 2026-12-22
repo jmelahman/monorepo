@@ -100,6 +100,9 @@ pub(crate) struct TicketInfoKey {
     pub reporter: String,
     pub labels: Vec<String>,
     pub body_text: String,
+    /// The TOKENS AND COST table and the lines under it.
+    pub usage_rows: Vec<crate::api::UsageRow>,
+    pub usage_notes: Vec<String>,
     /// The latest notes, as (author, at, text).
     pub notes: Vec<(String, String, String)>,
     pub stills: crate::ticket_view::StillPair,

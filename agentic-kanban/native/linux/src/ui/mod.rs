@@ -28,7 +28,7 @@ mod window;
 
 use crate::api::{
     ApiClient, Board, BoardState, DirectorStatus, FileTicket, InboxItem, InsightsResponse,
-    ProgressStill, QueueSummary, ResearchReport, ResearchReportSummary, UsageResponse,
+    ProgressStill, QueueSummary, ResearchReport, ResearchReportSummary, TicketUsage, UsageResponse,
 };
 use crate::config::AppConfig;
 use crate::protocol::{project_boards_for, staff_board};
@@ -115,6 +115,7 @@ pub(super) struct AppState {
     pub selected_reporter_filter: Option<String>,
     pub selected_ticket: Option<SelectedTicket>,
     pub selected_file_ticket: Option<FileTicket>,
+    pub selected_usage: Option<TicketUsage>,
     pub selected_diff: Option<TicketDiffState>,
     pub selected_tasks: Option<TicketTasksData>,
     pub ticket_tab: TicketTab,

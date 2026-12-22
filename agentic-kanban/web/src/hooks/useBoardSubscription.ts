@@ -33,6 +33,7 @@ export function useBoardSubscription(
           if (t?.slug) {
             qc.invalidateQueries({ queryKey: queryKeys.fileTicket(boardId, t.slug) });
           }
+          if (t?.id) qc.invalidateQueries({ queryKey: queryKeys.ticketUsage(t.id) });
           qc.invalidateQueries({ queryKey: queryKeys.progress(boardId) });
         }
       },

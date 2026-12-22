@@ -66,6 +66,7 @@ impl StudioWindow {
             st.ticket_tab = next_tab;
             if changed {
                 st.selected_file_ticket = None;
+                st.selected_usage = None;
                 st.selected_diff = None;
                 st.selected_tasks = None;
             }
@@ -187,6 +188,7 @@ impl StudioWindow {
                 close_ticket_state(selected_ticket, ticket_sidebar_open)
             };
             st.selected_file_ticket = None;
+            st.selected_usage = None;
             st.selected_diff = None;
             st.selected_tasks = None;
             changed
@@ -349,8 +351,51 @@ impl StudioWindow {
             TicketTab::Diff => self.fetch_selected_ticket_diff(sel.board_id, sel.ticket_id),
             TicketTab::Tasks => self.fetch_selected_ticket_tasks(sel.board_id, sel.ticket_id),
             TicketTab::Agent => self.refresh_worker_models(),
-            TicketTab::Terminal | TicketTab::Info => {}
+            TicketTab::Info => self.fetch_selected_usage(sel),
+            TicketTab::Terminal => {}
         }
+    }
+
+    /// Refetches the selected ticket's tokens when it lives on `board_id` and
+    /// they are on show.
+    pub(crate) fn refresh_selected_usage(self: &Rc<Self>, board_id: i64) {
+        let sel = {
+            let st = self.state.borrow();
+            if st.ticket_tab != TicketTab::Info {
+                return;
+            }
+            st.selected_ticket.clone()
+        };
+        if let Some(sel) = sel.filter(|s| s.board_id == board_id) {
+            self.fetch_selected_usage(sel);
+        }
+    }
+
+    fn fetch_selected_usage(self: &Rc<Self>, sel: SelectedTicket) {
+        let (api, connection) = {
+            let st = self.state.borrow();
+            let Some(api) = st.api.clone() else { return };
+            (api, st.connection.clone())
+        };
+        let ticket_id = sel.ticket_id;
+        let tokio = self.tokio.clone();
+        let weak = Rc::downgrade(self);
+        glib::MainContext::default().spawn_local(async move {
+            let res = tokio
+                .spawn(async move { api.ticket_usage(ticket_id).await })
+                .await;
+            let Some(s) = weak.upgrade() else { return };
+            // An older server has no such endpoint: the section stays away.
+            let Ok(Ok(usage)) = res else { return };
+            {
+                let mut st = s.state.borrow_mut();
+                if !st.connection.matches(&connection) || st.selected_ticket != Some(sel) {
+                    return;
+                }
+                st.selected_usage = Some(usage);
+            }
+            s.sync_ticket_view(false);
+        });
     }
 
     fn selected_worker(&self) -> Option<WorkerKey> {

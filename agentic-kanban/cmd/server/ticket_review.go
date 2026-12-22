@@ -1,6 +1,7 @@
 package server
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -15,6 +16,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/jmelahman/kanban/internal/api"
 	"github.com/jmelahman/kanban/internal/client"
 	"github.com/jmelahman/kanban/internal/kanbantoml"
 )
@@ -31,6 +33,9 @@ type ticketReview struct {
 	RebaseError    string         `json:"rebase_error,omitempty"`
 	ActiveSession  *reviewSession `json:"active_session,omitempty"`
 	LastWorkerNote *reviewNote    `json:"last_worker_note,omitempty"`
+	// Usage is the body of GET /api/tickets/{id}/usage, null when the server
+	// couldn't say.
+	Usage *api.TicketUsage `json:"usage"`
 }
 
 type reviewTicket struct {
@@ -62,7 +67,8 @@ func ticketReviewCmd(serverURL, boardIdent *string) *cobra.Command {
 		Long: `Print a read-only review summary for one ticket: its title and column,
 its branch, the commits ahead of the board's base branch, the diffstat,
 whether the branch rebases cleanly onto the base (using the land dry-run),
-the active session and its state, and the last worker note.`,
+the active session and its state, the last worker note, and the tokens of its
+work and automatic reviews by model, with an estimated cost at list prices.`,
 		Example: `  kanban ticket review fix-login
   kanban ticket review fix-login --board 3 --json`,
 		Args: cobra.ExactArgs(1),
@@ -216,6 +222,13 @@ func runTicketReview(ctx context.Context, c *client.Client, out io.Writer, board
 		}
 	}
 
+	if raw, err := c.TicketUsage(ctx, ticket.ID); err == nil {
+		var u api.TicketUsage
+		if json.Unmarshal(raw, &u) == nil {
+			review.Usage = &u
+		}
+	}
+
 	if asJSON {
 		return writeJSONOut(out, review)
 	}
@@ -330,7 +343,53 @@ func writeTicketReview(out io.Writer, r ticketReview) error {
 		n := r.LastWorkerNote
 		fmt.Fprintf(out, "last worker note: %s %s: %s\n", n.At.Format("2006-01-02 15:04"), n.Author, oneLine(n.Text, 300))
 	}
+	writeTicketUsage(out, r.Usage)
 	return nil
+}
+
+func writeTicketUsage(out io.Writer, u *api.TicketUsage) {
+	if u == nil || u.Known == "unknown" {
+		fmt.Fprint(out, "tokens: unknown")
+		if u != nil && u.Note != "" {
+			fmt.Fprintf(out, " (%s)", u.Note)
+		}
+		fmt.Fprintln(out)
+		return
+	}
+	split := func(name string, s api.UsageSplit) {
+		if len(s.Models) == 0 {
+			return
+		}
+		fmt.Fprintf(out, "%s: %s\n", name, usageCostText(s.UsageTotals, false))
+		for _, m := range s.Models {
+			fmt.Fprintf(out, "  %s: %s; %s new in, %s cache read, %s cache written, %s out\n",
+				cmp.Or(m.Model, "unknown model"), usageCostText(m.UsageTotals, false), formatTokens(m.InputTokens),
+				formatTokens(m.CacheReadTokens), formatTokens(m.CacheWriteTokens), formatTokens(m.OutputTokens))
+		}
+	}
+	fmt.Fprintf(out, "cost: %s\n", usageCostText(u.Total, u.Known != "full"))
+	split("work", u.Work)
+	split("automatic reviews", u.Reviews)
+	fmt.Fprintf(out, "costs are estimates at public API list prices of %s, not what you pay\n", u.PricesChecked)
+	if u.Note != "" {
+		fmt.Fprintln(out, u.Note)
+	}
+}
+
+// usageCostText is a cost in dollars. The web's costText and the Linux app's
+// cost_text say it the same way.
+func usageCostText(t api.UsageTotals, partial bool) string {
+	if t.CostUSD == nil {
+		return "no list price"
+	}
+	text := fmt.Sprintf("$%.2f", *t.CostUSD)
+	if *t.CostUSD > 0 && *t.CostUSD < 0.01 {
+		text = fmt.Sprintf("$%.4f", *t.CostUSD)
+	}
+	if partial || t.UnpricedTokens > 0 {
+		return "at least " + text
+	}
+	return text
 }
 
 func cmpOrDash(s string) string {
