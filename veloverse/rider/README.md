@@ -63,6 +63,9 @@ for asset in rider bike_parts; do
 done
 ```
 
+`OC_STAGE=patch` (with `OC_RIDER_DEST`) applies only the material and texture settings to an
+imported rider, in place: the mesh and takes are left alone, and it needs no export.
+
 Check the assign logs for four takes, seven rider slots, nine bike parts and no unpainted
 slots. The archive is temporary (scratch age and size limits apply;
 `touch` a `.keep` file in the ticket's scratch folder to hold it). To roll back with
@@ -442,6 +445,9 @@ to charcoal for older exports.
   slot with a vector parameter per channel, and set them on a dynamic material instance:
   skin tone and hair on `M_Skin`, the kit colours on `M_Kit`. Both slots use the same body
   textures, so both can share one parent material.
+- **Settings the importer owns:** the rider's textures are never streamed, so the borders stay
+  at full resolution, and the shorts are matte (`SHORTS_ROUGH`, `SHORTS_SPECULAR` in
+  `import_rider.py`, by the shorts mask), whatever the roughness map says there.
 - **Other uniforms:** a design that keeps these regions is only a new set of colours. A new
   cut (longer sleeves, a different panel) is a change to `BodyMap.labels` in
   `build_rider.py` and a rebuild; the UVs and skeleton don't change, so a new set of body
