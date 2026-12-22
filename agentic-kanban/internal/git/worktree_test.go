@@ -324,6 +324,100 @@ func TestDiffAgainstBaseExcludeUntracked(t *testing.T) {
 	}
 }
 
+func TestWorktreeCleanBlockedIgnoreUntracked(t *testing.T) {
+	newRepo := func(t *testing.T) string {
+		t.Helper()
+		repo := initBareishRepo(t)
+		mustGit(t, repo, "config", "user.name", "Seed")
+		mustGit(t, repo, "config", "user.email", "seed@example.com")
+		if err := os.MkdirAll(filepath.Join(repo, "sub", ".agents"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		writeAndCommit(t, repo, "main", "sub/main.go", "package sub\n", "init")
+		return repo
+	}
+	write := func(t *testing.T, repo, rel, body string) {
+		t.Helper()
+		full := filepath.Join(repo, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(full, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	t.Run("only ignored untracked file in subfolder is clean", func(t *testing.T) {
+		repo := newRepo(t)
+		write(t, repo, "sub/.agents/hooks.json", "{}\n")
+		write(t, repo, "sub/.claude/settings.local.json", "{}\n")
+		if _, reason := worktreeCleanBlocked(repo); reason == "" {
+			t.Fatal("expected blocked without ignoreUntracked")
+		}
+		if exists, reason := worktreeCleanBlocked(repo, "sub/.agents/hooks.json", "sub/.claude/settings.local.json"); !exists || reason != "" {
+			t.Fatalf("worktreeCleanBlocked = (%v, %q), want (true, \"\")", exists, reason)
+		}
+	})
+
+	t.Run("extra untracked file in same directory blocks", func(t *testing.T) {
+		repo := newRepo(t)
+		write(t, repo, "sub/.agents/hooks.json", "{}\n")
+		write(t, repo, "sub/.agents/extra.txt", "keep\n")
+		if _, reason := worktreeCleanBlocked(repo, "sub/.agents/hooks.json"); reason == "" {
+			t.Fatal("expected blocked with extra untracked file beside ignored hook file")
+		}
+	})
+
+	t.Run("staged ignored path blocks", func(t *testing.T) {
+		repo := newRepo(t)
+		write(t, repo, "sub/.agents/hooks.json", "{}\n")
+		mustGit(t, repo, "add", "sub/.agents/hooks.json")
+		if _, reason := worktreeCleanBlocked(repo, "sub/.agents/hooks.json"); reason == "" {
+			t.Fatal("expected blocked when hook file is staged")
+		}
+	})
+
+	t.Run("tracked modified ignored path blocks", func(t *testing.T) {
+		repo := newRepo(t)
+		writeAndCommit(t, repo, "main", "sub/.agents/hooks.json", "{\"v\":1}\n", "track hooks")
+		write(t, repo, "sub/.agents/hooks.json", "{\"v\":2}\n")
+		if _, reason := worktreeCleanBlocked(repo, "sub/.agents/hooks.json"); reason == "" {
+			t.Fatal("expected blocked when tracked hook file is modified")
+		}
+	})
+
+	t.Run("deleted from index and recreated untracked blocks", func(t *testing.T) {
+		repo := newRepo(t)
+		writeAndCommit(t, repo, "main", "sub/.agents/hooks.json", "{\"v\":1}\n", "track hooks")
+		mustGit(t, repo, "rm", "--cached", "-q", "sub/.agents/hooks.json")
+		if _, reason := worktreeCleanBlocked(repo, "sub/.agents/hooks.json"); reason == "" {
+			t.Fatal("expected blocked when tracked hook file is removed from index and left untracked")
+		}
+	})
+
+	t.Run("same filename outside ignored subfolder blocks", func(t *testing.T) {
+		repo := newRepo(t)
+		write(t, repo, "sub/.agents/hooks.json", "{}\n")
+		write(t, repo, ".agents/hooks.json", "{}\n")
+		if _, reason := worktreeCleanBlocked(repo, "sub/.agents/hooks.json"); reason == "" {
+			t.Fatal("expected blocked when root .agents/hooks.json is untracked")
+		}
+	})
+
+	t.Run("nested git repo under .agents blocks", func(t *testing.T) {
+		repo := newRepo(t)
+		write(t, repo, "sub/.agents/hooks.json", "{}\n")
+		nested := filepath.Join(repo, "sub", ".agents", "nested")
+		if err := os.MkdirAll(nested, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		mustGit(t, "", "init", "-q", nested)
+		if _, reason := worktreeCleanBlocked(repo, "sub/.agents/hooks.json"); reason == "" {
+			t.Fatal("expected blocked when nested git repo exists under .agents/")
+		}
+	})
+}
+
 // TestReadBaseFile checks that the "old" side of the diff is read from the
 // merge-base — original content for a tracked file (ignoring both the worktree
 // edit and post-divergence base movement), and "not found" for files that

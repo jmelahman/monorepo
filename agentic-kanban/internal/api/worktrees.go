@@ -96,7 +96,10 @@ func (h *handlers) cleanupSessionWorktree(ctx context.Context, sess *db.Session,
 	if landedBranch == sess.BranchName {
 		source = sourceSHA
 	}
-	blocked := git.WorktreeRemovalBlockedWithSource(paths.RepoPath, sess.WorktreePath, sess.BranchName, base, source)
+	// Share the same hook-file list the review diff uses so unedited kanban-written
+	// hook files under project_dir don't block cleanup in repos without .gitignore.
+	hookFiles := session.KanbanHookFiles(sess.WorktreePath, paths.ProjectDir)
+	blocked := git.WorktreeRemovalBlockedWithSource(paths.RepoPath, sess.WorktreePath, sess.BranchName, base, source, hookFiles...)
 	return h.removeSessionWorktree(ctx, sess, b, paths.RepoPath, base, blocked, []string{sess.BranchName})
 }
 
@@ -136,7 +139,8 @@ func (h *handlers) cleanupPruneSessionWorktree(ctx context.Context, sess *db.Ses
 	if !paths.HasRepo || paths.RepoPath == "" || sess.WorktreePath == "" {
 		return worktreeCleanupOutcome{SkippedReason: "session has no worktree in a git repository"}
 	}
-	blocked := git.WorktreePruneBlocked(paths.RepoPath, sess.WorktreePath, sess.BranchName, base)
+	hookFiles := session.KanbanHookFiles(sess.WorktreePath, paths.ProjectDir)
+	blocked := git.WorktreePruneBlocked(paths.RepoPath, sess.WorktreePath, sess.BranchName, base, hookFiles...)
 	if blocked != "" {
 		return worktreeCleanupOutcome{SkippedReason: blocked}
 	}
@@ -641,7 +645,8 @@ func (h *handlers) pruneSessionWorktree(ctx context.Context, b *db.Board, base s
 	if key != "" && seen[key] {
 		return
 	}
-	if blocked := git.WorktreePruneBlocked(b.RepoPath, path, sess.BranchName, base); blocked != "" {
+	paths := session.ResolvePaths(b, sess)
+	if blocked := git.WorktreePruneBlocked(b.RepoPath, path, sess.BranchName, base, session.KanbanHookFiles(path, paths.ProjectDir)...); blocked != "" {
 		if key != "" {
 			seen[key] = true
 		}
@@ -777,7 +782,8 @@ func (h *handlers) pruneOrphanPath(ctx context.Context, b *db.Board, base string
 }
 
 func (h *handlers) pruneOrphanWorktree(b *db.Board, base string, dryRun bool, p, key string, size int64, branch string, keep func(reason string, warn bool), seen map[string]bool, res *worktreePruneResult) {
-	if blocked := git.WorktreeRemovalBlocked(b.RepoPath, p, branch, base); blocked != "" {
+	paths := session.ResolvePaths(b, nil)
+	if blocked := git.WorktreeRemovalBlocked(b.RepoPath, p, branch, base, session.KanbanHookFiles(p, paths.ProjectDir)...); blocked != "" {
 		keep("kept: "+blocked, true)
 		return
 	}

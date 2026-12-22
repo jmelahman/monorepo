@@ -441,10 +441,12 @@ func BranchMergedIntoBase(repoPath, base, branch string) (bool, error) {
 
 // worktreeCleanBlocked reports whether worktreePath exists as a real
 // directory and why cleanup must be refused, failing closed on any inspection
-// error. Untracked non-ignored files count as work too.
+// error. Untracked non-ignored files count as work too, except strictly
+// untracked paths explicitly listed in ignoreUntracked (used for kanban's own
+// unedited hook files).
 //
 // See REGRESSIONS.md: "Cleaning worktrees after landing".
-func worktreeCleanBlocked(worktreePath string) (bool, string) {
+func worktreeCleanBlocked(worktreePath string, ignoreUntracked ...string) (bool, string) {
 	info, err := os.Lstat(worktreePath)
 	if errors.Is(err, fs.ErrNotExist) {
 		return false, ""
@@ -458,7 +460,7 @@ func worktreeCleanBlocked(worktreePath string) (bool, string) {
 	if !info.IsDir() {
 		return true, "worktree path is not a directory"
 	}
-	clean, err := IsClean(worktreePath)
+	clean, err := isCleanIgnoringUntracked(worktreePath, ignoreUntracked)
 	if err != nil {
 		return true, fmt.Sprintf("check worktree changes: %v", err)
 	}
@@ -470,9 +472,10 @@ func worktreeCleanBlocked(worktreePath string) (bool, string) {
 
 // WorktreeRemovalBlocked returns a non-empty reason when removing worktreePath
 // and branch would lose work: uncommitted changes or untracked files in the
-// worktree, or commits on branch whose patch isn't in base.
-func WorktreeRemovalBlocked(repoPath, worktreePath, branch, base string) string {
-	return WorktreeRemovalBlockedWithSource(repoPath, worktreePath, branch, base, "")
+// worktree (except strictly untracked paths listed in ignoreUntracked), or
+// commits on branch whose patch isn't in base.
+func WorktreeRemovalBlocked(repoPath, worktreePath, branch, base string, ignoreUntracked ...string) string {
+	return WorktreeRemovalBlockedWithSource(repoPath, worktreePath, branch, base, "", ignoreUntracked...)
 }
 
 // WorktreeRemovalBlockedWithSource is WorktreeRemovalBlocked for a branch that
@@ -484,11 +487,11 @@ func WorktreeRemovalBlocked(repoPath, worktreePath, branch, base string) string 
 // (for example another branch checked out or commits left on a detached HEAD),
 // it is kept even if the new tip happens to be merged, since the new work was
 // not what the landing replayed.
-func WorktreeRemovalBlockedWithSource(repoPath, worktreePath, branch, base, sourceSHA string) string {
+func WorktreeRemovalBlockedWithSource(repoPath, worktreePath, branch, base, sourceSHA string, ignoreUntracked ...string) string {
 	worktreeExists := false
 	if worktreePath != "" {
 		var blocked string
-		worktreeExists, blocked = worktreeCleanBlocked(worktreePath)
+		worktreeExists, blocked = worktreeCleanBlocked(worktreePath, ignoreUntracked...)
 		if blocked != "" {
 			return blocked
 		}
@@ -530,14 +533,14 @@ func WorktreeRemovalBlockedWithSource(repoPath, worktreePath, branch, base, sour
 
 // WorktreePruneBlocked returns a non-empty reason when pruning worktreePath
 // for a Done ticket would lose work: uncommitted changes or untracked files
-// in the worktree, or commits on the branch checked out there (its HEAD)
-// whose patch isn't in base. It does not block on the session's original
-// branch, whose commits are kept on that branch unless already contained in
-// base or HEAD. When the worktree is absent it checks branch as
-// WorktreeRemovalBlocked does.
-func WorktreePruneBlocked(repoPath, worktreePath, branch, base string) string {
+// in the worktree (except strictly untracked paths listed in ignoreUntracked),
+// or commits on the branch checked out there (its HEAD) whose patch isn't in
+// base. It does not block on the session's original branch, whose commits are
+// kept on that branch unless already contained in base or HEAD. When the
+// worktree is absent it checks branch as WorktreeRemovalBlocked does.
+func WorktreePruneBlocked(repoPath, worktreePath, branch, base string, ignoreUntracked ...string) string {
 	if worktreePath != "" {
-		exists, blocked := worktreeCleanBlocked(worktreePath)
+		exists, blocked := worktreeCleanBlocked(worktreePath, ignoreUntracked...)
 		if blocked != "" {
 			return blocked
 		}

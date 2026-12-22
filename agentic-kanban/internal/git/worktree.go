@@ -266,6 +266,54 @@ func isClean(worktreePath string, untrackedIsDirty bool) (bool, error) {
 	return strings.TrimSpace(out.String()) == "", nil
 }
 
+// isCleanIgnoringUntracked reports whether the worktree has no uncommitted
+// changes other than strictly untracked files whose exact worktree-relative
+// paths appear in ignoreUntracked. --untracked-files=all expands directories
+// so an extra file beside an ignored one still marks the worktree dirty, and
+// -z avoids path quoting. Any tracked/staged/index/HEAD entry still blocks.
+func isCleanIgnoringUntracked(worktreePath string, ignoreUntracked []string) (bool, error) {
+	if len(ignoreUntracked) == 0 {
+		return IsClean(worktreePath)
+	}
+	out, err := captureGit("-C", worktreePath, "status", "--porcelain", "-z", "--untracked-files=all")
+	if err != nil {
+		return false, err
+	}
+	if out == "" {
+		return true, nil
+	}
+	var untracked []string
+	for entry := range strings.SplitSeq(out, "\x00") {
+		if entry == "" {
+			continue
+		}
+		if len(entry) < 4 || entry[2] != ' ' || entry[:2] != "??" {
+			return false, nil
+		}
+		untracked = append(untracked, entry[3:])
+	}
+	if len(untracked) == 0 {
+		return true, nil
+	}
+	skips, err := untrackedExcludes(worktreePath, "", ignoreUntracked)
+	if err != nil {
+		return false, err
+	}
+	if len(skips) == 0 {
+		return false, nil
+	}
+	allowed := make(map[string]struct{}, len(skips))
+	for _, p := range skips {
+		allowed[p] = struct{}{}
+	}
+	for _, p := range untracked {
+		if _, ok := allowed[p]; !ok {
+			return false, nil
+		}
+	}
+	return true, nil
+}
+
 // CurrentHead returns the abbreviated SHA at HEAD.
 func CurrentHead(repoPath, ref string) (string, error) {
 	if ref == "" {

@@ -31,8 +31,8 @@ var worktreeHookSpecs = []worktreeHookSpec{
 // kanban-managed hook/settings files under worktreePath/<projectDir> whose
 // current contents byte-for-byte match a template kanban writes (current or
 // legacy). Files that are absent, replaced by user content, modified, or
-// reached through a symlink are omitted so the review diff never hides user
-// work.
+// reached through a symlink are omitted so the review diff and worktree
+// cleanup never hide or remove user work.
 func KanbanHookFiles(worktreePath, projectDir string) []string {
 	if worktreePath == "" {
 		return nil

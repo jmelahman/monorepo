@@ -1287,3 +1287,223 @@ func TestLandDoneKeepsWorktreeWhenWorktreeHeadDiffersFromSource(t *testing.T) {
 		}
 	})
 }
+
+func TestWorktreeCleanupWithKanbanHookFilesInSubproject(t *testing.T) {
+	const projectDir = "services/api"
+	const hooksRel = "services/api/.agents/hooks.json"
+
+	setup := func(t *testing.T, title string, trackHooks bool) (*testEnv, *db.Board, *db.Ticket, db.Session, int64) {
+		t.Helper()
+		redirectUserConfig(t)
+		e := newEnv(t)
+		mustGit(t, e.repoPath, "branch", "-M", "master")
+		if err := os.MkdirAll(filepath.Join(e.repoPath, filepath.FromSlash(projectDir)), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		commitFile(t, e.repoPath, projectDir+"/main.go", "package api\n", "add subproject")
+		if trackHooks {
+			if err := os.MkdirAll(filepath.Join(e.repoPath, projectDir, ".agents"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			commitFile(t, e.repoPath, hooksRel, "{\"tracked\":true}\n", "track hooks")
+		}
+		if _, err := os.Stat(filepath.Join(e.repoPath, ".gitignore")); !os.IsNotExist(err) {
+			t.Fatalf("expected repo without .gitignore, stat err = %v", err)
+		}
+		b := &db.Board{
+			Name:         "Hooks " + title,
+			Slug:         "hooks-subproj",
+			RepoPath:     e.repoPath,
+			WorktreeRoot: filepath.Join(e.dir, "worktrees", "hooks-subproj"),
+			BaseBranch:   "master",
+			ProjectDir:   projectDir,
+		}
+		if err := e.store.CreateBoard(context.Background(), b); err != nil {
+			t.Fatal(err)
+		}
+		tk := e.seedTicket(b, title)
+		resp := e.post(fmt.Sprintf("/api/tickets/%d/session", tk.ID), nil)
+		assertStatus(t, resp, http.StatusCreated)
+		sess := decodeJSON[db.Session](t, resp)
+
+		// Commit work without staging kanban's hook files so they stay untracked.
+		commitFile(t, sess.WorktreePath, projectDir+"/work.txt", "work for "+title+"\n", "feat: "+title)
+
+		cols, err := e.store.ListColumns(context.Background(), b.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var doneID int64
+		for _, c := range cols {
+			if strings.EqualFold(c.Name, "Done") {
+				doneID = c.ID
+			}
+		}
+		if doneID == 0 {
+			t.Fatal("default board has no Done column")
+		}
+		return e, b, tk, sess, doneID
+	}
+
+	cases := []struct {
+		name       string
+		trackHooks bool
+		mutate     func(t *testing.T, wt string)
+		wantRemove bool
+	}{
+		{
+			name:       "only kanban hook files",
+			wantRemove: true,
+		},
+		{
+			name: "edited hooks.json",
+			mutate: func(t *testing.T, wt string) {
+				writeFile(t, wt, hooksRel, "{\"edited\":true}\n")
+			},
+			wantRemove: false,
+		},
+		{
+			name: "extra file in .agents",
+			mutate: func(t *testing.T, wt string) {
+				writeFile(t, wt, projectDir+"/.agents/extra.txt", "keep me\n")
+			},
+			wantRemove: false,
+		},
+		{
+			name:       "tracked hooks.json with changes",
+			trackHooks: true,
+			mutate: func(t *testing.T, wt string) {
+				writeFile(t, wt, hooksRel, "{\"tracked\":false}\n")
+			},
+			wantRemove: false,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run("land/"+tc.name, func(t *testing.T) {
+			e, b, tk, sess, _ := setup(t, "Land "+tc.name, tc.trackHooks)
+			if tc.mutate != nil {
+				tc.mutate(t, sess.WorktreePath)
+			}
+			// Sanity check: the repo truly has no .gitignore.
+			if _, err := os.Stat(filepath.Join(sess.WorktreePath, ".gitignore")); !os.IsNotExist(err) {
+				t.Fatalf("expected worktree without .gitignore, stat err = %v", err)
+			}
+			path := fmt.Sprintf("/api/boards/%d/tickets/%s/land", b.ID, tk.Slug)
+			resp := e.sendAs(http.MethodPost, path, map[string]any{"move_to_done": true}, map[string]string{
+				api.ActorHeader: director.Actor,
+			})
+			assertStatus(t, resp, http.StatusOK)
+			res := decodeJSON[client.LandResult](t, resp)
+
+			if tc.wantRemove {
+				if res.RemovedWorktree != sess.WorktreePath {
+					t.Fatalf("removed_worktree = %q, want %q (warnings=%v)", res.RemovedWorktree, sess.WorktreePath, res.Warnings)
+				}
+				if len(res.Warnings) != 0 {
+					t.Fatalf("expected no warnings on clean removal with kanban hook files, got %v", res.Warnings)
+				}
+				if _, err := os.Stat(sess.WorktreePath); !os.IsNotExist(err) {
+					t.Fatalf("worktree still exists after land: %v", err)
+				}
+				if branchExists(t, e.repoPath, sess.BranchName) {
+					t.Fatalf("branch %s still exists after land", sess.BranchName)
+				}
+			} else {
+				if res.RemovedWorktree != "" {
+					t.Fatalf("removed_worktree = %q, want empty (warnings=%v)", res.RemovedWorktree, res.Warnings)
+				}
+				if !strings.Contains(strings.Join(res.Warnings, " "), "uncommitted changes or untracked files") {
+					t.Fatalf("warnings = %v, want uncommitted/untracked warning", res.Warnings)
+				}
+				if _, err := os.Stat(sess.WorktreePath); err != nil {
+					t.Fatalf("worktree should be kept: %v", err)
+				}
+				if !branchExists(t, e.repoPath, sess.BranchName) {
+					t.Fatalf("branch %s should be kept", sess.BranchName)
+				}
+			}
+			fresh, err := e.store.GetSession(context.Background(), sess.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if (fresh.WorktreeCleanedAt != nil) != tc.wantRemove {
+				t.Fatalf("WorktreeCleanedAt = %v, wantRemoved = %v", fresh.WorktreeCleanedAt, tc.wantRemove)
+			}
+		})
+
+		t.Run("prune/"+tc.name, func(t *testing.T) {
+			e, b, tk, sess, doneID := setup(t, "Prune "+tc.name, tc.trackHooks)
+			mustGit(t, e.repoPath, "merge", "--ff-only", sess.BranchName)
+			maxPos, err := e.store.MaxTicketPosition(context.Background(), doneID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := e.store.MoveTicket(context.Background(), tk.ID, doneID, maxPos+1); err != nil {
+				t.Fatal(err)
+			}
+			if tc.mutate != nil {
+				tc.mutate(t, sess.WorktreePath)
+			}
+
+			postPrune := func(dryRun bool) client.WorktreePruneResult {
+				resp := e.sendAs(http.MethodPost, "/api/worktrees/prune", client.PruneWorktreesArgs{
+					Board:  b.ID,
+					DryRun: dryRun,
+				}, map[string]string{api.ActorHeader: director.Actor})
+				assertStatus(t, resp, http.StatusOK)
+				return decodeJSON[client.WorktreePruneResult](t, resp)
+			}
+
+			dry := postPrune(true)
+			dryEntry := findPruneEntry(dry, sess.WorktreePath)
+			if dryEntry == nil {
+				t.Fatalf("dry-run missing %s: %+v", sess.WorktreePath, dry.Entries)
+			}
+			wantAction := "keep"
+			if tc.wantRemove {
+				wantAction = "remove"
+			}
+			if dryEntry.Action != wantAction || dryEntry.Removed {
+				t.Fatalf("dry-run entry = %+v, want action %s removed false", dryEntry, wantAction)
+			}
+
+			live := postPrune(false)
+			entry := findPruneEntry(live, sess.WorktreePath)
+			if entry == nil {
+				t.Fatalf("prune missing %s: %+v", sess.WorktreePath, live.Entries)
+			}
+			if tc.wantRemove {
+				if entry.Action != "remove" || !entry.Removed {
+					t.Fatalf("prune entry = %+v, want removed remove (warnings=%v)", entry, live.Warnings)
+				}
+				if len(live.Warnings) != 0 {
+					t.Fatalf("expected no warnings on clean prune with kanban hook files, got %v", live.Warnings)
+				}
+				if _, err := os.Stat(sess.WorktreePath); !os.IsNotExist(err) {
+					t.Fatalf("worktree still exists after prune: %v", err)
+				}
+				if branchExists(t, e.repoPath, sess.BranchName) {
+					t.Fatalf("branch %s still exists after prune", sess.BranchName)
+				}
+			} else {
+				if entry.Action != "keep" || entry.Removed || !strings.Contains(entry.Reason, "uncommitted changes or untracked files") {
+					t.Fatalf("prune entry = %+v, want keep with uncommitted/untracked reason", entry)
+				}
+				if _, err := os.Stat(sess.WorktreePath); err != nil {
+					t.Fatalf("worktree should be kept: %v", err)
+				}
+				if !branchExists(t, e.repoPath, sess.BranchName) {
+					t.Fatalf("branch %s should be kept", sess.BranchName)
+				}
+			}
+			fresh, err := e.store.GetSession(context.Background(), sess.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if (fresh.WorktreeCleanedAt != nil) != tc.wantRemove {
+				t.Fatalf("WorktreeCleanedAt = %v, wantRemoved = %v", fresh.WorktreeCleanedAt, tc.wantRemove)
+			}
+		})
+	}
+}
