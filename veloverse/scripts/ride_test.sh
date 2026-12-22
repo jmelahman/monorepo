@@ -87,6 +87,12 @@ if [[ -n ${OC_RIDE_CSV:-} || " ${*:4}" == *" -csvCaptureFrames="* ]]; then
 fi
 grep -a -E "RIDE |Error|Fatal" ride_test.log | grep -v "LogPython" | cut -c30- | tail -30
 ls "$OUT"
+# The game draws the default material where one lacks a usage flag, which the editor hides.
+if grep -a -q "missing usage flag" ride_test.log; then
+	echo "ride_test: a material lacks a usage flag, so the game drew the default material:" >&2
+	grep -a -o "Material [^ ]* missing usage flag [A-Za-z]*" ride_test.log | sort -u >&2
+	missing=1
+fi
 if [ "$status" -eq 124 ]; then
 	echo "ride_test: the game was stopped at its ${OC_TIMEOUT:-900} s limit (OC_TIMEOUT)" >&2
 elif [ "$status" -ne 0 ]; then

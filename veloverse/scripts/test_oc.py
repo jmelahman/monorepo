@@ -15,9 +15,10 @@ import sys
 import tempfile
 import time
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 import bike_paint
+import pytest
 import route_regions
 import ue_config
 
@@ -1584,6 +1585,32 @@ def test_route_regions_snapping():
             except SystemExit as e:
                 assert e.code == oc.FAILED
         assert "unknown route 'missing'" in err.getvalue()
+
+
+def test_instances_refuse_a_material_without_the_instancing_flag():
+    path = os.path.join(os.path.dirname(__file__), "ue_lib.py")
+    spec = importlib.util.spec_from_file_location("ue_lib_flags", path)
+    lib = importlib.util.module_from_spec(spec)
+    with patch.dict(sys.modules, {"unreal": MagicMock()}):
+        spec.loader.exec_module(lib)
+
+    def material(path, flagged):
+        made = MagicMock()
+        base = made.get_base_material.return_value
+        base.get_editor_property.return_value = flagged
+        base.get_path_name.return_value = path
+        return made
+
+    mesh = MagicMock()
+    slot = mesh.get_editor_property.return_value = [MagicMock()]
+    slot[0].get_editor_property.return_value = material("/Game/Bare", False)
+    assert lib.unflagged(mesh) == ["/Game/Bare"]
+    assert lib.unflagged(mesh, {0: material("/Game/Ok", True)}) == []
+
+    parts = lib.Instances("Rail")
+    parts.pending["/Game/Cube"] = (mesh, [object()])
+    with pytest.raises(RuntimeError, match="/Game/Bare"):
+        parts.commit()
 
 
 if __name__ == "__main__":

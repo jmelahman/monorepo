@@ -944,7 +944,7 @@ def timber_material(name, stretch):
     """Weathered timber for the fence and the bench: grey-brown with grain along the local axis
     that `stretch` shortens, damp and darker near the ground."""
     saved = _saved(f"{FOLDER}/Rail/{name}")
-    if saved is not None:
+    if saved is not None and saved.get_editor_property("used_with_instanced_static_meshes"):
         return saved
     g = lib.Graph(name, f"{FOLDER}/Rail")
     local = g.node(unreal.MaterialExpressionLocalPosition)
@@ -958,6 +958,8 @@ def timber_material(name, stretch):
     colour = g.lerp(colour, g.mul(colour, g.const((0.5, 0.52, 0.45))), damp)
     rough = g.lerp(g.const(0.88), g.const(0.95), moss)
     g.output(colour, rough=rough, specular=0.3, metallic=0.0)
+    # rails() draws the fence as instances: without this the game shows the default material.
+    g.material.set_editor_property("used_with_instanced_static_meshes", True)
     return g.finish()
 
 

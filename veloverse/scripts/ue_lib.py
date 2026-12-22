@@ -346,6 +346,18 @@ def mesh_actor(
     return actor
 
 
+def unflagged(mesh, overrides=None):
+    """The base materials `mesh` would be drawn with (`overrides`: {slot: material}) that lack the
+    instancing usage flag. The editor draws them anyway; the game draws the default material."""
+    missing = set()
+    for index, slot in enumerate(mesh.get_editor_property("static_materials")):
+        material = (overrides or {}).get(index) or slot.get_editor_property("material_interface")
+        base = material.get_base_material() if material else None
+        if base and not base.get_editor_property("used_with_instanced_static_meshes"):
+            missing.add(base.get_path_name())
+    return sorted(missing)
+
+
 class Instances:
     """Instanced static meshes grouped under one actor per mesh, for anything placed in
     thousands."""
@@ -369,6 +381,18 @@ class Instances:
         {slot: material}. `wpo` is the distance in cm past which the material's world position
         offset (wind) stops being evaluated, or False for none at all."""
         total = 0
+        missing = sorted(
+            {
+                name
+                for path, (mesh, _) in self.pending.items()
+                for name in unflagged(mesh, (materials or {}).get(path))
+            }
+        )
+        if missing:
+            raise RuntimeError(
+                f"instances {self.folder}: no InstancedStaticMeshes usage flag on "
+                + ", ".join(missing)
+            )
         for path, (mesh, transforms) in self.pending.items():
             actor = spawn(
                 unreal.Actor,
