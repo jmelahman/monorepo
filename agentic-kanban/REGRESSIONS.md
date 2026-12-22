@@ -1421,6 +1421,16 @@ uvx-downloaded generic Linux binary (such as ruff) still cannot start on
 NixOS; provide those tools from the project devShell (Nix-native ruff and
 Chromium) instead of relying on uvx.
 
+### devShell prek needs the FHS sandbox
+
+prek downloads prebuilt Linux binaries (ruff, ty, zizmor, uv, rustup) that
+cannot start on NixOS outside an FHS environment. The devShell wraps `pkgs.prek`
+in `buildFHSEnv` (with `/lib64`, the C linker, libffi, zlib and OpenSSL),
+mirroring `nixos/modules/common.nix`; keep it wrapped rather than exposing
+`pkgs.prek` directly, which shadows the system FHS wrapper and breaks those
+hooks. A full `prek run --all-files` in the devShell should not report
+`Could not start dynamically linked executable` or fail to install rustup.
+
 ### Bun node_modules symlinks need their ignore state repaired
 
 `PrepareBunNodeModules` must ensure the `node_modules` symlink is ignored

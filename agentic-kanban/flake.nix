@@ -77,6 +77,26 @@
       devShells = forAllSystems (
         pkgs:
         let
+          # prek downloads prebuilt Linux binaries (ruff, ty, zizmor, uv, rustup).
+          # Run it in an FHS sandbox that provides /lib64 so they work, rather
+          # than making them runnable system-wide with nix-ld. Mirrors the
+          # system wrapper in nixos/modules/common.nix.
+          # See REGRESSIONS.md: "devShell prek needs the FHS sandbox".
+          prekFhs = pkgs.buildFHSEnv {
+            name = "prek";
+            targetPkgs = p: [
+              p.prek
+              p.gcc # `cc` linker for rust hooks built from source
+              p.stdenv.cc.cc.lib
+              p.libffi # loaded at runtime by local-ai-detection's go tests
+              p.zlib
+              p.openssl
+            ];
+            # uv's downloaded Python looks for /etc/ssl/cert.pem, which NixOS lacks.
+            profile = "export SSL_CERT_FILE=/etc/ssl/certs/ca-bundle.crt";
+            runScript = "prek";
+          };
+
           # benchstat is not in nixpkgs; pin the same revision scripts/perf/check.sh
           # falls back to with `go run`, so a fresh devShell never needs the proxy.
           benchstat = pkgs.buildGoModule {
@@ -114,7 +134,7 @@
               curl
               git
               golangci-lint
-              prek
+              prekFhs
               procps
               shellcheck
               shfmt
