@@ -553,7 +553,13 @@ is internal and kept out of the published `docs/` site.
   rebases) must be kept with a warning. `git status --porcelain` with untracked
   files included is the gate; inspection errors fail safe by keeping the
   worktree. Check safety before stopping the session so a skipped cleanup
-  leaves a working session alone. For `Done` tickets, `worktree prune` checks
+  leaves a working session alone. Landing's own cleanup also skips a session
+  that is still running, and knows the exact source commit (`source_sha`) it
+  rebased: when the branch still points at it and the worktree is clean, keep
+  cleaning up even if the rebase changed the commit's patch id so `git cherry`
+  lists it as missing. If the branch moved after landing started, keep it with
+  a warning; never guess that a previously landed patch-id mismatch is safe.
+  For `Done` tickets, `worktree prune` checks
   the branch checked out in the worktree (its HEAD), because work landed
   through a separate `<branch>-land` branch leaves the original branch on
   stale pre-rebase commits. It removes the HEAD branch and keeps the original

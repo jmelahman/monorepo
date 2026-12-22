@@ -163,7 +163,7 @@ func (h *handlers) landTicket(w http.ResponseWriter, r *http.Request) {
 		resp.MovedToDone = h.markTicketLandedDone(ctx, b, t, slug, actor, res)
 		if t != nil {
 			if sess, err := h.store.GetSessionByTicket(ctx, t.ID); err == nil && sess != nil {
-				out := h.cleanupSessionWorktree(ctx, sess, b, base)
+				out := h.cleanupSessionWorktree(ctx, sess, b, base, res.Branch, res.SourceSHA)
 				resp.RemovedWorktree = out.RemovedPath
 				resp.Warnings = append(resp.Warnings, out.Warnings...)
 				if out.SkippedReason != "" && out.RemovedPath == "" {

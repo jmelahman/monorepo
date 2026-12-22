@@ -148,6 +148,7 @@ type LandResult struct {
 	Branch          string         `json:"branch"`
 	BaseBranch      string         `json:"base_branch"`
 	PreviousSHA     string         `json:"previous_sha"`
+	SourceSHA       string         `json:"source_sha"`
 	MasterSHA       string         `json:"master_sha"`
 	Commits         []LandedCommit `json:"commits"`
 	DryRun          bool           `json:"dry_run,omitempty"`

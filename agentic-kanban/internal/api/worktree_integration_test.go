@@ -873,3 +873,176 @@ func TestWorktreePruneAuthorization(t *testing.T) {
 		t.Fatalf("forbidden prune removed worktree: %v", err)
 	}
 }
+
+// setupPatchIDChanged gives the ticket a commit whose patch changes identity
+// when rebased onto master: the ticket edits the middle of a file while master
+// advances an earlier line in the same hunk, changing the diff's context.
+func setupPatchIDChanged(t *testing.T, f *landFixture) {
+	t.Helper()
+	writeFile(t, f.repo(), "context.txt", "one\ntwo\nthree\nfour\nfive\n")
+	mustGit(t, f.repo(), "add", "context.txt")
+	mustGit(t, f.repo(), "commit", "-q", "-m", "add context")
+	mustGit(t, f.wt(), "reset", "--hard", "master")
+	writeFile(t, f.wt(), "context.txt", "one\ntwo\nthree-ticket\nfour\nfive\n")
+	mustGit(t, f.wt(), "add", "context.txt")
+	mustGit(t, f.wt(), "commit", "-q", "-m", "feat(kanban): edit middle")
+	writeFile(t, f.repo(), "context.txt", "one-master\ntwo\nthree\nfour\nfive\n")
+	mustGit(t, f.repo(), "add", "context.txt")
+	mustGit(t, f.repo(), "commit", "-q", "-m", "master edits first")
+}
+
+func TestLandDoneRemovesWorktreeWhenRebaseChangesPatchID(t *testing.T) {
+	f := newLandFixture(t, "Patch ID Changed")
+	setupPatchIDChanged(t, f)
+	branch := f.sess.BranchName
+	sourceTip := gitOut(t, f.wt(), "rev-parse", "HEAD")
+
+	resp := f.postLand(t, map[string]any{"move_to_done": true}, map[string]string{
+		api.ActorHeader: director.Actor,
+	})
+	assertStatus(t, resp, http.StatusOK)
+	res := decodeJSON[client.LandResult](t, resp)
+	if res.SourceSHA != sourceTip {
+		t.Fatalf("source_sha = %q, want %q", res.SourceSHA, sourceTip)
+	}
+	if res.RemovedWorktree != f.wt() {
+		t.Fatalf("removed_worktree = %q, want %q (warnings=%v)", res.RemovedWorktree, f.wt(), res.Warnings)
+	}
+	if _, err := os.Stat(f.wt()); !os.IsNotExist(err) {
+		t.Fatalf("worktree still exists after patch-id-changed land: %v", err)
+	}
+	if branchExists(t, f.repo(), branch) {
+		t.Fatalf("branch %s still exists after patch-id-changed land", branch)
+	}
+	assertFileExists(t, f.repo(), "context.txt")
+}
+
+func TestLandDoneKeepsWorktreeWhenPatchIDChangedAndUntrackedFiles(t *testing.T) {
+	f := newLandFixture(t, "Patch ID Untracked")
+	setupPatchIDChanged(t, f)
+	branch := f.sess.BranchName
+	if got := gitOut(t, f.repo(), "cherry", "master", branch); !strings.HasPrefix(got, "+") {
+		t.Fatalf("setup did not change patch id: git cherry = %q", got)
+	}
+	writeFile(t, f.wt(), "scratch.txt", "untracked work\n")
+
+	resp := f.postLand(t, map[string]any{"move_to_done": true}, map[string]string{
+		api.ActorHeader: director.Actor,
+	})
+	assertStatus(t, resp, http.StatusOK)
+	res := decodeJSON[client.LandResult](t, resp)
+	if res.RemovedWorktree != "" {
+		t.Fatalf("removed_worktree = %q, want none with untracked files", res.RemovedWorktree)
+	}
+	if !strings.Contains(strings.Join(res.Warnings, " "), "untracked files") {
+		t.Fatalf("warnings = %v, want untracked files warning", res.Warnings)
+	}
+	if _, err := os.Stat(f.wt()); err != nil {
+		t.Fatalf("worktree with untracked files should be kept: %v", err)
+	}
+	if !branchExists(t, f.repo(), branch) {
+		t.Fatalf("branch %s should be kept", branch)
+	}
+}
+
+func TestLandDoneKeepsWorktreeWhenBranchMovesDuringLanding(t *testing.T) {
+	f := newLandFixture(t, "Moved During Land")
+	commitFile(t, f.wt(), "feature.txt", "feature\n", "feat(kanban): landed feature")
+	branch := f.sess.BranchName
+	sourceTip := gitOut(t, f.wt(), "rev-parse", "HEAD")
+	hook := fmt.Sprintf(`#!/bin/sh
+cd '%s' || exit 0
+echo late > late.txt
+env -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE -u GIT_PREFIX git add late.txt
+env -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE -u GIT_PREFIX git -c user.name=Test -c user.email=test@example.com commit -q -m "late change"
+`, strings.ReplaceAll(f.wt(), "'", "'\\''"))
+	hookPath := filepath.Join(f.repo(), ".git", "hooks", "post-merge")
+	if err := os.MkdirAll(filepath.Dir(hookPath), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(hookPath, []byte(hook), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	resp := f.postLand(t, map[string]any{"move_to_done": true}, map[string]string{
+		api.ActorHeader: director.Actor,
+	})
+	assertStatus(t, resp, http.StatusOK)
+	res := decodeJSON[client.LandResult](t, resp)
+	if res.SourceSHA != sourceTip {
+		t.Fatalf("source_sha = %q, want %q", res.SourceSHA, sourceTip)
+	}
+	if res.RemovedWorktree != "" {
+		t.Fatalf("removed_worktree = %q, want none after branch moved during landing", res.RemovedWorktree)
+	}
+	if !strings.Contains(strings.Join(res.Warnings, " "), "moved after landing started") {
+		t.Fatalf("warnings = %v, want moved-after-landing warning", res.Warnings)
+	}
+	if got := gitOut(t, f.wt(), "rev-parse", "HEAD"); got == sourceTip {
+		t.Fatalf("post-merge hook did not add a commit to the ticket branch")
+	}
+	if !branchExists(t, f.repo(), branch) {
+		t.Fatalf("branch %s should be kept after moving during landing", branch)
+	}
+	if _, err := os.Stat(f.wt()); err != nil {
+		t.Fatalf("worktree should be kept after branch moved: %v", err)
+	}
+	assertFileExists(t, f.repo(), "feature.txt")
+}
+
+func TestLandDoneDryRunRemovesNothingWithChangedPatchID(t *testing.T) {
+	f := newLandFixture(t, "Dry Run Patch ID")
+	setupPatchIDChanged(t, f)
+	branch := f.sess.BranchName
+	beforeMaster := gitOut(t, f.repo(), "rev-parse", "refs/heads/master")
+
+	resp := f.postLand(t, map[string]any{"dry_run": true, "move_to_done": true}, map[string]string{
+		api.ActorHeader: director.Actor,
+	})
+	assertStatus(t, resp, http.StatusOK)
+	res := decodeJSON[client.LandResult](t, resp)
+	if !res.DryRun || res.MovedToDone || res.RemovedWorktree != "" {
+		t.Fatalf("dry-run result = %+v, want dry_run with no move or removal", res)
+	}
+	if len(res.Warnings) != 0 {
+		t.Fatalf("dry-run warnings = %v, want none", res.Warnings)
+	}
+	assertGitOut(t, f.repo(), beforeMaster, "rev-parse", "refs/heads/master")
+	if _, err := os.Stat(f.wt()); err != nil {
+		t.Fatalf("dry-run removed worktree: %v", err)
+	}
+	if !branchExists(t, f.repo(), branch) {
+		t.Fatalf("dry-run deleted branch %s", branch)
+	}
+	sess, err := f.e.store.GetSession(context.Background(), f.sess.ID)
+	if err != nil || sess.WorktreeCleanedAt != nil {
+		t.Fatalf("dry-run marked session cleaned: %+v, %v", sess, err)
+	}
+}
+
+func TestLandDoneKeepsWorktreeWhenSessionStillRunning(t *testing.T) {
+	f := newLandFixture(t, "Running Session")
+	commitFile(t, f.wt(), "feature.txt", "feature\n", "feat(kanban): running session work")
+	branch := f.sess.BranchName
+	if err := f.e.store.UpdateSessionLifecycle(context.Background(), f.sess.ID, db.SessionStatusWorking, nil, nil, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+
+	resp := f.postLand(t, map[string]any{"move_to_done": true}, map[string]string{
+		api.ActorHeader: director.Actor,
+	})
+	assertStatus(t, resp, http.StatusOK)
+	res := decodeJSON[client.LandResult](t, resp)
+	if res.RemovedWorktree != "" {
+		t.Fatalf("removed_worktree = %q, want none while session running", res.RemovedWorktree)
+	}
+	if !strings.Contains(strings.Join(res.Warnings, " "), "session is still running") {
+		t.Fatalf("warnings = %v, want running-session warning", res.Warnings)
+	}
+	if _, err := os.Stat(f.wt()); err != nil {
+		t.Fatalf("worktree of running session should be kept: %v", err)
+	}
+	if !branchExists(t, f.repo(), branch) {
+		t.Fatalf("branch %s of running session should be kept", branch)
+	}
+}

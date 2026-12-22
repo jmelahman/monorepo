@@ -42,6 +42,7 @@ type LandResult struct {
 	Branch      string         `json:"branch"`
 	BaseBranch  string         `json:"base_branch"`
 	PreviousSHA string         `json:"previous_sha"`
+	SourceSHA   string         `json:"source_sha"`
 	MasterSHA   string         `json:"master_sha"`
 	Commits     []LandedCommit `json:"commits"`
 	DryRun      bool           `json:"dry_run,omitempty"`
@@ -230,6 +231,7 @@ func Land(repoPath, branch, base string, opts LandOptions) (*LandResult, error) 
 		Branch:      branch,
 		BaseBranch:  base,
 		PreviousSHA: baseSHA,
+		SourceSHA:   branchSHA,
 		MasterSHA:   newHead,
 		Commits:     commits,
 		DryRun:      opts.DryRun,
@@ -470,21 +472,44 @@ func worktreeCleanBlocked(worktreePath string) (bool, string) {
 // and branch would lose work: uncommitted changes or untracked files in the
 // worktree, or commits on branch whose patch isn't in base.
 func WorktreeRemovalBlocked(repoPath, worktreePath, branch, base string) string {
+	return WorktreeRemovalBlockedWithSource(repoPath, worktreePath, branch, base, "")
+}
+
+// WorktreeRemovalBlockedWithSource is WorktreeRemovalBlocked for a branch that
+// was just landed from sourceSHA. When branch still points at sourceSHA, that
+// exact commit was rebased and landed onto base, so patch-equivalence is not
+// required: rebasing onto changed surrounding lines changes a commit's patch
+// id and makes git cherry report it as missing. If the branch moved since the
+// landing started, it is kept even if the new tip happens to be merged, since
+// the new work was not what the landing replayed.
+func WorktreeRemovalBlockedWithSource(repoPath, worktreePath, branch, base, sourceSHA string) string {
 	if worktreePath != "" {
 		if _, blocked := worktreeCleanBlocked(worktreePath); blocked != "" {
 			return blocked
 		}
 	}
-	if branch != "" && base != "" {
-		if _, err := revParse(repoPath, branch); err == nil {
-			merged, err := BranchMergedIntoBase(repoPath, base, branch)
-			if err != nil {
-				return fmt.Sprintf("check branch %s against %s: %v", branch, base, err)
-			}
-			if !merged {
-				return fmt.Sprintf("branch %s has commits not in %s", branch, base)
-			}
+	if branch == "" {
+		return ""
+	}
+	tip, err := revParse(repoPath, branch)
+	if err != nil {
+		return ""
+	}
+	if sourceSHA != "" {
+		if tip != sourceSHA {
+			return fmt.Sprintf("branch %s moved after landing started (now %s, landed %s)", branch, tip, sourceSHA)
 		}
+		return ""
+	}
+	if base == "" {
+		return ""
+	}
+	merged, err := BranchMergedIntoBase(repoPath, base, branch)
+	if err != nil {
+		return fmt.Sprintf("check branch %s against %s: %v", branch, base, err)
+	}
+	if !merged {
+		return fmt.Sprintf("branch %s has commits not in %s", branch, base)
 	}
 	return ""
 }
