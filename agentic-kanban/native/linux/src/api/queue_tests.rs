@@ -318,4 +318,26 @@ mod tests {
         };
         assert_eq!(QueueSummary::aggregate(1, &[full], None).state, "running");
     }
+    #[test]
+    fn aggregate_shows_no_slot_that_a_limit_across_all_boards_forbids() {
+        let dir = DirectorStatus {
+            limits: DirectorLimits {
+                max_sessions: 4,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let queued = QueueSummary {
+            slots: 0,
+            queued_count: Some(2),
+            global_limit: Some(8),
+            ..Default::default()
+        };
+        let full = QueueSummary::aggregate(1, std::slice::from_ref(&queued), Some(&dir));
+        assert_eq!((full.state.as_str(), full.slots), ("idle", 0));
+
+        let room = QueueSummary { slots: 1, ..queued };
+        let one = QueueSummary::aggregate(1, &[room], Some(&dir));
+        assert_eq!((one.state.as_str(), one.slots), ("stalled", 1));
+    }
 }

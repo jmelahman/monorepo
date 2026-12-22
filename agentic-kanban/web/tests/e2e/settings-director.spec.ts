@@ -24,7 +24,7 @@ const test = base.extend<{ directorBoard: { board: Board; repo: string } }>({
 });
 
 test.describe("Settings", () => {
-  test("has only native's tabs and opens on director", async ({
+  test("has native's tabs plus workers and opens on director", async ({
     page,
     directorBoard: { board },
   }) => {
@@ -33,7 +33,13 @@ test.describe("Settings", () => {
     await studio.goto(board.id);
     await settings.openFromStudio();
 
-    await expect(settings.tabs).toHaveText(["director", "terminal", "appearance", "shortcuts"]);
+    await expect(settings.tabs).toHaveText([
+      "director",
+      "workers",
+      "terminal",
+      "appearance",
+      "shortcuts",
+    ]);
     await expect(settings.director.root).toBeVisible();
     // No server-version footer, as on native.
     await expect(settings.footer).toHaveCount(0);

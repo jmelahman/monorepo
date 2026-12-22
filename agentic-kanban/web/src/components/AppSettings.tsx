@@ -4,14 +4,16 @@ import { Modal } from "./Modal";
 import { DirectorSettings } from "./settings/DirectorSettings";
 import { ShortcutsSettings } from "./settings/ShortcutsSettings";
 import { TerminalSettings } from "./settings/TerminalSettings";
+import { WorkerSettings } from "./settings/WorkerSettings";
 import { Tab } from "./Tab";
 
 // The native client's Settings tabs, minus SERVER (native-only: the web app is
 // served by the server it talks to). Every control applies as it changes.
-type SettingsTab = "studio" | "terminal" | "appearance" | "shortcuts";
+type SettingsTab = "studio" | "workers" | "terminal" | "appearance" | "shortcuts";
 
 const TAB_LABELS: Record<SettingsTab, string> = {
   studio: "director",
+  workers: "workers",
   terminal: "terminal",
   appearance: "appearance",
   shortcuts: "shortcuts",
@@ -29,8 +31,8 @@ export function AppSettings({
   const hasDirector = directorBoardId != null && directorBoardId > 0;
   const firstTab: SettingsTab = hasDirector ? "studio" : "terminal";
   const tabs: SettingsTab[] = hasDirector
-    ? ["studio", "terminal", "appearance", "shortcuts"]
-    : ["terminal", "appearance", "shortcuts"];
+    ? ["studio", "workers", "terminal", "appearance", "shortcuts"]
+    : ["terminal", "workers", "appearance", "shortcuts"];
 
   const [tab, setTab] = useState<SettingsTab>(firstTab);
   const [briefOpen, setBriefOpen] = useState(false);
@@ -61,6 +63,7 @@ export function AppSettings({
         {tab === "studio" && hasDirector && (
           <DirectorSettings boardId={directorBoardId} onBriefOpenChange={setBriefOpen} />
         )}
+        {tab === "workers" && <WorkerSettings />}
         {tab === "terminal" && <TerminalSettings />}
         {tab === "appearance" && (
           // Native's Appearance page: dark-only, so the accent is its one row.

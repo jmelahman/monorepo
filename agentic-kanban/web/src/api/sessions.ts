@@ -61,6 +61,9 @@ export const sessionsApi = {
 
   ensureSession: (ticketId: number) =>
     request<Session>(`/api/tickets/${ticketId}/session`, { method: "POST" }),
+  // Fails with the reason when a limit across all boards leaves no room for the
+  // session's agent; the terminal socket can't tell the page why it closed.
+  checkAgentStart: (id: number) => request<void>(`/api/sessions/${id}/agent-start`),
   startSession: (id: number) => request<Session>(`/api/sessions/${id}/start`, { method: "POST" }),
 
   listTaskRuns: (sessionId: number) => request<TaskRun[]>(`/api/sessions/${sessionId}/task-runs`),

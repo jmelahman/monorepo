@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import type { QueueSummary } from "@/api/client";
 import { queuedCount } from "@/api/director";
+import { limitText, parseLimit } from "@/components/settings/workerLimits";
 import {
   clampDirectorHeight,
   clampTicketSidebarWidth,
@@ -106,7 +107,7 @@ describe("queue chip", () => {
       queueChipLabel(summary({ state: "stalled", reason: "director not running", ready_count: 3 })),
     ).toBe("● STALLED · director not running · QUEUED 3");
     expect(queueChipLabel(summary({ state: "stalled", slots: 0 }))).toBe(
-      "● STALLED 0/1 · QUEUED 0",
+      "● STALLED 0/0 · QUEUED 0",
     );
     expect(
       queueChipLabel(summary({ state: "running", running_workers: 0, reviewing_workers: 1 })),
@@ -562,5 +563,34 @@ describe("queuedCount", () => {
   test("prefers queued_count and falls back to ready_count from older servers", () => {
     expect(queuedCount({ queued_count: 2, ready_count: 5 })).toBe(2);
     expect(queuedCount({ ready_count: 5 })).toBe(5);
+  });
+});
+
+describe("limits across all boards", () => {
+  test("the tooltip names them and shows no slot they forbid", () => {
+    const title = queueChipTitle(
+      summary({
+        slots: 0,
+        global_used: 8,
+        global_limit: 8,
+        harness_slots: { claude: { used: 0, limit: 2, global_used: 4, global_limit: 4 } },
+      }),
+    );
+    expect(title).toContain("(0/0 running");
+    expect(title).toContain("All boards: 8/8 workers");
+    expect(title).toContain("claude: 4/4 on all boards");
+  });
+
+  test("a field is empty for no limit and takes whole numbers only", () => {
+    expect(parseLimit(" ")).toBeNull();
+    expect(parseLimit("0")).toBe(0);
+    expect(parseLimit(" 12 ")).toBe(12);
+    for (const bad of ["-1", "1.5", "four"]) expect(parseLimit(bad)).toBeUndefined();
+  });
+
+  test("the count beside a field says when the limit is full", () => {
+    expect(limitText({ used: 3, limit: null })).toBe("3 running");
+    expect(limitText({ used: 1, limit: 4 })).toBe("1/4 running");
+    expect(limitText({ used: 4, limit: 2 })).toBe("4/2 running · full");
   });
 });

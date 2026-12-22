@@ -26,7 +26,7 @@ export function queueChipLabel(
   if (!q) {
     base = "○ IDLE · QUEUED 0";
   } else {
-    const slots = Math.max(q.slots, 1);
+    const slots = q.slots;
     const queued = queuedCount(q);
     if (q.state === "running") {
       const reviewing = q.reviewing_workers ?? 0;
@@ -93,10 +93,16 @@ export function queueChipTitle(q: QueueSummary | null | undefined, now = Date.no
   if (!q) return "Work queue status";
   const reviewing = q.reviewing_workers ?? 0;
   const lines = [
-    `Queue: ${q.state || "idle"} (${q.running_workers}/${Math.max(q.slots, 1)} running, ${reviewing} reviewing, ${q.waiting_workers} waiting, ${queuedCount(q)} queued)`,
+    `Queue: ${q.state || "idle"} (${q.running_workers}/${q.slots} running, ${reviewing} reviewing, ${q.waiting_workers} waiting, ${queuedCount(q)} queued)`,
   ];
+  if (q.global_limit != null) {
+    lines.push(`All boards: ${q.global_used ?? 0}/${q.global_limit} workers`);
+  }
   for (const [id, slot] of Object.entries(q.harness_slots ?? {})) {
     const status = formatQueueUsageStatus(slot, now);
+    if (slot.global_limit != null) {
+      lines.push(`${id}: ${slot.global_used ?? 0}/${slot.global_limit} on all boards`);
+    }
     if (status) lines.push(`${id}: ${status}`);
   }
   if (q.reason) lines.push(`Reason: ${q.reason}`);

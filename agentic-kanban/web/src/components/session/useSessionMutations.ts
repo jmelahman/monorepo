@@ -43,31 +43,35 @@ export function useSessionMutations({
   // (which empties the store and reseeds from the server) would fix it. Apply
   // the response only when the store is still on our optimistic "starting" so
   // we don't clobber a newer SSE update (e.g. "working" from the agent hook).
-  const reconcileFromStartResponse = (sess: typeof session) => {
+  const reconcileFromStartResponse = (sess: Session | null) => {
     if (!sess) return;
     const cur = sessionStore.get(sess.id);
     if (!cur || cur.status === "starting") sessionStore.set(sess.id, sess);
   };
 
   const startMut = useMutation({
-    mutationFn: (id: number) => api.startSession(id),
-    onMutate: (id) => optimisticStatus(id, "starting"),
-    onSuccess: (sess) => {
-      requestAgentSpawn(sess.id);
+    // A live sandbox only needs its agent. Ask first either way: the terminal
+    // socket is refused when a limit across all boards is full, but the browser
+    // can't read why, so the button would seem to do nothing.
+    mutationFn: async ({ id, live }: { id: number; live: boolean }) => {
+      await api.checkAgentStart(id);
+      return live ? null : api.startSession(id);
+    },
+    onMutate: ({ id, live }) => (live ? { prev: null } : optimisticStatus(id, "starting")),
+    onSuccess: (sess, { id }) => {
+      // Opens the agent socket without ?attach=existing, so the server
+      // launches the agent.
+      requestAgentSpawn(id);
       reconcileFromStartResponse(sess);
     },
-    onError: (_err, id, ctx) => rollbackStatus(id, ctx?.prev ?? null),
+    onError: (_err, { id }, ctx) => rollbackStatus(id, ctx?.prev ?? null),
   });
   const ensureMut = useMutation({
     mutationFn: () => api.ensureSession(ticketId),
     onSuccess: (created) => {
       sessionStore.set(created.id, created);
       qc.invalidateQueries({ queryKey: boardKey });
-      if (sessionIsLive(created.status)) {
-        requestAgentSpawn(created.id);
-      } else {
-        startMut.mutate(created.id);
-      }
+      startMut.mutate({ id: created.id, live: sessionIsLive(created.status) });
     },
   });
   // Only the idle state's Start Session button creates or starts a session.
@@ -75,12 +79,8 @@ export function useSessionMutations({
   const handleStartSession = () => {
     if (!session) {
       ensureMut.mutate();
-    } else if (!sessionIsLive(session.status)) {
-      startMut.mutate(session.id);
     } else {
-      // Live sandbox whose agent exited: ask TerminalsRoot to open the agent
-      // socket without ?attach=existing so the server relaunches the agent.
-      requestAgentSpawn(session.id);
+      startMut.mutate({ id: session.id, live: sessionIsLive(session.status) });
     }
   };
 

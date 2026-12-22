@@ -31,6 +31,16 @@ export type DirectorSettingsPatch = Omit<DirectorLimits, "forbid" | "mode"> & {
 // DirectorBrief is GET/PUT /api/boards/{id}/director/brief.
 export type DirectorBrief = { path: string; text: string; exists: boolean };
 
+// WorkerLimits are the limits counted across all boards; limit is null when
+// none is set.
+export type WorkerLimit = { used: number; limit: number | null };
+export type WorkerLimits = { total: WorkerLimit; harnesses: Record<string, WorkerLimit> };
+// WorkerLimitsPatch sets a limit (null removes it) and keeps those left out.
+export type WorkerLimitsPatch = {
+  total?: number | null;
+  harnesses?: Record<string, number | null>;
+};
+
 // PauseState is the server-wide pause switch.
 export type PauseState = { paused: boolean };
 
@@ -93,8 +103,20 @@ export type QueueSummary = {
   slots: number;
   harness_slots?: Record<
     string,
-    { used: number; limit?: number; limited_until?: string; usage_status?: string }
+    {
+      used: number;
+      limit?: number;
+      limited_until?: string;
+      usage_status?: string;
+      // The same harness across all boards, when it has a limit there.
+      global_used?: number;
+      global_limit?: number;
+    }
   >;
+  // Workers on all boards and the limit on them, when one is set. slots
+  // already leaves out what it forbids, so it can be 0.
+  global_used?: number;
+  global_limit?: number;
   // queued_count is the board's queue: the top of Backlog that isn't waiting
   // on a question, or Ready on a board that still has one. Servers that
   // predate it send only ready_count; read it through queuedCount().
@@ -157,6 +179,12 @@ export const directorApi = {
   stopDirector: (boardId: number) =>
     request<DirectorStatus>(`/api/boards/${boardId}/director/stop`, {
       method: "POST",
+    }),
+  workerLimits: () => request<WorkerLimits>("/api/worker-limits"),
+  setWorkerLimits: (patch: WorkerLimitsPatch) =>
+    request<WorkerLimits>("/api/worker-limits", {
+      method: "PATCH",
+      body: JSON.stringify(patch),
     }),
   pauseState: () => request<PauseState>("/api/pause"),
   setPaused: (paused: boolean) =>

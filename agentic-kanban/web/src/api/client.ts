@@ -18,6 +18,8 @@ export type {
   PauseState,
   QueueSummary,
   QueueWorker,
+  WorkerLimit,
+  WorkerLimitsPatch,
 } from "./director";
 export { ApiError, formatApiError, isPreparing, postError } from "./errors";
 export { BOARD_EVENT_TYPES, subscribeBoard } from "./events";

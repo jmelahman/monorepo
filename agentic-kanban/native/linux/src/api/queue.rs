@@ -46,6 +46,9 @@ pub struct HarnessSlot {
     pub usage_status: String,
     #[serde(default)]
     pub limited_until: Option<String>,
+    /// The limit on this harness's workers across all boards, when one is set.
+    #[serde(default)]
+    pub global_limit: Option<i64>,
 }
 
 pub(crate) fn now_unix() -> i64 {
@@ -116,6 +119,9 @@ pub struct QueueSummary {
     pub active_workers: i64,
     #[serde(default)]
     pub slots: i64,
+    /// The limit on workers across all boards, when one is set.
+    #[serde(default)]
+    pub global_limit: Option<i64>,
     /// The board's queue: the top of Backlog that isn't waiting on a
     /// question, or Ready on a board that still has one. `None` from a server
     /// that predates it; read it through `queued()`.
@@ -146,8 +152,17 @@ impl QueueSummary {
         self.queued_count.unwrap_or(self.ready_count)
     }
 
+    /// Whether the user limits workers, or any harness, across all boards.
+    fn globally_limited(&self) -> bool {
+        self.global_limit.is_some()
+            || self
+                .harness_slots
+                .values()
+                .any(|s| s.global_limit.is_some())
+    }
+
     pub fn chip_label(&self) -> String {
-        let slots = self.slots.max(1);
+        let slots = self.slots.max(0);
         match self.state.as_str() {
             "running" => {
                 let reviewing = self.reviewing_workers.max(0);
@@ -200,7 +215,7 @@ impl QueueSummary {
     }
 
     pub fn compact_chip_label(&self) -> String {
-        let slots = self.slots.max(1);
+        let slots = self.slots.max(0);
         match self.state.as_str() {
             "running" => {
                 let reviewing = self.reviewing_workers.max(0);
@@ -244,7 +259,7 @@ impl QueueSummary {
             "Queue: {} ({}/{} running, {} reviewing, {} waiting, {} queued)",
             state,
             self.running_workers,
-            self.slots.max(1),
+            self.slots.max(0),
             self.reviewing_workers,
             self.waiting_workers,
             self.queued()
@@ -336,6 +351,14 @@ impl QueueSummary {
             .filter(|&n| n > 0)
             .unwrap_or_else(|| summaries.iter().map(|s| s.slots).max().unwrap_or(1))
             .max(1);
+        // A limit across all boards can forbid slots the board's own cap still
+        // has. The server leaves those out of each board's slots.
+        let slots = if summaries.iter().any(QueueSummary::globally_limited) {
+            let free = summaries.iter().map(|s| s.slots - s.active_workers).max();
+            slots.min(active_workers + free.unwrap_or(0).max(0))
+        } else {
+            slots
+        };
         let director_running = director_status
             .map(|d| d.running)
             .unwrap_or_else(|| summaries.iter().any(|s| s.director_running));
@@ -386,6 +409,7 @@ impl QueueSummary {
             reviewing_workers,
             active_workers,
             slots,
+            global_limit: summaries.iter().find_map(|s| s.global_limit),
             queued_count: Some(queued),
             queue_column: String::new(),
             ready_count: queued,
@@ -511,6 +535,7 @@ impl QueueSummary {
             reviewing_workers,
             active_workers,
             slots,
+            global_limit: None,
             queued_count: Some(queued),
             queue_column: String::new(),
             ready_count: queued,

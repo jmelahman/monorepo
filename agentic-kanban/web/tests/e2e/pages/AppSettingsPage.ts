@@ -3,12 +3,13 @@ import { expect, type Locator, type Page } from "@playwright/test";
 // The app-wide Settings modal, opened from the header.
 export class AppSettingsPage {
   readonly dialog: Locator;
-  // The tab strip: native's DIRECTOR / TERMINAL / APPEARANCE / SHORTCUTS.
+  // The tab strip: web's WORKERS and native's DIRECTOR / TERMINAL / APPEARANCE / SHORTCUTS.
   readonly tabs: Locator;
   // Native's Settings has no server-version footer; neither does web's.
   readonly footer: Locator;
 
   readonly director: DirectorSection;
+  readonly workers: WorkersSection;
   readonly terminal: TerminalSection;
   readonly appearance: AppearanceSection;
   readonly shortcuts: ShortcutsSection;
@@ -19,6 +20,7 @@ export class AppSettingsPage {
     this.tabs = dialog.locator("[data-settings-tabs] > button");
     this.footer = dialog.locator("footer");
     this.director = new DirectorSection(page);
+    this.workers = new WorkersSection(page);
     this.terminal = new TerminalSection(page);
     this.appearance = new AppearanceSection(page);
     this.shortcuts = new ShortcutsSection(page);
@@ -37,7 +39,7 @@ export class AppSettingsPage {
     await expect(this.dialog).toBeVisible();
   }
 
-  async openTab(name: "director" | "terminal" | "appearance" | "shortcuts") {
+  async openTab(name: "director" | "workers" | "terminal" | "appearance" | "shortcuts") {
     await this.page.getByRole("dialog").getByRole("button", { name, exact: true }).click();
   }
 
@@ -121,6 +123,25 @@ export class BriefEditor {
   async save() {
     await this.dialog.getByRole("button", { name: "Save" }).click();
     await expect(this.dialog).toBeHidden();
+  }
+}
+
+// Settings → Workers: the limits counted across all boards.
+export class WorkersSection {
+  readonly root: Locator;
+
+  constructor(readonly page: Page) {
+    this.root = page.locator('[data-settings-section="workers"]');
+  }
+
+  // limit is one field, such as "All workers" or a harness's name.
+  limit(label: string): Locator {
+    return this.root.getByLabel(label, { exact: true });
+  }
+
+  async setLimit(label: string, value: string) {
+    await this.limit(label).fill(value);
+    await this.limit(label).press("Enter");
   }
 }
 

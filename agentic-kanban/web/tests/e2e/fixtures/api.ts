@@ -51,6 +51,11 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   return (await res.json()) as T;
 }
 
+type WorkerLimits = {
+  total: { used: number; limit: number | null };
+  harnesses: Record<string, { used: number; limit: number | null }>;
+};
+
 export const api = {
   createBoard: (input: {
     name: string;
@@ -86,6 +91,9 @@ export const api = {
   restartSession: (id: number) =>
     request<Session>(`/api/sessions/${id}/restart`, { method: "POST" }),
   boardState: (id: number) => request<BoardState>(`/api/boards/${id}/state`),
+  workerLimits: () => request<WorkerLimits>("/api/worker-limits"),
+  setWorkerLimits: (patch: { total?: number | null; harnesses?: Record<string, number | null> }) =>
+    request<WorkerLimits>("/api/worker-limits", { method: "PATCH", body: JSON.stringify(patch) }),
   director: (boardId: number) =>
     request<{ limits?: { forbid?: string[]; mode?: string; worker_harness?: string } }>(
       `/api/boards/${boardId}/director`,

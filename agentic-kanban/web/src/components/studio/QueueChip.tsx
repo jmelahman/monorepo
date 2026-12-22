@@ -149,7 +149,9 @@ export function QueueChip({
             {q && (
               <div className="mt-0.5 text-[11px] text-fg-dim">
                 {q.running_workers} working · {reviewing} reviewing · {q.waiting_workers} waiting ·{" "}
-                {q.active_workers}/{Math.max(q.slots, 1)} slots
+                {q.active_workers}/{q.slots} slots
+                {q.global_limit != null &&
+                  ` · ${q.global_used ?? 0}/${q.global_limit} on all boards`}
               </div>
             )}
           </section>

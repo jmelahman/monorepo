@@ -148,7 +148,7 @@ impl StudioWindow {
                     state.to_ascii_uppercase(),
                     q.queued(),
                     q.active_workers,
-                    q.slots.max(1),
+                    q.slots.max(0),
                     reviewing
                 ))
                 .css_classes(["usage-row"])
