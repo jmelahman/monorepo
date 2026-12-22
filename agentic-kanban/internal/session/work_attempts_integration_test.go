@@ -11,6 +11,7 @@ import (
 	"github.com/jmelahman/kanban/internal/hooks"
 	"github.com/jmelahman/kanban/internal/ptyhold"
 	"github.com/jmelahman/kanban/internal/sandbox"
+	"github.com/jmelahman/kanban/internal/testenv"
 )
 
 // attemptEnv is a session on a ticket, with real PTY holders.
@@ -59,7 +60,7 @@ func newAttemptEnv(t *testing.T) *attemptEnv {
 		t.Fatal(err)
 	}
 	e := &attemptEnv{
-		t: t, store: store, ptyDir: shortPTYDir(t), sess: sess, uid: uid,
+		t: t, store: store, ptyDir: testenv.ShortSocketDir(t), sess: sess, uid: uid,
 		sb: &sandbox.Sandbox{ID: sandboxID, Spec: sandbox.Spec{Direct: true}},
 	}
 	t.Cleanup(func() {

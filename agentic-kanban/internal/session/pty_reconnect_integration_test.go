@@ -51,12 +51,6 @@ func captureLogs(t *testing.T) *lockedBuffer {
 	return &lb
 }
 
-func shortPTYDir(t *testing.T) string {
-	t.Helper()
-	t.Setenv("TMPDIR", "/tmp")
-	return t.TempDir()
-}
-
 func shutdownBrokerSet(set *brokerSet) {
 	if set == nil {
 		return
@@ -189,7 +183,7 @@ done`
 func TestBrokerReconnectsAfterStallWithRealHolder(t *testing.T) {
 	t.Setenv("KANBAN_NO_SYSTEMD_SCOPE", "1")
 	logs := captureLogs(t)
-	ptyDir := shortPTYDir(t)
+	ptyDir := testenv.ShortSocketDir(t)
 
 	set := newBrokerSet()
 	set.ptyDir = ptyDir
@@ -306,7 +300,7 @@ func TestBrokerReconnectsAfterStallWithRealHolder(t *testing.T) {
 
 func TestBrokerRealExitRecordedWithRealHolder(t *testing.T) {
 	t.Setenv("KANBAN_NO_SYSTEMD_SCOPE", "1")
-	ptyDir := shortPTYDir(t)
+	ptyDir := testenv.ShortSocketDir(t)
 
 	exitCh := make(chan int, 1)
 	set := newBrokerSet()
@@ -360,7 +354,7 @@ func TestBrokerRealExitRecordedWithRealHolder(t *testing.T) {
 func TestBrokerAttachRejoinsLiveHolderInsteadOfReplacing(t *testing.T) {
 	t.Setenv("KANBAN_NO_SYSTEMD_SCOPE", "1")
 	logs := captureLogs(t)
-	ptyDir := shortPTYDir(t)
+	ptyDir := testenv.ShortSocketDir(t)
 
 	meta := ptyhold.Meta{
 		SessionID: 903,
@@ -445,7 +439,7 @@ func TestStopEndsExtraLiveHolder(t *testing.T) {
 		t.Fatalf("UpsertSession: %v", err)
 	}
 
-	ptyDir := shortPTYDir(t)
+	ptyDir := testenv.ShortSocketDir(t)
 	mgr := NewManager(store, hooks.NewRunner(store))
 	mgr.SetPTYDir(ptyDir)
 	mgr.SetHolderCmd(testHolderCmd())
@@ -467,7 +461,7 @@ func TestStopEndsExtraLiveHolder(t *testing.T) {
 	// Start an extra "orphan" holder in a separate subdir whose metadata is
 	// copied into ptyDir (simulating an orphan left behind after metadata
 	// divergence with its own holder/child PIDs).
-	orphanDir := shortPTYDir(t)
+	orphanDir := testenv.ShortSocketDir(t)
 	c2, _, err := ptyhold.Start(orphanDir, ptyhold.StartOptions{
 		Argv:      []string{"sh", "-c", "sleep 60"},
 		Meta:      ptyhold.Meta{SessionID: sess.ID, Kind: "agent", SandboxID: "sbx-extra", Harness: "sh", Marker: "agent-ORPHAN"},
@@ -519,7 +513,7 @@ func pidAlive(pid int) bool {
 
 func TestStartAgentRejoiningOpenCodeSkipsStartupAndPreservesState(t *testing.T) {
 	t.Setenv("KANBAN_NO_SYSTEMD_SCOPE", "1")
-	ptyDir := shortPTYDir(t)
+	ptyDir := testenv.ShortSocketDir(t)
 	ctx := context.Background()
 	store, err := db.Open(filepath.Join(t.TempDir(), "test.db"))
 	if err != nil {
@@ -669,7 +663,7 @@ func waitForProcessState(t *testing.T, pid int, want byte, timeout time.Duration
 func TestBrokerKeepsRetryingLiveHolderPastFastWindow(t *testing.T) {
 	t.Setenv("KANBAN_NO_SYSTEMD_SCOPE", "1")
 	logs := captureLogs(t)
-	ptyDir := shortPTYDir(t)
+	ptyDir := testenv.ShortSocketDir(t)
 
 	set := newBrokerSet()
 	set.ptyDir = ptyDir

@@ -6,13 +6,12 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/jmelahman/kanban/internal/testenv"
 )
 
 func TestHolderEarlyExitReportsProgramAndRedactsOutput(t *testing.T) {
-	// Unix socket paths are short; the suite's TMPDIR can push t.TempDir()
-	// over the kernel's 108-byte sun_path limit.
-	t.Setenv("TMPDIR", "/tmp")
-	dir := t.TempDir()
+	dir := testenv.ShortSocketDir(t)
 	specPath := filepath.Join(dir, "spec.json")
 	errPath := filepath.Join(dir, "error.txt")
 	const secret = "super-secret-board-token-123"
@@ -53,7 +52,7 @@ func TestHolderEarlyExitReportsProgramAndRedactsOutput(t *testing.T) {
 
 func TestStartHolderExitsBeforeListeningNamesProgram(t *testing.T) {
 	program := "/some/path/missing-agent"
-	_, _, err := Start(t.TempDir(), StartOptions{
+	_, _, err := Start(testenv.ShortSocketDir(t), StartOptions{
 		Argv:      []string{program},
 		Program:   program,
 		NoSystemd: true,

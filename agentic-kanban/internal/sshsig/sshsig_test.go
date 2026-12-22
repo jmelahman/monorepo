@@ -15,6 +15,7 @@ import (
 	"golang.org/x/crypto/ssh/agent"
 
 	"github.com/jmelahman/kanban/internal/gittest"
+	"github.com/jmelahman/kanban/internal/testenv"
 )
 
 // TestMain lets the test binary stand in for kanban as gpg.ssh.program, the
@@ -51,12 +52,7 @@ func testAgent(t *testing.T) (ed, rs ssh.PublicKey) {
 			t.Fatal(err)
 		}
 	}
-	// A short path: t.TempDir() can exceed the 108-byte sun_path limit.
-	dir, err := os.MkdirTemp("", "sshsig") //nolint:usetesting // t.TempDir() paths can exceed the unix socket path limit
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { os.RemoveAll(dir) })
+	dir := testenv.ShortSocketDir(t)
 	sock := filepath.Join(dir, "agent.sock")
 	l, err := net.Listen("unix", sock)
 	if err != nil {

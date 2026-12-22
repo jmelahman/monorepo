@@ -83,6 +83,9 @@ repos:
         types: [file]
         include_deleted: true
       - id: govulncheck
+        # Pin >=1.27.5 until nixpkgs and go.mod move off 1.27.4; otherwise
+        # prek reuses a cached 1.27.4 hook toolchain even when PATH has 1.27.5.
+        language_version: ">=1.27.5"
       - id: go-get
 
   - repo: https://github.com/golangci/golangci-lint

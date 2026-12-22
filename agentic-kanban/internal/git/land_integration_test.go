@@ -11,6 +11,8 @@ import (
 
 	"golang.org/x/crypto/ssh"
 	"golang.org/x/crypto/ssh/agent"
+
+	"github.com/jmelahman/kanban/internal/testenv"
 )
 
 func TestLandSignsRebasedCommit(t *testing.T) {
@@ -64,12 +66,7 @@ func landSigningKey(t *testing.T) string {
 	if err := keyring.Add(agent.AddedKey{PrivateKey: priv}); err != nil {
 		t.Fatal(err)
 	}
-	// A short path is needed to fit the Unix socket address limit.
-	dir, err := os.MkdirTemp("", "land-agent-") //nolint:usetesting // t.TempDir can be too long for a Unix socket.
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	dir := testenv.ShortSocketDir(t)
 	sock := filepath.Join(dir, "agent.sock")
 	listener, err := net.Listen("unix", sock)
 	if err != nil {

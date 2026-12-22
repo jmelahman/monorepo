@@ -375,9 +375,6 @@ func TestServerRestartWithOpenEventStreamsExits75(t *testing.T) {
 }
 
 func TestServerRestartKeepsWorkerAgentRunning(t *testing.T) {
-	// Keep Unix socket paths below sun_path's limit in Nix shells, whose TMPDIR
-	// can itself be long. Set this before the first t.TempDir call.
-	t.Setenv("TMPDIR", "/tmp")
 	binDir := t.TempDir()
 	kanbanBin := filepath.Join(binDir, "kanban")
 	build := exec.Command("go", "build", "-o", kanbanBin, "../..")
@@ -416,7 +413,7 @@ func TestServerRestartKeepsWorkerAgentRunning(t *testing.T) {
 			)
 
 			// 1. Start the first server instance, create a board/ticket/session, and attach.
-			srv1, addr, dataDir := startKanbanServerOnFreeAddr(t, kanbanBin, t.TempDir, env)
+			srv1, addr, dataDir := startKanbanServerOnFreeAddr(t, kanbanBin, func() string { return testenv.ShortSocketDir(t) }, env)
 			baseURL := "http://" + addr
 
 			var board struct {
@@ -524,9 +521,6 @@ func TestServerRestartKeepsWorkerAgentRunning(t *testing.T) {
 // the rendered screen, then autostart has the director running to receive it.
 // A later restart sees the idle status and sends nothing again.
 func TestServerRestartReconcilesIdleWorkerAndNotifiesOnce(t *testing.T) {
-	// Keep Unix socket paths below sun_path's limit in Nix shells, whose
-	// TMPDIR can itself be long. Set this before the first t.TempDir call.
-	t.Setenv("TMPDIR", "/tmp")
 	projDir := t.TempDir()
 	kanbantest.MustGit(t, "", "init", "-q", "-b", "main", projDir)
 	kanbantest.MustGit(t, projDir, "config", "user.email", "test@example.com")
@@ -592,7 +586,7 @@ esac
 		"KANBAN_NO_SYSTEMD_SCOPE=1",
 	)
 
-	srv1, addr, dataDir := startKanbanServerOnFreeAddr(t, kanbanBin, t.TempDir, env)
+	srv1, addr, dataDir := startKanbanServerOnFreeAddr(t, kanbanBin, func() string { return testenv.ShortSocketDir(t) }, env)
 	baseURL := "http://" + addr
 	var boardRow struct {
 		ID int64 `json:"id"`

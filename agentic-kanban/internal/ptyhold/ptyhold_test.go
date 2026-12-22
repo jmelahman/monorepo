@@ -95,7 +95,7 @@ func readUntil(t *testing.T, r io.Reader, substr string) string {
 }
 
 func TestDetachReattachAndEnd(t *testing.T) {
-	dir := t.TempDir()
+	dir := testenv.ShortSocketDir(t)
 	meta := Meta{
 		SessionID: 42,
 		Kind:      "agent",
@@ -184,7 +184,7 @@ func TestDetachReattachAndEnd(t *testing.T) {
 }
 
 func TestNaturalExitCleansUp(t *testing.T) {
-	dir := t.TempDir()
+	dir := testenv.ShortSocketDir(t)
 	c, initialReplay, err := Start(dir, StartOptions{
 		Argv:      []string{"sh", "-c", `IFS= read -r _; echo "BYE"; exit 3`},
 		Meta:      Meta{SessionID: 7, Kind: "agent", SandboxID: "sbx-7", Marker: "agent-7"},
@@ -225,7 +225,7 @@ func TestNaturalExitCleansUp(t *testing.T) {
 }
 
 func TestStartRefusesWhenHolderAlive(t *testing.T) {
-	dir := t.TempDir()
+	dir := testenv.ShortSocketDir(t)
 	meta := Meta{
 		SessionID: 55,
 		Kind:      "agent",
@@ -290,7 +290,7 @@ func TestStartRefusesWhenHolderAlive(t *testing.T) {
 }
 
 func TestReadReportsDisconnectWithoutExit(t *testing.T) {
-	dir := t.TempDir()
+	dir := testenv.ShortSocketDir(t)
 	meta := Meta{SessionID: 56, Kind: "agent", SandboxID: "sbx-56", Marker: "agent-56"}
 	c1, _, err := Start(dir, StartOptions{
 		Argv:      []string{"sh", "-c", `echo "READY pid=$$"; while IFS= read -r line; do echo "ECHO:$line"; done`},
@@ -372,7 +372,6 @@ func TestParseSessionScopeUnits(t *testing.T) {
 
 func TestReusedPIDDoesNotBlockStartOrGetSignalled(t *testing.T) {
 	t.Setenv("KANBAN_NO_SYSTEMD_SCOPE", "1")
-	t.Setenv("TMPDIR", "/tmp")
 
 	// Start an unrelated process whose PID will be written into stale metadata
 	// (simulating PID reuse after a holder exited or was killed).
@@ -424,7 +423,7 @@ func TestReusedPIDDoesNotBlockStartOrGetSignalled(t *testing.T) {
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			dir := t.TempDir()
+			dir := testenv.ShortSocketDir(t)
 			metaPath := MetaPath(dir, tc.meta.SessionID, tc.meta.Kind)
 			sockPath := SocketPath(dir, tc.meta.SessionID, tc.meta.Kind)
 			if err := writeMetaAtomic(metaPath, tc.meta); err != nil {

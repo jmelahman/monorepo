@@ -16,7 +16,6 @@ import (
 
 func TestRunTicketRejoiningLiveHolderDeliversPrompt(t *testing.T) {
 	t.Setenv("KANBAN_NO_SYSTEMD_SCOPE", "1")
-	t.Setenv("TMPDIR", "/tmp")
 
 	ctx := context.Background()
 	f := newMergeFixture(t, "rejoin-prompt")
@@ -30,7 +29,7 @@ func TestRunTicketRejoiningLiveHolderDeliversPrompt(t *testing.T) {
 	}
 	t.Setenv("KANBAN_AGENTS_BIN", binDir)
 
-	ptyDir := t.TempDir()
+	ptyDir := testenv.ShortSocketDir(t)
 	f.e.sessions.SetPTYDir(ptyDir)
 	f.e.sessions.SetHolderCmd([]string{os.Args[0], "--pty-hold"})
 

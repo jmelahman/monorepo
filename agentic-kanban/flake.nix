@@ -29,6 +29,18 @@
         "antigravity-cli"
         "claude-code"
       ];
+      # Remove the pin once nixpkgs ships >= 1.27.5 (already in staging-next,
+      # commit 766577bb85). Overriding just go avoids moving the whole nixpkgs
+      # lock while fixing the 1.27.4 stdlib vulnerabilities govulncheck flags.
+      goFor =
+        pkgs:
+        pkgs.go.overrideAttrs (finalAttrs: _: {
+          version = "1.27.5";
+          src = pkgs.fetchurl {
+            url = "https://go.dev/dl/go${finalAttrs.version}.src.tar.gz";
+            hash = "sha256-cri6xmlmaxpycG8HA7q/iTbzFhg6/UzcR5rbKlmzR3k=";
+          };
+        });
       agentPkgsFor =
         system:
         import nixpkgs {
@@ -41,10 +53,12 @@
         pkgs:
         let
           agentPkgs = agentPkgsFor pkgs.stdenv.hostPlatform.system;
+          go = goFor pkgs;
         in
         rec {
           kanban = pkgs.callPackage ./nix/package.nix {
             version = self.shortRev or self.dirtyShortRev or "dev";
+            buildGoModule = pkgs.buildGoModule.override { inherit go; };
           };
           agents = pkgs.symlinkJoin {
             name = "kanban-agents";
@@ -128,7 +142,7 @@
             # `nix develop ./native/linux`, and the commands the documented
             # checks, scripts, and pre-commit hooks call.
             nativeBuildInputs = with pkgs; [
-              go
+              (goFor pkgs)
               bun
               cargo
               rustc
