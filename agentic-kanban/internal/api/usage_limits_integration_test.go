@@ -206,6 +206,67 @@ func TestAgyQuotaLimitInQuotasOnlyQueue(t *testing.T) {
 	}
 }
 
+// A reading is as old as the `agy usage` run that produced it. One that
+// started before the clock moved on must not count as fresh because it
+// finished afterwards, or a limit reached meanwhile is missed for another TTL.
+func TestSlowAgyUsageSampleIsAgedFromItsStart(t *testing.T) {
+	usage.ClearCache()
+	t.Cleanup(usage.ClearCache)
+	var nowMu sync.Mutex
+	now := time.Date(2026, 12, 21, 16, 0, 0, 0, time.UTC)
+	getNow := func() time.Time {
+		nowMu.Lock()
+		defer nowMu.Unlock()
+		return now
+	}
+	reset := now.Add(3 * time.Hour)
+	bin := t.TempDir()
+	answer := filepath.Join(bin, "usage.json")
+	started := filepath.Join(bin, "started")
+	release := filepath.Join(bin, "release")
+	writeAnswer := func(bucket string) {
+		data := `{"status":"SUCCESS","command":{"name":"usage","data":{"groups":[{"buckets":[` + bucket + `]}]}}}`
+		if err := os.WriteFile(answer, []byte(data), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	writeAnswer(`{"window":"weekly","remaining_fraction":0.8}`)
+	// Reads its answer, then holds it until released.
+	script := fmt.Sprintf("#!/bin/sh\nout=$(cat '%s')\n: > '%s'\nwhile [ ! -e '%s' ]; do sleep 0.01; done\nprintf '%%s' \"$out\"\n", answer, started, release)
+	if err := os.WriteFile(filepath.Join(bin, "agy"), []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("XDG_DATA_HOME", t.TempDir())
+	t.Setenv("CLAUDE_CONFIG_DIR", "")
+	t.Setenv("CODEX_HOME", "")
+	t.Setenv("KANBAN_AGENTS_BIN", bin)
+
+	e := newEnvWith(t, kanbantest.Options{UsageNow: getNow})
+	b := e.seedBoard("Slow Agy")
+	e.initBoardFiles("Slow Agy", &board.Director{HarnessLimits: map[string]int{"agy": 2}})
+	slot := func() api.HarnessSlot {
+		return decodeJSON[api.QueueSummary](t, e.get(fmt.Sprintf("/api/boards/%d/queue", b.ID))).HarnessSlots["agy"]
+	}
+	slot() // starts the first sample
+	waitFor(t, 10*time.Second, "agy usage to start", func() bool {
+		_, err := os.Stat(started)
+		return err == nil
+	})
+
+	writeAnswer(`{"window":"weekly","remaining_fraction":0,"reset_time":"` + reset.Format(time.RFC3339) + `"}`)
+	nowMu.Lock()
+	now = now.Add(2 * time.Minute)
+	nowMu.Unlock()
+	if err := os.WriteFile(release, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, 10*time.Second, "the reached limit", func() bool {
+		s := slot()
+		return s.LimitedUntil != nil && s.LimitedUntil.Equal(reset)
+	})
+}
+
 func TestStaleUsageDoesNotClearDetectedLimit(t *testing.T) {
 	now := time.Date(2026, 12, 20, 18, 35, 0, 0, time.UTC)
 	reset := now.Add(3 * time.Hour)

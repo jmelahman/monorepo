@@ -240,7 +240,9 @@ func (h *handlers) runUsageCmd(parent context.Context, entry *usageCmdEntry, at 
 	entry.running = false
 	if !cancelled {
 		entry.plan = usage.ClonePlan(plan)
-		entry.sampled = c.now()
+		// A reading is as old as the command that produced it: stamped with
+		// the finish time, a slow run would pass off old quota as fresh.
+		entry.sampled = at
 	}
 	c.mu.Unlock()
 
