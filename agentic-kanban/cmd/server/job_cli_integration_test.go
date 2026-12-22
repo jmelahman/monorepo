@@ -163,6 +163,8 @@ sleep 30
 	jobID := strconv.FormatInt(queued.ID, 10)
 	if _, err := runJob(t, srv, "wait", jobID, "--timeout", "50ms"); !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("job wait --timeout = %v, want deadline exceeded", err)
+	} else if !errors.As(err, &coded) || coded.ExitCode() != jobWaitTimeoutExitCode || !strings.Contains(err.Error(), "still ") {
+		t.Fatalf("job wait --timeout = %v, want exit code %d and job state", err, jobWaitTimeoutExitCode)
 	}
 	if err := os.WriteFile(release, nil, 0o600); err != nil {
 		t.Fatal(err)

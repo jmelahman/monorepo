@@ -17,6 +17,29 @@ import (
 	"github.com/jmelahman/kanban/internal/client"
 )
 
+// jobWaitTimeoutExitCode is EX_TEMPFAIL (75), distinct from a failed job (its
+// own code, often 1), a job that timed out (124), and a canceled job (130).
+const jobWaitTimeoutExitCode = 75
+
+type jobWaitTimeoutError struct {
+	id  int64
+	job *client.Job
+	err error
+}
+
+func (e jobWaitTimeoutError) Error() string {
+	if e.job != nil {
+		if e.job.Done() {
+			return fmt.Sprintf("wait for job %d timed out (now %s); the job was not canceled: %v", e.id, describeJobState(*e.job), e.err)
+		}
+		return fmt.Sprintf("wait for job %d timed out; still %s; the job was not canceled: %v", e.id, describeJobState(*e.job), e.err)
+	}
+	return fmt.Sprintf("wait for job %d timed out; the job was not canceled: %v", e.id, e.err)
+}
+
+func (e jobWaitTimeoutError) Unwrap() error { return e.err }
+func (e jobWaitTimeoutError) ExitCode() int { return jobWaitTimeoutExitCode }
+
 // jobExitError carries a finished job's exit code out of `job wait` and `job
 // submit --wait`, so the CLI exits with it.
 type jobExitError struct {
@@ -202,7 +225,8 @@ $KANBAN_API_URL.`,
 		Use:   "wait <id>",
 		Short: "Wait for a job to end and exit with its exit code",
 		Long: `Wait for a job to end and exit with its exit code: 0 when it succeeded,
-its own code when it failed, 124 when it timed out and 130 when it was canceled.`,
+its own code when it failed, 124 when it timed out, 130 when it was canceled,
+and 75 when --timeout passes while the job is still queued or running.`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			id, err := parseInt64(args[0], "job id")
@@ -218,9 +242,16 @@ its own code when it failed, 124 when it timed out and 130 when it was canceled.
 				ctx, cancel = context.WithTimeout(ctx, waitTimeout)
 				defer cancel()
 			}
-			err = waitJob(ctx, cl(cmd), id, cmd.OutOrStdout(), waitLog, waitJSON)
+			c := cl(cmd)
+			err = waitJob(ctx, c, id, cmd.OutOrStdout(), waitLog, waitJSON)
 			if waitTimeout > 0 && errors.Is(err, context.DeadlineExceeded) {
-				return fmt.Errorf("wait for job %d timed out; the job was not canceled: %w", id, err)
+				var current *client.Job
+				getCtx, getCancel := context.WithTimeout(context.WithoutCancel(cmd.Context()), 5*time.Second)
+				if j, getErr := c.GetJob(getCtx, id); getErr == nil {
+					current = &j
+				}
+				getCancel()
+				return jobWaitTimeoutError{id: id, job: current, err: err}
 			}
 			return err
 		},

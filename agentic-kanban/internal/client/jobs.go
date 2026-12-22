@@ -84,10 +84,11 @@ func (c *Client) CancelJob(ctx context.Context, id int64) (Job, error) {
 // WaitJob blocks until the job ends or ctx is done. It long-polls, so it
 // survives waits longer than the server holds one request.
 func (c *Client) WaitJob(ctx context.Context, id int64) (Job, error) {
+	poll := c.withoutTimeout()
 	for {
 		var j Job
 		err := rideOutRestart(ctx, func() (err error) {
-			j, err = c.job(ctx, http.MethodGet, jobPath(id, "/wait?timeout=240"), nil, http.StatusOK)
+			j, err = poll.job(ctx, http.MethodGet, jobPath(id, "/wait?timeout=240"), nil, http.StatusOK)
 			return err
 		})
 		if err != nil || j.Done() {

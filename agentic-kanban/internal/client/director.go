@@ -46,7 +46,7 @@ type WaitArgs struct {
 // Wait blocks until something the args match happens on the board, and
 // returns everything that did since the consumer's last wait. It returns no
 // entries when ctx ends first. It long-polls, so it survives waits longer
-// than the server holds one request.
+// than the server holds one request and rides out a server restart.
 func (c *Client) Wait(ctx context.Context, a WaitArgs) ([]Activity, error) {
 	q := url.Values{"consumer": {a.Consumer}, "timeout": {"4m"}}
 	if len(a.Kinds) > 0 {
@@ -62,8 +62,14 @@ func (c *Client) Wait(ctx context.Context, a WaitArgs) ([]Activity, error) {
 		}
 		q.Set("also", strings.Join(ids, ","))
 	}
+	poll := c.withoutTimeout()
+	path := fmt.Sprintf("/api/boards/%d/wait?%s", a.BoardID, q.Encode())
 	for {
-		raw, err := c.do(ctx, http.MethodGet, fmt.Sprintf("/api/boards/%d/wait?%s", a.BoardID, q.Encode()), nil, http.StatusOK)
+		var raw json.RawMessage
+		err := rideOutRestart(ctx, func() (err error) {
+			raw, err = poll.do(ctx, http.MethodGet, path, nil, http.StatusOK)
+			return err
+		})
 		if done(ctx) {
 			return nil, nil
 		}

@@ -27,6 +27,18 @@ func New(baseURL string, hc *http.Client) *Client {
 	return &Client{baseURL: strings.TrimRight(baseURL, "/"), hc: hc}
 }
 
+// withoutTimeout returns a shallow copy of c whose HTTP client has no overall
+// request timeout, so long-polls end only on ctx or the server's own poll
+// timeout.
+func (c *Client) withoutTimeout() *Client {
+	if c.hc.Timeout == 0 {
+		return c
+	}
+	hc := *c.hc
+	hc.Timeout = 0
+	return &Client{baseURL: c.baseURL, hc: &hc}
+}
+
 // do is the shared request helper. body is JSON-encoded if non-nil; the
 // response body is returned only when expectStatus matches and the server
 // returned a body (HEAD/204 paths return nil, nil).

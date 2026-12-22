@@ -576,6 +576,8 @@ The kinds are `created`, `moved`, `archived`, `asked`, `answered`, `noted`, `job
 
 A director whose repo has project boards (`$KANBAN_PROJECT_BOARDS`) waits on them too, unless `--board` picks one. Such a wait returns as soon as any of the boards has something, and every event it prints counts as seen on its own board. A later wait never prints that event again, even when another wait by the same consumer was already running.
 
+`wait` rides out a server restart and gives up once the server has been unreachable for 5 minutes, or when `--timeout` runs out.
+
 ## `pause`, `resume`
 
 ```sh
@@ -902,7 +904,7 @@ Lists queued and running jobs, newest first. The server keeps the 500 most recen
 | --------------------------- | ----------- |
 | `job show <id>`             | Prints the job as JSON. |
 | `job log <id> [-f]`         | Prints the job's output. `-f`, `--follow` keeps printing until the job ends. |
-| `job wait <id> [--log] [--timeout <duration>]` | Waits for the job to end. It exits 0 if the job succeeded, with the job's own code if it failed, 124 if the job timed out and 130 if it was canceled. `--log` streams output, and `--json` prints the finished job. `--timeout` limits the wait without canceling the job; the default (0) waits indefinitely. |
+| `job wait <id> [--log] [--timeout <duration>]` | Waits for the job to end. It exits 0 if the job succeeded, with the job's own code if it failed, 124 if the job timed out, 130 if it was canceled, and 75 if `--timeout` expired while the job was still queued or running (printing its state and queue position without canceling the job). `--log` streams output, and `--json` prints the finished job. `--timeout` limits the wait without canceling the job; the default (0) waits indefinitely. |
 | `job cancel <id>`           | Stops a queued or running job. |
 
 The job's ID is in `$KANBAN_JOB_ID` while it runs. Its files are in the server's data directory under `jobs/`.
