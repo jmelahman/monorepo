@@ -15,6 +15,16 @@ import pytest
 
 HERE = Path(__file__).resolve().parent
 SAVED_ROOT = Path.home() / ".cache" / "opencycle" / "backups" / "promenade-vael-keep"
+JOB286_SCRATCH = (
+    Path.home()
+    / ".cache"
+    / "opencycle"
+    / "scratch"
+    / "the-high-quality-frame-time-bench-can-tell-a-1-ms-change-from-noise"
+    / "bench_ab"
+    / "self-check"
+)
+JOB286_FIXTURE = HERE.parent / "tests" / "data" / "bench_job286"
 
 
 def _write_csv(path: Path, frames: list[dict[str, float]]) -> Path:
@@ -162,7 +172,79 @@ def test_bench_telemetry_summarize_prefers_steady_window():
     assert summary["metrics"]["gpu_sclk_mhz"]["median"] == 2400.0
     line = bench_telemetry.format_summary_line(summary)
     assert "sclk 2400 MHz" in line
+    assert "p10-p90" in line
     assert "pwr=auto" in line
+
+
+def test_job286_trimmed_telemetry_ignores_loading_shutdown_and_single_dip():
+    ta_samples = bench_telemetry.load_jsonl(JOB286_FIXTURE / "vael_q3_r2_A.telemetry.jsonl")
+    tb_samples = bench_telemetry.load_jsonl(JOB286_FIXTURE / "vael_q3_r2_B.telemetry.jsonl")
+    ta = bench_telemetry.summarize_samples(ta_samples, measured_duration_s=18.8)
+    tb = bench_telemetry.summarize_samples(tb_samples, measured_duration_s=18.8)
+    assert ta["window_mode"] == "measured_frames"
+    assert tb["window_mode"] == "measured_frames"
+    assert ta["steady_count"] == 19
+    assert tb["steady_count"] == 19
+    # Loading/shutdown 800 MHz and the single 1517 MHz sample do not skew p10-p90 or median.
+    assert ta["metrics"]["gpu_sclk_mhz"]["median"] >= 2700.0
+    assert ta["metrics"]["gpu_sclk_mhz"]["p10"] >= 2600.0
+    status, flags = bench_compare.check_pair_telemetry(ta, tb)
+    assert status == "ok"
+    assert flags == []
+
+
+def test_measured_window_ignores_outside_load_temp_power_but_flags_inside():
+    # Loading/shutdown samples have huge load/temp/power diffs, measured window is steady.
+    base_loading = _steady_samples(sclk=800.0, temp=50.0, load1=15.0, power_level="low", busy=10.0)
+    ok_mid = _steady_samples(sclk=2750.0, temp=80.0, load1=3.0, power_level="auto", busy=95.0)
+    for i, s in enumerate(base_loading):
+        s["ts"] = 100.0 + i
+    for i, s in enumerate(ok_mid):
+        s["ts"] = 110.0 + i
+    a_samples = base_loading + ok_mid
+    b_samples = _steady_samples(
+        sclk=2750.0, temp=80.0, load1=3.0, power_level="auto", busy=95.0, count=18
+    )
+    for i, s in enumerate(b_samples):
+        s["ts"] = 100.0 + i
+
+    ta = bench_telemetry.summarize_samples(a_samples, window_ts=(110.0, 117.0))
+    tb = bench_telemetry.summarize_samples(b_samples, window_ts=(110.0, 117.0))
+    assert ta["window_mode"] == "explicit_ts"
+    assert bench_compare.check_pair_telemetry(ta, tb) == ("ok", [])
+
+    # Sustained clock drop inside the measured window must still flag.
+    dropped = [dict(s) for s in ok_mid]
+    for s in dropped[:4]:
+        s["gpu_sclk_mhz"] = 1600.0
+    tb_drop = bench_telemetry.summarize_samples(dropped, measured_duration_s=8.0)
+    ta_ok = bench_telemetry.summarize_samples(ok_mid, measured_duration_s=8.0)
+    status, flags = bench_compare.check_pair_telemetry(ta_ok, tb_drop)
+    assert status == "flagged"
+    assert any("sclk unstable" in f for f in flags)
+
+    # Real clock median difference inside the measured window must still flag.
+    slower_clk = _steady_samples(sclk=2200.0, temp=80.0, load1=3.0, power_level="auto", busy=95.0)
+    tb_slow = bench_telemetry.summarize_samples(slower_clk, measured_duration_s=8.0)
+    status2, flags2 = bench_compare.check_pair_telemetry(ta_ok, tb_slow)
+    assert status2 == "flagged"
+    assert any("sclk 2750->2200" in f for f in flags2)
+
+
+def test_compare_synthetic_plus_3ms_is_slower(tmp_path):
+    passes = {"GPU/Basepass": 10.0, "GPU/ShadowDepths": 20.0}
+    a1 = _write_csv(tmp_path / "a1.csv", _make_frames(20, 50.0, passes))
+    a2 = _write_csv(tmp_path / "a2.csv", _make_frames(20, 50.0, passes))
+    b1 = _write_csv(tmp_path / "b1.csv", _make_frames(20, 53.0, {**passes, "GPU/Basepass": 13.0}))
+    b2 = _write_csv(tmp_path / "b2.csv", _make_frames(20, 53.1, {**passes, "GPU/Basepass": 13.1}))
+    for p in (a1, a2, b1, b2):
+        _write_telemetry(p.with_suffix(".telemetry.jsonl"), _steady_samples(sclk=2750.0))
+    res = bench_compare.compare_pairs([(a1, b1), (a2, b2)], skip=5, limit_ms=1.0)
+    assert res["overall_verdict"] == "slower"
+    by_name = {m["name"]: m for m in res["metrics"]}
+    assert by_name["GPUTime"]["median_diff_ms"] == pytest.approx(3.05, abs=0.05)
+    assert by_name["GPU/Basepass"]["verdict"] == "slower"
+    assert by_name["GPU/ShadowDepths"]["verdict"] == "no difference"
 
 
 def test_compare_verdicts_no_diff_slower_faster_and_cant_tell(tmp_path):
@@ -328,6 +410,20 @@ def test_saved_before_after_samples():
         list(zip(before_hq0, after_hq0, strict=True)), skip=300, limit_ms=1.0
     )
     assert res_q0["overall_verdict"] == "no difference"
+
+
+def test_saved_job_286_self_check_reports_no_difference():
+    manifest = JOB286_SCRATCH / "manifest.json"
+    if not manifest.is_file():
+        pytest.skip("saved job 286 self-check files not present")
+    grouped = bench_compare.pairs_from_manifest(manifest)
+    assert set(grouped) == {"harbor", "vael"}
+    for scene, (csv_pairs, tel_pairs) in grouped.items():
+        res = bench_compare.compare_pairs(
+            csv_pairs, telemetry_pairs=tel_pairs, skip=300, limit_ms=1.0, label=scene
+        )
+        assert res["telemetry_status"] == "ok", f"{scene}: {res['flags']}"
+        assert res["overall_verdict"] == "no difference", f"{scene}: {res['overall_reason']}"
 
 
 def test_bench_ab_interleaves_and_writes_manifest(tmp_path):

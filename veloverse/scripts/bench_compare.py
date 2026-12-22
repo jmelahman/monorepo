@@ -75,7 +75,11 @@ def default_telemetry_path(csv_path: str | Path) -> Path | None:
 
 
 def load_telemetry_summary(
-    csv_path: str | Path, telemetry_path: str | Path | None = None
+    csv_path: str | Path,
+    telemetry_path: str | Path | None = None,
+    *,
+    measured_duration_s: float | None = None,
+    window_ts: tuple[float, float] | None = None,
 ) -> dict | None:
     p = Path(telemetry_path) if telemetry_path else default_telemetry_path(csv_path)
     if p is None or not p.is_file():
@@ -83,7 +87,12 @@ def load_telemetry_summary(
     samples = bench_telemetry.load_jsonl(p)
     if not samples:
         return None
-    return bench_telemetry.summarize_samples(samples, steady_only=True)
+    return bench_telemetry.summarize_samples(
+        samples,
+        steady_only=True,
+        measured_duration_s=measured_duration_s,
+        window_ts=window_ts,
+    )
 
 
 def _metric_median(summary: dict | None, key: str) -> float | None:
@@ -133,11 +142,11 @@ def check_pair_telemetry(
             flags.append(f"sclk {ma:.0f}->{mb:.0f} MHz ({diff_pct:.1f}%)")
         for label, entry in (("A", sclk_a), ("B", sclk_b)):
             if entry["median"] > 0:
-                jitter = 100.0 * (entry["max"] - entry["min"]) / entry["median"]
+                lo = entry.get("p10", entry["min"])
+                hi = entry.get("p90", entry["max"])
+                jitter = 100.0 * (hi - lo) / entry["median"]
                 if jitter > t["max_sclk_jitter_pct"]:
-                    flags.append(
-                        f"sclk unstable in {label} ({entry['min']:.0f}-{entry['max']:.0f} MHz)"
-                    )
+                    flags.append(f"sclk unstable in {label} (p10-p90 {lo:.0f}-{hi:.0f} MHz)")
 
     pwr_a = tel_a.get("power_level")
     pwr_b = tel_b.get("power_level")
@@ -274,8 +283,10 @@ def compare_pairs(
         ta_path, tb_path = (
             telemetry_pairs[idx] if telemetry_pairs and idx < len(telemetry_pairs) else (None, None)
         )
-        ta = load_telemetry_summary(path_a, ta_path)
-        tb = load_telemetry_summary(path_b, tb_path)
+        dur_a = (sum(sa["FrameTime"]) / 1000.0) if sa.get("FrameTime") else None
+        dur_b = (sum(sb["FrameTime"]) / 1000.0) if sb.get("FrameTime") else None
+        ta = load_telemetry_summary(path_a, ta_path, measured_duration_s=dur_a)
+        tb = load_telemetry_summary(path_b, tb_path, measured_duration_s=dur_b)
         tel_status, tel_flags = check_pair_telemetry(ta, tb, thresholds=thresholds)
         telemetry_statuses.append(tel_status)
         uniform_hint = detect_uniform_pass_shift(sa, sb)
@@ -422,21 +433,36 @@ def format_report(result: dict) -> str:
     return "\n".join(lines)
 
 
+def _resolve_manifest_file(raw: str | None, manifest_dir: Path) -> str | None:
+    if not raw:
+        return None
+    p = Path(raw)
+    if p.is_file():
+        return str(p)
+    local = manifest_dir / p.name
+    return str(local) if local.is_file() else None
+
+
 def pairs_from_manifest(manifest_path: str | Path) -> dict[str, tuple[list, list]]:
     """Group manifest.json runs into per-scene (csv_pairs, telemetry_pairs)."""
-    data = json.loads(Path(manifest_path).read_text(encoding="utf-8"))
+    mp = Path(manifest_path)
+    manifest_dir = mp.parent
+    data = json.loads(mp.read_text(encoding="utf-8"))
     runs = data.get("runs", [])
     by_scene: dict[str, dict[int, dict[str, dict]]] = {}
     for run in runs:
         if run.get("exit_code", 0) != 0:
             continue
-        csv_path = run.get("csv")
-        if not csv_path or not Path(csv_path).is_file():
+        csv_path = _resolve_manifest_file(run.get("csv"), manifest_dir)
+        if not csv_path:
             continue
+        resolved = dict(run)
+        resolved["csv"] = csv_path
+        resolved["telemetry"] = _resolve_manifest_file(run.get("telemetry"), manifest_dir)
         scene = str(run["scene"])
         rep = int(run["rep"])
         side = str(run["side"]).upper()
-        by_scene.setdefault(scene, {}).setdefault(rep, {})[side] = run
+        by_scene.setdefault(scene, {}).setdefault(rep, {})[side] = resolved
 
     grouped: dict[str, tuple[list, list]] = {}
     for scene, reps in sorted(by_scene.items()):

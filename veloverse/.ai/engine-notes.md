@@ -109,7 +109,10 @@ No routine releases: the storybook is the QA channel. Package only when the user
     frames, reports median diff (`B - A`) and pair-to-pair spread (`max - min`) for the total and
     each `GPU/*` pass, and reports `faster`, `slower`, `no difference`, or `can't tell` (spread >
     `--limit`, fewer than 2 pairs, telemetry clock/power/temp/memory/load mismatch, or a uniform
-    pass shift when telemetry is missing).
+    pass shift when telemetry is missing). Telemetry (clock, `p10`-`p90` stability, power, temp,
+    memory, CPU load) is judged over the measured frames only — anchored at the end of the
+    GPU-busy span (`gpu_busy_pct >= 50`) minus `sum(FrameTime[skip:]) / 1000.0` (since Unreal CSVs
+    omit wall-clock timestamps and `-ExitAfterCsvProfiling` exits right after the last frame).
   - `scripts/bench_telemetry.py sample|record|summarize` samples and summarizes the telemetry JSONL
     files (`pkg_bench.sh` also writes one beside each CSV).
 

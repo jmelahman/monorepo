@@ -255,6 +255,12 @@ def load_jsonl(path: str | Path) -> list[dict]:
     return samples
 
 
+def _pct(values: list[float], p: float) -> float:
+    """Nearest-rank percentile matching integer index rounded to [0, n - 1]."""
+    s = sorted(values)
+    return float(s[min(len(s) - 1, max(0, round((p / 100.0) * (len(s) - 1))))])
+
+
 def select_steady_samples(samples: list[dict]) -> list[dict]:
     """Select active/steady-state samples so idle boot seconds don't skew GPU clock stats.
 
@@ -276,12 +282,77 @@ def select_steady_samples(samples: list[dict]) -> list[dict]:
     return list(samples)
 
 
-def summarize_samples(samples: list[dict], *, steady_only: bool = False) -> dict:
-    """Summarize telemetry samples into medians, min/max, and power states."""
-    if not samples:
-        return {"count": 0, "steady_count": 0, "duration_s": 0.0, "metrics": {}, "power_levels": {}}
+def select_measured_samples(
+    samples: list[dict],
+    *,
+    measured_duration_s: float | None = None,
+    window_ts: tuple[float, float] | None = None,
+) -> tuple[list[dict], str]:
+    """Select telemetry samples overlapping the measured frames.
 
-    chosen = select_steady_samples(samples) if steady_only else samples
+    Priority:
+      1. Explicit wall-clock window_ts=(start_ts, end_ts) when timestamps are provided.
+      2. Anchor the end of the GPU-busy span (gpu_busy_pct >= 50, where -ExitAfterCsvProfiling
+         finishes) and walk backward by measured_duration_s = sum(FrameTime[skip:]) / 1000.0.
+      3. Fall back to select_steady_samples when timestamps or duration are unavailable (or the
+         matched window has fewer than 2 samples).
+
+    Returns (selected_samples, window_mode).
+    """
+    if not samples:
+        return [], "empty"
+    if window_ts is not None:
+        start_ts, end_ts = window_ts
+        chosen = [
+            s
+            for s in samples
+            if isinstance(s.get("ts"), (int, float)) and start_ts <= float(s["ts"]) <= end_ts
+        ]
+        if chosen:
+            return chosen, "explicit_ts"
+    if measured_duration_s is not None and measured_duration_s > 0:
+        active = [
+            s
+            for s in samples
+            if isinstance(s.get("gpu_busy_pct"), (int, float))
+            and s["gpu_busy_pct"] >= 50.0
+            and isinstance(s.get("ts"), (int, float))
+        ]
+        if len(active) >= 2:
+            end_ts = float(active[-1]["ts"])
+            start_ts = end_ts - float(measured_duration_s)
+            chosen = [s for s in active if start_ts <= float(s["ts"]) <= end_ts]
+            if len(chosen) >= 2:
+                return chosen, "measured_frames"
+    return select_steady_samples(samples), "steady_fallback"
+
+
+def summarize_samples(
+    samples: list[dict],
+    *,
+    steady_only: bool = False,
+    measured_duration_s: float | None = None,
+    window_ts: tuple[float, float] | None = None,
+) -> dict:
+    """Summarize telemetry samples into medians, p10-p90, min/max, and power states."""
+    if not samples:
+        return {
+            "count": 0,
+            "steady_count": 0,
+            "window_mode": "empty",
+            "duration_s": 0.0,
+            "metrics": {},
+            "power_levels": {},
+        }
+
+    if steady_only or measured_duration_s is not None or window_ts is not None:
+        chosen, window_mode = select_measured_samples(
+            samples,
+            measured_duration_s=measured_duration_s,
+            window_ts=window_ts,
+        )
+    else:
+        chosen, window_mode = samples, "all"
     ts_vals = [float(s["ts"]) for s in samples if isinstance(s.get("ts"), (int, float))]
     duration = (max(ts_vals) - min(ts_vals)) if len(ts_vals) >= 2 else 0.0
 
@@ -292,6 +363,8 @@ def summarize_samples(samples: list[dict], *, steady_only: bool = False) -> dict
             continue
         metrics[key] = {
             "median": round(float(st.median(vals)), 2),
+            "p10": round(_pct(vals, 10.0), 2),
+            "p90": round(_pct(vals, 90.0), 2),
             "min": round(min(vals), 2),
             "max": round(max(vals), 2),
         }
@@ -303,6 +376,7 @@ def summarize_samples(samples: list[dict], *, steady_only: bool = False) -> dict
     return {
         "count": len(samples),
         "steady_count": len(chosen),
+        "window_mode": window_mode,
         "duration_s": round(duration, 1),
         "power_level": dominant_level,
         "power_levels": dict(levels),
@@ -318,7 +392,9 @@ def format_summary_line(summary: dict) -> str:
     parts = []
     if "gpu_sclk_mhz" in m:
         s = m["gpu_sclk_mhz"]
-        parts.append(f"sclk {s['median']:.0f} MHz ({s['min']:.0f}-{s['max']:.0f})")
+        lo = s.get("p10", s["min"])
+        hi = s.get("p90", s["max"])
+        parts.append(f"sclk {s['median']:.0f} MHz (p10-p90 {lo:.0f}-{hi:.0f})")
     if summary.get("power_level"):
         parts.append(f"pwr={summary['power_level']}")
     if "gpu_power_w" in m:
