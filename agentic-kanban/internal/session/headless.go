@@ -197,12 +197,17 @@ func (b *sessionPTY) sendPrompt(text string) error {
 		return err
 	}
 	time.Sleep(pasteSettle)
+	opencode := b.harness == "opencode"
+	seen := opencode && opencodeComposerHolds(b.view().lines, text)
 	_, err := b.currentProc().Write([]byte("\r"))
 	b.mu.Lock()
 	b.lastInput = time.Now()
 	b.submittedAt = b.lastInput
 	b.mu.Unlock()
-	return err
+	if err != nil || !opencode {
+		return err
+	}
+	return b.confirmOpencodeSubmit(text, seen)
 }
 
 // AgentScreen returns the session agent's recent terminal output, raw.
