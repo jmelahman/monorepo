@@ -212,19 +212,28 @@ func writeInbox(w http.ResponseWriter, items []InboxItem) {
 // boardInbox lists a board's unanswered questions, oldest first:
 // GET /api/boards/{id}/inbox.
 func (h *handlers) boardInbox(w http.ResponseWriter, r *http.Request) {
-	b, err := h.store.GetBoard(r.Context(), pathID(r))
+	// ListBoards is one query, while GetBoard would add a second; the label
+	// needs the whole board list to disambiguate names across boards.
+	boards, err := h.store.ListBoards(r.Context())
 	if err != nil {
-		h.httpError(w, err, http.StatusNotFound)
+		h.httpError(w, err, http.StatusInternalServerError)
+		return
+	}
+	boardID := pathID(r)
+	var b *db.Board
+	for i := range boards {
+		if boards[i].ID == boardID {
+			b = &boards[i]
+			break
+		}
+	}
+	if b == nil {
+		h.httpError(w, fmt.Errorf("board %d: %w", boardID, db.ErrNotFound), http.StatusNotFound)
 		return
 	}
 	fs, code, err := h.openBoardFiles(r.Context(), b)
 	if err != nil {
 		h.httpError(w, err, code)
-		return
-	}
-	boards, err := h.store.ListBoards(r.Context())
-	if err != nil {
-		h.httpError(w, err, http.StatusInternalServerError)
 		return
 	}
 	out, err := openQuestions(b.ID, projectLabelForBoard(b, boards), fs)
