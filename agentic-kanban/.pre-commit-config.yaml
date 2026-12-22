@@ -183,7 +183,13 @@ repos:
         pass_filenames: false
       - id: desktop-audit
         name: desktop bun audit
-        entry: bun audit --cwd=desktop --audit-level=high
+        # plist@3.1.0 pulls in GHSA-rwwr-mcmf-whxp (fixed in 5.0.1) via
+        # electron-builder > dmg-builder > app-builder-lib, @electron/osx-sign,
+        # and @electron/universal. plist 5.0.1 is ESM-only and outside those
+        # packages' ranges (^3.1.0 and an exact 3.1.0), so it cannot be
+        # overridden without breaking electron-builder. Remove this ignore
+        # once electron-builder depends on plist >=5.0.1 (or drops plist).
+        entry: bun audit --cwd=desktop --audit-level=high --ignore=GHSA-rwwr-mcmf-whxp
         language: bun
         files: ^desktop/(package\.json|bun\.lock)$
         pass_filenames: false
