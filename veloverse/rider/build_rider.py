@@ -397,23 +397,25 @@ class BikeRef:
         return bool(len(t) and len(h) and t[:, 0].max() > h[:, 0].max() - 0.01)
 
     def aero_grip(self, side):
-        """The extension's grip at the palm's x, a hand's width back from the tip plug: the
-        tube's middle (x, y), its top, and the tip rise (deg, + = ascending forward). The
-        hand pitches along the rise, so the palm stays on the tube's climbing run while the
-        fingers wrap its crest."""
+        """The extension's last run, where the fist closes: the taped tube's middle, its unit
+        direction toward the tip and its radius."""
         t = self.tape_verts[side]
-        x = float(t[:, 0].max()) - AERO_BACK
-        near = t[np.abs(t[:, 0] - x) < 0.004]
-        if not len(near):
-            raise RuntimeError("no taped extension run at the aero palm's x")
-        y = 0.5 * (near[:, 1].min() + near[:, 1].max())
-        ztop = float(near[:, 2].max())
-        ahead = t[(t[:, 0] > x + 0.02) & (t[:, 0] < x + 0.06)]
-        rise = 0.0
-        if len(ahead):
-            zc = 0.5 * (near[:, 2].min() + near[:, 2].max())
-            rise = math.degrees(math.atan2(float(ahead[:, 2].mean()) - zc, 0.04))
-        return x, y, ztop, rise
+        tip = t[t[:, 0].argmax()]
+        t = t[(t[:, 0] > tip[0] - AERO_GRIP_SPAN) & (np.abs(t[:, 1] - tip[1]) < 0.04)]
+        c = 0.5 * (t.max(0) + t.min(0))
+        _u, _s, vt = np.linalg.svd(t - t.mean(0), full_matrices=False)
+        d = vt[0] * np.sign(vt[0][2])
+        off = t - c
+        return c, d, float(np.linalg.norm(off - np.outer(off @ d, d), axis=1).max())
+
+    def aero_pad(self, side):
+        """The arm rest's hollow: the middle of its padded top (x, y, z). It is the rearmost of
+        the bars' tape."""
+        t = self.tape_verts[side]
+        t = t[t[:, 0] < t[:, 0].min() + AERO_PAD_SPAN]
+        x, y = 0.5 * (t.max(0) + t.min(0))[:2]
+        near = t[(np.abs(t[:, 0] - x) < 0.006) & (np.abs(t[:, 1] - y) < 0.006)]
+        return np.array((x, y, near[:, 2].max()))
 
     def hook(self, side, z, r=0.004):
         """The taped bar where the drop's hook passes height z: its centre (x, y, z) and its
@@ -1191,19 +1193,25 @@ SPINE_SHARE = (0.42, 0.35, 0.23)
 # palm behind the hood's front (the horn and lever tip), the Cockpit grip below the tape's top.
 HOOD_BACK_FROM_FRONT = 0.0742  # m, palm behind the hood's front (road: 0.6162 - 0.542)
 HOOK_BELOW_TAPE_TOP = 0.0924  # m, drop hook below the tape's top (road: 0.8944 - 0.802)
-# The aerobar bikes' grip (the TT): no hoods, no drops. The hands ride the extensions' taped
-# run a hand's width back from the ski-tip plug, pitched along the tip rise, and the forearms
-# press along the extensions' level run behind them: the pursuit rest. This bike's wing pads
-# sit 5-6 cm below its extension run, too low for the elbows to reach at any hand position,
-# so the arms rest on the bars instead of the pads, sinking a measured ~9 mm into the run
-# near the wrist (the documented gap). Measured from the bars like every other contact
-# (BikeRef.is_aero / aero_grip).
-AERO_BACK = 0.06  # m, the palm behind the extension's tip plug
-AERO_COCK = 10.0  # deg, the wrist's extra cock past the tip rise
-AERO_ROLL = 0.0  # deg, palm down (the hoods' handshake grip rolls 88)
-ARM_POLE_AERO = (-0.05, 0.0, -0.35)  # the elbows low behind the bars' rest
-AERO_FLATTER = -10.0  # deg, each effort's back this much flatter on aerobars
+# The aerobar bikes' grip (the TT): no hoods, no drops. A fist closes round each extension's
+# rising last run, thumb up, so the wrist is straight and the forearm needs no twist, and the
+# forearms lie on the arm rests near the elbows (rest_forearms). The bars were built round this
+# arm (bike/build_bike.py), and it is measured from them like every other contact
+# (BikeRef.is_aero / aero_grip / aero_pad).
 HOOD_OUT = 0.0  # m, the palm point outboard of the hood's middle
+AERO_GRIP_SPAN = 0.09  # m, the extension's taped run, along the road, behind its tip
+AERO_PAD_SPAN = 0.12  # m, more than an arm rest's length, less than its gap to the bar's tape
+AERO_HAND = (2.0, -10.0, 103.0)  # a fist with the thumb up, in line with the forearm
+AERO_SEAT = 0.025  # m, the palm point behind the tube: it lies along the finger creases
+AERO_UP = 0.020  # m, the palm point above the middle of the taped run
+ARM_POLE_AERO = (-0.10, 0.0, -0.35)  # the elbows hang below the shoulders, onto the rests
+# deg, each effort's back on aerobars: the forearms never leave the rests, so the back moves less
+AERO_BACK = {"Pedal_Easy": 21.0, "Pedal": 18.0, "Pedal_Hard": 15.0}
+AERO_CLAV_MAX = 40.0  # deg, how far the shoulders come forward and in to set the elbows down
+# The first-person action on aerobars: COCKPIT's hidden body, moved so that the shoulder joints
+# are this high (m), just under the camera's view, and the elbows still lie on the rests.
+AERO_COCKPIT = {"torso": 95.0, "clav": 0.0, "arm_pole": ARM_POLE_AERO, "shoulder_z": 0.91}
+
 HOOD_LIFT = 0.009  # m, palm point above the hood's top: the thenar pad bulges below it
 HOOD_LIFT_RANGE = (-0.015, 0.045)  # m, the lift searched on top of HOOD_LIFT
 GRIP_RANGE = {"01": (-10.0, 85.0), "02": (0.0, 100.0), "03": (0.0, 70.0)}
@@ -1536,7 +1544,9 @@ class Rider:
             loc = inv @ Vector(q)
             hit = tree.find_nearest(loc, 0.05)
             if hit[0] is not None:
-                d[i] = hit[3] if (loc - hit[0]).dot(hit[1]) >= 0 else -hit[3]
+                # past an edge the nearest face can look away in open air: ask inside() as well
+                deep = (loc - hit[0]).dot(hit[1]) < 0 and inside(tree, loc)
+                d[i] = -hit[3] if deep else hit[3]
         return d
 
     def solve_grip(self):
@@ -1710,8 +1720,7 @@ def solve_fit(rider, bike, effort=DEFAULT_EFFORT, P0=None, iters=8):
     hood = {}
     for s, side in SIDES:
         if bike.is_aero():
-            x, y, ztop, _rise = bike.aero_grip(side)
-            hood[s] = (x, y, ztop + HOOD_LIFT)
+            hood[s] = tuple(float(c) for c in bike.aero_grip(side)[0])
         else:
             hood[s] = hood_point(bike, bike.palm_x(side), side)
     rider.hood = hood
@@ -1731,7 +1740,7 @@ def solve_fit(rider, bike, effort=DEFAULT_EFFORT, P0=None, iters=8):
 def _fit_loop(rider, P, effort, iters):
     back_target, _rock, gaze_m = EFFORTS[effort]
     if rider.bike.is_aero():
-        back_target += AERO_FLATTER  # the tuck: further forward, flatter over the cups
+        back_target = AERO_BACK[effort]
     rider.calibrate_poles(P)
 
     def bisect(key, lo, hi, f, n=14):
@@ -1754,13 +1763,17 @@ def _fit_loop(rider, P, effort, iters):
         P["hip"][1] = bisect(
             ("hip", 1), 0.95, 1.30, lambda: SADDLE_COMPRESSION - rider.saddle_penetration()[0]
         )
-        # arms: protract the shoulders until the elbows bend ELBOW_BEND
-        P["clav"] = bisect(
-            "clav",
-            CLAV_MIN,
-            CLAV_MAX,
-            lambda: 0.5 * (rider.elbow_bend("l") + rider.elbow_bend("r")) - ELBOW_BEND,
-        )
+        # arms: protract the shoulders until the elbows bend ELBOW_BEND, or on aerobars until
+        # the forearms lie on their rests
+        if P.get("aero"):
+            rest_forearms(rider, P, "clav", CLAV_MIN, AERO_CLAV_MAX)
+        else:
+            P["clav"] = bisect(
+                "clav",
+                CLAV_MIN,
+                CLAV_MAX,
+                lambda: 0.5 * (rider.elbow_bend("l") + rider.elbow_bend("r")) - ELBOW_BEND,
+            )
         rider.pose(0, P)
         back = rider.back_angle()
         bend = 0.5 * (rider.elbow_bend("l") + rider.elbow_bend("r"))
@@ -1777,7 +1790,8 @@ def _fit_loop(rider, P, effort, iters):
         if abs(back - back_target) < 0.2 and it > 0:
             break
         P["torso"] += back - back_target
-    rider.calibrate_poles(P)
+    if not P.get("aero"):
+        rider.calibrate_poles(P)
     P["effort"] = effort
     return P
 
@@ -1846,49 +1860,78 @@ def place_hands(rider, P):
     rider.hood = {s: tuple(P["hood"][s]) for s, _ in SIDES}
 
 
-def settle_forearms(rider, P):
-    """Press the forearms onto the bars (the arm pole's z bisected until the forearm's
-    nearest vertex rests GRIP_GAP above them). On these aerobars the wing pads sit too far
-    below the extension run for the elbows to reach at any hand position, so the settle
-    ends with the forearms resting along the run itself, about 9 mm into the tube near the
-    wrist: the pursuit position, with that merge as the documented gap."""
-    ax, ay, _az = P["arm_pole"]
-    lo, hi = -0.6, 0.2  # z offsets that sink the elbows toward the pads .. hold them clear
-    for _ in range(12):
-        P["arm_pole"] = (ax, ay, 0.5 * (lo + hi))
-        rider.pose(0, P)
-        nearest = min(d for d, _p in forearm_contact(rider).values())
-        if nearest > GRIP_GAP:
-            hi = 0.5 * (lo + hi)
+def rest_forearms(rider, P, key, lo, hi):
+    """Lay the forearms on the aerobars' rests: P[key] (or P[key[0]][key[1]]) moves the shoulders
+    forward from lo to hi, which lowers the elbows, until the skin lies GRIP_GAP off the bars, and
+    the arm pole swings the elbows until the forearms cross the middle of the rests."""
+    pads = {s: rider.bike.aero_pad(side) for s, side in SIDES}
+
+    def put(value):
+        if isinstance(key, tuple):
+            P[key[0]][key[1]] = value
         else:
-            lo = 0.5 * (lo + hi)
-    fc = forearm_contact(rider)
+            P[key] = value
+
+    def outboard():
+        """How far outside the rests' middle the forearms cross them (m, the two sides' mean)."""
+        off = []
+        for s, side in SIDES:
+            e, w = (np.array(p) for p in rider.bone_pts(f"lowerarm_{s}"))
+            t = (pads[s][0] - e[0]) / (w[0] - e[0])
+            off.append(side * (e[1] + t * (w[1] - e[1]) - pads[s][1]))
+        return sum(off) / len(off)
+
+    def bisect(put, a, b, over):
+        for _ in range(11):
+            mid = 0.5 * (a + b)
+            put(mid)
+            rider.pose(0, P)
+            a, b = (a, mid) if over() else (mid, b)
+        put(0.5 * (a + b))
+
+    ax, _ay, az = P["arm_pole"]
+
+    def swing():
+        """Swing the elbows over the rests, wherever the shoulders are."""
+        rider.calibrate_poles(P)
+        bisect(lambda y: P.update(arm_pole=(ax, y, az)), -1.5, 0.5, lambda: outboard() > 0)
+        rider.calibrate_poles(P)
+        rider.pose(0, P)
+
+    def low():
+        swing()
+        return min(d for d, _p in forearm_contact(rider).values()) < GRIP_GAP
+
+    bisect(put, lo, hi, low)
+    swing()
+    rider.pose(0, P)
     log(
-        f"aero: forearms on the run at pole z {P['arm_pole'][2]:+.3f}; nearest "
+        f"aero: {key} {P[key[0]][key[1]] if isinstance(key, tuple) else P[key]:.3f},"
+        f" pole y {P['arm_pole'][1]:+.3f}, forearms {1000 * outboard():+.1f} mm outside the rests,"
+        f" elbows {rider.elbow_bend('r'):.1f}; nearest "
         + ", ".join(
             f"{s} {1000 * d:+.1f} mm at ({p[0]:.3f}, {p[1]:.3f}, {p[2]:.3f})"
-            for s, (d, p) in fc.items()
+            for s, (d, p) in forearm_contact(rider).items()
         )
     )
-    rider.calibrate_poles(P)
-    rider.pose(0, P)
 
 
 def place_aero(rider, P):
-    """The aerobar grip: each palm rests on its extension's taped run, a hand's width back
-    from the ski-tip plug, the hand pitched along the tube's rise with the palm down and
-    the wrist cocked a little further, and the fingers close round the tube. The elbows
-    drop low behind the bars (ARM_POLE_AERO) and settle_forearms presses the forearms
-    along the level run: the pursuit rest."""
-    rise = rider.bike.aero_grip(1)[3]
-    P["hand_angles"] = (0.0, -(rise + AERO_COCK), AERO_ROLL)
+    """The aerobar grip: a fist round each extension's rising last run, thumb up, the wrist in
+    line with the forearm. The palm backs off along its own normal until it rests on the tape,
+    then the fingers and thumb close round the tube."""
+    P["hand_angles"] = AERO_HAND
     P["arm_pole"] = ARM_POLE_AERO
+    P["aero"] = True
 
-    def point(side, dz):
-        x, y, ztop, _rise = rider.bike.aero_grip(side)
-        return (x, y, ztop + HOOD_LIFT + dz)
+    def point(side, d):
+        c, along, r = rider.bike.aero_grip(side)
+        F = hand_frame(side, AERO_HAND)
+        return (
+            Vector(c + AERO_UP * along) - Vector(F.col[2]) * (r + d) - Vector(F.col[0]) * AERO_SEAT
+        )
 
-    seat_palms(rider, P, point, HOOD_LIFT_RANGE, palm_rows(rider, True), "aero")
+    seat_palms(rider, P, point, (-0.015, 0.040), palm_rows(rider, False), "aero")
     rider.hood = {s: tuple(P["hood"][s]) for s, _ in SIDES}
 
 
@@ -1954,8 +1997,6 @@ def solve_proportions(bike, iters=8):
     place_grip(rider, P)
     # the hands moved: fit the shoulders again so the elbows keep ELBOW_BEND
     P = solve_fit(rider, bike, P0=P)
-    if bike.is_aero():
-        settle_forearms(rider, P)  # the elbows' contact with the cups, after the refit
     return rider, P
 
 
@@ -1983,11 +2024,14 @@ def fit_cockpit(rider, P):
     Q = copy.deepcopy(P)
     Q.update({k: (list(v) if isinstance(v, tuple) else v) for k, v in COCKPIT.items()})
     Q["action"] = COCKPIT_ACTION
-    rider.calibrate_poles(Q)
     if rider.bike.is_aero():
-        place_aero(rider, Q)  # no drops: the cockpit close-up rides the extensions too
-        settle_forearms(rider, Q)
+        # no drops: the first-person view holds the extensions too, in the same fist
+        Q.update(AERO_COCKPIT)
+        rider.pose(0, Q)
+        Q["hip"][1] += Q.pop("shoulder_z") - rider.bone_pts("upperarm_r")[0].z
+        rest_forearms(rider, Q, ("hip", 0), Q["hip"][0] - 0.1, Q["hip"][0] + 0.25)
     else:
+        rider.calibrate_poles(Q)
         place_drops(rider, Q)
     views, miss = [], 0.0
     for k in range(0, FRAMES, 4):
@@ -3856,7 +3900,7 @@ def frame0_stats(rider, bike):
     hood = {}
     for s, side in SIDES:
         if bike.is_aero():
-            x, y, z, _rise = bike.aero_grip(side)
+            x, y, z = (float(c) for c in bike.aero_grip(side)[0])
         else:
             x = bike.palm_x(side)
             z, y = bike.hood_top(side, x)

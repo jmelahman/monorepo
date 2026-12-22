@@ -1609,34 +1609,71 @@ def build_cockpit(part):
     return part
 
 
+# The aerobars, from the bar's middle (mm): the arm rests' hollow (ahead, out, up) and the lift of
+# their front, and the slope of the extensions' last run, where the fist closes. A forearm that
+# lies in the rests, with the wrist straight, puts the fist's middle on that run.
+AERO_PAD = (-124.0, 95.0, 38.0)
+AERO_PAD_PITCH = 10.0
+AERO_RISE_X, AERO_RISE_Z = 0.46, 0.89
+
+
 def build_aerobar(part, side, end):
     """Bullhorn brake, riser, padded arm cup and ski-tip extension on the steering assembly."""
     lever = [end, end + xz(9, -20), end + xz(-8, -52), end + xz(-46, -73)]
     part.add(tube(lever, lambda s, i: superellipse(14 - 6 * s, 10), PLASTIC, 32, hint=Y))
-    foot = G.BC + side * 83 * Y
-    pad = foot + xz(-26, 56)
-    part.add(tube([foot, pad], lambda s, i: kamm(42, 21), CARBON, 12, hint=X))
-    for height, material in ((0, CARBON), (6, TAPE)):
-        centre = pad + height * Z
+    # the arm rests set the cockpit: a forearm lies in its cup from just ahead of the elbow, so
+    # the cup sits well behind the base bar, and the extension runs under the arm to the fist
+    run = [
+        G.BC + xz(x, z, side * y)
+        for x, z, y in [(-172, 2, 74), (0, 26, 70), (78, 38, 62), (124, 64, 57)]
+    ]
+    grip = unit(xz(AERO_RISE_X, AERO_RISE_Z))
+    base = G.BC + xz(150, 108, side * 55)
+    tip = base + 104 * grip
+    part.add(tube([*run, base, tip], lambda s, i: circle(22), CARBON, 90, hint=Y))
+    part.add(cylinder(tip - 100 * grip, tip, 12.5, TAPE))
+    part.add(cylinder(tip - 101 * grip, tip - 96 * grip, 12.8, DECAL))
+    part.add(cylinder(tip, tip + 9 * grip, 12, PLASTIC, r1=9))
+    # the riser from the base bar, and the block that carries the cup on the extension
+    foot = G.BC + side * 70 * Y
+    part.add(tube([foot, foot + 27 * Z], lambda s, i: kamm(46, 31), CARBON, 12, hint=X))
+    fore = unit(xz(math.cos(rad(AERO_PAD_PITCH)), math.sin(rad(AERO_PAD_PITCH))))
+    up = np.cross(fore, Y)
+    up = up if up[2] > 0 else -up
+    pad = G.BC + xz(AERO_PAD[0], AERO_PAD[2], side * AERO_PAD[1])
+    block = pad - 12 * up
+    part.add(
+        tube(
+            [block - 22 * up - side * 14 * Y, block + 2 * up - side * 4 * Y],
+            lambda s, i: superellipse(54, lerp(34, 50, s), 3),
+            CARBON,
+            12,
+            hint=X,
+        )
+    )
+    for low, high, width, material in ((-13, -7, 88, CARBON), (-8, 0, 84, TAPE)):
         part.add(
             tube(
-                [centre - 5 * Z, centre + 5 * Z],
-                lambda s, i: superellipse(92, 71, 3) * (1 - 0.12 * (2 * s - 1) ** 2),
+                [pad - 46 * fore, pad + 46 * fore],
+                lambda s, i, lo=low, hi=high, w=width: arm_cup(w, lo, hi, s),
                 material,
-                10,
-                hint=X,
+                28,
+                hint=up,
             )
         )
-    path = [
-        foot + xz(x, z, side * y)
-        for x, z, y in [(-28, 35, 0), (38, 36, -4), (170, 47, -29), (198, 59, -34), (249, 112, -39)]
-    ]
-    part.add(tube(path, lambda s, i: circle(22), CARBON, 64, hint=Y))
-    grip = unit(path[-1] - path[-2])
-    tip = path[-1]
-    part.add(cylinder(tip - 68 * grip, tip, 12.5, TAPE))
-    part.add(cylinder(tip - 69 * grip, tip - 64 * grip, 12.8, DECAL))
-    part.add(cylinder(tip, tip + 9 * grip, 12, PLASTIC, r1=9))
+
+
+def arm_cup(width, low, high, s, wall=17.0):
+    """An arm rest's section at s along it: a trough with its sides wall mm up, between low and
+    high over its middle, rounded off in plan toward both ends."""
+    half = 0.5 * width * (1 - 0.30 * abs(2 * s - 1) ** 4)
+    v = np.linspace(-1, 1, 41)
+    y = half * v
+    rise = wall * (y / (0.5 * width)) ** 2
+    edge = 0.5 * (high - low) * (1 - np.sqrt(np.maximum(1 - v**8, 0.0)))
+    upper = np.stack([rise + high - edge, y], 1)
+    lower = np.stack([rise + low + edge, y], 1)[::-1]
+    return resample_closed(np.vstack([upper, lower[1:-1]]), SEG)
 
 
 def build_fork_body():
