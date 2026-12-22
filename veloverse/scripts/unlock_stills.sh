@@ -95,7 +95,7 @@ fi
 timeout "${OC_TIMEOUT:-900}" env HOME="$home" XDG_CONFIG_HOME="$home/.config" \
 	UE_LocalDataCachePath="$ddc" SDL_AUDIODRIVER=dummy SDL_AUDIO_DRIVER=dummy \
 	"$UE/UnrealEditor" "$PROJECT" "$MAP" -game -RenderOffscreen -Unattended -NoLoadingScreen \
-	-windowed -ForceRes -resx=1920 -resy=1080 -nosplash -log -stdout -FullStdOutLogOutput \
+	-windowed -ForceRes -resx="${UNLOCK_RESX:-1920}" -resy="${UNLOCK_RESY:-1080}" -nosplash -log -stdout -FullStdOutLogOutput \
 	-RideTrainer=sim -RideRecord -RideTour="$OUT" -RideTourRide=60 -RideTourSettle=30 \
 	>"$OUT/unlock_stills.log" 2>&1 </dev/null
 echo "exit $?"
