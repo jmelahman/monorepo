@@ -2,7 +2,8 @@
 # The QA build as one kanban job: package a frozen snapshot (package_snapshot.sh), prove what the
 # package holds, then smoke-test the packaged game. Run it on the host, not inside vv:
 #   kanban job submit --resource unreal ... -- bash -lc 'cd .../veloverse && bash scripts/package_job.sh'
-# OC_JOB_PHASE=smoke skips the build and checks the package already in out/package_snap.
+# OC_JOB_PHASE=smoke skips the build and checks the package already in out/package_snap; rides
+# runs only that check's four rides.
 # A failed build keeps the snapshot and its logs; the next run reuses it if Veloverse/ is unchanged.
 # OC_SNAP_FRESH=1 copies it again (after a fix in the shared Content, say).
 set -u -o pipefail
@@ -213,7 +214,7 @@ game() {
 	rm -f "$qa/$name.errors.txt"
 }
 
-smoke() {
+tour() {
 	[ -x "$pkg/Veloverse.sh" ] || die "no package at $pkg"
 	# The menus, then a minute's ride, its pause and summary, every settings tab, back to the start.
 	mkdir -p "$qa/tour"
@@ -228,14 +229,18 @@ smoke() {
 	grep -a -q "menu_music=yes, cues=3/3" "$qa/tour.log" || die "the game didn't load the music and cues"
 	grep -a -q "RIDE saved" "$qa/tour.log" || die "the tour's ride never ended"
 	say "smoke: tour passed, $(find "$qa/tour" -name '*.png' | wc -l) stills; sounds, music and cues loaded"
+}
 
+# The four rides, each seen from the side (Chase view, looking left) so its still shows the rider.
+rides() {
+	[ -x "$pkg/Veloverse.sh" ] || die "no package at $pkg"
 	# Both riders and all four bike fits, ridden briefly.
-	local body bike
+	local f body bike
 	for f in male:road_midnight female:tt_ion male:endurance_jade female:gravel_sage; do
 		body=${f%:*} bike=${f#*:}
 		mkdir -p "$qa/shots_$bike"
 		game "ride_$bike" -RideNoMenu -RideRoute="Harbor & Viaduct Loop" -RideWatts=220 -RideBody="$body" \
-			-RideBike="$bike" -RideShots=12 -RideShotDir="$qa/shots_$bike"
+			-RideBike="$bike" -RideView=2 -RideLookYaw=-90 -RideShots=12 -RideShotDir="$qa/shots_$bike"
 		grep -a -i -q "RIDE look: $body body, ${bike//_/ } bike" "$qa/ride_$bike.log" ||
 			die "the game didn't ride the $body body on $bike"
 		compgen -G "$qa/shots_$bike/*.png" >/dev/null || die "no still from $bike"
@@ -244,12 +249,15 @@ smoke() {
 }
 
 tarball=''
-if [ "${OC_JOB_PHASE:-all}" = smoke ]; then
+if [ "${OC_JOB_PHASE:-all}" != all ]; then
 	read -r tarball built <"$ue/scratch/$ticket/pkg_job/tarball" || die "no earlier build on record"
 	say "checking $tarball, built at $built"
 else
 	build
 fi
-contents
-smoke
+if [ "${OC_JOB_PHASE:-all}" != rides ]; then
+	contents
+	tour
+fi
+rides
 say "PASSED: $tarball"
