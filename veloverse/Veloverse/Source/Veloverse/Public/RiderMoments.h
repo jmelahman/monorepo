@@ -487,6 +487,7 @@ inline FReach RightReach(const FAct& Act, double U, const FReachFrom& From)
 		                   From.bOver ? Turned({-0.45, -0.5, 0.74}, -25.0) : Turned({-0.35, -0.2, 0.9}, -5.0)};
 		// By the cage the elbow is ahead of the knee, which comes up beside the forearm at every turn of the pedals.
 		const FVec Wing{-0.3, 0.95, 0.1}, Low = From.bOver ? Wing : FVec{0.3, 1.0, 0.2};
+		// Seen from behind the elbow hangs until the bottle is up, and only then comes out.
 		const FVec High = From.bOver ? FVec{-0.7, 0.7, 0.1} : FVec{0.5, 0.8, -0.35};
 		P.Add(0.5, Off(Home, Clear), false, {0.0, 0.0, 0.7}, Low, 0.25);
 		P.Add(1.0, {Lerp(Home.At, On.At, 0.5) + FVec{3.0, 9.0, 2.0}, Mix(Home.Rot, On.Rot, 0.5)}, false, {0.0, 0.6, 0.5}, Low, 0.8);
@@ -494,8 +495,8 @@ inline FReach RightReach(const FAct& Act, double U, const FReachFrom& From)
 		P.Add(1.6, On, true, {0.0, 1.0, 0.3}, Low, 1.0);
 		P.Add(M::Grab, On, true, {0.0, 1.0, 0.0}, Low, 1.0);
 		P.Add(2.2, Off(On, Draw * 3.0 + FVec{0.0, 1.5, 0.0}), false, {0.0, 1.0, 0.0}, Low, 1.0);
-		P.Add(2.6, Out * Grip, false, {0.0, 1.0, 0.0}, Wing, 1.0);
-		P.Add(3.15, Lifted * Grip, false, {0.0, 1.0, 0.0}, Lerp(Wing, High, 0.6), 1.0);
+		P.Add(2.6, Out * Grip, false, {0.0, 1.0, 0.0}, From.bOver ? Wing : FVec{-0.4, 0.7, -0.6}, 1.0);
+		P.Add(3.15, Lifted * Grip, false, {0.0, 1.0, 0.0}, From.bOver ? Lerp(Wing, High, 0.6) : FVec{0.0, 0.6, -0.8}, 1.0);
 		P.Add(M::DrinkEnd, Mouth * Grip, true, {0.0, 1.0, 0.0}, High, 1.0);
 	}
 	else // a change of grip
