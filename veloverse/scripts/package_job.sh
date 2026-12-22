@@ -184,7 +184,7 @@ game() {
 	start_group "$log" nix run --offline . -- --here env HOME="$home" XDG_CONFIG_HOME="$home/.config" \
 		SDL_AUDIODRIVER=dummy SDL_AUDIO_DRIVER=dummy "$pkg/Veloverse.sh" -RenderOffscreen \
 		-Unattended -windowed -ForceRes -resx=1920 -resy=1080 -nosplash -RideTrainer=sim -log -stdout \
-		"-LogCmds=LogInit Log" "$@"
+		-FullStdOutLogOutput "$@"
 	local run=$group waited=0
 	while kill -0 "$run" 2>/dev/null && [ "$waited" -lt 900 ]; do
 		sleep 5
