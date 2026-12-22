@@ -2706,6 +2706,20 @@ def _settle(name, before=None):
     log(f"settled {name}: {frames} frames, {last} grass instances")
 
 
+def _shoot(path):
+    """Take the viewport's still. take_high_res_screenshot first submits every missing shader of
+    every visible material and blocks until they're built. After a ground rebuild that includes the
+    landscape's debug views (FDebugViewModePS, 30 to 60 s each), which no still shows: 20 minutes
+    wasn't enough (job 272). OC_SHOT_NO_WAIT=1, set when the editor starts, shoots without that
+    wait. Take a throwaway warm-up first, and check the stills for default grey material."""
+    if os.environ.get("OC_SHOT_NO_WAIT") != "1":
+        unreal.AutomationLibrary.take_high_res_screenshot(*STILL_SIZE, path)
+        return
+    unreal.get_editor_subsystem(unreal.LevelEditorSubsystem).editor_set_game_view(True)
+    size = "x".join(map(str, STILL_SIZE))
+    unreal.SystemLibrary.execute_console_command(None, f'HighResShot {size} filename="{path}"')
+
+
 def _stills(shots, out):
     """Shot from the editor's own viewport, moved to each view: a stand-alone camera doesn't drive
     grass, texture streaming or tree LODs. A still counts only once its file is written."""
@@ -2734,7 +2748,7 @@ def _stills(shots, out):
         # v127, g6t, v127b). Flushed, it settles at 1200 with both (g6x1_flush).
         unreal.SystemLibrary.execute_console_command(None, "grass.FlushCache")
         yield from _settle(name, before)  # grass, textures and shadows stream in around the view
-        unreal.AutomationLibrary.take_high_res_screenshot(*STILL_SIZE, path)
+        _shoot(path)
         for _ in range(30):
             yield 30  # the shot is written a few frames later
             if os.path.exists(path) and os.path.getsize(path) > 0:
