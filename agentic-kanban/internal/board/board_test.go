@@ -60,6 +60,47 @@ func TestLeanContextDefaultAndOverride(t *testing.T) {
 	}
 }
 
+func TestResourceMinMemoryValidationAndBytes(t *testing.T) {
+	if got := (*Board)(nil).ResourceMinMemoryBytes("unreal"); got != 0 {
+		t.Fatalf("nil board = %d, want 0", got)
+	}
+	root := t.TempDir()
+	s, err := Init(root, Board{
+		Name:                "Unreal",
+		Columns:             []string{"Backlog"},
+		ResourceMinMemoryGB: map[string]float64{"unreal": 12, "gpu": 0},
+	})
+	if err != nil {
+		t.Fatalf("Init valid resource_min_memory_gb: %v", err)
+	}
+	got, err := s.Board()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if b := got.ResourceMinMemoryBytes("unreal"); b != 12<<30 {
+		t.Fatalf("unreal min bytes = %d, want %d", b, 12<<30)
+	}
+	if b := got.ResourceMinMemoryBytes("gpu"); b != 0 {
+		t.Fatalf("gpu min bytes = %d, want 0", b)
+	}
+	if b := got.ResourceMinMemoryBytes("cpu"); b != 0 {
+		t.Fatalf("unset resource min bytes = %d, want 0", b)
+	}
+	if b := got.ResourceMinMemoryBytes(""); b != 0 {
+		t.Fatalf("empty resource min bytes = %d, want 0", b)
+	}
+
+	for name, cfg := range map[string]map[string]float64{
+		"empty resource": {"": 4},
+		"negative":       {"unreal": -1},
+	} {
+		badRoot := t.TempDir()
+		if _, err := Init(badRoot, Board{Name: "Bad", Columns: []string{"Backlog"}, ResourceMinMemoryGB: cfg}); err == nil {
+			t.Errorf("%s: expected validation error", name)
+		}
+	}
+}
+
 func TestDirectorStaffValidation(t *testing.T) {
 	rootWithBrief := func(t *testing.T, files map[string]string) string {
 		t.Helper()

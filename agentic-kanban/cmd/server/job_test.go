@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"testing"
 
+	"github.com/jmelahman/kanban/internal/client"
 	"github.com/jmelahman/kanban/internal/testenv"
 )
 
@@ -45,6 +46,47 @@ func TestJobSubmitWaitHint(t *testing.T) {
 				}
 			} else if out.String() != tc.want {
 				t.Errorf("output = %q, want %q", out.String(), tc.want)
+			}
+		})
+	}
+}
+
+func TestDescribeJobStateMemoryAndOOM(t *testing.T) {
+	exit137 := 137
+	for _, tc := range []struct {
+		name string
+		job  client.Job
+		want string
+	}{
+		{
+			name: "held at head for memory",
+			job:  client.Job{State: "queued", WaitReason: "waiting for memory: 9 of 12 GB free"},
+			want: "queued (waiting for memory: 9 of 12 GB free)",
+		},
+		{
+			name: "queued behind another and waiting for memory",
+			job:  client.Job{State: "queued", Position: 1, WaitReason: "waiting for memory: 9 of 12 GB free"},
+			want: "queued (1 ahead, waiting for memory: 9 of 12 GB free)",
+		},
+		{
+			name: "oom killed without exit code",
+			job:  client.Job{State: "failed", OOMKilled: true},
+			want: "failed (killed by kernel: out of memory)",
+		},
+		{
+			name: "oom killed with exit 137",
+			job:  client.Job{State: "failed", OOMKilled: true, ExitCode: &exit137},
+			want: "failed (killed by kernel: out of memory, exit 137)",
+		},
+		{
+			name: "plain exit 137",
+			job:  client.Job{State: "failed", ExitCode: &exit137},
+			want: "failed (exit 137)",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := describeJobState(tc.job); got != tc.want {
+				t.Fatalf("describeJobState = %q, want %q", got, tc.want)
 			}
 		})
 	}

@@ -302,7 +302,7 @@ Queues a job in a running session's sandbox. Returns 201 with the job, or 409 if
 
 Only `session_id` and `command` are required. `dir` is relative to the session's workspace, which is the default.
 
-A job's `state` is `queued`, `running`, `succeeded`, `failed`, `timed_out` or `canceled`. A queued job's `position` is how many jobs are ahead of it on its resource. `stalled` is true while a running job's log hasn't grown for `stall_sec`. `outputs` lists the files the `artifacts` globs matched when it ended.
+A job's `state` is `queued`, `running`, `succeeded`, `failed`, `timed_out` or `canceled`. A queued job's `position` is how many jobs are ahead of it on its resource. When a board sets `resource_min_memory_gb` for a job's resource and Linux `MemAvailable` is below that threshold, the job stays at the head of its resource queue with `wait_reason` (e.g. `"waiting for memory: 9 of 12 GB free"`) and `memory_wait_since` set, re-checks every 5 seconds, starts once there is room, and sends the board's director one notice after 10 minutes. `stalled` is true while a running job's log hasn't grown for `stall_sec`. `oom_killed` is true (with `error` set to `"killed by the kernel (out of memory)"`) when systemd reports `Result=oom-kill` or the unit's cgroup records an `oom_kill` event. `outputs` lists the files the `artifacts` globs matched when it ended.
 
 ### `GET /api/jobs`
 

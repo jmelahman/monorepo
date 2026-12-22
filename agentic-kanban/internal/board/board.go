@@ -16,6 +16,7 @@ package board
 
 import (
 	"errors"
+	"math"
 	"time"
 )
 
@@ -49,6 +50,23 @@ type Board struct {
 	// in rank order. Done defaults to newest-first when it has no entry;
 	// any explicit entry wins.
 	ColumnSort map[string]string `json:"column_sort,omitempty"`
+	// ResourceMinMemoryGB sets the minimum MemAvailable (from /proc/meminfo),
+	// in GB (GiB), required before a job on that resource starts, for example
+	// {"unreal": 12}. Unset or 0 disables the check.
+	ResourceMinMemoryGB map[string]float64 `json:"resource_min_memory_gb,omitempty"`
+}
+
+// ResourceMinMemoryBytes returns the minimum MemAvailable in bytes required
+// before a job on resource starts, or 0 when no limit is set.
+func (b *Board) ResourceMinMemoryBytes(resource string) int64 {
+	if b == nil || resource == "" || len(b.ResourceMinMemoryGB) == 0 {
+		return 0
+	}
+	gb := b.ResourceMinMemoryGB[resource]
+	if gb <= 0 || math.IsNaN(gb) || math.IsInf(gb, 0) {
+		return 0
+	}
+	return int64(gb * float64(1<<30))
 }
 
 // Director limits what the board's director agent may do on its own.

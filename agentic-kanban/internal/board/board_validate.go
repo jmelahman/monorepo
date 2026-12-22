@@ -3,6 +3,7 @@ package board
 import (
 	"errors"
 	"fmt"
+	"math"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -46,6 +47,9 @@ func (b *Board) validate(root string) error {
 		if mode != ColumnSortNewestFirst {
 			return fmt.Errorf("column_sort %q mode %q is not %q", column, mode, ColumnSortNewestFirst)
 		}
+	}
+	if err := validateResourceMinMemory(b.ResourceMinMemoryGB); err != nil {
+		return err
 	}
 	if b.Director != nil {
 		if b.Director.Mode != "" {
@@ -95,6 +99,18 @@ func (b *Board) validate(root string) error {
 		}
 		if err := validateStaff(root, b.Director.Staff); err != nil {
 			return err
+		}
+	}
+	return nil
+}
+
+func validateResourceMinMemory(limits map[string]float64) error {
+	for resource, gb := range limits {
+		if strings.TrimSpace(resource) == "" {
+			return errors.New("resource_min_memory_gb has empty resource name")
+		}
+		if math.IsNaN(gb) || math.IsInf(gb, 0) || gb < 0 {
+			return fmt.Errorf("resource_min_memory_gb[%q] must be >= 0, got %v", resource, gb)
 		}
 	}
 	return nil

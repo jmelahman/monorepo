@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -74,6 +75,7 @@ func ensureMirror(ctx context.Context, d *db.Store, b *db.Board, root string, kn
 				bb.ColumnSort = nil
 			}
 			bb.Director = known.Director
+			bb.ResourceMinMemoryGB = maps.Clone(known.ResourceMinMemoryGB)
 		} else {
 			bb.Lanes = lanesFromTickets(root)
 		}

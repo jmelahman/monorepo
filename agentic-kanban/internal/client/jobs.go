@@ -14,27 +14,30 @@ import (
 
 // Job mirrors a job from /api/jobs.
 type Job struct {
-	ID         int64      `json:"id"`
-	Name       string     `json:"name,omitempty"`
-	BoardID    int64      `json:"board_id"`
-	TicketID   int64      `json:"ticket_id,omitempty"`
-	SessionID  int64      `json:"session_id"`
-	Resource   string     `json:"resource,omitempty"`
-	Command    string     `json:"command"`
-	Dir        string     `json:"dir"`
-	TimeoutSec int        `json:"timeout_sec"`
-	StallSec   int        `json:"stall_sec,omitempty"`
-	Artifacts  []string   `json:"artifacts,omitempty"`
-	Outputs    []string   `json:"outputs,omitempty"`
-	State      string     `json:"state"`
-	ExitCode   *int       `json:"exit_code,omitempty"`
-	Error      string     `json:"error,omitempty"`
-	Stalled    bool       `json:"stalled,omitempty"`
-	Position   int        `json:"position,omitempty"`
-	CreatedAt  time.Time  `json:"created_at"`
-	StartedAt  *time.Time `json:"started_at,omitempty"`
-	FinishedAt *time.Time `json:"finished_at,omitempty"`
-	LogPath    string     `json:"log_path"`
+	ID              int64      `json:"id"`
+	Name            string     `json:"name,omitempty"`
+	BoardID         int64      `json:"board_id"`
+	TicketID        int64      `json:"ticket_id,omitempty"`
+	SessionID       int64      `json:"session_id"`
+	Resource        string     `json:"resource,omitempty"`
+	Command         string     `json:"command"`
+	Dir             string     `json:"dir"`
+	TimeoutSec      int        `json:"timeout_sec"`
+	StallSec        int        `json:"stall_sec,omitempty"`
+	Artifacts       []string   `json:"artifacts,omitempty"`
+	Outputs         []string   `json:"outputs,omitempty"`
+	State           string     `json:"state"`
+	ExitCode        *int       `json:"exit_code,omitempty"`
+	Error           string     `json:"error,omitempty"`
+	OOMKilled       bool       `json:"oom_killed,omitempty"`
+	Stalled         bool       `json:"stalled,omitempty"`
+	Position        int        `json:"position,omitempty"`
+	WaitReason      string     `json:"wait_reason,omitempty"`
+	MemoryWaitSince *time.Time `json:"memory_wait_since,omitempty"`
+	CreatedAt       time.Time  `json:"created_at"`
+	StartedAt       *time.Time `json:"started_at,omitempty"`
+	FinishedAt      *time.Time `json:"finished_at,omitempty"`
+	LogPath         string     `json:"log_path"`
 }
 
 // Done reports whether the job has ended.

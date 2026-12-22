@@ -950,6 +950,40 @@ func (d *Director) NotifyModelMismatch(ctx context.Context, boardID, sessionID i
 	return true
 }
 
+// NotifyJobMemoryWait queues a one-line notice for the director that manages
+// boardID when a queued job has been held for memory past the wait threshold.
+// It honours director.notify and routes a project board's notice to the
+// repo-root director like other notices.
+func (d *Director) NotifyJobMemoryWait(ctx context.Context, boardID, jobID int64, name, resource, waitReason string, waited time.Duration) bool {
+	if d == nil || d.notices == nil {
+		return false
+	}
+	target, why := d.routeNotice(ctx, boardID)
+	if target == 0 {
+		log.Printf("director notices: board %d: job %d memory wait not delivered: %s", boardID, jobID, why)
+		return false
+	}
+	key := fmt.Sprintf("job-memory:%d", jobID)
+	label := fmt.Sprintf("job %d", jobID)
+	if n := sanitizeInline(name, 80); n != "" {
+		label = fmt.Sprintf("job %d (%s)", jobID, n)
+	}
+	if r := sanitizeInline(resource, 40); r != "" {
+		label += " [" + r + "]"
+	}
+	line := fmt.Sprintf("[kanban] %s held for %s: %s",
+		label, formatWaitDuration(waited), sanitizeInline(waitReason, maxNoticeSummaryRunes))
+	d.notices.enqueueLine(ptyID(target), key, line)
+	return true
+}
+
+func formatWaitDuration(d time.Duration) string {
+	if d >= time.Minute {
+		return strings.TrimSuffix(d.Round(time.Minute).String(), "0s")
+	}
+	return d.Round(time.Second).String()
+}
+
 // NotifyWorker queues a one-line notice for the director running boardID (or
 // its repo-root director in a monorepo) when director notifications are
 // enabled for that board and the director is running. It reports whether a

@@ -34,8 +34,11 @@ export type Job = {
   state: "queued" | "running" | "succeeded" | "failed" | "timed_out" | "canceled";
   exit_code?: number;
   error?: string;
+  oom_killed?: boolean;
   stalled?: boolean;
   position?: number;
+  wait_reason?: string;
+  memory_wait_since?: string;
   created_at: string;
   started_at?: string;
   finished_at?: string;

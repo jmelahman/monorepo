@@ -1670,3 +1670,15 @@ just its name.
   box border, version badge, or TUI status/footer line as a notice summary;
   `session.IsSpinnerOrStatusLine` filters them and `OpenCodeBusyLine` treats
   OpenCode's progress-bar line as busy.
+
+### systemd --collect discards Result=oom-kill
+
+- Passing `--collect` to `systemd-run --user` unloads transient units even
+  when they fail, so `systemctl --user show --property=ActiveState --property=Result`
+  immediately reports `ActiveState=inactive` and `Result=success` instead of
+  `ActiveState=failed` and `Result=oom-kill`.
+- `jobs.Queue.startUnit` omits `--collect` so a failed unit stays loaded until
+  `watchUnit` reads its `Result` (and records `oom_killed: true` on disk), then
+  calls `systemctl --user reset-failed` after `complete` returns (never on
+  shutdown, so a restarted server can still read the failed unit's `Result`).
+  Succeeding transient units unload automatically without `--collect`.

@@ -27,6 +27,7 @@ import (
 	"fmt"
 	"log"
 	"maps"
+	"math"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -75,6 +76,17 @@ const (
 	// unitSlack is how far past its time limit and killGrace a unit may run
 	// before systemd ends it, so the server normally gets there first.
 	unitSlack = 5 * time.Second
+	// defaultMemoryWaitPoll is how often memory-held jobs re-check MemAvailable.
+	defaultMemoryWaitPoll = 5 * time.Second
+	// defaultMemoryNoticeAfter is how long a job waits for memory before the
+	// director is notified once.
+	defaultMemoryNoticeAfter = 10 * time.Minute
+	// oomKilledMessage describes a job killed by the kernel out-of-memory killer.
+	oomKilledMessage = "killed by the kernel (out of memory)"
+	// meminfoPath is the Linux kernel memory info file.
+	meminfoPath = "/proc/meminfo"
+	// gibBytes is 1 GiB (matching /proc/meminfo's kB unit).
+	gibBytes = int64(1) << 30
 )
 
 // Job is one queued command and what became of it.
@@ -99,13 +111,19 @@ type Job struct {
 	Artifacts []string `json:"artifacts,omitempty"`
 	Outputs   []string `json:"outputs,omitempty"`
 
-	State    State  `json:"state"`
-	ExitCode *int   `json:"exit_code,omitempty"`
-	Error    string `json:"error,omitempty"`
+	State     State  `json:"state"`
+	ExitCode  *int   `json:"exit_code,omitempty"`
+	Error     string `json:"error,omitempty"`
+	OOMKilled bool   `json:"oom_killed,omitempty"`
 	// Stalled is set while the log hasn't grown for StallSec.
 	Stalled bool `json:"stalled,omitempty"`
 	// Position is how many jobs are ahead of a queued one on its resource.
 	Position int `json:"position,omitempty"`
+	// WaitReason explains why a queued job at the head of its resource is held
+	// back (for example "waiting for memory: 9 of 12 GB free").
+	WaitReason string `json:"wait_reason,omitempty"`
+	// MemoryWaitSince is when a queued job first started waiting for memory.
+	MemoryWaitSince *time.Time `json:"memory_wait_since,omitempty"`
 
 	CreatedAt  time.Time  `json:"created_at"`
 	StartedAt  *time.Time `json:"started_at,omitempty"`
@@ -129,6 +147,9 @@ type runState struct {
 	// StopReason is set before a cancel or timeout signals the job, so the
 	// state survives a restart.
 	StopReason State `json:"stop_reason,omitempty"`
+	// MemoryNoticed records that the director was already notified about this
+	// job waiting for memory, so restarts don't send a duplicate notice.
+	MemoryNoticed bool `json:"memory_noticed,omitempty"`
 }
 
 // record is a job's file on disk.
@@ -154,6 +175,27 @@ type Spec struct {
 	Sandbox *sandbox.Sandbox
 }
 
+// MemoryPolicy supplies the minimum available memory for a board's job
+// resource and the callback fired once when a job waits past the notice
+// threshold.
+type MemoryPolicy struct {
+	// MinBytes returns the minimum MemAvailable (in bytes) required before
+	// a job on resource starts. Return 0 for no check.
+	MinBytes func(boardID int64, resource string) int64
+	// OnWait is called once (in a goroutine, off the queue's lock) when a
+	// queued job has waited for memory for the notice threshold.
+	OnWait func(Job)
+}
+
+// SetMemoryPolicy configures memory gating for queued jobs. Call before
+// Resume when jobs may already be queued on disk.
+func (q *Queue) SetMemoryPolicy(p MemoryPolicy) {
+	q.mu.Lock()
+	q.minMemory = p.MinBytes
+	q.onMemoryWait = p.OnWait
+	q.mu.Unlock()
+}
+
 // Queue holds every job and runs them.
 type Queue struct {
 	dir string
@@ -165,14 +207,27 @@ type Queue struct {
 	systemd    bool
 	systemdRun string
 	systemctl  string
+	// memAvailable reads available memory in bytes (default: /proc/meminfo).
+	memAvailable func() (int64, error)
+	// minMemory returns the minimum MemAvailable bytes required for a board's
+	// job resource, or 0 for no check.
+	minMemory func(boardID int64, resource string) int64
+	// onMemoryWait is called once (off q.mu) when a job waits past
+	// memoryNoticeAfter.
+	onMemoryWait      func(Job)
+	memoryWaitPoll    time.Duration
+	memoryNoticeAfter time.Duration
+	// oomCheck reports whether a running unit's cgroup recorded an oom_kill.
+	oomCheck func(runState) bool
 	// quit closes when the queue is closed, so detached watchers stop.
 	quit     chan struct{}
 	quitOnce sync.Once
 
-	mu     sync.Mutex
-	jobs   map[int64]*entry
-	nextID int64
-	closed bool
+	mu       sync.Mutex
+	jobs     map[int64]*entry
+	nextID   int64
+	closed   bool
+	memTimer *time.Timer
 }
 
 type entry struct {
@@ -219,7 +274,18 @@ func Load(dir string, bus eventbus.Publisher, ephemeral bool) (*Queue, error) {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return nil, err
 	}
-	q := &Queue{dir: dir, bus: bus, now: time.Now, jobs: map[int64]*entry{}, nextID: 1, quit: make(chan struct{})}
+	q := &Queue{
+		dir:               dir,
+		bus:               bus,
+		now:               time.Now,
+		memAvailable:      readMemAvailable,
+		memoryWaitPoll:    defaultMemoryWaitPoll,
+		memoryNoticeAfter: defaultMemoryNoticeAfter,
+		oomCheck:          unitCgroupOOMKilled,
+		jobs:              map[int64]*entry{},
+		nextID:            1,
+		quit:              make(chan struct{}),
+	}
 	if !ephemeral {
 		q.systemdRun, q.systemctl = systemdTools()
 		q.systemd = q.systemdRun != "" && q.systemctl != ""
@@ -285,6 +351,10 @@ func (q *Queue) Resume() {
 func (q *Queue) Close() {
 	q.mu.Lock()
 	q.closed = true
+	if q.memTimer != nil {
+		q.memTimer.Stop()
+		q.memTimer = nil
+	}
 	q.quitOnce.Do(func() { close(q.quit) })
 	var children []*entry
 	for _, e := range q.jobs {
@@ -490,6 +560,13 @@ func (q *Queue) view(e *entry) Job {
 // schedule starts every queued job whose resource is free, oldest first.
 // Callers hold q.mu.
 func (q *Queue) schedule() {
+	q.scheduleJobs(true)
+}
+
+// scheduleJobs runs queued jobs whose resource is free and have enough
+// available memory. When alwaysPublish is false (memory poll ticks), only
+// jobs that moved or changed wait state are republished. Callers hold q.mu.
+func (q *Queue) scheduleJobs(alwaysPublish bool) {
 	if q.closed {
 		return
 	}
@@ -506,22 +583,141 @@ func (q *Queue) schedule() {
 		}
 	}
 	slices.SortFunc(queued, func(a, b *entry) int { return cmp.Compare(a.job.ID, b.job.ID) })
+	waitingMem := false
+	moved := false
+	changed := map[int64]bool{}
+	var notices []Job
 	for _, e := range queued {
 		r := e.job.Resource
 		if r != "" && busy[r] {
+			if q.clearMemoryWait(e) {
+				if err := q.save(e); err != nil {
+					log.Printf("jobs: save job %d: %v", e.job.ID, err)
+				}
+				changed[e.job.ID] = true
+			}
 			continue
 		}
 		if r != "" {
 			busy[r] = true
 		}
+		held, notice, dirty := q.checkMemoryWait(e)
+		if held {
+			waitingMem = true
+			if dirty {
+				changed[e.job.ID] = true
+			}
+			if notice != nil {
+				notices = append(notices, *notice)
+			}
+			continue
+		}
+		q.clearMemoryWait(e)
+		moved = true
 		q.start(e)
 	}
-	// Queue positions moved: tell watchers of the jobs still waiting.
+	q.armMemoryPoll(waitingMem)
+	// Queue positions or wait reasons moved: tell watchers of waiting jobs.
 	for _, e := range queued {
-		if e.job.State == Queued {
+		if e.job.State == Queued && (alwaysPublish || moved || changed[e.job.ID]) {
 			q.publish(e)
 		}
 	}
+	for _, j := range notices {
+		if q.onMemoryWait != nil {
+			go q.onMemoryWait(j)
+		}
+	}
+}
+
+// checkMemoryWait holds e at the head of its resource queue when the board's
+// minimum available memory exceeds MemAvailable. Callers hold q.mu.
+func (q *Queue) checkMemoryWait(e *entry) (held bool, notice *Job, dirty bool) {
+	if q.minMemory == nil || e.job.Resource == "" {
+		return false, nil, false
+	}
+	minBytes := q.minMemory(e.job.BoardID, e.job.Resource)
+	if minBytes <= 0 {
+		return false, nil, false
+	}
+	avail, err := q.memAvailable()
+	if err != nil {
+		log.Printf("jobs: read MemAvailable for job %d (%s): %v", e.job.ID, e.job.Resource, err)
+		return false, nil, false
+	}
+	if avail >= minBytes {
+		return false, nil, false
+	}
+	reason := formatMemoryWait(avail, minBytes)
+	if e.job.MemoryWaitSince == nil {
+		now := q.now()
+		e.job.MemoryWaitSince = &now
+		dirty = true
+	}
+	if e.job.WaitReason != reason {
+		e.job.WaitReason = reason
+		dirty = true
+	}
+	if q.onMemoryWait != nil && q.memoryNoticeAfter > 0 && !e.run.MemoryNoticed &&
+		q.now().Sub(*e.job.MemoryWaitSince) >= q.memoryNoticeAfter {
+		e.run.MemoryNoticed = true
+		dirty = true
+		v := q.view(e)
+		notice = &v
+	}
+	if dirty {
+		if err := q.save(e); err != nil {
+			log.Printf("jobs: save job %d: %v", e.job.ID, err)
+		}
+	}
+	return true, notice, dirty
+}
+
+func (q *Queue) clearMemoryWait(e *entry) bool {
+	if e.job.WaitReason == "" && e.job.MemoryWaitSince == nil && !e.run.MemoryNoticed {
+		return false
+	}
+	e.job.WaitReason = ""
+	e.job.MemoryWaitSince = nil
+	e.run.MemoryNoticed = false
+	return true
+}
+
+func (q *Queue) armMemoryPoll(needed bool) {
+	if !needed || q.closed || q.memoryWaitPoll <= 0 {
+		if q.memTimer != nil {
+			q.memTimer.Stop()
+			q.memTimer = nil
+		}
+		return
+	}
+	if q.memTimer != nil {
+		return
+	}
+	q.memTimer = time.AfterFunc(q.memoryWaitPoll, func() {
+		q.mu.Lock()
+		defer q.mu.Unlock()
+		q.memTimer = nil
+		if q.closed {
+			return
+		}
+		q.scheduleJobs(false)
+	})
+}
+
+func formatMemoryWait(freeBytes, minBytes int64) string {
+	return fmt.Sprintf("waiting for memory: %s of %s GB free", formatGB(freeBytes), formatGB(minBytes))
+}
+
+func formatGB(bytes int64) string {
+	if bytes <= 0 {
+		return "0"
+	}
+	gb := float64(bytes) / float64(gibBytes)
+	if math.Abs(gb-math.Round(gb)) < 0.05 {
+		return fmt.Sprintf("%.0f", gb)
+	}
+	return fmt.Sprintf("%.1f", gb)
 }
 
 // start launches a queued job. Callers hold q.mu.
@@ -578,7 +774,7 @@ func (q *Queue) start(e *entry) {
 		_ = sandbox.SignalGroup(pid, syscall.SIGKILL)
 		q.mu.Lock()
 		defer q.mu.Unlock()
-		q.complete(e, code, msg)
+		q.complete(e, code, msg, false)
 	}()
 }
 
@@ -611,13 +807,16 @@ func (q *Queue) startUnit(e *entry, cmd *exec.Cmd) {
 	}
 	// KillSignal ends whatever the job leaves behind once its command exits.
 	// RuntimeMaxSec bounds the job while no server is there to time it out.
-	out, err := runCmd(q.systemdRun, "--user", "--unit="+unit, "--quiet", "--collect", "--service-type=exec",
+	// Omit --collect so a failed unit stays loaded until watchUnit reads its
+	// Result (such as "oom-kill"); watchUnit then calls reset-failed.
+	// See REGRESSIONS.md: "systemd --collect discards Result=oom-kill".
+	out, err := runCmd(q.systemdRun, "--user", "--unit="+unit, "--quiet", "--service-type=exec",
 		"--property=KillSignal=SIGKILL",
 		"--property=RuntimeMaxSec="+strconv.Itoa(j.TimeoutSec+int((killGrace+unitSlack)/time.Second)),
 		"--", sh, q.file(j.ID, ".run"))
 	if err != nil {
 		// A slow manager may have launched it all the same.
-		if alive, aerr := q.unitActive(unit); aerr == nil && !alive {
+		if alive, _, _, aerr := q.unitState(unit); aerr == nil && !alive {
 			q.finish(e, Failed, nil, fmt.Sprintf("start unit: %v: %s", err, strings.TrimSpace(out)))
 			return
 		}
@@ -722,12 +921,25 @@ func (q *Queue) watchUnit(e *entry) {
 	go func() {
 		tick := time.NewTicker(pollEvery)
 		defer tick.Stop()
-		for !q.unitGone(run, deadline) {
+		var result string
+		var failed, oomKilled bool
+		for {
+			if !oomKilled && q.oomCheck != nil && q.oomCheck(run) {
+				oomKilled = true
+			}
+			var gone bool
+			gone, result, failed = q.unitGone(run, deadline)
+			if gone {
+				break
+			}
 			select {
 			case <-q.quit:
 				return
 			case <-tick.C:
 			}
+		}
+		if result == "oom-kill" {
+			oomKilled = true
 		}
 		code, ok := readExit(q.file(id, ".exit"))
 		msg := ""
@@ -735,41 +947,73 @@ func (q *Queue) watchUnit(e *entry) {
 			code, msg = -1, "the job's process ended without recording an exit status"
 		}
 		q.mu.Lock()
-		defer q.mu.Unlock()
 		if q.closed {
+			q.mu.Unlock()
 			return
 		}
-		q.complete(e, code, msg)
+		q.complete(e, code, msg, oomKilled)
+		q.mu.Unlock()
+		if failed {
+			q.resetFailed(run.Unit)
+		}
 	}()
 }
 
-// unitGone reports whether every process of a detached job has ended. An exit
-// status alone doesn't say so, and neither does a dead main process: the job
-// keeps its resource until the unit is gone, or until deadline when the user
-// manager can't be asked. See REGRESSIONS.md: "A job holds its resource until
-// its whole unit is gone".
-func (q *Queue) unitGone(run runState, deadline time.Time) bool {
+// unitGone reports whether every process of a detached job has ended, plus the
+// unit's Result property and whether ActiveState is failed. An exit status
+// alone doesn't say so, and neither does a dead main process: the job keeps
+// its resource until the unit is gone, or until deadline when the user manager
+// can't be asked. See REGRESSIONS.md: "A job holds its resource until its
+// whole unit is gone".
+func (q *Queue) unitGone(run runState, deadline time.Time) (gone bool, result string, failed bool) {
 	if run.BootID != bootID() {
-		return true
+		return true, "", false
 	}
 	if unitAlive(run) {
-		return false
+		return false, "", false
 	}
-	active, err := q.unitActive(run.Unit)
+	active, result, failed, err := q.unitState(run.Unit)
 	if err != nil {
-		return q.now().After(deadline)
+		return q.now().After(deadline), "", false
 	}
-	return !active
+	return !active, result, failed
 }
 
-// unitActive asks the user manager whether a unit still has processes.
-func (q *Queue) unitActive(unit string) (bool, error) {
-	out, err := runCmd(q.systemctl, "--user", "show", "--property=ActiveState", "--value", unit+".service")
+// unitState asks the user manager whether a unit still has processes, its
+// Result property (for example "oom-kill"), and whether it is failed.
+func (q *Queue) unitState(unit string) (active bool, result string, failed bool, err error) {
+	out, err := runCmd(q.systemctl, "--user", "show", "--property=ActiveState", "--property=Result", unit+".service")
 	if err != nil {
-		return false, err
+		return false, "", false, err
 	}
-	state := strings.TrimSpace(out)
-	return state != "inactive" && state != "failed", nil
+	return parseUnitState(out)
+}
+
+func parseUnitState(out string) (active bool, result string, failed bool, err error) {
+	var state string
+	for line := range strings.SplitSeq(out, "\n") {
+		k, v, ok := strings.Cut(strings.TrimSpace(line), "=")
+		if !ok {
+			continue
+		}
+		switch k {
+		case "ActiveState":
+			state = v
+		case "Result":
+			result = v
+		}
+	}
+	if state == "" {
+		return false, result, false, errors.New("missing ActiveState")
+	}
+	return state != "inactive" && state != "failed", result, state == "failed", nil
+}
+
+// resetFailed unloads a failed transient unit after its Result was recorded.
+func (q *Queue) resetFailed(unit string) {
+	if _, err := runCmd(q.systemctl, "--user", "reset-failed", unit+".service"); err != nil {
+		log.Printf("jobs: reset-failed unit %s: %v", unit, err)
+	}
 }
 
 // unitAlive is a cheap check that a unit is still running, without asking the
@@ -868,18 +1112,20 @@ func (q *Queue) watchStall(e *entry) func() {
 // complete ends a running job from its exit code, or from code -1 with msg
 // when it never reported one. A requested stop decides the state. Callers
 // hold q.mu.
-func (q *Queue) complete(e *entry, code int, msg string) {
+func (q *Queue) complete(e *entry, code int, msg string, oomKilled bool) {
 	state := Succeeded
 	switch {
 	case e.run.StopReason != "":
-		state, msg = e.run.StopReason, ""
+		state, msg, oomKilled = e.run.StopReason, "", false
 		if state == TimedOut {
 			msg = timedOutMessage(e)
 		}
 	case code < 0 && e.job.StartedAt != nil &&
 		q.now().Sub(*e.job.StartedAt) >= time.Duration(e.job.TimeoutSec)*time.Second:
 		// The unit hit its own limit while no server was running.
-		state, msg = TimedOut, timedOutMessage(e)
+		state, msg, oomKilled = TimedOut, timedOutMessage(e), false
+	case oomKilled:
+		state, msg = Failed, oomKilledMessage
 	case code != 0:
 		state = Failed
 	}
@@ -887,6 +1133,7 @@ func (q *Queue) complete(e *entry, code int, msg string) {
 	if code >= 0 {
 		codeP = &code
 	}
+	e.job.OOMKilled = oomKilled
 	q.finish(e, state, codeP, msg)
 	q.schedule()
 }
@@ -898,6 +1145,7 @@ func timedOutMessage(e *entry) string {
 // finish records a job's end. Callers hold q.mu.
 func (q *Queue) finish(e *entry, state State, code *int, msg string) {
 	e.halt()
+	q.clearMemoryWait(e)
 	j := &e.job
 	t := q.now()
 	j.State, j.ExitCode, j.Error, j.FinishedAt, j.Stalled = state, code, msg, &t, false
@@ -1077,6 +1325,106 @@ func procStartTime(pid int) uint64 {
 	}
 	start, _ := strconv.ParseUint(fields[19], 10, 64)
 	return start
+}
+
+// readMemAvailable returns Linux MemAvailable in bytes from /proc/meminfo.
+func readMemAvailable() (int64, error) {
+	data, err := os.ReadFile(meminfoPath)
+	if err != nil {
+		return 0, err
+	}
+	return parseMemAvailable(data)
+}
+
+// parseMemAvailable extracts MemAvailable in bytes from /proc/meminfo content.
+func parseMemAvailable(data []byte) (int64, error) {
+	for line := range strings.SplitSeq(string(data), "\n") {
+		rest, ok := strings.CutPrefix(line, "MemAvailable:")
+		if !ok {
+			continue
+		}
+		fields := strings.Fields(rest)
+		if len(fields) < 1 {
+			return 0, errors.New("meminfo: MemAvailable has no value")
+		}
+		val, err := strconv.ParseInt(fields[0], 10, 64)
+		if err != nil || val < 0 {
+			return 0, fmt.Errorf("meminfo: invalid MemAvailable %q", fields[0])
+		}
+		unit := "kB"
+		if len(fields) >= 2 {
+			unit = fields[1]
+		}
+		switch strings.ToLower(unit) {
+		case "kb":
+			return val * 1024, nil
+		case "mb":
+			return val * 1024 * 1024, nil
+		case "gb":
+			return val * 1024 * 1024 * 1024, nil
+		case "b":
+			return val, nil
+		default:
+			return 0, fmt.Errorf("meminfo: unknown MemAvailable unit %q", unit)
+		}
+	}
+	return 0, errors.New("meminfo: MemAvailable not found")
+}
+
+// unitCgroupOOMKilled reads the unit's cgroup v2 memory.events file, if
+// readable, and reports whether oom_kill is greater than zero.
+func unitCgroupOOMKilled(r runState) bool {
+	if r.Runner != runnerSystemd || r.PID <= 0 || r.PIDStart == 0 || r.BootID != bootID() {
+		return false
+	}
+	if procStartTime(r.PID) != r.PIDStart {
+		return false
+	}
+	cgroup, err := os.ReadFile(fmt.Sprintf("/proc/%d/cgroup", r.PID))
+	if err != nil || !strings.Contains(string(cgroup), r.Unit+".service") {
+		return false
+	}
+	rel := cgroupV2Path(string(cgroup))
+	if rel == "" {
+		return false
+	}
+	events, err := os.ReadFile(filepath.Join("/sys/fs/cgroup", rel, "memory.events"))
+	if err != nil {
+		return false
+	}
+	return parseOOMKillCount(events) > 0
+}
+
+// cgroupV2Path returns the cgroup v2 relative path from /proc/<pid>/cgroup
+// content, or "" if absent or unsafe.
+func cgroupV2Path(content string) string {
+	for line := range strings.SplitSeq(content, "\n") {
+		rest, ok := strings.CutPrefix(strings.TrimSpace(line), "0::/")
+		if !ok || rest == "" {
+			continue
+		}
+		clean := filepath.Clean(rest)
+		if clean == "." || clean == ".." || strings.HasPrefix(clean, ".."+string(filepath.Separator)) || filepath.IsAbs(clean) {
+			return ""
+		}
+		return clean
+	}
+	return ""
+}
+
+// parseOOMKillCount returns the oom_kill count from cgroup v2 memory.events.
+func parseOOMKillCount(data []byte) int64 {
+	for line := range strings.SplitSeq(string(data), "\n") {
+		rest, ok := strings.CutPrefix(strings.TrimSpace(line), "oom_kill ")
+		if !ok {
+			continue
+		}
+		n, err := strconv.ParseInt(strings.TrimSpace(rest), 10, 64)
+		if err == nil && n >= 0 {
+			return n
+		}
+	}
+	return 0
 }
 
 // shQuote quotes s for a POSIX shell.

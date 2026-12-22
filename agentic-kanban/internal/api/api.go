@@ -186,6 +186,12 @@ func NewMux(d Deps) http.Handler {
 	mux.HandleFunc("POST /api/server/rollback", h.serverRollback)
 
 	if d.Jobs != nil {
+		if d.Store != nil {
+			d.Jobs.SetMemoryPolicy(jobs.MemoryPolicy{
+				MinBytes: h.jobMinMemory,
+				OnWait:   h.notifyJobMemoryWait,
+			})
+		}
 		if d.Sessions != nil {
 			bus.OnEvent(h.observeJobCompletion)
 		}

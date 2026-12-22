@@ -9,6 +9,8 @@ import (
 	"time"
 	"unicode"
 
+	"github.com/jmelahman/kanban/internal/board"
+	"github.com/jmelahman/kanban/internal/filesync"
 	"github.com/jmelahman/kanban/internal/jobs"
 	"github.com/jmelahman/kanban/internal/session"
 )
@@ -58,4 +60,50 @@ func jobCompletionText(j jobs.Job) string {
 		name = "unnamed"
 	}
 	return fmt.Sprintf("[kanban] job %d (%s) finished: %s; continue your task", j.ID, name, j.State)
+}
+
+func (h *handlers) jobMinMemory(boardID int64, resource string) int64 {
+	if h.store == nil || resource == "" {
+		return 0
+	}
+	base := h.insightsCache.ctx
+	if base == nil {
+		base = context.Background()
+	}
+	ctx, cancel := context.WithTimeout(base, 2*time.Second)
+	defer cancel()
+	b, err := h.store.GetBoard(ctx, boardID)
+	if err != nil {
+		return 0
+	}
+	root := filesync.Root(b)
+	if root == "" {
+		return 0
+	}
+	fs, err := board.Open(root)
+	if err != nil {
+		return 0
+	}
+	fb, err := fs.Board()
+	if err != nil {
+		return 0
+	}
+	return fb.ResourceMinMemoryBytes(resource)
+}
+
+func (h *handlers) notifyJobMemoryWait(j jobs.Job) {
+	if h.director == nil {
+		return
+	}
+	base := h.insightsCache.ctx
+	if base == nil {
+		base = context.Background()
+	}
+	ctx, cancel := context.WithTimeout(base, 5*time.Second)
+	defer cancel()
+	waited := 10 * time.Minute
+	if j.MemoryWaitSince != nil {
+		waited = max(time.Since(*j.MemoryWaitSince), 0)
+	}
+	h.director.NotifyJobMemoryWait(ctx, j.BoardID, j.ID, j.Name, j.Resource, j.WaitReason, waited)
 }

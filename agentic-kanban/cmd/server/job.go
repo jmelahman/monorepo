@@ -328,10 +328,20 @@ func jobExitCode(j client.Job) int {
 
 func describeJobState(j client.Job) string {
 	switch {
+	case j.State == "queued" && j.WaitReason != "":
+		if j.Position > 0 {
+			return "queued (" + strconv.Itoa(j.Position) + " ahead, " + j.WaitReason + ")"
+		}
+		return "queued (" + j.WaitReason + ")"
 	case j.State == "queued" && j.Position > 0:
 		return "queued (" + strconv.Itoa(j.Position) + " ahead)"
 	case j.State == "running" && j.Stalled:
 		return "running (stalled)"
+	case j.State == "failed" && j.OOMKilled:
+		if j.ExitCode != nil {
+			return "failed (killed by kernel: out of memory, exit " + strconv.Itoa(*j.ExitCode) + ")"
+		}
+		return "failed (killed by kernel: out of memory)"
 	case j.State == "failed" && j.ExitCode != nil:
 		return "failed (exit " + strconv.Itoa(*j.ExitCode) + ")"
 	}
