@@ -97,6 +97,21 @@ No routine releases: the storybook is the QA channel. Package only when the user
 - `scripts/grass_qa.sh before bench cliffs moor greenwood harbor sunset` builds the current
   checkout, then captures separate uncapped traces and fixed-step clips. The grass log counts
   populated HISM trees; GPUSceneInstanceCount in the CSV includes the rest of the scene too.
+- For comparing frame times (down to 1 ms on High), use interleaved paired runs rather than
+  back-to-back batches:
+  - `scripts/bench_ab.sh TAG [--reps 3] [--scenes "harbor:900 vael:33700"] [--quality 3] [--frames 600] [--skip 300] [--limit 1.0] [--a-args "..."] [--b-args "..."] [--a-cvars "..."] [--b-cvars "..."] [--no-build]`
+    runs `A B A B ...` per scene on fixed-step `-Benchmark -FPS=24` rides, records sidecar
+    `<run>.telemetry.jsonl` (GPU clock, power state, temp, VRAM/GTT, GPU busy, CPU load/util/freq,
+    available RAM) beside every CSV, deletes frame PNGs after each run, and writes `manifest.json`,
+    `report.txt` and `report.json` under shared scratch `<ticket>/bench_ab/<tag>`.
+  - `scripts/bench_compare.py --manifest OUT/manifest.json` (or `--a A1.csv A2.csv --b B1.csv B2.csv`,
+    or `--self-check r1.csv r2.csv r3.csv`) compares pairs frame by frame after `--skip` warmup
+    frames, reports median diff (`B - A`) and pair-to-pair spread (`max - min`) for the total and
+    each `GPU/*` pass, and reports `faster`, `slower`, `no difference`, or `can't tell` (spread >
+    `--limit`, fewer than 2 pairs, telemetry clock/power/temp/memory/load mismatch, or a uniform
+    pass shift when telemetry is missing).
+  - `scripts/bench_telemetry.py sample|record|summarize` samples and summarizes the telemetry JSONL
+    files (`pkg_bench.sh` also writes one beside each CSV).
 
 ## Recording the game's sound
 

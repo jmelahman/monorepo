@@ -53,8 +53,13 @@ for preset in ${OC_PRESETS:-0 2}; do
 			metres=$(awk -v k="$km" -v f="$frac" 'BEGIN { printf "%d", k * f * 1000 }')
 			name=q${preset}_${key}_$metres
 			home=$OUT/home_$name
-			rm -rf "$home" && mkdir -p "$home/.config"
+			tel_path=$OUT/$name.telemetry.jsonl
+			tel_stop=$OUT/.$name.stop
+			rm -rf "$home" "$tel_stop" && mkdir -p "$home/.config"
 			start=$(date +%s.%N)
+			python3 "$here/bench_telemetry.py" record --out "$tel_path" --interval 1.0 --stop-file "$tel_stop" \
+				--max-seconds "$((${OC_TIMEOUT:-600} + 60))" &
+			tel_pid=$!
 			# shellcheck disable=SC2024 # the log is written as the caller
 			timeout "${OC_TIMEOUT:-600}" env HOME="$home" XDG_CONFIG_HOME="$home/.config" \
 				"$GAME" "$(basename "$GAME")" -RenderOffscreen -Unattended -windowed -ForceRes -resx=1920 -resy=1080 \
@@ -72,6 +77,10 @@ for preset in ${OC_PRESETS:-0 2}; do
 			done
 			wait "$pid"
 			status=$?
+			: >"$tel_stop"
+			wait "$tel_pid" 2>/dev/null || true
+			rm -f -- "$tel_stop"
+			tel_line=$(python3 "$here/bench_telemetry.py" summarize --steady --line "$tel_path" 2>/dev/null || echo "telemetry: unavailable")
 			secs=$(awk -v s="$start" -v e="$(date +%s.%N)" 'BEGIN { printf "%.0f", e - s }')
 			# A packaged game writes its CSVs into the package's own Saved folder.
 			csv=$(find "$CSVDIR" -name '*.csv' -newermt "@${start%.*}" -printf '%T@ %p\n' 2>/dev/null | sort -n | tail -1 | cut -d' ' -f2-)
@@ -83,7 +92,7 @@ import sys, datetime as d
 f = lambda s: d.datetime.strptime(s.strip("[]"), "%Y.%m.%d-%H.%M.%S:%f")
 print(f"load {(f(sys.argv[2]) - f(sys.argv[1])).total_seconds():.1f} s")' "$load" "$ready" 2>/dev/null)
 			got=$(grep -a -m1 -oE "RIDE route .* of [0-9]+" "$OUT/$name.log" | cut -c12-)
-			echo "$name exit $status after ${secs}s, peak RAM $((peak / 1024)) MB${load:+, $load}; route: ${got:-?}" |
+			echo "$name exit $status after ${secs}s, peak RAM $((peak / 1024)) MB${load:+, $load}; route: ${got:-?}; $tel_line" |
 				tee -a "$OUT/runs.txt"
 			if [ -n "$csv" ]; then
 				cp "$csv" "$OUT/$name.csv"
