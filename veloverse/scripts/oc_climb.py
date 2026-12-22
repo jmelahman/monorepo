@@ -853,6 +853,9 @@ PLANT_LOOK = {
     "Specular": 0.0,
     "Rough floor": 0.6,
 }
+# Light through the leaf and its colour for plants that stand in their own shade (PLANT_SLUG_LOOK).
+LEAF_LOOK = {"Tint": (2.6, 3.0, 1.5), "TranslucencyTint": (0.5, 0.65, 0.22)}
+FLOWER_LOOK = {"Tint": (1.7, 1.9, 1.0), "TranslucencyTint": (0.3, 0.42, 0.14)}
 # Props' MIs (M_MS_Prop). The tundra boulder as scanned is pale tundra stone and read near white
 # in the woods (v16), and still pale at 0.42 (v17): darker, with a moss cap (see _prop_master).
 # Per plant, after PLANT_LOOK: the grass scans are near black as scanned (grass_clumps averages
@@ -865,34 +868,36 @@ PLANT_SLUG_LOOK = {
     "wild_grass": {"Tint": (1.0, 1.8, 0.75), "Flat": 0.7},
     # v26: untinted it read as a pale grey-green wash on the shaded floor (QA, v25).
     "kikuyu_grass": {"Tint": (1.0, 1.8, 0.75), "Flat": 0.7},
-    # Harbour Town / Coast shrubs (G6): low translucency so backlit park shrubs
-    # don't blow out white on sunlit lawns (g9l_skyline_verify).
-    "bigleaf_hydrangea": {"TranslucencyTint": (0.02, 0.03, 0.01)},
-    "boxwood_wfypfa3ha": {"TranslucencyTint": (0.02, 0.03, 0.01)},
-    "boxwood": {"TranslucencyTint": (0.02, 0.03, 0.01)},
-    # Arctic mountain willows on Vael's sunlit scree slopes: tame pale albedo & backlit glow.
-    "downy_willow": {
-        "Tint": (0.45, 0.52, 0.35),
-        "TranslucencyTint": (0.02, 0.03, 0.01),
+    # The shaded shrubs, ferns and ground leaves. Their low translucency and dark tints were added
+    # to stop "white" leaves, which was specular glare (PLANT_LOOK): without the glare they left
+    # the plants near black beside the grass (-game, 22 Dec, three strengths compared).
+    **{
+        slug: dict(LEAF_LOOK)
+        for slug in (
+            "bigleaf_hydrangea",
+            "boxwood_wfypfa3ha",
+            "boxwood",
+            "european_spindle",
+            "fern",
+            "lady_fern",
+            "common_fern",
+            "bracken_fern",
+            "blackberry",
+            "english_ivy",
+            "lesser_periwinkle",
+            "coltsfoot",
+            "lily_of_the_valley",
+            "common_hemp_nettle",
+        )
     },
-    "dwarf_willow": {
-        "Tint": (0.50, 0.56, 0.38),
-        "TranslucencyTint": (0.02, 0.03, 0.01),
-    },
-    # Woodland ferns (plans/white-fronds.md): tame backlit translucency so sunlit
-    # rosettes on Forest floor keep rich green instead of blowing out cream/white.
-    "fern": {"TranslucencyTint": (0.04, 0.06, 0.02)},
-    "lady_fern": {"TranslucencyTint": (0.04, 0.06, 0.02)},
-    "common_fern": {"TranslucencyTint": (0.04, 0.06, 0.02)},
-    "bracken_fern": {"TranslucencyTint": (0.04, 0.06, 0.02)},
+    # In flower: LEAF_LOOK turned the goldenrods' yellow pale.
+    **{slug: dict(FLOWER_LOOK) for slug in ("goldenrods", "butterfly_weed", "evening_primrose")},
+    # Arctic mountain willows on Vael's scree: their scans are paler, so less Tint.
+    "downy_willow": {**LEAF_LOOK, "Tint": (1.6, 1.8, 1.1)},
+    "dwarf_willow": {**LEAF_LOOK, "Tint": (1.6, 1.8, 1.1)},
     # Leather fern's scan is 5-10x brighter than the other ferns (linear mean 0.09, 0.11, 0.004);
-    # untinted in Litter/Undergrowth pockets it blew out to white in sun flecks (fix 9 review).
-    # Dark olive tint plus the other ferns' low translucency and a rough floor.
-    "leather_fern": {
-        "Tint": (0.32, 0.36, 0.28),
-        "TranslucencyTint": (0.04, 0.06, 0.02),
-        "Rough floor": 0.72,
-    },
+    # at their tint it blew out in sun flecks (fix 9 review).
+    "leather_fern": {**LEAF_LOOK, "Tint": (1.0, 1.1, 0.8), "Rough floor": 0.72},
 }
 # Ferns thin out within about this many m of a fallen trunk (M_MS_Plant's "Log clear", off for
 # every other plant): Litter's dense ferns buried the logs (feat_deadfall).
