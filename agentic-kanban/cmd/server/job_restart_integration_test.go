@@ -107,7 +107,7 @@ func newJobServer(t *testing.T) *jobServer {
 	if out, err := exec.Command("go", "build", "-o", kanban, "../..").CombinedOutput(); err != nil {
 		t.Fatalf("build kanban: %v\n%s", err, out)
 	}
-	s := &jobServer{bin: kanban, addr: freeLoopbackAddr(t), dataDir: filepath.Join(root, "data")}
+	s := &jobServer{bin: kanban}
 	s.env = cleanServerEnv(
 		"TMPDIR=/tmp", // short enough for the PTY holder's socket path
 		"PATH="+bin+string(os.PathListSeparator)+os.Getenv("PATH"),
@@ -115,7 +115,7 @@ func newJobServer(t *testing.T) *jobServer {
 		"KANBAN_BOARD_COMMIT=0",
 		"KANBAN_NO_SYSTEMD_SCOPE=1",
 	)
-	s.start(t)
+	s.cmd, s.addr, s.dataDir = startKanbanServerOnFreeAddr(t, s.bin, func() string { return filepath.Join(root, "data") }, s.env)
 
 	var board, ticket, sess struct {
 		ID int64 `json:"id"`

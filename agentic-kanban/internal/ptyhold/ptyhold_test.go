@@ -11,6 +11,8 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"github.com/jmelahman/kanban/internal/testenv"
 )
 
 func TestMain(m *testing.M) {
@@ -32,6 +34,7 @@ func TestMain(m *testing.M) {
 			os.Exit(0)
 		}
 	}
+	testenv.ClearKanbanEnv()
 	flag.Parse()
 	os.Exit(m.Run())
 }

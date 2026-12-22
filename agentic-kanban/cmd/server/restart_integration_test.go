@@ -15,6 +15,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"testing"
 	"time"
@@ -23,15 +24,66 @@ import (
 	"github.com/jmelahman/kanban/internal/kanbantest"
 )
 
+type syncBuffer struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (b *syncBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.Write(p)
+}
+
+func (b *syncBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.String()
+}
+
+// freeLoopbackAddr picks an unused loopback port and locks it for the rest of
+// the test. Without the cross-process lock, a parallel test in another worktree
+// could pick the same port between a restart test's two server runs. Lock files
+// live in a fixed directory rather than $TMPDIR because parallel shells can
+// have different TMPDIRs.
+// See REGRESSIONS.md: "Tests must not race for loopback ports".
 func freeLoopbackAddr(t *testing.T) string {
 	t.Helper()
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatalf("listen free port: %v", err)
+	lockDir := filepath.Join("/tmp", fmt.Sprintf("kanban-test-ports-%d", os.Getuid()))
+	if err := os.MkdirAll(lockDir, 0o700); err != nil {
+		t.Fatalf("make port lock dir: %v", err)
 	}
-	addr := ln.Addr().String()
-	_ = ln.Close()
-	return addr
+	for range 100 {
+		ln, err := net.Listen("tcp", "127.0.0.1:0")
+		if err != nil {
+			t.Fatalf("listen free port: %v", err)
+		}
+		addr := ln.Addr().String()
+		_ = ln.Close()
+		_, port, err := net.SplitHostPort(addr)
+		if err != nil {
+			t.Fatalf("split free addr %q: %v", addr, err)
+		}
+		lockPath := filepath.Join(lockDir, "port-"+port+".lock")
+		f, err := os.OpenFile(lockPath, os.O_CREATE|os.O_RDWR, 0o600)
+		if err != nil {
+			t.Fatalf("open port lock %s: %v", lockPath, err)
+		}
+		if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+			_ = f.Close()
+			if errors.Is(err, syscall.EWOULDBLOCK) {
+				continue
+			}
+			t.Fatalf("lock test port %s: %v", port, err)
+		}
+		t.Cleanup(func() {
+			_ = syscall.Flock(int(f.Fd()), syscall.LOCK_UN)
+			_ = f.Close()
+		})
+		return addr
+	}
+	t.Fatal("no free loopback port")
+	return ""
 }
 
 func cleanServerEnv(extra ...string) []string {
@@ -56,37 +108,91 @@ func cleanServerEnv(extra ...string) []string {
 	return append(env, extra...)
 }
 
-func startKanbanServer(t *testing.T, bin, addr, dataDir string, env []string) *exec.Cmd {
-	t.Helper()
-	cmd := exec.Command(bin, "serve", "--addr", addr, "--data-dir", dataDir)
-	cmd.Env = env
-	var logs bytes.Buffer
-	cmd.Stdout = &logs
-	cmd.Stderr = &logs
-	if err := cmd.Start(); err != nil {
-		t.Fatalf("start kanban serve: %v", err)
-	}
+func registerServerCleanup(t *testing.T, cmd *exec.Cmd) {
 	t.Cleanup(func() {
 		if cmd.Process != nil && cmd.ProcessState == nil {
 			_ = cmd.Process.Signal(syscall.SIGTERM)
 			_ = cmd.Wait()
 		}
 	})
+}
+
+func tryStartKanbanServer(t *testing.T, bin, addr, dataDir string, env []string) (*exec.Cmd, string, error) {
+	t.Helper()
+	cmd := exec.Command(bin, "serve", "--addr", addr, "--data-dir", dataDir)
+	cmd.Env = env
+	var logs syncBuffer
+	cmd.Stdout = &logs
+	cmd.Stderr = &logs
+	if err := cmd.Start(); err != nil {
+		return nil, "", fmt.Errorf("start kanban serve: %w", err)
+	}
 
 	client := &http.Client{Timeout: 500 * time.Millisecond}
 	deadline := time.Now().Add(10 * time.Second)
 	for time.Now().Before(deadline) {
+		text := logs.String()
+		if strings.Contains(text, "address already in use") || strings.Contains(text, "Error:") {
+			done := make(chan error, 1)
+			go func() { done <- cmd.Wait() }()
+			var waitErr error
+			select {
+			case waitErr = <-done:
+			case <-time.After(2 * time.Second):
+				_ = cmd.Process.Kill()
+				waitErr = <-done
+			}
+			if waitErr != nil {
+				return nil, logs.String(), fmt.Errorf("server exited before becoming ready: %w", waitErr)
+			}
+			return nil, logs.String(), errors.New("server exited before becoming ready")
+		}
 		resp, err := client.Get("http://" + addr + "/api/boards")
 		if err == nil {
 			_ = resp.Body.Close()
-			if resp.StatusCode == http.StatusOK {
-				return cmd
+			if resp.StatusCode == http.StatusOK && strings.Contains(logs.String(), "kanban listening on") {
+				return cmd, logs.String(), nil
 			}
 		}
 		time.Sleep(50 * time.Millisecond)
 	}
-	t.Fatalf("server at %s did not become ready; logs:\n%s", addr, logs.String())
-	return nil
+	_ = cmd.Process.Kill()
+	_ = cmd.Wait()
+	return nil, logs.String(), errors.New("server did not become ready")
+}
+
+func startKanbanServer(t *testing.T, bin, addr, dataDir string, env []string) *exec.Cmd {
+	t.Helper()
+	cmd, logs, err := tryStartKanbanServer(t, bin, addr, dataDir, env)
+	if err != nil {
+		t.Fatalf("start kanban serve at %s: %v; logs:\n%s", addr, err, logs)
+	}
+	registerServerCleanup(t, cmd)
+	return cmd
+}
+
+// startKanbanServerOnFreeAddr starts a first server on a free port, retrying
+// with a fresh port if another process grabbed it before bind. Restarts of
+// that server must reuse the returned addr, because recovered sessions point
+// at it.
+func startKanbanServerOnFreeAddr(t *testing.T, bin string, newDataDir func() string, env []string) (*exec.Cmd, string, string) {
+	t.Helper()
+	for range 20 {
+		addr := freeLoopbackAddr(t)
+		dataDir := newDataDir()
+		cmd, logs, err := tryStartKanbanServer(t, bin, addr, dataDir, env)
+		if err == nil {
+			registerServerCleanup(t, cmd)
+			return cmd, addr, dataDir
+		}
+		if strings.Contains(logs, "address already in use") {
+			t.Logf("test port %s was taken before startup; trying another", addr)
+			continue
+		}
+		t.Fatalf("start kanban serve at %s: %v; logs:\n%s", addr, err, logs)
+	}
+	t.Fatal("could not start kanban serve on a free port")
+	return nil, "", ""
 }
 
 func stopKanbanServer(t *testing.T, cmd *exec.Cmd, sig syscall.Signal) {
@@ -180,12 +286,10 @@ func TestServerShutdownWithOpenEventStreams(t *testing.T) {
 		t.Fatalf("go build kanban: %v\n%s", err, string(out))
 	}
 
-	dataDir := t.TempDir()
 	cfgPath := filepath.Join(t.TempDir(), "config.toml")
-	addr := freeLoopbackAddr(t)
-	baseURL := "http://" + addr
 	env := cleanServerEnv("KANBAN_CONFIG="+cfgPath, "KANBAN_BOARD_COMMIT=0")
-	srv := startKanbanServer(t, kanbanBin, addr, dataDir, env)
+	srv, addr, _ := startKanbanServerOnFreeAddr(t, kanbanBin, t.TempDir, env)
+	baseURL := "http://" + addr
 
 	var board struct {
 		ID int64 `json:"id"`
@@ -252,16 +356,14 @@ func TestServerRestartWithOpenEventStreamsExits75(t *testing.T) {
 		}
 	}
 
-	dataDir := t.TempDir()
 	cfgPath := filepath.Join(t.TempDir(), "config.toml")
-	addr := freeLoopbackAddr(t)
-	baseURL := "http://" + addr
 	env := cleanServerEnv(
 		"KANBAN_CONFIG="+cfgPath,
 		"KANBAN_BOARD_COMMIT=0",
 		"KANBAN_SERVER_BIN="+serverBin,
 	)
-	srv := startKanbanServer(t, kanbanBin, addr, dataDir, env)
+	srv, addr, _ := startKanbanServerOnFreeAddr(t, kanbanBin, t.TempDir, env)
+	baseURL := "http://" + addr
 
 	var board struct {
 		ID int64 `json:"id"`
@@ -341,11 +443,7 @@ func TestServerRestartKeepsWorkerAgentRunning(t *testing.T) {
 				t.Fatalf("write .kanban.toml: %v", err)
 			}
 
-			dataDir := t.TempDir()
 			cfgPath := filepath.Join(t.TempDir(), "config.toml")
-			addr := freeLoopbackAddr(t)
-			baseURL := "http://" + addr
-
 			env := cleanServerEnv(
 				"TMPDIR=/tmp",
 				"PATH="+binDir+string(os.PathListSeparator)+os.Getenv("PATH"),
@@ -355,7 +453,8 @@ func TestServerRestartKeepsWorkerAgentRunning(t *testing.T) {
 			)
 
 			// 1. Start the first server instance, create a board/ticket/session, and attach.
-			srv1 := startKanbanServer(t, kanbanBin, addr, dataDir, env)
+			srv1, addr, dataDir := startKanbanServerOnFreeAddr(t, kanbanBin, t.TempDir, env)
+			baseURL := "http://" + addr
 
 			var board struct {
 				ID int64 `json:"id"`
@@ -526,10 +625,7 @@ esac
 		}
 	})
 
-	dataDir := t.TempDir()
 	cfgPath := filepath.Join(t.TempDir(), "config.toml")
-	addr := freeLoopbackAddr(t)
-	baseURL := "http://" + addr
 	env := cleanServerEnv(
 		"TMPDIR=/tmp",
 		"HOME="+t.TempDir(),
@@ -539,7 +635,8 @@ esac
 		"KANBAN_NO_SYSTEMD_SCOPE=1",
 	)
 
-	srv1 := startKanbanServer(t, kanbanBin, addr, dataDir, env)
+	srv1, addr, dataDir := startKanbanServerOnFreeAddr(t, kanbanBin, t.TempDir, env)
+	baseURL := "http://" + addr
 	var boardRow struct {
 		ID int64 `json:"id"`
 	}

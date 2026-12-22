@@ -40,17 +40,13 @@ import (
 // that needs a user file points $KANBAN_CONFIG at its own with t.Setenv.
 //
 // The variables a kanban session or director gives its processes are cleared
-// too: a test run by an agent would otherwise have its CLI default to the
-// agent's board, session or server.
+// too (gittest.IsolateEnv calls testenv.ClearKanbanEnv): a test run by an
+// agent would otherwise have its CLI default to the agent's board, session or
+// server. The user config is still hidden by pointing KANBAN_CONFIG at the
+// null device; a test that needs its own sets it with t.Setenv.
 func IsolateEnv() {
 	gittest.IsolateEnv()
 	os.Setenv("KANBAN_CONFIG", os.DevNull)
-	for _, k := range []string{
-		"KANBAN_URL", "KANBAN_API_URL", "KANBAN_BOARD_ID", "KANBAN_SESSION_ID",
-		"KANBAN_PTY_ID", "KANBAN_ACTOR", "KANBAN_PROJECT_BOARDS",
-	} {
-		os.Unsetenv(k)
-	}
 }
 
 // MustGit runs git in dir (the process cwd when dir is "") and fails the

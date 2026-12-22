@@ -7,6 +7,8 @@ import (
 	"os"
 	"os/exec"
 	"strings"
+
+	"github.com/jmelahman/kanban/internal/testenv"
 )
 
 // IsolateEnv is for TestMain, before m.Run. It does two things.
@@ -32,6 +34,9 @@ import (
 // **/.claude/settings.local.json there leaves the session's agent settings
 // invisible to `git add -A`, so both are pinned to the null device.
 func IsolateEnv() {
+	// A test run by a worker session or hook inherits its kanban variables;
+	// clear them so the suite behaves the same inside and outside one.
+	testenv.ClearKanbanEnv()
 	out, err := exec.Command("git", "rev-parse", "--local-env-vars").Output()
 	if err != nil && !errors.Is(err, exec.ErrNotFound) {
 		panic(err)

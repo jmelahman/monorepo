@@ -682,9 +682,25 @@ is internal and kept out of the published `docs/` site.
   `$XDG_CONFIG_HOME`) at a throwaway path first. `$KANBAN_CONFIG` wins, so
   a package that sets it can't steer the user file with `$XDG_CONFIG_HOME`.
 - Tests run by a kanban worker or director inherit its `KANBAN_BOARD_ID`,
-  `KANBAN_SESSION_ID`, `KANBAN_API_URL` and the like, which CLI commands
-  take as defaults (`job list` filtering to the agent's board, say).
-  `kanbantest.IsolateEnv` clears them; add any new session variable there.
+  `KANBAN_SESSION_ID`, `KANBAN_ACTOR`, `KANBAN_API_URL` and every other
+  `KANBAN_*` variable the product reads, which CLI commands take as defaults
+  (`job list` filtering to the agent's board, say) and tests can pass to the
+  server (`KANBAN_ALLOWED_HOSTS`, `KANBAN_DATA_DIR`). `testenv.ClearKanbanEnv`
+  clears them all except the browser runner's `KANBAN_E2E_*`, and
+  `gittest.IsolateEnv` (used by `kanbantest.IsolateEnv` too) calls it.
+  `KANBAN_CONFIG` is then pinned to the null device; a test needing its own
+  value sets it with `t.Setenv` after `TestMain`.
+
+### Tests must not race for loopback ports
+
+- `freeLoopbackAddr` in `cmd/server` takes an exclusive flock on a per-port
+  lock file under `/tmp/kanban-test-ports-<uid>` held until the test ends, so
+  another worktree's parallel test cannot pick that port while a restart test
+  is between its two server runs. Lock files are never unlinked (unlinking
+  races with the next opener).
+- A first server start retries on a fresh port if `address already in use`
+  appears; restarts reuse the same address because recovered sessions and
+  their `KANBAN_API_URL` still point at it.
 
 ### Host usage limits change dispatch and notices
 
