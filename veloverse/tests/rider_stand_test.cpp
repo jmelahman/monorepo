@@ -315,7 +315,8 @@ static void Pose()
 		{
 			const FTune Tune = TuneOf(Fit, Seat);
 			FWorst W;
-			double KneeIn = 1e9, Below = 180.0, Ahead = -1.0, High = -1e9;
+			double KneeIn = 1e9, Below = 180.0, Ahead = -1.0, High = -1e9, Off = 0.0;
+			const FPose Fists = Take(Fit, 1, 0); // round the extensions, on a TT bike
 			const FPose Hoods = Take(0, Seat ? 3 : 1, 0); // on the base bar, the wrists of a road bike's hoods
 			int Poses = 0;
 			// Every effort, crank angle, rock and steer, right up and part of the way.
@@ -365,6 +366,18 @@ static void Pose()
 									const double Wrist = W.Wrist;
 									Measure(W, Was, P, Standing(On, O, Tune.bOver), Steer, Base > 0.0 ? &Hoods : nullptr);
 									W.Wrist = Base > 0.0 && Base < 1.0 ? Wrist : W.Wrist;
+									for (int Hand : {HandL, HandR})
+									{
+										if (Base < 1.0 || Steer != 0.0)
+										{
+											continue;
+										}
+										// The part of the hand that is round the extension, seated in the chase view.
+										const double Side = Hand == HandR ? 1.0 : -1.0;
+										const auto Mirror = [Side](const FVec& V) { return FVec{V.X, Side * V.Y, V.Z}; };
+										const FVec Held = Fists[Hand].Rot.Inverse() * (Mirror(Extension.At) - Fists[Hand].At);
+										Off = std::max(Off, Length(P[Hand].At + P[Hand].Rot * Held - Mirror(BaseBar.At)));
+									}
 									for (int Upper : {UpperArmL, UpperArmR})
 									{
 										if (Up < 1.0)
@@ -390,6 +403,10 @@ static void Pose()
 			std::printf("-- %s%s, %d poses\n", FitNames[Fit], Seat ? " cockpit" : "", Poses);
 			Check(W.Hand < 0.5, "wrists within 5 mm of their place on the steered bars, cm", W.Hand);
 			Check(W.Knuckle < 0.05, "knuckles stay on the bar, cm", W.Knuckle);
+			if (IsAero(Fit))
+			{
+				Check(Off < 0.5, "palms round the base bar in both views, cm", Off);
+			}
 			Check(W.Foot < 0.5, "feet within 5 mm of the pedals, cm", W.Foot);
 			Check(W.FootTurn < 0.01, "shoes flush on the pedals, degrees", W.FootTurn);
 			Check(W.Stretch < 0.05, "no bone stretches, cm", W.Stretch);

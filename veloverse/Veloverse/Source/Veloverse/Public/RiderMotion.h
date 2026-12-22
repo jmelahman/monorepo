@@ -709,10 +709,17 @@ inline constexpr FGrip BaseBar{{57.5, 18.6, 88.3}, {0.995, 0.0, 0.1}};
 // the fist turned from the one bar to the other: palm down on the extension, and in on the base
 // bar's horn, as on a road bike's hoods.
 inline constexpr double PalmIn = 88.0;
+// Where the bar lies in a right hand's own frame. The cockpit's fists sit further back along the
+// extensions than the chase view's, so the turn is about the palm, not a place on the bar.
+inline constexpr FVec Palm{-0.1, -8.0, 5.1};
+inline FVec PalmOf(const FBone& Hand, bool bRight)
+{
+	return Hand.Rot * (bRight ? Palm : FVec{-Palm.X, Palm.Y, Palm.Z});
+}
 inline FBone Regrip(const FBone& Hand, bool bRight, double T)
 {
 	const auto Mirror = [bRight](const FVec& V) { return bRight ? V : FVec{V.X, -V.Y, V.Z}; };
-	const FVec From = Mirror(Extension.At), To = Mirror(BaseBar.At);
+	const FVec From = Hand.At + PalmOf(Hand, bRight), To = Mirror(BaseBar.At);
 	const FVec Horn = Unit(Mirror(BaseBar.Along), {1.0, 0.0, 0.0});
 	const FRot Whole = Between(Unit(Mirror(Extension.Along), {1.0, 0.0, 0.0}), Horn);
 	const FRot Turn = About(Horn, (bRight ? -PalmIn : PalmIn) * T * Rad) * Mix(FRot{}, Whole, T);
@@ -739,7 +746,8 @@ inline FContacts Standing(FContacts On, const FOffsets& O, bool bOver = false)
 		if (O.Stand > 0.0 && !bOver)
 		{
 			const FRot Over = FTurn{0.0, StandRoll * O.Stand, 0.0}.Rot();
-			On.Hand[S].At = On.Hand[S].At + HoodKnuckles - Over * HoodKnuckles;
+			const FVec Held = O.Base[S] > 0.0 ? PalmOf(On.Hand[S], S == 1) : HoodKnuckles;
+			On.Hand[S].At = On.Hand[S].At + Held - Over * Held;
 			On.Hand[S].Rot = (Over * On.Hand[S].Rot).Normal();
 		}
 		if (O.Stand > 0.0)
