@@ -128,6 +128,10 @@ frame-rate cap and VSync.
 
 - **East bridge** (Moor to Frostholm): there is no road surface for about 400 m mid-span. A fix is
   under way and is not in this build.
+- **Grey-white leaves:** some shrubs and flower leaves along the harbour viaduct, and some plants at
+  Vael, have no colour. The 21 December build has the same viaduct shrubs.
+- **Black coast rail:** the coast guardrail looks near-black in the game. The 21 December build has
+  it too.
 - Rare GPU device loss (about 1 in 50 rides).
 - Rare hang on load and rare crash on quit.
 - Small patches can show behind the female rider's knees.
