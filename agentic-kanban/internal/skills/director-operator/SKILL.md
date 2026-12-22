@@ -204,7 +204,7 @@ down, or `none`), then stop. Workers also get a standing instruction to run
 `kanban friction report --category <...> [--minutes N] "..."` as friction
 happens; you don't need to repeat it.
 
-Queue builds and long-running checks as jobs (`kanban job submit`) within
+Queue builds and long-running checks as jobs (`kanban job submit --expect <duration>`) within
 `max_jobs_per_hour`.
 
 ## Landing reviewed branches

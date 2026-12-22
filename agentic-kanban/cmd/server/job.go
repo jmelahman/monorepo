@@ -65,9 +65,11 @@ func jobCmd() *cobra.Command {
 		Long: `Queue and watch long-running jobs: builds, renders, test suites.
 
 A job runs a shell command in a copy of a session's sandbox. Jobs that name the
-same --resource run one at a time, oldest first, so agents can share one editor
-or GPU without colliding. Every job has a time limit; --stall flags a job whose
-log stops growing, without stopping it.
+same --resource run one at a time, so agents can share one editor or GPU
+without colliding. A job with --expect <= 10m may start ahead of longer or
+unstated ones (each queued job is passed at most twice, and never once it has
+waited 60m). Every job has a time limit; --stall flags a job whose log stops
+growing, without stopping it.
 
 Inside a session, --session defaults to $KANBAN_SESSION_ID and the server to
 $KANBAN_API_URL.`,
@@ -79,6 +81,7 @@ $KANBAN_API_URL.`,
 		sub       client.SubmitJobArgs
 		timeout   time.Duration
 		stall     time.Duration
+		expect    time.Duration
 		subWait   bool
 		subJSON   bool
 		sessionID int64
@@ -112,6 +115,10 @@ $KANBAN_API_URL.`,
 			sub.Command = strings.Join(args, " ")
 			sub.TimeoutSec = int(timeout / time.Second)
 			sub.StallSec = int(stall / time.Second)
+			if expect < 0 {
+				return errors.New("--expect must not be negative")
+			}
+			sub.ExpectSec = int(expect.Round(time.Second) / time.Second)
 			c := cl(cmd)
 			j, err := c.SubmitJob(cmd.Context(), sub)
 			if err != nil {
@@ -143,6 +150,7 @@ $KANBAN_API_URL.`,
 	f.StringArrayVar(&sub.Env, "env", nil, "KEY=VALUE to set for the job (repeatable)")
 	f.DurationVar(&timeout, "timeout", time.Hour, "Stop the job after this long (at most 24h)")
 	f.DurationVar(&stall, "stall", 0, "Flag the job as stalled when its log doesn't grow for this long")
+	f.DurationVar(&expect, "expect", 0, "Expected runtime (e.g. 5m); jobs expecting at most 10m may start ahead of longer ones")
 	f.StringArrayVar(&sub.Artifacts, "artifact", nil, "Glob of files the job makes, relative to its directory (repeatable)")
 	f.BoolVar(&subWait, "wait", false, "Wait for the job, stream its log and exit with its exit code")
 	f.BoolVar(&subJSON, "json", false, "Print the job as JSON")
@@ -153,7 +161,7 @@ $KANBAN_API_URL.`,
 	)
 	list := &cobra.Command{
 		Use:   "list",
-		Short: "List jobs, newest first",
+		Short: "List jobs (running, queued in start order, then finished newest first)",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			ls.Active = !lsAll
@@ -169,10 +177,10 @@ $KANBAN_API_URL.`,
 				return writeJSONOut(out, jobs)
 			}
 			tw := tabwriter.NewWriter(out, 0, 4, 2, ' ', 0)
-			fmt.Fprintln(tw, "ID\tSTATE\tRESOURCE\tTICKET\tAGE\tNAME")
+			fmt.Fprintln(tw, "ID\tSTATE\tRESOURCE\tEXPECT\tTICKET\tAGE\tNAME")
 			for _, j := range jobs {
-				fmt.Fprintf(tw, "%d\t%s\t%s\t%d\t%s\t%s\n", j.ID, describeJobState(j), dash(j.Resource),
-					j.TicketID, time.Since(j.CreatedAt).Round(time.Second), jobLabel(j))
+				fmt.Fprintf(tw, "%d\t%s\t%s\t%s\t%d\t%s\t%s\n", j.ID, describeJobState(j), dash(j.Resource),
+					formatExpect(j.ExpectSec), j.TicketID, time.Since(j.CreatedAt).Round(time.Second), jobLabel(j))
 			}
 			return tw.Flush()
 		},
@@ -367,24 +375,66 @@ func jobExitCode(j client.Job) int {
 
 func describeJobState(j client.Job) string {
 	switch {
-	case j.State == "queued" && j.WaitReason != "":
+	case j.State == "queued":
+		var notes []string
 		if j.Position > 0 {
-			return "queued (" + strconv.Itoa(j.Position) + " ahead, " + j.WaitReason + ")"
+			notes = append(notes, strconv.Itoa(j.Position)+" ahead")
 		}
-		return "queued (" + j.WaitReason + ")"
-	case j.State == "queued" && j.Position > 0:
-		return "queued (" + strconv.Itoa(j.Position) + " ahead)"
-	case j.State == "running" && j.Stalled:
-		return "running (stalled)"
-	case j.State == "failed" && j.OOMKilled:
+		if j.PassedCount > 0 {
+			notes = append(notes, fmt.Sprintf("passed %dx", j.PassedCount))
+		}
+		if j.WaitReason != "" {
+			notes = append(notes, j.WaitReason)
+		}
+		if len(notes) > 0 {
+			return "queued (" + strings.Join(notes, ", ") + ")"
+		}
+		return "queued"
+	case j.State == "running":
+		var notes []string
+		if j.Stalled {
+			notes = append(notes, "stalled")
+		}
+		if j.OverranEstimate {
+			notes = append(notes, "over estimate")
+		}
+		if len(notes) > 0 {
+			return "running (" + strings.Join(notes, ", ") + ")"
+		}
+		return "running"
+	case j.State == "failed":
+		var notes []string
+		if j.OOMKilled {
+			notes = append(notes, "killed by kernel: out of memory")
+		}
+		if j.OverranEstimate {
+			notes = append(notes, "over estimate")
+		}
 		if j.ExitCode != nil {
-			return "failed (killed by kernel: out of memory, exit " + strconv.Itoa(*j.ExitCode) + ")"
+			notes = append(notes, "exit "+strconv.Itoa(*j.ExitCode))
 		}
-		return "failed (killed by kernel: out of memory)"
-	case j.State == "failed" && j.ExitCode != nil:
-		return "failed (exit " + strconv.Itoa(*j.ExitCode) + ")"
+		if len(notes) > 0 {
+			return "failed (" + strings.Join(notes, ", ") + ")"
+		}
+		return "failed"
+	case j.OverranEstimate:
+		return j.State + " (over estimate)"
 	}
 	return j.State
+}
+
+func formatExpect(sec int) string {
+	if sec <= 0 {
+		return "-"
+	}
+	d := time.Duration(sec) * time.Second
+	if d%time.Hour == 0 {
+		return fmt.Sprintf("%dh", d/time.Hour)
+	}
+	if d%time.Minute == 0 {
+		return fmt.Sprintf("%dm", d/time.Minute)
+	}
+	return d.String()
 }
 
 func jobLabel(j client.Job) string {

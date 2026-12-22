@@ -87,12 +87,89 @@ func TestDescribeJobStateMemoryAndOOM(t *testing.T) {
 			job:  client.Job{State: "failed", ExitCode: &exit137},
 			want: "failed (exit 137)",
 		},
+		{
+			name: "queued passed once",
+			job:  client.Job{State: "queued", Position: 2, PassedCount: 1},
+			want: "queued (2 ahead, passed 1x)",
+		},
+		{
+			name: "running over estimate",
+			job:  client.Job{State: "running", OverranEstimate: true},
+			want: "running (over estimate)",
+		},
+		{
+			name: "succeeded over estimate",
+			job:  client.Job{State: "succeeded", OverranEstimate: true},
+			want: "succeeded (over estimate)",
+		},
+		{
+			name: "failed over estimate with exit code",
+			job:  client.Job{State: "failed", OverranEstimate: true, ExitCode: &exit137},
+			want: "failed (over estimate, exit 137)",
+		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if got := describeJobState(tc.job); got != tc.want {
 				t.Fatalf("describeJobState = %q, want %q", got, tc.want)
 			}
 		})
+	}
+}
+
+func TestJobSubmitExpectFlagAndListColumn(t *testing.T) {
+	var gotBody map[string]any
+	srv := testenv.NewServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodPost && r.URL.Path == "/api/jobs":
+			if err := json.NewDecoder(r.Body).Decode(&gotBody); err != nil {
+				http.Error(w, err.Error(), http.StatusBadRequest)
+				return
+			}
+			w.WriteHeader(http.StatusCreated)
+			fmt.Fprintln(w, `{"id":10,"state":"queued","expect_sec":300,"position":1}`)
+		case r.Method == http.MethodGet && r.URL.Path == "/api/jobs":
+			w.Header().Set("Content-Type", "application/json")
+			fmt.Fprintln(w, `[
+				{"id":10,"state":"queued","resource":"unreal","expect_sec":300,"position":1,"name":"short"},
+				{"id":9,"state":"queued","resource":"unreal","expect_sec":2400,"position":2,"passed_count":1,"name":"long"}
+			]`)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	// Negative --expect is rejected client-side.
+	bad := jobCmd()
+	bad.SetArgs([]string{"--server", srv.URL, "submit", "--session", "1", "--expect", "-5m", "--", "true"})
+	if err := bad.Execute(); err == nil || !strings.Contains(err.Error(), "negative") {
+		t.Fatalf("negative --expect err = %v, want negative error", err)
+	}
+
+	cmd := jobCmd()
+	cmd.SetArgs([]string{"--server", srv.URL, "submit", "--session", "1", "--resource", "unreal", "--expect", "5m", "--json", "--", "echo ok"})
+	var out bytes.Buffer
+	cmd.SetOut(&out)
+	if err := cmd.Execute(); err != nil {
+		t.Fatal(err)
+	}
+	if gotBody["expect_sec"] != float64(300) {
+		t.Fatalf("POST /api/jobs expect_sec = %v, want 300", gotBody["expect_sec"])
+	}
+
+	ls := jobCmd()
+	ls.SetArgs([]string{"--server", srv.URL, "list"})
+	var lsOut bytes.Buffer
+	ls.SetOut(&lsOut)
+	if err := ls.Execute(); err != nil {
+		t.Fatal(err)
+	}
+	text := lsOut.String()
+	if !strings.Contains(text, "EXPECT") || !strings.Contains(text, "5m") || !strings.Contains(text, "40m") || !strings.Contains(text, "passed 1x") {
+		t.Fatalf("job list output:\n%s", text)
+	}
+	if strings.Index(text, "short") > strings.Index(text, "long") {
+		t.Fatalf("job list must preserve API start order (short before long):\n%s", text)
 	}
 }
 

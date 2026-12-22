@@ -24,6 +24,7 @@ type Job struct {
 	Dir             string     `json:"dir"`
 	TimeoutSec      int        `json:"timeout_sec"`
 	StallSec        int        `json:"stall_sec,omitempty"`
+	ExpectSec       int        `json:"expect_sec,omitempty"`
 	Artifacts       []string   `json:"artifacts,omitempty"`
 	Outputs         []string   `json:"outputs,omitempty"`
 	State           string     `json:"state"`
@@ -31,6 +32,8 @@ type Job struct {
 	Error           string     `json:"error,omitempty"`
 	OOMKilled       bool       `json:"oom_killed,omitempty"`
 	Stalled         bool       `json:"stalled,omitempty"`
+	OverranEstimate bool       `json:"overran_estimate,omitempty"`
+	PassedCount     int        `json:"passed_count,omitempty"`
 	Position        int        `json:"position,omitempty"`
 	WaitReason      string     `json:"wait_reason,omitempty"`
 	MemoryWaitSince *time.Time `json:"memory_wait_since,omitempty"`
@@ -54,6 +57,7 @@ type SubmitJobArgs struct {
 	Env        []string `json:"env,omitempty"`
 	TimeoutSec int      `json:"timeout_sec,omitempty"`
 	StallSec   int      `json:"stall_sec,omitempty"`
+	ExpectSec  int      `json:"expect_sec,omitempty"`
 	Artifacts  []string `json:"artifacts,omitempty"`
 }
 

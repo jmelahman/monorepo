@@ -300,17 +300,18 @@ Queues a job in a running session's sandbox. Returns 201 with the job, or 409 if
   "env": ["LEVEL=coast"],
   "timeout_sec": 2400,
   "stall_sec": 480,
+  "expect_sec": 300,
   "artifacts": ["out/stills/*.png"]
 }
 ```
 
 Only `session_id` and `command` are required. `dir` is relative to the session's workspace, which is the default.
 
-A job's `state` is `queued`, `running`, `succeeded`, `failed`, `timed_out` or `canceled`. A queued job's `position` is how many jobs are ahead of it on its resource. When a board sets `resource_min_memory_gb` for a job's resource and Linux `MemAvailable` is below that threshold, the job stays at the head of its resource queue with `wait_reason` (e.g. `"waiting for memory: 9 of 12 GB free"`) and `memory_wait_since` set, re-checks every 5 seconds, starts once there is room, and sends the board's director one notice after 10 minutes. `stalled` is true while a running job's log hasn't grown for `stall_sec`. `oom_killed` is true (with `error` set to `"killed by the kernel (out of memory)"`) when systemd reports `Result=oom-kill` or the unit's cgroup records an `oom_kill` event. `outputs` lists the files the `artifacts` globs matched when it ended.
+A job's `state` is `queued`, `running`, `succeeded`, `failed`, `timed_out` or `canceled`. A queued job's `position` is how many jobs are ahead of it on its resource in real start order. Setting `expect_sec` (CLI `--expect`) declares the expected runtime: among queued jobs for the same resource, a job expecting at most `600` seconds (10 minutes) may start ahead of longer or unstated ones. Each queued job records `passed_count` and is passed at most twice, and never once it has waited 60 minutes; equal jobs keep submission order, nothing running is interrupted, and counters survive server restarts. If a job runs past twice its `expect_sec`, `overran_estimate` is set to `true` and that job (and matching future jobs from the same session or board/command on that resource) is counted as long. When a board sets `resource_min_memory_gb` for a job's resource and Linux `MemAvailable` is below that threshold, the job stays at the head of its resource queue with `wait_reason` (e.g. `"waiting for memory: 9 of 12 GB free"`) and `memory_wait_since` set, re-checks every 5 seconds, starts once there is room, and sends the board's director one notice after 10 minutes. `stalled` is true while a running job's log hasn't grown for `stall_sec`. `oom_killed` is true (with `error` set to `"killed by the kernel (out of memory)"`) when systemd reports `Result=oom-kill` or the unit's cgroup records an `oom_kill` event. `outputs` lists the files the `artifacts` globs matched when it ended.
 
 ### `GET /api/jobs`
 
-Lists jobs, newest first. Filter with `board_id`, `ticket_id`, `resource`, `active=true` (queued and running only) and `limit`.
+Lists jobs: running first, queued next in their real start order, then finished newest first. Filter with `board_id`, `ticket_id`, `resource`, `active=true` (queued and running only) and `limit`.
 
 ### `GET /api/jobs/{id}`
 

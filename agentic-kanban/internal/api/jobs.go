@@ -29,6 +29,7 @@ type submitJobReq struct {
 	Env        []string `json:"env"`
 	TimeoutSec int      `json:"timeout_sec"`
 	StallSec   int      `json:"stall_sec"`
+	ExpectSec  int      `json:"expect_sec"`
 	Artifacts  []string `json:"artifacts"`
 }
 
@@ -45,6 +46,7 @@ func (h *handlers) submitJob(w http.ResponseWriter, r *http.Request) {
 		Env:       req.Env,
 		Timeout:   time.Duration(req.TimeoutSec) * time.Second,
 		Stall:     time.Duration(req.StallSec) * time.Second,
+		Expect:    time.Duration(req.ExpectSec) * time.Second,
 		Artifacts: req.Artifacts,
 	}
 	var base string

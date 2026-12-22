@@ -81,6 +81,14 @@ const (
 	// defaultMemoryNoticeAfter is how long a job waits for memory before the
 	// director is notified once.
 	defaultMemoryNoticeAfter = 10 * time.Minute
+	// ShortJobLimit is the maximum expected duration that may start ahead of
+	// longer or unstated jobs queued for the same resource.
+	ShortJobLimit = 10 * time.Minute
+	// MaxJobPasses is how many times a queued job may be passed by short jobs.
+	MaxJobPasses = 2
+	// MaxJobWaitForPass is how long a queued job may wait before short jobs
+	// can no longer pass it.
+	MaxJobWaitForPass = 60 * time.Minute
 	// oomKilledMessage describes a job killed by the kernel out-of-memory killer.
 	oomKilledMessage = "killed by the kernel (out of memory)"
 	// meminfoPath is the Linux kernel memory info file.
@@ -103,9 +111,12 @@ type Job struct {
 	Dir     string   `json:"dir"`
 	Env     []string `json:"env,omitempty"`
 	// TimeoutSec ends the job when it runs longer; StallSec flags it when its
-	// log doesn't grow for that long (0: never).
+	// log doesn't grow for that long (0: never). ExpectSec is the job's stated
+	// expected runtime (0: unstated); jobs expected to take at most 10 minutes
+	// may start ahead of longer or unstated ones on the same resource.
 	TimeoutSec int `json:"timeout_sec"`
 	StallSec   int `json:"stall_sec,omitempty"`
+	ExpectSec  int `json:"expect_sec,omitempty"`
 	// Artifacts are glob patterns, relative to Dir, matched when the job ends;
 	// Outputs are the files they matched.
 	Artifacts []string `json:"artifacts,omitempty"`
@@ -117,6 +128,12 @@ type Job struct {
 	OOMKilled bool   `json:"oom_killed,omitempty"`
 	// Stalled is set while the log hasn't grown for StallSec.
 	Stalled bool `json:"stalled,omitempty"`
+	// OverranEstimate is true once a job has run past twice its ExpectSec.
+	// Such jobs (and matching future jobs) are counted as long.
+	OverranEstimate bool `json:"overran_estimate,omitempty"`
+	// PassedCount is how many times a short job has started ahead of this
+	// queued job on its resource.
+	PassedCount int `json:"passed_count,omitempty"`
 	// Position is how many jobs are ahead of a queued one on its resource.
 	Position int `json:"position,omitempty"`
 	// WaitReason explains why a queued job at the head of its resource is held
@@ -180,6 +197,7 @@ type Spec struct {
 	Env       []string
 	Timeout   time.Duration
 	Stall     time.Duration
+	Expect    time.Duration
 	Artifacts []string
 	// Sandbox is the session's sandbox the job runs in a copy of.
 	Sandbox *sandbox.Sandbox
@@ -439,6 +457,9 @@ func (q *Queue) Submit(s Spec) (Job, error) {
 	if s.Stall < 0 {
 		return Job{}, errors.New("stall must not be negative")
 	}
+	if s.Expect < 0 {
+		return Job{}, errors.New("expect must not be negative")
+	}
 	for _, p := range s.Artifacts {
 		if _, err := filepath.Match(p, ""); err != nil {
 			return Job{}, fmt.Errorf("artifact pattern %q: %w", p, err)
@@ -474,6 +495,7 @@ func (q *Queue) Submit(s Spec) (Job, error) {
 			Env:        s.Env,
 			TimeoutSec: int(s.Timeout.Round(time.Second) / time.Second),
 			StallSec:   int(s.Stall.Round(time.Second) / time.Second),
+			ExpectSec:  int(s.Expect.Round(time.Second) / time.Second),
 			Artifacts:  s.Artifacts,
 			State:      Queued,
 			CreatedAt:  q.now(),
@@ -532,10 +554,13 @@ type Filter struct {
 	Limit  int
 }
 
-// List returns the jobs that match f, newest first.
+// List returns the jobs that match f: running first, queued next in their real
+// start order, then finished newest first.
 func (q *Queue) List(f Filter) []Job {
 	q.mu.Lock()
 	defer q.mu.Unlock()
+	now := q.now()
+	positions := q.positionsLocked(now)
 	var out []Job
 	for _, e := range q.jobs {
 		j := &e.job
@@ -545,13 +570,39 @@ func (q *Queue) List(f Filter) []Job {
 			(f.Active && j.State.Done()) {
 			continue
 		}
-		out = append(out, q.view(e))
+		out = append(out, q.viewAt(e, now, positions))
 	}
-	slices.SortFunc(out, func(a, b Job) int { return cmp.Compare(b.ID, a.ID) })
+	slices.SortFunc(out, func(a, b Job) int {
+		ra, rb := stateRank(a.State), stateRank(b.State)
+		if ra != rb {
+			return cmp.Compare(ra, rb)
+		}
+		if a.State == Queued {
+			return cmp.Or(
+				cmp.Compare(a.Position, b.Position),
+				cmp.Compare(a.Resource, b.Resource),
+				cmp.Compare(a.ID, b.ID),
+			)
+		}
+		return cmp.Compare(b.ID, a.ID)
+	})
 	if f.Limit > 0 && len(out) > f.Limit {
 		out = out[:f.Limit]
 	}
 	return out
+}
+
+func stateRank(s State) int {
+	switch s {
+	case Running:
+		return 0
+	case Queued:
+		return 1
+	case Succeeded, Failed, TimedOut, Canceled:
+		return 2
+	default:
+		return 2
+	}
 }
 
 // Wait blocks until the job ends or ctx is done, and returns it as it is
@@ -613,78 +664,289 @@ func (q *Queue) snapshot(e *entry) Job {
 
 // view is a job as callers see it. Callers hold q.mu.
 func (q *Queue) view(e *entry) Job {
+	now := q.now()
+	return q.viewAt(e, now, q.positionsForResourceLocked(e.job.Resource, now))
+}
+
+func (q *Queue) viewAt(e *entry, now time.Time, positions map[int64]int) Job {
 	j := e.job
 	j.Env = slices.Clone(j.Env)
 	j.Artifacts = slices.Clone(j.Artifacts)
 	j.Outputs = slices.Clone(j.Outputs)
-	if j.State == Queued {
-		for _, o := range q.jobs {
-			if o.job.Resource == j.Resource && j.Resource != "" && o.job.ID < j.ID && !o.job.State.Done() {
-				j.Position++
-			}
-		}
+	if j.overranAt(now) {
+		j.OverranEstimate = true
+	}
+	if j.State == Queued && j.Resource != "" {
+		j.Position = positions[j.ID]
 	}
 	return j
 }
 
-// schedule starts every queued job whose resource is free, oldest first.
+// overranAt reports whether j has run past twice its stated expectation at now.
+func (j *Job) overranAt(now time.Time) bool {
+	if j.OverranEstimate {
+		return true
+	}
+	if j.ExpectSec <= 0 || j.StartedAt == nil {
+		return false
+	}
+	end := now
+	if j.FinishedAt != nil {
+		end = *j.FinishedAt
+	}
+	return end.Sub(*j.StartedAt) > 2*time.Duration(j.ExpectSec)*time.Second
+}
+
+// isLongLocked reports whether j must be treated as a long job (unstated,
+// over ShortJobLimit, or overrun by itself or a matching earlier job).
+// Callers hold q.mu.
+func (q *Queue) isLongLocked(j *Job, now time.Time) bool {
+	if j.ExpectSec <= 0 || time.Duration(j.ExpectSec)*time.Second > ShortJobLimit {
+		return true
+	}
+	if j.overranAt(now) {
+		return true
+	}
+	return q.hasOverrunHistoryLocked(j, now)
+}
+
+func (q *Queue) hasOverrunHistoryLocked(j *Job, now time.Time) bool {
+	if j.Resource == "" {
+		return false
+	}
+	cmd := strings.TrimSpace(j.Command)
+	for _, o := range q.jobs {
+		if o.job.ID == j.ID || o.job.Resource != j.Resource || !o.job.overranAt(now) {
+			continue
+		}
+		if j.SessionID != 0 && o.job.SessionID == j.SessionID {
+			return true
+		}
+		if o.job.BoardID == j.BoardID && strings.TrimSpace(o.job.Command) == cmd {
+			return true
+		}
+	}
+	return false
+}
+
+type schedItem struct {
+	e      *entry
+	short  bool
+	passed int
+	waited time.Duration
+}
+
+func (it schedItem) canBePassed() bool {
+	return !it.short &&
+		it.e.job.MemoryWaitSince == nil &&
+		it.passed < MaxJobPasses &&
+		it.waited < MaxJobWaitForPass
+}
+
+// pickNextIndex returns the index in a FIFO-sorted slice for one resource that
+// should start next. A short job may jump ahead of long, unprotected jobs.
+func pickNextIndex(fifo []schedItem) int {
+	if len(fifo) <= 1 || !fifo[0].canBePassed() {
+		return 0
+	}
+	for i := 1; i < len(fifo); i++ {
+		if fifo[i].short {
+			return i
+		}
+		if !fifo[i].canBePassed() {
+			return 0
+		}
+	}
+	return 0
+}
+
+func (q *Queue) schedItemsLocked(queued []*entry, now time.Time) []schedItem {
+	items := make([]schedItem, len(queued))
+	for i, e := range queued {
+		items[i] = schedItem{
+			e:      e,
+			short:  !q.isLongLocked(&e.job, now),
+			passed: e.job.PassedCount,
+			waited: now.Sub(e.job.CreatedAt),
+		}
+	}
+	slices.SortFunc(items, func(a, b schedItem) int { return cmp.Compare(a.e.job.ID, b.e.job.ID) })
+	return items
+}
+
+// orderEntriesLocked simulates the start order for queued jobs on one resource.
+func (q *Queue) orderEntriesLocked(queued []*entry, now time.Time) []*entry {
+	if len(queued) <= 1 {
+		return slices.Clone(queued)
+	}
+	rem := q.schedItemsLocked(queued, now)
+	out := make([]*entry, 0, len(rem))
+	for len(rem) > 0 {
+		pick := pickNextIndex(rem)
+		for i := range pick {
+			rem[i].passed++
+		}
+		out = append(out, rem[pick].e)
+		rem = slices.Delete(rem, pick, pick+1)
+	}
+	return out
+}
+
+func (q *Queue) positionsLocked(now time.Time) map[int64]int {
+	busy := map[string]bool{}
+	byRes := map[string][]*entry{}
+	for _, e := range q.jobs {
+		if e.job.Resource == "" {
+			continue
+		}
+		switch e.job.State {
+		case Running:
+			busy[e.job.Resource] = true
+		case Queued:
+			byRes[e.job.Resource] = append(byRes[e.job.Resource], e)
+		case Succeeded, Failed, TimedOut, Canceled:
+		}
+	}
+	pos := map[int64]int{}
+	for r, list := range byRes {
+		offset := 0
+		if busy[r] {
+			offset = 1
+		}
+		for i, e := range q.orderEntriesLocked(list, now) {
+			pos[e.job.ID] = offset + i
+		}
+	}
+	return pos
+}
+
+func (q *Queue) positionsForResourceLocked(resource string, now time.Time) map[int64]int {
+	if resource == "" {
+		return nil
+	}
+	offset := 0
+	var list []*entry
+	for _, e := range q.jobs {
+		if e.job.Resource != resource {
+			continue
+		}
+		switch e.job.State {
+		case Running:
+			offset = 1
+		case Queued:
+			list = append(list, e)
+		case Succeeded, Failed, TimedOut, Canceled:
+		}
+	}
+	pos := make(map[int64]int, len(list))
+	for i, e := range q.orderEntriesLocked(list, now) {
+		pos[e.job.ID] = offset + i
+	}
+	return pos
+}
+
+// schedule starts every queued job whose resource is free.
 // Callers hold q.mu.
 func (q *Queue) schedule() {
 	q.scheduleJobs(true)
 }
 
 // scheduleJobs runs queued jobs whose resource is free and have enough
-// available memory. When alwaysPublish is false (memory poll ticks), only
+// available memory. Among queued jobs for the same resource, a short job may
+// start before longer or unstated ones within MaxJobPasses and
+// MaxJobWaitForPass. When alwaysPublish is false (memory poll ticks), only
 // jobs that moved or changed wait state are republished. Callers hold q.mu.
 func (q *Queue) scheduleJobs(alwaysPublish bool) {
 	if q.closed {
 		return
 	}
+	now := q.now()
 	busy := map[string]bool{}
 	var queued []*entry
+	byRes := map[string][]*entry{}
+	var resOrder []string
 	for _, e := range q.jobs {
 		switch e.job.State {
 		case Running:
 			busy[e.job.Resource] = true
 		case Queued:
 			queued = append(queued, e)
+			if r := e.job.Resource; r != "" {
+				if _, ok := byRes[r]; !ok {
+					resOrder = append(resOrder, r)
+				}
+				byRes[r] = append(byRes[r], e)
+			}
 		case Succeeded, Failed, TimedOut, Canceled:
 			// Already over.
 		}
 	}
 	slices.SortFunc(queued, func(a, b *entry) int { return cmp.Compare(a.job.ID, b.job.ID) })
+	slices.Sort(resOrder)
 	waitingMem := false
 	moved := false
 	changed := map[int64]bool{}
 	var notices []Job
+
+	clearOtherMemWait := func(e *entry) {
+		if q.clearMemoryWait(e) {
+			if err := q.save(e); err != nil {
+				log.Printf("jobs: save job %d: %v", e.job.ID, err)
+			}
+			changed[e.job.ID] = true
+		}
+	}
+
+	// Start jobs with no resource immediately.
 	for _, e := range queued {
-		r := e.job.Resource
-		if r != "" && busy[r] {
-			if q.clearMemoryWait(e) {
-				if err := q.save(e); err != nil {
-					log.Printf("jobs: save job %d: %v", e.job.ID, err)
-				}
-				changed[e.job.ID] = true
+		if e.job.Resource != "" {
+			continue
+		}
+		q.clearMemoryWait(e)
+		moved = true
+		q.start(e)
+	}
+
+	// Schedule each named resource independently.
+	for _, r := range resOrder {
+		list := byRes[r]
+		if busy[r] {
+			for _, e := range list {
+				clearOtherMemWait(e)
 			}
 			continue
 		}
-		if r != "" {
-			busy[r] = true
+		fifo := q.schedItemsLocked(list, now)
+		pick := pickNextIndex(fifo)
+		head := fifo[pick].e
+		busy[r] = true
+		for i, it := range fifo {
+			if i != pick {
+				clearOtherMemWait(it.e)
+			}
 		}
-		held, notice, dirty := q.checkMemoryWait(e)
+		held, notice, dirty := q.checkMemoryWait(head)
 		if held {
 			waitingMem = true
 			if dirty {
-				changed[e.job.ID] = true
+				changed[head.job.ID] = true
 			}
 			if notice != nil {
 				notices = append(notices, *notice)
 			}
 			continue
 		}
-		q.clearMemoryWait(e)
+		q.clearMemoryWait(head)
+		for i := range pick {
+			passed := fifo[i].e
+			passed.job.PassedCount++
+			if err := q.save(passed); err != nil {
+				log.Printf("jobs: save job %d: %v", passed.job.ID, err)
+			}
+			changed[passed.job.ID] = true
+		}
 		moved = true
-		q.start(e)
+		q.start(head)
 	}
 	q.armMemoryPoll(waitingMem)
 	// Queue positions or wait reasons moved: tell watchers of waiting jobs.
@@ -1245,6 +1507,9 @@ func (q *Queue) finish(e *entry, state State, code *int, msg string) {
 	j := &e.job
 	t := q.now()
 	j.State, j.ExitCode, j.Error, j.FinishedAt, j.Stalled = state, code, msg, &t, false
+	if j.overranAt(t) {
+		j.OverranEstimate = true
+	}
 	j.Outputs = matchArtifacts(j.Dir, j.Artifacts)
 	if err := q.save(e); err != nil {
 		log.Printf("jobs: save job %d: %v", j.ID, err)

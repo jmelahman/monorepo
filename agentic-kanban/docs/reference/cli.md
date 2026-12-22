@@ -874,7 +874,8 @@ Queues long-running commands, such as builds, renders and test suites, so agents
 
 - A job runs `sh -c <command>` in a copy of its session's sandbox. It can do only what the session can, and it keeps running if the session stops.
 - Without a session, `--board` runs it at the board's checkout in the director's sandbox. The director must be running, and the board's [`director.max_jobs_per_hour`](/guide/board-files#board-json) caps how many such jobs start in an hour.
-- Jobs that name the same `--resource` run one at a time, oldest first. Use it for anything only one job may use at once, such as a game editor or a GPU. Jobs without a resource start at once.
+- Jobs that name the same `--resource` run one at a time. Use it for anything only one job may use at once, such as a game editor or a GPU. Jobs without a resource start at once.
+- Pass `--expect <duration>` (for example `--expect 5m`) to say how long a job expects to take. Among queued jobs for the same resource, a job expected to take at most 10 minutes may start ahead of longer or unstated ones. To prevent starvation, a queued job is passed at most twice, and never once it has waited 60 minutes. Equal jobs keep their submission order, and nothing running is ever interrupted. If a job runs past twice its stated time, `job show` sets `overran_estimate: true` (`job list` notes `over estimate`) and that job (and matching future jobs from the same session or board/command on that resource) counts as long from then on. Order and pass counters survive a server restart.
 - Every job has a time limit (`--timeout`, default 1h, at most 24h). When it runs out, the job's whole process group (or unit) gets SIGTERM, then SIGKILL 10 seconds later.
 - `--stall 8m` marks the job as stalled when its log hasn't grown for 8 minutes. It keeps running, so whoever watches it can decide.
 - Boards can set `resource_min_memory_gb` in `.board/board.json` (for example `{"unreal": 12}`) to require at least that much `MemAvailable` (from `/proc/meminfo`, in GiB) before a job on that resource starts. A held job stays at the head of its resource queue and shows `queued (waiting for memory: 9 of 12 GB free)` in `job list` and `wait_reason` / `memory_wait_since` in `job show`. It starts as soon as enough memory is free, and after 10 minutes the director gets one notice. Unset or `0` keeps the default behavior (no memory check). Set it with `kanban board update <id> --job-min-memory RESOURCE=GB`.
@@ -915,13 +916,14 @@ If your work depends on the job, wait in the same turn. Use a `--timeout` shorte
 | `--resource` | none                 | Resource the job holds while it runs, such as `unreal`. |
 | `--timeout`  | `1h`                 | Stop the job after this long. At most `24h`. |
 | `--stall`    | none                 | Mark the job stalled when its log doesn't grow for this long. |
+| `--expect`   | none                 | Expected runtime (e.g. `5m`). Jobs expecting at most `10m` may start ahead of longer or unstated ones on the same resource (each queued job is passed at most twice, and never after waiting `60m`). |
 | `--artifact` | none                 | Glob of files the job makes, relative to its directory. Repeatable. |
 | `--wait`     | `false`              | Wait for the job like `job wait --log`, and exit with its exit code. |
 | `--json`     | `false`              | Print the job as JSON. |
 
 ### `job list`
 
-Lists queued and running jobs, newest first. The server keeps the 500 most recently finished jobs and their logs across all resources.
+Lists running jobs first, queued jobs in their real start order (showing the `EXPECT` column), and finished jobs (with `--all`) newest first. The server keeps the 500 most recently finished jobs and their logs across all resources.
 
 | Flag            | Default            | Description |
 | --------------- | ------------------ | ----------- |
