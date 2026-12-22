@@ -126,6 +126,8 @@ frame-rate cap and VSync.
 - **Windows:** this test build is Linux only.
 ## Known issues
 
+- **East bridge** (Moor to Frostholm): there is no road surface for about 400 m mid-span. A fix is
+  under way and is not in this build.
 - Rare GPU device loss (about 1 in 50 rides).
 - Rare hang on load and rare crash on quit.
 - Small patches can show behind the female rider's knees.
