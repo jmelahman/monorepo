@@ -365,9 +365,10 @@ bend brings the rider up again.
 forward and 4 cm up, over the bottom bracket, the arms straighter (elbows bent about 38 degrees on the
 hoods, 52 on a TT base bar), the heels 8 degrees higher and the bike rocking 6 to 8 degrees each way,
 away from the pushing leg. The same solver keeps the hands and feet on the bike. On a TT bike one hand,
-then the other, goes to the base bar before the hips rise, and back after they are down. On the extensions the palms face down; on the base bar's horns they face in,
-as on the hoods, and the elbows swing out and back (`FTune::Swing` and `Hinge`). Up takes about
-1.5 turns of the pedals and down 1.75, both starting as a pedal comes over the top.
+then the other, goes to the base bar before the hips rise, and back after they are down. On the
+extensions the palms face down; on the base bar's horns they face in, as on the hoods, and the elbows
+swing out and back (`FTune::Swing` and `Hinge`). The fist turns about its own palm (`PalmOf`). Up takes
+about 1.5 turns of the pedals and down 1.75, both starting as a pedal comes over the top.
 
 The rider stands (`FStand`; powers are shares of FTP):
 
