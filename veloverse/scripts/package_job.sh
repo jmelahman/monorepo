@@ -167,6 +167,9 @@ contents() {
 		say "contents: $folder: $parts bike parts, $takes takes"
 		n=$((n + 1))
 	done
+	for n in Arrow.png Arrow@2x.png; do
+		grep -q "Content/Menu/Cursors/$n\$" "$qa/tarball.txt" || die "cursor image $n is not in the tarball"
+	done
 	grep -a -o "Content/Rider[A-Za-z0-9_/]*\.uasset" "$qa/containers.csv" | sort -u >"$qa/rider_assets.txt"
 	say "contents: $n picker bodies and folders present, $(wc -l <"$qa/rider_assets.txt") rider assets listed"
 }
@@ -200,12 +203,9 @@ game() {
 	sed -i "/^$run\$/d" "$groups"
 	rm -rf "$home"
 	[ "$status" -eq 0 ] || die "$name exited $status"
-	# Offscreen means SDL's dummy video driver, which makes no hardware cursor: that one error is
-	# expected, but only if the game got as far as reading the packaged image.
-	local skip='^$'
-	if grep -a -q "Loading Cursor '.*Menu/Cursors/Arrow.*\.png'" "$log"; then
-		skip="LogInit: Error: Failed to load cursor '[^']*Menu/Cursors/Arrow'"
-	fi
+	# -RenderOffscreen gives the engine its null platform application, whose cursor can't be made
+	# from a PNG: it logs this one error without reading the file. contents() checks the files.
+	local skip="LogInit: Error: Failed to load cursor '[^']*Menu/Cursors/Arrow'"
 	if grep -a -E "$bad" "$log" | grep -v -E "$skip" >"$qa/$name.errors.txt"; then
 		head -20 "$qa/$name.errors.txt" | cut -c1-250
 		die "$name: $(wc -l <"$qa/$name.errors.txt") bad log lines ($qa/$name.errors.txt)"
