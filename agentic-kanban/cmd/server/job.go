@@ -64,7 +64,7 @@ $KANBAN_API_URL.`,
 		Use:   "submit [flags] -- <command>...",
 		Short: "Queue a job",
 		Example: `  kanban job submit --resource unreal --timeout 40m --stall 8m \
-    --artifact 'out/stills/*.png' -- scripts/oc.py build-level`,
+    --artifact 'out/stills/*.png' -- nix run --offline .#vv -- python3 scripts/oc.py build-level`,
 		Args: cobra.MinimumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			workerID := os.Getenv("KANBAN_SESSION_ID")
