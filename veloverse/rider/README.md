@@ -384,6 +384,29 @@ the readings. Motion Off never stands. In the cockpit the view rises 5 cm, moves
 2.5 degrees down at Medium, and scales with the Motion setting; it doesn't follow the bike's rock.
 `-RideStand=FROM,TO` holds the rider up between two ride seconds, for captures.
 
+**One-off movements** (`RiderMoments.h`) come now and then: one that suits the ride, picked at
+random from the ride's seed, 90 to 240 s after the last at Medium and never the same twice running.
+Low spaces them out, High brings them closer and Off has none.
+
+| Movement | When | What happens |
+|---|---|---|
+| Drink | easy and near flat, at most every 5 minutes | right hand to the cage, bottle to the mouth, back |
+| Shake | not hard, up to 6% | either hand beside the bars, then back |
+| Glance | no fast descent | over either shoulder; the cockpit view turns a third of the way |
+| Drops | steady and near flat | the other view's grip: hoods to drops, or drops to hoods in the cockpit; on a TT bike, extensions to base bar |
+| Tops | easy, not a TT bike | both hands beside the stem, back higher |
+| Sit up | eased off after about 25 s over FTP | hands on the tops, or on a TT base bar, back up |
+| Stretch | coasting down 2% or more | hips off the saddle, back arched, pedals level |
+
+One hand always holds the bars, and none leaves them in a bend. Each hand is a distance along a path
+(`FAct::U`) that it goes back down the way it came, so a sprint, bend, stop or steep descent can break a
+movement off anywhere, and the bottle goes back into its cage. A pause holds it. The fingers mix the take's
+own grip with the other view's (`URiderAnim::Other`), a fist closed on the bottle (`BottleFist`) or the
+open hand. The bottle is `bike/build_bottle.py`'s; until it's imported the rider doesn't drink.
+`-RideMoments=drink@12,shake-left@25,stop@40` starts movements (`FMoments::Names`, with `-left` for the
+left side) or breaks one off at those ride seconds, for captures.
+
+`tests/rider_moments_test.cpp` checks the choosing, the breaking off and every pose on the way.
 `tests/rider_motion_test.cpp` (seated) and `tests/rider_stand_test.cpp` (standing) check it on the real skeletons in `tests/data/rider_takes.inc`. After
 a fit changes, dump them again (`male_road`, `female_road`, `*_endurance` and `*_tt`):
 

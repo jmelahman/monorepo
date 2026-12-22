@@ -60,6 +60,16 @@ contact fixed. The TT controls steer with `Fork`. The endurance and TT
 bikes have rider fits of their own (`rider/build_rider.py --bike-blend`). After moving the TT rests or
 extensions, fit both riders again, dump their takes and update the grips in `RiderMotion.h`.
 
+## Bottle and cage
+
+The bikes are built without them. `build_bottle.py` makes one bottle and one cage that every bike
+carries on its down tube, and `scripts/import_bottle.py` imports them into `/Game/Rider/Bottle`. They
+are separate so the rider can take the bottle out (`RiderMoments.h`, `BottleFoot` and `BottleAxis`).
+
+```sh
+blender -b --factory-startup -P build_bottle.py -- --out DIR
+```
+
 ## Road geometry (mm)
 
 | | |
