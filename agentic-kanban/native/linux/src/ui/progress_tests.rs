@@ -214,6 +214,7 @@ mod progress {
                 width: None,
                 height: None,
                 hash: String::new(),
+                media: String::new(),
             },
         }
     }

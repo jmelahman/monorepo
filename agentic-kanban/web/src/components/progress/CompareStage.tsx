@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { videoFirstFrameUrl } from "@/media";
 import {
   pairDiff,
   pairPreviewLayout,
@@ -7,7 +8,7 @@ import {
   type PairDiff,
 } from "../progressCompare";
 import { StillCheckbox, stillSelectedClass, useStillSelect } from "./Selection";
-import { type BoardProgressStill, stillUrl } from "./helpers";
+import { type BoardProgressStill, isVideoStill, stillUrl } from "./helpers";
 
 function Tag({ children, className = "" }: { children: React.ReactNode; className?: string }) {
   return (
@@ -35,6 +36,8 @@ function PairPreview({
   onBroken: (item: BoardProgressStill) => void;
 }) {
   const { selecting, selected, onClick } = useStillSelect(item);
+  const url = stillUrl(item);
+  const isVideo = isVideoStill(item.still);
   return (
     // Pointer shortcut for the checkbox, which stays the keyboard path; the
     // card itself is deliberately not focusable.
@@ -44,12 +47,27 @@ function PairPreview({
       style={{ width }}
       className={`relative aspect-video min-w-0 overflow-hidden bg-bg ${selecting ? "cursor-pointer" : ""} ${selected ? stillSelectedClass : ""}`}
     >
-      <img
-        src={stillUrl(item)}
-        alt={`${item.still.caption} (${tag}: ${name})`}
-        onError={() => onBroken(item)}
-        className="h-full w-full object-contain"
-      />
+      {isVideo ? (
+        <video
+          key={url}
+          src={videoFirstFrameUrl(url)}
+          controls
+          preload="metadata"
+          playsInline
+          aria-label={`${item.still.caption} (${tag}: ${name})`}
+          onError={() => onBroken(item)}
+          className="h-full w-full bg-black object-contain"
+        >
+          <track kind="captions" />
+        </video>
+      ) : (
+        <img
+          src={url}
+          alt={`${item.still.caption} (${tag}: ${name})`}
+          onError={() => onBroken(item)}
+          className="h-full w-full object-contain"
+        />
+      )}
       <StillCheckbox item={item} version={`${tag}: ${name}`} />
       <Tag className="left-2">
         {tag} · {name}
@@ -112,6 +130,15 @@ export function CompareStage({
     const split = mode === "wipe" ? (rect.width * wipe) / 100 : rect.width / 2;
     (e.clientX - rect.left < split ? selA : selB).onClick?.();
   };
+
+  if (mode !== "stacked" && (isVideoStill(a.still) || isVideoStill(b.still))) {
+    return (
+      <div className="flex aspect-video w-full items-center justify-center border border-border bg-[#0a0a0a] px-4 text-center font-mono text-[13px] text-fg-dim">
+        Wipe and difference compare are only available for stills. Use Side by side to compare
+        clips.
+      </div>
+    );
+  }
 
   if (mode === "stacked") {
     const layout = pairPreviewLayout(zoom);

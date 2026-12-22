@@ -2,6 +2,7 @@ import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "re
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { api } from "@/api/client";
 import { queryKeys } from "@/api/keys";
+import { videoFirstFrameUrl } from "@/media";
 import { readProgressZoom, writeProgressZoom } from "@/storage";
 import { useToast } from "@/toast";
 import { ConfirmModal } from "@/components/Modal";
@@ -28,6 +29,7 @@ import {
   groupByCaption,
   indexAfterDeletes,
   isBackKey,
+  isVideoStill,
   progressDeleteOrder,
   progressKeyStep,
   stillKey,
@@ -115,6 +117,7 @@ export function ProgressView({
   const detailColRef = useRef<HTMLDivElement>(null);
   const stageHostRef = useRef<HTMLDivElement>(null);
   const stageImgRef = useRef<HTMLImageElement>(null);
+  const stageVideoRef = useRef<HTMLVideoElement>(null);
   const [stageFit, setStageFit] = useState<{ width: number; height: number } | null>(null);
   const [stageAspect, setStageAspect] = useState<{ url: string; ratio: number } | null>(null);
   const hasGroups = groups.length > 0;
@@ -286,8 +289,16 @@ export function ProgressView({
     }
     const measure = () => {
       const img = stageImgRef.current;
+      const vid = stageVideoRef.current;
       if (img?.complete && img.naturalWidth > 0 && img.naturalHeight > 0) {
         const ratio = img.naturalWidth / img.naturalHeight;
+        setStageAspect((prev) =>
+          prev?.url === stageUrl && Math.abs(prev.ratio - ratio) < 1e-6
+            ? prev
+            : { url: stageUrl, ratio },
+        );
+      } else if (vid && vid.videoWidth > 0 && vid.videoHeight > 0) {
+        const ratio = vid.videoWidth / vid.videoHeight;
         setStageAspect((prev) =>
           prev?.url === stageUrl && Math.abs(prev.ratio - ratio) < 1e-6
             ? prev
@@ -361,6 +372,7 @@ export function ProgressView({
   // prev/next overlays stand down so the whole image toggles the still.
   const choosing = selection != null;
   const chosenStillKey = chosen ? stillKey(chosen) : "";
+  const chosenIsVideo = Boolean(chosen && isVideoStill(chosen.still));
 
   return (
     <ProgressSelection value={selection}>
@@ -588,27 +600,54 @@ export function ProgressView({
                     choosing && selection?.selected.has(chosenStillKey) ? stillSelectedClass : ""
                   }`}
                 >
-                  <img
-                    ref={stageImgRef}
-                    src={stageUrl}
-                    alt={`${chosen.still.caption} (${chosenName})`}
-                    onLoad={(e) => {
-                      const img = e.currentTarget;
-                      if (img.naturalWidth > 0 && img.naturalHeight > 0) {
-                        setStageAspect({
-                          url: stageUrl,
-                          ratio: img.naturalWidth / img.naturalHeight,
-                        });
-                      }
-                    }}
-                    onError={() => markBroken(chosen)}
-                    className="block h-full w-full object-contain"
-                  />
-                  <div className="pointer-events-none absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/75 via-black/30 to-transparent px-3 pb-2.5 pt-6 font-mono text-sm text-fg-soft">
-                    {chosenName}
-                  </div>
+                  {chosenIsVideo ? (
+                    <video
+                      ref={stageVideoRef}
+                      key={stageUrl}
+                      src={videoFirstFrameUrl(stageUrl)}
+                      controls
+                      preload="metadata"
+                      playsInline
+                      aria-label={`${chosen.still.caption} (${chosenName})`}
+                      onLoadedMetadata={(e) => {
+                        const vid = e.currentTarget;
+                        if (vid.videoWidth > 0 && vid.videoHeight > 0) {
+                          setStageAspect({
+                            url: stageUrl,
+                            ratio: vid.videoWidth / vid.videoHeight,
+                          });
+                        }
+                      }}
+                      onError={() => markBroken(chosen)}
+                      className="block h-full w-full bg-black object-contain"
+                    >
+                      <track kind="captions" />
+                    </video>
+                  ) : (
+                    <img
+                      ref={stageImgRef}
+                      src={stageUrl}
+                      alt={`${chosen.still.caption} (${chosenName})`}
+                      onLoad={(e) => {
+                        const img = e.currentTarget;
+                        if (img.naturalWidth > 0 && img.naturalHeight > 0) {
+                          setStageAspect({
+                            url: stageUrl,
+                            ratio: img.naturalWidth / img.naturalHeight,
+                          });
+                        }
+                      }}
+                      onError={() => markBroken(chosen)}
+                      className="block h-full w-full object-contain"
+                    />
+                  )}
+                  {!chosenIsVideo && (
+                    <div className="pointer-events-none absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/75 via-black/30 to-transparent px-3 pb-2.5 pt-6 font-mono text-sm text-fg-soft">
+                      {chosenName}
+                    </div>
+                  )}
                   <StillCheckbox item={chosen} version={chosenName} />
-                  {items.length > 1 && !choosing && (
+                  {items.length > 1 && !choosing && !chosenIsVideo && (
                     <>
                       <StageNav
                         side="prev"

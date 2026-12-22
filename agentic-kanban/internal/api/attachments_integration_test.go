@@ -638,3 +638,152 @@ func firstAttachment(atts []any) (map[string]any, bool) {
 	m, ok := atts[0].(map[string]any)
 	return m, ok
 }
+
+func TestVideoClipAttachServeRangeAndLimit(t *testing.T) {
+	redirectUserConfig(t)
+	e := newEnv(t)
+	b := e.seedBoard("Clips")
+	fs := filesBoard(t, e.repoPath, "Clips")
+	tk, err := fs.Create(board.Ticket{Title: "Demo clip", Column: "Doing"}, "director")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	mp4Bytes := append([]byte{0x00, 0x00, 0x00, 0x18, 'f', 't', 'y', 'p', 'm', 'p', '4', '2'}, bytes.Repeat([]byte("V"), 200)...)
+	webmBytes := append([]byte{0x1a, 0x45, 0xdf, 0xa3}, bytes.Repeat([]byte("W"), 150)...)
+
+	mp4Path := filepath.Join(b.WorktreeRoot, "demo-clip", "demo.mp4")
+	if err := os.MkdirAll(filepath.Dir(mp4Path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(mp4Path, mp4Bytes, 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	base := fmt.Sprintf("/api/boards/%d/files/%s/", b.ID, tk.Slug)
+
+	// Path attach copies mp4 into the durable store.
+	resp := e.post(base+"attach", map[string]string{
+		"path": mp4Path, "caption": "demo run", "group": "v1", "as": "worker",
+	})
+	assertStatus(t, resp, http.StatusOK)
+	got := decodeJSON[map[string]any](t, resp)
+	atts, _ := got["attachments"].([]any)
+	first, ok := firstAttachment(atts)
+	keptMP4, _ := first["path"].(string)
+	if !ok || !strings.HasPrefix(keptMP4, storeDir(e, b, tk.Slug)+string(filepath.Separator)) || first["source"] != mp4Path {
+		t.Fatalf("mp4 attachment = %+v, want stored copy under %s", first, storeDir(e, b, tk.Slug))
+	}
+
+	// Refused path outside allowed folders returns 403.
+	outsideMP4 := filepath.Join(t.TempDir(), "outside.mp4")
+	if err := os.WriteFile(outsideMP4, mp4Bytes, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	assertStatus(t, e.post(base+"attach", map[string]string{"path": outsideMP4}), http.StatusForbidden)
+
+	// Upload route accepts video/webm and video/mp4.
+	upload := func(name, contentType string, body []byte) *http.Response {
+		req, err := http.NewRequest(http.MethodPost, e.srv.URL+base+"attach/upload?name="+url.QueryEscape(name)+"&caption="+url.QueryEscape("webm clip")+"&as=worker", bytes.NewReader(body))
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Content-Type", contentType)
+		r, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return r
+	}
+	assertStatus(t, upload("clip.webm", "video/webm", webmBytes), http.StatusOK)
+	assertStatus(t, upload("clip.mov", "video/quicktime", mp4Bytes), http.StatusUnsupportedMediaType)
+
+	// Oversized clip returns 413 with a clear error message for both path attach and upload.
+	bigMP4 := filepath.Join(b.WorktreeRoot, "demo-clip", "too-big.mp4")
+	f, err := os.Create(bigMP4)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.Truncate(attachstore.MaxBytes + 1); err != nil {
+		t.Fatal(err)
+	}
+	_ = f.Close()
+	bigResp := e.post(base+"attach", map[string]string{"path": bigMP4})
+	assertStatus(t, bigResp, http.StatusRequestEntityTooLarge)
+	if msg := string(readBody(t, bigResp)); !strings.Contains(msg, "25 MiB") {
+		t.Fatalf("413 body = %q, want clear size limit message mentioning 25 MiB", msg)
+	}
+	bigUpResp := upload("too-big.mp4", "video/mp4", make([]byte, attachstore.MaxBytes+1))
+	assertStatus(t, bigUpResp, http.StatusRequestEntityTooLarge)
+	if msg := string(readBody(t, bigUpResp)); !strings.Contains(msg, "25 MiB") {
+		t.Fatalf("upload 413 body = %q, want clear size limit message mentioning 25 MiB", msg)
+	}
+
+	// Progress lists both clips with media="video", content hash, and no image dimensions.
+	progress := decodeJSON[[]api.ProgressStill](t, e.get(fmt.Sprintf("/api/boards/%d/progress", b.ID)))
+	if len(progress) != 2 {
+		t.Fatalf("progress len = %d, want 2: %+v", len(progress), progress)
+	}
+	for _, item := range progress {
+		if item.Media != "video" || len(item.Hash) != 12 || item.Width != 0 || item.Height != 0 {
+			t.Fatalf("unexpected video progress item: %+v", item)
+		}
+	}
+
+	// Range request on mp4 (with ?w=320 to prove videos skip thumbnail decoding).
+	req, err := http.NewRequest(http.MethodGet, e.srv.URL+base+"attachments/0?w=320&v="+progress[0].Hash, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Range", "bytes=0-15")
+	rangeResp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertStatus(t, rangeResp, http.StatusPartialContent)
+	if ct := rangeResp.Header.Get("Content-Type"); !strings.HasPrefix(ct, "video/mp4") {
+		t.Errorf("mp4 Content-Type = %q, want video/mp4", ct)
+	}
+	if ar := rangeResp.Header.Get("Accept-Ranges"); ar != "bytes" {
+		t.Errorf("Accept-Ranges = %q, want bytes", ar)
+	}
+	wantCR := fmt.Sprintf("bytes 0-15/%d", len(mp4Bytes))
+	if cr := rangeResp.Header.Get("Content-Range"); cr != wantCR {
+		t.Errorf("Content-Range = %q, want %q", cr, wantCR)
+	}
+	if cc := rangeResp.Header.Get("Cache-Control"); cc != "private, max-age=31536000, immutable" {
+		t.Errorf("Cache-Control = %q, want immutable", cc)
+	}
+	gotSlice := readBody(t, rangeResp)
+	if !bytes.Equal(gotSlice, mp4Bytes[:16]) {
+		t.Errorf("range body = %x, want %x", gotSlice, mp4Bytes[:16])
+	}
+
+	// WebM full serve sets video/webm.
+	webmResp := e.get(base + "attachments/1?w=320")
+	assertStatus(t, webmResp, http.StatusOK)
+	if ct := webmResp.Header.Get("Content-Type"); !strings.HasPrefix(ct, "video/webm") {
+		t.Errorf("webm Content-Type = %q, want video/webm", ct)
+	}
+	if got := readBody(t, webmResp); !bytes.Equal(got, webmBytes) {
+		t.Errorf("webm body mismatch")
+	}
+
+	// Out-of-range request returns 416.
+	oobReq, err := http.NewRequest(http.MethodGet, e.srv.URL+base+"attachments/0", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	oobReq.Header.Set("Range", fmt.Sprintf("bytes=%d-%d", len(mp4Bytes)+10, len(mp4Bytes)+20))
+	oobResp, err := http.DefaultClient.Do(oobReq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertStatus(t, oobResp, http.StatusRequestedRangeNotSatisfiable)
+	_ = oobResp.Body.Close()
+
+	// No thumbnail files were created for the video clips.
+	if entries, err := os.ReadDir(filepath.Join(e.cfg.DataDir, "thumbs")); err == nil && len(entries) != 0 {
+		t.Fatalf("thumbs dir should be empty after serving videos, got %v", entries)
+	}
+}

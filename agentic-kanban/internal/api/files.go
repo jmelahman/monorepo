@@ -279,7 +279,7 @@ func (h *handlers) inbox(w http.ResponseWriter, r *http.Request) {
 	writeInbox(w, out)
 }
 
-// ProgressStill is one captioned image attachment in a board-wide timeline.
+// ProgressStill is one captioned image or video attachment in a board-wide timeline.
 type ProgressStill struct {
 	Slug    string    `json:"slug"`
 	Title   string    `json:"title"`
@@ -290,11 +290,13 @@ type ProgressStill struct {
 	Width   int       `json:"width,omitempty"`
 	Height  int       `json:"height,omitempty"`
 	Hash    string    `json:"hash,omitempty"`
+	Media   string    `json:"media,omitempty"`    // "video" for mp4/webm, "animated" for animated GIF/WebP; omitted for stills
+	NoThumb bool      `json:"no_thumb,omitempty"` // true when no thumbnail can be generated for a tile
 }
 
-// boardProgress lists captioned image attachments across all of a board's
-// tickets (including archived ones) whose file still exists, ordered by added
-// time ascending:
+// boardProgress lists captioned image and video attachments across all of a
+// board's tickets (including archived ones) whose file still exists, ordered by
+// added time ascending:
 // GET /api/boards/{id}/progress[?caption=...].
 func (h *handlers) boardProgress(w http.ResponseWriter, r *http.Request) {
 	fs, code, err := h.boardFiles(r)
@@ -312,7 +314,7 @@ func (h *handlers) boardProgress(w http.ResponseWriter, r *http.Request) {
 	out := []ProgressStill{}
 	for _, t := range tickets {
 		for i, att := range t.Attachments {
-			if !isAllowedImageExt(att.Path) {
+			if !isAllowedMediaExt(att.Path) {
 				continue
 			}
 			capText := strings.TrimSpace(att.Caption)
@@ -329,10 +331,15 @@ func (h *handlers) boardProgress(w http.ResponseWriter, r *http.Request) {
 			if err != nil || !fi.Mode().IsRegular() {
 				continue
 			}
-			var width, height int
-			var hash string
+			var meta inspectedMedia
 			if h.thumbs != nil {
-				width, height, hash = h.thumbs.inspect(att.Path, fi, store)
+				meta = h.thumbs.inspectMedia(att.Path, fi, store)
+			}
+			var media string
+			if attachstore.IsVideo(att.Path) {
+				media = "video"
+			} else if meta.animated {
+				media = "animated"
 			}
 			out = append(out, ProgressStill{
 				Slug:    t.Slug,
@@ -341,9 +348,11 @@ func (h *handlers) boardProgress(w http.ResponseWriter, r *http.Request) {
 				Caption: capText,
 				Group:   att.Group,
 				Added:   att.Added,
-				Width:   width,
-				Height:  height,
-				Hash:    hash,
+				Width:   meta.width,
+				Height:  meta.height,
+				Hash:    meta.token,
+				Media:   media,
+				NoThumb: meta.noThumb,
 			})
 		}
 	}
@@ -448,7 +457,18 @@ func (h *handlers) getFileTicket(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, fileTicketResp{Slug: t.Slug, ID: id, ActiveSessionID: active, Ticket: t})
 }
 
-func isAllowedImageExt(path string) bool { return attachstore.IsImage(path) }
+func isAllowedMediaExt(path string) bool { return attachstore.IsMedia(path) }
+
+func videoContentType(path string) string {
+	switch strings.ToLower(filepath.Ext(path)) {
+	case ".mp4":
+		return "video/mp4"
+	case ".webm":
+		return "video/webm"
+	default:
+		return ""
+	}
+}
 
 // attachments is the durable store attached stills are copied into.
 func (h *handlers) attachments() attachstore.Store {
@@ -507,7 +527,7 @@ func (h *handlers) attachFile(w http.ResponseWriter, r *http.Request) {
 	}
 	st := h.attachments()
 	roots := h.attachableRoots(b, st)
-	f, _, err := openAllowedAttachment(roots, path)
+	f, fi, err := openAllowedAttachment(roots, path)
 	if err != nil {
 		switch {
 		case errors.Is(err, errOutsideAllowed):
@@ -522,9 +542,19 @@ func (h *handlers) attachFile(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer func() { _ = f.Close() }()
+	isVideo := attachstore.IsVideo(path)
+	if isVideo && fi.Size() > attachstore.MaxBytes {
+		h.httpError(w, fmt.Errorf("attachment too large: %s is %d bytes (limit %d bytes / %d MiB)", path, fi.Size(), attachstore.MaxBytes, attachstore.MaxBytes>>20), http.StatusRequestEntityTooLarge)
+		return
+	}
 	kept, err := st.KeepFile(strconv.FormatInt(b.ID, 10), slug, path, f)
 	if err != nil {
 		h.httpError(w, fmt.Errorf("keep %s: %w", path, err), 500)
+		return
+	}
+	if isVideo && st.Dir != "" && kept == path && !st.Contains(path) {
+		// File grew past MaxBytes while copying.
+		h.httpError(w, fmt.Errorf("attachment too large (limit %d bytes / %d MiB)", attachstore.MaxBytes, attachstore.MaxBytes>>20), http.StatusRequestEntityTooLarge)
 		return
 	}
 	a := board.Attachment{Path: kept, Kind: req.Kind, Caption: req.Caption, Group: req.Group}
@@ -555,7 +585,7 @@ func (h *handlers) attachFileUpload(w http.ResponseWriter, r *http.Request) {
 		h.httpError(w, fmt.Errorf("%w: %q", attachstore.ErrInvalidName, name), http.StatusBadRequest)
 		return
 	}
-	if !attachstore.IsImage(name) {
+	if !attachstore.IsMedia(name) {
 		h.httpError(w, fmt.Errorf("%w: %q", attachstore.ErrNotImage, name), http.StatusBadRequest)
 		return
 	}
@@ -580,7 +610,7 @@ func (h *handlers) attachFileUpload(w http.ResponseWriter, r *http.Request) {
 		var maxErr *http.MaxBytesError
 		switch {
 		case errors.As(err, &maxErr), errors.Is(err, attachstore.ErrTooLarge):
-			h.httpError(w, fmt.Errorf("request body too large (limit %d bytes)", attachstore.MaxBytes), http.StatusRequestEntityTooLarge)
+			h.httpError(w, fmt.Errorf("attachment too large (limit %d bytes / %d MiB)", attachstore.MaxBytes, attachstore.MaxBytes>>20), http.StatusRequestEntityTooLarge)
 		case errors.Is(err, attachstore.ErrEmpty), errors.Is(err, attachstore.ErrNotImage), errors.Is(err, attachstore.ErrInvalidName):
 			h.httpError(w, err, http.StatusBadRequest)
 		default:
@@ -786,7 +816,7 @@ func (h *handlers) deleteFileAttachment(w http.ResponseWriter, r *http.Request) 
 
 // getFileAttachment serves attachment n's bytes for a ticket:
 // GET /api/boards/{id}/files/{slug}/attachments/{n}.
-// Only regular files with an image extension may be served.
+// Only regular files with an image or video (mp4, webm) extension may be served.
 func (h *handlers) getFileAttachment(w http.ResponseWriter, r *http.Request) {
 	slug, ok := h.fileSlug(w, r)
 	if !ok {
@@ -815,12 +845,12 @@ func (h *handlers) getFileAttachment(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	att := t.Attachments[n]
-	h.serveImageFile(w, r, att.Path)
+	h.serveMediaFile(w, r, att.Path)
 }
 
-func (h *handlers) serveImageFile(w http.ResponseWriter, r *http.Request, path string) {
-	if !isAllowedImageExt(path) {
-		h.httpError(w, errors.New("only image attachments may be served"), http.StatusForbidden)
+func (h *handlers) serveMediaFile(w http.ResponseWriter, r *http.Request, path string) {
+	if !isAllowedMediaExt(path) {
+		h.httpError(w, errors.New("only image or video (mp4, webm) attachments may be served"), http.StatusForbidden)
 		return
 	}
 	bucket, ok := parseThumbWidth(r.URL.Query().Get("w"))
@@ -853,9 +883,23 @@ func (h *handlers) serveImageFile(w http.ResponseWriter, r *http.Request, path s
 			cacheControl = immutableCacheControl
 		}
 	}
-	if bucket > 0 && h.thumbs != nil {
-		if h.thumbs.serve(w, r, path, info, bucket, info.Size(), cacheControl) {
+	isVideo := attachstore.IsVideo(path)
+	if !isVideo && bucket > 0 && h.thumbs != nil {
+		status := h.thumbs.serve(w, r, path, info, bucket, info.Size(), cacheControl)
+		if status == thumbServed {
 			return
+		}
+		// Never cache a ?w= fallback to the original immutably.
+		cacheControl = shortCacheControl
+		if r.URL.Query().Get("thumb") == "1" && status == thumbFallbackFailed && info.Size() > maxInlineThumbFallbackBytes {
+			w.Header().Set("Cache-Control", shortCacheControl)
+			h.httpError(w, errors.New("thumbnail unavailable"), http.StatusUnprocessableEntity)
+			return
+		}
+	}
+	if isVideo {
+		if ct := videoContentType(path); ct != "" {
+			w.Header().Set("Content-Type", ct)
 		}
 	}
 	w.Header().Set("Cache-Control", cacheControl)

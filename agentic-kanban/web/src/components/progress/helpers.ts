@@ -223,12 +223,30 @@ export function stillUrl(item: BoardProgressStill): string {
   return `${url}?v=${encodeURIComponent(versionToken(item))}`;
 }
 
-// stillThumbUrl returns the downscaled thumbnail URL for a still rendered at
-// cssWidth logical pixels (sharp for the current devicePixelRatio).
+export function isVideoStill(still: ProgressStill): boolean {
+  return still.media === "video";
+}
+
+export function isAnimatedStill(still: ProgressStill): boolean {
+  return still.media === "animated";
+}
+
+export function isClipStill(still: ProgressStill): boolean {
+  return isVideoStill(still) || isAnimatedStill(still);
+}
+
+// stillThumbUrl returns the downscaled thumbnail URL for a still or animated
+// GIF/WebP rendered at cssWidth logical pixels (sharp for the current
+// devicePixelRatio). Video clips are never thumbnailed server-side, so return
+// their versioned clip URL as-is. Adding thumb=1 tells the server to refuse
+// falling back to a large original when no thumbnail can be made.
 export function stillThumbUrl(item: BoardProgressStill, cssWidth: number, dpr?: number): string {
+  if (isVideoStill(item.still)) {
+    return stillUrl(item);
+  }
   const url = attachmentUrl(item.boardId, item.still.slug, item.still.index);
   const w = thumbBucket(cssWidth, dpr);
-  return `${url}?w=${w}&v=${encodeURIComponent(versionToken(item))}`;
+  return `${url}?w=${w}&v=${encodeURIComponent(versionToken(item))}&thumb=1`;
 }
 
 // Attachment indices are ticket-wide and shift on delete. Delete highest

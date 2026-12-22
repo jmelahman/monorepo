@@ -462,9 +462,9 @@ func (c *Client) AttachFile(ctx context.Context, boardID int64, slug string, a F
 	return c.fileEdit(ctx, boardID, slug, "attach", a)
 }
 
-// AttachFileUpload streams image bytes directly to the server so sandboxed
-// workers can attach screenshots from their private /tmp or agent scratch
-// folders without the server opening a client-supplied host path.
+// AttachFileUpload streams image or video bytes directly to the server so
+// sandboxed workers can attach screenshots or clips from their private /tmp or
+// agent scratch folders without the server opening a client-supplied host path.
 func (c *Client) AttachFileUpload(ctx context.Context, boardID int64, slug string, a FileAttachment, r io.Reader, size int64) (json.RawMessage, error) {
 	name := filepath.Base(a.Path)
 	q := url.Values{}
@@ -492,7 +492,7 @@ func (c *Client) AttachFileUpload(ctx context.Context, boardID int64, slug strin
 	if size >= 0 {
 		req.ContentLength = size
 	}
-	req.Header.Set("Content-Type", attachImageContentType(name))
+	req.Header.Set("Content-Type", attachMediaContentType(name))
 	if actor := os.Getenv("KANBAN_ACTOR"); actor != "" {
 		req.Header.Set("X-Kanban-Actor", actor) // api.ActorHeader
 	}
@@ -514,7 +514,7 @@ func (c *Client) AttachFileUpload(ctx context.Context, boardID int64, slug strin
 	return raw, nil
 }
 
-func attachImageContentType(name string) string {
+func attachMediaContentType(name string) string {
 	switch strings.ToLower(filepath.Ext(name)) {
 	case ".png":
 		return "image/png"
@@ -524,6 +524,10 @@ func attachImageContentType(name string) string {
 		return "image/webp"
 	case ".gif":
 		return "image/gif"
+	case ".mp4":
+		return "video/mp4"
+	case ".webm":
+		return "video/webm"
 	default:
 		return "application/octet-stream"
 	}

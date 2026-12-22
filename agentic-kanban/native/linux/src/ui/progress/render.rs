@@ -145,15 +145,26 @@ impl StudioWindow {
                     s.open_progress_camera(Some(key.clone()));
                 }
             });
-            let scale = thumb.picture.scale_factor().max(1) as u32;
-            let path = attachment_thumb_path(
-                cam.latest.board_id,
-                &cam.latest.slug,
-                cam.latest.index,
-                (thumb_w.max(1) as u32).saturating_mul(scale),
-                &cam.latest.still.still.hash,
-            );
-            self.load_image_into_picture(&path, &thumb.picture, None);
+            if cam.latest.still.still.is_video() {
+                thumb.picture.set_visible(false);
+                thumb.overlay.add_overlay(
+                    &gtk4::Label::builder()
+                        .label("▶")
+                        .halign(gtk4::Align::Center)
+                        .valign(gtk4::Align::Center)
+                        .build(),
+                );
+            } else {
+                let scale = thumb.picture.scale_factor().max(1) as u32;
+                let path = attachment_thumb_path(
+                    cam.latest.board_id,
+                    &cam.latest.slug,
+                    cam.latest.index,
+                    (thumb_w.max(1) as u32).saturating_mul(scale),
+                    &cam.latest.still.still.hash,
+                );
+                self.load_image_into_picture(&path, &thumb.picture, None);
+            }
             list.append(&btn);
         }
     }
@@ -253,22 +264,34 @@ impl StudioWindow {
                     }
                 });
                 picture.add_controller(click);
-                let scale = picture.scale_factor().max(1) as u32;
-                let base_px = match zoom {
-                    0 => 160u32,
-                    1 => 320,
-                    2 => 640,
-                    3 => 640,
-                    _ => 1280,
-                };
-                let path = attachment_thumb_path(
-                    item.board_id,
-                    &item.slug,
-                    item.index,
-                    base_px.saturating_mul(scale),
-                    &item.still.still.hash,
-                );
-                self.load_image_into_picture(&path, &picture, None);
+                if item.still.still.is_video() {
+                    picture.set_visible(false);
+                    overlay.add_overlay(
+                        &gtk4::Label::builder()
+                            .label("▶ Clip")
+                            .halign(gtk4::Align::Center)
+                            .valign(gtk4::Align::Center)
+                            .css_classes(["studio-meta"])
+                            .build(),
+                    );
+                } else {
+                    let scale = picture.scale_factor().max(1) as u32;
+                    let base_px = match zoom {
+                        0 => 160u32,
+                        1 => 320,
+                        2 => 640,
+                        3 => 640,
+                        _ => 1280,
+                    };
+                    let path = attachment_thumb_path(
+                        item.board_id,
+                        &item.slug,
+                        item.index,
+                        base_px.saturating_mul(scale),
+                        &item.still.still.hash,
+                    );
+                    self.load_image_into_picture(&path, &picture, None);
+                }
                 frames.push(frame);
                 sides.append(&row);
             }
@@ -439,10 +462,24 @@ impl StudioWindow {
             if mode == CompareMode::Difference {
                 p.overlay_a_tag.set_text(&format!("|{a_name} − {v_name}|"));
             }
-            // The side pictures also feed the overlay modes their textures.
-            self.load_image_into_picture(&a_path, &p.side_a_picture, None);
-            self.load_image_into_picture(&stage_path, &p.side_b_picture, None);
-            self.ensure_compare_pair();
+            if a_item.still.is_video() {
+                p.side_a_picture.set_paintable(None::<&gdk::Paintable>);
+            } else {
+                self.load_image_into_picture(&a_path, &p.side_a_picture, None);
+            }
+            if chosen.still.is_video() {
+                p.side_b_picture.set_paintable(None::<&gdk::Paintable>);
+            } else {
+                self.load_image_into_picture(&stage_path, &p.side_b_picture, None);
+            }
+            if !a_item.still.is_video() && !chosen.still.is_video() {
+                self.ensure_compare_pair();
+            }
+        } else if chosen.still.is_video() {
+            p.stage_picture.set_paintable(None::<&gdk::Paintable>);
+            p.stage_empty_label
+                .set_text("▶ Video clip — open in the web UI to play");
+            p.stage_empty_label.set_visible(true);
         } else {
             self.load_image_into_picture(&stage_path, &p.stage_picture, Some(&p.stage_empty_label));
         }
@@ -571,15 +608,26 @@ impl StudioWindow {
                 s.render_progress_page();
             });
 
-            let scale = thumb.picture.scale_factor().max(1) as u32;
-            let thumb_path = attachment_thumb_path(
-                item.board_id,
-                &item.slug,
-                item.index,
-                (film_w.max(1) as u32).saturating_mul(scale),
-                &item.still.still.hash,
-            );
-            self.load_image_into_picture(&thumb_path, &thumb.picture, None);
+            if item.still.still.is_video() {
+                thumb.picture.set_visible(false);
+                thumb.overlay.add_overlay(
+                    &gtk4::Label::builder()
+                        .label("▶")
+                        .halign(gtk4::Align::Center)
+                        .valign(gtk4::Align::Center)
+                        .build(),
+                );
+            } else {
+                let scale = thumb.picture.scale_factor().max(1) as u32;
+                let thumb_path = attachment_thumb_path(
+                    item.board_id,
+                    &item.slug,
+                    item.index,
+                    (film_w.max(1) as u32).saturating_mul(scale),
+                    &item.still.still.hash,
+                );
+                self.load_image_into_picture(&thumb_path, &thumb.picture, None);
+            }
 
             let wrap = gtk4::Overlay::builder().child(&btn).build();
             wrap.add_overlay(&self.progress_checkbox(

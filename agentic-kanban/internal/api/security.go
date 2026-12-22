@@ -46,12 +46,12 @@ func withSecurity(next http.Handler) http.Handler {
 				if isAttachUploadRoute(r.Method, r.URL.Path) {
 					if r.ContentLength > attachstore.MaxBytes {
 						writeJSON(w, http.StatusRequestEntityTooLarge, map[string]string{
-							"error": fmt.Sprintf("request body too large (limit %d bytes)", attachstore.MaxBytes),
+							"error": fmt.Sprintf("request body too large (limit %d bytes / %d MiB)", attachstore.MaxBytes, attachstore.MaxBytes>>20),
 						})
 						return
 					}
 					if !validUploadContentType(r) {
-						writeJSON(w, http.StatusUnsupportedMediaType, map[string]string{"error": "Content-Type must be an image type or application/octet-stream"})
+						writeJSON(w, http.StatusUnsupportedMediaType, map[string]string{"error": "Content-Type must be an image or video type, or application/octet-stream"})
 						return
 					}
 				} else {
@@ -90,7 +90,7 @@ func validRequestContentType(r *http.Request) bool {
 }
 
 // isAttachUploadRoute reports whether method and path match
-// POST /api/boards/{id}/files/{slug}/attach/upload, which accepts raw image
+// POST /api/boards/{id}/files/{slug}/attach/upload, which accepts raw media
 // bytes up to attachstore.MaxBytes instead of a 1 MiB JSON body.
 func isAttachUploadRoute(method, path string) bool {
 	if method != http.MethodPost {
@@ -108,8 +108,8 @@ func isAttachUploadRoute(method, path string) bool {
 	return len(parts) == 3 && parts[0] != "" && parts[1] == "files" && parts[2] != ""
 }
 
-// validUploadContentType allows only non-CORS-simple binary/image types on
-// the image upload route so browsers cannot send cross-origin simple POSTs.
+// validUploadContentType allows only non-CORS-simple binary/image/video types
+// on the media upload route so browsers cannot send cross-origin simple POSTs.
 func validUploadContentType(r *http.Request) bool {
 	ct := r.Header.Get("Content-Type")
 	if ct == "" {
@@ -120,7 +120,7 @@ func validUploadContentType(r *http.Request) bool {
 		return false
 	}
 	switch mediaType {
-	case "application/octet-stream", "image/png", "image/jpeg", "image/webp", "image/gif":
+	case "application/octet-stream", "image/png", "image/jpeg", "image/webp", "image/gif", "video/mp4", "video/webm":
 		return true
 	default:
 		return false

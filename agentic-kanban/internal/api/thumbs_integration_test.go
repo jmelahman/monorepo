@@ -11,6 +11,7 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -76,17 +77,6 @@ func makeTestJPEG(t *testing.T, w, h int, base uint8) []byte {
 	return buf.Bytes()
 }
 
-func makeTestGIF(t *testing.T, w, h int) []byte {
-	t.Helper()
-	pal := color.Palette{color.Black, color.White}
-	img := image.NewPaletted(image.Rect(0, 0, w, h), pal)
-	var buf bytes.Buffer
-	if err := gif.Encode(&buf, img, nil); err != nil {
-		t.Fatal(err)
-	}
-	return buf.Bytes()
-}
-
 func readRespBody(t *testing.T, resp *http.Response) []byte {
 	t.Helper()
 	defer func() { _ = resp.Body.Close() }()
@@ -113,7 +103,7 @@ func TestAttachmentThumbnails_SizesAccessFallbackAndCaching(t *testing.T) {
 	alphaPNG := makeTestPNG(t, 800, 400, color.NRGBA{R: 200, G: 50, B: 50, A: 128})
 	smallPNG := makeTestPNG(t, 200, 100, color.NRGBA{R: 10, G: 20, B: 30, A: 255})
 	largeJPG := makeTestJPEG(t, 1000, 500, 20)
-	gifBytes := makeTestGIF(t, 800, 400)
+	gifBytes := makeAnimatedGIF(t, 800, 400, 1)
 	webpBytes := []byte("RIFF\x14\x00\x00\x00WEBPVP8 \x08\x00\x00\x00corruptwebp")
 	corruptBytes := []byte("not-actually-a-png")
 	txtBytes := []byte("secret")
@@ -255,18 +245,32 @@ func TestAttachmentThumbnails_SizesAccessFallbackAndCaching(t *testing.T) {
 		t.Errorf("jpg thumb size = %dx%d, want 320x160", jpgCfg.Width, jpgCfg.Height)
 	}
 
-	// Fallbacks: GIF, WebP, and corrupt PNG all serve original bytes cleanly.
+	// GIF now decodes its first frame into a thumbnail; WebP (corrupt here) and
+	// corrupt PNG fall back to original bytes with short Cache-Control (never immutable).
+	rGIF := e.get(base + "/4?w=320")
+	assertStatus(t, rGIF, http.StatusOK)
+	gifThumbCfg, _, err := image.DecodeConfig(bytes.NewReader(readRespBody(t, rGIF)))
+	if err != nil {
+		t.Fatalf("decode gif thumb: %v", err)
+	}
+	if gifThumbCfg.Width != 320 || gifThumbCfg.Height != 160 {
+		t.Errorf("gif thumb size = %dx%d, want 320x160", gifThumbCfg.Width, gifThumbCfg.Height)
+	}
+
 	for _, tc := range []struct {
 		idx  int
 		want []byte
 		name string
 	}{
-		{4, gifBytes, "gif"},
 		{5, webpBytes, "webp"},
 		{6, corruptBytes, "corrupt"},
 	} {
-		r := e.get(fmt.Sprintf("%s/%d?w=320", base, tc.idx))
+		hash := byCaption[map[string]string{"webp": "WebP", "corrupt": "Corrupt"}[tc.name]].Hash
+		r := e.get(fmt.Sprintf("%s/%d?w=320&v=%s", base, tc.idx, hash))
 		assertStatus(t, r, http.StatusOK)
+		if cc := r.Header.Get("Cache-Control"); cc != wantShort {
+			t.Errorf("%s fallback Cache-Control = %q, want %q (never immutable)", tc.name, cc, wantShort)
+		}
 		if !bytes.Equal(readRespBody(t, r), tc.want) {
 			t.Errorf("%s fallback did not return original bytes", tc.name)
 		}
@@ -329,5 +333,231 @@ func TestAttachmentThumbnail_ReplacedFileNeverServesOld(t *testing.T) {
 	r2, _, b2, _ := secondImg.At(0, 0).RGBA()
 	if r2 == r1 && b2 == b1 {
 		t.Errorf("thumbnail after replace still matched old pixel color (%d,%d)", r1, b1)
+	}
+}
+
+func makeAnimatedGIF(t *testing.T, w, h int, frames int) []byte {
+	t.Helper()
+	// Frame 0 is distinctly red; subsequent frames shift to blue/green with
+	// textured noise so the multi-frame GIF is much larger than one JPEG thumb.
+	pal := color.Palette{
+		color.NRGBA{R: 220, G: 30, B: 30, A: 255},
+		color.NRGBA{R: 180, G: 40, B: 40, A: 255},
+		color.NRGBA{R: 30, G: 60, B: 220, A: 255},
+		color.NRGBA{R: 30, G: 200, B: 60, A: 255},
+	}
+	anim := &gif.GIF{LoopCount: 0}
+	for f := range frames {
+		img := image.NewPaletted(image.Rect(0, 0, w, h), pal)
+		state := uint32(1000 + f*997)
+		for y := range h {
+			for x := range w {
+				state ^= state << 13
+				state ^= state >> 17
+				state ^= state << 5
+				if f == 0 {
+					// Predominantly red frame 0.
+					img.SetColorIndex(x, y, uint8(state%2))
+				} else {
+					img.SetColorIndex(x, y, uint8(2+(state%2)))
+				}
+			}
+		}
+		anim.Image = append(anim.Image, img)
+		anim.Delay = append(anim.Delay, 10)
+	}
+	var buf bytes.Buffer
+	if err := gif.EncodeAll(&buf, anim); err != nil {
+		t.Fatal(err)
+	}
+	return buf.Bytes()
+}
+
+func TestAttachmentThumbnails_AnimatedGIFAndWebPAndNoFallback(t *testing.T) {
+	e := newEnv(t)
+	b := e.seedBoard("Animated")
+	fs, err := board.Init(e.repoPath, board.Board{Name: "Animated", Columns: []string{"Doing"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	tk, err := fs.Create(board.Ticket{Title: "Anim clips", Column: "Doing"}, "user")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// 1. Real multi-frame animated GIF (800x450, 6 frames).
+	animGIF := makeAnimatedGIF(t, 800, 450, 6)
+	gifPath := filepath.Join(e.repoPath, "anim.gif")
+	if err := os.WriteFile(gifPath, animGIF, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := fs.Attach(tk.Slug, board.Attachment{Path: gifPath, Caption: "AnimGIF"}, "user"); err != nil {
+		t.Fatal(err)
+	}
+
+	// 2. Small-dimension animated GIF (200x112, 8 frames) — must still emit a
+	// single-frame still thumb when requested at ?w=640 (without upscaling).
+	smallAnimGIF := makeAnimatedGIF(t, 200, 112, 8)
+	smallGIFPath := filepath.Join(e.repoPath, "small-anim.gif")
+	if err := os.WriteFile(smallGIFPath, smallAnimGIF, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := fs.Attach(tk.Slug, board.Attachment{Path: smallGIFPath, Caption: "SmallAnimGIF"}, "user"); err != nil {
+		t.Fatal(err)
+	}
+
+	// 3. Large corrupt PNG (> 256 KiB) — ?w= must get short cache, and ?w=&thumb=1 must return 422.
+	bigCorrupt := append([]byte("not-a-png"), bytes.Repeat([]byte{0x42}, 300<<10)...)
+	bigCorruptPath := filepath.Join(e.repoPath, "corrupt-big.png")
+	if err := os.WriteFile(bigCorruptPath, bigCorrupt, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := fs.Attach(tk.Slug, board.Attachment{Path: bigCorruptPath, Caption: "BigCorrupt"}, "user"); err != nil {
+		t.Fatal(err)
+	}
+
+	// 4. Real animated WebP and plain WebP when gif2webp is available (it is in nix devShell).
+	gif2webpBin, webpErr := exec.LookPath("gif2webp")
+	hasWebP := webpErr == nil
+	if hasWebP {
+		staticGIF := makeAnimatedGIF(t, 800, 450, 1)
+		staticGIFPath := filepath.Join(t.TempDir(), "static.gif")
+		if err := os.WriteFile(staticGIFPath, staticGIF, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		staticWebPPath := filepath.Join(e.repoPath, "plain.webp")
+		if out, err := exec.Command(gif2webpBin, "-q", "80", staticGIFPath, "-o", staticWebPPath).CombinedOutput(); err != nil {
+			t.Fatalf("gif2webp static failed: %v\n%s", err, out)
+		}
+		if _, err := fs.Attach(tk.Slug, board.Attachment{Path: staticWebPPath, Caption: "PlainWebP"}, "user"); err != nil {
+			t.Fatal(err)
+		}
+
+		animWebPPath := filepath.Join(e.repoPath, "anim.webp")
+		if out, err := exec.Command(gif2webpBin, "-q", "80", gifPath, "-o", animWebPPath).CombinedOutput(); err != nil {
+			t.Fatalf("gif2webp anim failed: %v\n%s", err, out)
+		}
+		if _, err := fs.Attach(tk.Slug, board.Attachment{Path: animWebPPath, Caption: "AnimWebP"}, "user"); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	progress := decodeJSON[[]api.ProgressStill](t, e.get(fmt.Sprintf("/api/boards/%d/progress", b.ID)))
+	byCap := map[string]api.ProgressStill{}
+	for _, s := range progress {
+		byCap[s.Caption] = s
+	}
+
+	base := fmt.Sprintf("/api/boards/%d/files/%s/attachments", b.ID, tk.Slug)
+	const wantImmutable = "private, max-age=31536000, immutable"
+	const wantShort = "private, max-age=60"
+
+	// Animated GIF metadata and first-frame thumbnail.
+	ag := byCap["AnimGIF"]
+	if ag.Width != 800 || ag.Height != 450 || ag.Media != "animated" || len(ag.Hash) != 12 {
+		t.Fatalf("AnimGIF progress = %+v, want 800x450 animated with 12-hex hash", ag)
+	}
+	agResp := e.get(fmt.Sprintf("%s/%d?w=320&v=%s&thumb=1", base, ag.Index, ag.Hash))
+	assertStatus(t, agResp, http.StatusOK)
+	if cc := agResp.Header.Get("Cache-Control"); cc != wantImmutable {
+		t.Errorf("AnimGIF thumb Cache-Control = %q, want %q", cc, wantImmutable)
+	}
+	agBody := readRespBody(t, agResp)
+	if len(agBody) >= len(animGIF) {
+		t.Errorf("AnimGIF thumb size = %d, want < original %d", len(agBody), len(animGIF))
+	}
+	agImg, _, err := image.Decode(bytes.NewReader(agBody))
+	if err != nil {
+		t.Fatalf("decode AnimGIF thumb: %v", err)
+	}
+	if agImg.Bounds().Dx() != 320 || agImg.Bounds().Dy() != 180 {
+		t.Errorf("AnimGIF thumb bounds = %v, want 320x180", agImg.Bounds())
+	}
+	r, _, bl, _ := agImg.At(160, 90).RGBA()
+	if r <= bl {
+		t.Errorf("AnimGIF thumb pixel (r=%d, b=%d) did not come from red frame 0", r, bl)
+	}
+
+	// Small-dimension animated GIF stays <= original width (no upscale) and is smaller than original.
+	sg := byCap["SmallAnimGIF"]
+	if sg.Width != 200 || sg.Height != 112 || sg.Media != "animated" {
+		t.Fatalf("SmallAnimGIF progress = %+v, want 200x112 animated", sg)
+	}
+	sgResp := e.get(fmt.Sprintf("%s/%d?w=640&v=%s&thumb=1", base, sg.Index, sg.Hash))
+	assertStatus(t, sgResp, http.StatusOK)
+	sgBody := readRespBody(t, sgResp)
+	if len(sgBody) >= len(smallAnimGIF) {
+		t.Errorf("SmallAnimGIF thumb size = %d, want < original %d", len(sgBody), len(smallAnimGIF))
+	}
+	sgCfg, _, err := image.DecodeConfig(bytes.NewReader(sgBody))
+	if err != nil {
+		t.Fatalf("decode SmallAnimGIF thumb: %v", err)
+	}
+	if sgCfg.Width != 200 || sgCfg.Height != 112 {
+		t.Errorf("SmallAnimGIF thumb size = %dx%d, want 200x112 (no upscale)", sgCfg.Width, sgCfg.Height)
+	}
+
+	// Large corrupt PNG: marked no_thumb, ?w= returns original with short cache, ?w=&thumb=1 returns 422.
+	bc := byCap["BigCorrupt"]
+	if !bc.NoThumb {
+		t.Fatalf("BigCorrupt progress = %+v, want no_thumb=true", bc)
+	}
+	bcFallback := e.get(fmt.Sprintf("%s/%d?w=320&v=%s", base, bc.Index, bc.Hash))
+	assertStatus(t, bcFallback, http.StatusOK)
+	if cc := bcFallback.Header.Get("Cache-Control"); cc != wantShort {
+		t.Errorf("BigCorrupt fallback Cache-Control = %q, want %q", cc, wantShort)
+	}
+	_ = readRespBody(t, bcFallback)
+
+	bcTile := e.get(fmt.Sprintf("%s/%d?w=320&v=%s&thumb=1", base, bc.Index, bc.Hash))
+	assertStatus(t, bcTile, http.StatusUnprocessableEntity)
+	if cc := bcTile.Header.Get("Cache-Control"); cc != wantShort {
+		t.Errorf("BigCorrupt tile 422 Cache-Control = %q, want %q", cc, wantShort)
+	}
+	_ = readRespBody(t, bcTile)
+
+	if hasWebP {
+		pw := byCap["PlainWebP"]
+		if pw.Width != 800 || pw.Height != 450 || pw.Media != "" || len(pw.Hash) != 12 {
+			t.Fatalf("PlainWebP progress = %+v, want 800x450 static with 12-hex hash", pw)
+		}
+		pwResp := e.get(fmt.Sprintf("%s/%d?w=320&v=%s&thumb=1", base, pw.Index, pw.Hash))
+		assertStatus(t, pwResp, http.StatusOK)
+		pwCfg, _, err := image.DecodeConfig(bytes.NewReader(readRespBody(t, pwResp)))
+		if err != nil {
+			t.Fatalf("decode PlainWebP thumb: %v", err)
+		}
+		if pwCfg.Width != 320 || pwCfg.Height != 180 {
+			t.Errorf("PlainWebP thumb size = %dx%d, want 320x180", pwCfg.Width, pwCfg.Height)
+		}
+
+		aw := byCap["AnimWebP"]
+		if aw.Width != 800 || aw.Height != 450 || aw.Media != "animated" || len(aw.Hash) != 12 {
+			t.Fatalf("AnimWebP progress = %+v, want 800x450 animated with 12-hex hash", aw)
+		}
+		awOrigSize, err := os.Stat(filepath.Join(e.repoPath, "anim.webp"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		awResp := e.get(fmt.Sprintf("%s/%d?w=320&v=%s&thumb=1", base, aw.Index, aw.Hash))
+		assertStatus(t, awResp, http.StatusOK)
+		if cc := awResp.Header.Get("Cache-Control"); cc != wantImmutable {
+			t.Errorf("AnimWebP thumb Cache-Control = %q, want %q", cc, wantImmutable)
+		}
+		awBody := readRespBody(t, awResp)
+		if int64(len(awBody)) >= awOrigSize.Size() {
+			t.Errorf("AnimWebP thumb size = %d, want < original %d", len(awBody), awOrigSize.Size())
+		}
+		awImg, _, err := image.Decode(bytes.NewReader(awBody))
+		if err != nil {
+			t.Fatalf("decode AnimWebP thumb: %v", err)
+		}
+		if awImg.Bounds().Dx() != 320 || awImg.Bounds().Dy() != 180 {
+			t.Errorf("AnimWebP thumb bounds = %v, want 320x180", awImg.Bounds())
+		}
+		wr, _, wb, _ := awImg.At(160, 90).RGBA()
+		if wr <= wb {
+			t.Errorf("AnimWebP thumb pixel (r=%d, b=%d) did not come from red frame 0", wr, wb)
+		}
 	}
 }

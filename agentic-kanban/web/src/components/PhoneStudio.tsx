@@ -4,6 +4,7 @@ import { api, attachmentUrl, type Board, type FileAttachment } from "@/api/clien
 import { queryKeys } from "@/api/keys";
 import { useAutoGrow } from "@/hooks/useAutoGrow";
 import { useTerminalPrefs } from "@/hooks/useTerminalPrefs";
+import { isMediaPath, isVideoPath, videoFirstFrameUrl } from "@/media";
 import { terminalColors } from "@/terminalStyle";
 import { useToast } from "@/toast";
 import { AnsweredCard } from "./studio/AnsweredCard";
@@ -13,12 +14,11 @@ import { useProjectLabel } from "./studio/useProjectLabel";
 import { ignoreNotFound } from "./studioHelpers";
 import { PhoneDictation } from "./PhoneDictation";
 
-const IMAGE_EXT_RE = /\.(png|jpe?g|webp|gif)$/i;
-
 type StillPick = {
   name: string;
   note: string;
   url: string;
+  isVideo: boolean;
 };
 
 function latestPair(
@@ -28,7 +28,7 @@ function latestPair(
 ): { a: StillPick; b: StillPick } | null {
   const images = attachments
     .map((att, index) => ({ att, index }))
-    .filter(({ att }) => IMAGE_EXT_RE.test(att.path));
+    .filter(({ att }) => isMediaPath(att.path));
   if (images.length === 0) return null;
   const byGroup = new Map<string, typeof images>();
   for (const img of images) {
@@ -46,6 +46,7 @@ function latestPair(
     name: item.att.group?.trim() || fallbackName,
     note: item.att.caption?.trim() || "",
     url: attachmentUrl(boardId, slug, item.index),
+    isVideo: isVideoPath(item.att.path),
   });
   if (groups.length >= 2) {
     return {
@@ -263,17 +264,37 @@ export function PhoneStudio({
 
             {shownStill && pair && (
               <>
-                <div className="relative aspect-video w-full overflow-hidden border border-border bg-bg">
-                  <img
-                    src={shownStill.url}
-                    alt={shownStill.note || shownStill.name}
-                    className="h-full w-full object-cover"
-                  />
-                  <div className="absolute inset-x-0 bottom-0 bg-black/60 px-3 py-2 text-sm text-fg-soft">
-                    {shownStill.name}
-                    {shownStill.note ? ` · ${shownStill.note}` : ""}
+                {shownStill.isVideo ? (
+                  <div className="flex w-full flex-col overflow-hidden border border-border bg-bg">
+                    <video
+                      key={shownStill.url}
+                      src={videoFirstFrameUrl(shownStill.url)}
+                      controls
+                      preload="metadata"
+                      playsInline
+                      aria-label={shownStill.note || shownStill.name}
+                      className="aspect-video w-full bg-black object-contain"
+                    >
+                      <track kind="captions" />
+                    </video>
+                    <div className="border-t border-border px-3 py-2 text-sm text-fg-soft">
+                      {shownStill.name}
+                      {shownStill.note ? ` · ${shownStill.note}` : ""}
+                    </div>
                   </div>
-                </div>
+                ) : (
+                  <div className="relative aspect-video w-full overflow-hidden border border-border bg-bg">
+                    <img
+                      src={shownStill.url}
+                      alt={shownStill.note || shownStill.name}
+                      className="h-full w-full object-cover"
+                    />
+                    <div className="absolute inset-x-0 bottom-0 bg-black/60 px-3 py-2 text-sm text-fg-soft">
+                      {shownStill.name}
+                      {shownStill.note ? ` · ${shownStill.note}` : ""}
+                    </div>
+                  </div>
+                )}
                 {pair.a.url !== pair.b.url && (
                   <div className="grid grid-cols-2 gap-2">
                     <button

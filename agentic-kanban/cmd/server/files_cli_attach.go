@@ -25,8 +25,12 @@ func (o *filesOpts) attachCmd() *cobra.Command {
 		if err != nil {
 			return board.Ticket{}, err
 		}
-		if _, err := os.Stat(path); err != nil {
+		fi, err := os.Stat(path)
+		if err != nil {
 			return board.Ticket{}, err
+		}
+		if attachstore.IsVideo(path) && fi.Size() > attachstore.MaxBytes {
+			return board.Ticket{}, fmt.Errorf("%w: %s is %d bytes (limit %d bytes / %d MiB)", attachstore.ErrTooLarge, path, fi.Size(), attachstore.MaxBytes, attachstore.MaxBytes>>20)
 		}
 		// The board's files are writable here, so this is the host: keep the
 		// copy in the data dir as the server would.
@@ -56,8 +60,8 @@ func (o *filesOpts) attachCmd() *cobra.Command {
 		if missingRoute(err) {
 			return nil, false, nil // an older server: attach locally
 		}
-		if strings.HasPrefix(err.Error(), "403 ") && os.Getenv("KANBAN_SESSION_ID") != "" && attachstore.IsImage(path) {
-			f, size, uerr := openUploadableScratchImage(args[0], path)
+		if strings.HasPrefix(err.Error(), "403 ") && os.Getenv("KANBAN_SESSION_ID") != "" && attachstore.IsMedia(path) {
+			f, size, uerr := openUploadableScratchMedia(args[0], path)
 			if uerr != nil {
 				return nil, true, fmt.Errorf("%w (upload skipped: %w)", err, uerr)
 			}
@@ -70,13 +74,14 @@ func (o *filesOpts) attachCmd() *cobra.Command {
 		}
 		return raw, true, err
 	}, true)
-	c.Long = `Point a ticket at a file kept outside git, such as a build's still. An image
-(png, jpg, webp, gif) of up to 25 MiB is copied into the kanban data dir's
-attachment store (<data dir>/attachments/<board>/<slug>/) and the ticket records
-the copy, so it outlives the worktree it was made in; "source" keeps the path it
-came from. In a session the server makes the copy, and images in the worker's
-own temp folder, agent scratch folder, or the ticket's shared scratch folder
-(~/.cache/<project>/scratch/<slug>/) are uploaded to the server directly.`
+	c.Long = `Point a ticket at a file kept outside git, such as a build's still or clip. An
+image (png, jpg, webp, gif) or video clip (mp4, webm) of up to 25 MiB is copied
+into the kanban data dir's attachment store (<data dir>/attachments/<board>/<slug>/)
+and the ticket records the copy, so it outlives the worktree it was made in;
+"source" keeps the path it came from. In a session the server makes the copy, and
+images or clips in the worker's own temp folder, agent scratch folder, or the
+ticket's shared scratch folder (~/.cache/<project>/scratch/<slug>/) are uploaded
+to the server directly.`
 	c.Flags().StringVar(&kind, "kind", "", "what it is, e.g. still or log")
 	c.Flags().StringVar(&caption, "caption", "", "a caption")
 	c.Flags().StringVar(&group, "group", "", "the version it belongs to, for before/after")
@@ -152,13 +157,13 @@ func localAttachments() attachstore.Store {
 	return attachstore.New(cfg.DataDir)
 }
 
-// openUploadableScratchImage opens a regular image file in the calling
+// openUploadableScratchMedia opens a regular image or video file in the calling
 // worker's own temp/scratch folder for upload to the server. It resolves
 // symlinks first, refuses secret locations and anything under the kanban data
 // dir (so server-side files such as secrets.key or kanban.db cannot be
 // uploaded), and opens the resolved file with O_NOFOLLOW|O_NONBLOCK inside
 // os.OpenRoot.
-func openUploadableScratchImage(slug, path string) (*os.File, int64, error) {
+func openUploadableScratchMedia(slug, path string) (*os.File, int64, error) {
 	if attachstore.IsSecretPath(path) {
 		return nil, 0, fmt.Errorf("%s is in a secret location", path)
 	}
@@ -204,7 +209,7 @@ func openUploadableScratchImage(slug, path string) (*os.File, int64, error) {
 	}
 	if fi.Size() > attachstore.MaxBytes {
 		_ = f.Close()
-		return nil, 0, attachstore.ErrTooLarge
+		return nil, 0, fmt.Errorf("%w: %s is %d bytes (limit %d bytes / %d MiB)", attachstore.ErrTooLarge, path, fi.Size(), attachstore.MaxBytes, attachstore.MaxBytes>>20)
 	}
 	return f, fi.Size(), nil
 }

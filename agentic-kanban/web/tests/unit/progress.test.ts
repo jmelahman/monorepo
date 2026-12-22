@@ -5,6 +5,9 @@ import {
   gridCardImageCssWidth,
   groupByCaption,
   initialVisibleGroups,
+  isAnimatedStill,
+  isClipStill,
+  isVideoStill,
   stillKey,
   stillThumbUrl,
   stillUrl,
@@ -102,13 +105,38 @@ describe("Progress helpers", () => {
     const hashed = boardStill(1, { slug: "coast", index: 2, hash: "abc123def456" });
     expect(stillUrl(hashed)).toBe("/api/boards/1/files/coast/attachments/2?v=abc123def456");
     expect(stillThumbUrl(hashed, 64, 1)).toBe(
-      "/api/boards/1/files/coast/attachments/2?w=160&v=abc123def456",
+      "/api/boards/1/files/coast/attachments/2?w=160&v=abc123def456&thumb=1",
     );
     expect(stillThumbUrl(hashed, 240, 2)).toBe(
-      "/api/boards/1/files/coast/attachments/2?w=640&v=abc123def456",
+      "/api/boards/1/files/coast/attachments/2?w=640&v=abc123def456&thumb=1",
     );
     const unhashed = boardStill(1, { slug: "coast", index: 2 });
     expect(stillThumbUrl(unhashed, 176, 1)).toContain("?w=320&v=");
+    expect(stillThumbUrl(unhashed, 176, 1)).toContain("&thumb=1");
+  });
+
+  test("stillThumbUrl skips width bucket for video clips and keeps it for animated clips", () => {
+    const clip = boardStill(1, { slug: "coast", index: 3, hash: "abc123def456", media: "video" });
+    expect(isVideoStill(clip.still)).toBe(true);
+    expect(isClipStill(clip.still)).toBe(true);
+    expect(isAnimatedStill(clip.still)).toBe(false);
+    expect(stillThumbUrl(clip, 176, 2)).toBe(
+      "/api/boards/1/files/coast/attachments/3?v=abc123def456",
+    );
+
+    const anim = boardStill(1, {
+      slug: "coast",
+      index: 4,
+      hash: "def456abc123",
+      media: "animated",
+    });
+    expect(isVideoStill(anim.still)).toBe(false);
+    expect(isAnimatedStill(anim.still)).toBe(true);
+    expect(isClipStill(anim.still)).toBe(true);
+    expect(stillThumbUrl(anim, 176, 2)).toBe(
+      "/api/boards/1/files/coast/attachments/4?w=640&v=def456abc123&thumb=1",
+    );
+    expect(isClipStill(still())).toBe(false);
   });
 
   test("initialVisibleGroups and gridCardImageCssWidth size batches and tiles", () => {

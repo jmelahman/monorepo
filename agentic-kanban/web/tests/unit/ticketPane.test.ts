@@ -246,6 +246,14 @@ describe("Info tab helpers", () => {
     const singlePair = pickStills(singleGroup);
     expect(singlePair.b?.index).toBe(1);
     expect(singlePair.a?.index).toBe(0);
+
+    const withClip: FileAttachment[] = [
+      { path: "/s/before.png", kind: "still", group: "v1", added: "2026-12-16T01:00:00Z" },
+      { path: "/s/after.mp4", kind: "clip", group: "v2", added: "2026-12-16T02:00:00Z" },
+    ];
+    const clipPair = pickStills(withClip);
+    expect(clipPair.b?.index).toBe(1);
+    expect(clipPair.a?.index).toBe(0);
   });
 });
 

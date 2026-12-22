@@ -2,12 +2,12 @@ import { useQuery } from "@tanstack/react-query";
 import { useMemo, useState } from "react";
 import { api, attachmentUrl } from "@/api/client";
 import { queryKeys } from "@/api/keys";
+import { isVideoPath, videoFirstFrameUrl } from "@/media";
 import { ignoreNotFound } from "./studioHelpers";
 import { pickStills } from "./studio/ticketPane";
 
 // StillsSection mirrors native `render_ticket_info`'s stills: the latest
-// still (B) with a toggle to the earlier one (A), or an empty state. Clicking
-// a still does nothing.
+// still or clip (B) with a toggle to the earlier one (A), or an empty state.
 export function StillsSection({ boardId, slug }: { boardId: number; slug: string }) {
   const [flip, setFlip] = useState<"a" | "b">("b");
 
@@ -37,22 +37,42 @@ export function StillsSection({ boardId, slug }: { boardId: number; slug: string
   }
 
   const shownCaption = shown.label;
+  const isVideo = isVideoPath(shown.attachment.path);
   const hasBothStills = Boolean(stillA && stillB && stillA.index !== stillB.index);
   const showingA = hasBothStills && shown.index === stillA!.index;
 
   return (
     <div className="flex flex-col gap-3">
-      <div className="relative aspect-video w-full max-w-[392px] overflow-hidden border border-border bg-[#0a0a0a]">
-        <img
-          src={shownUrl}
-          alt={shownCaption}
-          draggable={false}
-          className="h-full w-full object-cover"
-        />
-        <span className="pointer-events-none absolute inset-x-0 bottom-0 truncate bg-gradient-to-t from-black/80 via-black/35 to-transparent px-3 pb-2.5 pt-6 text-sm text-fg-soft">
-          {shownCaption}
-        </span>
-      </div>
+      {isVideo ? (
+        <div className="flex w-full max-w-[392px] flex-col overflow-hidden border border-border bg-[#0a0a0a]">
+          <video
+            key={shownUrl}
+            src={videoFirstFrameUrl(shownUrl)}
+            controls
+            preload="metadata"
+            playsInline
+            aria-label={shownCaption}
+            className="aspect-video w-full bg-black object-contain"
+          >
+            <track kind="captions" />
+          </video>
+          <span className="truncate border-t border-border px-3 py-2 text-sm text-fg-soft">
+            {shownCaption}
+          </span>
+        </div>
+      ) : (
+        <div className="relative aspect-video w-full max-w-[392px] overflow-hidden border border-border bg-[#0a0a0a]">
+          <img
+            src={shownUrl}
+            alt={shownCaption}
+            draggable={false}
+            className="h-full w-full object-cover"
+          />
+          <span className="pointer-events-none absolute inset-x-0 bottom-0 truncate bg-gradient-to-t from-black/80 via-black/35 to-transparent px-3 pb-2.5 pt-6 text-sm text-fg-soft">
+            {shownCaption}
+          </span>
+        </div>
+      )}
 
       {hasBothStills && stillA && stillB && (
         <div className="flex flex-wrap items-center gap-3">

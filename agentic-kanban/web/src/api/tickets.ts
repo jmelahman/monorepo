@@ -116,6 +116,8 @@ export type ProgressStill = {
   width?: number;
   height?: number;
   hash?: string;
+  media?: "video" | "animated" | string;
+  no_thumb?: boolean;
 };
 
 export const ticketsApi = {

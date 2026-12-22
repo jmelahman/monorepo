@@ -58,6 +58,22 @@ func IsImage(path string) bool {
 	}
 }
 
+// IsVideo reports whether path has a video clip extension the server serves.
+func IsVideo(path string) bool {
+	switch strings.ToLower(filepath.Ext(path)) {
+	case ".mp4", ".webm":
+		return true
+	default:
+		return false
+	}
+}
+
+// IsMedia reports whether path has an image or video extension the server
+// stores and serves.
+func IsMedia(path string) bool {
+	return IsImage(path) || IsVideo(path)
+}
+
 // Contains reports whether path is already inside the store.
 func (s Store) Contains(path string) bool {
 	return s.Dir != "" && Within(s.Dir, path)
@@ -98,7 +114,7 @@ func Key(s string) string {
 // Errors returned by KeepReader when uploaded attachment data cannot be stored.
 var (
 	ErrEmpty       = errors.New("attachment is empty")
-	ErrNotImage    = errors.New("only image attachments may be uploaded")
+	ErrNotImage    = errors.New("only image or video (mp4, webm) attachments may be uploaded")
 	ErrInvalidName = errors.New("invalid attachment file name")
 	ErrTooLarge    = errors.New("attachment exceeds size limit")
 )
@@ -120,13 +136,13 @@ func IsSecretPath(path string) bool {
 	return false
 }
 
-// Keep copies the image at src into the store for a board's ticket and
-// returns the copy's path. It returns src unchanged, with no error, when
-// there is nothing to keep: no store, not an image, too big, or already in
-// the store. The copy is named by a hash of its bytes, so attaching the same
-// file twice reuses one copy.
+// Keep copies the image or video at src into the store for a board's ticket
+// and returns the copy's path. It returns src unchanged, with no error, when
+// there is nothing to keep: no store, not media, too big, or already in the
+// store. The copy is named by a hash of its bytes, so attaching the same file
+// twice reuses one copy.
 func (s Store) Keep(boardKey, slug, src string) (string, error) {
-	if s.Dir == "" || !IsImage(src) || s.Contains(src) {
+	if s.Dir == "" || !IsMedia(src) || s.Contains(src) {
 		return src, nil
 	}
 	if !board.ValidSlug(slug) {
@@ -140,11 +156,11 @@ func (s Store) Keep(boardKey, slug, src string) (string, error) {
 	return s.KeepFile(boardKey, slug, src, in)
 }
 
-// KeepFile copies the image from an already-open regular file into the store
-// for a board's ticket, avoiding a gap between validating and opening src.
-// Like Keep, it returns src unchanged when there is nothing to keep.
+// KeepFile copies the image or video from an already-open regular file into the
+// store for a board's ticket, avoiding a gap between validating and opening
+// src. Like Keep, it returns src unchanged when there is nothing to keep.
 func (s Store) KeepFile(boardKey, slug, src string, in *os.File) (string, error) {
-	if s.Dir == "" || !IsImage(src) || s.Contains(src) {
+	if s.Dir == "" || !IsMedia(src) || s.Contains(src) {
 		return src, nil
 	}
 	if !board.ValidSlug(slug) {
@@ -167,10 +183,10 @@ func (s Store) KeepFile(boardKey, slug, src string, in *os.File) (string, error)
 	return dst, err
 }
 
-// KeepReader stores an uploaded image named name (a bare filename, no path
-// separators) read from r under <store>/<board>/<slug>/<hash>-<safeName>.
-// It rejects empty data, non-image names, invalid filenames, and data larger
-// than MaxBytes.
+// KeepReader stores an uploaded image or video named name (a bare filename, no
+// path separators) read from r under <store>/<board>/<slug>/<hash>-<safeName>.
+// It rejects empty data, unsupported file types, invalid filenames, and data
+// larger than MaxBytes.
 func (s Store) KeepReader(boardKey, slug, name string, r io.Reader) (string, error) {
 	if s.Dir == "" {
 		return "", errors.New("attachment store is not configured")
@@ -178,7 +194,7 @@ func (s Store) KeepReader(boardKey, slug, name string, r io.Reader) (string, err
 	if name == "" || name == "." || name == ".." || filepath.Base(name) != name || strings.ContainsAny(name, `/\`) {
 		return "", fmt.Errorf("%w: %q", ErrInvalidName, name)
 	}
-	if !IsImage(name) {
+	if !IsMedia(name) {
 		return "", fmt.Errorf("%w: %q", ErrNotImage, name)
 	}
 	if !board.ValidSlug(slug) {
@@ -209,7 +225,7 @@ func (s Store) keepFromReader(boardKey, slug, name string, r io.Reader, allowEmp
 		return "", ErrEmpty
 	}
 	if n > MaxBytes {
-		return "", ErrTooLarge
+		return "", fmt.Errorf("%w (limit %d bytes / %d MiB)", ErrTooLarge, MaxBytes, MaxBytes>>20)
 	}
 	dst := filepath.Join(dir, hex.EncodeToString(h.Sum(nil))[:12]+"-"+safeName(name))
 	if err := os.Rename(tmp.Name(), dst); err != nil {

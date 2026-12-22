@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { videoFirstFrameUrl } from "@/media";
 import {
   GRID_CARD_GAP,
   overviewCardBasis,
@@ -12,6 +13,9 @@ import {
   GRID_BATCH_SIZE,
   gridCardImageCssWidth,
   initialVisibleGroups,
+  isAnimatedStill,
+  isClipStill,
+  isVideoStill,
   SIDEBAR_THUMB_CSS_WIDTH,
   stillKey,
   stillThumbUrl,
@@ -64,13 +68,10 @@ export function CameraSidebar({
                 count={plural(g.items.length, "version", "versions")}
                 tile={
                   latest && (
-                    <img
-                      src={stillThumbUrl(latest, SIDEBAR_THUMB_CSS_WIDTH)}
-                      alt=""
-                      loading="lazy"
-                      decoding="async"
-                      onError={() => onBroken(latest)}
-                      className="h-full w-full object-contain"
+                    <SidebarTile
+                      key={stillKey(latest)}
+                      item={latest}
+                      onBroken={() => onBroken(latest)}
                     />
                   )
                 }
@@ -80,6 +81,59 @@ export function CameraSidebar({
         })}
       </ul>
     </nav>
+  );
+}
+
+function SidebarTile({ item, onBroken }: { item: BoardProgressStill; onBroken: () => void }) {
+  const [thumbFailed, setThumbFailed] = useState(false);
+  const isVideo = isVideoStill(item.still);
+  const isClip = isClipStill(item.still);
+  if (isVideo) {
+    return (
+      <span className="relative h-full w-full">
+        <video
+          src={videoFirstFrameUrl(stillThumbUrl(item, SIDEBAR_THUMB_CSS_WIDTH))}
+          preload="metadata"
+          muted
+          playsInline
+          onError={onBroken}
+          className="h-full w-full object-contain"
+        />
+        <span
+          aria-hidden
+          className="pointer-events-none absolute right-0.5 bottom-0.5 bg-black/75 px-1 font-mono text-[9px] leading-tight text-fg-soft"
+        >
+          ▶
+        </span>
+      </span>
+    );
+  }
+  if (item.still.no_thumb || thumbFailed) {
+    return (
+      <span className="flex h-full w-full items-center justify-center font-mono text-[10px] text-fg-dim">
+        {isClip ? "▶" : "—"}
+      </span>
+    );
+  }
+  return (
+    <span className="relative h-full w-full">
+      <img
+        src={stillThumbUrl(item, SIDEBAR_THUMB_CSS_WIDTH)}
+        alt=""
+        loading="lazy"
+        decoding="async"
+        onError={() => setThumbFailed(true)}
+        className="h-full w-full object-contain"
+      />
+      {isAnimatedStill(item.still) && (
+        <span
+          aria-hidden
+          className="pointer-events-none absolute right-0.5 bottom-0.5 bg-black/75 px-1 font-mono text-[9px] leading-tight text-fg-soft"
+        >
+          ▶
+        </span>
+      )}
+    </span>
   );
 }
 
@@ -298,7 +352,11 @@ function GridStill({
   const serverW = item.still.width && item.still.width > 0 ? item.still.width : undefined;
   const serverH = item.still.height && item.still.height > 0 ? item.still.height : undefined;
   const [loadedRatio, setLoadedRatio] = useState<string | null>(null);
+  const [thumbFailed, setThumbFailed] = useState(false);
   const aspectRatio = serverW && serverH ? `${serverW} / ${serverH}` : (loadedRatio ?? "16 / 9");
+  const isVideo = isVideoStill(item.still);
+  const isClip = isClipStill(item.still);
+  const showPlaceholder = !isVideo && (item.still.no_thumb || thumbFailed);
   return (
     // The whole card is a click target for the pointer; the checkbox on it
     // is the keyboard path, so the card is deliberately not focusable.
@@ -310,23 +368,54 @@ function GridStill({
         selecting ? "cursor-pointer" : ""
       } ${selected ? stillSelectedClass : ""}`}
     >
-      <img
-        src={stillThumbUrl(item, thumbCssWidth)}
-        alt={`${camera} (${version})`}
-        width={serverW}
-        height={serverH}
-        loading="lazy"
-        decoding="async"
-        onLoad={(e) => {
-          if (serverW && serverH) return;
-          const img = e.currentTarget;
-          if (img.naturalWidth > 0 && img.naturalHeight > 0) {
-            setLoadedRatio(`${img.naturalWidth} / ${img.naturalHeight}`);
-          }
-        }}
-        onError={() => onBroken(item)}
-        className="block h-full w-full object-contain"
-      />
+      {isVideo ? (
+        <video
+          src={videoFirstFrameUrl(stillThumbUrl(item, thumbCssWidth))}
+          preload="metadata"
+          muted
+          playsInline
+          aria-label={`${camera} (${version}) clip`}
+          onLoadedMetadata={(e) => {
+            if (serverW && serverH) return;
+            const v = e.currentTarget;
+            if (v.videoWidth > 0 && v.videoHeight > 0) {
+              setLoadedRatio(`${v.videoWidth} / ${v.videoHeight}`);
+            }
+          }}
+          onError={() => onBroken(item)}
+          className="block h-full w-full object-contain"
+        />
+      ) : showPlaceholder ? (
+        <span className="flex h-full w-full items-center justify-center px-2 text-center font-mono text-[11px] text-fg-dim">
+          {isClip ? "▶ Clip preview unavailable" : "Preview unavailable"}
+        </span>
+      ) : (
+        <img
+          src={stillThumbUrl(item, thumbCssWidth)}
+          alt={`${camera} (${version})`}
+          width={serverW}
+          height={serverH}
+          loading="lazy"
+          decoding="async"
+          onLoad={(e) => {
+            if (serverW && serverH) return;
+            const img = e.currentTarget;
+            if (img.naturalWidth > 0 && img.naturalHeight > 0) {
+              setLoadedRatio(`${img.naturalWidth} / ${img.naturalHeight}`);
+            }
+          }}
+          onError={() => setThumbFailed(true)}
+          className="block h-full w-full object-contain"
+        />
+      )}
+      {isClip && !showPlaceholder && (
+        <span
+          aria-hidden
+          className="pointer-events-none absolute right-1 bottom-1 bg-black/75 px-1.5 font-mono text-[11px] text-fg-soft"
+        >
+          ▶ clip
+        </span>
+      )}
       {selecting ? (
         <StillCheckbox item={item} version={version} />
       ) : (

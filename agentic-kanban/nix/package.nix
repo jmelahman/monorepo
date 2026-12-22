@@ -103,7 +103,7 @@ buildGoModule {
   };
 
   # Update when go.sum changes (build, then copy the "got:" hash).
-  vendorHash = "sha256-XIqR+w95JGSag4qqdoUo3UKVoAkh9qJCA9vc9RLVllQ=";
+  vendorHash = "sha256-HxS4IR7l7U3IcNJ+duwhE+IeFZSMgGaQiZcbXe3jPvM=";
 
   subPackages = [ "." ];
   tags = [ "embed" ];

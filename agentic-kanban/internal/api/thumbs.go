@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
-	"errors"
 	"fmt"
 	"image"
 	"image/color"
@@ -19,6 +18,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -31,14 +31,15 @@ import (
 var thumbWidths = []int{160, 320, 640, 960, 1280}
 
 const (
-	maxThumbWidth         = 1280
-	defaultThumbCacheCap  = 256 << 20 // 256 MiB
-	defaultThumbWorkers   = 2
-	maxThumbDecodePixels  = 40_000_000 // ~160 MiB RGBA; fits > 8K UHD
-	thumbJPEGQuality      = 82
-	racyFileWindow        = 2 * time.Second
-	immutableCacheControl = "private, max-age=31536000, immutable"
-	shortCacheControl     = "private, max-age=60"
+	maxThumbWidth               = 1280
+	defaultThumbCacheCap        = 256 << 20 // 256 MiB
+	defaultThumbWorkers         = 2
+	maxThumbDecodePixels        = 40_000_000 // ~160 MiB RGBA; fits > 8K UHD
+	maxInlineThumbFallbackBytes = 256 << 10  // 256 KiB cap for ?thumb=1 fallback to original
+	thumbJPEGQuality            = 82
+	racyFileWindow              = 2 * time.Second
+	immutableCacheControl       = "private, max-age=31536000, immutable"
+	shortCacheControl           = "private, max-age=60"
 )
 
 // parseThumbWidth parses the optional ?w= query parameter into a fixed width
@@ -89,7 +90,33 @@ type imageMeta struct {
 	height      int
 	token       string // 12-hex content hash used in URL ?v=
 	contentHash string // full 24-hex SHA-256 prefix when computed from bytes
+	animated    bool
+	noThumb     bool
 }
+
+type inspectedMedia struct {
+	width    int
+	height   int
+	token    string
+	animated bool
+	noThumb  bool
+}
+
+type thumbServeStatus uint8
+
+const (
+	thumbServed thumbServeStatus = iota
+	thumbFallbackSkip
+	thumbFallbackFailed
+)
+
+type thumbGenStatus uint8
+
+const (
+	thumbGenOK thumbGenStatus = iota
+	thumbGenSkip
+	thumbGenFailed
+)
 
 type thumbEntry struct {
 	name     string // filename within cache dir, e.g. "<hash>-w320.jpg"
@@ -98,10 +125,13 @@ type thumbEntry struct {
 }
 
 type thumbFlight struct {
-	done chan struct{}
-	data []byte
-	ext  string
-	ok   bool
+	done     chan struct{}
+	data     []byte
+	ext      string
+	ok       bool
+	failed   bool
+	canceled bool
+	waiters  atomic.Int32
 }
 
 type thumbCache struct {
@@ -181,11 +211,18 @@ func (c *thumbCache) isRacy(fi os.FileInfo) bool {
 
 // inspect returns the image's pixel dimensions (0, 0 when unreadable) and a
 // 12-hex content token for cache-busting ?v= query parameters.
-// Stored attachments reuse their content-hash filename when not racy, avoiding
-// reading hundreds of megabytes on a cold Progress list request.
 func (c *thumbCache) inspect(path string, fi os.FileInfo, store attachstore.Store) (width, height int, token string) {
+	m := c.inspectMedia(path, fi, store)
+	return m.width, m.height, m.token
+}
+
+// inspectMedia returns dimensions, content token, animation flag, and whether
+// thumbnailing is known to be impossible. Stored attachments reuse their
+// content-hash filename when not racy, avoiding reading hundreds of megabytes
+// on a cold Progress list request.
+func (c *thumbCache) inspectMedia(path string, fi os.FileInfo, store attachstore.Store) inspectedMedia {
 	if c == nil {
-		return 0, 0, ""
+		return inspectedMedia{}
 	}
 	id := statIdentity(fi)
 	racy := c.isRacy(fi)
@@ -194,36 +231,71 @@ func (c *thumbCache) inspect(path string, fi os.FileInfo, store attachstore.Stor
 		m, ok := c.meta[path]
 		c.metaMu.Unlock()
 		if ok && m.id == id && m.token != "" {
-			return m.width, m.height, m.token
+			return inspectedMedia{
+				width:    m.width,
+				height:   m.height,
+				token:    m.token,
+				animated: m.animated,
+				noThumb:  m.noThumb,
+			}
 		}
 	}
 
 	f, err := os.Open(path)
 	if err != nil {
-		return 0, 0, ""
+		return inspectedMedia{}
 	}
 	defer func() { _ = f.Close() }()
 
-	if cfg, _, err := image.DecodeConfig(f); err == nil && cfg.Width > 0 && cfg.Height > 0 {
-		width, height = cfg.Width, cfg.Height
+	var out inspectedMedia
+	if !attachstore.IsVideo(path) {
+		switch {
+		case isGIFPath(path):
+			if w, h, anim, ok := inspectGIF(f); ok {
+				out.width, out.height, out.animated = w, h, anim
+				if int64(w)*int64(h) > c.decodePixelLimit() {
+					out.noThumb = true
+				}
+			} else {
+				out.noThumb = true
+			}
+		case isWebPPath(path):
+			if info, ok := parseWebPInfo(f); ok {
+				out.width, out.height, out.animated = info.width, info.height, info.animated
+				if int64(info.width)*int64(info.height) > c.decodePixelLimit() {
+					out.noThumb = true
+				}
+			} else {
+				out.noThumb = true
+			}
+		default:
+			if cfg, _, err := image.DecodeConfig(f); err == nil && cfg.Width > 0 && cfg.Height > 0 {
+				out.width, out.height = cfg.Width, cfg.Height
+				if int64(cfg.Width)*int64(cfg.Height) > c.decodePixelLimit() {
+					out.noThumb = true
+				}
+			} else {
+				out.noThumb = true
+			}
+		}
 	}
 
 	var contentHash string
 	if !racy {
 		if h := store.ContentHash(path); h != "" {
-			token = h
+			out.token = h
 		}
 	}
-	if token == "" {
+	if out.token == "" {
 		if _, err := f.Seek(0, io.SeekStart); err == nil {
 			if sum, err := sha256Reader(f); err == nil {
 				contentHash = sum[:24]
-				token = sum[:12]
+				out.token = sum[:12]
 			}
 		}
 	}
 
-	if !racy && token != "" {
+	if !racy && out.token != "" {
 		c.metaMu.Lock()
 		if c.meta == nil {
 			c.meta = make(map[string]imageMeta)
@@ -232,16 +304,37 @@ func (c *thumbCache) inspect(path string, fi os.FileInfo, store attachstore.Stor
 		if prev.id != id {
 			prev = imageMeta{id: id}
 		}
-		prev.width = width
-		prev.height = height
-		prev.token = token
+		prev.width = out.width
+		prev.height = out.height
+		prev.token = out.token
+		prev.animated = out.animated
+		prev.noThumb = prev.noThumb || out.noThumb
+		out.noThumb = prev.noThumb
 		if contentHash != "" {
 			prev.contentHash = contentHash
 		}
 		c.meta[path] = prev
 		c.metaMu.Unlock()
 	}
-	return width, height, token
+	return out
+}
+
+func (c *thumbCache) markNoThumb(path string, fi os.FileInfo) {
+	if c == nil || c.isRacy(fi) {
+		return
+	}
+	id := statIdentity(fi)
+	c.metaMu.Lock()
+	if c.meta == nil {
+		c.meta = make(map[string]imageMeta)
+	}
+	prev := c.meta[path]
+	if prev.id != id {
+		prev = imageMeta{id: id}
+	}
+	prev.noThumb = true
+	c.meta[path] = prev
+	c.metaMu.Unlock()
 }
 
 // contentHashFor returns the 24-hex SHA-256 content hash of path, caching it
@@ -294,50 +387,94 @@ func sha256Reader(r io.Reader) (string, error) {
 	return hex.EncodeToString(h.Sum(nil)), nil
 }
 
-// serve writes a downscaled version of path (sized to bucket) to w and
-// returns true. It returns false when no thumbnail should be used (the image
-// is already <= bucket wide, cannot be decoded, is animated, exceeds the pixel
-// limit, or the thumbnail would be larger than the original), letting the
-// caller fall back to serving the original file.
-func (c *thumbCache) serve(w http.ResponseWriter, r *http.Request, path string, fi os.FileInfo, bucket int, origSize int64, cacheControl string) bool {
-	if c == nil || bucket <= 0 {
-		return false
+// serve writes a downscaled (or first-frame for animated GIF/WebP) version of
+// path (sized to bucket) to w and returns thumbServed. Otherwise it returns
+// thumbFallbackSkip (static image already <= bucket or thumb larger than
+// original) or thumbFallbackFailed (undecodable, oversized, or animated decode
+// failure).
+func (c *thumbCache) serve(w http.ResponseWriter, r *http.Request, path string, fi os.FileInfo, bucket int, origSize int64, cacheControl string) thumbServeStatus {
+	if c == nil || bucket <= 0 || attachstore.IsVideo(path) {
+		return thumbFallbackSkip
 	}
 	contentHash, err := c.contentHashFor(path, fi)
 	if err != nil {
-		return false
+		return thumbFallbackFailed
 	}
 	key := fmt.Sprintf("%s-w%d", contentHash, bucket)
 
-	// Fast path: already cached on disk.
-	if c.serveFromDisk(w, r, key, cacheControl) {
-		return true
-	}
+	for {
+		// Fast path: already cached on disk.
+		if c.serveFromDisk(w, r, key, cacheControl) {
+			return thumbServed
+		}
 
-	// Singleflight per (contentHash, bucket) so duplicate bursts do one resize.
-	c.inflightMu.Lock()
-	if c.inflight == nil {
-		c.inflight = make(map[string]*thumbFlight)
-	}
-	if fl, busy := c.inflight[key]; busy {
-		c.inflightMu.Unlock()
-		select {
-		case <-fl.done:
-			if fl.ok {
-				w.Header().Set("Cache-Control", cacheControl)
-				http.ServeContent(w, r, key+fl.ext, fi.ModTime(), bytes.NewReader(fl.data))
-				return true
+		// Singleflight per (contentHash, bucket) so duplicate bursts do one resize.
+		c.inflightMu.Lock()
+		if c.inflight == nil {
+			c.inflight = make(map[string]*thumbFlight)
+		}
+		if fl, busy := c.inflight[key]; busy {
+			fl.waiters.Add(1)
+			c.inflightMu.Unlock()
+			select {
+			case <-fl.done:
+				if fl.ok {
+					w.Header().Set("Cache-Control", cacheControl)
+					http.ServeContent(w, r, key+fl.ext, fi.ModTime(), bytes.NewReader(fl.data))
+					return thumbServed
+				}
+				if fl.canceled {
+					// The leader was cancelled before resizing; don't fall back
+					// to the full original (which would be cached immutably
+					// under this thumbnail URL). Retry or take over instead.
+					if r.Context().Err() != nil {
+						return thumbServed
+					}
+					continue
+				}
+				// Winner may have populated disk via a pre-flight race check.
+				if c.serveFromDisk(w, r, key, cacheControl) {
+					return thumbServed
+				}
+				if fl.failed {
+					return thumbFallbackFailed
+				}
+				return thumbFallbackSkip
+			case <-r.Context().Done():
+				return thumbServed
 			}
-			// Winner may have populated disk via a pre-flight race check.
-			return c.serveFromDisk(w, r, key, cacheControl)
-		case <-r.Context().Done():
-			return true
+		}
+		fl := &thumbFlight{done: make(chan struct{})}
+		c.inflight[key] = fl
+		c.inflightMu.Unlock()
+
+		data, ext, outcome := c.runFlight(r, key, fl, w, path, fi, bucket, origSize, cacheControl)
+		switch outcome {
+		case flightServedFromDisk, flightCanceled:
+			return thumbServed
+		case flightSkipped:
+			return thumbFallbackSkip
+		case flightFailed:
+			return thumbFallbackFailed
+		case flightReady:
+			w.Header().Set("Cache-Control", cacheControl)
+			http.ServeContent(w, r, key+ext, fi.ModTime(), bytes.NewReader(data))
+			return thumbServed
 		}
 	}
-	fl := &thumbFlight{done: make(chan struct{})}
-	c.inflight[key] = fl
-	c.inflightMu.Unlock()
+}
 
+type flightOutcome uint8
+
+const (
+	flightReady flightOutcome = iota
+	flightServedFromDisk
+	flightCanceled
+	flightSkipped
+	flightFailed
+)
+
+func (c *thumbCache) runFlight(r *http.Request, key string, fl *thumbFlight, w http.ResponseWriter, path string, fi os.FileInfo, bucket int, origSize int64, cacheControl string) ([]byte, string, flightOutcome) {
 	defer func() {
 		c.inflightMu.Lock()
 		delete(c.inflight, key)
@@ -345,33 +482,45 @@ func (c *thumbCache) serve(w http.ResponseWriter, r *http.Request, path string, 
 		close(fl.done)
 	}()
 
+	if r.Context().Err() != nil {
+		fl.canceled = true
+		return nil, "", flightCanceled
+	}
+
 	// Bound concurrent decode/resize operations.
 	sem := c.semaphore()
 	select {
 	case sem <- struct{}{}:
 		defer func() { <-sem }()
 	case <-r.Context().Done():
-		return true
+		fl.canceled = true
+		return nil, "", flightCanceled
 	}
 
 	// Another request may have populated disk just before we entered flight.
 	if c.serveFromDisk(w, r, key, cacheControl) {
 		fl.ok = false
-		return true
+		return nil, "", flightServedFromDisk
 	}
 
-	data, ext, ok := c.generate(path, bucket, origSize)
-	if !ok {
-		return false
+	data, ext, status := c.generateWithStatus(path, bucket, origSize)
+	switch status {
+	case thumbGenOK:
+		c.storeOnDisk(key, ext, data)
+		fl.data = data
+		fl.ext = ext
+		fl.ok = true
+		return data, ext, flightReady
+	case thumbGenFailed:
+		fl.failed = true
+		if origSize > maxInlineThumbFallbackBytes {
+			c.markNoThumb(path, fi)
+		}
+		return nil, "", flightFailed
+	case thumbGenSkip:
+		return nil, "", flightSkipped
 	}
-	c.storeOnDisk(key, ext, data)
-	fl.data = data
-	fl.ext = ext
-	fl.ok = true
-
-	w.Header().Set("Cache-Control", cacheControl)
-	http.ServeContent(w, r, key+ext, fi.ModTime(), bytes.NewReader(data))
-	return true
+	return nil, "", flightSkipped
 }
 
 func (c *thumbCache) ensureIndexLocked() {
@@ -519,60 +668,113 @@ func (c *thumbCache) storeOnDisk(key, ext string, data []byte) {
 }
 
 func (c *thumbCache) generate(path string, bucket int, origSize int64) (data []byte, ext string, ok bool) {
+	d, e, st := c.generateWithStatus(path, bucket, origSize)
+	return d, e, st == thumbGenOK
+}
+
+func (c *thumbCache) generateWithStatus(path string, bucket int, origSize int64) (data []byte, ext string, status thumbGenStatus) {
+	if attachstore.IsVideo(path) {
+		return nil, "", thumbGenSkip
+	}
 	f, err := os.Open(path)
 	if err != nil {
-		return nil, "", false
+		return nil, "", thumbGenFailed
 	}
 	defer func() { _ = f.Close() }()
 
-	cfg, format, err := image.DecodeConfig(f)
-	if err != nil {
-		return nil, "", false
+	src, animated, status := c.decodeThumbSource(path, f, bucket)
+	if status != thumbGenOK {
+		return nil, "", status
 	}
-	if cfg.Width <= 0 || cfg.Height <= 0 || cfg.Width <= bucket {
-		return nil, "", false
-	}
-	if int64(cfg.Width)*int64(cfg.Height) > c.decodePixelLimit() {
-		return nil, "", false
-	}
-	if _, err := f.Seek(0, io.SeekStart); err != nil {
-		return nil, "", false
+	if !animated && src.Bounds().Dx() <= bucket {
+		return nil, "", thumbGenSkip
 	}
 
-	var src image.Image
-	if format == "gif" {
-		// Fall back to the original for GIFs so animated files keep animating
-		// and multi-frame decode bombs cannot bypass the single-frame pixel cap.
-		return nil, "", false
-	}
-	src, _, err = image.Decode(f)
-	if err != nil {
-		if errors.Is(err, image.ErrFormat) {
-			return nil, "", false
-		}
-		return nil, "", false
-	}
-	if src.Bounds().Dx() <= bucket {
-		return nil, "", false
-	}
-
-	dst := downscaleBox(src, bucket)
+	targetW := min(src.Bounds().Dx(), bucket)
+	dst := downscaleBox(src, targetW)
 	var buf bytes.Buffer
 	if isOpaque(dst) {
 		if err := jpeg.Encode(&buf, dst, &jpeg.Options{Quality: thumbJPEGQuality}); err != nil {
-			return nil, "", false
+			return nil, "", thumbGenFailed
 		}
 		ext = ".jpg"
 	} else {
 		if err := png.Encode(&buf, dst); err != nil {
-			return nil, "", false
+			return nil, "", thumbGenFailed
 		}
 		ext = ".png"
 	}
 	if origSize > 0 && int64(buf.Len()) >= origSize {
-		return nil, "", false
+		if animated {
+			return nil, "", thumbGenFailed
+		}
+		return nil, "", thumbGenSkip
 	}
-	return buf.Bytes(), ext, true
+	return buf.Bytes(), ext, thumbGenOK
+}
+
+func (c *thumbCache) decodeThumbSource(path string, f *os.File, bucket int) (image.Image, bool, thumbGenStatus) {
+	pixelLimit := c.decodePixelLimit()
+	switch {
+	case isGIFPath(path):
+		w, h, anim, ok := inspectGIF(f)
+		if !ok || w <= 0 || h <= 0 {
+			return nil, false, thumbGenFailed
+		}
+		if !anim && w <= bucket {
+			return nil, false, thumbGenSkip
+		}
+		if int64(w)*int64(h) > pixelLimit {
+			return nil, false, thumbGenFailed
+		}
+		img, ok := decodeGIFFirstFrame(f, pixelLimit)
+		if !ok {
+			return nil, false, thumbGenFailed
+		}
+		return img, anim, thumbGenOK
+	case isWebPPath(path):
+		info, ok := parseWebPInfo(f)
+		if !ok || info.width <= 0 || info.height <= 0 {
+			return nil, false, thumbGenFailed
+		}
+		if !info.animated && info.width <= bucket {
+			return nil, false, thumbGenSkip
+		}
+		if int64(info.width)*int64(info.height) > pixelLimit {
+			return nil, false, thumbGenFailed
+		}
+		img, ok := decodeWebPFirstFrame(f, pixelLimit)
+		if !ok {
+			return nil, false, thumbGenFailed
+		}
+		return img, info.animated, thumbGenOK
+	default:
+		cfg, format, err := image.DecodeConfig(f)
+		if err != nil || cfg.Width <= 0 || cfg.Height <= 0 {
+			return nil, false, thumbGenFailed
+		}
+		if cfg.Width <= bucket {
+			return nil, false, thumbGenSkip
+		}
+		if int64(cfg.Width)*int64(cfg.Height) > pixelLimit {
+			return nil, false, thumbGenFailed
+		}
+		if _, err := f.Seek(0, io.SeekStart); err != nil {
+			return nil, false, thumbGenFailed
+		}
+		if format == "gif" {
+			img, ok := decodeGIFFirstFrame(f, pixelLimit)
+			if !ok {
+				return nil, false, thumbGenFailed
+			}
+			return img, false, thumbGenOK
+		}
+		img, _, err := image.Decode(f)
+		if err != nil {
+			return nil, false, thumbGenFailed
+		}
+		return img, false, thumbGenOK
+	}
 }
 
 func isOpaque(img *image.NRGBA) bool {

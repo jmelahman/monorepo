@@ -114,6 +114,59 @@ func TestKeepReader(t *testing.T) {
 	}
 }
 
+func TestVideoMediaHelpersAndKeep(t *testing.T) {
+	for _, p := range []string{"clip.mp4", "CLIP.MP4", "demo.webm", "/tmp/a.WebM"} {
+		if IsImage(p) {
+			t.Errorf("IsImage(%q) = true, want false", p)
+		}
+		if !IsVideo(p) {
+			t.Errorf("IsVideo(%q) = false, want true", p)
+		}
+		if !IsMedia(p) {
+			t.Errorf("IsMedia(%q) = false, want true", p)
+		}
+	}
+	for _, p := range []string{"shot.png", "pic.JPG", "anim.gif", "still.webp"} {
+		if !IsImage(p) || IsVideo(p) || !IsMedia(p) {
+			t.Errorf("unexpected media flags for %q", p)
+		}
+	}
+	for _, p := range []string{"notes.txt", "clip.mov", "clip.mkv"} {
+		if IsImage(p) || IsVideo(p) || IsMedia(p) {
+			t.Errorf("unexpected media flags for %q", p)
+		}
+	}
+
+	s := New(t.TempDir())
+	mp4Data := []byte("\x00\x00\x00\x18ftypmp42\x00\x00\x00\x00mp42isom")
+	webmData := []byte("\x1a\x45\xdf\xa3webm-payload")
+
+	src := filepath.Join(t.TempDir(), "Demo Clip.MP4")
+	if err := os.WriteFile(src, mp4Data, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	kept, err := s.Keep("7", "coast", src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasSuffix(kept, "-Demo-Clip.mp4") {
+		t.Fatalf("kept = %q, want -Demo-Clip.mp4 suffix", kept)
+	}
+	got, err := s.KeepReader("7", "coast", "clip.webm", bytes.NewReader(webmData))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasSuffix(got, "-clip.webm") {
+		t.Fatalf("kept webm = %q, want -clip.webm suffix", got)
+	}
+	if _, err := s.KeepReader("7", "coast", "clip.mov", bytes.NewReader(mp4Data)); !errors.Is(err, ErrNotImage) {
+		t.Fatalf("mov err = %v, want ErrNotImage", err)
+	}
+	if _, err := s.KeepReader("7", "coast", "huge.mp4", bytes.NewReader(make([]byte, MaxBytes+1))); !errors.Is(err, ErrTooLarge) || !strings.Contains(err.Error(), "25 MiB") {
+		t.Fatalf("oversized mp4 err = %v, want ErrTooLarge mentioning 25 MiB", err)
+	}
+}
+
 func TestKeepFile(t *testing.T) {
 	s := New(t.TempDir())
 	src := filepath.Join(t.TempDir(), "still.png")

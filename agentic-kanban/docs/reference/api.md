@@ -595,11 +595,11 @@ Both close a ticket's open question without answering it: `{ "reason", "as" }`, 
 
 ### `POST /api/boards/{id}/files/{slug}/attach`
 
-Attaches a file to the ticket: `{ "path", "kind", "caption", "group", "as" }`. `path` must be absolute and name a regular file beneath the board's repo, its `worktree_root`, the server's worktrees directory, or its attachment store. Files are opened through `os.OpenRoot` (with `O_NONBLOCK` so FIFOs never block) to prevent check-then-open gaps; escaping symlinks, secret locations (`.ssh`, `.gnupg`, `.aws`, `.kube`, `.netrc`, `secrets.key`, `.env`), and any path outside those roots (including elsewhere in `<data dir>`) return `403` naming the allowed folders. Non-regular files and missing paths return `400`. An image up to 25 MiB is copied into `<data dir>/attachments/<board id>/<slug>/`; the attachment's `path` is the copy and `source` the original. Attaching the same `path` or `source` again replaces its entry. Returns the ticket.
+Attaches a file to the ticket: `{ "path", "kind", "caption", "group", "as" }`. `path` must be absolute and name a regular file beneath the board's repo, its `worktree_root`, the server's worktrees directory, or its attachment store. Files are opened through `os.OpenRoot` (with `O_NONBLOCK` so FIFOs never block) to prevent check-then-open gaps; escaping symlinks, secret locations (`.ssh`, `.gnupg`, `.aws`, `.kube`, `.netrc`, `secrets.key`, `.env`), and any path outside those roots (including elsewhere in `<data dir>`) return `403` naming the allowed folders. Non-regular files and missing paths return `400`. An image or video clip (`.mp4`, `.webm`) up to 25 MiB is copied into `<data dir>/attachments/<board id>/<slug>/`; the attachment's `path` is the copy and `source` the original. Video clips over 25 MiB return `413` with the size limit. Attaching the same `path` or `source` again replaces its entry. Returns the ticket.
 
 ### `POST /api/boards/{id}/files/{slug}/attach/upload`
 
-Uploads raw image bytes directly into `<data dir>/attachments/<board id>/<slug>/` and attaches the stored copy to the ticket, without the server opening any client-supplied host path. Used by the CLI inside sandboxed worker sessions whose private `--tmpfs /tmp` or agent scratch folders are not visible to the server. Accepts `Content-Type` `image/png`, `image/jpeg`, `image/webp`, `image/gif` or `application/octet-stream` (CORS-simple and JSON types return `415`) up to 25 MiB (larger bodies return `413`). Query parameters: required `name` (bare image filename, no separators or `..`), optional `source` (informational original path, at most 4096 bytes), `kind`, `caption`, `group`, `as`. Empty bodies, non-image names and invalid filenames return `400`. Returns the ticket.
+Uploads raw image or video bytes directly into `<data dir>/attachments/<board id>/<slug>/` and attaches the stored copy to the ticket, without the server opening any client-supplied host path. Used by the CLI inside sandboxed worker sessions whose private `--tmpfs /tmp` or agent scratch folders are not visible to the server. Accepts `Content-Type` `image/png`, `image/jpeg`, `image/webp`, `image/gif`, `video/mp4`, `video/webm` or `application/octet-stream` (CORS-simple and JSON types return `415`) up to 25 MiB (larger bodies return `413`). Query parameters: required `name` (bare image or video filename, no separators or `..`), optional `source` (informational original path, at most 4096 bytes), `kind`, `caption`, `group`, `as`. Empty bodies, unsupported names and invalid filenames return `400`. Returns the ticket.
 
 ### `POST /api/boards/{id}/files/{slug}/detach`
 
@@ -680,9 +680,9 @@ Lists the board's `.board/` tickets and any broken ticket files as `{ "tickets",
 
 Returns the ticket's `.board/` file with its `slug`, database `id` and `active_session_id` when one exists: notes, attachments, `needs_user` and history included. See [Ticket files](/guide/board-files#ticket-files).
 
-### `GET /api/boards/{id}/files/{slug}/attachments/{n}[?w=<px>&v=<hash>]`
+### `GET /api/boards/{id}/files/{slug}/attachments/{n}[?w=<px>&v=<hash>&thumb=1]`
 
-Serves the bytes of the ticket's attachment at index `n`. Only regular files ending in `.png`, `.jpg`, `.jpeg`, `.webp` or `.gif` are served. Others return 403. When `w` is given (a positive integer; non-numeric or `<= 0` returns 400), the server snaps up to the smallest fixed bucket (`160`, `320`, `640`, `960`, `1280`) and serves a cached downscaled thumbnail without upscaling; widths above `1280`, images already `<= w`, GIFs, WebP and undecodable or oversized images fall back to the original. When `v` matches the file's current content `hash`, the response is cached long-term (`private, max-age=31536000, immutable`); otherwise it uses `private, max-age=60`.
+Serves the bytes of the ticket's attachment at index `n` with byte-range support (`Accept-Ranges: bytes`, `206 Partial Content`). Only regular files ending in `.png`, `.jpg`, `.jpeg`, `.webp`, `.gif`, `.mp4` or `.webm` are served; others return `403`. Video clips set `video/mp4` / `video/webm` and skip the thumbnail decoder even when `w` is supplied. For images (including plain WebP and animated GIF/WebP, decoded from their first frame), when `w` is given (a positive integer; non-numeric or `<= 0` returns `400`), the server snaps up to the smallest fixed bucket (`160`, `320`, `640`, `960`, `1280`) and serves a cached downscaled thumbnail without upscaling. When `v` matches the file's current content `hash` and either no `w` was requested or a thumbnail was served, the response uses `private, max-age=31536000, immutable`; any `w` fallback to the original always uses `private, max-age=60`. When `thumb=1` is set and thumbnail generation fails on a file larger than 256 KiB, the server returns `422` with `private, max-age=60` instead of sending the full original.
 
 ### `DELETE /api/boards/{id}/files/{slug}/attachments/{n}[?as=<actor>]`
 
@@ -690,7 +690,7 @@ Removes the ticket's attachment at index `n`, as `detach` does (a `detached` his
 
 ### `GET /api/boards/{id}/progress?caption=<caption>`
 
-Lists the captioned image attachments across the board's tickets, archived ones included, oldest first: `[{ "slug", "title", "index", "caption", "group", "added", "width", "height", "hash" }]`. `index` is the attachment's index for the route above; `width`, `height` and `hash` (content token for `?v=`) are omitted when unavailable. `caption` keeps only those with that caption, ignoring case. Attachments whose file no longer exists are left out; the ticket still lists them.
+Lists the captioned image and video attachments across the board's tickets, archived ones included, oldest first: `[{ "slug", "title", "index", "caption", "group", "added", "width", "height", "hash", "media", "no_thumb" }]`. `index` is the attachment's index for the route above; `width`, `height` and `hash` (content token for `?v=`) are omitted when unavailable. `media` is `"video"` for `.mp4`/`.webm` clips, `"animated"` for animated GIF/WebP clips, and omitted for stills. `no_thumb` is `true` when thumbnail generation is known to fail so tiles can render a placeholder without downloading the original. `caption` keeps only those with that caption, ignoring case. Attachments whose file no longer exists are left out; the ticket still lists them.
 
 ### `GET /api/boards/{id}/research`
 
@@ -702,7 +702,7 @@ Returns one research report: `{ "slug", "title", "updated_at", "markdown" }`. Th
 
 ### `GET /api/jobs/{id}/outputs/{n}`
 
-Serves the job's output at index `n` of its `outputs`, with the same image-only rule as attachments.
+Serves the job's output at index `n` of its `outputs`, with the same image/video rule as attachments.
 
 The routes in this section answer 404 for a board that keeps no `.board/` files. Ticket and research slugs in `/{slug}` routes must match `^[a-z0-9][a-z0-9-]*$`; an invalid slug returns 400.
 

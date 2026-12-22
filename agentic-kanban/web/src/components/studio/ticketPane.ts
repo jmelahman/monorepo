@@ -7,6 +7,7 @@ import type {
   TaskRun,
   TicketProgress,
 } from "@/api/client";
+import { isImagePath, isVideoPath } from "@/media";
 import { type AgentStateSession, type AgentTone, agentState } from "./agentState";
 
 const LIVE_SESSION_STATUSES: ReadonlySet<string> = new Set([
@@ -164,8 +165,6 @@ export function shortTime(at: string): string {
   return s;
 }
 
-const IMAGE_EXT_RE = /\.(png|jpe?g|webp|gif)$/i;
-
 type PickedStill = {
   index: number;
   attachment: FileAttachment;
@@ -180,8 +179,11 @@ export type StillPair = {
 
 function isStillAttachment(att: FileAttachment): boolean {
   const kind = (att.kind ?? "").trim().toLowerCase();
+  if (isVideoPath(att.path)) {
+    return kind === "" || kind === "still" || kind === "clip" || kind === "video";
+  }
   if (kind !== "" && kind !== "still") return false;
-  return IMAGE_EXT_RE.test(att.path);
+  return isImagePath(att.path);
 }
 
 function baseName(path: string): string {

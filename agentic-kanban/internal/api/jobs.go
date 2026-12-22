@@ -153,7 +153,7 @@ func (h *handlers) jobOutput(w http.ResponseWriter, r *http.Request) {
 	if !filepath.IsAbs(p) {
 		p = filepath.Join(j.Dir, p)
 	}
-	h.serveImageFile(w, r, p)
+	h.serveMediaFile(w, r, p)
 }
 
 // jobLog serves the job's log from ?offset= on. X-Log-Offset is where the

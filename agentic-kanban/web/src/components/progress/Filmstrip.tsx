@@ -1,8 +1,11 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
+import { videoFirstFrameUrl } from "@/media";
 import { StillCheckbox, stillSelectedClass, useStillSelect } from "./Selection";
 import {
   type BoardProgressStill,
   FILMSTRIP_THUMB_CSS_WIDTH,
+  isClipStill,
+  isVideoStill,
   stillKey,
   stillThumbUrl,
   versionLabel,
@@ -87,7 +90,11 @@ function FilmstripFrame({
   onBroken: (item: BoardProgressStill) => void;
 }) {
   const { selecting, selected, onClick } = useStillSelect(item);
+  const [thumbFailed, setThumbFailed] = useState(false);
   const vName = versionLabel(item.still, idx);
+  const isVideo = isVideoStill(item.still);
+  const isClip = isClipStill(item.still);
+  const showPlaceholder = !isVideo && (item.still.no_thumb || thumbFailed);
   return (
     <li className="group relative shrink-0">
       <button
@@ -110,15 +117,49 @@ function FilmstripFrame({
               : "border-border text-fg-muted hover:border-border-strong hover:text-fg"
         } ${selecting ? "cursor-pointer" : ""} ${selected ? stillSelectedClass : ""}`}
       >
-        <div className="aspect-video w-full overflow-hidden bg-[#0a0a0a]">
-          <img
-            src={stillThumbUrl(item, FILMSTRIP_THUMB_CSS_WIDTH)}
-            alt={`${item.still.caption} (${vName})`}
-            loading="lazy"
-            decoding="async"
-            onError={() => onBroken(item)}
-            className="h-full w-full object-contain"
-          />
+        <div className="relative aspect-video w-full overflow-hidden bg-[#0a0a0a]">
+          {isVideo ? (
+            <>
+              <video
+                src={videoFirstFrameUrl(stillThumbUrl(item, FILMSTRIP_THUMB_CSS_WIDTH))}
+                preload="metadata"
+                muted
+                playsInline
+                aria-label={`${item.still.caption} (${vName}) clip`}
+                onError={() => onBroken(item)}
+                className="h-full w-full object-contain"
+              />
+              <span
+                aria-hidden
+                className="pointer-events-none absolute right-1 bottom-1 bg-black/75 px-1 font-mono text-[10px] text-fg-soft"
+              >
+                ▶
+              </span>
+            </>
+          ) : showPlaceholder ? (
+            <span className="flex h-full w-full items-center justify-center px-2 text-center font-mono text-[10px] text-fg-dim">
+              {isClip ? "▶ Clip" : "No preview"}
+            </span>
+          ) : (
+            <>
+              <img
+                src={stillThumbUrl(item, FILMSTRIP_THUMB_CSS_WIDTH)}
+                alt={`${item.still.caption} (${vName})`}
+                loading="lazy"
+                decoding="async"
+                onError={() => setThumbFailed(true)}
+                className="h-full w-full object-contain"
+              />
+              {isClip && (
+                <span
+                  aria-hidden
+                  className="pointer-events-none absolute right-1 bottom-1 bg-black/75 px-1 font-mono text-[10px] text-fg-soft"
+                >
+                  ▶
+                </span>
+              )}
+            </>
+          )}
         </div>
         <div className="flex items-center gap-1.5 px-2 py-1.5 font-mono text-[12px]">
           <span className="min-w-0 flex-1 truncate">{vName}</span>

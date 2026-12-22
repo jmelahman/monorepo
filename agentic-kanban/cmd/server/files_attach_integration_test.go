@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/jmelahman/kanban/internal/attachstore"
 	"github.com/jmelahman/kanban/internal/board"
 	"github.com/jmelahman/kanban/internal/db"
 	"github.com/jmelahman/kanban/internal/kanbantest"
@@ -261,5 +262,124 @@ func TestFilesCLIAttachUploadsWorkerScratchImage(t *testing.T) {
 	}
 	if _, err := runNoRoot("attach", tk.Slug, otherShot); err == nil {
 		t.Fatal("file inside kanban data dir should be refused")
+	}
+}
+
+func TestFilesCLIAttachUploadsWorkerScratchVideo(t *testing.T) {
+	env := kanbantest.New(t)
+	ctx := context.Background()
+	b := &db.Board{Name: "Video CLI", Slug: "video-cli", RepoPath: env.RepoPath, BaseBranch: "main", WorktreeRoot: t.TempDir()}
+	if err := env.Store.CreateBoard(ctx, b); err != nil {
+		t.Fatal(err)
+	}
+	fs, err := board.Init(env.RepoPath, board.Board{Name: "Video CLI", Columns: []string{"Doing", "Done"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	tk, err := fs.Create(board.Ticket{Title: "Demo clip", Column: "Doing"}, "director")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cols, err := env.Store.ListColumns(ctx, b.ID)
+	if err != nil || len(cols) == 0 {
+		t.Fatalf("list columns: %v (len=%d)", err, len(cols))
+	}
+	dbTk := &db.Ticket{BoardID: b.ID, ColumnID: cols[0].ID, Title: tk.Title, Slug: tk.Slug}
+	if err := env.Store.CreateTicket(ctx, dbTk); err != nil {
+		t.Fatal(err)
+	}
+	sess := &db.Session{TicketID: dbTk.ID, WorktreePath: t.TempDir(), BranchName: "kanban/video-cli/demo-clip", Status: db.SessionStatusWorking}
+	if err := env.Store.UpsertSession(ctx, sess); err != nil {
+		t.Fatal(err)
+	}
+
+	home := t.TempDir()
+	for k, v := range map[string]string{
+		"HOME": home, "KANBAN_DATA_DIR": env.Dir,
+		"KANBAN_URL": "", "KANBAN_API_URL": env.Server.URL,
+		"KANBAN_BOARD_ID":   strconv.FormatInt(b.ID, 10),
+		"KANBAN_SESSION_ID": strconv.FormatInt(sess.ID, 10),
+		"KANBAN_ACTOR":      "worker",
+	} {
+		t.Setenv(k, v)
+	}
+	t.Chdir(t.TempDir())
+
+	runNoRoot := func(args ...string) (string, error) {
+		cmd := filesCmd()
+		var out bytes.Buffer
+		cmd.SetOut(&out)
+		cmd.SetErr(&out)
+		cmd.SetArgs(args)
+		err := cmd.Execute()
+		return out.String(), err
+	}
+
+	mp4 := []byte("\x00\x00\x00\x18ftypmp42\x00\x00\x00\x00mp42isom-clip")
+	webm := []byte("\x1a\x45\xdf\xa3webm-clip")
+
+	scratchDir := filepath.Join(home, ".cache", "agentic-kanban", "scratch", tk.Slug)
+	if err := os.MkdirAll(scratchDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	mp4Path := filepath.Join(scratchDir, "demo.mp4")
+	webmPath := filepath.Join(scratchDir, "demo.webm")
+	if err := os.WriteFile(mp4Path, mp4, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(webmPath, webm, 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	if out, err := runNoRoot("attach", tk.Slug, mp4Path, "--caption", "demo mp4"); err != nil {
+		t.Fatalf("attach scratch mp4 failed: %v\n%s", err, out)
+	}
+	if out, err := runNoRoot("attach", tk.Slug, webmPath, "--caption", "demo webm"); err != nil {
+		t.Fatalf("attach scratch webm failed: %v\n%s", err, out)
+	}
+
+	showOut, err := runNoRoot("show", tk.Slug, "--json")
+	if err != nil {
+		t.Fatalf("show failed: %v\n%s", err, showOut)
+	}
+	var got ticketJSON
+	if err := json.Unmarshal([]byte(showOut), &got); err != nil {
+		t.Fatal(err)
+	}
+	if len(got.Attachments) != 2 {
+		t.Fatalf("attachments = %+v, want 2", got.Attachments)
+	}
+	storePrefix := filepath.Join(env.Dir, "attachments", strconv.FormatInt(b.ID, 10), tk.Slug) + string(filepath.Separator)
+	for i, wantSrc := range []string{mp4Path, webmPath} {
+		att := got.Attachments[i]
+		if !strings.HasPrefix(att.Path, storePrefix) || att.Source != wantSrc {
+			t.Fatalf("attachment[%d] = %+v, want copy under %s with source %s", i, att, storePrefix, wantSrc)
+		}
+	}
+
+	// Refused: another ticket's shared scratch folder.
+	otherMP4 := filepath.Join(home, ".cache", "agentic-kanban", "scratch", "other-ticket", "demo.mp4")
+	if err := os.MkdirAll(filepath.Dir(otherMP4), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(otherMP4, mp4, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := runNoRoot("attach", tk.Slug, otherMP4); err == nil {
+		t.Fatal("another ticket's scratch mp4 should be refused")
+	}
+
+	// Refused: oversized clip in scratch reports a clear size limit error.
+	bigMP4 := filepath.Join(scratchDir, "huge.mp4")
+	f, err := os.Create(bigMP4)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.Truncate(attachstore.MaxBytes + 1); err != nil {
+		t.Fatal(err)
+	}
+	_ = f.Close()
+	if _, err := runNoRoot("attach", tk.Slug, bigMP4); err == nil || !strings.Contains(err.Error(), "25 MiB") {
+		t.Fatalf("oversized scratch mp4 err = %v, want clear error mentioning 25 MiB", err)
 	}
 }
