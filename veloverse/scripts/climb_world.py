@@ -1277,9 +1277,12 @@ def road_material():
 # and milky on Vael and the Moor (v101/v102 reviews): warmer, a little darker.
 # (0.47, 0.42, 0.35) read chalky on the coast (v106), and 17% darker moved the sunlit path's
 # pixels only 2-4% (v108): it sits in the tonemapper's shoulder, so steps must be big.
-PATH_TINT = (0.55, 0.40, 0.26)
-# Crisp compacted rocky dirt & gravel relief (upgraded to 4K Megascans rocky_forest_path).
-PATH_RELIEF = 0.85
+# For PATH_SCAN, whose mean is about twice as bright as rocky_forest_path's: the same dirt brown.
+PATH_TINT = (0.34, 0.27, 0.19)
+# A stony dirt path that tiles. The Megascans rocky_forest_path before it is an atlas: its scan is
+# islands with blurred padding between them, which tiled down the path as smears.
+PATH_SCAN, PATH_TILE = "forest_ground_04", 200.0  # Poly Haven set, cm a repeat
+PATH_RELIEF = 1.0
 PATH_EDGE_RELIEF = 0.55
 PATH_GRAVEL = 0.42  # the gravel patches' share of colour and relief
 PATH_GROUND_SHARE = 0.18  # subtle biome tinting without washing out 4K dirt/pebble detail
@@ -1287,8 +1290,8 @@ PATH_GROUND_SHARE = 0.18  # subtle biome tinting without washing out 4K dirt/peb
 PATH_HALF = 1.2
 # The bank skirt past the path's edge, times the ground's colour there (see path_material).
 PATH_BANK_SHADE = 0.7  # 0.5 drew a dark band along the dunes' and the roundabout's tracks (v108)
-# Its loose edge: darker damp gravel matching rocky_forest_path (0.36 read bright peach).
-PATH_EDGE = (0.15, 0.12, 0.09)
+# Its loose edge: darker damp gravel matching the dirt (0.36 read bright peach).
+PATH_EDGE = (0.28, 0.2, 0.19)
 
 
 PATH_INSTANCE = "MI_ClimbPath"
@@ -1332,23 +1335,19 @@ def path_material():
     if saved is not None:
         return saved
     g = lib.Graph("M_ClimbPath", f"{FOLDER}/Road")
-    d, n, m = (island.ms_texture("forest", "rocky_forest_path", k) for k in ("D", "N", "M"))
-    gd, gn = (island.ms_texture("shared", "gravel_on_soil", k) for k in ("D", "N"))
-    # Two crisp scales of the 4K Megascans rocky_forest_path scan so no tiling grid shows.
-    uv, uv2 = g.world_uv(120.0), g.world_uv(290.0, (0.37, 0.11))
-    mix = g.world_noise(0.01, 0.0, 1.0, 2)
-    colour = g.lerp(
-        g.mask(g.sample(d, uv), "rgb"), g.mask(g.sample(d, uv2), "rgb"), g.mul(mix, 0.5)
-    )
-    # The relief from both scales too, then flattened toward straight up.
-    normal = g.lerp(
-        g.mask(g.sample(n, uv, "normal"), "rgb"),
-        g.mask(g.sample(n, uv2, "normal"), "rgb"),
-        g.mul(mix, 0.5),
-    )
-    masks = g.sample(m, uv, "masks")
-    gravel = g.saturate(g.mul(g.add(g.world_noise(0.006, 0.0, 1.0, 3), -0.55), 3.0))
-    guv = g.world_uv(150.0, (0.21, 0.63))
+    gd, gn, gm = (island.ms_texture("shared", "gravel", k) for k in ("D", "N", "M"))
+    # One scale, in stretches a metre or two long that each take the scan from another place, so
+    # no tiling grid shows. Averaging two scales instead halved the pebbles' contrast.
+    a = g.texture_set(PATH_SCAN, PATH_TILE)
+    b = g.texture_set(PATH_SCAN, PATH_TILE, offset=(0.37, 0.61))
+    stretch = g.saturate(g.mul(g.add(g.world_noise(0.01, 0.0, 1.0, 2), -0.5), 12.0))
+    scan = g.blend_sets(a, b, stretch)
+    colour, normal = scan["diff"], scan["nor"]
+    guv = g.world_uv(island.tile_cm("shared", "gravel"), (0.21, 0.63))
+    # Gravel in patches whose edges are the stones' own, by the scan's height, not a soft fade.
+    stones = g.add(g.mask(g.sample(gm, guv, "masks"), "b"), -0.5)
+    gravel = g.mul(g.add(g.world_noise(0.006, 0.0, 1.0, 3), -0.6), 3.0)
+    gravel = g.saturate(g.mul(g.add(gravel, stones), 3.0))
     # The gravel patches at 0.7 printed as round embossed blobs down the path (v104): a trace.
     share = g.param("gravel share", PATH_GRAVEL)
     colour = g.lerp(colour, g.mask(g.sample(gd, guv), "rgb"), g.mul(gravel, share))
@@ -1400,7 +1399,7 @@ def path_material():
     colour = g.lerp(colour, g.mul(colour, g.param("bank shade", PATH_BANK_SHADE)), bank)
     rough = g.lerp(rough, g.const(1.0), bank)
     colour, rough, normal = _wet_road(g, colour, rough, normal, wet_rough=0.3)
-    g.output(colour, normal, rough, specular=0.25, ao=g.mask(masks, "r"))
+    g.output(colour, normal, rough, specular=0.25)
     g.material.set_editor_property("used_with_nanite", True)
     return g.finish()
 
@@ -1413,6 +1412,7 @@ TRAIL_CONCRETE = (0.13, 0.127, 0.12)  # 0.34 and 0.24 read as white under the hu
 TRAIL_RUBBER = (0.045, 0.047, 0.052)  # 0.026-0.036 read as black tape beside the concrete (v97)
 TRAIL_SHOULDER = 0.45  # m, each side
 TRAIL_YELLOW = (0.62, 0.4, 0.03)
+TRAIL_SKIRT_SHADE = 0.6  # the bank past its edge, times the ground's colour there
 TRAIL_SLAB = 3.0  # m between saw-cut joints
 # Its surface: Poly Haven's brushed_concrete, world-mapped at two scales so neither repeats. As a
 # flat mottled constant it read as sterile grey slabs with no aggregate, wear or grime (v203,
@@ -1511,6 +1511,11 @@ def trail_material():
     paint = g.mul(paint, g.saturate(wear))
     colour = g.lerp(colour, g.const(TRAIL_YELLOW), paint)
     rough = g.lerp(rough, g.const(0.6), paint)
+    # Past the deck the mesh's skirt runs down to the lawn: the ground's own colour, shaded. As
+    # rubber it met the grass in a wavy dark lip.
+    skirt = g.saturate(g.mul(g.add(across, -(half + 0.01)), 40.0))
+    colour = g.lerp(colour, g.mul(_rvt_colour(g), TRAIL_SKIRT_SHADE), skirt)
+    rough = g.lerp(rough, g.const(1.0), skirt)
     colour, rough, normal = _wet_road(g, colour, rough, normal, wet_rough=0.18)
     g.output(colour, normal, rough=rough, specular=0.25, metallic=0.0)
     g.material.set_editor_property("used_with_nanite", True)
@@ -2082,6 +2087,7 @@ def feature_material_steps(out):
             "concrete": "M_FeatureConcrete",
             "warm_glass": "M_FeatureWarmGlass",
             "asphalt": "M_FeatureAsphalt",
+            "promenade": "M_FeaturePromenade",
         }
         saved = {"guardrail": _saved(f"{folder}/M_FeatureGuardrail")}
         for slot in spec["paints"]:
@@ -2116,6 +2122,10 @@ def feature_material_steps(out):
             continue
         if slot == "asphalt":
             out[slot] = _feature_asphalt(folder)
+            yield
+            continue
+        if slot == "promenade":
+            out[slot] = _feature_promenade(folder)
             yield
             continue
         out[slot] = lib.instance(
@@ -2177,6 +2187,62 @@ def _feature_concrete(folder):
     colour = g.mul(colour, g.world_noise(0.0025, 0.75, 1.05, 3))
     colour = g.mul(colour, g.mask(g.param("Tint", (0.84, 0.93, 1.07)), "rgb"))
     g.output(colour, rough=g.saturate(g.add(rough, 0.1)), specular=0.4)
+    return g.finish(two_sided=True)
+
+
+# The lakefront's slabs (make_features' "promenade" slot): U across and V along each slab in
+# metres from its corner, vertex colour R a random shade, G 1 at a worn nosing, B 1 at the lawn.
+# As one box-mapped sheet of concrete the 5.7 m walk read as a bare slab.
+SLAB = (1.9, 3.0)  # m, make_features.SLAB_WIDE and SLAB_LONG
+SLAB_TONE = (0.145, 0.142, 0.134)  # linear; the scan's own mean is TRAIL_SCAN_MEAN
+
+
+def _feature_promenade(folder):
+    g = lib.Graph("M_FeaturePromenade", folder)
+    coord = g.node(unreal.MaterialExpressionTextureCoordinate)
+    vertex = g.node(unreal.MaterialExpressionVertexColor)
+    shade, nosing, lawn = (g.mask(vertex, c) for c in "rgb")
+    # Each slab takes the scan from its own place, so the finish breaks at the joints as cast
+    # slabs do and the walk has no repeat.
+    place = g.add(coord, g.mul(shade, g.mask(g.const((7.3, 3.1, 0.0)), "rg")))
+    scan = g.texture_set(TRAIL_SCAN[0], 0, uv=g.mul(place, 1.0 / 1.9))
+    tone = tuple(c / m for c, m in zip(SLAB_TONE, TRAIL_SCAN_MEAN, strict=True))
+    colour = g.mul(g.mul(scan["diff"], g.const(tone)), g.add(g.mul(shade, 0.3), 0.85))
+    normal = g.lerp(scan["nor"], g.const((0.0, 0.0, 1.0)), g.const(0.2))
+    rough = scan["rough"]
+
+    def to_edge(channel, size):
+        """Metres to the slab's nearer joint across `channel`."""
+        at = g.mask(coord, channel)
+        return g.op(unreal.MaterialExpressionMin, at, g.add(g.mul(at, -1.0), size))
+
+    gap = g.op(unreal.MaterialExpressionMin, to_edge("r", SLAB[0]), to_edge("g", SLAB[1]))
+    blotch = g.world_noise(0.008, 0.0, 1.0, 3)
+    # Stains: old spills and leaf tannin in blotches a metre or so across, some slabs only.
+    stain = g.saturate(g.mul(g.add(blotch, -0.52), 5.0))
+    colour = g.lerp(colour, g.mul(colour, g.const((0.62, 0.57, 0.5))), g.mul(stain, 0.7))
+    # Dirt gathers a hand's width along the joints, and along the lawn's edging.
+    grime = g.mul(g.saturate(g.mul(g.add(gap, -0.2), -5.0)), g.add(g.mul(blotch, 0.8), 0.2))
+    grime = g.saturate(g.add(grime, g.mul(lawn, 0.5)))
+    colour = g.lerp(colour, g.mul(colour, g.const((0.55, 0.5, 0.42))), g.mul(grime, 0.75))
+    # The nosings over the water are knocked about: chipped to paler, rougher aggregate where the
+    # scan is high.
+    grain = g.op(unreal.MaterialExpressionDotProduct, scan["diff"], g.const((2.3, 4.5, 0.85)))
+    worn = g.saturate(g.mul(g.add(nosing, -0.93), 14.0))
+    chips = g.mul(worn, g.saturate(g.mul(g.add(grain, -0.95), 6.0)))
+    colour = g.lerp(colour, g.mul(colour, 1.5), chips)
+    # Green-black weed on the lowest steps, near the waterline (z = 0).
+    height = g.mask(g.node(unreal.MaterialExpressionWorldPosition), "b")
+    weed = g.saturate(g.mul(g.add(g.add(height, g.mul(blotch, 60.0)), -130.0), -1.0 / 70))
+    colour = g.lerp(colour, g.const((0.022, 0.026, 0.014)), g.mul(weed, 0.8))
+    # The joints: 14 mm, dark with packed dirt.
+    joint = g.saturate(g.mul(g.add(gap, -0.007), -250.0))
+    colour = g.lerp(colour, g.const((0.022, 0.019, 0.015)), joint)
+    normal = g.lerp(normal, g.const((0.0, 0.0, 1.0)), joint)
+    rough = g.lerp(rough, g.const(1.0), g.saturate(g.add(joint, grime)))
+    colour, rough, normal = _wet_road(g, colour, rough, normal, wet_rough=0.18)
+    g.output(colour, normal, g.saturate(rough), specular=0.3)
+    g.material.set_editor_property("used_with_nanite", True)
     return g.finish(two_sided=True)
 
 

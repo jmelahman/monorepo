@@ -48,6 +48,7 @@ MS = "/Game/Megascans"
 ROAD_HALF = 3.2  # m, make_island.ROAD_HALF: the bridge deck's road
 PAINTS = {
     "concrete": [0.42, 0.41, 0.38, 0.85, 0.0],
+    "promenade": [0.145, 0.142, 0.134, 0.85, 0.0],  # climb_world._feature_promenade
     "joint": [0.16, 0.155, 0.145, 0.95, 0.0],  # the sidewalk's tooled joints
     "gravel": [0.055, 0.048, 0.042, 0.95, 0.0],
     "white": [0.78, 0.79, 0.78, 0.45, 0.0],
@@ -569,6 +570,15 @@ class Road:
         shore = [np.array(run["xyz"], float)[:, :2] for run in self.lakefront]
         self.shore = cKDTree(np.vstack(shore)) if shore else None
         self.cliffs = r.get("cliffs", [])
+        # Each junction's pad, as (x, y, reach) m: its middle and its furthest curb point.
+        self.pads = [
+            (
+                *j["xyz"][:2],
+                max(math.dist(j["xyz"][:2], p[:2]) for p in j["curb"]),
+            )
+            for j in r.get("junctions", {}).values()
+            if j.get("curb")
+        ]
         hub = r.get("routes", {}).get("harbour")
         self.hub = np.array(hub, dtype=float) if hub else None
         ha = r.get("hub_asphalt")
@@ -2010,19 +2020,104 @@ REVETMENT = [
     (1.7, -5.0),
 ]
 REVET_PIECE = 200.0  # m of steps to a mesh
+# Its surface is climb_world's "promenade" slot, every slab with its own UVs (m from its corner)
+# and vertex colour: R a random shade, G 1 at the worn nosings over the water, B 1 at the lawn.
+SLAB_LONG = 3.0  # m along the walk, a mesh row each: as long as the trail's slabs
+SLAB_WIDE = 1.9  # m across: the 5.7 m promenade in three
+# The steps' and edging's U starts here, clear of both of the slab's long joints.
+SLAB_INSET = 0.35
+# A flush concrete edging along the trail's lawn side. The trail's bank skirt meets the lawn at
+# about 22 degrees, 2.05 m out, so the lawn's few cm of unevenness drew the seam as a wavy lip.
+# This covers the skirt until it is under the lawn, and its upright face makes the seam straight.
+EDGING = [(1.74, -0.015), (2.15, -0.03), (2.15, -0.5)]
+EDGING_CLEAR = 1.95  # m: no edging nearer than this to a road's centre (its own is 2.15 away)
+
+
+def _slab_strips():
+    """The promenade and its steps as strips of slabs: [(two (across, up) m, their U m, their
+    nosing wear)], from the trail out to the water."""
+    first, last = REVETMENT[0], REVETMENT[1]
+    n = round((last[0] - first[0]) / SLAB_WIDE)
+    cuts = [first[0] + SLAB_WIDE * k for k in range(n)] + [last[0]]
+    strips = [
+        (((a, first[1]), (b, first[1])), (0.0, SLAB_WIDE), (0.0, float(b == last[0])))
+        for a, b in itertools.pairwise(cuts)
+    ]
+    for a, b in itertools.pairwise(REVETMENT[1:-1]):
+        size = math.dist(a, b)
+        riser = a[0] == b[0]
+        # A riser is worn at its top, a tread at its outer edge.
+        strips.append(
+            ((a, b), (SLAB_INSET, SLAB_INSET + size), (1.0, 0.0) if riser else (0.0, 1.0))
+        )
+    return strips
+
+
+def _lay_slabs(part, path, side, strips, rng, lawn=(0.0, 0.0), skip=None):
+    """Lays `strips` (see _slab_strips) along `path` (cm), on its `side`: one slab to each strip
+    between two path points, unless `skip` says that row is left out."""
+    path = np.asarray(path, float)
+    ahead = np.empty_like(path[:, :2])
+    ahead[1:-1] = path[2:, :2] - path[:-2, :2]
+    ahead[0], ahead[-1] = path[1, :2] - path[0, :2], path[-1, :2] - path[-2, :2]
+    ahead /= np.linalg.norm(ahead, axis=1)[:, None]
+    out = np.stack([-ahead[:, 1], ahead[:, 0]], axis=1) * side
+
+    def at(i, across, up):
+        x, y = path[i, :2] + out[i] * across * 100
+        return (float(x), float(y), float(path[i, 2] + up * 100))
+
+    for i in range(len(path) - 1):
+        if skip is not None and skip[i]:
+            continue
+        for (a, b), (u0, u1), (w0, w1) in strips:
+            corners = [at(i, *a), at(i, *b), at(i + 1, *b), at(i + 1, *a)]
+            # Outward is up for a tread and away from the trail for a riser.
+            n = _cross(_sub(corners[1], corners[0]), _sub(corners[3], corners[0]))
+            face_out = (*(out[i] * abs(b[1] - a[1])), abs(b[0] - a[0]))
+            shade = float(rng.random())
+            uvs = [(u0, 0.0), (u1, 0.0), (u1, SLAB_LONG), (u0, SLAB_LONG)]
+            wear = [(w0, lawn[0]), (w1, lawn[1]), (w1, lawn[1]), (w0, lawn[0])]
+            if _dot(n, face_out) < 0:
+                corners, uvs, wear = corners[::-1], uvs[::-1], wear[::-1]
+                n = tuple(-v for v in n)
+            part.quad(
+                *(
+                    part.vertex(p, n, uv, (shade, *w, 1.0))
+                    for p, uv, w in zip(corners, uvs, wear, strict=True)
+                )
+            )
+
+
+def _edging_gaps(road, xyz, side):
+    """Which 3 m rows of the lawn's edging another road crosses."""
+    ahead = np.gradient(xyz[:, :2], axis=0)
+    ahead /= np.linalg.norm(ahead, axis=1)[:, None]
+    lawn = np.stack([ahead[:, 1], -ahead[:, 0]], axis=1) * side
+    edge = xyz[:, :2] + lawn * EDGING[-1][0]
+    near = np.asarray(road.dist(edge[:, 0], edge[:, 1])) < EDGING_CLEAR
+    for x, y, reach in road.pads:
+        near |= np.hypot(xyz[:, 0] - x, xyz[:, 1] - y) < reach
+    return near[:-1] | near[1:]
 
 
 def revetment(out, road):
-    """The Lakefront's promenade and steps along routes.json "lakefront" (see REVETMENT)."""
+    """The Lakefront's promenade, steps and lawn edging along routes.json "lakefront" (see
+    REVETMENT and EDGING)."""
     if not road.lakefront:
         return
+    rng = np.random.default_rng(606)
+    slabs = _slab_strips()
+    top, foot = math.dist(*EDGING[:2]), math.dist(*EDGING[1:])
+    edging = [
+        ((EDGING[0], EDGING[1]), (SLAB_INSET, SLAB_INSET + top), (0.0, 0.0)),
+        ((EDGING[1], EDGING[2]), (SLAB_INSET, SLAB_INSET + foot), (0.0, 0.0)),
+    ]
+    gaps = 0
     out.group("Lakefront", cull=0)
     pieces = 0
     for run in road.lakefront:
         xyz, side = np.array(run["xyz"], dtype=float), float(run["side"])
-        profile = [(side * a * 100, u * 100) for a, u in REVETMENT]
-        if side < 0:
-            profile = profile[::-1]
         # Exact multiple of stride 3 so adjacent chunks share their end/start vertex (fixes the
         # 2 m black gap every 200 m along the Chicago Lakefront promenade).
         step = (int(REVET_PIECE) // 3) * 3
@@ -2033,11 +2128,18 @@ def revetment(out, road):
             o = pts[0]
             local = [((x - o[0]) * 100, (y - o[1]) * 100, (z - o[2]) * 100) for x, y, z in pts]
             mesh = gltf_writer.Mesh()
-            sweep(mesh.part("concrete"), local, profile, closed=True)
+            part = mesh.part("promenade")
+            _lay_slabs(part, local, side, slabs, rng)
+            skip = _edging_gaps(road, pts, side)
+            gaps += int(skip.sum())
+            _lay_slabs(part, local, -side, edging, rng, lawn=(0.0, 1.0), skip=skip)
             out.gltf(f"revet_{pieces}", mesh)
             out.add("Lakefront", f"revet_{pieces}", o[0], o[1], o[2], mark=(200, 195, 180))
             pieces += 1
-    print(f"revetment: {len(road.lakefront)} runs, {pieces} pieces", flush=True)
+    print(
+        f"revetment: {len(road.lakefront)} runs, {pieces} pieces, {gaps} edging rows left open",
+        flush=True,
+    )
 
 
 # Big Sur's cliff faces (make_world_level's cliff_cut): rock slabs every CLIFF_EVERY m along a
