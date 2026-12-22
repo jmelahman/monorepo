@@ -235,6 +235,70 @@ int main()
 		// And the keeps never un-finish anything the history still says.
 		const std::vector<std::string> Union = KeepGoals(GoalsDone(ThreeClimbs, {}, 1000000000LL), Saved);
 		Check(Union == Kept, "the history's word and the keeps agree");
+
+		// MergeKeptGoals reports whether the profile's keeps actually grew, and never drops or
+		// duplicates an entry.
+		std::vector<std::string> ProfileKeeps;
+		Check(MergeKeptGoals(ProfileKeeps, Kept), "syncing a newly finished goal mutates keeps");
+		Check(ProfileKeeps == Kept, "synced keeps match what the rides finished");
+		Check(!MergeKeptGoals(ProfileKeeps, Kept), "re-syncing the same goal is a no-op");
+		Check(!MergeKeptGoals(ProfileKeeps, {}), "syncing an empty history keeps saved goals");
+		Check(ProfileKeeps == Kept, "kept goals remain intact after rides disappear");
+		std::vector<std::string> WithMore = Kept;
+		WithMore.push_back("climb_1000m");
+		Check(MergeKeptGoals(ProfileKeeps, WithMore), "syncing an additional goal reports a change");
+		Check(ProfileKeeps == WithMore, "old and new keeps are both present");
+	}
+
+	// ---- Review diff: syncing between save and review can't swallow an announcement ---------------
+	{
+		const std::vector<FGoalRide> BeforeRides = {
+		    Ride("Harbour Isle", 5.0, 40.0, {"First Climb"}),
+		    Ride("Greenwood Loop", 5.0, 40.0, {"Second Climb"}),
+		};
+		std::vector<FGoalRide> AfterRides = BeforeRides;
+		AfterRides.push_back(Ride("Vael Loop", 5.0, 40.0, {"Third Climb"}));
+
+		// Normal case: nothing synced yet.
+		const FRideGoalsDiff Normal =
+		    RideGoalsDiff(BeforeRides, AfterRides, {}, 1000000000LL, 0, {}, {});
+		const std::vector<const FReward*> NormalNew =
+		    NewlyUnlocked(0, 0, Normal.Before, Normal.After);
+		Check(NormalNew.size() == 1 && std::strcmp(NormalNew[0]->Key, "polka") == 0,
+		      "normal ride diff announces the newly finished goal",
+		      static_cast<double>(NormalNew.size()));
+
+		// Intermediate sync ran between EndRide and ReviewJustRidden: Profile.GoalsDone (KeptNow)
+		// already holds climb_prs, but GoalsBefore (KeptBefore) does not.
+		const FRideGoalsDiff SyncedEarly =
+		    RideGoalsDiff(BeforeRides, AfterRides, {}, 1000000000LL, 0, {}, {"climb_prs"});
+		const std::vector<const FReward*> SyncedNew =
+		    NewlyUnlocked(0, 0, SyncedEarly.Before, SyncedEarly.After);
+		Check(SyncedNew.size() == 1 && std::strcmp(SyncedNew[0]->Key, "polka") == 0,
+		      "an intermediate sync before review still announces the goal",
+		      static_cast<double>(SyncedNew.size()));
+
+		// A goal already finished by older rides on file (even if not yet kept before the ride)
+		// is not announced by a new ride.
+		std::vector<FGoalRide> PlusClimb = ThreeClimbs;
+		PlusClimb.push_back(Ride("Vael Loop", 5.0, 1000.0));
+		const FRideGoalsDiff PriorUnsynced =
+		    RideGoalsDiff(ThreeClimbs, PlusClimb, {}, 1000000000LL, 0, {}, {"climb_prs", "climb_1000m"});
+		const std::vector<const FReward*> PriorNew =
+		    NewlyUnlocked(0, 0, PriorUnsynced.Before, PriorUnsynced.After);
+		Check(PriorNew.size() == 1 && std::strcmp(PriorNew[0]->Key, "summit") == 0,
+		      "only the goal finished by this ride is announced, not an older unsynced one",
+		      static_cast<double>(PriorNew.size()));
+
+		// A goal already kept before the ride stays done even after its rides are gone, and is
+		// never announced again.
+		const FRideGoalsDiff AlreadyKept =
+		    RideGoalsDiff({}, {}, {}, 1000000000LL, 0, {"climb_prs"}, {"climb_prs"});
+		Check(std::find(AlreadyKept.Before.begin(), AlreadyKept.Before.end(), "climb_prs") !=
+		          AlreadyKept.Before.end(),
+		      "kept goal stays complete in Before without rides");
+		Check(NewlyUnlocked(0, 0, AlreadyKept.Before, AlreadyKept.After).empty(),
+		      "kept goal from before the ride is not announced again");
 	}
 
 	// ---- What a ride announces --------------------------------------------------------------------

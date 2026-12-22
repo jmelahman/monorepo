@@ -320,6 +320,10 @@ public:
 	// What the kept ride earned toward the rider's level, and the XP before it.
 	Veloverse::FRideXp EarnedXp;
 	int64 XpBefore = 0;
+	// The profile's kept goals before the ride saved, so an intermediate menu sync between saving
+	// and ReviewJustRidden can't make DoneBefore already contain a goal this ride finished.
+	TArray<FString> GoalsBefore;
+	bool bGoalsBeforeSet = false;
 	float TrackLength() const;
 
 	// The route's climbs, timed against the rider's best; saved with the ride.

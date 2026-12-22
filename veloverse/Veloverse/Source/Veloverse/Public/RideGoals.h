@@ -295,6 +295,43 @@ inline std::vector<std::string> KeepGoals(std::vector<std::string> Done, const s
 	return Done;
 }
 
+// Adds any finished goal keys not already in Kept, returning whether Kept grew. Used when syncing
+// what the rides say into the profile's persistent keeps list.
+inline bool MergeKeptGoals(std::vector<std::string>& Kept, const std::vector<std::string>& Done)
+{
+	bool bChanged = false;
+	for (const std::string& Key : Done)
+	{
+		if (std::find(Kept.begin(), Kept.end(), Key) == Kept.end())
+		{
+			Kept.push_back(Key);
+			bChanged = true;
+		}
+	}
+	return bChanged;
+}
+
+// What a ride's review compares to decide what to announce: where the rider stood before the ride
+// (from the history without this ride plus the keeps captured before it saved, so a menu sync
+// running between save and review can't swallow a newly finished goal) and where they stand after.
+struct FRideGoalsDiff
+{
+	std::vector<std::string> Before;
+	std::vector<std::string> After;
+};
+
+inline FRideGoalsDiff RideGoalsDiff(const std::vector<FGoalRide>& HistoryWithoutRide,
+                                    const std::vector<FGoalRide>& HistoryWithRide,
+                                    const std::vector<std::string>& Routes, long long Now, long long UtcOffset,
+                                    const std::vector<std::string>& KeptBefore,
+                                    const std::vector<std::string>& KeptNow)
+{
+	return {
+	    KeepGoals(GoalsDone(HistoryWithoutRide, Routes, Now, UtcOffset), KeptBefore),
+	    KeepGoals(GoalsDone(HistoryWithRide, Routes, Now, UtcOffset), KeptNow),
+	};
+}
+
 // What a ride opened: the rewards whose level the ride's XP reached (a level entry open before is
 // not announced again), and those whose goal finished with it (DoneAfter holds it, DoneBefore
 // didn't). In Rewards()' order, so the first bike (or kit, if the ride opened no bike) is the one

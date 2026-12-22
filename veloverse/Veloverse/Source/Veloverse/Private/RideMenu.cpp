@@ -167,6 +167,13 @@ void URideMenu::Show(ERideMenuPage Page)
 		ReadHistory();
 		SurveyRoutes();
 		WorkOutStats();
+		SyncGoalKeeps(GoalsFinished(History, Pawn));
+		WorkOutGoals();
+	}
+	else if (Page == ERideMenuPage::Settings)
+	{
+		ReadHistory();
+		SyncGoalKeeps(GoalsFinished(History, Pawn));
 		WorkOutGoals();
 	}
 	if (Page == ERideMenuPage::Routes)
@@ -1556,10 +1563,10 @@ static std::vector<std::string> GoalRoutes(const ARidePawn* Pawn)
 }
 
 // The goals the profile keeps finished for good, in the rules' own type.
-static std::vector<std::string> GoalKeeps(const FRideProfile& Profile)
+static std::vector<std::string> GoalKeeps(const TArray<FString>& Keys)
 {
 	std::vector<std::string> Out;
-	for (const FString& Key : Profile.GoalsDone)
+	for (const FString& Key : Keys)
 	{
 		Out.push_back(TCHAR_TO_UTF8(*Key));
 	}
@@ -1606,7 +1613,7 @@ std::vector<std::string> URideMenu::GoalsFinished(const TArray<FRideEntry>& Ride
 	const long long Off = LocalUtcOffset();
 	return Veloverse::KeepGoals(
 	    Veloverse::GoalsDone(GoalRidesOf(Rides, Skip), GoalRoutes(Pawn), FDateTime::Now().ToUnixTimestamp() - Off, Off),
-	    GoalKeeps(Pawn->Profile));
+	    GoalKeeps(Pawn->Profile.GoalsDone));
 }
 
 // The profile's kept goals become exactly what the rides plus the keeps say now: finished goals
@@ -1619,18 +1626,14 @@ void URideMenu::SyncGoalKeeps(const std::vector<std::string>& Done)
 	{
 		return;
 	}
-	bool bChanged = false;
-	for (const std::string& Key : Done)
+	std::vector<std::string> Kept = GoalKeeps(Pawn->Profile.GoalsDone);
+	if (Veloverse::MergeKeptGoals(Kept, Done))
 	{
-		const FString AsTChar(UTF8_TO_TCHAR(Key.c_str()));
-		if (!Pawn->Profile.GoalsDone.Contains(AsTChar))
+		Pawn->Profile.GoalsDone.Reset();
+		for (const std::string& Key : Kept)
 		{
-			Pawn->Profile.GoalsDone.Add(AsTChar);
-			bChanged = true;
+			Pawn->Profile.GoalsDone.Add(UTF8_TO_TCHAR(Key.c_str()));
 		}
-	}
-	if (bChanged)
-	{
 		Pawn->Profile.Save();
 	}
 }
@@ -1769,8 +1772,14 @@ void URideMenu::ReviewJustRidden()
 	// are announced once, here: an older ride's review keeps its numbers to itself.
 	{
 		const FString* Skip = Kept != INDEX_NONE ? &History[Kept].File : nullptr;
-		const std::vector<std::string> DoneBefore = GoalsFinished(History, Pawn, Skip);
-		const std::vector<std::string> DoneAfter = GoalsFinished(History, Pawn, nullptr);
+		const long long Off = LocalUtcOffset();
+		const long long Now = FDateTime::Now().ToUnixTimestamp() - Off;
+		const Veloverse::FRideGoalsDiff Diff = Veloverse::RideGoalsDiff(
+		    GoalRidesOf(History, Skip), GoalRidesOf(History, nullptr), GoalRoutes(Pawn), Now, Off,
+		    GoalKeeps(Pawn->bGoalsBeforeSet ? Pawn->GoalsBefore : Pawn->Profile.GoalsDone),
+		    GoalKeeps(Pawn->Profile.GoalsDone));
+		const std::vector<std::string>& DoneBefore = Diff.Before;
+		const std::vector<std::string>& DoneAfter = Diff.After;
 		Review.LevelBefore = Veloverse::LevelFor(Pawn->XpBefore).Level;
 		Review.LevelAfter = Veloverse::LevelFor(Pawn->Profile.Xp).Level;
 		for (const Veloverse::FReward* R : Veloverse::NewlyUnlocked(Pawn->XpBefore, Pawn->Profile.Xp, DoneBefore,

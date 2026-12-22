@@ -1186,6 +1186,8 @@ FString ARidePawn::EndRide()
 			}
 			EarnedXp = Earned;
 			XpBefore = Profile.Xp;
+			GoalsBefore = Profile.GoalsDone;
+			bGoalsBeforeSet = true;
 			Profile.Xp += EarnedXp.Total();
 			Profile.Save();
 			UE_LOG(LogTemp, Display, TEXT("RIDE xp +%d, now %lld (level %d)"), EarnedXp.Total(), Profile.Xp,
