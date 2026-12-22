@@ -32,6 +32,7 @@ var expectedTables = []string{
 	"task_runs",
 	"ticket_estimates",
 	"tickets",
+	"turn_recording",
 	"work_attempts",
 	"work_backfills",
 	"worker_turns",

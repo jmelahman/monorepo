@@ -113,6 +113,21 @@ func (m *Manager) AgentMarker(id int64) (string, bool) {
 	return b.marker, true
 }
 
+// AgentSubmittedAt is when input last entered or cancelled the running agent's
+// prompt, zero if it hasn't or none is running.
+func (m *Manager) AgentSubmittedAt(id int64) time.Time {
+	if m == nil {
+		return time.Time{}
+	}
+	b := m.brokers.get(id, "agent")
+	if b == nil {
+		return time.Time{}
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.submittedAt
+}
+
 // AgentActivity reports recent PTY output and user typing state for the
 // session's running agent.
 func (m *Manager) AgentActivity(id int64) AgentActivity {
@@ -185,6 +200,7 @@ func (b *sessionPTY) sendPrompt(text string) error {
 	_, err := b.currentProc().Write([]byte("\r"))
 	b.mu.Lock()
 	b.lastInput = time.Now()
+	b.submittedAt = b.lastInput
 	b.mu.Unlock()
 	return err
 }

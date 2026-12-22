@@ -26,6 +26,9 @@ type sessionActivityReq struct {
 	// PTYID identifies the agent PTY ($KANBAN_PTY_ID) that sent the report so
 	// late hooks from a stopped or replaced agent run are ignored.
 	PTYID string `json:"pty_id,omitempty"`
+	// Question marks a waiting report sent as the harness puts a question to
+	// the user, not by a notification that can come long after.
+	Question bool `json:"question,omitempty"`
 }
 
 type sessionActivityEvent struct {
@@ -164,6 +167,7 @@ func (h *handlers) applySessionActivityLocked(ctx context.Context, id int64, req
 		}
 		return 0, http.StatusInternalServerError, err
 	}
+	h.recordWorkerTurnLocked(ctx, sess, runID, req)
 	h.cancelForActivityReport(id, req.State)
 	if deferredHarness != "" {
 		h.deferSessionFinishLocked(id, deferredHarness, deferredRunID, req.Summary)

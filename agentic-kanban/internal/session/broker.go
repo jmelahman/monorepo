@@ -192,7 +192,9 @@ type sessionPTY struct {
 	closedCh     chan struct{}
 	hasOutput    bool
 	lastInput    time.Time
-	typingLen    int
+	// submittedAt is when input last entered or cancelled the prompt.
+	submittedAt time.Time
+	typingLen   int
 }
 
 // brokerKey identifies a broker by session id and kind ("agent", "shell"),
@@ -974,10 +976,30 @@ func (b *sessionPTY) write(from *websocket.Conn, p []byte) error {
 	}
 	b.lastInput = time.Now()
 	b.typingLen = trackTyping(b.typingLen, p)
+	if resetsPrompt(p) {
+		b.submittedAt = b.lastInput
+	}
 	proc := b.proc
 	b.mu.Unlock()
 	_, err := proc.Write(p)
 	return err
+}
+
+// resetsPrompt reports whether p enters or cancels what is at the prompt.
+func resetsPrompt(p []byte) bool {
+	for i := 0; i < len(p); i++ {
+		switch p[i] {
+		case '\r', '\n', 0x03:
+			return true
+		case 0x1b:
+			end := skipEscape(p, i)
+			if escapeResets(p[i : end+1]) {
+				return true
+			}
+			i = end
+		}
+	}
+	return false
 }
 
 // trackTyping updates an approximate count of unsubmitted characters typed by

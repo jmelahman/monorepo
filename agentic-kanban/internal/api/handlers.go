@@ -34,6 +34,9 @@ type handlers struct {
 	budget sync.Mutex
 	// deployMu serializes server self-deploy and rollback operations.
 	deployMu sync.Mutex
+	// openTurns are the Claude and agy turns still running, by session.
+	// Guarded by activityMu.
+	openTurns map[int64]*openTurn
 	// activityMu serializes activity reports with deferred finish checks, so a
 	// new working hook and a settle watcher can't interleave.
 	activityMu sync.Mutex

@@ -113,6 +113,26 @@ ON CONFLICT(session_id, turn_id) DO UPDATE SET
 	return tx.Commit()
 }
 
+// TurnRecordingSince returns from when each harness's worker turns have been
+// recorded, as unix seconds.
+func (s *Store) TurnRecordingSince(ctx context.Context) (map[string]int64, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT harness, since FROM turn_recording`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[string]int64{}
+	for rows.Next() {
+		var harness string
+		var since int64
+		if err := rows.Scan(&harness, &since); err != nil {
+			return nil, err
+		}
+		out[harness] = since
+	}
+	return out, rows.Err()
+}
+
 // CompleteWorkerTurn marks an existing worker_turns row completed with its end
 // time and observed token counts without clearing its recorded model or start time.
 func (s *Store) CompleteWorkerTurn(ctx context.Context, sessionID int64, turnID, status string, endedAt int64, input, cachedInput, cacheWrite, output, reasoning, total *int64) error {

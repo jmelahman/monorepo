@@ -53,6 +53,23 @@ var migrations = []migration{
 	{name: "add meta review announced", apply: addMetaReviewAnnounced},
 	{name: "add session agent exit code", apply: addSessionAgentExitCode},
 	{name: "add work records", apply: addWorkRecords},
+	{name: "add turn recording dates", apply: addTurnRecording},
+}
+
+// addTurnRecording notes from when each harness's worker turns have been
+// recorded. Claude and agy start now; Codex and OpenCode from their first turn.
+func addTurnRecording(tx *sql.Tx) error {
+	_, err := tx.Exec(`
+CREATE TABLE IF NOT EXISTS turn_recording (harness TEXT PRIMARY KEY, since INTEGER NOT NULL);
+INSERT OR IGNORE INTO turn_recording (harness, since) VALUES ('claude', unixepoch()), ('agy', unixepoch());
+INSERT OR IGNORE INTO turn_recording (harness, since)
+  SELECT 'codex', COALESCE(MIN(started_at), unixepoch()) FROM worker_turns WHERE turn_id NOT LIKE 'opencode:%';
+INSERT OR IGNORE INTO turn_recording (harness, since)
+  SELECT 'opencode', COALESCE(MIN(started_at), unixepoch()) FROM worker_turns WHERE turn_id LIKE 'opencode:%';`)
+	if err != nil {
+		return fmt.Errorf("create turn_recording: %w", err)
+	}
+	return nil
 }
 
 // addBoardTicketIdentities gives boards and tickets non-reusable identities

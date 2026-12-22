@@ -24,11 +24,91 @@ import (
 // rest of the turn after the user approves, and a second prompt in the same
 // turn is indistinguishable from the first.
 //
+// PreToolUse reports a question as it is asked: the Notification hook comes
+// seconds later, too late to tell when the worker's turn stopped.
+//
 // writeClaudeSettings never overwrites a file it didn't write, so a
 // hand-authored settings.local.json is left alone and opts out of these
 // hooks. It does replace any previous kanban-generated file in
 // legacyClaudeSettings.
 const claudeSettings = `{
+  "hooks": {
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "sid=$(sed -n 's/.*\"session_id\"[[:space:]]*:[[:space:]]*\"\\([^\"]*\\)\".*/\\1/p'); [ -n \"$sid\" ] && curl -fsS -m 2 -X PATCH -H 'Content-Type: application/json' -d \"{\\\"claude_session_id\\\":\\\"$sid\\\"}\" \"$KANBAN_API_URL/api/sessions/$KANBAN_SESSION_ID/claude-session\" >/dev/null 2>&1 || true"
+          }
+        ]
+      }
+    ],
+    "UserPromptSubmit": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "d=\"{\\\"state\\\":\\\"working\\\"${KANBAN_PTY_ID:+,\\\"pty_id\\\":\\\"$KANBAN_PTY_ID\\\"}}\"; curl -fsS -m 2 -X POST -H 'Content-Type: application/json' -d \"$d\" \"$KANBAN_API_URL/api/sessions/$KANBAN_SESSION_ID/activity\" >/dev/null 2>&1 || true"
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "d=\"{\\\"state\\\":\\\"finished\\\"${KANBAN_PTY_ID:+,\\\"pty_id\\\":\\\"$KANBAN_PTY_ID\\\"}}\"; curl -fsS -m 2 -X POST -H 'Content-Type: application/json' -d \"$d\" \"$KANBAN_API_URL/api/sessions/$KANBAN_SESSION_ID/activity\" >/dev/null 2>&1 || true"
+          }
+        ]
+      }
+    ],
+    "PreToolUse": [
+      {
+        "matcher": "AskUserQuestion|ExitPlanMode",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "d=\"{\\\"state\\\":\\\"waiting\\\",\\\"question\\\":true${KANBAN_PTY_ID:+,\\\"pty_id\\\":\\\"$KANBAN_PTY_ID\\\"}}\"; curl -fsS -m 2 -X POST -H 'Content-Type: application/json' -d \"$d\" \"$KANBAN_API_URL/api/sessions/$KANBAN_SESSION_ID/activity\" >/dev/null 2>&1 || true"
+          }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "d=\"{\\\"state\\\":\\\"working\\\"${KANBAN_PTY_ID:+,\\\"pty_id\\\":\\\"$KANBAN_PTY_ID\\\"}}\"; curl -fsS -m 2 -X POST -H 'Content-Type: application/json' -d \"$d\" \"$KANBAN_API_URL/api/sessions/$KANBAN_SESSION_ID/activity\" >/dev/null 2>&1 || true"
+          }
+        ]
+      }
+    ],
+    "Notification": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "d=\"{\\\"state\\\":\\\"waiting\\\"${KANBAN_PTY_ID:+,\\\"pty_id\\\":\\\"$KANBAN_PTY_ID\\\"}}\"; curl -fsS -m 2 -X POST -H 'Content-Type: application/json' -d \"$d\" \"$KANBAN_API_URL/api/sessions/$KANBAN_SESSION_ID/activity\" >/dev/null 2>&1 || true"
+          }
+        ]
+      }
+    ]
+  }
+}
+`
+
+// legacyClaudeSettings holds the templates written by earlier versions of
+// kanban (before PreToolUse, before PostToolUse, before POST /api/sessions/{id}/activity, and
+// before pty_id tagging).
+var legacyClaudeSettings = []string{
+	legacyClaudeSettingsV1,
+	legacyClaudeSettingsV2,
+	legacyClaudeSettingsV3,
+	legacyClaudeSettingsV4,
+}
+
+const legacyClaudeSettingsV4 = `{
   "hooks": {
     "SessionStart": [
       {
@@ -83,15 +163,6 @@ const claudeSettings = `{
   }
 }
 `
-
-// legacyClaudeSettings holds the templates written by earlier versions of
-// kanban (before PostToolUse, before POST /api/sessions/{id}/activity, and
-// before pty_id tagging).
-var legacyClaudeSettings = []string{
-	legacyClaudeSettingsV1,
-	legacyClaudeSettingsV2,
-	legacyClaudeSettingsV3,
-}
 
 const legacyClaudeSettingsV3 = `{
   "hooks": {

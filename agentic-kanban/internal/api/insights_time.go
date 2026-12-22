@@ -3,6 +3,7 @@ package api
 import (
 	"cmp"
 	"context"
+	"maps"
 	"slices"
 	"strings"
 	"time"
@@ -89,6 +90,15 @@ type InsightsTime struct {
 	UnsizedTickets      int                 `json:"unsized_tickets"`
 	UnknownModelTickets int                 `json:"unknown_model_tickets"`
 	MixedModelTickets   int                 `json:"mixed_model_tickets"`
+	// RecordedSince is from when each harness's worker turns are recorded.
+	RecordedSince []InsightsRecordedSince `json:"recorded_since"`
+}
+
+// InsightsRecordedSince is from when a harness's worker turns are recorded.
+// Older work has no working time.
+type InsightsRecordedSince struct {
+	Harness string    `json:"harness"`
+	Since   time.Time `json:"since"`
 }
 
 const (
@@ -174,6 +184,9 @@ type timeRecords struct {
 	jobs      map[db.TicketKey][]jobs.Job
 	sizes     map[db.TicketKey]string
 	jobsSince time.Time // zero when no finished job has been dropped
+	// recordedSince holds, for harnesses whose turns come from their hooks,
+	// when recording began: an earlier attempt's turns are partial at best.
+	recordedSince map[string]int64
 }
 
 type timedTicket struct {
@@ -217,6 +230,10 @@ func (tr *timeRecords) split(key db.TicketKey, t board.Ticket, start, done time.
 		if s.end <= start.Unix() || s.start >= done.Unix() {
 			continue
 		}
+		if turn.Status == turnWaiting {
+			records[partWaiting] = append(records[partWaiting], s)
+			continue
+		}
 		sessions[turn.SessionID] = true
 		s.start = max(s.start, turnsFrom)
 		records[partWorking] = append(records[partWorking], s)
@@ -243,7 +260,8 @@ func (tr *timeRecords) split(key db.TicketKey, t board.Ticket, start, done time.
 
 	attempts := tr.attempts[key]
 	for i, a := range attempts {
-		if a.StartedAt.Before(done) && (a.EndedAt.IsZero() || a.EndedAt.After(start)) && !sessions[a.SessionID] {
+		if a.StartedAt.Before(done) && (a.EndedAt.IsZero() || a.EndedAt.After(start)) &&
+			(!sessions[a.SessionID] || a.StartedAt.Unix() < tr.recordedSince[a.Harness]) {
 			timed = false
 		}
 		if a.Ending != db.AttemptLimit || a.EndedAt.IsZero() {
@@ -416,7 +434,7 @@ func compareTime(current, previous []timedTicket) InsightsTime {
 }
 
 // aggregateTime fills resp.Time for the report's window and the equal one
-// before it. It adds two queries, however many tickets there are; the jobs
+// before it. It adds three queries, however many tickets there are; the jobs
 // are the queue's in memory.
 func (h *handlers) aggregateTime(ctx context.Context, resp *InsightsResponse, files []insightsFileBoard, boardIDs []int64,
 	attempts map[db.TicketKey][]db.Attempt, turns []db.WorkerTurn, hours int, since, now time.Time,
@@ -431,7 +449,11 @@ func (h *handlers) aggregateTime(ctx context.Context, resp *InsightsResponse, fi
 		key := ticketTurnKey{t.BoardID, t.TicketSlug}
 		tr.turns[key] = append(tr.turns[key], t)
 	}
-	var err error
+	recorded, err := h.store.TurnRecordingSince(ctx)
+	if err != nil {
+		return err
+	}
+	tr.recordedSince = map[string]int64{"claude": recorded["claude"], "agy": recorded["agy"]}
 	if tr.sizes, err = h.store.BoardSizes(ctx, boardIDs); err != nil {
 		return err
 	}
@@ -449,5 +471,9 @@ func (h *handlers) aggregateTime(ctx context.Context, resp *InsightsResponse, fi
 	}
 	prevSince := since.Add(-time.Duration(hours) * time.Hour)
 	resp.Time = compareTime(tr.window(files, since, now), tr.window(files, prevSince, since.Add(-time.Second)))
+	for _, name := range slices.Sorted(maps.Keys(recorded)) {
+		resp.Time.RecordedSince = append(resp.Time.RecordedSince,
+			InsightsRecordedSince{Harness: name, Since: time.Unix(recorded[name], 0).UTC()})
+	}
 	return nil
 }
