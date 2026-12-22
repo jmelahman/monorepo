@@ -65,6 +65,7 @@ class VELOVERSE_API URideMenu : public UUserWidget
 public:
 	void Show(ERideMenuPage Page);
 	void SetTab(ERideSettingsTab Tab);
+	void PickPanelSlot(int32 Slot); // the chooser for a slot of the power panel
 	void SetStatsAdvanced(bool bAdv) { bStatsAdvanced = bAdv; }
 	void SetStatsPeriod(int32 P) { Period = FMath::Clamp(P, 0, 3); } // week, month, year, all time
 	void ReviewLatestRide()
@@ -378,7 +379,6 @@ private:
 	// The power panel's stats (RideMenuPanel.cpp). PickingSlot: the slot the chooser is up for.
 	int32 PickingSlot = INDEX_NONE;
 	FString PickedFrom; // the focus to go back to
-	void PickPanelSlot(int32 Slot);
 	void ClosePanelPicker();
 	void SetPanelSlot(int32 Slot, int32 Stat);
 	void PaintEditablePanel(FPaintContext& C, const VeloversePanel::FPlace& At, float K) const;
