@@ -187,6 +187,9 @@ func NewWithOptions(t testing.TB, opts Options) *Env {
 	cfg := &config.Config{DataDir: dir}
 	hookRunner := hooks.NewRunner(store)
 	sessionMgr := session.NewManager(store, hookRunner)
+	// Stopping a session starts an analysis that keeps using the database;
+	// closing the store under it leaves files behind in the temp dir.
+	t.Cleanup(sessionMgr.WaitStopNotifiers)
 	sessionMgr.SetSandboxStateDir(filepath.Join(dir, "sandbox-state"))
 	sessionMgr.SetBeforeWorktreeRemoval(attachstore.New(dir).RescueBoard)
 	// Sessions run their processes straight on the host by default: tests

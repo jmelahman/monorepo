@@ -65,7 +65,9 @@ type Manager struct {
 	// onStop is told after a session stops, by the user or by Reconcile.
 	// Nil when nothing is listening.
 	onStop func(sessionID int64)
-	onExit func(sessionID int64)
+	// stopNotices counts the onStop calls still running; they use the store.
+	stopNotices sync.WaitGroup
+	onExit      func(sessionID int64)
 	// atLimit tells whether a harness is at its usage limit; see
 	// SetLimitReader.
 	atLimit func(harnessID string) bool
@@ -204,6 +206,10 @@ func (m *Manager) SetTurnPersistedNotifier(fn func()) { m.onTurnPersisted = fn }
 // SetStopNotifier registers fn to be called, in its own goroutine, after a
 // session's row is marked stopped.
 func (m *Manager) SetStopNotifier(fn func(sessionID int64)) { m.onStop = fn }
+
+// WaitStopNotifiers blocks until the stop notifiers of the sessions stopped so
+// far have returned. Call it before closing the store.
+func (m *Manager) WaitStopNotifiers() { m.stopNotices.Wait() }
 
 // SetExitNotifier registers fn to be called after a session's agent exits on
 // its own and its exit code is stored.
