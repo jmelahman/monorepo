@@ -167,8 +167,8 @@ contents() {
 		say "contents: $folder: $parts bike parts, $takes takes"
 		n=$((n + 1))
 	done
-	for n in Arrow.png Arrow@2x.png; do
-		grep -q "Content/Menu/Cursors/$n\$" "$qa/tarball.txt" || die "cursor image $n is not in the tarball"
+	for f in Arrow.png Arrow@2x.png; do
+		grep -q "Content/Menu/Cursors/$f\$" "$qa/tarball.txt" || die "cursor image $f is not in the tarball"
 	done
 	grep -a -o "Content/Rider[A-Za-z0-9_/]*\.uasset" "$qa/containers.csv" | sort -u >"$qa/rider_assets.txt"
 	say "contents: $n picker bodies and folders present, $(wc -l <"$qa/rider_assets.txt") rider assets listed"
