@@ -1727,7 +1727,10 @@ void URideMenu::PaintSettings(FPaintContext& C) const
 		{
 			namespace S = Veloverse::Shapes;
 			const int32 WornBike = S::BikeIndex(TCHAR_TO_UTF8(*Pawn->Profile.Bike));
-			const char* Riding = TCHAR_TO_UTF8(*Pawn->Profile.Bike);
+			// The converter must outlive Riding: TCHAR_TO_UTF8 hands out a pointer into a
+			// temporary that dies with its line, and the loops below read it long after.
+			const FTCHARToUTF8 RidingUtf8(*Pawn->Profile.Bike);
+			const char* Riding = RidingUtf8.Get();
 			const int32 Count = static_cast<int32>(S::BikeCount);
 			FString Named = UTF8_TO_TCHAR(S::Bikes[WornBike].Name);
 			for (int32 I = 0; I < Count; ++I)
@@ -1801,14 +1804,11 @@ void URideMenu::PaintSettings(FPaintContext& C) const
 		}
 		// The reward colourways (RideGoals.h): whole outfits, one click. A locked one is listed
 		// with what opens it — its level, or the goal that earns it — never hidden; what the
-		// rider is already wearing is never locked for them.
+		// rider is already wearing is never locked for them. Both the colourway row and the part
+		// swatches below read the same finished list as the start menu and ride summary.
+		const std::vector<std::string> Done = GoalsFinished(History, Pawn);
 		{
 			const int32 Kits = K::KitCount();
-			std::vector<std::string> Done;
-			for (const FString& G : Pawn->Profile.GoalsDone)
-			{
-				Done.push_back(TCHAR_TO_UTF8(*G));
-			}
 			// What a locked colourway needs, as the hover names it.
 			auto Needs = [](const Veloverse::FReward& R) -> FString
 			{
@@ -1898,11 +1898,6 @@ void URideMenu::PaintSettings(FPaintContext& C) const
 			const K::FPart& Kp = K::Part(Part);
 			const int32 Worn = Pawn->Profile.Kit[Part] >= 0 ? Pawn->Profile.Kit[Part] : Kp.Default;
 			const int32 Swatches = K::SwatchCount(Part);
-			std::vector<std::string> Done;
-			for (const FString& G : Pawn->Profile.GoalsDone)
-			{
-				Done.push_back(TCHAR_TO_UTF8(*G));
-			}
 			FString Named = Worn < Kp.Swatches.Num() ? FString(Kp.Swatches[Worn].Name)
 			                                         : K::KitReward(Worn - Kp.Swatches.Num())
 			                                         ? FString(UTF8_TO_TCHAR(K::KitReward(Worn - Kp.Swatches.Num())->Name))
@@ -2101,9 +2096,11 @@ void URideMenu::PaintStats(FPaintContext& C) const
 			         const int32 Added = FRideRecorder::ImportRides(R->Profile, Skipped);
 			         if (Added > 0)
 			         {
+				         // Keep goals from rides already loaded before refreshing history, then
+				         // sync again because importing rides can finish new ones.
+				         M->SyncGoalKeeps(M->GoalsFinished(M->History, R));
 				         M->ReadHistory();
 				         M->WorkOutStats();
-				         // Importing rides can finish goals: notice and keep them at once.
 				         M->SyncGoalKeeps(M->GoalsFinished(M->History, R));
 				         M->WorkOutGoals();
 				         M->SetIoStatus(FString::Printf(TEXT("Imported %d %s"), Added, Added == 1 ? TEXT("ride") : TEXT("rides")));
@@ -2707,6 +2704,9 @@ void URideMenu::PaintReview(FPaintContext& C) const
 				            const int32 Added = FRideRecorder::ImportRides(R->Profile, Skipped);
 				            if (Added > 0)
 				            {
+					            // Keep goals from rides already loaded before refreshing history, then
+					            // sync again because importing rides can finish new ones.
+					            M->SyncGoalKeeps(M->GoalsFinished(M->History, R));
 					            M->ReadHistory();
 					            M->WorkOutStats();
 					            M->SyncGoalKeeps(M->GoalsFinished(M->History, R));
