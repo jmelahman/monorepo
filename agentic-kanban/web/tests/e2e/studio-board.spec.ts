@@ -281,6 +281,7 @@ test.describe("Studio board view", () => {
       };
       return route.fulfill({ json: mockSession });
     });
+    await page.route("**/api/sessions/941/agent-start", (route) => route.fulfill({ status: 204 }));
     await page.route("**/api/sessions/941/start", async (route) => {
       if (route.request().method() !== "POST") return route.fallback();
       sessionStarts.push(route.request().url());

@@ -162,6 +162,9 @@ studioTest.describe("Studio ticket pane", () => {
         }
         return route.fallback();
       });
+      await page.route("**/api/sessions/901/agent-start", (route) =>
+        route.fulfill({ status: 204 }),
+      );
       await page.route("**/api/sessions/901/start", async (route) => {
         if (route.request().method() === "POST") {
           sessionStarts.push(route.request().url());
