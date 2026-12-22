@@ -72,6 +72,7 @@
 #include "Misc/Paths.h"
 #include "RidePlayerController.h"
 #include "RideSky.h"
+#include "RideSurf.h"
 #include "RiderAnim.h"
 #include "RHI.h"
 #include "RideStrava.h"
@@ -2918,7 +2919,23 @@ void ARidePawn::Place()
 				}
 			}
 			const bool bIsHarbor = StretchName.Contains(TEXT("Harbor")) || StretchName.Contains(TEXT("Harbour"));
+			auto HasSea = [](const FString& Name)
+			{
+				return Name.Contains(TEXT("Coast")) || Name.Contains(TEXT("Harbor")) ||
+				       Name.Contains(TEXT("Harbour")) || Name.Contains(TEXT("Town"));
+			};
 			AState.bCoastal = StretchName.Contains(TEXT("Coast")) || bIsHarbor;
+			if (Track)
+			{
+				TArray<Veloverse::Surf::FStretch, TInlineAllocator<64>> Sea;
+				for (const FRideStretch& Stretch : Track->Stretches)
+				{
+					Sea.Add({Stretch.Metres, HasSea(Stretch.Name)});
+				}
+				const double LengthM = Track->Length() / 100.0;
+				const double AtM = FMath::Fmod(FMath::Max(Distance / 100.0, 0.0), FMath::Max(LengthM, 1.0));
+				AState.SurfBoundary = Veloverse::Surf::BoundaryGain(Sea.GetData(), Sea.Num(), AtM, LengthM, Track->bClosed);
+			}
 			AState.bParkOrForest = StretchName.Contains(TEXT("Greenwood"));
 			AState.bHarbour = bIsHarbor || StretchName.Contains(TEXT("Town"));
 			AState.bForest = StretchName.Contains(TEXT("Greenwood"));

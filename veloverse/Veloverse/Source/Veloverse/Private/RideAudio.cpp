@@ -1,7 +1,10 @@
 #include "RideAudio.h"
+#include "RideSurf.h"
 
 #include "Components/AudioComponent.h"
+#include "Misc/CommandLine.h"
 #include "Misc/FileHelper.h"
+#include "Misc/Parse.h"
 #include "Misc/Paths.h"
 #include "Sound/SoundWaveProcedural.h"
 
@@ -546,7 +549,8 @@ void URideAudio::SynthesizeChunk(int32 NumFrames, TArray<int16>& OutPcm)
 	FVector2D OceanDir = FVector2D::ZeroVector;
 	float ForestProx = 0.f;
 	FVector2D ForestDir = FVector2D::ZeroVector;
-	float OceanProx = 0.f;
+	float OceanProx = 0.f; // the harbour's water and the gulls
+	float SurfProx = 0.f;  // the open coast's surf
 	float TargetSurfPan = 0.f;
 	float TargetSurfFocus = 0.5f;
 	float TargetForestPan = 0.f;
@@ -561,8 +565,10 @@ void URideAudio::SynthesizeChunk(int32 NumFrames, TArray<int16>& OutPcm)
 	{
 		SoundField.Sample(Cur.ListenerPos, OceanDistM, OceanDir, ForestProx, ForestDir);
 		const float Ocean3DM = FMath::Sqrt(OceanDistM * OceanDistM + (AltAboveSeaM * 2.0f) * (AltAboveSeaM * 2.0f));
-		// Smooth rolloff: full at shoreline (<= 15 m), silent beyond 220 m inland or > 75 m up cliffs.
+		// The harbour's rolloff: full at the edge (<= 15 m), silent beyond 220 m inland or > 75 m up.
+		// The surf's is in RideSurf.h.
 		OceanProx = bAllowOcean ? (SmoothStep01(220.f, 15.f, Ocean3DM) * SurfAltAtten) : 0.f;
+		SurfProx = bAllowOcean ? Veloverse::Surf::Gain(OceanDistM, AltAboveSeaM, ForestProx) : 0.f;
 		TargetSurfPan = FMath::Clamp(FVector2D::DotProduct(OceanDir, Right2D), -1.f, 1.f);
 		TargetSurfFocus = FMath::Lerp(0.45f, 0.88f, FMath::Clamp(Ocean3DM / 135.f, 0.f, 1.f));
 		TargetForestPan = FMath::Clamp(FVector2D::DotProduct(ForestDir, Right2D), -1.f, 1.f);
@@ -573,9 +579,19 @@ void URideAudio::SynthesizeChunk(int32 NumFrames, TArray<int16>& OutPcm)
 		OceanProx = bAllowOcean ? SurfAltAtten : 0.f;
 		OceanDistM = FMath::Lerp(220.f, 20.f, OceanProx);
 		ForestProx = Cur.bForest ? 0.85f : (Cur.bParkOrForest ? 0.45f : 0.f);
+		SurfProx = OceanProx * Veloverse::Surf::TreeGain(ForestProx);
 	}
+	SurfProx *= Cur.SurfBoundary;
 
 	TrySpawnSpatialBirds(ChunkSec, ForestProx, ForestDir, OceanProx, OceanDir);
+	// -RideSurfLog: a line a second of what the surf's level comes from.
+	static const bool bSurfLog = FParse::Param(FCommandLine::Get(), TEXT("RideSurfLog"));
+	if (bSurfLog && Cur.bActive && TimeSec >= NextSurfLogSec)
+	{
+		NextSurfLogSec = TimeSec + 1.0;
+		UE_LOG(LogTemp, Display, TEXT("RIDE surf t=%.0f m=%.0f ocean=%.0f height=%.1f forest=%.2f boundary=%.2f gain=%.3f"),
+		       TimeSec, Cur.RideMetres, OceanDistM, AltAboveSeaM, ForestProx, Cur.SurfBoundary, SmoothSurf);
+	}
 
 	// Precompute per-chunk 3D spatial parameters for any active bird/gull one-shot voices.
 	struct FVoiceMix
@@ -623,7 +639,7 @@ void URideAudio::SynthesizeChunk(int32 NumFrames, TArray<int16>& OutPcm)
 	const float TargetSpindown = (Cur.bActive && !Bike.bPedaling) ? 1.f : 0.f;
 	// Harbor uses calm lapping water near shore; open coast uses cliffside surf near shore.
 	const float TargetHarbour = (Cur.bActive && Cur.bHarbour) ? OceanProx : 0.f;
-	const float TargetSurf = (Cur.bActive && !Cur.bHarbour) ? OceanProx : 0.f;
+	const float TargetSurf = (Cur.bActive && !Cur.bHarbour) ? SurfProx : 0.f;
 	const float TargetForest = Cur.bActive ? ForestProx : 0.f;
 	const float TargetRain = Cur.bActive ? FMath::Clamp(Cur.Rain, 0.f, 1.f) : 0.f;
 	const float TargetWet = Cur.bActive ? FMath::Clamp(Cur.Wet, 0.f, 1.f) : 0.f;

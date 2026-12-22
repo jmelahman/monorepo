@@ -28,7 +28,8 @@ struct FRideAudioState
 	FVector ListenerRight = FVector(0.f, 1.f, 0.f);
 	FVector ListenerForward = FVector(1.f, 0.f, 0.f);
 	bool bOffRoad = false;
-	bool bCoastal = false;       // fallback if sound_field.bin is missing
+	bool bCoastal = false;       // the stretch has sea sounds
+	float SurfBoundary = 0.f;    // Surf::BoundaryGain at the rider's place on the route
 	bool bParkOrForest = false;  // fallback if sound_field.bin is missing
 	bool bHarbour = false;
 	bool bForest = false;        // fallback if sound_field.bin is missing
@@ -229,6 +230,7 @@ private:
 
 	// Freehub ratchet, drivetrain, and fallback birdsong oscillators
 	double TimeSec = 0.0;
+	double NextSurfLogSec = 0.0;
 	double FreehubPhase = 0.0;
 	float FreehubEnv = 0.f;
 	double FreehubOsc1 = 0.0;
