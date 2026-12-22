@@ -71,6 +71,7 @@
 #include "Misc/PackageName.h"
 #include "Misc/Paths.h"
 #include "RidePlayerController.h"
+#include "RideSky.h"
 #include "RiderAnim.h"
 #include "RHI.h"
 #include "RideStrava.h"
@@ -2025,12 +2026,23 @@ void ARidePawn::Automate(float Dt)
 		const FString File = ShotDir / FString::Printf(TEXT("ride_%02d.png"), NextShot);
 		FScreenshotRequest::RequestScreenshot(File, true, false);
 		// The texture pool, for the engine's "TEXTURE STREAMING POOL OVER" warning (the user, 15 Nov).
-		const IRenderAssetStreamingManager& Pool = IStreamingManager::Get().GetTextureStreamingManager();
+		// With r.TextureStreaming=0 there is no pool, and asking for its manager asserts.
+		int64 PoolSize = 0, Wanted = 0, Over = 0;
+		if (IStreamingManager::Get().IsTextureStreamingEnabled())
+		{
+			const IRenderAssetStreamingManager& Pool = IStreamingManager::Get().GetTextureStreamingManager();
+			PoolSize = Pool.GetPoolSize();
+			Wanted = Pool.GetRequiredPoolSize();
+			Over = Pool.GetMemoryOverBudget();
+		}
+		else
+		{
+			UE_LOG(LogTemp, Warning, TEXT("RIDE texture streaming is off: no pool to report"));
+		}
 		// Where it stands (m), to find a still's ground in the world maps.
 		const FVector At = GetActorLocation() / 100.0;
 		UE_LOG(LogTemp, Display, TEXT("RIDE shot %s at t=%.1f km=%.3f x=%.0f y=%.0f m, texture pool %lld MB, wants %lld, over %lld"), *File,
-		       Elapsed, Distance / 100000.0, At.X, At.Y, Pool.GetPoolSize() >> 20, Pool.GetRequiredPoolSize() >> 20,
-		       Pool.GetMemoryOverBudget() >> 20);
+		       Elapsed, Distance / 100000.0, At.X, At.Y, PoolSize >> 20, Wanted >> 20, Over >> 20);
 		if (++NextShot == ShotTimes.Num())
 		{
 			QuitAt = Elapsed + 2.f;
@@ -5206,8 +5218,9 @@ void ARidePawn::FindWeather()
 void ARidePawn::ApplyWeather()
 {
 	// The automated stills keep the level's light, which is what they review, unless their profile
-	// names a time of day: then they ride the rider's sky, so QA can see the evening a rider picks.
-	const bool bQaSky = Automated() && Profile.TimeOfDay == 0;
+	// names a time of day or a weather: then they ride the rider's sky, so QA can see the evening
+	// or the rain a rider picks.
+	const bool bQaSky = Veloverse::KeepsLevelSky(Automated(), Profile.TimeOfDay, Profile.Weather);
 	const bool bAutoDay = !Automated() && Profile.TimeOfDay == 0;
 	const bool bOwn = bQaSky || (Profile.Weather == 0 && Profile.TimeOfDay == 0 && !bAutoDay);
 	if (!Track || (Track->Weather.Num() == 0 && bQaSky))
