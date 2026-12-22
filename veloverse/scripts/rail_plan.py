@@ -17,7 +17,7 @@ RAIL_PANEL_LEN = (
 RAIL_ANCHOR_START_X = RAIL_BEAM_START_X + RAIL_BEAM_LAP_M * 0.5  # m: shared start joint in local X
 RAIL_ANCHOR_END_X = RAIL_BEAM_END_X - RAIL_BEAM_LAP_M * 0.5  # m: shared end joint in local X
 RAIL_POST_X = 3.445  # m: local +X of the baked post in xb1icckdw guardrail panels
-PANEL_Y_SCALE = -1.0  # mirror the scan across local X so its posts sit behind the beam (seaward)
+PANEL_Y_SCALE = 1.0  # keep positive scale (det > 0); yaw+180/pitch-flip puts beam roadward
 RAIL_BEAM_TOP_Z = 0.657  # m: W-beam top above the panel origin (measured from _000 FBX)
 
 # Panels are fitted between shared joints within +/-3% of nominal panel length.  For runs
@@ -501,10 +501,12 @@ def _fit_run(run, n, dense):
         theta_route = quantize_bent_angle(thetas[i])
         base_chord = bent_base_chord(theta_route)
         sx = chord / base_chord
-        # In unmirrored local space (mirrored by sy=-1 at placement), using
-        # theta_local = -sign * theta_route aligns the start/end tangents with the route arc.
+        # Keep positive scale (sy=+1): Unreal normalizes negative-determinant HISM instances
+        # to scale.x < 0 with reverse_culling=False, rendering them near-black in -game/packaged
+        # builds. Rotating by yaw+180 and flipping pitch keeps local +Y roadward and +Z up while
+        # traversing the panel in reverse along X; theta_local = -sign * theta_route matches both.
         theta_local = -sign * theta_route
-        if sign > 0:
+        if sign < 0:
             ax_pt, ay_pt, az_pt = a
             vx, vy, vz = dx, dy, dz
         else:
@@ -775,7 +777,7 @@ def planned_terminal_placements(planned):
     panels = planned["panels"]
     first, last = panels[0], panels[-1]
     sign = first["sign"]
-    if sign > 0:
+    if sign < 0:
         tip_panel, far_panel = first, last
         tip_station, far_station = planned["run"][0], planned["run"][-1]
     else:

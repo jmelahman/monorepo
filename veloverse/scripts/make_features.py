@@ -6425,9 +6425,10 @@ def pch_coast(out, g, bio, road, rng, taken, allow_guardrail_fallback=False):
 
     # 4. Emit joint-fitted guardrail panels in run order (deterministic; straight panels alternate
     # the two Megascans kit meshes, tight bends use quantized bent meshes). Each panel fits
-    # exactly between shared joints within +/-3% scale, mirroring local Y so the W-beam faces
-    # roadward and posts sit seaward. Both exposed ends get terminals matching the boundary
-    # panel's exact local axes, scale and bend.
+    # exactly between shared joints within +/-3% scale, using positive scale with yaw+180 and
+    # flipped pitch so the W-beam faces roadward and posts sit seaward (negative-scale HISM
+    # instances render pure black in -game/packaged builds). Both exposed ends get terminals
+    # matching the boundary panel's exact local axes, scale and bend.
     rail_pts, terminals = [], 0
     for planned in planned_runs:
         for panel in planned["panels"]:
@@ -6551,7 +6552,10 @@ def pch_coast(out, g, bio, road, rng, taken, allow_guardrail_fallback=False):
         sign = panels[0]["sign"]
         for i in range(len(panels) - 1):
             p0, p1 = (panels[i], panels[i + 1]) if sign > 0 else (panels[i + 1], panels[i])
-            dpitch = (p1["pitch"] - p0["pitch"] + 180.0) % 360.0 - 180.0
+            # Convert panel pitch back to route-forward pitch (with PANEL_Y_SCALE=+1, sign>0
+            # panels point backward along the route so their stored pitch is negated).
+            pitch_sign = -sign * p0.get("sy", rail_plan.PANEL_Y_SCALE)
+            dpitch = ((p1["pitch"] - p0["pitch"]) * pitch_sign + 180.0) % 360.0 - 180.0
             dyaw = abs((p1["yaw"] - p0["yaw"] + 180.0) % 360.0 - 180.0)
             cand = (p0, p1)
             if crest_pt is None or dpitch < crest_pt[0]:
@@ -6582,11 +6586,24 @@ def pch_coast(out, g, bio, road, rng, taken, allow_guardrail_fallback=False):
             continue
         p0, p1 = pair
         _, ay, _ = rail_plan.panel_axes(p0)
-        # Roadward unit normal (PANEL_Y_SCALE = -1 leaves +ay pointing seaward).
-        rw_x, rw_y = -ay[0], -ay[1]
-        yaw_r = math.radians(p0["yaw"])
-        fw_x, fw_y = math.cos(yaw_r), math.sin(yaw_r)
-        jx, jy, jz = rail_plan.panel_anchor_start_world(p1)
+        sy = p0.get("sy", rail_plan.PANEL_Y_SCALE)
+        # Roadward unit normal (sy * +ay always points roadward, regardless of traversal sign).
+        rw_x, rw_y = sy * ay[0], sy * ay[1]
+        a0_s = rail_plan.panel_anchor_start_world(p0)
+        a0_e = rail_plan.panel_anchor_end_world(p0)
+        a1_s = rail_plan.panel_anchor_start_world(p1)
+        a1_e = rail_plan.panel_anchor_end_world(p1)
+        # Shared joint between p0 and p1 regardless of whether panels traverse forward or backward.
+        jx, jy, jz = (
+            a0_e
+            if min(math.dist(a0_e, a1_s), math.dist(a0_e, a1_e))
+            <= min(math.dist(a0_s, a1_s), math.dist(a0_s, a1_e))
+            else a0_s
+        )
+        c0 = tuple(0.5 * (a0_s[k] + a0_e[k]) for k in range(3))
+        c1 = tuple(0.5 * (a1_s[k] + a1_e[k]) for k in range(3))
+        fd = math.hypot(c1[0] - c0[0], c1[1] - c0[1]) or 1.0
+        fw_x, fw_y = (c1[0] - c0[0]) / fd, (c1[1] - c0[1]) / fd
         # Rider's eye height (~1.55 m above road) ~10 m back along the lane, looking past the joint.
         rex = jx + rw_x * 2.4 - fw_x * 10.0
         rey = jy + rw_y * 2.4 - fw_y * 10.0
@@ -6612,8 +6629,18 @@ def pch_coast(out, g, bio, road, rng, taken, allow_guardrail_fallback=False):
     if trans_pt:
         p0, p1 = trans_pt[1]
         _, ay, _ = rail_plan.panel_axes(p0)
-        rw_x, rw_y = -ay[0], -ay[1]
-        jx, jy, jz = rail_plan.panel_anchor_start_world(p1)
+        sy = p0.get("sy", rail_plan.PANEL_Y_SCALE)
+        rw_x, rw_y = sy * ay[0], sy * ay[1]
+        a0_s = rail_plan.panel_anchor_start_world(p0)
+        a0_e = rail_plan.panel_anchor_end_world(p0)
+        a1_s = rail_plan.panel_anchor_start_world(p1)
+        a1_e = rail_plan.panel_anchor_end_world(p1)
+        jx, jy, jz = (
+            a0_e
+            if min(math.dist(a0_e, a1_s), math.dist(a0_e, a1_e))
+            <= min(math.dist(a0_s, a1_s), math.dist(a0_s, a1_e))
+            else a0_s
+        )
         sex = jx + rw_x * 4.2
         sey = jy + rw_y * 4.2
         sez = max(float(g.z(sex, sey)), jz + 0.12) + 0.62

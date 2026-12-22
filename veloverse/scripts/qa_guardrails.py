@@ -378,6 +378,11 @@ def _check_failures(stats):
             f"{stats['joints_over_kink_3deg']} joints "
             f"(max {stats['max_kink_deg']:.2f} deg)"
         )
+    if stats["negative_scale_panels"] > 0:
+        fails.append(
+            f"negative-determinant panel scale (renders black in -game): "
+            f"{stats['negative_scale_panels']} panels"
+        )
     if stats["scale_out_of_band"] > 0:
         fails.append(
             f"panel scale outside [{SCALE_MIN:.2f}, {SCALE_MAX:.2f}]: "
@@ -408,6 +413,7 @@ def analyze(features_path, routes_path):
 
     panels, terminals = [], []
     mirrored = 0
+    negative_det = 0
     bent_panels = 0
     for item in features["items"]:
         if item[0] != RAIL_GROUP:
@@ -455,6 +461,8 @@ def analyze(features_path, routes_path):
             sx = sy = sz = float(raw_scale)
         if sy < 0:
             mirrored += 1
+        if sx * sy * sz <= 0:
+            negative_det += 1
         station = _nearest_station(line, x, y)
         panels.append(
             {
@@ -625,6 +633,7 @@ def analyze(features_path, routes_path):
         "max_adjacent_z_jump": max(jumps) if jumps else 0.0,
         "max_beam_vs_road_error": max(beam_err) if beam_err else 0.0,
         "mirrored_panels": mirrored,
+        "negative_scale_panels": negative_det,
         "terminals": len(terminals),
         "terminal_tips": sum(1 for t in terminals if t["kind"] == "tip"),
         "terminal_fars": sum(1 for t in terminals if t["kind"] == "far"),

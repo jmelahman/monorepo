@@ -349,14 +349,27 @@ def test_qa_flags_missing_misoriented_and_extra_terminals():
     assert stats["extra_terminals"] == 1 and stats["terminal_runs"] == 1
 
 
-def test_panel_mirror_keeps_beam_roadward_and_posts_seaward():
-    # The scan's beam sits on local +Y; placements put local +Y seaward, so mirroring local Y
-    # puts the beam road-side and the posts seaward behind it.
-    assert rail_plan.PANEL_Y_SCALE < 0
+def test_panel_positive_scale_keeps_beam_roadward_and_posts_seaward():
+    # Negative-determinant HISM instances render near-black in -game/packaged builds, so panels
+    # keep positive scale and flip yaw by 180 deg (and pitch sign) to put the beam roadward and
+    # the posts seaward behind it.
+    assert rail_plan.PANEL_Y_SCALE > 0
     assert rail_plan.RAIL_PANEL_LEN > 3.3
     assert rail_plan.RAIL_BEAM_END_X - rail_plan.RAIL_BEAM_START_X > 3.4
     assert rail_plan.PANEL_SCALE_MIN == 0.97
     assert rail_plan.PANEL_SCALE_MAX == 1.03
+
+    # Verify both sea_side signs place local +Y roadward (opposite sea_side) with det > 0.
+    for side in (1.0, -1.0):
+        run = [{"gx": i * 3.3, "gy": 0.0, "pz": 10.0, "sea_side": side} for i in range(6)]
+        planned = rail_plan.plan_panel_run(run)
+        assert planned is not None
+        for p in planned["panels"]:
+            assert p["sx"] * p["sy"] * p["sz"] > 0
+            _, ay, az = rail_plan.panel_axes(p)
+            # ay.y * side < 0 means local +Y points opposite the seaward shoulder (toward road).
+            assert p["sy"] * ay[1] * side < -0.99
+            assert p["sz"] * az[2] > 0.99
 
 
 def test_panel_local_point_uses_all_three_origin_coords():
@@ -396,8 +409,8 @@ def test_planned_terminals_match_bent_and_reversed_boundary_panels():
         panels = planned["panels"]
         assert any(p["mesh"] is not None for p in panels)
         ends = rail_plan.planned_terminal_placements(planned)
-        tip_p = panels[0] if side > 0 else panels[-1]
-        far_p = panels[-1] if side > 0 else panels[0]
+        tip_p = panels[0] if side < 0 else panels[-1]
+        far_p = panels[-1] if side < 0 else panels[0]
         assert (
             math.dist(
                 (ends["tip"]["x"], ends["tip"]["y"], ends["tip"]["z"]),
@@ -429,9 +442,10 @@ def test_bend_solver_keeps_tight_hairpin_under_three_degrees():
     assert planned is not None
     panels = planned["panels"]
     assert all(rail_plan.PANEL_SCALE_MIN <= p["sx"] <= rail_plan.PANEL_SCALE_MAX for p in panels)
+    assert all(p["sx"] * p["sy"] * p["sz"] > 0 for p in panels)
     max_kink = 0.0
     for i in range(len(panels) - 1):
-        p0, p1 = panels[i + 1], panels[i]  # sea_side == -1
+        p0, p1 = panels[i], panels[i + 1]  # sea_side == -1 runs forward with PANEL_Y_SCALE == +1
         end0 = rail_plan.panel_anchor_end_world(p0)
         start1 = rail_plan.panel_anchor_start_world(p1)
         assert math.dist(end0, start1) < 1e-6
@@ -593,13 +607,24 @@ def test_qa_passes_joint_fitted_and_fails_on_every_violation():
     # Scale outside +/-3% fails
     bad_scale = [list(it) for it in items]
     bad_scale[0] = list(bad_scale[0])
-    bad_scale[0][6] = [1.05, -1.0, 1.0]
+    bad_scale[0][6] = [1.05, 1.0, 1.0]
     fp_scale = fp.replace("features.json", "scale.json")
     with open(fp_scale, "w") as f:
         json.dump({"items": bad_scale}, f)
     assert qa_guardrails.analyze(fp_scale, rp)["scale_out_of_band"] == 1
     with pytest.raises(SystemExit):
         qa_guardrails.main([fp_scale, rp])
+
+    # Negative-determinant scale fails (renders black in -game/packaged builds)
+    bad_neg = [list(it) for it in items]
+    bad_neg[0] = list(bad_neg[0])
+    bad_neg[0][6] = [1.0, -1.0, 1.0]
+    fp_neg = fp.replace("features.json", "neg.json")
+    with open(fp_neg, "w") as f:
+        json.dump({"items": bad_neg}, f)
+    assert qa_guardrails.analyze(fp_neg, rp)["negative_scale_panels"] == 1
+    with pytest.raises(SystemExit):
+        qa_guardrails.main([fp_neg, rp])
 
 
 def test_gentle_curve_uses_no_bent_panels():
