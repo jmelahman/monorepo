@@ -5886,62 +5886,247 @@ def _rail_terminal_nose_mesh():
     return mesh
 
 
-def _rail_bent_panel_mesh(theta_deg):
-    """Curved W-beam guardrail panel for tight bends, matching xb1icckdw's local frame.
+_GUARDRAIL_FBX_CACHE = {}
 
-    Spans arc length ``RAIL_PANEL_LEN`` from ``(0, 0)`` to ``(base_chord, 0)`` in unmirrored local
-    space, bowing toward ``-Y`` when ``theta_deg > 0`` so its unmirrored start/end tangents sit at
-    ``-/+ theta_deg / 2``. Placement mirrors local Y (``PANEL_Y_SCALE = -1``), putting the W-beam
-    face roadward and the baked post/blockout seaward just like the straight scan panels.
+
+def _load_guardrail_fbx_corners(geom_substr="xb1icckdw_00_LOD0"):
+    """Load triangulated (pos_cm, norm, uv) corners from the local Megascans guardrail FBX.
+
+    Returns None if the binary FBX is missing or unreadable so callers can fall back cleanly.
+    """
+    candidates = [
+        os.path.join(
+            os.environ.get("OC_FAB_PREP", ""),
+            "coast/modular_metal_guardrail_kit/mesh/Modular_Metal_Guardrail_Kit_xb1icckdw_High.fbx",
+        ),
+        os.path.join(
+            os.path.dirname(os.path.dirname(SRC)),
+            "fab_prep/coast/modular_metal_guardrail_kit/mesh/"
+            "Modular_Metal_Guardrail_Kit_xb1icckdw_High.fbx",
+        ),
+    ]
+    fbx_path = next((p for p in candidates if p and os.path.isfile(p)), None)
+    if fbx_path is None:
+        return None
+    cache_key = (fbx_path, geom_substr)
+    if cache_key in _GUARDRAIL_FBX_CACHE:
+        return _GUARDRAIL_FBX_CACHE[cache_key]
+
+    import struct
+    import zlib
+
+    with open(fbx_path, "rb") as f:
+        data = f.read()
+    if data[:20] != b"Kaydara FBX Binary  ":
+        return None
+    ver = struct.unpack_from("<I", data, 23)[0]
+
+    def read_node(pos):
+        if ver >= 7500:
+            end_off, num_props, _ = struct.unpack_from("<QQQ", data, pos)
+            pos += 24
+        else:
+            end_off, num_props, _ = struct.unpack_from("<III", data, pos)
+            pos += 12
+        if end_off == 0:
+            return None, pos
+        nl = data[pos]
+        pos += 1
+        name = data[pos : pos + nl].decode("utf-8", errors="replace")
+        pos += nl
+        props = []
+        for _ in range(num_props):
+            t = chr(data[pos])
+            pos += 1
+            if t == "Y":
+                v = struct.unpack_from("<h", data, pos)[0]
+                pos += 2
+            elif t == "C":
+                v = data[pos] != 0
+                pos += 1
+            elif t == "I":
+                v = struct.unpack_from("<i", data, pos)[0]
+                pos += 4
+            elif t == "F":
+                v = struct.unpack_from("<f", data, pos)[0]
+                pos += 4
+            elif t == "D":
+                v = struct.unpack_from("<d", data, pos)[0]
+                pos += 8
+            elif t == "L":
+                v = struct.unpack_from("<q", data, pos)[0]
+                pos += 8
+            elif t in ("S", "R"):
+                n = struct.unpack_from("<I", data, pos)[0]
+                pos += 4
+                v = data[pos : pos + n]
+                if t == "S":
+                    v = v.decode("utf-8", errors="replace")
+                pos += n
+            elif t in ("f", "d", "l", "i", "b"):
+                arr_len, enc, comp_len = struct.unpack_from("<III", data, pos)
+                pos += 12
+                raw = data[pos : pos + comp_len]
+                pos += comp_len
+                if enc == 1:
+                    raw = zlib.decompress(raw)
+                v = (t, arr_len, raw)
+            else:
+                raise ValueError(f"unsupported FBX property type {t!r}")
+            props.append(v)
+        children = []
+        while pos < end_off:
+            child, pos = read_node(pos)
+            if child is None:
+                break
+            children.append(child)
+        return (name, props, children), end_off
+
+    pos = 27
+    corners = None
+    while pos < len(data):
+        node, pos = read_node(pos)
+        if node is None:
+            break
+        if node[0] != "Objects":
+            continue
+        for c in node[2]:
+            if c[0] != "Geometry" or geom_substr not in str(c[1][1]):
+                continue
+            gp = {x[0]: x for x in c[2]}
+            vt, vc, vb = gp["Vertices"][1][0]
+            verts = struct.unpack(f"<{vc}{vt}", vb)
+            it, ic, ib = gp["PolygonVertexIndex"][1][0]
+            raw_idx = struct.unpack(f"<{ic}{it}", ib)
+            nn = {x[0]: x for x in gp["LayerElementNormal"][2]}
+            nt, nc, nb = nn["Normals"][1][0]
+            norms = struct.unpack(f"<{nc}{nt}", nb)
+            un = {x[0]: x for x in gp["LayerElementUV"][2]}
+            ut, uc, ub = un["UV"][1][0]
+            uvs = struct.unpack(f"<{uc}{ut}", ub)
+            uit, uic, uib = un["UVIndex"][1][0]
+            uv_idx = struct.unpack(f"<{uic}{uit}", uib)
+            # FBX Y-up RH (x, y_up, z_front) -> UE Z-up LH (x, z_front, y_up).
+            # V is flipped for glTF's top-left origin so textures match UE's FBX import.
+            corners = []
+            for k, ri in enumerate(raw_idx):
+                vi = ~ri if ri < 0 else ri
+                ui = uv_idx[k]
+                corners.append(
+                    (
+                        (verts[3 * vi], verts[3 * vi + 2], verts[3 * vi + 1]),
+                        (norms[3 * k], norms[3 * k + 2], norms[3 * k + 1]),
+                        (uvs[2 * ui], 1.0 - uvs[2 * ui + 1]),
+                    )
+                )
+            break
+    _GUARDRAIL_FBX_CACHE[cache_key] = corners
+    return corners
+
+
+def _rail_bent_panel_mesh(theta_deg):
+    """Curved W-beam guardrail panel matching xb1icckdw_LOD0_TIER1_000's local frame.
+
+    Deforms the real scanned FBX geometry along the circular arc when the cache FBX is present
+    (keeping exact W-beam profile, bolts, post shape, UVs and normals). Falls back to a sweep
+    matched to the scan's measured bounds (beam z=30.7..65.7 cm, y=-0.5..5.6 cm, post 9x9 cm).
     """
     mesh = gltf_writer.Mesh()
-    steel = mesh.part("railsteel")
+    part = mesh.part("railsteel")
     base_chord = rail_plan.bent_base_chord(theta_deg)
     rad = math.radians(theta_deg)
-    steps = max(10, math.ceil(abs(theta_deg) / 2.0))
-    # Circular arc in XY: chord along +X from (0,0) to (base_chord,0), tangent turning by +rad.
-    arc_pts = []
-    if abs(rad) < 1e-6:
-        for i in range(steps + 1):
-            t = i / steps
-            arc_pts.append((base_chord * t * 100.0, 0.0, 50.0))
-    else:
-        radius = rail_plan.RAIL_PANEL_LEN / rad  # signed: >0 bows toward -Y
+    panel_l = rail_plan.RAIL_PANEL_LEN
+    use_arc = abs(rad) >= 1e-6
+    if use_arc:
+        radius = panel_l / rad  # signed: >0 bows toward -Y
         cx = base_chord * 0.5
         cy = radius * math.cos(rad * 0.5)
         a0 = -math.pi * 0.5 - rad * 0.5
+
+    corners = _load_guardrail_fbx_corners()
+    if corners is not None:
+        cache = {}
+
+        def add_corner(p, n, uv):
+            x, y, z = p
+            nx, ny, nz = n
+            if use_arc:
+                u = (x / 100.0) / panel_l
+                y_m = y / 100.0
+                ang = a0 + rad * u
+                ca, sa = math.cos(ang), math.sin(ang)
+                px = cx + radius * ca - y_m * ca
+                py = cy + radius * sa - y_m * sa
+                rot = (u - 0.5) * rad
+                cr, sr = math.cos(rot), math.sin(rot)
+                bp = (px * 100.0, py * 100.0, z)
+                bn = (nx * cr - ny * sr, nx * sr + ny * cr, nz)
+            else:
+                bp, bn = p, n
+            key = (
+                round(bp[0], 3),
+                round(bp[1], 3),
+                round(bp[2], 3),
+                round(bn[0], 3),
+                round(bn[1], 3),
+                round(bn[2], 3),
+                round(uv[0], 4),
+                round(uv[1], 4),
+            )
+            idx = cache.get(key)
+            if idx is None:
+                idx = part.vertex(bp, bn, uv)
+                cache[key] = idx
+            return idx
+
+        for i in range(0, len(corners), 3):
+            a = add_corner(*corners[i])
+            b = add_corner(*corners[i + 1])
+            c = add_corner(*corners[i + 2])
+            # Flip winding once for RH FBX -> LH UE (gltf_writer flips back to RH glTF).
+            part.triangle(a, c, b)
+        return mesh
+
+    # Fallback sweep matched to the measured xb1icckdw_00_LOD0 bounds.
+    steps = max(10, math.ceil(abs(theta_deg) / 2.0))
+    arc_pts = []
+    if not use_arc:
+        for i in range(steps + 1):
+            t = i / steps
+            arc_pts.append(((7.36 + (base_chord * 100.0 - 7.36) * t), 2.53, 48.18))
+    else:
         for i in range(steps + 1):
             ang = a0 + rad * (i / steps)
+            ca, sa = math.cos(ang), math.sin(ang)
+            y_m = 0.0253
             arc_pts.append(
-                ((cx + radius * math.cos(ang)) * 100.0, (cy + radius * math.sin(ang)) * 100.0, 50.0)
+                (
+                    (cx + radius * ca - y_m * ca) * 100.0,
+                    (cy + radius * sa - y_m * sa) * 100.0,
+                    48.18,
+                )
             )
-    # Corrugated W-beam cross-section (cm, across/up): flat outer face + classic double ridge.
-    # Placed so the outer face faces -Y (roadward after PANEL_Y_SCALE = -1 flips Y).
     profile = [
-        (3.5, -15.5),
-        (-0.5, -15.5),
-        (-3.5, -9.5),
-        (-1.2, -3.5),
-        (-1.2, 3.5),
-        (-3.5, 9.5),
-        (-0.5, 15.5),
-        (3.5, 15.5),
+        (-3.05, -17.47),
+        (0.5, -17.47),
+        (3.05, -10.5),
+        (0.8, -3.5),
+        (0.8, 3.5),
+        (3.05, 10.5),
+        (0.5, 17.47),
+        (-3.05, 17.47),
     ]
-    sweep(steel, arc_pts, profile, closed=True)
-    # Baked steel post at the panel's chord-mapped post position (slightly seaward at +Y).
+    sweep(part, arc_pts, profile, closed=True)
     post_x_cm = rail_plan.bent_post_local_x(theta_deg) * 100.0
-    if abs(rad) < 1e-6:
-        post_y_cm = 12.0
-    else:
-        frac = rail_plan.RAIL_POST_X / rail_plan.RAIL_PANEL_LEN
+    post_y_cm = -0.45
+    if use_arc:
+        frac = 3.4483 / panel_l
         ang = a0 + rad * frac
-        nx_p, ny_p = -math.sin(ang), math.cos(ang)  # outward (+Y) normal in unmirrored frame
-        # Make sure the post sits on the +Y (seaward) side of the beam.
-        if ny_p < 0.0:
-            nx_p, ny_p = -nx_p, -ny_p
-        post_y_cm = (cy + radius * math.sin(ang)) * 100.0 + ny_p * 12.0
-        post_x_cm = (cx + radius * math.cos(ang)) * 100.0 + nx_p * 12.0
-    box(steel, (post_x_cm, post_y_cm, 36.0), (11.0, 11.0, 72.0))
+        ca, sa = math.cos(ang), math.sin(ang)
+        y_m = -0.0045
+        post_x_cm = (cx + radius * ca - y_m * ca) * 100.0
+        post_y_cm = (cy + radius * sa - y_m * sa) * 100.0
+    box(part, (post_x_cm, post_y_cm, 35.93), (9.0, 9.0, 72.6))
     return mesh
 
 
@@ -6212,8 +6397,9 @@ def pch_coast(out, g, bio, road, rng, taken):
                 ]
             )
 
-    # Review views (rider's eye + side) for steepest crest, steepest dip, tightest bend & long run.
-    crest_pt, dip_pt, bend_pt, long_pt = None, None, None, None
+    # Review views (rider's eye + side) for steepest crest, steepest dip, tightest bend & long run,
+    # plus a close side view of a straight-to-bent transition seam.
+    crest_pt, dip_pt, bend_pt, long_pt, trans_pt = None, None, None, None, None
     for planned in planned_runs:
         panels = planned["panels"]
         if len(panels) < 2:
@@ -6230,6 +6416,11 @@ def pch_coast(out, g, bio, road, rng, taken):
                 dip_pt = (dpitch, cand)
             if bend_pt is None or dyaw > bend_pt[0]:
                 bend_pt = (dyaw, cand)
+            if (p0["mesh"] is None) != (p1["mesh"] is None):
+                bent_p = p1 if p1["mesh"] is not None else p0
+                bend_abs = abs(bent_p["theta_local"])
+                if trans_pt is None or bend_abs > trans_pt[0]:
+                    trans_pt = (bend_abs, cand)
     if planned_runs:
         longest = max(planned_runs, key=lambda pl: len(pl["panels"]))
         mid = len(longest["panels"]) // 2
@@ -6272,6 +6463,21 @@ def pch_coast(out, g, bio, road, rng, taken):
                 f"feat_coast_rail_{label}_side",
                 [round(sex, 3), round(sey, 3), round(sez, 3)],
                 [round(jx, 3), round(jy, 3), round(jz + 0.45, 3)],
+            ]
+        )
+    if trans_pt:
+        p0, p1 = trans_pt[1]
+        _, ay, _ = rail_plan.panel_axes(p0)
+        rw_x, rw_y = -ay[0], -ay[1]
+        jx, jy, jz = p1["x"], p1["y"], p1["z"]
+        sex = jx + rw_x * 4.2
+        sey = jy + rw_y * 4.2
+        sez = max(float(g.z(sex, sey)), jz + 0.12) + 0.62
+        out.views.append(
+            [
+                "feat_coast_rail_transition_side",
+                [round(sex, 3), round(sey, 3), round(sez, 3)],
+                [round(jx, 3), round(jy, 3), round(jz + 0.48, 3)],
             ]
         )
 

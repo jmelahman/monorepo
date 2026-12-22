@@ -22,6 +22,9 @@ BENT_ANGLE_STEP_DEG = 2.0  # quantized bend-angle buckets for curved panel meshe
 BENT_MESH_PREFIX = "pch_rail_bent_"
 SPINE_SMOOTH_PASSES = 2  # Laplacian passes on interior shoulder XY (max shift ~0.38 m on real data)
 SOLVER_LAM = 0.005  # damping for the tridiagonal tangent-continuity bend solver
+MAX_JOINT_KINK_DEG = 3.0  # straight panels stay wherever all touching joints are <= this limit
+BENT_SOLVE_LIMIT_DEG = 2.98  # slight float safety margin inside MAX_JOINT_KINK_DEG
+BENT_MERGE_GAP_PANELS = 3  # merge bend clusters separated by <= this many straight panels
 
 
 def rail_beam_z(pz):
@@ -269,26 +272,60 @@ def _solve_tridiag(lower, diag, upper, rhs):
     return x
 
 
-def _panel_turn_angles(joints, lam=SOLVER_LAM):
-    """Per-panel route-forward turn angles (degrees) minimizing joint tangent kinks.
+def _solve_cluster(deltas, p_lo, p_hi, lam=SOLVER_LAM):
+    """Solve bend angles for panels [p_lo..p_hi] with neighbours outside pinned straight (0)."""
+    m = p_hi - p_lo + 1
+    if m <= 0:
+        return []
+    n = len(deltas)
+    diag = [lam] * m
+    lower = [0.0] * (m - 1)
+    upper = [0.0] * (m - 1)
+    rhs = [0.0] * m
+    for j in range(max(1, p_lo), min(n - 1, p_hi + 1) + 1):
+        in_l = p_lo <= j - 1 <= p_hi
+        in_r = p_lo <= j <= p_hi
+        if in_l and in_r:
+            a, b = j - 1 - p_lo, j - p_lo
+            diag[a] += 0.25
+            diag[b] += 0.25
+            lower[a] += 0.25
+            upper[a] += 0.25
+            rhs[a] += 0.5 * deltas[j]
+            rhs[b] += 0.5 * deltas[j]
+        elif in_l:
+            a = j - 1 - p_lo
+            diag[a] += 0.25
+            rhs[a] += 0.5 * deltas[j]
+        elif in_r:
+            b = j - p_lo
+            diag[b] += 0.25
+            rhs[b] += 0.5 * deltas[j]
+    mu = lam * 0.5
+    for i in range(m - 1):
+        diag[i] += mu
+        diag[i + 1] += mu
+        lower[i] -= mu
+        upper[i] -= mu
+    return _solve_tridiag(lower, diag, upper, rhs)
 
-    A symmetric circular-arc panel with chord angle psi_i and bend theta_i has start/end
-    tangents psi_i -/+ theta_i/2. At each interior joint j, the tangent kink is
-    delta_j - (theta_{j-1} + theta_j)/2. Solving the damped tridiagonal normal equations
-    minimizes sum(kink_j^2) + lam * sum(theta_i^2) + (lam/2) * sum((theta_i - theta_{i-1})^2),
-    keeping every joint on real hairpins under ~1.1 deg after 2 deg quantization without
-    sawtooth oscillation.
+
+def _panel_turn_angles(joints, limit_deg=BENT_SOLVE_LIMIT_DEG, merge_gap=BENT_MERGE_GAP_PANELS):
+    """Per-panel route-forward bend angles (quantized degrees), bending only tight corners.
+
+    Straight scanned panels (0 deg) are kept everywhere their joints stay within ``limit_deg``.
+    Only joints exceeding ``limit_deg`` (grouped into contiguous clusters, merging gaps up to
+    ``merge_gap`` straight panels) are solved with the damped tridiagonal tangent-continuity
+    solver; clusters expand one panel at a time if a straight/bent boundary joint exceeds
+    ``limit_deg``.
     """
     n = len(joints) - 1
-    if n <= 0:
-        return []
-    if n == 1:
-        return [0.0]
+    if n <= 1:
+        return [0.0] * max(n, 0)
     raw_psi = [
         math.atan2(joints[i + 1][1] - joints[i][1], joints[i + 1][0] - joints[i][0])
         for i in range(n)
     ]
-    # Unwrap the chord directions across atan2's +/-pi branch cut before differencing them.
     psi = []
     for ang in raw_psi:
         if psi:
@@ -297,27 +334,82 @@ def _panel_turn_angles(joints, lam=SOLVER_LAM):
             while ang - psi[-1] < -math.pi:
                 ang += 2.0 * math.pi
         psi.append(ang)
-    deltas = [0.0] * n
-    for j in range(1, n):
-        deltas[j] = math.degrees(psi[j] - psi[j - 1])
-    mu = lam * 0.5
-    diag = [lam] * n
-    lower = [0.0] * (n - 1)
-    upper = [0.0] * (n - 1)
-    rhs = [0.0] * n
-    for j in range(1, n):
-        diag[j - 1] += 0.25
-        diag[j] += 0.25
-        lower[j - 1] += 0.25
-        upper[j - 1] += 0.25
-        rhs[j - 1] += 0.5 * deltas[j]
-        rhs[j] += 0.5 * deltas[j]
-    for i in range(n - 1):
-        diag[i] += mu
-        diag[i + 1] += mu
-        lower[i] -= mu
-        upper[i] -= mu
-    return _solve_tridiag(lower, diag, upper, rhs)
+    deltas = [0.0] + [math.degrees(psi[j] - psi[j - 1]) for j in range(1, n)]
+    pitches = [
+        math.degrees(
+            math.atan2(
+                joints[i + 1][2] - joints[i][2],
+                math.hypot(joints[i + 1][0] - joints[i][0], joints[i + 1][1] - joints[i][1]),
+            )
+        )
+        for i in range(n)
+    ]
+    pkinks = [0.0] + [abs(pitches[j] - pitches[j - 1]) for j in range(1, n)]
+    bad = [j for j in range(1, n) if math.hypot(deltas[j], pkinks[j]) > limit_deg]
+    if not bad:
+        return [0.0] * n
+
+    ranges = []
+    for j in bad:
+        lo, hi = j - 1, j
+        if ranges and lo - ranges[-1][1] <= merge_gap + 1:
+            ranges[-1][1] = max(ranges[-1][1], hi)
+        else:
+            ranges.append([lo, hi])
+
+    thetas = [0.0] * n
+    for _ in range(n + 1):
+        changed = False
+        merged = []
+        for lo, hi in sorted(ranges):
+            if merged and lo - merged[-1][1] <= merge_gap + 1:
+                merged[-1][1] = max(merged[-1][1], hi)
+                changed = True
+            else:
+                merged.append([lo, hi])
+        ranges = merged
+        thetas = [0.0] * n
+        for idx, (lo, hi) in enumerate(ranges):
+            sol = _solve_cluster(deltas, lo, hi, lam=SOLVER_LAM)
+            for k, val in enumerate(sol):
+                thetas[lo + k] = quantize_bent_angle(val)
+            # Expand boundary panels if a straight-to-bent transition still exceeds the limit.
+            if lo >= 1:
+                kj = math.hypot(deltas[lo] - 0.5 * (thetas[lo - 1] + thetas[lo]), pkinks[lo])
+                if kj > limit_deg:
+                    ranges[idx][0] = lo - 1
+                    changed = True
+            if hi + 1 < n:
+                kj = math.hypot(
+                    deltas[hi + 1] - 0.5 * (thetas[hi] + thetas[hi + 1]), pkinks[hi + 1]
+                )
+                if kj > limit_deg:
+                    ranges[idx][1] = hi + 1
+                    changed = True
+            for j in range(max(1, lo + 1), min(n - 1, hi) + 1):
+                kj = math.hypot(deltas[j] - 0.5 * (thetas[j - 1] + thetas[j]), pkinks[j])
+                if kj > limit_deg:
+                    if lo > 0:
+                        ranges[idx][0] = lo - 1
+                        changed = True
+                    if hi < n - 1:
+                        ranges[idx][1] = hi + 1
+                        changed = True
+                    break
+        if not changed:
+            break
+
+    # Remove tiny 1-panel straight holes strictly inside a bent cluster when replacing with the
+    # smallest bend bucket keeps both touching joints within limit_deg (prevents alternation).
+    for i in range(1, n - 1):
+        if thetas[i] == 0.0 and thetas[i - 1] != 0.0 and thetas[i + 1] != 0.0:
+            sign = 1.0 if deltas[i] + deltas[i + 1] >= 0.0 else -1.0
+            cand = sign * BENT_ANGLE_STEP_DEG
+            k_prev = math.hypot(deltas[i] - 0.5 * (thetas[i - 1] + cand), pkinks[i])
+            k_next = math.hypot(deltas[i + 1] - 0.5 * (cand + thetas[i + 1]), pkinks[i + 1])
+            if k_prev <= limit_deg and k_next <= limit_deg:
+                thetas[i] = cand
+    return thetas
 
 
 def _extend_dense(dense, extend_start_m, extend_end_m):

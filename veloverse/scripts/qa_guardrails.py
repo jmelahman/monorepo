@@ -284,6 +284,7 @@ def analyze(features_path, routes_path):
                 "sy": sy,
                 "sz": sz,
                 "theta_local": theta_local,
+                "is_bent": is_bent,
                 "base_chord": _base_chord(theta_local),
             }
         )
@@ -312,6 +313,7 @@ def analyze(features_path, routes_path):
     top_steps = []
     kinks_deg = []
     chord_kinks_deg = []
+    straight_bent_switches = 0
     for run in runs:
         if len(run) >= 2:
             ax0, _, _ = _axes(run[0])
@@ -323,6 +325,8 @@ def analyze(features_path, routes_path):
             fwd = sum(ax0[i] * step0[i] for i in range(3)) >= 0.0
             for j in range(len(run) - 1):
                 p0, p1 = (run[j], run[j + 1]) if fwd else (run[j + 1], run[j])
+                if p0["is_bent"] != p1["is_bent"]:
+                    straight_bent_switches += 1
                 jumps.append(abs(p1["z"] - p0["z"]))
                 ax0, _, _ = _axes(p0)
                 ax1, _, _ = _axes(p1)
@@ -405,6 +409,7 @@ def analyze(features_path, routes_path):
     stats = {
         "panels": len(panels),
         "bent_panels": bent_panels,
+        "straight_bent_switches": straight_bent_switches,
         "runs": len(runs),
         "min_run": min(lengths) if lengths else 0,
         "median_run": statistics.median(lengths) if lengths else 0,
@@ -451,7 +456,8 @@ def main(argv=None):
     stats = analyze(features, routes)
     print(json.dumps(stats, indent=2))
     print(
-        f"panels {stats['panels']} ({stats['bent_panels']} bent), runs {stats['runs']} "
+        f"panels {stats['panels']} ({stats['bent_panels']} bent, "
+        f"{stats['straight_bent_switches']} straight/bent switches), runs {stats['runs']} "
         f"(min/median/max {stats['min_run']:g}/{stats['median_run']:g}/{stats['max_run']:g}), "
         f"orphans {stats['orphan_runs']} runs / {stats['orphan_panels']} panels, "
         f"joints {stats['joints']}: "

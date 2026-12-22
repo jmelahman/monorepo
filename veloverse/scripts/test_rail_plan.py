@@ -1,5 +1,6 @@
 """Unit tests for the coastal guardrail run planner and offline guardrail QA."""
 
+import itertools
 import json
 import math
 import os
@@ -593,3 +594,57 @@ def test_qa_passes_joint_fitted_and_fails_on_every_violation():
     assert qa_guardrails.analyze(fp_scale, rp)["scale_out_of_band"] == 1
     with pytest.raises(SystemExit):
         qa_guardrails.main([fp_scale, rp])
+
+
+def test_gentle_curve_uses_no_bent_panels():
+    # R = 100 m curve: at 3.4925 m panel spacing, turn per joint is ~2.0 deg (well under 3 deg).
+    run = []
+    r = 100.0
+    for i in range(40):
+        ang = i * 3.0 / r
+        run.append(
+            {
+                "gx": r * math.cos(ang),
+                "gy": r * math.sin(ang),
+                "pz": 25.0 + 0.03 * i,
+                "sea_side": 1.0,
+            }
+        )
+    planned = rail_plan.plan_panel_run(run)
+    assert planned is not None
+    assert all(p["mesh"] is None for p in planned["panels"])
+    assert all(p["theta_local"] == 0.0 for p in planned["panels"])
+
+
+def test_tight_bend_clusters_bent_panels_contiguously():
+    # Long straight -> tight R=7 m 90-degree corner -> long straight.
+    # Bent panels should appear only around the corner in one contiguous block (2 switches).
+    run = [{"gx": float(k * 3), "gy": 0.0, "pz": 30.0, "sea_side": -1.0} for k in range(20)]
+    cx, cy, r = 57.0, 7.0, 7.0
+    for deg in range(15, 91, 15):
+        a = -math.pi * 0.5 + math.radians(deg)
+        run.append(
+            {
+                "gx": cx + r * math.cos(a),
+                "gy": cy + r * math.sin(a),
+                "pz": 30.0,
+                "sea_side": -1.0,
+            }
+        )
+    run.extend(
+        {"gx": cx + r, "gy": cy + float(k * 3), "pz": 30.0, "sea_side": -1.0} for k in range(1, 20)
+    )
+    planned = rail_plan.plan_panel_run(run)
+    assert planned is not None
+    flags = [p["mesh"] is not None for p in planned["panels"]]
+    assert any(flags) and not all(flags)
+    switches = sum(1 for a, b in itertools.pairwise(flags) if a != b)
+    assert switches == 2, f"expected one contiguous bent cluster, got {switches} switches"
+
+
+def test_qa_reports_bent_and_switch_counts():
+    fp, rp, _ = _qa_joint_fitted_case(side=1.0, bend=True)
+    stats = qa_guardrails.analyze(fp, rp)
+    assert stats["bent_panels"] > 0
+    assert stats["straight_bent_switches"] == 0 or stats["straight_bent_switches"] >= 2
+    assert stats["failures"] == []
