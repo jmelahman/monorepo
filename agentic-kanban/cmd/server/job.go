@@ -244,7 +244,7 @@ and 75 when --timeout passes while the job is still queued or running.`,
 			}
 			c := cl(cmd)
 			err = waitJob(ctx, c, id, cmd.OutOrStdout(), waitLog, waitJSON)
-			if waitTimeout > 0 && errors.Is(err, context.DeadlineExceeded) {
+			if waitTimeout > 0 && errors.Is(ctx.Err(), context.DeadlineExceeded) && errors.Is(err, context.DeadlineExceeded) {
 				var current *client.Job
 				getCtx, getCancel := context.WithTimeout(context.WithoutCancel(cmd.Context()), 5*time.Second)
 				if j, getErr := c.GetJob(getCtx, id); getErr == nil {

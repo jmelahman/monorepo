@@ -254,3 +254,71 @@ func TestJobWaitTimeoutReturnsFinishedJob(t *testing.T) {
 		})
 	}
 }
+
+func TestJobWaitUnknownJobFailsFast(t *testing.T) {
+	var calls atomic.Int32
+	srv := testenv.NewServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		http.Error(w, `{"error":"job 99 not found"}`, http.StatusNotFound)
+	}))
+	defer srv.Close()
+
+	cmd := jobCmd()
+	var out bytes.Buffer
+	cmd.SetOut(&out)
+	cmd.SetErr(&out)
+	cmd.SetArgs([]string{"--server", srv.URL, "wait", "99", "--timeout", "5s"})
+	err := cmd.Execute()
+	if err == nil || !strings.Contains(err.Error(), "404 Not Found") {
+		t.Fatalf("err = %v, want 404 Not Found", err)
+	}
+	if errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("err = %v, must not look like a wait timeout", err)
+	}
+	var coded interface{ ExitCode() int }
+	if errors.As(err, &coded) {
+		t.Fatalf("err = %v, want plain CLI error exit code rather than %d", err, coded.ExitCode())
+	}
+	if calls.Load() != 1 {
+		t.Fatalf("calls = %d, want 1", calls.Load())
+	}
+}
+
+func TestJobWaitExitCodes(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		body     string
+		wantCode int
+	}{
+		{name: "succeeded", body: `{"id":9,"state":"succeeded"}`, wantCode: 0},
+		{name: "failed with exit code", body: `{"id":9,"state":"failed","exit_code":7}`, wantCode: 7},
+		{name: "failed without exit code", body: `{"id":9,"state":"failed"}`, wantCode: 1},
+		{name: "timed out", body: `{"id":9,"state":"timed_out"}`, wantCode: 124},
+		{name: "canceled", body: `{"id":9,"state":"canceled"}`, wantCode: 130},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			srv := testenv.NewServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				_, _ = fmt.Fprintln(w, tc.body)
+			}))
+			defer srv.Close()
+
+			cmd := jobCmd()
+			var out bytes.Buffer
+			cmd.SetOut(&out)
+			cmd.SetErr(&out)
+			cmd.SetArgs([]string{"--server", srv.URL, "wait", "9"})
+			err := cmd.Execute()
+			if tc.wantCode == 0 {
+				if err != nil {
+					t.Fatalf("err = %v, want nil", err)
+				}
+				return
+			}
+			var coded interface{ ExitCode() int }
+			if !errors.As(err, &coded) || coded.ExitCode() != tc.wantCode {
+				t.Fatalf("err = %v, want exit code %d", err, tc.wantCode)
+			}
+		})
+	}
+}

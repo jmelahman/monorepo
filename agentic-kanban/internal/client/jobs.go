@@ -84,10 +84,11 @@ func (c *Client) CancelJob(ctx context.Context, id int64) (Job, error) {
 // WaitJob blocks until the job ends or ctx is done. It long-polls, so it
 // survives waits longer than the server holds one request.
 func (c *Client) WaitJob(ctx context.Context, id int64) (Job, error) {
+	poll := c.withoutTimeout()
 	for {
 		var j Job
-		err := rideOutRestart(ctx, func() (err error) {
-			j, err = c.job(ctx, http.MethodGet, jobPath(id, "/wait?timeout=240"), nil, http.StatusOK)
+		err := c.rideOutRestart(ctx, func() (err error) {
+			j, err = poll.job(ctx, http.MethodGet, jobPath(id, "/wait?timeout=240"), nil, http.StatusOK)
 			return err
 		})
 		if err != nil || j.Done() {
@@ -136,7 +137,7 @@ func (c *Client) JobLog(ctx context.Context, id, offset int64, w io.Writer) (nex
 // server restart and never repeats bytes already written to w.
 func (c *Client) FollowJobLog(ctx context.Context, id, offset int64, w io.Writer) (next int64, state string, err error) {
 	next = offset
-	err = rideOutRestart(ctx, func() (err error) {
+	err = c.rideOutRestart(ctx, func() (err error) {
 		next, state, err = c.jobLog(ctx, id, next, w)
 		return err
 	})
@@ -170,9 +171,53 @@ func (c *Client) jobLog(ctx context.Context, id, offset int64, w io.Writer) (int
 	return next, resp.Header.Get("X-Job-State"), nil
 }
 
-// maxOutage is how long the server may stay unreachable before a wait gives
-// up: far longer than a restart, but not forever.
-const maxOutage = 5 * time.Minute
+const (
+	defaultBackoff    = 250 * time.Millisecond
+	defaultMaxBackoff = 5 * time.Second
+	// maxOutage is how long the server may stay unreachable before a wait gives
+	// up: far longer than a restart, but not forever.
+	maxOutage = 5 * time.Minute
+)
+
+// retryPolicy configures rideOutRestart. Zero fields use the production
+// defaults; tests inject short intervals and clocks to avoid real sleeps.
+type retryPolicy struct {
+	backoff    time.Duration
+	maxBackoff time.Duration
+	maxOutage  time.Duration
+	now        func() time.Time
+	sleep      func(context.Context, time.Duration) error
+}
+
+func (p retryPolicy) effective() retryPolicy {
+	if p.backoff <= 0 {
+		p.backoff = defaultBackoff
+	}
+	if p.maxBackoff <= 0 {
+		p.maxBackoff = defaultMaxBackoff
+	}
+	if p.maxOutage <= 0 {
+		p.maxOutage = maxOutage
+	}
+	if p.now == nil {
+		p.now = time.Now
+	}
+	if p.sleep == nil {
+		p.sleep = sleepContext
+	}
+	return p
+}
+
+func sleepContext(ctx context.Context, d time.Duration) error {
+	t := time.NewTimer(d)
+	defer t.Stop()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-t.C:
+		return nil
+	}
+}
 
 // brokenBodyError is a reply that broke off partway, as when the server exits.
 type brokenBodyError struct{ error }
@@ -181,8 +226,9 @@ func (e brokenBodyError) Unwrap() error { return e.error }
 
 // rideOutRestart retries fn while the server can't be reached, until ctx ends
 // or it has been away for maxOutage. An HTTP error reply is final.
-func rideOutRestart(ctx context.Context, fn func() error) error {
-	backoff := 250 * time.Millisecond
+func (c *Client) rideOutRestart(ctx context.Context, fn func() error) error {
+	p := c.retry.effective()
+	backoff := p.backoff
 	var downSince time.Time
 	for {
 		err := fn()
@@ -191,18 +237,17 @@ func rideOutRestart(ctx context.Context, fn func() error) error {
 		if err == nil || ctx.Err() != nil || (!errors.As(err, &ue) && !errors.As(err, &bb)) {
 			return err
 		}
+		now := p.now()
 		if downSince.IsZero() {
-			downSince = time.Now()
+			downSince = now
 		}
-		if time.Since(downSince) > maxOutage {
-			return fmt.Errorf("server unreachable for %s: %w", maxOutage, err)
+		if now.Sub(downSince) > p.maxOutage {
+			return fmt.Errorf("server unreachable for %s: %w", p.maxOutage, err)
 		}
-		select {
-		case <-ctx.Done():
-			return ctx.Err()
-		case <-time.After(backoff):
+		if err := p.sleep(ctx, backoff); err != nil {
+			return err
 		}
-		backoff = min(backoff*2, 5*time.Second)
+		backoff = min(backoff*2, p.maxBackoff)
 	}
 }
 

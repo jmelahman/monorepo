@@ -17,6 +17,7 @@ import (
 type Client struct {
 	baseURL string
 	hc      *http.Client
+	retry   retryPolicy
 }
 
 // New returns a Client. If hc is nil, http.DefaultClient is used.
@@ -25,6 +26,18 @@ func New(baseURL string, hc *http.Client) *Client {
 		hc = http.DefaultClient
 	}
 	return &Client{baseURL: strings.TrimRight(baseURL, "/"), hc: hc}
+}
+
+// withoutTimeout returns a shallow copy of c whose HTTP client has no overall
+// request timeout, so long-polls end only on ctx or the server's own poll
+// timeout instead of failing (and being retried as an outage) on hc.Timeout.
+func (c *Client) withoutTimeout() *Client {
+	if c.hc.Timeout == 0 {
+		return c
+	}
+	hc := *c.hc
+	hc.Timeout = 0
+	return &Client{baseURL: c.baseURL, hc: &hc, retry: c.retry}
 }
 
 // do is the shared request helper. body is JSON-encoded if non-nil; the

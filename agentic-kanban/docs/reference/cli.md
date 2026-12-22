@@ -870,7 +870,7 @@ kanban job cancel 12
 
 Queues a job and prints its ID. In a worker session (`KANBAN_SESSION_ID` is set), plain asynchronous submission also prints a hint to run `kanban job wait <id>`. The hint is omitted with `--json` or `--wait`.
 
-If your work depends on the job, wait in the same turn. Use a `--timeout` that covers both queue time and run time; if the wait expires while the job is still running, wait again. As a backstop, the server sends a completion notice to the job's worker session if it is idle at its agent prompt. It skips busy or gone sessions.
+If your work depends on the job, wait in the same turn. Use a `--timeout` shorter than your shell tool's command limit so `job wait` exits `75` cleanly instead of being killed with `143` (`SIGTERM`); if it exits `75` while the job is still queued or running, wait again. As a backstop, the server sends a completion notice to the job's worker session if it is idle at its agent prompt. It skips busy or gone sessions.
 
 | Flag         | Default              | Description |
 | ------------ | -------------------- | ----------- |
@@ -905,7 +905,7 @@ Lists queued and running jobs, newest first. The server keeps the 500 most recen
 | --------------------------- | ----------- |
 | `job show <id>`             | Prints the job as JSON. |
 | `job log <id> [-f]`         | Prints the job's output. `-f`, `--follow` keeps printing until the job ends. |
-| `job wait <id> [--log] [--timeout <duration>]` | Waits for the job to end. It exits 0 if the job succeeded, with the job's own code if it failed, 124 if the job timed out, 130 if it was canceled, and 75 if `--timeout` expired while the job was still queued or running (printing its state and queue position without canceling the job). `--log` streams output, and `--json` prints the finished job. `--timeout` limits the wait without canceling the job; the default (0) waits indefinitely. |
+| `job wait <id> [--log] [--timeout <duration>]` | Waits for the job to end. Exit codes: `0` succeeded, the job's own code if failed (`1` if none), `124` job timed out, `130` job canceled, `75` `--timeout` expired while still queued or running (prints state and queue position without canceling the job), and `1` wait/CLI error (such as an unknown job or server unreachable for 5 minutes). `--log` streams output, and `--json` prints the finished job. `--timeout` limits the wait without canceling the job; the default (`0`) waits indefinitely. Set it shorter than your shell tool's limit to avoid `143` (`SIGTERM`). |
 | `job cancel <id>`           | Stops a queued or running job. |
 
 The job's ID is in `$KANBAN_JOB_ID` while it runs. Its files are in the server's data directory under `jobs/`.
