@@ -18,11 +18,11 @@ log=$UE_DIR/build_editor.log
 python3 "$here/editor_slot.py" || exit 1
 # UnrealBuildTool writes under ~/.config/Epic; a worker's home can be read-only, so use the
 # same private seeded home as ue_run.sh.
-ue_home=$(python3 "$here/ue_config.py") || exit 1
+ue_private_home "$here" || exit 1
 config_env=()
 if [ -n "$ue_home" ]; then
 	config_env=("HOME=$ue_home" "XDG_CONFIG_HOME=$ue_home/.config")
-	trap 'rm -rf -- "$ue_home"' EXIT
+	trap ue_home_release EXIT
 fi
 bash "$here/source_stamp.sh" "$UE_DIR"/Veloverse || exit 1
 start=$SECONDS

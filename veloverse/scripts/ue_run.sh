@@ -33,12 +33,12 @@ if [ -n "${OC_START_MAP:-}" ]; then
 	run+=("-ini:Engine:[/Script/EngineSettings.GameMapsSettings]:EditorStartupMap=$OC_START_MAP")
 fi
 # UE on Linux reads $HOME/.config/Epic, even when XDG_CONFIG_HOME is set.
-ue_home=$(python3 "$here/ue_config.py") || exit 1
+ue_private_home "$here" || exit 1
 config_env=()
 if [[ -n $ue_home ]]; then
 	echo "ue_run: using a private writable Epic config at $ue_home/.config/Epic"
 	config_env=("HOME=$ue_home" "XDG_CONFIG_HOME=$ue_home/.config")
-	trap 'rm -rf -- "$ue_home"' EXIT
+	trap ue_home_release EXIT
 fi
 # shellcheck disable=SC2024 # the log redirect is meant to run as the calling user
 env "${config_env[@]}" "${vars[@]}" \

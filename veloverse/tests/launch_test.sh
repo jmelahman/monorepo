@@ -137,9 +137,32 @@ says "the game exited 3"
 chmod a-w "$HOME/.config/Epic" "$HOME/.config"
 if [ ! -w "$HOME/.config/Epic" ]; then
 	rm -rf "$HOME/.config/Epic/Saved" 2>/dev/null || true
+	# ue_private_home / ue_home_release work under set -eu and set -u -o pipefail, prune
+	# unlocked leftovers, keep locked homes, and leave ddc/ untouched.
+	unreal_cache=$HOME/.cache/veloverse/unreal
+	mkdir -p "$unreal_cache/home-stale" "$unreal_cache/home-locked"
+	: >"$unreal_cache/home-stale/.veloverse-lock"
+	: >"$unreal_cache/home-locked/.veloverse-lock"
+	exec {held_fd}>>"$unreal_cache/home-locked/.veloverse-lock"
+	flock -x -n "$held_fd"
+	for opts in "set -eu" "set -u -o pipefail"; do
+		# shellcheck disable=SC2016 # expanded by the inner bash
+		run 0 bash -c "$opts"'; . "$1/ue_env.sh"; ue_private_home "$1"; [ -n "$ue_home" ]; [ -d "$ue_home/.config/Epic" ]; ue_home_release; [ -z "$ue_home" ]' \
+			caller "$scripts"
+	done
+	[ ! -e "$unreal_cache/home-stale" ] || fail "unlocked leftover home was not removed"
+	[ -d "$unreal_cache/home-locked" ] || fail "locked home was removed"
+	[ -d "$persistent" ] || fail "ddc was touched"
+	mkdir -p "$unreal_cache/home-stale2"
+	: >"$unreal_cache/home-stale2/.veloverse-lock"
 	csv_run 0
 	[ -s "$out/run.csv" ] || fail "the temporary home's CSV was lost"
-	[ -z "$(find "$HOME/.cache/veloverse/unreal" -maxdepth 1 -name 'home-*')" ] || fail "temporary home left behind"
+	[ ! -e "$unreal_cache/home-stale2" ] || fail "ride_test did not remove unlocked leftover home"
+	[ -d "$unreal_cache/home-locked" ] || fail "ride_test removed locked home"
+	[ -d "$persistent" ] || fail "ride_test touched ddc"
+	exec {held_fd}>&-
+	rm -rf "$unreal_cache/home-locked"
+	[ -z "$(find "$unreal_cache" -maxdepth 1 -name 'home-*')" ] || fail "temporary home left behind"
 	csv_run 124 STUB_HANG=1 OC_TIMEOUT=2
 	says "stopped at its 2 s limit"
 	[ -s "$out/run.csv" ] || fail "a timed-out run's CSV was lost"

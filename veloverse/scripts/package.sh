@@ -23,11 +23,11 @@ done
 bash "$(dirname "$0")/source_stamp.sh" "$proj" || exit 1
 # As in ue_run.sh: vv leaves ~/.config/Epic read-only, so the build tools and the cook get a private
 # HOME. The DDC is the shared one, outside it.
-ue_home=$(python3 "$here/ue_config.py") || exit 1
+ue_private_home "$here" || exit 1
 config_env=()
 if [ -n "$ue_home" ]; then
 	config_env=("HOME=$ue_home" "XDG_CONFIG_HOME=$ue_home/.config")
-	trap 'rm -rf -- "$ue_home"' EXIT
+	trap ue_home_release EXIT
 fi
 # A kanban job's sandbox mounts the engine read-only, and staging writes under it (at a fixed
 # path): then UAT sees the engine through a throwaway overlay, and the engine itself stays as it is.

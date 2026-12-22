@@ -397,21 +397,224 @@ def test_unreal_home_seeds_private_copy_without_caches_or_links():
             (common / cache_name).mkdir()
             (common / cache_name / "payload").touch()
         (common / "linked.ini").symlink_to(original)
+        (epic / "UnrealBuildTool").mkdir()
+        (epic / "UnrealBuildTool" / "BuildConfiguration.xml").write_text("<ubt/>")
+        (epic / "Epic Games").mkdir()
+        (epic / "Epic Games" / "KeyValueStore.ini").write_text("MachineId=abc")
+        # Unrelated game, old backup, and stray lock files must not be copied.
+        ruiner = epic / "Ruiner"
+        ruiner.mkdir()
+        (ruiner / "save.bin").write_bytes(b"game-data")
+        backup = epic / "UnrealEngine.pre-vv"
+        backup.mkdir()
+        (backup / "old.ini").write_text("old")
+        (epic / "ZenServerInstall").write_text("")
+        (epic / "UE4_SessionSummary_Lock").write_text("")
 
         cache = home / "cache"
         with patch.object(ue_config.os, "access", return_value=False) as access:
             first = ue_config.prepare_unreal_home(home, cache)
-            second = ue_config.prepare_unreal_home(home, cache)
+            fd = ue_config.lock_home(first)
+            try:
+                second = ue_config.prepare_unreal_home(home, cache)
+            finally:
+                os.close(fd)
         access.assert_called_with(epic, os.W_OK | os.X_OK)
         assert first.parent == cache / "veloverse" / "unreal"
         assert first != second
         assert first.stat().st_mode & 0o777 == 0o700
+        assert sorted(p.name for p in (first / ".config" / "Epic").iterdir()) == [
+            "Epic Games",
+            "UnrealBuildTool",
+            "UnrealEngine",
+        ]
         copied = first / ".config" / "Epic" / "UnrealEngine" / "Common"
         assert sorted(path.name for path in copied.iterdir()) == ["settings.ini"]
         assert (copied / "settings.ini").read_text() == "original"
+        assert (
+            first / ".config" / "Epic" / "UnrealBuildTool" / "BuildConfiguration.xml"
+        ).read_text() == "<ubt/>"
+        assert (
+            first / ".config" / "Epic" / "Epic Games" / "KeyValueStore.ini"
+        ).read_text() == "MachineId=abc"
         (copied / "settings.ini").write_text("changed")
         assert original.read_text() == "original"
         assert (second / ".config/Epic/UnrealEngine/Common/settings.ini").read_text() == "original"
+
+
+def test_seed_epic_only_copies_unreal_dirs_for_unlock_stills():
+    with tempfile.TemporaryDirectory() as tmp:
+        root = pathlib.Path(tmp)
+        src = root / "src"
+        dst = root / "dst"
+        (src / "UnrealEngine").mkdir(parents=True)
+        (src / "UnrealEngine" / "Install.ini").write_text("seeded")
+        (src / "UnrealBuildTool").mkdir()
+        (src / "UnrealBuildTool" / "Log.txt").write_text("ubt")
+        (src / "Epic Games").mkdir()
+        (src / "Epic Games" / "KeyValueStore.ini").write_text("key")
+        (src / "Ruiner").mkdir()
+        (src / "Ruiner" / "pak").write_text("big")
+        (src / "UnrealEngine" / "link.ini").symlink_to(src / "UnrealEngine" / "Install.ini")
+
+        ue_config.seed_epic(src, dst)
+        assert sorted(p.name for p in dst.iterdir()) == [
+            "Epic Games",
+            "UnrealBuildTool",
+            "UnrealEngine",
+        ]
+        assert sorted(p.name for p in (dst / "UnrealEngine").iterdir()) == ["Install.ini"]
+
+
+def test_unreal_home_prunes_unlocked_and_preserves_locked_ddc_and_symlinks():
+    with tempfile.TemporaryDirectory() as tmp:
+        root = pathlib.Path(tmp)
+        cache = root / "veloverse" / "unreal"
+        cache.mkdir(parents=True)
+        ddc = cache / "ddc"
+        ddc.mkdir()
+        (ddc / "blob").write_text("keep")
+        other = cache / "notes.txt"
+        other.write_text("keep")
+
+        # Locked marked home (even backdated > 24 h) must stay.
+        in_use = cache / "home-inuse"
+        in_use.mkdir()
+        (in_use / ue_config.LOCK_NAME).write_text("")
+        old_ts = 1_000_000
+        os.utime(in_use, (old_ts, old_ts))
+
+        # Unlocked marked leftover (even brand new) is removed; internal symlink target stays.
+        outside = root / "outside"
+        outside.mkdir()
+        victim = outside / "keep.txt"
+        victim.write_text("safe")
+        stale = cache / "home-stale"
+        stale.mkdir()
+        (stale / ue_config.LOCK_NAME).write_text("")
+        (stale / "escape").symlink_to(outside)
+
+        # Symlink named home-* must never be followed or removed.
+        link_home = cache / "home-link"
+        link_home.symlink_to(outside)
+
+        # Marker that is itself a symlink must keep the home safe.
+        link_marker = cache / "home-linkmarker"
+        link_marker.mkdir()
+        (link_marker / ue_config.LOCK_NAME).symlink_to(victim)
+
+        fd = ue_config.lock_home(in_use)
+        try:
+            removed = ue_config.prune_unreal_homes(
+                cache, now=old_ts + 2 * ue_config.LEGACY_MAX_AGE_S
+            )
+        finally:
+            os.close(fd)
+
+        assert removed == [stale]
+        assert not stale.exists()
+        assert in_use.exists()
+        assert ddc.exists() and (ddc / "blob").read_text() == "keep"
+        assert other.exists()
+        assert link_home.is_symlink()
+        assert link_marker.exists()
+        assert victim.read_text() == "safe"
+
+
+def test_unreal_home_legacy_pruning_checks_age_and_proc():
+    with tempfile.TemporaryDirectory() as tmp:
+        root = pathlib.Path(tmp)
+        cache = root / "veloverse" / "unreal"
+        cache.mkdir(parents=True)
+        now = 2_000_000.0
+        old_ts = now - ue_config.LEGACY_MAX_AGE_S - 10
+        fresh_ts = now - ue_config.LEGACY_MAX_AGE_S + 10
+
+        fresh = cache / "home-fresh"
+        fresh.mkdir()
+        os.utime(fresh, (fresh_ts, fresh_ts))
+
+        active = cache / "home-active"
+        active.mkdir()
+        os.utime(active, (old_ts, old_ts))
+
+        unused = cache / "home-unused"
+        unused.mkdir()
+        os.utime(unused, (old_ts, old_ts))
+
+        proc = root / "proc"
+        (proc / "101").mkdir(parents=True)
+        (proc / "101" / "environ").write_bytes(f"HOME={active}/\0FOO=bar\0".encode())
+
+        # Unreadable /proc keeps all legacy homes.
+        assert ue_config.prune_unreal_homes(cache, now=now, proc=root / "no-proc") == []
+        assert unused.exists()
+
+        # Unreadable same-UID environ keeps all legacy homes.
+        bad_env = proc / "202" / "environ"
+        bad_env.parent.mkdir(parents=True)
+        bad_env.write_bytes(b"HOME=/elsewhere\0")
+        bad_env.chmod(0o000)
+        try:
+            if not os.access(bad_env, os.R_OK):
+                assert ue_config.prune_unreal_homes(cache, now=now, proc=proc) == []
+                assert unused.exists()
+        finally:
+            bad_env.chmod(0o600)
+
+        # Readable /proc removes only the >24 h unused legacy home.
+        removed = ue_config.prune_unreal_homes(cache, now=now, proc=proc)
+        assert removed == [unused]
+        assert not unused.exists()
+        assert fresh.exists()
+        assert active.exists()
+
+
+def test_unreal_home_cli_check_and_prune_locked():
+    with tempfile.TemporaryDirectory() as tmp:
+        home = pathlib.Path(tmp) / "home"
+        cache = pathlib.Path(tmp) / "cache"
+        (home / ".config" / "Epic" / "UnrealEngine").mkdir(parents=True)
+        (home / ".config" / "Epic" / "UnrealEngine" / "Install.ini").write_text("ok")
+        env = {**os.environ, "HOME": str(home), "XDG_CACHE_HOME": str(cache)}
+        check = subprocess.run(
+            ["python3", f"{SCRIPTS}/ue_config.py", "--check"],
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=10,
+        )
+        assert check.returncode == 0
+        assert check.stdout.strip() == "0"
+        assert not cache.exists()
+
+        (home / ".config" / "Epic").chmod(0o555)
+        (home / ".config").chmod(0o555)
+        try:
+            if os.access(home / ".config" / "Epic", os.W_OK):
+                return
+            check = subprocess.run(
+                ["python3", f"{SCRIPTS}/ue_config.py", "--check"],
+                env=env,
+                capture_output=True,
+                text=True,
+                timeout=10,
+            )
+            assert check.returncode == 0 and check.stdout.strip() == "1"
+            created = subprocess.run(
+                ["python3", f"{SCRIPTS}/ue_config.py"],
+                env=env,
+                capture_output=True,
+                text=True,
+                timeout=10,
+            )
+            assert created.returncode == 0, created.stderr
+            created_path = pathlib.Path(created.stdout.strip())
+            assert (created_path / ue_config.LOCK_NAME).is_file()
+            assert (created_path / ".config" / "Epic" / "UnrealEngine" / "Install.ini").exists()
+        finally:
+            (home / ".config").chmod(0o755)
+            (home / ".config" / "Epic").chmod(0o755)
 
 
 def test_unreal_home_creates_epic_when_parent_is_read_only():

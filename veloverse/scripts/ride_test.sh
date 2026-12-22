@@ -27,7 +27,7 @@ rm -rf "$OUT" && mkdir -p "$OUT" && chmod a+rwx "$OUT"
 gus=$UE_DIR/Veloverse/Saved/Config/LinuxEditor/GameUserSettings.ini
 gus_keep=
 # Workers' ~/.config/Epic is read-only: give Unreal a private writable home, as ue_run.sh does.
-ue_home=$(python3 "$here/ue_config.py") || exit 1
+ue_private_home "$here" || exit 1
 config_env=()
 if [ -n "$ue_home" ]; then
 	config_env=("HOME=$ue_home" "XDG_CONFIG_HOME=$ue_home/.config")
@@ -55,9 +55,7 @@ cleanup() {
 		cp -p "$gus_keep" "$gus"
 		rm -f "$gus_keep"
 	fi
-	if [ -n "$ue_home" ]; then
-		rm -rf -- "$ue_home"
-	fi
+	ue_home_release
 }
 trap cleanup EXIT
 if [ -f "$gus" ]; then

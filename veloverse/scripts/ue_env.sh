@@ -64,6 +64,56 @@ ue_ddc() {
 	exit 1
 }
 
+# Gives Unreal a private writable HOME when ~/.config/Epic is read-only. Sets ue_home (empty when
+# the real Epic config is writable) and ue_home_fd (an open flock on $ue_home/.veloverse-lock
+# inherited by child processes so concurrent launches never prune a live home, even across vv
+# sandboxes or after the shell is killed). Call before replacing HOME.
+ue_private_home() {
+	ue_home=
+	ue_home_fd=
+	local need cache prune_fd rc=0
+	need=$(python3 "$1/ue_config.py" --check) || return 1
+	[ "$need" = 1 ] || return 0
+	cache=${XDG_CACHE_HOME:-}
+	[[ $cache == /* ]] || cache=$HOME/.cache
+	cache=$cache/veloverse/unreal
+	mkdir -p -- "$cache" || return 1
+	# Hold .prune.lock across creation/pruning and acquiring the new home's lock so no concurrent
+	# launch can see the new home unlocked and delete it.
+	exec {prune_fd}>>"$cache/.prune.lock" || return 1
+	flock -x "$prune_fd" || {
+		exec {prune_fd}>&-
+		return 1
+	}
+	ue_home=$(python3 "$1/ue_config.py" --prune-locked) || rc=$?
+	if [ "$rc" -eq 0 ] && [ -n "$ue_home" ]; then
+		if ! { exec {ue_home_fd}>>"$ue_home/.veloverse-lock" && flock -x -n "$ue_home_fd"; }; then
+			rc=1
+			if [ -n "$ue_home_fd" ]; then
+				exec {ue_home_fd}>&- 2>/dev/null || true
+				ue_home_fd=
+			fi
+			rm -rf -- "$ue_home"
+			ue_home=
+		fi
+	fi
+	exec {prune_fd}>&-
+	return "$rc"
+}
+
+# Removes the private home created by ue_private_home and releases its lock. Safe to call when no
+# private home was created, and under set -e / -u / pipefail.
+ue_home_release() {
+	if [ -n "${ue_home:-}" ]; then
+		rm -rf -- "$ue_home" || true
+		ue_home=
+	fi
+	if [ -n "${ue_home_fd:-}" ]; then
+		exec {ue_home_fd}>&- 2>/dev/null || true
+		ue_home_fd=
+	fi
+}
+
 if [[ ${BASH_SOURCE[0]} == "$0" ]]; then
 	ue_ddc
 	exec "$@"
