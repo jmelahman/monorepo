@@ -534,3 +534,110 @@ func TestRunOpencodeStatsMissingBinary(t *testing.T) {
 		t.Fatalf("plan = %+v, want nil", plan)
 	}
 }
+
+func agyBanner(countdown, errorID string) string {
+	return "⚠ Individual quota reached. Please upgrade your subscription to increase your limits. Resets in " +
+		countdown + ".\r\n\r\nError ID: " + errorID + "\r\n\r\n──────\r\n"
+}
+
+const (
+	agyIDA = "e3c0fcdd-fa43-4cfe-97a4-e9176b125fc4-164"
+	agyIDB = "e3c0fcdd-fa43-4cfe-97a4-e9176b125fc4-201"
+)
+
+func agyBlockedUntil(t *testing.T, plan *PlanUsage, now time.Time) time.Time {
+	t.Helper()
+	live := MergePlans(plan, nil, now)
+	if live == nil || live.WeeklyPercent == nil || *live.WeeklyPercent < 100 {
+		return time.Time{}
+	}
+	if live.WeeklyResetsAt == nil {
+		t.Fatalf("blocked with no reset: %+v", live)
+	}
+	return *live.WeeklyResetsAt
+}
+
+func TestParseAgyScreenErrorID(t *testing.T) {
+	banner := "Individual quota reached. Resets in 2h41m27s."
+	for name, tc := range map[string]struct{ text, want string }{
+		"one line":        {agyBanner("2h41m27s", agyIDA), agyIDA},
+		"wrapped uuid":    {banner + "\n\n  Error ID: e3c0fcdd-fa43-4c\n  fe-97a4-e9176b125fc4-164\n", agyIDA},
+		"wrapped label":   {banner + "\nError\nID:\ne3c0fcdd-fa43-4cfe-97a4-e9176b125fc4-164\n", agyIDA},
+		"wrapped counter": {banner + "\nError ID: e3c0fcdd-fa43-4cfe-97a4-e9176b125fc4-16\r\n4\r\n", agyIDA},
+		"digits below":    {banner + "\nError ID: " + agyIDA + "\n3 files changed\n", agyIDA},
+		"none":            {banner, ""},
+		"not under it":    {banner + "\nsome later output\nError ID: " + agyIDA, ""},
+	} {
+		limits := ParseAgyScreen(tc.text)
+		if len(limits) != 1 || limits[0].ErrorID != tc.want {
+			t.Errorf("%s: limits = %+v, want Error ID %q", name, limits, tc.want)
+		}
+	}
+}
+
+func TestMergeAgyScreenTrackedByErrorID(t *testing.T) {
+	now := time.Date(2026, 12, 22, 5, 0, 0, 0, time.UTC)
+	screen := agyBanner("2h41m27s", agyIDA)
+	reset := now.Add(2*time.Hour + 41*time.Minute + 27*time.Second)
+	plan, _ := MergeAgyScreenTracked(nil, ParseAgyScreen(screen), now)
+	if got := agyBlockedUntil(t, plan, now); !got.Equal(reset) {
+		t.Fatalf("first sighting blocked until %v, want %v", got, reset)
+	}
+	before := reset.Add(-time.Hour)
+	plan, _ = MergeAgyScreenTracked(plan, ParseAgyScreen(screen+"> carry on\n⣾ Working\n"), before)
+	if got := agyBlockedUntil(t, plan, before); !got.Equal(reset) {
+		t.Fatalf("new text before the reset moved it to %v, want %v", got, reset)
+	}
+	after := reset.Add(time.Minute)
+	for i, text := range []string{screen, screen + "> carry on\n", screen + "> carry on\n⣾ Working\n"} {
+		at := after.Add(time.Duration(i) * time.Minute)
+		plan, _ = MergeAgyScreenTracked(plan, ParseAgyScreen(text), at)
+		if got := agyBlockedUntil(t, plan, at); !got.IsZero() {
+			t.Fatalf("old banner blocks again until %v after %q", got, text)
+		}
+	}
+	later := after.Add(time.Hour)
+	plan, changed := MergeAgyScreenTracked(plan, ParseAgyScreen(screen+agyBanner("2h41m27s", agyIDB)), later)
+	want := later.Add(2*time.Hour + 41*time.Minute + 27*time.Second)
+	if got := agyBlockedUntil(t, plan, later); !changed || !got.Equal(want) {
+		t.Fatalf("new Error ID blocked until %v (changed %v), want %v", got, changed, want)
+	}
+}
+
+// A banner first seen long after it was printed reads too long. A newer one
+// corrects it, and it must not block again once the real reset has passed.
+func TestMergeAgyScreenTrackedLateSightingDoesNotOutliveReset(t *testing.T) {
+	now := time.Date(2026, 12, 22, 6, 0, 0, 0, time.UTC)
+	screen := agyBanner("2h41m27s", agyIDA) + agyBanner("1h", agyIDB)
+	plan, _ := MergeAgyScreenTracked(nil, ParseAgyScreen(screen), now)
+	if got := agyBlockedUntil(t, plan, now); !got.Equal(now.Add(time.Hour)) {
+		t.Fatalf("blocked until %v, want the newer banner's reset", got)
+	}
+	after := now.Add(time.Hour + time.Minute)
+	plan, _ = MergeAgyScreenTracked(plan, ParseAgyScreen(screen), after)
+	if got := agyBlockedUntil(t, plan, after); !got.IsZero() {
+		t.Fatalf("older banner blocks again until %v", got)
+	}
+}
+
+// A cache written before banners were known by Error ID loads, and the banner
+// it recorded keeps that record's reset instead of counting down afresh.
+func TestMergeAgyScreenTrackedLegacyCache(t *testing.T) {
+	reset := time.Date(2026, 12, 22, 7, 0, 0, 0, time.UTC)
+	path := filepath.Join(t.TempDir(), "usage-agy-screen.json")
+	legacy := `{"source":"agy-screen","reached_seen":{"weekly\u00002h41m27s":` +
+		`"{\"reset_at\":\"2026-12-22T07:00:00Z\",\"screens\":[\"abc\"]}"}}`
+	if err := os.WriteFile(path, []byte(legacy), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	screen := agyBanner("2h41m27s", agyIDA)
+	after := reset.Add(time.Hour)
+	plan, changed := MergeAgyScreenTracked(ReadAgyScreenCache(path), ParseAgyScreen(screen+"new text\n"), after)
+	if got := agyBlockedUntil(t, plan, after); !changed || !got.IsZero() {
+		t.Fatalf("banner from the old cache blocks until %v (changed %v)", got, changed)
+	}
+	plan, _ = MergeAgyScreenTracked(plan, ParseAgyScreen(agyBanner("2h41m27s", agyIDB)), after)
+	if got := agyBlockedUntil(t, plan, after); got.IsZero() {
+		t.Fatal("new Error ID with the old countdown armed no limit")
+	}
+}

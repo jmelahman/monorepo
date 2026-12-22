@@ -178,14 +178,23 @@ type AgyLimit struct {
 	Percent   float64
 	ResetIn   time.Duration
 	ResetText string
+	// ErrorID is the "Error ID" printed under the banner, which names this one
+	// occurrence of the limit. Empty when the screen shows none.
+	ErrorID string
 	// screenHash identifies the observed screen text, so an unchanged stale
-	// banner isn't re-armed as a new limit after its reset.
+	// banner without an ErrorID isn't re-armed as a new limit after its reset.
 	screenHash string
 }
 
 var (
-	agyAnsiSeq     = regexp.MustCompile(`\x1b(\[[0-?]*[ -/]*[@-~]|\][^\x07\x1b]*(\x07|\x1b\\)|[@-Z\\-_])`)
-	agyReachedRe   = regexp.MustCompile(`(?is)(?:individual\s+quota\s+reached|usage\s+limit\s+reached|weekly\s+limit\s+(?:reached|hit))[\s\S]{0,240}?\bresets?\s+in\s+((?:\d+\s*[a-z]+\s*)+)`)
+	agyAnsiSeq   = regexp.MustCompile(`\x1b(\[[0-?]*[ -/]*[@-~]|\][^\x07\x1b]*(\x07|\x1b\\)|[@-Z\\-_])`)
+	agyReachedRe = regexp.MustCompile(`(?is)(?:individual\s+quota\s+reached|usage\s+limit\s+reached|weekly\s+limit\s+(?:reached|hit))[\s\S]{0,240}?\bresets?\s+in\s+((?:\d+\s*[a-z]+\s*)+)`)
+	// agyErrorIDRe matches the "Error ID: <uuid>-<n>" line directly under a
+	// banner. A narrow terminal wraps the ID anywhere, so whitespace is allowed
+	// inside it; the counter only continues onto a line holding nothing else.
+	agyErrorIDRe = regexp.MustCompile(`(?i)^[\s.│|]*Error\s*ID\s*:\s*` +
+		`((?:[0-9a-f]\s*){8}-\s*(?:(?:[0-9a-f]\s*){4}-\s*){3}(?:[0-9a-f]\s*){11}[0-9a-f]` +
+		`(?:\s*-\s*\d+(?:\r?\n[ \t]*\d+[ \t\r]*(?:\n|$))?)?)`)
 	agyCountdownRe = regexp.MustCompile(`(?i)(\d+)\s*(d|h|m|s)`)
 )
 
@@ -214,20 +223,25 @@ func ParseAgyScreen(text string) []AgyLimit {
 	cleaned := agyAnsiSeq.ReplaceAllString(text, "")
 	sum := sha256.Sum256([]byte(cleaned))
 	screenHash := hex.EncodeToString(sum[:])
-	matches := agyReachedRe.FindAllStringSubmatch(cleaned, -1)
+	matches := agyReachedRe.FindAllStringSubmatchIndex(cleaned, -1)
 	out := make([]AgyLimit, 0, len(matches))
 	for _, m := range matches {
 		kind := "weekly"
-		lower := strings.ToLower(m[0])
+		lower := strings.ToLower(cleaned[m[0]:m[1]])
 		if strings.Contains(lower, "5-hour") || strings.Contains(lower, "5 hour") || strings.Contains(lower, "session") {
 			kind = "session"
 		}
-		reset := strings.Join(strings.Fields(m[1]), " ")
+		reset := strings.Join(strings.Fields(cleaned[m[2]:m[3]]), " ")
+		errorID := ""
+		if id := agyErrorIDRe.FindStringSubmatch(cleaned[m[1]:]); id != nil {
+			errorID = strings.ToLower(strings.Join(strings.Fields(id[1]), ""))
+		}
 		out = append(out, AgyLimit{
 			Kind:       kind,
 			Percent:    100,
 			ResetIn:    parseAgyCountdown(reset),
 			ResetText:  reset,
+			ErrorID:    errorID,
 			screenHash: screenHash,
 		})
 	}
@@ -246,6 +260,9 @@ func MergeAgyScreen(base *PlanUsage, limits []AgyLimit, now time.Time) *PlanUsag
 func agySeenKey(kind, resetText string) string {
 	return kind + "\x00" + resetText
 }
+
+// agyIDMarker starts the signature of a banner known by its Error ID.
+const agyIDMarker = "\x00id:"
 
 // agySeenRecord is the cache-only ReachedSeen value for an Antigravity banner
 // signature: the absolute reset first computed for it plus every screen
@@ -303,8 +320,9 @@ func addAgyScreen(screens []string, id string) ([]string, bool) {
 }
 
 // pruneAgySeen drops malformed or legacy entries and expired reset-only
-// entries that lack screen identities. Expired records with screens are kept
-// as tombstones so the same stale screen cannot re-arm the limit.
+// entries that lack screen identities. Expired records with screens or an
+// Error ID are kept as tombstones so the same stale banner cannot re-arm the
+// limit.
 func pruneAgySeen(seen map[string]string, now time.Time) bool {
 	changed := false
 	for key, val := range seen {
@@ -314,7 +332,7 @@ func pruneAgySeen(seen map[string]string, now time.Time) bool {
 			continue
 		}
 		t, screens, ok := parseAgySeen(val)
-		if !ok || (len(screens) == 0 && !t.After(now)) {
+		if !ok || (len(screens) == 0 && !t.After(now) && !strings.Contains(key, agyIDMarker)) {
 			delete(seen, key)
 			changed = true
 		}
@@ -387,9 +405,67 @@ func agyTrackScreen(out *PlanUsage, sig, screenID string, now time.Time) (resets
 	return nil, false, false
 }
 
+// agyRememberScreen records that screenID showed the banner sig, which resets
+// at reset, and reports whether the record changed.
+func agyRememberScreen(out *PlanUsage, sig, screenID string, reset, now time.Time) bool {
+	seenAt, screens, ok := parseAgySeen(out.ReachedSeen[sig])
+	if !ok || !seenAt.After(now) {
+		// New, or an expired signature re-armed by a new screen occurrence.
+		out.ReachedSeen[sig] = encodeAgySeen(reset, []string{screenID})
+		return true
+	}
+	next, added := addAgyScreen(screens, screenID)
+	if added {
+		out.ReachedSeen[sig] = encodeAgySeen(seenAt, next)
+	}
+	return added
+}
+
+// agyTrackBanner returns the reset of a banner known by its Error ID, or stale
+// when that reset has passed. The reset is fixed at the first sighting, so new
+// text on the same screen can't restart the countdown.
+//
+// A first sighting inherits the record kept under the countdown text, when one
+// exists: the banner was seen before its ID was read (by an older server, or
+// half drawn). That record's signature is returned so the caller can drop it,
+// leaving a later banner with the same countdown free to arm.
+func agyTrackBanner(out *PlanUsage, lim AgyLimit, now time.Time) (resets *time.Time, stale, changed bool, inherited string) {
+	sig := lim.Kind + agyIDMarker + lim.ErrorID
+	if t, _, ok := parseAgySeen(out.ReachedSeen[sig]); ok {
+		if !t.After(now) {
+			return nil, true, false, ""
+		}
+		return &t, false, false, ""
+	}
+	var t time.Time
+	text := agySeenKey(lim.Kind, lim.ResetText)
+	if at, _, ok := parseAgySeen(out.ReachedSeen[text]); ok {
+		t, inherited = at, text
+	} else {
+		t = now.Add(lim.ResetIn).UTC()
+		if earliest := agyEarliestReset(out, lim.Kind, now); earliest != nil && earliest.Before(t) {
+			t = *earliest
+		}
+		// The account has one reset per window. A banner first seen late
+		// reads too long, so bring those down, or they would block again
+		// after the real reset.
+		for key, val := range out.ReachedSeen {
+			if at, _, ok := parseAgySeen(val); ok && strings.HasPrefix(key, lim.Kind+agyIDMarker) && at.After(t) {
+				out.ReachedSeen[key] = encodeAgySeen(t, nil)
+			}
+		}
+	}
+	out.ReachedSeen[sig] = encodeAgySeen(t, nil)
+	if !t.After(now) {
+		return nil, true, true, inherited
+	}
+	return &t, false, true, inherited
+}
+
 // MergeAgyScreenTracked overlays Antigravity screen limit banners and reports
-// whether the persisted plan changed. Each banner signature is remembered in
-// ReachedSeen with the absolute reset first computed for it and the set of
+// whether the persisted plan changed. A banner with an Error ID is remembered
+// under that ID (see agyTrackBanner). Without one, each banner signature is
+// remembered in ReachedSeen with the absolute reset first computed for it and the set of
 // screens that displayed it. An active signature is not re-applied (even when
 // several stale screen texts alternate), and after its reset the same
 // unchanged stale screen remains suppressed; only a banner seen on a new
@@ -411,6 +487,7 @@ func MergeAgyScreenTracked(base *PlanUsage, limits []AgyLimit, now time.Time) (*
 		out.ReachedSeen = map[string]string{}
 	}
 	changed := pruneAgySeen(out.ReachedSeen, now)
+	var inherited []string
 	for _, lim := range limits {
 		if lim.Kind == "" {
 			lim.Kind = "weekly"
@@ -420,33 +497,36 @@ func MergeAgyScreenTracked(base *PlanUsage, limits []AgyLimit, now time.Time) (*
 		}
 		sig := agySeenKey(lim.Kind, lim.ResetText)
 		screenID := agyScreenID(lim)
-		resets, stale, seenChanged := agyTrackScreen(out, sig, screenID, now)
+		byID := lim.ErrorID != "" && lim.ResetIn > 0
+		var resets *time.Time
+		var stale, seenChanged, fresh bool
+		if byID {
+			var from string
+			resets, stale, seenChanged, from = agyTrackBanner(out, lim, now)
+			if from != "" {
+				inherited = append(inherited, from)
+			}
+			// A first sighting applies even while the window is blocked: its
+			// reset is never later than the one in force.
+			fresh = seenChanged
+		} else {
+			resets, stale, seenChanged = agyTrackScreen(out, sig, screenID, now)
+		}
 		changed = changed || seenChanged
-		if stale || (resets != nil && out.window(lim.Kind).blocked(now)) {
+		if stale || (!fresh && resets != nil && out.window(lim.Kind).blocked(now)) {
 			continue
 		}
-		if resets == nil && lim.ResetIn > 0 {
+		if !byID && resets == nil && lim.ResetIn > 0 {
 			t := now.Add(lim.ResetIn).UTC()
 			resets = &t
 		}
 		// Do not let an unseen stale text push an active limit's reset
 		// later: inherit the earliest known future reset for this window.
-		if earliest := agyEarliestReset(out, lim.Kind, now); earliest != nil && (resets == nil || earliest.Before(*resets)) {
+		if earliest := agyEarliestReset(out, lim.Kind, now); !byID && earliest != nil && (resets == nil || earliest.Before(*resets)) {
 			resets = copyTimePtr(earliest)
 		}
-		if resets != nil && out.ReachedSeen[sig] == "" {
-			out.ReachedSeen[sig] = encodeAgySeen(*resets, []string{screenID})
+		if !byID && resets != nil && agyRememberScreen(out, sig, screenID, *resets, now) {
 			changed = true
-		} else if resets != nil {
-			seenAt, screens, ok := parseAgySeen(out.ReachedSeen[sig])
-			if !ok || !seenAt.After(now) {
-				// Expired signature re-armed by a new screen occurrence.
-				out.ReachedSeen[sig] = encodeAgySeen(*resets, []string{screenID})
-				changed = true
-			} else if _, added := addAgyScreen(screens, screenID); added {
-				out.ReachedSeen[sig] = encodeAgySeen(seenAt, append(screens, screenID))
-				changed = true
-			}
 		}
 		p := lim.Percent
 		at := now.UTC()
@@ -464,6 +544,10 @@ func MergeAgyScreenTracked(base *PlanUsage, limits []AgyLimit, now time.Time) (*
 		if out.LastSeenAt == nil || at.After(*out.LastSeenAt) {
 			out.LastSeenAt = &at
 		}
+	}
+	// Only now: several banners may have inherited the same record.
+	for _, key := range inherited {
+		delete(out.ReachedSeen, key)
 	}
 	return out, changed
 }
