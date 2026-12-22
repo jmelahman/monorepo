@@ -224,12 +224,57 @@ func TestOverrunEstimateFlagsAndCountsAsLongAcrossRestart(t *testing.T) {
 	dir := t.TempDir()
 	q, sb := openManualQueue(t, dir, now)
 
-	// Submit a job claiming 1m and let it run past 2m without interrupting it.
+	// 1. Stated 3m, took 7m: flagged overran_estimate on itself, still short for later jobs.
+	releaseShort := filepath.Join(sb.Spec.Dir, "release-short")
+	holdShort := `while [ ! -f ` + shQuote(releaseShort) + ` ]; do sleep 0.02; done`
+	shortOver, err := q.Submit(Spec{
+		BoardID: 1, SessionID: 7, Resource: "unreal", Sandbox: sb,
+		Name: "short-over", Expect: 3 * time.Minute, Command: holdShort,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, "short-over running", func() bool {
+		j, _ := q.Get(shortOver.ID)
+		return j.State == Running
+	})
+	cur.Store(base.Add(6 * time.Minute).UnixNano())
+	if j, _ := q.Get(shortOver.ID); j.OverranEstimate || j.State != Running {
+		t.Fatalf("at 6m short-over = %+v, want running and not overrun", j)
+	}
+	cur.Store(base.Add(7 * time.Minute).UnixNano())
+	if err := os.WriteFile(releaseShort, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	doneShort := wait(t, q, shortOver.ID)
+	if !doneShort.OverranEstimate {
+		t.Fatalf("finished short-over (3m->7m) = %+v, want overran_estimate=true", doneShort)
+	}
+
+	release0 := filepath.Join(sb.Spec.Dir, "release0")
+	hold0 := `while [ ! -f ` + shQuote(release0) + ` ]; do sleep 0.02; done`
+	b0, _ := q.Submit(Spec{BoardID: 1, SessionID: 1, Resource: "unreal", Sandbox: sb, Command: hold0})
+	l0, _ := q.Submit(Spec{BoardID: 1, SessionID: 2, Resource: "unreal", Sandbox: sb, Name: "l0", Expect: 30 * time.Minute, Command: "true"})
+	afterShortOver, _ := q.Submit(Spec{BoardID: 1, SessionID: 7, Resource: "unreal", Sandbox: sb, Name: "after-short-over", Expect: 3 * time.Minute, Command: holdShort})
+	if got := q.List(Filter{Resource: "unreal", Active: true}); !slices.Equal(jobIDs(got), []int64{b0.ID, afterShortOver.ID, l0.ID}) {
+		t.Fatalf("after 3m->7m overrun, order = %v, want next job still short ahead of long", jobIDs(got))
+	}
+	_, _ = q.Cancel(afterShortOver.ID)
+	_, _ = q.Cancel(l0.ID)
+	if err := os.WriteFile(release0, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	wait(t, q, b0.ID)
+
+	// 2. Stated 5m, took 25m (> ShortJobLimit): flagged overran_estimate AND
+	// counts as long for matching future jobs, including after restart.
+	tStart := base.Add(10 * time.Minute)
+	cur.Store(tStart.UnixNano())
 	release := filepath.Join(sb.Spec.Dir, "release1")
 	hold := `while [ ! -f ` + shQuote(release) + ` ]; do sleep 0.02; done`
 	gamer, err := q.Submit(Spec{
 		BoardID: 1, SessionID: 9, Resource: "unreal", Sandbox: sb,
-		Name: "gamer", Expect: time.Minute, Command: hold,
+		Name: "gamer", Expect: 5 * time.Minute, Command: hold,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -238,20 +283,10 @@ func TestOverrunEstimateFlagsAndCountsAsLongAcrossRestart(t *testing.T) {
 		j, _ := q.Get(gamer.ID)
 		return j.State == Running
 	})
-
-	// At exactly 2m: not overrun yet.
-	cur.Store(base.Add(2 * time.Minute).UnixNano())
-	if j, _ := q.Get(gamer.ID); j.OverranEstimate || j.State != Running {
-		t.Fatalf("at 2m gamer = %+v, want running and not overrun", j)
-	}
-
-	// Past 2m: flagged overrun, still running (never interrupted).
-	cur.Store(base.Add(2*time.Minute + time.Second).UnixNano())
+	cur.Store(tStart.Add(25 * time.Minute).UnixNano())
 	if j, _ := q.Get(gamer.ID); !j.OverranEstimate || j.State != Running {
-		t.Fatalf("at 2m1s gamer = %+v, want running and overran_estimate=true", j)
+		t.Fatalf("at 25m gamer = %+v, want running and overran_estimate=true", j)
 	}
-
-	// Finish gamer and confirm flag persists.
 	if err := os.WriteFile(release, nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -280,11 +315,11 @@ func TestOverrunEstimateFlagsAndCountsAsLongAcrossRestart(t *testing.T) {
 	blocker, _ := q2.Submit(Spec{BoardID: 1, SessionID: 1, Resource: "unreal", Sandbox: sb, Command: hold2})
 	longJob, _ := q2.Submit(Spec{BoardID: 1, SessionID: 2, Resource: "unreal", Sandbox: sb, Name: "long", Expect: 30 * time.Minute, Command: "true"})
 	// Same command from another session -> counted as long.
-	sameCmd, _ := q2.Submit(Spec{BoardID: 1, SessionID: 3, Resource: "unreal", Sandbox: sb, Name: "same-cmd", Expect: time.Minute, Command: hold})
+	sameCmd, _ := q2.Submit(Spec{BoardID: 1, SessionID: 3, Resource: "unreal", Sandbox: sb, Name: "same-cmd", Expect: 5 * time.Minute, Command: hold})
 	// Different command from same offending session -> counted as long.
-	sameSess, _ := q2.Submit(Spec{BoardID: 1, SessionID: 9, Resource: "unreal", Sandbox: sb, Name: "same-sess", Expect: time.Minute, Command: "echo sneak"})
+	sameSess, _ := q2.Submit(Spec{BoardID: 1, SessionID: 9, Resource: "unreal", Sandbox: sb, Name: "same-sess", Expect: 5 * time.Minute, Command: "echo sneak"})
 	// Unrelated session and command -> still short and passes!
-	goodShort, _ := q2.Submit(Spec{BoardID: 1, SessionID: 4, Resource: "unreal", Sandbox: sb, Name: "good", Expect: time.Minute, Command: "echo quick"})
+	goodShort, _ := q2.Submit(Spec{BoardID: 1, SessionID: 4, Resource: "unreal", Sandbox: sb, Name: "good", Expect: 5 * time.Minute, Command: "echo quick"})
 
 	got := q2.List(Filter{Resource: "unreal", Active: true})
 	want := []int64{blocker.ID, goodShort.ID, longJob.ID, sameCmd.ID, sameSess.ID}
@@ -292,11 +327,69 @@ func TestOverrunEstimateFlagsAndCountsAsLongAcrossRestart(t *testing.T) {
 		t.Fatalf("after overrun+restart order = %v, want %v", jobIDs(got), want)
 	}
 
+	_, _ = q2.Cancel(sameCmd.ID)
+	_, _ = q2.Cancel(sameSess.ID)
+	_, _ = q2.Cancel(goodShort.ID)
+	_, _ = q2.Cancel(longJob.ID)
 	if err := os.WriteFile(release2, nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	for _, id := range want {
-		wait(t, q2, id)
+	wait(t, q2, blocker.ID)
+
+	// 3. A following accurate run (stated 5m, took 4m) in the same session and
+	// with the same command restores trust, both immediately and after restart.
+	if err := os.Remove(release); err != nil {
+		t.Fatal(err)
+	}
+	tRestore := tStart.Add(30 * time.Minute)
+	cur.Store(tRestore.UnixNano())
+	accurate, err := q2.Submit(Spec{
+		BoardID: 1, SessionID: 9, Resource: "unreal", Sandbox: sb,
+		Name: "accurate", Expect: 5 * time.Minute, Command: hold,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, "accurate running", func() bool {
+		j, _ := q2.Get(accurate.ID)
+		return j.State == Running
+	})
+	cur.Store(tRestore.Add(4 * time.Minute).UnixNano())
+	if err := os.WriteFile(release, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	doneAccurate := wait(t, q2, accurate.ID)
+	if doneAccurate.OverranEstimate {
+		t.Fatalf("accurate job = %+v, want overran_estimate=false", doneAccurate)
+	}
+
+	// Verify restored priority before and after restart.
+	q2.Close()
+	q3, err := Load(dir, &recBus{}, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	q3.now = now
+	q3.Resume()
+	t.Cleanup(func() { closeAndEndJobs(q3) })
+
+	release3 := filepath.Join(sb.Spec.Dir, "release3")
+	hold3 := `while [ ! -f ` + shQuote(release3) + ` ]; do sleep 0.02; done`
+	b3, _ := q3.Submit(Spec{BoardID: 1, SessionID: 1, Resource: "unreal", Sandbox: sb, Command: hold3})
+	l3, _ := q3.Submit(Spec{BoardID: 1, SessionID: 2, Resource: "unreal", Sandbox: sb, Name: "l3", Expect: 30 * time.Minute, Command: "true"})
+	restoredCmd, _ := q3.Submit(Spec{BoardID: 1, SessionID: 3, Resource: "unreal", Sandbox: sb, Name: "restored-cmd", Expect: 5 * time.Minute, Command: hold})
+	restoredSess, _ := q3.Submit(Spec{BoardID: 1, SessionID: 9, Resource: "unreal", Sandbox: sb, Name: "restored-sess", Expect: 5 * time.Minute, Command: "echo back"})
+
+	got3 := q3.List(Filter{Resource: "unreal", Active: true})
+	want3 := []int64{b3.ID, restoredCmd.ID, restoredSess.ID, l3.ID}
+	if !slices.Equal(jobIDs(got3), want3) {
+		t.Fatalf("after accurate run+restart order = %v, want %v", jobIDs(got3), want3)
+	}
+	if err := os.WriteFile(release3, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range want3 {
+		wait(t, q3, id)
 	}
 }
 

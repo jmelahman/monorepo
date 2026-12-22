@@ -129,7 +129,8 @@ type Job struct {
 	// Stalled is set while the log hasn't grown for StallSec.
 	Stalled bool `json:"stalled,omitempty"`
 	// OverranEstimate is true once a job has run past twice its ExpectSec.
-	// Such jobs (and matching future jobs) are counted as long.
+	// It is counted as long against later jobs only if it also ran longer
+	// than ShortJobLimit.
 	OverranEstimate bool `json:"overran_estimate,omitempty"`
 	// PassedCount is how many times a short job has started ahead of this
 	// queued job on its resource.
@@ -682,19 +683,38 @@ func (q *Queue) viewAt(e *entry, now time.Time, positions map[int64]int) Job {
 	return j
 }
 
-// overranAt reports whether j has run past twice its stated expectation at now.
-func (j *Job) overranAt(now time.Time) bool {
-	if j.OverranEstimate {
-		return true
-	}
-	if j.ExpectSec <= 0 || j.StartedAt == nil {
-		return false
+// runDurationAt returns how long j ran (or has run so far at now).
+func (j *Job) runDurationAt(now time.Time) (time.Duration, bool) {
+	if j.StartedAt == nil {
+		return 0, false
 	}
 	end := now
 	if j.FinishedAt != nil {
 		end = *j.FinishedAt
 	}
-	return end.Sub(*j.StartedAt) > 2*time.Duration(j.ExpectSec)*time.Second
+	return end.Sub(*j.StartedAt), true
+}
+
+// overranAt reports whether j has run past twice its stated expectation at now.
+func (j *Job) overranAt(now time.Time) bool {
+	if j.OverranEstimate {
+		return true
+	}
+	if j.ExpectSec <= 0 {
+		return false
+	}
+	d, ok := j.runDurationAt(now)
+	return ok && d > 2*time.Duration(j.ExpectSec)*time.Second
+}
+
+// overranAndLongAt reports whether j overran twice its stated expectation and
+// actually ran longer than ShortJobLimit.
+func (j *Job) overranAndLongAt(now time.Time) bool {
+	if !j.overranAt(now) {
+		return false
+	}
+	d, ok := j.runDurationAt(now)
+	return ok && d > ShortJobLimit
 }
 
 // isLongLocked reports whether j must be treated as a long job (unstated,
@@ -710,23 +730,49 @@ func (q *Queue) isLongLocked(j *Job, now time.Time) bool {
 	return q.hasOverrunHistoryLocked(j, now)
 }
 
+func isMoreRecentJob(a, b *Job) bool {
+	if b == nil {
+		return true
+	}
+	// On one resource at most one job runs at a time, so a running job is
+	// more recent than any finished job.
+	aRun, bRun := a.State == Running, b.State == Running
+	if aRun != bRun {
+		return aRun
+	}
+	if a.FinishedAt != nil && b.FinishedAt != nil {
+		if c := a.FinishedAt.Compare(*b.FinishedAt); c != 0 {
+			return c > 0
+		}
+	}
+	if a.StartedAt != nil && b.StartedAt != nil {
+		if c := a.StartedAt.Compare(*b.StartedAt); c != 0 {
+			return c > 0
+		}
+	}
+	return a.ID > b.ID
+}
+
 func (q *Queue) hasOverrunHistoryLocked(j *Job, now time.Time) bool {
 	if j.Resource == "" {
 		return false
 	}
 	cmd := strings.TrimSpace(j.Command)
+	var latestSess, latestCmd *Job
 	for _, o := range q.jobs {
-		if o.job.ID == j.ID || o.job.Resource != j.Resource || !o.job.overranAt(now) {
+		if o.job.ID == j.ID || o.job.Resource != j.Resource ||
+			o.job.State == Queued || o.job.ExpectSec <= 0 || o.job.StartedAt == nil {
 			continue
 		}
-		if j.SessionID != 0 && o.job.SessionID == j.SessionID {
-			return true
+		if j.SessionID != 0 && o.job.SessionID == j.SessionID && isMoreRecentJob(&o.job, latestSess) {
+			latestSess = &o.job
 		}
-		if o.job.BoardID == j.BoardID && strings.TrimSpace(o.job.Command) == cmd {
-			return true
+		if o.job.BoardID == j.BoardID && strings.TrimSpace(o.job.Command) == cmd && isMoreRecentJob(&o.job, latestCmd) {
+			latestCmd = &o.job
 		}
 	}
-	return false
+	return (latestSess != nil && latestSess.overranAndLongAt(now)) ||
+		(latestCmd != nil && latestCmd.overranAndLongAt(now))
 }
 
 type schedItem struct {
