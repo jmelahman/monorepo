@@ -107,18 +107,37 @@ func (h *handlers) listBoardSessions(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, out)
 }
 
-// sendSession types a message into a session's running agent.
+// sessionSendReq is the body of POST /api/sessions/{id}/send.
+type sessionSendReq struct {
+	Text string `json:"text"`
+	// Interrupt ends the agent's running turn before the text is typed.
+	Interrupt bool `json:"interrupt"`
+}
+
+// sendSession types a message into a session's running agent and reports
+// whether the agent took it at its prompt or queued it behind a turn.
 func (h *handlers) sendSession(w http.ResponseWriter, r *http.Request) {
-	req, err := decodeBody[sendReq](r)
+	req, err := decodeBody[sessionSendReq](r)
 	if err != nil || strings.TrimSpace(req.Text) == "" {
 		h.httpError(w, errors.New("text is required"), 400)
 		return
 	}
-	if err := h.sessions.SendAgent(pathID(r), req.Text); err != nil {
+	// The hook status is one of the signals; without it the report leans on
+	// the screen alone.
+	status := ""
+	if sess, err := h.store.GetSession(r.Context(), pathID(r)); err == nil {
+		status = sess.Status
+	}
+	send := h.sessions.SendAgentReport
+	if req.Interrupt {
+		send = h.sessions.InterruptAndSend
+	}
+	report, err := send(pathID(r), status, req.Text)
+	if err != nil {
 		h.httpError(w, err, 409)
 		return
 	}
-	w.WriteHeader(http.StatusNoContent)
+	writeJSON(w, 200, report)
 }
 
 // sessionLog returns the last ?n= messages of a session's Claude Code

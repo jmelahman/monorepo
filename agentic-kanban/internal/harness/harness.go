@@ -43,7 +43,14 @@ type Harness struct {
 	// ask permission, such as before running a command, so the server
 	// watches its screen for the prompt and reports the worker as waiting.
 	WatchPermissionPrompt bool `json:"-"`
+	// Interrupt is the keystrokes that end the harness's running turn, each
+	// written on its own, a moment apart. Empty means the harness has no
+	// interrupt that is safe to send unattended.
+	Interrupt []string `json:"-"`
 }
+
+// escKey is the Escape key as a terminal sends it.
+const escKey = "\x1b"
 
 // Registry is the ordered list of supported harnesses. The first entry is the
 // default. Add a new harness by appending to this slice.
@@ -59,6 +66,8 @@ var Registry = []Harness{
 		CommitMsgTemplate: `cd {{.WorkDir}} && git -c diff.relative=false diff --staged --no-color | claude --model haiku -p {{.Prompt}}`,
 		PromptPositional:  true,
 		ModelFlag:         "--model",
+		// "esc to interrupt".
+		Interrupt: []string{escKey},
 		// No ReadyMarker: Claude Code's footer hint changes with its
 		// permission mode ("? for shortcuts", "bypass permissions on", ...),
 		// and its first message goes on the command line anyway.
@@ -87,6 +96,9 @@ var Registry = []Harness{
 		// away, but a worker that shows it (or any approval dialog) must
 		// still wake the director: agy's hooks don't fire for it.
 		WatchPermissionPrompt: true,
+		// No Interrupt: Escape does stop a generation, but agy labels both a
+		// running turn and its dialogs "esc to cancel", so a dialog the
+		// server doesn't recognize could be answered by it.
 	},
 	{
 		ID:    "opencode",
@@ -105,6 +117,8 @@ var Registry = []Harness{
 		// The footer's agent switch hint shows on the home screen and in a
 		// session, whatever the mode.
 		ReadyMarker: OpencodeReadyMarker,
+		// The first Escape only arms it ("again to interrupt").
+		Interrupt: []string{escKey, escKey},
 		// --auto should keep "Permission required" away, and the activity
 		// plugin reports one that shows anyway; watch the screen too in case
 		// the plugin didn't load.
@@ -124,6 +138,8 @@ var Registry = []Harness{
 		CommitMsgTemplate: ``,
 		PromptPositional:  true,
 		ModelFlag:         "--model",
+		// "esc to interrupt".
+		Interrupt: []string{escKey},
 		// Codex has no hook kanban wires yet; watch the screen for a permission
 		// prompt as the backstop if one still shows.
 		WatchPermissionPrompt: true,

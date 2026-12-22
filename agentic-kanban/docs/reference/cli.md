@@ -466,7 +466,7 @@ Archives every ticket in the column. Find column IDs with `kanban board state`.
 | `session restart <id>`            | Restarts a session. |
 | `session list`                    | Lists the board's sessions as an `ID TICKET ACTIVITY HARNESS MODEL AGENT` table. `MODEL` is the requested per-session model override or the harness's configured model default; `AGENT` is `running` while the session's agent runs. `--active` keeps only sessions whose agent hasn't exited (working, waiting, idle-running, reviewing), and `--ticket <slug|id>` keeps one ticket's sessions. `--json` prints the rows as JSON. |
 | `session run --ticket <slug>`     | Gives a ticket to a worker agent: starts the ticket's session and its agent with the prompt (on the agent's command line), or types the prompt into the agent that's already running. Prints `started session N` or `sent to session N`. |
-| `session send <id> <text>...`     | Types a message into the session's running agent and presses Enter. The words are joined with spaces. With `--stdin` the message is read from stdin instead, so it can span multiple lines; either form is sent as one bracketed paste plus Enter. Sent to an agent that is still starting, it waits (up to a minute) for the agent to be ready. |
+| `session send <id> <text>...`     | Types a message into the session's running agent and presses Enter. The words are joined with spaces. With `--stdin` the message is read from stdin instead, so it can span multiple lines; either form is sent as one bracketed paste plus Enter. Sent to an agent that is still starting, it waits (up to a minute) for the agent to be ready. Prints what became of the message: `delivered`, `queued` or `unknown` (see below). `--interrupt` ends the running turn first. |
 | `session log <id>`                | Prints the last messages of the session's conversation, as `## role` and text. Claude Code only. |
 | `session screen <id>`             | Prints the bottom of the agent's terminal as plain text. |
 
@@ -485,7 +485,18 @@ Archives every ticket in the column. Find column IDs with `kanban board state`.
 | `--active`       | `list`                                      | `false`             | Only sessions whose agent hasn't exited. |
 | `--ticket`       | `list`                                      | all                 | Only this ticket's sessions (slug or id). |
 | `--stdin`        | `send`                                      | `false`             | Read the message from stdin (multi-line, sent as one paste plus Enter). |
+| `--interrupt`    | `send`                                      | `false`             | End the running turn first, then send (see below). |
 | `--json`         | `ensure`, `start`, `restart`, `list`, `run` | `false`             | Print JSON. |
+
+`session send` prints one line saying what became of the message:
+
+- `delivered`: the agent was at its input prompt.
+- `queued`: a turn is running, so the agent has **not** read the message yet.
+- `unknown`: the server can't tell, or a permission prompt or dialog was showing and the keys went to it. Check `session screen`.
+
+The server judges this from the agent's hook status and its terminal at the moment of sending; `delivered` doesn't mean the agent has acted on the message.
+
+`--interrupt` ends the running turn the way the harness supports (Escape for Claude Code and Codex, Escape twice for OpenCode) and then sends the message. An agent already at its prompt is just sent it. It refuses with an error, sending nothing, when a permission prompt or other dialog is showing (Escape would answer it), when the server can't tell whether a turn is running, and for Antigravity (`agy`), which has no safe interrupt. If a dialog appears after the interrupt, the command fails and says the message was not sent.
 
 `session run` is how the director starts workers, so the board's [`director.max_sessions`](/guide/board-files#board-json) caps it, and `harness_limits` caps each harness: when a cap is full, it fails with 429 naming it until one finishes or is stopped. While everything is paused, `session run`, `session start` and `session restart` fail with 409. `start` and `restart` aren't capped otherwise.
 

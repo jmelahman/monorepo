@@ -249,7 +249,13 @@ Gives a ticket to a worker agent. A missing, empty or whitespace-only `prompt` r
 
 ### `POST /api/sessions/{id}/send`
 
-Types `{ "text" }` into the session's running agent and presses Enter. Returns 204, or 409 if the agent isn't running.
+Types a message into the session's running agent and presses Enter. Body: `{ "text": "...", "interrupt": false }`. Returns what became of it:
+
+```json
+{ "delivery": "delivered", "detail": "the agent was at its prompt", "interrupted": false }
+```
+
+`delivery` is `delivered` (the agent was at its prompt), `queued` (behind a running turn, not read yet) or `unknown`; `detail` says why. With `"interrupt": true` the server first ends the running turn (Escape for Claude Code and Codex, twice for OpenCode) and `interrupted` reports that it did. It answers 409 with nothing sent when a permission prompt or dialog is showing, when it can't tell whether a turn is running, or for a harness with no safe interrupt (`agy`). A dialog appearing after the interrupt is also a 409: the turn was interrupted but the message was not typed. Also 409 when no agent is running.
 
 ### `GET /api/sessions/{id}/log?n=<count>`
 

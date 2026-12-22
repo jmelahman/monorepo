@@ -1,0 +1,233 @@
+package session
+
+import (
+	"errors"
+	"fmt"
+	"regexp"
+	"slices"
+	"time"
+
+	"github.com/jmelahman/kanban/internal/db"
+	"github.com/jmelahman/kanban/internal/harness"
+)
+
+// What became of a message typed into an agent.
+const (
+	DeliveryDelivered = "delivered" // the agent was at its prompt
+	DeliveryQueued    = "queued"    // behind a running turn, not read yet
+	DeliveryUnknown   = "unknown"   // the server can't tell
+)
+
+// SendReport says what became of a message sent to an agent.
+type SendReport struct {
+	Delivery string `json:"delivery"`
+	Detail   string `json:"detail"`
+	// Interrupted says a running turn was ended to deliver the message.
+	Interrupted bool `json:"interrupted"`
+}
+
+// Why InterruptAndSend refused. Nothing was typed into the agent.
+var (
+	ErrNoInterrupt      = errors.New("harness has no safe interrupt")
+	ErrPermissionPrompt = errors.New("a permission prompt or dialog is showing, and Escape would answer it; nothing was sent")
+	ErrTurnUnknown      = errors.New("can't tell whether a turn is running or a prompt is waiting; nothing was sent (check the screen)")
+)
+
+const (
+	// interruptKeyGap keeps one interrupt keystroke from being read together
+	// with the next one.
+	interruptKeyGap = 250 * time.Millisecond
+	// interruptTimeout bounds the wait for an interrupted turn to end.
+	interruptTimeout = 10 * time.Second
+	// interruptQuiet is how long the terminal must be quiet, with no busy
+	// marker, for an interrupted turn to count as over: a running turn keeps
+	// animating a spinner.
+	interruptQuiet = 500 * time.Millisecond
+)
+
+// turnState is what an agent's terminal and hook status say it is doing.
+type turnState int
+
+const (
+	turnUnknown turnState = iota
+	turnIdle              // at its input prompt
+	turnBusy              // running a turn
+	turnDialog            // showing a permission prompt or other dialog
+)
+
+var (
+	// claudeBusyRe matches Claude Code's live footer or spinner hint, not
+	// prose that merely mentions the key.
+	claudeBusyRe = regexp.MustCompile(`(?i)(^|[·(]\s*)esc to interrupt\b`)
+	// cancelFooterRe and dismissFooterRe match the footers under dialogs that
+	// Escape answers: Claude Code's and Codex's approvals and questions, and
+	// OpenCode's question box.
+	cancelFooterRe  = regexp.MustCompile(`(?i)\besc to cancel\b`)
+	dismissFooterRe = regexp.MustCompile(`(?i)\besc dismiss\b`)
+)
+
+// screenView is one look at an agent's terminal.
+type screenView struct {
+	raw        []byte
+	cols, rows int
+	lines      []string // rendered, non-empty, newest first
+	lastOutput time.Time
+	lastInput  time.Time
+}
+
+func (b *sessionPTY) view() screenView {
+	b.mu.Lock()
+	v := screenView{
+		raw: b.buf.Snapshot(), cols: int(b.cols), rows: int(b.rows),
+		lastOutput: b.lastOutput, lastInput: b.lastInput,
+	}
+	b.mu.Unlock()
+	if v.cols == 0 || v.rows == 0 {
+		v.cols, v.rows = 120, 40
+	}
+	v.lines = renderedTailLines(v.raw, v.cols, v.rows)
+	return v
+}
+
+// dialogShown reports whether the rendered screen ends on a dialog that a
+// keystroke would answer. It errs towards yes: a false yes only refuses an
+// interrupt.
+func dialogShown(harnessID string, lines []string) bool {
+	if looksPromptBlocked(lines[:min(len(lines), promptTailLines)]) {
+		return true
+	}
+	footer := cancelFooterRe
+	if harnessID == "opencode" {
+		footer = dismissFooterRe
+	}
+	return slices.ContainsFunc(lines[:min(len(lines), renderedPromptLines)], footer.MatchString)
+}
+
+// busyShown reports whether the rendered screen says a turn is running.
+func busyShown(harnessID string, lines []string) bool {
+	switch harnessID {
+	case "claude":
+		return slices.ContainsFunc(lines[:min(len(lines), renderedPromptLines)], claudeBusyRe.MatchString)
+	case "codex":
+		return codexBusy(lines)
+	case "opencode":
+		return OpenCodeBusyLines(lines)
+	}
+	return false
+}
+
+// classifyTurn combines the hook status with the screen. Anything short of
+// positive evidence is turnUnknown.
+func classifyTurn(now time.Time, harnessID, status string, v screenView) turnState {
+	switch {
+	case len(v.lines) == 0:
+		return turnUnknown
+	case dialogShown(harnessID, v.lines):
+		return turnDialog
+	case busyShown(harnessID, v.lines):
+		// Over a stored awaiting_perm: it lasts until the approved tool ends.
+		return turnBusy
+	case status == db.SessionStatusAwaitingPerm:
+		return turnDialog
+	case now.Sub(v.lastInput) < time.Second:
+		// Something was just submitted, and no hook or redraw has said so yet.
+		return turnUnknown
+	case renderedPromptOverridesWorking(harnessID) && renderedIdlePromptIndex(harnessID, v.lines) >= 0:
+		return turnIdle
+	case status == db.SessionStatusWorking && now.Sub(v.lastOutput) <= WorkingWindow:
+		return turnBusy
+	case status == db.SessionStatusIdle && idlePromptShown(harnessID, v.raw, v.cols, v.rows):
+		return turnIdle
+	}
+	return turnUnknown
+}
+
+// SendAgentReport is SendAgent, reporting whether the agent was at its prompt
+// to take the message. status is the session's stored hook status.
+func (m *Manager) SendAgentReport(id int64, status, text string) (SendReport, error) {
+	b := m.brokers.get(id, "agent")
+	if b == nil {
+		return SendReport{}, ErrAgentNotRunning
+	}
+	b.waitReady()
+	b.sendMu.Lock()
+	defer b.sendMu.Unlock()
+	var report SendReport
+	switch classifyTurn(time.Now(), b.harness, status, b.view()) {
+	case turnIdle:
+		report = SendReport{Delivery: DeliveryDelivered, Detail: "the agent was at its prompt"}
+	case turnBusy:
+		report = SendReport{Delivery: DeliveryQueued, Detail: "a turn is running; the agent has not read it yet"}
+	case turnDialog:
+		report = SendReport{Delivery: DeliveryUnknown, Detail: "a permission prompt or dialog is showing; the keys went to it"}
+	case turnUnknown:
+		report = SendReport{Delivery: DeliveryUnknown, Detail: "can't tell whether the agent was at its prompt; check its screen"}
+	}
+	return report, b.sendPrompt(text)
+}
+
+// InterruptAndSend ends the agent's running turn the way its harness
+// supports, then sends text. An agent already at its prompt is just sent it.
+// It never presses a key while a dialog shows.
+// See REGRESSIONS.md: "An interrupt must not answer a dialog".
+func (m *Manager) InterruptAndSend(id int64, status, text string) (SendReport, error) {
+	b := m.brokers.get(id, "agent")
+	if b == nil {
+		return SendReport{}, ErrAgentNotRunning
+	}
+	if !harness.IsKnown(b.harness) || len(harness.Get(b.harness).Interrupt) == 0 {
+		return SendReport{}, fmt.Errorf("%q: %w; nothing was sent (send without interrupting, or stop the session)", b.harness, ErrNoInterrupt)
+	}
+	b.waitReady()
+	b.sendMu.Lock()
+	defer b.sendMu.Unlock()
+
+	switch classifyTurn(time.Now(), b.harness, status, b.view()) {
+	case turnDialog:
+		return SendReport{}, ErrPermissionPrompt
+	case turnUnknown:
+		return SendReport{}, ErrTurnUnknown
+	case turnIdle:
+		report := SendReport{Delivery: DeliveryDelivered, Detail: "the agent was already at its prompt; nothing to interrupt"}
+		return report, b.sendPrompt(text)
+	case turnBusy:
+	}
+
+	for i, key := range harness.Get(b.harness).Interrupt {
+		if i > 0 {
+			time.Sleep(interruptKeyGap)
+			if dialogShown(b.harness, b.view().lines) {
+				return SendReport{}, ErrPermissionPrompt
+			}
+		}
+		if _, err := b.proc.Write([]byte(key)); err != nil {
+			return SendReport{}, err
+		}
+	}
+
+	// The harness may fire no hook for an interrupted turn, so only the
+	// screen says whether it ended.
+	var v screenView
+	for start := time.Now(); ; {
+		time.Sleep(readyPoll)
+		v = b.view()
+		settled := !busyShown(b.harness, v.lines) && time.Since(v.lastOutput) >= interruptQuiet &&
+			time.Since(start) >= interruptQuiet
+		if settled || time.Since(start) >= interruptTimeout {
+			break
+		}
+	}
+	// A turn can end straight into a prompt, such as one a queued message
+	// started.
+	if dialogShown(b.harness, v.lines) {
+		return SendReport{}, errors.New("sent the interrupt, but a permission prompt or dialog is showing now; the message was not sent")
+	}
+	report := SendReport{Delivery: DeliveryUnknown, Detail: "sent the interrupt, but can't tell whether the turn ended; check the screen", Interrupted: true}
+	switch {
+	case busyShown(b.harness, v.lines):
+		report = SendReport{Delivery: DeliveryQueued, Detail: "sent the interrupt, but a turn is still running; the agent has not read it yet"}
+	case time.Since(v.lastOutput) >= interruptQuiet && idlePromptShown(b.harness, v.raw, v.cols, v.rows):
+		report = SendReport{Delivery: DeliveryDelivered, Detail: "interrupted the turn; the agent was at its prompt", Interrupted: true}
+	}
+	return report, b.sendPrompt(text)
+}

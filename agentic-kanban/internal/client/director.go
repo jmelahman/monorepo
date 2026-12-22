@@ -197,10 +197,41 @@ func (c *Client) BoardSessions(ctx context.Context, boardID int64) ([]BoardSessi
 	return out, json.Unmarshal(raw, &out)
 }
 
-// SendSession types text into a session's running agent and presses Enter.
-func (c *Client) SendSession(ctx context.Context, id int64, text string) error {
-	_, err := c.do(ctx, http.MethodPost, fmt.Sprintf("/api/sessions/%d/send", id), map[string]string{"text": text}, http.StatusNoContent)
-	return err
+// SendReport says what became of a message sent to a session.
+type SendReport struct {
+	// Delivery is "delivered" (the agent was at its prompt), "queued" (behind
+	// a running turn) or "unknown".
+	Delivery    string `json:"delivery"`
+	Detail      string `json:"detail"`
+	Interrupted bool   `json:"interrupted"`
+}
+
+// SendSession types a message into a session's running agent. interrupt ends
+// the agent's running turn first.
+func (c *Client) SendSession(ctx context.Context, id int64, text string, interrupt bool) (SendReport, error) {
+	body := map[string]any{"text": text}
+	if interrupt {
+		body["interrupt"] = true
+	}
+	req := fmt.Sprintf("/api/sessions/%d/send", id)
+	raw, err := c.do(ctx, http.MethodPost, req, body, http.StatusOK)
+	var report SendReport
+	if err != nil {
+		// A server from before delivery reports answers 204: it typed the
+		// message, and knows nothing of --interrupt.
+		if strings.HasPrefix(err.Error(), "204 ") {
+			report = SendReport{Delivery: "unknown", Detail: "the server is too old to report delivery"}
+			if interrupt {
+				report.Detail = "the server is too old to interrupt; the message was typed without ending the turn"
+			}
+			return report, nil
+		}
+		return report, err
+	}
+	if err := json.Unmarshal(raw, &report); err != nil {
+		return report, fmt.Errorf("decode send report: %w", err)
+	}
+	return report, nil
 }
 
 // Turn is one message of an agent's conversation.

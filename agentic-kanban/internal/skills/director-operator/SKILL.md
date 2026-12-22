@@ -61,6 +61,14 @@ continual progress without waiting to be asked.
   prompt without starting its task, resend its brief with
   `kanban session send <id> --stdin` (multi-line messages are sent as one paste
   plus Enter).
+- **Check that a message was read.** `kanban session send` prints
+  `delivered`, `queued` or `unknown`. `queued` means the worker has **not**
+  read it: it sits behind the running turn, which may last a long time. If
+  the message can't wait (a wrong job, a changed task), send it with
+  `--interrupt`, which ends the turn first. It refuses while a permission
+  prompt or dialog is showing (handle that as below), when it can't tell what
+  the worker is doing (look at `kanban session screen`), and for `agy`
+  workers, which have no safe interrupt. On `unknown`, look at the screen.
 - **Broker worker permission prompts.** Read every requested command before
   acting. A `[permission advisory: …]` tag is not permission; inspect the live
   prompt yourself. Approve only when clearly within the worker's task. Never

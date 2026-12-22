@@ -1528,3 +1528,18 @@ just its name.
   `perf/budgets.json` with no code change.
 - `scripts/perf/check.sh` pins `TMPDIR=/tmp` for the benchmarks. Run budgets
   through it, not through a bare `go test -bench`.
+
+### An interrupt must not answer a dialog
+
+- Escape ends a running turn, and it also answers (cancels) a permission
+  prompt or question. `session send --interrupt` presses it only on positive
+  evidence of a running turn, and not while the rendered screen shows a
+  dialog or the hook says `awaiting_perm` with no busy marker. "Can't tell"
+  refuses.
+- A harness gets `harness.Harness.Interrupt` only if a running turn and its
+  dialogs can be told apart. agy shows "esc to cancel" on both, so it has
+  none.
+- Claude Code fires no Stop hook for an interrupted turn, so the stored
+  status stays `working`; whether it ended is read from the screen.
+- Pasting into a dialog answers it too: after the interrupt the screen is
+  checked again before the message is typed.

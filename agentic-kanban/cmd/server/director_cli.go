@@ -378,8 +378,9 @@ director.harness_limits how many run each harness; a full cap is refused
 	_ = run.MarkFlagRequired("ticket")
 
 	var (
-		sendStdin bool
-		sendBoard int64
+		sendStdin     bool
+		sendBoard     int64
+		sendInterrupt bool
 	)
 	send := &cobra.Command{
 		Use:   "send <id> [text...]",
@@ -387,6 +388,18 @@ director.harness_limits how many run each harness; a full cap is refused
 		Long: `Type a message into a session's running agent and press Enter. With
 --stdin the message is read from stdin instead of the arguments, so it can
 span multiple lines; it is sent as one bracketed paste followed by Enter.
+
+It prints what became of the message:
+
+  delivered  the agent was at its prompt and has it
+  queued     a turn is running; the agent has NOT read it yet
+  unknown    the server can't tell; check "kanban session screen"
+
+--interrupt ends the running turn first (Escape for Claude Code and Codex,
+Escape twice for OpenCode), then sends the message. At an idle prompt it
+just sends. It refuses, sending nothing, while a permission prompt or other
+dialog is showing (Escape would answer it), when it can't tell whether a turn
+is running, and for harnesses with no safe interrupt (Antigravity).
 
 --board is accepted for consistency with other session commands and ignored:
 session ids are global, so the id identifies the session on its own.`,
@@ -423,10 +436,16 @@ session ids are global, so the id identifies the session on its own.`,
 			if strings.TrimSpace(text) == "" {
 				return errors.New("message is empty")
 			}
-			return cl(cmd).SendSession(cmd.Context(), id, text)
+			report, err := cl(cmd).SendSession(cmd.Context(), id, text, sendInterrupt)
+			if err != nil {
+				return err
+			}
+			fmt.Fprintf(cmd.OutOrStdout(), "%s: %s\n", report.Delivery, report.Detail)
+			return nil
 		},
 	}
 	send.Flags().BoolVar(&sendStdin, "stdin", false, "Read the message from stdin (multi-line, sent as one paste plus Enter)")
+	send.Flags().BoolVar(&sendInterrupt, "interrupt", false, "End the running turn first, then send (refused while a permission prompt shows)")
 	send.Flags().Int64Var(&sendBoard, "board", 0, "Board id (accepted for consistency; session ids are global and --board is ignored)")
 
 	var logN int
