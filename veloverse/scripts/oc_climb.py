@@ -84,6 +84,10 @@ STILL_CVARS = (
 FAR = 6.0  # far off, each surface is also sampled this many times larger, against tiling
 # And on steep faces too (Ground.surface): the world's (biomes.py), not the climb's.
 SIDE_FAR = False
+# Layers given a second, small scan near the camera (Ground.near_detail): (biome, slug, cm a tile,
+# the scan's mean linear luminance, the distances in cm it fades over). Textures, not noise nodes:
+# those have crashed the ground's rebuild.
+NEAR_DETAIL = {}
 
 
 def log(message):
@@ -643,6 +647,8 @@ class Ground:
                 relief = g.mul(relief, g.param(f"{name} mix edge", MIX_EDGE[name]))
             alpha = g.saturate(g.add(alpha, relief))
             base = {k: g.lerp(base[k], other[k], alpha) for k in base}
+        if name in NEAR_DETAIL:
+            self.near_detail(name, base)
         if name in FLAT:
             low, high = FLAT[name]
             shade = g.lerp(g.const(low), g.const(high), base["height"])
@@ -690,7 +696,35 @@ class Ground:
             fade = g.mul(g.saturate(fade), g.param(f"{name} canopy share", 1.0))
             base["colour"] = g.lerp(base["colour"], canopy, fade)
             base["rough"] = g.lerp(base["rough"], g.const(0.95), fade)
+        if name == "Grass" and GROUND == "/Game/World":
+            here = g.node(unreal.MaterialExpressionWorldPosition)
+            base["colour"] = g.mul(base["colour"], _vael_tint(g, here, VAEL_TINT, VAEL_PATCH_TINT))
         return base
+
+    def near_detail(self, name, base):
+        """Broken stone over a cliff scan close by (NEAR_DETAIL), on the same three planes: at 12 m
+        a tile the scan alone has nothing smaller than a boulder, so a cut bank read as putty."""
+        g = self.g
+        biome, slug, tile, mean, (start, end) = NEAR_DETAIL[name]
+        d, n = (_texture(biome, slug, k) for k in ("D", "N"))
+        planes = [
+            (g.world_uv(tile), self.w_top),
+            (g.mul(self.xz, 1.0 / tile), self.w_xz),
+            (g.mul(self.yz, 1.0 / tile), self.w_yz),
+        ]
+        colour = normal = None
+        for uv, weight in planes:
+            c = g.mul(g.mask(g.sample(d, uv), "rgb"), weight)
+            v = g.mul(g.mask(g.sample(n, uv, "normal"), "rgb"), weight)
+            colour = c if colour is None else g.add(colour, c)
+            normal = v if normal is None else g.add(normal, v)
+        near = g.saturate(g.mul(g.add(g.const(end), g.mul(self.distance, -1.0)), 1 / (end - start)))
+        share = g.mul(near, g.param(f"{name} detail", 0.75))
+        # Its light and dark only, about 1, so the layer keeps its own grey.
+        luma = g.op(unreal.MaterialExpressionDotProduct, colour, g.const(LUMA))
+        shade = g.lerp(g.const(1.0), g.mul(luma, 1.0 / mean), share)
+        base["colour"] = g.mul(base["colour"], shade)
+        base["normal"] = g.lerp(base["normal"], normal, share)
 
     def build(self, grass_types):
         g = self.g
@@ -1338,6 +1372,15 @@ def _plant_master():
     log("rebuilt M_MS_Plant with per-instance variation")
 
 
+VAEL_TINT = (0.48, 0.56, 0.6)
+VAEL_PATCH_TINT = (1.05, 0.78, 0.7)
+# Vael in world cm: west of x and north (minus) of y, over a soft edge. A box, not a height: the
+# Moor and Frostholm share its heights, and no other island's road is inside it.
+VAEL_WEST, VAEL_NORTH, VAEL_SOFT = -300000.0, 10000.0, 40000.0
+# The patches: a stained gravel scan at a small mip, whose soft blotches the plant's base reads.
+# 0 to 1 between these luminances (about its 5th and 95th percentiles at that mip).
+PATCH_SCAN, PATCH_TILE, PATCH_MIP, PATCH_SPAN = "gravel_ground_01_diff_2k", 4500.0, 5, (0.2, 0.3)
+
 # The climb's own grass (make_grass.py): clumps of real blades, shaded by M_Blade. Set on MI_Blade
 # by every ground build and look; try values with `look --blade-param`.
 BLADES = f"{FOLDER}/Blades"
@@ -1370,6 +1413,10 @@ BLADE_LOOK = {
     # v34: sway at the tip in cm, and gusts per second (they roll across the slope every 13 m).
     "Wind": 5.0,
     "Wind speed": 0.35,
+    # Vael only (_vael_tint), the ground's Grass layer with it: in its open sun the shared green
+    # read as one pale neon sheet. Deep green, in patches of olive straw a few metres across.
+    "Vael tint": VAEL_TINT,
+    "Vael patch tint": VAEL_PATCH_TINT,
 }
 
 
@@ -1499,6 +1546,27 @@ def _mesh_folder(biome, slug):
     return f"{BLADES}/{slug}" if _is_blade(biome, slug) else f"{MS}/{biome}/{slug}"
 
 
+def _vael_tint(g, base, tint, patch_tint):
+    """Vael's multiplier on the grass's colour at `base` (world cm), white on every other island
+    (see VAEL_WEST). The blades and the ground under them read the same patches."""
+    place = g.mask(base, "rg")
+    west = g.mul(g.add(g.const(VAEL_WEST), g.mul(g.mask(place, "r"), -1.0)), 1.0 / VAEL_SOFT)
+    north = g.mul(g.add(g.const(VAEL_NORTH), g.mul(g.mask(place, "g"), -1.0)), 1.0 / VAEL_SOFT)
+    here = g.mul(g.saturate(west), g.saturate(north))
+    scan = g.sample(lib.texture(PATCH_SCAN), g.mul(place, 1.0 / PATCH_TILE))
+    scan.set_editor_property("mip_value_mode", unreal.TextureMipValueMode.TMVM_MIP_LEVEL)
+    scan.set_editor_property("const_mip_value", PATCH_MIP)
+    luma = g.op(unreal.MaterialExpressionDotProduct, g.mask(scan, "rgb"), g.const(LUMA))
+    low, high = PATCH_SPAN
+    patch = g.saturate(g.mul(g.add(luma, -low), 1.0 / (high - low)))
+    tint = g.lerp(
+        g.mask(g.param("Vael tint", tint), "rgb"),
+        g.mask(g.param("Vael patch tint", patch_tint), "rgb"),
+        patch,
+    )
+    return g.lerp(g.const((1.0, 1.0, 1.0)), tint, here)
+
+
 def _blade_master():
     """M_Blade: opaque two-sided foliage coloured by the blade mesh's UVs alone (u: the blade's
     own random number, 1.0 a seed head; v: 0 at the root to 1 at the tip). No textures and no
@@ -1517,6 +1585,10 @@ def _blade_master():
         g.const((1.0, 1.0, 1.0)), g.mask(g.param("Drift tint", (1.3, 1.1, 0.6)), "rgb"), drift
     )
     colour = g.mul(colour, tint)
+    # White by default: the heath's instance keeps its own colour. The base is read per vertex.
+    white = (1.0, 1.0, 1.0)
+    base = g.link(_instance_base(g), g.node(unreal.MaterialExpressionVertexInterpolator))
+    colour = g.mul(colour, _vael_tint(g, base, white, white))
     rnd = g.node(unreal.MaterialExpressionPerInstanceRandom)
     blade = g.link(g.add(g.mul(own, 7.31), rnd), g.node(unreal.MaterialExpressionFrac))
     bright = g.add(

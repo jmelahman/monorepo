@@ -295,6 +295,8 @@ PRESETS["world"] = {
     "TILE_CM": {"granite_cliff_rivav": 1200.0, "sharp_cliff": 1300.0},
     "EDGE_NOISE": {"Rock": 1.6},
     "SIDE_FAR": True,
+    # Vael's and the Moor's cut banks: broken stone close by, under the cliff scans' 12 m tiles.
+    "NEAR_DETAIL": {"Rock": ("shared", "gravel", 260.0, 0.157, (2500.0, 8000.0))},
     "KEEP_GRASS": ("Grass", "Forest", "Forest floor", "Rock"),
     "GRASS": {
         # Plush natural meadow turf: shorter procedural turf base + 3-4x denser broad-leaf
@@ -388,6 +390,7 @@ LAID_OVER = (
     "STRATA",
     "CANOPY",
     "CANOPY_NEAR",
+    "NEAR_DETAIL",
 )
 
 
