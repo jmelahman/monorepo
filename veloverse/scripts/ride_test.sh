@@ -81,7 +81,7 @@ if [[ -n ${OC_RIDE_CSV:-} || " ${*:4}" == *" -csvCaptureFrames="* ]]; then
 	profile=$(sed -n 's/^.*Writing CSV to file : //p' ride_test.log | tail -1 | tr -d '\r')
 	[[ -z $profile || $profile == /* ]] || profile=$UE/$profile
 	if [ ! -f "$profile" ]; then
-		echo "ride_test: no CSV profile was written (see $UE_DIR/ride_test.log)" >&2
+		echo "ride_test: no CSV profile was written; did the ride end before the capture did? (see $UE_DIR/ride_test.log)" >&2
 		missing=1
 	elif [ -n "${OC_RIDE_CSV:-}" ]; then
 		cp -- "$profile" "$OC_RIDE_CSV" || exit 1
