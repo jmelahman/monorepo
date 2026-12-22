@@ -1,9 +1,10 @@
 // Procedural & real-recording spatial cycling soundscape (wind rush, paved/gravel tire hum,
 // freehub coasting ratchet, drivetrain purr, proximity-attenuated & directionally panned
-// coastal surf, harbour waves, pine-forest wind, and 3D spatialized bird & gull calls).
+// coastal surf, harbour waves, pine-forest wind, 3D spatialized bird & gull calls, and the wind on the bridges).
 #pragma once
 
 #include "CoreMinimal.h"
+#include "RideBridge.h"
 #include "RideSounds.h"
 #include "UObject/Object.h"
 #include "RideAudio.generated.h"
@@ -28,6 +29,7 @@ struct FRideAudioState
 	FVector ListenerRight = FVector(0.f, 1.f, 0.f);
 	FVector ListenerForward = FVector(1.f, 0.f, 0.f);
 	bool bOffRoad = false;
+	Veloverse::Bridge::EProbe Probe = Veloverse::Bridge::EProbe::Miss; // under the rider
 	bool bCoastal = false;       // the stretch has sea sounds
 	float SurfBoundary = 0.f;    // Surf::BoundaryGain at the rider's place on the route
 	bool bParkOrForest = false;  // fallback if sound_field.bin is missing
@@ -91,6 +93,14 @@ private:
 	float SmoothForestPan = 0.f;
 	float SmoothMoor = 0.f;
 	float SmoothDesert = 0.f;
+
+	// The wind on the bridges (RideBridge.h).
+	Veloverse::Bridge::FDeck Deck;
+	Veloverse::Bridge::FFade BridgeFade;
+	Veloverse::Bridge::FGusts Gusts;
+	float SmoothBridgePlace = 0.f;
+	float HumLp = 0.f, HumBp = 0.f;
+	double NextBridgeLogSec = 0.0;
 
 	// Seamless 44.1 kHz stereo WAV loops loaded from Content/Audio/.
 	struct FWavLoop
@@ -177,6 +187,7 @@ private:
 
 	FSoundField SoundField;
 	FWavLoop BedHarbour, BedCoast, BedForest, BedMoor, BedDesert, BedRain;
+	FWavLoop BedBridge; // the desert's wind again, from another place in the loop
 	FWavLoop TireAsphalt, TireGravel;
 	FWavLoop MenuMusic;
 	FWavLoop CueRideComplete, CueWorkoutDone, CuePr;

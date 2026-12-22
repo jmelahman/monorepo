@@ -241,6 +241,9 @@ void URideAudio::LoadLoops()
 	Try(TEXT("bed_rain.wav"), BedRain);
 	Try(TEXT("tire_asphalt.wav"), TireAsphalt);
 	Try(TEXT("tire_gravel.wav"), TireGravel);
+	// A stand-in until a bridge wind has been recorded.
+	BedBridge = BedDesert;
+	BedBridge.Pos = BedBridge.Frames / 2;
 
 	int32 OneShotCount = 0;
 	auto TryOneShot = [&](const TCHAR* Name, FWavOneShot& Dst)
@@ -511,6 +514,7 @@ void URideAudio::UpdateSounds()
 void URideAudio::Update(float Dt, const FRideAudioState& State)
 {
 	Cur = State;
+	Deck.Update(Cur.Probe, Dt);
 	if (!Wave || !Component)
 	{
 		return;
@@ -591,6 +595,33 @@ void URideAudio::SynthesizeChunk(int32 NumFrames, TArray<int16>& OutPcm)
 		NextSurfLogSec = TimeSec + 1.0;
 		UE_LOG(LogTemp, Display, TEXT("RIDE surf t=%.0f m=%.0f ocean=%.0f height=%.1f forest=%.2f boundary=%.2f gain=%.3f"),
 		       TimeSec, Cur.RideMetres, OceanDistM, AltAboveSeaM, ForestProx, Cur.SurfBoundary, SmoothSurf);
+	}
+
+	// The wind on the bridges: how strong it is here, and -RideBridgeLog's line a second.
+	namespace Bridge = Veloverse::Bridge;
+	const bool bOnDeck = Cur.bActive && Deck.bOn;
+	float OpenWater = 1.f;
+	if (SoundField.Loaded())
+	{
+		OpenWater = Bridge::OpenWater(
+		    [this](double X, double Y)
+		    {
+			    float DistM = 0.f, Forest = 0.f;
+			    FVector2D Dir, ForestAt;
+			    SoundField.Sample(FVector(X * 100.0, Y * 100.0, 0.0), DistM, Dir, Forest, ForestAt);
+			    return DistM;
+		    },
+		    Cur.ListenerPos.X / 100.0, Cur.ListenerPos.Y / 100.0);
+	}
+	const float TargetBridgePlace = Bridge::PlaceGain(Cur.AltitudeM, OpenWater, Cur.Speed);
+	static const bool bBridgeLog = FParse::Param(FCommandLine::Get(), TEXT("RideBridgeLog"));
+	if (bBridgeLog && Cur.bActive && TimeSec >= NextBridgeLogSec)
+	{
+		NextBridgeLogSec = TimeSec + 1.0;
+		UE_LOG(LogTemp, Display,
+		       TEXT("RIDE bridge t=%.0f m=%.0f probe=%d deck=%d fade=%.2f height=%.1f open=%.2f speed=%.1f place=%.2f"),
+		       TimeSec, Cur.RideMetres, static_cast<int32>(Cur.Probe), bOnDeck ? 1 : 0, BridgeFade.Level(),
+		       Cur.AltitudeM, OpenWater, Cur.Speed, SmoothBridgePlace);
 	}
 
 	// Precompute per-chunk 3D spatial parameters for any active bird/gull one-shot voices.
@@ -686,6 +717,8 @@ void URideAudio::SynthesizeChunk(int32 NumFrames, TArray<int16>& OutPcm)
 		SmoothForestPan += (TargetForestPan - SmoothForestPan) * PanSlew;
 		SmoothMoor += (TargetMoor - SmoothMoor) * BedSlew;
 		SmoothDesert += (TargetDesert - SmoothDesert) * BedSlew;
+		const float Deckness = BridgeFade.Step(bOnDeck, InvSampleRate);
+		SmoothBridgePlace += (TargetBridgePlace - SmoothBridgePlace) * SlowSlew;
 
 		const float PL = NextPink(PinkL[0], PinkL[1], PinkL[2], PinkL[3], PinkL[4], PinkL[5], PinkL[6]);
 		const float PR = NextPink(PinkR[0], PinkR[1], PinkR[2], PinkR[3], PinkR[4], PinkR[5], PinkR[6]);
@@ -959,8 +992,26 @@ void URideAudio::SynthesizeChunk(int32 NumFrames, TArray<int16>& OutPcm)
 		{
 			float L = 0.f, R = 0.f;
 			BedMoor.Sample(1.0, L, R);
-			WavAmbL += L * 0.22f * SmoothMoor;
-			WavAmbR += R * 0.22f * SmoothMoor;
+			const float Gain = 0.22f * SmoothMoor * (1.f - Bridge::MoorDuck * Deckness);
+			WavAmbL += L * Gain;
+			WavAmbR += R * Gain;
+		}
+
+		// Gusty wind over open water, and its whistle through the rails.
+		const float DeckGust = Gusts.Step(InvSampleRate);
+		if (BedBridge.Loaded() && Deckness > 0.f)
+		{
+			float L = 0.f, R = 0.f;
+			BedBridge.Sample(1.0, L, R);
+			const float Level = Deckness * SmoothBridgePlace;
+			// The whistle rises in pitch and level with the gust.
+			const float HumF = TwoPi * (300.f + 140.f * DeckGust) * InvSampleRate;
+			const float HumHp = 0.5f * (L + R) - HumLp - 0.04f * HumBp;
+			HumBp += HumF * HumHp;
+			HumLp += HumF * HumBp;
+			const float Hum = HumBp * Bridge::HumGain * DeckGust * DeckGust * Level;
+			WavAmbL += L * Bridge::WindGain * DeckGust * Level + Hum;
+			WavAmbR += R * Bridge::WindGain * DeckGust * Level + Hum;
 		}
 
 		// Desert breeze

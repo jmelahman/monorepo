@@ -2843,7 +2843,10 @@ void ARidePawn::Place()
 				Dirt,
 				Trail,
 			};
-			auto ProbeRoadSurface = [&](const FVector& AtCm, ERoadSurfaceKind Fallback) -> ERoadSurfaceKind
+			// What it found also goes to Found, for the wind on the bridges.
+			using EProbe = Veloverse::Bridge::EProbe;
+			auto ProbeRoadSurface = [&](const FVector& AtCm, ERoadSurfaceKind Fallback,
+			                            EProbe* Found = nullptr) -> ERoadSurfaceKind
 			{
 				UWorld* W = GetWorld();
 				if (!W)
@@ -2861,6 +2864,15 @@ void ARidePawn::Place()
 						if (const UStaticMesh* SM = SMC->GetStaticMesh())
 						{
 							const FString MName = SM->GetName();
+							if (Found && MName.Contains(TEXT("road"), ESearchCase::IgnoreCase))
+							{
+								*Found = MName.Contains(TEXT("road_bridge"), ESearchCase::IgnoreCase) ? EProbe::Bridge
+								                                                                      : EProbe::Road;
+							}
+							else if (Found && MName.Contains(TEXT("junction"), ESearchCase::IgnoreCase))
+							{
+								*Found = EProbe::Road;
+							}
 							if (MName.Contains(TEXT("road_path"), ESearchCase::IgnoreCase))
 							{
 								return ERoadSurfaceKind::Dirt;
@@ -2900,7 +2912,7 @@ void ARidePawn::Place()
 			                           StretchName.Contains(TEXT("Frost"));
 			const ERoadSurfaceKind BiomeFallback = bBiomeOffRoad ? ERoadSurfaceKind::Dirt : ERoadSurfaceKind::Asphalt;
 			const FVector BikeRoadCm = Track ? Track->Point(Track->Wrap(static_cast<float>(Distance)), 0.f, 0.f) : GetActorLocation();
-			const ERoadSurfaceKind HereSurface = ProbeRoadSurface(BikeRoadCm, BiomeFallback);
+			const ERoadSurfaceKind HereSurface = ProbeRoadSurface(BikeRoadCm, BiomeFallback, &AState.Probe);
 			AState.bOffRoad = (HereSurface == ERoadSurfaceKind::Dirt);
 			RoadGrain = HereSurface == ERoadSurfaceKind::Dirt ? 1.f : HereSurface == ERoadSurfaceKind::Trail ? 0.45f : 0.3f;
 			// Anticipate surface transitions 22 m ahead on the actual road mesh so the rider
