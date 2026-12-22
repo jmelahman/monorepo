@@ -344,7 +344,7 @@ func (h *handlers) collectInsights(ctx context.Context, now time.Time, hours int
 	if err := h.aggregateTime(ctx, &resp, files, selectedIDs, attempts, turns, hours, since, now); err != nil {
 		return InsightsResponse{}, err
 	}
-	if err := h.aggregateFriction(ctx, &resp, files, selectedIDs, turns, since, now); err != nil {
+	if err := h.aggregateFriction(ctx, &resp, allBoards, files, selectedIDs, turns, since, now); err != nil {
 		return InsightsResponse{}, err
 	}
 	h.aggregateWorkforce(ctx, &resp, boards, files, sessions, since, now)

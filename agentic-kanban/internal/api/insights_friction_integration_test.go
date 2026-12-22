@@ -235,3 +235,106 @@ func TestInsightsFrictionFixesAndCoverage(t *testing.T) {
 		t.Errorf("fix-recent after seconds = %d, want 0 (open turn must stay uncounted)", recent.After.WorkerSeconds)
 	}
 }
+
+// TestInsightsFrictionFixScopeParity checks that a fix on board A with reports
+// from board B and recorded turns on both boards reports the exact same
+// before/after hours, rates and status in ?board_id=A and server-wide reports.
+func TestInsightsFrictionFixScopeParity(t *testing.T) {
+	e := newEnv(t)
+	ctx := t.Context()
+	now := time.Now().UTC().Truncate(time.Hour)
+	recStart := now.Add(-240 * time.Hour)
+	if _, err := e.store.DB().ExecContext(ctx, `UPDATE turn_recording SET since = ?`, recStart.Unix()); err != nil {
+		t.Fatal(err)
+	}
+
+	// Board A hosts the landed fix ticket.
+	repoA := t.TempDir()
+	boardA := &db.Board{Name: "Board A", Slug: "board-a", RepoPath: repoA, BaseBranch: "main"}
+	if err := e.store.CreateBoard(ctx, boardA); err != nil {
+		t.Fatal(err)
+	}
+	fsA, err := board.Init(repoA, board.Board{Name: "Board A", Columns: []string{"Ready", "Doing", "Done"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	colsA, err := e.store.ListColumns(ctx, boardA.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	landedAt := now.Add(-36 * time.Hour)
+	if err := e.store.CreateTicket(ctx, &db.Ticket{BoardID: boardA.ID, ColumnID: colsA[0].ID, Title: "fix-shared", Slug: "fix-shared"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := fsA.Create(board.Ticket{Title: "fix-shared", Column: "Done"}, "director"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := fsA.Update("fix-shared", "director", func(tk *board.Ticket) error {
+		tk.Notes = []board.Note{{At: landedAt, Author: "director", Text: "Landed branch onto main (abcdef123456)"}}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	sessA := e.seedSession(e.seedTicket(boardA, "Work A"))
+
+	// Board B hosts the friction reports linked to board A's fix.
+	boardB := e.seedBoard("Board B")
+	sessB := e.seedSession(e.seedTicket(boardB, "Work B"))
+
+	// Each board contributes 6h before and 6h after landing: 12h total per period.
+	// Scoped to board A alone, each period would only have 6h (< 10h -> too_early)
+	// and double the rate.
+	addTurn(t, e, boardA.ID, sessA.ID, "a-before", "ended", landedAt.Add(-12*time.Hour), new(landedAt.Add(-6*time.Hour)))
+	addTurn(t, e, boardA.ID, sessA.ID, "a-after", "ended", landedAt.Add(2*time.Hour), new(landedAt.Add(8*time.Hour)))
+	addTurn(t, e, boardB.ID, sessB.ID, "b-before", "ended", landedAt.Add(-10*time.Hour), new(landedAt.Add(-4*time.Hour)))
+	addTurn(t, e, boardB.ID, sessB.ID, "b-after", "ended", landedAt.Add(4*time.Hour), new(landedAt.Add(10*time.Hour)))
+
+	if _, err := e.store.AddFrictionReport(ctx, db.FrictionReport{
+		BoardID: boardB.ID, Category: "tooling", Minutes: 12, Text: "seen on B before fix",
+		FixBoardID: boardA.ID, FixTicket: "fix-shared", CreatedAt: landedAt.Add(-8 * time.Hour),
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	respScoped := e.get(fmt.Sprintf("/api/insights?hours=168&board_id=%d", boardA.ID))
+	assertStatus(t, respScoped, http.StatusOK)
+	scoped := decodeJSON[api.InsightsResponse](t, respScoped)
+
+	respServer := e.get("/api/insights?hours=168")
+	assertStatus(t, respServer, http.StatusOK)
+	server := decodeJSON[api.InsightsResponse](t, respServer)
+
+	if len(scoped.Friction.Fixes) != 1 || len(server.Friction.Fixes) != 1 {
+		t.Fatalf("fixes count: scoped=%d server=%d, want 1 each", len(scoped.Friction.Fixes), len(server.Friction.Fixes))
+	}
+	sf, wf := scoped.Friction.Fixes[0], server.Friction.Fixes[0]
+	if sf.Status != "no_recurrence" || wf.Status != "no_recurrence" {
+		t.Fatalf("status: scoped=%q server=%q, want no_recurrence (12h each period across boards)", sf.Status, wf.Status)
+	}
+	if sf.Before.WorkerSeconds != 12*3600 || sf.After.WorkerSeconds != 12*3600 {
+		t.Fatalf("scoped fix seconds: before=%d after=%d, want %d each", sf.Before.WorkerSeconds, sf.After.WorkerSeconds, 12*3600)
+	}
+	// Compare rates/counts/hours/status directly (ignore sub-second window `since`/`until` timestamps).
+	if sf.Status != wf.Status ||
+		sf.Before.WorkerSeconds != wf.Before.WorkerSeconds ||
+		sf.After.WorkerSeconds != wf.After.WorkerSeconds ||
+		sf.Before.Reports != wf.Before.Reports ||
+		sf.Before.Minutes != wf.Before.Minutes ||
+		sf.After.Reports != wf.After.Reports ||
+		sf.After.Minutes != wf.After.Minutes ||
+		*sf.Before.ReportsPerHour != *wf.Before.ReportsPerHour ||
+		*sf.Before.MinutesPerHour != *wf.Before.MinutesPerHour {
+		t.Fatalf("scoped and server-wide fix rows differ:\nscoped=%+v\nserver=%+v", sf, wf)
+	}
+
+	// Day table stays scoped to board A (only board A's 12h, not board B's 12h or board B's report).
+	var scopedDaySecs int64
+	var scopedDayReports int
+	for _, d := range scoped.Friction.Days {
+		scopedDaySecs += d.WorkerSeconds
+		scopedDayReports += d.Reports
+	}
+	if scopedDaySecs != 12*3600 || scopedDayReports != 0 {
+		t.Fatalf("scoped day table: seconds=%d reports=%d, want 12h and 0 reports from board A only", scopedDaySecs, scopedDayReports)
+	}
+}

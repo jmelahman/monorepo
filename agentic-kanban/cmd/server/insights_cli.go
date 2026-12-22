@@ -435,7 +435,7 @@ func frictionFixStatusText(status string) string {
 	case "recurred":
 		return "recurred"
 	case "no_recurrence":
-		return "no recurrence"
+		return "none linked since"
 	default:
 		return status
 	}

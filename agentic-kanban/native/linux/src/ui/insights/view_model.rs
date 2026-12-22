@@ -869,7 +869,7 @@ fn friction_fix_status_text(status: &str) -> &str {
         "before_recording" => "before recording",
         "too_early" => "too early",
         "recurred" => "recurred",
-        "no_recurrence" => "no recurrence",
+        "no_recurrence" => "none linked since",
         other => other,
     }
 }

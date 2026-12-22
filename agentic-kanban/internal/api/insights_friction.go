@@ -211,7 +211,7 @@ type fixTicketInfo struct {
 	landedAt time.Time
 }
 
-func (h *handlers) aggregateFriction(ctx context.Context, resp *InsightsResponse, files []insightsFileBoard, boardIDs []int64, turns []db.WorkerTurn, since, now time.Time) error {
+func (h *handlers) aggregateFriction(ctx context.Context, resp *InsightsResponse, allBoards []db.Board, files []insightsFileBoard, boardIDs []int64, turns []db.WorkerTurn, since, now time.Time) error {
 	out := InsightsFriction{
 		MinWorkerHours: frictionFixMinWorkerHours,
 		Days:           []InsightsFrictionDay{},
@@ -243,8 +243,14 @@ func (h *handlers) aggregateFriction(ctx context.Context, resp *InsightsResponse
 	// Build daily friction report vs recorded worker-turn hours.
 	out.Days = buildFrictionDays(windowReports, turns, since, now, recordedSince)
 
-	// Build landed-fix comparisons.
-	fixes, err := h.buildFrictionFixes(ctx, files, boardIDs, linkedReports, turns, since, now, recordedSince)
+	// Build landed-fix comparisons. Fixes aggregate reports linked from any
+	// board, so their worker-hours must also come from all boards regardless
+	// of the requested board scope.
+	allBoardIDs := make([]int64, 0, len(allBoards))
+	for _, b := range allBoards {
+		allBoardIDs = append(allBoardIDs, b.ID)
+	}
+	fixes, err := h.buildFrictionFixes(ctx, resp.Window.Scope, files, allBoardIDs, linkedReports, turns, since, now, recordedSince)
 	if err != nil {
 		return err
 	}
@@ -324,7 +330,7 @@ func buildFrictionDays(windowReports []db.FrictionReport, turns []db.WorkerTurn,
 }
 
 func (h *handlers) buildFrictionFixes(
-	ctx context.Context, files []insightsFileBoard, boardIDs []int64,
+	ctx context.Context, scope string, files []insightsFileBoard, allBoardIDs []int64,
 	linkedReports []db.FrictionReport, turns []db.WorkerTurn,
 	since, now, recordedSince time.Time,
 ) ([]InsightsFrictionFix, error) {
@@ -371,8 +377,8 @@ func (h *handlers) buildFrictionFixes(
 		return []InsightsFrictionFix{}, nil
 	}
 	fixTurns := turns
-	if earliest.Before(since) && len(boardIDs) > 0 {
-		loaded, err := h.store.ListWorkerTurnsInWindow(ctx, boardIDs, earliest.Unix(), now.Unix(), nil)
+	if (scope != "server" || earliest.Before(since)) && len(allBoardIDs) > 0 {
+		loaded, err := h.store.ListWorkerTurnsInWindow(ctx, allBoardIDs, earliest.Unix(), now.Unix(), nil)
 		if err != nil {
 			return nil, err
 		}

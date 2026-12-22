@@ -70,7 +70,8 @@ Both clients show the same page, computed from one shared fixture:
   Worker-hours come from completed recorded turns only; periods before all
   harnesses began recording are marked `before recording` or `partial` with no
   rate, and fixes read **too early** until both periods reach the configured
-  threshold (10h).
+  threshold (10h). A fix shows **none linked since** when no later report has
+  been linked to it; a repeat only counts once its report is linked to the fix.
 
 Every value is printed on the chart. Hovering a chart or focusing it with the
 keyboard shows the same breakdown as a list. Under 900px the KPIs wrap two
