@@ -97,6 +97,18 @@ No routine releases: the storybook is the QA channel. Package only when the user
   checkout, then captures separate uncapped traces and fixed-step clips. The grass log counts
   populated HISM trees; GPUSceneInstanceCount in the CSV includes the rest of the scene too.
 
+## Recording the game's sound
+
+An automated ride can record everything the game plays (first used for the surf fade, 22 Dec).
+Set these around `scripts/ride_test.sh`; unattended offscreen rides are otherwise silent:
+
+    SDL_AUDIODRIVER=disk SDL_AUDIO_DRIVER=disk SDL_AUDIO_DISK_OUTPUT_FILE=<scratch>/raw.pcm
+
+- The first stops Unreal forcing SDL's `dummy` driver; the file is written in real time.
+- It is headerless 48 kHz float32 with 6 channels (the ride's sound is in the first two),
+  about 1.4 MB a second, from boot on. Cut it from the end to get the ride, then delete it.
+- `-RideSurfLog` prints the surf's inputs and gain once a second, to read the clip against.
+
 ## Jobs and packaged smoke tests
 
 - A job's command needs the `vv` prefix: `nix run --offline .#vv -- bash scripts/X.sh`, from
