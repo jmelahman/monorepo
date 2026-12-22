@@ -4,6 +4,7 @@
 package kanbantest
 
 import (
+	"context"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -210,7 +211,11 @@ func NewWithOptions(t testing.TB, opts Options) *Env {
 		StateDir: filepath.Join(dir, "director"), ServerVersion: opts.ServerVersion,
 	})
 
+	apiCtx, cancelAPI := context.WithCancel(context.Background())
+	t.Cleanup(cancelAPI)
+
 	handler := api.NewMux(api.Deps{
+		Context:  apiCtx,
 		UsageNow: opts.UsageNow,
 		Store:    store, Sessions: sessionMgr, Hooks: hookRunner, Config: cfg,
 		Bus: bus, Push: pushSvc, Jobs: jobQueue, Director: directors, Triage: opts.Triage,

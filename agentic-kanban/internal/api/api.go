@@ -105,7 +105,7 @@ func NewMux(d Deps) http.Handler {
 	}
 	h := &handlers{
 		insightsCache:    insightsCache{ctx: d.Context},
-		quotas:           usageCache{now: d.UsageNow},
+		quotas:           usageCache{ctx: d.Context, now: d.UsageNow},
 		push:             pushSvc,
 		store:            d.Store,
 		sessions:         d.Sessions,

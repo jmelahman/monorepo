@@ -445,6 +445,9 @@ func RunOpencodeStats(ctx context.Context, bin string, now time.Time, days int) 
 	var plan *PlanUsage
 	if err := cmd.Run(); err == nil {
 		plan, _ = ParseOpencodeStats(out.Bytes(), now)
+	} else if ctx.Err() != nil {
+		// Don't cache a cancelled run as a fresh sample.
+		return nil
 	}
 	usageCacheMu.Lock()
 	opencodeStatsCache[cacheKey] = cachedPlan{plan: clonePlan(plan), expires: now.Add(opencodeStatsCacheTTL)}

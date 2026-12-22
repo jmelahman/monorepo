@@ -432,7 +432,7 @@ func (h *handlers) collectInsights(ctx context.Context, now time.Time, hours int
 	aggregateDoneBreakdown(&resp, doneEvents, turns, sessions)
 	h.aggregateHarnessQuality(ctx, &resp, files, attributionFiles, cohort, turns, sessions, since, now)
 	h.aggregateWorkforce(ctx, &resp, boards, files, sessions, since, now)
-	h.aggregateSpend(ctx, &resp, now)
+	h.aggregateSpend(&resp, now)
 	if err := h.aggregateReliability(ctx, &resp, allBoards, files, since, now); err != nil {
 		return InsightsResponse{}, err
 	}

@@ -74,6 +74,11 @@ func copyFloatPtr(v *float64) *float64 {
 	return &f
 }
 
+// ClonePlan returns a deep copy of p (or nil when p is nil).
+func ClonePlan(p *PlanUsage) *PlanUsage {
+	return clonePlan(p)
+}
+
 func clonePlan(p *PlanUsage) *PlanUsage {
 	if p == nil {
 		return nil

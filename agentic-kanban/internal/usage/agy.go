@@ -602,6 +602,9 @@ func RunAgyUsage(ctx context.Context, bin string, now time.Time) *PlanUsage {
 		} else if hadPrev {
 			plan = clonePlan(prev.plan)
 		}
+	} else if ctx.Err() != nil {
+		// Don't cache a cancelled run as a fresh sample.
+		return clonePlan(prev.plan)
 	} else if hadPrev {
 		plan = clonePlan(prev.plan)
 	}

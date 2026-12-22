@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"slices"
 	"sort"
@@ -237,7 +238,7 @@ func (h *handlers) aggregateWorkforce(ctx context.Context, resp *InsightsRespons
 // aggregateSpend reports local harness usage. It is deliberately global
 // (machine-wide), not scoped by the requested board_id; the API and CLI docs
 // document that exception to board-scoped insights.
-func (h *handlers) aggregateSpend(ctx context.Context, resp *InsightsResponse, now time.Time) {
+func (h *handlers) aggregateSpend(resp *InsightsResponse, now time.Time) {
 	days := resp.Spend.WindowDays
 	if days <= 0 {
 		days = 1
@@ -247,7 +248,10 @@ func (h *handlers) aggregateSpend(ctx context.Context, resp *InsightsResponse, n
 	if plan, err := usage.ReadOpencodeDB(usage.OpencodeDBPath(home), now, days); err == nil {
 		opencodePlan = plan
 	} else if bin, err := harness.ResolveBinary("opencode"); err == nil {
-		opencodePlan = usage.RunOpencodeStats(ctx, bin, now, days)
+		key := fmt.Sprintf("opencode-stats:%s|%d", bin, days)
+		opencodePlan = h.cachedUsageCmd(key, now, false, func(runCtx context.Context, at time.Time) *usage.PlanUsage {
+			return usage.RunOpencodeStats(runCtx, bin, at, days)
+		})
 	}
 	opencodePlan = usage.MergePlans(opencodePlan, h.opencodeQuotaPlan(home, nil, now), now)
 	agyPlan, _ := usage.ReadAgyDBs(usage.AgyConversationsDir(home), now, days)

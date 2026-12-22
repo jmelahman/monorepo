@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -118,16 +119,28 @@ func TestManualHarnessLimit(t *testing.T) {
 func TestAgyQuotaLimitInQuotasOnlyQueue(t *testing.T) {
 	usage.ClearCache()
 	t.Cleanup(usage.ClearCache)
+	var nowMu sync.Mutex
 	now := time.Date(2026, 12, 21, 16, 0, 0, 0, time.UTC)
+	getNow := func() time.Time {
+		nowMu.Lock()
+		defer nowMu.Unlock()
+		return now
+	}
+	setNow := func(t time.Time) {
+		nowMu.Lock()
+		now = t
+		nowMu.Unlock()
+	}
 	home := t.TempDir()
 	binDir := t.TempDir()
 	respFile := filepath.Join(binDir, "usage.json")
+	doneFile := filepath.Join(binDir, "ran")
 	// Initially the CLI reports available quota; the screen banner's reached
 	// limit must still drive the queue slot until its reset.
 	if err := os.WriteFile(respFile, []byte(`{"status":"SUCCESS","command":{"name":"usage","data":{"groups":[{"buckets":[{"window":"weekly","remaining_fraction":0.8}]}]}}}`), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	script := "#!/bin/sh\ncat '" + respFile + "'\n"
+	script := "#!/bin/sh\ncat '" + respFile + "'\necho ran >> '" + doneFile + "'\n"
 	if err := os.WriteFile(filepath.Join(binDir, "agy"), []byte(script), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -137,7 +150,7 @@ func TestAgyQuotaLimitInQuotasOnlyQueue(t *testing.T) {
 	t.Setenv("CODEX_HOME", "")
 	t.Setenv("KANBAN_AGENTS_BIN", binDir)
 
-	e := newEnvWith(t, kanbantest.Options{UsageNow: func() time.Time { return now }})
+	e := newEnvWith(t, kanbantest.Options{UsageNow: getNow})
 	b := e.seedBoard("Agy Queue Quota")
 	e.initBoardFiles("Agy Queue Quota", &board.Director{HarnessLimits: map[string]int{"agy": 2}})
 	path := fmt.Sprintf("/api/boards/%d/queue", b.ID)
@@ -159,17 +172,37 @@ func TestAgyQuotaLimitInQuotasOnlyQueue(t *testing.T) {
 		!s.LimitedUntil.Equal(screenReset) || !strings.Contains(s.UsageStatus, "(weekly)") {
 		t.Fatalf("screen limit missing from quota-only queue slot: %+v", s)
 	}
+	// Let the initial background CLI sample finish before advancing the clock
+	// and rewriting the fixture response.
+	waitDeadline := time.Now().Add(5 * time.Second)
+	for {
+		if data, err := os.ReadFile(doneFile); err == nil && len(data) > 0 {
+			break
+		}
+		if time.Now().After(waitDeadline) {
+			t.Fatal("initial background agy usage refresh did not run")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
 
 	// After the screen limit resets, the queue must still see a reached
 	// limit reported by `agy usage --json` (quota-only excludes token scans).
 	cliReset := screenReset.Add(3 * time.Hour)
-	now = screenReset.Add(time.Minute)
 	if err := os.WriteFile(respFile, []byte(`{"status":"SUCCESS","command":{"name":"usage","data":{"groups":[{"buckets":[{"window":"weekly","remaining_fraction":0,"reset_time":"`+cliReset.Format(time.RFC3339)+`"}]}]}}}`), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if s := slot(); s.Limit == nil || *s.Limit != 0 || s.LimitedUntil == nil ||
-		!s.LimitedUntil.Equal(cliReset) || !strings.Contains(s.UsageStatus, "(weekly)") {
-		t.Fatalf("CLI quota limit missing from quota-only queue slot: %+v", s)
+	setNow(screenReset.Add(time.Minute))
+	waitDeadline = time.Now().Add(5 * time.Second)
+	for {
+		s := slot()
+		if s.Limit != nil && *s.Limit == 0 && s.LimitedUntil != nil &&
+			s.LimitedUntil.Equal(cliReset) && strings.Contains(s.UsageStatus, "(weekly)") {
+			break
+		}
+		if time.Now().After(waitDeadline) {
+			t.Fatalf("CLI quota limit missing from quota-only queue slot: %+v", s)
+		}
+		time.Sleep(10 * time.Millisecond)
 	}
 }
 
@@ -354,5 +387,252 @@ func TestFreshCodexRolloutClearsCachedScreenLimit(t *testing.T) {
 	now = rolloutAt.Add(6 * time.Second)
 	if s := slot(); s.LimitedUntil != nil || s.Limit == nil || *s.Limit != 2 {
 		t.Fatalf("old screen limit resurrected without rollout data: %+v", s)
+	}
+}
+
+// When `agy usage --json` hangs for 10s, activity reports, ticket reads,
+// queue reads, usage reads, and dispatch all answer in under 100ms using the
+// last-known reading (unknown when never sampled, still refusing when known
+// limited), and only one background refresh runs at a time.
+func TestSlowUsageCommandNeverBlocksRequests(t *testing.T) {
+	usage.ClearCache()
+	t.Cleanup(usage.ClearCache)
+
+	var nowMu sync.Mutex
+	now := time.Date(2026, 12, 21, 16, 0, 0, 0, time.UTC)
+	getNow := func() time.Time {
+		nowMu.Lock()
+		defer nowMu.Unlock()
+		return now
+	}
+	setNow := func(next time.Time) {
+		nowMu.Lock()
+		now = next
+		nowMu.Unlock()
+	}
+
+	home := t.TempDir()
+	binDir := t.TempDir()
+	startsFile := filepath.Join(binDir, "starts")
+	agyBin := filepath.Join(binDir, "agy")
+	writeScript := func(body string) {
+		tmp := filepath.Join(binDir, "agy.tmp")
+		if err := os.WriteFile(tmp, []byte(body), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Rename(tmp, agyBin); err != nil {
+			t.Fatal(err)
+		}
+	}
+	slowScript := fmt.Sprintf(`#!/bin/sh
+echo start >> '%s'
+trap 'kill "$pid" 2>/dev/null; exit 143' TERM INT
+sleep 10 &
+pid=$!
+wait "$pid"
+`, startsFile)
+	writeScript(slowScript)
+
+	t.Setenv("HOME", home)
+	t.Setenv("XDG_DATA_HOME", t.TempDir())
+	t.Setenv("CLAUDE_CONFIG_DIR", "")
+	t.Setenv("CODEX_HOME", "")
+	t.Setenv("KANBAN_AGENTS_BIN", binDir)
+
+	e := newEnvWith(t, kanbantest.Options{UsageNow: getNow})
+	b := e.seedBoard("SlowUsage")
+	e.initBoardFiles("SlowUsage", &board.Director{HarnessLimits: map[string]int{"agy": 2}})
+	tk := e.seedTicket(b, "Do it")
+	sess := e.seedSession(tk)
+	if err := e.store.UpdateSessionHarness(t.Context(), sess.ID, "agy"); err != nil {
+		t.Fatal(err)
+	}
+	started := getNow().Unix()
+	if err := e.store.UpdateSessionLifecycle(t.Context(), sess.ID, db.SessionStatusWorking, nil, &started, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+
+	timeReq := func(name string, fn func() *http.Response, wantStatus int) []byte {
+		t.Helper()
+		start := time.Now()
+		resp := fn()
+		elapsed := time.Since(start)
+		body := readBody(t, resp)
+		if resp.StatusCode != wantStatus {
+			t.Fatalf("%s status = %d, want %d: %s", name, resp.StatusCode, wantStatus, body)
+		}
+		if elapsed >= 100*time.Millisecond {
+			t.Fatalf("%s took %s, want < 100ms", name, elapsed)
+		}
+		return body
+	}
+	countStarts := func() int {
+		data, err := os.ReadFile(startsFile)
+		if err != nil {
+			return 0
+		}
+		return strings.Count(string(data), "start")
+	}
+
+	queuePath := fmt.Sprintf("/api/boards/%d/queue", b.ID)
+	statePath := fmt.Sprintf("/api/boards/%d/state", b.ID)
+	activityPath := fmt.Sprintf("/api/sessions/%d/activity", sess.ID)
+
+	// Cold start: never sampled yet -> unknown (not limited), all endpoints
+	// respond immediately while the 10s command runs in the background.
+	qResp := timeReq("cold queue", func() *http.Response { return e.get(queuePath) }, http.StatusOK)
+	if strings.Contains(string(qResp), `"limited_until"`) {
+		t.Fatalf("unsampled agy reported as limited: %s", qResp)
+	}
+	timeReq("cold activity", func() *http.Response {
+		return e.post(activityPath, map[string]string{"state": "working"})
+	}, http.StatusNoContent)
+	timeReq("cold state", func() *http.Response { return e.get(statePath) }, http.StatusOK)
+	timeReq("cold usage", func() *http.Response { return e.get("/api/usage") }, http.StatusOK)
+
+	// Concurrent burst across all paths must stay far below the 10s sleep and
+	// leave only a single refresh running. Sequential calls above assert the
+	// tight < 100ms bound; under `-race` nine simultaneous SQLite-backed
+	// requests can queue briefly on the database lock.
+	var wg sync.WaitGroup
+	errs := make(chan string, 12)
+	for range 3 {
+		for _, op := range []struct {
+			name string
+			fn   func() *http.Response
+			want int
+		}{
+			{"queue", func() *http.Response { return e.get(queuePath) }, http.StatusOK},
+			{"state", func() *http.Response { return e.get(statePath) }, http.StatusOK},
+			{"activity", func() *http.Response {
+				return e.post(activityPath, map[string]string{"state": "working"})
+			}, http.StatusNoContent},
+		} {
+			wg.Add(1)
+			go func(name string, fn func() *http.Response, want int) {
+				defer wg.Done()
+				start := time.Now()
+				resp := fn()
+				elapsed := time.Since(start)
+				body := readBody(t, resp)
+				if resp.StatusCode != want {
+					errs <- fmt.Sprintf("%s status=%d want=%d: %s", name, resp.StatusCode, want, body)
+				} else if elapsed >= 2*time.Second {
+					errs <- fmt.Sprintf("%s took %s, want < 2s", name, elapsed)
+				}
+			}(op.name, op.fn, op.want)
+		}
+	}
+	wg.Wait()
+	close(errs)
+	for msg := range errs {
+		t.Error(msg)
+	}
+
+	deadline := time.Now().Add(2 * time.Second)
+	for countStarts() == 0 && time.Now().Before(deadline) {
+		time.Sleep(10 * time.Millisecond)
+	}
+	// Give any erroneously spawned second invocation a brief moment to appear.
+	time.Sleep(50 * time.Millisecond)
+	if got := countStarts(); got != 1 {
+		t.Fatalf("agy usage invoked %d times while sleeping 10s, want 1", got)
+	}
+
+	// Second phase: a known-limited harness keeps refusing dispatch and keeps
+	// showing limited_until while a subsequent refresh hangs for 10s.
+	usage.ClearCache()
+	binDir2 := t.TempDir()
+	startsFile2 := filepath.Join(binDir2, "starts")
+	agyBin2 := filepath.Join(binDir2, "agy")
+	reset := getNow().Add(2 * time.Hour)
+	doneFile2 := filepath.Join(binDir2, "done")
+	fastLimited := fmt.Sprintf(`#!/bin/sh
+echo start >> '%s'
+cat <<'JSON'
+{"status":"SUCCESS","command":{"name":"usage","data":{"groups":[{"buckets":[{"window":"weekly","remaining_fraction":0,"reset_time":"%s"}]}]}}}
+JSON
+echo done >> '%s'
+`, startsFile2, reset.Format(time.RFC3339), doneFile2)
+	writeBin2 := func(body string) {
+		tmp := filepath.Join(binDir2, "agy.tmp")
+		if err := os.WriteFile(tmp, []byte(body), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Rename(tmp, agyBin2); err != nil {
+			t.Fatal(err)
+		}
+	}
+	writeBin2(fastLimited)
+	t.Setenv("KANBAN_AGENTS_BIN", binDir2)
+
+	e2 := newEnvWith(t, kanbantest.Options{UsageNow: getNow})
+	b2 := e2.seedBoard("KnownLimited")
+	e2.initBoardFiles("KnownLimited", &board.Director{HarnessLimits: map[string]int{"agy": 2}})
+	tk2 := e2.seedTicket(b2, "Do it")
+	sess2 := e2.seedSession(tk2)
+	if err := e2.store.UpdateSessionHarness(t.Context(), sess2.ID, "agy"); err != nil {
+		t.Fatal(err)
+	}
+	if err := e2.store.UpdateSessionLifecycle(t.Context(), sess2.ID, db.SessionStatusWorking, nil, &started, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	q2 := fmt.Sprintf("/api/boards/%d/queue", b2.ID)
+	s2 := fmt.Sprintf("/api/boards/%d/state", b2.ID)
+	a2 := fmt.Sprintf("/api/sessions/%d/activity", sess2.ID)
+	r2 := fmt.Sprintf("/api/boards/%d/run", b2.ID)
+	// Warm the cache with the limited response.
+	_ = decodeJSON[api.QueueSummary](t, e2.get(q2))
+	deadline = time.Now().Add(5 * time.Second)
+	for {
+		slot := decodeJSON[api.QueueSummary](t, e2.get(q2)).HarnessSlots["agy"]
+		if slot.LimitedUntil != nil && slot.LimitedUntil.Equal(reset) {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("known agy limit did not populate: %+v", slot)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	// Replace with a 10s sleeping script and expire the 1m refresh TTL.
+	slowScript2 := fmt.Sprintf(`#!/bin/sh
+echo start >> '%s'
+trap 'kill "$pid" 2>/dev/null; exit 143' TERM INT
+sleep 10 &
+pid=$!
+wait "$pid"
+`, startsFile2)
+	writeBin2(slowScript2)
+	setNow(getNow().Add(2 * time.Minute))
+
+	runBody := timeReq("limited dispatch", func() *http.Response {
+		return e2.post(r2, map[string]string{"ticket": tk2.Slug, "prompt": "go", "harness": "agy"})
+	}, http.StatusTooManyRequests)
+	if !strings.Contains(string(runBody), "agy limited until "+reset.Format("2006-01-02 15:04:05Z")) {
+		t.Fatalf("dispatch 429 body = %s", runBody)
+	}
+	qBody2 := timeReq("limited queue", func() *http.Response { return e2.get(q2) }, http.StatusOK)
+	if !strings.Contains(string(qBody2), reset.Format(time.RFC3339)) {
+		t.Fatalf("queue lost limited_until during slow refresh: %s", qBody2)
+	}
+	timeReq("limited activity", func() *http.Response {
+		return e2.post(a2, map[string]string{"state": "working"})
+	}, http.StatusNoContent)
+	timeReq("limited state", func() *http.Response { return e2.get(s2) }, http.StatusOK)
+
+	deadline = time.Now().Add(2 * time.Second)
+	countStarts2 := func() int {
+		data, err := os.ReadFile(startsFile2)
+		if err != nil {
+			return 0
+		}
+		return strings.Count(string(data), "start")
+	}
+	for countStarts2() < 2 && time.Now().Before(deadline) {
+		time.Sleep(10 * time.Millisecond)
+	}
+	time.Sleep(50 * time.Millisecond)
+	if got := countStarts2(); got != 2 {
+		t.Fatalf("agy usage invoked %d times (want 1 fast + 1 slow = 2)", got)
 	}
 }

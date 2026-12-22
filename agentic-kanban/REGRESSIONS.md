@@ -691,6 +691,15 @@ is internal and kept out of the published `docs/` site.
   clears the variable with `t.Setenv("KANBAN_AGENTS_BIN", "")`. A spawned
   `kanban serve` inherits the test's env, so give it the same fake and a
   temporary `HOME`.
+- Never run harness usage commands (`agy usage --json`, `opencode stats`)
+  inline or hold `h.quotas.mu` across `collectUsage`, DB queries, or
+  `director.ObserveLimits`. `usageCache.cachedUsageCmd` returns the
+  last-known reading at once (nil/unknown before the first sample) and runs
+  at most one background refresh per command key bound to `Deps.Context`,
+  publishing limit changes and affected active tickets when it finishes.
+  Serialize `director.ObserveLimits` with a separate `observeMu` so it stays
+  single-threaded without blocking quota reads. Don't cache cancelled
+  `RunAgyUsage` or `RunOpencodeStats` runs as fresh samples.
 
 ### A push subscription is tied to one VAPID key
 

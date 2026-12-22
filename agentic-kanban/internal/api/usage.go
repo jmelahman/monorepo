@@ -193,10 +193,10 @@ func (h *handlers) collectUsage(ctx context.Context, now time.Time, quotasOnly b
 	// conversation database scan) are not subscription quotas.
 	if quotasOnly {
 		plans["opencode"] = usage.MergePlans(nil, h.opencodeQuotaPlan(home, opencodeScreens, now), now)
-		plans["agy"] = h.agyQuotaPlan(ctx, agyScreens, now)
+		plans["agy"] = h.agyQuotaPlan(agyScreens, now)
 	} else {
-		plans["opencode"] = h.opencodePlan(ctx, home, opencodeScreens, now)
-		plans["agy"] = h.agyPlan(ctx, home, agyScreens, now)
+		plans["opencode"] = h.opencodePlan(home, opencodeScreens, now)
+		plans["agy"] = h.agyPlan(home, agyScreens, now)
 	}
 
 	seen := map[string]bool{}
@@ -369,13 +369,15 @@ func (h *handlers) codexScreenPlan(screens [][]byte, rollout *usage.PlanUsage, n
 // with the old screen footer and "usage limit reached" messages (on a screen
 // or in OpenCode's log) as the fallback; a reached limit reads as 100% until
 // its reset. Cost/tokens stay from the database (or stats fallback).
-func (h *handlers) opencodePlan(ctx context.Context, home string, screens [][]byte, now time.Time) *usage.PlanUsage {
+func (h *handlers) opencodePlan(home string, screens [][]byte, now time.Time) *usage.PlanUsage {
 	var base *usage.PlanUsage
 	path := usage.OpencodeDBPath(home)
 	if plan, err := usage.ReadOpencodeDB(path, now, 7); err == nil {
 		base = plan
 	} else if bin, err := harness.ResolveBinary("opencode"); err == nil {
-		base = usage.RunOpencodeStats(ctx, bin, now, 7)
+		base = h.cachedUsageCmd("opencode-stats:"+bin+"|7", now, false, func(ctx context.Context, at time.Time) *usage.PlanUsage {
+			return usage.RunOpencodeStats(ctx, bin, at, 7)
+		})
 	}
 
 	return usage.MergePlans(base, h.opencodeQuotaPlan(home, screens, now), now)
@@ -482,22 +484,24 @@ func (h *handlers) opencodeScreenPlan(home string, screens [][]byte, now time.Ti
 // worker screen. The conversation context pair is a compaction gauge, not
 // plan usage, so it is never reported as a percentage.
 // See REGRESSIONS.md: "Antigravity's context gauge is not plan quota".
-func (h *handlers) agyPlan(ctx context.Context, home string, screens [][]byte, now time.Time) *usage.PlanUsage {
+func (h *handlers) agyPlan(home string, screens [][]byte, now time.Time) *usage.PlanUsage {
 	var dbPlan *usage.PlanUsage
 	if plan, err := usage.ReadAgyDBs(usage.AgyConversationsDir(home), now, 7); err == nil {
 		dbPlan = plan
 	}
-	return usage.MergePlans(dbPlan, h.agyQuotaPlan(ctx, screens, now), now)
+	return usage.MergePlans(dbPlan, h.agyQuotaPlan(screens, now), now)
 }
 
 // agyQuotaPlan combines Antigravity's subscription quota from `agy usage
 // --json` with any quota-limit banner on worker screens and the persisted
 // screen cache. It carries no token totals, so quotasOnly responses include
-// it too.
-func (h *handlers) agyQuotaPlan(ctx context.Context, screens [][]byte, now time.Time) *usage.PlanUsage {
+// it too. It never waits for `agy usage --json` inline.
+func (h *handlers) agyQuotaPlan(screens [][]byte, now time.Time) *usage.PlanUsage {
 	var quota *usage.PlanUsage
 	if bin, err := harness.ResolveBinary("agy"); err == nil {
-		quota = usage.RunAgyUsage(ctx, bin, now)
+		quota = h.cachedUsageCmd("agy-usage:"+bin, now, true, func(ctx context.Context, at time.Time) *usage.PlanUsage {
+			return usage.RunAgyUsage(ctx, bin, at)
+		})
 	}
 	return usage.MergeAgyPlans(quota, h.agyScreenPlan(screens, now), now)
 }

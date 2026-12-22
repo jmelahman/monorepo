@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -242,9 +243,31 @@ JSON
 	}
 	resp.Body.Close()
 
+	// `agy usage --json` runs in the background so GET /api/usage never waits
+	// for it; poll until the first sample populates agy's weekly quota.
 	byID := map[string]api.HarnessUsage{}
-	for _, h := range got.Harnesses {
-		byID[h.ID] = h
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		clear(byID)
+		for _, h := range got.Harnesses {
+			byID[h.ID] = h
+		}
+		if ag := byID["agy"].Plan; ag != nil && ag.WeeklyPercent != nil {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("agy weekly quota did not arrive: %+v", byID["agy"].Plan)
+		}
+		time.Sleep(10 * time.Millisecond)
+		resp = e.get("/api/usage")
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("GET /api/usage status=%d", resp.StatusCode)
+		}
+		got = api.UsageResponse{}
+		if err := json.NewDecoder(resp.Body).Decode(&got); err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
 	}
 	for id, wantCap := range map[string]int{"claude": 0, "agy": 3, "opencode": 6} {
 		h, ok := byID[id]
@@ -685,23 +708,31 @@ func TestUsageOpencodeStatsFallbackRunsCLI(t *testing.T) {
 	t.Setenv("KANBAN_AGENTS_BIN", binDir)
 
 	e := newEnv(t)
-	resp := e.get("/api/usage")
-	if resp.StatusCode != http.StatusOK {
-		t.Fatalf("GET /api/usage status=%d", resp.StatusCode)
-	}
-	var got api.UsageResponse
-	if err := json.NewDecoder(resp.Body).Decode(&got); err != nil {
-		t.Fatal(err)
-	}
-	resp.Body.Close()
 	var op *api.HarnessUsage
-	for i, h := range got.Harnesses {
-		if h.ID == "opencode" {
-			op = &got.Harnesses[i]
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		resp := e.get("/api/usage")
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("GET /api/usage status=%d", resp.StatusCode)
 		}
-	}
-	if op == nil || op.Plan == nil || op.Plan.Source != "opencode-stats" {
-		t.Fatalf("opencode plan = %+v", op)
+		var got api.UsageResponse
+		if err := json.NewDecoder(resp.Body).Decode(&got); err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		op = nil
+		for i, h := range got.Harnesses {
+			if h.ID == "opencode" {
+				op = &got.Harnesses[i]
+			}
+		}
+		if op != nil && op.Plan != nil && op.Plan.Source == "opencode-stats" {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("opencode stats fallback did not arrive: %+v", op)
+		}
+		time.Sleep(10 * time.Millisecond)
 	}
 	if op.Plan.CostUSD == nil || *op.Plan.CostUSD != 0.42 || op.Plan.WindowDays != 7 {
 		t.Fatalf("opencode plan = %+v", op.Plan)
@@ -903,7 +934,18 @@ func TestStoppedIdleWorkerDoesNotMakeCodexUsageStale(t *testing.T) {
 // window with the printed reset, survives the worker stopping, and lifts only
 // once that reset passes.
 func TestUsageAgyScreenLimitSurvivesStopUntilReset(t *testing.T) {
+	var nowMu sync.Mutex
 	now := time.Date(2026, 12, 21, 16, 0, 0, 0, time.UTC)
+	getNow := func() time.Time {
+		nowMu.Lock()
+		defer nowMu.Unlock()
+		return now
+	}
+	setNow := func(t time.Time) {
+		nowMu.Lock()
+		now = t
+		nowMu.Unlock()
+	}
 	home := t.TempDir()
 	binDir := t.TempDir()
 	// The CLI reports an available weekly quota (20% used); the worker screen
@@ -918,7 +960,7 @@ func TestUsageAgyScreenLimitSurvivesStopUntilReset(t *testing.T) {
 	t.Setenv("CODEX_HOME", "")
 	t.Setenv("KANBAN_AGENTS_BIN", binDir)
 
-	e := newEnvWith(t, kanbantest.Options{UsageNow: func() time.Time { return now }})
+	e := newEnvWith(t, kanbantest.Options{UsageNow: getNow})
 	b := e.seedBoard("Agy Limit")
 	if _, err := board.Init(e.repoPath, board.Board{Name: "Agy Limit", Columns: []string{"Doing"}}); err != nil {
 		t.Fatal(err)
@@ -983,10 +1025,17 @@ func TestUsageAgyScreenLimitSurvivesStopUntilReset(t *testing.T) {
 		t.Fatalf("agy limit dropped after stop = %+v", plan)
 	}
 
-	now = wantReset.Add(time.Minute)
-	plan = readAgy()
-	if plan == nil || plan.WeeklyPercent == nil || *plan.WeeklyPercent != 20 ||
-		plan.WeeklySource != "agy-usage" {
-		t.Fatalf("agy limit after reset = %+v, want CLI quota 20%%", plan)
+	setNow(wantReset.Add(time.Minute))
+	deadline = time.Now().Add(5 * time.Second)
+	for {
+		plan = readAgy()
+		if plan != nil && plan.WeeklyPercent != nil && *plan.WeeklyPercent == 20 &&
+			plan.WeeklySource == "agy-usage" {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("agy limit after reset = %+v, want CLI quota 20%%", plan)
+		}
+		time.Sleep(10 * time.Millisecond)
 	}
 }
