@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/jmelahman/kanban/internal/client"
+	"github.com/jmelahman/kanban/internal/testenv"
 )
 
 // jobServer is a real `kanban serve` process with one started session to
@@ -90,7 +91,19 @@ func newJobServer(t *testing.T) *jobServer {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = os.RemoveAll(root) })
+	t.Cleanup(func() {
+		if err := os.RemoveAll(root); err != nil {
+			t.Error(err)
+		}
+	})
+	// Registered before the server starts, so it runs after the server is
+	// gone and before root is.
+	s := &jobServer{}
+	t.Cleanup(func() {
+		if s.dataDir != "" {
+			testenv.RemoveJobUnits(t, filepath.Join(s.dataDir, "jobs"))
+		}
+	})
 	proj, bin := filepath.Join(root, "proj"), filepath.Join(root, "bin")
 	for _, dir := range []string{proj, bin} {
 		if err := os.Mkdir(dir, 0o700); err != nil {
@@ -107,7 +120,7 @@ func newJobServer(t *testing.T) *jobServer {
 	if out, err := exec.Command("go", "build", "-o", kanban, "../..").CombinedOutput(); err != nil {
 		t.Fatalf("build kanban: %v\n%s", err, out)
 	}
-	s := &jobServer{bin: kanban}
+	s.bin = kanban
 	s.env = cleanServerEnv(
 		"TMPDIR=/tmp", // short enough for the PTY holder's socket path
 		"PATH="+bin+string(os.PathListSeparator)+os.Getenv("PATH"),

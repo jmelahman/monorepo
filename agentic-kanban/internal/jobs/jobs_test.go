@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/jmelahman/kanban/internal/sandbox"
+	"github.com/jmelahman/kanban/internal/testenv"
 )
 
 type recBus struct {
@@ -48,7 +49,20 @@ func tempDir(t *testing.T) string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	t.Cleanup(func() {
+		if err := os.RemoveAll(dir); err != nil {
+			t.Error(err)
+		}
+	})
+	return dir
+}
+
+// queueDir is a tempDir for a queue that may run detached jobs. Their units
+// are removed before the directory is, once the queues have closed.
+func queueDir(t *testing.T) string {
+	t.Helper()
+	dir := tempDir(t)
+	t.Cleanup(func() { testenv.RemoveJobUnits(t, dir) })
 	return dir
 }
 
@@ -69,7 +83,7 @@ func closeAndEndJobs(q *Queue) {
 func open(t *testing.T) (*Queue, *recBus, *sandbox.Sandbox) {
 	t.Helper()
 	bus := &recBus{}
-	q, err := Open(tempDir(t), bus)
+	q, err := Open(queueDir(t), bus)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -223,7 +237,7 @@ func TestStallIsFlaggedNotKilled(t *testing.T) {
 }
 
 func TestReopenFailsUnfinishedJobs(t *testing.T) {
-	dir := tempDir(t)
+	dir := queueDir(t)
 	q, err := Open(dir, nil)
 	if err != nil {
 		t.Fatal(err)
