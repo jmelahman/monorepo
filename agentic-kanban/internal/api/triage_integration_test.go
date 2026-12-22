@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -17,6 +16,7 @@ import (
 	"github.com/jmelahman/kanban/internal/kanbantest"
 	"github.com/jmelahman/kanban/internal/systemone"
 	"github.com/jmelahman/kanban/internal/systemonetest"
+	"github.com/jmelahman/kanban/internal/testenv"
 )
 
 func commitFilesOn(t *testing.T, repoPath, branch string, files map[string]string) {
@@ -175,7 +175,7 @@ func TestFinishedWorkTriageFixtureAllowlistAndRedaction(t *testing.T) {
 		State string `json:"state"`
 	}
 	states := make(chan string, 1)
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srv := testenv.NewServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if err := json.NewDecoder(r.Body).Decode(&sent); err != nil {
 			t.Errorf("decode request: %v", err)
 			return

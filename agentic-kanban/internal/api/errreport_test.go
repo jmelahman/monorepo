@@ -18,6 +18,7 @@ import (
 	"github.com/jmelahman/kanban/internal/errreport"
 	"github.com/jmelahman/kanban/internal/hooks"
 	"github.com/jmelahman/kanban/internal/session"
+	"github.com/jmelahman/kanban/internal/testenv"
 )
 
 // captureLog redirects the default logger to an in-memory buffer for the
@@ -59,7 +60,7 @@ func newReportEnv(t *testing.T, enabled bool) *reportEnv {
 	handler := api.NewMux(api.Deps{
 		Store: store, Sessions: sessionMgr, Hooks: hookRunner, Config: cfg, Reporter: reporter,
 	})
-	srv := httptest.NewServer(handler)
+	srv := testenv.NewServer(t, handler)
 	t.Cleanup(srv.Close)
 	return &reportEnv{srv: srv, store: store, reporter: reporter}
 }

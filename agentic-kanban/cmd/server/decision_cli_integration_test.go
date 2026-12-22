@@ -5,11 +5,12 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
-	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/jmelahman/kanban/internal/testenv"
 )
 
 func TestEvalJudgeCLI(t *testing.T) {
@@ -36,7 +37,7 @@ func TestEvalJudgeCLI(t *testing.T) {
 	} {
 		t.Run(tc.want, func(t *testing.T) {
 			requests := make(chan struct{}, 4)
-			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			srv := testenv.NewServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				requests <- struct{}{}
 				var req struct {
 					State     string                     `json:"state"`

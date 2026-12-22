@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
-	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -16,6 +15,7 @@ import (
 	"github.com/jmelahman/kanban/internal/hooks"
 	"github.com/jmelahman/kanban/internal/sandbox"
 	"github.com/jmelahman/kanban/internal/session"
+	"github.com/jmelahman/kanban/internal/testenv"
 )
 
 // Starting an agy agent in a worktree pre-trusts that worktree in agy's
@@ -106,7 +106,7 @@ func TestAttachingAgyTrustsItsWorktree(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = m.Stop(context.Background(), sess.ID) })
 
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srv := testenv.NewServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_ = m.AttachAgent(r.Context(), sess, w, r, "agy", []string{"bash", "-c", "sleep 30"}, dir)
 	}))
 	defer srv.Close()

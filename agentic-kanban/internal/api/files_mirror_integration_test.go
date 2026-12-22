@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
-	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"testing"
@@ -16,6 +15,7 @@ import (
 	"github.com/jmelahman/kanban/internal/db"
 	"github.com/jmelahman/kanban/internal/filesync"
 	"github.com/jmelahman/kanban/internal/hooks"
+	"github.com/jmelahman/kanban/internal/testenv"
 )
 
 // Deleting the whole mirror and immediately reading through the API restores
@@ -91,7 +91,7 @@ func TestAPIRestoreKeepsBoardSettingsAndTicketIDs(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	srv := httptest.NewServer(api.NewMux(api.Deps{
+	srv := testenv.NewServer(t, api.NewMux(api.Deps{
 		Store:  store,
 		Hooks:  hooks.NewRunner(store),
 		Config: &config.Config{DataDir: t.TempDir()},

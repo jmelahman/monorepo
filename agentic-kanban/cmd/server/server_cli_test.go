@@ -4,11 +4,11 @@ import (
 	"bytes"
 	"encoding/json"
 	"net/http"
-	"net/http/httptest"
 	"strings"
 	"testing"
 
 	"github.com/jmelahman/kanban/internal/client"
+	"github.com/jmelahman/kanban/internal/testenv"
 )
 
 func TestServerCLI(t *testing.T) {
@@ -17,7 +17,7 @@ func TestServerCLI(t *testing.T) {
 
 	var gotActor string
 	var gotDryRun bool
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srv := testenv.NewServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		gotActor = r.Header.Get("X-Kanban-Actor")
 		w.Header().Set("Content-Type", "application/json")
 		switch {

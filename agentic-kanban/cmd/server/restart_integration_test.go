@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"net"
 	"net/http"
 	"os"
 	"os/exec"
@@ -22,6 +21,7 @@ import (
 
 	"github.com/gorilla/websocket"
 	"github.com/jmelahman/kanban/internal/kanbantest"
+	"github.com/jmelahman/kanban/internal/testenv"
 )
 
 type syncBuffer struct {
@@ -41,49 +41,12 @@ func (b *syncBuffer) String() string {
 	return b.buf.String()
 }
 
-// freeLoopbackAddr picks an unused loopback port and locks it for the rest of
-// the test. Without the cross-process lock, a parallel test in another worktree
-// could pick the same port between a restart test's two server runs. Lock files
-// live in a fixed directory rather than $TMPDIR because parallel shells can
-// have different TMPDIRs.
-// See REGRESSIONS.md: "Tests must not race for loopback ports".
+// freeLoopbackAddr reserves a loopback port shared across all test listeners;
+// the reservation stays held until the test ends so restarts can reuse the
+// same address. See REGRESSIONS.md: "Tests must not race for loopback ports".
 func freeLoopbackAddr(t *testing.T) string {
 	t.Helper()
-	lockDir := filepath.Join("/tmp", fmt.Sprintf("kanban-test-ports-%d", os.Getuid()))
-	if err := os.MkdirAll(lockDir, 0o700); err != nil {
-		t.Fatalf("make port lock dir: %v", err)
-	}
-	for range 100 {
-		ln, err := net.Listen("tcp", "127.0.0.1:0")
-		if err != nil {
-			t.Fatalf("listen free port: %v", err)
-		}
-		addr := ln.Addr().String()
-		_ = ln.Close()
-		_, port, err := net.SplitHostPort(addr)
-		if err != nil {
-			t.Fatalf("split free addr %q: %v", addr, err)
-		}
-		lockPath := filepath.Join(lockDir, "port-"+port+".lock")
-		f, err := os.OpenFile(lockPath, os.O_CREATE|os.O_RDWR, 0o600)
-		if err != nil {
-			t.Fatalf("open port lock %s: %v", lockPath, err)
-		}
-		if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
-			_ = f.Close()
-			if errors.Is(err, syscall.EWOULDBLOCK) {
-				continue
-			}
-			t.Fatalf("lock test port %s: %v", port, err)
-		}
-		t.Cleanup(func() {
-			_ = syscall.Flock(int(f.Fd()), syscall.LOCK_UN)
-			_ = f.Close()
-		})
-		return addr
-	}
-	t.Fatal("no free loopback port")
-	return ""
+	return testenv.ReserveLoopbackAddr(t)
 }
 
 func cleanServerEnv(extra ...string) []string {

@@ -4,10 +4,11 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
-	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/jmelahman/kanban/internal/testenv"
 )
 
 func TestRedactState(t *testing.T) {
@@ -46,7 +47,7 @@ func TestAskSendsRedactedState(t *testing.T) {
 	var got struct {
 		State string `json:"state"`
 	}
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srv := testenv.NewServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_ = json.NewDecoder(r.Body).Decode(&got)
 		_, _ = w.Write([]byte(`{"model":"kev-latest","answers":{"q":{"type":"noul","noul":0.1}}}`))
 	}))

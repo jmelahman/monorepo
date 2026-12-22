@@ -2,13 +2,14 @@ package client
 
 import (
 	"net/http"
-	"net/http/httptest"
 	"testing"
+
+	"github.com/jmelahman/kanban/internal/testenv"
 )
 
 func TestInsightsWaitsForPreparingReport(t *testing.T) {
 	calls := 0
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+	srv := testenv.NewServer(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		calls++
 		if calls == 1 {
 			w.WriteHeader(http.StatusServiceUnavailable)

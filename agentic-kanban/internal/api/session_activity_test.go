@@ -20,6 +20,7 @@ import (
 	"github.com/jmelahman/kanban/internal/hooks"
 	"github.com/jmelahman/kanban/internal/session"
 	"github.com/jmelahman/kanban/internal/systemonetest"
+	"github.com/jmelahman/kanban/internal/testenv"
 )
 
 type fakeDirectorPTY struct {
@@ -105,7 +106,7 @@ func TestSessionActivityEndpointEmitsEventsAndNotifiesDirector(t *testing.T) {
 		StateDir: t.TempDir(),
 	})
 
-	srv := httptest.NewServer(api.NewMux(api.Deps{
+	srv := testenv.NewServer(t, api.NewMux(api.Deps{
 		Store:    store,
 		Hooks:    hooks.NewRunner(store),
 		Config:   &config.Config{DataDir: t.TempDir()},

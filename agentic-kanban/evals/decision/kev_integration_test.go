@@ -5,13 +5,14 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
-	"net/http/httptest"
 	"strings"
 	"testing"
+
+	"github.com/jmelahman/kanban/internal/testenv"
 )
 
 func TestDecisionCLIWithLocalKevProtocol(t *testing.T) {
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := testenv.NewServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var req struct {
 			State     string                     `json:"state"`
 			Questions map[string]json.RawMessage `json:"questions"`

@@ -4,10 +4,11 @@ import (
 	"context"
 	"fmt"
 	"net/http"
-	"net/http/httptest"
 	"os/exec"
 	"testing"
 	"time"
+
+	"github.com/jmelahman/kanban/internal/testenv"
 )
 
 func TestParseRemoteURL(t *testing.T) {
@@ -174,7 +175,7 @@ func TestListPRsUsesETagOn304(t *testing.T) {
 		gotIfNone   string
 		modifyAfter int // after this many hits, start returning 200 again
 	)
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srv := testenv.NewServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		hits++
 		gotIfNone = r.Header.Get("If-None-Match")
 		w.Header().Set("ETag", etag)

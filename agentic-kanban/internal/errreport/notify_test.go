@@ -5,13 +5,13 @@ import (
 	"encoding/json"
 	"math"
 	"net/http"
-	"net/http/httptest"
 	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/jmelahman/kanban/internal/systemone"
+	"github.com/jmelahman/kanban/internal/testenv"
 )
 
 type wakeAnswer systemone.Answer
@@ -109,7 +109,7 @@ func TestErrorPreTriageFixtureAllowlistAndRedaction(t *testing.T) {
 	var sent struct {
 		State string `json:"state"`
 	}
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srv := testenv.NewServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if err := json.NewDecoder(r.Body).Decode(&sent); err != nil {
 			t.Errorf("decode request: %v", err)
 		}

@@ -28,6 +28,7 @@ import (
 	"github.com/jmelahman/kanban/internal/secrets"
 	"github.com/jmelahman/kanban/internal/session"
 	"github.com/jmelahman/kanban/internal/systemone"
+	"github.com/jmelahman/kanban/internal/testenv"
 )
 
 // IsolateEnv is what every TestMain that boots the server calls: git is cut
@@ -217,8 +218,7 @@ func NewWithOptions(t testing.TB, opts Options) *Env {
 		Bus: bus, Push: pushSvc, Jobs: jobQueue, Director: directors, Triage: opts.Triage,
 		MetaReviewRunner: opts.MetaReviewRunner,
 	})
-	srv := httptest.NewServer(handler)
-	t.Cleanup(srv.Close)
+	srv := testenv.NewServer(t, handler)
 
 	return &Env{Dir: dir, RepoPath: repoPath, Store: store, Config: cfg, Server: srv, Sessions: sessionMgr, Directors: directors}
 }

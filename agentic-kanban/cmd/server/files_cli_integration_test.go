@@ -5,7 +5,6 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
-	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -15,6 +14,7 @@ import (
 	"github.com/jmelahman/kanban/internal/board"
 	"github.com/jmelahman/kanban/internal/db"
 	"github.com/jmelahman/kanban/internal/kanbantest"
+	"github.com/jmelahman/kanban/internal/testenv"
 )
 
 // runFiles runs `kanban files ARGS...` against root and returns its output.
@@ -365,7 +365,7 @@ func TestFilesCLISessionWithoutBoard(t *testing.T) {
 // With a server configured but unreachable, files init fails closed instead of
 // creating an empty mirror over a database board.
 func TestFilesCLIInitFailsClosedWhenServerUnreachable(t *testing.T) {
-	srv := httptest.NewServer(http.NotFoundHandler())
+	srv := testenv.NewServer(t, http.NotFoundHandler())
 	srv.Close() // connection refused from now on
 	root := t.TempDir()
 	t.Setenv("KANBAN_URL", "")

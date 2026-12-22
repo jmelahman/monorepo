@@ -4,17 +4,18 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
-	"net/http/httptest"
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/jmelahman/kanban/internal/testenv"
 )
 
 // A wait keeps going while the server is down, instead of failing on the
 // first refused or dropped connection.
 func TestWaitJobRidesOutRestart(t *testing.T) {
 	var calls atomic.Int32
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srv := testenv.NewServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if calls.Add(1) <= 2 {
 			hj, ok := w.(http.Hijacker)
 			if !ok {
@@ -47,7 +48,7 @@ func TestWaitJobRidesOutRestart(t *testing.T) {
 
 // A wait ends with its context, even while the server stays down.
 func TestWaitJobStopsWithContext(t *testing.T) {
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srv := testenv.NewServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		hj, ok := w.(http.Hijacker)
 		if !ok {
 			t.Error("response writer cannot hijack")

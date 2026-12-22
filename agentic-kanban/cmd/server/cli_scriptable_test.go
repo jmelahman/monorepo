@@ -6,9 +6,10 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"net/http/httptest"
 	"strings"
 	"testing"
+
+	"github.com/jmelahman/kanban/internal/testenv"
 )
 
 func runCLICommand(t *testing.T, cmd interface {
@@ -27,7 +28,7 @@ func runCLICommand(t *testing.T, cmd interface {
 }
 
 func TestReadCommandsJSONShapes(t *testing.T) {
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srv := testenv.NewServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case r.Method == http.MethodGet && r.URL.Path == "/api/boards":
 			fmt.Fprint(w, `[{"id":1,"name":"Main","slug":"main","repo_path":"/repo","project_dir":""}]`)
@@ -172,7 +173,7 @@ func TestReadCommandsJSONShapes(t *testing.T) {
 
 func TestSessionListFiltersAndSendStdin(t *testing.T) {
 	var sentText string
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srv := testenv.NewServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case r.Method == http.MethodGet && r.URL.Path == "/api/boards/7/sessions":
 			fmt.Fprint(w, `[
@@ -285,7 +286,7 @@ func TestSessionListFiltersAndSendStdin(t *testing.T) {
 
 func TestStaffSendPromptAndJSON(t *testing.T) {
 	var sentText string
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srv := testenv.NewServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPost || r.URL.Path != "/api/boards/7/staff/scout/send" {
 			http.NotFound(w, r)
 			return
@@ -351,7 +352,7 @@ func TestFilesJSONCarriesIDActiveSessionAndNotes(t *testing.T) {
 		t.Fatalf("%v: %s", err, out)
 	}
 
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srv := testenv.NewServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == http.MethodGet && r.URL.Path == "/api/boards/7/state" {
 			fmt.Fprint(w, `{
 				"board":{"id":7,"name":"Demo","slug":"demo"},

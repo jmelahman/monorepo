@@ -4,11 +4,12 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
-	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
 	"unicode/utf8"
+
+	"github.com/jmelahman/kanban/internal/testenv"
 )
 
 func TestKevAskMatchesHandlerShape(t *testing.T) {
@@ -16,7 +17,7 @@ func TestKevAskMatchesHandlerShape(t *testing.T) {
 		State     string                     `json:"state"`
 		Questions map[string]json.RawMessage `json:"questions"`
 	}
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srv := testenv.NewServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPost || r.URL.Path != "/v1/systemone" {
 			t.Errorf("request = %s %s; want POST /v1/systemone", r.Method, r.URL.Path)
 		}
@@ -111,7 +112,7 @@ func TestKevTruncatesLongState(t *testing.T) {
 	var got struct {
 		State string `json:"state"`
 	}
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srv := testenv.NewServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_ = json.NewDecoder(r.Body).Decode(&got)
 		_, _ = w.Write([]byte(`{"model":"kev-latest","answers":{"q":{"type":"noul","noul":0.1}},"usage":{"input_tokens":1,"output_tokens":1}}`))
 	}))
@@ -141,7 +142,7 @@ func TestClefAskRequestAndWrappedResponse(t *testing.T) {
 		Questions map[string]json.RawMessage `json:"questions"`
 	}
 	var gotAuth, gotPath string
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srv := testenv.NewServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		gotAuth = r.Header.Get("Authorization")
 		gotPath = r.URL.Path
 		if err := json.NewDecoder(r.Body).Decode(&got); err != nil {
@@ -182,7 +183,7 @@ func TestClefAskRequestAndWrappedResponse(t *testing.T) {
 }
 
 func TestClefDefaultsAndRequiresToken(t *testing.T) {
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srv := testenv.NewServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_, _ = w.Write([]byte(`{"model":"clef","answers":{"q":{"type":"noul","noul":0.1}},"usage":{"input_tokens":1,"output_tokens":0}}`))
 	}))
 	defer srv.Close()
@@ -201,7 +202,7 @@ func TestClefDefaultsAndRequiresToken(t *testing.T) {
 
 func TestClefRejectsUnknownModel(t *testing.T) {
 	t.Setenv("KANBAN_CLEF_TOKEN", "tok")
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srv := testenv.NewServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		t.Errorf("unexpected request to %s", r.URL.Path)
 	}))
 	defer srv.Close()
@@ -216,7 +217,7 @@ func TestClefRejectsUnknownModel(t *testing.T) {
 
 func TestClefRequestErrorHidesAccountID(t *testing.T) {
 	t.Setenv("KANBAN_CLEF_TOKEN", "secret-token")
-	srv := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+	srv := testenv.NewServer(t, http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
 	baseURL := srv.URL
 	srv.Close()
 	const accountID = "secret-account-id"
@@ -233,7 +234,7 @@ func TestClefRequestErrorHidesAccountID(t *testing.T) {
 }
 
 func TestErrorStatusFails(t *testing.T) {
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srv := testenv.NewServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, `{"detail":"state exceeds 65536 tokens"}`, http.StatusUnprocessableEntity)
 	}))
 	defer srv.Close()

@@ -3,8 +3,6 @@ package api_test
 import (
 	"context"
 	"fmt"
-	"net"
-	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -19,6 +17,7 @@ import (
 	"github.com/jmelahman/kanban/internal/errreport"
 	"github.com/jmelahman/kanban/internal/hooks"
 	"github.com/jmelahman/kanban/internal/session"
+	"github.com/jmelahman/kanban/internal/testenv"
 )
 
 // TestErrorIntakeDeliversToRealStaffSession drives the whole path: the HTTP
@@ -104,10 +103,7 @@ func TestErrorIntakeDeliversToRealStaffSession(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
+	ln := testenv.ListenLoopback(t)
 	apiBase := "http://" + ln.Addr().String()
 	directors := director.New(director.Config{
 		Store: store, Sessions: sessionMgr, StateDir: filepath.Join(dir, "director"), APIBase: apiBase,
@@ -121,10 +117,7 @@ func TestErrorIntakeDeliversToRealStaffSession(t *testing.T) {
 		Store: store, Sessions: sessionMgr, Hooks: hookRunner, Config: cfg,
 		Reporter: reporter, Director: directors,
 	})
-	srv := httptest.NewUnstartedServer(handler)
-	srv.Listener = ln
-	srv.Start()
-	t.Cleanup(srv.Close)
+	srv := testenv.StartServer(t, ln, handler)
 
 	if _, err := directors.SetAgent(ctx, host.ID, "claude"); err != nil {
 		t.Fatal(err)

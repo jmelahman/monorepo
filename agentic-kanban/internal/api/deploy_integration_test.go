@@ -21,6 +21,7 @@ import (
 	"github.com/jmelahman/kanban/internal/db"
 	"github.com/jmelahman/kanban/internal/deploy"
 	"github.com/jmelahman/kanban/internal/director"
+	"github.com/jmelahman/kanban/internal/testenv"
 )
 
 // buildTestProbeBinary compiles a tiny Go executable that handles
@@ -182,7 +183,7 @@ func newDeployHarness(t *testing.T, probeBin string) *deployHarness {
 			},
 		},
 	})
-	h.srv = httptest.NewServer(mux)
+	h.srv = testenv.NewServer(t, mux)
 	t.Cleanup(h.srv.Close)
 	return h
 }

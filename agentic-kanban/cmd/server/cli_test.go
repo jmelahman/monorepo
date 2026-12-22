@@ -19,6 +19,7 @@ import (
 	"github.com/jmelahman/kanban/internal/client"
 	"github.com/jmelahman/kanban/internal/db"
 	"github.com/jmelahman/kanban/internal/kanbantest"
+	"github.com/jmelahman/kanban/internal/testenv"
 )
 
 func TestRunBoardList(t *testing.T) {
@@ -1199,7 +1200,7 @@ func TestRunTicketRestart(t *testing.T) {
 	var restarted string
 	target, _ := url.Parse(srv.URL)
 	proxy := httputil.NewSingleHostReverseProxy(target)
-	stub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	stub := testenv.NewServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/restart") {
 			restarted = r.URL.Path
 			fmt.Fprintf(w, `{"id":%d,"ticket_id":%d,"status":"working","branch_name":%q}`, sess.ID, tk.ID, sess.BranchName)

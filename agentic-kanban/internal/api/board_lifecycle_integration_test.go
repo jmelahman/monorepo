@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
-	"net/http/httptest"
 	"path/filepath"
 	"sync"
 	"testing"
@@ -15,6 +14,7 @@ import (
 	"github.com/jmelahman/kanban/internal/config"
 	"github.com/jmelahman/kanban/internal/db"
 	"github.com/jmelahman/kanban/internal/hooks"
+	"github.com/jmelahman/kanban/internal/testenv"
 )
 
 func TestBoardUpdateAndDeleteNotifyFilesync(t *testing.T) {
@@ -53,7 +53,7 @@ func TestBoardUpdateAndDeleteNotifyFilesync(t *testing.T) {
 			return nil
 		},
 	})
-	srv := httptest.NewServer(mux)
+	srv := testenv.NewServer(t, mux)
 	t.Cleanup(srv.Close)
 
 	b := &db.Board{Name: "Move", Slug: "move", RepoPath: t.TempDir(), BaseBranch: "main"}

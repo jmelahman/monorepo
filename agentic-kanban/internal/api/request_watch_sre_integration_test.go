@@ -4,7 +4,6 @@ import (
 	"context"
 	"io"
 	"net/http"
-	"net/http/httptest"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -19,6 +18,7 @@ import (
 	"github.com/jmelahman/kanban/internal/kanbantest"
 	"github.com/jmelahman/kanban/internal/session"
 	"github.com/jmelahman/kanban/internal/systemonetest"
+	"github.com/jmelahman/kanban/internal/testenv"
 )
 
 // TestRequestWatchSlowRouteUsesPreTriage pins that the new slow-route ticket
@@ -55,7 +55,7 @@ func TestRequestWatchSlowRouteUsesPreTriage(t *testing.T) {
 		Config: &config.Config{DataDir: dir}, Reporter: reporter,
 		Build: api.BuildInfo{Version: "test", Commit: "abc1234"}, Now: now,
 	})
-	srv := httptest.NewServer(handler)
+	srv := testenv.NewServer(t, handler)
 	t.Cleanup(srv.Close)
 
 	for i := range 3 {

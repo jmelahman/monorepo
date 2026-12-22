@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
-	"net/http/httptest"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -21,6 +20,7 @@ import (
 	"github.com/jmelahman/kanban/internal/sandbox"
 	"github.com/jmelahman/kanban/internal/session"
 	"github.com/jmelahman/kanban/internal/systemone"
+	"github.com/jmelahman/kanban/internal/testenv"
 )
 
 // agyPromptTUI replays a real agy screen that ends on its "Run this
@@ -81,7 +81,7 @@ func testAgyPermissionNotice(t *testing.T, p float64, fail, annotated bool) {
 
 	m := session.NewManager(store, hooks.NewRunner(store))
 	m.SetDirect(true)
-	kev := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	kev := testenv.NewServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var req struct {
 			State     string                     `json:"state"`
 			Questions map[string]json.RawMessage `json:"questions"`
@@ -103,7 +103,7 @@ func testAgyPermissionNotice(t *testing.T, p float64, fail, annotated bool) {
 	t.Cleanup(kev.Close)
 	rec := &kanbantest.NoticeRecorder{}
 	d := director.New(director.Config{Store: store, Sessions: m, AgentIO: rec, Decision: systemone.NewKev(kev.URL), PermissionThreshold: new(0.8), StateDir: t.TempDir()})
-	srv := httptest.NewServer(api.NewMux(api.Deps{
+	srv := testenv.NewServer(t, api.NewMux(api.Deps{
 		Store:    store,
 		Director: d,
 		Sessions: m,

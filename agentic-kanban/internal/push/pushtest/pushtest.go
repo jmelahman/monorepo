@@ -14,6 +14,7 @@ import (
 
 	"github.com/jmelahman/kanban/internal/db"
 	"github.com/jmelahman/kanban/internal/push"
+	"github.com/jmelahman/kanban/internal/testenv"
 )
 
 // Service is a fake push service. Deliveries to "/gone/…" answer 410, as a
@@ -32,7 +33,7 @@ type Service struct {
 func NewService(t *testing.T) *Service {
 	t.Helper()
 	s := &Service{Delivered: make(chan string, 16), release: make(chan struct{})}
-	s.Server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	s.Server = testenv.NewServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		s.mu.Lock()
 		s.hits = append(s.hits, r.URL.Path)
 		s.mu.Unlock()

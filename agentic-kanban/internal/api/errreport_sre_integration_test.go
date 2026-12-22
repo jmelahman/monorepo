@@ -18,6 +18,7 @@ import (
 	"github.com/jmelahman/kanban/internal/hooks"
 	"github.com/jmelahman/kanban/internal/kanbantest"
 	"github.com/jmelahman/kanban/internal/session"
+	"github.com/jmelahman/kanban/internal/testenv"
 )
 
 type sreErrorEnv struct {
@@ -46,7 +47,7 @@ func newSREErrorEnv(t *testing.T, batch time.Duration, notifyBoard string) *sreE
 	handler := api.NewMux(api.Deps{
 		Store: store, Sessions: sessionMgr, Hooks: hookRunner, Config: cfg, Reporter: reporter,
 	})
-	srv := httptest.NewServer(handler)
+	srv := testenv.NewServer(t, handler)
 	t.Cleanup(srv.Close)
 	return &sreErrorEnv{srv: srv, store: store, reporter: reporter, staff: staff}
 }

@@ -5,10 +5,10 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
-	"net/http/httptest"
 	"testing"
 
 	"github.com/jmelahman/kanban/internal/board"
+	"github.com/jmelahman/kanban/internal/testenv"
 )
 
 func runFilesActor(t *testing.T, root, actor string, args ...string) (string, error) {
@@ -102,7 +102,7 @@ func TestFilesDefaultColumnReporterAndFilters(t *testing.T) {
 // reporters for --reporter agent.
 func TestFilesListServerFallbackKnowsStaffReporters(t *testing.T) {
 	root := t.TempDir()
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srv := testenv.NewServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/api/boards":
 			_ = json.NewEncoder(w).Encode([]map[string]any{{"id": 7, "name": "Demo", "slug": "demo", "repo_path": root}})

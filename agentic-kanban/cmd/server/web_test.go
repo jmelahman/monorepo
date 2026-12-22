@@ -5,9 +5,7 @@ import (
 	"context"
 	"fmt"
 	"io"
-	"net"
 	"net/http"
-	"net/http/httptest"
 	"net/url"
 	"strings"
 	"testing"
@@ -16,19 +14,20 @@ import (
 	"github.com/gorilla/websocket"
 
 	"github.com/jmelahman/kanban/internal/session"
+	"github.com/jmelahman/kanban/internal/testenv"
 )
 
 // newProxiedBackend starts a stand-in kanban backend and a `kanban web`
 // handler in front of it, returning the front's base URL.
 func newProxiedBackend(t *testing.T, backend http.Handler) *url.URL {
 	t.Helper()
-	back := httptest.NewServer(backend)
+	back := testenv.NewServer(t, backend)
 	t.Cleanup(back.Close)
 	target, err := parseBackendURL(back.URL)
 	if err != nil {
 		t.Fatal(err)
 	}
-	front := httptest.NewServer(newWebHandler(target))
+	front := testenv.NewServer(t, newWebHandler(target))
 	t.Cleanup(front.Close)
 	u, err := url.Parse(front.URL)
 	if err != nil {
@@ -88,10 +87,10 @@ func TestWebDoesNotProxyOtherPaths(t *testing.T) {
 }
 
 func TestWebReportsUnreachableBackend(t *testing.T) {
-	back := httptest.NewServer(http.NotFoundHandler())
+	back := testenv.NewServer(t, http.NotFoundHandler())
 	target, _ := parseBackendURL(back.URL)
 	back.Close()
-	front := httptest.NewServer(newWebHandler(target))
+	front := testenv.NewServer(t, newWebHandler(target))
 	defer front.Close()
 
 	resp, err := http.Get(front.URL + "/api/boards")
@@ -213,7 +212,7 @@ func TestWebProxiedWebSocketSurvivesReadTimeout(t *testing.T) {
 	t.Cleanup(func() { readTimeout = old })
 
 	upgrader := websocket.Upgrader{CheckOrigin: func(*http.Request) bool { return true }}
-	backend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	backend := testenv.NewServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		conn, err := upgrader.Upgrade(w, r, nil)
 		if err != nil {
 			return
@@ -235,10 +234,7 @@ func TestWebProxiedWebSocketSurvivesReadTimeout(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
+	ln := testenv.ListenLoopback(t)
 	addr := ln.Addr().String()
 	srv := newWebServer(addr, target, context.Background())
 	if srv.ReadTimeout != 0 {
@@ -286,10 +282,7 @@ func TestServeShutdownCancelsOpenStreams(t *testing.T) {
 		<-r.Context().Done()
 	})
 
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
+	ln := testenv.ListenLoopback(t)
 	addr := ln.Addr().String()
 	srv := newServeHTTPServer(addr, stream, nil, baseCtx)
 	go func() { _ = srv.Serve(ln) }()
@@ -343,10 +336,7 @@ func TestServeWebSocketSurvivesReadTimeout(t *testing.T) {
 		}
 	})
 
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
+	ln := testenv.ListenLoopback(t)
 	addr := ln.Addr().String()
 	srv := newServeHTTPServer(addr, logRequests(compressResponses(echo)), nil, context.Background())
 	if srv.ReadTimeout != readTimeout {

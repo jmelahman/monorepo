@@ -11,6 +11,8 @@ import (
 	"testing"
 
 	"github.com/gorilla/websocket"
+
+	"github.com/jmelahman/kanban/internal/testenv"
 )
 
 func TestCheckSameOrigin(t *testing.T) {
@@ -97,7 +99,7 @@ func TestAllowedHost(t *testing.T) {
 // end: a real WebSocket handshake with Origin: https://evil.com must be
 // rejected with 403 before the handler can touch the session container.
 func TestUpgrader_RejectsCrossOrigin(t *testing.T) {
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srv := testenv.NewServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		// Mirror the production path: rely on the package upgrader to enforce origin.
 		conn, err := upgrader.Upgrade(w, r, nil)
 		if err != nil {
@@ -127,7 +129,7 @@ func TestUpgrader_RejectsCrossOrigin(t *testing.T) {
 // TestUpgrader_RejectsSpoofedHost covers DNS rebinding: Origin and Host name
 // the same attacker domain, so only the Host allowlist rejects it.
 func TestUpgrader_RejectsSpoofedHost(t *testing.T) {
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srv := testenv.NewServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		conn, err := upgrader.Upgrade(w, r, nil)
 		if err != nil {
 			return
@@ -157,7 +159,7 @@ func TestUpgrader_RejectsSpoofedHost(t *testing.T) {
 }
 
 func TestUpgrader_AllowsSameOrigin(t *testing.T) {
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srv := testenv.NewServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		conn, err := upgrader.Upgrade(w, r, nil)
 		if err != nil {
 			return

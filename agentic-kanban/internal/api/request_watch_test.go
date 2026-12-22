@@ -19,6 +19,7 @@ import (
 	"github.com/jmelahman/kanban/internal/errreport"
 	"github.com/jmelahman/kanban/internal/hooks"
 	"github.com/jmelahman/kanban/internal/session"
+	"github.com/jmelahman/kanban/internal/testenv"
 )
 
 type routeWatchTestClock struct {
@@ -581,7 +582,7 @@ func TestInsightsSlowRouteFilesOneTicket(t *testing.T) {
 		Reporter: reporter, Build: BuildInfo{Version: "test", Commit: "insights123"},
 		Now: now,
 	})
-	srv := httptest.NewServer(handler)
+	srv := testenv.NewServer(t, handler)
 	t.Cleanup(srv.Close)
 
 	for range 3 {

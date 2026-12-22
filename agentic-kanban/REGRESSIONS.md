@@ -693,11 +693,17 @@ is internal and kept out of the published `docs/` site.
 
 ### Tests must not race for loopback ports
 
-- `freeLoopbackAddr` in `cmd/server` takes an exclusive flock on a per-port
-  lock file under `/tmp/kanban-test-ports-<uid>` held until the test ends, so
-  another worktree's parallel test cannot pick that port while a restart test
-  is between its two server runs. Lock files are never unlinked (unlinking
-  races with the next opener).
+- Every Go test loopback listener goes through `internal/testenv`:
+  `testenv.NewServer`/`StartServer` for `httptest`, `testenv.ListenLoopback`
+  for raw `net.Listen`, and `testenv.ReserveLoopbackAddr` for spawned
+  `kanban serve` processes. Don't call `httptest.NewServer` or
+  `net.Listen("tcp", "127.0.0.1:0")` directly in tests, or it can take a port
+  another test has reserved between server runs.
+- `testenv` picks ports below Linux's default ephemeral range (20000-31999),
+  takes an exclusive flock under `/tmp/kanban-test-ports-<uid>` before
+  binding, and holds it until the test ends, so a restart can reclaim the same
+  port while every other test listener skips it. Lock files are never unlinked
+  (unlinking races with the next opener).
 - A first server start retries on a fresh port if `address already in use`
   appears; restarts reuse the same address because recovered sessions and
   their `KANBAN_API_URL` still point at it.

@@ -6,12 +6,12 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"net/http/httptest"
 	"strconv"
 	"strings"
 	"testing"
 
 	"github.com/jmelahman/kanban/internal/db"
+	"github.com/jmelahman/kanban/internal/testenv"
 )
 
 // session ensure takes a slug on a board or a bare ticket id, and --harness
@@ -50,7 +50,7 @@ func TestRunSessionEnsureHarness(t *testing.T) {
 // shows each session's harness.
 func TestSessionRunAndListHarness(t *testing.T) {
 	var runBody map[string]string
-	stub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	stub := testenv.NewServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case r.Method == http.MethodPost && r.URL.Path == "/api/boards/7/run":
 			b, _ := io.ReadAll(r.Body)

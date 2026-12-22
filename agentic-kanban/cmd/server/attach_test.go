@@ -17,6 +17,7 @@ import (
 	"github.com/gorilla/websocket"
 
 	"github.com/jmelahman/kanban/internal/client"
+	"github.com/jmelahman/kanban/internal/testenv"
 )
 
 func TestParseDetachKeys(t *testing.T) {
@@ -154,7 +155,7 @@ type attachOutcome struct {
 func wsServer(t *testing.T, handle func(r *http.Request, conn *websocket.Conn)) *httptest.Server {
 	t.Helper()
 	up := websocket.Upgrader{CheckOrigin: func(*http.Request) bool { return true }}
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srv := testenv.NewServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		conn, err := up.Upgrade(w, r, nil)
 		if err != nil {
 			return
@@ -377,7 +378,7 @@ func TestAttachSessionRemoteEnd(t *testing.T) {
 	})
 
 	t.Run("handshake_rejected", func(t *testing.T) {
-		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		srv := testenv.NewServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "session not running", http.StatusBadRequest)
 		}))
 		t.Cleanup(srv.Close)
@@ -402,7 +403,7 @@ func fakeSessionAPIWithCalls(t *testing.T, sess *sessionInfo, onStart func()) (*
 	starts := 0
 	var calls []string
 	var mu sync.Mutex
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srv := testenv.NewServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		mu.Lock()
 		defer mu.Unlock()
 		w.Header().Set("Content-Type", "application/json")
@@ -588,7 +589,7 @@ func TestAttachDirectorEchoAndDetach(t *testing.T) {
 func TestEnsureRunningDirector(t *testing.T) {
 	t.Run("starts_when_stopped", func(t *testing.T) {
 		var starts int
-		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		srv := testenv.NewServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			w.Header().Set("Content-Type", "application/json")
 			switch {
 			case r.Method == http.MethodGet && r.URL.Path == "/api/boards/4/director":
@@ -613,7 +614,7 @@ func TestEnsureRunningDirector(t *testing.T) {
 
 	t.Run("skips_start_when_already_running", func(t *testing.T) {
 		var starts int
-		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		srv := testenv.NewServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			w.Header().Set("Content-Type", "application/json")
 			switch {
 			case r.Method == http.MethodGet && r.URL.Path == "/api/boards/4/director":

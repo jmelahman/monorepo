@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/jmelahman/kanban/internal/client"
+	"github.com/jmelahman/kanban/internal/testenv"
 )
 
 // fakeTasksAPI serves just enough of the kanban API for `ticket tasks`:
@@ -153,7 +154,7 @@ func runTasksCmd(t *testing.T, srvURL string, args ...string) (stdout, stderr st
 
 func newFakeTasksServer(t *testing.T, f *fakeTasksAPI) *httptest.Server {
 	t.Helper()
-	srv := httptest.NewServer(f.handler())
+	srv := testenv.NewServer(t, f.handler())
 	t.Cleanup(srv.Close)
 	return srv
 }

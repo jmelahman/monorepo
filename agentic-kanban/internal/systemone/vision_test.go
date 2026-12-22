@@ -9,8 +9,9 @@ import (
 	"image/color"
 	"image/png"
 	"net/http"
-	"net/http/httptest"
 	"testing"
+
+	"github.com/jmelahman/kanban/internal/testenv"
 )
 
 func encodeStill(t *testing.T, pixel color.RGBA) []byte {
@@ -29,7 +30,7 @@ func TestClefAskStillsWire(t *testing.T) {
 	ref := encodeStill(t, color.RGBA{R: 255, A: 255})
 	shot := encodeStill(t, color.RGBA{G: 255, A: 255})
 	calls := make(chan struct{}, 4)
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srv := testenv.NewServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		calls <- struct{}{}
 		if r.Method != http.MethodPost || r.URL.Path != "/accounts/test/ai/run/@cf/cloudflare/clef-flash" ||
 			r.Header.Get("Authorization") != "Bearer vision-test" {

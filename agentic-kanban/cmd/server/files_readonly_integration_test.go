@@ -8,7 +8,6 @@ import (
 	"encoding/json"
 	"io/fs"
 	"net/http"
-	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -17,6 +16,7 @@ import (
 	"github.com/jmelahman/kanban/internal/board"
 	"github.com/jmelahman/kanban/internal/db"
 	"github.com/jmelahman/kanban/internal/kanbantest"
+	"github.com/jmelahman/kanban/internal/testenv"
 )
 
 // setBoardWritable makes the .board/ directories under roots writable or
@@ -78,7 +78,7 @@ func TestFilesCLIWritesThroughServerWhenBoardIsReadOnly(t *testing.T) {
 	setBoardWritable(t, false, roots...)
 	t.Cleanup(func() { setBoardWritable(t, true, roots...) })
 	inner := env.Server.Config.Handler
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srv := testenv.NewServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		setBoardWritable(t, true, roots...)
 		defer setBoardWritable(t, false, roots...)
 		inner.ServeHTTP(w, r)
@@ -189,7 +189,7 @@ func TestFilesCLIExplicitAsBeatsAmbientActorThroughServer(t *testing.T) {
 	setBoardWritable(t, false, env.RepoPath)
 	t.Cleanup(func() { setBoardWritable(t, true, env.RepoPath) })
 	inner := env.Server.Config.Handler
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srv := testenv.NewServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		setBoardWritable(t, true, env.RepoPath)
 		defer setBoardWritable(t, false, env.RepoPath)
 		inner.ServeHTTP(w, r)
