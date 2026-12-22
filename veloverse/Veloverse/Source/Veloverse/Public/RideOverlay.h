@@ -1,5 +1,6 @@
 // The HUD over the ride, painted in code to the layout in the design canvas (a 1280x720 frame,
-// scaled to the screen's height). Top left: power, its zone and the zone bar. Top right, the same
+// scaled to the screen's height). Top left: power, its zone, the zone bar and the rider's
+// four stats (PowerPanel.h). Top right, the same
 // size as the power panel to mirror it: the grade as a badge, the road ahead or the climb you're
 // on coloured yellow to red, and at its foot the stretch you're in over a bar of the loop; the
 // weather under it. Top middle: the ride so far. Along the foot, when on: the dock (Dock.h) and the

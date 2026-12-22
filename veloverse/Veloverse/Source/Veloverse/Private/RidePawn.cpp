@@ -1388,6 +1388,21 @@ void ARidePawn::ReadCommandLine()
 	// For test rides: the time of day (1 morning, 2 midday, 3 evening) without touching the profile.
 	FParse::Value(Line, TEXT("RideTimeOfDay="), Profile.TimeOfDay);
 	FParse::Value(Line, TEXT("RideWeather="), Profile.Weather);
+	// For stills and tests: the HUD's size, and the power panel's four stats by their profile keys.
+	FParse::Value(Line, TEXT("RideHudScale="), Profile.HudScale);
+	FString PanelKeys;
+	if (FParse::Value(Line, TEXT("RidePanel="), PanelKeys, false))
+	{
+		TArray<FString> Keys;
+		PanelKeys.ParseIntoArray(Keys, TEXT(","));
+		for (int32 I = 0; I < FMath::Min(Keys.Num(), Veloverse::PanelSlotCount); ++I)
+		{
+			if (const auto Stat = Veloverse::PanelStatFromKey(TCHAR_TO_UTF8(*Keys[I])))
+			{
+				Profile.Panel[I] = *Stat;
+			}
+		}
+	}
 	// For stills and tests: pin the rider's body and bike without saving either to the profile.
 	FParse::Value(Line, TEXT("RideBody="), ShotBody);
 	FParse::Value(Line, TEXT("RideBike="), ShotBike);
@@ -1794,7 +1809,9 @@ void ARidePawn::UseTrainer(const FString& Source)
 	TrainerSource = Normalized;
 	if (Normalized == TEXT("sim"))
 	{
-		Trainer = MakeUnique<FBleTrainer>(MakeUnique<FSimulatedLink>(&Legs));
+		// -RideNoStrap: for stills and tests of the HUD without a heart rate.
+		Trainer = MakeUnique<FBleTrainer>(
+		    MakeUnique<FSimulatedLink>(&Legs, !FParse::Param(FCommandLine::Get(), TEXT("RideNoStrap"))));
 		return;
 	}
 	if (Normalized == TEXT("phone"))
@@ -2084,6 +2101,51 @@ void ARidePawn::MouseLook(APlayerController& Player)
 	}
 }
 
+void ARidePawn::TickPanel()
+{
+	PanelTotals.SetLap(RiddenBefore / 100.0, Track->bClosed ? Track->Length() / 100.0 : 0.0);
+	PanelTotals.Update(Recorder.Samples(), Reading.bHasPower);
+	if (ClimbProfileOf.Get() != Track)
+	{
+		ClimbProfileOf = Track;
+		constexpr double Step = 10.0;
+		const double Length = Track->Length() / 100.0;
+		std::vector<double> Heights;
+		for (double At = 0.0; At < Length + Step; At += Step)
+		{
+			Heights.push_back(Track->Height(static_cast<float>(FMath::Min(At, Length) * 100.0)) / 100.0);
+		}
+		ClimbProfile.Build(Heights, Step, Length);
+	}
+}
+
+Veloverse::FPanelLive ARidePawn::PanelLive(float Watts) const
+{
+	Veloverse::FPanelLive Live;
+	Live.Watts = Watts;
+	Live.Cadence = Reading.CadenceRpm;
+	Live.HeartRate = Reading.HeartRateBpm;
+	Live.bHasPower = Reading.bHasPower;
+	Live.bHasCadence = Reading.bHasCadence;
+	Live.Grade = Grade;
+	Live.Ftp = Ftp;
+	Live.WeightKg = Profile.WeightKg;
+	Live.MaxHeartRate = Profile.MaxHeartRate;
+	const FDateTime Now = FDateTime::Now();
+	Live.SecondsOfDay = Now.GetHour() * 3600 + Now.GetMinute() * 60 + Now.GetSecond();
+	if (Track && ClimbProfileOf.Get() == Track)
+	{
+		const double Length = Track->Length() / 100.0;
+		const double From = Track->Wrap(static_cast<float>(Distance)) / 100.0;
+		// To the end of the road, or of this lap, counted from where the ride came onto the loop.
+		const double ToGo = Track->bClosed ? Length - FMath::Fmod(FMath::Max(Ridden() - RiddenBefore, 0.0) / 100.0, Length)
+		                                   : FMath::Max(Length - From, 0.0);
+		Live.ToGo = ToGo;
+		Live.ClimbLeft = ClimbProfile.Between(From, From + ToGo);
+	}
+	return Live;
+}
+
 void ARidePawn::Ride(float Dt)
 {
 	Legs.Tick(Dt);
@@ -2192,6 +2254,7 @@ void ARidePawn::Ride(float Dt)
 	const FVector At = Track->Point(Track->Wrap(static_cast<float>(Distance)), -Track->KeepLeft, 0.f);
 	Recorder.Tick(Dt, Ridden() / 100.0, Reading.Watts, Reading.CadenceRpm, Reading.HeartRateBpm, Speed,
 	              Track->Height(Track->Wrap(static_cast<float>(Distance))) / 100.0, At.X / 100.0, At.Y / 100.0);
+	TickPanel();
 	if (RouteCompleteTimer > 0.f)
 	{
 		RouteCompleteTimer = FMath::Max(0.f, RouteCompleteTimer - Dt);

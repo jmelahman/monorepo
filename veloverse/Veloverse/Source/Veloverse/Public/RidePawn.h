@@ -307,6 +307,9 @@ public:
 	// The ride so far, a sample a second, saved when it ends: at the finish, on "End ride", or when
 	// the level goes (back to the start, quit). Unattended rides aren't kept unless -RideRecord.
 	FRideRecorder Recorder;
+	// The power panel's running totals, and what it reads right now (Watts as the HUD shows it).
+	Veloverse::FPanelTotals PanelTotals;
+	Veloverse::FPanelLive PanelLive(float Watts) const;
 	// Ends the ride and saves it, once; returns the file, or "" when it wasn't kept.
 	FString EndRide();
 	// Clears any ERG target and flattens the road on the trainer: on pause, at the end, on leaving.
@@ -359,6 +362,10 @@ private:
 	static float ChosenStart;
 	bool bStartGiven = false; // -RideStart or -RideFrom on the command line
 	double RiddenBefore = 0.0; // cm ridden before the last jump or change of route
+	// The road's climbing, for the panel's "climbing left": read once a road.
+	Veloverse::FClimbProfile ClimbProfile;
+	TWeakObjectPtr<const URideTrack> ClimbProfileOf;
+	void TickPanel();
 	FVector2f MouseAt = FVector2f(-1.f, -1.f); // in the HUD's frame
 	bool bPressOnDock = false; // the button went down on the dock, so the drag doesn't look
 	void Docking(APlayerController& Player);

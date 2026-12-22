@@ -24,6 +24,9 @@ struct FTrainerReading
 	double Watts = 0.0;
 	double CadenceRpm = 0.0;
 	double HeartRateBpm = 0.0; // 0 when there's no heart-rate strap
+	// Whether anything is sending power or cadence: false shows a dash rather than 0.
+	bool bHasPower = false;
+	bool bHasCadence = false;
 };
 
 class ITrainer
@@ -76,6 +79,7 @@ public:
 		FTrainerReading Reading;
 		Reading.Watts = Watts;
 		Reading.CadenceRpm = Watts > 0.0 ? FMath::Clamp(70.0 + Watts / 20.0, 70.0, 105.0) : 0.0;
+		Reading.bHasPower = Reading.bHasCadence = true;
 		return Reading;
 	}
 };

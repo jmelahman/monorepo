@@ -1368,8 +1368,8 @@ void URideMenu::PaintSettings(FPaintContext& C) const
 	// The tabs.
 	C.Panel(64.f, 150.f, 320.f, 866.f);
 	constexpr int32 Tabs = static_cast<int32>(ERideSettingsTab::Count);
-	const TCHAR* Names[Tabs] = {TEXT("Graphics"), TEXT("Detail"), TEXT("World"), TEXT("Ride"), TEXT("Sounds"), TEXT("Rider"), TEXT("Kit"), TEXT("Strava"), TEXT("Credits")};
-	const TCHAR* TabIcons[Tabs] = {Icons::Screen, Icons::Sliders, Icons::Globe, Icons::Bike, Icons::Signal, Icons::Rider, Icons::Kit, Icons::Pulse, Icons::HeartIcon};
+	const TCHAR* Names[Tabs] = {TEXT("Graphics"), TEXT("Detail"), TEXT("World"), TEXT("Ride"), TEXT("Power panel"), TEXT("Sounds"), TEXT("Rider"), TEXT("Kit"), TEXT("Strava"), TEXT("Credits")};
+	const TCHAR* TabIcons[Tabs] = {Icons::Screen, Icons::Sliders, Icons::Globe, Icons::Bike, Icons::Bolt, Icons::Signal, Icons::Rider, Icons::Kit, Icons::Pulse, Icons::HeartIcon};
 	const FLinearColor TabInk = FMath::Lerp(C.Accent, FLinearColor::White, 0.45f);
 	for (int32 I = 0; I < Tabs; ++I)
 	{
@@ -1602,6 +1602,10 @@ void URideMenu::PaintSettings(FPaintContext& C) const
 		      &FRideProfile::LookSpeed, 25.f, 400.f, 25.f, TEXT("%"));
 		Slide(TEXT("hudscale"), Row(TEXT("HUD scale"), TEXT("Scales the on-screen gauges, climb profile and dock")),
 		      &FRideProfile::HudScale, 70.f, 125.f, 5.f, TEXT("%"));
+	}
+	else if (Tab == ERideSettingsTab::Panel && Pawn)
+	{
+		PaintPanelSettings(C, Left, Right, Y);
 	}
 	else if (Tab == ERideSettingsTab::Sounds && Pawn)
 	{
@@ -2367,6 +2371,7 @@ void URideMenu::PaintPause(FPaintContext& C) const
 	URideMenu* M = &C.Menu;
 	const ARidePawn* Pawn = C.Pawn;
 	Shade(P, C.W, 0.72f);
+	PaintPausePanel(C); // under the pause card, which wins where a narrow screen makes them meet
 	const bool bFinished = Pawn && Pawn->bFinished;
 	const bool bRampActive = !bFinished && Pawn && Pawn->Workout.Active() && !Pawn->Workout.Done() && Pawn->Workout.Workout().bRampTest;
 	const float Wd = 560.f, X = (C.W - Wd) * 0.5f;

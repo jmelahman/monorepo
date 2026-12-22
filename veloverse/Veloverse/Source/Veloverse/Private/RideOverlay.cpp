@@ -3,6 +3,7 @@
 #include "Blueprint/WidgetTree.h"
 #include "Components/CanvasPanel.h"
 #include "Dock.h"
+#include "PowerPanel.h"
 #include "RideMenuStyle.h"
 #include "RidePawn.h"
 #include "RideTrack.h"
@@ -18,8 +19,6 @@ const FLinearColor Dim = Hex(0xF4F1EA, 0.72f);
 const FLinearColor BadgeText = Hex(0x121212);
 
 const uint32 ZoneHex[7] = {0xA7B0BA, 0x4FA3F7, 0x3CCB7F, 0xF7D046, 0xFF9A3C, 0xF0503C, 0xB86CF5};
-const TCHAR* ZoneNames[7] = {TEXT("Recovery"),  TEXT("Endurance"), TEXT("Tempo"), TEXT("Threshold"),
-                             TEXT("VO2 max"),   TEXT("Anaerobic"), TEXT("Sprint")};
 
 // Grade on the profiles: yellow at 0 % to red at 8 % and steeper, mixed in sRGB as the canvas
 // did; flat and downhill neutral.
@@ -269,30 +268,9 @@ int32 URideOverlay::NativePaint(const FPaintArgs& Args, const FGeometry& Geometr
 		// and hands the normal HUD back as soon as the workout finishes.
 		const bool bWorkout = Pawn->Workout.Active() && !Pawn->Workout.Done();
 
-		// ---- Top left: power ------------------------------------------------------------------------
-		if (!bWorkout)
-		{
-			const int32 Zone = Pawn->Zone(Watts);
-			const FLinearColor ZoneColour = Hex(ZoneHex[Zone]);
-			const float X = 20.f, Y = 20.f, Wide = 220.f;
-			P.Panel(X, Y, Wide, 130.f, 14.f);
-			P.Text(X + 16.f, Y + 25.f, TEXT("POWER"), P.Font("Bold", 12.f, 0.08f), Dim);
-			const FString Badge = FString::Printf(TEXT("Z%d %s"), Zone + 1, ZoneNames[Zone]);
-			const FSlateFontInfo BadgeFont = P.Font("Bold", 12.f);
-			const float BadgeW = P.Width(Badge, BadgeFont) + 14.f;
-			P.Round(X + Wide - 16.f - BadgeW, Y + 11.f, BadgeW, 18.f, 6.f, ZoneColour);
-			P.Text(X + Wide - 16.f - 7.f, Y + 25.f, Badge, BadgeFont, BadgeText, EAlign::Right);
-			const float Number = P.Text(X + 16.f, Y + 82.f, FString::Printf(TEXT("%.0f"), Watts), P.Font("Black", 58.f, -0.02f), Ink);
-			P.Text(X + 16.f + Number + 4.f, Y + 82.f, TEXT("W"), P.Font("Bold", 22.f), Ink);
-			const float Wkg = Watts / FMath::Max(Pawn->Profile.WeightKg, 30.f);
-			P.Text(X + 16.f, Y + 101.f, FString::Printf(TEXT("%.2f W/kg"), Wkg), P.Font("Bold", 13.f, 0.04f), Dim);
-			const float Gap = 3.f, Bar = (Wide - 32.f - 6.f * Gap) / 7.f, Foot = Y + 118.f;
-			for (int32 I = 0; I < 7; ++I)
-			{
-				const float Tall = I == Zone ? 9.f : 5.f;
-				P.Round(X + 16.f + I * (Bar + Gap), Foot - Tall, Bar, Tall, 2.f, I == Zone ? ZoneColour : Hex(0xF4F1EA, 0.25f));
-			}
-		}
+		// ---- Top left: power and the rider's four stats --------------------------------------------
+		// In a workout the stats sit under its block panel.
+		VeloversePanel::Paint(P, VeloversePanel::Place(*Pawn), *Pawn, Watts);
 
 		// ---- Top right: the road ahead or this climb, and the loop ---------------------------------
 		// The power panel's size, mirrored: its label and badge row, the profile where the watts are,
@@ -557,7 +535,9 @@ int32 URideOverlay::NativePaint(const FPaintArgs& Args, const FGeometry& Geometr
 					P.Text(X0, Y + 162.f, TEXT("YOU · 3 S"), Label, Dim);
 					P.Text(X0, Y + 192.f, FString::Printf(TEXT("%.0f"), Watts3), P.Font("Bold", 28.f), Yours);
 					P.Text(Mid, Y + 162.f, TEXT("CADENCE"), Label, Dim);
-					const float Rpm = P.Text(Mid, Y + 192.f, FString::Printf(TEXT("%.0f"), Pawn->Reading.CadenceRpm), P.Font("Bold", 28.f), Ink);
+					const float Rpm = P.Text(Mid, Y + 192.f,
+					                         Pawn->Reading.bHasCadence ? FString::Printf(TEXT("%.0f"), Pawn->Reading.CadenceRpm)
+					                                                   : FString(TEXT("–")), P.Font("Bold", 28.f), Ink);
 					if (Step->Cadence > 0.0)
 					{
 						P.Text(Mid + Rpm + 4.f, Y + 192.f, FString::Printf(TEXT("/%.0f"), Step->Cadence), Soft, Dim);
@@ -690,15 +670,6 @@ int32 URideOverlay::NativePaint(const FPaintArgs& Args, const FGeometry& Geometr
 			TArray<FItem> Items = {
 				{TEXT("SPEED"), Veloverse::Units::Number(Veloverse::Units::Speed(Pawn->Speed), 1), Veloverse::Units::SpeedUnit(), TEXT("00.0")},
 			};
-			// A workout shows cadence by its target, in the block panel.
-			if (!bWorkout)
-			{
-				Items.Add({TEXT("CADENCE"), FString::Printf(TEXT("%.0f"), Pawn->Reading.CadenceRpm), TEXT("rpm"), TEXT("000")});
-			}
-			if (Pawn->Reading.HeartRateBpm > 0.0)
-			{
-				Items.Add({TEXT("HEART"), FString::Printf(TEXT("%.0f"), Pawn->Reading.HeartRateBpm), TEXT("bpm"), TEXT("000")});
-			}
 			Items.Add({TEXT("TIME"), Clock(Pawn->Elapsed), TEXT(""), TEXT("0:00:00")});
 			Items.Add({TEXT("DISTANCE"), Veloverse::Units::Number(Veloverse::Units::Long(Pawn->Ridden() / 100.0), 1),
 			           Veloverse::Units::LongUnit(), TEXT("000.0")});
@@ -793,8 +764,7 @@ int32 URideOverlay::NativePaint(const FPaintArgs& Args, const FGeometry& Geometr
 					const float UW = Item.Unit.IsEmpty() ? 0.f : 3.f + P.Width(Item.Unit, Unit);
 					const float Left = Mid - (Rooms[I] + UW) * 0.5f;
 					const float VX = Left + Rooms[I] - Figures(Item.Value, nullptr, 0.f);
-					const FLinearColor ValCol = FCString::Strcmp(Item.Label, TEXT("HEART")) == 0 ? Hex(0xFF6B6B) : Ink;
-					Figures(Item.Value, &VX, RowY + 43.f, ValCol);
+					Figures(Item.Value, &VX, RowY + 43.f);
 					if (!Item.Unit.IsEmpty())
 					{
 						P.Text(Left + Rooms[I] + 3.f, RowY + 43.f, Item.Unit, Unit, Ink);

@@ -71,12 +71,14 @@ int main()
 	      Reading.Watts);
 	Check(std::abs(Reading.CadenceRpm - 88.0) < 1.5, "cadence from the meter's crank", Reading.CadenceRpm);
 	Check(Reading.HeartRateBpm == 141.0, "heart rate from the strap", Reading.HeartRateBpm);
+	Check(Reading.bHasCadence, "cadence is being sent", Reading.bHasCadence);
 	for (int I = 0; I < 16; ++I) Step(0.0, 0.25);
 	Reading = Session.Read(Now);
 	Check(Reading.Watts == 210.0 && Reading.PowerSource == "trainer" && Reading.HeartRateBpm == 0.0,
 	      "a silent meter and strap give way", Reading.Watts);
 	Reading = Session.Read(Now + 10.0);
 	Check(Reading.Watts == 0.0 && Reading.PowerSource.empty(), "silence reads as no power", Reading.Watts);
+	Check(!Reading.bHasCadence, "silence reads as no cadence", Reading.bHasCadence);
 
 	// ERG: a workout's target reaches the trainer and holds whatever the grade; small moves aren't resent.
 	Session.SetTargetPower(250.0);

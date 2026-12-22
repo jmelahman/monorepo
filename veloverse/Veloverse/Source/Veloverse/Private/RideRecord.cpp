@@ -198,6 +198,17 @@ FRideProfile FRideProfile::Load()
 		{
 			Profile.HudScale = FMath::Clamp(static_cast<float>(Value), 70.f, 125.f);
 		}
+		Veloverse::ReadPanelSlots(
+		    [&O](const char* Key) -> std::optional<std::string>
+		    {
+			    FString Stored;
+			    if (O->TryGetStringField(UTF8_TO_TCHAR(Key), Stored))
+			    {
+				    return std::string(TCHAR_TO_UTF8(*Stored));
+			    }
+			    return std::nullopt;
+		    },
+		    Profile.Panel);
 		// A profile from before the welcome (no "set_up") holds the old 100% default, not a choice:
 		// it starts again at 50%.
 		if (O->TryGetNumberField(TEXT("difficulty"), Value) && O->HasField(TEXT("set_up")))
@@ -355,6 +366,8 @@ void FRideProfile::Save() const
 		}
 	}
 	O->SetObjectField(TEXT("kit"), KitO);
+	Veloverse::WritePanelSlots(Panel, [&O](const char* Key, const char* Value)
+	                           { O->SetStringField(UTF8_TO_TCHAR(Key), UTF8_TO_TCHAR(Value)); });
 	WriteJson(ProfileFile(), O);
 }
 

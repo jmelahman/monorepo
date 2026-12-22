@@ -198,6 +198,8 @@ void URideMenu::Show(ERideMenuPage Page)
 	bRouteNaming = false;
 	StravaField = 0;
 	StravaSecret.Reset();
+	PickingSlot = INDEX_NONE;
+	bNoTrainer = false; // a warning goes with the page it was on
 	if (Pawn && Pawn->bStarted)
 	{
 		Pawn->bPaused = (Page != ERideMenuPage::Routes);
@@ -215,6 +217,7 @@ void URideMenu::Show(ERideMenuPage Page)
 void URideMenu::SetTab(ERideSettingsTab Now)
 {
 	Tab = Now;
+	PickingSlot = INDEX_NONE;
 	StravaField = 0;
 	StravaSecret.Reset();
 	Focus = DefaultFocus();
@@ -247,6 +250,12 @@ FString URideMenu::DefaultFocus() const
 
 void URideMenu::GoBack()
 {
+	if (PickingSlot != INDEX_NONE)
+	{
+		ClosePanelPicker();
+		Invalidate(EInvalidateWidgetReason::Paint);
+		return;
+	}
 	switch (Current)
 	{
 	case ERideMenuPage::Start: break;
@@ -962,6 +971,11 @@ int32 URideMenu::NativePaint(const FPaintArgs& Args, const FGeometry& Geometry, 
 	{
 		Hits.Reset();
 		PaintNoTrainer(C);
+	}
+	else if (PickingSlot != INDEX_NONE)
+	{
+		Hits.Reset();
+		PaintPanelPicker(C);
 	}
 	else if (bFirstLaunchQuality && Current == ERideMenuPage::Start)
 	{

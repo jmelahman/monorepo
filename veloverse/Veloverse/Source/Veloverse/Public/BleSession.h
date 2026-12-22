@@ -17,6 +17,7 @@ struct FReading
 	double SpeedKmh = 0.0;     // as the trainer reckons it; the ride uses its own physics
 	double HeartRateBpm = 0.0; // 0 without a heart-rate source
 	std::string PowerSource;   // "power meter", "trainer" or "" when nothing has spoken lately
+	bool bHasCadence = false;  // something has sent cadence lately, if only 0
 };
 
 class FSession
@@ -146,6 +147,7 @@ public:
 			if (Fresh(*Cadence, Now))
 			{
 				R.CadenceRpm = Cadence->Value;
+				R.bHasCadence = true;
 				break;
 			}
 		}

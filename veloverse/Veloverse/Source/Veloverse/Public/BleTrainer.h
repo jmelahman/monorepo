@@ -75,6 +75,8 @@ public:
 		Reading.Watts = FMath::Max(R.Watts, 0.0);
 		Reading.CadenceRpm = R.CadenceRpm;
 		Reading.HeartRateBpm = R.HeartRateBpm;
+		Reading.bHasPower = !R.PowerSource.empty();
+		Reading.bHasCadence = R.bHasCadence;
 		return Reading;
 	}
 
@@ -104,13 +106,19 @@ private:
 class FSimulatedLink : public IBleLink
 {
 public:
-	explicit FSimulatedLink(const FKeyboardTrainer* InLegs) : Legs(InLegs) {}
+	// Without bStrap it has no heart-rate strap, as a rider without one.
+	explicit FSimulatedLink(const FKeyboardTrainer* InLegs, bool bInStrap = true) : Legs(InLegs), bStrap(bInStrap) {}
 
 	virtual FString Name() const override { return TEXT("Simulated trainer"); }
 	virtual bool HasTrainer() const override { return true; }
 	virtual TArray<FSensor> Sensors() const override
 	{
-		return {{Name(), FSensor::EKind::Trainer, true, true}, {TEXT("Simulated strap"), FSensor::EKind::Heart, true, true}};
+		TArray<FSensor> Found = {{Name(), FSensor::EKind::Trainer, true, true}};
+		if (bStrap)
+		{
+			Found.Add({TEXT("Simulated strap"), FSensor::EKind::Heart, true, true});
+		}
+		return Found;
 	}
 
 	virtual void Poll(Veloverse::Ble::FSession& Session, double Now) override
@@ -139,13 +147,17 @@ public:
 		Session.Notify(Veloverse::Ble::IndoorBikeData, Bike.IndoorBike(0.0), Now);
 		// The heart follows the effort, slowly.
 		Heart += (90.0 + Effort.Watts * 0.3 - Heart) * 0.01;
-		Session.Notify(Veloverse::Ble::HeartRateMeasurement, Bike.HeartRate(FMath::RoundToInt(Heart)), Now);
+		if (bStrap)
+		{
+			Session.Notify(Veloverse::Ble::HeartRateMeasurement, Bike.HeartRate(FMath::RoundToInt(Heart)), Now);
+		}
 	}
 
 	virtual void Write(const Veloverse::Ble::Bytes& ControlPoint) override { Replies.Add(Bike.Control(ControlPoint)); }
 
 private:
 	const FKeyboardTrainer* Legs;
+	bool bStrap;
 	Veloverse::Ble::FSimulatedTrainer Bike;
 	TArray<Veloverse::Ble::Bytes> Replies;
 	double Sent = -1.0;

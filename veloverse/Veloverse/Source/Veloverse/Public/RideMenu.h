@@ -43,6 +43,7 @@ enum class ERideSettingsTab : uint8
 	Detail,
 	World,
 	Ride,
+	Panel, // the power panel's stats
 	Sounds,
 	Rider,
 	Kit,
@@ -50,6 +51,11 @@ enum class ERideSettingsTab : uint8
 	Credits,
 	Count,
 };
+
+namespace VeloversePanel
+{
+struct FPlace;
+}
 
 UCLASS()
 class VELOVERSE_API URideMenu : public UUserWidget
@@ -368,6 +374,17 @@ private:
 	void PaintNoTrainer(FPaintContext& C) const; // StartRide's warning
 	bool bNoTrainer = false;       // the warning is up
 	bool bNoTrainerWaived = false; // "Ride anyway" was chosen this session
+
+	// The power panel's stats (RideMenuPanel.cpp). PickingSlot: the slot the chooser is up for.
+	int32 PickingSlot = INDEX_NONE;
+	FString PickedFrom; // the focus to go back to
+	void PickPanelSlot(int32 Slot);
+	void ClosePanelPicker();
+	void SetPanelSlot(int32 Slot, int32 Stat);
+	void PaintEditablePanel(FPaintContext& C, const VeloversePanel::FPlace& At, float K) const;
+	void PaintPanelSettings(FPaintContext& C, float Left, float Right, float Y) const;
+	void PaintPausePanel(FPaintContext& C) const;
+	void PaintPanelPicker(FPaintContext& C) const;
 
 	bool bFirstLaunchQuality = false;
 	FString FirstLaunchGpu;
