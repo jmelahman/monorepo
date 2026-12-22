@@ -41,6 +41,11 @@ func (s *Sandbox) CheckProgram(argv, env []string, dir string) error {
 	}
 
 	if s.Spec.Direct {
+		// Direct sessions still run through `nix develop -c` when configured,
+		// so a bare name may come from the devShell rather than the host PATH.
+		if s.Spec.NixDevelop != "" && !strings.ContainsRune(program, filepath.Separator) {
+			return nil
+		}
 		candidate, err := resolveHostCommand(program, pathEnv, base)
 		if err != nil {
 			return err
