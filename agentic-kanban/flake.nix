@@ -93,7 +93,15 @@
               p.openssl
             ];
             # uv's downloaded Python looks for /etc/ssl/cert.pem, which NixOS lacks.
-            profile = "export SSL_CERT_FILE=/etc/ssl/certs/ca-bundle.crt";
+            # Keep each prek major.minor on its own PREK_HOME so 0.6.x's whole-run
+            # shared .lock never blocks 0.5.x's exclusive .lock across devShell and
+            # host commits. Preserve any explicit PREK_HOME override.
+            profile = ''
+              export SSL_CERT_FILE=/etc/ssl/certs/ca-bundle.crt
+              if [ -z "''${PREK_HOME:-}" ] && { [ -n "''${XDG_CACHE_HOME:-}" ] || [ -n "''${HOME:-}" ]; }; then
+                export PREK_HOME="''${XDG_CACHE_HOME:-$HOME/.cache}/prek-${pkgs.lib.versions.majorMinor pkgs.prek.version}"
+              fi
+            '';
             runScript = "prek";
           };
 
