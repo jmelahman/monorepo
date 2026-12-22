@@ -63,7 +63,6 @@ const (
 	// defaultTypingStaleAfter bounds how long a typing count can hold
 	// notices once input stops: a count the broker failed to reset (an
 	// encoded Enter, a line cleared with Ctrl-W) must not hold them forever.
-	// See REGRESSIONS.md: "A stuck typing count holds director notices".
 	defaultTypingStaleAfter = 2 * time.Minute
 	// defaultNoticeHoldLog is how long the oldest notice waits before the
 	// queue logs why it is held, and then how often it logs again.
@@ -72,7 +71,6 @@ const (
 	// reason (output or input not quiet, scoring) before the queue types it
 	// anyway: a director whose screen never settles, or whose prompt the
 	// broker never recognises, must not hide workers forever. See
-	// REGRESSIONS.md: "Worker notices must reach a director that acts on them".
 	defaultNoticeForceAfter = 10 * time.Minute
 	maxNoticeStateRunes     = 96
 	maxNoticeSummaryRunes   = 160
@@ -267,7 +265,6 @@ func (q *noticeQueue) enqueue(pty int64, n WorkerNotice, triage NoticeTriage) {
 
 	q.mu.Lock()
 	tq := q.insertLocked(pty, item)
-	// See REGRESSIONS.md: "Worker notice scores belong to a pending turn"
 	if q.decision != nil || triage != nil || n.permissionPrompt != "" {
 		select {
 		case q.slots <- struct{}{}:
@@ -586,7 +583,6 @@ func (q *noticeQueue) dropMatching(match func(*queuedNotice) bool) {
 // replaced by a different running agent on the same session. A session with no
 // running agent returns false so a real finish emitted just before an
 // unrequested exit is still delivered.
-// See REGRESSIONS.md: "Old agent runs must not report finished after stop or switch"
 func (q *noticeQueue) isRunReplaced(item *queuedNotice) bool {
 	if q == nil || q.runID == nil || item.sessionID == 0 || item.runID == "" {
 		return false
@@ -734,8 +730,7 @@ func (q *noticeQueue) holdReason(act session.AgentActivity, lastSent time.Time) 
 	now := q.now()
 	// A typing count goes stale once input has been quiet past the bound:
 	// the broker only estimates it, and a missed reset must not hold
-	// notices for as long as a client stays attached. See REGRESSIONS.md:
-	// "A stuck typing count holds director notices".
+	// notices for as long as a client stays attached.
 	if act.UserTyping && (act.LastInput.IsZero() || now.Sub(act.LastInput) < q.typingStaleAfter) {
 		return "user typing"
 	}
@@ -1136,7 +1131,6 @@ func (d *Director) notifyTarget(ctx context.Context, boardID int64) int64 {
 // board's own director with notify merely unset (interactive mode) doesn't
 // swallow its notices; only an explicit notify = false on the project
 // board stops them reaching the root. When it returns 0, why says why.
-// See REGRESSIONS.md: "Worker notices must reach a director that acts on them".
 func (d *Director) routeNotice(ctx context.Context, boardID int64) (int64, string) {
 	own := d.Limits(ctx, boardID)
 	ownRunning := d.agentRunning(boardID)

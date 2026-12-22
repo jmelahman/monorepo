@@ -109,7 +109,6 @@ const OpencodeReviewerAgent = "auto-review"
 // (no shell, edits, writes, web access or subagents) is permitted. OpenCode
 // denies actions without a matching allow rule, and the last matching rule
 // wins, so the leading deny covers every tool the later allows don't name.
-// See REGRESSIONS.md: "Auto-review stays a bounded read-only reviewer".
 func OpencodeReviewerConfig(model, pluginDir string) string {
 	cfg := map[string]any{}
 	if err := json.Unmarshal([]byte(OpencodeConfig(model, pluginDir)), &cfg); err != nil {
@@ -279,7 +278,6 @@ func WriteOpencodeModelState(stateHomeDir, model string) error {
 // OpencodeSessionConfig layers board settings on top of the session's inline
 // config. The plugin clamps each model's input window to the requested
 // threshold plus the buffer OpenCode subtracts from that window.
-// See REGRESSIONS.md: "Harness config overlays merge inherited extensions".
 func OpencodeSessionConfig(base, pluginDir string, tokens int, lean bool) (string, error) {
 	return OpencodeSessionConfigWithModel(base, pluginDir, "", tokens, lean)
 }

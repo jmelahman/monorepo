@@ -6,7 +6,6 @@
 // /api/experimental/usage/limits endpoint, so read them through the same
 // authenticated client and forward the response to kanban. Kanban never sees
 // provider credentials or makes the network request itself.
-// See REGRESSIONS.md: "OpenCode 2.5.0 removed the footer usage text".
 
 const REFRESH_INTERVAL_MS = 5 * 60_000;
 const USAGE_DEBOUNCE_MS = 15_000;
@@ -24,7 +23,6 @@ export default {
     // Report model readiness from the TUI itself (not just the server plugin)
     // so SendAgent waits until the TUI client store has hydrated the
     // configured model and won't drop Enter during the initial model fade-in.
-    // See REGRESSIONS.md: "OpenCode --prompt races config loading".
     let expectedModel = "";
     try {
       const cfg = JSON.parse(process.env.OPENCODE_CONFIG_CONTENT || "{}");

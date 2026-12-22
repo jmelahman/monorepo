@@ -10,7 +10,6 @@ import (
 
 // idleAtPrompt is stricter than SessionActivity's waiting-for-input
 // heuristic: silence alone isn't permission to type into an agent.
-// See REGRESSIONS.md: "A job finishing does not resume a waiting worker by itself".
 // The recent-input guard also covers the gap before a submitted prompt's hook.
 func (b *sessionPTY) idleAtPrompt(status string) bool {
 	b.mu.Lock()
@@ -26,7 +25,7 @@ func (b *sessionPTY) idleAtPrompt(status string) bool {
 
 func idlePromptShown(harnessID string, raw []byte, cols, rows int) bool {
 	// Read the current screen rather than matching a stale footer in raw
-	// PTY history. See REGRESSIONS.md: "OpenCode can report finished during a spinner redraw".
+	// PTY history.
 	lines := screenTailLines([]byte(vtscreen.Render(raw, cols, rows)))
 	if len(lines) == 0 || looksPromptBlocked(lines) {
 		return false

@@ -24,7 +24,6 @@ var (
 // to its holder. The program and its path head the message so a missing or
 // hidden CLI is identifiable even when the child's own diagnostics are terse;
 // the tail of its PTY output is included with environment secrets redacted.
-// See REGRESSIONS.md: "An early PTY exit must name the program and its last output".
 func formatHolderFailure(program string, code int, output []byte, env []string) string {
 	if strings.TrimSpace(program) == "" {
 		program = "unknown"

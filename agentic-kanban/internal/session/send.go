@@ -238,7 +238,6 @@ func (m *Manager) SendAgentReport(id int64, status, text string, answer bool) (S
 // InterruptAndSend ends the agent's running turn the way its harness
 // supports, then sends text. An agent already at its prompt is just sent it.
 // It never presses a key while a dialog shows.
-// See REGRESSIONS.md: "An interrupt must not answer a dialog".
 func (m *Manager) InterruptAndSend(id int64, status, text string) (SendReport, error) {
 	b := m.brokers.get(id, "agent")
 	if b == nil {

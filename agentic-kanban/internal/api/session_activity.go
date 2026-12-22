@@ -79,7 +79,6 @@ func (h *handlers) applySessionActivity(ctx context.Context, id int64, req sessi
 
 // resolveActivityRunID checks req.PTYID against the running agent's marker and
 // returns (runID, false) when the report came from a stopped or replaced run.
-// See REGRESSIONS.md: "Old agent runs must not report finished after stop or switch"
 func (h *handlers) resolveActivityRunID(id int64, ptyID string) (string, bool) {
 	if h.sessions == nil {
 		return ptyID, true
@@ -131,8 +130,6 @@ func (h *handlers) applySessionActivityLocked(ctx context.Context, id int64, req
 	if !ok {
 		return 0, http.StatusOK, nil
 	}
-	// See REGRESSIONS.md: "agy's Stop hook fires while background tasks still run"
-	// See REGRESSIONS.md: "OpenCode can report finished during a spinner redraw"
 	var deferredHarness, deferredRunID string
 	if req.State == "finished" {
 		if harnessID, busyRunID, busy := h.workerScreenBusy(id); busy {
@@ -185,7 +182,6 @@ func (h *handlers) applySessionActivityLocked(ctx context.Context, id int64, req
 	// Push notifications key off the transition from the row read before the
 	// update so repeated hooks and Claude's idle Notification reminder stay
 	// quiet.
-	// See REGRESSIONS.md: "Status hooks repeat, so push notifications key off the transition".
 	switch {
 	case req.State == "waiting" && sess.Status == db.SessionStatusWorking:
 		h.push.NotifySession(sess.ID, push.EventAwaitingPerm)
@@ -314,7 +310,6 @@ func (h *handlers) cancelDeferredFinish(sessionID int64) {
 // cancelDeferredFinishForStop cancels a pending finish, any auto-review, and
 // any queued director notices under activityMu, so none can land alongside the
 // session being stopped, restarted, switched or deleted.
-// See REGRESSIONS.md: "Old agent runs must not report finished after stop or switch"
 func (h *handlers) cancelDeferredFinishForStop(sessionID int64) {
 	h.activityMu.Lock()
 	defer h.activityMu.Unlock()
@@ -368,8 +363,8 @@ type waitingCheck struct {
 // screen. A worker that finished its turn but was reported waiting (a stale
 // OpenCode permission counter, for example) sits at its idle prompt with no
 // dialog; once that settles, the missed finished transition runs auto-review
-// and moves the ticket. Caller holds activityMu.
-// See REGRESSIONS.md: "OpenCode completion footer misread as a permission wait"
+// and moves the ticket. A rendered dialog ("Permission required", "Allow
+// once") keeps the worker waiting. Caller holds activityMu.
 func (h *handlers) deferWaitingCheckLocked(sessionID int64, runID, summary string) {
 	ctx, cancel := context.WithCancel(context.Background())
 	w := &waitingCheck{runID: runID, cancel: cancel, summary: summary}

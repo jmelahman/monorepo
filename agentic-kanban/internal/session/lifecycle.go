@@ -28,7 +28,7 @@ import (
 // start. Rows that don't claim a live sandbox (stopped, error, no id) and
 // in-flight starts are left alone, as is any row whose probe fails.
 //
-// See REGRESSIONS.md: "sessions rows don't track sandbox liveness".
+// See REGRESSIONS.md: "`sessions` rows don't track sandbox liveness".
 func (m *Manager) Reconcile(ctx context.Context, sess *db.Session) (*db.Session, error) {
 	if m.containerRunning == nil || sess.ContainerID == nil || *sess.ContainerID == "" {
 		return sess, nil
@@ -49,7 +49,6 @@ func (m *Manager) Reconcile(ctx context.Context, sess *db.Session) (*db.Session,
 	// updates the row, so a session the user is stopping (or has just
 	// stopped) looks exactly like a crashed one from here. Leave those to
 	// the Stop that owns them, and never report them as failures.
-	// See REGRESSIONS.md: "Status hooks repeat, so push notifications key off the transition".
 	fresh, err := m.store.GetSession(ctx, sess.ID)
 	if err != nil {
 		return nil, err
@@ -190,8 +189,7 @@ func (m *Manager) stop(ctx context.Context, sessionID int64, ending string) erro
 	if err := m.store.UpdateSessionLifecycle(ctx, sess.ID, sess.Status, sess.ContainerID, sess.StartedAt, sess.StoppedAt, nil); err != nil {
 		return err
 	}
-	// The session's task runs end with it. See REGRESSIONS.md:
-	// "task_runs rows outlive the process watching them".
+	// The session's task runs end with it.
 	if err := m.store.StopRunningTaskRuns(ctx, sess.ID); err != nil {
 		log.Printf("session %d: mark task runs stopped: %v", sess.ID, err)
 	}
@@ -241,7 +239,7 @@ func (m *Manager) Destroy(ctx context.Context, sessionID int64) error {
 	board, _ := m.boardForSession(ctx, sess)
 	paths := ResolvePaths(board, sess)
 	if paths.HasRepo && sess.WorktreePath != "" {
-		// See REGRESSIONS.md: "Ticket attachments must not live in a worktree".
+		// See REGRESSIONS.md: "Worktree locking, removal, and attachments".
 		if m.beforeWorktreeRemoval != nil {
 			m.beforeWorktreeRemoval(board, sess.WorktreePath)
 		}

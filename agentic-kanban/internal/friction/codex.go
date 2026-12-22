@@ -28,8 +28,7 @@ func ReadCodex(path string) (Trace, error) {
 // event (CommandExecution, FileChange, UserMessage, AgentMessage,
 // ContextCompaction); older ones wrote exec_command_end, patch_apply_end,
 // user_message and agent_message events instead. Prefer completed items per event kind to avoid
-// double counting without losing legacy events during schema transitions. See REGRESSIONS.md: "Codex's rollout
-// JSONL schema varies across releases".
+// double counting without losing legacy events during schema transitions.
 func ParseCodex(r io.Reader, source string, skipFirst bool) (Trace, error) {
 	var items, legacy, common []Event
 	seen := map[Kind]bool{}

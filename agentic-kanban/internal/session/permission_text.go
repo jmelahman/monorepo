@@ -9,7 +9,7 @@ import (
 
 // PermissionPromptText extracts a recognized command dialog rather than
 // forwarding the worker's transcript. Unknown or oversized dialogs are not
-// scored. See REGRESSIONS.md: "Session screen text comes from terminal state, not escape stripping".
+// scored.
 func PermissionPromptText(raw []byte, cols, rows int) string {
 	if !permissionPromptShown(raw) {
 		return ""

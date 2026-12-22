@@ -55,8 +55,7 @@ func breakdownIdentity(set map[string]bool) string {
 
 // aggregateDoneBreakdown groups the throughput's Done events by day, harness
 // and observed model, leaving out tickets whose harness is unknown. Turns that started after the Done move belong to later
-// work and never attribute it. See REGRESSIONS.md: "Insights polling must not
-// rescan the board" — it reads only what the report already loaded.
+// work and never attribute it. See REGRESSIONS.md: "Insights reports are cached and built behind the request" — it reads only what the report already loaded.
 func aggregateDoneBreakdown(resp *InsightsResponse, events []doneEvent, turns []db.WorkerTurn, sessions map[int64][]db.TicketSession) {
 	sessionHarness := map[ticketTurnKey]string{}
 	for boardID, rows := range sessions {

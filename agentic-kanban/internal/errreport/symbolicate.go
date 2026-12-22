@@ -36,8 +36,6 @@ type frameKey struct {
 // symbolicator rewrites the minified bundle locations in browser stack
 // traces to original source locations ("src/components/Foo.tsx:12:3") using
 // the source maps Vite emits next to each bundle in fsys.
-//
-// See REGRESSIONS.md: "Error tickets are only symbolicated while the build embeds source maps".
 type symbolicator struct {
 	fsys fs.FS
 

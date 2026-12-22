@@ -145,7 +145,7 @@ export function PtyTerminal({
       // font changes; we own every resize via this function and refit after
       // every font change (applyFont below), so re-applying the stretch here
       // is sufficient.
-      // See REGRESSIONS.md: "ghostty-web canvas doesn't fill its container".
+      // See REGRESSIONS.md: "`ghostty-web` canvas doesn't fill its container".
       const fitToHost = () => {
         const m = term.renderer?.getMetrics();
         if (!m?.width || !m.height) return;
@@ -279,7 +279,6 @@ export function PtyTerminal({
         // multi-codepoint grapheme cluster, breaking every later terminal on
         // the page. Null wasmTerm so dispose() skips that call. Remove once
         // the fix in coder/ghostty-web#142 ships.
-        // See REGRESSIONS.md: "ghostty-web terminal dispose poisons the WASM heap".
         (term as unknown as { wasmTerm?: unknown }).wasmTerm = undefined;
         term.dispose();
         controls.dispose();
@@ -314,7 +313,6 @@ export function PtyTerminal({
   // A one-shot focus request can arrive after the terminal is already mounted
   // (for example its shortcut while it is already showing) or before ghostty
   // finishes loading; the latter waits for loadGhostty to consume it.
-  // See REGRESSIONS.md: "Director terminal takes focus only for a direct action".
   useEffect(() => {
     if (!focusRequested) return;
     const wrapper = wrapperRef.current;

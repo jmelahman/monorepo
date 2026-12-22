@@ -301,7 +301,6 @@ impl StudioWindow {
 
     // Usage is global: poll even with no director board, and don't wait for
     // per-board queue/inbox requests. Allow one request per connection.
-    // See REGRESSIONS.md: "Claude usage freshness belongs to each limit".
     pub(super) fn refresh_usage(self: &Rc<Self>) {
         let (api, connection) = {
             let mut st = self.state.borrow_mut();
@@ -809,7 +808,7 @@ impl StudioWindow {
             }
             // A progress still whose file is gone drops out of the timeline
             // rather than showing a broken tile.
-            // See REGRESSIONS.md: "Ticket attachments must not live in a worktree".
+            // See REGRESSIONS.md: "Worktree locking, removal, and attachments".
             if missing {
                 s.render_progress_page();
             }

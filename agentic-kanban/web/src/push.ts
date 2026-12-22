@@ -118,7 +118,6 @@ function madeForKey(sub: PushSubscription, key: Uint8Array): boolean {
 // different key (another kanban backend behind the same address, or a
 // recreated database) or `fresh` asks for a new one; then it is replaced, as
 // the push service would refuse or drop everything sent to the old one.
-// See REGRESSIONS.md: "A push subscription is tied to one VAPID key".
 async function subscribe(
   reg: ServiceWorkerRegistration,
   events: PushEvent[],

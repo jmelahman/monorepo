@@ -21,7 +21,6 @@ import (
 // kanbantoml.LoadFrom(repoPath, projectPath) config, and is reused only
 // when there is no subproject layer: the fallback must match a session
 // start, which resolves the unlayered merge.
-// See REGRESSIONS.md: "Hot session polls must not redo per-row work".
 func sessionHarnessForBoard(repoPath, projectPath string, shared func() kanbantoml.File) func(string) string {
 	var fallback string
 	return func(id string) string {
@@ -69,7 +68,6 @@ func (h *handlers) listBoardSessions(w http.ResponseWriter, r *http.Request) {
 	// harnesses, and share that one load with the fallback-harness
 	// resolution: on a plain board both read the same files, and loading
 	// them twice doubles the config reads on every hot poll.
-	// See REGRESSIONS.md: "Hot session polls must not redo per-row work".
 	var config kanbantoml.File
 	var configLoaded bool
 	loadConfig := func() kanbantoml.File {
@@ -179,7 +177,6 @@ func (h *handlers) sessionLog(w http.ResponseWriter, r *http.Request) {
 // plain text, rendered through a terminal emulator at the PTY's size so
 // full-screen TUIs (cursor positioning, alternate screen, redraws) come out as
 // the screen a person would see.
-// See REGRESSIONS.md: "Session screen text comes from terminal state, not escape stripping"
 func (h *handlers) sessionScreen(w http.ResponseWriter, r *http.Request) {
 	raw, cols, rows, err := h.sessions.AgentScreenSize(pathID(r))
 	h.writeScreen(w, r, raw, cols, rows, err)

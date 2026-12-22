@@ -30,7 +30,6 @@ const (
 
 // ErrDisconnected is returned by Client.Read when the connection to a holder
 // closes without the holder reporting that its child exited.
-// See REGRESSIONS.md: "A dropped holder connection must not orphan a worker or start a second one".
 var ErrDisconnected = errors.New("pty holder connection dropped")
 
 // ErrAlreadyRunning is returned by Start when a live holder already owns the
@@ -255,7 +254,7 @@ func spawnAndDial(dir, sockPath, metaPath string, holderCmd []string, opts Start
 	}
 	// Never attach pipes to a detached helper: leaving stdio nil connects it
 	// to /dev/null so the holder cannot hang the server or receive SIGPIPE.
-	// See REGRESSIONS.md: "Piping a daemonizing helper's stdio hangs cmd.Run()".
+	// See REGRESSIONS.md: "Piping a daemonizing helper's stdio hangs `cmd.Run()`".
 	cmd.Stdin = nil
 	cmd.Stdout = nil
 	cmd.Stderr = nil

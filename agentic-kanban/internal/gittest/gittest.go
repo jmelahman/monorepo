@@ -25,8 +25,7 @@ import (
 // core.hooksPath (a prek or pre-commit shim, say) would otherwise run on every
 // test commit and fail outside a configured repo. A global commit.gpgsign
 // or similar would do the same. Tests set any identity they need on the repo
-// or with -c. See REGRESSIONS.md: "Tests inherit the caller's git environment
-// and gitconfig".
+// or with -c.
 //
 // Hiding the gitconfig is not enough for ignore and attribute rules: with
 // core.excludesFile unset git still reads $XDG_CONFIG_HOME/git/ignore (or

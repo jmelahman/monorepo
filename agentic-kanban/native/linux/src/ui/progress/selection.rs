@@ -182,7 +182,7 @@ impl StudioWindow {
 
 /// Deleting an attachment shifts higher indices within the same ticket.
 /// Ordering by index across all targets is sufficient even when cameras
-/// mix multiple tickets. See REGRESSIONS.md: "Bulk progress deletion must work from the highest index down".
+/// mix multiple tickets.
 pub(crate) fn progress_delete_order(
     selected: &HashSet<BoardProgressStill>,
 ) -> Vec<BoardProgressStill> {

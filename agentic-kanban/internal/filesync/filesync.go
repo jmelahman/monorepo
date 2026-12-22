@@ -412,7 +412,6 @@ func (s *Syncer) Reboard(ctx context.Context, b *db.Board) error {
 // Run's first scan; adopting it here lets a lookup or run that needs its files
 // now proceed instead of failing until the next rescan. Boards without a
 // usable root, or with no active Run context, still return nil.
-// See REGRESSIONS.md: "Sync adopts a late board before a lookup reads its files".
 func (s *Syncer) boardForSync(ctx context.Context, boardID int64) (*fileBoard, bool, error) {
 	s.mu.Lock()
 	fb := s.boards[boardID]

@@ -125,29 +125,27 @@ var SharedCacheDirs = []string{
 // UVToolDir and UVCacheDir are uv's writable tool-install and download cache
 // directories under the shared ~/.cache mount. uv otherwise writes tools to
 // ~/.local/share/uv, which stays read-only in the sandbox.
-// See REGRESSIONS.md: "uv tools and cache need writable shared directories".
 const (
 	UVToolDir  = ".cache/kanban/uv/tools"
 	UVCacheDir = ".cache/kanban/uv/cache"
 )
 
 // CargoHomeDir is the writable CARGO_HOME inside the shared ~/.cache bind.
-// Cargo keeps lock files and its global cache database directly in CARGO_HOME,
-// so it cannot be the read-only ~/.cargo itself. EnsureSharedCaches links its
-// registry and git directories to ~/.cargo's shared caches and links existing
-// ~/.cargo config and credential files read-only through the root view.
+// Cargo writes lock files (.package-cache, .package-cache-mutate) and its
+// SQLite global cache directly in CARGO_HOME, so it cannot be the read-only
+// ~/.cargo itself. EnsureSharedCaches links its registry and git directories
+// to ~/.cargo's shared caches and links existing ~/.cargo config and
+// credential files read-only through the root view.
 const CargoHomeDir = ".cache/kanban/cargo-home"
 
 // BunNodeModulesStoreDir is the per-worktree node_modules store inside the
-// ~/.bun bind. It lives on the Bun cache's mount so hardlinks created by Bun
-// inside a sandbox work even when the worktree is a separate bind mount.
+// ~/.bun bind. Linux link() returns EXDEV across distinct bind mounts even on
+// one host filesystem, so it lives on the Bun cache's mount for hardlinks.
 const BunNodeModulesStoreDir = ".bun/install/kanban-node-modules"
 
 // EnsureSharedCaches creates the shared cache directories under home that
 // HomeBinds mounts read-write. A missing path is skipped by bwrap's bind, so
 // without this the first sandboxed build would look read-only.
-//
-// See REGRESSIONS.md: "Cargo needs a writable cache home".
 func EnsureSharedCaches(home string) error {
 	if home == "" {
 		return nil
@@ -235,7 +233,6 @@ func UserToolDirs(home string) []string {
 // /etc/zshenv (zsh -c, zsh -lc) before sourcing set-environment, which
 // unconditionally overwrites PATH and drops both the kanban CLI directory and
 // any nix develop devShell tools.
-// See REGRESSIONS.md: "NixOS login shells reset PATH unless __NIXOS_SET_ENVIRONMENT_DONE is set".
 const nixosSetEnvDoneEnv = "__NIXOS_SET_ENVIRONMENT_DONE"
 
 // prekAllowNoConfigEnv makes the user's global core.hooksPath prek shim exit
@@ -246,7 +243,6 @@ const nixosSetEnvDoneEnv = "__NIXOS_SET_ENVIRONMENT_DONE"
 // A repository that does have a prek config still runs every hook: the
 // variable only silences the missing-config error. Set when unset, so a board
 // can override it deliberately via [sandbox].env or per-job Env.
-// See REGRESSIONS.md: "Global prek hooks break throwaway repositories".
 const prekAllowNoConfigEnv = "PREK_ALLOW_NO_CONFIG"
 
 // CLIBinDir returns the directory containing the kanban CLI executable, or ""
@@ -453,8 +449,7 @@ const cacheGitCommandTimeout = 5 * time.Second
 // excludes are derived from its git directory, never from git metadata inside
 // the writable worktree.
 //
-// See REGRESSIONS.md: "Bun hardlinks need one mount" and "Host-side cache
-// operations must not follow sandbox-planted symlinks".
+// See REGRESSIONS.md: "Host-side cache operations must not follow sandbox-planted symlinks".
 func PrepareBunNodeModules(ctx context.Context, home, repoPath, worktreePath string) error {
 	if home == "" || repoPath == "" || worktreePath == "" {
 		return nil

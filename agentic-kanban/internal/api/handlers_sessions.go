@@ -357,7 +357,6 @@ func (h *handlers) updateSessionStatus(w http.ResponseWriter, r *http.Request) {
 	// stays quiet. A turn that paused for a permission prompt can still be
 	// awaiting_perm when it ends (worktrees without the PostToolUse hook
 	// never go back to working), so that counts as finishing too.
-	// See REGRESSIONS.md: "Status hooks repeat, so push notifications key off the transition".
 	switch {
 	case req.Status == db.SessionStatusAwaitingPerm && sess.Status == db.SessionStatusWorking:
 		h.push.NotifySession(sess.ID, push.EventAwaitingPerm)

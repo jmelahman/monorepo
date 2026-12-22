@@ -563,7 +563,7 @@ impl StudioWindow {
         });
 
         // Insights and Research do not need the light status poll's cadence.
-        // See REGRESSIONS.md: "Insights polling must not rescan the board".
+        // See REGRESSIONS.md: "Insights reports are cached and built behind the request".
         let weak_report_poll = Rc::downgrade(&studio);
         glib::timeout_add_local(REPORT_POLL_INTERVAL, move || {
             let Some(s) = weak_report_poll.upgrade() else {

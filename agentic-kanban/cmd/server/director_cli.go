@@ -115,7 +115,6 @@ func formatQueueLine(q client.QueueSummary) string {
 // session; otherwise it's $KANBAN_ACTOR (or cli) at the board, so each
 // board's director keeps its own cursor even on the project boards a root
 // director also waits on. The server marks a director under the same name.
-// See REGRESSIONS.md: "`kanban wait` cursors are keyed by consumer and board".
 func defaultConsumer(boardID int64) string {
 	if v := os.Getenv("KANBAN_SESSION_ID"); v != "" {
 		return "session-" + v

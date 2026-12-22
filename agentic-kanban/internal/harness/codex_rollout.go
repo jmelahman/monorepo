@@ -44,8 +44,7 @@ func (u CodexTokenUsage) Known() bool {
 // model, timestamps, status and token usage. It deliberately contains no
 // prompts, assistant responses, reasoning text or tool arguments: the reader
 // only decodes the metadata fields named here and discards every other record
-// shape. See REGRESSIONS.md: "Codex's rollout JSONL schema varies across
-// releases".
+// shape.
 //
 // SessionID comes from the rollout's first session_meta record. TurnID is the
 // rollout's explicit turn_id when present; older rollouts without turn IDs get

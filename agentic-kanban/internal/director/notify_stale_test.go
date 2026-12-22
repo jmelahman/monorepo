@@ -13,7 +13,6 @@ import (
 
 // A typing count the broker failed to reset must not hold a notice forever:
 // once input has been quiet past typingStaleAfter, the notice goes out.
-// See REGRESSIONS.md: "A stuck typing count holds director notices".
 func TestNoticeQueueDeliversPastStaleTypingFlag(t *testing.T) {
 	pty := newFakePTY()
 	q := newNoticeQueue(pty)

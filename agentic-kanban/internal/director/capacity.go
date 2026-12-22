@@ -200,7 +200,6 @@ func (d *Director) notifyIdleCapacity(ctx context.Context, boardID, target int64
 	}
 	now := d.notices.now()
 	t := d.checkins
-	// See REGRESSIONS.md: "Worker capacity notices belong to the source board".
 	t.mu.Lock()
 	withinCooldown := now.Sub(t.lastCapacityNotice[boardID]) < cooldown
 	t.mu.Unlock()

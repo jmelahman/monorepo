@@ -7,7 +7,7 @@
 // still points inside the worktree, for tickets attached before this existed
 // or by a path that skipped the copy.
 //
-// See REGRESSIONS.md: "Ticket attachments must not live in a worktree".
+// See REGRESSIONS.md: "Worktree locking, removal, and attachments".
 package attachstore
 
 import (

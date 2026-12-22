@@ -267,7 +267,6 @@ func (h *handlers) buildWorkerProgress(
 	}
 	// Share the poll's one merged config load between the fallback-harness
 	// resolution and worker-model resolution.
-	// See REGRESSIONS.md: "Hot session polls must not redo per-row work".
 	projectPath := boardProjectPath(b)
 	var config kanbantoml.File
 	var configLoaded bool

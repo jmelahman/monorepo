@@ -36,8 +36,7 @@ export function isSameOrigin(raw, origin) {
 // Which notification a status change deserves, if any. Mirrors
 // updateSessionStatus in internal/api/handlers.go: hooks re-report the same
 // status freely, and idle → awaiting_perm is Claude's idle reminder rather
-// than a real prompt. See REGRESSIONS.md: "Status hooks repeat, so push
-// notifications key off the transition".
+// than a real prompt.
 export function notificationEvent(previous, next) {
   if (previous === next) return null;
   if (next === "error") return "error";

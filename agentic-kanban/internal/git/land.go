@@ -77,7 +77,6 @@ type LandRebaseError struct {
 
 func (e *LandRebaseError) Error() string {
 	// Git uses the same exit status for conflicts and failed commits.
-	// See REGRESSIONS.md: "Land signing errors are not merge conflicts".
 	detail := e.Err.Error()
 	msg := strings.ToLower(detail)
 	reason := "failed"
@@ -240,7 +239,6 @@ func Land(repoPath, branch, base string, opts LandOptions) (*LandResult, error) 
 		return res, nil
 	}
 
-	// See REGRESSIONS.md: "Required reviews follow the ticket commit".
 	if opts.CheckTip != nil {
 		if tip, err := BranchTip(repoPath, branch); err != nil || tip != branchSHA {
 			return nil, fmt.Errorf("ticket branch %q changed during landing, review the new tip", branch)
@@ -277,8 +275,6 @@ const emptyTreeSHA = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
 // the fresh checkout looks like; rebase.updateRefs must not move other
 // branches; and the repo's hooks (post-checkout, git-lfs's, prek's) have no
 // business in a throwaway replay of commits that were already made.
-//
-// See REGRESSIONS.md: "Land's temporary worktree looked dirty".
 var landWorktreeArgs = []string{
 	"-c", "rebase.autoStash=false",
 	"-c", "rebase.updateRefs=false",
@@ -321,8 +317,6 @@ func (e *ForeignWorkTreeError) Error() string {
 // CheckWorkTree reports a *ForeignWorkTreeError when git run in repoPath
 // would act on a working tree that does not contain repoPath. A path that
 // isn't a working tree at all (a bare repo) is not an error here.
-//
-// See REGRESSIONS.md: "core.worktree in the shared git config".
 func CheckWorkTree(repoPath string) error {
 	// An error here means no working tree (a bare repo), which is fine.
 	top, _ := captureGit("-C", repoPath, "rev-parse", "--show-toplevel")
@@ -445,7 +439,7 @@ func BranchMergedIntoBase(repoPath, base, branch string) (bool, error) {
 // untracked paths explicitly listed in ignoreUntracked (used for kanban's own
 // unedited hook files).
 //
-// See REGRESSIONS.md: "Cleaning worktrees after landing".
+// See REGRESSIONS.md: "Worktree locking, removal, and attachments".
 func worktreeCleanBlocked(worktreePath string, ignoreUntracked ...string) (bool, string) {
 	info, err := os.Lstat(worktreePath)
 	if errors.Is(err, fs.ErrNotExist) {

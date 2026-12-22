@@ -91,7 +91,6 @@ func watchesPermission(kind, harnessID string) bool {
 // working again once the prompt is gone. It returns when the PTY closes.
 // Some agents (agy) fire no hook when they stop to ask before running a
 // command, so the screen is the only sign the worker needs someone.
-// See REGRESSIONS.md: "Antigravity's permission prompts fire no hook".
 func (b *sessionPTY) watchPermission(notify PermissionNotifier, poll, grace time.Duration) {
 	waiting := false
 	for {

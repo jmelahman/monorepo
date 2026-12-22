@@ -1,5 +1,5 @@
 // Package lfs lets kanban check out and stage Git LFS files without git-lfs.
-// See REGRESSIONS.md: "A mounted ~/.gitconfig can require git-lfs".
+// See REGRESSIONS.md: "A mounted `~/.gitconfig` can require git-lfs".
 //
 // A mounted ~/.gitconfig usually has `git lfs install`'s filter.lfs.process and
 // filter.lfs.required=true, which fail every worktree of a repository tracking

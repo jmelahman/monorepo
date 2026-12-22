@@ -75,7 +75,6 @@ pub(crate) fn grid_card_columns(zoom: u8) -> i32 {
     GRID_COLUMNS[usize::from(clamp_thumb_zoom(i32::from(zoom))).min(GRID_COLUMNS.len() - 1)]
 }
 
-// See REGRESSIONS.md: "Progress scale changes only the preview images".
 pub(crate) fn grid_card_width(available: i32, zoom: u8) -> i32 {
     let available = available.max(0);
     if available == 0 {

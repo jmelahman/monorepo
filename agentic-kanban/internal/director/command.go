@@ -164,7 +164,7 @@ func (d *Director) commandPlanResume(h harness.Harness, st *State, fb *board.Boa
 		// Use --dangerously-skip-permissions rather than --mode auto: auto
 		// mode forces Antigravity's nested terminal sandbox back on, overriding
 		// PTYCommand's --settings. Kanban's bwrap still limits writes to .board/.
-		// See REGRESSIONS.md: "Antigravity's nested terminal sandbox breaks inside kanban bwrap"
+		// See REGRESSIONS.md: "Nested harness sandboxes break inside kanban bwrap"
 		cmd = append(cmd, "--dangerously-skip-permissions")
 		if st.AgyConversationID != "" {
 			if path := harness.AgyConversationFor(stateHome, st.AgyConversationID); path != "" {
@@ -211,7 +211,6 @@ func (d *Director) commandPlanResume(h harness.Harness, st *State, fb *board.Boa
 		// the session when it doesn't exist yet, so the id can be chosen at
 		// the fresh start and resumed after a restart. The id must start with
 		// "ses": OpenCode rejects anything else.
-		// See REGRESSIONS.md: "OpenCode director session tracking".
 		if st.OpencodeSessionID != "" {
 			if path := harness.OpencodeSessionFor(stateHome, stateEnv, st.OpencodeSessionID); path != "" {
 				if tokens, err := harness.OpencodeContextTokens(path, st.OpencodeSessionID); err == nil && tokens >= limits.AutocompactTokens {

@@ -106,11 +106,11 @@ func (h *handlers) buildAutoReviewPrompt(ctx context.Context, b *db.Board, t *db
 }
 
 // autoReviewerArgv returns the command for a fresh-context headless reviewer.
-// Both harnesses run a bounded, read-only review: opencode uses a server-
-// supplied agent that allows only read/grep/glob, and claude runs in plan
-// mode with only Read, Grep and Glob available. Model is passed only when
-// configured, in the harness's own syntax.
-// See REGRESSIONS.md: "Auto-review stays a bounded read-only reviewer".
+// Without tool limits, reviewers spend 30–160 tool calls running tests,
+// builds, and repo-wide searches. Both harnesses run a bounded, read-only
+// review: opencode uses a server-supplied agent that allows only
+// read/grep/glob, and claude runs in plan mode with only Read, Grep and Glob
+// available. Model is passed only when configured, in the harness's own syntax.
 func autoReviewerArgv(reviewer, model string) ([]string, error) {
 	model = strings.TrimSpace(model)
 	var argv []string

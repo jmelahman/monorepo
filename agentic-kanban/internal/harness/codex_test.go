@@ -17,7 +17,7 @@ func TestCodexHarnessRegistered(t *testing.T) {
 		t.Errorf("label = %q, want Codex", h.Label)
 	}
 	// Codex's own Linux sandbox breaks nested inside kanban's bwrap. See
-	// REGRESSIONS.md: "Codex's own Linux sandbox nests inside kanban bwrap".
+	// REGRESSIONS.md: "Nested harness sandboxes break inside kanban bwrap".
 	wantCmd := []string{"codex", "--sandbox", "danger-full-access", "--ask-for-approval", "never"}
 	if !slices.Equal(h.PTYCommand, wantCmd) {
 		t.Errorf("PTYCommand = %q, want %q", h.PTYCommand, wantCmd)

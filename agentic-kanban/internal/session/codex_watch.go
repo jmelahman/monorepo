@@ -40,7 +40,6 @@ func nextCodexDelay(delay, limit time.Duration) time.Duration {
 // the previous poll and records their fingerprints in seen. Codex appends
 // lines continuously while a worker runs, so offset changes alone (ignored
 // transcript/tool records) must not rewrite unchanged turns.
-// See REGRESSIONS.md: "Codex turn persistence must not rewrite or invalidate on every poll".
 func changedCodexTurns(turns []harness.CodexTurn, seen map[string]string) []harness.CodexTurn {
 	var changed []harness.CodexTurn
 	for _, t := range turns {

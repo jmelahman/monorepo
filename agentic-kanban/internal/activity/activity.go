@@ -184,7 +184,6 @@ func (f *Feed) Wait(ctx context.Context, boardID int64, consumer string, filter 
 // this wait sleeps (by another wait of the same consumer, say) isn't undone:
 // an event already delivered from one board must not come back when another
 // board wakes this wait. A board with nothing to return moves straight to now.
-// See REGRESSIONS.md: "`kanban wait` cursors are keyed by consumer and board".
 func (f *Feed) WaitBoards(ctx context.Context, boardIDs []int64, consumer string, filter Filter) ([]Entry, error) {
 	f.mu.Lock()
 	for _, b := range boardIDs {

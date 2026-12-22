@@ -320,7 +320,7 @@ func (h *handlers) boardProgress(w http.ResponseWriter, r *http.Request) {
 			}
 			// A still whose file is gone (a removed worktree, a deleted
 			// shot) would only show as a broken tile.
-			// See REGRESSIONS.md: "Ticket attachments must not live in a worktree".
+			// See REGRESSIONS.md: "Worktree locking, removal, and attachments".
 			if !attachmentFileExists(att.Path) {
 				continue
 			}
@@ -455,7 +455,7 @@ func (h *handlers) attachments() attachstore.Store {
 // rescueAttachments copies every attachment of b's tickets that points inside
 // dir into the attachment store before dir is deleted. It never blocks the
 // removal: failures are logged.
-// See REGRESSIONS.md: "Ticket attachments must not live in a worktree".
+// See REGRESSIONS.md: "Worktree locking, removal, and attachments".
 func (h *handlers) rescueAttachments(b *db.Board, dir string) {
 	if b == nil {
 		return

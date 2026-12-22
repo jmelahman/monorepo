@@ -1,4 +1,3 @@
-// See REGRESSIONS.md: "Native report requests can outlive a connection".
 use std::rc::Rc;
 
 #[derive(Default, Clone)]

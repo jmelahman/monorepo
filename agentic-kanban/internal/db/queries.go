@@ -63,7 +63,6 @@ func scanBoard(sc scanner) (*Board, error) {
 // boardSessionScan reuses scan destinations across rows. Its projection
 // omits task_category, which the hot /state, /sessions, /queue and /usage
 // endpoints don't display. GetSession/GetSessionByTicket return the full row.
-// See REGRESSIONS.md: "Hot session polls must not redo per-row work".
 type boardSessionScan struct {
 	session                                                                   Session
 	prState, prURL, prTitle, claudeSessionID, harness, model, workspaceFolder sql.NullString

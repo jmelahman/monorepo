@@ -164,7 +164,6 @@ export function stillUrl(item: BoardProgressStill): string {
 
 // Attachment indices are ticket-wide and shift on delete. Delete highest
 // indices first, regardless of camera grouping or the order boxes were ticked.
-// See REGRESSIONS.md: "Bulk progress deletion must work from the highest index down".
 export function progressDeleteOrder(items: readonly BoardProgressStill[]): BoardProgressStill[] {
   const unique = new Map(items.map((item) => [stillKey(item), item]));
   return [...unique.values()].sort((a, b) => b.still.index - a.still.index);

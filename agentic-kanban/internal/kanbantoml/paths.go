@@ -68,7 +68,6 @@ func ProjectPath(repoPath string) string {
 // resolves any symlinks and refuses a result outside repoPath. A repo's
 // contents (upstream commits, or an agent's merged branch) can plant
 // `.kanban.toml -> /anywhere`, and EditFile writes through links. See
-// REGRESSIONS.md: "Project config links must stay inside the repo".
 func ProjectFile(repoPath string) (string, error) {
 	path := ProjectPath(repoPath)
 	if path == "" {

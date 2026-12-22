@@ -84,13 +84,12 @@ var Registry = []Harness{
 		// session without modifying the user's saved settings.json. Pass
 		// --dangerously-skip-permissions so agy does not stall on shell
 		// command approval prompts while running in accept-edits mode.
-		// See REGRESSIONS.md: "Antigravity's nested terminal sandbox breaks inside kanban bwrap"
+		// See REGRESSIONS.md: "Nested harness sandboxes break inside kanban bwrap"
 		PTYCommand:        []string{"agy", "--settings", `{"agentMode":"accept-edits","enableTerminalSandbox":false}`, "--dangerously-skip-permissions"},
 		CommitMsgTemplate: ``,
 		// Typing the first message raced agy's start-up: about half of new
 		// workers sat at an empty prompt. Pass it on the command line, and
 		// make anything typed later wait for the footer.
-		// See REGRESSIONS.md: "Text typed into a starting agent is lost"
 		PromptFlag:  "--prompt-interactive",
 		ModelFlag:   "--model",
 		ReadyMarker: "? for shortcuts",
@@ -119,7 +118,6 @@ var Registry = []Harness{
 		// loaded, falling back to model.json's most recent pick (or big-pickle).
 		// Leave PromptFlag empty so SendAgent waits for ReadyMarker and the
 		// activity plugin's model-ready report before typing the first prompt.
-		// See REGRESSIONS.md: "OpenCode --prompt races config loading".
 		// OpenCode's default TUI has no --model flag; per-session overrides go
 		// through OPENCODE_CONFIG_CONTENT and a per-session model.json.
 		ModelInConfig: true,
@@ -142,7 +140,7 @@ var Registry = []Harness{
 		// bwrap the only filesystem boundary; --ask-for-approval never keeps
 		// Codex from stopping on approval prompts. Its first prompt goes on the
 		// command line, so no ReadyMarker is needed (same as Claude Code).
-		// See REGRESSIONS.md: "Codex's own Linux sandbox nests inside kanban bwrap"
+		// See REGRESSIONS.md: "Nested harness sandboxes break inside kanban bwrap"
 		PTYCommand:        []string{"codex", "--sandbox", "danger-full-access", "--ask-for-approval", "never"},
 		CommitMsgTemplate: ``,
 		PromptPositional:  true,

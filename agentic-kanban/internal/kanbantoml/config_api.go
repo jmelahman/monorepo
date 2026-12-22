@@ -625,7 +625,6 @@ func EditFile(path string, sets map[string]any, unsets []string) error {
 	// Edit a symlink's target rather than replacing the link: undot keeps
 	// .kanban.toml as a root link into .config/, and the atomic rename (or the
 	// remove of an emptied file) below would otherwise act on the link itself.
-	// See REGRESSIONS.md: "Config writes must follow symlinks".
 	path = resolveLink(path)
 
 	mu := fileMutex(path)
@@ -736,8 +735,7 @@ func resolveLink(path string) string {
 // atomicWrite writes data to a fresh temp file beside path and renames it
 // into place. The temp file is created exclusively under a random name: a
 // fixed name like path+".tmp" can be pre-planted as a symlink, and writing
-// through it overwrites whatever it points at. See REGRESSIONS.md: "Project
-// config links must stay inside the repo".
+// through it overwrites whatever it points at.
 func atomicWrite(path string, data []byte) error {
 	f, err := os.CreateTemp(filepath.Dir(path), "."+filepath.Base(path)+".*.tmp")
 	if err != nil {

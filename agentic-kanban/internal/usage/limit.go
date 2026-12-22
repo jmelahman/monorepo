@@ -36,7 +36,6 @@ func (p *PlanUsage) LimitAt(now time.Time) Limit {
 			l.Warning = "reset unknown"
 		// A stale observation never clears a detected limit: it still holds
 		// until its known reset or until fresh usage shows quota available.
-		// See REGRESSIONS.md: "Stale usage does not clear detected limits".
 		case w.blocked(now) && w.ResetsAt.After(l.Until):
 			l.Until, l.Window = *w.ResetsAt, kind
 		case w.Stale || w.AsOf == nil:

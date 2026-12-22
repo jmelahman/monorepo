@@ -7,8 +7,7 @@
 //! Claude Code (which then copies with OSC 52) rather than in VTE. The native
 //! client scans live output for these writes and puts the text on the GDK
 //! clipboard itself. Queries (`Pc ; ?`) are never answered: a session must not
-//! read the user's clipboard. See REGRESSIONS.md: "VTE drops OSC 52, the only
-//! way a session can copy".
+//! read the user's clipboard.
 
 /// Largest base64 payload accepted, so a runaway OSC can't grow without bound.
 const MAX_PAYLOAD: usize = 8 * 1024 * 1024;

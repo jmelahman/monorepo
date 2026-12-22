@@ -55,7 +55,6 @@ func ConfigureAgentWithModel(sb *sandbox.Sandbox, id string, cmd []string, dir s
 			}
 			// Give OpenCode its own XDG_STATE_HOME holding only the configured
 			// model so workers never read or modify the user's model.json.
-			// See REGRESSIONS.md: "OpenCode --prompt races config loading".
 			target, writeDir := opencodeStateDirFor(sb.Spec.StateHome, home, sb.ID)
 			if err := harness.WriteOpencodeModelState(writeDir, model); err != nil {
 				log.Printf("write opencode model state for %s: %v", sb.ID, err)

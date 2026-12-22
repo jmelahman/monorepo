@@ -83,7 +83,7 @@ func (h *handlers) cleanupArchivedSessionForTicket(ctx context.Context, ticketID
 // lines changed its patch id. If the branch or worktree HEAD moved after
 // landing started, it is kept.
 //
-// See REGRESSIONS.md: "Cleaning worktrees after landing".
+// See REGRESSIONS.md: "Worktree locking, removal, and attachments".
 func (h *handlers) cleanupSessionWorktree(ctx context.Context, sess *db.Session, b *db.Board, base, landedBranch, sourceSHA string) worktreeCleanupOutcome {
 	paths := session.ResolvePaths(b, sess)
 	if !paths.HasRepo || paths.RepoPath == "" || sess.WorktreePath == "" {
@@ -388,7 +388,7 @@ func sessionActivityTime(sess *db.Session, worktreeActivity time.Time) time.Time
 // below it, without following symlinks. A missing path has no activity; any
 // inspection error is returned so callers fail safe.
 //
-// See REGRESSIONS.md: "Cleaning worktrees after landing".
+// See REGRESSIONS.md: "Worktree locking, removal, and attachments".
 func newestWorktreeActivity(path string) (time.Time, error) {
 	if path == "" {
 		return time.Time{}, nil

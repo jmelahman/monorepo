@@ -397,8 +397,6 @@ func taskRunMarker(id int64) string { return fmt.Sprintf("%s=%d", taskRunEnv, id
 // exited. The marker is inherited by every descendant, reparented orphans
 // included; the descendant walk catches children that dropped it (`sudo`,
 // `env -i`) while they're still under a marked parent.
-//
-// See REGRESSIONS.md: "Task stop can't use the shell's PID".
 func stopScript(id int64) string {
 	return fmt.Sprintf(`m='%s'
 all=' '
@@ -432,8 +430,6 @@ exit 0`, taskRunMarker(id))
 // process is watching gets its exit recorded by Start's goroutine once its
 // output ends; any other run (orphaned by a server restart, or whose
 // container is gone) is marked stopped here, since nothing else will.
-//
-// See REGRESSIONS.md: "task_runs rows outlive the process watching them".
 func (r *Runner) Stop(ctx context.Context, sess *db.Session, tr *db.TaskRun) error {
 	if tr.Status != db.TaskRunStatusRunning {
 		return nil
@@ -471,8 +467,6 @@ func (r *Runner) containerGone(ctx context.Context, containerID string) bool {
 // execState probe (the default: an earlier server's sandboxes ended with
 // it) such a row is marked stopped; with one, it is closed once the probe
 // says the run ended, and an error means "unknown" and leaves the row be.
-//
-// See REGRESSIONS.md: "task_runs rows outlive the process watching them".
 func (r *Runner) Reconcile(ctx context.Context, sess *db.Session) error {
 	runs, err := r.store.ListTaskRuns(ctx, sess.ID)
 	if err != nil {

@@ -534,7 +534,6 @@ func (q *Queue) waitEnd(e *entry) {
 }
 
 // snapshot reads the entry held by Wait or Cancel even after pruning.
-// See REGRESSIONS.md: "Job retention follows completion order".
 func (q *Queue) snapshot(e *entry) Job {
 	q.mu.Lock()
 	defer q.mu.Unlock()
@@ -741,8 +740,7 @@ func (q *Queue) start(e *entry) {
 		return
 	}
 	// An *os.File, not a pipe: a daemonizing child keeping a pipe open would
-	// hang Wait. See REGRESSIONS.md: "Piping a daemonizing helper's stdio
-	// hangs cmd.Run()".
+	// hang Wait. See REGRESSIONS.md: "Piping a daemonizing helper's stdio hangs `cmd.Run()`".
 	cmd.Stdout = logf
 	cmd.Stderr = logf
 	if err := cmd.Start(); err != nil {
@@ -809,7 +807,6 @@ func (q *Queue) startUnit(e *entry, cmd *exec.Cmd) {
 	// RuntimeMaxSec bounds the job while no server is there to time it out.
 	// Omit --collect so a failed unit stays loaded until watchUnit reads its
 	// Result (such as "oom-kill"); watchUnit then calls reset-failed.
-	// See REGRESSIONS.md: "systemd --collect discards Result=oom-kill".
 	out, err := runCmd(q.systemdRun, "--user", "--unit="+unit, "--quiet", "--service-type=exec",
 		"--property=KillSignal=SIGKILL",
 		"--property=RuntimeMaxSec="+strconv.Itoa(j.TimeoutSec+int((killGrace+unitSlack)/time.Second)),
@@ -963,8 +960,7 @@ func (q *Queue) watchUnit(e *entry) {
 // unit's Result property and whether ActiveState is failed. An exit status
 // alone doesn't say so, and neither does a dead main process: the job keeps
 // its resource until the unit is gone, or until deadline when the user manager
-// can't be asked. See REGRESSIONS.md: "A job holds its resource until its
-// whole unit is gone".
+// can't be asked.
 func (q *Queue) unitGone(run runState, deadline time.Time) (gone bool, result string, failed bool) {
 	if run.BootID != bootID() {
 		return true, "", false

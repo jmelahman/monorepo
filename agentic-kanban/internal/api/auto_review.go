@@ -441,7 +441,6 @@ func (h *handlers) autoReviewSendBackLocked(run *autoReviewRun, output string) t
 		run.cancel()
 	}
 	ctx := context.Background()
-	// See REGRESSIONS.md: "Auto-review send-backs count as rounds"
 	h.addAutoReviewNote(ctx, run, autoReviewChangesOutcome(run, output))
 	h.publishSessionUpdated(ctx, run.sessionID)
 	return ticketProgressUpdate{ticketID: run.ticketID, liveReviews: liveRounds, hasSnapshot: true}

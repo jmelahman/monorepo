@@ -364,7 +364,6 @@ func run(addr, dataDirOverride, worktreesDirOverride string, inMemory bool) erro
 	// SRE alerts go through the staff-session API. The compiler enforces
 	// *director.Director.SendStaff; delivery is asynchronous inside the
 	// reporter so a slow agent terminal never blocks error intake.
-	// See REGRESSIONS.md: "Error alerts to staff need a running agent".
 	reporter.SetStaffSender(directors)
 	if errCfg.Enabled && errCfg.NotifyStaff != "" {
 		log.Printf("error alerts target staff=%q board=%q", errCfg.NotifyStaff, errCfg.NotifyBoard)
@@ -424,7 +423,6 @@ func run(addr, dataDirOverride, worktreesDirOverride string, inMemory bool) erro
 	// Every request inherits this context, so cancelling it on shutdown ends
 	// the long-lived SSE streams and activity long-polls that Shutdown would
 	// otherwise wait out. Mirrors runWeb.
-	// See REGRESSIONS.md: "Server shutdown cancels request contexts first".
 	baseCtx, cancelRequests := context.WithCancel(context.Background())
 	defer cancelRequests()
 
@@ -616,8 +614,6 @@ func logRequests(h http.Handler) http.Handler {
 // warnForeignWorkTrees logs a warning for each board whose checkout git would
 // not act on, typically because core.worktree was set in the repository's
 // shared config. Landing refuses such a board until it is fixed.
-//
-// See REGRESSIONS.md: "core.worktree in the shared git config".
 func warnForeignWorkTrees(store *db.Store) {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()

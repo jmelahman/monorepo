@@ -15,7 +15,6 @@ import (
 // make unchanged files free on the next list. A cached ticket is still
 // validated against the current board on every list, so board.json edits
 // take effect at once.
-// See REGRESSIONS.md: "Ticket listing must not reparse unchanged files".
 var parsedTickets struct {
 	sync.Mutex
 	entries map[string]*parsedTicketFile

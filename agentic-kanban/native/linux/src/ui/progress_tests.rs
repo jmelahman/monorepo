@@ -408,7 +408,6 @@ mod progress {
         assert!(!cache.in_flight.insert(("a".into(), "b".into())));
     }
 
-    /// See REGRESSIONS.md: "Progress stills must not crop to fill their box".
     #[test]
     fn progress_stills_letterbox_instead_of_cropping() {
         assert_eq!(STILL_FIT, gtk4::ContentFit::Contain);

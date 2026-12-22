@@ -19,8 +19,6 @@ import (
 // bind would let a worker create them to configure the main checkout. When
 // missing, seed an empty regular placeholder that can be mounted read-only
 // too; if one cannot be protected, fail closed rather than leave it writable.
-//
-// See REGRESSIONS.md: "core.worktree in the shared git config".
 func gitConfigReadOnlyBinds(repoPath string) ([]string, error) {
 	common := gitCommonDir(repoPath)
 	if common == "" {

@@ -14,7 +14,7 @@ import (
 // Git results for the insights report outlive board edits and landings: a
 // commit never changes, so what was measured for it stays true. HEAD is read
 // on every build, and only what a new commit can have changed is read again.
-// See REGRESSIONS.md: "Insights reports are built once, behind the request".
+// See REGRESSIONS.md: "Insights reports are cached and built behind the request".
 const (
 	insightsFollowUpWindow = 7 * 24 * time.Hour
 	insightsGitRetention   = time.Duration(maxInsightsHours) * time.Hour

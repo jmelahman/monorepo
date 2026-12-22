@@ -54,8 +54,7 @@ pub(super) fn copy_selection_to_clipboard(term: &vte4::Terminal) {
 }
 
 /// Puts text a program copied with OSC 52 on the desktop clipboard, which VTE
-/// won't do. See REGRESSIONS.md: "VTE drops OSC 52, the only way a session
-/// can copy".
+/// won't do.
 pub(super) fn apply_clipboard_write(term: &vte4::Terminal, write: &ClipboardWrite) {
     if write.clipboard {
         term.clipboard().set_text(&write.text);

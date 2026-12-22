@@ -32,7 +32,6 @@ func staffStartPrompt(name, briefFile string) string {
 	return fmt.Sprintf("You are this board's %s staff agent. Read %s (if present) and wait for messages. Do not start worker sessions or submit jobs unless the user explicitly asks you to.", name, briefFile)
 }
 
-// See REGRESSIONS.md: "Staff PTYs belong to names across board edits".
 type staffKey struct {
 	boardID int64
 	name    string
@@ -279,8 +278,7 @@ func (d *Director) staffCommand(h harness.Harness, staff board.StaffAgent, ss *S
 	cmd := append([]string(nil), h.PTYCommand...)
 	switch h.ID {
 	case "agy":
-		// See REGRESSIONS.md: "Antigravity's nested terminal sandbox breaks
-		// inside kanban bwrap".
+		// See REGRESSIONS.md: "Nested harness sandboxes break inside kanban bwrap".
 		cmd = append(cmd, "--dangerously-skip-permissions")
 		if ss.AgyConversationID != "" {
 			if path := harness.AgyConversationFor(stateHome, ss.AgyConversationID); path != "" {
@@ -299,7 +297,6 @@ func (d *Director) staffCommand(h harness.Harness, staff board.StaffAgent, ss *S
 		ss.AgyConversationID = ""
 		return append(cmd, "-i", brief+"\n\n"+start), nil
 	case "opencode":
-		// See REGRESSIONS.md: "OpenCode director session tracking".
 		if ss.OpencodeSessionID != "" {
 			if path := harness.OpencodeSessionFor(stateHome, stateEnv, ss.OpencodeSessionID); path != "" {
 				if tokens, err := harness.OpencodeContextTokens(path, ss.OpencodeSessionID); err == nil && tokens >= limits.AutocompactTokens {
@@ -345,7 +342,6 @@ func (d *Director) staffCommand(h harness.Harness, staff board.StaffAgent, ss *S
 	return nil, fmt.Errorf("staff %q runs on Claude Code, Antigravity or OpenCode, not %q", staff.Name, h.ID)
 }
 
-// See REGRESSIONS.md: "Staff brief files must not follow symlinks".
 func readStaffBrief(root, rel string) (string, error) {
 	if _, err := board.StaffBriefPath(root, rel); err != nil {
 		return "", fmt.Errorf("staff brief %q: %w", rel, err)

@@ -209,8 +209,7 @@ func sameCodexDir(dir, cwd string) bool {
 // CodexEvent is one turn-lifecycle signal read from a Codex rollout:
 // "working" (task_started) or "finished" (task_complete). Only those two
 // event_msg records are read: the rest of the rollout schema varies across
-// Codex releases. See REGRESSIONS.md: "Codex's rollout JSONL schema varies
-// across releases".
+// Codex releases.
 type CodexEvent struct {
 	State   string
 	Summary string
@@ -330,7 +329,6 @@ func CodexTail(path string, n int) ([]Turn, error) {
 }
 
 // Keep these best-effort fields separate from worker activity. See
-// REGRESSIONS.md: "Codex's rollout JSONL schema varies across releases".
 func codexHistory(path string, n int) (int, []Turn, error) {
 	f, err := os.Open(path)
 	if err != nil {

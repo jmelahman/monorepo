@@ -26,12 +26,11 @@ const cargoCacheDirTag = "Signature: 8a477f597d28d172789f06886806bc55\n"
 
 // PrepareCargoTargets gives a new worktree a warm Cargo build without sharing
 // outputs. For each tracked Cargo.lock whose ignored target/debug is missing,
-// it copies the compiled dependencies from the most recently built sibling
-// worktree with the same lockfile, or else from the board checkout. The
-// workspace's own crates are left out, so they always compile from this
-// worktree's source. The copy lives inside the worktree and is removed with it.
-//
-// See REGRESSIONS.md: "Cargo target directories are per worktree".
+// it copies the compiled dependencies (preserving mtimes) from the most
+// recently built sibling worktree with the same lockfile, or else from the
+// board checkout. Workspace crates are left out because their fingerprints are
+// not tied to the source path, so they always compile from this worktree's
+// source. The copy lives inside the worktree and is removed with it.
 func PrepareCargoTargets(ctx context.Context, repoPath, worktreePath string) error {
 	if repoPath == "" || worktreePath == "" {
 		return nil

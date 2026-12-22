@@ -51,7 +51,7 @@ filelist=$(printf '%s\n' "$@")
 # One line per package: import path, dir, embed patterns, and the import
 # sets (build, test, external test), separated by tabs. printf %b turns the
 # template's \t into real tabs: go list prints template string escapes
-# literally. See REGRESSIONS.md: "awk arrays create on reference, and `i "," j` is not `i, j`".
+# literally.
 # -e keeps one broken package from failing the whole listing; if
 # the listing does fail, awk sees no packages and any .go file triggers the
 # whole-module fallback below.
@@ -105,7 +105,6 @@ set -- $(go list -e -f "$(printf '%b' "$golistfmt")" ./... 2>/dev/null |
 				# sub() returns 1 when the all: prefix was there.
 				# Subscripts are i,j pairs: emb[i "," j] would be a
 				# different array from emb[i, j] (SUBSEP, not ",").
-				# See REGRESSIONS.md: "awk arrays create on reference, and `i "," j` is not `i, j`".
 				eall[np, j] = sub(/^all:/, "", pat)
 				emb[np, j] = pat
 			}
@@ -154,7 +153,6 @@ set -- $(go list -e -f "$(printf '%b' "$golistfmt")" ./... 2>/dev/null |
 				# `in`, not a subscript test: referencing changed[ip[i]]
 				# would create that element, and the loop below would
 				# then see every package as changed.
-				# See REGRESSIONS.md: "awk arrays create on reference, and `i "," j` is not `i, j`".
 				if (ip[i] in changed) {
 					keep[i] = 1
 					continue

@@ -44,7 +44,7 @@ func (i Identity) configArgs() []string {
 // gitdir is missing and deletes its admin directory, orphaning the checkout.
 // Locked worktrees are skipped by prune.
 //
-// See REGRESSIONS.md: "git worktree prune from the other side of the mount".
+// See REGRESSIONS.md: "Worktree locking, removal, and attachments".
 const lockReason = "managed by kanban"
 
 // AddWorktree creates a new locked worktree at path, creating a new branch

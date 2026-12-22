@@ -522,8 +522,8 @@ func prepareClaude(sb *sandbox.Sandbox, workDir string) {
 
 // prepareAgy trusts workDir in Antigravity CLI's trustedWorkspaces setting, so
 // an agy started in a fresh kanban worktree doesn't stop at "Do you trust the
-// contents of this project?".
-// See REGRESSIONS.md: "Fresh agy worktrees stop at the folder-trust prompt"
+// contents of this project?". Tests starting agy must isolate HOME to a temp
+// dir so they don't edit the developer's settings.json.
 func prepareAgy(sb *sandbox.Sandbox, workDir string) {
 	if workDir == "" {
 		return

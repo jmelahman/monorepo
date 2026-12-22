@@ -403,7 +403,7 @@ impl StudioWindow {
                 .spawn(async move { api.worker_models(id).await })
                 .await;
             let Some(s) = weak.upgrade() else { return };
-            // Report requests can outlive a connection (REGRESSIONS.md).
+            // Report requests can outlive a connection.
             if !s.state.borrow().connection.matches(&connection) {
                 return;
             }

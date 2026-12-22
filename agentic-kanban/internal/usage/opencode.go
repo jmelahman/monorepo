@@ -115,7 +115,7 @@ func MergeOpencodeScreen(base *PlanUsage, limits []OpencodeLimit, now time.Time)
 // is not mistaken for a current one. A reached limit is 100% until its reset:
 // footer percentages for that window are ignored meanwhile (the footer stops
 // updating once requests fail), and a reached message whose reset has passed
-// is dropped. See REGRESSIONS.md: "OpenCode reached limits outrank the footer".
+// is dropped.
 func MergeOpencodeScreenTracked(base *PlanUsage, limits []OpencodeLimit, now time.Time) (*PlanUsage, bool) {
 	usable := false
 	for _, lim := range limits {

@@ -19,7 +19,6 @@ pub use super::progress_actions::PairCache;
 /// How every Progress still is fitted into its box. Before and after sit in
 /// boxes of the same 16:9 size, so they only compare fairly if neither is
 /// cropped: `Cover` zooms whichever still's aspect ratio differs more.
-/// See REGRESSIONS.md: "Progress stills must not crop to fill their box".
 pub(super) const STILL_FIT: gtk4::ContentFit = gtk4::ContentFit::Contain;
 
 pub(super) use self::layout::{

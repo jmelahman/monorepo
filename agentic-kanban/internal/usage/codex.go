@@ -191,7 +191,6 @@ func readCodexRolloutTail(path string) *PlanUsage {
 // ParseCodexRollout returns the plan from the newest rate_limits snapshot in
 // rollout JSONL that carries a primary or secondary window. Snapshots with
 // neither (Codex also logs empty ones for other limit ids) are skipped.
-// See REGRESSIONS.md: "Codex's rollout JSONL schema varies across releases".
 func ParseCodexRollout(data []byte) *PlanUsage {
 	var best *PlanUsage
 	sc := bufio.NewScanner(bytes.NewReader(data))

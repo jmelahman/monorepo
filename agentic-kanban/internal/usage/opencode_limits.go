@@ -11,7 +11,6 @@ import (
 // /api/experimental/usage/limits response (UsageLimits.Info) kanban reads.
 // The worker TUI plugin gets it through context.client.experimental.usage.limits()
 // and posts the same JSON to kanban.
-// See REGRESSIONS.md: "OpenCode 2.5.0 removed the footer usage text".
 type opencodeLimitsResponse struct {
 	Go *struct {
 		Rolling *opencodeLimitsMeter `json:"rolling"`

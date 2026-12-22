@@ -189,7 +189,6 @@ func (s *Store) ListWorkerTurns(ctx context.Context, boardIDs []int64) ([]Worker
 // boardIDs selects no boards and returns no turns: unlike ListWorkerTurns,
 // empty must not mean "every board", or retained evidence from deleted boards
 // would leak into an empty server report.
-// See REGRESSIONS.md: "Codex turn persistence must not rewrite or invalidate on every poll".
 func (s *Store) ListWorkerTurnsInWindow(ctx context.Context, boardIDs []int64, since, until int64, landed []WorkerTurnTicket) ([]WorkerTurn, error) {
 	if len(boardIDs) == 0 {
 		return []WorkerTurn{}, nil
@@ -333,8 +332,7 @@ func workerTurnsInWindowQuery(boardIDs []int64, since, until int64, landed []Wor
 		if len(keys) > 0 {
 			// Bind the landed-ticket keys as one JSON parameter so a long
 			// window with thousands of landed tickets cannot exceed SQLite's
-			// variable limit or bloat the SQL text. See REGRESSIONS.md:
-			// "Codex turn persistence must not rewrite or invalidate on every poll".
+			// variable limit or bloat the SQL text.
 			pairs := make([][2]any, len(keys))
 			for i, k := range keys {
 				pairs[i] = [2]any{k.BoardID, k.TicketSlug}

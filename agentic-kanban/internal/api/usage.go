@@ -125,7 +125,6 @@ func (h *handlers) collectUsage(ctx context.Context, now time.Time, quotasOnly b
 				// Stopping an idle worker is not harness usage: its stop time
 				// must not count as activity or an untouched harness's accurate
 				// reading turns stale. A stopped PTY carries no last-output time.
-				// See REGRESSIONS.md: "Stopping an idle worker is not harness usage".
 				continue
 			}
 			at := workerActivityAt(info.LastOutputAt, s.StartedAt, now)
@@ -283,7 +282,6 @@ func harnessOrder(id string) int {
 
 // claudePlan merges the newest observations per limit. Even a recent JSON
 // snapshot can be behind what a worker screen says about the 5-hour window.
-// See REGRESSIONS.md: "Claude usage freshness belongs to each limit".
 func (h *handlers) claudePlan(home string, screens [][]byte, now time.Time) *usage.PlanUsage {
 	return usage.MergePlans(usage.ReadClaudeCache(home), h.claudeScreenPlan(screens, now), now)
 }
@@ -414,7 +412,6 @@ func (h *handlers) opencodeLimitsPlan() *usage.PlanUsage {
 // response forwarded by kanban's OpenCode worker plugin and caches the Go
 // meters as the current subscription reading. Kanban itself stays offline:
 // OpenCode's authenticated client made the provider request.
-// See REGRESSIONS.md: "OpenCode 2.5.0 removed the footer usage text".
 func (h *handlers) reportOpencodeLimits(w http.ResponseWriter, r *http.Request) {
 	raw, err := decodeBody[json.RawMessage](r)
 	if err != nil {
@@ -452,8 +449,7 @@ func (h *handlers) reportOpencodeLimits(w http.ResponseWriter, r *http.Request) 
 // opencodeScreenPlan merges OpenCode's subscription readings — footer
 // percentages and "usage limit reached" messages on worker screens, plus the
 // reached-limit errors OpenCode logs — into the persisted screen cache, and
-// returns the raw observations. See REGRESSIONS.md: "OpenCode reached limits
-// outrank the footer".
+// returns the raw observations.
 func (h *handlers) opencodeScreenPlan(home string, screens [][]byte, now time.Time) *usage.PlanUsage {
 	limits := usage.ReadOpencodeLogLimits(usage.OpencodeLogDir(home))
 	for _, raw := range screens {
@@ -483,7 +479,6 @@ func (h *handlers) opencodeScreenPlan(home string, screens [][]byte, now time.Ti
 // account quota (from `agy usage --json`) and any quota-limit banner on a
 // worker screen. The conversation context pair is a compaction gauge, not
 // plan usage, so it is never reported as a percentage.
-// See REGRESSIONS.md: "Antigravity's context gauge is not plan quota".
 func (h *handlers) agyPlan(home string, screens [][]byte, now time.Time) *usage.PlanUsage {
 	var dbPlan *usage.PlanUsage
 	if plan, err := usage.ReadAgyDBs(usage.AgyConversationsDir(home), now, 7); err == nil {

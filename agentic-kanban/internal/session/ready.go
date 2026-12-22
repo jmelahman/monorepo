@@ -69,8 +69,6 @@ func (m *Manager) MarkAgentModelReady(id int64) {
 // It gives up agentReadyTimeout after the agent started, or when it exits.
 // There is no shorter limit for the plugin's report: on a loaded machine it
 // comes late, and OpenCode drops a prompt typed before it.
-// See REGRESSIONS.md: "Text typed into a starting agent is lost"
-// See REGRESSIONS.md: "OpenCode --prompt races config loading"
 func (b *sessionPTY) waitReady() {
 	if b.readyMarker == "" && !b.waitModelReady {
 		return

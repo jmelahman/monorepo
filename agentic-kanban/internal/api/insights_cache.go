@@ -13,8 +13,7 @@ import (
 )
 
 // Give a 30s poll a little leeway to reuse a snapshot. See REGRESSIONS.md:
-// "Insights polling must not rescan the board" and "Insights reports are
-// built once, behind the request".
+// "Insights reports are cached and built behind the request".
 const (
 	insightsCacheTTL  = 35 * time.Second
 	insightsCacheSize = 64

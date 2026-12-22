@@ -166,8 +166,6 @@ impl PtyTerminalWidget {
                 // sentinel itself. Otherwise stale replies to historical
                 // queries get injected into the PTY input and the line
                 // discipline can echo them as visible garbage. See
-                // REGRESSIONS.md: "Native terminal replay must not answer
-                // replayed queries".
                 let replay = {
                     let awaiting = w.awaiting_replay.borrow();
                     awaiting.as_deref().map(|expected| text == expected)
@@ -190,8 +188,7 @@ impl PtyTerminalWidget {
                 // window is 0x0 pixels — Claude Code in Code Mode reports
                 // that as invalid window dimensions. No answer at all is the
                 // failure apps already handle with guarded defaults, so drop
-                // the degenerate report. See REGRESSIONS.md: "An unmapped
-                // VTE answers window-size probes with 0x0".
+                // the degenerate report.
                 if is_zero_pixel_size_report(text) {
                     return;
                 }
@@ -203,8 +200,7 @@ impl PtyTerminalWidget {
 
         // Track VTE grid changes (from window resize, sway tiling, GtkPaned
         // drag, or folding the director dock) and send resize control frames
-        // once a new (cols, rows) has settled. See REGRESSIONS.md: "A hidden
-        // native terminal must repaint its TUI when shown again".
+        // once a new (cols, rows) has settled.
         let weak_for_resize = Rc::downgrade(&widget);
         glib::timeout_add_local(RESIZE_POLL, move || {
             let Some(w) = weak_for_resize.upgrade() else {

@@ -237,7 +237,6 @@ type wireResponse struct {
 	Answers map[string]wireAnswer `json:"answers"`
 }
 
-// See REGRESSIONS.md: "Missing decision numbers look like zero".
 func validProbability(p *float64) bool { return p != nil && *p >= 0 && *p <= 1 }
 
 func decodeAnswers(body []byte, expected map[string]wireQuestion) (Result, error) {

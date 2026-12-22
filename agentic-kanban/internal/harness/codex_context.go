@@ -19,7 +19,6 @@ func CodexContextCommand(cmd []string, tokens int, lean bool, home, dir string) 
 	// commands; `kanban files note --as worker` then sees no server or board.
 	// Inherit the session environment as the other harnesses do. Codex's
 	// default KEY/SECRET/TOKEN exclusions still apply.
-	// See REGRESSIONS.md: "Codex's shell environment policy hides KANBAN_*"
 	options := []string{"-c", `shell_environment_policy.inherit="all"`}
 	if tokens > 0 {
 		options = append(options,
@@ -42,7 +41,6 @@ func CodexContextCommand(cmd []string, tokens int, lean bool, home, dir string) 
 
 // Codex merges config tables recursively. Disable individual servers because
 // an empty mcp_servers override would leave inherited servers active.
-// See REGRESSIONS.md: "Harness config overlays merge inherited extensions".
 func codexMCPOverrides(home, dir string) string {
 	names := map[string]bool{}
 	files := []string{"/etc/codex/config.toml"}

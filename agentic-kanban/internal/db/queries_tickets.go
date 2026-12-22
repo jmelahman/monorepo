@@ -122,7 +122,6 @@ func (s *Store) UpdateTicket(ctx context.Context, t *Ticket) error {
 // without touching its other fields. It is used when the mirror file carries
 // a reporter the database row predates; a concurrent edit to the ticket must
 // not be overwritten by the sync's older snapshot.
-// See REGRESSIONS.md: "Filesync reporter backfill must not overwrite a newer ticket".
 func (s *Store) BackfillTicketReporter(ctx context.Context, id int64, reporter string) error {
 	if strings.TrimSpace(reporter) == "" {
 		return nil

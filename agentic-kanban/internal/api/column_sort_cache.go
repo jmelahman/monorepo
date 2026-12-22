@@ -17,8 +17,7 @@ import (
 // last-move times parsed from its ticket files, keyed by board root. Cached
 // entries are checked against the files' mtime and size before use, so the
 // hot /state path does not reopen every ticket file on each poll while still
-// seeing edits made on disk. See REGRESSIONS.md: "Board state column_sort must
-// not rescan ticket files".
+// seeing edits made on disk.
 type columnSortCache struct {
 	mu     sync.Mutex
 	boards map[string]*columnSortState

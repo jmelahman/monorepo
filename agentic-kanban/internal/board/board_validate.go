@@ -160,8 +160,6 @@ func validateStaff(root string, staff []StaffAgent) error {
 // StaffBriefPath resolves a staff agent's brief_file under root. Brief files
 // come from board.json, so reject absolute paths, paths that escape root,
 // symlinks at any component, and targets that resolve outside root.
-//
-// See REGRESSIONS.md: "Staff brief files must not follow symlinks".
 func StaffBriefPath(root, rel string) (string, error) {
 	if strings.TrimSpace(rel) == "" {
 		return "", errors.New("brief_file is empty")

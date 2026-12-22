@@ -471,7 +471,6 @@ func agyTrackBanner(out *PlanUsage, lim AgyLimit, now time.Time) (resets *time.T
 // unchanged stale screen remains suppressed; only a banner seen on a new
 // screen occurrence is re-armed. New signatures while a limit is active
 // inherit the earliest known reset rather than pushing it later.
-// See REGRESSIONS.md: "Antigravity's context gauge is not plan quota".
 func MergeAgyScreenTracked(base *PlanUsage, limits []AgyLimit, now time.Time) (*PlanUsage, bool) {
 	if base == nil && len(limits) == 0 {
 		return nil, false

@@ -771,7 +771,6 @@ printf 'LGTM\nlate verdict\n'
 	}
 }
 
-// See REGRESSIONS.md: "Auto-review parses the reviewer's final verdict".
 func TestAutoReviewSendBackDropsTranscriptAndCapsFindings(t *testing.T) {
 	rec := &kanbantest.NoticeRecorder{}
 	a := newAutoReviewBoard(t, rec)

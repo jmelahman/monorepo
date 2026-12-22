@@ -127,8 +127,7 @@ var errBoardShellNoCheckout = errors.New("has no repo checkout for a shell")
 // read-write into the sandbox so zsh can lock and append history without
 // making $HOME or ~/.zsh_history writable. A board-specific ZDOTDIR wrapper
 // re-applies HISTFILE after the user's .zshrc, which may point it back at
-// ~/.zsh_history. See REGRESSIONS.md: "Terminal shell history must use a
-// writable bind".
+// ~/.zsh_history.
 func (d *Director) boardShellSandbox(ctx context.Context, boardID int64) (*sandbox.Sandbox, string, error) {
 	b, err := d.cfg.Store.GetBoard(ctx, boardID)
 	if err != nil {

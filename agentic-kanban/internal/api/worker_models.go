@@ -17,7 +17,6 @@ import (
 	"github.com/jmelahman/kanban/internal/kanbantoml"
 )
 
-// See REGRESSIONS.md: "Turnaround needs dispatch and observed intervals".
 func (h *handlers) recordWorkerDispatch(b *db.Board, t *db.Ticket, driver string, at time.Time) {
 	root := filesync.Root(b)
 	if root == "" {

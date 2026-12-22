@@ -19,7 +19,6 @@ export const COMPARE_MODES: { mode: CompareMode; label: string }[] = [
 // (row width - gaps) / columns, so the cards fill a row. A minimum width keeps
 // cards usable in a very narrow window, which then fits fewer columns than the
 // step asks for.
-// See REGRESSIONS.md: "Progress scale changes only the preview images".
 const GRID_COLUMNS = [5, 4, 3, 2, 1] as const;
 export const GRID_CARD_MIN_WIDTH = 120;
 export const GRID_CARD_GAP = 16;

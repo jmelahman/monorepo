@@ -81,8 +81,7 @@ func autoReviewReason(findings string) string {
 }
 
 // dropTranscriptLines removes the "$ cmd" lines a plain-text reviewer prints
-// for the shell commands it ran. See REGRESSIONS.md: "Auto-review parses the
-// reviewer's final verdict".
+// for the shell commands it ran.
 func dropTranscriptLines(lines []string) []string {
 	kept := lines[:0:0]
 	for _, l := range lines {

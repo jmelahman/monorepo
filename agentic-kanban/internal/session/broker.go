@@ -782,7 +782,6 @@ func (b *sessionPTY) handleDisconnect(oldClient *ptyhold.Client, err error) bool
 // them out to every attached client. If a detached holder connection drops
 // while the holder is still alive, it reconnects with replay instead of
 // shutting down the broker. On real exit it records the exit and shuts down.
-// See REGRESSIONS.md: "A dropped holder connection must not orphan a worker or start a second one".
 func (b *sessionPTY) readLoop() {
 	defer b.shutdown()
 	buf := make([]byte, 4096)
@@ -1010,7 +1009,6 @@ func resetsPrompt(p []byte) bool {
 // u, which ghostty-web sends once a TUI such as Claude Code enables it) or by
 // xterm's modifyOtherKeys (CSI 27;mods;code ~). The count is only an
 // estimate: the director's notice queue lets it go stale once input stops.
-// See REGRESSIONS.md: "A stuck typing count holds director notices".
 func trackTyping(cur int, p []byte) int {
 	for i := 0; i < len(p); i++ {
 		c := p[i]

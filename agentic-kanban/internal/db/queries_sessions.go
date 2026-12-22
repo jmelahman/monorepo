@@ -9,7 +9,7 @@ import (
 // Sessions
 
 // UpsertSession writes every column, so only a path that owns the whole row
-// may use it. See REGRESSIONS.md: "sessions row has multiple writers".
+// may use it. See REGRESSIONS.md: "`sessions` row has multiple writers".
 func (s *Store) UpsertSession(ctx context.Context, sess *Session) error {
 	if sess.ID == 0 {
 		res, err := s.db.ExecContext(ctx,
@@ -42,7 +42,6 @@ var ErrSessionInactive = errors.New("session is stopped or errored")
 // awaiting_perm) for a session. It refuses to change a stopped or errored
 // row: a late hook or activity report landing after Stop must not make a
 // session with no sandbox look active again.
-// See REGRESSIONS.md: "Late hook status must not resurrect a stopped session".
 func (s *Store) UpdateSessionStatus(ctx context.Context, id int64, status string) error {
 	res, err := s.db.ExecContext(ctx,
 		`UPDATE sessions SET status=? WHERE id=? AND status NOT IN (?, ?)`,
@@ -86,7 +85,7 @@ func (s *Store) MarkSessionError(ctx context.Context, id int64) error {
 // was created at. A nil value leaves the stored one alone, so Stop doesn't
 // erase what Start wrote.
 //
-// See REGRESSIONS.md: "sessions row has multiple writers".
+// See REGRESSIONS.md: "`sessions` row has multiple writers".
 func (s *Store) UpdateSessionLifecycle(ctx context.Context, id int64, status string, containerID *string, startedAt, stoppedAt *int64, workspaceFolder *string) error {
 	_, err := s.db.ExecContext(ctx,
 		`UPDATE sessions SET status=?, container_id=?, started_at=?, stopped_at=?, workspace_folder=COALESCE(?, workspace_folder) WHERE id=?`,

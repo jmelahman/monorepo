@@ -100,7 +100,6 @@ function DesktopStudio({
   // The director terminal only takes focus for a direct action, so actions
   // that open or switch to it set this one-shot request instead of the
   // terminal claiming focus whenever it connects or remounts.
-  // See REGRESSIONS.md: "Director terminal takes focus only for a direct action".
   const [directorFocusPending, setDirectorFocusPending] = useState(false);
   const requestDirectorFocus = useCallback(() => setDirectorFocusPending(true), []);
   const handleDirectorFocus = useCallback(() => setDirectorFocusPending(false), []);

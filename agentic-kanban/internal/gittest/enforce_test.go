@@ -148,10 +148,10 @@ func callsIsolateEnv(body *ast.BlockStmt) bool {
 	return found
 }
 
-// TestEveryTestPackageThatRunsGitIsolatesEnv enforces the rule in
-// REGRESSIONS.md: a package whose tests touch git must call IsolateEnv in
-// TestMain, or a pre-commit hook's GIT_DIR/GIT_INDEX_FILE can make its git
-// commands write into the checkout being committed to.
+// TestEveryTestPackageThatRunsGitIsolatesEnv enforces that a package whose
+// tests touch git calls IsolateEnv in TestMain, or a pre-commit hook's
+// GIT_DIR/GIT_INDEX_FILE can make its git commands write into the checkout
+// being committed to.
 func TestEveryTestPackageThatRunsGitIsolatesEnv(t *testing.T) {
 	root := filepath.Join("..", "..")
 	pkgs := scanTestPackages(t, root)
@@ -169,7 +169,7 @@ func TestEveryTestPackageThatRunsGitIsolatesEnv(t *testing.T) {
 		t.Fatal("scanner found no git-using test packages; repository scan is broken")
 	}
 	if len(missing) > 0 {
-		t.Fatalf("test packages run git without TestMain calling gittest.IsolateEnv (or kanbantest.IsolateEnv): %s; see REGRESSIONS.md \"Tests inherit the caller's git environment and gitconfig\"", strings.Join(missing, ", "))
+		t.Fatalf("test packages run git without TestMain calling gittest.IsolateEnv (or kanbantest.IsolateEnv): %s", strings.Join(missing, ", "))
 	}
 }
 

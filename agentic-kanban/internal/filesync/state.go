@@ -181,8 +181,6 @@ func (s *Syncer) stopSessionForTicket(ctx context.Context, ticketID int64) {
 
 // cleanupArchivedSessionForTicket removes the archived ticket's worktree and
 // branch when safe, only after the archive write succeeded.
-//
-// See REGRESSIONS.md: "Filesync archive cleanup follows the archive write".
 func (s *Syncer) cleanupArchivedSessionForTicket(ctx context.Context, ticketID int64) {
 	l := s.sessionLifecycle()
 	if l == nil {
@@ -222,7 +220,6 @@ var errStale = errors.New("the file changed during the sync")
 // left in the file (from Put, so post-derive fields like an inferred
 // reporter are exact), for the sync's snapshot; a removed file reports
 // wroteOK false.
-// See REGRESSIONS.md: "Filesync reporter backfill must not overwrite a newer ticket".
 func (s *Syncer) toFile(ctx context.Context, fs *board.Store, sl string, d state, dok bool, t db.Ticket, f state, fok bool) (state, bool, error) {
 	if !dok {
 		cur, err := fs.Get(sl)

@@ -78,7 +78,6 @@ func newWebHandler(backend *url.URL) http.Handler {
 			// SetURL rewrites Host to the backend's. Put the browser's back:
 			// the backend only accepts a PTY WebSocket whose Origin matches
 			// Host, and the browser's Origin names this server.
-			// See REGRESSIONS.md: "Proxying `/ws` must preserve `Host`".
 			pr.Out.Host = pr.In.Host
 			// Rewrite has already dropped the caller's own X-Forwarded-*
 			// headers; this records only the address we actually saw.

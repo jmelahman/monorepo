@@ -129,7 +129,6 @@ func ClassifyActivitySize(now time.Time, running bool, dbStatus, harnessID strin
 	// agy fires its Stop hook when a turn ends even while a background task is
 	// still running. Its footer keeps showing the task count or a spinner, so
 	// the worker is still working even if the hook reported idle.
-	// See REGRESSIONS.md: "agy's Stop hook fires while background tasks still run"
 	if harnessID == "agy" && AgyBackgroundTasksRunning(rawScreen) {
 		info.State = ActivityWorking
 		return info
@@ -302,7 +301,6 @@ var readyPromptMarkers = []string{
 // OpenCodeBusyLine checks one rendered status line for a live spinner or
 // interrupt hint. Old spinner frames remain in raw PTY history even after
 // OpenCode returns to its input prompt, so callers pass rendered screen lines.
-// See REGRESSIONS.md: "OpenCode can report finished during a spinner redraw"
 var (
 	opencodeInterruptRe   = regexp.MustCompile(`(?i)\besc\s+(?:to\s+)?interrupt\b`)
 	opencodeSpinnerBarRe  = regexp.MustCompile(`[⬝⬞▪▫■□]{3,}`)
@@ -321,7 +319,6 @@ func OpenCodeBusyLine(line string) bool {
 // IsSpinnerOrStatusLine reports whether line is a terminal spinner, progress
 // bar, box border, version badge, or TUI status-bar/footer line that should not
 // be used as the summary line of a worker notice.
-// See REGRESSIONS.md: "Old agent runs must not report finished after stop or switch"
 func IsSpinnerOrStatusLine(line string) bool {
 	trimmed := strings.TrimSpace(line)
 	if trimmed == "" {
@@ -515,9 +512,11 @@ func renderedPromptOverridesWorking(harnessID string) bool {
 // and arbitrary "> text" prefixes are not treated as prompts because an
 // approval option (" > 1. Yes, run command") starts with the same glyph.
 // OpenCode's post-turn screen has an empty composer without its home-screen
-// "Ask anything" placeholder, but shows its input footer and a completion line
-// with elapsed time; recognize both as idle prompts after the busy check.
-// See REGRESSIONS.md: "OpenCode completion footer misread as a permission wait"
+// "Ask anything" placeholder, but shows its input footer ("ctrl+p commands",
+// which can wrap onto two lines joined oldest-first) and a completion line
+// with elapsed time (e.g. "▣ Build · ... · 5m 59s · 189.2 tok/s"); recognize
+// both as idle prompts only after checking the bottom five lines for a spinner
+// or "esc [to] interrupt".
 func renderedIdlePromptIndex(harnessID string, lines []string) int {
 	limit := min(len(lines), renderedPromptLines)
 	for i, line := range lines[:limit] {

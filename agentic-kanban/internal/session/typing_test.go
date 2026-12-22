@@ -7,8 +7,7 @@ import "testing"
 // and ghostty-web in legacy mode send a bare CR, ESC or control byte; once a
 // TUI enables the kitty keyboard protocol ghostty-web encodes them as CSI u;
 // xterm's modifyOtherKeys uses CSI 27;mods;code ~. Each must leave no
-// pending typing behind. See REGRESSIONS.md: "A stuck typing count holds
-// director notices".
+// pending typing behind.
 func TestTrackTypingResetsOnSubmitAndClear(t *testing.T) {
 	cases := []struct {
 		name  string

@@ -294,7 +294,6 @@ CREATE INDEX release_runs_started ON release_runs (started_at DESC, id DESC);`)
 }
 
 // forgetReleaseSplits drops splits made by the git the image used to have.
-// See REGRESSIONS.md: "`git subtree split` differs before git 2.54"
 func forgetReleaseSplits(tx *sql.Tx) error {
 	if _, err := tx.Exec(`DELETE FROM release_splits`); err != nil {
 		return fmt.Errorf("delete release splits: %w", err)

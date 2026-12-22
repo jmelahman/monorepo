@@ -216,7 +216,6 @@ export function formatDuration(seconds: number): string {
   return m > 0 ? `${h}h ${m}m` : `${h}h`;
 }
 
-// See REGRESSIONS.md: "Claude usage freshness belongs to each limit".
 // Ties favor the shorter window, matching the native usage ring.
 function fullestWindow(plan: PlanUsage | undefined) {
   const windows = [

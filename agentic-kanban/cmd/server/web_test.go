@@ -146,7 +146,6 @@ func TestWebStreamsWithoutBuffering(t *testing.T) {
 // The backend guards its PTY WebSockets with session.CheckSameOrigin. Through
 // the proxy the browser's Origin names the front server, so the upgrade only
 // passes if the proxy forwards the browser's Host.
-// See REGRESSIONS.md: "Proxying `/ws` must preserve `Host`".
 func TestWebProxiesPTYWebSocket(t *testing.T) {
 	upgrader := websocket.Upgrader{CheckOrigin: session.CheckSameOrigin}
 	front := newProxiedBackend(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

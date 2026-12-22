@@ -30,7 +30,7 @@ func (o *filesOpts) attachCmd() *cobra.Command {
 		}
 		// The board's files are writable here, so this is the host: keep the
 		// copy in the data dir as the server would.
-		// See REGRESSIONS.md: "Ticket attachments must not live in a worktree".
+		// See REGRESSIONS.md: "Worktree locking, removal, and attachments".
 		if err := s.Lockable(); err != nil {
 			return board.Ticket{}, err
 		}

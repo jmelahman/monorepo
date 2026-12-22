@@ -57,8 +57,7 @@ type trendTicket struct {
 // aggregateTrends fills resp.Trends from the board files already loaded for
 // the report and the per-day series aggregateThroughput and aggregateWorkforce
 // computed, so it reads nothing new: one pass over the tickets in memory, never
-// a rescan per bucket. See REGRESSIONS.md: "Insights polling must not rescan
-// the board".
+// a rescan per bucket. See REGRESSIONS.md: "Insights reports are cached and built behind the request".
 func aggregateTrends(resp *InsightsResponse, files []insightsFileBoard, verdicts map[db.TicketKey][]db.Verdict, hours int, since, now time.Time) {
 	step := 1
 	resp.Trends.Bucket = "day"

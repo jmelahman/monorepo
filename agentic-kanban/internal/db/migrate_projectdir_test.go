@@ -11,7 +11,7 @@ import (
 // TestMigrate_BackfillProjectDir covers the one-time conversion of boards
 // whose mount_path was pointed at a subdirectory of their repo_path — the
 // closest thing to monorepo support before project_dir existed, and broken
-// in three ways (see REGRESSIONS.md).
+// in three ways.
 //
 // It fakes an older database by dropping the column migrate() adds, so the
 // reopen below takes exactly the upgrade path a real old DB takes.

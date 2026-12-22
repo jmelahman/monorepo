@@ -109,8 +109,6 @@ func (w Window) overlay(next Window) Window {
 }
 
 // MergePlans selects each limit independently, preserving rolling totals.
-// See REGRESSIONS.md: "Usage resets expire even on a cache hit".
-// See REGRESSIONS.md: "Claude usage freshness belongs to each limit".
 func MergePlans(base, overlay *PlanUsage, now time.Time) *PlanUsage {
 	if base == nil && overlay == nil {
 		return nil
@@ -164,7 +162,6 @@ func (p *PlanUsage) MarkStale(now, lastActivity time.Time) {
 	}
 }
 
-// See REGRESSIONS.md: "OpenCode reached limits outrank the footer".
 func (w Window) blocked(now time.Time) bool {
 	return w.Percent != nil && *w.Percent >= 100 && !w.expired(now)
 }
