@@ -334,6 +334,12 @@ function mixText(entries: [string, number][]): string {
   return entries.map(([name, n]) => `${name} ${n}`).join(", ");
 }
 
+/** A harness's working time is unknown before its turns were recorded. */
+function recordedNote(r: InsightsReport): string[] {
+  const since = r.time.recorded_since.map((h) => `${h.harness} ${h.since.slice(0, 10)}`);
+  return since.length === 0 ? [] : [`Worker turns recorded since: ${since.join(", ")}`];
+}
+
 /** Median working time, and the model and size mix behind the overall figures. */
 export function timeNotes(r: InsightsReport): string[] {
   const { all, previous } = r.time;
@@ -349,6 +355,7 @@ export function timeNotes(r: InsightsReport): string[] {
     `Median working ${working} (${all.working_tickets} of ${countWord(all.tickets, "ticket", "tickets")} timed)`,
     `Models: ${withWas(models(all), was ? models(previous) : null)}`,
     `Sizes: ${withWas(sizes(all), was ? sizes(previous) : null)}`,
+    ...recordedNote(r),
   ];
 }
 

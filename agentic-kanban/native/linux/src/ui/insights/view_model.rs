@@ -455,7 +455,7 @@ pub fn time_notes(resp: &InsightsResponse) -> Vec<String> {
         duration_text(all.summary.median_working_seconds),
         was.then(|| duration_text(previous.summary.median_working_seconds)),
     );
-    vec![
+    let mut notes = vec![
         format!(
             "Median working {working} ({} of {} timed)",
             all.summary.working_tickets,
@@ -469,7 +469,18 @@ pub fn time_notes(resp: &InsightsResponse) -> Vec<String> {
             "Sizes: {}",
             with_was(sizes(all), was.then(|| sizes(previous)))
         ),
-    ]
+    ];
+    // A harness's working time is unknown before its turns were recorded.
+    let since = resp
+        .time
+        .recorded_since
+        .iter()
+        .map(|h| format!("{} {}", h.harness, h.since.get(..10).unwrap_or(&h.since)))
+        .collect::<Vec<_>>();
+    if !since.is_empty() {
+        notes.push(format!("Worker turns recorded since: {}", since.join(", ")));
+    }
+    notes
 }
 
 /// The time table's columns: header and what it means.

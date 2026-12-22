@@ -33,9 +33,11 @@ Both clients show the same page, computed from one shared fixture:
   working, queued for a job, job running, waiting for you or a harness limit,
   waiting for review and **unknown**, each beside the share it had the window
   before. Below it are the median working time and the mix of models and
-  sizes, without which the overall figures can't be compared. Only Codex and
-  OpenCode record worker turns, so Claude and Antigravity working time is
-  unknown.
+  sizes, without which the overall figures can't be compared, and the date
+  from which each harness's worker turns have been recorded. Claude and
+  Antigravity turns come from their hooks: a turn that was interrupted or
+  lost ends at its last report, so some working time stays unknown, as does
+  time at a Claude permission prompt.
 - **Time by model and size**: one row per board, model and size with at least
   5 tickets, with the window before beside each figure. A higher **Working**
   figure at the same size means the model got slower; more tickets in the

@@ -437,7 +437,11 @@
       "hidden_tickets": 4,
       "unsized_tickets": 2,
       "unknown_model_tickets": 6,
-      "mixed_model_tickets": 0
+      "mixed_model_tickets": 0,
+      "recorded_since": [
+        { "harness": "claude", "since": "2026-12-01T00:00:00Z" },
+        { "harness": "codex", "since": "2026-11-02T00:00:00Z" }
+      ]
     }
   },
   "expected": {
@@ -662,7 +666,8 @@
       "notes": [
         "Median working 12m · was 11m (9 of 24 tickets timed)",
         "Models: model-a 18, unknown 6 · was model-a 20",
-        "Sizes: S 10, M 12, unsized 2 · was S 20"
+        "Sizes: S 10, M 12, unsized 2 · was S 20",
+        "Worker turns recorded since: claude 2026-12-01, codex 2026-11-02"
       ],
       "columns": [
         "Board",

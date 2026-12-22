@@ -226,6 +226,13 @@ pub struct InsightsTimeGroup {
     pub previous: Option<InsightsTimeSummary>,
 }
 
+#[derive(Debug, Clone, Default, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct InsightsRecordedSince {
+    pub harness: String,
+    pub since: String,
+}
+
 /// The time section of `GET /api/insights`.
 #[derive(Debug, Clone, Default, Deserialize, PartialEq)]
 #[serde(default)]
@@ -238,6 +245,8 @@ pub struct InsightsTime {
     pub unsized_tickets: i64,
     pub unknown_model_tickets: i64,
     pub mixed_model_tickets: i64,
+    /// From when each harness's worker turns have been recorded.
+    pub recorded_since: Vec<InsightsRecordedSince>,
 }
 
 #[derive(Debug, Clone, Default, Deserialize, PartialEq)]

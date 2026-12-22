@@ -62,6 +62,8 @@ type InsightsTime = {
   unsized_tickets: number;
   unknown_model_tickets: number;
   mixed_model_tickets: number;
+  /** From when each harness's worker turns have been recorded. */
+  recorded_since: { harness: string; since: string }[];
 };
 
 /** Quality figures of a group of landed tickets. */
@@ -174,6 +176,7 @@ function normalizeTime(raw: Partial<InsightsTime>): InsightsTime {
     unsized_tickets: raw.unsized_tickets ?? 0,
     unknown_model_tickets: raw.unknown_model_tickets ?? 0,
     mixed_model_tickets: raw.mixed_model_tickets ?? 0,
+    recorded_since: raw.recorded_since ?? [],
   };
 }
 
