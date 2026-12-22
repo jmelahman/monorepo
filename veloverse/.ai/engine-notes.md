@@ -99,7 +99,7 @@ No routine releases: the storybook is the QA channel. Package only when the user
   populated HISM trees; GPUSceneInstanceCount in the CSV includes the rest of the scene too.
 - For comparing frame times (down to 1 ms on High), use interleaved paired runs rather than
   back-to-back batches:
-  - `scripts/bench_ab.sh TAG [--reps 3] [--scenes "harbor:900 vael:33700"] [--quality 3] [--frames 600] [--skip 300] [--limit 1.0] [--a-args "..."] [--b-args "..."] [--a-cvars "..."] [--b-cvars "..."] [--no-build]`
+  - `scripts/bench_ab.sh TAG [--reps 3] [--scenes harbor:900,vael:33700] [--quality 3] [--frames 600] [--skip 300] [--limit 1.0] [--a-args "..."] [--b-args "..."] [--a-cvars "..."] [--b-cvars "..."] [--no-build]`
     runs `A B A B ...` per scene on fixed-step `-Benchmark -FPS=24` rides, records sidecar
     `<run>.telemetry.jsonl` (GPU clock, power state, temp, VRAM/GTT, GPU busy, CPU load/util/freq,
     available RAM) beside every CSV, deletes frame PNGs after each run, and writes `manifest.json`,

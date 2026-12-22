@@ -372,7 +372,7 @@ PY
             "--reps",
             "2",
             "--scenes",
-            "harbor:900 vael:33700",
+            "harbor:900,vael:33700",
             "--skip",
             "5",
             "--limit",

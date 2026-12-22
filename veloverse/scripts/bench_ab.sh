@@ -8,7 +8,7 @@
 #
 # Options:
 #   --reps N              number of A/B pairs per scene (default: 3)
-#   --scenes "S:M ..."    space-separated scene:start_metres pairs (default: "harbor:900 vael:33700")
+#   --scenes "S:M,..."    comma- or space-separated scene:start_metres pairs (default: "harbor:900,vael:33700")
 #   --quality N           -RideQuality preset (default: 3, High)
 #   --frames N            -csvCaptureFrames count (default: 600)
 #   --fps N               fixed -Benchmark -FPS rate (default: 24)
@@ -33,7 +33,7 @@ ue_require_vv "$0" "$@"
 
 tag=
 reps=3
-scenes="harbor:900 vael:33700"
+scenes="harbor:900,vael:33700"
 quality=3
 frames=600
 fps=24
@@ -186,7 +186,7 @@ Path(path).write_text(json.dumps({
 }, indent=2) + "\n", encoding="utf-8")
 PY
 
-read -ra scene_list <<<"$scenes"
+read -ra scene_list <<<"${scenes//,/ }"
 a_extra=()
 [ -z "$a_args" ] || read -ra a_extra <<<"$a_args"
 b_extra=()
