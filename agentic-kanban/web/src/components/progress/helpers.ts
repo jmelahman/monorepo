@@ -154,12 +154,81 @@ export function isBackKey(
   return e.key === "Escape" || e.key === "Backspace";
 }
 
+// Fixed server-side thumbnail width buckets (matches internal/api/thumbs.go).
+export const THUMB_WIDTHS = [160, 320, 640, 960, 1280] as const;
+
+// Number of camera groups rendered per batch in the overview grid.
+export const GRID_BATCH_SIZE = 16;
+
+// Fixed CSS widths for the sidebar thumbnail (w-16) and filmstrip frame (w-44).
+export const SIDEBAR_THUMB_CSS_WIDTH = 64;
+export const FILMSTRIP_THUMB_CSS_WIDTH = 176;
+
+function devicePixelRatioOrOne(dpr?: number): number {
+  if (typeof dpr === "number" && Number.isFinite(dpr) && dpr > 0) return dpr;
+  if (typeof window !== "undefined" && Number.isFinite(window.devicePixelRatio)) {
+    return Math.max(1, window.devicePixelRatio);
+  }
+  return 1;
+}
+
+// thumbBucket picks the smallest fixed server width bucket that stays sharp
+// for an image rendered at cssWidth on the given device pixel ratio.
+export function thumbBucket(cssWidth: number, dpr?: number): number {
+  const needed = Math.ceil(Math.max(1, cssWidth) * devicePixelRatioOrOne(dpr));
+  for (const w of THUMB_WIDTHS) {
+    if (needed <= w) return w;
+  }
+  return THUMB_WIDTHS[THUMB_WIDTHS.length - 1];
+}
+
+// initialVisibleGroups ensures the first batch is shown while also revealing
+// lastIdx when returning from a camera opened via the sidebar.
+export function initialVisibleGroups(
+  total: number,
+  lastIdx: number,
+  batchSize: number = GRID_BATCH_SIZE,
+): number {
+  const target = Math.max(batchSize, lastIdx >= 0 ? lastIdx + 1 : batchSize);
+  return Math.min(total, target);
+}
+
+// gridCardImageCssWidth estimates the rendered CSS width of one still inside a
+// camera grid card, matching the Tailwind layout in Cameras.tsx (p-3 + border,
+// gap-2 for side-by-side pairs at zoom 0).
+export function gridCardImageCssWidth(
+  containerWidth: number,
+  columns: number,
+  paired: boolean,
+  gap: number = 16,
+): number {
+  const cols = Math.max(1, columns);
+  const avail = Math.max(120, containerWidth);
+  const cardWidth = Math.max(120, (avail - (cols - 1) * gap) / cols);
+  // Card has p-3 (12px each side) + 1px border each side = 26px.
+  const inner = Math.max(64, cardWidth - 26);
+  return paired ? Math.max(32, (inner - 8) / 2) : inner;
+}
+
+function versionToken(item: BoardProgressStill): string {
+  return item.still.hash || stillKey(item);
+}
+
 // Attachment URLs are indexed, so a deletion can move a different still to
-// the same URL. Include caption and version as well as the added time: two
-// stills can be attached within the same second.
+// the same URL. Prefer the server's content hash so unchanged originals and
+// thumbnails can be cached immutably while replaced/shifted stills never reuse
+// a stale entry.
 export function stillUrl(item: BoardProgressStill): string {
   const url = attachmentUrl(item.boardId, item.still.slug, item.still.index);
-  return `${url}?v=${encodeURIComponent(stillKey(item))}`;
+  return `${url}?v=${encodeURIComponent(versionToken(item))}`;
+}
+
+// stillThumbUrl returns the downscaled thumbnail URL for a still rendered at
+// cssWidth logical pixels (sharp for the current devicePixelRatio).
+export function stillThumbUrl(item: BoardProgressStill, cssWidth: number, dpr?: number): string {
+  const url = attachmentUrl(item.boardId, item.still.slug, item.still.index);
+  const w = thumbBucket(cssWidth, dpr);
+  return `${url}?w=${w}&v=${encodeURIComponent(versionToken(item))}`;
 }
 
 // Attachment indices are ticket-wide and shift on delete. Delete highest

@@ -2,12 +2,17 @@ import { describe, expect, test } from "bun:test";
 import type { ProgressStill } from "@/api/client";
 import {
   formatShortDate,
+  gridCardImageCssWidth,
   groupByCaption,
+  initialVisibleGroups,
   stillKey,
+  stillThumbUrl,
+  stillUrl,
+  thumbBucket,
   versionLabel,
   visibleStills,
   type BoardProgressStill,
-} from "@/components/ProgressView";
+} from "@/components/progress/helpers";
 
 function still(overrides: Partial<ProgressStill> = {}): ProgressStill {
   return {
@@ -80,5 +85,37 @@ describe("Progress helpers", () => {
     expect(formatShortDate("2026-12-15T20:10:00Z")).toBe("Dec 15, 2026");
     expect(formatShortDate("2026-01-05")).toBe("Jan 5, 2026");
     expect(formatShortDate("not-a-date")).toBe("");
+  });
+
+  test("thumbBucket picks the smallest bucket that covers cssWidth * dpr", () => {
+    expect(thumbBucket(64, 1)).toBe(160);
+    expect(thumbBucket(64, 2)).toBe(160);
+    expect(thumbBucket(64, 3)).toBe(320);
+    expect(thumbBucket(176, 1)).toBe(320);
+    expect(thumbBucket(176, 2)).toBe(640);
+    expect(thumbBucket(244, 1)).toBe(320);
+    expect(thumbBucket(244, 2)).toBe(640);
+    expect(thumbBucket(700, 2)).toBe(1280);
+  });
+
+  test("stillUrl and stillThumbUrl prefer content hash and request width bucket", () => {
+    const hashed = boardStill(1, { slug: "coast", index: 2, hash: "abc123def456" });
+    expect(stillUrl(hashed)).toBe("/api/boards/1/files/coast/attachments/2?v=abc123def456");
+    expect(stillThumbUrl(hashed, 64, 1)).toBe(
+      "/api/boards/1/files/coast/attachments/2?w=160&v=abc123def456",
+    );
+    expect(stillThumbUrl(hashed, 240, 2)).toBe(
+      "/api/boards/1/files/coast/attachments/2?w=640&v=abc123def456",
+    );
+    const unhashed = boardStill(1, { slug: "coast", index: 2 });
+    expect(stillThumbUrl(unhashed, 176, 1)).toContain("?w=320&v=");
+  });
+
+  test("initialVisibleGroups and gridCardImageCssWidth size batches and tiles", () => {
+    expect(initialVisibleGroups(50, -1, 16)).toBe(16);
+    expect(initialVisibleGroups(50, 24, 16)).toBe(25);
+    expect(initialVisibleGroups(8, -1, 16)).toBe(8);
+    expect(gridCardImageCssWidth(1100, 4, false, 16)).toBeGreaterThan(200);
+    expect(gridCardImageCssWidth(1100, 5, true, 16)).toBeLessThan(120);
   });
 });

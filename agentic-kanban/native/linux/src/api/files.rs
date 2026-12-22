@@ -84,3 +84,45 @@ pub fn attachment_path(board_id: i64, slug: &str, index: usize) -> String {
     let encoded: String = url::form_urlencoded::byte_serialize(slug.as_bytes()).collect();
     format!("/api/boards/{board_id}/files/{encoded}/attachments/{index}")
 }
+
+/// Fixed server-side thumbnail width buckets (matches `internal/api/thumbs.go`).
+pub const THUMB_WIDTHS: [u32; 5] = [160, 320, 640, 960, 1280];
+
+/// Picks the smallest fixed server width bucket covering `needed_px`.
+pub fn thumb_bucket(needed_px: u32) -> u32 {
+    for &w in &THUMB_WIDTHS {
+        if needed_px <= w {
+            return w;
+        }
+    }
+    THUMB_WIDTHS[THUMB_WIDTHS.len() - 1]
+}
+
+/// Attachment path with optional content hash (`?v=`) for immutable caching.
+pub fn attachment_versioned_path(board_id: i64, slug: &str, index: usize, hash: &str) -> String {
+    let base = attachment_path(board_id, slug, index);
+    if hash.is_empty() {
+        base
+    } else {
+        let encoded: String = url::form_urlencoded::byte_serialize(hash.as_bytes()).collect();
+        format!("{base}?v={encoded}")
+    }
+}
+
+/// Downscaled attachment thumbnail path (`?w=<bucket>[&v=<hash>]`).
+pub fn attachment_thumb_path(
+    board_id: i64,
+    slug: &str,
+    index: usize,
+    needed_px: u32,
+    hash: &str,
+) -> String {
+    let base = attachment_path(board_id, slug, index);
+    let w = thumb_bucket(needed_px.max(1));
+    if hash.is_empty() {
+        format!("{base}?w={w}")
+    } else {
+        let encoded: String = url::form_urlencoded::byte_serialize(hash.as_bytes()).collect();
+        format!("{base}?w={w}&v={encoded}")
+    }
+}

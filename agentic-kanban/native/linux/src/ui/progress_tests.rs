@@ -211,6 +211,9 @@ mod progress {
                 caption: caption.to_string(),
                 group: group.to_string(),
                 added: "2026-12-15T20:10:00Z".to_string(),
+                width: None,
+                height: None,
+                hash: String::new(),
             },
         }
     }

@@ -113,6 +113,9 @@ export type ProgressStill = {
   caption: string;
   group?: string;
   added: string;
+  width?: number;
+  height?: number;
+  hash?: string;
 };
 
 export const ticketsApi = {

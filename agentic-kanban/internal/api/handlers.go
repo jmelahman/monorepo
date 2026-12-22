@@ -72,6 +72,7 @@ type handlers struct {
 	sessions    *session.Manager
 	hooks       *hooks.Runner
 	config      *config.Config
+	thumbs      *thumbCache
 	tasks       *tasks.Runner
 	bus         *EventBus
 	build       BuildInfo

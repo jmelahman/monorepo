@@ -89,6 +89,9 @@ test("Progress cards fit their still, max scale keeps one column, and bulk delet
           added: expect.any(String),
           slug,
           title: "Progress stills",
+          width: 4,
+          height: 3,
+          hash: expect.stringMatching(/^[0-9a-f]{12}$/),
         },
       ]);
     await progress.openCamera(single);

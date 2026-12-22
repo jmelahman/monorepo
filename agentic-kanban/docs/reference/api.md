@@ -664,9 +664,9 @@ Lists the board's `.board/` tickets and any broken ticket files as `{ "tickets",
 
 Returns the ticket's `.board/` file with its `slug`, database `id` and `active_session_id` when one exists: notes, attachments, `needs_user` and history included. See [Ticket files](/guide/board-files#ticket-files).
 
-### `GET /api/boards/{id}/files/{slug}/attachments/{n}`
+### `GET /api/boards/{id}/files/{slug}/attachments/{n}[?w=<px>&v=<hash>]`
 
-Serves the bytes of the ticket's attachment at index `n`. Only regular files ending in `.png`, `.jpg`, `.jpeg`, `.webp` or `.gif` are served. Others return 403.
+Serves the bytes of the ticket's attachment at index `n`. Only regular files ending in `.png`, `.jpg`, `.jpeg`, `.webp` or `.gif` are served. Others return 403. When `w` is given (a positive integer; non-numeric or `<= 0` returns 400), the server snaps up to the smallest fixed bucket (`160`, `320`, `640`, `960`, `1280`) and serves a cached downscaled thumbnail without upscaling; widths above `1280`, images already `<= w`, GIFs, WebP and undecodable or oversized images fall back to the original. When `v` matches the file's current content `hash`, the response is cached long-term (`private, max-age=31536000, immutable`); otherwise it uses `private, max-age=60`.
 
 ### `DELETE /api/boards/{id}/files/{slug}/attachments/{n}[?as=<actor>]`
 
@@ -674,7 +674,7 @@ Removes the ticket's attachment at index `n`, as `detach` does (a `detached` his
 
 ### `GET /api/boards/{id}/progress?caption=<caption>`
 
-Lists the captioned image attachments across the board's tickets, archived ones included, oldest first: `[{ "slug", "title", "index", "caption", "group", "added" }]`. `index` is the attachment's index for the route above. `caption` keeps only those with that caption, ignoring case. Attachments whose file no longer exists are left out; the ticket still lists them.
+Lists the captioned image attachments across the board's tickets, archived ones included, oldest first: `[{ "slug", "title", "index", "caption", "group", "added", "width", "height", "hash" }]`. `index` is the attachment's index for the route above; `width`, `height` and `hash` (content token for `?v=`) are omitted when unavailable. `caption` keeps only those with that caption, ignoring case. Attachments whose file no longer exists are left out; the ticket still lists them.
 
 ### `GET /api/boards/{id}/research`
 

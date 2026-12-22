@@ -63,6 +63,27 @@ func (s Store) Contains(path string) bool {
 	return s.Dir != "" && Within(s.Dir, path)
 }
 
+// ContentHash returns the 12-hex-character SHA-256 prefix encoded in a stored
+// attachment's filename, or "" when path is not in the store or does not match
+// the store's <hash>-<name> naming convention.
+func (s Store) ContentHash(path string) string {
+	if !s.Contains(path) {
+		return ""
+	}
+	base := filepath.Base(path)
+	if len(base) < 13 || base[12] != '-' {
+		return ""
+	}
+	prefix := base[:12]
+	for i := range len(prefix) {
+		c := prefix[i]
+		if (c < '0' || c > '9') && (c < 'a' || c > 'f') {
+			return ""
+		}
+	}
+	return prefix
+}
+
 var unsafeKey = regexp.MustCompile(`[^A-Za-z0-9._-]+`)
 
 // Key turns a board id or name into a directory name.

@@ -128,13 +128,17 @@ impl StudioWindow {
         drop(st);
         let cache = self.image_cache.borrow();
         drop_missing_stills(out, |path| {
-            matches!(
-                cache.get(path),
-                Some(ImageCacheEntry::Failed {
-                    message: IMAGE_MISSING,
-                    ..
-                })
-            )
+            cache.iter().any(|(cached_path, entry)| {
+                let base = cached_path.split('?').next().unwrap_or(cached_path);
+                base == path
+                    && matches!(
+                        entry,
+                        ImageCacheEntry::Failed {
+                            message: IMAGE_MISSING,
+                            ..
+                        }
+                    )
+            })
         })
     }
 
@@ -871,7 +875,8 @@ impl StudioWindow {
         let prefix = attachment_path(board_id, slug, 0);
         let prefix = prefix.trim_end_matches('0');
         self.image_cache.borrow_mut().retain(|path, _| {
-            path.strip_prefix(prefix)
+            let base = path.split('?').next().unwrap_or(path);
+            base.strip_prefix(prefix)
                 .and_then(|n| n.parse::<usize>().ok())
                 .is_none_or(|n| n < index)
         });

@@ -1,6 +1,12 @@
 import { useEffect, useRef } from "react";
 import { StillCheckbox, stillSelectedClass, useStillSelect } from "./Selection";
-import { type BoardProgressStill, stillKey, stillUrl, versionLabel } from "./helpers";
+import {
+  type BoardProgressStill,
+  FILMSTRIP_THUMB_CSS_WIDTH,
+  stillKey,
+  stillThumbUrl,
+  versionLabel,
+} from "./helpers";
 
 export function VersionPicker({
   label,
@@ -106,9 +112,10 @@ function FilmstripFrame({
       >
         <div className="aspect-video w-full overflow-hidden bg-[#0a0a0a]">
           <img
-            src={stillUrl(item)}
+            src={stillThumbUrl(item, FILMSTRIP_THUMB_CSS_WIDTH)}
             alt={`${item.still.caption} (${vName})`}
             loading="lazy"
+            decoding="async"
             onError={() => onBroken(item)}
             className="h-full w-full object-contain"
           />

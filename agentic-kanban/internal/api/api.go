@@ -103,9 +103,14 @@ func NewMux(d Deps) http.Handler {
 	if d.UsageNow == nil {
 		d.UsageNow = time.Now
 	}
+	var dataDir string
+	if d.Config != nil {
+		dataDir = d.Config.DataDir
+	}
 	h := &handlers{
 		insightsCache:    insightsCache{ctx: d.Context},
 		quotas:           usageCache{ctx: d.Context, now: d.UsageNow},
+		thumbs:           newThumbCache(dataDir),
 		push:             pushSvc,
 		store:            d.Store,
 		sessions:         d.Sessions,

@@ -126,6 +126,23 @@ mod tests {
             attachment_path(4, "coast-pass", 2),
             "/api/boards/4/files/coast-pass/attachments/2"
         );
+        assert_eq!(
+            attachment_versioned_path(4, "coast-pass", 2, ""),
+            "/api/boards/4/files/coast-pass/attachments/2"
+        );
+        assert_eq!(
+            attachment_versioned_path(4, "coast-pass", 2, "abc123def456"),
+            "/api/boards/4/files/coast-pass/attachments/2?v=abc123def456"
+        );
+        assert_eq!(thumb_bucket(64), 160);
+        assert_eq!(thumb_bucket(176), 320);
+        assert_eq!(thumb_bucket(352), 640);
+        assert_eq!(thumb_bucket(800), 960);
+        assert_eq!(thumb_bucket(2000), 1280);
+        assert_eq!(
+            attachment_thumb_path(4, "coast-pass", 2, 176, "abc123def456"),
+            "/api/boards/4/files/coast-pass/attachments/2?w=320&v=abc123def456"
+        );
 
         let job: Job = serde_json::from_str(
             r#"{

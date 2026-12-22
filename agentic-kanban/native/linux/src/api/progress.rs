@@ -10,4 +10,10 @@ pub struct ProgressStill {
     pub group: String,
     #[serde(default)]
     pub added: String,
+    #[serde(default)]
+    pub width: Option<u32>,
+    #[serde(default)]
+    pub height: Option<u32>,
+    #[serde(default)]
+    pub hash: String,
 }

@@ -1,11 +1,20 @@
-import { useEffect, useRef } from "react";
-import { overviewCardBasis, pairPreviewLayout } from "../progressCompare";
+import { useEffect, useRef, useState } from "react";
+import {
+  GRID_CARD_GAP,
+  overviewCardBasis,
+  pairPreviewLayout,
+  previewColumns,
+} from "../progressCompare";
 import { StillCheckbox, stillSelectedClass, useStillSelect } from "./Selection";
 import {
   type BoardProgressStill,
   type CaptionGroup,
+  GRID_BATCH_SIZE,
+  gridCardImageCssWidth,
+  initialVisibleGroups,
+  SIDEBAR_THUMB_CSS_WIDTH,
   stillKey,
-  stillUrl,
+  stillThumbUrl,
   versionLabel,
 } from "./helpers";
 
@@ -56,9 +65,10 @@ export function CameraSidebar({
                 tile={
                   latest && (
                     <img
-                      src={stillUrl(latest)}
+                      src={stillThumbUrl(latest, SIDEBAR_THUMB_CSS_WIDTH)}
                       alt=""
                       loading="lazy"
+                      decoding="async"
                       onError={() => onBroken(latest)}
                       className="h-full w-full object-contain"
                     />
@@ -108,8 +118,9 @@ function SidebarRow({
   );
 }
 
-// CameraGrid pairs every camera's first and latest versions. The
-// camera last left is outlined and scrolled into view.
+// CameraGrid pairs every camera's first and latest versions, rendered newest
+// first in batches so large boards open quickly. The camera last left is
+// always included, outlined, and scrolled into view.
 export function CameraGrid({
   groups,
   lastKey,
@@ -124,22 +135,83 @@ export function CameraGrid({
   zoom: number;
 }) {
   const lastRef = useRef<HTMLButtonElement>(null);
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const listRef = useRef<HTMLUListElement>(null);
+  const sentinelRef = useRef<HTMLDivElement>(null);
+  const lastIdx = lastKey != null ? groups.findIndex((g) => g.key === lastKey) : -1;
+  const [visibleCount, setVisibleCount] = useState(() =>
+    initialVisibleGroups(groups.length, lastIdx),
+  );
+  // Derive an expanded count when returning from a camera past the current batch.
+  const effectiveVisible = Math.min(groups.length, Math.max(visibleCount, lastIdx + 1));
+  const [gridWidth, setGridWidth] = useState(() =>
+    typeof window !== "undefined" && window.innerWidth > 0
+      ? Math.max(320, window.innerWidth - 296)
+      : 1100,
+  );
+
   useEffect(() => {
     lastRef.current?.scrollIntoView?.({ block: "nearest" });
     lastRef.current?.focus({ preventScroll: true });
   }, []);
+
+  useEffect(() => {
+    const el = listRef.current;
+    if (!el) return;
+    const measure = () => {
+      const w = el.clientWidth;
+      if (w > 0) setGridWidth(w);
+    };
+    measure();
+    const ro = new ResizeObserver(measure);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+
+  const remaining = Math.max(0, groups.length - effectiveVisible);
+  useEffect(() => {
+    if (remaining <= 0) return;
+    const sentinel = sentinelRef.current;
+    const root = scrollRef.current;
+    if (!sentinel || !root || typeof IntersectionObserver === "undefined") return;
+    const io = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((e) => e.isIntersecting)) {
+          setVisibleCount((c) =>
+            Math.min(groups.length, Math.max(c, effectiveVisible) + GRID_BATCH_SIZE),
+          );
+        }
+      },
+      { root, rootMargin: "400px" },
+    );
+    io.observe(sentinel);
+    return () => io.disconnect();
+  }, [effectiveVisible, groups.length, remaining]);
+
+  const shownGroups = groups.slice(0, effectiveVisible);
+  const columns = previewColumns(zoom);
+
   return (
-    <div className="col-start-2 row-start-2 flex min-w-0 flex-col gap-4 overflow-y-auto px-7 py-6 [scrollbar-gutter:stable]">
+    <div
+      ref={scrollRef}
+      className="col-start-2 row-start-2 flex min-w-0 flex-col gap-4 overflow-y-auto px-7 py-6 [scrollbar-gutter:stable]"
+    >
       <div className="flex flex-wrap items-baseline gap-3.5">
         <h1 className="m-0 text-[20px] font-medium text-fg">Progress</h1>
         <span className="ml-auto font-mono text-[12px] text-fg-dim">
           {plural(groups.length, "camera", "cameras")}
         </span>
       </div>
-      <ul aria-label="Camera cards" className="m-0 flex list-none flex-wrap items-start gap-4 p-0">
-        {groups.map((g) => {
+      <ul
+        ref={listRef}
+        aria-label="Camera cards"
+        className="m-0 flex list-none flex-wrap items-start gap-4 p-0"
+      >
+        {shownGroups.map((g) => {
           const indices = g.items.length > 1 ? [0, g.items.length - 1] : [0];
+          const paired = zoom === 0 && indices.length === 2;
           const layout = pairPreviewLayout(zoom, indices.length === 2);
+          const thumbCssWidth = gridCardImageCssWidth(gridWidth, columns, paired, GRID_CARD_GAP);
           const isLast = g.key === lastKey;
           return (
             <li
@@ -175,6 +247,7 @@ export function CameraGrid({
                       version={versionLabel(g.items[idx].still, idx)}
                       label={idx === 0 && indices.length > 1 ? "first" : "latest"}
                       camera={g.label}
+                      thumbCssWidth={thumbCssWidth}
                       onOpen={() => onOpen(g.key)}
                       onBroken={onBroken}
                     />
@@ -185,17 +258,31 @@ export function CameraGrid({
           );
         })}
       </ul>
+      {remaining > 0 && (
+        <div ref={sentinelRef} className="flex justify-center py-2">
+          <button
+            type="button"
+            onClick={() => setVisibleCount((c) => Math.min(groups.length, c + GRID_BATCH_SIZE))}
+            className="h-8 border border-border-strong bg-surface px-4 font-mono text-[12px] text-fg hover:border-fg"
+          >
+            Show more ({remaining} remaining)
+          </button>
+        </div>
+      )}
     </div>
   );
 }
 
-// One still box in the overview: in select mode a click anywhere on it
-// toggles the still; otherwise the box's overlay button opens the camera.
+// One still box in the overview: reserves its aspect ratio before the image
+// arrives so tiles never jump and lazy loading only fetches near-screen items.
+// In select mode a click anywhere on it toggles the still; otherwise the box's
+// overlay button opens the camera.
 function GridStill({
   item,
   version,
   label,
   camera,
+  thumbCssWidth,
   onOpen,
   onBroken,
 }: {
@@ -203,26 +290,42 @@ function GridStill({
   version: string;
   label: string;
   camera: string;
+  thumbCssWidth: number;
   onOpen: () => void;
   onBroken: (item: BoardProgressStill) => void;
 }) {
   const { selecting, selected, onClick } = useStillSelect(item);
+  const serverW = item.still.width && item.still.width > 0 ? item.still.width : undefined;
+  const serverH = item.still.height && item.still.height > 0 ? item.still.height : undefined;
+  const [loadedRatio, setLoadedRatio] = useState<string | null>(null);
+  const aspectRatio = serverW && serverH ? `${serverW} / ${serverH}` : (loadedRatio ?? "16 / 9");
   return (
     // The whole card is a click target for the pointer; the checkbox on it
     // is the keyboard path, so the card is deliberately not focusable.
     // eslint-disable-next-line jsx-a11y/click-events-have-key-events, jsx-a11y/no-static-element-interactions
     <span
       onClick={onClick}
-      className={`relative flex min-w-0 overflow-hidden bg-[#0a0a0a] ${
+      style={{ aspectRatio }}
+      className={`relative flex w-full min-w-0 overflow-hidden bg-[#0a0a0a] ${
         selecting ? "cursor-pointer" : ""
       } ${selected ? stillSelectedClass : ""}`}
     >
       <img
-        src={stillUrl(item)}
+        src={stillThumbUrl(item, thumbCssWidth)}
         alt={`${camera} (${version})`}
+        width={serverW}
+        height={serverH}
         loading="lazy"
+        decoding="async"
+        onLoad={(e) => {
+          if (serverW && serverH) return;
+          const img = e.currentTarget;
+          if (img.naturalWidth > 0 && img.naturalHeight > 0) {
+            setLoadedRatio(`${img.naturalWidth} / ${img.naturalHeight}`);
+          }
+        }}
         onError={() => onBroken(item)}
-        className="block h-auto w-full object-contain"
+        className="block h-full w-full object-contain"
       />
       {selecting ? (
         <StillCheckbox item={item} version={version} />

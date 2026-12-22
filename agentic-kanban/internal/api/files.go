@@ -287,6 +287,9 @@ type ProgressStill struct {
 	Caption string    `json:"caption"`
 	Group   string    `json:"group,omitempty"`
 	Added   time.Time `json:"added"`
+	Width   int       `json:"width,omitempty"`
+	Height  int       `json:"height,omitempty"`
+	Hash    string    `json:"hash,omitempty"`
 }
 
 // boardProgress lists captioned image attachments across all of a board's
@@ -304,6 +307,7 @@ func (h *handlers) boardProgress(w http.ResponseWriter, r *http.Request) {
 		h.httpError(w, err, http.StatusInternalServerError)
 		return
 	}
+	store := h.attachments()
 	wantCaption := strings.TrimSpace(r.URL.Query().Get("caption"))
 	out := []ProgressStill{}
 	for _, t := range tickets {
@@ -321,8 +325,14 @@ func (h *handlers) boardProgress(w http.ResponseWriter, r *http.Request) {
 			// A still whose file is gone (a removed worktree, a deleted
 			// shot) would only show as a broken tile.
 			// See REGRESSIONS.md: "Worktree locking, removal, and attachments".
-			if !attachmentFileExists(att.Path) {
+			fi, err := os.Stat(att.Path)
+			if err != nil || !fi.Mode().IsRegular() {
 				continue
+			}
+			var width, height int
+			var hash string
+			if h.thumbs != nil {
+				width, height, hash = h.thumbs.inspect(att.Path, fi, store)
 			}
 			out = append(out, ProgressStill{
 				Slug:    t.Slug,
@@ -331,6 +341,9 @@ func (h *handlers) boardProgress(w http.ResponseWriter, r *http.Request) {
 				Caption: capText,
 				Group:   att.Group,
 				Added:   att.Added,
+				Width:   width,
+				Height:  height,
+				Hash:    hash,
 			})
 		}
 	}
@@ -436,13 +449,6 @@ func (h *handlers) getFileTicket(w http.ResponseWriter, r *http.Request) {
 }
 
 func isAllowedImageExt(path string) bool { return attachstore.IsImage(path) }
-
-// attachmentFileExists reports whether an attachment's path names a regular
-// file that is still there.
-func attachmentFileExists(path string) bool {
-	fi, err := os.Stat(path)
-	return err == nil && fi.Mode().IsRegular()
-}
 
 // attachments is the durable store attached stills are copied into.
 func (h *handlers) attachments() attachstore.Store {
@@ -817,6 +823,11 @@ func (h *handlers) serveImageFile(w http.ResponseWriter, r *http.Request, path s
 		h.httpError(w, errors.New("only image attachments may be served"), http.StatusForbidden)
 		return
 	}
+	bucket, ok := parseThumbWidth(r.URL.Query().Get("w"))
+	if !ok {
+		h.httpError(w, errors.New("width must be a positive integer"), http.StatusBadRequest)
+		return
+	}
 	f, err := os.Open(path)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
@@ -836,7 +847,18 @@ func (h *handlers) serveImageFile(w http.ResponseWriter, r *http.Request, path s
 		h.httpError(w, errors.New("attachment is not a regular file"), http.StatusForbidden)
 		return
 	}
-	w.Header().Set("Cache-Control", "private, max-age=60")
+	cacheControl := shortCacheControl
+	if v := r.URL.Query().Get("v"); v != "" && h.thumbs != nil {
+		if _, _, token := h.thumbs.inspect(path, info, h.attachments()); token != "" && v == token {
+			cacheControl = immutableCacheControl
+		}
+	}
+	if bucket > 0 && h.thumbs != nil {
+		if h.thumbs.serve(w, r, path, info, bucket, info.Size(), cacheControl) {
+			return
+		}
+	}
+	w.Header().Set("Cache-Control", cacheControl)
 	http.ServeContent(w, r, filepath.Base(path), info.ModTime(), f)
 }
 

@@ -1,4 +1,4 @@
-use crate::api::attachment_path;
+use crate::api::{attachment_thumb_path, attachment_versioned_path};
 use crate::ui::progress_compare::CompareMode;
 use crate::ui::{ProgressThumbKey, StudioWindow, TopView};
 use gtk4::prelude::*;
@@ -145,7 +145,14 @@ impl StudioWindow {
                     s.open_progress_camera(Some(key.clone()));
                 }
             });
-            let path = attachment_path(cam.latest.board_id, &cam.latest.slug, cam.latest.index);
+            let scale = thumb.picture.scale_factor().max(1) as u32;
+            let path = attachment_thumb_path(
+                cam.latest.board_id,
+                &cam.latest.slug,
+                cam.latest.index,
+                (thumb_w.max(1) as u32).saturating_mul(scale),
+                &cam.latest.still.still.hash,
+            );
             self.load_image_into_picture(&path, &thumb.picture, None);
             list.append(&btn);
         }
@@ -246,7 +253,21 @@ impl StudioWindow {
                     }
                 });
                 picture.add_controller(click);
-                let path = attachment_path(item.board_id, &item.slug, item.index);
+                let scale = picture.scale_factor().max(1) as u32;
+                let base_px = match zoom {
+                    0 => 160u32,
+                    1 => 320,
+                    2 => 640,
+                    3 => 640,
+                    _ => 1280,
+                };
+                let path = attachment_thumb_path(
+                    item.board_id,
+                    &item.slug,
+                    item.index,
+                    base_px.saturating_mul(scale),
+                    &item.still.still.hash,
+                );
                 self.load_image_into_picture(&path, &picture, None);
                 frames.push(frame);
                 sides.append(&row);
@@ -390,9 +411,19 @@ impl StudioWindow {
         }
         p.updating_compare.set(false);
 
-        // Stage.
-        let stage_path = attachment_path(chosen.board_id, &chosen.still.slug, chosen.still.index);
-        let a_path = attachment_path(a_item.board_id, &a_item.still.slug, a_item.still.index);
+        // Stage and compare modes always load the full original.
+        let stage_path = attachment_versioned_path(
+            chosen.board_id,
+            &chosen.still.slug,
+            chosen.still.index,
+            &chosen.still.hash,
+        );
+        let a_path = attachment_versioned_path(
+            a_item.board_id,
+            &a_item.still.slug,
+            a_item.still.index,
+            &a_item.still.hash,
+        );
         let page = match mode {
             _ if !comparing => "single",
             CompareMode::Stacked => "stacked",
@@ -540,7 +571,14 @@ impl StudioWindow {
                 s.render_progress_page();
             });
 
-            let thumb_path = attachment_path(item.board_id, &item.slug, item.index);
+            let scale = thumb.picture.scale_factor().max(1) as u32;
+            let thumb_path = attachment_thumb_path(
+                item.board_id,
+                &item.slug,
+                item.index,
+                (film_w.max(1) as u32).saturating_mul(scale),
+                &item.still.still.hash,
+            );
             self.load_image_into_picture(&thumb_path, &thumb.picture, None);
 
             let wrap = gtk4::Overlay::builder().child(&btn).build();
