@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log"
 	"strings"
@@ -9,11 +10,13 @@ import (
 	"unicode"
 
 	"github.com/jmelahman/kanban/internal/jobs"
+	"github.com/jmelahman/kanban/internal/session"
 )
 
 // observeJobCompletion runs on the event bus in the job queue's critical
 // section. Don't wait for the DB or PTY here. The director's notice queue is
-// for director/staff PTYs; busy worker prompts are skipped, not retried.
+// for director/staff PTYs; busy worker prompts are skipped, not retried, but
+// one held back by a dialog waits for it to close.
 func (h *handlers) observeJobCompletion(_ int64, typ string, data any) {
 	if typ != jobs.EventType {
 		return
@@ -32,7 +35,12 @@ func (h *handlers) notifyJobCompletion(j jobs.Job) {
 	if err != nil || sess.TicketID != j.TicketID {
 		return
 	}
-	if err := h.sessions.SendAgentIfIdle(sess.ID, h.sessionViewStatus(sess), jobCompletionText(j)); err != nil {
+	err = h.sessions.SendAgentIfIdle(sess.ID, h.sessionViewStatus(sess), jobCompletionText(j))
+	if errors.Is(err, session.ErrPermissionPrompt) {
+		// The worker may end up idle, so type it once the dialog closes.
+		err = h.sessions.SendAgentWhenClear(sess.ID, jobCompletionText(j))
+	}
+	if err != nil {
 		log.Printf("jobs: notify session %d of job %d: %v", sess.ID, j.ID, err)
 	}
 }

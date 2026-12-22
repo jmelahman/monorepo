@@ -2,10 +2,9 @@ package director
 
 import (
 	"context"
-
+	"errors"
 	"fmt"
 	"log"
-
 	"slices"
 	"strings"
 	"sync"
@@ -54,6 +53,9 @@ type WorkerNotice struct {
 const (
 	defaultNoticeQuietWindow = 1500 * time.Millisecond
 	defaultNoticePoll        = 200 * time.Millisecond
+	// dialogHoldPoll is the least wait before retrying a notice that a dialog
+	// refused: each try renders the target's screen.
+	dialogHoldPoll = time.Second
 	// defaultTypingStaleAfter bounds how long a typing count can hold
 	// notices once input stops: a count the broker failed to reset (an
 	// encoded Enter, a line cleared with Ctrl-W) must not hold them forever.
@@ -644,7 +646,13 @@ func (q *noticeQueue) flushLoop(target int64, tq *targetNoticeQueue) {
 					log.Printf("director notices: dropped %q for pty %d: agent not running", item.key, item.ptyID)
 					continue
 				}
-				if err := q.io.SendAgent(item.ptyID, item.line); err != nil {
+				err := q.io.SendAgent(item.ptyID, item.line)
+				if errors.Is(err, session.ErrPermissionPrompt) {
+					q.requeue(target, tq, item, i, lastSent)
+					delay = max(q.pollInterval, dialogHoldPoll)
+					goto wait
+				}
+				if err != nil {
 					log.Printf("director notices: send %q to pty %d: %v", item.key, item.ptyID, err)
 				}
 				continue
@@ -655,6 +663,7 @@ func (q *noticeQueue) flushLoop(target int64, tq *targetNoticeQueue) {
 			}
 			q.mu.Unlock()
 		}
+	wait:
 		timer := time.NewTimer(delay)
 		select {
 		case <-tq.cancel:
@@ -665,6 +674,24 @@ func (q *noticeQueue) flushLoop(target int64, tq *targetNoticeQueue) {
 		case <-timer.C:
 		}
 	}
+}
+
+// requeue puts back a notice that a dialog refused, at position i, so it is
+// typed once the dialog closes. A newer notice under the same key replaces it
+// but keeps its age.
+func (q *noticeQueue) requeue(target int64, tq *targetNoticeQueue, item *queuedNotice, i int, lastSent time.Time) {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	if q.targets[target] != tq {
+		return // cleared while the send was in progress
+	}
+	tq.lastSent[item.ptyID] = lastSent
+	if j := slices.IndexFunc(tq.items, func(n *queuedNotice) bool { return n.key == item.key }); j >= 0 {
+		tq.items[j].queued = item.queued
+	} else {
+		tq.items = slices.Insert(tq.items, min(i, len(tq.items)), item)
+	}
+	q.logHoldLocked(target, tq, "permission prompt or dialog showing")
 }
 
 // NotifyAnswer queues a one-line notice for the director that manages boardID

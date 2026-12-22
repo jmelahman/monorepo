@@ -389,7 +389,16 @@ func (h *handlers) autoReviewSendBackLocked(run *autoReviewRun, output string) t
 		return ticketProgressUpdate{}
 	}
 	text := autoReviewSendBackText(run.round, output)
-	if err := h.sessions.SendAgent(run.sessionID, text); err != nil {
+	err := h.sessions.SendAgent(run.sessionID, text)
+	if errors.Is(err, session.ErrPermissionPrompt) {
+		// The round counts as sent back; the findings are typed once the
+		// dialog closes.
+		go func() {
+			if err := h.sessions.SendAgentWhenClear(run.sessionID, text); err != nil {
+				log.Printf("auto-review: session %d round %d: findings not typed (they are on the ticket): %v", run.sessionID, run.round, err)
+			}
+		}()
+	} else if err != nil {
 		return h.finishAutoReviewLocked(run, autoReviewErrorOutcome(run, fmt.Sprintf("could not send findings back to worker: %v", err)))
 	}
 	h.reviewMu.Lock()

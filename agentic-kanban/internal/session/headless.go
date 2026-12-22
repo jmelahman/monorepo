@@ -110,6 +110,9 @@ func (m *Manager) AgentActivity(id int64) AgentActivity {
 // at its terminal would. The text goes in as a bracketed paste, so newlines
 // in it don't submit early. Sent to an agent that is still starting, it
 // waits for the harness's ReadyMarker first: typed too early it is lost.
+// While a permission prompt or dialog shows it types nothing and returns
+// ErrPermissionPrompt, so the caller must hold the text and try again.
+// See REGRESSIONS.md: "Typed text must not answer a dialog".
 func (m *Manager) SendAgent(id int64, text string) error {
 	b := m.brokers.get(id, "agent")
 	if b == nil {
@@ -118,17 +121,24 @@ func (m *Manager) SendAgent(id int64, text string) error {
 	b.waitReady()
 	b.sendMu.Lock()
 	defer b.sendMu.Unlock()
+	if classifyTurn(time.Now(), b.harness, m.hookStatus(id), b.view()) == turnDialog {
+		return ErrPermissionPrompt
+	}
 	return b.sendPrompt(text)
 }
 
 // SendAgentIfIdle makes a best-effort send without waiting for a prompt to
-// become idle. The caller supplies the current session status.
+// become idle. The caller supplies the current session status. An agent that
+// isn't idle is skipped, except that a dialog returns ErrPermissionPrompt.
 func (m *Manager) SendAgentIfIdle(id int64, status, text string) error {
 	b := m.brokers.get(id, "agent")
 	if b == nil || !b.sendMu.TryLock() {
 		return nil
 	}
 	defer b.sendMu.Unlock()
+	if classifyTurn(time.Now(), b.harness, status, b.view()) == turnDialog {
+		return ErrPermissionPrompt
+	}
 	if !b.idleAtPrompt(status) {
 		return nil
 	}

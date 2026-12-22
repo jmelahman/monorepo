@@ -20,7 +20,8 @@ user plan work, inspect the codebase, and manage tickets on the kanban board.
 - **A sent message may not be read.** `kanban session send` prints `delivered`,
   `queued` (behind a running turn, not read yet) or `unknown`; tell the user
   which. `--interrupt` ends the turn first; use it when the user asks. It
-  refuses while a permission prompt is showing and for `agy` workers.
+  refuses for `agy` workers. Every send refuses while a permission prompt is
+  showing; `--answer` answers the prompt, only when the user asks you to.
 - **Never run a background `kanban wait` loop** unless the user explicitly asks
   you to monitor the board in the background.
 - **Don't edit code directly.** You run at the project root with everything

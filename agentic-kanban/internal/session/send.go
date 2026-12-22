@@ -1,10 +1,12 @@
 package session
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"regexp"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/jmelahman/kanban/internal/db"
@@ -26,10 +28,11 @@ type SendReport struct {
 	Interrupted bool `json:"interrupted"`
 }
 
-// Why InterruptAndSend refused. Nothing was typed into the agent.
+// Why a message was refused. Nothing was typed into the agent.
+// ErrPermissionPrompt is every send's; the others are InterruptAndSend's.
 var (
 	ErrNoInterrupt      = errors.New("harness has no safe interrupt")
-	ErrPermissionPrompt = errors.New("a permission prompt or dialog is showing, and Escape would answer it; nothing was sent")
+	ErrPermissionPrompt = errors.New("a permission prompt or dialog is showing, and a keystroke would answer it; nothing was sent")
 	ErrTurnUnknown      = errors.New("can't tell whether a turn is running or a prompt is waiting; nothing was sent (check the screen)")
 )
 
@@ -43,6 +46,8 @@ const (
 	// marker, for an interrupted turn to count as over: a running turn keeps
 	// animating a spinner.
 	interruptQuiet = 500 * time.Millisecond
+	// dialogRetry is how often a held message looks for its dialog to close.
+	dialogRetry = 500 * time.Millisecond
 )
 
 // turnState is what an agent's terminal and hook status say it is doing.
@@ -89,18 +94,46 @@ func (b *sessionPTY) view() screenView {
 	return v
 }
 
+// claudeInputIndex returns the line of Claude Code's empty input box, or -1.
+// A dialog replaces the box, and its options ("❯ 1. Yes") are not bare.
+func claudeInputIndex(lines []string) int {
+	return slices.IndexFunc(lines[:min(len(lines), renderedPromptLines)], func(l string) bool {
+		return l == "❯" || l == ">"
+	})
+}
+
 // dialogShown reports whether the rendered screen ends on a dialog that a
-// keystroke would answer. It errs towards yes: a false yes only refuses an
-// interrupt.
+// keystroke would answer. It errs towards yes: a false yes only holds a
+// message back. What sits above a later input box or completed turn is the
+// transcript quoting a prompt, which would otherwise hold messages for good.
+// See REGRESSIONS.md: "Typed text must not answer a dialog".
 func dialogShown(harnessID string, lines []string) bool {
+	ready := -1
+	switch harnessID {
+	case "claude":
+		ready = claudeInputIndex(lines)
+	case "opencode":
+		ready = slices.IndexFunc(lines[:min(len(lines), renderedPromptLines)], isOpencodeTurnCompleteLine)
+	}
+	if ready >= 0 {
+		lines = lines[:ready]
+	}
 	if looksPromptBlocked(lines[:min(len(lines), promptTailLines)]) {
 		return true
 	}
 	footer := cancelFooterRe
-	if harnessID == "opencode" {
+	switch {
+	case harnessID == "opencode":
 		footer = dismissFooterRe
+	case harnessID == "agy" && slices.ContainsFunc(lines[:min(len(lines), agyFooterLines)], hasSpinner):
+		// agy shows "esc to cancel" over a running turn too.
+		return false
 	}
 	return slices.ContainsFunc(lines[:min(len(lines), renderedPromptLines)], footer.MatchString)
+}
+
+func hasSpinner(line string) bool {
+	return strings.ContainsAny(line, "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏⣾⣽⣻⢿⡿⣟⣯⣷")
 }
 
 // busyShown reports whether the rendered screen says a turn is running.
@@ -127,7 +160,9 @@ func classifyTurn(now time.Time, harnessID, status string, v screenView) turnSta
 	case busyShown(harnessID, v.lines):
 		// Over a stored awaiting_perm: it lasts until the approved tool ends.
 		return turnBusy
-	case status == db.SessionStatusAwaitingPerm:
+	case status == db.SessionStatusAwaitingPerm && (harnessID != "claude" || claudeInputIndex(v.lines) < 0):
+		// Claude Code fires no hook when a prompt is dismissed, so its input
+		// box outranks the stored status.
 		return turnDialog
 	case now.Sub(v.lastInput) < time.Second:
 		// Something was just submitted, and no hook or redraw has said so yet.
@@ -142,9 +177,40 @@ func classifyTurn(now time.Time, harnessID, status string, v screenView) turnSta
 	return turnUnknown
 }
 
+// hookStatus is the stored hook status of session id, or "" for a standalone
+// agent (a director or staff agent), which has none.
+func (m *Manager) hookStatus(id int64) string {
+	if m.store == nil || id <= 0 {
+		return ""
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	sess, err := m.store.GetSession(ctx, id)
+	if err != nil {
+		return ""
+	}
+	return sess.Status
+}
+
+// SendAgentWhenClear is SendAgent, waiting out a permission prompt or dialog
+// for as long as the agent that shows it runs.
+func (m *Manager) SendAgentWhenClear(id int64, text string) error {
+	first := m.brokers.get(id, "agent")
+	for {
+		if first == nil || m.brokers.get(id, "agent") != first {
+			return ErrAgentNotRunning
+		}
+		if err := m.SendAgent(id, text); !errors.Is(err, ErrPermissionPrompt) {
+			return err
+		}
+		time.Sleep(dialogRetry)
+	}
+}
+
 // SendAgentReport is SendAgent, reporting whether the agent was at its prompt
-// to take the message. status is the session's stored hook status.
-func (m *Manager) SendAgentReport(id int64, status, text string) (SendReport, error) {
+// to take the message. status is the session's stored hook status. answer says
+// the text is meant for the dialog on screen, so a dialog doesn't refuse it.
+func (m *Manager) SendAgentReport(id int64, status, text string, answer bool) (SendReport, error) {
 	b := m.brokers.get(id, "agent")
 	if b == nil {
 		return SendReport{}, ErrAgentNotRunning
@@ -159,6 +225,9 @@ func (m *Manager) SendAgentReport(id int64, status, text string) (SendReport, er
 	case turnBusy:
 		report = SendReport{Delivery: DeliveryQueued, Detail: "a turn is running; the agent has not read it yet"}
 	case turnDialog:
+		if !answer {
+			return SendReport{}, ErrPermissionPrompt
+		}
 		report = SendReport{Delivery: DeliveryUnknown, Detail: "a permission prompt or dialog is showing; the keys went to it"}
 	case turnUnknown:
 		report = SendReport{Delivery: DeliveryUnknown, Detail: "can't tell whether the agent was at its prompt; check its screen"}

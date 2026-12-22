@@ -27,6 +27,11 @@ func TestClassifyTurn(t *testing.T) {
 		{"codex busy", "codex", db.SessionStatusIdle, []string{"• Working (3s • esc to interrupt)", "› Ask Codex to do anything"}, time.Second, turnBusy},
 		{"opencode busy", "opencode", "", []string{"⠋ esc interrupt"}, time.Second, turnBusy},
 		{"opencode question", "opencode", db.SessionStatusWorking, []string{"Which one?", "enter submit  esc dismiss"}, time.Second, turnDialog},
+		{"claude prompt quoted above the input box", "claude", db.SessionStatusIdle, []string{"Do you want to proceed?", "❯", "? for shortcuts"}, time.Minute, turnUnknown},
+		{"claude dismissed prompt, stale hook", "claude", db.SessionStatusAwaitingPerm, []string{"❯"}, time.Minute, turnUnknown},
+		{"opencode prompt quoted above a finished turn", "opencode", db.SessionStatusIdle, []string{"permission required", "Build · Sonnet · 12.1s", "ctrl+p commands"}, time.Minute, turnIdle},
+		{"agy running turn", "agy", db.SessionStatusWorking, []string{"⣯  Generating.", "esc to cancel"}, time.Second, turnBusy},
+		{"agy question", "agy", "", []string{"Which one?", "esc to cancel"}, time.Second, turnDialog},
 		{"blank screen", "claude", db.SessionStatusIdle, nil, time.Minute, turnUnknown},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

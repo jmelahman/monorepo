@@ -2,6 +2,7 @@ package api
 
 import (
 	"errors"
+	"fmt"
 	"net/http"
 	"strings"
 	"time"
@@ -9,6 +10,7 @@ import (
 	"github.com/jmelahman/kanban/internal/db"
 	"github.com/jmelahman/kanban/internal/harness"
 	"github.com/jmelahman/kanban/internal/kanbantoml"
+	"github.com/jmelahman/kanban/internal/session"
 )
 
 // sessionHarnessForBoard resolves the fallback harness at most once per
@@ -112,6 +114,9 @@ type sessionSendReq struct {
 	Text string `json:"text"`
 	// Interrupt ends the agent's running turn before the text is typed.
 	Interrupt bool `json:"interrupt"`
+	// Answer says the text is meant for the permission prompt or dialog on
+	// screen; without it a dialog refuses the message.
+	Answer bool `json:"answer"`
 }
 
 // sendSession types a message into a session's running agent and reports
@@ -122,17 +127,25 @@ func (h *handlers) sendSession(w http.ResponseWriter, r *http.Request) {
 		h.httpError(w, errors.New("text is required"), 400)
 		return
 	}
+	if req.Answer && req.Interrupt {
+		h.httpError(w, errors.New("answer and interrupt cannot be combined"), 400)
+		return
+	}
 	// The hook status is one of the signals; without it the report leans on
 	// the screen alone.
 	status := ""
 	if sess, err := h.store.GetSession(r.Context(), pathID(r)); err == nil {
 		status = sess.Status
 	}
-	send := h.sessions.SendAgentReport
+	var report session.SendReport
 	if req.Interrupt {
-		send = h.sessions.InterruptAndSend
+		report, err = h.sessions.InterruptAndSend(pathID(r), status, req.Text)
+	} else {
+		report, err = h.sessions.SendAgentReport(pathID(r), status, req.Text, req.Answer)
 	}
-	report, err := send(pathID(r), status, req.Text)
+	if errors.Is(err, session.ErrPermissionPrompt) && !req.Interrupt {
+		err = fmt.Errorf("%w (to answer it on purpose, use session send --answer)", err)
+	}
 	if err != nil {
 		h.httpError(w, err, 409)
 		return

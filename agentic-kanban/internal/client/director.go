@@ -208,10 +208,13 @@ type SendReport struct {
 
 // SendSession types a message into a session's running agent. interrupt ends
 // the agent's running turn first.
-func (c *Client) SendSession(ctx context.Context, id int64, text string, interrupt bool) (SendReport, error) {
+func (c *Client) SendSession(ctx context.Context, id int64, text string, interrupt, answer bool) (SendReport, error) {
 	body := map[string]any{"text": text}
 	if interrupt {
 		body["interrupt"] = true
+	}
+	if answer {
+		body["answer"] = true
 	}
 	req := fmt.Sprintf("/api/sessions/%d/send", id)
 	raw, err := c.do(ctx, http.MethodPost, req, body, http.StatusOK)

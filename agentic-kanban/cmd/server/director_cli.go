@@ -381,6 +381,7 @@ director.harness_limits how many run each harness; a full cap is refused
 		sendStdin     bool
 		sendBoard     int64
 		sendInterrupt bool
+		sendAnswer    bool
 	)
 	send := &cobra.Command{
 		Use:   "send <id> [text...]",
@@ -395,11 +396,15 @@ It prints what became of the message:
   queued     a turn is running; the agent has NOT read it yet
   unknown    the server can't tell; check "kanban session screen"
 
+While a permission prompt or other dialog is showing, it refuses and sends
+nothing, so a message can't approve anything by accident. --answer says the
+text is your answer to that dialog and types it.
+
 --interrupt ends the running turn first (Escape for Claude Code and Codex,
 Escape twice for OpenCode), then sends the message. At an idle prompt it
 just sends. It refuses, sending nothing, while a permission prompt or other
-dialog is showing (Escape would answer it), when it can't tell whether a turn
-is running, and for harnesses with no safe interrupt (Antigravity).
+dialog is showing, when it can't tell whether a turn is running, and for
+harnesses with no safe interrupt (Antigravity).
 
 --board is accepted for consistency with other session commands and ignored:
 session ids are global, so the id identifies the session on its own.`,
@@ -436,7 +441,7 @@ session ids are global, so the id identifies the session on its own.`,
 			if strings.TrimSpace(text) == "" {
 				return errors.New("message is empty")
 			}
-			report, err := cl(cmd).SendSession(cmd.Context(), id, text, sendInterrupt)
+			report, err := cl(cmd).SendSession(cmd.Context(), id, text, sendInterrupt, sendAnswer)
 			if err != nil {
 				return err
 			}
@@ -446,6 +451,8 @@ session ids are global, so the id identifies the session on its own.`,
 	}
 	send.Flags().BoolVar(&sendStdin, "stdin", false, "Read the message from stdin (multi-line, sent as one paste plus Enter)")
 	send.Flags().BoolVar(&sendInterrupt, "interrupt", false, "End the running turn first, then send (refused while a permission prompt shows)")
+	send.Flags().BoolVar(&sendAnswer, "answer", false, "The text answers the permission prompt or dialog on screen")
+	send.MarkFlagsMutuallyExclusive("interrupt", "answer")
 	send.Flags().Int64Var(&sendBoard, "board", 0, "Board id (accepted for consistency; session ids are global and --board is ignored)")
 
 	var logN int

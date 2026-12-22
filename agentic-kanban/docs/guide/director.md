@@ -27,7 +27,7 @@ Each board chooses how much its director acts on its own via `director.mode` in 
   - on server restart, resumes its conversation with one compact resumed-state summary (running commit and `.prev`, active harness limits, and per board its active workers, free harness slots, and top queued ticket), then refills open slots from that summary;
   - resends a brief if a worker sits at an empty prompt;
   - reviews finished diffs, reruns checks, decides when a ticket is `Done`, and lands it on `master` with linear history (`kanban ticket land` once available);
-  - brokers worker permission prompts (approving only commands within the worker's task, never anything touching the live server, pushing, or rewriting history);
+  - brokers worker permission prompts with `kanban session send --answer` (approving only commands within the worker's task, never anything touching the live server, pushing, or rewriting history);
   - turns your QA feedback into tickets and runs them;
   - reports briefly and brings you only real decisions — deploys, pushes, removing features, and UI taste between options.
 
@@ -205,7 +205,7 @@ When a worker reports `finished` or `waiting`:
   [kanban] session 17 (fix-bug) finished: all tests pass
   ```
 
-  Notices wait until the director's PTY output has settled at its prompt and no user is mid-typing, so they never interrupt an in-progress response or keystroke. A notice held for 10 minutes by output or input that never settles is typed anyway; one held by a user mid-typing is not. The server logs each notice it holds for long, forces through, drops or has no director for, with the reason.
+  Notices wait until the director's PTY output has settled at its prompt and no user is mid-typing, so they never interrupt an in-progress response or keystroke. A notice held for 10 minutes by output or input that never settles is typed anyway; one held by a user mid-typing is not, and neither is one held by a permission prompt or dialog, which waits for as long as that shows. The server logs each notice it holds for long, forces through, drops or has no director for, with the reason.
 
   In a monorepo, a subproject worker's notice goes to the subproject's own director when that director is running with notify on. Otherwise it goes to the repo-root director. This includes a subproject director in `interactive` mode with `notify` unset. Set `"notify": false` on the subproject board to keep its notices from the repo-root director too.
 

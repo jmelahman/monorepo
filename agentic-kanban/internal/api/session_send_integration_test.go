@@ -3,6 +3,7 @@ package api_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -104,7 +105,8 @@ func TestSendReportsDelivery(t *testing.T) {
 	}{
 		{"idle", "claude", db.SessionStatusIdle, tuiIdle, session.DeliveryDelivered},
 		{"busy", "claude", db.SessionStatusWorking, tuiBusy, session.DeliveryQueued},
-		{"permission prompt", "claude", db.SessionStatusAwaitingPerm, tuiPermission, session.DeliveryUnknown},
+		{"prompt dismissed without a hook", "claude", db.SessionStatusAwaitingPerm, tuiIdle, session.DeliveryUnknown},
+		{"transcript quoting a prompt", "claude", db.SessionStatusIdle, `Do you want to proceed?\r\n` + tuiIdle, session.DeliveryUnknown},
 		{"no evidence", "claude", db.SessionStatusStarting, `loading`, session.DeliveryUnknown},
 		{"harness without interrupt", "agy", db.SessionStatusWorking, `? for shortcuts\r\nthinking`, session.DeliveryQueued},
 	} {
@@ -119,6 +121,63 @@ func TestSendReportsDelivery(t *testing.T) {
 			waitTyped(t, typed, pasted("hello"))
 		})
 	}
+}
+
+func TestSendRefusedByDialog(t *testing.T) {
+	for _, tc := range []struct{ name, status, screen string }{
+		{"permission prompt", db.SessionStatusWorking, tuiPermission},
+		{"prompt only the hook knows", db.SessionStatusAwaitingPerm, `Pick one`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e := newEnv(t)
+			sess, typed := startTUI(t, e, "claude", tc.status, tc.screen, "")
+			code, _, body := sendTo(t, e, sess.ID, "hello", false)
+			if code != http.StatusConflict || !strings.Contains(body, "permission prompt") || !strings.Contains(body, "--answer") {
+				t.Fatalf("send = %d %s, want a refusal", code, body)
+			}
+			if err := e.sessions.SendAgent(sess.ID, "hello"); !errors.Is(err, session.ErrPermissionPrompt) {
+				t.Fatalf("SendAgent = %v, want ErrPermissionPrompt", err)
+			}
+			if err := e.sessions.SendAgentIfIdle(sess.ID, tc.status, "hello"); !errors.Is(err, session.ErrPermissionPrompt) {
+				t.Fatalf("SendAgentIfIdle = %v, want ErrPermissionPrompt", err)
+			}
+			time.Sleep(200 * time.Millisecond)
+			if got := typed(); got != "" {
+				t.Fatalf("typed %q into the dialog", got)
+			}
+		})
+	}
+}
+
+// --answer answers the prompt, and a message held for it follows once it
+// closes.
+func TestSendAnswerThenHeldMessage(t *testing.T) {
+	e := newEnv(t)
+	sess, typed := startTUI(t, e, "claude", db.SessionStatusAwaitingPerm, tuiPermission, tuiIdle)
+	held := make(chan error, 1)
+	go func() { held <- e.sessions.SendAgentWhenClear(sess.ID, "findings") }()
+	time.Sleep(time.Second)
+	if got := typed(); got != "" {
+		t.Fatalf("typed %q into the dialog", got)
+	}
+
+	resp := e.post(fmt.Sprintf("/api/sessions/%d/send", sess.ID), map[string]any{"text": "1", "answer": true})
+	assertStatus(t, resp, http.StatusOK)
+
+	select {
+	case err := <-held:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("the held message was never sent")
+	}
+	waitTyped(t, typed, pasted("1")+pasted("findings"))
+}
+
+func TestSendAnswerCannotInterrupt(t *testing.T) {
+	e := newEnv(t)
+	assertStatus(t, e.post("/api/sessions/1/send", map[string]any{"text": "1", "answer": true, "interrupt": true}), http.StatusBadRequest)
 }
 
 func TestSendInterrupt(t *testing.T) {

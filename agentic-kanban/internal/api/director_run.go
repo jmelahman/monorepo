@@ -10,6 +10,7 @@ import (
 	"github.com/jmelahman/kanban/internal/board"
 	"github.com/jmelahman/kanban/internal/director"
 	"github.com/jmelahman/kanban/internal/harness"
+	"github.com/jmelahman/kanban/internal/session"
 )
 
 // runTicket gives a ticket to a worker: POST /api/boards/{id}/run. It makes
@@ -150,7 +151,7 @@ func (h *handlers) runTicket(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if err != nil {
-		h.httpError(w, err, 500)
+		h.httpError(w, err, runSendStatus(err))
 		return
 	}
 	h.recordWorkerDispatch(b, t, want, dispatchedAt)
@@ -207,4 +208,12 @@ func validateRunTicketRequest(req *runTicketReq) error {
 		return fmt.Errorf("unknown harness %q", req.Harness)
 	}
 	return nil
+}
+
+// runSendStatus is the HTTP status for a failure to start or prompt a worker.
+func runSendStatus(err error) int {
+	if errors.Is(err, session.ErrPermissionPrompt) {
+		return 409
+	}
+	return 500
 }

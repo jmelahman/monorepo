@@ -1539,6 +1539,19 @@ just its name.
 - `scripts/perf/check.sh` pins `TMPDIR=/tmp` for the benchmarks. Run budgets
   through it, not through a bare `go test -bench`.
 
+### Typed text must not answer a dialog
+
+- The Enter after a message approves a permission prompt's highlighted
+  choice. `Manager.SendAgent` refuses with `ErrPermissionPrompt` while one
+  shows, so every new caller must decide what to do with the text: retry
+  (notices, `SendAgentWhenClear`) or report a 409. Never drop it.
+- Only an explicit answer (`session send --answer`) types into a dialog.
+- A false "dialog" now holds messages for good. Text above Claude's empty
+  input box or OpenCode's finished-turn line is transcript, and the box also
+  outranks a stale `awaiting_perm` (no hook fires when a prompt is
+  dismissed). Codex keeps its placeholder under a live dialog, so it gets
+  neither rule.
+
 ### An interrupt must not answer a dialog
 
 - Escape ends a running turn, and it also answers (cancels) a permission
@@ -1548,7 +1561,7 @@ just its name.
   refuses.
 - A harness gets `harness.Harness.Interrupt` only if a running turn and its
   dialogs can be told apart. agy shows "esc to cancel" on both, so it has
-  none.
+  none; plain sends tell them apart by its spinner.
 - Claude Code fires no Stop hook for an interrupted turn, so the stored
   status stays `working`; whether it ended is read from the screen.
 - Pasting into a dialog answers it too: after the interrupt the screen is
