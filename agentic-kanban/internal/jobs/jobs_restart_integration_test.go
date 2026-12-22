@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -377,4 +378,86 @@ func TestJobEndedInTimeIsNotTimedOutByLateRestart(t *testing.T) {
 	if done := wait(t, q2, j.ID); done.State != Succeeded {
 		t.Fatalf("job = %+v, want succeeded", done)
 	}
+}
+
+// cleanupRecorder collects the worktrees a queue asked to have removed.
+type cleanupRecorder struct {
+	mu   sync.Mutex
+	seen []WorktreeCleanup
+}
+
+func (r *cleanupRecorder) record(c WorktreeCleanup) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.seen = append(r.seen, c)
+}
+
+func (r *cleanupRecorder) wantOnce(t *testing.T, want WorktreeCleanup) {
+	t.Helper()
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if len(r.seen) != 1 || r.seen[0] != want {
+		t.Fatalf("cleaned = %+v, want [%+v]", r.seen, want)
+	}
+}
+
+var checkout = WorktreeCleanup{RepoPath: "/repo", Worktree: "/tmp/wt", ParentDir: "/tmp/parent"}
+
+func TestDetachedJobRunsCleanup(t *testing.T) {
+	q, _, sb := open(t)
+	requireDetached(t, q)
+	var rec cleanupRecorder
+	q.SetCleanup(rec.record)
+	j, err := q.Submit(Spec{Sandbox: sb, Command: "true", Cleanup: &checkout})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if done := wait(t, q, j.ID); done.State != Succeeded {
+		t.Fatalf("job = %+v, want succeeded", done)
+	}
+	rec.wantOnce(t, checkout)
+}
+
+func TestRestartedDetachedJobRunsCleanup(t *testing.T) {
+	q, _, sb := open(t)
+	requireDetached(t, q)
+	var rec cleanupRecorder
+	q.SetCleanup(rec.record)
+	j, err := q.Submit(Spec{Sandbox: sb, Command: "sleep 2", Cleanup: &checkout})
+	if err != nil {
+		t.Fatal(err)
+	}
+	q.Close()
+
+	q2, err := Load(q.dir, nil, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { closeAndEndJobs(q2) })
+	q2.SetCleanup(rec.record)
+	q2.Resume()
+	if got, _ := q2.Get(j.ID); got.State != Running {
+		t.Fatalf("after restart job = %+v, want running", got)
+	}
+	if done := wait(t, q2, j.ID); done.State != Succeeded {
+		t.Fatalf("job = %+v, want succeeded", done)
+	}
+	rec.wantOnce(t, checkout)
+}
+
+func TestFailedUnitStartRunsCleanup(t *testing.T) {
+	q, _, sb := open(t)
+	requireDetached(t, q)
+	var rec cleanupRecorder
+	q.SetCleanup(rec.record)
+	// A systemd-run that always fails, so no unit is ever launched.
+	q.systemdRun = "false"
+	j, err := q.Submit(Spec{Sandbox: sb, Command: "true", Cleanup: &checkout})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if j.State != Failed || !strings.Contains(j.Error, "start unit") {
+		t.Fatalf("job = %+v, want a failed unit start", j)
+	}
+	rec.wantOnce(t, checkout)
 }

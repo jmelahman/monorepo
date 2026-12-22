@@ -1266,12 +1266,14 @@ func (q *Queue) startUnit(e *entry, cmd *exec.Cmd) {
 	}
 	// Save the unit's name before launching it: if the server dies in between,
 	// the next one looks for the unit instead of running the job again.
-	e.run = runState{Runner: runnerSystemd, Unit: unit, BootID: bootID()}
+	// Set only the unit's fields: replacing e.run would drop Cleanup and leak
+	// the job's temporary worktree.
+	e.run.Runner, e.run.Unit, e.run.BootID = runnerSystemd, unit, bootID()
 	t := q.now()
 	j.State = Running
 	j.StartedAt = &t
 	if err := q.save(e); err != nil {
-		e.run = runState{}
+		e.run = runState{Cleanup: e.run.Cleanup}
 		q.finish(e, Failed, nil, "save job: "+err.Error())
 		return
 	}
