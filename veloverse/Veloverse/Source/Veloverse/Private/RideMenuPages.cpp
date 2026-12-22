@@ -466,8 +466,8 @@ void URideMenu::PaintStart(FPaintContext& C) const
 			P.Text(Gx + Gw - 24.f, Mid(Gy + 13.f, 13.f),
 			       G.bComplete ? FString::Printf(TEXT("%s kit unlocked"), *G.Reward) : G.Line,
 			       P.Font("Medium", 13.f), G.bComplete ? C.Accent : Muted, EAlign::Right);
-			P.Round(Gx + 24.f, Gy + 22.f, Gw - 48.f, 3.f, 1.5f, InkA(0.14f));
-			P.Round(Gx + 24.f, Gy + 22.f, FMath::Max((Gw - 48.f) * Fraction, 6.f), 3.f, 1.5f,
+			P.Round(Gx + 24.f, Gy + 24.f, Gw - 48.f, 3.f, 1.5f, InkA(0.14f));
+			P.Round(Gx + 24.f, Gy + 24.f, FMath::Max((Gw - 48.f) * Fraction, 6.f), 3.f, 1.5f,
 			        G.bComplete ? C.Accent : WithAlpha(C.Accent, 0.55f));
 			Gy += RowH;
 		}
@@ -3033,8 +3033,8 @@ void URideMenu::PaintReview(FPaintContext& C) const
 			P.Text(X0 + DetailW - 20.f, Mid(LineY, 13.f),
 			       G.bComplete ? FString::Printf(TEXT("%s kit unlocked"), *G.Reward) : G.Line,
 			       P.Font("Medium", 13.f), G.bComplete ? C.Accent : Muted, EAlign::Right);
-			P.Round(X0 + 20.f, LineY + 9.f, DetailW - 40.f, 3.f, 1.5f, InkA(0.14f));
-			P.Round(X0 + 20.f, LineY + 9.f, FMath::Max((DetailW - 40.f) * Fraction, 6.f), 3.f, 1.5f,
+			P.Round(X0 + 20.f, LineY + 11.f, DetailW - 40.f, 3.f, 1.5f, InkA(0.14f));
+			P.Round(X0 + 20.f, LineY + 11.f, FMath::Max((DetailW - 40.f) * Fraction, 6.f), 3.f, 1.5f,
 			        G.bComplete ? C.Accent : WithAlpha(C.Accent, 0.55f));
 			LineY += 25.f;
 		}
