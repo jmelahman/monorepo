@@ -86,6 +86,11 @@ func (b *Board) validate(root string) error {
 				return fmt.Errorf("director meta_review.harness %q is not supported (use opencode or claude)", m.Harness)
 			}
 		}
+		for i, cmd := range b.Director.Check {
+			if strings.TrimSpace(cmd) == "" {
+				return fmt.Errorf("director check[%d] is empty", i)
+			}
+		}
 		if err := validateStaff(root, b.Director.Staff); err != nil {
 			return err
 		}

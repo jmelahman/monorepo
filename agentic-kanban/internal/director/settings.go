@@ -33,6 +33,8 @@ type Settings struct {
 	WorkerHarness *string `json:"worker_harness,omitempty"`
 	// Forbid replaces the list of what the director may not do.
 	Forbid *[]string `json:"forbid,omitempty"`
+	// Check replaces the board's check command(s). Empty clears it.
+	Check *board.CheckCommands `json:"check,omitempty"`
 	// MetaReview replaces the board's opt-in meta-review settings.
 	MetaReview *board.MetaReview `json:"meta_review,omitempty"`
 }
@@ -70,6 +72,13 @@ func (c Settings) validate() error {
 		for _, act := range *c.Forbid {
 			if !slices.Contains(board.Acts, act) {
 				return fmt.Errorf("forbid takes %v, not %q", board.Acts, act)
+			}
+		}
+	}
+	if c.Check != nil {
+		for i, cmd := range *c.Check {
+			if strings.TrimSpace(cmd) == "" {
+				return fmt.Errorf("check[%d] must not be empty", i)
 			}
 		}
 	}
@@ -141,6 +150,13 @@ func (d *Director) SetLimits(ctx context.Context, boardID int64, c Settings) (*S
 				if slices.Contains(*c.Forbid, act) {
 					dir.Forbid = append(dir.Forbid, act)
 				}
+			}
+		}
+		if c.Check != nil {
+			if len(*c.Check) == 0 {
+				dir.Check = nil
+			} else {
+				dir.Check = slices.Clone(*c.Check)
 			}
 		}
 		if c.MetaReview != nil {

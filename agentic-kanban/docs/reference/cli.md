@@ -367,6 +367,26 @@ The ticket needs a session with a worktree; if it has none, `ticket attach` crea
 
 Prints a read-only review summary for one ticket in a single call: its title and column, its branch, the commits ahead of the board's base branch (`git log --oneline base..branch`), the diffstat, whether the branch rebases cleanly onto the base (using the same dry-run as `ticket land --dry-run`), the active session and its state, and the last worker note. `--json` prints the same summary as an object (`ticket`, `branch`, `base_branch`, `commits`, `diffstat`, `rebase_clean`, `active_session`, `last_worker_note`).
 
+### `ticket check <slug> [--board <id>] [--with <slug>...] [--branch <name>] [--timeout <duration>] [--json]`
+
+Rebases the ticket's branch onto the board's base branch in a temporary worktree on the host (reusing the same rebase path as `ticket land --dry-run`), runs the board's `director.check` command(s) from `.board/board.json` there through the job system, and removes the temporary worktree whatever happens (pass, fail, cancel, timeout, or server restart). It never touches the user's checkout, branches, or git config, and it neither records a verdict nor lands the branch.
+
+- `--with <slug>` (repeatable) stacks other tickets' branches linearly on top before running checks, to test them together.
+- `--branch <name>` overrides the branch to check (defaults to the ticket's session branch or `kanban/<project>/<slug>`).
+- `--timeout <duration>` limits how long the check job may run (default `1h`, maximum `24h`).
+- `--json` prints the structured summary as JSON (`status`, `exit_code`, `branch`, `with`, `with_branches`, `base_branch`, `base_sha`, `commit_sha`, `source_sha`, `job_id`, `log_path`, `error`, `commands`).
+
+`director.check` accepts either a single command string or a list of command strings run in order; if unset, `ticket check` fails clearly naming `director.check` in `.board/board.json`. Each command runs even if an earlier one fails. Output prints one short summary: pass or fail per command, the base and rebased commit tested, the names of failed Go/pytest tests, and the full job log's path. Output is never trimmed silently (when a non-test command fails with more than 30 lines, the summary states how many more lines are in the full log).
+
+If a `go test` command fails with named tests, those failing tests are rerun once alone with `-v -count=1`. Any test that passes alone is labeled `failed, then passed alone`; it is still reported and the command still exits non-zero. Exit code follows the result: `0` on pass, the failing command's code on failure, `124` on timeout, `130` on cancel.
+
+Director calls respect `director.forbid` (`jobs`) and `director.max_jobs_per_hour`. Worker sessions are rejected with `403`.
+
+```sh
+kanban ticket check fix-login
+kanban ticket check fix-login --board 3 --with other-fix --timeout 20m
+```
+
 ### `ticket verdict <slug> approve|changes [text] [--reason <reason>] [--board <id>] [--json]`
 
 Records the director's review of a ticket's work, and writes its `Review:` note. `approve` names the branch's current commit, which satisfies [`review_required_for`](/guide/director) for that commit. `changes` needs a text and a `--reason`: `bug`, `missed-requirement`, `tests`, `docs`, `rebase`, `look` or `environment`. A `changes` verdict never lets its commit land, and withdraws an earlier approval of it. The text isn't sent to the worker; use `session send` for that. Workers can't give verdicts.

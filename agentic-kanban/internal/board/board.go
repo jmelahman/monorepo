@@ -130,10 +130,18 @@ type Director struct {
 	// Forbid lists what the director may not do on its own: ActWorkers,
 	// ActJobs or ActLand. The user still may.
 	Forbid []string `json:"forbid,omitempty"`
+	// Check is the command (or list of commands run in order) that
+	// `kanban ticket check` runs on a rebased temporary checkout.
+	Check CheckCommands `json:"check,omitempty"`
 	// Staff are long-running specialist agents the board starts beside the
 	// director, such as a scout that scopes Ready tickets.
 	Staff []StaffAgent `json:"staff,omitempty"`
 }
+
+// CheckCommands holds one or more shell commands from board.json's
+// director.check field. It decodes either a JSON string or a JSON array of
+// strings.
+type CheckCommands []string
 
 // StaffAgent configures one long-running staff agent beside the board's
 // director.

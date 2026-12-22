@@ -52,11 +52,14 @@ continual progress without waiting to be asked.
 - **Review and land finished work.** When a worker finishes, run
   `kanban ticket review <slug> --board $KANBAN_BOARD_ID` (or inspect its session
   log and diff). It prints the branch, commits, diffstat, rebase status, active
-  session and last worker note in one read-only call. Verify its checks, and
-  rerun checks where you can. If it falls short, send the worker back with
-  concrete feedback or reopen the ticket. When it passes, land it linearly on
-  `master` with `kanban ticket land <slug> --done` so the ticket moves to `Done`
-  with a note recording the landed commits.
+  session and last worker note in one read-only call. Run
+  `kanban ticket check <slug> --board $KANBAN_BOARD_ID` (add `--with <slug>` to
+  stack branches together) to test the rebased branch on a clean temporary copy
+  using the board's `director.check` command — don't hand-write clone/rebase/test
+  scripts. If it falls short, send the worker back with concrete feedback or
+  reopen the ticket. When it passes, land it linearly on `master` with
+  `kanban ticket land <slug> --done` so the ticket moves to `Done` with a note
+  recording the landed commits.
 - **Unstick empty prompts.** If a newly started or idle worker sits at an empty
   prompt without starting its task, resend its brief with
   `kanban session send <id> --stdin` (multi-line messages are sent as one paste
@@ -118,6 +121,7 @@ resume automatically without restarting a wait loop.
 - `kanban files list --json`: list tickets (`kanban files show <slug>` for one; ticket JSON carries `id`, `notes`, and `active_session_id`).
 - `kanban session list --board $KANBAN_BOARD_ID --active`: active worker sessions and the harness each runs (add `--ticket <slug>` for one ticket).
 - `kanban ticket review <slug> --board $KANBAN_BOARD_ID`: one read-only call with the ticket's branch, commits, diffstat, rebase status, active session, and last worker note.
+- `kanban ticket check <slug> --board $KANBAN_BOARD_ID [--with <slug>...] [--timeout <duration>]`: rebases onto base in a temporary checkout (same path as `ticket land --dry-run`), runs `director.check` via the job system, reruns failed Go tests once alone, prints per-command status, failed test names and log path, and removes the checkout whatever happens.
 - `kanban job list`: queued/running jobs.
 
 ## Managing tickets

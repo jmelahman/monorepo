@@ -190,6 +190,7 @@ func NewMux(d Deps) http.Handler {
 	mux.HandleFunc("POST /api/server/rollback", h.serverRollback)
 
 	if d.Jobs != nil {
+		d.Jobs.SetCleanup(h.cleanupCheckWorktree)
 		if d.Store != nil {
 			d.Jobs.SetMemoryPolicy(jobs.MemoryPolicy{
 				MinBytes: h.jobMinMemory,
@@ -282,6 +283,7 @@ func NewMux(d Deps) http.Handler {
 
 	mux.HandleFunc("POST /api/boards/{id}/tickets", h.createTicket)
 	mux.HandleFunc("POST /api/boards/{id}/tickets/{slug}/land", h.landTicket)
+	mux.HandleFunc("POST /api/boards/{id}/tickets/{slug}/check", h.checkTicket)
 	mux.HandleFunc("POST /api/worktrees/prune", h.pruneWorktrees)
 	mux.HandleFunc("GET /api/worktrees/report", h.reportWorktrees)
 	mux.HandleFunc("GET /api/boards/{id}/archived", h.listArchivedTickets)

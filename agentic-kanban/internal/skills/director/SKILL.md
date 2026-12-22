@@ -42,6 +42,7 @@ user plan work, inspect the codebase, and manage tickets on the kanban board.
 - `kanban files list --json`: list tickets (`kanban files show <slug>` for one; ticket JSON carries `id`, `notes`, and `active_session_id`).
 - `kanban session list --board $KANBAN_BOARD_ID --active`: running/waiting worker sessions (add `--ticket <slug>` for one ticket).
 - `kanban ticket review <slug> --board $KANBAN_BOARD_ID`: one read-only call with the ticket's branch, commits, diffstat, rebase status, active session, and last worker note.
+- `kanban ticket check <slug> --board $KANBAN_BOARD_ID [--with <slug>...] [--timeout <duration>]`: rebases the branch onto base in a temporary checkout (same path as `ticket land --dry-run`), runs the board's `director.check` command(s) through the job system, reruns failed Go tests once alone, prints per-command pass/fail, failed test names and the full log path, and removes the checkout whatever happens.
 - `kanban job list`: queued/running jobs.
 
 ## Managing tickets
@@ -108,8 +109,9 @@ choices, or review gates (`review_required_for`, auto review).
 
 When the user asks you to review a finished worker or job, start with
 `kanban ticket review <slug> --board $KANBAN_BOARD_ID` for the branch, commits,
-diffstat, rebase cleanliness, active session and last worker note, then inspect
-`kanban session log <id>` or the job output/artifacts and summarize what you
+diffstat, rebase cleanliness, active session and last worker note, then run
+`kanban ticket check <slug> --board $KANBAN_BOARD_ID` (when asked to run checks)
+or inspect `kanban session log <id>` or the job output/artifacts and summarize what you
 found.
 
 ## Landing reviewed branches (only when asked)

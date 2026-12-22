@@ -37,7 +37,7 @@ func (h *handlers) directorSetLimits(w http.ResponseWriter, r *http.Request) {
 	id := pathID(r)
 	onlyLimits := (req.MaxSessions != nil || req.HarnessLimits != nil) &&
 		req.MaxJobsPerHour == nil && req.AutocompactTokens == nil && req.Mode == nil &&
-		req.WorkerHarness == nil && req.Forbid == nil && req.MetaReview == nil
+		req.WorkerHarness == nil && req.Forbid == nil && req.Check == nil && req.MetaReview == nil
 	if onlyLimits {
 		if err := limitChangeUserOnly(r, id, req); err != nil {
 			h.httpError(w, err, http.StatusForbidden)

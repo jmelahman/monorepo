@@ -453,7 +453,7 @@ rather than overwritten. Only the board director or user may land branches.`,
 	landCmd.Flags().StringVar(&landBranch, "branch", "", "Explicit branch name to land (default: ticket's session branch or kanban/<project>/<slug>)")
 	landCmd.Flags().BoolVar(&landJSON, "json", false, "Print the result as JSON")
 
-	parent.AddCommand(create, info, attach, ticketTasksCmd(&serverURL, &boardIdent), ticketDiffCmd(&serverURL, &boardIdent), ticketReviewCmd(&serverURL, &boardIdent), ticketVerdictCmd(&serverURL, &boardIdent), update, move, archive, unarchive, delTicket, doneCmd, sync, mergeCmd, landCmd, restart)
+	parent.AddCommand(create, info, attach, ticketTasksCmd(&serverURL, &boardIdent), ticketDiffCmd(&serverURL, &boardIdent), ticketReviewCmd(&serverURL, &boardIdent), ticketCheckCmd(&serverURL, &boardIdent), ticketVerdictCmd(&serverURL, &boardIdent), update, move, archive, unarchive, delTicket, doneCmd, sync, mergeCmd, landCmd, restart)
 	// A cancelled picker or a failed API call isn't a usage error; don't
 	// bury any of them under the flag table.
 	for _, c := range parent.Commands() {

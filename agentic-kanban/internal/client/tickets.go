@@ -157,6 +157,43 @@ type LandResult struct {
 	Warnings        []string       `json:"warnings,omitempty"`
 }
 
+// CheckTicketArgs is the request body for POST /api/boards/{id}/tickets/{slug}/check.
+type CheckTicketArgs struct {
+	With       []string `json:"with,omitempty"`
+	Branch     string   `json:"branch,omitempty"`
+	TimeoutSec int      `json:"timeout_sec,omitempty"`
+}
+
+// CheckTicketResult is the response from POST /api/boards/{id}/tickets/{slug}/check.
+type CheckTicketResult struct {
+	Job          Job            `json:"job"`
+	Branch       string         `json:"branch"`
+	BaseBranch   string         `json:"base_branch"`
+	BaseSHA      string         `json:"base_sha"`
+	SourceSHA    string         `json:"source_sha"`
+	CommitSHA    string         `json:"commit_sha"`
+	With         []string       `json:"with,omitempty"`
+	WithBranches []string       `json:"with_branches,omitempty"`
+	Commits      []LandedCommit `json:"commits"`
+	Commands     []string       `json:"commands"`
+}
+
+// CheckTicket calls POST /api/boards/{id}/tickets/{slug}/check to rebase the
+// ticket's branch (and any With branches) onto base in a temporary worktree
+// and enqueue the board's director.check command(s) as a job.
+func (c *Client) CheckTicket(ctx context.Context, boardID int64, slug string, args CheckTicketArgs) (*CheckTicketResult, error) {
+	path := fmt.Sprintf("/api/boards/%d/tickets/%s/check", boardID, url.PathEscape(slug))
+	raw, err := c.do(ctx, http.MethodPost, path, args, http.StatusCreated)
+	if err != nil {
+		return nil, err
+	}
+	var res CheckTicketResult
+	if err := json.Unmarshal(raw, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
 // LandTicket calls POST /api/boards/{id}/tickets/{slug}/land to linearly
 // rebase a ticket branch onto the base branch and fast-forward it.
 func (c *Client) LandTicket(ctx context.Context, boardID int64, slug string, args LandArgs) (*LandResult, error) {

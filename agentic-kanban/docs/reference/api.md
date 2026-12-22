@@ -628,6 +628,21 @@ Returns `200` with `{ "branch", "base_branch", "previous_sha", "source_sha", "ma
 
 In all failure cases, the base branch and checkout are left untouched and the temporary worktree is removed.
 
+### `POST /api/boards/{id}/tickets/{slug}/check`
+
+Prepares a detached temporary worktree outside the repo containing the ticket's branch (and any `with` branches stacked linearly on top) rebased onto the board's base branch, then submits the board's `director.check` command(s) from `.board/board.json` to the job queue. The temporary worktree is removed once the job finishes, fails, times out, is canceled, or after a server restart.
+
+Body (all optional): `{ "with": ["other-slug"], "branch": "", "timeout_sec": 0 }`.
+
+Returns `201` with `{ "job", "branch", "base_branch", "base_sha", "source_sha", "commit_sha", "with", "with_branches", "commits", "commands" }`. The client waits on `/api/jobs/{id}/wait` and parses the full job log from `/api/jobs/{id}/log`.
+
+- Returns `400` if `director.check` is unset in `.board/board.json`, if a slug is invalid, or if `timeout_sec` is negative or over the job limit.
+- Returns `403` if called from a worker session, by an actor other than `director` or `user`, or by a director whose `director.forbid` includes `"jobs"`.
+- Returns `404` if the board or a requested branch does not exist.
+- Returns `409` on rebase conflict (`{ "error", "conflicts": ["..."] }`) or when a branch has no commits ahead of the base branch.
+- Returns `429` if a director call exceeds `director.max_jobs_per_hour`.
+- Returns `503` if the job queue is unavailable.
+
 ### `POST /api/worktrees/prune`
 
 Removes worktrees and branches for sessions whose ticket is in `Done` or archived, plus (when `idle_days > 0`) stopped/error sessions idle for at least that many days (measured from the newest of the session's recorded timestamps and any file mtime under the worktree, failing safe if activity cannot be read), and whose checked-out worktree HEAD branch is fully merged into the base branch (patch-equivalent via `git cherry`), or whose recorded branch is merged when the worktree is absent, plus orphan paths under each board's `worktree_root` that no session references; afterwards it runs `git worktree prune` for the repo. It removes the HEAD branch and keeps the session's original branch when that branch has commits not contained in the base or HEAD branch, warning about the kept branch. An orphan worktree is removed only when it is registered as a worktree of that board's repo and its branch is not `<prefix>/<slug>` for a ticket not in `Done`. An orphan plain directory is removed only when empty; anything else under the root is kept with a reason (`not a worktree of <repo>`), and paths with any modification in the last 10 minutes are skipped so a starting session isn't raced. Worktrees with uncommitted changes, untracked files or unmerged commits are kept with a warning; unmerged branches are never deleted. Tickets not in `Done` or archived are only considered with `idle_days`.

@@ -75,6 +75,9 @@ func TestBundledDirectorSkills(t *testing.T) {
 	if !strings.Contains(interactive, "Never start worker sessions or submit jobs unprompted") {
 		t.Errorf("director skill missing interactive rule: %q", interactive)
 	}
+	if !strings.Contains(interactive, "kanban ticket check") {
+		t.Errorf("director skill missing kanban ticket check")
+	}
 
 	operator, err := Body("director-operator")
 	if err != nil {
@@ -83,6 +86,7 @@ func TestBundledDirectorSkills(t *testing.T) {
 	for _, want := range []string{
 		"Keep a constant queue",
 		"kanban wait",
+		"kanban ticket check",
 		"kanban ticket land",
 		"kanban session send",
 		"Never touch the live server",

@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 )
 
 // ErrNothingToLand is returned when the ticket branch has no commits ahead of
@@ -128,22 +129,61 @@ func BranchExists(repoPath, branch string) bool {
 	return err == nil
 }
 
-// Land linearly replays branch's commits onto base in a temporary worktree
-// outside repoPath, then fast-forwards base to the rebased tip.
-//
-// It never creates merge commits, never pushes, never force-updates, and never
-// rewrites existing base history. If repoPath has base checked out, it uses
-// `git -C repoPath merge --ff-only <sha>` so uncommitted changes in touched
-// files are refused rather than overwritten; otherwise it advances
-// refs/heads/<base> via `git update-ref` guarded by the previous SHA. It
-// refuses with a *ForeignWorkTreeError when git in repoPath would act on
-// another directory (see CheckWorkTree).
-func Land(repoPath, branch, base string, opts LandOptions) (*LandResult, error) {
+// CheckWorktree is a detached temporary worktree holding one or more ticket
+// branches linearly rebased onto the base branch. The caller owns it and must
+// call Cleanup when finished.
+type CheckWorktree struct {
+	RepoPath    string
+	ParentDir   string
+	Dir         string
+	Branch      string
+	BaseBranch  string
+	BaseSHA     string
+	SourceSHA   string
+	HeadSHA     string
+	Branches    []string
+	Commits     []LandedCommit
+	cleanupOnce sync.Once
+}
+
+// Cleanup removes the temporary worktree and its parent directory. It is safe
+// to call multiple times or on a nil receiver.
+func (w *CheckWorktree) Cleanup() {
+	if w == nil {
+		return
+	}
+	w.cleanupOnce.Do(func() {
+		_ = RemoveWorktree(w.RepoPath, w.Dir)
+		_ = os.RemoveAll(w.ParentDir)
+	})
+}
+
+// PrepareCheckWorktree creates a detached temporary worktree outside repoPath
+// with branch rebased onto base, optionally followed by each branch in with
+// stacked linearly on top. On error, the temporary worktree is removed before
+// returning. On success, the caller must call Cleanup.
+func PrepareCheckWorktree(repoPath, branch, base string, with []string, opts LandOptions) (*CheckWorktree, error) {
+	return prepareRebasedWorktree(repoPath, branch, base, with, "kanban-check-*", opts)
+}
+
+func prepareRebasedWorktree(repoPath, branch, base string, with []string, prefix string, opts LandOptions) (*CheckWorktree, error) {
 	if branch == "" || strings.HasPrefix(branch, "-") {
 		return nil, fmt.Errorf("invalid branch name %q", branch)
 	}
 	if base == "" || strings.HasPrefix(base, "-") {
 		return nil, fmt.Errorf("invalid base branch name %q", base)
+	}
+	seen := map[string]bool{branch: true}
+	var extraBranches []string
+	for _, extra := range with {
+		if extra == "" || strings.HasPrefix(extra, "-") {
+			return nil, fmt.Errorf("invalid branch name %q", extra)
+		}
+		if seen[extra] {
+			continue
+		}
+		seen[extra] = true
+		extraBranches = append(extraBranches, extra)
 	}
 	if err := CheckWorkTree(repoPath); err != nil {
 		return nil, err
@@ -169,8 +209,13 @@ func Land(repoPath, branch, base string, opts LandOptions) (*LandResult, error) 
 	if strings.TrimSpace(ahead) == "" {
 		return nil, fmt.Errorf("%w: branch %s has no commits ahead of %s", ErrNothingToLand, branch, base)
 	}
+	// Resolve every extra branch before creating the temp worktree.
+	extraRefs, err := resolveExtraBranches(repoPath, base, baseSHA, extraBranches)
+	if err != nil {
+		return nil, err
+	}
 
-	parentDir, err := os.MkdirTemp(opts.TempDir, "kanban-land-*")
+	parentDir, err := os.MkdirTemp(opts.TempDir, prefix)
 	if err != nil {
 		return nil, fmt.Errorf("create temp dir: %w", err)
 	}
@@ -181,31 +226,45 @@ func Land(repoPath, branch, base string, opts LandOptions) (*LandResult, error) 
 		_ = os.RemoveAll(parentDir)
 		return nil, fmt.Errorf("create temp worktree: %w", err)
 	}
+	wt := &CheckWorktree{
+		RepoPath:   repoPath,
+		ParentDir:  parentDir,
+		Dir:        wtDir,
+		Branch:     branch,
+		BaseBranch: base,
+		BaseSHA:    baseSHA,
+		SourceSHA:  branchSHA,
+		Branches:   append([]string{branch}, extraBranches...),
+	}
+	cleanupOnErr := true
 	defer func() {
-		_ = RemoveWorktree(repoPath, wtDir)
-		_ = os.RemoveAll(parentDir)
+		if cleanupOnErr {
+			wt.Cleanup()
+		}
 	}()
 
-	rebaseArgs := append([]string{}, landWorktreeArgs...)
-	rebaseArgs = append(rebaseArgs, opts.Identity.configArgs()...)
-	rebaseArgs = append(rebaseArgs, "rebase", "--no-autostash", "--no-update-refs", baseSHA)
-	if err := runCommittingEnv(env, wtDir, rebaseArgs...); err != nil {
-		conflicts := conflictedFiles(wtDir)
-		_ = runEnv(env, append(append([]string{}, landWorktreeArgs...), "-C", wtDir, "rebase", "--abort")...)
-		if len(conflicts) == 0 {
-			return nil, &LandRebaseError{Branch: branch, Base: base, Err: err}
-		}
-		return nil, &LandConflictError{
-			Branch:    branch,
-			Base:      base,
-			Conflicts: conflicts,
-			Detail:    strings.TrimSpace(err.Error()),
-		}
+	if err := rebaseInWorktree(env, wtDir, branch, base, opts.Identity, "rebase", "--no-autostash", "--no-update-refs", baseSHA); err != nil {
+		return nil, err
 	}
-
 	newHead, err := revParse(wtDir, "HEAD")
 	if err != nil {
 		return nil, fmt.Errorf("read rebased HEAD: %w", err)
+	}
+	if newHead == baseSHA && len(extraBranches) == 0 {
+		return nil, fmt.Errorf("%w: all commits on %s are already in %s", ErrNothingToLand, branch, base)
+	}
+	for _, extra := range extraRefs {
+		checkoutArgs := append(append([]string{}, landWorktreeArgs...), "-C", wtDir, "checkout", "--detach", extra.sha)
+		if err := runEnv(env, checkoutArgs...); err != nil {
+			return nil, fmt.Errorf("checkout %s in temp worktree: %w", extra.branch, err)
+		}
+		if err := rebaseInWorktree(env, wtDir, extra.branch, base, opts.Identity, "rebase", "--no-autostash", "--no-update-refs", "--onto", newHead, extra.mergeBase); err != nil {
+			return nil, err
+		}
+		newHead, err = revParse(wtDir, "HEAD")
+		if err != nil {
+			return nil, fmt.Errorf("read rebased HEAD after %s: %w", extra.branch, err)
+		}
 	}
 	if newHead == baseSHA {
 		return nil, fmt.Errorf("%w: all commits on %s are already in %s", ErrNothingToLand, branch, base)
@@ -225,14 +284,87 @@ func Land(repoPath, branch, base string, opts LandOptions) (*LandResult, error) 
 	if err != nil {
 		return nil, err
 	}
+	wt.HeadSHA = newHead
+	wt.Commits = commits
+	cleanupOnErr = false
+	return wt, nil
+}
 
+type extraBranchRef struct {
+	branch    string
+	sha       string
+	mergeBase string
+}
+
+func resolveExtraBranches(repoPath, base, baseSHA string, branches []string) ([]extraBranchRef, error) {
+	refs := make([]extraBranchRef, len(branches))
+	for i, extra := range branches {
+		sha, err := BranchTip(repoPath, extra)
+		if err != nil {
+			return nil, fmt.Errorf("branch %q not found: %w", extra, err)
+		}
+		mb, err := captureGit("-C", repoPath, "merge-base", baseSHA, sha)
+		if err != nil {
+			return nil, fmt.Errorf("find merge-base for %s and %s: %w", extra, base, err)
+		}
+		mb = strings.TrimSpace(mb)
+		extraAhead, err := captureGit("-C", repoPath, "rev-list", mb+".."+sha)
+		if err != nil {
+			return nil, fmt.Errorf("list commits on %s: %w", extra, err)
+		}
+		if strings.TrimSpace(extraAhead) == "" {
+			return nil, fmt.Errorf("%w: branch %s has no commits ahead of %s", ErrNothingToLand, extra, base)
+		}
+		refs[i] = extraBranchRef{branch: extra, sha: sha, mergeBase: mb}
+	}
+	return refs, nil
+}
+
+func rebaseInWorktree(env []string, wtDir, branch, base string, identity Identity, args ...string) error {
+	rebaseArgs := append([]string{}, landWorktreeArgs...)
+	rebaseArgs = append(rebaseArgs, identity.configArgs()...)
+	rebaseArgs = append(rebaseArgs, args...)
+	if err := runCommittingEnv(env, wtDir, rebaseArgs...); err != nil {
+		conflicts := conflictedFiles(wtDir)
+		_ = runEnv(env, append(append([]string{}, landWorktreeArgs...), "-C", wtDir, "rebase", "--abort")...)
+		if len(conflicts) == 0 {
+			return &LandRebaseError{Branch: branch, Base: base, Err: err}
+		}
+		return &LandConflictError{
+			Branch:    branch,
+			Base:      base,
+			Conflicts: conflicts,
+			Detail:    strings.TrimSpace(err.Error()),
+		}
+	}
+	return nil
+}
+
+// Land linearly replays branch's commits onto base in a temporary worktree
+// outside repoPath, then fast-forwards base to the rebased tip.
+//
+// It never creates merge commits, never pushes, never force-updates, and never
+// rewrites existing base history. If repoPath has base checked out, it uses
+// `git -C repoPath merge --ff-only <sha>` so uncommitted changes in touched
+// files are refused rather than overwritten; otherwise it advances
+// refs/heads/<base> via `git update-ref` guarded by the previous SHA. It
+// refuses with a *ForeignWorkTreeError when git in repoPath would act on
+// another directory (see CheckWorkTree).
+func Land(repoPath, branch, base string, opts LandOptions) (*LandResult, error) {
+	wt, err := prepareRebasedWorktree(repoPath, branch, base, nil, "kanban-land-*", opts)
+	if err != nil {
+		return nil, err
+	}
+	defer wt.Cleanup()
+
+	baseSHA, branchSHA, newHead := wt.BaseSHA, wt.SourceSHA, wt.HeadSHA
 	res := &LandResult{
 		Branch:      branch,
 		BaseBranch:  base,
 		PreviousSHA: baseSHA,
 		SourceSHA:   branchSHA,
 		MasterSHA:   newHead,
-		Commits:     commits,
+		Commits:     wt.Commits,
 		DryRun:      opts.DryRun,
 	}
 	if opts.DryRun {

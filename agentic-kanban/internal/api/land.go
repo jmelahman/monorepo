@@ -107,21 +107,8 @@ func (h *handlers) landTicket(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	base := strings.TrimSpace(b.BaseBranch)
-	if base == "" {
-		base, _ = git.DefaultBranch(paths.RepoPath)
-	}
-	if base == "" {
-		base = "master"
-	}
-
-	tempDir := ""
-	if h.config != nil && h.config.DataDir != "" {
-		candidate := filepath.Join(h.config.DataDir, "tmp")
-		if err := os.MkdirAll(candidate, 0o755); err == nil {
-			tempDir = candidate
-		}
-	}
+	base := resolveBaseBranch(b, paths.RepoPath)
+	tempDir := h.landTempDir()
 
 	var checkTip func(string) error
 	if !req.DryRun {
@@ -308,6 +295,27 @@ func (h *handlers) resolveLandBranch(ctx context.Context, b *db.Board, repoPath 
 		}
 	}
 	return "", fmt.Errorf("ticket branch not found for %q (tried %s)", slug, strings.Join(candidates, ", "))
+}
+
+func resolveBaseBranch(b *db.Board, repoPath string) string {
+	base := strings.TrimSpace(b.BaseBranch)
+	if base == "" {
+		base, _ = git.DefaultBranch(repoPath)
+	}
+	if base == "" {
+		base = "master"
+	}
+	return base
+}
+
+func (h *handlers) landTempDir() string {
+	if h.config != nil && h.config.DataDir != "" {
+		candidate := filepath.Join(h.config.DataDir, "tmp")
+		if err := os.MkdirAll(candidate, 0o755); err == nil {
+			return candidate
+		}
+	}
+	return ""
 }
 
 func boardBranchPrefix(b *db.Board, repoPath string) string {

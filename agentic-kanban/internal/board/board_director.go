@@ -3,6 +3,7 @@ package board
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -82,6 +83,47 @@ func (a AutoReview) MarshalJSON() ([]byte, error) {
 		w.Timeout = a.Timeout.String()
 	}
 	return json.Marshal(w)
+}
+
+// UnmarshalJSON accepts a single command string or an array of command strings.
+func (c *CheckCommands) UnmarshalJSON(data []byte) error {
+	trimmed := bytes.TrimSpace(data)
+	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
+		*c = nil
+		return nil
+	}
+	if trimmed[0] == '"' {
+		var single string
+		if err := json.Unmarshal(trimmed, &single); err != nil {
+			return err
+		}
+		if strings.TrimSpace(single) == "" {
+			return errors.New("director.check must not be empty")
+		}
+		*c = CheckCommands{single}
+		return nil
+	}
+	if trimmed[0] == '[' {
+		var list []string
+		if err := json.Unmarshal(trimmed, &list); err != nil {
+			return fmt.Errorf("director.check must be a string or an array of strings: %w", err)
+		}
+		*c = CheckCommands(list)
+		return nil
+	}
+	return errors.New("director.check must be a string or an array of strings")
+}
+
+// MarshalJSON writes a single command as a JSON string and multiple commands as
+// a JSON array.
+func (c CheckCommands) MarshalJSON() ([]byte, error) {
+	if len(c) == 0 {
+		return []byte("null"), nil
+	}
+	if len(c) == 1 {
+		return json.Marshal(c[0])
+	}
+	return json.Marshal([]string(c))
 }
 
 // AutoReviewSettings returns the board's auto-review settings with defaults

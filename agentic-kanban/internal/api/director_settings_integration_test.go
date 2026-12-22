@@ -82,29 +82,40 @@ func TestDirectorSettingsPatch(t *testing.T) {
 		"mode":              "operator",
 		"worker_harness":    "claude",
 		"forbid":            []string{"land", "jobs", "land"},
+		"check":             []string{"go vet ./...", "go test ./..."},
 		"meta_review":       map[string]any{"enabled": true, "harness": "claude", "model": "small", "max_per_day": 3},
 	})
 	assertStatus(t, resp, http.StatusOK)
 	wantCaps := map[string]int{"claude": 0, "agy": 2, "opencode": 4}
 	st := decodeJSON[statusView](t, resp)
 	wantMeta := &board.MetaReview{Enabled: true, Harness: "claude", Model: "small", MaxPerDay: 3}
+	wantCheck := board.CheckCommands{"go vet ./...", "go test ./..."}
 	if st.Limits.MaxSessions != 5 || st.Limits.MaxJobsPerHour != 12 || st.Limits.Mode != board.ModeOperator ||
 		st.Limits.WorkerHarness != "claude" || !slices.Equal(st.Limits.Forbid, []string{"jobs", "land"}) ||
+		!slices.Equal(st.Limits.Check, wantCheck) ||
 		!maps.Equal(st.Limits.HarnessLimits, wantCaps) || st.Limits.MetaReview == nil || *st.Limits.MetaReview != *wantMeta {
 		t.Fatalf("limits after patch = %+v", st.Limits)
 	}
 	got := e.boardFile().Director
 	if got.MaxSessions != 5 || got.WorkerHarness != "claude" || !slices.Equal(got.Forbid, []string{"jobs", "land"}) ||
+		!slices.Equal(got.Check, wantCheck) ||
 		!slices.Equal(got.AllowedTools, []string{"Bash(make:*)"}) || !maps.Equal(got.HarnessLimits, wantCaps) ||
 		got.MetaReview == nil || *got.MetaReview != *wantMeta {
 		t.Fatalf("board.json director = %+v", got)
 	}
 
 	// Fields left out stay; empty values clear.
-	resp = e.patch(limits, map[string]any{"worker_harness": "", "forbid": []string{}})
+	resp = e.patch(limits, map[string]any{"worker_harness": "", "forbid": []string{}, "check": []string{}})
 	assertStatus(t, resp, http.StatusOK)
-	if got := e.boardFile().Director; got.WorkerHarness != "" || len(got.Forbid) != 0 || got.MaxSessions != 5 || got.Mode != board.ModeOperator || !maps.Equal(got.HarnessLimits, wantCaps) {
+	if got := e.boardFile().Director; got.WorkerHarness != "" || len(got.Forbid) != 0 || len(got.Check) != 0 || got.MaxSessions != 5 || got.Mode != board.ModeOperator || !maps.Equal(got.HarnessLimits, wantCaps) {
 		t.Fatalf("board.json director after clearing = %+v", got)
+	}
+
+	// Single string form works too.
+	resp = e.patch(limits, map[string]any{"check": "go test ./..."})
+	assertStatus(t, resp, http.StatusOK)
+	if got := e.boardFile().Director; !slices.Equal(got.Check, board.CheckCommands{"go test ./..."}) {
+		t.Fatalf("board.json director check string = %+v", got.Check)
 	}
 
 	// Empty harness_limits map clears per-harness caps.
@@ -137,6 +148,7 @@ func TestDirectorSettingsPatch(t *testing.T) {
 	// Only the user changes them.
 	assertStatus(t, e.sendAs("PATCH", limits, map[string]any{"max_sessions": 1}, map[string]string{api.ActorHeader: director.Actor}), http.StatusForbidden)
 	assertStatus(t, e.sendAs("PATCH", limits, map[string]any{"max_sessions": 1}, map[string]string{api.SessionIDHeader: "7"}), http.StatusForbidden)
+	assertStatus(t, e.sendAs("PATCH", limits, map[string]any{"check": "true"}, map[string]string{api.ActorHeader: director.Actor}), http.StatusForbidden)
 }
 
 // Worker limits can be set through PATCH /api/boards/{id}: the board file

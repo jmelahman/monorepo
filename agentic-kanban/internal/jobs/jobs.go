@@ -150,6 +150,16 @@ type runState struct {
 	// MemoryNoticed records that the director was already notified about this
 	// job waiting for memory, so restarts don't send a duplicate notice.
 	MemoryNoticed bool `json:"memory_noticed,omitempty"`
+	// Cleanup identifies a temporary git worktree owned by the job that must
+	// be removed before the job is marked done, including after a restart.
+	Cleanup *WorktreeCleanup `json:"cleanup,omitempty"`
+}
+
+// WorktreeCleanup identifies a temporary git worktree owned by a job.
+type WorktreeCleanup struct {
+	RepoPath  string `json:"repo_path"`
+	Worktree  string `json:"worktree"`
+	ParentDir string `json:"parent_dir,omitempty"`
 }
 
 // record is a job's file on disk.
@@ -173,6 +183,9 @@ type Spec struct {
 	Artifacts []string
 	// Sandbox is the session's sandbox the job runs in a copy of.
 	Sandbox *sandbox.Sandbox
+	// Cleanup, when set, identifies a temporary git worktree removed once the
+	// job finishes (including failure, cancel, timeout, or server restart).
+	Cleanup *WorktreeCleanup
 }
 
 // MemoryPolicy supplies the minimum available memory for a board's job
@@ -193,6 +206,14 @@ func (q *Queue) SetMemoryPolicy(p MemoryPolicy) {
 	q.mu.Lock()
 	q.minMemory = p.MinBytes
 	q.onMemoryWait = p.OnWait
+	q.mu.Unlock()
+}
+
+// SetCleanup registers a callback invoked once (off q.mu) before a job with
+// WorktreeCleanup is marked done.
+func (q *Queue) SetCleanup(fn func(WorktreeCleanup)) {
+	q.mu.Lock()
+	q.cleanupFn = fn
 	q.mu.Unlock()
 }
 
@@ -219,6 +240,8 @@ type Queue struct {
 	memoryNoticeAfter time.Duration
 	// oomCheck reports whether a running unit's cgroup recorded an oom_kill.
 	oomCheck func(runState) bool
+	// cleanupFn removes temporary git worktrees owned by finishing jobs.
+	cleanupFn func(WorktreeCleanup)
 	// quit closes when the queue is closed, so detached watchers stop.
 	quit     chan struct{}
 	quitOnce sync.Once
@@ -323,7 +346,12 @@ func Load(dir string, bus eventbus.Publisher, ephemeral bool) (*Queue, error) {
 // jobs that ended meanwhile, so call it once their observers are in place.
 func (q *Queue) Resume() {
 	q.mu.Lock()
-	defer q.mu.Unlock()
+	type pendingFinish struct {
+		e       *entry
+		msg     string
+		cleanup *WorktreeCleanup
+	}
+	var toFinish []pendingFinish
 	for _, id := range slices.Sorted(maps.Keys(q.jobs)) {
 		e := q.jobs[id]
 		switch {
@@ -331,15 +359,39 @@ func (q *Queue) Resume() {
 		case e.job.State == Queued:
 			spec, err := q.loadSpec(id)
 			if err != nil {
-				q.finish(e, Failed, nil, "the server restarted and the job's sandbox could not be read: "+err.Error())
+				toFinish = append(toFinish, pendingFinish{
+					e:       e,
+					msg:     "the server restarted and the job's sandbox could not be read: " + err.Error(),
+					cleanup: q.takeCleanupLocked(e),
+				})
 				continue
 			}
 			e.sb = &sandbox.Sandbox{ID: "job-" + strconv.FormatInt(id, 10), Spec: spec}
 		case e.run.Runner == runnerSystemd:
 			q.attach(e)
 		default:
-			q.finish(e, Failed, nil, "the server restarted while the job was "+string(e.job.State))
+			toFinish = append(toFinish, pendingFinish{
+				e:       e,
+				msg:     "the server restarted while the job was " + string(e.job.State),
+				cleanup: q.takeCleanupLocked(e),
+			})
 		}
+	}
+	cleanupFn := q.cleanupFn
+	q.mu.Unlock()
+
+	if cleanupFn != nil {
+		for _, p := range toFinish {
+			if p.cleanup != nil {
+				cleanupFn(*p.cleanup)
+			}
+		}
+	}
+
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	for _, p := range toFinish {
+		q.finish(p.e, Failed, nil, p.msg)
 	}
 	q.prune()
 	q.schedule()
@@ -397,9 +449,14 @@ func (q *Queue) Submit(s Spec) (Job, error) {
 		dir = s.Sandbox.Spec.Dir
 	}
 
+	var cleanup *WorktreeCleanup
+	if s.Cleanup != nil {
+		cp := *s.Cleanup
+		cleanup = &cp
+	}
 	q.mu.Lock()
-	defer q.mu.Unlock()
 	if q.closed {
+		q.mu.Unlock()
 		return Job{}, errors.New("the server is stopping")
 	}
 	id := q.nextID
@@ -422,22 +479,36 @@ func (q *Queue) Submit(s Spec) (Job, error) {
 			CreatedAt:  q.now(),
 			LogPath:    q.file(id, ".log"),
 		},
+		run:  runState{Cleanup: cleanup},
 		sb:   &sandbox.Sandbox{ID: "job-" + strconv.FormatInt(id, 10), Spec: s.Sandbox.Spec},
 		done: make(chan struct{}),
 	}
 	q.jobs[id] = e
 	if err := q.saveSpec(id, s.Sandbox.Spec); err != nil {
 		delete(q.jobs, id)
+		q.mu.Unlock()
 		return Job{}, err
 	}
 	if err := q.save(e); err != nil {
 		delete(q.jobs, id)
 		_ = os.Remove(q.file(id, ".spec"))
+		q.mu.Unlock()
 		return Job{}, err
 	}
 	q.publish(e)
 	q.schedule()
-	return q.view(e), nil
+	var syncCleanup *WorktreeCleanup
+	var cleanupFn func(WorktreeCleanup)
+	if e.job.State.Done() {
+		syncCleanup = q.takeCleanupLocked(e)
+		cleanupFn = q.cleanupFn
+	}
+	view := q.view(e)
+	q.mu.Unlock()
+	if syncCleanup != nil && cleanupFn != nil {
+		cleanupFn(*syncCleanup)
+	}
+	return view, nil
 }
 
 // Get returns a job.
@@ -770,10 +841,29 @@ func (q *Queue) start(e *entry) {
 		}
 		// Kill anything the job left behind in its group.
 		_ = sandbox.SignalGroup(pid, syscall.SIGKILL)
+		q.runCleanup(e)
 		q.mu.Lock()
 		defer q.mu.Unlock()
 		q.complete(e, code, msg, false)
 	}()
+}
+
+func (q *Queue) takeCleanupLocked(e *entry) *WorktreeCleanup {
+	if e.run.Cleanup == nil {
+		return nil
+	}
+	c := *e.run.Cleanup
+	e.run.Cleanup = nil
+	return &c
+}
+
+func (q *Queue) runCleanup(e *entry) {
+	q.mu.Lock()
+	c, fn := q.takeCleanupLocked(e), q.cleanupFn
+	q.mu.Unlock()
+	if c != nil && fn != nil {
+		fn(*c)
+	}
 }
 
 // startUnit launches a queued job as a transient user unit, outside the
@@ -942,6 +1032,16 @@ func (q *Queue) watchUnit(e *entry) {
 		msg := ""
 		if !ok {
 			code, msg = -1, "the job's process ended without recording an exit status"
+		}
+		q.mu.Lock()
+		if q.closed {
+			q.mu.Unlock()
+			return
+		}
+		c, fn := q.takeCleanupLocked(e), q.cleanupFn
+		q.mu.Unlock()
+		if c != nil && fn != nil {
+			fn(*c)
 		}
 		q.mu.Lock()
 		if q.closed {
