@@ -108,6 +108,10 @@ inline int BikeIndex(const char* Key)
 	return 0;
 }
 
+// Do the takes on this bike lie on aero extensions? The forearms rest on the pads there, so the
+// rider's own movement (RiderMotion.h) is smaller.
+inline bool IsAero(const FBike& Bike) { return std::strncmp(Bike.Key, "tt_", 3) == 0; }
+
 // Can this rider level equip the bike? A locked bike stays visible in the Kit page, named with
 // the level it needs, but can't be picked until the rider has reached it.
 inline bool BikeUnlocked(const FBike& Bike, long long Xp) { return LevelFor(Xp).Level >= Bike.Level; }

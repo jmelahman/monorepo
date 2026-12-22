@@ -335,8 +335,21 @@ them in a 1D blend space on W/kg, for example Easy at 1.5, Pedal at 3.0 and Hard
 Scale the play rate by cadence / 30, since one loop is one revolution over two seconds at 30 fps. Keep every
 sample's crank phase in sync (a sync group, or one shared time), as the blend assumes it.
 Blending halfway between two efforts moves the hands and feet off the bike by at most 3.8 mm
-(Easy to Pedal) and 5.6 mm (Pedal to Hard). That's too small to see; a two-bone IK on the
-hands in the Anim Blueprint would remove it if it ever shows.
+(Easy to Pedal) and 5.6 mm (Pedal to Hard). The game's movement layer (below) puts them back.
+
+**The game's movement layer** (`RiderMotion.h`, run by `RiderAnim.cpp` after the takes are mixed)
+adds what a loop can't: the rider leans into a bend about 0.4 s before the bike, drops the inside
+elbow, looks to the exit with the head nearer level, pedals through the shoulders, breathes with the
+effort and drifts on noise that never repeats. It moves the pelvis, back, shoulder blades and head,
+then two-bone IK puts the hands on the steered bars and the feet on the pedals. The takes say where
+those are, so a new body or bike needs only its own takes. The Motion setting scales it; Off, the
+pacers, the PR ghost and the Kit preview play the takes alone. TT fits move less (`AeroTune`), as
+their arms are nearly straight and rest on the pads.
+
+`tests/rider_motion_test.cpp` checks it on the real skeletons in `tests/data/rider_takes.inc`. After
+a fit changes, dump them again (`male_road`, `female_road`, `*_endurance` and `*_tt`):
+
+    blender -b --factory-startup -P rider/dump_takes.py -- tests/data/rider_takes.inc NAME=rider.blend ...
 
 Every action:
 

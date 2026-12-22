@@ -9,6 +9,7 @@
 #include "RideRain.h"
 #include "PacerGroup.h"
 #include "RideRecord.h"
+#include "RiderMotion.h"
 #include "RiderShapes.h"
 #include "Trainer.h"
 #include "Progress.h"
@@ -430,6 +431,11 @@ private:
 	bool bFrameYawSet = false;
 	float SteerCurve = 0.f; // eased fork steering angle into a bend, degrees
 	float Steer = 0.f; // degrees the fork turns into a bend plus crank-frequency weave, right positive
+	// The rider's own movement over the takes (RiderMotion.h), and the ride as it last saw it: a
+	// pause stops both.
+	Veloverse::Rider::FMotion RiderMotion;
+	Veloverse::Rider::FInput RiderRide;
+	float RoadGrain = 0.f; // the surface under the tyres: 0 smooth, 1 dirt
 	// The rider's line: cm toward the inside of the bend, eased, on top of the drift across the
 	// lane (RideLine), and the speed's change, eased, which tips the head back on a surge.
 	float Apex = 0.f;

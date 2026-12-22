@@ -2593,6 +2593,8 @@ void ARidePawn::ResetMotion()
 	Lean = 0.f;
 	SteerCurve = 0.f;
 	Steer = 0.f;
+	RiderMotion = {};
+	RiderRide = {};
 	Surge = 0.f;
 	LastSpeed = -1.f;
 	HeadLiftZ = 0.f;
@@ -2874,6 +2876,7 @@ void ARidePawn::Place()
 			const FVector BikeRoadCm = Track ? Track->Point(Track->Wrap(static_cast<float>(Distance)), 0.f, 0.f) : GetActorLocation();
 			const ERoadSurfaceKind HereSurface = ProbeRoadSurface(BikeRoadCm, BiomeFallback);
 			AState.bOffRoad = (HereSurface == ERoadSurfaceKind::Dirt);
+			RoadGrain = HereSurface == ERoadSurfaceKind::Dirt ? 1.f : HereSurface == ERoadSurfaceKind::Trail ? 0.45f : 0.3f;
 			// Anticipate surface transitions 22 m ahead on the actual road mesh so the rider
 			// transitions smoothly between asphalt, concrete trail, and centered dirt paths.
 			ERoadSurfaceKind AheadSurface = HereSurface;
@@ -2992,6 +2995,11 @@ void ARidePawn::Place()
 		{
 			Crank = FMath::Fmod(Crank + 2.f * PI * Rpm / 60.f * Dt, 2.f * PI * 100.f);
 		}
+		else if (bMoving && bMotionOn && TargetRpm <= 0.f && Speed > 4.f)
+		{
+			// Coasting through a hard bend: the outside pedal goes down.
+			Crank = float(Veloverse::Rider::OutsidePedalDown(Crank, RiderMotion.Turn.X, Dt));
+		}
 		// Smoothed FTP-relative effort curve (tau = 1.0s) so raw trainer power noise never jitters
 		// bike rock: calm in Zone 1-2 for computer focus, ramping through Tempo/VO2, distinct sprint throw.
 		const float RawFtpRatio = bMoving ? FMath::Max(static_cast<float>(Reading.Watts), 0.f) / FMath::Max(Ftp, 100.f) : 0.f;
@@ -3063,6 +3071,20 @@ void ARidePawn::Place()
 		const float Turning = bMoves ? FMath::Clamp(FMath::RadiansToDegrees(FMath::Atan(0.988f * CosLean * Curve / 0.956f)), -20.f, 20.f) : 0.f;
 		SteerCurve = FMath::Lerp(SteerCurve, Turning, 1.f - FMath::Exp(-Dt / 0.35f));
 		Steer = FMath::Clamp(SteerCurve + SteerWeave, -21.5f, 21.5f);
+		if (!bPaused)
+		{
+			static constexpr double RiderScale[4] = {0.0, 0.6, 1.0, 1.5}; // the Motion setting
+			RiderRide.Dt = Dt;
+			RiderRide.Scale = bMotionOn ? RiderScale[Profile.MotionLevel()] : 0.0;
+			RiderRide.Crank = Crank;
+			RiderRide.Cadence = SmoothCadence;
+			RiderRide.Effort = RiderEffort;
+			RiderRide.Speed = Speed;
+			RiderRide.CurveSoon = CurvatureAt(On->Wrap(S + Speed * float(Veloverse::Rider::LeanLead) * 100.f));
+			RiderRide.CurveExit = AheadCurve;
+			RiderRide.Rough = RoadGrain * FMath::Clamp(Speed / 8.f, 0.f, 1.f);
+			RiderMotion.Step(RiderRide);
+		}
 		// A surge tips the head back a little and easing off lets it drop, about half a degree
 		// for each m/s gained a second, up to a degree and a half.
 		const float Gain = (LastSpeed >= 0.f && !bPaused && Dt > 1e-4f) ? (Speed - LastSpeed) / Dt : 0.f;
@@ -3220,6 +3242,10 @@ void ARidePawn::Place()
 	const float BikeLean = BikeScale * Lean;
 	const float BikeRock = FMath::Clamp(BikeScale * (RawPedalRock + RawRoadRoll), -5.f, 5.f);
 	const float BikeRoll = FMath::Clamp(BikeLean + BikeRock, -22.f, 22.f);
+	if (!bPaused)
+	{
+		RiderRide.BikeRoll = BikeRoll;
+	}
 	// Head transfer function (scaled by Profile.HeadSway / 100.f): vestibular horizon stabilization
 	// (~27% of bike roll, capped at +-3.5 deg) + neck-filtered vertical lift/judder + surge.
 	const float HeadSurgePitch = HeadScale * Surge;
@@ -3698,7 +3724,7 @@ void PosePedals(const TArray<TObjectPtr<UStaticMeshComponent>>& Parts, const FVe
 
 // Evaluates a rider skeletal mesh synchronously right now so its bones match this exact frame's
 // Crank angle with zero 1-frame tick-order lag, even during framerate hitches.
-void SyncRiderPose(USkeletalMeshComponent* Mesh, float TimeSec, float EffortVal)
+void SyncRiderPose(USkeletalMeshComponent* Mesh, float TimeSec, float EffortVal, const FRiderLayer& Layer = {})
 {
 	if (!Mesh)
 	{
@@ -3709,6 +3735,7 @@ void SyncRiderPose(USkeletalMeshComponent* Mesh, float TimeSec, float EffortVal)
 		Anim->Time = TimeSec;
 		Anim->LoopLength = RiderLoop;
 		Anim->Effort = EffortVal;
+		Anim->Layer = Layer;
 	}
 	Mesh->TickAnimation(0.f, false);
 	Mesh->RefreshBoneTransforms();
@@ -3954,14 +3981,30 @@ void ARidePawn::PoseBike()
 		// at most Pedal. Each take is a whole fit, so the hands and feet stay on the bike.
 		static constexpr float EffortCap[4] = {0.f, 1.f, 2.f, 2.f};
 		const float Effort = FMath::Min(RiderEffort, EffortCap[Profile.MotionLevel()]);
-		SyncRiderPose(RiderBody, At, Effort);
+		// Over the takes, the rider's own movement, with the hands on the bars as they steer. With
+		// neither (Off, Steady and stills, going straight) the takes play as they are.
+		const bool bAero = Veloverse::Shapes::IsAero(Veloverse::Shapes::Bikes[LookBike]);
+		FRiderLayer Layer;
+		Layer.Offsets = RiderMotion.Offsets(RiderRide);
+		Layer.Steer = Steer;
+		Layer.Tune = bAero ? Veloverse::Rider::AeroTune : Veloverse::Rider::RoadTune;
+		Layer.bOn = Layer.Offsets.bActive || !FMath::IsNearlyZero(Steer, 1e-3f);
+		SyncRiderPose(RiderBody, At, Effort, Layer);
 		if (RiderArms)
 		{
 			// Over the bars the arms hold one pose: the take's elbows swing with the stroke while the
 			// bars, carried with the camera, stay put, and the hands read as shaking on them (15 Nov).
-			SyncRiderPose(RiderArms, bArmsCockpit ? 0.f : At, bArmsCockpit ? 0.f : Effort);
+			// RiderMotion.h moves the shoulders and elbows instead, about hands locked to the bars.
+			FRiderLayer Over = Layer;
+			Over.bOn = bArmsCockpit && ArmsTilt == 0.f && Layer.Offsets.bActive;
+			Over.Tune = bAero ? Veloverse::Rider::AeroCockpitTune : Veloverse::Rider::CockpitTune;
+			SyncRiderPose(RiderArms, bArmsCockpit ? 0.f : At, bArmsCockpit ? 0.f : Effort, Over);
 		}
-		if (RiderArms && bArmsCockpit && ArmsTilt == 0.f)
+		if (RiderArms && bArmsCockpit && ArmsTilt == 0.f && Layer.Offsets.bActive)
+		{
+			RiderArms->SetRelativeLocationAndRotation(PartsOrigin, FQuat::Identity); // the layer steers the hands
+		}
+		else if (RiderArms && bArmsCockpit && ArmsTilt == 0.f)
 		{
 			// The hands grip the drops, so they turn with the fork about the head tube, as the bars do.
 			RiderArms->SetRelativeLocationAndRotation(PartsOrigin + HeadTube - Steered.RotateVector(HeadTube), Steered);

@@ -5,6 +5,44 @@
 #include "Animation/AnimSequence.h"
 #include "Animation/AttributesRuntime.h"
 
+namespace R = Veloverse::Rider;
+
+FRiderAnimProxy::FRiderAnimProxy() : FRiderAnimProxy(nullptr) {}
+
+FRiderAnimProxy::FRiderAnimProxy(UAnimInstance* Instance) : FAnimInstanceProxy(Instance)
+{
+	for (FCompactPoseBoneIndex& Bone : Bones)
+	{
+		Bone = FCompactPoseBoneIndex(INDEX_NONE);
+	}
+}
+
+// Looked up again only when the mesh, its level of detail or its bones change.
+bool FRiderAnimProxy::FindBones(const FBoneContainer& Container)
+{
+	if (BonesSerial == Container.GetSerialNumber() && BonesSerial != 0)
+	{
+		return bBonesFound;
+	}
+	BonesSerial = Container.GetSerialNumber();
+	bBonesFound = true;
+	for (int32 I = 0; I < R::BoneCount; ++I)
+	{
+		const int32 Pose = Container.GetPoseBoneIndexForBoneName(FName(R::BoneNames[I]));
+		Bones[I] = Pose == INDEX_NONE ? FCompactPoseBoneIndex(INDEX_NONE)
+		                              : Container.MakeCompactPoseIndex(FMeshPoseBoneIndex(Pose));
+		// Each bone has to hang straight off the one RiderMotion.h says it does.
+		const int32 Up = R::BoneParents[I];
+		bBonesFound = bBonesFound && Bones[I] != INDEX_NONE &&
+		              (Up < 0 || Container.GetParentBoneIndex(Bones[I]) == Bones[Up]);
+	}
+	if (!bBonesFound)
+	{
+		UE_LOG(LogTemp, Warning, TEXT("RIDE rider: the skeleton lacks the movement layer's bones, riding the takes alone"));
+	}
+	return bBonesFound;
+}
+
 void FRiderAnimProxy::PreUpdate(UAnimInstance* Instance, float DeltaSeconds)
 {
 	FAnimInstanceProxy::PreUpdate(Instance, DeltaSeconds);
@@ -20,6 +58,7 @@ void FRiderAnimProxy::PreUpdate(UAnimInstance* Instance, float DeltaSeconds)
 	Time = Rider->Time;
 	LoopLength = Rider->LoopLength;
 	Effort = Rider->Effort;
+	Layer = Rider->Layer;
 }
 
 namespace
@@ -46,6 +85,51 @@ void SampleLooping(const UAnimSequence* Take, float Time, float LoopLength, FAni
 	Take->GetAnimationPose(First, FAnimExtractContext(0.0, true));
 	FAnimationRuntime::BlendTwoPosesTogetherInPlace(Out, First, 1.f - Alpha);
 }
+
+FTransform ToUnreal(const R::FBone& B)
+{
+	return FTransform(FQuat(B.Rot.X, B.Rot.Y, B.Rot.Z, B.Rot.W), FVector(B.At.X, B.At.Y, B.At.Z));
+}
+
+// What the pelvis hangs from: the skeleton's root, which the takes never move.
+FTransform RootOf(const FCompactPose& Pose, FCompactPoseBoneIndex Pelvis)
+{
+	FTransform Root = FTransform::Identity;
+	for (FCompactPoseBoneIndex Up = Pose.GetParentBoneIndex(Pelvis); Up != INDEX_NONE; Up = Pose.GetParentBoneIndex(Up))
+	{
+		Root = Root * Pose[Up];
+	}
+	return Root;
+}
+
+// The layer's bones in the mesh's component space.
+void Gather(const FCompactPose& Pose, const FCompactPoseBoneIndex* Bones, R::FPose& Out)
+{
+	FTransform Space[R::BoneCount];
+	const FTransform Root = RootOf(Pose, Bones[0]);
+	for (int32 I = 0; I < R::BoneCount; ++I)
+	{
+		Space[I] = Pose[Bones[I]] * (R::BoneParents[I] < 0 ? Root : Space[R::BoneParents[I]]);
+		const FVector At = Space[I].GetTranslation();
+		const FQuat Turn = Space[I].GetRotation();
+		Out[I] = {{At.X, At.Y, At.Z}, {Turn.X, Turn.Y, Turn.Z, Turn.W}};
+	}
+}
+
+// Writes them back against their parents. The fingers and toes keep their own local transforms, so
+// they go with the hands and feet.
+void Scatter(const R::FPose& From, const FCompactPoseBoneIndex* Bones, FCompactPose& Pose)
+{
+	const FTransform Root = RootOf(Pose, Bones[0]);
+	for (int32 I = 0; I < R::BoneCount; ++I)
+	{
+		FTransform Local = ToUnreal(From[I]).GetRelativeTransform(
+			R::BoneParents[I] < 0 ? Root : ToUnreal(From[R::BoneParents[I]]));
+		Local.SetScale3D(Pose[Bones[I]].GetScale3D());
+		Local.NormalizeRotation();
+		Pose[Bones[I]] = Local;
+	}
+}
 } // namespace
 
 bool FRiderAnimProxy::Evaluate(FPoseContext& Output)
@@ -61,17 +145,40 @@ bool FRiderAnimProxy::Evaluate(FPoseContext& Output)
 	const float High = At - float(Low); // the weight of the next effort up
 	FAnimationPoseData Out(Output);
 	SampleLooping(Takes[Low], Time, LoopLength, Out);
-	if (Low == Last || High < 0.01f)
+	const bool bLayer = Layer.bOn && FindBones(Output.Pose.GetBoneContainer());
+	R::FPose Rider;
+	R::FContacts On;
+	if (bLayer)
 	{
-		return true;
+		Gather(Output.Pose, Bones, Rider);
+		On = R::ContactsOf(Rider);
 	}
-	FCompactPose Pose;
-	FBlendedCurve Curve;
-	UE::Anim::FStackAttributeContainer Attributes;
-	Pose.SetBoneContainer(&Output.Pose.GetBoneContainer());
-	Curve.InitFrom(Output.Curve);
-	FAnimationPoseData Next = {Pose, Curve, Attributes};
-	SampleLooping(Takes[Low + 1], Time, LoopLength, Next);
-	FAnimationRuntime::BlendTwoPosesTogetherInPlace(Out, Next, 1.f - High);
+	if (Low != Last && High >= 0.01f)
+	{
+		FCompactPose Pose;
+		FBlendedCurve Curve;
+		UE::Anim::FStackAttributeContainer Attributes;
+		Pose.SetBoneContainer(&Output.Pose.GetBoneContainer());
+		Curve.InitFrom(Output.Curve);
+		FAnimationPoseData Next = {Pose, Curve, Attributes};
+		SampleLooping(Takes[Low + 1], Time, LoopLength, Next);
+		if (bLayer)
+		{
+			// Each take holds the bars and pedals; blending their joints doesn't quite. Mix where
+			// the two put the hands and feet, and let the layer put the blend's there.
+			Gather(Pose, Bones, Rider);
+			On = R::Mix(On, R::ContactsOf(Rider), High);
+		}
+		FAnimationRuntime::BlendTwoPosesTogetherInPlace(Out, Next, 1.f - High);
+		if (bLayer)
+		{
+			Gather(Output.Pose, Bones, Rider);
+		}
+	}
+	if (bLayer)
+	{
+		R::Solve(Rider, On, Layer.Offsets, Layer.Steer, Layer.Tune);
+		Scatter(Rider, Bones, Output.Pose);
+	}
 	return true;
 }

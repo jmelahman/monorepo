@@ -38,6 +38,8 @@ int main()
 		AllBikes = AllBikes && Shapes::BikeIndex(Shapes::Bikes[I].Key) == static_cast<int>(I);
 	}
 	Check(AllBikes, "every bike's key finds itself");
+	Check(Shapes::IsAero(Shapes::Bikes[Shapes::BikeIndex("tt_ion")]) && !Shapes::IsAero(Shapes::Bikes[0]),
+	      "the TT bikes lie on aero bars");
 	Check(Shapes::BikeIndex("road_coral") == 1 && Shapes::BikeIndex("tt_orchid") == 7,
 	      "the bike keys the page lists", Shapes::BikeIndex("tt_orchid"));
 

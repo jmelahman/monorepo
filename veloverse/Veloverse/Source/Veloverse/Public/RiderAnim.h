@@ -3,9 +3,20 @@
 #include "Animation/AnimInstance.h"
 #include "Animation/AnimInstanceProxy.h"
 #include "CoreMinimal.h"
+#include "RiderMotion.h"
 #include "RiderAnim.generated.h"
 
 class UAnimSequence;
+
+// The rider's own movement over the takes (RiderMotion.h). Off by default: the pacers, the PR ghost
+// and the Kit preview ride the takes as they are.
+struct FRiderLayer
+{
+	bool bOn = false;
+	Veloverse::Rider::FOffsets Offsets;
+	Veloverse::Rider::FTune Tune;
+	float Steer = 0.f; // degrees the bars are turned, right positive: the hands go with them
+};
 
 // The rider's three pedal efforts (rider/README.md: Pedal_Easy, Pedal, Pedal_Hard) blended on the
 // worker thread, so the rider needs no Anim Blueprint. The takes share the crank timing, so all are
@@ -15,8 +26,8 @@ struct FRiderAnimProxy : public FAnimInstanceProxy
 {
 	GENERATED_BODY()
 
-	FRiderAnimProxy() = default;
-	explicit FRiderAnimProxy(UAnimInstance* Instance) : FAnimInstanceProxy(Instance) {}
+	FRiderAnimProxy();
+	explicit FRiderAnimProxy(UAnimInstance* Instance);
 
 	virtual void PreUpdate(UAnimInstance* Instance, float DeltaSeconds) override;
 	virtual bool Evaluate(FPoseContext& Output) override;
@@ -25,6 +36,13 @@ struct FRiderAnimProxy : public FAnimInstanceProxy
 	float Time = 0.f;
 	float LoopLength = 2.f;
 	float Effort = 1.f;
+	FRiderLayer Layer;
+
+private:
+	bool FindBones(const FBoneContainer& Container);
+	FCompactPoseBoneIndex Bones[Veloverse::Rider::BoneCount]; // the layer's bones in this pose
+	uint16 BonesSerial = 0;                                  // the bone container they were found in
+	bool bBonesFound = false;
 };
 
 UCLASS(Transient, NotBlueprintable)
@@ -38,6 +56,7 @@ public:
 	float Time = 0.f;       // seconds into the loop [0, LoopLength)
 	float LoopLength = 2.f; // full revolution duration (60 frames at 30 fps)
 	float Effort = 1.f;
+	FRiderLayer Layer;
 
 protected:
 	virtual FAnimInstanceProxy* CreateAnimInstanceProxy() override { return new FRiderAnimProxy(this); }
