@@ -73,7 +73,10 @@ const (
 	// broker never recognises, must not hide workers forever.
 	defaultNoticeForceAfter = 10 * time.Minute
 	maxNoticeStateRunes     = 96
-	maxNoticeSummaryRunes   = 160
+	// MaxNoticeSummaryRunes bounds the single-line summary rendered into a
+	// director notice.
+	MaxNoticeSummaryRunes = 160
+	maxNoticeSummaryRunes = MaxNoticeSummaryRunes
 )
 
 // FormatNotice renders a WorkerNotice as a single line suitable for typing

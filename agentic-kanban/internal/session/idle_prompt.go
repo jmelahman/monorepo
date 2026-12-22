@@ -35,6 +35,10 @@ func idlePromptShown(harnessID string, raw []byte, cols, rows int) bool {
 		if AgyBackgroundTasksRunning(raw) {
 			return false
 		}
+	case "claude":
+		if ClaudeBackgroundTasksRunning(raw, cols, rows) {
+			return false
+		}
 	case "opencode":
 		if OpenCodeBusyLines(lines) {
 			return false

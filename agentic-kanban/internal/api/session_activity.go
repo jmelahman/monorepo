@@ -2,7 +2,9 @@ package api
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"log"
 	"net/http"
 	"slices"
@@ -11,8 +13,10 @@ import (
 	"time"
 
 	"github.com/jmelahman/kanban/internal/activity"
+	"github.com/jmelahman/kanban/internal/board"
 	"github.com/jmelahman/kanban/internal/db"
 	"github.com/jmelahman/kanban/internal/director"
+	"github.com/jmelahman/kanban/internal/filesync"
 	"github.com/jmelahman/kanban/internal/harness"
 	"github.com/jmelahman/kanban/internal/hooks"
 	"github.com/jmelahman/kanban/internal/push"
@@ -29,6 +33,14 @@ type sessionActivityReq struct {
 	// Question marks a waiting report sent as the harness puts a question to
 	// the user, not by a notification that can come long after.
 	Question bool `json:"question,omitempty"`
+	// Structured Stop hook fields forwarded by Claude Code and Antigravity.
+	// BackgroundTasks is nil when omitted and non-nil (even when empty) when
+	// Claude explicitly reported it; FullyIdle is nil when omitted by agy.
+	SessionID            string            `json:"session_id,omitempty"`
+	ConversationID       string            `json:"conversationId,omitempty"`
+	LastAssistantMessage string            `json:"last_assistant_message,omitempty"`
+	BackgroundTasks      []json.RawMessage `json:"background_tasks,omitempty"`
+	FullyIdle            *bool             `json:"fullyIdle,omitempty"`
 }
 
 type sessionActivityEvent struct {
@@ -50,10 +62,29 @@ type sessionActivityEvent struct {
 // the running director when director.notify is enabled.
 func (h *handlers) reportSessionActivity(w http.ResponseWriter, r *http.Request) {
 	id := pathID(r)
-	req, err := decodeBody[sessionActivityReq](r)
+	q := r.URL.Query()
+	qState := strings.TrimSpace(q.Get("state"))
+	qPTYID := strings.TrimSpace(q.Get("pty_id"))
+	var (
+		req sessionActivityReq
+		err error
+	)
+	if qState != "" {
+		// Stop hooks pass state/pty_id in the query string and forward their
+		// raw stdin JSON as the body (which may be empty).
+		req, err = decodeOptionalBody[sessionActivityReq](r)
+	} else {
+		req, err = decodeBody[sessionActivityReq](r)
+	}
 	if err != nil {
 		h.httpError(w, err, http.StatusBadRequest)
 		return
+	}
+	if qState != "" {
+		req.State = qState
+	}
+	if req.PTYID == "" && qPTYID != "" {
+		req.PTYID = qPTYID
 	}
 	if code, err := h.applySessionActivity(r.Context(), id, req); err != nil {
 		h.httpError(w, err, code)
@@ -130,11 +161,16 @@ func (h *handlers) applySessionActivityLocked(ctx context.Context, id int64, req
 	if !ok {
 		return 0, http.StatusOK, nil
 	}
-	var deferredHarness, deferredRunID string
+	var deferWait *backgroundWait
 	if req.State == "finished" {
-		if harnessID, busyRunID, busy := h.workerScreenBusy(id); busy {
-			deferredHarness = harnessID
-			deferredRunID = busyRunID
+		if harnessID, busyRunID, reason, nextTurn, busy := h.workerBackgroundBusy(id, req); busy {
+			deferWait = &backgroundWait{
+				harness:         harnessID,
+				runID:           busyRunID,
+				reason:          reason,
+				waitForNextTurn: nextTurn,
+				req:             req,
+			}
 			req.State = "working"
 		}
 	}
@@ -164,11 +200,12 @@ func (h *handlers) applySessionActivityLocked(ctx context.Context, id int64, req
 		}
 		return 0, http.StatusInternalServerError, err
 	}
+	// Track when the current turn started before recordWorkerTurnLocked runs.
+	// Keep the marker across a deferred background wait so a closing note
+	// written in either turn still counts for the real finish notice.
+	turn := h.trackTurnMarkerLocked(ctx, id, sess.TicketID, req.State, deferWait != nil)
 	h.recordWorkerTurnLocked(ctx, sess, runID, req)
-	h.cancelForActivityReport(id, req.State)
-	if deferredHarness != "" {
-		h.deferSessionFinishLocked(id, deferredHarness, deferredRunID, req.Summary)
-	}
+	h.replaceDeferredWaitLocked(id, req.State, deferWait)
 
 	// An eligible finished turn starts automatic peer review before the
 	// director is notified: the intermediate finished event and notice are
@@ -201,7 +238,7 @@ func (h *handlers) applySessionActivityLocked(ctx context.Context, id int64, req
 	ticket, _ := h.store.GetTicket(ctx, sess.TicketID)
 	var summary string
 	if eventKind != "" && ticket != nil && !suppressFinished {
-		summary = h.sessionSummaryLine(ctx, sess, req.Summary)
+		summary = h.sessionSummaryLine(ctx, sess, ticket, req, turn)
 		// Publish session.finished / session.waiting before session_updated so
 		// activity.Feed records awaiting_perm first and does not emit a
 		// duplicate session.waiting entry on the accompanying session_updated.
@@ -265,24 +302,188 @@ func (h *handlers) fireSessionActivity(ctx context.Context, sess *db.Session, ti
 // deferredFinishPoll and deferredFinishSettleChecks make the settle watcher
 // wait for the live screen to stay clear of background tasks across a few
 // polls, so a gap between spinner redraws doesn't finish the worker early.
+// defaultBackgroundWaitLimit caps how long a worker may wait silently on
+// background shells or tasks before the director gets one waiting notice.
 const (
 	deferredFinishPoll         = 200 * time.Millisecond
 	deferredFinishSettleChecks = 3
+	defaultBackgroundWaitLimit = 15 * time.Minute
+	noClosingNoteLabel         = "no closing note"
 )
 
 type deferredFinish struct {
-	harness string
-	runID   string
-	cancel  context.CancelFunc
-	summary string
+	harness         string
+	runID           string
+	reason          string
+	waitForNextTurn bool
+	cancel          context.CancelFunc
+	req             sessionActivityReq
+	startedAt       time.Time
+	deadline        time.Time
+	notified        bool
+}
+
+func (h *handlers) deferredPollInterval() time.Duration {
+	if h != nil && h.deferredFinishPoll > 0 {
+		return h.deferredFinishPoll
+	}
+	return deferredFinishPoll
+}
+
+func (h *handlers) backgroundWaitLimitOrDefault() time.Duration {
+	if h != nil && h.backgroundWaitLimit > 0 {
+		return h.backgroundWaitLimit
+	}
+	return defaultBackgroundWaitLimit
+}
+
+// turnMarker captures when a turn began and how many worker notes existed on
+// the ticket then. board.Store.stamp truncates note timestamps to whole
+// seconds, so comparing note counts avoids dropping notes written later in the
+// same second or reusing a note from an earlier turn in the same second.
+type turnMarker struct {
+	startedAt        time.Time
+	hasNoteCount     bool
+	priorWorkerNotes int
+}
+
+// trackTurnMarkerLocked updates the current turn marker for working reports
+// and returns and clears it for finished reports. Caller holds activityMu.
+func (h *handlers) trackTurnMarkerLocked(ctx context.Context, sessionID, ticketID int64, state string, keepWaitState bool) turnMarker {
+	switch state {
+	case "working":
+		if h.turnStarts == nil {
+			h.turnStarts = map[int64]turnMarker{}
+		}
+		existing := h.turnStarts[sessionID]
+		var submitted time.Time
+		if h.sessions != nil {
+			submitted = h.sessions.AgentSubmittedAt(sessionID)
+		}
+		if existing.startedAt.IsZero() || (!keepWaitState && !submitted.IsZero() && submitted.After(existing.startedAt)) {
+			count, ok := h.ticketWorkerNoteCount(ctx, ticketID)
+			h.turnStarts[sessionID] = turnMarker{
+				startedAt:        time.Now().UTC(),
+				hasNoteCount:     ok,
+				priorWorkerNotes: count,
+			}
+		}
+	case "finished":
+		return h.takeTurnStartLocked(sessionID)
+	}
+	return turnMarker{}
+}
+
+type backgroundWait struct {
+	harness         string
+	runID           string
+	reason          string
+	waitForNextTurn bool
+	req             sessionActivityReq
+}
+
+func (h *handlers) replaceDeferredWaitLocked(sessionID int64, state string, wait *backgroundWait) {
+	var prevStartedAt time.Time
+	var prevNotified bool
+	if wait != nil {
+		prevStartedAt, prevNotified = h.previousDeferredWait(sessionID, true)
+	}
+	h.cancelForActivityReport(sessionID, state)
+	if wait != nil {
+		h.deferSessionFinishLocked(sessionID, wait.harness, wait.runID, wait.reason, wait.waitForNextTurn, wait.req, prevStartedAt, prevNotified)
+	}
+}
+
+func (h *handlers) previousDeferredWait(sessionID int64, keepWaitState bool) (time.Time, bool) {
+	if !keepWaitState {
+		return time.Time{}, false
+	}
+	h.deferredMu.Lock()
+	defer h.deferredMu.Unlock()
+	if old := h.deferredFinishes[sessionID]; old != nil {
+		return old.startedAt, old.notified
+	}
+	return time.Time{}, false
+}
+
+// takeTurnStartLocked returns and clears the recorded marker for sessionID's
+// current turn, falling back to when input was last submitted to its agent.
+// Caller holds activityMu.
+func (h *handlers) takeTurnStartLocked(sessionID int64) turnMarker {
+	m := h.turnStarts[sessionID]
+	delete(h.turnStarts, sessionID)
+	if m.startedAt.IsZero() && h.sessions != nil {
+		m.startedAt = h.sessions.AgentSubmittedAt(sessionID)
+	}
+	return m
+}
+
+func (h *handlers) openTicketFile(ctx context.Context, ticketID int64) (board.Ticket, bool) {
+	t, err := h.store.GetTicket(ctx, ticketID)
+	if err != nil || t == nil {
+		return board.Ticket{}, false
+	}
+	return h.openBoardTicketFile(ctx, t)
+}
+
+func (h *handlers) openBoardTicketFile(ctx context.Context, ticket *db.Ticket) (board.Ticket, bool) {
+	if ticket == nil {
+		return board.Ticket{}, false
+	}
+	b, err := h.store.GetBoard(ctx, ticket.BoardID)
+	if err != nil || b == nil {
+		return board.Ticket{}, false
+	}
+	root := filesync.Root(b)
+	if root == "" {
+		return board.Ticket{}, false
+	}
+	fs, err := board.Open(root)
+	if err != nil {
+		return board.Ticket{}, false
+	}
+	ft, err := fs.Get(ticket.Slug)
+	if err != nil {
+		return board.Ticket{}, false
+	}
+	return ft, true
+}
+
+func (h *handlers) ticketWorkerNoteCount(ctx context.Context, ticketID int64) (int, bool) {
+	ft, ok := h.openTicketFile(ctx, ticketID)
+	if !ok {
+		return 0, false
+	}
+	n := 0
+	for _, note := range ft.Notes {
+		if strings.EqualFold(strings.TrimSpace(note.Author), "worker") {
+			n++
+		}
+	}
+	return n, true
 }
 
 // deferSessionFinishLocked records a deferred finished report and starts the
-// watcher that applies it once the session's screen settles. Caller holds
-// activityMu.
-func (h *handlers) deferSessionFinishLocked(sessionID int64, harnessID, runID, summary string) {
+// watcher that either notifies once after backgroundWaitLimit or (for legacy
+// screen-only deferrals) applies the finish once the screen settles. Caller
+// holds activityMu.
+func (h *handlers) deferSessionFinishLocked(sessionID int64, harnessID, runID, reason string, waitForNextTurn bool, req sessionActivityReq, startedAt time.Time, notified bool) {
 	ctx, cancel := context.WithCancel(context.Background())
-	d := &deferredFinish{cancel: cancel, harness: harnessID, runID: runID, summary: summary}
+	now := time.Now().UTC()
+	if startedAt.IsZero() {
+		startedAt = now
+	}
+	d := &deferredFinish{
+		cancel:          cancel,
+		harness:         harnessID,
+		runID:           runID,
+		reason:          reason,
+		waitForNextTurn: waitForNextTurn,
+		req:             req,
+		startedAt:       startedAt,
+		deadline:        startedAt.Add(h.backgroundWaitLimitOrDefault()),
+		notified:        notified,
+	}
 	h.deferredMu.Lock()
 	if h.deferredFinishes == nil {
 		h.deferredFinishes = map[int64]*deferredFinish{}
@@ -313,6 +514,7 @@ func (h *handlers) cancelDeferredFinish(sessionID int64) {
 func (h *handlers) cancelDeferredFinishForStop(sessionID int64) {
 	h.activityMu.Lock()
 	defer h.activityMu.Unlock()
+	delete(h.turnStarts, sessionID)
 	h.cancelDeferredFinish(sessionID)
 	h.cancelWaitingCheck(sessionID)
 	h.cancelAutoReview(sessionID, true)
@@ -327,6 +529,7 @@ func (h *handlers) cancelDeferredFinishForStop(sessionID int64) {
 func (h *handlers) cancelDeferredFinishForNewRun(sessionID int64, newRunID string) {
 	h.activityMu.Lock()
 	defer h.activityMu.Unlock()
+	delete(h.turnStarts, sessionID)
 	h.cancelDeferredFinish(sessionID)
 	h.cancelWaitingCheck(sessionID)
 	h.cancelAutoReview(sessionID, true)
@@ -489,11 +692,18 @@ func (h *handlers) clearDeferredFinish(sessionID int64, d *deferredFinish) bool 
 	return true
 }
 
-// watchDeferredFinish polls until the worker's screen is no longer busy, then
-// re-applies the finished report. It exits without finishing when superseded
-// or when the session is no longer working.
+// watchDeferredFinish monitors a worker whose turn ended while background
+// shells or tasks were still running.
+//
+// When d.waitForNextTurn is true (structured background_tasks / fullyIdle:false
+// or a Claude background-shell footer), it never finishes on screen clear alone:
+// it waits for the next turn's Stop hook. For legacy screen-only deferrals
+// (agy without fullyIdle, opencode spinner), it polls until the screen settles
+// and re-applies the finish. In both cases, passing d.deadline sends one
+// "waiting on background work" notice to the director without moving the ticket
+// or marking the session idle.
 func (h *handlers) watchDeferredFinish(ctx context.Context, sessionID int64, d *deferredFinish) {
-	ticker := time.NewTicker(deferredFinishPoll)
+	ticker := time.NewTicker(h.deferredPollInterval())
 	defer ticker.Stop()
 	defer d.cancel()
 	settled := 0
@@ -517,7 +727,20 @@ func (h *handlers) watchDeferredFinish(ctx context.Context, sessionID int64, d *
 			h.activityMu.Unlock()
 			return
 		}
-		harnessID, runID, busy := h.workerScreenBusy(sessionID)
+		if d.waitForNextTurn {
+			if h.sessions != nil && d.runID != "" {
+				activeRun, running := h.sessions.AgentMarker(sessionID)
+				if !running || activeRun != d.runID {
+					h.clearDeferredFinish(sessionID, d)
+					h.activityMu.Unlock()
+					return
+				}
+			}
+			h.maybeNotifyBackgroundWaitLocked(ctx, sess, d)
+			h.activityMu.Unlock()
+			continue
+		}
+		harnessID, runID, _, _, busy := h.workerBackgroundBusy(sessionID, sessionActivityReq{})
 		if harnessID != d.harness || (d.runID != "" && runID != d.runID) {
 			// The agent exited, crashed, or was replaced: don't treat a
 			// missing or replacement screen as settled and emit a false finished.
@@ -527,6 +750,7 @@ func (h *handlers) watchDeferredFinish(ctx context.Context, sessionID int64, d *
 		}
 		if busy {
 			settled = 0
+			h.maybeNotifyBackgroundWaitLocked(ctx, sess, d)
 			h.activityMu.Unlock()
 			continue
 		}
@@ -539,12 +763,11 @@ func (h *handlers) watchDeferredFinish(ctx context.Context, sessionID int64, d *
 			h.activityMu.Unlock()
 			return
 		}
+		req := d.req
+		req.State = "finished"
+		req.PTYID = d.runID
 		var ticketID int64
-		ticketID, _, err = h.applySessionActivityLocked(context.Background(), sessionID, sessionActivityReq{
-			State:   "finished",
-			Summary: d.summary,
-			PTYID:   d.runID,
-		})
+		ticketID, _, err = h.applySessionActivityLocked(context.Background(), sessionID, req)
 		h.activityMu.Unlock()
 		if err != nil {
 			log.Printf("session %d: apply deferred finish: %v", sessionID, err)
@@ -556,40 +779,183 @@ func (h *handlers) watchDeferredFinish(ctx context.Context, sessionID int64, d *
 	}
 }
 
-// workerScreenBusy returns the harness and run marker alongside its busy
-// signal so a deferred finish can't land after the agent exits, restarts or
-// switches harnesses.
-func (h *handlers) workerScreenBusy(sessionID int64) (string, string, bool) {
-	if h.sessions == nil {
-		return "", "", false
+// maybeNotifyBackgroundWaitLocked sends one director notice once a deferred
+// worker has been waiting on background work past d.deadline. Caller holds
+// activityMu.
+func (h *handlers) maybeNotifyBackgroundWaitLocked(ctx context.Context, sess *db.Session, d *deferredFinish) {
+	if d.notified || d.deadline.IsZero() {
+		return
 	}
-	harnessID, running := h.sessions.AgentHarness(sessionID)
-	if !running || (harnessID != "agy" && harnessID != "opencode") {
-		return "", "", false
+	now := time.Now().UTC()
+	if now.Before(d.deadline) {
+		return
 	}
-	runID, _ := h.sessions.AgentMarker(sessionID)
-	raw, cols, rows, err := h.sessions.AgentScreenSize(sessionID)
-	if err != nil {
-		return "", "", false
+	d.notified = true
+	if h.director == nil {
+		return
 	}
-	if harnessID == "agy" {
-		return harnessID, runID, session.AgyBackgroundTasksRunning(raw)
+	ticket, err := h.store.GetTicket(ctx, sess.TicketID)
+	if err != nil || ticket == nil {
+		return
 	}
-	return harnessID, runID, session.OpenCodeScreenBusy(raw, int(cols), int(rows))
+	reason := d.reason
+	if reason == "" {
+		reason = "background work still running"
+	}
+	h.notifyWorker(ctx, ticket.BoardID, director.WorkerNotice{
+		SessionID: sess.ID,
+		RunID:     d.runID,
+		Slug:      ticket.Slug,
+		State:     "waiting on background work",
+		Summary:   fmt.Sprintf("%s after %s", reason, formatBackgroundWait(now.Sub(d.startedAt))),
+	})
 }
 
-// sessionSummaryLine returns a single-line summary of the worker's latest
-// output: the caller-provided summary if present, else the last assistant
-// line from a Claude transcript, else the last visible line on the worker's
-// PTY screen that is not a spinner or status-bar line.
-func (h *handlers) sessionSummaryLine(ctx context.Context, sess *db.Session, explicit string) string {
-	if line := lastSummaryLine(explicit); line != "" {
+func formatBackgroundWait(d time.Duration) string {
+	if d >= time.Minute {
+		return strings.TrimSuffix(d.Round(time.Minute).String(), "0s")
+	}
+	return d.Round(time.Second).String()
+}
+
+// workerBackgroundBusy reports whether a worker's turn ended with background
+// shells or tasks still running, preferring structured Stop hook fields
+// (Claude's background_tasks, agy's fullyIdle) and using the live screen only
+// as a fallback. waitForNextTurn is true when the server must wait for the next
+// turn's Stop hook rather than finishing as soon as the screen clears.
+func (h *handlers) workerBackgroundBusy(sessionID int64, req sessionActivityReq) (harnessID, runID, reason string, waitForNextTurn, busy bool) {
+	if h.sessions != nil {
+		var running bool
+		harnessID, running = h.sessions.AgentHarness(sessionID)
+		if running {
+			runID, _ = h.sessions.AgentMarker(sessionID)
+		} else {
+			harnessID = ""
+		}
+	}
+	if req.BackgroundTasks != nil {
+		if len(req.BackgroundTasks) > 0 {
+			if harnessID == "" {
+				harnessID = "claude"
+			}
+			return harnessID, runID, fmt.Sprintf("%d background task(s) still running", len(req.BackgroundTasks)), true, true
+		}
+		return harnessID, runID, "", false, false
+	}
+	if req.FullyIdle != nil {
+		if !*req.FullyIdle {
+			if harnessID == "" {
+				harnessID = "agy"
+			}
+			return harnessID, runID, "background task(s) still running", true, true
+		}
+		return harnessID, runID, "", false, false
+	}
+	if h.sessions == nil || (harnessID != "claude" && harnessID != "agy" && harnessID != "opencode") {
+		return harnessID, runID, "", false, false
+	}
+	raw, cols, rows, err := h.sessions.AgentScreenSize(sessionID)
+	if err != nil {
+		return "", "", "", false, false
+	}
+	switch harnessID {
+	case "claude":
+		if session.ClaudeBackgroundTasksRunning(raw, int(cols), int(rows)) {
+			return harnessID, runID, "background shell still running", true, true
+		}
+	case "agy":
+		if session.AgyBackgroundTasksRunning(raw) {
+			return harnessID, runID, "background task(s) still running", false, true
+		}
+	case "opencode":
+		if session.OpenCodeScreenBusy(raw, int(cols), int(rows)) {
+			return harnessID, runID, "background work still running", false, true
+		}
+	}
+	return harnessID, runID, "", false, false
+}
+
+// sessionSummaryLine returns a single-line summary for a worker notice.
+// For finished notices it prefers the worker's newest closing note written
+// during this turn (first meaningful line, avoiding "Friction: none"), else
+// falls back to explicit summary / hook last message / transcript (and only
+// then the drawn screen, skipping prompt and box-drawing lines), marking when
+// no closing note was written.
+func (h *handlers) sessionSummaryLine(ctx context.Context, sess *db.Session, ticket *db.Ticket, req sessionActivityReq, turn turnMarker) string {
+	if req.State == "finished" {
+		if noteLine := h.turnClosingNoteLine(ctx, ticket, turn); noteLine != "" {
+			return noteLine
+		}
+		return withNoClosingNote(h.lastMessageLine(ctx, sess, req))
+	}
+	return h.lastMessageLine(ctx, sess, req)
+}
+
+func (h *handlers) turnClosingNoteLine(ctx context.Context, ticket *db.Ticket, turn turnMarker) string {
+	if ticket == nil || (turn.startedAt.IsZero() && !turn.hasNoteCount) {
+		return ""
+	}
+	ft, ok := h.openBoardTicketFile(ctx, ticket)
+	if !ok {
+		return ""
+	}
+	if turn.hasNoteCount {
+		total := 0
+		for _, n := range ft.Notes {
+			if strings.EqualFold(strings.TrimSpace(n.Author), "worker") {
+				total++
+			}
+		}
+		if total <= turn.priorWorkerNotes {
+			return ""
+		}
+		remaining := total - turn.priorWorkerNotes
+		for _, n := range slices.Backward(ft.Notes) {
+			if !strings.EqualFold(strings.TrimSpace(n.Author), "worker") {
+				continue
+			}
+			if line := firstSummaryLine(n.Text); line != "" {
+				return line
+			}
+			remaining--
+			if remaining <= 0 {
+				return ""
+			}
+		}
+		return ""
+	}
+	// Fallback when no watermark was recorded (e.g. server restart mid-turn).
+	cutoff := turn.startedAt.Truncate(time.Second)
+	for _, n := range slices.Backward(ft.Notes) {
+		if !strings.EqualFold(strings.TrimSpace(n.Author), "worker") {
+			continue
+		}
+		if n.At.Before(cutoff) {
+			continue
+		}
+		if line := firstSummaryLine(n.Text); line != "" {
+			return line
+		}
+	}
+	return ""
+}
+
+func (h *handlers) lastMessageLine(ctx context.Context, sess *db.Session, req sessionActivityReq) string {
+	if line := lastSummaryLine(req.Summary); line != "" {
 		return line
 	}
+	structuredSeen := req.LastAssistantMessage != ""
+	if line := lastSummaryLine(req.LastAssistantMessage); line != "" {
+		return line
+	}
+	var state session.SandboxState
+	if h.sessions != nil {
+		state = h.sessions.SessionSandboxState(ctx, sess)
+	}
 	if sess.ClaudeSessionID != "" {
-		state := h.sessions.SessionSandboxState(ctx, sess)
 		if path := harness.ClaudeTranscriptFor(state.Home, state.Env, sess.ClaudeSessionID); path != "" {
-			if turns, err := harness.ClaudeTail(path, 2); err == nil {
+			structuredSeen = true
+			if turns, err := harness.ClaudeTail(path, 4); err == nil {
 				for _, turn := range slices.Backward(turns) {
 					if turn.Role == "assistant" {
 						if line := lastSummaryLine(turn.Text); line != "" {
@@ -600,12 +966,50 @@ func (h *handlers) sessionSummaryLine(ctx context.Context, sess *db.Session, exp
 			}
 		}
 	}
-	if h.sessions != nil {
+	if req.ConversationID != "" {
+		if path := harness.AgyConversationFor(state.Home, req.ConversationID); path != "" {
+			structuredSeen = true
+			if turns, err := harness.AgyTail(path, 4); err == nil {
+				for _, turn := range slices.Backward(turns) {
+					if turn.Role == "assistant" {
+						if line := lastSummaryLine(turn.Text); line != "" {
+							return line
+						}
+					}
+				}
+			}
+		}
+	}
+	if !structuredSeen && h.sessions != nil {
 		if raw, cols, rows, err := h.sessions.AgentScreenSize(sess.ID); err == nil {
 			if line := lastSummaryLine(vtscreen.Render(raw, int(cols), int(rows))); line != "" {
 				return line
 			}
 		}
+	}
+	return ""
+}
+
+func withNoClosingNote(text string) string {
+	text = strings.TrimSpace(text)
+	if text == "" {
+		return noClosingNoteLabel
+	}
+	suffix := " (" + noClosingNoteLabel + ")"
+	limit := director.MaxNoticeSummaryRunes - len([]rune(suffix))
+	if runes := []rune(text); len(runes) > limit {
+		text = strings.TrimSpace(string(runes[:limit-1])) + "…"
+	}
+	return text + suffix
+}
+
+func firstSummaryLine(s string) string {
+	for line := range strings.SplitSeq(strings.ReplaceAll(s, "\r\n", "\n"), "\n") {
+		trimmed := strings.TrimSpace(line)
+		if trimmed == "" || session.IsSpinnerOrStatusLine(trimmed) {
+			continue
+		}
+		return trimmed
 	}
 	return ""
 }

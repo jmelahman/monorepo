@@ -126,19 +126,10 @@ func ClassifyActivitySize(now time.Time, running bool, dbStatus, harnessID strin
 		return info
 	}
 
-	// agy fires its Stop hook when a turn ends even while a background task is
-	// still running. Its footer keeps showing the task count or a spinner, so
-	// the worker is still working even if the hook reported idle.
-	if harnessID == "agy" && AgyBackgroundTasksRunning(rawScreen) {
-		info.State = ActivityWorking
-		return info
-	}
-
-	if harnessID == "opencode" && len(rendered) > 0 && OpenCodeBusyLines(rendered) {
-		info.State = ActivityWorking
-		return info
-	}
-	if harnessID == "codex" && codexBusy(rendered) {
+	// agy and Claude can fire their Stop hooks while background tasks or shells
+	// are still running. Their footers keep showing the active count (or agy's
+	// spinner), so the worker is still working even if the hook reported idle.
+	if screenSignalsWorking(harnessID, rawScreen, rendered, cols, rows) {
 		info.State = ActivityWorking
 		return info
 	}
@@ -308,6 +299,8 @@ var (
 	statusFooterHintRe    = regexp.MustCompile(`(?i)(?:\bctrl\+p\s+commands\b|\bshift\+tab\s+(?:agents|to\s+cycle)\b|\?\s+for\s+shortcuts\b|\besc\s+(?:to\s+)?(?:cancel|dismiss|interrupt)\b)`)
 	bareVersionRe         = regexp.MustCompile(`^v?\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?$`)
 	bareAgyTaskCountRe    = regexp.MustCompile(`^[1-9][0-9]*\s*task\(s\)$`)
+	claudeBackgroundRe    = regexp.MustCompile(`(?i)\b([1-9][0-9]*)\s+(?:background\s+)?(?:shell|task)s?\s+(?:still\s+)?running\b`)
+	claudeStatusSegmentRe = regexp.MustCompile(`(?i)(?:^|[·•│┃|])\s*[1-9][0-9]*\s+(?:background\s+)?(?:shell|task)s?\s+(?:still\s+)?running\b(?:\s*(?:[·•│┃|()]|$))`)
 )
 
 func OpenCodeBusyLine(line string) bool {
@@ -333,11 +326,11 @@ func IsSpinnerOrStatusLine(line string) bool {
 	if opencodeSpinnerBarRe.MatchString(trimmed) || OpenCodeBusyLine(trimmed) {
 		return true
 	}
-	if isPureBoxDrawingLine(trimmed) {
+	if isPureBoxDrawingLine(trimmed) || isBoxBorderLine(trimmed) {
 		return true
 	}
 	inner := strings.TrimSpace(strings.Trim(trimmed, "┃│║"))
-	if inner == "" {
+	if inner == "" || isBareOrPlaceholderPrompt(inner) {
 		return true
 	}
 	if codexWorkingStatusRe.MatchString(inner) || codexBulletStatusRe.MatchString(inner) ||
@@ -350,8 +343,93 @@ func IsSpinnerOrStatusLine(line string) bool {
 	if statusFooterHintRe.MatchString(inner) || strings.EqualFold(inner, "ctrl+p") || strings.EqualFold(inner, "commands") {
 		return true
 	}
-	if bareVersionRe.MatchString(inner) || bareAgyTaskCountRe.MatchString(inner) {
+	if bareVersionRe.MatchString(inner) || bareAgyTaskCountRe.MatchString(inner) || claudeStatusSegmentRe.MatchString(inner) {
 		return true
+	}
+	return false
+}
+
+// isBoxBorderLine reports whether a line is framed by horizontal or corner
+// box-drawing characters (such as "╭─── Title ───╮" or "╰─────╯"), rather
+// than ordinary prose.
+func isBoxBorderLine(s string) bool {
+	runes := []rune(s)
+	if len(runes) == 0 {
+		return false
+	}
+	isFrame := func(r rune) bool {
+		switch r {
+		case '╭', '╮', '╰', '╯', '┌', '┐', '└', '┘', '├', '┤', '┬', '┴', '┼', '─', '━', '═', '▀', '▄', '▁', '▂', '▃', '▅', '▆', '▇', '█':
+			return true
+		}
+		return false
+	}
+	return isFrame(runes[0]) || isFrame(runes[len(runes)-1])
+}
+
+func screenSignalsWorking(harnessID string, rawScreen []byte, rendered []string, cols, rows int) bool {
+	switch harnessID {
+	case "agy":
+		return AgyBackgroundTasksRunning(rawScreen)
+	case "claude":
+		return ClaudeBackgroundTasksRunning(rawScreen, cols, rows)
+	case "opencode":
+		return len(rendered) > 0 && OpenCodeBusyLines(rendered)
+	case "codex":
+		return codexBusy(rendered)
+	}
+	return false
+}
+
+// isBareOrPlaceholderPrompt reports whether line is an empty input prompt
+// glyph (">", "❯", "›") or an idle composer placeholder, never ordinary prose
+// or a markdown blockquote carrying real text.
+func isBareOrPlaceholderPrompt(line string) bool {
+	switch line {
+	case ">", "❯", "›", "$":
+		return true
+	}
+	rest := line
+	for _, prefix := range []string{"> ", "❯ ", "› "} {
+		if after, ok := strings.CutPrefix(line, prefix); ok {
+			rest = strings.TrimSpace(after)
+			break
+		}
+	}
+	if rest == "" {
+		return true
+	}
+	lower := strings.ToLower(rest)
+	for _, pat := range readyPromptMarkers {
+		if strings.HasPrefix(lower, pat) {
+			return true
+		}
+	}
+	return false
+}
+
+// ClaudeBackgroundTasksRunning reports whether a Claude Code screen's live
+// rendered footer still shows running background shells or tasks (e.g.
+// "1 shell still running" or "2 background tasks running"). Only the bottom
+// footer lines are checked, and lines above the composer prompt must be
+// anchored as status segments so prose quoting the phrase does not match.
+func ClaudeBackgroundTasksRunning(rawScreen []byte, cols, rows int) bool {
+	lines := renderedTailLines(rawScreen, cols, rows)
+	if len(lines) == 0 {
+		return false
+	}
+	idleAt := renderedIdlePromptIndex("claude", lines)
+	limit := min(len(lines), renderedPromptLines)
+	for i, line := range lines[:limit] {
+		if idleAt >= 0 && i <= idleAt {
+			if claudeBackgroundRe.MatchString(line) {
+				return true
+			}
+			continue
+		}
+		if i < 5 && claudeStatusSegmentRe.MatchString(line) {
+			return true
+		}
 	}
 	return false
 }

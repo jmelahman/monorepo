@@ -1,12 +1,18 @@
 package session
 
 import (
+	"bytes"
 	"crypto/sha1"
 	"encoding/hex"
 	"encoding/json"
+	"io"
+	"net/http"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"testing"
+
+	"github.com/jmelahman/kanban/internal/testenv"
 )
 
 func TestWriteAgyHooks_CreatesFile(t *testing.T) {
@@ -51,6 +57,7 @@ func TestWriteAgyHooks_PreservesExistingFile(t *testing.T) {
 func TestWriteAgyHooks_UpgradesLegacyGeneratedFile(t *testing.T) {
 	for name, legacy := range map[string]string{
 		"v1": legacyAgyHooksV1,
+		"v2": legacyAgyHooksV2,
 	} {
 		t.Run(name, func(t *testing.T) {
 			dir := t.TempDir()
@@ -104,9 +111,13 @@ func TestAgyHooksTemplateHashes(t *testing.T) {
 		h := sha1.Sum([]byte(s))
 		return hex.EncodeToString(h[:])
 	}
-	const wantCurrent = "333a9c53b5ef5237fe21eaae4730f25d38788a72"
+	const wantCurrent = "0208cf2f8be355dc4a999eea132934ae0cee2ef7"
 	if got := sum(agyHooks); got != wantCurrent {
 		t.Fatalf("agyHooks sha1 = %s, want %s; if you changed agyHooks, add the previous text to legacyAgyHooks and update this hash", got, wantCurrent)
+	}
+	const wantLegacyV2 = "333a9c53b5ef5237fe21eaae4730f25d38788a72"
+	if got := sum(legacyAgyHooksV2); got != wantLegacyV2 {
+		t.Fatalf("legacyAgyHooksV2 sha1 = %s, want %s", got, wantLegacyV2)
 	}
 	const wantLegacyV1 = "510bdee0f6e5a0e4d6970ee41bfdc86fc9fd497c"
 	if got := sum(legacyAgyHooksV1); got != wantLegacyV1 {
@@ -118,6 +129,7 @@ func TestAgyHooksAreValidJSON(t *testing.T) {
 	for name, raw := range map[string]string{
 		"current":   agyHooks,
 		"legacy-v1": legacyAgyHooksV1,
+		"legacy-v2": legacyAgyHooksV2,
 	} {
 		var parsed map[string]struct {
 			PreInvocation []struct {
@@ -208,5 +220,90 @@ func TestWriteAgyHooks_RejectsSymlinkedProjectDir(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(target, ".agents", "hooks.json")); !os.IsNotExist(err) {
 		t.Fatalf("target hooks.json was touched (err = %v)", err)
+	}
+}
+
+func TestStopHookCommandForwardsStdinJSON(t *testing.T) {
+	var claudeParsed struct {
+		Hooks struct {
+			Stop []struct {
+				Hooks []struct {
+					Command string `json:"command"`
+				} `json:"hooks"`
+			} `json:"Stop"`
+		} `json:"hooks"`
+	}
+	if err := json.Unmarshal([]byte(claudeSettings), &claudeParsed); err != nil {
+		t.Fatal(err)
+	}
+	var agyParsed map[string]struct {
+		Stop []struct {
+			Command string `json:"command"`
+		} `json:"Stop"`
+	}
+	if err := json.Unmarshal([]byte(agyHooks), &agyParsed); err != nil {
+		t.Fatal(err)
+	}
+	commands := map[string]struct {
+		cmd        string
+		wantStdout string
+	}{
+		"claude": {cmd: claudeParsed.Hooks.Stop[0].Hooks[0].Command, wantStdout: ""},
+		"agy":    {cmd: agyParsed["kanban-activity"].Stop[0].Command, wantStdout: "{}"},
+	}
+
+	type received struct {
+		query string
+		body  string
+	}
+	for name, spec := range commands {
+		t.Run(name, func(t *testing.T) {
+			var got []received
+			srv := testenv.NewServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				b, _ := io.ReadAll(r.Body)
+				got = append(got, received{query: r.URL.RawQuery, body: string(b)})
+				if string(b) == "bad" {
+					w.WriteHeader(http.StatusBadRequest)
+					return
+				}
+				w.WriteHeader(http.StatusNoContent)
+			}))
+			defer srv.Close()
+
+			run := func(stdin string) {
+				t.Helper()
+				got = nil
+				cmd := exec.Command("sh", "-c", spec.cmd)
+				cmd.Env = append(os.Environ(),
+					"KANBAN_API_URL="+srv.URL,
+					"KANBAN_SESSION_ID=7",
+					"KANBAN_PTY_ID=agent-ABC",
+				)
+				cmd.Stdin = bytes.NewBufferString(stdin)
+				out, err := cmd.Output()
+				if err != nil {
+					t.Fatalf("hook command failed: %v", err)
+				}
+				if string(out) != spec.wantStdout {
+					t.Fatalf("stdout = %q, want %q", out, spec.wantStdout)
+				}
+			}
+
+			const payload = `{"background_tasks":[{"id":"sh-1"}],"last_assistant_message":"waiting"}`
+			run(payload)
+			if len(got) != 1 || got[0].query != "state=finished&pty_id=agent-ABC" || got[0].body != payload {
+				t.Fatalf("valid JSON forwarded = %+v", got)
+			}
+
+			run("")
+			if len(got) != 1 || got[0].query != "state=finished&pty_id=agent-ABC" || got[0].body != "" {
+				t.Fatalf("empty stdin forwarded = %+v", got)
+			}
+
+			run("bad")
+			if len(got) != 2 || got[0].body != "bad" || got[1].body != "" || got[1].query != "state=finished&pty_id=agent-ABC" {
+				t.Fatalf("400 fallback = %+v", got)
+			}
+		})
 	}
 }

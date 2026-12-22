@@ -142,7 +142,7 @@ func testDeferredFinish(t *testing.T, harnessID, bgScreen, settledScreen, busyMa
 			if summary == "" {
 				summary = "tests passed"
 			}
-			if events[0]["text"] != summary {
+			if events[0]["text"] != summary+" (no closing note)" {
 				t.Fatalf("finished event = %v, want summary kept", events[0])
 			}
 			break

@@ -159,7 +159,7 @@ func TestStopThenRestartOnAnotherHarnessDropsOldAgentNotice(t *testing.T) {
 	waitFor(t, 5*time.Second, "new agy agent finish notice", func() bool {
 		return len(dio.workerNotices()) == 1
 	})
-	want := fmt.Sprintf("[kanban] session %d (%s) finished: agy finished cleanly", sess.ID, tk.Slug)
+	want := fmt.Sprintf("[kanban] session %d (%s) finished: agy finished cleanly (no closing note)", sess.ID, tk.Slug)
 	if got := dio.workerNotices()[0]; got != want {
 		t.Fatalf("notice = %q, want %q", got, want)
 	}
@@ -405,7 +405,7 @@ func TestRealFinishBeforeUnrequestedExitDeliversAndSkipsStatusLines(t *testing.T
 	waitFor(t, 5*time.Second, "real finish notice after unrequested exit", func() bool {
 		return len(dio.workerNotices()) == 1
 	})
-	want := fmt.Sprintf("[kanban] session %d (%s) finished: Committed the fix.", sess.ID, tk.Slug)
+	want := fmt.Sprintf("[kanban] session %d (%s) finished: Committed the fix. (no closing note)", sess.ID, tk.Slug)
 	if got := dio.workerNotices()[0]; got != want {
 		t.Fatalf("notice = %q, want %q", got, want)
 	}
@@ -433,7 +433,7 @@ func TestRealFinishBeforeUnrequestedExitDeliversAndSkipsStatusLines(t *testing.T
 	waitFor(t, 5*time.Second, "noise-only finish notice", func() bool {
 		return len(dio.workerNotices()) == 2
 	})
-	want2 := fmt.Sprintf("[kanban] session %d (noise-only) finished", sess2.ID)
+	want2 := fmt.Sprintf("[kanban] session %d (noise-only) finished: no closing note", sess2.ID)
 	if got := dio.workerNotices()[1]; got != want2 {
 		t.Fatalf("noise-only notice = %q, want %q", got, want2)
 	}

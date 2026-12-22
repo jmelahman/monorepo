@@ -159,7 +159,7 @@ func TestSessionActivityEndpointEmitsEventsAndNotifiesDirector(t *testing.T) {
 
 	select {
 	case got := <-waitDone:
-		if len(got) != 1 || got[0]["kind"] != "session.finished" || got[0]["slug"] != "notify-director" || got[0]["text"] != "all tests pass" {
+		if len(got) != 1 || got[0]["kind"] != "session.finished" || got[0]["slug"] != "notify-director" || got[0]["text"] != "all tests pass (no closing note)" {
 			t.Fatalf("wait = %v, want one session.finished for notify-director", got)
 		}
 	case <-time.After(5 * time.Second):
@@ -168,7 +168,7 @@ func TestSessionActivityEndpointEmitsEventsAndNotifiesDirector(t *testing.T) {
 
 	select {
 	case notice := <-fakePTY.sent:
-		want := fmt.Sprintf("[kanban] session %d (notify-director) finished: all tests pass", sess.ID)
+		want := fmt.Sprintf("[kanban] session %d (notify-director) finished: all tests pass (no closing note)", sess.ID)
 		if notice != want {
 			t.Fatalf("director notice = %q, want %q", notice, want)
 		}

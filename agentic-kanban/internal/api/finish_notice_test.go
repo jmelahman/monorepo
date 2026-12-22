@@ -1,0 +1,589 @@
+package api
+
+import (
+	"bytes"
+	"context"
+	"database/sql"
+	"encoding/binary"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/jmelahman/kanban/internal/board"
+	"github.com/jmelahman/kanban/internal/config"
+	"github.com/jmelahman/kanban/internal/db"
+	"github.com/jmelahman/kanban/internal/director"
+	"github.com/jmelahman/kanban/internal/hooks"
+	"github.com/jmelahman/kanban/internal/push"
+	"github.com/jmelahman/kanban/internal/sandbox"
+	"github.com/jmelahman/kanban/internal/session"
+	"github.com/jmelahman/kanban/internal/testenv"
+
+	_ "modernc.org/sqlite"
+)
+
+type noticeSink struct {
+	mu      sync.Mutex
+	notices []string
+}
+
+func (s *noticeSink) AgentActivity(int64) session.AgentActivity {
+	return session.AgentActivity{
+		Running:    true,
+		HasOutput:  true,
+		LastOutput: time.Now().Add(-10 * time.Second),
+	}
+}
+
+func (s *noticeSink) SendAgent(_ int64, text string) error {
+	s.mu.Lock()
+	s.notices = append(s.notices, text)
+	s.mu.Unlock()
+	return nil
+}
+
+func (s *noticeSink) workerNotices() []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var out []string
+	for _, n := range s.notices {
+		if !strings.HasPrefix(n, "[kanban] idle capacity:") {
+			out = append(out, n)
+		}
+	}
+	return out
+}
+
+type finishHarness struct {
+	t        *testing.T
+	repo     string
+	home     string
+	store    *db.Store
+	sessions *session.Manager
+	bus      *EventBus
+	dir      *director.Director
+	h        *handlers
+	srv      *httptest.Server
+	sink     *noticeSink
+	board    *db.Board
+	fs       *board.Store
+	ticket   *db.Ticket
+	sess     *db.Session
+	cols     map[string]int64
+}
+
+func newFinishHarness(t *testing.T, waitLimit time.Duration) *finishHarness {
+	t.Helper()
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("KANBAN_AGENTS_BIN", t.TempDir())
+	t.Setenv("XDG_DATA_HOME", filepath.Join(home, ".local", "share"))
+	t.Setenv("CLAUDE_CONFIG_DIR", filepath.Join(home, ".claude"))
+
+	store, err := db.Open(":memory:")
+	if err != nil {
+		t.Fatalf("open db: %v", err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+
+	repo := t.TempDir()
+	runGit := func(args ...string) {
+		t.Helper()
+		cmd := exec.Command("git", append([]string{"-C", repo}, args...)...)
+		cmd.Env = append(os.Environ(),
+			"GIT_AUTHOR_NAME=Test", "GIT_AUTHOR_EMAIL=test@example.com",
+			"GIT_COMMITTER_NAME=Test", "GIT_COMMITTER_EMAIL=test@example.com",
+		)
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
+	runGit("init", "-b", "main")
+	if err := os.WriteFile(filepath.Join(repo, "README.md"), []byte("init\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	runGit("add", "README.md")
+	runGit("commit", "-m", "init")
+
+	fs, err := board.Init(repo, board.Board{
+		Version:  board.Version,
+		Name:     "FinishOps",
+		Columns:  []string{"Ready", "Doing", "Review", "Done"},
+		Director: &board.Director{Mode: board.ModeOperator},
+	})
+	if err != nil {
+		t.Fatalf("board.Init: %v", err)
+	}
+	b := &db.Board{Name: "FinishOps", Slug: "finishops", RepoPath: repo, BaseBranch: "main"}
+	if err := store.CreateBoard(t.Context(), b); err != nil {
+		t.Fatalf("CreateBoard: %v", err)
+	}
+	dbCols, err := store.ListColumns(t.Context(), b.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	colIDs := map[string]int64{}
+	for _, c := range dbCols {
+		colIDs[c.Name] = c.ID
+	}
+	ft, err := fs.Create(board.Ticket{Title: "Finish notice test", Column: "Doing", Body: "body"}, "director")
+	if err != nil {
+		t.Fatal(err)
+	}
+	tk := &db.Ticket{
+		BoardID:  b.ID,
+		ColumnID: colIDs["Doing"],
+		Title:    ft.Title,
+		Slug:     ft.Slug,
+		Position: 1,
+	}
+	if err := store.CreateTicket(t.Context(), tk); err != nil {
+		t.Fatal(err)
+	}
+	branch := "kanban/" + tk.Slug
+	runGit("branch", branch)
+	runGit("checkout", branch)
+	if err := os.WriteFile(filepath.Join(repo, "work.txt"), []byte("done\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	runGit("add", "work.txt")
+	runGit("commit", "-m", "work")
+	runGit("checkout", "main")
+
+	sess := &db.Session{
+		TicketID:   tk.ID,
+		BranchName: branch,
+		Status:     db.SessionStatusWorking,
+	}
+	if err := store.UpsertSession(t.Context(), sess); err != nil {
+		t.Fatal(err)
+	}
+
+	bus := NewEventBus()
+	sink := &noticeSink{}
+	mgr := session.NewManager(store, hooks.NewRunner(store))
+	dir := director.New(director.Config{
+		Store:    store,
+		AgentIO:  sink,
+		Bus:      bus,
+		StateDir: t.TempDir(),
+	})
+	h := &handlers{
+		store:               store,
+		sessions:            mgr,
+		hooks:               hooks.NewRunner(store),
+		config:              &config.Config{DataDir: t.TempDir()},
+		bus:                 bus,
+		push:                push.New(store),
+		director:            dir,
+		backgroundWaitLimit: waitLimit,
+		deferredFinishPoll:  20 * time.Millisecond,
+	}
+	mux := http.NewServeMux()
+	mux.HandleFunc("POST /api/sessions/{id}/activity", h.reportSessionActivity)
+	mux.HandleFunc("GET /api/boards/{id}/activity", func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(w, http.StatusOK, []any{})
+	})
+	srv := testenv.NewServer(t, withSecurity(mux))
+	t.Cleanup(srv.Close)
+
+	return &finishHarness{
+		t:        t,
+		repo:     repo,
+		home:     home,
+		store:    store,
+		sessions: mgr,
+		bus:      bus,
+		dir:      dir,
+		h:        h,
+		srv:      srv,
+		sink:     sink,
+		board:    b,
+		fs:       fs,
+		ticket:   tk,
+		sess:     sess,
+		cols:     colIDs,
+	}
+}
+
+func (f *finishHarness) postActivity(query string, body any) {
+	f.t.Helper()
+	var reader *bytes.Reader
+	if body == nil {
+		reader = bytes.NewReader(nil)
+	} else {
+		raw, err := json.Marshal(body)
+		if err != nil {
+			f.t.Fatal(err)
+		}
+		reader = bytes.NewReader(raw)
+	}
+	url := fmt.Sprintf("%s/api/sessions/%d/activity%s", f.srv.URL, f.sess.ID, query)
+	req, err := http.NewRequest(http.MethodPost, url, reader)
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		f.t.Fatalf("POST %s: %v", url, err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusNoContent {
+		f.t.Fatalf("POST %s status = %d, want 204", url, resp.StatusCode)
+	}
+}
+
+func (f *finishHarness) ticketColumn() string {
+	f.t.Helper()
+	tk, err := f.store.GetTicket(f.t.Context(), f.ticket.ID)
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	for name, id := range f.cols {
+		if id == tk.ColumnID {
+			return name
+		}
+	}
+	return ""
+}
+
+func (f *finishHarness) sessionStatus() string {
+	f.t.Helper()
+	s, err := f.store.GetSession(f.t.Context(), f.sess.ID)
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	return s.Status
+}
+
+func (f *finishHarness) waitFor(timeout time.Duration, desc string, fn func() bool) {
+	f.t.Helper()
+	deadline := time.Now().Add(timeout)
+	for {
+		if fn() {
+			return
+		}
+		if time.Now().After(deadline) {
+			f.t.Fatalf("timed out waiting for %s (notices=%v status=%s col=%s)",
+				desc, f.sink.workerNotices(), f.sessionStatus(), f.ticketColumn())
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+}
+
+func (f *finishHarness) startAgent(harnessID, script string) string {
+	f.t.Helper()
+	sb := &sandbox.Sandbox{
+		ID:   fmt.Sprintf("finish-%s-%d-%d", harnessID, f.sess.ID, time.Now().UnixNano()),
+		Spec: sandbox.Spec{Dir: f.repo, Direct: true},
+	}
+	started, err := f.sessions.StartStandalone(f.sess.ID, sb, harnessID, []string{"bash", "-c", script}, f.repo)
+	if err != nil || !started {
+		f.t.Fatalf("StartStandalone(%s) = %v, %v; want started", harnessID, started, err)
+	}
+	f.t.Cleanup(func() { f.sessions.StopAgent(context.Background(), f.sess.ID) })
+	marker, ok := f.sessions.AgentMarker(f.sess.ID)
+	if !ok || marker == "" {
+		f.t.Fatalf("missing marker for %s", harnessID)
+	}
+	return marker
+}
+
+func pbFieldBytes(num int, data []byte) []byte {
+	var out []byte
+	out = binary.AppendUvarint(out, uint64(num<<3|2))
+	out = binary.AppendUvarint(out, uint64(len(data)))
+	return append(out, data...)
+}
+
+func writeAgyConvDB(t *testing.T, home, id, assistantText string) {
+	t.Helper()
+	dir := filepath.Join(home, ".gemini", "antigravity-cli", "conversations")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, id+".db")
+	dbConn, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer dbConn.Close()
+	if _, err := dbConn.Exec(`CREATE TABLE steps (idx INTEGER PRIMARY KEY, step_type INTEGER, step_payload BLOB)`); err != nil {
+		t.Fatal(err)
+	}
+	payload := pbFieldBytes(20, pbFieldBytes(1, []byte(assistantText)))
+	if _, err := dbConn.Exec(`INSERT INTO steps (idx, step_type, step_payload) VALUES (1, 15, ?)`, payload); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestClaudeTurnWithBackgroundTasksWaitsForRealFinish(t *testing.T) {
+	f := newFinishHarness(t, 15*time.Minute)
+	marker := f.startAgent("claude", `printf 'All clear.\r\n❯\r\n'; sleep 30`)
+	f.waitFor(3*time.Second, "claude screen output", func() bool {
+		raw, err := f.sessions.AgentScreen(f.sess.ID)
+		return err == nil && strings.Contains(string(raw), "All clear.")
+	})
+
+	// Turn starts.
+	f.postActivity("", map[string]any{"state": "working", "pty_id": marker})
+	// Turn ends with a background shell still running; screen shows no shell count.
+	f.postActivity("?state=finished&pty_id="+marker, map[string]any{
+		"background_tasks":       []map[string]string{{"id": "bg-1"}},
+		"last_assistant_message": "Waiting for background test run.",
+	})
+
+	// Structured background_tasks must hold the worker even though the screen is clear.
+	time.Sleep(150 * time.Millisecond)
+	if got := f.sessionStatus(); got != db.SessionStatusWorking {
+		t.Fatalf("status while waiting on background_tasks = %q, want working", got)
+	}
+	if got := f.ticketColumn(); got != "Doing" {
+		t.Fatalf("column while waiting on background_tasks = %q, want Doing", got)
+	}
+	if got := f.sink.workerNotices(); len(got) != 0 {
+		t.Fatalf("unexpected notices while waiting on background_tasks: %v", got)
+	}
+
+	// Worker writes a closing note during the turn and finishes for real.
+	time.Sleep(5 * time.Millisecond)
+	if _, err := f.fs.AddNote(f.ticket.Slug, board.Note{
+		Author: "worker",
+		Text:   "Fixed finish notices for background shells.\nVerified: go test passed.\nFriction: none",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	f.postActivity("?state=finished&pty_id="+marker, map[string]any{
+		"background_tasks":       []any{},
+		"last_assistant_message": "Done waiting on background tests.",
+	})
+
+	f.waitFor(5*time.Second, "real finish notice", func() bool {
+		return len(f.sink.workerNotices()) == 1
+	})
+	want := fmt.Sprintf("[kanban] session %d (%s) finished: Fixed finish notices for background shells.", f.sess.ID, f.ticket.Slug)
+	if got := f.sink.workerNotices()[0]; got != want {
+		t.Fatalf("notice = %q, want %q", got, want)
+	}
+	if got := f.sessionStatus(); got != db.SessionStatusIdle {
+		t.Fatalf("status after real finish = %q, want idle", got)
+	}
+	if got := f.ticketColumn(); got != "Review" {
+		t.Fatalf("column after real finish = %q, want Review", got)
+	}
+}
+
+func TestClaudeBackgroundShellFooterFallbackAndEmptyStructured(t *testing.T) {
+	t.Run("footer fallback holds finish when background_tasks absent", func(t *testing.T) {
+		f := newFinishHarness(t, 15*time.Minute)
+		marker := f.startAgent("claude", `printf 'Waiting.\r\n────────────────────\r\n❯\r\n  ? for shortcuts · 1 shell still running\r\n'; sleep 30`)
+		f.waitFor(3*time.Second, "claude footer", func() bool {
+			raw, err := f.sessions.AgentScreen(f.sess.ID)
+			return err == nil && strings.Contains(string(raw), "1 shell still running")
+		})
+		f.postActivity("?state=finished&pty_id="+marker, map[string]any{
+			"last_assistant_message": "Waiting for tests.",
+		})
+		time.Sleep(150 * time.Millisecond)
+		if got := f.sessionStatus(); got != db.SessionStatusWorking {
+			t.Fatalf("status = %q, want working", got)
+		}
+		if got := f.ticketColumn(); got != "Doing" {
+			t.Fatalf("column = %q, want Doing", got)
+		}
+		if got := f.sink.workerNotices(); len(got) != 0 {
+			t.Fatalf("unexpected notices: %v", got)
+		}
+	})
+
+	t.Run("explicit empty background_tasks overrides stale footer", func(t *testing.T) {
+		f := newFinishHarness(t, 15*time.Minute)
+		marker := f.startAgent("claude", `printf 'Done.\r\n────────────────────\r\n❯\r\n  ? for shortcuts · 1 shell still running\r\n'; sleep 30`)
+		f.waitFor(3*time.Second, "claude stale footer", func() bool {
+			raw, err := f.sessions.AgentScreen(f.sess.ID)
+			return err == nil && strings.Contains(string(raw), "1 shell still running")
+		})
+		f.postActivity("?state=finished&pty_id="+marker, map[string]any{
+			"background_tasks":       []any{},
+			"last_assistant_message": "All tests passed.",
+		})
+		f.waitFor(5*time.Second, "finish notice despite stale footer", func() bool {
+			return len(f.sink.workerNotices()) == 1
+		})
+		want := fmt.Sprintf("[kanban] session %d (%s) finished: All tests passed. (no closing note)", f.sess.ID, f.ticket.Slug)
+		if got := f.sink.workerNotices()[0]; got != want {
+			t.Fatalf("notice = %q, want %q", got, want)
+		}
+		if got := f.ticketColumn(); got != "Review" {
+			t.Fatalf("column = %q, want Review", got)
+		}
+	})
+}
+
+func TestAgyFinishUsesConversationDBAndIgnoresPromptScreen(t *testing.T) {
+	f := newFinishHarness(t, 15*time.Minute)
+	const convID = "conv-agy-1234"
+	writeAgyConvDB(t, f.home, convID, "Implemented the structured agy finish hook.")
+
+	marker := f.startAgent("agy", `printf '╭─── prompt ───╮\r\n│ > │\r\n╰──────────────╯\r\n> \r\n'; sleep 30`)
+	f.waitFor(3*time.Second, "agy prompt screen", func() bool {
+		raw, err := f.sessions.AgentScreen(f.sess.ID)
+		return err == nil && strings.Contains(string(raw), "prompt")
+	})
+
+	// fullyIdle=false defers finish even when screen has no task count/spinner.
+	fullyFalse := false
+	f.postActivity("", map[string]any{"state": "working", "pty_id": marker})
+	f.postActivity("?state=finished&pty_id="+marker, map[string]any{
+		"conversationId": convID,
+		"fullyIdle":      fullyFalse,
+	})
+	time.Sleep(150 * time.Millisecond)
+	if got := f.sessionStatus(); got != db.SessionStatusWorking {
+		t.Fatalf("status with fullyIdle=false = %q, want working", got)
+	}
+	if got := f.ticketColumn(); got != "Doing" {
+		t.Fatalf("column with fullyIdle=false = %q, want Doing", got)
+	}
+
+	// fullyIdle=true uses the conversation DB message, never ">" or box borders.
+	fullyTrue := true
+	f.postActivity("?state=finished&pty_id="+marker, map[string]any{
+		"conversationId": convID,
+		"fullyIdle":      fullyTrue,
+	})
+	f.waitFor(5*time.Second, "agy finish notice", func() bool {
+		return len(f.sink.workerNotices()) == 1
+	})
+	want := fmt.Sprintf("[kanban] session %d (%s) finished: Implemented the structured agy finish hook. (no closing note)", f.sess.ID, f.ticket.Slug)
+	if got := f.sink.workerNotices()[0]; got != want {
+		t.Fatalf("notice = %q, want %q", got, want)
+	}
+	if got := f.ticketColumn(); got != "Review" {
+		t.Fatalf("column = %q, want Review", got)
+	}
+}
+
+func TestFinishWithAndWithoutClosingNote(t *testing.T) {
+	t.Run("ignores prior turn note and non-worker note", func(t *testing.T) {
+		f := newFinishHarness(t, 15*time.Minute)
+		if _, err := f.fs.AddNote(f.ticket.Slug, board.Note{
+			Author: "worker",
+			Text:   "Old turn closing note.",
+		}); err != nil {
+			t.Fatal(err)
+		}
+		time.Sleep(5 * time.Millisecond)
+		f.postActivity("", map[string]any{"state": "working"})
+		time.Sleep(5 * time.Millisecond)
+		if _, err := f.fs.AddNote(f.ticket.Slug, board.Note{
+			Author: "director",
+			Text:   "Director note should not be used.",
+		}); err != nil {
+			t.Fatal(err)
+		}
+		f.postActivity("?state=finished", map[string]any{
+			"background_tasks":       []any{},
+			"last_assistant_message": "Turn 2 reply from hook.",
+		})
+		f.waitFor(5*time.Second, "turn 2 notice", func() bool {
+			return len(f.sink.workerNotices()) == 1
+		})
+		want := fmt.Sprintf("[kanban] session %d (%s) finished: Turn 2 reply from hook. (no closing note)", f.sess.ID, f.ticket.Slug)
+		if got := f.sink.workerNotices()[0]; got != want {
+			t.Fatalf("notice = %q, want %q", got, want)
+		}
+	})
+
+	t.Run("long message preserves no closing note suffix", func(t *testing.T) {
+		f := newFinishHarness(t, 15*time.Minute)
+		f.postActivity("", map[string]any{"state": "working"})
+		f.postActivity("?state=finished", map[string]any{
+			"background_tasks":       []any{},
+			"last_assistant_message": strings.Repeat("a", 220),
+		})
+		f.waitFor(5*time.Second, "truncated notice", func() bool {
+			return len(f.sink.workerNotices()) == 1
+		})
+		got := f.sink.workerNotices()[0]
+		if !strings.HasSuffix(got, " (no closing note)") {
+			t.Fatalf("notice = %q, want suffix %q", got, " (no closing note)")
+		}
+	})
+
+	t.Run("empty message without closing note says no closing note", func(t *testing.T) {
+		f := newFinishHarness(t, 15*time.Minute)
+		f.postActivity("", map[string]any{"state": "working"})
+		f.postActivity("?state=finished", map[string]any{
+			"background_tasks": []any{},
+		})
+		f.waitFor(5*time.Second, "empty notice", func() bool {
+			return len(f.sink.workerNotices()) == 1
+		})
+		want := fmt.Sprintf("[kanban] session %d (%s) finished: no closing note", f.sess.ID, f.ticket.Slug)
+		if got := f.sink.workerNotices()[0]; got != want {
+			t.Fatalf("notice = %q, want %q", got, want)
+		}
+	})
+}
+
+func TestBackgroundWaitLimitSendsOneWaitingNotice(t *testing.T) {
+	f := newFinishHarness(t, 120*time.Millisecond)
+	marker := f.startAgent("claude", `printf 'Waiting.\r\n❯\r\n'; sleep 30`)
+	f.waitFor(3*time.Second, "claude screen", func() bool {
+		raw, err := f.sessions.AgentScreen(f.sess.ID)
+		return err == nil && strings.Contains(string(raw), "Waiting.")
+	})
+
+	f.postActivity("", map[string]any{"state": "working", "pty_id": marker})
+	f.postActivity("?state=finished&pty_id="+marker, map[string]any{
+		"background_tasks":       []map[string]string{{"id": "sh-1"}},
+		"last_assistant_message": "Still running tests.",
+	})
+
+	f.waitFor(5*time.Second, "waiting on background work notice", func() bool {
+		return len(f.sink.workerNotices()) == 1
+	})
+	got := f.sink.workerNotices()[0]
+	wantPrefix := fmt.Sprintf("[kanban] session %d (%s) waiting on background work: 1 background task(s) still running after ", f.sess.ID, f.ticket.Slug)
+	if !strings.HasPrefix(got, wantPrefix) {
+		t.Fatalf("notice = %q, want prefix %q", got, wantPrefix)
+	}
+	if got := f.sessionStatus(); got != db.SessionStatusWorking {
+		t.Fatalf("status after wait limit = %q, want working", got)
+	}
+	if got := f.ticketColumn(); got != "Doing" {
+		t.Fatalf("column after wait limit = %q, want Doing", got)
+	}
+
+	// Waiting past another limit interval must not emit a duplicate notice.
+	time.Sleep(250 * time.Millisecond)
+	if got := f.sink.workerNotices(); len(got) != 1 {
+		t.Fatalf("notices after extra wait = %v, want exactly 1", got)
+	}
+
+	// Real finish afterwards still delivers cleanly and moves to Review.
+	f.postActivity("?state=finished&pty_id="+marker, map[string]any{
+		"background_tasks":       []any{},
+		"last_assistant_message": "Background tests finished and passed.",
+	})
+	f.waitFor(5*time.Second, "real finish after wait limit", func() bool {
+		return len(f.sink.workerNotices()) == 2
+	})
+	wantFinish := fmt.Sprintf("[kanban] session %d (%s) finished: Background tests finished and passed. (no closing note)", f.sess.ID, f.ticket.Slug)
+	if got := f.sink.workerNotices()[1]; got != wantFinish {
+		t.Fatalf("second notice = %q, want %q", got, wantFinish)
+	}
+	if got := f.ticketColumn(); got != "Review" {
+		t.Fatalf("column after real finish = %q, want Review", got)
+	}
+}

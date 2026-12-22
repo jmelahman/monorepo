@@ -53,6 +53,8 @@ func TestWriteClaudeSettings_UpgradesLegacyGeneratedFile(t *testing.T) {
 		"v1": legacyClaudeSettingsV1,
 		"v2": legacyClaudeSettingsV2,
 		"v3": legacyClaudeSettingsV3,
+		"v4": legacyClaudeSettingsV4,
+		"v5": legacyClaudeSettingsV5,
 	} {
 		t.Run(name, func(t *testing.T) {
 			dir := t.TempDir()
@@ -84,6 +86,8 @@ func TestClaudeSettingsAreValidJSON(t *testing.T) {
 		"legacy-v1": legacyClaudeSettingsV1,
 		"legacy-v2": legacyClaudeSettingsV2,
 		"legacy-v3": legacyClaudeSettingsV3,
+		"legacy-v4": legacyClaudeSettingsV4,
+		"legacy-v5": legacyClaudeSettingsV5,
 	} {
 		var v struct {
 			Hooks map[string]json.RawMessage `json:"hooks"`

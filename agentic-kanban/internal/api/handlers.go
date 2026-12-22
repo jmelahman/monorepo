@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"sync"
+	"time"
 
 	"github.com/jmelahman/kanban/internal/activity"
 	"github.com/jmelahman/kanban/internal/config"
@@ -37,13 +38,20 @@ type handlers struct {
 	// openTurns are the Claude and agy turns still running, by session.
 	// Guarded by activityMu.
 	openTurns map[int64]*openTurn
+	// turnStarts records when each session's current turn began and how many
+	// worker notes the ticket already had, so closing notes written during
+	// this turn can be distinguished from older notes despite second-level
+	// note timestamps. Guarded by activityMu.
+	turnStarts map[int64]turnMarker
 	// activityMu serializes activity reports with deferred finish checks, so a
 	// new working hook and a settle watcher can't interleave.
 	activityMu sync.Mutex
 	// deferredMu guards deferredFinishes, pending finishes for workers
 	// whose screens still show activity.
-	deferredMu       sync.Mutex
-	deferredFinishes map[int64]*deferredFinish
+	deferredMu          sync.Mutex
+	deferredFinishes    map[int64]*deferredFinish
+	deferredFinishPoll  time.Duration // optional override; zero uses deferredFinishPoll
+	backgroundWaitLimit time.Duration // optional override; zero uses defaultBackgroundWaitLimit
 	// waitingMu guards waitingChecks, pending verifications that a worker
 	// reported waiting is actually sitting idle at its input prompt.
 	waitingMu     sync.Mutex

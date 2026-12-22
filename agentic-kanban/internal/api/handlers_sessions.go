@@ -380,18 +380,19 @@ func (h *handlers) updateSessionStatus(w http.ResponseWriter, r *http.Request) {
 					RunID:     runID,
 					Slug:      t.Slug,
 					State:     "waiting",
-					Summary:   h.sessionSummaryLine(r.Context(), sess, ""),
+					Summary:   h.sessionSummaryLine(r.Context(), sess, t, sessionActivityReq{State: "waiting"}, turnMarker{}),
 				})
 				h.activityMu.Unlock()
 			case req.Status == db.SessionStatusIdle &&
 				(sess.Status == db.SessionStatusWorking || sess.Status == db.SessionStatusAwaitingPerm):
 				h.activityMu.Lock()
+				turn := h.takeTurnStartLocked(sess.ID)
 				h.notifyWorker(r.Context(), boardID, director.WorkerNotice{
 					SessionID: sess.ID,
 					RunID:     runID,
 					Slug:      t.Slug,
 					State:     "finished",
-					Summary:   h.sessionSummaryLine(r.Context(), sess, ""),
+					Summary:   h.sessionSummaryLine(r.Context(), sess, t, sessionActivityReq{State: "finished"}, turn),
 				})
 				h.activityMu.Unlock()
 			}

@@ -374,6 +374,84 @@ func TestAgyBackgroundTasksRunning(t *testing.T) {
 	}
 }
 
+func TestClaudeBackgroundTasksRunning(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		screen string
+		want   bool
+	}{
+		{
+			name:   "footer below prompt says 1 shell still running",
+			screen: "Waiting for tests.\r\n────────────────────\r\n❯\r\n────────────────────\r\n  ? for shortcuts · 1 shell still running\r\n",
+			want:   true,
+		},
+		{
+			name:   "footer below prompt says 2 background tasks running",
+			screen: "Done launching.\r\n❯\r\n2 background tasks running · /tasks to view\r\n",
+			want:   true,
+		},
+		{
+			name:   "anchored status line above prompt",
+			screen: "Done.\r\n· 1 shell still running · /tasks to view\r\n❯\r\n",
+			want:   true,
+		},
+		{
+			name:   "zero shells running is false",
+			screen: "Done.\r\n❯\r\n0 shells still running\r\n",
+			want:   false,
+		},
+		{
+			name:   "prose quoting the phrase above prompt is false",
+			screen: "The ticket said \"1 shell still running\" while waiting.\r\n────────────────────\r\n❯\r\n  ? for shortcuts\r\n",
+			want:   false,
+		},
+		{
+			name:   "settled screen with no footer count",
+			screen: "All tests pass.\r\n❯\r\n  ? for shortcuts\r\n",
+			want:   false,
+		},
+		{
+			name:   "empty",
+			screen: "",
+			want:   false,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := ClaudeBackgroundTasksRunning([]byte(tc.screen), 120, 40); got != tc.want {
+				t.Fatalf("ClaudeBackgroundTasksRunning = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestIsSpinnerOrStatusLineRejectsPromptsAndBoxes(t *testing.T) {
+	for _, line := range []string{
+		">",
+		"❯",
+		"›",
+		"│ > │",
+		"╭─── Claude Code v2.1 ───╮",
+		"╰────────────────────────╯",
+		"> Type your message",
+		"❯ Ask anything",
+		"· 1 shell still running · /tasks to view",
+	} {
+		if !IsSpinnerOrStatusLine(line) {
+			t.Errorf("IsSpinnerOrStatusLine(%q) = false, want true", line)
+		}
+	}
+	for _, line := range []string{
+		"Committed the fix.",
+		"● All done.",
+		"> Real blockquote summary",
+		"Fixed the bug where the ticket said \"1 shell still running\".",
+	} {
+		if IsSpinnerOrStatusLine(line) {
+			t.Errorf("IsSpinnerOrStatusLine(%q) = true, want false", line)
+		}
+	}
+}
+
 func TestOpenCodeSpinnerOverridesIdle(t *testing.T) {
 	now := time.Now()
 	for _, frame := range "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏" {
