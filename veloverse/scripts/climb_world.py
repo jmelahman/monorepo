@@ -33,7 +33,6 @@ within OC_NEAR metres of the road (default 60); beyond that there are none.
 import contextlib
 import hashlib
 import importlib.util
-import itertools
 import json
 import math
 import os
@@ -56,6 +55,7 @@ def sibling(name, library=False):
 
 lib = sibling("ue_lib")
 island = sibling("island_world", library=True)
+route_regions = sibling("route_regions")
 assets, actors = lib.assets, lib.actors
 
 SRC = os.environ.get("OC_SRC", "/workspace/ue/world_gen/climb")
@@ -2470,55 +2470,7 @@ def features(paints):
         _prune_hashed_features(folder, used_hashed)
 
 
-def _snap_stretches_to_nodes(centre, raw_stretches, network):
-    """Snaps every region transition (after index 0) onto the nearest named road-graph node
-    along `centre` so every route's region boundaries align cleanly with road junctions."""
-    if not network or not raw_stretches or len(centre) < 2:
-        runs, at = [], 0.0
-        for name, metres in raw_stretches:
-            runs.append((name, at))
-            at += float(metres)
-        return runs
-    nodes = [n for n in network.get("nodes", ()) if n.get("named")]
-    # Metres along the centre at each point: the stretches are in metres, whatever the spacing.
-    along = [0.0]
-    for a, b in itertools.pairwise(centre):
-        along.append(along[-1] + math.hypot(b[0] - a[0], b[1] - a[1]))
-    hits = []
-    for n in nodes:
-        nx, ny = n["xyz"][0], n["xyz"][1]
-        in_zone, best_d, best_m = False, 65.0**2, 0.0
-        for i in range(0, len(centre), 10):
-            d = (centre[i][0] - nx) ** 2 + (centre[i][1] - ny) ** 2
-            if d <= 65.0**2:
-                if not in_zone or d < best_d:
-                    in_zone, best_d, best_m = True, d, along[i]
-            elif in_zone:
-                hits.append(best_m)
-                in_zone, best_d = False, 65.0**2
-        if in_zone:
-            hits.append(best_m)
-    hits.sort()
-    runs, at, total = [], 0.0, along[-1]
-    for idx, (name, metres) in enumerate(raw_stretches):
-        if idx == 0:
-            snapped = 0.0
-        else:
-            prev_m = runs[-1][1]
-            cands = [h for h in hits if prev_m + 250.0 < h < total - 250.0]
-            best = min(cands, key=lambda h: abs(h - at)) if cands else at
-            snapped = best if abs(best - at) <= 2500.0 else at
-            if snapped <= prev_m + 250.0 or snapped >= total - 250.0:
-                # No junction to snap to: keep the region where it falls, unsnapped.
-                snapped = at
-                if not prev_m < at < total:
-                    print(f"OC stretch {name} at {at:.0f} m, past the {total:.0f} m route: dropped")
-                    at += float(metres)
-                    continue
-        if not runs or runs[-1][0] != name:
-            runs.append((name, snapped))
-        at += float(metres)
-    return runs
+_snap_stretches_to_nodes = route_regions.snap_stretches_to_nodes
 
 
 def track():

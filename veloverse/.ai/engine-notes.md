@@ -30,8 +30,10 @@ scripts/oc.py restart && scripts/oc.py rebuild-ground --rebuild-grass --no-still
 | `build-level` | Whole level from `OC_SRC`, ending with a still per view | ~30 min |
 | `probe <scratch>/<ticket>/qa/X.py` | Read-only script inside the editor | seconds |
 | `scratch-prune` | Prune old/over-cap scratch files (also runs before render commands) | seconds |
+| `route-regions [KEY]` | Real snapped region boundaries in m per route (no Unreal) | seconds |
 | `fps`, `stills`, `static-trees`, `ride-track`, `road-look`, `restart`, `status`, `log`, `wait JOB` | See `oc.py -h` and below | |
 
+- **Region boundaries:** `info.json`'s `stretches` are before junction snapping; run `scripts/oc.py route-regions` for the real in-game metres (shared with `climb_world.py`).
 - `oc_server.py` reloads `oc_climb.py` afresh on every job (`load_ops()`), so edits there need no restart.
 - `build-level` drops fog and post settings, so re-run `look` after it.
 - Ride the level with `OC_MAP=/Game/World/L_World scripts/play.sh` (on screen) or `scripts/ride_test.sh WATTS SHOTS START_M` (offscreen, with screenshots).

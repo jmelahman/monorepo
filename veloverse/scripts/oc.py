@@ -9,6 +9,7 @@ is done, failed, crashed, or a hard timeout passed, and says which, in the last 
     python3 scripts/oc.py ride-track
     python3 scripts/oc.py road-look
     python3 scripts/oc.py wait JOB | log [N] | restart | stop
+    python3 scripts/oc.py route-regions [KEY] [--src DIR]
     python3 scripts/oc.py job-end [--wait SECONDS] [--after PID] [--run MARKER]
 
 It makes sure one supervised warm editor is up (oc_supervisor.sh runs oc_server.py in it; a second
@@ -38,6 +39,7 @@ import sys
 import time
 
 import editor_slot
+import route_regions
 import scratch
 
 # Shared scratch helpers, re-exported here so callers and tests can reach them through oc.py.
@@ -809,6 +811,18 @@ def cmd_scratch_prune(ns):
     return OK
 
 
+def cmd_route_regions(ns):
+    src = ns.src or route_regions.default_src()
+    try:
+        info, routes = route_regions.load_source(src)
+    except OSError as e:
+        say(f"error: could not read {src}: {e}")
+        return FAILED
+    entries = route_regions.route_boundaries(info, routes, route_key=ns.route)
+    say(route_regions.format_route_boundaries(entries))
+    return OK
+
+
 def cmd_status(ns):
     pids = editor_pids()
     state = our_server(pids)
@@ -1170,6 +1184,16 @@ def main(argv=None):
         return s
 
     add("scratch-prune", cmd_scratch_prune, help="prune old/over-cap files in the scratch root")
+    s = add(
+        "route-regions",
+        cmd_route_regions,
+        help="print each route's snapped region boundaries in m (no Unreal)",
+    )
+    s.add_argument("route", nargs="?", help="optional route key (default: all routes)")
+    s.add_argument(
+        "--src",
+        help="world_gen directory with info.json and routes.json (default: $OC_SRC or ride_hub)",
+    )
     add("status", cmd_status, help="what is running; starts nothing")
     s = add("look", cmd_look, help="set ground tints (parameters only), then stills")
     s.add_argument("--tint", action="append", metavar="NAME=R,G,B")

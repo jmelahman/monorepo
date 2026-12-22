@@ -3,6 +3,7 @@
 import contextlib
 import importlib.util
 import io
+import json
 import os
 import pathlib
 import re
@@ -17,6 +18,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 import bike_paint
+import route_regions
 import ue_config
 
 spec = importlib.util.spec_from_file_location(
@@ -1278,6 +1280,87 @@ def test_unlock_stills_sets_up_a_private_home_and_fails_with_its_still_run():
             timeout=60,
         )
         assert (tmp / "ddc").read_text().strip() == str(shared)
+
+
+def test_route_regions_snapping():
+    # Straight route along x: 0 .. 12000 m at 1 m spacing.
+    centre = [[float(x), 0.0, 0.0] for x in range(12001)]
+    network = {
+        "nodes": [
+            # Named node 100 m before raw 1900 -> snaps SnapMe to 1800 m.
+            {"id": "A", "named": True, "xyz": [1800.0, 10.0, 0.0]},
+            # Only 240 m past 1800 (<= 1800 + 250): too close to the previous snapped boundary.
+            {"id": "CLOSE", "named": True, "xyz": [2040.0, 0.0, 0.0]},
+            # Unnamed node right at raw 6000 -> ignored.
+            {"id": "UNNAMED", "named": False, "xyz": [6000.0, 0.0, 0.0]},
+            # Named node 3000 m away from raw 6000 -> too far (> 2500 m) to snap.
+            {"id": "FAR", "named": True, "xyz": [9000.0, 0.0, 0.0]},
+        ]
+    }
+    raw_stretches = [
+        ["Start", 1900],  # raw 0 -> 0 (unchanged)
+        ["SnapMe", 130],  # raw 1900 -> snaps to 1800 (closer than CLOSE at 2040)
+        ["TooClose", 3970],  # raw 2030 -> CLOSE at 2040 skipped (<= 1800+250), FAR too far
+        ["TooFar", 6000],  # raw 6000 -> UNNAMED ignored, FAR at 9000 (> 2500 m), stays 6000
+    ]
+    got = route_regions.snap_stretches_with_raw(centre, raw_stretches, network)
+    assert got == [
+        ("Start", 0.0, 0.0),
+        ("SnapMe", 1800.0, 1900.0),
+        ("TooClose", 2030.0, 2030.0),
+        ("TooFar", 6000.0, 6000.0),
+    ]
+    assert route_regions.snap_stretches_to_nodes(centre, raw_stretches, network) == [
+        ("Start", 0.0),
+        ("SnapMe", 1800.0),
+        ("TooClose", 2030.0),
+        ("TooFar", 6000.0),
+    ]
+
+    # When a too-close node is skipped, a valid node further along within 2500 m still snaps.
+    network_with_later = {
+        "nodes": [
+            {"id": "A", "named": True, "xyz": [1800.0, 0.0, 0.0]},
+            {"id": "CLOSE", "named": True, "xyz": [2040.0, 0.0, 0.0]},
+            {"id": "LATER", "named": True, "xyz": [2600.0, 0.0, 0.0]},
+        ]
+    }
+    got_later = route_regions.snap_stretches_to_nodes(
+        centre, [["Start", 1900], ["Mid", 130], ["End", 9970]], network_with_later
+    )
+    assert got_later == [("Start", 0.0), ("Mid", 1800.0), ("End", 2600.0)]
+
+    # End-to-end CLI check via temporary info.json + routes.json.
+    with tempfile.TemporaryDirectory() as tmp:
+        src = pathlib.Path(tmp)
+        info = {
+            "rides": [
+                {"key": "demo", "title": "Demo Loop", "stretches": raw_stretches},
+            ]
+        }
+        routes = {"island": centre, "routes": {"demo": centre}, "network": network}
+        (src / "info.json").write_text(json.dumps(info))
+        (src / "routes.json").write_text(json.dumps(routes))
+
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            try:
+                oc.main(["route-regions", "demo", "--src", str(src)])
+            except SystemExit as e:
+                assert e.code == oc.OK
+        text = buf.getvalue()
+        assert "demo: Demo Loop (12,000 m)" in text
+        assert "1,800 m  SnapMe  (info.json: 1,900 m, -100 m)" in text
+        assert "2,030 m  TooClose" in text and "TooClose  (info.json:" not in text
+        assert "6,000 m  TooFar" in text and "TooFar  (info.json:" not in text
+
+        err = io.StringIO()
+        with contextlib.redirect_stdout(err):
+            try:
+                oc.main(["route-regions", "missing", "--src", str(src)])
+            except SystemExit as e:
+                assert e.code == oc.FAILED
+        assert "unknown route 'missing'" in err.getvalue()
 
 
 if __name__ == "__main__":
