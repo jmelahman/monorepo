@@ -18,7 +18,8 @@ job is NOT cancelled: `oc.py wait JOB` resumes), 4 no usable editor.
 
 --timeout is the limit in seconds for waiting on the job (default 360), --boot-timeout for the
 editor to start (default 600). job-end (run by job_run.sh after a kanban job's command) stops the
-editor that job started and waits for it to exit. rebuild-ground is two jobs, each with its own
+editor and any game or commandlet that job started, identified by its KANBAN_JOB_ID marker, and
+waits for them to exit. rebuild-ground is two jobs, each with its own
 limit: the rebuild, on an editor restarted onto the empty map, then stills (the first opening of
 the level after a rebuild compiles the landscape's shaders, which can take minutes).
 """
@@ -64,6 +65,9 @@ KILL_WAIT = float(os.environ.get("OC_KILL_WAIT") or 20.0)
 # How long job-end waits for the editor to close by itself. A teardown that hangs takes ue_run.sh
 # a minute or two to kill.
 JOB_END_WAIT = 300.0
+# How long processes the job launched directly (a game from ride_test.sh) get after SIGTERM before
+# job-end sends SIGKILL.
+JOB_KILL_WAIT = float(os.environ.get("OC_JOB_KILL_WAIT") or 5.0)
 # What in a log tail says why an editor died. (r.GPUCrashDebugging is a config line, not a crash.)
 CRASH_WORDS = re.compile(
     r"Fatal error|DEVICE_LOST|SIGSEGV|signal 11|Assertion failed|Ensure condition|out of memory"
@@ -446,35 +450,111 @@ def stop_pipeline(boot_timeout):
     return OK
 
 
-def end_job(limit):
-    """Stops the supervisor and editor this kanban job started, and waits for them to exit.
-    Whatever is still there after `limit` seconds is terminated, then killed: they're ours.
-    Touches nothing another job or a session started."""
-    sid = started_by(os.environ.get("KANBAN_JOB_ID"))
-    pids = session_processes(sid) if sid else []
-    if not pids:
+def _job_ancestors(pid=None):
+    """This process and the ones that started it: job-end must never signal its caller."""
+    chain = set()
+    pid = os.getpid() if pid is None else pid
+    while pid > 1 and pid not in chain:
+        chain.add(pid)
+        fields = editor_slot._stat(pid)
+        if len(fields) < 2:
+            break
+        try:
+            pid = int(fields[1])
+        except ValueError:
+            break
+    return chain
+
+
+def job_processes(job, exclude_session=None):
+    """Live processes carrying this kanban job's KANBAN_JOB_ID marker, never matched by name.
+    job-end itself and its ancestors (the job's shell and runner) are left alone."""
+    if not job:
+        return []
+    marker = f"KANBAN_JOB_ID={job}".encode()
+    skip = _job_ancestors() | {os.getpid()}
+    pids = []
+    for entry in os.listdir("/proc"):
+        if not entry.isdigit():
+            continue
+        pid = int(entry)
+        if pid <= 1 or pid in skip:
+            continue
+        fields = editor_slot._stat(pid)
+        if not fields or fields[0] == b"Z":
+            continue
+        if exclude_session is not None and editor_slot.session_of(pid) == exclude_session:
+            continue
+        if marker in editor_slot._read(pid, "environ").split(b"\0"):
+            pids.append(pid)
+    return sorted(pids)
+
+
+def stop_job_processes(job, exclude_session=None, limit=None):
+    """TERM, then KILL after `limit` seconds, every process this job started that is still here.
+    Only processes with this job's own marker are ever signalled, so another job's or the user's
+    own game is left alone. Returns OK when none remain."""
+    limit = JOB_KILL_WAIT if limit is None else limit
+    if not job_processes(job, exclude_session):
         return OK
-    say("job-end: closing the editor this job started")
-    if sid in pids:
-        write_stop_file()
-    state = our_server(pids)
-    if state and not heartbeat_stale(state):
-        submit("stop", {})
-    if not wait_session_gone(sid, limit):
-        for sig in (signal.SIGTERM, signal.SIGKILL):
-            say(f"job-end: still running; sending {sig.name} to:")
-            for pid in session_processes(sid):
-                say(f"  {editor_slot.describe(pid)}")
-                with contextlib.suppress(ProcessLookupError):
-                    os.kill(pid, sig)
-            if wait_session_gone(sid, KILL_WAIT):
-                break
-        else:
-            say(f"FAILED: job-end could not stop pid(s) {session_processes(sid)}")
-            return TIMEOUT
-        mark_crashed()
-    say("DONE: the editor this job started has exited")
+    say("job-end: stopping the processes this job started")
+    for sig in (signal.SIGTERM, signal.SIGKILL):
+        pids = job_processes(job, exclude_session)
+        if not pids:
+            return OK
+        say(f"job-end: sending {sig.name} to:")
+        for pid in pids:
+            say(f"  {editor_slot.describe(pid)}")
+            with contextlib.suppress(ProcessLookupError):
+                os.kill(pid, sig)
+        deadline = time.monotonic() + max(0.0, limit)
+        while time.monotonic() < deadline:
+            if not job_processes(job, exclude_session):
+                return OK
+            time.sleep(min(0.1, max(0.0, deadline - time.monotonic())))
+    left = job_processes(job, exclude_session)
+    if left:
+        say(f"FAILED: job-end could not stop pid(s) {left}")
+        return TIMEOUT
     return OK
+
+
+def end_job(limit):
+    """Stops everything this kanban job started: its supervisor and warm editor, and any Unreal
+    process the command launched directly (ride_test.sh, ue_run.sh), and waits for them to exit.
+    The editor gets `limit` seconds to close; anything still here is terminated, then killed after
+    a short wait. Touches nothing another job, a session or the user started."""
+    job = os.environ.get("KANBAN_JOB_ID")
+    sid = started_by(job)
+    pids = session_processes(sid) if sid else []
+    code = OK
+    # A game launched directly by a job step is outside the warm editor's session: stop it now,
+    # by this job's marker, rather than waiting for the editor to close first.
+    if stop_job_processes(job, exclude_session=sid) != OK:
+        code = TIMEOUT
+    if pids:
+        say("job-end: closing the editor this job started")
+        if sid in pids:
+            write_stop_file()
+        state = our_server(pids)
+        if state and not heartbeat_stale(state):
+            submit("stop", {})
+        if not wait_session_gone(sid, limit):
+            for sig in (signal.SIGTERM, signal.SIGKILL):
+                say(f"job-end: still running; sending {sig.name} to:")
+                for pid in session_processes(sid):
+                    say(f"  {editor_slot.describe(pid)}")
+                    with contextlib.suppress(ProcessLookupError):
+                        os.kill(pid, sig)
+                if wait_session_gone(sid, KILL_WAIT):
+                    break
+            else:
+                say(f"FAILED: job-end could not stop pid(s) {session_processes(sid)}")
+                code = TIMEOUT
+            mark_crashed()
+        if code == OK:
+            say("DONE: the editor this job started has exited")
+    return code
 
 
 def ensure_editor(boot_timeout):

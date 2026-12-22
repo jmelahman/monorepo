@@ -901,6 +901,106 @@ def test_job_end_leaves_another_jobs_editor_and_kills_its_own_hung_one():
         _kill_fakes(env)
 
 
+HUNG_STAND_IN = 'trap "" TERM; while :; do sleep 0.1; done'
+
+
+def _stand_in(env):
+    """A detached process ignoring TERM, named like an editor, to tell marker from name."""
+    return subprocess.Popen(
+        [env["OC_EDITOR_NAMES"], "-c", HUNG_STAND_IN],
+        executable=shutil.which("bash"),
+        env=env,
+        start_new_session=True,
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
+
+
+def _running(pid):
+    try:
+        fields = pathlib.Path(f"/proc/{pid}/stat").read_text().rpartition(")")[2].split()
+    except OSError:
+        return False
+    return bool(fields) and fields[0] != "Z"
+
+
+def _gone(pid, seconds=15):
+    deadline = time.monotonic() + seconds
+    while _running(pid):
+        if time.monotonic() >= deadline:
+            return False
+        time.sleep(0.1)
+    return True
+
+
+def test_job_end_stops_a_process_the_job_started_and_spares_other_and_user_games():
+    _tmp, env = _slot_env(KANBAN_JOB_ID="7", OC_JOB_KILL_WAIT="0.3")
+    other_env = {**env, "KANBAN_JOB_ID": "8"}
+    user_env = {k: v for k, v in env.items() if k != "KANBAN_JOB_ID"}
+    own = other = user = None
+    try:
+        own = _stand_in(env)
+        other = _stand_in(other_env)
+        user = _stand_in(user_env)
+        got = subprocess.run(
+            ["bash", f"{SCRIPTS}/job_run.sh", "true"],
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=30,
+        )
+        assert got.returncode == 0, got.stdout + got.stderr
+        assert "sending SIGKILL" in got.stdout  # the stand-in ignored TERM
+        assert own.wait(timeout=5) == -signal.SIGKILL
+        assert other.poll() is None, "another job's process was stopped"
+        assert user.poll() is None, "the user's own game was stopped"
+    finally:
+        for proc in (own, other, user):
+            if proc and proc.poll() is None:
+                proc.kill()
+                proc.wait()
+
+
+def test_canceled_job_stops_an_escaped_game_and_spares_others():
+    tmp, env = _slot_env(KANBAN_JOB_ID="7", OC_JOB_KILL_WAIT="0.3")
+    other_env = {**env, "KANBAN_JOB_ID": "8"}
+    other = user = None
+    try:
+        other = _stand_in(other_env)
+        user = _stand_in({k: v for k, v in env.items() if k != "KANBAN_JOB_ID"})
+        pidfile, started = tmp / "own.pid", tmp / "started"
+        # The game sits in its own session (as timeout puts the ride in), so the old runner's
+        # kill of the job's process group never reaches it; only the job marker identifies it.
+        launch = (
+            f"setsid bash -c {shlex.quote(HUNG_STAND_IN)} </dev/null >/dev/null 2>&1 &\n"
+            f"echo $! > {shlex.quote(str(pidfile))}\n"
+            f": > {shlex.quote(str(started))}\n"
+            "sleep 60"
+        )
+        job = subprocess.Popen(
+            ["bash", f"{SCRIPTS}/job_run.sh", "bash", "-c", launch],
+            env=env,
+            start_new_session=True,
+        )
+        deadline = time.monotonic() + 30
+        while not started.exists():
+            assert time.monotonic() < deadline
+            time.sleep(0.1)
+        own_pid = int(pidfile.read_text())
+        assert _running(own_pid)
+        os.killpg(job.pid, signal.SIGKILL)
+        job.wait(timeout=30)
+        assert _gone(own_pid), "the canceled job's game is still running"
+        assert other.poll() is None, "another job's process was stopped"
+        assert user.poll() is None, "the user's own game was stopped"
+    finally:
+        for proc in (other, user):
+            if proc and proc.poll() is None:
+                proc.kill()
+                proc.wait()
+
+
 def test_ensure_editor_waits_out_a_closing_editor_it_does_not_control():
     world = {"pids": [700], "up": False, "state": None}
 
