@@ -145,136 +145,135 @@ func TestAttachRefusesPathsOutsideTheBoard(t *testing.T) {
 	}
 }
 
-func TestAttachAllowsCallingSessionScratchFolder(t *testing.T) {
+func TestAttachContainmentAndDataDirGuard(t *testing.T) {
 	redirectUserConfig(t)
 	e := newEnv(t)
-	b := e.seedBoard("Scratch")
-	fs := filesBoard(t, e.repoPath, "Scratch")
-	tk, err := fs.Create(board.Ticket{Title: "Scratch shot", Column: "Doing"}, "director")
+	b := e.seedBoard("Containment")
+	fs := filesBoard(t, e.repoPath, "Containment")
+	tk, err := fs.Create(board.Ticket{Title: "Containment shot", Column: "Doing"}, "director")
 	if err != nil {
 		t.Fatal(err)
 	}
-	dbTk := e.seedTicket(b, "Scratch shot")
-	sess1 := e.seedSession(dbTk)
-	dbTk2 := e.seedTicket(b, "Other shot")
-	sess2 := e.seedSession(dbTk2)
+	dbTk := e.seedTicket(b, "Containment shot")
+	sess := e.seedSession(dbTk)
 
-	otherBoard := e.seedBoard("Other Board")
-	otherBoardTk := e.seedTicket(otherBoard, "Elsewhere")
-	otherBoardSess := e.seedSession(otherBoardTk)
-
-	scratch1 := attachstore.SessionScratchDir(e.cfg.DataDir, sess1.ID)
-	scratch2 := attachstore.SessionScratchDir(e.cfg.DataDir, sess2.ID)
-	otherBoardScratch := attachstore.SessionScratchDir(e.cfg.DataDir, otherBoardSess.ID)
-	shot := filepath.Join(scratch1, "ui.png")
+	wtDir := filepath.Join(b.WorktreeRoot, "containment-shot")
+	shot := filepath.Join(wtDir, "ui.png")
 	writePNG(t, shot)
-	otherShot := filepath.Join(scratch2, "other.png")
-	writePNG(t, otherShot)
-	otherBoardShot := filepath.Join(otherBoardScratch, "wrong-board.png")
-	writePNG(t, otherBoardShot)
 
 	outside := filepath.Join(t.TempDir(), "outside.png")
 	writePNG(t, outside)
 	secret := filepath.Join(t.TempDir(), ".ssh", "id_rsa.png")
 	writePNG(t, secret)
-	inScratchSecret := filepath.Join(scratch1, ".ssh", "id_rsa.png")
-	writePNG(t, inScratchSecret)
+	inWorktreeSecret := filepath.Join(wtDir, ".ssh", "id_rsa.png")
+	writePNG(t, inWorktreeSecret)
 
-	// Symlinks inside scratch1: one stays inside (allowed), three escape (refused).
-	internalLink := filepath.Join(scratch1, "sub", "alias.png")
+	// Paths under the data dir outside the attachment store and worktrees dir must be refused.
+	dataDirOther := filepath.Join(e.cfg.DataDir, "scratch", fmt.Sprintf("session-%d", sess.ID), "ui.png")
+	writePNG(t, dataDirOther)
+	dataDirPrivate := filepath.Join(e.cfg.DataDir, "private", "shot.png")
+	writePNG(t, dataDirPrivate)
+	dataDirKey := filepath.Join(e.cfg.DataDir, "secrets.key")
+	if err := os.WriteFile(dataDirKey, []byte("secret"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	// Symlinks inside wtDir: one stays inside (allowed), others escape (refused).
+	internalLink := filepath.Join(wtDir, "sub", "alias.png")
 	if err := os.MkdirAll(filepath.Dir(internalLink), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.Symlink(filepath.Join("..", "ui.png"), internalLink); err != nil {
 		t.Fatal(err)
 	}
-	escapeLink := filepath.Join(scratch1, "escape.png")
+	escapeLink := filepath.Join(wtDir, "escape.png")
 	if err := os.Symlink(outside, escapeLink); err != nil {
 		t.Fatal(err)
 	}
-	escapeSecretLink := filepath.Join(scratch1, "leak.png")
+	escapeSecretLink := filepath.Join(wtDir, "leak.png")
 	if err := os.Symlink(secret, escapeSecretLink); err != nil {
 		t.Fatal(err)
 	}
-	escapeOtherSessionLink := filepath.Join(scratch1, "peer.png")
-	if err := os.Symlink(otherShot, escapeOtherSessionLink); err != nil {
-		t.Fatal(err)
-	}
-	danglingEscapeLink := filepath.Join(scratch1, "dangling.png")
+	danglingEscapeLink := filepath.Join(wtDir, "dangling.png")
 	if err := os.Symlink(filepath.Join(t.TempDir(), "missing.png"), danglingEscapeLink); err != nil {
 		t.Fatal(err)
 	}
-	linkDir := filepath.Join(scratch1, "dirlink")
+	linkDir := filepath.Join(wtDir, "dirlink")
 	if err := os.Symlink(filepath.Dir(outside), linkDir); err != nil {
 		t.Fatal(err)
 	}
 
-	// Non-regular entries inside scratch1.
-	subDir := filepath.Join(scratch1, "folder.png")
+	// Non-regular entries inside wtDir.
+	subDir := filepath.Join(wtDir, "folder.png")
 	if err := os.MkdirAll(subDir, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	fifoPath := filepath.Join(scratch1, "pipe.png")
+	fifoPath := filepath.Join(wtDir, "pipe.png")
 	if err := syscall.Mkfifo(fifoPath, 0o644); err != nil {
 		t.Fatal(err)
 	}
 
 	base := fmt.Sprintf("/api/boards/%d/files/%s/attach", b.ID, tk.Slug)
-	h1 := map[string]string{api.SessionIDHeader: strconv.FormatInt(sess1.ID, 10)}
+	withSession := map[string]string{api.SessionIDHeader: strconv.FormatInt(sess.ID, 10)}
+	attachmentsDir := filepath.Join(e.cfg.DataDir, "attachments")
+	worktreesDir := e.cfg.WorktreesDir()
 
-	// Regular file in the calling session's own scratch folder is accepted and copied.
-	resp := e.sendAs(http.MethodPost, base, map[string]string{"path": shot, "caption": "scratch ui"}, h1)
+	// Regular file and internal symlink inside the worktree are accepted.
+	resp := e.sendAs(http.MethodPost, base, map[string]string{"path": shot, "caption": "wt ui"}, withSession)
 	assertStatus(t, resp, http.StatusOK)
-	got := decodeJSON[map[string]any](t, resp)
-	atts, _ := got["attachments"].([]any)
-	first, ok := firstAttachment(atts)
-	kept, _ := first["path"].(string)
-	if !ok || !strings.HasPrefix(kept, storeDir(e, b, tk.Slug)+string(filepath.Separator)) || first["source"] != shot {
-		t.Fatalf("attachment = %+v, want stored copy from %s", first, shot)
+	assertStatus(t, e.sendAs(http.MethodPost, base, map[string]string{"path": internalLink}, withSession), http.StatusOK)
+
+	// Refused paths must return 403 and name only the remaining allowed folders, both with and without a session header.
+	checkForbidden := func(t *testing.T, p string, headers map[string]string) {
+		t.Helper()
+		resp := e.sendAs(http.MethodPost, base, map[string]string{"path": p}, headers)
+		assertStatus(t, resp, http.StatusForbidden)
+		body := string(readBody(t, resp))
+		_, allowedPart, hasAllowed := strings.Cut(body, "allowed folders (")
+		if !hasAllowed ||
+			!strings.Contains(allowedPart, e.repoPath) ||
+			!strings.Contains(allowedPart, b.WorktreeRoot) ||
+			!strings.Contains(allowedPart, worktreesDir) ||
+			!strings.Contains(allowedPart, attachmentsDir) {
+			t.Fatalf("403 body %q must name allowed folders (%s, %s, %s, %s)", body, e.repoPath, b.WorktreeRoot, worktreesDir, attachmentsDir)
+		}
+		if strings.Contains(allowedPart, "scratch") {
+			t.Fatalf("403 allowed folders %q must not name any scratch folder", allowedPart)
+		}
 	}
 
-	// Internal symlink that stays inside scratch1 is accepted.
-	assertStatus(t, e.sendAs(http.MethodPost, base, map[string]string{"path": internalLink}, h1), http.StatusOK)
-
-	// Refused paths must return 403 and name the allowed folders (including scratch1, not scratch2).
-	traversal := filepath.Join(scratch1, "..", "session-"+strconv.FormatInt(sess2.ID, 10), "other.png")
 	for name, p := range map[string]string{
 		"outside":            outside,
 		"secret":             secret,
-		"secret_in_scratch":  inScratchSecret,
-		"other_session":      otherShot,
-		"traversal_to_other": traversal,
+		"secret_in_worktree": inWorktreeSecret,
 		"escape_symlink":     escapeLink,
 		"escape_secret":      escapeSecretLink,
-		"escape_other":       escapeOtherSessionLink,
 		"dangling_escape":    danglingEscapeLink,
 		"dir_symlink_escape": filepath.Join(linkDir, "outside.png"),
 	} {
 		t.Run("refuse_"+name, func(t *testing.T) {
-			resp := e.sendAs(http.MethodPost, base, map[string]string{"path": p}, h1)
-			assertStatus(t, resp, http.StatusForbidden)
-			body := string(readBody(t, resp))
-			_, allowedPart, hasAllowed := strings.Cut(body, "allowed folders (")
-			if !hasAllowed || !strings.Contains(allowedPart, e.repoPath) || !strings.Contains(allowedPart, scratch1) {
-				t.Fatalf("403 body %q must name allowed folders %q and %q", body, e.repoPath, scratch1)
-			}
-			if strings.Contains(allowedPart, scratch2) {
-				t.Fatalf("403 allowed folders %q must not name other session scratch %q", allowedPart, scratch2)
-			}
+			checkForbidden(t, p, withSession)
 		})
 	}
 
-	// A session from another board cannot use its scratch folder on this board.
-	hOtherBoard := map[string]string{api.SessionIDHeader: strconv.FormatInt(otherBoardSess.ID, 10)}
-	assertStatus(t, e.sendAs(http.MethodPost, base, map[string]string{"path": otherBoardShot}, hOtherBoard), http.StatusForbidden)
+	// Paths under the data dir outside the attachment store and worktrees dir are refused with and without X-Kanban-Session-ID.
+	for name, p := range map[string]string{
+		"data_dir_scratch": dataDirOther,
+		"data_dir_private": dataDirPrivate,
+		"data_dir_secret":  dataDirKey,
+		"data_dir_escape":  filepath.Join(attachmentsDir, "..", "private", "shot.png"),
+	} {
+		t.Run("refuse_"+name+"_with_session", func(t *testing.T) {
+			checkForbidden(t, p, withSession)
+		})
+		t.Run("refuse_"+name+"_without_session", func(t *testing.T) {
+			checkForbidden(t, p, nil)
+		})
+	}
 
-	// Missing or invalid session header must not grant access to scratch1.
-	assertStatus(t, e.post(base, map[string]string{"path": shot}), http.StatusForbidden)
-	assertStatus(t, e.sendAs(http.MethodPost, base, map[string]string{"path": shot}, map[string]string{api.SessionIDHeader: "not-a-number"}), http.StatusForbidden)
-
-	// Non-regular entries (directory, FIFO) inside scratch1 are rejected with 400 (FIFO does not hang).
-	assertStatus(t, e.sendAs(http.MethodPost, base, map[string]string{"path": subDir}, h1), http.StatusBadRequest)
-	assertStatus(t, e.sendAs(http.MethodPost, base, map[string]string{"path": fifoPath}, h1), http.StatusBadRequest)
+	// Non-regular entries (directory, FIFO) inside wtDir are rejected with 400 (FIFO does not hang).
+	assertStatus(t, e.sendAs(http.MethodPost, base, map[string]string{"path": subDir}, withSession), http.StatusBadRequest)
+	assertStatus(t, e.sendAs(http.MethodPost, base, map[string]string{"path": fifoPath}, withSession), http.StatusBadRequest)
 }
 
 func TestAttachUploadStoresImageAndEnforcesSecurity(t *testing.T) {

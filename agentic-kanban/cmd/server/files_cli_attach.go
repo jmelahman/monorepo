@@ -154,8 +154,9 @@ func localAttachments() attachstore.Store {
 // openUploadableScratchImage opens a regular image file in the calling
 // worker's own temp/scratch folder for upload to the server. It resolves
 // symlinks first, refuses secret locations and anything under the kanban data
-// dir (so another session's server-side scratch folder cannot be bypassed),
-// and opens the resolved file with O_NOFOLLOW|O_NONBLOCK inside os.OpenRoot.
+// dir (so server-side files such as secrets.key or kanban.db cannot be
+// uploaded), and opens the resolved file with O_NOFOLLOW|O_NONBLOCK inside
+// os.OpenRoot.
 func openUploadableScratchImage(path string) (*os.File, int64, error) {
 	if attachstore.IsSecretPath(path) {
 		return nil, 0, fmt.Errorf("%s is in a secret location", path)

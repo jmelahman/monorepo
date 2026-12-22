@@ -137,18 +137,7 @@ func TestKeepFile(t *testing.T) {
 	}
 }
 
-func TestSessionScratchDirAndSecretPath(t *testing.T) {
-	if got := SessionScratchDir("", 4); got != "" {
-		t.Errorf("empty dataDir = %q, want empty", got)
-	}
-	if got := SessionScratchDir("/data", 0); got != "" {
-		t.Errorf("zero sessionID = %q, want empty", got)
-	}
-	want := filepath.Join("/data", "scratch", "session-42")
-	if got := SessionScratchDir("/data", 42); got != want {
-		t.Errorf("SessionScratchDir = %q, want %q", got, want)
-	}
-
+func TestIsSecretPath(t *testing.T) {
 	for _, secret := range []string{
 		"/home/u/.ssh/id_rsa.png",
 		"/home/u/.gnupg/key.png",
@@ -166,7 +155,7 @@ func TestSessionScratchDirAndSecretPath(t *testing.T) {
 		"/tmp/shot.png",
 		"/work/aws-diagram.png",
 		"/work/.env.example",
-		"/data/scratch/session-42/ui.png",
+		"/work/ui.png",
 	} {
 		if IsSecretPath(okPath) {
 			t.Errorf("IsSecretPath(%q) = true, want false", okPath)

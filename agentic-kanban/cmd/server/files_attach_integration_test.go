@@ -10,7 +10,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/jmelahman/kanban/internal/attachstore"
 	"github.com/jmelahman/kanban/internal/board"
 	"github.com/jmelahman/kanban/internal/db"
 	"github.com/jmelahman/kanban/internal/kanbantest"
@@ -218,16 +217,16 @@ func TestFilesCLIAttachUploadsWorkerScratchImage(t *testing.T) {
 		}
 	}
 
-	// 5. Refused: another session's server-side scratch folder (even if env.Dir is under /tmp).
-	otherScratch := attachstore.SessionScratchDir(env.Dir, sess1.ID+999)
-	otherShot := filepath.Join(otherScratch, "other.png")
-	if err := os.MkdirAll(otherScratch, 0o755); err != nil {
+	// 5. Refused: file inside the kanban data dir (even if env.Dir is under /tmp).
+	dataDirOther := filepath.Join(env.Dir, "private")
+	otherShot := filepath.Join(dataDirOther, "other.png")
+	if err := os.MkdirAll(dataDirOther, 0o755); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(otherShot, png, 0o644); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := runNoRoot("attach", tk.Slug, otherShot); err == nil {
-		t.Fatal("another session's scratch file should be refused")
+		t.Fatal("file inside kanban data dir should be refused")
 	}
 }

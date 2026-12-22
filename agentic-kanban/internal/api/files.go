@@ -456,10 +456,9 @@ type fileAttachReq struct {
 // attachFile points a ticket at a file, copying an image into the durable
 // attachment store first so it outlives the worktree it was made in:
 // POST /api/boards/{id}/files/{slug}/attach {"path": "/abs/shot.png", "caption": "...", "as": "worker"}.
-// The path must lie in the board's repo, a worktree, the attachment store, or
-// (when X-Kanban-Session-ID names a session on this board) that session's own
-// server-derived scratch folder: the server never copies in a file from
-// elsewhere on the host for a caller to read back.
+// The path must lie in the board's repo, a worktree, or the attachment store:
+// the server never copies in a file from elsewhere on the host for a caller to
+// read back.
 func (h *handlers) attachFile(w http.ResponseWriter, r *http.Request) {
 	slug, ok := h.fileSlug(w, r)
 	if !ok {
@@ -482,7 +481,7 @@ func (h *handlers) attachFile(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	st := h.attachments()
-	roots := h.attachableRoots(r.Context(), r, b, st)
+	roots := h.attachableRoots(b, st)
 	f, _, err := openAllowedAttachment(roots, path)
 	if err != nil {
 		switch {
@@ -582,19 +581,14 @@ var (
 )
 
 // attachableRoots returns the deduplicated absolute directories attachFile may
-// read from for board b and the calling session (if any). The session scratch
-// folder is derived solely from the server's session lookup via
-// X-Kanban-Session-ID, never from a client-claimed path or root.
-func (h *handlers) attachableRoots(ctx context.Context, r *http.Request, b *db.Board, st attachstore.Store) []string {
+// read from for board b.
+func (h *handlers) attachableRoots(b *db.Board, st attachstore.Store) []string {
 	candidates := []string{b.RepoPath, b.WorktreeRoot}
 	if h.config != nil {
 		candidates = append(candidates, h.config.WorktreesDir())
 	}
 	if st.Dir != "" {
 		candidates = append(candidates, st.Dir)
-	}
-	if scratch := h.sessionScratchDir(ctx, r, b); scratch != "" {
-		candidates = append(candidates, scratch)
 	}
 	seen := make(map[string]bool, len(candidates))
 	roots := make([]string, 0, len(candidates))
@@ -611,29 +605,6 @@ func (h *handlers) attachableRoots(ctx context.Context, r *http.Request, b *db.B
 		roots = append(roots, root)
 	}
 	return roots
-}
-
-func (h *handlers) sessionScratchDir(ctx context.Context, r *http.Request, b *db.Board) string {
-	if h.config == nil || h.config.DataDir == "" || b == nil {
-		return ""
-	}
-	raw := strings.TrimSpace(r.Header.Get(SessionIDHeader))
-	if raw == "" {
-		return ""
-	}
-	sid, err := strconv.ParseInt(raw, 10, 64)
-	if err != nil || sid <= 0 {
-		return ""
-	}
-	sess, err := h.store.GetSession(ctx, sid)
-	if err != nil {
-		return ""
-	}
-	sb, err := h.boardForSession(ctx, sess)
-	if err != nil || sb == nil || sb.ID != b.ID {
-		return ""
-	}
-	return attachstore.SessionScratchDir(h.config.DataDir, sess.ID)
 }
 
 // openAllowedAttachment opens path strictly beneath one of roots via

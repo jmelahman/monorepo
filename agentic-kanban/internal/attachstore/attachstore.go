@@ -82,15 +82,6 @@ var (
 	ErrTooLarge    = errors.New("attachment exceeds size limit")
 )
 
-// SessionScratchDir returns the server-side scratch folder reserved for one
-// session under dataDir, or "" when dataDir is empty or sessionID is invalid.
-func SessionScratchDir(dataDir string, sessionID int64) string {
-	if dataDir == "" || sessionID <= 0 {
-		return ""
-	}
-	return filepath.Join(dataDir, "scratch", fmt.Sprintf("session-%d", sessionID))
-}
-
 var secretPathParts = []string{".ssh", ".gnupg", ".aws", ".kube", ".netrc", "secrets.key", ".env"}
 
 // IsSecretPath reports whether any component of path names a known secret
