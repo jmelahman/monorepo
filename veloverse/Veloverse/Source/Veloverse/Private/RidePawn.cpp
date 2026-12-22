@@ -1241,6 +1241,10 @@ void ARidePawn::ApplyKit()
 		{TEXT("MI_Rider_Helmet"), TEXT("C1"), Helmet}, {TEXT("MI_Rider_Shoe"), TEXT("C1"), Shoes},
 		{TEXT("MI_Rider_Hair"), TEXT("Colour"), Hair},
 	};
+	// The glove's cuff is painted in the accent, so bare hands would keep an orange line round the
+	// wrist. On the aerobars it is in plain view, and the skin slot's accent is that cuff alone.
+	const auto Picked = [this](EPart P) { return Profile.Kit[P] >= 0 ? Profile.Kit[P] : Part(P).Default; };
+	const bool bNoCuff = Picked(Gloves) == 0 && Veloverse::Shapes::IsAero(Veloverse::Shapes::Bikes[LookBike]);
 	int32 Set = 0;
 	for (USkeletalMeshComponent* C : {RiderBody.Get(), RiderArms.Get(), StudioRider.Get()})
 	{
@@ -1266,10 +1270,11 @@ void ARidePawn::ApplyKit()
 					C->SetMaterial(I, Own[I].MaterialInterface);
 					Mid = C->CreateAndSetMaterialInstanceDynamic(I);
 				}
-				if (Mid && (Profile.Kit[S.Part] >= 0 || S.Part == Gloves))
+				const bool bCuff = bNoCuff && S.Part == Accent && Name == TEXT("MI_Rider_Skin");
+				if (Mid && (Profile.Kit[S.Part] >= 0 || S.Part == Gloves || bCuff))
 				{
-					const int32 PickIdx = Profile.Kit[S.Part] >= 0 ? Profile.Kit[S.Part] : Part(S.Part).Default;
-					const FLinearColor Col = (S.Part == Gloves && PickIdx == 0)
+					const int32 PickIdx = Picked(S.Part);
+					const FLinearColor Col = (bCuff || (S.Part == Gloves && PickIdx == 0))
 					                             ? PickColour(Skin, Profile.Kit[Skin])
 					                             : PickColour(S.Part, PickIdx);
 					Mid->SetVectorParameterValue(S.Parameter, Col);
