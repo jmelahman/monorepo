@@ -93,6 +93,8 @@ func done(ctx context.Context) bool {
 type RunResult struct {
 	Session Session `json:"session"`
 	Started bool    `json:"started"`
+	// Warning says what the ticket lacked, such as an estimate.
+	Warning string `json:"warning,omitempty"`
 }
 
 // RunTicket gives a ticket (slug or id) to a worker session with a prompt.
@@ -525,6 +527,17 @@ func (c *Client) SetFileLabels(ctx context.Context, boardID int64, slug string, 
 	return c.fileEdit(ctx, boardID, slug, "labels", map[string]any{"labels": labels, "as": as})
 }
 
+// SetFileDifficulty records a ticket's difficulty estimate: S, M or L.
+func (c *Client) SetFileDifficulty(ctx context.Context, boardID int64, slug, difficulty, as string) (json.RawMessage, error) {
+	return c.fileEdit(ctx, boardID, slug, "difficulty", map[string]any{"difficulty": difficulty, "as": as})
+}
+
+// AddFileVerdict records the director's review verdict, "approve" or
+// "changes", and writes its note. Only changes takes a reason, and needs one.
+func (c *Client) AddFileVerdict(ctx context.Context, boardID int64, slug, verdict, reason, text string) (json.RawMessage, error) {
+	return c.fileEdit(ctx, boardID, slug, "verdict", map[string]string{"verdict": verdict, "reason": reason, "text": text})
+}
+
 // MoveFileTicket moves a ticket to column, at its bottom or above before.
 func (c *Client) MoveFileTicket(ctx context.Context, boardID int64, slug, column, before, as string) (json.RawMessage, error) {
 	return c.fileEdit(ctx, boardID, slug, "move", map[string]string{"column": column, "before": before, "as": as})
@@ -532,13 +545,14 @@ func (c *Client) MoveFileTicket(ctx context.Context, boardID int64, slug, column
 
 // FileTicket is a new ticket for CreateFileTicket.
 type FileTicket struct {
-	Title  string   `json:"title"`
-	Column string   `json:"column,omitempty"`
-	Lane   string   `json:"lane,omitempty"`
-	Body   string   `json:"body,omitempty"`
-	Parent string   `json:"parent,omitempty"`
-	Labels []string `json:"labels,omitempty"`
-	As     string   `json:"as"`
+	Title      string   `json:"title"`
+	Column     string   `json:"column,omitempty"`
+	Lane       string   `json:"lane,omitempty"`
+	Body       string   `json:"body,omitempty"`
+	Parent     string   `json:"parent,omitempty"`
+	Labels     []string `json:"labels,omitempty"`
+	Difficulty string   `json:"difficulty,omitempty"`
+	As         string   `json:"as"`
 }
 
 // GetFileTicket gets a ticket from the board's .board/ files, including its

@@ -52,6 +52,7 @@ var migrations = []migration{
 	{name: "add meta review attempts", apply: addMetaReviewAttempts},
 	{name: "add meta review announced", apply: addMetaReviewAnnounced},
 	{name: "add session agent exit code", apply: addSessionAgentExitCode},
+	{name: "add work records", apply: addWorkRecords},
 }
 
 // addBoardTicketIdentities gives boards and tickets non-reusable identities

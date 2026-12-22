@@ -229,6 +229,12 @@ type brokerSet struct {
 	// starts, its exit code when it exits on its own. A PTY the server closes
 	// records nothing. Nil when nothing is listening.
 	onAgentExit func(sessionID int64, code *int)
+	// onRunStart and onRunEnd follow each agent process by its marker, for
+	// its attempt. A rejoined process starts nothing. onRunEnd also hears of
+	// one that went away without a code (nil), but not of one the server
+	// closes. Nil when nothing is listening.
+	onRunStart func(sessionID int64, harnessID, marker string)
+	onRunEnd   func(sessionID int64, marker string, code *int)
 }
 
 func newBrokerSet() *brokerSet {
@@ -462,6 +468,9 @@ func (s *brokerSet) attach(sb *sandbox.Sandbox, sessionID int64, kind, harnessID
 		// Before readLoop starts, so it cannot erase this agent's own exit.
 		if kind == "agent" && s.onAgentExit != nil {
 			s.onAgentExit(sessionID, nil)
+		}
+		if kind == "agent" && s.onRunStart != nil {
+			s.onRunStart(sessionID, harnessID, marker)
 		}
 	}
 	go b.readLoop()
@@ -739,6 +748,7 @@ func (b *sessionPTY) handleDisconnect(oldClient *ptyhold.Client, err error) bool
 	}
 	if newClient.Pid() != pid {
 		newClient.Close()
+		b.recordRunEnd(nil)
 		log.Printf("session %d: %s pty reconnect saw different pid %d (expected %d); refusing to adopt", b.key.sessionID, b.key.kind, newClient.Pid(), pid)
 		return false
 	}
@@ -822,17 +832,24 @@ func (b *sessionPTY) readLoop() {
 
 // recordExit reports an agent that ended on its own.
 func (b *sessionPTY) recordExit() {
-	proc, known := b.currentProc().(exitCoder)
-	if b.key.kind != "agent" || b.set.onAgentExit == nil || !known {
-		return
+	if proc, known := b.currentProc().(exitCoder); known {
+		if code, ok := proc.ExitCode(); ok {
+			b.recordExitCode(code)
+			return
+		}
 	}
-	code, ok := proc.ExitCode()
-	if ok {
-		b.recordExitCode(code)
+	b.recordRunEnd(nil)
+}
+
+// recordRunEnd reports the end of an agent process the server didn't close.
+func (b *sessionPTY) recordRunEnd(code *int) {
+	if b.key.kind == "agent" && b.set.onRunEnd != nil && !b.isClosed() {
+		b.set.onRunEnd(b.key.sessionID, b.marker, code)
 	}
 }
 
 func (b *sessionPTY) recordExitCode(code int) {
+	b.recordRunEnd(&code)
 	if b.key.kind != "agent" || b.set.onAgentExit == nil {
 		return
 	}

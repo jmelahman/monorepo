@@ -24,12 +24,16 @@ var expectedTables = []string{
 	"port_allocations",
 	"push_subscriptions",
 	"push_vapid",
+	"review_verdicts",
 	"session_friction",
 	"session_meta_review_attempts",
 	"session_meta_reviews",
 	"sessions",
 	"task_runs",
+	"ticket_estimates",
 	"tickets",
+	"work_attempts",
+	"work_backfills",
 	"worker_turns",
 }
 

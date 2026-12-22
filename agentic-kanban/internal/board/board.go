@@ -221,6 +221,10 @@ type Ticket struct {
 	// example user, director, worker or a staff agent's name). It is derived
 	// from History and kept in sync when the ticket is read or written.
 	Reporter string `json:"reporter,omitempty"`
+	// Difficulty is the current estimate: S, M, L or "" for none. It is
+	// derived from History (see difficulty.go) and is never written to the
+	// ticket file, where an older server would refuse the unknown key.
+	Difficulty string `json:"difficulty,omitempty"`
 	// Parent is the slug of the ticket this one was split from.
 	Parent string `json:"parent,omitempty"`
 	// Body is markdown: the what and why, kept current rather than appended to.
@@ -290,6 +294,8 @@ const (
 	EventAnswered = "answered"
 	// EventDispatched records a successful run handoff, independent of columns.
 	EventDispatched = "dispatched"
+	// EventEstimated records a difficulty estimate, From the one before.
+	EventEstimated = "estimated"
 	// EventDetached records an attachment removed; From is its path.
 	EventDetached = "detached"
 	// EventRepointed records an attachment moved to a durable copy; From is

@@ -235,6 +235,10 @@ func (s *Syncer) toFile(ctx context.Context, fs *board.Store, sl string, d state
 	if !fok && strings.TrimSpace(d.Reporter) != "" {
 		actor = d.Reporter
 	}
+	var estimates []board.Event
+	if !fok {
+		estimates = estimateEvents(ctx, s.db, t.ID)
+	}
 	written, err := fs.Put(sl, actor, func(ft *board.Ticket, created bool) error {
 		if created == fok || (!created && stateOf(ft) != f) {
 			return errStale
@@ -246,6 +250,7 @@ func (s *Syncer) toFile(ctx context.Context, fs *board.Store, sl string, d state
 			// was first written.
 			ft.Created = time.Unix(t.CreatedAt, 0).UTC()
 			ft.Rank = float64(t.Position)
+			ft.History = append(ft.History, estimates...)
 			if d.Archived && t.ArchivedAt != nil {
 				ft.History = append(ft.History, board.Event{At: time.Unix(*t.ArchivedAt, 0).UTC(), Actor: Actor, Kind: board.EventArchived})
 			}

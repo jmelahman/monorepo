@@ -199,9 +199,15 @@ func (s *Syncer) report(ctx context.Context, fb *fileBoard) {
 	}
 	first := fb.seen == nil
 	seen := make(map[string][2]int, len(ts))
+	estimates := map[string][]db.Estimate{}
 	for i := range ts {
 		t := &ts[i]
 		seen[t.Slug] = [2]int{len(t.History), len(t.Notes)}
+		if slices.ContainsFunc(t.History[min(fb.seen[t.Slug][0], len(t.History)):], func(ev board.Event) bool {
+			return ev.Kind == board.EventEstimated
+		}) {
+			estimates[t.Slug] = Estimates(t)
+		}
 		if first {
 			continue
 		}
@@ -235,6 +241,11 @@ func (s *Syncer) report(ctx context.Context, fb *fileBoard) {
 		}
 	}
 	fb.seen = seen
+	if len(estimates) > 0 {
+		if err := s.db.AddEstimates(ctx, fb.id, estimates); err != nil {
+			log.Printf("filesync: board %d: store estimates: %v", fb.id, err)
+		}
+	}
 }
 
 // ensureFiles re-exports any missing part of a board's mirror from the

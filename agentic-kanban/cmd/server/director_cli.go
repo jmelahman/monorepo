@@ -356,6 +356,9 @@ director.harness_limits how many run each harness; a full cap is refused
 			if err != nil {
 				return err
 			}
+			if res.Warning != "" {
+				fmt.Fprintln(cmd.ErrOrStderr(), "warning: "+res.Warning)
+			}
 			out := cmd.OutOrStdout()
 			if runJSON {
 				return writeJSONOut(out, res)

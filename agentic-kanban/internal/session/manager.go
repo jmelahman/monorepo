@@ -66,6 +66,9 @@ type Manager struct {
 	// Nil when nothing is listening.
 	onStop func(sessionID int64)
 	onExit func(sessionID int64)
+	// atLimit tells whether a harness is at its usage limit; see
+	// SetLimitReader.
+	atLimit func(harnessID string) bool
 
 	// workerTurnMu guards the coalescing window for insights cache
 	// invalidations from persisted worker turns.
@@ -95,6 +98,8 @@ func NewManager(store *db.Store, h *hooks.Runner) *Manager {
 	m.endPTY = endPTYProcess
 	m.brokers.turnRecorderFor = m.newWorkerTurnRecorder
 	m.brokers.onAgentExit = m.recordAgentExit
+	m.brokers.onRunStart = m.attemptStarted
+	m.brokers.onRunEnd = m.attemptExited
 	return m
 }
 

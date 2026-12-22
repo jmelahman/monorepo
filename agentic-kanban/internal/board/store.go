@@ -219,6 +219,9 @@ func (s *Store) Create(t Ticket, actor string) (Ticket, error) {
 		t.Archived = false
 		t.History = []Event{{At: now, Actor: actor, Kind: EventCreated, To: t.Column}}
 		t.Reporter = actor
+		if err := t.recordEstimate(nil, actor, now); err != nil {
+			return err
+		}
 		if t.Rank == 0 {
 			t.Rank = s.bottomRank(t.Column)
 		}
@@ -229,7 +232,7 @@ func (s *Store) Create(t Ticket, actor string) (Ticket, error) {
 		if err != nil {
 			return err
 		}
-		return writeJSON(path, &t)
+		return writeTicket(path, t)
 	})
 	return t, err
 }
@@ -266,6 +269,9 @@ func (s *Store) Update(sl, actor string, edit func(*Ticket) error) (Ticket, erro
 		t.Updated = now
 		t.History = append(t.History, changes(&before, &t, actor, now)...)
 		t.deriveReporter()
+		if err := t.recordEstimate(&before, actor, now); err != nil {
+			return err
+		}
 		if err := t.validate(&b); err != nil {
 			return err
 		}
@@ -273,7 +279,7 @@ func (s *Store) Update(sl, actor string, edit func(*Ticket) error) (Ticket, erro
 		if err != nil {
 			return err
 		}
-		return writeJSON(path, &t)
+		return writeTicket(path, t)
 	})
 	return t, err
 }
@@ -315,6 +321,14 @@ func (s *Store) Put(sl, actor string, edit func(t *Ticket, created bool) error) 
 			t.History = append(t.History, changes(&before, &t, actor, now)...)
 		}
 		t.deriveReporter()
+		// A new file's ticket may be older than the file.
+		was, at := &before, now
+		if created {
+			was, at = nil, t.Created
+		}
+		if err := t.recordEstimate(was, actor, at); err != nil {
+			return err
+		}
 		if err := t.validate(&b); err != nil {
 			return err
 		}
@@ -322,7 +336,7 @@ func (s *Store) Put(sl, actor string, edit func(t *Ticket, created bool) error) 
 		if err != nil {
 			return err
 		}
-		return writeJSON(path, &t)
+		return writeTicket(path, t)
 	})
 	return t, err
 }
@@ -530,6 +544,18 @@ func (s *Store) Move(sl, column, before, actor string) (Ticket, error) {
 func (s *Store) SetLabels(sl string, labels []string, actor string) (Ticket, error) {
 	return s.Update(sl, actor, func(t *Ticket) error {
 		t.Labels = labels
+		return nil
+	})
+}
+
+// SetDifficulty records an estimate: S, M or L.
+func (s *Store) SetDifficulty(sl, difficulty, actor string) (Ticket, error) {
+	d, err := ParseDifficulty(difficulty)
+	if err != nil {
+		return Ticket{}, err
+	}
+	return s.Update(sl, actor, func(t *Ticket) error {
+		t.Difficulty = d
 		return nil
 	})
 }

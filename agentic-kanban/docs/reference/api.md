@@ -253,6 +253,8 @@ Called by the `kanban-activity` OpenCode plugin to report when the configured mo
 
 Gives a ticket to a worker agent. A missing, empty or whitespace-only `prompt` returns 400 before any session changes. Body: `{ "ticket": "<slug or id>", "prompt": "<text>", "harness": "<id>", "model": "<id>" }`. It creates and starts the ticket's session if needed, sets its harness when `harness` is given (stopping an agent running a different one) and its persisted `model` override when `model` is given (Claude, Codex, Antigravity and OpenCode; changing a running agent's model stops it so the replacement starts on the requested model; OpenCode values must be `provider/model` or `provider/model#variant`), then starts its agent with the prompt, or types the prompt into the agent that's already running (409, with nothing typed, while that agent shows a permission prompt or dialog). A `model` of `"default"` clears the override so the session uses the configured worker model (for Claude, the model in `settings.json`); any other `model` must be a single word without whitespace that does not start with `-`. Returns `{ "session", "started" }`, where `started` says whether it started the agent. Returns 400 for an unknown harness, one other than the board's `director.worker_harness` (a run that names none takes that one), a `model` on a harness without model support, or a `model` that starts with `-` or contains whitespace, 403 when the director or another agent calls it on a ticket in `Untriaged`, 403 when the director calls it and `director.forbid` lists `"workers"`, and 429 when the board already runs `director.max_sessions` agents or `director.harness_limits` allows no more on the chosen harness; the message names the limit. A detected or manual quota also returns 429, naming the window and reset time. Agents that have exited don't count. Unless the board sets `auto_columns: false`, it moves the ticket to Doing from any column left of Done; an `Untriaged` ticket stays put until the user moves it. See [Automatic column moves](/guide/board-files#automatic-column-moves).
 
+The response has a `warning` when the ticket has no difficulty estimate. The worker is started all the same.
+
 ### `POST /api/sessions/{id}/send`
 
 Types a message into the session's running agent and presses Enter. Body: `{ "text": "...", "interrupt": false, "answer": false }`. Returns what became of it:
@@ -586,11 +588,19 @@ Moves a ticket to a column, at the bottom or just above another ticket: `{ "colu
 
 Replaces a ticket's labels: `{ "labels": ["bug", "performance"], "as": "user" }`. Labels are trimmed and de-duplicated. Returns the ticket.
 
+### `POST /api/boards/{id}/files/{slug}/difficulty`
+
+Sets a ticket's difficulty estimate: `{ "difficulty": "S" | "M" | "L", "as": "director" }`. Another value returns `400`. Returns the ticket, whose `difficulty` is empty until it is estimated.
+
+### `POST /api/boards/{id}/files/{slug}/verdict`
+
+Records the director's review verdict on the ticket branch's current commit and writes its `Review:` note: `{ "verdict": "approve" | "changes", "reason", "text" }`. `changes` needs a `text` and a `reason`: `bug`, `missed-requirement`, `tests`, `docs`, `rebase`, `look` or `environment`. Requests from a worker session, or from an actor other than the director, return `403`. Returns the ticket.
+
 ### `POST /api/boards/{id}/files`
 
-Adds a ticket to the board's `.board/` files: `{ "title", "column", "lane", "body", "parent", "labels", "as" }`. Only `title` is required. Without `column`, agent tickets default to `Untriaged` when the board has that column, while user tickets keep the default non-Untriaged column (Backlog when `Untriaged` is first). The response includes `reporter` and normalized `labels`. Its slug comes from the title. Returns `201` and the ticket.
+Adds a ticket to the board's `.board/` files: `{ "title", "column", "lane", "body", "parent", "labels", "difficulty", "as" }`. Only `title` is required. Without `column`, agent tickets default to `Untriaged` when the board has that column, while user tickets keep the default non-Untriaged column (Backlog when `Untriaged` is first). The response includes `reporter` and normalized `labels`. Its slug comes from the title. Returns `201` and the ticket.
 
-`kanban files` uses these routes when it can't write `.board/` itself. Inside a session, `files note` and `files answer` always use them, because a worker's worktree holds only its branch's copy of `.board/`. Otherwise, `files new`, `move`, `note`, `ask` and `answer` use them when they can't take the board's lock or write its files, as in a sandbox that mounts `.board/` read-only.
+`kanban files` uses these routes when it can't write `.board/` itself. Inside a session, `files note` and `files answer` always use them, because a worker's worktree holds only its branch's copy of `.board/`. Otherwise, `files new`, `difficulty`, `move`, `note`, `ask` and `answer` use them when they can't take the board's lock or write its files, as in a sandbox that mounts `.board/` read-only.
 
 ### `POST /api/boards/{id}/tickets/{slug}/land`
 

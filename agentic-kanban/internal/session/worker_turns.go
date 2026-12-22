@@ -35,6 +35,7 @@ type workerTurnAttribution struct {
 type workerTurnRecorderState struct {
 	attr       *workerTurnAttribution
 	lastStatus map[string]string
+	observed   map[string]string // turn id -> model recorded on its attempt
 }
 
 // newWorkerTurnRecorder returns the per-watcher turn recorder used in
@@ -203,6 +204,7 @@ func (m *Manager) persistWorkerTurnsWithState(sessionID int64, turns []harness.C
 		log.Printf("session %d: persist codex turns: %v", sessionID, err)
 		return
 	}
+	m.observeTurnModels(ctx, rows, state)
 	if state.lastStatus == nil {
 		state.lastStatus = map[string]string{}
 	}

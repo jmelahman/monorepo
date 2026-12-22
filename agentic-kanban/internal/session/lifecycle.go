@@ -65,7 +65,7 @@ func (m *Manager) Reconcile(ctx context.Context, sess *db.Session) (*db.Session,
 	}
 	defer m.reconciling.Delete(sess.ID)
 	log.Printf("session %d: container %s is no longer running; marking the session stopped", sess.ID, *sess.ContainerID)
-	if err := m.stop(ctx, sess.ID); err != nil {
+	if err := m.stop(ctx, sess.ID, db.AttemptCrashed); err != nil {
 		return nil, err
 	}
 	if m.onFailure != nil {
@@ -102,6 +102,7 @@ func (m *Manager) StopAgentUnless(ctx context.Context, sessionID int64, harnessI
 	if b == nil {
 		return false
 	}
+	m.closeAttempt(sessionID, b.marker, db.AttemptHandedOff, time.Now())
 	// Finish the job even if the request that asked for it goes away.
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), endPTYTimeout)
 	defer cancel()
@@ -156,17 +157,21 @@ func (m *Manager) Stop(ctx context.Context, sessionID int64) error {
 	}
 	n.Add(1)
 	defer n.Add(-1)
-	return m.stop(ctx, sessionID)
+	return m.stop(ctx, sessionID, db.AttemptStopped)
 }
 
-// stop is Stop without the user-initiated marker, for Reconcile.
-func (m *Manager) stop(ctx context.Context, sessionID int64) error {
+// stop is Stop without the user-initiated marker, for Reconcile. ending is how
+// a running agent's attempt ended.
+func (m *Manager) stop(ctx context.Context, sessionID int64, ending string) error {
 	sess, err := m.store.GetSession(ctx, sessionID)
 	if err != nil {
 		return err
 	}
 	// Hang up every PTY and give its process a moment to go.
 	for _, b := range m.brokers.closeFor(sessionID) {
+		if b.key.kind == "agent" {
+			m.closeAttempt(sessionID, b.marker, ending, time.Now())
+		}
 		if m.endPTY != nil {
 			if err := m.endPTY(ctx, b); err != nil {
 				log.Printf("session %d: end %s: %v", sessionID, b.key.kind, err)

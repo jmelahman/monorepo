@@ -2,6 +2,7 @@ package session
 
 import (
 	"context"
+	"errors"
 	"log"
 	"time"
 
@@ -32,15 +33,25 @@ func (m *Manager) SetHolderCmd(cmd []string) {
 // sandboxes in memory so Reconcile treats them as running and clients can
 // reattach seamlessly. Stale holder files are removed. Returns the number of
 // recovered PTYs.
+//
+// Attempts the previous server left open are then kept or closed to match.
 func (m *Manager) Recover(ctx context.Context) int {
+	recovered, live, exits := m.recoverPTYs(ctx)
+	m.settleAttempts(ctx, live, exits)
+	return recovered
+}
+
+// recoverPTYs also returns the agents it reattached, and the exit codes, by
+// marker, of those that ended while no server was running.
+func (m *Manager) recoverPTYs(ctx context.Context) (recovered int, live []ptyhold.Meta, exits map[string]int) {
+	exits = map[string]int{}
 	m.brokers.mu.Lock()
 	ptyDir := m.brokers.ptyDir
 	m.brokers.mu.Unlock()
 	if ptyDir == "" {
-		return 0
+		return 0, nil, exits
 	}
 	metas := ptyhold.Discover(ptyDir)
-	recovered := 0
 	for _, meta := range metas {
 		if meta.SessionID <= 0 {
 			continue
@@ -49,6 +60,9 @@ func (m *Manager) Recover(ctx context.Context) int {
 		metaPath := ptyhold.MetaPath(ptyDir, meta.SessionID, meta.Kind)
 		client, replay, err := ptyhold.Dial(ctx, sockPath, metaPath, meta)
 		if err != nil {
+			if ex, ok := errors.AsType[*ptyhold.ExitedError](err); ok && ex.HasCode && meta.Kind == "agent" {
+				exits[meta.Marker] = ex.Code
+			}
 			ptyhold.CleanupStale(ptyDir, meta)
 			continue
 		}
@@ -93,6 +107,9 @@ func (m *Manager) Recover(ctx context.Context) int {
 		)
 		log.Printf("session %d: recovered %s pty (pid %d)", meta.SessionID, meta.Kind, client.Pid())
 		recovered++
+		if meta.Kind == "agent" {
+			live = append(live, meta)
+		}
 	}
-	return recovered
+	return recovered, live, exits
 }

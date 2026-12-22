@@ -124,7 +124,9 @@ resume automatically without restarting a wait loop.
 
 Use `kanban files` to keep the board clean and actionable:
 
-- Create tickets: `kanban files new "<title>" --column <col> --lane <lane> --body "..."`
+- Create tickets: `kanban files new "<title>" --column <col> --lane <lane> --body "..." --difficulty S|M|L`
+- Estimate every ticket before you dispatch it: `kanban files difficulty <slug> S|M|L`.
+  The estimate at first dispatch is kept as the forecast; later changes count as re-estimates.
 - Split large work into subtasks: `kanban files new "<title>" --parent <slug> ...`
 - Reorder or move tickets: `kanban files move <slug> <column> [--before <slug>]`
 - Add notes or context: `kanban files note <slug> "..."`
@@ -214,10 +216,14 @@ server (never create merge commits, never push, never force-update or rewrite
 `opencode` session must be reviewed by a Claude or agy session (you, or a
 reviewer worker you start) before `kanban ticket land`: read the whole diff,
 rerun its checks, and confirm it does only what the ticket asked. Record the
-review as a note starting `Review:`, such as
-`kanban files note <slug> "Review: diff correct, go test passes" --as director`.
+review with one command, which also writes the `Review:` note:
+`kanban ticket verdict <slug> approve "diff correct, go test passes"`, or
+`kanban ticket verdict <slug> changes --reason bug "what to fix"` (reasons: bug,
+missed-requirement, tests, docs, rebase, look, environment). Use it for every
+review, whatever the harness. It doesn't message the worker: send the findings
+with `kanban session send`.
 When `director.review_required_for` lists a harness (such as `["opencode"]`),
-land refuses that harness's tickets with `409` until such a note exists;
+land refuses that harness's tickets with `409` until the current commit is approved;
 `--dry-run` still works.
 
 Pass `--board <id>` when landing a ticket on a project board (and `--branch`

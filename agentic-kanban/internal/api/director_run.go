@@ -126,7 +126,7 @@ func (h *handlers) runTicket(w http.ResponseWriter, r *http.Request) {
 	h.publishSessionUpdated(ctx, sess.ID)
 	h.autoMoveToDoing(ctx, t.ID, doingFromAnyOpen)
 	dispatchedAt := time.Now().UTC().Truncate(time.Second)
-	resp := runTicketResp{Session: sess}
+	resp := runTicketResp{Session: sess, Warning: h.storeEstimates(ctx, b, t.Slug)}
 	want, resp.Started, err = h.dispatchTicketAgent(ctx, sess, want, req.Prompt)
 	if err != nil {
 		h.httpError(w, err, runSendStatus(err))

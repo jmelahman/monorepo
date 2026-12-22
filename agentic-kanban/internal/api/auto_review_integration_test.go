@@ -334,7 +334,7 @@ cat >> `+shellQuote(reviewInput)+`
 printf '\n---\n' >> `+shellQuote(reviewInput)+`
 if [ "$n" -eq 1 ]; then
   printf 'preamble %1500s\n' x
-  printf 'CHANGES NEEDED\n- fix the bug in foo.go\n'
+  printf 'CHANGES NEEDED\nReason: bug\n- fix the bug in foo.go\n'
 else
   printf 'LGTM\nfixed and verified\n'
 fi
@@ -379,6 +379,19 @@ fi
 	checkReviewCounts(t, a, api.InsightsQuality{AutoReviewRounds: 2, AutoReviewChangesNeeded: 1, AutoReviewLGTM: 1, AutoReviewMaxRound: 2})
 	if !strings.Contains(note, second) || !strings.Contains(note, "fixed and verified") {
 		t.Fatalf("round 2 note = %q", note)
+	}
+	vs := ticketVerdicts(t, a.e, a.tk.ID)
+	if len(vs) != 2 {
+		t.Fatalf("verdicts = %+v, want one per round", vs)
+	}
+	for i, want := range []db.Verdict{
+		{Round: 1, Commit: first, Verdict: db.VerdictChanges, Reason: "bug"},
+		{Round: 2, Commit: second, Verdict: db.VerdictApproved},
+	} {
+		if v := vs[i]; v.Round != want.Round || v.Commit != want.Commit || v.Verdict != want.Verdict || v.Reason != want.Reason ||
+			v.Source != db.VerdictFromAutoReview || v.ReviewerHarness != "opencode" || v.RunID == "" {
+			t.Errorf("verdict %d = %+v, want %+v by opencode on the worker's attempt", i, v, want)
+		}
 	}
 	a.want(t, "Review")
 	waitFor(t, 2*time.Second, "one session.finished event", func() bool {

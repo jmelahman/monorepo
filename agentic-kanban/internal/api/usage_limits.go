@@ -77,6 +77,15 @@ func (h *handlers) usageLimits(ctx context.Context, refresh bool) (map[string]us
 	return limits, nil
 }
 
+// atUsageLimit reports whether a harness was at its limit when usage was last
+// sampled. It never samples, so closing a run can't wait on a provider.
+func (h *handlers) atUsageLimit(harnessID string) bool {
+	h.quotas.mu.Lock()
+	defer h.quotas.mu.Unlock()
+	limit := h.computeLimitsLocked(h.quotas.now())[harnessID]
+	return !limit.Until.IsZero()
+}
+
 func (h *handlers) publishUsage(ctx context.Context, resp UsageResponse) (map[string]usage.Limit, error) {
 	limits, _, err := h.publishUsageChanged(ctx, resp, false)
 	return limits, err

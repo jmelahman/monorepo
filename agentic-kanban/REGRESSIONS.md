@@ -1737,3 +1737,23 @@ just its name.
 - `Manager.stop` also calls `ptyhold.EndSessionHolders` to end any extra live
   holder metadata entries and matching `kanban-pty-<sessionID>-*.scope` units
   (strictly matching `<id>-` so session `36` never touches `361`).
+
+### Ticket files are parsed strictly, so a new key breaks older servers
+
+- `board.Store` decodes `.board/tickets/*.json` with `DisallowUnknownFields`:
+  a server from before a key reports every file that has it as broken.
+- Keep new ticket facts in `history` events, whose `kind` is free-form, and
+  derive the field, as `Difficulty` does. `writeTicket` drops it from the file.
+
+### An attempt is a process, not a connection to it
+
+- A row in `work_attempts` belongs to one agent process, by its PTY marker.
+  Open it only where a process is started, never on attach, rejoin or
+  `Recover`: a restarted server finds the same workers still running.
+- A new way to end an agent must close its attempt before ending the process,
+  as the exit code of one the server closes is never reported.
+- Capture only logs its failures. It must not fail or delay a dispatch, a
+  review, a landing or a stop.
+- OpenCode's reviewer runs in the worker's worktree, so its messages are in
+  the same database under the same directory. Leave out the `auto-review`
+  agent when reading which model did the work.

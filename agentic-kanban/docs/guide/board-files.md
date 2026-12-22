@@ -119,9 +119,11 @@ A ticket already past the target stays put, so a session starting on a Review ti
 | `needs_user` | An open question for you: `{ "question", "options", "asked", "answer" }`. Until `answer` is set the ticket is in the **Needs you** inbox. The first option shows as the recommended answer. |
 | `notes` | `[{ "at", "author", "text", "on", "x", "y" }]`. `on` names an attachment's `path`, and `x`, `y` (each from 0 to 1, from the top left) pin the note to a point on that picture. |
 | `attachments` | Files kept outside git, such as build stills or logs: `[{ "path", "kind", "caption", "group", "added", "source" }]`. `path` is absolute. Images are copied into the server's data dir when attached, so they outlive the worktree they were rendered in; `source` is the original path. |
-| `history` | `[{ "at", "actor", "kind", "from", "to" }]`, where `kind` is `created`, `moved`, `archived`, `asked`, `answered`, `detached` (`from` is the removed attachment path) or `repointed` (an attachment moved from `from` to its kept copy `to`). |
+| `history` | `[{ "at", "actor", "kind", "from", "to" }]`, where `kind` is `created`, `moved`, `archived`, `asked`, `answered`, `estimated` (the difficulty changed `from` one size `to` another), `detached` (`from` is the removed attachment path) or `repointed` (an attachment moved from `from` to its kept copy `to`). |
 | `created`, `updated` | Timestamps. |
 | `archived` | `true` once archived. The file stays. |
+
+A ticket's difficulty estimate (`S`, `M` or `L`) has no key of its own. It is the last `estimated` event, or for a ticket without one, the size in its labels or at the end of its title, such as `Fix login (M)`. Set it with `kanban files difficulty`.
 
 ## Stills
 

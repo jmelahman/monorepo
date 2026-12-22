@@ -10,6 +10,7 @@ import (
 
 	"github.com/jmelahman/kanban/internal/activity"
 	"github.com/jmelahman/kanban/internal/board"
+	"github.com/jmelahman/kanban/internal/db"
 	"github.com/jmelahman/kanban/internal/director"
 	"github.com/jmelahman/kanban/internal/filesync"
 	"github.com/jmelahman/kanban/internal/hooks"
@@ -75,6 +76,7 @@ func autoReviewLGTMOutcome(run *autoReviewRun, detail string) autoReviewOutcome 
 		summary = detail
 	}
 	return autoReviewOutcome{
+		verdict:       db.VerdictApproved,
 		noteText:      note,
 		feedSummary:   feed,
 		noticeState:   "finished (auto-review LGTM)",
@@ -83,6 +85,7 @@ func autoReviewLGTMOutcome(run *autoReviewRun, detail string) autoReviewOutcome 
 }
 
 func autoReviewChangesOutcome(run *autoReviewRun, detail string) autoReviewOutcome {
+	reason := autoReviewReason(detail)
 	// The note supplies its own verdict. Keep inline findings and all following lines.
 	first, following, _ := strings.Cut(detail, "\n")
 	if inline, ok := matchVerdictPrefix(cleanVerdictLine(first), "changes needed"); ok {
@@ -99,6 +102,8 @@ func autoReviewChangesOutcome(run *autoReviewRun, detail string) autoReviewOutco
 	}
 	state := fmt.Sprintf("finished (auto-review needs attention after %d rounds)", run.round)
 	return autoReviewOutcome{
+		verdict:       db.VerdictChanges,
+		reason:        reason,
 		noteText:      note,
 		feedSummary:   fmt.Sprintf("Auto-review needs attention after %d rounds: %s", run.round, plain),
 		noticeState:   state,
@@ -118,6 +123,7 @@ func autoReviewErrorOutcome(run *autoReviewRun, msg string) autoReviewOutcome {
 	}
 	state := fmt.Sprintf("finished (auto-review needs attention after %d rounds)", run.round)
 	return autoReviewOutcome{
+		verdict:       db.VerdictError,
 		noteText:      note,
 		feedSummary:   fmt.Sprintf("Auto-review needs attention after %d rounds: %s", run.round, plain),
 		noticeState:   state,
@@ -168,7 +174,7 @@ func (h *handlers) finishAutoReviewLocked(run *autoReviewRun, out autoReviewOutc
 
 	ctx := context.Background()
 	if out.noteText != "" {
-		h.addAutoReviewNote(ctx, run, out.noteText)
+		h.addAutoReviewNote(ctx, run, out)
 	}
 	if sess, err := h.store.GetSession(ctx, run.sessionID); err == nil {
 		h.autoMoveToReview(ctx, sess)
@@ -200,9 +206,15 @@ func (h *handlers) finishAutoReviewLocked(run *autoReviewRun, out autoReviewOutc
 }
 
 // addAutoReviewNote records the outcome on the ticket's board file, where
-// people and the final director sign-off can see it.
-func (h *handlers) addAutoReviewNote(ctx context.Context, run *autoReviewRun, text string) {
-	boardID, slug := run.boardID, run.slug
+// people and the final director sign-off can see it, and its verdict in the
+// database.
+func (h *handlers) addAutoReviewNote(ctx context.Context, run *autoReviewRun, out autoReviewOutcome) {
+	boardID, slug, text := run.boardID, run.slug, out.noteText
+	h.recordVerdict(ctx, run.ticketID, db.Verdict{
+		RunID: run.runID, SessionID: run.sessionID, Round: run.round, Commit: run.head,
+		Source: db.VerdictFromAutoReview, ReviewerHarness: run.reviewer, ReviewerModel: run.model,
+		Verdict: out.verdict, Reason: out.reason, At: time.Now(),
+	})
 	if stats := autoReviewStats(run); stats != "" && text != "" {
 		text += " " + stats
 	}

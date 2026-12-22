@@ -20,8 +20,6 @@ import (
 	"github.com/jmelahman/kanban/internal/db"
 	"github.com/jmelahman/kanban/internal/director"
 	"github.com/jmelahman/kanban/internal/filesync"
-	"github.com/jmelahman/kanban/internal/git"
-	"github.com/jmelahman/kanban/internal/session"
 )
 
 // These routes reach a repo board's .board/ files through the server, for
@@ -860,7 +858,9 @@ type fileTicketReq struct {
 	Body   string   `json:"body,omitempty"`
 	Parent string   `json:"parent,omitempty"`
 	Labels []string `json:"labels,omitempty"`
-	As     string   `json:"as"`
+	// Difficulty is the estimate: S, M or L.
+	Difficulty string `json:"difficulty,omitempty"`
+	As         string `json:"as"`
 }
 
 // fileLabelsReq replaces a ticket's labels.
@@ -902,7 +902,7 @@ func (h *handlers) askFileQuestion(w http.ResponseWriter, r *http.Request) {
 }
 
 // createFileTicket adds a ticket to a board's files:
-// POST /api/boards/{id}/files {"title": "...", "column": "...", "lane": "...", "body": "...", "parent": "...", "labels": [...], "as": "director"}.
+// POST /api/boards/{id}/files {"title": "...", "column": "...", "lane": "...", "body": "...", "parent": "...", "labels": [...], "difficulty": "M", "as": "director"}.
 func (h *handlers) createFileTicket(w http.ResponseWriter, r *http.Request) {
 	req, err := decodeBody[fileTicketReq](r)
 	if err != nil {
@@ -916,7 +916,7 @@ func (h *handlers) createFileTicket(w http.ResponseWriter, r *http.Request) {
 	h.writeFile(w, r, http.StatusCreated, func(fs *board.Store) (board.Ticket, error) {
 		return fs.Create(board.Ticket{
 			Title: strings.TrimSpace(req.Title), Column: req.Column, Lane: req.Lane,
-			Body: req.Body, Labels: req.Labels, Parent: req.Parent,
+			Body: req.Body, Labels: req.Labels, Parent: req.Parent, Difficulty: req.Difficulty,
 		}, requestActor(r, req.As))
 	})
 }
@@ -994,16 +994,7 @@ func (h *handlers) addFileNote(w http.ResponseWriter, r *http.Request) {
 		}
 		actor := strings.TrimSpace(r.Header.Get(ActorHeader))
 		if board.IsDirectorReview(n) && r.Header.Get(SessionIDHeader) == "" && (actor == "" || actor == n.Author) {
-			ctx := r.Context()
-			b, err := h.store.GetBoard(ctx, pathID(r))
-			if err != nil {
-				return board.Ticket{}, err
-			}
-			repo := session.ResolvePaths(b, nil).RepoPath
-			t, _ := h.findTicket(ctx, b.ID, slug)
-			if branch, err := h.resolveLandBranch(ctx, b, repo, t, slug, ""); err == nil {
-				n.ReviewedSHA, _ = git.BranchTip(repo, branch)
-			}
+			n.ReviewedSHA = h.reviewTip(r.Context(), pathID(r), slug)
 		}
 		return fs.AddNote(slug, n)
 	})

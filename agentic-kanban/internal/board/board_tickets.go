@@ -20,11 +20,35 @@ func IsReviewNote(n Note) bool {
 func IsDirectorReview(n Note) bool { return n.Author == "director" && IsReviewNote(n) }
 
 // HasReview ignores legacy notes without an explicit commit.
+//
+// A later verdict that the same commit needs changes takes the approval back.
 func (t *Ticket) HasReview(tip string) bool {
-	return tip != "" && slices.ContainsFunc(t.Notes, func(n Note) bool {
-		return IsDirectorReview(n) && n.ReviewedSHA == tip
-	})
+	if tip == "" {
+		return false
+	}
+	approved := false
+	for _, n := range t.Notes {
+		if !IsDirectorReview(n) {
+			continue
+		}
+		text := strings.TrimSpace(n.Text)
+		if len(text) >= len(ChangesNeededPrefix) && strings.EqualFold(text[:len(ChangesNeededPrefix)], ChangesNeededPrefix) {
+			if n.ReviewedSHA == tip || strings.HasSuffix(text, ReviewedSuffix(tip)) {
+				approved = false
+			}
+		} else if n.ReviewedSHA == tip {
+			approved = true
+		}
+	}
+	return approved
 }
+
+// ChangesNeededPrefix starts the note of a verdict that sends work back.
+const ChangesNeededPrefix = "Review: changes needed"
+
+// ReviewedSuffix ends a note with the commit it is about, where setting
+// ReviewedSHA would let that commit land.
+func ReviewedSuffix(tip string) string { return " (reviewed " + tip + ")" }
 
 // DefaultLabels is the small taxonomy suggested for ticket labels.
 var DefaultLabels = []string{"feature", "bug", "productivity", "performance", "chore"}

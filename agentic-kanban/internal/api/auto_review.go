@@ -72,6 +72,8 @@ const (
 )
 
 type autoReviewOutcome struct {
+	verdict       string // db.VerdictApproved and so on
+	reason        string // why changes are needed, when the reviewer said
 	noteText      string
 	feedSummary   string
 	noticeState   string
@@ -440,7 +442,7 @@ func (h *handlers) autoReviewSendBackLocked(run *autoReviewRun, output string) t
 	}
 	ctx := context.Background()
 	// See REGRESSIONS.md: "Auto-review send-backs count as rounds"
-	h.addAutoReviewNote(ctx, run, autoReviewChangesOutcome(run, output).noteText)
+	h.addAutoReviewNote(ctx, run, autoReviewChangesOutcome(run, output))
 	h.publishSessionUpdated(ctx, run.sessionID)
 	return ticketProgressUpdate{ticketID: run.ticketID, liveReviews: liveRounds, hasSnapshot: true}
 }

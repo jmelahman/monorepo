@@ -100,7 +100,7 @@ func (h *handlers) buildAutoReviewPrompt(ctx context.Context, b *db.Board, t *db
 	fmt.Fprintf(&p, "You are a fresh-context peer reviewer. Review the worker's branch for ticket %q (%s).\n", title, t.Slug)
 	fmt.Fprintf(&p, "Review only the ticket body, notes, and git diff supplied below. Do not modify files, run tests or builds, run shell commands, or search the repository; reason from the supplied diff alone.\n\n")
 	fmt.Fprintf(&p, "Ticket body:\n%s\n\nTicket notes:\n%s\n\n", body, notesText)
-	fmt.Fprintf(&p, "End your response with the verdict block and put nothing after it: a line with exactly `LGTM` if the changes are correct and ready, or a line with exactly `CHANGES NEEDED` followed by concrete, actionable findings. Do not repeat commands or tool output in the verdict block.\n\n")
+	fmt.Fprintf(&p, "End your response with the verdict block and put nothing after it: a line with exactly `LGTM` if the changes are correct and ready, or a line with exactly `CHANGES NEEDED`, then a line `Reason: ` with the main one of %s, then concrete, actionable findings. Do not repeat commands or tool output in the verdict block.\n\n", strings.Join(db.VerdictReasons, ", "))
 	fmt.Fprintf(&p, "Diff (git diff %s...%s):\n%s\n", base, head, diff)
 	return p.String(), diffLines, nil
 }

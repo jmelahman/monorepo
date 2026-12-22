@@ -366,6 +366,15 @@ The ticket needs a session with a worktree; if it has none, `ticket attach` crea
 
 Prints a read-only review summary for one ticket in a single call: its title and column, its branch, the commits ahead of the board's base branch (`git log --oneline base..branch`), the diffstat, whether the branch rebases cleanly onto the base (using the same dry-run as `ticket land --dry-run`), the active session and its state, and the last worker note. `--json` prints the same summary as an object (`ticket`, `branch`, `base_branch`, `commits`, `diffstat`, `rebase_clean`, `active_session`, `last_worker_note`).
 
+### `ticket verdict <slug> approve|changes [text] [--reason <reason>] [--board <id>] [--json]`
+
+Records the director's review of a ticket's work, and writes its `Review:` note. `approve` names the branch's current commit, which satisfies [`review_required_for`](/guide/director) for that commit. `changes` needs a text and a `--reason`: `bug`, `missed-requirement`, `tests`, `docs`, `rebase`, `look` or `environment`. A `changes` verdict never lets its commit land, and withdraws an earlier approval of it. The text isn't sent to the worker; use `session send` for that. Workers can't give verdicts.
+
+```sh
+kanban ticket verdict fix-login approve "diff reads correctly, tests pass"
+kanban ticket verdict fix-login changes --reason bug "the retry never stops"
+```
+
 ### `ticket update [id]`
 
 Changes a ticket's `--title` and/or `--body`.
@@ -708,7 +717,7 @@ Without `--json`, commands that change a ticket print it: its slug, column and t
 
 A worker's worktree holds its branch's copy of `.board/`, which the board never reads, may have no `.board/` mirror at all, and its sandbox may mount the board's checkout read-only. So when `$KANBAN_SESSION_ID` is set and you don't pass `--root`, `files note` and `files answer` save the edit through the server, using `$KANBAN_URL` (or `$KANBAN_API_URL`) and `$KANBAN_BOARD_ID`, which the server sets in every session. They print the saved ticket like the other `files` commands.
 
-Outside a session, and for `files new`, `move`, `ask` and pinned notes too, they fall back to the server when they can't find, take the lock on, or write the board's files, such as when `.board/` is missing or a sandbox mounts it read-only, as long as `$KANBAN_BOARD_ID` and a server URL are set. The other `files` commands always write the local files. In a worker's worktree, that's the branch's copy of `.board/`, which reaches the board only if the branch is merged. With `--root`, an edit goes through the server only when the root is the session's own board or one of `$KANBAN_PROJECT_BOARDS`, so it never reaches another board.
+Outside a session, and for `files new`, `difficulty`, `move`, `ask` and pinned notes too, they fall back to the server when they can't find, take the lock on, or write the board's files, such as when `.board/` is missing or a sandbox mounts it read-only, as long as `$KANBAN_BOARD_ID` and a server URL are set. The other `files` commands always write the local files. In a worker's worktree, that's the branch's copy of `.board/`, which reaches the board only if the branch is merged. With `--root`, an edit goes through the server only when the root is the session's own board or one of `$KANBAN_PROJECT_BOARDS`, so it never reaches another board.
 
 ### `files init`
 
@@ -753,6 +762,11 @@ Adds a ticket at the bottom of its column. Its slug is made from the title, with
 | `--body`   | none             | Markdown body. |
 | `--label`  | none             | Labels, comma-separated or repeated. Suggested taxonomy: `feature`, `bug`, `productivity`, `performance`, `chore`. |
 | `--parent` | none             | Slug of the ticket this was split from. |
+| `--difficulty` | none         | Difficulty estimate: `S`, `M` or `L`. |
+
+### `files difficulty <slug> <S|M|L>`
+
+Sets a ticket's difficulty estimate. The estimate at the first dispatch is kept as the forecast, and a later change is recorded as a re-estimate. `files show` prints the current one. `session run` warns when a ticket has none, and sends it all the same.
 
 ### `files move <slug> <column>`
 
@@ -772,7 +786,7 @@ kanban files note coast-descent "Build is green, stills attached."
 kanban files note coast-descent "Horizon is clipped" --on /work/out/stills/coast.png --at 0.5,0.2
 ```
 
-Use `kanban files note <slug> "Review: tests pass" --as director` after reviewing the current ticket commit. Local writes look for a single local branch ending in `/<slug>`. If no branch matches or several match, the note is saved without a commit and cannot satisfy required review. Server-backed writes use the ticket’s landing branch.
+To sign off work, prefer [`ticket verdict`](#ticket-verdict-slug-approve-changes-text-reason-reason-board-id-json), which also records the verdict. You can still use `kanban files note <slug> "Review: tests pass" --as director` after reviewing the current ticket commit. Local writes look for a single local branch ending in `/<slug>`. If no branch matches or several match, the note is saved without a commit and cannot satisfy required review. Server-backed writes use the ticket’s landing branch.
 
 ### `files ask <slug> <question>`
 
@@ -987,4 +1001,4 @@ These have no flag:
 
 Sessions also get `KANBAN_API_URL`, `KANBAN_SESSION_ID` and `KANBAN_BOARD_ID`, which the commands above use as defaults. With them set, `files note` and `files answer` write through the server instead of the worktree's copy of `.board/`. See [Inside a session](#inside-a-session).
 
-With `KANBAN_BOARD_ID` and a server set, `files new`, `move`, `note`, `ask` and `answer` also write through the server whenever they can't find, take the lock on, or write `.board/`, such as when the mirror is missing or a sandbox mounts it read-only. With `--root`, they do this only when the root is that board's directory or the directory of a board in `KANBAN_PROJECT_BOARDS`, the project boards a repo-root director runs.
+With `KANBAN_BOARD_ID` and a server set, `files new`, `difficulty`, `move`, `note`, `ask` and `answer` also write through the server whenever they can't find, take the lock on, or write `.board/`, such as when the mirror is missing or a sandbox mounts it read-only. With `--root`, they do this only when the root is that board's directory or the directory of a board in `KANBAN_PROJECT_BOARDS`, the project boards a repo-root director runs.

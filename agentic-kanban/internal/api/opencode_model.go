@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"errors"
+	"log"
 	"net/http"
 	"strings"
 	"time"
@@ -41,15 +42,7 @@ type opencodeModelReq struct {
 }
 
 func formatOpencodeObservedModel(model, variant string) string {
-	model = strings.TrimSpace(model)
-	variant = strings.TrimSpace(variant)
-	if model == "" {
-		return ""
-	}
-	if variant != "" && variant != "default" && !strings.ContainsRune(model, '#') {
-		return model + "#" + variant
-	}
-	return model
+	return harness.FormatOpencodeModel(model, variant)
 }
 
 func opencodeModelMatches(requested, observed string) bool {
@@ -92,7 +85,8 @@ func (h *handlers) reportOpencodeModel(w http.ResponseWriter, r *http.Request) {
 		h.httpError(w, errors.New("phase must be ready, session.created, session.step.started, or session.step.ended"), http.StatusBadRequest)
 		return
 	}
-	if _, ok := h.resolveActivityRunID(sess.ID, req.PTYID); !ok {
+	runID, ok := h.resolveActivityRunID(sess.ID, req.PTYID)
+	if !ok {
 		w.WriteHeader(http.StatusNoContent)
 		return
 	}
@@ -108,6 +102,12 @@ func (h *handlers) reportOpencodeModel(w http.ResponseWriter, r *http.Request) {
 		if observed == "" {
 			h.httpError(w, errors.New("model is required"), http.StatusBadRequest)
 			return
+		}
+		// The model a new session would use hasn't answered yet.
+		if req.Phase == "session.step.started" {
+			if err := h.store.ObserveAttemptModels(ctx, runID, observed); err != nil {
+				log.Printf("session %d: record observed model: %v", sess.ID, err)
+			}
 		}
 		b, err := h.boardForSession(ctx, sess)
 		if err != nil {

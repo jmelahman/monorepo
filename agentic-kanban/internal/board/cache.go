@@ -50,6 +50,7 @@ func parseTicket(path, sl string) (Ticket, error) {
 	}
 	t.Slug = sl
 	t.deriveReporter()
+	t.deriveDifficulty()
 	return t, nil
 }
 

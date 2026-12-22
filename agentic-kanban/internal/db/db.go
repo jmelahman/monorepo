@@ -52,6 +52,8 @@ type Store struct {
 	// reporters (e.g. multiple OpenCode workers) cannot deadlock upgrading a
 	// DEFERRED SQLite transaction from read to write (SQLITE_BUSY).
 	workerTurnMu sync.Mutex
+	// attemptMu serializes ObserveAttemptModels' read and write.
+	attemptMu sync.Mutex
 }
 
 // LockTicketArchive blocks archive/unarchive transitions and archive cleanup

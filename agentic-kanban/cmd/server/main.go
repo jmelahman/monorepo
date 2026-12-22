@@ -35,6 +35,7 @@ import (
 	"github.com/jmelahman/kanban/internal/secrets"
 	"github.com/jmelahman/kanban/internal/session"
 	"github.com/jmelahman/kanban/internal/systemone"
+	"github.com/jmelahman/kanban/internal/workrecord"
 	"github.com/jmelahman/kanban/web"
 )
 
@@ -405,6 +406,8 @@ func run(addr, dataDirOverride, worktreesDirOverride string, inMemory bool) erro
 		if n := sessionMgr.Recover(context.Background()); n > 0 {
 			log.Printf("recovered %d running session PTY(s)", n)
 		}
+		// After Recover, so a worker that kept running already has its attempt.
+		go workrecord.RunLogged(syncCtx, store, sessionMgr.AttemptModels)
 		go func() {
 			if err := syncer.Run(syncCtx); err != nil {
 				log.Printf("filesync: %v", err)

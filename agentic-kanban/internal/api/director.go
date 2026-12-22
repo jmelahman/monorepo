@@ -23,6 +23,8 @@ type runTicketResp struct {
 	// Started is true when the agent was started with the prompt, false when
 	// it was already running and the prompt was typed into it.
 	Started bool `json:"started"`
+	// Warning says what the ticket lacked. The worker was sent all the same.
+	Warning string `json:"warning,omitempty"`
 }
 
 type sendReq struct {

@@ -4,6 +4,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/jmelahman/kanban/internal/db"
 	"github.com/jmelahman/kanban/internal/modeltext"
 )
 
@@ -66,6 +67,17 @@ func parseAutoReviewVerdict(output string) (verdict, detail string, ok bool) {
 		}
 	}
 	return "", "", false
+}
+
+// autoReviewReason returns the reason a reviewer gave on a "Reason: bug" line of
+// its findings, or "" when it gave none of the known ones.
+func autoReviewReason(findings string) string {
+	for line := range strings.Lines(findings) {
+		if rest, ok := matchVerdictPrefix(cleanVerdictLine(line), "reason"); ok {
+			return db.ParseVerdictReason(rest)
+		}
+	}
+	return ""
 }
 
 // dropTranscriptLines removes the "$ cmd" lines a plain-text reviewer prints

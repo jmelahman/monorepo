@@ -12,15 +12,17 @@ import (
 )
 
 func (o *filesOpts) newCmd() *cobra.Command {
-	var column, lane, body, parent string
+	var column, lane, body, parent, difficulty string
 	var labels []string
 	c := o.editCmdVia("new TITLE", "Add a ticket; its slug is made from the title", 1, func(s *board.Store, args []string) (board.Ticket, error) {
 		return s.Create(board.Ticket{
 			Title: args[0], Column: column, Lane: lane, Body: body, Labels: labels, Parent: parent,
+			Difficulty: difficulty,
 		}, o.actor)
 	}, func(ctx context.Context, c *client.Client, id int64, args []string) (json.RawMessage, bool, error) {
 		raw, err := c.CreateFileTicket(ctx, id, client.FileTicket{
-			Title: args[0], Column: column, Lane: lane, Body: body, Labels: labels, Parent: parent, As: o.actor,
+			Title: args[0], Column: column, Lane: lane, Body: body, Labels: labels, Parent: parent,
+			Difficulty: difficulty, As: o.actor,
 		})
 		return raw, true, err
 	}, false)
@@ -29,7 +31,17 @@ func (o *filesOpts) newCmd() *cobra.Command {
 	c.Flags().StringVar(&body, "body", "", "markdown body")
 	c.Flags().StringVar(&parent, "parent", "", "slug of the ticket this was split from")
 	c.Flags().StringSliceVar(&labels, "label", nil, "labels")
+	c.Flags().StringVar(&difficulty, "difficulty", "", "estimated difficulty: S, M or L")
 	return c
+}
+
+func (o *filesOpts) difficultyCmd() *cobra.Command {
+	return o.editCmdVia("difficulty SLUG S|M|L", "Estimate a ticket's difficulty; a change after its first dispatch is kept as a re-estimate", 2, func(s *board.Store, args []string) (board.Ticket, error) {
+		return s.SetDifficulty(args[0], args[1], o.actor)
+	}, func(ctx context.Context, c *client.Client, id int64, args []string) (json.RawMessage, bool, error) {
+		raw, err := c.SetFileDifficulty(ctx, id, args[0], args[1], o.actor)
+		return raw, true, err
+	}, false)
 }
 
 func (o *filesOpts) moveCmd() *cobra.Command {

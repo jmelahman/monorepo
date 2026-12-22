@@ -176,6 +176,7 @@ func writeAllTickets(ctx context.Context, d *db.Store, fs *board.Store, boardID 
 		if strings.TrimSpace(t.Reporter) != "" {
 			actor = t.Reporter
 		}
+		estimates := estimateEvents(ctx, d, t.ID)
 		_, err := fs.Put(t.Slug, actor, func(ft *board.Ticket, created bool) error {
 			ft.Title, ft.Body = t.Title, t.Body
 			ft.Column = colName[t.ColumnID]
@@ -185,6 +186,7 @@ func writeAllTickets(ctx context.Context, d *db.Store, fs *board.Store, boardID 
 			if created {
 				ft.Created = time.Unix(t.CreatedAt, 0).UTC()
 				ft.Rank = float64(t.Position)
+				ft.History = append(ft.History, estimates...)
 				if ft.Archived && t.ArchivedAt != nil {
 					ft.History = append(ft.History, board.Event{
 						At: time.Unix(*t.ArchivedAt, 0).UTC(), Actor: Actor, Kind: board.EventArchived,

@@ -130,6 +130,9 @@ func NewMux(d Deps) http.Handler {
 	if h.director != nil {
 		h.director.SetUsageReader(func(ctx context.Context) (map[string]usage.Limit, error) { return h.usageLimits(ctx, false) })
 	}
+	if d.Sessions != nil {
+		d.Sessions.SetLimitReader(h.atUsageLimit)
+	}
 	h.feed.Slug = func(ticketID int64) string {
 		if t, err := d.Store.GetTicket(context.Background(), ticketID); err == nil {
 			return t.Slug
@@ -221,6 +224,8 @@ func NewMux(d Deps) http.Handler {
 	mux.HandleFunc("POST /api/boards/{id}/files/{slug}/ask", h.askFileQuestion)
 	mux.HandleFunc("POST /api/boards/{id}/files/{slug}/move", h.moveFileTicket)
 	mux.HandleFunc("POST /api/boards/{id}/files/{slug}/labels", h.setFileLabels)
+	mux.HandleFunc("POST /api/boards/{id}/files/{slug}/difficulty", h.setFileDifficulty)
+	mux.HandleFunc("POST /api/boards/{id}/files/{slug}/verdict", h.addFileVerdict)
 	mux.HandleFunc("PUT /api/boards/{id}/files/{slug}/labels", h.setFileLabels)
 	mux.HandleFunc("PATCH /api/boards/{id}/files/{slug}/labels", h.setFileLabels)
 	mux.HandleFunc("POST /api/boards/{id}/files", h.createFileTicket)
