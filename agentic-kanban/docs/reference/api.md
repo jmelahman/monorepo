@@ -140,6 +140,8 @@ Updates any of the fields above. Omitted fields are unchanged. An empty string c
 
 It also accepts `max_sessions` and `harness_limits` to change the worker limits in `.board/board.json`'s `director` section: `max_sessions` sets `director.max_sessions`, and `harness_limits` merges the listed `{ "<harness>": <cap> }` entries into `director.harness_limits` (other harness caps and all other keys are kept). Known harness names, `max_sessions >= 1` and harness caps `>= 0` are required; bad values return 400 without writing. Only the user may change worker limits: a worker session or the director gets 403 saying this is a worker session or the director's session and naming the `kanban board update <id> --max-sessions N` / `--harness-limit HARNESS=N` command for the user to run in their own terminal, not with `!` in the agent's terminal.
 
+It also accepts `resource_min_memory_gb`, a `{ "<resource>": <GiB> }` map merged into `.board/board.json`; `0` removes a resource. The user and the director may change it; worker sessions and staff agents get 403. A blank resource name, a negative value, or a `board.json` that doesn't load returns 400. Only that key is rewritten, and the change applies without a restart. A request that also changes something the caller may not is refused without writing anything.
+
 ### `PATCH /api/boards/{id}/move`
 
 Reorders boards. Body: `{"position": <int>}`, the board's new zero-based index.

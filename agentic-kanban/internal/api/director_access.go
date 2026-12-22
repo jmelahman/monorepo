@@ -25,6 +25,16 @@ func userOnly(r *http.Request, what string) error {
 	return nil
 }
 
+// memoryGuardChangeAllowed refuses a change to the job memory guard from
+// anyone but the user and the director. The guard is a safety setting rather
+// than a worker limit, so the director may set it.
+func memoryGuardChangeAllowed(r *http.Request) error {
+	if strings.TrimSpace(r.Header.Get(SessionIDHeader)) == "" && strings.TrimSpace(r.Header.Get(ActorHeader)) == director.Actor {
+		return nil
+	}
+	return userOnly(r, "change the job memory guard")
+}
+
 // limitChangeUserOnly refuses a request from a worker session or the director
 // that changes worker limits. Changing them is the user's decision; the error
 // names the CLI command for the user to run.

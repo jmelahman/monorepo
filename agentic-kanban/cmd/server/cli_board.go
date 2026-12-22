@@ -15,6 +15,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/jmelahman/kanban/internal/board"
 	"github.com/jmelahman/kanban/internal/client"
 )
 
@@ -107,6 +108,7 @@ Explicit flags always win; inference only fills in what you omit.`,
 		buJSON                                       bool
 		buMaxSessions                                int
 		buHarnessLimits                              []string
+		buJobMinMemory                               []string
 	)
 	update := &cobra.Command{
 		Use:   "update <id>",
@@ -120,7 +122,14 @@ worker limits; a worker session or the director asking to raise them is
 refused with a message saying this is a worker session or the director's
 session and the exact command for the user to run in their own terminal (not
 with ! in the agent's terminal).
-Changing limits notifies the board's running director with one line.`,
+Changing limits notifies the board's running director with one line.
+
+--job-min-memory sets the memory that must be free before a job on a resource
+starts, as RESOURCE=GB (repeatable; 0 removes that resource;
+resource_min_memory_gb in board.json). Other resources and keys are kept, and
+it applies at once. It is a safety setting rather than a worker limit: the
+user and the director may change it, worker sessions may not. A command that
+also changes something the caller may not is refused whole.`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			a := client.UpdateBoardArgs{}
@@ -156,6 +165,13 @@ Changing limits notifies the board's running director with one line.`,
 				}
 				a.HarnessLimits = &limits
 			}
+			if len(buJobMinMemory) > 0 {
+				limits, err := parseJobMinMemory(buJobMinMemory)
+				if err != nil {
+					return err
+				}
+				a.ResourceMinMemoryGB = limits
+			}
 			return runBoardUpdate(cmd.Context(), resolveURL(cmd, serverURL), cmd.OutOrStdout(), args[0], a, buJSON)
 		},
 	}
@@ -168,6 +184,7 @@ Changing limits notifies the board's running director with one line.`,
 	update.Flags().StringVar(&buBranchPrefix, "branch-prefix", "", "Update branch prefix")
 	update.Flags().IntVar(&buMaxSessions, "max-sessions", 0, "Cap how many worker agents run at once (director.max_sessions in board.json)")
 	update.Flags().StringArrayVar(&buHarnessLimits, "harness-limit", nil, "Cap workers of one harness at once, as HARNESS=N (repeatable; director.harness_limits in board.json)")
+	update.Flags().StringArrayVar(&buJobMinMemory, "job-min-memory", nil, "Free memory a resource's jobs wait for, as RESOURCE=GB; 0 removes it (repeatable; resource_min_memory_gb in board.json)")
 	update.Flags().BoolVar(&buJSON, "json", false, "Print the full board JSON instead of a one-line summary")
 
 	del := &cobra.Command{
@@ -290,6 +307,28 @@ func parseHarnessLimits(specs []string) (map[string]int, error) {
 			return nil, fmt.Errorf("invalid --harness-limit %q: %q is not an integer", spec, count)
 		}
 		out[name] = n
+	}
+	return out, nil
+}
+
+// parseJobMinMemory parses repeated --job-min-memory RESOURCE=GB flags. It
+// validates as board.json does, because JSON can't carry NaN or infinity to
+// the server.
+func parseJobMinMemory(specs []string) (map[string]float64, error) {
+	out := make(map[string]float64, len(specs))
+	for _, spec := range specs {
+		name, amount, ok := strings.Cut(spec, "=")
+		if !ok {
+			return nil, fmt.Errorf("invalid --job-min-memory %q: want RESOURCE=GB", spec)
+		}
+		gb, err := strconv.ParseFloat(strings.TrimSpace(amount), 64)
+		if err != nil {
+			return nil, fmt.Errorf("invalid --job-min-memory %q: %q is not a number", spec, amount)
+		}
+		out[strings.TrimSpace(name)] = gb
+	}
+	if err := board.ValidateResourceMinMemory(out); err != nil {
+		return nil, fmt.Errorf("invalid --job-min-memory: %w", err)
 	}
 	return out, nil
 }

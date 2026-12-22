@@ -48,7 +48,7 @@ func (b *Board) validate(root string) error {
 			return fmt.Errorf("column_sort %q mode %q is not %q", column, mode, ColumnSortNewestFirst)
 		}
 	}
-	if err := validateResourceMinMemory(b.ResourceMinMemoryGB); err != nil {
+	if err := ValidateResourceMinMemory(b.ResourceMinMemoryGB); err != nil {
 		return err
 	}
 	if b.Director != nil {
@@ -117,7 +117,9 @@ func validateAutoReview(a *AutoReview) error {
 	return nil
 }
 
-func validateResourceMinMemory(limits map[string]float64) error {
+// ValidateResourceMinMemory checks resource_min_memory_gb as loading
+// board.json does.
+func ValidateResourceMinMemory(limits map[string]float64) error {
 	for resource, gb := range limits {
 		if strings.TrimSpace(resource) == "" {
 			return errors.New("resource_min_memory_gb has empty resource name")

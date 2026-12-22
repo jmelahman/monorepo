@@ -57,6 +57,9 @@ type UpdateBoardArgs struct {
 	MaxSessions *int `json:"max_sessions,omitempty"`
 	// HarnessLimits merges per-harness caps (director.harness_limits).
 	HarnessLimits *map[string]int `json:"harness_limits,omitempty"`
+	// ResourceMinMemoryGB merges into resource_min_memory_gb; 0 removes a
+	// resource.
+	ResourceMinMemoryGB map[string]float64 `json:"resource_min_memory_gb,omitempty"`
 }
 
 // ListBoards calls GET /api/boards.

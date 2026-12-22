@@ -154,16 +154,19 @@ type updateBoardReq struct {
 	// into director.harness_limits in .board/board.json.
 	MaxSessions   *int            `json:"max_sessions"`
 	HarnessLimits *map[string]int `json:"harness_limits"`
+	// ResourceMinMemoryGB merges into resource_min_memory_gb in
+	// .board/board.json; 0 removes a resource.
+	ResourceMinMemoryGB map[string]float64 `json:"resource_min_memory_gb"`
 }
 
 func (h *handlers) updateBoard(w http.ResponseWriter, r *http.Request) {
 	id := pathID(r)
-	board, err := h.store.GetBoard(r.Context(), id)
+	row, err := h.store.GetBoard(r.Context(), id)
 	if err != nil {
 		h.httpError(w, err, 404)
 		return
 	}
-	oldRoot := filesync.Root(board)
+	oldRoot := filesync.Root(row)
 	req, err := decodeBody[updateBoardReq](r)
 	if err != nil {
 		h.httpError(w, err, 400)
@@ -176,38 +179,52 @@ func (h *handlers) updateBoard(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	// The job memory guard is checked here, ahead of every change, so that a
+	// refused request changes nothing.
+	var memoryFiles *board.Store
+	if len(req.ResourceMinMemoryGB) > 0 {
+		if err := memoryGuardChangeAllowed(r); err != nil {
+			h.httpError(w, err, http.StatusForbidden)
+			return
+		}
+		memoryFiles, err = openForMemoryGuard(oldRoot, req.ResourceMinMemoryGB)
+		if err != nil {
+			h.httpError(w, err, 400)
+			return
+		}
+	}
 	if req.Name != nil {
 		name := strings.TrimSpace(*req.Name)
 		if name == "" {
 			h.httpError(w, errors.New("name cannot be empty"), 400)
 			return
 		}
-		board.Name = name
+		row.Name = name
 	}
 	if req.RepoPath != nil {
-		board.RepoPath = strings.TrimSpace(*req.RepoPath)
+		row.RepoPath = strings.TrimSpace(*req.RepoPath)
 	}
 	if req.MountPath != nil {
-		board.MountPath = strings.TrimSpace(*req.MountPath)
+		row.MountPath = strings.TrimSpace(*req.MountPath)
 	}
-	if board.RepoPath == "" && board.MountPath == "" {
+	if row.RepoPath == "" && row.MountPath == "" {
 		h.httpError(w, errors.New("at least one of repo_path or mount_path required"), 400)
 		return
 	}
 	if req.ProjectDir != nil {
-		board.ProjectDir = strings.TrimSpace(*req.ProjectDir)
+		row.ProjectDir = strings.TrimSpace(*req.ProjectDir)
 	}
 	// Re-validate on every update, not just when project_dir itself changes:
 	// setting mount_path on a board that already has a project_dir is the
 	// same invalid pair arrived at from the other side.
-	projectDir, err := session.ValidateProjectDir(board.ProjectDir, board.RepoPath, board.MountPath)
+	projectDir, err := session.ValidateProjectDir(row.ProjectDir, row.RepoPath, row.MountPath)
 	if err != nil {
 		h.httpError(w, err, 400)
 		return
 	}
-	board.ProjectDir = projectDir
+	row.ProjectDir = projectDir
 	if req.WorktreeRoot != nil {
-		board.WorktreeRoot = strings.TrimSpace(*req.WorktreeRoot)
+		row.WorktreeRoot = strings.TrimSpace(*req.WorktreeRoot)
 	}
 	if req.BaseBranch != nil {
 		base := strings.TrimSpace(*req.BaseBranch)
@@ -215,16 +232,16 @@ func (h *handlers) updateBoard(w http.ResponseWriter, r *http.Request) {
 			h.httpError(w, errors.New("base_branch cannot be empty"), 400)
 			return
 		}
-		board.BaseBranch = base
+		row.BaseBranch = base
 	}
 	if req.BranchPrefix != nil {
-		board.BranchPrefix = strings.TrimSpace(*req.BranchPrefix)
+		row.BranchPrefix = strings.TrimSpace(*req.BranchPrefix)
 	}
 	if req.GitAuthorName != nil {
-		board.GitAuthorName = strings.TrimSpace(*req.GitAuthorName)
+		row.GitAuthorName = strings.TrimSpace(*req.GitAuthorName)
 	}
 	if req.GitAuthorEmail != nil {
-		board.GitAuthorEmail = strings.TrimSpace(*req.GitAuthorEmail)
+		row.GitAuthorEmail = strings.TrimSpace(*req.GitAuthorEmail)
 	}
 	if req.MaxSessions != nil || (req.HarnessLimits != nil && len(*req.HarnessLimits) > 0) {
 		if h.director == nil {
@@ -237,17 +254,35 @@ func (h *handlers) updateBoard(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	if err := h.store.UpdateBoard(r.Context(), board); err != nil {
+	if memoryFiles != nil {
+		if err := memoryFiles.SetResourceMinMemory(req.ResourceMinMemoryGB); err != nil {
+			h.httpError(w, err, 400)
+			return
+		}
+	}
+	if err := h.store.UpdateBoard(r.Context(), row); err != nil {
 		h.httpError(w, err, 500)
 		return
 	}
-	if filesync.Root(board) != oldRoot && h.reboard != nil {
-		if err := h.reboard(r.Context(), board); err != nil {
+	if filesync.Root(row) != oldRoot && h.reboard != nil {
+		if err := h.reboard(r.Context(), row); err != nil {
 			log.Printf("update board %d: reboard: %v", id, err)
 		}
 	}
 	h.invalidateInsights()
-	writeJSON(w, 200, h.decorateBoard(board))
+	writeJSON(w, 200, h.decorateBoard(row))
+}
+
+// openForMemoryGuard opens the board files under root for a change to
+// resource_min_memory_gb, refusing bad values and files that don't load.
+func openForMemoryGuard(root string, changes map[string]float64) (*board.Store, error) {
+	if err := board.ValidateResourceMinMemory(changes); err != nil {
+		return nil, err
+	}
+	if root == "" {
+		return nil, errors.New("board has no directory to keep board.json in")
+	}
+	return board.Open(root)
 }
 
 type moveBoardReq struct {

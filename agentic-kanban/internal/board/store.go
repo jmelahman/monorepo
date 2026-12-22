@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -358,6 +359,113 @@ func (s *Store) UpdateBoard(edit func(*Board) error) (Board, error) {
 		return writeJSON(s.boardPath(), &b)
 	})
 	return b, err
+}
+
+// SetResourceMinMemory merges changes into resource_min_memory_gb in
+// board.json. An entry of 0 removes that resource, and the key goes with the
+// last one. Every other key keeps its value and place, including ones that
+// marshaling Board would drop, such as an explicit zero. A board.json that
+// doesn't load is refused and left as it is.
+func (s *Store) SetResourceMinMemory(changes map[string]float64) error {
+	if err := ValidateResourceMinMemory(changes); err != nil {
+		return err
+	}
+	return s.locked(func() error {
+		b, err := s.Board()
+		if err != nil {
+			return err
+		}
+		limits := maps.Clone(b.ResourceMinMemoryGB)
+		if limits == nil {
+			limits = map[string]float64{}
+		}
+		for resource, gb := range changes {
+			if gb == 0 {
+				delete(limits, resource)
+			} else {
+				limits[resource] = gb
+			}
+		}
+		data, err := os.ReadFile(s.boardPath())
+		if err != nil {
+			return err
+		}
+		var value any
+		if len(limits) > 0 {
+			value = limits
+		}
+		if data, err = replaceKey(data, "resource_min_memory_gb", value); err != nil {
+			return fmt.Errorf("board.json: %w", err)
+		}
+		return writeFile(s.boardPath(), data)
+	})
+}
+
+// replaceKey returns the JSON object data, indented, with key set to value,
+// or without key when value is nil. It matches key ignoring case, as decoding
+// into a struct does, and leaves the other members' values and order alone.
+func replaceKey(data []byte, key string, value any) ([]byte, error) {
+	var encoded []byte
+	if value != nil {
+		var err error
+		if encoded, err = json.Marshal(value); err != nil {
+			return nil, err
+		}
+	}
+	var out bytes.Buffer
+	out.WriteByte('{')
+	add := func(name string, v []byte) error {
+		k, err := json.Marshal(name)
+		if err != nil {
+			return err
+		}
+		if out.Len() > 1 {
+			out.WriteByte(',')
+		}
+		out.Write(k)
+		out.WriteByte(':')
+		out.Write(v)
+		return nil
+	}
+	dec := json.NewDecoder(bytes.NewReader(data))
+	if _, err := dec.Token(); err != nil {
+		return nil, err
+	}
+	for dec.More() {
+		tok, err := dec.Token()
+		if err != nil {
+			return nil, err
+		}
+		name, ok := tok.(string)
+		if !ok {
+			return nil, fmt.Errorf("unexpected %v", tok)
+		}
+		var v json.RawMessage
+		if err := dec.Decode(&v); err != nil {
+			return nil, err
+		}
+		if strings.EqualFold(name, key) {
+			if encoded == nil {
+				continue
+			}
+			name, v, encoded = key, encoded, nil
+		}
+		if err := add(name, v); err != nil {
+			return nil, err
+		}
+	}
+	if encoded != nil {
+		if err := add(key, encoded); err != nil {
+			return nil, err
+		}
+	}
+	out.WriteByte('}')
+	var indented bytes.Buffer
+	if err := json.Indent(&indented, out.Bytes(), "", "  "); err != nil {
+		return nil, err
+	}
+	indented.WriteByte('\n')
+	return indented.Bytes(), nil
 }
 
 // changes lists the history events between two versions of a ticket.
@@ -767,7 +875,11 @@ func writeJSON(path string, v any) error {
 	if err != nil {
 		return err
 	}
-	data = append(data, '\n')
+	return writeFile(path, append(data, '\n'))
+}
+
+// writeFile writes data through a temporary file renamed into place.
+func writeFile(path string, data []byte) error {
 	f, err := os.CreateTemp(filepath.Dir(path), tmpPrefix+"*")
 	if err != nil {
 		return err

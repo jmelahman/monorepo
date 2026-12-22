@@ -191,14 +191,17 @@ Prints a board.
 
 ### `board update <id> [flags]`
 
-Changes the board settings you pass. Takes the same flags as `board create`, plus the worker-limit flags:
+Changes the board settings you pass. Takes the same flags as `board create`, plus the worker-limit and job memory flags:
 
 | Flag | Description |
 | ---- | ----------- |
 | `--max-sessions N` | Cap how many worker agents run at once (`director.max_sessions` in `.board/board.json`). |
 | `--harness-limit HARNESS=N` | Cap how many workers run one harness at once (`director.harness_limits` in `.board/board.json`). Repeatable; other harness caps are kept. |
+| `--job-min-memory RESOURCE=GB` | Free memory, in GiB, a job on the resource waits for (`resource_min_memory_gb` in `.board/board.json`), such as `unreal=12`. `0` removes the resource's entry. Repeatable; other resources are kept. |
 
 The limits go through the server, are validated (known harness names, `max_sessions >= 1`, harness caps `>= 0`), and write `.board/board.json` without disturbing its other keys. Only the user may change worker limits; a worker session or the director is refused with a message saying this is a worker session or the director's session, naming the exact command, and asking the user to run it in their own terminal, not with `!` in the agent's terminal. When limits change, the server queues one line through the director's notice queue (`[kanban] worker limits changed on <board>: max 5 -> 7, claude 2 -> 4`), coalescing quick successive changes; it respects `director.notify`.
+
+`--job-min-memory` is a safety setting rather than a worker limit: the user and the director may change it, worker sessions and staff agents may not. Values must be numbers `>= 0` for a named resource. The change applies at once, without a server restart, including to jobs already held. It rewrites only `resource_min_memory_gb`; the other keys keep their values and order. A `board.json` the server can't load, such as one with a key it doesn't know, is refused and left as it is. A command that includes anything the caller may not change, such as the director passing `--max-sessions` with `--job-min-memory`, is refused whole and changes nothing.
 
 ### `board delete <id>`
 
@@ -818,7 +821,7 @@ Queues long-running commands, such as builds, renders and test suites, so agents
 - Jobs that name the same `--resource` run one at a time, oldest first. Use it for anything only one job may use at once, such as a game editor or a GPU. Jobs without a resource start at once.
 - Every job has a time limit (`--timeout`, default 1h, at most 24h). When it runs out, the job's whole process group (or unit) gets SIGTERM, then SIGKILL 10 seconds later.
 - `--stall 8m` marks the job as stalled when its log hasn't grown for 8 minutes. It keeps running, so whoever watches it can decide.
-- Boards can set `resource_min_memory_gb` in `.board/board.json` (for example `{"unreal": 12}`) to require at least that much `MemAvailable` (from `/proc/meminfo`, in GiB) before a job on that resource starts. A held job stays at the head of its resource queue and shows `queued (waiting for memory: 9 of 12 GB free)` in `job list` and `wait_reason` / `memory_wait_since` in `job show`. It starts as soon as enough memory is free, and after 10 minutes the director gets one notice. Unset or `0` keeps the default behavior (no memory check).
+- Boards can set `resource_min_memory_gb` in `.board/board.json` (for example `{"unreal": 12}`) to require at least that much `MemAvailable` (from `/proc/meminfo`, in GiB) before a job on that resource starts. A held job stays at the head of its resource queue and shows `queued (waiting for memory: 9 of 12 GB free)` in `job list` and `wait_reason` / `memory_wait_since` in `job show`. It starts as soon as enough memory is free, and after 10 minutes the director gets one notice. Unset or `0` keeps the default behavior (no memory check). Set it with `kanban board update <id> --job-min-memory RESOURCE=GB`.
 - If the kernel kills a detached job for memory (systemd `Result=oom-kill` or cgroup `oom_kill`), the job fails with `oom_killed: true` and `error: "killed by the kernel (out of memory)"`, and `job list` shows `failed (killed by kernel: out of memory)`.
 - `--artifact '<glob>'` lists the files the job made when it ends, relative to its directory.
 - Jobs survive a server restart when systemd's user manager is running. Each runs as a transient user unit (`kanban-job-<id>-…`), and the new server reattaches to it: its log, time limit, `--stall` and `job cancel` keep working, and it keeps its resource. Queued jobs stay queued, in order.
