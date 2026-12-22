@@ -1379,18 +1379,10 @@ separator {
   color: #d4d4d8;
 }
 
-.insights-quality-head {
-  padding: 2px 4px;
-  min-height: 0;
-}
-
 .insights-quality-head-label {
   font-size: 11px;
   color: #8a8a93;
-}
-
-.insights-quality-head:hover .insights-quality-head-label {
-  color: #ffffff;
+  padding: 2px 4px;
 }
 
 .insights-quality-cell {

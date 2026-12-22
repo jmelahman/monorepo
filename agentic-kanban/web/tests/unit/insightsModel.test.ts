@@ -3,7 +3,6 @@ import { normalizeInsights } from "@/api/insights";
 import {
   daily,
   harnessDonut,
-  harnessQualityRows,
   kpis,
   layoutColumns,
   MIXED_COLOR,
@@ -11,17 +10,15 @@ import {
   modelSplitAvailable,
   noLandedText,
   PALETTE,
-  qualityChurnText,
+  QUALITY_COLUMNS,
+  qualityTable,
   quota,
   quotaNote,
   reportIsEmpty,
-  review,
-  sortHarnessQualityRows,
   stages,
   toneStatus,
   UNKNOWN_COLOR,
   unattributedDone,
-  versionControlRows,
 } from "@/components/insights/insightsModel";
 // Shared with the native client's view-model tests.
 import fixture from "../../../native/linux/tests/fixtures/insights-redesign.json";
@@ -54,14 +51,8 @@ test("daily columns plus unattributed Done reconcile to Done, including zero and
   );
 });
 
-test("version control rows match the shared fixture", () => {
-  expect(versionControlRows(report)).toEqual(expected.version_control);
-  expect(versionControlRows(normalizeInsights({}))).toEqual([]);
-});
-
-test("stages, review and quota match the shared fixture", () => {
+test("stages and quota match the shared fixture", () => {
   expect(stages(report)).toEqual(expected.stages);
-  expect(review(report)).toEqual(expected.review);
   expect(quota(report)).toEqual(expected.quota);
 });
 
@@ -74,18 +65,10 @@ test("layouts match the shared fixture at both widths", () => {
 test("an empty report shows dashes and neutral tones", () => {
   const empty = normalizeInsights({});
   expect(reportIsEmpty(empty)).toBe(true);
-  const zeroQualityOnly = normalizeInsights({
-    harness_quality: { harnesses: [{ harness: "opencode", landed_tickets: 0 }] },
-  });
-  expect(reportIsEmpty(zeroQualityOnly)).toBe(true);
-  const qualityOnly = normalizeInsights({
-    harness_quality: { harnesses: [{ harness: "opencode", landed_tickets: 1 }] },
-  });
-  expect(reportIsEmpty(qualityOnly)).toBe(false);
   const k = kpis(empty);
   expect(k.slice(1).map((x) => x.value)).toEqual(["—", "—", "—"]);
   expect(k.every((x) => x.tone === "neutral")).toBe(true);
-  expect(review(empty)).toBeNull();
+  expect(qualityTable(empty)).toBeNull();
   expect(daily(empty).columns).toEqual([]);
   expect(modelSplitAvailable(empty)).toBe(false);
 });
@@ -126,19 +109,6 @@ test("90d weekly buckets sum breakdown days", () => {
   expect(d.columns.every((c) => c.partial)).toBe(true);
 });
 
-test("review splits timeouts from other errors and drops empty outcomes", () => {
-  const r = normalizeInsights({
-    quality_loop: {
-      auto_review_rounds: 10,
-      auto_review_lgtm: 6,
-      auto_review_changes_needed: 0,
-      auto_review_errors: 4,
-      auto_review_timeouts: 4,
-    },
-  });
-  expect(review(r)?.segments.map((s) => s.label)).toEqual(["LGTM", "Timed out"]);
-});
-
 test("quota rejects resets beyond a week, paces plainly, and marks old readings", () => {
   const r = normalizeInsights({
     generated_at: "2026-12-17T12:00:00Z",
@@ -175,84 +145,17 @@ test("quota rejects resets beyond a week, paces plainly, and marks old readings"
   expect(quotaNote(q)).toBe("machine-wide · old readings marked · tick = week elapsed");
 });
 
-test("spells out churn, hides all-zero version-control rows, and formats no-landed wording", () => {
-  const rows = harnessQualityRows(report);
-  expect(rows.map((r) => r.harness)).not.toContain("claude");
-  expect(qualityChurnText(rows[0]!)).toBe("4 send-backs · 2 tickets");
-  expect(
-    versionControlRows(
-      normalizeInsights({
-        version_control: { harnesses: [{ harness: "claude", landed_commits: 0 }] },
-      }),
-    ),
-  ).toEqual([]);
-  expect(noLandedText(normalizeInsights({ window: { hours: 168 } }))).toBe(
-    "No tickets landed in 7 days.",
+test("the quality table matches the shared fixture", () => {
+  expect(QUALITY_COLUMNS.map(([label]) => label)).toEqual(
+    expected.quality.columns as (typeof QUALITY_COLUMNS)[number][0][],
   );
-  expect(noLandedText(normalizeInsights({ window: { hours: 24 } }))).toBe(
-    "No tickets landed in 24 hours.",
-  );
-  expect(noLandedText(normalizeInsights({ window: { hours: 1 } }))).toBe(
-    "No tickets landed in 1 hour.",
-  );
+  const { rows, note } = expected.quality;
+  expect(qualityTable(report)).toEqual({ rows, note });
 });
 
-test("harness quality rows match the shared fixture", () => {
-  expect(harnessQualityRows(report)).toEqual(
-    expected.harness_quality as ReturnType<typeof harnessQualityRows>,
-  );
-  const empty = harnessQualityRows(normalizeInsights({}));
-  expect(empty).toEqual([]);
-});
-
-test("harness quality sorting keeps unknown values last", () => {
-  const rows = harnessQualityRows(report);
-  const byLanded = sortHarnessQualityRows(rows, "landed", "desc");
-  expect(byLanded.map((r) => r.landed)).toEqual([6, 4, 2, 2]);
-  const byFirstPass = sortHarnessQualityRows(
-    [...rows, { ...rows[0]!, id: "null-first-pass", first_pass_rate: null }],
-    "first_pass",
-    "asc",
-  );
-  expect(byFirstPass[byFirstPass.length - 1]?.id).toBe("null-first-pass");
-  const flat = [...rows, { ...rows[0]!, id: "null-active", active_seconds: null }];
-  const byActive = sortHarnessQualityRows(flat, "active", "asc");
-  expect(byActive[0]?.active_seconds).not.toBeNull();
-  expect(byActive[byActive.length - 1]?.id).toBe("null-active");
-});
-
-test("churn-by-size sorting follows the bucket totals shown in the column", () => {
-  const base = harnessQualityRows(report)[0]!;
-  const bucket = base.churn_by_size.small;
-  const row = (id: string, reviewChurn: number, bucketChurn: number, bucketTickets: number) => ({
-    ...base,
-    id,
-    review_churn: reviewChurn,
-    churn_by_size: {
-      small: { ...bucket, tickets: bucketTickets, review_churn: bucketChurn },
-      medium: { ...bucket, tickets: 0, review_churn: 0 },
-      large: { ...bucket, tickets: 0, review_churn: 0 },
-    },
-  });
-  const rows = [row("overall-only", 100, 1, 1), row("bucket-heavy", 0, 4, 3)];
-  const sorted = sortHarnessQualityRows(rows, "size_churn", "desc");
-  expect(sorted.map((r) => r.id)).toEqual(["bucket-heavy", "overall-only"]);
-});
-
-test("harness quality sorting keeps each harness's model rows adjacent", () => {
-  const rows = harnessQualityRows(report);
-  const sorted = sortHarnessQualityRows(rows, "label", "desc");
-  expect(sorted.map((r) => `${r.depth}:${r.harness}`)).toEqual([
-    "0:opencode",
-    "1:opencode",
-    "0:codex",
-    "1:codex",
-  ]);
-  for (let i = 0; i < sorted.length; i++) {
-    if (sorted[i]?.depth === 1) {
-      const parent = sorted[i - 1];
-      expect(parent?.depth).toBe(0);
-      expect(parent?.harness).toBe(sorted[i]?.harness);
-    }
-  }
+test("no landed tickets reads as a plain sentence", () => {
+  const text = (hours: number) => noLandedText(normalizeInsights({ window: { hours } }));
+  expect(text(168)).toBe("No tickets landed in 7 days.");
+  expect(text(24)).toBe("No tickets landed in 24 hours.");
+  expect(text(1)).toBe("No tickets landed in 1 hour.");
 });

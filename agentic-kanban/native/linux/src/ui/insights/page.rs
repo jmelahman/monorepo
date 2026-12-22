@@ -1,9 +1,8 @@
 use super::formatting::{empty_report_text, window_scope_text};
 use super::view_model::{
-    daily, harness_colors, harness_donut, harness_quality_rows, kpis, model_donut,
-    model_split_available, no_landed_text, quality_churn_text, quota, quota_note, report_is_empty,
-    review, sort_harness_quality_rows, stages, unattributed_done, version_control_rows, Donut,
-    HarnessQualityRow, Kpi, QualitySortKey, VersionControlRow, NARROW_WIDTH, PALETTE,
+    daily, harness_colors, harness_donut, kpis, model_donut, model_split_available, no_landed_text,
+    quality_table, quota, quota_note, report_is_empty, stages, unattributed_done, Donut, Kpi,
+    NARROW_WIDTH, PALETTE, QUALITY_COLUMNS,
 };
 use super::{insights_window_index, DEFAULT_INSIGHTS_HOURS, INSIGHTS_WINDOWS};
 use crate::api::{harness_short_label, InsightsResponse};
@@ -16,7 +15,6 @@ use crate::ui::{clear_box, StudioWindow, TopView};
 use gtk4::prelude::*;
 use libadwaita as adw;
 use libadwaita::prelude::*;
-use std::cell::RefCell;
 use std::rc::Rc;
 
 const NO_REPORT: (&str, &str) = (
@@ -464,33 +462,6 @@ fn stages_card(resp: &InsightsResponse, accent: Accent) -> Option<gtk4::Box> {
     Some(card)
 }
 
-fn review_card(resp: &InsightsResponse) -> Option<gtk4::Box> {
-    let r = review(resp)?;
-    let (card, body) = chart_card("Auto-review outcomes", Some(&r.caption));
-    let figure = Figure::Proportion {
-        segments: r
-            .segments
-            .iter()
-            .map(|s| Segment {
-                value: s.count as f64,
-                color: hex_rgb(s.color),
-            })
-            .collect(),
-    };
-    let entries: Vec<(String, String)> = r
-        .segments
-        .iter()
-        .map(|s| (s.text.clone(), s.color.to_string()))
-        .collect();
-    let summary = std::iter::once(r.caption.clone())
-        .chain(entries.iter().map(|(t, _)| t.clone()))
-        .collect::<Vec<_>>()
-        .join("\n");
-    body.append(&CairoChart::new(figure, &summary));
-    body.append(&legend(&entries));
-    Some(card)
-}
-
 fn quota_card(resp: &InsightsResponse, accent: Accent) -> Option<gtk4::Box> {
     let rows = quota(resp);
     if rows.is_empty() {
@@ -519,247 +490,47 @@ fn quota_card(resp: &InsightsResponse, accent: Accent) -> Option<gtk4::Box> {
     Some(card)
 }
 
-#[derive(Clone, Copy)]
-struct QualitySortState {
-    key: QualitySortKey,
-    desc: bool,
-}
-
-fn quality_cell_text(row: &HarnessQualityRow, key: QualitySortKey) -> String {
-    match key {
-        QualitySortKey::Label => {
-            let prefix = if row.depth > 0 { "└ " } else { "" };
-            let sample = if row.small_sample { "  <5 tickets" } else { "" };
-            format!("{prefix}{}{sample}", row.label)
-        }
-        QualitySortKey::Landed => row.landed.to_string(),
-        QualitySortKey::Abandoned => format!("{} / {}", row.abandoned, row.reopened),
-        QualitySortKey::Churn => quality_churn_text(row),
-        QualitySortKey::FirstPass => row.first_pass_text.clone(),
-        QualitySortKey::TimeToLand => row.time_to_land_text.clone(),
-        QualitySortKey::Active => row.active_text.clone(),
-        QualitySortKey::Size => row.size_text.clone(),
-        QualitySortKey::SizeChurn => row.churn_by_size_text.replace(" · ", "\n"),
-        QualitySortKey::Tokens => row.tokens_text.clone(),
-        QualitySortKey::Defects => row
-            .post_land_defects
-            .map_or_else(|| "—".to_string(), |v| v.to_string()),
-    }
-}
-
-fn quality_cell_tooltip(row: &HarnessQualityRow, key: QualitySortKey) -> Option<String> {
-    let sample = |n: i64, has_value: bool| {
-        (has_value && n < row.landed).then(|| format!("{n}/{} landed tickets", row.landed))
-    };
-    match key {
-        QualitySortKey::TimeToLand => {
-            sample(row.time_to_land_n, row.time_to_land_seconds.is_some())
-        }
-        QualitySortKey::Active => sample(row.active_n, row.active_seconds.is_some()),
-        QualitySortKey::Size => sample(row.diff_size_tickets, row.median_diff_lines.is_some()),
-        QualitySortKey::Tokens => sample(row.token_tickets, row.tokens_per_landed_ticket.is_some()),
-        _ => None,
-    }
-}
-
-fn render_quality_grid(
-    rows: Rc<Vec<HarnessQualityRow>>,
-    sort: Rc<RefCell<QualitySortState>>,
-    holder: &gtk4::Box,
-) {
-    let state = *sort.borrow();
-    let mut ordered = (*rows).clone();
-    sort_harness_quality_rows(&mut ordered, state.key, state.desc);
+fn quality_card(resp: &InsightsResponse) -> Option<gtk4::Box> {
+    let table = quality_table(resp)?;
+    let (card, body) = chart_card(
+        "Quality by model",
+        Some("landed tickets · groups under 5 greyed"),
+    );
     let grid = gtk4::Grid::builder()
         .hexpand(true)
-        .column_spacing(10)
+        .column_spacing(18)
         .row_spacing(3)
         .css_classes(["insights-quality-grid"])
         .build();
-    for (col, key) in QualitySortKey::ALL.iter().enumerate() {
-        let arrow = if state.key == *key {
-            if state.desc {
-                " ▼"
-            } else {
-                " ▲"
-            }
+    for (col, (text, title)) in (0..).zip(QUALITY_COLUMNS) {
+        let head = label(text, &["mono", "insights-quality-head-label"]);
+        head.set_tooltip_text(Some(title));
+        grid.attach(&head, col, 0, 1, 1);
+    }
+    for (line, row) in (1..).zip(&table.rows) {
+        let class = if row.small {
+            "insights-quality-cell-dim"
         } else {
-            ""
+            "insights-quality-cell"
         };
-        let label_text = match key {
-            QualitySortKey::Abandoned => "Abandoned /\nReopened".to_string(),
-            QualitySortKey::TimeToLand => "Time to\nland".to_string(),
-            QualitySortKey::Tokens => "Tokens /\nlanded".to_string(),
-            QualitySortKey::Defects => "Post-land\ndefects".to_string(),
-            _ => key.label().to_string(),
-        };
-        let text = format!("{label_text}{arrow}");
-        let button = gtk4::Button::builder()
-            .css_classes(["flat", "insights-quality-head"])
-            .tooltip_text(key.title())
-            .build();
-        button.set_child(Some(&label(
-            &text,
-            &["mono", "insights-quality-head-label"],
-        )));
-        let rows = rows.clone();
-        let sort = sort.clone();
-        let holder = holder.clone();
-        let key = *key;
-        button.connect_clicked(move |_| {
-            {
-                let mut st = sort.borrow_mut();
-                if st.key == key {
-                    st.desc = !st.desc;
-                } else {
-                    st.key = key;
-                    st.desc = key.default_desc();
-                }
-            }
-            render_quality_grid(rows.clone(), sort.clone(), &holder);
-        });
-        grid.attach(&button, col as i32, 0, 1, 1);
-    }
-    for (row_idx, row) in ordered.iter().enumerate() {
-        for (col, key) in QualitySortKey::ALL.iter().enumerate() {
-            let class = if row.depth > 0 {
-                "insights-quality-cell-dim"
-            } else {
-                "insights-quality-cell"
-            };
-            let text = quality_cell_text(row, *key);
-            let cell = label(&text, &["mono", class]);
-            cell.set_valign(gtk4::Align::Start);
-            if *key == QualitySortKey::Label {
-                let tip = if row.small_sample {
-                    format!("{} landed tickets — small sample (under 5)", row.landed)
-                } else {
-                    format!("{} landed tickets", row.landed)
-                };
-                cell.set_tooltip_text(Some(&tip));
-            } else if let Some(tip) = quality_cell_tooltip(row, *key) {
-                cell.set_tooltip_text(Some(&tip));
-            }
-            grid.attach(&cell, col as i32, row_idx as i32 + 1, 1, 1);
+        for (col, text) in (0..).zip(&row.cells) {
+            grid.attach(&label(text, &["mono", class]), col, line, 1, 1);
         }
     }
-    clear_box(holder);
-    holder.append(&grid);
-}
-
-fn harness_quality_card(resp: &InsightsResponse) -> Option<gtk4::Box> {
-    let rows = harness_quality_rows(resp);
-    if rows.is_empty() {
-        return None;
-    }
-    let (card, body) = chart_card(
-        "Harness quality",
-        Some("landed tickets · click a header to sort · counts show sample size"),
-    );
-    let holder = gtk4::Box::builder()
-        .orientation(gtk4::Orientation::Vertical)
-        .spacing(0)
-        .hexpand(true)
-        .build();
     let scroller = gtk4::ScrolledWindow::builder()
         .hexpand(true)
         .hscrollbar_policy(gtk4::PolicyType::Automatic)
         .vscrollbar_policy(gtk4::PolicyType::Never)
         .propagate_natural_height(true)
-        .child(&holder)
+        .child(&grid)
         .build();
     body.append(&scroller);
-    let rows = Rc::new(rows);
-    let sort = Rc::new(RefCell::new(QualitySortState {
-        key: QualitySortKey::Landed,
-        desc: true,
-    }));
-    render_quality_grid(rows, sort, &holder);
-    Some(card)
-}
-
-fn version_control_cell_text(row: &VersionControlRow, col: usize) -> String {
-    match col {
-        0 => {
-            let prefix = if row.depth > 0 { "└ " } else { "" };
-            let sample = if row.small_sample { "  <5 commits" } else { "" };
-            format!("{prefix}{}{sample}", row.label)
-        }
-        1 => row.commits.to_string(),
-        2 => row.files.to_string(),
-        3 => row.lines_text.clone(),
-        4 => row.rework_text.clone(),
-        5 => row.follow_up_text.clone(),
-        _ => row.size_text.clone(),
+    if !table.note.is_empty() {
+        body.append(&label(
+            &table.note,
+            &["mono", "text-dim", "insights-section-note"],
+        ));
     }
-}
-
-fn version_control_card(resp: &InsightsResponse) -> Option<gtk4::Box> {
-    let rows = version_control_rows(resp);
-    if rows.is_empty() {
-        return None;
-    }
-    let (card, body) = chart_card(
-        "Version control",
-        Some("landed commits · test lines split out · unclaimed commits are Manual"),
-    );
-    let grid = gtk4::Grid::builder()
-        .hexpand(true)
-        .column_spacing(10)
-        .row_spacing(3)
-        .css_classes(["insights-quality-grid"])
-        .build();
-    let headers = [
-        "Harness / model",
-        "Commits",
-        "Files",
-        "Lines",
-        "Rework 14d",
-        "Follow-up 7d",
-        "Size / ticket",
-    ];
-    for (col, text) in headers.iter().enumerate() {
-        grid.attach(
-            &label(text, &["mono", "insights-quality-head-label"]),
-            col as i32,
-            0,
-            1,
-            1,
-        );
-    }
-    for (row_idx, row) in rows.iter().enumerate() {
-        for col in 0..headers.len() {
-            let class = if row.depth > 0 {
-                "insights-quality-cell-dim"
-            } else {
-                "insights-quality-cell"
-            };
-            let cell = label(&version_control_cell_text(row, col), &["mono", class]);
-            if col == 0 {
-                let tip = if row.small_sample {
-                    format!("{} landed commits — small sample (under 5)", row.commits)
-                } else {
-                    format!("{} landed commits", row.commits)
-                };
-                cell.set_tooltip_text(Some(&tip));
-            }
-            grid.attach(&cell, col as i32, row_idx as i32 + 1, 1, 1);
-        }
-    }
-    let holder = gtk4::Box::builder()
-        .orientation(gtk4::Orientation::Vertical)
-        .spacing(0)
-        .hexpand(true)
-        .build();
-    holder.append(&grid);
-    let scroller = gtk4::ScrolledWindow::builder()
-        .hexpand(true)
-        .hscrollbar_policy(gtk4::PolicyType::Automatic)
-        .vscrollbar_policy(gtk4::PolicyType::Never)
-        .propagate_natural_height(true)
-        .child(&holder)
-        .build();
-    body.append(&scroller);
     Some(card)
 }
 
@@ -838,16 +609,12 @@ impl StudioWindow {
             harness_card(&resp),
             daily_card(&resp),
             stages_card(&resp, accent),
-            review_card(&resp),
             quota_card(&resp, accent),
         ];
         for card in cards.into_iter().flatten() {
             chart_flow.insert(&card, -1);
         }
-        if let Some(card) = harness_quality_card(&resp) {
-            self.insights.quality_box.append(&card);
-        }
-        if let Some(card) = version_control_card(&resp) {
+        if let Some(card) = quality_card(&resp) {
             self.insights.quality_box.append(&card);
         }
     }

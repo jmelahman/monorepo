@@ -1,25 +1,14 @@
 // Pure derivations behind the Insights page: the four headline numbers and
-// the data of its five charts. Mirrors native/linux/src/ui/insights/view_model.rs;
+// the data of its charts and quality table. Mirrors native/linux/src/ui/insights/view_model.rs;
 // both are tested against native/linux/tests/fixtures/insights-redesign.json so
 // ordering, colors, rounding and legend text stay identical.
-import type {
-  InsightsHarnessChurnBucket,
-  InsightsHarnessQualityRow,
-  InsightsReport,
-  InsightsVersionControlRow,
-} from "@/api/insights";
+import type { InsightsModelQuality, InsightsQualityCounts, InsightsReport } from "@/api/insights";
 
 const MIXED = "Mixed";
 const UNKNOWN = "Unknown";
 export const PALETTE = ["#5b8def", "#f2a541", "#3fb68b", "#c774e8", "#e5646e", "#46b8d0"];
 export const MIXED_COLOR = "#8a8a93";
 export const UNKNOWN_COLOR = "#4a4a52";
-const REVIEW_COLORS: Record<string, string> = {
-  LGTM: "#3fb68b",
-  "Changes needed": "#f2a541",
-  "Timed out": "#c774e8",
-  Error: "#e5646e",
-};
 /** Below this width KPIs wrap and charts stack in reading order. */
 const NARROW_WIDTH = 900;
 
@@ -90,11 +79,12 @@ export function kpis(r: InsightsReport): Kpi[] {
     if (cycle <= 1800) cycleTone = "good";
     else if (cycle > 3600) cycleTone = "bad";
   }
-  const lgtm = percent(e.first_pass_lgtm_tickets, e.landed_tickets);
-  let lgtmTone: Tone = "neutral";
-  if (lgtm !== undefined && e.landed_tickets >= MIN_TONED_SAMPLE) {
-    if (lgtm >= 70) lgtmTone = "good";
-    else if (lgtm < 50) lgtmTone = "bad";
+  const q = r.quality;
+  const firstPass = percent(q.first_pass_tickets, q.reviewed_tickets);
+  let firstPassTone: Tone = "neutral";
+  if (firstPass !== undefined && q.reviewed_tickets >= MIN_TONED_SAMPLE) {
+    if (firstPass >= 70) firstPassTone = "good";
+    else if (firstPass < 50) firstPassTone = "bad";
   }
   const timeouts = percent(e.timeout_tickets, e.landed_tickets);
   return [
@@ -106,10 +96,10 @@ export function kpis(r: InsightsReport): Kpi[] {
       tone: cycleTone,
     },
     {
-      label: "First-pass LGTM",
-      value: percentText(lgtm),
-      caption: `${e.first_pass_lgtm_tickets}/${e.landed_tickets} landed`,
-      tone: lgtmTone,
+      label: "First pass",
+      value: percentText(firstPass),
+      caption: `${q.first_pass_tickets}/${q.reviewed_tickets} reviewed · ${q.not_reviewed_tickets} not reviewed`,
+      tone: firstPassTone,
     },
     {
       label: "Timed out",
@@ -315,38 +305,6 @@ export function stages(r: InsightsReport): Stage[] {
   }));
 }
 
-export type Review = {
-  caption: string;
-  segments: { label: string; count: number; text: string; color: string }[];
-};
-
-/**
- * Auto-review round outcomes as one 100% bar, timeouts apart from other
- * errors, leaving out outcomes with no rounds; null without rounds.
- */
-export function review(r: InsightsReport): Review | null {
-  const q = r.quality_loop;
-  if (q.auto_review_rounds <= 0) return null;
-  return {
-    caption: `${q.auto_review_rounds} rounds`,
-    segments: (
-      [
-        ["LGTM", q.auto_review_lgtm],
-        ["Changes needed", q.auto_review_changes_needed],
-        ["Timed out", q.auto_review_timeouts],
-        ["Error", Math.max(0, q.auto_review_errors - q.auto_review_timeouts)],
-      ] as const
-    )
-      .filter(([, count]) => count > 0)
-      .map(([label, count]) => ({
-        label,
-        count,
-        text: `${label} ${count} · ${percentText(percent(count, q.auto_review_rounds))}`,
-        color: REVIEW_COLORS[label] ?? "",
-      })),
-  };
-}
-
 export type Quota = {
   label: string;
   used: number;
@@ -432,15 +390,10 @@ export function layoutColumns(width: number): { kpi: number; chart: number } {
   return width >= NARROW_WIDTH ? { kpi: 4, chart: 2 } : { kpi: 2, chart: 1 };
 }
 
-/** Nothing finished, reviewed, landed or reported: show one message. */
+/** Nothing finished, landed or reported: show one message. */
 export function reportIsEmpty(r: InsightsReport): boolean {
   return (
-    r.throughput.done_tickets === 0 &&
-    r.efficiency.landed_tickets === 0 &&
-    r.quality_loop.auto_review_rounds === 0 &&
-    quota(r).length === 0 &&
-    harnessQualityRows(r).length === 0 &&
-    versionControlRows(r).length === 0
+    r.throughput.done_tickets === 0 && r.efficiency.landed_tickets === 0 && quota(r).length === 0
   );
 }
 
@@ -449,421 +402,73 @@ export function harnessColors(r: InsightsReport): Map<string, string> {
   return new Map(harnessDonut(r).slices.map((s) => [s.id, s.color]));
 }
 
-type HarnessQualityBucket = {
-  tickets: number;
-  review_churn: number;
-  churned_tickets: number;
-  first_pass_tickets: number;
-  first_pass_rate: number | null;
-  text: string;
-};
+/** Groups with fewer landed tickets than this are greyed. */
+const SMALL_GROUP = 5;
 
-export type HarnessQualityRow = {
-  id: string;
-  harness: string;
-  model: string;
-  label: string;
-  depth: number;
-  small_sample: boolean;
-  landed: number;
-  abandoned: number;
-  reopened: number;
-  review_churn: number;
-  churned: number;
-  first_pass_count: number;
-  first_pass_rate: number | null;
-  first_pass_text: string;
-  post_land_defects: number | null;
-  time_to_land_seconds: number | null;
-  time_to_land_n: number;
-  time_to_land_text: string;
-  active_seconds: number | null;
-  active_n: number;
-  active_text: string;
-  tokens_per_landed_ticket: number | null;
-  token_tickets: number;
-  token_coverage: number | null;
-  tokens_text: string;
-  median_diff_lines: number | null;
-  median_diff_files: number | null;
-  diff_size_tickets: number;
-  size_text: string;
-  churn_by_size: {
-    small: HarnessQualityBucket;
-    medium: HarnessQualityBucket;
-    large: HarnessQualityBucket;
-  };
-  churn_by_size_text: string;
-};
+/** The quality table's columns: header and what it means. */
+export const QUALITY_COLUMNS = [
+  ["Model", "The model that did the work"],
+  ["Landed", "Landed tickets"],
+  ["First pass", "Reviewed tickets that were never sent back"],
+  ["Sent back", "Reviews that asked for changes"],
+  [
+    "Follow-up fix",
+    "Tickets where another ticket's fix commit changed at least 5 of their lines within 7 days. So far: landed less than 7 days ago",
+  ],
+  ["Reviewed by", "Reviewer and number of reviews"],
+] as const;
 
-function formatTokenCount(n: number): string {
-  if (!Number.isFinite(n) || n < 0) return "—";
-  if (n >= 1_000_000) {
-    const scaled = Math.round(n / 10_000);
-    return `${Math.floor(scaled / 100)}.${String(scaled % 100).padStart(2, "0")}M`;
+export type QualityRow = { small: boolean; cells: string[] };
+export type QualityTable = { rows: QualityRow[]; note: string };
+
+function rateText(n: number, of: number): string {
+  return `${percentText(percent(n, of))} (${n}/${of})`;
+}
+
+function qualityRow(label: string, c: InsightsQualityCounts): QualityRow {
+  const reviewed = c.reviewed_tickets > 0;
+  const fixes: string[] = [];
+  if (c.follow_up_tickets > 0) fixes.push(rateText(c.follow_up_fixed_tickets, c.follow_up_tickets));
+  if (c.follow_up_open_tickets > 0) {
+    fixes.push(`${c.follow_up_open_fixed_tickets}/${c.follow_up_open_tickets} so far`);
   }
-  if (n >= 1000) {
-    const scaled = Math.round(n / 100);
-    return `${Math.floor(scaled / 10)}.${scaled % 10}K`;
-  }
-  return String(Math.round(n));
-}
-
-function qualityBucket(raw: InsightsHarnessChurnBucket): HarnessQualityBucket {
-  const tickets = raw.tickets;
-  const firstPass = raw.first_pass_tickets;
   return {
-    tickets,
-    review_churn: raw.review_churn,
-    churned_tickets: raw.churned_tickets,
-    first_pass_tickets: firstPass,
-    first_pass_rate: tickets > 0 ? firstPass / tickets : null,
-    text: `${countWord(tickets, "ticket", "tickets")}, ${countWord(raw.review_churn, "send-back", "send-backs")}`,
+    small: c.landed_tickets < SMALL_GROUP,
+    cells: [
+      label,
+      String(c.landed_tickets),
+      reviewed ? rateText(c.first_pass_tickets, c.reviewed_tickets) : "not reviewed",
+      reviewed ? String(c.send_backs) : "—",
+      fixes.join(", ") || "unknown",
+      c.reviewers.map((v) => `${v.reviewer || "unknown model"} ${v.reviews}`).join(", ") || "—",
+    ],
   };
 }
 
-function qualityRow(
-  raw: InsightsHarnessQualityRow,
-  observedModel: string,
-  depth: number,
-): HarnessQualityRow {
-  const harness = raw.harness;
-  const model = depth === 0 ? "" : observedModel;
-  const harnessLabel =
-    harness === MIXED || harness === UNKNOWN ? harness : harnessShortLabel(harness, harness);
-  const label = depth === 0 ? harnessLabel : model;
-  const landed = raw.landed_tickets;
-  const firstPass = raw.first_pass_tickets;
-  const firstPassRate = landed > 0 ? firstPass / landed : null;
-  const firstPassText = landed > 0 ? `${Math.round((100 * firstPass) / landed)}%` : "—";
-  const durationText = (seconds: number | null | undefined) =>
-    seconds == null ? "—" : formatHumanDuration(seconds);
-  const timeSeconds = raw.median_time_to_land_seconds ?? null;
-  const activeSeconds = raw.median_active_seconds ?? null;
-  const tokensPer = raw.tokens_per_landed_ticket ?? null;
-  const tokensText = tokensPer == null ? "—" : formatTokenCount(tokensPer);
-  const lines = raw.median_diff_lines ?? null;
-  const files = raw.median_diff_files ?? null;
-  const roundedLines = lines == null ? 0 : Math.round(lines);
-  const roundedFiles = Math.round(files ?? 0);
-  const sizeText =
-    lines == null
-      ? "—"
-      : `${countWord(roundedLines, "line", "lines")} / ${countWord(roundedFiles, "file", "files")}`;
-  const small = qualityBucket(raw.churn_by_size.small);
-  const medium = qualityBucket(raw.churn_by_size.medium);
-  const large = qualityBucket(raw.churn_by_size.large);
-  const sizeParts = (
-    [
-      ["S", small],
-      ["M", medium],
-      ["L", large],
-    ] as const
-  )
-    .filter(([, b]) => b.tickets > 0 || b.review_churn > 0)
-    .map(([name, b]) => `${name} ${b.text}`);
-  const churnBySizeText = sizeParts.length > 0 ? sizeParts.join(" · ") : "—";
-  return {
-    id: depth === 0 ? harness : `${harness}/${model}`,
-    harness,
-    model,
-    label,
-    depth,
-    small_sample: raw.small_sample,
-    landed,
-    abandoned: raw.abandoned_tickets,
-    reopened: raw.reopened_tickets,
-    review_churn: raw.review_churn,
-    churned: raw.churned_tickets,
-    first_pass_count: firstPass,
-    first_pass_rate: firstPassRate,
-    first_pass_text: firstPassText,
-    post_land_defects: raw.post_land_defects,
-    time_to_land_seconds: timeSeconds,
-    time_to_land_n: raw.time_to_land_tickets,
-    time_to_land_text: durationText(timeSeconds),
-    active_seconds: activeSeconds,
-    active_n: raw.active_time_tickets,
-    active_text: durationText(activeSeconds),
-    tokens_per_landed_ticket: tokensPer,
-    token_tickets: raw.token_tickets,
-    token_coverage: raw.token_coverage ?? null,
-    tokens_text: tokensText,
-    median_diff_lines: lines,
-    median_diff_files: files,
-    diff_size_tickets: raw.diff_size_tickets,
-    size_text: sizeText,
-    churn_by_size: { small, medium, large },
-    churn_by_size_text: churnBySizeText,
-  };
-}
-
-function qualityRowIsZero(raw: InsightsHarnessQualityRow): boolean {
-  const b = raw.churn_by_size;
-  return (
-    raw.landed_tickets === 0 &&
-    raw.abandoned_tickets === 0 &&
-    raw.reopened_tickets === 0 &&
-    raw.review_churn === 0 &&
-    raw.churned_tickets === 0 &&
-    raw.first_pass_tickets === 0 &&
-    raw.post_land_defects == null &&
-    raw.time_to_land_tickets === 0 &&
-    raw.median_time_to_land_seconds == null &&
-    raw.active_time_tickets === 0 &&
-    raw.median_active_seconds == null &&
-    raw.token_tickets === 0 &&
-    raw.tokens_per_landed_ticket == null &&
-    raw.diff_size_tickets === 0 &&
-    raw.median_diff_lines == null &&
-    [b.small, b.medium, b.large].every(
-      (x) => x.tickets === 0 && x.review_churn === 0 && x.churned_tickets === 0,
-    )
-  );
-}
-
-/** Per-harness rows with nested known-model rows, in server order. */
-export function harnessQualityRows(r: InsightsReport): HarnessQualityRow[] {
-  const rows: HarnessQualityRow[] = [];
-  for (const h of r.harness_quality.harnesses) {
-    if (qualityRowIsZero(h)) continue;
-    rows.push(qualityRow(h, "", 0));
-    for (const m of h.models ?? []) {
-      if (qualityRowIsZero(m)) continue;
-      rows.push(qualityRow(m, m.observed_model || "Unknown", 1));
+function modelLabel(m: InsightsModelQuality): string {
+  switch (m.attribution) {
+    case "observed":
+      return m.model;
+    case "requested":
+      return `${m.model} (requested)`;
+    case "mixed":
+      return "Several models";
+    default: {
+      const harnesses = m.harnesses.map((h) => harnessShortLabel(h)).join(", ");
+      return harnesses ? `Unknown (${harnesses})` : "Unknown";
     }
   }
-  return rows;
 }
 
-/** Churn cell text with its units spelled out. */
-export function qualityChurnText(row: HarnessQualityRow): string {
-  return `${countWord(row.review_churn, "send-back", "send-backs")} · ${countWord(row.churned, "ticket", "tickets")}`;
-}
-
-export type HarnessQualitySortKey =
-  | "label"
-  | "landed"
-  | "abandoned"
-  | "churn"
-  | "first_pass"
-  | "time"
-  | "active"
-  | "size"
-  | "size_churn"
-  | "tokens"
-  | "defects";
-
-export type SortDir = "asc" | "desc";
-
-type QualitySortValue = string | number | [number, number] | null;
-
-function compareQualitySortValues(
-  a: string | number | [number, number],
-  b: string | number | [number, number],
-): number {
-  if (Array.isArray(a) && Array.isArray(b)) {
-    return a[0] !== b[0] ? a[0] - b[0] : a[1] - b[1];
-  }
-  if (typeof a === "number" && typeof b === "number") return a - b;
-  return String(a).localeCompare(String(b));
-}
-
-function qualitySortValue(row: HarnessQualityRow, key: HarnessQualitySortKey): QualitySortValue {
-  switch (key) {
-    case "label":
-      return row.label.toLowerCase();
-    case "landed":
-      return row.landed;
-    case "abandoned":
-      return [row.abandoned, row.reopened];
-    case "churn":
-      return [row.review_churn, row.churned];
-    case "first_pass":
-      return row.first_pass_rate;
-    case "time":
-      return row.time_to_land_seconds;
-    case "active":
-      return row.active_seconds;
-    case "size":
-      return row.median_diff_lines;
-    case "size_churn":
-      return [
-        row.churn_by_size.small.review_churn +
-          row.churn_by_size.medium.review_churn +
-          row.churn_by_size.large.review_churn,
-        row.churn_by_size.small.tickets +
-          row.churn_by_size.medium.tickets +
-          row.churn_by_size.large.tickets,
-      ];
-    case "tokens":
-      return row.tokens_per_landed_ticket;
-    case "defects":
-      return row.post_land_defects;
-  }
-}
-
-/**
- * Sorts comparison rows by one metric. Unknown values (dash) always sink to
- * the end in both directions, so a missing sample never tops a "worst" sort.
- */
-function compareQualityRows(
-  a: HarnessQualityRow,
-  b: HarnessQualityRow,
-  key: HarnessQualitySortKey,
-  dir: SortDir,
-): number {
-  const av = qualitySortValue(a, key);
-  const bv = qualitySortValue(b, key);
-  if (av == null || bv == null) {
-    if (av == null && bv == null) return 0;
-    return av == null ? 1 : -1;
-  }
-  const order = compareQualitySortValues(av, bv);
-  return dir === "asc" ? order : -order;
-}
-
-/**
- * Sorts parent harness rows by one metric while keeping each harness's
- * nested model rows adjacent; models sort among themselves by the same
- * metric. Unknown values (dash) always sink to the end in both directions.
- */
-export function sortHarnessQualityRows(
-  rows: HarnessQualityRow[],
-  key: HarnessQualitySortKey,
-  dir: SortDir,
-): HarnessQualityRow[] {
-  const groups: HarnessQualityRow[][] = [];
-  for (const row of rows) {
-    if (row.depth === 0 || groups.length === 0) {
-      groups.push([row]);
-    } else {
-      groups[groups.length - 1]!.push(row);
-    }
-  }
-  for (const group of groups) {
-    const [parent, ...models] = group;
-    models.sort((a, b) => compareQualityRows(a, b, key, dir));
-    group.splice(0, group.length, parent!, ...models);
-  }
-  groups.sort((a, b) => compareQualityRows(a[0]!, b[0]!, key, dir));
-  return groups.flat();
-}
-
-export type VersionControlRow = {
-  id: string;
-  harness: string;
-  model: string;
-  label: string;
-  depth: number;
-  small_sample: boolean;
-  landed_tickets: number;
-  commits: number;
-  files: number;
-  lines_added: number;
-  lines_removed: number;
-  test_lines_added: number;
-  test_lines_removed: number;
-  non_test_lines_added: number;
-  non_test_lines_removed: number;
-  lines_text: string;
-  rework_rate: number | null;
-  rework_text: string;
-  follow_up_tickets: number;
-  follow_up_rate: number | null;
-  follow_up_text: string;
-  change_size_tickets: number;
-  median_change_lines: number | null;
-  median_change_files: number | null;
-  size_text: string;
-};
-
-function versionControlRow(
-  raw: InsightsVersionControlRow,
-  observedModel: string,
-  depth: number,
-): VersionControlRow {
-  const harness = raw.harness;
-  const model = depth === 0 ? "" : observedModel;
-  const harnessLabel =
-    harness === MIXED || harness === UNKNOWN ? harness : harnessShortLabel(harness, harness);
-  const label = depth === 0 ? harnessLabel : model;
-  const added = raw.lines_added;
-  const removed = raw.lines_removed;
-  const testAdded = raw.test_lines_added;
-  const testRemoved = raw.test_lines_removed;
-  const rate = raw.rework_rate ?? null;
-  const reworkText =
-    rate == null
-      ? "—"
-      : `${Math.round(rate * 100)}% · ${raw.reworked_lines}/${raw.rework_added_lines}`;
-  const followRate = raw.follow_up_fix_rate ?? null;
-  const followText =
-    followRate == null
-      ? "—"
-      : `${Math.round(followRate * 100)}% · ${raw.follow_up_fix_tickets}/${raw.landed_tickets}`;
-  const lines = raw.median_change_lines ?? null;
-  const files = raw.median_change_files ?? null;
-  const roundedLines = lines == null ? 0 : Math.round(lines);
-  const roundedFiles = Math.round(files ?? 0);
-  const sizeText =
-    lines == null
-      ? "—"
-      : `${countWord(roundedLines, "line", "lines")} / ${countWord(roundedFiles, "file", "files")} · ${countWord(raw.change_size_tickets, "ticket", "tickets")}`;
+/** One row per model that did the work, then all of them; null without landed tickets. */
+export function qualityTable(r: InsightsReport): QualityTable | null {
+  const q = r.quality;
+  if (q.landed_tickets === 0) return null;
+  const since = q.director_reviews_since?.slice(0, 10);
   return {
-    id: depth === 0 ? harness : `${harness}/${model}`,
-    harness,
-    model,
-    label,
-    depth,
-    small_sample: raw.small_sample,
-    landed_tickets: raw.landed_tickets,
-    commits: raw.landed_commits,
-    files: raw.files_touched,
-    lines_added: added,
-    lines_removed: removed,
-    test_lines_added: testAdded,
-    test_lines_removed: testRemoved,
-    non_test_lines_added: raw.non_test_lines_added,
-    non_test_lines_removed: raw.non_test_lines_removed,
-    lines_text: `+${added}/-${removed} · non-test +${raw.non_test_lines_added}/-${raw.non_test_lines_removed} · test +${testAdded}/-${testRemoved}`,
-    rework_rate: rate,
-    rework_text: reworkText,
-    follow_up_tickets: raw.follow_up_fix_tickets,
-    follow_up_rate: followRate,
-    follow_up_text: followText,
-    change_size_tickets: raw.change_size_tickets,
-    median_change_lines: lines,
-    median_change_files: files,
-    size_text: sizeText,
+    rows: [...q.models.map((m) => qualityRow(modelLabel(m), m)), qualityRow("All", q)],
+    note: since ? `Director reviews count from ${since}.` : "",
   };
-}
-
-function versionControlRowIsZero(raw: InsightsVersionControlRow): boolean {
-  return (
-    raw.landed_commits === 0 &&
-    raw.landed_tickets === 0 &&
-    raw.files_touched === 0 &&
-    raw.lines_added === 0 &&
-    raw.lines_removed === 0 &&
-    raw.reworked_lines === 0 &&
-    raw.follow_up_fix_tickets === 0 &&
-    raw.change_size_tickets === 0
-  );
-}
-
-/** Per-harness version-control rows with nested observed-model rows, in server order. */
-export function versionControlRows(r: InsightsReport): VersionControlRow[] {
-  const rows: VersionControlRow[] = [];
-  for (const h of r.version_control.harnesses) {
-    if (versionControlRowIsZero(h)) continue;
-    rows.push(versionControlRow(h, "", 0));
-    for (const m of h.models ?? []) {
-      if (versionControlRowIsZero(m)) continue;
-      rows.push(versionControlRow(m, m.observed_model || "Unknown", 1));
-    }
-  }
-  return rows;
 }
 
 /** Plain message in place of dash-only landed-ticket tables. */

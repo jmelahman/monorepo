@@ -1,12 +1,12 @@
-//! Pure derivations behind the Insights page: the five headline numbers and
-//! the data of its five charts. The web client mirrors this module in
+//! Pure derivations behind the Insights page: the four headline numbers and
+//! the data of its charts and quality table. The web client mirrors this module in
 //! `web/src/components/insights/insightsModel.ts`; both are tested against
 //! `tests/fixtures/insights-redesign.json` so ordering, colors, rounding and
 //! legend text stay identical.
 
 use crate::api::{
-    format_human_duration, harness_short_label, InsightsHarnessChurnBucket,
-    InsightsHarnessQualityRow, InsightsResponse, InsightsVersionControlRow,
+    format_human_duration, harness_short_label, InsightsModelQuality, InsightsQualityCounts,
+    InsightsResponse,
 };
 use crate::ticket_view::parse_rfc3339_unix;
 use serde::Serialize;
@@ -95,10 +95,11 @@ pub fn kpis(resp: &InsightsResponse) -> Vec<Kpi> {
         Some(s) if t.doing_to_done_tickets >= MIN_TONED_SAMPLE && s > 3600.0 => Tone::Bad,
         _ => Tone::Neutral,
     };
-    let lgtm = percent(e.first_pass_lgtm_tickets, e.landed_tickets);
-    let lgtm_tone = match lgtm {
-        Some(p) if e.landed_tickets >= MIN_TONED_SAMPLE && p >= 70.0 => Tone::Good,
-        Some(p) if e.landed_tickets >= MIN_TONED_SAMPLE && p < 50.0 => Tone::Bad,
+    let q = &resp.quality.counts;
+    let first_pass = percent(q.first_pass_tickets, q.reviewed_tickets);
+    let first_pass_tone = match first_pass {
+        Some(p) if q.reviewed_tickets >= MIN_TONED_SAMPLE && p >= 70.0 => Tone::Good,
+        Some(p) if q.reviewed_tickets >= MIN_TONED_SAMPLE && p < 50.0 => Tone::Bad,
         _ => Tone::Neutral,
     };
     let timeouts = percent(e.timeout_tickets, e.landed_tickets);
@@ -121,10 +122,13 @@ pub fn kpis(resp: &InsightsResponse) -> Vec<Kpi> {
             tone: cycle_tone,
         },
         Kpi {
-            label: "First-pass LGTM",
-            value: percent_text(lgtm),
-            caption: format!("{}/{} landed", e.first_pass_lgtm_tickets, e.landed_tickets),
-            tone: lgtm_tone,
+            label: "First pass",
+            value: percent_text(first_pass),
+            caption: format!(
+                "{}/{} reviewed · {} not reviewed",
+                q.first_pass_tickets, q.reviewed_tickets, q.not_reviewed_tickets
+            ),
+            tone: first_pass_tone,
         },
         Kpi {
             label: "Timed out",
@@ -415,55 +419,6 @@ pub fn stages(resp: &InsightsResponse) -> Vec<Stage> {
 }
 
 #[derive(Clone, Debug, PartialEq)]
-pub struct ReviewSegment {
-    pub label: &'static str,
-    pub count: i64,
-    pub text: String,
-    pub color: &'static str,
-}
-
-#[derive(Clone, Debug, PartialEq)]
-pub struct Review {
-    pub caption: String,
-    pub segments: Vec<ReviewSegment>,
-}
-
-/// Auto-review round outcomes as one 100% bar, timeouts apart from other
-/// errors, leaving out outcomes with no rounds; None without rounds.
-pub fn review(resp: &InsightsResponse) -> Option<Review> {
-    let q = &resp.quality_loop;
-    if q.auto_review_rounds <= 0 {
-        return None;
-    }
-    let segments = [
-        ("LGTM", q.auto_review_lgtm, "#3fb68b"),
-        ("Changes needed", q.auto_review_changes_needed, "#f2a541"),
-        ("Timed out", q.auto_review_timeouts, "#c774e8"),
-        (
-            "Error",
-            (q.auto_review_errors - q.auto_review_timeouts).max(0),
-            "#e5646e",
-        ),
-    ]
-    .into_iter()
-    .filter(|&(_, count, _)| count > 0)
-    .map(|(label, count, color)| ReviewSegment {
-        label,
-        count,
-        text: format!(
-            "{label} {count} · {}",
-            percent_text(percent(count, q.auto_review_rounds))
-        ),
-        color,
-    })
-    .collect();
-    Some(Review {
-        caption: format!("{} rounds", q.auto_review_rounds),
-        segments,
-    })
-}
-
-#[derive(Clone, Debug, PartialEq)]
 pub struct Quota {
     pub label: String,
     pub used: f64,
@@ -556,586 +511,115 @@ pub fn quota(resp: &InsightsResponse) -> Vec<Quota> {
         .collect()
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize)]
-pub struct HarnessQualityBucket {
-    pub tickets: i64,
-    pub review_churn: i64,
-    pub churned_tickets: i64,
-    pub first_pass_tickets: i64,
-    pub first_pass_rate: Option<f64>,
-    pub text: String,
-}
+/// Groups with fewer landed tickets than this are greyed.
+const SMALL_GROUP: i64 = 5;
+
+/// The quality table's columns: header and what it means.
+pub const QUALITY_COLUMNS: [(&str, &str); 6] = [
+    ("Model", "The model that did the work"),
+    ("Landed", "Landed tickets"),
+    ("First pass", "Reviewed tickets that were never sent back"),
+    ("Sent back", "Reviews that asked for changes"),
+    (
+        "Follow-up fix",
+        "Tickets where another ticket's fix commit changed at least 5 of their lines within 7 days. So far: landed less than 7 days ago",
+    ),
+    ("Reviewed by", "Reviewer and number of reviews"),
+];
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
-pub struct HarnessQualityBuckets {
-    pub small: HarnessQualityBucket,
-    pub medium: HarnessQualityBucket,
-    pub large: HarnessQualityBucket,
+pub struct QualityRow {
+    pub small: bool,
+    pub cells: [String; 6],
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
-pub struct HarnessQualityRow {
-    pub id: String,
-    pub harness: String,
-    pub model: String,
-    pub label: String,
-    pub depth: i32,
-    pub small_sample: bool,
-    pub landed: i64,
-    pub abandoned: i64,
-    pub reopened: i64,
-    pub review_churn: i64,
-    pub churned: i64,
-    pub first_pass_count: i64,
-    pub first_pass_rate: Option<f64>,
-    pub first_pass_text: String,
-    pub post_land_defects: Option<i64>,
-    pub time_to_land_seconds: Option<f64>,
-    pub time_to_land_n: i64,
-    pub time_to_land_text: String,
-    pub active_seconds: Option<f64>,
-    pub active_n: i64,
-    pub active_text: String,
-    pub tokens_per_landed_ticket: Option<f64>,
-    pub token_tickets: i64,
-    pub token_coverage: Option<f64>,
-    pub tokens_text: String,
-    pub median_diff_lines: Option<f64>,
-    pub median_diff_files: Option<f64>,
-    pub diff_size_tickets: i64,
-    pub size_text: String,
-    pub churn_by_size: HarnessQualityBuckets,
-    pub churn_by_size_text: String,
+pub struct QualityTable {
+    pub rows: Vec<QualityRow>,
+    pub note: String,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum QualitySortKey {
-    Label,
-    Landed,
-    Abandoned,
-    Churn,
-    FirstPass,
-    TimeToLand,
-    Active,
-    Size,
-    SizeChurn,
-    Tokens,
-    Defects,
+fn rate_text(n: i64, of: i64) -> String {
+    format!("{} ({n}/{of})", percent_text(percent(n, of)))
 }
 
-impl QualitySortKey {
-    pub const ALL: [QualitySortKey; 11] = [
-        QualitySortKey::Label,
-        QualitySortKey::Landed,
-        QualitySortKey::Abandoned,
-        QualitySortKey::Churn,
-        QualitySortKey::FirstPass,
-        QualitySortKey::TimeToLand,
-        QualitySortKey::Active,
-        QualitySortKey::Size,
-        QualitySortKey::SizeChurn,
-        QualitySortKey::Tokens,
-        QualitySortKey::Defects,
-    ];
-
-    pub fn label(self) -> &'static str {
-        match self {
-            QualitySortKey::Label => "Harness / model",
-            QualitySortKey::Landed => "Landed",
-            QualitySortKey::Abandoned => "Abandoned / Reopened",
-            QualitySortKey::Churn => "Churn",
-            QualitySortKey::FirstPass => "First-pass",
-            QualitySortKey::TimeToLand => "Time to land",
-            QualitySortKey::Active => "Active",
-            QualitySortKey::Size => "Size / ticket",
-            QualitySortKey::SizeChurn => "Churn by size",
-            QualitySortKey::Tokens => "Tokens / landed",
-            QualitySortKey::Defects => "Post-land defects",
-        }
-    }
-
-    pub fn title(self) -> &'static str {
-        match self {
-            QualitySortKey::Label => "Harness, with known observed models nested underneath",
-            QualitySortKey::Landed => "Landed tickets in the window",
-            QualitySortKey::Abandoned => {
-                "Archived after work started without landing / landed then moved out of Done"
-            }
-            QualitySortKey::Churn => {
-                "Send-backs (auto-review CHANGES NEEDED + director send-backs) · churned tickets"
-            }
-            QualitySortKey::FirstPass => "Landed with zero send-backs",
-            QualitySortKey::TimeToLand => "First dispatch or Doing start to landing, median",
-            QualitySortKey::Active => {
-                "Median observed worker turn time; unavailable without turn evidence"
-            }
-            QualitySortKey::Size => "Median landed diff lines / files",
-            QualitySortKey::SizeChurn => "S ≤100 lines · M ≤500 · L >500: tickets and send-backs",
-            QualitySortKey::Tokens => "Known turn tokens per landed ticket · covered tickets",
-            QualitySortKey::Defects => "Not tracked yet; shown as — rather than guessed",
-        }
-    }
-
-    pub fn default_desc(self) -> bool {
-        !matches!(
-            self,
-            QualitySortKey::Label
-                | QualitySortKey::TimeToLand
-                | QualitySortKey::Active
-                | QualitySortKey::Size
-        )
-    }
-}
-
-fn opt_f64_order(a: Option<f64>, b: Option<f64>, desc: bool) -> std::cmp::Ordering {
-    use std::cmp::Ordering;
-    match (a, b) {
-        (None, None) => Ordering::Equal,
-        (None, Some(_)) => Ordering::Greater,
-        (Some(_), None) => Ordering::Less,
-        (Some(x), Some(y)) => {
-            let ord = x.partial_cmp(&y).unwrap_or(Ordering::Equal);
-            if desc {
-                ord.reverse()
-            } else {
-                ord
-            }
-        }
-    }
-}
-
-fn opt_i64_order(a: Option<i64>, b: Option<i64>, desc: bool) -> std::cmp::Ordering {
-    use std::cmp::Ordering;
-    match (a, b) {
-        (None, None) => Ordering::Equal,
-        (None, Some(_)) => Ordering::Greater,
-        (Some(_), None) => Ordering::Less,
-        (Some(x), Some(y)) => {
-            if desc {
-                y.cmp(&x)
-            } else {
-                x.cmp(&y)
-            }
-        }
-    }
-}
-
-fn scalar_order<T: Ord>(a: T, b: T, desc: bool) -> std::cmp::Ordering {
-    if desc {
-        b.cmp(&a)
-    } else {
-        a.cmp(&b)
-    }
-}
-
-fn compare_quality_rows(
-    a: &HarnessQualityRow,
-    b: &HarnessQualityRow,
-    key: QualitySortKey,
-    desc: bool,
-) -> std::cmp::Ordering {
-    use std::cmp::Ordering;
-    match key {
-        QualitySortKey::Label => scalar_order(a.label.to_lowercase(), b.label.to_lowercase(), desc),
-        QualitySortKey::Landed => scalar_order(a.landed, b.landed, desc),
-        QualitySortKey::Abandoned => {
-            match (a.abandoned, a.reopened).cmp(&(b.abandoned, b.reopened)) {
-                Ordering::Equal => Ordering::Equal,
-                other => {
-                    if desc {
-                        other.reverse()
-                    } else {
-                        other
-                    }
-                }
-            }
-        }
-        QualitySortKey::Churn => {
-            match (a.review_churn, a.churned).cmp(&(b.review_churn, b.churned)) {
-                Ordering::Equal => Ordering::Equal,
-                other => {
-                    if desc {
-                        other.reverse()
-                    } else {
-                        other
-                    }
-                }
-            }
-        }
-        QualitySortKey::FirstPass => opt_f64_order(a.first_pass_rate, b.first_pass_rate, desc),
-        QualitySortKey::TimeToLand => {
-            opt_f64_order(a.time_to_land_seconds, b.time_to_land_seconds, desc)
-        }
-        QualitySortKey::Active => opt_f64_order(a.active_seconds, b.active_seconds, desc),
-        QualitySortKey::Size => opt_f64_order(a.median_diff_lines, b.median_diff_lines, desc),
-        QualitySortKey::SizeChurn => {
-            let totals = |r: &HarnessQualityRow| {
-                let b = &r.churn_by_size;
-                (
-                    b.small.review_churn + b.medium.review_churn + b.large.review_churn,
-                    b.small.tickets + b.medium.tickets + b.large.tickets,
-                )
-            };
-            scalar_order(totals(a), totals(b), desc)
-        }
-        QualitySortKey::Tokens => {
-            opt_f64_order(a.tokens_per_landed_ticket, b.tokens_per_landed_ticket, desc)
-        }
-        QualitySortKey::Defects => opt_i64_order(a.post_land_defects, b.post_land_defects, desc),
-    }
-}
-
-/// Sorts parent harness rows by one metric, keeping each harness's nested
-/// model rows adjacent and sorted among themselves by the same metric.
-pub fn sort_harness_quality_rows(rows: &mut [HarnessQualityRow], key: QualitySortKey, desc: bool) {
-    let mut groups: Vec<Vec<HarnessQualityRow>> = Vec::new();
-    for row in rows.iter().cloned() {
-        if row.depth == 0 || groups.is_empty() {
-            groups.push(vec![row]);
-        } else if let Some(group) = groups.last_mut() {
-            group.push(row);
-        }
-    }
-    for group in &mut groups {
-        if group.len() > 1 {
-            group[1..].sort_by(|a, b| compare_quality_rows(a, b, key, desc));
-        }
-    }
-    groups.sort_by(|a, b| compare_quality_rows(&a[0], &b[0], key, desc));
-    for (slot, row) in rows.iter_mut().zip(groups.into_iter().flatten()) {
-        *slot = row;
-    }
-}
-
-pub fn format_token_count(n: f64) -> String {
-    if !n.is_finite() || n < 0.0 {
-        return "—".to_string();
-    }
-    if n >= 1_000_000.0 {
-        let scaled = (n / 10_000.0).round() as i64;
-        format!("{}.{:02}M", scaled / 100, scaled % 100)
-    } else if n >= 1000.0 {
-        let scaled = (n / 100.0).round() as i64;
-        format!("{}.{}K", scaled / 10, scaled % 10)
-    } else {
-        format!("{}", n.round() as i64)
-    }
-}
-
-fn quality_bucket(raw: &InsightsHarnessChurnBucket) -> HarnessQualityBucket {
-    let tickets = raw.tickets;
-    let first_pass = raw.first_pass_tickets;
-    HarnessQualityBucket {
-        tickets,
-        review_churn: raw.review_churn,
-        churned_tickets: raw.churned_tickets,
-        first_pass_tickets: first_pass,
-        first_pass_rate: (tickets > 0).then(|| first_pass as f64 / tickets as f64),
-        text: format!(
-            "{}, {}",
-            count_word(tickets, "ticket", "tickets"),
-            count_word(raw.review_churn, "send-back", "send-backs")
-        ),
-    }
-}
-
-fn duration_text(seconds: Option<f64>) -> String {
-    seconds.map_or("—".to_string(), format_human_duration)
-}
-
-fn quality_row(
-    raw: &InsightsHarnessQualityRow,
-    observed_model: &str,
-    depth: i32,
-) -> HarnessQualityRow {
-    let harness = raw.harness.as_str();
-    let model = if depth == 0 { "" } else { observed_model };
-    let label = if depth == 0 {
-        if harness == MIXED || harness == UNKNOWN {
-            harness.to_string()
+fn quality_row(label: String, c: &InsightsQualityCounts) -> QualityRow {
+    let or = |text: String, fallback: &str| {
+        if text.is_empty() {
+            fallback.to_string()
         } else {
-            harness_short_label(harness, harness)
+            text
         }
-    } else {
-        model.to_string()
     };
-    let landed = raw.landed_tickets;
-    let first_pass = raw.first_pass_tickets;
-    let first_pass_rate = (landed > 0).then(|| first_pass as f64 / landed as f64);
-    let first_pass_text = if landed > 0 {
-        format!(
-            "{}%",
-            ((100.0 * first_pass as f64) / landed as f64).round() as i64
+    let (first_pass, sent_back) = if c.reviewed_tickets > 0 {
+        (
+            rate_text(c.first_pass_tickets, c.reviewed_tickets),
+            c.send_backs.to_string(),
         )
     } else {
-        "—".to_string()
+        ("not reviewed".to_string(), "—".to_string())
     };
-    let time_seconds = raw.median_time_to_land_seconds;
-    let active_seconds = raw.median_active_seconds;
-    let tokens_per = raw.tokens_per_landed_ticket;
-    let tokens_text = tokens_per.map_or("—".to_string(), format_token_count);
-    let lines = raw.median_diff_lines;
-    let files = raw.median_diff_files;
-    let size_text = lines.map_or("—".to_string(), |l| {
-        format!(
-            "{} / {}",
-            count_word(l.round() as i64, "line", "lines"),
-            count_word(files.unwrap_or(0.0).round() as i64, "file", "files")
-        )
-    });
-    let small = quality_bucket(&raw.churn_by_size.small);
-    let medium = quality_bucket(&raw.churn_by_size.medium);
-    let large = quality_bucket(&raw.churn_by_size.large);
-    let size_parts: Vec<String> = [("S", &small), ("M", &medium), ("L", &large)]
-        .into_iter()
-        .filter(|(_, b)| b.tickets > 0 || b.review_churn > 0)
-        .map(|(name, b)| format!("{name} {}", b.text))
+    let mut fixes = Vec::new();
+    if c.follow_up_tickets > 0 {
+        fixes.push(rate_text(c.follow_up_fixed_tickets, c.follow_up_tickets));
+    }
+    if c.follow_up_open_tickets > 0 {
+        fixes.push(format!(
+            "{}/{} so far",
+            c.follow_up_open_fixed_tickets, c.follow_up_open_tickets
+        ));
+    }
+    let reviewers: Vec<String> = c
+        .reviewers
+        .iter()
+        .map(|v| format!("{} {}", or(v.reviewer.clone(), "unknown model"), v.reviews))
         .collect();
-    let churn_by_size_text = if size_parts.is_empty() {
-        "—".to_string()
-    } else {
-        size_parts.join(" · ")
-    };
-    HarnessQualityRow {
-        id: if depth == 0 {
-            harness.to_string()
-        } else {
-            format!("{harness}/{model}")
-        },
-        harness: harness.to_string(),
-        model: model.to_string(),
-        label,
-        depth,
-        small_sample: raw.small_sample,
-        landed,
-        abandoned: raw.abandoned_tickets,
-        reopened: raw.reopened_tickets,
-        review_churn: raw.review_churn,
-        churned: raw.churned_tickets,
-        first_pass_count: first_pass,
-        first_pass_rate,
-        first_pass_text,
-        post_land_defects: raw.post_land_defects,
-        time_to_land_seconds: time_seconds,
-        time_to_land_n: raw.time_to_land_tickets,
-        time_to_land_text: duration_text(time_seconds),
-        active_seconds,
-        active_n: raw.active_time_tickets,
-        active_text: duration_text(active_seconds),
-        tokens_per_landed_ticket: tokens_per,
-        token_tickets: raw.token_tickets,
-        token_coverage: raw.token_coverage,
-        tokens_text,
-        median_diff_lines: lines,
-        median_diff_files: files,
-        diff_size_tickets: raw.diff_size_tickets,
-        size_text,
-        churn_by_size: HarnessQualityBuckets {
-            small,
-            medium,
-            large,
-        },
-        churn_by_size_text,
+    QualityRow {
+        small: c.landed_tickets < SMALL_GROUP,
+        cells: [
+            label,
+            c.landed_tickets.to_string(),
+            first_pass,
+            sent_back,
+            or(fixes.join(", "), "unknown"),
+            or(reviewers.join(", "), "—"),
+        ],
     }
 }
 
-fn quality_row_is_zero(raw: &InsightsHarnessQualityRow) -> bool {
-    let b = &raw.churn_by_size;
-    raw.landed_tickets == 0
-        && raw.abandoned_tickets == 0
-        && raw.reopened_tickets == 0
-        && raw.review_churn == 0
-        && raw.churned_tickets == 0
-        && raw.first_pass_tickets == 0
-        && raw.post_land_defects.is_none()
-        && raw.time_to_land_tickets == 0
-        && raw.median_time_to_land_seconds.is_none()
-        && raw.active_time_tickets == 0
-        && raw.median_active_seconds.is_none()
-        && raw.token_tickets == 0
-        && raw.tokens_per_landed_ticket.is_none()
-        && raw.diff_size_tickets == 0
-        && raw.median_diff_lines.is_none()
-        && [&b.small, &b.medium, &b.large]
-            .into_iter()
-            .all(|x| x.tickets == 0 && x.review_churn == 0 && x.churned_tickets == 0)
-}
-
-/// Churn cell text with its units spelled out.
-pub fn quality_churn_text(row: &HarnessQualityRow) -> String {
-    format!(
-        "{} · {}",
-        count_word(row.review_churn, "send-back", "send-backs"),
-        count_word(row.churned, "ticket", "tickets")
-    )
-}
-
-/// Per-harness rows with nested known-model rows, in server order.
-pub fn harness_quality_rows(resp: &InsightsResponse) -> Vec<HarnessQualityRow> {
-    let mut rows = Vec::new();
-    for h in &resp.harness_quality.harnesses {
-        if quality_row_is_zero(h) {
-            continue;
-        }
-        rows.push(quality_row(h, "", 0));
-        for m in &h.models {
-            if quality_row_is_zero(m) {
-                continue;
-            }
-            let observed = if m.observed_model.is_empty() {
-                "Unknown"
-            } else {
-                m.observed_model.as_str()
-            };
-            rows.push(quality_row(m, observed, 1));
+fn model_label(m: &InsightsModelQuality) -> String {
+    match m.attribution.as_str() {
+        "observed" => m.model.clone(),
+        "requested" => format!("{} (requested)", m.model),
+        "mixed" => "Several models".to_string(),
+        _ if m.harnesses.is_empty() => UNKNOWN.to_string(),
+        _ => {
+            let harnesses: Vec<String> = m.harnesses.iter().map(|h| harness_label(h)).collect();
+            format!("{UNKNOWN} ({})", harnesses.join(", "))
         }
     }
-    rows
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize)]
-pub struct VersionControlRow {
-    pub id: String,
-    pub harness: String,
-    pub model: String,
-    pub label: String,
-    pub depth: i32,
-    pub small_sample: bool,
-    pub landed_tickets: i64,
-    pub commits: i64,
-    pub files: i64,
-    pub lines_added: i64,
-    pub lines_removed: i64,
-    pub test_lines_added: i64,
-    pub test_lines_removed: i64,
-    pub non_test_lines_added: i64,
-    pub non_test_lines_removed: i64,
-    pub lines_text: String,
-    pub rework_rate: Option<f64>,
-    pub rework_text: String,
-    pub follow_up_tickets: i64,
-    pub follow_up_rate: Option<f64>,
-    pub follow_up_text: String,
-    pub change_size_tickets: i64,
-    pub median_change_lines: Option<f64>,
-    pub median_change_files: Option<f64>,
-    pub size_text: String,
-}
-
-fn version_control_row(
-    raw: &InsightsVersionControlRow,
-    observed_model: &str,
-    depth: i32,
-) -> VersionControlRow {
-    let harness = raw.harness.as_str();
-    let model = if depth == 0 { "" } else { observed_model };
-    let label = if depth == 0 {
-        if harness == MIXED || harness == UNKNOWN {
-            harness.to_string()
-        } else {
-            harness_short_label(harness, harness)
-        }
-    } else {
-        model.to_string()
-    };
-    let added = raw.lines_added;
-    let removed = raw.lines_removed;
-    let test_added = raw.test_lines_added;
-    let test_removed = raw.test_lines_removed;
-    let rework_text = raw.rework_rate.map_or("—".to_string(), |r| {
-        format!(
-            "{}% · {}/{}",
-            (r * 100.0).round() as i64,
-            raw.reworked_lines,
-            raw.rework_added_lines
-        )
-    });
-    let follow_text = raw.follow_up_fix_rate.map_or("—".to_string(), |r| {
-        format!(
-            "{}% · {}/{}",
-            (r * 100.0).round() as i64,
-            raw.follow_up_fix_tickets,
-            raw.landed_tickets
-        )
-    });
-    let lines = raw.median_change_lines;
-    let files = raw.median_change_files;
-    let size_text = lines.map_or("—".to_string(), |l| {
-        format!(
-            "{} / {} · {}",
-            count_word(l.round() as i64, "line", "lines"),
-            count_word(files.unwrap_or(0.0).round() as i64, "file", "files"),
-            count_word(raw.change_size_tickets, "ticket", "tickets")
-        )
-    });
-    VersionControlRow {
-        id: if depth == 0 {
-            harness.to_string()
-        } else {
-            format!("{harness}/{model}")
-        },
-        harness: harness.to_string(),
-        model: model.to_string(),
-        label,
-        depth,
-        small_sample: raw.small_sample,
-        landed_tickets: raw.landed_tickets,
-        commits: raw.landed_commits,
-        files: raw.files_touched,
-        lines_added: added,
-        lines_removed: removed,
-        test_lines_added: test_added,
-        test_lines_removed: test_removed,
-        non_test_lines_added: raw.non_test_lines_added,
-        non_test_lines_removed: raw.non_test_lines_removed,
-        lines_text: format!(
-            "+{added}/-{removed} · non-test +{}/-{} · test +{test_added}/-{test_removed}",
-            raw.non_test_lines_added, raw.non_test_lines_removed
-        ),
-        rework_rate: raw.rework_rate,
-        rework_text,
-        follow_up_tickets: raw.follow_up_fix_tickets,
-        follow_up_rate: raw.follow_up_fix_rate,
-        follow_up_text: follow_text,
-        change_size_tickets: raw.change_size_tickets,
-        median_change_lines: lines,
-        median_change_files: files,
-        size_text,
+/// One row per model that did the work, then all of them; None without landed
+/// tickets.
+pub fn quality_table(resp: &InsightsResponse) -> Option<QualityTable> {
+    let q = &resp.quality;
+    if q.counts.landed_tickets == 0 {
+        return None;
     }
-}
-
-fn version_control_row_is_zero(raw: &InsightsVersionControlRow) -> bool {
-    raw.landed_commits == 0
-        && raw.landed_tickets == 0
-        && raw.files_touched == 0
-        && raw.lines_added == 0
-        && raw.lines_removed == 0
-        && raw.reworked_lines == 0
-        && raw.follow_up_fix_tickets == 0
-        && raw.change_size_tickets == 0
-}
-
-/// Per-harness version-control rows with nested observed-model rows, in server order.
-pub fn version_control_rows(resp: &InsightsResponse) -> Vec<VersionControlRow> {
-    let mut rows = Vec::new();
-    for h in &resp.version_control.harnesses {
-        if version_control_row_is_zero(h) {
-            continue;
-        }
-        rows.push(version_control_row(h, "", 0));
-        for m in &h.models {
-            if version_control_row_is_zero(m) {
-                continue;
-            }
-            let observed = if m.observed_model.is_empty() {
-                "Unknown"
-            } else {
-                m.observed_model.as_str()
-            };
-            rows.push(version_control_row(m, observed, 1));
-        }
-    }
-    rows
+    let mut rows: Vec<QualityRow> = q
+        .models
+        .iter()
+        .map(|m| quality_row(model_label(m), &m.counts))
+        .collect();
+    rows.push(quality_row("All".to_string(), &q.counts));
+    let note = q
+        .director_reviews_since
+        .as_deref()
+        .and_then(|since| since.get(..10))
+        .map(|day| format!("Director reviews count from {day}."))
+        .unwrap_or_default();
+    Some(QualityTable { rows, note })
 }
 
 /// Plain message in place of dash-only landed-ticket KPIs/tables.
@@ -1162,15 +646,12 @@ pub fn layout_columns(width: i32) -> (u32, u32) {
     }
 }
 
-/// True when nothing was finished, reviewed, landed or reported in the
+/// True when nothing was finished, landed or reported in the
 /// window, so the page shows one message instead of empty charts.
 pub fn report_is_empty(resp: &InsightsResponse) -> bool {
     resp.throughput.done_tickets == 0
         && resp.efficiency.landed_tickets == 0
-        && resp.quality_loop.auto_review_rounds == 0
         && quota(resp).is_empty()
-        && harness_quality_rows(resp).is_empty()
-        && version_control_rows(resp).is_empty()
 }
 
 #[cfg(test)]
@@ -1259,7 +740,7 @@ mod tests {
     }
 
     #[test]
-    fn stages_review_and_quota_match_fixture() {
+    fn stages_and_quota_match_fixture() {
         let (resp, ex) = fixture();
         let got: Vec<Value> = stages(&resp)
             .iter()
@@ -1268,12 +749,6 @@ mod tests {
             )
             .collect();
         assert_eq!(Value::Array(got), ex["stages"]);
-        let r = review(&resp);
-        let got = r.map(|r| serde_json::json!({
-            "caption": r.caption,
-            "segments": r.segments.iter().map(|s| serde_json::json!({"label": s.label, "count": s.count, "text": s.text, "color": s.color})).collect::<Vec<_>>(),
-        }));
-        assert_eq!(got, Some(ex["review"].clone()));
         let got: Vec<Value> = quota(&resp)
             .iter()
             .map(|q| serde_json::json!({"label": q.label, "used": q.used, "elapsed": q.elapsed, "text": q.text, "ahead": q.ahead, "stale": q.stale}))
@@ -1296,31 +771,12 @@ mod tests {
     fn empty_and_zero_denominators_show_dashes() {
         let resp = InsightsResponse::default();
         assert!(report_is_empty(&resp));
-        let mut zero_quality_only = InsightsResponse::default();
-        zero_quality_only
-            .harness_quality
-            .harnesses
-            .push(InsightsHarnessQualityRow {
-                harness: "opencode".to_string(),
-                ..Default::default()
-            });
-        assert!(report_is_empty(&zero_quality_only));
-        let mut quality_only = InsightsResponse::default();
-        quality_only
-            .harness_quality
-            .harnesses
-            .push(InsightsHarnessQualityRow {
-                harness: "opencode".to_string(),
-                landed_tickets: 1,
-                ..Default::default()
-            });
-        assert!(!report_is_empty(&quality_only));
         let k = kpis(&resp);
         assert_eq!(k[1].value, "—");
         assert_eq!(k[2].value, "—");
         assert_eq!(k[3].value, "—");
         assert!(k.iter().all(|k| k.tone == Tone::Neutral));
-        assert_eq!(review(&resp), None);
+        assert_eq!(quality_table(&resp), None);
         assert!(daily(&resp).columns.is_empty());
         assert_eq!(harness_donut(&resp).total, 0);
         assert!(!model_split_available(&resp));
@@ -1334,19 +790,6 @@ mod tests {
         assert_eq!(kpis(&resp)[3].tone, Tone::Neutral);
         resp.efficiency.landed_tickets = 10;
         assert_eq!(kpis(&resp)[3].tone, Tone::Bad);
-    }
-
-    #[test]
-    fn review_splits_timeouts_and_drops_empty_outcomes() {
-        let mut resp = InsightsResponse::default();
-        resp.quality_loop.auto_review_rounds = 10;
-        resp.quality_loop.auto_review_lgtm = 6;
-        resp.quality_loop.auto_review_errors = 4;
-        resp.quality_loop.auto_review_timeouts = 4;
-        let labels: Vec<&str> = review(&resp)
-            .map(|r| r.segments.iter().map(|s| s.label).collect())
-            .unwrap_or_default();
-        assert_eq!(labels, ["LGTM", "Timed out"]);
     }
 
     #[test]
@@ -1402,93 +845,27 @@ mod tests {
     }
 
     #[test]
-    fn spells_out_churn_hides_zero_vc_rows_and_formats_no_landed() {
-        let (resp, _) = fixture();
-        let rows = harness_quality_rows(&resp);
-        assert!(rows.iter().all(|r| r.harness != "claude"));
-        assert_eq!(quality_churn_text(&rows[0]), "4 send-backs · 2 tickets");
-        let zero_vc: InsightsResponse = serde_json::from_str(
-            r#"{"version_control":{"harnesses":[{"harness":"claude","landed_commits":0}]}}"#,
-        )
-        .unwrap_or_default();
-        assert!(version_control_rows(&zero_vc).is_empty());
-        let w7: InsightsResponse = serde_json::from_str(r#"{"window":{"hours":168}}"#).unwrap();
-        let w1d: InsightsResponse = serde_json::from_str(r#"{"window":{"hours":24}}"#).unwrap();
-        let w1h: InsightsResponse = serde_json::from_str(r#"{"window":{"hours":1}}"#).unwrap();
-        assert_eq!(no_landed_text(&w7), "No tickets landed in 7 days.");
-        assert_eq!(no_landed_text(&w1d), "No tickets landed in 24 hours.");
-        assert_eq!(no_landed_text(&w1h), "No tickets landed in 1 hour.");
-    }
-    #[test]
-    fn harness_quality_rows_match_fixture() {
+    fn quality_table_matches_fixture() {
         let (resp, ex) = fixture();
-        let got = serde_json::to_value(harness_quality_rows(&resp)).unwrap_or_default();
-        assert_eq!(got, ex["harness_quality"]);
-        assert!(harness_quality_rows(&InsightsResponse::default()).is_empty());
-    }
-
-    #[test]
-    fn version_control_rows_match_fixture() {
-        let (resp, ex) = fixture();
-        let got = serde_json::to_value(version_control_rows(&resp)).unwrap_or_default();
-        assert_eq!(got, ex["version_control"]);
-        assert!(version_control_rows(&InsightsResponse::default()).is_empty());
-    }
-
-    #[test]
-    fn harness_quality_sort_keeps_model_rows_adjacent() {
-        let (resp, _) = fixture();
-        let mut rows = harness_quality_rows(&resp);
-        sort_harness_quality_rows(&mut rows, QualitySortKey::Label, true);
-        let shape: Vec<(i32, &str)> = rows.iter().map(|r| (r.depth, r.harness.as_str())).collect();
+        let got = quality_table(&resp).expect("landed tickets");
         assert_eq!(
-            shape,
-            vec![(0, "opencode"), (1, "opencode"), (0, "codex"), (1, "codex"),]
+            serde_json::json!({
+                "columns": QUALITY_COLUMNS.map(|(label, _)| label),
+                "rows": got.rows, "note": got.note,
+            }),
+            ex["quality"]
         );
-        for pair in rows.windows(2) {
-            if pair[1].depth == 1 {
-                assert_eq!(pair[0].depth, 0);
-                assert_eq!(pair[0].harness, pair[1].harness);
-            }
-        }
     }
 
     #[test]
-    fn harness_quality_sort_keeps_unknown_values_last() {
-        let (resp, _) = fixture();
-        let mut rows = harness_quality_rows(&resp);
-        sort_harness_quality_rows(&mut rows, QualitySortKey::Landed, true);
-        let landed: Vec<i64> = rows.iter().map(|r| r.landed).collect();
-        assert_eq!(landed, vec![6, 4, 2, 2]);
-        let mut rows = harness_quality_rows(&resp);
-        sort_harness_quality_rows(&mut rows, QualitySortKey::Active, false);
-        assert_eq!(rows.last().map(|r| r.active_seconds), Some(None));
-        let first_some = rows.first().and_then(|r| r.active_seconds);
-        assert!(first_some.is_some());
-    }
-
-    #[test]
-    fn harness_quality_size_churn_sort_uses_bucket_totals() {
-        let (resp, _) = fixture();
-        let base = harness_quality_rows(&resp)[0].clone();
-        let make = |id: &str, overall: i64, bucket_churn: i64, bucket_tickets: i64| {
-            let mut row = base.clone();
-            row.id = id.to_string();
-            row.review_churn = overall;
-            row.churn_by_size.small.review_churn = bucket_churn;
-            row.churn_by_size.small.tickets = bucket_tickets;
-            row.churn_by_size.medium.review_churn = 0;
-            row.churn_by_size.medium.tickets = 0;
-            row.churn_by_size.large.review_churn = 0;
-            row.churn_by_size.large.tickets = 0;
-            row
+    fn no_landed_tickets_reads_as_a_plain_sentence() {
+        let text = |hours: i64| {
+            let mut resp = InsightsResponse::default();
+            resp.window.hours = hours;
+            no_landed_text(&resp)
         };
-        let mut rows = vec![
-            make("overall-only", 100, 1, 1),
-            make("bucket-heavy", 0, 4, 3),
-        ];
-        sort_harness_quality_rows(&mut rows, QualitySortKey::SizeChurn, true);
-        let ids: Vec<&str> = rows.iter().map(|r| r.id.as_str()).collect();
-        assert_eq!(ids, vec!["bucket-heavy", "overall-only"]);
+        assert_eq!(text(168), "No tickets landed in 7 days.");
+        assert_eq!(text(24), "No tickets landed in 24 hours.");
+        assert_eq!(text(1), "No tickets landed in 1 hour.");
     }
 }

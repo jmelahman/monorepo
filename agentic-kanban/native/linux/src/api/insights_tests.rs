@@ -42,14 +42,13 @@ mod tests {
                                 "cache_read": 1000, "cache_write": 0, "total": 1125},
                      "last_seen_at": "2026-12-17T09:00:00Z"}
                 ]},
-                "quality_loop": {"auto_review_rounds": 7, "auto_review_lgtm": 4,
-                                 "auto_review_changes_needed": 2, "auto_review_errors": 1,
-                                 "auto_review_max_round": 3, "review_notes": 5},
+                "quality": {"director_reviews_since": "2026-12-12T07:00:00Z",
+                            "landed_tickets": 10, "reviewed_tickets": 4, "first_pass_tickets": 3,
+                            "models": [{"model": "m", "attribution": "observed",
+                                        "harnesses": ["claude"], "landed_tickets": 10,
+                                        "reviewers": [{"reviewer": "r", "reviews": 5}]}]},
                 "efficiency": {"landed_tickets": 10, "timeout_tickets": 1,
-                               "timeout_rate": 0.1, "changes_needed_tickets": 1,
-                               "changes_needed_rate": 0.1, "first_pass_lgtm_tickets": 8,
-                               "first_pass_lgtm_rate": 0.8, "rounds": 10,
-                               "rounds_per_ticket": 1.0,
+                               "timeout_rate": 0.1,
                                "median_doing_to_review_seconds": 7200,
                                "doing_to_review_tickets": 10,
                                "median_review_to_done_seconds": 10800,
@@ -77,12 +76,16 @@ mod tests {
         let claude = &insights.spend.harnesses[0];
         assert!(claude.percent_only);
         assert_eq!(claude.display_label(), "Claude");
-        assert_eq!(insights.quality_loop.auto_review_max_round, 3);
-        assert_eq!(insights.quality_loop.review_notes, 5);
+        assert_eq!(insights.quality.counts.reviewed_tickets, 4);
+        let model = &insights.quality.models[0];
+        assert_eq!(
+            (model.model.as_str(), model.counts.landed_tickets),
+            ("m", 10)
+        );
+        assert_eq!(model.counts.reviewers[0].reviews, 5);
         assert_eq!(insights.efficiency.landed_tickets, 10);
         assert_eq!(insights.efficiency.timeout_tickets, 1);
         assert_eq!(insights.efficiency.timeout_rate, Some(0.1));
-        assert_eq!(insights.efficiency.first_pass_lgtm_rate, Some(0.8));
         assert_eq!(
             insights.efficiency.median_review_to_done_seconds,
             Some(10800.0)
@@ -102,7 +105,7 @@ mod tests {
         assert_eq!(sparse.throughput.done_tickets, 1);
         assert!(sparse.throughput.done_tickets_per_day.is_empty());
         assert_eq!(sparse.spend.harnesses.len(), 0);
-        assert_eq!(sparse.quality_loop.auto_review_rounds, 0);
+        assert_eq!(sparse.quality.counts.landed_tickets, 0);
         assert_eq!(sparse.efficiency.landed_tickets, 0);
         assert_eq!(sparse.efficiency.timeout_rate, None);
         assert_eq!(sparse.window.board_id, None);
@@ -114,13 +117,13 @@ mod tests {
             r#"{"window": {"hours": 2160},
                 "trends": {"bucket": "week",
                            "buckets": [{"start": "2026-09-14", "days": 7,
-                                        "landed_tickets": 5, "first_pass_lgtm_tickets": 4,
-                                        "changes_needed_tickets": 1, "done_tickets": 6,
+                                        "landed_tickets": 5, "first_pass_tickets": 4,
+                                        "reviewed_tickets": 5, "done_tickets": 6,
                                         "landed_commits": 9, "worker_seconds": 36000,
                                         "cycle_tickets": 5, "median_cycle_seconds": 5400.5},
                                        {"start": "2026-09-21", "days": 7}],
-                           "current": {"landed_tickets": 5, "first_pass_lgtm_tickets": 4,
-                                       "changes_needed_tickets": 1, "cycle_tickets": 5,
+                           "current": {"landed_tickets": 5, "first_pass_tickets": 4,
+                                       "reviewed_tickets": 5, "cycle_tickets": 5,
                                        "median_cycle_seconds": 5400.5},
                            "previous": {"landed_tickets": 0, "median_cycle_seconds": null}}}"#,
         )
@@ -132,7 +135,7 @@ mod tests {
         assert_eq!(trends.buckets[0].median_cycle_seconds, Some(5400.5));
         assert_eq!(trends.buckets[1].landed_tickets, 0);
         assert_eq!(trends.buckets[1].median_cycle_seconds, None);
-        assert_eq!(trends.current.first_pass_lgtm_tickets, 4);
+        assert_eq!(trends.current.first_pass_tickets, 4);
         assert_eq!(trends.previous.median_cycle_seconds, None);
 
         let legacy: InsightsResponse =

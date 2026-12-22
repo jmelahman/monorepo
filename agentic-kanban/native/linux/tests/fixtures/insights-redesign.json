@@ -7,7 +7,9 @@
       "since": "2026-12-10T12:00:00Z",
       "until": "2026-12-17T12:00:00Z",
       "scope": "boards",
-      "board_ids": [30]
+      "board_ids": [
+        30
+      ]
     },
     "throughput": {
       "done_tickets": 26,
@@ -27,46 +29,118 @@
       "doing_to_done_tickets": 24,
       "median_doing_to_done_seconds": 1680,
       "done_breakdown": [
-        { "day_utc": "2026-12-10", "harness": "claude", "observed_model": "model-a", "count": 1 },
-        { "day_utc": "2026-12-10", "harness": "codex", "observed_model": "gpt-5", "count": 1 },
-        { "day_utc": "2026-12-12", "harness": "claude", "observed_model": "model-a", "count": 3 },
-        { "day_utc": "2026-12-14", "harness": "Mixed", "observed_model": "Mixed", "count": 1 },
-        { "day_utc": "2026-12-14", "harness": "claude", "observed_model": "model-a", "count": 2 },
-        { "day_utc": "2026-12-14", "harness": "codex", "observed_model": "gpt-5", "count": 2 },
-        { "day_utc": "2026-12-15", "harness": "claude", "observed_model": "model-a", "count": 3 },
-        { "day_utc": "2026-12-15", "harness": "codex", "observed_model": "gpt-5", "count": 2 },
-        { "day_utc": "2026-12-16", "harness": "Mixed", "observed_model": "model-a", "count": 1 },
-        { "day_utc": "2026-12-16", "harness": "claude", "observed_model": "model-b", "count": 3 },
-        { "day_utc": "2026-12-16", "harness": "codex", "observed_model": "gpt-5", "count": 1 },
-        { "day_utc": "2026-12-17", "harness": "claude", "observed_model": "model-a", "count": 2 },
-        { "day_utc": "2026-12-17", "harness": "codex", "observed_model": "gpt-5", "count": 1 }
+        {
+          "day_utc": "2026-12-10",
+          "harness": "claude",
+          "observed_model": "model-a",
+          "count": 1
+        },
+        {
+          "day_utc": "2026-12-10",
+          "harness": "codex",
+          "observed_model": "gpt-5",
+          "count": 1
+        },
+        {
+          "day_utc": "2026-12-12",
+          "harness": "claude",
+          "observed_model": "model-a",
+          "count": 3
+        },
+        {
+          "day_utc": "2026-12-14",
+          "harness": "Mixed",
+          "observed_model": "Mixed",
+          "count": 1
+        },
+        {
+          "day_utc": "2026-12-14",
+          "harness": "claude",
+          "observed_model": "model-a",
+          "count": 2
+        },
+        {
+          "day_utc": "2026-12-14",
+          "harness": "codex",
+          "observed_model": "gpt-5",
+          "count": 2
+        },
+        {
+          "day_utc": "2026-12-15",
+          "harness": "claude",
+          "observed_model": "model-a",
+          "count": 3
+        },
+        {
+          "day_utc": "2026-12-15",
+          "harness": "codex",
+          "observed_model": "gpt-5",
+          "count": 2
+        },
+        {
+          "day_utc": "2026-12-16",
+          "harness": "Mixed",
+          "observed_model": "model-a",
+          "count": 1
+        },
+        {
+          "day_utc": "2026-12-16",
+          "harness": "claude",
+          "observed_model": "model-b",
+          "count": 3
+        },
+        {
+          "day_utc": "2026-12-16",
+          "harness": "codex",
+          "observed_model": "gpt-5",
+          "count": 1
+        },
+        {
+          "day_utc": "2026-12-17",
+          "harness": "claude",
+          "observed_model": "model-a",
+          "count": 2
+        },
+        {
+          "day_utc": "2026-12-17",
+          "harness": "codex",
+          "observed_model": "gpt-5",
+          "count": 1
+        }
       ]
     },
     "spend": {
       "scope": "machine-wide",
       "window_days": 7,
       "harnesses": [
-        { "id": "claude", "label": "Claude Code", "percent_only": true, "weekly_percent": 42, "weekly_resets_at": "2026-12-23T06:00:00Z" },
-        { "id": "opencode", "label": "OpenCode", "weekly_percent": 70 },
-        { "id": "codex", "label": "Codex", "weekly_percent": 5, "weekly_resets_at": "2026-12-16T00:00:00Z" },
-        { "id": "agy", "label": "Antigravity CLI", "cost_usd": 1.5 }
+        {
+          "id": "claude",
+          "label": "Claude Code",
+          "percent_only": true,
+          "weekly_percent": 42,
+          "weekly_resets_at": "2026-12-23T06:00:00Z"
+        },
+        {
+          "id": "opencode",
+          "label": "OpenCode",
+          "weekly_percent": 70
+        },
+        {
+          "id": "codex",
+          "label": "Codex",
+          "weekly_percent": 5,
+          "weekly_resets_at": "2026-12-16T00:00:00Z"
+        },
+        {
+          "id": "agy",
+          "label": "Antigravity CLI",
+          "cost_usd": 1.5
+        }
       ]
-    },
-    "quality_loop": {
-      "auto_review_rounds": 127,
-      "auto_review_lgtm": 80,
-      "auto_review_changes_needed": 25,
-      "auto_review_errors": 22,
-      "auto_review_timeouts": 20,
-      "auto_review_max_round": 3,
-      "review_notes": 137
     },
     "efficiency": {
       "landed_tickets": 37,
       "timeout_tickets": 2,
-      "changes_needed_tickets": 12,
-      "first_pass_lgtm_tickets": 17,
-      "rounds": 50,
       "median_doing_to_review_seconds": 600,
       "doing_to_review_tickets": 33,
       "median_review_to_done_seconds": 360,
@@ -79,698 +153,489 @@
       "current": {},
       "previous": {}
     },
-    "version_control": {
-      "harnesses": [
+    "quality": {
+      "director_reviews_since": "2026-12-12T07:36:47Z",
+      "landed_tickets": 37,
+      "reviewed_tickets": 24,
+      "not_reviewed_tickets": 13,
+      "first_pass_tickets": 17,
+      "first_pass_rate": 0.7083333333333334,
+      "send_backs": 9,
+      "follow_up_tickets": 12,
+      "follow_up_fixed_tickets": 3,
+      "follow_up_rate": 0.25,
+      "follow_up_open_tickets": 24,
+      "follow_up_open_fixed_tickets": 6,
+      "follow_up_unknown_tickets": 1,
+      "reviewers": [
         {
-          "harness": "codex",
-          "observed_model": "",
-          "small_sample": true,
-          "landed_commits": 4,
-          "landed_tickets": 4,
-          "files_touched": 6,
-          "lines_added": 37,
-          "lines_removed": 2,
-          "test_lines_added": 5,
-          "test_lines_removed": 1,
-          "non_test_lines_added": 32,
-          "non_test_lines_removed": 1,
-          "rework_added_lines": 37,
-          "reworked_lines": 2,
-          "rework_rate": 0.05405405405405406,
-          "follow_up_fix_tickets": 1,
-          "follow_up_fix_rate": 0.25,
-          "change_size_tickets": 4,
-          "median_change_lines": 7.0,
-          "median_change_files": 1.5,
-          "models": [
-            {
-              "harness": "codex",
-              "observed_model": "deepseek",
-              "small_sample": true,
-              "landed_commits": 3,
-              "landed_tickets": 3,
-              "files_touched": 4,
-              "lines_added": 29,
-              "lines_removed": 0,
-              "test_lines_added": 2,
-              "test_lines_removed": 0,
-              "non_test_lines_added": 27,
-              "non_test_lines_removed": 0,
-              "rework_added_lines": 29,
-              "reworked_lines": 2,
-              "rework_rate": 0.06896551724137931,
-              "follow_up_fix_tickets": 1,
-              "follow_up_fix_rate": 0.3333333333333333,
-              "change_size_tickets": 3,
-              "median_change_lines": 6.0,
-              "median_change_files": 1.0
-            }
-          ]
+          "reviewer": "deepseek-v4.1-flash",
+          "reviews": 26,
+          "send_backs": 7
         },
         {
-          "harness": "Manual",
-          "observed_model": "",
-          "small_sample": true,
-          "landed_commits": 3,
-          "landed_tickets": 0,
-          "files_touched": 3,
-          "lines_added": 3,
-          "lines_removed": 3,
-          "test_lines_added": 0,
-          "test_lines_removed": 0,
-          "non_test_lines_added": 3,
-          "non_test_lines_removed": 3,
-          "rework_added_lines": 3,
-          "reworked_lines": 0,
-          "rework_rate": 0.0,
-          "follow_up_fix_tickets": 0,
-          "follow_up_fix_rate": null,
-          "change_size_tickets": 0,
-          "median_change_lines": null,
-          "median_change_files": null
+          "reviewer": "director",
+          "reviews": 5,
+          "send_backs": 2
+        },
+        {
+          "reviewer": "",
+          "reviews": 2,
+          "send_backs": 0
         }
-      ]
-    },
-    "harness_quality": {
-      "harnesses": [
+      ],
+      "models": [
         {
-          "harness": "opencode",
-          "observed_model": "",
-          "small_sample": false,
-          "landed_tickets": 6,
-          "abandoned_tickets": 1,
-          "reopened_tickets": 1,
-          "review_churn": 4,
-          "churned_tickets": 2,
-          "first_pass_tickets": 4,
-          "first_pass_rate": 0.6666666666666666,
-          "post_land_defects": null,
-          "time_to_land_tickets": 5,
-          "median_time_to_land_seconds": 7200.0,
-          "active_time_tickets": 0,
-          "median_active_seconds": null,
-          "token_tickets": 0,
-          "token_coverage": null,
-          "total_tokens": null,
-          "tokens_per_landed_ticket": null,
-          "diff_size_tickets": 6,
-          "median_diff_lines": 120.0,
-          "median_diff_files": 2.0,
-          "churn_by_size": {
-            "small": {
-              "tickets": 2,
-              "review_churn": 0,
-              "churned_tickets": 0,
-              "first_pass_tickets": 2,
-              "first_pass_rate": 1.0
-            },
-            "medium": {
-              "tickets": 3,
-              "review_churn": 4,
-              "churned_tickets": 2,
-              "first_pass_tickets": 1,
-              "first_pass_rate": 0.3333333333333333
-            },
-            "large": {
-              "tickets": 1,
-              "review_churn": 0,
-              "churned_tickets": 0,
-              "first_pass_tickets": 1,
-              "first_pass_rate": 1.0
-            }
-          },
-          "models": [
+          "model": "deepseek-v4.1-flash",
+          "attribution": "observed",
+          "harnesses": [
+            "opencode"
+          ],
+          "landed_tickets": 20,
+          "reviewed_tickets": 18,
+          "not_reviewed_tickets": 2,
+          "first_pass_tickets": 13,
+          "first_pass_rate": 0.7222222222222222,
+          "send_backs": 6,
+          "follow_up_tickets": 8,
+          "follow_up_fixed_tickets": 2,
+          "follow_up_rate": 0.25,
+          "follow_up_open_tickets": 12,
+          "follow_up_open_fixed_tickets": 3,
+          "follow_up_unknown_tickets": 0,
+          "reviewers": [
             {
-              "harness": "opencode",
-              "observed_model": "deepseek-v3",
-              "small_sample": true,
-              "landed_tickets": 4,
-              "abandoned_tickets": 0,
-              "reopened_tickets": 1,
-              "review_churn": 2,
-              "churned_tickets": 1,
-              "first_pass_tickets": 3,
-              "first_pass_rate": 0.75,
-              "post_land_defects": null,
-              "time_to_land_tickets": 4,
-              "median_time_to_land_seconds": 7200.0,
-              "active_time_tickets": 0,
-              "median_active_seconds": null,
-              "token_tickets": 0,
-              "token_coverage": null,
-              "total_tokens": null,
-              "tokens_per_landed_ticket": null,
-              "diff_size_tickets": 4,
-              "median_diff_lines": 100.0,
-              "median_diff_files": 2.0,
-              "churn_by_size": {
-                "small": {
-                  "tickets": 2,
-                  "review_churn": 0,
-                  "churned_tickets": 0,
-                  "first_pass_tickets": 2,
-                  "first_pass_rate": 1.0
-                },
-                "medium": {
-                  "tickets": 2,
-                  "review_churn": 2,
-                  "churned_tickets": 1,
-                  "first_pass_tickets": 1,
-                  "first_pass_rate": 0.5
-                },
-                "large": {
-                  "tickets": 0,
-                  "review_churn": 0,
-                  "churned_tickets": 0,
-                  "first_pass_tickets": 0,
-                  "first_pass_rate": null
-                }
-              },
-              "models": []
+              "reviewer": "deepseek-v4.1-flash",
+              "reviews": 23,
+              "send_backs": 6
+            },
+            {
+              "reviewer": "",
+              "reviews": 1,
+              "send_backs": 0
             }
           ]
         },
         {
-          "harness": "codex",
-          "observed_model": "",
-          "small_sample": true,
-          "landed_tickets": 2,
-          "abandoned_tickets": 0,
-          "reopened_tickets": 0,
-          "review_churn": 2,
-          "churned_tickets": 1,
-          "first_pass_tickets": 1,
-          "first_pass_rate": 0.5,
-          "post_land_defects": null,
-          "time_to_land_tickets": 2,
-          "median_time_to_land_seconds": 3600.0,
-          "active_time_tickets": 2,
-          "median_active_seconds": 600.0,
-          "token_tickets": 2,
-          "token_coverage": 1.0,
-          "total_tokens": 1500,
-          "tokens_per_landed_ticket": 750.0,
-          "diff_size_tickets": 0,
-          "median_diff_lines": null,
-          "median_diff_files": null,
-          "churn_by_size": {
-            "small": {
-              "tickets": 0,
-              "review_churn": 0,
-              "churned_tickets": 0,
-              "first_pass_tickets": 0,
-              "first_pass_rate": null
-            },
-            "medium": {
-              "tickets": 0,
-              "review_churn": 0,
-              "churned_tickets": 0,
-              "first_pass_tickets": 0,
-              "first_pass_rate": null
-            },
-            "large": {
-              "tickets": 0,
-              "review_churn": 0,
-              "churned_tickets": 0,
-              "first_pass_tickets": 0,
-              "first_pass_rate": null
-            }
-          },
-          "models": [
+          "model": "claude-opus-5-6",
+          "attribution": "observed",
+          "harnesses": [
+            "claude"
+          ],
+          "landed_tickets": 8,
+          "reviewed_tickets": 3,
+          "not_reviewed_tickets": 5,
+          "first_pass_tickets": 3,
+          "first_pass_rate": 1.0,
+          "send_backs": 0,
+          "follow_up_tickets": 4,
+          "follow_up_fixed_tickets": 1,
+          "follow_up_rate": 0.25,
+          "follow_up_open_tickets": 4,
+          "follow_up_open_fixed_tickets": 1,
+          "follow_up_unknown_tickets": 0,
+          "reviewers": [
             {
-              "harness": "codex",
-              "observed_model": "gpt-5.0",
-              "small_sample": true,
-              "landed_tickets": 2,
-              "abandoned_tickets": 0,
-              "reopened_tickets": 0,
-              "review_churn": 2,
-              "churned_tickets": 1,
-              "first_pass_tickets": 1,
-              "first_pass_rate": 0.5,
-              "post_land_defects": null,
-              "time_to_land_tickets": 2,
-              "median_time_to_land_seconds": 3600.0,
-              "active_time_tickets": 2,
-              "median_active_seconds": 600.0,
-              "token_tickets": 2,
-              "token_coverage": 1.0,
-              "total_tokens": 1500,
-              "tokens_per_landed_ticket": 750.0,
-              "diff_size_tickets": 0,
-              "median_diff_lines": null,
-              "median_diff_files": null,
-              "churn_by_size": {
-                "small": {
-                  "tickets": 0,
-                  "review_churn": 0,
-                  "churned_tickets": 0,
-                  "first_pass_tickets": 0,
-                  "first_pass_rate": null
-                },
-                "medium": {
-                  "tickets": 0,
-                  "review_churn": 0,
-                  "churned_tickets": 0,
-                  "first_pass_tickets": 0,
-                  "first_pass_rate": null
-                },
-                "large": {
-                  "tickets": 0,
-                  "review_churn": 0,
-                  "churned_tickets": 0,
-                  "first_pass_tickets": 0,
-                  "first_pass_rate": null
-                }
-              },
-              "models": []
+              "reviewer": "director",
+              "reviews": 3,
+              "send_backs": 0
             }
           ]
         },
         {
-          "harness": "claude",
-          "observed_model": "",
-          "small_sample": true,
-          "landed_tickets": 0,
-          "abandoned_tickets": 0,
-          "reopened_tickets": 0,
-          "review_churn": 0,
-          "churned_tickets": 0,
+          "model": "gemini-3.1-pro",
+          "attribution": "requested",
+          "harnesses": [
+            "agy"
+          ],
+          "landed_tickets": 5,
+          "reviewed_tickets": 0,
+          "not_reviewed_tickets": 5,
           "first_pass_tickets": 0,
-          "first_pass_rate": null,
-          "post_land_defects": null,
-          "time_to_land_tickets": 0,
-          "median_time_to_land_seconds": null,
-          "active_time_tickets": 0,
-          "median_active_seconds": null,
-          "token_tickets": 0,
-          "token_coverage": null,
-          "total_tokens": null,
-          "tokens_per_landed_ticket": null,
-          "diff_size_tickets": 0,
-          "median_diff_lines": null,
-          "median_diff_files": null,
-          "churn_by_size": {
-            "small": {
-              "tickets": 0,
-              "review_churn": 0,
-              "churned_tickets": 0,
-              "first_pass_tickets": 0,
-              "first_pass_rate": null
+          "send_backs": 0,
+          "follow_up_tickets": 0,
+          "follow_up_fixed_tickets": 0,
+          "follow_up_open_tickets": 5,
+          "follow_up_open_fixed_tickets": 1,
+          "follow_up_unknown_tickets": 0,
+          "reviewers": []
+        },
+        {
+          "model": "",
+          "attribution": "mixed",
+          "harnesses": [
+            "claude",
+            "opencode"
+          ],
+          "landed_tickets": 3,
+          "reviewed_tickets": 3,
+          "not_reviewed_tickets": 0,
+          "first_pass_tickets": 1,
+          "first_pass_rate": 0.3333333333333333,
+          "send_backs": 3,
+          "follow_up_tickets": 0,
+          "follow_up_fixed_tickets": 0,
+          "follow_up_open_tickets": 3,
+          "follow_up_open_fixed_tickets": 1,
+          "follow_up_unknown_tickets": 0,
+          "reviewers": [
+            {
+              "reviewer": "deepseek-v4.1-flash",
+              "reviews": 3,
+              "send_backs": 1
             },
-            "medium": {
-              "tickets": 0,
-              "review_churn": 0,
-              "churned_tickets": 0,
-              "first_pass_tickets": 0,
-              "first_pass_rate": null
+            {
+              "reviewer": "director",
+              "reviews": 2,
+              "send_backs": 2
             },
-            "large": {
-              "tickets": 0,
-              "review_churn": 0,
-              "churned_tickets": 0,
-              "first_pass_tickets": 0,
-              "first_pass_rate": null
+            {
+              "reviewer": "",
+              "reviews": 1,
+              "send_backs": 0
             }
-          },
-          "models": []
+          ]
+        },
+        {
+          "model": "",
+          "attribution": "unknown",
+          "harnesses": [
+            "codex"
+          ],
+          "landed_tickets": 1,
+          "reviewed_tickets": 0,
+          "not_reviewed_tickets": 1,
+          "first_pass_tickets": 0,
+          "send_backs": 0,
+          "follow_up_tickets": 0,
+          "follow_up_fixed_tickets": 0,
+          "follow_up_open_tickets": 0,
+          "follow_up_open_fixed_tickets": 0,
+          "follow_up_unknown_tickets": 1,
+          "reviewers": []
         }
       ]
     }
   },
   "expected": {
-    "palette": ["#5b8def", "#f2a541", "#3fb68b", "#c774e8", "#e5646e", "#46b8d0"],
+    "palette": [
+      "#5b8def",
+      "#f2a541",
+      "#3fb68b",
+      "#c774e8",
+      "#e5646e",
+      "#46b8d0"
+    ],
     "mixed_color": "#8a8a93",
     "unknown_color": "#4a4a52",
     "kpis": [
-      { "label": "Done", "value": "26", "caption": "tickets", "tone": "neutral", "status": "" },
-      { "label": "Doing → Done", "value": "28m", "caption": "median · 24 tickets", "tone": "good", "status": "on target" },
-      { "label": "First-pass LGTM", "value": "46%", "caption": "17/37 landed", "tone": "bad", "status": "check" },
-      { "label": "Timed out", "value": "5%", "caption": "2/37 landed", "tone": "neutral", "status": "" }
+      {
+        "label": "Done",
+        "value": "26",
+        "caption": "tickets",
+        "tone": "neutral",
+        "status": ""
+      },
+      {
+        "label": "Doing → Done",
+        "value": "28m",
+        "caption": "median · 24 tickets",
+        "tone": "good",
+        "status": "on target"
+      },
+      {
+        "label": "First pass",
+        "value": "71%",
+        "caption": "17/24 reviewed · 13 not reviewed",
+        "tone": "good",
+        "status": "on target"
+      },
+      {
+        "label": "Timed out",
+        "value": "5%",
+        "caption": "2/37 landed",
+        "tone": "neutral",
+        "status": ""
+      }
     ],
     "harness_donut": {
       "total": 23,
       "slices": [
-        { "id": "claude", "label": "Claude", "count": 14, "legend": "Claude  14 · 61%", "color": "#5b8def" },
-        { "id": "codex", "label": "Codex", "count": 7, "legend": "Codex  7 · 30%", "color": "#f2a541" },
-        { "id": "Mixed", "label": "Mixed", "count": 2, "legend": "Mixed  2 · 9%", "color": "#8a8a93" }
+        {
+          "id": "claude",
+          "label": "Claude",
+          "count": 14,
+          "legend": "Claude  14 · 61%",
+          "color": "#5b8def"
+        },
+        {
+          "id": "codex",
+          "label": "Codex",
+          "count": 7,
+          "legend": "Codex  7 · 30%",
+          "color": "#f2a541"
+        },
+        {
+          "id": "Mixed",
+          "label": "Mixed",
+          "count": 2,
+          "legend": "Mixed  2 · 9%",
+          "color": "#8a8a93"
+        }
       ]
     },
     "unattributed": 3,
     "model_split_available": true,
-    "model_donut_ids": ["model-a", "gpt-5", "model-b", "Mixed"],
+    "model_donut_ids": [
+      "model-a",
+      "gpt-5",
+      "model-b",
+      "Mixed"
+    ],
     "daily": {
       "bucket": "day",
       "columns": [
-        { "start": "2026-12-10", "total": 2, "partial": true, "segments": [["claude", 1], ["codex", 1]] },
-        { "start": "2026-12-11", "total": 0, "partial": false, "segments": [] },
-        { "start": "2026-12-12", "total": 3, "partial": false, "segments": [["claude", 3]] },
-        { "start": "2026-12-13", "total": 0, "partial": false, "segments": [] },
-        { "start": "2026-12-14", "total": 5, "partial": false, "segments": [["claude", 2], ["codex", 2], ["Mixed", 1]] },
-        { "start": "2026-12-15", "total": 5, "partial": false, "segments": [["claude", 3], ["codex", 2]] },
-        { "start": "2026-12-16", "total": 5, "partial": false, "segments": [["claude", 3], ["codex", 1], ["Mixed", 1]] },
-        { "start": "2026-12-17", "total": 3, "partial": true, "segments": [["claude", 2], ["codex", 1]] }
+        {
+          "start": "2026-12-10",
+          "total": 2,
+          "partial": true,
+          "segments": [
+            [
+              "claude",
+              1
+            ],
+            [
+              "codex",
+              1
+            ]
+          ]
+        },
+        {
+          "start": "2026-12-11",
+          "total": 0,
+          "partial": false,
+          "segments": []
+        },
+        {
+          "start": "2026-12-12",
+          "total": 3,
+          "partial": false,
+          "segments": [
+            [
+              "claude",
+              3
+            ]
+          ]
+        },
+        {
+          "start": "2026-12-13",
+          "total": 0,
+          "partial": false,
+          "segments": []
+        },
+        {
+          "start": "2026-12-14",
+          "total": 5,
+          "partial": false,
+          "segments": [
+            [
+              "claude",
+              2
+            ],
+            [
+              "codex",
+              2
+            ],
+            [
+              "Mixed",
+              1
+            ]
+          ]
+        },
+        {
+          "start": "2026-12-15",
+          "total": 5,
+          "partial": false,
+          "segments": [
+            [
+              "claude",
+              3
+            ],
+            [
+              "codex",
+              2
+            ]
+          ]
+        },
+        {
+          "start": "2026-12-16",
+          "total": 5,
+          "partial": false,
+          "segments": [
+            [
+              "claude",
+              3
+            ],
+            [
+              "codex",
+              1
+            ],
+            [
+              "Mixed",
+              1
+            ]
+          ]
+        },
+        {
+          "start": "2026-12-17",
+          "total": 3,
+          "partial": true,
+          "segments": [
+            [
+              "claude",
+              2
+            ],
+            [
+              "codex",
+              1
+            ]
+          ]
+        }
       ]
     },
     "stages": [
-      { "label": "Doing → Review", "seconds": 600.0, "text": "10m · 33 tickets" },
-      { "label": "Review → Done", "seconds": 360.0, "text": "6m · 31 tickets" }
-    ],
-    "review": {
-      "caption": "127 rounds",
-      "segments": [
-        { "label": "LGTM", "count": 80, "text": "LGTM 80 · 63%", "color": "#3fb68b" },
-        { "label": "Changes needed", "count": 25, "text": "Changes needed 25 · 20%", "color": "#f2a541" },
-        { "label": "Timed out", "count": 20, "text": "Timed out 20 · 16%", "color": "#c774e8" },
-        { "label": "Error", "count": 2, "text": "Error 2 · 2%", "color": "#e5646e" }
-      ]
-    },
-    "quota": [
-      { "label": "Claude", "used": 42.0, "elapsed": 17.85714285714286, "text": "42% used · 18% elapsed · 24 points ahead", "ahead": true, "stale": false },
-      { "label": "OpenCode", "used": 70.0, "elapsed": null, "text": "70% used · pace unavailable", "ahead": false, "stale": false },
-      { "label": "Codex", "used": 5.0, "elapsed": null, "text": "5% used · pace unavailable", "ahead": false, "stale": false }
-    ],
-    "harness_quality":     [
       {
-        "id": "opencode",
-        "harness": "opencode",
-        "model": "",
-        "label": "OpenCode",
-        "depth": 0,
-        "small_sample": false,
-        "landed": 6,
-        "abandoned": 1,
-        "reopened": 1,
-        "review_churn": 4,
-        "churned": 2,
-        "first_pass_count": 4,
-        "first_pass_rate": 0.6666666666666666,
-        "first_pass_text": "67%",
-        "post_land_defects": null,
-        "time_to_land_seconds": 7200.0,
-        "time_to_land_n": 5,
-        "time_to_land_text": "2h",
-        "active_seconds": null,
-        "active_n": 0,
-        "active_text": "—",
-        "tokens_per_landed_ticket": null,
-        "token_tickets": 0,
-        "token_coverage": null,
-        "tokens_text": "—",
-        "median_diff_lines": 120.0,
-        "median_diff_files": 2.0,
-        "diff_size_tickets": 6,
-        "size_text": "120 lines / 2 files",
-        "churn_by_size": {
-          "small": {
-            "tickets": 2,
-            "review_churn": 0,
-            "churned_tickets": 0,
-            "first_pass_tickets": 2,
-            "first_pass_rate": 1.0,
-            "text": "2 tickets, 0 send-backs"
-          },
-          "medium": {
-            "tickets": 3,
-            "review_churn": 4,
-            "churned_tickets": 2,
-            "first_pass_tickets": 1,
-            "first_pass_rate": 0.3333333333333333,
-            "text": "3 tickets, 4 send-backs"
-          },
-          "large": {
-            "tickets": 1,
-            "review_churn": 0,
-            "churned_tickets": 0,
-            "first_pass_tickets": 1,
-            "first_pass_rate": 1.0,
-            "text": "1 ticket, 0 send-backs"
-          }
-        },
-        "churn_by_size_text": "S 2 tickets, 0 send-backs · M 3 tickets, 4 send-backs · L 1 ticket, 0 send-backs"
+        "label": "Doing → Review",
+        "seconds": 600.0,
+        "text": "10m · 33 tickets"
       },
       {
-        "id": "opencode/deepseek-v3",
-        "harness": "opencode",
-        "model": "deepseek-v3",
-        "label": "deepseek-v3",
-        "depth": 1,
-        "small_sample": true,
-        "landed": 4,
-        "abandoned": 0,
-        "reopened": 1,
-        "review_churn": 2,
-        "churned": 1,
-        "first_pass_count": 3,
-        "first_pass_rate": 0.75,
-        "first_pass_text": "75%",
-        "post_land_defects": null,
-        "time_to_land_seconds": 7200.0,
-        "time_to_land_n": 4,
-        "time_to_land_text": "2h",
-        "active_seconds": null,
-        "active_n": 0,
-        "active_text": "—",
-        "tokens_per_landed_ticket": null,
-        "token_tickets": 0,
-        "token_coverage": null,
-        "tokens_text": "—",
-        "median_diff_lines": 100.0,
-        "median_diff_files": 2.0,
-        "diff_size_tickets": 4,
-        "size_text": "100 lines / 2 files",
-        "churn_by_size": {
-          "small": {
-            "tickets": 2,
-            "review_churn": 0,
-            "churned_tickets": 0,
-            "first_pass_tickets": 2,
-            "first_pass_rate": 1.0,
-            "text": "2 tickets, 0 send-backs"
-          },
-          "medium": {
-            "tickets": 2,
-            "review_churn": 2,
-            "churned_tickets": 1,
-            "first_pass_tickets": 1,
-            "first_pass_rate": 0.5,
-            "text": "2 tickets, 2 send-backs"
-          },
-          "large": {
-            "tickets": 0,
-            "review_churn": 0,
-            "churned_tickets": 0,
-            "first_pass_tickets": 0,
-            "first_pass_rate": null,
-            "text": "0 tickets, 0 send-backs"
-          }
-        },
-        "churn_by_size_text": "S 2 tickets, 0 send-backs · M 2 tickets, 2 send-backs"
-      },
-      {
-        "id": "codex",
-        "harness": "codex",
-        "model": "",
-        "label": "Codex",
-        "depth": 0,
-        "small_sample": true,
-        "landed": 2,
-        "abandoned": 0,
-        "reopened": 0,
-        "review_churn": 2,
-        "churned": 1,
-        "first_pass_count": 1,
-        "first_pass_rate": 0.5,
-        "first_pass_text": "50%",
-        "post_land_defects": null,
-        "time_to_land_seconds": 3600.0,
-        "time_to_land_n": 2,
-        "time_to_land_text": "1h",
-        "active_seconds": 600.0,
-        "active_n": 2,
-        "active_text": "10m",
-        "tokens_per_landed_ticket": 750.0,
-        "token_tickets": 2,
-        "token_coverage": 1.0,
-        "tokens_text": "750",
-        "median_diff_lines": null,
-        "median_diff_files": null,
-        "diff_size_tickets": 0,
-        "size_text": "—",
-        "churn_by_size": {
-          "small": {
-            "tickets": 0,
-            "review_churn": 0,
-            "churned_tickets": 0,
-            "first_pass_tickets": 0,
-            "first_pass_rate": null,
-            "text": "0 tickets, 0 send-backs"
-          },
-          "medium": {
-            "tickets": 0,
-            "review_churn": 0,
-            "churned_tickets": 0,
-            "first_pass_tickets": 0,
-            "first_pass_rate": null,
-            "text": "0 tickets, 0 send-backs"
-          },
-          "large": {
-            "tickets": 0,
-            "review_churn": 0,
-            "churned_tickets": 0,
-            "first_pass_tickets": 0,
-            "first_pass_rate": null,
-            "text": "0 tickets, 0 send-backs"
-          }
-        },
-        "churn_by_size_text": "—"
-      },
-      {
-        "id": "codex/gpt-5.0",
-        "harness": "codex",
-        "model": "gpt-5.0",
-        "label": "gpt-5.0",
-        "depth": 1,
-        "small_sample": true,
-        "landed": 2,
-        "abandoned": 0,
-        "reopened": 0,
-        "review_churn": 2,
-        "churned": 1,
-        "first_pass_count": 1,
-        "first_pass_rate": 0.5,
-        "first_pass_text": "50%",
-        "post_land_defects": null,
-        "time_to_land_seconds": 3600.0,
-        "time_to_land_n": 2,
-        "time_to_land_text": "1h",
-        "active_seconds": 600.0,
-        "active_n": 2,
-        "active_text": "10m",
-        "tokens_per_landed_ticket": 750.0,
-        "token_tickets": 2,
-        "token_coverage": 1.0,
-        "tokens_text": "750",
-        "median_diff_lines": null,
-        "median_diff_files": null,
-        "diff_size_tickets": 0,
-        "size_text": "—",
-        "churn_by_size": {
-          "small": {
-            "tickets": 0,
-            "review_churn": 0,
-            "churned_tickets": 0,
-            "first_pass_tickets": 0,
-            "first_pass_rate": null,
-            "text": "0 tickets, 0 send-backs"
-          },
-          "medium": {
-            "tickets": 0,
-            "review_churn": 0,
-            "churned_tickets": 0,
-            "first_pass_tickets": 0,
-            "first_pass_rate": null,
-            "text": "0 tickets, 0 send-backs"
-          },
-          "large": {
-            "tickets": 0,
-            "review_churn": 0,
-            "churned_tickets": 0,
-            "first_pass_tickets": 0,
-            "first_pass_rate": null,
-            "text": "0 tickets, 0 send-backs"
-          }
-        },
-        "churn_by_size_text": "—"
+        "label": "Review → Done",
+        "seconds": 360.0,
+        "text": "6m · 31 tickets"
       }
     ],
-    "version_control": [
+    "quota": [
       {
-        "id": "codex",
-        "harness": "codex",
-        "model": "",
+        "label": "Claude",
+        "used": 42.0,
+        "elapsed": 17.85714285714286,
+        "text": "42% used · 18% elapsed · 24 points ahead",
+        "ahead": true,
+        "stale": false
+      },
+      {
+        "label": "OpenCode",
+        "used": 70.0,
+        "elapsed": null,
+        "text": "70% used · pace unavailable",
+        "ahead": false,
+        "stale": false
+      },
+      {
         "label": "Codex",
-        "depth": 0,
-        "small_sample": true,
-        "landed_tickets": 4,
-        "commits": 4,
-        "files": 6,
-        "lines_added": 37,
-        "lines_removed": 2,
-        "test_lines_added": 5,
-        "test_lines_removed": 1,
-        "non_test_lines_added": 32,
-        "non_test_lines_removed": 1,
-        "lines_text": "+37/-2 · non-test +32/-1 · test +5/-1",
-        "rework_rate": 0.05405405405405406,
-        "rework_text": "5% · 2/37",
-        "follow_up_tickets": 1,
-        "follow_up_rate": 0.25,
-        "follow_up_text": "25% · 1/4",
-        "change_size_tickets": 4,
-        "median_change_lines": 7.0,
-        "median_change_files": 1.5,
-        "size_text": "7 lines / 2 files · 4 tickets"
-      },
-      {
-        "id": "codex/deepseek",
-        "harness": "codex",
-        "model": "deepseek",
-        "label": "deepseek",
-        "depth": 1,
-        "small_sample": true,
-        "landed_tickets": 3,
-        "commits": 3,
-        "files": 4,
-        "lines_added": 29,
-        "lines_removed": 0,
-        "test_lines_added": 2,
-        "test_lines_removed": 0,
-        "non_test_lines_added": 27,
-        "non_test_lines_removed": 0,
-        "lines_text": "+29/-0 · non-test +27/-0 · test +2/-0",
-        "rework_rate": 0.06896551724137931,
-        "rework_text": "7% · 2/29",
-        "follow_up_tickets": 1,
-        "follow_up_rate": 0.3333333333333333,
-        "follow_up_text": "33% · 1/3",
-        "change_size_tickets": 3,
-        "median_change_lines": 6.0,
-        "median_change_files": 1.0,
-        "size_text": "6 lines / 1 file · 3 tickets"
-      },
-      {
-        "id": "Manual",
-        "harness": "Manual",
-        "model": "",
-        "label": "Manual",
-        "depth": 0,
-        "small_sample": true,
-        "landed_tickets": 0,
-        "commits": 3,
-        "files": 3,
-        "lines_added": 3,
-        "lines_removed": 3,
-        "test_lines_added": 0,
-        "test_lines_removed": 0,
-        "non_test_lines_added": 3,
-        "non_test_lines_removed": 3,
-        "lines_text": "+3/-3 · non-test +3/-3 · test +0/-0",
-        "rework_rate": 0.0,
-        "rework_text": "0% · 0/3",
-        "follow_up_tickets": 0,
-        "follow_up_rate": null,
-        "follow_up_text": "—",
-        "change_size_tickets": 0,
-        "median_change_lines": null,
-        "median_change_files": null,
-        "size_text": "—"
+        "used": 5.0,
+        "elapsed": null,
+        "text": "5% used · pace unavailable",
+        "ahead": false,
+        "stale": false
       }
     ],
     "layouts": [
-      { "width": 1200, "kpi_columns": 4, "chart_columns": 2 },
-      { "width": 900, "kpi_columns": 4, "chart_columns": 2 },
-      { "width": 600, "kpi_columns": 2, "chart_columns": 1 }
-    ]
+      {
+        "width": 1200,
+        "kpi_columns": 4,
+        "chart_columns": 2
+      },
+      {
+        "width": 900,
+        "kpi_columns": 4,
+        "chart_columns": 2
+      },
+      {
+        "width": 600,
+        "kpi_columns": 2,
+        "chart_columns": 1
+      }
+    ],
+    "quality": {
+      "columns": [
+        "Model",
+        "Landed",
+        "First pass",
+        "Sent back",
+        "Follow-up fix",
+        "Reviewed by"
+      ],
+      "rows": [
+        {
+          "small": false,
+          "cells": [
+            "deepseek-v4.1-flash",
+            "20",
+            "72% (13/18)",
+            "6",
+            "25% (2/8), 3/12 so far",
+            "deepseek-v4.1-flash 23, unknown model 1"
+          ]
+        },
+        {
+          "small": false,
+          "cells": [
+            "claude-opus-5-6",
+            "8",
+            "100% (3/3)",
+            "0",
+            "25% (1/4), 1/4 so far",
+            "director 3"
+          ]
+        },
+        {
+          "small": false,
+          "cells": [
+            "gemini-3.1-pro (requested)",
+            "5",
+            "not reviewed",
+            "—",
+            "1/5 so far",
+            "—"
+          ]
+        },
+        {
+          "small": true,
+          "cells": [
+            "Several models",
+            "3",
+            "33% (1/3)",
+            "3",
+            "1/3 so far",
+            "deepseek-v4.1-flash 3, director 2, unknown model 1"
+          ]
+        },
+        {
+          "small": true,
+          "cells": [
+            "Unknown (Codex)",
+            "1",
+            "not reviewed",
+            "—",
+            "unknown",
+            "—"
+          ]
+        },
+        {
+          "small": false,
+          "cells": [
+            "All",
+            "37",
+            "71% (17/24)",
+            "9",
+            "25% (3/12), 6/24 so far",
+            "deepseek-v4.1-flash 26, director 5, unknown model 2"
+          ]
+        }
+      ],
+      "note": "Director reviews count from 2026-12-12."
+    }
   }
 }

@@ -8,10 +8,6 @@ import {
   daily,
   harnessColors,
   harnessDonut,
-  harnessQualityRows,
-  type HarnessQualityRow,
-  type HarnessQualitySortKey,
-  type SortDir,
   harnessShortLabel,
   type Kpi,
   kpis,
@@ -20,17 +16,14 @@ import {
   modelSplitAvailable,
   noLandedText,
   PALETTE,
-  qualityChurnText,
+  QUALITY_COLUMNS,
+  qualityTable,
   quota,
   quotaNote,
   reportIsEmpty,
-  review,
-  sortHarnessQualityRows,
   stages,
   unattributedDone,
   toneStatus,
-  versionControlRows,
-  type VersionControlRow,
 } from "./insightsModel";
 
 const windows = [
@@ -115,7 +108,7 @@ export function InsightsView({
         {report.data &&
           (reportIsEmpty(report.data) ? (
             <p className="font-mono text-sm text-fg-muted">
-              Nothing was finished, reviewed or reported{" "}
+              Nothing was finished or reported{" "}
               {filtered ? "in this project" : "in the visible projects"} in the last{" "}
               {windows.find(([h]) => h === hours)?.[1] ?? `${hours}h`}.
             </p>
@@ -154,7 +147,6 @@ function Report({
     <HarnessCard key="harness" data={data} />,
     <DailyCard key="daily" data={data} />,
     <StagesCard key="stages" data={data} />,
-    <ReviewCard key="review" data={data} />,
     <QuotaCard key="quota" data={data} />,
   ];
   const hasLanded = data.throughput.done_tickets > 0 || data.efficiency.landed_tickets > 0;
@@ -180,8 +172,7 @@ function Report({
       >
         {cards}
       </div>
-      <HarnessQualityTable data={data} />
-      <VersionControlTable data={data} />
+      <QualityCard data={data} />
     </>
   );
 }
@@ -525,39 +516,6 @@ function StagesCard({ data }: { data: InsightsReport }) {
   );
 }
 
-function ReviewCard({ data }: { data: InsightsReport }) {
-  const r = review(data);
-  if (!r) return null;
-  const total = r.segments.reduce((a, s) => a + s.count, 0);
-  const widths = r.segments.map((s) => (total > 0 ? (100 * s.count) / total : 0));
-  const lefts = starts(widths);
-  const entries = r.segments.map((s) => ({ text: s.text, color: s.color }));
-  return (
-    <Card title="Auto-review outcomes" note={r.caption}>
-      <Figure label={[r.caption, ...entries.map((e) => e.text)].join("\n")} height={34}>
-        <rect y={5} width="100%" height={24} className="fill-surface-2" />
-        {r.segments.map((s, i) => {
-          const w = widths[i] ?? 0;
-          const start = lefts[i] ?? 0;
-          return (
-            <rect
-              key={s.label}
-              x={`${start}%`}
-              y={5}
-              width={`${Math.max(0, w - 0.2)}%`}
-              height={24}
-              fill={s.color}
-            >
-              <title>{s.text}</title>
-            </rect>
-          );
-        })}
-      </Figure>
-      <Legend entries={entries} />
-    </Card>
-  );
-}
-
 function QuotaCard({ data }: { data: InsightsReport }) {
   const rows = quota(data);
   if (rows.length === 0) return null;
@@ -611,348 +569,36 @@ function QuotaCard({ data }: { data: InsightsReport }) {
   );
 }
 
-type QualityColumn = {
-  key: HarnessQualitySortKey;
-  label: string;
-  title?: string;
-  defaultDir: SortDir;
-};
-
-const qualityColumns: QualityColumn[] = [
-  { key: "label", label: "Harness / model", defaultDir: "asc" },
-  {
-    key: "landed",
-    label: "Landed",
-    defaultDir: "desc",
-  },
-  {
-    key: "abandoned",
-    label: "Abandoned / Reopened",
-    title: "Archived after work started without landing / landed then moved out of Done",
-    defaultDir: "desc",
-  },
-  {
-    key: "churn",
-    label: "Churn",
-    title:
-      "Send-backs (auto-review CHANGES NEEDED + director send-backs) · tickets with at least one",
-    defaultDir: "desc",
-  },
-  {
-    key: "first_pass",
-    label: "First-pass",
-    title: "Landed with zero send-backs",
-    defaultDir: "desc",
-  },
-  {
-    key: "time",
-    label: "Time to land",
-    title: "First dispatch or Doing start to landing, median",
-    defaultDir: "asc",
-  },
-  {
-    key: "active",
-    label: "Active",
-    title: "Median observed worker turn time; unavailable without turn evidence",
-    defaultDir: "asc",
-  },
-  {
-    key: "size",
-    label: "Size/ticket",
-    title: "Median landed diff lines / files",
-    defaultDir: "asc",
-  },
-  {
-    key: "size_churn",
-    label: "Churn by size",
-    title: "S ≤100 lines · M ≤500 · L >500: tickets and send-backs",
-    defaultDir: "desc",
-  },
-  {
-    key: "tokens",
-    label: "Tokens/landed",
-    title: "Known turn tokens per landed ticket · covered tickets",
-    defaultDir: "desc",
-  },
-  {
-    key: "defects",
-    label: "Post-land defects",
-    title: "Not tracked yet; shown as — rather than guessed",
-    defaultDir: "desc",
-  },
-];
-
-function qualityCellTitle(row: HarnessQualityRow, key: HarnessQualitySortKey): string | undefined {
-  const sample = (n: number, hasValue: boolean) =>
-    hasValue && n < row.landed ? `${n}/${row.landed} landed tickets` : undefined;
-  switch (key) {
-    case "time":
-      return sample(row.time_to_land_n, row.time_to_land_seconds != null);
-    case "active":
-      return sample(row.active_n, row.active_seconds != null);
-    case "size":
-      return sample(row.diff_size_tickets, row.median_diff_lines != null);
-    case "tokens":
-      return sample(row.token_tickets, row.tokens_per_landed_ticket != null);
-    default:
-      return undefined;
-  }
-}
-
-function qualityCell(row: HarnessQualityRow, key: HarnessQualitySortKey): string {
-  switch (key) {
-    case "label":
-      return row.label;
-    case "landed":
-      return String(row.landed);
-    case "abandoned":
-      return `${row.abandoned}/${row.reopened}`;
-    case "churn":
-      return qualityChurnText(row);
-    case "first_pass":
-      return row.first_pass_text;
-    case "time":
-      return row.time_to_land_text;
-    case "active":
-      return row.active_text;
-    case "size":
-      return row.size_text;
-    case "size_churn":
-      return row.churn_by_size_text;
-    case "tokens":
-      return row.tokens_text;
-    case "defects":
-      return row.post_land_defects == null ? "—" : String(row.post_land_defects);
-  }
-}
-
-function HarnessQualityTable({ data }: { data: InsightsReport }) {
-  const rows = harnessQualityRows(data);
-  const [sort, setSort] = useState<{ key: HarnessQualitySortKey; dir: SortDir }>({
-    key: "landed",
-    dir: "desc",
-  });
-  if (rows.length === 0) return null;
-  const sorted = sortHarnessQualityRows(rows, sort.key, sort.dir);
-  const toggle = (c: QualityColumn) =>
-    setSort((cur) =>
-      cur.key === c.key
-        ? { key: c.key, dir: cur.dir === "asc" ? "desc" : "asc" }
-        : { key: c.key, dir: c.defaultDir },
-    );
+function QualityCard({ data }: { data: InsightsReport }) {
+  const table = qualityTable(data);
+  if (!table) return null;
   return (
-    <Card
-      title="Harness quality"
-      note="landed tickets · click a header to sort · counts show sample size · size = changed lines"
-    >
+    <Card title="Quality by model" note="landed tickets · groups under 5 greyed">
       <div className="overflow-x-auto">
-        <table className="w-full border-collapse text-left font-mono text-[11px]">
+        <table className="w-full border-collapse text-left font-mono text-xs">
           <thead>
             <tr className="border-b border-border text-fg-muted">
-              {qualityColumns.map((c) => (
-                <th key={c.key} scope="col" className="whitespace-nowrap px-1 py-1 font-normal">
-                  <button
-                    type="button"
-                    title={c.title}
-                    className="inline-flex items-center gap-1 hover:text-fg"
-                    onClick={() => toggle(c)}
-                  >
-                    {c.key === "defects" ? (
-                      <span className="leading-tight">
-                        Post-land
-                        <br />
-                        defects
-                      </span>
-                    ) : c.key === "abandoned" ? (
-                      <span className="leading-tight text-left">
-                        Abandoned /
-                        <br />
-                        Reopened
-                      </span>
-                    ) : c.key === "time" ? (
-                      <span className="leading-tight text-left">
-                        Time to
-                        <br />
-                        land
-                      </span>
-                    ) : c.key === "tokens" ? (
-                      <span className="leading-tight text-left">
-                        Tokens /
-                        <br />
-                        landed
-                      </span>
-                    ) : (
-                      c.label
-                    )}
-                    {sort.key === c.key && (
-                      <span aria-hidden>{sort.dir === "asc" ? "▲" : "▼"}</span>
-                    )}
-                  </button>
-                </th>
-              ))}
-            </tr>
-          </thead>
-          <tbody>
-            {sorted.map((row) => (
-              <tr
-                key={row.id}
-                title={
-                  row.small_sample
-                    ? `${row.landed} landed tickets — small sample (under 5)`
-                    : `${row.landed} landed tickets`
-                }
-                className={`border-b border-border/60 ${
-                  row.depth === 0 ? "align-top" : "align-top text-fg-muted"
-                }`}
-              >
-                {qualityColumns.map((c) => (
-                  <td
-                    key={c.key}
-                    title={qualityCellTitle(row, c.key)}
-                    className={
-                      c.key === "size_churn"
-                        ? "whitespace-pre px-1 py-1"
-                        : "whitespace-nowrap px-1 py-1"
-                    }
-                    style={c.key === "label" ? { paddingLeft: row.depth ? 18 : 6 } : undefined}
-                  >
-                    {c.key === "label" ? (
-                      <>
-                        {row.depth > 0 && (
-                          <span aria-hidden className="mr-1">
-                            └
-                          </span>
-                        )}
-                        {row.label}
-                        {row.small_sample && (
-                          <span
-                            className="ml-1.5 text-fg-muted"
-                            title="fewer than 5 landed tickets"
-                          >
-                            &lt;5 tickets
-                          </span>
-                        )}
-                      </>
-                    ) : c.key === "size_churn" ? (
-                      row.churn_by_size_text.replaceAll(" · ", "\n")
-                    ) : (
-                      qualityCell(row, c.key)
-                    )}
-                  </td>
-                ))}
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
-    </Card>
-  );
-}
-
-function VersionControlTable({ data }: { data: InsightsReport }) {
-  const rows = versionControlRows(data);
-  if (rows.length === 0) return null;
-  const columns: { key: string; label: string; title: string }[] = [
-    { key: "label", label: "Harness / model", title: "Harness, with known observed models nested" },
-    {
-      key: "commits",
-      label: "Commits",
-      title: "Landed commits in the window; unclaimed commits are Manual",
-    },
-    { key: "files", label: "Files", title: "Distinct files touched by those commits" },
-    { key: "lines", label: "Lines", title: "Added/removed, non-test and test lines separately" },
-    {
-      key: "rework",
-      label: "Rework 14d",
-      title: "Added lines rewritten or deleted within 14 days (git blame survival)",
-    },
-    {
-      key: "follow_up",
-      label: "Follow-up 7d",
-      title: "Landed tickets whose files got a fix(...) commit or reopened within 7 days",
-    },
-    { key: "size", label: "Size / ticket", title: "Median landed-ticket diff lines / files" },
-  ];
-  const cell = (row: VersionControlRow, key: string): string => {
-    switch (key) {
-      case "label":
-        return row.label;
-      case "commits":
-        return String(row.commits);
-      case "files":
-        return String(row.files);
-      case "lines":
-        return row.lines_text;
-      case "rework":
-        return row.rework_text;
-      case "follow_up":
-        return row.follow_up_text;
-      case "size":
-        return row.size_text;
-      default:
-        return "";
-    }
-  };
-  return (
-    <Card
-      title="Version control"
-      note="landed commits · test lines split out · unclaimed commits are Manual"
-    >
-      <div className="overflow-x-auto">
-        <table className="w-full border-collapse text-left font-mono text-[11px]">
-          <thead>
-            <tr className="border-b border-border text-fg-muted">
-              {columns.map((c) => (
+              {QUALITY_COLUMNS.map(([label, title]) => (
                 <th
-                  key={c.key}
+                  key={label}
                   scope="col"
-                  title={c.title}
-                  className="whitespace-nowrap px-1.5 py-1 font-normal"
+                  title={title}
+                  className="whitespace-nowrap py-1 pr-4 font-normal"
                 >
-                  {c.label}
+                  {label}
                 </th>
               ))}
             </tr>
           </thead>
           <tbody>
-            {rows.map((row) => (
+            {table.rows.map((row) => (
               <tr
-                key={row.id}
-                title={
-                  row.small_sample
-                    ? `${row.commits} landed commits — small sample (under 5)`
-                    : `${row.commits} landed commits`
-                }
-                className={`border-b border-border/60 ${
-                  row.depth === 0 ? "align-top" : "align-top text-fg-muted"
-                }`}
+                key={row.cells[0]}
+                className={`border-b border-border/60 last:border-b-0 ${row.small ? "text-fg-muted" : ""}`}
               >
-                {columns.map((c) => (
-                  <td
-                    key={c.key}
-                    className="whitespace-nowrap px-1.5 py-1"
-                    style={c.key === "label" ? { paddingLeft: row.depth ? 18 : 6 } : undefined}
-                  >
-                    {c.key === "label" ? (
-                      <>
-                        {row.depth > 0 && (
-                          <span aria-hidden className="mr-1">
-                            └
-                          </span>
-                        )}
-                        {row.label}
-                        {row.small_sample && (
-                          <span
-                            className="ml-1.5 text-fg-muted"
-                            title="fewer than 5 landed commits"
-                          >
-                            &lt;5 commits
-                          </span>
-                        )}
-                      </>
-                    ) : (
-                      cell(row, c.key)
-                    )}
+                {row.cells.map((cell, i) => (
+                  <td key={QUALITY_COLUMNS[i]?.[0]} className="whitespace-nowrap py-1 pr-4">
+                    {cell}
                   </td>
                 ))}
               </tr>
@@ -960,6 +606,7 @@ function VersionControlTable({ data }: { data: InsightsReport }) {
           </tbody>
         </table>
       </div>
+      {table.note && <p className="font-mono text-xs text-fg-muted">{table.note}</p>}
     </Card>
   );
 }

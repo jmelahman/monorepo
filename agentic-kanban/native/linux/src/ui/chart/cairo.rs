@@ -1,7 +1,7 @@
 //! Cairo-painted figures for the Insights page: a donut, stacked day
-//! columns, independent median bars, a 100% proportion bar and quota bullet
-//! bars. Each is drawn into `Snapshot::append_cairo`; geometry lives in pure
-//! helpers so it can be tested without a display.
+//! columns, independent median bars and quota bullet bars. Each is drawn into
+//! `Snapshot::append_cairo`; geometry lives in pure helpers so it can be tested
+//! without a display.
 
 use gtk4::cairo;
 use gtk4::gdk;
@@ -38,7 +38,7 @@ pub fn hex_rgb(hex: &str) -> Rgb {
     }
 }
 
-/// One colored share of a donut or proportion bar.
+/// One colored share of a donut.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Segment {
     pub value: f64,
@@ -89,9 +89,6 @@ pub enum Figure {
         rows: Vec<BarRow>,
         color: Rgb,
     },
-    Proportion {
-        segments: Vec<Segment>,
-    },
     Bullets {
         rows: Vec<Bullet>,
         color: Rgb,
@@ -100,7 +97,6 @@ pub enum Figure {
 
 const DONUT_HEIGHT: i32 = 188;
 const COLUMNS_HEIGHT: i32 = 190;
-const PROPORTION_HEIGHT: i32 = 34;
 const BAR_ROW_HEIGHT: i32 = 34;
 const BULLET_ROW_HEIGHT: i32 = 46;
 
@@ -111,7 +107,6 @@ impl Figure {
             Figure::Donut { .. } => DONUT_HEIGHT,
             Figure::Columns { .. } => COLUMNS_HEIGHT,
             Figure::Bars { rows, .. } => BAR_ROW_HEIGHT * rows.len() as i32 + 4,
-            Figure::Proportion { .. } => PROPORTION_HEIGHT,
             Figure::Bullets { rows, .. } => BULLET_ROW_HEIGHT * rows.len() as i32 + 4,
         }
     }
@@ -132,21 +127,6 @@ pub fn donut_arcs(values: &[f64]) -> Vec<(f64, f64)> {
             let arc = (start, start + sweep);
             start += sweep;
             arc
-        })
-        .collect()
-}
-
-/// Widths of a 100% bar's segments across `width` pixels.
-pub fn proportion_widths(values: &[f64], width: f64) -> Vec<f64> {
-    let total: f64 = values.iter().filter(|v| **v > 0.0).sum();
-    values
-        .iter()
-        .map(|v| {
-            if total > 0.0 && *v > 0.0 {
-                width * v / total
-            } else {
-                0.0
-            }
         })
         .collect()
 }
@@ -304,7 +284,6 @@ fn paint(cv: &mut Canvas, w: f64, h: f64, figure: &Figure) {
         } => paint_donut(cv, w, h, center, caption, segments),
         Figure::Columns { columns } => paint_columns(cv, w, h, columns),
         Figure::Bars { rows, color } => paint_bars(cv, w, rows, *color),
-        Figure::Proportion { segments } => paint_proportion(cv, w, h, segments),
         Figure::Bullets { rows, color } => paint_bullets(cv, w, rows, *color),
     }
 }
@@ -421,25 +400,6 @@ fn paint_bars(cv: &mut Canvas, w: f64, rows: &[BarRow], color: Rgb) {
     }
 }
 
-fn paint_proportion(cv: &mut Canvas, w: f64, h: f64, segs: &[Segment]) {
-    let values: Vec<f64> = segs.iter().map(|s| s.value).collect();
-    let bar_h = h - 10.0;
-    fill_rect(&cv.cr, 0.0, 5.0, w, bar_h, TRACK_RGB, 1.0);
-    let mut x = 0.0;
-    for (seg, width) in segs.iter().zip(proportion_widths(&values, w)) {
-        fill_rect(
-            &cv.cr,
-            x,
-            5.0,
-            (width - 1.0).max(0.0),
-            bar_h,
-            seg.color,
-            1.0,
-        );
-        x += width;
-    }
-}
-
 fn paint_bullets(cv: &mut Canvas, w: f64, rows: &[Bullet], color: Rgb) {
     for (i, row) in rows.iter().enumerate() {
         let y = f64::from(BULLET_ROW_HEIGHT) * i as f64;
@@ -501,10 +461,7 @@ mod tests {
     }
 
     #[test]
-    fn proportions_fill_the_width_and_bars_start_at_zero() {
-        let widths = proportion_widths(&[80.0, 25.0, 22.0], 127.0);
-        assert!((widths.iter().sum::<f64>() - 127.0).abs() < 1e-9);
-        assert_eq!(proportion_widths(&[0.0, 0.0], 100.0), vec![0.0, 0.0]);
+    fn bars_start_at_zero_and_stop_at_the_width() {
         assert_eq!(scaled(50.0, 100.0, 200.0), 100.0);
         assert_eq!(scaled(150.0, 100.0, 200.0), 200.0);
         assert_eq!(scaled(5.0, 0.0, 200.0), 0.0);

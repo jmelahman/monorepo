@@ -100,23 +100,63 @@ pub struct InsightsSpend {
     pub harnesses: Vec<InsightsHarnessSpend>,
 }
 
-#[derive(Debug, Clone, Default, Deserialize, PartialEq, Eq)]
+/// Quality figures of a group of landed tickets.
+#[derive(Debug, Clone, Default, Deserialize, PartialEq)]
+pub struct InsightsQualityCounts {
+    #[serde(default)]
+    pub landed_tickets: i64,
+    #[serde(default)]
+    pub reviewed_tickets: i64,
+    #[serde(default)]
+    pub not_reviewed_tickets: i64,
+    #[serde(default)]
+    pub first_pass_tickets: i64,
+    #[serde(default)]
+    pub send_backs: i64,
+    /// Landed at least 7 days ago; the open ones are younger.
+    #[serde(default)]
+    pub follow_up_tickets: i64,
+    #[serde(default)]
+    pub follow_up_fixed_tickets: i64,
+    #[serde(default)]
+    pub follow_up_open_tickets: i64,
+    #[serde(default)]
+    pub follow_up_open_fixed_tickets: i64,
+    #[serde(default)]
+    pub reviewers: Vec<InsightsReviewer>,
+}
+
+#[derive(Debug, Clone, Default, Deserialize, PartialEq)]
+pub struct InsightsReviewer {
+    #[serde(default)]
+    pub reviewer: String,
+    #[serde(default)]
+    pub reviews: i64,
+}
+
+/// The quality of the tickets one model worked on. `attribution` says how the
+/// model is known: observed, requested, mixed or unknown.
+#[derive(Debug, Clone, Default, Deserialize, PartialEq)]
+pub struct InsightsModelQuality {
+    #[serde(default)]
+    pub model: String,
+    #[serde(default)]
+    pub attribution: String,
+    #[serde(default)]
+    pub harnesses: Vec<String>,
+    #[serde(flatten)]
+    pub counts: InsightsQualityCounts,
+}
+
+/// The quality section of `GET /api/insights`.
+#[derive(Debug, Clone, Default, Deserialize, PartialEq)]
 pub struct InsightsQuality {
     #[serde(default)]
-    pub auto_review_rounds: i64,
+    pub director_reviews_since: Option<String>,
+    #[serde(flatten)]
+    pub counts: InsightsQualityCounts,
     #[serde(default)]
-    pub auto_review_lgtm: i64,
-    #[serde(default)]
-    pub auto_review_changes_needed: i64,
-    #[serde(default)]
-    pub auto_review_errors: i64,
-    /// The share of `auto_review_errors` that were reviewer timeouts.
-    #[serde(default)]
-    pub auto_review_timeouts: i64,
-    #[serde(default)]
-    pub auto_review_max_round: i64,
-    #[serde(default)]
-    pub review_notes: i64,
+    pub models: Vec<InsightsModelQuality>,
 }
 
 #[derive(Debug, Clone, Default, Deserialize, PartialEq)]
@@ -128,18 +168,6 @@ pub struct InsightsEfficiency {
     #[serde(default)]
     pub timeout_rate: Option<f64>,
     #[serde(default)]
-    pub changes_needed_tickets: i64,
-    #[serde(default)]
-    pub changes_needed_rate: Option<f64>,
-    #[serde(default)]
-    pub first_pass_lgtm_tickets: i64,
-    #[serde(default)]
-    pub first_pass_lgtm_rate: Option<f64>,
-    #[serde(default)]
-    pub rounds: i64,
-    #[serde(default)]
-    pub rounds_per_ticket: Option<f64>,
-    #[serde(default)]
     pub median_doing_to_review_seconds: Option<f64>,
     #[serde(default)]
     pub doing_to_review_tickets: i64,
@@ -147,142 +175,6 @@ pub struct InsightsEfficiency {
     pub median_review_to_done_seconds: Option<f64>,
     #[serde(default)]
     pub review_to_done_tickets: i64,
-}
-
-#[derive(Debug, Clone, Default, Deserialize, PartialEq)]
-pub struct InsightsHarnessChurnBucket {
-    #[serde(default)]
-    pub tickets: i64,
-    #[serde(default)]
-    pub review_churn: i64,
-    #[serde(default)]
-    pub churned_tickets: i64,
-    #[serde(default)]
-    pub first_pass_tickets: i64,
-    #[serde(default)]
-    pub first_pass_rate: Option<f64>,
-}
-
-#[derive(Debug, Clone, Default, Deserialize, PartialEq)]
-pub struct InsightsHarnessChurnBySize {
-    #[serde(default)]
-    pub small: InsightsHarnessChurnBucket,
-    #[serde(default)]
-    pub medium: InsightsHarnessChurnBucket,
-    #[serde(default)]
-    pub large: InsightsHarnessChurnBucket,
-}
-
-#[derive(Debug, Clone, Default, Deserialize, PartialEq)]
-pub struct InsightsHarnessQualityRow {
-    #[serde(default)]
-    pub harness: String,
-    #[serde(default)]
-    pub observed_model: String,
-    #[serde(default)]
-    pub small_sample: bool,
-    #[serde(default)]
-    pub landed_tickets: i64,
-    #[serde(default)]
-    pub abandoned_tickets: i64,
-    #[serde(default)]
-    pub reopened_tickets: i64,
-    #[serde(default)]
-    pub review_churn: i64,
-    #[serde(default)]
-    pub churned_tickets: i64,
-    #[serde(default)]
-    pub first_pass_tickets: i64,
-    #[serde(default)]
-    pub first_pass_rate: Option<f64>,
-    #[serde(default)]
-    pub post_land_defects: Option<i64>,
-    #[serde(default)]
-    pub post_land_defect_rate: Option<f64>,
-    #[serde(default)]
-    pub time_to_land_tickets: i64,
-    #[serde(default)]
-    pub median_time_to_land_seconds: Option<f64>,
-    #[serde(default)]
-    pub active_time_tickets: i64,
-    #[serde(default)]
-    pub median_active_seconds: Option<f64>,
-    #[serde(default)]
-    pub token_tickets: i64,
-    #[serde(default)]
-    pub token_coverage: Option<f64>,
-    #[serde(default)]
-    pub total_tokens: Option<i64>,
-    #[serde(default)]
-    pub tokens_per_landed_ticket: Option<f64>,
-    #[serde(default)]
-    pub diff_size_tickets: i64,
-    #[serde(default)]
-    pub median_diff_lines: Option<f64>,
-    #[serde(default)]
-    pub median_diff_files: Option<f64>,
-    #[serde(default)]
-    pub churn_by_size: InsightsHarnessChurnBySize,
-    #[serde(default)]
-    pub models: Vec<InsightsHarnessQualityRow>,
-}
-
-#[derive(Debug, Clone, Default, Deserialize, PartialEq)]
-pub struct InsightsHarnessQuality {
-    #[serde(default)]
-    pub harnesses: Vec<InsightsHarnessQualityRow>,
-}
-
-#[derive(Debug, Clone, Default, Deserialize, PartialEq)]
-pub struct InsightsVersionControlRow {
-    #[serde(default)]
-    pub harness: String,
-    #[serde(default)]
-    pub observed_model: String,
-    #[serde(default)]
-    pub small_sample: bool,
-    #[serde(default)]
-    pub landed_commits: i64,
-    #[serde(default)]
-    pub landed_tickets: i64,
-    #[serde(default)]
-    pub files_touched: i64,
-    #[serde(default)]
-    pub lines_added: i64,
-    #[serde(default)]
-    pub lines_removed: i64,
-    #[serde(default)]
-    pub test_lines_added: i64,
-    #[serde(default)]
-    pub test_lines_removed: i64,
-    #[serde(default)]
-    pub non_test_lines_added: i64,
-    #[serde(default)]
-    pub non_test_lines_removed: i64,
-    #[serde(default)]
-    pub rework_added_lines: i64,
-    #[serde(default)]
-    pub reworked_lines: i64,
-    #[serde(default)]
-    pub rework_rate: Option<f64>,
-    #[serde(default)]
-    pub follow_up_fix_tickets: i64,
-    #[serde(default)]
-    pub follow_up_fix_rate: Option<f64>,
-    #[serde(default)]
-    pub change_size_tickets: i64,
-    #[serde(default)]
-    pub median_change_lines: Option<f64>,
-    #[serde(default)]
-    pub median_change_files: Option<f64>,
-    #[serde(default)]
-    pub models: Vec<InsightsVersionControlRow>,
-}
-
-#[derive(Debug, Clone, Default, Deserialize, PartialEq)]
-pub struct InsightsVersionControl {
-    #[serde(default)]
-    pub harnesses: Vec<InsightsVersionControlRow>,
 }
 
 #[derive(Debug, Clone, Default, Deserialize, PartialEq)]
@@ -296,18 +188,12 @@ pub struct InsightsResponse {
     #[serde(default)]
     pub spend: InsightsSpend,
     #[serde(default)]
-    pub quality_loop: InsightsQuality,
+    pub quality: InsightsQuality,
     #[serde(default)]
     pub efficiency: InsightsEfficiency,
     /// Per-day or per-week series; empty from servers older than trends.
     #[serde(default)]
     pub trends: InsightsTrends,
-    /// Per-harness and per-model quality comparison; empty from older servers.
-    #[serde(default)]
-    pub harness_quality: InsightsHarnessQuality,
-    /// Per-harness and per-model version-control metrics; empty from older servers.
-    #[serde(default)]
-    pub version_control: InsightsVersionControl,
 }
 
 /// One day or week of `trends.buckets`; `start` is its first UTC day.
@@ -320,9 +206,9 @@ pub struct InsightsTrendBucket {
     #[serde(default)]
     pub landed_tickets: i64,
     #[serde(default)]
-    pub first_pass_lgtm_tickets: i64,
+    pub reviewed_tickets: i64,
     #[serde(default)]
-    pub changes_needed_tickets: i64,
+    pub first_pass_tickets: i64,
     #[serde(default)]
     pub done_tickets: i64,
     #[serde(default)]
@@ -341,9 +227,9 @@ pub struct InsightsTrendTotals {
     #[serde(default)]
     pub landed_tickets: i64,
     #[serde(default)]
-    pub first_pass_lgtm_tickets: i64,
+    pub reviewed_tickets: i64,
     #[serde(default)]
-    pub changes_needed_tickets: i64,
+    pub first_pass_tickets: i64,
     #[serde(default)]
     pub cycle_tickets: i64,
     #[serde(default)]
