@@ -49,7 +49,7 @@ export STUB=$tmp
 # Without the vv prefix: at once, with the command to use.
 run 2 env OC_UE_DIR="$ue" bash "$scripts/ride_test.sh" 220 10
 says "nix run --offline .#vv -- bash scripts/ride_test.sh '220' '10'"
-for script in coast_ride play editor package package_snapshot build_editor grass_qa ue_run; do
+for script in coast_ride play editor package package_snapshot build_editor grass_qa ue_run unlock_stills; do
 	run 2 env OC_UE_DIR="$ue" bash "$scripts/$script.sh" x
 	says "nix run --offline .#vv -- bash scripts/$script.sh"
 done

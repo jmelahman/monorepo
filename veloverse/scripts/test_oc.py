@@ -1230,12 +1230,13 @@ def test_unlock_stills_sets_up_a_private_home_and_fails_with_its_still_run():
             **os.environ,
             "HOME": str(tmp / "home"),
             "UE_ROOT": str(tmp / "ue"),
+            "OC_UE_DIR": str(tmp / "ue"),
             "UE_LocalDataCachePath": str(tmp),
             "OC_OUT": str(tmp / "out"),
             "OC_SCRATCH_ROOT": str(tmp / "scratch"),
             "UNLOCK_GUS": str(tmp / "GameUserSettings.ini"),
             "UNLOCK_XP": "123",
-            "UNLOCK_DDC_MIN_MB": "0",
+            "OC_DDC_MIN_MB": "0",
             "SEEN": str(tmp),
         }
         for shots, status, want in ((every, 0, 0), (every, 3, 3), ("menu_0_start", 0, 1)):
@@ -1254,28 +1255,29 @@ def test_unlock_stills_sets_up_a_private_home_and_fails_with_its_still_run():
         (tmp / "rides").unlink()
         cold = subprocess.run(
             ["bash", f"{SCRIPTS}/unlock_stills.sh"],
-            env={**env, "UNLOCK_DDC_MIN_MB": "1000000000"},
+            env={**env, "OC_DDC_MIN_MB": "1000000000"},
             capture_output=True,
             text=True,
             timeout=60,
         )
-        assert cold.returncode == 1 and "no writable warm cache" in cold.stderr, cold.stderr
+        assert cold.returncode == 1 and "no writable warm derived data cache" in cold.stderr, (
+            cold.stderr
+        )
         assert not (tmp / "rides").exists() and (tmp / "out/menu_0_start.png").exists()
 
         # With no cache named, the private home still reuses the real home's (vv has its own).
-        if not os.access("/workspace/ddc", os.W_OK):
-            del env["UE_LocalDataCachePath"]
-            env.pop("XDG_CACHE_HOME", None)
-            shared = tmp / "home/.cache/veloverse/unreal/ddc"
-            shared.mkdir(parents=True)
-            subprocess.run(
-                ["bash", f"{SCRIPTS}/unlock_stills.sh"],
-                env={**env, "FAKE_SHOTS": every, "FAKE_STATUS": "0"},
-                check=True,
-                capture_output=True,
-                timeout=60,
-            )
-            assert (tmp / "ddc").read_text().strip() == str(shared)
+        for name in ("UE_LocalDataCachePath", "UE-LocalDataCachePath", "XDG_CACHE_HOME"):
+            env.pop(name, None)
+        shared = tmp / "home/.cache/veloverse/unreal/ddc"
+        shared.mkdir(parents=True)
+        subprocess.run(
+            ["bash", f"{SCRIPTS}/unlock_stills.sh"],
+            env={**env, "FAKE_SHOTS": every, "FAKE_STATUS": "0"},
+            check=True,
+            capture_output=True,
+            timeout=60,
+        )
+        assert (tmp / "ddc").read_text().strip() == str(shared)
 
 
 if __name__ == "__main__":
