@@ -100,6 +100,24 @@ rm -rf "$shared"
 run 0 env OC_DDC_MIN_MB=0 UE_LocalDataCachePath="$tmp/new" bash "$scripts/ue_env.sh" printenv UE_LocalDataCachePath
 says "$tmp/new"
 
+# ue_ddc works under the options of any caller that sources it (package_snapshot.sh: set -eu;
+# package_job.sh: pipefail).
+sourced() { # OPTIONS [VAR=VALUE...]
+	local options=$1
+	shift
+	# shellcheck disable=SC2016 # expanded by the inner bash
+	run 0 env -u UE-LocalDataCachePath "$@" bash -c "$options"'; . "$1"; ue_ddc; echo "$UE_LocalDataCachePath"' \
+		caller "$scripts/ue_env.sh"
+}
+sourced "set -eu"
+says "$persistent"
+# Enough files that find is still writing (240 KB, past the pipe's buffer) when awk has seen
+# enough and stops. They are sparse: no disk used.
+mkdir "$tmp/many"
+(cd "$tmp/many" && seq 30000 | xargs truncate -s 1M)
+sourced "set -u -o pipefail" UE_LocalDataCachePath="$tmp/many"
+says "$tmp/many"
+
 # CSV profiles reach the scratch folder, from a writable home and from a worker's temporary one.
 csv_run() { # STATUS [VAR=VALUE...]
 	local want=$1

@@ -2,6 +2,7 @@
 # What every script that starts Unreal shares: no core dumps, the check that it runs inside vv,
 # and the one choice of the shared derived data cache. Source it, or run it to start a command on
 # that cache: scripts/ue_env.sh COMMAND [ARGS...]
+# Callers run under their own "set -e", "-u" and "pipefail": everything here has to work under each.
 #
 # OC_DDC_MIN_MB is the size a cache needs to count as warm (default 4000). 0 also takes a cold or
 # missing one, to build it. OC_UE_DIR replaces /workspace/ue, for tests.
@@ -24,10 +25,10 @@ ue_require_vv() {
 }
 
 # Whether the folder holds at least this many MB; stops counting once it does.
+# find is not in a pipeline: awk stopping kills it with SIGPIPE, which pipefail would report.
 ue_ddc_holds() {
-	find "$1/" -type f -printf '%s\n' 2>/dev/null |
-		awk -v want="$2" '{ sum += $1; if (sum >= want * 1048576) { found = 1; exit } }
-			END { exit !(found || want <= 0) }'
+	awk -v want="$2" '{ sum += $1; if (sum >= want * 1048576) { found = 1; exit } }
+		END { exit !(found || want <= 0) }' < <(find "$1/" -type f -printf '%s\n' 2>/dev/null)
 }
 
 # Exports UE_LocalDataCachePath as the first writable, warm cache: the one asked for, or else
@@ -36,7 +37,7 @@ ue_ddc_holds() {
 ue_ddc() {
 	local asked shared dir cache min=${OC_DDC_MIN_MB:-4000} why=''
 	# The engine reads either spelling; BaseEngine.ini's has hyphens.
-	asked=${UE_LocalDataCachePath:-$(printenv UE-LocalDataCachePath)}
+	asked=${UE_LocalDataCachePath:-$(printenv UE-LocalDataCachePath || true)}
 	shared=$(dirname -- "$UE_DIR")/ddc
 	cache=${XDG_CACHE_HOME:-}
 	[[ $cache == /* ]] || cache=$HOME/.cache
@@ -46,7 +47,7 @@ ue_ddc() {
 	for dir in "${dirs[@]}"; do
 		# Building a new cache: make the asked one, or the persistent one.
 		if [ "$min" -le 0 ] && { [ "$dir" = "$asked" ] || [ "$dir" = "$cache" ]; }; then
-			mkdir -p -- "$dir" 2>/dev/null
+			mkdir -p -- "$dir" 2>/dev/null || true # reported below
 		fi
 		if [ ! -d "$dir" ]; then
 			why+=" $dir is missing;"
