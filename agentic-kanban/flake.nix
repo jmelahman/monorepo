@@ -74,45 +74,75 @@
         hm-module = import ./nix/hm-module-check.nix { inherit pkgs self home-manager; };
       });
 
-      devShells = forAllSystems (pkgs: {
-        default = pkgs.mkShell {
-          # The full worker toolchain: Go and Bun for the server/UI, Cargo and
-          # Rust with the native client's GTK/WebKit build inputs, and
-          # pkg-config so `cargo test` works in native/linux without a second
-          # `nix develop ./native/linux`.
-          nativeBuildInputs = with pkgs; [
-            go
-            bun
-            cargo
-            rustc
-            clippy
-            rustfmt
-            pkg-config
-            ruff
-            chromium
-          ];
-          buildInputs = with pkgs; [
-            gtk4
-            libadwaita
-            vte-gtk4
-            glib
-            pango
-            cairo
-            gdk-pixbuf
-            librsvg
-            graphene
-            ibm-plex
-            dejavu_fonts
-          ];
-          # nixpkgs enables vendor mode globally, but this repository does not
-          # check in a vendor directory. Unset it: the repo uses a go.work,
-          # where -mod=mod is not accepted by the Go toolchain.
-          shellHook = ''
-            unset GOFLAGS
-            export KANBAN_E2E_CHROMIUM="${pkgs.chromium}/bin/chromium"
-          '';
-        };
-      });
+      devShells = forAllSystems (
+        pkgs:
+        let
+          # benchstat is not in nixpkgs; pin the same revision scripts/perf/check.sh
+          # falls back to with `go run`, so a fresh devShell never needs the proxy.
+          benchstat = pkgs.buildGoModule {
+            pname = "benchstat";
+            version = "0.0.0-20261117185222-4febdb082b2c";
+            src = pkgs.fetchgit {
+              url = "https://go.googlesource.com/perf";
+              rev = "4febdb082b2ce2a0f9f6f496698aa5a2273279b8";
+              hash = "sha256-nHcqLEsIkT6GaF42hKsgGcoqCFgHY8bmPf5kdccjVE8=";
+            };
+            subPackages = [ "cmd/benchstat" ];
+            vendorHash = "sha256-wJDyOBQ6aoOSv81QjCj+sUSeFkyvTnbNQLmG4H3eyDs=";
+            doCheck = false;
+          };
+        in
+        {
+          default = pkgs.mkShell {
+            # The full worker toolchain: Go and Bun for the server/UI, Cargo and
+            # Rust with the native client's GTK/WebKit build inputs,
+            # pkg-config so `cargo test` works in native/linux without a second
+            # `nix develop ./native/linux`, and the commands the documented
+            # checks, scripts, and pre-commit hooks call.
+            nativeBuildInputs = with pkgs; [
+              go
+              bun
+              cargo
+              rustc
+              clippy
+              rustfmt
+              pkg-config
+              ruff
+              chromium
+              bc
+              benchstat
+              curl
+              git
+              golangci-lint
+              prek
+              procps
+              shellcheck
+              shfmt
+              wgo
+            ];
+            buildInputs = with pkgs; [
+              gtk4
+              libadwaita
+              vte-gtk4
+              glib
+              pango
+              cairo
+              gdk-pixbuf
+              librsvg
+              graphene
+              ibm-plex
+              dejavu_fonts
+            ];
+            # nixpkgs enables vendor mode globally, but this repository does not
+            # check in a vendor directory. Unset it: the repo uses a go.work,
+            # where -mod=mod is not accepted by the Go toolchain.
+            shellHook = ''
+              unset GOFLAGS
+              export KANBAN_E2E_CHROMIUM="${pkgs.chromium}/bin/chromium"
+            '';
+          };
+        }
+      );
 
       formatter = forAllSystems (pkgs: pkgs.nixfmt);
     };

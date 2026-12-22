@@ -68,8 +68,10 @@ export default defineConfig({
       name: "chromium",
       use: {
         ...devices["Desktop Chrome"],
-        // NixOS can't run Playwright's downloaded Chromium; point this at
-        // nixpkgs' chromium binary (the project devShell exports it here).
+        // NixOS can't run Playwright's downloaded browser, and nixpkgs'
+        // Chromium doesn't match the revision Playwright expects. Use the
+        // devShell's Chromium via KANBAN_E2E_CHROMIUM; see
+        // tests/e2e/README.md for the browser setup.
         ...(process.env.KANBAN_E2E_CHROMIUM && {
           launchOptions: { executablePath: process.env.KANBAN_E2E_CHROMIUM },
         }),

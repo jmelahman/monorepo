@@ -14,7 +14,7 @@ board checkout's installed copy when `package.json` and the lockfile match
 uninstalled package needs a cached `bun install --frozen-lockfile`), and
 this repo's `.config/kanban/config.toml` sets `nix_develop = ".#default"`, whose
 devShell provides Go, Bun, Cargo/Rust, pkg-config, the native GTK inputs,
-`ruff` and a Nix-native Chromium (exported as `KANBAN_E2E_CHROMIUM`). `uvx`
+`ruff`, the pre-commit and perf tools, and a Nix-native Chromium. `uvx`
 state is redirected to writable shared dirs under `~/.cache/kanban/uv`
 (`UV_TOOL_DIR`, `UV_CACHE_DIR`), so `uvx` runs without touching read-only
 `~/.local/share`; uvx-downloaded Linux binaries still cannot run on NixOS, so
@@ -27,7 +27,7 @@ cd web && bun test                              # unit tests
 cd web && bun x tsc --noEmit                    # types
 cd web && bun run lint && bun run format:check
 ruff check .                                    # Nix-native, not uvx ruff
-cd web && bun run test:e2e                      # KANBAN_E2E_CHROMIUM from devShell
+cd web && bun run test:e2e                      # headless; browser setup in web/tests/e2e/README.md
 cd native/linux && cargo test                   # root devShell has GTK/pkg-config
 ```
 
@@ -70,12 +70,12 @@ starts from zero and shutdown discards everything.
 - Frontend format: `cd web && bun run format:check` (`format` to apply). The
   `prek` `bun-fmt` hook runs the same check. Lint: `bun run lint` (`lint:fix` to apply), also the `oxlint` hook.
 - Desktop client: `cd desktop && bun test` and `bun run format:check`.
-- Playwright E2E: `cd web && bun run test:e2e` (first run `test:e2e:install`
-  for Chromium; on NixOS, where that Chromium can't run, set
-  `KANBAN_E2E_CHROMIUM` to nixpkgs' `chromium` binary instead). It reuses
-  servers already on :17474/:5174; when another checkout's suite may hold
-  them, set `KANBAN_E2E_BACKEND_PORT`/`KANBAN_E2E_FRONTEND_PORT`. Read
-  `web/tests/e2e/README.md` before adding or modifying a spec.
+- Playwright E2E: `cd web && bun run test:e2e`. It runs headless on its own
+  :17474/:5174 servers; override `KANBAN_E2E_BACKEND_PORT` /
+  `KANBAN_E2E_FRONTEND_PORT` when another suite may hold them. Browser setup
+  (why NixOS uses the devShell's `KANBAN_E2E_CHROMIUM` instead of
+  `test:e2e:install`) and fixture rules live in `web/tests/e2e/README.md`; read
+  it before adding or modifying a spec.
 - Pre-commit hooks: the `go-test` and `golangci-lint-full` hooks check only
   what the commit affects — the changed Go packages plus the packages that
   import them, via `scripts/go-check-affected.sh` (with `require_serial: true`

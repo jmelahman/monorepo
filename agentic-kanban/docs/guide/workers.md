@@ -21,8 +21,8 @@ the worktree.
   (this repository's `.config/kanban/config.toml` sets
   `nix_develop = ".#default"`). Each session process then runs as
   `nix develop <ref> -c <command>`. This repository's devShell includes
-  Nix-native `ruff` and `chromium` and exports `KANBAN_E2E_CHROMIUM` to that
-  Chromium, so Playwright runs without a workaround.
+  Nix-native `ruff` and `chromium` (see `web/tests/e2e/README.md` for the
+  Playwright browser setup), so the documented checks run without a workaround.
 - **Writable `uvx` tools and cache.** The session sets `UV_TOOL_DIR` to
   `~/.cache/kanban/uv/tools` and `UV_CACHE_DIR` to `~/.cache/kanban/uv/cache`,
   both under the shared writable `~/.cache` bind, instead of uv's default
@@ -69,7 +69,7 @@ bun run format:check
 # generic Linux binary that cannot run on NixOS)
 ruff check .
 
-# Playwright E2E (uses KANBAN_E2E_CHROMIUM exported by the devShell)
+# Playwright E2E (headless; browser setup in web/tests/e2e/README.md)
 cd web
 bun run test:e2e
 
@@ -90,9 +90,8 @@ Outside a worker session, run the native checks explicitly in its shell:
 nix develop ./native/linux -c cargo test
 ```
 
-`KANBAN_E2E_CHROMIUM` is already set to the devShell's Nix-native Chromium; the
-Playwright-bundled headless shell cannot run on NixOS. See
-`web/tests/e2e/README.md` for E2E ports and fixture setup.
+Playwright's browser setup, ports and fixture rules are in
+`web/tests/e2e/README.md`.
 
 ## Commit hooks
 

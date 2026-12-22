@@ -2,6 +2,32 @@
 
 Read before changing anything under `web/tests/e2e/`.
 
+## Browser, ports and fixtures
+
+Run the suite headless through Bun from inside the project devShell:
+
+```sh
+nix develop .#default
+cd web
+bun run test:e2e
+```
+
+`web/bun.lock` resolves `@playwright/test` 1.65.1, which expects Chromium
+159.0.8154.6 (revision 1255). The flake's nixpkgs ships Chromium 159.0.8154.58,
+so there is no version match to point `PLAYWRIGHT_BROWSERS_PATH` at, and
+Playwright's own downloaded Chromium cannot run on NixOS. Instead the devShell
+puts its nixpkgs Chromium on `PATH` and exports `KANBAN_E2E_CHROMIUM` to that
+binary; `web/playwright.config.ts` passes it to Chromium as
+`launchOptions.executablePath`. Do not run `bun run test:e2e:install` on
+NixOS. Outside NixOS that install command downloads the matching browser.
+
+The config starts its own isolated backend (`fixtures/serve.sh`, with a private
+HOME, git config, data dir and stub agent CLIs) on port 17474 and the frontend
+on 5174, never the live server's 7474. Set `KANBAN_E2E_BACKEND_PORT` and
+`KANBAN_E2E_FRONTEND_PORT` when another checkout's suite may already hold the
+defaults. `serve.sh` takes the backend port and keeps its scratch root under
+`/tmp/kanban-e2e-server-<port>`; keep those invariants when editing it.
+
 ## Use Page Objects, not inline locators
 
 Every UI surface gets a class that owns its locators and exposes high-level
