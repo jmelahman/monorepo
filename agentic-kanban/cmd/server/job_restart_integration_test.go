@@ -71,6 +71,20 @@ func (s *jobServer) await(t *testing.T, id int64, state string) client.Job {
 	}
 }
 
+// gate returns a shell command that blocks until open is called, so that a job
+// ends when the test says and not after a sleep that a loaded machine can
+// outlast.
+func (s *jobServer) gate(t *testing.T) (wait string, open func()) {
+	t.Helper()
+	path := filepath.Join(s.dataDir, "gate")
+	return "while [ ! -e '" + path + "' ]; do sleep 0.1; done", func() {
+		t.Helper()
+		if err := os.WriteFile(path, nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
 // newJobServer starts a server whose jobs run as systemd user units. Its
 // directories are under the user's cache dir, because a unit can't see a
 // private /tmp. See REGRESSIONS.md: "Detached jobs run as units, so their
@@ -171,7 +185,8 @@ func testJobsSurviveRestart(t *testing.T, sig syscall.Signal) {
 	t.Helper()
 	s := newJobServer(t)
 	defer s.stopLeftovers(t)
-	first := s.submit(t, client.SubmitJobArgs{Resource: "unreal", Command: "echo begin; sleep 4; echo end; exit 7"})
+	hold, release := s.gate(t)
+	first := s.submit(t, client.SubmitJobArgs{Resource: "unreal", Command: "echo begin; " + hold + "; echo end; exit 7"})
 	second := s.submit(t, client.SubmitJobArgs{Resource: "unreal", Command: "echo second"})
 	third := s.submit(t, client.SubmitJobArgs{Resource: "unreal", Command: "echo third"})
 	s.await(t, first.ID, "running")
@@ -192,6 +207,7 @@ func testJobsSurviveRestart(t *testing.T, sig syscall.Signal) {
 		t.Errorf("queued job after restart = %+v, want queued", j)
 	}
 
+	release()
 	_ = wait.Wait()
 	if code := wait.ProcessState.ExitCode(); code != 7 {
 		t.Errorf("job wait exited %d, want the job's 7; output:\n%s", code, out.String())
@@ -213,9 +229,12 @@ func TestJobsSurviveServerSIGKILL(t *testing.T) { testJobsSurviveRestart(t, sysc
 func TestJobEndingWhileServerIsDownKeepsItsExitCode(t *testing.T) {
 	s := newJobServer(t)
 	defer s.stopLeftovers(t)
-	j := s.submit(t, client.SubmitJobArgs{Command: "sleep 1; exit 5"})
+	hold, release := s.gate(t)
+	j := s.submit(t, client.SubmitJobArgs{Command: hold + "; exit 5"})
 	s.await(t, j.ID, "running")
 	stopKanbanServer(t, s.cmd, syscall.SIGTERM)
+	// A server that sees the job end records it and removes the exit file.
+	release()
 	waitFile(t, filepath.Join(s.dataDir, "jobs", strconv.FormatInt(j.ID, 10)+".exit"), 20*time.Second)
 
 	s.start(t)
