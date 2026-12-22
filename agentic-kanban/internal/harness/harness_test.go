@@ -168,11 +168,22 @@ func TestWorkerStartCarriesInstruction(t *testing.T) {
 			base := slices.Clone(h.PTYCommand)
 			cmd, prompt := h.WorkerStart(base, "do the ticket")
 			argv, inArgv := h.CommandWithPrompt(cmd, prompt)
-			if !inArgv {
-				t.Fatalf("%s takes no prompt on its command line; the instruction would be typed: %q", h.ID, argv)
-			}
 			if !slices.Equal(base, h.PTYCommand) {
 				t.Fatalf("WorkerStart changed its input: %q", base)
+			}
+			if h.ID == "opencode" {
+				// OpenCode types its first prompt after ReadyMarker and the
+				// plugin's model-ready report to avoid its --prompt race.
+				if inArgv {
+					t.Fatalf("opencode must not pass prompt on argv: %q", argv)
+				}
+				if !strings.Contains(prompt, WorkerInstruction) || !strings.Contains(prompt, "do the ticket") {
+					t.Fatalf("opencode typed prompt lacks instruction or brief: %q", prompt)
+				}
+				return
+			}
+			if !inArgv {
+				t.Fatalf("%s takes no prompt on its command line; the instruction would be typed: %q", h.ID, argv)
 			}
 			joined := strings.Join(argv, "\x00")
 			if !strings.Contains(joined, WorkerInstruction) || !strings.Contains(joined, "do the ticket") {

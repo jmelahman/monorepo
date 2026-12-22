@@ -72,7 +72,7 @@ func (h *handlers) workerModels(w http.ResponseWriter, r *http.Request) {
 			result.RequestedModel = harness.ModelForFrom(b.RepoPath, boardProjectPath(b), driver)
 		}
 	}
-	if driver == "codex" {
+	if driver == "codex" || driver == "opencode" {
 		evidence, err := h.store.SessionModelEvidence(ctx, sess.ID)
 		if err != nil {
 			h.httpError(w, err, http.StatusInternalServerError)
@@ -88,7 +88,7 @@ func (h *handlers) workerModels(w http.ResponseWriter, r *http.Request) {
 		slices.Sort(result.ObservedModels)
 	}
 	if driver == "opencode" {
-		result.RequestedModel, err = h.requestedOpenCodeModel(ctx, b)
+		result.RequestedModel, err = h.requestedOpencodeModelForSession(ctx, sess, b)
 		if err != nil {
 			h.httpError(w, err, http.StatusInternalServerError)
 			return

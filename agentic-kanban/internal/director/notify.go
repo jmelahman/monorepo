@@ -926,6 +926,30 @@ func (d *Director) NotifyAnswer(ctx context.Context, boardID int64, slug, answer
 // another.
 var answerNoticeSeq atomic.Uint64
 
+// NotifyModelMismatch queues a one-line notice for the director that manages
+// boardID when a session reports running a different model than configured.
+// It honours director.notify and routes a project board's notice to the
+// repo-root director like other worker notices.
+func (d *Director) NotifyModelMismatch(ctx context.Context, boardID, sessionID int64, slug, requested, observed string) bool {
+	if d == nil || d.notices == nil {
+		return false
+	}
+	target, why := d.routeNotice(ctx, boardID)
+	if target == 0 {
+		log.Printf("director notices: board %d: session %d model mismatch not delivered: %s", boardID, sessionID, why)
+		return false
+	}
+	key := fmt.Sprintf("model-mismatch:%d:%d:%s", boardID, sessionID, observed)
+	label := fmt.Sprintf("session %d", sessionID)
+	if s := sanitizeInline(slug, 80); s != "" {
+		label = fmt.Sprintf("session %d (%s)", sessionID, s)
+	}
+	line := fmt.Sprintf("[kanban] %s model mismatch: requested %s, running %s",
+		label, sanitizeInline(requested, 120), sanitizeInline(observed, 120))
+	d.notices.enqueueLine(ptyID(target), key, line)
+	return true
+}
+
 // NotifyWorker queues a one-line notice for the director running boardID (or
 // its repo-root director in a monorepo) when director notifications are
 // enabled for that board and the director is running. It reports whether a

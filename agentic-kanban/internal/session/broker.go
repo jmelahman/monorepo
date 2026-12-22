@@ -132,26 +132,30 @@ type sessionPTY struct {
 
 	// readyMarker is the harness's ReadyMarker, waited for before typing
 	// into an agent started at started; ready latches once it was seen (or
-	// the agent was recovered running). lastOutput is when the process last
-	// wrote to its terminal. See waitReady.
-	readyMarker string
-	started     time.Time
+	// the agent was recovered running). waitModelReady makes waitReady also
+	// wait for the OpenCode plugin to confirm the configured model loaded.
+	// lastOutput is when the process last wrote to its terminal. See waitReady.
+	readyMarker    string
+	waitModelReady bool
+	started        time.Time
 
 	// sendMu serializes SendAgent bracketed-paste + Enter writes so
 	// concurrent callers never interleave.
 	sendMu sync.Mutex
 
-	mu         sync.Mutex
-	ready      bool
-	lastOutput time.Time
-	buf        *ringBuffer
-	cols       uint // currently-applied PTY size (aggregated across clients)
-	rows       uint
-	clients    map[*websocket.Conn]*clientView
-	closed     bool
-	hasOutput  bool
-	lastInput  time.Time
-	typingLen  int
+	mu           sync.Mutex
+	ready        bool
+	modelReady   bool
+	modelReadyAt time.Time
+	lastOutput   time.Time
+	buf          *ringBuffer
+	cols         uint // currently-applied PTY size (aggregated across clients)
+	rows         uint
+	clients      map[*websocket.Conn]*clientView
+	closed       bool
+	hasOutput    bool
+	lastInput    time.Time
+	typingLen    int
 }
 
 // brokerKey identifies a broker by session id and kind ("agent", "shell"),
@@ -275,14 +279,15 @@ func (s *brokerSet) attach(sb *sandbox.Sandbox, sessionID int64, kind, harnessID
 		buf.Write(replay)
 	}
 	b := &sessionPTY{
-		key:         key,
-		proc:        proc,
-		set:         s,
-		harness:     harnessID,
-		marker:      marker,
-		readyMarker: readyMarkerFor(kind, harnessID),
-		started:     time.Now(),
-		buf:         buf,
+		key:            key,
+		proc:           proc,
+		set:            s,
+		harness:        harnessID,
+		marker:         marker,
+		readyMarker:    readyMarkerFor(kind, harnessID),
+		waitModelReady: waitOpencodeModelReady(kind, harnessID, sb),
+		started:        time.Now(),
+		buf:            buf,
 		// New PTYs start at the holder/sandbox default size (120x40), before
 		// any attached client has sent a resize.
 		cols:    120,

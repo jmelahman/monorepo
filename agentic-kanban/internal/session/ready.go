@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/jmelahman/kanban/internal/harness"
+	"github.com/jmelahman/kanban/internal/sandbox"
 )
 
 // agentReadyTimeout bounds how long after an agent starts text typed into it
@@ -16,10 +17,13 @@ const agentReadyTimeout = 60 * time.Second
 // readyQuiet is how long the terminal must stay quiet once the ready marker
 // shows before typing, so the TUI has finished drawing its prompt;
 // readyQuietMax caps that wait for a TUI that never stops redrawing.
+// modelReadyWait bounds the extra wait for OpenCode's activity plugin to
+// confirm the configured model has finished loading after ReadyMarker shows.
 const (
-	readyQuiet    = 300 * time.Millisecond
-	readyQuietMax = 3 * time.Second
-	readyPoll     = 50 * time.Millisecond
+	readyQuiet     = 300 * time.Millisecond
+	readyQuietMax  = 3 * time.Second
+	modelReadyWait = 15 * time.Second
+	readyPoll      = 50 * time.Millisecond
 )
 
 // readyMarkerFor is the text an agent of harnessID shows once it reads
@@ -31,13 +35,45 @@ func readyMarkerFor(kind, harnessID string) string {
 	return harness.Get(harnessID).ReadyMarker
 }
 
+// waitOpencodeModelReady reports whether waitReady should hold the first
+// prompt until the kanban-activity plugin confirms OpenCode loaded its
+// configured model.
+func waitOpencodeModelReady(kind, harnessID string, sb *sandbox.Sandbox) bool {
+	if kind != "agent" || harnessID != "opencode" || sb == nil {
+		return false
+	}
+	if sb.Spec.Env["KANBAN_API_URL"] == "" || sb.Spec.Env["KANBAN_SESSION_ID"] == "" {
+		return false
+	}
+	return harness.OpencodeConfigHasExpectedModel(sb.Spec.Env[harness.OpencodeConfigEnv])
+}
+
+// MarkAgentModelReady records that the session's OpenCode plugin confirmed the
+// configured model is loaded, unblocking SendAgent once the TUI settles.
+func (m *Manager) MarkAgentModelReady(id int64) {
+	b := m.brokers.get(id, "agent")
+	if b == nil {
+		return
+	}
+	b.mu.Lock()
+	if !b.modelReady {
+		b.modelReady = true
+		b.modelReadyAt = time.Now()
+	}
+	b.mu.Unlock()
+}
+
 // waitReady blocks until the agent's TUI is ready for typed input: its
-// ready marker is on screen and the terminal has gone quiet. A TUI drops
-// what is typed before it is up, so text sent too early was lost.
+// ready marker is on screen and the terminal has gone quiet. For OpenCode
+// sessions with the activity plugin configured, it also waits for the plugin
+// to report the configured model is loaded and for the TUI to settle after
+// that report so the first prompt cannot submit before OPENCODE_CONFIG_CONTENT
+// applies or lose Enter during the model-update redraw.
 // It gives up agentReadyTimeout after the agent started, or when it exits.
 // See REGRESSIONS.md: "Text typed into a starting agent is lost"
+// See REGRESSIONS.md: "OpenCode --prompt races config loading"
 func (b *sessionPTY) waitReady() {
-	if b.readyMarker == "" {
+	if b.readyMarker == "" && !b.waitModelReady {
 		return
 	}
 	want := screenText([]byte(b.readyMarker))
@@ -50,10 +86,22 @@ func (b *sessionPTY) waitReady() {
 			return
 		}
 		now := time.Now()
-		if seen.IsZero() && bytes.Contains(screenText(b.buf.Snapshot()), want) {
+		if seen.IsZero() && (b.readyMarker == "" || bytes.Contains(screenText(b.buf.Snapshot()), want)) {
 			seen = now
 		}
-		if !seen.IsZero() && (now.Sub(b.lastOutput) >= readyQuiet || now.Sub(seen) >= readyQuietMax) {
+		modelOK := !b.waitModelReady || b.modelReady || (!seen.IsZero() && now.Sub(seen) >= modelReadyWait)
+		anchor := seen
+		if !seen.IsZero() && b.waitModelReady && b.modelReady && b.modelReadyAt.After(anchor) {
+			anchor = b.modelReadyAt
+		}
+		quiet := !anchor.IsZero() && (now.Sub(b.lastOutput) >= readyQuiet || now.Sub(anchor) >= readyQuietMax)
+		if b.waitModelReady && b.modelReady && now.Sub(b.modelReadyAt) < readyQuiet {
+			quiet = false
+		}
+		if modelOK && quiet {
+			if b.waitModelReady && !b.modelReady {
+				log.Printf("session %d %s: opencode model-ready not reported %s after ready marker; typing anyway", b.key.sessionID, b.key.kind, modelReadyWait)
+			}
 			b.ready = true
 			b.mu.Unlock()
 			return

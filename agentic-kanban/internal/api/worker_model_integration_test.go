@@ -169,14 +169,15 @@ func TestRunTicketCodexModel(t *testing.T) {
 		t.Fatalf("resumed argv --model = (%q, %v), want override-b; argv=%q", got, ok, argv)
 	}
 
-	// Incompatible harnesses are refused before changing the session.
+	// OpenCode accepts provider/model overrides via config and refuses values
+	// without a provider prefix before changing the session.
 	for _, body := range []map[string]any{
 		{"ticket": tk.Slug, "prompt": "no", "harness": "opencode", "model": "override-c"},
 	} {
 		resp := e.post(runPath, body)
 		assertStatus(t, resp, http.StatusBadRequest)
-		if text := string(readBody(t, resp)); !strings.Contains(text, "does not support --model") {
-			t.Errorf("400 body = %q, want unsupported model error", text)
+		if text := string(readBody(t, resp)); !strings.Contains(text, "provider/model") {
+			t.Errorf("400 body = %q, want provider/model error", text)
 		}
 	}
 	stored, _ = e.store.GetSession(t.Context(), sessID)
@@ -198,9 +199,9 @@ func TestRunTicketCodexModel(t *testing.T) {
 		t.Fatalf("invalid model request changed session = %+v", stored)
 	}
 
-	// A brand-new ticket on an unsupported harness (OpenCode) refuses --model
-	// without creating a session.
-	tk2 := e.seedTicket(b, "Unsupported harness")
+	// A brand-new ticket on OpenCode refuses an invalid model without creating
+	// a session.
+	tk2 := e.seedTicket(b, "Invalid opencode model")
 	resp := e.post(runPath, map[string]any{"ticket": tk2.Slug, "prompt": "no", "harness": "opencode", "model": "override-c"})
 	assertStatus(t, resp, http.StatusBadRequest)
 	if _, err := e.store.GetSessionByTicket(t.Context(), tk2.ID); err == nil {

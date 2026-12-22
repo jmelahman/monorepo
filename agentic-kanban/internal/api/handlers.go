@@ -52,6 +52,10 @@ type handlers struct {
 	// reviewer run in flight. Lock order: activityMu before reviewMu.
 	reviewMu    sync.Mutex
 	autoReviews map[int64]*autoReviewState
+	// modelMismatchMu guards modelMismatchSeen so each distinct mismatch on a
+	// session sends one director notice.
+	modelMismatchMu   sync.Mutex
+	modelMismatchSeen map[modelMismatchKey]bool
 
 	store       *db.Store
 	sessions    *session.Manager

@@ -74,6 +74,8 @@ func WorkerModelFromConfig(cfg *kanbantoml.HarnessSection, harnessID string) str
 			return model
 		}
 		return modelValue(cfg.CodexModel)
+	case "opencode":
+		return modelValue(cfg.OpencodeModel)
 	default:
 		return ""
 	}

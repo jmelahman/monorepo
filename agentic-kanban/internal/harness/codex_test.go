@@ -72,12 +72,12 @@ func TestCodexCommandWithModel(t *testing.T) {
 		t.Errorf("model + prompt = %q, %v; want %q, true", got, inArgv, want)
 	}
 
-	// Harnesses without a model flag ignore model config.
+	// Harnesses without a model flag or config model ignore model config.
 	if !h.SupportsModel() || !Get("claude").SupportsModel() {
 		t.Errorf("SupportsModel: codex=%v claude=%v, want true, true", h.SupportsModel(), Get("claude").SupportsModel())
 	}
-	if Get("opencode").SupportsModel() {
-		t.Error("opencode SupportsModel = true, want false")
+	if !Get("opencode").SupportsModel() {
+		t.Error("opencode SupportsModel = false, want true")
 	}
 	opencodeBase := append([]string(nil), Get("opencode").PTYCommand...)
 	if got := Get("opencode").CommandWithModel(opencodeBase, "some-model"); !slices.Equal(got, opencodeBase) {

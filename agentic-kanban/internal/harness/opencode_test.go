@@ -30,9 +30,9 @@ func TestOpencodeHarnessRegistered(t *testing.T) {
 		t.Errorf("CommitMsgTemplate = %q, want none", h.CommitMsgTemplate)
 	}
 	got, inArgv := h.CommandWithPrompt(h.PTYCommand, "fix the typo")
-	want := []string{"opencode", "--standalone", "--auto", "--prompt", "fix the typo"}
-	if !slices.Equal(got, want) || !inArgv {
-		t.Errorf("CommandWithPrompt = %q, %v; want %q, true", got, inArgv, want)
+	want := []string{"opencode", "--standalone", "--auto"}
+	if !slices.Equal(got, want) || inArgv {
+		t.Errorf("CommandWithPrompt = %q, %v; want %q, false", got, inArgv, want)
 	}
 }
 
@@ -142,20 +142,20 @@ func TestOpencodeSessionConfig(t *testing.T) {
 				t.Fatalf("user plugin config altered in %s", raw)
 			}
 			activity := cfg.Plugins[len(cfg.Plugins)-1]
-			if tt.cap == 0 {
-				if string(activity) != `"/kanban/activity"` {
-					t.Errorf("activity plugin = %s", activity)
-				}
-				return
-			}
 			var entry struct {
 				Package string
-				Options struct{ InputWindow int }
+				Options struct {
+					InputWindow   int
+					ExpectedModel string
+				}
 			}
 			if err := json.Unmarshal(activity, &entry); err != nil {
 				t.Fatal(err)
 			}
-			if entry.Package != plugin || entry.Options.InputWindow-cfg.Compaction.Buffer != tt.cap {
+			if entry.Package != plugin || entry.Options.ExpectedModel != "opencode-go/picked" {
+				t.Errorf("activity plugin = %s", activity)
+			}
+			if tt.cap > 0 && entry.Options.InputWindow-cfg.Compaction.Buffer != tt.cap {
 				t.Errorf("wrong activity plugin window in %s", raw)
 			}
 		})

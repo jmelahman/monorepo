@@ -1243,6 +1243,31 @@ is internal and kept out of the published `docs/` site.
   `Expected a string starting with "ses"`. Director ids are generated as
   `ses_<uuid without hyphens>`.
 
+### OpenCode --prompt races config loading
+
+- OpenCode 2.5.0 starts its TUI and private server concurrently. With
+  `--prompt`, the TUI submits the prompt before `OPENCODE_CONFIG_CONTENT`
+  finishes loading (`GET /api/model` can still return 503, and
+  `ctx.model.default()` starts as `opencode/big-pickle` until `model.updated`
+  fires). When that race happens, OpenCode picks `recent[0]` from
+  `$XDG_STATE_HOME/opencode/model.json` (the user's last interactive pick) or
+  falls back to `opencode/big-pickle` when the configured provider is not yet
+  loaded. Even a clean `model.json` still races to `big-pickle` under load.
+- OpenCode's default TUI has no `--model` flag (`opencode mini --model` skips
+  plugins and the footer hints kanban relies on). Instead:
+  - Leave `PromptFlag` empty on the `opencode` harness so `SendAgent` types
+    the worker's first prompt only after `ReadyMarker` (`ctrl+p commands`) and
+    the `kanban-activity` plugin reports `ready` with the expected model from
+    `model.updated` / `ctx.model.default()`.
+  - Give each OpenCode agent its own `XDG_STATE_HOME` under
+    `~/.cache/kanban/opencode-state/<key>` holding an `opencode/model.json`
+    with only the configured model, leaving the user's own `model.json`
+    untouched.
+  - Have `kanban-activity` report `session.created`, `session.step.started`,
+    and `session.step.ended` to `POST /api/sessions/{id}/opencode-model`, so
+    observed models show on `GET /api/sessions/{id}/worker-models` and any
+    mismatch against the requested model queues a single director notice.
+
 ### OpenCode director session tracking
 
 - The director chooses its own OpenCode session id (`--session ses_...`), so

@@ -30,13 +30,18 @@ export default {
     const ptyId = process.env.KANBAN_PTY_ID;
     const reportsActivity = api && id;
     if (!reportsActivity && !modelClamp) return;
-    const post = (state) =>
-      fetch(`${api}/api/sessions/${id}/activity`, {
+    const postJSON = (path, body) =>
+      fetch(`${api}${path}`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(ptyId ? { state, pty_id: ptyId } : { state }),
+        body: JSON.stringify(body),
         signal: AbortSignal.timeout(2000),
       }).catch(() => {});
+    const withPTY = (payload) => (ptyId ? { ...payload, pty_id: ptyId } : payload);
+    const post = (state) => postJSON(`/api/sessions/${id}/activity`, withPTY({ state }));
+    const postModel = (payload) => postJSON(`/api/sessions/${id}/opencode-model`, withPTY(payload));
+    const modelName = (m) => (m?.providerID && m?.id ? `${m.providerID}/${m.id}` : "");
+    const modelVariant = (m) => (m?.variant && m.variant !== "default" ? m.variant : "");
     const running = new Set();
     let asking = 0;
     const settle = () => post(asking ? "waiting" : running.size ? "working" : "finished");
@@ -52,6 +57,42 @@ export default {
         if (!reportsActivity) continue;
         const sid = ev?.data?.sessionID ?? "";
         switch (ev.type) {
+          case "session.created": {
+            const m = modelName(ev?.data?.model);
+            if (m) {
+              void postModel({
+                phase: "session.created",
+                opencode_session_id: sid,
+                model: m,
+                variant: modelVariant(ev.data.model),
+              });
+            }
+            break;
+          }
+          case "session.step.started": {
+            const m = modelName(ev?.data?.model);
+            if (m) {
+              void postModel({
+                phase: "session.step.started",
+                opencode_session_id: sid,
+                turn_id: ev?.data?.assistantMessageID ?? "",
+                model: m,
+                variant: modelVariant(ev.data.model),
+              });
+            }
+            break;
+          }
+          case "session.step.ended":
+            if (ev?.data?.assistantMessageID) {
+              void postModel({
+                phase: "session.step.ended",
+                opencode_session_id: sid,
+                turn_id: ev.data.assistantMessageID,
+                finish: ev?.data?.finish ?? "",
+                tokens: ev?.data?.tokens ?? null,
+              });
+            }
+            break;
           case "session.execution.started":
             running.add(sid);
             if (!asking) post("working");

@@ -21,6 +21,8 @@ func (s *Store) UpsertWorkerTurns(ctx context.Context, turns []WorkerTurn) error
 	if len(turns) == 0 {
 		return nil
 	}
+	s.workerTurnMu.Lock()
+	defer s.workerTurnMu.Unlock()
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
@@ -108,6 +110,24 @@ ON CONFLICT(session_id, turn_id) DO UPDATE SET
 		}
 	}
 	return tx.Commit()
+}
+
+// CompleteWorkerTurn marks an existing worker_turns row completed with its end
+// time and observed token counts without clearing its recorded model or start time.
+func (s *Store) CompleteWorkerTurn(ctx context.Context, sessionID int64, turnID, status string, endedAt int64, input, cachedInput, cacheWrite, output, reasoning, total *int64) error {
+	_, err := s.db.ExecContext(ctx, `
+UPDATE worker_turns
+SET status=?, ended_at=?,
+    input_tokens=COALESCE(?, input_tokens),
+    cached_input_tokens=COALESCE(?, cached_input_tokens),
+    cache_write_input_tokens=COALESCE(?, cache_write_input_tokens),
+    output_tokens=COALESCE(?, output_tokens),
+    reasoning_output_tokens=COALESCE(?, reasoning_output_tokens),
+    total_tokens=COALESCE(?, total_tokens),
+    updated_at=unixepoch()
+WHERE session_id=? AND turn_id=?`,
+		status, endedAt, input, cachedInput, cacheWrite, output, reasoning, total, sessionID, turnID)
+	return err
 }
 
 const workerTurnsSelect = `SELECT id, session_id, board_id, COALESCE(board_uid,''), ticket_id, COALESCE(ticket_uid,''), COALESCE(ticket_slug,''), COALESCE(rollout_session_id,''),

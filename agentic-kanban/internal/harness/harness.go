@@ -30,9 +30,11 @@ type Harness struct {
 	PromptPositional bool   `json:"-"`
 	PromptFlag       string `json:"-"`
 	// ModelFlag is the command-line flag the harness takes a configured model
-	// on, when it has one. Empty means the harness ignores [harness] model
-	// keys.
-	ModelFlag string `json:"-"`
+	// on, when it has one. ModelInConfig says the harness accepts per-session
+	// model overrides through its config overlay instead of a CLI flag.
+	// A harness with neither ignores [harness] model keys and rejects --model.
+	ModelFlag     string `json:"-"`
+	ModelInConfig bool   `json:"-"`
 	// ReadyMarker is text the harness's TUI shows once it reads typed input,
 	// such as a footer hint. Text typed into its terminal before then is
 	// lost, so typing into a freshly started agent waits for it (whitespace
@@ -113,7 +115,14 @@ var Registry = []Harness{
 		// See REGRESSIONS.md: "OpenCode workers must run --standalone".
 		PTYCommand:        []string{"opencode", "--standalone", "--auto"},
 		CommitMsgTemplate: ``,
-		PromptFlag:        "--prompt",
+		// OpenCode 2.5.0 submits --prompt before OPENCODE_CONFIG_CONTENT has
+		// loaded, falling back to model.json's most recent pick (or big-pickle).
+		// Leave PromptFlag empty so SendAgent waits for ReadyMarker and the
+		// activity plugin's model-ready report before typing the first prompt.
+		// See REGRESSIONS.md: "OpenCode --prompt races config loading".
+		// OpenCode's default TUI has no --model flag; per-session overrides go
+		// through OPENCODE_CONFIG_CONTENT and a per-session model.json.
+		ModelInConfig: true,
 		// The footer's agent switch hint shows on the home screen and in a
 		// session, whatever the mode.
 		ReadyMarker: OpencodeReadyMarker,
@@ -146,8 +155,9 @@ var Registry = []Harness{
 	},
 }
 
-// SupportsModel reports whether the harness accepts an explicit model flag.
-func (h Harness) SupportsModel() bool { return h.ModelFlag != "" }
+// SupportsModel reports whether the harness accepts an explicit model override
+// (either via ModelFlag or via its config overlay).
+func (h Harness) SupportsModel() bool { return h.ModelFlag != "" || h.ModelInConfig }
 
 // CommandWithModel returns cmd with model added via the harness's ModelFlag
 // when both are non-empty. Harnesses without a ModelFlag, or with an empty

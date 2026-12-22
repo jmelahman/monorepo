@@ -48,6 +48,10 @@ type Store struct {
 	// and archive cleanup per ticket across the API handlers and filesync.
 	archiveMu    sync.Mutex
 	archiveLocks map[int64]*sync.Mutex
+	// workerTurnMu serializes UpsertWorkerTurns transactions so concurrent
+	// reporters (e.g. multiple OpenCode workers) cannot deadlock upgrading a
+	// DEFERRED SQLite transaction from read to write (SQLITE_BUSY).
+	workerTurnMu sync.Mutex
 }
 
 // LockTicketArchive blocks archive/unarchive transitions and archive cleanup

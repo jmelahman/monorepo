@@ -85,8 +85,8 @@ func (h *handlers) runTicket(w http.ResponseWriter, r *http.Request) {
 	if want == "" {
 		want = harness.Resolve(b.RepoPath).ID
 	}
-	if req.Model != "" && !harness.Get(want).SupportsModel() {
-		h.httpError(w, fmt.Errorf("harness %s does not support --model", want), 400)
+	if err := validateRunModel(want, req.Model); err != nil {
+		h.httpError(w, err, http.StatusBadRequest)
 		return
 	}
 	quotas, err := h.usageLimits(ctx, true)
@@ -224,6 +224,19 @@ func checkWorkerBudget(limits board.Director, running []string, want string) err
 	}
 	if n >= limit {
 		return fmt.Errorf("%d %s workers are running, the board's limit for %s (director.harness_limits in board.json): wait for one to finish, stop one, or pick another harness", n, want, want)
+	}
+	return nil
+}
+
+func validateRunModel(harnessID, model string) error {
+	if model == "" {
+		return nil
+	}
+	if !harness.Get(harnessID).SupportsModel() {
+		return fmt.Errorf("harness %s does not support --model", harnessID)
+	}
+	if model != sessionModelDefault && harnessID == "opencode" {
+		return harness.ValidateOpencodeModel(model)
 	}
 	return nil
 }

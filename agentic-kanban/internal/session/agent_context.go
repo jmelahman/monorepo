@@ -3,10 +3,12 @@ package session
 import (
 	"context"
 	"fmt"
+	"log"
 	"os"
 	"path/filepath"
 	"slices"
 	"strconv"
+	"strings"
 
 	"github.com/jmelahman/kanban/internal/board"
 	"github.com/jmelahman/kanban/internal/db"
@@ -17,6 +19,13 @@ import (
 // ConfigureAgent applies board context settings to a single agent launch.
 // Copy the sandbox when changing its env so its shell keeps the original config.
 func ConfigureAgent(sb *sandbox.Sandbox, id string, cmd []string, dir string, limits board.Director) (*sandbox.Sandbox, []string, error) {
+	return ConfigureAgentWithModel(sb, id, cmd, dir, limits, "")
+}
+
+// ConfigureAgentWithModel is ConfigureAgent with an optional per-session model
+// override (used by OpenCode, whose model lives in OPENCODE_CONFIG_CONTENT and
+// a per-session XDG_STATE_HOME/opencode/model.json rather than a CLI flag).
+func ConfigureAgentWithModel(sb *sandbox.Sandbox, id string, cmd []string, dir string, limits board.Director, modelOverride string) (*sandbox.Sandbox, []string, error) {
 	if sb == nil || len(cmd) == 0 {
 		return sb, cmd, nil
 	}
@@ -24,16 +33,64 @@ func ConfigureAgent(sb *sandbox.Sandbox, id string, cmd []string, dir string, li
 	case "codex":
 		cmd = harness.CodexContextCommand(cmd, limits.AutocompactTokens, limits.LeanContextEnabled(), harness.CodexStateHome(sb.Spec.StateHome, sb.Spec.Env), dir)
 	case "opencode":
-		home, _ := os.UserHomeDir()
-		config, err := harness.OpencodeSessionConfig(sb.Spec.Env[harness.OpencodeConfigEnv], opencodePluginDirFor(sb.Spec.StateHome, home), limits.AutocompactTokens, limits.LeanContextEnabled())
+		home := strings.TrimSpace(sb.Spec.Env["HOME"])
+		if home == "" {
+			home, _ = os.UserHomeDir()
+		}
+		config, err := harness.OpencodeSessionConfigWithModel(
+			sb.Spec.Env[harness.OpencodeConfigEnv],
+			opencodePluginDirFor(sb.Spec.StateHome, home),
+			modelOverride,
+			limits.AutocompactTokens,
+			limits.LeanContextEnabled(),
+		)
 		if err != nil {
 			return nil, nil, fmt.Errorf("OpenCode session config: %w", err)
 		}
+		overrides := map[string]string{harness.OpencodeConfigEnv: config}
+		if home != "" {
+			model := harness.OpencodeConfigModel(config)
+			if model == "" {
+				model = harness.OpencodeDefaultModel
+			}
+			// Give OpenCode its own XDG_STATE_HOME holding only the configured
+			// model so workers never read or modify the user's model.json.
+			// See REGRESSIONS.md: "OpenCode --prompt races config loading".
+			target, writeDir := opencodeStateDirFor(sb.Spec.StateHome, home, sb.ID)
+			if err := harness.WriteOpencodeModelState(writeDir, model); err != nil {
+				log.Printf("write opencode model state for %s: %v", sb.ID, err)
+			} else {
+				overrides["XDG_STATE_HOME"] = target
+			}
+		}
 		agent := *sb
-		agent.Spec.Env = mergeEnv(sb.Spec.Env, map[string]string{harness.OpencodeConfigEnv: config})
+		agent.Spec.Env = mergeEnv(sb.Spec.Env, overrides)
 		sb = &agent
 	}
 	return sb, cmd, nil
+}
+
+func opencodeStateDirFor(stateHome, home, sandboxID string) (target, writeDir string) {
+	key := opencodeStateKey(sandboxID)
+	target = filepath.Join(home, ".cache", "kanban", "opencode-state", key)
+	writeDir = target
+	if stateHome != "" {
+		writeDir = filepath.Join(stateHome, ".cache", "kanban", "opencode-state", key)
+	}
+	return target, writeDir
+}
+
+func opencodeStateKey(id string) string {
+	var b strings.Builder
+	for _, r := range id {
+		if (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') || r == '-' || r == '_' {
+			b.WriteRune(r)
+		}
+	}
+	if b.Len() == 0 {
+		return "default"
+	}
+	return b.String()
 }
 
 func (m *Manager) workerAgentContext(ctx context.Context, sess *db.Session, id string, cmd []string, dir string) (*sandbox.Sandbox, []string, error) {
@@ -54,5 +111,5 @@ func (m *Manager) workerAgentContext(ctx context.Context, sess *db.Session, id s
 	if id == "claude" {
 		cmd = append(append(slices.Clone(cmd[:1]), "--autocompact", strconv.Itoa(limits.AutocompactTokens)), cmd[1:]...)
 	}
-	return ConfigureAgent(sb, id, cmd, dir, limits)
+	return ConfigureAgentWithModel(sb, id, cmd, dir, limits, sess.Model)
 }
