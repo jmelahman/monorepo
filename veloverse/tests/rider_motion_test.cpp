@@ -153,6 +153,9 @@ int main()
 								M.Turn.X = M.Gaze.X = Bend;
 								M.Pedalling.X = Poses % 3 ? 1.0 : 0.0;
 								M.Coasting.X = 1.0 - M.Pedalling.X;
+								// A third slow, a third in full wind, a third in full wind and settled low.
+								M.Wind = Poses / 3 % 3 ? 1.0 : 0.0;
+								M.Tuck.X = Poses / 3 % 3 == 2 ? 1.0 : 0.0;
 								FInput In;
 								In.Scale = Scale;
 								In.Effort = Effort;
@@ -406,6 +409,149 @@ int main()
 			Best = std::max(Best, XY / std::sqrt(XX * YY));
 		}
 		Check(Best < 0.995, "the drift doesn't come round again in ten minutes", Best);
+	}
+
+	// Speed's own layer, at the four corners of slow and fast by easy and hard.
+	{
+		struct FSeen
+		{
+			double Shake = 0.0, Drop = 0.0, Elbow = 0.0, HandOff = 0.0, FootOff = 0.0, Jump = 0.0, HeadTurn = 0.0;
+		};
+		// A minute at each, against the same moments without speed's part.
+		const auto Corner = [](int Fit, double Kph, double Effort)
+		{
+			FMotion M;
+			FInput In;
+			In.Dt = 1.0 / 60.0;
+			In.Scale = 1.0;
+			In.Effort = Effort;
+			In.Speed = Kph / 3.6;
+			In.Cadence = Effort > 0.5 ? 90.0 : 0.0;
+			const FPose Was = Take(Fit, Effort > 1.0 ? 2 : 0, 0);
+			const FContacts On = ContactsOf(Was);
+			FSeen Seen;
+			FPose Last[2];
+			double N = 0.0;
+			for (int I = 0; I < 3900; ++I)
+			{
+				In.Crank += In.Cadence / 60.0 * 2.0 * Pi * In.Dt;
+				M.Step(In);
+				if (I < 300)
+				{
+					continue;
+				}
+				const FOffsets O = M.Offsets(In);
+				FMotion Calm = M; // the same moment without speed's part
+				Calm.Wind = Calm.Tuck.X = 0.0;
+				const FOffsets Without = Calm.Offsets(In);
+				Seen.Shake = std::max({Seen.Shake, std::abs(O.Head.Yaw - Without.Head.Yaw), std::abs(O.Head.Pitch - Without.Head.Pitch),
+				                       std::abs(O.Spine.Roll - Without.Spine.Roll)});
+				FPose P = Was;
+				Solve(P, On, O, 0.0, IsAero(Fit) ? AeroTune : RoadTune);
+				N += 1.0;
+				Seen.Drop += Was[UpperArmL].At.Z - P[UpperArmL].At.Z;
+				Seen.Elbow += Bent(P, UpperArmL) - Bent(Was, UpperArmL);
+				Seen.HeadTurn = std::max(Seen.HeadTurn, AngleBetween(P[Head].Rot, Was[Head].Rot));
+				for (int S = 0; S < 2; ++S)
+				{
+					Seen.HandOff = std::max(Seen.HandOff, Length(P[S ? HandR : HandL].At - On.Hand[S].At));
+					Seen.FootOff = std::max(Seen.FootOff, Length(P[S ? ThighR + 2 : ThighL + 2].At - On.Foot[S].At));
+				}
+				if (N > 2.0)
+				{
+					for (int B : {UpperArmL, UpperArmR, LowerArmL, LowerArmR, Head})
+					{
+						Seen.Jump = std::max(Seen.Jump, Length(P[B].At - Last[1][B].At * 2.0 + Last[0][B].At));
+					}
+				}
+				Last[0] = Last[1];
+				Last[1] = P;
+			}
+			Seen.Drop /= N;
+			Seen.Elbow /= N;
+			return Seen;
+		};
+		const FSeen SlowEasy = Corner(0, 18.0, 0.0), SlowHard = Corner(0, 12.0, 2.0);
+		const FSeen FastEasy = Corner(0, 65.0, 0.0), FastHard = Corner(0, 65.0, 2.0);
+		Check(SlowEasy.Shake == 0.0, "slow and easy has none of speed's movement", SlowEasy.Shake);
+		Check(SlowHard.Shake == 0.0, "slow and hard, a climb, has none either", SlowHard.Shake);
+		Check(FastEasy.Shake > 0.5 && FastEasy.Shake < 3.0, "fast and easy, the wind moves the rider a little, degrees", FastEasy.Shake);
+		Check(FastHard.Shake > 0.3 && FastHard.Shake < FastEasy.Shake, "fast and hard, less, on top of the stroke, degrees", FastHard.Shake);
+		Check(FastEasy.Drop > SlowEasy.Drop + 2.0, "fast and easy, the shoulders settle lower, cm", FastEasy.Drop - SlowEasy.Drop);
+		Check(FastEasy.Elbow > SlowEasy.Elbow + 5.0, "and the elbows bend, degrees", FastEasy.Elbow - SlowEasy.Elbow);
+		Check(std::abs(FastHard.Drop - SlowHard.Drop) < 0.5, "pedalling hard at speed doesn't settle low, cm", FastHard.Drop - SlowHard.Drop);
+		for (const FSeen* Each : {&SlowEasy, &SlowHard, &FastEasy, &FastHard})
+		{
+			Check(Each->HandOff < 0.5 && Each->FootOff < 0.5, "hands and feet held, cm", std::max(Each->HandOff, Each->FootOff));
+			Check(Each->Jump < 0.06, "nothing shakes, cm a frame a frame", Each->Jump);
+			Check(Each->HeadTurn < 12.0, "the head stays calm, degrees", Each->HeadTurn);
+		}
+		int Tt = 0;
+		while (!IsAero(Tt))
+		{
+			++Tt;
+		}
+		const double TtDrop = Corner(Tt, 65.0, 0.0).Drop - Corner(Tt, 18.0, 0.0).Drop;
+		Check(TtDrop > 0.0 && TtDrop < 0.6 * (FastEasy.Drop - SlowEasy.Drop), "a TT rider, low already, settles less, cm", TtDrop);
+		Check(WindOf(35.0 / 3.6) == 0.0 && WindOf(70.0 / 3.6) == 1.0, "the wind starts at 35 km/h");
+	}
+
+	// Into the settled posture and out of it: smoothly, and up again for the legs, the brakes or a bend.
+	{
+		const auto Descend = [](double Fps, double Until, double Effort, double Bend, double Brake, double* Most = nullptr)
+		{
+			FMotion M;
+			FInput In;
+			In.Dt = 1.0 / Fps;
+			In.Scale = 1.0;
+			double Was = 0.0;
+			for (int I = 0; I < int(std::lround(Until * Fps)); ++I)
+			{
+				const double T = I / Fps;
+				In.Speed = std::min(5.0 + 1.5 * T, 16.0) - (T > 14.0 ? Brake * (T - 14.0) : 0.0);
+				In.Effort = T > 14.0 ? Effort : 0.0;
+				In.CurveSoon = T > 14.0 ? Bend : 0.0;
+				M.Step(In);
+				if (Most)
+				{
+					*Most = std::max(*Most, std::abs(M.Tuck.X - Was) * Fps);
+				}
+				Was = M.Tuck.X;
+			}
+			return M.Tuck.X;
+		};
+		double Rate = 0.0;
+		const double Settled = Descend(60.0, 14.0, 0.0, 0.0, 0.0);
+		Check(Settled > 0.9, "a fast, easy descent settles the rider low", Settled);
+		Check(Descend(60.0, 17.0, 1.5, 0.0, 0.0, &Rate) < 0.05, "pedalling hard brings the rider up", Descend(60.0, 17.0, 1.5, 0.0, 0.0));
+		Check(Descend(60.0, 16.5, 0.0, 0.0, 2.0, &Rate) < 0.25, "so does braking", Descend(60.0, 16.5, 0.0, 0.0, 2.0));
+		Check(Descend(60.0, 17.0, 0.0, 0.02, 0.0, &Rate) < 0.6, "and a bend, partly", Descend(60.0, 17.0, 0.0, 0.02, 0.0));
+		Check(Rate < 1.0, "never at a jerk, of the way a second", Rate);
+		Check(std::abs(Descend(30.0, 8.0, 0.0, 0.0, 0.0) - Descend(240.0, 8.0, 0.0, 0.0, 0.0)) < 0.02,
+		      "30 fps settles as 240 does", Descend(30.0, 8.0, 0.0, 0.0, 0.0) - Descend(240.0, 8.0, 0.0, 0.0, 0.0));
+	}
+
+	// Coasting fast holds the pedals level; slow, pedalling or in a hard bend leaves them.
+	{
+		FMotion M;
+		M.Coasting.X = 1.0;
+		M.Pace.X = 16.0;
+		double Worst = 0.0;
+		for (double Start = 0.0; Start < 6.28; Start += 0.3)
+		{
+			double Crank = Start;
+			for (int I = 0; I < 180; ++I)
+			{
+				Crank = LevelPedals(Crank, PedalsLevel(M), 1.0 / 60.0);
+			}
+			Worst = std::max(Worst, std::abs(std::sin(Crank)));
+		}
+		Check(Worst < 0.01, "coasting fast, the pedals come level", Worst);
+		M.Turn.X = 0.5;
+		Check(PedalsLevel(M) == 0.0, "but not in a hard bend");
+		M.Turn.X = 0.0;
+		M.Pace.X = 8.0;
+		Check(PedalsLevel(M) == 0.0, "nor when slow");
 	}
 
 	{

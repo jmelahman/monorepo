@@ -158,6 +158,12 @@ inline FRot Steered(double Degrees) { return About(Unit({-0.2924, 0.0, 0.9563}, 
 
 // A critically damped follower: no jump in speed when the target steps, no overshoot. The step is
 // exact, so the result doesn't depend on the frame rate.
+inline double SmoothStep(double T)
+{
+	T = std::clamp(T, 0.0, 1.0);
+	return T * T * (3.0 - 2.0 * T);
+}
+
 struct FFollow
 {
 	double X = 0.0, V = 0.0;
@@ -204,6 +210,27 @@ struct FInput
 // The rider starts into a bend this long before the bike gets there.
 inline constexpr double LeanLead = 0.55;
 
+// Speed's own movement comes in from FastFrom (35 km/h), growing with the speed squared as the wind's
+// push does, and is all there at FastFull (70 km/h).
+inline constexpr double FastFrom = 35.0 / 3.6, FastFull = 70.0 / 3.6;
+inline double WindOf(double Speed)
+{
+	const double From = FastFrom * FastFrom, Full = FastFull * FastFull;
+	return std::clamp((Speed * Speed - From) / (Full - From), 0.0, 1.0);
+}
+
+// Bends X toward Most without ever reaching it, and leaves the first 60% as it is, so movements that
+// add up run out of room smoothly.
+inline double Soft(double X, double Most)
+{
+	const double Free = 0.6 * Most, Over = std::abs(X) - Free;
+	return Over <= 0.0 ? X : std::copysign(Free + (Most - Free) * std::tanh(Over / (Most - Free)), X);
+}
+inline FTurn Soft(const FTurn& T, double Roll, double Pitch, double Yaw)
+{
+	return {Soft(T.Roll, Roll), Soft(T.Pitch, Pitch), Soft(T.Yaw, Yaw)};
+}
+
 struct FOffsets
 {
 	bool bActive = false;     // false: Motion is Off, so only the steering moves the hands
@@ -214,6 +241,7 @@ struct FOffsets
 	double Elbow[2] = {};     // each elbow's drop, degrees about the shoulder-wrist line
 	double Knee[2] = {};      // each knee's opening, degrees about the hip-ankle line
 	double Grip[2] = {};      // the wrist's roll over the bar, degrees
+	double Flex = 0.0;        // degrees more the elbows may bend, for a torso settled low
 };
 
 // Everything the rider's own movement remembers. Reset by assigning a fresh one.
@@ -225,7 +253,11 @@ struct FMotion
 	double Labour = 0.0;     // effort as the lungs feel it: slower than the legs
 	double Scale = 0.0;
 	double Rough = 0.0;
+	double Wind = 0.0;       // 0 up to 35 km/h .. 1 at 70
 	FFollow Turn, Gaze, Pedalling, Coasting;
+	FFollow Pace;            // the speed, and so how hard the rider is slowing
+	FFollow Tuck;            // 0 sat up .. 1 settled low for a fast, easy stretch
+	bool bPaced = false;
 
 	void Step(const FInput& In)
 	{
@@ -242,6 +274,18 @@ struct FMotion
 		const double Legs = std::clamp(In.Cadence / 50.0, 0.0, 1.0);
 		Pedalling.Step(Legs, 6.0, Dt);
 		Coasting.Step((1.0 - Legs) * Going, 4.0, Dt);
+		if (!bPaced) // a ride picked up at speed hasn't just sped up
+		{
+			Pace.X = In.Speed;
+			bPaced = true;
+		}
+		Pace.Step(In.Speed, 3.0, Dt);
+		Wind = WindOf(Pace.X);
+		// Low while it's fast and easy; up again to pedal hard, to brake, or for a bend.
+		const double Quick = SmoothStep((Pace.X - FastFrom) / (50.0 / 3.6 - FastFrom));
+		const double Idle = 1.0 - SmoothStep((In.Effort - 0.2) / 0.7);
+		const double Slowing = SmoothStep((-Pace.V - 0.4) / 1.2);
+		Tuck.Step(Quick * Idle * (1.0 - Slowing) * (1.0 - 0.6 * std::min(std::abs(Lean), 1.0)), 2.2, Dt);
 		Ease(Labour, std::clamp(In.Effort, 0.0, 2.0) * 0.5, 7.0);
 		Ease(Rough, std::clamp(In.Rough, 0.0, 1.0), 0.3);
 		Ease(Scale, std::max(In.Scale, 0.0), 0.4);
@@ -289,6 +333,19 @@ struct FMotion
 		O.Head = {1.0 * Wander * Drift(9, 7.3) - 0.5 * std::clamp(In.BikeRoll, -22.0, 22.0),
 		          1.3 * Wander * Drift(10, 5.9) + 0.6 * Stroke * Twice - 0.3 * Breath,
 		          2.0 * Wander * Drift(11, 8.3) + 1.0 * Drift(12, 3.1) + 11.0 * Look};
+		// The wind at speed, on top of the legs' work: gusts that swell and die on the head and
+		// shoulders, and slow corrections against them. A rider working hard holds firmer.
+		const double Swell = 0.65 + 0.35 * Drift(50, 3.7);
+		const double Gust = Wind * Swell * (1.0 - 0.35 * Hard);
+		const double Steady = Wind * (1.0 - 0.35 * Hard);
+		O.Head = O.Head + FTurn{0.7 * Gust * Drift(51, 0.83), 0.9 * Gust * Drift(52, 0.71), 0.8 * Gust * Drift(53, 0.97)};
+		O.Spine = O.Spine + FTurn{0.5 * Gust * Drift(54, 1.13) + 0.9 * Steady * Drift(55, 2.3), 0.4 * Gust * Drift(56, 1.31),
+		                          0.7 * Steady * Drift(57, 2.9)};
+		// Settled low: the back comes down about the hips and the elbows fold to let it.
+		const double Low = std::clamp(Tuck.X, 0.0, 1.0);
+		O.PelvisShift.X -= 0.6 * Low;
+		O.Spine.Pitch += 9.0 * Low;
+		O.Flex = 10.0 * Low;
 		for (int S = 0; S < 2; ++S)
 		{
 			const double Side = S == 0 ? -1.0 : 1.0;
@@ -299,6 +356,8 @@ struct FMotion
 			                0.7 * Stroke * Side * Push - 1.5 * Inside + 0.3 * Buzz;
 			O.Elbow[S] = 1.8 * Wander * Drift(Own + 4, S ? 4.3 : 3.7) + 2.6 * Stroke * Side * Push +
 			             9.0 * Inside - 2.0 * Outside + 0.8 * Buzz - 0.8 * Breath;
+			O.Shoulder[S] += 0.6 * Gust * Drift(Own + 7, S ? 0.91 : 1.07);
+			O.Elbow[S] += 1.2 * Steady * Drift(Own + 8, S ? 1.9 : 2.3) + 2.0 * Low;
 			O.Knee[S] = Coasting.X * 7.0 * Inside + 0.4 * Wander * Drift(Own + 5, S ? 6.9 : 8.1);
 			O.Grip[S] = 0.7 * Drift(Own + 6, S ? 9.7 : 12.1) + 0.25 * Buzz;
 		}
@@ -313,7 +372,12 @@ struct FMotion
 			O.Elbow[S] *= K;
 			O.Knee[S] *= K;
 			O.Grip[S] *= std::min(K, 1.2);
+			O.Shoulder[S] = Soft(O.Shoulder[S], 7.0);
+			O.Elbow[S] = Soft(O.Elbow[S], 20.0);
 		}
+		O.Flex *= std::min(K, 1.0);
+		O.Spine = Soft(O.Spine, 12.0, 16.0, 13.0);
+		O.Head = Soft(O.Head, 22.0, 9.0, 24.0);
 		return O;
 	}
 };
@@ -330,6 +394,26 @@ inline double OutsidePedalDown(double Crank, double Bend, double Dt)
 	const double Down = Bend < 0.0 ? 0.5 * Pi : 1.5 * Pi; // a left bend's outside pedal is the right
 	const double Off = std::remainder(Down - Crank, 2.0 * Pi);
 	const double Most = 3.5 * Want * Dt;
+	return Crank + std::clamp(Off * (1.0 - std::exp(-4.0 * Want * Dt)), -Most, Most);
+}
+
+// How much the pedals want holding level: coasting fast, and not in a bend that wants the outside one
+// down.
+inline double PedalsLevel(const FMotion& M)
+{
+	return M.Coasting.X * SmoothStep((M.Pace.X - FastFrom) / (45.0 / 3.6 - FastFrom)) *
+	       (1.0 - SmoothStep((std::abs(M.Turn.X) - 0.2) / 0.15));
+}
+
+// Coasting fast, the pedals come level the short way, whichever is ahead. Returns the crank's angle.
+inline double LevelPedals(double Crank, double Want, double Dt)
+{
+	if (Want <= 0.0 || !(Dt > 0.0))
+	{
+		return Crank;
+	}
+	const double Off = std::remainder(-Crank, Pi);
+	const double Most = 3.0 * Want * Dt;
 	return Crank + std::clamp(Off * (1.0 - std::exp(-4.0 * Want * Dt)), -Most, Most);
 }
 
@@ -454,7 +538,7 @@ inline void Solve(FPose& P, const FContacts& On, const FOffsets& O, double Steer
 		// a nearly straight arm would otherwise throw its elbow out for a small move.
 		const double A = Length(Was[Upper + 1].At - Was[Upper].At), B = Length(Was[Upper + 2].At - Was[Upper + 1].At);
 		const double Bend = BendOf(A, B, Length(Was[Upper + 2].At - Was[Upper].At));
-		const double Flex = Tune.Flex + 1.2 * std::abs(Steer);
+		const double Flex = Tune.Flex + O.Flex * Tune.Elbow + 1.2 * std::abs(Steer);
 		const double Far = Span(A, B, std::max(Bend - Flex, std::min(Bend, 10.0)));
 		const double Near = Span(A, B, std::min(Bend + Flex, 125.0));
 		const FVec Root = P[Collar].At;

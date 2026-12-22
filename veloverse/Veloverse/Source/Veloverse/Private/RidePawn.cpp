@@ -2997,7 +2997,8 @@ void ARidePawn::Place()
 		}
 		else if (bMoving && bMotionOn && TargetRpm <= 0.f && Speed > 4.f)
 		{
-			// Coasting through a hard bend: the outside pedal goes down.
+			// Coasting: the pedals level at speed, or the outside one down through a hard bend.
+			Crank = float(Veloverse::Rider::LevelPedals(Crank, Veloverse::Rider::PedalsLevel(RiderMotion), Dt));
 			Crank = float(Veloverse::Rider::OutsidePedalDown(Crank, RiderMotion.Turn.X, Dt));
 		}
 		// Smoothed FTP-relative effort curve (tau = 1.0s) so raw trainer power noise never jitters

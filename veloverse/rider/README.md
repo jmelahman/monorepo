@@ -346,6 +346,11 @@ those are, so a new body or bike needs only its own takes. The Motion setting sc
 pacers, the PR ghost and the Kit preview play the takes alone. TT fits move less (`AeroTune`), as
 their arms are nearly straight and rest on the pads.
 
+Speed adds its own part to the effort's. From 35 km/h, growing with the speed squared to 70, gusts
+nudge the head and shoulders and the rider makes small corrections. Fast with little power, the torso
+settles lower over more bent elbows, and coasting holds the pedals level. Pedalling hard, slowing or a
+bend brings the rider up again.
+
 `tests/rider_motion_test.cpp` checks it on the real skeletons in `tests/data/rider_takes.inc`. After
 a fit changes, dump them again (`male_road`, `female_road`, `*_endurance` and `*_tt`):
 
