@@ -1372,8 +1372,8 @@ def _plant_master():
     log("rebuilt M_MS_Plant with per-instance variation")
 
 
-VAEL_TINT = (0.48, 0.56, 0.6)
-VAEL_PATCH_TINT = (1.05, 0.78, 0.7)
+VAEL_TINT = (0.5, 0.56, 0.47)
+VAEL_PATCH_TINT = (1.05, 0.8, 0.6)
 # Vael in world cm: west of x and north (minus) of y, over a soft edge. A box, not a height: the
 # Moor and Frostholm share its heights, and no other island's road is inside it.
 VAEL_WEST, VAEL_NORTH, VAEL_SOFT = -300000.0, 10000.0, 40000.0
