@@ -823,3 +823,79 @@ def test_rail_plant_clearance_constants():
     assert mf.RAIL_CLEAR_BUSH >= 2.5
     assert mf.RAIL_CLEAR_FLOWER >= 2.0
     assert mf.RAIL_CLEAR_FERN >= 2.0
+
+
+def test_rail_clearance_only_removes_the_plants_near_the_rail(tmp_path, monkeypatch):
+    """With a rail planned, every other plant keeps its exact place, turn, size and mesh."""
+    mf = _load_make_features()
+    np = mf.np
+    rail_y = 9.0  # a rail line beside a road along y = 0
+
+    class Ground:
+        n, spacing, slope, inland = 64, 40.0, "slope", "inland"
+
+        def at(self, field, x, y):
+            return np.full(np.shape(x), 0.1 if field == "slope" else 10.0)
+
+        def z(self, x, y):
+            return np.full(np.shape(x), 5.0)
+
+    class Road:
+        shore = None
+
+        def __init__(self, rail):
+            self.rail = rail
+            self.tree = type("Tree", (), {})()
+            self.tree.data = np.array([[5.0 * k, 0.0] for k in range(400)])
+
+        def dist(self, x, y):
+            return np.abs(y)
+
+        def rail_dist(self, x, y):
+            y = np.asarray(y, dtype=float)
+            return np.abs(y - rail_y) if self.rail else np.full(y.shape, np.inf)
+
+    class Biomes:
+        def best(self, x, y):
+            return np.where(np.asarray(x) < 1000.0, "heath", "snow")
+
+    stems = [["beech", 100.0 * x, 100.0 * y, 0, 0, 1.0] for x in range(0, 200, 3) for y in (8, 11)]
+    (tmp_path / "trees.json").write_text(json.dumps(stems))
+    monkeypatch.setattr(mf, "SRC", str(tmp_path))
+    monkeypatch.setattr(mf, "_litter_layer", lambda g: np.full((g.n, g.n), 255, np.uint8))
+
+    def scatter(rail):
+        out = mf.Out()
+        rng = np.random.default_rng(3)
+        mf.undergrowth(out, Ground(), Road(rail), rng, [])
+        mf.fab_foliage(out, Ground(), Biomes(), Road(rail), rng, [])
+        return out.items
+
+    def cleared(item):
+        group, mesh = item[0], item[1]
+        radius = {
+            "Undergrowth": mf.RAIL_CLEAR_FERN,
+            "FabWildflowers": mf.RAIL_CLEAR_FLOWER,
+            "FabBushes": mf.RAIL_CLEAR_BUSH if "beach_rose" in mesh else 0.0,
+        }.get(group, 0.0)
+        return abs(item[3] / 100.0 - rail_y) < radius
+
+    without, with_rail = scatter(False), scatter(True)
+    for group in ("Undergrowth", "FabWildflowers", "FabBushes"):
+        assert any(i[0] == group and cleared(i) for i in without), group
+    assert with_rail == [i for i in without if not cleared(i)]
+
+
+def test_roadside_walls_keep_clear_of_the_same_point_whichever_way_a_panel_faces():
+    mf = _load_make_features()
+    x, y, yaw, pitch, sx = 100.0, 50.0, 30.0, 4.0, 1.01
+    reach = (rail_plan.RAIL_BEAM_START_X + rail_plan.RAIL_BEAM_END_X) * sx
+    reach *= math.cos(math.radians(pitch))
+    far_x = x + reach * math.cos(math.radians(yaw))
+    far_y = y + reach * math.sin(math.radians(yaw))
+    # The panel as it was placed, from (x, y), and as it is now, turned round at the far end.
+    turned = ["PCHCoast", "/Game/x/modular_metal_guardrail_kit/p", far_x * 100, far_y * 100, 0]
+    turned += [yaw + 180.0, [sx, 1.0, 1.0], -pitch, 0.0]
+    assert math.dist(mf._barrier_xy(turned), (x, y)) < 1e-6
+    fence = ["Roadside", "/Game/x/SM_wooden_fence_A", 100.0, 200.0, 0, 0.0, 1.0, 0.0, 0.0]
+    assert mf._barrier_xy(fence) == (1.0, 2.0)

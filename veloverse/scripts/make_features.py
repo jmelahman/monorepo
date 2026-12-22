@@ -4392,6 +4392,20 @@ def tower(out, g, bio, road, rng, taken):
     )
 
 
+def _barrier_xy(item):
+    """The point (m) of a barrier item that roadside walls keep away from: its origin, or for a
+    coast guardrail panel the far end of its beam, where the origin sat before the panels turned
+    round to take a positive scale."""
+    group, mesh, x, y, _z, yaw, scale, pitch = item[:8]
+    x, y = x / 100.0, y / 100.0
+    if group == "PCHCoast" and "guardrail" in mesh:
+        reach = (rail_plan.RAIL_BEAM_START_X + rail_plan.RAIL_BEAM_END_X) * scale[0]
+        reach *= math.cos(math.radians(pitch))
+        x += reach * math.cos(math.radians(yaw))
+        y += reach * math.sin(math.radians(yaw))
+    return x, y
+
+
 def roadside_dressing(out, g, bio, road, rng, taken):
     """Close-range biome roadside details (4-20 m from tarmac): mossy dry-stone walls on The Moor
     & Harbour coast, mossy logs/stumps/boulders in Greenwood, alpine boulders/scree on Vael, and
@@ -4403,7 +4417,7 @@ def roadside_dressing(out, g, bio, road, rng, taken):
     # Never double up next to an existing guardrail or fence (user QA: one or the other).
     barriers = np.array(
         [
-            [it[2] / 100.0, it[3] / 100.0]
+            _barrier_xy(it)
             for it in out.items
             if "guardrail" in it[1].lower() or "fence" in it[1].lower()
         ],
@@ -7615,8 +7629,6 @@ def undergrowth(out, g, road, rng, taken):
             cx, cy = x + radius * math.cos(angle), y + radius * math.sin(angle)
             if road.dist(cx, cy) < UNDERGROWTH_CLEAR:
                 continue
-            if float(road.rail_dist(cx, cy)) < RAIL_CLEAR_FERN:
-                continue
             if float(g.at(g.slope, cx, cy)) > 0.65:
                 continue
             if _litter_at(litter, g, cx, cy) < UNDERGROWTH_LITTER:
@@ -7644,26 +7656,18 @@ def undergrowth(out, g, road, rng, taken):
         rd = road.dist(ox, oy)
         lit = _litter_at(litter, g, ox, oy)
         oz, sl = g.z(ox, oy), g.at(g.slope, ox, oy)
-        ok = (
-            (rd > UNDERGROWTH_CLEAR)
-            & (road.rail_dist(ox, oy) >= RAIL_CLEAR_FERN)
-            & (lit >= UNDERGROWTH_LITTER - 25)
-            & (sl < 0.65)
-        )
+        ok = (rd > UNDERGROWTH_CLEAR) & (lit >= UNDERGROWTH_LITTER - 25) & (sl < 0.65)
         if not np.any(ok):
             continue
         count = 0
-        for px, py, pz in zip(ox[ok], oy[ok], oz[ok], strict=True):
+        near_rail = road.rail_dist(ox[ok], oy[ok]) < RAIL_CLEAR_FERN
+        for px, py, pz, near in zip(ox[ok], oy[ok], oz[ok], near_rail, strict=True):
             mesh = primary if rng.random() < 0.72 else secondary
-            out.add(
-                "Undergrowth",
-                mesh,
-                float(px),
-                float(py),
-                float(pz) - 0.04,
-                float(rng.uniform(0, 360)),
-                float(rng.uniform(0.9, 1.55)),
-            )
+            yaw = float(rng.uniform(0, 360))
+            sc = float(rng.uniform(0.9, 1.55))
+            if near:  # dropped after its draws, so every other plant stays where it was
+                continue
+            out.add("Undergrowth", mesh, float(px), float(py), float(pz) - 0.04, yaw, sc)
             count += 1
         if count:
             placed += count
@@ -7759,30 +7763,20 @@ def fab_foliage(out, g, bio, road, rng, taken=None):
         rd = road.dist(ox, oy)
         oz = g.z(ox, oy)
         sl = g.at(g.slope, ox, oy)
-        ok = (
-            (rd > 4.7)
-            & (road.rail_dist(ox, oy) >= RAIL_CLEAR_FLOWER)
-            & (oz > 1.5)
-            & (sl < 0.70)
-            & clear_taken(ox, oy)
-        )
+        ok = (rd > 4.7) & (oz > 1.5) & (sl < 0.70) & clear_taken(ox, oy)
         if not np.any(ok):
             continue
         # Pick 1-2 species per drift so patches read naturally instead of random confetti.
         sp_a = flowers[int(rng.integers(len(flowers)))]
         sp_b = flowers[int(rng.integers(len(flowers)))]
-        for x, y, z in zip(ox[ok], oy[ok], oz[ok], strict=True):
+        near_rail = road.rail_dist(ox[ok], oy[ok]) < RAIL_CLEAR_FLOWER
+        for x, y, z, near in zip(ox[ok], oy[ok], oz[ok], near_rail, strict=True):
             mesh = sp_a if rng.random() < 0.7 else sp_b
             sc = float(rng.uniform(1.1, 1.65))
-            out.add(
-                "FabWildflowers",
-                mesh,
-                float(x),
-                float(y),
-                float(z) - 0.02,
-                float(rng.uniform(0, 360)),
-                sc,
-            )
+            yaw = float(rng.uniform(0, 360))
+            if near:
+                continue
+            out.add("FabWildflowers", mesh, float(x), float(y), float(z) - 0.02, yaw, sc)
             n_flw += 1
 
     # 2. Coastal bluff grass & wild beach roses near the sea (Big Sur cliffs & headlands).
