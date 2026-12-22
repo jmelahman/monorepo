@@ -86,9 +86,9 @@ void SampleLooping(const UAnimSequence* Take, float Time, float LoopLength, FAni
 	FAnimationRuntime::BlendTwoPosesTogetherInPlace(Out, First, 1.f - Alpha);
 }
 
-FTransform ToUnreal(const R::FBone& B)
+FTransform ToUnreal(const R::FBone& B, const FVector& Scale)
 {
-	return FTransform(FQuat(B.Rot.X, B.Rot.Y, B.Rot.Z, B.Rot.W), FVector(B.At.X, B.At.Y, B.At.Z));
+	return FTransform(FQuat(B.Rot.X, B.Rot.Y, B.Rot.Z, B.Rot.W), FVector(B.At.X, B.At.Y, B.At.Z), Scale);
 }
 
 // What the pelvis hangs from: the skeleton's root, which the takes never move.
@@ -117,15 +117,19 @@ void Gather(const FCompactPose& Pose, const FCompactPoseBoneIndex* Bones, R::FPo
 }
 
 // Writes them back against their parents. The fingers and toes keep their own local transforms, so
-// they go with the hands and feet.
+// they go with the hands and feet. The layer has no scales, but the FBX's root does (it is in
+// metres, times 100), so each bone's own is carried through: without it the body grew 100 times.
 void Scatter(const R::FPose& From, const FCompactPoseBoneIndex* Bones, FCompactPose& Pose)
 {
 	const FTransform Root = RootOf(Pose, Bones[0]);
+	FTransform Space[R::BoneCount];
 	for (int32 I = 0; I < R::BoneCount; ++I)
 	{
-		FTransform Local = ToUnreal(From[I]).GetRelativeTransform(
-			R::BoneParents[I] < 0 ? Root : ToUnreal(From[R::BoneParents[I]]));
-		Local.SetScale3D(Pose[Bones[I]].GetScale3D());
+		const FTransform& Up = R::BoneParents[I] < 0 ? Root : Space[R::BoneParents[I]];
+		const FVector Scale = Pose[Bones[I]].GetScale3D();
+		Space[I] = ToUnreal(From[I], Scale * Up.GetScale3D());
+		FTransform Local = Space[I].GetRelativeTransform(Up);
+		Local.SetScale3D(Scale);
 		Local.NormalizeRotation();
 		Pose[Bones[I]] = Local;
 	}
