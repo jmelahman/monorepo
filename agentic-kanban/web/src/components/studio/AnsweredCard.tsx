@@ -13,7 +13,8 @@ export function AnsweredCard({
   onNext: () => void;
   onOpenTicket?: () => void;
 }) {
-  const board = useProjectLabel(answered.item.board_id);
+  const fallbackBoard = useProjectLabel(answered.item.board_id);
+  const board = answered.item.project_label || fallbackBoard;
   return (
     <output
       data-answered-card

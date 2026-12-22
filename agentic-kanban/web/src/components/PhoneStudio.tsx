@@ -130,7 +130,8 @@ export function PhoneStudio({
   const shownQuestion = answered?.item ?? current;
   const shownBoardId = shownQuestion?.board_id ?? 0;
   const shownSlug = shownQuestion?.slug ?? "";
-  const shownBoardName = useProjectLabel(shownBoardId);
+  const fallbackBoardName = useProjectLabel(shownBoardId);
+  const shownBoardName = shownQuestion?.project_label || fallbackBoardName;
   const fileQ = useQuery({
     queryKey: queryKeys.fileTicket(shownBoardId, shownSlug),
     queryFn: () => ignoreNotFound(() => api.getFileTicket(shownBoardId, shownSlug), null),

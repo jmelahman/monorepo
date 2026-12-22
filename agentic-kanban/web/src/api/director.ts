@@ -122,6 +122,7 @@ export type Turn = { role: "user" | "assistant" | string; text: string };
 // board, so board_id and slug together name the ticket.
 export type InboxItem = {
   board_id: number;
+  project_label: string;
   slug: string;
   title: string;
   column: string;

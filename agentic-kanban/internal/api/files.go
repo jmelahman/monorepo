@@ -172,18 +172,19 @@ func (h *handlers) fileSlug(w http.ResponseWriter, r *http.Request) (string, boo
 // InboxItem is a question waiting on the user. A slug is only unique within a
 // board, so an item is identified by board and slug together.
 type InboxItem struct {
-	BoardID     int64     `json:"board_id"`
-	Slug        string    `json:"slug"`
-	Title       string    `json:"title"`
-	Column      string    `json:"column"`
-	Question    string    `json:"question"`
-	Options     []string  `json:"options,omitempty"`
-	Recommended string    `json:"recommended,omitempty"`
-	Asked       time.Time `json:"asked"`
+	BoardID      int64     `json:"board_id"`
+	ProjectLabel string    `json:"project_label"`
+	Slug         string    `json:"slug"`
+	Title        string    `json:"title"`
+	Column       string    `json:"column"`
+	Question     string    `json:"question"`
+	Options      []string  `json:"options,omitempty"`
+	Recommended  string    `json:"recommended,omitempty"`
+	Asked        time.Time `json:"asked"`
 }
 
 // openQuestions lists the unanswered questions in one board's files.
-func openQuestions(boardID int64, fs *board.Store) ([]InboxItem, error) {
+func openQuestions(boardID int64, label string, fs *board.Store) ([]InboxItem, error) {
 	tickets, _, err := fs.List(false)
 	if err != nil {
 		return nil, err
@@ -194,7 +195,7 @@ func openQuestions(boardID int64, fs *board.Store) ([]InboxItem, error) {
 			continue
 		}
 		out = append(out, InboxItem{
-			BoardID: boardID, Slug: t.Slug, Title: t.Title, Column: t.Column,
+			BoardID: boardID, ProjectLabel: label, Slug: t.Slug, Title: t.Title, Column: t.Column,
 			Question: t.NeedsUser.Question, Options: t.NeedsUser.Options,
 			Recommended: t.NeedsUser.Recommended, Asked: t.NeedsUser.Asked,
 		})
@@ -211,12 +212,22 @@ func writeInbox(w http.ResponseWriter, items []InboxItem) {
 // boardInbox lists a board's unanswered questions, oldest first:
 // GET /api/boards/{id}/inbox.
 func (h *handlers) boardInbox(w http.ResponseWriter, r *http.Request) {
-	fs, code, err := h.boardFiles(r)
+	b, err := h.store.GetBoard(r.Context(), pathID(r))
+	if err != nil {
+		h.httpError(w, err, http.StatusNotFound)
+		return
+	}
+	fs, code, err := h.openBoardFiles(r.Context(), b)
 	if err != nil {
 		h.httpError(w, err, code)
 		return
 	}
-	out, err := openQuestions(pathID(r), fs)
+	boards, err := h.store.ListBoards(r.Context())
+	if err != nil {
+		h.httpError(w, err, http.StatusInternalServerError)
+		return
+	}
+	out, err := openQuestions(b.ID, projectLabelForBoard(b, boards), fs)
 	if err != nil {
 		h.httpError(w, err, http.StatusInternalServerError)
 		return
@@ -233,6 +244,7 @@ func (h *handlers) inbox(w http.ResponseWriter, r *http.Request) {
 		h.httpError(w, err, http.StatusInternalServerError)
 		return
 	}
+	labels := inboxBoardLabels(boards)
 	out := []InboxItem{}
 	// Two boards on one directory share its files: list them once.
 	seen := map[string]bool{}
@@ -250,7 +262,7 @@ func (h *handlers) inbox(w http.ResponseWriter, r *http.Request) {
 			}
 			continue
 		}
-		items, err := openQuestions(b.ID, fs)
+		items, err := openQuestions(b.ID, labels[root], fs)
 		if err != nil {
 			log.Printf("inbox: board %d: %v", b.ID, err)
 			continue

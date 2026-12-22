@@ -10,6 +10,7 @@ import { DEFAULT_LABEL_TAXONOMY } from "./studio/boardFilter";
 import { AnsweredCard } from "./studio/AnsweredCard";
 import { answeredQuestion, latestNotes, shortTime, statusText } from "./studio/ticketPane";
 import { questionKey, useAnswer } from "./studio/useAnswer";
+import { useInbox } from "./studio/useInbox";
 import { QuestionCard } from "./studio/WaitingOnYou";
 
 // InfoPanel mirrors native `native/linux/src/ui/ticket/render.rs`
@@ -54,11 +55,15 @@ export function InfoPanel({
     cleanedUp: session?.worktree_cleaned_at != null,
   });
   const answer = useAnswer();
+  const inbox = useInbox().data ?? [];
+  const inboxLabel =
+    inbox.find((q) => q.board_id === boardId && q.slug === ticket?.slug)?.project_label ?? "";
   const question: InboxItem | null =
     ticket && fileTicket?.needs_user && !fileTicket.needs_user.answer
       ? {
           ...fileTicket.needs_user,
           board_id: boardId,
+          project_label: inboxLabel,
           slug: ticket.slug,
           title: fileTicket.title,
           column: fileTicket.column,

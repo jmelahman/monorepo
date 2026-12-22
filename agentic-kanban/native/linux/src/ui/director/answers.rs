@@ -169,6 +169,7 @@ mod tests {
     fn item(slug: &str, asked: &str) -> InboxItem {
         InboxItem {
             board_id: 1,
+            project_label: "api".into(),
             slug: slug.into(),
             title: slug.into(),
             question: "Red or blue?".into(),

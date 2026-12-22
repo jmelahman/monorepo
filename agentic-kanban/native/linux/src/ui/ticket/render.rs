@@ -354,7 +354,7 @@ impl StudioWindow {
                 TicketCard::Open(item) => item,
                 TicketCard::Answered(answered) => &answered.item,
             };
-            let name = self.question_board_label(item.board_id);
+            let name = Self::question_board_label(item);
             (name, item.clone(), revision)
         });
         if *self.last_rendered_ticket_question.borrow() == key {

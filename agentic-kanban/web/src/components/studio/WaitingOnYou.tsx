@@ -88,7 +88,8 @@ export function QuestionCard({
   onOpenTicket?: () => void;
 }) {
   const [customAnswer, setCustomAnswer] = useState("");
-  const board = useProjectLabel(item.board_id);
+  const fallbackBoard = useProjectLabel(item.board_id);
+  const board = item.project_label || fallbackBoard;
 
   const options = item.options ?? [];
 

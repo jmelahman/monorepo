@@ -95,3 +95,51 @@ func TestInboxListsEveryBoardAndAnswersReachTheRightOne(t *testing.T) {
 		}
 	}
 }
+
+func TestInboxLabelsDistinguishSameNamedProjects(t *testing.T) {
+	e := newEnv(t)
+	base := t.TempDir()
+	workAPI := filepath.Join(base, "work", "api")
+	homeAPI := filepath.Join(base, "home", "api")
+	unique := filepath.Join(base, "tools", "unique")
+	for _, dir := range []string{workAPI, homeAPI, unique} {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	newBoard := func(name, slug, repo string) *db.Board {
+		b := &db.Board{
+			Name: name, Slug: slug, RepoPath: repo,
+			WorktreeRoot: filepath.Join(e.dir, "worktrees", slug), BaseBranch: "main",
+		}
+		if err := e.store.CreateBoard(t.Context(), b); err != nil {
+			t.Fatal(err)
+		}
+		return b
+	}
+	work := newBoard("api", "api-work", workAPI)
+	home := newBoard("api", "api-home", homeAPI)
+	other := newBoard("unique", "unique", unique)
+	askedBoard(t, work, workAPI, "Work?")
+	askedBoard(t, home, homeAPI, "Home?")
+	askedBoard(t, other, unique, "Unique?")
+
+	want := map[int64]string{work.ID: "work/api", home.ID: "home/api", other.ID: "unique"}
+	got := map[int64]string{}
+	for _, q := range e.inbox() {
+		got[q.BoardID] = q.ProjectLabel
+	}
+	if fmt.Sprint(got) != fmt.Sprint(want) {
+		t.Fatalf("inbox labels = %v, want %v", got, want)
+	}
+
+	resp := e.get(fmt.Sprintf("/api/boards/%d/inbox", work.ID))
+	assertStatus(t, resp, http.StatusOK)
+	var one []api.InboxItem
+	if err := json.NewDecoder(resp.Body).Decode(&one); err != nil {
+		t.Fatal(err)
+	}
+	if len(one) != 1 || one[0].ProjectLabel != "work/api" {
+		t.Fatalf("board inbox = %+v, want label %q", one, "work/api")
+	}
+}

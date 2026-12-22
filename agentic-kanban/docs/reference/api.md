@@ -538,7 +538,7 @@ Streams the named staff agent's terminal, like `/ws/boards/{id}/director`: text 
 
 ### `GET /api/inbox`
 
-Lists the unanswered questions of every board, oldest first: `[{ "board_id", "slug", "title", "column", "question", "options", "recommended", "asked" }]`. A slug is only unique within a board, so identify a question by `board_id` and `slug`, and answer it on that board. Boards that keep no `.board/` files, or whose files can't be read, are left out; boards sharing one directory are listed once.
+Lists the unanswered questions of every board, oldest first: `[{ "board_id", "project_label", "slug", "title", "column", "question", "options", "recommended", "asked" }]`. `project_label` is the board's project name, extended with as many parent folder names as two boards need to stay distinct (for example `work/api` and `home/api`); unique names stay as they are. A slug is only unique within a board, so identify a question by `board_id` and `slug`, and answer it on that board. Boards that keep no `.board/` files, or whose files can't be read, are left out; boards sharing one directory are listed once.
 
 ### `GET /api/boards/{id}/inbox`
 

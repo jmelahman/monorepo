@@ -4,6 +4,9 @@ use serde::Deserialize;
 pub struct InboxItem {
     /// A slug is only unique within a board, so the two name the ticket.
     pub board_id: i64,
+    /// The server-built label naming the board in the inbox.
+    #[serde(default)]
+    pub project_label: String,
     pub slug: String,
     pub title: String,
     pub question: String,
