@@ -165,11 +165,11 @@ func (b *sessionPTY) sendPrompt(text string) error {
 	b.mu.Lock()
 	b.lastInput = time.Now()
 	b.mu.Unlock()
-	if _, err := b.proc.Write([]byte("\x1b[200~" + text + "\x1b[201~")); err != nil {
+	if _, err := b.currentProc().Write([]byte("\x1b[200~" + text + "\x1b[201~")); err != nil {
 		return err
 	}
 	time.Sleep(pasteSettle)
-	_, err := b.proc.Write([]byte("\r"))
+	_, err := b.currentProc().Write([]byte("\r"))
 	b.mu.Lock()
 	b.lastInput = time.Now()
 	b.mu.Unlock()

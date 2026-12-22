@@ -2,6 +2,7 @@ package session
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -11,10 +12,27 @@ import (
 
 	"github.com/jmelahman/kanban/internal/db"
 	"github.com/jmelahman/kanban/internal/gittest"
+	"github.com/jmelahman/kanban/internal/ptyhold"
 	"github.com/jmelahman/kanban/internal/sandbox"
 )
 
 func TestMain(m *testing.M) {
+	for i, arg := range os.Args {
+		if arg == "--pty-hold" {
+			var specPath string
+			for j := i + 1; j < len(os.Args)-1; j++ {
+				if os.Args[j] == "--spec" {
+					specPath = os.Args[j+1]
+					break
+				}
+			}
+			if err := ptyhold.Run(specPath); err != nil {
+				fmt.Fprintln(os.Stderr, err)
+				os.Exit(1)
+			}
+			os.Exit(0)
+		}
+	}
 	gittest.IsolateEnv()
 	os.Exit(m.Run())
 }

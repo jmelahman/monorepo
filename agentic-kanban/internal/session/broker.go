@@ -1,8 +1,10 @@
 package session
 
 import (
+	"context"
 	"crypto/rand"
 	"errors"
+	"fmt"
 	"io"
 	"log"
 	"os"
@@ -28,6 +30,10 @@ const replayBufferSize = 64 * 1024
 // may block. Keeps a stalled device (e.g. a mobile in a tunnel) from
 // backing up the read loop and starving the other attached clients.
 const clientWriteTimeout = 5 * time.Second
+
+// holderReconnectWindow bounds how long readLoop retries reconnecting to a
+// live PTY holder after a dropped connection.
+const holderReconnectWindow = 10 * time.Second
 
 // ringBuffer retains the most-recent bytes written to it, up to a fixed
 // capacity. Not safe for concurrent use; the caller serializes access.
@@ -153,6 +159,7 @@ type sessionPTY struct {
 	rows         uint
 	clients      map[*websocket.Conn]*clientView
 	closed       bool
+	closedCh     chan struct{}
 	hasOutput    bool
 	lastInput    time.Time
 	typingLen    int
@@ -201,6 +208,38 @@ func newBrokerSet() *brokerSet {
 // broker's marker.
 const ptyMarkerEnv = "KANBAN_PTY_ID"
 
+func (s *brokerSet) tryRejoinHolder(ptyDir, sbID string, sessionID int64, kind, harnessID string) (proc ptyProc, replay []byte, gotHarness, gotMarker string, cols, rows uint, rejoined bool, err error) {
+	sockPath := ptyhold.SocketPath(ptyDir, sessionID, kind)
+	metaPath := ptyhold.MetaPath(ptyDir, sessionID, kind)
+	meta, hasMeta := ptyhold.ReadMeta(metaPath)
+	if !hasMeta {
+		meta = ptyhold.Meta{SessionID: sessionID, Kind: kind}
+	}
+	existing, existingReplay, dialErr := ptyhold.Dial(context.Background(), sockPath, metaPath, meta)
+	if dialErr != nil {
+		if _, ok := errors.AsType[*ptyhold.ExitedError](dialErr); !ptyhold.IsNotRunningError(dialErr) && !ok {
+			err = fmt.Errorf("live %s pty holder unreachable: %w", kind, dialErr)
+			log.Printf("session %d: refused to replace live %s pty holder: %v", sessionID, kind, err)
+			return nil, nil, "", "", 0, 0, false, err
+		}
+		return nil, nil, "", "", 0, 0, false, nil
+	}
+	if meta.SandboxID != "" && meta.SandboxID != sbID {
+		existing.Close()
+		err = fmt.Errorf("session %d already has a live %s pty holder for sandbox %s (pid %d)", sessionID, kind, meta.SandboxID, existing.Pid())
+		log.Printf("session %d: refused to replace live %s pty holder: %v", sessionID, kind, err)
+		return nil, nil, "", "", 0, 0, false, err
+	}
+	if meta.Harness != "" && harnessID != "" && meta.Harness != harnessID {
+		existing.Close()
+		err = fmt.Errorf("session %d already has a live %s pty holder running %s (pid %d); stop it before starting %s", sessionID, kind, meta.Harness, existing.Pid(), harnessID)
+		log.Printf("session %d: refused to replace live %s pty holder: %v", sessionID, kind, err)
+		return nil, nil, "", "", 0, 0, false, err
+	}
+	cols, rows = existing.Size()
+	return existing, existingReplay, meta.Harness, meta.Marker, cols, rows, true, nil
+}
+
 // attach returns the broker for this session and kind, creating it (and
 // starting its process in sb) on first use. Subsequent calls with the same
 // key return the existing broker: the harnessID, cmd and workDir arguments
@@ -220,9 +259,12 @@ func (s *brokerSet) attach(sb *sandbox.Sandbox, sessionID int64, kind, harnessID
 	holderCmd := s.holderCmd
 	marker := kind + "-" + rand.Text()
 	var (
-		proc   ptyProc
-		replay []byte
-		err    error
+		proc     ptyProc
+		replay   []byte
+		rejoined bool
+		initCols uint = 120
+		initRows uint = 40
+		err      error
 	)
 	onActivity := s.onActivity
 	var onTurns TurnNotifier
@@ -236,43 +278,66 @@ func (s *brokerSet) attach(sb *sandbox.Sandbox, sessionID int64, kind, harnessID
 		codexBefore map[string]bool
 		codexSince  time.Time
 	)
-	if kind == "agent" && harnessID == "codex" && (onActivity != nil || onTurns != nil) {
-		codexHome = harness.CodexStateHome(sb.Spec.StateHome, sb.Spec.Env)
-		codexBefore = harness.CodexRollouts(codexHome)
-		codexSince = time.Now().Add(-2 * time.Second)
-	}
 	if ptyDir != "" && sessionID > 0 {
-		cmdArgv, cmdDir, cmdEnv, cmdErr := sb.PTYCommand(cmd, workDir, []string{ptyMarkerEnv + "=" + marker})
-		if cmdErr != nil {
+		var gotHarness, gotMarker string
+		var cols, rows uint
+		proc, replay, gotHarness, gotMarker, cols, rows, rejoined, err = s.tryRejoinHolder(ptyDir, sb.ID, sessionID, kind, harnessID)
+		if err != nil {
 			s.mu.Unlock()
-			return nil, cmdErr
+			return nil, err
 		}
-		program := ""
-		if len(cmd) > 0 {
-			program = cmd[0]
+		if rejoined {
+			if gotHarness != "" {
+				harnessID = gotHarness
+			}
+			if gotMarker != "" {
+				marker = gotMarker
+			}
+			if cols > 0 && rows > 0 {
+				initCols, initRows = cols, rows
+			}
 		}
-		proc, replay, err = ptyhold.Start(ptyDir, ptyhold.StartOptions{
-			Argv:      cmdArgv,
-			Program:   program,
-			Dir:       cmdDir,
-			Env:       cmdEnv,
-			Cols:      120,
-			Rows:      40,
-			HolderCmd: holderCmd,
-			Meta: ptyhold.Meta{
-				SessionID: sessionID,
-				Kind:      kind,
-				SandboxID: sb.ID,
-				Harness:   harnessID,
-				Marker:    marker,
-			},
-		})
-	} else {
-		proc, err = sb.StartPTY(cmd, workDir, []string{ptyMarkerEnv + "=" + marker})
 	}
-	if err != nil {
-		s.mu.Unlock()
-		return nil, err
+	if !rejoined {
+		if kind == "agent" && harnessID == "codex" && (onActivity != nil || onTurns != nil) {
+			codexHome = harness.CodexStateHome(sb.Spec.StateHome, sb.Spec.Env)
+			codexBefore = harness.CodexRollouts(codexHome)
+			codexSince = time.Now().Add(-2 * time.Second)
+		}
+		if ptyDir != "" && sessionID > 0 {
+			cmdArgv, cmdDir, cmdEnv, cmdErr := sb.PTYCommand(cmd, workDir, []string{ptyMarkerEnv + "=" + marker})
+			if cmdErr != nil {
+				s.mu.Unlock()
+				return nil, cmdErr
+			}
+			program := ""
+			if len(cmd) > 0 {
+				program = cmd[0]
+			}
+			proc, replay, err = ptyhold.Start(ptyDir, ptyhold.StartOptions{
+				Argv:      cmdArgv,
+				Program:   program,
+				Dir:       cmdDir,
+				Env:       cmdEnv,
+				Cols:      120,
+				Rows:      40,
+				NoSystemd: len(holderCmd) > 0,
+				HolderCmd: holderCmd,
+				Meta: ptyhold.Meta{
+					SessionID: sessionID,
+					Kind:      kind,
+					SandboxID: sb.ID,
+					Harness:   harnessID,
+					Marker:    marker,
+				},
+			})
+		} else {
+			proc, err = sb.StartPTY(cmd, workDir, []string{ptyMarkerEnv + "=" + marker})
+		}
+		if err != nil {
+			s.mu.Unlock()
+			return nil, err
+		}
 	}
 	buf := newRingBuffer(replayBufferSize)
 	if len(replay) > 0 {
@@ -285,30 +350,64 @@ func (s *brokerSet) attach(sb *sandbox.Sandbox, sessionID int64, kind, harnessID
 		harness:        harnessID,
 		marker:         marker,
 		readyMarker:    readyMarkerFor(kind, harnessID),
-		waitModelReady: waitOpencodeModelReady(kind, harnessID, sb),
+		waitModelReady: !rejoined && waitOpencodeModelReady(kind, harnessID, sb),
 		started:        time.Now(),
+		ready:          rejoined,
+		hasOutput:      rejoined && len(replay) > 0,
 		buf:            buf,
 		// New PTYs start at the holder/sandbox default size (120x40), before
 		// any attached client has sent a resize.
-		cols:    120,
-		rows:    40,
-		clients: map[*websocket.Conn]*clientView{},
+		cols:     initCols,
+		rows:     initRows,
+		clients:  map[*websocket.Conn]*clientView{},
+		closedCh: make(chan struct{}),
+	}
+	if rejoined {
+		b.readyMarker = ""
+		b.waitModelReady = false
 	}
 	s.perSess[key] = b
 	onPermission := s.onPermission
 	s.mu.Unlock()
-	// Before readLoop starts, so it cannot erase this agent's own exit.
-	if kind == "agent" && s.onAgentExit != nil {
-		s.onAgentExit(sessionID, nil)
+	if rejoined {
+		log.Printf("session %d: rejoined %s pty (pid %d, holder pid %d, marker %s)", sessionID, kind, procPID(proc), procHolderPID(proc), marker)
+	} else {
+		logPTYStarted(sessionID, kind, proc, marker)
+		// Before readLoop starts, so it cannot erase this agent's own exit.
+		if kind == "agent" && s.onAgentExit != nil {
+			s.onAgentExit(sessionID, nil)
+		}
 	}
 	go b.readLoop()
 	if onPermission != nil && watchesPermission(key.kind, harnessID) {
 		go b.watchPermission(onPermission, permissionPoll, PromptBlockedGrace)
 	}
-	if kind == "agent" && harnessID == "codex" && (onActivity != nil || onTurns != nil) {
-		go b.watchCodexRollout(onActivity, onTurns, codexHome, codexBefore, codexSince, workDir)
-	}
+	b.startCodexWatcher(kind, harnessID, onActivity, onTurns, rejoined, sb.Spec, codexHome, codexBefore, codexSince, workDir)
 	return b, nil
+}
+
+func logPTYStarted(sessionID int64, kind string, proc ptyProc, marker string) {
+	if hp := procHolderPID(proc); hp > 0 {
+		log.Printf("session %d: started %s pty (pid %d, holder pid %d, marker %s)", sessionID, kind, procPID(proc), hp, marker)
+		return
+	}
+	log.Printf("session %d: started %s pty (pid %d, marker %s)", sessionID, kind, procPID(proc), marker)
+}
+
+func (b *sessionPTY) startCodexWatcher(kind, harnessID string, onActivity ActivityNotifier, onTurns TurnNotifier, rejoined bool, spec sandbox.Spec, codexHome string, codexBefore map[string]bool, codexSince time.Time, workDir string) {
+	if kind != "agent" || harnessID != "codex" || (onActivity == nil && onTurns == nil) {
+		return
+	}
+	if rejoined {
+		codexHome = harness.CodexStateHome(spec.StateHome, spec.Env)
+		if path, offset := harness.CodexLatestRollout(codexHome, workDir); path != "" {
+			go b.watchCodexRolloutFrom(onActivity, onTurns, path, offset, codexHome, nil, time.Time{}, workDir)
+			return
+		}
+		go b.watchCodexRollout(onActivity, onTurns, codexHome, nil, time.Now().Add(-2*time.Second), workDir)
+		return
+	}
+	go b.watchCodexRollout(onActivity, onTurns, codexHome, codexBefore, codexSince, workDir)
 }
 
 // attachExisting registers an already-running PTY (recovered from a detached
@@ -344,6 +443,7 @@ func (s *brokerSet) attachExisting(key brokerKey, proc ptyProc, harnessID, marke
 		cols:      cols,
 		rows:      rows,
 		clients:   map[*websocket.Conn]*clientView{},
+		closedCh:  make(chan struct{}),
 	}
 	s.perSess[key] = b
 	onPermission := s.onPermission
@@ -423,14 +523,153 @@ func (s *brokerSet) closeFor(sessionID int64) []*sessionPTY {
 	return victims
 }
 
+func procPID(proc ptyProc) int {
+	if p, ok := proc.(interface{ Pid() int }); ok {
+		return p.Pid()
+	}
+	return 0
+}
+
+func procHolderPID(proc ptyProc) int {
+	if p, ok := proc.(interface{ HolderPid() int }); ok {
+		return p.HolderPid()
+	}
+	return 0
+}
+
+func (b *sessionPTY) currentProc() ptyProc {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.proc
+}
+
+func (b *sessionPTY) isClosed() bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.closed
+}
+
+func (b *sessionPTY) waitRetry(d time.Duration) bool {
+	t := time.NewTimer(d)
+	defer t.Stop()
+	if b.closedCh == nil {
+		<-t.C
+		return !b.isClosed()
+	}
+	select {
+	case <-b.closedCh:
+		return false
+	case <-t.C:
+		return !b.isClosed()
+	}
+}
+
+func (b *sessionPTY) reconnectHolder(old *ptyhold.Client) (*ptyhold.Client, []byte, error) {
+	sockPath := old.SockPath()
+	metaPath := old.MetaPath()
+	meta := old.Meta()
+	holderPID := meta.HolderPID
+	if holderPID <= 0 {
+		holderPID = old.HolderPid()
+	}
+	deadline := time.Now().Add(holderReconnectWindow)
+	delay := time.Duration(0)
+	var notRunningAttempts int
+	for {
+		if b.isClosed() {
+			return nil, nil, errors.New("broker closed")
+		}
+		if delay > 0 && !b.waitRetry(delay) {
+			return nil, nil, errors.New("broker closed")
+		}
+		c, replay, err := ptyhold.Dial(context.Background(), sockPath, metaPath, meta)
+		if err == nil {
+			return c, replay, nil
+		}
+		if _, ok := errors.AsType[*ptyhold.ExitedError](err); ok {
+			return nil, nil, err
+		}
+		if ptyhold.IsNotRunningError(err) {
+			notRunningAttempts++
+			if !ptyhold.HolderAlive(holderPID) || notRunningAttempts >= 3 {
+				return nil, nil, err
+			}
+		}
+		if time.Now().After(deadline) {
+			return nil, nil, err
+		}
+		if delay == 0 {
+			delay = 50 * time.Millisecond
+		} else {
+			delay *= 2
+			if delay > 500*time.Millisecond {
+				delay = 500 * time.Millisecond
+			}
+		}
+	}
+}
+
+// handleDisconnect attempts to reconnect to a live holder after readLoop sees
+// ErrDisconnected. It returns true when the broker rejoined the same child
+// process and readLoop should continue reading.
+func (b *sessionPTY) handleDisconnect(oldClient *ptyhold.Client, err error) bool {
+	pid := oldClient.Pid()
+	holderPID := oldClient.HolderPid()
+	log.Printf("session %d: %s pty connection dropped (pid %d, holder pid %d): %v", b.key.sessionID, b.key.kind, pid, holderPID, err)
+	newClient, replay, rerr := b.reconnectHolder(oldClient)
+	if rerr != nil {
+		if b.isClosed() {
+			return false
+		}
+		log.Printf("session %d: %s pty reconnect failed (pid %d, holder pid %d): %v", b.key.sessionID, b.key.kind, pid, holderPID, rerr)
+		if ex, ok := errors.AsType[*ptyhold.ExitedError](rerr); ok && ex.HasCode {
+			b.recordExitCode(ex.Code)
+			log.Printf("session %d: %s pty exited (pid %d, code %d)", b.key.sessionID, b.key.kind, pid, ex.Code)
+			return false
+		}
+		b.recordExit()
+		return false
+	}
+	if newClient.Pid() != pid {
+		newClient.Close()
+		log.Printf("session %d: %s pty reconnect saw different pid %d (expected %d); refusing to adopt", b.key.sessionID, b.key.kind, newClient.Pid(), pid)
+		return false
+	}
+	b.mu.Lock()
+	if b.closed {
+		b.mu.Unlock()
+		newClient.Close()
+		return false
+	}
+	b.proc = newClient
+	if cols, rows := newClient.Size(); cols > 0 && rows > 0 {
+		b.cols = cols
+		b.rows = rows
+	}
+	if len(replay) > 0 {
+		b.buf = newRingBuffer(replayBufferSize)
+		b.buf.Write(replay)
+		b.hasOutput = true
+		b.lastOutput = time.Now()
+		b.broadcastBinaryLocked(replayPayload(replay))
+	}
+	b.mu.Unlock()
+	oldClient.Close()
+	log.Printf("session %d: rejoined %s pty (pid %d, holder pid %d, marker %s)", b.key.sessionID, b.key.kind, newClient.Pid(), newClient.HolderPid(), b.marker)
+	return true
+}
+
 // readLoop pumps bytes from the process's terminal into the ring buffer and fans
-// them out to every attached client. On read error / EOF it triggers a full
-// shutdown.
+// them out to every attached client. If a detached holder connection drops
+// while the holder is still alive, it reconnects with replay instead of
+// shutting down the broker. On real exit it records the exit and shuts down.
+// See REGRESSIONS.md: "A dropped holder connection must not orphan a worker or start a second one".
 func (b *sessionPTY) readLoop() {
 	defer b.shutdown()
 	buf := make([]byte, 4096)
 	for {
-		n, err := b.proc.Read(buf)
+		proc := b.currentProc()
+		n, err := proc.Read(buf)
 		if n > 0 {
 			chunk := buf[:n]
 			b.mu.Lock()
@@ -444,30 +683,53 @@ func (b *sessionPTY) readLoop() {
 			b.broadcastBinaryLocked(chunk)
 			b.mu.Unlock()
 		}
-		if err != nil {
-			// A terminal whose process has exited reads EIO, not EOF.
-			if !errors.Is(err, io.EOF) && !errors.Is(err, syscall.EIO) && !errors.Is(err, os.ErrClosed) {
-				log.Printf("session %d %s pty read: %v", b.key.sessionID, b.key.kind, err)
-			}
-			// Before shutdown drops the broker, so no reader sees the agent
-			// exited without its code.
-			b.recordExit()
+		if err == nil {
+			continue
+		}
+		if b.isClosed() {
 			return
 		}
+		if errors.Is(err, ptyhold.ErrDisconnected) {
+			if oldClient, ok := proc.(*ptyhold.Client); ok {
+				if b.handleDisconnect(oldClient, err) {
+					continue
+				}
+				return
+			}
+		}
+		// A terminal whose process has exited reads EIO, not EOF.
+		if !errors.Is(err, io.EOF) && !errors.Is(err, syscall.EIO) && !errors.Is(err, os.ErrClosed) {
+			log.Printf("session %d %s pty read: %v", b.key.sessionID, b.key.kind, err)
+		}
+		// Before shutdown drops the broker, so no reader sees the agent
+		// exited without its code.
+		b.recordExit()
+		if ec, ok := proc.(exitCoder); ok {
+			if code, hasCode := ec.ExitCode(); hasCode {
+				log.Printf("session %d: %s pty exited (pid %d, code %d)", b.key.sessionID, b.key.kind, procPID(proc), code)
+			}
+		}
+		return
 	}
 }
 
 // recordExit reports an agent that ended on its own.
 func (b *sessionPTY) recordExit() {
-	proc, known := b.proc.(exitCoder)
+	proc, known := b.currentProc().(exitCoder)
 	if b.key.kind != "agent" || b.set.onAgentExit == nil || !known {
 		return
 	}
 	code, ok := proc.ExitCode()
-	b.mu.Lock()
-	closed := b.closed
-	b.mu.Unlock()
-	if ok && !closed {
+	if ok {
+		b.recordExitCode(code)
+	}
+}
+
+func (b *sessionPTY) recordExitCode(code int) {
+	if b.key.kind != "agent" || b.set.onAgentExit == nil {
+		return
+	}
+	if !b.isClosed() {
 		b.set.onAgentExit(b.key.sessionID, &code)
 	}
 }
@@ -496,6 +758,10 @@ func (b *sessionPTY) shutdown() {
 		return
 	}
 	b.closed = true
+	if b.closedCh != nil {
+		close(b.closedCh)
+	}
+	proc := b.proc
 	clients := b.clients
 	b.clients = map[*websocket.Conn]*clientView{}
 	b.mu.Unlock()
@@ -505,7 +771,7 @@ func (b *sessionPTY) shutdown() {
 		_ = ws.WriteMessage(websocket.TextMessage, []byte("\r\n[session ended]\r\n"))
 		_ = ws.Close()
 	}
-	b.proc.Close()
+	proc.Close()
 
 	b.set.mu.Lock()
 	if cur, ok := b.set.perSess[b.key]; ok && cur == b {
@@ -562,9 +828,10 @@ func (b *sessionPTY) unregister(ws *websocket.Conn) {
 		b.cols = cols
 		b.rows = rows
 	}
+	proc := b.proc
 	b.mu.Unlock()
 	if apply {
-		_ = b.proc.Resize(cols, rows)
+		_ = proc.Resize(cols, rows)
 	}
 }
 
@@ -583,8 +850,9 @@ func (b *sessionPTY) write(from *websocket.Conn, p []byte) error {
 	}
 	b.lastInput = time.Now()
 	b.typingLen = trackTyping(b.typingLen, p)
+	proc := b.proc
 	b.mu.Unlock()
-	_, err := b.proc.Write(p)
+	_, err := proc.Write(p)
 	return err
 }
 
@@ -728,11 +996,12 @@ func (b *sessionPTY) resize(from *websocket.Conn, cols, rows uint) error {
 		b.cols = aggCols
 		b.rows = aggRows
 	}
+	proc := b.proc
 	b.mu.Unlock()
 	if !apply {
 		return nil
 	}
-	return b.proc.Resize(aggCols, aggRows)
+	return proc.Resize(aggCols, aggRows)
 }
 
 // aggregateSizeLocked returns the smallest non-zero cols and rows reported

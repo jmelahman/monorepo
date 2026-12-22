@@ -269,7 +269,7 @@ func (m *Manager) InterruptAndSend(id int64, status, text string) (SendReport, e
 				return SendReport{}, ErrPermissionPrompt
 			}
 		}
-		if _, err := b.proc.Write([]byte(key)); err != nil {
+		if _, err := b.currentProc().Write([]byte(key)); err != nil {
 			return SendReport{}, err
 		}
 	}

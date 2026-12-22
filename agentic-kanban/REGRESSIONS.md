@@ -1698,3 +1698,28 @@ just its name.
   calls `systemctl --user reset-failed` after `complete` returns (never on
   shutdown, so a restarted server can still read the failed unit's `Result`).
   Succeeding transient units unload automatically without `--collect`.
+
+### A dropped holder connection must not orphan a worker or start a second one
+
+- Under memory pressure or a server stall longer than `holderWriteTimeout`
+  (5s), the detached PTY holder closes the server's Unix socket without
+  sending `frameExited` while keeping the holder and child alive. Previously
+  `ptyhold.Client.Read` turned that into a bare `io.EOF`, `sessionPTY.readLoop`
+  shut down the broker without logging or reconnecting, and the next attach
+  called `ptyhold.Start`, which unlinked the live socket/meta and launched a
+  second agent over the first (session 361, Dec 2026).
+- `ptyhold.Client.Read` returns `ptyhold.ErrDisconnected` unless `frameExited`
+  was received (or `Close` was called); `ptyhold.Dial` returns
+  `*ptyhold.ExitedError` if the holder reports `frameExited` during handshake.
+- `sessionPTY.readLoop` logs drops, reconnects with replay when the holder is
+  still alive (verifying the child PID matches), logs the rejoin, and only
+  records exit / shuts down when the child actually exits or the holder is
+  unreachable.
+- `brokerSet.attach` rejoins an existing live holder for `(sessionID, kind)`
+  (or refuses on sandbox/harness mismatch or unreachable live holder), and
+  `ptyhold.Start` refuses with `ErrAlreadyRunning` rather than removing a live
+  holder's socket or metadata. Exiting holders only remove their own socket
+  inode and metadata PID.
+- `Manager.stop` also calls `ptyhold.EndSessionHolders` to end any extra live
+  holder metadata entries and matching `kanban-pty-<sessionID>-*.scope` units
+  (strictly matching `<id>-` so session `36` never touches `361`).

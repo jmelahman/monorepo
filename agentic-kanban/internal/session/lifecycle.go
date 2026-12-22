@@ -11,6 +11,7 @@ import (
 	"github.com/jmelahman/kanban/internal/db"
 	"github.com/jmelahman/kanban/internal/git"
 	"github.com/jmelahman/kanban/internal/hooks"
+	"github.com/jmelahman/kanban/internal/ptyhold"
 	"github.com/jmelahman/kanban/internal/sandbox"
 )
 
@@ -122,11 +123,27 @@ type ptyEnder interface {
 // endPTYProcess is the default endPTY: it hangs up the broker's terminal
 // and kills the process group if it is still there five seconds later.
 func endPTYProcess(ctx context.Context, b *sessionPTY) error {
-	p, ok := b.proc.(ptyEnder)
+	p, ok := b.currentProc().(ptyEnder)
 	if !ok {
 		return nil
 	}
 	return p.End(ctx, 5*time.Second)
+}
+
+// endExtraHolders stops any other live PTY holders (and, when systemd scopes
+// are in use, transient scopes) belonging to sessionID so orphaned holders
+// from prior crashes or stalls are cleaned up on Stop.
+func (m *Manager) endExtraHolders(ctx context.Context, sessionID int64) {
+	m.brokers.mu.Lock()
+	ptyDir := m.brokers.ptyDir
+	includeScopes := len(m.brokers.holderCmd) == 0
+	m.brokers.mu.Unlock()
+	if ptyDir == "" || sessionID <= 0 {
+		return
+	}
+	for _, desc := range ptyhold.EndSessionHolders(ctx, ptyDir, sessionID, 5*time.Second, includeScopes) {
+		log.Printf("session %d: ended extra %s", sessionID, desc)
+	}
 }
 
 // Stop ends the session's processes and drops its sandbox; the worktree is
@@ -156,6 +173,7 @@ func (m *Manager) stop(ctx context.Context, sessionID int64) error {
 			}
 		}
 	}
+	m.endExtraHolders(ctx, sessionID)
 	m.sbMu.Lock()
 	delete(m.sandboxes, sessionID)
 	m.sbMu.Unlock()

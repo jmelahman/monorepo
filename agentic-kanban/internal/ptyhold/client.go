@@ -16,6 +16,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -26,6 +27,53 @@ const (
 	startWaitTimeout = 5 * time.Second
 	dialTimeout      = 2 * time.Second
 )
+
+// ErrDisconnected is returned by Client.Read when the connection to a holder
+// closes without the holder reporting that its child exited.
+// See REGRESSIONS.md: "A dropped holder connection must not orphan a worker or start a second one".
+var ErrDisconnected = errors.New("pty holder connection dropped")
+
+// ErrAlreadyRunning is returned by Start when a live holder already owns the
+// session's socket or metadata file.
+var ErrAlreadyRunning = errors.New("pty holder already running")
+
+// ExitedError is returned by Dial when the holder reports that its child has
+// already exited.
+type ExitedError struct {
+	Code    int
+	HasCode bool
+}
+
+func (e *ExitedError) Error() string {
+	if e.HasCode {
+		return fmt.Sprintf("pty holder child exited with code %d", e.Code)
+	}
+	return "pty holder child exited"
+}
+
+// IsNotRunningError reports whether err from Dial proves no live holder is
+// listening on the socket.
+func IsNotRunningError(err error) bool {
+	return errors.Is(err, os.ErrNotExist) || errors.Is(err, syscall.ENOENT) || errors.Is(err, syscall.ECONNREFUSED)
+}
+
+// HolderAlive reports whether pid refers to a live (non-zombie) process.
+func HolderAlive(pid int) bool {
+	return processAlive(pid)
+}
+
+// ReadMeta reads and parses a holder metadata file.
+func ReadMeta(path string) (Meta, bool) {
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return Meta{}, false
+	}
+	var m Meta
+	if err := json.Unmarshal(raw, &m); err != nil || m.Kind == "" {
+		return Meta{}, false
+	}
+	return m, true
+}
 
 // StartOptions configures launching a new PTY holder process.
 type StartOptions struct {
@@ -60,6 +108,8 @@ type Client struct {
 
 	writeMu   sync.Mutex
 	closeOnce sync.Once
+	closed    atomic.Bool
+	exited    atomic.Bool
 	pending   []byte
 	// exitCode is set by Read when the holder reports the child's exit;
 	// holders started by an older server report none.
@@ -100,6 +150,20 @@ func Start(dir string, opts StartOptions) (*Client, []byte, error) {
 	}
 	sockPath := SocketPath(dir, opts.Meta.SessionID, opts.Meta.Kind)
 	metaPath := MetaPath(dir, opts.Meta.SessionID, opts.Meta.Kind)
+	if existing, alive := holderProcessAlive(sockPath, metaPath); alive {
+		return nil, nil, fmt.Errorf("%w: session %d %s (holder pid %d, child pid %d)", ErrAlreadyRunning, opts.Meta.SessionID, opts.Meta.Kind, existing.HolderPID, existing.ChildPID)
+	}
+	if _, err := os.Stat(sockPath); err == nil {
+		existing, _, dialErr := Dial(context.Background(), sockPath, metaPath, opts.Meta)
+		if dialErr == nil {
+			existing.Close()
+			return nil, nil, fmt.Errorf("%w: session %d %s (holder pid %d, child pid %d)", ErrAlreadyRunning, opts.Meta.SessionID, opts.Meta.Kind, existing.holderPID, existing.childPID)
+		}
+		var ex *ExitedError
+		if !IsNotRunningError(dialErr) && !errors.As(dialErr, &ex) {
+			return nil, nil, fmt.Errorf("%w: session %d %s socket %s exists and could not be checked: %w", ErrAlreadyRunning, opts.Meta.SessionID, opts.Meta.Kind, sockPath, dialErr)
+		}
+	}
 	_ = os.Remove(sockPath)
 	_ = os.Remove(metaPath)
 
@@ -242,6 +306,15 @@ func Dial(ctx context.Context, sockPath, metaPath string, meta Meta) (*Client, [
 		_ = conn.Close()
 		return nil, nil, fmt.Errorf("read hello: %w", err)
 	}
+	if typ == frameExited {
+		_ = conn.Close()
+		ex := &ExitedError{}
+		if code, err := strconv.Atoi(string(payload)); err == nil {
+			ex.Code = code
+			ex.HasCode = true
+		}
+		return nil, nil, ex
+	}
 	if typ != frameHello {
 		_ = conn.Close()
 		return nil, nil, fmt.Errorf("unexpected handshake frame %q", typ)
@@ -276,31 +349,110 @@ func Dial(ctx context.Context, sockPath, metaPath string, meta Meta) (*Client, [
 	}, replay, nil
 }
 
-// Discover reads all holder metadata files in dir. Invalid or unreadable files
-// are skipped; callers should Dial each entry and call CleanupStale on entries
-// whose holder is no longer reachable.
-func Discover(dir string) []Meta {
+func holderProcessAlive(sockPath, metaPath string) (Meta, bool) {
+	if _, err := os.Stat(sockPath); err != nil {
+		return Meta{}, false
+	}
+	meta, ok := ReadMeta(metaPath)
+	if !ok || !processAlive(meta.HolderPID) {
+		return Meta{}, false
+	}
+	return meta, true
+}
+
+type metaEntry struct {
+	path string
+	meta Meta
+}
+
+func discoverEntries(dir string) []metaEntry {
 	entries, err := os.ReadDir(dir)
 	if err != nil {
 		return nil
 	}
-	var out []Meta
+	var out []metaEntry
 	for _, e := range entries {
 		name := e.Name()
 		if e.IsDir() || strings.HasPrefix(name, ".") || !strings.HasSuffix(name, ".json") {
 			continue
 		}
-		raw, err := os.ReadFile(filepath.Join(dir, name))
-		if err != nil {
+		p := filepath.Join(dir, name)
+		m, ok := ReadMeta(p)
+		if !ok {
 			continue
 		}
-		var m Meta
-		if err := json.Unmarshal(raw, &m); err != nil || m.Kind == "" {
-			continue
-		}
-		out = append(out, m)
+		out = append(out, metaEntry{path: p, meta: m})
 	}
 	return out
+}
+
+// Discover reads all holder metadata files in dir. Invalid or unreadable files
+// are skipped; callers should Dial each entry and call CleanupStale on entries
+// whose holder is no longer reachable.
+func Discover(dir string) []Meta {
+	entries := discoverEntries(dir)
+	if len(entries) == 0 {
+		return nil
+	}
+	out := make([]Meta, 0, len(entries))
+	for _, e := range entries {
+		out = append(out, e.meta)
+	}
+	return out
+}
+
+// EndSessionHolders ends any remaining live holders for sessionID discovered
+// under dir, plus (when includeScopes is true) any matching transient systemd
+// scopes (kanban-pty-<sessionID>-*.scope). It returns descriptions of the
+// extra holders and scopes it handled.
+func EndSessionHolders(ctx context.Context, dir string, sessionID int64, grace time.Duration, includeScopes bool) []string {
+	if sessionID <= 0 {
+		return nil
+	}
+	if grace <= 0 {
+		grace = 5 * time.Second
+	}
+	var ended []string
+	for _, e := range discoverEntries(dir) {
+		if e.meta.SessionID != sessionID {
+			continue
+		}
+		sockPath := SocketPath(dir, e.meta.SessionID, e.meta.Kind)
+		metaPath := MetaPath(dir, e.meta.SessionID, e.meta.Kind)
+		c := &Client{
+			sockPath:  sockPath,
+			metaPath:  metaPath,
+			meta:      e.meta,
+			holderPID: e.meta.HolderPID,
+			childPID:  e.meta.ChildPID,
+		}
+		_ = c.End(ctx, grace)
+		// If the holder PID is still alive (for example, its socket was
+		// replaced by a second holder), ask it to end cleanly and kill if it
+		// lingers.
+		if e.meta.HolderPID > 0 && processAlive(e.meta.HolderPID) {
+			_ = signalPID(e.meta.HolderPID, syscall.SIGTERM)
+			deadline := time.Now().Add(grace)
+			for time.Now().Before(deadline) && processAlive(e.meta.HolderPID) {
+				time.Sleep(25 * time.Millisecond)
+			}
+			if processAlive(e.meta.HolderPID) {
+				if e.meta.ChildPID > 0 {
+					_ = sandbox.SignalGroup(e.meta.ChildPID, syscall.SIGKILL)
+				}
+				_ = signalPID(e.meta.HolderPID, syscall.SIGKILL)
+			}
+		}
+		_ = os.Remove(e.path)
+		CleanupStale(dir, e.meta)
+		ended = append(ended, fmt.Sprintf("%s pty holder (pid %d, holder pid %d)", e.meta.Kind, e.meta.ChildPID, e.meta.HolderPID))
+	}
+	if includeScopes {
+		for _, unit := range endSessionScopes(ctx, sessionID, grace) {
+			ended = append(ended, "scope "+unit)
+		}
+	}
+	return ended
 }
 
 // CleanupStale removes the socket and metadata files for a dead holder.
@@ -310,7 +462,8 @@ func CleanupStale(dir string, meta Meta) {
 }
 
 // Read returns live output from the held PTY. It returns io.EOF once the child
-// exits or Close is called.
+// exits (after receiving frameExited), or wraps ErrDisconnected when the
+// connection closes without the holder reporting an exit.
 func (c *Client) Read(p []byte) (int, error) {
 	if len(c.pending) > 0 {
 		n := copy(p, c.pending)
@@ -320,7 +473,10 @@ func (c *Client) Read(p []byte) (int, error) {
 	for {
 		typ, payload, err := readFrame(c.conn)
 		if err != nil {
-			return 0, err
+			if c.closed.Load() {
+				return 0, err
+			}
+			return 0, fmt.Errorf("%w: %w", ErrDisconnected, err)
 		}
 		switch typ {
 		case frameOutput:
@@ -336,9 +492,15 @@ func (c *Client) Read(p []byte) (int, error) {
 			if code, err := strconv.Atoi(string(payload)); err == nil {
 				c.exitCode = &code
 			}
+			c.exited.Store(true)
 			return 0, io.EOF
 		}
 	}
+}
+
+// Exited reports whether the holder sent frameExited for its child.
+func (c *Client) Exited() bool {
+	return c.exited.Load()
 }
 
 // ExitCode reports the child's exit code, -1 when a signal killed it. ok is
@@ -376,10 +538,19 @@ func (c *Client) Resize(cols, rows uint) error {
 
 // Close detaches from the holder without terminating the child process.
 func (c *Client) Close() {
+	c.closed.Store(true)
 	c.closeOnce.Do(func() {
-		_ = c.conn.Close()
+		if c.conn != nil {
+			_ = c.conn.Close()
+		}
 	})
 }
+
+// SockPath returns the Unix socket path for this holder.
+func (c *Client) SockPath() string { return c.sockPath }
+
+// MetaPath returns the metadata file path for this holder.
+func (c *Client) MetaPath() string { return c.metaPath }
 
 // Pid returns the child process's PID (its process group and session id).
 func (c *Client) Pid() int { return c.childPID }

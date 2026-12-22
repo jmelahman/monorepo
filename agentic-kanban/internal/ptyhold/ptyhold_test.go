@@ -3,6 +3,7 @@ package ptyhold
 import (
 	"bytes"
 	"context"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -43,8 +44,9 @@ func testHolderCmd() []string {
 	return []string{os.Args[0], "--pty-hold"}
 }
 
-func readUntil(t *testing.T, r io.Reader, substr string, timeout time.Duration) string {
+func readUntil(t *testing.T, r io.Reader, substr string) string {
 	t.Helper()
+	const timeout = 5 * time.Second
 	var buf bytes.Buffer
 	done := make(chan string, 1)
 	errCh := make(chan error, 1)
@@ -106,7 +108,7 @@ func TestDetachReattachAndEnd(t *testing.T) {
 		t.Fatalf("expected positive child PID, got %d", origPID)
 	}
 	if !strings.Contains(string(initialReplay), "READY pid=") {
-		readUntil(t, c1, "READY pid=", 5*time.Second)
+		readUntil(t, c1, "READY pid=")
 	}
 
 	if err := c1.Resize(100, 30); err != nil {
@@ -141,7 +143,7 @@ func TestDetachReattachAndEnd(t *testing.T) {
 	if _, err := c2.Write([]byte("hello-after-restart\n")); err != nil {
 		t.Fatalf("Write: %v", err)
 	}
-	readUntil(t, c2, "ECHO:hello-after-restart", 5*time.Second)
+	readUntil(t, c2, "ECHO:hello-after-restart")
 
 	// Explicitly end the session (even after Close, matching Manager.Stop).
 	c2.Close()
@@ -203,4 +205,150 @@ func TestNaturalExitCleansUp(t *testing.T) {
 		time.Sleep(25 * time.Millisecond)
 	}
 	t.Fatalf("stale files remained after natural exit: %+v", Discover(dir))
+}
+
+func TestStartRefusesWhenHolderAlive(t *testing.T) {
+	dir := t.TempDir()
+	meta := Meta{
+		SessionID: 55,
+		Kind:      "agent",
+		SandboxID: "sbx-55",
+		Harness:   "sh",
+		Marker:    "agent-FIRST",
+	}
+	c1, initialReplay, err := Start(dir, StartOptions{
+		Argv:      []string{"sh", "-c", `echo "READY pid=$$"; while IFS= read -r line; do echo "ECHO:$line"; done`},
+		Cols:      80,
+		Rows:      24,
+		Meta:      meta,
+		NoSystemd: true,
+		HolderCmd: testHolderCmd(),
+	})
+	if err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	t.Cleanup(func() { _ = c1.End(context.Background(), 2*time.Second) })
+	if !strings.Contains(string(initialReplay), "READY pid=") {
+		readUntil(t, c1, "READY pid=")
+	}
+
+	origPID := c1.Pid()
+	origHolderPID := c1.HolderPid()
+	sockPath := SocketPath(dir, 55, "agent")
+	metaPath := MetaPath(dir, 55, "agent")
+	origSockInfo, err := os.Stat(sockPath)
+	if err != nil {
+		t.Fatalf("stat socket: %v", err)
+	}
+
+	// Attempt to start a second holder for the same session and kind.
+	c2, _, err := Start(dir, StartOptions{
+		Argv:      []string{"sh", "-c", `echo "SECOND"; sleep 60`},
+		Cols:      80,
+		Rows:      24,
+		Meta:      Meta{SessionID: 55, Kind: "agent", SandboxID: "sbx-55", Harness: "sh", Marker: "agent-SECOND"},
+		NoSystemd: true,
+		HolderCmd: testHolderCmd(),
+	})
+	if c2 != nil {
+		_ = c2.End(context.Background(), 2*time.Second)
+	}
+	if !errors.Is(err, ErrAlreadyRunning) {
+		t.Fatalf("second Start err = %v; want ErrAlreadyRunning", err)
+	}
+
+	// Socket, metadata, and original connection must all be untouched.
+	afterSockInfo, err := os.Stat(sockPath)
+	if err != nil || !os.SameFile(origSockInfo, afterSockInfo) {
+		t.Fatalf("socket was replaced (err=%v)", err)
+	}
+	gotMeta, ok := ReadMeta(metaPath)
+	if !ok || gotMeta.HolderPID != origHolderPID || gotMeta.ChildPID != origPID || gotMeta.Marker != "agent-FIRST" {
+		t.Fatalf("meta was changed: %+v (ok=%v); want holder=%d child=%d marker=agent-FIRST", gotMeta, ok, origHolderPID, origPID)
+	}
+	if _, err := c1.Write([]byte("still-here\n")); err != nil {
+		t.Fatalf("Write to original client after refused Start: %v", err)
+	}
+	readUntil(t, c1, "ECHO:still-here")
+}
+
+func TestReadReportsDisconnectWithoutExit(t *testing.T) {
+	dir := t.TempDir()
+	meta := Meta{SessionID: 56, Kind: "agent", SandboxID: "sbx-56", Marker: "agent-56"}
+	c1, _, err := Start(dir, StartOptions{
+		Argv:      []string{"sh", "-c", `echo "READY pid=$$"; while IFS= read -r line; do echo "ECHO:$line"; done`},
+		Meta:      meta,
+		NoSystemd: true,
+		HolderCmd: testHolderCmd(),
+	})
+	if err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	t.Cleanup(func() { _ = c1.End(context.Background(), 2*time.Second) })
+	origPID := c1.Pid()
+
+	// Pump output while not reading c1 so the holder hits holderWriteTimeout (5s)
+	// and drops the connection without exiting the child.
+	line := strings.Repeat("A", 512) + "\n"
+	writeDone := make(chan struct{})
+	go func() {
+		defer close(writeDone)
+		for range 800 {
+			if _, werr := c1.Write([]byte(line)); werr != nil {
+				return
+			}
+		}
+	}()
+	time.Sleep(holderWriteTimeout + 1500*time.Millisecond)
+
+	// Drain c1 until error; it must report ErrDisconnected (not bare io.EOF).
+	tmp := make([]byte, 4096)
+	var readErr error
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		_, readErr = c1.Read(tmp)
+		if readErr != nil {
+			break
+		}
+	}
+	<-writeDone
+	if !errors.Is(readErr, ErrDisconnected) {
+		t.Fatalf("Read error after stall = %v; want ErrDisconnected", readErr)
+	}
+	if c1.Exited() {
+		t.Fatalf("Exited() = true after write-timeout disconnect; want false")
+	}
+	if err := syscall.Kill(origPID, 0); err != nil {
+		t.Fatalf("child pid %d died after disconnect: %v", origPID, err)
+	}
+
+	// Reconnecting must reach the exact same child process.
+	c2, _, err := Dial(context.Background(), SocketPath(dir, 56, "agent"), MetaPath(dir, 56, "agent"), meta)
+	if err != nil {
+		t.Fatalf("Dial after disconnect: %v", err)
+	}
+	defer c2.Close()
+	if c2.Pid() != origPID {
+		t.Fatalf("reconnected pid = %d; want %d", c2.Pid(), origPID)
+	}
+	if _, err := c2.Write([]byte("after-drop\n")); err != nil {
+		t.Fatalf("Write after reconnect: %v", err)
+	}
+	readUntil(t, c2, "ECHO:after-drop")
+}
+
+func TestParseSessionScopeUnits(t *testing.T) {
+	raw := strings.Join([]string{
+		"kanban-pty-36-agent-aaaa1111.scope  loaded active running foo",
+		"kanban-pty-361-agent-bbbb2222.scope loaded active running bar",
+		"kanban-pty-36-shell-cccc3333.scope  loaded active running baz",
+		"kanban-pty-360-agent-dddd4444.scope loaded active running qux",
+		"other-service.scope                 loaded active running nope",
+		"",
+	}, "\n")
+	got := parseSessionScopeUnits(raw, 36)
+	want := []string{"kanban-pty-36-agent-aaaa1111.scope", "kanban-pty-36-shell-cccc3333.scope"}
+	if strings.Join(got, ",") != strings.Join(want, ",") {
+		t.Fatalf("parseSessionScopeUnits(36) = %v; want %v", got, want)
+	}
 }

@@ -92,7 +92,7 @@ systemctl --user daemon-reload && systemctl --user enable --now kanban
 
 Put machine-specific settings, such as `PATH` or `SSH_AUTH_SOCK`, in a drop-in with `systemctl --user edit kanban`.
 
-Worker session PTYs run in detached per-PTY holder processes placed in their own transient systemd scopes (`systemd-run --user --scope`), outside `kanban.service`'s cgroup. Restarting `kanban.service` (e.g., for an upgrade or crash recovery) leaves active worker agents running, and the new server reattaches to their PTYs automatically on startup.
+Worker session PTYs run in detached per-PTY holder processes placed in their own transient systemd scopes (`systemd-run --user --scope`), outside `kanban.service`'s cgroup. Restarting `kanban.service` (e.g., for an upgrade or crash recovery) leaves active worker agents running, and the new server reattaches to their PTYs automatically on startup. If a slow or stalled server drops its connection while the holder is still alive, the broker reconnects with replay instead of starting a second agent, and stopping a session also ends any extra live holders (or matching transient scopes) left for that session.
 
 ## From GitHub Releases
 

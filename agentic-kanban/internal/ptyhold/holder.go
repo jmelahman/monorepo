@@ -102,6 +102,7 @@ func Run(specPath string) error {
 		return fail(fmt.Errorf("listen %s: %w", spec.SockPath, err))
 	}
 	_ = os.Chmod(spec.SockPath, 0o600)
+	sockInfo, _ := os.Stat(spec.SockPath)
 
 	meta := spec.Meta
 	meta.HolderPID = os.Getpid()
@@ -161,9 +162,9 @@ func Run(specPath string) error {
 	}
 
 	_ = h.ln.Close()
-	_ = os.Remove(spec.SockPath)
+	removeOwnSocket(spec.SockPath, sockInfo)
 	if spec.MetaPath != "" {
-		_ = os.Remove(spec.MetaPath)
+		removeOwnMeta(spec.MetaPath, os.Getpid())
 	}
 	close(h.cleaned)
 
@@ -362,4 +363,21 @@ func writeMetaAtomic(path string, meta Meta) error {
 		return err
 	}
 	return os.Rename(tmpName, path)
+}
+
+func removeOwnSocket(path string, expected os.FileInfo) {
+	if expected == nil {
+		return
+	}
+	cur, err := os.Stat(path)
+	if err == nil && os.SameFile(expected, cur) {
+		_ = os.Remove(path)
+	}
+}
+
+func removeOwnMeta(path string, holderPID int) {
+	meta, ok := ReadMeta(path)
+	if ok && meta.HolderPID == holderPID {
+		_ = os.Remove(path)
+	}
 }
