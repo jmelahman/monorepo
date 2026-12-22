@@ -2,7 +2,9 @@
 // the data of its charts and quality table. Mirrors native/linux/src/ui/insights/view_model.rs;
 // both are tested against native/linux/tests/fixtures/insights-redesign.json so
 // ordering, colors, rounding and legend text stay identical.
+import type { UsageTotals } from "@/api/client";
 import type {
+  InsightsCostSummary,
   InsightsFrictionCounts,
   InsightsFrictionPeriod,
   InsightsModelQuality,
@@ -11,6 +13,8 @@ import type {
   InsightsTimeParts,
   InsightsTimeSummary,
 } from "@/api/insights";
+import { formatTokens } from "../studio/shell";
+import { costText, dollars } from "../studio/ticketUsage";
 
 const MIXED = "Mixed";
 const UNKNOWN = "Unknown";
@@ -397,6 +401,125 @@ export function timeTable(r: InsightsReport): TimeTable | null {
   return {
     rows,
     note: `Not in a group: ${t.hidden_tickets} in groups under ${t.min_group_tickets}, ${t.unsized_tickets} unsized, ${t.unknown_model_tickets} of unknown model, ${t.mixed_model_tickets} of several models.`,
+  };
+}
+
+/** The cost table's columns: header and what it means. */
+export const COST_COLUMNS = [
+  ["Model", "The model behind at least 90% of the work's new tokens"],
+  ["Size", "The ticket's latest estimate"],
+  ["Tickets", "Tickets done in the window"],
+  ["Full figures", "Tickets with all their tokens on record and every model priced"],
+  ["Median", "Median cost of a ticket with full figures"],
+  ["Total", "What the tickets with full figures cost together"],
+] as const;
+
+export const COST_WEEK_COLUMNS = [
+  ["Week from", "The first of 7 days, counted back from now"],
+  ["Tickets", "Tickets done in the week"],
+  ["Full figures", "Tickets with all their tokens on record and every model priced"],
+  ["Median", "Median cost of a ticket with full figures"],
+  ["S", "Median cost of an S ticket, and how many"],
+  ["M", "Median cost of an M ticket, and how many"],
+  ["L", "Median cost of an L ticket, and how many"],
+  ["Total", "What the tickets with full figures cost together"],
+] as const;
+
+export type CostTable = {
+  rows: { key: string; small: boolean; cells: string[] }[];
+  weekRows: { key: string; small: boolean; cells: string[] }[];
+  notes: string[];
+};
+
+/** What one ticket costs: dollars, or tokens for a model without a price. */
+function costMedian(s: InsightsCostSummary): string {
+  if (s.median_usd != null) return dollars(s.median_usd);
+  return s.median_new_tokens != null ? `${formatTokens(s.median_new_tokens)} new tokens` : "—";
+}
+
+function costTotal(s: InsightsCostSummary): string {
+  return s.priced_tickets > 0 ? dollars(s.total_usd) : "—";
+}
+
+function costCoverage(s: InsightsCostSummary): string {
+  return `${s.priced_tickets} of ${s.tickets} (${percentText(percent(s.priced_tickets, s.tickets))})`;
+}
+
+function costNotes(r: InsightsReport): string[] {
+  const { all, previous, agents, prices_checked } = r.cost;
+  const notes: string[] = [];
+  if (all.tickets > 0) {
+    const was = previous.priced_tickets > 0;
+    const left = [
+      all.partial_tickets > 0 && `${all.partial_tickets} partly known`,
+      all.unknown_tickets > 0 && `${all.unknown_tickets} unknown`,
+      all.unpriced_tickets > 0 && `${all.unpriced_tickets} without a list price`,
+    ].filter(Boolean);
+    notes.push(
+      `Median ticket: ${withWas(costMedian(all), was ? costMedian(previous) : null)}`,
+      `Total: ${withWas(costTotal(all), was ? costTotal(previous) : null)}`,
+      `Automatic reviews in that: ${withWas(dollars(all.reviews_usd), was ? dollars(previous.reviews_usd) : null)}`,
+      `Full figures: ${withWas(costCoverage(all), previous.tickets > 0 ? costCoverage(previous) : null)}`,
+    );
+    if (left.length > 0) notes.push(`Left out of the dollars: ${left.join(", ")}`);
+  }
+  const hasTokens = (u: UsageTotals) => u.cost_usd != null || u.unpriced_tokens > 0;
+  if (hasTokens(agents)) {
+    const text = (u: UsageTotals) => (hasTokens(u) ? costText(u, false) : dollars(0));
+    const since =
+      agents.previous === null && agents.recorded_since
+        ? ` (recorded since ${agents.recorded_since.slice(0, 10)})`
+        : "";
+    notes.push(
+      `Directors and staff agents, on no ticket: ${withWas(text(agents), agents.previous ? text(agents.previous) : null)}${since}`,
+    );
+  }
+  if (notes.length > 0) {
+    notes.push(
+      `Estimates at public API list prices, checked ${prices_checked}. Not what you pay on a subscription.`,
+    );
+  }
+  return notes;
+}
+
+/** What Done tickets cost, by model and size and by week. */
+export function costTable(r: InsightsReport): CostTable | null {
+  const c = r.cost;
+  const notes = costNotes(r);
+  if (c.prices_checked === "" || notes.length === 0) return null;
+  const small = (s: InsightsCostSummary) => s.priced_tickets < c.min_group_tickets;
+  return {
+    rows: c.groups.map((g) => {
+      const value = (text: (s: InsightsCostSummary) => string) =>
+        withWas(text(g), g.previous ? text(g.previous) : null);
+      return {
+        key: `${g.model}/${g.size}`,
+        small: small(g),
+        cells: [
+          g.model,
+          g.size,
+          value((s) => String(s.tickets)),
+          value((s) => String(s.priced_tickets)),
+          value(costMedian),
+          value(costTotal),
+        ],
+      };
+    }),
+    weekRows: c.weeks.map((w) => ({
+      key: w.since,
+      small: small(w),
+      cells: [
+        w.since.slice(0, 10),
+        String(w.tickets),
+        String(w.priced_tickets),
+        costMedian(w),
+        ...w.sizes.map((s) =>
+          s.median_usd == null ? "—" : `${dollars(s.median_usd)} (${s.priced_tickets})`,
+        ),
+        costTotal(w),
+      ],
+    })),
+    notes,
   };
 }
 

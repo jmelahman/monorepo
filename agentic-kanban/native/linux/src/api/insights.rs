@@ -1,4 +1,4 @@
-use super::{harness_short_label, UsageTokens};
+use super::{harness_short_label, UsageTokens, UsageTotals};
 use serde::Deserialize;
 use std::collections::BTreeMap;
 
@@ -165,6 +165,74 @@ pub struct InsightsEfficiency {
     pub timeout_rate: Option<f64>,
 }
 
+/// Done tickets at list prices. Only the `priced_tickets`, whose tokens are all
+/// on record and whose models all have a price, are in the dollars.
+#[derive(Debug, Clone, Default, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct InsightsCostSummary {
+    pub tickets: i64,
+    pub priced_tickets: i64,
+    pub unpriced_tickets: i64,
+    pub partial_tickets: i64,
+    pub unknown_tickets: i64,
+    pub median_usd: Option<f64>,
+    pub total_usd: f64,
+    pub reviews_usd: f64,
+    /// Without cache reads; covers the unpriced tickets too.
+    pub median_new_tokens: Option<f64>,
+}
+
+#[derive(Debug, Clone, Default, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct InsightsCostGroup {
+    pub model: String,
+    pub size: String,
+    #[serde(flatten)]
+    pub summary: InsightsCostSummary,
+    pub previous: Option<InsightsCostSummary>,
+}
+
+#[derive(Debug, Clone, Default, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct InsightsCostSize {
+    pub size: String,
+    pub priced_tickets: i64,
+    pub median_usd: Option<f64>,
+}
+
+#[derive(Debug, Clone, Default, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct InsightsCostWeek {
+    pub since: String,
+    #[serde(flatten)]
+    pub summary: InsightsCostSummary,
+    pub sizes: Vec<InsightsCostSize>,
+}
+
+/// Directors and staff agents, who are on no ticket.
+#[derive(Debug, Clone, Default, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct InsightsCostAgents {
+    #[serde(flatten)]
+    pub totals: UsageTotals,
+    pub previous: Option<UsageTotals>,
+    pub recorded_since: Option<String>,
+}
+
+/// The cost section of `GET /api/insights`. `prices_checked` is empty from
+/// servers older than it.
+#[derive(Debug, Clone, Default, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct InsightsCost {
+    pub min_group_tickets: i64,
+    pub prices_checked: String,
+    pub all: InsightsCostSummary,
+    pub previous: InsightsCostSummary,
+    pub groups: Vec<InsightsCostGroup>,
+    pub weeks: Vec<InsightsCostWeek>,
+    pub agents: InsightsCostAgents,
+}
+
 /// Doing → Done seconds, every one of them in exactly one part.
 #[derive(Debug, Clone, Default, Deserialize, PartialEq)]
 #[serde(default)]
@@ -265,6 +333,8 @@ pub struct InsightsResponse {
     pub efficiency: InsightsEfficiency,
     #[serde(default)]
     pub time: InsightsTime,
+    #[serde(default)]
+    pub cost: InsightsCost,
     /// Per-day or per-week series; empty from servers older than trends.
     #[serde(default)]
     pub trends: InsightsTrends,

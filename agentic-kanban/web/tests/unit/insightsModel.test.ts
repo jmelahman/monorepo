@@ -1,6 +1,9 @@
 import { expect, test } from "bun:test";
 import { normalizeInsights } from "@/api/insights";
 import {
+  COST_COLUMNS,
+  COST_WEEK_COLUMNS,
+  costTable,
   daily,
   FRICTION_DAY_COLUMNS,
   FRICTION_FIX_COLUMNS,
@@ -68,6 +71,20 @@ test("time shares and groups match the shared fixture", () => {
   expect(table?.note).toBe(expected.time.note);
   expect(timeShares(normalizeInsights({}))).toEqual([]);
   expect(timeTable(normalizeInsights({}))).toBeNull();
+});
+
+test("cost matches the shared fixture", () => {
+  const table = costTable(report);
+  const plain = (rows: { small: boolean; cells: string[] }[] = []) =>
+    rows.map(({ small, cells }) => ({ small, cells }));
+  expect({
+    columns: COST_COLUMNS.map(([label]) => label),
+    rows: plain(table?.rows),
+    week_columns: COST_WEEK_COLUMNS.map(([label]) => label),
+    week_rows: plain(table?.weekRows),
+    notes: table?.notes ?? [],
+  }).toEqual(expected.cost as never);
+  expect(costTable(normalizeInsights({}))).toBeNull();
 });
 
 test("quota matches the shared fixture", () => {

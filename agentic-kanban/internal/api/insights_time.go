@@ -434,14 +434,15 @@ func compareTime(current, previous []timedTicket) InsightsTime {
 }
 
 // aggregateTime fills resp.Time for the report's window and the equal one
-// before it. It adds three queries, however many tickets there are; the jobs
+// before it. It adds two queries, however many tickets there are; the jobs
 // are the queue's in memory.
 func (h *handlers) aggregateTime(ctx context.Context, resp *InsightsResponse, files []insightsFileBoard, boardIDs []int64,
-	attempts map[db.TicketKey][]db.Attempt, turns []db.WorkerTurn, hours int, since, now time.Time,
+	attempts map[db.TicketKey][]db.Attempt, turns []db.WorkerTurn, sizes map[db.TicketKey]string, hours int, since, now time.Time,
 ) error {
 	tr := timeRecords{
 		now:      now,
 		attempts: attempts,
+		sizes:    sizes,
 		turns:    map[ticketTurnKey][]db.WorkerTurn{},
 		jobs:     map[db.TicketKey][]jobs.Job{},
 	}
@@ -454,9 +455,6 @@ func (h *handlers) aggregateTime(ctx context.Context, resp *InsightsResponse, fi
 		return err
 	}
 	tr.recordedSince = map[string]int64{"claude": recorded["claude"], "agy": recorded["agy"]}
-	if tr.sizes, err = h.store.BoardSizes(ctx, boardIDs); err != nil {
-		return err
-	}
 	if h.jobs != nil {
 		ids, err := h.store.BoardTicketIDs(ctx, boardIDs)
 		if err != nil {

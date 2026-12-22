@@ -191,7 +191,7 @@ func TestInsightsQualityByModel(t *testing.T) {
 		{"deepseek-v4.1-flash", "observed", "opencode", 2, 2, 1, 2, 0.5, ":1/2 director:1/1 gpt-6.2-sol:0/1"},
 		{"", "mixed", "claude,opencode", 1, 1, 1, 0, 1, "director:0/1"},
 		{"", "unknown", "agy", 1, 0, 0, 0, -1, ""},
-		{"gemini-helium-high", "requested", "agy", 1, 0, 0, 0, -1, ""},
+		{"gemini-4-helium", "requested", "agy", 1, 0, 0, 0, -1, ""},
 	}
 	if !slices.Equal(got, want) {
 		t.Errorf("models =\n%+v\nwant\n%+v", got, want)

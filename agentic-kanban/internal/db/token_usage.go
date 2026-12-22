@@ -41,6 +41,8 @@ type TokenUsage struct {
 
 // addTokenUsage creates the token usage tables. Like the work records they have
 // no foreign keys. A row on no ticket is a director's or a staff agent's.
+// idx_tickets_uid is for finding a record's ticket (workRecordTickets), which
+// Insights does for every record of a board.
 func addTokenUsage(tx *sql.Tx) error {
 	_, err := tx.Exec(`
 CREATE TABLE IF NOT EXISTS token_usage (
@@ -71,6 +73,7 @@ CREATE TABLE IF NOT EXISTS token_usage (
 );
 CREATE INDEX IF NOT EXISTS idx_token_usage_ticket ON token_usage(ticket_uid);
 CREATE INDEX IF NOT EXISTS idx_token_usage_board ON token_usage(board_id, role, day);
+CREATE INDEX IF NOT EXISTS idx_tickets_uid ON tickets(uid);
 CREATE TABLE IF NOT EXISTS agent_conversations (
   board_id INTEGER NOT NULL,
   board_uid TEXT NOT NULL,

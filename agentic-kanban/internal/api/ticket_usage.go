@@ -122,6 +122,7 @@ type usageGaps struct {
 	known             string
 	attempts, reviews int // without tokens
 	running           bool
+	pending           int // running attempts without tokens, not in attempts
 }
 
 // findUsageGaps compares a ticket's recorded usage with the attempts and
@@ -135,6 +136,9 @@ func findUsageGaps(attempts []db.Attempt, verdicts []db.Verdict, usage []db.Toke
 	for _, a := range attempts {
 		running := a.EndedAt.IsZero() && !a.Backfilled
 		g.running = g.running || running
+		if running && !work(a) {
+			g.pending++
+		}
 		if running || !a.EndedAt.IsZero() && a.EndedAt.Sub(a.StartedAt) < shortAttempt {
 			continue
 		}

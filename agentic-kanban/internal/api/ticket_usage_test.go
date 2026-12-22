@@ -48,7 +48,7 @@ func TestFindUsageGaps(t *testing.T) {
 		"stopped before it did anything, and still running": {
 			attempts: []db.Attempt{ended("a", time.Hour), ended("b", 20*time.Second), {RunID: "c", StartedAt: start}},
 			usage:    []db.TokenUsage{work("a")},
-			want:     usageGaps{known: usageFull, running: true},
+			want:     usageGaps{known: usageFull, running: true, pending: 1},
 		},
 		"a past attempt whose end isn't known isn't running": {
 			attempts: []db.Attempt{ended("a", time.Hour), {RunID: "b", StartedAt: start, Backfilled: true}},

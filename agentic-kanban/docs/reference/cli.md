@@ -687,6 +687,8 @@ Prints a compact, aligned business-insights report over the last `N` hours (defa
 
 **Time from Doing to Done** follows: this window beside the one before, with the median, the median working time, the share spent working, queued for a job, running one, waiting for you or a harness limit, waiting for review and unknown, and the mix of models and sizes behind them. A table then compares the same board, model and size across the two windows, leaving out groups under 5 tickets and counting the unsized and unknown-model ones. The [API reference](/reference/api#get-apiinsights-hours-24-board-id) says what each part covers.
 
+**Estimated cost of Done tickets** gives the median and total at public API list prices, not what a subscription costs, beside the window before: overall, by model and size, and by week. It also says how many tickets have full figures, what the others lack, and what the directors and staff agents used. Groups under 5 tickets with full figures are marked `(few)`. See [tokens and cost](/guide/model-insights#tokens-and-cost).
+
 Two more tables follow. **Quality by model** has a row for each model that did the work, with its landed tickets, the share of reviewed tickets that passed first time, the number of send-backs, the follow-up fixes and who reviewed. A model without a verdict reads `not reviewed`, and follow-up fixes of tickets that landed less than 7 days ago read `so far`. The [API reference](/reference/api#get-apiinsights-hours-24-board-id) has the exact definitions. **Daily trend** has a row per UTC day, or per week for windows over 31 days.
 
 Without `--board` the board-derived metrics are labeled server-wide across all boards. Everything is computed on request from local kanban data; nothing is collected in the background.

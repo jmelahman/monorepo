@@ -4,6 +4,9 @@ import { api, ApiError, isPreparing } from "@/api/client";
 import type { InsightsReport } from "@/api/insights";
 import type { ProjectOption } from "../studio/TopBar";
 import {
+  COST_COLUMNS,
+  COST_WEEK_COLUMNS,
+  costTable,
   type Donut,
   daily,
   FRICTION_DAY_COLUMNS,
@@ -179,6 +182,7 @@ function Report({
         {cards}
       </div>
       <TimeTableCard data={data} />
+      <CostCard data={data} />
       <QualityCard data={data} />
       <FrictionCard data={data} />
     </>
@@ -536,6 +540,25 @@ function TimeTableCard({ data }: { data: InsightsReport }) {
         <DataTable columns={TIME_COLUMNS} rows={table.rows.map((r) => ({ ...r, small: false }))} />
       )}
       <p className="font-mono text-xs text-fg-muted">{table.note}</p>
+    </Card>
+  );
+}
+
+function CostCard({ data }: { data: InsightsReport }) {
+  const table = costTable(data);
+  if (!table) return null;
+  return (
+    <Card
+      title="Estimated cost of Done tickets"
+      note={`list prices · groups under ${data.cost.min_group_tickets} greyed`}
+    >
+      {table.rows.length > 0 && <DataTable columns={COST_COLUMNS} rows={table.rows} />}
+      {table.weekRows.length > 0 && <DataTable columns={COST_WEEK_COLUMNS} rows={table.weekRows} />}
+      {table.notes.map((note) => (
+        <p key={note} className="font-mono text-xs text-fg-muted">
+          {note}
+        </p>
+      ))}
     </Card>
   );
 }

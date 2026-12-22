@@ -193,6 +193,7 @@ func seedFileBoard(ctx context.Context, tb testing.TB, store *db.Store, dir stri
 		}
 		if n < size.Sessions {
 			seedSession(ctx, tb, store, dir, row.ID, n, now)
+			seedUsage(ctx, tb, store, row, n, now)
 		}
 	}
 
@@ -261,6 +262,41 @@ func seedSession(ctx context.Context, tb testing.TB, store *db.Store, dir string
 		StoppedAt:    &stopped,
 	}
 	if err := store.UpsertSession(ctx, &s); err != nil {
+		tb.Fatal(err)
+	}
+}
+
+// seedUsage gives a ticket an estimate and a finished attempt whose tokens are
+// known: a worker on two models over two days, and one automatic review.
+func seedUsage(ctx context.Context, tb testing.TB, store *db.Store, t db.Ticket, n int, now time.Time) {
+	tb.Helper()
+	run := fmt.Sprintf("run-%d", t.ID)
+	started := now.Add(-time.Duration(n%240) * time.Hour)
+	if err := store.AddEstimates(ctx, t.BoardID, map[string][]db.Estimate{
+		t.Slug: {{Difficulty: []string{"S", "M", "L"}[n%3], SetAt: started}},
+	}); err != nil {
+		tb.Fatal(err)
+	}
+	if err := store.OpenAttempt(ctx, t.ID, db.Attempt{RunID: run, Harness: "claude", RequestedModel: "claude-opus-5-6", StartedAt: started}); err != nil {
+		tb.Fatal(err)
+	}
+	if _, err := store.CloseAttempt(ctx, run, db.AttemptFinished, started.Add(2*time.Hour)); err != nil {
+		tb.Fatal(err)
+	}
+	usage := make([]db.TokenUsage, 0, 4)
+	for i, model := range []string{"claude-opus-5-6", "claude-sonnet-5-6", "claude-opus-5-6"} {
+		u := db.TokenUsage{
+			Role: db.UsageWorker, Harness: "claude", Conversation: run, RunID: run, Model: model,
+			Day: db.UsageDay(started) + int64(i/2), Calls: 40, Input: 1000, CacheRead: 2_000_000, CacheWrite: 90_000, Output: 20_000,
+			FirstAt: started, LastAt: started.Add(time.Hour),
+		}
+		usage = append(usage, u)
+	}
+	usage = append(usage, db.TokenUsage{
+		Role: db.UsageReview, Harness: "claude", Conversation: run + "-review", Model: "claude-sonnet-5-6",
+		Day: db.UsageDay(started), Calls: 5, Input: 500, CacheWrite: 30_000, Output: 3000, FirstAt: started, LastAt: started.Add(time.Hour),
+	})
+	if _, err := store.ReplaceTicketUsage(ctx, t.ID, usage); err != nil {
 		tb.Fatal(err)
 	}
 }

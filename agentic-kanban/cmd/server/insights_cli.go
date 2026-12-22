@@ -12,6 +12,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/jmelahman/kanban/internal/api"
 	"github.com/jmelahman/kanban/internal/client"
 )
 
@@ -117,6 +118,7 @@ type insightsReport struct {
 		LandedCommits int     `json:"landed_commits"`
 	} `json:"throughput"`
 	Time  insightsTimeReport `json:"time"`
+	Cost  api.InsightsCost   `json:"cost"`
 	Spend struct {
 		Scope      string `json:"scope,omitempty"`
 		WindowDays int    `json:"window_days"`
@@ -387,6 +389,7 @@ func formatInsights(w io.Writer, r insightsReport) {
 	formatDecision(tw, r.Decision, rate)
 	_ = tw.Flush()
 	formatTime(w, r.Time)
+	formatCost(w, r.Cost)
 	formatQuality(w, r.Quality)
 	formatFrictionInsights(w, r.Friction)
 	formatTrends(w, r.Trends)
@@ -547,6 +550,101 @@ func formatTime(w io.Writer, t insightsTimeReport) {
 	}
 	fmt.Fprintf(w, "Not in a group: %d in groups under %d, %d unsized, %d of unknown model, %d of several models.\n",
 		t.HiddenTickets, t.MinGroupTickets, t.UnsizedTickets, t.UnknownModelTickets, t.MixedModelTickets)
+}
+
+// formatCost prints what Done tickets cost at list prices, this window beside
+// the one before, then by model and size and by week.
+func formatCost(w io.Writer, c api.InsightsCost) {
+	agents := c.Agents.CostUSD != nil || c.Agents.UnpricedTokens > 0
+	if c.PricesChecked == "" || c.All.Tickets == 0 && !agents {
+		return
+	}
+	fmt.Fprintf(w, "\nEstimated cost of Done tickets, at public API list prices checked %s (not what you pay on a subscription)\n", c.PricesChecked)
+	median := func(s api.InsightsCostSummary) string {
+		switch {
+		case s.MedianUSD != nil:
+			return formatDollars(*s.MedianUSD)
+		case s.MedianNewTokens != nil:
+			return formatTokens(int64(*s.MedianNewTokens)) + " new tokens"
+		}
+		return "-"
+	}
+	total := func(s api.InsightsCostSummary) string {
+		if s.PricedTickets == 0 {
+			return "-"
+		}
+		return formatDollars(s.TotalUSD)
+	}
+	usage := func(u api.UsageTotals) string {
+		if u.CostUSD == nil && u.UnpricedTokens == 0 {
+			return formatDollars(0)
+		}
+		return usageCostText(u, false)
+	}
+	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
+	fmt.Fprintln(tw, "\tThis window\tWindow before")
+	row := func(label string, value func(api.InsightsCostSummary) string) {
+		fmt.Fprintf(tw, "%s\t%s\t%s\n", label, value(c.All), value(c.Previous))
+	}
+	row("Median ticket", median)
+	row("Total", total)
+	row("Automatic reviews in that", func(s api.InsightsCostSummary) string { return formatDollars(s.ReviewsUSD) })
+	row("Tickets with full figures", func(s api.InsightsCostSummary) string {
+		return fmt.Sprintf("%d of %d (%s)", s.PricedTickets, s.Tickets, shareOf(int64(s.PricedTickets), int64(s.Tickets)))
+	})
+	row("Left out", func(s api.InsightsCostSummary) string {
+		return fmt.Sprintf("%d partly known, %d unknown, %d without a list price", s.PartialTickets, s.UnknownTickets, s.UnpricedTickets)
+	})
+	before := "-"
+	if c.Agents.Previous != nil {
+		before = usage(*c.Agents.Previous)
+	} else if c.Agents.RecordedSince != nil {
+		before = "recorded since " + c.Agents.RecordedSince.UTC().Format(time.DateOnly)
+	}
+	fmt.Fprintf(tw, "Directors and staff agents, on no ticket\t%s\t%s\n", usage(c.Agents.UsageTotals), before)
+	_ = tw.Flush()
+
+	few := func(s api.InsightsCostSummary) string {
+		if s.PricedTickets < c.MinGroupTickets {
+			return "  (few)"
+		}
+		return ""
+	}
+	if len(c.Groups) > 0 {
+		fmt.Fprintf(w, "\nBy model and size (window before in brackets; \"few\" is under %d tickets with full figures)\n", c.MinGroupTickets)
+		tw = tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
+		fmt.Fprintln(tw, "Model\tSize\tTickets\tFull figures\tMedian\tTotal")
+		for _, g := range c.Groups {
+			value := func(text func(api.InsightsCostSummary) string) string {
+				if g.Previous == nil {
+					return text(g.InsightsCostSummary)
+				}
+				return fmt.Sprintf("%s (%s)", text(g.InsightsCostSummary), text(*g.Previous))
+			}
+			fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s%s\n", g.Model, g.Size,
+				value(func(s api.InsightsCostSummary) string { return strconv.Itoa(s.Tickets) }),
+				value(func(s api.InsightsCostSummary) string { return strconv.Itoa(s.PricedTickets) }),
+				value(median), value(total), few(g.InsightsCostSummary))
+		}
+		_ = tw.Flush()
+	}
+	if len(c.Weeks) > 0 {
+		fmt.Fprintln(w, "\nBy week (median per size, with how many tickets)")
+		tw = tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
+		fmt.Fprintln(tw, "Week from\tTickets\tFull figures\tMedian\tS\tM\tL\tTotal")
+		for _, k := range c.Weeks {
+			fmt.Fprintf(tw, "%s\t%d\t%d\t%s", k.Since.UTC().Format(time.DateOnly), k.Tickets, k.PricedTickets, median(k.InsightsCostSummary))
+			for _, s := range k.Sizes {
+				if s.MedianUSD == nil {
+					fmt.Fprint(tw, "\t-")
+				} else {
+					fmt.Fprintf(tw, "\t%s (%d)", formatDollars(*s.MedianUSD), s.PricedTickets)
+				}
+			}
+			fmt.Fprintf(tw, "\t%s%s\n", total(k.InsightsCostSummary), few(k.InsightsCostSummary))
+		}
+		_ = tw.Flush()
+	}
 }
 
 func optionalSeconds(sec *float64) string {

@@ -1,3 +1,5 @@
+import type { UsageTotals } from "./tickets";
+
 // InsightsReport is the part of GET /api/insights the Insights page reads.
 // normalizeInsights fills what older servers omit so the page can derive
 // its numbers without null checks.
@@ -51,6 +53,40 @@ export type InsightsTimeGroup = InsightsTimeSummary & {
   size: string;
   /** The same group in the window before. */
   previous: InsightsTimeSummary | null;
+};
+
+/** Done tickets at list prices; the four kinds of ticket add up to `tickets`. */
+export type InsightsCostSummary = {
+  tickets: number;
+  /** Tokens fully on record and every model priced: the only ones in the dollars. */
+  priced_tickets: number;
+  unpriced_tickets: number;
+  partial_tickets: number;
+  unknown_tickets: number;
+  median_usd: number | null;
+  total_usd: number;
+  reviews_usd: number;
+  /** Without cache reads; covers the unpriced tickets too. */
+  median_new_tokens: number | null;
+};
+
+/** The cost section; without `prices_checked` the server is older than it. */
+type InsightsCost = {
+  min_group_tickets: number;
+  prices_checked: string;
+  all: InsightsCostSummary;
+  previous: InsightsCostSummary;
+  groups: (InsightsCostSummary & {
+    model: string;
+    size: string;
+    previous: InsightsCostSummary | null;
+  })[];
+  weeks: (InsightsCostSummary & {
+    since: string;
+    sizes: { size: string; priced_tickets: number; median_usd: number | null }[];
+  })[];
+  /** Directors and staff agents, who are on no ticket. */
+  agents: UsageTotals & { previous: UsageTotals | null; recorded_since: string | null };
 };
 
 type InsightsTime = {
@@ -160,6 +196,7 @@ export type InsightsReport = {
     timeout_tickets: number;
   };
   time: InsightsTime;
+  cost: InsightsCost;
   trends: { bucket: string; buckets: InsightsTrendBucket[] };
   friction: InsightsFriction;
 };
@@ -204,6 +241,56 @@ function normalizeSummary(raw: Partial<InsightsTimeSummary>): InsightsTimeSummar
 
 function normalizeOverall(raw: Partial<InsightsTimeOverall>): InsightsTimeOverall {
   return { ...normalizeSummary(raw), mix: raw.mix ?? [], sizes: raw.sizes ?? [] };
+}
+
+const noUsage: UsageTotals = {
+  input_tokens: 0,
+  cache_read_tokens: 0,
+  cache_write_tokens: 0,
+  output_tokens: 0,
+  reasoning_tokens: 0,
+  cost_usd: null,
+  unpriced_tokens: 0,
+};
+
+function normalizeCostSummary(raw: Partial<InsightsCostSummary>): InsightsCostSummary {
+  return {
+    tickets: raw.tickets ?? 0,
+    priced_tickets: raw.priced_tickets ?? 0,
+    unpriced_tickets: raw.unpriced_tickets ?? 0,
+    partial_tickets: raw.partial_tickets ?? 0,
+    unknown_tickets: raw.unknown_tickets ?? 0,
+    median_usd: raw.median_usd ?? null,
+    total_usd: raw.total_usd ?? 0,
+    reviews_usd: raw.reviews_usd ?? 0,
+    median_new_tokens: raw.median_new_tokens ?? null,
+  };
+}
+
+function normalizeCost(raw: Partial<InsightsCost>): InsightsCost {
+  return {
+    min_group_tickets: raw.min_group_tickets ?? 5,
+    prices_checked: raw.prices_checked ?? "",
+    all: normalizeCostSummary(raw.all ?? {}),
+    previous: normalizeCostSummary(raw.previous ?? {}),
+    groups: (raw.groups ?? []).map((g) => ({
+      ...normalizeCostSummary(g),
+      model: g.model,
+      size: g.size,
+      previous: g.previous ? normalizeCostSummary(g.previous) : null,
+    })),
+    weeks: (raw.weeks ?? []).map((w) => ({
+      ...normalizeCostSummary(w),
+      since: w.since,
+      sizes: w.sizes ?? [],
+    })),
+    agents: {
+      ...noUsage,
+      ...raw.agents,
+      previous: raw.agents?.previous ? { ...noUsage, ...raw.agents.previous } : null,
+      recorded_since: raw.agents?.recorded_since ?? null,
+    },
+  };
 }
 
 function normalizeTime(raw: Partial<InsightsTime>): InsightsTime {
@@ -304,6 +391,7 @@ export function normalizeInsights(raw: unknown): InsightsReport {
       timeout_tickets: e.timeout_tickets ?? 0,
     },
     time: normalizeTime(r.time ?? {}),
+    cost: normalizeCost(r.cost ?? {}),
     trends: {
       bucket: r.trends?.bucket ?? "",
       buckets: (r.trends?.buckets ?? []).map((b) => ({

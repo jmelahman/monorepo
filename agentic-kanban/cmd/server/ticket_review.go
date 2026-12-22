@@ -382,14 +382,19 @@ func usageCostText(t api.UsageTotals, partial bool) string {
 	if t.CostUSD == nil {
 		return "no list price"
 	}
-	text := fmt.Sprintf("$%.2f", *t.CostUSD)
-	if *t.CostUSD > 0 && *t.CostUSD < 0.01 {
-		text = fmt.Sprintf("$%.4f", *t.CostUSD)
-	}
+	text := formatDollars(*t.CostUSD)
 	if partial || t.UnpricedTokens > 0 {
 		return "at least " + text
 	}
 	return text
+}
+
+// formatDollars is an amount to the cent, or finer when it is under one.
+func formatDollars(usd float64) string {
+	if usd > 0 && usd < 0.01 {
+		return fmt.Sprintf("$%.4f", usd)
+	}
+	return fmt.Sprintf("$%.2f", usd)
 }
 
 func cmpOrDash(s string) string {

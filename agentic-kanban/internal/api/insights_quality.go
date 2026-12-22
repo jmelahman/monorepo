@@ -3,12 +3,12 @@ package api
 import (
 	"cmp"
 	"context"
-	"path"
 	"slices"
 	"strings"
 	"time"
 
 	"github.com/jmelahman/kanban/internal/db"
+	"github.com/jmelahman/kanban/internal/pricing"
 )
 
 // followUpFixLines is how many of a ticket's own lines one later fix commit
@@ -97,7 +97,7 @@ func reviewOutcomeAt(verdicts []db.Verdict, landedAt time.Time) reviewOutcome {
 		if v.At.After(landedAt) || (v.Verdict != db.VerdictApproved && v.Verdict != db.VerdictChanges) {
 			continue
 		}
-		name := modelName(v.ReviewerModel)
+		name := pricing.Name(v.ReviewerModel)
 		if v.Source == db.VerdictFromDirector {
 			name = db.VerdictFromDirector
 		}
@@ -117,16 +117,6 @@ func reviewOutcomeAt(verdicts []db.Verdict, landedAt time.Time) reviewOutcome {
 	return o
 }
 
-// modelName is a model's name without its provider and effort, so
-// "opencode-go/glm-5.3#high" and "glm-5.3" are one model.
-func modelName(s string) string {
-	s, _, _ = strings.Cut(strings.TrimSpace(s), "#")
-	if s == "" {
-		return ""
-	}
-	return path.Base(s)
-}
-
 // ticketModel names the model that did a ticket's work up to its landing. A
 // requested model is used only where none was observed, and says so. An
 // attempt whose model isn't known counts as another model when it ran in
@@ -144,11 +134,11 @@ func ticketModel(attempts []db.Attempt, landedAt time.Time, dispatchHarness stri
 		}
 		seen := false
 		for _, label := range append([]string{a.ObservedModel}, a.ObservedModels...) {
-			if name := modelName(label); name != "" {
+			if name := pricing.Name(label); name != "" {
 				models[name], seen = true, true
 			}
 		}
-		if name := modelName(a.RequestedModel); !seen && name != "" {
+		if name := pricing.Name(a.RequestedModel); !seen && name != "" {
 			seen = true
 			if !models[name] {
 				models[name] = false // asked for only, so far

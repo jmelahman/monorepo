@@ -136,6 +136,7 @@ type InsightsResponse struct {
 	Decision    InsightsDecision    `json:"decision"`
 	Trends      InsightsTrends      `json:"trends"`
 	Time        InsightsTime        `json:"time"`
+	Cost        InsightsCost        `json:"cost"`
 	Friction    InsightsFriction    `json:"friction"`
 }
 
@@ -341,7 +342,14 @@ func (h *handlers) collectInsights(ctx context.Context, now time.Time, hours int
 	if err := h.aggregateQuality(ctx, &resp, attributionFiles, attempts, cohort, now); err != nil {
 		return InsightsResponse{}, err
 	}
-	if err := h.aggregateTime(ctx, &resp, files, selectedIDs, attempts, turns, hours, since, now); err != nil {
+	sizes, err := h.store.BoardSizes(ctx, selectedIDs)
+	if err != nil {
+		return InsightsResponse{}, err
+	}
+	if err := h.aggregateCost(ctx, &resp, files, selectedIDs, attempts, verdicts, sizes, hours, since, now); err != nil {
+		return InsightsResponse{}, err
+	}
+	if err := h.aggregateTime(ctx, &resp, files, selectedIDs, attempts, turns, sizes, hours, since, now); err != nil {
 		return InsightsResponse{}, err
 	}
 	if err := h.aggregateFriction(ctx, &resp, allBoards, files, selectedIDs, turns, since, now); err != nil {

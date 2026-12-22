@@ -45,6 +45,10 @@ Both clients show the same page, computed from one shared fixture:
   waited. The line below counts the tickets in no row. The
   [API reference](/reference/api#get-apiinsights-hours-24-board-id) has the
   exact definitions.
+- **Estimated cost of Done tickets**: the median and total cost by model and
+  size, beside the window before, and by week. It counts only tickets with
+  full figures and says how many those are. See
+  [tokens and cost](#tokens-and-cost).
 - **Weekly quota**: each provider's machine-wide weekly usage now. The tick
   marks how much of the week has passed, and a bar more than 10 points
   ahead of it turns red. Without a reset time in the coming week, the
@@ -81,3 +85,43 @@ omitted.
 The [Insights API](/reference/api#get-apiinsights-hours-24-board-id) still
 returns the workforce and reliability fields, and `kanban
 insights` still prints them.
+
+## Tokens and cost
+
+Each worker turn, automatic review, director and staff agent has its tokens
+recorded with the model that answered. The figures come from the harness's own
+logs on this machine: Claude Code's transcripts, subagents included, Codex's
+rollout files, and Antigravity's and OpenCode's databases. Only usage, model,
+id and time fields are read. Tickets from before recording began are filled in
+from the same logs where they still exist, and are marked as backfilled.
+
+Tokens are split into new input, cache reads, cache writes and output, which
+includes any reasoning.
+
+**Costs are estimates at public API list prices, not what you pay.** On a
+subscription you pay the plan's price whatever the tokens. List prices make
+models comparable and give cache reads, which are most of the tokens but cheap,
+their proper weight. The prices are in one file,
+`internal/pricing/prices.toml`, each with the page it came from and the day it
+was read. A model whose price isn't confirmed there shows tokens only.
+
+**On a ticket**, the tokens and cost are by model over all its attempts,
+including those sent back. Automatic reviews are counted in the total and shown
+apart. When an attempt or review has no tokens on record, the ticket is partly
+known and its cost reads **at least**.
+
+**In Insights**, a ticket counts when it is in Done, at its last move there.
+
+- **Full figures** are the tickets with all their tokens on record and a price
+  for every model. Only these are in the medians and totals: a ticket with a
+  part missing would look cheap. The fewer tickets have full figures, the less
+  the medians say about the rest.
+- **Model** is the one behind at least 90% of the work's new tokens, meaning all
+  but cache reads. Otherwise the ticket is under **several models**.
+- **Groups under 5** tickets with full figures are greyed. One ticket can move
+  their median a lot.
+- **By week** covers this window and the one before, in 7-day spans counted
+  back from now. To see whether tickets get cheaper, follow one size: the
+  overall median also moves when the mix of sizes changes.
+- **Directors and staff agents** work on no single ticket, so their total for the
+  window has a line of its own and is in no ticket's cost.

@@ -439,8 +439,14 @@
       "unknown_model_tickets": 6,
       "mixed_model_tickets": 0,
       "recorded_since": [
-        { "harness": "claude", "since": "2026-12-01T00:00:00Z" },
-        { "harness": "codex", "since": "2026-11-02T00:00:00Z" }
+        {
+          "harness": "claude",
+          "since": "2026-12-01T00:00:00Z"
+        },
+        {
+          "harness": "codex",
+          "since": "2026-11-02T00:00:00Z"
+        }
       ]
     },
     "friction": {
@@ -556,6 +562,171 @@
           }
         }
       ]
+    },
+    "cost": {
+      "min_group_tickets": 5,
+      "prices_checked": "2026-12-22",
+      "all": {
+        "tickets": 24,
+        "priced_tickets": 16,
+        "unpriced_tickets": 2,
+        "partial_tickets": 4,
+        "unknown_tickets": 2,
+        "median_usd": 1.25,
+        "total_usd": 31.5,
+        "reviews_usd": 2.4,
+        "median_new_tokens": 410000
+      },
+      "previous": {
+        "tickets": 20,
+        "priced_tickets": 14,
+        "unpriced_tickets": 0,
+        "partial_tickets": 6,
+        "unknown_tickets": 0,
+        "median_usd": 1.6,
+        "total_usd": 30,
+        "reviews_usd": 0,
+        "median_new_tokens": 380000
+      },
+      "groups": [
+        {
+          "model": "model-a",
+          "size": "S",
+          "tickets": 8,
+          "priced_tickets": 7,
+          "unpriced_tickets": 0,
+          "partial_tickets": 1,
+          "unknown_tickets": 0,
+          "median_usd": 0.004,
+          "total_usd": 0.05,
+          "reviews_usd": 0.01,
+          "median_new_tokens": 9000,
+          "previous": {
+            "tickets": 9,
+            "priced_tickets": 8,
+            "unpriced_tickets": 0,
+            "partial_tickets": 1,
+            "unknown_tickets": 0,
+            "median_usd": 0.5,
+            "total_usd": 4.2,
+            "reviews_usd": 0,
+            "median_new_tokens": 12000
+          }
+        },
+        {
+          "model": "model-a",
+          "size": "M",
+          "tickets": 12,
+          "priced_tickets": 9,
+          "unpriced_tickets": 0,
+          "partial_tickets": 3,
+          "unknown_tickets": 0,
+          "median_usd": 2.5,
+          "total_usd": 31.45,
+          "reviews_usd": 2.39,
+          "median_new_tokens": 610000,
+          "previous": null
+        },
+        {
+          "model": "model-b",
+          "size": "L",
+          "tickets": 2,
+          "priced_tickets": 0,
+          "unpriced_tickets": 2,
+          "partial_tickets": 0,
+          "unknown_tickets": 0,
+          "median_usd": null,
+          "total_usd": 0,
+          "reviews_usd": 0,
+          "median_new_tokens": 1240000,
+          "previous": null
+        },
+        {
+          "model": "unknown",
+          "size": "unsized",
+          "tickets": 2,
+          "priced_tickets": 0,
+          "unpriced_tickets": 0,
+          "partial_tickets": 0,
+          "unknown_tickets": 2,
+          "median_usd": null,
+          "total_usd": 0,
+          "reviews_usd": 0,
+          "median_new_tokens": null,
+          "previous": null
+        }
+      ],
+      "weeks": [
+        {
+          "since": "2026-12-03T12:00:00Z",
+          "tickets": 20,
+          "priced_tickets": 14,
+          "unpriced_tickets": 0,
+          "partial_tickets": 6,
+          "unknown_tickets": 0,
+          "median_usd": 1.6,
+          "total_usd": 30,
+          "reviews_usd": 0,
+          "median_new_tokens": 380000,
+          "sizes": [
+            {
+              "size": "S",
+              "priced_tickets": 8,
+              "median_usd": 0.5
+            },
+            {
+              "size": "M",
+              "priced_tickets": 6,
+              "median_usd": 3.1
+            },
+            {
+              "size": "L",
+              "priced_tickets": 0,
+              "median_usd": null
+            }
+          ]
+        },
+        {
+          "since": "2026-12-10T12:00:00Z",
+          "tickets": 4,
+          "priced_tickets": 3,
+          "unpriced_tickets": 0,
+          "partial_tickets": 1,
+          "unknown_tickets": 0,
+          "median_usd": 1.25,
+          "total_usd": 3.5,
+          "reviews_usd": 0.4,
+          "median_new_tokens": 41000,
+          "sizes": [
+            {
+              "size": "S",
+              "priced_tickets": 3,
+              "median_usd": 1.25
+            },
+            {
+              "size": "M",
+              "priced_tickets": 0,
+              "median_usd": null
+            },
+            {
+              "size": "L",
+              "priced_tickets": 0,
+              "median_usd": null
+            }
+          ]
+        }
+      ],
+      "agents": {
+        "input_tokens": 1000,
+        "cache_read_tokens": 5000,
+        "cache_write_tokens": 2000,
+        "output_tokens": 700,
+        "reasoning_tokens": 0,
+        "cost_usd": 18.2,
+        "unpriced_tokens": 300,
+        "previous": null,
+        "recorded_since": "2026-12-08T09:00:00Z"
+      }
     }
   },
   "expected": {
@@ -987,6 +1158,109 @@
         ]
       ],
       "note": "All-harness turns recorded since 2026-12-15. Fixes judged after 10h before and after."
+    },
+    "cost": {
+      "columns": [
+        "Model",
+        "Size",
+        "Tickets",
+        "Full figures",
+        "Median",
+        "Total"
+      ],
+      "rows": [
+        {
+          "small": false,
+          "cells": [
+            "model-a",
+            "S",
+            "8 · was 9",
+            "7 · was 8",
+            "$0.0040 · was $0.50",
+            "$0.05 · was $4.20"
+          ]
+        },
+        {
+          "small": false,
+          "cells": [
+            "model-a",
+            "M",
+            "12",
+            "9",
+            "$2.50",
+            "$31.45"
+          ]
+        },
+        {
+          "small": true,
+          "cells": [
+            "model-b",
+            "L",
+            "2",
+            "0",
+            "1.2M new tokens",
+            "—"
+          ]
+        },
+        {
+          "small": true,
+          "cells": [
+            "unknown",
+            "unsized",
+            "2",
+            "0",
+            "—",
+            "—"
+          ]
+        }
+      ],
+      "week_columns": [
+        "Week from",
+        "Tickets",
+        "Full figures",
+        "Median",
+        "S",
+        "M",
+        "L",
+        "Total"
+      ],
+      "week_rows": [
+        {
+          "small": false,
+          "cells": [
+            "2026-12-03",
+            "20",
+            "14",
+            "$1.60",
+            "$0.50 (8)",
+            "$3.10 (6)",
+            "—",
+            "$30.00"
+          ]
+        },
+        {
+          "small": true,
+          "cells": [
+            "2026-12-10",
+            "4",
+            "3",
+            "$1.25",
+            "$1.25 (3)",
+            "—",
+            "—",
+            "$3.50"
+          ]
+        }
+      ],
+      "notes": [
+        "Median ticket: $1.25 · was $1.60",
+        "Total: $31.50 · was $30.00",
+        "Automatic reviews in that: $2.40 · was $0.00",
+        "Full figures: 16 of 24 (67%) · was 14 of 20 (70%)",
+        "Left out of the dollars: 4 partly known, 2 unknown, 2 without a list price",
+        "Directors and staff agents, on no ticket: at least $18.20 (recorded since 2026-12-08)",
+        "Estimates at public API list prices, checked 2026-12-22. Not what you pay on a subscription."
+      ]
     }
   }
 }

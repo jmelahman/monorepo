@@ -5,9 +5,10 @@
 //! legend text stay identical.
 
 use crate::api::{
-    format_human_duration, harness_short_label, InsightsFrictionCounts, InsightsFrictionPeriod,
-    InsightsModelQuality, InsightsQualityCounts, InsightsResponse, InsightsTimeOverall,
-    InsightsTimeParts, InsightsTimeSummary,
+    cost_text, dollars, format_human_duration, format_tokens, harness_short_label,
+    InsightsCostSummary, InsightsFrictionCounts, InsightsFrictionPeriod, InsightsModelQuality,
+    InsightsQualityCounts, InsightsResponse, InsightsTimeOverall, InsightsTimeParts,
+    InsightsTimeSummary, UsageTotals,
 };
 use crate::ticket_view::parse_rfc3339_unix;
 use serde::Serialize;
@@ -544,6 +545,195 @@ pub fn time_table(resp: &InsightsResponse) -> Option<TimeTable> {
     })
 }
 
+pub const COST_COLUMNS: [(&str, &str); 6] = [
+    (
+        "Model",
+        "The model behind at least 90% of the work's new tokens",
+    ),
+    ("Size", "The ticket's latest estimate"),
+    ("Tickets", "Tickets done in the window"),
+    (
+        "Full figures",
+        "Tickets with all their tokens on record and every model priced",
+    ),
+    ("Median", "Median cost of a ticket with full figures"),
+    ("Total", "What the tickets with full figures cost together"),
+];
+
+pub const COST_WEEK_COLUMNS: [(&str, &str); 8] = [
+    ("Week from", "The first of 7 days, counted back from now"),
+    ("Tickets", "Tickets done in the week"),
+    (
+        "Full figures",
+        "Tickets with all their tokens on record and every model priced",
+    ),
+    ("Median", "Median cost of a ticket with full figures"),
+    ("S", "Median cost of an S ticket, and how many"),
+    ("M", "Median cost of an M ticket, and how many"),
+    ("L", "Median cost of an L ticket, and how many"),
+    ("Total", "What the tickets with full figures cost together"),
+];
+
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct CostRow {
+    /// Too few tickets to read much into.
+    pub small: bool,
+    pub cells: Vec<String>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct CostTable {
+    pub rows: Vec<CostRow>,
+    pub week_rows: Vec<CostRow>,
+    pub notes: Vec<String>,
+}
+
+/// What one ticket costs: dollars, or tokens for a model without a price.
+fn cost_median(s: &InsightsCostSummary) -> String {
+    match (s.median_usd, s.median_new_tokens) {
+        (Some(usd), _) => dollars(usd),
+        (None, Some(tokens)) => format!("{} new tokens", format_tokens(tokens as i64)),
+        (None, None) => "—".into(),
+    }
+}
+
+fn cost_total(s: &InsightsCostSummary) -> String {
+    if s.priced_tickets > 0 {
+        dollars(s.total_usd)
+    } else {
+        "—".into()
+    }
+}
+
+fn cost_coverage(s: &InsightsCostSummary) -> String {
+    format!(
+        "{} of {} ({})",
+        s.priced_tickets,
+        s.tickets,
+        percent_text(percent(s.priced_tickets, s.tickets))
+    )
+}
+
+fn cost_notes(resp: &InsightsResponse) -> Vec<String> {
+    let cost = &resp.cost;
+    let (all, previous, agents) = (&cost.all, &cost.previous, &cost.agents);
+    let mut notes = Vec::new();
+    if all.tickets > 0 {
+        let was = previous.priced_tickets > 0;
+        let line = |text: fn(&InsightsCostSummary) -> String| {
+            with_was(text(all), was.then(|| text(previous)))
+        };
+        notes.push(format!("Median ticket: {}", line(cost_median)));
+        notes.push(format!("Total: {}", line(cost_total)));
+        notes.push(format!(
+            "Automatic reviews in that: {}",
+            line(|s| dollars(s.reviews_usd))
+        ));
+        notes.push(format!(
+            "Full figures: {}",
+            with_was(
+                cost_coverage(all),
+                (previous.tickets > 0).then(|| cost_coverage(previous))
+            )
+        ));
+        let left: Vec<String> = [
+            (all.partial_tickets, "partly known"),
+            (all.unknown_tickets, "unknown"),
+            (all.unpriced_tickets, "without a list price"),
+        ]
+        .into_iter()
+        .filter(|(n, _)| *n > 0)
+        .map(|(n, what)| format!("{n} {what}"))
+        .collect();
+        if !left.is_empty() {
+            notes.push(format!("Left out of the dollars: {}", left.join(", ")));
+        }
+    }
+    let has_tokens = |u: &UsageTotals| u.cost_usd.is_some() || u.unpriced_tokens > 0;
+    if has_tokens(&agents.totals) {
+        let text = |u: &UsageTotals| {
+            if has_tokens(u) {
+                cost_text(u, false)
+            } else {
+                dollars(0.0)
+            }
+        };
+        let since = match &agents.recorded_since {
+            Some(at) if agents.previous.is_none() => {
+                format!(" (recorded since {})", at.get(..10).unwrap_or(at))
+            }
+            _ => String::new(),
+        };
+        notes.push(format!(
+            "Directors and staff agents, on no ticket: {}{since}",
+            with_was(text(&agents.totals), agents.previous.as_ref().map(text))
+        ));
+    }
+    if !notes.is_empty() {
+        notes.push(format!(
+            "Estimates at public API list prices, checked {}. Not what you pay on a subscription.",
+            cost.prices_checked
+        ));
+    }
+    notes
+}
+
+/// What Done tickets cost, by model and size and by week.
+pub fn cost_table(resp: &InsightsResponse) -> Option<CostTable> {
+    let cost = &resp.cost;
+    let notes = cost_notes(resp);
+    if cost.prices_checked.is_empty() || notes.is_empty() {
+        return None;
+    }
+    let small = |s: &InsightsCostSummary| s.priced_tickets < cost.min_group_tickets;
+    let rows = cost
+        .groups
+        .iter()
+        .map(|g| {
+            let value = |text: fn(&InsightsCostSummary) -> String| {
+                with_was(text(&g.summary), g.previous.as_ref().map(text))
+            };
+            CostRow {
+                small: small(&g.summary),
+                cells: vec![
+                    g.model.clone(),
+                    g.size.clone(),
+                    value(|s| s.tickets.to_string()),
+                    value(|s| s.priced_tickets.to_string()),
+                    value(cost_median),
+                    value(cost_total),
+                ],
+            }
+        })
+        .collect();
+    let week_rows = cost
+        .weeks
+        .iter()
+        .map(|w| {
+            let mut cells = vec![
+                w.since.get(..10).unwrap_or(&w.since).to_string(),
+                w.summary.tickets.to_string(),
+                w.summary.priced_tickets.to_string(),
+                cost_median(&w.summary),
+            ];
+            cells.extend(w.sizes.iter().map(|s| match s.median_usd {
+                Some(usd) => format!("{} ({})", dollars(usd), s.priced_tickets),
+                None => "—".into(),
+            }));
+            cells.push(cost_total(&w.summary));
+            CostRow {
+                small: small(&w.summary),
+                cells,
+            }
+        })
+        .collect();
+    Some(CostTable {
+        rows,
+        week_rows,
+        notes,
+    })
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Quota {
     pub label: String,
@@ -1023,6 +1213,21 @@ mod tests {
         assert_eq!(got, ex["daily"]);
         let sum: i64 = d.columns.iter().map(|c| c.total).sum();
         assert_eq!(sum + unattributed_done(&resp), resp.throughput.done_tickets);
+    }
+
+    #[test]
+    fn cost_matches_fixture() {
+        let (resp, ex) = fixture();
+        let table = cost_table(&resp).expect("done tickets");
+        assert_eq!(
+            serde_json::json!({
+                "columns": COST_COLUMNS.map(|(label, _)| label), "rows": table.rows,
+                "week_columns": COST_WEEK_COLUMNS.map(|(label, _)| label), "week_rows": table.week_rows,
+                "notes": table.notes,
+            }),
+            ex["cost"]
+        );
+        assert_eq!(cost_table(&InsightsResponse::default()), None);
     }
 
     #[test]

@@ -1,9 +1,10 @@
 use super::formatting::{empty_report_text, window_scope_text};
 use super::view_model::{
-    daily, friction_table, harness_colors, harness_donut, kpis, model_donut, model_split_available,
-    no_landed_text, quality_table, quota, quota_note, report_is_empty, time_notes, time_shares,
-    time_table, unattributed_done, Donut, Kpi, FRICTION_DAY_COLUMNS, FRICTION_FIX_COLUMNS,
-    NARROW_WIDTH, PALETTE, QUALITY_COLUMNS, TIME_COLUMNS,
+    cost_table, daily, friction_table, harness_colors, harness_donut, kpis, model_donut,
+    model_split_available, no_landed_text, quality_table, quota, quota_note, report_is_empty,
+    time_notes, time_shares, time_table, unattributed_done, Donut, Kpi, COST_COLUMNS,
+    COST_WEEK_COLUMNS, FRICTION_DAY_COLUMNS, FRICTION_FIX_COLUMNS, NARROW_WIDTH, PALETTE,
+    QUALITY_COLUMNS, TIME_COLUMNS,
 };
 use super::{insights_window_index, DEFAULT_INSIGHTS_HOURS, INSIGHTS_WINDOWS};
 use crate::api::{harness_short_label, InsightsResponse};
@@ -544,6 +545,30 @@ fn time_table_card(resp: &InsightsResponse) -> Option<gtk4::Box> {
     Some(card)
 }
 
+fn cost_card(resp: &InsightsResponse) -> Option<gtk4::Box> {
+    let table = cost_table(resp)?;
+    let note = format!(
+        "list prices · groups under {} greyed",
+        resp.cost.min_group_tickets
+    );
+    let (card, body) = chart_card("Estimated cost of Done tickets", Some(&note));
+    for (columns, rows) in [
+        (&COST_COLUMNS[..], &table.rows),
+        (&COST_WEEK_COLUMNS[..], &table.week_rows),
+    ] {
+        if !rows.is_empty() {
+            let rows = rows.iter().map(|r| (r.cells.as_slice(), r.small));
+            body.append(&data_table(columns, rows));
+        }
+    }
+    for note in &table.notes {
+        let line = label(note, &["mono", "text-dim", "insights-section-note"]);
+        line.set_wrap(true);
+        body.append(&line);
+    }
+    Some(card)
+}
+
 fn quality_card(resp: &InsightsResponse) -> Option<gtk4::Box> {
     let table = quality_table(resp)?;
     let (card, body) = chart_card(
@@ -664,6 +689,9 @@ impl StudioWindow {
             chart_flow.insert(&card, -1);
         }
         if let Some(card) = time_table_card(&resp) {
+            self.insights.quality_box.append(&card);
+        }
+        if let Some(card) = cost_card(&resp) {
             self.insights.quality_box.append(&card);
         }
         if let Some(card) = quality_card(&resp) {
