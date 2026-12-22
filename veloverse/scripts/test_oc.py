@@ -1206,6 +1206,7 @@ set -eu
 [ "$(cat "$XDG_CONFIG_HOME/Epic/UnrealEngine/Install.ini")" = seeded ]
 cp "$XDG_CONFIG_HOME/Veloverse/profile.json" "$SEEN/"
 ls "$XDG_CONFIG_HOME/Veloverse/Rides" >"$SEEN/rides"
+echo "$UE_LocalDataCachePath" >"$SEEN/ddc"
 for arg; do case $arg in -RideTour=*) out=${arg#-RideTour=} ;; esac; done
 for shot in $FAKE_SHOTS; do echo png >"$out/$shot.png"; done
 exit "$FAKE_STATUS"
@@ -1245,6 +1246,20 @@ def test_unlock_stills_sets_up_a_private_home_and_fails_with_its_still_run():
             assert got.returncode == want, got.stdout + got.stderr
         assert (tmp / "profile.json").read_text() == '{"xp": 123}\n'
         assert len((tmp / "rides").read_text().split()) == 7
+
+        # With no cache named, the private home still reuses the real home's (vv has its own).
+        if not os.access("/workspace/ddc", os.W_OK):
+            del env["UE_LocalDataCachePath"]
+            env.pop("XDG_CACHE_HOME", None)
+            subprocess.run(
+                ["bash", f"{SCRIPTS}/unlock_stills.sh"],
+                env={**env, "FAKE_SHOTS": every, "FAKE_STATUS": "0"},
+                check=True,
+                capture_output=True,
+                timeout=60,
+            )
+            shared = tmp / "home/.cache/veloverse/unreal/ddc"
+            assert (tmp / "ddc").read_text().strip() == str(shared)
 
 
 if __name__ == "__main__":

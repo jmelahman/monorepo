@@ -89,10 +89,12 @@ if [ -f "$gus" ]; then
 	cp -p "$gus" "$gus_keep"
 fi
 
+# The private home must not mean an empty derived data cache: building every mesh again outlasts
+# the timeout. As ride_test.sh does, fall back to the workers' persistent cache under the real home.
 ddc=${UE_LocalDataCachePath:-/workspace/ddc}
 if [ ! -w "$ddc" ]; then
-	ddc="$home-ddc"
-	mkdir -p "$ddc"
+	ddc=${XDG_CACHE_HOME:-$HOME/.cache}/veloverse/unreal/ddc
+	mkdir -p "$ddc" || exit 1
 fi
 
 timeout "${OC_TIMEOUT:-900}" env HOME="$home" XDG_CONFIG_HOME="$home/.config" \
