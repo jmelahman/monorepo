@@ -1090,7 +1090,10 @@ TOR_SLOPE, TOR_LOW = 0.55, 40.0  # on slopes past this, above this height (m)
 TOR_SPACING, TOR_REACH, TOR_MOST = 36.0, (14.0, 120.0), 3500
 TOR_NEAR, TOR_NEAR_SPACING = 90.0, 18.0  # m from the road: closer set, where it's seen
 TOR_FACE, TOR_FACE_REACH, TOR_FACE_SPACING = 1.0, 60.0, 10.0  # near walls this steep are bare
-TOR_SINK = 0.28  # of its size: a rock's underside never shows on a steep face
+# Into the slope, so a rock breaks out of it rather than sitting on it: a centre-pivoted mesh
+# keeps its centre TOR_PROUD half-heights out, a base-pivoted one sinks TOR_SINK of its size.
+TOR_PROUD, TOR_SINK = 0.1, 0.25
+TOR_WIDE, TOR_FLAT = 1.5, 0.7  # along the contour and out of the slope: a ledge, not a ball
 # (mesh, size m, scale range); a tor is one of the first and two to five of the rest.
 TOR_CROWNS = [
     (f"{ROCK_PACK}/SM_Rock_C", 9.6, (0.5, 0.9)),
@@ -1105,7 +1108,7 @@ TOR_STONES = [
 
 def moor_tors(out, g, road, rng):
     """Clusters of rock standing out of the Moor's steep ground within sight of the road: a crown
-    and stones run out down the slope, leant with it so they stand proud instead of sinking in
+    and stones run out down the slope, leant with it and half bedded in it like broken ledges
     (cliffs' faces there were wholly under the hillside). It draws from its own stream and
     reads nothing placed before it, so it can be placed on its own."""
     out.group("MoorTors", cull=0)
@@ -1126,10 +1129,15 @@ def moor_tors(out, g, road, rng):
         lie = math.degrees(math.atan(math.hypot(dx, dy)))
         down = math.degrees(math.atan2(-dy, -dx))
         turn = rng.uniform(-20, 20)
-        z = g.surface(px, py) - size * scale * TOR_SINK
+        flat, steep = scale * TOR_FLAT, 1.0 / math.cos(math.radians(lie))
+        if mesh in MESH_PIVOT_Z:  # add() lifts it by its half height
+            z = g.surface(px, py) + (TOR_PROUD * steep - 1.0) * MESH_PIVOT_Z[mesh] * flat
+        else:
+            z = g.surface(px, py) - size * flat * TOR_SINK * steep
         pitch = -0.9 * lie * math.cos(math.radians(turn))
         roll = rng.uniform(-8, 8)
-        out.add("MoorTors", mesh, px, py, z, down + turn, scale, pitch, roll, mark=(150, 140, 130))
+        scales = (scale, scale * TOR_WIDE, flat)
+        out.add("MoorTors", mesh, px, py, z, down + turn, scales, pitch, roll, mark=(150, 140, 130))
 
     # The bare near faces first, so TOR_MOST never drops them; then nearest first, loosely. A
     # face is narrow in plan, so it gets sites between the grid's too.
