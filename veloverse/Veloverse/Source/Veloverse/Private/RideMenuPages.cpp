@@ -1710,7 +1710,8 @@ void URideMenu::PaintSettings(FPaintContext& C) const
 		{
 			MostSwatches = FMath::Max(MostSwatches, K::SwatchCount(Part));
 		}
-		constexpr float CardTop = 262.f, NamesMinW = 180.f;
+		// A part's name and hint ("Orange: Side panels and cuffs") with their gap to its swatches.
+		constexpr float CardTop = 262.f, NamesMinW = 236.f;
 		const float CardW = FMath::Clamp(InnerW - 48.f - NamesMinW - MostSwatches * 44.f, 240.f, 520.f);
 		const float CardH = CardW * 706.f / 520.f;
 		if (const FSlateBrush* Shot = Pawn->KitPreview(16.f * P.S))
@@ -1724,6 +1725,8 @@ void URideMenu::PaintSettings(FPaintContext& C) const
 		P.Border(Left, CardTop, CardW, CardH, 16.f, InkA(0.1f));
 		const float RowLeft = Left + CardW + 48.f;
 		constexpr float RowH = 56.f;
+		// The lock on a locked swatch: dark on a pale colour, where light ink would vanish.
+		auto LockInk = [](const FLinearColor& Fill) { return Fill.GetLuminance() > 0.3f ? Night : Ink; };
 		float RowY = 232.f;
 		// The rider's body, then the bike's shape: both re-point the preview's rider live (the
 		// pawn's UseLook). Both bodies are open; a bike that still needs a level shows it under
@@ -1789,7 +1792,7 @@ void URideMenu::PaintSettings(FPaintContext& C) const
 					P.Border(X + 2.f, Cy - 15.f, 30.f, 30.f, 15.f, bLocked ? InkA(0.4f) : InkA(0.18f), 1.f);
 					if (bLocked)
 					{
-						P.Text(X + 17.f, Cy + 20.f, FString::Printf(TEXT("Lv %d"), S::BikeLevel(B)), P.Font("Medium", 11.f),
+						P.Text(X + 17.f, Cy + 27.f, FString::Printf(TEXT("Lv %d"), S::BikeLevel(B)), P.Font("Medium", 11.f),
 						       Muted, EAlign::Centre);
 					}
 					C.Ring(Key, X - 2.f, Cy - 19.f, 38.f, 38.f, 19.f);
@@ -1822,6 +1825,27 @@ void URideMenu::PaintSettings(FPaintContext& C) const
 				}
 				const Veloverse::FGoalDef* G = Veloverse::GoalOf(R.Goal);
 				return G != nullptr ? FString(UTF8_TO_TCHAR(G->Title)) : FString(TEXT("its goal"));
+			};
+			// The same in the few letters that fit under a swatch.
+			auto Badge = [](const Veloverse::FReward& R) -> FString
+			{
+				const Veloverse::FGoalDef* G =
+				    R.Goal != nullptr && R.Goal[0] != '\0' ? Veloverse::GoalOf(R.Goal) : nullptr;
+				if (G == nullptr)
+				{
+					return FString::Printf(TEXT("Lv %d"), R.Level);
+				}
+				switch (G->Kind)
+				{
+				case Veloverse::EGoalKind::ClimbPrs:
+					return FString::Printf(TEXT("%d PRs"), FMath::RoundToInt32(G->Target));
+				case Veloverse::EGoalKind::WeekKm:
+					return U::Number(U::Long(G->Target * 1000.0), 0) + TEXT(" ") + U::LongUnit();
+				case Veloverse::EGoalKind::Climbed:
+					return U::Number(U::Height(G->Target), 0) + TEXT(" ") + U::HeightUnit();
+				default:
+					return TEXT("Routes");
+				}
 			};
 			FString Named;
 			for (int32 I = 0; I < Kits; ++I)
@@ -1871,12 +1895,9 @@ void URideMenu::PaintSettings(FPaintContext& C) const
 				         1.5f);
 				if (R != nullptr && !bOpen)
 				{
-					P.Icon(Icons::Lock, X + 10.f, Cy - 11.f, 14.f, Ink);
-					P.Text(X + 17.f, Cy + 20.f,
-					       R->Goal != nullptr && R->Goal[0] != '\0'
-					           ? FString(TEXT("Goal"))
-					           : FString::Printf(TEXT("Lv %d"), R->Level),
-					       P.Font("Medium", 11.f), Muted, EAlign::Centre);
+					P.Icon(Icons::Lock, X + 10.f, Cy - 11.f, 14.f,
+					       LockInk(K::SwatchColour(Jersey, K::KitSwatchIndex(Jersey, I))));
+					P.Text(X + 17.f, Cy + 27.f, Badge(*R), P.Font("Medium", 11.f), Muted, EAlign::Centre);
 				}
 				C.Ring(Key, X - 2.f, Cy - 19.f, 38.f, 38.f, 19.f);
 				C.Hit(Key, X - 2.f, Cy - 19.f, 38.f, 38.f).OnClick = [Edit, I, bOpen]
@@ -1944,7 +1965,7 @@ void URideMenu::PaintSettings(FPaintContext& C) const
 				         Kit != nullptr && !bOpen ? InkA(0.4f) : InkA(0.18f), 1.f);
 				if (Kit != nullptr && !bOpen)
 				{
-					P.Icon(Icons::Lock, X + 10.f, Cy - 11.f, 14.f, Ink);
+					P.Icon(Icons::Lock, X + 10.f, Cy - 11.f, 14.f, LockInk(K::SwatchColour(Part, I)));
 				}
 				C.Ring(Key, X - 2.f, Cy - 19.f, 38.f, 38.f, 19.f);
 				C.Hit(Key, X - 2.f, Cy - 19.f, 38.f, 38.f).OnClick = [Edit, Part, I, bOpen]
@@ -3005,7 +3026,7 @@ void URideMenu::PaintReview(FPaintContext& C) const
 		for (const FGoalView& G : Review.Goals)
 		{
 			const float Fraction = FMath::Clamp(G.bComplete ? 1.f : G.Fraction, 0.f, 1.f);
-			P.Icon(G.bComplete ? Icons::Check : Icons::Pulse, X0 + 22.f, LineY - 3.f, 15.f,
+			P.Icon(G.bComplete ? Icons::Check : Icons::Pulse, X0 + 22.f, LineY - 7.5f, 15.f,
 			       G.bComplete ? C.Accent : Muted);
 			P.Text(X0 + 44.f, Mid(LineY, 14.f), P.Fit(G.Title, P.Font("Medium", 14.f), DetailW * 0.5f),
 			       P.Font("Medium", 14.f), G.bComplete ? C.Accent : Ink);

@@ -141,6 +141,12 @@ void URideMenu::NativeTick(const FGeometry& Geometry, float DeltaTime)
 		if (Surveys.Num() != Pawn->Routes.Num() && (Current == ERideMenuPage::Start || Current == ERideMenuPage::Routes))
 		{
 			SurveyRoutes();
+			if (Current == ERideMenuPage::Start)
+			{
+				// The every-route goal counts the routes, so it was worked out short of them too.
+				SyncGoalKeeps(GoalsFinished(History, Pawn));
+				WorkOutGoals();
+			}
 		}
 	}
 }

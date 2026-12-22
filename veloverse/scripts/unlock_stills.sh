@@ -59,7 +59,7 @@ import sys
 home = pathlib.Path(sys.argv[1])
 xp = int(sys.argv[3])
 
-(home / ".config/Veloverse/profile.json").write_text(json.dumps({"xp": xp}) + "\n")
+(home / ".config/Veloverse/profile.json").write_text(json.dumps({"xp": xp, "set_up": True}) + "\n")
 
 now = dt.datetime.now().astimezone()
 week_ride = now - dt.timedelta(hours=2)  # this week: the bar on the start menu shows it

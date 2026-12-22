@@ -1246,7 +1246,7 @@ def test_unlock_stills_sets_up_a_private_home_and_fails_with_its_still_run():
                 timeout=60,
             )
             assert got.returncode == want, got.stdout + got.stderr
-        assert (tmp / "profile.json").read_text() == '{"xp": 123}\n'
+        assert (tmp / "profile.json").read_text() == '{"xp": 123, "set_up": true}\n'
         assert len((tmp / "rides").read_text().split()) == 7
 
         # A cold cache fails before anything runs or the last stills are wiped.
