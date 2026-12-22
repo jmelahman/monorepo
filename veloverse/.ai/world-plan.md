@@ -20,7 +20,7 @@ stacks, and scenic turnouts). Four islands hang off Harbour Isle, each on two br
 
 `ROUTES` in `make_chain.py` lists the rides. Any set of islands makes a loop with no road ridden
 twice. `climb_world.py` writes the first route as `DA_RideTrack` and the rest as
-`DA_Route_<key>`. `AGENTS.md`, "Building the world", has the pipeline.
+`DA_Route_<key>`. [.ai/engine-notes.md](engine-notes.md#building-the-world) has the pipeline.
 
 ## Current state (v148)
 

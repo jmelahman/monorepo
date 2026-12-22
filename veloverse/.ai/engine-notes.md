@@ -3,6 +3,88 @@
 How things work and the tips that save time. `AGENTS.md` has the goal and the rules, and wins
 where the two differ. The old plans are in `.ai/archive/`, for history only.
 
+## Building the world
+
+The generators are numpy scripts in `scripts/`. Run them with
+`uv run -q --no-project --with numpy --with scipy --with pillow --with shapely python -I`, only while the editor
+isn't importing, and never as a "check".
+
+1. `make_chain.py` → `/workspace/ue/world_gen/hub`: the islands, their heights and the roads (`GRAPH_ROUTES` lists the rides).
+2. `make_world_level.py` → `/workspace/ue/world_gen/ride_hub`: the 4065² landscape at 7 m (origin at minus half its size), layer weights, trees, road pieces, `road_dist.png`, and `info.json` with the routes and still views (`ride_NN_<island>`, `feat_*`, `above`).
+3. `make_features.py` → `ride_hub/features.json`: rocks, cliffs and wind turbines.
+
+The editor side is `scripts/oc.py`, run from `/workspace/ue` inside a queue step. Each command blocks until its job ends; don't poll it. Its last line is DONE, FAILED, CRASHED, TIMEOUT or NO EDITOR. Point every command at the hub with the env (without it, `oc.py` defaults to the old `L_Hero`):
+
+```sh
+export OC_SRC=/workspace/ue/world_gen/ride_hub OC_LEVEL=/Game/World/L_World
+# Stills go to the shared scratch root keyed by ticket; OC_STILLS=<dir> still overrides.
+set -o pipefail; cd /workspace/ue
+scripts/oc.py restart && scripts/oc.py rebuild-ground --rebuild-grass --no-stills --timeout 900 \
+  && scripts/oc.py restart && scripts/oc.py build-level --timeout 10800
+```
+
+| Command | What it does | Time |
+| --- | --- | --- |
+| `look ... --shots a,b` | Sets material and post parameters without a rebuild, then takes stills. Use it to try values. | seconds per still |
+| `rebuild-ground [--rebuild-grass]` | Ground material, plus grass types and blade/plant/prop materials | ~1 min, ~10 with grass; ~23 after a plant-master change |
+| `build-level` | Whole level from `OC_SRC`, ending with a still per view | ~30 min |
+| `probe <scratch>/<ticket>/qa/X.py` | Read-only script inside the editor | seconds |
+| `scratch-prune` | Prune old/over-cap scratch files (also runs before render commands) | seconds |
+| `fps`, `stills`, `static-trees`, `ride-track`, `road-look`, `restart`, `status`, `log`, `wait JOB` | See `oc.py -h` and below | |
+
+- `oc_server.py` reloads `oc_climb.py` afresh on every job (`load_ops()`), so edits there need no restart.
+- `build-level` drops fog and post settings, so re-run `look` after it.
+- Ride the level with `OC_MAP=/Game/World/L_World scripts/play.sh` (on screen) or `scripts/ride_test.sh WATTS SHOTS START_M` (offscreen, with screenshots).
+- **Worker Epic config:** `ue_run.sh` (and `build_editor.sh`/`ride_test.sh`) calls `ue_config.py`. If `~/.config/Epic` is read-only, Unreal and its children get a private `HOME` under `${XDG_CACHE_HOME:-$HOME/.cache}/veloverse/unreal`, seeded from Epic's config without symlinks, Zen data or the DDC, and removed on normal exit. Config changes are not copied back; an already-running editor keeps its launch environment.
+- **Surfaces and assets:** the world's surfaces and grass rows are `biomes.PRESETS["world"]`. `L_World`'s ground material and instance live in `/Game/World` (`M_WorldGround`, `MI_WorldGround`); `L_Hero`'s live in `/Game/Climb`. Grass types live in `/Game/Climb/Grass`.
+
+### Small test levels
+
+Three small levels cropped from the hub, each streaming one biome or feature around a single fixed camera with the hub's production materials, lighting and world coordinates:
+
+| Name | Level | Fixed view | Shows |
+| --- | --- | --- | --- |
+| `snow` | `/Game/World/L_Test_Snow` | `ride_04_frostholm` | snowy road, rocks and pines |
+| `gravel` | `/Game/World/L_Test_Gravel` | `ride_03_vael` | alpine dirt path and meadow |
+| `street` | `/Game/World/L_Test_Street` | `feat_city_avenue` | downtown avenue |
+
+`scripts/make_test_levels.py` writes their sources from `ride_hub` to `/workspace/ue/world_gen/ride_test_levels/<name>` (each is an 8×8 component, 1017-sample, 7.1 km crop aligned to the hub grid so materials, grass types, road meshes and feature kits are reused). Note the env var names differ: `make_test_levels.py` reads `OC_TEST_OUT`, while `oc.py` reads `OC_TEST_ROOT`.
+
+```sh
+python3 -I scripts/make_test_levels.py [snow|gravel|street]   # all three by default
+scripts/oc.py build-test snow                                 # ground + dress, no stills
+scripts/oc.py render-test snow                                # production light, fixed view
+```
+
+`render-test NAME` loads the test level (restarting only if another editor is already running), applies the production `LIGHT_LOOK`/`FOG_LOOK`, and writes its still to `<scratch>/<ticket>/test_stills/<name>/` (`--out DIR` or `OC_TEST_STILLS` overrides). Both commands accept `--timeout`/`--boot-timeout`. The hub's `L_World` stills remain the A/B reference. Test levels have no ride track and share production materials: **never run `rebuild-ground` or `road-look` with a test `OC_LEVEL`**, and remember a look's saved material edits are global to `L_World` too. For other ops (`look`, `stills`, ...) point `OC_SRC` at `ride_test_levels/<name>` and `OC_LEVEL` at the test level above, or use `render-test`.
+
+## Build queue and monitoring
+
+- **Builds are the bottleneck: the editor never idles.** Queue builds through `scripts/oc_queue.sh` and queue the next step before the running one ends:
+  1. `oc_queue.sh add NAME <<'EOF' ... EOF` queues a bash step (`set -e`) that sets hub env and `OC_STILLS` and calls `oc.py`. Names sort into run order.
+  2. `oc_queue.sh run` (background) works through the queue and exits when empty, waiting out any hand-started `oc.py` run.
+  3. `oc_queue.sh wait NAME` (background) notifies when that step finishes and prints its log tail.
+  4. Review finished stills, commit fixes, and queue the next batch (or cheap `look` trials if nothing is ready to bake).
+  5. End a step with `scripts/step_review.sh OUT "what changed" "shots" v95=DIR v96=DIR` to write crop stacks, stats and Gemini's review (`--bg` detaches it).
+- **Build only what changed:** `build-level --stage dress` when heights didn't change (skips the ~5 min landscape import), with `--only roads|features|trees` when only those changed, and `--no-stills` when a look follows (with a `restart` between; see RAM killer notes below). Sweep values with `look --variant NAME:PARAM=V` (ground, or `blade.`/`plant.`/`post.` then a name).
+- `oc_queue.sh list` shows waiting, done and failed steps; logs are in `/workspace/ue/out/oc/queue/{done,failed}`.
+- Don't put the text `scripts/oc.py ` in a background Bash's own command line: the queue runner would take it for a build and wait. Put such commands in a step.
+- **Monitor with `scripts/oc_watch.sh [BEAT_S=600] [STALL_S=480]`** (re-arm when it expires): reports each step/job end, a beat every 10 min by default, and a `STALL` after 8 min without progress. Diagnose a `STALL` at once. For a plant-master `rebuild-ground` (~23 min in job 219), give `--timeout 2700` and raise the watch stall to 20 min (`oc_watch.sh 600 1200`).
+- **Don't edit `oc_climb.py`, `climb_world.py` or `biomes.py` while a step reading them is running.**
+
+## Scratch cleanup
+
+Default layout is `${OC_SCRATCH_ROOT:-/workspace/ue/scratch}/<ticket>/<area>/...` (`OC_SCRATCH_TICKET` overrides the ticket key; default is the current branch's last path part).
+
+- Render commands prune the shared root first; `scripts/oc.py scratch-prune` runs it by hand.
+- Files older than `OC_SCRATCH_MAX_AGE_DAYS` (default 7) go first, then the oldest untracked files until the root fits `OC_SCRATCH_MAX_GB` (default 5; `OC_SCRATCH_MAX_BYTES` overrides).
+- Files that arrived less than 24 hours ago are never pruned, even over the cap; cleanup warns and names the largest ticket folders. Delete what you no longer need from your own.
+- `touch <scratch>/<ticket>/.keep` holds a ticket folder past 24 hours. Cleanup only unlinks regular untracked files inside the root (never symlinks, `.git` or tracked files) and never touches worktrees or paths outside the root.
+
+## Packaging
+
+No routine releases: the storybook is the QA channel. Package only when the user asks, with `scripts/package_snapshot.sh` (a frozen copy, safe while the editor builds) or `scripts/package_job.sh` on the host (which calls `vv` itself and runs smoke tests). Delete older tarballs, `snap/` and `out/package*` afterwards: disk is tight.
+
 ## Ride profiling
 
 - In a worker, UnrealEditor -game writes CSV captures under its temporary Epic home, not the
@@ -53,6 +135,21 @@ where the two differ. The old plans are in `.ai/archive/`, for history only.
 - **False colour finds a layer.** `--tint Grass=1,0,0 --tint Sand=0,0,1` on one shot shows
   which paint layer a surface is. A bad colour is often the wrong layer, not the wrong tint.
 
+## Judging the look
+
+- **Target look:** vibrant yet realistic — rich green grass with small flowers, warm brown dirt, big rounded boulders, red-brown pine trunks, deep shadows and moody skies with snowy peaks. References live in `/workspace/ue/ref/climb/`: modded Skyrim shots (`style_*.jpg`) as the minimum bar, `alpine_meadow_trail.jpg` for a real treeline, and knee-high dense grass that shows no ground.
+- Use **full-resolution foreground crops** beside the reference crop and the same crop from the previous version; downscaled wide shots hide most faults.
+- For an **A/B**, shoot both versions with the same `--shots` in the same order (the first view of a session renders brighter).
+- If grass looks missing, suspect timing before density: stills wait for the grass count to settle (`OC settled` in the log).
+- Ask of each crop:
+  - Does ground show through the grass, and is it a different colour?
+  - Do blades sparkle or go black?
+  - Is the cover patchy?
+  - Is anything neon?
+  - Is anything growing on the road?
+- **Gemini's second opinion:** `scripts/gemini_review.sh <scratch>/<ticket>/qa/<trial>/gemini.md "<what the crops are>" <crops>` runs read-only in ~40 s. Read it beside your own review as a teammate's opinion.
+- A Sonnet QA subagent's score is only a regression check, and only when the user asks for subagents. Sky banding seen through image viewers is a downscale artifact.
+
 ## Stills
 
 - Stills wait at least 240 frames, then until the grass instance count holds steady (the log
@@ -97,14 +194,21 @@ where the two differ. The old plans are in `.ai/archive/`, for history only.
 
 ## Grass and plants
 
+Thin or fake-looking grass is a structural problem; tints and densities won't fix it. Follow these four rules before touching a tint:
+
+1. **The ground does the work, and blades break up its surface.** Grass grows only where the ground's texture is grass, in the same colour, because scan clumps are mostly gaps.
+2. **Light the carpet as one surface.** Plants use an up-bent normal and a darker root.
+3. **One green, shared with the ground.** Don't push a scan's "Tint": that's where neon came from.
+4. **Scans near their own size.** Scales above about 2 turn them into sparse reeds.
+
 - **Paint layers carry grass.** Each layer's `GRASS` rows grow where its weight is.
   - A layer with a "patches" mix (`MIXES`, whose fifth item is the patch noise's low and high)
     can also have a `"<layer> floor"` table, which grows on the litter between the patches.
   - Grass and flowers go on the patches; ferns, shrubs, logs and stones on the litter.
 - **Weights are per landscape vertex (7 m).** Painting can't make a sharp edge, so the road
   edge comes from the road fold (`road_dist.png` and `_road_fold` in `oc_climb.py`):
-  - "Road clear" is the road's half width plus a reach per kind: blades 0.35 m, plants 0.6 m,
-    props 1.5 m.
+  - "Road clear" is the road's half width plus a reach per kind (`ROAD_REACH`): blades 0.24 m, plants 0.34 m,
+    props 1.35 m.
   - `out/qa/road_dist_check.py` decodes the map across the road at each view.
   - **New road maps need a reimport, not a rebuild.** `build-level` doesn't reimport
     `road_dist.png` or `road_fine.png`, and `rebuild-grass` trips the Vulkan bindless assert,
@@ -114,7 +218,7 @@ where the two differ. The old plans are in `.ai/archive/`, for history only.
   - M_Blade's "Road debug", "Road debug sample" and "Road debug uv" (0..1) colour the blades
     by the decoded distance, the raw texel and the UV. Raise `--post ev` about 4 so the colours
     don't clip in the sun.
-- **Blades** are `make_grass.py` meshes, imported by `rebuild-ground --rebuild-grass`.
+- **Blades** are `make_grass.py` meshes on `M_Blade`/`MI_Blade` (values in `oc_climb.BLADE_LOOK`), imported by `rebuild-ground --rebuild-grass`.
   - M_Blade colours them from their UVs alone. u is random per blade (1.0 for a seed head),
     and v runs from 0 at the root to 1 at the tip.
   - Its parameters: root and tip colour, drift tint, dry share, and wind.
@@ -131,7 +235,7 @@ where the two differ. The old plans are in `.ai/archive/`, for history only.
 - **Density** multiplies per mesh variant and again by `look --grass`. Instances grow as
   density times cull squared. The laptop editor dies of a GPUVM fault at high counts: that's a
   limit on building here, not on the world.
-- **Far canopy:** "Grass canopy start/span/share" on MI_ClimbGround tints the Grass layer's
+- **Far canopy:** "Grass canopy start/span/share" on `MI_WorldGround` (`MI_ClimbGround` on `L_Hero`) tints the Grass layer's
   ground toward the blades' colour past the cull.
 - **Packages build grass maps at runtime** (`grass.GrassMap.UseRuntimeGeneration=1` in
   DefaultEngine.ini, 4 Dec). The cook kept serialized maps for 1 tile in 5, and a cooked game
@@ -292,3 +396,11 @@ edges.
 - **Check for OOM kills before calling it a hang** (5 Dec): `oom_kill` in
   `/sys/fs/cgroup/memory.events` counts the kernel's kills in this container. The machine's
   other tenants (shared memory outside the container) can leave the game under 10 GB.
+
+## Storybook
+
+URL: https://claude.ai/artifact/UuLeEWcskoabDCuZceuLqb
+
+- Update it whenever the look changes: read it with the Artifact tool first, then republish to the same URL.
+- Carry only the last 3–4 iterations (current stills and changes at the top, then the two or three before it). Drop older ones entirely — no long history list.
+- Each version's stills go in a new `imgN/` folder; remove folders of dropped versions.
