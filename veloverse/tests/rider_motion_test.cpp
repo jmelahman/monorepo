@@ -90,9 +90,59 @@ static void Aerobars()
 	}
 }
 
+// Between the extension and the base bar the forearm goes over its rest's raised edge, not through
+// it: how deep any of the rest's hollow (bike/build_bike.py's arm_cup) comes into a round forearm.
+static void Crossing()
+{
+	constexpr double Arm = 2.6, Half = 4.2, Wall = 1.7;
+	for (int Fit = 0; Fit < Fits; ++Fit)
+	{
+		for (int Seat = 0; IsAero(Fit) && Seat < 2; ++Seat)
+		{
+			double Deep = -1e9;
+			for (int Step = 0; Step <= 200; ++Step)
+			{
+				const int Frame = Step * 7 % TakeFrames;
+				const FPose Was = Take(Fit, Seat ? 3 : 1, Frame);
+				FMotion M;
+				M.Time = 37.0 + Step;
+				M.Scale = 1.0;
+				M.Pedalling.X = 1.0;
+				M.Stand.Grip[0].Second.X = M.Stand.Grip[1].Second.X = 0.005 * Step;
+				FInput In;
+				In.Scale = 1.0;
+				In.Effort = 1.0;
+				In.Crank = 2.0 * Pi * Frame / TakeFrames;
+				FPose P = Was;
+				Solve(P, ContactsOf(Was), M.Offsets(In), 0.0, Seat ? AeroCockpitTune : AeroTune);
+				for (int S = 0; S < 2; ++S)
+				{
+					const FVec Elbow = P[S ? LowerArmR : LowerArmL].At, Fore = P[S ? HandR : HandL].At - Elbow;
+					for (double Along = -1.0; Along < 1.01; Along += 0.2)
+					{
+						const double Wide = Half * (1.0 - 0.3 * std::pow(std::abs(Along), 4.0));
+						for (double Out = -1.0; Out < 1.01; Out += 0.2)
+						{
+							const double Y = Wide * Out, Rise = Wall * (Y / Half) * (Y / Half);
+							const FVec At = PadAt + PadAlong * (PadHalf * Along) + FVec{-PadAlong.Z * Rise, Y, PadAlong.X * Rise};
+							const FVec Off = FVec{At.X, S ? At.Y : -At.Y, At.Z} - Elbow;
+							const double T = std::clamp(Dot(Off, Fore) / Dot(Fore, Fore), 0.0, 1.0);
+							Deep = std::max(Deep, Arm - Length(Off - Fore * T));
+						}
+					}
+				}
+			}
+			std::printf("-- %s, %s, between the grips\n", FitNames[Fit], Seat ? "over the bars" : "from outside");
+			// The rest gives 8 mm; the remainder is a brush of its edge as the hand leaves.
+			Check(Deep < 1.5, "forearms clear the rests' edges, cm deep", Deep);
+		}
+	}
+}
+
 int main()
 {
 	Aerobars();
+	Crossing();
 	// Every fit, effort, crank angle, steer, bend and Motion level at once, at moments all through
 	// the drifts: the hands and feet, and the joints.
 	for (int Fit = 0; Fit < Fits; ++Fit)

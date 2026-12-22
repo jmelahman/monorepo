@@ -388,8 +388,8 @@ struct FStand
 		if (In.bAero)
 		{
 			const bool bHands = bUp || Up() > 0.15;
-			Grip[1].Step(bHands ? 1.0 : 0.0, 0.6 * Seconds, Dt);
-			Grip[0].Step((bHands ? Grip[1].At() > 0.6 : Grip[1].At() > 0.4) ? 1.0 : 0.0, 0.6 * Seconds, Dt);
+			Grip[1].Step(bHands ? 1.0 : 0.0, 0.74 * Seconds, Dt);
+			Grip[0].Step((bHands ? Grip[1].At() > 0.6 : Grip[1].At() > 0.4) ? 1.0 : 0.0, 0.74 * Seconds, Dt);
 		}
 		else
 		{
@@ -716,6 +716,16 @@ inline FVec PalmOf(const FBone& Hand, bool bRight)
 {
 	return Hand.Rot * (bRight ? Palm : FVec{-Palm.X, Palm.Y, Palm.Z});
 }
+// On its way between the bars the forearm has to clear its arm rest's raised edge: the hand lifts by
+// HopLift, cm, and the elbow swings by HopSwing, degrees, most just after the hand leaves the
+// extension, and the hand crosses once that is under way. T goes from the extension (0) to the base
+// bar (1).
+inline constexpr double HopLift = 8.0, HopSwing = -65.0;
+inline double Hop(double T)
+{
+	const double X = std::pow(T, 0.34);
+	return 16.0 * X * X * (1.0 - X) * (1.0 - X);
+}
 // A hand part way from the extension (T 0) to the base bar (1): lifted clear, over, and down, the
 // fist turning about its palm from the one bar to the other.
 inline FBone Regrip(const FBone& Hand, bool bRight, double T, bool bOver = false)
@@ -725,8 +735,10 @@ inline FBone Regrip(const FBone& Hand, bool bRight, double T, bool bOver = false
 	const FVec Horn = Unit(Mirror(BaseBar.Along), {1.0, 0.0, 0.0});
 	const FRot Whole = Between(Unit(Mirror(Extension.Along), {1.0, 0.0, 0.0}), Horn);
 	const double Tip = bOver ? OverTip : 1.0, Roll = bOver ? (bRight ? OverRoll : -OverRoll) : 0.0;
+	const double Lift = HopLift * Hop(T);
+	T = std::pow(T, 1.4);
 	const FRot Turn = About(Horn, Roll * T * Rad) * Mix(FRot{}, Whole, Tip * T);
-	const FVec Fist = Lerp(From, To, T) + FVec{0.0, 0.0, 16.0 * T * T * (1.0 - T) * (1.0 - T) * 5.0};
+	const FVec Fist = Lerp(From, To, T) + FVec{0.0, 0.0, Lift};
 	return {Fist + Turn * (Hand.At - From), (Turn * Hand.Rot).Normal()};
 }
 
@@ -889,7 +901,7 @@ inline void Solve(FPose& P, const FContacts& Held, const FOffsets& O, double Ste
 			Joint = Root + Unit(Want - Root, {0.0, Side, 0.0}) * Bone;
 		}
 		Move(P, Collar, Between(Unit(P[Upper].At - Root, {0.0, Side, 0.0}), Unit(Joint - Root, {0.0, Side, 0.0})));
-		const double Out = std::clamp(O.Elbow[S] * Tune.Elbow, -12.0, 20.0) + (Tune.Swing + Tune.Hinge) * O.Base[S];
+		const double Out = std::clamp(O.Elbow[S] * Tune.Elbow, -12.0, 20.0) + (Tune.Swing + Tune.Hinge) * O.Base[S] + HopSwing * Hop(O.Base[S]);
 		const double Swivel = O.bActive ? -Side * Out : 0.0, Hinge = O.bActive ? Side * Tune.Hinge * O.Base[S] : 0.0;
 		PlaceLimb(P, Was, Upper, Hand, Swivel, Hinge);
 		if (Rests > 0.0)

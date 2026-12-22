@@ -365,7 +365,9 @@ hoods, 52 on a TT base bar), the heels 8 degrees higher and the bike rocking 6 t
 away from the pushing leg. The same solver keeps the hands and feet on the bike. On a TT bike one hand,
 then the other, goes to the base bar before the hips rise, and back after they are down. On the
 extensions and on the base bar's horns the palms face in; in the cockpit view the standing fist rolls
-partly palm down (`OverTip`, `OverRoll`), with the elbows out (`FTune::Swing` and `Hinge`). The fist turns about its own palm (`PalmOf`). Up takes
+partly palm down (`OverTip`, `OverRoll`), with the elbows out (`FTune::Swing` and `Hinge`). The fist turns
+about its own palm (`PalmOf`). Between the bars the hand lifts and the elbow swings (`Hop`) so the
+forearm goes over the arm rest's raised edge. Up takes
 about 1.5 turns of the pedals and down 1.75, both starting as a pedal comes over the top.
 
 The rider stands (`FStand`; powers are shares of FTP):
