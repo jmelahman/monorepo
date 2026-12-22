@@ -55,7 +55,6 @@ func TestInsightsTrendsBucketLandedTicketsAndCompareWindows(t *testing.T) {
 		if _, err := fs.Update(tk.Slug, "test", func(t *board.Ticket) error {
 			t.Notes = notes
 			t.History = []board.Event{
-				// Time waiting in Ready is not part of the cycle.
 				{At: at(-doingAgo - time.Hour), Kind: board.EventCreated, To: "Ready"},
 				{At: at(-doingAgo), Kind: board.EventMoved, From: "Ready", To: "Doing"},
 				{At: landedAt, Kind: board.EventMoved, From: "Review", To: "Done"},
@@ -66,8 +65,8 @@ func TestInsightsTrendsBucketLandedTicketsAndCompareWindows(t *testing.T) {
 		}
 		return landedAt
 	}
-	aLanded := landed("a", 27*time.Hour, 24*time.Hour, db.VerdictApproved)                       // cycle 3h, first pass
-	bLanded := landed("b", 5*time.Hour, time.Hour, db.VerdictChanges, db.VerdictApproved)        // cycle 4h, rework
+	aLanded := landed("a", 27*time.Hour, 24*time.Hour, db.VerdictApproved)                       // first pass
+	bLanded := landed("b", 5*time.Hour, time.Hour, db.VerdictChanges, db.VerdictApproved)        // rework
 	landed("c", 10*24*time.Hour+2*time.Hour, 10*24*time.Hour, db.VerdictApproved)                // previous 7d window
 	landed("d", 40*24*time.Hour+time.Hour, 40*24*time.Hour, db.VerdictError, db.VerdictApproved) // 90d window only
 
@@ -110,8 +109,8 @@ func TestInsightsTrendsBucketLandedTicketsAndCompareWindows(t *testing.T) {
 		t.Errorf("bucket for a = %+v, want a landed first-pass ticket", aDay)
 	}
 	bDay := byDay[bLanded.Format("2006-01-02")]
-	if bDay.ReviewedTickets < 1 || bDay.FirstPassTickets != bDay.ReviewedTickets-1 || bDay.CycleTickets < 1 || bDay.MedianCycleSeconds == nil {
-		t.Errorf("bucket for b = %+v, want one changes-needed ticket with a cycle time", bDay)
+	if bDay.ReviewedTickets < 1 || bDay.FirstPassTickets != bDay.ReviewedTickets-1 {
+		t.Errorf("bucket for b = %+v, want one changes-needed ticket", bDay)
 	}
 
 	cur, prev := tr.Current, tr.Previous
@@ -122,11 +121,8 @@ func TestInsightsTrendsBucketLandedTicketsAndCompareWindows(t *testing.T) {
 		cur.FirstPassTickets != got.Quality.FirstPassTickets {
 		t.Errorf("current = %+v disagrees with quality %+v", cur, got.Quality)
 	}
-	if cur.CycleTickets != 2 || cur.MedianCycleSeconds == nil || *cur.MedianCycleSeconds != 3.5*3600 {
-		t.Errorf("current cycle = %d / %v, want 2 / 3.5h", cur.CycleTickets, cur.MedianCycleSeconds)
-	}
-	if prev.LandedTickets != 1 || prev.FirstPassTickets != 1 || prev.MedianCycleSeconds == nil || *prev.MedianCycleSeconds != 2*3600 {
-		t.Errorf("previous = %+v, want ticket c: 1 landed first pass, 2h cycle", prev)
+	if prev.LandedTickets != 1 || prev.FirstPassTickets != 1 {
+		t.Errorf("previous = %+v, want ticket c: 1 landed first pass", prev)
 	}
 
 	long := getInsights(t, e, "hours=2160")

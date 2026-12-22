@@ -2,7 +2,13 @@
 // the data of its charts and quality table. Mirrors native/linux/src/ui/insights/view_model.rs;
 // both are tested against native/linux/tests/fixtures/insights-redesign.json so
 // ordering, colors, rounding and legend text stay identical.
-import type { InsightsModelQuality, InsightsQualityCounts, InsightsReport } from "@/api/insights";
+import type {
+  InsightsModelQuality,
+  InsightsQualityCounts,
+  InsightsReport,
+  InsightsTimeParts,
+  InsightsTimeSummary,
+} from "@/api/insights";
 
 const MIXED = "Mixed";
 const UNKNOWN = "Unknown";
@@ -73,9 +79,10 @@ function lowerIsBetter(p: number | undefined, n: number, good: number, bad: numb
 export function kpis(r: InsightsReport): Kpi[] {
   const t = r.throughput;
   const e = r.efficiency;
-  const cycle = t.median_doing_to_done_seconds ?? undefined;
+  const done = r.time.all;
+  const cycle = done.median_seconds ?? undefined;
   let cycleTone: Tone = "neutral";
-  if (cycle !== undefined && t.doing_to_done_tickets >= MIN_TONED_SAMPLE) {
+  if (cycle !== undefined && done.tickets >= MIN_TONED_SAMPLE) {
     if (cycle <= 1800) cycleTone = "good";
     else if (cycle > 3600) cycleTone = "bad";
   }
@@ -92,7 +99,7 @@ export function kpis(r: InsightsReport): Kpi[] {
     {
       label: "Doing → Done",
       value: cycle === undefined ? "—" : formatHumanDuration(cycle),
-      caption: `median · ${countWord(t.doing_to_done_tickets, "ticket", "tickets")}`,
+      caption: `median · ${countWord(done.tickets, "ticket", "tickets")}`,
       tone: cycleTone,
     },
     {
@@ -288,21 +295,100 @@ export function daily(r: InsightsReport): Daily {
   return { bucket: rec.bucket, columns };
 }
 
-export type Stage = { label: string; seconds: number | null; text: string };
+const TIME_PARTS = [
+  ["Working", "working_seconds"],
+  ["Queued for a job", "queued_seconds"],
+  ["Job running", "job_seconds"],
+  ["Waiting on user or limit", "waiting_seconds"],
+  ["Waiting for review", "review_seconds"],
+  ["Unknown", "unknown_seconds"],
+] as const satisfies readonly (readonly [string, keyof InsightsTimeParts])[];
 
-/** Independent stage medians; each has its own landed sample. */
-export function stages(r: InsightsReport): Stage[] {
-  const e = r.efficiency;
-  return (
-    [
-      ["Doing → Review", e.median_doing_to_review_seconds, e.doing_to_review_tickets],
-      ["Review → Done", e.median_review_to_done_seconds, e.review_to_done_tickets],
-    ] as const
-  ).map(([label, seconds, n]) => ({
+export type TimeShare = { label: string; percent: number; text: string };
+
+function durationText(seconds: number | null): string {
+  return seconds === null ? "—" : formatHumanDuration(seconds);
+}
+
+function shareText(s: InsightsTimeSummary, part: keyof InsightsTimeParts): string {
+  return percentText(percent(s.parts[part], s.total_seconds));
+}
+
+/** `now`, followed by the window before's value when there is one. */
+function withWas(now: string, was: string | null): string {
+  return was === null ? now : `${now} · was ${was}`;
+}
+
+/** Where all Doing → Done time went; none without a Done ticket. */
+export function timeShares(r: InsightsReport): TimeShare[] {
+  const { all, previous } = r.time;
+  if (all.tickets === 0) return [];
+  return TIME_PARTS.map(([label, part]) => ({
     label,
-    seconds: seconds ?? null,
-    text: `${seconds == null ? "—" : formatHumanDuration(seconds)} · ${countWord(n, "ticket", "tickets")}`,
+    percent: percent(all.parts[part], all.total_seconds) ?? 0,
+    text: withWas(shareText(all, part), previous.tickets > 0 ? shareText(previous, part) : null),
   }));
+}
+
+function mixText(entries: [string, number][]): string {
+  return entries.map(([name, n]) => `${name} ${n}`).join(", ");
+}
+
+/** Median working time, and the model and size mix behind the overall figures. */
+export function timeNotes(r: InsightsReport): string[] {
+  const { all, previous } = r.time;
+  if (all.tickets === 0) return [];
+  const was = previous.tickets > 0;
+  const models = (o: typeof all) => mixText(o.mix.map((m) => [m.model, m.tickets]));
+  const sizes = (o: typeof all) => mixText(o.sizes.map((s) => [s.size, s.tickets]));
+  const working = withWas(
+    durationText(all.median_working_seconds),
+    was ? durationText(previous.median_working_seconds) : null,
+  );
+  return [
+    `Median working ${working} (${all.working_tickets} of ${countWord(all.tickets, "ticket", "tickets")} timed)`,
+    `Models: ${withWas(models(all), was ? models(previous) : null)}`,
+    `Sizes: ${withWas(sizes(all), was ? sizes(previous) : null)}`,
+  ];
+}
+
+/** The time table's columns: header and what it means. */
+export const TIME_COLUMNS = [
+  ["Board", "Board"],
+  ["Model", "The model that did the work"],
+  ["Size", "The ticket's latest estimate"],
+  ["Tickets", "Tickets done in the window"],
+  ["Doing → Done", "Median time from Doing to Done"],
+  ["Working", "Median time in worker turns, over tickets that recorded them all"],
+  ["Queued", "Share of the group's time spent with a job queued"],
+] as const;
+
+export type TimeTable = { rows: { key: string; cells: string[] }[]; note: string };
+
+/** Like compared with like: one row per board, model and size. */
+export function timeTable(r: InsightsReport): TimeTable | null {
+  const t = r.time;
+  if (t.all.tickets === 0) return null;
+  const rows = t.groups.map((g) => {
+    const value = (text: (s: InsightsTimeSummary) => string) =>
+      withWas(text(g), g.previous ? text(g.previous) : null);
+    return {
+      key: `${g.board_id}/${g.model}/${g.size}`,
+      cells: [
+        g.board,
+        g.model,
+        g.size,
+        value((s) => String(s.tickets)),
+        value((s) => durationText(s.median_seconds)),
+        value((s) => durationText(s.median_working_seconds)),
+        value((s) => shareText(s, "queued_seconds")),
+      ],
+    };
+  });
+  return {
+    rows,
+    note: `Not in a group: ${t.hidden_tickets} in groups under ${t.min_group_tickets}, ${t.unsized_tickets} unsized, ${t.unknown_model_tickets} of unknown model, ${t.mixed_model_tickets} of several models.`,
+  };
 }
 
 export type Quota = {

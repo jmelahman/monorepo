@@ -26,8 +26,6 @@
       },
       "landed_commits": 40,
       "landed_commits_per_day": {},
-      "doing_to_done_tickets": 24,
-      "median_doing_to_done_seconds": 1680,
       "done_breakdown": [
         {
           "day_utc": "2026-12-10",
@@ -141,10 +139,6 @@
     "efficiency": {
       "landed_tickets": 37,
       "timeout_tickets": 2,
-      "median_doing_to_review_seconds": 600,
-      "doing_to_review_tickets": 33,
-      "median_review_to_done_seconds": 360,
-      "review_to_done_tickets": 31,
       "exceptions": []
     },
     "trends": {
@@ -315,6 +309,135 @@
           "reviewers": []
         }
       ]
+    },
+    "time": {
+      "min_group_tickets": 5,
+      "all": {
+        "tickets": 24,
+        "median_seconds": 1680,
+        "working_tickets": 9,
+        "median_working_seconds": 720,
+        "total_seconds": 40000,
+        "parts": {
+          "working_seconds": 12000,
+          "queued_seconds": 6000,
+          "job_seconds": 4000,
+          "waiting_seconds": 2000,
+          "review_seconds": 8000,
+          "unknown_seconds": 8000
+        },
+        "mix": [
+          {
+            "model": "model-a",
+            "tickets": 18
+          },
+          {
+            "model": "unknown",
+            "tickets": 6
+          }
+        ],
+        "sizes": [
+          {
+            "size": "S",
+            "tickets": 10
+          },
+          {
+            "size": "M",
+            "tickets": 12
+          },
+          {
+            "size": "unsized",
+            "tickets": 2
+          }
+        ]
+      },
+      "previous": {
+        "tickets": 20,
+        "median_seconds": 1200,
+        "working_tickets": 8,
+        "median_working_seconds": 660,
+        "total_seconds": 20000,
+        "parts": {
+          "working_seconds": 10000,
+          "queued_seconds": 1000,
+          "job_seconds": 4000,
+          "waiting_seconds": 1000,
+          "review_seconds": 2000,
+          "unknown_seconds": 2000
+        },
+        "mix": [
+          {
+            "model": "model-a",
+            "tickets": 20
+          }
+        ],
+        "sizes": [
+          {
+            "size": "S",
+            "tickets": 20
+          }
+        ]
+      },
+      "groups": [
+        {
+          "board_id": 1,
+          "board": "main",
+          "model": "model-a",
+          "size": "M",
+          "tickets": 8,
+          "median_seconds": 2700,
+          "working_tickets": 6,
+          "median_working_seconds": 840,
+          "total_seconds": 10000,
+          "parts": {
+            "working_seconds": 3000,
+            "queued_seconds": 3000,
+            "job_seconds": 1000,
+            "waiting_seconds": 0,
+            "review_seconds": 1000,
+            "unknown_seconds": 2000
+          },
+          "previous": {
+            "tickets": 6,
+            "median_seconds": 1200,
+            "working_tickets": 6,
+            "median_working_seconds": 780,
+            "total_seconds": 5000,
+            "parts": {
+              "working_seconds": 3000,
+              "queued_seconds": 500,
+              "job_seconds": 1000,
+              "waiting_seconds": 0,
+              "review_seconds": 500,
+              "unknown_seconds": 0
+            }
+          }
+        },
+        {
+          "board_id": 1,
+          "board": "main",
+          "model": "model-a",
+          "size": "S",
+          "tickets": 6,
+          "median_seconds": 900,
+          "working_tickets": 0,
+          "median_working_seconds": null,
+          "total_seconds": 4000,
+          "parts": {
+            "working_seconds": 0,
+            "queued_seconds": 0,
+            "job_seconds": 600,
+            "waiting_seconds": 0,
+            "review_seconds": 200,
+            "unknown_seconds": 3200
+          },
+          "previous": null
+        }
+      ],
+      "hidden_tickets": 4,
+      "unsized_tickets": 2,
+      "unknown_model_tickets": 6,
+      "mixed_model_tickets": 0
     }
   },
   "expected": {
@@ -503,18 +626,75 @@
         }
       ]
     },
-    "stages": [
-      {
-        "label": "Doing → Review",
-        "seconds": 600.0,
-        "text": "10m · 33 tickets"
-      },
-      {
-        "label": "Review → Done",
-        "seconds": 360.0,
-        "text": "6m · 31 tickets"
-      }
-    ],
+    "time": {
+      "shares": [
+        {
+          "label": "Working",
+          "percent": 30,
+          "text": "30% · was 50%"
+        },
+        {
+          "label": "Queued for a job",
+          "percent": 15,
+          "text": "15% · was 5%"
+        },
+        {
+          "label": "Job running",
+          "percent": 10,
+          "text": "10% · was 20%"
+        },
+        {
+          "label": "Waiting on user or limit",
+          "percent": 5,
+          "text": "5% · was 5%"
+        },
+        {
+          "label": "Waiting for review",
+          "percent": 20,
+          "text": "20% · was 10%"
+        },
+        {
+          "label": "Unknown",
+          "percent": 20,
+          "text": "20% · was 10%"
+        }
+      ],
+      "notes": [
+        "Median working 12m · was 11m (9 of 24 tickets timed)",
+        "Models: model-a 18, unknown 6 · was model-a 20",
+        "Sizes: S 10, M 12, unsized 2 · was S 20"
+      ],
+      "columns": [
+        "Board",
+        "Model",
+        "Size",
+        "Tickets",
+        "Doing → Done",
+        "Working",
+        "Queued"
+      ],
+      "rows": [
+        [
+          "main",
+          "model-a",
+          "M",
+          "8 · was 6",
+          "45m · was 20m",
+          "14m · was 13m",
+          "30% · was 10%"
+        ],
+        [
+          "main",
+          "model-a",
+          "S",
+          "6",
+          "15m",
+          "—",
+          "0%"
+        ]
+      ],
+      "note": "Not in a group: 4 in groups under 5, 2 unsized, 6 of unknown model, 0 of several models."
+    },
     "quota": [
       {
         "label": "Claude",

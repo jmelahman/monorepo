@@ -1,7 +1,6 @@
 package api
 
 import (
-	"strings"
 	"time"
 
 	"github.com/jmelahman/kanban/internal/board"
@@ -23,27 +22,20 @@ type InsightsTrendBucket struct {
 	LandedTickets int    `json:"landed_tickets"`
 	// ReviewedTickets had at least one review verdict before landing, and
 	// FirstPassTickets of them were never sent back.
-	ReviewedTickets    int      `json:"reviewed_tickets"`
-	FirstPassTickets   int      `json:"first_pass_tickets"`
-	DoneTickets        int      `json:"done_tickets"`
-	LandedCommits      int      `json:"landed_commits"`
-	WorkerSeconds      int64    `json:"worker_seconds"`
-	CycleTickets       int      `json:"cycle_tickets"`
-	MedianCycleSeconds *float64 `json:"median_cycle_seconds,omitempty"`
+	ReviewedTickets  int   `json:"reviewed_tickets"`
+	FirstPassTickets int   `json:"first_pass_tickets"`
+	DoneTickets      int   `json:"done_tickets"`
+	LandedCommits    int   `json:"landed_commits"`
+	WorkerSeconds    int64 `json:"worker_seconds"`
 }
 
 // InsightsTrendTotals sums the landed-ticket trend metrics over one window.
-// Cycle time is Doing → Done for each landed ticket: from its first entry
-// into Doing (since any earlier Done) up to the Done move that followed its
-// landing.
 type InsightsTrendTotals struct {
 	LandedTickets int `json:"landed_tickets"`
 	// ReviewedTickets had at least one review verdict before landing, and
 	// FirstPassTickets of them were never sent back.
-	ReviewedTickets    int      `json:"reviewed_tickets"`
-	FirstPassTickets   int      `json:"first_pass_tickets"`
-	CycleTickets       int      `json:"cycle_tickets"`
-	MedianCycleSeconds *float64 `json:"median_cycle_seconds,omitempty"`
+	ReviewedTickets  int `json:"reviewed_tickets"`
+	FirstPassTickets int `json:"first_pass_tickets"`
 }
 
 // InsightsTrends is the trends section of GET /api/insights: the window's
@@ -60,8 +52,6 @@ type InsightsTrends struct {
 type trendTicket struct {
 	landedAt time.Time
 	review   reviewOutcome
-	cycle    time.Duration
-	hasCycle bool
 }
 
 // aggregateTrends fills resp.Trends from the board files already loaded for
@@ -108,8 +98,6 @@ func aggregateTrends(resp *InsightsResponse, files []insightsFileBoard, verdicts
 	}
 
 	prevSince := since.Add(-time.Duration(hours) * time.Hour)
-	cycles := make([][]time.Duration, len(buckets))
-	var current, previous []time.Duration
 	for _, fb := range files {
 		for _, t := range fb.tickets {
 			key := db.TicketKey{BoardID: fb.id, Slug: t.Slug}
@@ -117,25 +105,13 @@ func aggregateTrends(resp *InsightsResponse, files []insightsFileBoard, verdicts
 				i := bucketOf(tt.landedAt)
 				addTrendTicket(&buckets[i].LandedTickets, &buckets[i].ReviewedTickets, &buckets[i].FirstPassTickets, tt)
 				addTrendTicket(&resp.Trends.Current.LandedTickets, &resp.Trends.Current.ReviewedTickets, &resp.Trends.Current.FirstPassTickets, tt)
-				if tt.hasCycle {
-					cycles[i] = append(cycles[i], tt.cycle)
-					current = append(current, tt.cycle)
-				}
 			}
 			if tt, ok := landedTrendTicket(t, verdicts[key], prevSince, since); ok {
 				p := &resp.Trends.Previous
 				addTrendTicket(&p.LandedTickets, &p.ReviewedTickets, &p.FirstPassTickets, tt)
-				if tt.hasCycle {
-					previous = append(previous, tt.cycle)
-				}
 			}
 		}
 	}
-	for i := range buckets {
-		buckets[i].CycleTickets, buckets[i].MedianCycleSeconds = medianSeconds(cycles[i])
-	}
-	resp.Trends.Current.CycleTickets, resp.Trends.Current.MedianCycleSeconds = medianSeconds(current)
-	resp.Trends.Previous.CycleTickets, resp.Trends.Previous.MedianCycleSeconds = medianSeconds(previous)
 	resp.Trends.Buckets = buckets
 }
 
@@ -149,54 +125,21 @@ func addTrendTicket(landed, reviewed, firstPass *int, tt trendTicket) {
 	}
 }
 
-func medianSeconds(ds []time.Duration) (int, *float64) {
+func medianSeconds(ds []time.Duration) *float64 {
 	if len(ds) == 0 {
-		return 0, nil
+		return nil
 	}
 	v := medianDuration(ds).Seconds()
-	return len(ds), &v
+	return &v
 }
 
 // landedTrendTicket reports a ticket whose latest landing note at or before
-// until falls in [since, until], with the review outcome and cycle time the
-// efficiency cohort would give it (efficiencyCohort, fillEfficiencyLatencies).
-// It scans notes and history in place rather than sorting copies of them.
+// until falls in [since, until], with the review outcome the efficiency cohort
+// would give it (efficiencyCohort).
 func landedTrendTicket(t board.Ticket, verdicts []db.Verdict, since, until time.Time) (trendTicket, bool) {
 	landedAt, ok := latestLandingTime(t.Notes, until)
 	if !ok || landedAt.Before(since) {
 		return trendTicket{}, false
 	}
-	tt := trendTicket{landedAt: landedAt, review: reviewOutcomeAt(verdicts, landedAt)}
-
-	// Landing records its note just before the Done move, so the landing's
-	// Done is the first one at or after the note.
-	var doneAt time.Time
-	for _, ev := range t.History {
-		if ev.Kind == board.EventMoved && strings.EqualFold(ev.To, "Done") && !ev.At.Before(landedAt) &&
-			(doneAt.IsZero() || ev.At.Before(doneAt)) {
-			doneAt = ev.At
-		}
-	}
-	if doneAt.IsZero() {
-		return tt, true
-	}
-	// The cycle starts at the first entry into Doing since any earlier Done
-	// (a reopened ticket starts a new cycle).
-	var prevDone time.Time
-	for _, ev := range t.History {
-		if ev.Kind == board.EventMoved && strings.EqualFold(ev.To, "Done") && ev.At.Before(doneAt) && ev.At.After(prevDone) {
-			prevDone = ev.At
-		}
-	}
-	var doingAt time.Time
-	for _, ev := range t.History {
-		if (ev.Kind == board.EventMoved || ev.Kind == board.EventCreated) && strings.EqualFold(ev.To, "Doing") &&
-			!ev.At.After(doneAt) && ev.At.After(prevDone) && (doingAt.IsZero() || ev.At.Before(doingAt)) {
-			doingAt = ev.At
-		}
-	}
-	if !doingAt.IsZero() {
-		tt.cycle, tt.hasCycle = doneAt.Sub(doingAt), true
-	}
-	return tt, true
+	return trendTicket{landedAt: landedAt, review: reviewOutcomeAt(verdicts, landedAt)}, true
 }

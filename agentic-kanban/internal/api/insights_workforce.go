@@ -51,10 +51,10 @@ type workInterval struct {
 	start, end time.Time
 }
 
-// doingIntervals returns the spans a ticket sat in Doing, from each entry
-// into Doing to the next move out of it. Re-entering Doing while already
-// there does not restart the span, and the spans never overlap.
-func doingIntervals(history []board.Event) []workInterval {
+// columnIntervals returns the spans a ticket sat in column, from each entry
+// into it to the next move out. Re-entering it while already there does not
+// restart the span, and the spans never overlap.
+func columnIntervals(history []board.Event, column string) []workInterval {
 	events := append([]board.Event(nil), history...)
 	slices.SortStableFunc(events, func(a, b board.Event) int { return a.At.Compare(b.At) })
 	var out []workInterval
@@ -63,7 +63,7 @@ func doingIntervals(history []board.Event) []workInterval {
 		if ev.Kind != board.EventMoved && ev.Kind != board.EventCreated {
 			continue
 		}
-		if strings.EqualFold(ev.To, "Doing") {
+		if strings.EqualFold(ev.To, column) {
 			if open.IsZero() {
 				open = ev.At
 			}
@@ -182,7 +182,7 @@ func (h *handlers) aggregateWorkforce(ctx context.Context, resp *InsightsRespons
 				}
 				var doing []workInterval
 				if history, ok := histories[sessionsByBoard[b.ID][i].TicketSlug]; ok {
-					doing = doingIntervals(history)
+					doing = columnIntervals(history, "Doing")
 					if doing == nil {
 						doing = []workInterval{}
 					}

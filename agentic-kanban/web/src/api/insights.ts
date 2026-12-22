@@ -18,6 +18,52 @@ type InsightsHarnessSpend = {
 
 type InsightsTrendBucket = { start: string; days: number; done_tickets: number };
 
+/** Doing → Done seconds, every one of them in exactly one part. */
+export type InsightsTimeParts = {
+  working_seconds: number;
+  queued_seconds: number;
+  job_seconds: number;
+  /** Waiting for the user's answer or a harness limit. */
+  waiting_seconds: number;
+  review_seconds: number;
+  unknown_seconds: number;
+};
+
+export type InsightsTimeSummary = {
+  tickets: number;
+  median_seconds: number | null;
+  /** Tickets whose every work attempt recorded turns. */
+  working_tickets: number;
+  median_working_seconds: number | null;
+  total_seconds: number;
+  parts: InsightsTimeParts;
+};
+
+type InsightsTimeOverall = InsightsTimeSummary & {
+  mix: { model: string; tickets: number }[];
+  sizes: { size: string; tickets: number }[];
+};
+
+export type InsightsTimeGroup = InsightsTimeSummary & {
+  board_id: number;
+  board: string;
+  model: string;
+  size: string;
+  /** The same group in the window before. */
+  previous: InsightsTimeSummary | null;
+};
+
+type InsightsTime = {
+  min_group_tickets: number;
+  all: InsightsTimeOverall;
+  previous: InsightsTimeOverall;
+  groups: InsightsTimeGroup[];
+  hidden_tickets: number;
+  unsized_tickets: number;
+  unknown_model_tickets: number;
+  mixed_model_tickets: number;
+};
+
 /** Quality figures of a group of landed tickets. */
 export type InsightsQualityCounts = {
   landed_tickets: number;
@@ -57,8 +103,6 @@ export type InsightsReport = {
   throughput: {
     done_tickets: number;
     done_tickets_per_day: Record<string, number>;
-    doing_to_done_tickets: number;
-    median_doing_to_done_seconds?: number | null;
     done_breakdown: InsightsDoneBreakdownRow[];
   };
   spend: { harnesses: InsightsHarnessSpend[] };
@@ -66,11 +110,8 @@ export type InsightsReport = {
   efficiency: {
     landed_tickets: number;
     timeout_tickets: number;
-    median_doing_to_review_seconds?: number | null;
-    doing_to_review_tickets: number;
-    median_review_to_done_seconds?: number | null;
-    review_to_done_tickets: number;
   };
+  time: InsightsTime;
   trends: { bucket: string; buckets: InsightsTrendBucket[] };
 };
 
@@ -93,6 +134,49 @@ function normalizeCounts(raw: Partial<InsightsQualityCounts>): InsightsQualityCo
   };
 }
 
+function normalizeSummary(raw: Partial<InsightsTimeSummary>): InsightsTimeSummary {
+  const p: Partial<InsightsTimeParts> = raw.parts ?? {};
+  return {
+    tickets: raw.tickets ?? 0,
+    median_seconds: raw.median_seconds ?? null,
+    working_tickets: raw.working_tickets ?? 0,
+    median_working_seconds: raw.median_working_seconds ?? null,
+    total_seconds: raw.total_seconds ?? 0,
+    parts: {
+      working_seconds: p.working_seconds ?? 0,
+      queued_seconds: p.queued_seconds ?? 0,
+      job_seconds: p.job_seconds ?? 0,
+      waiting_seconds: p.waiting_seconds ?? 0,
+      review_seconds: p.review_seconds ?? 0,
+      unknown_seconds: p.unknown_seconds ?? 0,
+    },
+  };
+}
+
+function normalizeOverall(raw: Partial<InsightsTimeOverall>): InsightsTimeOverall {
+  return { ...normalizeSummary(raw), mix: raw.mix ?? [], sizes: raw.sizes ?? [] };
+}
+
+function normalizeTime(raw: Partial<InsightsTime>): InsightsTime {
+  return {
+    min_group_tickets: raw.min_group_tickets ?? 5,
+    all: normalizeOverall(raw.all ?? {}),
+    previous: normalizeOverall(raw.previous ?? {}),
+    groups: (raw.groups ?? []).map((g) => ({
+      ...normalizeSummary(g),
+      board_id: g.board_id,
+      board: g.board ?? "",
+      model: g.model,
+      size: g.size,
+      previous: g.previous ? normalizeSummary(g.previous) : null,
+    })),
+    hidden_tickets: raw.hidden_tickets ?? 0,
+    unsized_tickets: raw.unsized_tickets ?? 0,
+    unknown_model_tickets: raw.unknown_model_tickets ?? 0,
+    mixed_model_tickets: raw.mixed_model_tickets ?? 0,
+  };
+}
+
 export function normalizeInsights(raw: unknown): InsightsReport {
   const r = (raw ?? {}) as Loose;
   const t = r.throughput ?? {};
@@ -103,8 +187,6 @@ export function normalizeInsights(raw: unknown): InsightsReport {
     throughput: {
       done_tickets: t.done_tickets ?? 0,
       done_tickets_per_day: t.done_tickets_per_day ?? {},
-      doing_to_done_tickets: t.doing_to_done_tickets ?? 0,
-      median_doing_to_done_seconds: t.median_doing_to_done_seconds ?? null,
       done_breakdown: t.done_breakdown ?? [],
     },
     spend: { harnesses: r.spend?.harnesses ?? [] },
@@ -121,11 +203,8 @@ export function normalizeInsights(raw: unknown): InsightsReport {
     efficiency: {
       landed_tickets: e.landed_tickets ?? 0,
       timeout_tickets: e.timeout_tickets ?? 0,
-      median_doing_to_review_seconds: e.median_doing_to_review_seconds ?? null,
-      doing_to_review_tickets: e.doing_to_review_tickets ?? 0,
-      median_review_to_done_seconds: e.median_review_to_done_seconds ?? null,
-      review_to_done_tickets: e.review_to_done_tickets ?? 0,
     },
+    time: normalizeTime(r.time ?? {}),
     trends: {
       bucket: r.trends?.bucket ?? "",
       buckets: (r.trends?.buckets ?? []).map((b) => ({

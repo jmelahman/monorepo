@@ -12,7 +12,6 @@ import (
 )
 
 func aggregateThroughput(resp *InsightsResponse, files []insightsFileBoard, hours int, since, now time.Time) []doneEvent {
-	var ages []time.Duration
 	var events []doneEvent
 	done := map[string]int{}
 	landed := map[string]int{}
@@ -20,7 +19,6 @@ func aggregateThroughput(resp *InsightsResponse, files []insightsFileBoard, hour
 
 	for _, fb := range files {
 		for _, t := range fb.tickets {
-			var doingAt time.Time
 			doneRecorded := false
 			harnesses := map[string]bool{}
 			for _, ev := range t.History {
@@ -29,14 +27,7 @@ func aggregateThroughput(resp *InsightsResponse, files []insightsFileBoard, hour
 					if h := strings.TrimSpace(ev.Harness); h != "" {
 						harnesses[h] = true
 					}
-				case (ev.Kind == board.EventMoved || ev.Kind == board.EventCreated) && strings.EqualFold(ev.To, "Doing"):
-					if doingAt.IsZero() {
-						doingAt = ev.At
-					}
 				case ev.Kind == board.EventMoved && strings.EqualFold(ev.To, "Done"):
-					startedAt := doingAt
-					// Work after a Done move (a reopened ticket) starts a new cycle.
-					doingAt = time.Time{}
 					if doneRecorded || !inWindow(ev.At, since, now) {
 						continue
 					}
@@ -47,9 +38,6 @@ func aggregateThroughput(resp *InsightsResponse, files []insightsFileBoard, hour
 					resp.Throughput.DoneTickets++
 					done[ev.At.UTC().Format("2006-01-02")]++
 					events = append(events, doneEvent{boardID: fb.id, slug: t.Slug, at: ev.At, harness: breakdownIdentity(harnesses)})
-					if !startedAt.IsZero() && !ev.At.Before(startedAt) {
-						ages = append(ages, ev.At.Sub(startedAt))
-					}
 				}
 			}
 			for _, n := range t.Notes {
@@ -80,11 +68,6 @@ func aggregateThroughput(resp *InsightsResponse, files []insightsFileBoard, hour
 	}
 	maps.Copy(resp.Throughput.DoneTicketsPerDay, done)
 	maps.Copy(resp.Throughput.LandedCommitsPerDay, landed)
-	resp.Throughput.DoingToDoneTickets = len(ages)
-	if len(ages) > 0 {
-		median := medianDuration(ages).Seconds()
-		resp.Throughput.MedianDoingToDoneSeconds = &median
-	}
 	return events
 }
 
@@ -123,18 +106,14 @@ func parseAutoReviewNote(text string) (autoReviewNote, bool) {
 }
 
 type efficiencyTicket struct {
-	slug             string
-	boardID          int64
-	landedAt         time.Time
-	firstDispatch    time.Time
-	dispatchHarness  string
-	mixedHarness     bool
-	timeout          bool
-	review           reviewOutcome
-	doingToReview    time.Duration
-	hasDoingToReview bool
-	reviewToDone     time.Duration
-	hasReviewToDone  bool
+	slug            string
+	boardID         int64
+	landedAt        time.Time
+	firstDispatch   time.Time
+	dispatchHarness string
+	mixedHarness    bool
+	timeout         bool
+	review          reviewOutcome
 }
 
 // latestLandingTime returns the most recent landing note at or before until.
@@ -153,55 +132,26 @@ func latestLandingTime(notes []board.Note, until time.Time) (time.Time, bool) {
 	return latest, ok
 }
 
-func fillEfficiencyLatencies(et *efficiencyTicket, history []board.Event, landedAt time.Time) {
+// fillDispatch records the harness a landed ticket was dispatched to, up to
+// its landing.
+func fillDispatch(et *efficiencyTicket, history []board.Event, landedAt time.Time) {
 	events := append([]board.Event(nil), history...)
 	slices.SortFunc(events, func(a, b board.Event) int { return a.At.Compare(b.At) })
-	// Landing records its note before moving the ticket to Done (internal/api/land.go),
-	// and board timestamps are whole seconds, so the matching Done event can land
-	// just after the landing note. Include the first Done event at or after the
-	// landing note as the transition associated with this landing.
-	cutoff := landedAt
 	for _, ev := range events {
-		if ev.Kind == board.EventMoved && strings.EqualFold(ev.To, "Done") && !ev.At.Before(landedAt) {
-			cutoff = ev.At
-			break
-		}
-	}
-	var lastDoing, lastReview time.Time
-	hasDoing, hasReview := false, false
-	for _, ev := range events {
-		if ev.At.After(cutoff) {
-			break
-		}
-		if ev.Kind == board.EventDispatched && !ev.At.After(landedAt) {
-			if et.firstDispatch.IsZero() {
-				et.firstDispatch, et.dispatchHarness = ev.At, ev.Harness
-			} else if ev.Harness != et.dispatchHarness {
-				et.mixedHarness = true
-			}
-		}
-		if ev.Kind != board.EventMoved && ev.Kind != board.EventCreated {
+		if ev.Kind != board.EventDispatched || ev.At.After(landedAt) {
 			continue
 		}
-		switch {
-		case strings.EqualFold(ev.To, "Doing"):
-			lastDoing, hasDoing = ev.At, true
-		case strings.EqualFold(ev.To, "Review"):
-			if hasDoing && !et.hasDoingToReview && !ev.At.Before(lastDoing) {
-				et.doingToReview, et.hasDoingToReview = ev.At.Sub(lastDoing), true
-			}
-			lastReview, hasReview = ev.At, true
-		case strings.EqualFold(ev.To, "Done"):
-			if hasReview && !ev.At.Before(lastReview) {
-				et.reviewToDone, et.hasReviewToDone = ev.At.Sub(lastReview), true
-			}
+		if et.firstDispatch.IsZero() {
+			et.firstDispatch, et.dispatchHarness = ev.At, ev.Harness
+		} else if ev.Harness != et.dispatchHarness {
+			et.mixedHarness = true
 		}
 	}
 }
 
 // efficiencyCohort collects the landed tickets in [since, until]. A ticket's
 // landing note places it in the cohort; its review outcome comes from the
-// verdicts up to that landing, its latencies from its history.
+// verdicts up to that landing, its dispatch from its history.
 func efficiencyCohort(files []insightsFileBoard, verdicts map[db.TicketKey][]db.Verdict, since, until time.Time) []efficiencyTicket {
 	var out []efficiencyTicket
 	for _, fb := range files {
@@ -217,7 +167,7 @@ func efficiencyCohort(files []insightsFileBoard, verdicts map[db.TicketKey][]db.
 					et.timeout = true
 				}
 			}
-			fillEfficiencyLatencies(&et, t.History, landedAt)
+			fillDispatch(&et, t.History, landedAt)
 			out = append(out, et)
 		}
 	}
@@ -233,16 +183,9 @@ func summarizeEfficiency(tickets []efficiencyTicket) InsightsEfficiency {
 		LandedTickets: len(tickets),
 		Exceptions:    []InsightsEfficiencyException{},
 	}
-	var doingToReview, reviewToDone []time.Duration
 	for _, t := range tickets {
 		if t.timeout {
 			e.TimeoutTickets++
-		}
-		if t.hasDoingToReview {
-			doingToReview = append(doingToReview, t.doingToReview)
-		}
-		if t.hasReviewToDone {
-			reviewToDone = append(reviewToDone, t.reviewToDone)
 		}
 	}
 	if e.LandedTickets > 0 {
@@ -250,23 +193,12 @@ func summarizeEfficiency(tickets []efficiencyTicket) InsightsEfficiency {
 		timeoutRate := float64(e.TimeoutTickets) / n
 		e.TimeoutRate = &timeoutRate
 	}
-	if len(doingToReview) > 0 {
-		v := medianDuration(doingToReview).Seconds()
-		e.MedianDoingToReviewSeconds = &v
-		e.DoingToReviewTickets = len(doingToReview)
-	}
-	if len(reviewToDone) > 0 {
-		v := medianDuration(reviewToDone).Seconds()
-		e.MedianReviewToDoneSeconds = &v
-		e.ReviewToDoneTickets = len(reviewToDone)
-	}
 	return e
 }
 
 const (
-	efficiencyExceptionMinSample     = 10
-	efficiencyRateDeltaThreshold     = 0.10
-	efficiencyRelativeDeltaThreshold = 0.25
+	efficiencyExceptionMinSample = 10
+	efficiencyRateDeltaThreshold = 0.10
 )
 
 func efficiencySlugs(tickets []efficiencyTicket, pred func(efficiencyTicket) bool) []string {
@@ -288,13 +220,6 @@ func reviewedTickets(tickets []efficiencyTicket) []efficiencyTicket {
 		}
 	}
 	return out
-}
-
-func efficiencyRelativeChange(current, baseline float64) bool {
-	if baseline == 0 {
-		return current != 0
-	}
-	return math.Abs(current-baseline)/math.Abs(baseline) >= efficiencyRelativeDeltaThreshold-1e-9
 }
 
 func efficiencyExceptions(current, baseline []efficiencyTicket) []InsightsEfficiencyException {
@@ -336,41 +261,6 @@ func efficiencyExceptions(current, baseline []efficiencyTicket) []InsightsEffici
 		func(t efficiencyTicket) bool { return t.review.firstPass() },
 		func(t efficiencyTicket) bool { return !t.review.firstPass() })
 
-	addDuration := func(metric string, get func(efficiencyTicket) (time.Duration, bool)) {
-		var curDur, baseDur []time.Duration
-		var curSlugs []string
-		for _, t := range current {
-			if d, ok := get(t); ok {
-				curDur = append(curDur, d)
-				curSlugs = append(curSlugs, t.slug)
-			}
-		}
-		for _, t := range baseline {
-			if d, ok := get(t); ok {
-				baseDur = append(baseDur, d)
-			}
-		}
-		if len(curDur) < efficiencyExceptionMinSample || len(baseDur) < efficiencyExceptionMinSample {
-			return
-		}
-		cur := medianDuration(curDur).Seconds()
-		base := medianDuration(baseDur).Seconds()
-		if !efficiencyRelativeChange(cur, base) {
-			return
-		}
-		slices.Sort(curSlugs)
-		out = append(out, InsightsEfficiencyException{
-			Metric:      metric,
-			Current:     cur,
-			Baseline:    base,
-			Delta:       cur - base,
-			CurrentN:    len(curDur),
-			BaselineN:   len(baseDur),
-			TicketSlugs: curSlugs,
-		})
-	}
-	addDuration("doing_to_review_seconds", func(t efficiencyTicket) (time.Duration, bool) { return t.doingToReview, t.hasDoingToReview })
-	addDuration("review_to_done_seconds", func(t efficiencyTicket) (time.Duration, bool) { return t.reviewToDone, t.hasReviewToDone })
 	return out
 }
 

@@ -107,10 +107,10 @@ func TestSessionWorkerSecondsSplitsAtUtcMidnight(t *testing.T) {
 	}
 }
 
-func TestDoingIntervals(t *testing.T) {
+func TestColumnIntervals(t *testing.T) {
 	base := time.Date(2026, 12, 17, 0, 0, 0, 0, time.UTC)
 	at := func(m int) time.Time { return base.Add(time.Duration(m) * time.Minute) }
-	got := doingIntervals([]board.Event{
+	got := columnIntervals([]board.Event{
 		// Out of order on purpose: history is sorted before use.
 		{At: at(30), Kind: board.EventMoved, From: "Doing", To: "Review"},
 		{At: at(0), Kind: board.EventCreated, To: "Ready"},
@@ -120,13 +120,13 @@ func TestDoingIntervals(t *testing.T) {
 		{At: at(40), Kind: board.EventMoved, From: "Review", To: "Doing"},
 		{At: at(50), Kind: board.EventMoved, From: "Doing", To: "Done"},
 		{At: at(60), Kind: board.EventMoved, From: "Done", To: "Doing"},
-	})
+	}, "Doing")
 	want := []workInterval{{at(10), at(30)}, {at(40), at(50)}, {start: at(60)}}
 	if !slices.Equal(got, want) {
-		t.Fatalf("doingIntervals = %v, want %v", got, want)
+		t.Fatalf("columnIntervals = %v, want %v", got, want)
 	}
-	if got := doingIntervals([]board.Event{{At: at(0), Kind: board.EventCreated, To: "Done"}}); got != nil {
-		t.Fatalf("doingIntervals without Doing = %v, want nil", got)
+	if got := columnIntervals([]board.Event{{At: at(0), Kind: board.EventCreated, To: "Done"}}, "Doing"); got != nil {
+		t.Fatalf("columnIntervals without Doing = %v, want nil", got)
 	}
 }
 

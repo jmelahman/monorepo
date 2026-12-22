@@ -1224,6 +1224,29 @@ func (q *Queue) loadSpec(id int64) (sandbox.Spec, error) {
 	return spec, err
 }
 
+// HistorySince is when the kept job history is complete from: every finished
+// job that was dropped ended at or before it. It is zero while none has been.
+func (q *Queue) HistorySince() time.Time {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	var oldest time.Time
+	finished := 0
+	for _, e := range q.jobs {
+		if !e.job.State.Done() || e.job.FinishedAt == nil {
+			continue
+		}
+		finished++
+		if oldest.IsZero() || e.job.FinishedAt.Before(oldest) {
+			oldest = *e.job.FinishedAt
+		}
+	}
+	// prune keeps exactly keep of them once it has had to drop one.
+	if finished < keep {
+		return time.Time{}
+	}
+	return oldest
+}
+
 // prune deletes the files of all but the newest keep finished jobs.
 func (q *Queue) prune() {
 	var done []int64

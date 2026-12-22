@@ -31,10 +31,6 @@ pub struct InsightsThroughput {
     pub landed_commits: i64,
     #[serde(default)]
     pub landed_commits_per_day: BTreeMap<String, i64>,
-    #[serde(default)]
-    pub doing_to_done_tickets: i64,
-    #[serde(default)]
-    pub median_doing_to_done_seconds: Option<f64>,
     /// Done tickets per UTC day, worker harness and observed model; empty
     /// from servers older than the field.
     #[serde(default)]
@@ -167,14 +163,81 @@ pub struct InsightsEfficiency {
     pub timeout_tickets: i64,
     #[serde(default)]
     pub timeout_rate: Option<f64>,
-    #[serde(default)]
-    pub median_doing_to_review_seconds: Option<f64>,
-    #[serde(default)]
-    pub doing_to_review_tickets: i64,
-    #[serde(default)]
-    pub median_review_to_done_seconds: Option<f64>,
-    #[serde(default)]
-    pub review_to_done_tickets: i64,
+}
+
+/// Doing → Done seconds, every one of them in exactly one part.
+#[derive(Debug, Clone, Default, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct InsightsTimeParts {
+    pub working_seconds: i64,
+    pub queued_seconds: i64,
+    pub job_seconds: i64,
+    /// Waiting for the user's answer or a harness limit.
+    pub waiting_seconds: i64,
+    pub review_seconds: i64,
+    pub unknown_seconds: i64,
+}
+
+#[derive(Debug, Clone, Default, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct InsightsTimeSummary {
+    pub tickets: i64,
+    pub median_seconds: Option<f64>,
+    /// Tickets whose every work attempt recorded turns.
+    pub working_tickets: i64,
+    pub median_working_seconds: Option<f64>,
+    pub total_seconds: i64,
+    pub parts: InsightsTimeParts,
+}
+
+#[derive(Debug, Clone, Default, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct InsightsTimeModel {
+    pub model: String,
+    pub tickets: i64,
+}
+
+#[derive(Debug, Clone, Default, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct InsightsTimeSize {
+    pub size: String,
+    pub tickets: i64,
+}
+
+#[derive(Debug, Clone, Default, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct InsightsTimeOverall {
+    #[serde(flatten)]
+    pub summary: InsightsTimeSummary,
+    pub mix: Vec<InsightsTimeModel>,
+    pub sizes: Vec<InsightsTimeSize>,
+}
+
+/// The tickets of one board, model and size; `previous` is the window before.
+#[derive(Debug, Clone, Default, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct InsightsTimeGroup {
+    pub board_id: i64,
+    pub board: String,
+    pub model: String,
+    pub size: String,
+    #[serde(flatten)]
+    pub summary: InsightsTimeSummary,
+    pub previous: Option<InsightsTimeSummary>,
+}
+
+/// The time section of `GET /api/insights`.
+#[derive(Debug, Clone, Default, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct InsightsTime {
+    pub min_group_tickets: i64,
+    pub all: InsightsTimeOverall,
+    pub previous: InsightsTimeOverall,
+    pub groups: Vec<InsightsTimeGroup>,
+    pub hidden_tickets: i64,
+    pub unsized_tickets: i64,
+    pub unknown_model_tickets: i64,
+    pub mixed_model_tickets: i64,
 }
 
 #[derive(Debug, Clone, Default, Deserialize, PartialEq)]
@@ -191,6 +254,8 @@ pub struct InsightsResponse {
     pub quality: InsightsQuality,
     #[serde(default)]
     pub efficiency: InsightsEfficiency,
+    #[serde(default)]
+    pub time: InsightsTime,
     /// Per-day or per-week series; empty from servers older than trends.
     #[serde(default)]
     pub trends: InsightsTrends,
@@ -215,10 +280,6 @@ pub struct InsightsTrendBucket {
     pub landed_commits: i64,
     #[serde(default)]
     pub worker_seconds: i64,
-    #[serde(default)]
-    pub cycle_tickets: i64,
-    #[serde(default)]
-    pub median_cycle_seconds: Option<f64>,
 }
 
 /// Landed-ticket totals over one window, for period-over-period deltas.
@@ -230,10 +291,6 @@ pub struct InsightsTrendTotals {
     pub reviewed_tickets: i64,
     #[serde(default)]
     pub first_pass_tickets: i64,
-    #[serde(default)]
-    pub cycle_tickets: i64,
-    #[serde(default)]
-    pub median_cycle_seconds: Option<f64>,
 }
 
 /// The trends section of `GET /api/insights`.

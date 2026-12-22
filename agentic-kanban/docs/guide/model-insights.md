@@ -29,7 +29,20 @@ Both clients show the same page, computed from one shared fixture:
 - **Done per day by harness**: one stacked column per UTC day, or one per week
   in the 90d window. Faded columns are partial days or weeks at the window's
   edges.
-- **Stage medians**: Doing→Review and Review→Done for landed tickets.
+- **Where the time went**: all Doing → Done time of the window, split into
+  working, queued for a job, job running, waiting for you or a harness limit,
+  waiting for review and **unknown**, each beside the share it had the window
+  before. Below it are the median working time and the mix of models and
+  sizes, without which the overall figures can't be compared. Only Codex and
+  OpenCode record worker turns, so Claude and Antigravity working time is
+  unknown.
+- **Time by model and size**: one row per board, model and size with at least
+  5 tickets, with the window before beside each figure. A higher **Working**
+  figure at the same size means the model got slower; more tickets in the
+  larger sizes means the work got bigger; a higher **Queued** share means it
+  waited. The line below counts the tickets in no row. The
+  [API reference](/reference/api#get-apiinsights-hours-24-board-id) has the
+  exact definitions.
 - **Weekly quota**: each provider's machine-wide weekly usage now. The tick
   marks how much of the week has passed, and a bar more than 10 points
   ahead of it turns red. Without a reset time in the coming week, the

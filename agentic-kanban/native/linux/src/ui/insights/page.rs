@@ -1,8 +1,8 @@
 use super::formatting::{empty_report_text, window_scope_text};
 use super::view_model::{
     daily, harness_colors, harness_donut, kpis, model_donut, model_split_available, no_landed_text,
-    quality_table, quota, quota_note, report_is_empty, stages, unattributed_done, Donut, Kpi,
-    NARROW_WIDTH, PALETTE, QUALITY_COLUMNS,
+    quality_table, quota, quota_note, report_is_empty, time_notes, time_shares, time_table,
+    unattributed_done, Donut, Kpi, NARROW_WIDTH, PALETTE, QUALITY_COLUMNS, TIME_COLUMNS,
 };
 use super::{insights_window_index, DEFAULT_INSIGHTS_HOURS, INSIGHTS_WINDOWS};
 use crate::api::{harness_short_label, InsightsResponse};
@@ -137,7 +137,7 @@ pub fn build_insights_page() -> InsightsWidgets {
         .build();
     let quality_box = gtk4::Box::builder()
         .orientation(gtk4::Orientation::Vertical)
-        .spacing(0)
+        .spacing(18)
         .hexpand(true)
         .build();
     let no_landed_label = label("", &["mono", "text-dim", "insights-empty"]);
@@ -436,12 +436,12 @@ fn harness_label(id: &str) -> String {
     harness_short_label(id, id)
 }
 
-fn stages_card(resp: &InsightsResponse, accent: Accent) -> Option<gtk4::Box> {
-    let rows = stages(resp);
-    if rows.iter().all(|s| s.seconds.is_none()) {
+fn time_card(resp: &InsightsResponse, accent: Accent) -> Option<gtk4::Box> {
+    let rows = time_shares(resp);
+    if rows.is_empty() {
         return None;
     }
-    let (card, body) = chart_card("Stage medians", Some("landed tickets"));
+    let (card, body) = chart_card("Where the time went", Some("Doing → Done · all tickets"));
     let summary = rows
         .iter()
         .map(|s| format!("{}: {}", s.label, s.text))
@@ -452,13 +452,18 @@ fn stages_card(resp: &InsightsResponse, accent: Accent) -> Option<gtk4::Box> {
             .into_iter()
             .map(|s| BarRow {
                 label: s.label.to_string(),
-                value: s.seconds.unwrap_or(0.0),
+                value: s.percent,
                 text: s.text,
             })
             .collect(),
         color: accent.rgb(),
     };
     body.append(&CairoChart::new(figure, &summary));
+    for note in time_notes(resp) {
+        let line = label(&note, &["mono", "text-dim", "insights-section-note"]);
+        line.set_wrap(true);
+        body.append(&line);
+    }
     Some(card)
 }
 
@@ -490,41 +495,62 @@ fn quota_card(resp: &InsightsResponse, accent: Accent) -> Option<gtk4::Box> {
     Some(card)
 }
 
-fn quality_card(resp: &InsightsResponse) -> Option<gtk4::Box> {
-    let table = quality_table(resp)?;
-    let (card, body) = chart_card(
-        "Quality by model",
-        Some("landed tickets · groups under 5 greyed"),
-    );
+fn data_table<'a>(
+    columns: &[(&str, &str)],
+    rows: impl Iterator<Item = (&'a [String], bool)>,
+) -> gtk4::ScrolledWindow {
     let grid = gtk4::Grid::builder()
         .hexpand(true)
         .column_spacing(18)
         .row_spacing(3)
         .css_classes(["insights-quality-grid"])
         .build();
-    for (col, (text, title)) in (0..).zip(QUALITY_COLUMNS) {
+    for (col, (text, title)) in (0..).zip(columns) {
         let head = label(text, &["mono", "insights-quality-head-label"]);
         head.set_tooltip_text(Some(title));
         grid.attach(&head, col, 0, 1, 1);
     }
-    for (line, row) in (1..).zip(&table.rows) {
-        let class = if row.small {
+    for (line, (cells, small)) in (1..).zip(rows) {
+        let class = if small {
             "insights-quality-cell-dim"
         } else {
             "insights-quality-cell"
         };
-        for (col, text) in (0..).zip(&row.cells) {
+        for (col, text) in (0..).zip(cells) {
             grid.attach(&label(text, &["mono", class]), col, line, 1, 1);
         }
     }
-    let scroller = gtk4::ScrolledWindow::builder()
+    gtk4::ScrolledWindow::builder()
         .hexpand(true)
         .hscrollbar_policy(gtk4::PolicyType::Automatic)
         .vscrollbar_policy(gtk4::PolicyType::Never)
         .propagate_natural_height(true)
         .child(&grid)
-        .build();
-    body.append(&scroller);
+        .build()
+}
+
+fn time_table_card(resp: &InsightsResponse) -> Option<gtk4::Box> {
+    let table = time_table(resp)?;
+    let note = format!("groups of {} or more", resp.time.min_group_tickets);
+    let (card, body) = chart_card("Time by model and size", Some(&note));
+    if !table.rows.is_empty() {
+        let rows = table.rows.iter().map(|cells| (cells.as_slice(), false));
+        body.append(&data_table(&TIME_COLUMNS, rows));
+    }
+    let excluded = label(&table.note, &["mono", "text-dim", "insights-section-note"]);
+    excluded.set_wrap(true);
+    body.append(&excluded);
+    Some(card)
+}
+
+fn quality_card(resp: &InsightsResponse) -> Option<gtk4::Box> {
+    let table = quality_table(resp)?;
+    let (card, body) = chart_card(
+        "Quality by model",
+        Some("landed tickets · groups under 5 greyed"),
+    );
+    let rows = table.rows.iter().map(|r| (r.cells.as_slice(), r.small));
+    body.append(&data_table(&QUALITY_COLUMNS, rows));
     if !table.note.is_empty() {
         body.append(&label(
             &table.note,
@@ -608,11 +634,14 @@ impl StudioWindow {
         let cards = [
             harness_card(&resp),
             daily_card(&resp),
-            stages_card(&resp, accent),
+            time_card(&resp, accent),
             quota_card(&resp, accent),
         ];
         for card in cards.into_iter().flatten() {
             chart_flow.insert(&card, -1);
+        }
+        if let Some(card) = time_table_card(&resp) {
+            self.insights.quality_box.append(&card);
         }
         if let Some(card) = quality_card(&resp) {
             self.insights.quality_box.append(&card);

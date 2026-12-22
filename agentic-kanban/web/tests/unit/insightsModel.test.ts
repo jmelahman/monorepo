@@ -15,7 +15,10 @@ import {
   quota,
   quotaNote,
   reportIsEmpty,
-  stages,
+  TIME_COLUMNS,
+  timeNotes,
+  timeShares,
+  timeTable,
   toneStatus,
   UNKNOWN_COLOR,
   unattributedDone,
@@ -51,8 +54,20 @@ test("daily columns plus unattributed Done reconcile to Done, including zero and
   );
 });
 
-test("stages and quota match the shared fixture", () => {
-  expect(stages(report)).toEqual(expected.stages);
+test("time shares and groups match the shared fixture", () => {
+  expect(timeShares(report)).toEqual(expected.time.shares);
+  expect(timeNotes(report)).toEqual(expected.time.notes);
+  expect(TIME_COLUMNS.map(([label]) => label)).toEqual(
+    expected.time.columns as (typeof TIME_COLUMNS)[number][0][],
+  );
+  const table = timeTable(report);
+  expect(table?.rows.map((r) => r.cells)).toEqual(expected.time.rows);
+  expect(table?.note).toBe(expected.time.note);
+  expect(timeShares(normalizeInsights({}))).toEqual([]);
+  expect(timeTable(normalizeInsights({}))).toBeNull();
+});
+
+test("quota matches the shared fixture", () => {
   expect(quota(report)).toEqual(expected.quota);
 });
 

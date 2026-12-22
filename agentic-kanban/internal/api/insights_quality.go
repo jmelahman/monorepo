@@ -185,12 +185,8 @@ func ticketModel(attempts []db.Attempt, landedAt time.Time, dispatchHarness stri
 
 // aggregateQuality fills resp.Quality from the landed cohort. files are the
 // boards sharing the cohort's repositories, which say whose commit is whose.
-func (h *handlers) aggregateQuality(ctx context.Context, resp *InsightsResponse, files []insightsFileBoard, boardIDs []int64, cohort []efficiencyTicket, now time.Time) error {
+func (h *handlers) aggregateQuality(ctx context.Context, resp *InsightsResponse, files []insightsFileBoard, attempts map[db.TicketKey][]db.Attempt, cohort []efficiencyTicket, now time.Time) error {
 	since, err := h.store.WorkRecordsSince(ctx)
-	if err != nil {
-		return err
-	}
-	attempts, err := h.store.BoardAttempts(ctx, boardIDs)
 	if err != nil {
 		return err
 	}

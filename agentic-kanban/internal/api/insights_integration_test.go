@@ -243,11 +243,11 @@ func TestInsightsEndpointAggregatesLocalData(t *testing.T) {
 		t.Errorf("done_tickets_per_day = %v, missing zero-filled start day %s", got.Throughput.DoneTicketsPerDay, startDay)
 	}
 	// Doing → Done: 1.5h and 3h. Time waiting in Ready does not count.
-	if got.Throughput.MedianDoingToDoneSeconds == nil || *got.Throughput.MedianDoingToDoneSeconds != 2.25*3600 {
-		t.Errorf("median_doing_to_done_seconds = %v, want 8100", got.Throughput.MedianDoingToDoneSeconds)
+	if got.Time.All.MedianSeconds == nil || *got.Time.All.MedianSeconds != 2.25*3600 {
+		t.Errorf("time.all.median_seconds = %v, want 8100", got.Time.All.MedianSeconds)
 	}
-	if got.Throughput.DoingToDoneTickets != 2 {
-		t.Errorf("doing_to_done_tickets = %d, want 2", got.Throughput.DoingToDoneTickets)
+	if got.Time.All.Tickets != 2 {
+		t.Errorf("time.all.tickets = %d, want 2", got.Time.All.Tickets)
 	}
 	if got.Window.Scope != "server" || got.Spend.Scope != "machine-wide" || got.Reliability.Scope != "server-wide" {
 		t.Errorf("scopes = window %q spend %q reliability %q", got.Window.Scope, got.Spend.Scope, got.Reliability.Scope)
@@ -545,8 +545,8 @@ func TestInsightsCountsTicketDoneTwiceOnce(t *testing.T) {
 	if got := got.Throughput.DoneTicketsPerDay[firstDone.Format("2006-01-02")]; got != 1 {
 		t.Errorf("done_tickets_per_day[%s] = %d, want 1 (first in-window Done)", firstDone.Format("2006-01-02"), got)
 	}
-	if got.Throughput.MedianDoingToDoneSeconds == nil || *got.Throughput.MedianDoingToDoneSeconds != 3*3600 {
-		t.Errorf("median_doing_to_done_seconds = %v, want 10800", got.Throughput.MedianDoingToDoneSeconds)
+	if got.Time.All.MedianSeconds == nil || *got.Time.All.MedianSeconds != 3*3600 {
+		t.Errorf("time.all.median_seconds = %v, want 10800", got.Time.All.MedianSeconds)
 	}
 }
 
@@ -840,7 +840,7 @@ func TestInsightsEfficiencyRatesAndExceptions(t *testing.T) {
 	}
 
 	// Previous 28-day baseline: 10 landed tickets, all first-pass LGTM with a
-	// shorter review-to-done latency.
+	// shorter time in review.
 	for i := range 10 {
 		createTicket(fmt.Sprintf("base-%d", i), at(time.Duration(-10*24-2*i)*time.Hour), time.Hour, 2*time.Hour, time.Hour, []string{
 			"Auto-review (round 1): LGTM",
@@ -872,15 +872,9 @@ func TestInsightsEfficiencyRatesAndExceptions(t *testing.T) {
 		}
 	}
 	near("timeout_rate", eff.TimeoutRate, 2.0/11)
-	near("median_doing_to_review_seconds", eff.MedianDoingToReviewSeconds, 7200)
-	near("median_review_to_done_seconds", eff.MedianReviewToDoneSeconds, 10800)
-	if eff.DoingToReviewTickets != 11 || eff.ReviewToDoneTickets != 11 {
-		t.Errorf("latency denominators = %d/%d, want 11/11",
-			eff.DoingToReviewTickets, eff.ReviewToDoneTickets)
-	}
 
-	if len(eff.Exceptions) != 3 {
-		t.Fatalf("exceptions = %+v, want 3", eff.Exceptions)
+	if len(eff.Exceptions) != 2 {
+		t.Fatalf("exceptions = %+v, want 2", eff.Exceptions)
 	}
 	allCurrentSlugs := make([]string, 0, 11)
 	for _, title := range []string{"cur-changes", "cur-extra-0", "cur-extra-1", "cur-extra-2", "cur-extra-3", "cur-extra-4", "cur-extra-5", "cur-extra-6", "cur-first", "cur-noreview", "cur-timeout"} {
@@ -912,7 +906,6 @@ func TestInsightsEfficiencyRatesAndExceptions(t *testing.T) {
 	}
 	checkException("timeout_rate", 2.0/11, 0, 11, []string{slug["cur-extra-0"], slug["cur-timeout"]})
 	checkException("first_pass_rate", 0.9, 1.0, 10, []string{slug["cur-changes"]})
-	checkException("review_to_done_seconds", 10800, 3600, 11, allCurrentSlugs)
 }
 
 func TestInsightsScopeServerWideAndExplicitBoards(t *testing.T) {

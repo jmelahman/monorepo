@@ -24,8 +24,14 @@ mod tests {
                 "throughput": {"done_tickets": 6, "done_per_hour": 0.25,
                                "done_tickets_per_day": {"2026-12-16": 2, "2026-12-17": 4},
                                "landed_commits": 9,
-                               "landed_commits_per_day": {"2026-12-16": 4, "2026-12-17": 5},
-                               "median_doing_to_done_seconds": 8100},
+                               "landed_commits_per_day": {"2026-12-16": 4, "2026-12-17": 5}},
+                "time": {"min_group_tickets": 5,
+                         "all": {"tickets": 6, "median_seconds": 8100, "total_seconds": 100,
+                                 "parts": {"working_seconds": 60, "unknown_seconds": 40},
+                                 "mix": [{"model": "m", "tickets": 6}]},
+                         "groups": [{"board_id": 30, "board": "main", "model": "m", "size": "M",
+                                     "tickets": 6, "median_working_seconds": null,
+                                     "previous": null}]},
                 "spend": {"window_days": 7, "harnesses": [
                     {"id": "claude", "label": "Claude Code", "source": "claude-cache",
                      "percent_only": true, "weekly_percent": 92.5,
@@ -48,11 +54,7 @@ mod tests {
                                         "harnesses": ["claude"], "landed_tickets": 10,
                                         "reviewers": [{"reviewer": "r", "reviews": 5}]}]},
                 "efficiency": {"landed_tickets": 10, "timeout_tickets": 1,
-                               "timeout_rate": 0.1,
-                               "median_doing_to_review_seconds": 7200,
-                               "doing_to_review_tickets": 10,
-                               "median_review_to_done_seconds": 10800,
-                               "review_to_done_tickets": 10}
+                               "timeout_rate": 0.1}
             }"#,
         )
         .expect("parse insights response");
@@ -64,13 +66,15 @@ mod tests {
         assert_eq!(insights.throughput.done_tickets_per_day["2026-12-16"], 2);
         assert_eq!(insights.throughput.done_tickets_per_day["2026-12-17"], 4);
         assert_eq!(insights.throughput.landed_commits_per_day["2026-12-17"], 5);
+        let all = &insights.time.all.summary;
         assert_eq!(
-            insights
-                .throughput
-                .median_doing_to_done_seconds
-                .map(format_human_duration),
+            all.median_seconds.map(format_human_duration),
             Some("2h 15m".to_string())
         );
+        assert_eq!(all.parts.working_seconds, 60);
+        assert_eq!(insights.time.all.mix[0].tickets, 6);
+        let group = &insights.time.groups[0];
+        assert_eq!((group.summary.tickets, group.previous.as_ref()), (6, None));
         assert_eq!(insights.spend.window_days, 7);
         assert_eq!(insights.spend.harnesses.len(), 3);
         let claude = &insights.spend.harnesses[0];
@@ -86,11 +90,6 @@ mod tests {
         assert_eq!(insights.efficiency.landed_tickets, 10);
         assert_eq!(insights.efficiency.timeout_tickets, 1);
         assert_eq!(insights.efficiency.timeout_rate, Some(0.1));
-        assert_eq!(
-            insights.efficiency.median_review_to_done_seconds,
-            Some(10800.0)
-        );
-        assert_eq!(insights.efficiency.review_to_done_tickets, 10);
 
         assert_eq!(format_human_duration(45.0), "45s");
         assert_eq!(format_human_duration(720.0), "12m");
@@ -119,24 +118,19 @@ mod tests {
                            "buckets": [{"start": "2026-09-14", "days": 7,
                                         "landed_tickets": 5, "first_pass_tickets": 4,
                                         "reviewed_tickets": 5, "done_tickets": 6,
-                                        "landed_commits": 9, "worker_seconds": 36000,
-                                        "cycle_tickets": 5, "median_cycle_seconds": 5400.5},
+                                        "landed_commits": 9, "worker_seconds": 36000},
                                        {"start": "2026-09-21", "days": 7}],
                            "current": {"landed_tickets": 5, "first_pass_tickets": 4,
-                                       "reviewed_tickets": 5, "cycle_tickets": 5,
-                                       "median_cycle_seconds": 5400.5},
-                           "previous": {"landed_tickets": 0, "median_cycle_seconds": null}}}"#,
+                                       "reviewed_tickets": 5},
+                           "previous": {"landed_tickets": 0}}}"#,
         )
         .expect("parse trends");
         let trends = &insights.trends;
         assert_eq!(trends.bucket, "week");
         assert_eq!(trends.buckets.len(), 2);
         assert_eq!(trends.buckets[0].worker_seconds, 36000);
-        assert_eq!(trends.buckets[0].median_cycle_seconds, Some(5400.5));
         assert_eq!(trends.buckets[1].landed_tickets, 0);
-        assert_eq!(trends.buckets[1].median_cycle_seconds, None);
         assert_eq!(trends.current.first_pass_tickets, 4);
-        assert_eq!(trends.previous.median_cycle_seconds, None);
 
         let legacy: InsightsResponse =
             serde_json::from_str(r#"{"window": {"hours": 24}}"#).expect("parse legacy");

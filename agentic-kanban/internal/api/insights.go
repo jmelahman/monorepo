@@ -37,10 +37,6 @@ type InsightsThroughput struct {
 	DoneTicketsPerDay   map[string]int `json:"done_tickets_per_day"`
 	LandedCommits       int            `json:"landed_commits"`
 	LandedCommitsPerDay map[string]int `json:"landed_commits_per_day"`
-	// MedianDoingToDoneSeconds is the median time from a counted ticket's
-	// first entry into Doing (since any earlier Done) to its counted Done move.
-	DoingToDoneTickets       int      `json:"doing_to_done_tickets"`
-	MedianDoingToDoneSeconds *float64 `json:"median_doing_to_done_seconds,omitempty"`
 	// DoneBreakdown splits the same Done events as DoneTickets by UTC day,
 	// worker harness and observed model. Tickets whose harness cannot be
 	// attributed are left out, so its counts can sum to less than DoneTickets.
@@ -75,18 +71,14 @@ type InsightsSpend struct {
 }
 
 // InsightsEfficiency is the review-loop efficiency section of GET /api/insights.
-// Rates and medians are per landed ticket in the report window, with their
-// denominators alongside them. A review timeout is reported separately and
+// Rates are per landed ticket in the report window, with their denominators
+// alongside them. A review timeout is reported separately and
 // does not count as rework or as a completed review round.
 type InsightsEfficiency struct {
-	LandedTickets              int                           `json:"landed_tickets"`
-	TimeoutTickets             int                           `json:"timeout_tickets"`
-	TimeoutRate                *float64                      `json:"timeout_rate,omitempty"`
-	MedianDoingToReviewSeconds *float64                      `json:"median_doing_to_review_seconds,omitempty"`
-	DoingToReviewTickets       int                           `json:"doing_to_review_tickets"`
-	MedianReviewToDoneSeconds  *float64                      `json:"median_review_to_done_seconds,omitempty"`
-	ReviewToDoneTickets        int                           `json:"review_to_done_tickets"`
-	Exceptions                 []InsightsEfficiencyException `json:"exceptions"`
+	LandedTickets  int                           `json:"landed_tickets"`
+	TimeoutTickets int                           `json:"timeout_tickets"`
+	TimeoutRate    *float64                      `json:"timeout_rate,omitempty"`
+	Exceptions     []InsightsEfficiencyException `json:"exceptions"`
 }
 
 // InsightsEfficiencyException is one metric whose current 7-day value differs
@@ -143,10 +135,12 @@ type InsightsResponse struct {
 	Reliability InsightsReliability `json:"reliability"`
 	Decision    InsightsDecision    `json:"decision"`
 	Trends      InsightsTrends      `json:"trends"`
+	Time        InsightsTime        `json:"time"`
 }
 
 type insightsFileBoard struct {
 	id      int64
+	name    string
 	repo    string
 	tickets []board.Ticket
 }
@@ -289,7 +283,7 @@ func (h *handlers) collectInsights(ctx context.Context, now time.Time, hours int
 
 	files := make([]insightsFileBoard, 0, len(boards))
 	for _, b := range boards {
-		files = append(files, insightsFileBoard{id: b.ID, repo: b.RepoPath, tickets: insightsTickets(&b)})
+		files = append(files, insightsFileBoard{id: b.ID, name: b.Name, repo: b.RepoPath, tickets: insightsTickets(&b)})
 	}
 	// Telling whose commit is whose needs the landing notes of every board that
 	// shares a selected board's repository, even in a board-scoped report.
@@ -327,7 +321,10 @@ func (h *handlers) collectInsights(ctx context.Context, now time.Time, hours int
 		return InsightsResponse{}, err
 	}
 	cohort := aggregateEfficiency(&resp, files, verdicts, since, now)
-	turns, err := h.insightsTurns(ctx, doneEvents, selectedIDs, since, now)
+	// The time split compares with the window before, so it needs the turns of
+	// the tickets done then too.
+	prevSince := since.Add(-time.Duration(hours) * time.Hour)
+	turns, err := h.insightsTurns(ctx, append(doneTickets(files, prevSince, since), doneEvents...), selectedIDs, since, now)
 	if err != nil {
 		return InsightsResponse{}, err
 	}
@@ -336,7 +333,14 @@ func (h *handlers) collectInsights(ctx context.Context, now time.Time, hours int
 		return InsightsResponse{}, err
 	}
 	aggregateDoneBreakdown(&resp, doneEvents, turns, sessions)
-	if err := h.aggregateQuality(ctx, &resp, attributionFiles, selectedIDs, cohort, now); err != nil {
+	attempts, err := h.store.BoardAttempts(ctx, selectedIDs)
+	if err != nil {
+		return InsightsResponse{}, err
+	}
+	if err := h.aggregateQuality(ctx, &resp, attributionFiles, attempts, cohort, now); err != nil {
+		return InsightsResponse{}, err
+	}
+	if err := h.aggregateTime(ctx, &resp, files, selectedIDs, attempts, turns, hours, since, now); err != nil {
 		return InsightsResponse{}, err
 	}
 	h.aggregateWorkforce(ctx, &resp, boards, files, sessions, since, now)

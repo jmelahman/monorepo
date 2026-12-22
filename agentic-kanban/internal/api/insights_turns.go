@@ -60,6 +60,20 @@ func turnStartedAfter(t db.WorkerTurn, at time.Time) bool {
 	return ok && start.After(at)
 }
 
+// doneTickets names the tickets done in [since, until], as Done events that
+// only say which ticket.
+func doneTickets(files []insightsFileBoard, since, until time.Time) []doneEvent {
+	var out []doneEvent
+	for _, fb := range files {
+		for _, t := range fb.tickets {
+			if _, _, ok := cycleSpan(t.History, since, until); ok {
+				out = append(out, doneEvent{boardID: fb.id, slug: t.Slug})
+			}
+		}
+	}
+	return out
+}
+
 // insightsTurns loads, in one query, the worker turn evidence the Done breakdown
 // reads: turns overlapping the window plus every turn of a Done ticket, whose
 // older turns still attribute it.

@@ -16,7 +16,7 @@ import (
 // TestAPIVersion_ClientsMatch fails until they agree. A server too old to
 // send the version counts as 0, so clients built for 1 or later notice it.
 // See docs/guide/api-versions.md.
-const APIVersion = 12
+const APIVersion = 13
 
 // APIVersionHeader carries APIVersion on every response.
 const APIVersionHeader = "X-Kanban-Api-Version"

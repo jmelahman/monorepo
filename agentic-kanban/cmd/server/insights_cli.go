@@ -47,15 +47,59 @@ type insightsQualityReport struct {
 type insightsTrendsReport struct {
 	Bucket  string `json:"bucket"`
 	Buckets []struct {
-		Start              string   `json:"start"`
-		LandedTickets      int      `json:"landed_tickets"`
-		ReviewedTickets    int      `json:"reviewed_tickets"`
-		FirstPassTickets   int      `json:"first_pass_tickets"`
-		DoneTickets        int      `json:"done_tickets"`
-		LandedCommits      int      `json:"landed_commits"`
-		WorkerSeconds      int64    `json:"worker_seconds"`
-		MedianCycleSeconds *float64 `json:"median_cycle_seconds"`
+		Start            string `json:"start"`
+		LandedTickets    int    `json:"landed_tickets"`
+		ReviewedTickets  int    `json:"reviewed_tickets"`
+		FirstPassTickets int    `json:"first_pass_tickets"`
+		DoneTickets      int    `json:"done_tickets"`
+		LandedCommits    int    `json:"landed_commits"`
+		WorkerSeconds    int64  `json:"worker_seconds"`
 	} `json:"buckets"`
+}
+
+type insightsTimeSummary struct {
+	Tickets              int      `json:"tickets"`
+	MedianSeconds        *float64 `json:"median_seconds"`
+	WorkingTickets       int      `json:"working_tickets"`
+	MedianWorkingSeconds *float64 `json:"median_working_seconds"`
+	TotalSeconds         int64    `json:"total_seconds"`
+	Parts                struct {
+		WorkingSeconds int64 `json:"working_seconds"`
+		QueuedSeconds  int64 `json:"queued_seconds"`
+		JobSeconds     int64 `json:"job_seconds"`
+		WaitingSeconds int64 `json:"waiting_seconds"`
+		ReviewSeconds  int64 `json:"review_seconds"`
+		UnknownSeconds int64 `json:"unknown_seconds"`
+	} `json:"parts"`
+}
+
+type insightsTimeOverall struct {
+	insightsTimeSummary
+	Mix []struct {
+		Model   string `json:"model"`
+		Tickets int    `json:"tickets"`
+	} `json:"mix"`
+	Sizes []struct {
+		Size    string `json:"size"`
+		Tickets int    `json:"tickets"`
+	} `json:"sizes"`
+}
+
+type insightsTimeReport struct {
+	MinGroupTickets int                 `json:"min_group_tickets"`
+	All             insightsTimeOverall `json:"all"`
+	Previous        insightsTimeOverall `json:"previous"`
+	Groups          []struct {
+		Board string `json:"board"`
+		Model string `json:"model"`
+		Size  string `json:"size"`
+		insightsTimeSummary
+		Previous *insightsTimeSummary `json:"previous"`
+	} `json:"groups"`
+	HiddenTickets       int `json:"hidden_tickets"`
+	UnsizedTickets      int `json:"unsized_tickets"`
+	UnknownModelTickets int `json:"unknown_model_tickets"`
+	MixedModelTickets   int `json:"mixed_model_tickets"`
 }
 
 type insightsReport struct {
@@ -68,12 +112,11 @@ type insightsReport struct {
 		Scope   string    `json:"scope,omitempty"`
 	} `json:"window"`
 	Throughput struct {
-		DoneTickets              int      `json:"done_tickets"`
-		DonePerHour              float64  `json:"done_per_hour"`
-		LandedCommits            int      `json:"landed_commits"`
-		DoingToDoneTickets       int      `json:"doing_to_done_tickets"`
-		MedianDoingToDoneSeconds *float64 `json:"median_doing_to_done_seconds,omitempty"`
+		DoneTickets   int     `json:"done_tickets"`
+		DonePerHour   float64 `json:"done_per_hour"`
+		LandedCommits int     `json:"landed_commits"`
 	} `json:"throughput"`
+	Time  insightsTimeReport `json:"time"`
 	Spend struct {
 		Scope      string `json:"scope,omitempty"`
 		WindowDays int    `json:"window_days"`
@@ -96,14 +139,10 @@ type insightsReport struct {
 	Quality    insightsQualityReport `json:"quality"`
 	Trends     insightsTrendsReport  `json:"trends"`
 	Efficiency struct {
-		LandedTickets              int      `json:"landed_tickets"`
-		TimeoutTickets             int      `json:"timeout_tickets"`
-		TimeoutRate                *float64 `json:"timeout_rate,omitempty"`
-		MedianDoingToReviewSeconds *float64 `json:"median_doing_to_review_seconds,omitempty"`
-		DoingToReviewTickets       int      `json:"doing_to_review_tickets"`
-		MedianReviewToDoneSeconds  *float64 `json:"median_review_to_done_seconds,omitempty"`
-		ReviewToDoneTickets        int      `json:"review_to_done_tickets"`
-		Exceptions                 []struct {
+		LandedTickets  int      `json:"landed_tickets"`
+		TimeoutTickets int      `json:"timeout_tickets"`
+		TimeoutRate    *float64 `json:"timeout_rate,omitempty"`
+		Exceptions     []struct {
 			Metric      string   `json:"metric"`
 			Current     float64  `json:"current"`
 			Baseline    float64  `json:"baseline"`
@@ -227,12 +266,6 @@ func formatInsights(w io.Writer, r insightsReport) {
 	fmt.Fprintf(tw, "Tickets done\t%d (%.2f/hour)\n", r.Throughput.DoneTickets, r.Throughput.DonePerHour)
 
 	fmt.Fprintf(tw, "Landed commits\t%d\n", r.Throughput.LandedCommits)
-	median := "n/a"
-	if r.Throughput.MedianDoingToDoneSeconds != nil {
-		median = fmt.Sprintf("%s (n=%d)", formatSeconds(*r.Throughput.MedianDoingToDoneSeconds), r.Throughput.DoingToDoneTickets)
-	}
-	fmt.Fprintf(tw, "Median Doing→Done\t%s\n", median)
-
 	spendScope := r.Spend.Scope
 	if spendScope == "" {
 		spendScope = "machine-wide"
@@ -281,16 +314,8 @@ func formatInsights(w io.Writer, r insightsReport) {
 		}
 		return fmt.Sprintf("%.1f%%", *p*100)
 	}
-	medianText := func(sec *float64, n int) string {
-		if sec == nil {
-			return "n/a"
-		}
-		return fmt.Sprintf("%s (n=%d)", formatSeconds(*sec), n)
-	}
 	fmt.Fprintf(tw, "Efficiency\t%d landed tickets\n", eff.LandedTickets)
 	fmt.Fprintf(tw, "Review timeout\t%s (%d/%d)\n", rate(eff.TimeoutRate), eff.TimeoutTickets, eff.LandedTickets)
-	fmt.Fprintf(tw, "Doing→Review\t%s\n", medianText(eff.MedianDoingToReviewSeconds, eff.DoingToReviewTickets))
-	fmt.Fprintf(tw, "Review→Done\t%s\n", medianText(eff.MedianReviewToDoneSeconds, eff.ReviewToDoneTickets))
 	for _, ex := range eff.Exceptions {
 		slugs := strings.Join(ex.TicketSlugs, ", ")
 		fmt.Fprintf(tw, "Exception %s\t%s → %s (n %d → %d; delta %s; %s)\n",
@@ -320,8 +345,87 @@ func formatInsights(w io.Writer, r insightsReport) {
 	fmt.Fprintf(tw, "Reliability\t%s\n", rel)
 	formatDecision(tw, r.Decision, rate)
 	_ = tw.Flush()
+	formatTime(w, r.Time)
 	formatQuality(w, r.Quality)
 	formatTrends(w, r.Trends)
+}
+
+// formatTime prints how Doing → Done time was spent, this window beside the
+// one before, then the groups that compare like with like.
+func formatTime(w io.Writer, t insightsTimeReport) {
+	if t.All.Tickets == 0 {
+		return
+	}
+	fmt.Fprintln(w, "\nTime from Doing to Done")
+	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
+	fmt.Fprintln(tw, "\tThis window\tWindow before")
+	row := func(label string, value func(insightsTimeOverall) string) {
+		fmt.Fprintf(tw, "%s\t%s\t%s\n", label, value(t.All), value(t.Previous))
+	}
+	row("Tickets", func(o insightsTimeOverall) string { return strconv.Itoa(o.Tickets) })
+	row("Median", func(o insightsTimeOverall) string { return optionalSeconds(o.MedianSeconds) })
+	row("Median working", func(o insightsTimeOverall) string {
+		return fmt.Sprintf("%s (n=%d)", optionalSeconds(o.MedianWorkingSeconds), o.WorkingTickets)
+	})
+	share := func(label string, part func(insightsTimeOverall) int64) {
+		row(label, func(o insightsTimeOverall) string { return shareOf(part(o), o.TotalSeconds) })
+	}
+	share("Working", func(o insightsTimeOverall) int64 { return o.Parts.WorkingSeconds })
+	share("Queued for a job", func(o insightsTimeOverall) int64 { return o.Parts.QueuedSeconds })
+	share("Job running", func(o insightsTimeOverall) int64 { return o.Parts.JobSeconds })
+	share("Waiting for user or limit", func(o insightsTimeOverall) int64 { return o.Parts.WaitingSeconds })
+	share("Waiting for review", func(o insightsTimeOverall) int64 { return o.Parts.ReviewSeconds })
+	share("Unknown", func(o insightsTimeOverall) int64 { return o.Parts.UnknownSeconds })
+	row("Models", func(o insightsTimeOverall) string {
+		parts := make([]string, 0, len(o.Mix))
+		for _, m := range o.Mix {
+			parts = append(parts, fmt.Sprintf("%s %d", m.Model, m.Tickets))
+		}
+		return cmp.Or(strings.Join(parts, ", "), "-")
+	})
+	row("Sizes", func(o insightsTimeOverall) string {
+		parts := make([]string, 0, len(o.Sizes))
+		for _, s := range o.Sizes {
+			parts = append(parts, fmt.Sprintf("%s %d", s.Size, s.Tickets))
+		}
+		return cmp.Or(strings.Join(parts, ", "), "-")
+	})
+	_ = tw.Flush()
+
+	if len(t.Groups) > 0 {
+		fmt.Fprintf(w, "\nBy board, model and size (groups of %d or more; window before in brackets)\n", t.MinGroupTickets)
+		tw = tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
+		fmt.Fprintln(tw, "Board\tModel\tSize\tTickets\tDoing→Done\tMedian working\tQueued for a job")
+		for _, g := range t.Groups {
+			tickets := strconv.Itoa(g.Tickets)
+			median, working := optionalSeconds(g.MedianSeconds), optionalSeconds(g.MedianWorkingSeconds)
+			queued := shareOf(g.Parts.QueuedSeconds, g.TotalSeconds)
+			if was := g.Previous; was != nil {
+				tickets += fmt.Sprintf(" (%d)", was.Tickets)
+				median += fmt.Sprintf(" (%s)", optionalSeconds(was.MedianSeconds))
+				working += fmt.Sprintf(" (%s)", optionalSeconds(was.MedianWorkingSeconds))
+				queued += fmt.Sprintf(" (%s)", shareOf(was.Parts.QueuedSeconds, was.TotalSeconds))
+			}
+			fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\t%s\n", g.Board, g.Model, g.Size, tickets, median, working, queued)
+		}
+		_ = tw.Flush()
+	}
+	fmt.Fprintf(w, "Not in a group: %d in groups under %d, %d unsized, %d of unknown model, %d of several models.\n",
+		t.HiddenTickets, t.MinGroupTickets, t.UnsizedTickets, t.UnknownModelTickets, t.MixedModelTickets)
+}
+
+func optionalSeconds(sec *float64) string {
+	if sec == nil {
+		return "-"
+	}
+	return formatSeconds(*sec)
+}
+
+func shareOf(part, total int64) string {
+	if total <= 0 {
+		return "-"
+	}
+	return fmt.Sprintf("%.0f%%", float64(part)*100/float64(total))
 }
 
 // formatQuality prints one row per model that did the work, then the total.
@@ -392,17 +496,14 @@ func formatTrends(w io.Writer, t insightsTrendsReport) {
 	}
 	fmt.Fprintln(w, "\n"+heading)
 	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
-	fmt.Fprintln(tw, column+"\tDone\tLanded\tCommits\tFirst pass\tDoing→Done\tWorker-hours")
+	fmt.Fprintln(tw, column+"\tDone\tLanded\tCommits\tFirst pass\tWorker-hours")
 	for _, b := range t.Buckets {
-		firstPass, cycle := "-", "-"
+		firstPass := "-"
 		if b.ReviewedTickets > 0 {
 			firstPass = rateOf(float64(b.FirstPassTickets)/float64(b.ReviewedTickets), b.FirstPassTickets, b.ReviewedTickets)
 		}
-		if b.MedianCycleSeconds != nil {
-			cycle = formatSeconds(*b.MedianCycleSeconds)
-		}
-		fmt.Fprintf(tw, "%s\t%d\t%d\t%d\t%s\t%s\t%.1f\n",
-			b.Start, b.DoneTickets, b.LandedTickets, b.LandedCommits, firstPass, cycle, float64(b.WorkerSeconds)/3600)
+		fmt.Fprintf(tw, "%s\t%d\t%d\t%d\t%s\t%.1f\n",
+			b.Start, b.DoneTickets, b.LandedTickets, b.LandedCommits, firstPass, float64(b.WorkerSeconds)/3600)
 	}
 	_ = tw.Flush()
 }

@@ -6,7 +6,7 @@
 
 use crate::api::{
     format_human_duration, harness_short_label, InsightsModelQuality, InsightsQualityCounts,
-    InsightsResponse,
+    InsightsResponse, InsightsTimeOverall, InsightsTimeParts, InsightsTimeSummary,
 };
 use crate::ticket_view::parse_rfc3339_unix;
 use serde::Serialize;
@@ -90,9 +90,10 @@ fn lower_is_better(p: Option<f64>, n: i64, good: f64, bad: f64) -> Tone {
 pub fn kpis(resp: &InsightsResponse) -> Vec<Kpi> {
     let t = &resp.throughput;
     let e = &resp.efficiency;
-    let cycle_tone = match t.median_doing_to_done_seconds {
-        Some(s) if t.doing_to_done_tickets >= MIN_TONED_SAMPLE && s <= 1800.0 => Tone::Good,
-        Some(s) if t.doing_to_done_tickets >= MIN_TONED_SAMPLE && s > 3600.0 => Tone::Bad,
+    let done = &resp.time.all.summary;
+    let cycle_tone = match done.median_seconds {
+        Some(c) if done.tickets >= MIN_TONED_SAMPLE && c <= 1800.0 => Tone::Good,
+        Some(c) if done.tickets >= MIN_TONED_SAMPLE && c > 3600.0 => Tone::Bad,
         _ => Tone::Neutral,
     };
     let q = &resp.quality.counts;
@@ -112,13 +113,8 @@ pub fn kpis(resp: &InsightsResponse) -> Vec<Kpi> {
         },
         Kpi {
             label: "Doing → Done",
-            value: t
-                .median_doing_to_done_seconds
-                .map_or("—".to_string(), format_human_duration),
-            caption: format!(
-                "median · {}",
-                count_word(t.doing_to_done_tickets, "ticket", "tickets")
-            ),
+            value: duration_text(done.median_seconds),
+            caption: format!("median · {}", count_word(done.tickets, "ticket", "tickets")),
             tone: cycle_tone,
         },
         Kpi {
@@ -384,38 +380,156 @@ pub fn harness_colors(resp: &InsightsResponse) -> BTreeMap<String, String> {
 }
 
 #[derive(Clone, Debug, PartialEq)]
-pub struct Stage {
+pub struct TimeShare {
     pub label: &'static str,
-    pub seconds: Option<f64>,
+    pub percent: f64,
     pub text: String,
 }
 
-/// Independent stage medians; each has its own landed sample.
-pub fn stages(resp: &InsightsResponse) -> Vec<Stage> {
-    let e = &resp.efficiency;
-    [
-        (
-            "Doing → Review",
-            e.median_doing_to_review_seconds,
-            e.doing_to_review_tickets,
+type TimePart = (&'static str, fn(&InsightsTimeParts) -> i64);
+
+const TIME_PARTS: [TimePart; 6] = [
+    ("Working", |p| p.working_seconds),
+    ("Queued for a job", |p| p.queued_seconds),
+    ("Job running", |p| p.job_seconds),
+    ("Waiting on user or limit", |p| p.waiting_seconds),
+    ("Waiting for review", |p| p.review_seconds),
+    ("Unknown", |p| p.unknown_seconds),
+];
+
+fn duration_text(seconds: Option<f64>) -> String {
+    seconds.map_or("—".to_string(), format_human_duration)
+}
+
+fn share_text(s: &InsightsTimeSummary, part: fn(&InsightsTimeParts) -> i64) -> String {
+    percent_text(percent(part(&s.parts), s.total_seconds))
+}
+
+/// `now`, followed by the window before's value when there is one.
+fn with_was(now: String, was: Option<String>) -> String {
+    match was {
+        Some(was) => format!("{now} · was {was}"),
+        None => now,
+    }
+}
+
+/// Where all Doing → Done time went; none without a Done ticket.
+pub fn time_shares(resp: &InsightsResponse) -> Vec<TimeShare> {
+    let (all, previous) = (&resp.time.all.summary, &resp.time.previous.summary);
+    if all.tickets == 0 {
+        return Vec::new();
+    }
+    TIME_PARTS
+        .into_iter()
+        .map(|(label, part)| TimeShare {
+            label,
+            percent: percent(part(&all.parts), all.total_seconds).unwrap_or(0.0),
+            text: with_was(
+                share_text(all, part),
+                (previous.tickets > 0).then(|| share_text(previous, part)),
+            ),
+        })
+        .collect()
+}
+
+fn mix_text<'a>(entries: impl Iterator<Item = (&'a str, i64)>) -> String {
+    entries
+        .map(|(name, n)| format!("{name} {n}"))
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+/// Median working time, and the model and size mix behind the overall figures.
+pub fn time_notes(resp: &InsightsResponse) -> Vec<String> {
+    let (all, previous) = (&resp.time.all, &resp.time.previous);
+    let tickets = all.summary.tickets;
+    if tickets == 0 {
+        return Vec::new();
+    }
+    let was = previous.summary.tickets > 0;
+    let models =
+        |o: &InsightsTimeOverall| mix_text(o.mix.iter().map(|m| (m.model.as_str(), m.tickets)));
+    let sizes =
+        |o: &InsightsTimeOverall| mix_text(o.sizes.iter().map(|s| (s.size.as_str(), s.tickets)));
+    let working = with_was(
+        duration_text(all.summary.median_working_seconds),
+        was.then(|| duration_text(previous.summary.median_working_seconds)),
+    );
+    vec![
+        format!(
+            "Median working {working} ({} of {} timed)",
+            all.summary.working_tickets,
+            count_word(tickets, "ticket", "tickets")
         ),
-        (
-            "Review → Done",
-            e.median_review_to_done_seconds,
-            e.review_to_done_tickets,
+        format!(
+            "Models: {}",
+            with_was(models(all), was.then(|| models(previous)))
+        ),
+        format!(
+            "Sizes: {}",
+            with_was(sizes(all), was.then(|| sizes(previous)))
         ),
     ]
-    .into_iter()
-    .map(|(label, seconds, n)| Stage {
-        label,
-        seconds,
-        text: format!(
-            "{} · {}",
-            seconds.map_or("—".to_string(), format_human_duration),
-            count_word(n, "ticket", "tickets")
+}
+
+/// The time table's columns: header and what it means.
+pub const TIME_COLUMNS: [(&str, &str); 7] = [
+    ("Board", "Board"),
+    ("Model", "The model that did the work"),
+    ("Size", "The ticket's latest estimate"),
+    ("Tickets", "Tickets done in the window"),
+    ("Doing → Done", "Median time from Doing to Done"),
+    (
+        "Working",
+        "Median time in worker turns, over tickets that recorded them all",
+    ),
+    (
+        "Queued",
+        "Share of the group's time spent with a job queued",
+    ),
+];
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct TimeTable {
+    pub rows: Vec<Vec<String>>,
+    pub note: String,
+}
+
+/// Like compared with like: one row per board, model and size.
+pub fn time_table(resp: &InsightsResponse) -> Option<TimeTable> {
+    let t = &resp.time;
+    if t.all.summary.tickets == 0 {
+        return None;
+    }
+    let rows = t
+        .groups
+        .iter()
+        .map(|g| {
+            let value = |text: &dyn Fn(&InsightsTimeSummary) -> String| {
+                with_was(text(&g.summary), g.previous.as_ref().map(text))
+            };
+            vec![
+                g.board.clone(),
+                g.model.clone(),
+                g.size.clone(),
+                value(&|s| s.tickets.to_string()),
+                value(&|s| duration_text(s.median_seconds)),
+                value(&|s| duration_text(s.median_working_seconds)),
+                value(&|s| share_text(s, |p| p.queued_seconds)),
+            ]
+        })
+        .collect();
+    Some(TimeTable {
+        rows,
+        note: format!(
+            "Not in a group: {} in groups under {}, {} unsized, {} of unknown model, {} of several models.",
+            t.hidden_tickets,
+            t.min_group_tickets,
+            t.unsized_tickets,
+            t.unknown_model_tickets,
+            t.mixed_model_tickets
         ),
     })
-    .collect()
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -740,15 +854,25 @@ mod tests {
     }
 
     #[test]
-    fn stages_and_quota_match_fixture() {
+    fn time_and_quota_match_fixture() {
         let (resp, ex) = fixture();
-        let got: Vec<Value> = stages(&resp)
+        let shares: Vec<Value> = time_shares(&resp)
             .iter()
-            .map(
-                |st| serde_json::json!({"label": st.label, "seconds": st.seconds, "text": st.text}),
-            )
+            .map(|s| {
+                serde_json::json!({"label": s.label, "percent": s.percent.round() as i64, "text": s.text})
+            })
             .collect();
-        assert_eq!(Value::Array(got), ex["stages"]);
+        let table = time_table(&resp).expect("done tickets");
+        assert_eq!(
+            serde_json::json!({
+                "shares": shares, "notes": time_notes(&resp),
+                "columns": TIME_COLUMNS.map(|(label, _)| label),
+                "rows": table.rows, "note": table.note,
+            }),
+            ex["time"]
+        );
+        assert!(time_shares(&InsightsResponse::default()).is_empty());
+        assert_eq!(time_table(&InsightsResponse::default()), None);
         let got: Vec<Value> = quota(&resp)
             .iter()
             .map(|q| serde_json::json!({"label": q.label, "used": q.used, "elapsed": q.elapsed, "text": q.text, "ahead": q.ahead, "stale": q.stale}))

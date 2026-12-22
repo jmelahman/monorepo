@@ -24,18 +24,18 @@ WHERE r.board_id IN (SELECT value FROM json_each(?1)) AND (t.id IS NOT NULL OR N
   SELECT 1 FROM tickets o WHERE o.board_id=r.board_id AND o.slug=r.ticket_slug))`
 
 // BoardAttempts returns the attempts on every ticket of the given boards, each
-// ticket's oldest first. RunID and the session are left out.
+// ticket's oldest first. RunID is left out.
 func (s *Store) BoardAttempts(ctx context.Context, boardIDs []int64) (map[TicketKey][]Attempt, error) {
 	return boardRecords(ctx, s, boardIDs, `
 SELECT r.board_id, COALESCE(t.slug, r.ticket_slug), r.id, r.harness, r.requested_model, r.observed_model,
-  r.observed_models, r.started_at, r.ended_at, r.ending, r.backfilled
+  r.observed_models, r.started_at, r.ended_at, r.ending, r.backfilled, r.session_id
 FROM work_attempts r `+workRecordTickets+` ORDER BY r.started_at, r.id`,
 		func(rows *sql.Rows, key *TicketKey) (Attempt, error) {
 			var a Attempt
 			var observed string
 			var started, ended sql.NullInt64
 			err := rows.Scan(&key.BoardID, &key.Slug, &a.ID, &a.Harness, &a.RequestedModel, &a.ObservedModel,
-				&observed, &started, &ended, &a.Ending, &a.Backfilled)
+				&observed, &started, &ended, &a.Ending, &a.Backfilled, &a.SessionID)
 			if err == nil && observed != "" {
 				a.ObservedModels, err = parseLabels(observed)
 			}
@@ -82,6 +82,52 @@ func boardRecords[T any](ctx context.Context, s *Store, boardIDs []int64, query 
 			return nil, err
 		}
 		out[key] = append(out[key], rec)
+	}
+	return out, rows.Err()
+}
+
+// BoardSizes returns the latest estimate of every estimated ticket of the
+// given boards.
+func (s *Store) BoardSizes(ctx context.Context, boardIDs []int64) (map[TicketKey]string, error) {
+	all, err := boardRecords(ctx, s, boardIDs, `
+SELECT r.board_id, COALESCE(t.slug, r.ticket_slug), r.difficulty
+FROM ticket_estimates r `+workRecordTickets+` ORDER BY r.id`,
+		func(rows *sql.Rows, key *TicketKey) (string, error) {
+			var size string
+			err := rows.Scan(&key.BoardID, &key.Slug, &size)
+			return size, err
+		})
+	if err != nil {
+		return nil, err
+	}
+	out := make(map[TicketKey]string, len(all))
+	for key, sizes := range all {
+		out[key] = sizes[len(sizes)-1]
+	}
+	return out, nil
+}
+
+// BoardTicketIDs names every ticket of the given boards by its row ID, which
+// is how a job refers to it.
+func (s *Store) BoardTicketIDs(ctx context.Context, boardIDs []int64) (map[int64]TicketKey, error) {
+	out := map[int64]TicketKey{}
+	ids, err := json.Marshal(boardIDs)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := s.db.QueryContext(ctx,
+		`SELECT id, board_id, slug FROM tickets WHERE board_id IN (SELECT value FROM json_each(?))`, string(ids))
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id int64
+		var key TicketKey
+		if err := rows.Scan(&id, &key.BoardID, &key.Slug); err != nil {
+			return nil, err
+		}
+		out[id] = key
 	}
 	return out, rows.Err()
 }

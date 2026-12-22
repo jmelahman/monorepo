@@ -21,7 +21,10 @@ import {
   quota,
   quotaNote,
   reportIsEmpty,
-  stages,
+  TIME_COLUMNS,
+  timeNotes,
+  timeShares,
+  timeTable,
   unattributedDone,
   toneStatus,
 } from "./insightsModel";
@@ -146,7 +149,7 @@ function Report({
   const cards = [
     <HarnessCard key="harness" data={data} />,
     <DailyCard key="daily" data={data} />,
-    <StagesCard key="stages" data={data} />,
+    <TimeCard key="time" data={data} />,
     <QuotaCard key="quota" data={data} />,
   ];
   const hasLanded = data.throughput.done_tickets > 0 || data.efficiency.landed_tickets > 0;
@@ -172,6 +175,7 @@ function Report({
       >
         {cards}
       </div>
+      <TimeTableCard data={data} />
       <QualityCard data={data} />
     </>
   );
@@ -470,21 +474,19 @@ function DailyCard({ data }: { data: InsightsReport }) {
   );
 }
 
-function StagesCard({ data }: { data: InsightsReport }) {
-  const rows = stages(data);
-  if (rows.every((s) => s.seconds === null)) return null;
-  const max = Math.max(0, ...rows.map((s) => s.seconds ?? 0));
+function TimeCard({ data }: { data: InsightsReport }) {
+  const rows = timeShares(data);
+  if (rows.length === 0) return null;
   const rowH = 26;
-  // Label column, then a bar track of 44% of the width with its value after it.
-  const [labelW, trackW] = [26, 44];
+  // Label column, then a bar track of 30% of the width with its value after it.
+  const [labelW, trackW] = [36, 30];
   return (
-    <Card title="Stage medians" note="landed tickets">
+    <Card title="Where the time went" note="Doing → Done · all tickets">
       <Figure
         label={rows.map((s) => `${s.label}: ${s.text}`).join("\n")}
         height={rows.length * rowH}
       >
         {rows.map((s, i) => {
-          const pct = max > 0 && s.seconds ? (trackW * s.seconds) / max : 0;
           const y = i * rowH;
           return (
             <g key={s.label} fontSize={12} fontFamily="var(--font-mono, monospace)">
@@ -501,7 +503,7 @@ function StagesCard({ data }: { data: InsightsReport }) {
               <rect
                 x={`${labelW}%`}
                 y={y + 4}
-                width={`${pct}%`}
+                width={`${(trackW * s.percent) / 100}%`}
                 height={16}
                 className="fill-accent-500"
               />
@@ -512,6 +514,24 @@ function StagesCard({ data }: { data: InsightsReport }) {
           );
         })}
       </Figure>
+      <ul className="font-mono text-xs text-fg-muted">
+        {timeNotes(data).map((note) => (
+          <li key={note}>{note}</li>
+        ))}
+      </ul>
+    </Card>
+  );
+}
+
+function TimeTableCard({ data }: { data: InsightsReport }) {
+  const table = timeTable(data);
+  if (!table) return null;
+  return (
+    <Card title="Time by model and size" note={`groups of ${data.time.min_group_tickets} or more`}>
+      {table.rows.length > 0 && (
+        <DataTable columns={TIME_COLUMNS} rows={table.rows.map((r) => ({ ...r, small: false }))} />
+      )}
+      <p className="font-mono text-xs text-fg-muted">{table.note}</p>
     </Card>
   );
 }
@@ -569,43 +589,58 @@ function QuotaCard({ data }: { data: InsightsReport }) {
   );
 }
 
+function DataTable({
+  columns,
+  rows,
+}: {
+  columns: readonly (readonly [string, string])[];
+  rows: { key: string; small: boolean; cells: string[] }[];
+}) {
+  return (
+    <div className="overflow-x-auto">
+      <table className="w-full border-collapse text-left font-mono text-xs">
+        <thead>
+          <tr className="border-b border-border text-fg-muted">
+            {columns.map(([label, title]) => (
+              <th
+                key={label}
+                scope="col"
+                title={title}
+                className="whitespace-nowrap py-1 pr-4 font-normal"
+              >
+                {label}
+              </th>
+            ))}
+          </tr>
+        </thead>
+        <tbody>
+          {rows.map((row) => (
+            <tr
+              key={row.key}
+              className={`border-b border-border/60 last:border-b-0 ${row.small ? "text-fg-muted" : ""}`}
+            >
+              {row.cells.map((cell, i) => (
+                <td key={columns[i]?.[0]} className="whitespace-nowrap py-1 pr-4">
+                  {cell}
+                </td>
+              ))}
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
 function QualityCard({ data }: { data: InsightsReport }) {
   const table = qualityTable(data);
   if (!table) return null;
   return (
     <Card title="Quality by model" note="landed tickets · groups under 5 greyed">
-      <div className="overflow-x-auto">
-        <table className="w-full border-collapse text-left font-mono text-xs">
-          <thead>
-            <tr className="border-b border-border text-fg-muted">
-              {QUALITY_COLUMNS.map(([label, title]) => (
-                <th
-                  key={label}
-                  scope="col"
-                  title={title}
-                  className="whitespace-nowrap py-1 pr-4 font-normal"
-                >
-                  {label}
-                </th>
-              ))}
-            </tr>
-          </thead>
-          <tbody>
-            {table.rows.map((row) => (
-              <tr
-                key={row.cells[0]}
-                className={`border-b border-border/60 last:border-b-0 ${row.small ? "text-fg-muted" : ""}`}
-              >
-                {row.cells.map((cell, i) => (
-                  <td key={QUALITY_COLUMNS[i]?.[0]} className="whitespace-nowrap py-1 pr-4">
-                    {cell}
-                  </td>
-                ))}
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
+      <DataTable
+        columns={QUALITY_COLUMNS}
+        rows={table.rows.map((row) => ({ ...row, key: row.cells[0] ?? "" }))}
+      />
       {table.note && <p className="font-mono text-xs text-fg-muted">{table.note}</p>}
     </Card>
   );

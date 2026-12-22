@@ -5,11 +5,13 @@ package kanbantest
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -94,6 +96,9 @@ type Options struct {
 	Sandbox bool
 	// ServerVersion supplies build metadata for resumed-state summaries.
 	ServerVersion func() director.ServerVersion
+	// Jobs are the job records on disk when the queue loads, as an earlier
+	// server would have left them.
+	Jobs []jobs.Job
 }
 
 // NoticeRecorder is a director AgentIO that records notices sent to it, for
@@ -196,6 +201,7 @@ func NewWithOptions(t testing.TB, opts Options) *Env {
 	pushSvc.SetHTTPClient(http.DefaultClient)
 
 	bus := api.NewEventBus()
+	writeJobs(t, filepath.Join(dir, "jobs"), opts.Jobs)
 	jobQueue, err := jobs.Load(filepath.Join(dir, "jobs"), bus, true)
 	if err != nil {
 		t.Fatal(err)
@@ -221,4 +227,20 @@ func NewWithOptions(t testing.TB, opts Options) *Env {
 	srv := testenv.NewServer(t, handler)
 
 	return &Env{Dir: dir, RepoPath: repoPath, Store: store, Config: cfg, Server: srv, Sessions: sessionMgr, Directors: directors}
+}
+
+func writeJobs(t testing.TB, dir string, list []jobs.Job) {
+	t.Helper()
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for _, j := range list {
+		data, err := json.Marshal(j)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, strconv.FormatInt(j.ID, 10)+".json"), data, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
 }
