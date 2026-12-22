@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Inside a vv Unreal job, build this checkout before each batch:
 # scripts/grass_qa.sh before bench cliffs moor greenwood harbor sunset
-# Repeat with "after". Only bench runs uncapped; PNG readback distorts frame time.
+# Repeat with "after". Bench and switch runs are uncapped; PNG readback distorts frame time.
 set -euo pipefail
 tag=${1:?expected a run tag}
 shift
@@ -18,7 +18,7 @@ for scene in "$@"; do
 		start=68000
 		sun=3
 		;;
-	moor) start=55500 ;;
+	moor | moor_switch) start=55500 ;;
 	greenwood) start=21600 ;;
 	harbor) start=900 ;;
 	*)
@@ -26,14 +26,19 @@ for scene in "$@"; do
 		exit 2
 		;;
 	esac
-	for q in ${OC_PRESETS:-0 1 2 3}; do
+	presets=${OC_PRESETS:-0 1 2 3}
+	# Probe both directions even when recapturing only the higher preset clips.
+	if [[ $scene == moor_switch ]]; then
+		presets="0 1 2 3"
+	fi
+	for q in $presets; do
 		base=$out/${scene}_q$q
 		export OC_OUT=$base.frames
 		args=(-RideQuality="$q" -RideGrassLog -RideTimeOfDay="$sun" -RideWeather=1 -RideView=1)
-		if [[ $scene == bench || $scene == switch ]]; then
+		if [[ $scene == bench || $scene == *switch ]]; then
 			export OC_RIDE_CSV=$base.csv
 			args+=(-csvCaptureFrames=800 -ExitAfterCsvProfiling -csvGpuStats '-ExecCmds=t.MaxFPS 0,r.VSync 0')
-			if [[ $scene == switch ]]; then
+			if [[ $scene == *switch ]]; then
 				args+=("-RideSwitchQuality=$((3 - q))")
 			fi
 		else
@@ -43,8 +48,8 @@ for scene in "$@"; do
 		echo "Grass QA $base $(date -Is)"
 		scripts/ride_test.sh 400 999 "$start" "${args[@]}"
 		cp /workspace/ue/ride_test.log "$base.log"
-		grep 'RIDE grass ' "$base.log" | tail -2
-		if [[ $scene == bench || $scene == switch ]]; then
+		grep -a 'RIDE grass ' "$base.log" | tail -2
+		if [[ $scene == bench || $scene == *switch ]]; then
 			python3 scripts/bench_summary.py --table "$base.csv"
 		else
 			test -s "$OC_OUT/f_00071.png"
