@@ -93,6 +93,9 @@ func (m *Manager) closeAttempt(sessionID int64, marker, ending string, at time.T
 	if sess == nil {
 		return
 	}
+	if m.onUsage != nil {
+		m.onUsage(sessionID)
+	}
 	// Found now, as the worktree and session may be gone in a moment; read
 	// later, as a long transcript mustn't hold up the stop.
 	if read := m.modelSource(ctx, sess, a.Harness); read != nil {

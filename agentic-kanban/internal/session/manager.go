@@ -62,6 +62,9 @@ type Manager struct {
 	// onTurnPersisted is called after worker turn evidence is written so
 	// read-side caches (such as the API insights cache) can be invalidated.
 	onTurnPersisted func()
+	// onUsage is called when a session's worker has used tokens that its
+	// harness's log now holds.
+	onUsage func(sessionID int64)
 	// onStop is told after a session stops, by the user or by Reconcile.
 	// Nil when nothing is listening.
 	onStop func(sessionID int64)
@@ -202,6 +205,10 @@ func (m *Manager) SetFailureNotifier(fn func(sessionID int64)) { m.onFailure = f
 // SetTurnPersistedNotifier registers fn to be called after observed worker
 // turn evidence is persisted, so read-side caches can invalidate.
 func (m *Manager) SetTurnPersistedNotifier(fn func()) { m.onTurnPersisted = fn }
+
+// SetUsageNotifier registers fn to be called when a session's worker ends, or
+// a Codex worker ends a turn. It must not block.
+func (m *Manager) SetUsageNotifier(fn func(sessionID int64)) { m.onUsage = fn }
 
 // SetStopNotifier registers fn to be called, in its own goroutine, after a
 // session's row is marked stopped.

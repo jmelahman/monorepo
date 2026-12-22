@@ -17,7 +17,8 @@ import (
 // events updates the same row in place instead of duplicating time or tokens.
 // Attribution snapshots (board, ticket, requested model, task category) are
 // written on first insert and preserved on update so a resumed/re-read turn
-// cannot be relabeled after the fact.
+// cannot be relabeled after the fact. Models and tokens already known stay when
+// the new evidence has none: they may have come from the harness's log.
 func (s *Store) UpsertWorkerTurns(ctx context.Context, turns []WorkerTurn) error {
 	if len(turns) == 0 {
 		return nil
@@ -38,17 +39,17 @@ INSERT INTO worker_turns (
 ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 ON CONFLICT(session_id, turn_id) DO UPDATE SET
   rollout_session_id=excluded.rollout_session_id,
-  observed_model=excluded.observed_model,
-  observed_models=excluded.observed_models,
+  observed_model=COALESCE(excluded.observed_model, observed_model),
+  observed_models=COALESCE(excluded.observed_models, observed_models),
   status=excluded.status,
   started_at=excluded.started_at,
   ended_at=excluded.ended_at,
-  input_tokens=excluded.input_tokens,
-  cached_input_tokens=excluded.cached_input_tokens,
-  cache_write_input_tokens=excluded.cache_write_input_tokens,
-  output_tokens=excluded.output_tokens,
-  reasoning_output_tokens=excluded.reasoning_output_tokens,
-  total_tokens=excluded.total_tokens,
+  input_tokens=COALESCE(excluded.input_tokens, input_tokens),
+  cached_input_tokens=COALESCE(excluded.cached_input_tokens, cached_input_tokens),
+  cache_write_input_tokens=COALESCE(excluded.cache_write_input_tokens, cache_write_input_tokens),
+  output_tokens=COALESCE(excluded.output_tokens, output_tokens),
+  reasoning_output_tokens=COALESCE(excluded.reasoning_output_tokens, reasoning_output_tokens),
+  total_tokens=COALESCE(excluded.total_tokens, total_tokens),
   updated_at=unixepoch()`)
 	if err != nil {
 		return err

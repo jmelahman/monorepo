@@ -214,6 +214,9 @@ func (m *Manager) persistWorkerTurnsWithState(sessionID int64, turns []harness.C
 	if m.onTurnPersisted != nil && m.shouldNotifyTurnPersisted(reachedTerminal) {
 		m.onTurnPersisted()
 	}
+	if m.onUsage != nil && reachedTerminal {
+		m.onUsage(sessionID)
+	}
 }
 
 func unixSecondsPtr(t *time.Time) *int64 {

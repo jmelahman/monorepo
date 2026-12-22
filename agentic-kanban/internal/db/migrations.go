@@ -59,6 +59,7 @@ var migrations = []migration{
 		_, err := tx.Exec("CREATE TABLE IF NOT EXISTS worker_caps (harness TEXT PRIMARY KEY, max_workers INTEGER NOT NULL)")
 		return err
 	}},
+	{name: "add token usage", apply: addTokenUsage},
 }
 
 // addFrictionReportFixLink lets a friction report link to the ticket meant to

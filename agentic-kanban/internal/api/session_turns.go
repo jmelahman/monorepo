@@ -134,6 +134,7 @@ func (h *handlers) endTurnLocked(ctx context.Context, turn *openTurn, now time.T
 	}
 	h.saveTurn(ctx, turn)
 	delete(h.openTurns, turn.row.SessionID)
+	h.usageChangedIn(turn.row.SessionID)
 	// Only a finished row: rebuilding on every report would never settle.
 	h.invalidateInsights()
 }

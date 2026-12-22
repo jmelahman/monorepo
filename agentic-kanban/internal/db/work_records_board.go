@@ -24,18 +24,18 @@ WHERE r.board_id IN (SELECT value FROM json_each(?1)) AND (t.id IS NOT NULL OR N
   SELECT 1 FROM tickets o WHERE o.board_id=r.board_id AND o.slug=r.ticket_slug))`
 
 // BoardAttempts returns the attempts on every ticket of the given boards, each
-// ticket's oldest first. RunID is left out.
+// ticket's oldest first.
 func (s *Store) BoardAttempts(ctx context.Context, boardIDs []int64) (map[TicketKey][]Attempt, error) {
 	return boardRecords(ctx, s, boardIDs, `
 SELECT r.board_id, COALESCE(t.slug, r.ticket_slug), r.id, r.harness, r.requested_model, r.observed_model,
-  r.observed_models, r.started_at, r.ended_at, r.ending, r.backfilled, r.session_id
+  r.observed_models, r.started_at, r.ended_at, r.ending, r.backfilled, r.session_id, r.run_id
 FROM work_attempts r `+workRecordTickets+` ORDER BY r.started_at, r.id`,
 		func(rows *sql.Rows, key *TicketKey) (Attempt, error) {
 			var a Attempt
 			var observed string
 			var started, ended sql.NullInt64
 			err := rows.Scan(&key.BoardID, &key.Slug, &a.ID, &a.Harness, &a.RequestedModel, &a.ObservedModel,
-				&observed, &started, &ended, &a.Ending, &a.Backfilled, &a.SessionID)
+				&observed, &started, &ended, &a.Ending, &a.Backfilled, &a.SessionID, &a.RunID)
 			if err == nil && observed != "" {
 				a.ObservedModels, err = parseLabels(observed)
 			}
@@ -58,6 +58,16 @@ FROM review_verdicts r `+workRecordTickets+` ORDER BY r.created_at, r.id`,
 				&v.ReviewerModel, &v.Verdict, &v.Reason, &at, &v.Backfilled)
 			v.At = timeOrZero(at)
 			return v, err
+		})
+}
+
+// BoardUsage returns what every ticket of the given boards used.
+func (s *Store) BoardUsage(ctx context.Context, boardIDs []int64) (map[TicketKey][]TokenUsage, error) {
+	return boardRecords(ctx, s, boardIDs, `
+SELECT r.board_id, COALESCE(t.slug, r.ticket_slug), `+usageCols+`
+FROM token_usage r `+workRecordTickets+` AND r.ticket_uid<>'' ORDER BY r.first_at, r.id`,
+		func(rows *sql.Rows, key *TicketKey) (TokenUsage, error) {
+			return scanUsage(rows, &key.BoardID, &key.Slug)
 		})
 }
 
@@ -137,6 +147,6 @@ func (s *Store) BoardTicketIDs(ctx context.Context, boardIDs []int64) (map[int64
 // backfilled, and director reviews were not kept.
 func (s *Store) WorkRecordsSince(ctx context.Context) (time.Time, error) {
 	var at sql.NullInt64
-	err := s.db.QueryRowContext(ctx, `SELECT MIN(done_at) FROM work_backfills`).Scan(&at)
+	err := s.db.QueryRowContext(ctx, `SELECT MIN(done_at) FROM work_backfills WHERE name NOT LIKE 'token-usage%'`).Scan(&at)
 	return timeOrZero(at), err
 }

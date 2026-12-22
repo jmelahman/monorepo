@@ -200,7 +200,53 @@ func (d *Director) save(boardID int64, st State) error {
 	if err := os.WriteFile(tmp, data, 0o600); err != nil {
 		return err
 	}
-	return os.Rename(tmp, d.statePath(boardID))
+	if err := os.Rename(tmp, d.statePath(boardID)); err != nil {
+		return err
+	}
+	d.logConversations(boardID, st)
+	return nil
+}
+
+// logConversations keeps the ids of the director's and staff's conversations in
+// the database, where their tokens are counted from: the state holds only the
+// latest of each.
+func (d *Director) logConversations(boardID int64, st State) {
+	if d.cfg.Store == nil {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	add := func(role, name, harnessID, id string) {
+		if id == "" {
+			return
+		}
+		if err := d.cfg.Store.AddAgentConversation(ctx, db.AgentConversation{
+			BoardID: boardID, Role: role, Name: name, Harness: harnessID, Conversation: id,
+		}); err != nil {
+			log.Printf("director: board %d: log conversation: %v", boardID, err)
+		}
+	}
+	add(db.UsageDirector, "", "claude", st.ClaudeSessionID)
+	add(db.UsageDirector, "", "agy", st.AgyConversationID)
+	add(db.UsageDirector, "", "opencode", st.OpencodeSessionID)
+	add(db.UsageDirector, "", "codex", st.CodexSessionID)
+	for name, s := range st.Staff {
+		add(db.UsageStaff, name, "claude", s.ClaudeSessionID)
+		add(db.UsageStaff, name, "agy", s.AgyConversationID)
+		add(db.UsageStaff, name, "opencode", s.OpencodeSessionID)
+	}
+}
+
+// LogConversations logs the conversations that every board's saved state names.
+func (d *Director) LogConversations(ctx context.Context) {
+	boards, err := d.cfg.Store.ListBoards(ctx)
+	if err != nil {
+		log.Printf("director: list boards: %v", err)
+		return
+	}
+	for _, b := range boards {
+		d.logConversations(b.ID, d.load(b.ID))
+	}
 }
 
 // projects are the other boards a repo-root board's director runs: those on

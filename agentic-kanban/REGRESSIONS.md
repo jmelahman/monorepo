@@ -253,12 +253,12 @@ kept out of the published `docs/` site.
 
 ### Antigravity's conversation stats are undocumented protobuf
 
-- `internal/usage/agy.go` reads undocumented, reverse-engineered protobuf from
-  `gen_metadata` blobs (8 KB head) in
-  `~/.gemini/antigravity-cli/conversations/<id>.db`.
-- A CLI update can renumber fields or move the message past 8 KB and silently
-  degrade to zeros/missing plan; re-check against a real DB before changing or
-  adding queries.
+- `internal/harness/agy_usage.go` reads undocumented, reverse-engineered
+  protobuf from `gen_metadata` blobs in
+  `~/.gemini/antigravity-cli/conversations/<id>.db`, for Insights' totals
+  (`internal/usage/agy.go`) and each ticket's tokens.
+- A CLI update can renumber fields and silently degrade to zeros/missing plan;
+  re-check against a real DB before changing or adding queries.
 
 ### A file edit between a sync's write and its snapshot is un-synced, not carried
 

@@ -172,6 +172,7 @@ func (h *handlers) finishAutoReviewLocked(run *autoReviewRun, out autoReviewOutc
 		run.cancel()
 	}
 
+	h.usageChangedIn(run.sessionID)
 	ctx := context.Background()
 	if out.noteText != "" {
 		h.addAutoReviewNote(ctx, run, out)

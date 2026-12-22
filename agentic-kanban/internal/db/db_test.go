@@ -13,6 +13,7 @@ import (
 // fresh open. If schema.sql gains a table, this list goes with it; the test
 // then guards against accidental schema drift.
 var expectedTables = []string{
+	"agent_conversations",
 	"board_env_vars",
 	"boards",
 	"columns",
@@ -32,6 +33,7 @@ var expectedTables = []string{
 	"task_runs",
 	"ticket_estimates",
 	"tickets",
+	"token_usage",
 	"turn_recording",
 	"work_attempts",
 	"work_backfills",

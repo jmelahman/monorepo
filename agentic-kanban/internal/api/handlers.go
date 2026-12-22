@@ -19,6 +19,7 @@ import (
 	"github.com/jmelahman/kanban/internal/session"
 	"github.com/jmelahman/kanban/internal/systemone"
 	"github.com/jmelahman/kanban/internal/tasks"
+	"github.com/jmelahman/kanban/internal/usagerecord"
 )
 
 type handlers struct {
@@ -34,7 +35,9 @@ type handlers struct {
 	// together, so two requests at once can't both pass a limit.
 	budget sync.Mutex
 	// deployMu serializes server self-deploy and rollback operations.
-	deployMu sync.Mutex
+	deployMu      sync.Mutex
+	usageRecorder *usagerecord.Recorder // may be nil
+
 	// openTurns are the Claude and agy turns still running, by session.
 	// Guarded by activityMu.
 	openTurns map[int64]*openTurn

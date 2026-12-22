@@ -18,6 +18,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/jmelahman/kanban/internal/harness"
 )
 
 // AgyConversationsDir returns the directory where the Antigravity CLI keeps
@@ -40,13 +42,9 @@ var errNoAgyConversations = errors.New("agy: no conversations modified in the wi
 // ReadAgyDBs reads the Antigravity conversation databases under dir modified
 // within the last days and sums the token counts their generation
 // records carry. The databases have no cost/token columns: the numbers live
-// in protobuf blobs (see agyParseGen), which Google does not document, so
-// this is an approximation on two counts: a conversation touched inside the
-// window contributes all of its generations (the rows carry no timestamps),
-// and about one generation record per conversation keeps its stats past the
-// blob head read here. The databases are opened read-only, and only the head
-// of each record is read to keep the scan off the multi-megabyte replay
-// payloads. No plan is returned when no conversation was modified in the
+// in protobuf blobs (see harness.ParseAgyGeneration), which Google does not
+// document. The total is approximate: a conversation touched inside the window
+// contributes all of its generations. The databases are opened read-only. No plan is returned when no conversation was modified in the
 // window. The context pair in these records measures conversation context
 // against the compaction ceiling, not plan quota, so it is not reported as a
 // usage percentage.
@@ -94,26 +92,7 @@ func ReadAgyDBs(dir string, now time.Time, days int) (*PlanUsage, error) {
 		if err != nil {
 			continue
 		}
-		rows, err := db.Query(`SELECT substr(data, 1, 8192) FROM gen_metadata ORDER BY idx`)
-		if err != nil {
-			db.Close()
-			continue
-		}
-		for rows.Next() {
-			var head []byte
-			if err := rows.Scan(&head); err != nil {
-				break
-			}
-			u := agyParseGen(head)
-			if u == nil {
-				continue
-			}
-			tok.Input += int64(u.promptFixed + u.promptFresh + u.toolPrompt)
-			tok.CacheRead += int64(u.cached)
-			tok.Output += int64(u.output)
-			tok.Reasoning += int64(u.reasoning)
-		}
-		rows.Close()
+		readAgyTokens(db, &tok)
 		db.Close()
 	}
 	if scanned == 0 {
@@ -135,6 +114,47 @@ func ReadAgyDBs(dir string, now time.Time, days int) (*PlanUsage, error) {
 	agyCache[cacheKey] = cachedPlan{plan: clonePlan(plan), expires: now.Add(cacheTTL)}
 	usageCacheMu.Unlock()
 	return plan, nil
+}
+
+// readAgyTokens adds up one conversation's calls. It reads the start of each
+// record, off the multi-megabyte replay payloads, and the whole of the few
+// (about one in forty) that keep their usage further in.
+func readAgyTokens(db *sql.DB, tok *Tokens) {
+	add := func(blob []byte) bool {
+		g, ok := harness.ParseAgyGeneration(blob)
+		if !ok {
+			return false
+		}
+		tok.Input += g.Input
+		tok.CacheRead += g.CacheRead
+		tok.CacheWrite += g.CacheWrite
+		tok.Output += g.Text
+		tok.Reasoning += g.Reasoning
+		return true
+	}
+	rows, err := db.Query(`SELECT idx, substr(data, 1, 8192), length(data) > 8192 FROM gen_metadata ORDER BY idx`)
+	if err != nil {
+		return
+	}
+	var deeper []int64
+	for rows.Next() {
+		var idx int64
+		var head []byte
+		var more bool
+		if err := rows.Scan(&idx, &head, &more); err != nil {
+			break
+		}
+		if !add(head) && more {
+			deeper = append(deeper, idx)
+		}
+	}
+	rows.Close()
+	for _, idx := range deeper {
+		var blob []byte
+		if db.QueryRow(`SELECT data FROM gen_metadata WHERE idx = ?`, idx).Scan(&blob) == nil {
+			add(blob)
+		}
+	}
 }
 
 // MergeAgyPlans overlays Antigravity's quota and screen-limit readings while
@@ -756,167 +776,3 @@ const (
 	agyUsageTimeout  = 15 * time.Second
 	agyUsageCacheTTL = time.Minute
 )
-
-// agyGenUsage is the token accounting one gen_metadata row records. Antigravity
-// does not publish this format; the field numbers were read off its own
-// databases (see REGRESSIONS.md: "Antigravity's conversation stats are
-// undocumented protobuf").
-type agyGenUsage struct {
-	// Inside the generation message's usage submessage.
-	promptFixed uint64 // field 1: per-request instructions, ~1533 on every request seen
-	promptFresh uint64 // field 2: prompt tokens not served from cache
-	cached      uint64 // field 5: cached-content tokens (0 on a cache miss)
-	toolPrompt  uint64 // field 6: fixed tool-call syntax, 24 on every request seen
-	reasoning   uint64 // field 9: thoughts tokens
-	output      uint64 // field 10: candidates tokens
-	// The generation message's context pair: tokens the conversation has
-	// consumed against Antigravity's compaction ceiling (512000 for the
-	// Gemini 4 models).
-	contextUsed  uint64 // field 9 → 10 → 1
-	contextLimit uint64 // field 9 → 10 → 4
-}
-
-// agyParseGen decodes the head of one gen_metadata blob and returns the usage
-// it records, or nil when the generation message isn't in the head (about one
-// record per conversation keeps it deeper in the blob).
-func agyParseGen(head []byte) *agyGenUsage {
-	// The generation message is top-level field 1 and carries the usage
-	// stats in its field 4; other field-1 submessages exist, so the subfield
-	// is what identifies it.
-	var gen []byte
-	walkProto(head, func(f protoField) bool {
-		if gen == nil && f.num == 1 && f.wire == 2 && len(f.sub) > 16 {
-			var has bool
-			walkProto(f.sub, func(g protoField) bool {
-				if g.num == 4 && g.wire == 2 && len(g.sub) > 8 {
-					has = true
-					return false
-				}
-				return true
-			})
-			if has {
-				gen = f.sub
-			}
-		}
-		return gen == nil
-	})
-	if gen == nil {
-		return nil
-	}
-	u := &agyGenUsage{}
-	walkProto(gen, func(g protoField) bool {
-		if g.num == 4 && g.wire == 2 {
-			walkProto(g.sub, func(s protoField) bool {
-				if s.wire != 0 {
-					return true
-				}
-				switch s.num {
-				case 1:
-					u.promptFixed = s.val
-				case 2:
-					u.promptFresh = s.val
-				case 5:
-					u.cached = s.val
-				case 6:
-					u.toolPrompt = s.val
-				case 9:
-					u.reasoning = s.val
-				case 10:
-					u.output = s.val
-				}
-				return true
-			})
-		}
-		if g.num == 9 && g.wire == 2 {
-			walkProto(g.sub, func(s protoField) bool {
-				if s.num == 10 && s.wire == 2 {
-					walkProto(s.sub, func(t protoField) bool {
-						if t.wire != 0 {
-							return true
-						}
-						switch t.num {
-						case 1:
-							u.contextUsed = t.val
-						case 4:
-							u.contextLimit = t.val
-						}
-						return true
-					})
-				}
-				return true
-			})
-		}
-		return true
-	})
-	return u
-}
-
-// protoField is one field of a protobuf-encoded message. Only the wire types
-// Antigravity's metadata uses are understood.
-type protoField struct {
-	num  uint64
-	wire uint64
-	val  uint64
-	sub  []byte
-}
-
-// walkProto visits the top-level fields of buf in order until visit returns
-// false or the bytes run out. Malformed input stops the walk rather than
-// panicking.
-func walkProto(buf []byte, visit func(protoField) bool) {
-	i := 0
-	for i < len(buf) {
-		tag, n := protoVarint(buf[i:])
-		if n == 0 {
-			return
-		}
-		i += n
-		f := protoField{num: tag >> 3, wire: tag & 7}
-		switch f.wire {
-		case 0:
-			v, n := protoVarint(buf[i:])
-			if n == 0 {
-				return
-			}
-			f.val = v
-			i += n
-		case 1:
-			if len(buf)-i < 8 {
-				return
-			}
-			f.sub = buf[i : i+8]
-			i += 8
-		case 2:
-			ln, n := protoVarint(buf[i:])
-			if n == 0 || ln > uint64(len(buf)-i-n) {
-				return
-			}
-			f.sub = buf[i+n : i+n+int(ln)]
-			i += n + int(ln)
-		case 5:
-			if len(buf)-i < 4 {
-				return
-			}
-			f.sub = buf[i : i+4]
-			i += 4
-		default:
-			return
-		}
-		if !visit(f) {
-			return
-		}
-	}
-}
-
-// protoVarint decodes one protobuf varint, returning its byte length or 0.
-func protoVarint(buf []byte) (uint64, int) {
-	var v uint64
-	for i := 0; i < len(buf) && i < 10; i++ {
-		b := buf[i]
-		v |= uint64(b&0x7f) << (7 * uint(i))
-		if b < 0x80 {
-			return v, i + 1
-		}
-	}
-	return 0, 0
-}

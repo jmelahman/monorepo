@@ -85,7 +85,7 @@ func TestReadAgyDBsSumsTokensWithoutContextPercent(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "conversations")
 	now := time.Date(2026, 12, 17, 12, 0, 0, 0, time.UTC)
 
-	// Two generations in one recent conversation. Field 3 is the
+	// Three generations in one recent conversation. Field 3 is the
 	// generation's total (thoughts + candidates); kanban recomputes it from
 	// fields 9 and 10 instead of trusting the copy.
 	recent := [][]byte{
@@ -97,6 +97,8 @@ func TestReadAgyDBsSumsTokensWithoutContextPercent(t *testing.T) {
 			pbInts(1, 1533, 2, 800, 3, 150, 5, 9000, 6, 24, 9, 30, 10, 120),
 			pbInts(1, 10000, 4, 512000),
 		),
+		// Some records keep their usage behind a long replay payload.
+		append(pbMsg(5, make([]byte, 9000)), agyGenBlob(pbInts(1, 1533, 2, 7, 5, 11, 9, 1, 10, 3), nil)...),
 	}
 	writeAgyConversation(t, dir, "recent.db", now.Add(-time.Hour), recent...)
 
@@ -118,15 +120,14 @@ func TestReadAgyDBsSumsTokensWithoutContextPercent(t *testing.T) {
 	if tok == nil {
 		t.Fatal("plan has no tokens")
 	}
-	// Input counts the per-request instructions, the fresh prompt and the
-	// fixed tool-call syntax; the cached context is CacheRead.
-	if tok.Input != 2*(1533+24)+1000+800 {
+	// Fields 1 and 6 number the model and the provider: they aren't tokens.
+	if tok.Input != 1000+800+7 {
 		t.Errorf("input = %d", tok.Input)
 	}
-	if tok.CacheRead != 14000 {
+	if tok.CacheRead != 14000+11 {
 		t.Errorf("cache_read = %d", tok.CacheRead)
 	}
-	if tok.Output != 320 || tok.Reasoning != 80 {
+	if tok.Output != 323 || tok.Reasoning != 81 {
 		t.Errorf("output = %d, reasoning = %d", tok.Output, tok.Reasoning)
 	}
 	if tok.Total != tok.Input+tok.CacheRead+tok.Output+tok.Reasoning {

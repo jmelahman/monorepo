@@ -264,7 +264,7 @@ func TestInsightsEndpointAggregatesLocalData(t *testing.T) {
 		h.MonthlyPercent == nil || *h.MonthlyPercent != 77 {
 		t.Errorf("opencode spend = %+v", h)
 	}
-	if h := spend["agy"]; h.Source != "agy-db" || h.Tokens == nil || h.Tokens.Total != 19314 {
+	if h := spend["agy"]; h.Source != "agy-db" || h.Tokens == nil || h.Tokens.Total != 16200 {
 		t.Errorf("agy spend = %+v", h)
 	}
 	if h := spend["claude"]; !h.PercentOnly || h.Tokens != nil || h.CostUSD != nil ||

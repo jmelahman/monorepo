@@ -20,6 +20,7 @@ import (
 	"github.com/jmelahman/kanban/internal/systemone"
 	"github.com/jmelahman/kanban/internal/tasks"
 	"github.com/jmelahman/kanban/internal/usage"
+	"github.com/jmelahman/kanban/internal/usagerecord"
 	"github.com/jmelahman/kanban/web"
 )
 
@@ -51,6 +52,8 @@ type Deps struct {
 	Jobs *jobs.Queue
 	// Director runs the boards' directors; nil leaves their routes out.
 	Director *director.Director
+	// Usage counts the tokens of each ticket's work. It may be nil.
+	Usage *usagerecord.Recorder
 	// Triage is the optional decision-model seam that scores finished worker
 	// notices; nil leaves notices unchanged.
 	Triage systemone.Asker
@@ -156,6 +159,13 @@ func NewMux(d Deps) http.Handler {
 		d.Sessions.SetActivityNotifier(h.reportAgentActivity)
 		d.Sessions.SetActivityReconciler(h.reconcileSessionActivity)
 		d.Sessions.SetTurnPersistedNotifier(h.invalidateInsights)
+	}
+	if d.Usage != nil {
+		h.usageRecorder = d.Usage
+		d.Usage.SetChangedNotifier(h.reportTicketUsage)
+		if d.Sessions != nil {
+			d.Sessions.SetUsageNotifier(d.Usage.Session)
+		}
 	}
 	h.friction = newFrictionAnalyzer(h)
 	if d.Sessions != nil {

@@ -35,6 +35,7 @@ import (
 	"github.com/jmelahman/kanban/internal/secrets"
 	"github.com/jmelahman/kanban/internal/session"
 	"github.com/jmelahman/kanban/internal/systemone"
+	"github.com/jmelahman/kanban/internal/usagerecord"
 	"github.com/jmelahman/kanban/internal/workrecord"
 	"github.com/jmelahman/kanban/web"
 )
@@ -220,6 +221,14 @@ func resolveSandboxStateDir(dataDir string, inMemory bool) (string, func(), erro
 	return dir, func() { _ = os.RemoveAll(dir) }, nil
 }
 
+// recordWork rebuilds the records of past work, then counts tokens until ctx
+// ends. Tokens are counted by attempt, so past attempts come first.
+func recordWork(ctx context.Context, store *db.Store, sessions *session.Manager, directors *director.Director, usage *usagerecord.Recorder) {
+	workrecord.RunLogged(ctx, store, sessions.AttemptModels)
+	directors.LogConversations(ctx)
+	usage.Run(ctx)
+}
+
 func run(addr, dataDirOverride, worktreesDirOverride string, inMemory bool) error {
 	cfg, err := config.Load(dataDirOverride, worktreesDirOverride)
 	if err != nil {
@@ -369,6 +378,8 @@ func run(addr, dataDirOverride, worktreesDirOverride string, inMemory bool) erro
 		log.Printf("error alerts target staff=%q board=%q", errCfg.NotifyStaff, errCfg.NotifyBoard)
 	}
 
+	usage := usagerecord.New(store, sessionMgr)
+
 	restartCh := make(chan struct{}, 1)
 	mux := api.NewMux(api.Deps{
 		Context:  syncCtx,
@@ -381,6 +392,7 @@ func run(addr, dataDirOverride, worktreesDirOverride string, inMemory bool) erro
 		Reporter: reporter,
 		Jobs:     jobQueue,
 		Director: directors,
+		Usage:    usage,
 		Triage:   triageAsker,
 		Deploy: &api.DeployConfig{
 			RequestRestart: func() {
@@ -406,7 +418,7 @@ func run(addr, dataDirOverride, worktreesDirOverride string, inMemory bool) erro
 			log.Printf("recovered %d running session PTY(s)", n)
 		}
 		// After Recover, so a worker that kept running already has its attempt.
-		go workrecord.RunLogged(syncCtx, store, sessionMgr.AttemptModels)
+		go recordWork(syncCtx, store, sessionMgr, directors, usage)
 		go func() {
 			if err := syncer.Run(syncCtx); err != nil {
 				log.Printf("filesync: %v", err)

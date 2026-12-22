@@ -310,11 +310,11 @@ JSON
 	if ag == nil || ag.Source != "agy-db" || ag.WindowDays != 7 || ag.Tokens == nil {
 		t.Fatalf("agy plan = %+v", ag)
 	}
-	if ag.Tokens.Input != 4914 || ag.Tokens.CacheRead != 14000 ||
+	if ag.Tokens.Input != 1800 || ag.Tokens.CacheRead != 14000 ||
 		ag.Tokens.Output != 320 || ag.Tokens.Reasoning != 80 {
 		t.Fatalf("agy tokens = %+v", ag.Tokens)
 	}
-	if ag.Tokens.Total != 19314 {
+	if ag.Tokens.Total != 16200 {
 		t.Fatalf("agy token total = %d", ag.Tokens.Total)
 	}
 	// The plan quota comes from `agy usage --json`, not the conversation's
