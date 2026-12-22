@@ -1282,13 +1282,21 @@ func TestProcessEnvIncludesCLIAndSurvivesLoginShell(t *testing.T) {
 	}
 	assertEnv("Command", cmd.Env, earlyDir)
 
-	// An explicit value in extraEnv is preserved instead of overwritten.
+	// An explicit non-empty value in extraEnv is preserved; an empty value is
+	// replaced with "1" because NixOS login shells treat empty as unset.
 	customEnv, err := sb.Command(context.Background(), []string{"true"}, "", []string{nixosSetEnvDoneEnv + "=custom"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if got := envMap(customEnv.Env)[nixosSetEnvDoneEnv]; got != "custom" {
 		t.Errorf("explicit %s = %q, want custom", nixosSetEnvDoneEnv, got)
+	}
+	emptyDoneEnv, err := sb.Command(context.Background(), []string{"true"}, "", []string{nixosSetEnvDoneEnv + "="})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := envMap(emptyDoneEnv.Env)[nixosSetEnvDoneEnv]; got != "1" {
+		t.Errorf("empty %s = %q, want 1", nixosSetEnvDoneEnv, got)
 	}
 
 	// An explicit PREK_ALLOW_NO_CONFIG in extraEnv is preserved too, so a

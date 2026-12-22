@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -397,4 +398,228 @@ func TestFilesDirectorReviewTip(t *testing.T) {
 	if err != nil || !got.HasReview(strings.TrimSpace(tip)) {
 		t.Fatalf("notes = %+v, err = %v", got.Notes, err)
 	}
+}
+
+func TestFilesCLIRootFromLinkedWorktree(t *testing.T) {
+	t.Run("offline root and project boards", func(t *testing.T) {
+		data := t.TempDir()
+		for k, v := range map[string]string{
+			"KANBAN_DATA_DIR": data, "KANBAN_URL": "", "KANBAN_API_URL": "",
+			"KANBAN_BOARD_ID": "", "KANBAN_SESSION_ID": "", "KANBAN_PROJECT_BOARDS": "", "KANBAN_ACTOR": "",
+		} {
+			t.Setenv(k, v)
+		}
+		mainRepo := t.TempDir()
+		mustGit(t, mainRepo, "init", "-q")
+		mustGit(t, mainRepo, "-c", "user.name=Test", "-c", "user.email=test@example.org", "commit", "--allow-empty", "-m", "initial")
+
+		projectMain := filepath.Join(mainRepo, "sub")
+		if err := os.MkdirAll(projectMain, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(projectMain, "README.md"), []byte("sub\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		mustGit(t, mainRepo, "add", "sub/README.md")
+		mustGit(t, mainRepo, "-c", "user.name=Test", "-c", "user.email=test@example.org", "commit", "-m", "add sub")
+
+		wt := filepath.Join(t.TempDir(), "wt")
+		mustGit(t, mainRepo, "worktree", "add", "-q", "-b", "wt-branch", wt)
+
+		// Init root and project boards in the main checkout only (absent in wt).
+		mustFiles(t, mainRepo, "init", "--name", "Root")
+		mustFiles(t, mainRepo, "new", "Root ticket")
+		mustFiles(t, projectMain, "init", "--name", "Sub")
+		mustFiles(t, projectMain, "new", "Sub ticket")
+
+		for _, tc := range []struct {
+			name     string
+			mainRoot string
+			wtRoot   string
+			slug     string
+		}{
+			{"root board", mainRepo, wt, "root-ticket"},
+			{"project board", projectMain, filepath.Join(wt, "sub"), "sub-ticket"},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				t.Chdir(tc.wtRoot)
+				// Relative path inside the linked worktree for attach.
+				if err := os.WriteFile("evidence.log", []byte("ok\n"), 0o644); err != nil {
+					t.Fatal(err)
+				}
+				var shown ticketJSON
+				if err := json.Unmarshal([]byte(mustFiles(t, tc.wtRoot, "show", tc.slug, "--json")), &shown); err != nil {
+					t.Fatal(err)
+				}
+				if shown.Slug != tc.slug {
+					t.Fatalf("show slug = %q, want %q", shown.Slug, tc.slug)
+				}
+				mustFiles(t, tc.wtRoot, "note", tc.slug, "from linked worktree")
+				mustFiles(t, tc.wtRoot, "attach", tc.slug, "evidence.log", "--kind", "log")
+
+				s, err := board.Open(tc.mainRoot)
+				if err != nil {
+					t.Fatal(err)
+				}
+				got, err := s.Get(tc.slug)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if len(got.Notes) != 1 || got.Notes[0].Text != "from linked worktree" {
+					t.Fatalf("main checkout notes = %+v, want note from linked worktree", got.Notes)
+				}
+				if len(got.Attachments) != 1 || got.Attachments[0].Kind != "log" {
+					t.Fatalf("main checkout attachments = %+v, want evidence.log", got.Attachments)
+				}
+				if _, err := os.Stat(filepath.Join(tc.wtRoot, board.Dir)); !errors.Is(err, os.ErrNotExist) {
+					t.Fatalf("worktree unexpectedly got %s", board.Dir)
+				}
+			})
+		}
+
+		// When neither worktree nor main checkout has a board, fail with ErrNoBoard
+		// and a message saying what to run.
+		noBoardSub := filepath.Join(wt, "empty")
+		if err := os.MkdirAll(noBoardSub, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		_, err := runFiles(t, noBoardSub, "show", "missing")
+		if err == nil || !errors.Is(err, board.ErrNoBoard) {
+			t.Fatalf("missing worktree board err = %v, want wrapped ErrNoBoard", err)
+		}
+		if !strings.Contains(err.Error(), "kanban files init") || !strings.Contains(err.Error(), filepath.Join(mainRepo, "empty")) {
+			t.Fatalf("missing worktree board err = %q, want exact command and main checkout path", err.Error())
+		}
+		t.Setenv("KANBAN_SESSION_ID", "99")
+		_, err = runFiles(t, noBoardSub, "note", "missing", "hi")
+		if err == nil || !errors.Is(err, board.ErrNoBoard) {
+			t.Fatalf("session missing worktree board err = %v, want wrapped ErrNoBoard", err)
+		}
+		if !strings.Contains(err.Error(), "omit --root") {
+			t.Fatalf("session missing worktree board err = %q, want guidance to omit --root", err.Error())
+		}
+	})
+
+	t.Run("server fallback for root and project boards including stale worktree mirror", func(t *testing.T) {
+		env := kanbantest.New(t)
+		ctx := context.Background()
+		projectMain := filepath.Join(env.RepoPath, "game")
+		if err := os.MkdirAll(projectMain, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(projectMain, "README.md"), []byte("game\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		mustGit(t, env.RepoPath, "add", "game/README.md")
+		mustGit(t, env.RepoPath, "-c", "user.name=Test", "-c", "user.email=test@example.org", "commit", "-m", "add game")
+
+		mk := func(name, projectDir, slug string) *db.Board {
+			b := &db.Board{Name: name, Slug: name, RepoPath: env.RepoPath, ProjectDir: projectDir,
+				WorktreeRoot: filepath.Join(env.Dir, "wt-"+name), BaseBranch: "main"}
+			if err := env.Store.CreateBoard(ctx, b); err != nil {
+				t.Fatal(err)
+			}
+			cols, err := env.Store.ListColumns(ctx, b.ID)
+			if err != nil || len(cols) == 0 {
+				t.Fatalf("columns = %v, %v", cols, err)
+			}
+			tk := &db.Ticket{BoardID: b.ID, ColumnID: cols[0].ID, Title: name + " ticket", Slug: slug}
+			if err := env.Store.CreateTicket(ctx, tk); err != nil {
+				t.Fatal(err)
+			}
+			return b
+		}
+		rootBoard := mk("root", "", "root-srv-ticket")
+		projBoard := mk("game", "game", "game-srv-ticket")
+
+		wt := filepath.Join(env.Dir, "worktrees", "linked-wt")
+		mustGit(t, env.RepoPath, "worktree", "add", "-q", "-b", "wt-srv", wt)
+		// Plant a stale .board/ in the linked worktree for the root board;
+		// session edits with --root wt must still go through the server.
+		if _, err := board.Init(wt, board.Board{Name: "Stale", Columns: []string{"Backlog"}}); err != nil {
+			t.Fatal(err)
+		}
+		staleStore, err := board.Open(wt)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := staleStore.Create(board.Ticket{Title: "Root srv ticket", Column: "Backlog"}, "stale"); err != nil {
+			t.Fatal(err)
+		}
+
+		// Another repo's linked worktree must not get server fallback for edits.
+		otherRepo := t.TempDir()
+		mustGit(t, otherRepo, "init", "-q")
+		mustGit(t, otherRepo, "-c", "user.name=Test", "-c", "user.email=test@example.org", "commit", "--allow-empty", "-m", "initial")
+		otherWt := filepath.Join(t.TempDir(), "other-wt")
+		mustGit(t, otherRepo, "worktree", "add", "-q", "-b", "other-br", otherWt)
+
+		t.Setenv("KANBAN_DATA_DIR", env.Dir)
+		t.Setenv("KANBAN_URL", "")
+		t.Setenv("KANBAN_API_URL", env.Server.URL)
+		t.Setenv("KANBAN_SESSION_ID", "77")
+		t.Setenv("KANBAN_BOARD_ID", strconv.FormatInt(rootBoard.ID, 10))
+		t.Setenv("KANBAN_PROJECT_BOARDS", strconv.FormatInt(projBoard.ID, 10))
+		t.Setenv("KANBAN_ACTOR", "worker")
+
+		for _, tc := range []struct {
+			name     string
+			mainRoot string
+			wtRoot   string
+			slug     string
+			stale    bool
+		}{
+			{"root board with stale worktree board", env.RepoPath, wt, "root-srv-ticket", true},
+			{"project board without mirror", projectMain, filepath.Join(wt, "game"), "game-srv-ticket", false},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				if err := os.RemoveAll(filepath.Join(tc.mainRoot, board.Dir)); err != nil {
+					t.Fatal(err)
+				}
+				t.Chdir(tc.wtRoot)
+				logPath := filepath.Join(tc.wtRoot, "run.log")
+				if err := os.WriteFile(logPath, []byte("ok\n"), 0o644); err != nil {
+					t.Fatal(err)
+				}
+				var shown ticketJSON
+				if err := json.Unmarshal([]byte(mustFiles(t, tc.wtRoot, "show", tc.slug, "--json")), &shown); err != nil {
+					t.Fatal(err)
+				}
+				if shown.Slug != tc.slug {
+					t.Fatalf("show slug = %q, want %q", shown.Slug, tc.slug)
+				}
+				mustFiles(t, tc.wtRoot, "note", tc.slug, "via server from wt")
+				mustFiles(t, tc.wtRoot, "attach", tc.slug, logPath, "--kind", "log")
+
+				s, err := board.Open(tc.mainRoot)
+				if err != nil {
+					t.Fatal(err)
+				}
+				got, err := s.Get(tc.slug)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if len(got.Notes) != 1 || got.Notes[0].Text != "via server from wt" {
+					t.Fatalf("server board notes = %+v, want note via server from wt", got.Notes)
+				}
+				if len(got.Attachments) != 1 || got.Attachments[0].Kind != "log" {
+					t.Fatalf("server board attachments = %+v, want run.log", got.Attachments)
+				}
+				if tc.stale {
+					staleTk, err := staleStore.Get(tc.slug)
+					if err != nil {
+						t.Fatal(err)
+					}
+					if len(staleTk.Notes) != 0 || len(staleTk.Attachments) != 0 {
+						t.Fatalf("stale worktree copy was mutated: %+v", staleTk)
+					}
+				}
+			})
+		}
+
+		// Another repo's worktree must fail rather than writing to the session board.
+		if out, err := runFiles(t, otherWt, "note", "root-srv-ticket", "wrong board"); err == nil {
+			t.Fatalf("note on unrelated worktree succeeded: %s", out)
+		}
+	})
 }

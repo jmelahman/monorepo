@@ -5,9 +5,11 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/jmelahman/kanban/internal/db"
+	"github.com/jmelahman/kanban/internal/harness"
 	"github.com/jmelahman/kanban/internal/sandbox"
 )
 
@@ -102,6 +104,110 @@ func TestWorkerAndStandaloneSpecsIncludeCLIBinDirWithoutDuplication(t *testing.T
 		}
 		if spec.Env["PREK_ALLOW_NO_CONFIG"] != "1" {
 			t.Errorf("%s PREK_ALLOW_NO_CONFIG = %q, want 1", label, spec.Env["PREK_ALLOW_NO_CONFIG"])
+		}
+	}
+}
+
+func TestEveryHarnessLaunchEnvIncludesKanbanOnPath(t *testing.T) {
+	t.Setenv("KANBAN_CONFIG", filepath.Join(t.TempDir(), "missing.toml"))
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	localBin := filepath.Join(home, ".local", "bin")
+	if err := os.MkdirAll(localBin, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(localBin, "kanban"), []byte("#!/bin/sh\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	agentBin := filepath.Join(t.TempDir(), "agents-bin")
+	if err := os.MkdirAll(agentBin, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, h := range harness.Registry {
+		if err := os.WriteFile(filepath.Join(agentBin, h.PTYCommand[0]), []byte("#!/bin/sh\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Setenv(harness.AgentsBinEnv, agentBin)
+	// Minimal systemd-style PATH without ~/.local/bin.
+	t.Setenv("PATH", "/usr/bin:/bin")
+	t.Setenv("__NIXOS_SET_ENVIRONMENT_DONE", "")
+
+	worktree := t.TempDir()
+	store, err := db.Open(filepath.Join(t.TempDir(), "kanban.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	board := &db.Board{Name: "Harnesses", Slug: "harnesses", RepoPath: worktree, BaseBranch: "main"}
+	if err := store.CreateBoard(context.Background(), board); err != nil {
+		t.Fatal(err)
+	}
+
+	// Write a repo config that sets __NIXOS_SET_ENVIRONMENT_DONE="" to verify
+	// ApplyCLIEnv still guards NixOS login shells from wiping PATH, and
+	// ro-binds agentBin (which lives under /tmp in tests; bwrap mounts an
+	// empty tmpfs over /tmp).
+	tomlCfg := "[sandbox]\nro_binds = [" + `"` + filepath.ToSlash(agentBin) + `"` + "]\nenv = { __NIXOS_SET_ENVIRONMENT_DONE = \"\" }\n"
+	if err := os.WriteFile(filepath.Join(worktree, ".kanban.toml"), []byte(tomlCfg), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, direct := range []bool{false, true} {
+		mode := "bwrap"
+		if direct {
+			mode = "direct"
+		}
+		m := &Manager{store: store, stateDir: t.TempDir(), direct: direct, sandboxes: map[int64]*sandbox.Sandbox{}}
+		sess := &db.Session{ID: 19, WorktreePath: worktree}
+		baseSpec, err := m.sandboxSpec(context.Background(), board, sess, ResolvedPaths{RepoPath: worktree, HasRepo: true}, worktree)
+		if err != nil {
+			t.Fatalf("%s sandboxSpec: %v", mode, err)
+		}
+		sbID := "sbx-harness-test"
+		sess.ContainerID = &sbID
+		m.sandboxes[sess.ID] = &sandbox.Sandbox{ID: sbID, Spec: baseSpec}
+
+		for _, h := range harness.Registry {
+			t.Run(mode+"/"+h.ID, func(t *testing.T) {
+				cmd, err := harness.ResolveCommand(h.PTYCommand)
+				if err != nil {
+					t.Fatal(err)
+				}
+				agentSB, agentCmd, err := m.workerAgentContext(context.Background(), sess, h.ID, cmd, worktree)
+				if err != nil {
+					t.Fatalf("workerAgentContext: %v", err)
+				}
+				cmdArgv, _, cmdEnv, err := agentSB.PTYCommand(agentCmd, worktree, nil)
+				if err != nil {
+					t.Fatalf("PTYCommand: %v", err)
+				}
+				env := map[string]string{}
+				for _, kv := range cmdEnv {
+					if k, v, ok := strings.Cut(kv, "="); ok {
+						env[k] = v
+					}
+				}
+				found := false
+				for _, p := range filepath.SplitList(env["PATH"]) {
+					if filepath.Clean(p) == filepath.Clean(localBin) {
+						found = true
+						break
+					}
+				}
+				if !found {
+					t.Errorf("PATH = %q, missing %q", env["PATH"], localBin)
+				}
+				if env["__NIXOS_SET_ENVIRONMENT_DONE"] != "1" {
+					t.Errorf("__NIXOS_SET_ENVIRONMENT_DONE = %q, want 1", env["__NIXOS_SET_ENVIRONMENT_DONE"])
+				}
+				if env["PREK_ALLOW_NO_CONFIG"] != "1" {
+					t.Errorf("PREK_ALLOW_NO_CONFIG = %q, want 1", env["PREK_ALLOW_NO_CONFIG"])
+				}
+				if h.ID == "codex" && !slices.Contains(cmdArgv, `shell_environment_policy.inherit="all"`) {
+					t.Errorf("codex argv = %q, missing shell_environment_policy.inherit=all", cmdArgv)
+				}
+			})
 		}
 	}
 }

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
 	"os/signal"
 	"path/filepath"
 	"strconv"
@@ -113,8 +114,9 @@ func (o *filesOpts) editCmdVia(use, short string, nargs int, edit func(s *board.
 				return true, emitTicketValue(cmd.OutOrStdout(), o.asJSON, ts[0])
 			}
 			// A worker's worktree holds its branch's copy of .board/, which
-			// the board never reads: its edits go to the server.
-			if remote != nil && sessionFirst && o.root == "" && os.Getenv("KANBAN_SESSION_ID") != "" {
+			// the board never reads: its edits go to the server (including
+			// when --root names the session's board or its linked worktree).
+			if remote != nil && sessionFirst && os.Getenv("KANBAN_SESSION_ID") != "" {
 				if done, err := viaServer(); done || err != nil {
 					return err
 				}
@@ -186,6 +188,14 @@ func (o *filesOpts) serverBoard(ctx context.Context) (*client.Client, int64, boo
 		if ids[b.ID] && b.Kind == "" && b.RepoPath != "" &&
 			samePath(filepath.Join(b.RepoPath, filepath.FromSlash(b.ProjectDir)), want) {
 			return c, b.ID, true
+		}
+	}
+	if mainWant, ok := linkedWorktreeMainPath(want); ok {
+		for _, b := range boards {
+			if ids[b.ID] && b.Kind == "" && b.RepoPath != "" &&
+				samePath(filepath.Join(b.RepoPath, filepath.FromSlash(b.ProjectDir)), mainWant) {
+				return c, b.ID, true
+			}
 		}
 	}
 	return nil, 0, false
@@ -275,6 +285,14 @@ func (o *filesOpts) readServerBoard(ctx context.Context) (*client.Client, int64,
 	c, id, ok, err := o.serverBoardForRoot(ctx, root)
 	if err != nil {
 		return nil, 0, true, err
+	}
+	if !ok {
+		if mainPath, mok := linkedWorktreeMainPath(root); mok {
+			c, id, ok, err = o.serverBoardForRoot(ctx, mainPath)
+			if err != nil {
+				return nil, 0, true, err
+			}
+		}
 	}
 	return c, id, ok, nil
 }
@@ -447,10 +465,21 @@ func defaultActor() string {
 	return "unknown"
 }
 
-// findBoardRoot returns root if given, else the nearest directory at or above
-// the working directory that holds .board/board.json.
+// findBoardRoot returns root if given (resolving a linked git worktree to its
+// matching path in the main checkout when root has no .board/board.json), else
+// the nearest directory at or above the working directory that holds
+// .board/board.json.
 func findBoardRoot(root string) (string, error) {
 	if root != "" {
+		if _, err := os.Stat(filepath.Join(root, board.Dir, "board.json")); err == nil {
+			return root, nil
+		}
+		if mainPath, ok := linkedWorktreeMainPath(root); ok {
+			if _, err := os.Stat(filepath.Join(mainPath, board.Dir, "board.json")); err == nil {
+				return mainPath, nil
+			}
+			return "", noBoardInWorktreeError(root, mainPath)
+		}
 		return root, nil
 	}
 	dir, err := os.Getwd()
@@ -467,6 +496,54 @@ func findBoardRoot(root string) (string, error) {
 		}
 		dir = up
 	}
+}
+
+// linkedWorktreeMainPath resolves root inside a linked git worktree to the
+// matching path in the main checkout (the repo root for a root board, or the
+// same relative subdirectory for a project board). It returns ("", false) when
+// root is not inside a linked worktree or has no main checkout (.git dir).
+func linkedWorktreeMainPath(root string) (string, bool) {
+	absRoot, err := filepath.Abs(root)
+	if err != nil {
+		return "", false
+	}
+	topOut, err := exec.Command("git", "-C", absRoot, "rev-parse", "--show-toplevel").Output()
+	if err != nil {
+		return "", false
+	}
+	commonOut, err := exec.Command("git", "-C", absRoot, "rev-parse", "--path-format=absolute", "--git-common-dir").Output()
+	if err != nil {
+		return "", false
+	}
+	wtTop := strings.TrimSpace(string(topOut))
+	common := strings.TrimSpace(string(commonOut))
+	if wtTop == "" || common == "" || filepath.Base(common) != ".git" {
+		return "", false
+	}
+	mainTop := filepath.Dir(common)
+	if samePath(wtTop, mainTop) {
+		return "", false
+	}
+	relRoot := absRoot
+	if resolved, err := filepath.EvalSymlinks(absRoot); err == nil {
+		relRoot = resolved
+	}
+	relTop := wtTop
+	if resolved, err := filepath.EvalSymlinks(wtTop); err == nil {
+		relTop = resolved
+	}
+	rel, err := filepath.Rel(relTop, relRoot)
+	if err != nil || filepath.IsAbs(rel) || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		return "", false
+	}
+	return filepath.Join(mainTop, rel), true
+}
+
+func noBoardInWorktreeError(root, mainPath string) error {
+	if os.Getenv("KANBAN_SESSION_ID") != "" {
+		return fmt.Errorf("%w: %s is in a linked worktree and %s has no %s; omit --root to use your session's board, or pass --root <board-root>", board.ErrNoBoard, root, mainPath, board.Dir)
+	}
+	return fmt.Errorf("%w: %s is in a linked worktree and %s has no %s; pass --root <board-root>, or run `kanban files init --name <name> --root %s`", board.ErrNoBoard, root, mainPath, board.Dir, mainPath)
 }
 
 func parsePoint(s string) (float64, float64, error) {

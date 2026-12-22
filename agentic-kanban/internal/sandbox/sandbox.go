@@ -310,10 +310,11 @@ func EnsureCLIOnPath(pathEnv, dir string, writableDirs, readOnlyDirs []string) s
 
 // ApplyCLIEnv ensures the resolved kanban CLI directory is on env["PATH"]
 // (appended, without duplicating, and never inside a writable mount), sets
-// __NIXOS_SET_ENVIRONMENT_DONE=1 when unset so NixOS /etc/profile (bash -lc)
-// and /etc/zshenv (zsh -c/-lc) do not reset PATH by sourcing set-environment,
-// and sets PREK_ALLOW_NO_CONFIG=1 when unset so the user's global prek hook
-// does not fail commits in throwaway repositories without a prek config.
+// __NIXOS_SET_ENVIRONMENT_DONE=1 when unset or empty so NixOS /etc/profile
+// (bash -lc) and /etc/zshenv (zsh -c/-lc) do not reset PATH by sourcing
+// set-environment, and sets PREK_ALLOW_NO_CONFIG=1 when unset so the user's
+// global prek hook does not fail commits in throwaway repositories without a
+// prek config.
 func ApplyCLIEnv(env map[string]string, home string, spec Spec) {
 	if env == nil {
 		return
@@ -323,7 +324,9 @@ func ApplyCLIEnv(env map[string]string, home string, spec Spec) {
 		basePath = os.Getenv("PATH")
 	}
 	env["PATH"] = EnsureCLIOnPath(basePath, CLIBinDir(), spec.SessionWritableDirs(home), spec.ROBinds)
-	if _, set := env[nixosSetEnvDoneEnv]; !set {
+	// NixOS login shells test [ -z "$__NIXOS_SET_ENVIRONMENT_DONE" ], so an
+	// empty string triggers set-environment and wipes PATH just like unset.
+	if env[nixosSetEnvDoneEnv] == "" {
 		env[nixosSetEnvDoneEnv] = "1"
 	}
 	if _, set := env[prekAllowNoConfigEnv]; !set {
