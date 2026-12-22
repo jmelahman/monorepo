@@ -124,11 +124,14 @@ ad-hoc.
 
 ## Recurring regression notes
 
-`REGRESSIONS.md` records traps that have bitten us before (session row
-writers, PTY/terminal teardown, SSE subscriptions, worktrees, sandboxed
-processes, and more). Before finishing a change, skim its headings and read any
-entry that touches what you changed. When you fix something likely to recur,
-add an entry there and a `See REGRESSIONS.md: "<title>"` comment at the code.
+The default fix for a bug is a regression test plus a short comment at the code.
+Add an entry to `REGRESSIONS.md` only when all three hold: a later change
+somewhere else could plausibly break it, no test or lint can catch that, and a
+comment at the code would not be seen by the person making the change. Prefer
+extending an entry over adding one; keep each entry to about 6 lines (what to
+check, not what happened) and add a `See REGRESSIONS.md: "<title>"` comment at
+the code. Skim its headings before finishing a change and read any entry that
+touches what you changed.
 
 ## Security audit hints
 
