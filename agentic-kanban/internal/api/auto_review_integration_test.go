@@ -305,17 +305,24 @@ printf 'LGTM\nlooks good\n'
 	}
 }
 
-func checkReviewCounts(t *testing.T, a *autoBoard, want api.InsightsQuality) {
+// checkVerdicts checks the review rounds recorded for the ticket, which are
+// what Insights counts.
+func checkVerdicts(t *testing.T, a *autoBoard, want ...string) {
 	t.Helper()
-	resp := a.e.get(fmt.Sprintf("/api/insights?board_id=%d", a.board.ID))
-	defer resp.Body.Close()
-	var got api.InsightsResponse
-	if err := json.NewDecoder(resp.Body).Decode(&got); err != nil {
+	records, err := a.e.store.BoardVerdicts(t.Context(), []int64{a.board.ID})
+	if err != nil {
 		t.Fatal(err)
 	}
-	t.Logf("Insights %+v, ticket notes %+v", got.QualityLoop, autoReviewNotes(t, a))
-	if got.QualityLoop != want {
-		t.Fatalf("quality = %+v, want %+v", got.QualityLoop, want)
+	verdicts := records[db.TicketKey{BoardID: a.board.ID, Slug: a.tk.Slug}]
+	got := make([]string, 0, len(verdicts))
+	for _, v := range verdicts {
+		if v.Source != db.VerdictFromAutoReview || v.Round != len(got)+1 {
+			t.Errorf("verdict = %+v, want auto-review round %d", v, len(got)+1)
+		}
+		got = append(got, v.Verdict)
+	}
+	if !slices.Equal(got, want) {
+		t.Fatalf("verdicts = %v, want %v", got, want)
 	}
 }
 
@@ -376,7 +383,7 @@ fi
 		t.Fatalf("director notice = %q, want %q", notice, prefix)
 	}
 	note := findAutoReviewNote(autoReviewNotes(t, a), "Auto-review (round 2): LGTM")
-	checkReviewCounts(t, a, api.InsightsQuality{AutoReviewRounds: 2, AutoReviewChangesNeeded: 1, AutoReviewLGTM: 1, AutoReviewMaxRound: 2})
+	checkVerdicts(t, a, db.VerdictChanges, db.VerdictApproved)
 	if !strings.Contains(note, second) || !strings.Contains(note, "fixed and verified") {
 		t.Fatalf("round 2 note = %q", note)
 	}
@@ -501,7 +508,7 @@ printf 'CHANGES NEEDED\n- still broken\n'
 		t.Fatalf("director notice = %q, want prefix %q", notice, prefix)
 	}
 	note := findAutoReviewNote(autoReviewNotes(t, a), "Auto-review (round 2): CHANGES NEEDED")
-	checkReviewCounts(t, a, api.InsightsQuality{AutoReviewRounds: 2, AutoReviewChangesNeeded: 2, AutoReviewMaxRound: 2})
+	checkVerdicts(t, a, db.VerdictChanges, db.VerdictChanges)
 	if strings.Contains(note, "preamble") || !strings.Contains(note, "still broken") {
 		t.Fatalf("max-rounds note = %q", note)
 	}
@@ -750,7 +757,7 @@ printf 'LGTM\nlate verdict\n'
 		t.Fatalf("director notice = %q, want %q", notice, want)
 	}
 	note := findAutoReviewNote(autoReviewNotes(t, a), "Auto-review (round 1): error")
-	checkReviewCounts(t, a, api.InsightsQuality{AutoReviewRounds: 1, AutoReviewErrors: 1, AutoReviewTimeouts: 1, AutoReviewMaxRound: 1})
+	checkVerdicts(t, a, db.VerdictError)
 	if !strings.Contains(note, gitOut(t, a.e.repoPath, "rev-parse", sess.BranchName)) || !strings.Contains(note, want) {
 		t.Fatalf("auto-review note = %q, want %q", note, want)
 	}
@@ -855,6 +862,6 @@ printf 'LGTM\nanswered on retry\n'
 	if !regexp.MustCompile(`\[reviewer [0-9.]+m?s, 2 attempts, prompt [1-9][0-9]* bytes, diff [0-9]+ lines\]`).MatchString(note) {
 		t.Fatalf("note lacks duration and prompt bytes: %q", note)
 	}
-	checkReviewCounts(t, a, api.InsightsQuality{AutoReviewRounds: 1, AutoReviewLGTM: 1, AutoReviewMaxRound: 1})
+	checkVerdicts(t, a, db.VerdictApproved)
 	a.want(t, "Review")
 }

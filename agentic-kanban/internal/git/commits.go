@@ -10,27 +10,11 @@ import (
 	"time"
 )
 
-// CommitChange is one commit from a repository history with its numstat and
-// metadata. Subject is the first line of the commit message; CommittedAt is
-// the git committer time.
+// CommitChange is one commit of a branch's history.
 type CommitChange struct {
-	SHA           string
-	CommittedAt   time.Time
-	Subject       string
-	Additions     int
-	Deletions     int
-	TestAdditions int
-	TestDeletions int
-	Files         int
-	Paths         []string
-	// Renames lists the files this commit renamed, as git's rename detection
-	// (-M) reported them. Paths holds only the new names.
-	Renames []PathRename
-}
-
-// PathRename is one file rename made by a commit.
-type PathRename struct {
-	Old, New string
+	SHA         string
+	CommittedAt time.Time
+	Subject     string
 }
 
 // HeadSHA returns HEAD's full SHA, or an empty string for a missing or
@@ -84,8 +68,7 @@ func logCommits(ctx context.Context, repo string, revArgs ...string) ([]CommitCh
 	defer cancel()
 	args := append([]string{
 		"-C", repo, "log",
-		"--no-ext-diff", "--no-textconv", "-M", "--no-color",
-		"--format=@@%H%x09%ct%x09%s", "--numstat", "-z",
+		"--no-merges", "--no-color", "--format=%H%x09%ct%x09%s",
 	}, revArgs...)
 	raw, err := exec.CommandContext(ctx, "git", args...).Output()
 	if err != nil {
@@ -112,136 +95,18 @@ func SortCommits(commits []CommitChange) {
 
 func parseRepoCommits(raw string) []CommitChange {
 	var out []CommitChange
-	current := -1
-	tokens := strings.Split(raw, "\x00")
-	for i := 0; i < len(tokens); i++ {
-		token := tokens[i]
-		if token == "" {
-			continue
-		}
-		if after, ok := strings.CutPrefix(token, "@@"); ok {
-			fields := strings.SplitN(after, "\t", 3)
-			if len(fields) < 2 {
-				current = -1
-				continue
-			}
-			secs, _ := strconv.ParseInt(strings.TrimSpace(fields[1]), 10, 64)
-			subject := ""
-			if len(fields) == 3 {
-				subject = fields[2]
-			}
-			out = append(out, CommitChange{
-				SHA:         strings.ToLower(strings.TrimSpace(fields[0])),
-				CommittedAt: time.Unix(secs, 0).UTC(),
-				Subject:     subject,
-			})
-			current = len(out) - 1
-			continue
-		}
-		if current < 0 {
-			continue
-		}
-		// With -z, git separates the commit header from its numstat lines with
-		// a newline that is part of the next NUL-delimited token.
-		token = strings.TrimPrefix(token, "\n")
-		fields := strings.SplitN(token, "\t", 3)
+	for line := range strings.SplitSeq(raw, "\n") {
+		fields := strings.SplitN(line, "\t", 3)
 		if len(fields) < 3 {
 			continue
 		}
-		c := &out[current]
-		c.Files++
-		path := fields[2]
-		if path == "" {
-			// Rename/copy records carry an empty path followed by the old and
-			// new paths as their own NUL-delimited tokens. Attribute the line
-			// delta and path to the destination: a pure rename has 0/0
-			// numstat and no longer looks like a full delete plus add.
-			if i+2 >= len(tokens) {
-				break
-			}
-			path = tokens[i+2]
-			c.Renames = append(c.Renames, PathRename{Old: tokens[i+1], New: path})
-			i += 2
+		secs, err := strconv.ParseInt(fields[1], 10, 64)
+		if err != nil {
+			continue
 		}
-		if path != "" {
-			c.Paths = append(c.Paths, path)
-		}
-		testPath := IsTestPath(path)
-		if fields[0] != "-" {
-			if add, err := strconv.Atoi(fields[0]); err == nil {
-				c.Additions += add
-				if testPath {
-					c.TestAdditions += add
-				}
-			}
-		}
-		if fields[1] != "-" {
-			if del, err := strconv.Atoi(fields[1]); err == nil {
-				c.Deletions += del
-				if testPath {
-					c.TestDeletions += del
-				}
-			}
-		}
+		out = append(out, CommitChange{SHA: strings.ToLower(fields[0]), CommittedAt: time.Unix(secs, 0).UTC(), Subject: fields[2]})
 	}
 	return out
-}
-
-// BlameLineCounts returns how many lines currently in path at rev are blamed
-// to each originating commit SHA. A non-nil error means git could not produce
-// blame output (for example a timeout); callers must not treat that as a path
-// with zero surviving lines. Check that the path exists with TreeBlobs first.
-func BlameLineCounts(ctx context.Context, repo, rev, path string) (map[string]int, error) {
-	if strings.TrimSpace(repo) == "" || strings.TrimSpace(rev) == "" || strings.TrimSpace(path) == "" {
-		return map[string]int{}, nil
-	}
-	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
-	defer cancel()
-	// --incremental reports each run of lines once and leaves out their
-	// content, so a large file costs no more to parse than a small one.
-	out, err := exec.CommandContext(ctx, "git", "-C", repo, "blame", "--incremental", rev, "--", path).Output()
-	if err != nil {
-		return nil, err
-	}
-	counts := map[string]int{}
-	for line := range strings.SplitSeq(string(out), "\n") {
-		// A run starts with "<sha> <original line> <final line> <line count>".
-		// Every other line starts with a lowercase keyword and a space.
-		if len(line) < 42 || line[40] != ' ' || !isHexSHA(line[:40]) {
-			continue
-		}
-		fields := strings.Fields(line[41:])
-		if len(fields) != 3 {
-			continue
-		}
-		if n, err := strconv.Atoi(fields[2]); err == nil {
-			counts[strings.ToLower(line[:40])] += n
-		}
-	}
-	return counts, nil
-}
-
-// TreeBlobs lists every file at rev with its blob ID. One call answers all
-// "does this path exist at rev" questions for that revision.
-func TreeBlobs(ctx context.Context, repo, rev string) (map[string]string, error) {
-	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
-	defer cancel()
-	out, err := exec.CommandContext(ctx, "git", "-C", repo, "ls-tree", "-r", "-z", "--full-tree", rev).Output()
-	if err != nil {
-		return nil, err
-	}
-	blobs := map[string]string{}
-	for rec := range strings.SplitSeq(string(out), "\x00") {
-		// "<mode> <type> <object>\t<path>"
-		meta, path, ok := strings.Cut(rec, "\t")
-		if !ok {
-			continue
-		}
-		if _, after, ok := strings.CutLast(meta, " "); ok {
-			blobs[path] = after
-		}
-	}
-	return blobs, nil
 }
 
 func isHexSHA(s string) bool {

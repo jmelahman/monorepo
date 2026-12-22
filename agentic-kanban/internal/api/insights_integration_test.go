@@ -278,12 +278,6 @@ func TestInsightsEndpointAggregatesLocalData(t *testing.T) {
 		t.Errorf("codex spend = %+v (ok=%v); want the rollout's weekly and session percents", h, ok)
 	}
 
-	if got.QualityLoop.AutoReviewRounds != 3 || got.QualityLoop.AutoReviewLGTM != 1 ||
-		got.QualityLoop.AutoReviewChangesNeeded != 1 || got.QualityLoop.AutoReviewErrors != 1 || got.QualityLoop.AutoReviewTimeouts != 1 ||
-		got.QualityLoop.AutoReviewMaxRound != 2 || got.QualityLoop.ReviewNotes != 2 {
-		t.Errorf("quality_loop = %+v", got.QualityLoop)
-	}
-
 	if got.Workforce.WorkerSeconds != 3*3600 || got.Workforce.WorkerHours != 3 ||
 		got.Workforce.SessionsStarted != 2 || got.Workforce.SessionsStopped != 1 {
 		t.Errorf("workforce = %+v", got.Workforce)
@@ -656,8 +650,10 @@ func TestInsightsInvalidatedByFileOnlyEdit(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := fs.AddNote(tk.Slug, board.Note{Author: "worker", Text: "Auto-review (round 1): LGTM"}); err != nil {
-		t.Fatal(err)
+	for _, text := range []string{"Auto-review (round 1): error — reviewer timed out", "Landed kanban/x onto main (abcdef1)"} {
+		if _, err := fs.AddNote(tk.Slug, board.Note{Author: "worker", Text: text}); err != nil {
+			t.Fatal(err)
+		}
 	}
 	bus := api.NewEventBus()
 	syncer := filesync.New(e.store, bus, filesync.Options{Settle: 20 * time.Millisecond})
@@ -687,7 +683,7 @@ func TestInsightsInvalidatedByFileOnlyEdit(t *testing.T) {
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
-	get := func() api.InsightsQuality {
+	get := func() api.InsightsEfficiency {
 		t.Helper()
 		w := httptest.NewRecorder()
 		h.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "http://localhost/api/insights", nil))
@@ -698,21 +694,21 @@ func TestInsightsInvalidatedByFileOnlyEdit(t *testing.T) {
 		if err := json.NewDecoder(w.Body).Decode(&got); err != nil {
 			t.Fatal(err)
 		}
-		return got.QualityLoop
+		return got.Efficiency
 	}
-	if got := get(); got.AutoReviewLGTM != 1 {
+	if got := get(); got.LandedTickets != 1 || got.TimeoutTickets != 1 {
 		t.Fatalf("initial review counts: %+v", got)
 	}
 	// Edit in place: no new note, nor a DB-visible title/body change.
 	if _, err := fs.Update(tk.Slug, "worker", func(t *board.Ticket) error {
-		t.Notes[0].Text = "Auto-review (round 1): CHANGES NEEDED"
+		t.Notes[0].Text = "Auto-review (round 1): LGTM"
 		return nil
 	}); err != nil {
 		t.Fatal(err)
 	}
 	until = time.Now().Add(5 * time.Second)
 	for {
-		if got := get(); got.AutoReviewLGTM == 0 && got.AutoReviewChangesNeeded == 1 {
+		if got := get(); got.LandedTickets == 1 && got.TimeoutTickets == 0 {
 			break
 		} else if time.Now().After(until) {
 			t.Fatalf("file edit did not invalidate cached review counts: %+v", got)
@@ -805,9 +801,22 @@ func TestInsightsEfficiencyRatesAndExceptions(t *testing.T) {
 			t.Fatal(err)
 		}
 		slug[title] = tk.Slug
+		row := e.seedTicket(b, title)
+		for i, text := range noteTexts {
+			verdict := db.VerdictApproved
+			switch {
+			case strings.Contains(text, "CHANGES NEEDED"):
+				verdict = db.VerdictChanges
+			case strings.Contains(text, "error"):
+				verdict = db.VerdictError
+			}
+			if err := e.store.AddVerdict(t.Context(), row.ID, db.Verdict{Source: db.VerdictFromAutoReview, Verdict: verdict, At: notes[i].At}); err != nil {
+				t.Fatal(err)
+			}
+		}
 	}
 
-	// Current 7-day cohort: 10 landed tickets with known review outcomes.
+	// Current 7-day cohort: 11 landed tickets, one of them never reviewed.
 	createTicket("cur-timeout", at(-24*time.Hour), time.Hour, 2*time.Hour, 3*time.Hour, []string{
 		"Auto-review (round 1): error — reviewer timed out after 10m",
 		"Auto-review (round 1): LGTM — answered on retry",
@@ -820,7 +829,11 @@ func TestInsightsEfficiencyRatesAndExceptions(t *testing.T) {
 		"Auto-review (round 1): LGTM",
 	})
 	createTicket("cur-noreview", at(-30*time.Hour), time.Hour, 2*time.Hour, 3*time.Hour, nil)
-	for i := range 6 {
+	createTicket("cur-extra-0", at(-32*time.Hour), time.Hour, 2*time.Hour, 3*time.Hour, []string{
+		"Auto-review (round 1): error — reviewer timed out after 10m",
+		"Auto-review (round 1): LGTM",
+	})
+	for i := 1; i < 7; i++ {
 		createTicket(fmt.Sprintf("cur-extra-%d", i), at(time.Duration(-32-2*i)*time.Hour), time.Hour, 2*time.Hour, 3*time.Hour, []string{
 			"Auto-review (round 1): LGTM",
 		})
@@ -845,9 +858,8 @@ func TestInsightsEfficiencyRatesAndExceptions(t *testing.T) {
 	resp.Body.Close()
 
 	eff := got.Efficiency
-	if eff.LandedTickets != 10 || eff.TimeoutTickets != 1 || eff.ChangesNeededTickets != 1 ||
-		eff.FirstPassLGTMTickets != 8 || eff.Rounds != 10 {
-		t.Fatalf("efficiency counts = %+v, want landed=10 timeout=1 changes=1 first-pass=8 rounds=10", eff)
+	if eff.LandedTickets != 11 || eff.TimeoutTickets != 2 {
+		t.Fatalf("efficiency counts = %+v, want landed=11 timeout=2", eff)
 	}
 	near := func(name string, p *float64, want float64) {
 		t.Helper()
@@ -859,22 +871,19 @@ func TestInsightsEfficiencyRatesAndExceptions(t *testing.T) {
 			t.Errorf("%s = %v, want %v", name, *p, want)
 		}
 	}
-	near("timeout_rate", eff.TimeoutRate, 0.1)
-	near("changes_needed_rate", eff.ChangesNeededRate, 0.1)
-	near("first_pass_lgtm_rate", eff.FirstPassLGTMRate, 0.8)
-	near("rounds_per_ticket", eff.RoundsPerTicket, 1.0)
+	near("timeout_rate", eff.TimeoutRate, 2.0/11)
 	near("median_doing_to_review_seconds", eff.MedianDoingToReviewSeconds, 7200)
 	near("median_review_to_done_seconds", eff.MedianReviewToDoneSeconds, 10800)
-	if eff.DoingToReviewTickets != 10 || eff.ReviewToDoneTickets != 10 {
-		t.Errorf("latency denominators = %d/%d, want 10/10",
+	if eff.DoingToReviewTickets != 11 || eff.ReviewToDoneTickets != 11 {
+		t.Errorf("latency denominators = %d/%d, want 11/11",
 			eff.DoingToReviewTickets, eff.ReviewToDoneTickets)
 	}
 
-	if len(eff.Exceptions) != 4 {
-		t.Fatalf("exceptions = %+v, want 4", eff.Exceptions)
+	if len(eff.Exceptions) != 3 {
+		t.Fatalf("exceptions = %+v, want 3", eff.Exceptions)
 	}
-	allCurrentSlugs := make([]string, 0, 10)
-	for _, title := range []string{"cur-changes", "cur-extra-0", "cur-extra-1", "cur-extra-2", "cur-extra-3", "cur-extra-4", "cur-extra-5", "cur-first", "cur-noreview", "cur-timeout"} {
+	allCurrentSlugs := make([]string, 0, 11)
+	for _, title := range []string{"cur-changes", "cur-extra-0", "cur-extra-1", "cur-extra-2", "cur-extra-3", "cur-extra-4", "cur-extra-5", "cur-extra-6", "cur-first", "cur-noreview", "cur-timeout"} {
 		allCurrentSlugs = append(allCurrentSlugs, slug[title])
 	}
 	sort.Strings(allCurrentSlugs)
@@ -883,7 +892,7 @@ func TestInsightsEfficiencyRatesAndExceptions(t *testing.T) {
 	for _, ex := range eff.Exceptions {
 		byMetric[ex.Metric] = ex
 	}
-	checkException := func(metric string, cur, base float64, slugs []string) {
+	checkException := func(metric string, cur, base float64, n int, slugs []string) {
 		t.Helper()
 		ex, ok := byMetric[metric]
 		if !ok {
@@ -894,17 +903,16 @@ func TestInsightsEfficiencyRatesAndExceptions(t *testing.T) {
 			t.Errorf("%s = current %v baseline %v delta %v, want %v/%v/%v",
 				metric, ex.Current, ex.Baseline, ex.Delta, cur, base, cur-base)
 		}
-		if ex.CurrentN != 10 || ex.BaselineN != 10 {
-			t.Errorf("%s n = %d/%d, want 10/10", metric, ex.CurrentN, ex.BaselineN)
+		if ex.CurrentN != n || ex.BaselineN != 10 {
+			t.Errorf("%s n = %d/%d, want %d/10", metric, ex.CurrentN, ex.BaselineN, n)
 		}
 		if !reflect.DeepEqual(ex.TicketSlugs, slugs) {
 			t.Errorf("%s ticket_slugs = %v, want %v", metric, ex.TicketSlugs, slugs)
 		}
 	}
-	checkException("timeout_rate", 0.1, 0, []string{slug["cur-timeout"]})
-	checkException("changes_needed_rate", 0.1, 0, []string{slug["cur-changes"]})
-	checkException("first_pass_lgtm_rate", 0.8, 1.0, []string{slug["cur-changes"], slug["cur-noreview"]})
-	checkException("review_to_done_seconds", 10800, 3600, allCurrentSlugs)
+	checkException("timeout_rate", 2.0/11, 0, 11, []string{slug["cur-extra-0"], slug["cur-timeout"]})
+	checkException("first_pass_rate", 0.9, 1.0, 10, []string{slug["cur-changes"]})
+	checkException("review_to_done_seconds", 10800, 3600, 11, allCurrentSlugs)
 }
 
 func TestInsightsScopeServerWideAndExplicitBoards(t *testing.T) {

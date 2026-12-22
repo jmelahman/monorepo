@@ -381,16 +381,11 @@ is internal and kept out of the published `docs/` site.
   the filesync watcher mark it stale: note/history edits can leave the DB
   mirror unchanged and may not emit any ticket SSE. A load that was
   invalidated while it ran is stale as soon as it is stored.
-- Version-control insights must not run git on every request: cache commit
-  history and blame per repo, checked against `HEAD` rather than cleared by
+- Follow-up fix counts must not run git on every request: cache commit
+  history per repo and blame per fix commit, checked against `HEAD` rather than cleared by
   board edits (see "Insights reports are built once, behind the request").
-  Never cache a failed `git log` as an empty
-  history, qualify `files_touched` by repository, and include landed tickets
-  whose landing commit predates a short report window.
-- Rework blame must follow renames to the path's location at the cutoff
-  revision, and a git failure or timeout must never be cached or counted as
-  zero surviving lines (which would read as 100% rework). Only a path that
-  exists at neither its original nor renamed location is a real deletion.
+  Never cache a failed `git log` as an empty history. A git failure or
+  timeout must never be cached or counted as a fix that changed nothing.
 - SQL can drop terminal sessions that ended before the window, but must
   keep sessions that overlap the cutoff or may still be active. For a
   legacy file-backed Errors board, list once rather than calling `Get`
@@ -1306,11 +1301,23 @@ can delete a long-running job and its log as soon as it finishes. Use the
 finish time for retention. Even then, more completions can evict the job
 before a waiter wakes. Wait and Cancel must read the entry they captured.
 
+### Insights rates say what they are divided by
+
+First-pass once read 30% because unreviewed tickets counted as failures, and
+100% for agents whose send-backs weren't recorded. Follow-up fixes read 82-90%
+because any later fix of the same file counted.
+
+- Divide by the tickets that could have shown the outcome: reviewed ones for
+  first pass, ones that landed 7 days ago for follow-up fixes. Give the others
+  as their own count, and no rate when there are none.
+- Read recorded verdicts and attempts, never note text. A requested model is
+  not an observed one.
+- Credit a fix by the lines it changed (`git blame`), not by the file.
+
 ### Auto-review send-backs count as rounds
 
-Insights counts ticket notes by their leading round and verdict. A successful
-send-back needs its own note even though only the final round emits
-`session.finished`. A failed send uses the final error path once. Take findings
+Every round leaves its own note. A successful send-back needs one too, even
+though only the final round emits `session.finished`. A failed send uses the final error path once. Take findings
 from the verdict onward before truncating, since reviewer progress can fill
 the whole note. Use the same commit for the diff and the recorded SHA.
 

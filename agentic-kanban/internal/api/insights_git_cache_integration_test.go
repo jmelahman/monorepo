@@ -75,76 +75,52 @@ func (r *tracedRepo) blamed() []string {
 	return paths
 }
 
-func measureRework(t *testing.T, cache *insightsGitCache, repo string) map[string]insightsRework {
-	t.Helper()
-	history, err := cache.get(t.Context(), repo)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return history.rework(t.Context(), history.commits)
-}
-
-func TestInsightsGitCacheKeepsUnchangedCommitsAcrossLandings(t *testing.T) {
+// TestInsightsGitCacheBlamesEachFixOnce covers the cost of a report: a fix
+// commit is blamed in the first report that needs it and in no later one.
+func TestInsightsGitCacheBlamesEachFixOnce(t *testing.T) {
 	r := newTracedRepo(t)
 	now := time.Now().Truncate(time.Second)
 	day := 24 * time.Hour
-	settled := r.commit(now.Add(-40*day), map[string]string{"settled.go": "a\nb\n"})
-	r.commit(now.Add(-30*day), map[string]string{"settled.go": "a\nc\n"})
-	kept := r.commit(now.Add(-2*day), map[string]string{"kept.go": "a\nb\n"})
-	edited := r.commit(now.Add(-day), map[string]string{"edited.go": "a\nb\n"})
+	one := r.commit(now.Add(-4*day), map[string]string{"one.go": "a\nb\n"})
+	two := r.commit(now.Add(-3*day), map[string]string{"two.go": "a\nb\n"})
+	fixOne := r.commit(now.Add(-2*day), map[string]string{"one.go": "a\nz\n"})
 
 	var cache insightsGitCache
-	got := measureRework(t, &cache, r.dir)
-	if got[settled] != (insightsRework{added: 2, reworked: 1}) || got[kept] != (insightsRework{added: 2}) || got[edited] != (insightsRework{added: 2}) {
-		t.Fatalf("rework = %+v", got)
+	origins := func(fixes ...string) map[string]map[string]int {
+		t.Helper()
+		history, err := cache.get(t.Context(), r.dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return history.repo.fixOrigins(t.Context(), fixes)
 	}
-	// Both settled.go commits are measured at the same revision, in one blame.
-	if paths := r.blamed(); !slices.Equal(paths, []string{"edited.go", "kept.go", "settled.go"}) {
-		t.Fatalf("cold build blamed %v", paths)
+	if got := origins(fixOne); len(got) != 1 || !maps.Equal(got[fixOne], map[string]int{one: 1}) {
+		t.Fatalf("origins = %v, want one line of %s", got, one)
 	}
-
-	// A board edit moves nothing in git.
-	if again := measureRework(t, &cache, r.dir); !maps.Equal(again, got) {
-		t.Fatalf("rework after an edit = %+v, want %+v", again, got)
+	if paths := r.blamed(); !slices.Equal(paths, []string{"one.go"}) {
+		t.Fatalf("first report blamed %v", paths)
 	}
-	if paths := r.blamed(); len(paths) != 0 {
-		t.Fatalf("an unchanged HEAD blamed %v again", paths)
+	fixTwo := r.commit(now.Add(-day), map[string]string{"two.go": "z\nb\n"})
+	if got := origins(fixOne, fixTwo); len(got) != 2 || !maps.Equal(got[fixTwo], map[string]int{two: 1}) {
+		t.Fatalf("origins after a landing = %v", got)
 	}
-
-	// A landing leaves the commits it did not touch alone.
-	landed := r.commit(now.Add(-time.Hour), map[string]string{"edited.go": "a\nz\n"})
-	got = measureRework(t, &cache, r.dir)
-	if got[edited] != (insightsRework{added: 2, reworked: 1}) || got[landed] != (insightsRework{added: 1}) || got[kept] != (insightsRework{added: 2}) {
-		t.Fatalf("rework after a landing = %+v", got)
-	}
-	if paths := r.blamed(); !slices.Equal(paths, []string{"edited.go"}) {
-		t.Fatalf("a landing on edited.go blamed %v", paths)
+	if paths := r.blamed(); !slices.Equal(paths, []string{"two.go"}) {
+		t.Fatalf("a landing blamed %v, want only its own file", paths)
 	}
 
-	// The incremental history measures the same as reading it afresh.
-	r.git(now, "mv", "kept.go", "moved.go")
-	r.commit(now, map[string]string{"settled.go": "a\n"})
-	got = measureRework(t, &cache, r.dir)
-	if fresh := measureRework(t, &insightsGitCache{}, r.dir); !maps.Equal(got, fresh) {
-		t.Fatalf("incremental rework = %+v, fresh = %+v", got, fresh)
-	}
-	if got[kept] != (insightsRework{added: 2}) {
-		t.Fatalf("renamed file's rework = %+v", got[kept])
-	}
-
-	// Rewritten history is read again from the start.
-	r.git(now, "reset", "-q", "--hard", edited)
-	got = measureRework(t, &cache, r.dir)
-	if _, ok := got[landed]; ok || got[edited] != (insightsRework{added: 2}) {
-		t.Fatalf("rework after a reset = %+v", got)
+	// Rewritten history takes the answers of the commits it dropped along.
+	r.git(now, "reset", "-q", "--hard", fixOne)
+	origins(fixOne)
+	if kept := cache.repo(r.dir).fixes; len(kept) != 1 || kept[fixOne] == nil {
+		t.Fatalf("kept %v after a reset, want only %s", kept, fixOne)
 	}
 }
 
 func TestInsightsGitCacheDoesNotKeepFailures(t *testing.T) {
 	r := newTracedRepo(t)
 	now := time.Now()
-	sha := r.commit(now.Add(-40*24*time.Hour), map[string]string{"old.go": "a\n"})
-	r.commit(now.Add(-time.Hour), map[string]string{"new.go": "a\nb\n"})
+	r.commit(now.Add(-2*time.Hour), map[string]string{"a.go": "a\nb\n"})
+	fix := r.commit(now.Add(-time.Hour), map[string]string{"a.go": "a\nz\n"})
 	var cache insightsGitCache
 	history, err := cache.get(t.Context(), r.dir)
 	if err != nil {
@@ -152,31 +128,40 @@ func TestInsightsGitCacheDoesNotKeepFailures(t *testing.T) {
 	}
 	cancelled, cancel := context.WithCancel(t.Context())
 	cancel()
-	if got := history.rework(cancelled, history.commits); len(got) != 0 {
-		t.Fatalf("interrupted git reported rework %+v", got)
+	if got := history.repo.fixOrigins(cancelled, []string{fix}); len(got) != 0 {
+		t.Fatalf("interrupted git reported %v", got)
 	}
-	// With the tree known, blame is the call that fails.
-	if _, err := history.treeAt(t.Context(), history.head); err != nil {
+	missing := strings.Repeat("0", 40)
+	if got := history.repo.fixOrigins(t.Context(), []string{fix, missing}); len(got) != 1 || len(got[fix]) != 1 {
+		t.Fatalf("after a failure = %v, want an answer for %s alone", got, fix)
+	}
+}
+
+func TestInsightsGitCacheDoesNotCacheRepoError(t *testing.T) {
+	repo := t.TempDir()
+	realGit, err := exec.LookPath("git")
+	if err != nil {
 		t.Fatal(err)
 	}
-	if got := history.rework(cancelled, history.commits); len(got) != 0 {
-		t.Fatalf("interrupted blame reported rework %+v", got)
-	}
-	if got := history.rework(t.Context(), history.commits); len(got) != 2 {
-		t.Fatalf("rework after a failure = %+v, want both commits", got)
-	}
-
-	missing := strings.Repeat("0", 40)
-	if stats, _ := cache.numstats(cancelled, r.dir, []string{sha}); len(stats) != 0 {
-		t.Fatalf("interrupted numstat = %+v", stats)
-	}
-	for range 2 {
-		stats, resolved := cache.numstats(t.Context(), r.dir, []string{sha[:8], missing})
-		if len(stats) != 1 || stats[sha[:8]].Lines != 1 || resolved[sha[:8]] != sha {
-			t.Fatalf("numstats = %+v, %v", stats, resolved)
+	for _, args := range [][]string{{"init", "-q"}, {"config", "user.name", "test"}, {"config", "user.email", "test@example.com"}, {"commit", "--allow-empty", "-q", "-m", "init"}} {
+		cmd := exec.Command(realGit, args...)
+		cmd.Dir = repo
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v: %s", args, err, out)
 		}
 	}
-	if kept := cache.repo(r.dir).numstats; len(kept) != 1 || kept[sha[:8]].stat.Files != 1 {
-		t.Fatalf("kept numstats = %+v", kept)
+	binDir := t.TempDir()
+	script := "#!/bin/sh\nfor a in \"$@\"; do\n  if [ \"$a\" = \"log\" ]; then\n    echo 'simulated git log failure' >&2\n    exit 128\n  fi\ndone\nexec " + realGit + " \"$@\"\n"
+	if err := os.WriteFile(filepath.Join(binDir, "git"), []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", binDir+string(os.PathListSeparator)+os.Getenv("PATH"))
+
+	cache := &insightsGitCache{}
+	if _, err := cache.get(context.Background(), repo); err == nil {
+		t.Fatal("cache.get treated failed git log as success")
+	}
+	if history := cache.repo(repo).history; history != nil {
+		t.Fatalf("failed repository was cached: %+v", history)
 	}
 }

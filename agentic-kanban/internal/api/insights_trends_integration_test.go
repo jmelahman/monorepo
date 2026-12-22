@@ -42,14 +42,16 @@ func TestInsightsTrendsBucketLandedTicketsAndCompareWindows(t *testing.T) {
 			t.Fatal(err)
 		}
 		landedAt := at(-landedAgo)
-		notes := make([]board.Note, 0, len(reviews)+1)
-		for i, outcome := range reviews {
-			notes = append(notes, board.Note{
-				At:   landedAt.Add(-time.Duration(len(reviews)-i) * time.Minute),
-				Text: "Auto-review (round " + string(rune('1'+i)) + "): " + outcome + " — ok",
-			})
+		row := e.seedTicket(b, title)
+		for i, verdict := range reviews {
+			if err := e.store.AddVerdict(t.Context(), row.ID, db.Verdict{
+				Source: db.VerdictFromAutoReview, Verdict: verdict,
+				At: landedAt.Add(-time.Duration(len(reviews)-i) * time.Minute),
+			}); err != nil {
+				t.Fatal(err)
+			}
 		}
-		notes = append(notes, board.Note{At: landedAt, Text: "Landed kanban/x/" + title + " onto main (abcdef1):\n- abcdef1 feat: " + title})
+		notes := []board.Note{{At: landedAt, Text: "Landed kanban/x/" + title + " onto main (abcdef1):\n- abcdef1 feat: " + title}}
 		if _, err := fs.Update(tk.Slug, "test", func(t *board.Ticket) error {
 			t.Notes = notes
 			t.History = []board.Event{
@@ -64,10 +66,10 @@ func TestInsightsTrendsBucketLandedTicketsAndCompareWindows(t *testing.T) {
 		}
 		return landedAt
 	}
-	aLanded := landed("a", 27*time.Hour, 24*time.Hour, "LGTM")                          // cycle 3h, first pass
-	bLanded := landed("b", 5*time.Hour, time.Hour, "CHANGES NEEDED", "LGTM")            // cycle 4h, rework
-	landed("c", 10*24*time.Hour+2*time.Hour, 10*24*time.Hour, "LGTM")                   // previous 7d window
-	landed("d", 40*24*time.Hour+time.Hour, 40*24*time.Hour, "error: timed out", "LGTM") // 90d window only
+	aLanded := landed("a", 27*time.Hour, 24*time.Hour, db.VerdictApproved)                       // cycle 3h, first pass
+	bLanded := landed("b", 5*time.Hour, time.Hour, db.VerdictChanges, db.VerdictApproved)        // cycle 4h, rework
+	landed("c", 10*24*time.Hour+2*time.Hour, 10*24*time.Hour, db.VerdictApproved)                // previous 7d window
+	landed("d", 40*24*time.Hour+time.Hour, 40*24*time.Hour, db.VerdictError, db.VerdictApproved) // 90d window only
 
 	// One stopped 2h session inside the window feeds the worker-hour series.
 	tk := e.seedTicket(b, "worker")
@@ -104,26 +106,26 @@ func TestInsightsTrendsBucketLandedTicketsAndCompareWindows(t *testing.T) {
 		t.Errorf("worker seconds = %d, want 7200", worker)
 	}
 	aDay := byDay[aLanded.Format("2006-01-02")]
-	if aDay.LandedTickets < 1 || aDay.FirstPassLGTMTickets < 1 {
+	if aDay.LandedTickets < 1 || aDay.ReviewedTickets < 1 || aDay.FirstPassTickets < 1 {
 		t.Errorf("bucket for a = %+v, want a landed first-pass ticket", aDay)
 	}
 	bDay := byDay[bLanded.Format("2006-01-02")]
-	if bDay.ChangesNeededTickets != 1 || bDay.CycleTickets < 1 || bDay.MedianCycleSeconds == nil {
+	if bDay.ReviewedTickets < 1 || bDay.FirstPassTickets != bDay.ReviewedTickets-1 || bDay.CycleTickets < 1 || bDay.MedianCycleSeconds == nil {
 		t.Errorf("bucket for b = %+v, want one changes-needed ticket with a cycle time", bDay)
 	}
 
 	cur, prev := tr.Current, tr.Previous
-	if cur.LandedTickets != 2 || cur.FirstPassLGTMTickets != 1 || cur.ChangesNeededTickets != 1 {
-		t.Errorf("current = %+v, want 2 landed, 1 first pass, 1 changes needed", cur)
+	if cur.LandedTickets != 2 || cur.ReviewedTickets != 2 || cur.FirstPassTickets != 1 {
+		t.Errorf("current = %+v, want 2 landed, 2 reviewed, 1 first pass", cur)
 	}
-	if cur.LandedTickets != got.Efficiency.LandedTickets || cur.FirstPassLGTMTickets != got.Efficiency.FirstPassLGTMTickets ||
-		cur.ChangesNeededTickets != got.Efficiency.ChangesNeededTickets {
-		t.Errorf("current = %+v disagrees with efficiency %+v", cur, got.Efficiency)
+	if cur.LandedTickets != got.Efficiency.LandedTickets || cur.ReviewedTickets != got.Quality.ReviewedTickets ||
+		cur.FirstPassTickets != got.Quality.FirstPassTickets {
+		t.Errorf("current = %+v disagrees with quality %+v", cur, got.Quality)
 	}
 	if cur.CycleTickets != 2 || cur.MedianCycleSeconds == nil || *cur.MedianCycleSeconds != 3.5*3600 {
 		t.Errorf("current cycle = %d / %v, want 2 / 3.5h", cur.CycleTickets, cur.MedianCycleSeconds)
 	}
-	if prev.LandedTickets != 1 || prev.FirstPassLGTMTickets != 1 || prev.MedianCycleSeconds == nil || *prev.MedianCycleSeconds != 2*3600 {
+	if prev.LandedTickets != 1 || prev.FirstPassTickets != 1 || prev.MedianCycleSeconds == nil || *prev.MedianCycleSeconds != 2*3600 {
 		t.Errorf("previous = %+v, want ticket c: 1 landed first pass, 2h cycle", prev)
 	}
 
@@ -142,9 +144,9 @@ func TestInsightsTrendsBucketLandedTicketsAndCompareWindows(t *testing.T) {
 	if days != 91 || len(long.Trends.Buckets) != 13 {
 		t.Errorf("90d buckets cover %d days in %d buckets, want 91 in 13", days, len(long.Trends.Buckets))
 	}
-	// d's timeout is not rework, so its later LGTM is still a first pass.
-	if landedTotal != 4 || long.Trends.Current.FirstPassLGTMTickets != 3 || long.Efficiency.FirstPassLGTMTickets != 3 {
-		t.Errorf("90d landed=%d first-pass=%d (efficiency %d), want 4 / 3 / 3", landedTotal,
-			long.Trends.Current.FirstPassLGTMTickets, long.Efficiency.FirstPassLGTMTickets)
+	// d's failed review is not a send-back, so its later approval is still a first pass.
+	if landedTotal != 4 || long.Trends.Current.FirstPassTickets != 3 || long.Quality.FirstPassTickets != 3 {
+		t.Errorf("90d landed=%d first-pass=%d (quality %d), want 4 / 3 / 3", landedTotal,
+			long.Trends.Current.FirstPassTickets, long.Quality.FirstPassTickets)
 	}
 }

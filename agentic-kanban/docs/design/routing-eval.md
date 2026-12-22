@@ -85,7 +85,7 @@ or models.
 ### 1.4 What is missing
 
 - **Per-harness/model quality rows are not checked in.** The quality code in
-  `internal/api/insights_harness_quality.go` can compute them, but no real
+  `internal/api/insights_quality.go` can compute them, but no real
   snapshot export with non-empty rows is committed.
 - **Token/cost comparisons are unsupported.** `out/insights-proposal.md`
   records 6.5% model-efficiency coverage with zero reviewed entries per model.

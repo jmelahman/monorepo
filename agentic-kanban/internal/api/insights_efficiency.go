@@ -4,11 +4,11 @@ import (
 	"maps"
 	"math"
 	"slices"
-	"strconv"
 	"strings"
 	"time"
 
 	"github.com/jmelahman/kanban/internal/board"
+	"github.com/jmelahman/kanban/internal/db"
 )
 
 func aggregateThroughput(resp *InsightsResponse, files []insightsFileBoard, hours int, since, now time.Time) []doneEvent {
@@ -105,40 +105,6 @@ func medianDuration(ds []time.Duration) time.Duration {
 	return (cp[n/2-1] + cp[n/2]) / 2
 }
 
-func aggregateQuality(resp *InsightsResponse, files []insightsFileBoard, since, now time.Time) {
-	for _, fb := range files {
-		for _, t := range fb.tickets {
-			for _, n := range t.Notes {
-				if !inWindow(n.At, since, now) {
-					continue
-				}
-				text := strings.TrimSpace(n.Text)
-				if m := autoReviewRE.FindStringSubmatch(text); m != nil {
-					resp.QualityLoop.AutoReviewRounds++
-					if round, err := strconv.Atoi(m[1]); err == nil && round > resp.QualityLoop.AutoReviewMaxRound {
-						resp.QualityLoop.AutoReviewMaxRound = round
-					}
-					switch strings.ToUpper(strings.Join(strings.Fields(m[2]), " ")) {
-					case "LGTM":
-						resp.QualityLoop.AutoReviewLGTM++
-					case "CHANGES NEEDED":
-						resp.QualityLoop.AutoReviewChangesNeeded++
-					case "ERROR":
-						resp.QualityLoop.AutoReviewErrors++
-						if reviewTimeoutRE.MatchString(text) {
-							resp.QualityLoop.AutoReviewTimeouts++
-						}
-					}
-					continue
-				}
-				if board.IsReviewNote(n) {
-					resp.QualityLoop.ReviewNotes++
-				}
-			}
-		}
-	}
-}
-
 type autoReviewNote struct {
 	outcome string
 	timeout bool
@@ -161,14 +127,10 @@ type efficiencyTicket struct {
 	boardID          int64
 	landedAt         time.Time
 	firstDispatch    time.Time
-	dispatchCategory string
 	dispatchHarness  string
 	mixedHarness     bool
 	timeout          bool
-	changesNeeded    bool
-	firstPassLGTM    bool
-	reviewed         bool
-	rounds           int
+	review           reviewOutcome
 	doingToReview    time.Duration
 	hasDoingToReview bool
 	reviewToDone     time.Duration
@@ -213,7 +175,7 @@ func fillEfficiencyLatencies(et *efficiencyTicket, history []board.Event, landed
 		}
 		if ev.Kind == board.EventDispatched && !ev.At.After(landedAt) {
 			if et.firstDispatch.IsZero() {
-				et.firstDispatch, et.dispatchCategory, et.dispatchHarness = ev.At, ev.TaskCategory, ev.Harness
+				et.firstDispatch, et.dispatchHarness = ev.At, ev.Harness
 			} else if ev.Harness != et.dispatchHarness {
 				et.mixedHarness = true
 			}
@@ -238,9 +200,9 @@ func fillEfficiencyLatencies(et *efficiencyTicket, history []board.Event, landed
 }
 
 // efficiencyCohort collects the landed tickets in [since, until]. A ticket's
-// landing note places it in the cohort; its review-loop and latency metrics
-// come from notes and history up to that landing.
-func efficiencyCohort(files []insightsFileBoard, since, until time.Time) []efficiencyTicket {
+// landing note places it in the cohort; its review outcome comes from the
+// verdicts up to that landing, its latencies from its history.
+func efficiencyCohort(files []insightsFileBoard, verdicts map[db.TicketKey][]db.Verdict, since, until time.Time) []efficiencyTicket {
 	var out []efficiencyTicket
 	for _, fb := range files {
 		for _, t := range fb.tickets {
@@ -249,35 +211,10 @@ func efficiencyCohort(files []insightsFileBoard, since, until time.Time) []effic
 				continue
 			}
 			et := efficiencyTicket{slug: t.Slug, boardID: fb.id, landedAt: landedAt}
-			notes := append([]board.Note(nil), t.Notes...)
-			slices.SortFunc(notes, func(a, b board.Note) int { return a.At.Compare(b.At) })
-			firstCompleted := false
-			for _, n := range notes {
-				if n.At.After(landedAt) {
-					break
-				}
-				ar, ok := parseAutoReviewNote(n.Text)
-				if !ok {
-					continue
-				}
-				et.reviewed = true
-				if ar.timeout {
-					// A timeout is not rework: it does not add a completed
-					// review round or disqualify a later first-pass LGTM.
+			et.review = reviewOutcomeAt(verdicts[et.key()], landedAt)
+			for _, n := range t.Notes {
+				if ar, ok := parseAutoReviewNote(n.Text); ok && ar.timeout && !n.At.After(landedAt) {
 					et.timeout = true
-					continue
-				}
-				switch ar.outcome {
-				case "LGTM":
-					et.rounds++
-					if !firstCompleted {
-						et.firstPassLGTM = true
-						firstCompleted = true
-					}
-				case "CHANGES NEEDED":
-					et.rounds++
-					et.changesNeeded = true
-					firstCompleted = true
 				}
 			}
 			fillEfficiencyLatencies(&et, t.History, landedAt)
@@ -285,6 +222,10 @@ func efficiencyCohort(files []insightsFileBoard, since, until time.Time) []effic
 		}
 	}
 	return out
+}
+
+func (et efficiencyTicket) key() db.TicketKey {
+	return db.TicketKey{BoardID: et.boardID, Slug: et.slug}
 }
 
 func summarizeEfficiency(tickets []efficiencyTicket) InsightsEfficiency {
@@ -297,13 +238,6 @@ func summarizeEfficiency(tickets []efficiencyTicket) InsightsEfficiency {
 		if t.timeout {
 			e.TimeoutTickets++
 		}
-		if t.changesNeeded {
-			e.ChangesNeededTickets++
-		}
-		if t.firstPassLGTM {
-			e.FirstPassLGTMTickets++
-		}
-		e.Rounds += t.rounds
 		if t.hasDoingToReview {
 			doingToReview = append(doingToReview, t.doingToReview)
 		}
@@ -315,12 +249,6 @@ func summarizeEfficiency(tickets []efficiencyTicket) InsightsEfficiency {
 		n := float64(e.LandedTickets)
 		timeoutRate := float64(e.TimeoutTickets) / n
 		e.TimeoutRate = &timeoutRate
-		changesRate := float64(e.ChangesNeededTickets) / n
-		e.ChangesNeededRate = &changesRate
-		firstPassRate := float64(e.FirstPassLGTMTickets) / n
-		e.FirstPassLGTMRate = &firstPassRate
-		roundsPerTicket := float64(e.Rounds) / n
-		e.RoundsPerTicket = &roundsPerTicket
 	}
 	if len(doingToReview) > 0 {
 		v := medianDuration(doingToReview).Seconds()
@@ -352,6 +280,16 @@ func efficiencySlugs(tickets []efficiencyTicket, pred func(efficiencyTicket) boo
 	return slugs
 }
 
+func reviewedTickets(tickets []efficiencyTicket) []efficiencyTicket {
+	var out []efficiencyTicket
+	for _, t := range tickets {
+		if t.review.reviewed() {
+			out = append(out, t)
+		}
+	}
+	return out
+}
+
 func efficiencyRelativeChange(current, baseline float64) bool {
 	if baseline == 0 {
 		return current != 0
@@ -361,7 +299,7 @@ func efficiencyRelativeChange(current, baseline float64) bool {
 
 func efficiencyExceptions(current, baseline []efficiencyTicket) []InsightsEfficiencyException {
 	out := []InsightsEfficiencyException{}
-	addRate := func(metric string, counts func(efficiencyTicket) bool, drill func(efficiencyTicket) bool) {
+	addRate := func(metric string, current, baseline []efficiencyTicket, counts func(efficiencyTicket) bool, drill func(efficiencyTicket) bool) {
 		curN, baseN := len(current), len(baseline)
 		if curN < efficiencyExceptionMinSample || baseN < efficiencyExceptionMinSample {
 			return
@@ -392,35 +330,11 @@ func efficiencyExceptions(current, baseline []efficiencyTicket) []InsightsEffici
 			TicketSlugs: efficiencySlugs(current, drill),
 		})
 	}
-	addRate("timeout_rate", func(t efficiencyTicket) bool { return t.timeout }, func(t efficiencyTicket) bool { return t.timeout })
-	addRate("changes_needed_rate", func(t efficiencyTicket) bool { return t.changesNeeded }, func(t efficiencyTicket) bool { return t.changesNeeded })
-	addRate("first_pass_lgtm_rate", func(t efficiencyTicket) bool { return t.firstPassLGTM }, func(t efficiencyTicket) bool { return !t.firstPassLGTM })
-
-	{
-		curN, baseN := len(current), len(baseline)
-		if curN >= efficiencyExceptionMinSample && baseN >= efficiencyExceptionMinSample {
-			curRounds, baseRounds := 0, 0
-			for _, t := range current {
-				curRounds += t.rounds
-			}
-			for _, t := range baseline {
-				baseRounds += t.rounds
-			}
-			cur := float64(curRounds) / float64(curN)
-			base := float64(baseRounds) / float64(baseN)
-			if efficiencyRelativeChange(cur, base) {
-				out = append(out, InsightsEfficiencyException{
-					Metric:      "rounds_per_ticket",
-					Current:     cur,
-					Baseline:    base,
-					Delta:       cur - base,
-					CurrentN:    curN,
-					BaselineN:   baseN,
-					TicketSlugs: efficiencySlugs(current, func(t efficiencyTicket) bool { return t.rounds > 0 }),
-				})
-			}
-		}
-	}
+	timedOut := func(t efficiencyTicket) bool { return t.timeout }
+	addRate("timeout_rate", current, baseline, timedOut, timedOut)
+	addRate("first_pass_rate", reviewedTickets(current), reviewedTickets(baseline),
+		func(t efficiencyTicket) bool { return t.review.firstPass() },
+		func(t efficiencyTicket) bool { return !t.review.firstPass() })
 
 	addDuration := func(metric string, get func(efficiencyTicket) (time.Duration, bool)) {
 		var curDur, baseDur []time.Duration
@@ -460,13 +374,13 @@ func efficiencyExceptions(current, baseline []efficiencyTicket) []InsightsEffici
 	return out
 }
 
-func aggregateEfficiency(resp *InsightsResponse, files []insightsFileBoard, since, now time.Time) []efficiencyTicket {
-	cohort := efficiencyCohort(files, since, now)
+func aggregateEfficiency(resp *InsightsResponse, files []insightsFileBoard, verdicts map[db.TicketKey][]db.Verdict, since, now time.Time) []efficiencyTicket {
+	cohort := efficiencyCohort(files, verdicts, since, now)
 	resp.Efficiency = summarizeEfficiency(cohort)
 	weekStart := now.Add(-7 * 24 * time.Hour)
 	baselineStart := now.Add(-35 * 24 * time.Hour)
-	week := efficiencyCohort(files, weekStart, now)
-	baseline := efficiencyCohort(files, baselineStart, weekStart)
+	week := efficiencyCohort(files, verdicts, weekStart, now)
+	baseline := efficiencyCohort(files, verdicts, baselineStart, weekStart)
 	resp.Efficiency.Exceptions = efficiencyExceptions(week, baseline)
 	return cohort
 }

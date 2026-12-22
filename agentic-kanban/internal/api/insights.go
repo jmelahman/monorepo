@@ -74,19 +74,6 @@ type InsightsSpend struct {
 	Harnesses  []InsightsHarnessSpend `json:"harnesses"`
 }
 
-// InsightsQuality is the quality-loop section of GET /api/insights.
-type InsightsQuality struct {
-	AutoReviewRounds        int `json:"auto_review_rounds"`
-	AutoReviewLGTM          int `json:"auto_review_lgtm"`
-	AutoReviewChangesNeeded int `json:"auto_review_changes_needed"`
-	AutoReviewErrors        int `json:"auto_review_errors"`
-	// AutoReviewTimeouts counts the error rounds whose note says the
-	// reviewer timed out; it is a subset of AutoReviewErrors.
-	AutoReviewTimeouts int `json:"auto_review_timeouts"`
-	AutoReviewMaxRound int `json:"auto_review_max_round"`
-	ReviewNotes        int `json:"review_notes"`
-}
-
 // InsightsEfficiency is the review-loop efficiency section of GET /api/insights.
 // Rates and medians are per landed ticket in the report window, with their
 // denominators alongside them. A review timeout is reported separately and
@@ -95,12 +82,6 @@ type InsightsEfficiency struct {
 	LandedTickets              int                           `json:"landed_tickets"`
 	TimeoutTickets             int                           `json:"timeout_tickets"`
 	TimeoutRate                *float64                      `json:"timeout_rate,omitempty"`
-	ChangesNeededTickets       int                           `json:"changes_needed_tickets"`
-	ChangesNeededRate          *float64                      `json:"changes_needed_rate,omitempty"`
-	FirstPassLGTMTickets       int                           `json:"first_pass_lgtm_tickets"`
-	FirstPassLGTMRate          *float64                      `json:"first_pass_lgtm_rate,omitempty"`
-	Rounds                     int                           `json:"rounds"`
-	RoundsPerTicket            *float64                      `json:"rounds_per_ticket,omitempty"`
 	MedianDoingToReviewSeconds *float64                      `json:"median_doing_to_review_seconds,omitempty"`
 	DoingToReviewTickets       int                           `json:"doing_to_review_tickets"`
 	MedianReviewToDoneSeconds  *float64                      `json:"median_review_to_done_seconds,omitempty"`
@@ -119,73 +100,6 @@ type InsightsEfficiencyException struct {
 	CurrentN    int      `json:"current_n"`
 	BaselineN   int      `json:"baseline_n"`
 	TicketSlugs []string `json:"ticket_slugs"`
-}
-
-// InsightsModelMetrics are the per-model (or per-category) efficiency
-// measurements over landed tickets in the report window. Rates use
-// ReviewedTickets as their denominator (unreviewed work is reported
-// separately), while medians carry their own sample sizes. Token counts are
-// reported only from turns that actually supplied them: nil means unavailable,
-// never zero. AttributableCostUSD is populated only when a turn-level cost is
-// available; machine-wide harness spend is never allocated to tickets.
-type InsightsModelMetrics struct {
-	SampleSize            int      `json:"sample_size"`
-	ReviewedTickets       int      `json:"reviewed_tickets"`
-	UnreviewedTickets     int      `json:"unreviewed_tickets"`
-	FirstPassApprovals    int      `json:"first_pass_approvals"`
-	FirstPassApprovalRate *float64 `json:"first_pass_approval_rate,omitempty"`
-	ChangesRequested      int      `json:"changes_requested"`
-	ChangesRequestedRate  *float64 `json:"changes_requested_rate,omitempty"`
-	ReviewerTimeouts      int      `json:"reviewer_timeouts"`
-	ReviewerTimeoutRate   *float64 `json:"reviewer_timeout_rate,omitempty"`
-	ActiveTickets         int      `json:"active_tickets"`
-	MedianActiveSeconds   *float64 `json:"median_active_seconds,omitempty"`
-	WaitingTickets        int      `json:"waiting_tickets"`
-	MedianWaitingSeconds  *float64 `json:"median_waiting_seconds,omitempty"`
-	TokenTickets          int      `json:"token_tickets"`
-	TokenCoverage         *float64 `json:"token_coverage,omitempty"`
-	InputTokens           *int64   `json:"input_tokens,omitempty"`
-	CachedInputTokens     *int64   `json:"cached_input_tokens,omitempty"`
-	CacheWriteTokens      *int64   `json:"cache_write_input_tokens,omitempty"`
-	OutputTokens          *int64   `json:"output_tokens,omitempty"`
-	ReasoningTokens       *int64   `json:"reasoning_output_tokens,omitempty"`
-	TotalTokens           *int64   `json:"total_tokens,omitempty"`
-	TokensPerLandedTicket *float64 `json:"tokens_per_landed_ticket,omitempty"`
-	AttributableCostUSD   *float64 `json:"attributable_cost_usd,omitempty"`
-}
-
-// InsightsModelCategoryRow breaks one model's metrics down by the task
-// category snapshotted at worker dispatch.
-type InsightsModelCategoryRow struct {
-	TaskCategory string `json:"task_category"`
-	InsightsModelMetrics
-}
-
-// InsightsModelEfficiencyRow is one observed model's efficiency over landed
-// tickets solely attributed to it. Tickets whose turns used more than one
-// observed model are excluded and counted in MixedModelTickets instead.
-type InsightsModelEfficiencyRow struct {
-	ObservedModel   string   `json:"observed_model"`
-	RequestedModels []string `json:"requested_models,omitempty"`
-	InsightsModelMetrics
-	TaskCategories []InsightsModelCategoryRow `json:"task_categories"`
-}
-
-// InsightsModelEfficiency is the model-efficiency section of GET /api/insights.
-// It reports only evidence attributed to worker sessions: persisted Codex turn
-// metadata and the same landed-ticket review history used by Efficiency.
-type InsightsModelEfficiency struct {
-	LandedTickets           int                          `json:"landed_tickets"`
-	TicketsWithTurnEvidence int                          `json:"tickets_with_turn_evidence"`
-	DataCoverage            *float64                     `json:"data_coverage,omitempty"`
-	ReviewedTickets         int                          `json:"reviewed_tickets"`
-	UnreviewedTickets       int                          `json:"unreviewed_tickets"`
-	MixedModelTickets       int                          `json:"mixed_model_tickets"`
-	MixedModelTurns         int                          `json:"mixed_model_turns"`
-	UnfinishedTickets       int                          `json:"unfinished_tickets"`
-	UnfinishedTurns         int                          `json:"unfinished_turns"`
-	Comparisons             []InsightsModelComparison    `json:"comparisons"`
-	Models                  []InsightsModelEfficiencyRow `json:"models"`
 }
 
 // InsightsHarnessWorkforce is one harness's current running workers vs cap.
@@ -219,19 +133,16 @@ type InsightsReliability struct {
 
 // InsightsResponse is GET /api/insights.
 type InsightsResponse struct {
-	GeneratedAt     time.Time               `json:"generated_at"`
-	Window          InsightsWindow          `json:"window"`
-	Throughput      InsightsThroughput      `json:"throughput"`
-	Spend           InsightsSpend           `json:"spend"`
-	QualityLoop     InsightsQuality         `json:"quality_loop"`
-	Efficiency      InsightsEfficiency      `json:"efficiency"`
-	ModelEfficiency InsightsModelEfficiency `json:"model_efficiency"`
-	HarnessQuality  InsightsHarnessQuality  `json:"harness_quality"`
-	VersionControl  InsightsVersionControl  `json:"version_control"`
-	Workforce       InsightsWorkforce       `json:"workforce"`
-	Reliability     InsightsReliability     `json:"reliability"`
-	Decision        InsightsDecision        `json:"decision"`
-	Trends          InsightsTrends          `json:"trends"`
+	GeneratedAt time.Time           `json:"generated_at"`
+	Window      InsightsWindow      `json:"window"`
+	Throughput  InsightsThroughput  `json:"throughput"`
+	Spend       InsightsSpend       `json:"spend"`
+	Quality     InsightsQuality     `json:"quality"`
+	Efficiency  InsightsEfficiency  `json:"efficiency"`
+	Workforce   InsightsWorkforce   `json:"workforce"`
+	Reliability InsightsReliability `json:"reliability"`
+	Decision    InsightsDecision    `json:"decision"`
+	Trends      InsightsTrends      `json:"trends"`
 }
 
 type insightsFileBoard struct {
@@ -360,15 +271,8 @@ func (h *handlers) collectInsights(ctx context.Context, now time.Time, hours int
 		Efficiency: InsightsEfficiency{
 			Exceptions: []InsightsEfficiencyException{},
 		},
-		ModelEfficiency: InsightsModelEfficiency{
-			Models:      []InsightsModelEfficiencyRow{},
-			Comparisons: []InsightsModelComparison{},
-		},
-		HarnessQuality: InsightsHarnessQuality{
-			Harnesses: []InsightsHarnessQualityRow{},
-		},
-		VersionControl: InsightsVersionControl{
-			Harnesses: []InsightsVersionControlRow{},
+		Quality: InsightsQuality{
+			Models: []InsightsModelQuality{},
 		},
 		Workforce: InsightsWorkforce{
 			WorkerSecondsPerDay: map[string]int64{},
@@ -387,7 +291,7 @@ func (h *handlers) collectInsights(ctx context.Context, now time.Time, hours int
 	for _, b := range boards {
 		files = append(files, insightsFileBoard{id: b.ID, repo: b.RepoPath, tickets: insightsTickets(&b)})
 	}
-	// Version-control attribution needs the landing notes of every board that
+	// Telling whose commit is whose needs the landing notes of every board that
 	// shares a selected board's repository, even in a board-scoped report.
 	attributionFiles := files
 	if scope != "server" {
@@ -414,23 +318,27 @@ func (h *handlers) collectInsights(ctx context.Context, now time.Time, hours int
 	}
 
 	doneEvents := aggregateThroughput(&resp, files, hours, since, now)
-	aggregateQuality(&resp, files, since, now)
-	cohort := aggregateEfficiency(&resp, files, since, now)
-	turnBoards := make([]int64, 0, len(boards))
+	selectedIDs := make([]int64, 0, len(boards))
 	for _, b := range boards {
-		turnBoards = append(turnBoards, b.ID)
+		selectedIDs = append(selectedIDs, b.ID)
 	}
-	turns, err := h.insightsTurns(ctx, cohort, doneEvents, turnBoards, since, now)
+	verdicts, err := h.store.BoardVerdicts(ctx, selectedIDs)
 	if err != nil {
 		return InsightsResponse{}, err
 	}
-	aggregateModelEfficiency(&resp, cohort, turns, since, now)
+	cohort := aggregateEfficiency(&resp, files, verdicts, since, now)
+	turns, err := h.insightsTurns(ctx, doneEvents, selectedIDs, since, now)
+	if err != nil {
+		return InsightsResponse{}, err
+	}
 	sessions, err := h.insightsSessions(ctx, boards, since)
 	if err != nil {
 		return InsightsResponse{}, err
 	}
 	aggregateDoneBreakdown(&resp, doneEvents, turns, sessions)
-	h.aggregateHarnessQuality(ctx, &resp, files, attributionFiles, cohort, turns, sessions, since, now)
+	if err := h.aggregateQuality(ctx, &resp, attributionFiles, selectedIDs, cohort, now); err != nil {
+		return InsightsResponse{}, err
+	}
 	h.aggregateWorkforce(ctx, &resp, boards, files, sessions, since, now)
 	h.aggregateSpend(&resp, now)
 	if err := h.aggregateReliability(ctx, &resp, allBoards, files, since, now); err != nil {
@@ -439,7 +347,7 @@ func (h *handlers) collectInsights(ctx context.Context, now time.Time, hours int
 	if err := h.aggregateDecision(ctx, &resp, allBoards, files, since, now); err != nil {
 		return InsightsResponse{}, err
 	}
-	aggregateTrends(&resp, files, hours, since, now)
+	aggregateTrends(&resp, files, verdicts, hours, since, now)
 	return resp, nil
 }
 

@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -49,5 +50,16 @@ func TestRepoCommitsEmptyAndUnbornRepositories(t *testing.T) {
 	runGitTest(t, unborn, "init", "-q")
 	if _, commits, err := RepoCommits(context.Background(), unborn, time.Now()); err != nil || len(commits) != 0 {
 		t.Fatalf("unborn repo = %v, %v want empty nil", commits, err)
+	}
+}
+
+func runGitTest(t *testing.T, dir string, args ...string) {
+	t.Helper()
+	cmd := exec.Command("git", args...)
+	if dir != "" {
+		cmd.Dir = dir
+	}
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("git %s: %v: %s", strings.Join(args, " "), err, out)
 	}
 }

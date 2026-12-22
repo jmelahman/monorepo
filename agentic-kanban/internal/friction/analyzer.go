@@ -334,8 +334,8 @@ var (
 )
 
 // IsDirectorSendBack reports whether a ticket note reads as the director
-// sending work back to its worker. Insights uses the same rule so its review
-// churn counts agree with friction signals.
+// sending work back to its worker. Insights does not use it: it counts recorded
+// verdicts only.
 func IsDirectorSendBack(author, text string) bool {
 	return strings.EqualFold(strings.TrimSpace(author), "director") &&
 		directorSendBackRE.MatchString(strings.TrimSpace(text))
