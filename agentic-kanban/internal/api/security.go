@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"strings"
 
+	"github.com/jmelahman/kanban/internal/attachstore"
 	"github.com/jmelahman/kanban/internal/session"
 )
 
@@ -42,15 +43,28 @@ func withSecurity(next http.Handler) http.Handler {
 					writeJSON(w, http.StatusForbidden, map[string]string{"error": "cross-origin request rejected"})
 					return
 				}
-				if r.ContentLength > maxJSONBodyBytes {
-					writeJSON(w, http.StatusRequestEntityTooLarge, map[string]string{
-						"error": fmt.Sprintf("request body too large (limit %d bytes)", maxJSONBodyBytes),
-					})
-					return
-				}
-				if !validRequestContentType(r) {
-					writeJSON(w, http.StatusUnsupportedMediaType, map[string]string{"error": "Content-Type must be application/json"})
-					return
+				if isAttachUploadRoute(r.Method, r.URL.Path) {
+					if r.ContentLength > attachstore.MaxBytes {
+						writeJSON(w, http.StatusRequestEntityTooLarge, map[string]string{
+							"error": fmt.Sprintf("request body too large (limit %d bytes)", attachstore.MaxBytes),
+						})
+						return
+					}
+					if !validUploadContentType(r) {
+						writeJSON(w, http.StatusUnsupportedMediaType, map[string]string{"error": "Content-Type must be an image type or application/octet-stream"})
+						return
+					}
+				} else {
+					if r.ContentLength > maxJSONBodyBytes {
+						writeJSON(w, http.StatusRequestEntityTooLarge, map[string]string{
+							"error": fmt.Sprintf("request body too large (limit %d bytes)", maxJSONBodyBytes),
+						})
+						return
+					}
+					if !validRequestContentType(r) {
+						writeJSON(w, http.StatusUnsupportedMediaType, map[string]string{"error": "Content-Type must be application/json"})
+						return
+					}
 				}
 			}
 		}
@@ -73,4 +87,42 @@ func validRequestContentType(r *http.Request) bool {
 		return false
 	}
 	return mediaType == "application/json"
+}
+
+// isAttachUploadRoute reports whether method and path match
+// POST /api/boards/{id}/files/{slug}/attach/upload, which accepts raw image
+// bytes up to attachstore.MaxBytes instead of a 1 MiB JSON body.
+func isAttachUploadRoute(method, path string) bool {
+	if method != http.MethodPost {
+		return false
+	}
+	rest, ok := strings.CutPrefix(path, "/api/boards/")
+	if !ok {
+		return false
+	}
+	rest, ok = strings.CutSuffix(rest, "/attach/upload")
+	if !ok {
+		return false
+	}
+	parts := strings.Split(rest, "/")
+	return len(parts) == 3 && parts[0] != "" && parts[1] == "files" && parts[2] != ""
+}
+
+// validUploadContentType allows only non-CORS-simple binary/image types on
+// the image upload route so browsers cannot send cross-origin simple POSTs.
+func validUploadContentType(r *http.Request) bool {
+	ct := r.Header.Get("Content-Type")
+	if ct == "" {
+		return false
+	}
+	mediaType, _, err := mime.ParseMediaType(ct)
+	if err != nil {
+		return false
+	}
+	switch mediaType {
+	case "application/octet-stream", "image/png", "image/jpeg", "image/webp", "image/gif":
+		return true
+	default:
+		return false
+	}
 }

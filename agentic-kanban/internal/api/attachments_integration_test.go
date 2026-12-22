@@ -1,15 +1,19 @@
 package api_test
 
 import (
+	"bytes"
 	"fmt"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 
 	"github.com/jmelahman/kanban/internal/api"
+	"github.com/jmelahman/kanban/internal/attachstore"
 	"github.com/jmelahman/kanban/internal/board"
 	"github.com/jmelahman/kanban/internal/client"
 	"github.com/jmelahman/kanban/internal/db"
@@ -139,6 +143,207 @@ func TestAttachRefusesPathsOutsideTheBoard(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(e.cfg.DataDir, "attachments")); !os.IsNotExist(err) {
 		t.Fatalf("store should hold nothing after refused and non-image attaches (err=%v)", err)
 	}
+}
+
+func TestAttachAllowsCallingSessionScratchFolder(t *testing.T) {
+	redirectUserConfig(t)
+	e := newEnv(t)
+	b := e.seedBoard("Scratch")
+	fs := filesBoard(t, e.repoPath, "Scratch")
+	tk, err := fs.Create(board.Ticket{Title: "Scratch shot", Column: "Doing"}, "director")
+	if err != nil {
+		t.Fatal(err)
+	}
+	dbTk := e.seedTicket(b, "Scratch shot")
+	sess1 := e.seedSession(dbTk)
+	dbTk2 := e.seedTicket(b, "Other shot")
+	sess2 := e.seedSession(dbTk2)
+
+	otherBoard := e.seedBoard("Other Board")
+	otherBoardTk := e.seedTicket(otherBoard, "Elsewhere")
+	otherBoardSess := e.seedSession(otherBoardTk)
+
+	scratch1 := attachstore.SessionScratchDir(e.cfg.DataDir, sess1.ID)
+	scratch2 := attachstore.SessionScratchDir(e.cfg.DataDir, sess2.ID)
+	otherBoardScratch := attachstore.SessionScratchDir(e.cfg.DataDir, otherBoardSess.ID)
+	shot := filepath.Join(scratch1, "ui.png")
+	writePNG(t, shot)
+	otherShot := filepath.Join(scratch2, "other.png")
+	writePNG(t, otherShot)
+	otherBoardShot := filepath.Join(otherBoardScratch, "wrong-board.png")
+	writePNG(t, otherBoardShot)
+
+	outside := filepath.Join(t.TempDir(), "outside.png")
+	writePNG(t, outside)
+	secret := filepath.Join(t.TempDir(), ".ssh", "id_rsa.png")
+	writePNG(t, secret)
+	inScratchSecret := filepath.Join(scratch1, ".ssh", "id_rsa.png")
+	writePNG(t, inScratchSecret)
+
+	// Symlinks inside scratch1: one stays inside (allowed), three escape (refused).
+	internalLink := filepath.Join(scratch1, "sub", "alias.png")
+	if err := os.MkdirAll(filepath.Dir(internalLink), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join("..", "ui.png"), internalLink); err != nil {
+		t.Fatal(err)
+	}
+	escapeLink := filepath.Join(scratch1, "escape.png")
+	if err := os.Symlink(outside, escapeLink); err != nil {
+		t.Fatal(err)
+	}
+	escapeSecretLink := filepath.Join(scratch1, "leak.png")
+	if err := os.Symlink(secret, escapeSecretLink); err != nil {
+		t.Fatal(err)
+	}
+	escapeOtherSessionLink := filepath.Join(scratch1, "peer.png")
+	if err := os.Symlink(otherShot, escapeOtherSessionLink); err != nil {
+		t.Fatal(err)
+	}
+	danglingEscapeLink := filepath.Join(scratch1, "dangling.png")
+	if err := os.Symlink(filepath.Join(t.TempDir(), "missing.png"), danglingEscapeLink); err != nil {
+		t.Fatal(err)
+	}
+	linkDir := filepath.Join(scratch1, "dirlink")
+	if err := os.Symlink(filepath.Dir(outside), linkDir); err != nil {
+		t.Fatal(err)
+	}
+
+	// Non-regular entries inside scratch1.
+	subDir := filepath.Join(scratch1, "folder.png")
+	if err := os.MkdirAll(subDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	fifoPath := filepath.Join(scratch1, "pipe.png")
+	if err := syscall.Mkfifo(fifoPath, 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	base := fmt.Sprintf("/api/boards/%d/files/%s/attach", b.ID, tk.Slug)
+	h1 := map[string]string{api.SessionIDHeader: strconv.FormatInt(sess1.ID, 10)}
+
+	// Regular file in the calling session's own scratch folder is accepted and copied.
+	resp := e.sendAs(http.MethodPost, base, map[string]string{"path": shot, "caption": "scratch ui"}, h1)
+	assertStatus(t, resp, http.StatusOK)
+	got := decodeJSON[map[string]any](t, resp)
+	atts, _ := got["attachments"].([]any)
+	first, ok := firstAttachment(atts)
+	kept, _ := first["path"].(string)
+	if !ok || !strings.HasPrefix(kept, storeDir(e, b, tk.Slug)+string(filepath.Separator)) || first["source"] != shot {
+		t.Fatalf("attachment = %+v, want stored copy from %s", first, shot)
+	}
+
+	// Internal symlink that stays inside scratch1 is accepted.
+	assertStatus(t, e.sendAs(http.MethodPost, base, map[string]string{"path": internalLink}, h1), http.StatusOK)
+
+	// Refused paths must return 403 and name the allowed folders (including scratch1, not scratch2).
+	traversal := filepath.Join(scratch1, "..", "session-"+strconv.FormatInt(sess2.ID, 10), "other.png")
+	for name, p := range map[string]string{
+		"outside":            outside,
+		"secret":             secret,
+		"secret_in_scratch":  inScratchSecret,
+		"other_session":      otherShot,
+		"traversal_to_other": traversal,
+		"escape_symlink":     escapeLink,
+		"escape_secret":      escapeSecretLink,
+		"escape_other":       escapeOtherSessionLink,
+		"dangling_escape":    danglingEscapeLink,
+		"dir_symlink_escape": filepath.Join(linkDir, "outside.png"),
+	} {
+		t.Run("refuse_"+name, func(t *testing.T) {
+			resp := e.sendAs(http.MethodPost, base, map[string]string{"path": p}, h1)
+			assertStatus(t, resp, http.StatusForbidden)
+			body := string(readBody(t, resp))
+			_, allowedPart, hasAllowed := strings.Cut(body, "allowed folders (")
+			if !hasAllowed || !strings.Contains(allowedPart, e.repoPath) || !strings.Contains(allowedPart, scratch1) {
+				t.Fatalf("403 body %q must name allowed folders %q and %q", body, e.repoPath, scratch1)
+			}
+			if strings.Contains(allowedPart, scratch2) {
+				t.Fatalf("403 allowed folders %q must not name other session scratch %q", allowedPart, scratch2)
+			}
+		})
+	}
+
+	// A session from another board cannot use its scratch folder on this board.
+	hOtherBoard := map[string]string{api.SessionIDHeader: strconv.FormatInt(otherBoardSess.ID, 10)}
+	assertStatus(t, e.sendAs(http.MethodPost, base, map[string]string{"path": otherBoardShot}, hOtherBoard), http.StatusForbidden)
+
+	// Missing or invalid session header must not grant access to scratch1.
+	assertStatus(t, e.post(base, map[string]string{"path": shot}), http.StatusForbidden)
+	assertStatus(t, e.sendAs(http.MethodPost, base, map[string]string{"path": shot}, map[string]string{api.SessionIDHeader: "not-a-number"}), http.StatusForbidden)
+
+	// Non-regular entries (directory, FIFO) inside scratch1 are rejected with 400 (FIFO does not hang).
+	assertStatus(t, e.sendAs(http.MethodPost, base, map[string]string{"path": subDir}, h1), http.StatusBadRequest)
+	assertStatus(t, e.sendAs(http.MethodPost, base, map[string]string{"path": fifoPath}, h1), http.StatusBadRequest)
+}
+
+func TestAttachUploadStoresImageAndEnforcesSecurity(t *testing.T) {
+	redirectUserConfig(t)
+	e := newEnv(t)
+	b := e.seedBoard("Upload")
+	fs := filesBoard(t, e.repoPath, "Upload")
+	tk, err := fs.Create(board.Ticket{Title: "Uploaded shot", Column: "Doing"}, "director")
+	if err != nil {
+		t.Fatal(err)
+	}
+	base := fmt.Sprintf("/api/boards/%d/files/%s/attach", b.ID, tk.Slug)
+	upload := func(name, source, contentType string, body []byte) *http.Response {
+		q := url.Values{}
+		q.Set("name", name)
+		if source != "" {
+			q.Set("source", source)
+		}
+		req, err := http.NewRequest(http.MethodPost, e.srv.URL+base+"/upload?"+q.Encode(), bytes.NewReader(body))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if contentType != "" {
+			req.Header.Set("Content-Type", contentType)
+		}
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return resp
+	}
+
+	// Valid image upload > 1 MiB proves the upload route uses attachstore.MaxBytes, not maxJSONBodyBytes.
+	largePNG := append(append([]byte(nil), pngBytes...), bytes.Repeat([]byte{0}, (1<<20)+1024)...)
+	resp := upload("shot.png", "/tmp/private/shot.png", "image/png", largePNG)
+	assertStatus(t, resp, http.StatusOK)
+	got := decodeJSON[map[string]any](t, resp)
+	atts, _ := got["attachments"].([]any)
+	first, ok := firstAttachment(atts)
+	kept, _ := first["path"].(string)
+	if !ok || !strings.HasPrefix(kept, storeDir(e, b, tk.Slug)+string(filepath.Separator)) || first["source"] != "/tmp/private/shot.png" {
+		t.Fatalf("attachment = %+v, want stored copy with source /tmp/private/shot.png", first)
+	}
+	stored, err := os.ReadFile(kept)
+	if err != nil || !bytes.Equal(stored, largePNG) {
+		t.Fatalf("stored bytes mismatch: err=%v len=%d", err, len(stored))
+	}
+
+	// CORS-simple and JSON Content-Types are rejected on the upload route.
+	for _, ct := range []string{"", "text/plain", "multipart/form-data; boundary=x", "application/x-www-form-urlencoded", "application/json"} {
+		assertStatus(t, upload("shot.png", "", ct, pngBytes), http.StatusUnsupportedMediaType)
+	}
+	// JSON attach route still rejects non-JSON Content-Type and > 1 MiB bodies.
+	req, err := http.NewRequest(http.MethodPost, e.srv.URL+base, bytes.NewReader(pngBytes))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Content-Type", "image/png")
+	nonJSONResp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertStatus(t, nonJSONResp, http.StatusUnsupportedMediaType)
+
+	// Invalid names, non-images, empty body, and > 25 MiB bodies are rejected.
+	assertStatus(t, upload("../escape.png", "", "image/png", pngBytes), http.StatusBadRequest)
+	assertStatus(t, upload("notes.txt", "", "application/octet-stream", []byte("hi")), http.StatusBadRequest)
+	assertStatus(t, upload("empty.png", "", "image/png", nil), http.StatusBadRequest)
+	assertStatus(t, upload("too-big.png", "", "image/png", make([]byte, attachstore.MaxBytes+1)), http.StatusRequestEntityTooLarge)
 }
 
 func TestDetachRemovesAttachmentAndRecordsHistory(t *testing.T) {

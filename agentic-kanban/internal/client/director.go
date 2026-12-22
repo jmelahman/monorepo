@@ -7,6 +7,8 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -395,6 +397,73 @@ type FileAttachment struct {
 // image.
 func (c *Client) AttachFile(ctx context.Context, boardID int64, slug string, a FileAttachment) (json.RawMessage, error) {
 	return c.fileEdit(ctx, boardID, slug, "attach", a)
+}
+
+// AttachFileUpload streams image bytes directly to the server so sandboxed
+// workers can attach screenshots from their private /tmp or agent scratch
+// folders without the server opening a client-supplied host path.
+func (c *Client) AttachFileUpload(ctx context.Context, boardID int64, slug string, a FileAttachment, r io.Reader, size int64) (json.RawMessage, error) {
+	name := filepath.Base(a.Path)
+	q := url.Values{}
+	q.Set("name", name)
+	if a.Path != "" {
+		q.Set("source", a.Path)
+	}
+	if a.Kind != "" {
+		q.Set("kind", a.Kind)
+	}
+	if a.Caption != "" {
+		q.Set("caption", a.Caption)
+	}
+	if a.Group != "" {
+		q.Set("group", a.Group)
+	}
+	if a.As != "" {
+		q.Set("as", a.As)
+	}
+	path := fmt.Sprintf("/api/boards/%d/files/%s/attach/upload?%s", boardID, url.PathEscape(slug), q.Encode())
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.baseURL+path, r)
+	if err != nil {
+		return nil, err
+	}
+	if size >= 0 {
+		req.ContentLength = size
+	}
+	req.Header.Set("Content-Type", attachImageContentType(name))
+	if actor := os.Getenv("KANBAN_ACTOR"); actor != "" {
+		req.Header.Set("X-Kanban-Actor", actor) // api.ActorHeader
+	}
+	if sid := os.Getenv("KANBAN_SESSION_ID"); sid != "" {
+		req.Header.Set("X-Kanban-Session-ID", sid) // api.SessionIDHeader
+	}
+	resp, err := c.hc.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return nil, c.readError(resp)
+	}
+	raw, err := io.ReadAll(resp.Body)
+	if err != nil {
+		return nil, brokenBodyError{err}
+	}
+	return raw, nil
+}
+
+func attachImageContentType(name string) string {
+	switch strings.ToLower(filepath.Ext(name)) {
+	case ".png":
+		return "image/png"
+	case ".jpg", ".jpeg":
+		return "image/jpeg"
+	case ".webp":
+		return "image/webp"
+	case ".gif":
+		return "image/gif"
+	default:
+		return "application/octet-stream"
+	}
 }
 
 // DetachFile removes a ticket's attachment n.

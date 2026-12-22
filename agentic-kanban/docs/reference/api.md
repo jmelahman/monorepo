@@ -554,7 +554,11 @@ For a `Review:` note from `director` without a worker session header, the server
 
 ### `POST /api/boards/{id}/files/{slug}/attach`
 
-Attaches a file to the ticket: `{ "path", "kind", "caption", "group", "as" }`. `path` must be absolute, exist, and lie under the board's repo, its `worktree_root`, the server's worktrees directory or its attachment store; any other path returns `403`. An image up to 25 MiB is copied into `<data dir>/attachments/<board id>/<slug>/`; the attachment's `path` is the copy and `source` the original. Attaching the same `path` or `source` again replaces its entry. Returns the ticket.
+Attaches a file to the ticket: `{ "path", "kind", "caption", "group", "as" }`. `path` must be absolute and name a regular file beneath the board's repo, its `worktree_root`, the server's worktrees directory, its attachment store, or (when `X-Kanban-Session-ID` names a session belonging to that board) that session's server-derived scratch folder `<data dir>/scratch/session-<id>`. Files are opened through `os.OpenRoot` (with `O_NONBLOCK` so FIFOs never block) to prevent check-then-open gaps; escaping symlinks, secret locations (`.ssh`, `.gnupg`, `.aws`, `.kube`, `.netrc`, `secrets.key`, `.env`), other sessions' scratch folders, and any path outside those roots return `403` naming the allowed folders. Non-regular files and missing paths return `400`. An image up to 25 MiB is copied into `<data dir>/attachments/<board id>/<slug>/`; the attachment's `path` is the copy and `source` the original. Attaching the same `path` or `source` again replaces its entry. Returns the ticket.
+
+### `POST /api/boards/{id}/files/{slug}/attach/upload`
+
+Uploads raw image bytes directly into `<data dir>/attachments/<board id>/<slug>/` and attaches the stored copy to the ticket, without the server opening any client-supplied host path. Used by the CLI inside sandboxed worker sessions whose private `--tmpfs /tmp` or agent scratch folders are not visible to the server. Accepts `Content-Type` `image/png`, `image/jpeg`, `image/webp`, `image/gif` or `application/octet-stream` (CORS-simple and JSON types return `415`) up to 25 MiB (larger bodies return `413`). Query parameters: required `name` (bare image filename, no separators or `..`), optional `source` (informational original path, at most 4096 bytes), `kind`, `caption`, `group`, `as`. Empty bodies, non-image names and invalid filenames return `400`. Returns the ticket.
 
 ### `POST /api/boards/{id}/files/{slug}/detach`
 

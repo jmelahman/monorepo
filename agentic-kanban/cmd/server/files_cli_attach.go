@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"syscall"
 
 	"github.com/spf13/cobra"
 
@@ -47,9 +48,25 @@ func (o *filesOpts) attachCmd() *cobra.Command {
 		if err != nil {
 			return nil, true, err
 		}
-		raw, err := c.AttachFile(ctx, id, args[0], client.FileAttachment{Path: path, Kind: kind, Caption: caption, Group: group, As: o.actor})
-		if err != nil && missingRoute(err) {
+		fa := client.FileAttachment{Path: path, Kind: kind, Caption: caption, Group: group, As: o.actor}
+		raw, err := c.AttachFile(ctx, id, args[0], fa)
+		if err == nil {
+			return raw, true, nil
+		}
+		if missingRoute(err) {
 			return nil, false, nil // an older server: attach locally
+		}
+		if strings.HasPrefix(err.Error(), "403 ") && os.Getenv("KANBAN_SESSION_ID") != "" && attachstore.IsImage(path) {
+			f, size, uerr := openUploadableScratchImage(path)
+			if uerr != nil {
+				return nil, true, fmt.Errorf("%w (upload skipped: %w)", err, uerr)
+			}
+			defer func() { _ = f.Close() }()
+			upRaw, upErr := c.AttachFileUpload(ctx, id, args[0], fa, f, size)
+			if upErr != nil && missingRoute(upErr) {
+				return nil, true, err // older server without /attach/upload
+			}
+			return upRaw, true, upErr
 		}
 		return raw, true, err
 	}, true)
@@ -57,7 +74,8 @@ func (o *filesOpts) attachCmd() *cobra.Command {
 (png, jpg, webp, gif) of up to 25 MiB is copied into the kanban data dir's
 attachment store (<data dir>/attachments/<board>/<slug>/) and the ticket records
 the copy, so it outlives the worktree it was made in; "source" keeps the path it
-came from. In a session the server makes the copy.`
+came from. In a session the server makes the copy, and images in the worker's
+own temp or scratch folder are uploaded to the server directly.`
 	c.Flags().StringVar(&kind, "kind", "", "what it is, e.g. still or log")
 	c.Flags().StringVar(&caption, "caption", "", "a caption")
 	c.Flags().StringVar(&group, "group", "", "the version it belongs to, for before/after")
@@ -131,6 +149,104 @@ func localAttachments() attachstore.Store {
 		return attachstore.Store{}
 	}
 	return attachstore.New(cfg.DataDir)
+}
+
+// openUploadableScratchImage opens a regular image file in the calling
+// worker's own temp/scratch folder for upload to the server. It resolves
+// symlinks first, refuses secret locations and anything under the kanban data
+// dir (so another session's server-side scratch folder cannot be bypassed),
+// and opens the resolved file with O_NOFOLLOW|O_NONBLOCK inside os.OpenRoot.
+func openUploadableScratchImage(path string) (*os.File, int64, error) {
+	if attachstore.IsSecretPath(path) {
+		return nil, 0, fmt.Errorf("%s is in a secret location", path)
+	}
+	resolved, err := filepath.EvalSymlinks(path)
+	if err != nil {
+		return nil, 0, err
+	}
+	resolved = filepath.Clean(resolved)
+	if attachstore.IsSecretPath(resolved) {
+		return nil, 0, fmt.Errorf("%s resolves to a secret location", path)
+	}
+	cfg, err := config.Load("", "")
+	if err == nil && cfg.DataDir != "" && attachstore.Within(cfg.DataDir, resolved) {
+		return nil, 0, fmt.Errorf("%s is inside the kanban data directory", path)
+	}
+	if !isClientScratchPath(resolved) {
+		return nil, 0, fmt.Errorf("%s is not in this worker's temp or scratch folder", path)
+	}
+	if lfi, lerr := os.Lstat(path); lerr == nil && lfi.Mode()&os.ModeSymlink != 0 && !attachstore.Within(filepath.Dir(path), resolved) {
+		return nil, 0, fmt.Errorf("%s is a symlink escaping its directory", path)
+	}
+	rootFS, err := os.OpenRoot(filepath.Dir(resolved))
+	if err != nil {
+		return nil, 0, err
+	}
+	defer func() { _ = rootFS.Close() }()
+	f, err := rootFS.OpenFile(filepath.Base(resolved), os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		return nil, 0, err
+	}
+	fi, err := f.Stat()
+	if err != nil {
+		_ = f.Close()
+		return nil, 0, err
+	}
+	if !fi.Mode().IsRegular() {
+		_ = f.Close()
+		return nil, 0, fmt.Errorf("%s is not a regular file", path)
+	}
+	if fi.Size() == 0 {
+		_ = f.Close()
+		return nil, 0, attachstore.ErrEmpty
+	}
+	if fi.Size() > attachstore.MaxBytes {
+		_ = f.Close()
+		return nil, 0, attachstore.ErrTooLarge
+	}
+	return f, fi.Size(), nil
+}
+
+// isClientScratchPath reports whether resolved (already symlink-resolved) lies
+// under the worker's own temp directory (os.TempDir(), /tmp — private tmpfs
+// inside bwrap) or an agent scratch folder (~/.gemini/<app>/brain/<id>/scratch).
+// Paths inside $HOME outside an agent scratch folder are rejected even if
+// $HOME itself lives under /tmp.
+func isClientScratchPath(resolved string) bool {
+	home, homeErr := os.UserHomeDir()
+	if homeErr == nil && home != "" {
+		if isGeminiScratchPath(home, resolved) {
+			return true
+		}
+		if attachstore.Within(home, resolved) {
+			return false
+		}
+	}
+	for _, tmp := range []string{os.TempDir(), "/tmp"} {
+		if tmp != "" && attachstore.Within(tmp, resolved) {
+			return true
+		}
+	}
+	return false
+}
+
+func isGeminiScratchPath(home, resolved string) bool {
+	geminiRoot := filepath.Join(home, ".gemini")
+	rel, err := filepath.Rel(geminiRoot, resolved)
+	if err != nil {
+		return false
+	}
+	parts := strings.Split(filepath.ToSlash(rel), "/")
+	// Expect <app>/brain/<conv-id>/scratch/<file...>
+	if len(parts) < 5 || parts[1] != "brain" || parts[3] != "scratch" {
+		return false
+	}
+	for _, p := range parts[:4] {
+		if p == "" || p == "." || p == ".." {
+			return false
+		}
+	}
+	return true
 }
 
 // attachmentBoardKey names the board's directory in the attachment store: its

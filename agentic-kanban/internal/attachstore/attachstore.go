@@ -20,6 +20,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -73,6 +74,40 @@ func Key(s string) string {
 	return k
 }
 
+// Errors returned by KeepReader when uploaded attachment data cannot be stored.
+var (
+	ErrEmpty       = errors.New("attachment is empty")
+	ErrNotImage    = errors.New("only image attachments may be uploaded")
+	ErrInvalidName = errors.New("invalid attachment file name")
+	ErrTooLarge    = errors.New("attachment exceeds size limit")
+)
+
+// SessionScratchDir returns the server-side scratch folder reserved for one
+// session under dataDir, or "" when dataDir is empty or sessionID is invalid.
+func SessionScratchDir(dataDir string, sessionID int64) string {
+	if dataDir == "" || sessionID <= 0 {
+		return ""
+	}
+	return filepath.Join(dataDir, "scratch", fmt.Sprintf("session-%d", sessionID))
+}
+
+var secretPathParts = []string{".ssh", ".gnupg", ".aws", ".kube", ".netrc", "secrets.key", ".env"}
+
+// IsSecretPath reports whether any component of path names a known secret
+// location (such as .ssh, .gnupg, .aws, .kube, .netrc, secrets.key, or .env).
+func IsSecretPath(path string) bool {
+	cleaned := filepath.ToSlash(filepath.Clean(path))
+	for part := range strings.SplitSeq(cleaned, "/") {
+		if part == "" {
+			continue
+		}
+		if slices.Contains(secretPathParts, part) {
+			return true
+		}
+	}
+	return false
+}
+
 // Keep copies the image at src into the store for a board's ticket and
 // returns the copy's path. It returns src unchanged, with no error, when
 // there is nothing to keep: no store, not an image, too big, or already in
@@ -90,6 +125,19 @@ func (s Store) Keep(boardKey, slug, src string) (string, error) {
 		return "", err
 	}
 	defer func() { _ = in.Close() }()
+	return s.KeepFile(boardKey, slug, src, in)
+}
+
+// KeepFile copies the image from an already-open regular file into the store
+// for a board's ticket, avoiding a gap between validating and opening src.
+// Like Keep, it returns src unchanged when there is nothing to keep.
+func (s Store) KeepFile(boardKey, slug, src string, in *os.File) (string, error) {
+	if s.Dir == "" || !IsImage(src) || s.Contains(src) {
+		return src, nil
+	}
+	if !board.ValidSlug(slug) {
+		return "", fmt.Errorf("%w: %q", board.ErrInvalidSlug, slug)
+	}
 	fi, err := in.Stat()
 	if err != nil {
 		return "", err
@@ -100,6 +148,34 @@ func (s Store) Keep(boardKey, slug, src string) (string, error) {
 	if fi.Size() > MaxBytes {
 		return src, nil
 	}
+	dst, err := s.keepFromReader(boardKey, slug, filepath.Base(src), in, true)
+	if errors.Is(err, ErrTooLarge) {
+		return src, nil // grew while copying
+	}
+	return dst, err
+}
+
+// KeepReader stores an uploaded image named name (a bare filename, no path
+// separators) read from r under <store>/<board>/<slug>/<hash>-<safeName>.
+// It rejects empty data, non-image names, invalid filenames, and data larger
+// than MaxBytes.
+func (s Store) KeepReader(boardKey, slug, name string, r io.Reader) (string, error) {
+	if s.Dir == "" {
+		return "", errors.New("attachment store is not configured")
+	}
+	if name == "" || name == "." || name == ".." || filepath.Base(name) != name || strings.ContainsAny(name, `/\`) {
+		return "", fmt.Errorf("%w: %q", ErrInvalidName, name)
+	}
+	if !IsImage(name) {
+		return "", fmt.Errorf("%w: %q", ErrNotImage, name)
+	}
+	if !board.ValidSlug(slug) {
+		return "", fmt.Errorf("%w: %q", board.ErrInvalidSlug, slug)
+	}
+	return s.keepFromReader(boardKey, slug, name, r, false)
+}
+
+func (s Store) keepFromReader(boardKey, slug, name string, r io.Reader, allowEmpty bool) (string, error) {
 	dir := filepath.Join(s.Dir, Key(boardKey), slug)
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return "", err
@@ -110,17 +186,20 @@ func (s Store) Keep(boardKey, slug, src string) (string, error) {
 	}
 	defer func() { _ = os.Remove(tmp.Name()) }()
 	h := sha256.New()
-	n, err := io.Copy(io.MultiWriter(tmp, h), io.LimitReader(in, MaxBytes+1))
+	n, err := io.Copy(io.MultiWriter(tmp, h), io.LimitReader(r, MaxBytes+1))
 	if cerr := tmp.Close(); err == nil {
 		err = cerr
 	}
 	if err != nil {
 		return "", err
 	}
-	if n > MaxBytes {
-		return src, nil // grew while copying
+	if !allowEmpty && n == 0 {
+		return "", ErrEmpty
 	}
-	dst := filepath.Join(dir, hex.EncodeToString(h.Sum(nil))[:12]+"-"+safeName(filepath.Base(src)))
+	if n > MaxBytes {
+		return "", ErrTooLarge
+	}
+	dst := filepath.Join(dir, hex.EncodeToString(h.Sum(nil))[:12]+"-"+safeName(name))
 	if err := os.Rename(tmp.Name(), dst); err != nil {
 		return "", err
 	}

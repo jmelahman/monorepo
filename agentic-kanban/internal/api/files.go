@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/jmelahman/kanban/internal/attachstore"
@@ -455,8 +456,10 @@ type fileAttachReq struct {
 // attachFile points a ticket at a file, copying an image into the durable
 // attachment store first so it outlives the worktree it was made in:
 // POST /api/boards/{id}/files/{slug}/attach {"path": "/abs/shot.png", "caption": "...", "as": "worker"}.
-// The path must lie in the board's repo, a worktree, or the store: the server
-// never copies in a file from elsewhere on the host for a caller to read back.
+// The path must lie in the board's repo, a worktree, the attachment store, or
+// (when X-Kanban-Session-ID names a session on this board) that session's own
+// server-derived scratch folder: the server never copies in a file from
+// elsewhere on the host for a caller to read back.
 func (h *handlers) attachFile(w http.ResponseWriter, r *http.Request) {
 	slug, ok := h.fileSlug(w, r)
 	if !ok {
@@ -479,15 +482,23 @@ func (h *handlers) attachFile(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	st := h.attachments()
-	if !h.attachableFrom(b, st, path) {
-		h.httpError(w, fmt.Errorf("%s is not inside the board's repo, a worktree or the attachment store", path), http.StatusForbidden)
+	roots := h.attachableRoots(r.Context(), r, b, st)
+	f, _, err := openAllowedAttachment(roots, path)
+	if err != nil {
+		switch {
+		case errors.Is(err, errOutsideAllowed):
+			h.httpError(w, fmt.Errorf("%s is outside the allowed folders (%s)", path, strings.Join(roots, ", ")), http.StatusForbidden)
+		case errors.Is(err, os.ErrNotExist):
+			h.httpError(w, fmt.Errorf("%s is not a file", path), http.StatusBadRequest)
+		case errors.Is(err, errNotRegularFile):
+			h.httpError(w, fmt.Errorf("%s is not a regular file", path), http.StatusBadRequest)
+		default:
+			h.httpError(w, fmt.Errorf("open %s: %w", path, err), http.StatusForbidden)
+		}
 		return
 	}
-	if !attachmentFileExists(path) {
-		h.httpError(w, fmt.Errorf("%s is not a file", path), 400)
-		return
-	}
-	kept, err := st.Keep(strconv.FormatInt(b.ID, 10), slug, path)
+	defer func() { _ = f.Close() }()
+	kept, err := st.KeepFile(strconv.FormatInt(b.ID, 10), slug, path, f)
 	if err != nil {
 		h.httpError(w, fmt.Errorf("keep %s: %w", path, err), 500)
 		return
@@ -501,20 +512,219 @@ func (h *handlers) attachFile(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-func (h *handlers) attachableFrom(b *db.Board, st attachstore.Store, path string) bool {
-	roots := []string{b.RepoPath, b.WorktreeRoot}
-	if h.config != nil {
-		roots = append(roots, h.config.WorktreesDir())
+const maxAttachSourceLen = 4096
+
+// attachFileUpload stores image bytes uploaded directly by the caller into the
+// durable attachment store and attaches the stored copy to the ticket:
+// POST /api/boards/{id}/files/{slug}/attach/upload?name=shot.png&source=...&caption=...
+// This lets sandboxed workers attach screenshots from their private /tmp or
+// agent scratch folders (which the host server cannot see) without the server
+// ever opening a client-supplied path.
+func (h *handlers) attachFileUpload(w http.ResponseWriter, r *http.Request) {
+	slug, ok := h.fileSlug(w, r)
+	if !ok {
+		return
 	}
-	if st.Contains(path) {
-		return true
+	q := r.URL.Query()
+	name := strings.TrimSpace(q.Get("name"))
+	if name == "" || name == "." || name == ".." || filepath.Base(name) != name || strings.ContainsAny(name, `/\`) {
+		h.httpError(w, fmt.Errorf("%w: %q", attachstore.ErrInvalidName, name), http.StatusBadRequest)
+		return
 	}
-	for _, root := range roots {
-		if root != "" && attachstore.Within(root, path) {
-			return true
+	if !attachstore.IsImage(name) {
+		h.httpError(w, fmt.Errorf("%w: %q", attachstore.ErrNotImage, name), http.StatusBadRequest)
+		return
+	}
+	source := strings.TrimSpace(q.Get("source"))
+	if len(source) > maxAttachSourceLen {
+		h.httpError(w, errors.New("source path is too long"), http.StatusBadRequest)
+		return
+	}
+	b, err := h.store.GetBoard(r.Context(), pathID(r))
+	if err != nil {
+		h.httpError(w, err, http.StatusNotFound)
+		return
+	}
+	st := h.attachments()
+	if st.Dir == "" {
+		h.httpError(w, errors.New("attachment store is not configured"), http.StatusInternalServerError)
+		return
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, attachstore.MaxBytes)
+	kept, err := st.KeepReader(strconv.FormatInt(b.ID, 10), slug, name, r.Body)
+	if err != nil {
+		var maxErr *http.MaxBytesError
+		switch {
+		case errors.As(err, &maxErr), errors.Is(err, attachstore.ErrTooLarge):
+			h.httpError(w, fmt.Errorf("request body too large (limit %d bytes)", attachstore.MaxBytes), http.StatusRequestEntityTooLarge)
+		case errors.Is(err, attachstore.ErrEmpty), errors.Is(err, attachstore.ErrNotImage), errors.Is(err, attachstore.ErrInvalidName):
+			h.httpError(w, err, http.StatusBadRequest)
+		default:
+			h.httpError(w, fmt.Errorf("keep %s: %w", name, err), http.StatusInternalServerError)
 		}
+		return
 	}
-	return false
+	a := board.Attachment{
+		Path:    kept,
+		Source:  source,
+		Kind:    q.Get("kind"),
+		Caption: q.Get("caption"),
+		Group:   q.Get("group"),
+	}
+	h.writeFile(w, r, http.StatusOK, func(fs *board.Store) (board.Ticket, error) {
+		return fs.Attach(slug, a, requestActor(r, q.Get("as")))
+	})
+}
+
+var (
+	errOutsideAllowed = errors.New("outside allowed folders")
+	errNotRegularFile = errors.New("not a regular file")
+)
+
+// attachableRoots returns the deduplicated absolute directories attachFile may
+// read from for board b and the calling session (if any). The session scratch
+// folder is derived solely from the server's session lookup via
+// X-Kanban-Session-ID, never from a client-claimed path or root.
+func (h *handlers) attachableRoots(ctx context.Context, r *http.Request, b *db.Board, st attachstore.Store) []string {
+	candidates := []string{b.RepoPath, b.WorktreeRoot}
+	if h.config != nil {
+		candidates = append(candidates, h.config.WorktreesDir())
+	}
+	if st.Dir != "" {
+		candidates = append(candidates, st.Dir)
+	}
+	if scratch := h.sessionScratchDir(ctx, r, b); scratch != "" {
+		candidates = append(candidates, scratch)
+	}
+	seen := make(map[string]bool, len(candidates))
+	roots := make([]string, 0, len(candidates))
+	for _, root := range candidates {
+		root = strings.TrimSpace(root)
+		if root == "" {
+			continue
+		}
+		root = filepath.Clean(root)
+		if seen[root] {
+			continue
+		}
+		seen[root] = true
+		roots = append(roots, root)
+	}
+	return roots
+}
+
+func (h *handlers) sessionScratchDir(ctx context.Context, r *http.Request, b *db.Board) string {
+	if h.config == nil || h.config.DataDir == "" || b == nil {
+		return ""
+	}
+	raw := strings.TrimSpace(r.Header.Get(SessionIDHeader))
+	if raw == "" {
+		return ""
+	}
+	sid, err := strconv.ParseInt(raw, 10, 64)
+	if err != nil || sid <= 0 {
+		return ""
+	}
+	sess, err := h.store.GetSession(ctx, sid)
+	if err != nil {
+		return ""
+	}
+	sb, err := h.boardForSession(ctx, sess)
+	if err != nil || sb == nil || sb.ID != b.ID {
+		return ""
+	}
+	return attachstore.SessionScratchDir(h.config.DataDir, sess.ID)
+}
+
+// openAllowedAttachment opens path strictly beneath one of roots via
+// os.OpenRoot so symlink resolution, containment verification, and opening
+// happen without a check-then-open gap. It rejects secret locations, escaping
+// symlinks, and non-regular files (without blocking on FIFOs).
+func openAllowedAttachment(roots []string, path string) (*os.File, os.FileInfo, error) {
+	if attachstore.IsSecretPath(path) {
+		return nil, nil, errOutsideAllowed
+	}
+	cleanPath := filepath.Clean(path)
+	lexicallyMatched := false
+	for _, root := range roots {
+		rel, matchedRoot, ok := matchAttachRoot(root, cleanPath)
+		if !ok {
+			continue
+		}
+		lexicallyMatched = true
+		if rel == "." {
+			return nil, nil, errNotRegularFile
+		}
+		rootFS, err := os.OpenRoot(matchedRoot)
+		if err != nil {
+			if errors.Is(err, os.ErrNotExist) {
+				continue
+			}
+			return nil, nil, err
+		}
+		f, err := rootFS.OpenFile(rel, os.O_RDONLY|syscall.O_NONBLOCK, 0)
+		_ = rootFS.Close()
+		if err != nil {
+			if strings.Contains(err.Error(), "escapes from parent") {
+				return nil, nil, errOutsideAllowed
+			}
+			if errors.Is(err, os.ErrNotExist) {
+				if isEscapingSymlink(matchedRoot, rel) {
+					return nil, nil, errOutsideAllowed
+				}
+				return nil, nil, os.ErrNotExist
+			}
+			return nil, nil, err
+		}
+		fi, err := f.Stat()
+		if err != nil {
+			_ = f.Close()
+			return nil, nil, err
+		}
+		if !fi.Mode().IsRegular() {
+			_ = f.Close()
+			return nil, nil, errNotRegularFile
+		}
+		if resolved, err := filepath.EvalSymlinks(filepath.Join(matchedRoot, rel)); err == nil && attachstore.IsSecretPath(resolved) {
+			_ = f.Close()
+			return nil, nil, errOutsideAllowed
+		}
+		return f, fi, nil
+	}
+	if lexicallyMatched {
+		return nil, nil, os.ErrNotExist
+	}
+	return nil, nil, errOutsideAllowed
+}
+
+func matchAttachRoot(root, cleanPath string) (rel, matchedRoot string, ok bool) {
+	if r, err := filepath.Rel(root, cleanPath); err == nil && r != ".." && !strings.HasPrefix(r, ".."+string(filepath.Separator)) {
+		return r, root, true
+	}
+	resolvedRoot, err := filepath.EvalSymlinks(root)
+	if err != nil {
+		return "", "", false
+	}
+	if r, err := filepath.Rel(resolvedRoot, cleanPath); err == nil && r != ".." && !strings.HasPrefix(r, ".."+string(filepath.Separator)) {
+		return r, resolvedRoot, true
+	}
+	return "", "", false
+}
+
+func isEscapingSymlink(root, rel string) bool {
+	full := filepath.Join(root, rel)
+	fi, err := os.Lstat(full)
+	if err != nil || fi.Mode()&os.ModeSymlink == 0 {
+		return false
+	}
+	target, err := os.Readlink(full)
+	if err != nil {
+		return false
+	}
+	if !filepath.IsAbs(target) {
+		target = filepath.Join(filepath.Dir(full), target)
+	}
+	return !attachstore.Within(root, target)
 }
 
 // fileDetachReq names the attachment detachFile removes.

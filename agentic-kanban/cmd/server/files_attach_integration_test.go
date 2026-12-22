@@ -1,12 +1,18 @@
 package server
 
 import (
+	"bytes"
+	"context"
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 
+	"github.com/jmelahman/kanban/internal/attachstore"
+	"github.com/jmelahman/kanban/internal/board"
+	"github.com/jmelahman/kanban/internal/db"
 	"github.com/jmelahman/kanban/internal/kanbantest"
 )
 
@@ -75,5 +81,153 @@ func TestFilesCLIAttachKeepsACopyAndDetachRecordsIt(t *testing.T) {
 	last := got.History[len(got.History)-1]
 	if last.Kind != "detached" || last.From != still.Path || last.Actor != "tester" {
 		t.Fatalf("last history = %+v, want tester detaching %s", last, still.Path)
+	}
+}
+
+func TestFilesCLIAttachUploadsWorkerScratchImage(t *testing.T) {
+	env := kanbantest.New(t)
+	ctx := context.Background()
+	b := &db.Board{Name: "Scratch CLI", Slug: "scratch-cli", RepoPath: env.RepoPath, BaseBranch: "main", WorktreeRoot: t.TempDir()}
+	if err := env.Store.CreateBoard(ctx, b); err != nil {
+		t.Fatal(err)
+	}
+	fs, err := board.Init(env.RepoPath, board.Board{Name: "Scratch CLI", Columns: []string{"Doing", "Done"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	tk, err := fs.Create(board.Ticket{Title: "UI shot", Column: "Doing"}, "director")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cols, err := env.Store.ListColumns(ctx, b.ID)
+	if err != nil || len(cols) == 0 {
+		t.Fatalf("list columns: %v (len=%d)", err, len(cols))
+	}
+	dbTk := &db.Ticket{BoardID: b.ID, ColumnID: cols[0].ID, Title: tk.Title, Slug: tk.Slug}
+	if err := env.Store.CreateTicket(ctx, dbTk); err != nil {
+		t.Fatal(err)
+	}
+	sess1 := &db.Session{TicketID: dbTk.ID, WorktreePath: t.TempDir(), BranchName: "kanban/scratch-cli/ui-shot", Status: db.SessionStatusWorking}
+	if err := env.Store.UpsertSession(ctx, sess1); err != nil {
+		t.Fatal(err)
+	}
+
+	home := t.TempDir()
+	for k, v := range map[string]string{
+		"HOME": home, "KANBAN_DATA_DIR": env.Dir,
+		"KANBAN_URL": "", "KANBAN_API_URL": env.Server.URL,
+		"KANBAN_BOARD_ID":   strconv.FormatInt(b.ID, 10),
+		"KANBAN_SESSION_ID": strconv.FormatInt(sess1.ID, 10),
+		"KANBAN_ACTOR":      "worker",
+	} {
+		t.Setenv(k, v)
+	}
+
+	png := []byte("\x89PNG\r\n\x1a\nworker-shot")
+	// 1. Worker temp dir (/tmp via t.TempDir()) is uploaded and survives deletion.
+	tmpShots := t.TempDir()
+	tmpShot := filepath.Join(tmpShots, "ui.png")
+	if err := os.WriteFile(tmpShot, png, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	// Run from a directory without .board/ and without --root, matching a worker session.
+	cwd := t.TempDir()
+	t.Chdir(cwd)
+	runNoRoot := func(args ...string) (string, error) {
+		cmd := filesCmd()
+		var out bytes.Buffer
+		cmd.SetOut(&out)
+		cmd.SetErr(&out)
+		cmd.SetArgs(args)
+		err := cmd.Execute()
+		return out.String(), err
+	}
+	mustNoRoot := func(args ...string) string {
+		t.Helper()
+		out, err := runNoRoot(args...)
+		if err != nil {
+			t.Fatalf("files %v: %v\n%s", args, err, out)
+		}
+		return out
+	}
+	mustNoRoot("attach", tk.Slug, tmpShot, "--caption", "from tmp")
+	if err := os.RemoveAll(tmpShots); err != nil {
+		t.Fatal(err)
+	}
+
+	// 2. Antigravity scratch folder (~/.gemini/antigravity-cli/brain/<id>/scratch/) is uploaded.
+	agyShot := filepath.Join(home, ".gemini", "antigravity-cli", "brain", "conv-1", "scratch", "agy.png")
+	if err := os.MkdirAll(filepath.Dir(agyShot), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(agyShot, png, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	mustNoRoot("attach", tk.Slug, agyShot, "--caption", "from agy scratch")
+
+	var got ticketJSON
+	if err := json.Unmarshal([]byte(mustNoRoot("show", tk.Slug, "--json")), &got); err != nil {
+		t.Fatal(err)
+	}
+	if len(got.Attachments) != 2 {
+		t.Fatalf("attachments = %+v, want 2", got.Attachments)
+	}
+	storePrefix := filepath.Join(env.Dir, "attachments", strconv.FormatInt(b.ID, 10), tk.Slug) + string(filepath.Separator)
+	for i, wantSrc := range []string{tmpShot, agyShot} {
+		att := got.Attachments[i]
+		if !strings.HasPrefix(att.Path, storePrefix) || att.Source != wantSrc {
+			t.Fatalf("attachment[%d] = %+v, want stored copy under %s with source %s", i, att, storePrefix, wantSrc)
+		}
+		if _, err := os.Stat(att.Path); err != nil {
+			t.Fatalf("stored copy %s missing: %v", att.Path, err)
+		}
+	}
+
+	// 3. Refused: symlink in /tmp escaping to a non-scratch outside dir.
+	nonScratch := filepath.Join(home, "Documents")
+	if err := os.MkdirAll(nonScratch, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	outside := filepath.Join(nonScratch, "private.png")
+	if err := os.WriteFile(outside, png, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	escapeLink := filepath.Join(t.TempDir(), "escape.png")
+	if err := os.Symlink(outside, escapeLink); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := runNoRoot("attach", tk.Slug, escapeLink); err == nil {
+		t.Fatal("symlink escaping to non-scratch dir should be refused")
+	}
+
+	// 4. Refused: secret location (direct and via symlink).
+	secret := filepath.Join(home, ".ssh", "id_rsa.png")
+	if err := os.MkdirAll(filepath.Dir(secret), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(secret, png, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	secretLink := filepath.Join(t.TempDir(), "leak.png")
+	if err := os.Symlink(secret, secretLink); err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range []string{secret, secretLink} {
+		if _, err := runNoRoot("attach", tk.Slug, p); err == nil {
+			t.Fatalf("secret path %s should be refused", p)
+		}
+	}
+
+	// 5. Refused: another session's server-side scratch folder (even if env.Dir is under /tmp).
+	otherScratch := attachstore.SessionScratchDir(env.Dir, sess1.ID+999)
+	otherShot := filepath.Join(otherScratch, "other.png")
+	if err := os.MkdirAll(otherScratch, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(otherShot, png, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := runNoRoot("attach", tk.Slug, otherShot); err == nil {
+		t.Fatal("another session's scratch file should be refused")
 	}
 }
