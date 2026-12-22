@@ -5,8 +5,9 @@
 //! legend text stay identical.
 
 use crate::api::{
-    format_human_duration, harness_short_label, InsightsModelQuality, InsightsQualityCounts,
-    InsightsResponse, InsightsTimeOverall, InsightsTimeParts, InsightsTimeSummary,
+    format_human_duration, harness_short_label, InsightsFrictionCounts, InsightsFrictionPeriod,
+    InsightsModelQuality, InsightsQualityCounts, InsightsResponse, InsightsTimeOverall,
+    InsightsTimeParts, InsightsTimeSummary,
 };
 use crate::ticket_view::parse_rfc3339_unix;
 use serde::Serialize;
@@ -777,6 +778,166 @@ pub fn report_is_empty(resp: &InsightsResponse) -> bool {
     resp.throughput.done_tickets == 0
         && resp.efficiency.landed_tickets == 0
         && quota(resp).is_empty()
+        && resp.friction.days.is_empty()
+        && resp.friction.fixes.is_empty()
+}
+
+pub const FRICTION_DAY_COLUMNS: [(&str, &str); 6] = [
+    ("Day (UTC)", "UTC calendar day"),
+    ("Category", "Friction category"),
+    ("Reports", "Total friction reports"),
+    (
+        "Minutes",
+        "Stated minutes lost; reports without minutes are counted separately",
+    ),
+    (
+        "Worker-hours",
+        "Hours from completed recorded worker turns only",
+    ),
+    (
+        "Per worker-hour",
+        "Reports and stated minutes per recorded worker-hour",
+    ),
+];
+
+pub const FRICTION_FIX_COLUMNS: [(&str, &str); 5] = [
+    ("Fix", "Landed fix ticket linked to friction reports"),
+    ("Landed (UTC)", "Latest landing timestamp"),
+    (
+        "Before",
+        "Linked reports, minutes and recorded worker-hours before landing",
+    ),
+    (
+        "After",
+        "Linked recurrences, minutes and recorded worker-hours after landing",
+    ),
+    (
+        "Status",
+        "Whether the fix has enough recorded hours to judge",
+    ),
+];
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct FrictionTable {
+    pub day_rows: Vec<Vec<String>>,
+    pub fix_rows: Vec<Vec<String>>,
+    pub note: String,
+}
+
+fn friction_minutes_text(c: &InsightsFrictionCounts) -> String {
+    if c.minutes > 0 && c.unestimated_reports > 0 {
+        format!("{}m (+{} no min)", c.minutes, c.unestimated_reports)
+    } else if c.minutes > 0 {
+        format!("{}m", c.minutes)
+    } else if c.unestimated_reports > 0 {
+        format!("{} no min", c.unestimated_reports)
+    } else {
+        "0m".to_string()
+    }
+}
+
+fn friction_hours_text(hours: f64, recording: &str) -> String {
+    match recording {
+        "before" => "before recording".to_string(),
+        "partial" => format!("{hours:.1}h (partial)"),
+        _ => format!("{hours:.1}h"),
+    }
+}
+
+fn friction_rate_text(c: &InsightsFrictionCounts, recording: &str) -> String {
+    if recording != "complete" {
+        return "—".to_string();
+    }
+    match (c.reports_per_hour, c.minutes_per_hour) {
+        (Some(r), Some(m)) => format!("{r:.2}/h, {m:.1}m/h"),
+        (Some(r), None) => format!("{r:.2}/h"),
+        _ => "—".to_string(),
+    }
+}
+
+fn friction_period_text(p: &InsightsFrictionPeriod) -> String {
+    format!(
+        "{} rep, {} / {}",
+        p.counts.reports,
+        friction_minutes_text(&p.counts),
+        friction_hours_text(p.worker_hours, &p.recording)
+    )
+}
+
+fn friction_fix_status_text(status: &str) -> &str {
+    match status {
+        "before_recording" => "before recording",
+        "too_early" => "too early",
+        "recurred" => "recurred",
+        "no_recurrence" => "no recurrence",
+        other => other,
+    }
+}
+
+/// Daily friction rates and landed-fix comparisons; None when empty.
+pub fn friction_table(resp: &InsightsResponse) -> Option<FrictionTable> {
+    let f = &resp.friction;
+    if f.days.is_empty() && f.fixes.is_empty() {
+        return None;
+    }
+    let mut day_rows = Vec::new();
+    for d in &f.days {
+        let hours = friction_hours_text(d.worker_hours, &d.recording);
+        if d.categories.is_empty() {
+            day_rows.push(vec![
+                d.day.clone(),
+                "—".to_string(),
+                "0".to_string(),
+                "0m".to_string(),
+                hours,
+                friction_rate_text(&d.counts, &d.recording),
+            ]);
+            continue;
+        }
+        for c in &d.categories {
+            day_rows.push(vec![
+                d.day.clone(),
+                c.category.clone(),
+                c.counts.reports.to_string(),
+                friction_minutes_text(&c.counts),
+                hours.clone(),
+                friction_rate_text(&c.counts, &d.recording),
+            ]);
+        }
+    }
+    let fix_rows = f
+        .fixes
+        .iter()
+        .map(|fix| {
+            let landed = fix
+                .landed_at
+                .get(..16)
+                .unwrap_or(&fix.landed_at)
+                .replace('T', " ");
+            vec![
+                fix.ticket.clone(),
+                landed,
+                friction_period_text(&fix.before),
+                friction_period_text(&fix.after),
+                friction_fix_status_text(&fix.status).to_string(),
+            ]
+        })
+        .collect();
+    let mut notes = Vec::new();
+    if let Some(since) = f.recorded_since.as_deref().and_then(|s| s.get(..10)) {
+        notes.push(format!("All-harness turns recorded since {since}."));
+    }
+    if f.min_worker_hours > 0.0 {
+        notes.push(format!(
+            "Fixes judged after {}h before and after.",
+            f.min_worker_hours
+        ));
+    }
+    Some(FrictionTable {
+        day_rows,
+        fix_rows,
+        note: notes.join(" "),
+    })
 }
 
 #[cfg(test)]
@@ -1002,5 +1163,22 @@ mod tests {
         assert_eq!(text(168), "No tickets landed in 7 days.");
         assert_eq!(text(24), "No tickets landed in 24 hours.");
         assert_eq!(text(1), "No tickets landed in 1 hour.");
+    }
+
+    #[test]
+    fn friction_tables_match_fixture() {
+        let (resp, ex) = fixture();
+        let got = friction_table(&resp).expect("friction data");
+        assert_eq!(
+            serde_json::json!({
+                "day_columns": FRICTION_DAY_COLUMNS.map(|(label, _)| label),
+                "day_rows": got.day_rows,
+                "fix_columns": FRICTION_FIX_COLUMNS.map(|(label, _)| label),
+                "fix_rows": got.fix_rows,
+                "note": got.note,
+            }),
+            ex["friction"]
+        );
+        assert_eq!(friction_table(&InsightsResponse::default()), None);
     }
 }

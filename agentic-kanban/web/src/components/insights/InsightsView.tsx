@@ -6,6 +6,9 @@ import type { ProjectOption } from "../studio/TopBar";
 import {
   type Donut,
   daily,
+  FRICTION_DAY_COLUMNS,
+  FRICTION_FIX_COLUMNS,
+  frictionTable,
   harnessColors,
   harnessDonut,
   harnessShortLabel,
@@ -177,6 +180,7 @@ function Report({
       </div>
       <TimeTableCard data={data} />
       <QualityCard data={data} />
+      <FrictionCard data={data} />
     </>
   );
 }
@@ -641,6 +645,28 @@ function QualityCard({ data }: { data: InsightsReport }) {
         columns={QUALITY_COLUMNS}
         rows={table.rows.map((row) => ({ ...row, key: row.cells[0] ?? "" }))}
       />
+      {table.note && <p className="font-mono text-xs text-fg-muted">{table.note}</p>}
+    </Card>
+  );
+}
+
+function FrictionCard({ data }: { data: InsightsReport }) {
+  const table = frictionTable(data);
+  if (!table) return null;
+  return (
+    <Card title="Friction" note="recorded worker turns only · unestimated counted separately">
+      {table.dayRows.length > 0 && (
+        <DataTable
+          columns={FRICTION_DAY_COLUMNS}
+          rows={table.dayRows.map((row) => ({ ...row, small: false }))}
+        />
+      )}
+      {table.fixRows.length > 0 && (
+        <DataTable
+          columns={FRICTION_FIX_COLUMNS}
+          rows={table.fixRows.map((row) => ({ ...row, small: false }))}
+        />
+      )}
       {table.note && <p className="font-mono text-xs text-fg-muted">{table.note}</p>}
     </Card>
   );

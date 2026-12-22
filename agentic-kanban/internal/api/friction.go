@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -82,7 +83,138 @@ func (h *handlers) addFriction(w http.ResponseWriter, r *http.Request) {
 		h.httpError(w, err, http.StatusInternalServerError)
 		return
 	}
+	h.invalidateInsights()
 	writeJSON(w, http.StatusCreated, rep)
+}
+
+type linkFrictionReq struct {
+	IDs     []int64 `json:"ids"`
+	BoardID int64   `json:"board_id"`
+	Ticket  string  `json:"ticket"`
+	Unlink  bool    `json:"unlink"`
+}
+
+// linkFriction links one or more friction reports to the ticket meant to fix
+// their cause (or clears the link when unlink is true).
+func (h *handlers) linkFriction(w http.ResponseWriter, r *http.Request) {
+	req, err := decodeBody[linkFrictionReq](r)
+	if err != nil {
+		h.httpError(w, err, http.StatusBadRequest)
+		return
+	}
+	slug := strings.TrimSpace(req.Ticket)
+	switch {
+	case len(req.IDs) == 0:
+		h.httpError(w, errors.New("at least one report id is required"), http.StatusBadRequest)
+		return
+	case req.BoardID < 0:
+		h.httpError(w, errors.New("board_id must be a positive integer"), http.StatusBadRequest)
+		return
+	case req.Unlink && slug != "":
+		h.httpError(w, errors.New("cannot specify both ticket and unlink"), http.StatusBadRequest)
+		return
+	case !req.Unlink && slug == "":
+		h.httpError(w, errors.New("ticket is required (or set unlink: true to clear)"), http.StatusBadRequest)
+		return
+	}
+	ids := make([]int64, 0, len(req.IDs))
+	for _, id := range req.IDs {
+		if id <= 0 {
+			h.httpError(w, fmt.Errorf("report id %d must be a positive integer", id), http.StatusBadRequest)
+			return
+		}
+		if !slices.Contains(ids, id) {
+			ids = append(ids, id)
+		}
+	}
+	ctx := r.Context()
+	existing, err := h.store.GetFrictionReportsByIDs(ctx, ids)
+	if err != nil {
+		h.httpError(w, err, http.StatusInternalServerError)
+		return
+	}
+	if len(existing) != len(ids) {
+		have := make(map[int64]bool, len(existing))
+		for _, rep := range existing {
+			have[rep.ID] = true
+		}
+		var missing []string
+		for _, id := range ids {
+			if !have[id] {
+				missing = append(missing, strconv.FormatInt(id, 10))
+			}
+		}
+		h.httpError(w, fmt.Errorf("friction report not found: %s", strings.Join(missing, ", ")), http.StatusNotFound)
+		return
+	}
+
+	var fixBoardID int64
+	var fixSlug string
+	if !req.Unlink {
+		if req.BoardID != 0 {
+			tk, err := h.store.GetTicketBySlug(ctx, req.BoardID, slug)
+			if errors.Is(err, db.ErrNotFound) {
+				h.httpError(w, fmt.Errorf("ticket %q not found on board %d", slug, req.BoardID), http.StatusNotFound)
+				return
+			}
+			if err != nil {
+				h.httpError(w, err, http.StatusInternalServerError)
+				return
+			}
+			fixBoardID, fixSlug = tk.BoardID, tk.Slug
+		} else {
+			matches, err := h.store.ListTicketsBySlug(ctx, slug)
+			if err != nil {
+				h.httpError(w, err, http.StatusInternalServerError)
+				return
+			}
+			switch len(matches) {
+			case 0:
+				h.httpError(w, fmt.Errorf("ticket %q not found", slug), http.StatusNotFound)
+				return
+			case 1:
+				fixBoardID, fixSlug = matches[0].BoardID, matches[0].Slug
+			default:
+				// If all reports come from one board and that board has the
+				// ticket, prefer it; otherwise ask the caller to disambiguate.
+				commonBoard := existing[0].BoardID
+				for _, rep := range existing[1:] {
+					if rep.BoardID != commonBoard {
+						commonBoard = 0
+						break
+					}
+				}
+				if commonBoard != 0 {
+					for _, tk := range matches {
+						if tk.BoardID == commonBoard {
+							fixBoardID, fixSlug = tk.BoardID, tk.Slug
+							break
+						}
+					}
+				}
+				if fixSlug == "" {
+					var boardList []string
+					for _, tk := range matches {
+						boardList = append(boardList, strconv.FormatInt(tk.BoardID, 10))
+					}
+					h.httpError(w, fmt.Errorf("ticket %q exists on multiple boards (%s); specify board_id", slug, strings.Join(boardList, ", ")), http.StatusConflict)
+					return
+				}
+			}
+		}
+	}
+
+	updated, err := h.store.LinkFrictionReports(ctx, ids, fixBoardID, fixSlug)
+	if err != nil {
+		code := http.StatusInternalServerError
+		if errors.Is(err, db.ErrNotFound) {
+			code = http.StatusNotFound
+		}
+		h.httpError(w, err, code)
+		return
+	}
+	h.invalidateInsights()
+	writeJSON(w, http.StatusOK, updated)
 }
 
 // listFriction lists friction reports, newest first: ?board_id= limits them

@@ -54,6 +54,36 @@ var migrations = []migration{
 	{name: "add session agent exit code", apply: addSessionAgentExitCode},
 	{name: "add work records", apply: addWorkRecords},
 	{name: "add turn recording dates", apply: addTurnRecording},
+	{name: "add friction report fix link", apply: addFrictionReportFixLink},
+}
+
+// addFrictionReportFixLink lets a friction report link to the ticket meant to
+// fix its cause. Both columns stay nullable/empty when unlinked.
+func addFrictionReportFixLink(tx *sql.Tx) error {
+	columns := []struct {
+		column, ddl string
+	}{
+		{"fix_board_id", "ALTER TABLE friction_reports ADD COLUMN fix_board_id INTEGER"},
+		{"fix_ticket_slug", "ALTER TABLE friction_reports ADD COLUMN fix_ticket_slug TEXT NOT NULL DEFAULT ''"},
+	}
+	for _, c := range columns {
+		exists, err := hasColumn(tx, "friction_reports", c.column)
+		if err != nil {
+			return err
+		}
+		if exists {
+			continue
+		}
+		if _, err := tx.Exec(c.ddl); err != nil {
+			return fmt.Errorf("add friction_reports.%s: %w", c.column, err)
+		}
+	}
+	if _, err := tx.Exec(`CREATE INDEX IF NOT EXISTS idx_friction_reports_fix
+  ON friction_reports(fix_board_id, fix_ticket_slug)
+  WHERE fix_ticket_slug != ''`); err != nil {
+		return fmt.Errorf("create idx_friction_reports_fix: %w", err)
+	}
+	return nil
 }
 
 // addTurnRecording notes from when each harness's worker turns have been

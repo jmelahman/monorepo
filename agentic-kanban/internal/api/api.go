@@ -181,6 +181,7 @@ func NewMux(d Deps) http.Handler {
 	mux.HandleFunc("GET /api/insights", h.insights)
 	mux.HandleFunc("GET /api/friction", h.listFriction)
 	mux.HandleFunc("POST /api/friction", h.addFriction)
+	mux.HandleFunc("POST /api/friction/link", h.linkFriction)
 	mux.HandleFunc("GET /api/friction/sessions", h.listSessionFriction)
 	mux.HandleFunc("POST /api/friction/analyze", h.analyzeFriction)
 	mux.HandleFunc("POST /api/friction/meta-review", h.metaReviewFriction)

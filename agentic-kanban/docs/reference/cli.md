@@ -671,6 +671,7 @@ kanban insights --json | jq .throughput
 ```sh
 kanban friction report --category <category> [--minutes N] "<what happened; what would have helped>"
 kanban friction list [--board <id|slug>] [--since 7d] [--json]
+kanban friction link <report-id>... (--ticket <slug> | --unlink) [--board <id|slug>] [--json]
 kanban friction analyze [--session N | --since 30d]
 kanban friction sessions [--flagged] [--json]
 kanban friction meta-review --session N [--dry-run] [--json]
@@ -680,7 +681,7 @@ The server scores stopped worker sessions from local agent logs independently of
 
 `meta-review` runs the opt-in model review for one session: it builds a bounded, redacted condensed trace (signals plus selected event excerpts) and, unless `--dry-run`, sends it to the board's configured `director.meta_review` harness with the fixed rubric. `--dry-run` prints only the condensed trace and never calls a model or requires opt-in. A verdict is stored only for a flagged session within the board's per-day cap, which counts model attempts reserved before each call (including invalid output and repeated or concurrent reviews); it may cite only refs present in the trace, has terminal control sequences stripped, and is marked `duplicate_of` when it matches an open friction ticket, a friction report or an earlier verdict. The command prints the verdict; `--json` prints the full response.
 
-Workers report friction (anything that cost them more than a few minutes or forced a workaround) while they work, and the director sees a summary in its [check-ins](/guide/director#check-ins). `report` records one report; inside a worker session the server fills in the session, board, ticket, harness and model from the session (`$KANBAN_SESSION_ID`), so it works from a sandbox the same way `kanban files note --as worker` does. The category is one of `tooling`, `environment`, `permissions`, `spec`, `tests`, `flaky`, `review` or `other`. `list` prints reports newest first: when, category, minutes, ticket, harness/model and text.
+Workers report friction (anything that cost them more than a few minutes or forced a workaround) while they work, and the director sees a summary in its [check-ins](/guide/director#check-ins). `report` records one report; inside a worker session the server fills in the session, board, ticket, harness and model from the session (`$KANBAN_SESSION_ID`), so it works from a sandbox the same way `kanban files note --as worker` does. The category is one of `tooling`, `environment`, `permissions`, `spec`, `tests`, `flaky`, `review` or `other`. `list` prints reports newest first: id, when, category, minutes, ticket, linked fix ticket, harness/model and text. `link` attaches one or more report IDs to the ticket meant to fix their cause (or relinks them with a new `--ticket`, or clears the link with `--unlink`) so Insights can compare reports before and after the fix landed.
 
 ```sh
 kanban friction report --category environment --minutes 10 "nix develop sets GOFLAGS=-mod=vendor but there is no vendor/; GOFLAGS=-mod=mod works"

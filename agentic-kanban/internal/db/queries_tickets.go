@@ -79,6 +79,13 @@ func (s *Store) GetTicketBySlug(ctx context.Context, boardID int64, slug string)
 	return t, nil
 }
 
+// ListTicketsBySlug returns every ticket with slug across all boards, archived
+// or not, ordered by board_id.
+func (s *Store) ListTicketsBySlug(ctx context.Context, slug string) ([]Ticket, error) {
+	return s.queryTickets(ctx,
+		`SELECT `+ticketCols+` FROM tickets WHERE slug=? ORDER BY board_id, id`, slug)
+}
+
 // FindOpenTicketByFingerprint returns the open (non-archived) ticket on
 // boardID whose fingerprint matches, or ErrNotFound if none exists. Used by
 // errreport for dedup: a recurring error updates the existing ticket rather

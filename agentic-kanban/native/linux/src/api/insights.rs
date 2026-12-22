@@ -268,6 +268,73 @@ pub struct InsightsResponse {
     /// Per-day or per-week series; empty from servers older than trends.
     #[serde(default)]
     pub trends: InsightsTrends,
+    /// Friction rates and landed-fix outcomes; empty from older servers.
+    #[serde(default)]
+    pub friction: InsightsFriction,
+}
+
+#[derive(Debug, Clone, Default, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct InsightsFrictionCounts {
+    pub reports: i64,
+    pub minutes: i64,
+    pub unestimated_reports: i64,
+    pub reports_per_hour: Option<f64>,
+    pub minutes_per_hour: Option<f64>,
+}
+
+#[derive(Debug, Clone, Default, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct InsightsFrictionPeriod {
+    pub since: String,
+    pub until: String,
+    pub worker_seconds: i64,
+    pub worker_hours: f64,
+    pub recording: String,
+    #[serde(flatten)]
+    pub counts: InsightsFrictionCounts,
+}
+
+#[derive(Debug, Clone, Default, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct InsightsFrictionCategory {
+    pub category: String,
+    #[serde(flatten)]
+    pub counts: InsightsFrictionCounts,
+}
+
+#[derive(Debug, Clone, Default, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct InsightsFrictionDay {
+    pub day: String,
+    pub worker_seconds: i64,
+    pub worker_hours: f64,
+    pub recording: String,
+    #[serde(flatten)]
+    pub counts: InsightsFrictionCounts,
+    pub categories: Vec<InsightsFrictionCategory>,
+}
+
+#[derive(Debug, Clone, Default, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct InsightsFrictionFix {
+    pub board_id: i64,
+    pub board: String,
+    pub ticket: String,
+    pub title: String,
+    pub landed_at: String,
+    pub status: String,
+    pub before: InsightsFrictionPeriod,
+    pub after: InsightsFrictionPeriod,
+}
+
+#[derive(Debug, Clone, Default, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct InsightsFriction {
+    pub min_worker_hours: f64,
+    pub recorded_since: Option<String>,
+    pub days: Vec<InsightsFrictionDay>,
+    pub fixes: Vec<InsightsFrictionFix>,
 }
 
 /// One day or week of `trends.buckets`; `start` is its first UTC day.

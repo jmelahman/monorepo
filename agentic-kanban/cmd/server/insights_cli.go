@@ -170,6 +170,47 @@ type insightsReport struct {
 		ErrorTicketsClosedAsNoise int    `json:"error_tickets_closed_as_noise"`
 	} `json:"reliability"`
 	Decision insightsDecisionReport `json:"decision"`
+	Friction insightsFrictionReport `json:"friction"`
+}
+
+type insightsFrictionCounts struct {
+	Reports            int      `json:"reports"`
+	Minutes            int      `json:"minutes"`
+	UnestimatedReports int      `json:"unestimated_reports"`
+	ReportsPerHour     *float64 `json:"reports_per_hour"`
+	MinutesPerHour     *float64 `json:"minutes_per_hour"`
+}
+
+type insightsFrictionPeriod struct {
+	Since       time.Time `json:"since"`
+	Until       time.Time `json:"until"`
+	WorkerHours float64   `json:"worker_hours"`
+	Recording   string    `json:"recording"`
+	insightsFrictionCounts
+}
+
+type insightsFrictionReport struct {
+	MinWorkerHours float64    `json:"min_worker_hours"`
+	RecordedSince  *time.Time `json:"recorded_since"`
+	Days           []struct {
+		Day         string  `json:"day"`
+		WorkerHours float64 `json:"worker_hours"`
+		Recording   string  `json:"recording"`
+		insightsFrictionCounts
+		Categories []struct {
+			Category string `json:"category"`
+			insightsFrictionCounts
+		} `json:"categories"`
+	} `json:"days"`
+	Fixes []struct {
+		Board    string                 `json:"board"`
+		Ticket   string                 `json:"ticket"`
+		Title    string                 `json:"title"`
+		LandedAt time.Time              `json:"landed_at"`
+		Status   string                 `json:"status"`
+		Before   insightsFrictionPeriod `json:"before"`
+		After    insightsFrictionPeriod `json:"after"`
+	} `json:"fixes"`
 }
 
 type insightsDecisionReport struct {
@@ -347,7 +388,101 @@ func formatInsights(w io.Writer, r insightsReport) {
 	_ = tw.Flush()
 	formatTime(w, r.Time)
 	formatQuality(w, r.Quality)
+	formatFrictionInsights(w, r.Friction)
 	formatTrends(w, r.Trends)
+}
+
+func frictionMinutesText(c insightsFrictionCounts) string {
+	switch {
+	case c.Minutes > 0 && c.UnestimatedReports > 0:
+		return fmt.Sprintf("%dm (+%d no min)", c.Minutes, c.UnestimatedReports)
+	case c.Minutes > 0:
+		return fmt.Sprintf("%dm", c.Minutes)
+	case c.UnestimatedReports > 0:
+		return fmt.Sprintf("%d no min", c.UnestimatedReports)
+	default:
+		return "0m"
+	}
+}
+
+func frictionHoursText(hours float64, recording string) string {
+	switch recording {
+	case "before":
+		return "before recording"
+	case "partial":
+		return fmt.Sprintf("%.1fh (partial)", hours)
+	default:
+		return fmt.Sprintf("%.1fh", hours)
+	}
+}
+
+func frictionRateText(c insightsFrictionCounts, recording string) string {
+	if recording != "complete" || c.ReportsPerHour == nil {
+		return "-"
+	}
+	if c.MinutesPerHour == nil {
+		return fmt.Sprintf("%.2f/h", *c.ReportsPerHour)
+	}
+	return fmt.Sprintf("%.2f/h, %.1fm/h", *c.ReportsPerHour, *c.MinutesPerHour)
+}
+
+func frictionFixStatusText(status string) string {
+	switch status {
+	case "before_recording":
+		return "before recording"
+	case "too_early":
+		return "too early"
+	case "recurred":
+		return "recurred"
+	case "no_recurrence":
+		return "no recurrence"
+	default:
+		return status
+	}
+}
+
+func formatFrictionInsights(w io.Writer, f insightsFrictionReport) {
+	if len(f.Days) == 0 && len(f.Fixes) == 0 {
+		return
+	}
+	fmt.Fprintln(w, "\nFriction")
+	if len(f.Days) > 0 {
+		tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
+		fmt.Fprintln(tw, "Day (UTC)\tCategory\tReports\tMinutes\tWorker-hours\tPer worker-hour")
+		for _, d := range f.Days {
+			hours := frictionHoursText(d.WorkerHours, d.Recording)
+			if len(d.Categories) == 0 {
+				fmt.Fprintf(tw, "%s\t-\t0\t0m\t%s\t%s\n", d.Day, hours, frictionRateText(d.insightsFrictionCounts, d.Recording))
+				continue
+			}
+			for _, c := range d.Categories {
+				fmt.Fprintf(tw, "%s\t%s\t%d\t%s\t%s\t%s\n", d.Day, c.Category, c.Reports, frictionMinutesText(c.insightsFrictionCounts), hours, frictionRateText(c.insightsFrictionCounts, d.Recording))
+			}
+		}
+		_ = tw.Flush()
+	}
+	if len(f.Fixes) > 0 {
+		fmt.Fprintln(w, "\nFriction fixes")
+		tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
+		fmt.Fprintln(tw, "Fix\tLanded (UTC)\tBefore\tAfter\tStatus")
+		for _, fix := range f.Fixes {
+			fmtPeriod := func(p insightsFrictionPeriod) string {
+				return fmt.Sprintf("%d rep, %s / %s", p.Reports, frictionMinutesText(p.insightsFrictionCounts), frictionHoursText(p.WorkerHours, p.Recording))
+			}
+			fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\n", fix.Ticket, fix.LandedAt.UTC().Format("2006-01-02 15:04"), fmtPeriod(fix.Before), fmtPeriod(fix.After), frictionFixStatusText(fix.Status))
+		}
+		_ = tw.Flush()
+	}
+	var notes []string
+	if f.RecordedSince != nil {
+		notes = append(notes, "all-harness turns recorded since "+f.RecordedSince.UTC().Format("2006-01-02"))
+	}
+	if f.MinWorkerHours > 0 {
+		notes = append(notes, fmt.Sprintf("fixes judged after %.0fh before and after", f.MinWorkerHours))
+	}
+	if len(notes) > 0 {
+		fmt.Fprintf(w, "%s.\n", strings.Join(notes, "; "))
+	}
 }
 
 // formatTime prints how Doing → Done time was spent, this window beside the

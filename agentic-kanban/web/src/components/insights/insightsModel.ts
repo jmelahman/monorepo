@@ -3,6 +3,8 @@
 // both are tested against native/linux/tests/fixtures/insights-redesign.json so
 // ordering, colors, rounding and legend text stay identical.
 import type {
+  InsightsFrictionCounts,
+  InsightsFrictionPeriod,
   InsightsModelQuality,
   InsightsQualityCounts,
   InsightsReport,
@@ -486,7 +488,11 @@ export function layoutColumns(width: number): { kpi: number; chart: number } {
 /** Nothing finished, landed or reported: show one message. */
 export function reportIsEmpty(r: InsightsReport): boolean {
   return (
-    r.throughput.done_tickets === 0 && r.efficiency.landed_tickets === 0 && quota(r).length === 0
+    r.throughput.done_tickets === 0 &&
+    r.efficiency.landed_tickets === 0 &&
+    quota(r).length === 0 &&
+    r.friction.days.length === 0 &&
+    r.friction.fixes.length === 0
   );
 }
 
@@ -576,4 +582,119 @@ export function noLandedText(r: InsightsReport): string {
           ? `${hours} hours`
           : `${countWord(hours / 24, "day", "days")}`;
   return `No tickets landed in ${span}.`;
+}
+
+export const FRICTION_DAY_COLUMNS = [
+  ["Day (UTC)", "UTC calendar day"],
+  ["Category", "Friction category"],
+  ["Reports", "Total friction reports"],
+  ["Minutes", "Stated minutes lost; reports without minutes are counted separately"],
+  ["Worker-hours", "Hours from completed recorded worker turns only"],
+  ["Per worker-hour", "Reports and stated minutes per recorded worker-hour"],
+] as const;
+
+export const FRICTION_FIX_COLUMNS = [
+  ["Fix", "Landed fix ticket linked to friction reports"],
+  ["Landed (UTC)", "Latest landing timestamp"],
+  ["Before", "Linked reports, minutes and recorded worker-hours before landing"],
+  ["After", "Linked recurrences, minutes and recorded worker-hours after landing"],
+  ["Status", "Whether the fix has enough recorded hours to judge"],
+] as const;
+
+export type FrictionTable = {
+  dayRows: { key: string; cells: string[] }[];
+  fixRows: { key: string; cells: string[] }[];
+  note: string;
+};
+
+function frictionMinutesText(c: InsightsFrictionCounts): string {
+  if (c.minutes > 0 && c.unestimated_reports > 0) {
+    return `${c.minutes}m (+${c.unestimated_reports} no min)`;
+  }
+  if (c.minutes > 0) return `${c.minutes}m`;
+  if (c.unestimated_reports > 0) return `${c.unestimated_reports} no min`;
+  return "0m";
+}
+
+function frictionHoursText(hours: number, recording: string): string {
+  if (recording === "before") return "before recording";
+  if (recording === "partial") return `${hours.toFixed(1)}h (partial)`;
+  return `${hours.toFixed(1)}h`;
+}
+
+function frictionRateText(c: InsightsFrictionCounts, recording: string): string {
+  if (recording !== "complete" || c.reports_per_hour === null) {
+    return "—";
+  }
+  if (c.minutes_per_hour === null) {
+    return `${c.reports_per_hour.toFixed(2)}/h`;
+  }
+  return `${c.reports_per_hour.toFixed(2)}/h, ${c.minutes_per_hour.toFixed(1)}m/h`;
+}
+
+function frictionPeriodText(p: InsightsFrictionPeriod): string {
+  return `${p.reports} rep, ${frictionMinutesText(p)} / ${frictionHoursText(p.worker_hours, p.recording)}`;
+}
+
+function frictionFixStatusText(status: string): string {
+  switch (status) {
+    case "before_recording":
+      return "before recording";
+    case "too_early":
+      return "too early";
+    case "recurred":
+      return "recurred";
+    case "no_recurrence":
+      return "no recurrence";
+    default:
+      return status;
+  }
+}
+
+/** Daily friction rates and landed-fix comparisons; null when empty. */
+export function frictionTable(r: InsightsReport): FrictionTable | null {
+  const f = r.friction;
+  if (f.days.length === 0 && f.fixes.length === 0) return null;
+  const dayRows: { key: string; cells: string[] }[] = [];
+  for (const d of f.days) {
+    const hours = frictionHoursText(d.worker_hours, d.recording);
+    if (d.categories.length === 0) {
+      dayRows.push({
+        key: `${d.day}/-`,
+        cells: [d.day, "—", "0", "0m", hours, frictionRateText(d, d.recording)],
+      });
+      continue;
+    }
+    for (const c of d.categories) {
+      dayRows.push({
+        key: `${d.day}/${c.category}`,
+        cells: [
+          d.day,
+          c.category,
+          String(c.reports),
+          frictionMinutesText(c),
+          hours,
+          frictionRateText(c, d.recording),
+        ],
+      });
+    }
+  }
+  const fixRows = f.fixes.map((fix) => ({
+    key: `${fix.board_id}/${fix.ticket}`,
+    cells: [
+      fix.ticket,
+      fix.landed_at.slice(0, 16).replace("T", " "),
+      frictionPeriodText(fix.before),
+      frictionPeriodText(fix.after),
+      frictionFixStatusText(fix.status),
+    ],
+  }));
+  const notes: string[] = [];
+  if (f.recorded_since) {
+    notes.push(`All-harness turns recorded since ${f.recorded_since.slice(0, 10)}.`);
+  }
+  if (f.min_worker_hours > 0) {
+    notes.push(`Fixes judged after ${f.min_worker_hours}h before and after.`);
+  }
+  return { dayRows, fixRows, note: notes.join(" ") };
 }

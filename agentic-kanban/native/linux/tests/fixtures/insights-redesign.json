@@ -442,6 +442,120 @@
         { "harness": "claude", "since": "2026-12-01T00:00:00Z" },
         { "harness": "codex", "since": "2026-11-02T00:00:00Z" }
       ]
+    },
+    "friction": {
+      "min_worker_hours": 10,
+      "recorded_since": "2026-12-15T00:00:00Z",
+      "days": [
+        {
+          "day": "2026-12-14",
+          "worker_seconds": 0,
+          "worker_hours": 0,
+          "recording": "before",
+          "reports": 2,
+          "minutes": 15,
+          "unestimated_reports": 1,
+          "reports_per_hour": null,
+          "minutes_per_hour": null,
+          "categories": [
+            {
+              "category": "tooling",
+              "reports": 2,
+              "minutes": 15,
+              "unestimated_reports": 1,
+              "reports_per_hour": null,
+              "minutes_per_hour": null
+            }
+          ]
+        },
+        {
+          "day": "2026-12-16",
+          "worker_seconds": 36000,
+          "worker_hours": 10,
+          "recording": "complete",
+          "reports": 3,
+          "minutes": 25,
+          "unestimated_reports": 1,
+          "reports_per_hour": 0.3,
+          "minutes_per_hour": 2.5,
+          "categories": [
+            {
+              "category": "tests",
+              "reports": 3,
+              "minutes": 25,
+              "unestimated_reports": 1,
+              "reports_per_hour": 0.3,
+              "minutes_per_hour": 2.5
+            }
+          ]
+        }
+      ],
+      "fixes": [
+        {
+          "board_id": 1,
+          "board": "main",
+          "ticket": "fix-worked",
+          "title": "Fix worked",
+          "landed_at": "2026-12-16T08:00:00Z",
+          "status": "no_recurrence",
+          "before": {
+            "since": "2026-12-15T00:00:00Z",
+            "until": "2026-12-16T08:00:00Z",
+            "worker_seconds": 43200,
+            "worker_hours": 12,
+            "recording": "complete",
+            "reports": 2,
+            "minutes": 15,
+            "unestimated_reports": 1,
+            "reports_per_hour": 0.16666666666666666,
+            "minutes_per_hour": 1.25
+          },
+          "after": {
+            "since": "2026-12-16T08:00:00Z",
+            "until": "2026-12-17T12:00:00Z",
+            "worker_seconds": 39600,
+            "worker_hours": 11,
+            "recording": "complete",
+            "reports": 0,
+            "minutes": 0,
+            "unestimated_reports": 0,
+            "reports_per_hour": 0,
+            "minutes_per_hour": 0
+          }
+        },
+        {
+          "board_id": 1,
+          "board": "main",
+          "ticket": "fix-recent",
+          "title": "Fix recent",
+          "landed_at": "2026-12-17T10:00:00Z",
+          "status": "too_early",
+          "before": {
+            "since": "2026-12-15T00:00:00Z",
+            "until": "2026-12-17T10:00:00Z",
+            "worker_seconds": 50400,
+            "worker_hours": 14,
+            "recording": "complete",
+            "reports": 1,
+            "minutes": 0,
+            "unestimated_reports": 1,
+            "reports_per_hour": 0.07142857142857142,
+            "minutes_per_hour": 0
+          },
+          "after": {
+            "since": "2026-12-17T10:00:00Z",
+            "until": "2026-12-17T12:00:00Z",
+            "worker_seconds": 7200,
+            "worker_hours": 2,
+            "recording": "complete",
+            "reports": 0,
+            "minutes": 0,
+            "unestimated_reports": 0,
+            "reports_per_hour": 0,
+            "minutes_per_hour": 0
+          }
+        }
+      ]
     }
   },
   "expected": {
@@ -821,6 +935,58 @@
         }
       ],
       "note": "Director reviews count from 2026-12-12."
+    },
+    "friction": {
+      "day_columns": [
+        "Day (UTC)",
+        "Category",
+        "Reports",
+        "Minutes",
+        "Worker-hours",
+        "Per worker-hour"
+      ],
+      "day_rows": [
+        [
+          "2026-12-14",
+          "tooling",
+          "2",
+          "15m (+1 no min)",
+          "before recording",
+          "—"
+        ],
+        [
+          "2026-12-16",
+          "tests",
+          "3",
+          "25m (+1 no min)",
+          "10.0h",
+          "0.30/h, 2.5m/h"
+        ]
+      ],
+      "fix_columns": [
+        "Fix",
+        "Landed (UTC)",
+        "Before",
+        "After",
+        "Status"
+      ],
+      "fix_rows": [
+        [
+          "fix-worked",
+          "2026-12-16 08:00",
+          "2 rep, 15m (+1 no min) / 12.0h",
+          "0 rep, 0m / 11.0h",
+          "no recurrence"
+        ],
+        [
+          "fix-recent",
+          "2026-12-17 10:00",
+          "1 rep, 1 no min / 14.0h",
+          "0 rep, 0m / 2.0h",
+          "too early"
+        ]
+      ],
+      "note": "All-harness turns recorded since 2026-12-15. Fixes judged after 10h before and after."
     }
   }
 }

@@ -31,7 +31,7 @@ session the server fills in the board, ticket, harness and model. The
 director's check-ins summarise recent reports; kanban friction list shows them.`,
 	}
 	addServerFlag(cmd, &serverURL)
-	cmd.AddCommand(frictionReportCmd(&serverURL), frictionListCmd(&serverURL), frictionAnalyzeCmd(&serverURL), frictionSessionsCmd(&serverURL), frictionMetaReviewCmd(&serverURL))
+	cmd.AddCommand(frictionReportCmd(&serverURL), frictionListCmd(&serverURL), frictionLinkCmd(&serverURL), frictionAnalyzeCmd(&serverURL), frictionSessionsCmd(&serverURL), frictionMetaReviewCmd(&serverURL))
 	return cmd
 }
 
@@ -152,15 +152,78 @@ func parseSinceWindow(s string) (time.Duration, error) {
 	return 0, bad
 }
 
+func frictionLinkCmd(serverURL *string) *cobra.Command {
+	var (
+		ticket, boardIdent string
+		unlink, asJSON     bool
+	)
+	cmd := &cobra.Command{
+		Use:   "link <report-id>... (--ticket <slug> | --unlink) [--board <id|slug>] [--json]",
+		Short: "Link friction reports to the ticket meant to fix them",
+		Long: `Link one or more friction report IDs to a ticket slug so Insights can compare
+reports and minutes lost before and after the fix landed. Pass the same report
+ID with a different --ticket to relink it, or --unlink to clear the link.`,
+		Args: cobra.MinimumNArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			ticket = strings.TrimSpace(ticket)
+			if unlink && ticket != "" {
+				return errors.New("cannot use both --ticket and --unlink")
+			}
+			if !unlink && ticket == "" {
+				return errors.New("pass --ticket <slug> to link, or --unlink to clear")
+			}
+			ids := make([]int64, 0, len(args))
+			for _, a := range args {
+				id, err := strconv.ParseInt(a, 10, 64)
+				if err != nil || id <= 0 {
+					return fmt.Errorf("report id %q: want a positive integer", a)
+				}
+				ids = append(ids, id)
+			}
+			c := client.New(resolveURL(cmd, *serverURL), nil)
+			var boardID int64
+			if boardIdent != "" {
+				var err error
+				if boardID, err = c.ResolveBoardID(cmd.Context(), boardIdent); err != nil {
+					return err
+				}
+			}
+			raw, err := c.LinkFriction(cmd.Context(), ids, boardID, ticket, unlink)
+			if err != nil {
+				return err
+			}
+			if asJSON {
+				_, err = fmt.Fprintln(cmd.OutOrStdout(), strings.TrimSpace(string(raw)))
+				return err
+			}
+			var updated []db.FrictionReport
+			if err := json.Unmarshal(raw, &updated); err != nil {
+				return fmt.Errorf("the server's reply: %w", err)
+			}
+			if unlink {
+				_, err = fmt.Fprintf(cmd.OutOrStdout(), "unlinked %d friction report(s)\n", len(updated))
+				return err
+			}
+			_, err = fmt.Fprintf(cmd.OutOrStdout(), "linked %d friction report(s) to %s\n", len(updated), updated[0].FixTicket)
+			return err
+		},
+	}
+	cmd.Flags().StringVar(&ticket, "ticket", "", "ticket slug meant to fix these reports")
+	cmd.Flags().StringVar(&boardIdent, "board", "", "board id or slug to disambiguate the fix ticket")
+	cmd.Flags().BoolVar(&unlink, "unlink", false, "clear the fix ticket link")
+	cmd.Flags().BoolVar(&asJSON, "json", false, "print the updated reports as JSON")
+	return cmd
+}
+
 // formatFriction prints reports as a table: when, category, minutes, where
-// (ticket and harness) and what happened.
+// (ticket and harness), linked fix ticket and what happened.
 func formatFriction(w io.Writer, reports []db.FrictionReport) {
 	if len(reports) == 0 {
 		fmt.Fprintln(w, "no friction reports")
 		return
 	}
 	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
-	fmt.Fprintln(tw, "WHEN\tCATEGORY\tMIN\tTICKET\tHARNESS\tTEXT")
+	fmt.Fprintln(tw, "ID\tWHEN\tCATEGORY\tMIN\tTICKET\tFIX\tHARNESS\tTEXT")
 	for _, r := range reports {
 		mins := "-"
 		if r.Minutes > 0 {
@@ -170,6 +233,10 @@ func formatFriction(w io.Writer, reports []db.FrictionReport) {
 		if where == "" {
 			where = "-"
 		}
+		fix := r.FixTicket
+		if fix == "" {
+			fix = "-"
+		}
 		harness := r.Harness
 		if r.Model != "" {
 			harness += "/" + r.Model
@@ -178,7 +245,7 @@ func formatFriction(w io.Writer, reports []db.FrictionReport) {
 			harness = "-"
 		}
 		text := strings.Join(strings.Fields(r.Text), " ")
-		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\n", r.CreatedAt.Local().Format("2006-01-02 15:04"), r.Category, mins, where, harness, text)
+		fmt.Fprintf(tw, "%d\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n", r.ID, r.CreatedAt.Local().Format("2006-01-02 15:04"), r.Category, mins, where, fix, harness, text)
 	}
 	_ = tw.Flush()
 }

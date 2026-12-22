@@ -126,6 +126,25 @@ func TestFrictionCLI(t *testing.T) {
 	if _, err := runFriction(t, "list", "--since", "soon"); err == nil {
 		t.Fatal("list --since soon: want an error")
 	}
+
+	// Link, list (showing ID and FIX), relink, unlink, and error on missing ticket.
+	id0 := strconv.FormatInt(got[0].ID, 10)
+	id1 := strconv.FormatInt(got[1].ID, 10)
+	if _, err := runFriction(t, "link", id0, "--ticket", "does-not-exist"); err == nil || !strings.Contains(err.Error(), "not found") {
+		t.Fatalf("link missing ticket: %v", err)
+	}
+	out, err = runFriction(t, "link", id0, id1, "--ticket", "fix-it")
+	if err != nil || !strings.Contains(out, "linked 2 friction report(s) to fix-it") {
+		t.Fatalf("link: %v\n%s", err, out)
+	}
+	out, err = runFriction(t, "list", "--board", "work")
+	if err != nil || !strings.Contains(out, "ID") || !strings.Contains(out, "FIX") || !strings.Contains(out, "fix-it") {
+		t.Fatalf("list after link: %v\n%s", err, out)
+	}
+	out, err = runFriction(t, "link", id0, "--unlink")
+	if err != nil || !strings.Contains(out, "unlinked 1 friction report(s)") {
+		t.Fatalf("unlink: %v\n%s", err, out)
+	}
 }
 
 // TestTraceCLI runs the stop callback, backfill and listing against a real

@@ -2,6 +2,9 @@ import { expect, test } from "bun:test";
 import { normalizeInsights } from "@/api/insights";
 import {
   daily,
+  FRICTION_DAY_COLUMNS,
+  FRICTION_FIX_COLUMNS,
+  frictionTable,
   harnessDonut,
   kpis,
   layoutColumns,
@@ -173,4 +176,18 @@ test("no landed tickets reads as a plain sentence", () => {
   expect(text(168)).toBe("No tickets landed in 7 days.");
   expect(text(24)).toBe("No tickets landed in 24 hours.");
   expect(text(1)).toBe("No tickets landed in 1 hour.");
+});
+
+test("friction tables match the shared fixture", () => {
+  expect(FRICTION_DAY_COLUMNS.map(([label]) => label)).toEqual(
+    expected.friction.day_columns as (typeof FRICTION_DAY_COLUMNS)[number][0][],
+  );
+  expect(FRICTION_FIX_COLUMNS.map(([label]) => label)).toEqual(
+    expected.friction.fix_columns as (typeof FRICTION_FIX_COLUMNS)[number][0][],
+  );
+  const table = frictionTable(report);
+  expect(table?.dayRows.map((r) => r.cells)).toEqual(expected.friction.day_rows);
+  expect(table?.fixRows.map((r) => r.cells)).toEqual(expected.friction.fix_rows);
+  expect(table?.note).toBe(expected.friction.note);
+  expect(frictionTable(normalizeInsights({}))).toBeNull();
 });

@@ -35,6 +35,21 @@ func (c *Client) ListFriction(ctx context.Context, boardID int64, since time.Tim
 	return c.do(ctx, http.MethodGet, "/api/friction?"+q.Encode(), nil, http.StatusOK)
 }
 
+// LinkFriction links friction reports to the ticket meant to fix them, or
+// clears the link when unlink is true.
+func (c *Client) LinkFriction(ctx context.Context, ids []int64, boardID int64, ticket string, unlink bool) (json.RawMessage, error) {
+	body := map[string]any{"ids": ids}
+	if boardID != 0 {
+		body["board_id"] = boardID
+	}
+	if unlink {
+		body["unlink"] = true
+	} else {
+		body["ticket"] = ticket
+	}
+	return c.do(ctx, http.MethodPost, "/api/friction/link", body, http.StatusOK)
+}
+
 // AnalyzeFriction runs the trace analyzer over one session, or with
 // sessionID 0 over every session stopped since since, and returns
 // {"sessions": [...], "errors": [...]}.

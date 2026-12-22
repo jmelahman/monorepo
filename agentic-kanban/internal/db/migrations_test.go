@@ -419,6 +419,74 @@ func TestMigrateAddsSessionModel(t *testing.T) {
 	}
 }
 
+// TestMigrateAddFrictionReportFixLink opens a database created before
+// fix_board_id and fix_ticket_slug were added, verifies existing reports stay
+// intact and unlinked, and checks linking, relinking and unlinking work.
+func TestMigrateAddFrictionReportFixLink(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "kanban.db")
+	store, err := Open(path)
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	if _, err := store.DB().Exec(`DROP INDEX IF EXISTS idx_friction_reports_fix`); err != nil {
+		t.Fatalf("drop index: %v", err)
+	}
+	if _, err := store.DB().Exec(`ALTER TABLE friction_reports DROP COLUMN fix_board_id`); err != nil {
+		t.Fatalf("drop fix_board_id: %v", err)
+	}
+	if _, err := store.DB().Exec(`ALTER TABLE friction_reports DROP COLUMN fix_ticket_slug`); err != nil {
+		t.Fatalf("drop fix_ticket_slug: %v", err)
+	}
+	if _, err := store.DB().Exec(`INSERT INTO friction_reports
+		(board_id, session_id, ticket_slug, harness, model, category, minutes, text, created_at)
+		VALUES (1, 2, 'old-ticket', 'codex', 'gpt-5', 'tooling', 7, 'old report', ?)`, time.Now().Unix()); err != nil {
+		t.Fatalf("insert pre-migration report: %v", err)
+	}
+	before := migrationBefore(t, "add friction report fix link")
+	if _, err := store.DB().Exec(fmt.Sprintf(`PRAGMA user_version = %d`, before)); err != nil {
+		t.Fatalf("reset user_version: %v", err)
+	}
+	if err := store.Close(); err != nil {
+		t.Fatalf("close: %v", err)
+	}
+
+	store, err = Open(path)
+	if err != nil {
+		t.Fatalf("Open (migrate): %v", err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	if got := userVersion(t, store.DB()); got != schemaVersion() {
+		t.Fatalf("user_version = %d, want %d", got, schemaVersion())
+	}
+	ctx := context.Background()
+	reports, err := store.ListFrictionReports(ctx, 0, time.Now().Add(-time.Hour))
+	if err != nil {
+		t.Fatalf("ListFrictionReports: %v", err)
+	}
+	if len(reports) != 1 || reports[0].Text != "old report" || reports[0].FixBoardID != 0 || reports[0].FixTicket != "" {
+		t.Fatalf("migrated report = %+v, want unlinked old report", reports)
+	}
+	id := reports[0].ID
+	linked, err := store.LinkFrictionReports(ctx, []int64{id}, 3, "fix-one")
+	if err != nil || len(linked) != 1 || linked[0].FixBoardID != 3 || linked[0].FixTicket != "fix-one" {
+		t.Fatalf("link = %+v, %v", linked, err)
+	}
+	relinked, err := store.LinkFrictionReports(ctx, []int64{id}, 4, "fix-two")
+	if err != nil || len(relinked) != 1 || relinked[0].FixBoardID != 4 || relinked[0].FixTicket != "fix-two" {
+		t.Fatalf("relink = %+v, %v", relinked, err)
+	}
+	unlinked, err := store.LinkFrictionReports(ctx, []int64{id}, 0, "")
+	if err != nil || len(unlinked) != 1 || unlinked[0].FixBoardID != 0 || unlinked[0].FixTicket != "" {
+		t.Fatalf("unlink = %+v, %v", unlinked, err)
+	}
+	if _, err := store.LinkFrictionReports(ctx, []int64{id, 999999}, 3, "fix-one"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("missing id err = %v, want ErrNotFound", err)
+	}
+	if got, err := store.GetFrictionReportsByIDs(ctx, []int64{id}); err != nil || len(got) != 1 || got[0].FixTicket != "" {
+		t.Fatalf("missing id should leave row untouched: %+v, %v", got, err)
+	}
+}
+
 // TestMigrateAddMetaReviewAttemptsSeedsExistingVerdicts checks the attempts
 // ledger is seeded from verdict rows using nanoseconds: verdict timestamps are
 // stored in Unix seconds, while attempts are counted in Unix nanoseconds.

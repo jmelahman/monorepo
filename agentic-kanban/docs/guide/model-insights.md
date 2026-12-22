@@ -64,6 +64,13 @@ Both clients show the same page, computed from one shared fixture:
     landed less than 7 days ago are counted apart as **so far**.
   - **Reviewed by**: the reviewing models, or the director, with their number
     of reviews. Director reviews count from the day under the table.
+- **Friction**: reports and stated minutes per worker-hour by day and category,
+  plus linked landed fixes with before/after counts and recorded worker-hours.
+  Reports without minutes are counted separately (`no min`), never as zero.
+  Worker-hours come from completed recorded turns only; periods before all
+  harnesses began recording are marked `before recording` or `partial` with no
+  rate, and fixes read **too early** until both periods reach the configured
+  threshold (10h).
 
 Every value is printed on the chart. Hovering a chart or focusing it with the
 keyboard shows the same breakdown as a list. Under 900px the KPIs wrap two

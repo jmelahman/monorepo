@@ -1,8 +1,9 @@
 use super::formatting::{empty_report_text, window_scope_text};
 use super::view_model::{
-    daily, harness_colors, harness_donut, kpis, model_donut, model_split_available, no_landed_text,
-    quality_table, quota, quota_note, report_is_empty, time_notes, time_shares, time_table,
-    unattributed_done, Donut, Kpi, NARROW_WIDTH, PALETTE, QUALITY_COLUMNS, TIME_COLUMNS,
+    daily, friction_table, harness_colors, harness_donut, kpis, model_donut, model_split_available,
+    no_landed_text, quality_table, quota, quota_note, report_is_empty, time_notes, time_shares,
+    time_table, unattributed_done, Donut, Kpi, FRICTION_DAY_COLUMNS, FRICTION_FIX_COLUMNS,
+    NARROW_WIDTH, PALETTE, QUALITY_COLUMNS, TIME_COLUMNS,
 };
 use super::{insights_window_index, DEFAULT_INSIGHTS_HOURS, INSIGHTS_WINDOWS};
 use crate::api::{harness_short_label, InsightsResponse};
@@ -560,6 +561,28 @@ fn quality_card(resp: &InsightsResponse) -> Option<gtk4::Box> {
     Some(card)
 }
 
+fn friction_card(resp: &InsightsResponse) -> Option<gtk4::Box> {
+    let table = friction_table(resp)?;
+    let (card, body) = chart_card(
+        "Friction",
+        Some("recorded worker turns only · unestimated counted separately"),
+    );
+    if !table.day_rows.is_empty() {
+        let rows = table.day_rows.iter().map(|cells| (cells.as_slice(), false));
+        body.append(&data_table(&FRICTION_DAY_COLUMNS, rows));
+    }
+    if !table.fix_rows.is_empty() {
+        let rows = table.fix_rows.iter().map(|cells| (cells.as_slice(), false));
+        body.append(&data_table(&FRICTION_FIX_COLUMNS, rows));
+    }
+    if !table.note.is_empty() {
+        let note = label(&table.note, &["mono", "text-dim", "insights-section-note"]);
+        note.set_wrap(true);
+        body.append(&note);
+    }
+    Some(card)
+}
+
 impl StudioWindow {
     pub(crate) fn render_insights_page(self: &Rc<Self>) {
         if self.state.borrow().top_view != TopView::Insights {
@@ -644,6 +667,9 @@ impl StudioWindow {
             self.insights.quality_box.append(&card);
         }
         if let Some(card) = quality_card(&resp) {
+            self.insights.quality_box.append(&card);
+        }
+        if let Some(card) = friction_card(&resp) {
             self.insights.quality_box.append(&card);
         }
     }

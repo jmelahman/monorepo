@@ -92,6 +92,52 @@ type InsightsQuality = InsightsQualityCounts & {
   models: InsightsModelQuality[];
 };
 
+export type InsightsFrictionCounts = {
+  reports: number;
+  minutes: number;
+  unestimated_reports: number;
+  reports_per_hour: number | null;
+  minutes_per_hour: number | null;
+};
+
+export type InsightsFrictionPeriod = InsightsFrictionCounts & {
+  since: string;
+  until: string;
+  worker_seconds: number;
+  worker_hours: number;
+  recording: string;
+};
+
+export type InsightsFrictionCategory = InsightsFrictionCounts & {
+  category: string;
+};
+
+export type InsightsFrictionDay = InsightsFrictionCounts & {
+  day: string;
+  worker_seconds: number;
+  worker_hours: number;
+  recording: string;
+  categories: InsightsFrictionCategory[];
+};
+
+export type InsightsFrictionFix = {
+  board_id: number;
+  board: string;
+  ticket: string;
+  title: string;
+  landed_at: string;
+  status: string;
+  before: InsightsFrictionPeriod;
+  after: InsightsFrictionPeriod;
+};
+
+type InsightsFriction = {
+  min_worker_hours: number;
+  recorded_since: string | null;
+  days: InsightsFrictionDay[];
+  fixes: InsightsFrictionFix[];
+};
+
 export type InsightsReport = {
   generated_at: string;
   window: {
@@ -115,6 +161,7 @@ export type InsightsReport = {
   };
   time: InsightsTime;
   trends: { bucket: string; buckets: InsightsTrendBucket[] };
+  friction: InsightsFriction;
 };
 
 type Loose = { [K in keyof InsightsReport]?: Partial<InsightsReport[K]> } & {
@@ -180,6 +227,55 @@ function normalizeTime(raw: Partial<InsightsTime>): InsightsTime {
   };
 }
 
+function normalizeFrictionCounts(raw: Partial<InsightsFrictionCounts>): InsightsFrictionCounts {
+  return {
+    reports: raw.reports ?? 0,
+    minutes: raw.minutes ?? 0,
+    unestimated_reports: raw.unestimated_reports ?? 0,
+    reports_per_hour: raw.reports_per_hour ?? null,
+    minutes_per_hour: raw.minutes_per_hour ?? null,
+  };
+}
+
+function normalizeFrictionPeriod(raw: Partial<InsightsFrictionPeriod>): InsightsFrictionPeriod {
+  return {
+    ...normalizeFrictionCounts(raw),
+    since: raw.since ?? "",
+    until: raw.until ?? "",
+    worker_seconds: raw.worker_seconds ?? 0,
+    worker_hours: raw.worker_hours ?? 0,
+    recording: raw.recording ?? "complete",
+  };
+}
+
+function normalizeFriction(raw: Partial<InsightsFriction>): InsightsFriction {
+  return {
+    min_worker_hours: raw.min_worker_hours ?? 10,
+    recorded_since: raw.recorded_since ?? null,
+    days: (raw.days ?? []).map((d) => ({
+      ...normalizeFrictionCounts(d),
+      day: d.day ?? "",
+      worker_seconds: d.worker_seconds ?? 0,
+      worker_hours: d.worker_hours ?? 0,
+      recording: d.recording ?? "complete",
+      categories: (d.categories ?? []).map((c) => ({
+        ...normalizeFrictionCounts(c),
+        category: c.category ?? "",
+      })),
+    })),
+    fixes: (raw.fixes ?? []).map((f) => ({
+      board_id: f.board_id ?? 0,
+      board: f.board ?? "",
+      ticket: f.ticket ?? "",
+      title: f.title ?? "",
+      landed_at: f.landed_at ?? "",
+      status: f.status ?? "",
+      before: normalizeFrictionPeriod(f.before ?? {}),
+      after: normalizeFrictionPeriod(f.after ?? {}),
+    })),
+  };
+}
+
 export function normalizeInsights(raw: unknown): InsightsReport {
   const r = (raw ?? {}) as Loose;
   const t = r.throughput ?? {};
@@ -216,5 +312,6 @@ export function normalizeInsights(raw: unknown): InsightsReport {
         done_tickets: b.done_tickets ?? 0,
       })),
     },
+    friction: normalizeFriction(r.friction ?? {}),
   };
 }
