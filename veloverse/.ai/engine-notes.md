@@ -118,18 +118,19 @@ No routine releases: the storybook is the QA channel. Package only when the user
 
 ## Recording the game's sound
 
-An automated ride can record everything the game plays (first used for the surf fade, 22 Dec).
-Set these around `scripts/ride_test.sh`; unattended offscreen rides are otherwise silent:
+An automated ride can record everything the game plays. Unattended offscreen rides are otherwise
+silent. `scripts/ride_record.sh CLIP.wav [ride_test.sh arguments]` rides, cuts the ride's sound
+into CLIP.wav and fails when more than 0.5% of it is short gaps of exact zeros
+(`scripts/audio_gaps.py`, which also checks any 16-bit stereo clip). Under it:
 
-    SDL_AUDIODRIVER=disk SDL_AUDIO_DRIVER=disk SDL_AUDIO_DISK_OUTPUT_FILE=<scratch>/raw.pcm
-
-- The first stops Unreal forcing SDL's `dummy` driver; the file is written in real time.
-- It is headerless 48 kHz float32 with 6 channels (the ride's sound is in the first two),
-  about 1.4 MB a second, from boot on. Cut it from the end to get the ride, then delete it.
-- `-RideSurfLog` prints the surf's inputs and gain once a second, to read the clip against.
-- Pass `-RideAudioQueueMs=400`, or the clip comes out choppy: an offscreen ride can render under
-  10 frames a second, and the ride's sound is queued 100 ms at a time, once a frame. Before handing
-  a clip over, check it for runs of exact zeros. `-RideBridgeLog` is the bridge wind's log.
+- `SDL_AUDIODRIVER=disk` stops Unreal forcing SDL's `dummy` driver; `SDL_AUDIO_DISK_OUTPUT_FILE`
+  is written in real time, headerless 48 kHz float32 with 6 channels (the ride's sound is in the
+  first two), about 1.4 MB a second, from boot on.
+- The ride's sound is made on the audio thread as the mixer asks for it, 1024 frames (23 ms) at a
+  time (`RideFeed.h`), so a clip from a ride at 8 fps has no gaps and keeps its length and pitch.
+  State it reads is changed only under `Feed->Lock()`.
+- `-RideSurfLog` prints the surf's inputs and gain once a second, to read the clip against;
+  `-RideBridgeLog` is the bridge wind's log.
 
 ## Jobs and packaged smoke tests
 
