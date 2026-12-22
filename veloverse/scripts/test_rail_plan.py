@@ -353,7 +353,8 @@ def test_panel_mirror_keeps_beam_roadward_and_posts_seaward():
     # The scan's beam sits on local +Y; placements put local +Y seaward, so mirroring local Y
     # puts the beam road-side and the posts seaward behind it.
     assert rail_plan.PANEL_Y_SCALE < 0
-    assert rail_plan.RAIL_PANEL_LEN > 3.4
+    assert rail_plan.RAIL_PANEL_LEN > 3.3
+    assert rail_plan.RAIL_BEAM_END_X - rail_plan.RAIL_BEAM_START_X > 3.4
     assert rail_plan.PANEL_SCALE_MIN == 0.97
     assert rail_plan.PANEL_SCALE_MAX == 1.03
 
@@ -431,13 +432,18 @@ def test_bend_solver_keeps_tight_hairpin_under_three_degrees():
     max_kink = 0.0
     for i in range(len(panels) - 1):
         p0, p1 = panels[i + 1], panels[i]  # sea_side == -1
-        end0 = rail_plan.panel_local_point(p0, p0["base_chord"], 0.0, 0.0)
-        assert math.dist(end0, (p1["x"], p1["y"], p1["z"])) < 1e-6
+        end0 = rail_plan.panel_anchor_end_world(p0)
+        start1 = rail_plan.panel_anchor_start_world(p1)
+        assert math.dist(end0, start1) < 1e-6
+        b_end0 = rail_plan.panel_beam_end_world(p0)
+        b_start1 = rail_plan.panel_beam_start_world(p1)
         ey = math.radians(rail_plan.panel_end_yaw(p0))
         sy = math.radians(rail_plan.panel_start_yaw(p1))
         ep, sp = math.radians(p0["pitch"]), math.radians(p1["pitch"])
         t0 = (math.cos(ep) * math.cos(ey), math.cos(ep) * math.sin(ey), math.sin(ep))
         t1 = (math.cos(sp) * math.cos(sy), math.cos(sp) * math.sin(sy), math.sin(sp))
+        beam_gap = sum((b_start1[m] - b_end0[m]) * t0[m] for m in range(3))
+        assert -0.10 <= beam_gap <= -0.02, f"unexpected beam gap {beam_gap:.4f} m"
         dot = max(-1.0, min(1.0, sum(t0[m] * t1[m] for m in range(3))))
         max_kink = max(max_kink, math.degrees(math.acos(dot)))
     assert max_kink <= 3.0, f"hairpin kink {max_kink:.2f} deg > 3.0 deg"
@@ -542,10 +548,10 @@ def test_qa_passes_joint_fitted_and_fails_on_every_violation():
 
     fp, rp, items = _qa_joint_fitted_case(side=1.0, bend=False)
 
-    # Gap > 1 cm fails (shift panel 2 by 2 cm along X)
+    # Gap > 1 cm fails (shift panel 2 by 8 cm to open a 2 cm slit past the 6 cm lap)
     bad_gap = [list(it) for it in items]
     bad_gap[1] = list(bad_gap[1])
-    bad_gap[1][2] += 2.0
+    bad_gap[1][2] += 8.0
     fp_gap = fp.replace("features.json", "gap.json")
     with open(fp_gap, "w") as f:
         json.dump({"items": bad_gap}, f)
@@ -648,3 +654,40 @@ def test_qa_reports_bent_and_switch_counts():
     assert stats["bent_panels"] > 0
     assert stats["straight_bent_switches"] == 0 or stats["straight_bent_switches"] >= 2
     assert stats["failures"] == []
+    assert stats["min_beam_gap_m"] >= -0.10 and stats["max_beam_gap_m"] <= 0.0
+
+
+def test_qa_fails_on_unshifted_seven_cm_scan_slit():
+    # Reproduces the job 251 fault: straight Megascans panels placed at 3.4925 m intervals
+    # assuming the beam spans [0, 3.4925] m. Because the scan's beam actually starts at
+    # x = 0.0736 m and ends at x = 3.4829 m, every joint has a ~8.3 cm daylight slit.
+    import pytest
+
+    line = [[float(k), 0.0, 15.0] for k in range(40)]
+    items = []
+    for i in range(6):
+        items.append(
+            [
+                "PCHCoast",
+                "xb1icckdw_LOD0_TIER1_000",
+                (i * 3.4925) * 100.0,
+                365.0,
+                1488.0,
+                0.0,
+                [1.0, -1.0, 1.0],
+                0.0,
+                0.0,
+            ]
+        )
+    tmp = tempfile.mkdtemp()
+    fp, rp = os.path.join(tmp, "slit.json"), os.path.join(tmp, "routes.json")
+    with open(fp, "w") as f:
+        json.dump({"items": items}, f)
+    with open(rp, "w") as f:
+        json.dump({"island": line}, f)
+    stats = qa_guardrails.analyze(fp, rp)
+    assert stats["joints_over_gap_1cm"] == 5
+    assert stats["max_beam_gap_m"] > 0.07
+    assert any("real beam-end gap" in msg for msg in stats["failures"])
+    with pytest.raises(SystemExit):
+        qa_guardrails.main([fp, rp])

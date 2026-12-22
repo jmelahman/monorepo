@@ -6036,10 +6036,11 @@ def _rail_bent_panel_mesh(theta_deg):
     base_chord = rail_plan.bent_base_chord(theta_deg)
     rad = math.radians(theta_deg)
     panel_l = rail_plan.RAIL_PANEL_LEN
+    anchor_x = rail_plan.RAIL_ANCHOR_START_X
     use_arc = abs(rad) >= 1e-6
     if use_arc:
         radius = panel_l / rad  # signed: >0 bows toward -Y
-        cx = base_chord * 0.5
+        cx = anchor_x + base_chord * 0.5
         cy = radius * math.cos(rad * 0.5)
         a0 = -math.pi * 0.5 - rad * 0.5
 
@@ -6051,7 +6052,7 @@ def _rail_bent_panel_mesh(theta_deg):
             x, y, z = p
             nx, ny, nz = n
             if use_arc:
-                u = (x / 100.0) / panel_l
+                u = (x / 100.0 - anchor_x) / panel_l
                 y_m = y / 100.0
                 ang = a0 + rad * u
                 ca, sa = math.cos(ang), math.sin(ang)
@@ -6093,10 +6094,23 @@ def _rail_bent_panel_mesh(theta_deg):
     if not use_arc:
         for i in range(steps + 1):
             t = i / steps
-            arc_pts.append(((7.36 + (base_chord * 100.0 - 7.36) * t), 2.53, 48.18))
+            arc_pts.append(
+                (
+                    (
+                        rail_plan.RAIL_BEAM_START_X
+                        + (rail_plan.RAIL_BEAM_END_X - rail_plan.RAIL_BEAM_START_X) * t
+                    )
+                    * 100.0,
+                    2.53,
+                    48.18,
+                )
+            )
     else:
+        u0 = (rail_plan.RAIL_BEAM_START_X - anchor_x) / panel_l
+        u1 = (rail_plan.RAIL_BEAM_END_X - anchor_x) / panel_l
         for i in range(steps + 1):
-            ang = a0 + rad * (i / steps)
+            u = u0 + (u1 - u0) * (i / steps)
+            ang = a0 + rad * u
             ca, sa = math.cos(ang), math.sin(ang)
             y_m = 0.0253
             arc_pts.append(
@@ -6117,11 +6131,11 @@ def _rail_bent_panel_mesh(theta_deg):
         (-3.05, 17.47),
     ]
     sweep(part, arc_pts, profile, closed=True)
-    post_x_cm = rail_plan.bent_post_local_x(theta_deg) * 100.0
+    post_x_cm = rail_plan.RAIL_POST_X * 100.0
     post_y_cm = -0.45
     if use_arc:
-        frac = 3.4483 / panel_l
-        ang = a0 + rad * frac
+        u_post = (3.4483 - anchor_x) / panel_l
+        ang = a0 + rad * u_post
         ca, sa = math.cos(ang), math.sin(ang)
         y_m = -0.0045
         post_x_cm = (cx + radius * ca - y_m * ca) * 100.0
@@ -6308,21 +6322,22 @@ def pch_coast(out, g, bio, road, rng, taken):
             for s in np.linspace(0.0, panel["chord"], 8):
                 rail_pts.append((panel["x"] + ax[0] * s, panel["y"] + ax[1] * s))
             # Extend the baked post down to the shoulder ground wherever terrain falls away.
+            # Shift origin so the skirt box at local (RAIL_POST_X, 0, -50) sits directly under
+            # panel_post_world(panel), matching both straight and bent panels at any scale.
             post_pt = rail_plan.panel_post_world(panel)
             post_gz = float(g.z(post_pt[0], post_pt[1]))
             drop = post_pt[2] - post_gz
             if drop > RAIL_POST_MIN_DROP:
                 cos_p = max(math.cos(math.radians(panel["pitch"])), 0.2)
                 ext = (drop + RAIL_POST_EMBED) / cos_p
-                post_scale_x = panel["sx"] * panel["base_chord"] / rail_plan.RAIL_PANEL_LEN
                 out.add(
                     "PCHCoast",
                     "pch_rail_post_ext",
-                    panel["x"],
-                    panel["y"],
-                    panel["z"],
+                    post_pt[0] - ax[0] * RAIL_POST_X,
+                    post_pt[1] - ax[1] * RAIL_POST_X,
+                    post_pt[2] - ax[2] * RAIL_POST_X,
                     panel["yaw"],
-                    (post_scale_x, 1.0, ext),
+                    (1.0, 1.0, ext),
                     panel["pitch"],
                     0.0,
                 )
@@ -6442,7 +6457,7 @@ def pch_coast(out, g, bio, road, rng, taken):
         rw_x, rw_y = -ay[0], -ay[1]
         yaw_r = math.radians(p0["yaw"])
         fw_x, fw_y = math.cos(yaw_r), math.sin(yaw_r)
-        jx, jy, jz = p1["x"], p1["y"], p1["z"]
+        jx, jy, jz = rail_plan.panel_anchor_start_world(p1)
         # Rider's eye height (~1.55 m above road) ~10 m back along the lane, looking past the joint.
         rex = jx + rw_x * 2.4 - fw_x * 10.0
         rey = jy + rw_y * 2.4 - fw_y * 10.0
@@ -6469,7 +6484,7 @@ def pch_coast(out, g, bio, road, rng, taken):
         p0, p1 = trans_pt[1]
         _, ay, _ = rail_plan.panel_axes(p0)
         rw_x, rw_y = -ay[0], -ay[1]
-        jx, jy, jz = p1["x"], p1["y"], p1["z"]
+        jx, jy, jz = rail_plan.panel_anchor_start_world(p1)
         sex = jx + rw_x * 4.2
         sey = jy + rw_y * 4.2
         sez = max(float(g.z(sex, sey)), jz + 0.12) + 0.62

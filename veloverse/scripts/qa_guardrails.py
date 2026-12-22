@@ -2,7 +2,9 @@
 
 Reads features.json and routes.json only, projects every rail panel to the nearest station
 on the default route (routes.json["island"]), groups panels into runs and prints the
-continuity/height/scale/terminal metrics. Exits non-zero if any hard check fails.
+continuity/height/scale/terminal metrics. Real W-beam start/end bounds are read from the local
+Megascans FBX when available (otherwise the measured constants from xb1icckdw_00/02_LOD0 are
+used). Exits non-zero if any hard check fails.
 
     python scripts/qa_guardrails.py [FEATURES.json] [ROUTES.json]
 
@@ -13,26 +15,34 @@ import json
 import math
 import os
 import statistics
+import struct
 import sys
+import zlib
 
 RAIL_GROUP = "PCHCoast"
 RAIL_MESH = "xb1icckdw"  # the two Megascans modular guardrail panel meshes
 BENT_MESH_PREFIX = "pch_rail_bent_"  # quantized curved guardrail panels
-RAIL_PANEL_LEN_M = 3.4925  # nominal arc length / local +X extent of one panel
+# Measured W-beam X bounds from Modular_Metal_Guardrail_Kit_xb1icckdw_High.fbx (40<y_up<56,
+# z_front>0.5 cm, excluding the baked post). _000 runs 7.36..348.97 cm, _002 runs 7.36..348.29 cm.
+FALLBACK_BEAM_START_X_M = 0.0736
+FALLBACK_BEAM_END_X_M = 3.4829
+RAIL_BEAM_LAP_M = 0.06  # target shingle overlap between neighbouring W-beams
 RAIL_POST_OFFSET_M = 3.445  # baked post local +X offset on a straight panel mesh
-RAIL_BEAM_TOP_Z_M = 0.66  # W-beam top height above panel origin
+RAIL_BEAM_TOP_Z_M = 0.657  # W-beam top height above panel origin (measured from _000 FBX)
 
 # The QA groups runs from panel geometry alone (never the planner): consecutive joint-fitted
-# panels share an endpoint (0 m apart) while older station-placed panels sit ~3 m apart; swapping
+# panels share an anchor (0 m apart) while older station-placed panels sit ~3 m apart; swapping
 # shoulders jumps ~8 m across the road and flips panel yaw ~180 deg.
 PANEL_GAP_M = 4.0  # physical origin/endpoint gap that starts a new run
 PANEL_YAW_FLIP_DEG = 120.0  # yaw jump between consecutive panels that starts a new run
 
 # Hard pass/fail thresholds (ticket done-when criteria).
 MIN_RUN_PANELS = 4
-MAX_JOINT_GAP_M = 0.01  # 1 cm (both |gap_along| and 3D endpoint separation)
-MAX_TOP_STEP_M = 0.01  # 1 cm vertical step between adjacent W-beam tops
-MAX_KINK_DEG = 3.0  # 3 deg 3D tangent kink between adjacent panels
+MAX_BEAM_GAP_M = 0.01  # +1 cm daylight slit between real beam ends fails
+MAX_BEAM_OVERLAP_M = 0.15  # > 15 cm smashed overlap fails (normal W-beam lap is ~6 cm)
+MAX_ANCHOR_SEP_M = 0.01  # 1 cm separation between shared anchor joints fails
+MAX_TOP_STEP_M = 0.01  # 1 cm vertical step between adjacent W-beam tops fails
+MAX_KINK_DEG = 3.0  # 3 deg 3D tangent kink between adjacent panels fails
 SCALE_MIN = 0.97  # -3% panel length scale floor
 SCALE_MAX = 1.03  # +3% panel length scale ceiling
 
@@ -42,6 +52,137 @@ GAP_BINS = (0.0, 3.0, 10.0, 30.0, 100.0, 300.0, float("inf"))
 
 GRID_CELL = 16.0  # m; wider than a rail's 3.65 m offset, so the nearest station is near.
 _GRID = {}
+_FBX_BOUNDS_CACHE = {}
+
+
+def _measure_fbx_beam_bounds(features_path):
+    """Measure conservative W-beam start/end X (m) from the local Megascans FBX if present.
+
+    Checks both xb1icckdw_00_LOD0 and xb1icckdw_02_LOD0 in the mid-beam band (40<y_up<56 cm,
+    z_front>0.5 cm) so the baked post is excluded. Returns (start_m, end_m, source).
+    """
+    src_dir = os.path.dirname(os.path.abspath(features_path))
+    candidates = [
+        os.path.join(
+            os.environ.get("OC_FAB_PREP", ""),
+            "coast/modular_metal_guardrail_kit/mesh/Modular_Metal_Guardrail_Kit_xb1icckdw_High.fbx",
+        ),
+        os.path.join(
+            os.path.dirname(os.path.dirname(src_dir)),
+            "fab_prep/coast/modular_metal_guardrail_kit/mesh/"
+            "Modular_Metal_Guardrail_Kit_xb1icckdw_High.fbx",
+        ),
+        "/home/jamison/.cache/opencycle/fab_prep/coast/modular_metal_guardrail_kit/mesh/"
+        "Modular_Metal_Guardrail_Kit_xb1icckdw_High.fbx",
+    ]
+    fbx_path = next((p for p in candidates if p and os.path.isfile(p)), None)
+    if fbx_path is None:
+        return FALLBACK_BEAM_START_X_M, FALLBACK_BEAM_END_X_M, "fallback"
+    if fbx_path in _FBX_BOUNDS_CACHE:
+        return _FBX_BOUNDS_CACHE[fbx_path]
+
+    with open(fbx_path, "rb") as f:
+        data = f.read()
+    if data[:20] != b"Kaydara FBX Binary  ":
+        return FALLBACK_BEAM_START_X_M, FALLBACK_BEAM_END_X_M, "fallback"
+    ver = struct.unpack_from("<I", data, 23)[0]
+
+    def read_node(pos):
+        if ver >= 7500:
+            end_off, num_props, _ = struct.unpack_from("<QQQ", data, pos)
+            pos += 24
+        else:
+            end_off, num_props, _ = struct.unpack_from("<III", data, pos)
+            pos += 12
+        if end_off == 0:
+            return None, pos
+        nl = data[pos]
+        pos += 1
+        name = data[pos : pos + nl].decode("utf-8", errors="replace")
+        pos += nl
+        props = []
+        for _ in range(num_props):
+            t = chr(data[pos])
+            pos += 1
+            if t == "Y":
+                v = struct.unpack_from("<h", data, pos)[0]
+                pos += 2
+            elif t == "C":
+                v = data[pos] != 0
+                pos += 1
+            elif t == "I":
+                v = struct.unpack_from("<i", data, pos)[0]
+                pos += 4
+            elif t == "F":
+                v = struct.unpack_from("<f", data, pos)[0]
+                pos += 4
+            elif t == "D":
+                v = struct.unpack_from("<d", data, pos)[0]
+                pos += 8
+            elif t == "L":
+                v = struct.unpack_from("<q", data, pos)[0]
+                pos += 8
+            elif t in ("S", "R"):
+                n = struct.unpack_from("<I", data, pos)[0]
+                pos += 4
+                v = data[pos : pos + n]
+                if t == "S":
+                    v = v.decode("utf-8", errors="replace")
+                pos += n
+            elif t in ("f", "d", "l", "i", "b"):
+                arr_len, enc, comp_len = struct.unpack_from("<III", data, pos)
+                pos += 12
+                raw = data[pos : pos + comp_len]
+                pos += comp_len
+                if enc == 1:
+                    raw = zlib.decompress(raw)
+                v = (t, arr_len, raw)
+            else:
+                raise ValueError(f"unsupported FBX property type {t!r}")
+            props.append(v)
+        children = []
+        while pos < end_off:
+            child, pos = read_node(pos)
+            if child is None:
+                break
+            children.append(child)
+        return (name, props, children), end_off
+
+    pos = 27
+    starts, ends = [], []
+    while pos < len(data):
+        node, pos = read_node(pos)
+        if node is None:
+            break
+        if node[0] != "Objects":
+            continue
+        for c in node[2]:
+            gname = str(c[1][1]) if len(c[1]) > 1 else ""
+            if c[0] != "Geometry" or ("00_LOD0" not in gname and "02_LOD0" not in gname):
+                continue
+            gp = {x[0]: x for x in c[2]}
+            vt, vc, vb = gp["Vertices"][1][0]
+            vs = struct.unpack(f"<{vc}{vt}", vb)
+            xs, ys, zs = vs[0::3], vs[1::3], vs[2::3]
+            mid_l = [
+                xs[i]
+                for i in range(len(xs))
+                if 40.0 < ys[i] < 56.0 and zs[i] > 0.5 and xs[i] < 20.0
+            ]
+            mid_r = [
+                xs[i]
+                for i in range(len(xs))
+                if 40.0 < ys[i] < 56.0 and zs[i] > 0.5 and xs[i] > 335.0
+            ]
+            if mid_l and mid_r:
+                starts.append(min(mid_l) / 100.0)
+                ends.append(max(mid_r) / 100.0)
+    if not starts or not ends:
+        return FALLBACK_BEAM_START_X_M, FALLBACK_BEAM_END_X_M, "fallback"
+    # Conservative: latest start and earliest end guarantee no daylight on either scan variant.
+    res = (max(starts), min(ends), "fbx")
+    _FBX_BOUNDS_CACHE[fbx_path] = res
+    return res
 
 
 def _build_grid(line):
@@ -94,11 +235,11 @@ def _parse_bent_angle(key):
     return (tenths if tag[0] == "p" else -tenths) / 10.0
 
 
-def _base_chord(theta_deg):
+def _span_chord(theta_deg, span_m):
     rad = abs(math.radians(theta_deg))
     if rad < 1e-9:
-        return RAIL_PANEL_LEN_M
-    return RAIL_PANEL_LEN_M * math.sin(rad / 2.0) / (rad / 2.0)
+        return span_m
+    return span_m * math.sin(rad / 2.0) / (rad / 2.0)
 
 
 def _axes(panel):
@@ -135,11 +276,38 @@ def _tangent_vec(panel, at_end=False):
     return (math.cos(pr) * math.cos(yr), math.cos(pr) * math.sin(yr), math.sin(pr))
 
 
+def _beam_point(panel, at_end, anchor_start_x, span_m, half_lap, lz=0.0):
+    """Real world point of a panel's beam start/end (including bent tangent lap extension)."""
+    if at_end:
+        base = _local_point(panel, anchor_start_x + panel["base_chord"], 0.0, lz)
+        t = _tangent_vec(panel, at_end=True)
+        sign = 1.0
+    else:
+        base = _local_point(panel, anchor_start_x, 0.0, lz)
+        t = _tangent_vec(panel, at_end=False)
+        sign = -1.0
+    ext = panel["sx"] * half_lap
+    return tuple(base[i] + sign * t[i] * ext for i in range(3))
+
+
 def _wrap180(deg):
     return (deg + 180.0) % 360.0 - 180.0
 
 
-def _expected_terminals(run):
+def _bent_post_local_xy(theta_deg, anchor_start_x, span_m):
+    rad = math.radians(theta_deg)
+    if abs(rad) < 1e-9:
+        return RAIL_POST_OFFSET_M, 0.0
+    base_chord = _span_chord(theta_deg, span_m)
+    radius = span_m / rad
+    cx = anchor_start_x + base_chord * 0.5
+    cy = radius * math.cos(rad * 0.5)
+    u = (RAIL_POST_OFFSET_M - anchor_start_x) / span_m
+    ang = -math.pi * 0.5 - rad * 0.5 + rad * u
+    return cx + radius * math.cos(ang), cy + radius * math.sin(ang)
+
+
+def _expected_terminals(run, anchor_start_x, span_m):
     """Expected tip/far placements (metres/degrees) from a run's boundary panel geometry."""
     first = run[0]
     if len(run) > 1:
@@ -160,8 +328,8 @@ def _expected_terminals(run):
         "yaw": _panel_tangent_yaw(tip_panel, at_end=False),
         "pitch": tip_panel["pitch"],
     }
-    post_lx = RAIL_POST_OFFSET_M * far_panel["base_chord"] / RAIL_PANEL_LEN_M
-    post_pt = _local_point(far_panel, post_lx, 0.0, 0.0)
+    px, py = _bent_post_local_xy(far_panel["theta_local"], anchor_start_x, span_m)
+    post_pt = _local_point(far_panel, px, py, 0.0)
     far = {
         "x": post_pt[0],
         "y": post_pt[1],
@@ -182,10 +350,21 @@ def _check_failures(stats):
         )
     if stats["joints_over_gap_1cm"] > 0:
         fails.append(
-            f"joint gap > {MAX_JOINT_GAP_M * 100:.0f} cm: "
+            f"real beam-end gap > {MAX_BEAM_GAP_M * 100:.0f} cm: "
             f"{stats['joints_over_gap_1cm']} joints "
-            f"(max |along| {stats['max_abs_gap_along_m'] * 100:.2f} cm, "
-            f"max 3D {stats['max_gap_3d_m'] * 100:.2f} cm)"
+            f"(max gap {stats['max_beam_gap_m'] * 100:.2f} cm)"
+        )
+    if stats["joints_over_overlap"] > 0:
+        fails.append(
+            f"real beam-end overlap > {MAX_BEAM_OVERLAP_M * 100:.0f} cm: "
+            f"{stats['joints_over_overlap']} joints "
+            f"(min gap {stats['min_beam_gap_m'] * 100:.2f} cm)"
+        )
+    if stats["joints_over_anchor_1cm"] > 0:
+        fails.append(
+            f"shared anchor separation > {MAX_ANCHOR_SEP_M * 100:.0f} cm: "
+            f"{stats['joints_over_anchor_1cm']} joints "
+            f"(max {stats['max_gap_3d_m'] * 100:.2f} cm)"
         )
     if stats["joints_over_top_step_1cm"] > 0:
         fails.append(
@@ -215,6 +394,11 @@ def _check_failures(stats):
 
 
 def analyze(features_path, routes_path):
+    beam_start_x, beam_end_x, bounds_src = _measure_fbx_beam_bounds(features_path)
+    half_lap = RAIL_BEAM_LAP_M * 0.5
+    anchor_start_x = beam_start_x + half_lap
+    span_m = beam_end_x - beam_start_x - RAIL_BEAM_LAP_M
+
     with open(features_path) as f:
         features = json.load(f)
     with open(routes_path) as f:
@@ -285,7 +469,7 @@ def analyze(features_path, routes_path):
                 "sz": sz,
                 "theta_local": theta_local,
                 "is_bent": is_bent,
-                "base_chord": _base_chord(theta_local),
+                "base_chord": _span_chord(theta_local, span_m),
             }
         )
     panels.sort(key=lambda p: p["station"])
@@ -308,8 +492,8 @@ def analyze(features_path, routes_path):
 
     jumps = []
     beam_err = []
-    abs_gaps_along = []
-    gaps_3d = []
+    beam_gaps = []
+    anchor_seps = []
     top_steps = []
     kinks_deg = []
     chord_kinks_deg = []
@@ -330,20 +514,23 @@ def analyze(features_path, routes_path):
                 jumps.append(abs(p1["z"] - p0["z"]))
                 ax0, _, _ = _axes(p0)
                 ax1, _, _ = _axes(p1)
-                end0 = _local_point(p0, p0["base_chord"], 0.0, 0.0)
-                start1 = (p1["x"], p1["y"], p1["z"])
-                diff = tuple(start1[m] - end0[m] for m in range(3))
-                along = sum(diff[m] * ax0[m] for m in range(3))
-                dist3 = math.sqrt(sum(d * d for d in diff))
-                top0 = _local_point(p0, p0["base_chord"], 0.0, RAIL_BEAM_TOP_Z_M)
-                top1 = _local_point(p1, 0.0, 0.0, RAIL_BEAM_TOP_Z_M)
                 t0 = _tangent_vec(p0, at_end=True)
                 t1 = _tangent_vec(p1, at_end=False)
+                # Shared anchor separation (0 cm when fitted exactly between shared joints).
+                a_end0 = _local_point(p0, anchor_start_x + p0["base_chord"], 0.0, 0.0)
+                a_start1 = _local_point(p1, anchor_start_x, 0.0, 0.0)
+                anchor_seps.append(math.dist(a_end0, a_start1))
+                # Real W-beam end -> next W-beam start gap (>0 = daylight slit, <0 = lap).
+                b_end0 = _beam_point(p0, True, anchor_start_x, span_m, half_lap)
+                b_start1 = _beam_point(p1, False, anchor_start_x, span_m, half_lap)
+                diff = tuple(b_start1[m] - b_end0[m] for m in range(3))
+                beam_gaps.append(sum(diff[m] * t0[m] for m in range(3)))
+                # Beam-top step measured at the shared anchor.
+                top0 = _local_point(p0, anchor_start_x + p0["base_chord"], 0.0, RAIL_BEAM_TOP_Z_M)
+                top1 = _local_point(p1, anchor_start_x, 0.0, RAIL_BEAM_TOP_Z_M)
+                top_steps.append(abs(top1[2] - top0[2]))
                 dot = max(-1.0, min(1.0, sum(t0[m] * t1[m] for m in range(3))))
                 cdot = max(-1.0, min(1.0, sum(ax0[m] * ax1[m] for m in range(3))))
-                abs_gaps_along.append(abs(along))
-                gaps_3d.append(dist3)
-                top_steps.append(abs(top1[2] - top0[2]))
                 kinks_deg.append(math.degrees(math.acos(dot)))
                 chord_kinks_deg.append(math.degrees(math.acos(cdot)))
     for panel in panels:
@@ -366,7 +553,7 @@ def analyze(features_path, routes_path):
     matched_ends = 0
     terminal_runs = 0
     for run in runs:
-        expected = _expected_terminals(run)
+        expected = _expected_terminals(run, anchor_start_x, span_m)
         run_ok = True
         for end in ("tip", "far"):
             exp = expected[end]
@@ -398,15 +585,16 @@ def analyze(features_path, routes_path):
             terminal_runs += 1
     extra_terminals = sum(not m for m in matched)
 
-    joints_over_gap = sum(
-        1
-        for ga, g3 in zip(abs_gaps_along, gaps_3d, strict=True)
-        if ga > MAX_JOINT_GAP_M or g3 > MAX_JOINT_GAP_M
-    )
+    joints_over_gap = sum(1 for bg in beam_gaps if bg > MAX_BEAM_GAP_M)
+    joints_over_overlap = sum(1 for bg in beam_gaps if bg < -MAX_BEAM_OVERLAP_M)
+    joints_over_anchor = sum(1 for sep in anchor_seps if sep > MAX_ANCHOR_SEP_M)
     joints_over_top = sum(1 for ts in top_steps if ts > MAX_TOP_STEP_M)
     joints_over_kink = sum(1 for kk in kinks_deg if kk > MAX_KINK_DEG)
 
     stats = {
+        "beam_bounds_source": bounds_src,
+        "beam_start_x_m": round(beam_start_x, 4),
+        "beam_end_x_m": round(beam_end_x, 4),
         "panels": len(panels),
         "bent_panels": bent_panels,
         "straight_bent_switches": straight_bent_switches,
@@ -418,13 +606,17 @@ def analyze(features_path, routes_path):
         "orphan_panels": sum(n for n in lengths if n < MIN_RUN_PANELS),
         "gaps": len(gaps),
         "gap_bins": {label: hist[i] for i, label in enumerate(labels)},
-        "joints": len(gaps_3d),
-        "max_abs_gap_along_m": max(abs_gaps_along) if abs_gaps_along else 0.0,
-        "max_gap_3d_m": max(gaps_3d) if gaps_3d else 0.0,
+        "joints": len(beam_gaps),
+        "min_beam_gap_m": min(beam_gaps) if beam_gaps else 0.0,
+        "max_beam_gap_m": max(beam_gaps) if beam_gaps else 0.0,
+        "max_abs_gap_along_m": max(abs(bg) for bg in beam_gaps) if beam_gaps else 0.0,
+        "max_gap_3d_m": max(anchor_seps) if anchor_seps else 0.0,
         "max_top_step_m": max(top_steps) if top_steps else 0.0,
         "max_kink_deg": max(kinks_deg) if kinks_deg else 0.0,
         "max_chord_kink_deg": max(chord_kinks_deg) if chord_kinks_deg else 0.0,
         "joints_over_gap_1cm": joints_over_gap,
+        "joints_over_overlap": joints_over_overlap,
+        "joints_over_anchor_1cm": joints_over_anchor,
         "joints_over_top_step_1cm": joints_over_top,
         "joints_over_kink_3deg": joints_over_kink,
         "min_scale_x": min(scales_x) if scales_x else 0.0,
@@ -456,12 +648,17 @@ def main(argv=None):
     stats = analyze(features, routes)
     print(json.dumps(stats, indent=2))
     print(
+        f"bounds {stats['beam_bounds_source']} "
+        f"[{stats['beam_start_x_m']:.4f}, {stats['beam_end_x_m']:.4f}] m, "
         f"panels {stats['panels']} ({stats['bent_panels']} bent, "
         f"{stats['straight_bent_switches']} straight/bent switches), runs {stats['runs']} "
         f"(min/median/max {stats['min_run']:g}/{stats['median_run']:g}/{stats['max_run']:g}), "
         f"orphans {stats['orphan_runs']} runs / {stats['orphan_panels']} panels, "
         f"joints {stats['joints']}: "
-        f"max gap {stats['max_gap_3d_m'] * 100:.2f} cm (>1cm: {stats['joints_over_gap_1cm']}), "
+        f"beam gap {stats['min_beam_gap_m'] * 100:+.2f}..{stats['max_beam_gap_m'] * 100:+.2f} cm "
+        f"(>1cm: {stats['joints_over_gap_1cm']}, <-15cm: {stats['joints_over_overlap']}), "
+        f"max anchor sep {stats['max_gap_3d_m'] * 100:.2f} cm "
+        f"(>1cm: {stats['joints_over_anchor_1cm']}), "
         f"max top step {stats['max_top_step_m'] * 100:.2f} cm "
         f"(>1cm: {stats['joints_over_top_step_1cm']}), "
         f"max kink {stats['max_kink_deg']:.2f} deg (>3deg: {stats['joints_over_kink_3deg']}), "

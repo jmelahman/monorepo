@@ -2386,9 +2386,14 @@ def features(paints):
                 # city's 780 street meshes had (h4h_kit_reimport_v169, h4a_city_v166).
                 yield
                 yield
-            # Self-contained PBR glTF kits (606 Bloomingdale & Alpine Chalets) embed their own
-            # BaseColor/Normal/ORM/Emissive maps; keep their imported materials untouched.
-            if not source[5:].startswith(("606_", "alpine_chalet_")):
+            # Coastal W-beam bent guardrails are gltf: sources; give them the same dark
+            # galvanized steel material as the scanned straight panels (not plain "railsteel").
+            if source[5:].startswith("pch_rail_bent_") and paints.get("guardrail") is not None:
+                slots = mesh.get_editor_property("static_materials")
+                materials[mesh.get_path_name()] = {
+                    i: paints["guardrail"] for i in range(len(slots))
+                }
+            elif not source[5:].startswith(("606_", "alpine_chalet_")):
                 materials[mesh.get_path_name()] = _slots(mesh, paints)
         else:
             mesh = unreal.load_asset(source)
@@ -2400,9 +2405,7 @@ def features(paints):
             if source.startswith("/Game/Climb/Blades/"):  # the parkway's turf (main_street)
                 materials[mesh.get_path_name()] = {0: _turf_blade(folder)}
             # Coastal W-beam guardrails: dark galvanized steel instead of the bright scan MI.
-            if (
-                "/modular_metal_guardrail_kit/" in source or "pch_rail_bent_" in source
-            ) and paints.get("guardrail") is not None:
+            if "/modular_metal_guardrail_kit/" in source and paints.get("guardrail") is not None:
                 slots = mesh.get_editor_property("static_materials")
                 materials[mesh.get_path_name()] = {
                     i: paints["guardrail"] for i in range(len(slots))

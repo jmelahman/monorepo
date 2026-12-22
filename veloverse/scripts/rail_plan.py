@@ -6,10 +6,19 @@ import math
 RAIL_DZ = -0.12  # m: beam origin below the road centreline height (road z + RAIL_DZ)
 MIN_RAIL_PANELS = 4
 GAP_BRIDGE_K = 2  # consecutive soft (clearance-only) holes that get bridged
-RAIL_PANEL_LEN = 3.4925  # m: the xb1icckdw W-beam panel's local +X extent (and arc length)
+# Measured real W-beam X bounds from Modular_Metal_Guardrail_Kit_xb1icckdw_High.fbx (40<y_up<56,
+# z_front>0.5 cm, excluding the baked post). _000 runs 7.36..348.97 cm, _002 runs 7.36..348.29 cm.
+RAIL_BEAM_START_X = 0.0736  # m: local +X where the W-beam itself begins (with splice bolts)
+RAIL_BEAM_END_X = 3.4829  # m: conservative shorter beam far end across _000 and _002
+RAIL_BEAM_LAP_M = 0.06  # m: shingle overlap between neighbouring W-beams (scan tapers 8-10 mm)
+RAIL_PANEL_LEN = (
+    RAIL_BEAM_END_X - RAIL_BEAM_START_X - RAIL_BEAM_LAP_M
+)  # m: effective joint-to-joint span (3.3493 m)
+RAIL_ANCHOR_START_X = RAIL_BEAM_START_X + RAIL_BEAM_LAP_M * 0.5  # m: shared start joint in local X
+RAIL_ANCHOR_END_X = RAIL_BEAM_END_X - RAIL_BEAM_LAP_M * 0.5  # m: shared end joint in local X
 RAIL_POST_X = 3.445  # m: local +X of the baked post in xb1icckdw guardrail panels
 PANEL_Y_SCALE = -1.0  # mirror the scan across local X so its posts sit behind the beam (seaward)
-RAIL_BEAM_TOP_Z = 0.66  # m: W-beam top above the panel origin (used by joint measurements)
+RAIL_BEAM_TOP_Z = 0.657  # m: W-beam top above the panel origin (measured from _000 FBX)
 
 # Panels are fitted between shared joints within +/-3% of nominal panel length.  For runs
 # under ~59 m (n < 17) whose natural length falls in a gap between integer panel counts,
@@ -139,16 +148,34 @@ def parse_bent_mesh_key(key):
 
 
 def bent_base_chord(angle_deg):
-    """Endpoint chord (m) of a bent panel whose base arc length is RAIL_PANEL_LEN."""
+    """Endpoint chord (m) of the joint-to-joint anchor arc (length RAIL_PANEL_LEN)."""
     rad = abs(math.radians(angle_deg))
     if rad < 1e-9:
         return RAIL_PANEL_LEN
     return RAIL_PANEL_LEN * math.sin(rad / 2.0) / (rad / 2.0)
 
 
+def bent_post_local_xy(angle_deg):
+    """Local (x, y) (m, unmirrored) of the baked post center inside a bent panel mesh.
+
+    Matches the exact arc mapping in make_features._rail_bent_panel_mesh:
+    u = (x_m - RAIL_ANCHOR_START_X) / RAIL_PANEL_LEN.
+    """
+    rad = math.radians(angle_deg)
+    if abs(rad) < 1e-9:
+        return RAIL_POST_X, 0.0
+    base_chord = bent_base_chord(angle_deg)
+    radius = RAIL_PANEL_LEN / rad
+    cx = RAIL_ANCHOR_START_X + base_chord * 0.5
+    cy = radius * math.cos(rad * 0.5)
+    u = (RAIL_POST_X - RAIL_ANCHOR_START_X) / RAIL_PANEL_LEN
+    ang = -math.pi * 0.5 - rad * 0.5 + rad * u
+    return cx + radius * math.cos(ang), cy + radius * math.sin(ang)
+
+
 def bent_post_local_x(angle_deg):
-    """Local +X of the baked post inside a bent panel mesh (chord coordinates)."""
-    return RAIL_POST_X * bent_base_chord(angle_deg) / RAIL_PANEL_LEN
+    """Local +X (m) of the baked post inside a bent panel mesh (chord coordinates)."""
+    return bent_post_local_xy(angle_deg)[0]
 
 
 def _station_xy(station):
@@ -478,13 +505,21 @@ def _fit_run(run, n, dense):
         # theta_local = -sign * theta_route aligns the start/end tangents with the route arc.
         theta_local = -sign * theta_route
         if sign > 0:
-            ox, oy, oz = a
+            ax_pt, ay_pt, az_pt = a
             vx, vy, vz = dx, dy, dz
         else:
-            ox, oy, oz = b
+            ax_pt, ay_pt, az_pt = b
             vx, vy, vz = -dx, -dy, -dz
         yaw = math.degrees(math.atan2(vy, vx)) % 360.0
         pitch = math.degrees(math.atan2(vz, math.hypot(vx, vy)))
+        # Shift mesh origin backward along the panel's +X axis by sx * RAIL_ANCHOR_START_X so the
+        # panel's anchor start sits exactly on the shared joint (leaving half a lap past it).
+        yr, pr = math.radians(yaw), math.radians(pitch)
+        cp, sp = math.cos(pr), math.sin(pr)
+        off = sx * RAIL_ANCHOR_START_X
+        ox = ax_pt - cp * math.cos(yr) * off
+        oy = ay_pt - cp * math.sin(yr) * off
+        oz = az_pt - sp * off
         post_local_x = bent_post_local_x(theta_local)
         panels.append(
             {
@@ -505,6 +540,7 @@ def _fit_run(run, n, dense):
                 "post_local_x": post_local_x,
                 "sign": sign,
                 "run_index": i,
+                "anchor_start": (ax_pt, ay_pt, az_pt),
             }
         )
     return panels, joints
@@ -669,8 +705,45 @@ def panel_local_point(panel, lx, ly=0.0, lz=0.0):
 
 
 def panel_post_world(panel):
-    """World base of the panel's baked post (local x = post_local_x, y=0, z=0)."""
-    return panel_local_point(panel, panel["post_local_x"], 0.0, 0.0)
+    """World base of the panel's baked post (matches bent arc mapping on curved panels)."""
+    px, py = bent_post_local_xy(panel.get("theta_local", 0.0))
+    return panel_local_point(panel, px, py, 0.0)
+
+
+def panel_beam_start_world(panel):
+    """World point where the panel's W-beam itself begins (local x = RAIL_BEAM_START_X)."""
+    ax_pt = panel_anchor_start_world(panel)
+    sy_rad = math.radians(panel_start_yaw(panel))
+    pr = math.radians(panel["pitch"])
+    half_lap = panel.get("sx", 1.0) * (RAIL_BEAM_LAP_M * 0.5)
+    return (
+        ax_pt[0] - math.cos(pr) * math.cos(sy_rad) * half_lap,
+        ax_pt[1] - math.cos(pr) * math.sin(sy_rad) * half_lap,
+        ax_pt[2] - math.sin(pr) * half_lap,
+    )
+
+
+def panel_beam_end_world(panel):
+    """World point where the panel's W-beam itself ends (local x = RAIL_BEAM_END_X)."""
+    bx_pt = panel_anchor_end_world(panel)
+    ey_rad = math.radians(panel_end_yaw(panel))
+    pr = math.radians(panel["pitch"])
+    half_lap = panel.get("sx", 1.0) * (RAIL_BEAM_LAP_M * 0.5)
+    return (
+        bx_pt[0] + math.cos(pr) * math.cos(ey_rad) * half_lap,
+        bx_pt[1] + math.cos(pr) * math.sin(ey_rad) * half_lap,
+        bx_pt[2] + math.sin(pr) * half_lap,
+    )
+
+
+def panel_anchor_start_world(panel):
+    """World position of the panel's start anchor (local x = RAIL_ANCHOR_START_X)."""
+    return panel_local_point(panel, RAIL_ANCHOR_START_X, 0.0, 0.0)
+
+
+def panel_anchor_end_world(panel):
+    """World position of the panel's end anchor (local x = RAIL_ANCHOR_START_X + base_chord)."""
+    return panel_local_point(panel, RAIL_ANCHOR_START_X + panel["base_chord"], 0.0, 0.0)
 
 
 def panel_start_yaw(panel):
