@@ -267,7 +267,6 @@ impl StudioWindow {
         for (btn, view) in [
             (&self.tab_board_btn, TopView::Board),
             (&self.tab_progress_btn, TopView::Progress),
-            (&self.tab_labs_btn, TopView::Labs),
             (&self.tab_insights_btn, TopView::Insights),
             (&self.tab_research_btn, TopView::Research),
         ] {
@@ -694,16 +693,6 @@ impl StudioWindow {
             self.progress.next_btn.connect_clicked(move |_| {
                 if let Some(s) = weak.upgrade() {
                     s.step_progress_version(1);
-                }
-            });
-        }
-
-        // Labs Render button
-        {
-            let weak = Rc::downgrade(self);
-            self.labs.render_btn.connect_clicked(move |_| {
-                if let Some(s) = weak.upgrade() {
-                    s.trigger_active_lab_render();
                 }
             });
         }

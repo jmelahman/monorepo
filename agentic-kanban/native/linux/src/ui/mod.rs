@@ -6,7 +6,6 @@ mod director;
 mod director_prefs;
 mod form_modal;
 mod insights;
-mod labs;
 mod layout;
 mod modals;
 mod overview;
@@ -28,8 +27,8 @@ mod widgets;
 mod window;
 
 use crate::api::{
-    ApiClient, Board, BoardState, DirectorStatus, FileTicket, InboxItem, InsightsResponse, Job,
-    Lab, ProgressStill, QueueSummary, ResearchReport, ResearchReportSummary, UsageResponse,
+    ApiClient, Board, BoardState, DirectorStatus, FileTicket, InboxItem, InsightsResponse,
+    ProgressStill, QueueSummary, ResearchReport, ResearchReportSummary, UsageResponse,
 };
 use crate::config::AppConfig;
 use crate::protocol::{project_boards_for, staff_board};
@@ -41,7 +40,6 @@ use form_modal::FormModal;
 use gtk4::gdk;
 use gtk4::glib;
 use insights::InsightsWidgets;
-use labs::LabsWidgets;
 use overview::OverviewWidgets;
 use progress::{ProgressPairKey, ProgressSidebarKey, ProgressStripKey, ProgressWidgets};
 use report_load::{Generation, Load};
@@ -76,16 +74,14 @@ const SHORTCUT_MODIFIERS: gdk::ModifierType = gdk::ModifierType::CONTROL_MASK
 pub enum TopView {
     Board,
     Progress,
-    Labs,
     Insights,
     Research,
 }
 
 impl TopView {
-    const PAGES: [(Self, &'static str); 5] = [
+    const PAGES: [(Self, &'static str); 4] = [
         (Self::Board, "Studio"),
         (Self::Progress, "Progress"),
-        (Self::Labs, "Labs"),
         (Self::Insights, "Insights"),
         (Self::Research, "Research"),
     ];
@@ -105,14 +101,8 @@ pub(super) struct AppState {
     research_by_board: HashMap<i64, Load<Vec<ResearchReportSummary>>>,
     pub research_selected: Option<(i64, String)>,
     research_reports: HashMap<(i64, String), Load<ResearchReport>>,
-    pub labs_by_board: HashMap<i64, Vec<Lab>>,
-    pub jobs_by_board: HashMap<i64, Vec<Job>>,
     pub progress_selected_camera: Option<String>,
     pub progress_selected_version: Option<usize>,
-    pub labs_selected: Option<(i64, String)>,
-    pub lab_param_values: HashMap<(i64, String), serde_json::Map<String, serde_json::Value>>,
-    pub lab_run_submitting: bool,
-    pub lab_run_error: Option<String>,
     pub director_board: Option<Board>,
     pub director_status: Option<DirectorStatus>,
     pub global_paused: Option<bool>,
@@ -174,7 +164,6 @@ pub struct StudioWindow {
     // Top bar
     tab_board_btn: gtk4::Button,
     tab_progress_btn: gtk4::Button,
-    tab_labs_btn: gtk4::Button,
     tab_insights_btn: gtk4::Button,
     tab_research_btn: gtk4::Button,
     view_toggle: gtk4::Box,
@@ -201,7 +190,7 @@ pub struct StudioWindow {
 
     // Top-level stack: "setup", "offline", "studio"
     root_stack: gtk4::Stack,
-    // Studio view stack: "board", "progress", "labs"
+    // Studio view stack: "board", "progress"
     view_stack: gtk4::Stack,
     offline: OfflineWidgets,
     settings: SettingsOverlay,
@@ -227,7 +216,6 @@ pub struct StudioWindow {
     overview: OverviewWidgets,
     ticket: TicketWidgets,
     progress: ProgressWidgets,
-    labs: LabsWidgets,
     insights: InsightsWidgets,
     research: ResearchWidgets,
     /// Paned height the divider was last placed for; a position change at
@@ -274,8 +262,6 @@ pub struct StudioWindow {
     research_staff_probe: Cell<StaffProbe>,
     research_handoff_draft: RefCell<HandoffDraft>,
     updating_research_staff: Cell<bool>,
-    last_rendered_labs_list: RefCell<Option<(bool, Vec<LabListItemKey>)>>,
-    last_rendered_lab_params: RefCell<Option<(i64, String)>>,
     image_cache: RefCell<HashMap<String, ImageCacheEntry>>,
     image_in_flight: RefCell<HashMap<String, Vec<PendingImageTarget>>>,
 }

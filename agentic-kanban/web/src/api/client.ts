@@ -21,8 +21,8 @@ export type {
 } from "./director";
 export { ApiError, formatApiError, isPreparing, postError } from "./errors";
 export { BOARD_EVENT_TYPES, subscribeBoard } from "./events";
-export { attachmentUrl, jobOutputUrl, sessionPtyWsPath } from "./http";
-export type { Job, Lab, LabParam } from "./jobs";
+export { attachmentUrl, sessionPtyWsPath } from "./http";
+export type { Job } from "./jobs";
 export { PUSH_EVENTS } from "./push";
 export type { PushEvent } from "./push";
 export type { PRDetail, Session, TaskRun } from "./sessions";

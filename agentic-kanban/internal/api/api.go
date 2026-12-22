@@ -202,13 +202,11 @@ func NewMux(d Deps) http.Handler {
 		mux.HandleFunc("GET /api/jobs/{id}/wait", h.waitJob)
 		mux.HandleFunc("POST /api/jobs/{id}/cancel", h.cancelJob)
 		mux.HandleFunc("GET /api/jobs/{id}/outputs/{n}", h.jobOutput)
-		mux.HandleFunc("POST /api/boards/{id}/labs/{name}/run", h.runLab)
 	}
 
 	mux.HandleFunc("GET /api/inbox", h.inbox)
 	mux.HandleFunc("GET /api/boards/{id}/inbox", h.boardInbox)
 	mux.HandleFunc("GET /api/boards/{id}/progress", h.boardProgress)
-	mux.HandleFunc("GET /api/boards/{id}/labs", h.listLabs)
 	mux.HandleFunc("GET /api/boards/{id}/research", h.listResearch)
 	mux.HandleFunc("GET /api/boards/{id}/research/{slug}", h.getResearch)
 	mux.HandleFunc("GET /api/boards/{id}/files", h.listFileTickets)

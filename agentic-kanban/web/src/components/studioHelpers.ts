@@ -1,7 +1,7 @@
-import { ApiError, type Board, type LabParam } from "@/api/client";
+import { ApiError, type Board } from "@/api/client";
 
 // ignoreNotFound swallows 404 responses on optional file-backed endpoints
-// (.board/labs, .board/tickets, director log) so boards without .board/ files
+// (.board/tickets, director log) so boards without .board/ files
 // don't trigger global error toasts.
 export async function ignoreNotFound<T>(fn: () => Promise<T>, fallback: T): Promise<T> {
   try {
@@ -69,14 +69,6 @@ export function projectLabel(board: Board, director: Board | null): string {
     return board.project_dir;
   }
   return board.name;
-}
-
-export function labParamLabel(param: LabParam): string {
-  const explicit = param.label?.trim();
-  if (explicit) return explicit;
-  const words = param.name.replace(/[_-]+/g, " ").trim();
-  if (!words) return param.name;
-  return words.charAt(0).toUpperCase() + words.slice(1);
 }
 
 export function readJSON<T>(key: string, fallback: T): T {

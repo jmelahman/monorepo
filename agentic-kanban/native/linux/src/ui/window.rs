@@ -7,7 +7,6 @@ use super::director::StaffProbe;
 use super::director_prefs::build_brief_editor;
 use super::form_modal::build_form_modal;
 use super::insights::{build_insights_page, DEFAULT_INSIGHTS_HOURS};
-use super::labs::build_labs_page;
 use super::overview::build_overview_pane;
 use super::palette;
 use super::progress::build_progress_page;
@@ -23,7 +22,6 @@ use super::widgets::{
     studio_dropdown, style_dropdown, underline_tabs,
 };
 use super::{AppState, StudioWindow, TopView, REPORT_POLL_INTERVAL};
-use crate::api::Job;
 use crate::config::AppConfig;
 use gtk4::glib;
 use gtk4::prelude::*;
@@ -78,15 +76,12 @@ impl StudioWindow {
             .build();
 
         let page_labels = TopView::PAGES.map(|(_, label)| label.to_ascii_uppercase());
-        let (
-            nav_box,
-            [tab_board_btn, tab_progress_btn, tab_labs_btn, tab_insights_btn, tab_research_btn],
-        ) = underline_tabs(page_labels.each_ref().map(String::as_str));
+        let (nav_box, [tab_board_btn, tab_progress_btn, tab_insights_btn, tab_research_btn]) =
+            underline_tabs(page_labels.each_ref().map(String::as_str));
         set_active(
             &[
                 tab_board_btn.clone(),
                 tab_progress_btn.clone(),
-                tab_labs_btn.clone(),
                 tab_insights_btn.clone(),
                 tab_research_btn.clone(),
             ],
@@ -324,7 +319,6 @@ impl StudioWindow {
         board_shell.append(&director.folded_strip);
 
         let progress = build_progress_page();
-        let labs = build_labs_page();
         let insights = build_insights_page();
         let research = build_research_page();
 
@@ -337,7 +331,6 @@ impl StudioWindow {
             .build();
         view_stack.add_named(&board_shell, Some("board"));
         view_stack.add_named(&progress.root, Some("progress"));
-        view_stack.add_named(&labs.root, Some("labs"));
         view_stack.add_named(
             &report_page(&insights.root, &insights.retry),
             Some("insights"),
@@ -401,14 +394,8 @@ impl StudioWindow {
                 research_reports: HashMap::new(),
                 connection: Generation::default(),
                 research_batch: Generation::default(),
-                labs_by_board: HashMap::new(),
-                jobs_by_board: HashMap::new(),
                 progress_selected_camera: None,
                 progress_selected_version: None,
-                labs_selected: None,
-                lab_param_values: HashMap::new(),
-                lab_run_submitting: false,
-                lab_run_error: None,
                 director_board: None,
                 director_status: None,
                 global_paused: None,
@@ -435,7 +422,6 @@ impl StudioWindow {
             }),
             tab_board_btn,
             tab_progress_btn,
-            tab_labs_btn,
             tab_insights_btn,
             tab_research_btn,
             view_toggle,
@@ -476,7 +462,6 @@ impl StudioWindow {
             overview,
             ticket,
             progress,
-            labs,
             insights,
             research,
             director_paned_height: Cell::new(0),
@@ -516,8 +501,6 @@ impl StudioWindow {
             research_staff_probe: Cell::new(StaffProbe::Unchecked),
             research_handoff_draft: RefCell::new(HandoffDraft::default()),
             updating_research_staff: Cell::new(false),
-            last_rendered_labs_list: RefCell::new(None),
-            last_rendered_lab_params: RefCell::new(None),
             image_cache: RefCell::new(HashMap::new()),
             image_in_flight: RefCell::new(HashMap::new()),
         });
@@ -534,7 +517,7 @@ impl StudioWindow {
         studio.wire_settings_fit();
         studio.set_top_view(initial_view);
 
-        // Periodic light poll for director status, inbox, and active lab jobs.
+        // Periodic light poll for director status, inbox, and Progress.
         let weak_poll = Rc::downgrade(&studio);
         glib::timeout_add_local(Duration::from_secs(4), move || {
             let Some(s) = weak_poll.upgrade() else {
@@ -544,23 +527,8 @@ impl StudioWindow {
                 s.refresh_usage();
                 s.refresh_director_and_inbox();
                 s.refresh_worker_models();
-                let (top_view, active_lab_board) = {
-                    let st = s.state.borrow();
-                    let active_bid = st
-                        .jobs_by_board
-                        .iter()
-                        .find_map(|(&bid, jobs)| jobs.iter().any(Job::is_active).then_some(bid))
-                        .or_else(|| {
-                            (st.top_view == TopView::Labs)
-                                .then(|| st.labs_selected.as_ref().map(|(bid, _)| *bid))
-                                .flatten()
-                        });
-                    (st.top_view, active_bid)
-                };
-                if let Some(bid) = active_lab_board {
-                    s.refresh_board_jobs(bid);
-                } else if top_view == TopView::Progress {
-                    s.refresh_progress_and_labs();
+                if s.state.borrow().top_view == TopView::Progress {
+                    s.refresh_progress();
                 }
             }
             glib::ControlFlow::Continue
@@ -615,27 +583,6 @@ impl StudioWindow {
             glib::ControlFlow::Continue
         });
 
-        // Faster 2s poll while a lab job is actively queued or running.
-        let weak_job_poll = Rc::downgrade(&studio);
-        glib::timeout_add_local(Duration::from_secs(2), move || {
-            let Some(s) = weak_job_poll.upgrade() else {
-                return glib::ControlFlow::Break;
-            };
-            if s.root_stack.visible_child_name().as_deref() == Some("studio") {
-                let active_bids: Vec<i64> = s
-                    .state
-                    .borrow()
-                    .jobs_by_board
-                    .iter()
-                    .filter_map(|(&bid, jobs)| jobs.iter().any(Job::is_active).then_some(bid))
-                    .collect();
-                for bid in active_bids {
-                    s.refresh_board_jobs(bid);
-                }
-            }
-            glib::ControlFlow::Continue
-        });
-
         if let Some(url) = initial_url {
             studio.connect_to_server(url, false);
         } else {
@@ -655,22 +602,19 @@ impl StudioWindow {
             &[
                 self.tab_board_btn.clone(),
                 self.tab_progress_btn.clone(),
-                self.tab_labs_btn.clone(),
                 self.tab_insights_btn.clone(),
                 self.tab_research_btn.clone(),
             ],
             match view {
                 TopView::Board => Some(0),
                 TopView::Progress => Some(1),
-                TopView::Labs => Some(2),
-                TopView::Insights => Some(3),
-                TopView::Research => Some(4),
+                TopView::Insights => Some(2),
+                TopView::Research => Some(3),
             },
         );
         let name = match view {
             TopView::Board => "board",
             TopView::Progress => "progress",
-            TopView::Labs => "labs",
             TopView::Insights => "insights",
             TopView::Research => "research",
         };
@@ -681,11 +625,7 @@ impl StudioWindow {
         match view {
             TopView::Progress => {
                 self.render_progress_page();
-                self.refresh_progress_and_labs();
-            }
-            TopView::Labs => {
-                self.render_labs_page();
-                self.refresh_progress_and_labs();
+                self.refresh_progress();
             }
             TopView::Insights => {
                 self.render_insights_page();

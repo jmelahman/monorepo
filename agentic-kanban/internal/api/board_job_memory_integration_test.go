@@ -20,14 +20,7 @@ func TestPatchBoardJobMinMemoryTakesEffect(t *testing.T) {
 	e := newEnv(t)
 	b := e.seedBoard("Guard")
 	e.initBoardFiles("Guard", &board.Director{Mode: board.ModeOperator})
-	labs := filepath.Join(e.repoPath, board.Dir, "labs")
-	if err := os.MkdirAll(labs, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(labs, "cook.json"),
-		[]byte(`{"title": "Cook", "resource": "unreal", "command": "echo cooked"}`), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	startIdleDirector(t, e, b)
 	path := fmt.Sprintf("/api/boards/%d", b.ID)
 	asDirector := map[string]string{api.ActorHeader: director.Actor}
 	guard := func(gb float64) map[string]any {
@@ -35,7 +28,7 @@ func TestPatchBoardJobMinMemoryTakesEffect(t *testing.T) {
 	}
 
 	assertStatus(t, e.sendAs("PATCH", path, guard(999999), asDirector), http.StatusOK)
-	resp := e.post(path+"/labs/cook/run", map[string]any{})
+	resp := e.post("/api/jobs", map[string]any{"board_id": b.ID, "name": "cook", "resource": "unreal", "command": "echo cooked"})
 	assertStatus(t, resp, http.StatusCreated)
 	job := decodeJSON[jobs.Job](t, resp)
 	if job.State != jobs.Queued || job.WaitReason == "" {

@@ -264,7 +264,6 @@ impl StudioWindow {
         self.render_queue_chip();
         self.render_tickets_list();
         self.render_progress_page();
-        self.render_labs_page();
         self.render_insights_page();
         self.render_research_page();
         self.render_director();
@@ -272,7 +271,7 @@ impl StudioWindow {
         match view {
             TopView::Insights => self.refresh_insights(),
             TopView::Research => self.refresh_research(),
-            TopView::Progress | TopView::Labs => self.refresh_progress_and_labs(),
+            TopView::Progress => self.refresh_progress(),
             TopView::Board => {}
         }
         self.refresh_director_and_inbox();

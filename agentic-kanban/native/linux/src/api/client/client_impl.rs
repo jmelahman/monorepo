@@ -451,19 +451,6 @@ impl ApiClient {
         Self::parse_json(resp).await
     }
 
-    pub async fn list_labs(&self, board_id: i64) -> Result<Vec<Lab>, String> {
-        let resp = self
-            .http
-            .get(self.url(&format!("/api/boards/{board_id}/labs")))
-            .send()
-            .await
-            .map_err(|e| format!("list labs: {e}"))?;
-        if resp.status() == reqwest::StatusCode::NOT_FOUND {
-            return Ok(Vec::new());
-        }
-        Self::parse_json(resp).await
-    }
-
     pub async fn list_research(&self, board_id: i64) -> Result<Vec<ResearchReportSummary>, String> {
         let resp = self
             .http
@@ -485,19 +472,6 @@ impl ApiClient {
         let encoded: String = url::form_urlencoded::byte_serialize(slug.as_bytes()).collect();
         self.get_json(&format!("/api/boards/{board_id}/research/{encoded}"))
             .await
-    }
-
-    pub async fn list_board_jobs(&self, board_id: i64) -> Result<Vec<Job>, String> {
-        let resp = self
-            .http
-            .get(self.url(&format!("/api/jobs?board_id={board_id}&limit=50")))
-            .send()
-            .await
-            .map_err(|e| format!("list jobs: {e}"))?;
-        if resp.status() == reqwest::StatusCode::NOT_FOUND {
-            return Ok(Vec::new());
-        }
-        Self::parse_json(resp).await
     }
 
     pub async fn list_ticket_jobs(&self, ticket_id: i64) -> Result<Vec<Job>, String> {
@@ -555,31 +529,6 @@ impl ApiClient {
             return Ok(None);
         }
         Self::parse_json(resp).await.map(Some)
-    }
-
-    pub async fn run_lab(
-        &self,
-        board_id: i64,
-        lab_name: &str,
-        values: &serde_json::Map<String, serde_json::Value>,
-        session_id: Option<i64>,
-    ) -> Result<Job, String> {
-        #[derive(Serialize)]
-        struct Body<'a> {
-            values: &'a serde_json::Map<String, serde_json::Value>,
-            #[serde(skip_serializing_if = "Option::is_none")]
-            session_id: Option<i64>,
-        }
-        let encoded_name: String =
-            url::form_urlencoded::byte_serialize(lab_name.as_bytes()).collect();
-        let resp = self
-            .http
-            .post(self.url(&format!("/api/boards/{board_id}/labs/{encoded_name}/run")))
-            .json(&Body { values, session_id })
-            .send()
-            .await
-            .map_err(|e| format!("run lab: {e}"))?;
-        Self::parse_json(resp).await
     }
 
     pub async fn fetch_bytes(&self, path: &str) -> Result<Vec<u8>, String> {

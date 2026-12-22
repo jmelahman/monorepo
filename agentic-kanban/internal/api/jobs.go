@@ -127,6 +127,26 @@ func (h *handlers) getJob(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, j)
 }
 
+// jobOutput serves image output n produced by a job:
+// GET /api/jobs/{id}/outputs/{n}.
+func (h *handlers) jobOutput(w http.ResponseWriter, r *http.Request) {
+	j, ok := h.jobs.Get(pathID(r))
+	if !ok {
+		h.httpError(w, errors.New("job not found"), http.StatusNotFound)
+		return
+	}
+	n, err := strconv.Atoi(r.PathValue("n"))
+	if err != nil || n < 0 || n >= len(j.Outputs) {
+		h.httpError(w, errors.New("output not found"), http.StatusNotFound)
+		return
+	}
+	p := j.Outputs[n]
+	if !filepath.IsAbs(p) {
+		p = filepath.Join(j.Dir, p)
+	}
+	h.serveImageFile(w, r, p)
+}
+
 // jobLog serves the job's log from ?offset= on. X-Log-Offset is where the
 // next read should start; X-Job-State says whether more can come.
 func (h *handlers) jobLog(w http.ResponseWriter, r *http.Request) {

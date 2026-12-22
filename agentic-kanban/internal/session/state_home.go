@@ -102,7 +102,7 @@ func (m *Manager) SessionStateHome(ctx context.Context, sess *db.Session) string
 }
 
 // StandaloneSandboxState returns the restricted-profile state home and env
-// overrides for a standalone role (director, staff, lab) on board b.
+// overrides for a standalone role (director, staff) on board b.
 func (m *Manager) StandaloneSandboxState(ctx context.Context, b *db.Board, dir, key string) SandboxState {
 	if m == nil || m.direct {
 		return SandboxState{}
@@ -120,7 +120,7 @@ func (m *Manager) StandaloneSandboxState(ctx context.Context, b *db.Board, dir, 
 }
 
 // StandaloneStateHome returns the dedicated state home for a restricted
-// standalone role (director, staff, lab) on board b, or "" for the default
+// standalone role (director, staff) on board b, or "" for the default
 // profile.
 func (m *Manager) StandaloneStateHome(b *db.Board, dir, key string) string {
 	return m.StandaloneSandboxState(context.Background(), b, dir, key).Home

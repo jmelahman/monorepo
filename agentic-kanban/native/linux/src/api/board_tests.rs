@@ -107,7 +107,7 @@ mod tests {
     }
 
     #[test]
-    fn progress_still_and_lab_job_shapes_parse() {
+    fn progress_still_and_job_shapes_parse() {
         let still: ProgressStill = serde_json::from_str(
             r#"{
                 "slug": "coast-pass",
@@ -127,33 +127,13 @@ mod tests {
             "/api/boards/4/files/coast-pass/attachments/2"
         );
 
-        let lab: Lab = serde_json::from_str(
-            r#"{
-                "name": "sun-lighting",
-                "title": "Sun lighting",
-                "params": [
-                    {"name": "colour_warmth", "label": "Colour warmth", "type": "number", "min": -1, "max": 1, "step": 0.1, "default": 0},
-                    {"name": "fog", "type": "bool", "default": true},
-                    {"name": "preset", "type": "enum", "options": ["dawn", "noon"], "default": "dawn"}
-                ],
-                "command": "scripts/look.sh --warmth {colour_warmth}",
-                "resource": "gpu",
-                "shots": ["out/*.png"]
-            }"#,
-        )
-        .expect("parse lab");
-        assert_eq!(lab.name, "sun-lighting");
-        assert_eq!(lab.params.len(), 3);
-        assert_eq!(lab.params[0].kind, "number");
-        assert_eq!(lab.params[2].options, vec!["dawn", "noon"]);
-
         let job: Job = serde_json::from_str(
             r#"{
                 "id": 9,
-                "name": "lab:sun-lighting",
+                "name": "cook",
                 "board_id": 4,
                 "session_id": 0,
-                "command": "scripts/look.sh",
+                "command": "scripts/cook.sh",
                 "dir": "/tmp/repo",
                 "outputs": ["out/coast.png"],
                 "state": "succeeded",
@@ -161,8 +141,7 @@ mod tests {
             }"#,
         )
         .expect("parse job");
-        assert!(!job.is_active());
-        assert_eq!(job_output_path(job.id, 0), "/api/jobs/9/outputs/0");
+        assert_eq!(job.outputs, vec!["out/coast.png"]);
     }
 
     #[test]

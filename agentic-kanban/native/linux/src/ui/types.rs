@@ -86,15 +86,6 @@ pub(crate) struct ProgressThumbKey {
 pub(crate) type ResearchDocKey = (i64, String, Option<ResearchReport>, Option<String>);
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct LabListItemKey {
-    pub board_id: i64,
-    pub name: String,
-    pub display_name: String,
-    pub board_label: String,
-    pub selected: bool,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct TicketInfoKey {
     pub board_id: i64,
     pub ticket_id: i64,

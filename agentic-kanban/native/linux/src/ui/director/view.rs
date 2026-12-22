@@ -336,10 +336,7 @@ impl StudioWindow {
         self.render_ticket_question();
 
         // Needs you inbox list (only rebuild when names or items actually change)
-        let names = inbox
-            .iter()
-            .map(Self::question_board_label)
-            .collect();
+        let names = inbox.iter().map(Self::question_board_label).collect();
         let inbox_key = (names, inbox.clone(), revision);
         if *self.last_rendered_inbox.borrow() != inbox_key {
             *self.last_rendered_inbox.borrow_mut() = inbox_key;

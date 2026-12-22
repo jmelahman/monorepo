@@ -1,12 +1,11 @@
 import { useMutation, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { api, type Board as BoardType, type Lab, type ProgressStill } from "@/api/client";
+import { api, type Board as BoardType, type ProgressStill } from "@/api/client";
 import { queryKeys } from "@/api/keys";
 import { ApiVersionBanner } from "@/components/ApiVersionBanner";
 import { AppSettings } from "@/components/AppSettings";
 import { CreateBoardModal } from "@/components/CreateBoardForm";
 import { InsightsView } from "@/components/insights/InsightsView";
-import { LabsView, type BoardLab } from "@/components/LabsView";
 import { PhoneApp } from "@/components/PhoneApp";
 import { ProgressView, type BoardProgressStill } from "@/components/ProgressView";
 import { Studio, type RevealRequest, type StudioRequest } from "@/components/Studio";
@@ -50,12 +49,6 @@ function loadInitialView(): TopView {
 
 export type ProgressBoardData = {
   board: BoardType;
-  stills: ProgressStill[];
-};
-
-export type LabsBoardData = {
-  board: BoardType;
-  labs: Lab[];
   stills: ProgressStill[];
 };
 
@@ -121,15 +114,6 @@ export default function App() {
     })),
   });
 
-  const labsQueries = useQueries({
-    queries: projectBoards.map((b) => ({
-      queryKey: queryKeys.labs(b.id),
-      queryFn: () => ignoreNotFound(() => api.listLabs(b.id), []),
-      retry: false,
-      staleTime: 30_000,
-    })),
-  });
-
   const progressBoards = useMemo<ProgressBoardData[]>(() => {
     const out: ProgressBoardData[] = [];
     for (let i = 0; i < projectBoards.length; i++) {
@@ -143,24 +127,7 @@ export default function App() {
     return out;
   }, [projectBoards, progressQueries, activeProjectFilter]);
 
-  const labsBoards = useMemo<LabsBoardData[]>(() => {
-    const out: LabsBoardData[] = [];
-    for (let i = 0; i < projectBoards.length; i++) {
-      const board = projectBoards[i];
-      if (activeProjectFilter !== "all" && String(board.id) !== activeProjectFilter) continue;
-      const labs = labsQueries[i]?.data ?? [];
-      if (labs.length > 0) {
-        out.push({
-          board,
-          labs,
-          stills: progressQueries[i]?.data ?? [],
-        });
-      }
-    }
-    return out;
-  }, [projectBoards, labsQueries, progressQueries, activeProjectFilter]);
-
-  // Progress and Labs span every visible project board (already filtered by
+  // Progress spans every visible project board (already filtered by
   // the top-bar project selector), not just the first one.
   const allProgressStills = useMemo<BoardProgressStill[]>(
     () =>
@@ -168,19 +135,6 @@ export default function App() {
         stills.map((still) => ({ boardId: board.id, still })),
       ),
     [progressBoards],
-  );
-
-  const allLabs = useMemo<BoardLab[]>(
-    () =>
-      labsBoards.flatMap(({ board, labs, stills }) =>
-        labs.map((lab) => ({
-          boardId: board.id,
-          boardLabel: projectLabel(board, director),
-          lab,
-          progressStills: stills,
-        })),
-      ),
-    [labsBoards, director],
   );
 
   const projectOptions = useMemo(
@@ -338,12 +292,8 @@ export default function App() {
           </div>
         ) : view === "insights" ? (
           <InsightsView projects={projectOptions} selectedProject={activeProjectFilter} />
-        ) : view === "research" ? (
-          <ResearchView boards={projectOptions} project={activeProjectFilter} />
         ) : (
-          <div className="h-full overflow-y-auto">
-            <LabsView labs={allLabs} />
-          </div>
+          <ResearchView boards={projectOptions} project={activeProjectFilter} />
         )}
       </main>
 

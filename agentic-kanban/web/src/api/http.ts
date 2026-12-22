@@ -36,10 +36,6 @@ export function attachmentUrl(boardId: number, slug: string, n: number): string 
   return `/api/boards/${boardId}/files/${encodeURIComponent(slug)}/attachments/${n}`;
 }
 
-export function jobOutputUrl(jobId: number, n: number): string {
-  return `/api/jobs/${jobId}/outputs/${n}`;
-}
-
 // sessionPtyWsPath builds the agent PTY WebSocket path. Opening a ticket passes
 // attachExisting=true so the server joins an already-running agent (or returns
 // 409) instead of launching a stray agent. Only an explicit Start Session click

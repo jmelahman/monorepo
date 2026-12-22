@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"strings"
 	"time"
 
 	"github.com/jmelahman/kanban/internal/board"
@@ -14,16 +13,16 @@ import (
 	"github.com/jmelahman/kanban/internal/sandbox"
 )
 
-// checkJobBudget enforces director.max_jobs_per_hour across director jobs and
-// lab runs on a board. Hold h.budget from this check until the job is
-// submitted. Workers' non-lab jobs don't count: max_sessions bounds them, and
-// a resource's queue runs its jobs one at a time.
+// checkJobBudget enforces director.max_jobs_per_hour across the director's own
+// jobs on a board. Hold h.budget from this check until the job is submitted.
+// Workers' jobs don't count: max_sessions bounds them, and a resource's queue
+// runs its jobs one at a time.
 func (h *handlers) checkJobBudget(ctx context.Context, boardID int64) error {
 	limit := h.directorLimits(ctx, boardID).MaxJobsPerHour
 	since := time.Now().Add(-time.Hour)
 	n := 0
 	for _, j := range h.jobs.List(jobs.Filter{BoardID: boardID}) {
-		if j.CreatedAt.After(since) && (j.SessionID == 0 || strings.HasPrefix(j.Name, "lab:")) {
+		if j.CreatedAt.After(since) && j.SessionID == 0 {
 			n++
 		}
 	}

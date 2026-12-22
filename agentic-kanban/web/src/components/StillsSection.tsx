@@ -7,7 +7,7 @@ import { pickStills } from "./studio/ticketPane";
 
 // StillsSection mirrors native `render_ticket_info`'s stills: the latest
 // still (B) with a toggle to the earlier one (A), or an empty state. Clicking
-// a still does nothing; labs live on the top-level Labs tab.
+// a still does nothing.
 export function StillsSection({ boardId, slug }: { boardId: number; slug: string }) {
   const [flip, setFlip] = useState<"a" | "b">("b");
 

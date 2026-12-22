@@ -87,9 +87,6 @@ impl StudioWindow {
             st.research_reports.clear();
             st.connection.advance();
             st.research_batch.advance();
-            st.labs_by_board.clear();
-            st.jobs_by_board.clear();
-            st.lab_run_error = None;
             st.usage = None;
             st.usage_in_flight = false;
         }
@@ -113,8 +110,6 @@ impl StudioWindow {
         self.research_staff_probe_gen
             .set(self.research_staff_probe_gen.get().wrapping_add(1));
         self.research_staff_probe.set(StaffProbe::Unchecked);
-        *self.last_rendered_labs_list.borrow_mut() = None;
-        *self.last_rendered_lab_params.borrow_mut() = None;
         self.render_insights_page();
         self.render_research_page();
         self.api_banner.show(None);
@@ -201,7 +196,7 @@ impl StudioWindow {
                     s.ensure_sse(board_ids);
                     s.refresh_usage();
                     s.refresh_director_and_inbox();
-                    s.refresh_progress_and_labs();
+                    s.refresh_progress();
                     s.refresh_insights();
                     s.refresh_research();
                     s.sync_ticket_view(false);
@@ -429,7 +424,7 @@ impl StudioWindow {
         });
     }
 
-    pub(super) fn refresh_progress_and_labs(self: &Rc<Self>) {
+    pub(super) fn refresh_progress(self: &Rc<Self>) {
         let (api, board_ids) = {
             let st = self.state.borrow();
             let Some(api) = st.api.clone() else { return };
@@ -447,8 +442,6 @@ impl StudioWindow {
             let res = tokio
                 .spawn(async move {
                     let mut progress = HashMap::new();
-                    let mut labs = HashMap::new();
-                    let mut jobs = HashMap::new();
                     let mut failures = Vec::new();
                     for bid in board_ids {
                         match api.board_progress(bid).await {
@@ -457,27 +450,12 @@ impl StudioWindow {
                             }
                             Err(err) => failures.push(("/api/boards/{id}/progress", err)),
                         }
-                        match api.list_labs(bid).await {
-                            Ok(board_labs) => {
-                                let has_labs = !board_labs.is_empty();
-                                labs.insert(bid, board_labs);
-                                if has_labs {
-                                    match api.list_board_jobs(bid).await {
-                                        Ok(board_jobs) => {
-                                            jobs.insert(bid, board_jobs);
-                                        }
-                                        Err(err) => failures.push(("/api/jobs", err)),
-                                    }
-                                }
-                            }
-                            Err(err) => failures.push(("/api/boards/{id}/labs", err)),
-                        }
                     }
-                    (progress, labs, jobs, failures)
+                    (progress, failures)
                 })
                 .await;
             let Some(s) = weak.upgrade() else { return };
-            if let Ok((progress, labs, jobs, failures)) = res {
+            if let Ok((progress, failures)) = res {
                 for (route, reason) in failures {
                     s.report_load_failure(&report_api, route, &reason);
                 }
@@ -486,15 +464,8 @@ impl StudioWindow {
                     for (bid, stills) in progress {
                         st.progress_by_board.insert(bid, stills);
                     }
-                    for (bid, board_labs) in labs {
-                        st.labs_by_board.insert(bid, board_labs);
-                    }
-                    for (bid, board_jobs) in jobs {
-                        st.jobs_by_board.insert(bid, board_jobs);
-                    }
                 }
                 s.render_progress_page();
-                s.render_labs_page();
             }
         });
     }
@@ -663,31 +634,6 @@ impl StudioWindow {
                     s.report_load_failure(&report_api, "/api/boards/{id}/research/{slug}", &reason);
                 }
                 s.render_research_page();
-            }
-        });
-    }
-
-    pub(super) fn refresh_board_jobs(self: &Rc<Self>, board_id: i64) {
-        let Some(api) = self.state.borrow().api.clone() else {
-            return;
-        };
-        let tokio = self.tokio.clone();
-        let weak = Rc::downgrade(self);
-        let report_api = api.clone();
-        glib::MainContext::default().spawn_local(async move {
-            let res = tokio
-                .spawn(async move { api.list_board_jobs(board_id).await })
-                .await;
-            let Some(s) = weak.upgrade() else { return };
-            match res {
-                Ok(Ok(jobs)) => {
-                    s.state.borrow_mut().jobs_by_board.insert(board_id, jobs);
-                    s.render_labs_page();
-                }
-                Ok(Err(err)) => s.report_load_failure(&report_api, "/api/jobs", &err),
-                Err(err) => {
-                    s.report_load_failure(&report_api, "/api/jobs", &err.to_string());
-                }
             }
         });
     }

@@ -533,7 +533,7 @@ button:focus-visible {
 }
 
 /* Shared flat, underline dropdowns and pickers (project filter, camera,
-   terminal source, lab params, director harness chip) */
+   terminal source, director harness chip) */
 .studio-dropdown > button {
   font-size: 14px;
   font-weight: 500;
@@ -995,7 +995,7 @@ separator {
   min-width: 1px;
 }
 
-/* Placeholder pages (Progress, Labs, Empty ticket, Setup, Offline) */
+/* Placeholder pages (Progress, Empty ticket, Setup, Offline) */
 .placeholder-heading {
   font-size: 22px;
   font-weight: 500;
@@ -1063,16 +1063,14 @@ separator {
   background-color: #000000;
 }
 
-/* Progress, Labs, Insights & Research screens */
+/* Progress, Insights & Research screens */
 .pane-progress,
-.pane-labs,
 .pane-insights,
 .pane-research {
   background-color: #000000;
 }
 
 .progress-content,
-.labs-content,
 .research-content {
   background-color: #000000;
   padding: 24px 28px;
@@ -1410,63 +1408,6 @@ separator {
 .insights-empty {
   font-size: 13px;
   padding: 24px 0;
-}
-
-.labs-list {
-  border: 1px solid #262626;
-  background-color: #262626;
-}
-
-.lab-item {
-  font-size: 16px;
-  color: #d4d4d8;
-  background-color: #000000;
-  background-image: none;
-  border: 0;
-  border-bottom: 1px solid #262626;
-  padding: 12px 14px;
-  min-height: 0;
-}
-
-.lab-item:last-child {
-  border-bottom: 0;
-}
-
-.lab-item:hover {
-  background-color: #111111;
-  color: #ffffff;
-}
-
-.lab-item-selected,
-.lab-item-selected:hover {
-  background-color: alpha(@studio_accent, 0.12);
-  color: @studio_accent;
-  border-left: 3px solid @studio_accent;
-  padding-left: 11px;
-}
-
-.lab-knob-label {
-  font-size: 15px;
-  color: #ffffff;
-}
-
-.lab-checkbox {
-  font-size: 15px;
-  color: #ffffff;
-}
-
-.lab-checkbox check {
-  background-color: #0b0b0b;
-  background-image: none;
-  border: 1px solid #4a4a4a;
-  min-width: 16px;
-  min-height: 16px;
-}
-
-.lab-checkbox check:checked {
-  background-color: @studio_accent;
-  border-color: @studio_accent;
-  color: #000000;
 }
 
 scale.studio-scale trough {

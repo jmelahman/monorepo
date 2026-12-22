@@ -3,8 +3,6 @@ package api_test
 import (
 	"fmt"
 	"net/http"
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -29,27 +27,17 @@ func TestBoardResourceMinMemoryHoldsJobAndReleases(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	labsDir := filepath.Join(e.repoPath, board.Dir, "labs")
-	if err := os.MkdirAll(labsDir, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(labsDir, "cook.json"), []byte(`{
-		"title": "Cook",
-		"resource": "unreal",
-		"command": "echo cooked"
-	}`), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	runPath := fmt.Sprintf("/api/boards/%d/labs/cook/run", b.ID)
+	startIdleDirector(t, e, b)
+	cook := map[string]any{"board_id": b.ID, "name": "cook", "resource": "unreal", "command": "echo cooked"}
 
-	resp := e.post(runPath, map[string]any{})
+	resp := e.post("/api/jobs", cook)
 	assertStatus(t, resp, http.StatusCreated)
 	first := decodeJSON[jobs.Job](t, resp)
 	if first.State != jobs.Queued || first.Position != 0 || !strings.HasPrefix(first.WaitReason, "waiting for memory: ") || !strings.Contains(first.WaitReason, "of 999999 GB free") {
 		t.Fatalf("first job = %+v, want held at head waiting for memory", first)
 	}
 
-	resp2 := e.post(runPath, map[string]any{})
+	resp2 := e.post("/api/jobs", cook)
 	assertStatus(t, resp2, http.StatusCreated)
 	second := decodeJSON[jobs.Job](t, resp2)
 	if second.State != jobs.Queued || second.Position != 1 || second.WaitReason != "" {
@@ -77,7 +65,7 @@ func TestBoardResourceMinMemoryHoldsJobAndReleases(t *testing.T) {
 		t.Fatal("NotifyJobMemoryWait returned false")
 	}
 	waitFor(t, 5*time.Second, "memory wait notice", func() bool { return len(rec.Notices()) >= 1 })
-	if got := rec.Notices()[0]; !strings.Contains(got, fmt.Sprintf("job %d (lab:cook) [unreal] held for 10m: waiting for memory:", first.ID)) {
+	if got := rec.Notices()[0]; !strings.Contains(got, fmt.Sprintf("job %d (cook) [unreal] held for 10m: waiting for memory:", first.ID)) {
 		t.Fatalf("notice = %q", got)
 	}
 

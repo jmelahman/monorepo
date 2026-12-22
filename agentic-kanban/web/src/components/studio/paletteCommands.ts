@@ -6,7 +6,6 @@ import { ticketMatchesSearch } from "./boardFilter";
 export const PAGES = [
   { view: "studio", label: "Studio" },
   { view: "progress", label: "Progress" },
-  { view: "labs", label: "Labs" },
   { view: "insights", label: "Insights" },
   { view: "research", label: "Research" },
 ] as const;

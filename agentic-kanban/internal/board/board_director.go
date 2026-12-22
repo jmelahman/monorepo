@@ -133,7 +133,7 @@ func (d Director) MetaReviewSettings() MetaReview {
 const (
 	// ActWorkers is starting, stopping and restarting worker sessions.
 	ActWorkers = "workers"
-	// ActJobs is submitting jobs and running labs.
+	// ActJobs is submitting jobs.
 	ActJobs = "jobs"
 	// ActLand is landing tickets on the base branch.
 	ActLand = "land"

@@ -146,3 +146,11 @@ test("Progress select mode: clicking a card body toggles its selection", async (
     await rm(repo, { recursive: true, force: true });
   }
 });
+
+test("a saved view that no longer exists opens Studio", async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem("app.view", "labs"));
+  await page.goto("/");
+  const tabs = page.getByRole("navigation", { name: "Views" }).getByRole("button");
+  await expect(tabs).toHaveText(["Studio", "Progress", "Insights", "Research"]);
+  await expect.poll(() => page.evaluate(() => localStorage.getItem("app.view"))).toBe("studio");
+});
