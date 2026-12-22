@@ -237,6 +237,9 @@ clips, probes and QA logs) goes to one shared location outside the worktrees, ke
     change `_plant_master()` recompiles `M_MS_Plant` and it took ~23 min in job 219. Give that
     case `--timeout 2700` (45 min), and raise the watch stall to 20 min (`oc_watch.sh 600 1200`):
     the log is quiet for up to ~12 min while it compiles.
+  - Before queuing a job, check changed C++ with `scripts/syntax_check.sh` (from a worktree
+    too; no job or editor, under a minute, writes nothing shared). It doesn't link or package, so
+    it doesn't replace `build_editor.sh`. Exit 2 means something wasn't checked.
   - Compile the C++ with `scripts/build_editor.sh` (15-minute limit, build accelerator off).
     Don't call `Build.sh` directly.
     It and `package.sh` run `scripts/source_stamp.sh` first, which touches `Source` when another

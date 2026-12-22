@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Compiles the editor's C++ (VeloverseEditor) under a hard time limit, and prints the errors and
 # the result. Run it inside vv. Usage: scripts/build_editor.sh [LIMIT_SECONDS] (default 900).
+# To find compile errors without a job first, use syntax_check.sh (no link, so not instead of this).
 # The log is /workspace/ue/build_editor.log. Exit 124 means it hit the limit and was stopped.
 #
 # -NoUBA: the build accelerator's local executor crashed clang (SIGSEGV in opendir), then spent
