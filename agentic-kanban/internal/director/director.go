@@ -184,6 +184,9 @@ func New(cfg Config) *Director {
 		io = cfg.Sessions
 	}
 	notices := newNoticeQueue(io)
+	if cfg.Sessions != nil {
+		notices.runID = cfg.Sessions.AgentMarker
+	}
 	notices.decision = systemone.Record(cfg.Decision, systemone.SiteNoticeAttention, cfg.Store)
 	if source, ok := cfg.Decision.(interface{ Source() string }); ok && source.Source() == "kev" {
 		notices.permission = systemone.Record(cfg.Decision, systemone.SitePermission, cfg.Store)

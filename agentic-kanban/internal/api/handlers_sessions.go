@@ -372,22 +372,29 @@ func (h *handlers) updateSessionStatus(w http.ResponseWriter, r *http.Request) {
 			"ticket_id":  strconv.FormatInt(sess.TicketID, 10),
 		})
 		if h.director != nil {
+			runID, _ := h.sessions.AgentMarker(sess.ID)
 			switch {
 			case req.Status == db.SessionStatusAwaitingPerm && sess.Status == db.SessionStatusWorking:
+				h.activityMu.Lock()
 				h.notifyWorker(r.Context(), boardID, director.WorkerNotice{
 					SessionID: sess.ID,
+					RunID:     runID,
 					Slug:      t.Slug,
 					State:     "waiting",
 					Summary:   h.sessionSummaryLine(r.Context(), sess, ""),
 				})
+				h.activityMu.Unlock()
 			case req.Status == db.SessionStatusIdle &&
 				(sess.Status == db.SessionStatusWorking || sess.Status == db.SessionStatusAwaitingPerm):
+				h.activityMu.Lock()
 				h.notifyWorker(r.Context(), boardID, director.WorkerNotice{
 					SessionID: sess.ID,
+					RunID:     runID,
 					Slug:      t.Slug,
 					State:     "finished",
 					Summary:   h.sessionSummaryLine(r.Context(), sess, ""),
 				})
+				h.activityMu.Unlock()
 			}
 		}
 	}

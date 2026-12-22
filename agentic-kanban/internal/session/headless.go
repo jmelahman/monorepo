@@ -85,6 +85,20 @@ func (m *Manager) AgentHarness(id int64) (string, bool) {
 	return b.harness, true
 }
 
+// AgentMarker returns the unique $KANBAN_PTY_ID marker for the session's
+// running agent, and whether an agent is running. An agent that has exited
+// is not running.
+func (m *Manager) AgentMarker(id int64) (string, bool) {
+	if m == nil {
+		return "", false
+	}
+	b := m.brokers.get(id, "agent")
+	if b == nil {
+		return "", false
+	}
+	return b.marker, true
+}
+
 // AgentActivity reports recent PTY output and user typing state for the
 // session's running agent.
 func (m *Manager) AgentActivity(id int64) AgentActivity {

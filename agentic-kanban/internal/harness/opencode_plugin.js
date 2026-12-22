@@ -27,13 +27,14 @@ export default {
     }
     const api = process.env.KANBAN_API_URL;
     const id = process.env.KANBAN_SESSION_ID;
+    const ptyId = process.env.KANBAN_PTY_ID;
     const reportsActivity = api && id;
     if (!reportsActivity && !modelClamp) return;
     const post = (state) =>
       fetch(`${api}/api/sessions/${id}/activity`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ state }),
+        body: JSON.stringify(ptyId ? { state, pty_id: ptyId } : { state }),
         signal: AbortSignal.timeout(2000),
       }).catch(() => {});
     const running = new Set();

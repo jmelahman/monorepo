@@ -101,7 +101,7 @@ func (b *sessionPTY) watchPermission(notify PermissionNotifier, poll, grace time
 		lastOutput := b.lastOutput
 		screen := b.buf.Snapshot()
 		b.mu.Unlock()
-		if closed {
+		if closed || (b.set != nil && !b.set.isCurrent(b)) {
 			return
 		}
 		shown := permissionPromptShown(screen)

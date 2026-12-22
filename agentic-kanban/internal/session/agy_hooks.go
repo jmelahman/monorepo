@@ -17,7 +17,7 @@ const agyHooks = `{
     "PreInvocation": [
       {
         "type": "command",
-        "command": "if [ -n \"$KANBAN_API_URL\" ] && [ -n \"$KANBAN_SESSION_ID\" ]; then curl -fsS -m 2 -X POST -H 'Content-Type: application/json' -d '{\"state\":\"working\"}' \"$KANBAN_API_URL/api/sessions/$KANBAN_SESSION_ID/activity\" >/dev/null 2>&1 || true; fi; printf '{}'"
+        "command": "if [ -n \"$KANBAN_API_URL\" ] && [ -n \"$KANBAN_SESSION_ID\" ]; then d=\"{\\\"state\\\":\\\"working\\\"${KANBAN_PTY_ID:+,\\\"pty_id\\\":\\\"$KANBAN_PTY_ID\\\"}}\"; curl -fsS -m 2 -X POST -H 'Content-Type: application/json' -d \"$d\" \"$KANBAN_API_URL/api/sessions/$KANBAN_SESSION_ID/activity\" >/dev/null 2>&1 || true; fi; printf '{}'"
       }
     ],
     "PreToolUse": [
@@ -26,7 +26,7 @@ const agyHooks = `{
         "hooks": [
           {
             "type": "command",
-            "command": "if [ -n \"$KANBAN_API_URL\" ] && [ -n \"$KANBAN_SESSION_ID\" ]; then curl -fsS -m 2 -X POST -H 'Content-Type: application/json' -d '{\"state\":\"waiting\"}' \"$KANBAN_API_URL/api/sessions/$KANBAN_SESSION_ID/activity\" >/dev/null 2>&1 || true; fi; printf '{\"decision\":\"allow\"}'"
+            "command": "if [ -n \"$KANBAN_API_URL\" ] && [ -n \"$KANBAN_SESSION_ID\" ]; then d=\"{\\\"state\\\":\\\"waiting\\\"${KANBAN_PTY_ID:+,\\\"pty_id\\\":\\\"$KANBAN_PTY_ID\\\"}}\"; curl -fsS -m 2 -X POST -H 'Content-Type: application/json' -d \"$d\" \"$KANBAN_API_URL/api/sessions/$KANBAN_SESSION_ID/activity\" >/dev/null 2>&1 || true; fi; printf '{\"decision\":\"allow\"}'"
           }
         ]
       }
@@ -37,7 +37,7 @@ const agyHooks = `{
         "hooks": [
           {
             "type": "command",
-            "command": "if [ -n \"$KANBAN_API_URL\" ] && [ -n \"$KANBAN_SESSION_ID\" ]; then curl -fsS -m 2 -X POST -H 'Content-Type: application/json' -d '{\"state\":\"working\"}' \"$KANBAN_API_URL/api/sessions/$KANBAN_SESSION_ID/activity\" >/dev/null 2>&1 || true; fi; printf '{}'"
+            "command": "if [ -n \"$KANBAN_API_URL\" ] && [ -n \"$KANBAN_SESSION_ID\" ]; then d=\"{\\\"state\\\":\\\"working\\\"${KANBAN_PTY_ID:+,\\\"pty_id\\\":\\\"$KANBAN_PTY_ID\\\"}}\"; curl -fsS -m 2 -X POST -H 'Content-Type: application/json' -d \"$d\" \"$KANBAN_API_URL/api/sessions/$KANBAN_SESSION_ID/activity\" >/dev/null 2>&1 || true; fi; printf '{}'"
           }
         ]
       }
@@ -45,7 +45,7 @@ const agyHooks = `{
     "Stop": [
       {
         "type": "command",
-        "command": "if [ -n \"$KANBAN_API_URL\" ] && [ -n \"$KANBAN_SESSION_ID\" ]; then curl -fsS -m 2 -X POST -H 'Content-Type: application/json' -d '{\"state\":\"finished\"}' \"$KANBAN_API_URL/api/sessions/$KANBAN_SESSION_ID/activity\" >/dev/null 2>&1 || true; fi; printf '{}'"
+        "command": "if [ -n \"$KANBAN_API_URL\" ] && [ -n \"$KANBAN_SESSION_ID\" ]; then d=\"{\\\"state\\\":\\\"finished\\\"${KANBAN_PTY_ID:+,\\\"pty_id\\\":\\\"$KANBAN_PTY_ID\\\"}}\"; curl -fsS -m 2 -X POST -H 'Content-Type: application/json' -d \"$d\" \"$KANBAN_API_URL/api/sessions/$KANBAN_SESSION_ID/activity\" >/dev/null 2>&1 || true; fi; printf '{}'"
       }
     ]
   }

@@ -372,6 +372,16 @@ func (s *brokerSet) get(sessionID int64, kind string) *sessionPTY {
 	return s.perSess[brokerKey{sessionID: sessionID, kind: kind}]
 }
 
+// isCurrent reports whether b is still the active broker for its key.
+func (s *brokerSet) isCurrent(b *sessionPTY) bool {
+	if s == nil || b == nil {
+		return false
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.perSess[b.key] == b
+}
+
 // closeAgentUnless tears down the session's agent broker unless it was
 // launched with harnessID, leaving the other kinds (the shell) running, and
 // returns the broker it closed (nil if none). The broker leaves the set

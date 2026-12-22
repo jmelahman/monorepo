@@ -303,11 +303,75 @@ var readyPromptMarkers = []string{
 // interrupt hint. Old spinner frames remain in raw PTY history even after
 // OpenCode returns to its input prompt, so callers pass rendered screen lines.
 // See REGRESSIONS.md: "OpenCode can report finished during a spinner redraw"
-var opencodeInterruptRe = regexp.MustCompile(`(?i)\besc\s+(?:to\s+)?interrupt\b`)
+var (
+	opencodeInterruptRe   = regexp.MustCompile(`(?i)\besc\s+(?:to\s+)?interrupt\b`)
+	opencodeSpinnerBarRe  = regexp.MustCompile(`[⬝⬞▪▫■□]{3,}`)
+	opencodeStatusModelRe = regexp.MustCompile(`(?i)^build\s*·.*\bopencode(?:\s+\w+)?$`)
+	statusFooterHintRe    = regexp.MustCompile(`(?i)(?:\bctrl\+p\s+commands\b|\bshift\+tab\s+(?:agents|to\s+cycle)\b|\?\s+for\s+shortcuts\b|\besc\s+(?:to\s+)?(?:cancel|dismiss|interrupt)\b)`)
+	bareVersionRe         = regexp.MustCompile(`^v?\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?$`)
+	bareAgyTaskCountRe    = regexp.MustCompile(`^[1-9][0-9]*\s*task\(s\)$`)
+)
 
 func OpenCodeBusyLine(line string) bool {
 	return strings.ContainsAny(line, "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏") ||
-		opencodeInterruptRe.MatchString(line)
+		opencodeInterruptRe.MatchString(line) ||
+		opencodeSpinnerBarRe.MatchString(line)
+}
+
+// IsSpinnerOrStatusLine reports whether line is a terminal spinner, progress
+// bar, box border, version badge, or TUI status-bar/footer line that should not
+// be used as the summary line of a worker notice.
+// See REGRESSIONS.md: "Old agent runs must not report finished after stop or switch"
+func IsSpinnerOrStatusLine(line string) bool {
+	trimmed := strings.TrimSpace(line)
+	if trimmed == "" {
+		return true
+	}
+	for _, r := range trimmed {
+		// Braille patterns are animated spinners across agy, Claude, Codex and OpenCode.
+		if r >= 0x2800 && r <= 0x28ff {
+			return true
+		}
+	}
+	if opencodeSpinnerBarRe.MatchString(trimmed) || OpenCodeBusyLine(trimmed) {
+		return true
+	}
+	if isPureBoxDrawingLine(trimmed) {
+		return true
+	}
+	inner := strings.TrimSpace(strings.Trim(trimmed, "┃│║"))
+	if inner == "" {
+		return true
+	}
+	if codexWorkingStatusRe.MatchString(inner) || codexBulletStatusRe.MatchString(inner) ||
+		codexInterruptFooterRe.MatchString(inner) {
+		return true
+	}
+	if isOpencodeTurnCompleteLine(inner) || opencodeStatusModelRe.MatchString(inner) {
+		return true
+	}
+	if statusFooterHintRe.MatchString(inner) || strings.EqualFold(inner, "ctrl+p") || strings.EqualFold(inner, "commands") {
+		return true
+	}
+	if bareVersionRe.MatchString(inner) || bareAgyTaskCountRe.MatchString(inner) {
+		return true
+	}
+	return false
+}
+
+func isPureBoxDrawingLine(s string) bool {
+	has := false
+	for _, r := range s {
+		if r == ' ' || r == '\t' {
+			continue
+		}
+		if r >= 0x2500 && r <= 0x259f {
+			has = true
+			continue
+		}
+		return false
+	}
+	return has
 }
 
 // OpenCodeBusyLines reports whether the live bottom of the rendered OpenCode

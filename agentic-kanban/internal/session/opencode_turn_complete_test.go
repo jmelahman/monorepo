@@ -75,6 +75,13 @@ func TestOpenCodeTurnCompleteScreenIsWaitingForInput(t *testing.T) {
 			screen:    running,
 			wantState: ActivityWorking,
 		},
+		{
+			name:      "progress bar line without esc interrupt still keeps opencode working",
+			dbStatus:  "working",
+			lastOut:   now.Add(-time.Second),
+			screen:    "Done.\n⬝⬝⬝⬝⬝⬝⬝⬝ 80 1",
+			wantState: ActivityWorking,
+		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			got := ClassifyActivitySize(now, true, tc.dbStatus, "opencode", now.Add(-10*time.Minute), tc.lastOut, []byte(tc.screen), 120, 40)
@@ -82,5 +89,41 @@ func TestOpenCodeTurnCompleteScreenIsWaitingForInput(t *testing.T) {
 				t.Fatalf("got state %q, want %q (full=%+v)", got.State, tc.wantState, got)
 			}
 		})
+	}
+}
+
+func TestIsSpinnerOrStatusLine(t *testing.T) {
+	for _, line := range []string{
+		"",
+		"   ",
+		"⬝⬝⬝⬝⬝⬝⬝⬝ 80 1",
+		"⬝⬝⬝⬝⬝⬝⬝⬝  esc interrupt              9.2K (1%) · $0.02  ctrl+p commands",
+		"⠋ Thinking...",
+		"⣾ Running command",
+		"╹▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀",
+		"┃",
+		"┃ Build · Big Pickle OpenCode",
+		"▣ Build · DeepSeek V4.1 Flash · 5m 59s · 189.2 tok/s",
+		"/workspace  10.8K (1%) · $0  ctrl+p commands",
+		"shift+tab agents",
+		"? for shortcuts",
+		"esc to cancel",
+		"2.5.0",
+		"1 task(s)",
+		"• Working (12s • esc to interrupt)",
+	} {
+		if !IsSpinnerOrStatusLine(line) {
+			t.Errorf("IsSpinnerOrStatusLine(%q) = false, want true", line)
+		}
+	}
+	for _, line := range []string{
+		"Done. Committed the fix and added regression coverage.",
+		"all tests pass",
+		"Fixed 2 task(s) in the queue",
+		"Updated package.json to 2.5.0",
+	} {
+		if IsSpinnerOrStatusLine(line) {
+			t.Errorf("IsSpinnerOrStatusLine(%q) = true, want false", line)
+		}
 	}
 }

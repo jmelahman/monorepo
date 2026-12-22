@@ -31,11 +31,15 @@ type AgentIO interface {
 // to push into the running director's terminal.
 type WorkerNotice struct {
 	SessionID int64
-	Slug      string
-	Title     string // optional ticket title, filled from the store when empty
-	State     string // "finished" or "waiting"
-	Summary   string // optional last line of output
-	Harness   string // optional worker harness id, filled from the store when empty
+	// RunID identifies the agent PTY run ($KANBAN_PTY_ID) that produced this
+	// notice. A queued notice whose run was stopped or replaced is dropped
+	// before delivery.
+	RunID   string
+	Slug    string
+	Title   string // optional ticket title, filled from the store when empty
+	State   string // "finished" or "waiting"
+	Summary string // optional last line of output
+	Harness string // optional worker harness id, filled from the store when empty
 	// WaitingOnUser marks a notice that needs a user decision or permission.
 	// It is derived from the notice state and ticket when not set explicitly.
 	WaitingOnUser    bool
@@ -149,12 +153,15 @@ func sanitizeInline(s string, maxRunes int) string {
 }
 
 type queuedNotice struct {
-	key    string
-	line   string
-	ptyID  int64
-	score  float64            // -1 ranks fallback below even a valid zero
-	cancel context.CancelFunc // non-nil while scoring
-	queued time.Time          // first enqueue; a replacement keeps it
+	key       string
+	line      string
+	ptyID     int64
+	sessionID int64
+	runID     string
+	state     string
+	score     float64            // -1 ranks fallback below even a valid zero
+	cancel    context.CancelFunc // non-nil while scoring
+	queued    time.Time          // first enqueue; a replacement keeps it
 }
 
 type targetNoticeQueue struct {
@@ -205,6 +212,9 @@ type noticeQueue struct {
 	permission          systemone.Asker
 	permissionThreshold float64
 	scoreTimeout        time.Duration
+	// runID optionally returns the active $KANBAN_PTY_ID marker for a session
+	// so notices from a replaced agent run are dropped before delivery.
+	runID func(sessionID int64) (string, bool)
 
 	mu sync.Mutex
 	// targets keys one queue per destination PTY: the board's director
@@ -240,7 +250,15 @@ func (q *noticeQueue) enqueue(pty int64, n WorkerNotice, triage NoticeTriage) {
 		return
 	}
 	key := fmt.Sprintf("%d:%d:%s", pty, n.SessionID, n.State)
-	item := &queuedNotice{key: key, line: FormatNotice(n), ptyID: pty, score: -1}
+	item := &queuedNotice{
+		key:       key,
+		line:      FormatNotice(n),
+		ptyID:     pty,
+		sessionID: n.SessionID,
+		runID:     n.RunID,
+		state:     n.State,
+		score:     -1,
+	}
 
 	q.mu.Lock()
 	tq := q.insertLocked(pty, item)
@@ -522,6 +540,115 @@ func (q *noticeQueue) deleteKey(key string) {
 	q.mu.Unlock()
 }
 
+// dropMatching removes every pending notice across all targets for which match
+// returns true, cancelling any in-flight scoring and closing empty target loops.
+func (q *noticeQueue) dropMatching(match func(*queuedNotice) bool) {
+	if q == nil {
+		return
+	}
+	q.mu.Lock()
+	for target, tq := range q.targets {
+		kept := tq.items[:0]
+		for _, item := range tq.items {
+			if match(item) {
+				item.stopScoring()
+				continue
+			}
+			kept = append(kept, item)
+		}
+		if len(kept) == len(tq.items) {
+			continue
+		}
+		clear(tq.items[len(kept):])
+		tq.items = kept
+		if len(tq.items) == 0 {
+			close(tq.cancel)
+			delete(q.targets, target)
+		}
+	}
+	q.mu.Unlock()
+}
+
+// isRunReplaced reports whether item belongs to an agent run that has been
+// replaced by a different running agent on the same session. A session with no
+// running agent returns false so a real finish emitted just before an
+// unrequested exit is still delivered.
+// See REGRESSIONS.md: "Old agent runs must not report finished after stop or switch"
+func (q *noticeQueue) isRunReplaced(item *queuedNotice) bool {
+	if q == nil || q.runID == nil || item.sessionID == 0 || item.runID == "" {
+		return false
+	}
+	active, running := q.runID(item.sessionID)
+	return running && active != item.runID
+}
+
+// DropSession removes all pending worker notices for sessionID across all
+// targets.
+func (q *noticeQueue) DropSession(sessionID int64) {
+	if sessionID == 0 {
+		return
+	}
+	q.dropMatching(func(item *queuedNotice) bool {
+		return item.sessionID == sessionID
+	})
+}
+
+// DropStaleSession removes pending worker notices for sessionID whose run ID
+// does not match currentRunID. Notices without a run ID are also removed when
+// currentRunID is non-empty, since a new agent run has started.
+func (q *noticeQueue) DropStaleSession(sessionID int64, currentRunID string) {
+	if sessionID == 0 {
+		return
+	}
+	q.dropMatching(func(item *queuedNotice) bool {
+		return item.sessionID == sessionID && (currentRunID == "" || item.runID != currentRunID)
+	})
+}
+
+// IsAutoReviewNoticeState reports whether a notice state is an auto-review
+// outcome.
+func IsAutoReviewNoticeState(state string) bool {
+	return strings.HasPrefix(state, "finished (auto-review")
+}
+
+// DropAutoReview removes pending auto-review notices for sessionID across all
+// targets.
+func (q *noticeQueue) DropAutoReview(sessionID int64) {
+	if sessionID == 0 {
+		return
+	}
+	q.dropMatching(func(item *queuedNotice) bool {
+		return item.sessionID == sessionID && IsAutoReviewNoticeState(item.state)
+	})
+}
+
+// DropWorkerNotices cancels and removes all pending worker notices for
+// sessionID across all director and staff queues.
+func (d *Director) DropWorkerNotices(sessionID int64) {
+	if d == nil || d.notices == nil {
+		return
+	}
+	d.notices.DropSession(sessionID)
+}
+
+// DropStaleWorkerNotices cancels and removes pending worker notices for
+// sessionID that do not belong to currentRunID.
+func (d *Director) DropStaleWorkerNotices(sessionID int64, currentRunID string) {
+	if d == nil || d.notices == nil {
+		return
+	}
+	d.notices.DropStaleSession(sessionID, currentRunID)
+}
+
+// DropAutoReviewNotices cancels and removes pending auto-review notices for
+// sessionID across all director and staff queues.
+func (d *Director) DropAutoReviewNotices(sessionID int64) {
+	if d == nil || d.notices == nil {
+		return
+	}
+	d.notices.DropAutoReview(sessionID)
+}
+
 // replaceLine replaces any pending notice with key, removing it from other
 // targets if routing changed, and keeping its queued position on pty.
 func (q *noticeQueue) replaceLine(pty int64, key, line string) {
@@ -683,6 +810,9 @@ func (q *noticeQueue) flushLoop(target int64, tq *targetNoticeQueue) {
 		} else {
 			lastSent := tq.lastSent[item.ptyID]
 			q.mu.Unlock()
+			if q.dropIfReplaced(target, tq, item) {
+				continue
+			}
 			act := q.io.AgentActivity(item.ptyID)
 			reason := q.holdReason(act, lastSent)
 			if q.forceDue(act, reason, item) {
@@ -691,6 +821,9 @@ func (q *noticeQueue) flushLoop(target int64, tq *targetNoticeQueue) {
 				reason = ""
 			}
 			if !act.Running || reason == "" {
+				if q.dropIfReplaced(target, tq, item) {
+					continue
+				}
 				q.mu.Lock()
 				if q.targets[target] != tq || tq.next() != item {
 					q.mu.Unlock()
@@ -734,6 +867,22 @@ func (q *noticeQueue) flushLoop(target int64, tq *targetNoticeQueue) {
 		case <-timer.C:
 		}
 	}
+}
+
+func (q *noticeQueue) dropIfReplaced(target int64, tq *targetNoticeQueue, item *queuedNotice) bool {
+	if !q.isRunReplaced(item) {
+		return false
+	}
+	q.mu.Lock()
+	if q.targets[target] == tq {
+		if i := slices.Index(tq.items, item); i >= 0 {
+			tq.items[i].stopScoring()
+			tq.items = slices.Delete(tq.items, i, i+1)
+		}
+	}
+	q.mu.Unlock()
+	log.Printf("director notices: dropped %q for pty %d: agent run %s was replaced", item.key, item.ptyID, item.runID)
+	return true
 }
 
 // requeue puts back a notice that a dialog refused, at position i, so it is

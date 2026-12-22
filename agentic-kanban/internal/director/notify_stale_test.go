@@ -108,3 +108,123 @@ func TestNoticeQueueLogsLongHoldWithReason(t *testing.T) {
 	}
 	q.Clear(1)
 }
+
+func TestNoticeQueueDropsSessionOnStop(t *testing.T) {
+	pty := newFakePTY()
+	q := newNoticeQueue(pty)
+	q.quietWindow = 10 * time.Millisecond
+	q.inputQuietWindow = 10 * time.Millisecond
+	q.pollInterval = 5 * time.Millisecond
+
+	now := time.Now()
+	pty.set(1, session.AgentActivity{
+		Running:    true,
+		HasOutput:  true,
+		LastOutput: now.Add(-time.Second),
+		LastInput:  now,
+		UserTyping: true,
+	})
+	q.Enqueue(1, WorkerNotice{SessionID: 368, RunID: "agent-old", Slug: "opencode-task", State: "finished", Summary: "done"})
+	q.Enqueue(1, WorkerNotice{SessionID: 368, RunID: "agent-old", Slug: "opencode-task", State: "waiting", Summary: "prompt"})
+	q.Enqueue(1, WorkerNotice{SessionID: 369, RunID: "agent-keep", Slug: "other-task", State: "finished", Summary: "keep"})
+
+	q.DropSession(368)
+	pty.set(1, session.AgentActivity{
+		Running:    true,
+		HasOutput:  true,
+		LastOutput: now.Add(-time.Second),
+	})
+
+	select {
+	case got := <-pty.ch:
+		if want := "[kanban] session 369 (other-task) finished: keep"; got != want {
+			t.Fatalf("delivered %q, want %q", got, want)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("other session's notice was never delivered")
+	}
+	select {
+	case got := <-pty.ch:
+		t.Fatalf("stopped session's queued notice leaked: %q", got)
+	case <-time.After(80 * time.Millisecond):
+	}
+}
+
+func TestNoticeQueueDropsReplacedRunAndKeepsUnrequestedExit(t *testing.T) {
+	t.Run("replaced run is dropped", func(t *testing.T) {
+		pty := newFakePTY()
+		q := newNoticeQueue(pty)
+		q.quietWindow = 10 * time.Millisecond
+		q.inputQuietWindow = 10 * time.Millisecond
+		q.pollInterval = 5 * time.Millisecond
+		q.runID = func(sessionID int64) (string, bool) {
+			if sessionID == 364 {
+				return "agent-new", true
+			}
+			return "", false
+		}
+		pty.set(1, session.AgentActivity{Running: true, HasOutput: true, LastOutput: time.Now().Add(-time.Second)})
+		q.Enqueue(1, WorkerNotice{SessionID: 364, RunID: "agent-old", Slug: "switched", State: "finished", Summary: "old"})
+		select {
+		case got := <-pty.ch:
+			t.Fatalf("replaced run's notice leaked: %q", got)
+		case <-time.After(80 * time.Millisecond):
+		}
+		if got := q.Pending(1); got != 0 {
+			t.Fatalf("Pending = %d, want 0", got)
+		}
+	})
+
+	t.Run("real finish before unrequested exit is still delivered", func(t *testing.T) {
+		pty := newFakePTY()
+		q := newNoticeQueue(pty)
+		q.quietWindow = 10 * time.Millisecond
+		q.inputQuietWindow = 10 * time.Millisecond
+		q.pollInterval = 5 * time.Millisecond
+		q.runID = func(int64) (string, bool) { return "", false }
+		pty.set(1, session.AgentActivity{Running: true, HasOutput: true, LastOutput: time.Now().Add(-time.Second)})
+		q.Enqueue(1, WorkerNotice{SessionID: 363, RunID: "agent-exited", Slug: "real", State: "finished", Summary: "all tests pass"})
+		select {
+		case got := <-pty.ch:
+			if want := "[kanban] session 363 (real) finished: all tests pass"; got != want {
+				t.Fatalf("delivered %q, want %q", got, want)
+			}
+		case <-time.After(2 * time.Second):
+			t.Fatal("real finish before unrequested exit was dropped")
+		}
+	})
+}
+
+func TestNoticeQueueDropAutoReviewLeavesPlainNotice(t *testing.T) {
+	pty := newFakePTY()
+	q := newNoticeQueue(pty)
+	q.quietWindow = 10 * time.Millisecond
+	q.inputQuietWindow = 10 * time.Millisecond
+	q.pollInterval = 5 * time.Millisecond
+	now := time.Now()
+	pty.set(1, session.AgentActivity{
+		Running:    true,
+		HasOutput:  true,
+		LastOutput: now.Add(-time.Second),
+		LastInput:  now,
+		UserTyping: true,
+	})
+	q.Enqueue(1, WorkerNotice{SessionID: 369, RunID: "agent-1", Slug: "review", State: "finished (auto-review LGTM)", Summary: "ok (reviewed abc1234)"})
+	q.Enqueue(1, WorkerNotice{SessionID: 369, RunID: "agent-1", Slug: "review", State: "finished", Summary: "plain"})
+	q.DropAutoReview(369)
+	pty.set(1, session.AgentActivity{Running: true, HasOutput: true, LastOutput: now.Add(-time.Second)})
+
+	select {
+	case got := <-pty.ch:
+		if want := "[kanban] session 369 (review) finished: plain"; got != want {
+			t.Fatalf("delivered %q, want %q", got, want)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("plain notice was dropped")
+	}
+	select {
+	case got := <-pty.ch:
+		t.Fatalf("stale auto-review notice leaked: %q", got)
+	case <-time.After(80 * time.Millisecond):
+	}
+}

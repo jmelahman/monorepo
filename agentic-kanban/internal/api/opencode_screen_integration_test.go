@@ -76,7 +76,8 @@ func TestSessionScreenRendersOpenCodeTUIScreen(t *testing.T) {
 }
 
 // The finished notice's fallback summary (when the harness sends no summary)
-// must come from the rendered terminal screen too, not stripped cursor moves.
+// must come from the rendered terminal screen too, not stripped cursor moves,
+// and must skip OpenCode's version and footer status-bar lines.
 func TestSessionFinishedNoticeUsesRenderedOpenCodeLine(t *testing.T) {
 	e := newEnv(t)
 	b := e.seedBoard("OpenCode Notice")
@@ -130,7 +131,8 @@ func TestSessionFinishedNoticeUsesRenderedOpenCodeLine(t *testing.T) {
 	if len(entries) != 1 {
 		t.Fatalf("finished entries = %d (%v), want 1", len(entries), entries)
 	}
-	if got := entries[0]["text"]; got != "2.5.0" {
-		t.Fatalf("finished notice line = %v, want the last visible screen line %q", got, "2.5.0")
+	want := `┃  Ask anything… "What is the tech stack of this project?"`
+	if got := entries[0]["text"]; got != want {
+		t.Fatalf("finished notice line = %q, want the last non-status visible line %q", got, want)
 	}
 }

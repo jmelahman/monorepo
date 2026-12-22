@@ -23,6 +23,9 @@ import (
 type sessionActivityReq struct {
 	State   string `json:"state"`
 	Summary string `json:"summary,omitempty"`
+	// PTYID identifies the agent PTY ($KANBAN_PTY_ID) that sent the report so
+	// late hooks from a stopped or replaced agent run are ignored.
+	PTYID string `json:"pty_id,omitempty"`
 }
 
 type sessionActivityEvent struct {
@@ -71,6 +74,37 @@ func (h *handlers) applySessionActivity(ctx context.Context, id int64, req sessi
 	return code, err
 }
 
+// resolveActivityRunID checks req.PTYID against the running agent's marker and
+// returns (runID, false) when the report came from a stopped or replaced run.
+// See REGRESSIONS.md: "Old agent runs must not report finished after stop or switch"
+func (h *handlers) resolveActivityRunID(id int64, ptyID string) (string, bool) {
+	if h.sessions == nil {
+		return ptyID, true
+	}
+	active, running := h.sessions.AgentMarker(id)
+	if ptyID != "" && (!running || active != ptyID) {
+		return "", false
+	}
+	if ptyID != "" {
+		return ptyID, true
+	}
+	return active, true
+}
+
+func (h *handlers) cancelForActivityReport(id int64, state string) {
+	// Any explicit activity report supersedes a pending deferred finish or
+	// waiting verification; a deferred report installs a fresh one below.
+	h.cancelDeferredFinish(id)
+	h.cancelWaitingCheck(id)
+	if state != "working" {
+		return
+	}
+	h.cancelAutoReviewForWorking(id)
+	if h.director != nil {
+		h.director.DropAutoReviewNotices(id)
+	}
+}
+
 // applySessionActivityLocked applies an activity report. Caller holds
 // activityMu. It returns the ticket whose progress must be republished once
 // the lock is released, plus the HTTP status and error.
@@ -90,12 +124,17 @@ func (h *handlers) applySessionActivityLocked(ctx context.Context, id int64, req
 		// nor emit finished/waiting events or notifications for it.
 		return 0, http.StatusOK, nil
 	}
+	runID, ok := h.resolveActivityRunID(id, req.PTYID)
+	if !ok {
+		return 0, http.StatusOK, nil
+	}
 	// See REGRESSIONS.md: "agy's Stop hook fires while background tasks still run"
 	// See REGRESSIONS.md: "OpenCode can report finished during a spinner redraw"
-	var deferredHarness string
+	var deferredHarness, deferredRunID string
 	if req.State == "finished" {
-		if harnessID, busy := h.workerScreenBusy(id); busy {
+		if harnessID, busyRunID, busy := h.workerScreenBusy(id); busy {
 			deferredHarness = harnessID
+			deferredRunID = busyRunID
 			req.State = "working"
 		}
 	}
@@ -125,15 +164,9 @@ func (h *handlers) applySessionActivityLocked(ctx context.Context, id int64, req
 		}
 		return 0, http.StatusInternalServerError, err
 	}
-	// Any explicit activity report supersedes a pending deferred finish or
-	// waiting verification; a deferred report installs a fresh one below.
-	h.cancelDeferredFinish(id)
-	h.cancelWaitingCheck(id)
-	if req.State == "working" {
-		h.cancelAutoReviewForWorking(id)
-	}
+	h.cancelForActivityReport(id, req.State)
 	if deferredHarness != "" {
-		h.deferSessionFinishLocked(id, deferredHarness, req.Summary)
+		h.deferSessionFinishLocked(id, deferredHarness, deferredRunID, req.Summary)
 	}
 
 	// An eligible finished turn starts automatic peer review before the
@@ -186,9 +219,9 @@ func (h *handlers) applySessionActivityLocked(ctx context.Context, id int64, req
 		ticketID = ticket.ID
 	}
 
-	h.fireSessionActivity(ctx, sess, ticket, req, eventKind, hookEvent, summary, suppressFinished)
+	h.fireSessionActivity(ctx, sess, ticket, req, runID, eventKind, hookEvent, summary, suppressFinished)
 	if req.State == "waiting" && h.sessions != nil && h.sessions.AgentRunning(id) {
-		h.deferWaitingCheckLocked(id, req.Summary)
+		h.deferWaitingCheckLocked(id, runID, req.Summary)
 	}
 	if autoRun != nil {
 		go h.runAutoReview(autoRun)
@@ -199,7 +232,7 @@ func (h *handlers) applySessionActivityLocked(ctx context.Context, id int64, req
 // fireSessionActivity fires the board hook and queues the director notice for
 // a worker activity report, unless an automatic review suppressed the
 // intermediate finish.
-func (h *handlers) fireSessionActivity(ctx context.Context, sess *db.Session, ticket *db.Ticket, req sessionActivityReq, eventKind, hookEvent, summary string, suppress bool) {
+func (h *handlers) fireSessionActivity(ctx context.Context, sess *db.Session, ticket *db.Ticket, req sessionActivityReq, runID, eventKind, hookEvent, summary string, suppress bool) {
 	if ticket == nil || suppress {
 		return
 	}
@@ -222,6 +255,7 @@ func (h *handlers) fireSessionActivity(ctx context.Context, sess *db.Session, ti
 	}
 	h.notifyWorker(ctx, boardID, director.WorkerNotice{
 		SessionID: sess.ID,
+		RunID:     runID,
 		Slug:      ticket.Slug,
 		State:     req.State,
 		Summary:   summary,
@@ -238,6 +272,7 @@ const (
 
 type deferredFinish struct {
 	harness string
+	runID   string
 	cancel  context.CancelFunc
 	summary string
 }
@@ -245,9 +280,9 @@ type deferredFinish struct {
 // deferSessionFinishLocked records a deferred finished report and starts the
 // watcher that applies it once the session's screen settles. Caller holds
 // activityMu.
-func (h *handlers) deferSessionFinishLocked(sessionID int64, harnessID, summary string) {
+func (h *handlers) deferSessionFinishLocked(sessionID int64, harnessID, runID, summary string) {
 	ctx, cancel := context.WithCancel(context.Background())
-	d := &deferredFinish{cancel: cancel, harness: harnessID, summary: summary}
+	d := &deferredFinish{cancel: cancel, harness: harnessID, runID: runID, summary: summary}
 	h.deferredMu.Lock()
 	if h.deferredFinishes == nil {
 		h.deferredFinishes = map[int64]*deferredFinish{}
@@ -272,15 +307,45 @@ func (h *handlers) cancelDeferredFinish(sessionID int64) {
 	}
 }
 
-// cancelDeferredFinishForStop cancels a pending finish and any auto-review
-// under activityMu, so neither can land alongside the session being stopped,
-// restarted or deleted.
+// cancelDeferredFinishForStop cancels a pending finish, any auto-review, and
+// any queued director notices under activityMu, so none can land alongside the
+// session being stopped, restarted, switched or deleted.
+// See REGRESSIONS.md: "Old agent runs must not report finished after stop or switch"
 func (h *handlers) cancelDeferredFinishForStop(sessionID int64) {
 	h.activityMu.Lock()
 	defer h.activityMu.Unlock()
 	h.cancelDeferredFinish(sessionID)
 	h.cancelWaitingCheck(sessionID)
 	h.cancelAutoReview(sessionID, true)
+	if h.director != nil {
+		h.director.DropWorkerNotices(sessionID)
+	}
+}
+
+// cancelDeferredFinishForNewRun drops deferred finishes, waiting checks,
+// auto-reviews, and queued notices that do not belong to the newly started
+// agent run.
+func (h *handlers) cancelDeferredFinishForNewRun(sessionID int64, newRunID string) {
+	h.activityMu.Lock()
+	defer h.activityMu.Unlock()
+	h.cancelDeferredFinish(sessionID)
+	h.cancelWaitingCheck(sessionID)
+	h.cancelAutoReview(sessionID, true)
+	if h.director != nil {
+		h.director.DropStaleWorkerNotices(sessionID, newRunID)
+	}
+}
+
+// cancelReviewForNewTurn cancels any in-flight or settled auto-review and drops
+// queued auto-review notices when a new turn (such as review feedback) is sent
+// to an already-running worker.
+func (h *handlers) cancelReviewForNewTurn(sessionID int64) {
+	h.activityMu.Lock()
+	defer h.activityMu.Unlock()
+	h.cancelAutoReview(sessionID, true)
+	if h.director != nil {
+		h.director.DropAutoReviewNotices(sessionID)
+	}
 }
 
 // waitingSettleChecks is how many consecutive polls an OpenCode worker
@@ -290,6 +355,7 @@ func (h *handlers) cancelDeferredFinishForStop(sessionID int64) {
 const waitingSettleChecks = 3
 
 type waitingCheck struct {
+	runID   string
 	cancel  context.CancelFunc
 	summary string
 }
@@ -300,9 +366,9 @@ type waitingCheck struct {
 // dialog; once that settles, the missed finished transition runs auto-review
 // and moves the ticket. Caller holds activityMu.
 // See REGRESSIONS.md: "OpenCode completion footer misread as a permission wait"
-func (h *handlers) deferWaitingCheckLocked(sessionID int64, summary string) {
+func (h *handlers) deferWaitingCheckLocked(sessionID int64, runID, summary string) {
 	ctx, cancel := context.WithCancel(context.Background())
-	w := &waitingCheck{cancel: cancel, summary: summary}
+	w := &waitingCheck{runID: runID, cancel: cancel, summary: summary}
 	h.waitingMu.Lock()
 	if h.waitingChecks == nil {
 		h.waitingChecks = map[int64]*waitingCheck{}
@@ -363,7 +429,8 @@ func (h *handlers) watchWaitingIdle(ctx context.Context, sessionID int64, w *wai
 			return
 		}
 		sess, err := h.store.GetSession(ctx, sessionID)
-		if err != nil || sess.Status != db.SessionStatusAwaitingPerm || !h.sessions.AgentRunning(sessionID) {
+		activeRunID, running := h.sessions.AgentMarker(sessionID)
+		if err != nil || sess.Status != db.SessionStatusAwaitingPerm || !running || (w.runID != "" && activeRunID != w.runID) {
 			h.clearWaitingCheck(sessionID, w)
 			h.activityMu.Unlock()
 			return
@@ -384,6 +451,7 @@ func (h *handlers) watchWaitingIdle(ctx context.Context, sessionID int64, w *wai
 			ticketID, _, err = h.applySessionActivityLocked(context.Background(), sessionID, sessionActivityReq{
 				State:   "finished",
 				Summary: w.summary,
+				PTYID:   w.runID,
 			})
 			h.activityMu.Unlock()
 			if err != nil {
@@ -450,10 +518,10 @@ func (h *handlers) watchDeferredFinish(ctx context.Context, sessionID int64, d *
 			h.activityMu.Unlock()
 			return
 		}
-		harnessID, busy := h.workerScreenBusy(sessionID)
-		if harnessID != d.harness {
+		harnessID, runID, busy := h.workerScreenBusy(sessionID)
+		if harnessID != d.harness || (d.runID != "" && runID != d.runID) {
 			// The agent exited, crashed, or was replaced: don't treat a
-			// missing screen as settled and emit a false finished.
+			// missing or replacement screen as settled and emit a false finished.
 			h.clearDeferredFinish(sessionID, d)
 			h.activityMu.Unlock()
 			return
@@ -476,6 +544,7 @@ func (h *handlers) watchDeferredFinish(ctx context.Context, sessionID int64, d *
 		ticketID, _, err = h.applySessionActivityLocked(context.Background(), sessionID, sessionActivityReq{
 			State:   "finished",
 			Summary: d.summary,
+			PTYID:   d.runID,
 		})
 		h.activityMu.Unlock()
 		if err != nil {
@@ -488,32 +557,34 @@ func (h *handlers) watchDeferredFinish(ctx context.Context, sessionID int64, d *
 	}
 }
 
-// workerScreenBusy returns the harness alongside its busy signal so a
-// deferred finish can't land after the agent exits or switches harnesses.
-func (h *handlers) workerScreenBusy(sessionID int64) (string, bool) {
+// workerScreenBusy returns the harness and run marker alongside its busy
+// signal so a deferred finish can't land after the agent exits, restarts or
+// switches harnesses.
+func (h *handlers) workerScreenBusy(sessionID int64) (string, string, bool) {
 	if h.sessions == nil {
-		return "", false
+		return "", "", false
 	}
 	harnessID, running := h.sessions.AgentHarness(sessionID)
 	if !running || (harnessID != "agy" && harnessID != "opencode") {
-		return "", false
+		return "", "", false
 	}
+	runID, _ := h.sessions.AgentMarker(sessionID)
 	raw, cols, rows, err := h.sessions.AgentScreenSize(sessionID)
 	if err != nil {
-		return "", false
+		return "", "", false
 	}
 	if harnessID == "agy" {
-		return harnessID, session.AgyBackgroundTasksRunning(raw)
+		return harnessID, runID, session.AgyBackgroundTasksRunning(raw)
 	}
-	return harnessID, session.OpenCodeScreenBusy(raw, int(cols), int(rows))
+	return harnessID, runID, session.OpenCodeScreenBusy(raw, int(cols), int(rows))
 }
 
 // sessionSummaryLine returns a single-line summary of the worker's latest
 // output: the caller-provided summary if present, else the last assistant
-// line from a Claude transcript, else the last non-empty line on the
-// worker's PTY screen.
+// line from a Claude transcript, else the last visible line on the worker's
+// PTY screen that is not a spinner or status-bar line.
 func (h *handlers) sessionSummaryLine(ctx context.Context, sess *db.Session, explicit string) string {
-	if line := lastNonEmptyLine(explicit); line != "" {
+	if line := lastSummaryLine(explicit); line != "" {
 		return line
 	}
 	if sess.ClaudeSessionID != "" {
@@ -522,7 +593,7 @@ func (h *handlers) sessionSummaryLine(ctx context.Context, sess *db.Session, exp
 			if turns, err := harness.ClaudeTail(path, 2); err == nil {
 				for _, turn := range slices.Backward(turns) {
 					if turn.Role == "assistant" {
-						if line := lastNonEmptyLine(turn.Text); line != "" {
+						if line := lastSummaryLine(turn.Text); line != "" {
 							return line
 						}
 					}
@@ -532,7 +603,7 @@ func (h *handlers) sessionSummaryLine(ctx context.Context, sess *db.Session, exp
 	}
 	if h.sessions != nil {
 		if raw, cols, rows, err := h.sessions.AgentScreenSize(sess.ID); err == nil {
-			if line := lastNonEmptyLine(vtscreen.Render(raw, int(cols), int(rows))); line != "" {
+			if line := lastSummaryLine(vtscreen.Render(raw, int(cols), int(rows))); line != "" {
 				return line
 			}
 		}
@@ -540,12 +611,14 @@ func (h *handlers) sessionSummaryLine(ctx context.Context, sess *db.Session, exp
 	return ""
 }
 
-func lastNonEmptyLine(s string) string {
+func lastSummaryLine(s string) string {
 	lines := strings.Split(strings.ReplaceAll(s, "\r\n", "\n"), "\n")
 	for _, line := range slices.Backward(lines) {
-		if trimmed := strings.TrimSpace(line); trimmed != "" {
-			return trimmed
+		trimmed := strings.TrimSpace(line)
+		if trimmed == "" || session.IsSpinnerOrStatusLine(trimmed) {
+			continue
 		}
+		return trimmed
 	}
 	return ""
 }

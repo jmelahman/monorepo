@@ -35,6 +35,35 @@ func autoReviewStats(run *autoReviewRun) string {
 	return fmt.Sprintf("[reviewer %s%s, prompt %d bytes, diff %d lines]", d, attempts, run.promptBytes, run.diffLines)
 }
 
+const maxAutoReviewNoticeSummaryRunes = 160
+
+func shortCommit(head string) string {
+	head = strings.TrimSpace(head)
+	if len(head) > 7 {
+		return head[:7]
+	}
+	return head
+}
+
+// withReviewedCommit appends the reviewed short commit SHA while keeping the
+// full notice summary within the director queue's rune cap so the commit is
+// never truncated off.
+func withReviewedCommit(summary, head string) string {
+	short := shortCommit(head)
+	if short == "" {
+		return truncateRunes(summary, maxAutoReviewNoticeSummaryRunes)
+	}
+	suffix := " (reviewed " + short + ")"
+	limit := maxAutoReviewNoticeSummaryRunes - len([]rune(suffix))
+	if summary == "" {
+		return "reviewed " + short
+	}
+	if limit <= 0 {
+		return "reviewed " + short
+	}
+	return truncateRunes(summary, limit) + suffix
+}
+
 func autoReviewLGTMOutcome(run *autoReviewRun, detail string) autoReviewOutcome {
 	detail = compactOneLine(detail, 0)
 	note := fmt.Sprintf("Auto-review (round %d): LGTM", run.round)
@@ -43,13 +72,13 @@ func autoReviewLGTMOutcome(run *autoReviewRun, detail string) autoReviewOutcome 
 	if detail != "" {
 		note += " — " + truncateRunes(detail, 400)
 		feed += " — " + truncateRunes(detail, 160)
-		summary = truncateRunes(detail, 160)
+		summary = detail
 	}
 	return autoReviewOutcome{
 		noteText:      note,
 		feedSummary:   feed,
 		noticeState:   "finished (auto-review LGTM)",
-		noticeSummary: summary,
+		noticeSummary: withReviewedCommit(summary, run.head),
 	}
 }
 
@@ -73,7 +102,7 @@ func autoReviewChangesOutcome(run *autoReviewRun, detail string) autoReviewOutco
 		noteText:      note,
 		feedSummary:   fmt.Sprintf("Auto-review needs attention after %d rounds: %s", run.round, plain),
 		noticeState:   state,
-		noticeSummary: plain,
+		noticeSummary: withReviewedCommit(plain, run.head),
 	}
 }
 
@@ -92,7 +121,7 @@ func autoReviewErrorOutcome(run *autoReviewRun, msg string) autoReviewOutcome {
 		noteText:      note,
 		feedSummary:   fmt.Sprintf("Auto-review needs attention after %d rounds: %s", run.round, plain),
 		noticeState:   state,
-		noticeSummary: plain,
+		noticeSummary: withReviewedCommit(plain, run.head),
 	}
 }
 
@@ -113,6 +142,18 @@ func (h *handlers) finishAutoReviewLocked(run *autoReviewRun, out autoReviewOutc
 	if st == nil || st.active != run {
 		h.reviewMu.Unlock()
 		return ticketProgressUpdate{}
+	}
+	if h.sessions != nil && run.runID != "" {
+		if active, running := h.sessions.AgentMarker(run.sessionID); running && active != run.runID {
+			st.active = nil
+			delete(h.autoReviews, run.sessionID)
+			liveRounds := h.liveAutoReviewSnapshotsLocked()
+			h.reviewMu.Unlock()
+			if run.cancel != nil {
+				run.cancel()
+			}
+			return ticketProgressUpdate{ticketID: run.ticketID, liveReviews: liveRounds, hasSnapshot: true}
+		}
 	}
 	st.active = nil
 	st.awaitingFix = false
@@ -150,6 +191,7 @@ func (h *handlers) finishAutoReviewLocked(run *autoReviewRun, out autoReviewOutc
 	}
 	h.notifyWorker(ctx, run.boardID, director.WorkerNotice{
 		SessionID: run.sessionID,
+		RunID:     run.runID,
 		Slug:      run.slug,
 		State:     out.noticeState,
 		Summary:   out.noticeSummary,

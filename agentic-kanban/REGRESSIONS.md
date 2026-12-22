@@ -1621,3 +1621,27 @@ just its name.
   status stays `working`; whether it ended is read from the screen.
 - Pasting into a dialog answers it too: after the interrupt the screen is
   checked again before the message is typed.
+
+### Old agent runs must not report finished after stop or switch
+
+- Stopping a worker (`POST /api/sessions/{id}/stop`) and immediately starting
+  another harness on the same session ID used to let the old agent's queued
+  notice, deferred finish, waiting check, late hook, or in-flight auto-review
+  report the old run as finished minutes later (sessions 363, 364, 368, 369,
+  Dec 2026).
+- Every activity hook and plugin should include `pty_id` (`$KANBAN_PTY_ID`),
+  and notices, deferred finishes, waiting checks, and auto-review runs carry
+  the agent PTY's marker as `RunID`. Explicit stop, restart, harness/model
+  switch, archive, delete, and done call `DropWorkerNotices(sessionID)` under
+  `activityMu`; starting a new agent drops stale run notices; `noticeQueue`
+  also drops any queued notice whose `RunID` differs from the session's active
+  running agent. A session with no running agent keeps its queued notice so a
+  real finish just before an unrequested exit is still delivered.
+- Auto-review notices include `(reviewed <short-sha>)` (truncating the detail
+  first so the SHA survives the 160-rune cap), and starting a new turn via
+  `working` or `POST /api/boards/{id}/run` cancels an active review and drops
+  queued auto-review notices for that session.
+- Never use a spinner, progress bar (including OpenCode's `⬝⬝⬝⬝⬝⬝⬝⬝ 80 1`),
+  box border, version badge, or TUI status/footer line as a notice summary;
+  `session.IsSpinnerOrStatusLine` filters them and `OpenCodeBusyLine` treats
+  OpenCode's progress-bar line as busy.

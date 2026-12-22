@@ -102,7 +102,7 @@ func (b *sessionPTY) watchCodexRolloutWithTiming(notify ActivityNotifier, record
 		b.mu.Lock()
 		closed := b.closed
 		b.mu.Unlock()
-		if closed {
+		if closed || (b.set != nil && !b.set.isCurrent(b)) {
 			return
 		}
 		discovered := path != ""

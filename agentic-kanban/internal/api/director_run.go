@@ -127,31 +127,7 @@ func (h *handlers) runTicket(w http.ResponseWriter, r *http.Request) {
 	h.autoMoveToDoing(ctx, t.ID, doingFromAnyOpen)
 	dispatchedAt := time.Now().UTC().Truncate(time.Second)
 	resp := runTicketResp{Session: sess}
-	if active, running := h.sessions.AgentHarness(sess.ID); running {
-		want = active
-		err = h.sessions.SendAgent(sess.ID, req.Prompt)
-	} else {
-		var harnessID string
-		var cmd []string
-		harnessID, cmd, err = h.agentCommand(ctx, sess)
-		if err == nil {
-			want = harnessID
-			// On the command line when the harness takes it there, else typed
-			// in once the agent is ready (SendAgent waits for its ReadyMarker).
-			var inArgv bool
-			hn := harness.Get(harnessID)
-			cmd, prompt := hn.WorkerStart(cmd, req.Prompt)
-			cmd, inArgv = hn.CommandWithPrompt(cmd, prompt)
-			resp.Started, err = h.sessions.StartAgent(ctx, sess, harnessID, cmd, sess.WorkspaceDir())
-			// Started false: another request started the agent first, without
-			// it, and already carries the standing instruction or never will.
-			if err == nil && !resp.Started {
-				err = h.sessions.SendAgent(sess.ID, req.Prompt)
-			} else if err == nil && !inArgv {
-				err = h.sessions.SendAgent(sess.ID, prompt)
-			}
-		}
-	}
+	want, resp.Started, err = h.dispatchTicketAgent(ctx, sess, want, req.Prompt)
 	if err != nil {
 		h.httpError(w, err, runSendStatus(err))
 		return
@@ -159,6 +135,47 @@ func (h *handlers) runTicket(w http.ResponseWriter, r *http.Request) {
 	h.recordWorkerDispatch(b, t, want, dispatchedAt)
 	h.director.RecordWorkerStart(b.ID, time.Now())
 	writeJSON(w, 200, resp)
+}
+
+// dispatchTicketAgent sends prompt to an already-running worker agent (marking
+// any prior auto-review stale) or starts a fresh agent run on sess.
+func (h *handlers) dispatchTicketAgent(ctx context.Context, sess *db.Session, want, prompt string) (string, bool, error) {
+	if active, running := h.sessions.AgentHarness(sess.ID); running {
+		if err := h.sessions.SendAgent(sess.ID, prompt); err != nil {
+			return active, false, err
+		}
+		h.cancelReviewForNewTurn(sess.ID)
+		return active, false, nil
+	}
+	harnessID, cmd, err := h.agentCommand(ctx, sess)
+	if err != nil {
+		return want, false, err
+	}
+	want = harnessID
+	// On the command line when the harness takes it there, else typed in once
+	// the agent is ready (SendAgent waits for its ReadyMarker).
+	hn := harness.Get(harnessID)
+	cmd, startPrompt := hn.WorkerStart(cmd, prompt)
+	cmd, inArgv := hn.CommandWithPrompt(cmd, startPrompt)
+	started, err := h.sessions.StartAgent(ctx, sess, harnessID, cmd, sess.WorkspaceDir())
+	if err != nil {
+		return want, false, err
+	}
+	if started {
+		newRunID, _ := h.sessions.AgentMarker(sess.ID)
+		h.cancelDeferredFinishForNewRun(sess.ID, newRunID)
+		if !inArgv {
+			return want, true, h.sessions.SendAgent(sess.ID, startPrompt)
+		}
+		return want, true, nil
+	}
+	// Started false: another request started the agent first, without the
+	// prompt, and already carries the standing instruction or never will.
+	if err := h.sessions.SendAgent(sess.ID, prompt); err != nil {
+		return want, false, err
+	}
+	h.cancelReviewForNewTurn(sess.ID)
+	return want, false, nil
 }
 
 // runBoard loads the board a run request targets, naming an unknown board and

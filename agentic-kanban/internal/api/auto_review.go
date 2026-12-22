@@ -32,6 +32,7 @@ type autoReviewState struct {
 // autoReviewRun is one round of automatic peer review.
 type autoReviewRun struct {
 	sessionID int64
+	runID     string
 	ticketID  int64
 	boardID   int64
 	slug      string
@@ -140,6 +141,7 @@ func (h *handlers) beginAutoReviewLocked(ctx context.Context, sess *db.Session) 
 		return nil, false
 	}
 	head := sessionBranchHead(ctx, b, sess)
+	runID, _ := h.sessions.AgentMarker(sess.ID)
 
 	h.reviewMu.Lock()
 	defer h.reviewMu.Unlock()
@@ -185,6 +187,7 @@ func (h *handlers) beginAutoReviewLocked(ctx context.Context, sess *db.Session) 
 	runCtx, cancel := context.WithCancel(context.Background())
 	run := &autoReviewRun{
 		sessionID: sess.ID,
+		runID:     runID,
 		ticketID:  ticket.ID,
 		boardID:   b.ID,
 		slug:      ticket.Slug,
