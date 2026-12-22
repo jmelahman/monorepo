@@ -15,6 +15,7 @@ Root bone sit on the ground under the bottom bracket, like the bike's "Bike" emp
 """
 
 import copy
+import importlib
 import itertools
 import math
 import os
@@ -892,8 +893,8 @@ def fit_chamois(rider, fits):
     # Share compression across adjacent fabric. This avoids a sharp ridge where
     # the saddle nose sweeps sideways past the pad on alternate downstrokes.
     dist = np.linalg.norm(rest[sel, None, :] - rest[None, sel, :], axis=2)
-    kernel = ridge(dist, 0.010)
-    lift = 0.8 * lift + 0.2 * (kernel @ lift) / kernel.sum(1, keepdims=True)
+    kernel = ridge(dist, 0.020)
+    lift = 0.3 * lift + 0.7 * (kernel @ lift) / kernel.sum(1, keepdims=True)
     # Fade out before the pad edge; never move the free-swinging inner thigh.
     lift *= (1 - smoothstep(0.040, 0.065, np.abs(rest[sel, 1])))[:, None]
     rest[sel] += lift
@@ -906,18 +907,85 @@ def fit_chamois(rider, fits):
     )
 
 
-def tailoring():
+def sibling(name):
+    """A module from this folder, which Blender does not put on the path."""
     if HERE not in sys.path:
         sys.path.insert(0, HERE)
-    import polish_rider_textures
+    return importlib.import_module(name)
 
-    return polish_rider_textures
+
+def tailoring():
+    return sibling("polish_rider_textures")
+
+
+SHORTS_EDGE = 0.012  # m: longer edges in the shorts are split, or the thighs show facets
+
+
+def refine_shorts(rider):
+    """Split the long edges of the shorts and the jersey's hem: MPFB's are about 23 mm."""
+    mesh = rider.mesh
+    bmap = BodyMap(rider)
+    sel = np.isin(bmap.vertex_labels(), (JERSEY_L, ACCENT_L, SHORTS_L)) & (bmap.arm < 0.01)
+    sel &= group_mask(mesh, "body") & (bmap.co[:, 2] < bmap.hip_z + 0.16)
+    bm = bmesh.new()
+    bm.from_mesh(mesh.data)
+    edges = [
+        e
+        for e in bm.edges
+        if sel[e.verts[0].index] and sel[e.verts[1].index] and e.calc_length() > SHORTS_EDGE
+    ]
+    bmesh.ops.subdivide_edges(bm, edges=edges, cuts=1, use_grid_fill=True)
+    bm.to_mesh(mesh.data)
+    bm.free()
+    mesh.data.update()
+    log(f"shorts: {len(edges)} long edges split")
+
+
+def bend_hips(rider, fits):
+    """Shape and weight the shorts for the whole stroke (shape_hips.py), from the skin as it
+    was before the drape. Runs after the fit, which it leaves alone."""
+    mesh, rig = rider.mesh, rider.rig
+    names = [b.name for b in rig.data.bones]
+    mats = []
+    for effort, step in HIP_FRAMES.items():
+        for k in range(0, FRAMES, step):
+            rider.pose(k, dict(fits[effort], rock=EFFORTS[effort][1]))
+            mats.append([np.array(rider.pose_mat(n)) for n in names])
+    bmap = BodyMap(rider)
+    cloth = np.isin(bmap.vertex_labels(), (JERSEY_L, ACCENT_L, SHORTS_L))
+    cloth &= group_mask(mesh, "body") & (bmap.arm < 0.01)
+    W = vertex_weights(mesh, names)
+    W /= np.maximum(W.sum(1, keepdims=True), 1e-9)
+    mesh.data.calc_loop_triangles()
+    tri = np.array([t.vertices[:] for t in mesh.data.loop_triangles])
+    co, W2, error = sibling("shape_hips").shape_hips(
+        bmap.co,
+        W,
+        tri,
+        names,
+        np.array([b.head_local for b in rig.data.bones]),
+        np.array([b.tail_local for b in rig.data.bones]),
+        np.array(mats),
+        cloth.astype(float),
+        base=mesh_co(mesh, world=False),
+    )
+    set_vertex_weights(mesh, names, W2, np.where(np.abs(W2 - W).max(1) > 1e-5)[0])
+    mesh.data.vertices.foreach_set("co", co.ravel())
+    mesh.data.update()
+    bpy.context.view_layer.update()
+    log(f"hips: within {1000 * error:.0f} mm of the draped shape at every pedalling frame")
+
+
+# the frames whose shape the hips are solved for: every Nth of each effort
+HIP_FRAMES = {"Pedal": 6, "Pedal_Easy": 15, "Pedal_Hard": 15}
 
 
 def finish_body(rider, fits):
     """The body's last shaping, once the fit is solved (it needs the riding pose)."""
     tailoring().smooth_calves(rider.mesh, rider.rig)
     drape_kit(rider, fits[DEFAULT_EFFORT])
+    refine_shorts(rider)  # after the drape, which smooths by a number of edges
+    bend_hips(rider, fits)
     fit_chamois(rider, fits)
 
 

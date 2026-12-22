@@ -164,6 +164,16 @@ The body is MPFB 2's base human, built with these settings:
     bridge the spine's furrow, the shoulder blades and the armpits. The legs are left alone.
     The kit is painted from where the skin was before the drape, so its hems stay straight.
     Three rear pockets bow up to 8 mm off the back, tapering to the sewn edges.
+  - `refine_shorts` splits the shorts' long edges (MPFB's are about 23 mm) to 12 mm, which adds
+    about 5,000 triangles, so the hips curve instead of showing facets.
+  - `bend_hips` (`shape_hips.py`) shapes the hips for the whole stroke. The body rests standing,
+    and pedalling bends the hips 60 to 120° from there, where linear skinning alone pinches a
+    notch round the joint and breaks the thigh from the hip. It spreads the pelvis-to-thigh
+    weights over a wide band, carries the shorts round the joint on an arc in 18 frames of the
+    three efforts and drapes them there as cloth, then solves the one rest shape that linear
+    skinning brings closest to all of them. The same frames with the hips 25° and 50° straighter
+    count for a quarter each, so a standing rider's shorts stay clean too. The bones, the fit
+    and the takes don't change, and nothing runs in the game for it.
   - `fit_chamois` samples the real saddle every five frames in all three efforts. It maps
     vertical pressure back into the rest mesh, blending across the pad and fading out
     before the thighs. The 3 mm compression is a fit target, not a per-frame guarantee.
