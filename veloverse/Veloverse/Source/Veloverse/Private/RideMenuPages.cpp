@@ -442,15 +442,17 @@ void URideMenu::PaintStart(FPaintContext& C) const
 	}
 
 	// What riding is working towards: the goals (RideGoals.h), each with where the rider stands.
-	// They sit under the menu, where a look lands while choosing a ride.
-	if (Pawn && GoalViews.Num() > 0)
+	// They sit under the menu, where a look lands while choosing a ride. Tightened slightly so the
+	// panel clears Quit (y=856) above and leaves 30 px above the bottom edge (1080).
+	const bool bShowGoals = Pawn && GoalViews.Num() > 0;
+	if (bShowGoals)
 	{
-		const float Gx = 120.f, Gw = 560.f, Gy0 = 872.f, RowH = 38.f;
-		const float PanelH = 44.f + GoalViews.Num() * RowH + 6.f;
+		const float Gx = 120.f, Gw = 560.f, Gy0 = 868.f, RowH = 34.f;
+		const float PanelH = 38.f + GoalViews.Num() * RowH + 8.f;
 		P.Round(Gx, Gy0, Gw, PanelH, 14.f, WithAlpha(Night, 0.45f));
 		P.Border(Gx, Gy0, Gw, PanelH, 14.f, InkA(0.1f));
-		Label(P, Gx + 24.f, Gy0 + 26.f, TEXT("Goals"));
-		float Gy = Gy0 + 44.f;
+		Label(P, Gx + 24.f, Gy0 + 23.f, TEXT("Goals"));
+		float Gy = Gy0 + 38.f;
 		for (const FGoalView& G : GoalViews)
 		{
 			const float Fraction = FMath::Clamp(G.bComplete ? 1.f : G.Fraction, 0.f, 1.f);
@@ -459,13 +461,13 @@ void URideMenu::PaintStart(FPaintContext& C) const
 			{
 				P.Icon(Icons::Check, Gx + 24.f, Gy + 3.f, 16.f, C.Accent);
 			}
-			P.Text(Tx, Mid(Gy + 14.f, 15.f), P.Fit(G.Title, P.Font("Medium", 15.f), 330.f), P.Font("Medium", 15.f),
+			P.Text(Tx, Mid(Gy + 13.f, 15.f), P.Fit(G.Title, P.Font("Medium", 15.f), 330.f), P.Font("Medium", 15.f),
 			       G.bComplete ? C.Accent : Ink);
-			P.Text(Gx + Gw - 24.f, Mid(Gy + 14.f, 13.f),
+			P.Text(Gx + Gw - 24.f, Mid(Gy + 13.f, 13.f),
 			       G.bComplete ? FString::Printf(TEXT("%s kit unlocked"), *G.Reward) : G.Line,
 			       P.Font("Medium", 13.f), G.bComplete ? C.Accent : Muted, EAlign::Right);
-			P.Round(Gx + 24.f, Gy + 23.f, Gw - 48.f, 3.f, 1.5f, InkA(0.14f));
-			P.Round(Gx + 24.f, Gy + 23.f, FMath::Max((Gw - 48.f) * Fraction, 6.f), 3.f, 1.5f,
+			P.Round(Gx + 24.f, Gy + 22.f, Gw - 48.f, 3.f, 1.5f, InkA(0.14f));
+			P.Round(Gx + 24.f, Gy + 22.f, FMath::Max((Gw - 48.f) * Fraction, 6.f), 3.f, 1.5f,
 			        G.bComplete ? C.Accent : WithAlpha(C.Accent, 0.55f));
 			Gy += RowH;
 		}
@@ -504,11 +506,13 @@ void URideMenu::PaintStart(FPaintContext& C) const
 			M->Show(ERideMenuPage::Summary);
 		};
 	}
+	// Sit beside the goals panel when shown so the version and upgrade button never overlap it.
+	const float VerX = bShowGoals ? 708.f : 120.f;
 	const FString VerLabel = TEXT("Veloverse ") + Version;
-	P.Text(120.f, 1040.f, VerLabel, P.Font("Medium", 14.f), WithAlpha(Muted, 0.7f));
+	P.Text(VerX, 1040.f, VerLabel, P.Font("Medium", 14.f), WithAlpha(Muted, 0.7f));
 	if (Updater.HasUpdate())
 	{
-		const float VerRight = 120.f + P.Width(VerLabel, P.Font("Medium", 14.f)) + 20.f;
+		const float VerRight = VerX + P.Width(VerLabel, P.Font("Medium", 14.f)) + 20.f;
 		const FString UpLabel = FString::Printf(TEXT("Upgrade to v%s & Restart"), *Updater.GetLatestVersion());
 		const float UpW = C.ButtonWidth(UpLabel, 14.f, true, 16.f);
 		C.Button(TEXT("start_upgrade"), VerRight, 1018.f, UpW, 34.f, UpLabel, EButton::Primary,
@@ -2913,20 +2917,9 @@ void URideMenu::PaintReview(FPaintContext& C) const
 	if (Review.bJustRidden && Review.Goals.Num() > 0)
 	{
 		const int32 LevelNotes = Review.Unlocks.Num() - Review.GoalsFinished.Num();
-		const float By = 176.f + FtpBannerShift - ScrollY;
-		const float Bh = 26.f + 22.f + FMath::Max(LevelNotes, 0) * 24.f + Review.GoalsFinished.Num() * 24.f +
-		                 Review.Goals.Num() * 25.f + 10.f;
-		P.Round(X0, By, DetailW, Bh, 12.f, WithAlpha(C.Accent, 0.12f));
-		P.Border(X0, By, DetailW, Bh, 12.f, WithAlpha(C.Accent, 0.4f));
-		float LineY = By + 42.f;
-		Label(P, X0 + 20.f, By + 26.f, TEXT("Goals"));
-		if (Review.LevelAfter > Review.LevelBefore)
-		{
-			P.Text(X0 + DetailW - 20.f, Mid(By + 26.f, 15.f), FString::Printf(TEXT("Level %d"), Review.LevelAfter),
-			       P.Font("Bold", 15.f), C.Accent, EAlign::Right);
-		}
-		// The unlock lines: a bike or colourway the ride's XP reached, then the goals it finished,
-		// each naming what it opened. The button tries the first of them on, straight away.
+		const int32 UnlockLines = FMath::Max(LevelNotes, 0) + Review.GoalsFinished.Num();
+		// Pick the reward "Try it on" equips before sizing the card so a single unlock still
+		// leaves room for the 40 px button below the header and above the first goal row.
 		int32 TryNote = INDEX_NONE;
 		for (int32 I = 0; I < Review.Unlocks.Num(); ++I)
 		{
@@ -2940,11 +2933,25 @@ void URideMenu::PaintReview(FPaintContext& C) const
 		{
 			TryNote = 0;
 		}
+		const float UnlockH = FMath::Max(UnlockLines * 24.f, TryNote != INDEX_NONE ? 52.f : 0.f);
+		const float By = 176.f + FtpBannerShift - ScrollY;
+		const float Bh = 42.f + UnlockH + Review.Goals.Num() * 25.f + 10.f;
+		P.Round(X0, By, DetailW, Bh, 12.f, WithAlpha(C.Accent, 0.12f));
+		P.Border(X0, By, DetailW, Bh, 12.f, WithAlpha(C.Accent, 0.4f));
+		float LineY = By + 42.f;
+		Label(P, X0 + 20.f, By + 26.f, TEXT("Goals"));
+		if (Review.LevelAfter > Review.LevelBefore)
+		{
+			P.Text(X0 + DetailW - 20.f, Mid(By + 26.f, 15.f), FString::Printf(TEXT("Level %d"), Review.LevelAfter),
+			       P.Font("Bold", 15.f), C.Accent, EAlign::Right);
+		}
+		// The unlock lines: a bike or colourway the ride's XP reached, then the goals it finished,
+		// each naming what it opened. The button tries the first of them on, straight away.
 		if (TryNote != INDEX_NONE)
 		{
 			const FReview::FRewardNote& Note = Review.Unlocks[TryNote];
 			const float Bw = C.ButtonWidth(TEXT("Try it on"), 15.f, true, 18.f);
-			C.Button(TEXT("rev_try_on"), X0 + DetailW - Bw - 14.f, LineY - 15.f, Bw, 40.f, TEXT("Try it on"),
+			C.Button(TEXT("rev_try_on"), X0 + DetailW - Bw - 14.f, LineY - 8.f, Bw, 40.f, TEXT("Try it on"),
 			         EButton::Primary,
 			         [M, Note]
 			         {
@@ -2961,7 +2968,7 @@ void URideMenu::PaintReview(FPaintContext& C) const
 						              Part <= static_cast<int32>(Veloverse::Kit::Shoes); ++Part)
 						         {
 							         Changed.Kit[Part] = Veloverse::Kit::KitSwatchIndex(Part, Note.KitIndex);
-							         }
+						         }
 					         }
 					         R->SetProfile(Changed);
 					         M->SetIoStatus(FString::Printf(TEXT("You're on the %s now"), *Note.Name));
@@ -2992,6 +2999,8 @@ void URideMenu::PaintReview(FPaintContext& C) const
 			       P.Font("Medium", 15.f), Ink);
 			LineY += 24.f;
 		}
+		// Keep goal rows clear of the "Try it on" button when only one unlock line was drawn.
+		LineY = By + 42.f + UnlockH;
 		// Where the rider stands now, goal by goal: a line and a bar each.
 		for (const FGoalView& G : Review.Goals)
 		{
