@@ -3,6 +3,15 @@
 How things work and the tips that save time. `AGENTS.md` has the goal and the rules, and wins
 where the two differ. The old plans are in `.ai/archive/`, for history only.
 
+## Ride profiling
+
+- In a worker, UnrealEditor -game writes CSV captures under its temporary Epic home, not the
+  project's Saved directory. Set `OC_RIDE_CSV` to an absolute scratch filename with
+  `-csvCaptureFrames=N -ExitAfterCsvProfiling` so `ride_test.sh` saves it before cleanup.
+- `scripts/grass_qa.sh before bench cliffs moor greenwood harbor sunset` builds the current
+  checkout, then captures separate uncapped traces and fixed-step clips. The grass log counts
+  populated HISM trees; GPUSceneInstanceCount in the CSV includes the rest of the scene too.
+
 ## The look and `oc.py look`
 
 - `look` sets parameters without a rebuild, then takes stills. Always pass `--shots`. Its flags:

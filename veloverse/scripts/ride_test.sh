@@ -54,5 +54,16 @@ timeout "${OC_TIMEOUT:-900}" env "${config_env[@]}" UE_LocalDataCachePath="$ddc"
 	"${ride[@]}" "${@:4}" \
 	>ride_test.log 2>&1 </dev/null
 echo "exit $?"
+# Editor CSV captures live under the disposable Epic home in worker jobs. Save
+# only this run's profile before cleanup, including on engine version changes.
+if [ -n "${OC_RIDE_CSV:-}" ]; then
+	profile=$(sed -n 's/^.*Writing CSV to file : //p' ride_test.log | tail -1)
+	[ -n "$profile" ] || {
+		echo "No CSV capture in ride_test.log" >&2
+		exit 1
+	}
+	[[ $profile == /* ]] || profile=$UE/$profile
+	cp -- "$profile" "$OC_RIDE_CSV" || exit 1
+fi
 grep -a -E "RIDE |Error|Fatal" ride_test.log | grep -v "LogPython" | cut -c30- | tail -30
 ls "$OUT"

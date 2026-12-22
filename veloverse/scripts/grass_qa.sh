@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Inside a vv Unreal job, after build_editor.sh:
+# Inside a vv Unreal job, build this checkout before each batch:
 # scripts/grass_qa.sh before bench cliffs moor greenwood harbor sunset
 # Repeat with "after". Only bench runs uncapped; PNG readback distorts frame time.
 set -euo pipefail
@@ -7,7 +7,7 @@ tag=${1:?expected a run tag}
 shift
 out=$(python3 scripts/scratch.py path grass_qa "$tag")
 export OC_MAP=/Game/World/L_World OC_TIMEOUT=300
-csv=/workspace/ue/Veloverse/Saved/Profiling/CSV
+scripts/build_editor.sh
 mkdir -p "$out"
 python3 scripts/editor_slot.py
 for scene in "$@"; do
@@ -31,21 +31,20 @@ for scene in "$@"; do
 		export OC_OUT=$base.frames
 		args=(-RideQuality="$q" -RideGrassLog -RideTimeOfDay="$sun" -RideWeather=1 -RideView=1)
 		if [[ $scene == bench || $scene == switch ]]; then
+			export OC_RIDE_CSV=$base.csv
 			args+=(-csvCaptureFrames=800 -ExitAfterCsvProfiling -csvGpuStats '-ExecCmds=t.MaxFPS 0,r.VSync 0')
 			if [[ $scene == switch ]]; then
 				args+=(-RideExecAt=4 "-RideExec=sg.ViewDistanceQuality $((3 - q))|sg.FoliageQuality $((3 - q))")
 			fi
 		else
+			unset OC_RIDE_CSV
 			args+=(-Benchmark -FPS=24 -RideClip="$OC_OUT" -RideClipStart=10 -RideClipFrames=72 -RideClipHud=0)
 		fi
 		echo "Grass QA $base $(date -Is)"
-		touch "$base.start"
 		scripts/ride_test.sh 400 999 "$start" "${args[@]}"
 		cp /workspace/ue/ride_test.log "$base.log"
 		grep 'RIDE grass ' "$base.log" | tail -2
 		if [[ $scene == bench || $scene == switch ]]; then
-			file=$(find "$csv" -name '*.csv' -newer "$base.start" -print -quit)
-			cp "$file" "$base.csv"
 			python3 scripts/bench_summary.py --table "$base.csv"
 		else
 			test -s "$OC_OUT/f_00071.png"
@@ -54,6 +53,5 @@ for scene in "$@"; do
 				-c:v libx264 -preset fast -crf 15 -pix_fmt yuv420p "$base.mp4"
 			rm -- "$OC_OUT"/f_*.png
 		fi
-		rm "$base.start"
 	done
 done
