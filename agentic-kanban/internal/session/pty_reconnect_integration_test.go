@@ -6,8 +6,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"log"
-	"net"
-	"net/http"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -18,8 +16,6 @@ import (
 	"syscall"
 	"testing"
 	"time"
-
-	"github.com/gorilla/websocket"
 
 	"github.com/jmelahman/kanban/internal/db"
 	"github.com/jmelahman/kanban/internal/harness"
@@ -190,28 +186,6 @@ while IFS= read -r line; do
 done`
 }
 
-func dialStalledWSClient(t *testing.T, wsURL string) {
-	t.Helper()
-	d := websocket.Dialer{
-		NetDialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
-			var nd net.Dialer
-			c, err := nd.DialContext(ctx, network, addr)
-			if err != nil {
-				return nil, err
-			}
-			if tc, ok := c.(*net.TCPConn); ok {
-				_ = tc.SetReadBuffer(4096)
-			}
-			return c, nil
-		},
-	}
-	conn, _, err := d.Dial(wsURL, nil)
-	if err != nil {
-		t.Fatalf("Dial ws: %v", err)
-	}
-	t.Cleanup(func() { _ = conn.Close() })
-}
-
 func TestBrokerReconnectsAfterStallWithRealHolder(t *testing.T) {
 	t.Setenv("KANBAN_NO_SYSTEMD_SCOPE", "1")
 	logs := captureLogs(t)
@@ -253,81 +227,39 @@ func TestBrokerReconnectsAfterStallWithRealHolder(t *testing.T) {
 	// Also verify start was logged with session and pid.
 	waitForLog(t, logs, fmt.Sprintf("session 901: started agent pty (pid %d", origPID), 2*time.Second)
 
-	// Start a WebSocket server that shrinks TCP send buffers and registers
-	// clients directly on b so two non-reading clients stall readLoop for ~10s,
-	// past holderWriteTimeout (5s).
-	wsUpgrader := websocket.Upgrader{CheckOrigin: func(*http.Request) bool { return true }}
-	srv := testenv.NewServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		conn, uerr := wsUpgrader.Upgrade(w, r, nil)
-		if uerr != nil {
-			return
-		}
-		if tc, ok := conn.UnderlyingConn().(*net.TCPConn); ok {
-			_ = tc.SetWriteBuffer(4096)
-		}
-		if rerr := b.register(conn); rerr != nil {
-			_ = conn.Close()
-			return
-		}
-	}))
-	wsURL := "ws" + strings.TrimPrefix(srv.URL, "http")
-
-	// Two clients that never read will stall broadcastBinaryLocked for ~2 * 5s.
-	dialStalledWSClient(t, wsURL)
-	dialStalledWSClient(t, wsURL)
-
-	// Wait until both WebSocket handlers have finished registering on b so
-	// the flood cannot drain before the stalled clients are attached.
-	regDeadline := time.Now().Add(2 * time.Second)
-	for time.Now().Before(regDeadline) {
-		b.mu.Lock()
-		n := len(b.clients)
-		b.mu.Unlock()
-		if n == 2 {
-			break
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
+	// Stall readLoop by holding the broker's lock, as a slow client does, until
+	// the holder gives up on the connection. Slow clients can't be relied on:
+	// each blocks for clientWriteTimeout, as long as holderWriteTimeout, so
+	// the holder only drops when both block on the same chunk.
+	proc := b.currentProc()
 	b.mu.Lock()
-	nClients := len(b.clients)
-	b.mu.Unlock()
-	if nClients != 2 {
-		t.Fatalf("expected 2 registered stalled clients, got %d", nClients)
-	}
 
-	// Trigger output flood large enough to fill the Unix socket buffer and
-	// hold readLoop in broadcastBinaryLocked past holderWriteTimeout (5s).
-	if _, err := b.currentProc().Write([]byte("FLOOD\n")); err != nil {
-		t.Fatalf("write FLOOD: %v", err)
-	}
-
-	// Keep the flood rolling past the socket buffer by writing a burst of
-	// echoed lines from a goroutine while the reader is stalled.
-	stopFlood := make(chan struct{})
-	var stopFloodOnce sync.Once
-	var floodWG sync.WaitGroup
-	stopFloodFn := func() {
-		stopFloodOnce.Do(func() { close(stopFlood) })
-		floodWG.Wait()
-	}
-	t.Cleanup(stopFloodFn)
-	floodWG.Go(func() {
-		big := bytes.Repeat([]byte("Z"), 2048)
-		big = append(big, '\n')
-		for range 200 {
-			select {
-			case <-stopFlood:
+	// The flood fills the socket buffer. Once the holder closes the
+	// connection, writing to it fails.
+	dropped := make(chan struct{})
+	go func() {
+		defer close(dropped)
+		if _, err := proc.Write([]byte("FLOOD\n")); err != nil {
+			return
+		}
+		line := append(bytes.Repeat([]byte("Z"), 2048), '\n')
+		for {
+			if _, err := proc.Write(line); err != nil {
 				return
-			default:
 			}
-			_, _ = b.currentProc().Write(big)
 			time.Sleep(30 * time.Millisecond)
 		}
-	})
+	}()
+	select {
+	case <-dropped:
+		b.mu.Unlock()
+	case <-time.After(30 * time.Second):
+		b.mu.Unlock()
+		t.Fatalf("holder did not drop the stalled connection; logs:\n%s", logs.String())
+	}
 
 	// Wait for the drop & rejoin log lines.
 	waitForLog(t, logs, fmt.Sprintf("session 901: agent pty connection dropped (pid %d", origPID), 20*time.Second)
-	stopFloodFn()
 	waitForLog(t, logs, fmt.Sprintf("session 901: rejoined agent pty (pid %d", origPID), 10*time.Second)
 
 	// Broker must still be registered and running the exact same process and marker.
