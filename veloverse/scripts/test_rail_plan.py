@@ -899,3 +899,67 @@ def test_roadside_walls_keep_clear_of_the_same_point_whichever_way_a_panel_faces
     assert math.dist(mf._barrier_xy(turned), (x, y)) < 1e-6
     fence = ["Roadside", "/Game/x/SM_wooden_fence_A", 100.0, 200.0, 0, 0.0, 1.0, 0.0, 0.0]
     assert mf._barrier_xy(fence) == (1.0, 2.0)
+
+
+def _full_inputs(mf, tmp_path):
+    """Empty stand-ins for every input file main() requires, as (src, plan) folders."""
+    src, plan = tmp_path / "ride_hub", tmp_path / "plan"
+    paths = [plan / name for name in mf.PLAN_INPUTS]
+    paths += [src / name for name in mf.SRC_INPUTS]
+    paths += [
+        src / folder / f"feat_{name}.gltf"
+        for folder, names in mf.KIT_INPUTS.items()
+        for name in names
+    ]
+    paths += [src / folder / f"feat_{name}.gltf" for name, (folder, *_r) in mf.CITY_KITS.items()]
+    for path in paths:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("{}")
+    return src, plan
+
+
+def test_make_features_stops_on_a_missing_input_before_touching_the_folder(tmp_path, monkeypatch):
+    import pytest
+
+    mf = _load_make_features()
+    src, plan = _full_inputs(mf, tmp_path)
+    assert mf._missing_inputs(str(src), str(plan)) == []
+    old_mesh = src / "feat_old.gltf"
+    old_mesh.write_text("{}")
+    monkeypatch.setattr(mf, "SRC", str(src))
+    monkeypatch.setattr(mf, "PLAN", str(plan))
+    for missing in (
+        plan / "graph.json",
+        src / "roundabouts.json",
+        src / "trail.json",
+        src / "harbour_kit/feat_lighthouse.gltf",
+        src / "world_props/feat_bridge_pylon.gltf",
+        src / "bloomingdale_kit/feat_606_planter_box.gltf",
+        src / "alpine_chalet_kit/feat_alpine_chalet_a.gltf",
+    ):
+        missing.unlink()
+        with pytest.raises(SystemExit) as exc:
+            mf.main(allow_guardrail_fallback=True)
+        assert str(missing) in str(exc.value)
+        assert old_mesh.exists()
+        missing.write_text("{}")
+
+
+def test_make_features_looks_for_graph_json_in_the_default_plan_folder(tmp_path):
+    """Without OC_PLAN, a hub/graph.json beside OC_SRC is not what gets read."""
+    import subprocess
+
+    mf = _load_make_features()
+    src, _plan = _full_inputs(mf, tmp_path)
+    env = dict(os.environ, OC_SRC=str(src))
+    env.pop("OC_PLAN", None)
+    script = os.path.join(os.path.dirname(os.path.abspath(__file__)), "make_features.py")
+    code = (
+        "import runpy, sys; "
+        f"sys.path.insert(0, {os.path.dirname(script)!r}); "
+        f"print(runpy.run_path({script!r})['PLAN'])"
+    )
+    proc = subprocess.run(
+        [sys.executable, "-c", code], env=env, capture_output=True, text=True, timeout=60
+    )
+    assert proc.stdout.strip() == "/workspace/ue/world_gen/hub", proc.stderr

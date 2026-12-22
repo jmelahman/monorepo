@@ -584,17 +584,15 @@ class Road:
         ha = r.get("hub_asphalt")
         self.hub_asphalt = np.array(ha, dtype=bool) if ha else None
         self.roundabouts = []
-        rb_path = os.path.join(SRC, "roundabouts.json")
-        if os.path.exists(rb_path):
-            with open(rb_path) as f:
-                self.roundabouts = [
-                    (
-                        float(rb["x"]) / 100.0,
-                        float(rb["y"]) / 100.0,
-                        float(rb.get("island", 1200.0)) / 100.0,
-                    )
-                    for rb in json.load(f)
-                ]
+        with open(os.path.join(SRC, "roundabouts.json")) as f:
+            self.roundabouts = [
+                (
+                    float(rb["x"]) / 100.0,
+                    float(rb["y"]) / 100.0,
+                    float(rb.get("island", 1200.0)) / 100.0,
+                )
+                for rb in json.load(f)
+            ]
         # Route-lines-only KD-tree: the built/ridden road polylines, without the raw graph edges
         # or extra edge duplicates that sit off-register in plan and z. Used by pch_coast's
         # rail clearance test so a nearby raw graph edge cannot punch a hole in a guardrail run.
@@ -613,21 +611,18 @@ class Road:
             arr = np.array(rv, dtype=float)
             if len(arr) and arr.shape[1] >= 3:
                 parts.append(arr[::2, :3])
-        plan_dir = os.environ.get("OC_PLAN", os.path.join(os.path.dirname(SRC), "hub"))
-        g_path = os.path.join(plan_dir, "graph.json")
-        if os.path.exists(g_path):
-            with open(g_path) as f:
-                g_data = json.load(f)
-            for ge in g_data.get("edges", []):
-                arr = np.asarray(ge.get("xyz", []), dtype=float)
-                if len(arr) >= 2 and arr.shape[1] >= 3:
-                    # Densify graph edges to <= 2 m so road.dist() never misses a chord midpoint.
-                    seg = np.hypot(np.diff(arr[:, 0]), np.diff(arr[:, 1]))
-                    s = np.concatenate([[0.0], np.cumsum(seg)])
-                    n_sub = max(2, math.ceil(s[-1] / 2.0) + 1)
-                    st = np.linspace(0.0, s[-1], n_sub)
-                    dense = np.column_stack([np.interp(st, s, arr[:, k]) for k in range(3)])
-                    parts.append(dense)
+        with open(f"{PLAN}/graph.json") as f:
+            g_data = json.load(f)
+        for ge in g_data.get("edges", []):
+            arr = np.asarray(ge.get("xyz", []), dtype=float)
+            if len(arr) >= 2 and arr.shape[1] >= 3:
+                # Densify graph edges to <= 2 m so road.dist() never misses a chord midpoint.
+                seg = np.hypot(np.diff(arr[:, 0]), np.diff(arr[:, 1]))
+                s = np.concatenate([[0.0], np.cumsum(seg)])
+                n_sub = max(2, math.ceil(s[-1] / 2.0) + 1)
+                st = np.linspace(0.0, s[-1], n_sub)
+                dense = np.column_stack([np.interp(st, s, arr[:, k]) for k in range(3)])
+                parts.append(dense)
         every = np.vstack(parts)
         self.tree = cKDTree(every[:, :2])
         self.z = every[:, 2]  # the deck's height at each point, above the ground where raised
@@ -7965,9 +7960,86 @@ def fab_foliage(out, g, bio, road, rng, taken=None):
     )
 
 
+# Every file a full build reads besides the city kits (CITY_KITS) and the guardrail scan. Without
+# one, the build used to carry on with items missing or misplaced (no graph.json: 101,000 fewer
+# items and rails up to 8.7 m off).
+PLAN_INPUTS = ("graph.json", "world.json", "weights.npz")
+SRC_INPUTS = (
+    "info.json",
+    "height.r16",
+    "routes.json",
+    "trees.json",
+    "roundabouts.json",
+    "trail.json",
+)
+KIT_INPUTS = {
+    "alpine_chalet_kit": ("alpine_chalet_a", "alpine_chalet_b", "alpine_chalet_c"),
+    "bloomingdale_kit": (
+        "606_overpass_span",
+        "606_retaining_wall_concrete",
+        "606_retaining_wall_brick",
+        "606_planter_box",
+    ),
+    "harbour_kit": (
+        *(f"boat_{name}" for name in BOATS),
+        "pier_60",
+        "pier_90",
+        "lighthouse",
+        "harbour_house_a",
+        "harbour_house_b",
+        "harbour_house_c",
+        "harbour_house_d",
+        "harbour_cargo",
+        "harbour_market_stall",
+        "lakefront_pavilion",
+        "modern_boathouse",
+        "chicago_townhouse",
+        "lakefront_overlook",
+        "lsd_highway_seg",
+        "harbour_crane",
+        "stone_arch",
+        "pch_turnout_wall",
+        "pch_route_sign",
+        "road_mark_slow",
+        "road_mark_mile",
+    ),
+    "world_props": (
+        "bridge_pylon",
+        "alpine_pavilion",
+        "wood_signpost",
+        "stone_milestone",
+        "desert_arch",
+        "moor_cairn",
+        "moor_standing_stones",
+        "vael_shrine",
+    ),
+}
+
+
+def _missing_inputs(src, plan):
+    """Paths of the PLAN_INPUTS, SRC_INPUTS and KIT_INPUTS files that are not there."""
+    paths = [f"{plan}/{name}" for name in PLAN_INPUTS]
+    paths += [f"{src}/{name}" for name in SRC_INPUTS]
+    paths += [
+        f"{src}/{folder}/feat_{name}.gltf" for folder, names in KIT_INPUTS.items() for name in names
+    ]
+    return [p for p in paths if not os.path.isfile(p)]
+
+
+def _require_inputs(src, plan):
+    """Fail before anything is written or removed if an input is missing."""
+    missing = _missing_inputs(src, plan)
+    if missing:
+        listed = "\n  ".join(missing)
+        raise SystemExit(
+            f"missing {len(missing)} input file(s) (OC_SRC={src}, OC_PLAN={plan}):\n  {listed}"
+        )
+
+
 def main(allow_guardrail_fallback=False):
     _load_guardrail_fbx_corners(allow_fallback=allow_guardrail_fallback)
-    _require_city_kits()
+    _require_city_kits(SRC)
+    _require_inputs(SRC, PLAN)
     for name in os.listdir(SRC):
         if name.startswith("feat_") and name.endswith(".gltf"):
             os.remove(f"{SRC}/{name}")
