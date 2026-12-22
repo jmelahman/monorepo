@@ -39,7 +39,7 @@ static FPose Take(int Fit, int Which, int Frame)
 }
 
 // Mixes two takes as Unreal does, each bone against its parent, so the ends drift as they do there.
-static FPose Blend(const FPose& A, const FPose& B, double T)
+[[maybe_unused]] static FPose Blend(const FPose& A, const FPose& B, double T)
 {
 	FPose Out;
 	const auto Local = [](const FPose& P, int I) -> FBone
@@ -81,7 +81,7 @@ struct FWorst
 	double Wrist = 0.0, HeadTurn = 0.0, Collar = 0.0, Saddle = 0.0;
 };
 
-static void Measure(FWorst& W, const FPose& Was, const FPose& P, const FContacts& On, double Steer)
+[[maybe_unused]] static void Measure(FWorst& W, const FPose& Was, const FPose& P, const FContacts& On, double Steer)
 {
 	const FRot Bars = Steered(Steer);
 	for (int S = 0; S < 2; ++S)
@@ -119,7 +119,7 @@ static void Measure(FWorst& W, const FPose& Was, const FPose& P, const FContacts
 // How far the higher shoulder is below the middle of the over-the-bars view, degrees. The camera is
 // at CockpitCamera (-27, 0, 120) in the rider's frame and looks CockpitTilt, 5.5 degrees, down
 // (RidePawn.cpp); standing moves and tips it. The frame's lower edge is about 22 degrees down.
-static double ShouldersBelowView(const FPose& P, const FVec& Eye = {}, double Tip = 0.0)
+[[maybe_unused]] static double ShouldersBelowView(const FPose& P, const FVec& Eye = {}, double Tip = 0.0)
 {
 	double Least = 180.0;
 	for (int J : {UpperArmL, UpperArmR})
