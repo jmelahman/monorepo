@@ -34,7 +34,7 @@ for scene in "$@"; do
 			export OC_RIDE_CSV=$base.csv
 			args+=(-csvCaptureFrames=800 -ExitAfterCsvProfiling -csvGpuStats '-ExecCmds=t.MaxFPS 0,r.VSync 0')
 			if [[ $scene == switch ]]; then
-				args+=(-RideExecAt=4 "-RideExec=sg.ViewDistanceQuality $((3 - q))|sg.FoliageQuality $((3 - q))")
+				args+=("-RideSwitchQuality=$((3 - q))")
 			fi
 		else
 			unset OC_RIDE_CSV

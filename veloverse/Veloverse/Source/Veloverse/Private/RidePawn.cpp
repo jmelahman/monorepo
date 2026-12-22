@@ -53,6 +53,8 @@
 #include "Engine/SkeletalMesh.h"
 #include "Engine/StaticMesh.h"
 #include "EngineUtils.h"
+#include "GrassReach.h"
+#include "LandscapeSubsystem.h"
 #include "LandscapeComponent.h"
 #include "LandscapeProxy.h"
 #include "LandscapeGrassType.h"
@@ -94,9 +96,6 @@ constexpr float ChasePullMax = 160.f; // cm the camera drops back at speed, at M
 constexpr float ChaseAim = 162.f;
 constexpr float ChaseTilt = -2.f;
 constexpr float ChaseGrade = 0.35f; // the share of the road's pitch the camera follows (was 0.5)
-// The grass's reach at 100% on the slider: 1.25 of its own distance, the old 125% (the user, 15 Nov;
-// the default was 150% until then). Profiles saved before keep their reach (RideRecord.cpp).
-constexpr float GrassStandard = 2.50f; // long lookahead paired with 0.56 High / 0.62 Epic grass.DensityScale (~11.7M peak, >4M below 16M cap)
 const TCHAR* const GrassCollection = TEXT("/Game/Climb/Grass/MPC_Grass.MPC_Grass");
 // Over the bars: the camera this far behind and below the eyes, in the bike's frame (cm), tipped
 // down so the bars, hoods and computer sit in the bottom third with the horizon in the top third
@@ -1014,6 +1013,10 @@ void ARidePawn::AnswerGraphicsOffer(bool bAccept)
 void ARidePawn::Tick(float Dt)
 {
 	Super::Tick(Dt);
+	if (GrassPriorityFrames > 0 && --GrassPriorityFrames == 0)
+	{
+		SetGrassPriority(0);
+	}
 	if (GrassWarmupFrames < 2)
 	{
 		++GrassWarmupFrames;
@@ -1068,7 +1071,7 @@ void ARidePawn::Tick(float Dt)
 		LookYawTarget = 80.f * FMath::Sin(2.f * PI * float(Elapsed) / SweepPeriod);
 	}
 	static IConsoleVariable* ViewScale = IConsoleManager::Get().FindConsoleVariable(TEXT("r.ViewDistanceScale"));
-	if (!Automated() && ViewScale && GrassViewScale != FMath::Max(ViewScale->GetFloat(), 0.1f))
+	if (ViewScale && GrassViewScale != FMath::Max(ViewScale->GetFloat(), 0.1f))
 	{
 		UseGrassReach(); // the view distance changed on the graphics page
 	}
@@ -1116,6 +1119,10 @@ void ARidePawn::ReleaseTrainer()
 
 void ARidePawn::EndPlay(const EEndPlayReason::Type Reason)
 {
+	if (GrassPriorityFrames > 0)
+	{
+		SetGrassPriority(0);
+	}
 	if (Audio)
 	{
 		Audio->Stop();
@@ -1301,37 +1308,51 @@ void ARidePawn::UseSettings()
 	UseGrassReach();
 }
 
+void ARidePawn::SetGrassPriority(int32 FramesToPrioritize)
+{
+	if (ULandscapeSubsystem* Landscape = GetWorld()->GetSubsystem<ULandscapeSubsystem>())
+	{
+		Landscape->PrioritizeGrassCreation(FramesToPrioritize > 0);
+		GrassPriorityFrames = FramesToPrioritize;
+	}
+}
+
 void ARidePawn::UseGrassReach()
 {
 	if (GrassWarmupFrames < 2)
 	{
 		return; // keep frame-0 grass.CullDistanceScale=0.01 until camera registers in LastFrameCameras
 	}
-	// The lower view-distance qualities (r.ViewDistanceScale 0.4 on Low) pull every instance's cull
-	// in, grass too, but the grass material's fade still shrinks it towards its full reach: so on Low
-	// it vanished at full size, a hard edge close to the bike. Undo that scale for the grass, so its
-	// reach is the rider's Grass setting alone and it fades out before it's culled; Low thins it by
-	// density instead (DefaultScalability.ini).
 	static IConsoleVariable* ViewScale = IConsoleManager::Get().FindConsoleVariable(TEXT("r.ViewDistanceScale"));
 	static IConsoleVariable* Reach = IConsoleManager::Get().FindConsoleVariable(TEXT("grass.CullDistanceScale"));
-	if (!ViewScale || !Reach)
+	static IConsoleVariable* Build = IConsoleManager::Get().FindConsoleVariable(TEXT("grass.GuardBandMultiplier"));
+	static IConsoleVariable* Discard = IConsoleManager::Get().FindConsoleVariable(TEXT("grass.GuardBandDiscardMultiplier"));
+	static IConsoleVariable* MapBuild = IConsoleManager::Get().FindConsoleVariable(TEXT("grass.GrassMap.GuardBandMultiplier"));
+	static IConsoleVariable* MapDiscard = IConsoleManager::Get().FindConsoleVariable(TEXT("grass.GrassMap.GuardBandDiscardMultiplier"));
+	if (!ViewScale || !Reach || !Build || !Discard || !MapBuild || !MapDiscard)
 	{
-		return;
+		return; // Never expand the cull radius without bounding the generation area.
 	}
-	// Keep grass reach identical across views so switching between first- and third-person (V)
-	// never mutates grass.CullDistanceScale and triggers a landscape grass cache rebuild hitch.
-	const float Share = Profile.Grass / 100.f * GrassStandard;
 	GrassViewScale = FMath::Max(ViewScale->GetFloat(), 0.1f);
-	const float AppliedReach = FMath::Min(Share / GrassViewScale, 2.80f);
-	Reach->Set(AppliedReach, ECVF_SetByCode);
-	// The blades shrink away over the last stretch before their cull, and the ground takes their
-	// colour from there (MPC_Grass "Reach", oc_climb.py): both move with the cull. Sync MPC_Grass
-	// to AppliedReach * GrassViewScale so blades always shrink away before culling even when clamped.
+	const auto Plan = Veloverse::GrassReach(Profile.Grass, GrassViewScale);
+	// Landscape uses raw Cull for both instance and weight-map streaming. Compensate
+	// those bands before changing Cull, keeping the normal 15% build / 25% discard
+	// margins outside the visible radius (and the maps farther out still).
+	Build->Set(1.15f * Plan.GuardScale, ECVF_SetByCode);
+	Discard->Set(1.25f * Plan.GuardScale, ECVF_SetByCode);
+	MapBuild->Set(1.50f * Plan.GuardScale, ECVF_SetByCode);
+	MapDiscard->Set(1.60f * Plan.GuardScale, ECVF_SetByCode);
+	Reach->Set(Plan.Cull, ECVF_SetByCode);
+
+	// Without priority UE accepts just one completed batch per proxy per frame.
+	// Sort nearest first and drain the bounded worker queue while the route fills.
+	SetGrassPriority(120);
+	// One world-space hand-over for the staggered blade fade and ground canopy.
 	if (UMaterialParameterCollection* Collection = LoadObject<UMaterialParameterCollection>(nullptr, GrassCollection))
 	{
 		if (UMaterialParameterCollectionInstance* Values = GetWorld()->GetParameterCollectionInstance(Collection))
 		{
-			Values->SetScalarParameterValue(TEXT("Reach"), AppliedReach * GrassViewScale);
+			Values->SetScalarParameterValue(TEXT("Reach"), Plan.Fade);
 		}
 	}
 }
@@ -1380,6 +1401,7 @@ void ARidePawn::ReadCommandLine()
 		UE_CLOG(!bStartGiven, LogTemp, Warning, TEXT("RIDE no stretch %s to start from"), *From);
 	}
 	FParse::Value(Line, TEXT("RideProfileAt="), ProfileAt);
+	FParse::Value(Line, TEXT("RideSwitchQuality="), SwitchQuality);
 	if (FParse::Value(Line, TEXT("RideExec="), ExecCommands, false))
 	{
 		ExecAt = 30.f;
@@ -1916,6 +1938,13 @@ void ARidePawn::LogGrass()
 
 void ARidePawn::Automate(float Dt)
 {
+	// Exercise the same flush and view-distance update as accepting a graphics offer.
+	if (SwitchQuality >= 0 && Elapsed >= 8.f)
+	{
+		GraphicsOffer = FMath::Clamp(SwitchQuality, 0, 3);
+		SwitchQuality = -1;
+		AnswerGraphicsOffer(true);
+	}
 	if (NextGrassSample >= 0.f && Elapsed >= NextGrassSample)
 	{
 		LogGrass();

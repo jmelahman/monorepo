@@ -248,7 +248,7 @@ GRASS_DENSE = 1.5  # every row's density: x1.5 filled road_kept's and the gate's
 DRY_LAYERS = ("Desert", "Sand", "Verge", "Snow")
 GRASS_REACH = 1.4
 # The rider's grass reach (RidePawn::UseGrassReach): 1 in the editor and the stills. It scales the
-# blades' fade (_distance_fade) and the canopy colour with grass.CullDistanceScale.
+# blades' fade (_distance_fade) and canopy with the effective, view-scaled cull radius.
 MPC_GRASS = f"{FOLDER}/Grass/MPC_Grass"
 
 
@@ -1022,8 +1022,8 @@ def _instance_base(g):
 
 def _distance_fade(g, base):
     """0 near, 1 at "Fade end" cm from the camera: grass and plants shrink to their base over the
-    last stretch before the grass type culls them, each from its own random share (55-95%) of the
-    way, so the edge melts instead of stopping on a line (13 Nov QA: "very abrupt"). Nanite
+    last stretch before the grass type culls them. Each ends at 62-100% of the radius and starts
+    shrinking at 45% of its own end, so the edge melts rather than stopping on a line. Nanite
     grass has no per-instance fade of its own."""
     camera = g.node(unreal.MaterialExpressionCameraPositionWS)
     far = g.op(unreal.MaterialExpressionDistance, base, camera)

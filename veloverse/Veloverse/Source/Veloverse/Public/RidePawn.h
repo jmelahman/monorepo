@@ -476,6 +476,7 @@ private:
 	float SweepPeriod = 0.f;
 	bool bFrameLog = false;
 	// -RideGrassLog: track newly populated landscape batches during a moving capture.
+	int32 SwitchQuality = -1;
 	float NextGrassSample = -1.f;
 	TSet<uint32> LastGrassBatches;
 	void LogGrass();
@@ -544,9 +545,11 @@ private:
 	// The profile's settings: the units, the view, ERG and the grass's reach.
 	void UseSettings();
 	void ApplyKit(); // the profile's skin tone, hair and kit colours on both copies of the rider
+	void SetGrassPriority(int32 FramesToPrioritize);
 	void UseGrassReach(); // grass.CullDistanceScale from the Grass setting, net of r.ViewDistanceScale
 	float GrassViewScale = -1.f; // the r.ViewDistanceScale it was set against
 	int32 GrassWarmupFrames = 0;
+	int32 GrassPriorityFrames = 0;
 	int32 GrassFlushCountdown = 0; // post-teleport countdown so grass.FlushCache runs after LastFrameCameras updates
 
 public:
