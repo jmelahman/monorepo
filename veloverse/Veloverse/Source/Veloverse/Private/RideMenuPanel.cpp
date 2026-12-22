@@ -139,7 +139,7 @@ void URideMenu::PaintPanelPicker(FPaintContext& C) const
 	{
 		return;
 	}
-	Shade(P, C.W, 0.72f);
+	P.Rect(0.f, 0.f, C.W, 1080.f, WithAlpha(Night, 0.72f));
 	constexpr int32 Columns = 4;
 	constexpr int32 Rows = (Veloverse::PanelStatCount + Columns - 1) / Columns;
 	constexpr float CellW = 260.f, CellH = 52.f, Gap = 8.f;

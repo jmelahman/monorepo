@@ -2105,9 +2105,9 @@ void ARidePawn::TickPanel()
 {
 	PanelTotals.SetLap(RiddenBefore / 100.0, Track->bClosed ? Track->Length() / 100.0 : 0.0);
 	PanelTotals.Update(Recorder.Samples(), Reading.bHasPower);
-	if (ClimbProfileOf.Get() != Track)
+	if (ClimbProfileOf.Get() != Track.Get())
 	{
-		ClimbProfileOf = Track;
+		ClimbProfileOf = Track.Get();
 		constexpr double Step = 10.0;
 		const double Length = Track->Length() / 100.0;
 		std::vector<double> Heights;
@@ -2133,7 +2133,7 @@ Veloverse::FPanelLive ARidePawn::PanelLive(float Watts) const
 	Live.MaxHeartRate = Profile.MaxHeartRate;
 	const FDateTime Now = FDateTime::Now();
 	Live.SecondsOfDay = Now.GetHour() * 3600 + Now.GetMinute() * 60 + Now.GetSecond();
-	if (Track && ClimbProfileOf.Get() == Track)
+	if (Track && ClimbProfileOf.Get() == Track.Get())
 	{
 		const double Length = Track->Length() / 100.0;
 		const double From = Track->Wrap(static_cast<float>(Distance)) / 100.0;
