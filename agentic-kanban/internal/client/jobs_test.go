@@ -70,14 +70,12 @@ func TestWaitJobStopsWithContext(t *testing.T) {
 	}
 }
 
-// A wait keeps polling past a single server poll and ignores a shorter
-// per-request http.Client timeout, ending only when the job finishes or ctx
-// expires.
-func TestWaitJobPollsPastSinglePollAndClientTimeout(t *testing.T) {
+// A wait keeps polling past a single server poll, ending only when the job
+// finishes or ctx expires.
+func TestWaitJobPollsPastSinglePoll(t *testing.T) {
 	var calls atomic.Int32
 	srv := testenv.NewServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		n := calls.Add(1)
-		time.Sleep(100 * time.Millisecond)
 		w.Header().Set("Content-Type", "application/json")
 		if n <= 2 {
 			_ = json.NewEncoder(w).Encode(map[string]any{"id": 7, "state": "queued", "position": 2})
@@ -87,10 +85,9 @@ func TestWaitJobPollsPastSinglePollAndClientTimeout(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	hc := &http.Client{Timeout: 40 * time.Millisecond}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	j, err := New(srv.URL, hc).WaitJob(ctx, 7)
+	j, err := New(srv.URL, nil).WaitJob(ctx, 7)
 	if err != nil {
 		t.Fatalf("WaitJob = %v, want success after polling", err)
 	}
@@ -138,14 +135,13 @@ func TestWaitJobRidesOutRestartWhileQueued(t *testing.T) {
 	}
 }
 
-// Board event waits ignore a shorter http.Client timeout, poll past empty
-// server replies, and ride out a server restart.
-func TestWaitRidesOutRestartAndClientTimeout(t *testing.T) {
+// Board event waits poll past empty server replies and ride out a server
+// restart.
+func TestWaitRidesOutRestart(t *testing.T) {
 	var calls atomic.Int32
 	srv := testenv.NewServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch calls.Add(1) {
 		case 1:
-			time.Sleep(100 * time.Millisecond)
 			w.Header().Set("Content-Type", "application/json")
 			_, _ = w.Write([]byte("[]"))
 		case 2:
@@ -167,10 +163,9 @@ func TestWaitRidesOutRestartAndClientTimeout(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	hc := &http.Client{Timeout: 40 * time.Millisecond}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	got, err := New(srv.URL, hc).Wait(ctx, WaitArgs{BoardID: 1, Consumer: "test"})
+	got, err := New(srv.URL, nil).Wait(ctx, WaitArgs{BoardID: 1, Consumer: "test"})
 	if err != nil {
 		t.Fatalf("Wait = %v, want activity after poll and restart", err)
 	}

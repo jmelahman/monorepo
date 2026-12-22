@@ -136,19 +136,19 @@ func TestJobWaitTimeoutReportsStateAndExitCode(t *testing.T) {
 			name:     "queued with position",
 			showCode: http.StatusOK,
 			showBody: `{"id":9,"state":"queued","position":2}`,
-			wantText: "still queued (2 ahead)",
+			wantText: "job 9 is still queued (2 ahead) after waiting 50ms (--timeout); the job was not canceled",
 		},
 		{
 			name:     "running",
 			showCode: http.StatusOK,
 			showBody: `{"id":9,"state":"running"}`,
-			wantText: "still running",
+			wantText: "job 9 is still running after waiting 50ms (--timeout); the job was not canceled",
 		},
 		{
 			name:     "show fails",
 			showCode: http.StatusInternalServerError,
 			showBody: `{"error":"boom"}`,
-			wantText: "timed out; the job was not canceled",
+			wantText: "wait for job 9 ended after 50ms (--timeout); the job was not canceled",
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -179,8 +179,77 @@ func TestJobWaitTimeoutReportsStateAndExitCode(t *testing.T) {
 			if !errors.As(err, &coded) || coded.ExitCode() != jobWaitTimeoutExitCode {
 				t.Fatalf("err = %v, want exit code %d", err, jobWaitTimeoutExitCode)
 			}
-			if !strings.Contains(err.Error(), tc.wantText) || !strings.Contains(err.Error(), "not canceled") {
-				t.Fatalf("err = %q, want substring %q and not canceled", err.Error(), tc.wantText)
+			if err.Error() != tc.wantText {
+				t.Fatalf("err = %q, want %q", err.Error(), tc.wantText)
+			}
+			if strings.Contains(err.Error(), "timeout=240") || strings.Contains(err.Error(), "context deadline exceeded") {
+				t.Fatalf("err = %q, must not expose inner request timeout text", err.Error())
+			}
+		})
+	}
+}
+
+func TestJobWaitTimeoutReturnsFinishedJob(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		showBody string
+		asJSON   bool
+		wantCode int
+		wantOut  string
+	}{
+		{
+			name:     "succeeded",
+			showBody: `{"id":9,"state":"succeeded","outputs":["out.png"]}`,
+			wantOut:  "job 9 succeeded\nout.png\n",
+		},
+		{
+			name:     "failed",
+			showBody: `{"id":9,"state":"failed","exit_code":7}`,
+			wantCode: 7,
+		},
+		{
+			name:     "succeeded json",
+			showBody: `{"id":9,"state":"succeeded"}`,
+			asJSON:   true,
+			wantOut:  `"state": "succeeded"`,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			srv := testenv.NewServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch r.URL.Path {
+				case "/api/jobs/9/wait":
+					<-r.Context().Done()
+				case "/api/jobs/9":
+					w.Header().Set("Content-Type", "application/json")
+					_, _ = fmt.Fprintln(w, tc.showBody)
+				default:
+					http.NotFound(w, r)
+				}
+			}))
+			defer srv.Close()
+
+			args := []string{"--server", srv.URL, "wait", "9", "--timeout", "50ms"}
+			if tc.asJSON {
+				args = append(args, "--json")
+			}
+			cmd := jobCmd()
+			var out bytes.Buffer
+			cmd.SetOut(&out)
+			cmd.SetErr(&out)
+			cmd.SetArgs(args)
+			err := cmd.Execute()
+			if tc.wantCode == 0 {
+				if err != nil {
+					t.Fatalf("err = %v, want nil", err)
+				}
+			} else {
+				var coded interface{ ExitCode() int }
+				if !errors.As(err, &coded) || coded.ExitCode() != tc.wantCode {
+					t.Fatalf("err = %v, want exit code %d", err, tc.wantCode)
+				}
+			}
+			if tc.wantOut != "" && !strings.Contains(out.String(), tc.wantOut) {
+				t.Fatalf("out = %q, want substring %q", out.String(), tc.wantOut)
 			}
 		})
 	}

@@ -22,19 +22,19 @@ import (
 const jobWaitTimeoutExitCode = 75
 
 type jobWaitTimeoutError struct {
-	id  int64
-	job *client.Job
-	err error
+	id      int64
+	job     *client.Job
+	timeout time.Duration
+	err     error
 }
 
 func (e jobWaitTimeoutError) Error() string {
+	// Omit the inner request error so its "?timeout=240: context deadline
+	// exceeded" text isn't misread as a 4-minute limit; Unwrap keeps errors.Is.
 	if e.job != nil {
-		if e.job.Done() {
-			return fmt.Sprintf("wait for job %d timed out (now %s); the job was not canceled: %v", e.id, describeJobState(*e.job), e.err)
-		}
-		return fmt.Sprintf("wait for job %d timed out; still %s; the job was not canceled: %v", e.id, describeJobState(*e.job), e.err)
+		return fmt.Sprintf("job %d is still %s after waiting %s (--timeout); the job was not canceled", e.id, describeJobState(*e.job), e.timeout)
 	}
-	return fmt.Sprintf("wait for job %d timed out; the job was not canceled: %v", e.id, e.err)
+	return fmt.Sprintf("wait for job %d ended after %s (--timeout); the job was not canceled", e.id, e.timeout)
 }
 
 func (e jobWaitTimeoutError) Unwrap() error { return e.err }
@@ -248,10 +248,14 @@ and 75 when --timeout passes while the job is still queued or running.`,
 				var current *client.Job
 				getCtx, getCancel := context.WithTimeout(context.WithoutCancel(cmd.Context()), 5*time.Second)
 				if j, getErr := c.GetJob(getCtx, id); getErr == nil {
+					if j.Done() {
+						getCancel()
+						return finishJob(j, cmd.OutOrStdout(), waitJSON)
+					}
 					current = &j
 				}
 				getCancel()
-				return jobWaitTimeoutError{id: id, job: current, err: err}
+				return jobWaitTimeoutError{id: id, job: current, timeout: waitTimeout, err: err}
 			}
 			return err
 		},
@@ -298,6 +302,10 @@ func waitJob(ctx context.Context, c *client.Client, id int64, out io.Writer, wit
 	if err != nil {
 		return err
 	}
+	return finishJob(j, out, asJSON)
+}
+
+func finishJob(j client.Job, out io.Writer, asJSON bool) error {
 	if asJSON {
 		if err := printJob(out, j); err != nil {
 			return err

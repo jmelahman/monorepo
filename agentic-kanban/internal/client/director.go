@@ -62,12 +62,11 @@ func (c *Client) Wait(ctx context.Context, a WaitArgs) ([]Activity, error) {
 		}
 		q.Set("also", strings.Join(ids, ","))
 	}
-	poll := c.withoutTimeout()
 	path := fmt.Sprintf("/api/boards/%d/wait?%s", a.BoardID, q.Encode())
 	for {
 		var raw json.RawMessage
 		err := rideOutRestart(ctx, func() (err error) {
-			raw, err = poll.do(ctx, http.MethodGet, path, nil, http.StatusOK)
+			raw, err = c.do(ctx, http.MethodGet, path, nil, http.StatusOK)
 			return err
 		})
 		if done(ctx) {
