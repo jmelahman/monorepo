@@ -186,7 +186,8 @@ test.describe("Director pane", () => {
     directorBoard: { board },
   }) => {
     await standInDirector(page, board.id);
-    await stalledQueue(page, board.id, 3);
+    const stalled = await api.createTicket(board.id, { title: "stalled worker" });
+    await stalledQueue(page, board.id, 3, stalled.id);
     const studio = new StudioPage(page);
     await studio.goto(board.id);
     await studio.topBar.expectQueue("stalled", "● STALLED · director not running · QUEUED 3");
@@ -194,6 +195,8 @@ test.describe("Director pane", () => {
     await studio.director.hideByButton();
     await studio.director.expectHidden(true);
     await studio.topBar.queueChip.click();
+    await expect(studio.topBar.agentStatus).toContainText("director not running");
+    await studio.topBar.stallLink.click();
     await studio.director.expectHidden(false);
   });
 

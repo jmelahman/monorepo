@@ -5,7 +5,10 @@ import { join } from "node:path";
 // Runs git in `cwd` and returns trimmed stdout, throwing on a non-zero exit
 // so a broken fixture fails loudly instead of producing an empty repo.
 export function git(cwd: string, ...args: string[]): string {
-  const r = spawnSync("git", args, { cwd, encoding: "utf8", timeout: 30_000 });
+  // Only for the temporary repos: the machine's global hooks (prek) and
+  // commit signing have no place in them.
+  const env = { ...process.env, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_SYSTEM: "/dev/null" };
+  const r = spawnSync("git", args, { cwd, env, encoding: "utf8", timeout: 30_000 });
   if (r.status !== 0) {
     throw new Error(`git ${args.join(" ")} in ${cwd} → ${r.status}: ${r.stderr ?? ""}`);
   }

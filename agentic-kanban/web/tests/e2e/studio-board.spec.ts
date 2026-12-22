@@ -62,6 +62,12 @@ const test = base.extend<{ projects: MultiProjectFixture }>({
       project_dir: "beta",
     });
 
+    // File sync replaces a new board's default columns with board.json's, which
+    // changes their ids.
+    const columnsOf = async (id: number) => (await api.boardState(id)).columns.map((c) => c.name);
+    await expect.poll(() => columnsOf(alpha.id)).toEqual(["Backlog", "Doing", "Done"]);
+    await expect.poll(() => columnsOf(beta.id)).toEqual(["Ready", "doing", "Review", "Done"]);
+
     const alphaState = await api.boardState(alpha.id);
     const betaState = await api.boardState(beta.id);
     const colId = (cols: { id: number; name: string }[], name: string) =>

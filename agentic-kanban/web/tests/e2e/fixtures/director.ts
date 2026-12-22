@@ -171,7 +171,13 @@ export async function askUser(repo: string, slug: string, question: string, opti
 
 // stalledQueue answers the board's queue poll with a stalled queue, the way
 // the server reports a director that isn't running while tickets are Ready.
-export async function stalledQueue(page: Page, boardId: number, readyCount: number) {
+// Naming a ticket makes it the stalled worker's, so the reason links to it.
+export async function stalledQueue(
+  page: Page,
+  boardId: number,
+  readyCount: number,
+  stalledTicketId?: number,
+) {
   await page.route(`**/api/boards/${boardId}/queue`, (route) =>
     route.fulfill({
       json: {
@@ -188,6 +194,7 @@ export async function stalledQueue(page: Page, boardId: number, readyCount: numb
         paused: false,
         director_waiting: false,
         workers: [],
+        ...(stalledTicketId && { stalled_session: { ticket_id: stalledTicketId } }),
       },
     }),
   );

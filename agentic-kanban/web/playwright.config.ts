@@ -5,9 +5,9 @@ import { fileURLToPath } from "node:url";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 
-// E2E suite for terminal session loading. Spins up the real Go backend
-// against an in-memory SQLite DB and the Vite dev server, then drives
-// the UI through Chromium.
+// E2E suite for terminal session loading. Spins up the real Go backend,
+// isolated from this machine (tests/e2e/fixtures/serve.sh), and the Vite dev
+// server, then drives the UI through Chromium.
 
 // Not the app's default 7474: reuseExistingServer would adopt a kanban already
 // running there, and the specs would create boards on its real database.
@@ -40,14 +40,7 @@ const hostMapping = detectHostMapping(workspaceRoot);
 const mountRoot = hostMapping ? resolve(workspaceRoot, ".tmp", "kanban-e2e") : "";
 if (mountRoot) mkdirSync(mountRoot, { recursive: true });
 
-const backendEnv: Record<string, string> = {
-  // Strip ssh-agent forwarding: `internal/docker/builtin.go:34` binds
-  // `$SSH_AUTH_SOCK` into every session container, and inside the
-  // devcontainer the socket path (`/tmp/ssh-agent.sock`) isn't
-  // host-visible, which fails the bind. Tests don't need agent
-  // forwarding.
-  SSH_AUTH_SOCK: "",
-};
+const backendEnv: Record<string, string> = {};
 if (hostMapping) {
   backendEnv.KANBAN_HOST_WORKSPACE = hostMapping.hostWorkspace;
   if (hostMapping.hostHome) backendEnv.KANBAN_HOST_HOME = hostMapping.hostHome;
@@ -85,7 +78,7 @@ export default defineConfig({
   ],
   webServer: [
     {
-      command: `go run . serve --in-memory --addr=:${BACKEND_PORT}`,
+      command: `web/tests/e2e/fixtures/serve.sh ${BACKEND_PORT}`,
       cwd: "..",
       env: backendEnv,
       url: `http://localhost:${BACKEND_PORT}/api/boards`,

@@ -259,6 +259,10 @@ export class TicketSidebar {
 export class TopBar {
   readonly root: Locator;
   readonly queueChip: Locator;
+  // The popover the chip opens, and the stall reason in it that links to the
+  // stalled worker's ticket.
+  readonly agentStatus: Locator;
+  readonly stallLink: Locator;
   readonly boardSwitch: Locator;
   readonly ticketSwitch: Locator;
   readonly filtersButton: Locator;
@@ -267,6 +271,8 @@ export class TopBar {
   constructor(readonly page: Page) {
     this.root = page.getByRole("banner");
     this.queueChip = this.root.locator("[data-queue-state]");
+    this.agentStatus = this.root.getByRole("dialog", { name: "Agent status and usage" });
+    this.stallLink = this.agentStatus.getByRole("region", { name: "Queue" }).getByRole("button");
     const mainView = this.root.getByRole("group", { name: "Main view" });
     this.boardSwitch = mainView.getByRole("button", { name: "Board" });
     this.ticketSwitch = mainView.getByRole("button", { name: "Ticket" });
