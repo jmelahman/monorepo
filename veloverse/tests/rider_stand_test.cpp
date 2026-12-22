@@ -3,6 +3,7 @@
 // and that hands, feet and joints hold right through it, on every fit. Run with tests/run.sh.
 #include "rider_fits.h"
 
+#include <chrono>
 #include <functional>
 
 // A ride as functions of time: the trainer's readings and the road.
@@ -540,6 +541,33 @@ static void View()
 	Check(Rate < 15.0, "at an easy pace, cm a second", Rate);
 }
 
+// A standing rider, hands and feet placed afresh each frame, against the seated one's limit.
+static void Cost()
+{
+	const FPose Was = Take(0, 1, 0);
+	const FContacts On = ContactsOf(Was);
+	FMotion M;
+	FInput In;
+	In.Dt = 1.0 / 60.0;
+	In.Scale = 1.0;
+	In.Effort = 1.0;
+	In.Cadence = 65.0;
+	In.Hold = 1;
+	double Sum = 0.0;
+	const auto Start = std::chrono::steady_clock::now();
+	for (int I = 0; I < 2000; ++I)
+	{
+		In.Crank += 0.11;
+		M.Step(In);
+		const FOffsets O = M.Offsets(In);
+		FPose P = Was;
+		Solve(P, Standing(On, O), O, 3.0, RoadTune);
+		Sum += P[HandL].At.X;
+	}
+	const double Ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - Start).count() / 2000.0;
+	Check(Sum > 0.0 && M.Stand.Up() > 0.99 && Ms < 0.1, "a standing rider costs under 0.1 ms, unoptimised", Ms);
+}
+
 int main()
 {
 	Triggers();
@@ -550,6 +578,7 @@ int main()
 	Pose();
 	WholeRide();
 	View();
+	Cost();
 	std::printf("%s\n", Failures == 0 ? "PASS" : "FAILED");
 	return Failures == 0 ? 0 : 1;
 }

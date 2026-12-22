@@ -361,7 +361,28 @@ nudge the head and shoulders and the rider makes small corrections. Fast with li
 settles lower over more bent elbows, and coasting holds the pedals level. Pedalling hard, slowing or a
 bend brings the rider up again.
 
-`tests/rider_motion_test.cpp` checks it on the real skeletons in `tests/data/rider_takes.inc`. After
+**Standing** is part of the same layer, not a take: the seated takes with the hips 17 cm further
+forward and 4 cm up, over the bottom bracket, the arms straighter (elbows bent about 38 degrees on the
+hoods, 47 on a TT base bar), the heels 8 degrees higher and the bike rocking 6 to 8 degrees each way,
+away from the pushing leg. The same solver keeps the hands and feet on the bike. On a TT bike one hand,
+then the other, goes to the base bar before the hips rise, and back after they are down. Up takes about
+1.5 turns of the pedals and down 1.75, both starting as a pedal comes over the top.
+
+The rider stands (`FStand`; powers are shares of FTP):
+
+| Reason | Starts | Sits again |
+|---|---|---|
+| Sprint | 1.5 at 15 km/h or more and 60 rpm or more, for 0.6 s | under 1.15, or after 14–22 s |
+| Steep climb | 7% or more at 35–72 rpm and 0.75 or more, for 1.5 s | under 5%, 82 rpm or more, under 0.55, or after 12–28 s |
+| Long climb | after 75–150 s seated at 3.5% or more, with 0.55 or more | after 8–14 s |
+
+Up for at least 4 s (3 in a sprint) and seated for at least 8, and 20–45 between climbs. Coasting, going
+downhill or a hard bend sits the rider down at once. In an ERG step the step's own target counts, not
+the readings. Motion Off never stands. In the cockpit the view rises 5 cm, moves 3 cm ahead and tips
+2.5 degrees down at Medium, and scales with the Motion setting; it doesn't follow the bike's rock.
+`-RideStand=FROM,TO` holds the rider up between two ride seconds, for captures.
+
+`tests/rider_motion_test.cpp` (seated) and `tests/rider_stand_test.cpp` (standing) check it on the real skeletons in `tests/data/rider_takes.inc`. After
 a fit changes, dump them again (`male_road`, `female_road`, `*_endurance` and `*_tt`):
 
     blender -b --factory-startup -P rider/dump_takes.py -- tests/data/rider_takes.inc NAME=rider.blend ...
