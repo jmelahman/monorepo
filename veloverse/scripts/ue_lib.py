@@ -346,8 +346,9 @@ def mesh_actor(
     return actor
 
 
-# Found without the flag by the 22 Dec audit and not yet fixed: they only warn, so that builds
-# still run. Take a name off once its asset has the flag.
+# Found without the flag by the 22 Dec audit. No fault has been seen in the game for them: no
+# -game ride log warns of them (only the two fence materials ever did) and the buildings look
+# right in stills. So they only warn, and are left as they are.
 KNOWN_UNFLAGGED = frozenset(
     f"/Game/{path}.{path.rsplit('/', 1)[1]}"
     for path in (

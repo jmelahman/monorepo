@@ -242,9 +242,11 @@ Thin or fake-looking grass is a structural problem; tints and densities won't fi
   every leaf: shrubs and leaves go flat grey-white, though unlit they're green (`-game`, 22 Dec).
   `-RideExec="ShowFlag.Specular 0"` tells this from a material fault (show flags can't be set
   with `-dpcvars`).
-- **Instances need the material's usage flag**, Nanite ones too: the editor hides a missing one and
-  `-game` draws the default material. `ue_lib.Instances` and `scripts/instance_flags.sh` (the whole
-  level and grass, inside `vv`) fail on it; `KNOWN_UNFLAGGED` lists the gaps still open.
+- **Instances need the material's usage flag**, Nanite ones too: the editor hides a missing one, and
+  in `-game` the fence drew the default material. `ue_lib.Instances` and `scripts/instance_flags.sh` (the whole
+  level and grass, inside `vv`) fail on it. `KNOWN_UNFLAGGED` lists six materials that only warn:
+  no fault has been seen in the game for them (no ride log warns of them, and the buildings look
+  right in stills), so they are left as they are.
 
 - **Paint layers carry grass.** Each layer's `GRASS` rows grow where its weight is.
   - A layer with a "patches" mix (`MIXES`, whose fifth item is the patch noise's low and high)
