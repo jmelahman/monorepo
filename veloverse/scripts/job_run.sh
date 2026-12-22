@@ -7,15 +7,20 @@
 set -u
 [ -n "${KANBAN_JOB_ID:-}" ] || exec "$@"
 here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd) || exit 1
+# One marker for this invocation's command only: KANBAN_JOB_ID is shared by the whole job
+# (several vv calls, a tee, the job's host script), so matching it would kill siblings. Nested
+# job_run.sh invocations get their own marker; the inner watcher cleans the inner command when an
+# outer cancel kills the nested job_run.sh too.
+run="${KANBAN_JOB_ID}.$$.$(cat /proc/sys/kernel/random/uuid 2>/dev/null || printf '%s%s' "$RANDOM" "$RANDOM")"
 # A canceled or timed-out job's process group is killed, this script with it. This watcher is
-# already in a session of its own by then: once this script has gone it closes the editor and
-# stops anything else the job started (oc.py job-end finds them by the job's KANBAN_JOB_ID).
-# (A runner that stops the job's whole systemd unit ends this watcher and the job's processes
-# together, which is the newer runner's own behaviour.)
-setsid python3 "$here/oc.py" job-end --after $$ --wait 30 </dev/null &
-"$@"
+# already in a session of its own by then and carries no run marker of its own: once this script
+# has gone it closes the editor and stops the command's processes by their marker. (A runner that
+# stops the job's whole systemd unit ends this watcher and the job's processes together.)
+setsid env -u VV_JOB_RUN python3 "$here/oc.py" job-end --run "$run" --after $$ --wait 30 \
+	</dev/null &
+VV_JOB_RUN="$run" "$@"
 status=$?
-python3 "$here/oc.py" job-end
+env -u VV_JOB_RUN python3 "$here/oc.py" job-end --run "$run"
 ended=$?
 [ "$status" -ne 0 ] && exit "$status"
 exit "$ended"

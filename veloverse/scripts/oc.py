@@ -9,7 +9,7 @@ is done, failed, crashed, or a hard timeout passed, and says which, in the last 
     python3 scripts/oc.py ride-track
     python3 scripts/oc.py road-look
     python3 scripts/oc.py wait JOB | log [N] | restart | stop
-    python3 scripts/oc.py job-end [--wait SECONDS] [--after PID]
+    python3 scripts/oc.py job-end [--wait SECONDS] [--after PID] [--run MARKER]
 
 It makes sure one supervised warm editor is up (oc_supervisor.sh runs oc_server.py in it; a second
 Unreal is never started), writes a job file, and polls for the result. No log watcher to forget.
@@ -18,8 +18,8 @@ job is NOT cancelled: `oc.py wait JOB` resumes), 4 no usable editor.
 
 --timeout is the limit in seconds for waiting on the job (default 360), --boot-timeout for the
 editor to start (default 600). job-end (run by job_run.sh after a kanban job's command) stops the
-editor and any game or commandlet that job started, identified by its KANBAN_JOB_ID marker, and
-waits for them to exit. rebuild-ground is two jobs, each with its own
+editor and any game or commandlet that job_run invocation started, identified by its own
+VV_JOB_RUN marker, and waits for them to exit. rebuild-ground is two jobs, each with its own
 limit: the rebuild, on an editor restarted onto the empty map, then stills (the first opening of
 the level after a rebuild compiles the landscape's shaders, which can take minutes).
 """
@@ -68,6 +68,10 @@ JOB_END_WAIT = 300.0
 # How long processes the job launched directly (a game from ride_test.sh) get after SIGTERM before
 # job-end sends SIGKILL.
 JOB_KILL_WAIT = float(os.environ.get("OC_JOB_KILL_WAIT") or 5.0)
+# The environment marker job_run.sh gives one invocation's command, distinct from KANBAN_JOB_ID
+# (which everything in the job shares). job-end stops only processes carrying that invocation's
+# marker, so a sibling vv call, a tee or a nested run's watcher is never mistaken for its own.
+JOB_RUN_ENV = "VV_JOB_RUN"
 # What in a log tail says why an editor died. (r.GPUCrashDebugging is a config line, not a crash.)
 CRASH_WORDS = re.compile(
     r"Fatal error|DEVICE_LOST|SIGSEGV|signal 11|Assertion failed|Ensure condition|out of memory"
@@ -466,18 +470,18 @@ def _job_ancestors(pid=None):
     return chain
 
 
-def job_processes(job, exclude_session=None):
-    """Live processes carrying this kanban job's KANBAN_JOB_ID marker, never matched by name.
-    job-end itself and its ancestors (the job's shell and runner) are left alone."""
-    if not job:
+def job_processes(marker, exclude_session=None):
+    """Live processes carrying the VV_JOB_RUN marker of one job_run.sh invocation, never matched
+    by name or by the job-wide KANBAN_JOB_ID. job-end itself and its ancestors are left alone."""
+    if not marker:
         return []
-    marker = f"KANBAN_JOB_ID={job}".encode()
+    entry = f"{JOB_RUN_ENV}={marker}".encode()
     skip = _job_ancestors() | {os.getpid()}
     pids = []
-    for entry in os.listdir("/proc"):
-        if not entry.isdigit():
+    for name in os.listdir("/proc"):
+        if not name.isdigit():
             continue
-        pid = int(entry)
+        pid = int(name)
         if pid <= 1 or pid in skip:
             continue
         fields = editor_slot._stat(pid)
@@ -485,21 +489,35 @@ def job_processes(job, exclude_session=None):
             continue
         if exclude_session is not None and editor_slot.session_of(pid) == exclude_session:
             continue
-        if marker in editor_slot._read(pid, "environ").split(b"\0"):
+        if entry in editor_slot._read(pid, "environ").split(b"\0"):
             pids.append(pid)
     return sorted(pids)
 
 
-def stop_job_processes(job, exclude_session=None, limit=None):
-    """TERM, then KILL after `limit` seconds, every process this job started that is still here.
-    Only processes with this job's own marker are ever signalled, so another job's or the user's
-    own game is left alone. Returns OK when none remain."""
+def marker_editor_session(marker):
+    """The session of a warm editor that carries this invocation's marker, else None. A warm
+    editor started inside the command inherits the run marker; closing it stays graceful even
+    when started_by() cannot name the session."""
+    editors = set(editor_slot.editor_pids())
+    for pid in job_processes(marker):
+        if pid in editors:
+            sid = editor_slot.session_of(pid)
+            if sid:
+                return sid
+    return None
+
+
+def stop_job_processes(marker, exclude_session=None, limit=None):
+    """TERM, then KILL after `limit` seconds, every process this invocation started that is still
+    here. Only processes carrying its unique VV_JOB_RUN marker are ever signalled, so siblings
+    in the same kanban job (a tee, another vv step), another job's or the user's own game is left
+    alone. Returns OK when none remain."""
     limit = JOB_KILL_WAIT if limit is None else limit
-    if not job_processes(job, exclude_session):
+    if not job_processes(marker, exclude_session):
         return OK
-    say("job-end: stopping the processes this job started")
+    say("job-end: stopping the processes this job step started")
     for sig in (signal.SIGTERM, signal.SIGKILL):
-        pids = job_processes(job, exclude_session)
+        pids = job_processes(marker, exclude_session)
         if not pids:
             return OK
         say(f"job-end: sending {sig.name} to:")
@@ -509,28 +527,33 @@ def stop_job_processes(job, exclude_session=None, limit=None):
                 os.kill(pid, sig)
         deadline = time.monotonic() + max(0.0, limit)
         while time.monotonic() < deadline:
-            if not job_processes(job, exclude_session):
+            if not job_processes(marker, exclude_session):
                 return OK
             time.sleep(min(0.1, max(0.0, deadline - time.monotonic())))
-    left = job_processes(job, exclude_session)
+    left = job_processes(marker, exclude_session)
     if left:
         say(f"FAILED: job-end could not stop pid(s) {left}")
         return TIMEOUT
     return OK
 
 
-def end_job(limit):
+def end_job(limit, marker=None):
     """Stops everything this kanban job started: its supervisor and warm editor, and any Unreal
     process the command launched directly (ride_test.sh, ue_run.sh), and waits for them to exit.
-    The editor gets `limit` seconds to close; anything still here is terminated, then killed after
-    a short wait. Touches nothing another job, a session or the user started."""
+    `marker` is this job_run.sh invocation's VV_JOB_RUN value (the warm editor path still finds
+    the editor by KANBAN_JOB_ID, and a marker-bearing editor is never TERMed before it is asked
+    to stop). The editor gets `limit` seconds to close; anything still here is terminated, then
+    killed after a short wait. Touches nothing another job, a session or the user started."""
     job = os.environ.get("KANBAN_JOB_ID")
     sid = started_by(job)
     pids = session_processes(sid) if sid else []
+    if not pids and marker:
+        sid = marker_editor_session(marker)
+        pids = session_processes(sid) if sid else []
     code = OK
     # A game launched directly by a job step is outside the warm editor's session: stop it now,
-    # by this job's marker, rather than waiting for the editor to close first.
-    if stop_job_processes(job, exclude_session=sid) != OK:
+    # by this invocation's marker, rather than waiting for the editor to close first.
+    if stop_job_processes(marker, exclude_session=sid) != OK:
         code = TIMEOUT
     if pids:
         say("job-end: closing the editor this job started")
@@ -761,7 +784,7 @@ def restart_clean(ns):
 def cmd_job_end(ns):
     while ns.after and editor_slot.session_of(ns.after) is not None:
         time.sleep(0.5)
-    return end_job(ns.wait)
+    return end_job(ns.wait, ns.run)
 
 
 def cmd_scratch_prune(ns):
@@ -1273,6 +1296,7 @@ def main(argv=None):
     s = add("job-end", cmd_job_end, help="close the editor this kanban job started")
     s.add_argument("--wait", type=float, default=JOB_END_WAIT)
     s.add_argument("--after", type=int, help="first wait for this process to exit")
+    s.add_argument("--run", help="this job_run invocation's VV_JOB_RUN marker to stop")
     ns = p.parse_args(argv)
     prepare_scratch_env()
     if ns.cmd in (

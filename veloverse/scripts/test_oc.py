@@ -1,5 +1,6 @@
 """Tests for oc.py's pure parts: python3 -m pytest scripts/test_oc.py (or run it directly)."""
 
+import contextlib
 import importlib.util
 import os
 import pathlib
@@ -750,6 +751,7 @@ def _slot_env(**extra):
     name = f"FakeEditor-{os.path.basename(tmp)}"  # no real editor, or other test, matches it
     env = {**os.environ, "OC_DIR": tmp, "OC_EDITOR_NAMES": name, "OC_SCRATCH_ROOT": tmp}
     env.pop("KANBAN_JOB_ID", None)
+    env.pop("VV_JOB_RUN", None)
     return pathlib.Path(tmp), {**env, **extra}
 
 
@@ -934,29 +936,46 @@ def _gone(pid, seconds=15):
     return True
 
 
+def _launch_hung(pidfile):
+    """Shell that starts a detached process ignoring TERM and records its pid, then returns."""
+    return (
+        f"setsid bash -c {shlex.quote(HUNG_STAND_IN)} </dev/null >/dev/null 2>&1 &\n"
+        f"echo $! > {shlex.quote(str(pidfile))}"
+    )
+
+
+def _stop_pid(pid):
+    with contextlib.suppress(ProcessLookupError):
+        os.kill(pid, signal.SIGKILL)
+
+
 def test_job_end_stops_a_process_the_job_started_and_spares_other_and_user_games():
-    _tmp, env = _slot_env(KANBAN_JOB_ID="7", OC_JOB_KILL_WAIT="0.3")
+    tmp, env = _slot_env(KANBAN_JOB_ID="7", OC_JOB_KILL_WAIT="0.3")
     other_env = {**env, "KANBAN_JOB_ID": "8"}
-    user_env = {k: v for k, v in env.items() if k != "KANBAN_JOB_ID"}
-    own = other = user = None
+    user_env = {k: v for k, v in env.items() if k not in ("KANBAN_JOB_ID", "VV_JOB_RUN")}
+    pidfile = tmp / "own.pid"
+    other = user = None
+    own_pid = None
     try:
-        own = _stand_in(env)
         other = _stand_in(other_env)
         user = _stand_in(user_env)
         got = subprocess.run(
-            ["bash", f"{SCRIPTS}/job_run.sh", "true"],
-            env=env,
+            ["bash", f"{SCRIPTS}/job_run.sh", "bash", "-c", _launch_hung(pidfile)],
+            env={k: v for k, v in env.items() if k != "VV_JOB_RUN"},
             capture_output=True,
             text=True,
             timeout=30,
         )
         assert got.returncode == 0, got.stdout + got.stderr
+        own_pid = int(pidfile.read_text())
         assert "sending SIGKILL" in got.stdout  # the stand-in ignored TERM
-        assert own.wait(timeout=5) == -signal.SIGKILL
+        assert _gone(own_pid), "the job's own stand-in is still running"
         assert other.poll() is None, "another job's process was stopped"
         assert user.poll() is None, "the user's own game was stopped"
     finally:
-        for proc in (own, other, user):
+        if own_pid:
+            _stop_pid(own_pid)
+        for proc in (other, user):
             if proc and proc.poll() is None:
                 proc.kill()
                 proc.wait()
@@ -968,7 +987,7 @@ def test_canceled_job_stops_an_escaped_game_and_spares_others():
     other = user = None
     try:
         other = _stand_in(other_env)
-        user = _stand_in({k: v for k, v in env.items() if k != "KANBAN_JOB_ID"})
+        user = _stand_in({k: v for k, v in env.items() if k not in ("KANBAN_JOB_ID", "VV_JOB_RUN")})
         pidfile, started = tmp / "own.pid", tmp / "started"
         # The game sits in its own session (as timeout puts the ride in), so the old runner's
         # kill of the job's process group never reaches it; only the job marker identifies it.
@@ -1024,6 +1043,113 @@ def test_ensure_editor_waits_out_a_closing_editor_it_does_not_control():
         patch.object(oc.time, "sleep", lambda _: None),
     ):
         assert oc.ensure_editor(5)["pid"] == 900
+
+
+def test_job_end_spares_a_sibling_with_the_same_job_id_outside_the_invocation():
+    _tmp, env = _slot_env(KANBAN_JOB_ID="7", OC_JOB_KILL_WAIT="0.3")
+    base = {k: v for k, v in env.items() if k != "VV_JOB_RUN"}
+    sibling = None
+    try:
+        # Same KANBAN_JOB_ID and the same argv[0] as an editor, but no marker of this invocation.
+        sibling = _stand_in(base)
+        got = subprocess.run(
+            ["bash", f"{SCRIPTS}/job_run.sh", "true"],
+            env=base,
+            capture_output=True,
+            text=True,
+            timeout=30,
+        )
+        assert got.returncode == 0, got.stdout + got.stderr
+        assert sibling.poll() is None, "a sibling in the same job was stopped"
+    finally:
+        if sibling and sibling.poll() is None:
+            sibling.kill()
+            sibling.wait()
+
+
+def test_a_job_step_leaves_the_jobs_tee_and_later_lines_alone():
+    tmp, env = _slot_env(KANBAN_JOB_ID="7", OC_JOB_KILL_WAIT="0.3")
+    script, log = tmp / "x.sh", tmp / "log"
+    script.write_text(
+        "#!/usr/bin/env bash\n"
+        "set -e\n"
+        f"bash {shlex.quote(f'{SCRIPTS}/job_run.sh')} true\n"
+        "echo last\n"
+    )
+    pipeline = f"bash {shlex.quote(str(script))} | tee {shlex.quote(str(log))}"
+    got = subprocess.run(
+        ["bash", f"{SCRIPTS}/job_run.sh", "bash", "-c", pipeline],
+        env={k: v for k, v in env.items() if k != "VV_JOB_RUN"},
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+    assert got.returncode == 0, got.stdout + got.stderr
+    assert log.read_text().strip().splitlines() == ["last"]
+
+
+def test_outer_cancel_stops_a_nested_runs_hung_process():
+    tmp, env = _slot_env(KANBAN_JOB_ID="7", OC_JOB_KILL_WAIT="0.3")
+    pidfile, started = tmp / "inner.pid", tmp / "started"
+    inner = tmp / "inner.sh"
+    inner.write_text(
+        f"#!/usr/bin/env bash\n{_launch_hung(pidfile)}\n: > {shlex.quote(str(started))}\nsleep 60\n"
+    )
+    clean = {k: v for k, v in env.items() if k != "VV_JOB_RUN"}
+    nested = f"bash {shlex.quote(f'{SCRIPTS}/job_run.sh')} bash {shlex.quote(str(inner))}"
+    job = subprocess.Popen(
+        ["bash", f"{SCRIPTS}/job_run.sh", "bash", "-c", nested],
+        env=clean,
+        start_new_session=True,
+    )
+    inner_pid = None
+    try:
+        deadline = time.monotonic() + 30
+        while not started.exists():
+            assert time.monotonic() < deadline
+            time.sleep(0.1)
+        inner_pid = int(pidfile.read_text())
+        os.killpg(job.pid, signal.SIGKILL)
+        job.wait(timeout=30)
+        assert _gone(inner_pid), "the nested run's hung process is still running"
+    finally:
+        if inner_pid:
+            _stop_pid(inner_pid)
+        if job.poll() is None:
+            job.kill()
+            job.wait()
+
+
+def test_job_end_closes_a_marker_editor_gracefully_without_a_started_by_session():
+    tmp, env = _slot_env(KANBAN_JOB_ID="7", FAKE_EDITOR=CLOSING)
+    marker = "7.marker-test"
+    try:
+        subprocess.run(
+            _start_editor_command(tmp),
+            env={**env, "VV_JOB_RUN": marker},
+            check=True,
+            timeout=60,
+        )
+        got = subprocess.run(
+            [
+                sys.executable,
+                f"{SCRIPTS}/oc.py",
+                "job-end",
+                "--run",
+                marker,
+                "--wait",
+                "5",
+            ],
+            env={**env, "KANBAN_JOB_ID": "8"},  # started_by() finds no session for job 8
+            capture_output=True,
+            text=True,
+            timeout=60,
+        )
+        assert got.returncode == 0, got.stdout + got.stderr
+        assert (tmp / "closed").exists(), "the warm editor was killed instead of asked to stop"
+        assert not _editors(env)
+    finally:
+        _kill_fakes(env)
 
 
 if __name__ == "__main__":
