@@ -218,6 +218,8 @@ nix develop ./native/linux
 
 ### Hot-Dev Runner
 
+Build output goes to `native/linux/target` in each checkout. Kanban worker sessions leave `CARGO_TARGET_DIR` unset, so parallel builds in different worktrees don't share a lock or a binary.
+
 Use `dev.sh` to automatically rebuild and restart the native client against a running server whenever Rust or Cargo files change:
 
 ```sh

@@ -124,10 +124,13 @@ func TestSharedCachesKeepCargoConfigAndToolchainsReadOnly(t *testing.T) {
 			t.Errorf("%s -> %q, want %q", link, got, target)
 		}
 	}
-	if env := CacheEnv(home, "/repo"); env["CARGO_HOME"] != cargoHome {
+	if _, set := CacheEnv(home)["CARGO_TARGET_DIR"]; set {
+		t.Error("CARGO_TARGET_DIR is set; worktrees must not share build output")
+	}
+	if env := CacheEnv(home); env["CARGO_HOME"] != cargoHome {
 		t.Errorf("CARGO_HOME = %q, want writable %q", env["CARGO_HOME"], cargoHome)
 	}
-	if env := CacheEnv(home, "/repo"); env["UV_TOOL_DIR"] != filepath.Join(home, filepath.FromSlash(UVToolDir)) ||
+	if env := CacheEnv(home); env["UV_TOOL_DIR"] != filepath.Join(home, filepath.FromSlash(UVToolDir)) ||
 		env["UV_CACHE_DIR"] != filepath.Join(home, filepath.FromSlash(UVCacheDir)) {
 		t.Errorf("CacheEnv uv dirs = %q, %q; want writable dirs under ~/.cache/kanban/uv",
 			env["UV_TOOL_DIR"], env["UV_CACHE_DIR"])

@@ -109,7 +109,6 @@ var SharedCacheDirs = []string{
 	".cache",
 	".cache/go-build",
 	".cache/kanban",
-	".cache/kanban/cargo-target",
 	"go",
 	"go/pkg/mod",
 	".npm",
@@ -200,25 +199,18 @@ func cleanRelativeUnderRoot(rel string) (string, error) {
 // mounted by HomeBinds (Cargo's CARGO_HOME is a writable directory under
 // ~/.cache/kanban/cargo-home whose registry and git entries link to ~/.cargo's
 // shared caches, while ~/.cargo's config and credentials remain readable
-// read-only); CARGO_TARGET_DIR is shared per repository so compiled
-// dependencies are reused across that repo's worktrees without two unrelated
-// projects colliding in one target directory. Callers layer explicit
-// [sandbox].env and board env vars over these defaults.
-func CacheEnv(home, repoPath string) map[string]string {
+// read-only). CARGO_TARGET_DIR is deliberately unset, so each worktree builds
+// into its own target/ directory; see PrepareCargoTargets. Callers layer
+// explicit [sandbox].env and board env vars over these defaults.
+func CacheEnv(home string) map[string]string {
 	if home == "" {
 		return nil
-	}
-	key := "default"
-	if repoPath != "" {
-		sum := sha256.Sum256([]byte(filepath.Clean(repoPath)))
-		key = hex.EncodeToString(sum[:8])
 	}
 	return map[string]string{
 		"GOCACHE":               filepath.Join(home, ".cache", "go-build"),
 		"GOMODCACHE":            filepath.Join(home, "go", "pkg", "mod"),
 		"BUN_INSTALL_CACHE_DIR": filepath.Join(home, ".bun", "install", "cache"),
 		"CARGO_HOME":            filepath.Join(home, filepath.FromSlash(CargoHomeDir)),
-		"CARGO_TARGET_DIR":      filepath.Join(home, ".cache", "kanban", "cargo-target", key),
 		"UV_TOOL_DIR":           filepath.Join(home, filepath.FromSlash(UVToolDir)),
 		"UV_CACHE_DIR":          filepath.Join(home, filepath.FromSlash(UVCacheDir)),
 	}
@@ -775,6 +767,12 @@ func readSmallRegularAt(dirFd int, name string) ([]byte, bool, error) {
 // dstFd. Regular files are copied into fresh inodes, symlinks are recreated
 // verbatim, and special files are skipped.
 func cloneDirContents(srcFd, dstFd int) error {
+	return cloneDirContentsExcept(srcFd, dstFd, nil)
+}
+
+// cloneDirContentsExcept is cloneDirContents without the top-level entries
+// that skip reports true for.
+func cloneDirContentsExcept(srcFd, dstFd int, skip func(name string) bool) error {
 	dup, err := syscall.Dup(srcFd)
 	if err != nil {
 		return err
@@ -787,6 +785,9 @@ func cloneDirContents(srcFd, dstFd int) error {
 	}
 	for _, entry := range entries {
 		name := entry.Name()
+		if skip != nil && skip(name) {
+			continue
+		}
 		st, err := lstatAt(srcFd, name)
 		if err != nil {
 			if errors.Is(err, syscall.ENOENT) {
@@ -882,6 +883,13 @@ func copyRegularFileAt(srcDirFd int, name string, mode uint32, dstDirFd int) err
 		if n == 0 {
 			break
 		}
+	}
+	// Keep the source mtime: Cargo compares mtimes to decide what is stale.
+	mtime := syscall.NsecToTimeval(st.Mtim.Nano())
+	if err := syscall.Futimes(dstFd, []syscall.Timeval{mtime, mtime}); err != nil {
+		_ = syscall.Close(dstFd)
+		_ = unlinkAt(dstDirFd, name, 0)
+		return err
 	}
 	if err := syscall.Fchmod(dstFd, mode); err != nil {
 		_ = syscall.Close(dstFd)

@@ -86,8 +86,8 @@ Sessions run in a bubblewrap sandbox on the server's machine. It sees the whole
 filesystem read-only and can write to the worktree, the repo's `.git`, the
 agents' state in the home directory (`~/.claude`, `~/.gemini` and the like), and
 `~/.cache`, `~/go`, `~/.npm`, `~/.bun`, `~/.cargo/registry` and `~/.cargo/git`
-(Go, Bun and Cargo build caches are shared across worktrees; `CARGO_TARGET_DIR`
-is a shared per-repo target directory under `~/.cache/kanban/cargo-target`).
+(Go and Bun caches and Cargo downloads are shared across worktrees; each worktree
+builds Cargo output into its own `target/`, seeded with compiled dependencies).
 `~/.cargo`'s config and credentials and the `~/.rustup` toolchains stay
 read-only. It shares the host's network. Each session also gets `~/.local/bin` and `~/.cargo/bin` first on `PATH` unless inside a writable mount, inherited entries under session-writable mounts (`~/.bun/bin`, `~/go/bin`, the worktree) are dropped, uv writes tools and cache under `~/.cache/kanban/uv` (`UV_TOOL_DIR`, `UV_CACHE_DIR`) instead of read-only `~/.local/share/uv`, and an ignored `node_modules` is seeded by copying the board checkout's installed copy when the manifest and lockfile match; only a changed lockfile or an uninstalled package needs `bun install --frozen-lockfile` (cached).
 

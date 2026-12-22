@@ -206,7 +206,7 @@ func (m *Manager) sandboxSpec(ctx context.Context, board *db.Board, sess *db.Ses
 		env = map[string]string{}
 	}
 	if !restricted && home != "" {
-		for k, v := range sandbox.CacheEnv(home, paths.RepoPath) {
+		for k, v := range sandbox.CacheEnv(home) {
 			if _, set := env[k]; !set {
 				env[k] = v
 			}
@@ -253,8 +253,9 @@ func (m *Manager) sandboxSpec(ctx context.Context, board *db.Board, sess *db.Ses
 }
 
 // prepareSharedCaches creates the host cache directories mounted into an
-// unrestricted sandbox and arranges a worktree's ignored node_modules to live
-// on the ~/.bun mount so Bun installs hardlink within one mount.
+// unrestricted sandbox, arranges a worktree's ignored node_modules to live on
+// the ~/.bun mount so Bun installs hardlink within one mount, and seeds its
+// Cargo target directories for a warm first build.
 func prepareSharedCaches(ctx context.Context, home string, sessionID int64, hasRepo bool, repoPath, worktreePath string, direct bool) {
 	if err := sandbox.EnsureSharedCaches(home); err != nil {
 		log.Printf("session %d: prepare shared caches: %v", sessionID, err)
@@ -262,6 +263,9 @@ func prepareSharedCaches(ctx context.Context, home string, sessionID int64, hasR
 	if !direct && hasRepo && repoPath != "" && worktreePath != "" {
 		if err := sandbox.PrepareBunNodeModules(ctx, home, repoPath, worktreePath); err != nil {
 			log.Printf("session %d: prepare bun node_modules: %v", sessionID, err)
+		}
+		if err := sandbox.PrepareCargoTargets(ctx, repoPath, worktreePath); err != nil {
+			log.Printf("session %d: prepare cargo target: %v", sessionID, err)
 		}
 	}
 }

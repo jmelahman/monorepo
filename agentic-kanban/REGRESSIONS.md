@@ -1458,3 +1458,15 @@ any `nix develop` devShell tools. `sandbox.BaseEnv()` previously dropped
 by both `session` specs and `Sandbox.Command` / `Sandbox.PTYCommand` so workers
 and transient-unit jobs share one helper), and keep it appending the resolved
 `kanban` CLI directory without duplicating it or shadowing devShell tools.
+
+### Cargo target directories are per worktree
+
+A `CARGO_TARGET_DIR` shared by a repository's worktrees made parallel builds wait
+on one build lock, and one worktree's build replaced `debug/<binary>` between
+another's build and its run, so a worker could check the wrong program. Leave
+`CARGO_TARGET_DIR` unset so output stays in the worktree. For a warm start,
+`PrepareCargoTargets` copies compiled dependencies only, preserving mtimes and
+leaving out the workspace's own crates: their fingerprints are not tied to the
+source path, so a copied one can pass another branch's binary off as fresh.
+Scripts that kill a running build must match this worktree's binary path, not
+just its name.

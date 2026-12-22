@@ -280,7 +280,7 @@ func (m *Manager) StandaloneSpec(ctx context.Context, b *db.Board, dir string, b
 		env = map[string]string{}
 	}
 	if !restricted && home != "" {
-		for k, v := range sandbox.CacheEnv(home, paths.RepoPath) {
+		for k, v := range sandbox.CacheEnv(home) {
 			if _, set := env[k]; !set {
 				env[k] = v
 			}
@@ -315,6 +315,9 @@ func prepareStandaloneCaches(ctx context.Context, boardID int64, home, repoPath,
 	if !direct && hasRepo && root != "" {
 		if err := sandbox.PrepareBunNodeModules(ctx, home, repoPath, root); err != nil {
 			log.Printf("standalone sandbox for board %d: prepare bun node_modules: %v", boardID, err)
+		}
+		if err := sandbox.PrepareCargoTargets(ctx, repoPath, root); err != nil {
+			log.Printf("standalone sandbox for board %d: prepare cargo target: %v", boardID, err)
 		}
 	}
 }

@@ -62,4 +62,4 @@ exec watchexec \
 	--watch Cargo.toml \
 	--watch Cargo.lock \
 	--exts rs,toml,lock \
-	-- bash -c 'pkill -f "[t]arget/debug/agentic-kanban-native" 2>/dev/null || true; cargo build --quiet && exec "${CARGO_TARGET_DIR:-target}/debug/agentic-kanban-native" -- --server "$1"' _ "$server_url"
+	-- bash -c 'bin="${CARGO_TARGET_DIR:-$2/target}/debug/agentic-kanban-native"; pkill -f "^$bin( |\$)" 2>/dev/null || true; cargo build --quiet && exec "$bin" -- --server "$1"' _ "$server_url" "$script_dir"

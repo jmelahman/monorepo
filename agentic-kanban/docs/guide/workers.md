@@ -79,6 +79,11 @@ cd native/linux
 cargo test
 ```
 
+Each worktree builds into its own `native/linux/target`, so parallel builds
+never wait on each other or replace each other's binary. A new worktree's
+dependencies are seeded from another worktree's build (see
+[configuration](configuration.md)); removing the worktree removes the output.
+
 Outside a worker session, run the native checks explicitly in its shell:
 
 ```sh
