@@ -183,7 +183,8 @@ game() {
 	mkdir -p "$home/.config"
 	start_group "$log" nix run --offline . -- --here env HOME="$home" XDG_CONFIG_HOME="$home/.config" \
 		SDL_AUDIODRIVER=dummy SDL_AUDIO_DRIVER=dummy "$pkg/Veloverse.sh" -RenderOffscreen \
-		-Unattended -windowed -ForceRes -resx=1920 -resy=1080 -nosplash -RideTrainer=sim -log -stdout "$@"
+		-Unattended -windowed -ForceRes -resx=1920 -resy=1080 -nosplash -RideTrainer=sim -log -stdout \
+		"-LogCmds=LogInit Log" "$@"
 	local run=$group waited=0
 	while kill -0 "$run" 2>/dev/null && [ "$waited" -lt 900 ]; do
 		sleep 5
@@ -199,7 +200,13 @@ game() {
 	sed -i "/^$run\$/d" "$groups"
 	rm -rf "$home"
 	[ "$status" -eq 0 ] || die "$name exited $status"
-	if grep -a -E "$bad" "$log" >"$qa/$name.errors.txt"; then
+	# Offscreen means SDL's dummy video driver, which makes no hardware cursor: that one error is
+	# expected, but only if the game got as far as reading the packaged image.
+	local skip='^$'
+	if grep -a -q "Loading Cursor '.*Menu/Cursors/Arrow.*\.png'" "$log"; then
+		skip="LogInit: Error: Failed to load cursor '[^']*Menu/Cursors/Arrow'"
+	fi
+	if grep -a -E "$bad" "$log" | grep -v -E "$skip" >"$qa/$name.errors.txt"; then
 		head -20 "$qa/$name.errors.txt" | cut -c1-250
 		die "$name: $(wc -l <"$qa/$name.errors.txt") bad log lines ($qa/$name.errors.txt)"
 	fi
