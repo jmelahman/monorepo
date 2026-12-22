@@ -40,7 +40,10 @@ tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 
 echo "perf: running BenchmarkHotHandlers (count=$count, benchtime=$benchtime)" >&2
-if ! go test -run '^$' -bench '^BenchmarkHotHandlers$' -benchtime="$benchtime" -count="$count" \
+# allocs/op grows with the length of the fixture's paths, so pin where it is
+# built: a nested `nix develop` TMPDIR alone puts size S over budget. Go's
+# TempDir prefers GOTMPDIR. See REGRESSIONS.md: "Perf allocs/op depend on TMPDIR".
+if ! TMPDIR=/tmp GOTMPDIR='' go test -run '^$' -bench '^BenchmarkHotHandlers$' -benchtime="$benchtime" -count="$count" \
 	./internal/api/ >"$tmp/bench.txt" 2>"$tmp/stderr"; then
 	cat "$tmp/bench.txt" "$tmp/stderr" >&2
 	echo "perf: benchmarks failed" >&2

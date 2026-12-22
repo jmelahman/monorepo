@@ -1484,3 +1484,12 @@ leaving out the workspace's own crates: their fingerprints are not tied to the
 source path, so a copied one can pass another branch's binary off as fresh.
 Scripts that kill a running build must match this worktree's binary path, not
 just its name.
+
+### Perf allocs/op depend on TMPDIR
+
+- The perf fixtures live under the temp dir, and handlers allocate more for
+  longer paths. The `/tmp/nix-shell.*/nix-shell.*` `TMPDIR` of a nested
+  `nix develop` adds about 40 allocs/op to size S, enough to fail
+  `perf/budgets.json` with no code change.
+- `scripts/perf/check.sh` pins `TMPDIR=/tmp` for the benchmarks. Run budgets
+  through it, not through a bare `go test -bench`.
