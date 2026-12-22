@@ -1511,6 +1511,7 @@ def road_wear(plan, line, bridge=None, closed=True):
     return np.clip(1.0 - kept, 0.0, 1.0).astype(np.float32)
 
 
+TRACK_LAP = 14  # points (m): two texels of road_dist.png
 # A path on sand is drawn by the ground (the track in oc_climb.Ground), not a mesh: a mesh strip
 # on the dunes drew a ruled crease at its edge however it was sunk, skirted or blended (v115 to
 # v118). Sand is these layers' share at the centre line; runs shorter than SAND_RUN points (1 m
@@ -2552,7 +2553,9 @@ def main():
             & ~e.bridge[cut]
         )
         esand[eid] = sandy_points(e.xyz, closed=False) & (ekind[eid] == "path")
-        sandy[key] = esand[eid][cut]
+        # The track's flag runs on under the path mesh: the map's texels would otherwise fade
+        # the track out just where the mesh ends.
+        sandy[key] = ndimage.binary_dilation(esand[eid], iterations=TRACK_LAP)[cut]
         closed[key] = False
     for n in pads:
         half = PATH_HALF if pad_path[n] else mi.ROAD_HALF

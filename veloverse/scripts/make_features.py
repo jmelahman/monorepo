@@ -1087,7 +1087,9 @@ def cliffs(out, g, bio, road, rng, taken):
 # The Moor's tors (art-direction fix 10): weathered rock breaking its smooth painted hillsides.
 TOR_BOX = (3000.0, 10000.0, -6400.0, -200.0)  # m: x from, x to, y from, y to
 TOR_SLOPE, TOR_LOW = 0.55, 40.0  # on slopes past this, above this height (m)
-TOR_SPACING, TOR_REACH, TOR_MOST = 36.0, (14.0, 120.0), 2000
+TOR_SPACING, TOR_REACH, TOR_MOST = 36.0, (14.0, 120.0), 3000
+TOR_NEAR, TOR_NEAR_SPACING = 90.0, 18.0  # m from the road: closer set, where it's seen
+TOR_SINK = 0.28  # of its size: a rock's underside never shows on a steep face
 # (mesh, size m, scale range); a tor is one of the first and two to five of the rest.
 TOR_CROWNS = [
     (f"{ROCK_PACK}/SM_Rock_C", 9.6, (0.5, 0.9)),
@@ -1123,17 +1125,18 @@ def moor_tors(out, g, road, rng):
         dx, dy = g.at(gx, px, py), g.at(gy, px, py)
         lie = math.degrees(math.atan(math.hypot(dx, dy)))
         down = math.degrees(math.atan2(-dy, -dx))
-        turn = rng.uniform(-35, 35)
-        z = g.surface(px, py) - size * scale * 0.12
-        pitch = -0.6 * lie * math.cos(math.radians(turn))
+        turn = rng.uniform(-20, 20)
+        z = g.surface(px, py) - size * scale * TOR_SINK
+        pitch = -0.9 * lie * math.cos(math.radians(turn))
         roll = rng.uniform(-8, 8)
         out.add("MoorTors", mesh, px, py, z, down + turn, scale, pitch, roll, mark=(150, 140, 130))
 
     for k in np.argsort(near + rng.uniform(0.0, 120.0, len(near))):
         px, py = float(x[k]), float(y[k])
         cx, cy = int(px // TOR_SPACING), int(py // TOR_SPACING)
+        spacing = TOR_NEAR_SPACING if near[k] < TOR_NEAR else TOR_SPACING
         if any(
-            math.hypot(px - qx, py - qy) < TOR_SPACING
+            math.hypot(px - qx, py - qy) < spacing
             for i in (cx - 1, cx, cx + 1)
             for j in (cy - 1, cy, cy + 1)
             for qx, qy in taken.get((i, j), ())
