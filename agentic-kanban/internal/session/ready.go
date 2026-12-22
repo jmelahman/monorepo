@@ -17,13 +17,10 @@ const agentReadyTimeout = 60 * time.Second
 // readyQuiet is how long the terminal must stay quiet once the ready marker
 // shows before typing, so the TUI has finished drawing its prompt;
 // readyQuietMax caps that wait for a TUI that never stops redrawing.
-// modelReadyWait bounds the extra wait for OpenCode's activity plugin to
-// confirm the configured model has finished loading after ReadyMarker shows.
 const (
-	readyQuiet     = 300 * time.Millisecond
-	readyQuietMax  = 3 * time.Second
-	modelReadyWait = 15 * time.Second
-	readyPoll      = 50 * time.Millisecond
+	readyQuiet    = 300 * time.Millisecond
+	readyQuietMax = 3 * time.Second
+	readyPoll     = 50 * time.Millisecond
 )
 
 // readyMarkerFor is the text an agent of harnessID shows once it reads
@@ -70,6 +67,8 @@ func (m *Manager) MarkAgentModelReady(id int64) {
 // that report so the first prompt cannot submit before OPENCODE_CONFIG_CONTENT
 // applies or lose Enter during the model-update redraw.
 // It gives up agentReadyTimeout after the agent started, or when it exits.
+// There is no shorter limit for the plugin's report: on a loaded machine it
+// comes late, and OpenCode drops a prompt typed before it.
 // See REGRESSIONS.md: "Text typed into a starting agent is lost"
 // See REGRESSIONS.md: "OpenCode --prompt races config loading"
 func (b *sessionPTY) waitReady() {
@@ -89,7 +88,7 @@ func (b *sessionPTY) waitReady() {
 		if seen.IsZero() && (b.readyMarker == "" || bytes.Contains(screenText(b.buf.Snapshot()), want)) {
 			seen = now
 		}
-		modelOK := !b.waitModelReady || b.modelReady || (!seen.IsZero() && now.Sub(seen) >= modelReadyWait)
+		modelOK := !b.waitModelReady || b.modelReady
 		anchor := seen
 		if !seen.IsZero() && b.waitModelReady && b.modelReady && b.modelReadyAt.After(anchor) {
 			anchor = b.modelReadyAt
@@ -99,16 +98,14 @@ func (b *sessionPTY) waitReady() {
 			quiet = false
 		}
 		if modelOK && quiet {
-			if b.waitModelReady && !b.modelReady {
-				log.Printf("session %d %s: opencode model-ready not reported %s after ready marker; typing anyway", b.key.sessionID, b.key.kind, modelReadyWait)
-			}
 			b.ready = true
 			b.mu.Unlock()
 			return
 		}
 		b.mu.Unlock()
 		if now.After(deadline) {
-			log.Printf("session %d %s: %q not on screen %s after start; typing anyway", b.key.sessionID, b.key.kind, b.readyMarker, agentReadyTimeout)
+			log.Printf("session %d %s: not ready %s after start (%q seen: %t, model loaded: %t); typing anyway",
+				b.key.sessionID, b.key.kind, agentReadyTimeout, b.readyMarker, !seen.IsZero(), modelOK)
 			return
 		}
 		time.Sleep(readyPoll)

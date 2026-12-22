@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/jmelahman/kanban/internal/board"
@@ -137,4 +138,40 @@ func TestWaitReadyRequiresMarkerEvenAfterModelReady(t *testing.T) {
 	case <-time.After(2 * time.Second):
 		t.Fatal("waitReady did not return after ReadyMarker appeared")
 	}
+}
+
+// A loaded machine can take far longer than the TUI's first draw to load the
+// configured model, and OpenCode drops a prompt typed before it has.
+func TestWaitReadyHoldsForALateModelReport(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		b := &sessionPTY{
+			readyMarker:    harness.OpencodeReadyMarker,
+			waitModelReady: true,
+			started:        time.Now(),
+			buf:            newRingBuffer(4096),
+		}
+		b.buf.Write([]byte(harness.OpencodeReadyMarker))
+		done := make(chan struct{})
+		go func() {
+			b.waitReady()
+			close(done)
+		}()
+
+		time.Sleep(agentReadyTimeout - 10*time.Second)
+		select {
+		case <-done:
+			t.Fatal("waitReady returned before the model was reported loaded")
+		default:
+		}
+
+		b.mu.Lock()
+		b.modelReady, b.modelReadyAt = true, time.Now()
+		b.mu.Unlock()
+		time.Sleep(2 * readyQuiet)
+		select {
+		case <-done:
+		default:
+			t.Fatal("waitReady still blocked after the model was reported loaded")
+		}
+	})
 }

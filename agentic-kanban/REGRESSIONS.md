@@ -1254,6 +1254,9 @@ is internal and kept out of the published `docs/` site.
     the worker's first prompt only after `ReadyMarker` (`ctrl+p commands`) and
     the `kanban-activity` plugin reports `ready` with the expected model from
     `model.updated` / `ctx.model.default()`.
+  - Don't type on a shorter timer than `agentReadyTimeout` when that report is
+    late. A 15s fallback typed into a TUI with no provider loaded on a loaded
+    machine, and the worker never got its prompt.
   - Give each OpenCode agent its own `XDG_STATE_HOME` under
     `~/.cache/kanban/opencode-state/<key>` holding an `opencode/model.json`
     with only the configured model, leaving the user's own `model.json`
@@ -1731,7 +1734,7 @@ just its name.
   `AttachAgent` rejoin before calling `workerAgentContext` or `prepareHarness`
   so a live OpenCode agent keeps its original `pty_id` marker, does not reset
   its private `XDG_STATE_HOME/opencode/model.json`, and does not wait for
-  `model-ready` / the 15s fallback.
+  `model-ready`.
 - `ptyhold.Start` refuses with `ErrAlreadyRunning` rather than removing a live
   holder's socket or metadata. Exiting holders only remove their own socket
   inode and metadata PID/start ticks.
