@@ -315,7 +315,8 @@ static void Pose()
 		{
 			const FTune Tune = TuneOf(Fit, Seat);
 			FWorst W;
-			double KneeIn = 1e9, Below = 180.0;
+			double KneeIn = 1e9, Below = 180.0, Ahead = -1.0, High = -1e9;
+			const FPose Hoods = Take(0, Seat ? 3 : 1, 0); // on the base bar, the wrists of a road bike's hoods
 			int Poses = 0;
 			// Every effort, crank angle, rock and steer, right up and part of the way.
 			for (double Effort : {0.0, 0.5, 1.0, 1.5, 2.0})
@@ -360,7 +361,21 @@ static void Pose()
 									const FOffsets O = M.Offsets(In);
 									FPose P = Was;
 									Solve(P, On, O, Steer, Tune);
-									Measure(W, Was, P, Standing(On, O, Tune.bOver), Steer);
+									// Between the two grips the wrist is on its way, and WholeRide() minds its pace.
+									const double Wrist = W.Wrist;
+									Measure(W, Was, P, Standing(On, O, Tune.bOver), Steer, Base > 0.0 ? &Hoods : nullptr);
+									W.Wrist = Base > 0.0 && Base < 1.0 ? Wrist : W.Wrist;
+									for (int Upper : {UpperArmL, UpperArmR})
+									{
+										if (Up < 1.0)
+										{
+											continue;
+										}
+										const FVec Arm = Unit(P[Upper + 2].At - P[Upper].At, {1.0, 0.0, 0.0});
+										const FVec Bow = P[Upper + 1].At - P[Upper].At;
+										Ahead = std::max(Ahead, Unit(Bow - Arm * Dot(Bow, Arm), {1.0, 0.0, 0.0}).X);
+										High = std::max(High, P[Upper + 1].At.Z - P[Upper + 2].At.Z);
+									}
 									KneeIn = std::min({KneeIn, P[CalfR].At.Y, -P[CalfL].At.Y});
 									if (Seat)
 									{
@@ -379,15 +394,18 @@ static void Pose()
 			Check(W.FootTurn < 0.01, "shoes flush on the pedals, degrees", W.FootTurn);
 			Check(W.Stretch < 0.05, "no bone stretches, cm", W.Stretch);
 			Check(W.ElbowMin > 4.0 && W.ElbowMax < 126.0, "elbows never lock or fold", W.ElbowMin);
-			Check(W.Wrist < 56.0, "wrists in range, degrees", W.Wrist); // steeper arms than seated, whose limit is 45
+			// Steeper arms than seated, whose limit is 45; and steeper yet down to a base bar, at full rock and steer.
+			Check(W.Wrist < (IsAero(Fit) ? 66.0 : 56.0), "wrists in range, degrees", W.Wrist);
 			Check(W.Collar < 28.0, "shoulder blades in range, degrees", W.Collar); // 25 seated
 			Check(W.HeadTurn < 45.0, "neck in range, degrees", W.HeadTurn);
 			if (Seat)
 			{
+				Check(High < 8.0, "and stay down out of the cockpit view, cm over the wrists", High);
 				Check(Below > 30.0, "shoulders under the cockpit view, degrees below its middle", Below);
 			}
 			else
 			{
+				Check(Ahead < 0.0, "right up, the elbows point back, not ahead", Ahead);
 				Check(W.KneeMin > 15.0 && W.KneeMax < 152.0, "knees in range", W.KneeMin);
 				Check(KneeIn > 3.0, "knees clear of the top tube, cm", KneeIn);
 			}
