@@ -1483,6 +1483,17 @@ void ARidePawn::ReadCommandLine()
 	}
 	// Stop pedalling after this many ride seconds, to test coasting to a stop.
 	FParse::Value(Line, TEXT("RideStopAt="), RideStopAt);
+	// -RideStand=FROM,TO: out of the saddle between these ride seconds, seated outside them.
+	FString Stands;
+	if (FParse::Value(Line, TEXT("RideStand="), Stands, false))
+	{
+		FString StandFrom, StandTo;
+		if (Stands.Split(TEXT(","), &StandFrom, &StandTo))
+		{
+			RideStand = FVector2f(FCString::Atof(*StandFrom), FCString::Atof(*StandTo));
+			UE_LOG(LogTemp, Display, TEXT("RIDE stands from %.1f to %.1f s"), RideStand.X, RideStand.Y);
+		}
+	}
 	FString Shots;
 	if (FParse::Value(Line, TEXT("RideShots="), Shots, false))
 	{
@@ -3082,7 +3093,9 @@ void ARidePawn::Place()
 		const float Breath = 0.92f + 0.08f * FMath::Sin(0.11f * Crank);
 		const float PushPhase = -FMath::Cos(Crank);
 		RawPedalBob = Sway * 0.65f * Breath * FMath::Abs(PushPhase);
-		RawPedalRock = RockAmp * Breath * PushPhase;
+		// Out of the saddle the rider throws the bike further (RiderMotion.h), whatever the torque.
+		const float Standing = float(RiderMotion.Stand.Up());
+		RawPedalRock = FMath::Lerp(RockAmp, float(RiderMotion.StandRock()), Standing) * Breath * PushPhase;
 		// Small, slightly delayed (~0.3 rad) steering wiggle damped by speed (gyroscopic stability:
 		// visible when grinding uphill at low speed, rock-steady on fast flats & descents).
 		const float SpeedDamp = 1.f / (1.f + FMath::Max(Speed, 0.f) / 8.f);
@@ -3115,7 +3128,22 @@ void ARidePawn::Place()
 			RiderRide.CurveSoon = CurvatureAt(On->Wrap(S + Speed * float(Veloverse::Rider::LeanLead) * 100.f));
 			RiderRide.CurveExit = AheadCurve;
 			RiderRide.Rough = RoadGrain * FMath::Clamp(Speed / 8.f, 0.f, 1.f);
+			RiderRide.Power = FMath::Max(static_cast<float>(Reading.Watts), 0.f) / FMath::Max(Ftp, 100.f);
+			const bool bErgStep = bErg && Workout.Active() && !Workout.Done() && WorkoutMode == EWorkoutTrainerMode::Erg;
+			const TOptional<double> Asked = bErgStep ? WorkoutTarget() : TOptional<double>();
+			RiderRide.Target = Asked ? *Asked / FMath::Max(Ftp, 100.f) : -1.0;
+			RiderRide.Grade = Grade;
+			RiderRide.bAero = Veloverse::Shapes::IsAero(Veloverse::Shapes::Bikes[LookBike]);
+			RiderRide.Hold = RideStand.X < 0.f ? 0 : Elapsed >= RideStand.X && Elapsed < RideStand.Y ? 1 : -1;
+			const bool bWasUp = RiderMotion.Stand.bUp;
 			RiderMotion.Step(RiderRide);
+			if (RiderMotion.Stand.bUp != bWasUp)
+			{
+				static const TCHAR* const Why[4] = {TEXT("seated"), TEXT("sprint"), TEXT("climb"), TEXT("stretch")};
+				UE_LOG(LogTemp, Display, TEXT("RIDE %s at %.1f s (%s): %.2f x FTP, %.0f rpm, %.1f%%"),
+				       RiderMotion.Stand.bUp ? TEXT("stands") : TEXT("sits"), Elapsed, Why[RiderMotion.Stand.Why],
+				       RiderRide.Power, SmoothCadence, Grade * 100.f);
+			}
 		}
 		// A surge tips the head back a little and easing off lets it drop, about half a degree
 		// for each m/s gained a second, up to a degree and a half.
@@ -3272,11 +3300,13 @@ void ARidePawn::Place()
 	const float BikeLiftZ = BikeLiftSm;
 	const float BikeJudder = BikeJudderSm;
 	const float BikeLean = BikeScale * Lean;
-	const float BikeRock = FMath::Clamp(BikeScale * (RawPedalRock + RawRoadRoll), -5.f, 5.f);
+	const float RockMost = 5.f + 5.f * float(RiderMotion.Stand.Up());
+	const float BikeRock = FMath::Clamp(BikeScale * (RawPedalRock + RawRoadRoll), -RockMost, RockMost);
 	const float BikeRoll = FMath::Clamp(BikeLean + BikeRock, -22.f, 22.f);
 	if (!bPaused)
 	{
 		RiderRide.BikeRoll = BikeRoll;
+		RiderRide.Rock = BikeRock;
 	}
 	// Head transfer function (scaled by Profile.HeadSway / 100.f): vestibular horizon stabilization
 	// (~27% of bike roll, capped at +-3.5 deg) + neck-filtered vertical lift/judder + surge.
@@ -3285,7 +3315,10 @@ void ARidePawn::Place()
 	const float SurgeNorm = FMath::Clamp(Surge / 1.5f, -1.f, 1.f);
 	const float HeadSurgeOffset = -HeadScale * 2.5f * SurgeNorm;
 	const float ChaseSurgeOffset = -18.f * SurgeNorm;
-	const float RawHeadRollSrc = Seen == ERideView::Eyes ? (Lean + RawPedalRock + RawRoadRoll) : BikeRoll;
+	// The head rolls no further out of the saddle: half the rock, as the bike rocks twice as far.
+	const float HeadRock = 1.f - 0.5f * float(RiderMotion.Stand.Up());
+	const float RawHeadRollSrc = Seen == ERideView::Eyes ? (Lean + HeadRock * RawPedalRock + RawRoadRoll)
+	                                                     : BikeRoll - (1.f - HeadRock) * BikeRock;
 	const float HeadRoll = FMath::Clamp(HeadScale * 0.27f * RawHeadRollSrc, -3.5f, 3.5f);
 	const FVector ForwardRoad = FRotator(0.f, Head.Yaw, 0.f).Vector();
 	const FVector RightRoad = FVector(-ForwardRoad.Y, ForwardRoad.X, 0.f);
@@ -3333,7 +3366,11 @@ void ARidePawn::Place()
 		    FRotator(Head.Pitch + FreeScale * (ClimbPitch + HeadSurgePitch + HeadJudder),
 		             ViewBaseYaw + ViewGaze + FreeScale * HeadTurn, FreeScale * HeadRoll)
 		        .Quaternion();
-		const FQuat CamQuat = HeadQuat * FRotator(LookPitch + CockpitTilt, LookYaw, 0.f).Quaternion();
+		// Out of the saddle the eye rises, moves ahead and looks a little further down.
+		const Veloverse::Rider::FOffsets Stood =
+		    Seen == ERideView::Cockpit ? RiderMotion.Offsets(RiderRide) : Veloverse::Rider::FOffsets();
+		const FQuat CamQuat =
+		    HeadQuat * FRotator(LookPitch + CockpitTilt - float(Stood.EyeTip), LookYaw, 0.f).Quaternion();
 		if (Seen == ERideView::Cockpit && bParts)
 		{
 			// Bike leans, rocks, bounces, and judders on the road under BikeSway; camera stays
@@ -3342,7 +3379,7 @@ void ARidePawn::Place()
 			// Bike/BikeParts after PoseBike() on the same frame.
 			// The bike hangs forward from its rear contact patch on the ridden line (BikeAt above),
 			// so the back no longer swings out as it did when it yawed about RoadPos (1 Dec QA).
-			const FVector CameraInBike = PartsOrigin + CockpitCamera + FVector(0.f, 0.f, PostureZ);
+			const FVector CameraInBike = PartsOrigin + CockpitCamera + FVector(Stood.Eye.X, Stood.Eye.Y, Stood.Eye.Z + PostureZ);
 			// The eye rides the bike's corner lean but not its pedal rock: rocking about the tyre
 			// swung the eye ~7 cm sideways each stroke, which read as nauseating lateral sway (the
 			// user, 1 Dec). The bars and frame still rock beneath the view.
@@ -3737,7 +3774,8 @@ float SolePitchRad(float CrankRad, bool bRight)
 
 // Positions the cranks and clipless pedals for CrankRad, tilting each pedal about its own spindle
 // to match the rider's shoe ankling so the cleat stays flush on the pedal body all round the stroke.
-void PosePedals(const TArray<TObjectPtr<UStaticMeshComponent>>& Parts, const FVector& Origin, float CrankRad)
+// HeelUp is how much higher a standing rider's heels are, in degrees.
+void PosePedals(const TArray<TObjectPtr<UStaticMeshComponent>>& Parts, const FVector& Origin, float CrankRad, float HeelUp = 0.f)
 {
 	const FQuat CrankRot(FVector::YAxisVector, CrankRad);
 	Parts[BikeCranks]->SetRelativeLocationAndRotation(
@@ -3747,7 +3785,7 @@ void PosePedals(const TArray<TObjectPtr<UStaticMeshComponent>>& Parts, const FVe
 		const FVector Arm(SignX * CrankLength, 0.f, 0.f);
 		const FVector Spindle0 = BottomBracket + Arm;
 		const FVector Spindle = BottomBracket + CrankRot.RotateVector(Arm);
-		const FQuat Tilt(FVector::YAxisVector, SolePitchRad(CrankRad, bRight));
+		const FQuat Tilt(FVector::YAxisVector, SolePitchRad(CrankRad, bRight) + FMath::DegreesToRadians(HeelUp));
 		Parts[Part]->SetRelativeLocationAndRotation(Origin + Spindle - Tilt.RotateVector(Spindle0), Tilt);
 	};
 	PlacePedal(BikePedalR, 1.f, true);
@@ -3998,7 +4036,8 @@ void ARidePawn::PoseBike()
 	BikeParts[BikeWheelFront]->SetRelativeLocationAndRotation(
 		PartsOrigin + HeadTube + Steered.RotateVector(FrontHub - Rolled.RotateVector(FrontHub) - HeadTube), Steered * Rolled);
 	Turn(BikeWheelRear, RearHub, Spin);
-	PosePedals(BikeParts, PartsOrigin, Crank);
+	const Veloverse::Rider::FOffsets Offsets = RiderMotion.Offsets(RiderRide);
+	PosePedals(BikeParts, PartsOrigin, Crank, float(Veloverse::Rider::StandHeel * Offsets.Stand));
 	if (RiderBody && RiderPedal)
 	{
 		// One revolution is frames 0-59 at 30 fps, frame 0 with the drive-side crank ahead as at
@@ -4014,7 +4053,7 @@ void ARidePawn::PoseBike()
 		// neither (Off, Steady and stills, going straight) the takes play as they are.
 		const bool bAero = Veloverse::Shapes::IsAero(Veloverse::Shapes::Bikes[LookBike]);
 		FRiderLayer Layer;
-		Layer.Offsets = RiderMotion.Offsets(RiderRide);
+		Layer.Offsets = Offsets;
 		Layer.Steer = Steer;
 		Layer.Tune = bAero ? Veloverse::Rider::AeroTune : Veloverse::Rider::RoadTune;
 		Layer.bOn = Layer.Offsets.bActive || !FMath::IsNearlyZero(Steer, 1e-3f);

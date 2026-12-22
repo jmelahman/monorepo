@@ -718,7 +718,7 @@ inline FBone Regrip(const FBone& Hand, bool bRight, double T)
 inline constexpr FVec BottomBracketAt{0.0, 0.0, 26.9};
 inline constexpr double CrankArm = 17.25;
 // The arms come down steeper on the hoods, so the hands roll forward over them about the knuckles.
-inline constexpr FVec Knuckles{7.0, 0.0, -3.0};
+inline constexpr FVec HoodKnuckles{7.0, 0.0, -3.0};
 inline constexpr double StandRoll = 14.0;
 inline FContacts Standing(FContacts On, const FOffsets& O, bool bOver = false)
 {
@@ -732,7 +732,7 @@ inline FContacts Standing(FContacts On, const FOffsets& O, bool bOver = false)
 		else if (O.Stand > 0.0 && !bOver)
 		{
 			const FRot Over = FTurn{0.0, StandRoll * O.Stand, 0.0}.Rot();
-			On.Hand[S].At = On.Hand[S].At + Knuckles - Over * Knuckles;
+			On.Hand[S].At = On.Hand[S].At + HoodKnuckles - Over * HoodKnuckles;
 			On.Hand[S].Rot = (Over * On.Hand[S].Rot).Normal();
 		}
 		if (O.Stand > 0.0)
