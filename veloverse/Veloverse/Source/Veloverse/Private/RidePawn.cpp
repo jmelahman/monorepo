@@ -1266,8 +1266,8 @@ void ARidePawn::ApplyKit()
 				{
 					const int32 PickIdx = Profile.Kit[S.Part] >= 0 ? Profile.Kit[S.Part] : Part(S.Part).Default;
 					const FLinearColor Col = (S.Part == Gloves && PickIdx == 0)
-					                             ? Pick(Skin, Profile.Kit[Skin]).Colour
-					                             : Pick(S.Part, PickIdx).Colour;
+					                             ? PickColour(Skin, Profile.Kit[Skin])
+					                             : PickColour(S.Part, PickIdx);
 					Mid->SetVectorParameterValue(S.Parameter, Col);
 					++Set;
 				}
@@ -3754,15 +3754,12 @@ void ARidePawn::UseLook(bool bLiveRepoint)
 	int32 BodyIdx = S::BodyIndex(TCHAR_TO_UTF8(*BodyKey));
 	int32 BikeIdx = S::BikeIndex(TCHAR_TO_UTF8(*BikeKey));
 	auto MeshPath = [](int32 BI) { return FString(UTF8_TO_TCHAR(S::Bodies[BI].Mesh)); };
-	// Everything falls back towards today's look: a locked bike, a body or takes that aren't
-	// there, an unknown key. Each step is logged, and the last one (male, Road Midnight, its own
-	// fit) is what the game has shipped with, so a ride always has a rider on a bike.
-	if (BikeIdx > 0 && !S::BikeUnlocked(S::Bikes[BikeIdx], Profile.Xp))
-	{
-		UE_LOG(LogTemp, Warning, TEXT("RIDE look: %s needs level %d, riding Road Midnight"),
-		       UTF8_TO_TCHAR(S::Bikes[BikeIdx].Name), S::Bikes[BikeIdx].Level);
-		BikeIdx = 0;
-	}
+	// Everything falls back towards today's look: a body or takes that aren't there, an unknown
+	// key. The bike itself is never gated here: the one the profile names is the one the rider
+	// is already using, and using it is never locked (BikeUnlocked's Riding); -RideBike names a
+	// bike for stills, and the stills show the bike they name. Each step is logged, and the last
+	// one (male, Road Midnight, its own fit) is what the game has shipped with, so a ride always
+	// has a rider on a bike.
 	auto PartsThere = [](const char* Folder)
 	{
 		for (const TCHAR* Name : BikePartNames)

@@ -31,7 +31,7 @@ def test_rider_shapes_paint_matches_the_colorways():
         pathlib.Path(__file__).parent.parent / "Veloverse/Source/Veloverse/Public/RiderShapes.h"
     ).read_text()
     bikes = re.findall(
-        r'\{"(\w+)", "[^"]+", "(/Game/Rider/[\w/]+)", \d+, \{[^}]*\},\s*\{([^}]*)\}', header
+        r'\{"(\w+)", "[^"]+", "(/Game/Rider/[\w/]+)", \{[^}]*\},\s*\{([^}]*)\}', header
     )
     assert len(bikes) == 8
     for key, folder, paint in bikes:

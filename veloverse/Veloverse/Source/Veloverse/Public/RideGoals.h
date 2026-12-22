@@ -1,7 +1,9 @@
-// What riding earns: levels open bikes and kits, and four goals — the first ride of each route,
-// climb PRs, a weekly distance and total climbing — open kits of their own. The starter bike,
-// both rider bodies and every HUD colour (Themes below) stay open from the start, and none of it
-// touches a ride's speed. Plain C++, tested in tests/ride_goals_test.cpp.
+// What a ride's summary announces: what riding earns. Levels open bikes and kits, and four goals —
+// the first ride of each route, climb PRs, a weekly distance and total climbing — open kits of
+// their own. The starter bike, both rider bodies and every HUD colour (Themes below) stay open
+// from the start, and none of it touches a ride's speed. A goal once finished stays finished: the
+// profile keeps it (KeepGoals), so what it opened is never locked again. Plain C++, tested in
+// tests/ride_goals_test.cpp.
 #pragma once
 
 #include "Progress.h"
@@ -140,15 +142,37 @@ struct FGoalProgress
 	bool bComplete = false;
 };
 
-// The goals a history has finished, as IsUnlocked takes them.
+// The goals a history has finished, as IsUnlocked takes them. A rider's finished goals are these
+// plus what the profile kept (KeepGoals): once finished, a goal stays finished.
 inline std::vector<std::string> GoalsDone(const std::vector<FGoalRide>& History,
-                                          const std::vector<std::string>& Routes, long long Now);
+                                          const std::vector<std::string>& Routes, long long Now,
+                                          long long UtcOffset = 0);
+
+// The goal definition a key names, or null. Rewards' Goal fields and the profile's kept goals
+// both speak in these keys.
+inline const FGoalDef* GoalOf(const char* Key)
+{
+	if (Key == nullptr)
+	{
+		return nullptr;
+	}
+	for (const FGoalDef& G : Goals())
+	{
+		if (std::strcmp(G.Key, Key) == 0)
+		{
+			return &G;
+		}
+	}
+	return nullptr;
+}
 
 // Where the rider stands on one goal, worked out from every ride they've kept. Routes is the
 // world's route titles; Now (Unix seconds) picks the week the weekly goal shows progress for —
-// a week that passed keeps its completion, one-time, whatever Now is.
+// a week that passed keeps its completion, one-time, whatever Now is. Weeks run in the rider's
+// local time: UtcOffset is their zone's seconds east of UTC, so the Monday a ride counts from is
+// the one on their wall clock, not the epoch's.
 inline FGoalProgress GoalProgress(const FGoalDef& Goal, const std::vector<FGoalRide>& History,
-                                  const std::vector<std::string>& Routes, long long Now)
+                                  const std::vector<std::string>& Routes, long long Now, long long UtcOffset = 0)
 {
 	FGoalProgress Out;
 	Out.Target = Goal.Target;
@@ -193,7 +217,8 @@ inline FGoalProgress GoalProgress(const FGoalDef& Goal, const std::vector<FGoalR
 	case EGoalKind::WeekKm:
 	{
 		// Weeks start Monday: Unix day 0 was a Thursday, so the weekday of a day D is (D + 3) % 7,
-		// and the week is the Monday it counts from, floored for the days before the epoch.
+		// and the week is the Monday it counts from, floored for the days before the epoch. The
+		// days are the rider's local ones: every timestamp is moved to their wall clock first.
 		const auto WeekOf = [](long long Unix)
 		{
 			const long long Days = Unix / 86400, Weekday = (Days + 3) % 7, Since = Days - Weekday;
@@ -206,7 +231,7 @@ inline FGoalProgress GoalProgress(const FGoalDef& Goal, const std::vector<FGoalR
 			{
 				continue;
 			}
-			const long long Week = WeekOf(Ride.Started);
+			const long long Week = WeekOf(Ride.Started + UtcOffset);
 			const auto It = std::find_if(Km.begin(), Km.end(), [Week](const std::pair<long long, double>& K)
 			                              { return K.first == Week; });
 			if (It != Km.end())
@@ -222,7 +247,7 @@ inline FGoalProgress GoalProgress(const FGoalDef& Goal, const std::vector<FGoalR
 		for (const std::pair<long long, double>& K : Km)
 		{
 			Out.bComplete = Out.bComplete || K.second >= Goal.Target;
-			if (K.first == WeekOf(Now))
+			if (K.first == WeekOf(Now + UtcOffset))
 			{
 				Out.Done = K.second;
 			}
@@ -241,16 +266,61 @@ inline FGoalProgress GoalProgress(const FGoalDef& Goal, const std::vector<FGoalR
 }
 
 inline std::vector<std::string> GoalsDone(const std::vector<FGoalRide>& History,
-                                          const std::vector<std::string>& Routes, long long Now)
+                                          const std::vector<std::string>& Routes, long long Now,
+                                          long long UtcOffset)
 {
 	std::vector<std::string> Done;
 	for (const FGoalDef& Goal : Goals())
 	{
-		if (GoalProgress(Goal, History, Routes, Now).bComplete)
+		if (GoalProgress(Goal, History, Routes, Now, UtcOffset).bComplete)
 		{
 			Done.push_back(Goal.Key);
 		}
 	}
 	return Done;
+}
+
+// What a rider has finished for good: what the history says now, plus what the profile kept from
+// before. A goal once finished stays finished — deleting the ride that finished it, or moving to a
+// machine with only some of the rides, never takes back what it opened.
+inline std::vector<std::string> KeepGoals(std::vector<std::string> Done, const std::vector<std::string>& Kept)
+{
+	for (const std::string& Key : Kept)
+	{
+		if (std::find(Done.begin(), Done.end(), Key) == Done.end())
+		{
+			Done.push_back(Key);
+		}
+	}
+	return Done;
+}
+
+// What a ride opened: the rewards whose level the ride's XP reached (a level entry open before is
+// not announced again), and those whose goal finished with it (DoneAfter holds it, DoneBefore
+// didn't). In Rewards()' order, so the first bike (or kit, if the ride opened no bike) is the one
+// the summary's "try it on" reaches for.
+inline std::vector<const FReward*> NewlyUnlocked(long long XpBefore, long long XpAfter,
+                                                const std::vector<std::string>& DoneBefore,
+                                                const std::vector<std::string>& DoneAfter)
+{
+	std::vector<const FReward*> Out;
+	const int From = LevelFor(XpBefore).Level, To = LevelFor(XpAfter).Level;
+	for (const FReward& R : Rewards())
+	{
+		if (R.Goal != nullptr && R.Goal[0] != '\0')
+		{
+			const bool Was = std::find(DoneBefore.begin(), DoneBefore.end(), std::string(R.Goal)) != DoneBefore.end();
+			const bool NowDone = std::find(DoneAfter.begin(), DoneAfter.end(), std::string(R.Goal)) != DoneAfter.end();
+			if (!Was && NowDone)
+			{
+				Out.push_back(&R);
+			}
+		}
+		else if (R.Level > From && R.Level <= To)
+		{
+			Out.push_back(&R);
+		}
+	}
+	return Out;
 }
 } // namespace Veloverse

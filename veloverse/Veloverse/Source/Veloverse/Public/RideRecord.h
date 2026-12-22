@@ -109,12 +109,20 @@ struct FRideProfile
 		return Total;
 	}
 	// The rider's look (RiderKit.h): a swatch per part, -1 for the rider's own colour (Settings > Kit).
+	// Past each palette's own colours sit the reward colourways' (RiderKit.h), so a kit's pick
+	// saves as an index like any other.
 	int32 Kit[Veloverse::Kit::Parts] = {-1, -1, -1, -1, -1, -1, -1, -1};
 	// The rider's body and bike shape (RiderShapes.h), picked in Settings > Kit. Empty is today's
 	// look: the male body and the Road Midnight bike, which is also what an unknown key or a
-	// missing asset falls back to. A locked bike can't be equipped (Veloverse::Shapes::BikeUnlocked).
+	// missing asset falls back to. The bike a rider already rides is never locked for them
+	// (Veloverse::Shapes::BikeUnlocked).
 	FString Body;
 	FString Bike;
+	// The riding goals finished for good (RideGoals.h's keys). The rules recompute goals from the
+	// rides on file, but once a goal is finished it stays finished — deleting the ride that did it
+	// can't take back the kit it opened — so what the rides say is unioned into this list and
+	// kept here.
+	TArray<FString> GoalsDone;
 
 	// The theme's colour, or Ember's when the theme isn't known or isn't unlocked.
 	FLinearColor Accent() const;

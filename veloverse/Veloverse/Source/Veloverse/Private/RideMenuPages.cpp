@@ -441,6 +441,36 @@ void URideMenu::PaintStart(FPaintContext& C) const
 		Y += 78.f;
 	}
 
+	// What riding is working towards: the goals (RideGoals.h), each with where the rider stands.
+	// They sit under the menu, where a look lands while choosing a ride.
+	if (Pawn && GoalViews.Num() > 0)
+	{
+		const float Gx = 120.f, Gw = 560.f, Gy0 = 872.f, RowH = 38.f;
+		const float PanelH = 44.f + GoalViews.Num() * RowH + 6.f;
+		P.Round(Gx, Gy0, Gw, PanelH, 14.f, WithAlpha(Night, 0.45f));
+		P.Border(Gx, Gy0, Gw, PanelH, 14.f, InkA(0.1f));
+		Label(P, Gx + 24.f, Gy0 + 26.f, TEXT("Goals"));
+		float Gy = Gy0 + 44.f;
+		for (const FGoalView& G : GoalViews)
+		{
+			const float Fraction = FMath::Clamp(G.bComplete ? 1.f : G.Fraction, 0.f, 1.f);
+			const float Tx = G.bComplete ? Gx + 48.f : Gx + 24.f;
+			if (G.bComplete)
+			{
+				P.Icon(Icons::Check, Gx + 24.f, Gy + 3.f, 16.f, C.Accent);
+			}
+			P.Text(Tx, Mid(Gy + 14.f, 15.f), P.Fit(G.Title, P.Font("Medium", 15.f), 330.f), P.Font("Medium", 15.f),
+			       G.bComplete ? C.Accent : Ink);
+			P.Text(Gx + Gw - 24.f, Mid(Gy + 14.f, 13.f),
+			       G.bComplete ? FString::Printf(TEXT("%s kit unlocked"), *G.Reward) : G.Line,
+			       P.Font("Medium", 13.f), G.bComplete ? C.Accent : Muted, EAlign::Right);
+			P.Round(Gx + 24.f, Gy + 23.f, Gw - 48.f, 3.f, 1.5f, InkA(0.14f));
+			P.Round(Gx + 24.f, Gy + 23.f, FMath::Max((Gw - 48.f) * Fraction, 6.f), 3.f, 1.5f,
+			        G.bComplete ? C.Accent : WithAlpha(C.Accent, 0.55f));
+			Gy += RowH;
+		}
+	}
+
 	// The last ride, to look back at: its name and three numbers, as the board has it.
 	if (History.Num() > 0)
 	{
@@ -1664,16 +1694,17 @@ void URideMenu::PaintSettings(FPaintContext& C) const
 	}
 	else if (Tab == ERideSettingsTab::Kit && Pawn)
 	{
-		// The rider on a turntable at the left, in what they wear; at the right the rider's body
-		// and bike shape, then a row of swatches per part, each named by the one under the
-		// pointer, else the one worn.
+		// The rider on a turntable at the left, in what they wear; at the right the rider's body,
+		// the bike's shape and the reward colourways, then a row of swatches per part, each named
+		// by the one under the pointer, else the one worn. A locked bike or colourway is listed
+		// with what opens it, never hidden.
 		namespace K = Veloverse::Kit;
 		// The swatches keep their size; the card gives up width to them and the names on narrow
 		// screens, keeping its shape (the preview renders at 520 x 706).
 		int32 MostSwatches = 0;
 		for (int32 Part = 0; Part < K::Parts; ++Part)
 		{
-			MostSwatches = FMath::Max(MostSwatches, K::Part(Part).Swatches.Num());
+			MostSwatches = FMath::Max(MostSwatches, K::SwatchCount(Part));
 		}
 		constexpr float CardTop = 262.f, NamesMinW = 180.f;
 		const float CardW = FMath::Clamp(InnerW - 48.f - NamesMinW - MostSwatches * 44.f, 240.f, 520.f);
@@ -1696,6 +1727,7 @@ void URideMenu::PaintSettings(FPaintContext& C) const
 		{
 			namespace S = Veloverse::Shapes;
 			const int32 WornBike = S::BikeIndex(TCHAR_TO_UTF8(*Pawn->Profile.Bike));
+			const char* Riding = TCHAR_TO_UTF8(*Pawn->Profile.Bike);
 			const int32 Count = static_cast<int32>(S::BikeCount);
 			FString Named = UTF8_TO_TCHAR(S::Bikes[WornBike].Name);
 			for (int32 I = 0; I < Count; ++I)
@@ -1703,9 +1735,10 @@ void URideMenu::PaintSettings(FPaintContext& C) const
 				if (C.Hot(FString::Printf(TEXT("kitbike%d"), I)))
 				{
 					const S::FBike& B = S::Bikes[I];
-					Named = S::BikeUnlocked(B, Pawn->Profile.Xp)
+					Named = S::BikeUnlocked(B, Pawn->Profile.Xp, Riding)
 					            ? UTF8_TO_TCHAR(B.Name)
-					            : FString::Printf(TEXT("%s (needs level %d)"), UTF8_TO_TCHAR(B.Name), B.Level);
+					            : FString::Printf(TEXT("%s (needs level %d)"), UTF8_TO_TCHAR(B.Name),
+					                             S::BikeLevel(B));
 				}
 			}
 			TArray<FString> BodyOpts;
@@ -1739,7 +1772,7 @@ void URideMenu::PaintSettings(FPaintContext& C) const
 				for (int32 I = 0; I < Count; ++I)
 				{
 					const S::FBike& B = S::Bikes[I];
-					const bool bLocked = !S::BikeUnlocked(B, Pawn->Profile.Xp);
+					const bool bLocked = !S::BikeUnlocked(B, Pawn->Profile.Xp, Riding);
 					const FString Key = FString::Printf(TEXT("kitbike%d"), I);
 					if (I == WornBike)
 					{
@@ -1749,7 +1782,7 @@ void URideMenu::PaintSettings(FPaintContext& C) const
 					P.Border(X + 2.f, Cy - 15.f, 30.f, 30.f, 15.f, bLocked ? InkA(0.4f) : InkA(0.18f), 1.f);
 					if (bLocked)
 					{
-						P.Text(X + 17.f, Cy + 20.f, FString::Printf(TEXT("Lv %d"), B.Level), P.Font("Medium", 11.f),
+						P.Text(X + 17.f, Cy + 20.f, FString::Printf(TEXT("Lv %d"), S::BikeLevel(B)), P.Font("Medium", 11.f),
 						       Muted, EAlign::Centre);
 					}
 					C.Ring(Key, X - 2.f, Cy - 19.f, 38.f, 38.f, 19.f);
@@ -1766,40 +1799,163 @@ void URideMenu::PaintSettings(FPaintContext& C) const
 			}
 			RowY += 70.f;
 		}
+		// The reward colourways (RideGoals.h): whole outfits, one click. A locked one is listed
+		// with what opens it — its level, or the goal that earns it — never hidden; what the
+		// rider is already wearing is never locked for them.
+		{
+			const int32 Kits = K::KitCount();
+			std::vector<std::string> Done;
+			for (const FString& G : Pawn->Profile.GoalsDone)
+			{
+				Done.push_back(TCHAR_TO_UTF8(*G));
+			}
+			// What a locked colourway needs, as the hover names it.
+			auto Needs = [](const Veloverse::FReward& R) -> FString
+			{
+				if (R.Goal == nullptr || R.Goal[0] == '\0')
+				{
+					return FString::Printf(TEXT("level %d"), R.Level);
+				}
+				const Veloverse::FGoalDef* G = Veloverse::GoalOf(R.Goal);
+				return G != nullptr ? FString(UTF8_TO_TCHAR(G->Title)) : FString(TEXT("its goal"));
+			};
+			FString Named;
+			for (int32 I = 0; I < Kits; ++I)
+			{
+				if (K::KitWorn(Pawn->Profile.Kit, I) && K::KitReward(I))
+				{
+					Named = UTF8_TO_TCHAR(K::KitReward(I)->Name);
+				}
+			}
+			for (int32 I = 0; I < Kits; ++I)
+			{
+				if (C.Hot(FString::Printf(TEXT("kitway%d"), I)))
+				{
+					const Veloverse::FReward* R = K::KitReward(I);
+					const bool bOpen = R != nullptr && (K::KitWorn(Pawn->Profile.Kit, I) ||
+					                                    Veloverse::IsUnlocked(*R, Pawn->Profile.Xp, Done));
+					Named = R == nullptr ? FString()
+					                      : bOpen ? FString(UTF8_TO_TCHAR(R->Name))
+					                              : FString::Printf(TEXT("%s (needs %s)"), UTF8_TO_TCHAR(R->Name), *Needs(*R));
+				}
+			}
+			const float Cy = RowY + 35.f;
+			const FSlateFontInfo HintFont = P.Font("Medium", 13.5f);
+			const float TextMaxW = FMath::Max(0.f, Right - Kits * 44.f - 24.f - RowLeft);
+			const FString Base = Named.IsEmpty() ? FString(TEXT("Jersey to shoes")) : Named;
+			P.Text(RowLeft, Cy - 4.f, TEXT("Kit colourways"), P.Font("Bold", 17.f), Ink);
+			P.Text(RowLeft, Cy + 16.f,
+			       P.Fit(FString::Printf(TEXT("%s: a whole outfit in one click"), *Base), HintFont, TextMaxW),
+			       HintFont, Muted);
+			P.Rect(RowLeft, RowY + 70.f, Right - RowLeft, 1.f, InkA(0.08f));
+			RowY += 70.f;
+			float X = Right - Kits * 44.f + 8.f;
+			for (int32 I = 0; I < Kits; ++I)
+			{
+				const Veloverse::FReward* R = K::KitReward(I);
+				const bool bWorn = K::KitWorn(Pawn->Profile.Kit, I);
+				const bool bOpen = R != nullptr &&
+				                   (bWorn || Veloverse::IsUnlocked(*R, Pawn->Profile.Xp, Done));
+				const FString Key = FString::Printf(TEXT("kitway%d"), I);
+				const int32 Jersey = static_cast<int32>(K::Jersey), Accent = static_cast<int32>(K::Accent);
+				if (bWorn)
+				{
+					P.Border(X - 4.f, Cy - 21.f, 42.f, 42.f, 21.f, Ink, 2.f);
+				}
+				P.Disc(X + 17.f, Cy, 15.f, K::SwatchColour(Jersey, K::KitSwatchIndex(Jersey, I)));
+				P.Border(X + 2.f, Cy - 15.f, 30.f, 30.f, 15.f, K::SwatchColour(Accent, K::KitSwatchIndex(Accent, I)),
+				         1.5f);
+				if (R != nullptr && !bOpen)
+				{
+					P.Icon(Icons::Lock, X + 10.f, Cy - 11.f, 14.f, Ink);
+					P.Text(X + 17.f, Cy + 20.f,
+					       R->Goal != nullptr && R->Goal[0] != '\0'
+					           ? FString(TEXT("Goal"))
+					           : FString::Printf(TEXT("Lv %d"), R->Level),
+					       P.Font("Medium", 11.f), Muted, EAlign::Centre);
+				}
+				C.Ring(Key, X - 2.f, Cy - 19.f, 38.f, 38.f, 19.f);
+				C.Hit(Key, X - 2.f, Cy - 19.f, 38.f, 38.f).OnClick = [Edit, I, bOpen]
+				{
+					if (!bOpen)
+					{
+						return; // the row names what it needs; riding earns it
+					}
+					Edit([I](FRideProfile& Pr)
+					{
+						for (int32 Part = static_cast<int32>(Veloverse::Kit::Jersey);
+						     Part <= static_cast<int32>(Veloverse::Kit::Shoes); ++Part)
+						{
+							Pr.Kit[Part] = Veloverse::Kit::KitSwatchIndex(Part, I);
+						}
+					});
+				};
+				X += 44.f;
+			}
+		}
 		for (int32 Part = 0; Part < K::Parts; ++Part)
 		{
 			const K::FPart& Kp = K::Part(Part);
 			const int32 Worn = Pawn->Profile.Kit[Part] >= 0 ? Pawn->Profile.Kit[Part] : Kp.Default;
-			FString Named = Kp.Swatches[Worn].Name;
-			for (int32 I = 0; I < Kp.Swatches.Num(); ++I)
+			const int32 Swatches = K::SwatchCount(Part);
+			std::vector<std::string> Done;
+			for (const FString& G : Pawn->Profile.GoalsDone)
+			{
+				Done.push_back(TCHAR_TO_UTF8(*G));
+			}
+			FString Named = Worn < Kp.Swatches.Num() ? FString(Kp.Swatches[Worn].Name)
+			                                         : K::KitReward(Worn - Kp.Swatches.Num())
+			                                         ? FString(UTF8_TO_TCHAR(K::KitReward(Worn - Kp.Swatches.Num())->Name))
+			                                         : FString();
+			for (int32 I = 0; I < Swatches; ++I)
 			{
 				if (C.Hot(FString::Printf(TEXT("kit%s%d"), Kp.Key, I)))
 				{
-					Named = Kp.Swatches[I].Name;
+					Named = I < Kp.Swatches.Num()
+					           ? FString(Kp.Swatches[I].Name)
+					           : K::KitReward(I - Kp.Swatches.Num())
+					                                 ? FString(UTF8_TO_TCHAR(K::KitReward(I - Kp.Swatches.Num())->Name))
+					                                 : FString();
 				}
 			}
 			const float Cy = RowY + RowH * 0.5f;
 			const FSlateFontInfo HintFont = P.Font("Medium", 13.5f);
-			// The name and hint stop short of this part's own swatches.
-			const float TextMaxW = FMath::Max(0.f, Right - Kp.Swatches.Num() * 44.f - 24.f - RowLeft);
+			// The name and hint stop short of this part's own swatches, colourways included.
+			const float TextMaxW = FMath::Max(0.f, Right - Swatches * 44.f - 24.f - RowLeft);
 			P.Text(RowLeft, Cy - 4.f, P.Fit(Kp.Name, P.Font("Bold", 17.f), TextMaxW), P.Font("Bold", 17.f), Ink);
 			P.Text(RowLeft, Cy + 16.f, P.Fit(FString::Printf(TEXT("%s: %s"), *Named, Kp.Hint), HintFont, TextMaxW),
 			       HintFont, Muted);
 			P.Rect(RowLeft, RowY + RowH, Right - RowLeft, 1.f, InkA(0.08f));
 			RowY += RowH;
-			float X = Right - Kp.Swatches.Num() * 44.f + 8.f;
-			for (int32 I = 0; I < Kp.Swatches.Num(); ++I)
+			float X = Right - Swatches * 44.f + 8.f;
+			for (int32 I = 0; I < Swatches; ++I)
 			{
+				const int32 KitIdx = I < Kp.Swatches.Num() ? INDEX_NONE : I - Kp.Swatches.Num();
+				const Veloverse::FReward* Kit = KitIdx != INDEX_NONE ? K::KitReward(KitIdx) : nullptr;
+				const bool bOpen = Kit == nullptr ||
+				                   (K::KitWorn(Pawn->Profile.Kit, KitIdx) ||
+				                    Veloverse::IsUnlocked(*Kit, Pawn->Profile.Xp, Done));
 				const FString Key = FString::Printf(TEXT("kit%s%d"), Kp.Key, I);
 				if (I == Worn)
 				{
 					P.Border(X - 4.f, Cy - 21.f, 42.f, 42.f, 21.f, Ink, 2.f);
 				}
-				P.Disc(X + 17.f, Cy, 15.f, Kp.Swatches[I].Colour); // linear, as the painter takes it
-				P.Border(X + 2.f, Cy - 15.f, 30.f, 30.f, 15.f, InkA(0.18f), 1.f);
+				P.Disc(X + 17.f, Cy, 15.f, K::SwatchColour(Part, I)); // linear, as the painter takes it
+				P.Border(X + 2.f, Cy - 15.f, 30.f, 30.f, 15.f,
+				         Kit != nullptr && !bOpen ? InkA(0.4f) : InkA(0.18f), 1.f);
+				if (Kit != nullptr && !bOpen)
+				{
+					P.Icon(Icons::Lock, X + 10.f, Cy - 11.f, 14.f, Ink);
+				}
 				C.Ring(Key, X - 2.f, Cy - 19.f, 38.f, 38.f, 19.f);
-				C.Hit(Key, X - 2.f, Cy - 19.f, 38.f, 38.f).OnClick = [Edit, Part, I]
-				{ Edit([Part, I](FRideProfile& Pr) { Pr.Kit[Part] = I; }); };
+				C.Hit(Key, X - 2.f, Cy - 19.f, 38.f, 38.f).OnClick = [Edit, Part, I, bOpen]
+				{
+					if (!bOpen)
+					{
+						return; // the colourway's row names what it needs
+					}
+					Edit([Part, I](FRideProfile& Pr) { Pr.Kit[Part] = I; });
+				};
 				X += 44.f;
 			}
 		}
@@ -1947,6 +2103,9 @@ void URideMenu::PaintStats(FPaintContext& C) const
 			         {
 				         M->ReadHistory();
 				         M->WorkOutStats();
+				         // Importing rides can finish goals: notice and keep them at once.
+				         M->SyncGoalKeeps(M->GoalsFinished(M->History, R));
+				         M->WorkOutGoals();
 				         M->SetIoStatus(FString::Printf(TEXT("Imported %d %s"), Added, Added == 1 ? TEXT("ride") : TEXT("rides")));
 			         }
 			         else
@@ -2550,6 +2709,8 @@ void URideMenu::PaintReview(FPaintContext& C) const
 				            {
 					            M->ReadHistory();
 					            M->WorkOutStats();
+					            M->SyncGoalKeeps(M->GoalsFinished(M->History, R));
+					            M->WorkOutGoals();
 					            if (M->History.Num() > 0)
 					            {
 						            M->ReviewRide(0);
@@ -2745,14 +2906,118 @@ void URideMenu::PaintReview(FPaintContext& C) const
 			FtpBannerShift = 66.f;
 		}
 	}
-	CurY += FtpBannerShift;
+	// What the ride earned beyond its numbers (RideGoals.h): the level it reached, what it
+	// unlocked, the goals it finished — announced once, here, on this ride's own summary — and
+	// where the rider stands on the rest.
+	float RewardsShift = 0.f;
+	if (Review.bJustRidden && Review.Goals.Num() > 0)
+	{
+		const int32 LevelNotes = Review.Unlocks.Num() - Review.GoalsFinished.Num();
+		const float By = 176.f + FtpBannerShift - ScrollY;
+		const float Bh = 26.f + 22.f + FMath::Max(LevelNotes, 0) * 24.f + Review.GoalsFinished.Num() * 24.f +
+		                 Review.Goals.Num() * 25.f + 10.f;
+		P.Round(X0, By, DetailW, Bh, 12.f, WithAlpha(C.Accent, 0.12f));
+		P.Border(X0, By, DetailW, Bh, 12.f, WithAlpha(C.Accent, 0.4f));
+		float LineY = By + 42.f;
+		Label(P, X0 + 20.f, By + 26.f, TEXT("Goals"));
+		if (Review.LevelAfter > Review.LevelBefore)
+		{
+			P.Text(X0 + DetailW - 20.f, Mid(By + 26.f, 15.f), FString::Printf(TEXT("Level %d"), Review.LevelAfter),
+			       P.Font("Bold", 15.f), C.Accent, EAlign::Right);
+		}
+		// The unlock lines: a bike or colourway the ride's XP reached, then the goals it finished,
+		// each naming what it opened. The button tries the first of them on, straight away.
+		int32 TryNote = INDEX_NONE;
+		for (int32 I = 0; I < Review.Unlocks.Num(); ++I)
+		{
+			if (Review.Unlocks[I].bBike)
+			{
+				TryNote = I;
+				break;
+			}
+		}
+		if (TryNote == INDEX_NONE && Review.Unlocks.Num() > 0)
+		{
+			TryNote = 0;
+		}
+		if (TryNote != INDEX_NONE)
+		{
+			const FReview::FRewardNote& Note = Review.Unlocks[TryNote];
+			const float Bw = C.ButtonWidth(TEXT("Try it on"), 15.f, true, 18.f);
+			C.Button(TEXT("rev_try_on"), X0 + DetailW - Bw - 14.f, LineY - 15.f, Bw, 40.f, TEXT("Try it on"),
+			         EButton::Primary,
+			         [M, Note]
+			         {
+				         if (ARidePawn* R = M->Rider())
+				         {
+					         FRideProfile Changed = R->Profile;
+					         if (Note.bBike)
+					         {
+						         Changed.Bike = Note.Key;
+					         }
+					         else if (Note.KitIndex != INDEX_NONE)
+					         {
+						         for (int32 Part = static_cast<int32>(Veloverse::Kit::Jersey);
+						              Part <= static_cast<int32>(Veloverse::Kit::Shoes); ++Part)
+						         {
+							         Changed.Kit[Part] = Veloverse::Kit::KitSwatchIndex(Part, Note.KitIndex);
+							         }
+					         }
+					         R->SetProfile(Changed);
+					         M->SetIoStatus(FString::Printf(TEXT("You're on the %s now"), *Note.Name));
+				         }
+			         },
+			         Icons::Check, 15.f, false, 8.f);
+		}
+		for (const FReview::FRewardNote& Note : Review.Unlocks)
+		{
+			// A colourway a finished goal opened is named by the goal's own line below.
+			const bool bGoalKit = !Note.bBike && Review.GoalsFinished.ContainsByPredicate(
+			                      [&](const TPair<FString, FString>& G) { return G.Value == Note.Name; });
+			if (!bGoalKit)
+			{
+				P.Text(X0 + 20.f, Mid(LineY, 15.f),
+				       P.Fit(FString::Printf(TEXT("Unlocked: %s — %s"), *Note.Name,
+				                             Note.bBike ? TEXT("a new bike") : TEXT("a new colourway")),
+				             P.Font("Medium", 15.f), DetailW - 200.f),
+				       P.Font("Medium", 15.f), Ink);
+				LineY += 24.f;
+			}
+		}
+		for (const TPair<FString, FString>& G : Review.GoalsFinished)
+		{
+			P.Text(X0 + 20.f, Mid(LineY, 15.f),
+			       P.Fit(FString::Printf(TEXT("Goal complete: %s — the %s kit is yours"), *G.Key, *G.Value),
+				             P.Font("Medium", 15.f), DetailW - 200.f),
+			       P.Font("Medium", 15.f), Ink);
+			LineY += 24.f;
+		}
+		// Where the rider stands now, goal by goal: a line and a bar each.
+		for (const FGoalView& G : Review.Goals)
+		{
+			const float Fraction = FMath::Clamp(G.bComplete ? 1.f : G.Fraction, 0.f, 1.f);
+			P.Icon(G.bComplete ? Icons::Check : Icons::Pulse, X0 + 22.f, LineY - 3.f, 15.f,
+			       G.bComplete ? C.Accent : Muted);
+			P.Text(X0 + 44.f, Mid(LineY, 14.f), P.Fit(G.Title, P.Font("Medium", 14.f), DetailW * 0.5f),
+			       P.Font("Medium", 14.f), G.bComplete ? C.Accent : Ink);
+			P.Text(X0 + DetailW - 20.f, Mid(LineY, 13.f),
+			       G.bComplete ? FString::Printf(TEXT("%s kit unlocked"), *G.Reward) : G.Line,
+			       P.Font("Medium", 13.f), G.bComplete ? C.Accent : Muted, EAlign::Right);
+			P.Round(X0 + 20.f, LineY + 9.f, DetailW - 40.f, 3.f, 1.5f, InkA(0.14f));
+			P.Round(X0 + 20.f, LineY + 9.f, FMath::Max((DetailW - 40.f) * Fraction, 6.f), 3.f, 1.5f,
+			        G.bComplete ? C.Accent : WithAlpha(C.Accent, 0.55f));
+			LineY += 25.f;
+		}
+		RewardsShift = Bh + 14.f;
+	}
+	CurY += FtpBannerShift + RewardsShift;
 	for (int32 I = 0; I < 8; ++I)
 	{
 		const int32 Col = I % TotalCols;
 		const int32 RowIdx = I / TotalCols;
 		Stat(P, X0 + Col * Tcw, CurY + RowIdx * 76.f, Row[I].Value, Row[I].Unit, Row[I].Name, StatSz);
 	}
-	const float TracesTop = (bWrapTotals ? 364.f : 288.f) + FtpBannerShift + HistoryDrop - ScrollY;
+	const float TracesTop = (bWrapTotals ? 364.f : 288.f) + FtpBannerShift + RewardsShift + HistoryDrop - ScrollY;
 
 	// The traces along the ride.
 	const float Tx = X0, Tw2 = DetailW;

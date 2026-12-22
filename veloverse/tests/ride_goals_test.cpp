@@ -16,18 +16,6 @@ static void Check(bool Ok, const char* What, double Got = 0.0)
 	Failures += Ok ? 0 : 1;
 }
 
-static const FGoalDef* GoalOf(const char* Key)
-{
-	for (const FGoalDef& G : Goals())
-	{
-		if (std::strcmp(G.Key, Key) == 0)
-		{
-			return &G;
-		}
-	}
-	return nullptr;
-}
-
 // A ride as the history keeps it, joined up for the tests.
 static FGoalRide Ride(const char* Route, double Km, double Climbed, std::vector<std::string> Prs = {})
 {
@@ -205,6 +193,20 @@ int main()
 	FGoalProgress Later = GoalProgress(*WeekGoal, FullWeek, {}, Monday + 40 * Day);
 	Check(Later.bComplete && Later.Done == 0.0, "a finished week stays finished", Later.Done);
 
+	// The weekly goal counts weeks on the rider's wall clock, not the epoch's (the user, 21 Dec:
+	// "use the rider's local week"). Two rides in one UTC week — a Saturday and the Sunday after —
+	// make the goal at UTC, but a rider nine hours ahead has already had their Monday: for them
+	// it's two weeks, and neither reaches 30 km.
+	std::vector<FGoalRide> Weekend = {
+	    Ride("Harbour Isle", 15.0, 30.0), Ride("Greenwood Loop", 15.0, 0.0)};
+	Weekend[0].Started = Monday + 5 * Day + 12 * 3600; // Saturday, week W
+	Weekend[1].Started = Monday + 6 * Day + 16 * 3600; // Sunday 16:00 UTC, week W in UTC
+	FGoalProgress UtcWeek = GoalProgress(*WeekGoal, Weekend, {}, Monday + 6 * Day + 17 * 3600, 0);
+	Check(UtcWeek.bComplete, "one UTC week, 30 km, done at UTC", UtcWeek.Done);
+	FGoalProgress TokyoWeek = GoalProgress(*WeekGoal, Weekend, {}, Monday + 8 * Day, 9 * 3600);
+	Check(!TokyoWeek.bComplete && TokyoWeek.Done == 15.0, "a local Monday splits the same rides",
+	      TokyoWeek.Done);
+
 	// Total climbing: every ride's metres climbed add up.
 	const FGoalDef* ClimbGoal = GoalOf("climb_1000m");
 	const std::vector<FGoalRide> Nearly = {Ride("Vael Loop", 10.0, 300.0), Ride("Vael Loop", 10.0, 649.0)};
@@ -214,6 +216,41 @@ int main()
 	Over.push_back(Ride("Frostholm Loop", 5.0, 51.0));
 	FGoalProgress Top = GoalProgress(*ClimbGoal, Over, {}, 1000000000LL);
 	Check(Top.bComplete, "1,000 m climbed finishes it", Top.Done);
+
+	// ---- Kept goals: once earned, always earned ---------------------------------------------------
+	// A climb PR a ride really took — kept in its file as a climb with its PR flag (RideRecord's
+	// FRideClimb), read back into FGoalRide::Prs — is what counts here; no ride on file has one
+	// yet, so the goal starts empty and the first real PR moves it.
+	{
+		std::vector<std::string> Kept = GoalsDone(ThreeClimbs, {}, 1000000000LL);
+		Check(std::find(Kept.begin(), Kept.end(), "climb_prs") != Kept.end(), "the PRs goal finishes on real PRs");
+		// The profile keeps what finished: deleting every ride that did it (or moving machines
+		// with only some of them) never takes the colourway back.
+		const std::vector<std::string> Saved = KeepGoals({}, Kept);
+		const std::vector<std::string> Empty = GoalsDone({}, {}, 1000000000LL);
+		const std::vector<std::string> Still = KeepGoals(Empty, Saved);
+		Check(std::find(Still.begin(), Still.end(), "climb_prs") != Still.end(),
+		      "a kept goal stays finished without its rides");
+		Check(IsUnlocked(*RewardOf("polka"), 0LL, Still), "the Polka kit stays unlocked");
+		// And the keeps never un-finish anything the history still says.
+		const std::vector<std::string> Union = KeepGoals(GoalsDone(ThreeClimbs, {}, 1000000000LL), Saved);
+		Check(Union == Kept, "the history's word and the keeps agree");
+	}
+
+	// ---- What a ride announces --------------------------------------------------------------------
+	// The rewards between two XP counts, and the goals the ride finished, once each.
+	{
+		std::vector<const FReward*> ToTwo = NewlyUnlocked(499, 520, {}, {});
+		Check(ToTwo.size() == 1 && std::strcmp(ToTwo[0]->Key, "road_coral") == 0,
+		      "the ride to level 2 opens Road Coral", static_cast<double>(ToTwo.size()));
+		Check(NewlyUnlocked(0, 400, {}, {}).empty(), "a ride below the first level opens nothing");
+		Check(NewlyUnlocked(520, 900, {}, {}).empty(), "an already-open reward isn't announced again");
+		std::vector<const FReward*> ByGoal = NewlyUnlocked(0, 0, {}, {"climb_prs"});
+		Check(ByGoal.size() == 1 && std::strcmp(ByGoal[0]->Key, "polka") == 0,
+		      "a finished goal opens its colourway", static_cast<double>(ByGoal.size()));
+		Check(NewlyUnlocked(0, 0, {"climb_prs"}, {"climb_prs"}).empty(),
+		      "a goal finished before the ride isn't announced");
+	}
 
 	std::printf("%s\n", Failures ? "FAILED" : "passed");
 	return Failures ? 1 : 0;

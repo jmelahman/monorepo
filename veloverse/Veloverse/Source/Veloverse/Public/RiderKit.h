@@ -2,9 +2,15 @@
 // Each part is a palette of linear colours. The first listed default is the export's own colour
 // (rider/README.md's tint masks, stats.json "masks"), so an untouched rider looks as built.
 // RidePawn sets them on the rider's tint materials (import_rider.py's M_RiderTint: C1..C6).
+//
+// Past each palette sit the reward colourways (RideGoals.h's kits): every kit colours the six
+// parts from Jersey to Shoes, and its colour is the swatch at the palette's size plus the kit's
+// place among Rewards()' kits. A kit worn is six such picks, saved like any other, so a saved
+// swatch pick keeps its index.
 #pragma once
 
 #include "CoreMinimal.h"
+#include "RideGoals.h"
 
 namespace Veloverse::Kit
 {
@@ -102,10 +108,111 @@ inline const FPart& Part(int32 I)
 	return All[FMath::Clamp(I, 0, Parts - 1)];
 }
 
-// A profile's pick for a part: its swatch index, or -1 for the export's own colour.
-inline const FSwatch& Pick(int32 PartIndex, int32 Chosen)
+// A profile's pick for a part is its swatch index, or -1 for the export's own colour; the colour
+// it wears is PickColour below.
+
+// ---- The reward colourways, as swatches ----------------------------------------------------------
+
+// The parts a colourway colours: Jersey, Accent, Shorts, Socks, Helmet, Shoes, in the order
+// FReward::Colours carries them.
+inline bool IsKitPart(int32 PartIndex)
+{
+	return PartIndex >= static_cast<int32>(Jersey) && PartIndex <= static_cast<int32>(Shoes);
+}
+
+// The colourways (RideGoals.h's kits), in Rewards()' order: the first is swatch index
+// Part(Part).Swatches.Num() + 0 on each part it colours.
+inline const FReward* KitReward(int32 KitIndex)
+{
+	int32 Seen = 0;
+	for (const FReward& R : Rewards())
+	{
+		if (!R.bBike && Seen++ == KitIndex)
+		{
+			return &R;
+		}
+	}
+	return nullptr;
+}
+
+inline int32 KitCount()
+{
+	int32 Count = 0;
+	for (const FReward& R : Rewards())
+	{
+		Count += R.bBike ? 0 : 1;
+	}
+	return Count;
+}
+
+// A reward's place among the colourways (its swatch is Part::Swatches.Num() + this), or
+// INDEX_NONE when it isn't one.
+inline int32 KitIndexOf(const FReward* Reward)
+{
+	int32 Seen = 0;
+	for (const FReward& R : Rewards())
+	{
+		if (!R.bBike && &R == Reward)
+		{
+			return Seen;
+		}
+		Seen += R.bBike ? 0 : 1;
+	}
+	return INDEX_NONE;
+}
+
+// How many swatches a part offers: its palette's own colours, then the colourways' colours for
+// it. The profile's saved picks are indices into this list.
+inline int32 SwatchCount(int32 PartIndex)
+{
+	return Part(PartIndex).Swatches.Num() + (IsKitPart(PartIndex) ? KitCount() : 0);
+}
+
+// The colour a part's swatch wears. A colourway's colour is sRGB in Rewards(), and linear here
+// like every other swatch.
+inline FLinearColor SwatchColour(int32 PartIndex, int32 Index)
 {
 	const FPart& P = Part(PartIndex);
-	return P.Swatches[P.Swatches.IsValidIndex(Chosen) ? Chosen : P.Default];
+	if (P.Swatches.IsValidIndex(Index))
+	{
+		return P.Swatches[Index].Colour;
+	}
+	if (const FReward* Kit = IsKitPart(PartIndex) ? KitReward(Index - P.Swatches.Num()) : nullptr)
+	{
+		const unsigned Rgb = Kit->Colours[PartIndex - static_cast<int32>(Jersey)];
+		return FLinearColor(FColor(static_cast<uint8>(Rgb >> 16), static_cast<uint8>(Rgb >> 8),
+		                           static_cast<uint8>(Rgb)));
+	}
+	return P.Swatches[P.Default].Colour;
+}
+
+// A swatch's colour is SwatchColour; its name is the palette's own (FSwatch::Name), or the
+// colourway's (FReward::Name) once the index reaches past the palette.
+
+// The swatch index the KitIndex'th colourway wears on a part: what picking the colourway sets.
+inline int32 KitSwatchIndex(int32 PartIndex, int32 KitIndex)
+{
+	return Part(PartIndex).Swatches.Num() + KitIndex;
+}
+
+// Is the rider already wearing the KitIndex'th colourway on every part it colours? What a rider
+// is wearing is never locked for them.
+inline bool KitWorn(const int32 (&Picks)[Parts], int32 KitIndex)
+{
+	for (int32 Part = static_cast<int32>(Jersey); Part <= static_cast<int32>(Shoes); ++Part)
+	{
+		if (Picks[Part] != KitSwatchIndex(Part, KitIndex))
+		{
+			return false;
+		}
+	}
+	return true;
+}
+
+// The colour a profile's pick wears: the palette's own swatch, a colourway's colour past the
+// palette, or the part's default for anything unset or out of range.
+inline FLinearColor PickColour(int32 PartIndex, int32 Chosen)
+{
+	return SwatchColour(PartIndex, Chosen >= 0 ? Chosen : Part(PartIndex).Default);
 }
 } // namespace Veloverse::Kit

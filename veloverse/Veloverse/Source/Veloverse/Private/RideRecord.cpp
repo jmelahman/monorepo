@@ -300,13 +300,25 @@ FRideProfile FRideProfile::Load()
 		}
 		O->TryGetStringField(TEXT("body"), Profile.Body);
 		O->TryGetStringField(TEXT("bike"), Profile.Bike);
+		// The goals finished for good, whatever has since happened to the rides.
+		if (const TArray<TSharedPtr<FJsonValue>>* Goals = nullptr; O->TryGetArrayField(TEXT("goals"), Goals))
+		{
+			for (const TSharedPtr<FJsonValue>& G : *Goals)
+			{
+				const FString Key = G->AsString();
+				if (!Key.IsEmpty())
+				{
+					Profile.GoalsDone.AddUnique(Key);
+				}
+			}
+		}
 		const TSharedPtr<FJsonObject>* Kit = nullptr;
 		if (O->TryGetObjectField(TEXT("kit"), Kit) && Kit)
 		{
 			for (int32 I = 0; I < Veloverse::Kit::Parts; ++I)
 			{
 				const Veloverse::Kit::FPart& Part = Veloverse::Kit::Part(I);
-				Profile.Kit[I] = (*Kit)->TryGetNumberField(Part.Key, Value) && Part.Swatches.IsValidIndex(static_cast<int32>(Value))
+				Profile.Kit[I] = (*Kit)->TryGetNumberField(Part.Key, Value) && static_cast<int32>(Value) >= 0 && static_cast<int32>(Value) < Veloverse::Kit::SwatchCount(I)
 				                     ? static_cast<int32>(Value)
 				                     : -1;
 			}
@@ -368,6 +380,12 @@ void FRideProfile::Save() const
 	O->SetObjectField(TEXT("kit"), KitO);
 	Veloverse::WritePanelSlots(Panel, [&O](const char* Key, const char* Value)
 	                           { O->SetStringField(UTF8_TO_TCHAR(Key), UTF8_TO_TCHAR(Value)); });
+	TArray<TSharedPtr<FJsonValue>> Goals;
+	for (const FString& G : GoalsDone)
+	{
+		Goals.Add(MakeShared<FJsonValueString>(G));
+	}
+	O->SetArrayField(TEXT("goals"), Goals);
 	WriteJson(ProfileFile(), O);
 }
 

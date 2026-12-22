@@ -198,6 +198,24 @@ private:
 	TArray<TPair<FString, double>> IslandKm; // the five islands, then "Elsewhere" for rides off the routes
 	int32 RoutesRidden = 0;
 	TSet<FString> RiddenRoutes; // by title
+	// Where the rider stands on the riding goals (RideGoals.h), worked out from History and the
+	// profile: shown on the start menu, and on the summary of the ride that just ended.
+	struct FGoalView
+	{
+		FString Key, Title, Line; // the progress line, ready to draw
+		float Fraction = 0.f;
+		bool bComplete = false;
+		FString Reward; // the name of what finishing it opens
+	};
+	TArray<FGoalView> GoalViews;
+	void WorkOutGoals();
+	// The goals finished for good over a history (RideGoals.h's keys): what the rides say, unioned
+	// with what the profile keeps. Skip leaves one ride out, for where the rider stood before it.
+	std::vector<std::string> GoalsFinished(const TArray<FRideEntry>& Rides, const ARidePawn* Pawn,
+	                                        const FString* Skip = nullptr) const;
+	// Finished goals are kept in the profile (RideGoals.h's one-time rule): what the rides say
+	// now is unioned into what was kept, and saved.
+	void SyncGoalKeeps(const std::vector<std::string>& Done);
 	struct FClimbBest
 	{
 		FString Name;
@@ -247,6 +265,19 @@ private:
 		Veloverse::FCadenceBands Cadence;
 		TArray<FRideClimb> Climbs;
 		FString BestNote[5];
+		// What the ride earned beyond its numbers (RideGoals.h), announced once, on this ride's
+		// own summary: the rewards it opened, the goals it finished, and where the rider now
+		// stands on each goal.
+		struct FRewardNote
+		{
+			FString Key, Name; // Rewards()' key and the name the announcement calls it
+			bool bBike = false;
+			int32 KitIndex = INDEX_NONE; // a colourway's place among Rewards()' kits
+		};
+		TArray<FRewardNote> Unlocks;
+		int32 LevelBefore = 0, LevelAfter = 0; // the ride's levels; LevelAfter > LevelBefore is the level-up
+		TArray<TPair<FString, FString>> GoalsFinished; // the goal's title and the reward it opened
+		TArray<FGoalView> Goals;                       // where the rider stands now (WorkOutGoals)
 	};
 	FReview Review;
 	int32 RidesFirst = 0;                // the review's ride list, scrolled

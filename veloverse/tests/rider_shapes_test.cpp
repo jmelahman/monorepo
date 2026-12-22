@@ -51,20 +51,45 @@ int main()
 	}
 	Check(BodiesOpen, "both rider bodies are open");
 
-	// A bike that needs a level stays locked below it and opens at it (the real levels are set
-	// by give-levels-and-riding-goals-something-to-earn-m; the support is what's checked here).
-	Shapes::FBike Locked = Shapes::Bikes[1];
-	Locked.Level = 4; // level 4 opens at 500 + 600 + 700 XP
-	Check(!Shapes::BikeUnlocked(Locked, 1799), "locked one XP short", 1799);
-	Check(Shapes::BikeUnlocked(Locked, 1800), "opens at its level", 1800);
-	Check(Shapes::BikeUnlocked(Locked, 1000000), "stays open above it");
-	bool AllOpen = true;
+	// A bike that needs a level stays locked below it and opens at it. The levels come from
+	// Rewards() (RideGoals.h, the one source): Road Coral is level 2, which 500 XP reaches —
+	// the first new bike, within a ride or two of starting.
+	Check(!Shapes::BikeUnlocked(Shapes::Bikes[1], 499), "Road Coral locked one XP short of level 2", 499);
+	Check(Shapes::BikeUnlocked(Shapes::Bikes[1], 500), "Road Coral opens at level 2's XP", 500);
+	Check(Shapes::BikeUnlocked(Shapes::Bikes[1], 1000000), "stays open above it");
+	// The bike a rider already rides is never locked for them: a pick saved before the levels
+	// arrived keeps riding.
+	Check(Shapes::BikeUnlocked(Shapes::Bikes[7], 0, "tt_orchid"), "the bike being ridden is never locked");
+	Check(!Shapes::BikeUnlocked(Shapes::Bikes[7], 0, "road_midnight"), "another rider's bike stays locked below it");
+	// A key no reward names is open: nothing outside the table is ever held back.
+	Shapes::FBike Unrewarded = Shapes::Bikes[0];
+	Unrewarded.Key = "no_such_reward";
+	Check(Shapes::BikeUnlocked(Unrewarded, 0), "a bike no reward names stays open");
+	// The table and the rewards agree, both ways: every bike's level is what Rewards() says, and
+	// every bike reward names a bike here.
+	bool Agrees = true, Complete = true;
 	for (std::size_t I = 0; I < Shapes::BikeCount; ++I)
 	{
-		AllOpen = AllOpen && Shapes::BikeUnlocked(Shapes::Bikes[I], 0) && Shapes::Bikes[I].Level >= 1 &&
-		          Shapes::Bikes[I].Level <= MaxLevel;
+		const FReward* R = RewardOf(Shapes::Bikes[I].Key);
+		Agrees = Agrees && R != nullptr && R->bBike && Shapes::BikeLevel(Shapes::Bikes[I]) == R->Level &&
+		         R->Level >= 1 && R->Level <= MaxLevel;
 	}
-	Check(AllOpen, "every bike in the table is open today, at a reachable level");
+	for (const FReward& R : Rewards())
+	{
+		bool Here = false;
+		for (std::size_t I = 0; I < Shapes::BikeCount; ++I)
+		{
+			Here = Here || (R.bBike && std::strcmp(R.Key, Shapes::Bikes[I].Key) == 0);
+		}
+		Complete = Complete && (!R.bBike || Here);
+	}
+	Check(Agrees, "every bike's level comes from Rewards(), one source");
+	Check(Complete, "every bike reward names a bike");
+	// The starter bike is open from the first ride, and every other bike opens at a reachable
+	// level (Road Midnight is the only one an older build had, and it stays open).
+	Check(Shapes::BikeUnlocked(Shapes::Bikes[0], 0), "the starter bike is open from the start");
+	Check(Shapes::BikeLevel(Shapes::Bikes[0]) == 1, "the starter bike is level 1",
+	      Shapes::BikeLevel(Shapes::Bikes[0]));
 
 	// The table's shape: unique keys, a folder and takes per body for every bike, and the GPS
 	// head unit's quad somewhere on the computer ahead of the saddle.
