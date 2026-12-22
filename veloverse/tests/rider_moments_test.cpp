@@ -300,7 +300,7 @@ static void Posing()
 	for (int Kind = 1; Kind < M::KindCount; ++Kind)
 	{
 		double Speed = 0.0, Kick = 0.0, Turn = 0.0, Stretched = 0.0, Folded = 0.0, Straight = 180.0, Collar = 0.0, Bent90 = 0.0;
-		double Off = 0.0, Home = 0.0, Inward = 1e9, Leg = 1e9, Body = 1e9, Cage = 0.0, Lips = 0.0, FingerStep = 0.0, Drawn = 0.0;
+		double Off = 0.0, Home = 0.0, Inward = 1e9, Leg = 1e9, Body = 1e9, Cage = 0.0, Lips = 0.0, FingerStep = 0.0, Drawn = 0.0, Lens = 1e9;
 		for (int Fit = 0; Fit < Fits; ++Fit)
 		{
 			if (Kind == M::Tops && IsAero(Fit))
@@ -369,6 +369,14 @@ static void Posing()
 						if (Now.HasBottle())
 						{
 							const FBone At = InHand(P[HandR]);
+							if (View.bOver)
+							{
+								// How far the bottle's side, or the back of the hand on it, is from the eye.
+								const FVec Eye = CockpitEye + Ride.Rider.Offsets(Ride.In).Eye;
+								const FVec Top = At.At + At.Rot * FVec{0.0, 0.0, BottleTall};
+								Lens = std::min({Lens, Apart(At.At, Top, Eye, Eye + FVec{0.01, 0.0, 0.0}) - 3.7,
+								                 Apart(P[HandR].At, P[HandR].At + P[HandR].Rot * FVec{0.0, -8.0, 0.0}, Eye, Eye + FVec{0.01, 0.0, 0.0}) - 2.5});
+							}
 							if (!bHad)
 							{
 								Cage = std::max(Cage, Length(At.At - Bottle.At));
@@ -427,6 +435,7 @@ static void Posing()
 			Check(Cage < 0.1, Say("the bottle is in the hand as it leaves the cage and returns, cm"), Cage);
 			Check(Drawn < 190.0, Say("and moves with it, cm/s"), Drawn);
 			Check(Lips < 1.2, Say("and its spout is at the lips, cm"), Lips);
+			Check(Lens > 10.0, Say("and it stays off the lens over the bars, cm"), Lens);
 		}
 	}
 }

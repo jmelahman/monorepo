@@ -673,9 +673,10 @@ inline double SitLean(const FPose& P, const FContacts& Held, const FContacts& On
 	return Whole / (SitHips + (1.0 - SitHips) * Short / Long);
 }
 
-// The over-the-bars view's eye (RidePawn.cpp's CockpitCamera), its mouth, and the lips in the head's
+// The over-the-bars view's eye (RidePawn.cpp's CockpitCamera), its mouth (further off than a real one,
+// or the bottle would fill the lens and be cut open by the near plane), and the lips in the head's
 // own frame.
-inline constexpr FVec CockpitEye{-27.0, 0.0, 120.0}, MouthOver{4.0, 1.5, -9.0}, LipsInHead{0.0, 2.95, 11.46};
+inline constexpr FVec CockpitEye{-27.0, 0.0, 120.0}, MouthOver{10.0, 3.0, -14.0}, LipsInHead{0.0, 2.95, 11.46};
 
 // Lays the movement on a pose, then puts the hands on the bars turned by SteerDeg and the feet on
 // the pedals. With Motion Off and the bars straight the take comes back as it was.

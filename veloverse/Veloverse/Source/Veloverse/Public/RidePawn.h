@@ -67,6 +67,7 @@ public:
 
 	virtual void BeginPlay() override;
 	virtual void Tick(float Dt) override;
+	virtual void CalcCamera(float Dt, struct FMinimalViewInfo& Out) override;
 	virtual void EndPlay(const EEndPlayReason::Type Reason) override;
 
 	UPROPERTY(VisibleAnywhere) TObjectPtr<UCameraComponent> Camera;

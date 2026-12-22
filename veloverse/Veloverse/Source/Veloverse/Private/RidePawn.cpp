@@ -1012,6 +1012,17 @@ void ARidePawn::AnswerGraphicsOffer(bool bAccept)
 	GraphicsNoteTimer = 4.f;
 }
 
+// Over the bars the rider's own arms, and the bottle, come nearer than the engine's 10 cm near plane,
+// which would cut them open.
+void ARidePawn::CalcCamera(float Dt, FMinimalViewInfo& Out)
+{
+	Super::CalcCamera(Dt, Out);
+	if (RiderArms && RiderArms->IsVisible())
+	{
+		Out.PerspectiveNearClipPlane = 3.f;
+	}
+}
+
 void ARidePawn::Tick(float Dt)
 {
 	Super::Tick(Dt);
