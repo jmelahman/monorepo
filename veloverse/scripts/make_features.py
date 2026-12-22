@@ -7981,7 +7981,10 @@ KIT_INPUTS = {
         "606_planter_box",
     ),
     "harbour_kit": (
-        *(f"boat_{name}" for name in BOATS),
+        # No boat_sloop: the kit has none, so it is always the procedural boat().
+        "boat_dinghy",
+        "boat_launch",
+        "boat_trawler",
         "pier_60",
         "pier_90",
         "lighthouse",
