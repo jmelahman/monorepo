@@ -5,6 +5,7 @@
 
 #include "CoreMinimal.h"
 #include "RideBridge.h"
+#include "RideFeed.h"
 #include "RideSounds.h"
 #include "UObject/Object.h"
 #include "RideAudio.generated.h"
@@ -64,6 +65,7 @@ public:
 	void Update(float Dt, const FRideAudioState& State);
 	void PlayCue(ERideMusicCue Cue);
 	void Stop();
+	virtual void BeginDestroy() override;
 
 private:
 	// The chosen bike and interface sounds' events, checked every frame.
@@ -74,6 +76,8 @@ private:
 
 	UPROPERTY(Transient) TObjectPtr<USoundWaveProcedural> Wave;
 	UPROPERTY(Transient) TObjectPtr<UAudioComponent> Component;
+	// Shared with the wave's callback, which can outlive this object.
+	TSharedPtr<Veloverse::Feed::THandOver<URideAudio>> Feed;
 
 	FRideAudioState Cur;
 	float SmoothSpeed = 0.f;

@@ -56,8 +56,22 @@ void URideAudio::Start(AActor* Owner)
 	Component->bIsUISound = true;
 	Component->SetSound(Wave);
 	Component->RegisterComponent();
-	Component->Play();
+
+	// The mixer asks for the sound as it plays it, on its own thread, so a slow frame can't leave a
+	// gap (RideFeed.h). Everything that thread reads is loaded before it starts.
 	LoadLoops();
+	Feed = MakeShared<Veloverse::Feed::THandOver<URideAudio>>(this);
+	Wave->OnSoundWaveProceduralUnderflow.BindLambda(
+	    [Shared = Feed](USoundWaveProcedural* Sink, int32 SamplesShort)
+	    {
+		    Shared->Pull(SamplesShort, OutChannels, [Sink](URideAudio& Self, int Frames)
+		    {
+			    Self.SynthesizeChunk(Frames, Self.ScratchPcm);
+			    Sink->QueueAudio(reinterpret_cast<const uint8*>(Self.ScratchPcm.GetData()),
+			                     Self.ScratchPcm.Num() * static_cast<int32>(sizeof(int16)));
+		    });
+	    });
+	Component->Play();
 }
 
 bool URideAudio::LoadWavFile(const FString& Path, FWavLoop& Out)
@@ -307,6 +321,11 @@ void URideAudio::LoadLoops()
 
 void URideAudio::PlayCue(ERideMusicCue Cue)
 {
+	if (!Feed)
+	{
+		return;
+	}
+	const auto Held = Feed->Lock();
 	if (!Cur.bMusicAllowed || ActiveCue)
 	{
 		return; // no music in automated runs; one cue at a time so they never stack
@@ -324,8 +343,22 @@ void URideAudio::PlayCue(ERideMusicCue Cue)
 	       Clip->Frames / static_cast<double>(SampleRate));
 }
 
+void URideAudio::BeginDestroy()
+{
+	if (Feed)
+	{
+		Feed->Detach();
+	}
+	Super::BeginDestroy();
+}
+
 void URideAudio::Stop()
 {
+	if (Feed)
+	{
+		Feed->Detach();
+		Feed.Reset();
+	}
 	if (Component)
 	{
 		Component->Stop();
@@ -517,49 +550,33 @@ void URideAudio::UpdateSounds()
 
 void URideAudio::Update(float Dt, const FRideAudioState& State)
 {
-	Cur = State;
 	bool bOverWater = false;
 	if (SoundField.Loaded())
 	{
 		float DistM = 0.f, Forest = 0.f;
 		FVector2D Dir, ForestAt;
-		SoundField.Sample(Cur.ListenerPos, DistM, Dir, Forest, ForestAt);
+		SoundField.Sample(State.ListenerPos, DistM, Dir, Forest, ForestAt);
 		bOverWater = DistM < Veloverse::Bridge::OverWaterM;
 	}
-	Deck.Update(Cur.Probe, Dt, bOverWater);
-	if (!Wave || !Component)
 	{
-		return;
+		// The audio thread reads all of this.
+		std::unique_lock<std::mutex> Held;
+		if (Feed)
+		{
+			Held = Feed->Lock();
+		}
+		Cur = State;
+		Deck.Update(Cur.Probe, Dt, bOverWater);
+		if (!Wave || !Component)
+		{
+			return;
+		}
+		UpdateSounds();
 	}
-	UpdateSounds();
 	if (!Component->IsPlaying())
 	{
 		Component->Play();
 	}
-
-	// Keep ~100 ms buffered ahead of the audio thread so frame hitches never cause clicks.
-	const int32 BytesPerFrame = OutChannels * static_cast<int32>(sizeof(int16));
-	// 100 ms is queued, topped up once a frame. A slower frame leaves a gap, so a recorded ride
-	// that renders under 10 a second asks for more (-RideAudioQueueMs=).
-	static const int32 QueueMs = []
-	{
-		int32 Ms = 100;
-		FParse::Value(FCommandLine::Get(), TEXT("RideAudioQueueMs="), Ms);
-		return FMath::Clamp(Ms, 100, 1000);
-	}();
-	const int32 TargetBytes = (SampleRate * QueueMs / 1000) * BytesPerFrame;
-	const int32 Queued = Wave->GetAvailableAudioByteCount();
-	if (Queued >= TargetBytes)
-	{
-		return;
-	}
-
-	const int32 MaxFrames = SampleRate * FMath::Max(QueueMs, 125) / 1000;
-	const int32 NeedFrames =
-		FMath::Clamp((TargetBytes - Queued) / BytesPerFrame, 256, MaxFrames);
-	SynthesizeChunk(NeedFrames, ScratchPcm);
-	Wave->QueueAudio(reinterpret_cast<const uint8*>(ScratchPcm.GetData()),
-	                 ScratchPcm.Num() * static_cast<int32>(sizeof(int16)));
 }
 
 void URideAudio::SynthesizeChunk(int32 NumFrames, TArray<int16>& OutPcm)
