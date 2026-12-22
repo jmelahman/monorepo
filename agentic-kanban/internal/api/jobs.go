@@ -9,6 +9,8 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
+	"syscall"
 	"time"
 
 	"github.com/jmelahman/kanban/internal/jobs"
@@ -83,6 +85,11 @@ func (h *handlers) submitJob(w http.ResponseWriter, r *http.Request) {
 		spec.Dir = req.Dir
 		if !filepath.IsAbs(spec.Dir) {
 			spec.Dir = filepath.Join(base, spec.Dir)
+		}
+		spec.Dir = filepath.Clean(spec.Dir)
+		if err := checkJobDir(base, spec.Dir); err != nil {
+			h.httpError(w, err, 400)
+			return
 		}
 	}
 	j, err := h.jobs.Submit(spec)
@@ -220,4 +227,43 @@ func (h *handlers) cancelJob(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, 200, j)
+}
+
+// checkJobDir refuses a job directory inside the workspace when it doesn't
+// exist or isn't a directory, so typos like --dir <repo-name> fail at submit
+// instead of after waiting in the queue. Paths outside the workspace (and
+// symlinks escaping it) are left alone so this error can't be used to probe
+// the host filesystem; POST /api/jobs has no existing outside-workspace check.
+func checkJobDir(base, dir string) error {
+	if base == "" || !filepath.IsAbs(base) {
+		return nil
+	}
+	cleanBase := filepath.Clean(base)
+	rel, err := filepath.Rel(cleanBase, dir)
+	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		return nil
+	}
+	rootFS, err := os.OpenRoot(cleanBase)
+	if err != nil {
+		return nil
+	}
+	defer func() { _ = rootFS.Close() }()
+	info, err := rootFS.Stat(rel)
+	if err != nil {
+		if strings.Contains(err.Error(), "escapes from parent") {
+			return nil
+		}
+		switch {
+		case errors.Is(err, os.ErrNotExist):
+			return fmt.Errorf("dir %s does not exist (--dir is relative to the workspace %s)", dir, cleanBase)
+		case errors.Is(err, syscall.ENOTDIR):
+			return fmt.Errorf("dir %s is not a directory (--dir is relative to the workspace %s)", dir, cleanBase)
+		default:
+			return fmt.Errorf("dir %s: %w (--dir is relative to the workspace %s)", dir, err, cleanBase)
+		}
+	}
+	if !info.IsDir() {
+		return fmt.Errorf("dir %s is not a directory (--dir is relative to the workspace %s)", dir, cleanBase)
+	}
+	return nil
 }
