@@ -126,7 +126,7 @@ into CLIP.wav and fails when more than 0.5% of it is short gaps of exact zeros
 - `SDL_AUDIODRIVER=disk` stops Unreal forcing SDL's `dummy` driver; `SDL_AUDIO_DISK_OUTPUT_FILE`
   is written in real time, headerless 48 kHz float32 with 6 channels (the ride's sound is in the
   first two), about 1.4 MB a second, from boot on.
-- The ride's sound is made on the audio thread as the mixer asks for it, 1024 frames (23 ms) at a
+- The ride's sound is made on the audio thread as the mixer asks for it, 512 frames (12 ms) at a
   time (`RideFeed.h`), so a clip from a ride at 8 fps has no gaps and keeps its length and pitch.
   State it reads is changed only under `Feed->Lock()`.
 - `-RideSurfLog` prints the surf's inputs and gain once a second, to read the clip against;

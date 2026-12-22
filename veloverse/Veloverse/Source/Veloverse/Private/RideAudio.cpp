@@ -66,6 +66,14 @@ void URideAudio::Start(AActor* Owner)
 	    {
 		    Shared->Pull(SamplesShort, OutChannels, [Sink](URideAudio& Self, int Frames)
 		    {
+			    // The sound's delay behind the ride is about this much, plus the device's buffer.
+			    static bool bSaid = false;
+			    if (!bSaid)
+			    {
+				    bSaid = true;
+				    UE_LOG(LogTemp, Display, TEXT("RIDE audio: the mixer asks for %d frames (%.1f ms) at a time"),
+				           Frames, Frames * 1000.f * InvSampleRate);
+			    }
 			    Self.SynthesizeChunk(Frames, Self.ScratchPcm);
 			    Sink->QueueAudio(reinterpret_cast<const uint8*>(Self.ScratchPcm.GetData()),
 			                     Self.ScratchPcm.Num() * static_cast<int32>(sizeof(int16)));

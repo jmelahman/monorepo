@@ -23,8 +23,8 @@ namespace
 {
 constexpr int Rate = 44100;
 constexpr int Channels = 2;
-// The mixer takes 1024 frames at a time.
-constexpr int Block = 1024 * Channels;
+// The mixer takes 512 frames at a time.
+constexpr int Block = 512 * Channels;
 // A slow ride's frames, ms: ordinary ones, hitches, and a run at 8 to 9 fps.
 constexpr int FrameMs[] = {16, 17, 16, 120, 16, 300, 16, 33, 110, 125, 118, 112, 300, 300, 16};
 
