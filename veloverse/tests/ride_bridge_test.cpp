@@ -22,22 +22,31 @@ int main()
 	// On and off the deck.
 	{
 		Bridge::FDeck Deck;
-		Check(!Deck.Update(EProbe::Miss, Frame), "off until a bridge is found");
-		Check(!Deck.Update(EProbe::Road, Frame), "a road is not a bridge");
-		Check(Deck.Update(EProbe::Bridge, Frame), "a bridge is");
-		Check(Deck.Update(EProbe::Miss, Frame), "a missed probe changes nothing");
+		Check(!Deck.Update(EProbe::Miss, Frame, false), "off until a bridge is found");
+		Check(!Deck.Update(EProbe::Road, Frame, false), "a road is not a bridge");
+		Check(Deck.Update(EProbe::Bridge, Frame, false), "a bridge is");
+		Check(Deck.Update(EProbe::Miss, Frame, false), "a missed probe changes nothing");
 		for (int I = 0; I < 100; ++I)
 		{
-			Check(Deck.Update(EProbe::Miss, Frame), "nor do misses for under two seconds");
+			Check(Deck.Update(EProbe::Miss, Frame, false), "nor do misses for under two seconds");
 		}
 		for (int I = 0; I < 30; ++I)
 		{
-			Deck.Update(EProbe::Miss, Frame);
+			Deck.Update(EProbe::Miss, Frame, false);
 		}
 		Check(!Deck.bOn, "but it gives up in the end");
-		Check(!Deck.Update(EProbe::Miss, Frame), "and stays off");
-		Deck.Update(EProbe::Bridge, Frame);
-		Check(!Deck.Update(EProbe::Road, Frame), "off at once onto the road");
+		Check(!Deck.Update(EProbe::Miss, Frame, false), "and stays off");
+		Deck.Update(EProbe::Bridge, Frame, false);
+		Check(!Deck.Update(EProbe::Road, Frame, false), "off at once onto the road");
+
+		// Over water, only road ends a deck.
+		Deck.Update(EProbe::Bridge, Frame, true);
+		for (int I = 0; I < 3600; ++I)
+		{
+			Check(Deck.Update(EProbe::Miss, Frame, true), "a minute of misses over water");
+		}
+		Check(!Deck.Update(EProbe::Road, Frame, true), "road ends it");
+		Check(!Deck.Update(EProbe::Miss, Frame, true), "water alone starts no deck");
 	}
 
 	// The fade: all the way in FadeSec, no step bigger than a sample's worth, turning round in place.

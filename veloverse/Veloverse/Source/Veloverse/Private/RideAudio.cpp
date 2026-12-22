@@ -514,7 +514,15 @@ void URideAudio::UpdateSounds()
 void URideAudio::Update(float Dt, const FRideAudioState& State)
 {
 	Cur = State;
-	Deck.Update(Cur.Probe, Dt);
+	bool bOverWater = false;
+	if (SoundField.Loaded())
+	{
+		float DistM = 0.f, Forest = 0.f;
+		FVector2D Dir, ForestAt;
+		SoundField.Sample(Cur.ListenerPos, DistM, Dir, Forest, ForestAt);
+		bOverWater = DistM < Veloverse::Bridge::OverWaterM;
+	}
+	Deck.Update(Cur.Probe, Dt, bOverWater);
 	if (!Wave || !Component)
 	{
 		return;

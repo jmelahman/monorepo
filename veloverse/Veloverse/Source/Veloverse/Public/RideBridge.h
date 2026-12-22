@@ -20,7 +20,7 @@ enum class EProbe : std::uint8_t
 
 // The layer takes this long to come all the way in or go all the way out.
 inline constexpr float FadeSec = 1.5f;
-// A miss keeps the last answer for this long.
+// A miss keeps the last answer for this long, and for as long as a deck is over water.
 inline constexpr float MissHoldSec = 2.f;
 
 // The bed's level on a high deck in open water, before gusts. The bed's RMS is 0.125, so this is
@@ -42,6 +42,9 @@ inline constexpr float SpeedShareFast = 0.55f;
 // Open water: this far around the rider is looked at, and water this close counts.
 inline constexpr float OpenRadiusM = 150.f;
 inline constexpr float WetM = 10.f;
+// The rider is still over the water, for holding a deck through misses, this close to it: the
+// East bridge's bare stretch ends 14 m up its shore.
+inline constexpr float OverWaterM = 20.f;
 
 inline float Ease(float From, float To, float X)
 {
@@ -54,11 +57,13 @@ struct FDeck
 	bool bOn = false;
 	float MissSec = 0.f;
 
-	bool Update(EProbe Probe, float Dt)
+	// The only way off a deck over water is onto road, so misses there change nothing however long
+	// they last: the East bridge has 400 m with no road mesh of its own (seen 22 Dec).
+	bool Update(EProbe Probe, float Dt, bool bOverWater)
 	{
 		if (Probe == EProbe::Miss)
 		{
-			MissSec += Dt;
+			MissSec = bOn && bOverWater ? 0.f : MissSec + Dt;
 			bOn = bOn && MissSec <= MissHoldSec;
 		}
 		else

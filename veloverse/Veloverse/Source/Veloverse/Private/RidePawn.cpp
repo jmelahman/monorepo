@@ -2873,6 +2873,11 @@ void ARidePawn::Place()
 							{
 								*Found = EProbe::Road;
 							}
+							else if (Found && MName.StartsWith(TEXT("feat_bridge_")) &&
+							         !MName.EndsWith(TEXT("pylon")))
+							{
+								*Found = EProbe::Bridge; // the girder, where the deck has no road on it
+							}
 							if (MName.Contains(TEXT("road_path"), ESearchCase::IgnoreCase))
 							{
 								return ERoadSurfaceKind::Dirt;
