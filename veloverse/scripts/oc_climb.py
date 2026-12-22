@@ -832,8 +832,9 @@ PLANT_MASTER = f"{MS}/Materials/M_MS_Plant"
 PROP_MASTER = f"{MS}/Materials/M_MS_Prop"
 # Set on every plant MI by each ground build (try values with `look --plant-param`). The scans'
 # own translucency tints made the ferns glow lime where the sun came through them.
-# Specular 0.4 and the scans' low roughness made fern fronds read blue-white and metallic against
-# the sky (QA, v12).
+# Specular stays 0 on every plant: the cards' normals are bent upward (_plant_master), so a low sun
+# ahead mirrors off them at a grazing angle. Even 0.05 turned shrubs and leaves grey-white (-game,
+# 22 Dec).
 PLANT_LOOK = {
     # v34: brighter for daylight: at (0.6, 0.62, 0.42) the ferns were near black in the shade.
     "Tint": (1.0, 1.1, 0.6),
@@ -849,7 +850,7 @@ PLANT_LOOK = {
     "Root shade": 0.5,
     "Variation": 0.3,
     "Dry share": 0.1,
-    "Specular": 0.15,
+    "Specular": 0.0,
     "Rough floor": 0.6,
 }
 # Props' MIs (M_MS_Prop). The tundra boulder as scanned is pale tundra stone and read near white
@@ -864,35 +865,32 @@ PLANT_SLUG_LOOK = {
     "wild_grass": {"Tint": (1.0, 1.8, 0.75), "Flat": 0.7},
     # v26: untinted it read as a pale grey-green wash on the shaded floor (QA, v25).
     "kikuyu_grass": {"Tint": (1.0, 1.8, 0.75), "Flat": 0.7},
-    # Harbour Town / Coast shrubs (G6): low translucency & specular so backlit park shrubs
+    # Harbour Town / Coast shrubs (G6): low translucency so backlit park shrubs
     # don't blow out white on sunlit lawns (g9l_skyline_verify).
-    "bigleaf_hydrangea": {"TranslucencyTint": (0.02, 0.03, 0.01), "Specular": 0.05},
-    "boxwood_wfypfa3ha": {"TranslucencyTint": (0.02, 0.03, 0.01), "Specular": 0.05},
-    "boxwood": {"TranslucencyTint": (0.02, 0.03, 0.01), "Specular": 0.05},
+    "bigleaf_hydrangea": {"TranslucencyTint": (0.02, 0.03, 0.01)},
+    "boxwood_wfypfa3ha": {"TranslucencyTint": (0.02, 0.03, 0.01)},
+    "boxwood": {"TranslucencyTint": (0.02, 0.03, 0.01)},
     # Arctic mountain willows on Vael's sunlit scree slopes: tame pale albedo & backlit glow.
     "downy_willow": {
         "Tint": (0.45, 0.52, 0.35),
         "TranslucencyTint": (0.02, 0.03, 0.01),
-        "Specular": 0.05,
     },
     "dwarf_willow": {
         "Tint": (0.50, 0.56, 0.38),
         "TranslucencyTint": (0.02, 0.03, 0.01),
-        "Specular": 0.05,
     },
-    # Woodland ferns (plans/white-fronds.md): tame backlit translucency & specular so sunlit
+    # Woodland ferns (plans/white-fronds.md): tame backlit translucency so sunlit
     # rosettes on Forest floor keep rich green instead of blowing out cream/white.
-    "fern": {"TranslucencyTint": (0.04, 0.06, 0.02), "Specular": 0.06},
-    "lady_fern": {"TranslucencyTint": (0.04, 0.06, 0.02), "Specular": 0.06},
-    "common_fern": {"TranslucencyTint": (0.04, 0.06, 0.02), "Specular": 0.06},
-    "bracken_fern": {"TranslucencyTint": (0.04, 0.06, 0.02), "Specular": 0.06},
+    "fern": {"TranslucencyTint": (0.04, 0.06, 0.02)},
+    "lady_fern": {"TranslucencyTint": (0.04, 0.06, 0.02)},
+    "common_fern": {"TranslucencyTint": (0.04, 0.06, 0.02)},
+    "bracken_fern": {"TranslucencyTint": (0.04, 0.06, 0.02)},
     # Leather fern's scan is 5-10x brighter than the other ferns (linear mean 0.09, 0.11, 0.004);
     # untinted in Litter/Undergrowth pockets it blew out to white in sun flecks (fix 9 review).
-    # Dark olive tint plus the other ferns' low translucency/specular and a rough floor.
+    # Dark olive tint plus the other ferns' low translucency and a rough floor.
     "leather_fern": {
         "Tint": (0.32, 0.36, 0.28),
         "TranslucencyTint": (0.04, 0.06, 0.02),
-        "Specular": 0.06,
         "Rough floor": 0.72,
     },
 }
@@ -1354,7 +1352,7 @@ def _plant_master():
         colour,
         normal,
         rough,
-        specular=g.param("Specular", 0.15),
+        specular=g.param("Specular", 0.0),
         opacity_mask=g.mask(d, "a"),
         subsurface=g.mul(sss, root),
         ao=g.mul(g.mask(m, "r"), root),

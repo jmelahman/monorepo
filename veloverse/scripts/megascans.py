@@ -168,7 +168,7 @@ def master(kind):
             colour,
             g.mask(n, "rgb"),
             rough,
-            specular=0.4,
+            specular=0.0,  # as oc_climb._plant_master: any more glares grey-white
             opacity_mask=g.mask(d, "a"),
             subsurface=sss,
             ao=g.mask(m, "r"),

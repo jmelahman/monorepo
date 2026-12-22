@@ -238,6 +238,14 @@ Thin or fake-looking grass is a structural problem; tints and densities won't fi
 3. **One green, shared with the ground.** Don't push a scan's "Tint": that's where neon came from.
 4. **Scans near their own size.** Scales above about 2 turn them into sparse reeds.
 
+- **No specular on plants (`Specular` 0).** With the up-bent normal a low sun ahead mirrors off
+  every leaf: shrubs and leaves go flat grey-white, though unlit they're green (`-game`, 22 Dec).
+  `-RideExec="ShowFlag.Specular 0"` tells this from a material fault (show flags can't be set
+  with `-dpcvars`).
+- **Instances need the material's usage flag**, Nanite ones too: the editor hides a missing one and
+  `-game` draws the default material. `ue_lib.Instances` and `scripts/instance_flags.sh` (the whole
+  level and grass, inside `vv`) fail on it; `KNOWN_UNFLAGGED` lists the gaps still open.
+
 - **Paint layers carry grass.** Each layer's `GRASS` rows grow where its weight is.
   - A layer with a "patches" mix (`MIXES`, whose fifth item is the patch noise's low and high)
     can also have a `"<layer> floor"` table, which grows on the litter between the patches.
