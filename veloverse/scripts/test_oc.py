@@ -3,6 +3,7 @@
 import importlib.util
 import os
 import pathlib
+import re
 import shlex
 import shutil
 import signal
@@ -13,6 +14,7 @@ import time
 from types import SimpleNamespace
 from unittest.mock import patch
 
+import bike_paint
 import ue_config
 
 spec = importlib.util.spec_from_file_location(
@@ -20,6 +22,36 @@ spec = importlib.util.spec_from_file_location(
 )
 oc = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(oc)
+
+
+def test_rider_shapes_paint_matches_the_colorways():
+    header = (
+        pathlib.Path(__file__).parent.parent / "Veloverse/Source/Veloverse/Public/RiderShapes.h"
+    ).read_text()
+    bikes = re.findall(
+        r'\{"(\w+)", "[^"]+", "(/Game/Rider/[\w/]+)", \d+, \{[^}]*\},\s*\{([^}]*)\}', header
+    )
+    assert len(bikes) == 8
+    for key, folder, paint in bikes:
+        shape, name = key.split("_")
+        frame = tuple(float(v) for v in paint.split(","))
+        assert frame == bike_paint.colorways()[shape][name][0], key
+        assert bike_paint.paint_of(folder) == bike_paint.colorways()[shape][name], key
+
+
+def test_bike_paint_maps_variant_folders():
+    names = "Road_Coral Endurance_Jade Endurance_Pearl Gravel_Ochre Gravel_Sage TT_Ion TT_Orchid"
+    table = bike_paint.colorways()
+    pairs = {bike_paint.paint_of(f"/Game/Rider/Bikes/{n}") for n in names.split()}
+    every = {pair for shape in table.values() for pair in shape.values()}
+    assert pairs == every - {table["road"]["midnight"]}
+    assert len(pairs) == 7
+    for bad in ("Bikes/Road_Gold", "Bikes/Road_Midnight", "Bikes/Coral", "Other/Road_Coral"):
+        try:
+            bike_paint.paint_of(f"/Game/Rider/{bad}")
+        except RuntimeError:
+            continue
+        raise AssertionError(bad)
 
 
 def test_parse_tint():
