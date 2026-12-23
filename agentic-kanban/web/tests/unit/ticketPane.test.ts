@@ -266,6 +266,39 @@ describe("Tasks tab formatting", () => {
     expect(formatDurationSecs(4320)).toBe("1 h 12 m");
   });
 
+  test("formatJobRows says why a held job waits and leaves frozen time out", () => {
+    const base = { board_id: 1, session_id: 2, command: "c", dir: "" };
+    const at = "2026-12-16T02:50:00Z";
+    const rows = formatJobRows(
+      [
+        {
+          ...base,
+          id: 1,
+          state: "running",
+          stalled: true,
+          wait_reason: "waiting: you are playing",
+          created_at: at,
+          started_at: at,
+          frozen_at: "2026-12-16T02:53:00Z",
+          frozen_ms: 60_000,
+        },
+        {
+          ...base,
+          id: 2,
+          state: "queued",
+          position: 1,
+          wait_reason: "waiting: you are playing",
+          created_at: at,
+        },
+      ],
+      Math.floor(Date.parse("2026-12-16T04:00:00Z") / 1000),
+    );
+    expect(rows.map((r) => r.meta)).toEqual([
+      `waiting: you are playing · ${formatDurationSecs(120)}`,
+      "waiting: you are playing · #1",
+    ]);
+  });
+
   test("formatJobRows orders running, queued, then finished newest-first", () => {
     const now = Math.floor(Date.parse("2026-12-16T03:00:00Z") / 1000);
     const jobs: Job[] = [

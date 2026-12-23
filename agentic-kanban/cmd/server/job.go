@@ -15,6 +15,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/jmelahman/kanban/internal/client"
+	"github.com/jmelahman/kanban/internal/jobs"
 )
 
 // jobWaitTimeoutExitCode is EX_TEMPFAIL (75), distinct from a failed job (its
@@ -316,7 +317,46 @@ Only the board's director or the user may do this: worker sessions are refused.`
 		},
 	}
 
-	parent.AddCommand(submit, list, show, logCmd, wait, cancel, first)
+	var holdPID int
+	hold := &cobra.Command{
+		Use:   "hold <resource>",
+		Short: "Keep a resource for yourself while a process runs",
+		Long: `Keep a resource for yourself, for example while you play a game on the GPU
+that "unreal" jobs use. While the process runs, no job starts on the resource,
+and a running one is frozen until the process ends. Frozen time doesn't count
+toward the job's time limit, stall watch or expected time.
+
+The hold belongs to --pid, by default the shell that runs this command, and
+ends with it, also after a crash or a server restart. "kanban job release" ends
+it by hand. Only the user may hold: sessions and jobs are refused.`,
+		Example: `  kanban job hold unreal --pid $$   # in a launch script
+  kanban job release unreal`,
+		Args: cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			if err := cl(cmd).HoldResource(cmd.Context(), args[0], holdPID, jobs.ProcStartTime(holdPID)); err != nil {
+				return err
+			}
+			fmt.Fprintf(cmd.OutOrStdout(), "holding %s while process %d runs\n", args[0], holdPID)
+			return nil
+		},
+	}
+	hold.Flags().IntVar(&holdPID, "pid", os.Getppid(), "Process the hold belongs to")
+
+	release := &cobra.Command{
+		Use:   "release <resource>",
+		Short: "End every hold on a resource",
+		Args:  cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			n, err := cl(cmd).ReleaseHold(cmd.Context(), args[0])
+			if err != nil {
+				return err
+			}
+			fmt.Fprintf(cmd.OutOrStdout(), "released %d hold(s) on %s\n", n, args[0])
+			return nil
+		},
+	}
+
+	parent.AddCommand(submit, list, show, logCmd, wait, cancel, first, hold, release)
 	return parent
 }
 
@@ -416,6 +456,9 @@ func describeJobState(j client.Job) string {
 			notes = append(notes, j.WaitReason)
 		}
 	case "running":
+		if j.FrozenAt != nil {
+			notes = append(notes, "frozen", j.WaitReason)
+		}
 		if j.Stalled {
 			notes = append(notes, "stalled")
 		}
@@ -463,7 +506,11 @@ func formatTimeLeft(j client.Job, now time.Time) string {
 	if j.State != "running" || j.StartedAt == nil || j.ExpectSec <= 0 {
 		return "-"
 	}
-	left := time.Duration(j.ExpectSec)*time.Second - now.Sub(*j.StartedAt)
+	ran := now.Sub(*j.StartedAt) - time.Duration(j.FrozenMS)*time.Millisecond
+	if j.FrozenAt != nil {
+		ran -= now.Sub(*j.FrozenAt)
+	}
+	left := time.Duration(j.ExpectSec)*time.Second - ran
 	if left < 0 {
 		return formatRuntime(-left) + " over"
 	}

@@ -31,6 +31,14 @@ play --name veloverse --x11 --forward-port 8765 ~/Games/package_snap/Linux/Velov
 | `--shell` | Opens a shell in the sandbox instead of the game, to see what it sees. |
 | `--forward-port PORT` | Makes a TCP port the game listens on reachable at `127.0.0.1:PORT` on the host, for example Veloverse's phone bridge on 8765. Repeatable. Connections go only from the host into the game; the game still can't open connections out. |
 
+## Kanban jobs wait while you play
+
+If `kanban` is on your `PATH` and its server runs, play holds the `unreal`
+resource for as long as the game runs: no job that uses it starts, and a running
+one is frozen until you quit. It runs `kanban job hold unreal --pid $$`, so the
+hold ends with play, also after a crash. `kanban job release unreal` ends it by
+hand. Without kanban, or if it refuses, the game starts all the same.
+
 ## What the game can reach
 
 | | |

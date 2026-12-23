@@ -42,7 +42,7 @@ type Hold struct {
 
 // alive reports whether the holder still runs. A zombie does not.
 func (h Hold) alive() bool {
-	if h.BootID != bootID() || procStartTime(h.PID) != h.PIDStart {
+	if h.BootID != bootID() || ProcStartTime(h.PID) != h.PIDStart {
 		return false
 	}
 	data, err := os.ReadFile(fmt.Sprintf("/proc/%d/stat", h.PID))
@@ -62,7 +62,7 @@ func (q *Queue) Hold(resource string, pid int, pidStart uint64) (Hold, error) {
 	if resource == "" {
 		return Hold{}, errors.New("a hold needs a resource")
 	}
-	h := Hold{Resource: resource, PID: pid, PIDStart: procStartTime(pid), BootID: bootID()}
+	h := Hold{Resource: resource, PID: pid, PIDStart: ProcStartTime(pid), BootID: bootID()}
 	if pid <= 1 || h.PIDStart == 0 || !h.alive() {
 		return Hold{}, fmt.Errorf("no running process %d to hold %s for", pid, resource)
 	}

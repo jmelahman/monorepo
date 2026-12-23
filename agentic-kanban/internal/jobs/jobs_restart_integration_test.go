@@ -182,7 +182,7 @@ func TestReattachRejectsReusedPID(t *testing.T) {
 		t.Fatal(err)
 	}
 	editRecord(t, q, j.ID, func(r *record) {
-		r.Run.PID, r.Run.PIDStart = os.Getpid(), procStartTime(os.Getpid())
+		r.Run.PID, r.Run.PIDStart = os.Getpid(), ProcStartTime(os.Getpid())
 	})
 
 	q2 := restartQueue(t, q)

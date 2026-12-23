@@ -292,7 +292,10 @@ export function formatJobRows(jobs: readonly Job[], nowSecs: number): FormattedJ
     let sortBucket: number;
     switch (job.state) {
       case "running":
-        if (job.stalled) {
+        if (job.frozen_at) {
+          stateLabel = job.wait_reason || "frozen";
+          tone = "queued";
+        } else if (job.stalled) {
           stateLabel = "stalled";
           tone = "failed";
         } else {
@@ -339,10 +342,13 @@ export function formatJobRows(jobs: readonly Job[], nowSecs: number): FormattedJ
 
     let meta: string;
     if (started != null) {
-      const end = finished ?? nowSecs;
-      meta = `${stateLabel} · ${formatDurationSecs(end - started)}`;
-    } else if (job.state === "queued" && job.position != null && job.position > 0) {
-      meta = `queued · #${job.position}`;
+      // Time spent frozen is not run time.
+      const end = parseIsoSecs(job.frozen_at) ?? finished ?? nowSecs;
+      const ran = end - started - Math.floor((job.frozen_ms ?? 0) / 1000);
+      meta = `${stateLabel} · ${formatDurationSecs(ran)}`;
+    } else if (job.state === "queued") {
+      const label = job.wait_reason || stateLabel;
+      meta = job.position != null && job.position > 0 ? `${label} · #${job.position}` : label;
     } else {
       meta = stateLabel;
     }

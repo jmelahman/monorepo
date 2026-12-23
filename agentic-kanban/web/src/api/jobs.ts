@@ -19,6 +19,9 @@ export type Job = {
   position?: number;
   wait_reason?: string;
   memory_wait_since?: string;
+  // Set while a running job is frozen because its resource is held.
+  frozen_at?: string;
+  frozen_ms?: number;
   created_at: string;
   started_at?: string;
   finished_at?: string;

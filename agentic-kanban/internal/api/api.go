@@ -253,6 +253,8 @@ func NewMux(d Deps) http.Handler {
 		mux.HandleFunc("POST /api/jobs/{id}/cancel", h.cancelJob)
 		mux.HandleFunc("POST /api/jobs/{id}/first", h.moveJobFirst)
 		mux.HandleFunc("GET /api/jobs/{id}/outputs/{n}", h.jobOutput)
+		mux.HandleFunc("POST /api/holds", h.holdResource)
+		mux.HandleFunc("DELETE /api/holds/{resource}", h.releaseHold)
 	}
 
 	mux.HandleFunc("GET /api/inbox", h.inbox)

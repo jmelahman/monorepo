@@ -1405,7 +1405,7 @@ func (q *Queue) startUnit(e *entry, cmd *exec.Cmd) {
 	// Only a queued job needs its sandbox on disk, and it can hold secrets.
 	_ = os.Remove(q.file(j.ID, ".spec"))
 	e.run.PID = q.mainPID(unit)
-	e.run.PIDStart = procStartTime(e.run.PID)
+	e.run.PIDStart = ProcStartTime(e.run.PID)
 	if err := q.save(e); err != nil {
 		log.Printf("jobs: save job %d: %v", j.ID, err)
 	}
@@ -1639,7 +1639,7 @@ func unitAlive(r runState) bool {
 	if r.Runner != runnerSystemd || r.PID <= 0 || r.PIDStart == 0 || r.BootID != bootID() {
 		return false
 	}
-	if procStartTime(r.PID) != r.PIDStart {
+	if ProcStartTime(r.PID) != r.PIDStart {
 		return false
 	}
 	cgroup, err := os.ReadFile(fmt.Sprintf("/proc/%d/cgroup", r.PID))
@@ -1955,9 +1955,9 @@ func bootID() string {
 	return strings.TrimSpace(string(data))
 }
 
-// procStartTime is a process's start time in clock ticks since boot, or 0
+// ProcStartTime is a process's start time in clock ticks since boot, or 0
 // when it isn't running.
-func procStartTime(pid int) uint64 {
+func ProcStartTime(pid int) uint64 {
 	if pid <= 0 {
 		return 0
 	}
@@ -2028,7 +2028,7 @@ func unitCgroupOOMKilled(r runState) bool {
 	if r.Runner != runnerSystemd || r.PID <= 0 || r.PIDStart == 0 || r.BootID != bootID() {
 		return false
 	}
-	if procStartTime(r.PID) != r.PIDStart {
+	if ProcStartTime(r.PID) != r.PIDStart {
 		return false
 	}
 	cgroup, err := os.ReadFile(fmt.Sprintf("/proc/%d/cgroup", r.PID))

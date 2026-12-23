@@ -27,6 +27,10 @@
 # It doesn't see: the network (a fresh namespace with only loopback), the rest
 # of your home or /etc, other games, other processes, D-Bus, X11 or your
 # terminal.
+#
+# If kanban is installed and running, its "unreal" jobs, which use the same GPU,
+# are held for as long as the game runs (see "kanban job hold --help"). The game
+# starts either way.
 
 set -euo pipefail
 
@@ -218,6 +222,13 @@ else
 fi
 
 [[ $SHELL_MODE == 1 ]] && cmd=(/bin/sh)
+
+# The hold ends with this process: play, which becomes bwrap below or waits on it.
+if command -v kanban >/dev/null; then
+	if ! err="$(timeout 5 kanban job hold unreal --pid "$$" 2>&1 >/dev/null)"; then
+		echo "sandbox: kanban jobs not held: ${err%%$'\n'*}" >&2
+	fi
+fi
 
 echo "sandbox: game dir  = $GAME_DIR" >&2
 echo "sandbox: home      = $SBHOME" >&2

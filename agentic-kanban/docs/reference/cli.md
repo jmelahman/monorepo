@@ -78,7 +78,10 @@ kanban
 │   ├── show           Print a job as JSON
 │   ├── log            Print a job's log
 │   ├── wait           Wait for a job and exit with its code
-│   └── cancel         Stop a job
+│   ├── cancel         Stop a job
+│   ├── first          Run a queued job next
+│   ├── hold           Keep a resource for yourself while a process runs
+│   └── release        End every hold on a resource
 ├── staff
 │   └── send           Type a message into a named staff agent
 ├── config
@@ -950,6 +953,7 @@ kanban job list --all    # with finished ones
 kanban job log 12 -f
 kanban job cancel 12
 kanban job first 14      # director or user: run job 14 next on its resource
+kanban job hold unreal --pid $$   # user: keep jobs off the GPU while this process runs
 ```
 
 ### `job submit -- <command>...`
@@ -987,6 +991,36 @@ Lists running jobs first, queued jobs in their real start order (showing the `EX
 | `--resource`    | all                | Only jobs on this resource. |
 | `--limit`       | `50`               | At most this many jobs. |
 | `--json`        | `false`            | Print JSON. |
+
+### `job hold <resource>` and `job release <resource>`
+
+Keeps a resource for you while one of your processes runs, for example the GPU
+while you play a game. While a resource is held, no job starts on it, and a job
+already running on it is frozen (`systemctl --user freeze`; a job that runs as a
+child of the server is stopped with `SIGSTOP`). Such jobs show `waiting: you are
+playing`. They carry on when the hold ends. Frozen time doesn't count toward
+`--timeout`, `--stall` or `--expect`, and no overrun or memory notice is sent for
+a held job. A frozen job keeps its memory and its resource. Canceling one thaws
+it first, so it can clean up.
+
+| Flag    | Default                        | Description |
+| ------- | ------------------------------ | ----------- |
+| `--pid` | the shell that runs `job hold` | Process the hold belongs to. |
+
+The hold ends with that process, also after a crash or a server restart, or with
+`kanban job release <resource>`, which ends every hold on the resource. Only the
+user may hold or release: the director and sessions are refused, and so is a
+process that a session or a job started. In a launch script, don't let a refusal
+or a stopped server stop the launch:
+
+```sh
+kanban job hold unreal --pid $$ || true
+```
+
+[`play`](https://github.com/jmelahman/monorepo/tree/master/tools/sandbox) does
+this for every game. systemd counts frozen time against a unit's
+`RuntimeMaxSec`, so a unit whose job uses a resource gets 12 hours more than its
+timeout: a job frozen for longer than that in total is killed.
 
 ### Other `job` commands
 

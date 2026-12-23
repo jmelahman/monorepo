@@ -39,6 +39,8 @@ type Job struct {
 	Position        int        `json:"position,omitempty"`
 	WaitReason      string     `json:"wait_reason,omitempty"`
 	MemoryWaitSince *time.Time `json:"memory_wait_since,omitempty"`
+	FrozenAt        *time.Time `json:"frozen_at,omitempty"`
+	FrozenMS        int64      `json:"frozen_ms,omitempty"`
 	CreatedAt       time.Time  `json:"created_at"`
 	StartedAt       *time.Time `json:"started_at,omitempty"`
 	FinishedAt      *time.Time `json:"finished_at,omitempty"`
@@ -90,6 +92,28 @@ func (c *Client) CancelJob(ctx context.Context, id int64) (Job, error) {
 // MoveJobFirst calls POST /api/jobs/{id}/first.
 func (c *Client) MoveJobFirst(ctx context.Context, id int64) (Job, error) {
 	return c.job(ctx, http.MethodPost, jobPath(id, "/first"), nil, http.StatusOK)
+}
+
+// HoldResource calls POST /api/holds, holding resource while process pid runs.
+// pidStart, when not 0, is the start time of pid as the caller sees it.
+func (c *Client) HoldResource(ctx context.Context, resource string, pid int, pidStart uint64) error {
+	body := map[string]any{"resource": resource, "pid": pid, "pid_start": pidStart}
+	_, err := c.do(ctx, http.MethodPost, "/api/holds", body, http.StatusCreated)
+	return err
+}
+
+// ReleaseHold calls DELETE /api/holds/{resource} and returns how many holds
+// ended.
+func (c *Client) ReleaseHold(ctx context.Context, resource string) (int, error) {
+	raw, err := c.do(ctx, http.MethodDelete, "/api/holds/"+url.PathEscape(resource), nil, http.StatusOK)
+	if err != nil {
+		return 0, err
+	}
+	var out struct {
+		Released int `json:"released"`
+	}
+	err = json.Unmarshal(raw, &out)
+	return out.Released, err
 }
 
 // WaitJob blocks until the job ends or ctx is done. It long-polls, so it
