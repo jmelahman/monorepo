@@ -21,8 +21,14 @@ type approval struct {
 	Prefix string `json:"resolved_prefix"`
 }
 
-// approvals is the user's list, keyed by resolved project root.
-type approvals map[string][]approval
+// approvals is the user's file.
+type approvals struct {
+	// Places are keyed by resolved project root.
+	Places map[string][]approval `json:"places"`
+	// Excused names processes that cannot be inspected and that the user lets
+	// clearing pass over.
+	Excused []string `json:"excused_processes,omitempty"`
+}
 
 // ApprovalsPath is the file holding the approved places. It sits beside the
 // user config because session sandboxes, the director's included, mount that
@@ -37,16 +43,16 @@ func ApprovalsPath() (string, error) {
 }
 
 func loadApprovals(path string) (approvals, error) {
-	a := approvals{}
+	a := approvals{Places: map[string][]approval{}}
 	data, err := os.ReadFile(path)
 	if errors.Is(err, fs.ErrNotExist) {
 		return a, nil
 	}
 	if err != nil {
-		return nil, err
+		return a, err
 	}
 	if err := json.Unmarshal(data, &a); err != nil {
-		return nil, fmt.Errorf("%s: %w", path, err)
+		return a, fmt.Errorf("%s: %w", path, err)
 	}
 	return a, nil
 }
@@ -54,7 +60,7 @@ func loadApprovals(path string) (approvals, error) {
 // find returns the approval matching the declared entry exactly: a changed
 // entry is not approved.
 func (a approvals) find(root string, c board.Clearable) (approval, bool) {
-	for _, have := range a[root] {
+	for _, have := range a.Places[root] {
 		if reflect.DeepEqual(have.Clearable, c) {
 			return have, true
 		}
@@ -89,10 +95,14 @@ func Approve(path, root, home string, places []board.Clearable) error {
 		list = append(list, approval{Clearable: c, Prefix: resolved})
 	}
 	if len(list) == 0 {
-		delete(a, root)
+		delete(a.Places, root)
 	} else {
-		a[root] = list
+		a.Places[root] = list
 	}
+	return a.save(path)
+}
+
+func (a approvals) save(path string) error {
 	data, err := json.MarshalIndent(a, "", "  ")
 	if err != nil {
 		return err

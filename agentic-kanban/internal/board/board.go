@@ -75,6 +75,9 @@ type Clearable struct {
 	// Busy names processes that use the place without holding its files open
 	// all the time, such as "go" for the Go cache.
 	Busy []string `json:"busy,omitempty"`
+	// ToolMade says a tool writes what is inside each match, so ".keep" and
+	// backup names below its first level are not someone's mark or backup.
+	ToolMade bool `json:"tool_made,omitempty"`
 }
 
 // ResourceMinMemoryBytes returns the minimum MemAvailable in bytes required

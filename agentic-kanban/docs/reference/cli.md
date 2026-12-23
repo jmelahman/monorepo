@@ -493,9 +493,9 @@ Lists the biggest things boards declare as clearable, plus the server's worktree
 
 Clears the named items, or the cheapest to rebuild until `--until` GB are free on the data directory's filesystem. `--dry-run` removes nothing. The server refuses anything [protected](/guide/disk#what-is-never-cleared). Only the board's director or the user may run it; worker sessions receive `403`.
 
-## `disk allow [project dir]`
+## `disk allow [project dir] [--forget-processes]`
 
-Approves the places the project's `board.json` declares as clearable, replacing earlier approvals for that folder. It writes a file beside your user config without contacting the server, and refuses to run in a session. Run it from your own shell.
+Approves the places the project's `board.json` declares as clearable, replacing earlier approvals for that folder. It also lists the processes that can't be inspected now and records their names as [excused](/guide/disk#processes-that-can-t-be-inspected), apart from those never excused, which it names too; `--forget-processes` first drops the names recorded before. It writes a file beside your user config without contacting the server, and refuses to run in a session. Run it from your own shell.
 
 ## `column archive-all <id>`
 

@@ -174,11 +174,16 @@ func (h *handlers) diskReport(w http.ResponseWriter, r *http.Request) {
 		h.httpError(w, err, http.StatusInternalServerError)
 		return
 	}
+	// Without a process list every item is already refused.
+	blocked, err := env.Blocked()
+	if err != nil {
+		blocked = err.Error()
+	}
 	free, err := env.Free()
 	if err != nil {
 		warnings = append(warnings, "free space is unknown: "+err.Error())
 	}
-	writeJSON(w, http.StatusOK, disk.Result{DryRun: true, Items: append([]disk.Item{}, items...), FreeBytes: free, Warnings: warnings})
+	writeJSON(w, http.StatusOK, disk.Result{DryRun: true, Items: append([]disk.Item{}, items...), FreeBytes: free, Warnings: warnings, Blocked: blocked})
 }
 
 func (h *handlers) diskClear(w http.ResponseWriter, r *http.Request) {

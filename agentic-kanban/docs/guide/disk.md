@@ -16,7 +16,7 @@ A board lists them in its `board.json` under `clearable`:
 ```json
 "clearable": [
   { "name": "Go build cache", "path": "~/.cache/go-build", "rebuild_cost": 1, "busy": ["go", "compile", "link", "gopls"] },
-  { "name": "packaged builds", "path": "out/package_*", "keep_newest": 3, "rebuild_cost": 5 }
+  { "name": "packaged builds", "path": "~/.cache/opencycle/out/package_*", "keep_newest": 3, "rebuild_cost": 5, "tool_made": true }
 ]
 ```
 
@@ -27,6 +27,7 @@ A board lists them in its `board.json` under `clearable`:
 | `keep_newest` | Never clear the newest N matches. |
 | `rebuild_cost` | `--until` clears the lowest first, biggest first among equals. |
 | `busy` | Program names that use the place without holding its files open. While one of your processes has such a name, the items are kept. |
+| `tool_made` | A tool writes what is inside each match, so `.keep` and backup names deeper than its first level don't protect it. See below. |
 
 A declaration does nothing until you approve it, from your own shell, in the project folder:
 
@@ -34,7 +35,23 @@ A declaration does nothing until you approve it, from your own shell, in the pro
 kanban disk allow
 ```
 
+### Tool-made contents
+
+A `.keep` file or a name containing `backup` (or ending `.bak`) anywhere inside an item keeps it. Package caches and played game builds have such files that nobody made to protect anything: a Go module's `backup.go`, a package's `lib/.keep`, a game's `Saved/Logs/…-backup-<date>.log`. Set `tool_made` on a place like that. The item itself, its first level and every folder above it still count, and git data, `.board/`, other filesystems and unreadable files keep it at any depth.
+
+### Approve
+
 `allow` shows what it approved. It replaces the folder's earlier approvals, which are kept in `clearable.json` beside your user config (`~/.config/kanban/`). Session sandboxes can't write there, and there is no API for it. An entry that changes in `board.json` is not cleared until you run `allow` again.
+
+### Processes that can't be inspected
+
+Some programs don't let other processes, the server included, see which files they use, such as key agents and some desktop or sandbox helpers. Nothing is cleared while one you haven't excused runs, and `disk report` names them all on its first line. `allow` lists those running now and records their names in `clearable.json`, so clearing goes on while they run, without knowing what they use. `(sd-pam)`, `ssh-agent`, `gpg-agent` and `fusermount` are always excused. These never are, even if you edit the file:
+
+- a program a place lists in `busy`;
+- an Unreal program;
+- anything belonging to the kanban server, a job or a session.
+
+Names add up over runs; `kanban disk allow --forget-processes` drops them first. A program that starts later needs another `allow`.
 
 ### Suggested places
 
@@ -42,16 +59,18 @@ For agentic-kanban:
 
 ```json
 { "name": "Go build cache", "path": "~/.cache/go-build", "rebuild_cost": 1, "busy": ["go", "compile", "link", "gopls"] },
-{ "name": "Go module cache", "path": "~/go/pkg/mod", "rebuild_cost": 3, "busy": ["go", "compile", "link", "gopls"] },
-{ "name": "Bun install cache", "path": "~/.bun/install/cache", "rebuild_cost": 3, "busy": ["bun"] }
+{ "name": "Go module cache", "path": "~/go/pkg/mod", "rebuild_cost": 3, "busy": ["go", "compile", "link", "gopls"], "tool_made": true },
+{ "name": "Bun install cache", "path": "~/.bun/install/cache", "rebuild_cost": 3, "busy": ["bun"], "tool_made": true }
 ```
 
 For veloverse:
 
 ```json
-{ "name": "packaged builds", "path": "out/package_*", "keep_newest": 3, "rebuild_cost": 5 },
+{ "name": "packaged builds", "path": "~/.cache/opencycle/out/package_*", "keep_newest": 3, "rebuild_cost": 5, "tool_made": true },
 { "name": "Unreal derived data", "path": "~/.cache/veloverse/unreal/ddc", "rebuild_cost": 8, "busy": ["UnrealEditor", "UnrealEditor-Cm", "ShaderCompileWo"] }
 ```
+
+The veloverse builds are the unpacked `package_*` folders (any folder of that form matches, such as `package_snap`). The `veloverse-linux-*.tar.gz` files beside them are meant to be kept, so don't declare them. When that folder moves to `~/.cache/veloverse/out` and `~/.cache/opencycle` becomes a link, change the path and run `kanban disk allow` again: the folder now resolves somewhere else, so the old approval no longer applies.
 
 Linux shortens process names to 15 characters, so `busy` names must be written that way. Check that a path holds only what can be rebuilt before you approve it.
 
@@ -63,11 +82,11 @@ Paths are resolved (`..` and symlinks) before anything is checked, and everythin
 - it is a symlink;
 - it is, or is inside or above, the server's data, `~/.local/bin`, your settings, keys or agent history;
 - it is, or holds, your home folder, a board's repository or project folder, or a worktree folder;
-- a `.keep` file is in it or in any folder above it;
+- a `.keep` file is in it or in any folder above it (but see [tool-made contents](#tool-made-contents));
 - it is or holds a git repository, worktree or `.board/`, or git tracks or would commit anything in it;
 - something in it is named like a backup (`backup` anywhere in the name, or `.bak`);
-- a running worker or job uses it, a process of yours has it open, works in it or names it on its command line, or something is mounted in it;
-- anything it needs to check can't be read, including one of your processes.
+- a running worker or job uses it, a process of yours has it open, works in it or names it on its command line (the command line of `kanban disk clear` itself, or of the shell running it, doesn't count), or something is mounted in it;
+- anything it needs to check can't be read, including one of your processes (but see [excused processes](#processes-that-can-t-be-inspected)).
 
 A symlink inside an item is removed as a link; its target is not touched. Every removal is logged in `<data-dir>/disk-clear.log` with the time, path, size and who asked.
 

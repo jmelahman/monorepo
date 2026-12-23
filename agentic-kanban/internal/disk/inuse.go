@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -17,6 +18,11 @@ import (
 // dumpable) and never use build files. Without this list every desktop would
 // keep everything.
 var unreadableOK = []string{"(sd-pam)", "ssh-agent", "gpg-agent", "fusermount", "fusermount3"}
+
+// clearCall matches the command line of someone asking to clear: the CLI
+// itself, or the shell that runs it. They name the item without using it, so
+// only there is a mention ignored; open files and working folders still count.
+var clearCall = regexp.MustCompile(`\bkanban( --?[a-z-]+([ =][^ -]\S*)?)* disk clear\b`)
 
 type inode struct{ dev, ino uint64 }
 
@@ -38,7 +44,7 @@ func gone(err error) bool {
 // is one of busy. Any process that cannot be inspected also keeps the item.
 // Files are matched by inode as well as by name, so a renamed item, a bind
 // mount or a symlinked route still counts.
-func processUses(procRoot string, names []string, inodes map[inode]bool, busy []string) error {
+func processUses(procRoot string, names []string, inodes map[inode]bool, busy []string, excused excuses) error {
 	entries, err := os.ReadDir(procRoot)
 	if err != nil {
 		return fmt.Errorf("cannot list running processes: %w", err)
@@ -48,20 +54,20 @@ func processUses(procRoot string, names []string, inodes map[inode]bool, busy []
 		if err != nil || pid == os.Getpid() {
 			continue
 		}
-		if err := oneProcessUses(filepath.Join(procRoot, e.Name()), names, inodes, busy); err != nil {
+		if err := oneProcessUses(filepath.Join(procRoot, e.Name()), names, inodes, busy, excused); err != nil {
 			return fmt.Errorf("process %d %w", pid, err)
 		}
 	}
 	return nil
 }
 
-func oneProcessUses(dir string, names []string, inodes map[inode]bool, busy []string) error {
+func oneProcessUses(dir string, names []string, inodes map[inode]bool, busy []string, excused excuses) error {
 	status, err := os.ReadFile(filepath.Join(dir, "status"))
 	if gone(err) {
 		return nil
 	}
 	if err != nil {
-		return fmt.Errorf("cannot be inspected: %w", err)
+		return &blockedError{err: err}
 	}
 	if !ownedBy(status, os.Getuid()) || zombie(status) {
 		return nil
@@ -71,17 +77,17 @@ func oneProcessUses(dir string, names []string, inodes map[inode]bool, busy []st
 		return nil
 	}
 	if err != nil {
-		return fmt.Errorf("cannot be inspected: %w", err)
+		return &blockedError{err: err}
 	}
 	name := strings.TrimSpace(string(comm))
 	if slices.Contains(busy, name) {
 		return fmt.Errorf("(%s) is running and uses this place", name)
 	}
 	cannot := func(err error) error {
-		if gone(err) || slices.Contains(unreadableOK, name) {
+		if gone(err) || excused(dir, name) {
 			return nil
 		}
-		return fmt.Errorf("(%s) cannot be inspected: %w", name, err)
+		return &blockedError{name: name, err: err}
 	}
 	uses := func() error { return fmt.Errorf("(%s) is using it", name) }
 	under := func(p string) bool {
@@ -138,6 +144,9 @@ func oneProcessUses(dir string, names []string, inodes map[inode]bool, busy []st
 		if err := cannot(err); err != nil {
 			return err
 		}
+	}
+	if clearCall.Match(bytes.ReplaceAll(cmdline, []byte{0}, []byte{' '})) {
+		return nil
 	}
 	for arg := range bytes.SplitSeq(cmdline, []byte{0}) {
 		if slices.ContainsFunc(names, func(item string) bool { return mentions(string(arg), item) }) {

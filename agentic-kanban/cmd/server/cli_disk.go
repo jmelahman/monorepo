@@ -92,9 +92,10 @@ rest, whoever asks.`,
 // diskAllowCmd writes the user's approval. It has no API route, and the file
 // sits where no sandbox can write.
 func diskAllowCmd() *cobra.Command {
-	return &cobra.Command{
+	var forget bool
+	cmd := &cobra.Command{
 		Use:   "allow [project dir]",
-		Short: "Approve the places a board.json declares as clearable (user only)",
+		Short: "Approve a board's clearable places and excuse uninspectable processes (user only)",
 		Args:  cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if os.Getenv("KANBAN_SESSION_ID") != "" || os.Getenv("KANBAN_ACTOR") != "" {
@@ -130,19 +131,42 @@ func diskAllowCmd() *cobra.Command {
 			out := cmd.OutOrStdout()
 			if len(b.Clearable) == 0 {
 				fmt.Fprintf(out, "%s declares no clearable places; earlier approvals for it are withdrawn\n", root)
-				return nil
+			} else {
+				fmt.Fprintf(out, "approved for %s, in %s:\n", root, path)
 			}
-			fmt.Fprintf(out, "approved for %s, in %s:\n", root, path)
 			for _, c := range b.Clearable {
-				fmt.Fprintf(out, "  %s: %s (keeps newest %d, rebuild cost %d, busy: %s)\n",
-					c.Name, c.Path, c.KeepNewest, c.RebuildCost, strings.Join(c.Busy, " "))
+				made := ""
+				if c.ToolMade {
+					made = ", tool-made: .keep and backup names below the first level are ignored"
+				}
+				fmt.Fprintf(out, "  %s: %s (keeps newest %d, rebuild cost %d, busy: %s%s)\n",
+					c.Name, c.Path, c.KeepNewest, c.RebuildCost, strings.Join(c.Busy, " "), made)
+			}
+			recorded, added, refused, err := disk.Excuse(path, "/proc", b.Clearable, forget)
+			if err != nil {
+				return err
+			}
+			if len(added) > 0 {
+				fmt.Fprintf(out, "excused now, as they cannot be inspected: %s\n", strings.Join(added, ", "))
+			}
+			if len(recorded) > 0 {
+				fmt.Fprintf(out, "recorded in %s: kanban disk clears while processes named %s run, without knowing what they use (--forget-processes drops them)\n",
+					path, strings.Join(recorded, ", "))
+			}
+			for _, r := range refused {
+				fmt.Fprintf(out, "not excused, so nothing is cleared while it runs: %s\n", r)
 			}
 			return nil
 		},
 	}
+	cmd.Flags().BoolVar(&forget, "forget-processes", false, "Drop the process names excused before")
+	return cmd
 }
 
 func printDisk(out io.Writer, res disk.Result, clearing bool) {
+	if res.Blocked != "" {
+		fmt.Fprintln(out, res.Blocked)
+	}
 	for _, it := range res.Items {
 		state := "keep"
 		switch {

@@ -64,6 +64,10 @@ type Env struct {
 	Dir  string
 	// BeforeRename, when set, runs between the checks and the removal.
 	BeforeRename func(path string)
+
+	// excuse says which uninspectable processes may be passed over. Report
+	// sets it from the user's file.
+	excuse excuser
 }
 
 // Item is one file or folder that was found.
@@ -78,7 +82,8 @@ type Item struct {
 	Cost    int    `json:"rebuild_cost,omitempty"`
 	Removed bool   `json:"removed,omitempty"`
 
-	busy []string
+	busy     []string
+	toolMade bool
 }
 
 // Result is the answer to a clear.
@@ -88,6 +93,8 @@ type Result struct {
 	FreedBytes int64    `json:"freed_bytes"`
 	FreeBytes  int64    `json:"free_bytes"`
 	Warnings   []string `json:"warnings,omitempty"`
+	// Blocked is one line naming the processes that cannot be inspected.
+	Blocked string `json:"blocked,omitempty"`
 }
 
 // within reports whether p is base or below it.
@@ -140,6 +147,7 @@ func Report(env *Env, projects []Project) ([]Item, error) {
 	if err != nil {
 		return nil, fmt.Errorf("read the approved places: %w", err)
 	}
+	env.excuse = newExcuser(env.ProcRoot, a, declared(projects))
 	seen := map[string]int{}
 	var items []Item
 	add := func(it Item) {
@@ -197,8 +205,8 @@ func (env *Env) place(a approvals, root string, c board.Clearable) []Item {
 	}
 	var items []Item
 	for _, m := range matches {
-		it := Item{Path: m, Made: c.Name, Cost: c.RebuildCost, busy: c.Busy}
-		t, err := inspect(m)
+		it := Item{Path: m, Made: c.Name, Cost: c.RebuildCost, busy: c.Busy, toolMade: c.ToolMade}
+		t, err := inspect(m, c.ToolMade)
 		it.Size, it.Modified = t.size, t.modified
 		switch r, rerr := filepath.EvalSymlinks(m); {
 		case rerr != nil:
@@ -217,8 +225,12 @@ func (env *Env) place(a approvals, root string, c board.Clearable) []Item {
 	keepNewest(items, c.KeepNewest)
 	for i := range items {
 		if items[i].Reason == "" {
-			if err := env.check(items[i].Path, items[i].Path, items[i].busy, true); err != nil {
+			if err := env.check(items[i].Path, items[i], true); err != nil {
 				items[i].Reason = err.Error()
+				// Named once, at the top, rather than against each item.
+				if _, ok := errors.AsType[*blockedError](err); ok {
+					items[i].Reason = "a running process cannot be inspected (see the top line)"
+				}
 			}
 		}
 		items[i].Clearable = items[i].Reason == ""
@@ -258,8 +270,10 @@ type tree struct {
 
 // inspect walks path without following symlinks and returns an error for
 // anything in it that protects it, or that cannot be read. The size and age
-// cover what could be read.
-func inspect(path string) (tree, error) {
+// cover what could be read. In a toolMade item, ".keep" and backup names
+// count only for the item and its first level; everything else counts at any
+// depth.
+func inspect(path string, toolMade bool) (tree, error) {
 	t := tree{inodes: map[inode]bool{}}
 	var why error
 	protect := func(format string, args ...any) {
@@ -296,14 +310,20 @@ func inspect(path string) (tree, error) {
 		if info.Mode().IsRegular() {
 			t.size += info.Size()
 		}
+		below, err := filepath.Rel(path, p)
+		if err != nil {
+			protect("cannot identify %s: %v", p, err)
+			return nil
+		}
+		deep := toolMade && strings.ContainsRune(below, filepath.Separator)
 		switch name := strings.ToLower(d.Name()); {
 		case name == ".git":
 			protect("it holds a git repository or worktree (%s), which may have unlanded work", p)
-		case name == ".keep":
+		case name == ".keep" && !deep:
 			protect("it is marked with %s", p)
 		case name == ".board":
 			protect("it holds a board (%s)", p)
-		case strings.Contains(name, "backup") || strings.HasSuffix(name, ".bak"):
+		case !deep && (strings.Contains(name, "backup") || strings.HasSuffix(name, ".bak")):
 			protect("it holds a backup (%s)", p)
 		case d.IsDir() && bareRepo(p):
 			protect("it holds a git repository (%s)", p)
@@ -328,9 +348,10 @@ func bareRepo(dir string) bool {
 }
 
 // check returns why the item may not be removed. path is where it is now and
-// name what it was declared as; they differ only while it is set aside, when
+// it.Path what it was declared as; they differ only while it is set aside, when
 // git is not asked again because its ignore rules go by name.
-func (env *Env) check(path, name string, busy []string, askGit bool) error {
+func (env *Env) check(path string, it Item, askGit bool) error {
+	name := it.Path
 	dest, err := filepath.EvalSymlinks(path)
 	if err != nil {
 		return fmt.Errorf("cannot resolve it: %w", err)
@@ -384,7 +405,7 @@ func (env *Env) check(path, name string, busy []string, askGit bool) error {
 			break
 		}
 	}
-	t, err := inspect(path)
+	t, err := inspect(path, it.toolMade)
 	if err != nil {
 		return err
 	}
@@ -392,7 +413,7 @@ func (env *Env) check(path, name string, busy []string, askGit bool) error {
 		return err
 	}
 	// A process may still know a set-aside item by its declared name.
-	return processUses(env.ProcRoot, slices.Compact([]string{path, name}), t.inodes, busy)
+	return processUses(env.ProcRoot, slices.Compact([]string{path, name}), t.inodes, it.busy, env.excuse.excuses)
 }
 
 // gitKnows refuses an item with anything git has not been told to ignore:
@@ -433,6 +454,10 @@ func Clear(env *Env, projects []Project, req Request) (Result, error) {
 	found, err := Report(env, projects)
 	if err != nil {
 		return res, err
+	}
+	// Without a process list every item is already refused.
+	if res.Blocked, err = env.Blocked(); err != nil {
+		res.Blocked = err.Error()
 	}
 	free, err := env.Free()
 	if err != nil {
@@ -531,7 +556,7 @@ func (env *Env) remove(it Item, who string) error {
 	if err != nil {
 		return err
 	}
-	if err := env.check(it.Path, it.Path, it.busy, true); err != nil {
+	if err := env.check(it.Path, it, true); err != nil {
 		return err
 	}
 	log, err := os.OpenFile(env.Log, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
@@ -552,7 +577,7 @@ func (env *Env) remove(it Item, who string) error {
 		return err
 	}
 	aside := filepath.Join(parent, tomb)
-	err = env.check(aside, it.Path, it.busy, false)
+	err = env.check(aside, it, false)
 	if err == nil {
 		if now, serr := root.Lstat(tomb); serr != nil || !os.SameFile(now, before) {
 			err = errors.New("it changed while being checked")

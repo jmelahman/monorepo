@@ -160,7 +160,7 @@ func TestProtectedContentIsKept(t *testing.T) {
 		"board":        {func(f *fixture, item string) { f.mkdir(item, ".board") }, "board"},
 		"backup":       {func(f *fixture, item string) { f.write(filepath.Join(item, "db-Backup.sql"), "") }, "backup"},
 		"bak file":     {func(f *fixture, item string) { f.write(filepath.Join(item, "x.bak"), "") }, "backup"},
-		"unreadable":   {func(f *fixture, item string) { chmod(f.t, filepath.Join(item, "out"), 0) }, "cannot read"},
+		"unreadable":   {func(f *fixture, item string) { shut(f.t, filepath.Join(item, "out")) }, "cannot read"},
 		"server data":  {func(f *fixture, item string) { f.env.Closed = []Guard{{item, "server data"}} }, "server data"},
 		"holds data":   {func(f *fixture, item string) { f.env.Closed = []Guard{{filepath.Join(item, "out"), "server data"}} }, "holds"},
 		"inside data":  {func(f *fixture, item string) { f.env.Closed = []Guard{{filepath.Dir(item), "server data"}} }, "inside"},
@@ -187,12 +187,12 @@ func TestProtectedContentIsKept(t *testing.T) {
 	}
 }
 
-func chmod(t *testing.T, p string, mode os.FileMode) {
+func shut(t *testing.T, p string) {
 	t.Helper()
 	if os.Getuid() == 0 {
 		t.Skip("root reads everything")
 	}
-	if err := os.Chmod(p, mode); err != nil {
+	if err := os.Chmod(p, 0); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = os.Chmod(p, 0o755) })
@@ -208,7 +208,7 @@ func TestUnreadableProcessKeeps(t *testing.T) {
 	f.write(filepath.Join(proc, "7", "status"), "Name:\tx\n")
 	f.write(filepath.Join(proc, "7", "comm"), "mystery\n")
 	f.mkdir(proc, "7", "fd")
-	chmod(t, filepath.Join(proc, "7", "fd"), 0)
+	shut(t, filepath.Join(proc, "7", "fd"))
 	f.env.ProcRoot = proc
 	f.refused(item, item, "cannot be inspected")
 
@@ -246,6 +246,32 @@ func (f *fixture) child(t *testing.T, dir, script string, args ...string) {
 	if err := os.Symlink(filepath.Join("/proc", pid), filepath.Join(f.env.ProcRoot, pid)); err != nil {
 		t.Fatal(err)
 	}
+}
+
+// The caller names what it clears: the CLI and the shell around it are not
+// users of the item, or nothing could be cleared by name.
+func TestCallersCommandLineIsNotUse(t *testing.T) {
+	for name, line := range map[string]string{
+		"the CLI":         "/home/u/.local/bin/kanban disk clear ",
+		"a shell":         "eval 'kanban disk clear --json ",
+		"with root flags": "kanban --server http://x disk clear ",
+		"timeout around":  "timeout 60 kanban disk clear --dry-run ",
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newFixture(t)
+			item := f.build("a")
+			f.child(t, f.home, ":", line+item)
+			if res := f.clear(item); !res.Items[0].Removed {
+				t.Fatalf("clear = %+v", res.Items)
+			}
+		})
+	}
+	t.Run("still working in it", func(t *testing.T) {
+		f := newFixture(t)
+		item := f.build("a")
+		f.child(t, filepath.Join(item, "out"), ":", "kanban disk clear "+item)
+		f.refused(item, item, "is using it")
+	})
 }
 
 func TestInUseIsKept(t *testing.T) {
