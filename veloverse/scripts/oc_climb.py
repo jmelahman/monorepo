@@ -552,14 +552,16 @@ MOOR_WEST, MOOR_NORTH, MOOR_SOUTH = (300000, 60000), (-640000, 40000), (-20000, 
 MOOR_LOW = (3000, 3000)
 MOOR_ROCK_HEATH = 0.85
 
+OUTCROP_LAYERS = ("Rock", "Rock mix", "Heath", "Heath mix")  # what Ground.outcrop is made of
+
 
 class Ground:
     """The landscape material: each layer's surfaces height-blended, sampled near and far, and
     varied in brightness over tens of metres, so the ground doesn't show its tiles. Every
     surface's colour is multiplied by the vector parameter "<name> tint"."""
 
-    def __init__(self):
-        self.g = g = _graph(MATERIAL, GROUND)
+    def __init__(self, name=MATERIAL, folder=GROUND):
+        self.g = g = _graph(name, folder)
         self.side_far = SIDE_FAR
         world = g.node(unreal.MaterialExpressionWorldPosition)
         camera = g.node(unreal.MaterialExpressionCameraPositionWS)
@@ -763,6 +765,20 @@ class Ground:
         shade = g.lerp(g.const(1.0), g.mul(luma, 1.0 / mean), share)
         base["colour"] = g.mul(base["colour"], shade)
         base["normal"] = g.lerp(base["normal"], normal, share)
+
+    def outcrop(self):
+        """The Moor's Rock layer as the landscape has it there, for a mesh: the same scans, tiles,
+        tints and heath, with more of the heath on the ledges' tops."""
+        g = self.g
+        rock, heath = self.layer("Rock"), self.layer("Heath")
+        self.moor_rock(rock, heath)
+        flat = g.saturate(g.mul(g.add(g.mask(self.up, "b"), -0.78), 1 / 0.12))
+        ragged = g.add(heath["height"], g.mul(rock["height"], -1.0))
+        flat = g.saturate(g.add(flat, g.mul(ragged, g.mul(flat, 0.5))))
+        out = {k: g.lerp(rock[k], heath[k], flat) for k in ("colour", "normal", "rough")}
+        g.output(g.mul(out["colour"], self.macro), out["normal"], out["rough"], specular=0.3)
+        g.material.set_editor_property("used_with_instanced_static_meshes", True)
+        return g.finish(two_sided=True)
 
     def build(self, grass_types):
         g = self.g
@@ -2627,6 +2643,16 @@ def _post(post):
             comp.set_editor_property(prop, float(post["aerial"]))
     unreal.EditorLoadingAndSavingUtils.save_dirty_packages(True, True)
     log(f"post {post}")
+
+
+def outcrop_material():
+    """The Moor outcrop's material (moor_outcrop.py): the ground's rock on a mesh, with the look
+    the ground's instance has. Its own asset; the ground's isn't touched."""
+    folder = f"{GROUND}/Features"
+    material = Ground("M_MoorOutcrop", folder).outcrop()
+    vectors = {f"{k} tint": (*LOOK_TINTS[k], 1.0) for k in OUTCROP_LAYERS if k in LOOK_TINTS}
+    scalars = {f"{k} grey": LOOK_GREYS[k] for k in OUTCROP_LAYERS if k in LOOK_GREYS}
+    return lib.instance("MI_MoorOutcrop", material, folder, scalars=scalars, vectors=vectors)
 
 
 def _tune(tints, greys=None):

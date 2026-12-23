@@ -38,8 +38,10 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import itertools
 
 import gltf_writer
+import moor_outcrop
 import rail_plan
 import road_network
+import rock_seat
 
 PLAN = os.environ.get("OC_PLAN", "/workspace/ue/world_gen/hub")
 SRC = os.environ.get("OC_SRC", "/workspace/ue/world_gen/ride_hub")
@@ -49,6 +51,7 @@ ROAD_HALF = 3.2  # m, make_island.ROAD_HALF: the bridge deck's road
 PAINTS = {
     "concrete": [0.42, 0.41, 0.38, 0.85, 0.0],
     "promenade": [0.145, 0.142, 0.134, 0.85, 0.0],  # climb_world._feature_promenade
+    "moor_rock": [0.1, 0.1, 0.1, 0.9, 0.0],  # the ground's own rock: oc_climb.outcrop_material
     "joint": [0.16, 0.155, 0.145, 0.95, 0.0],  # the sidewalk's tooled joints
     "gravel": [0.055, 0.048, 0.042, 0.95, 0.0],
     "white": [0.78, 0.79, 0.78, 0.45, 0.0],
@@ -1171,6 +1174,37 @@ def moor_tors(out, g, road, rng):
             break
     rocks = sum(1 for i in out.items if i[0] == "MoorTors")
     print(f"moor_tors: {rocks} rocks in {tors} tors of {len(near)} sites", flush=True)
+
+
+OUTCROP_AT = (5960.0, -4462.0, 120.0)  # m: the outcrop mesh's origin, inside the mound
+
+
+def moor_hill(out, g, road):
+    """The outcrop that makes the mound beside the Moor road a rocky hill (moor_outcrop)."""
+    out.group("MoorOutcrop", cull=0)
+    points, normals, tris, _share = moor_outcrop.build(
+        lambda x, y: rock_seat.surface(g.h, g.spacing, x, y),
+        lambda x, y: np.reshape(road.dist(np.ravel(x), np.ravel(y)), np.shape(x)),
+    )
+    mesh = gltf_writer.Mesh()
+    moor_outcrop.fill(mesh.part("moor_rock"), points, normals, tris, OUTCROP_AT)
+    out.gltf("moor_outcrop", mesh)
+    out.add("MoorOutcrop", "moor_outcrop", *OUTCROP_AT)
+    print(f"moor_hill: {len(points)} points, {len(tris)} triangles", flush=True)
+
+
+def seat_moor(items, g, bio, shapes=None):
+    """`items` with every Moor rock (rock_seat.GROUPS on the heath) bedded on its lowest side or
+    dropped, and the counts. It runs last, on what was placed, so no other stream moves."""
+    kept, counts = rock_seat.seat_all(
+        items,
+        shapes or rock_seat.load_shapes(),
+        lambda x, y: np.maximum(rock_seat.surface(g.h, g.spacing, x, y), 0.0),  # the sea's top
+        lambda x, y: bio.best(x, y) == "heath",
+    )
+    for (group, mesh), row in sorted(counts.items()):
+        print(f"seat_moor: {group} {mesh}: {row}", flush=True)
+    return kept, counts
 
 
 def sea_stacks(out, g, bio, road, rng):
@@ -8089,6 +8123,8 @@ def main(allow_guardrail_fallback=False):
     tree_feet(out, g, road, np.random.default_rng(SEED + 20))
     fab_foliage(out, g, bio, road, np.random.default_rng(SEED + 25), taken)
     birch_view(out, g, road)
+    moor_hill(out, g, road)
+    out.items, _counts = seat_moor(out.items, g, bio)
     out.items.sort(key=lambda r: (r[0], r[1]))
     with open(f"{SRC}/features.json", "w") as f:
         json.dump(

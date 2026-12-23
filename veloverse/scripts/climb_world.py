@@ -2090,6 +2090,7 @@ def feature_material_steps(out):
             "warm_glass": "M_FeatureWarmGlass",
             "asphalt": "M_FeatureAsphalt",
             "promenade": "M_FeaturePromenade",
+            "moor_rock": "MI_MoorOutcrop",
         }
         saved = {"guardrail": _saved(f"{folder}/M_FeatureGuardrail")}
         for slot in spec["paints"]:
@@ -2128,6 +2129,10 @@ def feature_material_steps(out):
             continue
         if slot == "promenade":
             out[slot] = _feature_promenade(folder)
+            yield
+            continue
+        if slot == "moor_rock":
+            out[slot] = sibling("oc_climb").outcrop_material()
             yield
             continue
         out[slot] = lib.instance(

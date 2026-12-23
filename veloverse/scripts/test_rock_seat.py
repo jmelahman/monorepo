@@ -1,6 +1,10 @@
 """rock_seat: no placed rock's base may hang clear of the ground (#1251)."""
 
+import importlib
+import json
 import math
+import os
+from pathlib import Path
 
 import pytest
 
@@ -108,4 +112,35 @@ def test_seat_all_leaves_the_rest_alone():
 
 def test_a_rock_without_a_shape_is_an_error():
     with pytest.raises(KeyError, match="SM_New"):
-        rs.seat_all([rock(key="/Game/SM_New")], {}, FLAT, lambda x, y: True)
+        rs.seat_all([rock(key="/Game/SM_New")], {}, FLAT, lambda x, y: x == x)
+
+
+def test_no_rock_on_the_moor_hangs_in_the_built_world(monkeypatch):
+    """Every rock and cliff piece in the world data's features.json, where that is on this machine.
+    One that this rule didn't seat was placed after make_features.seat_moor, or by hand."""
+    for name in ("shapely", "scipy", "PIL"):
+        pytest.importorskip(name)
+    data = Path(os.environ.get("OC_SRC") or Path.home() / ".cache/opencycle/world_gen/ride_hub")
+    plan = Path(os.environ.get("OC_PLAN") or data.parent / "hub")
+    if not (data / "features.json").exists() or not plan.exists():
+        pytest.skip("no world data here")
+    make_features = importlib.import_module("make_features")
+    monkeypatch.setattr(make_features, "SRC", str(data))
+    monkeypatch.setattr(make_features, "PLAN", str(plan))
+    ground, biomes = make_features.Ground(), make_features.Biomes()
+    items = json.loads((data / "features.json").read_text())["items"]
+    rocks = [item for item in items if item[0] in rs.GROUPS]
+    at = np.array([item[2:4] for item in rocks], float) / 100
+    heath = biomes.best(at[:, 0], at[:, 1]) == "heath"
+    shapes = rs.load_shapes()
+
+    def land(x, y):
+        return np.maximum(rs.surface(ground.h, ground.spacing, x, y), 0.0)
+
+    hang = [
+        item
+        for item, moor in zip(rocks, heath, strict=True)
+        if moor and rs.gap(item, shapes[item[1].rsplit("/", 1)[-1]], land) > rs.SLACK
+    ]
+    assert heath.sum() > 30000
+    assert not hang, f"{len(hang)} rocks hang, the first {hang[0]}"

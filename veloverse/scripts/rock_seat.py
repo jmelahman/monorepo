@@ -18,7 +18,7 @@ from pathlib import Path
 import numpy as np
 
 SHAPES_FILE = Path(__file__).with_name("rock_shapes.json")
-GROUPS = ("Rocks", "Cliffs", "Roadside", "MoorTors")
+GROUPS = ("Rocks", "Cliffs", "Roadside", "MoorTors", "Stacks")
 BED = 0.15  # m the rim goes under the ground at its shallowest
 SLACK = 0.05  # m a rim point may stand clear before the rock counts as hanging
 MOST_SUNK = 0.6  # of the rock's own height: a rock that must sink further is dropped
@@ -160,12 +160,16 @@ def sink(item, shape, ground):
 
 
 def seat_all(items, shapes, ground, where):
-    """(items with every rock `where(x, y)` (m) seated or dropped, counts by group and mesh).
+    """(items with every rock `where` seated or dropped, counts by group and mesh). `where(x, y)`
+    takes arrays (m) and says which of them to seat.
     Everything else, and the order, stays as it was. A rock in GROUPS without a shape is an
     error: it would go unchecked."""
     kept, counts = [], {}
-    for item in items:
-        if item[0] not in GROUPS or not where(item[2] / 100, item[3] / 100):
+    ours = [n for n, item in enumerate(items) if item[0] in GROUPS]
+    at = np.array([items[n][2:4] for n in ours], float).reshape(-1, 2) / 100
+    here = {n for n, yes in zip(ours, where(at[:, 0], at[:, 1]), strict=True) if yes}
+    for n, item in enumerate(items):
+        if n not in here:
             kept.append(item)
             continue
         name = item[1].rsplit("/", 1)[-1]
