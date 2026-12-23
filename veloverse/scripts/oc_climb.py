@@ -928,6 +928,10 @@ PLANT_SLUG_LOOK = {
             "coltsfoot",
             "lily_of_the_valley",
             "common_hemp_nettle",
+            # The Moor's clumps: black and red-brown beside the heath grass until listed here.
+            "crowberry",
+            "lingonberry",
+            "leafy_dandelions",
         )
     },
     # In flower: LEAF_LOOK turned the goldenrods' yellow pale.

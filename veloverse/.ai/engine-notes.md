@@ -244,6 +244,8 @@ Thin or fake-looking grass is a structural problem; tints and densities won't fi
   every leaf: shrubs and leaves go flat grey-white, though unlit they're green (`-game`, 22 Dec).
   `-RideExec="ShowFlag.Specular 0"` tells this from a material fault (show flags can't be set
   with `-dpcvars`).
+  Without it a small-leaf shrub can read near black: list it in `LEAF_LOOK`
+  (`PLANT_SLUG_LOOK`, `oc_climb.py`), as the Moor's crowberry and lingonberry are.
 - **Instances need the material's usage flag**, Nanite ones too: the editor hides a missing one, and
   in `-game` the fence drew the default material. `ue_lib.Instances` and `scripts/instance_flags.sh` (the whole
   level and grass, inside `vv`) fail on it. `KNOWN_UNFLAGGED` lists six materials that only warn:
