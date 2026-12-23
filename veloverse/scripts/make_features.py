@@ -20,6 +20,7 @@ It also draws features.png, the placements over the ground, to check by eye.
 """
 
 import base64
+import collections
 import io
 import json
 import math
@@ -8037,6 +8038,140 @@ def fab_foliage(out, g, bio, road, rng, taken=None):
     )
 
 
+SNOW_PASS_COVER = 140  # of 255 on the Snow layer: the ground reads as snow from here up
+
+
+def _snow_at(g, x, y):
+    """The painted Snow layer (0-255) at x, y. The biome weights miss the pass from Vael to
+    Frostholm: it is snow on the ground but mountain in Biomes.best."""
+    snow = np.memmap(f"{SRC}/Snow.r8", np.uint8, "r", shape=(g.n, g.n))
+    return _litter_at(snow, g, x, y)
+
+
+def snow_pass(out, g, bio, road, rng, taken):
+    """Ploughed banks, snow-capped rocks and frosted bushes on both sides of every road in painted
+    snow that roadside_dressing misses: it goes by biome, and it walks the default ride only,
+    which the pass is not on. Bare, that ground was one flat white shelf between the road and
+    the rock ("there's no ground beside the road", the user, 23 Dec)."""
+    out.group("PassBanks", cull=38000)
+    out.group("PassBushes", cull=25000)
+    with open(f"{SRC}/routes.json") as f:
+        routes = json.load(f)["routes"].values()
+    default = cKDTree(road.line[:, :2])
+    step = 5  # m of road (a point a metre)
+    spots = []  # (x, y, unit tangent x, y)
+    seen = np.empty((0, 2))  # routes share roads: each road once
+    for line in (np.array(v, float)[:, :2] for v in routes):
+        k = np.arange(30, len(line) - 30, step)
+        at = line[k]
+        missed = (bio.best(at[:, 0], at[:, 1]) != "snow") | (default.query(at)[0] > 3.0)
+        missed &= _snow_at(g, at[:, 0], at[:, 1]) >= SNOW_PASS_COVER
+        if len(seen):
+            missed &= cKDTree(seen).query(at)[0] > step
+        for i in k[missed]:
+            t = line[i + 3] - line[i - 3]
+            t /= np.hypot(*t) or 1.0
+            spots.append((*(float(v) for v in line[i]), float(t[0]), float(t[1])))
+        seen = np.vstack([seen, at[missed]])
+    stood = [
+        (r[2] / 100, r[3] / 100)
+        for r in out.items
+        if r[0] in ("Roadside", "Rocks", "FabBushes", "Deadfall")
+    ]
+    with open(f"{SRC}/trees.json") as f:
+        stood += [(r[1] / 100, r[2] / 100) for r in json.load(f)]
+    stood = cKDTree(np.array(stood, float).reshape(-1, 2))
+    grounds = np.array([t[:3] for t in taken], float).reshape(-1, 3)
+    grounds_tree = cKDTree(grounds[:, :2]) if len(grounds) else None
+    mine = []  # (x, y, radius) of what this pass has put down
+
+    def free(x, y, radius, clear):
+        if (
+            float(g.z(x, y)) < 1.5
+            or float(road.dist(x, y)) < clear
+            or road.in_roundabout(x, y, 18.0)
+            or float(road.rail_dist(x, y)) < radius + RAIL_CLEAR_PAD
+            or float(_snow_at(g, x, y)) < SNOW_PASS_COVER
+            or float(stood.query((x, y))[0]) < radius + 0.6
+        ):
+            return False
+        if grounds_tree is not None:
+            d, i = grounds_tree.query((x, y))
+            if d < grounds[i, 2] + radius:
+                return False
+        return all(math.hypot(x - a, y - b) > 0.75 * (radius + r) for a, b, r in mine[-80:])
+
+    bank = ms("mountain", "snow_embankment")
+    pile = ms("mountain", "rocky_snow_pile")
+    rocks_ = [f"{WINTER_ROCKS}/SM_Rock_{i}" for i in (11, 12, 18)]
+    bushes = [f"{WINTER_TREES}/SM_Bush_A_{i:02d}" for i in range(1, 6)]
+    count = collections.Counter()
+
+    def lying(x, y, yaw):
+        """(pitch, roll) that lay a mesh at `yaw` on the slope."""
+        c, s = math.cos(math.radians(yaw)), math.sin(math.radians(yaw))
+        along = float(g.z(x + c * 1.5, y + s * 1.5) - g.z(x - c * 1.5, y - s * 1.5)) / 3.0
+        across = float(g.z(x - s * 1.5, y + c * 1.5) - g.z(x + s * 1.5, y - c * 1.5)) / 3.0
+        return (
+            max(-24.0, min(24.0, math.degrees(math.atan(along)))),
+            max(-24.0, min(24.0, -math.degrees(math.atan(across)))),
+        )
+
+    for px, py, tx, ty in spots:
+        road_yaw = math.degrees(math.atan2(ty, tx))
+        for side in (-1.0, 1.0):
+            nx, ny = -ty * side, tx * side
+            # The plough's bank, broken by gaps. The scan is a slope with an open back: its foot
+            # faces the road, so the back is out of sight. Falling ground gets the pile, which is
+            # whole all round, and so does the odd spot elsewhere.
+            if rng.random() < 0.55:
+                sc = float(rng.uniform(0.8, 1.45))
+                off = float(rng.uniform(5.2, 6.6))
+                x, y = px + nx * off, py + ny * off
+                rise = float(g.z(x + nx * 3.0, y + ny * 3.0) - g.z(x, y))
+                yaw = road_yaw + (180.0 if side > 0 else 0.0) + float(rng.uniform(-9.0, 9.0))
+                mesh, sink = bank, 0.30
+                if rng.random() < 0.15 or rise < -0.6:
+                    mesh, sink, sc = pile, 0.5, 0.7 * sc
+                radius = 1.9 * sc
+                if free(x, y, radius, max(4.8, 3.0 + 1.2 * sc)):
+                    pitch, roll = lying(x, y, yaw)
+                    z = float(g.z(x, y)) - sink * sc
+                    out.add("PassBanks", mesh, x, y, z, yaw, sc, pitch, roll)
+                    mine.append((x, y, radius))
+                    count["banks"] += 1
+            # Snow-capped rocks, most of them small, thinning out up the slope.
+            if rng.random() < 0.42:
+                mesh = rocks_[int(rng.integers(3))]
+                small = mesh.endswith("18")
+                sc = float(rng.uniform(1.0, 2.4) if small else rng.uniform(0.35, 0.95))
+                radius = (0.55 if small else WINTER_BOULDER_RADIUS[mesh]) * sc
+                off = 6.0 + 13.0 * float(rng.random()) ** 1.5
+                x, y = px + nx * off, py + ny * off
+                yaw = float(rng.uniform(0, 360))
+                pitch, roll = (float(v) for v in rng.uniform(-6, 6, 2))
+                if free(x, y, radius, max(4.8, 2.8 + radius)):
+                    z = float(g.z(x, y)) - 0.25 * sc
+                    z = seated_boulder_z(g, x, y, z, radius, yaw, pitch, roll)
+                    if z is not None:
+                        out.add("PassBanks", mesh, x, y, z, yaw, sc, pitch, roll)
+                        mine.append((x, y, radius))
+                        count["rocks"] += 1
+            # Frosted bushes, in twos and threes.
+            if rng.random() < 0.30:
+                off = float(rng.uniform(6.0, 17.0))
+                cx, cy = px + nx * off, py + ny * off
+                for _ in range(int(rng.integers(1, 4))):
+                    x, y = (float(v) for v in (cx, cy, *rng.normal(0.0, 1.5, 2)))
+                    mesh = bushes[int(rng.integers(5))]
+                    sc, yaw = float(rng.uniform(0.6, 1.2)), float(rng.uniform(0, 360))
+                    if float(g.at(g.slope, x, y)) < 0.75 and free(x, y, 0.8 * sc, 5.2):
+                        out.add("PassBushes", mesh, x, y, float(g.z(x, y)) - 0.04, yaw, sc)
+                        mine.append((x, y, 0.8 * sc))
+                        count["bushes"] += 1
+    print(f"snow_pass: {dict(count)} along {len(spots) * step} m", flush=True)
+
+
 # Every file a full build reads besides the city kits (CITY_KITS) and the guardrail scan. Without
 # one, the build used to carry on with items missing or misplaced (no graph.json: 101,000 fewer
 # items and rails up to 8.7 m off).
@@ -8178,6 +8313,7 @@ def main(allow_guardrail_fallback=False):
     undergrowth(out, g, road, np.random.default_rng(SEED + 26), taken)
     tree_feet(out, g, road, np.random.default_rng(SEED + 20))
     fab_foliage(out, g, bio, road, np.random.default_rng(SEED + 25), taken)
+    snow_pass(out, g, bio, road, np.random.default_rng([SEED, 33]), taken)
     birch_view(out, g, road)
     moor_hill(out, g, road)
     out.items, _counts = seat_moor(out.items, g, bio)
