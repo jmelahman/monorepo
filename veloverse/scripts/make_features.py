@@ -3132,7 +3132,11 @@ def harbour(out, g, bio, road, rng, taken):
     light = lighthouse_spot(g, road, hx, hy)
     if light:
         x, y, yaw = light
-        out.add("Harbour", "lighthouse", x, y, float(g.z(x, y)) - 0.5, yaw, mark=(255, 60, 60))
+        # Its foundations reach 2 m down: they go into the sea or the lowest ground under the
+        # tower, or they hang in the air where the islet falls away.
+        low = min(float(g.z(x + dx, y + dy)) for dx in (-4.5, 4.5) for dy in (-4.5, 4.5))
+        z = min(float(g.z(x, y)) - 0.5, max(low, 0.0) + 1.8)
+        out.add("Harbour", "lighthouse", x, y, z, yaw, mark=(255, 60, 60))
         light = (x, y)
     if piers:  # over the quay, out across the boats to the lighthouse
         x, y, *_ = piers[0]
