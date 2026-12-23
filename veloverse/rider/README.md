@@ -510,9 +510,15 @@ to charcoal for older exports.
 
 - **Channels sum to 1** on the body, and edges are antialiased, so a region's colour is a
   plain weighted sum: `colour = Σ channel × its colour parameter`.
-- **`T_Body_Shade`** is greyscale: the baked colour's brightness over its region's flat
-  colour, with 0.5 meaning no change. It carries the skin's mottling, the darker hems and the
-  tan line. Multiply the tinted colour by `T_Body_Shade / 0.5`.
+- **`T_Body_Shade`** is the baked colour's brightness over its region's flat colour, with 0.5
+  meaning no change. It carries the skin's mottling, the darker hems and the tan line. Multiply
+  the tinted colour by `T_Body_Shade / 0.5`.
+- **Bare hands:** in `T_Body_Shade` and `T_Body_Roughness`, red is painted with the gloves and
+  green without them; `T_Body_NormalBare` is `T_Body_Normal` without them. `M_RiderTint`'s `Bare`
+  parameter picks the second set, and RidePawn sets it when the kit's gloves are off.
+- **Sleeve hem:** `cut_sleeve_hem` cuts a loop of edges round each sleeve's end, so no face is
+  part sleeve and part skin, and the slots and masks meet on that loop. It also takes out the
+  drape's slip there, which would bend the edge.
 - **Defaults:** `stats.json` lists each channel's linear colour under `masks`. With those as
   the parameters, the tinted material closely matches `T_*_BaseColor`.
 - **In Unreal:** import the other masks with sRGB off (compression "Masks"). Make one material per

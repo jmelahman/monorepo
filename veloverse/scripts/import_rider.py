@@ -44,6 +44,7 @@ SUFFIX = {
     "M": "Mask",
     "M2": "Mask2",
     "S": "Shade",
+    "NB": "NormalBare",
 }
 LINEAR = ("R", "M", "M2", "S")  # data, not colour: sRGB off, compressed as masks
 # The shorts' matte stretch fabric (the user, 21 Dec: "the pants are really shiny"). Black
@@ -92,7 +93,7 @@ def texture(stem, kind):
     tex = unreal.load_asset(f"{FOLDER}/{name}")
     if not isinstance(tex, unreal.Texture):
         raise RuntimeError(f"could not import {task.filename}")
-    normal = kind == "N"
+    normal = kind in ("N", "NB")
     tex.set_editor_property("srgb", kind == "D")
     if kind == "M2":
         # M2 packs 4 linear mask channels (R=socks, G=hair, B=skin, A=gloves C7); TC_MASKS uses
@@ -144,7 +145,7 @@ def patch_stage():
 def import_stage():
     # Check the complete Kit export before deleting the shared, working rider.
     kit_defaults()
-    required = ["rider.fbx", "T_Body_Mask2.png", "T_Body_Shade.png"]
+    required = ["rider.fbx", "T_Body_Mask2.png", "T_Body_Shade.png", "T_Body_NormalBare.png"]
     required.extend(f"T_{stem}_{SUFFIX[kind]}.png" for stem in STEMS for kind in ("D", "N", "M"))
     for name in required:
         if not os.path.isfile(f"{SRC}/{name}") or not os.path.getsize(f"{SRC}/{name}"):
@@ -154,7 +155,7 @@ def import_stage():
     for stem in STEMS:
         texture(stem, "D")
         texture(stem, "N")
-        for kind in ("R", "M", "M2", "S"):
+        for kind in ("R", "M", "M2", "S", "NB"):
             if os.path.isfile(f"{SRC}/T_{stem}_{SUFFIX[kind]}.png"):
                 texture(stem, kind)
     task = unreal.AssetImportTask()
@@ -206,7 +207,9 @@ def tint_master(rough_map, mask_map):
     recolour the skin, hair, kit, helmet and shoes (the profile's kit) with a dynamic instance and
     no new textures. Colour = (M1.rgb, M2.rgba) . (C1..C7), times a shade that keeps the baked
     detail: the body's T_Body_Shade / 0.5 (UseShade 1), or else the baked colour's luminance over
-    that of the same sum with the export's own colours (D1..D7), which the base colour holds."""
+    that of the same sum with the export's own colours (D1..D7), which the base colour holds.
+    Bare 1 (RidePawn, a rider with no gloves on) takes the mitts' knit, seams and cuff off the
+    hands: the shade and roughness maps' green channels and the NB normal map leave them out."""
     g = lib.Graph("M_RiderTint", FOLDER)
 
     def sampler(name, default, kind=unreal.MaterialSamplerType.SAMPLERTYPE_MASKS):
@@ -221,6 +224,11 @@ def tint_master(rough_map, mask_map):
     d.set_editor_property("texture", unreal.load_asset("/Engine/EngineResources/DefaultTexture"))
     n = sampler(
         "N",
+        unreal.load_asset("/Engine/EngineMaterials/DefaultNormal"),
+        unreal.MaterialSamplerType.SAMPLERTYPE_NORMAL,
+    )
+    bare_normal = sampler(
+        "NB",
         unreal.load_asset("/Engine/EngineMaterials/DefaultNormal"),
         unreal.MaterialSamplerType.SAMPLERTYPE_NORMAL,
     )
@@ -255,17 +263,20 @@ def tint_master(rough_map, mask_map):
         ),
     )
     ratio = g.op(unreal.MaterialExpressionMin, ratio, g.const(3.0))
-    shade = g.lerp(ratio, g.mul(g.mask(shade_map, "r"), 2.0), g.param("UseShade", 0.0))
+    bare = g.param("Bare", 0.0)
+    painted = g.lerp(g.mask(shade_map, "r"), g.mask(shade_map, "g"), bare)
+    shade = g.lerp(ratio, g.mul(painted, 2.0), g.param("UseShade", 0.0))
+    normal = g.lerp(g.mask(n, "rgb"), g.mask(bare_normal, "rgb"), bare)
     rough = g.param("Rough", 0.5)
     if rough_map is not None:
         r = sampler("R", rough_map)
-        rough = g.lerp(rough, g.mask(r, "r"), g.param("RMix", 0.0))
+        rough = g.lerp(rough, g.lerp(g.mask(r, "r"), g.mask(r, "g"), bare), g.param("RMix", 0.0))
     # The shorts are the body's M1 blue; ShortsMatte is 0 on the helmet and shoes, whose blue
     # is their vents and cleat.
     shorts = g.mul(g.mask(m1, "b"), g.param("ShortsMatte", 0.0))
     rough = g.lerp(rough, g.const(SHORTS_ROUGH), shorts)
     specular = g.lerp(g.const(0.5), g.const(SHORTS_SPECULAR), shorts)
-    g.output(g.mul(colour, shade), g.mask(n, "rgb"), rough, specular=specular)
+    g.output(g.mul(colour, shade), normal, rough, specular=specular)
     g.material.set_editor_property("used_with_skeletal_mesh", True)
     return g.finish()
 
@@ -316,6 +327,9 @@ def assign_stage():
                 scalars["ShortsMatte"] = 1.0
             m2 = unreal.load_asset(f"{FOLDER}/T_Rider_{stem}_M2")
             shade = unreal.load_asset(f"{FOLDER}/T_Rider_{stem}_S")
+            bare = unreal.load_asset(f"{FOLDER}/T_Rider_{stem}_NB")
+            if isinstance(bare, unreal.Texture):
+                textures["NB"] = bare
             if isinstance(m2, unreal.Texture):
                 textures["M2"] = m2
                 scalars["UseM2"] = 1.0

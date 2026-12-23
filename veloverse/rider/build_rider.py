@@ -2842,7 +2842,10 @@ SOCK_TOP = 0.62  # of the calf, knee to ankle
 # front (m per m forward), so the throat is bare
 COLLAR = 0.005
 COLLAR_FALL = 0.8
-LABEL_SS = 2  # the kit's regions are sampled this many times per texel each way: clean edges
+# m either side of the sleeve's end over which the drape's slip along the arm is taken out
+HEM_STRAIGHT = (0.08, 0.02)
+HEM_SNAP = 0.0004  # m, a vertex this near the sleeve's end counts as on it
+LABEL_SS = 4  # the kit's regions are sampled this many times per texel each way: clean edges
 # The mask textures' channels (R, G, B), for tinting the kit, skin and hair in the engine. Each
 # colour here is the one painted into the base colour texture.
 GLOVE = (0.018, 0.020, 0.024)
@@ -3104,6 +3107,62 @@ def arm_relief(p, rig):
     return h, np.clip(gloss, 0.0, 1.0)
 
 
+def cut_sleeve_hem(rider):
+    """Cut a loop of edges along each sleeve's end, so that every face is wholly sleeve or wholly
+    skin. The hem used to cross the faces: the game's skin and kit slots then met in a saw-tooth,
+    and the skin slot, which colours bare wrists, took bites out of the hem. The UVs, weights and
+    undraped positions stay as they were; the surface only slides along the arm (straighten_hem)."""
+    me = rider.mesh.data
+    bmap = BodyMap(rider)
+    above = (bmap.t_along(bmap.co, "upperarm") - bmap.sleeve_end) * bmap.upperarm_len
+    above[np.abs(above) < HEM_SNAP] = 0.0  # near enough: don't leave slivers
+    above = np.where((bmap.arm > 0.5) & group_mask(rider.mesh, "body"), above, np.nan)
+    bm = bmesh.new()
+    bm.from_mesh(me)
+    bm.verts.ensure_lookup_table()
+    on = {bm.verts[i] for i in np.flatnonzero(above == 0.0)}
+    crossing = [
+        (e, above[e.verts[0].index], above[e.verts[1].index])
+        for e in bm.edges
+        if above[e.verts[0].index] * above[e.verts[1].index] < 0.0
+    ]
+    for e, a, b in crossing:
+        on.add(bmesh.utils.edge_split(e, e.verts[0], float(a / (a - b)))[1])
+    bmesh.ops.connect_verts(bm, verts=list(on))
+    bmesh.ops.triangulate(bm, faces=bm.faces[:])
+    bm.to_mesh(me)
+    bm.free()
+    log(f"sleeve hem: {len(crossing)} edges cut, slid {1e3 * straighten_hem(rider):.1f} mm at most")
+
+
+def straighten_hem(rider):
+    """Take the drape's slip along the arm out of the cloth by each sleeve's end. The hem is cut and
+    painted where the arm was before the drape, which slid it to and fro by millimetres: a wavy
+    edge. Returns the furthest a vertex moved, m."""
+    bmap = BodyMap(rider)  # its positions are the undraped ones
+    co = mesh_co(rider.mesh, world=False)
+    above = (bmap.sleeve_end - bmap.t_along(bmap.co, "upperarm")) * bmap.upperarm_len
+    on_arm = (bmap.arm > 0.5) & group_mask(rider.mesh, "body")
+    up, down = HEM_STRAIGHT
+    weight = 1 - np.where(above > 0, smoothstep(0.4 * up, up, above), smoothstep(0, down, -above))
+    most = 0.0
+    for s, side in SIDES:
+        h, t = bmap.bones[f"upperarm_{s}"]
+        axis = (t - h) / np.linalg.norm(t - h)
+        near = on_arm & (np.sign(bmap.co[:, 1]) == side) & (weight > 0)
+        slip = (co[near] - bmap.co[near]) @ axis
+        # a hem may sit askew, so its best plane stays
+        flat = np.column_stack([bmap.co[near] - h, np.ones(near.sum())])
+        w = weight[near]
+        plane = flat @ np.linalg.lstsq(flat * w[:, None], slip * w, rcond=None)[0]
+        move = w * (plane - slip)
+        co[near] += move[:, None] * axis
+        most = max(most, float(np.abs(move).max()))
+    rider.mesh.data.vertices.foreach_set("co", co.astype(np.float32).ravel())
+    rider.mesh.data.update()
+    return most
+
+
 def paint_body(rider, out, size, tan_t):
     """The body's colour, normal and roughness textures. tan_t: where along the forearm (0
     elbow, 1 wrist) the cockpit view's frame first cuts it, for the tan line."""
@@ -3115,6 +3174,7 @@ def paint_body(rider, out, size, tan_t):
     bmesh.ops.triangulate(bm, faces=bm.faces[:])
     bm.to_mesh(me)
     bm.free()
+    cut_sleeve_hem(rider)
     bmap = BodyMap(rider)
     vi, uv, _ = tri_arrays(me)
     body = group_mask(rider.mesh, "body")
@@ -3275,11 +3335,15 @@ def paint_body(rider, out, size, tan_t):
     glove, cuff, piping = tailoring().glove_fields(pimg, skin, rider.rig)
     mesh = np.sin(820 * (x_img + y_img)) * np.sin(820 * (z_img - y_img))
     glove_colour = (glove - cuff)[..., None] * np.array(GLOVE) + cuff[..., None] * np.array(ACCENT)
+    bare = shade_of(base, flat, cov)
     flat = flat * (1 - glove[..., None]) + glove_colour
     base = (
         base * (1 - glove[..., None]) + glove_colour * (1 + 0.08 * mesh - 0.26 * piping)[..., None]
     )
-    save_shade(os.path.join(out, "T_Body_Shade.png"), base, flat, cov)
+    # Red is the shade as painted. Green is the same body without its gloves: bare hands took on
+    # the mitts' mesh, seams and cuff as a step at the wrist.
+    shades = np.stack([shade_of(base, flat, cov), bare, bare], -1)
+    save_png(os.path.join(out, "T_Body_Shade.png"), dilate(shades, cov, 8), "Non-Color")
     base = dilate(base, cov, 8)
     channel = {
         "jersey": JERSEY_L,
@@ -3319,19 +3383,22 @@ def paint_body(rider, out, size, tan_t):
     relief[cov], gloss[cov] = arm_relief(p, rider.rig)
     relief *= skin
     gloss *= skin
-    h += 0.82 * folds - 0.48 * (raglan + binding) + glove * (0.28 + 0.08 * mesh) - 0.42 * piping
+    h += 0.82 * folds - 0.48 * (raglan + binding)
     h = h + 0.6 * blur(relief, 1)  # light: the geometry and lighting carry the forms
-    nrm = normal_from_height(h, 1.0)
-    nrm[~cov] = (0.5, 0.5, 1.0)
-    nrm = dilate(nrm, cov, 8)
+    gloved = h + glove * (0.28 + 0.08 * mesh) - 0.42 * piping
+    for name, height in (("Normal", gloved), ("NormalBare", h)):
+        nrm = normal_from_height(height, 1.0)
+        nrm[~cov] = (0.5, 0.5, 1.0)
+        save_png(os.path.join(out, f"T_Body_{name}.png"), dilate(nrm, cov, 8), "Non-Color")
     # roughness: the kit's knit, and skin a little oilier over the knuckles, veins and tendons
     rough = np.full((size, size), MATERIALS["M_Kit"][1], np.float32)
     rough[skin] = MATERIALS["M_Skin"][1] + 0.04 * lo[skin] / 6 - 0.10 * blur(gloss, 2)[skin]
-    rough += glove * 0.16 - 0.05 * folds
+    rough -= 0.05 * folds
     rough[kit] += 0.03 * knit[kit] - 0.015
-    rough = dilate(np.repeat(np.clip(rough, 0.3, 1.0)[..., None], 3, -1), cov, 8)
+    # as the shade: red with the gloves, green without
+    rough = np.clip(np.stack([rough + glove * 0.16, rough, rough], -1), 0.3, 1.0)
+    rough = dilate(rough, cov, 8)
     save_png(os.path.join(out, "T_Body_BaseColor.png"), to_srgb(base), "sRGB")
-    save_png(os.path.join(out, "T_Body_Normal.png"), nrm, "Non-Color")
     save_png(os.path.join(out, "T_Body_Roughness.png"), rough, "Non-Color")
     return bmap
 
@@ -3347,13 +3414,13 @@ def save_mask(path, channels, cov):
         save_png(path, data, "Non-Color")
 
 
-def save_shade(path, base, flat, cov):
+def shade_of(base, flat, cov):
     """The painted colour's brightness over its region's flat colour, SHADE_NEUTRAL where they
     match: the mottling, hems and tan line, to lay over a colour tinted through the masks."""
     lum = np.array((0.2126, 0.7152, 0.0722), np.float32)
     shade = np.full(cov.shape, SHADE_NEUTRAL, np.float32)
     shade[cov] = SHADE_NEUTRAL * (base[cov] @ lum) / np.maximum(flat[cov] @ lum, 1e-6)
-    save_png(path, dilate(np.repeat(np.clip(shade, 0, 1)[..., None], 3, -1), cov, 8), "Non-Color")
+    return np.clip(shade, 0, 1)
 
 
 def paint_helmet(helmet, C, out, size):
@@ -3530,6 +3597,9 @@ def assign_body_materials(rider, bmap, mats):
         me.materials.append(mats[n])
     lab = bmap.vertex_labels()
     kit = np.isin(lab, KIT_LABELS)
+    # a face on an arm is on one side of the sleeve's cut or the other, whatever its corners say
+    t_up = bmap.t_along(bmap.co, "upperarm")
+    on_arm = bmap.arm > 0.5
     eye = group_mask(rider.mesh, "helper-l-eye") | group_mask(rider.mesh, "helper-r-eye")
     lash = np.zeros(len(me.vertices), bool)
     for s in ("l", "r"):
@@ -3542,6 +3612,8 @@ def assign_body_materials(rider, bmap, mats):
             idx[p.index] = 2
         elif all(lash[v]):
             idx[p.index] = 3
+        elif on_arm[v].all():
+            idx[p.index] = int(t_up[v].mean() < bmap.sleeve_end)
         elif kit[v].mean() >= 0.5:
             idx[p.index] = 1
     me.polygons.foreach_set("material_index", idx)
