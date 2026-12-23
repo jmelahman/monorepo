@@ -1,10 +1,13 @@
 #include "RideGameMode.h"
 
+#include "Algo/AnyOf.h"
 #include "Components/HierarchicalInstancedStaticMeshComponent.h"
 #include "Engine/StaticMesh.h"
 #include "EngineUtils.h"
+#include "GrassReach.h"
 #include "LandscapeGrassType.h"
 #include "Materials/Material.h"
+#include "Materials/MaterialInstanceDynamic.h"
 #include "RideHUD.h"
 #include "RidePawn.h"
 #include "RidePlayerController.h"
@@ -18,10 +21,12 @@ ARideGameMode::ARideGameMode()
 
 static void StillGrassShadows();
 static void TrimFadedGrass();
+static void ThickenNearGrass();
 
 void ARideGameMode::StartPlay()
 {
 	TrimFadedGrass();
+	ThickenNearGrass();
 	StillGrassShadows();
 	ThinScatterWithQuality(GetWorld());
 	LevelAdded = FWorldDelegates::LevelAddedToWorld.AddUObject(this, &ARideGameMode::OnLevelAdded);
@@ -152,6 +157,71 @@ static void TrimFadedGrass()
 	}
 }
 
+// The turf beside the lane read as patchy from the bike, though not farther off, where the low angle
+// closes its gaps. Each turf layer's blades grow again as extra clumps that shrink away a short way
+// from the camera, on a copy of their material with its own "Fade end", so the distance keeps its
+// density. The extras follow the layer's paint: rock, sand, snow and the woods' litter stay bare.
+// -RideNearGrass=<share> sets the extra clumps per clump there already (0: none, for A/B runs) and
+// -RideNearGrassReach=<m> where the last of them has gone, at the standard grass reach.
+static void ThickenNearGrass()
+{
+	static const TCHAR* const Turf[] = {TEXT("GT_world_Grass"), TEXT("GT_world_Dirt"), TEXT("GT_world_Forest"), TEXT("GT_world_Heath")};
+	static const FName FadeEnd(TEXT("Fade end"));
+	float Share = 1.5f, Metres = 25.f;
+	FParse::Value(FCommandLine::Get(), TEXT("RideNearGrass="), Share);
+	FParse::Value(FCommandLine::Get(), TEXT("RideNearGrassReach="), Metres);
+	if (Share <= 0.f || Metres <= 0.f)
+	{
+		return;
+	}
+	// Grass types measure at a reach of 1; the standard setting draws them farther.
+	const float End = Metres * 100.f / Veloverse::GrassReach(100.f, 1.f).Fade;
+	for (TObjectIterator<ULandscapeGrassType> It; It; ++It)
+	{
+		const FString Name = It->GetName();
+		if (!Algo::AnyOf(Turf, [&Name](const TCHAR* Each) { return Name == Each; }))
+		{
+			continue;
+		}
+		TArray<FGrassVariety> Extra;
+		TMap<UMaterialInterface*, UMaterialInstanceDynamic*> Copies;
+		bool bDone = false; // the types stay loaded from one ride to the next
+		for (const FGrassVariety& Variety : It->GrassVarieties)
+		{
+			if (Variety.OverrideMaterials.Num() > 0 && Cast<UMaterialInstanceDynamic>(Variety.OverrideMaterials[0]))
+			{
+				bDone = true;
+				break;
+			}
+			if (!Variety.GrassMesh || !Variety.GrassMesh->GetPathName().Contains(TEXT("/Blades/")) || Variety.EndCullDistance.Default <= End)
+			{
+				continue;
+			}
+			FGrassVariety& Near = Extra.Add_GetRef(Variety);
+			Near.OverrideMaterials.Reset();
+			for (int32 Slot = 0; Slot < Variety.GrassMesh->GetStaticMaterials().Num(); ++Slot)
+			{
+				UMaterialInterface* Base = Variety.OverrideMaterials.IsValidIndex(Slot) && Variety.OverrideMaterials[Slot] ? Variety.OverrideMaterials[Slot].Get() : Variety.GrassMesh->GetMaterial(Slot);
+				UMaterialInstanceDynamic*& Copy = Copies.FindOrAdd(Base);
+				if (!Copy && Base)
+				{
+					Copy = UMaterialInstanceDynamic::Create(Base, *It);
+					Copy->SetScalarParameterValue(FadeEnd, End);
+				}
+				Near.OverrideMaterials.Add(Copy);
+			}
+			Near.GrassDensity.Default *= Share;
+			Near.EndCullDistance.Default = FMath::CeilToInt32(End);
+			Near.StartCullDistance.Default = Near.EndCullDistance.Default;
+		}
+		if (!bDone && Extra.Num() > 0)
+		{
+			It->GrassVarieties.Append(Extra);
+			UE_LOG(LogTemp, Display, TEXT("RIDE near grass: %s has %d more blade varieties, %.1f times as dense, gone by %.0f m"), *Name, Extra.Num(), Share, Metres);
+		}
+	}
+}
+
 // The landscape grows its grass types' plants itself, as the ride goes: mark the types, which are
 // loaded with the landscape's material, and each new batch of plants takes it from them.
 static void StillGrassShadows()
@@ -247,6 +317,7 @@ void ARideGameMode::OnLevelAdded(ULevel* Level, UWorld* World)
 		return;
 	}
 	TrimFadedGrass();
+	ThickenNearGrass();
 	StillGrassShadows();
 	// Streamed cells arrive by the hundred: log the running total now and then, not each cell.
 	static FScatterCount Total;
