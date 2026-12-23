@@ -8042,6 +8042,15 @@ WINTER_SNOW = 20  # of 255 on the Snow layer: only winter plants from here up (m
 SNOW_PASS_COVER = 140  # of 255 on the Snow layer: the ground reads as snow from here up
 
 
+WINTER_REACH = 3  # samples around a plant that count as its ground (make_world_level's)
+
+
+def _snow_near(g):
+    """The most painted Snow (0-255) within WINTER_REACH samples of each."""
+    snow = np.memmap(f"{SRC}/Snow.r8", np.uint8, "r", shape=(g.n, g.n))
+    return ndimage.maximum_filter(np.asarray(snow), 2 * WINTER_REACH + 1)
+
+
 def _snow_at(g, x, y):
     """The painted Snow layer (0-255) at x, y. The biome weights miss the pass from Vael to
     Frostholm: it is snow on the ground but mountain in Biomes.best."""
@@ -8054,11 +8063,12 @@ WINTER_ONLY_GROUPS = ("Undergrowth", "Roadside", "Rocks", "Cliffs", "Deadfall") 
 
 
 def winter_only(items, g):
-    """`items` without summer green on painted snow: ferns and mossy walls, logs and stumps go,
-    and a mossy boulder becomes a snow-capped one of its size. Runs over the finished list, so
-    nothing else moves."""
+    """`items` without summer green on or beside painted snow: ferns and mossy walls, logs and
+    stumps go, and a mossy boulder becomes a snow-capped one of its size. Runs over the finished
+    list, so nothing else moves."""
     out, count = [], collections.Counter()
     boulder = f"{WINTER_ROCKS}/SM_Rock_12"
+    snow = _snow_near(g)
     for r in items:
         name = r[1].rsplit("/", 1)[-1]
         green = r[0] in WINTER_ONLY_GROUPS and (
@@ -8068,7 +8078,7 @@ def winter_only(items, g):
             or name in MOSSY_BOULDER_RADIUS
         )
         x, y = r[2] / 100, r[3] / 100
-        if not green or _snow_at(g, x, y) < WINTER_SNOW:
+        if not green or _litter_at(snow, g, x, y) < WINTER_SNOW:
             out.append(r)
             continue
         if name not in MOSSY_BOULDER_RADIUS:
@@ -8101,20 +8111,26 @@ def snow_pass(out, g, bio, road, rng, taken):
         routes = json.load(f)["routes"].values()
     default = cKDTree(road.line[:, :2])
     step = 5  # m of road (a point a metre)
-    spots = []  # (x, y, unit tangent x, y)
-    seen = np.empty((0, 2))  # routes share roads: each road once
-    for line in (np.array(v, float)[:, :2] for v in routes):
-        k = np.arange(30, len(line) - 30, step)
-        at = line[k]
-        missed = (bio.best(at[:, 0], at[:, 1]) != "snow") | (default.query(at)[0] > 3.0)
-        missed &= _snow_at(g, at[:, 0], at[:, 1]) >= SNOW_PASS_COVER
-        if len(seen):
-            missed &= cKDTree(seen).query(at)[0] > step
-        for i in k[missed]:
-            t = line[i + 3] - line[i - 3]
-            t /= np.hypot(*t) or 1.0
-            spots.append((*(float(v) for v in line[i]), float(t[0]), float(t[1])))
-        seen = np.vstack([seen, at[missed]])
+    near = _snow_near(g)
+    spots = []  # (x, y, unit tangent x, y, patchy)
+    # Patchy: snow beside the road but little on it (the pass's dip). Rocks and bushes, no banks.
+    for patchy in (False, True):
+        seen = np.empty((0, 2))  # routes share roads: each road once
+        for line in (np.array(v, float)[:, :2] for v in routes):
+            k = np.arange(30, len(line) - 30, step)
+            at = line[k]
+            missed = (bio.best(at[:, 0], at[:, 1]) != "snow") | (default.query(at)[0] > 3.0)
+            snowy = _snow_at(g, at[:, 0], at[:, 1]) >= SNOW_PASS_COVER
+            if patchy:
+                snowy = ~snowy & (_litter_at(near, g, at[:, 0], at[:, 1]) >= WINTER_SNOW)
+            missed &= snowy
+            if len(seen):
+                missed &= cKDTree(seen).query(at)[0] > step
+            for i in k[missed]:
+                t = line[i + 3] - line[i - 3]
+                t /= np.hypot(*t) or 1.0
+                spots.append((*(float(v) for v in line[i]), float(t[0]), float(t[1]), patchy))
+            seen = np.vstack([seen, at[missed]])
     stood = [
         (r[2] / 100, r[3] / 100)
         for r in out.items
@@ -8127,13 +8143,14 @@ def snow_pass(out, g, bio, road, rng, taken):
     grounds_tree = cKDTree(grounds[:, :2]) if len(grounds) else None
     mine = []  # (x, y, radius) of what this pass has put down
 
-    def free(x, y, radius, clear):
+    def free(x, y, radius, clear, patchy=False):
+        snow = _litter_at(near, g, x, y) if patchy else _snow_at(g, x, y)
         if (
             float(g.z(x, y)) < 1.5
             or float(road.dist(x, y)) < clear
             or road.in_roundabout(x, y, 18.0)
             or float(road.rail_dist(x, y)) < radius + RAIL_CLEAR_PAD
-            or float(_snow_at(g, x, y)) < SNOW_PASS_COVER
+            or float(snow) < (WINTER_SNOW if patchy else SNOW_PASS_COVER)
             or float(stood.query((x, y))[0]) < radius + 0.6
         ):
             return False
@@ -8159,14 +8176,14 @@ def snow_pass(out, g, bio, road, rng, taken):
             max(-24.0, min(24.0, -math.degrees(math.atan(across)))),
         )
 
-    for px, py, tx, ty in spots:
+    for px, py, tx, ty, patchy in spots:
         road_yaw = math.degrees(math.atan2(ty, tx))
         for side in (-1.0, 1.0):
             nx, ny = -ty * side, tx * side
             # The plough's bank, broken by gaps. The scan is a slope with an open back: its foot
             # faces the road, so the back is out of sight. Falling ground gets the pile, which is
             # whole all round, and so does the odd spot elsewhere.
-            if rng.random() < 0.55:
+            if not patchy and rng.random() < 0.55:
                 sc = float(rng.uniform(0.8, 1.45))
                 off = float(rng.uniform(5.2, 6.6))
                 x, y = px + nx * off, py + ny * off
@@ -8192,7 +8209,7 @@ def snow_pass(out, g, bio, road, rng, taken):
                 x, y = px + nx * off, py + ny * off
                 yaw = float(rng.uniform(0, 360))
                 pitch, roll = (float(v) for v in rng.uniform(-6, 6, 2))
-                if free(x, y, radius, max(4.8, 2.8 + radius)):
+                if free(x, y, radius, max(4.8, 2.8 + radius), patchy):
                     z = float(g.z(x, y)) - 0.25 * sc
                     z = seated_boulder_z(g, x, y, z, radius, yaw, pitch, roll)
                     if z is not None:
@@ -8209,7 +8226,7 @@ def snow_pass(out, g, bio, road, rng, taken):
                     )
                     mesh = bushes[int(rng.integers(5))]
                     sc, yaw = float(rng.uniform(0.6, 1.2)), float(rng.uniform(0, 360))
-                    if float(g.at(g.slope, x, y)) < 0.75 and free(x, y, 0.8 * sc, 5.2):
+                    if float(g.at(g.slope, x, y)) < 0.75 and free(x, y, 0.8 * sc, 5.2, patchy):
                         out.add("PassBushes", mesh, x, y, float(g.z(x, y)) - 0.04, yaw, sc)
                         mine.append((x, y, 0.8 * sc))
                         count["bushes"] += 1

@@ -871,14 +871,22 @@ def trees_band(rng, x, y, h, slope, d, forest, snow_w, whole):
 # Of 255 on the Snow layer: from here up only winter plants grow. The same share stops the grass
 # (oc_climb.SNOW_GRASS_END) and the ferns and moss (make_features.winter_only).
 WINTER_SNOW = 20
+# Samples (7 m each) around a plant that count as its ground: a green tree one sample off the snow
+# still stood against it on the pass.
+WINTER_REACH = 3
+
+
+def snow_nearby(snow):
+    """The most painted snow within WINTER_REACH samples of each."""
+    return ndimage.maximum_filter(np.asarray(snow), 2 * WINTER_REACH + 1)
 
 
 def winter_trees(stems, snow, dist):
     """`stems` ([kind, x, y, z, yaw, scale], cm) with the winter kind of each tree that stands on
-    painted snow (`snow`, the Snow layer). The bands choose by Frostholm's own share, which
-    is still low where the ground is already white: a lime green maple stood on the pass's snow
-    at 2.95 km (the user, 23 Dec). Runs after every draw, so no other tree moves. `dist` (m to the
-    road) drops the conifers whose low boughs would hang into the lane."""
+    or beside painted snow (`snow`, from snow_nearby). The bands choose by Frostholm's own share,
+    which is still low where the ground is already white: a lime green maple stood on the pass's
+    snow at 2.95 km (the user, 23 Dec). Runs after every draw, so no other tree moves. `dist` (m to
+    the road) drops the conifers whose low boughs would hang into the lane."""
     out = []
     for stem in stems:
         kind, x, y, _z, _yaw, size = stem
@@ -989,7 +997,7 @@ def paint_and_trees(plan, h, dist, cut, paved):
         stems += unpaved(trees_band(near_rng, *band))
         far += unpaved(far_trees_band(far_rng, *band))
         print(f"band {r0 // BAND + 1}/{math.ceil(RES / BAND)}: {len(stems)} trees", flush=True)
-    snow = np.memmap(f"{OUT}/Snow.r8", np.uint8, "r", shape=(RES, RES))
+    snow = snow_nearby(np.memmap(f"{OUT}/Snow.r8", np.uint8, "r", shape=(RES, RES)))
     stems, far = winter_trees(stems, snow, dist), winter_trees(far, snow, dist)
     if len(far) > FAR_MAX:
         far = [far[i] for i in sorted(rng.choice(len(far), FAR_MAX, replace=False))]

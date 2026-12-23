@@ -555,6 +555,12 @@ MOOR_WEST, MOOR_NORTH, MOOR_SOUTH = (300000, 60000), (-640000, 40000), (-20000, 
 MOOR_LOW = (3000, 3000)
 MOOR_ROCK_HEATH = 0.85
 
+# The dip in Frostholm's pass (2.0-2.8 km of the Snow Loop), as (start cm, soft edge cm) along +x,
+# -x, +y and -y. The lane's own row of samples is Grass with no snow there, between brown litter
+# and snow, so a strip of summer lawn ran beside the winter road (23 Dec).
+PASS_WEST, PASS_EAST = (-203000, 4000), (125000, 4000)
+PASS_NORTH, PASS_SOUTH = (-408000, 4000), (381000, 4000)
+
 OUTCROP_LAYERS = ("Rock", "Rock mix", "Heath", "Heath mix")  # what Ground.outcrop is made of
 
 
@@ -744,6 +750,22 @@ class Ground:
         for key in ("colour", "normal", "rough"):
             rock[key] = g.lerp(rock[key], heath[key], share)
 
+    def pass_dip(self):
+        """1 in the dip of Frostholm's pass, 0 outside it (PASS_WEST and the rest)."""
+        g = self.g
+        here = g.node(unreal.MaterialExpressionWorldPosition)
+        x, y = g.mask(here, "r"), g.mask(here, "g")
+        box = None
+        for value, (start, span) in (
+            (x, PASS_WEST),
+            (g.mul(x, -1.0), PASS_EAST),
+            (y, PASS_NORTH),
+            (g.mul(y, -1.0), PASS_SOUTH),
+        ):
+            side = g.saturate(g.mul(g.add(value, -start), 1.0 / span))
+            box = side if box is None else g.mul(box, side)
+        return box
+
     def near_detail(self, name, base):
         """Broken stone over a cliff scan close by (NEAR_DETAIL), on the same three planes: at 12 m
         a tile the scan alone has nothing smaller than a boulder, so a cut bank read as putty."""
@@ -797,6 +819,11 @@ class Ground:
                 edges[name] = g.add(layers[name]["height"], wander)
         if GROUND == "/Game/World" and "Rock" in layers and "Heath" in layers:
             self.moor_rock(layers["Rock"], layers["Heath"])
+        dip = None
+        if GROUND == "/Game/World" and "Grass" in layers and "Litter" in layers:
+            dip = self.pass_dip()  # its lawn is the bare winter earth around it
+            for key in ("colour", "normal", "rough"):
+                layers["Grass"][key] = g.lerp(layers["Grass"][key], layers["Litter"][key], dip)
         outputs = {}
         for prop in ("colour", "normal", "rough"):
             blend = g.node(unreal.MaterialExpressionLandscapeLayerBlend)
@@ -888,6 +915,8 @@ class Ground:
                     g.mul(g.add(g.const(SNOW_GRASS_END), g.mul(snow, -1.0)), 1 / SNOW_GRASS_FADE)
                 )
                 weight = g.mul(weight, no_snow)
+            if layer != "Snow" and dip is not None:
+                weight = g.mul(weight, g.link(dip, g.node(unreal.MaterialExpressionOneMinus)))
             g.link(weight, out, name)
         return g.finish()
 

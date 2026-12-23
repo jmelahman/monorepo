@@ -54,7 +54,8 @@ def test_a_conifer_that_would_reach_the_lane_is_dropped(mw, monkeypatch):
 
 
 def test_ferns_and_moss_go_from_snow_and_nowhere_else(monkeypatch):
-    monkeypatch.setattr(mf, "_snow_at", lambda g, x, y: 255 if x > 0 else 0)
+    monkeypatch.setattr(mf, "_snow_near", lambda g: None)
+    monkeypatch.setattr(mf, "_litter_at", lambda snow, g, x, y: 255 if x > 0 else 0)
     monkeypatch.setattr(mf, "seated_boulder_z", lambda g, x, y, z, *a: z)
     g = types.SimpleNamespace(z=lambda x, y: 0.0)
     rows = [("Undergrowth", FERN), ("Roadside", BOULDER), ("Features", BOULDER)]
@@ -67,5 +68,16 @@ def test_ferns_and_moss_go_from_snow_and_nowhere_else(monkeypatch):
     assert cairn == white[2]
 
 
+def test_snow_a_few_samples_away_counts(mw, tmp_path, monkeypatch):
+    snow = np.zeros((21, 21), np.uint8)
+    snow[10, 10] = 200
+    snow.tofile(tmp_path / "Snow.r8")
+    monkeypatch.setattr(mf, "SRC", str(tmp_path))
+    near = mf._snow_near(types.SimpleNamespace(n=21))
+    assert (near == mw.snow_nearby(snow)).all()
+    assert near[10, 13] == 200 and near[10, 14] == 0
+
+
 def test_every_rule_stops_at_the_same_snow(mw):
     assert mf.WINTER_SNOW == mw.WINTER_SNOW
+    assert mf.WINTER_REACH == mw.WINTER_REACH
