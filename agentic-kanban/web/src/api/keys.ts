@@ -15,5 +15,6 @@ export const queryKeys = {
   pause: ["pause"] as const,
   harnesses: ["harnesses"] as const,
   workerLimits: ["workerLimits"] as const,
+  insightsTargets: ["insightsTargets"] as const,
   sessionDiff: (sessionId: number) => ["sessionDiff", sessionId] as const,
 };

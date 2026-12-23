@@ -24,7 +24,7 @@ export const UNKNOWN_COLOR = "#4a4a52";
 /** Below this width KPIs wrap and charts stack in reading order. */
 const NARROW_WIDTH = 900;
 
-const WEEK_SECONDS = 168 * 3600;
+export const WEEK_SECONDS = 168 * 3600;
 /** Rates and medians with fewer samples than this stay neutral. */
 const MIN_TONED_SAMPLE = 10;
 
@@ -37,7 +37,7 @@ export function toneStatus(tone: Tone): string {
 export type Kpi = { label: string; value: string; caption: string; tone: Tone };
 
 /** Humanizes seconds: `45s`, `12m`, `2h 15m`, `1d 3h`. */
-function formatHumanDuration(seconds: number): string {
+export function formatHumanDuration(seconds: number): string {
   if (!Number.isFinite(seconds) || seconds < 0) return "—";
   const s = Math.round(seconds);
   if (s < 60) return `${s}s`;
@@ -62,11 +62,11 @@ export function harnessShortLabel(id: string, fallback = ""): string {
   return known[id] ?? (fallback || id);
 }
 
-function countWord(n: number, singular: string, plural: string): string {
+export function countWord(n: number, singular: string, plural: string): string {
   return `${n} ${n === 1 ? singular : plural}`;
 }
 
-function percent(n: number, d: number): number | undefined {
+export function percent(n: number, d: number): number | undefined {
   return d > 0 ? (100 * n) / d : undefined;
 }
 
@@ -541,13 +541,13 @@ export function quotaNote(rows: Quota[]): string {
     : "machine-wide · tick = week elapsed";
 }
 
-function unixSeconds(ts?: string | null): number | undefined {
+export function unixSeconds(ts?: string | null): number | undefined {
   if (!ts) return undefined;
   const ms = Date.parse(ts);
   return Number.isNaN(ms) ? undefined : Math.floor(ms / 1000);
 }
 
-function formatAgo(seconds: number): string {
+export function formatAgo(seconds: number): string {
   const s = Math.max(0, Math.round(seconds));
   if (s < 60) return "just now";
   if (s < 3600) return `${Math.round(s / 60)}m ago`;
@@ -667,7 +667,7 @@ function qualityRow(label: string, c: InsightsQualityCounts): QualityRow {
   };
 }
 
-function modelLabel(m: InsightsModelQuality): string {
+export function modelLabel(m: InsightsModelQuality): string {
   switch (m.attribution) {
     case "observed":
       return m.model;

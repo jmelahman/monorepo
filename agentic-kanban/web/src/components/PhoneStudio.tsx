@@ -68,11 +68,13 @@ export function PhoneStudio({
   director,
   onOpenSettings,
   onOpenTickets,
+  onOpenInsights,
   onOpenTicket,
 }: {
   director: Board | null;
   onOpenSettings: () => void;
   onOpenTickets: () => void;
+  onOpenInsights: () => void;
   onOpenTicket: (boardId: number, ticketId: number) => void;
 }) {
   const qc = useQueryClient();
@@ -192,6 +194,13 @@ export function PhoneStudio({
             className="font-mono text-[12px] text-accent-500 hover:text-fg"
           >
             Tickets
+          </button>
+          <button
+            type="button"
+            onClick={onOpenInsights}
+            className="font-mono text-[12px] text-accent-500 hover:text-fg"
+          >
+            Insights
           </button>
           <button
             type="button"

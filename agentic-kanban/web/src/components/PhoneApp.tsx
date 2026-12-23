@@ -2,15 +2,18 @@ import { useEffect, useMemo, useState } from "react";
 import type { Board } from "@/api/client";
 import { useBoardSubscription } from "@/hooks/useBoardSubscription";
 import { openTicketRequestStore, useScalarStore } from "@/store";
+import { InsightsView } from "./insights/InsightsView";
 import { PhoneStudio } from "./PhoneStudio";
 import { PhoneTickets } from "./PhoneTickets";
 import { projectLabel, ticketKey } from "./studioHelpers";
+import type { ProjectOption } from "./studio/TopBar";
 import { TicketPane } from "./studio/TicketView";
 import { useInbox } from "./studio/useInbox";
 
 type PhoneScreen =
   | { kind: "home" }
   | { kind: "tickets" }
+  | { kind: "insights" }
   | { kind: "ticket"; boardId: number; ticketId: number; from: "home" | "tickets" };
 
 // PhoneApp is the phone layout: PhoneStudio is the home screen with its
@@ -21,13 +24,17 @@ type PhoneScreen =
 export function PhoneApp({
   boards,
   projectBoards,
+  projects,
   director,
   onOpenSettings,
+  onOpenTargets,
 }: {
   boards: Board[];
   projectBoards: Board[];
+  projects: ProjectOption[];
   director: Board | null;
   onOpenSettings: () => void;
+  onOpenTargets: () => void;
 }) {
   const [screen, setScreen] = useState<PhoneScreen>({ kind: "home" });
   const inboxQ = useInbox(true);
@@ -64,6 +71,7 @@ export function PhoneApp({
           director={director}
           onOpenSettings={onOpenSettings}
           onOpenTickets={() => setScreen({ kind: "tickets" })}
+          onOpenInsights={() => setScreen({ kind: "insights" })}
           onOpenTicket={(boardId, ticketId) =>
             setScreen({ kind: "ticket", boardId, ticketId, from: "home" })
           }
@@ -81,6 +89,24 @@ export function PhoneApp({
               setScreen({ kind: "ticket", boardId, ticketId, from: "tickets" })
             }
           />
+        </div>
+      )}
+
+      {screen.kind === "insights" && (
+        <div className="flex min-h-0 flex-1 flex-col" data-phone-insights>
+          <header className="flex h-12 shrink-0 items-center gap-4 border-b border-border px-[18px]">
+            <button
+              type="button"
+              onClick={() => setScreen({ kind: "home" })}
+              aria-label="Back to director"
+              className="font-mono text-[12px] text-accent-500 hover:text-fg"
+            >
+              Back
+            </button>
+          </header>
+          <div className="min-h-0 flex-1">
+            <InsightsView projects={projects} selectedProject="all" onOpenTargets={onOpenTargets} />
+          </div>
         </div>
       )}
 

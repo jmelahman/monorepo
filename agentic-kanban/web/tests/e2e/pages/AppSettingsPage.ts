@@ -3,13 +3,14 @@ import { expect, type Locator, type Page } from "@playwright/test";
 // The app-wide Settings modal, opened from the header.
 export class AppSettingsPage {
   readonly dialog: Locator;
-  // The tab strip: web's WORKERS and native's DIRECTOR / TERMINAL / APPEARANCE / SHORTCUTS.
+  // The tab strip: web's WORKERS and INSIGHTS and native's DIRECTOR / TERMINAL / APPEARANCE / SHORTCUTS.
   readonly tabs: Locator;
   // Native's Settings has no server-version footer; neither does web's.
   readonly footer: Locator;
 
   readonly director: DirectorSection;
   readonly workers: WorkersSection;
+  readonly insights: InsightsSection;
   readonly terminal: TerminalSection;
   readonly appearance: AppearanceSection;
   readonly shortcuts: ShortcutsSection;
@@ -21,6 +22,7 @@ export class AppSettingsPage {
     this.footer = dialog.locator("footer");
     this.director = new DirectorSection(page);
     this.workers = new WorkersSection(page);
+    this.insights = new InsightsSection(page);
     this.terminal = new TerminalSection(page);
     this.appearance = new AppearanceSection(page);
     this.shortcuts = new ShortcutsSection(page);
@@ -39,7 +41,9 @@ export class AppSettingsPage {
     await expect(this.dialog).toBeVisible();
   }
 
-  async openTab(name: "director" | "workers" | "terminal" | "appearance" | "shortcuts") {
+  async openTab(
+    name: "director" | "workers" | "insights" | "terminal" | "appearance" | "shortcuts",
+  ) {
     await this.page.getByRole("dialog").getByRole("button", { name, exact: true }).click();
   }
 
@@ -142,6 +146,26 @@ export class WorkersSection {
   async setLimit(label: string, value: string) {
     await this.limit(label).fill(value);
     await this.limit(label).press("Enter");
+  }
+}
+
+// Settings → Insights: the targets of the five numbers.
+export class InsightsSection {
+  readonly root: Locator;
+  readonly fillIn: Locator;
+
+  constructor(readonly page: Page) {
+    this.root = page.locator('[data-settings-section="insights"]');
+    this.fillIn = this.root.getByRole("button", { name: "Fill in from the last 7 days" });
+  }
+
+  target(label: string): Locator {
+    return this.root.getByLabel(label, { exact: true });
+  }
+
+  async setTarget(label: string, value: string) {
+    await this.target(label).fill(value);
+    await this.target(label).press("Enter");
   }
 }
 

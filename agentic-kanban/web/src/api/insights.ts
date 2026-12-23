@@ -174,6 +174,47 @@ type InsightsFriction = {
   fixes: InsightsFrictionFix[];
 };
 
+/** One of the five numbers at the top, judged by the server. */
+export type InsightsKpi = {
+  id: string;
+  title: string;
+  kind: "usd" | "seconds" | "rate" | "minutes_per_hour" | "minutes";
+  unit: string;
+  value: number | null;
+  previous: number | null;
+  target: number | null;
+  /** Null without a target, a value or enough of a sample. */
+  target_met: boolean | null;
+  verdict: "better" | "worse" | "steady" | "too_early";
+  direction: "up" | "down" | "flat" | "";
+  reason: string;
+  /** Tickets, or work hours, the value stands on. */
+  sample: number;
+  previous_sample: number;
+  sample_needed: number;
+  /** How many of the sample a rate counts. */
+  hits: number | null;
+  coverage: { note: string };
+  points: { start: string; value: number | null; sample: number }[];
+};
+
+export type InsightsKpis = {
+  headline: string;
+  lines: string[];
+  note: string;
+  period: { compared: boolean; done_tickets: number; previous_done_tickets: number };
+  cards: InsightsKpi[];
+};
+
+/** The user's targets, null where none is set. Speed is in seconds. */
+export type InsightsTargets = {
+  cost: number | null;
+  speed: number | null;
+  first_pass: number | null;
+  follow_up: number | null;
+  friction: number | null;
+};
+
 export type InsightsReport = {
   generated_at: string;
   window: {
@@ -199,6 +240,8 @@ export type InsightsReport = {
   cost: InsightsCost;
   trends: { bucket: string; buckets: InsightsTrendBucket[] };
   friction: InsightsFriction;
+  /** Null from servers older than the KPIs. */
+  kpis: InsightsKpis | null;
 };
 
 type Loose = { [K in keyof InsightsReport]?: Partial<InsightsReport[K]> } & {
@@ -401,5 +444,6 @@ export function normalizeInsights(raw: unknown): InsightsReport {
       })),
     },
     friction: normalizeFriction(r.friction ?? {}),
+    kpis: r.kpis?.cards ? (r.kpis as InsightsKpis) : null,
   };
 }

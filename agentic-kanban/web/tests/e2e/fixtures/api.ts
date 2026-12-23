@@ -51,6 +51,11 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   return (await res.json()) as T;
 }
 
+type InsightsTargets = Record<
+  "cost" | "speed" | "first_pass" | "follow_up" | "friction",
+  number | null
+>;
+
 type WorkerLimits = {
   total: { used: number; limit: number | null };
   harnesses: Record<string, { used: number; limit: number | null }>;
@@ -94,6 +99,10 @@ export const api = {
   workerLimits: () => request<WorkerLimits>("/api/worker-limits"),
   setWorkerLimits: (patch: { total?: number | null; harnesses?: Record<string, number | null> }) =>
     request<WorkerLimits>("/api/worker-limits", { method: "PATCH", body: JSON.stringify(patch) }),
+  insightsTargets: async () =>
+    (await request<{ targets: InsightsTargets }>("/api/insights/targets")).targets,
+  setInsightsTargets: (targets: Partial<InsightsTargets>) =>
+    request("/api/insights/targets", { method: "PATCH", body: JSON.stringify({ targets }) }),
   director: (boardId: number) =>
     request<{ limits?: { forbid?: string[]; mode?: string; worker_harness?: string } }>(
       `/api/boards/${boardId}/director`,

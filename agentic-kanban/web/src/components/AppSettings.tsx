@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { ACCENT_LABELS, ACCENTS, type Accent, setAccent, useAccent } from "@/hooks/useAccent";
 import { Modal } from "./Modal";
 import { DirectorSettings } from "./settings/DirectorSettings";
+import { InsightsSettings } from "./settings/InsightsSettings";
 import { ShortcutsSettings } from "./settings/ShortcutsSettings";
 import { TerminalSettings } from "./settings/TerminalSettings";
 import { WorkerSettings } from "./settings/WorkerSettings";
@@ -9,11 +10,13 @@ import { Tab } from "./Tab";
 
 // The native client's Settings tabs, minus SERVER (native-only: the web app is
 // served by the server it talks to). Every control applies as it changes.
-type SettingsTab = "studio" | "workers" | "terminal" | "appearance" | "shortcuts";
+export type SettingsTab =
+  "studio" | "workers" | "insights" | "terminal" | "appearance" | "shortcuts";
 
 const TAB_LABELS: Record<SettingsTab, string> = {
   studio: "director",
   workers: "workers",
+  insights: "insights",
   terminal: "terminal",
   appearance: "appearance",
   shortcuts: "shortcuts",
@@ -23,22 +26,25 @@ export function AppSettings({
   open,
   onClose,
   directorBoardId,
+  initialTab,
 }: {
   open: boolean;
   onClose: () => void;
   directorBoardId?: number | null;
+  /** The tab to open on instead of the first. */
+  initialTab?: SettingsTab;
 }) {
   const hasDirector = directorBoardId != null && directorBoardId > 0;
-  const firstTab: SettingsTab = hasDirector ? "studio" : "terminal";
+  const firstTab: SettingsTab = initialTab ?? (hasDirector ? "studio" : "terminal");
   const tabs: SettingsTab[] = hasDirector
-    ? ["studio", "workers", "terminal", "appearance", "shortcuts"]
-    : ["terminal", "workers", "appearance", "shortcuts"];
+    ? ["studio", "workers", "insights", "terminal", "appearance", "shortcuts"]
+    : ["terminal", "workers", "insights", "appearance", "shortcuts"];
 
   const [tab, setTab] = useState<SettingsTab>(firstTab);
   const [briefOpen, setBriefOpen] = useState(false);
   const accent = useAccent();
 
-  // Each open starts on the first tab: Director when there is one.
+  // Each open starts on the asked tab, or the first: Director when there is one.
   useEffect(() => {
     if (open) setTab(firstTab);
   }, [open, firstTab]);
@@ -64,6 +70,7 @@ export function AppSettings({
           <DirectorSettings boardId={directorBoardId} onBriefOpenChange={setBriefOpen} />
         )}
         {tab === "workers" && <WorkerSettings />}
+        {tab === "insights" && <InsightsSettings />}
         {tab === "terminal" && <TerminalSettings />}
         {tab === "appearance" && (
           // Native's Appearance page: dark-only, so the accent is its one row.

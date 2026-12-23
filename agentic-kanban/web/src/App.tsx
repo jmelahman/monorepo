@@ -3,7 +3,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { api, type Board as BoardType, type ProgressStill } from "@/api/client";
 import { queryKeys } from "@/api/keys";
 import { ApiVersionBanner } from "@/components/ApiVersionBanner";
-import { AppSettings } from "@/components/AppSettings";
+import { AppSettings, type SettingsTab } from "@/components/AppSettings";
 import { CreateBoardModal } from "@/components/CreateBoardForm";
 import { InsightsView } from "@/components/insights/InsightsView";
 import { PhoneApp } from "@/components/PhoneApp";
@@ -76,6 +76,7 @@ export default function App() {
   const clearStudioRequest = useCallback(() => setStudioRequest(null), []);
   const [reveal, setReveal] = useState<RevealRequest | null>(null);
   const [showAppSettings, setShowAppSettings] = useState(false);
+  const [settingsTab, setSettingsTab] = useState<SettingsTab | undefined>();
   const [createBoardOpen, setCreateBoardOpen] = useState(false);
   const isMobile = useMediaQuery("(max-width: 639px)");
 
@@ -219,13 +220,22 @@ export default function App() {
     });
   };
 
+  const openTargets = () => {
+    setSettingsTab("insights");
+    setShowAppSettings(true);
+  };
+
   const modals = (
     <>
       {showAppSettings && (
         <AppSettings
           open
-          onClose={() => setShowAppSettings(false)}
+          onClose={() => {
+            setShowAppSettings(false);
+            setSettingsTab(undefined);
+          }}
           directorBoardId={director?.id}
+          initialTab={settingsTab}
         />
       )}
       <CreateBoardModal
@@ -243,8 +253,10 @@ export default function App() {
         <PhoneApp
           boards={boards}
           projectBoards={projectBoards}
+          projects={projectOptions}
           director={director}
           onOpenSettings={() => setShowAppSettings(true)}
+          onOpenTargets={openTargets}
         />
         <TerminalsRoot />
         {modals}
@@ -291,7 +303,11 @@ export default function App() {
             <ProgressView stills={allProgressStills} />
           </div>
         ) : view === "insights" ? (
-          <InsightsView projects={projectOptions} selectedProject={activeProjectFilter} />
+          <InsightsView
+            projects={projectOptions}
+            selectedProject={activeProjectFilter}
+            onOpenTargets={openTargets}
+          />
         ) : (
           <ResearchView boards={projectOptions} project={activeProjectFilter} />
         )}

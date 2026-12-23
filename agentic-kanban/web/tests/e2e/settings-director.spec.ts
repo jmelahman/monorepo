@@ -24,7 +24,7 @@ const test = base.extend<{ directorBoard: { board: Board; repo: string } }>({
 });
 
 test.describe("Settings", () => {
-  test("has native's tabs plus workers and opens on director", async ({
+  test("has native's tabs plus workers and insights, and opens on director", async ({
     page,
     directorBoard: { board },
   }) => {
@@ -36,6 +36,7 @@ test.describe("Settings", () => {
     await expect(settings.tabs).toHaveText([
       "director",
       "workers",
+      "insights",
       "terminal",
       "appearance",
       "shortcuts",

@@ -8,8 +8,25 @@ Multiple observed models are marked **mixed**, including mid-turn switches.
 
 ## The Insights page
 
-Open **Insights** and choose a project and a time window (24h, 7d, 30d or 90d).
-Both clients show the same page, computed from one shared fixture:
+Open **Insights** and choose a project and a period, from the last 24 hours to
+the last 90 days. On a phone, **Insights** is at the top of the director screen.
+
+The web page starts with a sentence and [five numbers](/guide/insights-kpis),
+each with its verdict and target. Below them:
+
+- **Where a ticket's time goes**: the shares of the time from Doing to Done, for
+  this period and, once there is a full one, the period before.
+- **Models compared**: right the first time, and time and cost on small tickets,
+  for models with at least 5 reviewed tickets. A hollow dot stands on fewer
+  than 10 tickets.
+- **What got in the way**: the causes that cost the most time, and whether the
+  problem was reported again after a fix landed.
+- **Weekly quota**: how much each provider's week is used, against how much of
+  the week has passed.
+
+Point at a chart, or move to it with Tab, for its figures. The arrow keys step
+through a number's days. **Details** at the bottom holds the charts and tables
+below. The native Linux client shows those as its whole page:
 
 - **KPI row**: Done, the Doing→Done median, the first-pass rate, and the
   timeout rate. Each one has a color and a matching **on target** or
@@ -77,8 +94,8 @@ Both clients show the same page, computed from one shared fixture:
   threshold (10h). A fix shows **none linked since** when no later report has
   been linked to it; a repeat only counts once its report is linked to the fix.
 
-Every value is printed on the chart. Hovering a chart or focusing it with the
-keyboard shows the same breakdown as a list. Under 900px the KPIs wrap two
+In Details, every value is printed on the chart. Hovering a chart or focusing it with the
+keyboard shows the same breakdown as a list. Under 900px these KPIs wrap two
 per row and the charts stack in one column. Plots with no observations are
 omitted.
 

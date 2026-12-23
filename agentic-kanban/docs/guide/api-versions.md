@@ -30,4 +30,4 @@ Change all three constants in the same commit:
 
 `TestAPIVersion_ClientsMatch` in `go test ./internal/api` fails until the three agree.
 
-Version 12 replaces `quality_loop`, `harness_quality`, `version_control` and `model_efficiency` in `GET /api/insights` with `quality`, and drops the review counts from `efficiency` and `trends`. Older clients show those figures as empty. Version 8 adds `GET /api/director/resumed`. Version 7 adds `GET /api/sessions/{id}/worker-models`. It also includes the Progress screenshot deletion API from version 6.
+Version 16 adds `kpis` to `GET /api/insights`, and `/api/insights/targets`. Version 12 replaces `quality_loop`, `harness_quality`, `version_control` and `model_efficiency` in `GET /api/insights` with `quality`, and drops the review counts from `efficiency` and `trends`. Older clients show those figures as empty. Version 8 adds `GET /api/director/resumed`. Version 7 adds `GET /api/sessions/{id}/worker-models`. It also includes the Progress screenshot deletion API from version 6.

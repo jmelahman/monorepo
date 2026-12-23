@@ -1,4 +1,4 @@
-import { normalizeInsights } from "./insights";
+import { type InsightsTargets, normalizeInsights } from "./insights";
 import { request } from "./http";
 
 // UsageTokens breaks down OpenCode's token usage over a rolling window.
@@ -85,5 +85,14 @@ export const usageApi = {
         signal,
       }),
     ),
+  insightsTargets: async () =>
+    (await request<{ targets: InsightsTargets }>("/api/insights/targets")).targets,
+  setInsightsTargets: async (patch: Partial<InsightsTargets>) =>
+    (
+      await request<{ targets: InsightsTargets }>("/api/insights/targets", {
+        method: "PATCH",
+        body: JSON.stringify({ targets: patch }),
+      })
+    ).targets,
   usage: () => request<UsageResponse>("/api/usage"),
 };

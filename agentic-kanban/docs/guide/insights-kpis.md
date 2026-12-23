@@ -37,9 +37,10 @@ tickets.
 
 ## Targets
 
-You set the targets with
+You set the targets in **Settings → Insights**, or with
 [`kanban insights targets`](/reference/cli#insights-targets). There are none to
-begin with. The values of the last 7 days are a good start.
+begin with. Start from the last 7 days: **Fill in from the last 7 days** sets the
+empty ones to those values.
 
 A target only decides whether the card says it is met. It never changes better
 or worse. Targets apply to all boards, and only you can change them: a worker or
