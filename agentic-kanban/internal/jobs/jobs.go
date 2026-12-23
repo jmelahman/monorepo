@@ -150,6 +150,11 @@ type Job struct {
 	WaitReason string `json:"wait_reason,omitempty"`
 	// MemoryWaitSince is when a queued job first started waiting for memory.
 	MemoryWaitSince *time.Time `json:"memory_wait_since,omitempty"`
+	// FrozenAt is set while a running job is frozen because its resource is
+	// held, and FrozenMS adds up earlier frozen stretches. Frozen time counts
+	// toward neither the time limit nor the expected time.
+	FrozenAt *time.Time `json:"frozen_at,omitempty"`
+	FrozenMS int64      `json:"frozen_ms,omitempty"`
 
 	CreatedAt  time.Time  `json:"created_at"`
 	StartedAt  *time.Time `json:"started_at,omitempty"`
@@ -302,6 +307,10 @@ type Queue struct {
 	nextID   int64
 	closed   bool
 	memTimer *time.Timer
+	// holds keep resources for the user; holdTimer checks on their processes.
+	holds     []Hold
+	holdPoll  time.Duration
+	holdTimer *time.Timer
 }
 
 type entry struct {
@@ -311,6 +320,12 @@ type entry struct {
 	done chan struct{}
 	// signal sends a signal to the job's processes; set once it runs.
 	signal func(syscall.Signal)
+	// pause freezes or thaws the job's processes; set once it runs. frozen
+	// says this server has applied the freeze.
+	pause  func(bool) error
+	frozen bool
+	// armed tells a time limit that fired late whether it still applies.
+	armed int
 	// timer ends the job at its time limit; watch stops the stall watch;
 	// killTimer sends SIGKILL after killGrace. halt stops all three.
 	timer     *time.Timer
@@ -322,14 +337,20 @@ type entry struct {
 
 // halt stops the job's timers and stall watch without ending the job.
 func (e *entry) halt() {
+	e.disarm()
+	if e.killTimer != nil {
+		e.killTimer.Stop()
+	}
+}
+
+// disarm stops the job's clocks: time limit, stall watch and overrun notice.
+func (e *entry) disarm() {
+	e.armed++
 	if e.timer != nil {
 		e.timer.Stop()
 	}
 	if e.watch != nil {
 		e.watch()
-	}
-	if e.killTimer != nil {
-		e.killTimer.Stop()
 	}
 	if e.overrunTimer != nil {
 		e.overrunTimer.Stop()
@@ -360,6 +381,7 @@ func Load(dir string, bus eventbus.Publisher, ephemeral bool) (*Queue, error) {
 		memAvailable:      readMemAvailable,
 		memoryWaitPoll:    defaultMemoryWaitPoll,
 		memoryNoticeAfter: defaultMemoryNoticeAfter,
+		holdPoll:          defaultHoldPoll,
 		oomCheck:          unitCgroupOOMKilled,
 		jobs:              map[int64]*entry{},
 		nextID:            1,
@@ -393,6 +415,7 @@ func Load(dir string, bus eventbus.Publisher, ephemeral bool) (*Queue, error) {
 			close(e.done)
 		}
 	}
+	q.loadHolds()
 	return q, nil
 }
 
@@ -450,7 +473,7 @@ func (q *Queue) Resume() {
 		q.finish(p.e, Failed, nil, p.msg)
 	}
 	q.prune()
-	q.schedule()
+	q.applyHolds(true)
 }
 
 // Close stops watching the jobs and stops taking new ones. Detached jobs keep
@@ -462,6 +485,10 @@ func (q *Queue) Close() {
 	if q.memTimer != nil {
 		q.memTimer.Stop()
 		q.memTimer = nil
+	}
+	if q.holdTimer != nil {
+		q.holdTimer.Stop()
+		q.holdTimer = nil
 	}
 	q.quitOnce.Do(func() { close(q.quit) })
 	var children []*entry
@@ -762,7 +789,8 @@ func (q *Queue) viewAt(e *entry, now time.Time, positions map[int64]int) Job {
 	return j
 }
 
-// runDurationAt returns how long j ran (or has run so far at now).
+// runDurationAt returns how long j ran (or has run so far at now), leaving
+// out the time it was frozen.
 func (j *Job) runDurationAt(now time.Time) (time.Duration, bool) {
 	if j.StartedAt == nil {
 		return 0, false
@@ -771,7 +799,11 @@ func (j *Job) runDurationAt(now time.Time) (time.Duration, bool) {
 	if j.FinishedAt != nil {
 		end = *j.FinishedAt
 	}
-	return end.Sub(*j.StartedAt), true
+	d := end.Sub(*j.StartedAt) - time.Duration(j.FrozenMS)*time.Millisecond
+	if j.FrozenAt != nil {
+		d -= end.Sub(*j.FrozenAt)
+	}
+	return max(d, 0), true
 }
 
 // overranAt reports whether j has run past twice its stated expectation at now.
@@ -1039,6 +1071,14 @@ func (q *Queue) scheduleJobs(alwaysPublish bool) {
 	// Schedule each named resource independently.
 	for _, r := range resOrder {
 		list := byRes[r]
+		if q.held(r) {
+			for _, e := range list {
+				if q.setHoldWait(e) {
+					changed[e.job.ID] = true
+				}
+			}
+			continue
+		}
 		if busy[r] {
 			for _, e := range list {
 				clearOtherMemWait(e)
@@ -1078,6 +1118,7 @@ func (q *Queue) scheduleJobs(alwaysPublish bool) {
 		q.start(head)
 	}
 	q.armMemoryPoll(waitingMem)
+	q.armHoldPoll()
 	// A job may join the wait after the running one is already overdue.
 	for _, e := range q.jobs {
 		q.checkOverrun(e)
@@ -1108,7 +1149,7 @@ func overrunAfter(j *Job) time.Duration {
 // resource. It doesn't stop the job. Callers hold q.mu.
 func (q *Queue) checkOverrun(e *entry) {
 	after := overrunAfter(&e.job)
-	if q.closed || q.onOverrun == nil || after == 0 || e.job.State != Running || e.run.StopReason != "" || e.run.OverrunNoticed {
+	if q.closed || q.onOverrun == nil || after == 0 || e.job.State != Running || e.job.FrozenAt != nil || e.run.StopReason != "" || e.run.OverrunNoticed {
 		return
 	}
 	now := q.now()
@@ -1189,6 +1230,20 @@ func (q *Queue) clearMemoryWait(e *entry) bool {
 	return true
 }
 
+// setHoldWait says a queued job waits for a hold, which ends any wait for
+// memory, and reports whether that is news. Callers hold q.mu.
+func (q *Queue) setHoldWait(e *entry) bool {
+	if e.job.WaitReason == HoldReason {
+		return false
+	}
+	q.clearMemoryWait(e)
+	e.job.WaitReason = HoldReason
+	if err := q.save(e); err != nil {
+		log.Printf("jobs: save job %d: %v", e.job.ID, err)
+	}
+	return true
+}
+
 func (q *Queue) armMemoryPoll(needed bool) {
 	if !needed || q.closed || q.memoryWaitPoll <= 0 {
 		if q.memTimer != nil {
@@ -1265,7 +1320,8 @@ func (q *Queue) start(e *entry) {
 
 	pid := cmd.Process.Pid
 	e.signal = func(sig syscall.Signal) { _ = sandbox.SignalGroup(pid, sig) }
-	q.arm(e, time.Duration(j.TimeoutSec)*time.Second)
+	e.pause = func(pause bool) error { return sandbox.PauseGroup(pid, pause) }
+	q.arm(e)
 
 	go func() {
 		werr := cmd.Wait()
@@ -1337,7 +1393,7 @@ func (q *Queue) startUnit(e *entry, cmd *exec.Cmd) {
 	// Result (such as "oom-kill"); watchUnit then calls reset-failed.
 	out, err := runCmd(q.systemdRun, "--user", "--unit="+unit, "--quiet", "--service-type=exec",
 		"--property=KillSignal=SIGKILL",
-		"--property=RuntimeMaxSec="+strconv.Itoa(j.TimeoutSec+int((killGrace+unitSlack)/time.Second)),
+		"--property=RuntimeMaxSec="+strconv.Itoa(int(unitLimit(j)/time.Second)),
 		"--", sh, q.file(j.ID, ".run"))
 	if err != nil {
 		// A slow manager may have launched it all the same.
@@ -1355,7 +1411,8 @@ func (q *Queue) startUnit(e *entry, cmd *exec.Cmd) {
 	}
 	q.publish(e)
 	e.signal = q.unitSignal(unit)
-	q.arm(e, time.Duration(j.TimeoutSec)*time.Second)
+	e.pause = q.pauseUnit(unit)
+	q.arm(e)
 	q.watchUnit(e)
 }
 
@@ -1363,24 +1420,37 @@ func (q *Queue) startUnit(e *entry, cmd *exec.Cmd) {
 // server stopped. Callers hold q.mu.
 func (q *Queue) attach(e *entry) {
 	e.signal = q.unitSignal(e.run.Unit)
-	remaining := time.Duration(e.job.TimeoutSec) * time.Second
-	if e.job.StartedAt != nil {
-		remaining -= q.now().Sub(*e.job.StartedAt)
-	}
-	q.arm(e, remaining)
+	e.pause = q.pauseUnit(e.run.Unit)
+	q.arm(e)
 	if e.run.StopReason != "" {
 		q.signalStop(e)
 	}
 	q.watchUnit(e)
 }
 
-// arm starts a running job's time limit and stall watch. Callers hold q.mu.
-func (q *Queue) arm(e *entry, remaining time.Duration) {
-	e.timer = time.AfterFunc(remaining, func() {
+// unitLimit is the RuntimeMaxSec of j's unit. Only a job holding a resource
+// can be frozen.
+func unitLimit(j *Job) time.Duration {
+	d := time.Duration(j.TimeoutSec)*time.Second + killGrace + unitSlack
+	if j.Resource != "" {
+		d += freezeAllowance
+	}
+	return d
+}
+
+// arm starts what is left of a running job's time limit, its stall watch and
+// its overrun notice. A frozen job is armed when it thaws. Callers hold q.mu.
+func (q *Queue) arm(e *entry) {
+	if e.job.FrozenAt != nil {
+		return
+	}
+	ran, _ := e.job.runDurationAt(q.now())
+	armed := e.armed
+	e.timer = time.AfterFunc(time.Duration(e.job.TimeoutSec)*time.Second-ran, func() {
 		q.mu.Lock()
 		defer q.mu.Unlock()
 		// A closed queue leaves its detached jobs to the next server.
-		if q.closed {
+		if q.closed || e.armed != armed {
 			return
 		}
 		// A command that already ended kept its limit, even if its unit is
@@ -1391,8 +1461,8 @@ func (q *Queue) arm(e *entry, remaining time.Duration) {
 		q.stopLocked(e, TimedOut)
 	})
 	// Waiters that arrive later are caught by scheduleJobs.
-	if after := overrunAfter(&e.job); after > 0 && e.job.StartedAt != nil {
-		e.overrunTimer = time.AfterFunc(after-q.now().Sub(*e.job.StartedAt), func() {
+	if after := overrunAfter(&e.job); after > 0 {
+		e.overrunTimer = time.AfterFunc(after-ran, func() {
 			q.mu.Lock()
 			defer q.mu.Unlock()
 			q.checkOverrun(e)
@@ -1412,6 +1482,10 @@ func (q *Queue) stopLocked(e *entry, why State) {
 	e.run.StopReason = why
 	if err := q.save(e); err != nil {
 		log.Printf("jobs: save job %d: %v", e.job.ID, err)
+	}
+	// Thawed first, so it can act on SIGTERM.
+	if e.job.FrozenAt != nil {
+		q.thaw(e)
 	}
 	q.signalStop(e)
 }
@@ -1449,7 +1523,7 @@ func (q *Queue) watchUnit(e *entry) {
 	// By then RuntimeMaxSec has ended the unit, even if the manager can't say.
 	deadline := q.now().Add(unitSlack)
 	if e.job.StartedAt != nil {
-		deadline = e.job.StartedAt.Add(time.Duration(e.job.TimeoutSec)*time.Second + killGrace + 2*unitSlack)
+		deadline = e.job.StartedAt.Add(unitLimit(&e.job) + unitSlack)
 	}
 	go func() {
 		tick := time.NewTicker(pollEvery)
@@ -1638,6 +1712,13 @@ func (q *Queue) watchStall(e *entry) func() {
 			}
 			stalled := q.now().Sub(changed) >= stall
 			q.mu.Lock()
+			select {
+			case <-stop:
+				// Frozen or ended while this waited for the lock.
+				q.mu.Unlock()
+				return
+			default:
+			}
 			if e.job.State == Running && e.job.Stalled != stalled {
 				e.job.Stalled = stalled
 				if err := q.save(e); err != nil {
@@ -1656,14 +1737,14 @@ func (q *Queue) watchStall(e *entry) func() {
 // hold q.mu.
 func (q *Queue) complete(e *entry, code int, msg string, oomKilled bool) {
 	state := Succeeded
+	ran, _ := e.job.runDurationAt(q.now())
 	switch {
 	case e.run.StopReason != "":
 		state, msg, oomKilled = e.run.StopReason, "", false
 		if state == TimedOut {
 			msg = timedOutMessage(e)
 		}
-	case code < 0 && e.job.StartedAt != nil &&
-		q.now().Sub(*e.job.StartedAt) >= time.Duration(e.job.TimeoutSec)*time.Second:
+	case code < 0 && e.job.StartedAt != nil && ran >= time.Duration(e.job.TimeoutSec)*time.Second:
 		// The unit hit its own limit while no server was running.
 		state, msg, oomKilled = TimedOut, timedOutMessage(e), false
 	case oomKilled:
@@ -1690,6 +1771,8 @@ func (q *Queue) finish(e *entry, state State, code *int, msg string) {
 	q.clearMemoryWait(e)
 	j := &e.job
 	t := q.now()
+	j.endFreeze(t)
+	e.frozen = false
 	j.State, j.ExitCode, j.Error, j.FinishedAt, j.Stalled = state, code, msg, &t, false
 	if j.overranAt(t) {
 		j.OverranEstimate = true

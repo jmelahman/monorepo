@@ -3,6 +3,7 @@
 package sandbox
 
 import (
+	"errors"
 	"os"
 	"os/exec"
 	"syscall"
@@ -21,3 +22,6 @@ func SignalGroup(pid int, _ syscall.Signal) error {
 	}
 	return p.Kill()
 }
+
+// PauseGroup is unsupported without process groups.
+func PauseGroup(int, bool) error { return errors.ErrUnsupported }
