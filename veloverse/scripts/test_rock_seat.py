@@ -110,6 +110,15 @@ def test_seat_all_leaves_the_rest_alone():
     assert (row["placed"], row["hung"], row["sunk"], row["dropped"], row["hang"]) == (2, 2, 1, 1, 0)
 
 
+def test_rocks_in_the_way_of_the_outcrop_go():
+    shapes = {"SM_Block": BLOCK}
+    tree = ["Trees", "/Game/SM_Tree", 0, 0, 0, 0, 1, 0, 0]
+    far = rock()
+    far[2] = 1500.0
+    kept = rs.clear_of([tree, rock(), far], shapes, [[0.0, 0.0], [1.0, 0.0]], 1.5)
+    assert kept == [tree, far]
+
+
 def test_a_rock_without_a_shape_is_an_error():
     with pytest.raises(KeyError, match="SM_New"):
         rs.seat_all([rock(key="/Game/SM_New")], {}, FLAT, lambda x, y: x == x)

@@ -1182,7 +1182,7 @@ OUTCROP_AT = (5960.0, -4462.0, 120.0)  # m: the outcrop mesh's origin, inside th
 def moor_hill(out, g, road):
     """The outcrop that makes the mound beside the Moor road a rocky hill (moor_outcrop)."""
     out.group("MoorOutcrop", cull=0)
-    points, normals, tris, _share = moor_outcrop.build(
+    points, normals, tris, share = moor_outcrop.build(
         lambda x, y: rock_seat.surface(g.h, g.spacing, x, y),
         lambda x, y: np.reshape(road.dist(np.ravel(x), np.ravel(y)), np.shape(x)),
     )
@@ -1190,7 +1190,16 @@ def moor_hill(out, g, road):
     moor_outcrop.fill(mesh.part("moor_rock"), points, normals, tris, OUTCROP_AT)
     out.gltf("moor_outcrop", mesh)
     out.add("MoorOutcrop", "moor_outcrop", *OUTCROP_AT)
-    print(f"moor_hill: {len(points)} points, {len(tris)} triangles", flush=True)
+    before = len(out.items)
+    # The rocks that stood on the bare mound would stick out of the outcrop in slivers.
+    out.items = rock_seat.clear_of(
+        out.items, rock_seat.load_shapes(), points[share > 0.15][:, :2], 0.6
+    )
+    print(
+        f"moor_hill: {len(points)} points, {len(tris)} triangles, "
+        f"{before - len(out.items)} rocks in its way dropped",
+        flush=True,
+    )
 
 
 def seat_moor(items, g, bio, shapes=None):

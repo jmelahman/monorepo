@@ -190,3 +190,19 @@ def seat_all(items, shapes, ground, where):
         row["hang"] += gap(got, shapes[name], ground) > SLACK
         kept.append(got)
     return kept, counts
+
+
+def clear_of(items, shapes, points, reach):
+    """`items` without the rocks (GROUPS) that have any of their rim within `reach` m of `points`
+    (m, n x 2) in plan: they'd stick out of whatever is built there."""
+    points = np.asarray(points, float)
+    low, high = points.min(0) - 20, points.max(0) + 20
+    kept = []
+    for item in items:
+        x, y = item[2] / 100, item[3] / 100
+        if item[0] in GROUPS and low[0] < x < high[0] and low[1] < y < high[1]:
+            rim = posed(shapes[item[1].rsplit("/", 1)[-1]]["rim"], item)[:, :2]
+            if any(np.hypot(*(points - at).T).min() < reach for at in rim):
+                continue
+        kept.append(item)
+    return kept
