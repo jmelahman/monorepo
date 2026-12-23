@@ -134,6 +134,47 @@ csv_run 3 STUB_STATUS=3
 says "the game exited 3"
 [ -s "$out/run.csv" ] || fail "a failed game's CSV was lost"
 
+# A flag that does nothing without another is refused before the editor starts.
+rm -f "$tmp/args"
+mkdir -p "$out" && echo kept >"$out/last_run"
+refuses() { # FLAG NEEDED ARGS...
+	local flag=$1 need=$2
+	shift 2
+	run 2 bash "$scripts/ride_test.sh" 220 10 0 "$@"
+	says "$flag does nothing without $need"
+	[ ! -e "$tmp/args" ] || fail "the editor started despite $flag"
+}
+refuses -RideMoments -RideSway -RideMoments=drink@12
+says "body motion is off in unattended rides"
+refuses -RideStand -RideSway -RideStand=2,8
+refuses -RideCine -RideClip -RideCine=track,1,1,1,1,50
+refuses -RideDrone -RideClip -RideDrone=0,0,0,1,1,1,0,0,0,1,1,1
+refuses -RideClipFrames -RideClip -RideClipFrames=72
+refuses -RideDroneDelay -RideDrone -RideClip=x -RideDroneDelay=1
+refuses -RideExecAt -RideExec -RideExecAt=5
+refuses -RideWorkoutSkip -RideWorkout -RideWorkoutSkip=60
+refuses -RideTourRide -RideTour -RideTourRide=60
+[ -e "$out/last_run" ] || fail "a refused run removed the last run's results"
+# With what they need they pass, in any case of letters.
+run 0 bash "$scripts/ride_test.sh" 220 10 0 -ridemoments=drink@12 -RIDESWAY -RideCine=track,1,1,1,1 -RideClip=x
+run 0 env OC_TOUR=1 bash "$scripts/ride_test.sh" 220 10 0 -RideTourRide=60
+
+# The size: the caller's OC_RES, else local.env's, else the default.
+size() { # WxH [VAR=VALUE...]
+	local want=$1
+	shift
+	run 0 env "$@" bash "$scripts/ride_test.sh" 220 10
+	says "ride_test: size $want"
+	grep -qx -- "-resx=${want%x*}" "$tmp/args" || fail "not ${want%x*} wide"
+	grep -qx -- "-resy=${want#*x}" "$tmp/args" || fail "not ${want#*x} high"
+}
+size 1920x1080
+size 800x600 OC_RES=800x600
+echo "OC_RES=1280x720" >"$ue/local.env"
+size 1280x720
+size 800x600 OC_RES=800x600
+rm "$ue/local.env"
+
 chmod a-w "$HOME/.config/Epic" "$HOME/.config"
 if [ ! -w "$HOME/.config/Epic" ]; then
 	rm -rf "$HOME/.config/Epic/Saved" 2>/dev/null || true

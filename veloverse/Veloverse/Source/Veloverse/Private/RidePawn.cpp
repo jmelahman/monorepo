@@ -1613,6 +1613,48 @@ void ARidePawn::ReadCommandLine()
 			}
 		}
 	}
+	WarnIdleFlags();
+}
+
+void ARidePawn::WarnIdleFlags() const
+{
+	const TCHAR* Line = FCommandLine::Get();
+	// Flags that do nothing without another (a trailing = takes a value). scripts/ride_test.sh
+	// refuses the same pairs; scripts/test_ride_flags.py keeps the lists alike.
+	static const TCHAR* const Needs[][2] = {
+		{TEXT("RideMoments="), TEXT("RideSway")},
+		{TEXT("RideStand="), TEXT("RideSway")},
+		{TEXT("RideClipStart="), TEXT("RideClip=")},
+		{TEXT("RideClipFrames="), TEXT("RideClip=")},
+		{TEXT("RideClipHud="), TEXT("RideClip=")},
+		{TEXT("RideClipMenu="), TEXT("RideClip=")},
+		{TEXT("RideCine="), TEXT("RideClip=")},
+		{TEXT("RideDrone="), TEXT("RideClip=")},
+		{TEXT("RideDroneDelay="), TEXT("RideDrone=")},
+		{TEXT("RideExecAt="), TEXT("RideExec=")},
+		{TEXT("RideWorkoutSkip="), TEXT("RideWorkout=")},
+		{TEXT("RideTourRide="), TEXT("RideTour=")},
+		{TEXT("RideTourRoute="), TEXT("RideTour=")},
+		{TEXT("RideTourSettle="), TEXT("RideTour=")},
+	};
+	const auto Given = [Line](const TCHAR* Flag)
+	{
+		FString Value;
+		return FCString::Strchr(Flag, TEXT('=')) ? FParse::Value(Line, Flag, Value, false) : FParse::Param(Line, Flag);
+	};
+	for (const auto& Pair : Needs)
+	{
+		const bool bSwayNeeded = FCString::Strcmp(Pair[1], TEXT("RideSway")) == 0;
+		// On screen the body moves without -RideSway.
+		if (Given(Pair[0]) && !Given(Pair[1]) && (!bSwayNeeded || Automated()))
+		{
+			UE_LOG(LogTemp, Warning, TEXT("RIDE -%s does nothing without -%s%s"),
+			       *FString(Pair[0]).Replace(TEXT("="), TEXT("")), *FString(Pair[1]).Replace(TEXT("="), TEXT("")),
+			       bSwayNeeded ? TEXT(" (body motion is off in unattended rides)") : TEXT(""));
+		}
+	}
+	UE_CLOG((Given(TEXT("RideMoments=")) || Given(TEXT("RideStand="))) && Profile.MotionLevel() == 0, LogTemp, Warning,
+	        TEXT("RIDE -RideMoments and -RideStand do nothing with Motion off: add -RideMotion=2"));
 }
 
 TOptional<double> ARidePawn::WorkoutTarget() const

@@ -512,6 +512,8 @@ private:
 	int32 BurstLeft = 40;
 	void LogFrame(float Dt);
 	void ReadCommandLine();
+	// Logs a warning for each command-line flag that does nothing without another.
+	void WarnIdleFlags() const;
 	void Automate(float Dt);
 
 	TWeakObjectPtr<UDirectionalLightComponent> Sun;

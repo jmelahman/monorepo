@@ -2,9 +2,55 @@
 # Rides the coast unattended and offscreen at a held power, taking screenshots with the HUD, and
 # reports how far and fast it got. Usage: scripts/ride_test.sh [WATTS] [SHOTS] [START_METRES] [ARGS...]
 # e.g. scripts/ride_test.sh 220 10,40,80 0 -RideTrainer=sim. Extra arguments go to the game. Shots land in OC_OUT (default shared scratch/<ticket>/ride_test).
+# A flag that does nothing without another one (-RideMoments without -RideSway, say) is refused.
+# The size is the caller's OC_RES, else local.env's, else 1920x1080.
 # OC_MAP picks the level (default /Game/Coast/L_Coast). OC_TOUR=1 instead tours the menus (ARidePlayerController's -RideTour) and screenshots each.
 set -u
 here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd) || exit 1
+# Flags that do nothing without another, as FLAG:NEEDED (a trailing = takes a value). The game
+# warns about the same pairs (RidePawn.cpp); scripts/test_ride_flags.py keeps the lists alike.
+needs=(
+	RideMoments=:RideSway
+	RideStand=:RideSway
+	RideClipStart=:RideClip=
+	RideClipFrames=:RideClip=
+	RideClipHud=:RideClip=
+	RideClipMenu=:RideClip=
+	RideCine=:RideClip=
+	RideDrone=:RideClip=
+	RideDroneDelay=:RideDrone=
+	RideExecAt=:RideExec=
+	RideWorkoutSkip=:RideWorkout=
+	RideTourRide=:RideTour=
+	RideTourRoute=:RideTour=
+	RideTourSettle=:RideTour=
+)
+game_args=("${@:4}")
+[ -z "${OC_TOUR:-}" ] || game_args+=(-RideTour=on)
+# Whether the game is given this flag; like the engine, the case of its name doesn't matter.
+given() {
+	local arg name=${1,,}
+	for arg in "${game_args[@]}"; do
+		arg=${arg,,}
+		if [[ $name == *= ]]; then
+			[[ $arg != "-$name"?* ]] || return 0
+		else
+			[[ $arg != "-$name" ]] || return 0
+		fi
+	done
+	return 1
+}
+refused=
+for pair in "${needs[@]}"; do
+	flag=${pair%:*} need=${pair#*:}
+	if given "$flag" && ! given "$need"; then
+		why=
+		[ "$need" != RideSway ] || why=" (body motion is off in unattended rides)"
+		echo "ride_test: -${flag%=} does nothing without -${need%=}$why" >&2
+		refused=1
+	fi
+done
+[ -z "$refused" ] || exit 2
 # shellcheck source=ue_env.sh
 . "$here/ue_env.sh"
 ue_require_vv "$0" "$@"
@@ -13,11 +59,13 @@ PROJECT=$UE_DIR/Veloverse/Veloverse.uproject
 OUT=${OC_OUT:-$(python3 "$here/scratch.py" path ride_test)}
 python3 "$here/scratch.py" prune >/dev/null || true
 cd "$UE_DIR" || exit 1
+caller_res=${OC_RES:-}
 # shellcheck source=/dev/null
 [ -f local.env ] && . ./local.env
 # Before the last run's results are removed.
 ue_ddc
-res=${OC_RES:-1920x1080}
+res=${caller_res:-${OC_RES:-1920x1080}}
+echo "ride_test: size $res"
 ride=(-RideWatts="${1:-220}" -RideShots="${2:-10,40,80}" -RideStart="${3:-0}" -RideShotDir="$OUT")
 [ -n "${OC_TOUR:-}" ] && ride=(-RideTour="$OUT")
 rm -rf "$OUT" && mkdir -p "$OUT" && chmod a+rwx "$OUT"
