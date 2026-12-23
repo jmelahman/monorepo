@@ -37,6 +37,8 @@ type Deps struct {
 	// report; nil never ends it.
 	Context  context.Context
 	UsageNow func() time.Time
+	// InsightsNow is when an insights report ends. Nil uses time.Now.
+	InsightsNow func() time.Time
 	// Now is the clock used to time requests for slow/abandoned route reporting.
 	// Nil uses time.Now.
 	Now      func() time.Time
@@ -110,12 +112,16 @@ func NewMux(d Deps) http.Handler {
 	if d.UsageNow == nil {
 		d.UsageNow = time.Now
 	}
+	if d.InsightsNow == nil {
+		d.InsightsNow = time.Now
+	}
 	var dataDir string
 	if d.Config != nil {
 		dataDir = d.Config.DataDir
 	}
 	h := &handlers{
 		insightsCache:    insightsCache{ctx: d.Context},
+		insightsNow:      d.InsightsNow,
 		quotas:           usageCache{ctx: d.Context, now: d.UsageNow},
 		thumbs:           newThumbCache(dataDir),
 		push:             pushSvc,

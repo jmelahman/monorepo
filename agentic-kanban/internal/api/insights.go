@@ -188,7 +188,7 @@ func (h *handlers) insights(w http.ResponseWriter, r *http.Request) {
 		scope = append(scope, ',')
 	}
 	body, err := h.insightsCache.get(r.Context(), insightsKey{hours: hours, scope: string(scope)}, insightsFirstWait, func(ctx context.Context) ([]byte, error) {
-		resp, err := h.collectInsights(ctx, time.Now().UTC(), hours, boardIDs)
+		resp, err := h.collectInsights(ctx, h.insightsNow().UTC(), hours, boardIDs)
 		if err != nil {
 			return nil, err
 		}

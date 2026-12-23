@@ -9,6 +9,7 @@ import (
 	"github.com/jmelahman/kanban/internal/api"
 	"github.com/jmelahman/kanban/internal/board"
 	"github.com/jmelahman/kanban/internal/db"
+	"github.com/jmelahman/kanban/internal/kanbantest"
 )
 
 func seedInsightsBoardWithLandedFixes(t *testing.T, e *testEnv, now time.Time) (*db.Board, map[string]time.Time) {
@@ -74,9 +75,23 @@ func addTurn(t *testing.T, e *testEnv, boardID, sessionID int64, turnID, status 
 }
 
 func TestInsightsFrictionFixesAndCoverage(t *testing.T) {
-	e := newEnv(t)
+	// Days are UTC, so the hour matters: around UTC midnight, and around
+	// midnight five hours west of it.
+	for _, clock := range []string{"00:00", "00:59", "01:00", "04:59", "05:00", "12:00", "23:00", "23:59"} {
+		t.Run(clock, func(t *testing.T) {
+			now, err := time.Parse(time.DateTime, "2026-03-10 "+clock+":00")
+			if err != nil {
+				t.Fatal(err)
+			}
+			checkFrictionFixesAndCoverage(t, now)
+		})
+	}
+}
+
+func checkFrictionFixesAndCoverage(t *testing.T, now time.Time) {
+	e := newEnvWith(t, kanbantest.Options{InsightsNow: func() time.Time { return now }})
 	ctx := t.Context()
-	now := time.Now().UTC().Truncate(time.Hour)
+	now = now.Truncate(time.Hour)
 	// Put recording start 5 days ago so we can test both before-recording and
 	// fully recorded periods inside a 7-day window. The half hour keeps it off
 	// midnight, so the partial report a minute earlier is on the same UTC day.

@@ -24,6 +24,7 @@ import (
 
 type handlers struct {
 	insightsCache   insightsCache
+	insightsNow     func() time.Time
 	insightsGit     insightsGitCache
 	columnSortCache columnSortCache
 	// friction is the session trace analyzer.

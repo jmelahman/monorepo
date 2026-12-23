@@ -84,6 +84,8 @@ type Env struct {
 // Options customizes a test server.
 type Options struct {
 	UsageNow func() time.Time
+	// InsightsNow is when insights reports end; nil is the real clock.
+	InsightsNow func() time.Time
 	// DirectorIO overrides the director's agent PTY edge, so tests can observe
 	// the one-line notices it would receive. Nil uses the session manager.
 	DirectorIO director.AgentIO
@@ -232,7 +234,7 @@ func NewWithOptions(t testing.TB, opts Options) *Env {
 
 	handler := api.NewMux(api.Deps{
 		Context:  apiCtx,
-		UsageNow: opts.UsageNow, ProcRoot: opts.ProcRoot,
+		UsageNow: opts.UsageNow, InsightsNow: opts.InsightsNow, ProcRoot: opts.ProcRoot,
 		Store: store, Sessions: sessionMgr, Hooks: hookRunner, Config: cfg,
 		Bus: bus, Push: pushSvc, Jobs: jobQueue, Director: directors, Triage: opts.Triage,
 		MetaReviewRunner: opts.MetaReviewRunner, Usage: usage,
