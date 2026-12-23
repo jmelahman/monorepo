@@ -1,0 +1,111 @@
+"""rock_seat: no placed rock's base may hang clear of the ground (#1251)."""
+
+import math
+
+import pytest
+
+np = pytest.importorskip("numpy")
+import rock_seat as rs  # noqa: E402
+
+SPACING = 7.0
+
+
+def block(length=4.0, width=3.0, tall=2.0):
+    """The vertices of a box standing on z = 0, its faces filled in."""
+    n = np.linspace(-0.5, 0.5, 13)
+    x, y, z = np.meshgrid(n * length, n * width, (n + 0.5) * tall)
+    return np.column_stack([x.ravel(), y.ravel(), z.ravel()])
+
+
+BLOCK = rs.shape_of(block())
+SLAB = rs.shape_of(block(6.0, 6.0, 1.0))
+
+
+def land(height):
+    """A ground(x, y) over a 41 x 41 landscape with `height(x, y)` at its vertices."""
+    at = (np.arange(41) - 20) * SPACING
+    x, y = np.meshgrid(at, at)
+    h = np.broadcast_to(height(x, y), x.shape).astype(np.float32)
+    return lambda px, py: rs.surface(h, SPACING, px, py)
+
+
+def rock(z=0.0, yaw=0.0, scale=1.0, pitch=0.0, roll=0.0, group="Cliffs", key="/Game/SM_Block"):
+    return [group, key, 0.0, 0.0, z * 100, yaw, scale, pitch, roll]
+
+
+FLAT = land(lambda x, y: 0 * x)
+CREST = land(lambda x, y: -0.35 * np.abs(x))
+
+
+def test_shape_keeps_the_outer_rim_and_the_top():
+    rim, top = np.array(BLOCK["rim"]), np.array(BLOCK["top"])
+    assert np.ptp(rim[:, 0]) == pytest.approx(4.0) and np.ptp(rim[:, 1]) == pytest.approx(3.0)
+    assert rim[:, 2].max() == 0 and top[:, 2].min() == 2.0
+
+
+def test_axes_turn_as_unreal_does():
+    # FRotator: yaw turns X towards Y, a positive pitch lifts X, a positive roll drops Y.
+    assert rs.axes(90, 0, 0)[0] == pytest.approx([0, 1, 0])
+    assert rs.axes(0, 30, 0)[0] == pytest.approx([math.cos(math.radians(30)), 0, 0.5])
+    assert rs.axes(0, 0, 30)[1] == pytest.approx([0, math.cos(math.radians(30)), -0.5])
+
+
+def test_surface_splits_the_quad_like_the_landscape():
+    h = np.zeros((3, 3), np.float32)
+    h[1, 2] = 7.0  # the vertex at (7, 0)
+    assert rs.surface(h, SPACING, 7.0, 0.0) == pytest.approx(7.0)
+    assert rs.surface(h, SPACING, 3.5, 3.5) == pytest.approx(0.0)  # on the diagonal
+    assert rs.surface(h, SPACING, 3.5, 0.0) == pytest.approx(3.5)
+
+
+def test_a_bedded_rock_stays_as_it_is():
+    item = rock(z=-0.5)
+    assert rs.seat(item, BLOCK, FLAT) is item
+
+
+def test_the_far_side_counts_on_a_crest():
+    """The centre is on the ground and level; both ends hang. This is moor_back's slab."""
+    item = rock(z=0.0)
+    assert rs.gap(item, BLOCK, CREST) == pytest.approx(0.7, abs=0.05)
+    got = rs.seat(item, BLOCK, CREST)
+    assert rs.gap(got, BLOCK, CREST) <= -rs.BED + 1e-6
+    assert got[:4] == item[:4] and got[5:] == item[5:]
+
+
+def test_a_rock_that_would_sink_too_far_is_dropped():
+    assert rs.seat(rock(z=1.5), BLOCK, FLAT) is None
+
+
+def test_a_flat_slab_lies_along_the_slope_instead():
+    for yaw in (0, 40, 130, 250):
+        for height in (lambda x, y: 0.5 * x, lambda x, y: -0.4 * y, lambda x, y: 0.3 * x + 0.4 * y):
+            ground = land(height)
+            assert rs.sink(rock(yaw=yaw), SLAB, ground) is None
+            got = rs.seat(rock(yaw=yaw), SLAB, ground)
+            assert got is not None
+            assert rs.gap(got, SLAB, ground) <= -rs.BED + 1e-6
+            assert got[4] > -60  # laid on the slope, not pushed under it
+
+
+def test_scale_pitch_and_roll_are_posed():
+    for scale in (0.5, 1.4, [1.2, 0.7, 0.9]):
+        for pitch, roll in ((0, 0), (12, 0), (0, -9), (8, 7)):
+            got = rs.seat(rock(0.1, 35, scale, pitch, roll), BLOCK, CREST)
+            assert got is None or rs.gap(got, BLOCK, CREST) <= rs.SLACK
+
+
+def test_seat_all_leaves_the_rest_alone():
+    shapes = {"SM_Block": BLOCK}
+    other = ["Trees", "/Game/SM_Tree", 0, 0, 900, 0, 1, 0, 0]
+    away = rock(z=5.0)
+    away[2] = 5000.0
+    items = [other, away, rock(z=0.1), rock(z=9.0)]
+    kept, counts = rs.seat_all(items, shapes, FLAT, lambda x, y: x < 10)
+    assert kept[0] is other and kept[1] is away and len(kept) == 3
+    row = counts["Cliffs", "SM_Block"]
+    assert (row["placed"], row["hung"], row["sunk"], row["dropped"], row["hang"]) == (2, 2, 1, 1, 0)
+
+
+def test_a_rock_without_a_shape_is_an_error():
+    with pytest.raises(KeyError, match="SM_New"):
+        rs.seat_all([rock(key="/Game/SM_New")], {}, FLAT, lambda x, y: True)
