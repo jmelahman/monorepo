@@ -300,6 +300,11 @@ Thin or fake-looking grass is a structural problem; tints and densities won't fi
   Check a package with `-RideExec="grass.DumpGrassData"` (`-RideExecAt=SECONDS`, default 30,
   commands split on `|`). `-ExecCmds` sets cvars at SetByConsole, which pins them against the
   pawn's SetByCode. `r.GPUScene.MaxInstances` is a dummy cvar in this engine.
+- **An uncooked `-game` ride shows old grass after a plain `rebuild-ground`.** The level keeps
+  the grass maps saved with its landscape, and a game world plants them without checking them
+  against the material, until its own rebuild reaches the tile (over a minute near the start).
+  Packages strip saved maps, so they are right. For captures of a changed grass rule add
+  `"-RideExec=grass.GrassMap.EvictAll 1" -RideExecAt=5` and take the first still 10 s later.
 
 ## Importing Fab assets
 
