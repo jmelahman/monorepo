@@ -1,5 +1,5 @@
-// The power panel in the menus (PowerPanel.h): Settings > Power panel, clicking a stat or the big
-// number while paused, and the chooser both open.
+// The power panel in the menus (PowerPanel.h): Settings > Power panel with its chooser, and the
+// panel as it rides over the pause page.
 #include "RideMenu.h"
 
 #include "PowerPanel.h"
@@ -56,7 +56,8 @@ void URideMenu::ClosePanelPicker()
 	Focus = PickedFrom;
 }
 
-// The panel drawn at K frame units to a HUD unit, its corner At.X, At.Y, with each stat a button.
+// The settings preview: the panel at K frame units to a HUD unit, its corner At.X, At.Y, with the
+// power and each stat a button.
 void URideMenu::PaintEditablePanel(FPaintContext& C, const VeloversePanel::FPlace& At, float K) const
 {
 	URideMenu* M = &C.Menu;
@@ -79,22 +80,19 @@ void URideMenu::PaintEditablePanel(FPaintContext& C, const VeloversePanel::FPlac
 		FHit& H = C.Hit(Key, Min.X * K, Min.Y * K, Size.X * K, Size.Y * K);
 		H.OnClick = [M, I] { M->PickPanelSlot(I); };
 	}
-	if (!At.bWorkout)
+	const FBox2f Big = VeloversePanel::BigNumber(At);
+	const FVector2f Min = Big.Min, Size = Big.GetSize();
+	const float L = C.Lift(TEXT("panel_big"));
+	if (L > 0.001f)
 	{
-		const FBox2f Big = VeloversePanel::BigNumber(At);
-		const FVector2f Min = Big.Min, Size = Big.GetSize();
-		const float L = C.Lift(TEXT("panel_big"));
-		if (L > 0.001f)
-		{
-			Hud.Round(Min.X, Min.Y, Size.X, Size.Y, 7.f, InkA(0.13f * L));
-		}
-		C.P.Layer = Hud.Layer;
-		C.Ring(TEXT("panel_big"), Min.X * K, Min.Y * K, Size.X * K, Size.Y * K, 7.f * K);
-		Hud.Layer = C.P.Layer;
-		FHit& H = C.Hit(TEXT("panel_big"), Min.X * K, Min.Y * K, Size.X * K, Size.Y * K);
-		const bool b3s = C.Pawn->Profile.bPanelPower3s;
-		H.OnClick = [M, b3s] { M->SetPanelPower3s(!b3s); };
+		Hud.Round(Min.X, Min.Y, Size.X, Size.Y, 7.f, InkA(0.13f * L));
 	}
+	C.P.Layer = Hud.Layer;
+	C.Ring(TEXT("panel_big"), Min.X * K, Min.Y * K, Size.X * K, Size.Y * K, 7.f * K);
+	Hud.Layer = C.P.Layer;
+	FHit& H = C.Hit(TEXT("panel_big"), Min.X * K, Min.Y * K, Size.X * K, Size.Y * K);
+	const bool b3s = C.Pawn->Profile.bPanelPower3s;
+	H.OnClick = [M, b3s] { M->SetPanelPower3s(!b3s); };
 	C.P.Layer = Hud.Layer;
 }
 
@@ -150,7 +148,7 @@ void URideMenu::PaintPanelSettings(FPaintContext& C, float Left, float Right, fl
 	PaintEditablePanel(C, At, K);
 }
 
-// Paused: the HUD's own panel, lifted out of the shade where it sits, with its stats to click.
+// Paused: the HUD's own panel as it rides, lifted out of the shade where it sits.
 void URideMenu::PaintPausePanel(FPaintContext& C) const
 {
 	if (!C.Pawn || !C.Pawn->bStarted || !C.Pawn->Profile.bHud)
@@ -159,10 +157,9 @@ void URideMenu::PaintPausePanel(FPaintContext& C) const
 	}
 	// HUD units (720 tall, times the rider's scale, RideOverlay.cpp) in the menu's 1080.
 	const float K = 1.5f * FMath::Clamp(C.Pawn->Profile.HudScale / 100.f, 0.7f, 1.25f) * 0.9f;
-	const VeloversePanel::FPlace At = VeloversePanel::Place(*C.Pawn);
-	PaintEditablePanel(C, At, K);
-	const FSlateFontInfo F = C.P.Font("Medium", 15.f);
-	C.P.Text(At.X * K, (At.Y + At.Height) * K + 26.f, At.bWorkout ? TEXT("Click a stat to change it") : TEXT("Click the power or a stat to change it"), F, Muted);
+	FPainter Hud{C.P.G, C.P.Out, C.P.Layer, C.P.S * K};
+	VeloversePanel::Paint(Hud, VeloversePanel::Place(*C.Pawn), *C.Pawn, static_cast<float>(C.Pawn->Reading.Watts));
+	C.P.Layer = Hud.Layer;
 }
 
 void URideMenu::PaintPanelPicker(FPaintContext& C) const
