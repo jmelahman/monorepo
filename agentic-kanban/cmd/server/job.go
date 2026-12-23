@@ -68,7 +68,8 @@ A job runs a shell command in a copy of a session's sandbox. Jobs that name the
 same --resource run one at a time, so agents can share one editor or GPU
 without colliding. A job with --expect <= 10m may start ahead of longer or
 unstated ones (each queued job is passed at most twice, and never once it has
-waited 60m). Every job has a time limit; --stall flags a job whose log stops
+waited 60m). The director or the user can move a queued job to the front with
+"job first". Every job has a time limit; --stall flags a job whose log stops
 growing, without stopping it.
 
 Inside a session, --session defaults to $KANBAN_SESSION_ID and the server to
@@ -292,7 +293,30 @@ and 75 when --timeout passes while the job is still queued or running.`,
 		},
 	}
 
-	parent.AddCommand(submit, list, show, logCmd, wait, cancel)
+	first := &cobra.Command{
+		Use:   "first <id>",
+		Short: "Move a queued job to the front of its resource's queue",
+		Long: `Move a queued job to the front of its resource's queue.
+
+It starts when the running job ends, which is never stopped or disturbed. Short
+jobs don't pass a moved job, and of two moved jobs the later move goes first.
+Only the board's director or the user may do this: worker sessions are refused.`,
+		Args: cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			id, err := parseInt64(args[0], "job id")
+			if err != nil {
+				return err
+			}
+			j, err := cl(cmd).MoveJobFirst(cmd.Context(), id)
+			if err != nil {
+				return err
+			}
+			fmt.Fprintf(cmd.OutOrStdout(), "job %d %s\n", j.ID, describeJobState(j))
+			return nil
+		},
+	}
+
+	parent.AddCommand(submit, list, show, logCmd, wait, cancel, first)
 	return parent
 }
 
@@ -376,9 +400,12 @@ func jobExitCode(j client.Job) int {
 }
 
 func describeJobState(j client.Job) string {
-	switch {
-	case j.State == "queued":
-		var notes []string
+	var notes []string
+	if j.MovedBy != "" {
+		notes = append(notes, "moved to front by "+j.MovedBy)
+	}
+	switch j.State {
+	case "queued":
 		if j.Position > 0 {
 			notes = append(notes, strconv.Itoa(j.Position)+" ahead")
 		}
@@ -388,24 +415,14 @@ func describeJobState(j client.Job) string {
 		if j.WaitReason != "" {
 			notes = append(notes, j.WaitReason)
 		}
-		if len(notes) > 0 {
-			return "queued (" + strings.Join(notes, ", ") + ")"
-		}
-		return "queued"
-	case j.State == "running":
-		var notes []string
+	case "running":
 		if j.Stalled {
 			notes = append(notes, "stalled")
 		}
 		if j.OverranEstimate {
 			notes = append(notes, "over estimate")
 		}
-		if len(notes) > 0 {
-			return "running (" + strings.Join(notes, ", ") + ")"
-		}
-		return "running"
-	case j.State == "failed":
-		var notes []string
+	case "failed":
 		if j.OOMKilled {
 			notes = append(notes, "killed by kernel: out of memory")
 		}
@@ -415,12 +432,13 @@ func describeJobState(j client.Job) string {
 		if j.ExitCode != nil {
 			notes = append(notes, "exit "+strconv.Itoa(*j.ExitCode))
 		}
-		if len(notes) > 0 {
-			return "failed (" + strings.Join(notes, ", ") + ")"
+	default:
+		if j.OverranEstimate {
+			notes = append(notes, "over estimate")
 		}
-		return "failed"
-	case j.OverranEstimate:
-		return j.State + " (over estimate)"
+	}
+	if len(notes) > 0 {
+		return j.State + " (" + strings.Join(notes, ", ") + ")"
 	}
 	return j.State
 }

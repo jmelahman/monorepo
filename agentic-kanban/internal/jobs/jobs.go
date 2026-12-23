@@ -1,7 +1,8 @@
 // Package jobs runs long, queued commands for sessions: builds, renders,
 // test suites. Each job names a resource ("unreal", "gpu"), and jobs on one
-// resource run one at a time in the order they were submitted, so two agents
-// never fight over the same editor. A job runs in a copy of the submitting
+// resource run one at a time, in the order they were submitted unless a short
+// job passes or one is moved to the front, so two agents never fight over the
+// same editor. A job runs in a copy of the submitting
 // session's sandbox, so it can do no more than the session could, and it
 // outlives the session.
 //
@@ -138,6 +139,10 @@ type Job struct {
 	// PassedCount is how many times a short job has started ahead of this
 	// queued job on its resource.
 	PassedCount int `json:"passed_count,omitempty"`
+	// MovedBy and MovedAt say who last moved the job to the front of its
+	// resource's queue (MoveFirst), and when.
+	MovedBy string     `json:"moved_by,omitempty"`
+	MovedAt *time.Time `json:"moved_at,omitempty"`
 	// Position is how many jobs are ahead of a queued one on its resource.
 	Position int `json:"position,omitempty"`
 	// WaitReason explains why a queued job at the head of its resource is held
@@ -174,6 +179,9 @@ type runState struct {
 	// OverrunNoticed records that this running job was already reported as
 	// holding its resource past its expected time, so it is reported once.
 	OverrunNoticed bool `json:"overrun_noticed,omitempty"`
+	// MoveSeq orders moved jobs: the highest is the latest move and starts
+	// first. 0 means the job was never moved.
+	MoveSeq int64 `json:"move_seq,omitempty"`
 	// Cleanup identifies a temporary git worktree owned by the job that must
 	// be removed before the job is marked done, including after a restart.
 	Cleanup *WorktreeCleanup `json:"cleanup,omitempty"`
@@ -574,6 +582,48 @@ func (q *Queue) Get(id int64) (Job, bool) {
 	return q.view(e), true
 }
 
+// ErrNotFound and ErrNotQueued are why MoveFirst refuses a job.
+var (
+	ErrNotFound  = errors.New("not found")
+	ErrNotQueued = errors.New("only a queued job can be moved")
+)
+
+// MoveFirst puts a queued job at the front of its resource's queue, ahead of
+// jobs moved earlier, and records who moved it. A moved job is never passed by
+// short jobs. The running job is left alone.
+func (q *Queue) MoveFirst(id int64, by string) (Job, error) {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	e, ok := q.jobs[id]
+	if !ok {
+		return Job{}, fmt.Errorf("job %d %w", id, ErrNotFound)
+	}
+	switch e.job.State {
+	case Queued:
+	case Running:
+		return Job{}, fmt.Errorf("job %d is already running: %w", id, ErrNotQueued)
+	case Succeeded, Failed, TimedOut, Canceled:
+		return Job{}, fmt.Errorf("job %d has already finished (%s): %w", id, e.job.State, ErrNotQueued)
+	}
+	if q.closed {
+		return Job{}, errors.New("the server is stopping")
+	}
+	var last int64
+	for _, o := range q.jobs {
+		last = max(last, o.run.MoveSeq)
+	}
+	prevBy, prevAt, prevSeq := e.job.MovedBy, e.job.MovedAt, e.run.MoveSeq
+	now := q.now()
+	e.job.MovedBy, e.job.MovedAt, e.run.MoveSeq = by, &now, last+1
+	// A move that isn't on disk would be lost by a restart, so it fails.
+	if err := q.save(e); err != nil {
+		e.job.MovedBy, e.job.MovedAt, e.run.MoveSeq = prevBy, prevAt, prevSeq
+		return Job{}, err
+	}
+	q.schedule()
+	return q.view(e), nil
+}
+
 // Filter picks jobs for List. Zero fields match everything.
 type Filter struct {
 	BoardID  int64
@@ -813,12 +863,13 @@ type schedItem struct {
 
 func (it schedItem) canBePassed() bool {
 	return !it.short &&
+		it.e.run.MoveSeq == 0 &&
 		it.e.job.MemoryWaitSince == nil &&
 		it.passed < MaxJobPasses &&
 		it.waited < MaxJobWaitForPass
 }
 
-// pickNextIndex returns the index in a FIFO-sorted slice for one resource that
+// pickNextIndex returns the index in a slice in queue order for one resource that
 // should start next. A short job may jump ahead of long, unprotected jobs.
 func pickNextIndex(fifo []schedItem) int {
 	if len(fifo) <= 1 || !fifo[0].canBePassed() {
@@ -845,7 +896,10 @@ func (q *Queue) schedItemsLocked(queued []*entry, now time.Time) []schedItem {
 			waited: now.Sub(e.job.CreatedAt),
 		}
 	}
-	slices.SortFunc(items, func(a, b schedItem) int { return cmp.Compare(a.e.job.ID, b.e.job.ID) })
+	// Moved jobs first, the latest move ahead; the rest in submission order.
+	slices.SortFunc(items, func(a, b schedItem) int {
+		return cmp.Or(cmp.Compare(b.e.run.MoveSeq, a.e.run.MoveSeq), cmp.Compare(a.e.job.ID, b.e.job.ID))
+	})
 	return items
 }
 

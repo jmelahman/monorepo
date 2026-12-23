@@ -346,6 +346,12 @@ Returns the job once it ends, or after `timeout` seconds (at most 300), whicheve
 
 Stops a queued or running job and returns it. Canceling a finished job changes nothing.
 
+### `POST /api/jobs/{id}/first`
+
+Moves a queued job to the front of its resource's queue and returns it, with `moved_by` (`director` or `user`) and `moved_at` set. It starts when the running job ends, or at once if the resource is free; the running job is not stopped. Short jobs don't pass a moved job, and of two moved jobs the later move goes first. The move survives a server restart.
+
+Only the board's director (`X-Kanban-Actor: director`) or the user may call it: a request with a worker session header, or from any other actor, returns 403. Returns 404 for an unknown job, and 409 for one that is already running or finished.
+
 ## Activity and the director
 
 ### `GET /api/boards/{id}/wait?consumer=<name>`

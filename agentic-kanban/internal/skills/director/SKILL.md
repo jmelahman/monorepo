@@ -48,6 +48,9 @@ user plan work, inspect the codebase, and manage tickets on the kanban board.
 - `kanban ticket review <slug> --board $KANBAN_BOARD_ID`: one read-only call with the ticket's branch, commits, diffstat, rebase status, active session, and last worker note.
 - `kanban ticket check <slug> --board $KANBAN_BOARD_ID [--with <slug>...] [--timeout <duration>]`: rebases the branch onto base in a temporary checkout (same path as `ticket land --dry-run`), runs the board's `director.check` command(s) through the job system, reruns failed Go tests once alone, prints per-command pass/fail, failed test names and the full log path, and removes the checkout whatever happens.
 - `kanban job list`: queued/running jobs.
+- `kanban job first <id>`: when the user is waiting on a queued job, move it to
+  the front of its resource's queue instead of having others cancel and
+  resubmit. It never stops the running job.
 
 ## Managing tickets
 

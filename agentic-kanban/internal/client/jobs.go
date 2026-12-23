@@ -34,6 +34,8 @@ type Job struct {
 	Stalled         bool       `json:"stalled,omitempty"`
 	OverranEstimate bool       `json:"overran_estimate,omitempty"`
 	PassedCount     int        `json:"passed_count,omitempty"`
+	MovedBy         string     `json:"moved_by,omitempty"`
+	MovedAt         *time.Time `json:"moved_at,omitempty"`
 	Position        int        `json:"position,omitempty"`
 	WaitReason      string     `json:"wait_reason,omitempty"`
 	MemoryWaitSince *time.Time `json:"memory_wait_since,omitempty"`
@@ -83,6 +85,11 @@ func (c *Client) GetJob(ctx context.Context, id int64) (Job, error) {
 // CancelJob calls POST /api/jobs/{id}/cancel.
 func (c *Client) CancelJob(ctx context.Context, id int64) (Job, error) {
 	return c.job(ctx, http.MethodPost, jobPath(id, "/cancel"), nil, http.StatusOK)
+}
+
+// MoveJobFirst calls POST /api/jobs/{id}/first.
+func (c *Client) MoveJobFirst(ctx context.Context, id int64) (Job, error) {
+	return c.job(ctx, http.MethodPost, jobPath(id, "/first"), nil, http.StatusOK)
 }
 
 // WaitJob blocks until the job ends or ctx is done. It long-polls, so it

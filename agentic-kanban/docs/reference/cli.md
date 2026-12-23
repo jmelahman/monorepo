@@ -949,6 +949,7 @@ kanban job list          # queued and running jobs
 kanban job list --all    # with finished ones
 kanban job log 12 -f
 kanban job cancel 12
+kanban job first 14      # director or user: run job 14 next on its resource
 ```
 
 ### `job submit -- <command>...`
@@ -976,7 +977,7 @@ If your work depends on the job, wait in the same turn. Use a `--timeout` shorte
 
 ### `job list`
 
-Lists running jobs first, queued jobs in their real start order (showing the `EXPECT` column), and finished jobs (with `--all`) newest first. For a running job that stated `--expect`, the `LEFT` column shows the expected time left (`12m left`) or how far past it the job is (`27m over`). The server keeps the 500 most recently finished jobs and their logs across all resources.
+Lists running jobs first, queued jobs in their real start order (showing the `EXPECT` column), and finished jobs (with `--all`) newest first. A job moved with `job first` says so, and by whom, in `STATE`, such as `queued (moved to front by director, 1 ahead)`. For a running job that stated `--expect`, the `LEFT` column shows the expected time left (`12m left`) or how far past it the job is (`27m over`). The server keeps the 500 most recently finished jobs and their logs across all resources.
 
 | Flag            | Default            | Description |
 | --------------- | ------------------ | ----------- |
@@ -995,6 +996,7 @@ Lists running jobs first, queued jobs in their real start order (showing the `EX
 | `job log <id> [-f]`         | Prints the job's output. `-f`, `--follow` keeps printing until the job ends. |
 | `job wait <id> [--log] [--timeout <duration>]` | Waits for the job to end. Exit codes: `0` succeeded, the job's own code if failed (`1` if none), `124` job timed out, `130` job canceled, `75` `--timeout` expired while still queued or running (prints state and queue position without canceling the job), and `1` wait/CLI error (such as an unknown job or server unreachable for 5 minutes). `--log` streams output, and `--json` prints the finished job. `--timeout` limits the wait without canceling the job; the default (`0`) waits indefinitely. Set it shorter than your shell tool's limit to avoid `143` (`SIGTERM`). |
 | `job cancel <id>`           | Stops a queued or running job. |
+| `job first <id>`            | Moves a queued job to the front of its resource's queue, so it starts when the running job ends. The running job is not stopped. Short jobs don't pass a moved job, and of two moved jobs the later move goes first. The move survives a server restart. Only the board's director or the user may call it; a worker session is refused. A running or finished job is an error. |
 
 The job's ID is in `$KANBAN_JOB_ID` while it runs. Its files are in the server's data directory under `jobs/`.
 

@@ -125,6 +125,38 @@ func TestJobCLI(t *testing.T) {
 		t.Fatalf("list without --all shows finished jobs:\n%s", out)
 	}
 
+	// "job first" moves a queued job; a worker session is refused.
+	t.Setenv("KANBAN_ACTOR", "")
+	hold := filepath.Join(sess.WorktreePath, "finish-hold")
+	moving := make([]client.Job, 0, 2)
+	for _, command := range []string{testenv.WaitForFileShell(hold), "true"} {
+		j, err := client.New(srv, nil).SubmitJob(ctx, client.SubmitJobArgs{SessionID: sess.ID, Resource: "gpu", Command: command})
+		if err != nil {
+			t.Fatal(err)
+		}
+		moving = append(moving, j)
+	}
+	nextID := strconv.FormatInt(moving[1].ID, 10)
+	t.Setenv("KANBAN_SESSION_ID", sid)
+	if _, err := runJob(t, srv, "first", nextID); err == nil || !strings.Contains(err.Error(), "director or the user") {
+		t.Fatalf("first from a worker: %v, want a refusal", err)
+	}
+	t.Setenv("KANBAN_SESSION_ID", "")
+	if out, err := runJob(t, srv, "first", nextID); err != nil || !strings.Contains(out, "moved to front by user") {
+		t.Fatalf("first: %v\n%s", err, out)
+	}
+	if out, _ := runJob(t, srv, "list"); !strings.Contains(out, "queued (moved to front by user, 1 ahead)") {
+		t.Fatalf("list doesn't show the move:\n%s", out)
+	}
+	if err := os.WriteFile(hold, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, j := range moving {
+		if out, err := runJob(t, srv, "wait", strconv.FormatInt(j.ID, 10), "--timeout", "30s"); err != nil {
+			t.Fatalf("wait: %v\n%s", err, out)
+		}
+	}
+
 	// Run a real prompt in the submitting session and capture what the job
 	// completion observer types into it.
 	promptOut := filepath.Join(env.Dir, "notice")

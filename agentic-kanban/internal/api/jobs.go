@@ -229,6 +229,27 @@ func (h *handlers) cancelJob(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, j)
 }
 
+// moveJobFirst puts a queued job at the front of its resource's queue:
+// POST /api/jobs/{id}/first. Like landing, it is for the director or the user.
+func (h *handlers) moveJobFirst(w http.ResponseWriter, r *http.Request) {
+	actor, err := authorizeLand(r)
+	if err != nil {
+		h.httpError(w, errors.New("only the board director or the user may move a job to the front of the queue"), http.StatusForbidden)
+		return
+	}
+	j, err := h.jobs.MoveFirst(pathID(r), actor)
+	switch {
+	case errors.Is(err, jobs.ErrNotFound):
+		h.httpError(w, err, http.StatusNotFound)
+	case errors.Is(err, jobs.ErrNotQueued):
+		h.httpError(w, err, http.StatusConflict)
+	case err != nil:
+		h.httpError(w, err, http.StatusInternalServerError)
+	default:
+		writeJSON(w, http.StatusOK, j)
+	}
+}
+
 // checkJobDir refuses a job directory inside the workspace when it doesn't
 // exist or isn't a directory, so typos like --dir <repo-name> fail at submit
 // instead of after waiting in the queue. Paths outside the workspace (and

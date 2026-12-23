@@ -230,6 +230,9 @@ Queue builds and long-running checks as jobs (`kanban job submit --expect <durat
 minutes that can be picked up where they stopped, so others can run in between.
 A `[kanban] job N ... has run X, expected Y` notice means others are waiting on
 that resource; the job was not stopped.
+When the user is waiting on a queued job, run `kanban job first <id>`: it starts
+as soon as the running job ends, without anyone canceling and resubmitting
+theirs. It never stops the running job; `kanban job list` shows who moved what.
 
 ## Landing reviewed branches
 
