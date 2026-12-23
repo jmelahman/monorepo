@@ -8162,7 +8162,9 @@ def snow_pass(out, g, bio, road, rng, taken):
                 off = float(rng.uniform(6.0, 17.0))
                 cx, cy = px + nx * off, py + ny * off
                 for _ in range(int(rng.integers(1, 4))):
-                    x, y = (float(v) for v in (cx, cy, *rng.normal(0.0, 1.5, 2)))
+                    x, y = (
+                        c + float(d) for c, d in zip((cx, cy), rng.normal(0.0, 1.5, 2), strict=True)
+                    )
                     mesh = bushes[int(rng.integers(5))]
                     sc, yaw = float(rng.uniform(0.6, 1.2)), float(rng.uniform(0, 360))
                     if float(g.at(g.slope, x, y)) < 0.75 and free(x, y, 0.8 * sc, 5.2):
