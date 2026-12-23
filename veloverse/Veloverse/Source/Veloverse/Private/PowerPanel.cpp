@@ -9,7 +9,7 @@ using Veloverse::EPanelStat;
 
 namespace
 {
-constexpr float PanelHeadHeight = 130.f, PanelRowHeight = 46.f, PanelPad = 16.f;
+constexpr float PanelHeadHeight = 108.f, PanelRowHeight = 46.f, PanelPad = 16.f;
 
 const FLinearColor PanelInk = Hex(0xF4F1EA);
 const FLinearColor PanelDim = Hex(0xF4F1EA, 0.72f);
@@ -71,7 +71,6 @@ void PaintStats(const FPainter& P, const VeloversePanel::FPlace& At, const ARide
                 bool bEditing)
 {
 	const Veloverse::FPanelLive Live = Pawn.PanelLive(Watts);
-	const bool bLoop = Pawn.Track && Pawn.Track->bClosed;
 	for (int32 I = 0; I < Veloverse::PanelSlotCount; ++I)
 	{
 		const EPanelStat Stat = Pawn.Profile.Panel[I];
@@ -81,31 +80,24 @@ void PaintStats(const FPainter& P, const VeloversePanel::FPlace& At, const ARide
 			continue;
 		}
 		const FBox2f Box = VeloversePanel::Cell(At, I);
-		const float X = Box.Min.X, Y = Box.Min.Y, Room = Box.GetSize().X - 6.f;
-		FString Label = UTF8_TO_TCHAR(Veloverse::PanelStatNames[static_cast<int32>(Stat)].Label);
-		// A loop has no end, so what's left is what's left of this lap.
-		if (bLoop && Stat == EPanelStat::DistanceLeft)
-		{
-			Label = TEXT("LAP TO GO");
-		}
-		else if (bLoop && Stat == EPanelStat::ClimbLeft)
-		{
-			Label = TEXT("LAP CLIMB");
-		}
+		const float Mid = Box.GetCenter().X, Y = Box.Min.Y, Room = Box.GetSize().X - 6.f;
 		const FSlateFontInfo LabelFont = P.Font("Bold", 10.f, 0.06f);
 		if (Stat == EPanelStat::Empty)
 		{
-			P.Text(X, Y + 15.f, TEXT("EMPTY"), LabelFont, Hex(0xF4F1EA, 0.4f));
+			P.Text(Mid, Y + 15.f, TEXT("EMPTY"), LabelFont, Hex(0xF4F1EA, 0.4f), EAlign::Centre);
 			continue;
 		}
-		P.Text(X, Y + 15.f, P.Fit(Label, LabelFont, Room), LabelFont, PanelDim);
-		FString Number, Unit;
-		Format(Stat, Veloverse::PanelValue(Stat, Pawn.PanelTotals, Live), Number, Unit);
+		const VeloversePanel::FShownStat Shown = VeloversePanel::Show(Pawn, Stat, Live);
+		P.Text(Mid, Y + 15.f, P.Fit(Shown.Label, LabelFont, Room), LabelFont, PanelDim, EAlign::Centre);
 		const bool bHeart = Stat == EPanelStat::HeartRate && Live.HeartRate > 0.0;
-		const float Wd = P.Text(X, Y + 38.f, Number, P.Font("Bold", 21.f), bHeart ? Hex(0xFF6B6B) : PanelInk);
-		if (!Unit.IsEmpty())
+		const FSlateFontInfo NumberFont = P.Font("Bold", 21.f), UnitFont = P.Font("Medium", 12.f);
+		const float NumberW = P.Width(Shown.Number, NumberFont);
+		const float UnitW = Shown.Unit.IsEmpty() ? 0.f : 3.f + P.Width(Shown.Unit, UnitFont);
+		const float X = Mid - (NumberW + UnitW) * 0.5f;
+		P.Text(X, Y + 38.f, Shown.Number, NumberFont, bHeart ? Hex(0xFF6B6B) : PanelInk);
+		if (!Shown.Unit.IsEmpty())
 		{
-			P.Text(X + Wd + 3.f, Y + 38.f, Unit, P.Font("Medium", 12.f), PanelDim);
+			P.Text(X + NumberW + 3.f, Y + 38.f, Shown.Unit, UnitFont, PanelDim);
 		}
 	}
 }
@@ -139,6 +131,29 @@ FPlace Place(const ARidePawn& Pawn)
 	return At;
 }
 
+FShownStat Show(const ARidePawn& Pawn, EPanelStat Stat, const Veloverse::FPanelLive& Live)
+{
+	FShownStat Shown;
+	Shown.Label = UTF8_TO_TCHAR(Veloverse::PanelStatNames[static_cast<int32>(Stat)].Label);
+	// A loop has no end, so what's left is what's left of this lap.
+	const bool bLoop = Pawn.Track && Pawn.Track->bClosed;
+	if (bLoop && Stat == EPanelStat::DistanceLeft)
+	{
+		Shown.Label = TEXT("LAP TO GO");
+	}
+	else if (bLoop && Stat == EPanelStat::ClimbLeft)
+	{
+		Shown.Label = TEXT("LAP CLIMB");
+	}
+	Format(Stat, Veloverse::PanelValue(Stat, Pawn.PanelTotals, Live), Shown.Number, Shown.Unit);
+	return Shown;
+}
+
+FBox2f BigNumber(const FPlace& At)
+{
+	return FBox2f(FVector2f(At.X + PanelPad, At.Y + 34.f), FVector2f(At.X + At.Wide - PanelPad, At.Y + 84.f));
+}
+
 FBox2f Cell(const FPlace& At, int32 Slot)
 {
 	const float Wd = (At.Wide - 2.f * PanelPad) * 0.5f;
@@ -152,30 +167,35 @@ void Paint(const FPainter& P, const FPlace& At, const ARidePawn& Pawn, float Wat
 	P.Panel(X, Y, Wide, At.Height, 14.f);
 	if (!At.bWorkout)
 	{
-		const bool bPower = Pawn.Reading.bHasPower;
-		const int32 Zone = bPower ? Pawn.Zone(Watts) : -1;
-		P.Text(X + PanelPad, Y + 25.f, TEXT("POWER"), P.Font("Bold", 12.f, 0.08f), PanelDim);
-		if (bPower)
+		const bool b3s = Pawn.Profile.bPanelPower3s;
+		const std::optional<double> Power = Veloverse::PanelPower(Pawn.PanelTotals, Pawn.PanelLive(Watts), b3s);
+		const int32 Zone = Power ? Pawn.Zone(static_cast<float>(*Power)) : -1;
+		const float Mid = X + Wide * 0.5f;
+		if (Power)
 		{
 			const FString Badge = FString::Printf(TEXT("Z%d %s"), Zone + 1, PanelZoneNames[Zone]);
 			const FSlateFontInfo BadgeFont = P.Font("Bold", 12.f);
 			const float BadgeW = P.Width(Badge, BadgeFont) + 14.f;
-			P.Round(X + Wide - PanelPad - BadgeW, Y + 11.f, BadgeW, 18.f, 6.f, Hex(PanelZoneHex[Zone]));
-			P.Text(X + Wide - PanelPad - 7.f, Y + 25.f, Badge, BadgeFont, PanelBadgeText, EAlign::Right);
+			P.Round(Mid - BadgeW * 0.5f, Y + 11.f, BadgeW, 18.f, 6.f, Hex(PanelZoneHex[Zone]));
+			P.Text(Mid, Y + 25.f, Badge, BadgeFont, PanelBadgeText, EAlign::Centre);
 		}
-		const float Number = P.Text(X + PanelPad, Y + 82.f, bPower ? FString::Printf(TEXT("%.0f"), Watts) : FString(TEXT("–")),
-		                            P.Font("Black", 58.f, -0.02f), PanelInk);
-		P.Text(X + PanelPad + Number + 4.f, Y + 82.f, TEXT("W"), P.Font("Bold", 22.f), PanelInk);
-		const float Wkg = Watts / FMath::Max(Pawn.Profile.WeightKg, 30.f);
-		P.Text(X + PanelPad, Y + 101.f, bPower ? FString::Printf(TEXT("%.2f W/kg"), Wkg) : FString(TEXT("– W/kg")),
-		       P.Font("Bold", 13.f, 0.04f), PanelDim);
-		const float Gap = 3.f, Bar = (Wide - 2.f * PanelPad - 6.f * Gap) / 7.f, Foot = Y + 118.f;
+		const FString Number = Power ? FString::Printf(TEXT("%.0f"), *Power) : FString(TEXT("–"));
+		const FSlateFontInfo NumberFont = P.Font("Black", 58.f, -0.02f), UnitFont = P.Font("Bold", 22.f);
+		const float NumberW = P.Width(Number, NumberFont);
+		const float Left = Mid - (NumberW + 4.f + P.Width(TEXT("W"), UnitFont)) * 0.5f;
+		P.Text(Left, Y + 80.f, Number, NumberFont, PanelInk);
+		P.Text(Left + NumberW + 4.f, Y + 80.f, TEXT("W"), UnitFont, PanelInk);
+		if (b3s)
+		{
+			// Which power this is, over the unit.
+			P.Text(Left + NumberW + 5.f, Y + 55.f, TEXT("3 S"), P.Font("Bold", 11.f, 0.06f), PanelDim);
+		}
+		const float Gap = 3.f, Bar = (Wide - 2.f * PanelPad - 6.f * Gap) / 7.f, Foot = Y + 100.f;
 		for (int32 I = 0; I < 7; ++I)
 		{
 			const float Tall = I == Zone ? 9.f : 5.f;
 			P.Round(X + PanelPad + I * (Bar + Gap), Foot - Tall, Bar, Tall, 2.f, I == Zone ? Hex(PanelZoneHex[I]) : Hex(0xF4F1EA, 0.25f));
 		}
-		P.Rect(X + PanelPad, At.GridY - 1.f, Wide - 2.f * PanelPad, 1.f, Hex(0xF4F1EA, 0.14f));
 	}
 	PaintStats(P, At, Pawn, Watts, bEditing);
 }

@@ -1,5 +1,5 @@
-// The power panel: the big live power, W/kg and zone, then the rider's four stats (PanelStats.h).
-// The ride's HUD paints it, and so do the pause and settings pages, where a stat can be clicked to
+// The power panel: the zone and the big power number (live or 3 s), then the rider's four stats (PanelStats.h).
+// The bike computer shows the same choices. The ride's HUD paints it, and so do the pause and settings pages, where a stat can be clicked to
 // change it.
 #pragma once
 
@@ -21,6 +21,16 @@ struct FPlace
 FPlace Place(const ARidePawn& Pawn);
 // The panel at its usual size, as the settings preview it.
 FPlace Normal(float X, float Y);
+
+// A stat as it's shown: its label on this road, and its number and unit, a dash without a value.
+struct FShownStat
+{
+	FString Label, Number, Unit;
+};
+FShownStat Show(const ARidePawn& Pawn, Veloverse::EPanelStat Stat, const Veloverse::FPanelLive& Live);
+
+// The big number's area, which switches it when clicked in the menus.
+FBox2f BigNumber(const FPlace& At);
 
 // Slot I's cell.
 FBox2f Cell(const FPlace& At, int32 Slot);

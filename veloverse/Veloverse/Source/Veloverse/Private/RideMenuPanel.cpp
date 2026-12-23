@@ -1,5 +1,5 @@
-// The power panel's four stats in the menus (PowerPanel.h): Settings > Power panel, clicking a stat
-// while paused, and the chooser both open.
+// The power panel in the menus (PowerPanel.h): Settings > Power panel, clicking a stat or the big
+// number while paused, and the chooser both open.
 #include "RideMenu.h"
 
 #include "PowerPanel.h"
@@ -26,6 +26,16 @@ void URideMenu::SetPanelSlot(int32 Slot, int32 Stat)
 		FRideProfile Changed = Pawn->Profile;
 		Changed.Panel[Slot] = static_cast<Veloverse::EPanelStat>(
 		    (Stat + Veloverse::PanelStatCount) % Veloverse::PanelStatCount);
+		Pawn->SetProfile(Changed);
+	}
+}
+
+void URideMenu::SetPanelPower3s(bool b3s)
+{
+	if (ARidePawn* Pawn = Rider())
+	{
+		FRideProfile Changed = Pawn->Profile;
+		Changed.bPanelPower3s = b3s;
 		Pawn->SetProfile(Changed);
 	}
 }
@@ -61,13 +71,29 @@ void URideMenu::PaintEditablePanel(FPaintContext& C, const VeloversePanel::FPlac
 		const float L = C.Lift(Key);
 		if (L > 0.001f)
 		{
-			Hud.Round(Min.X - 5.f, Min.Y + 1.f, Size.X + 2.f, Size.Y - 2.f, 7.f, InkA(0.13f * L));
+			Hud.Round(Min.X + 1.f, Min.Y + 1.f, Size.X - 2.f, Size.Y - 2.f, 7.f, InkA(0.13f * L));
 		}
 		C.P.Layer = Hud.Layer;
-		C.Ring(Key, (Min.X - 5.f) * K, (Min.Y + 1.f) * K, (Size.X + 2.f) * K, (Size.Y - 2.f) * K, 7.f * K);
+		C.Ring(Key, (Min.X + 1.f) * K, (Min.Y + 1.f) * K, (Size.X - 2.f) * K, (Size.Y - 2.f) * K, 7.f * K);
 		Hud.Layer = C.P.Layer;
 		FHit& H = C.Hit(Key, Min.X * K, Min.Y * K, Size.X * K, Size.Y * K);
 		H.OnClick = [M, I] { M->PickPanelSlot(I); };
+	}
+	if (!At.bWorkout)
+	{
+		const FBox2f Big = VeloversePanel::BigNumber(At);
+		const FVector2f Min = Big.Min, Size = Big.GetSize();
+		const float L = C.Lift(TEXT("panel_big"));
+		if (L > 0.001f)
+		{
+			Hud.Round(Min.X, Min.Y, Size.X, Size.Y, 7.f, InkA(0.13f * L));
+		}
+		C.P.Layer = Hud.Layer;
+		C.Ring(TEXT("panel_big"), Min.X * K, Min.Y * K, Size.X * K, Size.Y * K, 7.f * K);
+		Hud.Layer = C.P.Layer;
+		FHit& H = C.Hit(TEXT("panel_big"), Min.X * K, Min.Y * K, Size.X * K, Size.Y * K);
+		const bool b3s = C.Pawn->Profile.bPanelPower3s;
+		H.OnClick = [M, b3s] { M->SetPanelPower3s(!b3s); };
 	}
 	C.P.Layer = Hud.Layer;
 }
@@ -84,10 +110,17 @@ void URideMenu::PaintPanelSettings(FPaintContext& C, float Left, float Right, fl
 	const float K = 1.5f, PreviewW = 220.f * K;
 	const VeloversePanel::FPlace At = VeloversePanel::Normal((Right - PreviewW) / K, (Y + 30.f) / K);
 	const float RowRight = Right - PreviewW - 48.f, ButtonW = FMath::Clamp((RowRight - Left) * 0.6f, 220.f, 340.f);
-	P.Text(Left, Y + 22.f, P.Fit(TEXT("The four stats under your power. Click one to change it."),
+	P.Text(Left, Y + 22.f, P.Fit(TEXT("Your power panel and bike computer. Click a stat to change it."),
 	                             P.Font("Medium", 16.f), RowRight - Left),
 	       P.Font("Medium", 16.f), Muted);
 	float RowY = Y + 40.f;
+	const TArray<FString> Powers = {TEXT("Live"), TEXT("3 s average")};
+	P.Text(Left, Mid(RowY + 40.f, 20.f), TEXT("Big number"), P.Font("Bold", 20.f), Ink);
+	C.Segmented(TEXT("pbig"), RowRight - C.SegmentedWidth(Powers, 15.f, 96.f), RowY + 19.f, Powers,
+	            C.Pawn->Profile.bPanelPower3s ? 1 : 0, [M](int32 I) { M->SetPanelPower3s(I == 1); }, 42.f, 15.f,
+	            96.f);
+	P.Rect(Left, RowY + 80.f, RowRight - Left, 1.f, InkA(0.08f));
+	RowY += 80.f;
 	for (int32 I = 0; I < Veloverse::PanelSlotCount; ++I)
 	{
 		const FString Key = FString::Printf(TEXT("pslot%d"), I);
@@ -109,6 +142,7 @@ void URideMenu::PaintPanelSettings(FPaintContext& C, float Left, float Right, fl
 		         {
 			         FRideProfile Changed = R->Profile;
 			         Changed.Panel = Veloverse::DefaultPanelSlots;
+			         Changed.bPanelPower3s = false;
 			         R->SetProfile(Changed);
 		         }
 	         },
@@ -128,7 +162,7 @@ void URideMenu::PaintPausePanel(FPaintContext& C) const
 	const VeloversePanel::FPlace At = VeloversePanel::Place(*C.Pawn);
 	PaintEditablePanel(C, At, K);
 	const FSlateFontInfo F = C.P.Font("Medium", 15.f);
-	C.P.Text(At.X * K, (At.Y + At.Height) * K + 26.f, TEXT("Click a stat to change it"), F, Muted);
+	C.P.Text(At.X * K, (At.Y + At.Height) * K + 26.f, At.bWorkout ? TEXT("Click a stat to change it") : TEXT("Click the power or a stat to change it"), F, Muted);
 }
 
 void URideMenu::PaintPanelPicker(FPaintContext& C) const

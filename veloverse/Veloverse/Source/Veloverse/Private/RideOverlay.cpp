@@ -670,11 +670,11 @@ int32 URideOverlay::NativePaint(const FPaintArgs& Args, const FGeometry& Geometr
 			TArray<FItem> Items = {
 				{TEXT("SPEED"), Veloverse::Units::Number(Veloverse::Units::Speed(Pawn->Speed), 1), Veloverse::Units::SpeedUnit(), TEXT("00.0")},
 			};
-			Items.Add({TEXT("TIME"), Clock(Pawn->Elapsed), TEXT(""), TEXT("0:00:00")});
 			Items.Add({TEXT("DISTANCE"), Veloverse::Units::Number(Veloverse::Units::Long(Pawn->Ridden() / 100.0), 1),
 			           Veloverse::Units::LongUnit(), TEXT("000.0")});
 			Items.Add({TEXT("CLIMBED"), Veloverse::Units::Number(Veloverse::Units::Height(Pawn->ClimbedMetres), 0),
 			           Veloverse::Units::HeightUnit(), TEXT("0000")});
+			Items.Add({TEXT("DURATION"), Clock(Pawn->Elapsed), TEXT(""), TEXT("0:00:00")});
 			const FSlateFontInfo Label = P.Font("Bold", 11.f, 0.08f);
 			const FSlateFontInfo Value = P.Font("Bold", 20.f);
 			const FSlateFontInfo Unit = P.Font("Medium", 13.f);

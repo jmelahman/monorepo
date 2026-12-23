@@ -1,4 +1,5 @@
 #include "RidePawn.h"
+#include "PowerPanel.h"
 #include "Misc/App.h"
 #include "TrainingPlan.h"
 #include "UObject/Package.h"
@@ -1456,6 +1457,7 @@ void ARidePawn::ReadCommandLine()
 			}
 		}
 	}
+	Profile.bPanelPower3s |= FParse::Param(Line, TEXT("RidePower3s"));
 	// For stills and tests: pin the rider's body and bike without saving either to the profile.
 	FParse::Value(Line, TEXT("RideBody="), ShotBody);
 	FParse::Value(Line, TEXT("RideBike="), ShotBike);
@@ -3690,38 +3692,41 @@ public:
 				P.Text(W * 0.5f, 126.f, TgtStr, P.Font("Black", Target ? 68.f : 42.f, -0.02f), Ink, EAlign::Centre);
 
 				P.Rect(12.f, 144.f, W - 24.f, 1.f, DivCol);
-				const double Off = (Target && *Target > 1.0) ? static_cast<double>(Shown.Watts) / *Target - 1.0 : 0.0;
+				const double Off = (Target && *Target > 1.0 && Shown.bPower) ? Shown.Watts / static_cast<double>(*Target) - 1.0 : 0.0;
 				const FLinearColor WattsCol = !Target                        ? Ink
 				                              : FMath::Abs(Off) <= 0.04      ? Hex(0x7FD69A)
 				                              : Off < 0.0                    ? Hex(0xF7D046)
 				                                                             : Hex(0xFF9A3C);
-				if (Shown.Hr > 0)
+				// Power and cadence against the block, then the rider's own stats in one row (three fit;
+				// cadence is already above).
+				P.Rect(W * 0.5f, 150.f, 1.f, 42.f, DivCol);
+				P.Text(W * 0.25f, 160.f, PowerLabel(*R), P.Font("Bold", 10.f, 0.12f), Muted, EAlign::Centre);
+				P.Text(W * 0.25f, 189.f, PowerText(), P.Font("Bold", 30.f), WattsCol, EAlign::Centre);
+				P.Text(W * 0.75f, 160.f, TEXT("RPM"), P.Font("Bold", 10.f, 0.12f), Muted, EAlign::Centre);
+				P.Text(W * 0.75f, 189.f, FString::Printf(TEXT("%d"), Shown.Rpm), P.Font("Bold", 30.f), Ink,
+				       EAlign::Centre);
+				P.Rect(12.f, 197.f, W - 24.f, 1.f, DivCol);
+				TArray<int32, TInlineAllocator<4>> Picked;
+				for (int32 I = 0; I < Veloverse::PanelSlotCount && Picked.Num() < 3; ++I)
 				{
-					// 3-column strip (3S W | RPM | BPM) when an HR sensor is connected.
-					P.Rect(W / 3.f, 152.f, 1.f, 62.f, DivCol);
-					P.Rect(W * 2.f / 3.f, 152.f, 1.f, 62.f, DivCol);
-					P.Text(W / 6.f, 168.f, TEXT("3S W"), P.Font("Bold", 10.f, 0.10f), Muted, EAlign::Centre);
-					P.Text(W / 6.f, 204.f, FString::Printf(TEXT("%d"), Shown.Watts), P.Font("Bold", 26.f), WattsCol,
-					       EAlign::Centre);
-					P.Text(W * 0.5f, 168.f, TEXT("RPM"), P.Font("Bold", 10.f, 0.10f), Muted, EAlign::Centre);
-					P.Text(W * 0.5f, 204.f, FString::Printf(TEXT("%d"), Shown.Rpm), P.Font("Bold", 26.f), Ink,
-					       EAlign::Centre);
-					P.Text(W * 5.f / 6.f, 168.f, TEXT("BPM"), P.Font("Bold", 10.f, 0.10f), Muted, EAlign::Centre);
-					P.Text(W * 5.f / 6.f, 204.f, FString::Printf(TEXT("%d"), Shown.Hr), P.Font("Bold", 26.f),
-					       Hex(0xFF6B6B), EAlign::Centre);
+					const Veloverse::EPanelStat Stat = R->Profile.Panel[I];
+					if (Stat != Veloverse::EPanelStat::Empty && Stat != Veloverse::EPanelStat::Cadence)
+					{
+						Picked.Add(I);
+					}
 				}
-				else
+				for (int32 I = 0; I < Picked.Num(); ++I)
 				{
-					P.Rect(W * 0.5f, 152.f, 1.f, 62.f, DivCol);
-					P.Text(W * 0.25f, 168.f, TEXT("3S W"), P.Font("Bold", 10.f, 0.12f), Muted, EAlign::Centre);
-					P.Text(W * 0.25f, 206.f, FString::Printf(TEXT("%d"), Shown.Watts), P.Font("Bold", 34.f), WattsCol,
+					const VeloversePanel::FShownStat& Stat = Shown.Stats[Picked[I]];
+					const float Mid = W * (I + 0.5f) / Picked.Num();
+					const FSlateFontInfo LabelFont = P.Font("Bold", 9.f, 0.04f);
+					P.Text(Mid, 209.f, P.Fit(Stat.Label, LabelFont, W / Picked.Num() - 4.f), LabelFont, Muted,
 					       EAlign::Centre);
-					P.Text(W * 0.75f, 168.f, TEXT("RPM"), P.Font("Bold", 10.f, 0.12f), Muted, EAlign::Centre);
-					P.Text(W * 0.75f, 206.f, FString::Printf(TEXT("%d"), Shown.Rpm), P.Font("Bold", 34.f), Ink,
+					P.Text(Mid, 229.f, Stat.Number, P.Font("Bold", 20.f), StatColour(R->Profile.Panel[Picked[I]], Ink),
 					       EAlign::Centre);
 				}
+				P.Rect(12.f, 236.f, W - 24.f, 1.f, DivCol);
 
-				P.Rect(12.f, 224.f, W - 24.f, 1.f, DivCol);
 				// Mini zone-coloured workout profile across the bottom with white playhead.
 				const double Total = FMath::Max(Plan.Seconds(), 1.0);
 				double Peak = 1.1;
@@ -3729,7 +3734,7 @@ public:
 				{
 					Peak = FMath::Max(Peak, FMath::Max(S.Start, S.End));
 				}
-				const float Px0 = 12.f, Pw = W - 24.f, Foot = H - 12.f, Room = 34.f, Col = 2.f;
+				const float Px0 = 12.f, Pw = W - 24.f, Foot = H - 10.f, Room = 24.f, Col = 2.f;
 				size_t SIdx = 0;
 				double StepStart = 0.0;
 				for (float Bx = 0.f; Bx < Pw; Bx += Col)
@@ -3764,88 +3769,84 @@ public:
 		P.Rect(10.f, 34.f, W - 20.f, 1.f, FLinearColor(1.f, 1.f, 1.f, 0.10f));
 
 		// Primary Power block + 7-segment zone bar
-		P.Text(12.f, 50.f, TEXT("POWER"), P.Font("Bold", 12.f, 0.14f), Muted);
-		P.Text(W - 12.f, 50.f, FString::Printf(TEXT("Z%d"), ZoneIdx + 1), P.Font("Bold", 13.f), ZoneCol,
-		       EAlign::Right);
-		P.Text(W * 0.5f, 108.f, FString::Printf(TEXT("%d W"), Shown.Watts), P.Font("Bold", 48.f), Ink,
-		       EAlign::Centre);
+		P.Text(12.f, 50.f, PowerLabel(*R), P.Font("Bold", 12.f, 0.14f), Muted);
+		if (Shown.bPower)
+		{
+			P.Text(W - 12.f, 50.f, FString::Printf(TEXT("Z%d"), ZoneIdx + 1), P.Font("Bold", 13.f), ZoneCol,
+			       EAlign::Right);
+		}
+		P.Text(W * 0.5f, 108.f, PowerText() + TEXT(" W"), P.Font("Bold", 48.f), Ink, EAlign::Centre);
 		const float BarW = (W - 24.f - 6.f * 4.f) / 7.f;
 		for (int32 I = 0; I < 7; ++I)
 		{
-			const FLinearColor C = I == ZoneIdx ? ZoneCol : FLinearColor(0.18f, 0.21f, 0.26f, 1.f);
+			const FLinearColor C = I == ZoneIdx && Shown.bPower ? ZoneCol : FLinearColor(0.18f, 0.21f, 0.26f, 1.f);
 			P.Round(12.f + I * (BarW + 4.f), 120.f, BarW, 8.f, 3.f, C);
 		}
 
-		// 2x2 telemetry grid: Speed, Cadence, Grade, Distance
-		auto Cell = [&](float X, float Y, const TCHAR* Label, const FString& Val, const FLinearColor& ValCol)
+		// The rider's four stats, where the power panel has them.
+		for (int32 I = 0; I < Veloverse::PanelSlotCount; ++I)
 		{
+			const Veloverse::EPanelStat Stat = R->Profile.Panel[I];
+			const float X = 10.f + (I % 2) * 94.f, Y = 138.f + (I / 2) * 70.f, Mid = X + 43.f;
 			P.Round(X, Y, 86.f, 64.f, 8.f, Card);
-			P.Text(X + 8.f, Y + 18.f, Label, P.Font("Bold", 11.f, 0.12f), Muted);
-			P.Text(X + 8.f, Y + 52.f, Val, P.Font("Bold", 24.f), ValCol);
-		};
-		const float Spd = Shown.Speed;
-		const float Dist = Shown.Distance;
-		const float Pct = Shown.Grade;
-		const FLinearColor GradeCol = Pct >= 5.f ? FLinearColor(0.95f, 0.45f, 0.18f, 1.f)
-		                                         : (Pct <= -2.f ? FLinearColor(0.32f, 0.78f, 0.96f, 1.f) : Ink);
-		// 2x2 telemetry grid: BPM (replaces Speed when HR sensor connected), Cadence, Grade, Distance.
-		if (Shown.Hr > 0)
-		{
-			Cell(10.f, 138.f, TEXT("BPM"), FString::Printf(TEXT("%d"), Shown.Hr), Hex(0xFF6B6B));
+			if (Stat == Veloverse::EPanelStat::Empty)
+			{
+				continue;
+			}
+			const VeloversePanel::FShownStat& Value = Shown.Stats[I];
+			const FSlateFontInfo LabelFont = P.Font("Bold", 11.f, 0.04f);
+			const FSlateFontInfo NumberFont = P.Font("Bold", 24.f), UnitFont = P.Font("Medium", 10.f);
+			P.Text(Mid, Y + 19.f, P.Fit(Value.Label, LabelFont, 80.f), LabelFont, Muted, EAlign::Centre);
+			const float NumberW = P.Width(Value.Number, NumberFont);
+			const float UnitW = Value.Unit.IsEmpty() ? 0.f : 2.f + P.Width(Value.Unit, UnitFont);
+			const float Left = Mid - (NumberW + UnitW) * 0.5f;
+			P.Text(Left, Y + 50.f, Value.Number, NumberFont, StatColour(Stat, Ink));
+			if (!Value.Unit.IsEmpty())
+			{
+				P.Text(Left + NumberW + 2.f, Y + 50.f, Value.Unit, UnitFont, Muted);
+			}
 		}
-		else
-		{
-			Cell(10.f, 138.f, U::bImperial ? TEXT("MPH") : TEXT("KM/H"), FString::Printf(TEXT("%.1f"), Spd), Ink);
-		}
-		Cell(104.f, 138.f, TEXT("RPM"), FString::Printf(TEXT("%d"), Shown.Rpm), Ink);
-		Cell(10.f, 208.f, TEXT("GRADE"), FString::Printf(TEXT("%+.1f%%"), Pct), GradeCol);
-		Cell(104.f, 208.f, U::bImperial ? TEXT("MI") : TEXT("KM"), FString::Printf(TEXT("%.1f"), Dist), Ink);
 		return Layer + 10;
 	}
 
 private:
 	// What the screen shows, held for a second as a head unit's are: numbers that change at every
-	// redraw smear under the temporal AA on so small a screen. Power is the last 3 s's mean (the
-	// usual head unit field), and its zone follows it, so the bar doesn't flicker on each stroke.
+	// redraw smear under the temporal AA on so small a screen. The power and stats are the rider's
+	// choices for the power panel (PowerPanel.h), and the zone follows the power shown.
 	struct FShown
 	{
-		int32 Watts = 0, Rpm = 0, Zone = 0, Hr = 0;
-		float Speed = 0.f, Grade = 0.f, Distance = 0.f;
+		int32 Watts = 0, Rpm = 0, Zone = 0;
+		bool bPower = false;
+		VeloversePanel::FShownStat Stats[Veloverse::PanelSlotCount];
 	};
 	void Sample(const ARidePawn& R) const
 	{
-		namespace U = Veloverse::Units;
 		const double Now = FPlatformTime::Seconds();
-		if (Now - LastSample >= 0.1)
-		{
-			LastSample = Now;
-			Power.Add({Now, static_cast<float>(R.Reading.Watts)});
-			Power.RemoveAll([Now](const TPair<double, float>& S) { return Now - S.Key > 3.0; });
-		}
 		if (Now - ShownAt < 1.0)
 		{
 			return;
 		}
 		ShownAt = Now;
-		float Sum = 0.f;
-		for (const TPair<double, float>& S : Power)
-		{
-			Sum += S.Value;
-		}
-		const float Mean = Power.Num() > 0 ? Sum / Power.Num() : static_cast<float>(R.Reading.Watts);
-		Shown.Watts = FMath::RoundToInt(Mean);
-		Shown.Zone = FMath::Clamp(R.Zone(Mean), 0, 6);
+		const Veloverse::FPanelLive Live = R.PanelLive(static_cast<float>(R.Reading.Watts));
+		const std::optional<double> Power = Veloverse::PanelPower(R.PanelTotals, Live, R.Profile.bPanelPower3s);
+		Shown.bPower = Power.has_value();
+		Shown.Watts = FMath::RoundToInt32(Power.value_or(0.0));
+		Shown.Zone = FMath::Clamp(R.Zone(static_cast<float>(Power.value_or(0.0))), 0, 6);
 		Shown.Rpm = FMath::RoundToInt(R.Reading.CadenceRpm);
-		Shown.Hr = R.Reading.HeartRateBpm > 0.0 ? FMath::RoundToInt(R.Reading.HeartRateBpm) : 0;
-		Shown.Speed = static_cast<float>(U::Speed(R.Speed));
-		Shown.Grade = R.Grade * 100.f;
-		Shown.Distance = static_cast<float>(U::Long(R.Ridden() / 100.0));
+		for (int32 I = 0; I < Veloverse::PanelSlotCount; ++I)
+		{
+			Shown.Stats[I] = VeloversePanel::Show(R, R.Profile.Panel[I], Live);
+		}
+	}
+	FString PowerText() const { return Shown.bPower ? FString::FromInt(Shown.Watts) : FString(TEXT("–")); }
+	static const TCHAR* PowerLabel(const ARidePawn& R) { return R.Profile.bPanelPower3s ? TEXT("3 S POWER") : TEXT("POWER"); }
+	static FLinearColor StatColour(Veloverse::EPanelStat Stat, const FLinearColor& Ink)
+	{
+		return Stat == Veloverse::EPanelStat::HeartRate ? VeloversePaint::Hex(0xFF6B6B) : Ink;
 	}
 
 	TWeakObjectPtr<ARidePawn> PawnPtr;
 	mutable FShown Shown;
-	mutable TArray<TPair<double, float>> Power;
-	mutable double LastSample = -1.0;
 	mutable double ShownAt = -10.0;
 };
 const FVector FrontHub(58.63f, 0.f, 33.9f);

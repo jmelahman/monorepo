@@ -412,6 +412,7 @@ private:
 	FString PickedFrom; // the focus to go back to
 	void ClosePanelPicker();
 	void SetPanelSlot(int32 Slot, int32 Stat);
+	void SetPanelPower3s(bool b3s);
 	void PaintEditablePanel(FPaintContext& C, const VeloversePanel::FPlace& At, float K) const;
 	void PaintPanelSettings(FPaintContext& C, float Left, float Right, float Y) const;
 	void PaintPausePanel(FPaintContext& C) const;

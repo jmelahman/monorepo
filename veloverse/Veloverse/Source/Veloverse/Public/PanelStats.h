@@ -83,7 +83,7 @@ constexpr std::array<FPanelStatName, PanelStatCount> PanelStatNames = {{
 	{"best_20m", "BEST 20 MIN", "Best 20 min power"},
 	{"lap_power", "LAP POWER", "Lap average power"},
 	{"ftp_percent", "% FTP", "Percent of FTP"},
-	{"wkg", "W/KG", "Watts per kilo"},
+	{"wkg", "W/KG", "Live W/kg"},
 	{"avg_wkg", "AVG W/KG", "Average W/kg"},
 	{"intensity", "INTENSITY", "Intensity"},
 	{"tss", "STRESS", "Training stress"},
@@ -138,6 +138,23 @@ inline void WritePanelSlots(const FPanelSlots& In, Put Set)
 	{
 		Set(PanelSlotKeys[I], PanelStatKey(In[I]));
 	}
+}
+
+// The big number is the live power, or the mean of the last 3 s when the rider asks for it. Saved as
+// its own key, so a profile from before the choice shows the live power.
+constexpr const char* PanelPowerKey = "panel_power";
+
+template <typename Lookup>
+inline void ReadPanelPower(Lookup Get, bool& b3s)
+{
+	const std::optional<std::string> Stored = Get(PanelPowerKey);
+	b3s = Stored && *Stored == "3s";
+}
+
+template <typename Put>
+inline void WritePanelPower(bool b3s, Put Set)
+{
+	Set(PanelPowerKey, b3s ? "3s" : "live");
 }
 
 // The ride so far, kept as running sums.
@@ -374,6 +391,18 @@ struct FPanelLive
 	double SecondsOfDay = 0.0;
 	double Ftp = 200.0, WeightKg = 75.0, MaxHeartRate = 190.0;
 };
+
+// The big number, or nullopt for a dash without a power source. The 3 s average is the "3 s power"
+// stat's; until the ride has a second to average, it's the live power.
+inline std::optional<double> PanelPower(const FPanelTotals& T, const FPanelLive& L, bool b3s)
+{
+	if (!L.bHasPower)
+	{
+		return std::nullopt;
+	}
+	const std::optional<double> Mean = b3s ? T.Rolling(3) : std::nullopt;
+	return Mean ? Mean : std::optional(L.Watts);
+}
 
 // A rider's work in kilocalories burned: kJ of pedalling over 4.184 kJ a kcal at about 24% gross
 // efficiency, the usual "a kJ is about a kcal". An estimate.

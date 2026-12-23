@@ -264,6 +264,58 @@ int main()
 		}
 	}
 
+	// The big number: live, or the last 3 s's mean, which is the "3 s power" stat's.
+	{
+		FPanelTotals P;
+		std::vector<FSample> S;
+		FPanelLive L;
+		L.Watts = 500.0;
+		L.bHasPower = true;
+		Near(PanelPower(P, L, false), 500.0, "live power");
+		Near(PanelPower(P, L, true), 500.0, "nothing recorded yet: live");
+		for (const double Watts : {100.0, 200.0, 300.0, 400.0, 500.0})
+		{
+			FSample Each;
+			Each.Seconds = S.size() + 1.0;
+			Each.Watts = Watts;
+			S.push_back(Each);
+		}
+		P.Update(S, true);
+		L.Watts = 900.0;
+		Near(PanelPower(P, L, false), 900.0, "live ignores the average");
+		Near(PanelPower(P, L, true), 400.0, "3 s average of the last three seconds");
+		Near(PanelPower(P, L, true), *PanelValue(EPanelStat::Power3s, P, L), "the stat agrees");
+		L.WeightKg = 75.0;
+		Near(PanelValue(EPanelStat::Wkg, P, L), 12.0, "W/kg stays live");
+		L.bHasPower = false;
+		Check(!PanelPower(P, L, false) && !PanelPower(P, L, true), "no power source is a dash");
+	}
+
+	// The big number's choice: saved and read back; an old or unknown profile shows live power.
+	{
+		std::map<std::string, std::string> Stored;
+		auto Get = [&Stored](const char* Key)
+		{
+			const auto It = Stored.find(Key);
+			return It == Stored.end() ? std::optional<std::string>() : std::optional(It->second);
+		};
+		auto Set = [&Stored](const char* Key, const char* Value) { Stored[Key] = Value; };
+		bool b3s = true;
+		ReadPanelPower(Get, b3s);
+		Check(!b3s, "an old profile is live");
+		for (const bool bWant : {true, false})
+		{
+			WritePanelPower(bWant, Set);
+			ReadPanelPower(Get, b3s);
+			Check(b3s == bWant, "the choice survives the round trip", bWant);
+		}
+		Stored[PanelPowerKey] = "10s";
+		b3s = true;
+		ReadPanelPower(Get, b3s);
+		Check(!b3s, "an unknown value is live");
+		Check(PanelStatFromKey("wkg") == EPanelStat::Wkg, "live W/kg can be saved in a slot");
+	}
+
 	if (Failures)
 	{
 		std::printf("%d failed\n", Failures);

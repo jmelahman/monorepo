@@ -37,6 +37,7 @@ struct FRideProfile
 	bool bImperial = false;    // miles, mph and feet (Units.h)
 	float Fov = 61.f;          // the view's width, degrees: a 20 mm lens
 	Veloverse::FPanelSlots Panel = Veloverse::DefaultPanelSlots; // the power panel's four stats
+	bool bPanelPower3s = false; // its big number is the last 3 s's mean, not the live power
 	float HudScale = 100.f;    // on-screen HUD & dock scale, % of 0.90x base (70..125)
 	float Difficulty = 50.f;   // the share of the road's gradient the trainer gives, %
 	bool bErg = true;          // a workout's targets go to the trainer
