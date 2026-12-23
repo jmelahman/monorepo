@@ -466,6 +466,9 @@ edges.
   in memory: no asset changes. Existing clumps stay where they are. `-RideNearGrass=0` is the A
   side, `-RideNearGrassReach=<m>` the range. GPU cost at Low, 67%, 1080p, three pairs each:
   Greenwood +0.6 ms, Harbour +0.3 ms, the Moor +0.7 ms, nearly all of it Nanite.
+  Medium: Greenwood +0.85 ms; the Moor was too noisy to call (Nanite about +0.9 ms). The Harbour
+  lawn's extra blades are 80% size: that lawn runs on under the promenade and full-size tips came
+  through the slabs.
 - **Bench traps** (23 Dec): `/workspace/ue/local.env` sets 1280x720 and its own console variables
   unless `OC_RES` and a non-empty `OC_CVARS` are given; `ride_test.sh` quits at the last
   `-RideShots` time, so add a late one (999) when a CSV capture must finish.

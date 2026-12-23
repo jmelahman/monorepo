@@ -211,6 +211,15 @@ static void ThickenNearGrass()
 				Near.OverrideMaterials.Add(Copy);
 			}
 			Near.GrassDensity.Default *= Share;
+			if (Name == TEXT("GT_world_Dirt"))
+			{
+				// The harbour's lawn runs on under the promenade's slabs, and its tallest tips come through.
+				for (FFloatInterval* Size : {&Near.ScaleX, &Near.ScaleY, &Near.ScaleZ})
+				{
+					Size->Min *= 0.8f;
+					Size->Max *= 0.8f;
+				}
+			}
 			Near.EndCullDistance.Default = FMath::CeilToInt32(End);
 			Near.StartCullDistance.Default = Near.EndCullDistance.Default;
 		}
