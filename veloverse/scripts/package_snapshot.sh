@@ -50,6 +50,8 @@ if [ -d "$repo/Veloverse/Content/Audio" ]; then
 	install -d "$snap/Content/Audio"
 	install -m 644 "$repo"/Veloverse/Content/Audio/* "$snap/Content/Audio/"
 fi
+# The last start-screen song stays in the live project for older checkouts; nothing here loads it.
+rm -f "$snap/Content/Audio/menu_main.wav"
 manifest() { find "$snap/Content" -type f -printf '%P %s %T@\n' | sort; }
 manifest >"$snap/../content.manifest"
 echo "snapshot $(du -sh "$snap" | cut -f1) at $(date +%H:%M)"

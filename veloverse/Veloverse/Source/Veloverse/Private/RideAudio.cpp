@@ -285,7 +285,7 @@ void URideAudio::LoadLoops()
 	TryOneShot(TEXT("bird_gull_1.wav"), BirdGull[0]);
 	TryOneShot(TEXT("bird_gull_2.wav"), BirdGull[1]);
 
-	const bool bMenuMusic = LoadWavFile(Dir / TEXT("menu_main.wav"), MenuMusic);
+	const bool bMenuMusic = LoadWavFile(Dir / TEXT("menu_alt.wav"), MenuMusic);
 	int32 CueCount = 0;
 	auto TryCue = [&](const TCHAR* Name, FWavLoop& Dst)
 	{

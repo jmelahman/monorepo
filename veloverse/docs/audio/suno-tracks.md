@@ -17,25 +17,38 @@ bongos, no synths, no brass or Latin colour. Every prompt below also sent a nega
 
 ## Chosen tracks
 
-### menu_main (loops) — chosen take 1, backup take 2
+### menu_main (not in the game) — take 1, backup take 2
 
 - Style (both): `mellow acoustic jazz-folk, 100 BPM, soft bongos played lightly in the background, upright bass, vibraphone, felt piano, fingerpicked nylon guitar, bamboo flute, brushed drums, warm and easygoing, shady tropical jungle trail, dappled light, gentle, nostalgic animated TV soundtrack charm, relaxed groove, all acoustic live band, no vocals, seamless loop, ends on the opening chord`
 - Negative style: `Latin, salsa, congas, synthesizer, synth pads, electronic, EDM, chillhop, lo-fi beats, drum machine, arpeggiator, vocals`
 - Take 1 (`menu_main_take1.wav`): `3b8288fa-ed70-4d73-9e7d-99a7d5711bbb`, 2:12 (user's first pick)
 - Take 2 (`menu_main_take2.wav`): `f9d4898c-1e4d-4da2-a3b0-27aa5d88e2ef`, 2:03 (second pick)
 - Loop points (take 1, prepared as `menu_main.wav`): 0.200 s to 127.400 s, a 127.200 s loop,
-  with the script's 1.5 s equal-power crossfade folding the final chord (from 127.400 s) into
-  the opening phrase. `scripts/prepare_audio.py` measures the seam when it builds the loop:
+  with a 1.5 s equal-power crossfade folding the final chord (from 127.400 s) into
+  the opening phrase. The seam as built:
   first/last 50 ms RMS 0.1420/0.1445 (-0.16 dB level jump) and waveform jump 0.0009 at the join,
   against normal adjacent-sample step RMS 0.0143 (p99.9 0.0999). Take 2 was not looped.
+- Was the start screen's loop until 2026-12-22. To bring it back, set these points and take in
+  `scripts/prepare_audio.py` and the file name there, in `RideAudio.cpp` and in
+  `scripts/package_job.sh`, and drop the `menu_main.wav` removal from `scripts/package_snapshot.sh`
+  and `scripts/windows/build.ps1`.
 
-### menu_alt (loops) — chosen take 1
+### menu_alt (loops) — chosen take 1, the start screen's music
+
+Chosen as the menu music by the user on 2026-12-22: "it's a bit like elevator music, but it's
+more neutral and less distracting".
 
 - Style: `calm sparse acoustic jazz-folk, 80 BPM, felt piano, soft upright bass, light brushed drums, quiet vibraphone, gentle nylon guitar, warm and focused, jungle clearing at dusk, steady dynamics, unobtrusive background music, all acoustic live band, no vocals, seamless loop, ends on the opening chord`
 - Negative style: `bongos, Latin, congas, synthesizer, synth pads, electronic, EDM, chillhop, lo-fi beats, drum machine, arpeggiator, vocals`
 - Take 1 (`menu_alt_take1.wav`): `6e657174-3de3-4dc6-a193-0ec9d3ad13d6`, 2:55
 - Not chosen: `030a943a-acc6-432a-ae1d-3912c11c3389` (2:48)
-- Loop points: not found yet.
+- Loop points (prepared as `menu_alt.wav`): 0.039 s to 155.329 s, a 155.290 s loop (49 bars),
+  ending at the last phrase boundary before the take slows into its ending, with the script's
+  1.5 s equal-power crossfade folding the bar from there into the opening.
+  `scripts/prepare_audio.py` measures the seam when it builds the loop: first/last 50 ms RMS
+  0.1035/0.1033 (+0.02 dB) and waveform jump 0.0004 at the join, against normal adjacent-sample
+  step RMS 0.0118 (p99.9 0.1159).
+- Loudness: -15.2 LUFS integrated, the same as `menu_main.wav` was.
 
 ### ride_complete — chosen take 1
 
@@ -80,7 +93,7 @@ The optional `ride_*` playlist tracks were skipped (user has not asked for them)
 takes from `~/Music/veloverse-suno/` (fallback `~/.cache/veloverse-suno/`) without modifying
 them and writes 44.1 kHz 16-bit stereo WAVs into `Veloverse/Content/Audio/`:
 
-- `menu_main.wav` from `menu_main_take1.wav`: the loop above.
+- `menu_alt.wav` from `menu_alt_take1.wav`: the start screen's loop above.
 - `ride_complete.wav` from `ride_complete_take1.wav`: ride finish cue.
 - `workout_complete.wav` from `workout_complete_take1.wav`: workout done cue.
 - `pr_chime.wav` from `pr_chime_take1.wav`: new-PR cue.

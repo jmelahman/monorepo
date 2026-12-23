@@ -17,7 +17,6 @@ Veloverse Audio Credits (Freesound.org)
 [bird_gull_2.wav] Freesound: 744592__genghisattenborough__herring-gull-passing-over-roof.wav
 
 Music and cues generated with Suno (paid plan), 2026-12-21. Details: docs/audio/suno-tracks.md
-[menu_main] Generated with Suno (paid plan), 2026-12-21.
 [menu_alt] Generated with Suno (paid plan), 2026-12-21.
 [ride_complete] Generated with Suno (paid plan), 2026-12-21.
 [workout_complete] Generated with Suno (paid plan), 2026-12-21.

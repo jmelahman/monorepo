@@ -26,17 +26,19 @@ SUNO_DIRS = (
 )
 TARGET_SR = 44100
 
-# menu_main_take1: the opening phrase to the final chord ringing out. Loop points chosen on
-# phrase boundaries; the 1.5 s equal-power crossfade folds the ending chord into the opening.
-MENU_LOOP_START_SEC = 0.2
-MENU_LOOP_END_SEC = 127.4
+# menu_alt_take1, the start screen's loop: 49 bars from the opening to the last phrase boundary
+# before the take slows into its ending; the 1.5 s equal-power crossfade folds the bar from there
+# into the opening. The target RMS gives the loudness menu_main played at (-15.2 LUFS).
+# The earlier menu_main loop's points are in docs/audio/suno-tracks.md.
+MENU_LOOP_START_SEC = 0.03939
+MENU_LOOP_END_SEC = 155.32939
 MENU_LOOP_XFADE_SEC = 1.5
 MENU_LOOP_DUR_SEC = MENU_LOOP_END_SEC - MENU_LOOP_START_SEC
+MENU_LOOP_TARGET_RMS = 0.14
 
 SUNO_CREDITS = [
     "Music and cues generated with Suno (paid plan), 2026-12-21. "
     "Details: docs/audio/suno-tracks.md",
-    "[menu_main] Generated with Suno (paid plan), 2026-12-21.",
     "[menu_alt] Generated with Suno (paid plan), 2026-12-21.",
     "[ride_complete] Generated with Suno (paid plan), 2026-12-21.",
     "[workout_complete] Generated with Suno (paid plan), 2026-12-21.",
@@ -171,19 +173,20 @@ def write_suno_cues() -> None:
 
 
 def write_suno_tracks() -> None:
-    raw = load_wav_f32(suno_path("menu_main_take1.wav"))
+    raw = load_wav_f32(suno_path("menu_alt_take1.wav"))
     loop = make_seamless_loop(
         raw,
         MENU_LOOP_DUR_SEC,
         start_sec=MENU_LOOP_START_SEC,
         xfade_sec=MENU_LOOP_XFADE_SEC,
+        target_rms=MENU_LOOP_TARGET_RMS,
     )
     print(
-        f"menu_main loop points: {MENU_LOOP_START_SEC:.3f} s .. {MENU_LOOP_END_SEC:.3f} s "
+        f"menu_alt loop points: {MENU_LOOP_START_SEC:.3f} s .. {MENU_LOOP_END_SEC:.3f} s "
         f"({MENU_LOOP_DUR_SEC:.3f} s), {MENU_LOOP_XFADE_SEC:.1f} s equal-power crossfade"
     )
-    measure_loop_seam(loop, "menu_main.wav")
-    write_wav("menu_main.wav", loop)
+    measure_loop_seam(loop, "menu_alt.wav")
+    write_wav("menu_alt.wav", loop)
     write_suno_cues()
 
 
@@ -462,7 +465,7 @@ def main() -> None:
             line
             for line in lines
             if line not in SUNO_CREDITS
-            and not line.startswith("Music and cues generated with Suno")
+            and not line.startswith(("Music and cues generated with Suno", "[menu_main]"))
         ]
         while lines and not lines[-1].strip():
             lines.pop()

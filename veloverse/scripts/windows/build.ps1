@@ -112,6 +112,8 @@ Copy-Item -Force "$Repo\Veloverse\Veloverse.uproject" "$Proj\"
 Copy-Item -Force "$Repo\Veloverse\Cursors\*.png" "$Proj\Content\Menu\Cursors\"
 Copy-Item -Force "$Repo\Veloverse\Fonts\Lucide.ttf", "$Repo\Veloverse\Fonts\Lucide-LICENSE.txt" "$Proj\Content\Menu\"
 Copy-Item -Force "$Repo\Veloverse\Content\Audio\*" "$Proj\Content\Audio\"
+# The last start-screen song stays in the host Content for older checkouts; nothing here loads it.
+Remove-Item -Force -ErrorAction SilentlyContinue "$Proj\Content\Audio\menu_main.wav"
 $global:LASTEXITCODE = 0
 
 # A fresh archive folder, so an old build's files never ship with this one.
