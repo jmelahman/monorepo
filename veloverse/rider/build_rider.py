@@ -636,11 +636,62 @@ def base_body(props, female=False):
     return basemesh, rig, eyes
 
 
+def arm_bones(rig):
+    """Each arm bone's rest head, matrix and length, by name."""
+    return {
+        f"{b}_{s}": (
+            np.array(rig.data.bones[f"{b}_{s}"].head_local),
+            np.array(rig.data.bones[f"{b}_{s}"].matrix_local.to_3x3()),
+            rig.data.bones[f"{b}_{s}"].length,
+        )
+        for b in ("upperarm", "lowerarm", "hand")
+        for s, _side in SIDES
+    }
+
+
+def carry_arms(mesh, surface, own, rig):
+    """The female surface with its arms moved from her own bones (own, from arm_bones) onto the
+    shared rig's, which are longer and lie elsewhere. Averaged in place with the men's arms, as the
+    rest of the body is, the two sheared across the elbow into a wide bulge. The shoulder stays;
+    the arm is all the way over by CARRY_BY of the upper arm. Returns (surface, how far down the
+    arm each vertex is: 0 at the shoulder, 1 at the elbow, 2 at the wrist, NaN off the arms)."""
+    shared = arm_bones(rig)
+    names = list(own)
+    W = vertex_weights(mesh, [b.name for b in rig.data.bones])
+    arm = vertex_weights(mesh, names)
+    on_arm = arm.sum(1) > 0.5 * W.sum(1)
+    out, down = surface.copy(), np.full(len(surface), np.nan)
+    for s, side in SIDES:
+        mine = arm[:, [n.endswith(s) for n in names]].sum(1)
+        rows = np.where((np.sign(surface[:, 1]) == side) & (mine > 0))[0]
+        moved, total = np.zeros((len(rows), 3)), np.zeros((len(rows), 1))
+        along = {}
+        for j, n in enumerate(names):
+            if not n.endswith(s):
+                continue
+            (h0, m0, l0), (h1, m1, l1) = own[n], shared[n]
+            local = (surface[rows] - h0) @ m0  # a bone's Y runs along it
+            along[n] = local[:, 1] / l0
+            local[:, 1] *= l1 / l0
+            moved += arm[rows, j : j + 1] * (h1 + local @ m1.T)
+            total += arm[rows, j : j + 1]
+        t = np.where(
+            along[f"lowerarm_{s}"] > 0,
+            1 + along[f"lowerarm_{s}"],
+            np.minimum(along[f"upperarm_{s}"], 1),
+        )
+        share = smoothstep(0.0, CARRY_BY, t)[:, None] * total / W[rows].sum(1)[:, None]
+        out[rows] += share * (moved / total - surface[rows])
+        near = on_arm[rows]
+        down[rows[near]] = t[near]
+    return out, down
+
+
 def build_body(props, female=False):
     """Transfer the female surface before subdivision, never the MPFB refitted bones."""
     if female:
-        source, _, female_eyes = base_body(props, female=True)
-        surface = mesh_co(source, world=False)
+        source, source_rig, female_eyes = base_body(props, female=True)
+        surface, own = mesh_co(source, world=False), arm_bones(source_rig)
     # create_body discards the temporary source and its rig. Both have identical topology.
     basemesh, rig, eyes = base_body(props)
     if female:
@@ -652,7 +703,11 @@ def build_body(props, female=False):
         pad = (1 - smoothstep(0.065, 0.135, abs(y))) * (
             1 - smoothstep(0.06, 0.20, abs(z - hip + 0.10))
         )
-        blend = (1 - pad) * smoothstep(0.20, 0.43, z) * (1 - smoothstep(0.26, 0.43, abs(y)))
+        surface, down = carry_arms(basemesh, surface, own, rig)
+        reach = np.where(
+            np.isnan(down), smoothstep(0.26, 0.43, abs(y)), smoothstep(*HAND_FADE, down)
+        )
+        blend = (1 - pad) * smoothstep(0.20, 0.43, z) * (1 - reach)
         rest += blend[:, None] * (surface - rest)
         basemesh.data.vertices.foreach_set("co", rest.ravel())
         basemesh.data.update()
@@ -660,6 +715,8 @@ def build_body(props, female=False):
     seat_weights(basemesh, rig)
     fill_cleft(basemesh, rig)
     shape_arms(basemesh, rig)
+    if female:
+        soften_elbows(basemesh, rig)
     return basemesh, rig, eyes
 
 
@@ -1004,6 +1061,11 @@ FOREARM_SECTIONS = {"elbow": 0.12, "mid": 0.5, "wrist": 0.95}  # where stats.jso
 # the thumb side (the top edge on the hoods); the flexors fill the palm-and-little-finger side.
 FOREARM_BELLIES = ((-10.0, 40.0, 0.25, 0.30, 0.13), (140.0, 45.0, 0.22, 0.30, 0.08))
 WRIST_BLEND = 0.012  # m each side of the wrist joint over which the skin passes to the hand
+CARRY_BY = 0.45  # of the female upper arm: from here down her arm sits on the shared bones
+HAND_FADE = (1.5, 1.95)  # down her arm (1 elbow, 2 wrist), where it passes to the shared hand
+ELBOW_SPAN = (0.09, 0.06)  # m above and below the female elbow over which it's relaxed
+ELBOW_EDGE = 0.009  # m: longer edges there are split first
+ELBOW_ITERS = 20  # fewer leave a corner outside the joint, many more a wavy forearm
 KNUCKLE_RISE = 0.0015  # m, the knuckles' ridge raised on the back of the hand
 KNUCKLE_RADIUS = 0.007  # m
 
@@ -1045,7 +1107,7 @@ def forearm_target(t, phi):
     half_w = half_w / (1.0 + 0.5 * across)
     r = half_w * half_d / np.hypot(half_d * np.cos(phi), half_w * np.sin(phi))
     if FEMALE:
-        r *= 1 - 0.11 * k  # slimmer elbow and forearm, meeting the shared wrist
+        r *= 1 - 0.04 - 0.14 * k  # slimmer, most at the elbow, and tapering more to the wrist
     return r * (1.0 + bulge)
 
 
@@ -1137,6 +1199,62 @@ def shape_arms(mesh, rig):
             new[near] -= np.outer(lift, palm)
     mesh.data.vertices.foreach_set("co", new.ravel())
     mesh.data.update()
+
+
+def soften_elbows(mesh, rig):
+    """Round the female elbows, which shape_arms leaves as they came: a level of subdivision from
+    the sleeve down to the forearm's own, then the skin and its upper to lower arm weights relaxed
+    together, most at the joint. The slimmer forearm runs into the upper arm, and the skin takes a
+    straighter arm than the one it was made in without a crease or corners in the outline."""
+    names = [b.name for b in rig.data.bones]
+
+    def elbow_share(co, W):
+        """How much each vertex is the elbow's: 1 at the joint, 0 by ELBOW_SPAN either way."""
+        share = np.zeros(len(co))
+        for s, side in SIDES:
+            e, _w, _length, a, _u, _v = forearm_frame(rig, s)
+            up = e - np.array(rig.data.bones[f"upperarm_{s}"].head_local)
+            mid = a + up / np.linalg.norm(up)
+            down = (co - e) @ (mid / np.linalg.norm(mid))
+            cols = [names.index(f"{b}_{s}") for b in ("upperarm", "lowerarm")]
+            on = (W[:, cols].sum(1) > 0.9) & (np.sign(co[:, 1]) == side)
+            above, below = ELBOW_SPAN
+            near = np.where(down < 0, smoothstep(-above, 0, down), 1 - smoothstep(0, below, down))
+            share = np.maximum(share, np.where(on, near, 0.0))
+        return share
+
+    share = elbow_share(mesh_co(mesh, world=False), vertex_weights(mesh, names))
+    bm = bmesh.new()
+    bm.from_mesh(mesh.data)
+    edges = [
+        e
+        for e in bm.edges
+        if min(share[v.index] for v in e.verts) > 0 and e.calc_length() > ELBOW_EDGE
+    ]
+    bmesh.ops.subdivide_edges(bm, edges=edges, cuts=1, use_grid_fill=True)
+    # faces left with five or more sides buckle in the crook when the elbow bends
+    split = {f for e in edges if e.is_valid for f in e.link_faces if len(f.verts) > 4}
+    bmesh.ops.triangulate(bm, faces=list(split), quad_method="BEAUTY", ngon_method="BEAUTY")
+    bm.to_mesh(mesh.data)
+    bm.free()
+    mesh.data.update()
+    W = vertex_weights(mesh, names)
+    co = mesh_co(mesh, world=False)
+    share = elbow_share(co, W)
+    ed = np.empty(len(mesh.data.edges) * 2, np.int64)
+    mesh.data.edges.foreach_get("vertices", ed)
+    ed = ed.reshape(-1, 2)
+    count = np.maximum(np.bincount(ed.ravel(), minlength=len(co)), 1)[:, None]
+    cols = [names.index(f"{b}_{s}") for s, _side in SIDES for b in ("upperarm", "lowerarm")]
+    both = np.hstack([co, W[:, cols]])
+    for _ in range(ELBOW_ITERS):
+        near = np.zeros_like(both)
+        np.add.at(near, ed[:, 0], both[ed[:, 1]])
+        np.add.at(near, ed[:, 1], both[ed[:, 0]])
+        both += 0.5 * share[:, None] * (near / count - both)
+    mesh.data.vertices.foreach_set("co", both[:, :3].astype(np.float32).ravel())
+    mesh.data.update()
+    set_vertex_weights(mesh, [names[c] for c in cols], both[:, 3:], np.flatnonzero(share > 0))
 
 
 def forearm_sections(mesh, rig):

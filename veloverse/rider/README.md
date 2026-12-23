@@ -91,7 +91,15 @@ adjustment. The same four takes and all 60 frames per take go through the contac
 
 The women's jersey ends 75 mm above the hip joints, with 38 mm side panels and sleeves
 ending 75 mm above the elbow. The bibs end at 82% of thigh length. The front drapes
-over the chest, the forearm tapers to the common wrist, and the face omits stubble.
+over the chest, and the face omits stubble.
+
+Her arms are carried from her own bones onto the shared ones by their skin weights
+(`carry_arms`) before the blend. The shared arm bones are longer and lie elsewhere, so averaging
+the two surfaces in place, as the rest of the body does, sheared her arm across the elbow into a
+wide bulge with a crease. The forearm is 18% slimmer than the default at the elbow and 4% at the
+wrist, and `soften_elbows` splits and relaxes the skin and weights around the joint, so the
+outline runs smoothly from the sleeve to the wrist.
+
 A short gathered ponytail uses the existing hair and strap materials, rigid to `head`.
 The detailed build notes and measurements below describe the default rider unless noted.
 
