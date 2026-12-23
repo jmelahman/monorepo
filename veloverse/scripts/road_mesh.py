@@ -22,6 +22,9 @@ def section(half, bank=0.0, spread=1.7):
     return ((-half - out, -12.0 - bank), *inner, (half + out, -12.0 - bank))
 
 
+V_TURN = 12.0  # m: v can shift by this and leave the dashes (6, 4 m) and slabs (3 m) as they were
+
+
 def road_pieces(
     centre,
     half,
@@ -33,10 +36,13 @@ def road_pieces(
     no_edge=None,
     no_line=None,
     cross_slope=None,
+    along=None,
 ):
     """The road as meshes, one per `piece` centreline points (a metre apart), each in world
     coordinates. `centre` is (x, y, z) in cm; UVs are in metres, u across and v along, for
-    markings later. A closed road joins its end to its start. Vertex colour stores:
+    the markings; `along` (m per point) gives v, less whole V_TURNs to stay near 0 (a mesh's UVs
+    are half floats), else the point's number. A closed road joins its end to its start.
+    Vertex colour stores:
     - R: `wear`, 0 (kept like new) to 1 (old country tarmac); default 1;
     - G: `no_edge` ((left, right) masks, 0..1) breaking the solid edge line at junction mouths;
     - B: `no_line` (0..1) fading all paint lines at branch ends so markings never intersect.
@@ -50,6 +56,8 @@ def road_pieces(
         mesh = gltf_writer.Mesh()
         part = mesh.part("Road")
         rows = []
+        if along is not None:
+            back = V_TURN * round(float(along[(start + len(chunk) // 2) % len(centre)]) / V_TURN)
         for i, (x, y, z) in enumerate(chunk):
             k = start + i
             idx = k % len(centre)
@@ -73,7 +81,7 @@ def road_pieces(
                             z + dz + cs * max(-half, min(half, off)),
                         ),
                         (0, 0, 1),
-                        (off / 100.0, k * 1.0),
+                        (off / 100.0, k * 1.0 if along is None else float(along[idx]) - back),
                         (w, ne_l if off < 0 else (ne_r if off > 0 else 0.0), nl, 1.0),
                     )
                     for off, dz in across

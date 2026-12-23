@@ -57,6 +57,8 @@ PAINTS = {
     "joint": [0.16, 0.155, 0.145, 0.95, 0.0],  # the sidewalk's tooled joints
     "gravel": [0.055, 0.048, 0.042, 0.95, 0.0],
     "white": [0.78, 0.79, 0.78, 0.45, 0.0],
+    "line": [0.72, 0.72, 0.7, 0.7, 0.0],  # climb_world.LINE_FRESH
+    "line_old": [0.62, 0.61, 0.57, 0.7, 0.0],  # climb_world.LINE_WHITE
     "steel": [0.36, 0.37, 0.38, 0.5, 0.8],
     "railsteel": [0.18, 0.20, 0.22, 0.68, 0.55],  # weathered galvanized guardrail fittings
     "cable": [0.06, 0.06, 0.06, 0.6, 0.3],
@@ -7084,15 +7086,13 @@ def _road_mark_stop_bar_mesh():
 
 # Junction markings (27 Nov, with Gemini's review of the junction pads): a yield line of shark
 # teeth across the way in at each minor road's mouth and at every roundabout entry, and the
-# centre line carried across in short dashes between the two roads that run straight through.
+# main road's centre line carried across in its own dashes, bend or no bend. The pads' edge lines
+# are the road material's (road_network.pad_mesh), like the roads' own.
 # Each junction's paint is one mesh laid on its pad's plane, 2 mm proud of the tarmac.
 TEETH = (0.30, 0.45, 0.15)  # m: a tooth's base, its length towards the traffic, the gap
 TEETH_IN = 0.6  # m inside the pad from the mouth: the teeth's base line
-THROUGH_SLACK = 30.0  # degrees off straight that two roads can be and still run through
-THROUGH_DASH = (1.0, 1.0)  # m painted, m gap: shorter than the roads' 3 m dashes
+THROUGH_DASH = (3.0, 3.0)  # m painted, m gap: the roads' own dashes (climb_world), carried on
 LINE_W = 0.12  # m: the roads' centre line (climb_world's stripe)
-EDGE_W, EDGE_IN = 0.10, 0.25  # m: the roads' solid edge line, and how far in from the tarmac
-EDGE_WEAR = 0.55  # the roads keep their edge lines only under this wear (climb_world)
 PAINT_UP = 0.004  # m over the pad's plane: pad tarmac sits at plane_z + 0, paint 4 mm proud
 
 
@@ -7128,68 +7128,14 @@ def _major_pair(mouths, round_):
     )
 
 
-def _perimeter_lines(j, mouths, island_r=0.0):
-    """The edge lines round junction `j`'s perimeter, (n, 2) m polylines: one per corner between
-    two asphalt roads next to each other round the pad, each from the one road's edge line to
-    the next's, leaving and arriving along the roads. Points that slightly graze outside the
-    curb polygon (e.g. tight urban corners like URB_W) are clamped inside the tarmac instead
-    of dropping the whole corner line."""
-    cx, cy = j["xyz"][0], j["xyz"][1]
-    ring = sorted(
-        range(len(mouths)),
-        key=lambda k: math.atan2(mouths[k]["xyz"][1] - cy, mouths[k]["xyz"][0] - cx),
-    )
-    pad = None
-    pad_in = None
-    pad_loose = None
-    if j.get("curb") and len(j["curb"]) >= 3:
-        raw_pad = shapely.Polygon([(x, y) for x, y, *_ in j["curb"]])
-        pad = raw_pad.buffer(0.05)
-        pad_loose = raw_pad.buffer(0.45)
-        inner = raw_pad.buffer(-0.12)
-        pad_in = inner if not inner.is_empty else raw_pad
-    lines = []
-    for a, b in zip(ring, ring[1:] + ring[:1], strict=True):
-        if a == b:
-            continue
-        ma, mb = mouths[a], mouths[b]
-        if ma["surface"] != "asphalt" or mb["surface"] != "asphalt":
-            continue
-        ua = np.array([math.cos(math.radians(ma["yaw"])), math.sin(math.radians(ma["yaw"]))])
-        ub = np.array([math.cos(math.radians(mb["yaw"])), math.sin(math.radians(mb["yaw"]))])
-        # +n of travel in is the mouth's "right" side, clockwise round the pad: a corner runs
-        # from a's counter-clockwise ("left") edge to b's clockwise ("right") one.
-        na, nb = np.array([-ua[1], ua[0]]), np.array([-ub[1], ub[0]])
-        p0 = np.array(ma["xyz"][:2]) - na * (ma["half"] - EDGE_IN - EDGE_W / 2)
-        p1 = np.array(mb["xyz"][:2]) + nb * (mb["half"] - EDGE_IN - EDGE_W / 2)
-        chord = float(np.hypot(*(p1 - p0)))
-        if chord < 0.3:
-            continue
-        line = road_network.hermite(p0, ua, p1, -ub, max(int(chord * 3), 8))
-        if island_r > 0.0:
-            # Roundabout: never cut across the central island. Push any inward dip radially
-            # outside the island + edge clearance.
-            d_cen = np.hypot(line[:, 0] - cx, line[:, 1] - cy)
-            min_r = island_r + EDGE_IN + EDGE_W / 2 + 0.25
-            inside = d_cen < min_r
-            if inside.any():
-                ang = np.arctan2(line[inside, 1] - cy, line[inside, 0] - cx)
-                line = line.copy()
-                line[inside, 0] = cx + np.cos(ang) * min_r
-                line[inside, 1] = cy + np.sin(ang) * min_r
-        if pad is not None and not pad.contains(shapely.LineString(line)):
-            if not pad_loose.contains(shapely.LineString(line)):
-                continue
-            # Slightly outside curb (e.g. 1-30 cm on a tight corner): pull offending points
-            # onto the inset pad boundary so the line stays cleanly on tarmac.
-            line = line.copy()
-            for idx_pt in range(1, len(line) - 1):
-                pt = shapely.Point(line[idx_pt, 0], line[idx_pt, 1])
-                if not pad_in.contains(pt):
-                    near = shapely.ops.nearest_points(pad_in, pt)[0]
-                    line[idx_pt, 0], line[idx_pt, 1] = near.x, near.y
-        lines.append(line)
-    return lines
+def _through_dashes(total):
+    """(start, end) m of each dash of a centre line `total` m long between two mouths. Every
+    road's dashes end half a gap short of its mouth (make_world_level.dash_along), so these
+    start and end half a gap in: stretched a little to fit, never cut short."""
+    on, off = THROUGH_DASH
+    n = max(round(total / (on + off)), 1)
+    k = total / (n * (on + off))
+    return [((i * (on + off) + off / 2) * k, (i * (on + off) + off / 2 + on) * k) for i in range(n)]
 
 
 def junction_markings(out):
@@ -7198,34 +7144,22 @@ def junction_markings(out):
     path = os.path.join(SRC, "routes.json")
     with open(path) as f:
         junctions = json.load(f).get("junctions") or {}
-    rounds = []
-    if os.path.exists(os.path.join(SRC, "roundabouts.json")):
-        with open(os.path.join(SRC, "roundabouts.json")) as f:
-            rounds = [
-                (r["x"] / 100, r["y"] / 100, float(r.get("island", 1200.0)) / 100.0)
-                for r in json.load(f)
-            ]
     out.group("JunctionMarks", cull=30000, shadows=False)
-    teeth, dashes, edges = 0, 0, 0
+    teeth, dashes = 0, 0
     for node, j in sorted(junctions.items()):
         if j["surface"] != "asphalt":
             continue
         mouths = [m for m in j["mouths"] if m["surface"] in ("asphalt", "trail")]
         if len(mouths) < 2:
             continue
-        island_r = 0.0
-        for rx, ry, rr in rounds:
-            if math.hypot(j["xyz"][0] - rx, j["xyz"][1] - ry) < 2.0:
-                island_r = rr
-                break
-        round_ = bool(j.get("round")) or island_r > 0.0
-        major_ = _major_pair(mouths, round_)
+        major_ = _major_pair(mouths, j.get("round"))
         major = set(major_[1:]) if major_ else set()
-        pair = major_[1:] if major_ and major_[0] < THROUGH_SLACK else None
+        pair = major_[1:] if major_ else None
         cx, cy = j["xyz"][0], j["xyz"][1]
         origin = (cx, cy, _pad_z(j, cx, cy))
         mesh = gltf_writer.Mesh()
-        part = mesh.part("white")
+        # The paint greys with the road's wear, as the material's own lines do.
+        part = mesh.part("line_old" if j.get("wear", 0.0) > 0.5 else "line")
         for k, m in enumerate(mouths):
             if k in major:
                 continue
@@ -7251,41 +7185,18 @@ def junction_markings(out):
             count = max(int(chord * 4), 8)
             line = road_network.hermite(p0, ua, p1, -ub, count)
             s = np.r_[0.0, np.cumsum(np.hypot(*np.diff(line, axis=0).T))]
-            on, off = THROUGH_DASH
-            total = float(s[-1])
-            # Centred so the gaps at each end match: the roads' own dashes end at the mouths.
-            start = ((total - on) % (on + off)) / 2
-            t = start
-            while t + on <= total - 0.05:
-                k0, k1 = np.searchsorted(s, [t, t + on])
-                seg = line[k0 : k1 + 1]
-                if len(seg) >= 2:
-                    _strip(part, j, origin, seg, LINE_W)
-                    dashes += 1
-                t += on + off
-        # The roads' solid edge lines run on round the pad's perimeter: from each road's edge line
-        # to the next road's round every corner. At a roundabout (e.g. J606_N), skip the Hermite
-        # chords (which cut across the circulating lane) and paint one clean circular edge ring
-        # around the central island instead.
-        if j.get("wear", 0.0) < EDGE_WEAR:
-            if round_ and island_r > 0.0:
-                r_ring = island_r + EDGE_IN + EDGE_W / 2
-                ang = np.linspace(0.0, 2.0 * math.pi, 73)
-                ring_line = np.column_stack([cx + np.cos(ang) * r_ring, cy + np.sin(ang) * r_ring])
-                _strip(part, j, origin, ring_line, EDGE_W)
-                edges += 1
-            elif not round_:
-                for line in _perimeter_lines(j, mouths):
-                    _strip(part, j, origin, line, EDGE_W)
-                    edges += 1
+            for t0, t1 in _through_dashes(float(s[-1])):
+                at = np.linspace(t0, t1, max(int((t1 - t0) * 4), 2))
+                seg = np.column_stack([np.interp(at, s, line[:, i]) for i in (0, 1)])
+                _strip(part, j, origin, seg, LINE_W)
+                dashes += 1
         if not part.indices:
             continue
         name = f"junction_marks_{node.lower()}"
         out.gltf(name, mesh)
         out.add("JunctionMarks", name, *origin)
     print(
-        f"junction_markings: {teeth} give-way teeth, {dashes} through dashes, "
-        f"{edges} perimeter edge lines",
+        f"junction_markings: {teeth} give-way teeth, {dashes} through dashes",
         flush=True,
     )
 

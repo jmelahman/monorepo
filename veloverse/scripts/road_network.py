@@ -28,7 +28,7 @@ import numpy as np
 import shapely
 from scipy import ndimage
 from scipy.spatial import Delaunay, cKDTree
-from shapely.geometry import LineString, Point, Polygon
+from shapely.geometry import MultiPoint, Point, Polygon
 from shapely.geometry.polygon import orient
 from shapely.ops import unary_union
 
@@ -52,6 +52,8 @@ ROUND_DEFLECT = 0.42  # radians round a ring from where a leg points to where it
 SWEPT_CLEAR = 0.3  # m of tarmac kept beyond a ride's path across a junction, past half a road
 ROUND_MOUTH = 28.0  # m from a roundabout's middle to its mouths, at least
 MAX_MOVE = math.radians(150.0)  # a sharper turn between two roads is a U-turn: not paved for
+PAD_TAPER = 4.0  # m from a mouth over which a pad widens from the road's width by SWEPT_CLEAR
+LINE_BAND = 0.6  # m in from a pad's curb: its own row of vertices, so the edge line is drawn true
 STUB = 3  # m of each road's own width kept inside its mouth on a pad
 
 
@@ -529,11 +531,7 @@ class Network:
                     chord = float(np.hypot(*(m_xy[y] - m_xy[x])))
                     xy = hermite(m_xy[x], t0, m_xy[y], t1, max(int(chord * 1.5), 3))
                     h = max(hs[x], hs[y])
-                    # Flat ends: a round cap ran h + SWEPT_CLEAR past the mouth, a half disc
-                    # of pad over the road's own tarmac (27 Nov, mesh plots).
-                    parts.append(
-                        LineString(xy).buffer(h + SWEPT_CLEAR, quad_segs=8, cap_style="flat")
-                    )
+                    parts.append(_ribbon(xy, h))
                     turns[x] += 1
                     turns[y] += 1
             whole = node in self.rounds or min(turns) == 0
@@ -556,9 +554,7 @@ class Network:
             if node in self.rounds:
                 parts.append(Point(c[:2]).buffer(self.rounds[node] + max(hs), quad_segs=64))
             for xy in self.swept.get(node, []):
-                parts.append(
-                    LineString(xy).buffer(max(hs) + SWEPT_CLEAR, quad_segs=8, cap_style="flat")
-                )
+                parts.append(_ribbon(xy, max(hs)))
             pad = unary_union(parts)
             cr = ROUND_CURB_R if node in self.rounds else CURB_R
             pad = pad.buffer(cr, quad_segs=32).buffer(-cr, quad_segs=32)
@@ -579,11 +575,15 @@ class Network:
             self.mouths[node] = mouths
         return self.pads
 
-    def pad_mesh(self, node, half, wear, sink=0.0, bank=80.0, spread=2.4):
+    def pad_mesh(self, node, half, wear, sink=0.0, bank=80.0, spread=2.4, lines=False):
         """The pad at `node` as a glTF mesh in cm, like road_mesh's: UV u across (half at the
-        curb, falling to 0 half a road in) and v the y in m; vertex colour (wear, 0, 1): no
-        lines. A skirt and earth bank run round its curbs, as road_mesh.section's do; `sink`
-        cm lowers it all (a path's)."""
+        curb, falling to 0 half a road in) and v the y in m; vertex colour (wear, 0, no lines).
+        `wear` is each mouth's, in self.mouths' order, eased from one to the next. With `lines`
+        the road material draws the pad's edge lines as it does the roads': by u, the same way in
+        from every curb, so they meet the roads' own at each mouth, wear alike, and end where a
+        road without them joins. u then stops short of 0, where the material has its centre line
+        (that is junction_markings' to draw). A skirt and earth bank run round its curbs, as
+        road_mesh.section's do; `sink` cm lowers it all (a path's)."""
         pad, mouths = self.pads[node], self.mouths[node]
         segs = [(np.asarray(a), np.asarray(b)) for _, _, a, b in mouths]
         rings = [np.asarray(pad.exterior.coords)[:-1]]
@@ -596,15 +596,18 @@ class Network:
             for k in range(len(pts)):
                 if is_curb[k]:
                     a, b = pts[k], pts[(k + 1) % len(pts)]
-                    m = max(int(np.hypot(*(b - a)) / 0.1), 1)
-                    curb_pts.append(a + (b - a) * np.linspace(0, 1, m, endpoint=False)[:, None])
+                    m = max(math.ceil(np.hypot(*(b - a)) / 0.1), 1)
+                    # Both ends: a mouth's corner is the last of a curb, and without it the edge
+                    # line stepped 0.1 m out there.
+                    curb_pts.append(a + (b - a) * np.linspace(0, 1, m + 1)[:, None])
         bound_xy = np.vstack(bound)
-        inner = pad.buffer(-0.35)
+        inner = pad.buffer(-LINE_BAND - 0.2 if lines else -0.35)
         x0, y0, x1, y1 = pad.bounds
         gx, gy = np.meshgrid(np.arange(x0, x1, 1.0), np.arange(y0, y1, 1.0))
         grid = np.column_stack([gx.ravel(), gy.ravel()])
         grid = grid[shapely.contains_xy(inner, grid[:, 0], grid[:, 1])]
-        xy = np.vstack([bound_xy, grid])
+        band = _band(pad, mouths, LINE_BAND) if lines else np.zeros((0, 2))
+        xy = np.vstack([bound_xy, band, grid])
         tri = Delaunay(xy).simplices
         cen = xy[tri].mean(axis=1)
         tri = tri[shapely.contains_xy(pad, cen[:, 0], cen[:, 1])]
@@ -612,15 +615,21 @@ class Network:
         z = self.plane_z(node, xy[:, 0], xy[:, 1]) * 100 - sink
         mesh = gltf_writer.Mesh()
         part = mesh.part("Road")
-        colour = (float(wear), 0.0, 1.0, 1.0)
+        # Each mouth's own wear at its line (the edge lines fade by it), a mean of them between.
+        lines_at = shapely.linestrings([np.stack(q) for q in segs])
+        gap = shapely.distance(lines_at[:, None], shapely.points(xy)[None])
+        near = 1.0 / np.maximum(gap, 0.01) ** 2
+        worn = (near * np.reshape(wear, (-1, 1))).sum(0) / near.sum(0)
+        no_line = 0.0 if lines else 1.0
+        least = 0.1 if lines else 0.0
         ids = [
             part.vertex(
                 (float(px * 100), float(py * 100), float(pz)),
                 (0, 0, 1),
-                (float(max(half - dd, 0.0)), float(py)),
-                colour,
+                (float(max(half - dd, least)), float(py)),
+                (float(w), 0.0, no_line, 1.0),
             )
-            for (px, py), pz, dd in zip(xy, z, d, strict=True)
+            for (px, py), pz, dd, w in zip(xy, z, d, worn, strict=True)
         ]
         for a, b, c in tri:
             _triangle(part, xy, ids, a, b, c)
@@ -649,7 +658,7 @@ class Network:
                                 (float(q[0] * 100), float(q[1] * 100), float(zk - drop)),
                                 (0, 0, 1),
                                 (half + off, float(q[1])),
-                                colour,
+                                (float(worn[base + k]), 0.0, no_line, 1.0),
                             ),
                             q,
                         )
@@ -678,6 +687,44 @@ class Network:
                 f"{math.hypot(gx, gy) * 100:.1f}%",
                 flush=True,
             )
+
+
+def _ribbon(xy, half):
+    """The tarmac along a way across a pad, `half` m either side and SWEPT_CLEAR more past
+    PAD_TAPER m from its ends: at full width from the mouth on, the pad's curb stood 0.3 m
+    outside the road's and the edge lines missed each other by as much. Flat ends: a round cap
+    laid a half disc of pad over the road's own tarmac (27 Nov, mesh plots)."""
+    seg = np.diff(xy, axis=0)
+    s = np.r_[0.0, np.cumsum(np.hypot(*seg.T))]
+    t = np.clip(np.minimum(s, s[-1] - s) / PAD_TAPER, 0.0, 1.0)
+    w = half + SWEPT_CLEAR * t * t * (3 - 2 * t)
+    d = np.gradient(xy, axis=0)
+    side = np.column_stack([d[:, 1], -d[:, 0]]) / np.maximum(np.hypot(*d.T), 1e-9)[:, None]
+    a, b = xy - side * w[:, None], xy + side * w[:, None]
+    quads = [MultiPoint([a[k], b[k], b[k + 1], a[k + 1]]).convex_hull for k in range(len(seg))]
+    inside = np.minimum(s, s[-1] - s) > w
+    discs = shapely.buffer(shapely.points(xy[inside]), w[inside], quad_segs=16)
+    return unary_union([*quads, *discs])
+
+
+def _band(pad, mouths, inset, step=0.4):
+    """Points `step` m apart along the line `inset` m in from the pad's curbs, up to the mouths'
+    own lines (a mouth is no curb: the pad is carried on past it first)."""
+    past = [pad]
+    for _, _, a, b in mouths:
+        a, b = np.asarray(a), np.asarray(b)
+        out = unit(np.array([b[1] - a[1], a[0] - b[0]]))
+        if pad.contains(Point((a + b) / 2 + out * 0.2)):
+            out = -out
+        # A little back into the pad too, so no sliver parts the two.
+        past.append(Polygon([a - out * 0.01, b - out * 0.01, b + out * 2, a + out * 2]))
+    line = unary_union(past).buffer(-inset, quad_segs=16).boundary.intersection(pad)
+    pts = [
+        shapely.get_coordinates(g.interpolate(np.linspace(0, g.length, int(g.length / step) + 2)))
+        for g in getattr(shapely.line_merge(line), "geoms", [shapely.line_merge(line)])
+        if g.length > 0.05
+    ]
+    return np.unique(np.round(np.vstack(pts), 4), axis=0) if pts else np.zeros((0, 2))
 
 
 def _snap(pad, mouths, tol=0.05):

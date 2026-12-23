@@ -1586,6 +1586,46 @@ def route_ground_drawn(route, edges):
     return road_cover.runs(on)
 
 
+# Each marking's (m from one dash's start to the next, V in the middle of a gap): climb_world's
+# M_ClimbRoad paints V 0..3 of every 6, its M_Trail 0..1 of every 4 (TRAIL_DASH).
+DASHES = {"road": (6.0, 4.5), "trail": (4.0, 2.5)}
+
+
+def run_surfaces(a, b, surface, spans, n, deck):
+    """[(surface, spanned, c, d)] along points a..b: a bridge span where `deck` (a mask per point)
+    holds is the raised trail's deck, any other span a bridge, and the rest `surface`."""
+    out = []
+    for kind, c, d in split_at_bridges(a, b, spans, n):
+        here = surface
+        if kind:
+            here = "trail" if deck is not None and deck[(c + d) // 2 % n] else "bridge"
+        out.append((here, kind, c, d))
+    return out
+
+
+def dash_along(xyz, stretches):
+    """{marking: V per point} for one road, whose `stretches` are its run_surfaces() from mouth to
+    mouth: V runs on over every mesh of the same marking, stretched a little so each length of
+    it starts and ends in the middle of a gap. Counted from each mesh's own start, a dash was
+    cut at every bridge and mouth, and junction_markings' dashes had nothing to fall in with."""
+    s = np.r_[0.0, np.cumsum(np.hypot(*np.diff(xyz[:, :2], axis=0).T))]
+    out = {m: np.zeros(len(xyz)) for m in DASHES}
+    lengths = []
+    for here, _, c, d in stretches:
+        mark = "trail" if here == "trail" else "road"
+        if lengths and lengths[-1][0] == mark:
+            lengths[-1][2] = d
+        else:
+            lengths.append([mark, c, d])
+    for mark, c, d in lengths:
+        period, gap = DASHES[mark]
+        total = s[d] - s[c]
+        whole = max(round(total / period), 1) * period
+        v = gap + (s[c : d + 1] - s[c]) * whole / max(total, 1e-6)
+        out[mark][c : d + 1] = np.round(v * 4) / 4  # exact in a half float to 512 m (V_TURN)
+    return out
+
+
 def mesh_run(
     centre,
     a,
@@ -1599,13 +1639,14 @@ def mesh_run(
     lift=None,
     deck=None,
     cross_slope=None,
+    along=None,
 ):
     """Road pieces for centre[a..b] (wrapping), split where bridges are; `sink` cm lower. A
     bridge span where `deck` (a mask per point) holds is the raised trail's deck, built as the
     trail (M_Trail) rather than a road bridge. A path
     has none where `sand` (a mask per point) is set ashore (ground_drawn): the ground draws it
     there. `lift` (0..1 per point) takes back that share of a path's PATH_SINK, where it meets
-    an asphalt pad."""
+    an asphalt pad. `along` is the road's dash_along."""
     n = len(centre)
     if surface == "path" and sand is not None:
         k = np.arange(a, b + 1)
@@ -1629,14 +1670,13 @@ def mesh_run(
                         lift,
                         deck,
                         cross_slope,
+                        along,
                     )
                 start = None
         return
-    for kind, c, d in split_at_bridges(a, b, spans, n):
+    for here, kind, c, d in run_surfaces(a, b, surface, spans, n, deck):
         idxs = [k % n for k in range(c, d + 1)]
-        here = surface
-        if kind:
-            here = "trail" if deck is not None and deck[idxs[len(idxs) // 2]] else "bridge"
+        v = None if along is None else along["trail" if here == "trail" else "road"][idxs]
         run = [(x, y, z - sink) for x, y, z in (centre[k] for k in idxs)]
         worn = None if wear is None else [wear[k] for k in idxs]
         cs = None if cross_slope is None else [float(cross_slope[k]) for k in idxs]
@@ -1650,7 +1690,7 @@ def mesh_run(
         # stretches (ride_05_the coast) don't read as sharp triangular levees; paths keep 1.7.
         spread = PATH_SPREAD if path else 2.4
         for piece in road_mesh.road_pieces(
-            run, half, False, PIECE, bank, worn, spread, cross_slope=cs
+            run, half, False, PIECE, bank, worn, spread, cross_slope=cs, along=v
         ):
             piece.write(f"{OUT}/road_{here}_{count[here]:03d}.gltf")
             count[here] += 1
@@ -2697,9 +2737,17 @@ def main():
                 runs.append((each[start], start, k))
                 start = k
         runs.append((each[start], start, k1))
+        deck = None if raise_by[eid] is None else (raise_by[eid] > DECK_FILL) & ~e.bridge
+        decked = e.bridge if deck is None else e.bridge | deck
+        along = dash_along(
+            e.xyz,
+            [
+                q
+                for kind, a, b in runs
+                for q in run_surfaces(a, b, kind, edge_spans(decked), n, deck)
+            ],
+        )
         for kind, a, b in runs:
-            deck = None if raise_by[eid] is None else (raise_by[eid] > DECK_FILL) & ~e.bridge
-            decked = e.bridge if deck is None else e.bridge | deck
             if kind == "path":
                 on = drawn.setdefault(eid, np.zeros(n, bool))
                 on[a : b + 1] = ground_drawn(esand[eid], edge_spans(decked))[a : b + 1]
@@ -2716,21 +2764,24 @@ def main():
                 lift,
                 deck,
                 cross_slope,
+                along,
             )
     # Each junction's pad.
     pad_wear = {}
     for n in pads:
         surface = "path" if pad_path[n] else "asphalt"
         half = PATH_HALF if pad_path[n] else mi.ROAD_HALF
-        wear = []
-        for i, end in net.incident(n):
+        wear = []  # at each mouth, in net.mouths' order
+        for i, end, _, _ in net.mouths[n]:
             e = net.edges[i]
-            wear.append(road_wear(plan, e.xyz, e.bridge, closed=False)[0 if end == "a" else -1])
+            at = e.span()[0 if end == "a" else 1]
+            wear.append(road_wear(plan, e.xyz, e.bridge, closed=False)[at])
         # road_mesh.section puts tarmac 2 cm below `centre` (+2 cm), so road tarmac sits at
         # e.xyz.z + 0 cm (asphalt) or - PATH_SINK (path). Match exactly so there is no 2 cm lip.
         sink = PATH_SINK if pad_path[n] else 0.0
         pad_wear[n] = float(np.mean(wear))
-        mesh = net.pad_mesh(n, half, pad_wear[n], sink, BANK, PATH_SPREAD if pad_path[n] else 2.4)
+        spread = PATH_SPREAD if pad_path[n] else 2.4
+        mesh = net.pad_mesh(n, half, wear, sink, BANK, spread, lines=not pad_path[n])
         mesh.write(f"{OUT}/road_{surface}_{count[surface]:03d}.gltf")
         count[surface] += 1
     with open(f"{OUT}/trail.json", "w") as f:
