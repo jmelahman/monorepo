@@ -182,6 +182,22 @@ void Overrule(FRideWeather& W, float& Azimuth, int32 Weather, int32 TimeOfDay)
 	}
 }
 
+// A clear high sun's light, towards the look picked for the level (oc_climb.LIGHT_LOOK): open shade
+// under trees and rock. The camera's grade and a thin sky fill put 23% of a Greenwood midday at
+// black, where the level's still had under 1%. ClearNoon blends these in; a low sun, cloud and
+// rain keep their own.
+constexpr float NoonSkyFill = 2.5f;   // times the sky light: what fills the shade
+constexpr float NoonLift = 0.5f;      // stops over CameraLook's exposure bias
+constexpr float NoonContrast = 1.04f; // CameraLook's 1.14 sank the shade; 1.0 left the Moor pale
+constexpr float NoonVignette = 0.18f; // half CameraLook's
+
+// How far the light is a clear high sun's: 0 at the picked morning and evening (10 and 6.5
+// degrees) and under any cloud thick enough to dim the sun by half, 1 at midday.
+float ClearNoon(float Elevation, float Cloud)
+{
+	return FMath::SmoothStep(14.f, 26.f, Elevation) * (1.f - FMath::SmoothStep(0.f, 0.5f, Cloud));
+}
+
 // What sets a picked morning apart from an evening besides the sun's place (23 Nov, the user: make
 // them distinct). Until then both took the same light from the sun's height alone (12 and 14
 // degrees), so only the shadows' side told them apart. A morning is clean air over low mist, a paler
@@ -5665,6 +5681,7 @@ void ARidePawn::ApplyWeather()
 	const float ClearLux = W.Elevation <= 18.f ? 70000.f : 58000.f;
 	const float Cloud = FMath::Clamp(1.f - W.Lux / ClearLux, 0.f, 1.f);
 	const float Thick = FMath::Pow(Cloud, 1.5f);
+	const float Noon = ClearNoon(W.Elevation, Cloud);
 	if (Sun.IsValid())
 	{
 		Sun->SetIntensity(W.Lux);
@@ -5742,7 +5759,8 @@ void ARidePawn::ApplyWeather()
 		const float LowSunTarget = EffectiveDayPart == 1 ? 2.65f : 2.15f;
 		float SkyMul = 1.f;
 		FParse::Value(FCommandLine::Get(), TEXT("RideSkyMul="), SkyMul);
-		SkyLight->SetIntensity(W.Sky * FMath::Lerp(1.f, LowSunTarget, LowSunClear) * SkyMul);
+		SkyLight->SetIntensity(W.Sky * FMath::Lerp(1.f, LowSunTarget, LowSunClear)
+			* FMath::Lerp(1.f, NoonSkyFill, Noon) * SkyMul);
 		SkyLight->SetLightColor(D.SkyTint);
 	}
 	// For captures: thin (or thicken) the haze and the low mist, e.g. so peaks against a low sun
@@ -5788,22 +5806,27 @@ void ARidePawn::ApplyWeather()
 	// the land dim. Open up under cloud, most at midday and least at a low sun, so an overcast noon
 	// reads bright and its morning and evening keep their gloom. -RideCloudLift= sets the midday stop.
 	{
-		float Noon = 1.0f;
-		FParse::Value(FCommandLine::Get(), TEXT("RideCloudLift="), Noon);
+		float CloudNoon = 1.0f;
+		FParse::Value(FCommandLine::Get(), TEXT("RideCloudLift="), CloudNoon);
 		const float ByDay = FMath::GetMappedRangeValueClamped(FVector2f(7.f, 40.f), FVector2f(0.75f, 1.f), W.Elevation);
 		// Low-sun clear sky: +0.75 EV keeps sunlit morning asphalt unclipped while sky fill opens shade.
 		float Eve = 0.75f;
 		FParse::Value(FCommandLine::Get(), TEXT("RideEveningLift="), Eve);
 		const float LowSunFrac = 1.f - FMath::SmoothStep(10.f, 22.f, W.Elevation);
 		const bool bLowSun = !bOwn && Profile.Weather < 2 && LowSunFrac > 0.01f;
-		const float Lift = Noon * ByDay * Cloud + (bLowSun ? Eve * LowSunFrac : 0.f);
-		if (Camera && !FMath::IsNearlyEqual(Lift, CloudLift, 0.01f))
+		const float Lift = CloudNoon * ByDay * Cloud + (bLowSun ? Eve * LowSunFrac : 0.f) + NoonLift * Noon;
+		FPostProcessSettings Plain;
+		CameraLook(Plain);
+		const float Vignette = FMath::Lerp(Plain.VignetteIntensity, NoonVignette, Noon);
+		if (Camera && (!FMath::IsNearlyEqual(Lift, CloudLift, 0.01f)
+			|| !FMath::IsNearlyEqual(Vignette, Camera->PostProcessSettings.VignetteIntensity, 0.002f)))
 		{
 			CloudLift = Lift;
-			FPostProcessSettings Plain;
-			CameraLook(Plain);
 			Camera->PostProcessSettings.AutoExposureBias = Plain.AutoExposureBias + BackdropEv + CloudLift;
-			UE_LOG(LogTemp, Display, TEXT("WEATHER cloud and evening lift %.2f stops (cloud %.2f, sun %.0f deg)"), Lift, Cloud, W.Elevation);
+			const float Contrast = FMath::Lerp(static_cast<float>(Plain.ColorContrast.X), NoonContrast, Noon);
+			Camera->PostProcessSettings.ColorContrast = FVector4(Contrast, Contrast, Contrast, 1.f);
+			Camera->PostProcessSettings.VignetteIntensity = Vignette;
+			UE_LOG(LogTemp, Display, TEXT("WEATHER cloud, evening and noon lift %.2f stops (cloud %.2f, sun %.0f deg)"), Lift, Cloud, W.Elevation);
 		}
 	}
 	// The bike computer's fallback brightness, by the light, until the view's exposure is known
