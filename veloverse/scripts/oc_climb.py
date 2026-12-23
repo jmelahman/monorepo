@@ -250,6 +250,9 @@ GRASS_DENSE = 1.5  # every row's density: x1.5 filled road_kept's and the gate's
 # The dry/bare layers: other layers' grass thins out where these outweigh the layer by 0.25+.
 # Includes "Snow" so green summer grass tufts never sprout through Frostholm's snowpack.
 DRY_LAYERS = ("Desert", "Sand", "Verge", "Snow")
+# Snow's weight where the last grass ends (make_world_level.WINTER_SNOW, 20 of 255), and the
+# weight below that over which it thins out.
+SNOW_GRASS_END, SNOW_GRASS_FADE = 0.08, 0.04
 GRASS_REACH = 1.4
 # The rider's grass reach (RidePawn::UseGrassReach): 1 in the editor and the stills. It scales the
 # blades' fade (_distance_fade) and canopy with the effective, view-scaled cull radius.
@@ -877,9 +880,13 @@ class Ground:
                     lead = g.op(unreal.MaterialExpressionSubtract, share, layer_weight)
                     weight = g.mul(weight, g.saturate(g.add(g.mul(lead, -2.0), 1.5)))
             if layer != "Snow" and "Snow" in SURFACES:
-                # Zero summer grass once Snow reaches 32% (DRY_LAYERS alone waits until >87%).
+                # No summer grass on snow (DRY_LAYERS alone waits until >87%). A sample is 7 m
+                # wide, so grass at one of 25% snow leaned over the white cell beside it: green
+                # tufts on the pass's banks when this ended at 32% (23 Dec).
                 snow = g.node(unreal.MaterialExpressionLandscapeLayerSample, parameter_name="Snow")
-                no_snow = g.saturate(g.mul(g.add(g.const(0.32), g.mul(snow, -1.0)), 6.0))
+                no_snow = g.saturate(
+                    g.mul(g.add(g.const(SNOW_GRASS_END), g.mul(snow, -1.0)), 1 / SNOW_GRASS_FADE)
+                )
                 weight = g.mul(weight, no_snow)
             g.link(weight, out, name)
         return g.finish()

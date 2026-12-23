@@ -8038,6 +8038,7 @@ def fab_foliage(out, g, bio, road, rng, taken=None):
     )
 
 
+WINTER_SNOW = 20  # of 255 on the Snow layer: only winter plants from here up (make_world_level's)
 SNOW_PASS_COVER = 140  # of 255 on the Snow layer: the ground reads as snow from here up
 
 
@@ -8046,6 +8047,47 @@ def _snow_at(g, x, y):
     Frostholm: it is snow on the ground but mountain in Biomes.best."""
     snow = np.memmap(f"{SRC}/Snow.r8", np.uint8, "r", shape=(g.n, g.n))
     return _litter_at(snow, g, x, y)
+
+
+MOSSY_BOULDER_RADIUS = {"SM_tundra_boulder": 1.6}  # m: half its span at scale 1
+WINTER_ONLY_GROUPS = ("Undergrowth", "Roadside", "Rocks", "Cliffs", "Deadfall")  # not the cairns
+
+
+def winter_only(items, g):
+    """`items` without summer green on painted snow: ferns and mossy walls, logs and stumps go,
+    and a mossy boulder becomes a snow-capped one of its size. Runs over the finished list, so
+    nothing else moves."""
+    out, count = [], collections.Counter()
+    boulder = f"{WINTER_ROCKS}/SM_Rock_12"
+    for r in items:
+        name = r[1].rsplit("/", 1)[-1]
+        green = r[0] in WINTER_ONLY_GROUPS and (
+            r[0] == "Undergrowth"
+            or "moss" in name
+            or "lichen" in name
+            or name in MOSSY_BOULDER_RADIUS
+        )
+        x, y = r[2] / 100, r[3] / 100
+        if not green or _snow_at(g, x, y) < WINTER_SNOW:
+            out.append(r)
+            continue
+        if name not in MOSSY_BOULDER_RADIUS:
+            count["dropped"] += 1
+            continue
+        scale = float(np.max(r[6])) * MOSSY_BOULDER_RADIUS[name] / WINTER_BOULDER_RADIUS[boulder]
+        radius = WINTER_BOULDER_RADIUS[boulder] * scale
+        z = seated_boulder_z(g, x, y, float(g.z(x, y)) - 0.25 * scale, radius, r[5], r[7], r[8])
+        if z is None:
+            count["dropped"] += 1
+            continue
+        count["boulders"] += 1
+        out.append([r[0], boulder, r[2], r[3], round(z * 100, 1), r[5], round(scale, 3), *r[7:]])
+    print(
+        f"winter_only: {count['boulders']} mossy boulders changed for snowy ones,"
+        f" {count['dropped']} ferns and mossy pieces dropped",
+        flush=True,
+    )
+    return out
 
 
 def snow_pass(out, g, bio, road, rng, taken):
@@ -8319,6 +8361,8 @@ def main(allow_guardrail_fallback=False):
     birch_view(out, g, road)
     moor_hill(out, g, road)
     out.items, _counts = seat_moor(out.items, g, bio)
+    out.items = winter_only(out.items, g)
+    out.meshes.setdefault(f"{WINTER_ROCKS}/SM_Rock_12", f"{WINTER_ROCKS}/SM_Rock_12")
     out.items = clear_road(out.items, out.meshes, g)
     out.items.sort(key=lambda r: (r[0], r[1]))
     with open(f"{SRC}/features.json", "w") as f:

@@ -868,6 +868,28 @@ def trees_band(rng, x, y, h, slope, d, forest, snow_w, whole):
     return out
 
 
+# Of 255 on the Snow layer: from here up only winter plants grow. The same share stops the grass
+# (oc_climb.SNOW_GRASS_END) and the ferns and moss (make_features.winter_only).
+WINTER_SNOW = 20
+
+
+def winter_trees(stems, snow, dist):
+    """`stems` ([kind, x, y, z, yaw, scale], cm) with the winter kind of each tree that stands on
+    painted snow (`snow`, the Snow layer). The bands choose by Frostholm's own share, which
+    is still low where the ground is already white: a lime green maple stood on the pass's snow
+    at 2.95 km (the user, 23 Dec). Runs after every draw, so no other tree moves. `dist` (m to the
+    road) drops the conifers whose low boughs would hang into the lane."""
+    out = []
+    for stem in stems:
+        kind, x, y, _z, _yaw, size = stem
+        x, y = np.float64(x / 100), np.float64(y / 100)
+        if kind == "snag" or kind.endswith("_snow") or at_stem(snow, x, y) < WINTER_SNOW:
+            out.append(stem)
+        elif at_stem(dist, x, y) > mi.ROAD_HALF + 2.0 + 3.5 * size:
+            out.append(["windpine_snow" if kind == "windpine" else "pine_snow", *stem[1:]])
+    return out
+
+
 def far_trees_band(rng, x, y, h, slope, d, forest, snow_w, whole):
     """The far forest's stems in a band: [kind, x, y, z, yaw, scale] in cm, as trees.json; `whole`
     as for trees_band."""
@@ -967,6 +989,8 @@ def paint_and_trees(plan, h, dist, cut, paved):
         stems += unpaved(trees_band(near_rng, *band))
         far += unpaved(far_trees_band(far_rng, *band))
         print(f"band {r0 // BAND + 1}/{math.ceil(RES / BAND)}: {len(stems)} trees", flush=True)
+    snow = np.memmap(f"{OUT}/Snow.r8", np.uint8, "r", shape=(RES, RES))
+    stems, far = winter_trees(stems, snow, dist), winter_trees(far, snow, dist)
     if len(far) > FAR_MAX:
         far = [far[i] for i in sorted(rng.choice(len(far), FAR_MAX, replace=False))]
     print(f"far forest: {len(far)} trees", flush=True)
