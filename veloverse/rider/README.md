@@ -104,7 +104,7 @@ A short gathered ponytail uses the existing hair and strap materials, rigid to `
 The detailed build notes and measurements below describe the default rider unless noted.
 
 The female full-build [stats and matched views](../out/asset-pass/female/) include a
-standing rest view (`render_standing.png`). The mesh has 68,884 triangles, seven slots
+standing rest view (`render_standing.png`). The current mesh has 70,416 triangles, seven slots
 and at most four influences. Across Easy / Pedal / Hard, maximum kit penetration at
 the saddle is 7.9 / 8.0 / 8.0 mm. Palm error rounds to 0.00 mm and cleat error peaks
 at 0.10 mm (0.11 mm including the folded-away Cockpit pose). As for the default rider,
