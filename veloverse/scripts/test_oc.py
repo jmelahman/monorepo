@@ -14,6 +14,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import uuid
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
@@ -1018,6 +1019,9 @@ def test_ensure_editor_recovers_frozen_editor_and_starts_fresh():
 # --- the editor slot and a job's end, with a fake editor under its own process name -------------
 
 SCRIPTS = os.path.dirname(os.path.abspath(__file__))
+# job-end finds processes by their job's marker across the whole machine, so job ids are this run's
+# own: pytest and `python3 scripts/test_oc.py` can then run side by side.
+JOB, OTHER_JOB = (f"{n}-{uuid.uuid4().hex}" for n in (7, 8))
 
 
 def _slot_env(**extra):
@@ -1062,13 +1066,13 @@ def test_slot_check_waits_for_a_closing_editor_then_continues():
 
 
 def test_slot_check_fails_clearly_and_leaves_the_editor_running():
-    _tmp, env = _slot_env(OC_SLOT_WAIT="0.5", KANBAN_JOB_ID="198")
+    _tmp, env = _slot_env(OC_SLOT_WAIT="0.5", KANBAN_JOB_ID=JOB)
     with _fake_editor(env, 30) as editor:
         try:
             got = _slot(env)
             assert got.returncode == 1
             assert "An editor is running" in got.stderr
-            assert f"pid {editor.pid} (kanban job 198" in got.stderr
+            assert f"pid {editor.pid} (kanban job {JOB}" in got.stderr
             assert env["OC_EDITOR_NAMES"] in got.stderr
             assert editor.poll() is None
         finally:
@@ -1110,7 +1114,7 @@ def _kill_fakes(env):
 
 
 def test_job_waits_for_the_editor_it_started_to_exit():
-    tmp, env = _slot_env(KANBAN_JOB_ID="7", FAKE_EDITOR=CLOSING)
+    tmp, env = _slot_env(KANBAN_JOB_ID=JOB, FAKE_EDITOR=CLOSING)
     try:
         got = subprocess.run(
             ["bash", f"{SCRIPTS}/job_run.sh", *_start_editor_command(tmp)],
@@ -1128,7 +1132,7 @@ def test_job_waits_for_the_editor_it_started_to_exit():
 
 
 def test_canceled_job_still_closes_the_editor_it_started():
-    tmp, env = _slot_env(KANBAN_JOB_ID="7", FAKE_EDITOR=CLOSING)
+    tmp, env = _slot_env(KANBAN_JOB_ID=JOB, FAKE_EDITOR=CLOSING)
     start = shlex.join(_start_editor_command(tmp))
     command = ["bash", "-c", f"{start}; : >{tmp}/started; sleep 60"]
     job = subprocess.Popen(
@@ -1153,7 +1157,7 @@ def test_canceled_job_still_closes_the_editor_it_started():
 
 
 def test_job_end_leaves_another_jobs_editor_and_kills_its_own_hung_one():
-    tmp, env = _slot_env(KANBAN_JOB_ID="7", FAKE_EDITOR=HUNG, OC_KILL_WAIT="0.5")
+    tmp, env = _slot_env(KANBAN_JOB_ID=JOB, FAKE_EDITOR=HUNG, OC_KILL_WAIT="0.5")
 
     def job_end(job):
         return subprocess.run(
@@ -1166,10 +1170,10 @@ def test_job_end_leaves_another_jobs_editor_and_kills_its_own_hung_one():
 
     try:
         subprocess.run(_start_editor_command(tmp), env=env, check=True, timeout=60)
-        other = job_end("8")
+        other = job_end(OTHER_JOB)
         assert other.returncode == 0 and not other.stdout, other.stdout + other.stderr
         assert _editors(env) and not (tmp / "stop").exists()
-        own = job_end("7")
+        own = job_end(JOB)
         assert own.returncode == 0, own.stdout + own.stderr
         assert "sending SIGKILL" in own.stdout
         assert not _editors(env)
@@ -1224,8 +1228,8 @@ def _stop_pid(pid):
 
 
 def test_job_end_stops_a_process_the_job_started_and_spares_other_and_user_games():
-    tmp, env = _slot_env(KANBAN_JOB_ID="7", OC_JOB_KILL_WAIT="0.3")
-    other_env = {**env, "KANBAN_JOB_ID": "8"}
+    tmp, env = _slot_env(KANBAN_JOB_ID=JOB, OC_JOB_KILL_WAIT="0.3")
+    other_env = {**env, "KANBAN_JOB_ID": OTHER_JOB}
     user_env = {k: v for k, v in env.items() if k not in ("KANBAN_JOB_ID", "VV_JOB_RUN")}
     pidfile = tmp / "own.pid"
     other = user = None
@@ -1256,8 +1260,8 @@ def test_job_end_stops_a_process_the_job_started_and_spares_other_and_user_games
 
 
 def test_canceled_job_stops_an_escaped_game_and_spares_others():
-    tmp, env = _slot_env(KANBAN_JOB_ID="7", OC_JOB_KILL_WAIT="0.3")
-    other_env = {**env, "KANBAN_JOB_ID": "8"}
+    tmp, env = _slot_env(KANBAN_JOB_ID=JOB, OC_JOB_KILL_WAIT="0.3")
+    other_env = {**env, "KANBAN_JOB_ID": OTHER_JOB}
     other = user = None
     try:
         other = _stand_in(other_env)
@@ -1321,7 +1325,7 @@ def test_ensure_editor_waits_out_a_closing_editor_it_does_not_control():
 
 
 def test_job_end_spares_a_sibling_with_the_same_job_id_outside_the_invocation():
-    _tmp, env = _slot_env(KANBAN_JOB_ID="7", OC_JOB_KILL_WAIT="0.3")
+    _tmp, env = _slot_env(KANBAN_JOB_ID=JOB, OC_JOB_KILL_WAIT="0.3")
     base = {k: v for k, v in env.items() if k != "VV_JOB_RUN"}
     sibling = None
     try:
@@ -1343,7 +1347,7 @@ def test_job_end_spares_a_sibling_with_the_same_job_id_outside_the_invocation():
 
 
 def test_a_job_step_leaves_the_jobs_tee_and_later_lines_alone():
-    tmp, env = _slot_env(KANBAN_JOB_ID="7", OC_JOB_KILL_WAIT="0.3")
+    tmp, env = _slot_env(KANBAN_JOB_ID=JOB, OC_JOB_KILL_WAIT="0.3")
     script, log = tmp / "x.sh", tmp / "log"
     script.write_text(
         "#!/usr/bin/env bash\n"
@@ -1364,7 +1368,7 @@ def test_a_job_step_leaves_the_jobs_tee_and_later_lines_alone():
 
 
 def test_outer_cancel_stops_a_nested_runs_hung_process():
-    tmp, env = _slot_env(KANBAN_JOB_ID="7", OC_JOB_KILL_WAIT="0.3")
+    tmp, env = _slot_env(KANBAN_JOB_ID=JOB, OC_JOB_KILL_WAIT="0.3")
     pidfile, started = tmp / "inner.pid", tmp / "started"
     inner = tmp / "inner.sh"
     inner.write_text(
@@ -1396,8 +1400,8 @@ def test_outer_cancel_stops_a_nested_runs_hung_process():
 
 
 def test_job_end_closes_a_marker_editor_gracefully_without_a_started_by_session():
-    tmp, env = _slot_env(KANBAN_JOB_ID="7", FAKE_EDITOR=CLOSING)
-    marker = "7.marker-test"
+    tmp, env = _slot_env(KANBAN_JOB_ID=JOB, FAKE_EDITOR=CLOSING)
+    marker = f"{JOB}.marker-test"
     try:
         subprocess.run(
             _start_editor_command(tmp),
@@ -1415,7 +1419,7 @@ def test_job_end_closes_a_marker_editor_gracefully_without_a_started_by_session(
                 "--wait",
                 "5",
             ],
-            env={**env, "KANBAN_JOB_ID": "8"},  # started_by() finds no session for job 8
+            env={**env, "KANBAN_JOB_ID": OTHER_JOB},  # started_by() finds no session for it
             capture_output=True,
             text=True,
             timeout=60,
