@@ -148,6 +148,8 @@ refuses -RideMoments -RideSway -RideMoments=drink@12
 says "body motion is off in unattended rides"
 refuses -RideStand -RideSway -RideStand=2,8
 refuses -RideCine -RideClip -RideCine=track,1,1,1,1,50
+refuses -RideCine -RideClip --ridecine=track,1,1,1,1,50
+refuses -RideMoments -RideSway -RideMoments=drink@12 --RideSway
 refuses -RideDrone -RideClip -RideDrone=0,0,0,1,1,1,0,0,0,1,1,1
 refuses -RideClipFrames -RideClip -RideClipFrames=72
 refuses -RideDroneDelay -RideDrone -RideClip=x -RideDroneDelay=1

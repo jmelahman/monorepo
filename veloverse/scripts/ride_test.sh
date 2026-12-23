@@ -27,13 +27,14 @@ needs=(
 )
 game_args=("${@:4}")
 [ -z "${OC_TOUR:-}" ] || game_args+=(-RideTour=on)
-# Whether the game is given this flag; like the engine, the case of its name doesn't matter.
+# Whether the game is given this flag, matched as the engine does: in any case, a switch only
+# with its one dash, a flag with a value wherever its name starts a word.
 given() {
 	local arg name=${1,,}
 	for arg in "${game_args[@]}"; do
 		arg=${arg,,}
 		if [[ $name == *= ]]; then
-			[[ $arg != "-$name"?* ]] || return 0
+			[[ ! $arg =~ (^|[^a-z0-9])"$name". ]] || return 0
 		else
 			[[ $arg != "-$name" ]] || return 0
 		fi
