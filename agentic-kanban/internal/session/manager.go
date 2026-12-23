@@ -210,6 +210,13 @@ func (m *Manager) SetTurnPersistedNotifier(fn func()) { m.onTurnPersisted = fn }
 // a Codex worker ends a turn. It must not block.
 func (m *Manager) SetUsageNotifier(fn func(sessionID int64)) { m.onUsage = fn }
 
+// SetFinalScreenNotifier registers fn to be called with a worker's last
+// terminal output when its agent is stopped, replaced or exits. It runs before
+// the stop returns, so it must be quick.
+func (m *Manager) SetFinalScreenNotifier(fn func(sessionID int64, harnessID string, screen []byte)) {
+	m.brokers.onFinalScreen = fn
+}
+
 // SetStopNotifier registers fn to be called, in its own goroutine, after a
 // session's row is marked stopped.
 func (m *Manager) SetStopNotifier(fn func(sessionID int64)) { m.onStop = fn }

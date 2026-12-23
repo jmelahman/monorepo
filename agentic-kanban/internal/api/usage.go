@@ -294,6 +294,31 @@ func (h *handlers) collectAgentScreen(harnessID string, sessionID int64, claudeS
 	}
 }
 
+// recordFinalScreen saves any limit banner on an ending worker's screen.
+// Sampling reads only running agents, so a banner printed since the last
+// sample would otherwise be lost and dispatch would use a spent harness.
+func (h *handlers) recordFinalScreen(_ int64, harnessID string, raw []byte) {
+	screens := [][]byte{raw}
+	now := h.quotaNow()
+	switch harnessID {
+	case "claude":
+		h.claudeScreenPlan(screens, now)
+	case "codex":
+		h.codexScreenPlan(screens, nil, now)
+	case "opencode":
+		home, _ := os.UserHomeDir()
+		h.opencodeScreenPlan(home, screens, now)
+	case "agy":
+		h.agyScreenPlan(screens, now)
+	default:
+		return
+	}
+	// Make the next limit check read the updated cache.
+	h.quotas.mu.Lock()
+	h.quotas.sampled = time.Time{}
+	h.quotas.mu.Unlock()
+}
+
 func harnessOrder(id string) int {
 	for i, reg := range harness.Registry {
 		if reg.ID == id {

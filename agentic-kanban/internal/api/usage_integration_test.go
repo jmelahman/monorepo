@@ -930,9 +930,9 @@ func TestStoppedIdleWorkerDoesNotMakeCodexUsageStale(t *testing.T) {
 	}
 }
 
-// An Antigravity quota-limit banner on a worker screen blocks its weekly
-// window with the printed reset, survives the worker stopping, and lifts only
-// once that reset passes.
+// An Antigravity quota-limit banner on a worker screen blocks dispatch until
+// the printed reset, survives the worker stopping, and lifts only once that
+// reset passes.
 func TestUsageAgyScreenLimitSurvivesStopUntilReset(t *testing.T) {
 	var nowMu sync.Mutex
 	now := time.Date(2026, 12, 21, 16, 0, 0, 0, time.UTC)
@@ -1002,12 +1002,25 @@ func TestUsageAgyScreenLimitSurvivesStopUntilReset(t *testing.T) {
 		t.Fatal("missing agy harness")
 		return nil
 	}
-	plan := readAgy()
-	if plan == nil || plan.QuotaPercent == nil || *plan.QuotaPercent != 100 ||
-		plan.QuotaResetsAt == nil || !plan.QuotaResetsAt.Equal(wantReset) ||
-		plan.QuotaResetText != "2h 3m" || plan.WeeklyPercent != nil {
-		t.Fatalf("agy plan while limited = %+v", plan)
+	// `agy usage` runs in the background, so wait for its reading: whether it
+	// has landed must not decide what the plan is expected to hold.
+	var plan *usage.PlanUsage
+	waitFor(t, 5*time.Second, "agy CLI quota", func() bool {
+		plan = readAgy()
+		return plan != nil && plan.WeeklyPercent != nil
+	})
+	// The CLI's 20% sits beside the banner's limit, which still blocks.
+	assertLimited := func(when string) {
+		t.Helper()
+		if plan == nil || plan.QuotaPercent == nil || *plan.QuotaPercent != 100 ||
+			plan.QuotaResetsAt == nil || !plan.QuotaResetsAt.Equal(wantReset) ||
+			plan.QuotaResetText != "2h 3m" ||
+			plan.WeeklyPercent == nil || *plan.WeeklyPercent != 20 || plan.WeeklySource != "agy-usage" ||
+			!plan.LimitAt(getNow()).Until.Equal(wantReset) {
+			t.Fatalf("agy plan %s = %+v", when, plan)
+		}
 	}
+	assertLimited("while limited")
 	if _, err := os.Stat(filepath.Join(e.dir, "usage-agy-screen.json")); err != nil {
 		t.Fatalf("agy screen cache not written: %v", err)
 	}
@@ -1021,11 +1034,7 @@ func TestUsageAgyScreenLimitSurvivesStopUntilReset(t *testing.T) {
 		time.Sleep(50 * time.Millisecond)
 	}
 	plan = readAgy()
-	if plan == nil || plan.QuotaPercent == nil || *plan.QuotaPercent != 100 ||
-		plan.QuotaResetsAt == nil || !plan.QuotaResetsAt.Equal(wantReset) ||
-		plan.WeeklyPercent != nil {
-		t.Fatalf("agy limit dropped after stop = %+v", plan)
-	}
+	assertLimited("after stop")
 
 	setNow(wantReset.Add(time.Minute))
 	deadline = time.Now().Add(5 * time.Second)
@@ -1039,5 +1048,63 @@ func TestUsageAgyScreenLimitSurvivesStopUntilReset(t *testing.T) {
 			t.Fatalf("agy limit after reset = %+v, want CLI quota 20%%", plan)
 		}
 		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+// A quota banner no usage sample saw while its worker ran is still recorded
+// when the worker ends, so the limit isn't lost with the terminal.
+func TestUsageAgyScreenLimitRecordedWhenUnreadWorkerEnds(t *testing.T) {
+	for _, tc := range []struct {
+		name, tail string
+		stop       bool
+	}{
+		{name: "stopped", tail: "sleep 30", stop: true},
+		{name: "exited", tail: "exit 1"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			now := time.Date(2026, 12, 21, 16, 0, 0, 0, time.UTC)
+			t.Setenv("HOME", t.TempDir())
+			t.Setenv("XDG_DATA_HOME", t.TempDir())
+			t.Setenv("CLAUDE_CONFIG_DIR", "")
+			t.Setenv("CODEX_HOME", "")
+			t.Setenv("KANBAN_AGENTS_BIN", t.TempDir())
+
+			e := newEnvWith(t, kanbantest.Options{UsageNow: func() time.Time { return now }})
+			b := e.seedBoard("Agy Unread")
+			sess := e.seedSession(e.seedTicket(b, "Agy quota task"))
+			m := e.sessions
+			m.SetDirect(true)
+			sb := &sandbox.Sandbox{ID: "usage-agy-unread", Spec: sandbox.Spec{Dir: e.dir, Direct: true}}
+			script := `printf "Individual quota reached. Resets in 2h 3m.\n"; ` + tc.tail
+			if started, err := m.StartStandalone(sess.ID, sb, "agy", []string{"bash", "-c", script}, e.dir); err != nil || !started {
+				t.Fatalf("StartStandalone = %v, %v", started, err)
+			}
+			t.Cleanup(func() { m.StopAgent(context.Background(), sess.ID) })
+			if tc.stop {
+				waitFor(t, 5*time.Second, "quota banner", func() bool {
+					raw, _ := m.AgentScreen(sess.ID)
+					return strings.Contains(string(raw), "quota reached")
+				})
+				m.StopAgent(context.Background(), sess.ID)
+			}
+			waitFor(t, 5*time.Second, "agent to end", func() bool { return !m.AgentRunning(sess.ID) })
+
+			resp := e.get("/api/usage")
+			defer resp.Body.Close()
+			var got api.UsageResponse
+			if err := json.NewDecoder(resp.Body).Decode(&got); err != nil {
+				t.Fatal(err)
+			}
+			for _, h := range got.Harnesses {
+				if h.ID != "agy" {
+					continue
+				}
+				if until := h.Plan.LimitAt(now).Until; !until.Equal(now.Add(2*time.Hour + 3*time.Minute)) {
+					t.Fatalf("agy limit lost with the worker: until %v, plan %+v", until, h.Plan)
+				}
+				return
+			}
+			t.Fatal("missing agy harness")
+		})
 	}
 }

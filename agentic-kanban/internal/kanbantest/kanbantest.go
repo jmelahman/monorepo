@@ -230,10 +230,14 @@ func NewWithOptions(t testing.TB, opts Options) *Env {
 	usage := usagerecord.New(store, sessionMgr)
 
 	apiCtx, cancelAPI := context.WithCancel(context.Background())
+	// A test can return while an auto-review is still firing hooks and using
+	// the store. Cleanups run last first: cancel, then wait, then close.
+	var background sync.WaitGroup
+	t.Cleanup(background.Wait)
 	t.Cleanup(cancelAPI)
 
 	handler := api.NewMux(api.Deps{
-		Context:  apiCtx,
+		Context: apiCtx, Background: &background,
 		UsageNow: opts.UsageNow, InsightsNow: opts.InsightsNow, ProcRoot: opts.ProcRoot,
 		Store: store, Sessions: sessionMgr, Hooks: hookRunner, Config: cfg,
 		Bus: bus, Push: pushSvc, Jobs: jobQueue, Director: directors, Triage: opts.Triage,

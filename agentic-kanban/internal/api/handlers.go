@@ -23,6 +23,10 @@ import (
 )
 
 type handlers struct {
+	// ctx is the server's lifetime; background counts the auto-review
+	// goroutines running under it (see Deps.Background).
+	ctx             context.Context
+	background      *sync.WaitGroup
 	insightsCache   insightsCache
 	insightsNow     func() time.Time
 	insightsGit     insightsGitCache

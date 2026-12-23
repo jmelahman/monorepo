@@ -250,7 +250,7 @@ func (h *handlers) applySessionActivityLocked(ctx context.Context, id int64, req
 		h.deferWaitingCheckLocked(id, runID, req.Summary)
 	}
 	if autoRun != nil {
-		go h.runAutoReview(autoRun)
+		h.background.Go(func() { h.runAutoReview(autoRun) })
 	}
 	return ticketID, http.StatusOK, nil
 }

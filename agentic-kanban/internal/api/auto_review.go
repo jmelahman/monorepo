@@ -192,7 +192,7 @@ func (h *handlers) beginAutoReviewLocked(ctx context.Context, sess *db.Session) 
 	if round > settings.MaxRounds {
 		return nil, false
 	}
-	runCtx, cancel := context.WithCancel(context.Background())
+	runCtx, cancel := context.WithCancel(h.ctx)
 	run := &autoReviewRun{
 		sessionID:      sess.ID,
 		runID:          runID,

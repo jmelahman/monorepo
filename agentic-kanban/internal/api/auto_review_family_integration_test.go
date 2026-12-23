@@ -1,9 +1,12 @@
 package api_test
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -230,4 +233,43 @@ printf 'LGTM\nsame model check\n'
 		note := findAutoReviewNote(autoReviewNotes(t, a), "Auto-review (round 1): LGTM")
 		return strings.Contains(note, "[warning: same model as worker")
 	})
+}
+
+// Tearing a server down ends a review still running and waits for it, so it
+// can't go on to use the closed store.
+func TestAutoReviewEndsBeforeTeardownCompletes(t *testing.T) {
+	dir := t.TempDir()
+	pidFile, doneFile := filepath.Join(dir, "reviewer.pid"), filepath.Join(dir, "reviewer.done")
+	t.Run("server", func(t *testing.T) {
+		a := newAutoReviewBoard(t, &kanbantest.NoticeRecorder{})
+		writeReviewerScript(t, `
+cat > /dev/null
+echo $$ > '`+pidFile+`.tmp' && mv '`+pidFile+`.tmp' '`+pidFile+`'
+sleep 30
+: > '`+doneFile+`'
+`)
+		a.put(t, "Doing")
+		sess := useHarness(t, a, a.session(t, db.SessionStatusWorking))
+		a.commitOn(t, sess.BranchName)
+		a.activity(t, sess, "finished")
+		waitFor(t, 5*time.Second, "reviewer to start", func() bool {
+			_, err := os.Stat(pidFile)
+			return err == nil
+		})
+	})
+
+	raw, err := os.ReadFile(pidFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pid, err := strconv.Atoi(strings.TrimSpace(string(raw)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := syscall.Kill(pid, 0); !errors.Is(err, syscall.ESRCH) {
+		t.Fatalf("reviewer %d outlived its server: %v", pid, err)
+	}
+	if _, err := os.Stat(doneFile); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("teardown waited the reviewer out instead of ending it: %v", err)
+	}
 }

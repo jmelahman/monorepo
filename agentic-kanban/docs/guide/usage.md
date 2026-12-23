@@ -56,6 +56,9 @@ reset**. At the reset the window disappears rather than reporting 0% or
 carrying the old percentage forward. If no percentage remains, the ring falls
 back to worker slots.
 
+A worker's screen is read once more when its agent is stopped, replaced or
+exits, so a limit banner printed since the last poll is still recorded.
+
 A reading is **stale** if it is more than 30 minutes old and a worker of
 that harness has been active since the observation. Activity means real agent
 output (or a newly started worker); stopping an idle worker is not activity.
@@ -182,9 +185,10 @@ fails transiently, the last successful reading is kept instead of erasing a
 detected limit before its reset.
 
 A running worker screen showing `Individual quota reached ... Resets in ...`
-is also read as a 100% weekly limit with its reset and cached in
+is also read as a 100% limit with its reset and cached in
 `<data-dir>/usage-agy-screen.json`, so the limit survives the screen scrolling
-away or the worker stopping. The banner text and observed screen are remembered
+away or the worker stopping. It is a weekly, 5-hour or monthly limit only when
+the banner says so, and otherwise an unnamed quota limit. The banner text and observed screen are remembered
 so an unchanged idle screen does not roll its countdown forward before or after
 the reset; only a new banner occurrence re-arms the limit. A reached limit with
 a known reset outranks a newer OK reading (from the CLI or another quota group)

@@ -237,6 +237,9 @@ type brokerSet struct {
 	// closes. Nil when nothing is listening.
 	onRunStart func(sessionID int64, harnessID, marker string)
 	onRunEnd   func(sessionID int64, marker string, code *int)
+	// onFinalScreen gets a worker agent's terminal output as its broker
+	// closes, the last chance to read it.
+	onFinalScreen func(sessionID int64, harnessID string, screen []byte)
 }
 
 func newBrokerSet() *brokerSet {
@@ -889,7 +892,17 @@ func (b *sessionPTY) shutdown() {
 	proc := b.proc
 	clients := b.clients
 	b.clients = map[*websocket.Conn]*clientView{}
+	var final []byte
+	if b.key.kind == "agent" && b.key.sessionID > 0 && b.set.onFinalScreen != nil {
+		final = b.buf.Snapshot()
+	}
 	b.mu.Unlock()
+
+	// Before the broker leaves the set, so whoever sees the agent gone also
+	// sees what its screen said.
+	if len(final) > 0 {
+		b.set.onFinalScreen(b.key.sessionID, b.harness, final)
+	}
 
 	for ws := range clients {
 		_ = ws.SetWriteDeadline(time.Now().Add(clientWriteTimeout))

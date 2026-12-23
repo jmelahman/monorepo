@@ -5,6 +5,7 @@ import (
 	"context"
 	"net/http"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/jmelahman/kanban/internal/activity"
@@ -35,8 +36,12 @@ type BuildInfo struct {
 type Deps struct {
 	// Context ends work that outlives a request, such as building an insights
 	// report; nil never ends it.
-	Context  context.Context
-	UsageNow func() time.Time
+	Context context.Context
+	// Background, when set, counts the auto-review goroutines, which outlive
+	// their requests and use the other dependencies. Once requests have
+	// drained and Context is cancelled, Wait on it before closing any.
+	Background *sync.WaitGroup
+	UsageNow   func() time.Time
 	// InsightsNow is when an insights report ends. Nil uses time.Now.
 	InsightsNow func() time.Time
 	// Now is the clock used to time requests for slow/abandoned route reporting.
@@ -119,7 +124,15 @@ func NewMux(d Deps) http.Handler {
 	if d.Config != nil {
 		dataDir = d.Config.DataDir
 	}
+	if d.Context == nil {
+		d.Context = context.Background()
+	}
+	if d.Background == nil {
+		d.Background = &sync.WaitGroup{}
+	}
 	h := &handlers{
+		ctx:              d.Context,
+		background:       d.Background,
 		insightsCache:    insightsCache{ctx: d.Context},
 		insightsNow:      d.InsightsNow,
 		quotas:           usageCache{ctx: d.Context, now: d.UsageNow},
@@ -167,6 +180,7 @@ func NewMux(d Deps) http.Handler {
 	if d.Sessions != nil {
 		d.Sessions.SetPermissionNotifier(h.reportPermissionPrompt)
 		d.Sessions.SetExitNotifier(h.publishAgentExit)
+		d.Sessions.SetFinalScreenNotifier(h.recordFinalScreen)
 		d.Sessions.SetActivityNotifier(h.reportAgentActivity)
 		d.Sessions.SetActivityReconciler(h.reconcileSessionActivity)
 		d.Sessions.SetTurnPersistedNotifier(h.invalidateInsights)
