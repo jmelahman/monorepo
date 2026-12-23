@@ -1,6 +1,6 @@
-// The power panel: the zone and the big power number (live or 3 s), then the rider's four stats (PanelStats.h).
-// The bike computer shows the same choices. The ride's HUD paints it, and so do the pause and settings pages, where a stat can be clicked to
-// change it.
+// The power panel: the big power number (live or 3 s) with its zone to the right, then the rider's four
+// stats (PanelStats.h). The bike computer shows the same choices. The ride's HUD paints it, and so do the
+// pause and settings pages, where a stat can be clicked to change it.
 #pragma once
 
 #include "PanelStats.h"

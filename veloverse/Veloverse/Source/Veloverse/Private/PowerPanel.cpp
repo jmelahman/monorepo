@@ -10,6 +10,7 @@ using Veloverse::EPanelStat;
 namespace
 {
 constexpr float PanelHeadHeight = 108.f, PanelRowHeight = 46.f, PanelPad = 16.f;
+constexpr float PanelZoneColumn = 54.f;
 
 const FLinearColor PanelInk = Hex(0xF4F1EA);
 const FLinearColor PanelDim = Hex(0xF4F1EA, 0.72f);
@@ -151,7 +152,7 @@ FShownStat Show(const ARidePawn& Pawn, EPanelStat Stat, const Veloverse::FPanelL
 
 FBox2f BigNumber(const FPlace& At)
 {
-	return FBox2f(FVector2f(At.X + PanelPad, At.Y + 34.f), FVector2f(At.X + At.Wide - PanelPad, At.Y + 84.f));
+	return FBox2f(FVector2f(At.X + PanelPad, At.Y + 22.f), FVector2f(At.X + At.Wide - PanelPad, At.Y + 76.f));
 }
 
 FBox2f Cell(const FPlace& At, int32 Slot)
@@ -170,25 +171,31 @@ void Paint(const FPainter& P, const FPlace& At, const ARidePawn& Pawn, float Wat
 		const bool b3s = Pawn.Profile.bPanelPower3s;
 		const std::optional<double> Power = Veloverse::PanelPower(Pawn.PanelTotals, Pawn.PanelLive(Watts), b3s);
 		const int32 Zone = Power ? Pawn.Zone(static_cast<float>(*Power)) : -1;
-		const float Mid = X + Wide * 0.5f;
+		// The number on the left, the zone on the right: its badge over its name, in a column wide
+		// enough for the longest, so neither moves the other.
+		const float Left = X + PanelPad, Right = X + Wide - PanelPad, Line = Y + 68.f;
 		if (Power)
 		{
-			const FString Badge = FString::Printf(TEXT("Z%d %s"), Zone + 1, PanelZoneNames[Zone]);
+			const FString Badge = FString::Printf(TEXT("Z%d"), Zone + 1);
 			const FSlateFontInfo BadgeFont = P.Font("Bold", 12.f);
 			const float BadgeW = P.Width(Badge, BadgeFont) + 14.f;
-			P.Round(Mid - BadgeW * 0.5f, Y + 11.f, BadgeW, 18.f, 6.f, Hex(PanelZoneHex[Zone]));
-			P.Text(Mid, Y + 25.f, Badge, BadgeFont, PanelBadgeText, EAlign::Centre);
+			P.Round(Right - BadgeW, Line - 32.f, BadgeW, 18.f, 6.f, Hex(PanelZoneHex[Zone]));
+			P.Text(Right - BadgeW * 0.5f, Line - 18.f, Badge, BadgeFont, PanelBadgeText, EAlign::Centre);
+			P.Text(Right, Line, PanelZoneNames[Zone], P.Font("Bold", 10.f), PanelDim, EAlign::Right);
 		}
 		const FString Number = Power ? FString::Printf(TEXT("%.0f"), *Power) : FString(TEXT("–"));
-		const FSlateFontInfo NumberFont = P.Font("Black", 58.f, -0.02f), UnitFont = P.Font("Bold", 22.f);
+		const FSlateFontInfo UnitFont = P.Font("Bold", 20.f);
+		// Four digits are set smaller to fit, sized as eights so the size holds as they change.
+		const float Room = Right - Left - PanelZoneColumn - 4.f - 4.f - P.Width(TEXT("W"), UnitFont);
+		const float Widest = P.Width(FString::ChrN(Number.Len(), TEXT('8')), P.Font("Black", 52.f, -0.02f));
+		const FSlateFontInfo NumberFont = P.Font("Black", 52.f * FMath::Min(1.f, Room / Widest), -0.02f);
 		const float NumberW = P.Width(Number, NumberFont);
-		const float Left = Mid - (NumberW + 4.f + P.Width(TEXT("W"), UnitFont)) * 0.5f;
-		P.Text(Left, Y + 80.f, Number, NumberFont, PanelInk);
-		P.Text(Left + NumberW + 4.f, Y + 80.f, TEXT("W"), UnitFont, PanelInk);
+		P.Text(Left, Line, Number, NumberFont, PanelInk);
+		P.Text(Left + NumberW + 4.f, Line, TEXT("W"), UnitFont, PanelInk);
 		if (b3s)
 		{
 			// Which power this is, over the unit.
-			P.Text(Left + NumberW + 5.f, Y + 55.f, TEXT("3 S"), P.Font("Bold", 11.f, 0.06f), PanelDim);
+			P.Text(Left + NumberW + 5.f, Line - 22.f, TEXT("3 S"), P.Font("Bold", 11.f, 0.06f), PanelDim);
 		}
 		const float Gap = 3.f, Bar = (Wide - 2.f * PanelPad - 6.f * Gap) / 7.f, Foot = Y + 100.f;
 		for (int32 I = 0; I < 7; ++I)
