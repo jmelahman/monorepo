@@ -27,6 +27,9 @@ static bool IsAero(int Fit) { return std::strstr(FitNames[Fit], "_tt") != nullpt
 // The dump's bones, in dump_takes.py's order.
 constexpr int Dumped[BoneCount] = {0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 15, 16, 17, 18, 11, 12, 13, 20, 21, 22};
 
+// The hand against the forearm as the mesh was made, left and right: the same in every fit.
+[[maybe_unused]] constexpr FRot HandAtRest[2] = {{-0.10288, 0.42168, 0.00709, 0.90086}, {-0.10288, -0.42168, -0.00709, 0.90086}};
+
 static FPose Take(int Fit, int Which, int Frame)
 {
 	FPose P;

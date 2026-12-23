@@ -471,11 +471,12 @@ struct FTune
 	// hinge is from the way the take's arm bows; and how far the shoulders sink under the view, cm.
 	double Swing = 0.0, Hinge = 0.0, Sink = 0.0;
 	double Pads = 0.0; // 1 where arm rests hold the elbows, and the shoulder blades take up the body's movement
+	double BareDrop = 0.0; // cm a bare arm sinks at the elbow: rolled, its flat side lies on the rest
 };
 inline constexpr FTune RoadTune{1.0, 1.0, 14.0};
 inline constexpr FTune AeroTune{0.4, 0.4, 5.0, false, 0.0, 0.0, 0.0, 1.0};
 inline constexpr FTune CockpitTune{0.55, 1.0, 9.0, true}; // the folded shoulders stay out of the frame
-inline constexpr FTune AeroCockpitTune{0.3, 0.4, 5.0, true, -140.0, 120.0, 6.0};
+inline constexpr FTune AeroCockpitTune{0.3, 0.4, 5.0, true, -140.0, 120.0, 6.0, 0.0, 0.5};
 
 // Turns a bone about its own joint, or moves it, with every bone below it.
 inline void Move(FPose& P, int Bone, const FRot& R, const FVec& Shift = {})
@@ -821,5 +822,42 @@ inline FHands Solve(FPose& P, const FContacts& Held, const FOffsets& O, double S
 		PlaceLimb(P, Was, S == 0 ? ThighL : ThighR, On.Foot[S], O.bActive ? -Side * std::clamp(O.Knee[S], -4.0, 12.0) : 0.0);
 	}
 	return Fingers;
+}
+
+// How far a hand is turned about its forearm from the way the mesh was made, degrees. AtRest is the
+// hand's turn against the forearm there.
+inline double TwistOf(const FPose& P, int Hand, const FRot& AtRest)
+{
+	const FRot Fore = P[Hand - 1].Rot.Inverse();
+	const FVec Along = Unit(Fore * (P[Hand].At - P[Hand - 1].At), {1.0, 0.0, 0.0});
+	const FRot Off = Fore * P[Hand].Rot * AtRest.Inverse();
+	return std::remainder(2.0 * std::atan2(Dot({Off.X, Off.Y, Off.Z}, Along), Off.W), 2.0 * Pi) / Rad;
+}
+
+// How far an arm still lies on its aerobar rest, 0..1: none on the base bar or with its hand away.
+inline double OnRest(const FOffsets& O, int S)
+{
+	return O.bActive ? 1.0 - std::max(std::clamp(O.Base[S], 0.0, 1.0), std::clamp(4.0 * O.Act.U[S], 0.0, 1.0)) : 1.0;
+}
+
+// Shares each hand's twist with its forearm, as a real one turns along its whole length. The skin
+// takes all of it within a centimetre of the wrist otherwise, and creases: a glove's cuff hides that,
+// a bare arm can't. More than half puckers the elbow instead. The hands stay where they are; Drop
+// lowers the elbows, cm, with the upper arms.
+inline constexpr double BareRoll = 0.5;
+inline void RollForearms(FPose& P, const FRot (&AtRest)[2], const double (&Drop)[2])
+{
+	for (int S = 0; S < 2; ++S)
+	{
+		const int Hand = S == 0 ? HandL : HandR, Fore = Hand - 1;
+		const double Twist = TwistOf(P, Hand, AtRest[S]);
+		const FVec Was = P[Fore].At - P[Hand].At;
+		const FVec Out = Unit(Was, {-1.0, 0.0, 0.0});
+		const FVec Now = Unit(Was - FVec{0.0, 0.0, Drop[S]}, Out);
+		const FVec Shift = Now * Length(Was) - Was;
+		P[Fore].Rot = (About(Now * -1.0, BareRoll * Twist * Rad) * Between(Out, Now) * P[Fore].Rot).Normal();
+		P[Fore].At = P[Fore].At + Shift;
+		P[Fore - 1].At = P[Fore - 1].At + Shift;
+	}
 }
 } // namespace Veloverse::Rider

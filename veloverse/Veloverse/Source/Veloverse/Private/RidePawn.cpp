@@ -1228,6 +1228,12 @@ void ARidePawn::SetProfile(const FRideProfile& Changed)
 	ApplyKit();
 }
 
+bool ARidePawn::BareHands() const
+{
+	using namespace Veloverse::Kit;
+	return (Profile.Kit[Gloves] >= 0 ? Profile.Kit[Gloves] : Part(Gloves).Default) == 0;
+}
+
 void ARidePawn::ApplyKit()
 {
 	using namespace Veloverse::Kit;
@@ -1253,9 +1259,9 @@ void ARidePawn::ApplyKit()
 		{TEXT("MI_Rider_Hair"), TEXT("Colour"), Hair},
 	};
 	// The glove's cuff is painted in the accent, so bare hands would keep an orange line round the
-	// wrist. On the aerobars it is in plain view, and the skin slot's accent is that cuff alone.
+	// wrist; the skin slot's accent is that cuff alone. The mitts' knit and seams go with it (Bare).
 	const auto Picked = [this](EPart P) { return Profile.Kit[P] >= 0 ? Profile.Kit[P] : Part(P).Default; };
-	const bool bNoCuff = Picked(Gloves) == 0 && Veloverse::Shapes::IsAero(Veloverse::Shapes::Bikes[LookBike]);
+	const bool bBare = BareHands();
 	int32 Set = 0;
 	for (USkeletalMeshComponent* C : {RiderBody.Get(), RiderArms.Get(), StudioRider.Get()})
 	{
@@ -1280,8 +1286,12 @@ void ARidePawn::ApplyKit()
 				{
 					C->SetMaterial(I, Own[I].MaterialInterface);
 					Mid = C->CreateAndSetMaterialInstanceDynamic(I);
+					if (Mid && Name == TEXT("MI_Rider_Skin"))
+					{
+						Mid->SetScalarParameterValue(TEXT("Bare"), bBare ? 1.f : 0.f);
+					}
 				}
-				const bool bCuff = bNoCuff && S.Part == Accent && Name == TEXT("MI_Rider_Skin");
+				const bool bCuff = bBare && S.Part == Accent && Name == TEXT("MI_Rider_Skin");
 				if (Mid && (Profile.Kit[S.Part] >= 0 || S.Part == Gloves || bCuff))
 				{
 					const int32 PickIdx = Picked(S.Part);
@@ -4191,6 +4201,7 @@ void ARidePawn::PoseBike()
 		FRiderLayer Layer;
 		Layer.Offsets = Offsets;
 		Layer.Steer = Steer;
+		Layer.bBare = BareHands();
 		Layer.Tune = bAero ? Veloverse::Rider::AeroTune : Veloverse::Rider::RoadTune;
 		Layer.bOn = Layer.Offsets.bActive || !FMath::IsNearlyZero(Steer, 1e-3f);
 		SyncRiderPose(RiderBody, At, Effort, Layer);
@@ -4929,7 +4940,9 @@ void ARidePawn::TurnKitPreview(float Dt)
 	};
 	PosePedals(StudioParts, StudioOrigin, StudioCrank);
 	Turn(BikeWheelRear, RearHub, StudioCrank * 2.6f); // 50 x 19: the wheel turns with the cranks
-	SyncRiderPose(StudioRider, StudioCrank / (2.f * PI) * RiderLoop, 1.f);
+	FRiderLayer Layer;
+	Layer.bBare = BareHands();
+	SyncRiderPose(StudioRider, StudioCrank / (2.f * PI) * RiderLoop, 1.f, Layer);
 }
 
 void ARidePawn::PlaceRain(float Dt)

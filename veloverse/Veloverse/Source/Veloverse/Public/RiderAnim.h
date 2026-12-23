@@ -9,13 +9,14 @@
 class UAnimSequence;
 
 // The rider's own movement over the takes (RiderMotion.h). Off by default: the pacers, the PR ghost
-// and the Kit preview ride the takes as they are.
+// and the Kit preview ride the takes as they are, but for bBare.
 struct FRiderLayer
 {
 	bool bOn = false;
 	Veloverse::Rider::FOffsets Offsets;
 	Veloverse::Rider::FTune Tune;
 	float Steer = 0.f; // degrees the bars are turned, right positive: the hands go with them
+	bool bBare = false; // no gloves: the forearms roll with the hands, whether the layer is on or not
 };
 
 // The rider's three pedal efforts (rider/README.md: Pedal_Easy, Pedal, Pedal_Hard) blended on the

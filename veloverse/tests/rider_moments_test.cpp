@@ -440,11 +440,67 @@ static void Posing()
 	}
 }
 
+// Bare arms roll with the hands (RollForearms) all through a movement: a twist past half a turn
+// would throw the forearm over.
+static void BareArms()
+{
+	for (int Kind = 1; Kind < M::KindCount; ++Kind)
+	{
+		double Most = 0.0, Spin = 0.0, Elbow = 0.0, Held = 0.0;
+		for (int Fit = 0; Fit < Fits; ++Fit)
+		{
+			if (Kind == M::Tops && IsAero(Fit))
+			{
+				continue;
+			}
+			for (const FView& View : {FView{Fit, false}, FView{Fit, true}})
+			{
+				const double Rest = IsAero(Fit) && View.bOver ? AeroCockpitTune.BareDrop : 0.0;
+				for (bool bLeft : {false, true})
+				{
+					FRide Ride = Suiting(Kind, IsAero(Fit));
+					Ride.Run(5.0);
+					Ride.Ask(Kind, bLeft);
+					FPose Was, WasRolled, Base;
+					FHands F;
+					for (int I = 0; I < 60 * 70 && Ride.Rider.Moments.Now != M::None; ++I)
+					{
+						Ride.Step();
+						const FPose P = View.Pose(Ride, F, Base);
+						const FOffsets O = Ride.Rider.Offsets(Ride.In);
+						FPose Q = P;
+						RollForearms(Q, HandAtRest, {Rest * OnRest(O, 0), Rest * OnRest(O, 1)});
+						for (int S = 0; S < 2; ++S)
+						{
+							const int Hand = S ? HandR : HandL, Fore = Hand - 1;
+							Most = std::max(Most, std::abs(TwistOf(P, Hand, HandAtRest[S])));
+							Held = std::max(Held, Length(Q[Hand].At - P[Hand].At));
+							if (I > 0)
+							{
+								Spin = std::max(Spin, AngleBetween(WasRolled[Fore].Rot, Q[Fore].Rot) * 60.0);
+								Elbow = std::max(Elbow, Length((Q[Fore].At - WasRolled[Fore].At) - (P[Fore].At - Was[Fore].At)));
+							}
+						}
+						Was = P;
+						WasRolled = Q;
+					}
+				}
+			}
+		}
+		std::printf("-- %s, bare arms\n", M::Names[Kind]);
+		Check(Most < 150.0, "the wrists stay short of half a turn, degrees", Most);
+		Check(Spin < 600.0, "no forearm flips over, degrees/s", Spin);
+		Check(Elbow < 0.1, "nor does an elbow drop at once, cm a frame", Elbow);
+		Check(Held < 1e-6, "and the hands stay where they were, cm", Held);
+	}
+}
+
 int main()
 {
 	Choosing();
 	Interrupting();
 	Posing();
+	BareArms();
 	std::printf("%s\n", Failures ? "FAILED" : "PASS");
 	return Failures ? 1 : 0;
 }

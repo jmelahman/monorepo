@@ -139,10 +139,69 @@ static void Crossing()
 	}
 }
 
+// With no gloves on, the forearms roll half way with the hands (RollForearms): the hands stay on the
+// bars, and the wrist is left half the twist to crease the skin with.
+static void BareArms()
+{
+	for (int Fit = 0; Fit < Fits; ++Fit)
+	{
+		for (int Seat = 0; Seat < 2; ++Seat)
+		{
+			const FTune Tune = Seat ? (IsAero(Fit) ? AeroCockpitTune : CockpitTune) : (IsAero(Fit) ? AeroTune : RoadTune);
+			double Held = 0.0, Turned = 0.0, Stretch = 0.0, Most = 0.0, Left = 0.0, Half = 0.0, Sunk = 0.0, Level = 0.0;
+			for (int Which = Seat ? 3 : 0; Which < (Seat ? 4 : 3); ++Which)
+			{
+				for (int Frame = 0; Frame < TakeFrames; ++Frame)
+				{
+					for (double Steer : {-10.0, 0.0, 10.0})
+					{
+						FMotion M;
+						M.Time = 37.0 * (Frame + 1);
+						M.Scale = M.Pedalling.X = 1.0;
+						FInput In;
+						In.Scale = 1.0;
+						In.Effort = std::min(Which, 2);
+						In.Crank = 2.0 * Pi * Frame / TakeFrames;
+						FPose Was = Take(Fit, Which, Frame);
+						Solve(Was, ContactsOf(Was), M.Offsets(In), Steer, Tune);
+						FPose P = Was;
+						RollForearms(P, HandAtRest, {Tune.BareDrop, Tune.BareDrop});
+						for (int S = 0; S < 2; ++S)
+						{
+							const int Hand = S ? HandR : HandL;
+							const double Before = TwistOf(Was, Hand, HandAtRest[S]), After = TwistOf(P, Hand, HandAtRest[S]);
+							Held = std::max(Held, Length(P[Hand].At - Was[Hand].At));
+							Turned = std::max(Turned, AngleBetween(P[Hand].Rot, Was[Hand].Rot));
+							Most = std::max(Most, std::abs(Before));
+							Left = std::max(Left, std::abs(After));
+							Half = std::max(Half, std::abs(After - 0.5 * Before));
+							for (int Bone : {Hand, Hand - 1})
+							{
+								Stretch = std::max(Stretch, std::abs(Length(P[Bone].At - P[Bone - 1].At) -
+								                                     Length(Was[Bone].At - Was[Bone - 1].At)));
+							}
+							const FVec Sink = Was[Hand - 1].At - P[Hand - 1].At;
+							Sunk = std::max(Sunk, Sink.Z);
+							Level = std::max(Level, std::abs(Sink.Z - Tune.BareDrop));
+						}
+					}
+				}
+			}
+			std::printf("-- %s%s, bare arms, hands turned %.0f degrees\n", FitNames[Fit], Seat ? " cockpit" : "", Most);
+			Check(Held < 1e-6 && Turned < 1e-4, "bare hands stay on the bars, cm", Held);
+			Check(Most > 25.0 && Left < 50.0, "the wrist's twist is shared out, degrees left", Left);
+			Check(Half < 3.0, "half of it, degrees off", Half);
+			Check(Stretch < 1e-6, "no arm bone stretches, cm", Stretch);
+			Check(Level < 0.1, "the elbows sink on to the rests, or stay, cm", Sunk);
+		}
+	}
+}
+
 int main()
 {
 	Aerobars();
 	Crossing();
+	BareArms();
 	// Every fit, effort, crank angle, steer, bend and Motion level at once, at moments all through
 	// the drifts: the hands and feet, and the joints.
 	for (int Fit = 0; Fit < Fits; ++Fit)

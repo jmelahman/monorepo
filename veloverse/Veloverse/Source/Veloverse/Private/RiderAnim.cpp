@@ -216,7 +216,8 @@ bool FRiderAnimProxy::Evaluate(FPoseContext& Output)
 	const float High = At - float(Low); // the weight of the next effort up
 	FAnimationPoseData Out(Output);
 	SampleLooping(Takes[Low], Time, LoopLength, Out);
-	const bool bLayer = Layer.bOn && FindBones(Output.Pose.GetBoneContainer());
+	const bool bBones = (Layer.bOn || Layer.bBare) && FindBones(Output.Pose.GetBoneContainer());
+	const bool bLayer = Layer.bOn && bBones;
 	R::FPose Rider;
 	R::FContacts On;
 	if (bLayer)
@@ -262,14 +263,33 @@ bool FRiderAnimProxy::Evaluate(FPoseContext& Output)
 			Gather(Pose, Bones, Holds);
 			const R::FContacts OtherGrip = R::ContactsOf(Holds);
 			const R::FHands Hands = R::Solve(Rider, On, Layer.Offsets, Layer.Steer, Layer.Tune, &OtherGrip);
-			Scatter(Rider, Bones, Output.Pose);
 			PoseFingers(Hands, Pose, Output.Pose);
 		}
 		else
 		{
 			R::Solve(Rider, On, Layer.Offsets, Layer.Steer, Layer.Tune);
-			Scatter(Rider, Bones, Output.Pose);
 		}
+	}
+	if (Layer.bBare && bBones)
+	{
+		if (!bLayer)
+		{
+			Gather(Output.Pose, Bones, Rider);
+		}
+		const FBoneContainer& Container = Output.Pose.GetBoneContainer();
+		R::FRot AtRest[2];
+		double Drop[2];
+		for (int32 S = 0; S < 2; ++S)
+		{
+			const FQuat Hand = Container.GetRefPoseTransform(Bones[S == 0 ? R::HandL : R::HandR]).GetRotation();
+			AtRest[S] = {Hand.X, Hand.Y, Hand.Z, Hand.W};
+			Drop[S] = Layer.Tune.BareDrop * (bLayer ? R::OnRest(Layer.Offsets, S) : 1.0);
+		}
+		R::RollForearms(Rider, AtRest, Drop);
+	}
+	if (bBones)
+	{
+		Scatter(Rider, Bones, Output.Pose);
 	}
 	return true;
 }

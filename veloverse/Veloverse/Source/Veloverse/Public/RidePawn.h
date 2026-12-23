@@ -570,6 +570,7 @@ private:
 	void ApplyWeather();
 	// The profile's settings: the units, the view, ERG and the grass's reach.
 	void UseSettings();
+	bool BareHands() const; // the kit's gloves are off
 	void ApplyKit(); // the profile's skin tone, hair and kit colours on both copies of the rider
 	void SetGrassPriority(int32 FramesToPrioritize);
 	void UseGrassReach(); // grass.CullDistanceScale from the Grass setting, net of r.ViewDistanceScale
