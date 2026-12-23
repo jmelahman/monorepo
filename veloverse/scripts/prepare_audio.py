@@ -26,12 +26,13 @@ SUNO_DIRS = (
 )
 TARGET_SR = 44100
 
-# menu_alt_take1, the start screen's loop: 49 bars from the opening to the last phrase boundary
-# before the take slows into its ending; the 1.5 s equal-power crossfade folds the bar from there
-# into the opening. The target RMS gives the loudness menu_main played at (-15.2 LUFS).
+# menu_alt_take1, the start screen's loop: from the opening to the climax before the second phrase
+# break, so that the opening's first beat lands on the strong beat at 137.87 s that ends the
+# climax (chosen by the user by ear). The 1.5 s equal-power crossfade folds what follows the loop
+# end into the opening. The target RMS gives the loudness menu_main played at (-15.2 LUFS).
 # The earlier menu_main loop's points are in docs/audio/suno-tracks.md.
 MENU_LOOP_START_SEC = 0.03939
-MENU_LOOP_END_SEC = 155.32939
+MENU_LOOP_END_SEC = 137.3245
 MENU_LOOP_XFADE_SEC = 1.5
 MENU_LOOP_DUR_SEC = MENU_LOOP_END_SEC - MENU_LOOP_START_SEC
 MENU_LOOP_TARGET_RMS = 0.14
