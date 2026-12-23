@@ -69,6 +69,7 @@ Some originated on the old laptop; keep those protecting data and re-test size l
   - `nix develop -c ruff format --check` (line length 100 in [ruff.toml](ruff.toml))
   - `nix develop -c pytest -q scripts/test_oc.py`
   - `bash tests/run.sh` (engine-free C++ and shell tests)
+  - A new test that needs numpy starts with `np = pytest.importorskip("numpy")`: the commit hook runs without numpy.
 - **Cloud:** none (Runpod and R2 dropped 5 Dec); everything builds on this machine.
 - **Credentials:** fal key is in `~/.config/opencycle/fal.key`. Never pass the GitHub/ghcr token through the agent, don't look for other credentials, and never send the user's email anywhere.
 - **Files:** no stray `.py` files in `/workspace/ue` (probes go in `<scratch>/<ticket>/qa`). Don't delete `/workspace/ue/out` without the user's OK. Run Python with `-I` on downloaded files.

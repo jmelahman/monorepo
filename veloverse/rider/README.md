@@ -383,6 +383,7 @@ downhill or a hard bend sits the rider down at once. In an ERG step the step's o
 the readings. Motion Off never stands. In the cockpit the view rises 5 cm, moves 3 cm ahead and tips
 2.5 degrees down at Medium, and scales with the Motion setting; it doesn't follow the bike's rock.
 `-RideStand=FROM,TO` holds the rider up between two ride seconds, for captures.
+Body motion is off in unattended rides, so `-RideStand` and `-RideMoments` need `-RideSway`.
 
 **One-off movements** (`RiderMoments.h`) come now and then: one that suits the ride, picked at
 random from the ride's seed, 90 to 240 s after the last at Medium and never the same twice running.
