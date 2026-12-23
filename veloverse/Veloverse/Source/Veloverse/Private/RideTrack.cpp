@@ -1,5 +1,7 @@
 #include "RideTrack.h"
 
+#include "LineFit.h"
+
 #include "Algo/BinarySearch.h"
 
 float URideTrack::Length() const
@@ -68,6 +70,37 @@ void URideTrack::At(float S, FVector& OutPosition, float& OutYaw) const
 	                       T3 * Chord(I + 2)) *
 	                      (1.f / 6.f);
 	OutYaw = FMath::RadiansToDegrees(FMath::Atan2(Along.Y, Along.X));
+}
+
+void URideTrack::Smooth(float S, FVector& OutPosition, float& OutYaw) const
+{
+	At(S, OutPosition, OutYaw);
+	const int32 N = Centre.Num();
+	if (N < 2)
+	{
+		return;
+	}
+	const float F = Wrap(S) / Step;
+	const int32 I = FMath::Min(FMath::FloorToInt32(F), bClosed ? N - 1 : N - 2);
+	const auto PointAt = [this, N](int32 J, double& X, double& Y)
+	{
+		FVector P = Centre[Index(J)];
+		if (!bClosed && (J < 0 || J >= N))
+		{
+			// Past either end the road runs on as it came, so the bike doesn't bunch up there.
+			const int32 End = J < 0 ? 0 : N - 1;
+			P = 2.0 * Centre[End] - Centre[Index(2 * End - J)];
+		}
+		X = P.X;
+		Y = P.Y;
+	};
+	const Veloverse::FLineFit Fit = Veloverse::FitLine(PointAt, I, F - I);
+	OutPosition.X = Fit.X;
+	OutPosition.Y = Fit.Y;
+	if (FMath::Square(Fit.DX) + FMath::Square(Fit.DY) > 1.0)
+	{
+		OutYaw = static_cast<float>(FMath::RadiansToDegrees(FMath::Atan2(Fit.DY, Fit.DX)));
+	}
 }
 
 FVector URideTrack::Point(float S, float Lateral, float Up) const

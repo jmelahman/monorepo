@@ -123,6 +123,9 @@ public:
 	float Wrap(float S) const;
 	// The centreline at S (cm): position, and yaw in degrees along the road.
 	void At(float S, FVector& OutPosition, float& OutYaw) const;
+	// As At, with position and heading from one smooth curve (LineFit.h), for what must roll along
+	// the road without shaking: the bike. Within a centimetre of At but in the tightest turns.
+	void Smooth(float S, FVector& OutPosition, float& OutYaw) const;
 	// Lateral cm right of the centreline at S, raised by Up.
 	FVector Point(float S, float Lateral, float Up = 0.f) const;
 	float Height(float S) const;

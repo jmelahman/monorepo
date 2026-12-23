@@ -2882,7 +2882,17 @@ void ARidePawn::Place()
 		Motion = FMath::Lerp(Motion, bMoves ? 1.f : 0.f, 1.f - FMath::Exp(-Dt / 0.6f));
 	}
 	const float PassShift = (!bBackdrop && Pacer.Active()) ? Pacer.PlayerPassOffsetCm() : 0.f;
-	const FVector RoadPos = On->Point(S, RideLine(*On, S) + PassShift, 0.f);
+	// Where the bike and the camera are, on the smooth line (URideTrack::Smooth): the road's points
+	// are rounded to 1 cm, and a line through them shook the rear wheel sideways under the frame.
+	const auto Rolling = [On](float Where, float Lateral, float& OutYaw)
+	{
+		FVector P;
+		On->Smooth(Where, P, OutYaw);
+		const float R = FMath::DegreesToRadians(OutYaw);
+		return P + FVector(-FMath::Sin(R) * Lateral, FMath::Cos(R) * Lateral, 0.f);
+	};
+	float RoadYawUnused = 0.f;
+	const FVector RoadPos = Rolling(S, RideLine(*On, S) + PassShift, RoadYawUnused);
 	const FVector Eye = RoadPos + FVector(0.f, 0.f, EyeHeight);
 	// Project the instantaneous lateral apex velocity onto Ahead so the bike steers along its true
 	// curved trajectory (atan(dApex/ds)) instead of sliding sideways parallel to the road tangent.
@@ -3495,27 +3505,21 @@ void ARidePawn::Place()
 	const FVector RightRoad = FVector(-ForwardRoad.Y, ForwardRoad.X, 0.f);
 	// True road grade pitch at the bike so the front wheel never dips into the tarmac.
 	const float Tip = FMath::RadiansToDegrees(FMath::Atan2(On->Height(On->Wrap(S + 100.f)) - On->Height(On->Wrap(S - 100.f)), 200.f));
-	// Frame heading from the smooth 10 m C2 B-spline tangent at the rear contact patch plus
-	// instantaneous lateral apex angle (avoids finite-differencing two 100 cm-offset Point()
-	// calls across a 98.8 cm wheelbase, which amplified 1 cm quantization into rhythmic full-bike
-	// fishtailing even on straight roads with Motion Off).
+	// The frame points the way its rear wheel rolls: the heading of the same smooth line the rear
+	// contact patch is on, plus the angle of the shift across the lane. They come from one curve and
+	// nothing lags, so the rear wheel neither slides sideways nor drags round a bend. (It was a
+	// heading over 10 m, eased, above a contact patch that shook with the road's points.)
 	const float SRear = On->Wrap(S + RearContactX);
-	const FVector RearTrack = On->Point(SRear, RideLine(*On, SRear) + PassShift, 0.f);
-	FVector RearCenterUnused;
 	float RearRoadYaw = 0.f;
-	On->At(SRear, RearCenterUnused, RearRoadYaw);
-	const float TargetFrameYaw = RearRoadYaw + FMath::RadiansToDegrees(FMath::Atan(ApexSlope));
-	if (!bFrameYawSet || Dt <= 0.f)
-	{
-		SmoothFrameYaw = TargetFrameYaw;
-		bFrameYawSet = true;
-	}
-	else
-	{
-		const float YawDelta = FRotator::NormalizeAxis(TargetFrameYaw - SmoothFrameYaw);
-		SmoothFrameYaw = FRotator::NormalizeAxis(SmoothFrameYaw + YawDelta * (1.f - FMath::Exp(-Dt / 0.08f)));
-	}
-	const float FrameYaw = SmoothFrameYaw;
+	const FVector RearTrack = Rolling(SRear, RideLine(*On, SRear) + PassShift, RearRoadYaw);
+	const float FrameYaw = FRotator::NormalizeAxis(RearRoadYaw + FMath::RadiansToDegrees(FMath::Atan(ApexSlope)));
+	// The view over the bars turns with the frame, eased: what is left of the rounding in the
+	// heading, about 0.03 degrees, is nothing on the bike but a pixel of shake across the whole view.
+	const float FrameTurn = FRotator::NormalizeAxis(FrameYaw - SmoothFrameYaw);
+	SmoothFrameYaw = bFrameYawSet && Dt > 0.f
+	    ? FRotator::NormalizeAxis(SmoothFrameYaw + FrameTurn * (1.f - FMath::Exp(-Dt / 0.08f)))
+	    : FrameYaw;
+	bFrameYawSet = true;
 	FVector BikeAt = RearTrack - FRotator(0.f, FrameYaw, 0.f).RotateVector(FVector(RearContactX, 0.f, 0.f));
 	// Road mesh top sits 2 cm below Track->Centre on asphalt (road_mesh.section) and an extra
 	// 2 cm lower on dirt paths (make_world_level.PATH_SINK): ground the tires flush so the bike's
@@ -3530,9 +3534,9 @@ void ARidePawn::Place()
 		// mouse panning stays silky smooth and never fights the user's aim.
 		const float FreeScale = bFreeLook ? 0.f : 1.f;
 		const float ViewGaze = (Seen == ERideView::Cockpit && !bFreeLook) ? GazeLead : 0.f;
-		// Over the bars, anchor camera yaw to FrameYaw + ViewGaze so the bars never look crabbed
+		// Over the bars, anchor camera yaw to the frame's + ViewGaze so the bars never look crabbed
 		// relative to the road ahead in tight bends.
-		const float ViewBaseYaw = (Seen == ERideView::Cockpit && bParts) ? FrameYaw : Head.Yaw;
+		const float ViewBaseYaw = (Seen == ERideView::Cockpit && bParts) ? SmoothFrameYaw : Head.Yaw;
 		const FQuat HeadQuat =
 		    FRotator(Head.Pitch + FreeScale * (ClimbPitch + HeadSurgePitch + HeadJudder),
 		             ViewBaseYaw + ViewGaze + FreeScale * HeadTurn, FreeScale * HeadRoll)
