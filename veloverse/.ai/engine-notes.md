@@ -43,6 +43,10 @@ A script that calls `oc_climb.Ground().build()` itself must first import the roa
 - **Worker Epic config:** `ue_run.sh` (and `build_editor.sh`/`ride_test.sh`) calls `ue_config.py`. If `~/.config/Epic` is read-only, Unreal and its children get a private `HOME` under `${XDG_CACHE_HOME:-$HOME/.cache}/veloverse/unreal`, seeded from Epic's config without symlinks, Zen data or the DDC, and removed on normal exit. Config changes are not copied back; an already-running editor keeps its launch environment.
 - **Surfaces and assets:** the world's surfaces and grass rows are `biomes.PRESETS["world"]`. `L_World`'s ground material and instance live in `/Game/World` (`M_WorldGround`, `MI_WorldGround`); `L_Hero`'s live in `/Game/Climb`. Grass types live in `/Game/Climb/Grass`.
 
+### Nothing on the road
+
+[scripts/road_clear.py](../scripts/road_clear.py): `make_features.py` ends by moving or dropping anything placed in a lane, and `scripts/test_road_clear.py` checks the built world where numpy, scipy and `ride_hub` exist (~2 min); `road_clear.py check SRC` lists offenders. Things meant to be there are in `ALLOWED` and `SOFT`, each with a reason. A new library mesh shows as "unknown shape": dump the level (`road_probe.py`, an Unreal job) and run `road_clear.py shapes PROBE_DIR SRC`.
+
 ### Small test levels
 
 Three small levels cropped from the hub, each streaming one biome or feature around a single fixed camera with the hub's production materials, lighting and world coordinates:

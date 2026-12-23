@@ -40,6 +40,7 @@ import itertools
 import gltf_writer
 import moor_outcrop
 import rail_plan
+import road_clear
 import road_network
 import rock_seat
 
@@ -2966,6 +2967,49 @@ def main_street(out, g, road, rng, taken, street_trees):
     return near
 
 
+# The lighthouse's keeper's house reaches 11 m from its tower: it stands at least this far from
+# every road (#1266; on the furthest shore point it stood over the coast road).
+LIGHT_CLEAR = 20.0
+LIGHT_ISLET = 600.0  # m2: the smallest islet that holds it
+LIGHT_REACH = 1600.0  # m from the harbour, north-south counted 1.3 times, as the shore is
+
+
+def lighthouse_spot(g, road, hx, hy):
+    """(x, y, yaw) of the lighthouse: on the top of the furthest islet out in the bay that has
+    room for it clear of every road, its house along the islet; else on the furthest such shore
+    point."""
+
+    def reach(x, y):
+        return np.hypot(x - hx, (y - hy) * 1.3)
+
+    pieces, _count = ndimage.label(g.h > 0.3)
+    largest = np.argmax(np.bincount(pieces.ravel())[1:]) + 1
+    best = None
+    for label, box in enumerate(ndimage.find_objects(pieces), 1):
+        rows, cols = np.nonzero(pieces[box] == label)
+        if label == largest or len(rows) * g.spacing**2 < LIGHT_ISLET:
+            continue
+        x = (cols + box[1].start - (g.n - 1) / 2) * g.spacing
+        y = (rows + box[0].start - (g.n - 1) / 2) * g.spacing
+        mx, my = float(x.mean()), float(y.mean())
+        far = float(reach(mx, my))
+        if far > LIGHT_REACH or road.dist(x, y).min() < LIGHT_CLEAR or (best and far < best[0]):
+            continue
+        top = int(np.argmax(g.h[box][rows, cols]))
+        yaw = math.degrees(math.atan2(my - y[top], mx - x[top]))
+        best = (far, float(x[top]), float(y[top]), yaw)
+    if best:
+        return best[1:]
+    rows, cols = np.nonzero((g.h > 0.3) & (g.sea == 0) & (g.inland < 30))
+    x = (cols - (g.n - 1) / 2) * g.spacing
+    y = (rows - (g.n - 1) / 2) * g.spacing
+    clear = np.flatnonzero((reach(x, y) < LIGHT_REACH) & (road.dist(x, y) >= LIGHT_CLEAR))
+    if not len(clear):
+        return None
+    k = clear[np.argmax(reach(x[clear], y[clear]))]
+    return float(x[k]), float(y[k]), 0.0
+
+
 def harbour(out, g, bio, road, rng, taken):
     """Piers into the bay with boats tied up beside them, more at anchor, a stone quay,
     a coastal harbour town along the waterfront & bike trail, dockside cranes/bollards,
@@ -3006,19 +3050,6 @@ def harbour(out, g, bio, road, rng, taken):
     rows, cols = np.nonzero(edge)
     xs = (cols + c0 - k - (g.n - 1) / 2) * s
     ys = (rows + r0 - k - (g.n - 1) / 2) * s
-    # The lighthouse: on the islet in the bay's mouth (the window's smaller pieces of land),
-    # at its top; else on the shore point furthest out.
-    pieces, count = ndimage.label(win > 0.3)
-    sizes = ndimage.sum(np.ones_like(win), pieces, range(1, count + 1))
-    light = None
-    for label in np.argsort(sizes)[::-1][1:] + 1:
-        if sizes[label - 1] * s * s < 5000:  # rocks awash, not an islet
-            break
-        r, c = np.unravel_index(np.argmax(np.where(pieces == label, win, -1e9)), win.shape)
-        x, y = ((c + c0 - k - (g.n - 1) / 2) * s, (r + r0 - k - (g.n - 1) / 2) * s)
-        if math.hypot(x - hx, y - hy) < 2200:
-            light = (x, y)
-            break
     keep = np.hypot(xs - hx, (ys - hy) * 1.3) < 1500
     xs, ys = xs[keep], ys[keep]
     # Seaward: down the distance-to-land gradient.
@@ -3098,12 +3129,11 @@ def harbour(out, g, bio, road, rng, taken):
         out.add("Harbour", f"boat_{kind}", x, y, 0.0, 200 + rng.normal(0, 12), mark=(250, 250, 250))
         taken.append((x, y, 12))
         boats += 1
-    if light is None:
-        far = np.argmax(np.hypot(xs - hx, ys - hy))
-        light = (xs[far] - ax[far] * 14, ys[far] - ay[far] * 14)
+    light = lighthouse_spot(g, road, hx, hy)
     if light:
-        x, y = light
-        out.add("Harbour", "lighthouse", x, y, float(g.z(x, y)) - 0.5, 0, mark=(255, 60, 60))
+        x, y, yaw = light
+        out.add("Harbour", "lighthouse", x, y, float(g.z(x, y)) - 0.5, yaw, mark=(255, 60, 60))
+        light = (x, y)
     if piers:  # over the quay, out across the boats to the lighthouse
         x, y, *_ = piers[0]
         target = [*light, 8.0] if light else [hx, hy + 600, 0.0]
@@ -8082,6 +8112,19 @@ def _require_inputs(src, plan):
         )
 
 
+def clear_road(items, meshes, g):
+    """Nothing stands on the road (road_clear): what reaches into a lane moves off it or goes."""
+    check = road_clear.Check(road_clear.Surface.load(SRC), road_clear.Shapes(SRC, meshes))
+    before = check.overlaps(items)
+    print(f"clear_road: {len(before)} items in a lane\n{road_clear.summary(items, before)}")
+    items, changes = check.clear(items, lambda x, y: g.surface(float(x), float(y)))
+    dropped = sum(new is None for _, new in changes)
+    print(f"clear_road: {len(changes) - dropped} moved, {dropped} dropped", flush=True)
+    for path in sorted(check.shapes.unknown):
+        print(f"clear_road: not checked, no shape in road_shapes.json: {path}", flush=True)
+    return items
+
+
 def main(allow_guardrail_fallback=False):
     _load_guardrail_fbx_corners(allow_fallback=allow_guardrail_fallback)
     _require_city_kits(SRC)
@@ -8134,6 +8177,7 @@ def main(allow_guardrail_fallback=False):
     birch_view(out, g, road)
     moor_hill(out, g, road)
     out.items, _counts = seat_moor(out.items, g, bio)
+    out.items = clear_road(out.items, out.meshes, g)
     out.items.sort(key=lambda r: (r[0], r[1]))
     with open(f"{SRC}/features.json", "w") as f:
         json.dump(
