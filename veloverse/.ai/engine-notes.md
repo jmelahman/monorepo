@@ -459,6 +459,13 @@ edges.
   Medium, 67%, 1080p) that was 18 of 49 ms. `TrimFadedGrass` (RideGameMode.cpp) culls each variety
   at its fade end; `-RideGrassTrim=0` is the A side. Stills match to run-to-run noise. To make the
   blades reach farther, raise "Fade end", not only the cull distance, and measure it.
+- **Thicker grass near the rider** (23 Dec): `ThickenNearGrass` (RideGameMode.cpp) adds a second,
+  short-range copy of each blade variety in the Grass, Dirt, Forest and Heath types when a ride
+  starts: 1.5 times the painted density, shrinking to nothing by 25 m from the camera (it scales
+  with the rider's grass reach). It works on distance from the camera, not from the lane, and only
+  in memory: no asset changes. Existing clumps stay where they are. `-RideNearGrass=0` is the A
+  side, `-RideNearGrassReach=<m>` the range. GPU cost at Low, 67%, 1080p, three pairs each:
+  Greenwood +0.6 ms, Harbour +0.3 ms, the Moor +0.7 ms, nearly all of it Nanite.
 - **Bench traps** (23 Dec): `/workspace/ue/local.env` sets 1280x720 and its own console variables
   unless `OC_RES` and a non-empty `OC_CVARS` are given; `ride_test.sh` quits at the last
   `-RideShots` time, so add a late one (999) when a CSV capture must finish.
