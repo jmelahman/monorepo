@@ -28,7 +28,7 @@ import numpy as np
 import shapely
 from scipy import ndimage
 from scipy.spatial import Delaunay, cKDTree
-from shapely.geometry import MultiPoint, Point, Polygon
+from shapely.geometry import LineString, MultiPoint, Point, Polygon
 from shapely.geometry.polygon import orient
 from shapely.ops import unary_union
 
@@ -499,7 +499,7 @@ class Network:
 
     # The junction pads.
 
-    def build_pads(self, halves):
+    def build_pads(self, halves, taper=PAD_TAPER):
         """Each junction's pad, a Polygon, laid out as a real junction's are from the paths
         through it: for every turn from one road to another (U-turns past MAX_MOVE aside) and
         every ride's path across it, a Hermite from mouth to mouth, half a road and SWEPT_CLEAR
@@ -508,7 +508,7 @@ class Network:
         and a roundabout's island is cut out. A road with no turn to make (or a roundabout)
         keeps its whole stub to the node and the node's disc, so the pad never parts.
         `halves`[(edge id, end)] is each road's half width. Also each mouth's (edge id, end,
-        left corner, right corner)."""
+        left corner, right corner). `taper` is _ribbon's; the ground is laid for a taper of 0."""
         self.pads, self.mouths = {}, {}
         for node in self.nodes:
             inc = self.incident(node)
@@ -531,7 +531,7 @@ class Network:
                     chord = float(np.hypot(*(m_xy[y] - m_xy[x])))
                     xy = hermite(m_xy[x], t0, m_xy[y], t1, max(int(chord * 1.5), 3))
                     h = max(hs[x], hs[y])
-                    parts.append(_ribbon(xy, h))
+                    parts.append(_ribbon(xy, h, taper))
                     turns[x] += 1
                     turns[y] += 1
             whole = node in self.rounds or min(turns) == 0
@@ -554,7 +554,7 @@ class Network:
             if node in self.rounds:
                 parts.append(Point(c[:2]).buffer(self.rounds[node] + max(hs), quad_segs=64))
             for xy in self.swept.get(node, []):
-                parts.append(_ribbon(xy, max(hs)))
+                parts.append(_ribbon(xy, max(hs), taper))
             pad = unary_union(parts)
             cr = ROUND_CURB_R if node in self.rounds else CURB_R
             pad = pad.buffer(cr, quad_segs=32).buffer(-cr, quad_segs=32)
@@ -689,14 +689,16 @@ class Network:
             )
 
 
-def _ribbon(xy, half):
+def _ribbon(xy, half, taper=PAD_TAPER):
     """The tarmac along a way across a pad, `half` m either side and SWEPT_CLEAR more past
-    PAD_TAPER m from its ends: at full width from the mouth on, the pad's curb stood 0.3 m
+    `taper` m from its ends: at full width from the mouth on, the pad's curb stood 0.3 m
     outside the road's and the edge lines missed each other by as much. Flat ends: a round cap
     laid a half disc of pad over the road's own tarmac (27 Nov, mesh plots)."""
+    if not taper:
+        return LineString(xy).buffer(half + SWEPT_CLEAR, quad_segs=8, cap_style="flat")
     seg = np.diff(xy, axis=0)
     s = np.r_[0.0, np.cumsum(np.hypot(*seg.T))]
-    t = np.clip(np.minimum(s, s[-1] - s) / PAD_TAPER, 0.0, 1.0)
+    t = np.clip(np.minimum(s, s[-1] - s) / taper, 0.0, 1.0)
     w = half + SWEPT_CLEAR * t * t * (3 - 2 * t)
     d = np.gradient(xy, axis=0)
     side = np.column_stack([d[:, 1], -d[:, 0]]) / np.maximum(np.hypot(*d.T), 1e-9)[:, None]

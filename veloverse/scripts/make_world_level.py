@@ -2551,7 +2551,10 @@ def main():
     for eid, e in net.edges.items():
         for end, k in zip(("a", "b"), e.span(), strict=True):
             halves[(eid, end)] = PATH_HALF if ekind[eid][k] == "path" else mi.ROAD_HALF
-    pads = net.build_pads(halves)
+    # The ground is laid for each pad at its full width from the mouth on, a few cm wider than the
+    # tarmac: every tree's random draws follow the ground, so a changed outline moves 20,000.
+    pads = net.build_pads(halves, taper=0.0)
+    net.build_pads(halves)
     pad_path = {n: all(halves[(i, end)] == PATH_HALF for i, end in net.incident(n)) for n in pads}
     rings = {n: pad_ring(net, n, pads[n]) for n in pads}
     print(f"junction pads: {len(pads)}, {sum(p.area for p in pads.values()):.0f} m2", flush=True)
@@ -2854,7 +2857,7 @@ def main():
             "surface": "path" if pad_path[n] else "asphalt",
             "round": n == ROUNDABOUT,
             "wear": round(pad_wear[n], 3),
-            "curb": rings[n].round(2).tolist(),
+            "curb": pad_ring(net, n, net.pads[n]).round(2).tolist(),
             "mouths": mouths,
         }
     with open(f"{OUT}/routes.json", "w") as f:
