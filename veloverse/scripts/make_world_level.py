@@ -1892,21 +1892,23 @@ def cliff_cut(h, xyz, gravel, road_dist=None):
 
 
 def edge_raise(net):
-    """{edge id: m over the ground per point, or None}, from graph.json's per-point "lift" (each
-    1 m point takes its two nearest 10 m points', by distance)."""
-    graph = {"edges": graph_edges()}
-    pts = [np.asarray(e["xyz"])[:, :2] for e in graph["edges"] if e.get("lift")]
-    if not pts:
-        return dict.fromkeys(net.edges)
-    tree = cKDTree(np.vstack(pts))
-    lift = np.concatenate([np.asarray(e["lift"]) for e in graph["edges"] if e.get("lift")])
-    out = {}
-    for eid, e in net.edges.items():
-        d, i = tree.query(e.xyz[:, :2], k=2)
-        w = 1.0 / np.maximum(d, 0.1)
-        up = (lift[i] * w).sum(1) / w.sum(1)
-        up = np.where(d[:, 0] < 6.0, up, 0.0)
-        out[eid] = up if up.max() > 0.3 else None
+    """{edge id: m over the ground per point, or None}: each road's height off its own graph.json
+    edge's per-point "lift", read at the nearest place along that edge. By the edge and not by
+    distance: the built road runs 4..8 m off the planned line in places, and taking only plan
+    points within 6 m switched the 606 between deck and ground road every few metres (gaps in the
+    deck, and scraps of tarmac in the trail, the user's "missing ground", 22 Dec)."""
+    out = dict.fromkeys(net.edges)
+    for i, e in enumerate(graph_edges()):
+        if not e.get("lift"):
+            continue
+        plan_xy = np.asarray(e["xyz"], float)[:, :2]
+        line = shapely.LineString(plan_xy)
+        along = np.r_[0.0, np.cumsum(np.hypot(*np.diff(plan_xy, axis=0).T))]
+        for eid, _fwd in net.chain[i]:
+            at = shapely.line_locate_point(line, shapely.points(net.edges[eid].xyz[:, :2]))
+            up = np.interp(at, along, e["lift"])
+            if up.max() > 0.3:
+                out[eid] = up if out[eid] is None else np.maximum(out[eid], up)
     return out
 
 
@@ -2218,6 +2220,10 @@ def grade_town(h, town):
 # grows nothing, and no tree stands on it. Its parks and back yards keep their grass and trees.
 CITY_SMOOTH = 70.0  # m: the grade's Gaussian sigma
 CITY_BLEND = 60.0  # m inside the footprint's edge
+# m past a junction's pad where the grade leaves the ground alone, and where it is back in full:
+# the pad's own bank reaches 2.1 m out and 0.9 m down, and smoothing sank the ground round the
+# 606's roundabout to 1.5 m under its rim, so the bank hung in the air (22 Dec).
+CITY_PAD_HOLD = (10.0, 30.0)
 
 
 def biggest(geom):
@@ -2262,13 +2268,18 @@ def city_rasters(c):
     return (r0, r1, c0, c1), grade, np.clip(paved, 0.0, 1.0)
 
 
-def grade_city(h, c):
-    """Smooths the ground under the city to its grade; returns the paved mask on the whole map
-    (uint8, 1 where paved) for the paint and the trees."""
+def grade_city(h, c, pads=()):
+    """Smooths the ground under the city to its grade, but for round the junction `pads`
+    (CITY_PAD_HOLD); returns the paved mask on the whole map (uint8, 1 where paved) for the paint
+    and the trees."""
     (r0, r1, c0, c1), w, paved = city_rasters(c)
     sub = h[r0:r1, c0:c1]
     smooth = ndimage.gaussian_filter(sub, CITY_SMOOTH / SPACING, mode="nearest")
     w = w * (sub > 0.5)  # the shore is left alone
+    y, x = np.meshgrid(coords(np.arange(r0, r1)), coords(np.arange(c0, c1)), indexing="ij")
+    held = shapely.unary_union([shapely.Polygon(p.exterior) for p in pads])
+    if not held.is_empty:
+        w = w * mi.smoothstep(*CITY_PAD_HOLD, shapely.distance(shapely.points(x, y), held))
     dz = (smooth - sub) * w
     sub += dz
     full = np.zeros(h.shape, np.uint8)
@@ -2553,9 +2564,10 @@ def main():
             None if town is None else town["xyz"],
             lambda x, y: ground_at(h, x, y) < 0.5,
             lambda x, y: ground_at(h, x, y),
+            pads.values(),
         )
     print(city_plan.summary(city), flush=True)
-    paved = grade_city(h, city) | gravel
+    paved = grade_city(h, city, pads.values()) | gravel
     del gravel
     drop_specks(h)
     stems, small = paint_and_trees(plan, h, dist, raw - h, paved)

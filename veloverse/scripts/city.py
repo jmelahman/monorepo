@@ -18,6 +18,7 @@ import shapely
 LOOP = ("QUAY", "URB_W", "J606_N", "URB_E")  # the loop's nodes, in order round it
 GRID_NODES = ("J606_N", "URB_E")  # the grid squares to this leg
 ROAD_CLEAR = 30.0  # m from an at-grade ridden road's centre to the city's edge
+PAD_CLEAR = 20.0  # m of grass kept round a junction's pad, whose raised ones stand on a bank
 # The raised trail (the user, 30 Nov: the loop's far side runs *through* the city, on a raised
 # trail like the Bloomingdale Trail): the city spreads OUTER m past it, its blocks DECK_CLEAR m
 # off the deck's centre and its streets passing under wherever the deck stands UNDER m clear.
@@ -73,10 +74,11 @@ def _split_roads(graph, near):
     return ground, high, low
 
 
-def plan(graph, town_xyz=None, water=None, ground=None):
+def plan(graph, town_xyz=None, water=None, ground=None, pads=()):
     """The city's plan from graph.json (`graph`), Harbour Town's street ((n, 2+) m, or None), a
-    `water(x, y)` test and a `ground(x, y)` height (each or None): {"frame": (origin, u, v),
-    "footprint": Polygon, "blocks": [{"poly", "ring", "centre", "dist", "ij", "park"}],
+    `water(x, y)` test, a `ground(x, y)` height (each or None) and the junctions' `pads`
+    (Polygons): {"frame": (origin, u, v), "footprint": Polygon,
+    "blocks": [{"poly", "ring", "centre", "dist", "ij", "park"}],
     "streets": [{"line", "width", "kind"}], "core": (x, y), "deck": [LineString]}. Metres."""
     ring = [_edge_line(graph, LOOP[k], LOOP[(k + 1) % len(LOOP)]) for k in range(len(LOOP))]
     loop = shapely.Polygon(np.vstack([r[:-1] for r in ring])).buffer(0)
@@ -87,6 +89,9 @@ def plan(graph, town_xyz=None, water=None, ground=None):
     foot = area.difference(shapely.unary_union(at_grade + ramps).buffer(ROAD_CLEAR))
     if town_xyz is not None and len(town_xyz) > 1:
         foot = foot.difference(shapely.LineString(np.asarray(town_xyz)[:, :2]).buffer(TOWN_CLEAR))
+    if pads:  # a street ran under the 606's roundabout and up through its bank
+        discs = [shapely.Polygon(p.exterior) for p in pads]
+        foot = foot.difference(shapely.unary_union(discs).buffer(PAD_CLEAR))
     if foot.geom_type == "MultiPolygon":
         # The mainland roads leaving J606_N cut the outer band; keep each real piece.
         foot = shapely.MultiPolygon([g for g in foot.geoms if g.area > 4e4])
