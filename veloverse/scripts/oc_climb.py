@@ -2412,11 +2412,12 @@ def _level_actors(cls):
     return [a for a in unreal.EditorActorSubsystem().get_all_level_actors() if isinstance(a, cls)]
 
 
-# Middle daylight rig for art review (plans/art-direction.md, 19 Dec): EV -2.2 and zero bias with
-# direct sun 3.0, sky fill 1.8 and cloud 0.45. The old look (no EV lock, exposure +0.6, sun 6.0,
-# sky 1.6, clouds 0.25) washed out Greenwood and Vael; this keeps the coast's rock and steel folds
-# while holding shaded trunks and road paint. The live day cycle in RidePawn.cpp keeps its own
-# auto exposure and is not locked to this review EV.
+# The daylight rig the user chose for the ride ("astra", 21 Dec; plans/art-direction.md): EV -2.2
+# and zero bias, direct sun 3.0, sky fill 2.8, cloud 0.45 and Local Exposure Shadow Contrast 0.82.
+# The older look (no EV lock, exposure +0.6, sun 6.0, sky 1.6, clouds 0.25) washed out Greenwood and
+# Vael; sky 1.8 without the local exposure read as dusk under Greenwood's crowns. In a ride,
+# RidePawn.cpp sets the sun, sky, fog and exposure range itself; the level's clouds and shadow
+# contrast still apply.
 # sky_warm 0.25: under the crowns the plain blue sky fill turned any litter violet, even a pure
 # red tint read mauve (g7p). 0.5 read brown there but turned the shaded grass olive in Greenwood
 # and the Moor (v133); 0.25 keeps it green and most of the floor's warmth (g7t).
@@ -2428,20 +2429,19 @@ LIGHT_LOOK = {
     "ev": -2.2,
     "temp": 5000,
     "sun": 3.0,
-    "sky": 1.8,
+    "sky": 2.8,
     "sky_warm": 0.25,
     "sky_lum": 0.5,
     "clouds": 0.45,
     "exposure": 0.0,
+    "shadow_contrast": 0.82,
     "fog_start": 0,
     "volumetric": 1,
 }
 
-# The hub's baked light (production_light): LIGHT_LOOK as it stands on master, plus the hub's own
-# sun rotation (-50/43.7, a high late-morning sun) and atmosphere values, so `build-level`'s
-# fresh_level can't leave the sun on the OpenWorld template's (-16.3/43.7). The light and grade
-# for art review are still open in ticket #982: pass trial values to `look --post`, don't bake
-# them here.
+# The hub's baked light (production_light): LIGHT_LOOK, plus the hub's own sun (-50/43.7,
+# a high late-morning sun) and atmosphere values, so `build-level`'s fresh_level can't leave it
+# at the OpenWorld template's -16.3/43.7. Pass trial values to `look --post`, don't bake them here.
 HUB_LIGHT = {
     **LIGHT_LOOK,
     "sun_pitch": -50.0,
