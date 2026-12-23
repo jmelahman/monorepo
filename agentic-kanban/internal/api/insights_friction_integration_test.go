@@ -78,8 +78,9 @@ func TestInsightsFrictionFixesAndCoverage(t *testing.T) {
 	ctx := t.Context()
 	now := time.Now().UTC().Truncate(time.Hour)
 	// Put recording start 5 days ago so we can test both before-recording and
-	// fully recorded periods inside a 7-day window.
-	recStart := now.Add(-120 * time.Hour)
+	// fully recorded periods inside a 7-day window. The half hour keeps it off
+	// midnight, so the partial report a minute earlier is on the same UTC day.
+	recStart := now.Add(-120*time.Hour + 30*time.Minute)
 	if _, err := e.store.DB().ExecContext(ctx, `UPDATE turn_recording SET since = ?`, recStart.Unix()); err != nil {
 		t.Fatal(err)
 	}
