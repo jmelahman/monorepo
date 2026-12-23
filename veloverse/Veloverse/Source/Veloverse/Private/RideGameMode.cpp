@@ -17,9 +17,11 @@ ARideGameMode::ARideGameMode()
 }
 
 static void StillGrassShadows();
+static void TrimFadedGrass();
 
 void ARideGameMode::StartPlay()
 {
+	TrimFadedGrass();
 	StillGrassShadows();
 	ThinScatterWithQuality(GetWorld());
 	LevelAdded = FWorldDelegates::LevelAddedToWorld.AddUObject(this, &ARideGameMode::OnLevelAdded);
@@ -106,6 +108,48 @@ static bool CachesStillShadows()
 		return On != 0;
 	}();
 	return bOn;
+}
+
+// Grass and plants shrink to nothing by their material's "Fade end" (oc_climb.py's _distance_fade),
+// but blades share a material across layers, so it holds the nearest cull distance of them all: a
+// layer culled farther out (the towns' lawn: 185 m, faded by 56 m) went on drawing zero-size
+// blades. Cull each where it has gone. Both distances scale with the rider's grass reach.
+// -RideGrassTrim=0 keeps the grass types' own distances, for A/B runs.
+static void TrimFadedGrass()
+{
+	int32 On = 1;
+	FParse::Value(FCommandLine::Get(), TEXT("RideGrassTrim="), On);
+	if (On == 0)
+	{
+		return;
+	}
+	for (TObjectIterator<ULandscapeGrassType> It; It; ++It)
+	{
+		for (FGrassVariety& Variety : It->GrassVarieties)
+		{
+			const int32 Slots = Variety.GrassMesh ? Variety.GrassMesh->GetStaticMaterials().Num() : 0;
+			float Gone = 0.f; // where the last of its materials has faded; 0 if any never does
+			for (int32 Slot = 0; Slot < Slots; ++Slot)
+			{
+				const UMaterialInterface* Over = Variety.OverrideMaterials.IsValidIndex(Slot) ? Variety.OverrideMaterials[Slot].Get() : nullptr;
+				const UMaterialInterface* Material = Over ? Over : Variety.GrassMesh->GetMaterial(Slot);
+				float FadeEnd = 0.f;
+				if (!Material || !Material->GetScalarParameterValue(FMaterialParameterInfo(TEXT("Fade end")), FadeEnd) || FadeEnd <= 0.f)
+				{
+					Gone = 0.f;
+					break;
+				}
+				Gone = FMath::Max(Gone, FadeEnd);
+			}
+			const int32 End = FMath::CeilToInt32(Gone);
+			if (End > 0 && End < Variety.EndCullDistance.Default)
+			{
+				UE_LOG(LogTemp, Display, TEXT("RIDE grass trim: %s %s culled at %d m, was %d m"), *It->GetName(), *Variety.GrassMesh->GetName(), End / 100, Variety.EndCullDistance.Default / 100);
+				Variety.EndCullDistance.Default = End;
+				Variety.StartCullDistance.Default = FMath::Min(Variety.StartCullDistance.Default, End);
+			}
+		}
+	}
 }
 
 // The landscape grows its grass types' plants itself, as the ride goes: mark the types, which are
@@ -202,6 +246,7 @@ void ARideGameMode::OnLevelAdded(ULevel* Level, UWorld* World)
 	{
 		return;
 	}
+	TrimFadedGrass();
 	StillGrassShadows();
 	// Streamed cells arrive by the hundred: log the running total now and then, not each cell.
 	static FScatterCount Total;

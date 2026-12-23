@@ -449,6 +449,15 @@ edges.
   7.0 -> 5.0 ms (spread 0.2), GPU -2.2 ms (spread 1.4). A material that gains wind must stop using
   those masters or leave `KeepsStill`, or its shadow will stand still. `-RideStillShadows=0` is
   the A side. Trees still redraw theirs; the placed scatter (HISM) isn't covered.
+- **Faded grass still costs** (23 Dec): blades past their material's "Fade end" (56 m; the smallest
+  cull distance of any row sharing `MI_Blade`) are folded to nothing but Nanite still drew them
+  out to the grass type's own 105-185 m. At a crest over open meadow (Mainland Classic, 2960 m,
+  Medium, 67%, 1080p) that was 18 of 49 ms. `TrimFadedGrass` (RideGameMode.cpp) culls each variety
+  at its fade end; `-RideGrassTrim=0` is the A side. Stills match to run-to-run noise. To make the
+  blades reach farther, raise "Fade end", not only the cull distance, and measure it.
+- **Bench traps** (23 Dec): `/workspace/ue/local.env` sets 1280x720 and its own console variables
+  unless `OC_RES` and a non-empty `OC_CVARS` are given; `ride_test.sh` quits at the last
+  `-RideShots` time, so add a late one (999) when a CSV capture must finish.
 - **`r.Shadow.Virtual.Cache.MaxMaterialPositionInvalidationRange` isn't in our 5.8 engine**: the
   presets set it from 7 to 22 Dec and it did nothing. Grep the engine source for a console
   variable before adding it; an unknown one in the ini fails silently.
