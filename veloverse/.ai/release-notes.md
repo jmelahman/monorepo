@@ -78,38 +78,41 @@ Bluetooth (BlueZ / libdbus), or bridge them through your phone over Wi-Fi. Video
 the start and pause menus: overall quality, individual scalability groups, render scale,
 frame-rate cap and VSync.
 
-## What's new since the last test build (22 December, 06:44)
+## What's new since the last test build (22 December, 19:25)
 
-- **Standing pedalling:** the rider comes out of the saddle on sprints and steep climbs, and now
-  and then on a long climb.
-- **TT rider:** real fists on the aerobars, forearms on the arm rests, and elbows and hands turned
-  properly when standing.
-- **Wind on the bridges:** recorded storm wind fades in on each bridge deck.
-- **Ride sound:** it is made on the audio thread, so slow frames no longer leave gaps.
-- **Coast guardrails:** grey steel instead of near-black, with matching post feet and plants kept
-  clear of the rail.
-- **Plants:** shrubs, wildflowers and ferns no longer glare grey-white, and light comes through
-  their leaves.
-- **The Moor:** peat, stones and heather fill the gaps in the heath, tors sit on the slopes, the
-  sand track carries on under the path, and the black heath clumps are lit like other leaves.
-- **East bridge** (Moor to Frostholm): the missing 400 m of road surface is back.
-- **Fence and bench timber:** drawn with its own material instead of the grey default.
+- **Rider:** drinks from a bottle, looks back and changes grip now and then. Cleaner sleeve hems,
+  wrists and thumbs, and the female rider's arms on the TT bike are fixed.
+- **Power panel:** power on the left and zone on the right, an optional 3 s average, and the bike
+  computer shows your choice of stats. Edit it in Settings > Power panel.
+- **Pacer:** legs turn at a normal cadence, the bike sits on the road, and drafting is fairer:
+  a follower settles behind and it takes real effort to pass.
+- **Climb difficulty:** now changes how hard climbs feel to the bike as well as on the trainer;
+  at 0% any pedalling gets you up.
+- **Kits:** every kit colourway is open from level 1. Bikes still unlock by level.
+- **Music:** a calm song on the start screen.
+- **Camera:** higher and wider on fast descents; the rear wheel no longer shakes sideways.
+- **Midday light:** brighter shade on a clear day.
+- **The Moor:** rocks sit on the ground, and a broken rock outcrop stands beside the road.
+- **Road:** nothing stands on it; the lighthouse is now on its own islet.
+- **Frame rate:** faded-out grass is no longer drawn (much faster on some crests), and still
+  plants' shadows are cached.
 
 ## Please check
 
-1. **Standing:** sprint, then ride a steep climb at a low cadence, in Chase and cockpit view, on a
-   road bike and the TT bike (`-RideBike=tt_ion`). Does the rider rise and sit smoothly?
-2. **TT rider:** do the hands and elbows look right on the aerobars and on the base bar?
-3. **Coast guardrails** (Grand Tour, from about 2.5 km): grey steel, feet on the ground, no plants
-   through the rail?
-4. **The Moor:** are the gaps filled, and do the tors and sand track look like they belong?
-5. **Leaves:** do any shrubs or ferns look white, or nearly black?
-6. **Sound:** on a bridge, does the wind come and go smoothly? Do you hear any gaps or clicks?
-7. **Frame rate:** especially on the Moor and on High, does it stay comfortable?
+1. **Rider moments:** ride for several minutes in Chase and cockpit view. Do the drink, the look
+   back and the grip change look natural?
+2. **Descent** (Vael Alpine Loop, about 10.5 km): can you see the road ahead? Does the rear wheel
+   run true?
+3. **The Moor** (Grand Tour, about 58.7 km): does the outcrop look like rock?
+4. **Pacer:** does drafting and passing feel right?
+5. **Power panel:** is it easy to read while riding?
+6. **Music:** does the start screen song loop cleanly?
+7. **Frame rate:** does it stay comfortable, especially on crests?
 
 ## Not in yet
 
-- **Drinking, looking back and changing grip:** the rider doesn't do these yet.
+- **Frostholm pass ground and green shrub, thicker grass by the lane, the 606 intersection, wheel
+  spray, walkers' clothes, the new goal and the harbour curves.**
 - **Vael's slopes:** still to do.
 - **Gestures:** the rider doesn't wave or gesture.
 - **A brake sound:** the game has no braking to play it on.
