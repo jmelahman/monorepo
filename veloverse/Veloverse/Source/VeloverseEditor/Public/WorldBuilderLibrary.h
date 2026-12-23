@@ -27,6 +27,15 @@ public:
 		int32 QuadsPerComponent, FVector Location, FVector Scale, UMaterialInterface* Material,
 		const TArray<ULandscapeLayerInfoObject*>& Layers, const TArray<FString>& LayerFiles, int32 GridSize);
 
+	// Brings World's landscape to HeightFile and LayerFiles (MakeLandscape's, whole), in place: only
+	// the components that differ are written, so a small change to the ground needs no new level.
+	// ToSave: the proxies it changed; none, and only a count in the log, on a DryRun. False if it
+	// couldn't compare them (the log says why), with nothing written.
+	UFUNCTION(BlueprintCallable, Category = "Veloverse")
+	static bool PatchLandscape(UWorld* World, const FString& HeightFile,
+		const TArray<ULandscapeLayerInfoObject*>& Layers, const TArray<FString>& LayerFiles, bool bDryRun,
+		TArray<ALandscapeProxy*>& ToSave);
+
 	// A layer info asset at PackagePath (e.g. /Game/World/Layers/LI_Grass) named LayerName, saved.
 	UFUNCTION(BlueprintCallable, Category = "Veloverse")
 	static ULandscapeLayerInfoObject* MakeLayerInfo(const FString& PackagePath, FName LayerName);

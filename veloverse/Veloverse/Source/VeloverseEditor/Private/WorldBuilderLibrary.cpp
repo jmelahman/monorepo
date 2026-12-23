@@ -3,6 +3,8 @@
 #include "Landscape.h"
 #include "EngineUtils.h"
 #include "LandscapeComponent.h"
+#include "LandscapeEdit.h"
+#include "LandscapeEditLayer.h"
 #include "LandscapeEditTypes.h"
 #include "LandscapeInfo.h"
 #include "LandscapeLayerInfoObject.h"
@@ -139,6 +141,159 @@ ALandscape* UWorldBuilderLibrary::MakeLandscape(UWorld* World, const FString& He
 	});
 	UE_LOG(LogWorldBuilder, Display, TEXT("MakeLandscape: %d x %d vertices, %d layers"), SizeX, SizeY, Imports.Num());
 	return Landscape;
+}
+
+bool UWorldBuilderLibrary::PatchLandscape(UWorld* World, const FString& HeightFile,
+	const TArray<ULandscapeLayerInfoObject*>& Layers, const TArray<FString>& LayerFiles, bool bDryRun,
+	TArray<ALandscapeProxy*>& ToSave)
+{
+	ToSave.Reset();
+	ALandscape* Landscape = nullptr;
+	int32 Found = 0;
+	for (TActorIterator<ALandscape> It(World); It; ++It, ++Found)
+	{
+		Landscape = *It;
+	}
+	ULandscapeInfo* Info = Landscape ? Landscape->GetLandscapeInfo() : nullptr;
+	const ULandscapeEditLayerBase* EditLayer = Landscape ? Landscape->GetEditLayerConst(0) : nullptr;
+	int32 MinX, MinY, MaxX, MaxY;
+	if (Found != 1 || !Info || !EditLayer || Landscape->GetEditLayersConst().Num() != 1 || Layers.Num() != LayerFiles.Num()
+		|| !Info->GetLandscapeExtent(MinX, MinY, MaxX, MaxY))
+	{
+		UE_LOG(LogWorldBuilder, Error, TEXT("PatchLandscape: needs one landscape with one edit layer, and a file a layer"));
+		return false;
+	}
+	const int32 Quads = Landscape->ComponentSizeQuads;
+	const int32 SizeX = MaxX - MinX + 1;
+	const int32 SizeY = MaxY - MinY + 1;
+	const int32 Count = SizeX * SizeY;
+	const int32 Across = (SizeX - 1) / Quads;
+	const int32 Down = (SizeY - 1) / Quads;
+	// Part of the landscape unloaded would read as heights to change.
+	if (Info->XYtoComponentMap.Num() != Across * Down)
+	{
+		UE_LOG(LogWorldBuilder, Error, TEXT("PatchLandscape: %d of %d components are loaded"), Info->XYtoComponentMap.Num(),
+			Across * Down);
+		return false;
+	}
+	// Every file is read before anything is written.
+	TArray<uint8> Raw;
+	if (!ReadSamples(HeightFile, Count, 2, Raw))
+	{
+		return false;
+	}
+	TArray<uint16> Heights;
+	Heights.SetNumUninitialized(Count);
+	FMemory::Memcpy(Heights.GetData(), Raw.GetData(), Raw.Num());
+	TArray<TArray<uint8>> Weights;
+	Weights.SetNum(Layers.Num());
+	for (int32 I = 0; I < Layers.Num(); ++I)
+	{
+		if (!Layers[I] || !ReadSamples(LayerFiles[I], Count, 1, Weights[I]))
+		{
+			UE_LOG(LogWorldBuilder, Error, TEXT("PatchLandscape: layer %d has no info or no file"), I);
+			return false;
+		}
+	}
+
+	TSet<ULandscapeComponent*> Touched;
+	// Calls Write(first sample, X1, Y1, X2, Y2) for each component whose samples differ, and counts them.
+	auto EachChanged = [&](const TCHAR* Name, auto Differs, auto Write) {
+		int32 Samples = 0;
+		int32 Components = 0;
+		for (int32 CY = 0; CY < Down; ++CY)
+		{
+			for (int32 CX = 0; CX < Across; ++CX)
+			{
+				int32 Here = 0;
+				for (int32 Y = CY * Quads; Y <= (CY + 1) * Quads; ++Y)
+				{
+					for (int32 X = CX * Quads; X <= (CX + 1) * Quads; ++X)
+					{
+						Here += Differs(Y * SizeX + X) ? 1 : 0;
+					}
+				}
+				if (!Here)
+				{
+					continue;
+				}
+				Samples += Here;
+				++Components;
+				const int32 X1 = MinX + CX * Quads;
+				const int32 Y1 = MinY + CY * Quads;
+				Touched.Add(Info->XYtoComponentMap.FindRef(FIntPoint(X1 / Quads, Y1 / Quads)));
+				if (!bDryRun)
+				{
+					Write(CY * Quads * SizeX + CX * Quads, X1, Y1, X1 + Quads, Y1 + Quads);
+				}
+			}
+		}
+		UE_LOG(LogWorldBuilder, Display, TEXT("PatchLandscape: %s: %d samples differ in %d components"), Name, Samples,
+			Components);
+	};
+	{
+		FLandscapeEditDataInterface Edit(Info, EditLayer->GetGuid());
+		TArray<uint16> Was;
+		Was.SetNumZeroed(Count);
+		Edit.GetHeightDataFast(MinX, MinY, MaxX, MaxY, Was.GetData(), 0);
+		EachChanged(
+			TEXT("height"), [&](int32 I) { return Was[I] != Heights[I]; },
+			[&](int32 First, int32 X1, int32 Y1, int32 X2, int32 Y2) {
+				Edit.SetHeightData(X1, Y1, X2, Y2, Heights.GetData() + First, SizeX, true);
+			});
+		for (int32 L = 0; L < Layers.Num(); ++L)
+		{
+			TArray<uint8> Had;
+			Had.SetNumZeroed(Count);
+			Edit.GetWeightDataFast(Layers[L], MinX, MinY, MaxX, MaxY, Had.GetData(), 0);
+			EachChanged(
+				*Layers[L]->GetLayerName().ToString(), [&](int32 I) { return Had[I] != Weights[L][I]; },
+				[&](int32 First, int32 X1, int32 Y1, int32 X2, int32 Y2) {
+					Edit.SetAlphaData(Layers[L], X1, Y1, X2, Y2, Weights[L].GetData() + First, SizeX);
+				});
+		}
+		Edit.Flush();
+	}
+	Touched.Remove(nullptr);
+	if (bDryRun || Touched.IsEmpty())
+	{
+		return true;
+	}
+	// As MakeLandscape: a script has no editor tick to merge the edit layer and bake the grass maps.
+	TSet<ALandscapeProxy*> Changed;
+	for (ULandscapeComponent* Component : Touched)
+	{
+		Component->RequestHeightmapUpdate();
+		Component->RequestWeightmapUpdate();
+		Changed.Add(Component->GetLandscapeProxy());
+		// A vertex on a component's edge is its neighbours' too.
+		const FIntPoint At = Component->GetSectionBase() / Quads;
+		for (int32 Y = -1; Y <= 1; ++Y)
+		{
+			for (int32 X = -1; X <= 1; ++X)
+			{
+				if (ULandscapeComponent* Beside = Info->XYtoComponentMap.FindRef(At + FIntPoint(X, Y)))
+				{
+					Changed.Add(Beside->GetLandscapeProxy());
+				}
+			}
+		}
+	}
+	Landscape->ForceUpdateLayersContent();
+	FlushRenderingCommands();
+	if (ULandscapeSubsystem* Subsystem = World->GetSubsystem<ULandscapeSubsystem>())
+	{
+		Subsystem->BuildGrassMaps(UE::Landscape::EBuildFlags::WriteFinalLog);
+		FlushRenderingCommands();
+	}
+	for (ALandscapeProxy* Proxy : Changed)
+	{
+		Proxy->MarkPackageDirty();
+	}
+	UE_LOG(LogWorldBuilder, Display, TEXT("PatchLandscape: wrote %d components, %d proxies to save"), Touched.Num(),
+		Changed.Num());
+	ToSave = Changed.Array();
+	return true;
 }
 
 ULandscapeLayerInfoObject* UWorldBuilderLibrary::MakeLayerInfo(const FString& PackagePath, FName LayerName)

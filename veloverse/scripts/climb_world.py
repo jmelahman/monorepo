@@ -459,6 +459,31 @@ def landscape(world, ground):
     log(f"landscape: {comps}x{comps} components of {QUADS} quads at {spacing:.0f} cm")
 
 
+def patch_landscape(world, dry_run):
+    """Bring the open level's landscape to SRC's heights and weights, writing only the components
+    that differ, and save only their proxies: the whole import (landscape()) needs a fresh level.
+    Every landscape proxy must be loaded. A dry run logs what differs and changes nothing."""
+    with open(f"{SRC}/info.json") as f:
+        names = json.load(f)["layers"]
+    layers = [unreal.load_asset(f"{FOLDER}/Layers/LI_{n}") for n in names]
+    missing = [n for n, info in zip(names, layers, strict=True) if info is None]
+    if missing:
+        raise RuntimeError(f"no layer info for {missing}")
+    changed = unreal.WorldBuilderLibrary.patch_landscape(
+        world, f"{SRC}/height.r16", layers, [f"{SRC}/{n}.r8" for n in names], dry_run
+    )
+    if changed is None:
+        raise RuntimeError("the landscape could not be compared: see the log")
+    if dry_run:
+        return []
+    yield 60  # the renderer catches up with the new heights before they are saved
+    packages = [a.get_package() for a in changed]
+    if packages and not unreal.EditorLoadingAndSavingUtils.save_packages(packages, True):
+        raise RuntimeError("could not save the patched landscape")
+    log(f"landscape: patched and saved {len(packages)} proxies")
+    return packages
+
+
 # The ground's colour as a runtime virtual texture, shared by the levels (only the world's has a
 # volume, so only its landscape writes it): the road's and path's edges fade into it.
 GROUND_RVT = f"{FOLDER}/RVT_Ground"

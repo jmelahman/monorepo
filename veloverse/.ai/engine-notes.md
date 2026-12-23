@@ -39,6 +39,10 @@ A script that calls `oc_climb.Ground().build()` itself must first import the roa
 - **Region boundaries:** `info.json`'s `stretches` are before junction snapping; run `scripts/oc.py route-regions` for the real in-game metres (shared with `climb_world.py`).
 - `oc_server.py` reloads `oc_climb.py` afresh on every job (`load_ops()`), so edits there need no restart.
 - `build-level` drops fog and post settings, so re-run `look` after it.
+- **Small ground change:** `patch-ground --dry-run` logs how many samples and components of the
+  open level's landscape differ from `OC_SRC`; `patch-ground` writes only those components and saves
+  only their proxies, so the level, its lighting and everything on it stay. `build-level --stage
+  ground` is for a fresh level.
 - Ride the level with `OC_MAP=/Game/World/L_World scripts/play.sh` (on screen) or `scripts/ride_test.sh WATTS SHOTS START_M` (offscreen, with screenshots).
 - **Worker Epic config:** `ue_run.sh` (and `build_editor.sh`/`ride_test.sh`) calls `ue_config.py`. If `~/.config/Epic` is read-only, Unreal and its children get a private `HOME` under `${XDG_CACHE_HOME:-$HOME/.cache}/veloverse/unreal`, seeded from Epic's config without symlinks, Zen data or the DDC, and removed on normal exit. Config changes are not copied back; an already-running editor keeps its launch environment.
 - **Surfaces and assets:** the world's surfaces and grass rows are `biomes.PRESETS["world"]`. `L_World`'s ground material and instance live in `/Game/World` (`M_WorldGround`, `MI_WorldGround`); `L_Hero`'s live in `/Game/Climb`. Grass types live in `/Game/Climb/Grass`.

@@ -1110,6 +1110,11 @@ def cmd_build_level(ns):
     return OK
 
 
+def cmd_patch_ground(ns):
+    restart_clean(ns)  # the level loads whole, once
+    return wait(submit("patch-ground", {"dry_run": ns.dry_run}), ns.timeout)
+
+
 def cmd_ride_track(ns):
     restart_clean(ns)  # the track is saved over: the level using it mustn't be open
     return wait(submit("ride-track", {}), ns.timeout)
@@ -1306,6 +1311,12 @@ def main(argv=None):
         "--out", help="output dir for the still (default scratch/<ticket>/test_stills/NAME)"
     )
     add("static-trees", cmd_static_trees, help="static Nanite copies of the PVE trees")
+    s = add(
+        "patch-ground",
+        cmd_patch_ground,
+        help="bring the level's landscape to OC_SRC's heights and weights where they differ",
+    )
+    s.add_argument("--dry-run", action="store_true", help="only log what differs")
     add("ride-track", cmd_ride_track, help="rewrite the level's DA_RideTrack only")
     add("road-look", cmd_road_look, help="rebuild the road and path materials only")
     s = add("probe", cmd_probe, help="run a read-only inspection script from scratch/qa")

@@ -2351,6 +2351,17 @@ def op_build_level(stage, stills=True, only=None):
     return {"notes": [f"built stage {stage}"], "files": files}
 
 
+def op_patch_ground(dry_run=False):
+    """The open world's landscape brought to OC_SRC's heights and weights, only where they differ:
+    a small change to the ground without build-level's fresh level."""
+    cw = _old_build()
+    world = cw.open_level()
+    yield 60
+    saved = yield from cw.patch_landscape(world, dry_run)
+    note = "dry run: see the log" if dry_run else f"saved {len(saved)} landscape proxies"
+    return {"notes": [note]}
+
+
 def _grass(density, cull, layers=None, slugs=None):
     """Sets the saved grass types' densities and cull distances to GRASS's times these factors,
     on the named layers and scans only if given (the rest at the table's own). Grass is

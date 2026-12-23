@@ -8,6 +8,6 @@ public class VeloverseEditor : ModuleRules
 	{
 		PCHUsage = PCHUsageMode.UseExplicitOrSharedPCHs;
 		PublicDependencyModuleNames.AddRange(new[] { "Core", "CoreUObject", "Engine", "Landscape" });
-		PrivateDependencyModuleNames.AddRange(new[] { "UnrealEd", "AssetTools", "RHI", "RenderCore" });
+		PrivateDependencyModuleNames.AddRange(new[] { "UnrealEd", "AssetTools", "RHI", "RenderCore", "Foliage" });
 	}
 }
