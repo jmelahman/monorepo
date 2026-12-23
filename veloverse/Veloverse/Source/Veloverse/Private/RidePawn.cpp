@@ -5131,9 +5131,8 @@ static void AddTyres(std::vector<Veloverse::Spray::FWheel>& Out, const FTransfor
 	}
 }
 
-// How far the road is under cover, 0-1: a tunnel or a bridge overhead keeps it dry, and the tyres
-// stop throwing water within a second. Trees don't count; they drip.
-float ARidePawn::Sheltered(float Dt)
+// Stop spray as soon as we detect a roof. Trees don't count; they drip.
+bool ARidePawn::Sheltered(float Dt)
 {
 	ShelterClock -= Dt;
 	if (ShelterClock <= 0.f && Bike)
@@ -5150,8 +5149,7 @@ float ARidePawn::Sheltered(float Dt)
 			UE_LOG(LogTemp, Display, TEXT("RIDE spray: %s cover at %.0f m"), bShelter ? TEXT("under") : TEXT("out of"), Distance / 100.0);
 		}
 	}
-	ShelterNow = FMath::FInterpConstantTo(ShelterNow, bShelter ? 1.f : 0.f, Dt, 1.2f);
-	return ShelterNow;
+	return bShelter;
 }
 
 void ARidePawn::PlaceRain(float Dt)
@@ -5166,13 +5164,12 @@ void ARidePawn::PlaceRain(float Dt)
 		const FVector RoadAt = Bike ? Bike->GetComponentLocation() : (CamPos - FVector(0.f, 0.f, 150.f));
 		std::vector<Veloverse::Spray::FWheel> Tyres;
 		const bool bRolling = bStarted && !bOnBackdrop;
-		if (bRolling && CurrentWet > 0.01f && Bike && Bike->IsVisible())
+		if (bRolling && CurrentWet > 0.01f && Bike && Bike->IsVisible() && !Sheltered(Dt))
 		{
-			const float Under = Sheltered(Dt);
 			const FQuat Fork = BikeParts.IsValidIndex(BikeFork) && BikeParts[BikeFork]
 			                       ? BikeParts[BikeFork]->GetRelativeRotation().Quaternion()
 			                       : FQuat::Identity;
-			AddTyres(Tyres, Bike->GetComponentTransform(), Fork, Speed, 1.f - Under);
+			AddTyres(Tyres, Bike->GetComponentTransform(), Fork, Speed, 1.f);
 			if (PacerActive())
 			{
 				const auto& Pacers = Pacer.All();
@@ -5184,7 +5181,7 @@ void ARidePawn::PlaceRain(float Dt)
 						// Fewer drops for the far ones, which are a pixel each.
 						const float Away = static_cast<float>(FVector::Dist(On->GetComponentLocation(), CamPos));
 						const float Share = FMath::GetMappedRangeValueClamped(FVector2f(600.f, 5000.f), FVector2f(0.8f, 0.f), Away);
-						AddTyres(Tyres, On->GetComponentTransform(), FQuat::Identity, static_cast<float>(Pacers[I].Speed), Share * (1.f - Under));
+						AddTyres(Tyres, On->GetComponentTransform(), FQuat::Identity, static_cast<float>(Pacers[I].Speed), Share);
 					}
 				}
 			}

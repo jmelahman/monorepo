@@ -121,7 +121,15 @@ void FRideRainField::Update(float Dt, const FVector& CameraPos, const FVector& C
 	}
 	const float Precip = FMath::Clamp(RainAmount, 0.f, 1.f);
 	const float Snow = FMath::Clamp(SnowAmount, 0.f, 1.f);
-	const bool bSpray = CVarSpray.GetValueOnGameThread() != 0 && (Spray.Any() || (WetAmount > 0.01f && !Tyres.empty()));
+	// PlaceRain supplies only rolling, unsheltered tyres. Clear before the dry-weather
+	// early return so the next wet frame cannot bring an old wake back.
+	const bool bSpray = CVarSpray.GetValueOnGameThread() != 0 && WetAmount > 0.01f && !Tyres.empty();
+	if (!bSpray && (bSprayShown || Spray.Any()))
+	{
+		Spray.Clear();
+		Mesh->SetMeshSectionVisible(1, false);
+		bSprayShown = false;
+	}
 	if (Precip < 0.01f && !bSpray)
 	{
 		if (Mesh->IsVisible())
@@ -279,12 +287,6 @@ void FRideRainField::Update(float Dt, const FVector& CameraPos, const FVector& C
 	{
 		UpdateSpray(SprayDt, SafeDt, CameraPos, BikeVel, WindVel * 0.25f, WetAmount, Tyres, ToSun, BoxCenter);
 	}
-	else if (bSprayShown)
-	{
-		Spray.Clear();
-		Mesh->SetMeshSectionVisible(1, false);
-		bSprayShown = false;
-	}
 }
 
 void FRideRainField::UpdateSpray(float Dt, float ViewDt, const FVector& CameraPos, const FVector& BikeVel,
@@ -364,9 +366,9 @@ void FRideRainField::UpdateSpray(float Dt, float ViewDt, const FVector& CameraPo
 		// At least about a pixel wide, and fainter for it, or drops flicker in and out.
 		const float Wide = FMath::Max(P.Size, Dist * 0.0012f);
 		const float Thin = FMath::Pow(P.Size / Wide, 0.6f);
-		const float Long = FMath::Clamp(Speed / 75.f, Wide * 1.5f, 17.f);
+		const float Long = FMath::Max(Wide * 1.5f, FMath::Min(Speed / 145.f, 9.f));
 		const float T = P.Age / P.Life;
-		Put(At, Side * (Wide * 0.5f), Along * (Long * 0.5f), 0.75f * P.Alpha * Thin * Near * (1.f - T * T) * Lit(View));
+		Put(At, Side * (Wide * 0.5f), Along * (Long * 0.5f), 0.55f * P.Alpha * Thin * Near * (1.f - T * T) * Lit(View));
 	}
 	for (const FParticle& P : Spray.Mist)
 	{
@@ -388,9 +390,9 @@ void FRideRainField::UpdateSpray(float Dt, float ViewDt, const FVector& CameraPo
 		const FVector Rt = FVector::CrossProduct(FVector::UpVector, View).GetSafeNormal();
 		const FVector Up = FVector::CrossProduct(View, Rt);
 		// The same water in a wider puff is fainter.
-		const float A = 0.075f * P.Alpha * FMath::Clamp(P.Age / 0.06f, 0.f, 1.f) * (1.f - T) * Near * Lit(View);
+		const float A = 0.016f * P.Alpha * FMath::Clamp(P.Age / 0.06f, 0.f, 1.f) * (1.f - T) * Near * Lit(View);
 		// Kept off the road, which would cut the puff in a straight line.
-		Put(FVector(At.X, At.Y, FMath::Max(At.Z, static_cast<double>(P.Ground + Half * 0.8f))), Rt * Half, Up * Half, A);
+		Put(FVector(At.X, At.Y, FMath::Max(At.Z, static_cast<double>(P.Ground + Half * 0.8f))), Rt * Half, Up * (Half * 0.65f), A);
 	}
 	for (int32 V = Quad * 4; V < SprayVerts.Num(); ++V)
 	{

@@ -76,6 +76,30 @@ int main()
 	            A.MistBehind, B.MistBehind, C.MistBehind);
 	CHECK(A.Drops > 0 && A.Drops < B.Drops && B.Drops < C.Drops);
 	CHECK(A.Top < B.Top && B.Top < C.Top);
+	// At road speed the fan reaches the rider, not several metres above the bike.
+	CHECK(B.Top > 70.f && B.Top < 140.f && C.Top < 200.f);
+	for (const FParticle& P : F45.Drops)
+	{
+		if (P.Life > 0.f) { CHECK(P.Pos.X < 12.5f * 100.f * 3.f); }
+	}
+
+	// The front wheel sheds a smaller, lower fan.
+	FField Front;
+	for (int I = 0; I < 180; ++I)
+	{
+		FWheel W = Rear(8.33f, I * 833.f / 60.f);
+		W.bFront = true;
+		W.Share = FrontShare;
+		Front.Step(1.f / 60.f, {W}, 1.f, {});
+	}
+	int FrontDrops = 0;
+	for (const FParticle& P : Front.Drops)
+	{
+		if (P.Life <= 0.f) { continue; }
+		++FrontDrops;
+		CHECK(P.Pos.Z < B.Top);
+	}
+	CHECK(FrontDrops > 0 && FrontDrops < B.Drops / 2);
 	CHECK(B.Behind > 40.f && B.MistBehind > B.Behind);
 	CHECK(std::fabs(B.Across) < 4.f);
 

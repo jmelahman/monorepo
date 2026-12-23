@@ -557,9 +557,8 @@ private:
 	void Ride(float Dt);
 	void Place();
 	void PlaceRain(float Dt);
-	float Sheltered(float Dt);
+	bool Sheltered(float Dt);
 	float ShelterClock = 0.f;
-	float ShelterNow = 0.f; // 0 in the open, 1 under a bridge or in a tunnel
 	bool bShelter = false;
 	void MakeBikeParts();
 	void MakeRider();
