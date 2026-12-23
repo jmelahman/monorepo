@@ -1,5 +1,13 @@
 // RoboPacer & pack simulation: a lead pacer holding a target W/kg (steady or dynamic on climbs/descents)
 // plus optional companion riders with smooth lateral passing and aerodynamic drafting.
+//
+// The player's passing and draft rule:
+// - Following: a rider closing on a pacer settles HoldGapM behind it, sheltered, however far the
+//   draft would otherwise carry them past (PlayerSpeedLimit).
+// - Passing: an effort of PassEffort times the lead pacer's power pulls them out to the side, out of
+//   the draft, so going by is on their own legs.
+// - Easing below TuckEffort while still behind slides them back into the shelter. The gap between the
+//   two efforts and StateHoldS between changes stop any weaving.
 // Plain C++ with no engine types, matching RidePhysics.h.
 #pragma once
 
@@ -25,8 +33,8 @@ struct FPacerRider
 	double Speed = 0.0;       // m/s
 	double Watts = 150.0;
 	float Cadence = 85.f;
-	float PedalPhase = 0.f;   // seconds, drives leg animation
-	float LaneHomeCm = 70.f;  // preferred lateral offset from road centreline (cm, +right)
+	float CrankTurns = 0.f;   // crank angle in revolutions [0, 1), drives the legs and cranks
+	float LaneHomeCm = 0.f;   // preferred offset outward from the player's line (cm)
 	float LaneCm = 70.f;      // current smoothed lateral offset (cm)
 	float PackOffsetM = 0.f;  // target offset relative to leader (m)
 	float PhaseSeed = 0.f;
@@ -38,6 +46,15 @@ class FPacerGroup
 public:
 	static constexpr double PacerMassKg = 75.0; // reference rider mass for W/kg
 	static constexpr double BikeMassKg = 9.0;
+	static constexpr double PassEffort = 1.10; // x the lead pacer's power pulls out to pass
+	static constexpr double TuckEffort = 1.04; // below this, still behind, tuck back in
+	static constexpr double EffortTauS = 1.5;  // the player's power is averaged over about this
+	static constexpr double StateHoldS = 2.5;  // least time between pulling out and tucking in
+	static constexpr double HoldGapM = 2.5;    // where a follower settles behind a wheel
+	static constexpr double PassGapM = 1.8;    // as close as a rider pulling out gets before clear
+	static constexpr double ReachM = 9.0;      // a pacer this far ahead is one to follow or pass
+	static constexpr float PassCm = 90.f;      // how far out the passing line is
+	static constexpr float InLineCm = 55.f;    // closer than this sideways is behind, not beside
 
 	bool Active() const { return !Riders.empty(); }
 	const std::vector<FPacerRider>& All() const { return Riders; }
@@ -48,6 +65,14 @@ public:
 	double LeadInRemaining() const { return (Active() && bLeadInEnabled) ? std::max(0.0, 10.0 - Clock) : 0.0; }
 	float PlayerDraft() const { return DraftFactor; }           // 0..0.28 CdA reduction
 	float PlayerPassOffsetCm() const { return PassOffsetCm; }   // smooth lateral pass offset (cm)
+	bool PlayerPassing() const { return bPassing; }
+
+	// The player's speed after the wheel ahead has had its say: unchanged in the clear, else brought
+	// down (no harder than a firm brake) to what keeps them behind it.
+	double PlayerSpeedLimit(double Speed, double Dt) const
+	{
+		return SpeedCap < Speed ? std::max(SpeedCap, Speed - 3.0 * Dt) : Speed;
+	}
 
 	void Reset()
 	{
@@ -56,12 +81,16 @@ public:
 		DraftFactor = 0.f;
 		PassOffsetCm = 0.f;
 		PassVelCm = 0.f;
+		bPassing = false;
+		EffortW = 0.0;
+		SinceChangeS = StateHoldS;
+		SpeedCap = NoCap;
 		Clock = 0.0;
 		bLeadInEnabled = false;
 	}
 
 	void Init(const FPacerConfig& InCfg, double StartDistCm, double TrackLenCm, bool bClosed, double StartGrade,
-	          bool bWithLeadIn = true, double Feel = 1.0)
+	          bool bWithLeadIn = true, double Feel = 1.0, float PlayerLaneCm = 70.f)
 	{
 		Reset();
 		Cfg = InCfg;
@@ -77,9 +106,9 @@ public:
 		const double BaseW = static_cast<double>(Cfg.TargetWkg) * PacerMassKg;
 		const double InitSpeed = std::max(SteadyFeltSpeed(Phys, BaseW, StartGrade, Feel), 4.0);
 
-		// Staggered echelon formation on the right side (25..75 cm), keeping the -15 cm passing lane clear.
+		// Staggered formation on the player's line and outside it, leaving the passing line clear.
 		static constexpr float OffsetsM[5] = {3.5f, 1.4f, 5.8f, -1.5f, 7.8f};
-		static constexpr float LanesCm[5] = {65.f, 28.f, 75.f, 34.f, 52.f};
+		static constexpr float OutCm[5] = {0.f, 26.f, 10.f, 30.f, 16.f};
 		static constexpr int32_t Jerseys[5] = {0, 3, 5, 4, 6};
 
 		Riders.reserve(Count);
@@ -91,10 +120,10 @@ public:
 			R.DistanceCm = Wrap(StartDistCm + static_cast<double>(OffsetsM[I]) * 100.0, TrackLenCm, bClosed);
 			R.Speed = InitSpeed;
 			R.Watts = BaseW;
-			R.Cadence = 84.f + static_cast<float>((I * 3) % 9);
-			R.PedalPhase = static_cast<float>(I) * 0.37f;
-			R.LaneHomeCm = LanesCm[I];
-			R.LaneCm = LanesCm[I];
+			R.Cadence = 80.f;
+			R.CrankTurns = std::fmod(static_cast<float>(I) * 0.37f, 1.f);
+			R.LaneHomeCm = OutCm[I];
+			R.LaneCm = PlayerLaneCm + Outward(PlayerLaneCm) * OutCm[I];
 			R.PhaseSeed = static_cast<float>(I) * 1.618f;
 			R.JerseyIdx = Jerseys[I];
 			Riders.push_back(R);
@@ -103,8 +132,8 @@ public:
 	}
 
 	template <typename GradeFn>
-	void Step(double Dt, double TrackLenCm, bool bClosed, double PlayerDistCm, float PlayerLaneCm, double PlayerSpeed,
-	          GradeFn&& GradeAtCm, double Feel = 1.0) // Feel: the player's Climb difficulty
+	void Step(double Dt, double TrackLenCm, bool bClosed, double PlayerDistCm, float PlayerLaneCm,
+	          double PlayerWatts, GradeFn&& GradeAtCm, double Feel = 1.0) // Feel: the player's Climb difficulty
 	{
 		if (Riders.empty() || Dt <= 0.0 || TrackLenCm <= 100.0)
 		{
@@ -146,8 +175,9 @@ public:
 			}
 
 			// AI-to-AI drafting so the pack naturally bunches together.
+			// The lead pacer takes none: its speed is what its W/kg holds, so the player can beat it.
 			double AiDraft = 0.0;
-			for (size_t J = 0; J < Riders.size(); ++J)
+			for (size_t J = 0; !R.bLeader && J < Riders.size(); ++J)
 			{
 				if (J == I)
 				{
@@ -172,88 +202,45 @@ public:
 				R.Speed = 0.0;
 			}
 			// Natural cadence responds slightly to grade and effort.
-			R.Cadence = static_cast<float>(std::clamp(88.0 - Grade * 120.0 + (R.Watts - BaseW) * 0.05, 68.0, 98.0));
-			R.PedalPhase += static_cast<float>(Dt) * (R.Cadence / 85.f);
+			R.Cadence = static_cast<float>(std::clamp(80.0 - Grade * 120.0 + (R.Watts - BaseW) * 0.05, 68.0, 98.0));
+			R.CrankTurns = std::fmod(R.CrankTurns + static_cast<float>(Dt) * R.Cadence / 60.f, 1.f);
 		}
 
 		// 2. Smooth lateral passing & anti-overlap for every AI rider.
+		const float ActualPlayerLaneCm = PlayerLaneCm + PassOffsetCm;
 		for (size_t I = 0; I < Riders.size(); ++I)
 		{
 			FPacerRider& R = Riders[I];
-			const float OrganicCm = 12.f * static_cast<float>(std::sin(Clock * 0.35 + R.PhaseSeed));
-			float WantLane = R.LaneHomeCm + OrganicCm;
+			const float OrganicCm = (R.bLeader ? 4.f : 12.f) * static_cast<float>(std::sin(Clock * 0.35 + R.PhaseSeed));
+			// Sideways from here on is measured outward from the player's line, away from the passing
+			// line, which no pacer moves into.
+			const float Out = Outward(PlayerLaneCm);
+			auto OutOf = [&](float LaneCm) { return Out * (LaneCm - PlayerLaneCm); };
+			float WantOut = R.LaneHomeCm + OrganicCm;
 
-			// Pass slower AI riders ahead in the same line.
-			for (size_t J = 0; J < Riders.size(); ++J)
+			// The lead pacer holds its line; the others go round a rider they would ride into.
+			for (size_t J = 0; !R.bLeader && J < Riders.size(); ++J)
 			{
-				if (J == I)
-				{
-					continue;
-				}
 				const double AheadM = SignedDeltaM(Riders[J].DistanceCm, R.DistanceCm, TrackLenCm, bClosed);
-				if (AheadM > -1.2 && AheadM < 4.0 && std::abs(Riders[J].LaneCm - WantLane) < 68.f)
+				if (J != I && AheadM > 0.0 && AheadM < 1.9 && std::abs(OutOf(Riders[J].LaneCm) - WantOut) < 50.f)
 				{
-					WantLane = (Riders[J].LaneCm > 20.f) ? Riders[J].LaneCm - 80.f : Riders[J].LaneCm + 80.f;
+					WantOut = OutOf(Riders[J].LaneCm) + 55.f;
 				}
 			}
-			// Keep clear of the player's bike too.
+			// And out of the player's way when coming up on them. A pacer ahead holds its line: getting
+			// round it is the player's job.
 			const double PlayerAheadM = SignedDeltaM(PlayerDistCm, R.DistanceCm, TrackLenCm, bClosed);
-			if (PlayerAheadM > -1.8 && PlayerAheadM < 4.5 && std::abs(PlayerLaneCm - WantLane) < 78.f)
+			if (!R.bLeader && PlayerAheadM > -0.5 && PlayerAheadM < 4.5 &&
+			    std::abs(OutOf(ActualPlayerLaneCm) - WantOut) < 60.f)
 			{
-				WantLane = (PlayerLaneCm > 15.f) ? PlayerLaneCm - 85.f : PlayerLaneCm + 85.f;
+				WantOut = OutOf(ActualPlayerLaneCm) + 65.f;
 			}
-			WantLane = std::clamp(WantLane, -110.f, 105.f);
+			const float WantLane = PlayerLaneCm + Out * std::clamp(WantOut, -10.f, 75.f);
 			const float Alpha = static_cast<float>(1.0 - std::exp(-Dt * 2.4));
 			R.LaneCm += (WantLane - R.LaneCm) * Alpha;
 		}
 
-		// 3. Player drafting & smooth lateral pass offset when overtaking a pacer.
-		// Evaluate LatCm against the UNSHIFTED PlayerBaseLaneCm so shifting to pass never
-		// feeds back into bOvertaking (preventing lateral oscillation/weaving).
-		double BestDraft = 0.0;
-		float WantPassCm = 0.f;
-		const float PassDir = (PlayerLaneCm >= 0.f) ? -1.f : 1.f;
-		const float ActualPlayerLaneCm = PlayerLaneCm + PassOffsetCm;
-		for (const FPacerRider& R : Riders)
-		{
-			const double AheadM = SignedDeltaM(R.DistanceCm, PlayerDistCm, TrackLenCm, bClosed);
-			const float DraftLatCm = std::abs(R.LaneCm - ActualPlayerLaneCm);
-			if (AheadM > 0.8 && AheadM < 8.5 && DraftLatCm < 95.f)
-			{
-				const double Prox = 1.0 - (AheadM - 0.8) / 7.7;
-				const double Align = 1.0 - static_cast<double>(DraftLatCm) / 95.0;
-				BestDraft = std::max(BestDraft, 0.28 * Prox * (0.5 + 0.5 * Align));
-			}
-			// Smooth bell-shaped passing envelope: begin gliding out 9 m before a slower pacer,
-			// hold full clearance beside them, and ease back once 3.5 m clear ahead.
-			const float BaseLatCm = std::abs(R.LaneCm - PlayerLaneCm);
-			const bool bOvertaking = (AheadM > -3.5 && AheadM < 9.0 && BaseLatCm < 82.f) &&
-			                         (PlayerSpeed > R.Speed + 0.15 || (AheadM > -3.5 && AheadM < 2.2));
-			if (bOvertaking)
-			{
-				auto Smooth = [](double E0, double E1, double X)
-				{
-					const double T = std::clamp((X - E0) / (E1 - E0), 0.0, 1.0);
-					return T * T * (3.0 - 2.0 * T);
-				};
-				const double InW = 1.0 - Smooth(2.2, 9.0, AheadM);
-				const double OutW = Smooth(-3.5, -0.5, AheadM);
-				const double Env = std::min(InW, OutW);
-				const float Target = static_cast<float>(PassDir * 85.0 * Env);
-				if (std::abs(Target) > std::abs(WantPassCm))
-				{
-					WantPassCm = Target;
-				}
-			}
-		}
-		const float DraftAlpha = static_cast<float>(1.0 - std::exp(-Dt * 3.0));
-		DraftFactor += (static_cast<float>(BestDraft) - DraftFactor) * DraftAlpha;
-		// Critically damped spring + 65 cm/s lateral speed cap so lane changes have zero jerk.
-		constexpr float Omega = 2.6f;
-		const float Disp = PassOffsetCm - WantPassCm;
-		const float Accel = -(Omega * Omega) * Disp - 2.f * Omega * PassVelCm;
-		PassVelCm = std::clamp(PassVelCm + Accel * static_cast<float>(Dt), -65.f, 65.f);
-		PassOffsetCm = std::clamp(PassOffsetCm + PassVelCm * static_cast<float>(Dt), -90.f, 90.f);
+		StepPlayer(Dt, TrackLenCm, bClosed, PlayerDistCm, PlayerLaneCm, PlayerWatts);
 		GapM = SignedDeltaM(Riders[0].DistanceCm, PlayerDistCm, TrackLenCm, bClosed);
 	}
 
@@ -285,12 +272,96 @@ public:
 	}
 
 private:
+	static constexpr double NoCap = 1e9;
+
+	// +1 or -1: which way is away from the road's middle, from a rider's line.
+	static float Outward(float LineCm) { return LineCm >= 0.f ? 1.f : -1.f; }
+
+	// The player's passing, draft and speed limit. Whether a pacer is in their way is judged from
+	// their unshifted line, so pulling out never changes the answer and sets off a weave.
+	void StepPlayer(double Dt, double TrackLenCm, bool bClosed, double PlayerDistCm, float PlayerLaneCm,
+	                double PlayerWatts)
+	{
+		EffortW += (std::max(PlayerWatts, 0.0) - EffortW) * (1.0 - std::exp(-Dt / EffortTauS));
+		SinceChangeS += Dt;
+		const double Effort = EffortW / std::max(Riders[0].Watts, 1.0);
+
+		bool bBehind = false;  // a pacer in the player's line, ahead and within reach
+		bool bBeside = false;  // one whose length the player's bike is still alongside
+		bool bAhead = false;   // one still to get clear of
+		for (const FPacerRider& R : Riders)
+		{
+			const double AheadM = SignedDeltaM(R.DistanceCm, PlayerDistCm, TrackLenCm, bClosed);
+			if (std::abs(R.LaneCm - PlayerLaneCm) >= InLineCm)
+			{
+				continue;
+			}
+			bBehind = bBehind || (AheadM > 0.0 && AheadM < ReachM);
+			bBeside = bBeside || std::abs(AheadM) < PassGapM;
+			bAhead = bAhead || (AheadM > -3.5 && AheadM < ReachM + 2.0);
+		}
+
+		if (!bPassing && bBehind && Effort >= PassEffort && SinceChangeS >= StateHoldS)
+		{
+			bPassing = true;
+			SinceChangeS = 0.0;
+		}
+		else if (bPassing && (!bAhead || (Effort < TuckEffort && !bBeside && SinceChangeS >= StateHoldS)))
+		{
+			bPassing = false;
+			SinceChangeS = 0.0;
+		}
+
+		// Critically damped spring + 65 cm/s lateral speed cap so lane changes have zero jerk.
+		const float PassDir = -Outward(PlayerLaneCm);
+		const float WantPassCm = bPassing ? PassDir * PassCm : 0.f;
+		constexpr float Omega = 2.6f;
+		const float Accel = -(Omega * Omega) * (PassOffsetCm - WantPassCm) - 2.f * Omega * PassVelCm;
+		PassVelCm = std::clamp(PassVelCm + Accel * static_cast<float>(Dt), -65.f, 65.f);
+		PassOffsetCm = std::clamp(PassOffsetCm + PassVelCm * static_cast<float>(Dt), -PassCm, PassCm);
+
+		double BestDraft = 0.0;
+		SpeedCap = NoCap;
+		const float ActualLaneCm = PlayerLaneCm + PassOffsetCm;
+		for (const FPacerRider& R : Riders)
+		{
+			const double AheadM = SignedDeltaM(R.DistanceCm, PlayerDistCm, TrackLenCm, bClosed);
+			const float LatCm = std::abs(R.LaneCm - ActualLaneCm);
+			if (AheadM > 0.8 && AheadM < 8.5 && LatCm < 95.f)
+			{
+				const double Prox = 1.0 - (AheadM - 0.8) / 7.7;
+				const double Align = 1.0 - static_cast<double>(LatCm) / 95.0;
+				BestDraft = std::max(BestDraft, 0.28 * Prox * (0.5 + 0.5 * Align));
+			}
+			// Behind a wheel: close up no further than the gap. A pacer all but stopped holds nobody.
+			if (AheadM > 0.0 && AheadM < ReachM && LatCm < InLineCm && R.Speed > 2.0)
+			{
+				const double Gap = bPassing ? PassGapM : HoldGapM;
+				SpeedCap = std::min(SpeedCap, std::max(R.Speed + 0.5 * (AheadM - Gap), 0.0));
+			}
+			// Eased off while pulled out and not yet past: drift back to where there is room to tuck in.
+			if (bPassing && Effort < TuckEffort && AheadM > 0.0 && AheadM < PassGapM && R.Speed > 2.0 &&
+			    std::abs(R.LaneCm - PlayerLaneCm) < InLineCm)
+			{
+				SpeedCap = std::min(SpeedCap, R.Speed - 0.5);
+			}
+		}
+		// Out on the passing line there is no shelter from anyone.
+		BestDraft *= 1.0 - std::abs(static_cast<double>(PassOffsetCm)) / PassCm;
+		const float DraftAlpha = static_cast<float>(1.0 - std::exp(-Dt * 3.0));
+		DraftFactor += (static_cast<float>(BestDraft) - DraftFactor) * DraftAlpha;
+	}
+
 	FPacerConfig Cfg;
 	std::vector<FPacerRider> Riders;
 	double GapM = 0.0;
 	float DraftFactor = 0.f;
 	float PassOffsetCm = 0.f;
 	float PassVelCm = 0.f;
+	bool bPassing = false;
+	double EffortW = 0.0;
+	double SinceChangeS = StateHoldS;
+	double SpeedCap = NoCap;
 	double Clock = 0.0;
 	bool bLeadInEnabled = false;
 };

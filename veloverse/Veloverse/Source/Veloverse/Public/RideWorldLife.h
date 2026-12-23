@@ -17,6 +17,8 @@ struct FRideCyclistVisual
 	TObjectPtr<UStaticMeshComponent> Bike;
 	TArray<TObjectPtr<UStaticMeshComponent>> Parts;
 	TObjectPtr<USkeletalMeshComponent> Rider;
+	float CrankSeen = 0.f;   // -RidePacerLog: the drawn crank's last angle, radians
+	double CrankTurned = 0.0; // and all it has turned since the last line
 
 	void Roll(double DistanceCm, float PedalPhase, float Effort);
 	void Destroy();

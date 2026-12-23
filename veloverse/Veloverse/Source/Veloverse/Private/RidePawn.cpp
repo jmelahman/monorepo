@@ -1107,6 +1107,7 @@ void ARidePawn::Tick(float Dt)
 	}
 	Place();
 	PlacePacer();
+	LogPacer(Dt);
 	PlacePrGhost(Dt);
 	PlaceRain(Dt);
 	Automate(Dt);
@@ -2417,7 +2418,7 @@ void ARidePawn::Ride(float Dt)
 			const float RoadLane = -Track->KeepLeft;
 			const float TrailLane = FMath::Sign(RoadLane) * FMath::Min(FMath::Abs(RoadLane), 65.f);
 			const float PlayerLane = FMath::Lerp(RoadLane, TrailLane, TrailLaneBlend) * (1.f - DirtCenterBlend);
-			Pacer.Step(H, Track->Length(), Track->bClosed, Distance, PlayerLane, Speed,
+			Pacer.Step(H, Track->Length(), Track->bClosed, Distance, PlayerLane, Reading.Watts,
 			           [this](double Cm) { return Track->Grade(Track->Wrap(static_cast<float>(Cm))); },
 			           Profile.Difficulty / 100.0);
 		}
@@ -2431,6 +2432,10 @@ void ARidePawn::Ride(float Dt)
 		{
 			// 10-second RoboPacer roll-in assist: help match the Lead Pacer's speed once pedalling.
 			Speed = FMath::Max(Speed, static_cast<float>(Pacer.LeaderSpeedMs()));
+		}
+		if (bPacerOn)
+		{
+			Speed = static_cast<float>(Pacer.PlayerSpeedLimit(Speed, H));
 		}
 		Distance += static_cast<double>(Speed) * 100.0 * H;
 	}
@@ -2737,17 +2742,15 @@ void ARidePawn::ResetMotion()
 // the tyres sank into the surface in close shots (5 Dec, the user: "the wheels are in the ground").
 // Trace the road mesh (or bare landscape) under both contact patches and lift the bike out of
 // whichever sinks deeper. Lifts only, at most 15 cm, eased so a seam never makes it hop.
-float ARidePawn::GroundTyres(const FVector& BikeAt, float FrameYaw, float TipDeg, float Dt)
+namespace
 {
-	UWorld* W = GetWorld();
-	if (!W)
-	{
-		return GroundLiftSm;
-	}
-	const FRotator Frame(TipDeg, FrameYaw, 0.f);
+// How far a bike at BikeAt must rise for neither tyre to be under the road, bridge or ground
+// below it; unset when the traces find none of them.
+TOptional<float> TyreLift(const UWorld* W, const AActor* Ignore, const FVector& BikeAt, const FRotator& Frame)
+{
 	// Trace complex triangles so curved/sloped road and bridge meshes return their exact surface Z
 	// instead of their coarse simple bounding hull.
-	FCollisionQueryParams Params(SCENE_QUERY_STAT(TyreGround), true, this);
+	FCollisionQueryParams Params(SCENE_QUERY_STAT(TyreGround), true, Ignore);
 	bool bHit = false;
 	float Lift = -1e6f;
 	for (const float X : {RearContactX, FrontContactX})
@@ -2775,7 +2778,18 @@ float ARidePawn::GroundTyres(const FVector& BikeAt, float FrameYaw, float TipDeg
 			Lift = FMath::Max(Lift, static_cast<float>(Hit.ImpactPoint.Z - Contact.Z) + 0.5f);
 		}
 	}
-	const float Target = bHit ? FMath::Clamp(Lift, -15.f, 25.f) : 0.f;
+	return bHit ? TOptional<float>(FMath::Clamp(Lift, -15.f, 25.f)) : TOptional<float>();
+}
+} // namespace
+
+float ARidePawn::GroundTyres(const FVector& BikeAt, float FrameYaw, float TipDeg, float Dt)
+{
+	UWorld* W = GetWorld();
+	if (!W)
+	{
+		return GroundLiftSm;
+	}
+	const float Target = TyreLift(W, this, BikeAt, FRotator(TipDeg, FrameYaw, 0.f)).Get(0.f);
 	GroundLiftSm = Dt > 0.f ? FMath::Lerp(GroundLiftSm, Target, 1.f - FMath::Exp(-Dt / 0.1f)) : Target;
 	return GroundLiftSm;
 }
@@ -4490,17 +4504,21 @@ void ARidePawn::SetupPacer(bool bWithLeadIn)
 		V.Destroy();
 	}
 	PacerVisuals.Reset();
-	if (!Track || Profile.PacerMode <= 0 || Automated() || (Workout.Active() && !Workout.Done()))
+	// -RidePacer=MODE puts pacers on an automated ride too, for stills and clips of them.
+	int32 Mode = Automated() ? 0 : Profile.PacerMode;
+	FParse::Value(FCommandLine::Get(), TEXT("RidePacer="), Mode);
+	if (!Track || Mode <= 0 || (Workout.Active() && !Workout.Done()))
 	{
 		Pacer.Reset();
 		return;
 	}
 	Veloverse::FPacerConfig Cfg;
-	Cfg.Mode = Profile.PacerMode;
+	Cfg.Mode = Mode;
 	Cfg.TargetWkg = Profile.PacerWkg;
 	Cfg.bDynamic = Profile.bPacerDynamic;
 	const double StartGrade = Track->Grade(Track->Wrap(static_cast<float>(Distance)));
-	Pacer.Init(Cfg, Distance, Track->Length(), Track->bClosed, StartGrade, bWithLeadIn, Profile.Difficulty / 100.0);
+	Pacer.Init(Cfg, Distance, Track->Length(), Track->bClosed, StartGrade, bWithLeadIn, Profile.Difficulty / 100.0,
+	           -Track->KeepLeft);
 
 	const std::vector<Veloverse::FPacerRider>& All = Pacer.All();
 	PacerVisuals.Reserve(static_cast<int32>(All.size()));
@@ -4538,23 +4556,63 @@ void ARidePawn::PlacePacer()
 			{
 				continue;
 			}
-			const float S = Track->Wrap(static_cast<float>(R.DistanceCm));
-			const float S1 = Track->bClosed ? S : FMath::Min(S, FMath::Max(Track->Length() - 250.f, 0.f));
-			const float S2 = Track->Wrap(S1 + 250.f);
-			const FVector Pos = Track->Point(S, R.LaneCm, 0.f);
-			const FVector P1 = Track->Point(S1, R.LaneCm, 0.f);
-			const FVector Next = Track->Point(S2, R.LaneCm, 0.f);
-			const FVector Dir = Next - P1;
-			const float Yaw = FMath::RadiansToDegrees(FMath::Atan2(Dir.Y, Dir.X));
-			const float Horiz = FMath::Max(static_cast<float>(Dir.Size2D()), 1.f);
-			const float Pitch = FMath::RadiansToDegrees(FMath::Atan2(Dir.Z, Horiz));
-			V.Bike->SetWorldLocationAndRotation(Pos, FRotator(Pitch, Yaw, 0.f));
+			// Stood on its two contact patches, then held on the road mesh as the player's bike is.
+			const float SRear = Track->Wrap(static_cast<float>(R.DistanceCm) + RearContactX);
+			const float SFront = Track->Wrap(static_cast<float>(R.DistanceCm) + FrontContactX);
+			const FVector Rear = Track->Point(SRear, R.LaneCm, 0.f);
+			const FVector Dir = Track->Point(SFront, R.LaneCm, 0.f) - Rear;
+			const FRotator Frame = Dir.Rotation();
+			FVector Pos = Rear - Frame.RotateVector(FVector(RearContactX, 0.f, 0.f));
+			Pos.Z -= 2.f; // the road mesh's top, under the centreline
+			Pos.Z += TyreLift(GetWorld(), this, Pos, Frame).Get(0.f);
+			V.Bike->SetWorldLocationAndRotation(Pos, Frame);
 
 			const float Effort = FMath::GetMappedRangeValueClamped(FVector2f(1.5f, 4.5f), FVector2f(0.f, 2.f),
 			                                                       static_cast<float>(R.Watts / 75.0));
-			V.Roll(R.DistanceCm, R.PedalPhase, Effort);
+			V.Roll(R.DistanceCm, R.CrankTurns * RiderLoop, Effort);
 		}
 	}
+}
+
+// -RidePacerLog: once a second, the lead pacer's crank speed and how far its tyres are off the
+// road, both read back from the parts as drawn.
+void ARidePawn::LogPacer(float Dt)
+{
+	static const bool bLog = FParse::Param(FCommandLine::Get(), TEXT("RidePacerLog"));
+	if (!bLog || Dt <= 0.f || bPaused || !PacerActive() || PacerVisuals.IsEmpty() || PacerVisuals[0].Parts.Num() != PartCount)
+	{
+		return;
+	}
+	FRideCyclistVisual& V = PacerVisuals[0];
+	const FVector Arm = V.Parts[BikeCranks]->GetRelativeRotation().Quaternion().GetForwardVector();
+	const float Angle = static_cast<float>(FMath::Atan2(-Arm.Z, Arm.X));
+	V.CrankTurned += FMath::FindDeltaAngleRadians(V.CrankSeen, Angle) / (2.f * PI);
+	V.CrankSeen = Angle;
+	PacerLogS += Dt;
+	if (PacerLogS < 1.f)
+	{
+		return;
+	}
+	float Off[2] = {0.f, 0.f};
+	const FVector Hubs[2] = {RearHub, FrontHub};
+	const int32 Wheels[2] = {BikeWheelRear, BikeWheelFront};
+	FCollisionQueryParams Params(SCENE_QUERY_STAT(PacerTyre), true, this);
+	for (int32 I = 0; I < 2; ++I)
+	{
+		const FVector Hub = V.Parts[Wheels[I]]->GetComponentTransform().TransformPosition(Hubs[I]);
+		const FVector Down = -V.Bike->GetUpVector();
+		FHitResult Hit;
+		if (GetWorld()->LineTraceSingleByChannel(Hit, Hub, Hub + Down * 100.f, ECC_Visibility, Params))
+		{
+			Off[I] = Hit.Distance - WheelRadius;
+		}
+	}
+	const Veloverse::FPacerRider& R = Pacer.All()[0];
+	UE_LOG(LogTemp, Display, TEXT("RIDE pacerlog: at %.0f m, grade %.1f%%, %.1f rpm drawn, tyres off road rear %.1f front %.1f cm, gap %.1f m, pass %.0f cm, me %.1f m/s"),
+	       R.DistanceCm / 100.0, 100.f * Track->Grade(Track->Wrap(static_cast<float>(R.DistanceCm))),
+	       60.0 * V.CrankTurned / PacerLogS, Off[0], Off[1], Pacer.LeaderGapM(), Pacer.PlayerPassOffsetCm(), Speed);
+	V.CrankTurned = 0.0;
+	PacerLogS = 0.f;
 }
 
 void ARidePawn::SetupPrGhost()
@@ -4689,7 +4747,7 @@ void ARidePawn::PlacePrGhost(float Dt)
 	{
 		if (!bPaused && Dt > 0.f)
 		{
-			GhostPedalPhase += Dt;
+			GhostPedalPhase += Dt * RiderLoop * 80.f / 60.f; // 80 rpm: a ghost keeps no cadence
 		}
 		const float Effort = FMath::GetMappedRangeValueClamped(FVector2f(1.5f, 4.5f), FVector2f(0.f, 2.f),
 		                                                       static_cast<float>(Seg->GhostWatts / 75.0));

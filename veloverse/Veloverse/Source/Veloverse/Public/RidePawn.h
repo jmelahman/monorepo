@@ -130,10 +130,12 @@ public:
 	UPROPERTY(Transient) TObjectPtr<USkeletalMeshComponent> RiderArms;
 	// RoboPacer & pack companions: each has a bike + animated rider riding along Track.
 	Veloverse::FPacerGroup Pacer;
+	float PacerLogS = 0.f;
 	TArray<FRideCyclistVisual> PacerVisuals;
 	FRideCyclistVisual PrGhostVisual;
 	float GhostPedalPhase = 0.f;
 	void SetupPacer(bool bWithLeadIn = true);
+	void LogPacer(float Dt);
 	void PlacePacer();
 	void SetupPrGhost();
 	void PlacePrGhost(float Dt);
