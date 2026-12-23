@@ -8,6 +8,7 @@
 #include "Serialization/JsonSerializer.h"
 #include "Serialization/JsonWriter.h"
 #include "ProceduralMeshComponent.h"
+#include "ChaseCam.h"
 #include "RideAudio.h"
 #include "RideWorldLife.h"
 #include "GameFramework/GameUserSettings.h"
@@ -95,7 +96,6 @@ constexpr float GradeSpan = 800.f; // cm over which the camera's pitch follows t
 // The eyes moved 22.8 cm up the bike to the rider's (40.8 cm ahead of the bottom bracket, from 18),
 // so the camera stays put over the bike with the aim 22.8 cm further along the same line.
 constexpr float ChaseBack = 532.8f;
-constexpr float ChasePullMax = 160.f; // cm the camera drops back at speed, at Motion Medium
 constexpr float ChaseAim = 162.f;
 constexpr float ChaseTilt = -2.f;
 constexpr float ChaseGrade = 0.35f; // the share of the road's pitch the camera follows (was 0.5)
@@ -2752,6 +2752,9 @@ void ARidePawn::ResetMotion()
 	PostureZ = 0.f;
 	FovBoost = 0.f;
 	ChasePull = 0.f;
+	ChaseDip = 0.f;
+	ChaseLift = 0.f;
+	ChaseClear = 0.f;
 }
 
 // The ride line's height misses the rendered road's crown, camber and bridge decks by a few cm, so
@@ -2760,6 +2763,20 @@ void ARidePawn::ResetMotion()
 // whichever sinks deeper. Lifts only, at most 15 cm, eased so a seam never makes it hop.
 namespace
 {
+// Whether a trace hit what a bike rides on or beside: the bare landscape, a road or a bridge.
+bool IsGround(const UPrimitiveComponent* Comp)
+{
+	if (const UStaticMeshComponent* SMC = Cast<UStaticMeshComponent>(Comp))
+	{
+		const UStaticMesh* SM = SMC->GetStaticMesh();
+		const FString Name = SM ? SM->GetName() : FString();
+		return Name.Contains(TEXT("road"), ESearchCase::IgnoreCase) ||
+		       Name.Contains(TEXT("junction"), ESearchCase::IgnoreCase) ||
+		       Name.Contains(TEXT("bridge"), ESearchCase::IgnoreCase);
+	}
+	return Comp && Comp->GetClass()->GetName().Contains(TEXT("Landscape"));
+}
+
 // How far a bike at BikeAt must rise for neither tyre to be under the road, bridge or ground
 // below it; unset when the traces find none of them.
 TOptional<float> TyreLift(const UWorld* W, const AActor* Ignore, const FVector& BikeAt, const FRotator& Frame)
@@ -2778,17 +2795,7 @@ TOptional<float> TyreLift(const UWorld* W, const AActor* Ignore, const FVector& 
 		{
 			continue;
 		}
-		const UPrimitiveComponent* Comp = Hit.GetComponent();
-		bool bGround = Comp && Comp->GetClass()->GetName().Contains(TEXT("Landscape"));
-		if (const UStaticMeshComponent* SMC = Cast<UStaticMeshComponent>(Comp))
-		{
-			const UStaticMesh* SM = SMC->GetStaticMesh();
-			const FString Name = SM ? SM->GetName() : FString();
-			bGround = Name.Contains(TEXT("road"), ESearchCase::IgnoreCase) ||
-			          Name.Contains(TEXT("junction"), ESearchCase::IgnoreCase) ||
-			          Name.Contains(TEXT("bridge"), ESearchCase::IgnoreCase);
-		}
-		if (bGround)
+		if (IsGround(Hit.GetComponent()))
 		{
 			bHit = true;
 			Lift = FMath::Max(Lift, static_cast<float>(Hit.ImpactPoint.Z - Contact.Z) + 0.5f);
@@ -3364,18 +3371,28 @@ void ARidePawn::Place()
 		// Speed sense, tau = 0.8 s, scaled by the Motion setting (the user, 1 Dec: "combine it with
 		// the motion option"): 0 at <=4 m/s (14 km/h) to 1 at >=16 m/s (58 km/h); none at Off,
 		// half at Low, 1.5x at High. Over the bars the view widens, +10 deg at Medium (8 before the
-		// user's "increase the longitudinal pan/FOV ... a little", 1 Dec; 6.5 from 7 m/s before that). Behind, the camera mostly drops back,
-		// ChasePullMax cm, as a chase camera that can't quite keep up, with a third of the widening
-		// (the user: "it may not even be FOV but just longitudinal distance").
+		// user's "increase the longitudinal pan/FOV ... a little", 1 Dec; 6.5 from 7 m/s before that).
+		// Behind, the camera mostly drops back, as one that can't quite keep up, and widens less
+		// (the user: "it may not even be FOV but just longitudinal distance"), and on a descent it
+		// rises and looks down the hill, never more than in full (ChaseCam.h).
 		static constexpr float FovScale[4] = {0.f, 0.5f, 1.f, 1.5f};
+		const float MotionShare = bMoves ? FovScale[Profile.MotionLevel()] : 0.f;
 		const float SpeedSense = bMoves
 		    ? FMath::GetMappedRangeValueClamped(FVector2f(4.f, 16.f), FVector2f(0.f, 1.f), Speed)
 		        * FovScale[Profile.MotionLevel()]
 		    : 0.f;
+		const bool bBehind = Seen == ERideView::Chase;
+		const Veloverse::Chase::FSpeed BySpeed = Veloverse::Chase::WithSpeed(Speed);
+		const float SpeedPull = static_cast<float>(BySpeed.Pull) * MotionShare;
+		const float DownShare = FMath::Min(MotionShare, 1.f);
+		const Veloverse::Chase::FDescent Down = Veloverse::Chase::OnDescent(
+		    -FMath::RadiansToDegrees(FMath::Atan(Grade)), Speed, ChaseBack + SpeedPull);
 		const float FovWant = Seen == ERideView::Cockpit ? 10.f * SpeedSense
-		    : Seen == ERideView::Chase ? 3.5f * SpeedSense : 0.f;
-		const float PullWant = Seen == ERideView::Chase ? ChasePullMax * SpeedSense : 0.f;
-		ChasePull = FMath::Lerp(ChasePull, PullWant, 1.f - FMath::Exp(-Dt / 0.8f));
+		    : Seen == ERideView::Chase ? static_cast<float>(BySpeed.Widen) * MotionShare : 0.f;
+		const float ViewEase = 1.f - FMath::Exp(-Dt / 0.8f);
+		ChasePull = FMath::Lerp(ChasePull, bBehind ? SpeedPull + static_cast<float>(Down.Pull) * DownShare : 0.f, ViewEase);
+		ChaseDip = FMath::Lerp(ChaseDip, bBehind ? static_cast<float>(Down.Tilt) * DownShare : 0.f, ViewEase);
+		ChaseLift = FMath::Lerp(ChaseLift, bBehind ? static_cast<float>(Down.Lift) * DownShare : 0.f, ViewEase);
 		FovBoost = Seen == ERideView::Steady ? 0.f : FMath::Lerp(FovBoost, FovWant, 1.f - FMath::Exp(-Dt / 0.8f));
 	}
 	else
@@ -3588,10 +3605,23 @@ void ARidePawn::Place()
 	// while the chase camera uses spring-damped yaw lag (tau = 0.25s), smooth Aim without vertical
 	// road judder, subtle lateral Lean offset, and longitudinal surge lag.
 	const float ChaseBaseYaw = bFreeLook ? Head.Yaw : ChaseYaw;
-	const FRotator ChaseLook(Head.Pitch * ChaseGrade + LookPitch + ChaseTilt, ChaseBaseYaw + LookYaw, 0.f);
-	const FVector Aim = RoadPos + FVector(0.f, 0.f, ChaseAim) +
+	const FRotator ChaseLook(Head.Pitch * ChaseGrade + LookPitch + ChaseTilt - ChaseDip, ChaseBaseYaw + LookYaw, 0.f);
+	const FVector Aim = RoadPos + FVector(0.f, 0.f, ChaseAim + ChaseLift) +
 	                    RightRoad * (bFreeLook ? 0.f : FMath::Clamp(BikeLean * 1.5f, -25.f, 25.f));
-	const FVector Back = Aim - ChaseLook.Vector() * (ChaseBack + ChasePull) + ForwardRoad * (bFreeLook ? 0.f : ChaseSurgeOffset);
+	FVector Back = Aim - ChaseLook.Vector() * (ChaseBack + ChasePull) + ForwardRoad * (bFreeLook ? 0.f : ChaseSurgeOffset);
+	// Off a bank or a hump behind the bike: eased up to a clear height, and never lower than the least.
+	float GroundOver = -1e6f; // the ground over the camera; far below when there is none near
+	FHitResult Under;
+	FCollisionQueryParams UnderParams(SCENE_QUERY_STAT(ChaseGround), true, this);
+	if (GetWorld()->LineTraceSingleByChannel(Under, Back + FVector(0.f, 0.f, 120.f), Back - FVector(0.f, 0.f, 150.f),
+	                                         ECC_Visibility, UnderParams) &&
+	    IsGround(Under.GetComponent()))
+	{
+		GroundOver = static_cast<float>(Under.ImpactPoint.Z - Back.Z);
+	}
+	const float ClearWant = FMath::Max(GroundOver + static_cast<float>(Veloverse::Chase::Clear), 0.f);
+	ChaseClear = Dt > 0.f ? FMath::Lerp(ChaseClear, ClearWant, 1.f - FMath::Exp(-Dt / 0.25f)) : ClearWant;
+	Back.Z += FMath::Max3(ChaseClear, GroundOver + static_cast<float>(Veloverse::Chase::ClearLeast), 0.f);
 	SetActorLocationAndRotation(Back, ChaseLook);
 	// GroundTyres() already places BikeAt.Z flush (+0.5 cm) on the complex road/bridge triangle.
 	Bike->SetWorldLocationAndRotation(BikeAt, FRotator(Tip + BikeJudder, FrameYaw, BikeRoll));

@@ -471,7 +471,10 @@ private:
 	float PostureZ = 0.f;
 	float BaseFov = 0.f;
 	float FovBoost = 0.f;
-	float ChasePull = 0.f; // cm the chase camera has dropped back with speed, eased
+	float ChasePull = 0.f; // cm the chase camera has dropped back with speed or down a hill, eased
+	float ChaseDip = 0.f; // degrees it looks further down on a descent, eased
+	float ChaseLift = 0.f; // cm it rises on a descent, eased
+	float ChaseClear = 0.f; // cm it rises off the ground under it, eased
 	float ChaseYaw = 0.f;
 	float RainTilt = 0.f; // degrees the rain slants from ahead, eased
 	float Motion = 0.f; // 0 steady to 1 moving, eased, so changing view doesn't jump the line
