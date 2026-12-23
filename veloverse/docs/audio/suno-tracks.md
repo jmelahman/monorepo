@@ -42,14 +42,16 @@ more neutral and less distracting".
 - Negative style: `bongos, Latin, congas, synthesizer, synth pads, electronic, EDM, chillhop, lo-fi beats, drum machine, arpeggiator, vocals`
 - Take 1 (`menu_alt_take1.wav`): `6e657174-3de3-4dc6-a193-0ec9d3ad13d6`, 2:55
 - Not chosen: `030a943a-acc6-432a-ae1d-3912c11c3389` (2:48)
-- Loop points (prepared as `menu_alt.wav`): 0.039 s to 137.3245 s, a 137.285 s loop, ending
-  in the climax before the second phrase break so that the opening's first beat lands on the
-  strong beat at 137.87 s that ends the climax (the user's choice by ear), with the script's
-  1.5 s equal-power crossfade folding what follows the loop end into the opening.
-  `scripts/prepare_audio.py` measures the seam when it builds the loop: first/last 50 ms RMS
-  0.1602/0.1702 (-0.53 dB) and waveform jump 0.0108 at the join, against normal adjacent-sample
-  step RMS 0.0116 (p99.9 0.1138).
-- Loudness: -15.2 LUFS integrated, the same as `menu_main.wav` was.
+- Loop points (prepared as `menu_alt.wav`): 0.039 s to 119.509 s, a 119.469 s loop. The beat
+  stops at 117.6 s and the last notes ring out; the opening comes back on the next bar line while
+  they are still fading (the user's choice by ear).
+- Fade: cos^2 from full level at 118.0 s to silence at 120.9 s. The part after the loop end
+  (119.509 s to 120.9 s) is added on top of the loop's first 1.39 s. The opening keeps its full
+  level: no fade-in and no crossfade.
+- Seam as built, measured by `scripts/prepare_audio.py`: first/last 50 ms RMS 0.0335/0.0368
+  (-0.81 dB) and waveform jump 0.0027 at the join, against normal adjacent-sample step RMS 0.0110
+  (p99.9 0.1078).
+- Loudness: -15.2 LUFS integrated (true peak -2.1 dBFS), the same as `menu_main.wav` was.
 
 ### ride_complete — chosen take 1
 

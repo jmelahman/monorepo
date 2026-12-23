@@ -26,15 +26,16 @@ SUNO_DIRS = (
 )
 TARGET_SR = 44100
 
-# menu_alt_take1, the start screen's loop: from the opening to the climax before the second phrase
-# break, so that the opening's first beat lands on the strong beat at 137.87 s that ends the
-# climax (chosen by the user by ear). The 1.5 s equal-power crossfade folds what follows the loop
-# end into the opening. The target RMS gives the loudness menu_main played at (-15.2 LUFS).
-# The earlier menu_main loop's points are in docs/audio/suno-tracks.md.
+# menu_alt_take1, the start screen's loop: from the opening to the bar line after the beat stops
+# at 117.6 s, while the last notes are still ringing (chosen by the user by ear). The fade runs on
+# past the loop end, and that part is added on top of the opening, which keeps its full level: no
+# fade-in and no crossfade. The earlier menu_main loop's points are in docs/audio/suno-tracks.md.
 MENU_LOOP_START_SEC = 0.03939
-MENU_LOOP_END_SEC = 137.3245
-MENU_LOOP_XFADE_SEC = 1.5
+MENU_LOOP_END_SEC = 119.50889
+MENU_LOOP_FADE_START_SEC = 118.0
+MENU_LOOP_FADE_END_SEC = 120.9
 MENU_LOOP_DUR_SEC = MENU_LOOP_END_SEC - MENU_LOOP_START_SEC
+# The loudness menu_main played at.
 MENU_LOOP_TARGET_RMS = 0.14
 
 SUNO_CREDITS = [
@@ -123,6 +124,43 @@ def make_seamless_loop(
     return body
 
 
+def make_fade_loop(
+    x: np.ndarray,
+    start_sec: float,
+    end_sec: float,
+    fade_start_sec: float,
+    fade_end_sec: float,
+    hp_hz: float | None = 35.0,
+    target_rms: float = 0.14,
+) -> np.ndarray:
+    """A loop whose ending fades out (cos^2) and rings on over the start of the next pass.
+
+    Times are in seconds of x. What is left of the fade after end_sec is added to the loop's start.
+    """
+    if hp_hz:
+        # The whole take, so that the filter settles outside the loop.
+        sos = signal.butter(2, hp_hz, btype="highpass", fs=TARGET_SR, output="sos")
+        x = signal.sosfiltfilt(sos, x, axis=0)
+    n_out = int((end_sec - start_sec) * TARGET_SR)
+    n_all = int((fade_end_sec - start_sec) * TARGET_SR) + 1
+    start = int(start_sec * TARGET_SR)
+    seg = x[start : start + n_all].copy()
+    t = start_sec + np.arange(len(seg)) / TARGET_SR
+    fade = np.clip((t - fade_start_sec) / (fade_end_sec - fade_start_sec), 0.0, 1.0)
+    seg *= (np.cos(0.5 * np.pi * fade) ** 2)[:, None]
+    body = seg[:n_out].copy()
+    tail = seg[n_out:]
+    body[: len(tail)] += tail
+
+    rms = float(np.sqrt(np.mean(body * body) + 1e-12))
+    if rms > 1e-6:
+        body *= target_rms / rms
+    peak = float(np.max(np.abs(body)))
+    if peak > 0.92:
+        body *= 0.92 / peak
+    return body
+
+
 def write_wav(name: str, audio: np.ndarray) -> None:
     os.makedirs(OUT, exist_ok=True)
     pcm = np.clip(audio * 32767.0, -32768.0, 32767.0).astype(np.int16)
@@ -173,21 +211,27 @@ def write_suno_cues() -> None:
         write_wav(out_name, x)
 
 
-def write_suno_tracks() -> None:
+def write_menu_loop() -> None:
     raw = load_wav_f32(suno_path("menu_alt_take1.wav"))
-    loop = make_seamless_loop(
+    loop = make_fade_loop(
         raw,
-        MENU_LOOP_DUR_SEC,
-        start_sec=MENU_LOOP_START_SEC,
-        xfade_sec=MENU_LOOP_XFADE_SEC,
+        MENU_LOOP_START_SEC,
+        MENU_LOOP_END_SEC,
+        MENU_LOOP_FADE_START_SEC,
+        MENU_LOOP_FADE_END_SEC,
         target_rms=MENU_LOOP_TARGET_RMS,
     )
     print(
         f"menu_alt loop points: {MENU_LOOP_START_SEC:.3f} s .. {MENU_LOOP_END_SEC:.3f} s "
-        f"({MENU_LOOP_DUR_SEC:.3f} s), {MENU_LOOP_XFADE_SEC:.1f} s equal-power crossfade"
+        f"({MENU_LOOP_DUR_SEC:.3f} s), fade {MENU_LOOP_FADE_START_SEC:.1f} s .. "
+        f"{MENU_LOOP_FADE_END_SEC:.1f} s, its end over the opening"
     )
     measure_loop_seam(loop, "menu_alt.wav")
     write_wav("menu_alt.wav", loop)
+
+
+def write_suno_tracks() -> None:
+    write_menu_loop()
     write_suno_cues()
 
 
