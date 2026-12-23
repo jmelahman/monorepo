@@ -442,6 +442,19 @@ edges.
 - **WPO disable distance:** none of our instanced meshes set one, so every tree's wind ran in
   Nanite's programmable raster and invalidated shadow pages out to the horizon. Trees now stop at
   150 m (`-RideTreeSway=`). Not plants or props: their WPO folds them off the road.
+- **Still plants and props cache their shadows** (22 Dec): the virtual shadow maps take any WPO for
+  wind and redrew every fern, rock and log each frame, though theirs only folds them off the road.
+  `StillGrassShadows` (RideGameMode.cpp) marks the grass types whose materials are all
+  `M_MS_Plant` or `M_MS_Prop` as `Rigid`. Greenwood at 18.5 km on High, 4 pairs: ShadowDepths
+  7.0 -> 5.0 ms (spread 0.2), GPU -2.2 ms (spread 1.4). A material that gains wind must stop using
+  those masters or leave `KeepsStill`, or its shadow will stand still. `-RideStillShadows=0` is
+  the A side. Trees still redraw theirs; the placed scatter (HISM) isn't covered.
+- **`r.Shadow.Virtual.Cache.MaxMaterialPositionInvalidationRange` isn't in our 5.8 engine**: the
+  presets set it from 7 to 22 Dec and it did nothing. Grep the engine source for a console
+  variable before adding it; an unknown one in the ini fails silently.
+- **Compare benchmark runs by what had loaded** (22 Dec): Low's Moor "rose" 7 ms because the 5 Dec
+  run rode 25 s before its ground cover arrived. Check `SceneCulling/NumStaticInstances` over the
+  ride before trusting a median.
 - **A hung packaged ride** (`pkg_ride_qa.sh`) leaves `NAME.hang.txt`, gdb's backtrace of every
   thread, before it's killed (gdb installed 5 Dec with apt).
 - **Check for OOM kills before calling it a hang** (5 Dec): `oom_kill` in

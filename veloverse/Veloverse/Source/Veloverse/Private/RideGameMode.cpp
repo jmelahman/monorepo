@@ -3,6 +3,8 @@
 #include "Components/HierarchicalInstancedStaticMeshComponent.h"
 #include "Engine/StaticMesh.h"
 #include "EngineUtils.h"
+#include "LandscapeGrassType.h"
+#include "Materials/Material.h"
 #include "RideHUD.h"
 #include "RidePawn.h"
 #include "RidePlayerController.h"
@@ -14,8 +16,11 @@ ARideGameMode::ARideGameMode()
 	PlayerControllerClass = ARidePlayerController::StaticClass();
 }
 
+static void StillGrassShadows();
+
 void ARideGameMode::StartPlay()
 {
+	StillGrassShadows();
 	ThinScatterWithQuality(GetWorld());
 	LevelAdded = FWorldDelegates::LevelAddedToWorld.AddUObject(this, &ARideGameMode::OnLevelAdded);
 	Super::StartPlay();
@@ -81,6 +86,66 @@ static bool IsTree(const UInstancedStaticMeshComponent* Scatter)
 	return Mesh && Mesh->GetPathName().Contains(TEXT("Trees/"));
 }
 
+// Our scanned plants and props (M_MS_Plant, M_MS_Prop) have no wind: their WPO only folds them off
+// the road, and plants toward their cull distance (oc_climb.py's _road_fold). The shadow maps
+// can't tell that from wind, and redrew every rock, log and fern under the trees each frame.
+// Rigid keeps their shadows cached. -RideStillShadows=0 redraws them, for A/B runs.
+static bool KeepsStill(const UMaterialInterface* Material)
+{
+	const UMaterial* Master = Material ? Material->GetMaterial() : nullptr;
+	const FName Name = Master ? Master->GetFName() : NAME_None;
+	return Name == TEXT("M_MS_Plant") || Name == TEXT("M_MS_Prop");
+}
+
+static bool CachesStillShadows()
+{
+	static const bool bOn = []
+	{
+		int32 On = 1;
+		FParse::Value(FCommandLine::Get(), TEXT("RideStillShadows="), On);
+		return On != 0;
+	}();
+	return bOn;
+}
+
+// The landscape grows its grass types' plants itself, as the ride goes: mark the types, which are
+// loaded with the landscape's material, and each new batch of plants takes it from them.
+static void StillGrassShadows()
+{
+	if (!CachesStillShadows())
+	{
+		return;
+	}
+	int32 Still = 0, Casting = 0, Changed = 0;
+	for (TObjectIterator<ULandscapeGrassType> It; It; ++It)
+	{
+		for (FGrassVariety& Variety : It->GrassVarieties)
+		{
+			if (!Variety.GrassMesh || !Variety.bCastDynamicShadow)
+			{
+				continue;
+			}
+			++Casting;
+			bool bStill = Variety.GrassMesh->GetStaticMaterials().Num() > 0;
+			for (int32 Slot = 0; Slot < Variety.GrassMesh->GetStaticMaterials().Num(); ++Slot)
+			{
+				const UMaterialInterface* Over = Variety.OverrideMaterials.IsValidIndex(Slot) ? Variety.OverrideMaterials[Slot].Get() : nullptr;
+				bStill &= KeepsStill(Over ? Over : Variety.GrassMesh->GetMaterial(Slot));
+			}
+			if (bStill)
+			{
+				++Still;
+				Changed += Variety.ShadowCacheInvalidationBehavior != EShadowCacheInvalidationBehavior::Rigid;
+				Variety.ShadowCacheInvalidationBehavior = EShadowCacheInvalidationBehavior::Rigid;
+			}
+		}
+	}
+	if (Changed > 0)
+	{
+		UE_LOG(LogTemp, Display, TEXT("RIDE still shadows: %d of %d shadow-casting ground cover meshes, %d new"), Still, Casting, Changed);
+	}
+}
+
 struct FScatterCount
 {
 	int32 Thinned = 0, Instances = 0, Trees = 0, Culled = 0;
@@ -137,6 +202,7 @@ void ARideGameMode::OnLevelAdded(ULevel* Level, UWorld* World)
 	{
 		return;
 	}
+	StillGrassShadows();
 	// Streamed cells arrive by the hundred: log the running total now and then, not each cell.
 	static FScatterCount Total;
 	static double LastLog = 0.0;
