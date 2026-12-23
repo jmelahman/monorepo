@@ -211,7 +211,9 @@ type fixTicketInfo struct {
 	landedAt time.Time
 }
 
-func (h *handlers) aggregateFriction(ctx context.Context, resp *InsightsResponse, allBoards []db.Board, files []insightsFileBoard, boardIDs []int64, turns []db.WorkerTurn, since, now time.Time) error {
+// aggregateFriction fills resp.Friction and returns the reports since
+// trendSince, which the KPIs compare.
+func (h *handlers) aggregateFriction(ctx context.Context, resp *InsightsResponse, allBoards []db.Board, files []insightsFileBoard, boardIDs []int64, turns []db.WorkerTurn, trendSince, since, now time.Time) ([]db.FrictionReport, error) {
 	out := InsightsFriction{
 		MinWorkerHours: frictionFixMinWorkerHours,
 		Days:           []InsightsFrictionDay{},
@@ -219,7 +221,7 @@ func (h *handlers) aggregateFriction(ctx context.Context, resp *InsightsResponse
 	}
 	if h.store == nil {
 		resp.Friction = out
-		return nil
+		return nil, nil
 	}
 	recordedSince := latestTurnRecording(resp.Time.RecordedSince)
 	if !recordedSince.IsZero() {
@@ -231,13 +233,14 @@ func (h *handlers) aggregateFriction(ctx context.Context, resp *InsightsResponse
 	if resp.Window.Scope != "server" {
 		reportFilter = boardIDs
 	}
-	windowReports, err := h.store.ListFrictionReportsInWindow(ctx, reportFilter, since, now)
+	reports, err := h.store.ListFrictionReportsInWindow(ctx, reportFilter, trendSince, now)
 	if err != nil {
-		return err
+		return nil, err
 	}
+	windowReports := reportsIn(reports, since, now)
 	linkedReports, err := h.store.ListLinkedFrictionReports(ctx, reportFilter)
 	if err != nil {
-		return err
+		return nil, err
 	}
 
 	// Build daily friction report vs recorded worker-turn hours.
@@ -252,12 +255,12 @@ func (h *handlers) aggregateFriction(ctx context.Context, resp *InsightsResponse
 	}
 	fixes, err := h.buildFrictionFixes(ctx, resp.Window.Scope, files, allBoardIDs, linkedReports, turns, since, now, recordedSince)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	out.Fixes = fixes
 
 	resp.Friction = out
-	return nil
+	return reports, nil
 }
 
 func buildFrictionDays(windowReports []db.FrictionReport, turns []db.WorkerTurn, since, now, recordedSince time.Time) []InsightsFrictionDay {
@@ -419,4 +422,14 @@ func anyReportInWindow(reps []db.FrictionReport, since, now time.Time) bool {
 		}
 	}
 	return false
+}
+
+func reportsIn(reports []db.FrictionReport, since, until time.Time) []db.FrictionReport {
+	var out []db.FrictionReport
+	for _, r := range reports {
+		if inWindow(r.CreatedAt, since, until) {
+			out = append(out, r)
+		}
+	}
+	return out
 }

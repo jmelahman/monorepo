@@ -58,6 +58,7 @@ export default defineConfig({
             { text: 'Mobile', link: '/guide/mobile' },
             { text: 'Desktop app', link: '/guide/desktop' },
             { text: 'Linux reports', link: '/guide/linux-reports' },
+            { text: 'Insights KPIs', link: '/guide/insights-kpis' },
             { text: 'Worker models and Insights', link: '/guide/model-insights' },
             { text: 'API versions', link: '/guide/api-versions' },
           ],

@@ -172,14 +172,13 @@ func ticketModel(attempts []db.Attempt, landedAt time.Time, dispatchHarness stri
 	return m
 }
 
-// aggregateQuality fills resp.Quality from the landed cohort. files are the
-// boards sharing the cohort's repositories, which say whose commit is whose.
-func (h *handlers) aggregateQuality(ctx context.Context, resp *InsightsResponse, files []insightsFileBoard, attempts map[db.TicketKey][]db.Attempt, cohort []efficiencyTicket, now time.Time) error {
+// aggregateQuality fills resp.Quality from the landed cohort and what
+// followUpFixes found for it.
+func (h *handlers) aggregateQuality(ctx context.Context, resp *InsightsResponse, attempts map[db.TicketKey][]db.Attempt, cohort []efficiencyTicket, fixed map[db.TicketKey]followUp, now time.Time) error {
 	since, err := h.store.WorkRecordsSince(ctx)
 	if err != nil {
 		return err
 	}
-	fixed := h.followUpFixes(ctx, files, cohort, now)
 	q := InsightsQuality{Models: []InsightsModelQuality{}}
 	if !since.IsZero() {
 		q.DirectorReviewsSince = &since

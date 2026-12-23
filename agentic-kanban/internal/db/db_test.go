@@ -22,6 +22,7 @@ var expectedTables = []string{
 	"harness_limit_notices",
 	"harness_limits",
 	"hook_configs",
+	"kpi_targets",
 	"port_allocations",
 	"push_subscriptions",
 	"push_vapid",

@@ -251,20 +251,20 @@ func costWeeks(tickets []costedTicket, from, now time.Time) []InsightsCostWeek {
 
 // aggregateCost fills resp.Cost for the report's window and the equal one before
 // it. It adds three queries, however many tickets there are, and prices only the
-// tickets done in either window.
+// tickets done since trendSince, which it returns.
 func (h *handlers) aggregateCost(ctx context.Context, resp *InsightsResponse, files []insightsFileBoard, boardIDs []int64,
-	attempts map[db.TicketKey][]db.Attempt, verdicts map[db.TicketKey][]db.Verdict, sizes map[db.TicketKey]string, hours int, since, now time.Time,
-) error {
+	attempts map[db.TicketKey][]db.Attempt, verdicts map[db.TicketKey][]db.Verdict, sizes map[db.TicketKey]string, hours int, trendSince, since, now time.Time,
+) ([]costedTicket, error) {
 	prevSince := since.Add(-time.Duration(hours) * time.Hour)
 	usage, err := h.store.BoardUsage(ctx, boardIDs)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	var current, previous []costedTicket
+	var current, previous, older []costedTicket
 	for _, fb := range files {
 		for _, t := range fb.tickets {
 			doneAt, ok := lastDone(t)
-			if !ok || !inWindow(doneAt, prevSince, now) {
+			if !ok || !inWindow(doneAt, trendSince, now) {
 				continue
 			}
 			harness := ""
@@ -275,9 +275,12 @@ func (h *handlers) aggregateCost(ctx context.Context, resp *InsightsResponse, fi
 			}
 			key := db.TicketKey{BoardID: fb.id, Slug: t.Slug}
 			c := costTicket(attempts[key], verdicts[key], usage[key], doneAt, harness, sizes[key])
-			if doneAt.Before(since) {
+			switch {
+			case doneAt.Before(prevSince):
+				older = append(older, c)
+			case doneAt.Before(since):
 				previous = append(previous, c)
-			} else {
+			default:
 				current = append(current, c)
 			}
 		}
@@ -293,11 +296,11 @@ func (h *handlers) aggregateCost(ctx context.Context, resp *InsightsResponse, fi
 
 	agents, err := h.store.AgentUsage(ctx, boardIDs, prevSince, now)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	recorded, err := h.store.UsageSince(ctx)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	var before UsageTotals
 	for _, u := range agents {
@@ -315,5 +318,5 @@ func (h *handlers) aggregateCost(ctx context.Context, resp *InsightsResponse, fi
 			resp.Cost.Agents.Previous = &before
 		}
 	}
-	return nil
+	return slices.Concat(older, previous, current), nil
 }

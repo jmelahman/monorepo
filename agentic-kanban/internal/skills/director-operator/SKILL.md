@@ -49,6 +49,13 @@ continual progress without waiting to be asked.
   gone unused for more than 10 minutes by default. Check for a blocked
   handoff, then start the top queued ticket on a harness with room. Neither
   notice overrides the caps or authorizes starting untriaged work.
+- **Read the Insights KPIs weekly.** Once a week, run
+  `kanban insights --hours 168 --json` and read `.kpis`: the headline and the
+  five cards. For each card whose `verdict` is `worse`, tell the user which
+  number got worse, by how much, and its likely cause from the rest of the
+  report (`.time`, `.cost`, `.quality`, `.friction`). Report `too_early` as
+  that, never as better or worse. The targets are the user's: you can't change
+  them, but you can say when one is missed.
 - **Review and land finished work.** When a worker finishes, run
   `kanban ticket review <slug> --board $KANBAN_BOARD_ID` (or inspect its session
   log and diff). It prints the branch, commits, diffstat, rebase status, active

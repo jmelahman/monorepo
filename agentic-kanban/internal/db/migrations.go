@@ -60,6 +60,10 @@ var migrations = []migration{
 		return err
 	}},
 	{name: "add token usage", apply: addTokenUsage},
+	{name: "add kpi targets", apply: func(tx *sql.Tx) error {
+		_, err := tx.Exec("CREATE TABLE IF NOT EXISTS kpi_targets (kpi TEXT PRIMARY KEY, target REAL NOT NULL)")
+		return err
+	}},
 }
 
 // addFrictionReportFixLink lets a friction report link to the ticket meant to

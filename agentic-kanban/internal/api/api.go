@@ -201,6 +201,8 @@ func NewMux(d Deps) http.Handler {
 	mux.HandleFunc("GET /api/worker-limits", h.workerLimits)
 	mux.HandleFunc("PATCH /api/worker-limits", h.setWorkerLimits)
 	mux.HandleFunc("GET /api/insights", h.insights)
+	mux.HandleFunc("GET /api/insights/targets", h.kpiTargets)
+	mux.HandleFunc("PATCH /api/insights/targets", h.setKPITargets)
 	mux.HandleFunc("GET /api/friction", h.listFriction)
 	mux.HandleFunc("POST /api/friction", h.addFriction)
 	mux.HandleFunc("POST /api/friction/link", h.linkFriction)

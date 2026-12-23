@@ -104,7 +104,8 @@ type insightsTimeReport struct {
 }
 
 type insightsReport struct {
-	GeneratedAt time.Time `json:"generated_at"`
+	KPIs        insightsKPIs `json:"kpis"`
+	GeneratedAt time.Time    `json:"generated_at"`
 	Window      struct {
 		Hours   int       `json:"hours"`
 		Since   time.Time `json:"since"`
@@ -264,6 +265,10 @@ tables follow: quality by the model that did the work, and the trend per day
 metrics to one board; local spend, reliability and decision calls are always
 global.
 
+It opens with the five KPIs, each against the period before and its target. A
+KPI says "too early to tell", and why, when there is too little data, no full
+earlier period, or the way of counting changed.
+
 In the quality table, "first pass" is the reviewed tickets that were never sent
 back, by the auto-review or the director. "Follow-up fix" is the tickets where a
 fix commit from another ticket changed at least 5 of their lines within 7 days
@@ -291,6 +296,7 @@ of landing. Tickets younger than that are counted apart, "so far".`,
 		},
 	}
 	addServerFlag(cmd, &serverURL)
+	cmd.AddCommand(insightsTargetsCmd())
 	cmd.Flags().IntVar(&hours, "hours", 24, "Window in hours")
 	cmd.Flags().Int64Var(&boardID, "board", 0, "Limit board-derived metrics to this board id (default: all boards)")
 	cmd.Flags().BoolVar(&asJSON, "json", false, "Print JSON")
@@ -306,6 +312,7 @@ func formatInsights(w io.Writer, r insightsReport) {
 		win += " server-wide (all boards)"
 	}
 	fmt.Fprintf(tw, "Window\t%s\n", win)
+	formatKPIs(tw, r.KPIs)
 	fmt.Fprintf(tw, "Tickets done\t%d (%.2f/hour)\n", r.Throughput.DoneTickets, r.Throughput.DonePerHour)
 
 	fmt.Fprintf(tw, "Landed commits\t%d\n", r.Throughput.LandedCommits)

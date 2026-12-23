@@ -138,6 +138,7 @@ type InsightsResponse struct {
 	Time        InsightsTime        `json:"time"`
 	Cost        InsightsCost        `json:"cost"`
 	Friction    InsightsFriction    `json:"friction"`
+	KPIs        InsightsKPIs        `json:"kpis"`
 }
 
 type insightsFileBoard struct {
@@ -326,7 +327,10 @@ func (h *handlers) collectInsights(ctx context.Context, now time.Time, hours int
 	// The time split compares with the window before, so it needs the turns of
 	// the tickets done then too.
 	prevSince := since.Add(-time.Duration(hours) * time.Hour)
-	turns, err := h.insightsTurns(ctx, append(doneTickets(files, prevSince, since), doneEvents...), selectedIDs, since, now)
+	// The KPIs compare with that window and draw at least a week, so they read
+	// one longer stretch of the same records instead of asking again.
+	trendSince := kpiTrendSince(prevSince, now)
+	turns, err := h.insightsTurns(ctx, append(doneTickets(files, prevSince, since), doneEvents...), selectedIDs, trendSince, now)
 	if err != nil {
 		return InsightsResponse{}, err
 	}
@@ -339,20 +343,26 @@ func (h *handlers) collectInsights(ctx context.Context, now time.Time, hours int
 	if err != nil {
 		return InsightsResponse{}, err
 	}
-	if err := h.aggregateQuality(ctx, &resp, attributionFiles, attempts, cohort, now); err != nil {
+	// A ticket's follow-up is known a week after it landed, so the KPI's
+	// windows lie a week back.
+	landed := efficiencyCohort(files, verdicts, trendSince.Add(-insightsFollowUpWindow), now)
+	fixed := h.followUpFixes(ctx, attributionFiles, landed, now)
+	if err := h.aggregateQuality(ctx, &resp, attempts, cohort, fixed, now); err != nil {
 		return InsightsResponse{}, err
 	}
 	sizes, err := h.store.BoardSizes(ctx, selectedIDs)
 	if err != nil {
 		return InsightsResponse{}, err
 	}
-	if err := h.aggregateCost(ctx, &resp, files, selectedIDs, attempts, verdicts, sizes, hours, since, now); err != nil {
+	costed, err := h.aggregateCost(ctx, &resp, files, selectedIDs, attempts, verdicts, sizes, hours, trendSince, since, now)
+	if err != nil {
 		return InsightsResponse{}, err
 	}
 	if err := h.aggregateTime(ctx, &resp, files, selectedIDs, attempts, turns, sizes, hours, since, now); err != nil {
 		return InsightsResponse{}, err
 	}
-	if err := h.aggregateFriction(ctx, &resp, allBoards, files, selectedIDs, turns, since, now); err != nil {
+	reports, err := h.aggregateFriction(ctx, &resp, allBoards, files, selectedIDs, turns, trendSince, since, now)
+	if err != nil {
 		return InsightsResponse{}, err
 	}
 	h.aggregateWorkforce(ctx, &resp, boards, files, sessions, since, now)
@@ -364,6 +374,14 @@ func (h *handlers) collectInsights(ctx context.Context, now time.Time, hours int
 		return InsightsResponse{}, err
 	}
 	aggregateTrends(&resp, files, verdicts, hours, since, now)
+	targets, err := h.store.KPITargets(ctx)
+	if err != nil {
+		return InsightsResponse{}, err
+	}
+	aggregateKPIs(&resp, kpiRecords{
+		files: files, attempts: attempts, sizes: sizes, landed: landed, fixed: fixed,
+		costed: costed, reports: reports, turns: turns, targets: targets,
+	}, trendSince)
 	return resp, nil
 }
 

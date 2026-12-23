@@ -728,6 +728,27 @@ func (c *Client) SetWorkerLimits(ctx context.Context, patch map[string]any) (Wor
 	return out, json.Unmarshal(raw, &out)
 }
 
+// KPITargets returns the targets of the Insights KPIs by id, nil when unset.
+func (c *Client) KPITargets(ctx context.Context) (map[string]*float64, error) {
+	return c.kpiTargets(ctx, http.MethodGet, nil)
+}
+
+// SetKPITargets changes the targets named in changes; a nil removes one.
+func (c *Client) SetKPITargets(ctx context.Context, changes map[string]*float64) (map[string]*float64, error) {
+	return c.kpiTargets(ctx, http.MethodPatch, map[string]any{"targets": changes})
+}
+
+func (c *Client) kpiTargets(ctx context.Context, method string, body any) (map[string]*float64, error) {
+	raw, err := c.do(ctx, method, "/api/insights/targets", body, http.StatusOK)
+	if err != nil {
+		return nil, err
+	}
+	var out struct {
+		Targets map[string]*float64 `json:"targets"`
+	}
+	return out.Targets, json.Unmarshal(raw, &out)
+}
+
 func (c *Client) SetHarnessLimit(ctx context.Context, id string, until time.Time) error {
 	path := "/api/harness-limits/" + url.PathEscape(id)
 	if until.IsZero() {

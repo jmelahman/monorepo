@@ -697,6 +697,8 @@ kanban insights [--hours N] [--board <id>] [--json]
 
 Prints a compact, aligned business-insights report over the last `N` hours (default `24`): tickets moved to Done, landed commits, per-harness global machine-wide spend/usage (Claude Code and Codex are percent-only; OpenCode and Antigravity report tokens, and OpenCode cost), the review timeout rate per landed ticket (plus 7d-vs-previous-28d exceptions with ticket slugs), worker-hours and session starts/stops, current harness workers vs caps (zero capacity distinguished from uncapped), global server-wide Errors-board tickets filed vs closed as noise, global server-wide decision-model calls (hit rate and p95 latency overall and per call site, notice-queue depth at scoring time, and the share of "skim the diff" triage answers later met by an auto-review `CHANGES NEEDED` and of SRE wakes whose error was closed as noise).
 
+It opens with a one-sentence **Summary** and the five [KPIs](/guide/insights-kpis), each with its value, the period before, its target, and better, worse, steady or too early to tell with the reason. `--json` has them under `.kpis`.
+
 **Time from Doing to Done** follows: this window beside the one before, with the median, the median working time, the share spent working, queued for a job, running one, waiting for you or a harness limit, waiting for review and unknown, and the mix of models and sizes behind them. A table then compares the same board, model and size across the two windows, leaving out groups under 5 tickets and counting the unsized and unknown-model ones. The [API reference](/reference/api#get-apiinsights-hours-24-board-id) says what each part covers.
 
 **Estimated cost of Done tickets** gives the median and total at public API list prices, not what a subscription costs, beside the window before: overall, by model and size, and by week. It also says how many tickets have full figures, what the others lack, and what the directors and staff agents used. Groups under 5 tickets with full figures are marked `(few)`. See [tokens and cost](/guide/model-insights#tokens-and-cost).
@@ -718,6 +720,15 @@ kanban insights --json | jq .throughput
 | `--hours`  | `24`      | Window in hours. |
 | `--board`  | all       | Limit board-derived metrics to this board ID; omitted means server-wide across all boards. Spend is global (machine-wide) and reliability reads the server-wide Errors board. |
 | `--json`   | `false`   | Print the full report as JSON. |
+
+### `insights targets`
+
+```sh
+kanban insights targets [--json]
+kanban insights targets set [--cost 2.40] [--speed 35m] [--first-pass 70%] [--follow-up 10%] [--friction 5] [--json]
+```
+
+Shows or sets the targets of the KPIs, for all boards. `--cost` is dollars per done ticket, `--speed` the typical time from Doing to Done, `--friction` minutes lost per hour worked. `none` removes a target, and those you don't name stay as they are. Only the user can change them: a director or worker is refused.
 
 ## `friction`
 
