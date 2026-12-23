@@ -778,6 +778,8 @@ class Ground:
         out = {k: g.lerp(rock[k], heath[k], flat) for k in ("colour", "normal", "rough")}
         g.output(g.mul(out["colour"], self.macro), out["normal"], out["rough"], specular=0.3)
         g.material.set_editor_property("used_with_instanced_static_meshes", True)
+        # Without it the game, unlike the editor, draws the default material on the Nanite mesh.
+        g.material.set_editor_property("used_with_nanite", True)
         return g.finish(two_sided=True)
 
     def build(self, grass_types):
