@@ -1,5 +1,6 @@
 // Checks RidePhysics.h without the engine: g++ -std=c++20 -I../Veloverse/Source/Veloverse/Public.
 // Run with tests/run.sh.
+#include "PacerGroup.h"
 #include "RidePhysics.h"
 
 #include <cmath>
@@ -25,6 +26,95 @@ static double Ride(double Watts, double Grade, double Seconds, double Start = 0.
 		Speed = Step(Rider, Speed, Watts, Grade, 1.0 / 120.0);
 	}
 	return Speed;
+}
+
+// The same ride with the Climb difficulty at Feel (0..1).
+static double RideFelt(double Watts, double Grade, double Feel, double Seconds = 120.0, double Start = 0.0)
+{
+	const FRider Rider;
+	double Speed = Start;
+	for (double T = 0.0; T < Seconds; T += 1.0 / 120.0)
+	{
+		Speed = StepFelt(Rider, Speed, Watts, Grade, 1.0 / 120.0, Feel);
+	}
+	return Speed;
+}
+
+// Climb difficulty at 0, 50 and 100% on 5, 10 and 15%, at a low and a high power.
+static void ClimbDifficulty()
+{
+	const FRider Rider;
+	struct FCase
+	{
+		double Feel, Grade, Watts, Kmh; // the speed it settles on, from a standstill; 0 is stopped
+	};
+	const FCase Cases[] = {
+		{0.0, 0.05, 80.0, 18.0},  {0.0, 0.10, 80.0, 18.0},  {0.0, 0.15, 80.0, 18.0},
+		{0.0, 0.05, 300.0, 31.6}, {0.0, 0.10, 300.0, 31.6}, {0.0, 0.15, 300.0, 31.6},
+		{0.5, 0.05, 80.0, 9.0},   {0.5, 0.10, 80.0, 6.0},   {0.5, 0.15, 80.0, 6.0},
+		{0.5, 0.05, 300.0, 23.9}, {0.5, 0.10, 300.0, 17.7}, {0.5, 0.15, 300.0, 13.5},
+		{1.0, 0.05, 80.0, 5.4},   {1.0, 0.10, 80.0, 0.0},   {1.0, 0.15, 80.0, 0.0},
+		{1.0, 0.05, 300.0, 17.7}, {1.0, 0.10, 300.0, 10.7}, {1.0, 0.15, 300.0, 7.5},
+	};
+	for (const FCase& C : Cases)
+	{
+		const double Kmh = RideFelt(C.Watts, C.Grade, C.Feel) * 3.6;
+		char What[96];
+		std::snprintf(What, sizeof(What), "%.0f%% difficulty, %.0f W up %.0f%%: %.1f km/h", C.Feel * 100.0, C.Watts,
+		              C.Grade * 100.0, C.Kmh);
+		Check(C.Kmh == 0.0 ? Kmh == 0.0 : std::abs(Kmh - C.Kmh) < 0.15, What, Kmh);
+		Check(std::abs(SteadyFeltSpeed(Rider, C.Watts, C.Grade, C.Feel) * 3.6 - Kmh) < 0.2 || C.Kmh == 0.0,
+		      "  the estimate agrees", SteadyFeltSpeed(Rider, C.Watts, C.Grade, C.Feel) * 3.6);
+	}
+	// At 100% too little power brings a moving bike to a stop.
+	const double Stop = RideFelt(120.0, 0.15, 1.0, 60.0, 5.0);
+	Check(Stop == 0.0, "100%: 120 W up 15% stops", Stop);
+	// At 0% any power at all climbs any gradient, comfortably; no power doesn't.
+	const double Tiny = RideFelt(1.0, 0.30, 0.0) * 3.6;
+	Check(std::abs(Tiny - 12.0) < 0.1, "0%: 1 W up 30% holds 12 km/h", Tiny);
+	const double Flat = RideFelt(1.0, 0.0, 0.0) * 3.6;
+	Check(std::abs(Flat - 12.0) < 0.1, "0%: and on the flat", Flat);
+	const double Idle = RideFelt(0.0, 0.10, 0.0, 60.0, 5.0);
+	Check(Idle == 0.0, "0%: not pedalling still comes to a stop", Idle);
+	// It sets off at a gentle pace rather than jumping to the floor.
+	const double First = RideFelt(100.0, 0.15, 0.0, 1.0);
+	Check(First > 0.5 && First < 1.3 * EasyClimbPickup, "0%: the first second is gentle", First);
+	// Smooth: a harder setting is never faster, and no step of 1% changes much.
+	for (const double Watts : {20.0, 80.0, 300.0})
+	{
+		double Last = SteadyFeltSpeed(Rider, Watts, 0.10, 0.0), Worst = 0.0;
+		bool Falls = true;
+		for (int Pct = 1; Pct <= 99; ++Pct)
+		{
+			const double Now = SteadyFeltSpeed(Rider, Watts, 0.10, Pct / 100.0);
+			Falls = Falls && Now <= Last + 1e-9;
+			Worst = std::max(Worst, Last - Now);
+			Last = Now;
+		}
+		Check(Falls && Worst < 0.3, "harder is never faster, and changes gently (m/s a step)", Worst);
+	}
+	// Downhill is real whatever the setting.
+	for (const double Feel : {0.0, 0.5, 1.0})
+	{
+		const double Down = RideFelt(100.0, -0.08, Feel);
+		Check(std::abs(Down - Ride(100.0, -0.08, 120.0)) < 1e-9, "downhill is the real physics", Down * 3.6);
+	}
+}
+
+// How far the pacers get up a 15% road in a minute.
+static double PacerMetres(double Feel)
+{
+	FPacerGroup Pacers;
+	FPacerConfig Cfg;
+	Cfg.Mode = 1;
+	Cfg.TargetWkg = 1.0f;
+	Cfg.bDynamic = false;
+	Pacers.Init(Cfg, 0.0, 1000000.0, false, 0.15, false, Feel);
+	for (int I = 0; I < 60 * 120; ++I)
+	{
+		Pacers.Step(1.0 / 120.0, 1000000.0, false, 0.0, 0.f, 0.0, [](double) { return 0.15; }, Feel);
+	}
+	return Pacers.LeaderDistCm() / 100.0 - 3.5; // it starts 3.5 m ahead
 }
 
 int main()
@@ -54,6 +144,10 @@ int main()
 	// Resistance is all rolling at a standstill on the flat.
 	Check(std::abs(Resistance(Rider, 0.0, 0.0) - Rider.MassKg * Gravity * Rider.Crr) < 1e-9,
 	      "standing on the flat only rolls", Resistance(Rider, 0.0, 0.0));
+	ClimbDifficulty();
+	// Pacers follow the same rule as the player.
+	Check(PacerMetres(1.0) < 10.0, "100%: a 75 W pacer can't ride 15%", PacerMetres(1.0));
+	Check(PacerMetres(0.0) > 190.0, "0%: it climbs it", PacerMetres(0.0));
 	std::printf("%s\n", Failures ? "FAILED" : "passed");
 	return Failures ? 1 : 0;
 }

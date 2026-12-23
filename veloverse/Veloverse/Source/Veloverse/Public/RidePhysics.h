@@ -40,6 +40,30 @@ inline double Step(const FRider& Rider, double Speed, double Watts, double Grade
 	return std::max(Speed + Accel * Dt, 0.0);
 }
 
+// ---- Climb difficulty -------------------------------------------------------------------------
+// Feel is the setting as 0..1: how much of an uphill the bike feels. At 1 it is the physics above:
+// too little power for the slope brings the bike to a stop. Below 1 the slope is scaled down, and
+// pedalling at all holds at least a floor speed on the flat and uphill, so at 0 any power climbs
+// any gradient. Downhill is always real. The player and the pacers both ride by these.
+constexpr double EasyClimbSpeed = 12.0 / 3.6; // m/s held at Feel 0; scales down to none at 1
+constexpr double EasyClimbPickup = 1.0;       // m/s^2 up to that speed, so it doesn't jump there
+
+inline double FeltGrade(double Grade, double Feel)
+{
+	return Grade > 0.0 ? Grade * std::clamp(Feel, 0.0, 1.0) : Grade;
+}
+
+inline double FloorSpeed(double Watts, double Grade, double Feel)
+{
+	return Watts > 0.0 && Grade >= 0.0 ? EasyClimbSpeed * (1.0 - std::clamp(Feel, 0.0, 1.0)) : 0.0;
+}
+
+inline double StepFelt(const FRider& Rider, double Speed, double Watts, double Grade, double Dt, double Feel)
+{
+	const double Next = Step(Rider, Speed, Watts, FeltGrade(Grade, Feel), Dt);
+	return std::max(Next, std::min(FloorSpeed(Watts, Grade, Feel), Speed + EasyClimbPickup * Dt));
+}
+
 // The speed that Watts holds on a grade, found by bisection: where push meets resistance.
 inline double SteadySpeed(const FRider& Rider, double Watts, double Grade)
 {
@@ -51,5 +75,10 @@ inline double SteadySpeed(const FRider& Rider, double Watts, double Grade)
 		(Push > Resistance(Rider, Mid, Grade) ? Lo : Hi) = Mid;
 	}
 	return 0.5 * (Lo + Hi);
+}
+
+inline double SteadyFeltSpeed(const FRider& Rider, double Watts, double Grade, double Feel)
+{
+	return std::max(SteadySpeed(Rider, Watts, FeltGrade(Grade, Feel)), FloorSpeed(Watts, Grade, Feel));
 }
 } // namespace Veloverse

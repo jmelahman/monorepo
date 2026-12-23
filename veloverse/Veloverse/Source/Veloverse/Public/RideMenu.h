@@ -205,7 +205,6 @@ private:
 		FString Key, Title, Line; // the progress line, ready to draw
 		float Fraction = 0.f;
 		bool bComplete = false;
-		FString Reward; // the name of what finishing it opens
 	};
 	TArray<FGoalView> GoalViews;
 	void WorkOutGoals();
@@ -266,17 +265,15 @@ private:
 		TArray<FRideClimb> Climbs;
 		FString BestNote[5];
 		// What the ride earned beyond its numbers (RideGoals.h), announced once, on this ride's
-		// own summary: the rewards it opened, the goals it finished, and where the rider now
+		// own summary: the bikes it opened, the goals it finished, and where the rider now
 		// stands on each goal.
 		struct FRewardNote
 		{
 			FString Key, Name; // Rewards()' key and the name the announcement calls it
-			bool bBike = false;
-			int32 KitIndex = INDEX_NONE; // a colourway's place among Rewards()' kits
 		};
 		TArray<FRewardNote> Unlocks;
 		int32 LevelBefore = 0, LevelAfter = 0; // the ride's levels; LevelAfter > LevelBefore is the level-up
-		TArray<TPair<FString, FString>> GoalsFinished; // the goal's title and the reward it opened
+		TArray<FString> GoalsFinished;                 // the finished goals' titles
 		TArray<FGoalView> Goals;                       // where the rider stands now (WorkOutGoals)
 	};
 	FReview Review;

@@ -1,9 +1,8 @@
-// What a ride's summary announces: what riding earns. Levels open bikes and kits, and four goals —
-// the first ride of each route, climb PRs, a weekly distance and total climbing — open kits of
-// their own. The starter bike, both rider bodies and every HUD colour (Themes below) stay open
-// from the start, and none of it touches a ride's speed. A goal once finished stays finished: the
-// profile keeps it (KeepGoals), so what it opened is never locked again. Plain C++, tested in
-// tests/ride_goals_test.cpp.
+// What a ride's summary announces: what riding earns. Levels open bikes, and four goals — the
+// first ride of each route, climb PRs, a weekly distance and total climbing — are there to finish.
+// Every kit colourway, the starter bike, both rider bodies and every HUD colour (Progress.h) are
+// open from the start, and none of it touches a ride's speed. A goal once finished stays finished:
+// the profile keeps it (KeepGoals). Plain C++, tested in tests/ride_goals_test.cpp.
 #pragma once
 
 #include "Progress.h"
@@ -16,18 +15,17 @@
 
 namespace Veloverse
 {
-// ---- The rewards: what a level opens --------------------------------------------------------
+// ---- The rewards: bikes and kit colourways -------------------------------------------------
 
-// A cosmetic a rider earns: a bike (RiderShapes.h's Bikes carry the same Key, so this table is
-// the one source of the levels) or a kit colourway. Level 1 with no Goal is open from the start;
-// a level entry opens at its rider level, a Goal entry when that goal is finished.
+// A bike (RiderShapes.h's Bikes carry the same Key, so this table is the one source of the
+// levels) or a kit colourway. A bike opens at its rider level; every kit is level 1, open from
+// the start.
 struct FReward
 {
 	const char* Key;     // the profile's "bike" key, or a kit's
 	const char* Name;    // what the Kit page and the ride summary call it
 	bool bBike;          // true: a bike shape (RiderShapes.h); false: a kit
 	int Level;           // the rider level (Progress.h) that opens it
-	const char* Goal;    // a goal key that opens it instead, or ""
 	unsigned Colours[6]; // a kit's sRGB (0xRRGGBB): jersey, accent, shorts, socks, helmet, shoes
 };
 
@@ -41,25 +39,23 @@ inline const std::vector<FReward>& Rewards()
 	static const std::vector<FReward> All = {
 		// Bikes, in RiderShapes.h's order. Road Midnight is the one bike an older build had, and
 		// it stays open: a profile from before this change rode nothing else.
-		{"road_midnight", "Road Midnight", true, 1, "", {0, 0, 0, 0, 0, 0}},
-		{"road_coral", "Road Coral", true, 2, "", {0, 0, 0, 0, 0, 0}},
-		{"endurance_jade", "Endurance Jade", true, 3, "", {0, 0, 0, 0, 0, 0}},
-		{"gravel_ochre", "Gravel Ochre", true, 5, "", {0, 0, 0, 0, 0, 0}},
-		{"endurance_pearl", "Endurance Pearl", true, 7, "", {0, 0, 0, 0, 0, 0}},
-		{"gravel_sage", "Gravel Sage", true, 10, "", {0, 0, 0, 0, 0, 0}},
-		{"tt_ion", "TT Ion", true, 13, "", {0, 0, 0, 0, 0, 0}},
-		{"tt_orchid", "TT Orchid", true, 16, "", {0, 0, 0, 0, 0, 0}},
-		// Kits, by level. The Kit page applies a kit's Colours by appending each to its part's
-		// swatches (RiderKit.h), so a saved swatch pick keeps its index; a locked one is shown
-		// with the level it needs, never hidden.
-		{"tide", "Tide", false, 4, "", {0x0E7490, 0xF8FAFC, 0x1E293B, 0xF8FAFC, 0xF8FAFC, 0x0E7490}},
-		{"meadow", "Meadow", false, 6, "", {0x4D7C0F, 0xD9F99D, 0x1F2937, 0xECFCCB, 0x4D7C0F, 0x1F2937}},
-		{"dusk", "Dusk", false, 9, "", {0x5B21B6, 0xF97316, 0x111827, 0x111827, 0x111827, 0xF97316}},
-		// Kits the goals earn: their Goal opens them, at any level.
-		{"coast", "Coast", false, 1, "every_route", {0x38BDF8, 0xFEF3C7, 0x0C4A6E, 0xFFFFFF, 0xFFFFFF, 0x38BDF8}},
-		{"polka", "Polka", false, 1, "climb_prs", {0xF9FAFB, 0xDC2626, 0xFFFFFF, 0xF9FAFB, 0xF9FAFB, 0xDC2626}},
-		{"summit", "Summit", false, 1, "climb_1000m", {0xDC2626, 0xFFFFFF, 0x111827, 0xFFFFFF, 0xDC2626, 0x111827}},
-		{"crit", "Crit", false, 1, "week_30km", {0x111827, 0xFACC15, 0x111827, 0xFACC15, 0x111827, 0xFACC15}},
+		{"road_midnight", "Road Midnight", true, 1, {0, 0, 0, 0, 0, 0}},
+		{"road_coral", "Road Coral", true, 2, {0, 0, 0, 0, 0, 0}},
+		{"endurance_jade", "Endurance Jade", true, 3, {0, 0, 0, 0, 0, 0}},
+		{"gravel_ochre", "Gravel Ochre", true, 5, {0, 0, 0, 0, 0, 0}},
+		{"endurance_pearl", "Endurance Pearl", true, 7, {0, 0, 0, 0, 0, 0}},
+		{"gravel_sage", "Gravel Sage", true, 10, {0, 0, 0, 0, 0, 0}},
+		{"tt_ion", "TT Ion", true, 13, {0, 0, 0, 0, 0, 0}},
+		{"tt_orchid", "TT Orchid", true, 16, {0, 0, 0, 0, 0, 0}},
+		// Kits. The Kit page applies a kit's Colours by appending each to its part's swatches
+		// (RiderKit.h), so a saved swatch pick keeps its index: keep this order.
+		{"tide", "Tide", false, 1, {0x0E7490, 0xF8FAFC, 0x1E293B, 0xF8FAFC, 0xF8FAFC, 0x0E7490}},
+		{"meadow", "Meadow", false, 1, {0x4D7C0F, 0xD9F99D, 0x1F2937, 0xECFCCB, 0x4D7C0F, 0x1F2937}},
+		{"dusk", "Dusk", false, 1, {0x5B21B6, 0xF97316, 0x111827, 0x111827, 0x111827, 0xF97316}},
+		{"coast", "Coast", false, 1, {0x38BDF8, 0xFEF3C7, 0x0C4A6E, 0xFFFFFF, 0xFFFFFF, 0x38BDF8}},
+		{"polka", "Polka", false, 1, {0xF9FAFB, 0xDC2626, 0xFFFFFF, 0xF9FAFB, 0xF9FAFB, 0xDC2626}},
+		{"summit", "Summit", false, 1, {0xDC2626, 0xFFFFFF, 0x111827, 0xFFFFFF, 0xDC2626, 0x111827}},
+		{"crit", "Crit", false, 1, {0x111827, 0xFACC15, 0x111827, 0xFACC15, 0x111827, 0xFACC15}},
 	};
 	return All;
 }
@@ -82,19 +78,14 @@ inline const FReward* RewardOf(const char* Key)
 	return nullptr;
 }
 
-// What a rider can use now: a level entry opens at its rider level, a goal entry when its goal
-// is finished. The starter bike and every theme (IsUnlocked(const FTheme&, ...) stays true) are
-// open from the start; both bodies are RiderShapes.h's and always open there.
-inline bool IsUnlocked(const FReward& Reward, long long Xp, const std::vector<std::string>& DoneGoals)
+// What a rider can use now: whatever their level has reached. Kits are all level 1; both bodies
+// are RiderShapes.h's and always open there.
+inline bool IsUnlocked(const FReward& Reward, long long Xp)
 {
-	if (Reward.Goal != nullptr && Reward.Goal[0] != '\0')
-	{
-		return std::find(DoneGoals.begin(), DoneGoals.end(), std::string(Reward.Goal)) != DoneGoals.end();
-	}
 	return LevelFor(Xp).Level >= Reward.Level;
 }
 
-// ---- The goals: what riding opens -----------------------------------------------------------
+// ---- The goals ------------------------------------------------------------------------------
 
 // What a goal asks for. Every goal completes once: after that it is shown done, never reset.
 enum class EGoalKind
@@ -107,20 +98,19 @@ enum class EGoalKind
 
 struct FGoalDef
 {
-	const char* Key;    // Rewards()' and the profile's "goal" language
+	const char* Key;    // the profile's "goals_done" language
 	const char* Title;  // "Set PRs on 3 climbs"
 	EGoalKind Kind;
 	double Target;      // Routes counts the list itself; 3 PRs, 30 km, 1000 m
-	const char* Reward; // the FReward::Key finishing it opens
 };
 
 inline const std::vector<FGoalDef>& Goals()
 {
 	static const std::vector<FGoalDef> All = {
-		{"every_route", "Ride every route", EGoalKind::Routes, 0.0, "coast"},
-		{"climb_prs", "Set PRs on 3 climbs", EGoalKind::ClimbPrs, 3.0, "polka"},
-		{"week_30km", "Ride 30 km in a week", EGoalKind::WeekKm, 30.0, "crit"},
-		{"climb_1000m", "Climb 1,000 m in total", EGoalKind::Climbed, 1000.0, "summit"},
+		{"every_route", "Ride every route", EGoalKind::Routes, 0.0},
+		{"climb_prs", "Set PRs on 3 climbs", EGoalKind::ClimbPrs, 3.0},
+		{"week_30km", "Ride 30 km in a week", EGoalKind::WeekKm, 30.0},
+		{"climb_1000m", "Climb 1,000 m in total", EGoalKind::Climbed, 1000.0},
 	};
 	return All;
 }
@@ -142,14 +132,13 @@ struct FGoalProgress
 	bool bComplete = false;
 };
 
-// The goals a history has finished, as IsUnlocked takes them. A rider's finished goals are these
+// The goals a history has finished. A rider's finished goals are these
 // plus what the profile kept (KeepGoals): once finished, a goal stays finished.
 inline std::vector<std::string> GoalsDone(const std::vector<FGoalRide>& History,
                                           const std::vector<std::string>& Routes, long long Now,
                                           long long UtcOffset = 0);
 
-// The goal definition a key names, or null. Rewards' Goal fields and the profile's kept goals
-// both speak in these keys.
+// The goal definition a key names, or null. The profile's kept goals speak in these keys.
 inline const FGoalDef* GoalOf(const char* Key)
 {
 	if (Key == nullptr)
@@ -282,7 +271,7 @@ inline std::vector<std::string> GoalsDone(const std::vector<FGoalRide>& History,
 
 // What a rider has finished for good: what the history says now, plus what the profile kept from
 // before. A goal once finished stays finished — deleting the ride that finished it, or moving to a
-// machine with only some of the rides, never takes back what it opened.
+// machine with only some of the rides, never unfinishes it.
 inline std::vector<std::string> KeepGoals(std::vector<std::string> Done, const std::vector<std::string>& Kept)
 {
 	for (const std::string& Key : Kept)
@@ -332,30 +321,34 @@ inline FRideGoalsDiff RideGoalsDiff(const std::vector<FGoalRide>& HistoryWithout
 	};
 }
 
-// What a ride opened: the rewards whose level the ride's XP reached (a level entry open before is
-// not announced again), and those whose goal finished with it (DoneAfter holds it, DoneBefore
-// didn't). In Rewards()' order, so the first bike (or kit, if the ride opened no bike) is the one
-// the summary's "try it on" reaches for.
-inline std::vector<const FReward*> NewlyUnlocked(long long XpBefore, long long XpAfter,
-                                                const std::vector<std::string>& DoneBefore,
-                                                const std::vector<std::string>& DoneAfter)
+// The bikes a ride opened: those whose level the ride's XP reached (one open before is not
+// announced again). In Rewards()' order, so the first is the one the summary's "Try it on"
+// reaches for.
+inline std::vector<const FReward*> NewlyUnlocked(long long XpBefore, long long XpAfter)
 {
 	std::vector<const FReward*> Out;
 	const int From = LevelFor(XpBefore).Level, To = LevelFor(XpAfter).Level;
 	for (const FReward& R : Rewards())
 	{
-		if (R.Goal != nullptr && R.Goal[0] != '\0')
-		{
-			const bool Was = std::find(DoneBefore.begin(), DoneBefore.end(), std::string(R.Goal)) != DoneBefore.end();
-			const bool NowDone = std::find(DoneAfter.begin(), DoneAfter.end(), std::string(R.Goal)) != DoneAfter.end();
-			if (!Was && NowDone)
-			{
-				Out.push_back(&R);
-			}
-		}
-		else if (R.Level > From && R.Level <= To)
+		if (R.Level > From && R.Level <= To)
 		{
 			Out.push_back(&R);
+		}
+	}
+	return Out;
+}
+
+// The goals a ride finished: done after it and not before. In Goals()' order.
+inline std::vector<const FGoalDef*> NewlyDone(const FRideGoalsDiff& Diff)
+{
+	std::vector<const FGoalDef*> Out;
+	for (const FGoalDef& Goal : Goals())
+	{
+		const auto Holds = [&Goal](const std::vector<std::string>& Keys)
+		{ return std::find(Keys.begin(), Keys.end(), std::string(Goal.Key)) != Keys.end(); };
+		if (!Holds(Diff.Before) && Holds(Diff.After))
+		{
+			Out.push_back(&Goal);
 		}
 	}
 	return Out;

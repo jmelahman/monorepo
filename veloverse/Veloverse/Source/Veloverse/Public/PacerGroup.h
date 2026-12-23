@@ -61,7 +61,7 @@ public:
 	}
 
 	void Init(const FPacerConfig& InCfg, double StartDistCm, double TrackLenCm, bool bClosed, double StartGrade,
-	          bool bWithLeadIn = true)
+	          bool bWithLeadIn = true, double Feel = 1.0)
 	{
 		Reset();
 		Cfg = InCfg;
@@ -75,7 +75,7 @@ public:
 		FRider Phys;
 		Phys.MassKg = PacerMassKg + BikeMassKg;
 		const double BaseW = static_cast<double>(Cfg.TargetWkg) * PacerMassKg;
-		const double InitSpeed = std::max(SteadySpeed(Phys, BaseW, StartGrade), 4.0);
+		const double InitSpeed = std::max(SteadyFeltSpeed(Phys, BaseW, StartGrade, Feel), 4.0);
 
 		// Staggered echelon formation on the right side (25..75 cm), keeping the -15 cm passing lane clear.
 		static constexpr float OffsetsM[5] = {3.5f, 1.4f, 5.8f, -1.5f, 7.8f};
@@ -104,7 +104,7 @@ public:
 
 	template <typename GradeFn>
 	void Step(double Dt, double TrackLenCm, bool bClosed, double PlayerDistCm, float PlayerLaneCm, double PlayerSpeed,
-	          GradeFn&& GradeAtCm)
+	          GradeFn&& GradeAtCm, double Feel = 1.0) // Feel: the player's Climb difficulty
 	{
 		if (Riders.empty() || Dt <= 0.0 || TrackLenCm <= 100.0)
 		{
@@ -165,7 +165,7 @@ public:
 			Phys.MassKg = PacerMassKg + BikeMassKg;
 			Phys.CdA *= (1.0 - AiDraft);
 			R.Watts = TargetW;
-			R.Speed = Veloverse::Step(Phys, R.Speed, R.Watts, Grade, Dt);
+			R.Speed = StepFelt(Phys, R.Speed, R.Watts, Grade, Dt, Feel);
 			R.DistanceCm = Wrap(R.DistanceCm + R.Speed * Dt * 100.0, TrackLenCm, bClosed);
 			if (!bClosed && R.DistanceCm >= TrackLenCm - 1.0)
 			{

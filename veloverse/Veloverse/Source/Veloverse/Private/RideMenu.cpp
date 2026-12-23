@@ -1668,10 +1668,6 @@ void URideMenu::WorkOutGoals()
 		V.Title = UTF8_TO_TCHAR(G.Title);
 		V.Fraction = P.Target > 0.0 ? static_cast<float>(P.Done / P.Target) : 1.f;
 		V.bComplete = std::find(Done.begin(), Done.end(), std::string(G.Key)) != Done.end();
-		if (const Veloverse::FReward* R = Veloverse::RewardOf(G.Reward))
-		{
-			V.Reward = UTF8_TO_TCHAR(R->Name);
-		}
 		switch (G.Kind)
 		{
 		case Veloverse::EGoalKind::Routes:
@@ -1774,7 +1770,7 @@ void URideMenu::ReviewJustRidden()
 	Review.Saved = Pawn->SavedRide;
 	Review.Xp = Pawn->EarnedXp.Total();
 	// What the ride opened, worked out while its summary is the first thing in front of the
-	// rider: the rewards its XP reached (RidePawn keeps the XP from before), and the goals it
+	// rider: the bikes its XP reached (RidePawn keeps the XP from before), and the goals it
 	// finished — where the rider stood without this ride against where they stand with it. Both
 	// are announced once, here: an older ride's review keeps its numbers to itself.
 	{
@@ -1785,26 +1781,18 @@ void URideMenu::ReviewJustRidden()
 		    GoalRidesOf(History, Skip), GoalRidesOf(History, nullptr), GoalRoutes(Pawn), Now, Off,
 		    GoalKeeps(Pawn->bGoalsBeforeSet ? Pawn->GoalsBefore : Pawn->Profile.GoalsDone),
 		    GoalKeeps(Pawn->Profile.GoalsDone));
-		const std::vector<std::string>& DoneBefore = Diff.Before;
-		const std::vector<std::string>& DoneAfter = Diff.After;
 		Review.LevelBefore = Veloverse::LevelFor(Pawn->XpBefore).Level;
 		Review.LevelAfter = Veloverse::LevelFor(Pawn->Profile.Xp).Level;
-		for (const Veloverse::FReward* R : Veloverse::NewlyUnlocked(Pawn->XpBefore, Pawn->Profile.Xp, DoneBefore,
-		                                                           DoneAfter))
+		for (const Veloverse::FReward* R : Veloverse::NewlyUnlocked(Pawn->XpBefore, Pawn->Profile.Xp))
 		{
-			FReview::FRewardNote Note;
-			Note.Key = UTF8_TO_TCHAR(R->Key);
-			Note.Name = UTF8_TO_TCHAR(R->Name);
-			Note.bBike = R->bBike;
-			Note.KitIndex = R->bBike ? INDEX_NONE : Veloverse::Kit::KitIndexOf(R);
-			Review.Unlocks.Add(MoveTemp(Note));
-			if (const Veloverse::FGoalDef* G = Veloverse::GoalOf(R->Goal))
-			{
-				Review.GoalsFinished.Add({UTF8_TO_TCHAR(G->Title), UTF8_TO_TCHAR(R->Name)});
-			}
+			Review.Unlocks.Add({UTF8_TO_TCHAR(R->Key), UTF8_TO_TCHAR(R->Name)});
 		}
-		// Finished goals are kept at once: what one ride opens never closes again.
-		SyncGoalKeeps(DoneAfter);
+		for (const Veloverse::FGoalDef* G : Veloverse::NewlyDone(Diff))
+		{
+			Review.GoalsFinished.Add(UTF8_TO_TCHAR(G->Title));
+		}
+		// Finished goals are kept at once: what a ride finishes stays finished.
+		SyncGoalKeeps(Diff.After);
 		WorkOutGoals();
 		Review.Goals = GoalViews;
 	}

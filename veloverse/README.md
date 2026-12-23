@@ -80,7 +80,7 @@ Every ride feeds an in-game analytics dashboard stored locally on your machine â
 
 ## Controls & graphics
 
-- **Physics & cameras:** Speed comes from power, weight, and grade, with a trainer difficulty slider (50% default). Switch between Chase, Cockpit (over the bars with a stem computer), Eyes, and Steady with `V`.
+- **Physics & cameras:** Speed comes from power, weight, and grade, with a Climb difficulty slider (50% default) for how much of each uphill the trainer and bike feel: at 0% any pedaling climbs anything, at 100% it is real physics and too little power stalls you. Switch between Chase, Cockpit (over the bars with a stem computer), Eyes, and Steady with `V`.
 - **Keyboard:** `W`/`Up` and `S`/`Down` adjust watts without a trainer; `A`/`D` or arrows pick turns at junctions; `Esc`, `P`, or `Space` pauses.
 - **Performance:** Rendered with Nanite, Lumen, and virtual shadow maps. On your first rides, Veloverse watches frame rate and offers a better quality preset without stopping the ride, with full scalability, render scale, FPS cap, and VSync controls in video settings.
 

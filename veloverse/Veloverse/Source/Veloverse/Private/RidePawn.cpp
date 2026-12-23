@@ -2376,14 +2376,15 @@ void ARidePawn::Ride(float Dt)
 			const float TrailLane = FMath::Sign(RoadLane) * FMath::Min(FMath::Abs(RoadLane), 65.f);
 			const float PlayerLane = FMath::Lerp(RoadLane, TrailLane, TrailLaneBlend) * (1.f - DirtCenterBlend);
 			Pacer.Step(H, Track->Length(), Track->bClosed, Distance, PlayerLane, Speed,
-			           [this](double Cm) { return Track->Grade(Track->Wrap(static_cast<float>(Cm))); });
+			           [this](double Cm) { return Track->Grade(Track->Wrap(static_cast<float>(Cm))); },
+			           Profile.Difficulty / 100.0);
 		}
 		Veloverse::FRider EffRider = Rider;
 		if (bPacerOn)
 		{
 			EffRider.CdA *= (1.0 - static_cast<double>(Pacer.PlayerDraft()));
 		}
-		Speed = Veloverse::Step(EffRider, Speed, Reading.Watts, Grade, H);
+		Speed = Veloverse::StepFelt(EffRider, Speed, Reading.Watts, Grade, H, Profile.Difficulty / 100.0);
 		if (bPacerOn && Pacer.LeadInRemaining() > 0.0 && RouteLoadTimer <= 0.f && Reading.Watts > 10.0)
 		{
 			// 10-second RoboPacer roll-in assist: help match the Lead Pacer's speed once pedalling.
@@ -4457,7 +4458,7 @@ void ARidePawn::SetupPacer(bool bWithLeadIn)
 	Cfg.TargetWkg = Profile.PacerWkg;
 	Cfg.bDynamic = Profile.bPacerDynamic;
 	const double StartGrade = Track->Grade(Track->Wrap(static_cast<float>(Distance)));
-	Pacer.Init(Cfg, Distance, Track->Length(), Track->bClosed, StartGrade, bWithLeadIn);
+	Pacer.Init(Cfg, Distance, Track->Length(), Track->bClosed, StartGrade, bWithLeadIn, Profile.Difficulty / 100.0);
 
 	const std::vector<Veloverse::FPacerRider>& All = Pacer.All();
 	PacerVisuals.Reserve(static_cast<int32>(All.size()));

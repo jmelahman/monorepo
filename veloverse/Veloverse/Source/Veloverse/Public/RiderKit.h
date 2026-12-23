@@ -145,22 +145,6 @@ inline int32 KitCount()
 	return Count;
 }
 
-// A reward's place among the colourways (its swatch is Part::Swatches.Num() + this), or
-// INDEX_NONE when it isn't one.
-inline int32 KitIndexOf(const FReward* Reward)
-{
-	int32 Seen = 0;
-	for (const FReward& R : Rewards())
-	{
-		if (!R.bBike && &R == Reward)
-		{
-			return Seen;
-		}
-		Seen += R.bBike ? 0 : 1;
-	}
-	return INDEX_NONE;
-}
-
 // How many swatches a part offers: its palette's own colours, then the colourways' colours for
 // it. The profile's saved picks are indices into this list.
 inline int32 SwatchCount(int32 PartIndex)
@@ -195,8 +179,8 @@ inline int32 KitSwatchIndex(int32 PartIndex, int32 KitIndex)
 	return Part(PartIndex).Swatches.Num() + KitIndex;
 }
 
-// Is the rider already wearing the KitIndex'th colourway on every part it colours? What a rider
-// is wearing is never locked for them.
+// Is the rider already wearing the KitIndex'th colourway on every part it colours? The Kit page
+// rings it as the colourway worn.
 inline bool KitWorn(const int32 (&Picks)[Parts], int32 KitIndex)
 {
 	for (int32 Part = static_cast<int32>(Jersey); Part <= static_cast<int32>(Shoes); ++Part)

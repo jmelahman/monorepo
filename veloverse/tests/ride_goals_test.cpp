@@ -47,18 +47,14 @@ int main()
 		Unique = Unique && std::find(Keys.begin(), Keys.end(), std::string(R.Key)) == Keys.end();
 		Keys.emplace_back(R.Key);
 		Bounded = Bounded && R.Level >= 1 && R.Level <= MaxLevel;
-		if (R.Goal != nullptr && R.Goal[0] != '\0')
-		{
-			Linked = Linked && GoalOf(R.Goal) != nullptr;
-		}
 	}
 	for (const FGoalDef& G : Goals())
 	{
-		Linked = Linked && RewardOf(G.Reward) != nullptr && GoalOf(G.Key) == &G;
+		Linked = Linked && GoalOf(G.Key) == &G;
 	}
 	Check(Unique, "every reward key is unique");
 	Check(Bounded, "every level is reachable");
-	Check(Linked, "every goal key and reward key resolves");
+	Check(Linked, "every goal key resolves");
 
 	int LastLevel = 0;
 	Ordered = true;
@@ -104,7 +100,7 @@ int main()
 	}
 	Check(NoThemeKey, "no reward hides behind a theme's name");
 	const FReward* Starter = RewardOf("road_midnight");
-	Check(Starter != nullptr && IsUnlocked(*Starter, 0LL, {}), "the starter bike stays open");
+	Check(Starter != nullptr && IsUnlocked(*Starter, 0LL), "the starter bike stays open");
 	// Only Road Midnight is a bike at level 1: every other bike is new, so nothing an old rider
 	// could already be riding is newly locked.
 	bool StarterAlone = true;
@@ -126,21 +122,38 @@ int main()
 
 	// ---- Unlocking --------------------------------------------------------------------------------
 	// Levels: the first new bike opens with the second ordinary ride, not before.
-	Check(!IsUnlocked(*Coral, 499LL, {}), "Road Coral locked at 499 XP");
-	Check(IsUnlocked(*Coral, 500LL, {}), "Road Coral opens at 500 XP");
+	Check(!IsUnlocked(*Coral, 499LL), "Road Coral locked at 499 XP");
+	Check(IsUnlocked(*Coral, 500LL), "Road Coral opens at 500 XP");
 	const FReward* Orchid = RewardOf("tt_orchid");
-	Check(Orchid != nullptr && !IsUnlocked(*Orchid, 17999LL, {}) && IsUnlocked(*Orchid, 18000LL, {}),
+	Check(Orchid != nullptr && !IsUnlocked(*Orchid, 17999LL) && IsUnlocked(*Orchid, 18000LL),
 	      "TT Orchid opens at its level's XP");
-	// Goals: the Summit kit opens when its goal is done, at any XP; a goal is the only way in.
-	const FReward* Summit = RewardOf("summit");
-	Check(Summit != nullptr && !IsUnlocked(*Summit, 1000000000LL, {}), "Summit stays locked without its goal");
-	Check(Summit != nullptr && IsUnlocked(*Summit, 0LL, {"climb_1000m"}), "Summit opens on its goal, at level 1");
+	// Kits: every colourway is open at level 1, those the goals once earned too.
+	int Kits = 0;
+	bool AllOpen = true;
+	for (const FReward& R : Rewards())
+	{
+		if (!R.bBike)
+		{
+			++Kits;
+			AllOpen = AllOpen && R.Level == 1 && IsUnlocked(R, 0LL);
+		}
+	}
+	Check(AllOpen && Kits == 7, "all seven kit colourways are open from level 1", Kits);
+	// Saved swatch picks are indices into this order.
+	const std::vector<std::string> KitOrder = {"tide", "meadow", "dusk", "coast", "polka", "summit", "crit"};
+	std::vector<std::string> KitKeys;
+	for (const FReward& R : Rewards())
+	{
+		if (!R.bBike)
+		{
+			KitKeys.emplace_back(R.Key);
+		}
+	}
+	Check(KitKeys == KitOrder, "the colourways keep their order");
 
 	// ---- Goals: progress and one-time completion --------------------------------------------------
 	const FGoalDef* EveryRoute = GoalOf("every_route");
-	Check(EveryRoute != nullptr && RewardOf(EveryRoute->Reward) != nullptr &&
-	          std::strcmp(RewardOf(EveryRoute->Reward)->Key, "coast") == 0,
-	      "riding every route earns the Coast kit");
+	Check(EveryRoute != nullptr, "every route is a goal");
 
 	// Routes: the compound title counts as two routes ridden.
 	const FGoalDef* RouteGoal = GoalOf("every_route");
@@ -231,7 +244,7 @@ int main()
 		const std::vector<std::string> Still = KeepGoals(Empty, Saved);
 		Check(std::find(Still.begin(), Still.end(), "climb_prs") != Still.end(),
 		      "a kept goal stays finished without its rides");
-		Check(IsUnlocked(*RewardOf("polka"), 0LL, Still), "the Polka kit stays unlocked");
+		Check(std::find(Still.begin(), Still.end(), "climb_prs") != Still.end(), "a kept goal stays finished");
 		// And the keeps never un-finish anything the history still says.
 		const std::vector<std::string> Union = KeepGoals(GoalsDone(ThreeClimbs, {}, 1000000000LL), Saved);
 		Check(Union == Kept, "the history's word and the keeps agree");
@@ -262,9 +275,8 @@ int main()
 		// Normal case: nothing synced yet.
 		const FRideGoalsDiff Normal =
 		    RideGoalsDiff(BeforeRides, AfterRides, {}, 1000000000LL, 0, {}, {});
-		const std::vector<const FReward*> NormalNew =
-		    NewlyUnlocked(0, 0, Normal.Before, Normal.After);
-		Check(NormalNew.size() == 1 && std::strcmp(NormalNew[0]->Key, "polka") == 0,
+		const std::vector<const FGoalDef*> NormalNew = NewlyDone(Normal);
+		Check(NormalNew.size() == 1 && std::strcmp(NormalNew[0]->Key, "climb_prs") == 0,
 		      "normal ride diff announces the newly finished goal",
 		      static_cast<double>(NormalNew.size()));
 
@@ -272,9 +284,8 @@ int main()
 		// already holds climb_prs, but GoalsBefore (KeptBefore) does not.
 		const FRideGoalsDiff SyncedEarly =
 		    RideGoalsDiff(BeforeRides, AfterRides, {}, 1000000000LL, 0, {}, {"climb_prs"});
-		const std::vector<const FReward*> SyncedNew =
-		    NewlyUnlocked(0, 0, SyncedEarly.Before, SyncedEarly.After);
-		Check(SyncedNew.size() == 1 && std::strcmp(SyncedNew[0]->Key, "polka") == 0,
+		const std::vector<const FGoalDef*> SyncedNew = NewlyDone(SyncedEarly);
+		Check(SyncedNew.size() == 1 && std::strcmp(SyncedNew[0]->Key, "climb_prs") == 0,
 		      "an intermediate sync before review still announces the goal",
 		      static_cast<double>(SyncedNew.size()));
 
@@ -284,9 +295,8 @@ int main()
 		PlusClimb.push_back(Ride("Vael Loop", 5.0, 1000.0));
 		const FRideGoalsDiff PriorUnsynced =
 		    RideGoalsDiff(ThreeClimbs, PlusClimb, {}, 1000000000LL, 0, {}, {"climb_prs", "climb_1000m"});
-		const std::vector<const FReward*> PriorNew =
-		    NewlyUnlocked(0, 0, PriorUnsynced.Before, PriorUnsynced.After);
-		Check(PriorNew.size() == 1 && std::strcmp(PriorNew[0]->Key, "summit") == 0,
+		const std::vector<const FGoalDef*> PriorNew = NewlyDone(PriorUnsynced);
+		Check(PriorNew.size() == 1 && std::strcmp(PriorNew[0]->Key, "climb_1000m") == 0,
 		      "only the goal finished by this ride is announced, not an older unsynced one",
 		      static_cast<double>(PriorNew.size()));
 
@@ -297,23 +307,28 @@ int main()
 		Check(std::find(AlreadyKept.Before.begin(), AlreadyKept.Before.end(), "climb_prs") !=
 		          AlreadyKept.Before.end(),
 		      "kept goal stays complete in Before without rides");
-		Check(NewlyUnlocked(0, 0, AlreadyKept.Before, AlreadyKept.After).empty(),
+		Check(NewlyDone(AlreadyKept).empty(),
 		      "kept goal from before the ride is not announced again");
 	}
 
 	// ---- What a ride announces --------------------------------------------------------------------
 	// The rewards between two XP counts, and the goals the ride finished, once each.
 	{
-		std::vector<const FReward*> ToTwo = NewlyUnlocked(499, 520, {}, {});
+		std::vector<const FReward*> ToTwo = NewlyUnlocked(499, 520);
 		Check(ToTwo.size() == 1 && std::strcmp(ToTwo[0]->Key, "road_coral") == 0,
 		      "the ride to level 2 opens Road Coral", static_cast<double>(ToTwo.size()));
-		Check(NewlyUnlocked(0, 400, {}, {}).empty(), "a ride below the first level opens nothing");
-		Check(NewlyUnlocked(520, 900, {}, {}).empty(), "an already-open reward isn't announced again");
-		std::vector<const FReward*> ByGoal = NewlyUnlocked(0, 0, {}, {"climb_prs"});
-		Check(ByGoal.size() == 1 && std::strcmp(ByGoal[0]->Key, "polka") == 0,
-		      "a finished goal opens its colourway", static_cast<double>(ByGoal.size()));
-		Check(NewlyUnlocked(0, 0, {"climb_prs"}, {"climb_prs"}).empty(),
-		      "a goal finished before the ride isn't announced");
+		Check(NewlyUnlocked(0, 400).empty(), "a ride below the first level opens nothing");
+		Check(NewlyUnlocked(520, 900).empty(), "an already-open reward isn't announced again");
+		bool NoKit = true;
+		for (const FReward* R : NewlyUnlocked(0, 1000000000LL))
+		{
+			NoKit = NoKit && R->bBike;
+		}
+		Check(NoKit, "no level announces a kit");
+		const std::vector<const FGoalDef*> Finished = NewlyDone({{}, {"climb_prs"}});
+		Check(Finished.size() == 1 && std::strcmp(Finished[0]->Key, "climb_prs") == 0, "a finished goal is announced",
+		      static_cast<double>(Finished.size()));
+		Check(NewlyDone({{"climb_prs"}, {"climb_prs"}}).empty(), "a goal finished before the ride isn't announced");
 	}
 
 	std::printf("%s\n", Failures ? "FAILED" : "passed");
