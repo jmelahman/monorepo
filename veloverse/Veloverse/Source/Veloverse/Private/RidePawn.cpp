@@ -2777,6 +2777,13 @@ bool IsGround(const UPrimitiveComponent* Comp)
 	return Comp && Comp->GetClass()->GetName().Contains(TEXT("Landscape"));
 }
 
+bool IsCover(const UPrimitiveComponent* Comp)
+{
+	const UStaticMeshComponent* SMC = Cast<UStaticMeshComponent>(Comp);
+	const UStaticMesh* SM = SMC ? SMC->GetStaticMesh() : nullptr;
+	return IsGround(Comp) || (SM && SM->GetName().Contains(TEXT("tunnel"), ESearchCase::IgnoreCase));
+}
+
 // How far a bike at BikeAt must rise for neither tyre to be under the road, bridge or ground
 // below it; unset when the traces find none of them.
 TOptional<float> TyreLift(const UWorld* W, const AActor* Ignore, const FVector& BikeAt, const FRotator& Frame)
@@ -5097,6 +5104,56 @@ void ARidePawn::TurnKitPreview(float Dt)
 	SyncRiderPose(StudioRider, StudioCrank / (2.f * PI) * RiderLoop, 1.f, Layer);
 }
 
+// A bike's two tyres for the spray. Share 0-1 scales what they throw.
+static void AddTyres(std::vector<Veloverse::Spray::FWheel>& Out, const FTransform& At, const FQuat& Fork, float SpeedMs, float Share)
+{
+	if (Share <= 0.01f || SpeedMs <= Veloverse::Spray::OnsetMs)
+	{
+		return;
+	}
+	const auto Of = [](const FVector& V)
+	{
+		return Veloverse::Spray::FVec{static_cast<float>(V.X), static_cast<float>(V.Y), static_cast<float>(V.Z)};
+	};
+	for (const bool bFront : {false, true})
+	{
+		const FVector& Hub = bFront ? FrontHub : RearHub;
+		const FQuat Turn = At.GetRotation() * (bFront ? Fork : FQuat::Identity);
+		Veloverse::Spray::FWheel W;
+		W.Contact = Of(At.TransformPosition(PartsOrigin + FVector(Hub.X, 0.f, 0.f)));
+		W.Fwd = Of(Turn.GetForwardVector());
+		W.Right = Of(Turn.GetRightVector());
+		W.Up = Of(Turn.GetUpVector());
+		W.SpeedMs = SpeedMs;
+		W.Share = Share * (bFront ? Veloverse::Spray::FrontShare : 1.f);
+		W.bFront = bFront;
+		Out.push_back(W);
+	}
+}
+
+// How far the road is under cover, 0-1: a tunnel or a bridge overhead keeps it dry, and the tyres
+// stop throwing water within a second. Trees don't count; they drip.
+float ARidePawn::Sheltered(float Dt)
+{
+	ShelterClock -= Dt;
+	if (ShelterClock <= 0.f && Bike)
+	{
+		ShelterClock = 0.25f;
+		const FVector From = Bike->GetComponentLocation() + FVector(0.f, 0.f, 250.f);
+		FHitResult Over;
+		FCollisionQueryParams Params(SCENE_QUERY_STAT(RideShelter), true, this);
+		const bool bWas = bShelter;
+		bShelter = GetWorld()->LineTraceSingleByChannel(Over, From, From + FVector(0.f, 0.f, 1500.f), ECC_Visibility, Params) &&
+		           IsCover(Over.GetComponent());
+		if (bShelter != bWas)
+		{
+			UE_LOG(LogTemp, Display, TEXT("RIDE spray: %s cover at %.0f m"), bShelter ? TEXT("under") : TEXT("out of"), Distance / 100.0);
+		}
+	}
+	ShelterNow = FMath::FInterpConstantTo(ShelterNow, bShelter ? 1.f : 0.f, Dt, 1.2f);
+	return ShelterNow;
+}
+
 void ARidePawn::PlaceRain(float Dt)
 {
 	if (bUseRainParticles)
@@ -5107,22 +5164,34 @@ void ARidePawn::PlaceRain(float Dt)
 		const FVector FwdRoad = FRotator(0.f, Head.Yaw, 0.f).Vector();
 		const FVector BikeVel = (bStarted && !bOnBackdrop) ? (FwdRoad * (Speed * 100.f)) : FVector::ZeroVector;
 		const FVector RoadAt = Bike ? Bike->GetComponentLocation() : (CamPos - FVector(0.f, 0.f, 150.f));
-		TArray<FVector> SpraySources;
-		if (bStarted && !bOnBackdrop && Bike && Bike->IsVisible())
+		std::vector<Veloverse::Spray::FWheel> Tyres;
+		const bool bRolling = bStarted && !bOnBackdrop;
+		if (bRolling && CurrentWet > 0.01f && Bike && Bike->IsVisible())
 		{
-			SpraySources.Add(Bike->GetComponentLocation() - FwdRoad * 65.f + FVector(0.f, 0.f, 12.f));
-		}
-		if (PacerActive())
-		{
-			for (const FRideCyclistVisual& PV : PacerVisuals)
+			const float Under = Sheltered(Dt);
+			const FQuat Fork = BikeParts.IsValidIndex(BikeFork) && BikeParts[BikeFork]
+			                       ? BikeParts[BikeFork]->GetRelativeRotation().Quaternion()
+			                       : FQuat::Identity;
+			AddTyres(Tyres, Bike->GetComponentTransform(), Fork, Speed, 1.f - Under);
+			if (PacerActive())
 			{
-				if (PV.Bike && PV.Bike->IsVisible())
+				const auto& Pacers = Pacer.All();
+				for (int32 I = 0; I < PacerVisuals.Num() && I < static_cast<int32>(Pacers.size()); ++I)
 				{
-					SpraySources.Add(PV.Bike->GetComponentLocation() - PV.Bike->GetForwardVector() * 65.f + FVector(0.f, 0.f, 12.f));
+					const UStaticMeshComponent* On = PacerVisuals[I].Bike;
+					if (On && On->IsVisible())
+					{
+						// Fewer drops for the far ones, which are a pixel each.
+						const float Away = static_cast<float>(FVector::Dist(On->GetComponentLocation(), CamPos));
+						const float Share = FMath::GetMappedRangeValueClamped(FVector2f(600.f, 5000.f), FVector2f(0.8f, 0.f), Away);
+						AddTyres(Tyres, On->GetComponentTransform(), FQuat::Identity, static_cast<float>(Pacers[I].Speed), Share * (1.f - Under));
+					}
 				}
 			}
 		}
-		RainField.Update(Dt, CamPos, CamFwd, BikeVel, RoadAt, CurrentRain, CurrentSnow, CurrentWet, SpraySources);
+		const FVector ToSun = SunAim.Pitch < 360.f ? -SunAim.Vector() : FVector::UpVector;
+		RainField.Update(Dt, CamPos, CamFwd, BikeVel, RoadAt, CurrentRain, CurrentSnow, CurrentWet, Tyres,
+		                 bPaused ? 0.f : Dt, ToSun);
 		return;
 	}
 	// Legacy fallback if M_RainDrop has not been generated yet.

@@ -1,14 +1,41 @@
 #include "RideRain.h"
 #include "Materials/MaterialInterface.h"
+#include "HAL/IConsoleManager.h"
 #include "ProceduralMeshComponent.h"
 
 namespace
 {
 constexpr int32 NumDrops = 4500;
-constexpr int32 NumSplashes = 180;
+constexpr int32 NumSplashes = 90;
 constexpr int32 TotalQuads = NumDrops + NumSplashes;
 constexpr float BoxHalfXY = 1150.f; // 23 m x 23 m near-to-mid volume around rider
 constexpr float BoxHalfZ = 650.f;   // 13 m tall
+constexpr int32 SprayQuads = Veloverse::Spray::MaxDrops + Veloverse::Spray::MaxMist;
+
+TAutoConsoleVariable<int32> CVarSpray(TEXT("ride.Spray"), 1, TEXT("Tyre spray on wet roads: 0 off, 1 on"));
+
+// Two triangles and the corner UVs for each of Quads quads.
+void QuadGrid(int32 Quads, TArray<int32>& OutTris, TArray<FVector2D>& OutUVs)
+{
+	OutUVs.SetNum(Quads * 4);
+	OutTris.SetNum(Quads * 6);
+	for (int32 I = 0; I < Quads; ++I)
+	{
+		const int32 V = I * 4;
+		const int32 T = I * 6;
+		OutUVs[V + 0] = FVector2D(0.f, 0.f);
+		OutUVs[V + 1] = FVector2D(1.f, 0.f);
+		OutUVs[V + 2] = FVector2D(1.f, 1.f);
+		OutUVs[V + 3] = FVector2D(0.f, 1.f);
+		OutTris[T + 0] = V + 0;
+		OutTris[T + 1] = V + 1;
+		OutTris[T + 2] = V + 2;
+		OutTris[T + 3] = V + 0;
+		OutTris[T + 4] = V + 2;
+		OutTris[T + 5] = V + 3;
+	}
+}
+
 constexpr float NearCullCm = 175.f; // keep oversized near-lens streaks out of the frame
 
 FORCEINLINE float WrapCoord(float Val, float Center, float Half)
@@ -42,24 +69,8 @@ void FRideRainField::Init(UProceduralMeshComponent* InMesh, UMaterialInterface* 
 	Splashes.SetNum(NumSplashes);
 	Verts.SetNumZeroed(TotalQuads * 4);
 	Normals.Init(FVector::UpVector, TotalQuads * 4);
-	UVs.SetNum(TotalQuads * 4);
 	Colors.SetNum(TotalQuads * 4);
-	Tris.SetNum(TotalQuads * 6);
-	for (int32 I = 0; I < TotalQuads; ++I)
-	{
-		const int32 V = I * 4;
-		const int32 T = I * 6;
-		UVs[V + 0] = FVector2D(0.f, 0.f);
-		UVs[V + 1] = FVector2D(1.f, 0.f);
-		UVs[V + 2] = FVector2D(1.f, 1.f);
-		UVs[V + 3] = FVector2D(0.f, 1.f);
-		Tris[T + 0] = V + 0;
-		Tris[T + 1] = V + 1;
-		Tris[T + 2] = V + 2;
-		Tris[T + 3] = V + 0;
-		Tris[T + 4] = V + 2;
-		Tris[T + 5] = V + 3;
-	}
+	QuadGrid(TotalQuads, Tris, UVs);
 	FRandomStream Rng(1337);
 	for (FDrop& D : Drops)
 	{
@@ -81,6 +92,20 @@ void FRideRainField::Init(UProceduralMeshComponent* InMesh, UMaterialInterface* 
 	Verts[0] = FVector(-BoxHalfXY, -BoxHalfXY, -BoxHalfZ);
 	Verts[1] = FVector(BoxHalfXY, BoxHalfXY, BoxHalfZ);
 	Mesh->CreateMeshSection_LinearColor(0, Verts, Tris, Normals, UVs, Colors, TArray<FProcMeshTangent>(), false);
+	TArray<int32> SprayTris;
+	SprayVerts.SetNumZeroed(SprayQuads * 4);
+	SprayNormals.Init(FVector::UpVector, SprayQuads * 4);
+	SprayColors.Init(FLinearColor(0, 0, 0, 0), SprayQuads * 4);
+	QuadGrid(SprayQuads, SprayTris, SprayUVs);
+	SprayVerts[0] = Verts[0]; // the same volume
+	SprayVerts[1] = Verts[1];
+	Mesh->CreateMeshSection_LinearColor(1, SprayVerts, SprayTris, SprayNormals, SprayUVs, SprayColors,
+	                                    TArray<FProcMeshTangent>(), false);
+	if (InMat)
+	{
+		Mesh->SetMaterial(1, InMat);
+	}
+	Mesh->SetMeshSectionVisible(1, false);
 	Mesh->BoundsScale = 2.f;
 	Mesh->SetVisibility(false);
 	bInitialized = true;
@@ -88,7 +113,7 @@ void FRideRainField::Init(UProceduralMeshComponent* InMesh, UMaterialInterface* 
 
 void FRideRainField::Update(float Dt, const FVector& CameraPos, const FVector& CameraForward, const FVector& BikeVel,
                             const FVector& RoadPos, float RainAmount, float SnowAmount, float WetAmount,
-                            const TArray<FVector>& SpraySources)
+                            const std::vector<Veloverse::Spray::FWheel>& Tyres, float SprayDt, const FVector& ToSun)
 {
 	if (!bInitialized || !Mesh)
 	{
@@ -96,9 +121,8 @@ void FRideRainField::Update(float Dt, const FVector& CameraPos, const FVector& C
 	}
 	const float Precip = FMath::Clamp(RainAmount, 0.f, 1.f);
 	const float Snow = FMath::Clamp(SnowAmount, 0.f, 1.f);
-	const float SpeedMs = BikeVel.Size() / 100.f;
-	const bool bAnySpray = WetAmount > 0.1f && SpeedMs > 3.5f && SpraySources.Num() > 0;
-	if (Precip < 0.01f && !bAnySpray)
+	const bool bSpray = CVarSpray.GetValueOnGameThread() != 0 && (Spray.Any() || (WetAmount > 0.01f && !Tyres.empty()));
+	if (Precip < 0.01f && !bSpray)
 	{
 		if (Mesh->IsVisible())
 		{
@@ -204,18 +228,15 @@ void FRideRainField::Update(float Dt, const FVector& CameraPos, const FVector& C
 		Colors[V + 0] = Colors[V + 1] = Colors[V + 2] = Colors[V + 3] = C;
 	}
 
-	// Update road splashes & rear-wheel tyre spray.
+	// Update road splashes.
 	FRandomStream SprayRng(static_cast<int32>(Clock * 1000.f) ^ 0x5A17);
-	const int32 SprayCount = bAnySpray ? FMath::Min(120, NumSplashes / 2) : 0;
-	const int32 RoadSplashCount = (Precip > 0.1f && Snow < 0.5f) ? (NumSplashes - SprayCount) : 0;
+	const int32 RoadSplashCount = (Precip > 0.1f && Snow < 0.5f) ? NumSplashes : 0;
 	const FVector CamRight = FVector::CrossProduct(FVector::UpVector, Fwd2D).GetSafeNormal();
 	for (int32 I = 0; I < NumSplashes; ++I)
 	{
 		const int32 V = (NumDrops + I) * 4;
 		FSplash& S = Splashes[I];
-		const bool bIsSpray = I < SprayCount;
-		const bool bIsRoadSplash = !bIsSpray && (I - SprayCount) < RoadSplashCount;
-		if (!bIsSpray && !bIsRoadSplash)
+		if (I >= RoadSplashCount)
 		{
 			Verts[V + 0] = Verts[V + 1] = Verts[V + 2] = Verts[V + 3] = FVector::ZeroVector;
 			Colors[V + 0] = Colors[V + 1] = Colors[V + 2] = Colors[V + 3] = FLinearColor(0, 0, 0, 0);
@@ -225,27 +246,13 @@ void FRideRainField::Update(float Dt, const FVector& CameraPos, const FVector& C
 		if (S.Age >= S.Life)
 		{
 			S.Age = 0.f;
-			if (bIsSpray)
-			{
-				const FVector& Src = SpraySources[I % SpraySources.Num()];
-				S.Pos = Src + FVector(SprayRng.FRandRange(-6.f, 6.f), SprayRng.FRandRange(-6.f, 6.f),
-				                      SprayRng.FRandRange(2.f, 12.f));
-				S.Vel = -Fwd2D * (SpeedMs * 28.f) + CamRight * SprayRng.FRandRange(-25.f, 25.f) +
-				        FVector(0.f, 0.f, SprayRng.FRandRange(20.f, 65.f));
-				S.Life = SprayRng.FRandRange(0.18f, 0.35f);
-				S.Size = SprayRng.FRandRange(7.f, 14.f);
-				S.Alpha = FMath::Clamp((SpeedMs - 3.f) / 10.f, 0.f, 1.f) * WetAmount * 0.07f;
-			}
-			else
-			{
-				const float Ahead = SprayRng.FRandRange(350.f, 1800.f);
-				const float Lat = SprayRng.FRandRange(-145.f, 145.f);
-				S.Pos = RoadPos + Fwd2D * Ahead + CamRight * Lat + FVector(0.f, 0.f, 2.f);
-				S.Vel = FVector(0.f, 0.f, SprayRng.FRandRange(12.f, 32.f));
-				S.Life = SprayRng.FRandRange(0.08f, 0.16f);
-				S.Size = SprayRng.FRandRange(1.8f, 3.0f);
-				S.Alpha = Precip * (1.f - Snow) * 0.07f;
-			}
+			const float Ahead = SprayRng.FRandRange(350.f, 1800.f);
+			const float Lat = SprayRng.FRandRange(-145.f, 145.f);
+			S.Pos = RoadPos + Fwd2D * Ahead + CamRight * Lat + FVector(0.f, 0.f, 2.f);
+			S.Vel = FVector(0.f, 0.f, SprayRng.FRandRange(12.f, 32.f));
+			S.Life = SprayRng.FRandRange(0.08f, 0.16f);
+			S.Size = SprayRng.FRandRange(1.8f, 3.0f);
+			S.Alpha = Precip * (1.f - Snow) * 0.07f;
 		}
 		S.Pos += S.Vel * SafeDt;
 		S.Vel.Z -= 240.f * SafeDt;
@@ -267,4 +274,136 @@ void FRideRainField::Update(float Dt, const FVector& CameraPos, const FVector& C
 	}
 
 	Mesh->UpdateMeshSection_LinearColor(0, Verts, Normals, UVs, Colors, TArray<FProcMeshTangent>());
+
+	if (bSpray)
+	{
+		UpdateSpray(SprayDt, SafeDt, CameraPos, BikeVel, WindVel * 0.25f, WetAmount, Tyres, ToSun, BoxCenter);
+	}
+	else if (bSprayShown)
+	{
+		Spray.Clear();
+		Mesh->SetMeshSectionVisible(1, false);
+		bSprayShown = false;
+	}
+}
+
+void FRideRainField::UpdateSpray(float Dt, float ViewDt, const FVector& CameraPos, const FVector& BikeVel,
+                                 const FVector& Wind, float Wet, const std::vector<Veloverse::Spray::FWheel>& Tyres,
+                                 const FVector& ToSun, const FVector& Origin)
+{
+	using namespace Veloverse::Spray;
+	const auto Of = [](const FVec& V) { return FVector(V.X, V.Y, V.Z); };
+	// A new route or a restart: leave nothing hanging where the bike was. The particles' floats keep
+	// under a millimetre at the island's far side (10 km out).
+	if (!Tyres.empty())
+	{
+		const FVector Tyre = Of(Tyres[0].Contact);
+		if (FVector::DistSquared(Tyre, LastTyre) > FMath::Square(1000.f))
+		{
+			Spray.Clear();
+		}
+		LastTyre = Tyre;
+	}
+	// The blur a drop leaves is its speed past the camera, which mostly rides with the bike; a cut
+	// is not a speed.
+	FVector CameraVel = ViewDt > 0.f ? (CameraPos - LastCamera) / ViewDt : BikeVel;
+	if (CameraVel.SizeSquared() > FMath::Square(4000.f))
+	{
+		CameraVel = BikeVel;
+	}
+	LastCamera = CameraPos;
+	Spray.Step(FMath::Min(Dt, 0.1f), Tyres, Wet, {static_cast<float>(Wind.X), static_cast<float>(Wind.Y), 0.f});
+
+	const FLinearColor Clear(0, 0, 0, 0);
+	const FLinearColor Water(0.80f, 0.85f, 0.92f, 1.f);
+	int32 Quad = 0;
+	bool bAny = false;
+	const auto Put = [&](const FVector& At, const FVector& Rt, const FVector& Up, float A)
+	{
+		const int32 V = Quad++ * 4;
+		const FVector L = At - Origin;
+		SprayVerts[V + 0] = L - Up - Rt;
+		SprayVerts[V + 1] = L - Up + Rt;
+		SprayVerts[V + 2] = L + Up + Rt;
+		SprayVerts[V + 3] = L + Up - Rt;
+		// Premultiplied for the additive M_RainDrop.
+		SprayColors[V + 0] = SprayColors[V + 1] = SprayColors[V + 2] = SprayColors[V + 3] =
+			FLinearColor(Water.R * A, Water.G * A, Water.B * A, 1.f);
+		bAny = true;
+	};
+	// Water scatters light forward: spray between the eye and the sun, or the bright cloud over it,
+	// is the brightest.
+	const auto Lit = [&](const FVector& View) // from the camera to the drop
+	{
+		return 0.8f + 0.9f * FMath::Cube(FMath::Max(0.f, static_cast<float>(View | ToSun)));
+	};
+	for (const FParticle& P : Spray.Drops)
+	{
+		if (P.Life <= 0.f)
+		{
+			continue;
+		}
+		const FVector At = Of(P.Pos);
+		const FVector Off = At - CameraPos;
+		const float Dist = FMath::Max(static_cast<float>(Off.Size()), 1.f);
+		const float Near = FMath::Clamp((Dist - 90.f) / 130.f, 0.f, 1.f);
+		if (Near <= 0.f || Dist > 6000.f)
+		{
+			continue;
+		}
+		const FVector View = Off / Dist;
+		const FVector Past = Of(P.Vel) - CameraVel;
+		const float Speed = static_cast<float>(Past.Size());
+		// Only what crosses the view draws a line; one coming at the eye stays a dot.
+		const FVector Along = Speed > 1.f ? FVector(Past / Speed) : FVector::UpVector;
+		FVector Side = FVector::CrossProduct(View, Along).GetSafeNormal();
+		if (Side.IsNearlyZero())
+		{
+			Side = FVector::RightVector;
+		}
+		// At least about a pixel wide, and fainter for it, or drops flicker in and out.
+		const float Wide = FMath::Max(P.Size, Dist * 0.0012f);
+		const float Thin = FMath::Pow(P.Size / Wide, 0.6f);
+		const float Long = FMath::Clamp(Speed / 75.f, Wide * 1.5f, 17.f);
+		const float T = P.Age / P.Life;
+		Put(At, Side * (Wide * 0.5f), Along * (Long * 0.5f), 0.75f * P.Alpha * Thin * Near * (1.f - T * T) * Lit(View));
+	}
+	for (const FParticle& P : Spray.Mist)
+	{
+		if (P.Life <= 0.f)
+		{
+			continue;
+		}
+		const FVector At = Of(P.Pos);
+		const FVector Off = At - CameraPos;
+		const float Dist = FMath::Max(static_cast<float>(Off.Size()), 1.f);
+		const float Near = FMath::Clamp((Dist - 130.f) / 200.f, 0.f, 1.f);
+		if (Near <= 0.f || Dist > 8000.f)
+		{
+			continue;
+		}
+		const FVector View = Off / Dist;
+		const float T = P.Age / P.Life;
+		const float Half = P.Size * (1.f + 3.4f * FMath::Sqrt(T)) * 0.5f;
+		const FVector Rt = FVector::CrossProduct(FVector::UpVector, View).GetSafeNormal();
+		const FVector Up = FVector::CrossProduct(View, Rt);
+		// The same water in a wider puff is fainter.
+		const float A = 0.075f * P.Alpha * FMath::Clamp(P.Age / 0.06f, 0.f, 1.f) * (1.f - T) * Near * Lit(View);
+		// Kept off the road, which would cut the puff in a straight line.
+		Put(FVector(At.X, At.Y, FMath::Max(At.Z, static_cast<double>(P.Ground + Half * 0.8f))), Rt * Half, Up * Half, A);
+	}
+	for (int32 V = Quad * 4; V < SprayVerts.Num(); ++V)
+	{
+		SprayVerts[V] = FVector::ZeroVector;
+		SprayColors[V] = Clear;
+	}
+	if (bAny)
+	{
+		Mesh->UpdateMeshSection_LinearColor(1, SprayVerts, SprayNormals, SprayUVs, SprayColors, TArray<FProcMeshTangent>());
+	}
+	if (bAny != bSprayShown)
+	{
+		Mesh->SetMeshSectionVisible(1, bAny);
+		bSprayShown = bAny;
+	}
 }

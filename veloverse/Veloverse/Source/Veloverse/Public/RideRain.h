@@ -1,9 +1,11 @@
 // 3D world-space rain, Frostholm snow, road splashes, and pack tyre spray.
-// Replaces the scrolling camera-locked rain cylinder shell with 4,500 world-space drops and 180
-// splashes in one UProceduralMeshComponent draw call, its whole mesh re-uploaded every frame.
+// Replaces the scrolling camera-locked rain cylinder shell with 4,500 world-space drops and 90
+// splashes in one UProceduralMeshComponent section, its whole mesh re-uploaded every frame. The
+// tyres' spray (WheelSpray.h) is a second section, uploaded only while there is some.
 #pragma once
 
 #include "CoreMinimal.h"
+#include "WheelSpray.h"
 
 class UMaterialInterface;
 class UProceduralMeshComponent;
@@ -14,7 +16,7 @@ public:
 	void Init(UProceduralMeshComponent* InMesh, UMaterialInterface* InMat);
 	void Update(float Dt, const FVector& CameraPos, const FVector& CameraForward, const FVector& BikeVel,
 	            const FVector& RoadPos, float RainAmount, float SnowAmount, float WetAmount,
-	            const TArray<FVector>& SpraySources);
+	            const std::vector<Veloverse::Spray::FWheel>& Tyres, float SprayDt, const FVector& ToSun);
 
 private:
 	struct FDrop
@@ -47,4 +49,16 @@ private:
 	TArray<FVector> Normals;
 	TArray<FVector2D> UVs;
 	TArray<FLinearColor> Colors;
+
+	void UpdateSpray(float Dt, float ViewDt, const FVector& CameraPos, const FVector& BikeVel, const FVector& Wind,
+	                 float Wet, const std::vector<Veloverse::Spray::FWheel>& Tyres, const FVector& ToSun,
+	                 const FVector& Origin);
+	Veloverse::Spray::FField Spray;
+	FVector LastCamera = FVector::ZeroVector;
+	FVector LastTyre = FVector::ZeroVector;
+	bool bSprayShown = false;
+	TArray<FVector> SprayVerts;
+	TArray<FVector> SprayNormals;
+	TArray<FVector2D> SprayUVs;
+	TArray<FLinearColor> SprayColors;
 };
