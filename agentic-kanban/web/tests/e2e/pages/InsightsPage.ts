@@ -1,5 +1,5 @@
 import { expect, type Locator, type Page } from "@playwright/test";
-import { API_VERSION, API_VERSION_HEADER } from "../../../src/api/apiVersion";
+import { API_VERSION_HEADER, WEB_API_VERSION } from "../../../src/api/apiVersion";
 
 // The Insights page: a tab on the desktop, a screen of its own on the phone.
 export class InsightsPage {
@@ -20,7 +20,7 @@ export class InsightsPage {
   // answerWith serves a made-up report in place of the server's own.
   async answerWith(report: unknown) {
     await this.page.route(/\/api\/insights\?/, (route) =>
-      route.fulfill({ json: report, headers: { [API_VERSION_HEADER]: String(API_VERSION) } }),
+      route.fulfill({ json: report, headers: { [API_VERSION_HEADER]: String(WEB_API_VERSION) } }),
     );
   }
 
