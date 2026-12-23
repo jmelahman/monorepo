@@ -404,7 +404,9 @@ movement off anywhere, and the bottle goes back into its cage. A pause holds it.
 own grip with the other view's (`URiderAnim::Other`), a fist closed on the bottle (`BottleFist`) or the
 open hand. The bottle is `bike/build_bottle.py`'s; until it's imported the rider doesn't drink.
 `-RideMoments=drink@12,shake-left@25,stop@40` starts movements (`FMoments::Names`, with `-left` for the
-left side) or breaks one off at those ride seconds, for captures.
+left side) or breaks one off at those ride seconds, for captures. It needs `-RideSway`: without it
+Motion is off in an unattended ride and nothing starts. A cue is dropped while the last movement is
+still ending (4 s on a TT bike, 7 s from the drops). `-RideCine` only works with `-RideClip`.
 
 `tests/rider_moments_test.cpp` checks the choosing, the breaking off and every pose on the way.
 `tests/rider_motion_test.cpp` (seated) and `tests/rider_stand_test.cpp` (standing) check it on the real skeletons in `tests/data/rider_takes.inc`. After
