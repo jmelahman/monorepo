@@ -41,7 +41,7 @@ Each route's climbs are timed separately, so a best on one doesn't count on anot
 
 This is a test build for Linux x86-64 with a Vulkan GPU, packed as
 `veloverse-linux-<date>-<time>.tar.gz`. It unpacks to one folder, `package_<date>`, so it sits
-beside an earlier build's `package_snap` without touching it:
+beside an earlier build's folder without touching it:
 
 ```sh
 tar -xzf veloverse-linux-<date>-<time>.tar.gz
@@ -78,60 +78,45 @@ Bluetooth (BlueZ / libdbus), or bridge them through your phone over Wi-Fi. Video
 the start and pause menus: overall quality, individual scalability groups, render scale,
 frame-rate cap and VSync.
 
-## What's new since the last test build (21 December)
+## What's new since the last test build (22 December, 06:44)
 
-- **Unlocks:** riding now earns bikes and kits. Road Midnight is open from the start; the other
-  bikes open at rider levels 2, 3, 5, 7, 10, 13 and 16, three kits at levels 4, 6 and 9, and four
-  more kits for goals (ride every route, PRs on 3 climbs, 30 km in a week, 1,000 m climbed).
-  Settings > Kit says what opens each, the start menu and ride summary show goal progress, and the
-  summary offers "Try it on". A bike your profile already rides stays yours.
-- **Rider movement:** the rider now leans into bends, pedals through the shoulders, breathes and
-  reacts to speed and effort, with hands on the bars and feet on the pedals. The Motion setting
-  scales it; Off keeps the plain animation.
-- **Rider's hips:** the pinch at the hips and the faceted shorts are fixed, the shorts are matte,
-  and the rider's textures stay sharp.
-- **Power panel:** a grid of four stats you choose, under power, W/kg and zone. Set them in
-  Settings > Power panel, or click one while paused. A stat with no sensor shows a dash.
-- **Harbor promenade:** laid in concrete slabs with straight lawn edges, and a sharper dirt path.
-- **Coast guardrails:** fitted end to end, bent round tight corners, with their tops in line.
-- **Vael:** darker, more varied grass with no mint or blue cast, and more broken-up rock.
-- **Sea sound:** the surf now fades with distance, height and trees as you leave the coast.
-- **Grass:** how far grass is drawn is now separate from what is kept loaded, nearby grass arrives
-  first, and the Moor keeps more graphics memory free.
+- **Standing pedalling:** the rider comes out of the saddle on sprints and steep climbs, and now
+  and then on a long climb.
+- **TT rider:** real fists on the aerobars, forearms on the arm rests, and elbows and hands turned
+  properly when standing.
+- **Wind on the bridges:** recorded storm wind fades in on each bridge deck.
+- **Ride sound:** it is made on the audio thread, so slow frames no longer leave gaps.
+- **Coast guardrails:** grey steel instead of near-black, with matching post feet and plants kept
+  clear of the rail.
+- **Plants:** shrubs, wildflowers and ferns no longer glare grey-white, and light comes through
+  their leaves.
+- **The Moor:** peat, stones and heather fill the gaps in the heath, tors sit on the slopes, the
+  sand track carries on under the path, and the black heath clumps are lit like other leaves.
+- **East bridge** (Moor to Frostholm): the missing 400 m of road surface is back.
+- **Fence and bench timber:** drawn with its own material instead of the grey default.
+
 ## Please check
 
-1. **Unlocks:** finish a ride and read the summary. Do the level, unlock and goal bars make sense
-   and fit on screen? Open Settings > Kit: does each locked bike and kit say how to get it? To
-   look at a locked bike anyway, start with `-RideBike=tt_ion` (or another bike's name).
-2. **Rider** (Chase view, and look left or right): hips, thighs and shorts through the pedal
-   stroke, for both riders. Does the movement look natural in bends, at speed and coasting? Do
-   hands or feet slip off?
-3. **Power panel:** choose your four stats, quit and start again. Are they still there?
-4. **Harbor promenade:** ride the Harbor & Viaduct Loop. Do the slabs and lawn edges look real up
-   close?
-5. **Coast guardrails** (Grand Tour, from about 2.5 km): any gaps, steps, overlaps or rails
-   floating off the road?
-6. **Vael:** is the grass a believable colour, and the rock less blotchy?
-7. **Sea sound:** ride from the coast into Greenwood. Does the surf fade away smoothly?
-8. **Frame rate and grass:** especially on the Moor and on High, does it stay comfortable, and can
-   you see where the grass ends?
+1. **Standing:** sprint, then ride a steep climb at a low cadence, in Chase and cockpit view, on a
+   road bike and the TT bike (`-RideBike=tt_ion`). Does the rider rise and sit smoothly?
+2. **TT rider:** do the hands and elbows look right on the aerobars and on the base bar?
+3. **Coast guardrails** (Grand Tour, from about 2.5 km): grey steel, feet on the ground, no plants
+   through the rail?
+4. **The Moor:** are the gaps filled, and do the tors and sand track look like they belong?
+5. **Leaves:** do any shrubs or ferns look white, or nearly black?
+6. **Sound:** on a bridge, does the wind come and go smoothly? Do you hear any gaps or clicks?
+7. **Frame rate:** especially on the Moor and on High, does it stay comfortable?
+
 ## Not in yet
 
-- **Standing pedalling:** the rider stays in the saddle.
-- **Wind on the bridges.**
-- **Vael's slopes:** only its grass and rock changed; the slopes themselves are still to do.
-- **Walkers:** no new ones since the last build.
+- **Drinking, looking back and changing grip:** the rider doesn't do these yet.
+- **Vael's slopes:** still to do.
 - **Gestures:** the rider doesn't wave or gesture.
 - **A brake sound:** the game has no braking to play it on.
 - **Windows:** this test build is Linux only.
+
 ## Known issues
 
-- **East bridge** (Moor to Frostholm): there is no road surface for about 400 m mid-span. A fix is
-  under way and is not in this build.
-- **Grey-white leaves:** some shrubs and flower leaves along the harbour viaduct, and some plants at
-  Vael, have no colour. The 21 December build has the same viaduct shrubs.
-- **Black coast rail:** the coast guardrail looks near-black in the game. The 21 December build has
-  it too.
 - Rare GPU device loss (about 1 in 50 rides).
 - Rare hang on load and rare crash on quit.
 - Small patches can show behind the female rider's knees.
@@ -140,6 +125,9 @@ frame-rate cap and VSync.
 
 ## Credits
 
+- **"Storm wind on bridge.wav"** (the wind on the bridges) by juskiddink,
+  https://freesound.org/people/juskiddink/sounds/81187/, licensed under
+  [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). High-passed, looped and level set.
 - **Five Birch trees pack (lowpoly, LODs)** by LOLIPOP,
   https://www.fab.com/listings/b993c6a4-09bc-4cb4-a0a3-0cfa68299d29, licensed under
   [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Its bark and leaf textures were
