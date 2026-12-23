@@ -115,7 +115,7 @@ void URideMenu::PaintPanelSettings(FPaintContext& C, float Left, float Right, fl
 	       P.Font("Medium", 16.f), Muted);
 	float RowY = Y + 40.f;
 	const TArray<FString> Powers = {TEXT("Live"), TEXT("3 s average")};
-	P.Text(Left, Mid(RowY + 40.f, 20.f), TEXT("Big number"), P.Font("Bold", 20.f), Ink);
+	P.Text(Left, Mid(RowY + 40.f, 20.f), TEXT("Power"), P.Font("Bold", 20.f), Ink);
 	C.Segmented(TEXT("pbig"), RowRight - C.SegmentedWidth(Powers, 15.f, 96.f), RowY + 19.f, Powers,
 	            C.Pawn->Profile.bPanelPower3s ? 1 : 0, [M](int32 I) { M->SetPanelPower3s(I == 1); }, 42.f, 15.f,
 	            96.f);
