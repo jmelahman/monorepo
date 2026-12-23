@@ -427,11 +427,13 @@ def test_saved_job_286_self_check_reports_no_difference():
 
 def test_bench_ab_interleaves_and_writes_manifest(tmp_path):
     order_log = tmp_path / "order.txt"
+    args_log = tmp_path / "args.txt"
     fake_ride = tmp_path / "fake_ride.sh"
     fake_ride.write_text(
         f"""#!/usr/bin/env bash
 set -eu
 echo "${{OC_RIDE_CSV##*/}}" >> "{order_log}"
+printf '%s\\n' "$*" >> "{args_log}"
 mkdir -p "$OC_OUT"
 touch "$OC_OUT/dummy.png"
 python3 - "$OC_RIDE_CSV" <<'PY'
@@ -474,6 +476,10 @@ PY
             "1.0",
             "--sample-interval",
             "0.2",
+            "--route",
+            "Mainland Classic",
+            "--b-args",
+            "-RideView=2",
             "--out",
             str(out_dir),
             "--no-build",
@@ -495,6 +501,10 @@ PY
         "vael_q3_r2_A.csv",
         "vael_q3_r2_B.csv",
     ]
+    # The game takes the first match, so a side's own arguments come before the bench's.
+    a_line, b_line = args_log.read_text(encoding="utf-8").splitlines()[:2]
+    assert "-RideRoute=Mainland Classic" in a_line and "-RideView=2" not in a_line
+    assert b_line.index("-RideView=2") < b_line.index("-RideView=1")
     assert not (out_dir / "tmp_frames").exists()
     manifest = json.loads((out_dir / "manifest.json").read_text(encoding="utf-8"))
     assert len(manifest["runs"]) == 8

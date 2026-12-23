@@ -15,12 +15,14 @@
 #   --skip N              warmup frames skipped in comparison (default: 300)
 #   --limit MS            spread / change threshold in ms (default: 1.0)
 #   --sample-interval S   telemetry sample interval in seconds (default: 1.0)
-#   --a-args "ARGS"       extra game arguments for A runs
+#   --a-args "ARGS"       extra game arguments for A runs; they win over the ones set here
+#                         (e.g. -RideView=2 for the chase view)
 #   --b-args "ARGS"       extra game arguments for B runs
 #   --a-cvars "CVARS"     OC_CVARS for A runs (semicolon or comma separated)
 #   --b-cvars "CVARS"     OC_CVARS for B runs (semicolon or comma separated)
 #   --a-map MAP           level for A runs (default: OC_MAP or /Game/World/L_World)
 #   --b-map MAP           level for B runs (default: OC_MAP or /Game/World/L_World)
+#   --route TITLE         ride this route (its title, e.g. "Mainland Classic"; default: the level's first)
 #   --out DIR             output directory (default: shared scratch/<ticket>/bench_ab/<tag>)
 #   --no-build            skip scripts/build_editor.sh
 #
@@ -46,6 +48,7 @@ a_cvars=
 b_cvars=
 a_map=${OC_MAP:-/Game/World/L_World}
 b_map=${OC_MAP:-/Game/World/L_World}
+route=()
 out=
 do_build=1
 ride_script=${OC_RIDE_SCRIPT:-$here/ride_test.sh}
@@ -108,6 +111,10 @@ while [ $# -gt 0 ]; do
 		b_map=$2
 		shift 2
 		;;
+	--route)
+		route=(-RideRoute="$2")
+		shift 2
+		;;
 	--out)
 		out=$2
 		shift 2
@@ -117,7 +124,7 @@ while [ $# -gt 0 ]; do
 		shift
 		;;
 	-h | --help)
-		sed -n '2,28p' "$0"
+		sed -n '2,29p' "$0"
 		exit 0
 		;;
 	-*)
@@ -228,10 +235,10 @@ for ((rep = 1; rep <= reps; rep++)); do
 				OC_OUT="$tmp_frames" \
 				OC_RIDE_CSV="$csv_path" \
 				bash "$ride_script" 250 999 "$start" \
+				"${side_extra[@]+"${side_extra[@]}"}" "${route[@]+"${route[@]}"}" \
 				-RideQuality="$quality" -RideTimeOfDay=2 -RideWeather=1 -RideView=1 \
 				-Benchmark -FPS="$fps" -csvCaptureFrames="$frames" -ExitAfterCsvProfiling \
-				-csvGpuStats '-ExecCmds=t.MaxFPS 0,r.VSync 0' \
-				"${side_extra[@]+"${side_extra[@]}"}"
+				-csvGpuStats '-ExecCmds=t.MaxFPS 0,r.VSync 0'
 			rc=$?
 			set -e
 
