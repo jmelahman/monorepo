@@ -54,6 +54,7 @@ export default defineConfig({
             { text: 'Header usage', link: '/guide/usage' },
             { text: 'Board files', link: '/guide/board-files' },
             { text: 'Monorepos', link: '/guide/monorepos' },
+            { text: 'Disk space', link: '/guide/disk' },
             { text: 'Mobile', link: '/guide/mobile' },
             { text: 'Desktop app', link: '/guide/desktop' },
             { text: 'Linux reports', link: '/guide/linux-reports' },

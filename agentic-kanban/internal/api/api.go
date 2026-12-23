@@ -1,6 +1,7 @@
 package api
 
 import (
+	"cmp"
 	"context"
 	"net/http"
 	"strings"
@@ -60,6 +61,9 @@ type Deps struct {
 	// MetaReviewRunner overrides the headless model runner for friction
 	// meta-reviews. Nil uses the configured harness CLI.
 	MetaReviewRunner friction.Runner
+	// ProcRoot is where disk clearing looks for running processes; "" is
+	// /proc.
+	ProcRoot string
 	// Deploy customizes /api/server/* self-deploy routes; nil uses defaults.
 	Deploy *DeployConfig
 	// Kick asks for a board's files to be synced soon, after a route edits
@@ -124,6 +128,7 @@ func NewMux(d Deps) http.Handler {
 		build:            d.Build,
 		reporter:         d.Reporter,
 		jobs:             d.Jobs,
+		procRoot:         cmp.Or(d.ProcRoot, "/proc"),
 		director:         d.Director,
 		triage:           systemone.Record(d.Triage, systemone.SiteFinishedTriage, d.Store),
 		metaReviewRunner: d.MetaReviewRunner,
@@ -305,6 +310,8 @@ func NewMux(d Deps) http.Handler {
 	mux.HandleFunc("POST /api/boards/{id}/tickets/{slug}/land", h.landTicket)
 	mux.HandleFunc("POST /api/boards/{id}/tickets/{slug}/check", h.checkTicket)
 	mux.HandleFunc("POST /api/worktrees/prune", h.pruneWorktrees)
+	mux.HandleFunc("GET /api/disk", h.diskReport)
+	mux.HandleFunc("POST /api/disk/clear", h.diskClear)
 	mux.HandleFunc("GET /api/worktrees/report", h.reportWorktrees)
 	mux.HandleFunc("GET /api/boards/{id}/archived", h.listArchivedTickets)
 	mux.HandleFunc("DELETE /api/boards/{id}/archived", h.deleteAllArchived)

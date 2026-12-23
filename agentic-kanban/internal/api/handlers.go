@@ -71,17 +71,20 @@ type handlers struct {
 	modelMismatchMu   sync.Mutex
 	modelMismatchSeen map[modelMismatchKey]bool
 
-	store       *db.Store
-	sessions    *session.Manager
-	hooks       *hooks.Runner
-	config      *config.Config
-	thumbs      *thumbCache
-	tasks       *tasks.Runner
-	bus         *EventBus
-	build       BuildInfo
-	reporter    *errreport.Reporter
-	push        *push.Service
-	jobs        *jobs.Queue
+	store    *db.Store
+	sessions *session.Manager
+	hooks    *hooks.Runner
+	config   *config.Config
+	thumbs   *thumbCache
+	tasks    *tasks.Runner
+	bus      *EventBus
+	build    BuildInfo
+	reporter *errreport.Reporter
+	push     *push.Service
+	jobs     *jobs.Queue
+	procRoot string
+	// diskMu lets one clearing run at a time.
+	diskMu      sync.Mutex
 	director    *director.Director
 	triage      systemone.Asker
 	deployCfg   *DeployConfig

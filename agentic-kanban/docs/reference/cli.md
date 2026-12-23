@@ -485,6 +485,18 @@ kanban worktree prune --board 3 --dry-run
 kanban worktree prune --board 3 --idle-days 30
 ```
 
+## `disk report [--json]`
+
+Lists the biggest things boards declare as clearable, plus the server's worktrees and data, with size, age, what made it, and whether it may be cleared or why not. See [Disk space](/guide/disk).
+
+## `disk clear <item>... | --until <GB> [--dry-run] [--json]`
+
+Clears the named items, or the cheapest to rebuild until `--until` GB are free on the data directory's filesystem. `--dry-run` removes nothing. The server refuses anything [protected](/guide/disk#what-is-never-cleared). Only the board's director or the user may run it; worker sessions receive `403`.
+
+## `disk allow [project dir]`
+
+Approves the places the project's `board.json` declares as clearable, replacing earlier approvals for that folder. It writes a file beside your user config without contacting the server, and refuses to run in a session. Run it from your own shell.
+
 ## `column archive-all <id>`
 
 Archives every ticket in the column. Find column IDs with `kanban board state`.

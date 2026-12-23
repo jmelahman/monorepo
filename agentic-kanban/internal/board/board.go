@@ -54,6 +54,27 @@ type Board struct {
 	// in GB (GiB), required before a job on that resource starts, for example
 	// {"unreal": 12}. Unset or 0 disables the check.
 	ResourceMinMemoryGB map[string]float64 `json:"resource_min_memory_gb,omitempty"`
+	// Clearable declares the places "kanban disk clear" may remove from. An
+	// entry counts only once the user has approved that exact entry with
+	// "kanban disk allow": the director can write this file, so the file alone
+	// permits nothing.
+	Clearable []Clearable `json:"clearable,omitempty"`
+}
+
+// Clearable is one declared place of rebuildable files.
+type Clearable struct {
+	// Name says what made the files, such as "Go build cache".
+	Name string `json:"name"`
+	// Path is a glob (no "**"): absolute, under "~/", or relative to the
+	// project root. Each match is one item that is removed whole.
+	Path string `json:"path"`
+	// KeepNewest keeps the N most recently modified matches.
+	KeepNewest int `json:"keep_newest,omitempty"`
+	// RebuildCost orders "--until": the lowest is removed first.
+	RebuildCost int `json:"rebuild_cost,omitempty"`
+	// Busy names processes that use the place without holding its files open
+	// all the time, such as "go" for the Go cache.
+	Busy []string `json:"busy,omitempty"`
 }
 
 // ResourceMinMemoryBytes returns the minimum MemAvailable in bytes required

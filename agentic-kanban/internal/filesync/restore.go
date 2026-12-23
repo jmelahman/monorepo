@@ -76,6 +76,7 @@ func ensureMirror(ctx context.Context, d *db.Store, b *db.Board, root string, kn
 			}
 			bb.Director = known.Director
 			bb.ResourceMinMemoryGB = maps.Clone(known.ResourceMinMemoryGB)
+			bb.Clearable = slices.Clone(known.Clearable)
 		} else {
 			bb.Lanes = lanesFromTickets(root)
 		}

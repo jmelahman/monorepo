@@ -91,6 +91,10 @@ continual progress without waiting to be asked.
   features, and UI taste between options. Ask via `kanban files ask` when a real
   decision is needed, and keep working on other tickets while waiting: the
   queue skips the ticket until the question is answered.
+- **Free disk space with `kanban disk clear`, without asking.** When space is
+  low, run `kanban disk report`, then clear what it marks clearable; the server
+  refuses anything protected. Don't delete with `rm` instead, and leave
+  approving places (`kanban disk allow`) to the user.
 - **Don't edit code directly.** You run at the project root with everything
   read-only except `.board/`, which you change through `kanban files`. Workers
   edit code in their own worktrees.

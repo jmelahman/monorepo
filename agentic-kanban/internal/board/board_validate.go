@@ -24,6 +24,21 @@ var ErrInvalidSlug = errors.New("invalid ticket slug")
 
 var staffNameRE = regexp.MustCompile(`^[a-z0-9][a-z0-9-]*$`)
 
+func validateClearable(places []Clearable) error {
+	for i, c := range places {
+		if strings.TrimSpace(c.Name) == "" || strings.TrimSpace(c.Path) == "" {
+			return fmt.Errorf("clearable[%d] needs a name and a path", i)
+		}
+		if slices.Contains(strings.Split(c.Path, "/"), "..") || strings.Contains(c.Path, "**") {
+			return fmt.Errorf("clearable[%d] path %q may not use \"..\" or \"**\"", i, c.Path)
+		}
+		if c.KeepNewest < 0 {
+			return fmt.Errorf("clearable[%d] keep_newest must be >= 0", i)
+		}
+	}
+	return nil
+}
+
 func (b *Board) validate(root string) error {
 	if b.Version != Version {
 		return fmt.Errorf("version %d, want %d", b.Version, Version)
@@ -49,6 +64,9 @@ func (b *Board) validate(root string) error {
 		}
 	}
 	if err := ValidateResourceMinMemory(b.ResourceMinMemoryGB); err != nil {
+		return err
+	}
+	if err := validateClearable(b.Clearable); err != nil {
 		return err
 	}
 	if b.Director != nil {

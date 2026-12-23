@@ -102,6 +102,8 @@ type Options struct {
 	// Jobs are the job records on disk when the queue loads, as an earlier
 	// server would have left them.
 	Jobs []jobs.Job
+	// ProcRoot is where disk clearing looks for processes; "" is /proc.
+	ProcRoot string
 }
 
 // NoticeRecorder is a director AgentIO that records notices sent to it, for
@@ -230,8 +232,8 @@ func NewWithOptions(t testing.TB, opts Options) *Env {
 
 	handler := api.NewMux(api.Deps{
 		Context:  apiCtx,
-		UsageNow: opts.UsageNow,
-		Store:    store, Sessions: sessionMgr, Hooks: hookRunner, Config: cfg,
+		UsageNow: opts.UsageNow, ProcRoot: opts.ProcRoot,
+		Store: store, Sessions: sessionMgr, Hooks: hookRunner, Config: cfg,
 		Bus: bus, Push: pushSvc, Jobs: jobQueue, Director: directors, Triage: opts.Triage,
 		MetaReviewRunner: opts.MetaReviewRunner, Usage: usage,
 	})

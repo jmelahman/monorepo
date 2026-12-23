@@ -728,6 +728,14 @@ Serves the job's output at index `n` of its `outputs`, with the same image/video
 
 The routes in this section answer 404 for a board that keeps no `.board/` files. Ticket and research slugs in `/{slug}` routes must match `^[a-z0-9][a-z0-9-]*$`; an invalid slug returns 400.
 
+### `GET /api/disk`
+
+The [disk report](/guide/disk): `{ "dry_run": true, "items": [{ "path", "size", "modified", "made_by", "clearable", "reason", "rebuild_cost", "removed" }], "freed_bytes": 0, "free_bytes", "warnings" }`, biggest first. Sizes are bytes.
+
+### `POST /api/disk/clear`
+
+Body: either `{ "items": ["/absolute/path"] }` or `{ "until_gb": 40 }` (not both, else `400`), plus optional `dry_run`. Returns the same shape, listing each item considered; a protected item has `clearable: false` and a `reason`, and the request still returns `200`. What may go is decided by the server from the [approved places and protections](/guide/disk#what-is-never-cleared); no field overrides them. Only the board's director or the user may call it; worker sessions and other actors receive `403`.
+
 ## Push notifications
 
 See [Mobile](/guide/mobile#notifications). A subscription is one browser's registration with its push service, identified by its `endpoint` URL.

@@ -24,6 +24,10 @@ user plan work, inspect the codebase, and manage tickets on the kanban board.
   showing; `--answer` answers the prompt, only when the user asks you to.
 - **Never run a background `kanban wait` loop** unless the user explicitly asks
   you to monitor the board in the background.
+- **Free disk space with `kanban disk clear`, without asking.** When space is
+  low, run `kanban disk report`, then clear what it marks clearable; the server
+  refuses anything protected. Don't delete with `rm` instead, and leave
+  approving places (`kanban disk allow`) to the user.
 - **Don't edit code directly.** You run at the project root with everything
   read-only except `.board/`, which you change through `kanban files`. Workers
   edit code in their own worktrees when the user asks you to run them.
