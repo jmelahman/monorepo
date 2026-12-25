@@ -574,9 +574,16 @@ void Walk(UPoseableMeshComponent& Body, const TArray<FTransform>& Rest, double S
 	const FTransform Path = WalkPath(Seconds, Index);
 	Body.SetWorldTransform(Path * Bench);
 	auto Bone = [&](FName Name) { return Rest[Body.GetBoneIndex(Name)]; };
-	auto Place = [&](FName Name, const FTransform& Xf)
+	// Joints put somewhere this frame, in component space. The rig is in metres under a root
+	// scaled by 100, so each keeps its bind scale: at a scale of 1 its part of the body vanishes.
+	TArray<FTransform, TInlineAllocator<128>> Posed(Rest);
+	TBitArray<> Placed(false, Rest.Num());
+	auto Place = [&](FName Name, const FQuat& Rotation, const FVector& Location)
 	{
-		Body.SetBoneTransformByName(Name, Xf, EBoneSpaces::ComponentSpace);
+		const int32 I = Body.GetBoneIndex(Name);
+		Posed[I].SetRotation(Rotation);
+		Posed[I].SetLocation(Location);
+		Placed[I] = true;
 	};
 	// Longer legs swing slower.
 	const double HipHeight = Bone("thigh_l").GetLocation().Z;
@@ -645,7 +652,7 @@ void Walk(UPoseableMeshComponent& Body, const TArray<FTransform>& Rest, double S
 	};
 	auto Put = [&](FName Name, const FPiece& Piece)
 	{
-		Place(Name, FTransform(Piece.Turn * Bone(Name).GetRotation(), Piece.To));
+		Place(Name, Piece.Turn * Bone(Name).GetRotation(), Piece.To);
 	};
 	FPiece Pelvis = Trunk("pelvis", Still, 5 * Weight * Swing, -2.5 * Weight * Stand, 0);
 	Pelvis.To.Y -= 1.6 * Weight * Stand; // over the standing leg
@@ -679,11 +686,8 @@ void Walk(UPoseableMeshComponent& Body, const TArray<FTransform>& Rest, double S
 	// Rotate the bind-pose segment onto a solved limb, preserving its twist.
 	auto Aim = [&](FName Joint, FName Child, const FVector& Start, const FVector& End)
 	{
-		FTransform Xf = Bone(Joint);
-		const FVector Axis = Bone(Child).GetLocation() - Xf.GetLocation();
-		Xf.SetRotation(FQuat::FindBetweenVectors(Axis, End - Start) * Xf.GetRotation());
-		Xf.SetLocation(Start);
-		Place(Joint, Xf);
+		const FVector Axis = Bone(Child).GetLocation() - Bone(Joint).GetLocation();
+		Place(Joint, FQuat::FindBetweenVectors(Axis, End - Start) * Bone(Joint).GetRotation(), Start);
 	};
 	for (const FLeg& Leg : Legs)
 	{
@@ -696,7 +700,7 @@ void Walk(UPoseableMeshComponent& Body, const TArray<FTransform>& Rest, double S
 		const FVector Knee = Hip + Line.GetSafeNormal() * Along + Bend * FMath::Sqrt(FMath::Max(0., UpperSq - Along * Along));
 		Aim(Leg.Thigh, Leg.Calf, Hip, Knee);
 		Aim(Leg.Calf, Leg.Foot, Knee, Leg.Ankle);
-		Place(Leg.Foot, FTransform(Leg.Shoe, Leg.Ankle));
+		Place(Leg.Foot, Leg.Shoe, Leg.Ankle);
 	}
 	for (int32 Side : {-1, 1})
 	{
@@ -713,6 +717,23 @@ void Walk(UPoseableMeshComponent& Body, const TArray<FTransform>& Rest, double S
 		Aim(Arm, Forearm, Shoulder, Elbow);
 		Aim(Forearm, Hand, Elbow, Elbow + FVector(1.25 * Sweep + 0.2, Side * 0.02, -1));
 	}
+
+	// Write the pose in one pass: SetBoneTransformByName rebuilds the whole skeleton per joint.
+	const FReferenceSkeleton& Ref = Body.GetSkinnedAsset()->GetRefSkeleton();
+	const TArray<FTransform>& Bind = Ref.GetRefBonePose();
+	for (int32 I = 1; I < Posed.Num(); ++I)
+	{
+		const FTransform& Parent = Posed[Ref.GetParentIndex(I)];
+		if (Placed[I])
+		{
+			Body.BoneSpaceTransforms[I] = Posed[I].GetRelativeTransform(Parent);
+		}
+		else
+		{
+			Posed[I] = Bind[I] * Parent;
+		}
+	}
+	Body.MarkRefreshTransformDirty();
 }
 } // namespace
 
