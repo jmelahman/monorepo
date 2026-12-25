@@ -401,6 +401,11 @@ Megascans with FBX meshes go in three steps, chained in one background run:
   would silence it.
 - **Trees** are static Nanite bakes (`oc.py static-trees`). Skeletal PVE trees overflow the
   skinning buffer.
+- **Nanite and UV-drawn lines:** Nanite weighs a flat mesh's shape, not its UVs, so a junction pad
+  of 1,500-9,000 triangles was drawn with about 256 and its edge lines jogged 4-5 cm. The painted
+  pads (`pads.json`) are imported without it. Setting `nanite_settings` as a property doesn't
+  rebuild the mesh; `StaticMeshEditorSubsystem.set_nanite_settings(mesh, settings, True)` does.
+  Check with `mesh.get_num_triangles(0)`.
 - **PCG:** its classes are exposed to Python (`out/qa/probe_pcg.py`). Placement rules live in
   the numpy generators for now, which are fast and can't crash the editor.
 - **`rebuild-ground` shoots every view after the rebuild** unless given `--no-stills`, under

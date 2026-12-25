@@ -580,8 +580,13 @@ def road_instance(parent):
 def roads(material, path=None, trail=None):
     """The road pieces: road_path_*.gltf in `path` (the remote country's dirt path),
     road_trail_*.gltf in `trail` (the town's bike trail), the rest in the level's road instance
-    of `material`."""
+    of `material`. The painted junction pads (pads.json) go without Nanite: their edge lines are
+    drawn by u across flat ground, which it simplified to 256 triangles, and the lines jogged."""
     material = road_instance(material)
+    painted = set()
+    if os.path.exists(f"{SRC}/pads.json"):
+        with open(f"{SRC}/pads.json") as f:
+            painted = set(json.load(f))
     count = 0
     for name in sorted(os.listdir(SRC)):
         if not (name.startswith("road_") and name.endswith(".gltf")):
@@ -609,8 +614,10 @@ def roads(material, path=None, trail=None):
                 if isinstance(a, unreal.StaticMesh)
             )
             nanite = mesh.get_editor_property("nanite_settings")
-            nanite.set_editor_property("enabled", True)
-            mesh.set_editor_property("nanite_settings", nanite)
+            nanite.set_editor_property("enabled", stem not in painted)
+            # Applied, so the mesh is rebuilt: set as a property alone it kept the old triangles.
+            editor = unreal.get_editor_subsystem(unreal.StaticMeshEditorSubsystem)
+            editor.set_nanite_settings(mesh, nanite, True)
             assets.save_loaded_asset(mesh, False)
         actor = lib.mesh_actor(mesh, label=stem, folder="Road", materials={0: surface})
         if path is not None:

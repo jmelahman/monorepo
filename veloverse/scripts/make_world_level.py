@@ -2770,7 +2770,7 @@ def main():
                 along,
             )
     # Each junction's pad.
-    pad_wear = {}
+    pad_wear, painted = {}, []
     for n in pads:
         surface = "path" if pad_path[n] else "asphalt"
         half = PATH_HALF if pad_path[n] else mi.ROAD_HALF
@@ -2785,8 +2785,13 @@ def main():
         pad_wear[n] = float(np.mean(wear))
         spread = PATH_SPREAD if pad_path[n] else 2.4
         mesh = net.pad_mesh(n, half, wear, sink, BANK, spread, lines=not pad_path[n])
-        mesh.write(f"{OUT}/road_{surface}_{count[surface]:03d}.gltf")
+        stem = f"road_{surface}_{count[surface]:03d}"
+        mesh.write(f"{OUT}/{stem}.gltf")
+        if not pad_path[n]:
+            painted.append(stem)
         count[surface] += 1
+    with open(f"{OUT}/pads.json", "w") as f:  # climb_world.roads builds these without Nanite
+        json.dump(painted, f)
     with open(f"{OUT}/trail.json", "w") as f:
         dressing = trail_dressing(line, trail_mask(plan, line), bridge_spans(bridge))
         for key, items in deck_rails(net, raise_by).items():
