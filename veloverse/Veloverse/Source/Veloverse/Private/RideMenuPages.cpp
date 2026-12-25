@@ -1981,6 +1981,9 @@ void URideMenu::PaintSettings(FPaintContext& C) const
 		// Two columns from here: what the game is built with, then everything that asks to be named.
 		const float ColGap = 32.f;
 		const float ColW = (InnerW - ColGap) * 0.5f;
+		// Below 1080 lines a long bold title draws up to 4% wider than it measures, so the author
+		// after it keeps that much clear.
+		const float Drawn = 1.05f;
 		auto Cell = [&](int32 I, float RowH, const FString& Title, const FString& Tail, const FString& Detail)
 		{
 			const float X = Left + (I % 2) * (ColW + ColGap);
@@ -1988,8 +1991,8 @@ void URideMenu::PaintSettings(FPaintContext& C) const
 			const FSlateFontInfo TitleFont = P.Font("Bold", 16.f);
 			const FSlateFontInfo DetailFont = P.Font("Medium", 14.f);
 			const float TailW = Tail.IsEmpty() ? 0.f : P.Width(Tail, DetailFont) + 8.f;
-			const float TitleW = P.Text(X, Top + 18.f, P.Fit(Title, TitleFont, ColW - TailW), TitleFont, Ink);
-			P.Text(X + TitleW + 8.f, Top + 18.f, Tail, DetailFont, Soft);
+			const float TitleW = P.Text(X, Top + 18.f, P.Fit(Title, TitleFont, (ColW - TailW) / Drawn), TitleFont, Ink);
+			P.Text(X + TitleW * Drawn + 8.f, Top + 18.f, Tail, DetailFont, Soft);
 			P.Text(X, Top + 37.f, P.Fit(Detail, DetailFont, ColW), DetailFont, Muted);
 		};
 		auto Heading = [&](const TCHAR* Text)
@@ -2029,9 +2032,16 @@ void URideMenu::PaintSettings(FPaintContext& C) const
 		Heading(TEXT("3D models"));
 		for (int32 I = 0; I < UE_ARRAY_COUNT(RideModelCredits); ++I)
 		{
-			Credit(I, RideModelCredits[I]);
+			// The whole width each: a Fab listing's address is too long for a column.
+			const FRideCredit& Cr = RideModelCredits[I];
+			const FSlateFontInfo TitleFont = P.Font("Bold", 16.f);
+			const FSlateFontInfo DetailFont = P.Font("Medium", 14.f);
+			const float TitleW = P.Text(Left, Y + 18.f, Cr.Title, TitleFont, Ink);
+			P.Text(Left + TitleW * Drawn + 8.f, Y + 18.f, Cr.Author, DetailFont, Soft);
+			P.Text(Left, Y + 37.f, FString::Printf(TEXT("%s \u00b7 %s \u00b7 %s"), Cr.Licence, Cr.Changes, Cr.Link),
+			       DetailFont, Muted);
+			Y += 44.f;
 		}
-		Y += 44.f;
 		P.Text(Left, Y + 18.f, TEXT("Licences: creativecommons.org/licenses/by/4.0 \u00b7 creativecommons.org/publicdomain/zero/1.0"),
 		       P.Font("Medium", 13.f), Muted);
 	}

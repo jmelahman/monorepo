@@ -86,11 +86,25 @@ but untested (see `WINDOWS-TRAINER-TEST.md`).
 - OpenSSL (Apache 2.0) is linked; FreeType is credited in the package's notices. Unreal Engine's
   EULA and notice requirements: not checked.
 - The project's own code: MIT.
-- Fab and engine assets on the download list: `THIRD-PARTY-ASSETS.md`. **Check:** 16 are recorded as
-  "Standard (Personal, free)", a tier with a revenue limit; whether any of them ships is unknown.
-- **Unknown:** licences recorded for the packs ANGRY_MESH, Coast_Dunes_Environment_Set, DZ_Assets,
+- Fab and engine assets on the download list: `THIRD-PARTY-ASSETS.md`.
+
+### What the 23 December package holds
+From UnrealPak's listing of its containers, matched by asset name. A v1.1.0 package may differ.
+
+- **CC BY 4.0 trees on the download list:** English oak (`english_oak_set`), Japanese maple
+  (`japanese_maple_01`) and northern red oak (`northern_red_oak_01`) are **not in it** (its oaks and
+  maples are DropZone's). Nor is `desktop_trees_pack_60`. So they are not credited.
+- **The LOLIPOP birches are not in it either:** the world plants DropZone maples for birches. They
+  stay in Credits, which the release ticket asked for.
+- **"Standard (Personal, free)", a tier with a revenue limit: check these ship terms.** In the
+  package: `dead_birch_snag_01` (same name), `dead_broadleaf_snag_01` (as `Trees/snag`, going by
+  `scripts/prep_trees.py`) and very likely `yellow_flower_01` (as `Megascans/shared/yellow_flower`).
+  Not found by name: the other 13 (`pine_01`, `pine_sapling_01`, `windswept_pine_01`,
+  `black_walnut_01`, `dead_snag_01`, `live_oak_01`, `silver_laurel_02`, `tundra_dead_tree_01`,
+  `chamomile_01`, `sea_thrift_01`, `blue_lupin_01`, `elderberry_01`, `bilberry_01`).
+- **Unknown licence, and all in it:** ANGRY_MESH, Coast_Dunes_Environment_Set, DZ_Assets,
   Deko_MatrixDemo, European_Col_Traffic_Props_vol2, ModernCityEnvironment01, PN_MeadowFlowers and
-  Rock_Pack, which the package holds.
+  Rock_Pack. No licence is recorded for any of them.
 
 ## Changes since v1.0.0 (7 December)
 - Windows trainer support (untested) and the phone page and bridge on Windows.
