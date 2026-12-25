@@ -16,8 +16,8 @@ Veloverse Audio Credits (Freesound.org)
 [bird_gull_1.wav] Freesound: 510917__lydmakeren__seagulls_short.wav
 [bird_gull_2.wav] Freesound: 744592__genghisattenborough__herring-gull-passing-over-roof.wav
 
-Music and cues generated with Suno (paid plan), 2026-12-21. Details: docs/audio/suno-tracks.md
-[menu_alt] Generated with Suno (paid plan), 2026-12-21.
+Music and cues generated with Suno (paid plan), 2026-12-21 to 2026-12-24. Details: docs/audio/suno-tracks.md
+[menu_alt] Canopy Pause, generated with Suno (paid plan), 2026-12-24.
 [ride_complete] Generated with Suno (paid plan), 2026-12-21.
 [workout_complete] Generated with Suno (paid plan), 2026-12-21.
 [pr_chime] Generated with Suno (paid plan), 2026-12-21.

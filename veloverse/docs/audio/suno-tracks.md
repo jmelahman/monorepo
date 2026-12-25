@@ -1,7 +1,7 @@
 # Veloverse Suno tracks
 
 Music and cue tracks generated with Suno on the **paid Pro plan**, model `v6.1`, Custom mode,
-Instrumental on, on **2026-12-21**. That date is the evidence that they were made under the paid
+Instrumental on, on **2026-12-21** (Canopy Pause on **2026-12-24**). That date is the evidence that they were made under the paid
 plan's commercial rights. Song pages: `https://suno.com/song/<ID>`.
 
 The WAVs are not in git. Chosen takes are in `~/Music/veloverse-suno/` (until it could be created
@@ -33,7 +33,33 @@ bongos, no synths, no brass or Latin colour. Every prompt below also sent a nega
   `scripts/package_job.sh`, and drop the `menu_main.wav` removal from `scripts/package_snapshot.sh`
   and `scripts/windows/build.ps1`.
 
-### menu_alt (loops) — chosen take 1, the start screen's music
+### menu_canopy_pause — "Canopy Pause", the start screen's music
+
+Chosen by the user; replaced menu_alt take 1. Prepared under the old name, `menu_alt.wav`, which
+the game and `scripts/package_job.sh` load.
+
+- Style: `organic downtempo game menu, 96 BPM, kalimba ostinato, interlocking woodblock and shaker polyrhythm, warm dub bass, bamboo flute motif, subtle jungle canopy ambience, dry punchy mix, loopable`
+- Negative style: `smooth jazz, electric piano, Rhodes, saxophone, elevator music, lounge, cheesy synth`
+- Take 1 (`canopy_pause_take1.wav`): `9b57f7eb-4c07-4f2f-b9d5-3e81df755320`, 1:17.2, 48 kHz. An unchanged copy of the download
+  (in `~/.cache/veloverse-suno/`).
+- The song: 96 BPM, 2.5 s bars, the first beat at 0.12 s. Soft opening without bass to 10.1 s,
+  groove from there, the fullest bars just before 64.5 s, a two-bar quiet break to 70.1 s with a
+  rise into a loud closing tag, the last hit at 74.5 s, then a ring-out.
+- Loop points (A, the default): 0.115 s to 65.115 s, 26 bars, a 65.000 s loop. It leaves at the
+  quiet break, before the closing tag, and comes back to the soft opening. cos^2 fade from
+  65.115 s to 67.615 s (one bar), laid over the loop's first 2.5 s.
+- Join B: 10.113 s to 70.113 s, a 60.000 s loop (fade 70.113 s to 70.120 s). The rise at the end
+  of the break lands on the groove instead of the tag. The opening and the tag are never heard.
+- Join C: 0.115 s to 75.115 s, a 75.000 s loop (fade 75.0 s to 77.19 s). The whole song: the
+  opening comes back on the bar line after the last hit, over the ring-out.
+- To use B or C, set the four `MENU_LOOP_*_SEC` points in `scripts/prepare_audio.py`, and
+  `MENU_LOOP_TARGET_RMS` to 0.1507 (B) or 0.1497 (C).
+- Seam as built (A): waveform jump 0.0014, against normal adjacent-sample step RMS 0.0179
+  (p99.9 0.1529). The first 50 ms are 5.0 dB above the last 50 ms: that is the downbeat's own
+  attack, 7 ms into the loop.
+- Loudness: -15.2 LUFS integrated (true peak -1.9 dBFS), the same as menu_alt take 1.
+
+### menu_alt (not in the game) — take 1, the start screen's music before Canopy Pause
 
 Chosen as the menu music by the user on 2026-12-22: "it's a bit like elevator music, but it's
 more neutral and less distracting".
@@ -42,7 +68,7 @@ more neutral and less distracting".
 - Negative style: `bongos, Latin, congas, synthesizer, synth pads, electronic, EDM, chillhop, lo-fi beats, drum machine, arpeggiator, vocals`
 - Take 1 (`menu_alt_take1.wav`): `6e657174-3de3-4dc6-a193-0ec9d3ad13d6`, 2:55
 - Not chosen: `030a943a-acc6-432a-ae1d-3912c11c3389` (2:48)
-- Loop points (prepared as `menu_alt.wav`): 0.039 s to 119.509 s, a 119.469 s loop. The beat
+- Loop points (prepared as `menu_alt.wav`, `MENU_LOOP_TARGET_RMS` 0.14): 0.039 s to 119.509 s, a 119.469 s loop. The beat
   stops at 117.6 s and the last notes ring out; the opening comes back on the next bar line while
   they are still fading (the user's choice by ear).
 - Fade: cos^2 from full level at 118.0 s to silence at 120.9 s. The part after the loop end
@@ -52,6 +78,8 @@ more neutral and less distracting".
   (-0.81 dB) and waveform jump 0.0027 at the join, against normal adjacent-sample step RMS 0.0110
   (p99.9 0.1078).
 - Loudness: -15.2 LUFS integrated (true peak -2.1 dBFS), the same as `menu_main.wav` was.
+- To bring it back, set `MENU_LOOP_TAKE` to `menu_alt_take1.wav` in `scripts/prepare_audio.py`,
+  with these four points (start 0.03939, end 119.50889, fade 118.0 to 120.9) and that RMS.
 
 ### ride_complete — chosen take 1
 
@@ -96,7 +124,7 @@ The optional `ride_*` playlist tracks were skipped (user has not asked for them)
 takes from `~/Music/veloverse-suno/` (fallback `~/.cache/veloverse-suno/`) without modifying
 them and writes 44.1 kHz 16-bit stereo WAVs into `Veloverse/Content/Audio/`:
 
-- `menu_alt.wav` from `menu_alt_take1.wav`: the start screen's loop above.
+- `menu_alt.wav` from `canopy_pause_take1.wav`: the start screen's loop above.
 - `ride_complete.wav` from `ride_complete_take1.wav`: ride finish cue.
 - `workout_complete.wav` from `workout_complete_take1.wav`: workout done cue.
 - `pr_chime.wav` from `pr_chime_take1.wav`: new-PR cue.

@@ -26,22 +26,23 @@ SUNO_DIRS = (
 )
 TARGET_SR = 44100
 
-# menu_alt_take1, the start screen's loop: from the opening to the bar line after the beat stops
-# at 117.6 s, while the last notes are still ringing (chosen by the user by ear). The fade runs on
-# past the loop end, and that part is added on top of the opening, which keeps its full level: no
-# fade-in and no crossfade. The earlier menu_main loop's points are in docs/audio/suno-tracks.md.
-MENU_LOOP_START_SEC = 0.03939
-MENU_LOOP_END_SEC = 119.50889
-MENU_LOOP_FADE_START_SEC = 118.0
-MENU_LOOP_FADE_END_SEC = 120.9
+# canopy_pause_take1, the start screen's loop: 26 bars (96 BPM, 2.5 s a bar), from the first beat
+# to the bar line at the quiet break, before the loud closing tag. The break's held notes fade over
+# the next bar, on top of the opening, which keeps its full level: no fade-in and no crossfade.
+# Other joins, and the earlier songs' points, are in docs/audio/suno-tracks.md.
+MENU_LOOP_TAKE = "canopy_pause_take1.wav"
+MENU_LOOP_START_SEC = 0.11533
+MENU_LOOP_END_SEC = 65.11533
+MENU_LOOP_FADE_START_SEC = 65.11533
+MENU_LOOP_FADE_END_SEC = 67.61533
 MENU_LOOP_DUR_SEC = MENU_LOOP_END_SEC - MENU_LOOP_START_SEC
-# The loudness menu_main played at.
-MENU_LOOP_TARGET_RMS = 0.14
+# -15.2 LUFS integrated, the loudness of the earlier start screen loops.
+MENU_LOOP_TARGET_RMS = 0.1493
 
 SUNO_CREDITS = [
-    "Music and cues generated with Suno (paid plan), 2026-12-21. "
+    "Music and cues generated with Suno (paid plan), 2026-12-21 to 2026-12-24. "
     "Details: docs/audio/suno-tracks.md",
-    "[menu_alt] Generated with Suno (paid plan), 2026-12-21.",
+    "[menu_alt] Canopy Pause, generated with Suno (paid plan), 2026-12-24.",
     "[ride_complete] Generated with Suno (paid plan), 2026-12-21.",
     "[workout_complete] Generated with Suno (paid plan), 2026-12-21.",
     "[pr_chime] Generated with Suno (paid plan), 2026-12-21.",
@@ -212,7 +213,7 @@ def write_suno_cues() -> None:
 
 
 def write_menu_loop() -> None:
-    raw = load_wav_f32(suno_path("menu_alt_take1.wav"))
+    raw = load_wav_f32(suno_path(MENU_LOOP_TAKE))
     loop = make_fade_loop(
         raw,
         MENU_LOOP_START_SEC,
@@ -224,7 +225,7 @@ def write_menu_loop() -> None:
     print(
         f"menu_alt loop points: {MENU_LOOP_START_SEC:.3f} s .. {MENU_LOOP_END_SEC:.3f} s "
         f"({MENU_LOOP_DUR_SEC:.3f} s), fade {MENU_LOOP_FADE_START_SEC:.1f} s .. "
-        f"{MENU_LOOP_FADE_END_SEC:.1f} s, its end over the opening"
+        f"{MENU_LOOP_FADE_END_SEC:.1f} s, over the opening"
     )
     measure_loop_seam(loop, "menu_alt.wav")
     write_wav("menu_alt.wav", loop)
@@ -510,7 +511,9 @@ def main() -> None:
             line
             for line in lines
             if line not in SUNO_CREDITS
-            and not line.startswith(("Music and cues generated with Suno", "[menu_main]"))
+            and not line.startswith(
+                ("Music and cues generated with Suno", "[menu_main]", "[menu_alt]")
+            )
         ]
         while lines and not lines[-1].strip():
             lines.pop()
