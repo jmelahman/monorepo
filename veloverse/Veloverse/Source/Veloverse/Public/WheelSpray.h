@@ -195,7 +195,8 @@ private:
 			P.Tau = Rand(0.04f, 0.11f);
 			P.Life = Rand(0.8f, 1.7f);
 			P.Size = Rand(7.f, 13.f);
-			P.Alpha = Rand(0.6f, 1.f) * (0.5f + 0.2f * Strength);
+			// A slow tyre makes few puffs, which show one by one: fade them in with the flow.
+			P.Alpha = Rand(0.6f, 1.f) * (0.5f + 0.2f * Strength) * std::min(1.f, 2.5f * Strength);
 			// The rider's wake draws it along; Air's lift cancels all but a slow fall.
 			P.Air = Wind + W.Fwd * (V * Rand(0.08f, 0.30f)) + FVec{0.f, 0.f, Gravity * P.Tau - Rand(4.f, 16.f)};
 		}
