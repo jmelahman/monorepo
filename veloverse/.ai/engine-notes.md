@@ -43,7 +43,9 @@ A script that calls `oc_climb.Ground().build()` itself must first import the roa
   open level's landscape differ from `OC_SRC`; `patch-ground` writes only those components and saves
   only their proxies, so the level, its lighting and everything on it stay. `build-level --stage
   ground` is for a fresh level.
-- Ride the level with `OC_MAP=/Game/World/L_World scripts/play.sh` (on screen) or `scripts/ride_test.sh WATTS SHOTS START_M` (offscreen, with screenshots).
+- Ride the level with `scripts/play.sh` (on screen) or `scripts/ride_test.sh WATTS SHOTS START_M` (offscreen, with screenshots). Both default to `/Game/World/L_World`; `OC_MAP` picks another.
+- Before queuing a ride job, dry-run its command: `nix run --offline .#vv -- env OC_DRY_RUN=1 bash scripts/ride_test.sh ...` starts no Unreal, prints the command and fails on what the run would refuse.
+- For HUD-off stills at several places use `scripts/capture_spots.sh NAME:METRES ... [-- GAME_ARGS]` (also takes `OC_DRY_RUN=1`), not a script of your own. `scripts/still_stats.py STILL_OR_DIR [--crop NAME=L,T,R,B]` (in `nix develop`) prints crushed %, clipped % and mean.
 - **Worker Epic config:** `ue_run.sh` (and `build_editor.sh`/`ride_test.sh`) calls `ue_config.py`. If `~/.config/Epic` is read-only, Unreal and its children get a private `HOME` under `${XDG_CACHE_HOME:-$HOME/.cache}/veloverse/unreal`, seeded from Epic's config without symlinks, Zen data or the DDC, and removed on normal exit. Config changes are not copied back; an already-running editor keeps its launch environment.
 - **Surfaces and assets:** the world's surfaces and grass rows are `biomes.PRESETS["world"]`. `L_World`'s ground material and instance live in `/Game/World` (`M_WorldGround`, `MI_WorldGround`); `L_Hero`'s live in `/Game/Climb`. Grass types live in `/Game/Climb/Grass`.
 
@@ -113,7 +115,8 @@ No routine releases: the storybook is the QA channel. Package only when the user
     runs `A B A B ...` per scene on fixed-step `-Benchmark -FPS=24` rides, records sidecar
     `<run>.telemetry.jsonl` (GPU clock, power state, temp, VRAM/GTT, GPU busy, CPU load/util/freq,
     available RAM) beside every CSV, deletes frame PNGs after each run, and writes `manifest.json`,
-    `report.txt` and `report.json` under shared scratch `<ticket>/bench_ab/<tag>`.
+    `report.txt` and `report.json` under shared scratch `<ticket>/bench_ab/<tag>`. `report.txt`
+    starts with the size, level and console variables each side really ran with.
   - `scripts/bench_compare.py --manifest OUT/manifest.json` (or `--a A1.csv A2.csv --b B1.csv B2.csv`,
     or `--self-check r1.csv r2.csv r3.csv`) compares pairs frame by frame after `--skip` warmup
     frames, reports median diff (`B - A`) and pair-to-pair spread (`max - min`) for the total and
@@ -254,8 +257,8 @@ Thin or fake-looking grass is a structural problem; tints and densities won't fi
   with `-dpcvars`).
   Without it a small-leaf shrub can read near black: list it in `LEAF_LOOK`
   (`PLANT_SLUG_LOOK`, `oc_climb.py`), as the Moor's crowberry and lingonberry are.
-- **Instances need the material's usage flag**, Nanite ones too: the editor hides a missing one, and
-  in `-game` the fence drew the default material. `ue_lib.Instances` and `scripts/instance_flags.sh` (the whole
+- **Instances need the material's usage flag**, Nanite meshes their Nanite one (instanced or not):
+  the editor hides a missing one, and in `-game` the fence drew the default material. `ue_lib.Instances` and `scripts/instance_flags.sh` (the whole
   level and grass, inside `vv`) fail on it. `KNOWN_UNFLAGGED` lists six materials that only warn:
   no fault has been seen in the game for them (no ride log warns of them, and the buildings look
   right in stills), so they are left as they are.
@@ -484,8 +487,9 @@ edges.
   lawn's extra blades are 80% size: that lawn runs on under the promenade and full-size tips came
   through the slabs.
 - **Bench traps** (23 Dec): `/workspace/ue/local.env` sets 1280x720 and its own console variables
-  unless `OC_RES` and a non-empty `OC_CVARS` are given; `ride_test.sh` quits at the last
-  `-RideShots` time, so add a late one (999) when a CSV capture must finish.
+  unless `OC_RES` and a non-empty `OC_CVARS` are given (the run and `bench_ab.sh`'s report print
+  what was used); `ride_test.sh` quits at the last `-RideShots` time, so add a late one (999) when a
+  CSV capture must finish (it warns).
 - **`r.Shadow.Virtual.Cache.MaxMaterialPositionInvalidationRange` isn't in our 5.8 engine**: the
   presets set it from 7 to 22 Dec and it did nothing. Grep the engine source for a console
   variable before adding it; an unknown one in the ini fails silently.

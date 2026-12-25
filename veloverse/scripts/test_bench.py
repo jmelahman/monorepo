@@ -433,6 +433,7 @@ def test_bench_ab_interleaves_and_writes_manifest(tmp_path):
         f"""#!/usr/bin/env bash
 set -eu
 echo "${{OC_RIDE_CSV##*/}}" >> "{order_log}"
+echo "ride_test: size 640x360, level $OC_MAP, cvars ${{OC_CVARS:-local=1}}"
 printf '%s\\n' "$*" >> "{args_log}"
 mkdir -p "$OC_OUT"
 touch "$OC_OUT/dummy.png"
@@ -460,7 +461,9 @@ PY
         "OC_EDITOR_NAMES": "no-such-test-editor",
         "OC_SLOT_WAIT": "1",
         "OC_TIMEOUT": "30",
+        "OC_CVARS": "mine=1",
     }
+    env.pop("OC_MAP", None)
     proc = subprocess.run(
         [
             "bash",
@@ -506,6 +509,10 @@ PY
     assert "-RideRoute=Mainland Classic" in a_line and "-RideView=2" not in a_line
     assert b_line.index("-RideView=2") < b_line.index("-RideView=1")
     assert not (out_dir / "tmp_frames").exists()
+    # The report starts with what each side ran with; the caller's OC_CVARS reaches both.
+    text = (out_dir / "report.txt").read_text(encoding="utf-8")
+    used = "size 640x360, level /Game/World/L_World, cvars mine=1"
+    assert f"  A: {used}\n" in text and f"  B: {used}, game args -RideView=2\n" in text
     manifest = json.loads((out_dir / "manifest.json").read_text(encoding="utf-8"))
     assert len(manifest["runs"]) == 8
     for run in manifest["runs"]:

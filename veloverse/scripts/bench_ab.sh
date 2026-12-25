@@ -18,8 +18,8 @@
 #   --a-args "ARGS"       extra game arguments for A runs; they win over the ones set here
 #                         (e.g. -RideView=2 for the chase view)
 #   --b-args "ARGS"       extra game arguments for B runs
-#   --a-cvars "CVARS"     OC_CVARS for A runs (semicolon or comma separated)
-#   --b-cvars "CVARS"     OC_CVARS for B runs (semicolon or comma separated)
+#   --a-cvars "CVARS"     OC_CVARS for A runs (semicolon or comma separated; default: OC_CVARS)
+#   --b-cvars "CVARS"     OC_CVARS for B runs (semicolon or comma separated; default: OC_CVARS)
 #   --a-map MAP           level for A runs (default: OC_MAP or /Game/World/L_World)
 #   --b-map MAP           level for B runs (default: OC_MAP or /Game/World/L_World)
 #   --route TITLE         ride this route (its title, e.g. "Mainland Classic"; default: the level's first)
@@ -27,6 +27,8 @@
 #   --no-build            skip scripts/build_editor.sh
 #
 # Environment: OC_TIMEOUT (default 420 s per run), OC_RIDE_SCRIPT (default scripts/ride_test.sh).
+# The size and console variables are OC_RES and OC_CVARS (or --a-cvars/--b-cvars) when given, else
+# /workspace/ue/local.env's. report.txt starts with what each side really ran with.
 set -euo pipefail
 here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd) || exit 1
 # shellcheck source=ue_env.sh
@@ -44,8 +46,8 @@ limit=1.0
 sample_interval=1.0
 a_args=
 b_args=
-a_cvars=
-b_cvars=
+a_cvars=${OC_CVARS:-}
+b_cvars=${OC_CVARS:-}
 a_map=${OC_MAP:-/Game/World/L_World}
 b_map=${OC_MAP:-/Game/World/L_World}
 route=()
@@ -124,7 +126,7 @@ while [ $# -gt 0 ]; do
 		shift
 		;;
 	-h | --help)
-		sed -n '2,29p' "$0"
+		sed -n '2,32p' "$0"
 		exit 0
 		;;
 	-*)
@@ -238,8 +240,8 @@ for ((rep = 1; rep <= reps; rep++)); do
 				"${side_extra[@]+"${side_extra[@]}"}" "${route[@]+"${route[@]}"}" \
 				-RideQuality="$quality" -RideTimeOfDay=2 -RideWeather=1 -RideView=1 \
 				-Benchmark -FPS="$fps" -csvCaptureFrames="$frames" -ExitAfterCsvProfiling \
-				-csvGpuStats '-ExecCmds=t.MaxFPS 0,r.VSync 0'
-			rc=$?
+				-csvGpuStats '-ExecCmds=t.MaxFPS 0,r.VSync 0' | tee "$out/${name}.ride.log"
+			rc=${PIPESTATUS[0]}
 			set -e
 
 			: >"$tel_stop"
@@ -256,10 +258,12 @@ for ((rep = 1; rep <= reps; rep++)); do
 				failures=$((failures + 1))
 			fi
 
-			python3 - "$manifest" "$scene" "$rep" "$side" "$name" "$csv_path" "$tel_path" "$rc" "$t_start" "$t_end" "$map" "$cvars" <<'PY'
+			# What ride_test.sh says it used, local.env's included.
+			used=$(sed -n 's/^ride_test: \(size .*\)$/\1/p' "$out/${name}.ride.log" | head -1)
+			python3 - "$manifest" "$scene" "$rep" "$side" "$name" "$csv_path" "$tel_path" "$rc" "$t_start" "$t_end" "$map" "$cvars" "$used" "${side_extra[*]-}" <<'PY'
 import json, sys
 from pathlib import Path
-mpath, scene, rep, side, name, csv_p, tel_p, rc, ts, te, mp, cv = sys.argv[1:]
+mpath, scene, rep, side, name, csv_p, tel_p, rc, ts, te, mp, cv, used, extra = sys.argv[1:]
 p = Path(mpath)
 data = json.loads(p.read_text(encoding="utf-8"))
 data["runs"].append({
@@ -274,6 +278,8 @@ data["runs"].append({
     "end_ts": float(te),
     "map": mp,
     "cvars": cv,
+    "used": used,
+    "game_args": extra,
 })
 p.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
 PY
@@ -282,7 +288,22 @@ PY
 done
 
 echo "=== bench_ab: comparing pairs ==="
-python3 "$here/bench_compare.py" --manifest "$manifest" --skip "$skip" --limit "$limit" | tee "$out/report.txt"
+python3 - "$manifest" <<'PY' | tee "$out/report.txt"
+import json, sys
+from pathlib import Path
+runs = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))["runs"]
+print("Settings used (every run also: -ExecCmds t.MaxFPS 0,r.VSync 0):")
+seen = []
+for run in runs:
+    used = run["used"] or "unknown (the ride script printed no settings)"
+    line = f"  {run['side']}: {used}"
+    if run["game_args"]:
+        line += f", game args {run['game_args']}"
+    if line not in seen:
+        seen.append(line)
+print("\n".join(sorted(seen)) + "\n")
+PY
+python3 "$here/bench_compare.py" --manifest "$manifest" --skip "$skip" --limit "$limit" | tee -a "$out/report.txt"
 python3 "$here/bench_compare.py" --manifest "$manifest" --skip "$skip" --limit "$limit" --json >"$out/report.json"
 
 [ "$failures" -eq 0 ] || {

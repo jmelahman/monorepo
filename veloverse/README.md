@@ -110,6 +110,7 @@ scripts/play.sh                           # ride in the editor's game mode
 scripts/package_snapshot.sh               # package a standalone Linux build
 scripts/game.sh                           # launch the packaged build
 scripts/ride_test.sh WATTS SHOTS START_M  # offscreen test ride with screenshots
+scripts/capture_spots.sh NAME:METRES ...  # HUD-off stills at several places
 ```
 
 ## Licence

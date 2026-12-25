@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# The launch scripts (ue_env.sh and ride_test.sh) against a stub editor: flags, the cache checks,
+# The launch scripts (ue_env.sh, ride_test.sh, capture_spots.sh, play.sh) against a stub editor: flags, the cache checks,
 # saved CSV profiles and the missing vv prefix. No Unreal. Run by tests/run.sh.
 set -eu
 here=$(cd "$(dirname "$0")" && pwd -P)
@@ -40,6 +40,12 @@ if [[ " $* " == *" -csvCaptureFrames="* && -z ${STUB_NO_CSV:-} ]]; then
 	echo "frame,ms" >"$csv"
 	[ -n "${STUB_HANG:-}" ] || echo "LogCsvProfiler: Display: Capture Ended. Writing CSV to file : $csv"
 fi
+for arg; do
+	[[ $arg == -RideClip=* ]] || continue
+	for ((i = 0; i < ${STUB_CLIP:-0}; i++)); do
+		echo frame >"${arg#-RideClip=}/f_0000$i.png"
+	done
+done
 [ -z "${STUB_HANG:-}" ] || exec sleep 30
 exit "${STUB_STATUS:-0}"
 STUB
@@ -176,6 +182,118 @@ echo "OC_RES=1280x720" >"$ue/local.env"
 size 1280x720
 size 800x600 OC_RES=800x600
 rm "$ue/local.env"
+
+# The level and console variables: the shipped level, and the caller's over local.env's.
+says_used() { says "ride_test: size 1920x1080, level $1, cvars $2"; }
+given_map() { grep -qx -- "$1" "$tmp/args" || fail "not on $1"; }
+run 0 bash "$scripts/ride_test.sh" 220 10
+says_used /Game/World/L_World none
+given_map /Game/World/L_World
+run 0 env OC_MAP=/Game/Other "OC_CVARS=a=1;b=2" bash "$scripts/ride_test.sh" 220 10
+says_used /Game/Other "a=1;b=2"
+given_map /Game/Other
+grep -qx -- -dpcvars=a=1,b=2 "$tmp/args" || fail "cvars not given"
+cat >"$ue/local.env" <<'ENV'
+OC_CVARS=local=1
+OC_MAP=/Game/Local
+ENV
+run 0 bash "$scripts/ride_test.sh" 220 10
+says_used /Game/Local local=1
+run 0 env OC_MAP=/Game/Other OC_CVARS=mine=1 bash "$scripts/ride_test.sh" 220 10
+says_used /Game/Other mine=1
+rm "$ue/local.env"
+
+# play.sh rides the shipped level too. It detaches, so wait for the stub.
+played() { # MAP [VAR=VALUE...]
+	local want=$1
+	shift
+	rm -f "$tmp/args"
+	run 0 env "$@" bash "$scripts/play.sh"
+	for _ in $(seq 100); do
+		grep -qx -- "$want" "$tmp/args" 2>/dev/null && return 0
+		sleep 0.1
+	done
+	fail "play.sh did not start on $want"
+}
+played /Game/World/L_World
+played /Game/Other OC_MAP=/Game/Other
+
+# A dry run starts and writes nothing, prints the command and fails on what the run would refuse.
+rm -f "$tmp/args" "$ue/ride_test.log"
+mkdir -p "$out" && echo kept >"$out/last_run"
+dry() { # STATUS [VAR=VALUE...] -- ARGS...
+	local want=$1 env=(OC_DRY_RUN=1)
+	shift
+	while [ "$1" != -- ]; do
+		env+=("$1")
+		shift
+	done
+	shift
+	run "$want" env "${env[@]}" bash "$scripts/ride_test.sh" "$@"
+	[ ! -e "$tmp/args" ] || fail "a dry run started the editor"
+	[ ! -e "$ue/ride_test.log" ] || fail "a dry run wrote the log"
+	[ -e "$out/last_run" ] || fail "a dry run removed the last run's results"
+}
+dry 0 -- 250 5 100 -RideWeather=3
+says "would run: timeout 900 $tmp/engine/Engine/Binaries/Linux/UnrealEditor"
+says "/Game/World/L_World -game"
+says "-RideStart=100 -RideShotDir=$out -RideWeather=3 >$ue/ride_test.log"
+dry 2 -- 220 10 0 -RideStand=2,8
+says "does nothing without -RideSway"
+dry 1 UE_LocalDataCachePath="$tmp/asked" -- 220 10
+says "$tmp/asked is missing"
+: >"$tmp/file"
+dry 1 OC_OUT="$tmp/file/frames" -- 220 10
+says "cannot make the output folder"
+dry 1 OC_RIDE_CSV="$tmp/no/such.csv" -- 220 999 0 -csvCaptureFrames=10
+says "OC_RIDE_CSV's folder $tmp/no is not a writable folder"
+dry 0 OC_RIDE_CSV="$out/in_out.csv" -- 220 999 0 -csvCaptureFrames=10
+dry 1 OC_RIDE_CSV="$tmp/named.csv" -- 220 999
+says "nothing asks for a capture"
+dry 1 OC_TIMEOUT=soon -- 220 10
+says "is not a time"
+
+# A trainer the game doesn't list is flagged: it would ride the simulator.
+dry 2 -- 220 10 0 -RideTrainer=phony
+says "it would ride the simulator"
+dry 0 -- 220 10 0 -RideTrainer=BLE
+dry 0 -- 220 10 0 -RideTrainer=sim
+run 0 bash "$scripts/ride_test.sh" 220 10 0 -RideTrainer=phony
+says "it would ride the simulator"
+rm -f "$tmp/args" "$ue/ride_test.log"
+
+# A CSV capture the last shot would cut short is warned about.
+mkdir -p "$out" && echo kept >"$out/last_run"
+short="ends the run before"
+quiet() { ! grep -q -F -- "$short" "$tmp/output" || fail "warned: $1"; }
+dry 0 -- 220 10,20 0 -csvCaptureFrames=600 -Benchmark -FPS=24
+says "$short 600 CSV frames at 24 fps (25 s)"
+dry 0 -- 220 10,999 0 -csvCaptureFrames=600 -Benchmark -FPS=24
+quiet "despite a late shot"
+dry 0 OC_CVARS=t.MaxFPS=5 -- 220 60 0 -csvCaptureFrames=600
+says "at 5 fps"
+dry 0 OC_CVARS=t.MaxFPS=5 -- 220 60 0 -csvCaptureFrames=600 "-ExecCmds=t.MaxFPS 0,r.VSync 0"
+quiet "though -ExecCmds lifts the cap"
+
+# The capture script: a HUD-off clip at each place, one still each; a dry run of each.
+spots=$tmp/spots
+rm -f "$tmp/args"
+run 0 env OC_DRY_RUN=1 OC_OUT="$spots" bash "$scripts/capture_spots.sh" a:100 b:200 -- -RideView=2
+says "-RideStart=100 -RideShotDir=$spots/a -RideClip=$spots/a"
+says "-RideClipStart=8 -RideClipFrames=1 -RideClipHud=0 -RideView=2"
+says "-RideStart=200 -RideShotDir=$spots/b"
+[ ! -e "$spots" ] && [ ! -e "$tmp/args" ] || fail "a dry capture made something"
+run 1 env OC_DRY_RUN=1 OC_OUT="$tmp/file/spots" bash "$scripts/capture_spots.sh" a:100
+run 2 bash "$scripts/capture_spots.sh" a:100 a:200
+says "two places named a"
+run 2 bash "$scripts/capture_spots.sh" ../a:100
+run 0 env OC_OUT="$spots" STUB_CLIP=1 bash "$scripts/capture_spots.sh" a:100 b:200
+[ -s "$spots/a.png" ] && [ -s "$spots/b.png" ] && [ -e "$spots/a.log" ] && [ ! -e "$spots/a" ] ||
+	fail "not one still and log a place"
+run 0 env OC_OUT="$spots" OC_FRAMES=2 STUB_CLIP=2 bash "$scripts/capture_spots.sh" c:1
+[ -s "$spots/c/f_00001.png" ] || fail "no frames"
+run 1 env OC_OUT="$spots" bash "$scripts/capture_spots.sh" d:1 e:2
+says "capture_spots: failed: d e"
 
 chmod a-w "$HOME/.config/Epic" "$HOME/.config"
 if [ ! -w "$HOME/.config/Epic" ]; then

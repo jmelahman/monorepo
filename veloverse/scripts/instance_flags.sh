@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Fails when a material drawn on instances lacks its usage flag (instance_flags.py). Run inside vv:
+# Fails when a material drawn on instances or a Nanite mesh lacks its usage flag
+# (instance_flags.py). Run inside vv:
 #   scripts/instance_flags.sh [LOG]
 set -u
 here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd) || exit 1

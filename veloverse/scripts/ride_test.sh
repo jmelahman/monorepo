@@ -1,10 +1,13 @@
 #!/usr/bin/env bash
-# Rides the coast unattended and offscreen at a held power, taking screenshots with the HUD, and
+# Rides the shipped level unattended and offscreen at a held power, taking screenshots with the HUD, and
 # reports how far and fast it got. Usage: scripts/ride_test.sh [WATTS] [SHOTS] [START_METRES] [ARGS...]
 # e.g. scripts/ride_test.sh 220 10,40,80 0 -RideTrainer=sim. Extra arguments go to the game. Shots land in OC_OUT (default shared scratch/<ticket>/ride_test).
 # A flag that does nothing without another one (-RideMoments without -RideSway, say) is refused.
-# The size is the caller's OC_RES, else local.env's, else 1920x1080.
-# OC_MAP picks the level (default /Game/Coast/L_Coast). OC_TOUR=1 instead tours the menus (ARidePlayerController's -RideTour) and screenshots each.
+# The size is the caller's OC_RES, else local.env's, else 1920x1080; the caller's OC_CVARS and
+# OC_MAP win over local.env's too. The run prints all three as it starts.
+# OC_DRY_RUN=1 starts no Unreal: it makes the checks, prints the command the real run would use
+# and exits non-zero on anything that run would refuse (and on an unknown -RideTrainer=).
+# OC_MAP picks the level (default /Game/World/L_World). OC_TOUR=1 instead tours the menus (ARidePlayerController's -RideTour) and screenshots each.
 set -u
 here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd) || exit 1
 # Flags that do nothing without another, as FLAG:NEEDED (a trailing = takes a value). The game
@@ -52,23 +55,97 @@ for pair in "${needs[@]}"; do
 	fi
 done
 [ -z "$refused" ] || exit 2
+# The value of the first FLAG= among the game's arguments, lower-cased, as the engine reads it.
+value() {
+	local arg name=${1,,}
+	for arg in "${game_args[@]}"; do
+		arg=${arg,,}
+		if [[ $arg =~ (^|[^a-z0-9])"$name"([^, ]*) ]]; then
+			echo "${BASH_REMATCH[2]}"
+			return 0
+		fi
+	done
+	return 1
+}
+# The game silently rides the simulator for a trainer it doesn't list (friction 313).
+if trainer=$(value RideTrainer=); then
+	known=$(sed -n 's/^const TArray<FString> ARidePawn::TrainerSources = {\(.*\)};.*/\1/p' \
+		"$here/../Veloverse/Source/Veloverse/Private/RidePawn.cpp" | grep -o '"[a-z]*"' | tr -d '"')
+	if ! grep -qx -- "$trainer" <<<"$known"$'\n'keyboard; then
+		echo "ride_test: -RideTrainer=$trainer is not one the game knows (${known//$'\n'/, }): it would ride the simulator" >&2
+		[ -z "${OC_DRY_RUN:-}" ] || exit 2
+	fi
+fi
 # shellcheck source=ue_env.sh
 . "$here/ue_env.sh"
 ue_require_vv "$0" "$@"
 UE=$UE_ROOT/Engine/Binaries/Linux
 PROJECT=$UE_DIR/Veloverse/Veloverse.uproject
 OUT=${OC_OUT:-$(python3 "$here/scratch.py" path ride_test)}
-python3 "$here/scratch.py" prune >/dev/null || true
+[ -n "${OC_DRY_RUN:-}" ] || python3 "$here/scratch.py" prune >/dev/null || true
 cd "$UE_DIR" || exit 1
-caller_res=${OC_RES:-}
+caller_res=${OC_RES:-} caller_cvars=${OC_CVARS:-} caller_map=${OC_MAP:-}
 # shellcheck source=/dev/null
 [ -f local.env ] && . ./local.env
 # Before the last run's results are removed.
 ue_ddc
 res=${caller_res:-${OC_RES:-1920x1080}}
-echo "ride_test: size $res"
+map=${caller_map:-${OC_MAP:-/Game/World/L_World}}
+used_cvars=${caller_cvars:-${OC_CVARS:-}}
+echo "ride_test: size $res, level $map, cvars ${used_cvars:-none}"
 ride=(-RideWatts="${1:-220}" -RideShots="${2:-10,40,80}" -RideStart="${3:-0}" -RideShotDir="$OUT")
 [ -n "${OC_TOUR:-}" ] && ride=(-RideTour="$OUT")
+# The game quits 2 s after its last screenshot, even part way through a CSV capture.
+if [ -z "${OC_TOUR:-}" ] && frames=$(value csvCaptureFrames=); then
+	# Frames a second of ride time: fixed by -Benchmark -FPS=, else t.MaxFPS, else taken as 30.
+	rate=
+	! given Benchmark || rate=$(value FPS=) || rate=
+	if [ -z "$rate" ]; then
+		# The console commands of -ExecCmds come after, and so win over, OC_CVARS.
+		rate=$(grep -o -i 't\.maxfps[= ][0-9]*' <<<"$used_cvars ${game_args[*]}" | tail -1 | grep -o '[0-9]*$')
+		[ "${rate:-0}" -gt 0 ] || rate=30
+	fi
+	awk -v shots="${2:-10,40,80}" -v frames="$frames" -v rate="$rate" 'BEGIN {
+		n = split(shots, at, ",")
+		for (i = 1; i <= n; i++) if (at[i] + 0 > last) last = at[i] + 0
+		if (rate > 0 && last + 2 < frames / rate)
+			printf "ride_test: warning: the last shot (%g s) ends the run before %d CSV frames at %g fps (%.0f s); add a late shot such as 999\n", last, frames, rate, frames / rate
+	}' >&2
+fi
+cvars=${used_cvars:+-dpcvars=${used_cvars//;/,}}
+# shellcheck disable=SC2206 # cvars is empty or one word
+game=("$UE/UnrealEditor" "$PROJECT" "$map" -game -RenderOffscreen -Unattended -NoLoadingScreen
+	-windowed -ForceRes -resx="${res%x*}" -resy="${res#*x}" -nosplash -log -stdout -FullStdOutLogOutput $cvars
+	"${ride[@]}" "${@:4}")
+if [ -n "${OC_DRY_RUN:-}" ]; then
+	bad=
+	refuse() {
+		echo "ride_test: $*" >&2
+		bad=1
+	}
+	[ -x "$UE/UnrealEditor" ] || refuse "no editor at $UE/UnrealEditor"
+	# Where the run would write (relative paths are from $UE_DIR, as in the run).
+	near=$OUT
+	while [ ! -e "$near" ]; do near=$(dirname -- "$near"); done
+	[ -d "$near" ] && [ -w "$near" ] || refuse "cannot make the output folder $OUT: $near is not a writable folder"
+	log=ride_test.log
+	[ -e "$log" ] || log=.
+	[ -w "$log" ] || refuse "cannot write $UE_DIR/ride_test.log"
+	if [ -n "${OC_RIDE_CSV:-}" ]; then
+		dir=$(dirname -- "$OC_RIDE_CSV")
+		# OUT is made by the run; any other folder has to be there.
+		[ "$dir" = "${OUT%/}" ] || { [ -d "$dir" ] && [ -w "$dir" ]; } ||
+			refuse "OC_RIDE_CSV's folder $dir is not a writable folder"
+		[[ ${game_args[*],,} == *csvcaptureframes=* || ${game_args[*],,} == *csvprofile* ]] ||
+			refuse "OC_RIDE_CSV is set but nothing asks for a capture (-csvCaptureFrames=N)"
+	fi
+	[[ ${OC_TIMEOUT:-900} =~ ^[0-9]+(\.[0-9]+)?[smhd]?$ ]] || refuse "OC_TIMEOUT=$OC_TIMEOUT is not a time"
+	printf 'ride_test: would run: timeout %s' "${OC_TIMEOUT:-900}"
+	printf ' %q' "${game[@]}"
+	printf ' >%q\n' "$UE_DIR/ride_test.log"
+	[ -z "$bad" ] || exit 1
+	exit 0
+fi
 rm -rf "$OUT" && mkdir -p "$OUT" && chmod a+rwx "$OUT"
 # The engine saves the live scalability to the editor's GameUserSettings.ini as the game exits, so
 # a test ride on another preset (or one the graphics suggestion stepped) would leave it for the
@@ -112,12 +189,8 @@ if [ -f "$gus" ]; then
 	cp -p "$gus" "$gus_keep"
 fi
 started=$(mktemp)
-cvars=${OC_CVARS:+-dpcvars=${OC_CVARS//;/,}}
-# shellcheck disable=SC2024,SC2086 # the log is written as the caller; cvars is empty or one word
-timeout "${OC_TIMEOUT:-900}" env "${config_env[@]}" \
-	"$UE/UnrealEditor" "$PROJECT" "${OC_MAP:-/Game/Coast/L_Coast}" -game -RenderOffscreen -Unattended -NoLoadingScreen \
-	-windowed -ForceRes -resx="${res%x*}" -resy="${res#*x}" -nosplash -log -stdout -FullStdOutLogOutput $cvars \
-	"${ride[@]}" "${@:4}" \
+# shellcheck disable=SC2024 # the log is written as the caller
+timeout "${OC_TIMEOUT:-900}" env "${config_env[@]}" "${game[@]}" \
 	>ride_test.log 2>&1 </dev/null
 status=$?
 echo "exit $status"

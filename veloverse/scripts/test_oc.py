@@ -1611,6 +1611,17 @@ def test_instances_refuse_a_material_without_the_instancing_flag():
     assert lib.unflagged(mesh) == ["/Game/Bare"]
     assert lib.unflagged(mesh, {0: material("/Game/Ok", True)}) == []
 
+    settings = MagicMock()
+    props = {"nanite_settings": settings, "static_materials": slot}
+    solid = MagicMock()
+    solid.get_editor_property.side_effect = props.__getitem__
+    settings.get_editor_property.return_value = False
+    assert lib.nanite_unflagged(solid) == []
+    settings.get_editor_property.return_value = True
+    assert lib.nanite_unflagged(solid) == ["/Game/Bare"]
+    base = slot[0].get_editor_property.return_value.get_base_material.return_value
+    base.get_editor_property.assert_called_with("used_with_nanite")
+
     parts = lib.Instances("Rail")
     parts.pending["/Game/Cube"] = (mesh, [object()])
     with pytest.raises(RuntimeError, match="/Game/Bare"):

@@ -361,16 +361,24 @@ KNOWN_UNFLAGGED = frozenset(
 ) | {"/InterchangeAssets/gltf/M_Default.M_Default"}
 
 
-def unflagged(mesh, overrides=None):
+def unflagged(mesh, overrides=None, flag="used_with_instanced_static_meshes"):
     """The base materials `mesh` would be drawn with (`overrides`: {slot: material}) that lack the
-    instancing usage flag. The editor draws them anyway; the game draws the default material."""
+    usage flag `flag` (instancing by default). The editor draws them anyway; the game draws the
+    default material."""
     missing = set()
     for index, slot in enumerate(mesh.get_editor_property("static_materials")):
         material = (overrides or {}).get(index) or slot.get_editor_property("material_interface")
         base = material.get_base_material() if material else None
-        if base and not base.get_editor_property("used_with_instanced_static_meshes"):
+        if base and not base.get_editor_property(flag):
             missing.add(base.get_path_name())
     return sorted(missing)
+
+
+def nanite_unflagged(mesh, overrides=None):
+    """As unflagged, for the Nanite usage flag; nothing for a mesh without Nanite."""
+    if not mesh.get_editor_property("nanite_settings").get_editor_property("enabled"):
+        return []
+    return unflagged(mesh, overrides, "used_with_nanite")
 
 
 class Instances:

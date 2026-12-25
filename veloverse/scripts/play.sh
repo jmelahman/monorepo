@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
-# Rides the coast in the editor's -game mode, windowed on the host's Wayland display (as editor.sh).
-# Extra arguments pass through, e.g. -RideStart=1200 -RideWatts=220. OC_MAP picks the level, e.g.
-# OC_MAP=/Game/World/L_World for the ride round the whole world (make_world_level.py).
+# Rides the shipped level in the editor's -game mode, windowed on the host's Wayland display (as editor.sh).
+# Extra arguments pass through, e.g. -RideStart=1200 -RideWatts=220. OC_MAP picks another level
+# (default /Game/World/L_World, the whole world: make_world_level.py).
 here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd) || exit 1
 # shellcheck source=ue_env.sh
 . "$here/ue_env.sh"
 ue_require_vv "$0" "$@"
-MAP=${OC_MAP:-/Game/Coast/L_Coast}
+MAP=${OC_MAP:-/Game/World/L_World}
 # World Partition streams about 256 m round the rider by default; the world is 57 km wide, so
 # widen the loading range (cm) to keep the landscape whole to the horizon.
 WP=(-ExecCmds="wp.Runtime.OverrideRuntimeSpatialHashLoadingRange -grid=0 -range=${OC_RANGE:-400000}")
