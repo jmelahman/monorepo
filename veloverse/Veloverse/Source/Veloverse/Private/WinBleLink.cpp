@@ -723,28 +723,34 @@ struct FWinBleLink::FImpl : public FRunnable
 
 FWinBleLink::FWinBleLink()
 {
-	FString Text, Trainer, Strap;
+	FString Text;
 	TSharedPtr<FJsonObject> Picks;
 	if (FFileHelper::LoadFileToString(Text, *PicksFile()) &&
 	    FJsonSerializer::Deserialize(TJsonReaderFactory<>::Create(Text), Picks) && Picks)
 	{
-		Picks->TryGetStringField(TEXT("trainer"), Trainer);
-		Picks->TryGetStringField(TEXT("strap"), Strap);
+		Picks->TryGetStringField(TEXT("trainer"), SavedTrainer);
+		Picks->TryGetStringField(TEXT("strap"), SavedStrap);
 	}
-	Impl = MakeUnique<FImpl>(Trainer, Strap);
+	Impl = MakeUnique<FImpl>(SavedTrainer, SavedStrap);
 }
 
 FWinBleLink::~FWinBleLink() = default;
 
-// Saves the names picked. A device disconnected by hand is only off for this session.
-void FWinBleLink::Remember() const
+// Saves a device picked from those found. Anything else is for this session only: none, after a
+// disconnect by hand, or the menu's row for the phone bridge.
+void FWinBleLink::Remember(FString& Saved, const FString& Device)
 {
-	const TSharedRef<FJsonObject> Picks = MakeShared<FJsonObject>();
 	{
 		FScopeLock Guard(&Impl->Lock);
-		Picks->SetStringField(TEXT("trainer"), Impl->Choice == Ble::NoDevice ? FString() : Impl->Choice);
-		Picks->SetStringField(TEXT("strap"), Impl->StrapChoice == Ble::NoDevice ? FString() : Impl->StrapChoice);
+		if (Device == Saved || !Impl->Sensors.ContainsByPredicate([&](const FSensor& S) { return S.Name == Device; }))
+		{
+			return;
+		}
 	}
+	Saved = Device;
+	const TSharedRef<FJsonObject> Picks = MakeShared<FJsonObject>();
+	Picks->SetStringField(TEXT("trainer"), SavedTrainer);
+	Picks->SetStringField(TEXT("strap"), SavedStrap);
 	FString Text;
 	FJsonSerializer::Serialize(Picks, TJsonWriterFactory<>::Create(&Text));
 	IFileManager::Get().MakeDirectory(*FRideProfile::Folder(), true);
@@ -812,7 +818,7 @@ void FWinBleLink::Pick(const FString& Device)
 		FScopeLock Guard(&Impl->Lock);
 		Impl->Choice = Device;
 	}
-	Remember();
+	Remember(SavedTrainer, Device);
 }
 
 TArray<FSensor> FWinBleLink::Sensors() const
@@ -827,7 +833,7 @@ void FWinBleLink::PickStrap(const FString& Device)
 		FScopeLock Guard(&Impl->Lock);
 		Impl->StrapChoice = Device;
 	}
-	Remember();
+	Remember(SavedStrap, Device);
 }
 
 #endif // PLATFORM_WINDOWS

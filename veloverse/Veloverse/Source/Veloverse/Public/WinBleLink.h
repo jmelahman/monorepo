@@ -32,7 +32,8 @@ public:
 	struct FImpl; // the WinRT side, in WinBleLink.cpp
 
 private:
-	void Remember() const;
+	void Remember(FString& Saved, const FString& Device);
+	FString SavedTrainer, SavedStrap; // as in bluetooth.json
 	TUniquePtr<FImpl> Impl;
 };
 #endif
