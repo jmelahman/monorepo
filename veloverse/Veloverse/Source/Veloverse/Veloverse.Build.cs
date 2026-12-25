@@ -12,6 +12,8 @@ public class Veloverse : ModuleRules
 		if (Target.Platform == UnrealTargetPlatform.Win64)
 		{
 			PublicSystemLibraries.Add("ws2_32.lib"); // StravaLocal.h's listener
+			PublicSystemLibraries.Add("runtimeobject.lib"); // WinBleLink.cpp's WinRT
+			bEnableExceptions = true; // which is how C++/WinRT reports a failure
 		}
 	}
 }

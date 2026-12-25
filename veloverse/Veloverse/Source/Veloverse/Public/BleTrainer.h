@@ -1,6 +1,7 @@
 // A Bluetooth rider as an ITrainer: FSession merges their devices and steers the trainer, over a
 // link that carries the bytes. FSimulatedLink is a trainer in software, driven by the keyboard, so
-// the whole path runs without hardware (-RideTrainer=sim); the radio link is a BlueZ one.
+// the whole path runs without hardware (-RideTrainer=sim); the radio link is a BlueZ one,
+// or Windows' own.
 #pragma once
 
 #include "BleSession.h"
@@ -13,6 +14,8 @@ class IBleLink
 public:
 	virtual ~IBleLink() = default;
 	virtual FString Name() const = 0;
+	// Why no device can be found at all, such as Bluetooth being off; empty when nothing's wrong.
+	virtual FString Problem() const { return FString(); }
 	// Hands the session every notification and control point reply since the last poll.
 	virtual void Poll(Veloverse::Ble::FSession& Session, double Now) = 0;
 	virtual void Write(const Veloverse::Ble::Bytes& ControlPoint) = 0;
@@ -80,6 +83,7 @@ public:
 		return Reading;
 	}
 
+	virtual FString Problem() const override { return Link->Problem(); }
 	virtual TArray<FString> Devices() const override { return Link->Devices(); }
 	virtual FString Picked() const override { return Link->Picked(); }
 	virtual void Pick(const FString& Device) override { Link->Pick(Device); }

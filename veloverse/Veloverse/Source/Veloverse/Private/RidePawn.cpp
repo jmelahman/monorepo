@@ -15,6 +15,7 @@
 
 #include "BleTrainer.h"
 #include "BlueZLink.h"
+#include "WinBleLink.h"
 #include "PhoneLink.h"
 
 #include "Camera/CameraComponent.h"
@@ -1977,8 +1978,13 @@ void ARidePawn::UseTrainer(const FString& Source)
 	}
 	if (Normalized == TEXT("ble"))
 	{
+#if PLATFORM_WINDOWS
+		using FRadioLink = FWinBleLink;
+#else
+		using FRadioLink = FBlueZLink;
+#endif
 		Trainer = MakeUnique<FBleTrainer>(
-		    MakeUnique<FCompositeBleLink>(MakeUnique<FBlueZLink>(), MakeUnique<FPhoneLink>()));
+		    MakeUnique<FCompositeBleLink>(MakeUnique<FRadioLink>(), MakeUnique<FPhoneLink>()));
 		FString Device;
 		if (FParse::Value(FCommandLine::Get(), TEXT("RideBleDevice="), Device))
 		{

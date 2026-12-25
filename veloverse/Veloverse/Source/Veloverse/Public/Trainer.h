@@ -34,6 +34,8 @@ class ITrainer
 public:
 	virtual ~ITrainer() = default;
 	virtual FString Name() const = 0;
+	// Why no device can be found at all, such as Bluetooth being off; empty when nothing's wrong.
+	virtual FString Problem() const { return FString(); }
 	virtual void Tick(float Dt) {}
 	virtual FTrainerReading Read() const = 0;
 	// The grade under the wheels, rise over run, for a trainer that can resist like the road.

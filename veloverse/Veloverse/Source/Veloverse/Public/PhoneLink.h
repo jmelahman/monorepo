@@ -2,7 +2,7 @@
 // zero-install Web Bluetooth mobile page (GET /) and accepting forwarded FTMS/CPS/HR BLE bytes
 // (POST /ble), returning pending FTMS Control Point writes in the response.
 //
-// FCompositeBleLink pairs BlueZ with FPhoneLink so the default BLE mode accepts a phone bridge
+// FCompositeBleLink pairs the radio link with FPhoneLink so the default BLE mode accepts a phone bridge
 // automatically whenever a phone connects, with no CLI flag needed.
 #pragma once
 
@@ -45,8 +45,8 @@ TArray<FString> TakeCommands();
 bool Watching(); // a phone has polled within the last few seconds
 } // namespace Veloverse::PhoneBridge
 
-// Runs a primary radio link (BlueZ) alongside FPhoneLink: whenever a phone is active, it owns
-// the session; otherwise BlueZ runs as normal.
+// Runs a primary radio link (BlueZ, or Windows' Bluetooth) alongside FPhoneLink: whenever a phone is active, it owns
+// the session; otherwise the radio runs as normal.
 class FCompositeBleLink : public IBleLink
 {
 public:
@@ -58,6 +58,10 @@ public:
 	virtual FString Name() const override
 	{
 		return (Phone && Phone->IsActive()) ? Phone->Name() : (Radio ? Radio->Name() : TEXT("No BLE"));
+	}
+	virtual FString Problem() const override
+	{
+		return (Radio && !(Phone && Phone->IsActive())) ? Radio->Problem() : FString();
 	}
 	virtual void Poll(Veloverse::Ble::FSession& Session, double Now) override
 	{

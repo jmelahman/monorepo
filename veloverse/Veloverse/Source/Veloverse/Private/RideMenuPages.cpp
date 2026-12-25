@@ -170,7 +170,8 @@ FString TrainerStatus(const ARidePawn* Pawn, bool& bLive)
 			return S.Name;
 		}
 	}
-	return TEXT("Looking for a trainer");
+	const FString Problem = T->Problem();
+	return Problem.IsEmpty() ? TEXT("Looking for a trainer") : Problem;
 }
 
 FString Hours(double Seconds)
@@ -1239,9 +1240,13 @@ void URideMenu::PaintSensors(FPaintContext& C) const
 	{
 		const float Hy = Y + 24.f + 14.f;
 		P.Icon(Icons::Bluetooth, X + 32.f, Hy - 10.f, 20.f, Sky);
-		const float Hw = P.Text(X + 64.f, Mid(Hy, 16.f), bKeyboard ? TEXT("Riding with the keyboard") : TEXT("Looking for devices"),
-		                        P.Font("Medium", 16.f), Muted);
-		if (!bKeyboard)
+		// With no Bluetooth to look with, it says so instead.
+		const FString Problem = T && !bKeyboard ? T->Problem() : FString();
+		const FString Doing = bKeyboard           ? FString(TEXT("Riding with the keyboard"))
+		                      : Problem.IsEmpty() ? FString(TEXT("Looking for devices"))
+		                                          : Problem;
+		const float Hw = P.Text(X + 64.f, Mid(Hy, 16.f), Doing, P.Font("Medium", 16.f), Problem.IsEmpty() ? Muted : Ink);
+		if (!bKeyboard && Problem.IsEmpty())
 		{
 			// A ping: a dot and a ring growing out of it.
 			const float Phase = FMath::Fmod(static_cast<float>(C.Time) / 1.6f, 1.f);
