@@ -195,7 +195,7 @@ private:
 			P.Tau = Rand(0.04f, 0.11f);
 			P.Life = Rand(0.8f, 1.7f);
 			P.Size = Rand(7.f, 13.f);
-			P.Alpha = Rand(0.6f, 1.f) * (0.35f + 0.65f * Strength);
+			P.Alpha = Rand(0.6f, 1.f) * (0.5f + 0.2f * Strength);
 			// The rider's wake draws it along; Air's lift cancels all but a slow fall.
 			P.Air = Wind + W.Fwd * (V * Rand(0.08f, 0.30f)) + FVec{0.f, 0.f, Gravity * P.Tau - Rand(4.f, 16.f)};
 		}
@@ -205,7 +205,8 @@ private:
 			P.Tau = 0.085f + 0.135f * Big * Big;
 			P.Life = Rand(0.45f, 0.95f);
 			P.Size = 0.22f + 0.40f * Big * Big;
-			P.Alpha = Rand(0.5f, 1.f);
+			// Fainter each as they crowd: they add up along the view, and burnt out at 45 km/h.
+			P.Alpha = Rand(0.5f, 1.f) * (1.4f - 0.8f * Strength);
 		}
 		// Thrown some time during the frame, from where the wheel was then.
 		const float Ago = Rand() * Dt;
