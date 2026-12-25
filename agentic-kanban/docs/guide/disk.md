@@ -29,11 +29,14 @@ A board lists them in its `board.json` under `clearable`:
 | `busy` | Program names that use the place without holding its files open. While one of your processes has such a name, the items are kept. |
 | `tool_made` | A tool writes what is inside each match, so `.keep` and backup names deeper than its first level don't protect it. See below. |
 
-A declaration does nothing until you approve it, from your own shell, in the project folder:
+A declaration does nothing until you approve it, from your own shell:
 
 ```sh
-kanban disk allow
+kanban disk allow                 # every board's declared places
+kanban disk allow ~/code/project  # one project's
 ```
+
+The director declares places in `board.json`; only you approve them. With no folder, `allow` asks the running server which boards there are and reads each one's `board.json`. With a folder it needs no server. When nothing is declared, it says so, names the files it read and fails. `disk report` says on its first lines when no board declares anything, or when declared places await your approval.
 
 ### Tool-made contents
 
@@ -41,7 +44,7 @@ A `.keep` file or a name containing `backup` (or ending `.bak`) anywhere inside 
 
 ### Approve
 
-`allow` shows what it approved. It replaces the folder's earlier approvals, which are kept in `clearable.json` beside your user config (`~/.config/kanban/`). Session sandboxes can't write there, and there is no API for it. An entry that changes in `board.json` is not cleared until you run `allow` again.
+`allow` shows what it approved, project by project; read it, as anyone who can edit a `board.json` chose those paths. It replaces each project's earlier approvals, which are kept in `clearable.json` beside your user config (`~/.config/kanban/`). Session sandboxes can't write there, and there is no API for it. An entry that changes in `board.json` is not cleared until you run `allow` again.
 
 ### Processes that can't be inspected
 
@@ -62,6 +65,15 @@ For agentic-kanban:
 { "name": "Go module cache", "path": "~/go/pkg/mod", "rebuild_cost": 3, "busy": ["go", "compile", "link", "gopls"], "tool_made": true },
 { "name": "Bun install cache", "path": "~/.bun/install/cache", "rebuild_cost": 3, "busy": ["bun"], "tool_made": true }
 ```
+
+For Rust builds in worker sessions, whose output is under `~/.cache/kanban/cargo-target/<hash>`:
+
+```json
+{ "name": "Rust debug builds", "path": "~/.cache/kanban/cargo-target/*/debug", "rebuild_cost": 4, "busy": ["cargo", "rustc"], "tool_made": true },
+{ "name": "Rust release builds", "path": "~/.cache/kanban/cargo-target/*/release", "rebuild_cost": 5, "busy": ["cargo", "rustc"], "tool_made": true }
+```
+
+Don't declare the whole `<hash>` folder. Tests may leave git repositories in its `tmp` (Cargo's `CARGO_TARGET_TMPDIR`), and a folder holding one is always kept. These two paths leave `tmp` out.
 
 For veloverse:
 

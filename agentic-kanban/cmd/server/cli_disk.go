@@ -1,11 +1,13 @@
 package server
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -13,7 +15,9 @@ import (
 
 	"github.com/jmelahman/kanban/internal/board"
 	"github.com/jmelahman/kanban/internal/client"
+	"github.com/jmelahman/kanban/internal/db"
 	"github.com/jmelahman/kanban/internal/disk"
+	"github.com/jmelahman/kanban/internal/filesync"
 )
 
 func diskCmd() *cobra.Command {
@@ -85,37 +89,36 @@ rest, whoever asks.`,
 	clearCmd.Flags().BoolVar(&args.DryRun, "dry-run", false, "Say what would be cleared and remove nothing")
 	clearCmd.Flags().BoolVar(&clearJSON, "json", false, "Print the result as JSON")
 
-	parent.AddCommand(report, clearCmd, diskAllowCmd())
+	parent.AddCommand(report, clearCmd, diskAllowCmd(&serverURL))
 	return parent
 }
 
 // diskAllowCmd writes the user's approval. It has no API route, and the file
-// sits where no sandbox can write.
-func diskAllowCmd() *cobra.Command {
+// sits where no sandbox can write. The server is only asked which boards there
+// are.
+func diskAllowCmd(serverURL *string) *cobra.Command {
 	var forget bool
 	cmd := &cobra.Command{
 		Use:   "allow [project dir]",
-		Short: "Approve a board's clearable places and excuse uninspectable processes (user only)",
+		Short: "Approve the boards' clearable places and excuse uninspectable processes (user only)",
 		Args:  cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if os.Getenv("KANBAN_SESSION_ID") != "" || os.Getenv("KANBAN_ACTOR") != "" {
 				return errors.New("only the user may approve clearable places; run this in your own shell")
 			}
-			dir := "."
-			if len(args) == 1 {
-				dir = args[0]
-			}
-			root, err := filepath.Abs(dir)
-			if err != nil {
-				return err
-			}
-			files, err := board.Open(root)
-			if err != nil {
-				return err
-			}
-			b, err := files.Board()
-			if err != nil {
-				return err
+			every := len(args) == 0
+			var roots []string
+			if every {
+				var err error
+				if roots, err = boardRoots(cmd.Context(), resolveURL(cmd, *serverURL)); err != nil {
+					return fmt.Errorf("list the boards (to approve one without the server, give its project folder): %w", err)
+				}
+			} else {
+				root, err := filepath.Abs(args[0])
+				if err != nil {
+					return err
+				}
+				roots = []string{root}
 			}
 			home, err := os.UserHomeDir()
 			if err != nil {
@@ -125,24 +128,41 @@ func diskAllowCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			if err := disk.Approve(path, root, home, b.Clearable); err != nil {
-				return err
-			}
 			out := cmd.OutOrStdout()
-			if len(b.Clearable) == 0 {
-				fmt.Fprintf(out, "%s declares no clearable places; earlier approvals for it are withdrawn\n", root)
-			} else {
-				fmt.Fprintf(out, "approved for %s, in %s:\n", root, path)
-			}
-			for _, c := range b.Clearable {
-				made := ""
-				if c.ToolMade {
-					made = ", tool-made: .keep and backup names below the first level are ignored"
+			var places []board.Clearable
+			failed := 0
+			for _, root := range roots {
+				file := filepath.Join(root, board.Dir, "board.json")
+				listed, withdrew, err := approveProject(path, root, home)
+				switch {
+				case every && errors.Is(err, board.ErrNoBoard):
+				case err != nil && !every:
+					return fmt.Errorf("%s: %w", file, err)
+				case err != nil:
+					failed++
+					fmt.Fprintf(out, "not approved, and earlier approvals are left as they were: %s: %v\n", file, err)
+				case len(listed) == 0:
+					fmt.Fprintf(out, "%s declares no clearable places: the list goes under \"clearable\" (see docs/guide/disk.md)\n", file)
+					if withdrew {
+						fmt.Fprintf(out, "  earlier approvals for %s are withdrawn\n", root)
+					}
+				default:
+					fmt.Fprintf(out, "approved for %s, from %s, in %s:\n", root, file, path)
+					printPlaces(out, listed)
+					places = append(places, listed...)
 				}
-				fmt.Fprintf(out, "  %s: %s (keeps newest %d, rebuild cost %d, busy: %s%s)\n",
-					c.Name, c.Path, c.KeepNewest, c.RebuildCost, strings.Join(c.Busy, " "), made)
 			}
-			recorded, added, refused, err := disk.Excuse(path, "/proc", b.Clearable, forget)
+			if len(places) == 0 {
+				if forget {
+					if err := disk.ForgetExcused(path); err != nil {
+						return err
+					}
+					fmt.Fprintln(out, "dropped the excused process names")
+				}
+				return errors.New("nothing was approved, so nothing can be cleared: " +
+					"list places under \"clearable\" in a project's .board/board.json (docs/guide/disk.md) and run this again")
+			}
+			recorded, added, refused, err := disk.Excuse(path, "/proc", places, forget)
 			if err != nil {
 				return err
 			}
@@ -156,6 +176,9 @@ func diskAllowCmd() *cobra.Command {
 			for _, r := range refused {
 				fmt.Fprintf(out, "not excused, so nothing is cleared while it runs: %s\n", r)
 			}
+			if failed > 0 {
+				return fmt.Errorf("%d project(s) were not approved; see above", failed)
+			}
 			return nil
 		},
 	}
@@ -163,7 +186,55 @@ func diskAllowCmd() *cobra.Command {
 	return cmd
 }
 
+// boardRoots lists the project folders of the server's boards.
+func boardRoots(ctx context.Context, serverURL string) ([]string, error) {
+	boards, err := client.New(serverURL, nil).ListBoards(ctx)
+	if err != nil {
+		return nil, err
+	}
+	var roots []string
+	for _, b := range boards {
+		root := filesync.Root(&db.Board{Kind: b.Kind, RepoPath: b.RepoPath, ProjectDir: b.ProjectDir})
+		if root != "" && !slices.Contains(roots, root) {
+			roots = append(roots, root)
+		}
+	}
+	return roots, nil
+}
+
+// approveProject records what the project's board.json declares. With nothing
+// declared it withdraws what was approved before and reports whether it did.
+func approveProject(path, root, home string) (places []board.Clearable, withdrew bool, err error) {
+	files, err := board.Open(root)
+	if err != nil {
+		return nil, false, err
+	}
+	b, err := files.Board()
+	if err != nil {
+		return nil, false, err
+	}
+	if len(b.Clearable) == 0 {
+		withdrew, err = disk.Withdraw(path, root)
+		return nil, withdrew, err
+	}
+	return b.Clearable, false, disk.Approve(path, root, home, b.Clearable)
+}
+
+func printPlaces(out io.Writer, places []board.Clearable) {
+	for _, c := range places {
+		made := ""
+		if c.ToolMade {
+			made = ", tool-made: .keep and backup names below the first level are ignored"
+		}
+		fmt.Fprintf(out, "  %s: %s (keeps newest %d, rebuild cost %d, busy: %s%s)\n",
+			c.Name, c.Path, c.KeepNewest, c.RebuildCost, strings.Join(c.Busy, " "), made)
+	}
+}
+
 func printDisk(out io.Writer, res disk.Result, clearing bool) {
+	if res.Notice != "" {
+		fmt.Fprintln(out, res.Notice)
+	}
 	if res.Blocked != "" {
 		fmt.Fprintln(out, res.Blocked)
 	}

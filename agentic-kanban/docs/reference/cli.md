@@ -490,7 +490,7 @@ kanban worktree prune --board 3 --idle-days 30
 
 ## `disk report [--json]`
 
-Lists the biggest things boards declare as clearable, plus the server's worktrees and data, with size, age, what made it, and whether it may be cleared or why not. See [Disk space](/guide/disk).
+Lists the biggest things boards declare as clearable, plus the server's worktrees and data, with size, age, what made it, and whether it may be cleared or why not. Its first lines say when no board declares anything or declared places await your approval, and what to run. See [Disk space](/guide/disk).
 
 ## `disk clear <item>... | --until <GB> [--dry-run] [--json]`
 
@@ -498,7 +498,7 @@ Clears the named items, or the cheapest to rebuild until `--until` GB are free o
 
 ## `disk allow [project dir] [--forget-processes]`
 
-Approves the places the project's `board.json` declares as clearable, replacing earlier approvals for that folder. It also lists the processes that can't be inspected now and records their names as [excused](/guide/disk#processes-that-can-t-be-inspected), apart from those never excused, which it names too; `--forget-processes` first drops the names recorded before. It writes a file beside your user config without contacting the server, and refuses to run in a session. Run it from your own shell.
+Approves the places declared as clearable in `board.json`, replacing each project's earlier approvals, and prints each one with the file it was read from. Without a folder it covers every board the server lists (`--server`); with one, only that project, without contacting the server. A project declaring nothing is named, and its earlier approvals are withdrawn. When nothing at all is declared, or a board's places can't be read, the command fails; the other boards are still approved. It also lists the processes that can't be inspected now and records their names as [excused](/guide/disk#processes-that-can-t-be-inspected), apart from those never excused, which it names too; `--forget-processes` first drops the names recorded before. It writes a file beside your user config, and refuses to run in a session. Run it from your own shell.
 
 ## `column archive-all <id>`
 

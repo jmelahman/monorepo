@@ -757,7 +757,7 @@ The routes in this section answer 404 for a board that keeps no `.board/` files.
 
 ### `GET /api/disk`
 
-The [disk report](/guide/disk): `{ "dry_run": true, "items": [{ "path", "size", "modified", "made_by", "clearable", "reason", "rebuild_cost", "removed" }], "freed_bytes": 0, "free_bytes", "warnings", "blocked" }`, biggest first. Sizes are bytes. `blocked` is present when a [process can't be inspected](/guide/disk#processes-that-can-t-be-inspected): one line naming all of them.
+The [disk report](/guide/disk): `{ "dry_run": true, "items": [{ "path", "size", "modified", "made_by", "clearable", "reason", "rebuild_cost", "removed" }], "freed_bytes": 0, "free_bytes", "warnings", "blocked", "notice" }`, biggest first. Sizes are bytes. `notice` is present when no board declares a place or declared places await the user's approval, and says what to run; there is no route that approves them. `blocked` is present when a [process can't be inspected](/guide/disk#processes-that-can-t-be-inspected): one line naming all of them.
 
 ### `POST /api/disk/clear`
 

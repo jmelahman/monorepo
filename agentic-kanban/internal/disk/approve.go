@@ -81,18 +81,11 @@ func Approve(path, root, home string, places []board.Clearable) error {
 	}
 	var list []approval
 	for _, c := range places {
-		pattern, err := expand(c.Path, root, home)
+		prefix, err := resolvedPrefix(c, root, home)
 		if err != nil {
 			return fmt.Errorf("%s: %w", c.Name, err)
 		}
-		prefix, _ := split(pattern)
-		resolved, err := filepath.EvalSymlinks(prefix)
-		if errors.Is(err, fs.ErrNotExist) {
-			resolved = prefix
-		} else if err != nil {
-			return fmt.Errorf("%s: %w", c.Name, err)
-		}
-		list = append(list, approval{Clearable: c, Prefix: resolved})
+		list = append(list, approval{Clearable: c, Prefix: prefix})
 	}
 	if len(list) == 0 {
 		delete(a.Places, root)
@@ -100,6 +93,83 @@ func Approve(path, root, home string, places []board.Clearable) error {
 		a.Places[root] = list
 	}
 	return a.save(path)
+}
+
+// resolvedPrefix is where a declared entry's fixed leading folder is now.
+func resolvedPrefix(c board.Clearable, root, home string) (string, error) {
+	pattern, err := expand(c.Path, root, home)
+	if err != nil {
+		return "", err
+	}
+	prefix, _ := split(pattern)
+	dest, err := filepath.EvalSymlinks(prefix)
+	if errors.Is(err, fs.ErrNotExist) {
+		return prefix, nil
+	}
+	return dest, err
+}
+
+// Withdraw drops the project's approvals and reports whether it had any. With
+// none, the file is left alone, or not made.
+func Withdraw(path, root string) (bool, error) {
+	root, err := filepath.EvalSymlinks(root)
+	if err != nil {
+		return false, err
+	}
+	a, err := loadApprovals(path)
+	if err != nil {
+		return false, err
+	}
+	if _, ok := a.Places[root]; !ok {
+		return false, nil
+	}
+	delete(a.Places, root)
+	return true, a.save(path)
+}
+
+// ForgetExcused drops the recorded process names without recording others.
+func ForgetExcused(path string) error {
+	a, err := loadApprovals(path)
+	if err != nil || len(a.Excused) == 0 {
+		return err
+	}
+	a.Excused = nil
+	return a.save(path)
+}
+
+// Notice says what the user has to do before the declared places can be
+// cleared, and is empty when there is nothing to do.
+func Notice(env *Env, projects []Project) (string, error) {
+	a, err := loadApprovals(env.Approvals)
+	if err != nil {
+		return "", err
+	}
+	declared := 0
+	var waiting []string
+	for _, p := range projects {
+		root, ok := resolved(p.Root)
+		if !ok {
+			continue
+		}
+		for _, c := range p.Places {
+			declared++
+			if have, ok := a.find(root, c); ok {
+				if prefix, err := resolvedPrefix(c, root, env.Home); err == nil && prefix == have.Prefix {
+					continue
+				}
+			}
+			waiting = append(waiting, fmt.Sprintf("%q of %s", c.Name, root))
+		}
+	}
+	switch {
+	case declared == 0:
+		return "nothing can be cleared: no board declares a place. List places under \"clearable\" in a project's " +
+			".board/board.json (docs/guide/disk.md), then run this in your own shell: kanban disk allow", nil
+	case len(waiting) > 0:
+		return fmt.Sprintf("%d of %d declared places await your approval (%s). Run this in your own shell: kanban disk allow",
+			len(waiting), declared, strings.Join(waiting, ", ")), nil
+	}
+	return "", nil
 }
 
 func (a approvals) save(path string) error {

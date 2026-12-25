@@ -123,3 +123,65 @@ func TestDiskClearRoutes(t *testing.T) {
 		t.Fatalf("log = %s, %v", removed, err)
 	}
 }
+
+// The report says what the user still has to do.
+func TestDiskReportNotice(t *testing.T) {
+	home, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("HOME", home)
+	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, ".config"))
+	t.Setenv("KANBAN_CONFIG", "")
+	e := newEnv(t)
+	b := e.seedBoard("Disk")
+	declare := func(clearable string) {
+		t.Helper()
+		file := filepath.Join(b.RepoPath, ".board", "board.json")
+		if err := os.MkdirAll(filepath.Dir(file), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		data := `{"version":1,"name":"Disk","columns":["Backlog"],"clearable":[` + clearable + `]}`
+		if err := os.WriteFile(file, []byte(data), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	notice := func() string {
+		t.Helper()
+		var res disk.Result
+		decodeDisk(t, e.sendAs(http.MethodGet, "/api/disk", nil, nil), http.StatusOK, &res)
+		return res.Notice
+	}
+
+	declare("")
+	if got := notice(); !strings.Contains(got, "no board declares") || !strings.HasSuffix(got, "kanban disk allow") {
+		t.Fatalf("notice with nothing declared = %q", got)
+	}
+	declare(`{"name":"builds","path":"~/.cache/builds/*"}`)
+	if got := notice(); !strings.Contains(got, `1 of 1 declared places await your approval`) || !strings.Contains(got, `"builds"`) || !strings.HasSuffix(got, "kanban disk allow") {
+		t.Fatalf("notice before approval = %q", got)
+	}
+	approvals, err := disk.ApprovalsPath()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := disk.Approve(approvals, b.RepoPath, home, []board.Clearable{{Name: "builds", Path: "~/.cache/builds/*"}}); err != nil {
+		t.Fatal(err)
+	}
+	if got := notice(); got != "" {
+		t.Fatalf("notice after approval = %q", got)
+	}
+	// A folder that now resolves elsewhere needs approving again.
+	if err := os.MkdirAll(filepath.Join(home, "moved"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(home, ".cache"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(home, "moved"), filepath.Join(home, ".cache", "builds")); err != nil {
+		t.Fatal(err)
+	}
+	if got := notice(); !strings.Contains(got, "await your approval") {
+		t.Fatalf("notice after the folder moved = %q", got)
+	}
+}

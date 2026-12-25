@@ -97,6 +97,8 @@ type Result struct {
 	Warnings   []string `json:"warnings,omitempty"`
 	// Blocked is one line naming the processes that cannot be inspected.
 	Blocked string `json:"blocked,omitempty"`
+	// Notice says what the user has to do before declared places can go.
+	Notice string `json:"notice,omitempty"`
 }
 
 // within reports whether p is base or below it.
