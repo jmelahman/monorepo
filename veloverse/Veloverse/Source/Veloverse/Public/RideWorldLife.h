@@ -9,6 +9,7 @@
 class ARidePawn;
 class UPoseableMeshComponent;
 class UStaticMeshComponent;
+class USkeletalMesh;
 class USkeletalMeshComponent;
 
 // The same animated bike and rider for pacers and ambient traffic.
@@ -42,8 +43,11 @@ public:
 
 private:
 	FRideCyclistVisual Passing;
+	// The people on foot, in their own clothes (rider/build_walkers.py). Their meshes load with the
+	// ride, so that meeting them on the way doesn't stall it.
+	UPROPERTY(Transient) TArray<TObjectPtr<USkeletalMesh>> WalkerMeshes;
 	UPROPERTY(Transient) TArray<TObjectPtr<UPoseableMeshComponent>> Walkers;
-	TArray<FTransform> RestPose;
+	TArray<TArray<FTransform>> RestPoses; // each walker's own bind pose, component space
 	FTransform Bench;
 	void InitPromenade(ARidePawn* Owner, const FTransform& Anchor);
 	void TickPromenade(double Seconds);
