@@ -24,19 +24,19 @@ inline FVec operator*(const FVec& A, float S) { return {A.X * S, A.Y * S, A.Z * 
 
 constexpr float Gravity = 981.f;
 constexpr float WheelRadius = 33.9f;
-constexpr float OnsetMs = 2.2f; // below it the water clings to the tyre
-constexpr float FullMs = 14.f;
-constexpr int MaxDrops = 1500;
-constexpr int MaxMist = 320;
-constexpr float DropsPerS = 2000.f; // off one rear tyre at full flow
-constexpr float MistPerS = 190.f;
+constexpr float OnsetMs = 1.8f; // below it the water clings to the tyre
+constexpr float FullMs = 11.5f;
+constexpr int MaxDrops = 2000;
+constexpr int MaxMist = 420;
+constexpr float DropsPerS = 2800.f; // off one rear tyre at full flow
+constexpr float MistPerS = 260.f;
 constexpr float FrontShare = 0.35f;
 
 // How much water a tyre throws, 0-1: nothing while the bike stands or the road is dry.
 inline float Flow(float SpeedMs, float Wet)
 {
 	const float T = std::clamp((SpeedMs - OnsetMs) / (FullMs - OnsetMs), 0.f, 1.f);
-	return std::pow(T, 1.3f) * std::clamp(Wet, 0.f, 1.f);
+	return std::pow(T, 1.1f) * std::clamp(Wet, 0.f, 1.f);
 }
 
 // One tyre on the road. Contact is where it touches; Fwd, Right and Up are the wheel's own, so the
@@ -171,8 +171,8 @@ private:
 		const float Strength = Flow(W.SpeedMs, Wet);
 		// Most water peels off low. Keep even the last drops below the axle: beyond
 		// a quarter turn the tangent would throw a second plume forward over the rider.
-		const float Scale = W.bFront ? 0.27f : 0.43f;
-		const float Limit = W.bFront ? 0.72f : 1.24f;
+		const float Scale = W.bFront ? 0.30f : 0.60f;
+		const float Limit = W.bFront ? 0.75f : 1.26f;
 		const float Angle = std::min(0.10f - Scale * std::log(1.f - 0.98f * Rand()), Limit * Rand(0.8f, 1.f));
 		const float Grip = Rand(0.72f, 1.f);
 		const float Across = Bell();
@@ -192,7 +192,7 @@ private:
 		P.Ground = W.Contact.Z - 1.f;
 		if (bMist)
 		{
-			P.Tau = Rand(0.035f, 0.08f);
+			P.Tau = Rand(0.04f, 0.11f);
 			P.Life = Rand(0.8f, 1.7f);
 			P.Size = Rand(7.f, 13.f);
 			P.Alpha = Rand(0.6f, 1.f) * (0.35f + 0.65f * Strength);
@@ -202,9 +202,9 @@ private:
 		else
 		{
 			const float Big = Rand();
-			P.Tau = 0.08f + 0.20f * Big * Big;
+			P.Tau = 0.085f + 0.135f * Big * Big;
 			P.Life = Rand(0.45f, 0.95f);
-			P.Size = 0.20f + 0.36f * Big * Big;
+			P.Size = 0.22f + 0.40f * Big * Big;
 			P.Alpha = Rand(0.5f, 1.f);
 		}
 		// Thrown some time during the frame, from where the wheel was then.
