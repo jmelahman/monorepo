@@ -582,9 +582,9 @@ def stand_landmarks(world):
     log(f"saved {LEVEL} with its landmarks")
 
 
-# climb_world.py loads this file for its ground material and sets OC_LIBRARY first: then only
-# the definitions above run.
-if not globals().get("OC_LIBRARY"):
+# Only running this file as the script builds. climb_world.py loads it for its ground material,
+# and a plain import or OC_LIBRARY likewise only runs the definitions above.
+if __name__ == "__main__" and not globals().get("OC_LIBRARY"):
     try:
         main()
     except Exception:

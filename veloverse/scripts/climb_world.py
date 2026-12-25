@@ -3030,8 +3030,10 @@ def finish():
     unreal.SystemLibrary.quit_editor()
 
 
-# Loaded by a ue_serve.py command (OC_LIBRARY set), it only defines main() for the command to run.
-if not globals().get("OC_LIBRARY"):
+# Only running this file as the script builds. Imported, or loaded by a ue_serve.py command
+# (OC_LIBRARY set), it only defines main(): a plain import once started a whole build and left the
+# shared content half replaced.
+if __name__ == "__main__" and not globals().get("OC_LIBRARY"):
     # -ExecutePythonScript closes the editor once the script returns unless told not to.
     unreal.EditorPythonScripting.set_keep_python_script_alive(True)
     steps = main()
