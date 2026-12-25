@@ -308,7 +308,6 @@ impl StudioWindow {
                             title: ticket.title.clone(),
                             project_label: proj,
                             labels: ticket.labels.clone(),
-                            reporter: ticket.reporter.clone(),
                             badge_text,
                             badge_class,
                             badge_tooltip,
@@ -373,7 +372,7 @@ impl StudioWindow {
                     .spacing(6)
                     .build();
 
-                // Header row: title on the left, assignee/status badge in the
+                // Header row: title on the left, the worker's harness in the
                 // top-right corner.
                 let header = gtk4::Box::builder()
                     .orientation(gtk4::Orientation::Horizontal)
@@ -392,42 +391,17 @@ impl StudioWindow {
                         .ellipsize(gtk4::pango::EllipsizeMode::End)
                         .build(),
                 );
-                if let (Some(text), Some(css_class)) =
-                    (ticket.badge_text.as_deref(), ticket.badge_class)
-                {
-                    let badge: gtk4::Widget = match ticket.badge_harness.as_deref() {
-                        Some(harness) => {
-                            harness::harness_badge(harness, text, 12, &[css_class]).upcast()
-                        }
-                        None => gtk4::Label::builder()
-                            .label(text)
-                            .css_classes([css_class])
-                            .build()
-                            .upcast(),
-                    };
-                    if let Some(tip) = ticket.badge_tooltip.as_deref() {
-                        badge.set_tooltip_text(Some(tip));
-                    }
+                if let (Some(text), Some(css_class), Some(harness)) = (
+                    ticket.badge_text.as_deref(),
+                    ticket.badge_class,
+                    ticket.badge_harness.as_deref(),
+                ) {
+                    let badge = harness::harness_badge(harness, text, 12, &[css_class]);
                     badge.set_halign(gtk4::Align::End);
                     badge.set_valign(gtk4::Align::Start);
                     header.append(&badge);
                 }
                 card_box.append(&header);
-
-                if let Some(text) = ticket.progress_text.as_deref() {
-                    let chip = gtk4::Label::builder()
-                        .label(text)
-                        .css_classes(["board-card-progress"])
-                        .halign(gtk4::Align::Start)
-                        .build();
-                    if let Some(tone) = ticket.progress_tone {
-                        chip.add_css_class(tone.progress_class());
-                    }
-                    if let Some(tip) = ticket.progress_tooltip.as_deref() {
-                        chip.set_tooltip_text(Some(tip));
-                    }
-                    card_box.append(&chip);
-                }
 
                 if !ticket.labels.is_empty() {
                     let labels_row = gtk4::Box::builder()
@@ -446,35 +420,7 @@ impl StudioWindow {
                     card_box.append(&labels_row);
                 }
 
-                let reporter = ticket.reporter.trim();
-                if ticket.project_label.is_some() || !reporter.is_empty() {
-                    // Footer row: project on the left, reporter in the
-                    // bottom-right corner.
-                    let footer = gtk4::Box::builder()
-                        .orientation(gtk4::Orientation::Horizontal)
-                        .spacing(10)
-                        .build();
-                    match ticket.project_label.as_deref() {
-                        Some(label) => footer.append(
-                            &gtk4::Label::builder()
-                                .label(label)
-                                .css_classes(["mono-tag"])
-                                .hexpand(true)
-                                .xalign(0.0)
-                                .ellipsize(gtk4::pango::EllipsizeMode::End)
-                                .build(),
-                        ),
-                        None => footer.append(&gtk4::Box::builder().hexpand(true).build()),
-                    }
-                    if !reporter.is_empty() {
-                        footer.append(
-                            &gtk4::Label::builder()
-                                .label(format!("by {reporter}"))
-                                .css_classes(["board-card-reporter"])
-                                .halign(gtk4::Align::End)
-                                .build(),
-                        );
-                    }
+                if let Some(footer) = card_footer(&ticket) {
                     card_box.append(&footer);
                 }
 
@@ -507,10 +453,94 @@ impl StudioWindow {
     }
 }
 
+/// The text, CSS classes and tooltip of the agent state in a card's
+/// bottom-right corner: "waiting on you" if it is, else the progress chip.
+fn footer_state(card: &BoardCardKey) -> Option<(&str, Vec<&'static str>, Option<&str>)> {
+    // A badge with no harness is "waiting on you"; a harness sits in the header.
+    if let (Some(text), None) = (&card.badge_text, &card.badge_harness) {
+        let classes = card.badge_class.into_iter().collect();
+        return Some((text, classes, card.badge_tooltip.as_deref()));
+    }
+    let mut classes = vec!["board-card-progress"];
+    classes.extend(card.progress_tone.map(|t| t.progress_class()));
+    let text = card.progress_text.as_deref()?;
+    Some((text, classes, card.progress_tooltip.as_deref()))
+}
+
+/// A card's bottom row: the project on the left, the agent's state on the right.
+fn card_footer(card: &BoardCardKey) -> Option<gtk4::Box> {
+    let state = footer_state(card);
+    if card.project_label.is_none() && state.is_none() {
+        return None;
+    }
+    let footer = gtk4::Box::builder()
+        .orientation(gtk4::Orientation::Horizontal)
+        .spacing(10)
+        .build();
+    match card.project_label.as_deref() {
+        Some(label) => footer.append(
+            &gtk4::Label::builder()
+                .label(label)
+                .css_classes(["mono-tag"])
+                .hexpand(true)
+                .xalign(0.0)
+                .ellipsize(gtk4::pango::EllipsizeMode::End)
+                .build(),
+        ),
+        None => footer.append(&gtk4::Box::builder().hexpand(true).build()),
+    }
+    if let Some((text, classes, tooltip)) = state {
+        let label = gtk4::Label::builder()
+            .label(text)
+            .css_classes(classes)
+            .halign(gtk4::Align::End)
+            .ellipsize(gtk4::pango::EllipsizeMode::End)
+            .build();
+        label.set_tooltip_text(tooltip);
+        footer.append(&label);
+    }
+    Some(footer)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn footer_shows_waiting_or_progress_but_not_the_harness() {
+        let mut card = BoardCardKey {
+            board_id: 1,
+            ticket_id: 2,
+            title: "t".into(),
+            project_label: None,
+            labels: Vec::new(),
+            badge_text: Some("claude".into()),
+            badge_class: Some("ticket-flag-session"),
+            badge_tooltip: None,
+            badge_harness: Some("claude".into()),
+            progress_text: None,
+            progress_tooltip: None,
+            progress_tone: None,
+            selected: false,
+        };
+        assert_eq!(footer_state(&card), None);
+
+        card.progress_text = Some("working 4m".into());
+        assert_eq!(
+            footer_state(&card),
+            Some(("working 4m", vec!["board-card-progress"], None))
+        );
+
+        card.progress_text = None;
+        card.badge_text = Some("waiting on you".into());
+        card.badge_class = Some("ticket-flag-waiting");
+        card.badge_harness = None;
+        assert_eq!(
+            footer_state(&card),
+            Some(("waiting on you", vec!["ticket-flag-waiting"], None))
+        );
+    }
 
     fn board_state(
         id: i64,

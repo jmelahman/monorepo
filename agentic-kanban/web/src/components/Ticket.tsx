@@ -67,14 +67,20 @@ export function TicketCardTitle({ title, className }: { title: string; className
   return <span className={className ?? "font-medium"}>{title}</span>;
 }
 
-export function TicketCardBadge({ badge }: { badge: TicketCardBadgeInfo }) {
+export function TicketCardBadge({
+  badge,
+  className,
+}: {
+  badge: TicketCardBadgeInfo;
+  className?: string;
+}) {
   const colorClass =
     badge.tone === "waiting" ? "text-accent-500" : (harnessClass(badge.harness) ?? "text-fg-dim");
   return (
     <span
       title={badge.tooltip}
       data-card-badge={badge.tone}
-      className={`inline-flex shrink-0 items-center gap-1 font-mono text-[12px] font-medium tracking-[0.03em] ${colorClass}`}
+      className={`inline-flex shrink-0 items-center gap-1 font-mono text-[12px] font-medium tracking-[0.03em] ${colorClass} ${className ?? ""}`}
     >
       {badge.harness && <HarnessIcon harness={badge.harness} />}
       {badge.text}
@@ -220,9 +226,10 @@ export function TicketProgressChip({
     <span
       data-card-progress={chip.tone}
       title={chip.tooltip}
-      className={`inline-flex max-w-full shrink-0 items-center truncate border border-border px-1.5 py-0.5 font-mono text-[10px] leading-none tracking-[0.03em] ${AGENT_TONE_CLASS[chip.tone]} ${className ?? ""}`}
+      className={`inline-flex max-w-full shrink-0 items-center border border-border px-1.5 py-0.5 font-mono text-[10px] leading-none tracking-[0.03em] ${AGENT_TONE_CLASS[chip.tone]} ${className ?? ""}`}
     >
-      {chip.text}
+      {/* The ellipsis needs a child: it does nothing on a flex container. */}
+      <span className="truncate">{chip.text}</span>
     </span>
   );
 }

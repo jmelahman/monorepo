@@ -29,7 +29,6 @@ pub(crate) struct BoardCardKey {
     pub title: String,
     pub project_label: Option<String>,
     pub labels: Vec<String>,
-    pub reporter: String,
     pub badge_text: Option<String>,
     pub badge_class: Option<&'static str>,
     pub badge_tooltip: Option<String>,

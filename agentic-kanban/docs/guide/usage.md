@@ -29,8 +29,9 @@ app: Claude is orange (`#fb923c`), agy is blue (`#60a5fa`), Codex is green
 icons appear on ticket assignee badges in the native and web boards, so a
 worker's harness reads the same in the header and on its ticket. In the light
 web theme the harness colors use darker shades of the same hues to stay
-readable on light surfaces. On native ticket cards, the assignee badge sits in
-the top-right corner and the reporter (`by ...`) sits bottom-right.
+readable on light surfaces. On ticket cards, the assignee badge sits in the
+top-right corner and the agent's state (such as `working 4m` or `waiting on
+you`) sits bottom-right. The ticket's reporter is on its **Info** tab.
 
 Each native usage ring is filled to its fullest plan window and colored by
 that window: session/hourly (Claude/Codex 5h or OpenCode 1h)

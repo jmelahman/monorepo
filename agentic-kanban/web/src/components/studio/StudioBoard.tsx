@@ -238,11 +238,8 @@ function StudioBoardCard({
           title={ticket.title}
           className="min-w-0 flex-1 line-clamp-3 break-words text-[14px] leading-snug font-normal"
         />
-        {badge && <TicketCardBadge badge={badge} />}
+        {badge?.tone === "session" && <TicketCardBadge badge={badge} />}
       </div>
-      {!isWaiting && (
-        <TicketProgressChip progress={ticket.progress} session={session} column={columnName} />
-      )}
       {(ticket.labels?.length ?? 0) > 0 && (
         <div className="flex flex-wrap items-center gap-1.5 font-mono text-[10px] tracking-[0.04em] text-fg-dim">
           {(ticket.labels ?? []).map((l) => (
@@ -256,28 +253,29 @@ function StudioBoardCard({
           ))}
         </div>
       )}
-      {(projectLabel || ticket.reporter) && (
-        <div className="flex w-full items-center gap-2.5">
-          {projectLabel ? (
-            <span
-              className="min-w-0 flex-1 truncate text-left font-mono text-[12px] font-medium tracking-[0.03em] text-fg-dim"
-              data-card-project
-            >
-              {projectLabel}
-            </span>
-          ) : (
-            <span className="flex-1" />
-          )}
-          {ticket.reporter && (
-            <span
-              data-ticket-reporter
-              className="ml-auto truncate font-mono text-[10px] tracking-[0.04em] text-fg-dim normal-case"
-            >
-              {`by ${ticket.reporter}`}
-            </span>
-          )}
-        </div>
-      )}
+      {/* Project on the left, the agent's state in the bottom-right corner.
+          The two auto tracks share a narrow card as the native footer does:
+          the shorter text stays whole and the longer one is truncated. */}
+      <div className="grid w-full grid-cols-[minmax(0,auto)_minmax(0,auto)] items-center justify-between gap-x-2.5 empty:hidden">
+        {projectLabel && (
+          <span
+            className="truncate text-left font-mono text-[12px] font-medium tracking-[0.03em] text-fg-dim"
+            data-card-project
+          >
+            {projectLabel}
+          </span>
+        )}
+        {isWaiting ? (
+          badge && <TicketCardBadge badge={badge} className="col-start-2 justify-self-end" />
+        ) : (
+          <TicketProgressChip
+            progress={ticket.progress}
+            session={session}
+            column={columnName}
+            className="col-start-2 justify-self-end"
+          />
+        )}
+      </div>
     </button>
   );
 }

@@ -102,7 +102,7 @@ const test = base.extend<{ projects: MultiProjectFixture }>({
 test.describe("Studio board view", () => {
   test("merges columns across projects, filters by project, and docks clicked cards in the ticket sidebar", async ({
     page,
-    projects: { director, alpha },
+    projects: { director, alpha, beta },
   }) => {
     await standInDirector(page, director.id);
     const studio = new StudioPage(page);
@@ -138,6 +138,36 @@ test.describe("Studio board view", () => {
     await expect(betaCard).toBeVisible();
     await expect(alphaCard.locator("[data-card-project]")).toHaveText("alpha");
     await expect(betaCard.locator("[data-card-project]")).toHaveText("beta");
+
+    // The bottom row is the project and, in the bottom-right corner, the agent's
+    // state. The reporter is left to the Info tab.
+    const reviewCard = studio.boardView.locator('[data-ticket-card="true"]', {
+      hasText: "Beta review item",
+    });
+    const state = reviewCard.locator("[data-card-progress]");
+    await expect(state).toHaveText("ready for review");
+    await expect(reviewCard).not.toContainText("by user");
+    const corner = async () => {
+      const card = (await reviewCard.boundingBox())!;
+      const chip = (await state.boundingBox())!;
+      return {
+        right: card.x + card.width - (chip.x + chip.width),
+        bottom: card.y + card.height - (chip.y + chip.height),
+      };
+    };
+    // The card's padding and border: 12+1 across, 10+1 down.
+    const inCorner = async () => {
+      const gap = await corner();
+      expect(gap.right).toBeCloseTo(13, 0);
+      expect(gap.bottom).toBeGreaterThan(9);
+      expect(gap.bottom).toBeLessThan(15);
+    };
+    await inCorner();
+    // With one project the card has no project name; the state stays put.
+    await studio.topBar.selectProject(String(beta.id));
+    await expect(reviewCard.locator("[data-card-project]")).toHaveCount(0);
+    await inCorner();
+    await studio.topBar.selectProject("all");
 
     // Filtering to one project hides the other project's cards and drops the redundant project tag.
     await studio.topBar.selectProject(String(alpha.id));

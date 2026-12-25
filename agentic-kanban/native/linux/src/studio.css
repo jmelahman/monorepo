@@ -1680,7 +1680,7 @@ scale.studio-scale value {
   background-color: #000000;
 }
 
-/* Ticket labels and reporter */
+/* Ticket labels */
 .board-card-label {
   font-size: 11px;
   font-weight: 500;
@@ -1692,11 +1692,6 @@ scale.studio-scale value {
   min-width: 0;
   background-color: transparent;
   background-image: none;
-}
-
-.board-card-reporter {
-  font-size: 11px;
-  color: #8a8a93;
 }
 
 .ticket-label-chip {
