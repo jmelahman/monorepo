@@ -37,6 +37,7 @@ import json
 import math
 import os
 import random
+import sys
 import traceback
 
 import unreal
@@ -46,6 +47,8 @@ def sibling(name, library=False):
     here = os.path.dirname(
         os.path.abspath(globals().get("__file__") or "/workspace/ue/scripts/climb_world.py")
     )
+    if here not in sys.path:  # the editor lacks it, and route_regions imports cache_dir
+        sys.path.append(here)
     spec = importlib.util.spec_from_file_location(name, os.path.join(here, f"{name}.py"))
     module = importlib.util.module_from_spec(spec)
     module.OC_LIBRARY = library  # island_world.py then skips its main()
