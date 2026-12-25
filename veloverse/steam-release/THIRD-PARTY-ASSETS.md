@@ -2,7 +2,7 @@
 
 Every entry of `assets.lock.toml`, with the licence that the download notes
 (`MANIFEST.tsv`, kept with the downloads, outside git) record for it. Not every one is cooked
-into the game: which of them a package holds has not been traced file by file. Authors are not
+into the game: which of them a package holds is only partly traced (by asset name, in `STORE-FACTS.md`). Authors are not
 recorded here; each link is the listing that names them. Packs outside the lock are in
 STORE-FACTS.md.
 
