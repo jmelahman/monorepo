@@ -25,6 +25,7 @@ mod types;
 mod usage_rings;
 mod widgets;
 mod window;
+mod wrap_row;
 
 use crate::api::{
     ApiClient, Board, BoardState, DirectorStatus, FileTicket, InboxItem, InsightsResponse,

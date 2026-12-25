@@ -711,6 +711,11 @@ button:focus-visible {
   background-color: transparent;
 }
 
+.board-card-project,
+.board-card-progress {
+  letter-spacing: 0;
+}
+
 .progress-working {
   color: #86efac;
 }
@@ -1681,10 +1686,11 @@ scale.studio-scale value {
 }
 
 /* Ticket labels */
+/* No letter-spacing here or on the card's progress chip: GTK then cuts an
+   ellipsizing label short even when there is room. */
 .board-card-label {
   font-size: 11px;
   font-weight: 500;
-  letter-spacing: 0.4px;
   color: #a1a1aa;
   border: 1px solid #3f3f46;
   padding: 1px 5px;

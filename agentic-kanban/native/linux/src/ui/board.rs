@@ -2,6 +2,7 @@ use crate::api::{BoardState, Session, Ticket};
 use crate::harness;
 use crate::protocol::project_label;
 use crate::ticket_view::ticket_progress_chip;
+use crate::ui::wrap_row::wrap_row;
 use crate::ui::{clear_box, BoardCardKey, BoardColumnKey, SelectedTicket, StudioWindow};
 use gtk4::prelude::*;
 use std::collections::{HashMap, HashSet};
@@ -404,16 +405,14 @@ impl StudioWindow {
                 card_box.append(&header);
 
                 if !ticket.labels.is_empty() {
-                    let labels_row = gtk4::Box::builder()
-                        .orientation(gtk4::Orientation::Horizontal)
-                        .spacing(6)
-                        .build();
+                    let labels_row = wrap_row(6, 4);
                     for label in &ticket.labels {
                         labels_row.append(
                             &gtk4::Label::builder()
                                 .label(label)
                                 .css_classes(["board-card-label"])
                                 .halign(gtk4::Align::Start)
+                                .ellipsize(gtk4::pango::EllipsizeMode::End)
                                 .build(),
                         );
                     }
@@ -467,27 +466,23 @@ fn footer_state(card: &BoardCardKey) -> Option<(&str, Vec<&'static str>, Option<
     Some((text, classes, card.progress_tooltip.as_deref()))
 }
 
-/// A card's bottom row: the project on the left, the agent's state on the right.
+/// A card's bottom row: the project on the left, the agent's state on the
+/// right. A state too long to sit beside the project goes on the next line.
 fn card_footer(card: &BoardCardKey) -> Option<gtk4::Box> {
     let state = footer_state(card);
     if card.project_label.is_none() && state.is_none() {
         return None;
     }
-    let footer = gtk4::Box::builder()
-        .orientation(gtk4::Orientation::Horizontal)
-        .spacing(10)
-        .build();
-    match card.project_label.as_deref() {
-        Some(label) => footer.append(
+    let footer = wrap_row(10, 4);
+    if let Some(label) = card.project_label.as_deref() {
+        footer.append(
             &gtk4::Label::builder()
                 .label(label)
-                .css_classes(["mono-tag"])
-                .hexpand(true)
-                .xalign(0.0)
+                .css_classes(["mono-tag", "board-card-project"])
+                .halign(gtk4::Align::Start)
                 .ellipsize(gtk4::pango::EllipsizeMode::End)
                 .build(),
-        ),
-        None => footer.append(&gtk4::Box::builder().hexpand(true).build()),
+        );
     }
     if let Some((text, classes, tooltip)) = state {
         let label = gtk4::Label::builder()

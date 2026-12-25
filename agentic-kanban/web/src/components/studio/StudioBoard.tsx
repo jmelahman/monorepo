@@ -253,26 +253,26 @@ function StudioBoardCard({
           ))}
         </div>
       )}
-      {/* Project on the left, the agent's state in the bottom-right corner.
-          The two auto tracks share a narrow card as the native footer does:
-          the shorter text stays whole and the longer one is truncated. */}
-      <div className="grid w-full grid-cols-[minmax(0,auto)_minmax(0,auto)] items-center justify-between gap-x-2.5 empty:hidden">
+      {/* Project on the left, the agent's state in the bottom-right corner. A
+          state too long to sit beside the project goes on the next line, as
+          in the native client. */}
+      <div className="flex w-full flex-wrap items-center justify-between gap-x-2.5 gap-y-1 empty:hidden">
         {projectLabel && (
           <span
-            className="truncate text-left font-mono text-[12px] font-medium tracking-[0.03em] text-fg-dim"
+            className="min-w-0 max-w-full truncate text-left font-mono text-[12px] font-medium tracking-[0.03em] text-fg-dim"
             data-card-project
           >
             {projectLabel}
           </span>
         )}
         {isWaiting ? (
-          badge && <TicketCardBadge badge={badge} className="col-start-2 justify-self-end" />
+          badge && <TicketCardBadge badge={badge} className="ml-auto min-w-0" />
         ) : (
           <TicketProgressChip
             progress={ticket.progress}
             session={session}
             column={columnName}
-            className="col-start-2 justify-self-end"
+            className="ml-auto min-w-0"
           />
         )}
       </div>
