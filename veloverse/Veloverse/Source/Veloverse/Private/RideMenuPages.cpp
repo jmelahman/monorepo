@@ -10,6 +10,7 @@
 #include "Misc/Paths.h"
 #include "Progress.h"
 #include "RideMenu.h"
+#include "SoundCredits.h"
 #include "RideMenuStyle.h"
 #include "RideStrava.h"
 #include "TrainingPlan.h"
@@ -1931,78 +1932,108 @@ void URideMenu::PaintSettings(FPaintContext& C) const
 		static const TCHAR* DocsUrl = TEXT("https://veloverse.github.io/docs/graphics-guide");
 		static const TCHAR* GithubUrl = TEXT("https://github.com/veloverse/veloverse");
 
-		P.Wrap(Left, Y + 14.f, InnerW, 24.f,
-		       TEXT("An open-world indoor cycling simulator with "
-		                   "smart-trainer control and structured workouts."),
-		       P.Font("Medium", 17.f), Soft, 3);
-		Y += 78.f;
+		P.Text(Left, Y + 20.f, P.Fit(TEXT("An open-world indoor cycling simulator with smart-trainer control and structured workouts."), P.Font("Medium", 17.f), InnerW),
+		       P.Font("Medium", 17.f), Soft);
+		Y += 36.f;
 
-		// Quick links to documentation / graphics tuning guide, GitHub repository, and in-place updates.
+		// Quick links to the documentation, the repository and, except on Steam, in-place updates.
 		const float BtnGap = 14.f;
 		const float DocsW = C.ButtonWidth(TEXT("Documentation & tuning guide"), 16.f, true, 22.f);
 		const float GhW = C.ButtonWidth(TEXT("GitHub repository"), 16.f, true, 22.f);
-		const bool bHasUp = Updater.HasUpdate();
-		const bool bRidingNow = Pawn && Pawn->bStarted;
-		const FString UpBtnLabel = bHasUp
-		                               ? (bRidingNow ? TEXT("Finish ride to upgrade")
-		                                             : FString::Printf(TEXT("Upgrade to v%s"), *Updater.GetLatestVersion()))
-		                               : TEXT("Check for updates");
-		const float UpW = C.ButtonWidth(UpBtnLabel, 16.f, true, 22.f);
-		C.Button(TEXT("cred_docs"), Left, Y, DocsW, 48.f, TEXT("Documentation & tuning guide"), EButton::Primary,
+		C.Button(TEXT("cred_docs"), Left, Y, DocsW, 44.f, TEXT("Documentation & tuning guide"), EButton::Primary,
 		         [] { FPlatformProcess::LaunchURL(DocsUrl, nullptr, nullptr); }, Icons::Globe, 16.f, false, 12.f);
-		C.Button(TEXT("cred_github"), Left + DocsW + BtnGap, Y, GhW, 48.f, TEXT("GitHub repository"), EButton::Outline,
+		C.Button(TEXT("cred_github"), Left + DocsW + BtnGap, Y, GhW, 44.f, TEXT("GitHub repository"), EButton::Outline,
 		         [] { FPlatformProcess::LaunchURL(GithubUrl, nullptr, nullptr); }, Icons::Arrow, 16.f, false, 12.f);
-		C.Button(
-		    TEXT("cred_update"), Left + DocsW + BtnGap + GhW + BtnGap, Y, UpW, 48.f, UpBtnLabel,
-		    (bHasUp && !bRidingNow) ? EButton::Primary : EButton::Outline,
-		    [M, bHasUp, bRidingNow]
-		    {
-			    if (bHasUp)
+		if (!FVeloverseUpdater::IsSteamBuild())
+		{
+			const bool bHasUp = Updater.HasUpdate();
+			const bool bRidingNow = Pawn && Pawn->bStarted;
+			const FString UpBtnLabel = bHasUp
+			                               ? (bRidingNow ? TEXT("Finish ride to upgrade")
+			                                             : FString::Printf(TEXT("Upgrade to v%s"), *Updater.GetLatestVersion()))
+			                               : TEXT("Check for updates");
+			const float UpW = C.ButtonWidth(UpBtnLabel, 16.f, true, 22.f);
+			const float UpX = Left + DocsW + BtnGap + GhW + BtnGap;
+			C.Button(
+			    TEXT("cred_update"), UpX, Y, UpW, 44.f, UpBtnLabel,
+			    (bHasUp && !bRidingNow) ? EButton::Primary : EButton::Outline,
+			    [M, bHasUp, bRidingNow]
 			    {
-				    if (!bRidingNow)
+				    if (bHasUp)
 				    {
-					    M->Updater.LaunchUpgrade();
+					    if (!bRidingNow)
+					    {
+						    M->Updater.LaunchUpgrade();
+					    }
 				    }
-			    }
-			    else
-			    {
-				    M->Updater.CheckForUpdates(M->Version);
-			    }
-		    },
-		    Icons::Arrow, 16.f, false, 12.f);
-		Y += 64.f;
-		if (!Updater.GetStatusText().IsEmpty())
-		{
-			P.Text(Left, Y + 12.f, Updater.GetStatusText(), P.Font("Medium", 14.f), Muted);
-			Y += 26.f;
+				    else
+				    {
+					    M->Updater.CheckForUpdates(M->Version);
+				    }
+			    },
+			    Icons::Arrow, 16.f, false, 12.f);
+			const float StatusX = UpX + UpW + BtnGap;
+			P.Text(StatusX, Y + 27.f, P.Fit(Updater.GetStatusText(), P.Font("Medium", 14.f), Right - StatusX),
+			       P.Font("Medium", 14.f), Muted);
 		}
-		else
-		{
-			Y += 14.f;
-		}
+		Y += 56.f;
 
-		struct FCreditRow
+		// Two columns from here: what the game is built with, then everything that asks to be named.
+		const float ColGap = 32.f;
+		const float ColW = (InnerW - ColGap) * 0.5f;
+		auto Cell = [&](int32 I, float RowH, const FString& Title, const FString& Tail, const FString& Detail)
 		{
-			const TCHAR* Title;
-			const TCHAR* Detail;
+			const float X = Left + (I % 2) * (ColW + ColGap);
+			const float Top = Y + (I / 2) * RowH;
+			const FSlateFontInfo TitleFont = P.Font("Bold", 16.f);
+			const FSlateFontInfo DetailFont = P.Font("Medium", 14.f);
+			const float TailW = Tail.IsEmpty() ? 0.f : P.Width(Tail, DetailFont) + 8.f;
+			const float TitleW = P.Text(X, Top + 18.f, P.Fit(Title, TitleFont, ColW - TailW), TitleFont, Ink);
+			P.Text(X + TitleW + 8.f, Top + 18.f, Tail, DetailFont, Soft);
+			P.Text(X, Top + 37.f, P.Fit(Detail, DetailFont, ColW), DetailFont, Muted);
 		};
-		const FCreditRow Credits[] = {
-			{TEXT("Engine & Rendering"), TEXT("Unreal Engine 5 (Nanite, Lumen, Virtual Shadow Maps, TSR)")},
-			{TEXT("Environment & Foliage Assets"),
-			 TEXT("Quixel Megascans and Fab creators (terrain, cliffs, rocks, flora and trees)")},
-			{TEXT("People & Clothing"), TEXT("MakeHuman and its community's asset packs (CC0)")},
-			{TEXT("Typography"), TEXT("Source Serif 4 and Inter (SIL Open Font License 1.1)")},
-			{TEXT("Audio & Soundscapes"), TEXT("Procedural bike/tire synthesis and CC0 ambient biome sound beds")},
-			{TEXT("Cycling Standards"), TEXT("Bluetooth FTMS / CPS / CSC / HRS, Garmin FIT, GPX, and Zwift ZWO")},
-		};
-		for (const FCreditRow& Cr : Credits)
+		auto Heading = [&](const TCHAR* Text)
 		{
-			const float Cy = Y + 40.f;
-			P.Text(Left, Cy - 4.f, Cr.Title, P.Font("Bold", 19.f), Ink);
-			P.Text(Left, Cy + 20.f, P.Fit(Cr.Detail, P.Font("Medium", 15.f), InnerW), P.Font("Medium", 15.f), Muted);
-			P.Rect(Left, Y + 80.f, InnerW, 1.f, InkA(0.08f));
-			Y += 80.f;
+			P.Rect(Left, Y + 4.f, InnerW, 1.f, InkA(0.08f));
+			P.Text(Left, Y + 26.f, Text, P.Font("Bold", 19.f), C.Accent);
+			Y += 36.f;
+		};
+
+		const TCHAR* Built[][2] = {
+		    {TEXT("Engine & Rendering"), TEXT("Unreal Engine 5 (Nanite, Lumen, Virtual Shadow Maps, TSR)")},
+		    {TEXT("Environment & Foliage"), TEXT("Quixel Megascans and Fab creators; Poly Haven (CC0)")},
+		    {TEXT("People & Clothing"), TEXT("MakeHuman and its community's asset packs (CC0)")},
+		    {TEXT("Typography & Icons"), TEXT("Fraunces, Source Serif 4, Inter (OFL 1.1); Lucide (ISC)")},
+		    {TEXT("Cycling Standards"), TEXT("Bluetooth FTMS / CPS / CSC / HRS, Garmin FIT, GPX, Zwift ZWO")},
+		};
+		for (int32 I = 0; I < UE_ARRAY_COUNT(Built); ++I)
+		{
+			Cell(I, 44.f, Built[I][0], FString(), Built[I][1]);
 		}
+		Y += 44.f * 3.f;
+
+		auto Credit = [&](int32 I, const FRideCredit& Cr)
+		{
+			Cell(I, 44.f, Cr.Title, Cr.Author,
+			     FString::Printf(TEXT("%s \u00b7 %s \u00b7 %s"), Cr.Licence, Cr.Changes, Cr.Link));
+		};
+		Heading(TEXT("Sound & music"));
+		int32 N = 0;
+		for (const FRideCredit& Cr : RideSoundCredits)
+		{
+			Credit(N++, Cr);
+		}
+		Credit(N++, RideSunoCredit);
+		Y += 44.f * ((N + 1) / 2);
+
+		Heading(TEXT("3D models"));
+		for (int32 I = 0; I < UE_ARRAY_COUNT(RideModelCredits); ++I)
+		{
+			Credit(I, RideModelCredits[I]);
+		}
+		Y += 44.f;
+		P.Text(Left, Y + 18.f, TEXT("Licences: creativecommons.org/licenses/by/4.0 \u00b7 creativecommons.org/publicdomain/zero/1.0"),
+		       P.Font("Medium", 13.f), Muted);
 	}
 }
 

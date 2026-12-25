@@ -6,6 +6,7 @@
 // and the ride's review, each saved with its screenshot into DIR as menu_*.png, then quits.
 // -RideTourRoute=N also changes route halfway through the ride, as the dock's button does: the
 // routes page over the ride (menu_8_change.png), then route N, the ride going on along it.
+// -RideTour=DIR -RideTourCredits saves only start.png and credits.png (Settings > Credits).
 #pragma once
 
 #include "CoreMinimal.h"

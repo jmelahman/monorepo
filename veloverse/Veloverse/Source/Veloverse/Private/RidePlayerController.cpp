@@ -152,6 +152,33 @@ void ARidePlayerController::DetectQualityOnFirstLaunch()
 
 void ARidePlayerController::Tour()
 {
+	// -RideTourCredits takes just the start screen and Settings > Credits.
+	if (FParse::Param(FCommandLine::Get(), TEXT("RideTourCredits")))
+	{
+		float Settle = 0.f;
+		FParse::Value(FCommandLine::Get(), TEXT("RideTourSettle="), Settle);
+		if (GetWorld()->GetRealTimeSeconds() < Settle)
+		{
+			return;
+		}
+		if (TourStep == 1)
+		{
+			Open(ERideMenuPage::Settings);
+			Menu->SetTab(ERideSettingsTab::Credits);
+		}
+		else if (TourStep == 0 || TourStep == 3)
+		{
+			const FString File = TourDir / (TourStep == 0 ? TEXT("start.png") : TEXT("credits.png"));
+			FScreenshotRequest::RequestScreenshot(File, true, false);
+			UE_LOG(LogTemp, Display, TEXT("RIDE shot %s"), *File);
+		}
+		else if (TourStep > 4)
+		{
+			Quit();
+		}
+		++TourStep;
+		return;
+	}
 	// Every other step screenshots the page, which lands a frame or two later, and the next moves on.
 	const TCHAR* Shots[] = {TEXT("start"), TEXT("routes"), TEXT("sensors"), TEXT("graphics"), TEXT("world"),
 		TEXT("riding"), TEXT("rider"), TEXT("stats"), TEXT("ride"), TEXT("pause"), TEXT("summary"),

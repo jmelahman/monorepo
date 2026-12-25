@@ -263,8 +263,20 @@ bool FVeloverseUpdater::VerifyEd25519Signature(const TArray<uint8>& Payload, con
 	return bOk;
 }
 
+bool FVeloverseUpdater::IsSteamBuild()
+{
+	// steam-release/make_depot.py puts the marker in each depot's folder, so one build serves both.
+	static const bool bSteam = FPaths::FileExists(FPaths::ProjectDir() / TEXT("SteamBuild.txt"));
+	return bSteam;
+}
+
 void FVeloverseUpdater::CheckForUpdates(const FString& CurrentVersion)
 {
+	if (IsSteamBuild())
+	{
+		UE_LOG(LogTemp, Display, TEXT("UPDATER off: Steam build"));
+		return;
+	}
 	if (State == EVeloverseUpdateState::Checking || State == EVeloverseUpdateState::Launching)
 	{
 		return;
@@ -408,7 +420,7 @@ void FVeloverseUpdater::ApplyVerifiedManifest(const FString& CurrentVersion, con
 
 bool FVeloverseUpdater::LaunchUpgrade()
 {
-	if (State == EVeloverseUpdateState::Launching)
+	if (IsSteamBuild() || State == EVeloverseUpdateState::Launching)
 	{
 		return false;
 	}

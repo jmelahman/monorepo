@@ -27,6 +27,10 @@ public:
 	// external updater can wait cleanly for the process to exit without PID reuse races.
 	void AcquireRunningLock();
 
+	// True in a Steam depot's folder (it holds SteamBuild.txt): Steam does the updating, so there is
+	// no check and no upgrade button.
+	static bool IsSteamBuild();
+
 	// Non-blocking check against https://veloverse.app/releases/latest.json.
 	void CheckForUpdates(const FString& CurrentVersion);
 

@@ -1,31 +1,30 @@
 Veloverse Audio Credits (Freesound.org)
 ========================================
 
-[bed_harbour_lake.wav] "Gentle lapping waves - Sand Point Beach 6-20-24" by Ambient-X (https://freesound.org/people/Ambient-X/sounds/743342/), licensed under CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/). Changes: none.
-[bed_coast_surf.wav] Freesound: 711903__black_trillium__cliffside-ocean-waves.wav
-[bed_forest.wav] "Wind in Pine Trees, Soft Rustle, Slaley Forest, ORTF Stereo" by Hear_it_use_it (https://freesound.org/people/Hear_it_use_it/sounds/849627/), licensed under CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/). Changes: none.
-[bed_moor.wav] "wind blows through marram grass 1229 PM 240726_0842" by klankbeeld (https://freesound.org/people/klankbeeld/sounds/768388/), licensed under CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/). Changes: none.
-[bed_desert.wav] "Kalgoorlie Wind #4" by kangaroovindaloo (https://freesound.org/people/kangaroovindaloo/sounds/180235/), licensed under CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/). Changes: none.
+[bed_harbour_lake.wav] "Gentle lapping waves - Sand Point Beach 6-20-24" by Ambient-X (https://freesound.org/people/Ambient-X/sounds/743342/), licensed under CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/). Changes: excerpt, filtered, made into a loop, level set.
+[bed_coast_surf.wav] "Cliffside Ocean Waves" by black_trillium (https://freesound.org/people/black_trillium/sounds/711903/), CC0 1.0 (https://creativecommons.org/publicdomain/zero/1.0/). Changes: excerpt, filtered, made into a loop, level set.
+[bed_forest.wav] "Wind in Pine Trees, Soft Rustle, Slaley Forest, ORTF Stereo" by Hear_it_use_it (https://freesound.org/people/Hear_it_use_it/sounds/849627/), licensed under CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/). Changes: excerpt, filtered, made into a loop, level set.
+[bed_moor.wav] "wind blows through marram grass 1229 PM 240726_0842" by klankbeeld (https://freesound.org/people/klankbeeld/sounds/768388/), licensed under CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/). Changes: excerpt, filtered, made into a loop, level set.
+[bed_desert.wav] "Kalgoorlie Wind #4" by kangaroovindaloo (https://freesound.org/people/kangaroovindaloo/sounds/180235/), licensed under CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/). Changes: excerpt, filtered, made into a loop, level set.
 [bed_bridge.wav] "Storm wind on bridge.wav" by juskiddink (https://freesound.org/people/juskiddink/sounds/81187/), licensed under CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/). Changes: high-passed, made into a loop, level set.
-[bed_rain.wav] Freesound: 719747__madamdata__rain-on-leaves-in-admiralty-park-em273-omni-with-bike-helmet-baffle.wav
-[tire_asphalt.wav] "bicycle ride clean.wav" by klankbeeld (https://freesound.org/people/klankbeeld/sounds/191427/), licensed under CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/). Changes: none.
-[tire_gravel.wav] "VEHBike_Bicycle Wheel Rides On Fine gravel.Close Up_EM" by newlocknew (https://freesound.org/people/newlocknew/sounds/715789/), licensed under CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/). Changes: none.
-[bird_wood_1.wav] "edge forest 726AM 210221_0257" by klankbeeld (https://freesound.org/people/klankbeeld/sounds/593690/), licensed under CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/). Changes: none.
-[bird_wood_2.wav] "edge forest 726AM 210221_0257" by klankbeeld (https://freesound.org/people/klankbeeld/sounds/593690/), licensed under CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/). Changes: none.
-[bird_wood_3.wav] "edge forest 726AM 210221_0257" by klankbeeld (https://freesound.org/people/klankbeeld/sounds/593690/), licensed under CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/). Changes: none.
-[bird_gull_1.wav] Freesound: 510917__lydmakeren__seagulls_short.wav
-[bird_gull_2.wav] Freesound: 744592__genghisattenborough__herring-gull-passing-over-roof.wav
+[bed_rain.wav] "Rain on leaves in Admiralty Park - em273 omni with bike helmet baffle" by madamdata (https://freesound.org/people/madamdata/sounds/719747/), CC0 1.0 (https://creativecommons.org/publicdomain/zero/1.0/). Changes: excerpt, filtered, made into a loop, level set.
+[tire_asphalt.wav] "bicycle ride clean.wav" by klankbeeld (https://freesound.org/people/klankbeeld/sounds/191427/), licensed under CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/). Changes: excerpt, filtered, made into a loop, level set.
+[tire_gravel.wav] "VEHBike_Bicycle Wheel Rides On Fine gravel.Close Up_EM" by newlocknew (https://freesound.org/people/newlocknew/sounds/715789/), licensed under CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/). Changes: excerpt, filtered, made into a loop, level set.
+[bird_wood_1.wav] "edge forest 726AM 210221_0257" by klankbeeld (https://freesound.org/people/klankbeeld/sounds/593690/), licensed under CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/). Changes: excerpt, mixed to mono, filtered, faded, level set.
+[bird_wood_2.wav] "edge forest 726AM 210221_0257" by klankbeeld (https://freesound.org/people/klankbeeld/sounds/593690/), licensed under CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/). Changes: excerpt, mixed to mono, filtered, faded, level set.
+[bird_wood_3.wav] "edge forest 726AM 210221_0257" by klankbeeld (https://freesound.org/people/klankbeeld/sounds/593690/), licensed under CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/). Changes: excerpt, mixed to mono, filtered, faded, level set.
+[bird_gull_1.wav] "Seagulls_short.wav" by Lydmakeren (https://freesound.org/people/Lydmakeren/sounds/510917/), CC0 1.0 (https://creativecommons.org/publicdomain/zero/1.0/). Changes: excerpt, mixed to mono, filtered, faded, level set.
+[bird_gull_2.wav] "Herring Gull passing over roof" by genghisattenborough (https://freesound.org/people/genghisattenborough/sounds/744592/), CC0 1.0 (https://creativecommons.org/publicdomain/zero/1.0/). Changes: excerpt, mixed to mono, filtered, faded, level set.
+[bike_ticking_loop.wav] "Bike Pedal and Chain" by JZProductions (https://freesound.org/people/JZProductions/sounds/147380/), licensed under CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/). Changes: excerpt, resampled, level raised, made into a loop.
+[bike_spindown.wav] "Bike Pedal and Chain" by JZProductions (https://freesound.org/people/JZProductions/sounds/147380/), licensed under CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/). Changes: excerpt, resampled, level raised, faded.
+[bike_pedal_loop.wav] "Bicycle Pedalling Rolling Braking_01" by Rudmer_Rotteveel (https://freesound.org/people/Rudmer_Rotteveel/sounds/719482/), CC0 1.0 (https://creativecommons.org/publicdomain/zero/1.0/). Changes: excerpt, level lowered, made into a loop.
+[bike_coast_loop.wav] "Bicycle Pedalling Rolling Braking_01" by Rudmer_Rotteveel (https://freesound.org/people/Rudmer_Rotteveel/sounds/719482/), CC0 1.0 (https://creativecommons.org/publicdomain/zero/1.0/). Changes: excerpt, level raised, made into a loop.
+[bike_brake.wav] "Bicycle Pedalling Rolling Braking_01" by Rudmer_Rotteveel (https://freesound.org/people/Rudmer_Rotteveel/sounds/719482/), CC0 1.0 (https://creativecommons.org/publicdomain/zero/1.0/). Changes: excerpt, level raised, faded.
 
 Music and cues generated with Suno (paid plan), 2026-12-21 to 2026-12-24. Details: docs/audio/suno-tracks.md
 [menu_alt] Canopy Pause, generated with Suno (paid plan), 2026-12-24.
 [ride_complete] Generated with Suno (paid plan), 2026-12-21.
 [workout_complete] Generated with Suno (paid plan), 2026-12-21.
 [pr_chime] Generated with Suno (paid plan), 2026-12-21.
-
-[bike_ticking_loop.wav] "Bike Pedal and Chain" by JZProductions (https://freesound.org/people/JZProductions/sounds/147380/), licensed under CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/). Changes: excerpt, resampled, level raised, made into a loop.
-[bike_pedal_loop.wav] "Bicycle Pedalling Rolling Braking_01" by Rudmer_Rotteveel (https://freesound.org/people/Rudmer_Rotteveel/sounds/719482/), CC0 1.0 (https://creativecommons.org/publicdomain/zero/1.0/). Changes: excerpt, level lowered, made into a loop.
-[bike_coast_loop.wav] "Bicycle Pedalling Rolling Braking_01" by Rudmer_Rotteveel (https://freesound.org/people/Rudmer_Rotteveel/sounds/719482/), CC0 1.0 (https://creativecommons.org/publicdomain/zero/1.0/). Changes: excerpt, level raised, made into a loop.
-[bike_spindown.wav] "Bike Pedal and Chain" by JZProductions (https://freesound.org/people/JZProductions/sounds/147380/), licensed under CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/). Changes: excerpt, resampled, level raised, faded.
-[bike_brake.wav] "Bicycle Pedalling Rolling Braking_01" by Rudmer_Rotteveel (https://freesound.org/people/Rudmer_Rotteveel/sounds/719482/), CC0 1.0 (https://creativecommons.org/publicdomain/zero/1.0/). Changes: excerpt, level raised, faded.
 [ui_countdown_tick.wav] Generated with Suno (paid plan), 2026-12-21.
 [ui_lap_start.wav] Generated with Suno (paid plan), 2026-12-21.

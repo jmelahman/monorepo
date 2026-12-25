@@ -47,9 +47,11 @@ void URideMenu::NativeOnInitialized()
 		Version = TEXT("dev");
 	}
 	Updater.AcquireRunningLock();
-#if !WITH_EDITOR
-	Updater.CheckForUpdates(Version);
-#endif
+	// An editor build checks only when pointed at a manifest, to test the check and the button.
+	if (!WITH_EDITOR || !FPlatformMisc::GetEnvironmentVariable(TEXT("VELOVERSE_MANIFEST_URL")).IsEmpty())
+	{
+		Updater.CheckForUpdates(Version);
+	}
 	ReadMap();
 }
 

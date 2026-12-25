@@ -1,6 +1,7 @@
 """Build seamless 44.1 kHz 16-bit stereo WAV loops for Veloverse/Content/Audio from the
 curated Freesound downloads in /workspace/ue/fab/audio and the Suno tracks in
-~/Music/veloverse-suno (fallback ~/.cache/veloverse-suno), plus CREDITS.txt.
+~/Music/veloverse-suno (fallback ~/.cache/veloverse-suno), plus CREDITS.txt (from
+audio_credits.py).
 
 With --suno-only (or when the Freesound folder is absent) it prepares only the Suno menu loop
 and cues. With --only NAME.wav it builds that one bed and writes nothing else. The WAVs in
@@ -16,6 +17,9 @@ import wave
 import numpy as np
 from scipy import signal
 from scipy.io import wavfile
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import audio_credits
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SRC = "/workspace/ue/fab/audio"
@@ -38,15 +42,6 @@ MENU_LOOP_FADE_END_SEC = 67.61533
 MENU_LOOP_DUR_SEC = MENU_LOOP_END_SEC - MENU_LOOP_START_SEC
 # -15.2 LUFS integrated, the loudness of the earlier start screen loops.
 MENU_LOOP_TARGET_RMS = 0.1493
-
-SUNO_CREDITS = [
-    "Music and cues generated with Suno (paid plan), 2026-12-21 to 2026-12-24. "
-    "Details: docs/audio/suno-tracks.md",
-    "[menu_alt] Canopy Pause, generated with Suno (paid plan), 2026-12-24.",
-    "[ride_complete] Generated with Suno (paid plan), 2026-12-21.",
-    "[workout_complete] Generated with Suno (paid plan), 2026-12-21.",
-    "[pr_chime] Generated with Suno (paid plan), 2026-12-21.",
-]
 
 
 def suno_path(name: str) -> str:
@@ -236,14 +231,6 @@ def write_suno_tracks() -> None:
     write_suno_cues()
 
 
-def collect_credit(rel_path: str) -> str | None:
-    cred = os.path.join(SRC, os.path.dirname(rel_path), "CREDIT.txt")
-    if os.path.isfile(cred):
-        with open(cred, encoding="utf-8", errors="replace") as f:
-            return f.read().strip()
-    return f"Freesound: {os.path.basename(rel_path)}"
-
-
 def write_mono_oneshot(
     name: str,
     rel_path: str,
@@ -283,9 +270,8 @@ def write_mono_oneshot(
     print(f"wrote {name:22s} {len(pcm) / TARGET_SR:5.2f}s  {kb:6.0f} KB (mono)")
 
 
-def write_bed(name: str, layers: list, dur: float, rms: float, start: float = 3.0) -> list[str]:
-    """Mix the layers into one seamless loop and return its credit lines."""
-    credits = []
+def write_bed(name: str, layers: list, dur: float, rms: float, start: float = 3.0) -> None:
+    """Mix the layers into one seamless loop."""
     mix = np.zeros((int(dur * TARGET_SR), 2), dtype=np.float32)
     for rel, gain, hp, lp in layers:
         raw = load_stereo_f32(rel)
@@ -293,9 +279,6 @@ def write_bed(name: str, layers: list, dur: float, rms: float, start: float = 3.
             raw, dur, start_sec=start, xfade_sec=1.5, hp_hz=hp, lp_hz=lp, target_rms=rms
         )
         mix += loop * gain
-        c = collect_credit(rel)
-        if c:
-            credits.append(f"[{name}] {c}")
     # Final normalize mix
     m_rms = float(np.sqrt(np.mean(mix * mix) + 1e-12))
     if m_rms > 1e-6:
@@ -304,13 +287,11 @@ def write_bed(name: str, layers: list, dur: float, rms: float, start: float = 3.
     if peak > 0.92:
         mix *= 0.92 / peak
     write_wav(name, mix)
-    return credits
 
 
 def main() -> None:
     only = sys.argv[sys.argv.index("--only") + 1] if "--only" in sys.argv[1:] else None
     suno_only = "--suno-only" in sys.argv[1:]
-    credits: list[str] = ["Veloverse Audio Credits (Freesound.org)", "=" * 40, ""]
     built_beds = False
     if suno_only:
         print("skipping Freesound beds (--suno-only)")
@@ -493,36 +474,16 @@ def main() -> None:
 
     if built_beds:
         for bed in sources:
-            credits += write_bed(*bed)
+            write_bed(*bed)
 
         for out_name, rel, start_s, dur_s, hp, lp in oneshots:
             write_mono_oneshot(out_name, rel, start_s, dur_s, hp_hz=hp, lp_hz=lp)
-            c = collect_credit(rel)
-            if c:
-                credits.append(f"[{out_name}] {c}")
 
     write_suno_tracks()
 
-    credits_file = os.path.join(OUT, "CREDITS.txt")
-    if not built_beds and os.path.isfile(credits_file):
-        with open(credits_file, encoding="utf-8") as f:
-            lines = f.read().splitlines()
-        lines = [
-            line
-            for line in lines
-            if line not in SUNO_CREDITS
-            and not line.startswith(
-                ("Music and cues generated with Suno", "[menu_main]", "[menu_alt]")
-            )
-        ]
-        while lines and not lines[-1].strip():
-            lines.pop()
-        credits = [*lines, "", *SUNO_CREDITS]
-    else:
-        credits += SUNO_CREDITS
-    with open(credits_file, "w", encoding="utf-8") as f:
-        f.write("\n".join(credits) + "\n")
-    print(f"wrote CREDITS.txt ({len(credits)} lines)")
+    with open(os.path.join(OUT, "CREDITS.txt"), "w", encoding="utf-8") as f:
+        f.write(audio_credits.text())
+    print("wrote CREDITS.txt")
 
 
 if __name__ == "__main__":
