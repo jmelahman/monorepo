@@ -27,6 +27,7 @@
 THIRD_PARTY_INCLUDES_START
 #pragma warning(push)
 #pragma warning(disable : 4265 4268 4946 5204 5205 5220)
+#include <combaseapi.h>
 #include <winrt/Windows.Devices.Bluetooth.Advertisement.h>
 #include <winrt/Windows.Devices.Bluetooth.GenericAttributeProfile.h>
 #include <winrt/Windows.Devices.Bluetooth.h>
@@ -179,14 +180,18 @@ struct FWinBleLink::FImpl : public FRunnable
 	// thread: a failure is logged, everything is let go, and the next survey starts afresh.
 	virtual uint32 Run() override
 	{
-		bool bApartment = false;
-		Guarded([&]
-		        {
-			        winrt::init_apartment(winrt::apartment_type::multi_threaded);
-			        bApartment = true;
-		        });
+		// This thread uses COM's multithreaded apartment, kept for the life of the game: C++/WinRT caches
+		// objects that live in it, and a later link would find them gone had it closed with this one.
+		static CO_MTA_USAGE_COOKIE Kept;
+		static const HRESULT Apartment = CoIncrementMTAUsage(&Kept);
+		if (FAILED(Apartment))
+		{
+			SetStatus(FString::Printf(TEXT("Windows' Bluetooth can't start (0x%08X)"), static_cast<uint32>(Apartment)),
+			          TEXT("Bluetooth isn't working. Try restarting the game"));
+			return 0;
+		}
 		double Surveyed = -1e9;
-		while (bApartment && !bStop)
+		while (!bStop)
 		{
 			const double Now = FPlatformTime::Seconds();
 			Guarded([&]
@@ -200,12 +205,8 @@ struct FWinBleLink::FImpl : public FRunnable
 			        });
 			FPlatformProcess::Sleep(0.03f);
 		}
-		if (bApartment)
-		{
-			Guarded([&] { Send(); }); // the grade or watts the ride let go of on its way out
-			LetGoAll();
-			winrt::uninit_apartment();
-		}
+		Guarded([&] { Send(); }); // the grade or watts the ride let go of on its way out
+		LetGoAll();
 		return 0;
 	}
 
@@ -274,6 +275,10 @@ struct FWinBleLink::FImpl : public FRunnable
 	bool RadioReady()
 	{
 		const WinBt::BluetoothAdapter Adapter = Await(WinBt::BluetoothAdapter::GetDefaultAsync(), 5.0);
+		if (bStop)
+		{
+			return false;
+		}
 		if (!Adapter)
 		{
 			SetStatus(TEXT("no Bluetooth adapter"), TEXT("No Bluetooth adapter found"));
@@ -361,7 +366,10 @@ struct FWinBleLink::FImpl : public FRunnable
 	{
 		if (!RadioReady())
 		{
-			LetGoAll();
+			if (!bStop) // leaving, the trainer is still owed its last write
+			{
+				LetGoAll();
+			}
 			return;
 		}
 		Listen();
@@ -698,7 +706,7 @@ struct FWinBleLink::FImpl : public FRunnable
 				const WinStream::DataWriter Writer;
 				Writer.WriteBytes(Value);
 				const auto Result = Await(
-				    Control.WriteValueWithResultAsync(Writer.DetachBuffer(), WinGatt::GattWriteOption::WriteWithResponse), 3.0);
+				    Control.WriteValueWithResultAsync(Writer.DetachBuffer(), WinGatt::GattWriteOption::WriteWithResponse), bStop ? 1.0 : 3.0);
 				if (!Result || Result.Status() != WinGatt::GattCommunicationStatus::Success)
 				{
 					Failure = Result ? Describe(Result.Status()) : FString(TEXT("no answer"));
