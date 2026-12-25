@@ -48,6 +48,8 @@ type Env struct {
 	Log string
 	// ProcRoot is /proc.
 	ProcRoot string
+	// NixStore is /nix/store when empty.
+	NixStore string
 	// Closed paths may not be removed, nor anything in them or holding them.
 	Closed []Guard
 	// Roots may not be removed, nor anything holding them; files inside them
@@ -387,8 +389,8 @@ func (env *Env) check(path string, it Item, askGit bool) error {
 		}
 	}
 	for dir := filepath.Dir(name); ; dir = filepath.Dir(dir) {
-		if _, err := os.Lstat(filepath.Join(dir, ".keep")); !errors.Is(err, fs.ErrNotExist) {
-			return fmt.Errorf("%s has a .keep file, or it cannot be checked", dir)
+		if err := env.keepAbove(dir); err != nil {
+			return err
 		}
 		if bareRepo(dir) && dir != "/" {
 			return fmt.Errorf("it is inside the git repository %s", dir)
@@ -414,6 +416,45 @@ func (env *Env) check(path string, it Item, askGit bool) error {
 	}
 	// A process may still know a set-aside item by its declared name.
 	return processUses(env.ProcRoot, slices.Compact([]string{path, name}), t.inodes, it.busy, env.excuse.excuses)
+}
+
+// keepAbove returns why a .keep in dir, a folder above an item, keeps it. The
+// one exception is the link home-manager makes so that a folder such as
+// ~/.cache exists: nobody put that there to protect anything. Keep every part
+// of the test, and never use it for a .keep in an item or below one (inspect).
+func (env *Env) keepAbove(dir string) error {
+	marker := filepath.Join(dir, ".keep")
+	info, err := os.Lstat(marker)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	unchecked := func(err error) error { return fmt.Errorf("%s cannot be checked: %w", marker, err) }
+	if err != nil {
+		return unchecked(err)
+	}
+	kept := fmt.Errorf("%s has a .keep file", dir)
+	if info.Mode()&fs.ModeSymlink == 0 {
+		return kept
+	}
+	hop, err := os.Readlink(marker)
+	if err != nil {
+		return unchecked(err)
+	}
+	dest, err := filepath.EvalSymlinks(marker)
+	if err != nil {
+		return unchecked(err)
+	}
+	store := env.NixStore
+	if store == "" {
+		store = "/nix/store"
+	}
+	// The first hop, as written: <store>/<hash>-home-manager-files/...
+	rest, inStore := strings.CutPrefix(hop, store+string(filepath.Separator))
+	top, _, below := strings.Cut(rest, string(filepath.Separator))
+	if !inStore || !below || hop != filepath.Clean(hop) || !strings.HasSuffix(top, "-home-manager-files") || !within(store, dest) {
+		return kept
+	}
+	return nil
 }
 
 // gitKnows refuses an item with anything git has not been told to ignore:

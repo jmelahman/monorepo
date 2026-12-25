@@ -82,11 +82,21 @@ Paths are resolved (`..` and symlinks) before anything is checked, and everythin
 - it is a symlink;
 - it is, or is inside or above, the server's data, `~/.local/bin`, your settings, keys or agent history;
 - it is, or holds, your home folder, a board's repository or project folder, or a worktree folder;
-- a `.keep` file is in it or in any folder above it (but see [tool-made contents](#tool-made-contents));
+- a `.keep` file is in it or in any folder above it (but see [tool-made contents](#tool-made-contents) and [home-manager's `.keep`](#home-manager-s-keep)), or it cannot be checked;
 - it is or holds a git repository, worktree or `.board/`, or git tracks or would commit anything in it;
 - something in it is named like a backup (`backup` anywhere in the name, or `.bak`);
 - a running worker or job uses it, a process of yours has it open, works in it or names it on its command line (the command line of `kanban disk clear` itself, or of the shell running it, doesn't count), or something is mounted in it;
 - anything it needs to check can't be read, including one of your processes (but see [excused processes](#processes-that-can-t-be-inspected)).
+
+### home-manager's `.keep`
+
+home-manager makes folders such as `~/.cache` exist by linking a `.keep` into them. Nobody put it there to protect anything, so it is ignored when all of this holds:
+
+- it is in a folder above the item, not in the item or anywhere inside it;
+- it is a symlink whose own target is `/nix/store/<hash>-home-manager-files/…`;
+- following it all the way ends inside `/nix/store`.
+
+Every other `.keep` still protects, including a link you made to somewhere else.
 
 A symlink inside an item is removed as a link; its target is not touched. Every removal is logged in `<data-dir>/disk-clear.log` with the time, path, size and who asked.
 
