@@ -137,9 +137,9 @@ the default of a socket per vCPU leaves it a single core), 32 GiB and a 500 GiB 
 ## First runs
 
 1. In Actions, open windows, choose Run workflow, and pick mode `compile`. This checks the engine and
-   Visual Studio, and whether the module builds for Win64. The Linux-only parts are guarded:
-   `PhoneLink` and `RideRecord` by `PLATFORM_LINUX`, and `BlueZLink` loads libdbus at run time, so on
-   Windows it finds no trainer.
+   Visual Studio, and whether the module builds for Win64. Trainers connect through `WinBleLink`
+   there (Windows' own Bluetooth, C++/WinRT from the Windows SDK) in place of `BlueZLink`. The phone
+   bridge, `PhoneLink`, is still guarded by `PLATFORM_LINUX`.
 2. Run it with mode `package` and version `dev`. The first run pulls the full Content and builds a
    cold DDC, so it takes hours. Later runs fetch only what changed.
 3. Install `C:\veloverse\out\dev\Veloverse-Setup-dev.exe` and ride.

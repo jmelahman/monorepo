@@ -64,7 +64,7 @@ Extra arguments pass through to the game, for example:
 - `./Veloverse.sh -RideRoute="Vael Alpine Loop"` picks a route by name.
 - `-RideFrom=Vael` starts on Vael.
 - `-RideFtp=230` sets your FTP for one ride.
-- `-RideTrainer=ble` starts with Linux Bluetooth (BlueZ).
+- `-RideTrainer=ble` starts with Bluetooth (BlueZ on Linux, Windows' own on Windows).
 
 ## Riding
 
@@ -73,8 +73,9 @@ Extra arguments pass through to the game, for example:
 - **Esc, P or Space** pauses.
 - In a workout, **[** and **]** adjust intensity by 5%, **N** skips a step, and **E** toggles ERG.
 
-Pair a Bluetooth FTMS smart trainer, power meter and heart-rate strap directly over Linux
-Bluetooth (BlueZ / libdbus), or bridge them through your phone over Wi-Fi. Video settings are on
+Pair a Bluetooth FTMS smart trainer, power meter and heart-rate strap directly over
+Bluetooth (BlueZ / libdbus on Linux; on Windows its own Bluetooth, not yet tried with a real
+trainer), or bridge them through your phone over Wi-Fi. Video settings are on
 the start and pause menus: overall quality, individual scalability groups, render scale,
 frame-rate cap and VSync.
 
