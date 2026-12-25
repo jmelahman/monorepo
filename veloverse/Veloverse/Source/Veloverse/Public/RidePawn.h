@@ -56,6 +56,20 @@ enum class ERideView : uint8
 	Steady,
 };
 
+// What the Kit page's preview looks at: the whole of the rider and bike, or the part being chosen.
+enum class EKitView : uint8
+{
+	Whole,
+	Head,
+	Torso,
+	Legs,
+	Socks,
+	Shoes,
+	Hands,
+	Bike,
+	Rider,
+};
+
 UCLASS()
 class VELOVERSE_API ARidePawn : public APawn
 {
@@ -592,9 +606,11 @@ private:
 public:
 	// The Kit page's turntable: the bike and a third copy of the rider in the profile's kit, pedalling
 	// as they turn in a studio of their own, high above the land and seen only by its capture. The page
-	// asks for it each frame it shows (Radius: the card's corners, in pixels); it renders only while
-	// asked, and is null until the first ask has built it.
-	const FSlateBrush* KitPreview(float Radius) const;
+	// asks for it each frame it shows (Radius: the card's corners, in pixels), for the part to look at
+	// and the size to render; it renders only while asked, and is null until the first ask has built
+	// it. A change of View moves the camera there and turns the rider to show it.
+	const FSlateBrush* KitPreview(float Radius, EKitView View, FIntPoint Pixels) const;
+	void TurnKit(float Degrees); // the turntable, by hand: it stays put a few seconds, then turns on
 	int32 ClipFrameIndex() const { return ClipFrame; }
 	int32 ClipFrameTotal() const { return ClipFrames; }
 
@@ -610,9 +626,19 @@ private:
 	UPROPERTY(Transient) TObjectPtr<USkeletalMeshComponent> StudioRider;
 	UPROPERTY(Transient) TArray<TObjectPtr<ULocalLightComponent>> StudioLights;
 	UPROPERTY(Transient) TObjectPtr<UStaticMeshComponent> StudioBackdrop; // the Kit preview's grey
+	UPROPERTY(Transient) TObjectPtr<ULocalLightComponent> StudioWash;     // and the light on it
+	mutable EKitView StudioWants = EKitView::Whole;                  // the page's last ask
+	mutable FIntPoint StudioPixels = FIntPoint(780, 1060);
+	EKitView StudioView = EKitView::Whole; // the view the camera is at or on its way to
+	FVector StudioCentre = FVector::ZeroVector; // what it looks at, on the turntable
+	float StudioTall = 0.f; // cm of the studio the frame's height takes in; 0 before the first frame
+	float StudioTurnTo = 214.f; // degrees: where the turntable is easing to
+	float StudioHold = 0.f;     // seconds before it turns by itself again
+	float StudioOpenFor = 0.f;  // seconds since the page opened
+	void AimKitPreview(float Dt);
 	mutable FSlateBrush StudioBrush;
 	mutable double StudioAsked = -1.0; // FPlatformTime::Seconds() of the page's last ask
-	float StudioTurn = 200.f; // degrees: starts three-quarters on, the drive side toward the camera
+	float StudioTurn = 214.f; // degrees: starts three-quarters on, the drive side toward the camera
 	float StudioCrank = 0.f;
 	bool bStudioOn = false;
 	float StudioRunFor = 0.f; // seconds the capture has run, for -RideKitDump

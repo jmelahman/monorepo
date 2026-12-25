@@ -7,6 +7,7 @@
 // -RideTourRoute=N also changes route halfway through the ride, as the dock's button does: the
 // routes page over the ride (menu_8_change.png), then route N, the ride going on along it.
 // -RideTour=DIR -RideTourCredits saves only start.png and credits.png (Settings > Credits).
+// -RideTourKit shows the Kit page instead: each of its tabs, saved as kit_*.png (scripts/kit_stills.sh).
 #pragma once
 
 #include "CoreMinimal.h"
@@ -55,6 +56,7 @@ private:
 	bool bRestarting = false; // OnPossess from Restart: the menus only, not the first launch's setup
 	bool TourChangeRoute();
 	void Tour();
+	void KitTour();
 	void DetectQualityOnFirstLaunch();
 	void UseCursor();
 	void Open(ERideMenuPage Page);

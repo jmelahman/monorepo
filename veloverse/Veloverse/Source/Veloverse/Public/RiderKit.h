@@ -1,4 +1,4 @@
-// The rider's look: skin tone, hair and kit colours, picked in Settings > Kit and kept in the profile.
+// The rider's look: skin tone, hair and kit colours, picked on the Kit page (RideMenuKit.cpp) and kept in the profile.
 // Each part is a palette of linear colours. The first listed default is the export's own colour
 // (rider/README.md's tint masks, stats.json "masks"), so an untouched rider looks as built.
 // RidePawn sets them on the rider's tint materials (import_rider.py's M_RiderTint: C1..C6).

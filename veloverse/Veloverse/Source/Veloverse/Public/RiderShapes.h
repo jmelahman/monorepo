@@ -1,4 +1,4 @@
-// The rider's body and the bike's shape, picked in Settings > Kit and kept in the profile
+// The rider's body and the bike's shape, picked on the Kit page and kept in the profile
 // (RideRecord.h's "body" and "bike" fields). Plain C++, tested in tests/rider_shapes_test.cpp.
 //
 // Both bodies are open from the start. A bike's unlock level is not here at all: Rewards()
@@ -36,7 +36,7 @@ struct FBody
 // on these bars. Screen is the GPS head unit's quad on SM_Bike_Computer, in cm from the part's
 // origin (build_bike.py's GPS_SCREEN print, 2 mm behind the face along its up): every stem holds
 // the computer at the same 28-degree tilt, so only the position moves. Paint is the frame's
-// colourway (build_bike.py's COLORWAYS, linear), the dot the Kit page's picker shows. What level
+// colourway (build_bike.py's COLORWAYS, linear), the paint on its Kit page tile. What level
 // opens it is Rewards()' to say (RideGoals.h), one source.
 struct FBike
 {

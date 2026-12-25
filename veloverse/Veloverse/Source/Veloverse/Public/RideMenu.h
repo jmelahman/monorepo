@@ -1,4 +1,5 @@
 // The menus: the start screen, choosing a route, the trainer and sensors, the settings, the stats,
+// the rider's kit (RideMenuKit.cpp),
 // the pause dialog and a ride's review. One UMG widget painted in code from the design canvas's
 // boards (a 1920x1080 frame scaled to the screen's height), so it needs no Blueprint asset.
 // ARidePlayerController opens and closes it.
@@ -35,6 +36,7 @@ enum class ERideMenuPage : uint8
 	WorkoutDone, // structured workout completion summary
 	WorkoutBuilder, // making a workout of your own, saved as a .zwo
 	RouteBuilder,   // making a route of your own through the junctions on the map
+	Kit,            // what the rider wears and rides, a tab a part, beside a large preview
 };
 
 enum class ERideSettingsTab : uint8
@@ -46,9 +48,25 @@ enum class ERideSettingsTab : uint8
 	Panel, // the power panel's stats
 	Sounds,
 	Rider,
-	Kit,
+	Kit, // a way to the Kit page, not a tab of its own
 	Strava,
 	Credits,
+	Count,
+};
+
+// The Kit page's tabs, down its left side. A new part (glasses, headwear) is an entry here and its
+// tiles in RideMenuKit.cpp: the column has room for three more.
+enum class ERideKitTab : uint8
+{
+	Outfits, // whole colourways, jersey to shoes
+	Helmet,
+	Jersey, // and its accent
+	Bibs,
+	Socks,
+	Shoes,
+	Gloves,
+	Bike,
+	Rider, // body, skin and hair
 	Count,
 };
 
@@ -65,6 +83,8 @@ class VELOVERSE_API URideMenu : public UUserWidget
 public:
 	void Show(ERideMenuPage Page);
 	void SetTab(ERideSettingsTab Tab);
+	void SetKitTab(ERideKitTab Now);
+	void ScrollKit(float By); // down the options, in frame units
 	void PickPanelSlot(int32 Slot); // the chooser for a slot of the power panel
 	void SetStatsAdvanced(bool bAdv) { bStatsAdvanced = bAdv; }
 	void SetStatsPeriod(int32 P) { Period = FMath::Clamp(P, 0, 3); } // week, month, year, all time
@@ -121,7 +141,13 @@ private:
 		TFunction<void()> OnClick;
 		TFunction<void()> OnLeft, OnRight; // a choice's previous and next
 		TFunction<void(float)> OnDrag;     // a slider: the share of its width the pointer is at
-		bool Contains(FVector2f P) const { return P.X >= X && P.X < X + W && P.Y >= Y && P.Y < Y + H; }
+		// A scrolled list's window: the part of the hit outside it is out of the mouse's reach, while
+		// the keys can still move to it and bring it into view.
+		float ClipTop = -1e9f, ClipBottom = 1e9f;
+		bool Contains(FVector2f P) const
+		{
+			return P.X >= X && P.X < X + W && P.Y >= FMath::Max(Y, ClipTop) && P.Y < FMath::Min(Y + H, ClipBottom);
+		}
 	};
 	mutable TArray<FHit> Hits;
 	mutable float Scale = 1.f;               // screen pixels a frame unit, from the last paint
@@ -289,6 +315,34 @@ private:
 	ERideMenuPage Current = ERideMenuPage::Start;
 	ERideMenuPage Back = ERideMenuPage::Start; // where the sub-pages return to
 	ERideSettingsTab Tab = ERideSettingsTab::Graphics;
+
+	// The Kit page (RideMenuKit.cpp).
+	ERideMenuPage KitBack = ERideMenuPage::Start; // the start screen or Settings, whichever opened it
+	ERideKitTab KitTab = ERideKitTab::Outfits;
+	mutable float KitScroll = 0.f, KitScrollMax = 0.f;
+	mutable FString KitScrollFocus; // the focused tile the list last scrolled to show
+	static constexpr float NotDragging = -1e6f;
+	float KitDragShare = NotDragging; // where across the preview the pointer last dragged it
+	// The tiles' pictures: photographs of each part in black and in white (Content/Menu/Kit, baked by
+	// scripts/bake_kit_tiles.py), mixed to each option's colour as its tab opens, a few a tick, at
+	// the size they're drawn. Only the open tab's are kept, and none once the page closes.
+	struct FKitPlan
+	{
+		FString Key;  // the tile's
+		FString Base; // the picture its colours are laid over
+		TArray<TPair<FString, FLinearColor>> Layers; // each a picture, less the base, times the colour
+		bool bTall = false; // an outfit, body or bike: its name goes under the picture, not over it
+	};
+	TArray<FKitPlan> KitPlan; // still to make
+	UPROPERTY(Transient) TMap<FString, TObjectPtr<UTexture2D>> KitPictures;
+	TMap<FString, TArray<FLinearColor>> KitSources; // the photographs in hand, at the tiles' size
+	int32 KitPlannedPx = 0; // the tile width KitPictures was made for: 0 before any
+	ERideKitTab KitPlannedTab = ERideKitTab::Count;
+	int32 KitPlannedSkin = -1; // bare hands take the skin worn
+	void PlanKitTiles(int32 WidthPx, int32 Skin);
+	void MakeKitTiles();
+	void DropKitTiles();
+	void PaintKit(FPaintContext& C) const;
 	int32 PendingRoute = INDEX_NONE; // staged route selection in Routes page; applied only on Confirm
 	int32 PendingStart = 0;          // staged Start At index in Routes page; applied only on Confirm
 	bool bPendingReverse = false;    // staged reverse-direction toggle in Routes page

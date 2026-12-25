@@ -36,13 +36,15 @@ else
 	touch "$snap/.snapshot_complete"
 fi
 # Straight from the repo: config files the live project doesn't link (DefaultScalability.ini went
-# unpackaged that way), the cursors and the icon font, read as loose files from Content/Menu.
+# unpackaged that way), the cursors, the Kit page's pictures and the icon font, read as loose files from Content/Menu.
 repo=$(cd "$(dirname "$(readlink -f "$0")")/.." && pwd -P) # scripts/ is linked from /workspace/ue
 for f in "$repo"/Veloverse/Config/*.ini; do
 	[ -e "$snap/Config/${f##*/}" ] || install -m 644 "$f" "$snap/Config/"
 done
 install -d "$snap/Content/Menu/Cursors"
 install -m 644 "$repo"/Veloverse/Cursors/*.png "$snap/Content/Menu/Cursors/"
+install -d "$snap/Content/Menu/Kit"
+install -m 644 "$repo"/Veloverse/Kit/*.jpg "$snap/Content/Menu/Kit/"
 # The icon font (the menus' and HUD's icons are its glyphs), whatever make_menu_map last copied.
 install -m 644 "$repo"/Veloverse/Fonts/Lucide.ttf "$repo"/Veloverse/Fonts/Lucide-LICENSE.txt "$snap/Content/Menu/"
 # Ambient & rolling Freesound loops (staged as NonUFS via DefaultGame.ini).

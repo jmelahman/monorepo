@@ -16,6 +16,7 @@
 #include "UnrealClient.h"
 #include "RideMenu.h"
 #include "RidePawn.h"
+#include "RiderKit.h"
 #include "RideTrack.h"
 #include "Scalability.h"
 
@@ -150,6 +151,75 @@ void ARidePlayerController::DetectQualityOnFirstLaunch()
 	       GRHIDeviceIsIntegrated ? TEXT("integrated") : TEXT("dedicated"), Gb, Level);
 }
 
+// -RideTourKit: every tab of the Kit page, two of them on the other body too, a scrolled list, a
+// helmet picked with the arrow keys, and the setting that used to sit among the kit.
+void ARidePlayerController::KitTour()
+{
+	const TCHAR* Shots[] = {TEXT("start"), TEXT("outfits"), TEXT("helmet"), TEXT("jersey"), TEXT("bibs"), TEXT("socks"),
+		TEXT("shoes"), TEXT("gloves"), TEXT("bike"), TEXT("rider"), TEXT("rider_female"), TEXT("jersey_female"),
+		TEXT("jersey_scrolled"), TEXT("keys"), TEXT("settings_ride")};
+	const int32 Page = TourStep / 2;
+	if (TourStep % 2 == 0)
+	{
+		float Settle = 0.f;
+		FParse::Value(FCommandLine::Get(), TEXT("RideTourSettle="), Settle);
+		if (Page == 0 && GetWorld()->GetRealTimeSeconds() < Settle)
+		{
+			return;
+		}
+		if (Page < UE_ARRAY_COUNT(Shots))
+		{
+			const FString File = TourDir / FString::Printf(TEXT("kit_%02d_%s.png"), Page, Shots[Page]);
+			FScreenshotRequest::RequestScreenshot(File, true, false);
+			UE_LOG(LogTemp, Display, TEXT("RIDE shot %s"), *File);
+		}
+		++TourStep;
+		return;
+	}
+	++TourStep;
+	auto Dress = [this](const TCHAR* Body)
+	{
+		if (ARidePawn* R = Rider())
+		{
+			FRideProfile Changed = R->Profile;
+			Changed.Body = Body;
+			R->SetProfile(Changed);
+		}
+	};
+	if (Page < static_cast<int32>(ERideKitTab::Count))
+	{
+		if (Page == 0)
+		{
+			Open(ERideMenuPage::Kit);
+		}
+		Menu->SetKitTab(static_cast<ERideKitTab>(Page));
+		return;
+	}
+	switch (Page)
+	{
+	case 9: Dress(TEXT("female")); break;
+	case 10: Menu->SetKitTab(ERideKitTab::Jersey); break;
+	case 11: Menu->ScrollKit(560.f); break;
+	case 12:
+	{
+		// Through Slate, as a keyboard sends them: into the tiles, down a row, and worn.
+		Dress(TEXT("male"));
+		Menu->SetKitTab(ERideKitTab::Helmet);
+		const ARidePawn* R = Rider();
+		const int32 Before = R ? R->Profile.Kit[Veloverse::Kit::Helmet] : -2;
+		for (const FKey& Key : {EKeys::Right, EKeys::Right, EKeys::Down, EKeys::Enter})
+		{
+			FSlateApplication::Get().ProcessKeyDownEvent(FKeyEvent(Key, FModifierKeysState(), 0, false, 0, 0));
+			FSlateApplication::Get().ProcessKeyUpEvent(FKeyEvent(Key, FModifierKeysState(), 0, false, 0, 0));
+		}
+		UE_LOG(LogTemp, Display, TEXT("RIDE kit keys: helmet %d to %d"), Before, R ? R->Profile.Kit[Veloverse::Kit::Helmet] : -2);
+		break;
+	}
+	case 13: Open(ERideMenuPage::Settings); Menu->SetTab(ERideSettingsTab::Ride); break;
+	default: Quit(); break;
+	}
+}
+
 void ARidePlayerController::Tour()
 {
 	// -RideTourCredits takes just the start screen and Settings > Credits.
@@ -177,6 +247,12 @@ void ARidePlayerController::Tour()
 			Quit();
 		}
 		++TourStep;
+		return;
+	}
+	static const bool bKit = FParse::Param(FCommandLine::Get(), TEXT("RideTourKit"));
+	if (bKit)
+	{
+		KitTour();
 		return;
 	}
 	// Every other step screenshots the page, which lands a frame or two later, and the next moves on.
@@ -223,7 +299,7 @@ void ARidePlayerController::Tour()
 	case 7: Ride(); break;
 	case 8: ShowPause(); break;
 	case 9: EndRide(); break;
-	case 10: Open(ERideMenuPage::Settings); Menu->SetTab(ERideSettingsTab::Kit); break;
+	case 10: Open(ERideMenuPage::Kit); break;
 	case 11: Open(ERideMenuPage::Workouts); break;
 	case 12: Menu->OpenBuilder(nullptr); break;
 	case 13: Menu->OpenBuilder(Menu->TourWorkout()); break;

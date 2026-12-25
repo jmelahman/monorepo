@@ -79,6 +79,11 @@ void URideMenu::NativeTick(const FGeometry& Geometry, float DeltaTime)
 {
 	Super::NativeTick(Geometry, DeltaTime);
 	Freeze(DeltaTime);
+	MakeKitTiles();
+	if (Dragging != TEXT("kitview"))
+	{
+		KitDragShare = NotDragging; // the next drag starts from wherever it's picked up
+	}
 	// What the menu costs, every 10 s: the frame and the GPU's share of it.
 	CostClock += DeltaTime;
 	++CostFrames;
@@ -165,7 +170,20 @@ void URideMenu::Show(ERideMenuPage Page)
 	if ((Page == ERideMenuPage::Settings || Page == ERideMenuPage::Sensors) && Page != Current &&
 	    Current != ERideMenuPage::Settings && Current != ERideMenuPage::Sensors)
 	{
-		Back = Current;
+		// Back from the Kit page that Settings opened, Settings still returns to where it came from.
+		if (Current != ERideMenuPage::Kit)
+		{
+			Back = Current;
+		}
+		else if (KitBack != ERideMenuPage::Settings)
+		{
+			Back = KitBack;
+		}
+	}
+	if (Page == ERideMenuPage::Kit && Current != ERideMenuPage::Kit)
+	{
+		KitBack = Current == ERideMenuPage::Settings ? ERideMenuPage::Settings : ERideMenuPage::Start;
+		KitScroll = 0.f;
 	}
 	if (Page == ERideMenuPage::Summary && Current != ERideMenuPage::Summary && Pawn && Pawn->bStarted)
 	{
@@ -233,6 +251,11 @@ void URideMenu::Show(ERideMenuPage Page)
 
 void URideMenu::SetTab(ERideSettingsTab Now)
 {
+	if (Now == ERideSettingsTab::Kit)
+	{
+		Show(ERideMenuPage::Kit);
+		return;
+	}
 	Tab = Now;
 	PickingSlot = INDEX_NONE;
 	StravaField = 0;
@@ -251,6 +274,7 @@ FString URideMenu::DefaultFocus() const
 	case ERideMenuPage::Sensors: return TEXT("routes");
 	case ERideMenuPage::Settings:
 		return FString::Printf(TEXT("tab%d"), static_cast<int32>(Tab));
+	case ERideMenuPage::Kit: return FString::Printf(TEXT("kittab%d"), static_cast<int32>(KitTab));
 	case ERideMenuPage::Stats: return TEXT("back");
 	case ERideMenuPage::Pause:
 	{
@@ -288,6 +312,7 @@ void URideMenu::GoBack()
 	case ERideMenuPage::Workouts: Show(ERideMenuPage::Start); break;
 	case ERideMenuPage::Stats: Show(ERideMenuPage::Start); break;
 	case ERideMenuPage::Sensors: Show(Back); break;
+	case ERideMenuPage::Kit: Show(KitBack); break;
 	case ERideMenuPage::Settings:
 		if (Tab == ERideSettingsTab::Rider)
 		{
@@ -926,6 +951,10 @@ FReply URideMenu::NativeOnMouseWheel(const FGeometry& Geometry, const FPointerEv
 	{
 		WorkoutDoneScroll = FMath::Clamp(WorkoutDoneScroll - Event.GetWheelDelta() * 72.f, 0.f, WorkoutDoneScrollMax);
 	}
+	else if (Current == ERideMenuPage::Kit)
+	{
+		ScrollKit(-Event.GetWheelDelta() * 72.f);
+	}
 	return FReply::Handled();
 }
 
@@ -983,6 +1012,7 @@ int32 URideMenu::NativePaint(const FPaintArgs& Args, const FGeometry& Geometry, 
 	case ERideMenuPage::WorkoutDone: PaintWorkoutDone(C); break;
 	case ERideMenuPage::WorkoutBuilder: PaintWorkoutBuilder(C); break;
 	case ERideMenuPage::RouteBuilder: PaintRouteBuilder(C); break;
+	case ERideMenuPage::Kit: PaintKit(C); break;
 	}
 	if (bNoTrainer)
 	{
@@ -1102,6 +1132,7 @@ TArray<FColor> Soften(int32 W, int32 H, const TArray<FColor>& In, float Strength
 void URideMenu::NativeDestruct()
 {
 	Thaw(); // the ride, or a level change: the world draws again
+	DropKitTiles();
 	Super::NativeDestruct();
 }
 
@@ -1110,8 +1141,10 @@ bool URideMenu::StillWanted() const
 	int32 On = 1;
 	FParse::Value(FCommandLine::Get(), TEXT("RideMenuFreeze="), On);
 	const ARidePawn* Pawn = Rider();
-	// Paused before the ride the camera stands still, on the backdrop or at the route's start.
-	return On != 0 && IsInViewport() && Pawn && !Pawn->bStarted && Current != ERideMenuPage::Settings;
+	// Paused before the ride the camera stands still, on the backdrop or at the route's start. The
+	// settings show their changes in the world, and the kit's preview is drawn along with it.
+	return On != 0 && IsInViewport() && Pawn && !Pawn->bStarted && Current != ERideMenuPage::Settings &&
+	       Current != ERideMenuPage::Kit;
 }
 
 void URideMenu::ApplyBlur()

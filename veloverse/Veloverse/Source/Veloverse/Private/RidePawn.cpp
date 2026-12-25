@@ -1654,6 +1654,7 @@ void ARidePawn::WarnIdleFlags() const
 		{TEXT("RideTourRide="), TEXT("RideTour=")},
 		{TEXT("RideTourRoute="), TEXT("RideTour=")},
 		{TEXT("RideTourSettle="), TEXT("RideTour=")},
+		{TEXT("RideTourKit"), TEXT("RideTour=")},
 	};
 	const auto Given = [Line](const TCHAR* Flag)
 	{
@@ -4826,24 +4827,54 @@ namespace
 const FVector StudioAt(0.f, 0.f, 300000.f);
 // The turntable turns about the middle of the wheelbase, 9 cm ahead of the bottom bracket.
 const FVector StudioOrigin(-9.f, 0.f, 0.f);
-// The camera, on a long lens from the non-drive side at yaw 0, a little above the saddle and looking
-// down at the bike's middle: side on, the bike and its margins fill the card's width.
-const FVector StudioEye(0.f, -440.f, 175.f);
+// Where the lights point, and which way the camera looks: from the non-drive side at yaw 0, a little
+// down.
 const FVector StudioAim(0.f, 0.f, 62.f);
-constexpr float StudioFov = 28.f;
-constexpr int32 StudioW = 780, StudioH = 1060; // 1.5x the card's 520 x 706
+const FVector StudioAhead = FVector(0.f, 440.f, -100.f).GetSafeNormal();
+constexpr float StudioFov = 20.f; // the frame's height, in degrees: a long lens, for true shapes close up
 constexpr float StudioSpin = 24.f; // degrees a second: a turn in 15 s
+// The backdrop stands this far behind what the camera looks at, and its light this far before it.
+constexpr float StudioBehind = 320.f, StudioWashOff = 774.f;
+
+// Each view (EKitView): the point it looks at from the bike's origin, or from a bone of the rider's
+// so it follows the body and the bike's reach; how much of the studio the frame takes in, at least,
+// high and wide, in cm; and the turntable's yaw as it opens, the drive side toward the camera.
+struct FKitView
+{
+	const TCHAR* Bone;
+	FVector At;
+	float Tall, Wide, Yaw;
+};
+const FKitView KitViews[] = {
+	{nullptr, FVector(9.f, 0.f, 78.f), 200.f, 190.f, 214.f},    // Whole
+	{TEXT("head"), FVector(0.f, 0.f, 6.f), 54.f, 46.f, 214.f}, // Head
+	{TEXT("spine_03"), FVector(4.f, 0.f, 0.f), 96.f, 84.f, 214.f}, // Torso
+	{TEXT("pelvis"), FVector(12.f, 0.f, -14.f), 92.f, 80.f, 208.f}, // Legs
+	{nullptr, FVector(0.f, 0.f, 38.f), 82.f, 74.f, 204.f},      // Socks
+	{nullptr, FVector(2.f, 0.f, 28.f), 66.f, 60.f, 204.f},      // Shoes
+	{TEXT("hand_r"), FVector(4.f, 0.f, 0.f), 46.f, 42.f, 222.f}, // Hands
+	{nullptr, FVector(9.f, 0.f, 62.f), 184.f, 186.f, 208.f},    // Bike
+	{TEXT("spine_03"), FVector(4.f, 0.f, -8.f), 136.f, 116.f, 214.f}, // Rider
+};
 } // namespace
 
-const FSlateBrush* ARidePawn::KitPreview(float Radius) const
+const FSlateBrush* ARidePawn::KitPreview(float Radius, EKitView View, FIntPoint Pixels) const
 {
 	StudioAsked = FPlatformTime::Seconds();
+	StudioWants = View;
+	StudioPixels = FIntPoint(FMath::Clamp(Pixels.X, 64, 4096), FMath::Clamp(Pixels.Y, 64, 4096));
 	if (!StudioTarget)
 	{
 		return nullptr;
 	}
 	StudioBrush.OutlineSettings.CornerRadii = FVector4(Radius, Radius, Radius, Radius);
 	return &StudioBrush;
+}
+
+void ARidePawn::TurnKit(float Degrees)
+{
+	StudioTurnTo += Degrees;
+	StudioHold = 4.f;
 }
 
 void ARidePawn::MakeKitPreview()
@@ -4943,7 +4974,6 @@ void ARidePawn::MakeKitPreview()
 	// neither reach it nor throw shadows on it, and it falls off gently toward the corners.
 	if (UStaticMesh* PlaneMesh = LoadObject<UStaticMesh>(nullptr, TEXT("/Engine/BasicShapes/Plane.Plane")))
 	{
-		const FVector Ahead = (StudioAim - StudioEye).GetSafeNormal();
 		StudioBackdrop = NewObject<UStaticMeshComponent>(this, TEXT("StudioBackdrop"));
 		StudioBackdrop->SetStaticMesh(PlaneMesh);
 		StudioBackdrop->SetMobility(EComponentMobility::Movable);
@@ -4952,7 +4982,7 @@ void ARidePawn::MakeKitPreview()
 		StudioBackdrop->SetCastShadow(false);
 		StudioBackdrop->SetLightingChannels(false, false, true);
 		StudioBackdrop->SetupAttachment(Studio);
-		StudioBackdrop->SetRelativeLocationAndRotation(StudioAim + Ahead * 320.f, FRotationMatrix::MakeFromZ(-Ahead).Rotator());
+		StudioBackdrop->SetRelativeLocationAndRotation(StudioAim + StudioAhead * StudioBehind, FRotationMatrix::MakeFromZ(-StudioAhead).Rotator());
 		StudioBackdrop->SetRelativeScale3D(FVector(14.f, 14.f, 1.f));
 		if (UMaterialInterface* Base = LoadObject<UMaterialInterface>(nullptr, TEXT("/Engine/BasicShapes/BasicShapeMaterial.BasicShapeMaterial")))
 		{
@@ -4964,19 +4994,19 @@ void ARidePawn::MakeKitPreview()
 		StudioCapture->ShowOnlyComponent(StudioBackdrop);
 		UPointLightComponent* Wash = NewObject<UPointLightComponent>(this, TEXT("StudioBackdropWash"));
 		Wash->SetSourceRadius(100.f);
-		Light(Wash, StudioEye + FVector(0.f, 0.f, 60.f), 90.f, FLinearColor(1.f, 1.f, 1.f), false);
+		Light(Wash, StudioAim + StudioAhead * (StudioBehind - StudioWashOff) + FVector(0.f, 0.f, 60.f), 90.f, FLinearColor(1.f, 1.f, 1.f), false);
 		Wash->SetAttenuationRadius(2400.f);
 		Wash->SetLightingChannels(false, false, true);
+		StudioWash = Wash;
 	}
 
 	StudioTarget = NewObject<UTextureRenderTarget2D>(this, TEXT("StudioTarget"));
 	StudioTarget->RenderTargetFormat = RTF_RGBA8; // sRGB, for the capture's tone-mapped colour
 	StudioTarget->ClearColor = FLinearColor::Black;
-	StudioTarget->InitAutoFormat(StudioW, StudioH);
+	StudioTarget->InitAutoFormat(StudioPixels.X, StudioPixels.Y);
 	StudioTarget->UpdateResourceImmediate(true);
 	StudioCapture->SetupAttachment(Studio);
-	StudioCapture->SetRelativeLocationAndRotation(StudioEye, (StudioAim - StudioEye).Rotation());
-	StudioCapture->FOVAngle = StudioFov;
+	StudioCapture->SetRelativeRotation(StudioAhead.Rotation()); // AimKitPreview places it
 	StudioCapture->TextureTarget = StudioTarget;
 	StudioCapture->CaptureSource = ESceneCaptureSource::SCS_FinalColorLDR;
 	StudioCapture->PrimitiveRenderMode = ESceneCapturePrimitiveRenderMode::PRM_UseShowOnlyList;
@@ -4990,13 +5020,13 @@ void ARidePawn::MakeKitPreview()
 	StudioLook(0);
 
 	StudioBrush.SetResourceObject(StudioTarget);
-	StudioBrush.ImageSize = FVector2D(StudioW, StudioH);
+	StudioBrush.ImageSize = FVector2D(StudioPixels);
 	StudioBrush.DrawAs = ESlateBrushDrawType::RoundedBox;
 	StudioBrush.OutlineSettings.RoundingType = ESlateBrushRoundingType::FixedRadius;
 	StudioBrush.OutlineSettings.Width = 0.f;
 	StudioBrush.TintColor = FSlateColor(FLinearColor::White);
 	ApplyKit();
-	UE_LOG(LogTemp, Display, TEXT("RIDE kit preview: %d parts, %d lights, %dx%d"), StudioParts.Num(), StudioLights.Num(), StudioW, StudioH);
+	UE_LOG(LogTemp, Display, TEXT("RIDE kit preview: %d parts, %d lights, %dx%d"), StudioParts.Num(), StudioLights.Num(), StudioPixels.X, StudioPixels.Y);
 }
 
 // The capture's show flags and grade. 0 is the Kit page's; -RideKitDump steps through the others
@@ -5059,6 +5089,8 @@ void ARidePawn::TurnKitPreview(float Dt)
 		}
 		StudioRider->VisibilityBasedAnimTickOption = bWant ? EVisibilityBasedAnimTickOption::AlwaysTickPoseAndRefreshBones
 		                                                   : EVisibilityBasedAnimTickOption::OnlyTickPoseWhenRendered;
+		StudioTall = 0.f; // opens on the page's view, with no move from the last one
+		StudioOpenFor = 0.f;
 	}
 	if (!bWant)
 	{
@@ -5095,8 +5127,7 @@ void ARidePawn::TurnKitPreview(float Dt)
 		}
 	}
 	// A slow turn, and an easy 60 rpm: the rider's loop and the cranks in step, as PoseBike keeps them.
-	StudioTurn = FMath::Fmod(StudioTurn + StudioSpin * Dt, 360.f);
-	Turntable->SetRelativeRotation(FRotator(0.f, StudioTurn, 0.f));
+	AimKitPreview(Dt);
 	StudioCrank = FMath::Fmod(StudioCrank + 2.f * PI * Dt, 2.f * PI);
 	const auto Turn = [this](int32 Part, const FVector& Pivot, float Angle)
 	{
@@ -5108,6 +5139,70 @@ void ARidePawn::TurnKitPreview(float Dt)
 	FRiderLayer Layer;
 	Layer.bBare = BareHands();
 	SyncRiderPose(StudioRider, StudioCrank / (2.f * PI) * RiderLoop, 1.f, Layer);
+}
+
+// The turntable and the camera, easing to the view the page asked for.
+void ARidePawn::AimKitPreview(float Dt)
+{
+	if (StudioTarget->SizeX != StudioPixels.X || StudioTarget->SizeY != StudioPixels.Y)
+	{
+		StudioTarget->ResizeTarget(StudioPixels.X, StudioPixels.Y);
+		StudioBrush.ImageSize = FVector2D(StudioPixels);
+	}
+	const FKitView& View = KitViews[static_cast<int32>(StudioWants)];
+	const bool bCut = StudioTall <= 0.f;
+	StudioOpenFor += Dt;
+	if (bCut || StudioWants != StudioView)
+	{
+		// Turn the short way to the view's best side, and let it be looked at before turning on.
+		StudioView = StudioWants;
+		StudioTurnTo = StudioTurn + FMath::FindDeltaAngleDegrees(StudioTurn, View.Yaw);
+		StudioHold = 3.f;
+	}
+	StudioHold -= Dt;
+	if (StudioHold < 0.f)
+	{
+		StudioTurnTo += StudioSpin * Dt * FMath::Min(-StudioHold, 1.f); // up to speed over a second
+	}
+	StudioTurn = bCut ? StudioTurnTo : FMath::Lerp(StudioTurn, StudioTurnTo, 1.f - FMath::Exp(-Dt / 0.16f));
+	if (FMath::Abs(StudioTurnTo) > 720.f)
+	{
+		const float Turns = 360.f * FMath::TruncToFloat(StudioTurnTo / 360.f);
+		StudioTurnTo -= Turns;
+		StudioTurn -= Turns;
+	}
+
+	// A bone is taken from where the last pose left it, on the turntable. It sways with the pedalling,
+	// so the camera follows it slowly, except as the page opens and the first poses come in.
+	FVector Centre = StudioOrigin + View.At;
+	if (View.Bone && StudioRider->GetBoneIndex(View.Bone) != INDEX_NONE)
+	{
+		Centre = Turntable->GetComponentTransform().InverseTransformPosition(StudioRider->GetBoneLocation(View.Bone)) + View.At;
+		if (StudioWants != EKitView::Hands)
+		{
+			Centre.Y = StudioOrigin.Y;
+		}
+	}
+	const float Aspect = static_cast<float>(StudioPixels.X) / StudioPixels.Y;
+	const float Tall = FMath::Max(View.Tall, View.Wide / Aspect);
+	const float Move = bCut || StudioOpenFor < 0.4f ? 1.f : 1.f - FMath::Exp(-Dt / 0.22f);
+	StudioCentre = FMath::Lerp(StudioCentre, Centre, Move);
+	StudioTall = FMath::Lerp(StudioTall, Tall, Move);
+
+	const FRotator Turned(0.f, StudioTurn, 0.f);
+	Turntable->SetRelativeRotation(Turned);
+	const FVector Aim = Turned.RotateVector(StudioCentre);
+	const float HalfTan = FMath::Tan(FMath::DegreesToRadians(StudioFov * 0.5f));
+	StudioCapture->SetRelativeLocation(Aim - StudioAhead * (StudioTall * 0.5f / HalfTan));
+	StudioCapture->FOVAngle = FMath::RadiansToDegrees(2.f * FMath::Atan(HalfTan * Aspect)); // across the frame
+	if (StudioBackdrop)
+	{
+		StudioBackdrop->SetRelativeLocation(Aim + StudioAhead * StudioBehind);
+	}
+	if (StudioWash)
+	{
+		StudioWash->SetRelativeLocation(Aim + StudioAhead * (StudioBehind - StudioWashOff) + FVector(0.f, 0.f, 60.f));
+	}
 }
 
 // A bike's two tyres for the spray. Share 0-1 scales what they throw.
