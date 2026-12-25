@@ -137,7 +137,10 @@ def validate_missing_assets(base):
     for name in ("cyclist_berry", "cyclist_pine", "walker_navy", "walker_berry"):
         riding = name.startswith("cyclist")
         height = {"cyclist_berry": 1.65, "cyclist_pine": 1.77}.get(name, 1.82)
-        doc, triangles = check(name, height, "jersey")
+        doc, triangles = check(name, height, "jersey" if riding else "top")
+        if not riding:  # no jersey, white soles or bare arms
+            worn = {m["name"] for m in doc["materials"]}
+            assert {"trousers", "leather"} <= worn and not {"jersey", "white"} & worn, (name, worn)
         assert 0 < triangles < 5000, (name, triangles)
         bb = _mesh_bbox_metres(doc)
         assert abs(bb[3] - height) < 0.03, name

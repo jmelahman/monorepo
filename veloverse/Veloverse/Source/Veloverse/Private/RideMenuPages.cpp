@@ -1985,6 +1985,7 @@ void URideMenu::PaintSettings(FPaintContext& C) const
 			{TEXT("Engine & Rendering"), TEXT("Unreal Engine 5 (Nanite, Lumen, Virtual Shadow Maps, TSR)")},
 			{TEXT("Environment & Foliage Assets"),
 			 TEXT("Quixel Megascans and Fab creators (terrain, cliffs, rocks, flora and trees)")},
+			{TEXT("People & Clothing"), TEXT("MakeHuman and its community's asset packs (CC0)")},
 			{TEXT("Typography"), TEXT("Source Serif 4 and Inter (SIL Open Font License 1.1)")},
 			{TEXT("Audio & Soundscapes"), TEXT("Procedural bike/tire synthesis and CC0 ambient biome sound beds")},
 			{TEXT("Cycling Standards"), TEXT("Bluetooth FTMS / CPS / CSC / HRS, Garmin FIT, GPX, and Zwift ZWO")},

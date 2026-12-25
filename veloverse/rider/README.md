@@ -110,6 +110,40 @@ the saddle is 7.9 / 8.0 / 8.0 mm. Palm error rounds to 0.00 mm and cleat error p
 at 0.10 mm (0.11 mm including the folded-away Cockpit pose). As for the default rider,
 the saddle check measures penetration, not a guarantee of continuous 3 mm compression.
 
+## Walkers: people on foot in ordinary clothes
+
+`build_walkers.py` dresses four people for the harbour promenade. They share the rider's
+`game_engine` rig, so `RideWorldLife.cpp` can pose them, and nothing else of the rider's.
+
+| Name | Who | Wears | Triangles |
+|---|---|---|---|
+| `jacket` | man, 1.78 m | olive jacket, blue jeans, brown shoes | 28,702 |
+| `jumper` | man, 1.84 m | cream fisherman's jumper, charcoal wool trousers, dark boots | 28,294 |
+| `skirt` | woman, 1.62 m | mustard jumper, long plum skirt, ankle boots | 38,968 |
+| `coat` | woman, 1.66 m | camel double-breasted coat, navy trousers, black shoes | 33,680 |
+
+Each has two materials: an opaque 2K atlas for body and clothes and a masked 1K one for hair, brows
+and lashes. All four together come to about 130,000 triangles and 8 slots, against 134,000 and 14
+for the two tinted riders they replaced.
+
+The clothes come from the MakeHuman community's CC0 packs. Unpack them side by side in one folder,
+the system pack as `system` and each other under its own name:
+
+- `https://files.makehumancommunity.org/asset_packs/makehuman_system_assets/makehuman_system_assets_cc0.zip`
+- `https://files.makehumancommunity.org/asset_packs/<pack>/<pack>_cc0.zip` for `skirts01`,
+  `pants01`, `shirts01`, `shoes01` and `suits01`
+
+```sh
+blender -b --python-exit-code 1 --python rider/build_walkers.py -- PACKS OUT [--preview] [--only NAME]
+# then in a queued `unreal` job, inside vv, with OUT at /workspace/ue/fab_prep/walkers:
+for stage in import assign; do
+    OC_STAGE=$stage bash scripts/ue_run.sh import_walkers.py "$S/walkers_$stage.log"
+done
+```
+
+The import empties and refills only `/Game/Rider/Walkers`. A pack can hold an item under another
+licence, so the builder reads each item's own file and stops unless it says CC0.
+
 ## Prerequisite: MPFB 2
 
 The script needs MPFB 2.0.18, installed as a Blender extension in the `user_default`
@@ -586,6 +620,7 @@ The game's assumed eye point is (0.18, ·, 1.50). On this bike, at a 25° back, 
 | Asset | Source | Licence |
 |---|---|---|
 | Base human mesh, macro and proportion targets, `game_engine` rig and weights, eyeballs, eyelashes | MPFB 2.0.18 (MakeHuman), installed as above | data **CC0 1.0** |
+| Walkers' clothes, shoes, hair, skins, eyes and brows | MakeHuman system assets and community packs `skirts01`, `pants01`, `shirts01`, `shoes01`, `suits01` ([makehumancommunity.org](https://static.makehumancommunity.org/assets/assetpacks.html)), recoloured | **CC0 1.0** |
 | MPFB add-on code (used to build only, not shipped) | same package | GPL-3.0-or-later |
 | Helmet, straps, glasses, brows, shoes, cleats | built in `build_rider.py` | this repository |
 | All textures | generated in `build_rider.py` (numpy) | this repository |

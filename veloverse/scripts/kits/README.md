@@ -38,4 +38,5 @@ Cycles and frame each asset separately. Spruce pairs share branch placement; use
 `_lod1` mesh at distance. The city set reuses the walkup kit's tank and adds grilles to
 its HVAC cluster. Pines, benches, bins and bollards already have Fab entries. Figures are
 static background meshes, not animated characters: the builder poses reduced limb chains
-using the player rig's IK, kit colours and committed rider/bike fit data before baking.
+using the player rig's IK and committed rider/bike fit data before baking. The cyclists wear the
+rider's kit; the walkers wear the ordinary clothes in `CLOTHES`. The world places none of them yet.

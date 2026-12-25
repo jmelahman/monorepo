@@ -1,4 +1,5 @@
-"""Bake low-poly bystanders from the player rider's two-bone IK and kit palettes."""
+"""Bake low-poly bystanders from the player rider's two-bone IK: cyclists in kit, walkers in
+ordinary clothes."""
 
 import json
 import sys
@@ -20,6 +21,23 @@ BODY = json.loads((ROOT / "rider/stats.json").read_text())["body"]
 AXLES = json.loads((ROOT / "bike/stats.json").read_text())["pivots"]
 UP = V((0, 0, 1))
 FWD = V((1, 0, 0))
+# What each walker wears, as linear colours.
+CLOTHES = {
+    # A slate jacket over blue jeans and tan boots, with a canvas rucksack.
+    "navy": dict(
+        top=(0.052, 0.068, 0.082),
+        trousers=(0.045, 0.082, 0.165),
+        leather=(0.14, 0.066, 0.028),
+        accent=(0.16, 0.115, 0.06),
+    ),
+    # A long berry wool coat, charcoal trousers, black shoes and a cream knitted hat.
+    "berry": dict(
+        top=(0.2, 0.026, 0.045),
+        trousers=(0.03, 0.031, 0.036),
+        leather=(0.014, 0.012, 0.011),
+        accent=(0.6, 0.5, 0.36),
+    ),
+}
 HOODS_FRAME = 5
 TOPS_FRAME = 37
 
@@ -158,12 +176,17 @@ def shoe(k, ankle, pitch, riding):
         (0.191, 0.04, 0.055),
         (0.207, 0.012, 0.042),
     ]
-    for mat, lo in (("white", 0), ("rubber" if riding else "jersey", 0.019)):
+    for mat, lo in (
+        ("white" if riding else "rubber", 0),
+        ("rubber" if riding else "leather", 0.019),
+    ):
         rings = []
         for x, width, top in stations:
             hi = top if lo else 0.026
             rings.append((point(x, 0, (lo + hi) / 2), width, (hi - lo) / 2))
         loft(k, mat, rings, forward, lateral, 8)
+    if not riding:
+        return
     for x, z in ((0.052, 0.1), (0.073, 0.09), (0.094, 0.081)):
         k.cyl(
             "accent",
@@ -254,13 +277,26 @@ def person(kit, frame, stride=0):
     else:
         oval(k, "hair", head + V((-0.121, 0, 0.002)), (0.057, 0.054, 0.069), 2)
         oval(k, "accent", head + UP * 0.076, (0.114, 0.101, 0.083), 2)
-        oval(k, "accent", head + UP * 0.068 + FWD * 0.093, (0.1, 0.087, 0.012), 2)
-    oval(k, "rubber", hip, (0.121, 0.169, 0.115), 2)
+        # The hat's turned-up brim.
+        loft(
+            k,
+            "accent",
+            [(head + UP * z - FWD * 0.004, 0.103, 0.116) for z in (0.04, 0.078)],
+            UP,
+            V((0, 1, 0)),
+            16,
+        )
+    top, seat = ("jersey", "rubber") if riding else ("top", "trousers")
+    oval(k, seat, hip, (0.121, 0.169, 0.115), 2)
     spine = shoulder - hip
     lateral = V((0, 1, 0))
-    loft(
-        k, "rubber", [(hip, 0.177, 0.119), (hip + spine * 0.164, 0.155, 0.111)], spine, lateral, 16
-    )
+    loft(k, seat, [(hip, 0.177, 0.119), (hip + spine * 0.164, 0.155, 0.111)], spine, lateral, 16)
+    if not riding:
+        # The jacket ends over the seat; the coat hangs to mid-thigh, wide enough for the stride.
+        hem = [(-0.09, 0.218, 0.176), (0.03, 0.2, 0.142), (0.19, 0.157, 0.112)]
+        if stride < 0:
+            hem = [(-0.3, 0.25, 0.27), (-0.2, 0.238, 0.23), *hem]
+        loft(k, top, [(hip + UP * z, w, h) for z, w, h in hem], UP, lateral, 16)
     profile = [
         (0.135, 0.17, 0.123),
         (0.2, 0.162, 0.116),
@@ -271,8 +307,11 @@ def person(kit, frame, stride=0):
         (1.095, 0.135, 0.075),
         (1.116, 0.073, 0.064),
     ]
-    loft(k, "jersey", [(hip + spine * f, w, h) for f, w, h in profile], spine, lateral, 16)
-    k.cyl("accent", hip + spine * 1.11, hip + spine * 1.14, 0.074, 0.072, seg=14)
+    loft(k, top, [(hip + spine * f, w, h) for f, w, h in profile], spine, lateral, 16)
+    collar = "accent" if riding else top
+    k.cyl(
+        collar, hip + spine * 1.11, hip + spine * (1.14 if riding else 1.19), 0.074, 0.072, seg=14
+    )
     if stride > 0:
         pack = shoulder - V((0.188, 0, 0.137))
         oval(k, "accent", pack, (0.103, 0.161, 0.208), 2)
@@ -300,23 +339,27 @@ def person(kit, frame, stride=0):
             for start, end in pairwise(points):
                 k.cyl("rubber", start, end, 0.018, seg=8, cap=False)
     for s, side in player.SIDES:
-        top, elbow = rig.bone_pts("upperarm_" + s)
+        joint, elbow = rig.bone_pts("upperarm_" + s)
         _, wrist = rig.bone_pts("lowerarm_" + s)
         thigh, knee = rig.bone_pts("thigh_" + s)
         _, ankle = rig.bone_pts("calf_" + s)
-        cuff = top.lerp(elbow, 0.57)
-        oval(k, "jersey", top, (0.085, 0.073, 0.08), 2)
-        k.cyl("jersey", top, cuff, 0.07, 0.053, seg=8)
-        k.cyl("accent", cuff, cuff.lerp(elbow, 0.2), 0.054, 0.052, seg=8)
-        k.cyl("skin", cuff, elbow, 0.049, 0.04, seg=9)
-        k.cyl("skin", elbow, wrist, 0.043, 0.027, seg=10)
-        assert (elbow - top).angle(wrist - elbow) > 0.3, "Locked elbow"
+        cuff = joint.lerp(elbow, 0.57)
+        oval(k, top, joint, (0.085, 0.073, 0.08), 2)
+        k.cyl(top, joint, cuff, 0.07, 0.053, seg=8)
+        if riding:
+            k.cyl("accent", cuff, cuff.lerp(elbow, 0.2), 0.054, 0.052, seg=8)
+            k.cyl("skin", cuff, elbow, 0.049, 0.04, seg=9)
+            k.cyl("skin", elbow, wrist, 0.043, 0.027, seg=10)
+        else:
+            k.cyl(top, cuff, elbow, 0.053, 0.05, seg=9)
+            k.cyl(top, elbow, wrist, 0.05, 0.039, seg=10)
+        assert (elbow - joint).angle(wrist - elbow) > 0.3, "Locked elbow"
         if riding:
             assert (wrist - (grip(frame, side) + V((-0.046, 0, 0.024)))).length < 0.002
         hand = grip(frame, side) if riding else wrist + (wrist - elbow).normalized() * 0.04
         k.cyl("skin", wrist, hand, 0.027, 0.028, seg=8)
         oval(k, "skin", hand + V((0.021, -0.017 * side, 0.008)), (0.017, 0.014, 0.026))
-        oval(k, "skin", elbow, (0.046,) * 3, 2)
+        oval(k, "skin" if riding else top, elbow, (0.046 if riding else 0.051,) * 3, 2)
         if riding:
             oval(k, "skin", hand, (0.05, 0.034, 0.047), 2)
         else:
@@ -336,15 +379,19 @@ def person(kit, frame, stride=0):
             )
             assert (wrist.x - shoulder.x) * side * stride < 0
         hem = thigh.lerp(knee, 0.69)
-        k.cyl("rubber", thigh, hem, 0.088, 0.073, seg=8)
-        leg = "skin" if riding else "rubber"
+        k.cyl(seat, thigh, hem, 0.088, 0.073, seg=8)
+        leg = "skin" if riding else "trousers"
         k.cyl(leg, hem, knee, 0.072, 0.057, seg=8)
         oval(k, leg, knee, (0.061,) * 3, 2)
         calf = knee.lerp(ankle, 0.33)
-        k.cyl(leg, knee, calf, 0.055, 0.061, seg=8)
-        k.cyl(leg, calf, ankle, 0.061, 0.034, seg=8)
         if riding:
+            k.cyl(leg, knee, calf, 0.055, 0.061, seg=8)
+            k.cyl(leg, calf, ankle, 0.061, 0.034, seg=8)
             k.cyl("white", ankle, ankle.lerp(calf, 0.45), 0.039, 0.049, seg=8)
+        else:
+            # A straight trouser leg, breaking on the shoe.
+            k.cyl(leg, knee, calf, 0.06, 0.066, seg=10)
+            k.cyl(leg, calf, ankle, 0.066, 0.06, seg=10)
         target, pitch = foot_pose(frame, side, stride)
         assert (ankle - target).length < 0.002
         shoe(k, ankle, pitch, riding)
@@ -361,7 +408,7 @@ def figures(cache):
         ("berry", None, -0.167),
     ):
         jersey, accent = player.KITS[kit]
-        for name, color in dict(
+        colors = dict(
             jersey=jersey,
             accent=accent,
             skin=player.SKIN if kit == "berry" else (0.25, 0.119, 0.066),
@@ -370,7 +417,10 @@ def figures(cache):
             white=player.WHITE,
             rubber=player.BLACK,
             steel=(0.28, 0.32, 0.35),
-        ).items():
+        )
+        if frame is None:
+            colors |= CLOTHES[kit]
+        for name, color in colors.items():
             spec = make_pbr_material(name, 32)
             spec.albedo_rgb[:] = np.round(255 * np.power(color, 1 / 2.2))
             cache[name] = spec
