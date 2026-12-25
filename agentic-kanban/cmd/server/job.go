@@ -67,11 +67,13 @@ func jobCmd() *cobra.Command {
 
 A job runs a shell command in a copy of a session's sandbox. Jobs that name the
 same --resource run one at a time, so agents can share one editor or GPU
-without colliding. A job with --expect <= 10m may start ahead of longer or
-unstated ones (each queued job is passed at most twice, and never once it has
-waited 60m). The director or the user can move a queued job to the front with
-"job first". Every job has a time limit; --stall flags a job whose log stops
-growing, without stopping it.
+without colliding. A queued job may start ahead of earlier ones that expect at
+least 3 times as long as its --expect, and one with --expect <= 10m also ahead
+of any that expect over 10m or state nothing. Equal jobs keep their order.
+Each queued job is passed at most twice, and never once it has waited 60m; a
+running job is never interrupted. The director or the user can move a queued
+job to the front with "job first". Every job has a time limit; --stall flags a
+job whose log stops growing, without stopping it.
 
 Inside a session, --session defaults to $KANBAN_SESSION_ID and the server to
 $KANBAN_API_URL.`,
@@ -153,7 +155,7 @@ $KANBAN_API_URL.`,
 	f.StringArrayVar(&sub.Env, "env", nil, "KEY=VALUE to set for the job (repeatable)")
 	f.DurationVar(&timeout, "timeout", time.Hour, "Stop the job after this long (at most 24h)")
 	f.DurationVar(&stall, "stall", 0, "Flag the job as stalled when its log doesn't grow for this long")
-	f.DurationVar(&expect, "expect", 0, "Expected runtime (e.g. 5m); jobs expecting at most 10m may start ahead of longer ones")
+	f.DurationVar(&expect, "expect", 0, "Expected runtime (e.g. 5m). The job may start ahead of queued ones expecting 3x as long, and if at most 10m also ahead of any over 10m or unstated; each is passed at most twice, and not after waiting 60m")
 	f.StringArrayVar(&sub.Artifacts, "artifact", nil, "Glob of files the job makes, relative to its directory (repeatable)")
 	f.BoolVar(&subWait, "wait", false, "Wait for the job, stream its log and exit with its exit code")
 	f.BoolVar(&subJSON, "json", false, "Print the job as JSON")
@@ -299,8 +301,8 @@ and 75 when --timeout passes while the job is still queued or running.`,
 		Short: "Move a queued job to the front of its resource's queue",
 		Long: `Move a queued job to the front of its resource's queue.
 
-It starts when the running job ends, which is never stopped or disturbed. Short
-jobs don't pass a moved job, and of two moved jobs the later move goes first.
+It starts when the running job ends, which is never stopped or disturbed. No
+job passes a moved job, and of two moved jobs the later move goes first.
 Only the board's director or the user may do this: worker sessions are refused.`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {

@@ -88,10 +88,13 @@ const (
 	// ShortJobLimit is the maximum expected duration that may start ahead of
 	// longer or unstated jobs queued for the same resource.
 	ShortJobLimit = 10 * time.Minute
-	// MaxJobPasses is how many times a queued job may be passed by short jobs.
+	// PassExpectFactor is how many times a job's ExpectSec a queued job must
+	// expect to take for the first to start ahead of it, whatever its length.
+	PassExpectFactor = 3
+	// MaxJobPasses is how many times a queued job may be passed.
 	MaxJobPasses = 2
-	// MaxJobWaitForPass is how long a queued job may wait before short jobs
-	// can no longer pass it.
+	// MaxJobWaitForPass is how long a queued job may wait before it can no
+	// longer be passed.
 	MaxJobWaitForPass = 60 * time.Minute
 	// oomKilledMessage describes a job killed by the kernel out-of-memory killer.
 	oomKilledMessage = "killed by the kernel (out of memory)"
@@ -116,8 +119,9 @@ type Job struct {
 	Env     []string `json:"env,omitempty"`
 	// TimeoutSec ends the job when it runs longer; StallSec flags it when its
 	// log doesn't grow for that long (0: never). ExpectSec is the job's stated
-	// expected runtime (0: unstated); jobs expected to take at most 10 minutes
-	// may start ahead of longer or unstated ones on the same resource.
+	// expected runtime (0: unstated); a job may start ahead of ones on the same
+	// resource that expect at least PassExpectFactor times as long, and one
+	// expected to take at most 10 minutes also ahead of longer or unstated ones.
 	TimeoutSec int `json:"timeout_sec"`
 	StallSec   int `json:"stall_sec,omitempty"`
 	ExpectSec  int `json:"expect_sec,omitempty"`
@@ -136,7 +140,7 @@ type Job struct {
 	// It is counted as long against later jobs only if it also ran longer
 	// than ShortJobLimit.
 	OverranEstimate bool `json:"overran_estimate,omitempty"`
-	// PassedCount is how many times a short job has started ahead of this
+	// PassedCount is how many times a later job has started ahead of this
 	// queued job on its resource.
 	PassedCount int `json:"passed_count,omitempty"`
 	// MovedBy and MovedAt say who last moved the job to the front of its
@@ -616,8 +620,8 @@ var (
 )
 
 // MoveFirst puts a queued job at the front of its resource's queue, ahead of
-// jobs moved earlier, and records who moved it. A moved job is never passed by
-// short jobs. The running job is left alone.
+// jobs moved earlier, and records who moved it. A moved job is never passed.
+// The running job is left alone.
 func (q *Queue) MoveFirst(id int64, by string) (Job, error) {
 	q.mu.Lock()
 	defer q.mu.Unlock()
@@ -828,17 +832,11 @@ func (j *Job) overranAndLongAt(now time.Time) bool {
 	return ok && d > ShortJobLimit
 }
 
-// isLongLocked reports whether j must be treated as a long job (unstated,
-// over ShortJobLimit, or overrun by itself or a matching earlier job).
-// Callers hold q.mu.
-func (q *Queue) isLongLocked(j *Job, now time.Time) bool {
-	if j.ExpectSec <= 0 || time.Duration(j.ExpectSec)*time.Second > ShortJobLimit {
-		return true
-	}
-	if j.overranAt(now) {
-		return true
-	}
-	return q.hasOverrunHistoryLocked(j, now)
+// trustsExpectLocked reports whether j's ExpectSec can be relied on. It can't
+// when j states nothing, or it or a matching earlier job overran: such a job
+// passes none and counts as longer than ShortJobLimit. Callers hold q.mu.
+func (q *Queue) trustsExpectLocked(j *Job, now time.Time) bool {
+	return j.ExpectSec > 0 && !j.overranAt(now) && !q.hasOverrunHistoryLocked(j, now)
 }
 
 func isMoreRecentJob(a, b *Job) bool {
@@ -887,45 +885,62 @@ func (q *Queue) hasOverrunHistoryLocked(j *Job, now time.Time) bool {
 }
 
 type schedItem struct {
-	e      *entry
-	short  bool
-	passed int
-	waited time.Duration
+	e *entry
+	// expect is the stated runtime (0: unstated); trusted is false when it
+	// can't be relied on (see trustsExpectLocked).
+	expect  time.Duration
+	trusted bool
+	passed  int
+	waited  time.Duration
+}
+
+func (it schedItem) short() bool {
+	return it.trusted && it.expect <= ShortJobLimit
 }
 
 func (it schedItem) canBePassed() bool {
-	return !it.short &&
-		it.e.run.MoveSeq == 0 &&
+	return it.e.run.MoveSeq == 0 &&
 		it.e.job.MemoryWaitSince == nil &&
 		it.passed < MaxJobPasses &&
 		it.waited < MaxJobWaitForPass
 }
 
+// mayPass reports whether it is enough shorter than other to start ahead of it.
+// Short jobs can pass each other too, or a 2-minute check would wait behind
+// every queued 10-minute job.
+func (it schedItem) mayPass(other schedItem) bool {
+	if !it.trusted {
+		return false
+	}
+	if it.short() && !other.short() {
+		return true
+	}
+	return other.expect/PassExpectFactor >= it.expect
+}
+
 // pickNextIndex returns the index in a slice in queue order for one resource that
-// should start next. A short job may jump ahead of long, unprotected jobs.
+// should start next: the last job that may pass every job ahead of it, so that
+// one which may pass another candidate goes before it.
 func pickNextIndex(fifo []schedItem) int {
-	if len(fifo) <= 1 || !fifo[0].canBePassed() {
-		return 0
-	}
-	for i := 1; i < len(fifo); i++ {
-		if fifo[i].short {
-			return i
-		}
-		if !fifo[i].canBePassed() {
-			return 0
+	pick := 0
+	for i := 1; i < len(fifo) && fifo[i-1].canBePassed(); i++ {
+		ahead := fifo[:i]
+		if !slices.ContainsFunc(ahead, func(o schedItem) bool { return !fifo[i].mayPass(o) }) {
+			pick = i
 		}
 	}
-	return 0
+	return pick
 }
 
 func (q *Queue) schedItemsLocked(queued []*entry, now time.Time) []schedItem {
 	items := make([]schedItem, len(queued))
 	for i, e := range queued {
 		items[i] = schedItem{
-			e:      e,
-			short:  !q.isLongLocked(&e.job, now),
-			passed: e.job.PassedCount,
-			waited: now.Sub(e.job.CreatedAt),
+			e:       e,
+			expect:  time.Duration(e.job.ExpectSec) * time.Second,
+			trusted: q.trustsExpectLocked(&e.job, now),
+			passed:  e.job.PassedCount,
+			waited:  now.Sub(e.job.CreatedAt),
 		}
 	}
 	// Moved jobs first, the latest move ahead; the rest in submission order.
@@ -1013,9 +1028,8 @@ func (q *Queue) schedule() {
 }
 
 // scheduleJobs runs queued jobs whose resource is free and have enough
-// available memory. Among queued jobs for the same resource, a short job may
-// start before longer or unstated ones within MaxJobPasses and
-// MaxJobWaitForPass. When alwaysPublish is false (memory poll ticks), only
+// available memory. Among queued jobs for the same resource, a job may start
+// before ones it mayPass, within MaxJobPasses and MaxJobWaitForPass. When alwaysPublish is false (memory poll ticks), only
 // jobs that moved or changed wait state are republished. Callers hold q.mu.
 func (q *Queue) scheduleJobs(alwaysPublish bool) {
 	if q.closed {

@@ -144,6 +144,59 @@ func TestJobPassLimitPreventsStarvationAndProtectsFIFO(t *testing.T) {
 	}
 }
 
+// queueOf returns the start order of queued jobs behind a running one, as
+// indexes into queued.
+func queueOf(t *testing.T, queued ...Job) []int {
+	t.Helper()
+	q := &Queue{jobs: map[int64]*entry{}}
+	now := time.Date(2026, 12, 22, 10, 0, 0, 0, time.UTC)
+	list := make([]*entry, 0, len(queued))
+	for i, j := range queued {
+		j.ID, j.Resource, j.State, j.CreatedAt = int64(i+1), "unreal", Queued, now
+		e := &entry{job: j}
+		q.jobs[j.ID] = e
+		list = append(list, e)
+	}
+	out := make([]int, 0, len(queued))
+	for _, e := range q.orderEntriesLocked(list, now) {
+		out = append(out, int(e.job.ID)-1)
+	}
+	return out
+}
+
+func TestJobPassesClearlyLongerOnes(t *testing.T) {
+	expect := func(d time.Duration) Job { return Job{ExpectSec: int(d / time.Second)} }
+	m := func(n int) Job { return expect(time.Duration(n) * time.Minute) }
+	passed := m(10)
+	passed.PassedCount = MaxJobPasses
+	overran := m(2)
+	overran.OverranEstimate = true
+	for _, tc := range []struct {
+		name   string
+		queued []Job
+		want   []int
+	}{
+		{"2m passes queued 10m ones", []Job{m(10), m(10), m(2)}, []int{2, 0, 1}},
+		{"a 34s check passes 2m ones", []Job{m(2), expect(34 * time.Second)}, []int{1, 0}},
+		{"equal jobs keep their order", []Job{m(10), m(10), m(10)}, []int{0, 1, 2}},
+		{"equal short jobs keep their order", []Job{m(10), m(2), m(2)}, []int{1, 2, 0}},
+		{"exactly three times as long", []Job{m(6), m(2)}, []int{1, 0}},
+		{"under three times as long", []Job{expect(6*time.Minute - time.Second), m(2)}, []int{0, 1}},
+		{"a job passed twice is not passed again", []Job{passed, m(2)}, []int{0, 1}},
+		{"nor passed over to reach a later one", []Job{m(10), passed, m(2)}, []int{0, 1, 2}},
+		{"a third short job waits", []Job{m(10), m(2), m(2), m(2)}, []int{1, 2, 0, 3}},
+		{"the shortest goes ahead of a short job that also passes", []Job{m(60), m(10), m(2)}, []int{2, 1, 0}},
+		{"long jobs pass much longer ones", []Job{m(60), m(20)}, []int{1, 0}},
+		{"long jobs don't pass unstated ones", []Job{{}, m(20)}, []int{0, 1}},
+		{"an unstated job passes none", []Job{m(60), {}}, []int{0, 1}},
+		{"an overrun job passes none", []Job{m(10), overran}, []int{0, 1}},
+	} {
+		if got := queueOf(t, tc.queued...); !slices.Equal(got, tc.want) {
+			t.Errorf("%s: order = %v, want %v", tc.name, got, tc.want)
+		}
+	}
+}
+
 func TestIntermediateProtectedJobBlocksPassing(t *testing.T) {
 	now := time.Date(2026, 12, 22, 10, 0, 0, 0, time.UTC)
 	q, _ := openManualQueue(t, t.TempDir(), func() time.Time { return now })
