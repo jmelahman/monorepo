@@ -1,0 +1,15 @@
+// Linux x86-64 depot.
+"DepotBuild"
+{
+	"DepotID" "5971812"
+	"ContentRoot" "../depots/linux/"
+	"FileMapping"
+	{
+		"LocalPath" "*"
+		"DepotPath" "."
+		"Recursive" "1"
+	}
+	"FileExclusion" "*.pdb"
+	"FileExclusion" "*.debug"
+	"FileExclusion" "*.sym"
+}

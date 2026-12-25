@@ -1,0 +1,15 @@
+// Build both depots of Veloverse. Make the folders first with ../make_depot.py, then, signed in to
+// steamcmd yourself:  run_app_build <absolute path to this file>
+// Nothing is set live: pick the branch in Steamworks. Add "Preview" "1" for a dry run.
+"AppBuild"
+{
+	"AppID" "5971810"
+	"Desc" "Veloverse 1.1.0"
+	"ContentRoot" "../depots/"
+	"BuildOutput" "../depots/build_output/"
+	"Depots"
+	{
+		"5971811" "depot_build_5971811.vdf"
+		"5971812" "depot_build_5971812.vdf"
+	}
+}

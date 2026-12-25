@@ -1,0 +1,15 @@
+// Windows x64 depot.
+"DepotBuild"
+{
+	"DepotID" "5971811"
+	"ContentRoot" "../depots/windows/"
+	"FileMapping"
+	{
+		"LocalPath" "*"
+		"DepotPath" "."
+		"Recursive" "1"
+	}
+	"FileExclusion" "*.pdb"
+	"FileExclusion" "*.debug"
+	"FileExclusion" "*.sym"
+}
