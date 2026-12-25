@@ -47,3 +47,55 @@ Still missing:
   folder is untested.
 - A launch through Steam on either platform. Nothing has been uploaded.
 - The unknowns listed at the end of `STORE-FACTS.md`.
+
+## Capsules, library art and icons
+
+Every file is in `art/`; [contact-sheet.jpg](contact-sheet.jpg) shows them together, including at
+the sizes Steam displays them.
+
+| File | Pixels | Format | For |
+| --- | --- | --- | --- |
+| `header_capsule.png` | 920x430 | PNG | Store header capsule |
+| `small_capsule.png` | 462x174 | PNG | Store small capsule |
+| `main_capsule.png` | 1232x706 | PNG | Store main capsule |
+| `vertical_capsule.png` | 748x896 | PNG | Store vertical capsule |
+| `library_capsule.png` | 600x900 | PNG | Library capsule |
+| `library_header.png` | 920x430 | PNG | Library header |
+| `library_hero.png` | 3840x1240 | PNG | Library hero: no text or logo |
+| `library_logo.png` | 1280x720 | PNG, transparent | Library logo, placed over the hero in Steamworks |
+| `shortcut_icon.png` | 256x256 | PNG, transparent corners | Shortcut icon |
+| `app_icon.jpg` | 184x184 | JPG | App icon |
+
+Still missing:
+
+- The user's approval of the look.
+- The final v1.1 captures. These use the 23 December rider and bikes.
+- A hero capture without the headlight's bright patch on the road, and with the tyres touching the
+  road: on this coast bend (about 6190 m) the game draws the bike about 15 cm too high. The header
+  and main capsules are cropped above the tyres to hide it.
+
+### Rebuild
+
+From `veloverse/`, inside `nix develop`:
+
+    python3 scripts/steam_art.py          # builds, checks and writes the contact sheet
+    python3 scripts/steam_art.py --check  # only checks
+
+To use new captures, save them in `captures/` under the same names and rebuild. `LAYOUTS` in
+[steam_art.py](../scripts/steam_art.py) holds each file's own framing, title position and grade;
+adjust `focus` if the rider sits elsewhere in the new capture.
+
+The captures are 3840x2160 at Epic quality, clear weather. Camera is metres forward, right and up
+from the rider, the height it looks at, then its field of view; sun is the light's yaw and pitch.
+
+| Capture | Tour metre | Camera | Time of day | Sun | Used in |
+| --- | --- | --- | --- | --- | --- |
+| `coast-morning.jpg` | 6110 | 5.2, 2.6, 0.9, 0.95, 38 | 1 | 279, 20 | Header capsule |
+| `coast-evening.jpg` | 6110 | 5.2, 2.6, 0.9, 0.95, 38 | 3 | 279, 17 | Main capsule |
+| `moor-coast.jpg` | 62960 | 5.2, 2.8, 0.9, 0.95, 40 | 1 | 218, 20 | Small and vertical capsules |
+| `vael-bridge.jpg` | 27420 | -5.2, 1.9, 1.1, 1.75, 66 | 3 | 174, 16 | Library capsule |
+| `frostholm-road.jpg` | 52820 | 6.0, 2.2, 0.7, 1.05, 40 | 1 | 297, 17 | Library header |
+| `hero-coast.jpg` | 6110 | 13.0, 2.2, 2.0, 2.0, 58 | 3 | 279, 17 | Library hero |
+
+The metre is where the ride starts; the frame used is the sixth one written. The title is set in
+Fraunces (`fonts/`, SIL Open Font License).

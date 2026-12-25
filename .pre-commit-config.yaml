@@ -19,7 +19,8 @@ exclude: |
     notebook/web/vendor/.*|
     document-viewer/vendor/.*|
     5-wild/src/ui/tracks/.*\.ogg|
-    veloverse/docs/media/.*\.mp4
+    veloverse/docs/media/.*\.mp4|
+    veloverse/steam-release/.*\.(png|jpg)
   )$
 
 hide_status: [passed, skipped]
