@@ -19,12 +19,12 @@ FString PanelStatTitle(Veloverse::EPanelStat Stat)
 }
 } // namespace
 
-void URideMenu::SetPanelSlot(int32 Slot, int32 Stat)
+void URideMenu::SetPanelSlot(int32 Which, int32 Stat)
 {
 	if (ARidePawn* Pawn = Rider())
 	{
 		FRideProfile Changed = Pawn->Profile;
-		Changed.Panel[Slot] = static_cast<Veloverse::EPanelStat>(
+		Changed.Panel[Which] = static_cast<Veloverse::EPanelStat>(
 		    (Stat + Veloverse::PanelStatCount) % Veloverse::PanelStatCount);
 		Pawn->SetProfile(Changed);
 	}
@@ -40,13 +40,13 @@ void URideMenu::SetPanelPower3s(bool b3s)
 	}
 }
 
-void URideMenu::PickPanelSlot(int32 Slot)
+void URideMenu::PickPanelSlot(int32 Which)
 {
 	if (const ARidePawn* Pawn = Rider())
 	{
-		PickingSlot = Slot;
+		PickingSlot = Which;
 		PickedFrom = Focus;
-		Focus = FString::Printf(TEXT("pk%d"), static_cast<int32>(Pawn->Profile.Panel[Slot]));
+		Focus = FString::Printf(TEXT("pk%d"), static_cast<int32>(Pawn->Profile.Panel[Which]));
 	}
 }
 
@@ -177,21 +177,21 @@ void URideMenu::PaintPanelPicker(FPaintContext& C) const
 	constexpr float Wd = Columns * CellW + (Columns - 1) * Gap + 80.f;
 	constexpr float H = Rows * CellH + (Rows - 1) * Gap + 150.f;
 	const float X = (C.W - Wd) * 0.5f, Y = (1080.f - H) * 0.5f;
-	const int32 Slot = PickingSlot;
+	const int32 Which = PickingSlot;
 	C.Panel(X, Y, Wd, H, 20.f, 0.96f);
-	P.Text(X + 40.f, Y + 72.f, FString::Printf(TEXT("%s stat"), PanelSlotNames[Slot]), P.Serif(36.f), Ink);
+	P.Text(X + 40.f, Y + 72.f, FString::Printf(TEXT("%s stat"), PanelSlotNames[Which]), P.Serif(36.f), Ink);
 	const float CancelW = C.ButtonWidth(TEXT("Cancel"), 16.f, false, 20.f);
 	C.Button(TEXT("pk_cancel"), X + Wd - 40.f - CancelW, Y + 36.f, CancelW, 44.f, TEXT("Cancel"), EButton::Outline,
 	         [M] { M->ClosePanelPicker(); }, nullptr, 16.f);
 	for (int32 I = 0; I < Veloverse::PanelStatCount; ++I)
 	{
-		const bool bChosen = static_cast<int32>(C.Pawn->Profile.Panel[Slot]) == I;
+		const bool bChosen = static_cast<int32>(C.Pawn->Profile.Panel[Which]) == I;
 		C.Button(FString::Printf(TEXT("pk%d"), I), X + 40.f + (I % Columns) * (CellW + Gap),
 		         Y + 110.f + (I / Columns) * (CellH + Gap), CellW, CellH,
 		         PanelStatTitle(static_cast<Veloverse::EPanelStat>(I)), bChosen ? EButton::Primary : EButton::Outline,
-		         [M, Slot, I]
+		         [M, Which, I]
 		         {
-			         M->SetPanelSlot(Slot, I);
+			         M->SetPanelSlot(Which, I);
 			         M->ClosePanelPicker();
 		         },
 		         nullptr, 17.f);
