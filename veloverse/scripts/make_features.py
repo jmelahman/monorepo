@@ -1206,6 +1206,52 @@ def moor_hill(out, g, road):
     )
 
 
+def closed_banks(items, meshes):
+    """`items` with every snow_embankment as a rocky_snow_pile of the bank's length and height.
+    The bank is a scanned slope: its back edge is open 0.9 m up, and beside a road the ground
+    never rises enough to bury it, so it stood there as a tilted slab. The pile is whole."""
+    pile = ms("mountain", "rocky_snow_pile")
+    out, count = [], 0
+    for r in items:
+        if not meshes.get(r[1], r[1]).endswith("/SM_snow_embankment"):
+            out.append(r)
+            continue
+        # From the spot, not a random stream, so no two neighbours match and nothing else moves.
+        a, b, c = np.random.default_rng([SEED, 42, *(int(v) & 0xFFFFFF for v in r[2:4])]).random(3)
+        s = float(np.max(r[6]))
+        size = [round(s * v, 3) for v in (0.75 + 0.35 * a, 0.5 + 0.15 * b, 0.36 + 0.2 * c)]
+        out.append([r[0], pile, *r[2:5], r[5], size, *r[7:]])
+        meshes[pile] = pile
+        count += 1
+    print(f"closed_banks: {count} snow banks", flush=True)
+    return out
+
+
+def seat_rest(items, g, bio):
+    """`items` with every rock that hangs off the Moor (seat_moor has that) bedded or dropped.
+    Not the sea cliffs' Rock_A and Rock_C, which stand on one another (_cliff_stack), nor the
+    open back of a sea stack, which faces away from every road."""
+    shapes = rock_seat.load_shapes()
+    stacked = [r[0] == "Cliffs" and r[1] in (CLIFF_SMALL[0], CLIFF_TALL[0]) for r in items]
+    rest = [r for r, s in zip(items, stacked, strict=True) if not s]
+
+    def ground(x, y):
+        return np.maximum(rock_seat.surface(g.h, g.spacing, x, y), 0.0)
+
+    def rule(item, shape, land):
+        if item[0] == "Stacks":
+            shape = {"rim": shape["rim"], "top": shape["top"]}
+        return rock_seat.seat_hung(item, shape, land)
+
+    kept, counts = rock_seat.seat_all(
+        rest, shapes, ground, lambda x, y: bio.best(x, y) != "heath", rule
+    )
+    for (group, mesh), row in sorted(counts.items()):
+        if row["hung"] or row["dropped"]:
+            print(f"seat_rest: {group} {mesh}: {row}", flush=True)
+    return kept + [r for r, s in zip(items, stacked, strict=True) if s]
+
+
 def seat_moor(items, g, bio, shapes=None):
     """`items` with every Moor rock (rock_seat.GROUPS on the heath) bedded on its lowest side or
     dropped, and the counts. It runs last, on what was placed, so no other stream moves."""
@@ -8091,9 +8137,9 @@ def snow_pass(out, g, bio, road, rng, taken):
         road_yaw = math.degrees(math.atan2(ty, tx))
         for side in (-1.0, 1.0):
             nx, ny = -ty * side, tx * side
-            # The plough's bank, broken by gaps. The scan is a slope with an open back: its foot
-            # faces the road, so the back is out of sight. Falling ground gets the pile, which is
-            # whole all round, and so does the odd spot elsewhere.
+            # The plough's bank, broken by gaps. closed_banks() turns each into a pile at the end:
+            # the scan's back is open. Falling ground gets the pile here, and so does the odd
+            # spot elsewhere.
             if not patchy and rng.random() < 0.55:
                 sc = float(rng.uniform(0.8, 1.45))
                 off = float(rng.uniform(5.2, 6.6))
@@ -8290,6 +8336,7 @@ def main(allow_guardrail_fallback=False):
     moor_hill(out, g, road)
     out.items, _counts = seat_moor(out.items, g, bio)
     out.items = winter_only(out.items, g)
+    out.items = seat_rest(closed_banks(out.items, out.meshes), g, bio)
     out.meshes.setdefault(f"{WINTER_ROCKS}/SM_Rock_12", f"{WINTER_ROCKS}/SM_Rock_12")
     out.items = clear_road(out.items, out.meshes, g)
     out.items.sort(key=lambda r: (r[0], r[1]))
@@ -8315,6 +8362,21 @@ def main(allow_guardrail_fallback=False):
         f" {len(farm)} turbines",
         flush=True,
     )
+
+
+def reseat():
+    """Seats the rocks and banks of the existing features.json, leaving all else in it as it is."""
+    g, bio = Ground(), Biomes()
+    with open(f"{SRC}/features.json") as f:
+        spec = json.load(f)
+    items = seat_rest(closed_banks(spec["items"], spec["meshes"]), g, bio)
+    items = clear_road(items, spec["meshes"], g)
+    items.sort(key=lambda r: (r[0], r[1]))
+    print(f"reseat: {len(spec['items'])} placed before, {len(items)} now", flush=True)
+    spec["items"] = items
+    with open(f"{SRC}/features.json.new", "w") as f:
+        json.dump(spec, f)
+    os.replace(f"{SRC}/features.json.new", f"{SRC}/features.json")
 
 
 def _stretch_starts(key=None):
@@ -8345,8 +8407,15 @@ if __name__ == "__main__":
         action="store_true",
         help="Fall back to the procedural sweep mesh if the scanned guardrail FBX is missing.",
     )
+    parser.add_argument(
+        "--reseat",
+        action="store_true",
+        help="Only seat the rocks and snow banks of the existing features.json.",
+    )
     args = parser.parse_args()
-    if args.log_dist:
+    if args.reseat:
+        reseat()
+    elif args.log_dist:
         with open(f"{SRC}/features.json") as f:
             log_dist(json.load(f)["items"])
     else:

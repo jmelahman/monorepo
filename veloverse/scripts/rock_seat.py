@@ -7,7 +7,9 @@ posed as Unreal poses the mesh (scale, then pitch, yaw and roll) and each point 
 with the landscape's own triangles.
 
 rock_shapes.json holds each mesh's rim and top as points (m, its own frame), taken from its
-vertices by shape_of(). Items are make_features' rows:
+vertices by shape_of(). A cliff scan with an open back also has "open": points along that edge,
+which must be in the ground too, or the sheet stands off the hillside.
+Items are make_features' rows:
 [group, key, x, y, z (cm), yaw, scale (number or [x, y, z]), pitch, roll].
 """
 
@@ -18,13 +20,14 @@ from pathlib import Path
 import numpy as np
 
 SHAPES_FILE = Path(__file__).with_name("rock_shapes.json")
-GROUPS = ("Rocks", "Cliffs", "Roadside", "MoorTors", "Stacks")
+GROUPS = ("Rocks", "Cliffs", "Roadside", "MoorTors", "Stacks", "PassBanks")
 BED = 0.15  # m the rim goes under the ground at its shallowest
 SLACK = 0.05  # m a rim point may stand clear before the rock counts as hanging
 MOST_SUNK = 0.6  # of the rock's own height: a rock that must sink further is dropped
 LEAST_SHOWN = 0.25  # of its own height that must still stand out of the ground somewhere
 FLAT = 0.5  # height over width: a rock flatter than this may lie along the slope
 LEAN_MOST = 1.0  # the steepest ground (rise over run) it may lie on
+THIN_BED = 0.3  # of a thin rock's height: BED alone would bury it
 BAND = 0.25  # of the mesh's height: what counts as its base
 SECTORS = 24
 TOP_CELLS = 8
@@ -136,19 +139,29 @@ def lean(item, shape, ground):
     return [*item[:7], round(math.degrees(pitch), 2), round(math.degrees(roll), 2)]
 
 
-def seat(item, shape, ground):
+def seat(item, shape, ground, bed=BED):
     """`item` with its rim bedded on its lowest side: itself if it already is, else sunk, else
     (a flat one) leant with the slope and sunk. None where there is no seat for it."""
-    got = sink(item, shape, ground)
+    got = sink(item, shape, ground, bed)
     if got is None:
         leant = lean(item, shape, ground)
-        got = leant and sink(leant, shape, ground)
+        got = leant and sink(leant, shape, ground, bed)
     return got
 
 
-def sink(item, shape, ground):
+def seat_hung(item, shape, ground):
+    """`item` as it stands unless it hangs; then seated by its rim and its open back, a thin one
+    less deep. None where there is no seat for it."""
+    if shape.get("open"):
+        shape = {"rim": shape["rim"] + shape["open"], "top": shape["top"]}
+    if gap(item, shape, ground) <= SLACK:
+        return item
+    return seat(item, shape, ground, min(BED, THIN_BED * thickness(item, shape)))
+
+
+def sink(item, shape, ground, bed=BED):
     """`item` lowered until its rim is bedded, or None if it would sink too far or hardly show."""
-    need = gap(item, shape, ground) + BED
+    need = gap(item, shape, ground) + bed
     if need <= 0:
         return item
     top = posed(shape["top"], item)
@@ -159,9 +172,9 @@ def sink(item, shape, ground):
     return [*item[:4], round(item[4] - need * 100 - 0.05, 1), *item[5:]]
 
 
-def seat_all(items, shapes, ground, where):
+def seat_all(items, shapes, ground, where, rule=seat):
     """(items with every rock `where` seated or dropped, counts by group and mesh). `where(x, y)`
-    takes arrays (m) and says which of them to seat.
+    takes arrays (m) and says which of them to seat; `rule` is seat or seat_hung.
     Everything else, and the order, stays as it was. A rock in GROUPS without a shape is an
     error: it would go unchecked."""
     kept, counts = [], {}
@@ -181,7 +194,7 @@ def seat_all(items, shapes, ground, where):
         )
         row["placed"] += 1
         row["hung"] += gap(item, shapes[name], ground) > SLACK
-        got = seat(item, shapes[name], ground)
+        got = rule(item, shapes[name], ground)
         if got is None:
             row["dropped"] += 1
             continue

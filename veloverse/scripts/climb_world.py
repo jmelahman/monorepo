@@ -577,6 +577,15 @@ def road_instance(parent):
     return lib.instance(ROAD_INSTANCE, parent, GROUND, scalars=scalars, vectors=vectors)
 
 
+def whole_fallback(nanite):
+    """Sets a road's Nanite settings to keep every triangle in its fallback. Traces hit the
+    fallback, not what is drawn, and the bike stands where they hit: cut down to 2 % by default,
+    it put the tyres up to 22 cm off the road (scripts/road_touch.py checks it)."""
+    nanite.set_editor_property("generate_fallback", unreal.NaniteGenerateFallback.ENABLED)
+    nanite.set_editor_property("fallback_target", unreal.NaniteFallbackTarget.PERCENT_TRIANGLES)
+    nanite.set_editor_property("fallback_percent_triangles", 1.0)
+
+
 def roads(material, path=None, trail=None):
     """The road pieces: road_path_*.gltf in `path` (the remote country's dirt path),
     road_trail_*.gltf in `trail` (the town's bike trail), the rest in the level's road instance
@@ -615,6 +624,7 @@ def roads(material, path=None, trail=None):
             )
             nanite = mesh.get_editor_property("nanite_settings")
             nanite.set_editor_property("enabled", stem not in painted)
+            whole_fallback(nanite)
             # Applied, so the mesh is rebuilt: set as a property alone it kept the old triangles.
             editor = unreal.get_editor_subsystem(unreal.StaticMeshEditorSubsystem)
             editor.set_nanite_settings(mesh, nanite, True)

@@ -1,22 +1,30 @@
 """Read-only dump of L_World for the road-clearance check (ue_run.sh, OC_EDITOR=1): every static
 mesh instance's transform (cm, degrees) and every solid mesh's vertices and triangles. Saves
-nothing to the project. OC_PROBE_OUT: where to write. OC_PROBE_SCRIPTS: veloverse/scripts."""
+nothing to the project. OC_PROBE_OUT: where to write. OC_PROBE_SCRIPTS: veloverse/scripts.
+OC_PROBE_ONLY: a pattern; only meshes whose path matches it are dumped. OC_PROBE_POINTS: a JSON list
+of [x, y] in cm; points.json gets the built landscape's height at each (null where it has none).
+The triangles are those a complex trace hits: Nanite's fallback, not what is drawn.
+OC_LEVEL and OC_SRC default to the hub, not oc_climb's old L_Hero."""
 
 import array
 import importlib.util
 import json
 import os
+import re
 import sys
 import traceback
 
 import unreal
 
 W, OUT = os.environ["OC_PROBE_SCRIPTS"], os.environ["OC_PROBE_OUT"]
+os.environ.setdefault("OC_LEVEL", "/Game/World/L_World")
+os.environ.setdefault("OC_SRC", "/workspace/ue/world_gen/ride_hub")
 sys.path.insert(0, W)
 spec = importlib.util.spec_from_file_location("oc_climb", f"{W}/oc_climb.py")
 ops = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(ops)
 log = unreal.log
+ONLY = re.compile(os.environ.get("OC_PROBE_ONLY", ""))
 # Ground cover the road fold hides, far too many to matter here: counted, not dumped.
 SOFT = (
     "/Climb/Blades/",
@@ -63,6 +71,25 @@ def dump_mesh(mesh, n):
     }
 
 
+def ground(world, x, y):
+    """The built landscape's height (cm) at x, y, or None."""
+    hits = unreal.SystemLibrary.line_trace_multi(
+        world,
+        unreal.Vector(x, y, 200000),
+        unreal.Vector(x, y, -50000),
+        unreal.TraceTypeQuery.ECC_VISIBILITY,
+        True,
+        [],
+        unreal.DrawDebugTrace.NONE,
+        True,
+    )
+    for hit in hits or []:
+        parts = hit.to_tuple()
+        if any(isinstance(p, unreal.LandscapeProxy) for p in parts):
+            return parts[5].z
+    return None
+
+
 def main():
     os.makedirs(OUT, exist_ok=True)
     cw = ops._old_build()
@@ -72,6 +99,12 @@ def main():
     if len([a for a in actors if isinstance(a, unreal.LandscapeProxy)]) < 2:
         raise RuntimeError("the landscape isn't loaded")
     log(f"PROBE {len(actors)} actors")
+    if os.environ.get("OC_PROBE_POINTS"):
+        world = unreal.get_editor_subsystem(unreal.UnrealEditorSubsystem).get_editor_world()
+        with open(os.environ["OC_PROBE_POINTS"]) as f:
+            points = json.load(f)
+        with open(f"{OUT}/points.json", "w") as f:
+            json.dump([ground(world, x, y) for x, y in points], f)
     comps, meshes, n = [], {}, 0
     for k, actor in enumerate(actors):
         if isinstance(actor, unreal.LandscapeProxy):
@@ -93,7 +126,7 @@ def main():
                 "hidden": bool(actor.is_hidden_ed() or actor.get_editor_property("hidden")),
             }
             comps.append(entry)
-            if any(s in path for s in SOFT) or not count:
+            if any(s in path for s in SOFT) or not count or not ONLY.search(path):
                 continue
             data = array.array("d")
             if instanced:

@@ -53,6 +53,11 @@ A script that calls `oc_climb.Ground().build()` itself must first import the roa
 
 [scripts/road_clear.py](../scripts/road_clear.py): `make_features.py` ends by moving or dropping anything placed in a lane, and `scripts/test_road_clear.py` checks the built world where numpy, scipy and `ride_hub` exist (~2 min); `road_clear.py check SRC` lists offenders. Things meant to be there are in `ALLOWED` and `SOFT`, each with a reason. A new library mesh shows as "unknown shape": dump the level (`road_probe.py`, an Unreal job) and run `road_clear.py shapes PROBE_DIR SRC`.
 
+### Wheels on the road, rocks on the ground
+
+- **Roads:** the bike stands where a trace hits the road, and a trace hits a Nanite mesh's *fallback*, not what is drawn. By default Unreal cuts that to about 250 triangles (road pieces have up to 10,000), which put the tyres up to 22 cm off on the tour. `climb_world.whole_fallback` keeps every triangle; the drawn road doesn't change. Check a built level: `OC_PROBE_ONLY=/Road/ OC_PROBE_OUT=DIR OC_PROBE_SCRIPTS=.../scripts OC_EDITOR=1 bash scripts/ue_run.sh .../scripts/road_probe.py LOG` (Unreal job, ~4 min), then `python3 scripts/road_touch.py SRC DIR [ROUTE]` in `nix develop` (~20 s a ride; exit 1 past 2 cm).
+- **Rocks:** `make_features.py` ends by bedding every rock ([scripts/rock_seat.py](../scripts/rock_seat.py)): all of them on the Moor, only those that hang elsewhere; what has no seat is dropped. `make_features.py --reseat` does only that to an existing `features.json`. `granite_cliff_rivav`, `huge_icelandic_volcanic_cliff` and `snow_embankment` are sheets with an open back: use them only where the ground buries it. A new rock mesh needs a shape in `rock_shapes.json`. The sea cliffs' `Rock_A`/`Rock_C` stand on one another and aren't checked.
+
 ### Small test levels
 
 Three small levels cropped from the hub, each streaming one biome or feature around a single fixed camera with the hub's production materials, lighting and world coordinates:

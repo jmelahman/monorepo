@@ -119,37 +119,75 @@ def test_rocks_in_the_way_of_the_outcrop_go():
     assert kept == [tree, far]
 
 
+def test_seat_hung_moves_only_what_hangs():
+    stands = rock(z=0.0)
+    assert rs.seat_hung(stands, BLOCK, FLAT) is stands
+    got = rs.seat_hung(rock(z=0.5), BLOCK, FLAT)
+    assert rs.gap(got, BLOCK, FLAT) <= -rs.BED + 1e-6
+    assert rs.seat_hung(rock(z=5.0), BLOCK, FLAT) is None
+    mat = rs.shape_of(block(3.0, 1.5, 0.2))  # BED alone would hide three quarters of it
+    got = rs.seat_hung(rock(z=0.055), mat, FLAT)
+    assert rs.gap(got, mat, FLAT) == pytest.approx(-0.06, abs=2e-3)
+
+
+def test_an_open_back_must_be_in_the_ground_too():
+    """A sheet whose back edge is 1.8 m up can't be hidden on flat ground, only under a bank."""
+    sheet = {**BLOCK, "open": [[-2.0, 0.0, 1.8], [-2.0, 1.0, 1.8]]}
+    item = rock(z=0.0)
+    assert rs.seat_hung(item, sheet, FLAT) is None
+    bank = lambda x, y: np.where(np.asarray(x) < -1.5, 3.0, 0.0)  # noqa: E731
+    assert rs.seat_hung(item, sheet, bank) is item
+
+
 def test_a_rock_without_a_shape_is_an_error():
     with pytest.raises(KeyError, match="SM_New"):
         rs.seat_all([rock(key="/Game/SM_New")], {}, FLAT, lambda x, y: x == x)
 
 
-def test_no_rock_on_the_moor_hangs_in_the_built_world(monkeypatch):
-    """Every rock and cliff piece in the world data's features.json, where that is on this machine.
-    One that this rule didn't seat was placed after make_features.seat_moor, or by hand."""
+@pytest.fixture(scope="module")
+def world():
+    """(items, meshes, on the heath?, ground) of the world data's features.json, where that is on
+    this machine."""
     for name in ("shapely", "scipy", "PIL"):
         pytest.importorskip(name)
-    data = Path(os.environ.get("OC_SRC") or Path.home() / ".cache/opencycle/world_gen/ride_hub")
+    base = Path.home() / ".cache"
+    data = Path(os.environ.get("OC_SRC") or base / "opencycle/world_gen/ride_hub")
+    if not os.environ.get("OC_SRC") and not data.exists():
+        data = base / "veloverse/world_gen/ride_hub"
     plan = Path(os.environ.get("OC_PLAN") or data.parent / "hub")
     if not (data / "features.json").exists() or not plan.exists():
         pytest.skip("no world data here")
     make_features = importlib.import_module("make_features")
-    monkeypatch.setattr(make_features, "SRC", str(data))
-    monkeypatch.setattr(make_features, "PLAN", str(plan))
-    ground, biomes = make_features.Ground(), make_features.Biomes()
-    items = json.loads((data / "features.json").read_text())["items"]
-    rocks = [item for item in items if item[0] in rs.GROUPS]
-    at = np.array([item[2:4] for item in rocks], float) / 100
-    heath = biomes.best(at[:, 0], at[:, 1]) == "heath"
-    shapes = rs.load_shapes()
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(make_features, "SRC", str(data))
+        patch.setattr(make_features, "PLAN", str(plan))
+        ground, biomes = make_features.Ground(), make_features.Biomes()
+        spec = json.loads((data / "features.json").read_text())
+        rocks = [item for item in spec["items"] if item[0] in rs.GROUPS]
+        at = np.array([item[2:4] for item in rocks], float) / 100
+        heath = biomes.best(at[:, 0], at[:, 1]) == "heath"
 
     def land(x, y):
         return np.maximum(rs.surface(ground.h, ground.spacing, x, y), 0.0)
 
-    hang = [
-        item
-        for item, moor in zip(rocks, heath, strict=True)
-        if moor and rs.gap(item, shapes[item[1].rsplit("/", 1)[-1]], land) > rs.SLACK
-    ]
-    assert heath.sum() > 30000
+    return rocks, spec["meshes"], heath, land
+
+
+def test_no_rock_hangs_in_the_built_world(world):
+    """One that these rules didn't seat was placed after make_features.seat_rest, or by hand. Off
+    the Moor the sea cliffs' Rock_A and Rock_C are left out: they stand on one another."""
+    rocks, meshes, heath, land = world
+    shapes = rs.load_shapes()
+    hang = []
+    for item, moor in zip(rocks, heath, strict=True):
+        name = item[1].rsplit("/", 1)[-1]
+        if not moor and item[0] == "Cliffs" and name in ("SM_Rock_A", "SM_Rock_C"):
+            continue
+        shape = shapes[name]
+        if item[0] != "Stacks" and not moor:
+            shape = {"rim": shape["rim"] + shape.get("open", [])}
+        if rs.gap(item, shape, land) > rs.SLACK:
+            hang.append(item)
+    assert heath.sum() > 30000 and (~heath).sum() > 20000
     assert not hang, f"{len(hang)} rocks hang, the first {hang[0]}"
+    assert not [k for k in {item[1] for item in rocks} if meshes[k].endswith("/SM_snow_embankment")]
