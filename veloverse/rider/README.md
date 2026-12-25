@@ -119,7 +119,7 @@ the saddle check measures penetration, not a guarantee of continuous 3 mm compre
 |---|---|---|---|
 | `jacket` | man, 1.78 m | olive jacket, blue jeans, brown shoes | 28,702 |
 | `jumper` | man, 1.84 m | cream fisherman's jumper, charcoal wool trousers, dark boots | 28,294 |
-| `skirt` | woman, 1.62 m | mustard jumper, long plum skirt, ankle boots | 38,968 |
+| `skirt` | woman, 1.62 m | mustard jumper, long plum skirt, dark tights, ankle boots | 38,968 |
 | `coat` | woman, 1.66 m | camel double-breasted coat, navy trousers, black shoes | 33,680 |
 
 Each has two materials: an opaque 2K atlas for body and clothes and a masked 1K one for hair, brows

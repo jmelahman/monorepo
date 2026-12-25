@@ -95,7 +95,7 @@ FIGURES = {
             "lower": [Dye((0.045, 0.05, 0.062))],
         },
     ),
-    # A mustard jumper over a long plum skirt, and ankle boots.
+    # A mustard jumper over a long plum skirt, dark tights and ankle boots.
     "skirt": Figure(
         {"gender": 0.0, "age": 0.5, "muscle": 0.45, "weight": 0.5, "height": 0.57},
         "asian",
@@ -292,21 +292,29 @@ def settle(ob):
             ob.modifiers.remove(m)
 
 
-def ease_skirt(ob, rig, members=None, spread_over=1.1, swing=0.86):
+def ease_skirt(ob, rig, members=None, spread_over=1.1, swing=0.86, trail=0.0):
     """Below the hips a skirt or a coat hangs between the legs rather than splitting down the
-    middle: it shares both thighs' weights across its width, and takes none from the calves.
-    What swing leaves stays with the pelvis, so the hem lags the knee."""
+    middle: it shares both thighs' weights across its width. What swing leaves stays with the
+    pelvis, so the hem lags the knee. The calves get none, but for trail: how much of the back
+    below the knee goes with them, so a long skirt is pushed out by the foot that is lifting."""
     names = [b.name for b in rig.data.bones if b.use_deform]
     groups = {n: ob.vertex_groups.get(n) or ob.vertex_groups.new(name=n) for n in names}
     hip = (rig.data.bones["thigh_l"].head_local.z + rig.data.bones["thigh_r"].head_local.z) / 2
     reach = abs(rig.data.bones["thigh_l"].head_local.x)
+    knee = rig.data.bones["calf_l"].head_local
     for v in ob.data.vertices:
         fall = min(1.0, max(0.0, (hip + 0.02 - v.co.z) / 0.30))
         if fall <= 0 or (members is not None and v.index not in members):
             continue
         old = {ob.vertex_groups[g.group].name: g.weight for g in v.groups}
         left = 0.5 + 0.5 * math.tanh(v.co.x / (reach * spread_over))
-        new = {"thigh_l": left * swing, "thigh_r": (1 - left) * swing, "pelvis": 1 - swing}
+        # It faces -Y here.
+        behind = min(1.0, max(0.0, (v.co.y - knee.y) / 0.08 + 0.5))
+        calf = trail * behind * min(1.0, max(0.0, (knee.z + 0.05 - v.co.z) / 0.20))
+        new = {"pelvis": 1 - swing}
+        for side, share in (("l", left), ("r", 1 - left)):
+            new[f"thigh_{side}"] = share * swing * (1 - calf)
+            new[f"calf_{side}"] = share * swing * calf
         for n in names:
             w = old.get(n, 0.0) * (1 - fall) + new.get(n, 0.0) * fall
             if w > 1e-4:
@@ -407,6 +415,24 @@ def drop_covered(body, clothes):
     bm.free()
 
 
+def put_on_tights(body, boots, rig):
+    """Colour the legs as the top of the boots: a step swings them clear of the hem."""
+    top = max(boots.data.loops, key=lambda k: boots.data.vertices[k.vertex_index].co.z)
+    cloth = boots.data.uv_layers.active.data[top.index].uv.copy()
+    hip = rig.data.bones["thigh_l"].head_local.z
+    hands = {
+        g.index
+        for g in body.vertex_groups
+        if re.match("hand|thumb|index|middle|ring|pinky", g.name)
+    }
+    uv = body.data.uv_layers.active.data
+    for p in body.data.polygons:
+        corners = [body.data.vertices[i] for i in p.vertices]
+        if all(v.co.z < hip and not any(g.group in hands for g in v.groups) for v in corners):
+            for i in p.loop_indices:
+                uv[i].uv = cloth
+
+
 def relax_hands(rig, meshes):
     """Curl the fingers a little, and make that the rest pose: MPFB's are spread flat."""
     bpy.context.view_layer.update()
@@ -501,7 +527,7 @@ def build(name, fig, packs, out):
     if fig.lower:
         loosen(meshes["outfit"], meshes["lower"], rig)
         if "skirt" in fig.lower:
-            ease_skirt(meshes["lower"], rig)
+            ease_skirt(meshes["lower"], rig, trail=0.5)
     if name == "coat":
         lengthen(meshes["outfit"], rig)
     drop_covered(body, [meshes[t] for t in ("outfit", "lower", "shoes") if t in meshes])
@@ -511,6 +537,8 @@ def build(name, fig, packs, out):
         ob.data.materials.append(flat["Hair" if tile in MASKED else "Body"])
         ob.data.polygons.foreach_set("material_index", [0] * len(ob.data.polygons))
         limit_weights(ob, rig)
+    if fig.lower and "skirt" in fig.lower:
+        put_on_tights(body, meshes["shoes"], rig)
     relax_hands(rig, meshes.values())
     counts = {t: sum(len(p.vertices) - 2 for p in o.data.polygons) for t, o in meshes.items()}
 
