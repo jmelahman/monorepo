@@ -11,7 +11,8 @@ public class Veloverse : ModuleRules
 		AddEngineThirdPartyPrivateStaticDependencies(Target, "OpenSSL");
 		if (Target.Platform == UnrealTargetPlatform.Win64)
 		{
-			PublicSystemLibraries.Add("ws2_32.lib"); // StravaLocal.h's listener
+			PublicSystemLibraries.Add("ws2_32.lib"); // StravaLocal.h's listener and PhoneLink.cpp's bridge
+			PublicSystemLibraries.Add("iphlpapi.lib"); // PhoneLink.cpp's own address
 			PublicSystemLibraries.Add("runtimeobject.lib"); // WinBleLink.cpp's WinRT
 			bEnableExceptions = true; // which is how C++/WinRT reports a failure
 		}

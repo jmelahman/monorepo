@@ -6,6 +6,7 @@
 #include "HAL/PlatformTime.h"
 #include "HAL/Runnable.h"
 #include "HAL/RunnableThread.h"
+#include "Misc/FileHelper.h"
 #include "Misc/Paths.h"
 #include "Misc/ScopeLock.h"
 #include "Serialization/JsonReader.h"
@@ -17,6 +18,9 @@
 #include <string>
 #include <vector>
 
+// The bridge runs on Linux and Windows; elsewhere the link is there and never hears from a phone.
+#define WITH_PHONE_BRIDGE (PLATFORM_LINUX || PLATFORM_WINDOWS)
+
 #if PLATFORM_LINUX
 #include <arpa/inet.h>
 #include <ifaddrs.h>
@@ -25,7 +29,17 @@
 #include <poll.h>
 #include <sys/socket.h>
 #include <unistd.h>
+#elif PLATFORM_WINDOWS
+#include "RideRecord.h"
 
+#include "Windows/AllowWindowsPlatformTypes.h"
+#include <winsock2.h>
+#include <ws2tcpip.h>
+#include <iphlpapi.h>
+#include "Windows/HideWindowsPlatformTypes.h"
+#endif
+
+#if WITH_PHONE_BRIDGE
 THIRD_PARTY_INCLUDES_START
 #define UI UI_ST
 #include <openssl/evp.h>
@@ -740,6 +754,46 @@ std::string ToHex(const Veloverse::Ble::Bytes& Data)
 	return Out;
 }
 
+#if WITH_PHONE_BRIDGE
+// The few places where Winsock and POSIX sockets differ.
+#if PLATFORM_WINDOWS
+using FSocketHandle = SOCKET;
+constexpr FSocketHandle NoSocket = INVALID_SOCKET;
+constexpr int SendFlags = 0;
+constexpr int ShutBoth = SD_BOTH;
+bool Valid(FSocketHandle S) { return S != INVALID_SOCKET; }
+void CloseSocket(FSocketHandle S) { closesocket(S); }
+int WaitReadable(pollfd* Fds, int Count, int Milliseconds) { return WSAPoll(Fds, static_cast<ULONG>(Count), Milliseconds); }
+#else
+using FSocketHandle = int;
+constexpr FSocketHandle NoSocket = -1;
+constexpr int SendFlags = MSG_NOSIGNAL;
+constexpr int ShutBoth = SHUT_RDWR;
+bool Valid(FSocketHandle S) { return S >= 0; }
+void CloseSocket(FSocketHandle S) { close(S); }
+int WaitReadable(pollfd* Fds, int Count, int Milliseconds) { return poll(Fds, static_cast<nfds_t>(Count), Milliseconds); }
+#endif
+
+// A slow or silent phone gives up its turn after this long.
+void SetPatience(FSocketHandle S, int Seconds)
+{
+#if PLATFORM_WINDOWS
+	const DWORD Wait = static_cast<DWORD>(Seconds) * 1000;
+#else
+	const timeval Wait{Seconds, 0};
+#endif
+	setsockopt(S, SOL_SOCKET, SO_RCVTIMEO, reinterpret_cast<const char*>(&Wait), sizeof(Wait));
+	setsockopt(S, SOL_SOCKET, SO_SNDTIMEO, reinterpret_cast<const char*>(&Wait), sizeof(Wait));
+}
+
+// How likely a phone can reach an address: a private LAN one is best, a container's or VM's worst.
+int RankAddress(uint32 Ip, bool bVirtual)
+{
+	const bool bPrivate = (Ip >> 24) == 10 || (Ip >> 16) == 0xC0A8 || (Ip >> 20) == 0xAC1;
+	const bool bLinkLocal = (Ip >> 16) == 0xA9FE;
+	return bVirtual || bLinkLocal ? 0 : (bPrivate ? 2 : 1);
+}
+
 #if PLATFORM_LINUX
 // The interfaces' own IPv4 addresses, best first: a private LAN range on a physical-looking
 // interface, then any other non-loopback one. Container and VM bridges (docker0, br-*, virbr*,
@@ -764,9 +818,7 @@ static FString BestInterfaceIp()
 		const std::string Name = It->ifa_name ? It->ifa_name : "";
 		const bool bVirtual = Name.rfind("docker", 0) == 0 || Name.rfind("br-", 0) == 0 ||
 		                      Name.rfind("virbr", 0) == 0 || Name.rfind("veth", 0) == 0;
-		const bool bPrivate = (Ip >> 24) == 10 || (Ip >> 16) == 0xC0A8 || (Ip >> 20) == 0xAC1;
-		const bool bLinkLocal = (Ip >> 16) == 0xA9FE;
-		const int Rank = bVirtual || bLinkLocal ? 0 : (bPrivate ? 2 : 1);
+		const int Rank = RankAddress(Ip, bVirtual);
 		if (Rank > BestRank)
 		{
 			char Buf[INET_ADDRSTRLEN] = {};
@@ -781,16 +833,75 @@ static FString BestInterfaceIp()
 	freeifaddrs(List);
 	return Best;
 }
+#else
+// The adapters' own IPv4 addresses, best first. Hyper-V's, WSL's and other virtual adapters come
+// last: a phone can't reach them.
+static FString BestInterfaceIp()
+{
+	std::vector<uint8> Room(16 * 1024);
+	auto List = [&Room] { return reinterpret_cast<IP_ADAPTER_ADDRESSES*>(Room.data()); };
+	const ULONG Flags = GAA_FLAG_SKIP_ANYCAST | GAA_FLAG_SKIP_MULTICAST | GAA_FLAG_SKIP_DNS_SERVER;
+	ULONG Size = static_cast<ULONG>(Room.size());
+	ULONG Result = GetAdaptersAddresses(AF_INET, Flags, nullptr, List(), &Size);
+	for (int Tries = 0; Result == ERROR_BUFFER_OVERFLOW && Tries < 3; ++Tries)
+	{
+		Room.resize(Size);
+		Result = GetAdaptersAddresses(AF_INET, Flags, nullptr, List(), &Size);
+	}
+	if (Result != NO_ERROR)
+	{
+		return FString();
+	}
+	FString Best;
+	int BestRank = -1;
+	for (const IP_ADAPTER_ADDRESSES* It = List(); It; It = It->Next)
+	{
+		if (It->OperStatus != IfOperStatusUp || It->IfType == IF_TYPE_SOFTWARE_LOOPBACK)
+		{
+			continue;
+		}
+		const FString Names = FString(It->FriendlyName) + TEXT(" ") + FString(It->Description);
+		const bool bVirtual = Names.Contains(TEXT("virtual")) || Names.Contains(TEXT("vEthernet")) ||
+		                      Names.Contains(TEXT("VMware")) || Names.Contains(TEXT("Hyper-V"));
+		for (const IP_ADAPTER_UNICAST_ADDRESS* Each = It->FirstUnicastAddress; Each; Each = Each->Next)
+		{
+			if (!Each->Address.lpSockaddr || Each->Address.lpSockaddr->sa_family != AF_INET)
+			{
+				continue;
+			}
+			const in_addr& Address = reinterpret_cast<const sockaddr_in*>(Each->Address.lpSockaddr)->sin_addr;
+			const int Rank = RankAddress(ntohl(Address.s_addr), bVirtual);
+			char Buf[INET_ADDRSTRLEN] = {};
+			if (Rank > BestRank && inet_ntop(AF_INET, &Address, Buf, sizeof(Buf)))
+			{
+				Best = UTF8_TO_TCHAR(Buf);
+				BestRank = Rank;
+			}
+		}
+	}
+	return Best;
+}
 #endif
+#endif // WITH_PHONE_BRIDGE
 
 // The address a phone on the same network can reach. The route to a public address names the
 // LAN interface; with no default route (offline, or a VPN or firewall in the way) the
 // interfaces themselves are listed. "localhost" only when there is no network at all.
 FString DetectLanIp()
 {
-#if PLATFORM_LINUX
-	const int Fd = socket(AF_INET, SOCK_DGRAM, 0);
-	if (Fd >= 0)
+#if PLATFORM_WINDOWS
+	// Winsock starts once, before the bridge's first socket, and stays for the life of the game.
+	static WSADATA Winsock;
+	static const int Started = WSAStartup(MAKEWORD(2, 2), &Winsock);
+	if (Started != 0)
+	{
+		UE_LOG(LogTemp, Warning, TEXT("PHONE BRIDGE: Winsock didn't start (%d)"), Started);
+		return TEXT("localhost");
+	}
+#endif
+#if WITH_PHONE_BRIDGE
+	const FSocketHandle Fd = socket(AF_INET, SOCK_DGRAM, 0);
+	if (Valid(Fd))
 	{
 		sockaddr_in Dst{};
 		Dst.sin_family = AF_INET;
@@ -807,12 +918,12 @@ FString DetectLanIp()
 				char Buf[INET_ADDRSTRLEN] = {};
 				if (inet_ntop(AF_INET, &Local.sin_addr, Buf, sizeof(Buf)))
 				{
-					close(Fd);
+					CloseSocket(Fd);
 					return UTF8_TO_TCHAR(Buf);
 				}
 			}
 		}
-		close(Fd);
+		CloseSocket(Fd);
 	}
 	const FString FromInterfaces = BestInterfaceIp();
 	if (!FromInterfaces.IsEmpty())
@@ -823,24 +934,30 @@ FString DetectLanIp()
 	return TEXT("localhost");
 }
 
-#if PLATFORM_LINUX
-static bool EnsureBridgeCert(const FString& LanIp, std::string& OutCertPath, std::string& OutKeyPath)
+#if WITH_PHONE_BRIDGE
+// The bridge's own certificate and key, as PEM text: the ones saved for this address, or new ones.
+// Files are read and written here and not by OpenSSL, which on Windows can't share the game's FILE*
+// or be sure of a path that isn't ASCII.
+static bool EnsureBridgeCert(const FString& LanIp, TArray<uint8>& OutCert, TArray<uint8>& OutKey)
 {
+#if PLATFORM_WINDOWS
+	const FString Dir = FRideProfile::Folder();
+#else
 	FString Home = FPlatformMisc::GetEnvironmentVariable(TEXT("HOME"));
 	if (Home.IsEmpty())
 	{
 		Home = TEXT("/tmp");
 	}
 	const FString Dir = FPaths::Combine(Home, TEXT(".config/Veloverse"));
+#endif
 	IFileManager::Get().MakeDirectory(*Dir, true);
 	const FString CertF = FPaths::Combine(Dir, TEXT("bridge_cert.pem"));
 	const FString KeyF = FPaths::Combine(Dir, TEXT("bridge_key.pem"));
 	const FString IpF = FPaths::Combine(Dir, TEXT("bridge_ip.txt"));
-	OutCertPath = TCHAR_TO_UTF8(*CertF);
-	OutKeyPath = TCHAR_TO_UTF8(*KeyF);
 	FString SavedIp;
 	if (IFileManager::Get().FileExists(*CertF) && IFileManager::Get().FileExists(*KeyF) &&
-	    FFileHelper::LoadFileToString(SavedIp, *IpF) && SavedIp.TrimStartAndEnd() == LanIp)
+	    FFileHelper::LoadFileToString(SavedIp, *IpF) && SavedIp.TrimStartAndEnd() == LanIp &&
+	    FFileHelper::LoadFileToArray(OutCert, *CertF) && FFileHelper::LoadFileToArray(OutKey, *KeyF))
 	{
 		return true;
 	}
@@ -888,32 +1005,58 @@ static bool EnsureBridgeCert(const FString& LanIp, std::string& OutCertPath, std
 
 	const bool bSigned = X509_sign(Cert, Pkey, EVP_sha256()) > 0;
 	bool bWrote = false;
-	if (bSigned)
+	BIO* CertText = BIO_new(BIO_s_mem());
+	BIO* KeyText = BIO_new(BIO_s_mem());
+	if (bSigned && CertText && KeyText && PEM_write_bio_X509(CertText, Cert) == 1 &&
+	    PEM_write_bio_PrivateKey(KeyText, Pkey, nullptr, nullptr, 0, nullptr, nullptr) == 1)
 	{
-		FILE* Fc = std::fopen(OutCertPath.c_str(), "wb");
-		FILE* Fk = std::fopen(OutKeyPath.c_str(), "wb");
-		if (Fc && Fk)
+		auto Take = [](BIO* From, TArray<uint8>& To)
 		{
-			bWrote = PEM_write_X509(Fc, Cert) == 1 &&
-			         PEM_write_PrivateKey(Fk, Pkey, nullptr, nullptr, 0, nullptr, nullptr) == 1;
-		}
-		if (Fc) std::fclose(Fc);
-		if (Fk) std::fclose(Fk);
+			char* Data = nullptr;
+			const long Size = BIO_get_mem_data(From, &Data);
+			To = TArray<uint8>(reinterpret_cast<const uint8*>(Data), static_cast<int32>(Size));
+		};
+		Take(CertText, OutCert);
+		Take(KeyText, OutKey);
+		bWrote = FFileHelper::SaveArrayToFile(OutCert, *CertF) && FFileHelper::SaveArrayToFile(OutKey, *KeyF);
 	}
+	BIO_free(CertText);
+	BIO_free(KeyText);
 	X509_free(Cert);
 	EVP_PKEY_free(Pkey);
 	return bWrote;
 }
 
-static int BindListenSocket(int32 StartPort, int32& OutPort, int32 MaxTries = 11)
+// Gives the TLS context the certificate and key.
+static bool UseBridgeCert(SSL_CTX* Ctx, const TArray<uint8>& CertText, const TArray<uint8>& KeyText)
+{
+	BIO* CertIn = BIO_new_mem_buf(CertText.GetData(), CertText.Num());
+	BIO* KeyIn = BIO_new_mem_buf(KeyText.GetData(), KeyText.Num());
+	X509* Cert = CertIn ? PEM_read_bio_X509(CertIn, nullptr, nullptr, nullptr) : nullptr;
+	EVP_PKEY* Key = KeyIn ? PEM_read_bio_PrivateKey(KeyIn, nullptr, nullptr, nullptr) : nullptr;
+	const bool bUsed =
+	    Cert && Key && SSL_CTX_use_certificate(Ctx, Cert) == 1 && SSL_CTX_use_PrivateKey(Ctx, Key) == 1;
+	X509_free(Cert);
+	EVP_PKEY_free(Key);
+	BIO_free(CertIn);
+	BIO_free(KeyIn);
+	return bUsed;
+}
+
+static FSocketHandle BindListenSocket(int32 StartPort, int32& OutPort, int32 MaxTries = 11)
 {
 	for (int32 Offset = 0; Offset < MaxTries; ++Offset)
 	{
 		const int32 Candidate = StartPort + Offset;
-		const int Fd = socket(AF_INET, SOCK_STREAM, 0);
-		if (Fd < 0) return -1;
+		const FSocketHandle Fd = socket(AF_INET, SOCK_STREAM, 0);
+		if (!Valid(Fd)) return NoSocket;
 		int One = 1;
+#if PLATFORM_WINDOWS
+		// There SO_REUSEADDR lets two programs share a port, so ask for it alone instead.
+		setsockopt(Fd, SOL_SOCKET, SO_EXCLUSIVEADDRUSE, reinterpret_cast<const char*>(&One), sizeof(One));
+#else
 		setsockopt(Fd, SOL_SOCKET, SO_REUSEADDR, &One, sizeof(One));
+#endif
 		sockaddr_in Addr{};
 		Addr.sin_family = AF_INET;
 		Addr.sin_addr.s_addr = INADDR_ANY;
@@ -923,9 +1066,9 @@ static int BindListenSocket(int32 StartPort, int32& OutPort, int32 MaxTries = 11
 			OutPort = Candidate;
 			return Fd;
 		}
-		close(Fd);
+		CloseSocket(Fd);
 	}
-	return -1;
+	return NoSocket;
 }
 #endif
 
@@ -977,9 +1120,9 @@ struct FPhoneLink::FImpl : public FRunnable
 	std::vector<FEvent> Incoming;
 	std::vector<Veloverse::Ble::Bytes> Outgoing;
 	FRunnableThread* Thread = nullptr;
-	int ListenFd = -1;
-	int TlsListenFd = -1;
-#if PLATFORM_LINUX
+#if WITH_PHONE_BRIDGE
+	FSocketHandle ListenFd = NoSocket;
+	FSocketHandle TlsListenFd = NoSocket;
 	SSL_CTX* TlsCtx = nullptr;
 #endif
 
@@ -991,18 +1134,18 @@ struct FPhoneLink::FImpl : public FRunnable
 	virtual ~FImpl() override
 	{
 		bStop = true;
-#if PLATFORM_LINUX
-		if (ListenFd >= 0)
+#if WITH_PHONE_BRIDGE
+		if (Valid(ListenFd))
 		{
-			shutdown(ListenFd, SHUT_RDWR);
-			close(ListenFd);
-			ListenFd = -1;
+			shutdown(ListenFd, ShutBoth);
+			CloseSocket(ListenFd);
+			ListenFd = NoSocket;
 		}
-		if (TlsListenFd >= 0)
+		if (Valid(TlsListenFd))
 		{
-			shutdown(TlsListenFd, SHUT_RDWR);
-			close(TlsListenFd);
-			TlsListenFd = -1;
+			shutdown(TlsListenFd, ShutBoth);
+			CloseSocket(TlsListenFd);
+			TlsListenFd = NoSocket;
 		}
 #endif
 		if (Thread)
@@ -1011,7 +1154,7 @@ struct FPhoneLink::FImpl : public FRunnable
 			delete Thread;
 			Thread = nullptr;
 		}
-#if PLATFORM_LINUX
+#if WITH_PHONE_BRIDGE
 		if (TlsCtx)
 		{
 			SSL_CTX_free(TlsCtx);
@@ -1191,9 +1334,9 @@ struct FPhoneLink::FImpl : public FRunnable
 
 	virtual uint32 Run() override
 	{
-#if PLATFORM_LINUX
+#if WITH_PHONE_BRIDGE
 		ListenFd = BindListenSocket(Port, Port);
-		if (ListenFd >= 0)
+		if (Valid(ListenFd))
 		{
 			UE_LOG(LogTemp, Display, TEXT("PHONE BRIDGE: listening on http://%s:%d"), *LanIp, Port);
 		}
@@ -1203,15 +1346,14 @@ struct FPhoneLink::FImpl : public FRunnable
 		}
 
 		// In-process HTTPS (port 8443..8453) so Android Chrome Web Bluetooth works without a Python proxy.
-		std::string CertPath, KeyPath;
-		if (EnsureBridgeCert(LanIp, CertPath, KeyPath))
+		TArray<uint8> CertText, KeyText;
+		if (EnsureBridgeCert(LanIp, CertText, KeyText))
 		{
 			TlsCtx = SSL_CTX_new(TLS_server_method());
-			if (TlsCtx && SSL_CTX_use_certificate_file(TlsCtx, CertPath.c_str(), SSL_FILETYPE_PEM) == 1 &&
-			    SSL_CTX_use_PrivateKey_file(TlsCtx, KeyPath.c_str(), SSL_FILETYPE_PEM) == 1)
+			if (TlsCtx && UseBridgeCert(TlsCtx, CertText, KeyText))
 			{
 				TlsListenFd = BindListenSocket(HttpsPort, HttpsPort);
-				if (TlsListenFd >= 0)
+				if (Valid(TlsListenFd))
 				{
 					bHttpsReady.store(true);
 					UE_LOG(LogTemp, Display, TEXT("PHONE BRIDGE: listening on https://%s:%d (in-process TLS)"), *LanIp,
@@ -1229,16 +1371,14 @@ struct FPhoneLink::FImpl : public FRunnable
 			}
 		}
 
-		if (ListenFd < 0 && TlsListenFd < 0)
+		if (!Valid(ListenFd) && !Valid(TlsListenFd))
 		{
 			return 0;
 		}
 
-		auto ServeClient = [this](int Client, bool bTls)
+		auto ServeClient = [this](FSocketHandle Client, bool bTls)
 		{
-			timeval Tv{2, 0};
-			setsockopt(Client, SOL_SOCKET, SO_RCVTIMEO, &Tv, sizeof(Tv));
-			setsockopt(Client, SOL_SOCKET, SO_SNDTIMEO, &Tv, sizeof(Tv));
+			SetPatience(Client, 2);
 
 			SSL* Ssl = nullptr;
 			if (bTls)
@@ -1246,14 +1386,14 @@ struct FPhoneLink::FImpl : public FRunnable
 				Ssl = SSL_new(TlsCtx);
 				if (!Ssl)
 				{
-					close(Client);
+					CloseSocket(Client);
 					return;
 				}
-				SSL_set_fd(Ssl, Client);
+				SSL_set_fd(Ssl, static_cast<int>(Client));
 				if (SSL_accept(Ssl) <= 0)
 				{
 					SSL_free(Ssl);
-					close(Client);
+					CloseSocket(Client);
 					return;
 				}
 			}
@@ -1264,8 +1404,8 @@ struct FPhoneLink::FImpl : public FRunnable
 			size_t ContentLen = 0;
 			while (Req.size() < 65536)
 			{
-				const ssize_t N =
-				    bTls ? SSL_read(Ssl, Buf, static_cast<int>(sizeof(Buf))) : recv(Client, Buf, sizeof(Buf), 0);
+				const int N = bTls ? SSL_read(Ssl, Buf, static_cast<int>(sizeof(Buf)))
+				                   : static_cast<int>(recv(Client, Buf, sizeof(Buf), 0));
 				if (N <= 0) break;
 				Req.append(Buf, static_cast<size_t>(N));
 				if (HeaderEnd == std::string::npos)
@@ -1294,8 +1434,9 @@ struct FPhoneLink::FImpl : public FRunnable
 				size_t Sent = 0;
 				while (Sent < Resp.size())
 				{
-					const ssize_t W = bTls ? SSL_write(Ssl, Resp.data() + Sent, static_cast<int>(Resp.size() - Sent))
-					                       : send(Client, Resp.data() + Sent, Resp.size() - Sent, MSG_NOSIGNAL);
+					const int Left = static_cast<int>(Resp.size() - Sent);
+					const int W = bTls ? SSL_write(Ssl, Resp.data() + Sent, Left)
+					                   : static_cast<int>(send(Client, Resp.data() + Sent, Left, SendFlags));
 					if (W <= 0) break;
 					Sent += static_cast<size_t>(W);
 				}
@@ -1305,7 +1446,7 @@ struct FPhoneLink::FImpl : public FRunnable
 				SSL_shutdown(Ssl);
 				SSL_free(Ssl);
 			}
-			close(Client);
+			CloseSocket(Client);
 		};
 
 		while (!bStop)
@@ -1313,27 +1454,27 @@ struct FPhoneLink::FImpl : public FRunnable
 			pollfd Pfds[2];
 			int NFds = 0;
 			int HttpIdx = -1, TlsIdx = -1;
-			if (ListenFd >= 0)
+			if (Valid(ListenFd))
 			{
 				HttpIdx = NFds;
 				Pfds[NFds++] = {ListenFd, POLLIN, 0};
 			}
-			if (TlsListenFd >= 0)
+			if (Valid(TlsListenFd))
 			{
 				TlsIdx = NFds;
 				Pfds[NFds++] = {TlsListenFd, POLLIN, 0};
 			}
-			const int Ready = poll(Pfds, static_cast<nfds_t>(NFds), 250);
+			const int Ready = WaitReadable(Pfds, NFds, 250);
 			if (Ready <= 0) continue;
 			if (HttpIdx >= 0 && (Pfds[HttpIdx].revents & POLLIN))
 			{
-				const int Client = accept(ListenFd, nullptr, nullptr);
-				if (Client >= 0) ServeClient(Client, false);
+				const FSocketHandle Client = accept(ListenFd, nullptr, nullptr);
+				if (Valid(Client)) ServeClient(Client, false);
 			}
 			if (TlsIdx >= 0 && (Pfds[TlsIdx].revents & POLLIN))
 			{
-				const int Client = accept(TlsListenFd, nullptr, nullptr);
-				if (Client >= 0) ServeClient(Client, true);
+				const FSocketHandle Client = accept(TlsListenFd, nullptr, nullptr);
+				if (Valid(Client)) ServeClient(Client, true);
 			}
 		}
 #endif

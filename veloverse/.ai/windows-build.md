@@ -139,7 +139,9 @@ the default of a socket per vCPU leaves it a single core), 32 GiB and a 500 GiB 
 1. In Actions, open windows, choose Run workflow, and pick mode `compile`. This checks the engine and
    Visual Studio, and whether the module builds for Win64. Trainers connect through `WinBleLink`
    there (Windows' own Bluetooth, C++/WinRT from the Windows SDK) in place of `BlueZLink`. The phone
-   bridge, `PhoneLink`, is still guarded by `PLATFORM_LINUX`.
+   bridge, `PhoneLink`, uses Winsock there and keeps its certificate in the rider's profile folder
+   (`%LOCALAPPDATA%\Veloverse`). Windows Firewall asks about the game the first time it listens: a
+   phone can't reach it until it's allowed on private networks.
 2. Run it with mode `package` and version `dev`. The first run pulls the full Content and builds a
    cold DDC, so it takes hours. Later runs fetch only what changed.
 3. Install `C:\veloverse\out\dev\Veloverse-Setup-dev.exe` and ride.

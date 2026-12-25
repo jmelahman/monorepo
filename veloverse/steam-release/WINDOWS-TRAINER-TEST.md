@@ -24,7 +24,12 @@ connection. About 15 minutes. Write pass or fail beside each step, with the trai
 7. **No Bluetooth: PENDING.** Turn Bluetooth off in Windows with the game running. Expect
    "Bluetooth is off in Windows" on Trainer and sensors, and no crash. Turn it on again: the trainer
    comes back by itself. On a PC with no adapter the page says "No Bluetooth adapter found".
+8. **Phone page: PENDING.** With the phone on the same Wi-Fi, open the address in the "Phone bridge"
+   row of Trainer and sensors in the phone's browser. If Windows asks about Veloverse and the
+   network, allow it on private networks. The phone warns once about the game's own certificate:
+   go on. Expect the bike computer page, live while you ride. In Chrome on Android, connecting the
+   trainer from the page should bring its watts into the game.
 
 If a step fails: note the step and the time, and keep the game's log
 (`Veloverse\Saved\Logs\Veloverse.log` in the game's folder, or under `%LOCALAPPDATA%\Veloverse`).
-Its `RIDE ble:` lines say what Bluetooth did.
+Its `RIDE ble:` lines say what Bluetooth did, and its `PHONE BRIDGE:` lines what the phone page did.
