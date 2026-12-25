@@ -32,7 +32,7 @@ inline const FRideCredit RideSoundCredits[] = {
 };
 
 inline const FRideCredit RideSunoCredit = {
-	TEXT("\"Canopy Pause\", ride, workout, record and interface cues"), TEXT("generated with Suno"),
+	TEXT("Menu music, ride cues and some interface sounds"), TEXT("AI-generated with Suno"),
 	TEXT("Suno paid plan"), TEXT("cut, faded or looped, re-levelled"), TEXT("suno.com")};
 
 // The DZ pack's licence is as the project's download notes record it (steam-release/STORE-FACTS.md).
