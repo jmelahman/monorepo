@@ -1044,6 +1044,7 @@ def log_material():
     end = g.mul(g.const((0.34, 0.27, 0.19)), g.add(g.mul(rings, 0.08), 0.92))
     end = g.mul(end, g.world_noise(0.05, 0.75, 1.1, 2))
     g.output(g.lerp(bark, end, cap), rough=0.9, metallic=0.0)
+    g.material.set_editor_property("used_with_instanced_static_meshes", True)
     return g.finish()
 
 
@@ -2019,13 +2020,22 @@ def _features():
         return json.load(f)
 
 
+def _feature_graph(name, folder):
+    """A new material for the features, which are drawn as Nanite instances. The editor adds a
+    missing usage flag by itself, so only a build that makes the material anew shows the gap."""
+    g = lib.Graph(name, folder)
+    g.material.set_editor_property("used_with_instanced_static_meshes", True)
+    g.material.set_editor_property("used_with_nanite", True)
+    return g
+
+
 def _feature_shop_glass(folder):
     """The city kits' street and window glass ("warm_glass"): bays 1.5 m wide along the kit's
     UV u (metres along each face) with thin dark mullions, a room behind each bay, about half
     lit warm, and pale blinds part-way down some, per storey of 3.5 m in world height. A plain
     dark glossy pane read as a flat beige mirror of the sunlit street (v166 feat_city_avenue's
     shopfronts, Gemini: "blank flat beige rectangles")."""
-    g = lib.Graph("M_FeatureWarmGlass", folder)
+    g = _feature_graph("M_FeatureWarmGlass", folder)
 
     def unary(cls, a):
         return g.link(a, g.node(cls))
@@ -2077,7 +2087,7 @@ def _feature_guardrail(folder):
     set on the material or Nanite draws it black. A small self-lit share of the albedo keeps the
     shaded road-side face readable instead of crushing to black under the look's low EV.
     """
-    g = lib.Graph("M_FeatureGuardrail", folder)
+    g = _feature_graph("M_FeatureGuardrail", folder)
     d_tex = unreal.load_asset(f"{GUARDRAIL_TEX}_D")
     m_tex = unreal.load_asset(f"{GUARDRAIL_TEX}_M")
     if d_tex is not None and m_tex is not None:
@@ -2102,9 +2112,6 @@ def _feature_guardrail(folder):
         emissive=fill,
         specular=0.45,
     )
-    material = g.material
-    material.set_editor_property("used_with_instanced_static_meshes", True)
-    material.set_editor_property("used_with_nanite", True)
     return g.finish(two_sided=True)
 
 
@@ -2148,12 +2155,9 @@ def feature_material_steps(out):
         out.update(saved)
         yield
         return
-    g = lib.Graph("M_FeaturePaint", folder)
+    g = _feature_graph("M_FeaturePaint", folder)
     colour = g.param("colour", (0.5, 0.5, 0.5))
     g.output(colour, rough=g.param("rough", 0.6), metallic=g.param("metal", 0.0), specular=0.4)
-    paint_material = g.material
-    paint_material.set_editor_property("used_with_instanced_static_meshes", True)
-    paint_material.set_editor_property("used_with_nanite", True)
     master = g.finish(two_sided=True)
     yield
     warm_glass = _feature_shop_glass(folder)
@@ -2190,12 +2194,21 @@ def feature_material_steps(out):
     for slot, (source, metres, tint) in spec.get("textures", {}).items():
         out[slot] = _feature_textured(slot, source, metres, tint, folder)
         yield
+    # Here, before main() takes the old features out of the level: Instances.commit refuses such a
+    # material too, but by then the level is saved without them.
+    bare = sorted(
+        slot
+        for slot, material in out.items()
+        if not material.get_base_material().get_editor_property("used_with_instanced_static_meshes")
+    )
+    if bare:
+        raise RuntimeError(f"feature materials without the instancing usage flag: {bare}")
 
 
 def _feature_textured(slot, source, metres, tint, folder):
     """A Poly Haven set on a feature mesh's own UVs, which make_features.py writes in metres
     (the cottages' plaster, slate and stone): one repeat every `metres`, times `tint`."""
-    g = lib.Graph(f"M_Feature_{slot}", folder)
+    g = _feature_graph(f"M_Feature_{slot}", folder)
     uv = g.mul(g.node(unreal.MaterialExpressionTextureCoordinate), 1.0 / metres)
     t = g.texture_set(source, metres * 100, uv=uv)
     # Weathering over metres, as on the concrete, so a row of houses isn't one print.
@@ -2213,7 +2226,7 @@ CONCRETE_TILE = 260.0  # cm
 
 
 def _feature_concrete(folder):
-    g = lib.Graph("M_FeatureConcrete", folder)
+    g = _feature_graph("M_FeatureConcrete", folder)
     world = g.node(unreal.MaterialExpressionWorldPosition)
     face = g.node(unreal.MaterialExpressionVertexNormalWS)
     # brushed_concrete, not concrete_pavement: the pavement scan is a grid of pavers, which ran
@@ -2250,7 +2263,7 @@ SLAB_TONE = (0.145, 0.142, 0.134)  # linear; the scan's own mean is TRAIL_SCAN_M
 
 
 def _feature_promenade(folder):
-    g = lib.Graph("M_FeaturePromenade", folder)
+    g = _feature_graph("M_FeaturePromenade", folder)
     coord = g.node(unreal.MaterialExpressionTextureCoordinate)
     vertex = g.node(unreal.MaterialExpressionVertexColor)
     shade, nosing, lawn = (g.mask(vertex, c) for c in "rgb")
@@ -2307,7 +2320,7 @@ CITY_ASPHALT_DARKEN = 0.19
 
 
 def _feature_asphalt(folder):
-    g = lib.Graph("M_FeatureAsphalt", folder)
+    g = _feature_graph("M_FeatureAsphalt", folder)
     tile = island.tile_cm("urban", "asphalt_road")
     d, n, m = (island.ms_texture("urban", "asphalt_road", k) for k in ("D", "N", "M"))
     uv = g.world_uv(tile)
