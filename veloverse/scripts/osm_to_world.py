@@ -774,6 +774,8 @@ def load_dem_tiff(
 ) -> DemGrid:
     """Load a single-band GeoTIFF (`.tif`/`.tiff`) using Pillow without GDAL/rasterio."""
     p = Path(path)
+    # A 1 m USGS tile is 10012 px square, over Pillow's default decompression-bomb warning.
+    Image.MAX_IMAGE_PIXELS = max(Image.MAX_IMAGE_PIXELS or 0, 200_000_000)
     with Image.open(p) as img:
         raw = np.asarray(img, dtype=np.float32)
         if raw.ndim != 2:
@@ -855,13 +857,20 @@ def _way_matches_selector(
     way_ids: set[int] | None,
     name_filters: list[str] | None,
     include_paths: bool,
+    highways: set[str] | None = None,
+    extra_way_ids: set[int] | None = None,
 ) -> bool:
     if way_ids is not None:
         return way.way_id in way_ids
+    if extra_way_ids and way.way_id in extra_way_ids:
+        return True
     hw = way.tags.get("highway", "").strip().lower()
     if not hw:
         return False
-    is_road = hw in DRIVE_HIGHWAYS or (include_paths and hw in ("path", "bridleway", "footway"))
+    if highways:
+        is_road = hw in highways
+    else:
+        is_road = hw in DRIVE_HIGHWAYS or (include_paths and hw in ("path", "bridleway", "footway"))
     if not is_road:
         return False
     if name_filters:
@@ -1032,6 +1041,8 @@ def trace_closed_loop(
     include_paths: bool = False,
     direction: str | None = None,
     origin: tuple[float, float] | None = None,
+    highways: set[str] | None = None,
+    extra_way_ids: set[int] | None = None,
 ) -> tuple[list[TracedSegment], tuple[float, float], str]:
     """Select and trace a closed directed loop respecting `oneway:bicycle` ahead of `oneway`.
 
@@ -1043,7 +1054,9 @@ def trace_closed_loop(
     """
     norm_names = [s.strip().lower() for s in name_filters if s.strip()] if name_filters else None
     raw_roads = [
-        w for w in osm.ways if _way_matches_selector(w, way_ids, norm_names, include_paths)
+        w
+        for w in osm.ways
+        if _way_matches_selector(w, way_ids, norm_names, include_paths, highways, extra_way_ids)
     ]
     if not raw_roads:
         raise ValueError("No matching road ways found in OSM data")
@@ -1320,7 +1333,10 @@ def extract_buildings(
     for feat in doc.get("features", []):
         props = feat.get("properties") or {}
         geom = feat.get("geometry") or {}
-        h_ft = props.get("HEIGHTROOF") or props.get("heightroof")
+        h_ft = next(
+            (props[k] for k in ("HEIGHTROOF", "heightroof", "height_roof") if props.get(k)), None
+        )
+        ground_ft = props.get("ground_elevation") or props.get("GROUNDELEV")
         h_m = props.get("height")
         if h_ft is not None:
             height_m = float(h_ft) * FT_TO_M
@@ -1333,13 +1349,14 @@ def extract_buildings(
             cx, cy = float(arr[:, 0].mean()), float(arr[:, 1].mean())
             if abs(cx) > half or abs(cy) > half:
                 continue
-            out.append(
-                {
-                    "bin": props.get("BIN") or props.get("bin"),
-                    "height_m": round(height_m, 2),
-                    "polygon": ring,
-                }
-            )
+            building = {
+                "bin": props.get("BIN") or props.get("bin"),
+                "height_m": round(height_m, 2),
+                "polygon": ring,
+            }
+            if ground_ft not in (None, ""):
+                building["ground_m"] = round(float(ground_ft) * FT_TO_M, 2)
+            out.append(building)
     return out
 
 
@@ -1572,6 +1589,9 @@ def convert(
     waypoints: list[tuple[float, float]] | None = None,
     include_paths: bool = False,
     origin: tuple[float, float] | None = None,
+    highways: set[str] | None = None,
+    extra_way_ids: set[int] | None = None,
+    start: tuple[float, float] | None = None,
     buildings_path: str | Path | None = None,
     water_geojson: str | Path | None = None,
     expected_km: float | None = None,
@@ -1590,8 +1610,16 @@ def convert(
         include_paths=include_paths,
         direction=direction,
         origin=origin,
+        highways=highways,
+        extra_way_ids=extra_way_ids,
     )
     xy, bridge_mask, tunnel_mask = resample_loop_with_flags(segs, osm, origin_ll, step_m=1.0)
+    if start is not None:
+        sx, sy = latlon_to_xy(start[0], start[1], origin_ll[0], origin_ll[1])
+        first = int(np.argmin(np.hypot(xy[:, 0] - sx, xy[:, 1] - sy)))
+        xy, bridge_mask, tunnel_mask = (
+            np.roll(a, -first, axis=0) for a in (xy, bridge_mask, tunnel_mask)
+        )
     # Loop samples MUST fall strictly inside DEM bounds and NOT touch nodata.
     z_raw, _ = dem.sample_world_xy(
         xy[:, 0],
@@ -1708,7 +1736,7 @@ def convert(
         else []
     )
     if buildings:
-        (ride_dir / "buildings.json").write_text(json.dumps(buildings, indent=1), encoding="utf-8")
+        (ride_dir / "buildings.json").write_text(json.dumps(buildings), encoding="utf-8")
 
     if plan_out is not None:
         pdir = Path(plan_out)
@@ -1896,6 +1924,11 @@ def main(argv: list[str] | None = None) -> int:
     )
     parser.add_argument("--include-paths", action="store_true")
     parser.add_argument("--origin", help="lat,lon origin (default: mean of loop nodes)")
+    parser.add_argument(
+        "--highways", help="Comma-separated highway classes to use instead of the road defaults"
+    )
+    parser.add_argument("--extra-way-ids", help="OSM way ids to add to the selected ways")
+    parser.add_argument("--start", help="lat,lon: start the loop at its nearest point")
     parser.add_argument("--buildings", help="Optional NYC Building Footprints GeoJSON")
     parser.add_argument("--water-geojson", help="Optional hydrography GeoJSON")
     parser.add_argument("--expected-km", type=float)
@@ -1944,6 +1977,11 @@ def main(argv: list[str] | None = None) -> int:
         waypoints=_parse_waypoints(args.waypoints),
         include_paths=args.include_paths,
         origin=origin,
+        highways=set(args.highways.split(",")) if args.highways else None,
+        extra_way_ids=(
+            {int(x) for x in args.extra_way_ids.split(",")} if args.extra_way_ids else None
+        ),
+        start=tuple(float(v) for v in args.start.split(",")) if args.start else None,
         buildings_path=args.buildings,
         water_geojson=args.water_geojson,
         expected_km=args.expected_km,
