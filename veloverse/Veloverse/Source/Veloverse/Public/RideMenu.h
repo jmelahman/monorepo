@@ -38,7 +38,7 @@ enum class ERideMenuPage : uint8
 	WorkoutBuilder, // making a workout of your own, saved as a .zwo
 	RouteBuilder,   // making a route of your own through the junctions on the map
 	ShareRoute,     // sharing one of the rider's own routes to Workshop
-	Kit,            // what the rider wears and rides, a tab a part, beside a large preview
+	Kit,            // what the rider wears and rides, one list, a section a part, beside a large preview
 };
 
 enum class ERideSettingsTab : uint8
