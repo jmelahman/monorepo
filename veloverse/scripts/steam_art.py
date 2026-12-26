@@ -66,112 +66,109 @@ class Layout:
     mirror: bool = False
     lockup: Lockup | None = None
     shades: tuple[Shade, ...] = ()
+    haze: float = 0.0  # dehaze: lowers the black-point floor lifted by mist
+    shadows: float = 0.0  # gamma-lifts the darkest shadows without washing out highlights
     gain: float = 1.0  # exposure
     contrast: float = 1.0
+    warm: float = 0.0  # warms sunlit midtones and highlights
     colour: float = 1.0
     seen_at: tuple[int, int] | None = None  # the size Steam shows it, for the contact sheet
+    also_at: tuple[int, int] | None = None  # a second display size for the contact sheet
     kind: str = "art"  # art, logo or icon
 
+
+LUMA = np.array([0.2126, 0.7152, 0.0722], dtype=np.float32)
+
+BRIDGE_GRADE = dict(haze=0.07, shadows=0.12, gain=1.36, contrast=1.2, warm=0.085, colour=1.14)
+VALLEY_GRADE = dict(shadows=0.7, gain=1.18, contrast=1.18, colour=1.12)
 
 LAYOUTS = (
     Layout(
         "header_capsule.png",
         (920, 430),
         "Header capsule",
-        capture="coast-morning.jpg",
-        focus=(0.487, 0.41),
-        at=(0.27, 0.42),
-        span=0.7,
-        lockup=Lockup((0.72, 0.335), 0.47, weight=0.0015),
-        shades=(Shade((0.74, 0.35), (0.42, 0.6), 0.3),),
-        gain=1.25,
-        contrast=1.2,
-        colour=1.12,
+        capture="vael-bridge.jpg",
+        focus=(0.5, 1.0),
+        at=(0.5, 1.0),
+        lockup=Lockup((0.23, 0.3), 0.39, weight=0.002),
+        shades=(Shade((0.23, 0.3), (0.38, 0.48), 0.34),),
         seen_at=(460, 215),
+        also_at=(231, 108),
+        **BRIDGE_GRADE,
     ),
     Layout(
         "small_capsule.png",
         (462, 174),
         "Small capsule",
-        capture="moor-coast.jpg",
-        focus=(0.505, 0.33),
-        at=(0.17, 0.36),
-        span=0.55,
-        lockup=Lockup((0.66, 0.47), 0.62, "none", weight=0.003),
-        shades=(Shade((0.66, 0.5), (0.45, 0.8), 0.35),),
-        gain=1.3,
-        contrast=1.2,
-        colour=1.12,
+        capture="vael-bridge.jpg",
+        focus=(0.0, 1.0),
+        at=(0.0, 1.0),
+        span=0.9,
+        lockup=Lockup((0.245, 0.48), 0.46, "none", weight=0.0035),
+        shades=(Shade((0.245, 0.48), (0.36, 0.68), 0.42),),
         seen_at=(231, 87),
+        **BRIDGE_GRADE,
     ),
     Layout(
         "main_capsule.png",
         (1232, 706),
         "Main capsule",
-        capture="coast-evening.jpg",
-        focus=(0.487, 0.45),
-        at=(0.28, 0.47),
-        span=0.64,
-        lockup=Lockup((0.71, 0.28), 0.46, weight=0.001),
-        shades=(Shade((0.72, 0.28), (0.4, 0.45), 0.2),),
-        gain=1.45,
-        contrast=1.15,
-        colour=1.15,
+        capture="vael-bridge.jpg",
+        focus=(1.0, 1.0),
+        at=(1.0, 1.0),
+        span=0.981,
+        lockup=Lockup((0.23, 0.25), 0.39, weight=0.0015),
+        shades=(Shade((0.23, 0.25), (0.38, 0.42), 0.3),),
         seen_at=(616, 353),
+        **BRIDGE_GRADE,
     ),
     Layout(
         "vertical_capsule.png",
         (748, 896),
         "Vertical capsule",
-        capture="moor-coast.jpg",
-        focus=(0.485, 0.5),
-        span=0.468,
-        lockup=Lockup((0.5, 0.125), 0.68, "beside", weight=0.001),
-        gain=1.3,
-        contrast=1.2,
-        colour=1.12,
+        capture="vael-valley.jpg",
+        focus=(0.495, 0.5),
+        span=0.469,
+        lockup=Lockup((0.5, 0.13), 0.68, "beside", weight=0.001),
+        shades=(Shade((0.5, 0.13), (0.78, 0.24), 0.4),),
         seen_at=(374, 448),
+        **VALLEY_GRADE,
     ),
     Layout(
         "library_capsule.png",
         (600, 900),
         "Library capsule",
-        capture="vael-bridge.jpg",
-        focus=(0.49, 0.5),
-        span=0.374,
-        lockup=Lockup((0.5, 0.2), 0.84),
-        shades=(Shade((0.5, 0.15), (0.8, 0.28), 0.4),),
-        gain=1.4,
-        contrast=1.15,
-        colour=1.1,
+        capture="vael-valley.jpg",
+        focus=(0.497, 0.5),
+        span=0.375,
+        lockup=Lockup((0.5, 0.19), 0.84),
+        shades=(Shade((0.5, 0.16), (0.8, 0.29), 0.42),),
         seen_at=(300, 450),
+        also_at=(150, 225),
+        **VALLEY_GRADE,
     ),
     Layout(
         "library_header.png",
         (920, 430),
         "Library header",
-        capture="frostholm-road.jpg",
-        focus=(0.5, 0.55),
-        at=(0.73, 0.57),
-        span=0.68,
-        lockup=Lockup((0.285, 0.42), 0.45, weight=0.0015),
-        shades=(Shade((0.28, 0.5), (0.42, 0.7), 0.5),),
-        gain=1.1,
-        contrast=1.1,
-        colour=1.1,
+        capture="vael-bridge.jpg",
+        focus=(0.0, 1.0),
+        at=(0.0, 1.0),
+        span=0.9,
+        lockup=Lockup((0.235, 0.32), 0.4, weight=0.002),
+        shades=(Shade((0.235, 0.32), (0.38, 0.5), 0.36),),
         seen_at=(460, 215),
+        also_at=(231, 108),
+        **BRIDGE_GRADE,
     ),
     Layout(
         "library_hero.png",
         (3840, 1240),
         "Library hero",
-        capture="hero-coast.jpg",
-        focus=(0.5, 0.645),
-        at=(0.5, 0.51),
-        shades=(Shade((0.522, 0.8), (0.06, 0.09), 0.3),),  # the headlight's pool on the road
-        gain=1.4,
-        contrast=1.15,
-        colour=1.12,
+        capture="vael-valley.jpg",
+        focus=(0.5, 1.0),
+        at=(0.5, 1.0),
+        **VALLEY_GRADE,
     ),
     Layout("library_logo.png", (1280, 720), "Library logo", kind="logo"),
     Layout("shortcut_icon.png", (256, 256), "Shortcut icon", kind="icon"),
@@ -270,11 +267,22 @@ def frame(layout):
     # Shrinking softens; put the edge back before the grade.
     image = image.filter(ImageFilter.UnsharpMask(radius=0.8, percent=60, threshold=2))
     pixels = np.asarray(image, dtype=np.float32) / 255
+    if layout.haze:
+        pixels = np.clip((pixels - layout.haze) / (1 - layout.haze), 0, 1)
+    if layout.shadows:
+        lum = (pixels @ LUMA)[..., None]
+        exponent = 1 / (1 + layout.shadows * (1 - lum) ** 2)
+        pixels = np.where(pixels > 0, pixels**exponent, 0)
     pixels = 1 - (1 - np.clip(pixels, 0, 1)) ** layout.gain
     # An S-curve about middle grey, so contrast never clips.
     curve = pixels * pixels * (3 - 2 * pixels)
     pixels += (curve - pixels) * (layout.contrast - 1)
-    grey = (pixels @ np.array([0.2126, 0.7152, 0.0722], dtype=np.float32))[..., None]
+    if layout.warm:
+        lum = (pixels @ LUMA)[..., None]
+        weight = 0.4 + 0.6 * lum
+        tint = np.array([1 + layout.warm, 1 + layout.warm * 0.18, 1 - layout.warm], np.float32)
+        pixels = pixels * (1 + weight * (tint - 1))
+    grey = (pixels @ LUMA)[..., None]
     pixels = grey + (pixels - grey) * layout.colour
     ys, xs = np.mgrid[0:height, 0:width].astype(np.float32)
     for shade in layout.shades:
@@ -372,9 +380,10 @@ def contact_sheet():
         if layout.kind == "art" and layout.size[0] > 2000:
             fit = (page - 2 * margin) / image.width
         items.append((name, shrink(image, (round(image.width * fit), round(image.height * fit)))))
-        if layout.seen_at:
-            seen = f"at {layout.seen_at[0]}x{layout.seen_at[1]}"
-            items.append((seen, shrink(image, layout.seen_at)))
+        for extra in (layout.seen_at, layout.also_at):
+            if extra:
+                seen = f"at {extra[0]}x{extra[1]}"
+                items.append((seen, shrink(image, extra)))
     for name, image in items:
         if x + image.width > page - margin:
             x, y, row = margin, y + row + line + margin, 0

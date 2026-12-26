@@ -57,3 +57,22 @@ def test_frame_must_stay_inside_its_capture(tmp_path, monkeypatch):
     outside = steam_art.Layout("a.png", (100, 40), "A", capture="a.png", span=0.9, at=(0.2, 0.5))
     with pytest.raises(ValueError, match="leaves its capture"):
         steam_art.frame(outside)
+
+
+def test_grade_haze_shadows_and_warm(tmp_path, monkeypatch):
+    monkeypatch.setattr(steam_art, "CAPTURES", str(tmp_path))
+    Image.new("RGB", (64, 64), (30, 35, 45)).save(tmp_path / "d.png")
+    plain = np.asarray(steam_art.frame(steam_art.Layout("d.png", (32, 32), "D", capture="d.png")))
+    lifted = np.asarray(
+        steam_art.frame(steam_art.Layout("d.png", (32, 32), "D", capture="d.png", shadows=0.7))
+    )
+    assert lifted.mean() > plain.mean()
+    warmed = np.asarray(
+        steam_art.frame(steam_art.Layout("d.png", (32, 32), "D", capture="d.png", warm=0.1))
+    )
+    assert warmed[..., 0].mean() > plain[..., 0].mean()
+    assert warmed[..., 2].mean() < plain[..., 2].mean()
+    dehazed = np.asarray(
+        steam_art.frame(steam_art.Layout("d.png", (32, 32), "D", capture="d.png", haze=0.07))
+    )
+    assert dehazed.mean() < plain.mean()

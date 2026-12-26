@@ -69,10 +69,12 @@ the sizes Steam displays them.
 Still missing:
 
 - The user's approval of the look.
-- The final v1.1 captures. These use the 23 December rider and bikes.
-- A hero capture without the headlight's bright patch on the road, and with the tyres touching the
-  road: on this coast bend (about 6190 m) the game draws the bike about 15 cm too high. The header
-  and main capsules are cropped above the tyres to hide it.
+- A slightly wider capture of Vael bridge if breathing room is wanted below the rear wheel of the
+  trailing green-jersey rider (it touches the bottom edge of `vael-bridge.jpg` itself; the crops
+  keep the full height down to `y=2160` so nothing more is cut).
+- A wider capture of Vael valley if the entire rider must sit inside the hero's central 860x380
+  safe area (`vael-valley.jpg` has only 207 px below the rear wheel while the rider is 271 px tall,
+  so in a pure crop the helmet enters the box at `y=762` and the rear wheel sits at `y=1033`).
 
 ### Rebuild
 
@@ -82,20 +84,18 @@ From `veloverse/`, inside `nix develop`:
     python3 scripts/steam_art.py --check  # only checks
 
 To use new captures, save them in `captures/` under the same names and rebuild. `LAYOUTS` in
-[steam_art.py](../scripts/steam_art.py) holds each file's own framing, title position and grade;
-adjust `focus` if the rider sits elsewhere in the new capture.
+[steam_art.py](../scripts/steam_art.py) holds each file's own framing, title position and grade
+(`haze`, `shadows`, `gain`, `contrast`, `warm`, `colour`); adjust `focus` if the rider sits
+elsewhere in the new capture. `BRIDGE_GRADE` lifts haze and warms the morning light on scene 5;
+`VALLEY_GRADE` opens the darkest tree shadows on scene 4 so small sizes keep foliage detail.
 
-The captures are 3840x2160 at Epic quality, clear weather. Camera is metres forward, right and up
-from the rider, the height it looks at, then its field of view; sun is the light's yaw and pitch.
+The captures are 3840x2160 at Epic quality, clear weather (HUD off, sixth frame written).
+Camera is `-RideCine=track,forward,right,up,look_height,fov` in metres from the rider; sun is
+`-RideSunYaw` and `-RideSunPitch`.
 
-| Capture | Tour metre | Camera | Time of day | Sun | Used in |
-| --- | --- | --- | --- | --- | --- |
-| `coast-morning.jpg` | 6110 | 5.2, 2.6, 0.9, 0.95, 38 | 1 | 279, 20 | Header capsule |
-| `coast-evening.jpg` | 6110 | 5.2, 2.6, 0.9, 0.95, 38 | 3 | 279, 17 | Main capsule |
-| `moor-coast.jpg` | 62960 | 5.2, 2.8, 0.9, 0.95, 40 | 1 | 218, 20 | Small and vertical capsules |
-| `vael-bridge.jpg` | 27420 | -5.2, 1.9, 1.1, 1.75, 66 | 3 | 174, 16 | Library capsule |
-| `frostholm-road.jpg` | 52820 | 6.0, 2.2, 0.7, 1.05, 40 | 1 | 297, 17 | Library header |
-| `hero-coast.jpg` | 6110 | 13.0, 2.2, 2.0, 2.0, 58 | 3 | 279, 17 | Library hero |
+| Capture | Scene | Tour metre | Camera | Time of day | Sun | Extra | Used in |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| `vael-bridge.jpg` | 5, Vael bridge (group from behind) | 26750 | `-20, 0.3, 4.8, 4.2, 54` | 1 (morning) | `-41, 16` | `-RidePacer=2 -RideFogMul=0.6` | Header, small, main capsules; library header |
+| `vael-valley.jpg` | 4, Vael valley (small silhouette) | 36200 | `-26, 2, 5.5, 5.2, 48` | 1 (early morning) | `144, 15` | default fog | Vertical and library capsules; library hero |
 
-The metre is where the ride starts; the frame used is the sixth one written. The title is set in
-Fraunces (`fonts/`, SIL Open Font License).
+The title is set in Fraunces (`fonts/`, SIL Open Font License).
