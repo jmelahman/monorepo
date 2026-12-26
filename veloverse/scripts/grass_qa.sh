@@ -10,7 +10,8 @@ ue_require_vv "$0" "$@"
 tag=${1:?expected a run tag}
 shift
 out=$(python3 scripts/scratch.py path grass_qa "$tag")
-export OC_MAP=/Game/World/L_World OC_TIMEOUT=300
+OC_MAP=$(oc_map_level "${OC_MAP:-}")
+export OC_MAP OC_TIMEOUT=300
 scripts/build_editor.sh
 mkdir -p "$out"
 python3 scripts/editor_slot.py

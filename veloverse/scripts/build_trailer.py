@@ -30,10 +30,14 @@ import wave
 from dataclasses import dataclass, replace
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+if HERE not in sys.path:
+    sys.path.insert(0, HERE)
+import oc_map  # noqa: E402
+
 REPO_ROOT = os.path.dirname(HERE)
 UE_BIN = os.path.join(os.environ.get("UE_ROOT", ""), "Engine/Binaries/Linux/UnrealEditor")
 PROJECT = "/workspace/ue/Veloverse/Veloverse.uproject"
-MAP = "/Game/World/L_World"
+MAP = oc_map.resolve_level()
 AUDIO_DIRS = (
     "/workspace/ue/Veloverse/Content/Audio",
     os.path.expanduser("~/.cache/veloverse/Veloverse/Content/Audio"),

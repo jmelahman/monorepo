@@ -59,7 +59,8 @@ for size; do
 	log=$out/kit_stills.log
 	rm -rf "$out" && mkdir -p "$out" || exit 1
 	ue_private_home "$here" --profile "$profile" || exit 1
-	game=("$UE/UnrealEditor" "$PROJECT" /Game/World/L_World -game -RenderOffscreen -Unattended
+	MAP=$(oc_map_level "${OC_MAP:-}") || exit 1
+	game=("$UE/UnrealEditor" "$PROJECT" "$MAP" -game -RenderOffscreen -Unattended
 		-NoLoadingScreen -windowed -ForceRes -resx="${size%x*}" -resy="${size#*x}" -nosplash -log -stdout
 		-FullStdOutLogOutput -RideTrainer=sim -RideTour="$out" -RideTourSettle=30 -RideTourKit)
 	if [ -n "${KIT_CHECK:-}" ]; then

@@ -17,9 +17,11 @@ import traceback
 import unreal
 
 W, OUT = os.environ["OC_PROBE_SCRIPTS"], os.environ["OC_PROBE_OUT"]
-os.environ.setdefault("OC_LEVEL", "/Game/World/L_World")
-os.environ.setdefault("OC_SRC", "/workspace/ue/world_gen/ride_hub")
 sys.path.insert(0, W)
+import oc_map  # noqa: E402
+
+os.environ.setdefault("OC_LEVEL", oc_map.resolve_level())
+os.environ.setdefault("OC_SRC", "/workspace/ue/world_gen/ride_hub")
 spec = importlib.util.spec_from_file_location("oc_climb", f"{W}/oc_climb.py")
 ops = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(ops)

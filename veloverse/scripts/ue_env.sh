@@ -151,6 +151,22 @@ ue_home_release() {
 	fi
 }
 
+# Resolves a map id (e.g. harbour_isle) or /Game/... level path via OC_MAP (default L_World).
+oc_map_level() {
+	local val=${1:-${OC_MAP:-}}
+	if [ -z "$val" ]; then
+		echo /Game/World/L_World
+		return 0
+	fi
+	if [[ $val == /Game/* ]]; then
+		echo "${val%%.*}"
+		return 0
+	fi
+	local here
+	here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd) || return 1
+	python3 "$here/oc_map.py" "$val"
+}
+
 if [[ ${BASH_SOURCE[0]} == "$0" ]]; then
 	isolate_args=()
 	while [ $# -gt 0 ]; do

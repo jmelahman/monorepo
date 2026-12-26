@@ -99,7 +99,7 @@ caller_res=${OC_RES:-} caller_cvars=${OC_CVARS:-} caller_map=${OC_MAP:-}
 # Before the last run's results are removed.
 ue_ddc
 res=${caller_res:-${OC_RES:-1920x1080}}
-map=${caller_map:-${OC_MAP:-/Game/World/L_World}}
+map=$(oc_map_level "${caller_map:-${OC_MAP:-}}") || exit 1
 used_cvars=${caller_cvars:-${OC_CVARS:-}}
 echo "ride_test: size $res, level $map, cvars ${used_cvars:-none}"
 echo "ride_test: profile ${profile:-clean}"

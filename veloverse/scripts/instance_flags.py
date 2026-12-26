@@ -6,11 +6,15 @@ level."""
 
 import importlib.util
 import os
+import sys
 
 import unreal
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-LEVEL = os.environ.get("OC_LEVEL", "/Game/World/L_World")
+sys.path.insert(0, HERE)
+import oc_map  # noqa: E402
+
+LEVEL = oc_map.resolve_level(os.environ.get("OC_LEVEL") or os.environ.get("OC_MAP"))
 FENCE = ("/Game/Climb/Rail/M_FenceRail", "/Game/Climb/Rail/M_FencePost")
 
 

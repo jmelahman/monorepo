@@ -18,12 +18,16 @@ them). Run with uv run --with numpy --with pillow python -I scripts/make_menu_ma
 import json
 import os
 import shutil
+import sys
 
 import numpy as np
 from PIL import Image
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import oc_map
+
 HUB = os.environ.get("OC_HUB") or "/workspace/ue/world_gen/ride_hub"
-OUT = os.environ.get("OC_MENU") or "/workspace/ue/Veloverse/Content/Menu"
+OUT = os.environ.get("OC_MENU") or oc_map.default_menu_out()
 WIDTH = 1232
 PAD = 120  # heightmap pixels of sea kept round the land
 COAST = "The Coast"

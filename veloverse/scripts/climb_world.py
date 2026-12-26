@@ -59,6 +59,7 @@ def sibling(name, library=False):
 lib = sibling("ue_lib")
 island = sibling("island_world", library=True)
 route_regions = sibling("route_regions")
+oc_map = sibling("oc_map")
 assets, actors = lib.assets, lib.actors
 
 SRC = os.environ.get("OC_SRC", "/workspace/ue/world_gen/climb")
@@ -72,7 +73,8 @@ ONLY = None
 STILLS = sibling("scratch").stills_dir(name="stills")
 SHOTS = (0.08, 0.3, 0.5, 0.72, 0.95)  # fractions of the way up, for the road-level stills
 FOLDER = "/Game/Climb"
-LEVEL = os.environ.get("OC_LEVEL") or f"{FOLDER}/L_Hero"  # e.g. /Game/World/L_World
+_LEVEL_ENV = os.environ.get("OC_LEVEL") or os.environ.get("OC_MAP")
+LEVEL = oc_map.resolve_level(_LEVEL_ENV) if _LEVEL_ENV else f"{FOLDER}/L_Hero"
 # Small test levels (/Game/World/L_Test_Snow etc, make_test_levels.py) crop the hub and share
 # its production materials and feature kits, so building or looking at one compiles and bakes
 # nothing: they load M_WorldGround/MI_WorldGround/MI_WorldRoad and every saved prop material.

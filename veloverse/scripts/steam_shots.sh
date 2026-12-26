@@ -85,8 +85,9 @@ for name; do
 	clip=()
 	[[ $flags != *-RideCine=* ]] || clip=(-RideClip="$dir/clip" -RideClipStart=9999 -RideClipFrames=1 -RideClipHud=1)
 	start=$SECONDS
+	map=$(oc_map_level "${OC_MAP:-}") || exit 1
 	# shellcheck disable=SC2086 # flags is a list
-	report=$(OC_CVARS=r.VolumetricRenderTarget=0 OC_MAP=/Game/World/L_World OC_RES=2560x1440 OC_TIMEOUT=500 OC_OUT=$dir \
+	report=$(OC_CVARS=r.VolumetricRenderTarget=0 OC_MAP=$map OC_RES=2560x1440 OC_TIMEOUT=500 OC_OUT=$dir \
 		bash scripts/ride_test.sh 230 "$times" "$metre" -RideQuality=3 -RideCVars=r.ScreenPercentage=100 \
 		-RideMotion=2 -RideSway -RideFtp=260 -RideTimeOfDay="$time" -RideWeather="$weather" -Benchmark -FPS=24 \
 		"-ExecCmds=r.Streaming.FullyLoadUsedTextures 1,grass.CullDistanceScale 2.5" $flags "${clip[@]}" 2>&1)

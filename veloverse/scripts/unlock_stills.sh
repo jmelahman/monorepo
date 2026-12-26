@@ -22,7 +22,7 @@ python3 "$here/scratch.py" prune >/dev/null 2>&1 || true
 ue_ddc
 echo "unlock_stills: cache $UE_LocalDataCachePath"
 [ -z "${UNLOCK_CHECK:-}" ] || exit 0
-MAP=${1:-/Game/World/L_World}
+MAP=$(oc_map_level "${1:-${OC_MAP:-}}") || exit 1
 rm -rf "$OUT" && mkdir -p "$OUT" && chmod a+rwx "$OUT"
 seed=$(mktemp -d) || exit 1
 trap 'rm -rf -- "$seed"' EXIT
