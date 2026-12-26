@@ -80,6 +80,10 @@ To shoot one again, inside `vv` from `veloverse/`, as a kanban job on the `unrea
       -RideTimeOfDay=TIME -RideWeather=WEATHER -Benchmark -FPS=24 \
       "-ExecCmds=r.Streaming.FullyLoadUsedTextures 1,grass.CullDistanceScale 2.5" EXTRA
 
+`OC_DRY_RUN=1 bash scripts/steam_shots.sh submit` prints the jobs that retake the ride pictures at
+these settings, plus the two cockpit pictures; without the variable it queues them. Rebase first. The
+frames go to shared scratch, to be looked at before any replaces a file here.
+
 The camera of 02 is `-RideCine=track,` and those numbers, with
 `-RideClip=OUT/clip -RideClipStart=9999 -RideClipFrames=1 -RideClipHud=1`.
 
