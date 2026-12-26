@@ -134,7 +134,7 @@ footer {
   <h2>Network requests the app makes</h2>
   <p>Veloverse only talks to the internet in two cases:</p>
   <ul>
-    <li><strong>Updates:</strong> The launcher checks <a href="https://github.com/Veloverse/Veloverse/releases">GitHub Releases</a> for new versions and downloads signed release files when you choose to install or update.</li>
+    <li><strong>Updates:</strong> The game and its launcher check GitHub for new versions. Nothing is published there to download at the moment.</li>
     <li><strong>Strava (optional):</strong> Only if you connect your Strava account, through your own Strava API app. Each ride you choose to upload is sent directly from your computer to Strava (its <code>.fit</code> file, with the route's name), and if you switch on "Upload rides automatically" (off by default), every ride is sent when it is saved. Connecting opens Strava's approval page in your browser and asks only for permission to upload activities; the game listens on your own computer (127.0.0.1) for the reply for a few minutes. Your app's client ID and secret and the sign-in tokens are stored only on your machine, in <code>strava.json</code> in the Veloverse profile folder, readable only by your user account, and are sent only to Strava. Strava handles what you upload under <a href="https://www.strava.com/legal/privacy">its Privacy Policy</a>. "Disconnect" in Settings removes the tokens and asks Strava to revoke them; "Forget my app" also removes the client ID and secret. You can also revoke access from your Strava account at any time. Without a connection, the upload button just opens Strava's upload page and your rides folder.</li>
   </ul>
 

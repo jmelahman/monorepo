@@ -2,19 +2,13 @@
 
 **A world built to ride.** A free, open-source indoor cycling simulator built in Unreal Engine 5 — five connected islands, Bluetooth FTMS smart trainer support, structured ERG workouts, and local training analytics, with no subscription.
 
-**[veloverse.app](https://veloverse.app)** · **[Releases](https://github.com/Veloverse/Veloverse/releases)**
+**[veloverse.app](https://veloverse.app)** · **[Source](https://github.com/Veloverse/Veloverse)**
 
-### Install
+### Coming to Steam
 
-**Linux (x86-64, Vulkan):**
+Veloverse is coming to Steam for Windows and Linux.
 
-```sh
-curl -fsSL https://veloverse.app/install.sh | sh
-```
-
-**Windows 10/11 (x64):** Download **[Veloverse-Setup.exe](https://github.com/Veloverse/Veloverse/releases/latest/download/Veloverse-Setup.exe)**
-
-Clip into a Bluetooth smart trainer, or try it with just a keyboard (`W`/`S` for watts, `A`/`D` at forks). In-game updates are verified with hybrid Ed25519 + ML-DSA-65 signatures and SHA-256 checksums.
+Clip into a Bluetooth smart trainer, or try it with just a keyboard (`W`/`S` for watts, `A`/`D` at forks).
 
 ![Coastal road curving above the bay with a white guardrail, sea stacks, dappled trees, and lush grass](docs/img/coast-descent.jpg)
 

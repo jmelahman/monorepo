@@ -154,48 +154,12 @@ p { text-wrap: pretty; }
 }
 .btn svg { width: 14px; height: 14px; fill: currentColor; flex-shrink: 0; }
 
-/* Install command */
-.install-bar {
-  display: flex;
-  align-items: center;
-  gap: 0.75rem;
-  max-width: 540px;
-  padding: 0.4rem 0.4rem 0.4rem 1rem;
-  border-radius: 12px;
-  background: oklch(0.155 0.008 160 / 0.72);
-  border: 1px solid var(--line-hi);
-  backdrop-filter: blur(16px);
-  -webkit-backdrop-filter: blur(16px);
-  box-shadow: 0 16px 40px oklch(0.08 0.01 160 / 0.45);
-}
-.install-bar code {
-  flex: 1;
-  min-width: 0;
-  font: 500 0.88rem/1.4 var(--mono);
-  color: var(--accent-hi);
-  overflow-x: auto;
-  white-space: nowrap;
-  scrollbar-width: none;
-}
-.install-bar code::-webkit-scrollbar { display: none; }
-.install-copy {
-  min-height: 28px;
-  padding: 0 0.65rem;
-  border-radius: 8px;
-  border: 0;
-  background: var(--accent);
-  color: var(--on-accent);
-  font: 600 0.78rem/1 var(--sans);
-  cursor: pointer;
-  flex-shrink: 0;
-  transition: background-color 160ms var(--ease-out), transform 120ms var(--ease-out);
-}
-.install-bar { cursor: pointer; transition: border-color 160ms var(--ease-out); }
-.install-bar:active .install-copy { transform: scale(0.97); }
-@media (hover: hover) and (pointer: fine) {
-  .install-bar:hover { border-color: oklch(0.82 0.14 65 / 0.45); }
-  .install-bar:hover .install-copy { background: var(--accent-hi); }
-}
+/* Coming to Steam: a line of type, not a control, so it never reads as a disabled button */
+.steam-state { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0.25rem 0.7rem; margin: 0 0 1.25rem; }
+.steam-state b { display: inline-flex; align-items: baseline; gap: 0.55rem; font: 600 1.6rem/1.2 var(--display); }
+.steam-state b::before { content: "\25C6"; font-size: 0.7rem; color: var(--accent); transform: translateY(-0.2em); }
+.steam-state span { color: var(--muted); font-size: 0.95rem; }
+.finale .steam-state { justify-content: center; }
 
 /* Hero */
 .hero {
@@ -242,19 +206,7 @@ p { text-wrap: pretty; }
   font-size: 1.12rem;
   color: oklch(0.955 0.008 95 / 0.86);
 }
-.hero-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 0.75rem 1rem; margin-top: 0.9rem; }
-.hero-alt { font-size: 0.88rem; color: var(--muted); }
-.hero-alt a, .hero-alt button {
-  background: none;
-  border: 0;
-  padding: 0;
-  color: var(--ink);
-  text-decoration: underline;
-  text-decoration-color: var(--line-hi);
-  text-underline-offset: 4px;
-  cursor: pointer;
-}
-.hero-alt a:hover, .hero-alt button:hover { text-decoration-color: var(--ink); }
+.hero-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 0.75rem 1rem; }
 [hidden] { display: none !important; }
 .loop-toggle {
   flex-shrink: 0;
@@ -511,7 +463,7 @@ section { padding: clamp(3rem, 6vw, 5rem) 0; }
     radial-gradient(ellipse 68% 58% at 50% 50%, oklch(0.14 0.004 160 / 0.15) 0%, oklch(0.14 0.004 160 / 0.48) 48%, oklch(0.14 0.004 160 / 0.88) 78%, var(--bg) 100%);
 }
 .finale h2 { margin: 0 0 0.85rem; font-size: clamp(2.6rem, 5.5vw, 4.4rem); line-height: 1; }
-.finale p { margin: 0 auto 1.75rem; max-width: 48ch; color: oklch(0.95 0.012 85 / 0.84); font-size: 1.08rem; }
+.finale p:not(.steam-state) { margin: 0 auto 1.75rem; max-width: 48ch; color: oklch(0.95 0.012 85 / 0.84); font-size: 1.08rem; }
 .finale-actions { display: flex; flex-wrap: wrap; justify-content: center; gap: 0.75rem; }
 
 /* Footer */
@@ -554,72 +506,6 @@ dialog#teaser-modal video { width: 100%; border-radius: var(--r-media); }
 }
 .modal-close:hover { background: var(--surface-2); }
 
-/* Windows install steps, shown while the installer downloads */
-dialog#win-steps {
-  width: min(94vw, 840px);
-  max-height: 90vh;
-  overflow-y: auto;
-  padding: clamp(1.25rem, 3.5vw, 2rem);
-  border: 1px solid var(--line-hi);
-  border-radius: var(--r-media);
-  background: var(--surface);
-  color: var(--ink);
-}
-#win-steps .steps-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 1rem; }
-#win-steps .steps-kicker { margin: 0; font: 400 0.82rem/1.3 var(--mono); color: var(--muted); }
-#win-steps .steps-x {
-  width: 36px;
-  height: 36px;
-  border-radius: var(--r-control);
-  border: 1px solid var(--line-hi);
-  background: var(--surface-2);
-  color: var(--muted);
-  font-size: 1.15rem;
-  line-height: 1;
-  cursor: pointer;
-  flex-shrink: 0;
-}
-#win-steps .steps-x:hover { color: var(--ink); border-color: var(--ink); }
-#win-steps h2 { margin: 0.4rem 0 0.4rem; font-size: clamp(1.4rem, 3.5vw, 1.8rem); line-height: 1.15; }
-#win-steps h2:focus:not(:focus-visible) { outline: none; } /* focused on open, so the steps start at the top */
-#win-steps .lede { margin: 0 0 1.25rem; color: var(--muted); font-size: 0.95rem; }
-#win-steps ol {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 1.25rem;
-  counter-reset: step;
-}
-#win-steps li { counter-increment: step; display: flex; flex-direction: column; gap: 0.65rem; }
-#win-steps .step-shot {
-  display: block;
-  width: 100%;
-  aspect-ratio: 16 / 10;
-  border-radius: 6px;
-  overflow: hidden;
-  background: #14191e;
-}
-#win-steps .step-shot svg { width: 100%; height: 100%; display: block; }
-#win-steps .step-title { display: flex; align-items: baseline; gap: 0.5rem; font-size: 0.98rem; font-weight: 600; }
-#win-steps .step-title::before { content: counter(step); font: 500 0.85rem/1 var(--mono); color: var(--accent); }
-#win-steps li p { margin: 0; color: var(--muted); font-size: 0.88rem; line-height: 1.45; }
-#win-steps .ui {
-  display: inline-block;
-  padding: 0.04rem 0.35rem;
-  border: 1px solid var(--line-hi);
-  border-radius: 4px;
-  background: var(--surface-2);
-  color: var(--ink);
-  font-size: 0.88em;
-  white-space: nowrap;
-}
-#win-steps .why { margin: 1.25rem 0 0; color: var(--dim); font-size: 0.84rem; line-height: 1.5; }
-#win-steps .why a { color: var(--muted); }
-#win-steps .steps-foot { display: flex; flex-wrap: wrap; gap: 0.75rem; justify-content: space-between; align-items: center; margin-top: 1.25rem; }
-#win-steps .retry { color: var(--muted); font-size: 0.9rem; }
-
 /* Responsive */
 @media (max-width: 960px) {
   .sec-split { flex-direction: column; align-items: stretch; }
@@ -635,14 +521,13 @@ dialog#win-steps {
   .stage { aspect-ratio: 4 / 5; }
   .stage-caption { flex-direction: column; align-items: flex-start; gap: 1rem; }
   .phone-frame { right: 0; width: 34%; min-width: 0; }
-  #win-steps ol { grid-template-columns: minmax(0, 1fr); }
 }
 @media (prefers-reduced-motion: reduce) {
   html { scroll-behavior: auto; }
   .reveal { opacity: 1; transform: none; }
   .slide, .stats-frame img { transition: opacity 200ms linear; transform: none; }
   .thumb-bar, .tab-bar { display: none; }
-  .btn:active, .arrow-btn:active, .install-copy:active { transform: none; }
+  .btn:active, .arrow-btn:active { transform: none; }
 }
 </style>
 </head>
@@ -651,7 +536,7 @@ dialog#win-steps {
 <nav class="nav" id="nav" aria-label="Primary">
   <div class="wrap nav-inner">
     <a class="brand" href="#top"><span class="brand-dot" aria-hidden="true"></span>Veloverse</a>
-    <a class="btn btn-glass" href="https://github.com/Veloverse/Veloverse/releases">Releases</a>
+    <a class="btn btn-glass" href="https://github.com/Veloverse/Veloverse">GitHub</a>
   </div>
 </nav>
 <span id="nav-sentinel" aria-hidden="true" style="position:absolute;top:36px;height:1px;width:1px"></span>
@@ -667,31 +552,13 @@ dialog#win-steps {
     <div class="hero-copy">
       <h1>An open world to ride indoors.</h1>
 
-      <!-- Linux primary: curl | sh front and center -->
-      <div id="hero-linux">
-        <div class="install-bar" role="region" aria-label="Linux install command">
-          <code data-install-cmd>curl -fsSL https://veloverse.app/install.sh | sh</code>
-          <button class="install-copy" type="button" data-copy-btn>Copy</button>
-        </div>
-        <div class="hero-actions">
-          <button class="btn btn-glass" type="button" data-open-teaser>
-            <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 2.5v11l9-5.5z"/></svg>
-            Watch trailer
-          </button>
-          <span class="hero-alt">Linux x86-64 (Vulkan) · <a href="https://github.com/Veloverse/Veloverse/releases/latest/download/Veloverse-Setup.exe">Download for Windows</a></span>
-        </div>
-      </div>
-
-      <!-- Windows primary: big primary Download button, no curl pipe -->
-      <div id="hero-windows" hidden>
-        <div class="hero-actions" style="margin-top:0">
-          <a class="btn btn-primary" href="https://github.com/Veloverse/Veloverse/releases/latest/download/Veloverse-Setup.exe">Download for Windows</a>
-          <button class="btn btn-glass" type="button" data-open-teaser>
-            <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 2.5v11l9-5.5z"/></svg>
-            Watch trailer
-          </button>
-          <span class="hero-alt">Windows 10/11 (x64) · <button type="button" id="show-linux">Install on Linux</button></span>
-        </div>
+      <p class="steam-state" data-steam-soon><b>Coming to Steam</b> <span>for Windows and Linux</span></p>
+      <div class="hero-actions">
+        <a class="btn btn-primary" data-steam-link hidden>Get it on Steam</a>
+        <button class="btn btn-primary" type="button" data-open-teaser>
+          <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 2.5v11l9-5.5z"/></svg>
+          Watch trailer
+        </button>
       </div>
     </div>
 
@@ -703,7 +570,7 @@ dialog#win-steps {
       <div class="stat"><b>5 Islands</b><span>One connected archipelago</span></div>
       <div class="stat"><b>156 km</b><span>2,700+ loops · 8 built-in routes</span></div>
       <div class="stat"><b>FTMS + ERG</b><span>Smart trainer, phone &amp; keyboard</span></div>
-      <div class="stat"><b>MIT License</b><span>Zero subscription · Self-updating</span></div>
+      <div class="stat"><b>MIT License</b><span>Zero subscription · Open source</span></div>
     </div>
   </div>
 </header>
@@ -808,8 +675,13 @@ dialog#win-steps {
     <div class="wrap reveal">
       <h2>Ride Veloverse.</h2>
       <p>Free and open-source with no subscriptions.</p>
+      <p class="steam-state" data-steam-soon><b>Coming to Steam</b> <span>for Windows and Linux</span></p>
       <div class="finale-actions">
-        <a class="btn btn-primary" href="#top" id="finale-download">Get Veloverse</a>
+        <a class="btn btn-primary" data-steam-link hidden>Get it on Steam</a>
+        <button class="btn btn-primary" type="button" data-open-teaser>
+          <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 2.5v11l9-5.5z"/></svg>
+          Watch trailer
+        </button>
         <a class="btn btn-glass" href="https://github.com/Veloverse/Veloverse">GitHub</a>
       </div>
     </div>
@@ -820,9 +692,7 @@ dialog#win-steps {
   <div class="wrap">
     <p>Veloverse is free and open source under the MIT license. Megascans and Fab content are governed by their own licenses and are not in the repository.</p>
     <div class="foot-links">
-      <a href="install.sh">install.sh</a>
       <a href="privacy.html">Privacy</a>
-      <a href="https://github.com/Veloverse/Veloverse/releases">Releases</a>
       <a href="#top">Back to top</a>
     </div>
   </div>
@@ -833,79 +703,6 @@ dialog#win-steps {
   <video id="teaser-video" controls playsinline preload="none" poster="img/hero-poster.jpg">
     <source src="media/teaser-1080p.mp4" type="video/mp4">
   </video>
-</dialog>
-
-<dialog id="win-steps" aria-labelledby="win-steps-title">
-  <div class="steps-head">
-    <div>
-      <p class="steps-kicker">Downloading Veloverse-Setup.exe</p>
-      <h2 id="win-steps-title" tabindex="-1" autofocus>Installing on Windows</h2>
-    </div>
-    <button class="steps-x" type="button" data-close-win-steps aria-label="Close">&times;</button>
-  </div>
-  <p class="lede">Because the installer is new and unsigned, your browser will warn that it isn't commonly downloaded. Here's what to click.</p>
-  <ol>
-    <li>
-      <div class="step-shot" aria-hidden="true">
-        <svg viewBox="0 0 240 150" xmlns="http://www.w3.org/2000/svg" font-family="system-ui, -apple-system, Segoe UI, sans-serif">
-          <rect width="240" height="150" fill="#181c22"/>
-          <rect x="14" y="18" width="212" height="114" rx="8" fill="#232830" stroke="#343c48"/>
-          <text x="26" y="37" fill="#9aa4b2" font-size="9" font-weight="600">Downloads</text>
-          <circle cx="34" cy="60" r="10" fill="#3a2f1d"/>
-          <text x="34" y="64" text-anchor="middle" fill="#f5b841" font-size="12" font-weight="700">!</text>
-          <text x="52" y="57" fill="#f1f5f9" font-size="9.5" font-weight="600">Veloverse-Setup.exe</text>
-          <text x="52" y="70" fill="#9aa4b2" font-size="8">Isn't commonly downloaded</text>
-          <rect x="26" y="88" width="64" height="24" rx="5" fill="#2d343e"/>
-          <text x="58" y="103" text-anchor="middle" fill="#9aa4b2" font-size="9">Delete</text>
-          <rect x="100" y="88" width="114" height="24" rx="5" fill="#2d343e" stroke="#f59456" stroke-width="2"/>
-          <text x="157" y="103" text-anchor="middle" fill="#ffffff" font-size="9" font-weight="600">&hellip; &rarr; Keep</text>
-        </svg>
-      </div>
-      <span class="step-title">Keep the download</span>
-      <p>In your browser's downloads, hover over <span class="ui">Veloverse-Setup.exe</span> and click <span class="ui">&hellip;</span> &rarr; <span class="ui">Keep</span> (or <span class="ui">Download unverified file</span>).</p>
-    </li>
-    <li>
-      <div class="step-shot" aria-hidden="true">
-        <svg viewBox="0 0 240 150" xmlns="http://www.w3.org/2000/svg" font-family="system-ui, -apple-system, Segoe UI, sans-serif">
-          <rect width="240" height="150" fill="#181c22"/>
-          <rect x="14" y="14" width="212" height="122" rx="8" fill="#232830" stroke="#343c48"/>
-          <text x="26" y="34" fill="#f1f5f9" font-size="9" font-weight="600">Make sure you trust</text>
-          <text x="26" y="46" fill="#f1f5f9" font-size="9" font-weight="600">Veloverse-Setup.exe</text>
-          <text x="26" y="61" fill="#9aa4b2" font-size="7.8">This file isn't commonly downloaded.</text>
-          <rect x="24" y="70" width="62" height="18" rx="4" fill="rgba(245,148,86,0.18)" stroke="#f59456" stroke-width="1.5"/>
-          <text x="31" y="82" fill="#f59456" font-size="8" font-weight="600">Show more &#x25BE;</text>
-          <rect x="26" y="98" width="88" height="24" rx="5" fill="#2d343e" stroke="#f59456" stroke-width="2"/>
-          <text x="70" y="113" text-anchor="middle" fill="#ffffff" font-size="9" font-weight="600">Keep anyway</text>
-          <rect x="122" y="98" width="92" height="24" rx="5" fill="#2d343e"/>
-          <text x="168" y="113" text-anchor="middle" fill="#9aa4b2" font-size="9">Delete</text>
-        </svg>
-      </div>
-      <span class="step-title">Confirm &ldquo;Keep anyway&rdquo;</span>
-      <p>If your browser asks a second time, click <span class="ui">Show more</span> and then <span class="ui">Keep anyway</span>.</p>
-    </li>
-    <li>
-      <div class="step-shot" aria-hidden="true">
-        <svg viewBox="0 0 240 150" xmlns="http://www.w3.org/2000/svg" font-family="system-ui, -apple-system, Segoe UI, sans-serif">
-          <rect width="240" height="150" fill="#005a9e"/>
-          <text x="18" y="30" fill="#ffffff" font-size="11" font-weight="600">Windows protected your PC</text>
-          <text x="18" y="46" fill="#d9ecff" font-size="7.8">App: Veloverse-Setup.exe</text>
-          <rect x="14" y="54" width="52" height="17" rx="3" fill="rgba(245,148,86,0.2)" stroke="#f59456" stroke-width="1.5"/>
-          <text x="19" y="65.5" fill="#ffffff" font-size="8" font-weight="600" text-decoration="underline">More info</text>
-          <rect x="74" y="114" width="74" height="22" rx="2" fill="rgba(245,148,86,0.25)" stroke="#f59456" stroke-width="2"/>
-          <text x="111" y="128" text-anchor="middle" fill="#ffffff" font-size="8.5" font-weight="700">Run anyway</text>
-          <rect x="154" y="114" width="68" height="22" rx="2" fill="rgba(255,255,255,0.14)" stroke="rgba(255,255,255,0.35)"/>
-          <text x="188" y="128" text-anchor="middle" fill="#d9ecff" font-size="8.5">Don't run</text>
-        </svg>
-      </div>
-      <span class="step-title">Run the installer</span>
-      <p>Open <span class="ui">Veloverse-Setup.exe</span>. If SmartScreen appears, click <span class="ui">More info</span> &rarr; <span class="ui">Run anyway</span>. Setup then installs (~5 GB, no admin needed).</p>
-    </li>
-  </ol>
-  <p class="why">Every game file is verified against a signed manifest (Ed25519 + ML-DSA-65 + SHA-256), and the <a href="https://github.com/Veloverse/Veloverse">source is open</a>.</p>
-  <div class="steps-foot">
-    <a class="retry" href="https://github.com/Veloverse/Veloverse/releases/latest/download/Veloverse-Setup.exe" data-win-retry>Download didn't start? Try again</a>
-    <button class="btn btn-glass" type="button" data-close-win-steps>Got it</button>
-  </div>
 </dialog>
 
 <script>
@@ -940,22 +737,14 @@ loopToggle.addEventListener("click", () => { userPaused = !userPaused; syncHeroL
 reducedMotion.addEventListener("change", syncHeroLoop);
 syncHeroLoop();
 
-// Copy install command buttons
-// Copy the install command: the whole bar is the click target, the button is the keyboard one
-document.querySelectorAll(".install-bar").forEach(bar => {
-  const btn = bar.querySelector("[data-copy-btn]");
-  const cmd = bar.querySelector("[data-install-cmd]").textContent;
-  bar.addEventListener("click", async () => {
-    if (String(getSelection()).length) return; // let people select the text by hand
-    try {
-      await navigator.clipboard.writeText(cmd);
-      btn.textContent = "Copied!";
-      setTimeout(() => { btn.textContent = "Copy"; }, 1800);
-    } catch {
-      btn.textContent = "Select & copy";
-    }
-  });
-});
+// The Steam store page. Empty until it is live; putting its address here turns both
+// "Coming to Steam" lines into "Get it on Steam" buttons.
+const STEAM_URL = "";
+if (STEAM_URL) {
+  document.querySelectorAll("[data-steam-soon]").forEach(el => { el.hidden = true; });
+  document.querySelectorAll("[data-open-teaser]").forEach(el => el.classList.replace("btn-primary", "btn-glass"));
+  document.querySelectorAll("[data-steam-link]").forEach(a => { a.href = STEAM_URL; a.hidden = false; });
+}
 
 // Auto-progressing screenshot carousel
 const SLIDES = [
@@ -1066,34 +855,6 @@ statsTabs.forEach((tab, i) => tab.addEventListener("click", () => goStats(i)));
 statsCarousel.addEventListener("mouseenter", () => { statsPaused = true; statsCarousel.classList.add("paused"); clearTimeout(statsTimer); });
 statsCarousel.addEventListener("mouseleave", () => { statsPaused = false; statsCarousel.classList.remove("paused"); scheduleStats(); });
 scheduleStats();
-
-// OS-aware primary install CTA (Windows gets primary Download button; Linux gets curl | sh)
-const isWindows = /Win/i.test((navigator.userAgentData && navigator.userAgentData.platform) || navigator.platform || navigator.userAgent);
-const heroLinux = document.getElementById("hero-linux");
-const heroWindows = document.getElementById("hero-windows");
-if (isWindows) {
-  heroLinux.hidden = true;
-  heroWindows.hidden = false;
-  const finaleDl = document.getElementById("finale-download");
-  finaleDl.href = "https://github.com/Veloverse/Veloverse/releases/latest/download/Veloverse-Setup.exe";
-  finaleDl.textContent = "Download for Windows";
-}
-document.getElementById("show-linux").addEventListener("click", () => {
-  heroWindows.hidden = true;
-  heroLinux.hidden = false;
-});
-
-// Windows install steps: every link to the installer keeps downloading as usual and also opens
-// the steps past the browser's and SmartScreen's warnings (unsigned, new publisher).
-const winSteps = document.getElementById("win-steps");
-document.addEventListener("click", e => {
-  if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
-  const a = e.target.closest('a[href$="/Veloverse-Setup.exe"]');
-  if (!a || a.hasAttribute("data-win-retry") || winSteps.open) return;
-  winSteps.showModal();
-});
-winSteps.querySelectorAll("[data-close-win-steps]").forEach(btn => btn.addEventListener("click", () => winSteps.close()));
-winSteps.addEventListener("click", e => { if (e.target === winSteps) winSteps.close(); });
 
 // Teaser modal
 const modal = document.getElementById("teaser-modal");
