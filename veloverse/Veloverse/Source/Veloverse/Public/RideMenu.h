@@ -11,6 +11,7 @@
 
 #include "CoreMinimal.h"
 #include "Blueprint/UserWidget.h"
+#include "KitSections.h"
 #include "MapDef.h"
 #include "RideRecord.h"
 #include "Styling/SlateBrush.h"
@@ -55,10 +56,13 @@ enum class ERideSettingsTab : uint8
 	Count,
 };
 
-// The Kit page's tabs, down its left side. A new part (glasses, headwear) is an entry here and its
-// tiles in RideMenuKit.cpp: the column has room for three more.
+// The Kit page's sections, in the order they come down its one list and its sidebar. A new part
+// (glasses, headwear) is an entry here and its tiles in RideMenuKit.cpp: the sidebar has room for
+// three more.
 enum class ERideKitTab : uint8
 {
+	Rider, // body, skin and hair
+	Bike,
 	Outfits, // whole colourways, jersey to shoes
 	Helmet,
 	Jersey, // and its accent
@@ -66,8 +70,6 @@ enum class ERideKitTab : uint8
 	Socks,
 	Shoes,
 	Gloves,
-	Bike,
-	Rider, // body, skin and hair
 	Count,
 };
 
@@ -85,8 +87,10 @@ public:
 	const FString& Focused() const { return Focus; } // for the tour's log
 	void Show(ERideMenuPage Page);
 	void SetTab(ERideSettingsTab Tab);
-	void SetKitTab(ERideKitTab Now);
+	void SetKitTab(ERideKitTab Now); // scrolls the Kit page to that section
 	void ScrollKit(float By); // down the options, in frame units
+	void ClickHit(const FString& Key) { Press(Key); } // as a click on it does (the tours)
+	FString KitState() const; // for the tour's log
 	void PickPanelSlot(int32 Slot); // the chooser for a slot of the power panel
 	void SetStatsAdvanced(bool bAdv) { bStatsAdvanced = bAdv; }
 	void SetStatsPeriod(int32 P) { Period = FMath::Clamp(P, 0, 3); } // week, month, year, all time
@@ -162,6 +166,7 @@ private:
 		// A scrolled list's window: the part of the hit outside it is out of the mouse's reach, while
 		// the keys can still move to it and bring it into view.
 		float ClipTop = -1e9f, ClipBottom = 1e9f;
+		int32 Section = INDEX_NONE; // the Kit list's section it is in
 		bool Contains(FVector2f P) const
 		{
 			return P.X >= X && P.X < X + W && P.Y >= FMath::Max(Y, ClipTop) && P.Y < FMath::Min(Y + H, ClipBottom);
@@ -324,14 +329,21 @@ private:
 
 	// The Kit page (RideMenuKit.cpp).
 	ERideMenuPage KitBack = ERideMenuPage::Start; // the start screen or Settings, whichever opened it
-	ERideKitTab KitTab = ERideKitTab::Outfits;
+	ERideKitTab KitTab = ERideKitTab::Rider; // the section marked in the sidebar
 	mutable float KitScroll = 0.f, KitScrollMax = 0.f;
 	mutable FString KitScrollFocus; // the focused tile the list last scrolled to show
+	// The section a click is scrolling to, marked until it gets there or the rider scrolls.
+	int32 KitJump = INDEX_NONE;
+	bool bKitByFocus = false; // the keys last moved down the list, so their tile's section is marked
+	float KitTops[static_cast<int32>(ERideKitTab::Count)] = {}; // each section's top, from the last paint
+	Veloverse::KitSections::FSettled KitSettled; // the section the preview shows
+	float KitPaintMs = 0.f;                      // what drawing the page costs, eased
+	TSet<FString> KitInView;                     // the tiles on screen, whose pictures are made first
 	static constexpr float NotDragging = -1e6f;
 	float KitDragShare = NotDragging; // where across the preview the pointer last dragged it
 	// The tiles' pictures: photographs of each part in black and in white (Content/Menu/Kit, baked by
-	// scripts/bake_kit_tiles.py), mixed to each option's colour as its tab opens, a few a tick, at
-	// the size they're drawn. Only the open tab's are kept, and none once the page closes.
+	// scripts/bake_kit_tiles.py), mixed to each option's colour as the page opens, a few a tick and
+	// those on screen first, at the size they're drawn. None are kept once the page closes.
 	struct FKitPlan
 	{
 		FString Key;  // the tile's
@@ -343,9 +355,9 @@ private:
 	UPROPERTY(Transient) TMap<FString, TObjectPtr<UTexture2D>> KitPictures;
 	TMap<FString, TArray<FLinearColor>> KitSources; // the photographs in hand, at the tiles' size
 	int32 KitPlannedPx = 0; // the tile width KitPictures was made for: 0 before any
-	ERideKitTab KitPlannedTab = ERideKitTab::Count;
 	int32 KitPlannedSkin = -1; // bare hands take the skin worn
 	void PlanKitTiles(int32 WidthPx, int32 Skin);
+	void PlanBareHand(int32 Skin, int32 At);
 	void MakeKitTiles();
 	void DropKitTiles();
 	void PaintKit(FPaintContext& C) const;

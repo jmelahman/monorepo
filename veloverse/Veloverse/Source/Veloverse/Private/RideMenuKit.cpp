@@ -1,5 +1,5 @@
-// The Kit page: what the rider wears and rides. A tab a part down the left, that part's options as
-// named tiles in the middle, and at the right the rider on a turntable, seen close up on the part
+// The Kit page: what the rider wears and rides. Every part's options as named tiles in one long
+// list in the middle, a section a part, the sidebar at the left marking the one in view, and at the right the rider on a turntable, seen close up on the part
 // being chosen (ARidePawn::KitPreview). Every pick is worn and saved as it's clicked.
 //
 // The tiles are photographs of the game's own rider and bikes (scripts/bake_kit_tiles.py): each
@@ -22,10 +22,11 @@ namespace
 {
 namespace K = Veloverse::Kit;
 namespace S = Veloverse::Shapes;
+namespace KS = Veloverse::KitSections;
 
 constexpr int32 KitTabs = static_cast<int32>(ERideKitTab::Count);
 
-// What a tab dresses, or K::Parts for the ones that aren't a single part.
+// What a section dresses, or K::Parts for the ones that aren't a single part.
 int32 PartOf(ERideKitTab Tab)
 {
 	switch (Tab)
@@ -117,29 +118,39 @@ void URideMenu::DropKitTiles()
 	KitPictures.Empty();
 	KitSources.Empty();
 	KitPlannedPx = 0;
-	KitPlannedTab = ERideKitTab::Count;
 	KitPlannedSkin = -1;
 }
 
-// The open tab's tiles, in the order they're drawn.
+// No gloves has photographs of its own: the hand without the mitt's cuff and knit, in the skin worn.
+void URideMenu::PlanBareHand(int32 Skin, int32 At)
+{
+	FKitPlan Plan;
+	Plan.Key = TileKey(K::Part(K::Gloves).Key, 0);
+	Plan.Base = TEXT("bare_black");
+	Plan.Layers.Emplace(TEXT("bare_white"), K::SwatchColour(K::Skin, Skin));
+	KitPlan.Insert(MoveTemp(Plan), At);
+}
+
+// Every section's tiles, in the order they're drawn.
 void URideMenu::PlanKitTiles(int32 WidthPx, int32 Skin)
 {
 	DropKitTiles();
 	KitPlannedPx = WidthPx;
-	KitPlannedTab = KitTab;
 	KitPlannedSkin = Skin;
 	auto Part = [this, Skin](int32 Which)
 	{
 		const FString Name = K::Part(Which).Key;
 		for (int32 I = 0; I < K::SwatchCount(Which); ++I)
 		{
+			if (Which == K::Gloves && I == 0)
+			{
+				PlanBareHand(Skin, KitPlan.Num());
+				continue;
+			}
 			FKitPlan& Plan = KitPlan.AddDefaulted_GetRef();
 			Plan.Key = TileKey(*Name, I);
-			// No gloves has photographs of its own: the hand without the mitt's cuff and knit.
-			const bool bBare = Which == K::Gloves && I == 0;
-			const FString Picture = bBare ? FString(TEXT("bare")) : Name;
-			Plan.Base = Picture + TEXT("_black");
-			Plan.Layers.Emplace(Picture + TEXT("_white"), bBare ? K::SwatchColour(K::Skin, Skin) : K::SwatchColour(Which, I));
+			Plan.Base = Name + TEXT("_black");
+			Plan.Layers.Emplace(Name + TEXT("_white"), K::SwatchColour(Which, I));
 		}
 	};
 	auto Whole = [this](const FString& Key, const FString& Picture)
@@ -149,37 +160,27 @@ void URideMenu::PlanKitTiles(int32 WidthPx, int32 Skin)
 		Plan.Base = Picture;
 		Plan.bTall = true;
 	};
-	switch (KitTab)
+	for (int32 I = 0; I < static_cast<int32>(UE_ARRAY_COUNT(S::Bodies)); ++I)
 	{
-	case ERideKitTab::Outfits:
-		for (int32 I = 0; I < K::KitCount(); ++I)
+		Whole(TileKey(TEXT("body"), I), FString(TEXT("body_")) + UTF8_TO_TCHAR(S::Bodies[I].Key));
+	}
+	Part(K::Skin);
+	for (int32 I = 0; I < static_cast<int32>(S::BikeCount); ++I)
+	{
+		Whole(TileKey(TEXT("bike"), I), FString(TEXT("bike_")) + UTF8_TO_TCHAR(S::Bikes[I].Key));
+	}
+	for (int32 I = 0; I < K::KitCount(); ++I)
+	{
+		Whole(TileKey(TEXT("outfit"), I), TEXT("outfit_black"));
+		for (int32 Which = K::Jersey; Which <= K::Shoes; ++Which)
 		{
-			Whole(TileKey(TEXT("outfit"), I), TEXT("outfit_black"));
-			for (int32 Which = K::Jersey; Which <= K::Shoes; ++Which)
-			{
-				KitPlan.Last().Layers.Emplace(FString(TEXT("outfit_")) + K::Part(Which).Key,
-				                              K::SwatchColour(Which, K::KitSwatchIndex(Which, I)));
-			}
+			KitPlan.Last().Layers.Emplace(FString(TEXT("outfit_")) + K::Part(Which).Key,
+			                              K::SwatchColour(Which, K::KitSwatchIndex(Which, I)));
 		}
-		break;
-	case ERideKitTab::Bike:
-		for (int32 I = 0; I < static_cast<int32>(S::BikeCount); ++I)
-		{
-			Whole(TileKey(TEXT("bike"), I), FString(TEXT("bike_")) + UTF8_TO_TCHAR(S::Bikes[I].Key));
-		}
-		break;
-	case ERideKitTab::Rider:
-		for (int32 I = 0; I < static_cast<int32>(UE_ARRAY_COUNT(S::Bodies)); ++I)
-		{
-			Whole(TileKey(TEXT("body"), I), FString(TEXT("body_")) + UTF8_TO_TCHAR(S::Bodies[I].Key));
-		}
-		Part(K::Skin);
-		break;
-	case ERideKitTab::Jersey:
-		Part(K::Jersey);
-		Part(K::Accent);
-		break;
-	default: Part(PartOf(KitTab)); break;
+	}
+	for (const int32 Which : {K::Helmet, K::Jersey, K::Accent, K::Shorts, K::Socks, K::Shoes, K::Gloves})
+	{
+		Part(Which);
 	}
 }
 
@@ -196,16 +197,23 @@ void URideMenu::MakeKitTiles()
 	}
 	// As many pixels as the tile covers, up to the photographs' own size.
 	const int32 WidthPx = FMath::Clamp(FMath::RoundToInt32(TileW * Scale * PixelScale), 64, 420);
-	const int32 Skin = KitTab == ERideKitTab::Gloves ? Pawn->KitWorn(K::Skin) : -1;
-	if (WidthPx != KitPlannedPx || KitTab != KitPlannedTab || Skin != KitPlannedSkin)
+	const int32 Skin = Pawn->KitWorn(K::Skin);
+	if (WidthPx != KitPlannedPx)
 	{
 		PlanKitTiles(WidthPx, Skin);
+	}
+	else if (Skin != KitPlannedSkin)
+	{
+		KitPlannedSkin = Skin;
+		PlanBareHand(Skin, 0);
 	}
 	const double Began = FPlatformTime::Seconds();
 	while (!KitPlan.IsEmpty() && FPlatformTime::Seconds() - Began < 0.004)
 	{
-		const FKitPlan Plan = KitPlan[0];
-		KitPlan.RemoveAt(0);
+		const int32 Next = FMath::Max(
+		    0, KitPlan.IndexOfByPredicate([this](const FKitPlan& P) { return KitInView.Contains(P.Key); }));
+		const FKitPlan Plan = KitPlan[Next];
+		KitPlan.RemoveAt(Next);
 		const int32 H = PictureHeight(WidthPx, Plan.bTall);
 		auto Source = [&](const FString& Name) -> const TArray<FLinearColor>&
 		{
@@ -271,23 +279,32 @@ void URideMenu::MakeKitTiles()
 
 void URideMenu::SetKitTab(ERideKitTab Now)
 {
-	if (Now != KitTab)
-	{
-		KitScroll = 0.f;
-	}
+	KitJump = static_cast<int32>(Now);
 	KitTab = Now;
+	bKitByFocus = false;
 	Focus = DefaultFocus();
+	KitScrollFocus = Focus;
 	Invalidate(EInvalidateWidgetReason::Paint);
 }
 
 void URideMenu::ScrollKit(float By)
 {
+	KitJump = INDEX_NONE; // the rider's own scroll takes over
+	bKitByFocus = false;
+	KitScrollFocus.Reset(); // the keys bring their tile back into view
 	KitScroll = FMath::Clamp(KitScroll + By, 0.f, KitScrollMax);
 	Invalidate(EInvalidateWidgetReason::Paint);
 }
 
+FString URideMenu::KitState() const
+{
+	return FString::Printf(TEXT("mark %d view %d scroll %.0f of %.0f focus %s, paint %.2f ms"), static_cast<int32>(KitTab),
+	                       KitSettled.Shown, KitScroll, KitScrollMax, *Focus, KitPaintMs);
+}
+
 void URideMenu::PaintKit(FPaintContext& C) const
 {
+	const double Began = FPlatformTime::Seconds();
 	const FPainter& P = C.P;
 	URideMenu* M = &C.Menu;
 	ARidePawn* Pawn = C.Pawn;
@@ -295,27 +312,32 @@ void URideMenu::PaintKit(FPaintContext& C) const
 	PaintHeader(C, TEXT("Kit"));
 	const FLinearColor Lit = FMath::Lerp(C.Accent, FLinearColor::White, 0.45f);
 
-	// The tabs, with room under them for three more.
 	constexpr float Top = 150.f, High = 866.f, Bottom = Top + High;
-	static const TCHAR* const Names[KitTabs] = {TEXT("Outfits"), TEXT("Helmet"), TEXT("Jersey"), TEXT("Bibs"), TEXT("Socks"),
-	                                            TEXT("Shoes"),   TEXT("Gloves"), TEXT("Bike"),   TEXT("Rider")};
-	C.Panel(64.f, Top, 240.f, High);
-	for (int32 I = 0; I < KitTabs; ++I)
+	static const TCHAR* const Names[KitTabs] = {TEXT("Rider"), TEXT("Bike"), TEXT("Outfits"), TEXT("Helmet"), TEXT("Jersey"),
+	                                            TEXT("Bibs"),  TEXT("Socks"), TEXT("Shoes"),  TEXT("Gloves")};
+	// The sidebar, with room under its entries for three more. Drawn once the list has said which
+	// section is in view.
+	auto Sidebar = [&]
 	{
-		const FString Key = TileKey(TEXT("kittab"), I);
-		const float Y = 166.f + I * 64.f;
-		const bool bOn = static_cast<int32>(KitTab) == I;
-		const float L = C.Lift(Key);
-		if (bOn || L > 0.001f)
+		C.Panel(64.f, Top, 240.f, High);
+		for (int32 I = 0; I < KitTabs; ++I)
 		{
-			P.Round(80.f, Y, 208.f, 60.f, 12.f, bOn ? WithAlpha(C.Accent, 0.14f) : InkA(0.07f * L));
+			const FString Key = TileKey(TEXT("kittab"), I);
+			const float Y = 166.f + I * 64.f;
+			const bool bOn = static_cast<int32>(M->KitTab) == I;
+			const float L = C.Lift(Key);
+			if (bOn || L > 0.001f)
+			{
+				P.Round(80.f, Y, 208.f, 60.f, 12.f, bOn ? WithAlpha(C.Accent, 0.14f) : InkA(0.07f * L));
+			}
+			P.Text(103.f, Mid(Y + 30.f, 19.f), Names[I], P.Font("Bold", 19.f), bOn ? Lit : Ink);
+			C.Ring(Key, 80.f, Y, 208.f, 60.f, 12.f);
+			C.Hit(Key, 80.f, Y, 208.f, 60.f).OnClick = [M, I] { M->SetKitTab(static_cast<ERideKitTab>(I)); };
 		}
-		P.Text(103.f, Mid(Y + 30.f, 19.f), Names[I], P.Font("Bold", 19.f), bOn ? Lit : Ink);
-		C.Ring(Key, 80.f, Y, 208.f, 60.f, 12.f);
-		C.Hit(Key, 80.f, Y, 208.f, 60.f).OnClick = [M, I] { M->SetKitTab(static_cast<ERideKitTab>(I)); };
-	}
+	};
 	if (!Pawn)
 	{
+		Sidebar();
 		return;
 	}
 	const FRideProfile& Profile = Pawn->Profile;
@@ -336,30 +358,29 @@ void URideMenu::PaintKit(FPaintContext& C) const
 	const float Pw = Across * TileW + (Across - 1) * TileGap + 2.f * Pad;
 	const float Left = Px + Pad;
 	C.Panel(Px, Top, Pw, High);
-	const int32 Part = PartOf(KitTab);
 	const FSlateFontInfo HintFont = P.Font("Medium", 15.f);
-	FString Hint;
-	if (KitTab == ERideKitTab::Outfits)
-	{
-		Hint = TEXT("A whole kit in one click, jersey to shoes");
-	}
-	else if (KitTab == ERideKitTab::Rider)
-	{
-		Hint = TEXT("Who's on the bike");
-	}
-	else if (Part < K::Parts)
-	{
-		Hint = K::Part(Part).Hint;
-	}
 
-	// The list scrolls under the heading.
-	constexpr float ListTop = 254.f, ListBottom = 1004.f;
+	// One list, headings and all. A click scrolls it to its section a frame at a time.
+	constexpr float ListTop = Top + 1.f, ListBottom = 1004.f, Heading = 115.f, Between = 34.f;
+	if (M->KitJump != INDEX_NONE && KitScrollMax > 0.f)
+	{
+		const float To = FMath::Min(KitTops[M->KitJump], KitScrollMax);
+		M->KitScroll = KS::Approach(KitScroll, To, C.Dt);
+		if (KitScroll == To)
+		{
+			M->KitJump = INDEX_NONE;
+		}
+	}
 	KitScroll = FMath::Clamp(KitScroll, 0.f, KitScrollMax);
 	const float ClipX = Px + 1.f, ClipW = Pw - 2.f;
-	float Y = 265.f - KitScroll; // the next section's top
-	int32 Column = 0;
-	float RowH = 0.f;
+	const bool bKeyMoved = bKeys && Focus != KitScrollFocus;
+	float Y = Top - KitScroll; // what comes next
+	int32 Column = 0, Section = 0;
+	float RowH = 0.f, SectionTop = 0.f, FirstRow = 0.f;
 	float ScrollTo = KitScroll;
+	float Tops[KitTabs] = {};
+	M->KitInView.Reset();
+	auto Seen = [&](float At, float H) { return At + H >= ListTop && At <= ListBottom; };
 	auto EndRow = [&]
 	{
 		if (Column > 0)
@@ -368,15 +389,41 @@ void URideMenu::PaintKit(FPaintContext& C) const
 			Column = 0;
 		}
 	};
+	auto Start = [&](ERideKitTab Which, const FString& Hint)
+	{
+		EndRow();
+		Section = static_cast<int32>(Which);
+		if (Section > 0)
+		{
+			Y += Between;
+		}
+		SectionTop = Y;
+		Tops[Section] = Y + KitScroll - Top;
+		if (Seen(Y, Heading))
+		{
+			P.Text(Left, Y + 65.f, Names[Section], P.Serif(36.f), Ink);
+			P.Text(Left, Y + 93.f, P.Fit(Hint, HintFont, Pw - 2.f * Pad), HintFont, Muted);
+		}
+		Y += Heading;
+		FirstRow = Y;
+	};
 	auto Group = [&](const TCHAR* Title)
 	{
 		EndRow();
-		if (Y + KitScroll > 266.f)
+		const bool bFirst = Y <= FirstRow;
+		if (!bFirst)
 		{
 			Y += 20.f - TileGap;
 		}
-		P.Text(Left, Mid(Y + 11.f, 13.f), FString(Title).ToUpper(), P.Font("Bold", 13.f, 0.14f), Muted);
+		if (Seen(Y, 32.f))
+		{
+			P.Text(Left, Mid(Y + 11.f, 13.f), FString(Title).ToUpper(), P.Font("Bold", 13.f, 0.14f), Muted);
+		}
 		Y += 32.f;
+		if (bFirst)
+		{
+			FirstRow = Y;
+		}
 	};
 	// One option. Plain is what it shows without a picture; Level is the one a locked bike needs.
 	auto Tile = [&](const FString& Key, const FString& Name, const FLinearColor& Plain, bool bOn, float H, int32 Level,
@@ -392,16 +439,19 @@ void URideMenu::PaintKit(FPaintContext& C) const
 		FHit& Out = C.Hit(Key, X, At, TileW, H);
 		Out.ClipTop = ListTop;
 		Out.ClipBottom = ListBottom;
+		Out.Section = Section;
 		Out.OnClick = MoveTemp(Click);
 		if (bKeys && Focus == Key && KitScrollFocus != Key)
 		{
-			// The keys moved here: bring it into view, with its section's name if that's just above.
-			ScrollTo += FMath::Min(0.f, At - 48.f - ListTop) + FMath::Max(0.f, At + H + 16.f - ListBottom);
+			// The keys moved here: bring it into view, with its section's heading from the first row.
+			const float Above = At <= FirstRow + 1.f ? SectionTop : At - 48.f;
+			ScrollTo += FMath::Min(0.f, Above - ListTop) + FMath::Max(0.f, At + H + 16.f - ListBottom);
 		}
 		if (At + H < ListTop || At > ListBottom)
 		{
 			return;
 		}
+		M->KitInView.Add(Key);
 		const float L = C.Lift(Key);
 		const float PictureH = bTall ? TallPicture : H;
 		const TObjectPtr<UTexture2D>* Picture = KitPictures.Find(Key);
@@ -454,59 +504,52 @@ void URideMenu::PaintKit(FPaintContext& C) const
 		}
 		C.Ring(Key, X, At, TileW, H, 12.f);
 	};
-	// A part's palette and then the outfits' colours for it.
-	auto Colours = [&](int32 Which, const TCHAR* Own, const TCHAR* Theirs, float H)
+	// A part's own colours, then the outfits', in one group.
+	auto Colours = [&](int32 Which, float H)
 	{
 		const K::FPart& Kp = K::Part(Which);
 		const int32 Worn = Pawn->KitWorn(Which);
+		const auto Same = [Which](int32 A, int32 B)
+		{
+			return PickName(Which, A) == PickName(Which, B) &&
+			       K::SwatchColour(Which, A).ToFColorSRGB() == K::SwatchColour(Which, B).ToFColorSRGB();
+		};
+		const int32 WornAs = Worn >= 0 && Worn < K::SwatchCount(Which) ? KS::DrawnAs(Worn, Same) : Worn;
 		for (int32 I = 0; I < K::SwatchCount(Which); ++I)
 		{
-			if (I == 0)
+			if (KS::DrawnAs(I, Same) != I)
 			{
-				Group(Own);
-			}
-			else if (I == Kp.Swatches.Num())
-			{
-				Group(Theirs);
+				continue;
 			}
 			const bool bBare = Which == K::Gloves && I == 0;
 			Tile(TileKey(Kp.Key, I), PickName(Which, I),
-			     bBare ? K::SwatchColour(K::Skin, Pawn->KitWorn(K::Skin)) : K::SwatchColour(Which, I), I == Worn, H, 0,
+			     bBare ? K::SwatchColour(K::Skin, Pawn->KitWorn(K::Skin)) : K::SwatchColour(Which, I), I == WornAs, H, 0,
 			     [Edit, Which, I] { Edit([Which, I](FRideProfile& Pr) { Pr.Kit[Which] = I; }); });
 		}
 	};
 
 	P.Out.PushClip(FSlateClippingZone(P.G.ToPaintGeometry(FVector2f(ClipW * P.S, (ListBottom - ListTop) * P.S),
 	                                                      FSlateLayoutTransform(FVector2f(ClipX * P.S, ListTop * P.S)))));
-	FString Wears; // the preview's caption
+	FString Wears[KitTabs]; // the preview's caption, for each section
 	const auto Named = [](int32 Which, int32 Pick) { return Pick < 0 ? FString(TEXT("the original colour")) : PickName(Which, Pick); };
-	switch (KitTab)
+	const auto Worn = [&](ERideKitTab Which) -> FString& { return Wears[static_cast<int32>(Which)]; };
+
+	Start(ERideKitTab::Rider, TEXT("Who's on the bike"));
 	{
-	case ERideKitTab::Outfits:
-		Wears = TEXT("Wearing your own mix");
-		for (int32 I = 0; I < K::KitCount(); ++I)
+		Group(TEXT("Body"));
+		const int32 Body = S::BodyIndex(TCHAR_TO_UTF8(*Profile.Body));
+		for (int32 I = 0; I < static_cast<int32>(UE_ARRAY_COUNT(S::Bodies)); ++I)
 		{
-			const Veloverse::FReward* Reward = K::KitReward(I);
-			const FString Name = Reward ? FString(UTF8_TO_TCHAR(Reward->Name)) : FString();
-			const bool bWorn = K::KitWorn(Profile.Kit, I);
-			if (bWorn)
-			{
-				Wears = TEXT("Wearing ") + Name;
-			}
-			Tile(TileKey(TEXT("outfit"), I), Name, FLinearColor::Black, bWorn, TallH, 0,
-			     [Edit, I]
-			     {
-				     Edit([I](FRideProfile& Pr)
-				     {
-					     for (int32 Which = K::Jersey; Which <= K::Shoes; ++Which)
-					     {
-						     Pr.Kit[Which] = K::KitSwatchIndex(Which, I);
-					     }
-				     });
-			     });
+			Tile(TileKey(TEXT("body"), I), UTF8_TO_TCHAR(S::Bodies[I].Name), FLinearColor::Black, I == Body, TallH, 0,
+			     [Edit, I] { Edit([I](FRideProfile& Pr) { Pr.Body = UTF8_TO_TCHAR(S::Bodies[I].Key); }); });
 		}
-		break;
-	case ERideKitTab::Bike:
+		Group(TEXT("Skin tone"));
+		Colours(K::Skin, TileH);
+		Group(TEXT("Hair"));
+		Colours(K::Hair, 72.f);
+		Worn(ERideKitTab::Rider) = FString::Printf(TEXT("%s skin, %s hair"), *PickName(K::Skin, Pawn->KitWorn(K::Skin)),
+		                                           *PickName(K::Hair, Pawn->KitWorn(K::Hair)).ToLower());
+	}
 	{
 		// The converter must outlive Riding, which points into it.
 		const FTCHARToUTF8 RidingUtf8(*Profile.Bike);
@@ -515,9 +558,16 @@ void URideMenu::PaintKit(FPaintContext& C) const
 		bool bAnyLocked = false;
 		for (int32 I = 0; I < static_cast<int32>(S::BikeCount); ++I)
 		{
+			bAnyLocked |= !S::BikeUnlocked(S::Bikes[I], Profile.Xp, Riding);
+		}
+		Start(ERideKitTab::Bike,
+		      bAnyLocked ? FString::Printf(TEXT("You're level %d. New bikes open as you level up."),
+		                                   static_cast<int32>(Veloverse::LevelFor(Profile.Xp).Level))
+		                 : FString(TEXT("Every bike is open.")));
+		for (int32 I = 0; I < static_cast<int32>(S::BikeCount); ++I)
+		{
 			const S::FBike& B = S::Bikes[I];
 			const bool bLocked = !S::BikeUnlocked(B, Profile.Xp, Riding);
-			bAnyLocked |= bLocked;
 			// A locked bike can be looked at but not taken: its tile names the level that opens it.
 			Tile(TileKey(TEXT("bike"), I), UTF8_TO_TCHAR(B.Name), FLinearColor::Black, I == Ridden, TallH,
 			     bLocked ? S::BikeLevel(B) : 0,
@@ -529,58 +579,95 @@ void URideMenu::PaintKit(FPaintContext& C) const
 				     }
 			     });
 		}
-		Hint = bAnyLocked ? FString::Printf(TEXT("You're level %d. New bikes open as you level up."),
-		                                    static_cast<int32>(Veloverse::LevelFor(Profile.Xp).Level))
-		                  : FString(TEXT("Every bike is open."));
-		Wears = FString(TEXT("Riding ")) + UTF8_TO_TCHAR(S::Bikes[Ridden].Name);
-		break;
+		Worn(ERideKitTab::Bike) = FString(TEXT("Riding ")) + UTF8_TO_TCHAR(S::Bikes[Ridden].Name);
 	}
-	case ERideKitTab::Rider:
+	Start(ERideKitTab::Outfits, TEXT("A whole kit in one click, jersey to shoes"));
+	Worn(ERideKitTab::Outfits) = TEXT("Wearing your own mix");
+	for (int32 I = 0; I < K::KitCount(); ++I)
 	{
-		Group(TEXT("Body"));
-		const int32 Body = S::BodyIndex(TCHAR_TO_UTF8(*Profile.Body));
-		for (int32 I = 0; I < static_cast<int32>(UE_ARRAY_COUNT(S::Bodies)); ++I)
+		const Veloverse::FReward* Reward = K::KitReward(I);
+		const FString Name = Reward ? FString(UTF8_TO_TCHAR(Reward->Name)) : FString();
+		const bool bWorn = K::KitWorn(Profile.Kit, I);
+		if (bWorn)
 		{
-			Tile(TileKey(TEXT("body"), I), UTF8_TO_TCHAR(S::Bodies[I].Name), FLinearColor::Black, I == Body, TallH, 0,
-			     [Edit, I] { Edit([I](FRideProfile& Pr) { Pr.Body = UTF8_TO_TCHAR(S::Bodies[I].Key); }); });
+			Worn(ERideKitTab::Outfits) = TEXT("Wearing ") + Name;
 		}
-		Colours(K::Skin, TEXT("Skin tone"), TEXT(""), TileH);
-		Colours(K::Hair, TEXT("Hair"), TEXT(""), 72.f);
-		Wears = FString::Printf(TEXT("%s skin, %s hair"), *PickName(K::Skin, Pawn->KitWorn(K::Skin)),
-		                        *PickName(K::Hair, Pawn->KitWorn(K::Hair)).ToLower());
-		break;
+		Tile(TileKey(TEXT("outfit"), I), Name, FLinearColor::Black, bWorn, TallH, 0,
+		     [Edit, I]
+		     {
+			     Edit([I](FRideProfile& Pr)
+			     {
+				     for (int32 Which = K::Jersey; Which <= K::Shoes; ++Which)
+				     {
+					     Pr.Kit[Which] = K::KitSwatchIndex(Which, I);
+				     }
+			     });
+		     });
 	}
-	case ERideKitTab::Jersey:
-		Colours(K::Jersey, TEXT("Jersey"), TEXT("Jersey, from the outfits"), TileH);
-		Colours(K::Accent, TEXT("Accent"), TEXT("Accent, from the outfits"), TileH);
+	for (const ERideKitTab Which : {ERideKitTab::Helmet, ERideKitTab::Jersey, ERideKitTab::Bibs, ERideKitTab::Socks,
+	                                ERideKitTab::Shoes, ERideKitTab::Gloves})
 	{
-		const int32 Body = Pawn->KitWorn(K::Jersey), Trim = Pawn->KitWorn(K::Accent);
-		Wears = Body < 0 && Trim < 0 ? FString(TEXT("Wearing the original colours"))
-		                             : FString::Printf(TEXT("Wearing %s with %s"), *Named(K::Jersey, Body), *Named(K::Accent, Trim));
-		break;
-	}
-	default:
-	{
-		Colours(Part, TEXT("Colours"), TEXT("From the outfits"), TileH);
-		const int32 Worn = Pawn->KitWorn(Part);
-		Wears = Part == K::Gloves && Worn == 0 ? FString(TEXT("Bare hands")) : TEXT("Wearing ") + Named(Part, Worn);
-		break;
-	}
+		const int32 Part = PartOf(Which);
+		Start(Which, K::Part(Part).Hint);
+		if (Which == ERideKitTab::Jersey)
+		{
+			Group(TEXT("Jersey"));
+			Colours(K::Jersey, TileH);
+			Group(TEXT("Accent"));
+			Colours(K::Accent, TileH);
+			const int32 Body = Pawn->KitWorn(K::Jersey), Trim = Pawn->KitWorn(K::Accent);
+			Worn(Which) = Body < 0 && Trim < 0
+			                  ? FString(TEXT("Wearing the original colours"))
+			                  : FString::Printf(TEXT("Wearing %s with %s"), *Named(K::Jersey, Body), *Named(K::Accent, Trim));
+		}
+		else
+		{
+			Colours(Part, TileH);
+			const int32 Pick = Pawn->KitWorn(Part);
+			Worn(Which) = Part == K::Gloves && Pick == 0 ? FString(TEXT("Bare hands")) : TEXT("Wearing ") + Named(Part, Pick);
+		}
 	}
 	EndRow();
 	P.Out.PopClip();
-	KitScrollMax = FMath::Max(0.f, Y + KitScroll - TileGap + 16.f - ListBottom);
-	KitScroll = FMath::Clamp(ScrollTo, 0.f, KitScrollMax);
-	KitScrollFocus = bKeys ? Focus : FString();
 
-	P.Text(Left, 215.f, Names[static_cast<int32>(KitTab)], P.Serif(36.f), Ink);
-	P.Text(Left, 243.f, P.Fit(Hint, HintFont, Pw - 2.f * Pad), HintFont, Muted);
+	// Room under the last section lets it scroll up to its heading like the others.
+	const float ViewH = ListBottom - Top;
+	const float Content = Y + KitScroll - TileGap - Top;
+	KitScrollMax = FMath::Max(0.f, Content + KS::EndSpace(ViewH, Content - Tops[KitTabs - 1]) - ViewH);
+	FMemory::Memcpy(M->KitTops, Tops, sizeof(Tops));
+	const FHit* Focused = Find(Focus);
+	if (bKeyMoved && Focused && Focused->Section != INDEX_NONE)
+	{
+		M->KitJump = INDEX_NONE;
+		M->bKitByFocus = true;
+	}
+	KitScroll = FMath::Clamp(ScrollTo, 0.f, KitScrollMax);
+	if (bKeys)
+	{
+		KitScrollFocus = Focus;
+	}
+	const int32 Mark = M->KitJump != INDEX_NONE ? M->KitJump
+	                   : bKeys && M->bKitByFocus && Focused && Focused->Section != INDEX_NONE
+	                       ? Focused->Section
+	                       : KS::Marked(Tops, KitTabs, KitScroll);
+	if (Mark != static_cast<int32>(M->KitTab))
+	{
+		UE_LOG(LogTemp, Display, TEXT("RIDE kit mark %s at scroll %.0f"), Names[Mark], KitScroll);
+		M->KitTab = static_cast<ERideKitTab>(Mark);
+	}
+	const int32 Before = M->KitSettled.Shown;
+	const ERideKitTab Viewed = static_cast<ERideKitTab>(M->KitSettled.Tick(Mark, M->KitJump != INDEX_NONE, C.Dt));
+	if (static_cast<int32>(Viewed) != Before)
+	{
+		UE_LOG(LogTemp, Display, TEXT("RIDE kit preview %s"), Names[static_cast<int32>(Viewed)]);
+	}
+	Sidebar();
 	if (KitScrollMax > 0.f)
 	{
-		const float TrackH = ListBottom - ListTop - 8.f;
-		const float ThumbH = FMath::Max(32.f, TrackH * TrackH / (TrackH + KitScrollMax));
-		const float ThumbY = ListTop + (TrackH - ThumbH) * KitScroll / KitScrollMax;
-		P.Round(Px + Pw - 14.f, ListTop, 4.f, TrackH, 2.f, InkA(0.1f));
+		const float TrackTop = Top + 16.f, TrackH = High - 32.f;
+		const float ThumbH = FMath::Max(32.f, TrackH * ViewH / (ViewH + KitScrollMax));
+		const float ThumbY = TrackTop + (TrackH - ThumbH) * KitScroll / KitScrollMax;
+		P.Round(Px + Pw - 14.f, TrackTop, 4.f, TrackH, 2.f, InkA(0.1f));
 		P.Round(Px + Pw - 14.f, ThumbY, 4.f, ThumbH, 2.f, InkA(0.36f));
 	}
 
@@ -591,7 +678,7 @@ void URideMenu::PaintKit(FPaintContext& C) const
 	const float Shown = P.S * PixelScale; // screen pixels a frame unit
 	const float Sharp = FMath::Min(FMath::Min(1.5f * Shown, FMath::Max(2.f, Shown)), 2560.f / Vw);
 	const FIntPoint Pixels(FMath::RoundToInt32(Vw * Sharp / 8.f) * 8, FMath::RoundToInt32(High * Sharp / 8.f) * 8);
-	if (const FSlateBrush* Shot = Pawn->KitPreview(16.f * P.S, ViewOf(KitTab), Pixels))
+	if (const FSlateBrush* Shot = Pawn->KitPreview(16.f * P.S, ViewOf(Viewed), Pixels))
 	{
 		P.Image(Vx, Top, Vw, High, Shot);
 	}
@@ -641,5 +728,7 @@ void URideMenu::PaintKit(FPaintContext& C) const
 	};
 	Chip(Vx + Vw - 25.f, Top + 49.f, bKeys && Focus == View ? TEXT("Left and right turn it") : TEXT("Drag to turn"),
 	     Icons::Cadence, true);
-	Chip(Vx + 25.f, Bottom - 49.f, Wears, nullptr, false);
+	Chip(Vx + 25.f, Bottom - 49.f, Wears[Mark], nullptr, false);
+	const float Ms = static_cast<float>((FPlatformTime::Seconds() - Began) * 1000.0);
+	M->KitPaintMs = KitPaintMs > 0.f ? FMath::Lerp(KitPaintMs, Ms, 0.05f) : Ms;
 }

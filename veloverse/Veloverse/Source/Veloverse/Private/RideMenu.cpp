@@ -184,6 +184,12 @@ void URideMenu::Show(ERideMenuPage Page)
 	{
 		KitBack = Current == ERideMenuPage::Settings ? ERideMenuPage::Settings : ERideMenuPage::Start;
 		KitScroll = 0.f;
+		KitTab = ERideKitTab::Rider;
+		KitJump = INDEX_NONE;
+		bKitByFocus = false;
+		KitSettled = {};
+		KitScrollFocus.Reset();
+		FMemory::Memzero(KitTops);
 	}
 	if (Page == ERideMenuPage::Summary && Current != ERideMenuPage::Summary && Pawn && Pawn->bStarted)
 	{
@@ -784,10 +790,57 @@ void URideMenu::MoveFocus(FVector2f Direction)
 	}
 	const FVector2f Centre(From->X + From->W * 0.5f, From->Y + From->H * 0.5f);
 	const FHit* Best = nullptr;
+	const bool bKit = Current == ERideMenuPage::Kit;
+	const bool bInList = From->Section != INDEX_NONE;
+	const bool bSidebar = From->Key.StartsWith(TEXT("kittab"));
+	// A list tile out of the window.
+	const auto Hidden = [](const FHit& H) { return H.Y + H.H <= H.ClipTop || H.Y >= H.ClipBottom; };
+	if (bKit && bInList && Direction.Y != 0.f)
+	{
+		// Up and down go a row at a time, on into the next section, never past a short row.
+		float Nearest = TNumericLimits<float>::Max(), Off = Nearest;
+		for (const FHit& H : Hits)
+		{
+			const float Ahead = (H.Y - From->Y) * Direction.Y;
+			if (H.Section == INDEX_NONE || Ahead < 1.f)
+			{
+				continue;
+			}
+			const float Across = FMath::Abs(H.X - From->X);
+			if (Ahead < Nearest - 1.f || (Ahead < Nearest + 1.f && Across < Off))
+			{
+				Nearest = FMath::Min(Nearest, Ahead);
+				Off = Across;
+				Best = &H;
+			}
+		}
+		if (Best || Direction.Y > 0.f)
+		{
+			Focus = Best ? Best->Key : Focus;
+			return;
+		}
+	}
+	if (bKit && bSidebar && Direction.X > 0.f)
+	{
+		// Into the marked section, at its first tile in view.
+		if (const FHit* First = Hits.FindByPredicate([&](const FHit& H)
+		                                             { return H.Section == static_cast<int32>(KitTab) && !Hidden(H); }))
+		{
+			Focus = First->Key;
+			return;
+		}
+	}
 	float BestScore = TNumericLimits<float>::Max();
 	for (const FHit& H : Hits)
 	{
 		if (H.Key == From->Key || (!H.OnClick && !H.OnDrag))
+		{
+			continue;
+		}
+		// From outside the list only what's in view can be reached, and the sidebar's up and down
+		// stay in the sidebar.
+		if (bKit && H.Section != INDEX_NONE &&
+		    ((!bInList && (Hidden(H) || (bSidebar && Direction.Y != 0.f))) || (bInList && Direction.Y != 0.f)))
 		{
 			continue;
 		}
@@ -810,7 +863,10 @@ void URideMenu::MoveFocus(FVector2f Direction)
 	}
 	if (Best)
 	{
-		Focus = Best->Key;
+		// Out of the list to the sidebar lands on the section being looked at.
+		Focus = bKit && bInList && Best->Key.StartsWith(TEXT("kittab"))
+		            ? FString::Printf(TEXT("kittab%d"), static_cast<int32>(KitTab))
+		            : Best->Key;
 	}
 }
 
@@ -876,6 +932,16 @@ FReply URideMenu::NativeOnKeyDown(const FGeometry& Geometry, const FKeyEvent& Ev
 	const bool bRight =
 		Key == EKeys::Right || Key == EKeys::Gamepad_DPad_Right || Key == EKeys::Gamepad_LeftStick_Right;
 	const bool bPress = Key == EKeys::Enter || Key == EKeys::SpaceBar || Key == EKeys::Gamepad_FaceButton_Bottom;
+	// The Kit page's previous and next section.
+	const bool bBefore = Key == EKeys::PageUp || Key == EKeys::Gamepad_LeftShoulder;
+	const bool bAfter = Key == EKeys::PageDown || Key == EKeys::Gamepad_RightShoulder;
+	if (Current == ERideMenuPage::Kit && (bBefore || bAfter))
+	{
+		bKeys = true;
+		SetKitTab(static_cast<ERideKitTab>(FMath::Clamp(static_cast<int32>(KitTab) + (bAfter ? 1 : -1), 0,
+		                                                static_cast<int32>(ERideKitTab::Count) - 1)));
+		return FReply::Handled();
+	}
 	if (!bUp && !bDown && !bLeft && !bRight && !bPress && Key != EKeys::Tab)
 	{
 		return Super::NativeOnKeyDown(Geometry, Event);
@@ -959,6 +1025,7 @@ FReply URideMenu::NativeOnMouseButtonDown(const FGeometry& Geometry, const FPoin
 			continue;
 		}
 		Focus = H.Key;
+		KitScrollFocus = H.Key; // what the mouse picked is in view already: don't scroll to it
 		if (H.OnDrag)
 		{
 			Dragging = H.Key;

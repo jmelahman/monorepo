@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# Stills of the Kit page: every tab, two of them on the other body, a scrolled list, the arrow
-# keys, the start screen and Settings > Ride (ARidePlayerController's -RideTourKit), at each size
-# asked for. Everything runs in a private home, at a level that leaves some bikes locked: the
+# Stills of the Kit page: its top, every section reached from the sidebar, the list wheeled to its
+# middle and end, the arrow keys, a shoulder button, the start screen and Settings > Ride
+# (ARidePlayerController's -RideTourKit), at each size asked for. Everything runs in a private home, at a level that leaves some bikes locked: the
 # user's own profile is never touched.
 # Usage (inside vv): scripts/kit_stills.sh [WIDTHxHEIGHT...], default 1920x1080 1280x720
 # KIT_CHECK=1 sets everything up, says what it would launch, and stops before Unreal.
@@ -74,12 +74,12 @@ for size; do
 		SDL_AUDIODRIVER=dummy SDL_AUDIO_DRIVER=dummy "${game[@]}" >"$log" 2>&1 </dev/null
 	status=$?
 	echo "$size: exit $status"
-	grep -a -E "RIDE (kit|shot)|Kit/|Error|Fatal" "$log" | cut -c30-200 | tail -30
+	grep -a -E "RIDE (kit|shot|menu frame)|Kit/|Error|Fatal" "$log" | cut -c30-200 | tail -150
 	cat "$ue_home/.config/Veloverse/profile.json" # what the tour saved
 	ue_home_release
 	[ "$status" -eq 0 ] || failed=1
-	for shot in 00_start 01_outfits 02_helmet 03_jersey 04_bibs 05_socks 06_shoes 07_gloves 08_bike \
-		09_rider 10_rider_female 11_jersey_female 12_jersey_scrolled 13_keys 14_settings_ride; do
+	for shot in 00_start 01_rider 02_bike 03_outfits 04_helmet 05_jersey 06_bibs 07_socks 08_shoes \
+		09_gloves 10_rider_female 11_wheel_middle 12_wheel_end 13_keys 14_shoulder 15_settings_ride; do
 		[ -s "$out/kit_$shot.png" ] || {
 			echo "kit_stills: no $size/kit_$shot.png" >&2
 			failed=1

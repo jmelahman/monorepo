@@ -209,13 +209,14 @@ void ARidePlayerController::DetectQualityOnFirstLaunch()
 	       GRHIDeviceIsIntegrated ? TEXT("integrated") : TEXT("dedicated"), Gb, Level);
 }
 
-// -RideTourKit: every tab of the Kit page, two of them on the other body too, a scrolled list, a
-// helmet picked with the arrow keys, and the setting that used to sit among the kit.
+// -RideTourKit: the Kit page as it opens, each section reached from the sidebar, the list wheeled to
+// its middle and end, a helmet picked and the next section walked into with the arrow keys, a
+// shoulder button's jump, and the setting that used to sit among the kit.
 void ARidePlayerController::KitTour()
 {
-	const TCHAR* Shots[] = {TEXT("start"), TEXT("outfits"), TEXT("helmet"), TEXT("jersey"), TEXT("bibs"), TEXT("socks"),
-		TEXT("shoes"), TEXT("gloves"), TEXT("bike"), TEXT("rider"), TEXT("rider_female"), TEXT("jersey_female"),
-		TEXT("jersey_scrolled"), TEXT("keys"), TEXT("settings_ride")};
+	const TCHAR* Shots[] = {TEXT("start"), TEXT("rider"), TEXT("bike"), TEXT("outfits"), TEXT("helmet"), TEXT("jersey"),
+		TEXT("bibs"), TEXT("socks"), TEXT("shoes"), TEXT("gloves"), TEXT("rider_female"), TEXT("wheel_middle"),
+		TEXT("wheel_end"), TEXT("keys"), TEXT("shoulder"), TEXT("settings_ride")};
 	const int32 Page = TourStep / 2;
 	if (TourStep % 2 == 0)
 	{
@@ -230,12 +231,19 @@ void ARidePlayerController::KitTour()
 			const FString File = TourDir / FString::Printf(TEXT("kit_%02d_%s.png"), Page, Shots[Page]);
 			FScreenshotRequest::RequestScreenshot(File, true, false);
 			UE_LOG(LogTemp, Display, TEXT("RIDE shot %s"), *File);
+			UE_LOG(LogTemp, Display, TEXT("RIDE kit at shot %d: %s"), Page, *Menu->KitState());
 		}
 		++TourStep;
 		return;
 	}
 	// The keys go to the page as it was last painted, so each has a step to itself.
-	static const FKey Keys[] = {EKeys::Right, EKeys::Right, EKeys::Down, EKeys::Enter};
+	static const FKey Keys[] = {EKeys::Right, EKeys::Right, EKeys::Right, EKeys::Enter, EKeys::Down, EKeys::Down,
+		EKeys::Down, EKeys::Down, EKeys::Down};
+	auto PressKey = [](const FKey& Key)
+	{
+		FSlateApplication::Get().ProcessKeyDownEvent(FKeyEvent(Key, FModifierKeysState(), 0, false, 0, 0));
+		FSlateApplication::Get().ProcessKeyUpEvent(FKeyEvent(Key, FModifierKeysState(), 0, false, 0, 0));
+	};
 	if (Page == 12 && TourKeys < static_cast<int32>(UE_ARRAY_COUNT(Keys)))
 	{
 		if (TourKeys < 0)
@@ -250,10 +258,11 @@ void ARidePlayerController::KitTour()
 		}
 		else
 		{
-			FSlateApplication::Get().ProcessKeyDownEvent(FKeyEvent(Keys[TourKeys], FModifierKeysState(), 0, false, 0, 0));
-			FSlateApplication::Get().ProcessKeyUpEvent(FKeyEvent(Keys[TourKeys], FModifierKeysState(), 0, false, 0, 0));
 			const ARidePawn* R = Rider();
-			UE_LOG(LogTemp, Display, TEXT("RIDE kit key %s: helmet %d"), *Keys[TourKeys].ToString(), R ? R->Profile.Kit[Veloverse::Kit::Helmet] : -2);
+			// What the last key did, then the next.
+			UE_LOG(LogTemp, Display, TEXT("RIDE kit before key %s: helmet %d, %s"), *Keys[TourKeys].ToString(),
+			       R ? R->Profile.Kit[Veloverse::Kit::Helmet] : -2, *Menu->KitState());
+			PressKey(Keys[TourKeys]);
 		}
 		++TourKeys;
 		return;
@@ -268,22 +277,24 @@ void ARidePlayerController::KitTour()
 			R->SetProfile(Changed);
 		}
 	};
-	if (Page < static_cast<int32>(ERideKitTab::Count))
-	{
-		if (Page == 0)
-		{
-			Open(ERideMenuPage::Kit);
-		}
-		Menu->SetKitTab(static_cast<ERideKitTab>(Page));
-		return;
-	}
 	switch (Page)
 	{
-	case 9: Dress(TEXT("female")); break;
-	case 10: Menu->SetKitTab(ERideKitTab::Jersey); break;
-	case 11: Menu->ScrollKit(560.f); break;
+	case 0: Open(ERideMenuPage::Kit); break; // it opens at the top, on Rider
+	// The sidebar's entries, clicked, down to the last.
+	case 1:
+	case 2:
+	case 3:
+	case 4:
+	case 5:
+	case 6:
+	case 7:
+	case 8: Menu->ClickHit(FString::Printf(TEXT("kittab%d"), Page)); break;
+	case 9: Dress(TEXT("female")); Menu->ClickHit(TEXT("kittab0")); break;
+	case 10: Menu->ScrollKit(2600.f); break; // the wheel, to the middle
+	case 11: Menu->ScrollKit(100000.f); break; // and to the end
 	case 12: break; // the keys, above
-	case 13: Open(ERideMenuPage::Settings); Menu->SetTab(ERideSettingsTab::Ride); break;
+	case 13: PressKey(EKeys::Gamepad_RightShoulder); break;
+	case 14: Open(ERideMenuPage::Settings); Menu->SetTab(ERideSettingsTab::Ride); break;
 	default: Quit(); break;
 	}
 }
