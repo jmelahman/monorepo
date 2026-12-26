@@ -1039,6 +1039,27 @@ def bend_hips(rider, fits):
 HIP_FRAMES = {"Pedal": 6, "Pedal_Easy": 15, "Pedal_Hard": 15}
 
 
+def bend_knees(rider):
+    """Keep the inside of the bend from folding back through itself under linear skinning."""
+    mesh = rider.mesh
+    co = mesh_co(mesh, world=False)
+    # The deeper male calf needs a longer transition. At full flexion the old weights
+    # reversed adjacent rows behind both knees. Keep the original kneecap and side contours.
+    half = 0.120 if FEMALE else 0.160
+    for s, _ in SIDES:
+        names = [f"thigh_{s}", f"calf_{s}"]
+        x, _, z = (co - np.array(rider.rig.data.bones[names[1]].head_local)).T
+        weights = vertex_weights(mesh, names)
+        total = weights.sum(1)
+        back = smoothstep(0.005, -0.030, x)
+        blend = back * smoothstep(half + 0.045, half, np.abs(z))
+        rows = np.flatnonzero((total > 0.99) & (blend > 0))
+        calf = total * smoothstep(half, -half, z)
+        weights[:, 1] += blend * (calf - weights[:, 1])
+        weights[:, 0] = total - weights[:, 1]
+        set_vertex_weights(mesh, names, weights, rows)
+
+
 def finish_body(rider, fits):
     """The body's last shaping, once the fit is solved (it needs the riding pose)."""
     tailoring().smooth_calves(rider.mesh, rider.rig)
@@ -3281,6 +3302,29 @@ def straighten_hem(rider):
     return most
 
 
+def glove_finish(p, rig, grain):
+    """A knit back inset into a suede palm and knuckle guard. Hand-local metres keep
+    the seam continuous across UV islands. Return tint multiplier, height and roughness."""
+    shade, height, rough = np.empty((3, len(p)), np.float32)
+    for s, side in SIDES:
+        pick = p[:, 1] * side > 0
+        bone = rig.data.bones[f"hand_{s}"]
+        x, y, z = ((p[pick] - np.array(bone.head_local)) @ np.array(bone.matrix_local.to_3x3())).T
+        # Signed distance inside a curved panel, tapering into the wrist.
+        edge = np.minimum(0.065 - y - 12 * x**2, 0.022 + 0.20 * y - np.abs(x))
+        edge = np.minimum(edge, -z)
+        knit = smoothstep(-0.001, 0.001, edge)
+        seam = ridge(edge, 0.0014)
+        thread = ridge(edge + 0.0028, 0.0009) * (0.65 + 0.35 * np.cos(1200 * (y + np.abs(x))))
+        weave = np.sin(1550 * (x + y)) * np.sin(1550 * (x - y))
+        nap = np.clip(grain[pick], -2, 2)
+        detail = knit * weave + 0.42 * nap
+        shade[pick] = 0.87 + 0.19 * knit + 0.14 * detail - 0.34 * seam + 0.26 * thread
+        height[pick] = 0.42 + 0.19 * detail - 0.48 * seam + 0.24 * thread
+        rough[pick] = 0.78 + 0.10 * knit + 0.03 * detail
+    return shade, height, rough
+
+
 def paint_body(rider, out, size, tan_t):
     """The body's colour, normal and roughness textures. tan_t: where along the forearm (0
     elbow, 1 wrist) the cockpit view's frame first cuts it, for the tan line."""
@@ -3451,13 +3495,13 @@ def paint_body(rider, out, size, tan_t):
     kit = np.isin(lab_img, KIT_LABELS)
     base[kit] *= (1 + 0.01 * lo[kit] + 0.004 * fine[kit])[:, None]
     glove, cuff, piping = tailoring().glove_fields(pimg, skin, rider.rig)
-    mesh = np.sin(820 * (x_img + y_img)) * np.sin(820 * (z_img - y_img))
+    mitt = glove > 0
+    dye, pile, matte = glove_finish(pimg[mitt], rider.rig, fine[mitt])
     glove_colour = (glove - cuff)[..., None] * np.array(GLOVE) + cuff[..., None] * np.array(ACCENT)
     bare = shade_of(base, flat, cov)
     flat = flat * (1 - glove[..., None]) + glove_colour
-    base = (
-        base * (1 - glove[..., None]) + glove_colour * (1 + 0.08 * mesh - 0.26 * piping)[..., None]
-    )
+    glove_colour[mitt] *= dye[:, None]
+    base = base * (1 - glove[..., None]) + glove_colour * (1 - 0.26 * piping)[..., None]
     # Red is the shade as painted. Green is the same body without its gloves: bare hands took on
     # the mitts' mesh, seams and cuff as a step at the wrist.
     shades = np.stack([shade_of(base, flat, cov), bare, bare], -1)
@@ -3503,7 +3547,8 @@ def paint_body(rider, out, size, tan_t):
     gloss *= skin
     h += 0.82 * folds - 0.48 * (raglan + binding)
     h = h + 0.6 * blur(relief, 1)  # light: the geometry and lighting carry the forms
-    gloved = h + glove * (0.28 + 0.08 * mesh) - 0.42 * piping
+    gloved = h - 0.42 * piping
+    gloved[mitt] += glove[mitt] * pile
     for name, height in (("Normal", gloved), ("NormalBare", h)):
         nrm = normal_from_height(height, 1.0)
         nrm[~cov] = (0.5, 0.5, 1.0)
@@ -3514,7 +3559,9 @@ def paint_body(rider, out, size, tan_t):
     rough -= 0.05 * folds
     rough[kit] += 0.03 * knit[kit] - 0.015
     # as the shade: red with the gloves, green without
-    rough = np.clip(np.stack([rough + glove * 0.16, rough, rough], -1), 0.3, 1.0)
+    gloved = rough.copy()
+    gloved[mitt] += glove[mitt] * (matte - rough[mitt])
+    rough = np.clip(np.stack([gloved, rough, rough], -1), 0.3, 1.0)
     rough = dilate(rough, cov, 8)
     save_png(os.path.join(out, "T_Body_BaseColor.png"), to_srgb(base), "sRGB")
     save_png(os.path.join(out, "T_Body_Roughness.png"), rough, "Non-Color")
@@ -4444,6 +4491,7 @@ def stage_all(opts):
     paint_shoes(shoes, rider, out, min(tex, 1024))
     hook_textures(mats, out)
     assign_body_materials(rider, bmap, mats)
+    bend_knees(rider)  # after painting: the leg labels use the original weights
     for ob in parts:
         if not ob.modifiers:
             mod = ob.modifiers.new("Armature", "ARMATURE")

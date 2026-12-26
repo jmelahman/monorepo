@@ -227,7 +227,10 @@ The body is MPFB 2's base human, built with these settings:
     little) and ends at z 1.076. The thigh is 0.454 m and the calf 0.470 m.
 - **Lower legs:** radial calf taper and smoothing perpendicular to the shin leave the knee,
   ankle and sock height intact. The knee pole is 23 mm outboard of the pedal centreline;
-  the pedal and foot targets stay fixed.
+  the pedal and foot targets stay fixed. After painting, `bend_knees` spreads the thigh-to-calf
+  weights behind each knee. At deep flexion the original weights folded adjacent triangles
+  almost flat against one another on both bodies, producing dark and light patches. Check
+  neighbouring face normals through the stroke, not just the silhouette at rest.
 - **Helpers:** MPFB's helper geometry is removed. Only the eyeballs and eyelashes are kept, as
   cheap meshes.
 - **Forearms:** remodelled for the cockpit view (`shape_arms`), in the hoods grip with the palm
@@ -554,6 +557,10 @@ build also writes masks (linear, not sRGB), one region per channel:
 sRGB off), not an RGB mask. Its alpha is independent data, not opacity. The cuff uses
 the accent channel. The importer reads the glove colour from stats and falls back
 to charcoal for older exports.
+
+`glove_finish` paints a knit back, a matte suede surround and stitching in the hand bone's
+frame. It changes the gloved shade, normal, roughness and preview colour, not coverage:
+the separate thumb cut and cuff still come from `glove_fields`.
 
 - **Channels sum to 1** on the body, and edges are antialiased, so a region's colour is a
   plain weighted sum: `colour = Σ channel × its colour parameter`.
