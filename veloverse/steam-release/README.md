@@ -51,7 +51,8 @@ Still missing:
 ## Store screenshots
 
 In `screenshots/`, numbered in store order. All are 2560x1440 PNG frames of the game at Epic
-quality with the normal HUD, unretouched. `06-ride-summary.png` is still to come.
+quality with the normal HUD, unretouched. 06 is the Stats page with a demo
+rider's data, not a ride.
 
 | File | Scene | Tour metre | Time of day, weather | Seconds in | Extra flags |
 | --- | --- | --- | --- | --- | --- |
@@ -60,6 +61,7 @@ quality with the normal HUD, unretouched. `06-ride-summary.png` is still to come
 | `03-the-moor.png` | The Moor | 62950 | 2, 1 | 28 | `-RideSunPitch=30 -RideTreeCull=900` |
 | `04-rain-workout.png` | Sweet Spot workout in the rain | 71000 | 3, 3 | 24 | `-RideWorkout=Sweet -RideWorkoutSkip=593` |
 | `05-greenwood.png` | Greenwood | 19475 | 2, 1 | 24 | as 01 |
+| `06-stats-overview.png` | Stats page, Overview, Year | 14600 | 2, 1 | 13 | see below |
 | `07-the-coast.png` | The Coast, Harbor Isle | 14600 | 2, 1 | 20 | `-RideTreeCull=900` |
 | `08-harbor-lakefront.png` | Harbor lakefront and skyline | 72705 | 2, 1 | 12 | |
 | `09-vael-climb.png` | Climb in Vael | 33500 | 2, 1 | 12 | |
@@ -86,6 +88,12 @@ frames go to shared scratch, to be looked at before any replaces a file here.
 
 The camera of 02 is `-RideCine=track,` and those numbers, with
 `-RideClip=OUT/clip -RideClipStart=9999 -RideClipFrames=1 -RideClipHud=1`.
+
+06 rides as the demo rider that `python3 scripts/make_demo_rides.py HOME` writes, up to that day. Run
+the command above with `HOME=HOME XDG_CONFIG_HOME=HOME/.config` and the real `XDG_CACHE_HOME`,
+shots at `12,13`, without `-RideFtp`, `-RideMotion` and `-RideSway`, and with
+`-RideClip=OUT/clip -RideClipStart=12 -RideClipFrames=24 -RideClipMenu=stats`; the picture is the
+last frame in `OUT/clip`.
 
 ## Capsules, library art and icons
 
