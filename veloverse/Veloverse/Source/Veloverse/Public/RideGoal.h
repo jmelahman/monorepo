@@ -137,27 +137,37 @@ inline std::string GoalTimeText(long long Minutes)
 	return std::to_string(H) + " h" + (M ? " " + std::to_string(M) + " min" : std::string());
 }
 
-// The target in the rider's units: "100 km", "62 mi", "3 h".
-inline std::string GoalTargetText(const FRideGoal& Goal, bool bImperial)
+// "0 h 30 min", "1 h 00 min": both parts always, so the goal editor's time keeps its shape as the
+// slider moves.
+inline std::string GoalClockText(long long Minutes)
+{
+	const long long M = Minutes % 60;
+	return std::to_string(Minutes / 60) + (M < 10 ? " h 0" : " h ") + std::to_string(M) + " min";
+}
+
+// The target in the rider's units: "100 km", "62 mi", "3 h" (bClock: "3 h 00 min").
+inline std::string GoalTargetText(const FRideGoal& Goal, bool bImperial, bool bClock = false)
 {
 	if (Goal.Measure == EGoalMeasure::Time)
 	{
-		return GoalTimeText(Goal.Minutes());
+		return bClock ? GoalClockText(Goal.Minutes()) : GoalTimeText(Goal.Minutes());
 	}
 	return std::to_string(std::llround(Goal.Metres() / GoalUnitMetres(bImperial))) + (bImperial ? " mi" : " km");
 }
 
 // "42 of 100 km this week". What's done is rounded down, and never reads as the target before the
-// goal is reached, or as short of it after.
-inline std::string GoalLine(const FRideGoal& Goal, double Done, bool bImperial)
+// goal is reached, or as short of it after. bClock writes times as the goal editor does.
+inline std::string GoalLine(const FRideGoal& Goal, double Done, bool bImperial, bool bClock = false)
 {
 	const bool bReached = GoalReached(Goal, Done);
 	const double Unit = Goal.Measure == EGoalMeasure::Time ? 60.0 : GoalUnitMetres(bImperial);
 	const long long Target = std::llround(Goal.Target() / Unit);
 	long long Whole = static_cast<long long>(std::floor(Done / Unit + 1e-9));
 	Whole = bReached ? std::max(Whole, Target) : std::clamp(Whole, 0LL, std::max(Target - 1, 0LL));
-	const std::string So = Goal.Measure == EGoalMeasure::Time ? GoalTimeText(Whole) : std::to_string(Whole);
-	return So + " of " + GoalTargetText(Goal, bImperial) +
+	const std::string So = Goal.Measure != EGoalMeasure::Time ? std::to_string(Whole)
+	                       : bClock                           ? GoalClockText(Whole)
+	                                                          : GoalTimeText(Whole);
+	return So + " of " + GoalTargetText(Goal, bImperial, bClock) +
 	       (Goal.Period == EGoalPeriod::Month ? " this month" : " this week");
 }
 
@@ -201,7 +211,7 @@ inline std::string GoalSliderText(const FRideGoal& Goal, bool bImperial)
 {
 	if (Goal.Measure == EGoalMeasure::Time)
 	{
-		return GoalTimeText(std::llround(GoalSliderValue(Goal, bImperial)));
+		return GoalClockText(std::llround(GoalSliderValue(Goal, bImperial)));
 	}
 	return std::to_string(std::llround(GoalSliderValue(Goal, bImperial))) + (bImperial ? " mi" : " km");
 }

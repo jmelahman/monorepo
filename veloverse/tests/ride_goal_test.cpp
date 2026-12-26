@@ -84,6 +84,26 @@ int main()
 	CheckText(GoalLine(Monthly, 0.0, false), "0 of 200 km this month");
 	CheckText(GoalTargetText({Week, EGoalMeasure::Time, 30, 0.0}, false), "30 min");
 
+	// The goal editor keeps both parts of a time; the card and the summary keep the short form.
+	CheckText(GoalTimeText(30), "30 min");
+	CheckText(GoalTimeText(60), "1 h");
+	CheckText(GoalTimeText(390), "6 h 30 min");
+	CheckText(GoalClockText(30), "0 h 30 min");
+	CheckText(GoalClockText(60), "1 h 00 min");
+	CheckText(GoalClockText(65), "1 h 05 min");
+	CheckText(GoalClockText(390), "6 h 30 min");
+	CheckText(GoalClockText(120 * 60), "120 h 00 min");
+	for (const EGoalPeriod Period : {Week, Month})
+	{
+		FRideGoal Hours{Period, EGoalMeasure::Time, 720, 0.0, 720, 0.0};
+		const char* Of = Period == Month ? " this month" : " this week";
+		CheckText(GoalSliderText(Hours, false), "12 h 00 min");
+		CheckText(GoalLine(Hours, 95.0 * 60.0, false, true), std::string("1 h 35 min of 12 h 00 min") + Of);
+		CheckText(GoalLine(Hours, 0.0, false, true), std::string("0 h 00 min of 12 h 00 min") + Of);
+		CheckText(GoalLine(Hours, 95.0 * 60.0, false), std::string("1 h 35 min of 12 h") + Of);
+	}
+	CheckText(GoalLine(Weekly, 42000.0, false, true), "42 of 100 km this week");
+
 	// ---- Units ------------------------------------------------------------------------------------
 	FRideGoal Miles{Week, EGoalMeasure::Distance, 0, 0.0};
 	SetGoalValue(Miles, 100.0, true);

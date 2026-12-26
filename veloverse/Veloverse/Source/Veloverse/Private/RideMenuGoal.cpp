@@ -189,6 +189,8 @@ void URideMenu::PaintGoalEditor(FPaintContext& C) const
 		            });
 		const bool bImperial = U::bImperial;
 		const Veloverse::FGoalRange Range = Veloverse::GoalRange(Goal.Period, Goal.Measure, bImperial);
+		// A time always reads in hours and minutes, up to "120 h 00 min", and needs more room.
+		const bool bTime = Goal.Measure == Veloverse::EGoalMeasure::Time;
 		const float Share =
 		    static_cast<float>((Veloverse::GoalSliderValue(Goal, bImperial) - Range.Lo) / (Range.Hi - Range.Lo));
 		C.Slider(
@@ -204,10 +206,18 @@ void URideMenu::PaintGoalEditor(FPaintContext& C) const
 			    Veloverse::FRideGoal Changed = Goal;
 			    Veloverse::StepGoalValue(Changed, By, bImperial);
 			    M->SetGoal(Changed);
-		    });
+		    },
+		    bTime ? 150.f : 0.f);
 		const double Done = Veloverse::GoalDone(Goal, GoalRides(), WallNow());
-		P.Text(Left, Mid(Y + 318.f, 15.f), GoalText(Veloverse::GoalLine(Goal, Done, bImperial)),
-		       P.Font("Medium", 15.f), Muted);
+		const FString Line = GoalText(Veloverse::GoalLine(Goal, Done, bImperial, true));
+		if (bTime)
+		{
+			P.Digits(Left, Mid(Y + 318.f, 15.f), Line, P.Font("Medium", 15.f), Muted);
+		}
+		else
+		{
+			P.Text(Left, Mid(Y + 318.f, 15.f), Line, P.Font("Medium", 15.f), Muted);
+		}
 	}
 	C.Button(TEXT("goal_done"), X + Wd - 44.f - 200.f, Y + H - 80.f, 200.f, 52.f, TEXT("Done"), EButton::Primary,
 	         [M] { M->CloseGoalEditor(); }, Icons::Check);

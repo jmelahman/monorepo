@@ -313,7 +313,10 @@ void ARidePlayerController::GoalTour()
 		TEXT("shot card_off_focus"), TEXT("A"), TEXT("shot editor_off"),
 		TEXT("Right"), TEXT("Down"), TEXT("Down"), TEXT("Right"), TEXT("shot editor_distance_stepped"),
 		TEXT("Left"), TEXT("shot editor_distance"), TEXT("Down"), TEXT("A"), TEXT("shot card_progress"),
-		TEXT("A"), TEXT("Down"), TEXT("Left"), TEXT("shot editor_time"), TEXT("B"), TEXT("shot card_nearly"),
+		TEXT("A"), TEXT("Down"), TEXT("Left"), TEXT("shot editor_time"),
+		// On the slider, in half hours from 3 h: the value at 1 h, 6 h 30 and 12 h, then back.
+		TEXT("Down"), TEXT("Left*4"), TEXT("shot editor_time_0100"), TEXT("Right*11"), TEXT("shot editor_time_0630"),
+		TEXT("Right*11"), TEXT("shot editor_time_1200"), TEXT("Left*18"), TEXT("B"), TEXT("shot card_nearly"),
 		TEXT("ride"), TEXT("end"), TEXT("shot summary"), TEXT("start"), TEXT("shot card_reached")};
 	float Settle = 0.f;
 	FParse::Value(FCommandLine::Get(), TEXT("RideTourSettle="), Settle);
@@ -356,14 +359,20 @@ void ARidePlayerController::GoalTour()
 	}
 	else
 	{
-		const FKey Key = Step == TEXT("A")       ? EKeys::Gamepad_FaceButton_Bottom
-		                 : Step == TEXT("B")     ? EKeys::Gamepad_FaceButton_Right
-		                 : Step == TEXT("Down")  ? EKeys::Gamepad_DPad_Down
-		                 : Step == TEXT("Up")    ? EKeys::Gamepad_DPad_Up
-		                 : Step == TEXT("Left")  ? EKeys::Gamepad_DPad_Left
-		                                         : EKeys::Gamepad_DPad_Right;
-		FSlateApplication::Get().ProcessKeyDownEvent(FKeyEvent(Key, FModifierKeysState(), 0, false, 0, 0));
-		FSlateApplication::Get().ProcessKeyUpEvent(FKeyEvent(Key, FModifierKeysState(), 0, false, 0, 0));
+		// "Left*4" is four presses.
+		FString Button = Step, Times;
+		Step.Split(TEXT("*"), &Button, &Times);
+		const FKey Key = Button == TEXT("A")       ? EKeys::Gamepad_FaceButton_Bottom
+		                 : Button == TEXT("B")     ? EKeys::Gamepad_FaceButton_Right
+		                 : Button == TEXT("Down")  ? EKeys::Gamepad_DPad_Down
+		                 : Button == TEXT("Up")    ? EKeys::Gamepad_DPad_Up
+		                 : Button == TEXT("Left")  ? EKeys::Gamepad_DPad_Left
+		                                           : EKeys::Gamepad_DPad_Right;
+		for (int32 Press = FMath::Max(FCString::Atoi(*Times), 1); Press > 0; --Press)
+		{
+			FSlateApplication::Get().ProcessKeyDownEvent(FKeyEvent(Key, FModifierKeysState(), 0, false, 0, 0));
+			FSlateApplication::Get().ProcessKeyUpEvent(FKeyEvent(Key, FModifierKeysState(), 0, false, 0, 0));
+		}
 		const ARidePawn* RiderPawn = Rider();
 		const Veloverse::FRideGoal Goal = RiderPawn ? RiderPawn->Profile.Goal : Veloverse::FRideGoal();
 		UE_LOG(LogTemp, Display, TEXT("RIDE goal key %s: focus %s, period %d measure %d minutes %d metres %.0f"),

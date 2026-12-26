@@ -342,17 +342,25 @@ struct URideMenu::FPaintContext
 	}
 
 	// A slider over Wd with its value written after it; Set takes the share along the track.
+	// FixedBox, when given, is the room kept for the value, whose digits are then fixed-width.
 	void Slider(const FString& Key, float X, float Cy, float Wd, float Share, const FString& Value,
-	            TFunction<void(float)> Set, TFunction<void(int32)> Step) const
+	            TFunction<void(float)> Set, TFunction<void(int32)> Step, float FixedBox = 0.f) const
 	{
 		using namespace VeloverseMenu;
-		const float Track = Wd - 106.f;
+		const float Track = Wd - (FixedBox > 0.f ? FixedBox : 106.f);
 		Share = FMath::Clamp(Share, 0.f, 1.f);
 		const bool bHot = Hot(Key) || Menu.Dragging == Key;
 		P.Round(X, Cy - 3.f, Track, 6.f, 3.f, InkA(0.14f));
 		P.Round(X, Cy - 3.f, FMath::Max(Track * Share, 6.f), 6.f, 3.f, Accent);
 		P.Disc(X + Track * Share, Cy, 10.f + 3.f * Lift(Key, bHot), Ink);
-		P.Text(X + Wd, Mid(Cy, 18.f), Value, P.Font("Bold", 18.f), Ink, EAlign::Right);
+		if (FixedBox > 0.f)
+		{
+			P.Digits(X + Wd, Mid(Cy, 18.f), Value, P.Font("Bold", 18.f), Ink, EAlign::Right);
+		}
+		else
+		{
+			P.Text(X + Wd, Mid(Cy, 18.f), Value, P.Font("Bold", 18.f), Ink, EAlign::Right);
+		}
 		Ring(Key, X - 12.f, Cy - 20.f, Track + 24.f, 40.f, 20.f);
 		FHit& Out = Hit(Key, X - 12.f, Cy - 20.f, Track + 24.f, 40.f);
 		const TSharedRef<TFunction<void(int32)>> Shared = MakeShared<TFunction<void(int32)>>(MoveTemp(Step));

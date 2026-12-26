@@ -171,6 +171,42 @@ struct FPainter
 		return W;
 	}
 
+	// Text with every digit centred in a cell as wide as the widest, so what's written beside a
+	// number stays put while its digits change (Inter's are proportional). Returns its width.
+	float Digits(float X, float Y, const FString& Str, const FSlateFontInfo& F, const FLinearColor& Colour,
+	             EAlign Align = EAlign::Left) const
+	{
+		float Cell = 0.f;
+		for (TCHAR D = TEXT('0'); D <= TEXT('9'); ++D)
+		{
+			Cell = FMath::Max(Cell, Width(FString::Chr(D), F));
+		}
+		// Runs of anything else are written whole, so they keep their kerning.
+		TArray<FString> Runs;
+		for (const TCHAR Ch : Str)
+		{
+			if (Runs.IsEmpty() || FChar::IsDigit(Ch) || FChar::IsDigit(Runs.Last()[0]))
+			{
+				Runs.Emplace();
+			}
+			Runs.Last().AppendChar(Ch);
+		}
+		float Total = 0.f;
+		for (const FString& Run : Runs)
+		{
+			Total += FChar::IsDigit(Run[0]) ? Cell : Width(Run, F);
+		}
+		float At = Align == EAlign::Left ? X : Align == EAlign::Centre ? X - Total * 0.5f : X - Total;
+		for (const FString& Run : Runs)
+		{
+			const bool bDigit = FChar::IsDigit(Run[0]);
+			const float W = bDigit ? Cell : Width(Run, F);
+			Text(bDigit ? At + Cell * 0.5f : At, Y, Run, F, Colour, bDigit ? EAlign::Centre : EAlign::Left);
+			At += W;
+		}
+		return Total;
+	}
+
 	// Text cut to Width with an ellipsis.
 	FString Fit(const FString& Text, const FSlateFontInfo& F, float MaxWidth) const
 	{

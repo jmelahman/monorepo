@@ -72,12 +72,13 @@ launch() {
 	ue_run) bash "$scripts/ue_run.sh" "$tmp/probe.py" "$tmp/ue_run.log" ;;
 	kit_stills) bash "$scripts/kit_stills.sh" 640x360 ;;
 	unlock_stills) bash "$scripts/unlock_stills.sh" ;;
+	goal_stills) bash "$scripts/goal_stills.sh" ;;
 	ue_env) bash "$scripts/ue_env.sh" --isolate -- "$UE_ROOT/Engine/Binaries/Linux/UnrealEditor" ;;
 	oc) python3 -c 'import sys; sys.path.insert(0, sys.argv[1]); import oc; oc.DIR = oc.DEFAULT_DIR; oc.require_library(); sys.exit(0)' "$scripts" &&
 		"$UE_ROOT/Engine/Binaries/Linux/UnrealEditor" ;;
 	esac
 }
-launchers=(ride_test play editor coast_ride ue_run kit_stills unlock_stills ue_env oc)
+launchers=(ride_test play editor coast_ride ue_run kit_stills unlock_stills goal_stills ue_env oc)
 
 # A script added later that starts Unreal has to be in the list, or go through one that is.
 # shellcheck disable=SC2016 # $UE is matched as written in the scripts
