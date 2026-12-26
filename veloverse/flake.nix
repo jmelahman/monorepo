@@ -59,7 +59,6 @@
           shapely
           playwright
         ]);
-      pythonSite = "${python}/lib/python${pkgs.python3.pythonVersion}/site-packages";
 
       # Only Chromium's headless shell (no full browser, Firefox, WebKit or ffmpeg)
       # to keep the dev shell's added size modest.
@@ -140,8 +139,6 @@
           # Workers' ~/.local/share/uv is read-only, so keep uv's tools and cache in the XDG cache.
           export UV_TOOL_DIR="''${UV_TOOL_DIR:-''${XDG_CACHE_HOME:-$HOME/.cache}/uv-tools}"
           export UV_CACHE_DIR="''${UV_CACHE_DIR:-''${XDG_CACHE_HOME:-$HOME/.cache}/uv}"
-          # Let `uvx --with pytest pytest` see numpy/scipy/PIL/shapely without extra --with flags.
-          export PYTHONPATH="''${PYTHONPATH:+$PYTHONPATH:}${pythonSite}"
           # Headless Chromium for Playwright and site-shot.
           export PLAYWRIGHT_BROWSERS_PATH="${playwrightBrowsers}"
         '';
