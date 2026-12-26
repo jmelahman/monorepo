@@ -1,7 +1,6 @@
 """rock_seat: no placed rock's base may hang clear of the ground (#1251)."""
 
 import importlib
-import json
 import math
 import os
 from pathlib import Path
@@ -145,7 +144,7 @@ def test_a_rock_without_a_shape_is_an_error():
 
 
 @pytest.fixture(scope="module")
-def world():
+def world(load_features_json):
     """(items, meshes, on the heath?, ground) of the world data's features.json, where that is on
     this machine."""
     for name in ("shapely", "scipy", "PIL"):
@@ -162,7 +161,7 @@ def world():
         patch.setattr(make_features, "SRC", str(data))
         patch.setattr(make_features, "PLAN", str(plan))
         ground, biomes = make_features.Ground(), make_features.Biomes()
-        spec = json.loads((data / "features.json").read_text())
+        spec = load_features_json(data)
         rocks = [item for item in spec["items"] if item[0] in rs.GROUPS]
         at = np.array([item[2:4] for item in rocks], float) / 100
         heath = biomes.best(at[:, 0], at[:, 1]) == "heath"
@@ -173,21 +172,53 @@ def world():
     return rocks, spec["meshes"], heath, land
 
 
+def _batch_gaps(items, rim, land):
+    """Vectorised equivalent of [rs.gap(it, {'rim': rim}, land) for it in items]."""
+    arr = np.array([it[2:5] for it in items], float) / 100
+    y = np.radians([it[5] for it in items])
+    p = np.radians([it[7] for it in items])
+    r = np.radians([it[8] for it in items])
+    cy, sy, cp, sp, cr, sr = np.cos(y), np.sin(y), np.cos(p), np.sin(p), np.cos(r), np.sin(r)
+    rot = np.empty((len(items), 3, 3))
+    rot[:, 0, 0], rot[:, 0, 1], rot[:, 0, 2] = cp * cy, cp * sy, sp
+    rot[:, 1, 0], rot[:, 1, 1], rot[:, 1, 2] = (
+        sr * sp * cy - cr * sy,
+        sr * sp * sy + cr * cy,
+        -sr * cp,
+    )
+    rot[:, 2, 0], rot[:, 2, 1], rot[:, 2, 2] = (
+        -(cr * sp * cy + sr * sy),
+        cy * sr - cr * sp * sy,
+        cr * cp,
+    )
+    scales = np.array(
+        [it[6] if isinstance(it[6], (list, tuple)) else (it[6],) * 3 for it in items], float
+    )
+    rim_arr = np.asarray(rim, float)
+    posed = (rim_arr[None, :, :] * scales[:, None, :]) @ rot + arr[:, None, :]
+    return (posed[:, :, 2] - land(posed[:, :, 0], posed[:, :, 1])).max(axis=1)
+
+
 def test_no_rock_hangs_in_the_built_world(world):
     """One that these rules didn't seat was placed after make_features.seat_rest, or by hand. Off
     the Moor the sea cliffs' Rock_A and Rock_C are left out: they stand on one another."""
     rocks, meshes, heath, land = world
     shapes = rs.load_shapes()
-    hang = []
+    grouped = {}
     for item, moor in zip(rocks, heath, strict=True):
         name = item[1].rsplit("/", 1)[-1]
         if not moor and item[0] == "Cliffs" and name in ("SM_Rock_A", "SM_Rock_C"):
             continue
+        use_open = item[0] != "Stacks" and not moor
+        grouped.setdefault((name, use_open), []).append(item)
+    hang = []
+    for (name, use_open), group in grouped.items():
         shape = shapes[name]
-        if item[0] != "Stacks" and not moor:
-            shape = {"rim": shape["rim"] + shape.get("open", [])}
-        if rs.gap(item, shape, land) > rs.SLACK:
-            hang.append(item)
+        rim = shape["rim"] + shape.get("open", []) if use_open else shape["rim"]
+        gaps = _batch_gaps(group, rim, land)
+        bad = np.flatnonzero(gaps > rs.SLACK)
+        if len(bad):
+            hang.extend(group[k] for k in bad.tolist())
     assert heath.sum() > 30000 and (~heath).sum() > 20000
     assert not hang, f"{len(hang)} rocks hang, the first {hang[0]}"
     assert not [k for k in {item[1] for item in rocks} if meshes[k].endswith("/SM_snow_embankment")]

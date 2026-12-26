@@ -110,14 +110,14 @@ def test_the_lighthouse_takes_a_clear_islet_over_the_shore_by_the_road():
     assert 630 <= x <= 665 and 210 <= y <= 245
 
 
-def test_the_built_world_has_nothing_on_the_road():
+def test_the_built_world_has_nothing_on_the_road(load_features_json):
     """The same check over the generated world, where this machine has it."""
     places = [os.environ.get("OC_SRC"), "/workspace/ue/world_gen/ride_hub"]
     places.append(str(Path.home() / ".cache/opencycle/world_gen/ride_hub"))
     src = next((p for p in places if p and os.path.isfile(f"{p}/features.json")), None)
     if src is None:
         pytest.skip("no generated world here")
-    features, world = rc.load(src)
+    features, world = rc.load(src, features=load_features_json(src))
     items = features["items"]
     hits = world.overlaps(items)
     assert not hits, f"{len(hits)} in the lane:\n{rc.summary(items, hits)}"
