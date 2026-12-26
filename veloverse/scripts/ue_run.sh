@@ -7,13 +7,53 @@ here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd) || exit 1
 # shellcheck source=ue_env.sh
 . "$here/ue_env.sh"
 ue_require_vv "$0" "$@"
+# SCRIPT is relative to scripts/, or absolute (a read-only probe in out/qa).
+script="$1"
+[[ $script == /* ]] || script="$UE_DIR/scripts/$script"
+# StaticMeshEditorSubsystem is None in the -run=pythonscript commandlet; refuse before DDC,
+# library rebuild, or Unreal start when the script uses it without OC_EDITOR=1.
+if [ -z "${OC_EDITOR:-}" ] && [ -r "$script" ]; then
+	if python3 - "$script" <<'PY'
+import ast
+import sys
+
+try:
+    with open(sys.argv[1], encoding="utf-8", errors="replace") as f:
+        tree = ast.parse(f.read(), sys.argv[1])
+except SyntaxError:
+    sys.exit(1)
+doc_ids = set()
+for node in ast.walk(tree):
+    if (
+        isinstance(node, (ast.Module, ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef))
+        and node.body
+        and isinstance(node.body[0], ast.Expr)
+        and isinstance(node.body[0].value, ast.Constant)
+        and isinstance(node.body[0].value.value, str)
+    ):
+        doc_ids.add(id(node.body[0].value))
+for node in ast.walk(tree):
+    if isinstance(node, ast.Attribute) and node.attr == "StaticMeshEditorSubsystem":
+        sys.exit(0)
+    if isinstance(node, ast.Name) and node.id == "StaticMeshEditorSubsystem":
+        sys.exit(0)
+    if (
+        isinstance(node, ast.Constant)
+        and node.value == "StaticMeshEditorSubsystem"
+        and id(node) not in doc_ids
+    ):
+        sys.exit(0)
+sys.exit(1)
+PY
+	then
+		echo "ue_run: $script uses StaticMeshEditorSubsystem, which is None in the commandlet; rerun with OC_EDITOR=1" >&2
+		exit 2
+	fi
+fi
 ue_ddc
 ue_library || exit 1
 UE=$UE_ROOT/Engine/Binaries/Linux
 PROJECT=$UE_DIR/Veloverse/Veloverse.uproject
-# SCRIPT is relative to scripts/, or absolute (a read-only probe in out/qa).
-script="$1"
-[[ $script == /* ]] || script="$UE_DIR/scripts/$script"
 vars=()
 while IFS='=' read -r name _; do vars+=("$name=${!name}"); done < <(env | grep '^OC_')
 # OC_EDITOR=1 runs the script in the whole editor, rendering offscreen, rather than the commandlet:

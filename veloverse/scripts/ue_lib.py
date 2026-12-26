@@ -306,6 +306,18 @@ def instance(name, parent, folder, textures=None, scalars=None, vectors=None):
 
 # --- the level --------------------------------------------------------------------------
 
+
+def editor_subsystem(cls):
+    """Returns an editor subsystem, or fails at once naming OC_EDITOR=1."""
+    sub = unreal.get_editor_subsystem(cls)
+    if sub is None:
+        name = getattr(cls, "__name__", str(cls))
+        raise RuntimeError(
+            f"{name} is None in the commandlet; rerun with OC_EDITOR=1 bash scripts/ue_run.sh ..."
+        )
+    return sub
+
+
 actors = unreal.get_editor_subsystem(unreal.EditorActorSubsystem)
 subobjects = unreal.get_engine_subsystem(unreal.SubobjectDataSubsystem)
 

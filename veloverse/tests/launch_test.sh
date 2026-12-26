@@ -57,13 +57,69 @@ fi
 for arg; do
 	[[ $arg == -RideClip=* ]] || continue
 	for ((i = 0; i < ${STUB_CLIP:-0}; i++)); do
-		echo frame >"${arg#-RideClip=}/f_0000$i.png"
+		f="${arg#-RideClip=}/f_0000$i.png"
+		if [ -n "${STUB_TRUNCATED_PNG:-}" ]; then
+			printf '\211PNG\r\n\032\npartial' >"$f"
+		elif [ -n "${STUB_VALID_PNG:-}" ]; then
+			printf '\211PNG\r\n\032\n\000\000\000\000IEND\256B`\202' >"$f"
+		else
+			echo frame >"$f"
+		fi
 	done
 done
+n=1
+if [ -n "${STUB_COUNT:-}" ]; then
+	n=$(cat "$STUB_COUNT" 2>/dev/null || echo 0)
+	n=$((n + 1))
+	echo "$n" >"$STUB_COUNT"
+fi
+if [ -n "${STUB_FIRST_FAIL_NO_FRAMES:-}" ]; then
+	if [ "$n" -eq 1 ]; then
+		printf '%b\n' "${STUB_ASSERT_LOG:-Assertion failed: SyncPoint [File:./Runtime/VulkanRHI/Private/VulkanQuery.cpp] [Line: 1]}"
+		exit 139
+	fi
+	for arg; do
+		if [[ $arg == -RideClip=* ]]; then
+			mkdir -p "${arg#-RideClip=}"
+			for ((i = 0; i < ${STUB_VALID_SHOTS:-1}; i++)); do
+				printf '\211PNG\r\n\032\n\000\000\000\000IEND\256B`\202' >"${arg#-RideClip=}/f_0000$i.png"
+			done
+		elif [[ $arg == -RideShotDir=* && -n ${STUB_RIDE_SHOTS:-} ]]; then
+			mkdir -p "${arg#-RideShotDir=}"
+			for ((i = 0; i < STUB_RIDE_SHOTS; i++)); do
+				printf '\211PNG\r\n\032\n\000\000\000\000IEND\256B`\202' >"${arg#-RideShotDir=}/$(printf 'ride_%02d.png' "$i")"
+			done
+		fi
+	done
+	exit 0
+fi
+if [ -n "${STUB_RIDE_SHOTS:-}" ]; then
+	for arg; do
+		[[ $arg == -RideShotDir=* ]] || continue
+		for ((i = 0; i < STUB_RIDE_SHOTS; i++)); do
+			f="${arg#-RideShotDir=}/$(printf 'ride_%02d.png' "$i")"
+			if [ -n "${STUB_TRUNCATED_PNG:-}" ]; then
+				printf '\211PNG\r\n\032\npartial' >"$f"
+			else
+				printf '\211PNG\r\n\032\n\000\000\000\000IEND\256B`\202' >"$f"
+			fi
+		done
+	done
+fi
+[ -z "${STUB_KIND_FILE:-}" ] || echo editor >"$STUB_KIND_FILE"
+[ -z "${STUB_ASSERT_LOG:-}" ] || printf '%b\n' "$STUB_ASSERT_LOG"
 [ -z "${STUB_HANG:-}" ] || exec sleep 30
 exit "${STUB_STATUS:-0}"
 STUB
 chmod +x "$tmp/engine/Engine/Binaries/Linux/UnrealEditor"
+cat >"$tmp/engine/Engine/Binaries/Linux/UnrealEditor-Cmd" <<'CMDSTUB'
+#!/usr/bin/env bash
+[ -z "${STUB_KIND_FILE:-}" ] || echo cmd >"$STUB_KIND_FILE"
+printf '%s\n' "$@" >"$STUB/cmd_args"
+echo "LogExit: Exiting."
+exit 0
+CMDSTUB
+chmod +x "$tmp/engine/Engine/Binaries/Linux/UnrealEditor-Cmd"
 export STUB=$tmp
 
 # Without the vv prefix: at once, with the command to use.
@@ -346,6 +402,101 @@ run 0 env OC_OUT="$spots" OC_FRAMES=2 STUB_CLIP=2 bash "$scripts/capture_spots.s
 [ -s "$spots/c/f_00001.png" ] || fail "no frames"
 run 1 env OC_OUT="$spots" bash "$scripts/capture_spots.sh" d:1 e:2
 says "capture_spots: failed: d e"
+
+# VulkanQuery SyncPoint assert (exit 139): passes when every asked-for frame is complete, retries
+# once when frames are missing or truncated, and never retries other crashes.
+count=$tmp/run_count
+rm -f "$count"
+run 0 env STUB_COUNT="$count" STUB_RIDE_SHOTS=2 STUB_STATUS=139 \
+	STUB_ASSERT_LOG="LogVulkanRHI: Error: Assertion failed: SyncPoint [File:./Runtime/VulkanRHI/Private/VulkanQuery.cpp] [Line: 123]" \
+	bash "$scripts/ride_test.sh" 220 10,20 0
+[ "$(cat "$count")" = 1 ] || fail "assert with complete frames retried ($(cat "$count"))"
+says "VulkanQuery SyncPoint assert (exit 139) after all 2 asked-for frame(s) were written and complete"
+grep -q "VulkanQuery SyncPoint assert (exit 139) after all 2 asked-for frame(s)" "$ue/ride_test.log" ||
+	fail "ride_test.log did not explain assert pass"
+
+# Same through capture_spots.sh, with the assert split across two log lines.
+rm -f "$count"
+run 0 env OC_OUT="$spots" STUB_COUNT="$count" STUB_CLIP=1 STUB_VALID_PNG=1 STUB_STATUS=139 \
+	STUB_ASSERT_LOG="LogOutputDevice: Error: Assertion failed: SyncPoint != nullptr\n[File:./Runtime/VulkanRHI/Private/VulkanQuery.cpp] [Line: 456]" \
+	bash "$scripts/capture_spots.sh" ok_assert:100
+[ "$(cat "$count")" = 1 ] || fail "capture_spots assert with frame retried ($(cat "$count"))"
+[ -s "$spots/ok_assert.png" ] || fail "capture_spots assert lost frame"
+grep -q "VulkanQuery SyncPoint assert (exit 139) after all 1 asked-for frame(s)" "$spots/ok_assert.log" ||
+	fail "capture_spots log did not explain assert pass"
+
+# Assert without frames: retries once and succeeds on attempt 2.
+rm -f "$count"
+run 0 env STUB_COUNT="$count" STUB_FIRST_FAIL_NO_FRAMES=1 STUB_RIDE_SHOTS=2 \
+	bash "$scripts/ride_test.sh" 220 10,20 0
+[ "$(cat "$count")" = 2 ] || fail "assert without frames ran $(cat "$count") times, wanted 2"
+says "retrying once"
+grep -q "attempt 1 died with VulkanQuery SyncPoint assert (exit 139)" "$ue/ride_test.log" ||
+	fail "ride_test.log did not explain retry"
+
+# Same through capture_spots.sh (one retry, not double-retried).
+rm -f "$count"
+run 0 env OC_OUT="$spots" STUB_COUNT="$count" STUB_FIRST_FAIL_NO_FRAMES=1 STUB_VALID_SHOTS=1 \
+	bash "$scripts/capture_spots.sh" retry_ok:100
+[ "$(cat "$count")" = 2 ] || fail "capture_spots assert without frames ran $(cat "$count") times, wanted 2"
+[ -s "$spots/retry_ok.png" ] || fail "capture_spots retry lost frame"
+grep -q "attempt 1 died with VulkanQuery SyncPoint assert (exit 139)" "$spots/retry_ok.log" ||
+	fail "capture_spots retry log did not explain retry"
+
+# Assert with truncated PNG (no IEND) on both attempts: retries once and then fails.
+rm -f "$count"
+run 139 env STUB_COUNT="$count" STUB_RIDE_SHOTS=1 STUB_TRUNCATED_PNG=1 STUB_STATUS=139 \
+	STUB_ASSERT_LOG="Assertion failed: SyncPoint [File:./Runtime/VulkanRHI/Private/VulkanQuery.cpp]" \
+	bash "$scripts/ride_test.sh" 220 10 0
+[ "$(cat "$count")" = 2 ] || fail "truncated assert ran $(cat "$count") times, wanted 2"
+says "retrying once"
+says "retry also died with VulkanQuery SyncPoint assert (exit 139)"
+grep -q "retry also died with VulkanQuery SyncPoint assert (exit 139)" "$ue/ride_test.log" ||
+	fail "ride_test.log did not explain final failure"
+
+# Other crashes: fail immediately with no retry.
+rm -f "$count"
+run 139 env STUB_COUNT="$count" STUB_STATUS=139 \
+	STUB_ASSERT_LOG="Signal 11 caught in unrelated renderer code" \
+	bash "$scripts/ride_test.sh" 220 10 0
+[ "$(cat "$count")" = 1 ] || fail "unrelated exit 139 retried ($(cat "$count"))"
+says "the game exited 139"
+
+rm -f "$count"
+run 134 env STUB_COUNT="$count" STUB_STATUS=134 \
+	STUB_ASSERT_LOG="Assertion failed: VulkanBindlessDescriptorManager.cpp:1269" \
+	bash "$scripts/ride_test.sh" 220 10 0
+[ "$(cat "$count")" = 1 ] || fail "unrelated assert retried ($(cat "$count"))"
+says "the game exited 134"
+
+# ue_run.sh refuses scripts that use StaticMeshEditorSubsystem unless OC_EDITOR=1 is set,
+# before starting Unreal. Comments and docstrings alone do not trip it.
+kind=$tmp/ue_run_kind
+cat >"$tmp/reimport_roads.py" <<'PY'
+import unreal
+
+editor = unreal.get_editor_subsystem(unreal.StaticMeshEditorSubsystem)
+editor.set_nanite_settings(None, None, True)
+PY
+cat >"$tmp/comment_only.py" <<'PY'
+"""Notes that StaticMeshEditorSubsystem needs OC_EDITOR=1."""
+
+# StaticMeshEditorSubsystem is only mentioned here.
+print("ok")
+PY
+rm -f "$kind"
+run 2 env STUB_KIND_FILE="$kind" bash "$scripts/ue_run.sh" "$tmp/reimport_roads.py" "$tmp/reimport.log"
+says "StaticMeshEditorSubsystem"
+says "OC_EDITOR=1"
+[ ! -e "$kind" ] || fail "ue_run started Unreal without OC_EDITOR=1"
+
+rm -f "$kind"
+run 0 env OC_EDITOR=1 STUB_KIND_FILE="$kind" bash "$scripts/ue_run.sh" "$tmp/reimport_roads.py" "$tmp/reimport.log"
+[ "$(cat "$kind")" = editor ] || fail "ue_run with OC_EDITOR=1 ran $(cat "$kind" 2>/dev/null), wanted editor"
+
+rm -f "$kind"
+run 0 env STUB_KIND_FILE="$kind" bash "$scripts/ue_run.sh" "$tmp/comment_only.py" "$tmp/comment.log"
+[ "$(cat "$kind")" = cmd ] || fail "ue_run comment-only ran $(cat "$kind" 2>/dev/null), wanted cmd"
 
 chmod a-w "$HOME/.config/Epic" "$HOME/.config"
 if [ ! -w "$HOME/.config/Epic" ]; then

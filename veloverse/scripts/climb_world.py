@@ -605,6 +605,8 @@ def roads(material, path=None, trail=None):
         with open(f"{SRC}/pads.json") as f:
             painted = set(json.load(f))
     count = 0
+    # Check before importing any piece so commandlet runs fail right away instead of after imports.
+    editor = None if TEST else lib.editor_subsystem(unreal.StaticMeshEditorSubsystem)
     for name in sorted(os.listdir(SRC)):
         if not (name.startswith("road_") and name.endswith(".gltf")):
             continue
@@ -634,7 +636,8 @@ def roads(material, path=None, trail=None):
             nanite.set_editor_property("enabled", stem not in painted)
             whole_fallback(nanite)
             # Applied, so the mesh is rebuilt: set as a property alone it kept the old triangles.
-            editor = unreal.get_editor_subsystem(unreal.StaticMeshEditorSubsystem)
+            if editor is None:
+                editor = lib.editor_subsystem(unreal.StaticMeshEditorSubsystem)
             editor.set_nanite_settings(mesh, nanite, True)
             assets.save_loaded_asset(mesh, False)
         actor = lib.mesh_actor(mesh, label=stem, folder="Road", materials={0: surface})

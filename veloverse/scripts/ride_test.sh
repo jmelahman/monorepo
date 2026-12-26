@@ -82,6 +82,86 @@ value() {
 	done
 	return 1
 }
+# The value of the first -FLAG= argument with its original case (used for filesystem paths).
+raw_value() {
+	local arg name=${1,,}
+	for arg in "${game_args[@]}"; do
+		if [[ ${arg,,} == -"$name"* ]]; then
+			echo "${arg#*=}"
+			return 0
+		fi
+	done
+	return 1
+}
+# Whether LOG shows the known VulkanQuery SyncPoint assert (same line or within 8 lines).
+is_vulkan_syncpoint_assert() {
+	local log=$1
+	[ -f "$log" ] || return 1
+	awk '
+		/VulkanQuery/ && /SyncPoint/ { found = 1; exit 0 }
+		/VulkanQuery/ { vq = NR }
+		/SyncPoint/ { sp = NR }
+		vq && sp && (NR - vq <= 8) && (NR - sp <= 8) { found = 1; exit 0 }
+		END { exit !found }
+	' "$log"
+}
+# Checks that every asked-for PNG frame exists and is complete (PNG signature + IEND chunk).
+# Prints the count on success (exit 0), or a short reason on failure (exit 1; 2 if unknown set).
+check_expected_frames() {
+	local clip_dir clip_frames shots_arg
+	local -a expected=()
+	if [ -n "${OC_TOUR:-}" ] || given RideTour=; then
+		echo "tour mode (expected frame list unknown)"
+		return 2
+	fi
+	if clip_dir=$(raw_value RideClip=) && clip_frames=$(value RideClipFrames=) && [[ $clip_frames =~ ^[1-9][0-9]*$ ]]; then
+		local i
+		for ((i = 0; i < clip_frames; i++)); do
+			expected+=("$(printf '%s/f_%05d.png' "${clip_dir%/}" "$i")")
+		done
+	else
+		shots_arg=${1:-10,40,80}
+		local part count=0 i
+		IFS=',' read -r -a parts <<<"$shots_arg"
+		for part in "${parts[@]}"; do
+			[ -z "$part" ] || count=$((count + 1))
+		done
+		if [ "$count" -eq 0 ]; then
+			echo "no asked-for shots"
+			return 2
+		fi
+		for ((i = 0; i < count; i++)); do
+			expected+=("$(printf '%s/ride_%02d.png' "${OUT%/}" "$i")")
+		done
+	fi
+	python3 - "${expected[@]}" <<'PY'
+import os, sys
+
+PNG_SIG = b"\x89PNG\r\n\x1a\n"
+PNG_IEND = b"\x00\x00\x00\x00IEND\xaeB`\x82"
+files = sys.argv[1:]
+bad = []
+for path in files:
+    name = os.path.basename(path)
+    if not os.path.isfile(path):
+        bad.append(f"missing {name}")
+        continue
+    size = os.path.getsize(path)
+    if size < 20:
+        bad.append(f"incomplete {name} ({size} bytes)")
+        continue
+    with open(path, "rb") as f:
+        head = f.read(8)
+        f.seek(-12, os.SEEK_END)
+        tail = f.read(12)
+    if head != PNG_SIG or tail != PNG_IEND:
+        bad.append(f"incomplete {name} (bad PNG header/IEND)")
+if bad:
+    print(", ".join(bad[:5]) + (f" (+{len(bad) - 5} more)" if len(bad) > 5 else ""))
+    sys.exit(1)
+print(len(files))
+PY
+}
 # The game silently rides the simulator for a trainer it doesn't list (friction 313).
 if trainer=$(value RideTrainer=); then
 	known=$(sed -n 's/^const TArray<FString> ARidePawn::TrainerSources = {\(.*\)};.*/\1/p' \
@@ -258,6 +338,7 @@ config_env=("HOME=$ue_home" "XDG_CONFIG_HOME=$ue_home/.config")
 # A worker's CSV profiles are written under the temporary home: copy this run's to OUT before
 # that goes, however the run ends.
 started=
+first_log=
 save_csv() {
 	[ -n "$started" ] || return 0
 	local file
@@ -274,6 +355,7 @@ save_csv() {
 cleanup() {
 	save_csv
 	rm -f -- "$started"
+	[ -z "$first_log" ] || rm -f -- "$first_log"
 	if [ -n "$gus_keep" ]; then
 		cp -p "$gus_keep" "$gus"
 		rm -f "$gus_keep"
@@ -285,13 +367,53 @@ if [ -f "$gus" ]; then
 	gus_keep=$(mktemp)
 	cp -p "$gus" "$gus_keep"
 fi
-started=$(mktemp)
-# shellcheck disable=SC2024 # the log is written as the caller
-timeout "${OC_TIMEOUT:-900}" env "${config_env[@]}" "${game[@]}" \
-	>ride_test.log 2>&1 </dev/null
-status=$?
-echo "exit $status"
-save_csv
+shots_spec=${2:-10,40,80}
+clip_out=$(raw_value RideClip= || true)
+retried=0
+first_detail=
+vulkan_ok=0
+vulkan_note=
+attempt=1
+while true; do
+	started=$(mktemp)
+	# shellcheck disable=SC2024 # the log is written as the caller
+	timeout "${OC_TIMEOUT:-900}" env "${config_env[@]}" "${game[@]}" \
+		>ride_test.log 2>&1 </dev/null
+	status=$?
+	if [ "$attempt" -eq 1 ]; then
+		echo "exit $status"
+	else
+		echo "attempt $attempt exit $status"
+	fi
+	save_csv
+	if [ "$status" -eq 139 ] && is_vulkan_syncpoint_assert ride_test.log; then
+		if frame_info=$(check_expected_frames "$shots_spec"); then
+			vulkan_ok=1
+			vulkan_note="ride_test: VulkanQuery SyncPoint assert (exit 139) after all $frame_info asked-for frame(s) were written and complete; treating capture as passed"
+			echo "$vulkan_note"
+			break
+		fi
+		if [ "$attempt" -eq 1 ]; then
+			first_detail=$frame_info
+			retried=1
+			first_log=$(mktemp)
+			cp -- ride_test.log "$first_log"
+			echo "ride_test: VulkanQuery SyncPoint assert (exit 139) with frames not complete ($first_detail); retrying once" >&2
+			rm -f -- "$started"
+			started=
+			rm -rf "$OUT" && mkdir -p "$OUT" && chmod a+rwx "$OUT"
+			if [ -n "$clip_out" ] && [ "${clip_out%/}" != "${OUT%/}" ] && [ -d "$clip_out" ]; then
+				rm -f -- "${clip_out%/}"/f_*.png
+			fi
+			attempt=2
+			continue
+		fi
+		vulkan_note="ride_test: retry also died with VulkanQuery SyncPoint assert (exit 139) with frames not complete ($frame_info); not retrying again"
+		echo "$vulkan_note" >&2
+		break
+	fi
+	break
+done
 # A run that was asked for a CSV profile and left none has failed, whatever the game said.
 missing=
 if [[ -n ${OC_RIDE_CSV:-} || " ${*:4}" == *" -csvCaptureFrames="* ]]; then
@@ -312,8 +434,26 @@ if grep -a -q "missing usage flag" ride_test.log; then
 	grep -a -o "Material [^ ]* missing usage flag [A-Za-z]*" ride_test.log | sort -u >&2
 	missing=1
 fi
-if [ "$status" -eq 124 ]; then
+if [ "$retried" -eq 1 ] && [ -n "$first_log" ] && [ -f "$first_log" ]; then
+	merged=$(mktemp)
+	{
+		echo "ride_test: attempt 1 died with VulkanQuery SyncPoint assert (exit 139) with frames not complete ($first_detail); retried once"
+		grep -a -E "VulkanQuery|SyncPoint" "$first_log" | head -n 5
+		echo "ride_test: === attempt 2 ==="
+		cat ride_test.log
+	} >"$merged"
+	mv -f -- "$merged" ride_test.log
+	rm -f -- "$first_log"
+	first_log=
+fi
+if [ "$vulkan_ok" -eq 1 ]; then
+	printf '%s\n' "$vulkan_note" >>ride_test.log
+	[ -n "$missing" ] || status=0
+elif [ "$status" -eq 124 ]; then
 	echo "ride_test: the game was stopped at its ${OC_TIMEOUT:-900} s limit (OC_TIMEOUT)" >&2
+elif [ -n "$vulkan_note" ]; then
+	printf '%s\n' "$vulkan_note" >>ride_test.log
+	echo "ride_test: the game exited $status (see $UE_DIR/ride_test.log)" >&2
 elif [ "$status" -ne 0 ]; then
 	echo "ride_test: the game exited $status (see $UE_DIR/ride_test.log)" >&2
 fi

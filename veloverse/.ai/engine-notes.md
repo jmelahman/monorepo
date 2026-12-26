@@ -46,6 +46,7 @@ A script that calls `oc_climb.Ground().build()` itself must first import the roa
 - Ride the level with `scripts/play.sh` (on screen) or `scripts/ride_test.sh WATTS SHOTS START_M` (offscreen, with screenshots). Both default to `/Game/World/L_World`; `OC_MAP` picks another.
 - Before queuing a ride job, dry-run its command: `nix run --offline .#vv -- env OC_DRY_RUN=1 bash scripts/ride_test.sh ...` starts no Unreal, prints the command and fails on what the run would refuse.
 - For HUD-off stills at several places use `scripts/capture_spots.sh NAME:METRES ... [-- GAME_ARGS]` (also takes `OC_DRY_RUN=1`), not a script of your own. `scripts/still_stats.py STILL_OR_DIR [--crop NAME=L,T,R,B]` (in `nix develop`) prints crushed %, clipped % and mean.
+- **Known capture crash:** on exit 139 with the `VulkanQuery` `SyncPoint` assert, `ride_test.sh` (and therefore `capture_spots.sh`, per place) passes if every asked-for PNG frame is present and complete (PNG signature + `IEND`), and otherwise retries that one capture once. Any other crash fails at once with no retry, and stdout and `ride_test.log` always record what happened.
 - **Worker Epic config:** `ue_run.sh` (and `build_editor.sh`/`ride_test.sh`) calls `ue_config.py`. If `~/.config/Epic` is read-only, Unreal and its children get a private `HOME` under `${XDG_CACHE_HOME:-$HOME/.cache}/veloverse/unreal`, seeded from Epic's config without symlinks, Zen data or the DDC, and removed on normal exit. Config changes are not copied back; an already-running editor keeps its launch environment.
 - **Surfaces and assets:** the world's surfaces and grass rows are `biomes.PRESETS["world"]`. `L_World`'s ground material and instance live in `/Game/World` (`M_WorldGround`, `MI_WorldGround`); `L_Hero`'s live in `/Game/Climb`. Grass types live in `/Game/Climb/Grass`.
 
@@ -425,6 +426,11 @@ Megascans with FBX meshes go in three steps, chained in one background run:
   pads (`pads.json`) are imported without it. Setting `nanite_settings` as a property doesn't
   rebuild the mesh; `StaticMeshEditorSubsystem.set_nanite_settings(mesh, settings, True)` does.
   Check with `mesh.get_num_triangles(0)`.
+- **`StaticMeshEditorSubsystem` needs `OC_EDITOR=1`:** it is `None` in the `ue_run.sh` commandlet
+  (`UnrealEditor-Cmd -run=pythonscript`). `ue_run.sh` refuses scripts that use it without
+  `OC_EDITOR=1` before starting Unreal, and `ue_lib.editor_subsystem()` stops at once with the same
+  message if reached indirectly. (`oc.py` always runs its warm editor with `OC_EDITOR=1` via
+  `oc_supervisor.sh`.)
 - **PCG:** its classes are exposed to Python (`out/qa/probe_pcg.py`). Placement rules live in
   the numpy generators for now, which are fast and can't crash the editor.
 - **`rebuild-ground` shoots every view after the rebuild** unless given `--no-stills`, under

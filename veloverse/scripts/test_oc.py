@@ -1762,6 +1762,26 @@ def test_instances_refuse_a_material_without_the_instancing_flag():
         parts.commit()
 
 
+def test_editor_subsystem_requires_oc_editor():
+    path = os.path.join(os.path.dirname(__file__), "ue_lib.py")
+    spec = importlib.util.spec_from_file_location("ue_lib_sub", path)
+    lib = importlib.util.module_from_spec(spec)
+    fake_unreal = MagicMock()
+    with patch.dict(sys.modules, {"unreal": fake_unreal}):
+        spec.loader.exec_module(lib)
+
+    class StaticMeshEditorSubsystem:
+        pass
+
+    fake_unreal.get_editor_subsystem.return_value = None
+    with pytest.raises(RuntimeError, match="OC_EDITOR=1"):
+        lib.editor_subsystem(StaticMeshEditorSubsystem)
+
+    sub = object()
+    fake_unreal.get_editor_subsystem.return_value = sub
+    assert lib.editor_subsystem(StaticMeshEditorSubsystem) is sub
+
+
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_"):
