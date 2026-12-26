@@ -128,7 +128,9 @@ void URideMenu::PlanBareHand(int32 Skin, int32 At)
 	Plan.Key = TileKey(K::Part(K::Gloves).Key, 0);
 	Plan.Base = TEXT("bare_black");
 	Plan.Layers.Emplace(TEXT("bare_white"), K::SwatchColour(K::Skin, Skin));
-	KitPlan.Insert(MoveTemp(Plan), At);
+	// A skin changed again before the last picture was mixed: that one mustn't land on top of this.
+	KitPlan.RemoveAll([&Plan](const FKitPlan& Old) { return Old.Key == Plan.Key; });
+	KitPlan.Insert(MoveTemp(Plan), FMath::Min(At, KitPlan.Num()));
 }
 
 // Every section's tiles, in the order they're drawn.
