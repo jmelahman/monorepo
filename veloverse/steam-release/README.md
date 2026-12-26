@@ -66,10 +66,6 @@ the sizes Steam displays them.
 | `shortcut_icon.png` | 256x256 | PNG, transparent corners | Shortcut icon |
 | `app_icon.jpg` | 184x184 | JPG | App icon |
 
-Still missing:
-
-- The user's approval of the look.
-
 ### Rebuild
 
 From `veloverse/`, inside `nix develop`:
