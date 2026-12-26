@@ -8,6 +8,8 @@
 
 namespace Veloverse
 {
+constexpr double MetresPerMile = 1609.344;
+
 // "1,140" (Places = 0) or "1,924.5" (Places = 1).
 inline std::string FormatThousands(double Value, int Places = 0)
 {
@@ -30,5 +32,19 @@ inline std::string FormatThousands(double Value, int Places = 0)
 		Out.insert(0, 1, '-');
 	}
 	return Out;
+}
+
+// "12.3 km", "1,924.5 km", "7.6 mi" or "1,195.8 mi", from metres.
+inline std::string FormatDistance(double Metres, bool bImperial, int Places = 1)
+{
+	const double Value = bImperial ? Metres / MetresPerMile : Metres / 1000.0;
+	return FormatThousands(Value, Places) + (bImperial ? " mi" : " km");
+}
+
+// Review summary distance: two decimals for normal rides, one from 1,000 up so long distances
+// don't crowd the time column beside them.
+inline int ReviewDistancePlaces(double Value)
+{
+	return std::fabs(Value) >= 999.995 ? 1 : 2;
 }
 } // namespace Veloverse

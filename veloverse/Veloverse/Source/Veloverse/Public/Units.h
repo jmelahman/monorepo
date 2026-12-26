@@ -4,12 +4,13 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "NumberFormat.h"
 
 namespace Veloverse::Units
 {
 inline bool bImperial = false;
 
-constexpr double MetresPerMile = 1609.344;
+constexpr double MetresPerMile = Veloverse::MetresPerMile;
 constexpr double FeetPerMetre = 3.28084;
 constexpr double PoundsPerKilo = 2.20462;
 
@@ -30,18 +31,16 @@ inline double Mass(double Kilos) { return bImperial ? Kilos * PoundsPerKilo : Ki
 inline double Kilos(double Shown) { return bImperial ? Shown / PoundsPerKilo : Shown; }
 inline const TCHAR* MassUnit() { return bImperial ? TEXT("lb") : TEXT("kg"); }
 
-// A number to 0, 1 or 2 places (FString::Printf wants its format spelled out).
+// A number to 0, 1 or 2 places with thousands commas.
 inline FString Number(double Value, int32 Places)
 {
-	return Places <= 0   ? FString::Printf(TEXT("%.0f"), Value)
-	       : Places == 1 ? FString::Printf(TEXT("%.1f"), Value)
-	                     : FString::Printf(TEXT("%.2f"), Value);
+	return UTF8_TO_TCHAR(Veloverse::FormatThousands(Value, Places).c_str());
 }
 
-// "12.3 km" or "7.6 mi", from metres.
+// "12.3 km", "1,924.5 km", "7.6 mi" or "1,195.8 mi", from metres.
 inline FString Distance(double Metres, int32 Places = 1)
 {
-	return Number(Long(Metres), Places) + TEXT(" ") + LongUnit();
+	return UTF8_TO_TCHAR(Veloverse::FormatDistance(Metres, bImperial, Places).c_str());
 }
 
 // "120 m" or "394 ft", from metres.

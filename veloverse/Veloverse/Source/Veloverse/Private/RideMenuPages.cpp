@@ -3095,8 +3095,10 @@ void URideMenu::PaintReview(FPaintContext& C) const
 		FString Value, Unit;
 		const TCHAR* Name;
 	};
+	const double ReviewDist = U::Long(S.Metres);
+	const int32 DistPlaces = Veloverse::ReviewDistancePlaces(ReviewDist);
 	const FTotal Row[8] = {
-		{Thousands(U::Long(S.Metres), 2), U::LongUnit(), TEXT("Distance")},
+		{Thousands(ReviewDist, DistPlaces), U::LongUnit(), TEXT("Distance")},
 		{Clock(S.Seconds, false), FString(), TEXT("Time")},
 		{U::Number(U::Speed(S.AverageSpeed), 1), U::SpeedUnit(), TEXT("Average speed")},
 		{Thousands(U::Height(S.Climbed)), U::HeightUnit(), TEXT("Climbing")},
@@ -3110,7 +3112,28 @@ void URideMenu::PaintReview(FPaintContext& C) const
 	const bool bWrapTotals = DetailW < 1040.f;
 	const int32 TotalCols = bWrapTotals ? 4 : 8;
 	const float Tcw = DetailW / static_cast<float>(TotalCols);
-	const float StatSz = FMath::Clamp(Tcw * 0.22f, 24.f, 34.f);
+	float StatSz = FMath::Clamp(Tcw * 0.22f, 24.f, 34.f);
+	// Shrink the whole row together if any cell would crowd its neighbour.
+	const float MaxCellW = FMath::Max(Tcw - 24.f, 40.f);
+	while (StatSz > 20.f)
+	{
+		bool bFits = true;
+		for (int32 I = 0; I < 8; ++I)
+		{
+			const float Wd = P.Width(Row[I].Value, P.Font("Bold", StatSz)) +
+			                 (Row[I].Unit.IsEmpty() ? 0.f : 6.f + P.Width(Row[I].Unit, P.Font("Medium", StatSz * 0.42f)));
+			if (Wd > MaxCellW)
+			{
+				bFits = false;
+				break;
+			}
+		}
+		if (bFits)
+		{
+			break;
+		}
+		StatSz -= 1.f;
+	}
 	float CurY = (bAfterRide ? 214.f : 234.f) + HistoryDrop - ScrollY;
 
 	// FTP auto-detection banner on newly finished rides when 95% of 20-min best exceeds current FTP by >= 3 W.
