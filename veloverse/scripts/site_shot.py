@@ -54,6 +54,44 @@ class _QuietHandler(http.server.SimpleHTTPRequestHandler):
         pass
 
 
+def _scroll_for_lazy_media(page) -> None:
+    """Scroll down the page in viewport steps, wait for images, and return to top."""
+    page.evaluate(
+        """async () => {
+            const step = Math.max(window.innerHeight, 200);
+            const maxY = () => Math.max(
+                document.body.scrollHeight,
+                document.documentElement.scrollHeight,
+            );
+            for (let y = 0; y < maxY(); y += step) {
+                window.scrollTo({ top: y, behavior: "instant" });
+                await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+            }
+            window.scrollTo({ top: maxY(), behavior: "instant" });
+            await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+
+            const pending = [...document.images].filter((img) => !img.complete);
+            if (pending.length) {
+                await Promise.race([
+                    Promise.all(
+                        pending.map(
+                            (img) =>
+                                new Promise((resolve) => {
+                                    img.addEventListener("load", resolve, { once: true });
+                                    img.addEventListener("error", resolve, { once: true });
+                                })
+                        )
+                    ),
+                    new Promise((resolve) => setTimeout(resolve, 5000)),
+                ]);
+            }
+
+            window.scrollTo({ top: 0, behavior: "instant" });
+            await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+        }"""
+    )
+
+
 def take_screenshot(
     page_path: Path,
     out_path: Path,
@@ -80,7 +118,10 @@ def take_screenshot(
         with sync_playwright() as p:
             browser = p.chromium.launch(headless=True)
             try:
-                page = browser.new_page(viewport={"width": width, "height": height})
+                page = browser.new_page(
+                    viewport={"width": width, "height": height},
+                    reduced_motion="reduce",
+                )
 
                 def _route_filter(route) -> None:
                     if is_allowed_url(route.request.url, port):
@@ -91,6 +132,8 @@ def take_screenshot(
                 page.route("**/*", _route_filter)
                 page.goto(target_url, wait_until="load")
                 page.evaluate("() => document.fonts ? document.fonts.ready : null")
+                if full_page:
+                    _scroll_for_lazy_media(page)
                 if wait_ms > 0:
                     page.wait_for_timeout(wait_ms)
                 page.screenshot(path=str(out_path), full_page=full_page)
