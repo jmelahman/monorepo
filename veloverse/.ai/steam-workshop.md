@@ -1,6 +1,6 @@
 # Sharing routes on Steam Workshop: plan
 
-26 December. Plan only; nothing is built.
+26 December. Step 1 is built (`SharedRoute.h`, `tests/shared_route_test.cpp`); nothing in the game calls it yet.
 
 **Custom routes can make 19 January, but it is tight. Player-made maps come after.** A custom route is only a list of up to 12 road junctions, so a shared one is a tiny data file that is safe to load. It depends on the v1.1 upload, the map picker landing, and Steamworks settings only the account holder can change. If the private test (step 5) isn't passing by **8 January**, release without it and add it in an update.
 
@@ -24,7 +24,7 @@ The item holds one file, `route.json`: format version, map id, road-network vers
 | Names on screen | Use the item's Steam title, so what Valve moderates is what we show. Remove control and text-direction characters, cut to 48, draw as plain text. Without a title, name it after its first and last stops. |
 | Map not installed | Greyed out: "Needs a map you don't have". Never fall back to Harbor Isle. |
 
-One bad file never affects the others. World rebuilds can rename the two unnamed forks (`URB_W_6`, `GW_N_23`), so they need fixed names before anyone shares a route.
+One bad file never affects the others. The two unnamed forks are `URB_W_FORK` and `GW_N_FORK` (once `URB_W_6` and `GW_N_23`, which the game still reads); a world built before the rename keeps the old ids until its next rebuild. Raise `SharedRoute::RoadsVersion` when roads or junctions change.
 
 ## Linking the game to Steam
 
