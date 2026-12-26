@@ -1931,17 +1931,20 @@ def _gt_name(layer):
     return prefix + layer.replace(" ", "_")
 
 
-def _grass_type(layer):
+def _grass_type(layer, rows=None, path=None, override=None):
+    """The layer's saved grass type, from GRASS's rows (or `rows`, saved at `path`). `override`
+    gives a mesh's material overrides."""
+    folder, name = (path or f"{FOLDER}/Grass/{_gt_name(layer)}").rsplit("/", 1)
     gt = lib.fresh(
-        _gt_name(layer),
-        f"{FOLDER}/Grass",
+        name,
+        folder,
         unreal.LandscapeGrassType,
         unreal.LandscapeGrassTypeFactory(),
     )
     with open(f"{PREP}/index.json") as f:
         plants = {r["slug"] for r in json.load(f) if r["kind"] == "plant"}
     varieties = []
-    for biome, slug, density, cull_start, cull_end, *scale in map(_grass_row, GRASS[layer]):
+    for biome, slug, density, cull_start, cull_end, *scale in map(_grass_row, rows or GRASS[layer]):
         paths = assets.list_assets(_mesh_folder(biome, slug), _is_blade(biome, slug))
         meshes = [a for a in map(unreal.load_asset, paths) if isinstance(a, unreal.StaticMesh)]
         if not meshes:
@@ -1952,6 +1955,8 @@ def _grass_type(layer):
         for mesh in meshes:
             v = unreal.GrassVariety()
             v.set_editor_property("grass_mesh", mesh)
+            if override:
+                v.set_editor_property("override_materials", override(mesh))
             v.set_editor_property("grass_density", unreal.PerPlatformFloat(default=density))
             v.set_editor_property("start_cull_distance", unreal.PerPlatformInt(default=cull_start))
             v.set_editor_property("end_cull_distance", unreal.PerPlatformInt(default=cull_end))
@@ -1973,6 +1978,65 @@ def _grass_type(layer):
     assets.save_loaded_asset(gt, False)
     log(f"grass {layer}: {len(varieties)} varieties")
     return gt
+
+
+# Where an OWN source's lawn differs from the world's: its "Dirt" is the city's paving around the
+# park (make_cp_level.py), grey and bare.
+OWN_TINTS = {"Dirt": (0.16, 0.155, 0.15), "Dirt mix": (0.13, 0.125, 0.12)}
+OWN_GREYS = {"Dirt": 1.0, "Dirt mix": 1.0}
+
+
+def own_ground_steps():
+    """An OWN level's ground material, lawn and blade materials, all under OWN and yielding between
+    compiles; returns the material. The shared blades fold away from L_World's roads, so these read
+    this source's road maps. Only the "Grass" layer grows: mown blades, no plants (their masters
+    are shared and fold by L_World's maps too)."""
+    global BLADES
+    shared, own = BLADES, f"{OWN}/Blades"
+    BLADES = own
+    try:
+        _blade_master()
+    finally:
+        BLADES = shared
+    yield 30
+    mis = {prefix: unreal.load_asset(f"{own}/{n}") for prefix, (n, _) in BLADE_INSTANCES.items()}
+    rows = [r for r in GRASS["Dirt"] if _is_blade(r[0], r[1])]
+    end = float(min(_grass_row(r)[4] for r in rows))
+    for mi in mis.values():
+        white = (1.0, 1.0, 1.0)
+        _set_params(mi, {"Vael tint": white, "Vael patch tint": white, "Fade end": end})
+
+    def override(mesh):
+        slug = mesh.get_name().removeprefix("SM_")
+        return [mis[slug.split("_")[0]]] * len(mesh.get_editor_property("static_materials"))
+
+    grass = {"Grass": _grass_type("Grass", rows, f"{OWN}/Grass/GT_Grass", override)}
+    yield 10
+    return Ground(MATERIAL, GROUND).build(grass)
+
+
+def own_tune():
+    """The world's ground tints on an OWN level's instance, with OWN_TINTS over them."""
+    names = set(tint_names())
+    tints = {k: v for k, v in {**LOOK_TINTS, **OWN_TINTS}.items() if k in names}
+    greys = {k: v for k, v in {**LOOK_GREYS, **OWN_GREYS}.items() if k in names}
+    _tune(tints, greys)
+
+
+def save_dirty():
+    """Saves what's dirty: under an OWN source only its own packages, never the shared ones."""
+    utils = unreal.EditorLoadingAndSavingUtils
+    if not OWN:
+        utils.save_dirty_packages(True, True)
+        return
+    mine = f"/{OWN.rsplit('/', 1)[1]}/"
+    dirty = [*utils.get_dirty_content_packages(), *utils.get_dirty_map_packages()]
+    ours = [p for p in dirty if mine in p.get_name()]
+    for p in dirty:
+        if p not in ours:
+            log(f"not saving shared {p.get_name()}")
+    if ours and not utils.save_packages(ours, True):
+        raise RuntimeError(f"could not save {OWN}'s packages")
 
 
 # --- the crash guards ---------------------------------------------------------------------------
@@ -2456,7 +2520,7 @@ def _fog(fog):
         comp.set_editor_property("fog_density", float(density))
         if rest:
             comp.set_editor_property("fog_height_falloff", float(rest[0]))
-    unreal.EditorLoadingAndSavingUtils.save_dirty_packages(True, True)
+    save_dirty()
     log(f"fog {fog}")
 
 

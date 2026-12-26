@@ -688,12 +688,14 @@ def sea_material():
     breaking shoreline surf foam driven by SRC/shore_dist.png (when present)."""
     if sea_level() is None:
         return None
-    saved = _saved(f"{FOLDER}/Sea/M_ClimbSea")
+    # An OWN source's water is its own copy: the shared one foams along L_World's shore map.
+    folder = f"{OWN or FOLDER}/Sea"
+    saved = _saved(f"{folder}/M_ClimbSea")
     if saved is not None:
         return saved
-    g = lib.Graph("M_ClimbSea", f"{FOLDER}/Sea")
+    g = lib.Graph("M_ClimbSea", folder)
     tex = lib.texture(
-        "T_SeaWaves_N", "normal", source=f"{lib.TEXTURES}/T_SeaWaves_N.png", folder=f"{FOLDER}/Sea"
+        "T_SeaWaves_N", "normal", source=f"{lib.TEXTURES}/T_SeaWaves_N.png", folder=folder
     )
     time = g.node(unreal.MaterialExpressionTime)
     # (tile cm, drift in tiles a second along x and y, weight): a broad swell, the main chop and
@@ -734,7 +736,7 @@ def sea_material():
     shore_png = f"{SRC}/shore_dist.png"
     if os.path.exists(shore_png):
         shore_tex = next(
-            a for a in lib.import_file(shore_png, f"{FOLDER}/Sea") if isinstance(a, unreal.Texture)
+            a for a in lib.import_file(shore_png, folder) if isinstance(a, unreal.Texture)
         )
         shore_tex.set_editor_property("srgb", False)
         shore_tex.set_editor_property(
@@ -794,6 +796,8 @@ def sea_material():
 
     rough = g.add(rough, _by_quality(g, 0.0, low=0.14, medium=0.12))
     g.output(colour, normal=normal, rough=rough, specular=0.5)
+    if OWN:  # its lakes are feature meshes, placed as instances
+        g.material.set_editor_property("used_with_instanced_static_meshes", True)
     return g.finish()
 
 
@@ -2173,6 +2177,10 @@ def feature_material_steps(out):
     out["guardrail"] = _feature_guardrail(folder)
     yield
     for slot, (r, gr, b, rough, metal) in spec["paints"].items():
+        if slot == "lake_water":
+            out[slot] = sea_material()
+            yield
+            continue
         if slot == "concrete":
             out[slot] = _feature_concrete(folder)
             yield
@@ -2866,7 +2874,14 @@ def main():
         yield
         world = undress()
     else:
-        ground, road = materials()
+        if OWN:
+            oc = sibling("oc_climb")
+            ground = ground_instance((yield from oc.own_ground_steps()))
+            oc.own_tune()
+            road = road_material()
+            yield
+        else:
+            ground, road = materials()
         path = path_instance(path_material()) if _has_paths() else None
         trail = trail_materials() if _has_trail() else None
         rounds = roundabout_materials() if _has_roundabouts() else None
@@ -3008,7 +3023,10 @@ def open_level():
 
 
 def save(world):
-    unreal.EditorLoadingAndSavingUtils.save_dirty_packages(True, True)
+    if OWN:
+        sibling("oc_climb").save_dirty()
+    else:
+        unreal.EditorLoadingAndSavingUtils.save_dirty_packages(True, True)
     unreal.EditorLoadingAndSavingUtils.save_map(world, LEVEL)
     log(f"saved {LEVEL}")
 
