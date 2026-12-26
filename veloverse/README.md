@@ -69,7 +69,7 @@ Every ride feeds an in-game analytics dashboard stored locally on your machine â
 
 <p>
   <img src="docs/img/stats-advanced.jpg" width="49%" alt="Advanced Stats dashboard showing aerobic decoupling, Efficiency Factor, Variability Index, 5-axis W/kg radar, and 3-zone distribution" />
-  <img src="docs/img/ride-summary.jpg" width="49%" alt="Post-ride summary for Vael Loop showing power, heart rate, cadence, and elevation traces, Z1 to Z7 zones, climb PRs, and Strava upload" />
+  <img src="docs/img/ride-summary-moor.jpg" width="49%" alt="Post-ride summary for Moor &amp; Sea Cliffs showing power, heart rate, cadence, and elevation traces, Z1 to Z7 zones, power curve, climb times, and Strava upload" />
 </p>
 
 ## Controls & graphics
