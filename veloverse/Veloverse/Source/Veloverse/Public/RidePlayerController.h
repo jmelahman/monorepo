@@ -39,6 +39,8 @@ public:
 	// Back to the start screen, the ride reset: a fresh pawn in the same world, not a level reload
 	// (OpenLevel tore L_World down for ~14 s and loaded it again; the 1 Dec QA notes saw ~20 s).
 	void Restart();
+	// Switch to another available map (saves Profile.LastMap and opens back on the Routes page).
+	void SwitchMap(const FString& MapId);
 	void Quit();
 	bool InMenu() const;
 	ARidePawn* Rider() const;

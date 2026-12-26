@@ -15,6 +15,7 @@
 #include "TimerManager.h"
 #include "UnrealClient.h"
 #include "RideMenu.h"
+#include "MapDef.h"
 #include "RidePawn.h"
 #include "RiderKit.h"
 #include "RideTrack.h"
@@ -28,6 +29,57 @@ void ARidePlayerController::OnPossess(APawn* InPawn)
 	if (!IsLocalController())
 	{
 		return;
+	}
+	// One-shot automated map switch test hook (-RideSwitchTo=<map_id>), using the same path as the
+	// Routes page picker.
+	static bool bDidSwitchTo = false;
+	FString SwitchTo;
+	if (!bDidSwitchTo && !bRestarting && FParse::Value(FCommandLine::Get(), TEXT("RideSwitchTo="), SwitchTo))
+	{
+		bDidSwitchTo = true;
+		SwitchMap(SwitchTo);
+		return;
+	}
+	// Remember the last selected map on launch (once per session, when booting on the default map).
+	static bool bCheckedLastMap = false;
+	if (!bCheckedLastMap && !bRestarting)
+	{
+		bCheckedLastMap = true;
+		FString TourTmp;
+		const bool bAllowLastMap = (!ARidePawn::Automated() &&
+		                            (!FParse::Value(FCommandLine::Get(), TEXT("RideTour="), TourTmp) ||
+		                             FParse::Param(FCommandLine::Get(), TEXT("RideCheckLastMap"))));
+		if (bAllowLastMap)
+		{
+			if (const ARidePawn* RiderPawn = Rider())
+			{
+				const FString HerePkg = UWorld::RemovePIEPrefix(GetWorld()->GetOutermost()->GetName());
+				const bool bOnDefault =
+				    Veloverse::Maps::FindByLevel(TCHAR_TO_UTF8(*HerePkg), ARidePawn::DevMapsEnabled()) ==
+				    &Veloverse::Maps::DefaultMap();
+				if (bOnDefault && !RiderPawn->Profile.LastMap.IsEmpty())
+				{
+					const TArray<const Veloverse::FMapDef*> Available = ARidePawn::AvailableMaps();
+					const std::vector<const Veloverse::FMapDef*> SpanVec(Available.GetData(),
+					                                                     Available.GetData() + Available.Num());
+					const Veloverse::FMapDef& Wanted =
+					    Veloverse::Maps::ResolveLastMap(TCHAR_TO_UTF8(*RiderPawn->Profile.LastMap), SpanVec);
+					const FString WantedId = UTF8_TO_TCHAR(Wanted.Id);
+					if (!WantedId.Equals(RiderPawn->CurrentMapId(), ESearchCase::IgnoreCase))
+					{
+						UE_LOG(LogTemp, Display, TEXT("RIDE last_map: %s -> loading %s"),
+						       *RiderPawn->Profile.LastMap, UTF8_TO_TCHAR(Wanted.Level));
+						SwitchMap(WantedId);
+						return;
+					}
+					if (!RiderPawn->Profile.LastMap.Equals(WantedId, ESearchCase::IgnoreCase))
+					{
+						UE_LOG(LogTemp, Display, TEXT("RIDE last_map: %s unavailable, staying on %s"),
+						       *RiderPawn->Profile.LastMap, *WantedId);
+					}
+				}
+			}
+		}
 	}
 	if (ARidePawn::Automated())
 	{
@@ -620,6 +672,50 @@ void ARidePlayerController::Restart()
 	Possess(Fresh);
 	bRestarting = false;
 	UE_LOG(LogTemp, Display, TEXT("RIDE restart: a new ride in %.2f s, no reload"), FPlatformTime::Seconds() - Began);
+}
+
+void ARidePlayerController::SwitchMap(const FString& MapId)
+{
+	ARidePawn* RiderPawn = Rider();
+	if (!RiderPawn)
+	{
+		return;
+	}
+	// Disallow switching while a ride is actively in progress so progress is never discarded.
+	if (RiderPawn->bStarted && !RiderPawn->bFinished)
+	{
+		UE_LOG(LogTemp, Warning, TEXT("RIDE switch map ignored while riding"));
+		return;
+	}
+	const TArray<const Veloverse::FMapDef*> Available = ARidePawn::AvailableMaps();
+	const Veloverse::FMapDef* Target = nullptr;
+	for (const Veloverse::FMapDef* M : Available)
+	{
+		if (M && MapId.Equals(UTF8_TO_TCHAR(M->Id), ESearchCase::IgnoreCase))
+		{
+			Target = M;
+			break;
+		}
+	}
+	if (!Target)
+	{
+		UE_LOG(LogTemp, Warning, TEXT("RIDE switch map: unknown or unavailable map '%s'"), *MapId);
+		return;
+	}
+	const FString TargetId = UTF8_TO_TCHAR(Target->Id);
+	if (TargetId.Equals(RiderPawn->CurrentMapId(), ESearchCase::IgnoreCase))
+	{
+		return;
+	}
+	FRideProfile Changed = RiderPawn->Profile;
+	Changed.LastMap = TargetId;
+	Changed.Save();
+	RiderPawn->Profile.LastMap = TargetId;
+	ARidePawn::ResetChoice();
+	URideMenu::OpenRoutesNext();
+	UE_LOG(LogTemp, Display, TEXT("RIDE switch map: %s -> %s (%s)"), *RiderPawn->CurrentMapId(), *TargetId,
+	       UTF8_TO_TCHAR(Target->Level));
+	UGameplayStatics::OpenLevel(this, FName(UTF8_TO_TCHAR(Target->Level)));
 }
 
 void ARidePlayerController::Quit() { UKismetSystemLibrary::QuitGame(this, this, EQuitPreference::Quit, false); }

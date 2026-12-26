@@ -113,6 +113,7 @@ public:
 	void ShowFirstLaunchQuality(const FString& GpuName, int32 Level);
 	// Starts the ride, or first warns that no trainer is sending power (once a session).
 	void StartRide();
+	static void OpenRoutesNext() { bRoutesNext = true; }
 	ERideMenuPage Page() const { return Current; }
 
 	// The frame's painter and what a page needs while it paints; defined in RideMenu.cpp.

@@ -398,13 +398,43 @@ ARidePawn::ARidePawn()
 
 }
 
+void ARidePawn::ResetChoice()
+{
+	ChosenRoute.Reset();
+	ChosenStart = -1.f;
+}
+
+bool ARidePawn::DevMapsEnabled()
+{
+	static const bool bEnabled = FParse::Param(FCommandLine::Get(), TEXT("RideDevMaps"));
+	return bEnabled;
+}
+
+TArray<const Veloverse::FMapDef*> ARidePawn::AvailableMaps()
+{
+	const bool bDev = DevMapsEnabled();
+	TArray<const Veloverse::FMapDef*> Out;
+	for (const Veloverse::FMapDef* M : Veloverse::Maps::AvailableMaps(bDev))
+	{
+		if (M && M->Level && M->Level[0] && FPackageName::DoesPackageExist(UTF8_TO_TCHAR(M->Level)))
+		{
+			Out.Add(M);
+		}
+	}
+	if (Out.IsEmpty())
+	{
+		Out.Add(&Veloverse::Maps::DefaultMap());
+	}
+	return Out;
+}
+
 void ARidePawn::BeginPlay()
 {
 	Super::BeginPlay();
 	// Look up the active map definition by level package; small test levels not in the registry fall
 	// back to <Folder>/Ride/DA_RideTrack.DA_RideTrack and the default map's region/UI metadata.
 	const FString LevelPackage = UWorld::RemovePIEPrefix(GetWorld()->GetOutermost()->GetName());
-	const Veloverse::FMapDef* FoundMap = Veloverse::Maps::FindByLevel(TCHAR_TO_UTF8(*LevelPackage));
+	const Veloverse::FMapDef* FoundMap = Veloverse::Maps::FindByLevel(TCHAR_TO_UTF8(*LevelPackage), DevMapsEnabled());
 	MapDef = FoundMap ? FoundMap : &Veloverse::Maps::DefaultMap();
 	const FString Folder = FPackageName::GetLongPackagePath(LevelPackage);
 	const FString TrackPath = (FoundMap && FoundMap->TrackAsset && FoundMap->TrackAsset[0])
@@ -868,7 +898,7 @@ void ARidePawn::UseRoute(int32 Index, bool bReversed)
 	Distance = StartMetres * 100.0;
 	if (bStarted)
 	{
-		Segments.Use(*Track, true);
+		Segments.Use(*Track, true, CurrentMapId());
 	}
 	else
 	{
@@ -1890,7 +1920,8 @@ int32 ARidePawn::AddCustomRoute(const FString& Title, const TArray<FString>& Sto
 	}
 	URideTrack* Made = Routes[0]->Along(this, *Line, bLoop, Name, StopsBlurb(Stops, bLoop));
 	Routes.Add(Made);
-	CustomRoutes.Add({Name, Stops, bLoop, GetWorld() ? GetWorld()->GetOutermost()->GetName() : FString(), Made});
+	CustomRoutes.Add(
+	    {Name, Stops, bLoop, GetWorld() ? GetWorld()->GetOutermost()->GetName() : FString(), CurrentMapId(), Made});
 	WriteCustomRoutes();
 	UE_LOG(LogTemp, Display, TEXT("RIDE saved route %s: %.1f km through %d stops"), *Name, Line->Metres / 1000.0,
 	       Stops.Num());
@@ -1932,6 +1963,8 @@ void ARidePawn::LoadCustomRoutes()
 		return;
 	}
 	const FString Here = GetWorld() ? GetWorld()->GetOutermost()->GetName() : FString();
+	const FString HereMapId = CurrentMapId();
+	const bool bDev = DevMapsEnabled();
 	for (const TSharedPtr<FJsonValue>& Item : Items)
 	{
 		const TSharedPtr<FJsonObject>* O;
@@ -1946,6 +1979,11 @@ void ARidePawn::LoadCustomRoutes()
 		{
 			R.World = Here;
 		}
+		if (!(*O)->TryGetStringField(TEXT("map"), R.MapId) || R.MapId.IsEmpty())
+		{
+			const Veloverse::FMapDef* FromWorld = Veloverse::Maps::FindByLevel(TCHAR_TO_UTF8(*R.World), bDev);
+			R.MapId = UTF8_TO_TCHAR(FromWorld ? FromWorld->Id : Veloverse::Maps::DefaultMap().Id);
+		}
 		const TArray<TSharedPtr<FJsonValue>>* Stops;
 		if ((*O)->TryGetArrayField(TEXT("stops"), Stops))
 		{
@@ -1955,7 +1993,8 @@ void ARidePawn::LoadCustomRoutes()
 			}
 		}
 		const std::optional<Veloverse::FRouteLine> Line =
-			R.World == Here ? PlanRoute(R.Stops, R.bLoop) : std::optional<Veloverse::FRouteLine>();
+			R.MapId.Equals(HereMapId, ESearchCase::IgnoreCase) ? PlanRoute(R.Stops, R.bLoop)
+			                                                   : std::optional<Veloverse::FRouteLine>();
 		if (!Line || Line->Points.size() < 2)
 		{
 			// Kept in the file, for its own level or in case the roads come back; not offered.
@@ -1978,6 +2017,7 @@ void ARidePawn::WriteCustomRoutes() const
 		O->SetStringField(TEXT("title"), R.Title);
 		O->SetBoolField(TEXT("loop"), R.bLoop);
 		O->SetStringField(TEXT("world"), R.World);
+		O->SetStringField(TEXT("map"), R.MapId.IsEmpty() ? CurrentMapId() : R.MapId);
 		TArray<TSharedPtr<FJsonValue>> Stops;
 		for (const FString& S : R.Stops)
 		{
@@ -2528,7 +2568,7 @@ void ARidePawn::Ride(float Dt)
 	Elapsed += Dt;
 	if (!Segments.UsesTrack(Track))
 	{
-		Segments.Use(*Track);
+		Segments.Use(*Track, false, CurrentMapId());
 	}
 	const int32 ResultsBefore = Segments.Results().Num();
 	Segments.Tick(Distance / 100.0, Elapsed, Reading.Watts);
@@ -2716,7 +2756,7 @@ void ARidePawn::ExecuteJunctionTurn()
 	// page still shows it and "Back to the start" goes back to it.
 	BranchedTrack = NewTrack;
 	Track = NewTrack;
-	Segments.Use(*Track, true);
+	Segments.Use(*Track, true, CurrentMapId());
 	TurnCooldownMetres = Ridden() / 100.0 + 35.0;
 	UpcomingJunction.reset();
 	SelectedTurn = 0;
@@ -2783,7 +2823,7 @@ bool ARidePawn::ContinueAfterFinish()
 	// page still shows it and "Back to the start" goes back to it.
 	BranchedTrack = NewTrack;
 	Track = NewTrack;
-	Segments.Use(*Track, true);
+	Segments.Use(*Track, true, CurrentMapId());
 	TurnCooldownMetres = Ridden() / 100.0 + 35.0;
 	UpcomingJunction.reset();
 	SelectedTurn = 0;

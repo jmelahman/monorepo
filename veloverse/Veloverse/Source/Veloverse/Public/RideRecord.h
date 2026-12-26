@@ -129,6 +129,8 @@ struct FRideProfile
 	// (Veloverse::Shapes::BikeUnlocked).
 	FString Body;
 	FString Bike;
+	// Last selected map id (MapDef.h); empty or unavailable falls back to DefaultMap().Id.
+	FString LastMap;
 	// The rider's own goal (RideGoal.h), off until they set one.
 	Veloverse::FRideGoal Goal;
 

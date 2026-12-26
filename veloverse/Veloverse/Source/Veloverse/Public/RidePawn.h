@@ -173,6 +173,10 @@ public:
 	const Veloverse::FMapDef* MapDef = &Veloverse::Maps::DefaultMap();
 	const Veloverse::FMapDef& CurrentMap() const { return MapDef ? *MapDef : Veloverse::Maps::DefaultMap(); }
 	FString CurrentMapId() const { return UTF8_TO_TCHAR(CurrentMap().Id); }
+	static bool DevMapsEnabled();
+	static TArray<const Veloverse::FMapDef*> AvailableMaps();
+	// Clear the remembered route/start when switching to a different map.
+	static void ResetChoice();
 	UPROPERTY(EditAnywhere) TSoftObjectPtr<URideTrack> TrackAsset;
 	UPROPERTY(Transient) TObjectPtr<URideTrack> Track;
 	// Asset carrying NetNodes/NetRoads/NetTurns/NetPoints (from MapDef::RoadGraphAsset).
@@ -236,6 +240,7 @@ public:
 		TArray<FString> Stops;
 		bool bLoop = true;
 		FString World;                     // the level it was made on
+		FString MapId;                     // MapDef.h id it belongs to
 		TWeakObjectPtr<URideTrack> Track;  // in Routes; none when it can't be ridden here
 	};
 	TArray<FCustomRoute> CustomRoutes;

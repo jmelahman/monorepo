@@ -1264,6 +1264,10 @@ void URideMenu::ReadMap()
 	MapTexture = nullptr;
 	MapScale = 0.f;
 	const FString ContentDir = FPaths::ProjectContentDir();
+	if (!Map.MenuMapJson || !Map.MenuMapJson[0] || !Map.MenuMapImage || !Map.MenuMapImage[0])
+	{
+		return;
+	}
 	const FString JsonPath = ContentDir / UTF8_TO_TCHAR(Map.MenuMapJson);
 	const FString ImagePath = ContentDir / UTF8_TO_TCHAR(Map.MenuMapImage);
 	FString Json;

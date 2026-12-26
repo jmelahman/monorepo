@@ -539,12 +539,46 @@ void URideMenu::PaintRoutes(FPaintContext& C) const
 	const float DetailX = Margin + ListW + ColGapMain;
 	const float DetailW = FMath::Max(RightEdge - DetailX, 320.f);
 
-	// Top right: jump straight to the custom route builder (Time of day lives in the in-ride menu).
+	// Top right: map picker (only when >1 map is available and no ride is in progress) and the
+	// custom route builder button. With one map the page is unchanged.
+	float TopRightX = RightEdge;
 	if (const URideTrack* Net = Pawn->RoadGraphTrack(); Net && !Net->NetNodes.IsEmpty())
 	{
 		const float Mw = C.ButtonWidth(TEXT("Make a route"), 15.f, true, 16.f);
 		C.Button(TEXT("route_make"), RightEdge - Mw, 48.f, Mw, 42.f, TEXT("Make a route"), EButton::Outline,
 		         [M] { M->OpenRouteBuilder(); }, Icons::Route, 15.f, false, 12.f);
+		TopRightX = RightEdge - Mw - 16.f;
+	}
+	if (!Pawn->bStarted || Pawn->bFinished)
+	{
+		const TArray<const Veloverse::FMapDef*> Maps = ARidePawn::AvailableMaps();
+		if (Maps.Num() > 1)
+		{
+			TArray<FString> MapLabelsList;
+			TArray<FString> MapIds;
+			int32 ActiveMapIdx = 0;
+			const FString ActiveId = Pawn->CurrentMapId();
+			for (int32 I = 0; I < Maps.Num(); ++I)
+			{
+				const FString Id = UTF8_TO_TCHAR(Maps[I]->Id);
+				MapIds.Add(Id);
+				MapLabelsList.Add(UTF8_TO_TCHAR(Maps[I]->DisplayName));
+				if (Id.Equals(ActiveId, ESearchCase::IgnoreCase))
+				{
+					ActiveMapIdx = I;
+				}
+			}
+			const float PickerW = C.SegmentedWidth(MapLabelsList, 14.f, 96.f);
+			C.Segmented(TEXT("route_map"), TopRightX - PickerW, 48.f, MapLabelsList, ActiveMapIdx,
+			            [M, MapIds](int32 Pick)
+			            {
+				            if (MapIds.IsValidIndex(Pick) && M->Controller())
+				            {
+					            M->Controller()->SwitchMap(MapIds[Pick]);
+				            }
+			            },
+			            32.f, 14.f, 96.f);
+		}
 	}
 
 	// The list, sorted from shortest to longest so quick rides sit at the top.
@@ -2130,7 +2164,7 @@ void URideMenu::PaintStats(FPaintContext& C) const
 	for (int32 I = 0; I < IslandKm.Num(); ++I)
 	{
 		const float Iy = IslY + 74.f + I * RowH;
-		const bool bElsewhere = I >= 5;
+		const bool bElsewhere = IslandKm[I].Key == TEXT("Elsewhere");
 		const FLinearColor Colour = bElsewhere ? InkA(0.4f) : IslandColour(IslandKm[I].Key, CurrentMap());
 		const double Shown = U::Long(IslandKm[I].Value * 1000.0);
 		P.Text(IslX + 28.f, Iy, IslandLabel(IslandKm[I].Key, CurrentMap()), P.Font("Medium", 15.f), bElsewhere ? Soft : Ink);

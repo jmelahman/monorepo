@@ -23,7 +23,7 @@ class FRideSegments
 public:
 	// Finds the track's climbs and reads their history; again whenever the track changes. A ride
 	// that changes route keeps what it finished on the last one (bKeepResults).
-	void Use(const URideTrack& Track, bool bKeepResults = false);
+	void Use(const URideTrack& Track, bool bKeepResults = false, const FString& MapId = FString());
 	bool UsesTrack(const URideTrack* Track) const { return Track && Track == Used.Get(); }
 
 	// Every frame of riding: metres along the track, unwrapped, ride seconds and power.

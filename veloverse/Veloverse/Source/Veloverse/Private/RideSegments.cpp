@@ -1,5 +1,6 @@
 #include "RideSegments.h"
 
+#include "MapDef.h"
 #include "RideRecord.h"
 #include "RideTrack.h"
 
@@ -12,8 +13,10 @@
 
 FString FRideSegments::File() { return FRideProfile::Folder() / TEXT("segments.json"); }
 
-void FRideSegments::Use(const URideTrack& Track, bool bKeepResults)
+void FRideSegments::Use(const URideTrack& Track, bool bKeepResults, const FString& MapId)
 {
+	const FString KeyMapId = MapId.IsEmpty() ? FString(UTF8_TO_TCHAR(Veloverse::Maps::DefaultMap().Id)) : MapId;
+	const std::string MapIdUtf8(TCHAR_TO_UTF8(*KeyMapId));
 	Used = &Track;
 	TrackLength = Track.Length() / 100.0;
 	bClosed = Track.bClosed;
@@ -54,7 +57,7 @@ void FRideSegments::Use(const URideTrack& Track, bool bKeepResults)
 		Named.Name = TCHAR_TO_UTF8(*Name);
 		Timers.Emplace(Named, TrackLength, bClosed);
 		Names.Add(Name);
-		Keys.Add(FString::Printf(TEXT("%s@%.0f"), *Track.Title, Climb.Start));
+		Keys.Add(UTF8_TO_TCHAR(Veloverse::MakeSegmentKey(MapIdUtf8, TCHAR_TO_UTF8(*Track.Title), Climb.Start).c_str()));
 		UE_LOG(LogTemp, Display, TEXT("RIDE segment at %.0f m: %s, %.0f m at %.1f%%"), Climb.Start, *Name,
 		       Climb.Length(TrackLength), Climb.Grade(TrackLength) * 100.0);
 	}
@@ -186,8 +189,8 @@ TOptional<FRideSegments::FLive> FRideSegments::Live(double DistanceM, double Rea
 }
 
 // ---- History ------------------------------------------------------------------------------------
-// {"<route>@<start m>": {"name": ..., "efforts": [{"when", "s", "w"}...], "best": {"s", "w", "step",
-// "splits": [...]}}}
+// {"<map_id>::<route>@<start m>": {"name": ..., "efforts": [{"when", "s", "w"}...], "best": {"s", "w", "step",
+// "splits": [...]}}}. Legacy keys without "<map_id>::" normalize to harbour_isle.
 
 void FRideSegments::Load()
 {
@@ -199,6 +202,7 @@ void FRideSegments::Load()
 	{
 		return;
 	}
+	const std::string_view DefaultMapId = Veloverse::Maps::DefaultMap().Id;
 	for (const auto& Pair : Root->Values)
 	{
 		const TSharedPtr<FJsonValue>& Value = Pair.Value;
@@ -206,6 +210,13 @@ void FRideSegments::Load()
 		if (!Value->TryGetObject(O))
 		{
 			continue;
+		}
+		const std::string RawKey(TCHAR_TO_UTF8(*Pair.Key));
+		const bool bPrefixed = Veloverse::HasSegmentMapPrefix(RawKey);
+		const FString NormKey = UTF8_TO_TCHAR(Veloverse::NormalizeSegmentKey(RawKey, DefaultMapId).c_str());
+		if (!bPrefixed && History.Contains(NormKey))
+		{
+			continue; // never let a stale legacy key overwrite a prefixed record
 		}
 		FHistory H;
 		(*O)->TryGetStringField(TEXT("name"), H.Name);
@@ -245,7 +256,7 @@ void FRideSegments::Load()
 				H.Best = MoveTemp(B);
 			}
 		}
-		History.Emplace(FString(*Pair.Key), MoveTemp(H));
+		History.Emplace(NormKey, MoveTemp(H));
 	}
 }
 

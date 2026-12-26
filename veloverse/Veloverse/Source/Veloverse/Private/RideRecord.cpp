@@ -300,6 +300,7 @@ FRideProfile FRideProfile::Load()
 		}
 		O->TryGetStringField(TEXT("body"), Profile.Body);
 		O->TryGetStringField(TEXT("bike"), Profile.Bike);
+		O->TryGetStringField(TEXT("last_map"), Profile.LastMap);
 		Profile.Goal = Veloverse::ReadProfileGoal(
 		    [&O](const char* Key)
 		    {
@@ -364,6 +365,10 @@ void FRideProfile::Save() const
 	O->SetNumberField(TEXT("active_plan_mask"), static_cast<double>(ActivePlanMask));
 	O->SetStringField(TEXT("body"), Body);
 	O->SetStringField(TEXT("bike"), Bike);
+	if (!LastMap.IsEmpty())
+	{
+		O->SetStringField(TEXT("last_map"), LastMap);
+	}
 	TSharedRef<FJsonObject> KitO = MakeShared<FJsonObject>();
 	for (int32 I = 0; I < Veloverse::Kit::Parts; ++I)
 	{
