@@ -52,6 +52,8 @@ public:
 		ItemInstalledCb.Register(this, &FSteamWorkshopProvider::OnItemInstalled);
 		DownloadItemResultCb.Register(this, &FSteamWorkshopProvider::OnDownloadItemResult);
 		SubscribedListChangedCb.Register(this, &FSteamWorkshopProvider::OnSubscribedListChanged);
+		PublishedFileSubscribedCb.Register(this, &FSteamWorkshopProvider::OnPublishedFileSubscribed);
+		PublishedFileUnsubscribedCb.Register(this, &FSteamWorkshopProvider::OnPublishedFileUnsubscribed);
 		CallbackTicker = FTSTicker::GetCoreTicker().AddTicker(
 		    FTickerDelegate::CreateLambda(
 		        [this](float)
@@ -101,6 +103,8 @@ public:
 			ItemInstalledCb.Unregister();
 			DownloadItemResultCb.Unregister();
 			SubscribedListChangedCb.Unregister();
+			PublishedFileSubscribedCb.Unregister();
+			PublishedFileUnsubscribedCb.Unregister();
 			bConnected = false;
 		}
 		SteamClient.Reset();
@@ -318,7 +322,7 @@ public:
 		TSharedPtr<FUnsubJob> Job = MakeShared<FUnsubJob>();
 		Job->Owner = this;
 		Job->ItemId = static_cast<uint64>(Parsed);
-		UnsubscribedThisSession.Add(static_cast<uint64>(Parsed));
+		UnsubscribedThisSession.Add(static_cast<uint64>(Parsed), Veloverse::WorkshopRules::EUnsubscribeState::Pending);
 		TitleCache.Remove(static_cast<uint64>(Parsed));
 		RequestedDownloads.Remove(static_cast<uint64>(Parsed));
 		UnsubJobs.Add(Job);
@@ -440,12 +444,38 @@ private:
 		return Ids;
 	}
 
+	void ReconcileUnsubscribed()
+	{
+		if (!bConnected || !SteamUGC())
+		{
+			return;
+		}
+		TArray<uint64> ToClear;
+		for (auto& Pair : UnsubscribedThisSession)
+		{
+			const uint32 State = SteamUGC()->GetItemState(static_cast<PublishedFileId_t>(Pair.Key));
+			const bool bSub = (State & Veloverse::WorkshopRules::ItemStateSubscribed) != 0;
+			if (Veloverse::WorkshopRules::ShouldClearUnsubscribed(Pair.Value, false, false, bSub))
+			{
+				ToClear.Add(Pair.Key);
+			}
+		}
+		for (const uint64 Id : ToClear)
+		{
+			UnsubscribedThisSession.Remove(Id);
+			RequestedDownloads.Remove(Id);
+			UE_LOG(LogTemp, Display, TEXT("RIDE workshop: item %llu re-subscribed; showing again"),
+			       static_cast<unsigned long long>(Id));
+		}
+	}
+
 	void SyncDownloadsAndTitles()
 	{
 		if (!bConnected || !SteamUGC())
 		{
 			return;
 		}
+		ReconcileUnsubscribed();
 		const TArray<uint64> Ids = CollectItemIds();
 		TArray<PublishedFileId_t> NeedTitles;
 		for (const uint64 Id : Ids)
@@ -711,15 +741,36 @@ private:
 			return;
 		}
 		const bool bOk = !bIOFailure && Param && Param->m_eResult == k_EResultOK;
+		const uint64 ItemId = Found->ItemId;
+		UnsubJobs.Remove(Found);
 		if (!bOk)
 		{
 			UE_LOG(LogTemp, Warning, TEXT("RIDE workshop: unsubscribe %llu failed (io=%d, EResult=%d)"),
-			       static_cast<unsigned long long>(Found->ItemId), bIOFailure ? 1 : 0,
+			       static_cast<unsigned long long>(ItemId), bIOFailure ? 1 : 0,
 			       Param ? static_cast<int>(Param->m_eResult) : 0);
+			if (Veloverse::WorkshopRules::EUnsubscribeState* St = UnsubscribedThisSession.Find(ItemId))
+			{
+				if (Veloverse::WorkshopRules::ShouldClearUnsubscribed(*St, true, false, true))
+				{
+					UnsubscribedThisSession.Remove(ItemId);
+					RequestedDownloads.Remove(ItemId);
+					SyncDownloadsAndTitles();
+					if (OnItemsChanged)
+					{
+						OnItemsChanged();
+					}
+				}
+			}
+			return;
 		}
-		TitleCache.Remove(Found->ItemId);
-		RequestedDownloads.Remove(Found->ItemId);
-		UnsubJobs.Remove(Found);
+		if (Veloverse::WorkshopRules::EUnsubscribeState* St = UnsubscribedThisSession.Find(ItemId); St && SteamUGC())
+		{
+			const uint32 State = SteamUGC()->GetItemState(static_cast<PublishedFileId_t>(ItemId));
+			const bool bSub = (State & Veloverse::WorkshopRules::ItemStateSubscribed) != 0;
+			Veloverse::WorkshopRules::ShouldClearUnsubscribed(*St, false, false, bSub);
+		}
+		TitleCache.Remove(ItemId);
+		RequestedDownloads.Remove(ItemId);
 	}
 
 	STEAM_CALLBACK_MANUAL(FSteamWorkshopProvider, OnItemInstalled, ItemInstalled_t, ItemInstalledCb)
@@ -777,6 +828,51 @@ private:
 		}
 	}
 
+	STEAM_CALLBACK_MANUAL(FSteamWorkshopProvider, OnPublishedFileSubscribed, RemoteStoragePublishedFileSubscribed_t,
+	                      PublishedFileSubscribedCb)
+	{
+		if (!pParam || bShuttingDown || pParam->m_nAppID != AppId)
+		{
+			return;
+		}
+		const uint64 Id = static_cast<uint64>(pParam->m_nPublishedFileId);
+		if (Veloverse::WorkshopRules::EUnsubscribeState* St = UnsubscribedThisSession.Find(Id))
+		{
+			if (Veloverse::WorkshopRules::ShouldClearUnsubscribed(*St, false, true, true))
+			{
+				UnsubscribedThisSession.Remove(Id);
+				UE_LOG(LogTemp, Display, TEXT("RIDE workshop: item %llu subscribed again"),
+				       static_cast<unsigned long long>(Id));
+			}
+		}
+		RequestedDownloads.Remove(Id);
+		SyncDownloadsAndTitles();
+		if (OnItemsChanged)
+		{
+			OnItemsChanged();
+		}
+	}
+
+	STEAM_CALLBACK_MANUAL(FSteamWorkshopProvider, OnPublishedFileUnsubscribed, RemoteStoragePublishedFileUnsubscribed_t,
+	                      PublishedFileUnsubscribedCb)
+	{
+		if (!pParam || bShuttingDown || pParam->m_nAppID != AppId)
+		{
+			return;
+		}
+		const uint64 Id = static_cast<uint64>(pParam->m_nPublishedFileId);
+		if (Veloverse::WorkshopRules::EUnsubscribeState* St = UnsubscribedThisSession.Find(Id))
+		{
+			Veloverse::WorkshopRules::ShouldClearUnsubscribed(*St, false, false, false);
+		}
+		TitleCache.Remove(Id);
+		RequestedDownloads.Remove(Id);
+		if (OnItemsChanged)
+		{
+			OnItemsChanged();
+		}
+	}
+
 	TSharedPtr<FSteamClientInstanceHandler> SteamClient;
 	uint32 AppId = 0;
 	bool bConnected = false;
@@ -784,7 +880,7 @@ private:
 	FTSTicker::FDelegateHandle CallbackTicker;
 	TMap<uint64, FString> TitleCache;
 	TSet<uint64> RequestedDownloads;
-	TSet<uint64> UnsubscribedThisSession;
+	TMap<uint64, Veloverse::WorkshopRules::EUnsubscribeState> UnsubscribedThisSession;
 	TArray<TSharedPtr<FPublishJob>> PublishJobs;
 	TArray<TSharedPtr<FQueryJob>> QueryJobs;
 	TArray<TSharedPtr<FUnsubJob>> UnsubJobs;

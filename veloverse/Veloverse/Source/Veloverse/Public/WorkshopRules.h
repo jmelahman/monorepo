@@ -125,6 +125,32 @@ inline bool NeedsDownload(std::uint32_t ItemState, bool bUnsubscribedThisSession
 	return (ItemState & ItemStateInstalled) == 0 || (ItemState & ItemStateNeedsUpdate) != 0;
 }
 
+enum class EUnsubscribeState : std::uint8_t
+{
+	Pending,       // UnsubscribeItem sent; stale ItemStateSubscribed must still be hidden
+	ConfirmedGone, // Steam confirmed item is unsubscribed; stays hidden until re-subscribed
+};
+
+// Pure state transition for a hidden unsubscribed item. Returns true if the id should be removed
+// from the hidden map so it can be listed and downloaded again.
+// Only transition Pending -> ConfirmedGone once Steam reports !Subscribed (or fires
+// RemoteStoragePublishedFileUnsubscribed_t), so stale GetItemState right after UnsubscribeItem
+// never looks like a re-subscribe.
+inline bool ShouldClearUnsubscribed(EUnsubscribeState& InOutState, bool bUnsubscribeCallFailed,
+                                    bool bExplicitResubscribeEvent, bool bSteamReportsSubscribed)
+{
+	if (bUnsubscribeCallFailed || bExplicitResubscribeEvent)
+	{
+		return true;
+	}
+	if (!bSteamReportsSubscribed)
+	{
+		InOutState = EUnsubscribeState::ConfirmedGone;
+		return false;
+	}
+	return InOutState == EUnsubscribeState::ConfirmedGone;
+}
+
 inline bool IsDeletedItemError(int EResultCode)
 {
 	return EResultCode == 9 /* k_EResultFileNotFound */ || EResultCode == 86 /* k_EResultItemDeleted */;

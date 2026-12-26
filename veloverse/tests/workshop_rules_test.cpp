@@ -61,6 +61,51 @@ int main()
 	Check(!Rules::NeedsDownload(Rules::ItemStateNeedsUpdate), "skip download when not subscribed");
 	Check(!Rules::NeedsDownload(Rules::ItemStateSubscribed, true), "skip download when unsubscribed this session");
 
+	// Unsubscribe state transitions: stale state stays hidden, re-subscribe and failed remove recover.
+	{
+		Rules::EUnsubscribeState St = Rules::EUnsubscribeState::Pending;
+		const bool bClearedStale = Rules::ShouldClearUnsubscribed(St, false, false, true);
+		Check(!bClearedStale && St == Rules::EUnsubscribeState::Pending, "remove then stale subscribed stays pending");
+		Check(!Rules::ShouldListItem(Rules::ItemStateSubscribed | Rules::ItemStateInstalled, !bClearedStale),
+		      "remove then stale state stays hidden");
+		Check(!Rules::NeedsDownload(Rules::ItemStateSubscribed, !bClearedStale),
+		      "remove then stale state does not download");
+
+		const bool bClearedGone = Rules::ShouldClearUnsubscribed(St, false, false, false);
+		Check(!bClearedGone && St == Rules::EUnsubscribeState::ConfirmedGone,
+		      "seeing unsubscribed moves to ConfirmedGone");
+		Check(!Rules::ShouldListItem(Rules::ItemStateInstalled, !bClearedGone),
+		      "confirmed gone remains hidden while unsubscribed");
+
+		const bool bClearedResub = Rules::ShouldClearUnsubscribed(St, false, false, true);
+		Check(bClearedResub, "re-subscribe after confirmed gone clears hidden state");
+		Check(Rules::ShouldListItem(Rules::ItemStateSubscribed | Rules::ItemStateInstalled, !bClearedResub),
+		      "re-subscribed item is listed again");
+		Check(Rules::NeedsDownload(Rules::ItemStateSubscribed, !bClearedResub),
+		      "re-subscribed item downloads again");
+	}
+	{
+		Rules::EUnsubscribeState St = Rules::EUnsubscribeState::Pending;
+		const bool bClearedExplicit = Rules::ShouldClearUnsubscribed(St, false, true, true);
+		Check(bClearedExplicit, "explicit re-subscribe event clears Pending immediately");
+		Check(Rules::ShouldListItem(Rules::ItemStateSubscribed | Rules::ItemStateInstalled, !bClearedExplicit),
+		      "explicitly re-subscribed item is listed");
+		Check(Rules::NeedsDownload(Rules::ItemStateSubscribed, !bClearedExplicit),
+		      "explicitly re-subscribed item downloads");
+	}
+	{
+		Rules::EUnsubscribeState St = Rules::EUnsubscribeState::Pending;
+		const bool bClearedFail = Rules::ShouldClearUnsubscribed(St, true, false, true);
+		Check(bClearedFail, "failed unsubscribe clears hidden state");
+		Check(Rules::ShouldListItem(Rules::ItemStateSubscribed | Rules::ItemStateInstalled, !bClearedFail),
+		      "failed remove is listed again");
+	}
+	{
+		Rules::EUnsubscribeState St = Rules::EUnsubscribeState::ConfirmedGone;
+		Check(Rules::ShouldClearUnsubscribed(St, true, false, false),
+		      "failed unsubscribe clears ConfirmedGone too");
+	}
+
 	// Deleted-item clearing & persisting item id.
 	Check(Rules::IsDeletedItemError(9), "FileNotFound is deleted item error");
 	Check(Rules::IsDeletedItemError(86), "ItemDeleted is deleted item error");
