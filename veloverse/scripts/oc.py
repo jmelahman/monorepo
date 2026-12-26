@@ -594,6 +594,15 @@ def require_runtime():
         sys.exit(NO_EDITOR)
 
 
+def require_library():
+    """Rebuilds the editor library if another branch built it (ue_env.sh's ue_library)."""
+    if DIR != DEFAULT_DIR:
+        return
+    env_sh = os.path.join(os.path.dirname(os.path.abspath(__file__)), "ue_env.sh")
+    if subprocess.run(["bash", "-c", '. "$1"; ue_library', "oc.py", env_sh]).returncode:
+        sys.exit(NO_EDITOR)
+
+
 def ensure_editor(boot_timeout):
     """Returns the server's state once a supervised editor of ours is up, or exits with NO_EDITOR.
     Never starts an Unreal itself, and the supervisor never starts a second."""
@@ -656,6 +665,10 @@ def ensure_editor(boot_timeout):
             if not started:
                 if not pids:
                     mark_crashed()
+                # Here, not in the supervisor's ue_run.sh: a build would use up the boot timeout.
+                building = time.time()
+                require_library()
+                deadline += time.time() - building
                 say("starting the supervised editor (a minute or two to load)")
                 start_supervisor()
                 started = time.time()

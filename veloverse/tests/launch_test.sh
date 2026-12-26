@@ -30,6 +30,12 @@ export HOME=$tmp/home OC_SCRATCH_ROOT=$tmp/scratch OC_SCRATCH_TICKET=launch
 printf '{"fps": true, "imperial": true, "xp": 777}\n' >"$HOME/.config/Veloverse/profile.json"
 printf '{"route": "User Ride"}\n' >"$HOME/.config/Veloverse/Rides/mine.json"
 ue=$tmp/workspace/ue
+# A library built from the project's source, so no launch rebuilds (library_stamp_test.sh).
+mkdir -p "$ue/Veloverse/Source" "$ue/Veloverse/Binaries/Linux"
+: >"$ue/Veloverse/Veloverse.uproject"
+: >"$ue/Veloverse/Binaries/Linux/libUnrealEditor-Veloverse.so"
+python3 "$scripts/library_stamp.py" record "$ue/Veloverse" \
+	"$(python3 "$scripts/library_stamp.py" source "$ue/Veloverse")"
 # The stub records how it was started, and writes a CSV profile where a game would.
 cat >"$tmp/engine/Engine/Binaries/Linux/UnrealEditor" <<'STUB'
 #!/usr/bin/env bash

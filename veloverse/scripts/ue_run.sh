@@ -8,6 +8,7 @@ here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd) || exit 1
 . "$here/ue_env.sh"
 ue_require_vv "$0" "$@"
 ue_ddc
+ue_library || exit 1
 UE=$UE_ROOT/Engine/Binaries/Linux
 PROJECT=$UE_DIR/Veloverse/Veloverse.uproject
 # SCRIPT is relative to scripts/, or absolute (a read-only probe in out/qa).

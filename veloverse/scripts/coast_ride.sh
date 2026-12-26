@@ -12,6 +12,7 @@ PROJECT=$UE_DIR/Veloverse/Veloverse.uproject
 export OC_OUT=${OC_OUT:-$(python3 "$here/scratch.py" path coast)}
 python3 "$here/scratch.py" prune >/dev/null || true
 cd "$UE_DIR" || exit 1
+ue_library || exit 1
 # Local machine only: lighter, throttled renders (see local.env).
 # shellcheck source=/dev/null
 [ -f local.env ] && . ./local.env

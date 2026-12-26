@@ -156,9 +156,13 @@ if [ -n "${OC_DRY_RUN:-}" ]; then
 	printf 'ride_test: would run: timeout %s' "${OC_TIMEOUT:-900}"
 	printf ' %q' "${game[@]}"
 	printf ' >%q\n' "$UE_DIR/ride_test.log"
+	why=$(python3 "$here/library_stamp.py" check "$UE_DIR/Veloverse" 2>/dev/null) ||
+		echo "ride_test: note: the run would first rebuild the editor library (${why:-cannot check it})"
 	[ -z "$bad" ] || exit 1
 	exit 0
 fi
+# Before the last run's results are removed.
+ue_library || exit 1
 rm -rf "$OUT" && mkdir -p "$OUT" && chmod a+rwx "$OUT"
 # The engine saves the live scalability to the editor's GameUserSettings.ini as the game exits, so
 # a test ride on another preset (or one the graphics suggestion stepped) would leave it for the

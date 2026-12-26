@@ -53,6 +53,7 @@ if [ -f "$gus" ]; then
 	cp -p "$gus" "$gus_keep"
 fi
 
+[ -n "${KIT_CHECK:-}" ] || ue_library || exit 1
 failed=0
 for size; do
 	out=$OUT/$size

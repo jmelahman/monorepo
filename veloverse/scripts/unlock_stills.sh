@@ -81,6 +81,7 @@ cleanup() {
 	ue_home_release
 }
 trap cleanup EXIT
+ue_library || exit 1
 ue_private_home "$here" --profile "$seed/profile.json" --rides-dir "$seed/Rides" || exit 1
 if [ -f "$gus" ]; then
 	gus_keep=$(mktemp)

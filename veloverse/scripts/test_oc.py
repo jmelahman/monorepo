@@ -19,6 +19,7 @@ from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
 import bike_paint
+import library_stamp
 import pytest
 import route_regions
 import ue_config
@@ -1445,6 +1446,7 @@ def test_ensure_editor_waits_out_a_closing_editor_it_does_not_control():
         patch.object(oc.editor_slot, "wait_free", closed),
         patch.object(oc.time, "sleep", lambda _: None),
         patch.object(oc, "require_runtime", lambda: None),  # no engine or cache here
+        patch.object(oc, "require_library", lambda: None),
     ):
         assert oc.ensure_editor(5)["pid"] == 900
 
@@ -1581,6 +1583,13 @@ def test_unlock_stills_sets_up_a_private_home_and_fails_with_its_still_run():
         game.parent.mkdir(parents=True)
         game.write_text(FAKE_GAME)
         game.chmod(0o755)
+        # A library built from the project's source, so the launch doesn't rebuild it.
+        project = tmp / "ue/Veloverse"
+        for folder in ("Source", "Binaries/Linux"):
+            (project / folder).mkdir(parents=True)
+        (project / "Veloverse.uproject").touch()
+        (project / "Binaries/Linux/libUnrealEditor-Veloverse.so").touch()
+        library_stamp.record(project, library_stamp.source_hash(project))
         env = {
             **os.environ,
             "HOME": str(tmp / "home"),

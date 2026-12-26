@@ -11,6 +11,23 @@
 ulimit -c 0
 
 UE_DIR=${OC_UE_DIR:-/workspace/ue}
+UE_SCRIPTS=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
+
+# Call before starting the editor or game: the C++ library in $UE_DIR is shared by every worktree,
+# so another branch may have built it since. Rebuilds it from this checkout's source (about 5
+# minutes) rather than failing: the build is needed either way, and a job that only stopped would
+# queue again and could lose the same race. Fails when it can't. Call it before ue_private_home.
+ue_library() {
+	local proj=$UE_DIR/Veloverse why
+	why=$(python3 "$UE_SCRIPTS/library_stamp.py" check "$proj") && return 0
+	echo "ue_library: $why. Rebuilding it first (about 5 minutes)." >&2
+	if bash "$UE_SCRIPTS/build_editor.sh" >&2 &&
+		python3 "$UE_SCRIPTS/library_stamp.py" check "$proj" >/dev/null; then
+		return 0
+	fi
+	echo "ue_library: not starting Unreal: $why, and the rebuild did not fix that (see above)." >&2
+	return 1
+}
 
 # ue_require_vv SCRIPT [ARGS...]: exits at once, with the right command, outside vv.
 ue_require_vv() {
@@ -199,8 +216,10 @@ if [[ ${BASH_SOURCE[0]} == "$0" ]]; then
 		esac
 	done
 	ue_ddc
+	# A command that is itself Unreal (build_trailer.py's captures).
+	if [[ ${1##*/} == UnrealEditor* ]]; then ue_library || exit 1; fi
 	if [ ${#isolate_args[@]} -gt 0 ]; then
-		ue_private_home "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)" "${isolate_args[@]}" || exit 1
+		ue_private_home "$UE_SCRIPTS" "${isolate_args[@]}" || exit 1
 		child=
 		# shellcheck disable=SC2329 # called by traps
 		stop_isolated() {
