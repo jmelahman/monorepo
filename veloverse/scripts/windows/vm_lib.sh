@@ -70,6 +70,38 @@ print(len(data))
 PY
 }
 
+# recv_file GUEST_PATH LOCAL_PATH: a file out of the guest, through the guest agent (small files).
+recv_file() {
+	python3 - "$domain" "$1" "$2" <<'PY'
+import base64, json, subprocess, sys
+from pathlib import Path
+
+domain, remote_path, local_path = sys.argv[1], sys.argv[2], Path(sys.argv[3])
+
+def agent(execute: str, **arguments):
+    payload = json.dumps({"execute": execute, "arguments": arguments})
+    run = subprocess.run(
+        ["virsh", "-c", "qemu:///system", "qemu-agent-command", domain, payload],
+        check=True,
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+    return json.loads(run.stdout)["return"]
+
+handle = agent("guest-file-open", path=remote_path, mode="rb")
+try:
+    with local_path.open("wb") as out:
+        while True:
+            got = agent("guest-file-read", handle=handle, count=1 << 20)
+            out.write(base64.b64decode(got["buf-b64"]))
+            if got["eof"]:
+                break
+finally:
+    agent("guest-file-close", handle=handle)
+PY
+}
+
 # shellcheck disable=SC2329 # called from cleanup trap
 stop_vm() {
 	local deadline=$((SECONDS + shutdown_timeout_s)) i=0 state out
