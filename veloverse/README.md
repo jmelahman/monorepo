@@ -65,10 +65,10 @@ Pair Bluetooth FTMS smart trainers (ERG control and grade simulation), power met
 
 Every ride feeds an in-game analytics dashboard stored locally on your machine — weekly distance, 90-day power curve with FTP line, fitness and form, aerobic decoupling, Efficiency Factor, W/kg rider-profile radar, and timed climb bests. Import FIT, GPX, or Zwift rides; export GPX and `.zwo` files; or upload directly to Strava.
 
-![In-game Stats Overview dashboard with weekly distance, 90-day power curve, fitness and form, regions ridden, and climb bests](docs/img/stats-dashboard.jpg)
+![In-game Stats Overview dashboard with weekly distance, 90-day power curve, fitness and form, regions ridden, and climb bests](docs/img/stats-overview.jpg)
 
 <p>
-  <img src="docs/img/stats-advanced.jpg" width="49%" alt="Advanced Stats dashboard showing aerobic decoupling, Efficiency Factor, Variability Index, 5-axis W/kg radar, and 3-zone distribution" />
+  <img src="docs/img/stats-advanced-year.jpg" width="49%" alt="Advanced Stats dashboard showing aerobic decoupling, Efficiency Factor, Variability Index, 5-axis W/kg radar, and 3-zone distribution" />
   <img src="docs/img/ride-summary-moor.jpg" width="49%" alt="Post-ride summary for Moor &amp; Sea Cliffs showing power, heart rate, cadence, and elevation traces, Z1 to Z7 zones, power curve, climb times, and Strava upload" />
 </p>
 
