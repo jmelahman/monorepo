@@ -189,3 +189,169 @@ wait
     assert not any(_pid_alive(p) for p in pids), f"leftover processes: {pids}"
     leftovers = list((cache / "veloverse" / "unreal").glob("home-*"))
     assert leftovers == [], f"leftover private homes: {leftovers}"
+
+
+def test_steam_sound_assets_are_credited_and_no_coasting_while_pedalling():
+    bt = _load_module()
+    sys.path.insert(0, str(ROOT / "scripts"))
+    import audio_credits
+
+    credited = {name for src in audio_credits.FREESOUND for name, _ in src.cuts}
+    credits_txt = (ROOT / "Veloverse/Content/Audio/CREDITS.txt").read_text(encoding="utf-8")
+    for asset in bt.STEAM_SOUND_ASSETS:
+        assert asset in credited, f"{asset} missing from audio_credits.FREESOUND"
+        assert f"[{asset}]" in credits_txt, f"{asset} missing from CREDITS.txt"
+    assert "bike_coast_loop.wav" not in bt.STEAM_SOUND_ASSETS
+
+    # Every Steam shot has a surface/speed/pedalling profile, and only the drone has no bike.
+    shot_names = [s.name for s in bt.STEAM_SHOTS]
+    assert set(shot_names) == set(bt.STEAM_BIKE_PROFILES.keys())
+    for name, prof in bt.STEAM_BIKE_PROFILES.items():
+        if name == "s13_finale_lighthouse":
+            assert prof["surface"] == "none"
+            assert prof["pedaling"] is False
+        else:
+            assert prof["pedaling"] is True
+            assert prof["speed_kmh"] > 0.0
+
+
+def test_equal_power_fade_and_ducking_and_loudness_helpers():
+    np = pytest.importorskip("numpy")
+    pytest.importorskip("scipy")
+    bt = _load_module()
+
+    # Equal-power crossfade between two uncorrelated noise beds holds RMS constant (~0 dB dip).
+    rng = np.random.default_rng(42)
+    n = bt.TARGET_SR
+    a = rng.standard_normal((n, 2)).astype(np.float32) * 0.1
+    b = rng.standard_normal((n, 2)).astype(np.float32) * 0.1
+    bt.equal_power_fade(a, fo_sec=1.0)
+    bt.equal_power_fade(b, fi_sec=1.0)
+    summed = a + b
+    rms_mid = float(np.sqrt(np.mean(summed[n // 4 : 3 * n // 4] ** 2)))
+    rms_ref = 0.1
+    assert abs(20.0 * np.log10(rms_mid / rms_ref)) < 0.35
+
+    # Loudness & true peak ceiling helper on a 2 s 1 kHz stereo tone.
+    t = np.arange(2 * bt.TARGET_SR, dtype=np.float32) / bt.TARGET_SR
+    tone = np.stack([np.sin(2.0 * np.pi * 1000.0 * t)] * 2, axis=1) * 0.98
+    lufs, tp = bt.measure_lufs_and_true_peak(tone)
+    assert -5.0 < lufs < 5.0
+    assert tp > -1.0
+    limited = bt.apply_true_peak_ceiling(tone, ceiling_dbfs=-1.8)
+    _, tp_lim = bt.measure_lufs_and_true_peak(limited)
+    assert tp_lim <= -1.75
+
+    # Music ducking reduces gain more during loud music than during quiet music.
+    quiet = tone[: bt.TARGET_SR] * 0.05
+    loud = tone[: bt.TARGET_SR] * 0.50
+    mus = np.concatenate([quiet, loud], axis=0)
+    duck = bt.compute_music_duck_gain(mus, max_duck_db=4.5)
+    loud_gain = float(np.mean(duck[bt.TARGET_SR + 12000 :]))
+    quiet_gain = float(np.mean(duck[: bt.TARGET_SR - 12000]))
+    assert loud_gain < quiet_gain
+
+
+def test_steam_soundtrack_mastering_and_remux_sound(tmp_path, monkeypatch):
+    np = pytest.importorskip("numpy")
+    pytest.importorskip("scipy")
+    import wave
+
+    bt = _load_module()
+
+    # Build synthetic stereo WAVs for every Steam audio asset + a 12 s test music track.
+    aud_dir = tmp_path / "Audio"
+    aud_dir.mkdir()
+    rng = np.random.default_rng(7)
+    sr = 44100
+
+    def write_wav(path, x, rate=sr):
+        pcm = np.clip(x * 32767.0, -32768.0, 32767.0).astype(np.int16)
+        with wave.open(str(path), "wb") as wf:
+            wf.setnchannels(2)
+            wf.setsampwidth(2)
+            wf.setframerate(rate)
+            wf.writeframes(pcm.tobytes())
+
+    for asset in bt.STEAM_SOUND_ASSETS:
+        noise = rng.standard_normal((sr * 8, 2)).astype(np.float32) * 0.14
+        write_wav(aud_dir / asset, noise)
+
+    t = np.arange(bt.TARGET_SR * 14, dtype=np.float32) / bt.TARGET_SR
+    mus = (
+        0.18 * np.sin(2.0 * np.pi * 220.0 * t)
+        + 0.12 * np.sin(2.0 * np.pi * 440.0 * t)
+        + 0.05 * np.sin(2.0 * np.pi * 880.0 * t)
+    )
+    mus_path = tmp_path / "music.wav"
+    write_wav(mus_path, np.stack([mus, mus], axis=1), rate=bt.TARGET_SR)
+
+    monkeypatch.setattr(bt, "AUDIO_DIRS", (str(aud_dir),))
+    # Use 3 representative Steam shots (12 s total) to keep the unit test fast.
+    mini_shots = [
+        bt.Shot("s01_harbor_open", 4.0, []),
+        bt.Shot("s07_vael_tower_hud", 4.0, []),
+        bt.Shot("s13_finale_lighthouse", 4.0, []),
+    ]
+    out_wav = tmp_path / "out.wav"
+    sfx_wav = tmp_path / "sfx.wav"
+    stats = bt.build_soundtrack(
+        mini_shots,
+        str(out_wav),
+        music_path=str(mus_path),
+        music_offset=0.1,
+        sfx_out_wav=str(sfx_wav),
+    )
+    assert out_wav.exists() and sfx_wav.exists()
+    assert stats is not None
+    assert abs(stats["integrated_lufs"] - bt.STEAM_TARGET_LUFS) < 0.35
+    assert stats["true_peak_dbfs"] < -1.5
+
+    # Verify remux_sound invokes ffmpeg with -c:v copy and maps 0:v:0 + 1:a:0.
+    in_mp4 = tmp_path / "in.mp4"
+    out_mp4 = tmp_path / "out.mp4"
+    in_mp4.write_bytes(b"fake-mp4")
+    seen_cmds = []
+
+    def fake_run(cmd, **kwargs):
+        seen_cmds.append(cmd)
+        out_mp4.write_bytes(b"remuxed-mp4")
+
+    monkeypatch.setattr(bt.subprocess, "run", fake_run)
+    fake_ff = tmp_path / "ffmpeg"
+    fake_ff.write_text("#!/bin/sh\n")
+    bt.remux_sound(
+        mini_shots,
+        str(in_mp4),
+        str(out_mp4),
+        str(mus_path),
+        0.1,
+        ffmpeg_bin=str(fake_ff),
+    )
+    assert len(seen_cmds) == 1
+    cmd = seen_cmds[0]
+    assert "-c:v" in cmd and cmd[cmd.index("-c:v") + 1] == "copy"
+    assert "-map" in cmd and "0:v:0" in cmd and "1:a:0" in cmd
+    assert str(out_mp4) == cmd[-1]
+
+
+def test_sound_only_dry_run_exits_zero(tmp_path):
+    dummy = tmp_path / "existing.mp4"
+    dummy.write_bytes(b"")
+    proc = subprocess.run(
+        [
+            sys.executable,
+            str(ROOT / "scripts/build_trailer.py"),
+            "--steam",
+            "--sound-only",
+            str(dummy),
+            "--out-mp4",
+            str(tmp_path / "v2.mp4"),
+            "--dry-run",
+        ],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    assert "Sound-only remux" in proc.stdout
+    assert "OK (0 validation issues)" in proc.stdout

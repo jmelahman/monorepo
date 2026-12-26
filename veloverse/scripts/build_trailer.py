@@ -10,6 +10,11 @@ Usage:
   # Assemble final 1080p30 Steam MP4 (numpy/scipy/pillow + ffmpeg):
   python3 scripts/build_trailer.py --steam --assemble-only [--ffmpeg /path/to/ffmpeg]
 
+  # Rebuild only the soundtrack over an existing MP4 (video stream copied):
+  python3 scripts/build_trailer.py --steam \\
+    --sound-only steam-release/trailer/veloverse_steam_1080p.mp4 \\
+    --out-mp4 /path/to/trailer_sound_v2.mp4 [--ffmpeg /path/to/ffmpeg]
+
   # Legacy teaser v3 / landing-page loop:
   uv run -q --no-project --with numpy --with scipy --with pillow --with imageio-ffmpeg \\
     python -I scripts/build_trailer.py [--master] [--assemble-only] \\
@@ -1002,6 +1007,19 @@ def capture_shot(
         _check_disk(clips_dir, min_free_gb, f"after {shot.name}")
 
 
+def _resolve_steam_music(override: str | None = None) -> tuple[str | None, float]:
+    """Return (music_path, default_offset_sec) for the Steam trailer."""
+    if override is not None:
+        return override, STEAM_MUSIC_OFFSET
+    if os.path.exists(STEAM_MUSIC):
+        return STEAM_MUSIC, STEAM_MUSIC_OFFSET
+    # Fall back to the prepared in-game menu loop (already starts at the 0.115 s downbeat).
+    menu_alt = _resolve_audio_path("menu_alt.wav")
+    if menu_alt:
+        return menu_alt, 0.0
+    return STEAM_MUSIC, STEAM_MUSIC_OFFSET
+
+
 def load_wav_48k(path: str, normalize: bool = True):
     import numpy as np
     from scipy import signal
@@ -1036,12 +1054,806 @@ def loop_slice(x, n: int):
     return np.tile(x, (reps, 1))[:n].copy()
 
 
+def equal_power_fade(seg, fi_sec: float = 0.0, fo_sec: float = 0.0, sr: int = TARGET_SR):
+    """Apply equal-power sin/cos fade-in and fade-out in place and return seg."""
+    import numpy as np
+
+    n = len(seg)
+    if n == 0:
+        return seg
+    n_fi = min(max(0, round(fi_sec * sr)), n)
+    n_fo = min(max(0, round(fo_sec * sr)), n)
+    if n_fi > 0:
+        t = np.linspace(0.0, 0.5 * np.pi, n_fi, dtype=np.float32)[:, None]
+        seg[:n_fi] *= np.sin(t)
+    if n_fo > 0:
+        t = np.linspace(0.0, 0.5 * np.pi, n_fo, dtype=np.float32)[:, None]
+        seg[-n_fo:] *= np.cos(t)
+    return seg
+
+
+def filter_audio(x, hp_hz: float | None = None, lp_hz: float | None = None, sr: int = TARGET_SR):
+    """Apply zero-phase 2nd-order Butterworth high-pass and/or low-pass filtering."""
+    import numpy as np
+    from scipy import signal
+
+    y = x.astype(np.float32, copy=True)
+    if len(y) < 16:
+        return y
+    nyq = 0.5 * sr
+    if hp_hz is not None and 0.0 < hp_hz < nyq * 0.95:
+        sos = signal.butter(2, hp_hz, btype="highpass", fs=sr, output="sos")
+        y = signal.sosfiltfilt(sos, y, axis=0).astype(np.float32)
+    if lp_hz is not None and 0.0 < lp_hz < nyq * 0.95:
+        sos = signal.butter(2, lp_hz, btype="lowpass", fs=sr, output="sos")
+        y = signal.sosfiltfilt(sos, y, axis=0).astype(np.float32)
+    return y
+
+
+def slice_loop(x, n: int, offset_sec: float = 0.0, rate: float = 1.0, sr: int = TARGET_SR):
+    """Extract n stereo frames starting at offset_sec with optional speed/pitch rate."""
+    import numpy as np
+
+    if n <= 0 or len(x) == 0:
+        return np.zeros((max(0, n), 2), dtype=np.float32)
+    m = len(x)
+    start = (offset_sec * sr) % m
+    if abs(rate - 1.0) < 1e-4:
+        i0 = round(start) % m
+        rolled = np.roll(x, -i0, axis=0)
+        return loop_slice(rolled, n)
+    pos = (start + np.arange(n, dtype=np.float64) * rate) % m
+    i0 = np.floor(pos).astype(np.int64)
+    i1 = (i0 + 1) % m
+    frac = (pos - i0).astype(np.float32)[:, None]
+    return (x[i0] * (1.0 - frac) + x[i1] * frac).astype(np.float32)
+
+
+def smooth_level_bed(x, sr: int = TARGET_SR, window_sec: float = 1.4, max_excess_db: float = 2.5):
+    """Gently tame transient wave/gust surges in an ambience bed without hard clipping."""
+    import numpy as np
+    from scipy import signal
+
+    if len(x) < 32:
+        return x.astype(np.float32, copy=True)
+    mono_sq = np.mean(x * x, axis=1).astype(np.float64)
+    cutoff = max(0.15, 0.5 / max(window_sec, 0.2))
+    sos = signal.butter(2, cutoff, btype="lowpass", fs=sr, output="sos")
+    env_rms = np.sqrt(np.maximum(signal.sosfiltfilt(sos, mono_sq), 1e-12))
+    med = float(np.median(env_rms))
+    if med <= 1e-6:
+        return x.astype(np.float32, copy=True)
+    ceil = med * (10.0 ** (max_excess_db / 20.0))
+    gain = np.where(env_rms > ceil, ceil / env_rms, 1.0).astype(np.float32)
+    y = x * gain[:, None]
+    rms = float(np.sqrt(np.mean(y * y) + 1e-12))
+    if rms > 1e-6:
+        y *= 0.16 / rms
+    return y.astype(np.float32)
+
+
+def _k_weight_48k(x):
+    """Apply ITU-R BS.1770-4 K-weighting filters (48 kHz coefficients)."""
+    import numpy as np
+    from scipy import signal
+
+    b1 = np.array([1.53512485958697, -2.69169618940638, 1.19839281085285], dtype=np.float64)
+    a1 = np.array([1.0, -1.69065929318241, 0.73248077421585], dtype=np.float64)
+    b2 = np.array([1.0, -2.0, 1.0], dtype=np.float64)
+    a2 = np.array([1.0, -1.99004745483398, 0.99007225036621], dtype=np.float64)
+    y = signal.lfilter(b1, a1, x.astype(np.float64), axis=0)
+    return signal.lfilter(b2, a2, y, axis=0)
+
+
+def measure_lufs_and_true_peak(x, sr: int = TARGET_SR) -> tuple[float, float]:
+    """Return (integrated_lufs, true_peak_dbfs) per ITU-R BS.1770-4 (4x oversampled peak)."""
+    import numpy as np
+    from scipy import signal
+
+    if len(x) == 0:
+        return -70.0, -120.0
+    if sr != TARGET_SR:
+        g = int(np.gcd(sr, TARGET_SR))
+        x = signal.resample_poly(x, TARGET_SR // g, sr // g, axis=0).astype(np.float32)
+    kw = _k_weight_48k(x)
+    win = round(0.4 * TARGET_SR)
+    hop = round(0.1 * TARGET_SR)
+    if len(kw) < win:
+        ms = float(np.mean(kw[:, 0] ** 2) + np.mean(kw[:, 1] ** 2))
+        lufs = -0.691 + 10.0 * np.log10(ms + 1e-18)
+    else:
+        n_blocks = (len(kw) - win) // hop + 1
+        energies = np.empty(n_blocks, dtype=np.float64)
+        for idx in range(n_blocks):
+            blk = kw[idx * hop : idx * hop + win]
+            energies[idx] = np.mean(blk[:, 0] ** 2) + np.mean(blk[:, 1] ** 2)
+        block_lufs = -0.691 + 10.0 * np.log10(energies + 1e-18)
+        abs_mask = block_lufs > -70.0
+        if not np.any(abs_mask):
+            lufs = -70.0
+        else:
+            ungated = -0.691 + 10.0 * np.log10(float(np.mean(energies[abs_mask])) + 1e-18)
+            rel_mask = abs_mask & (block_lufs > ungated - 10.0)
+            use = rel_mask if np.any(rel_mask) else abs_mask
+            lufs = -0.691 + 10.0 * np.log10(float(np.mean(energies[use])) + 1e-18)
+    over = signal.resample_poly(x.astype(np.float32), 4, 1, axis=0)
+    tp = float(np.max(np.abs(over)))
+    tp_dbfs = 20.0 * np.log10(tp + 1e-12)
+    return float(lufs), float(tp_dbfs)
+
+
+def apply_true_peak_ceiling(x, ceiling_dbfs: float = -1.8, sr: int = TARGET_SR):
+    """Keep 4x-oversampled true peak below ceiling_dbfs with transparent soft-knee limiting."""
+    import numpy as np
+
+    y = x.astype(np.float32, copy=True)
+    _, tp_db = measure_lufs_and_true_peak(y, sr=sr)
+    if tp_db <= ceiling_dbfs:
+        return y
+    ceiling = float(10.0 ** (ceiling_dbfs / 20.0))
+    knee = ceiling * 0.85
+    mag = np.abs(y)
+    over = mag > knee
+    if np.any(over):
+        span = ceiling - knee
+        y[over] = np.sign(y[over]) * (knee + span * np.tanh((mag[over] - knee) / span))
+    _, tp_after = measure_lufs_and_true_peak(y, sr=sr)
+    if tp_after > ceiling_dbfs:
+        y *= float(10.0 ** ((ceiling_dbfs - tp_after) / 20.0))
+    return y
+
+
+def compute_music_duck_gain(music, sr: int = TARGET_SR, max_duck_db: float = 4.5):
+    """Smooth gain curve [10^(-max_duck_db/20)..1.0] that ducks SFX under active music."""
+    import numpy as np
+    from scipy import signal
+
+    if len(music) < 32:
+        return np.ones((len(music), 1), dtype=np.float32)
+    kw = _k_weight_48k(music) if sr == TARGET_SR else music.astype(np.float64)
+    power = np.mean(kw * kw, axis=1)
+    sos = signal.butter(2, 1.8, btype="lowpass", fs=sr, output="sos")
+    env_rms = np.sqrt(np.maximum(signal.sosfiltfilt(sos, power), 1e-12))
+    env_db = 20.0 * np.log10(env_rms + 1e-12)
+    # Map quiet music (~-28 dB) -> 0 dB duck, full groove (~-15 dB) -> -max_duck_db.
+    lo_db = float(np.percentile(env_db, 15))
+    hi_db = float(np.percentile(env_db, 90))
+    if hi_db - lo_db < 1.5:
+        lo_db, hi_db = hi_db - 6.0, hi_db
+    activity = np.clip((env_db - lo_db) / (hi_db - lo_db), 0.0, 1.0)
+    duck_db = -max_duck_db * activity
+    return (10.0 ** (duck_db / 20.0)).astype(np.float32)[:, None]
+
+
+# Shot-level bike/surface metadata for the v1.1 Steam trailer soundtrack.
+# Speeds and pedalling state come from the HUD in steam-release/trailer/veloverse_steam_1080p.mp4
+# (every riding shot pedals at ~80-82 rpm; there is no coasting, so bike_coast_loop is never used).
+STEAM_BIKE_PROFILES: dict[str, dict] = {
+    "s01_harbor_open": {
+        "surface": "concrete",
+        "speed_kmh": 23.0,
+        "pedaling": True,
+        "camera_gain": 0.90,
+        "offset_sec": 0.3,
+    },
+    "s02_vael_bridge_pack": {
+        "surface": "bridge",
+        "speed_kmh": 22.0,
+        "pedaling": True,
+        "camera_gain": 0.48,
+        "offset_sec": 2.4,
+    },
+    "s03_coast_turnout_hud": {
+        "surface": "asphalt",
+        "speed_kmh": 28.0,
+        "pedaling": True,
+        "camera_gain": 0.95,
+        "offset_sec": 4.2,
+    },
+    "s04_greenwood_descent": {
+        "surface": "asphalt",
+        "speed_kmh": 43.0,
+        "pedaling": True,
+        "camera_gain": 1.05,
+        "offset_sec": 1.1,
+    },
+    "s05_greenwood_cockpit": {
+        "surface": "asphalt",
+        "speed_kmh": 17.0,
+        "pedaling": True,
+        "camera_gain": 1.15,
+        "offset_sec": 3.5,
+    },
+    "s06_vael_valley_wide": {
+        "surface": "gravel",
+        "speed_kmh": 36.0,
+        "pedaling": True,
+        "camera_gain": 0.50,
+        "offset_sec": 0.5,
+    },
+    "s07_vael_tower_hud": {
+        "surface": "gravel",
+        "speed_kmh": 39.0,
+        "pedaling": True,
+        "camera_gain": 0.95,
+        "offset_sec": 3.1,
+    },
+    "s08_frostholm_snow": {
+        "surface": "snow",
+        "speed_kmh": 34.0,
+        "pedaling": True,
+        "camera_gain": 0.78,
+        "offset_sec": 5.0,
+    },
+    "s09_moor_hud": {
+        "surface": "gravel",
+        "speed_kmh": 36.0,
+        "pedaling": True,
+        "camera_gain": 0.92,
+        "offset_sec": 1.7,
+    },
+    "s10_coast_rain_spray": {
+        "surface": "wet_asphalt",
+        "speed_kmh": 25.0,
+        "pedaling": True,
+        "camera_gain": 0.95,
+        "offset_sec": 2.9,
+    },
+    "s11_harbor_workout_evening": {
+        "surface": "wet_asphalt",
+        "speed_kmh": 26.0,
+        "pedaling": True,
+        "camera_gain": 1.10,
+        "offset_sec": 4.8,
+    },
+    "s12_harbor_peloton_eve": {
+        "surface": "concrete",
+        "speed_kmh": 26.0,
+        "pedaling": True,
+        "camera_gain": 0.85,
+        "offset_sec": 1.8,
+    },
+    "s13_finale_lighthouse": {
+        "surface": "none",
+        "speed_kmh": 0.0,
+        "pedaling": False,
+        "camera_gain": 0.0,
+        "offset_sec": 0.0,
+    },
+}
+
+# Every Content/Audio WAV used by the Steam trailer soundtrack (verified against CREDITS.txt).
+STEAM_SOUND_ASSETS: tuple[str, ...] = (
+    "bed_harbour_lake.wav",
+    "bed_bridge.wav",
+    "bed_coast_surf.wav",
+    "bed_forest.wav",
+    "bed_moor.wav",
+    "bed_rain.wav",
+    "tire_asphalt.wav",
+    "tire_gravel.wav",
+    "bike_pedal_loop.wav",
+)
+
+STEAM_TARGET_LUFS = -16.0
+STEAM_TRUE_PEAK_CEILING_DBFS = -1.8
+STEAM_XFADE_SEC = 0.80  # equal-power overlap across biome cuts (0.5-1.0 s)
+
+
+def _is_steam_shots(shots: list[Shot]) -> bool:
+    return bool(shots) and all(s.name.startswith("s") and "_" in s.name for s in shots)
+
+
+def _build_steam_soundtrack(
+    shots: list[Shot],
+    out_wav: str,
+    music_path: str | None = None,
+    music_offset: float = STEAM_MUSIC_OFFSET,
+    sfx_out_wav: str | None = None,
+) -> dict[str, float]:
+    """Mix the v1.1 Steam trailer soundtrack with equal-power crossfades, surface-matched
+    quiet tyres/drivetrain (no freewheel clicking while pedalling), music-led ducking,
+    and BS.1770-4 loudness mastering (~-16 LUFS, true peak < -1.5 dBFS).
+    """
+    import numpy as np
+
+    total_sec = sum(s.seconds for s in shots)
+    n_total = round(total_sec * TARGET_SR)
+    amb_bus = np.zeros((n_total, 2), dtype=np.float32)
+    bike_bus = np.zeros((n_total, 2), dtype=np.float32)
+
+    spans: dict[str, tuple[float, float]] = {}
+    t = 0.0
+    for s in shots:
+        spans[s.name] = (t, t + s.seconds)
+        t += s.seconds
+
+    wav_cache: dict[tuple[str, float | None, float | None, bool], np.ndarray] = {}
+
+    def get_bed(
+        name: str,
+        hp_hz: float | None = 85.0,
+        lp_hz: float | None = 6500.0,
+        level_smooth: bool = False,
+    ):
+        key = (name, hp_hz, lp_hz, level_smooth)
+        if key in wav_cache:
+            return wav_cache[key]
+        path = _resolve_audio_path(name)
+        if not path:
+            return None
+        x = load_wav_48k(path, normalize=False)
+        x -= np.mean(x, axis=0, keepdims=True)
+        if hp_hz is not None or lp_hz is not None:
+            x = filter_audio(x, hp_hz=hp_hz, lp_hz=lp_hz)
+        if level_smooth:
+            x = smooth_level_bed(x)
+        else:
+            rms = float(np.sqrt(np.mean(x * x) + 1e-12))
+            if rms > 1e-6:
+                x *= 0.16 / rms
+        wav_cache[key] = x
+        return x
+
+    def add_stem(
+        bus,
+        name: str,
+        t0: float,
+        t1: float,
+        gain: float,
+        fi: float = STEAM_XFADE_SEC,
+        fo: float = STEAM_XFADE_SEC,
+        offset_sec: float = 0.0,
+        rate: float = 1.0,
+        hp_hz: float | None = 85.0,
+        lp_hz: float | None = 6500.0,
+        level_smooth: bool = False,
+    ) -> None:
+        if gain <= 0.0:
+            return
+        src = get_bed(name, hp_hz=hp_hz, lp_hz=lp_hz, level_smooth=level_smooth)
+        if src is None:
+            return
+        # Clip to timeline while preserving exact fade phase if t0 < 0 or t1 > total_sec.
+        raw_i0 = round(t0 * TARGET_SR)
+        raw_i1 = round(t1 * TARGET_SR)
+        if raw_i1 <= 0 or raw_i0 >= n_total or raw_i1 <= raw_i0:
+            return
+        seg = slice_loop(src, raw_i1 - raw_i0, offset_sec=offset_sec, rate=rate) * float(gain)
+        equal_power_fade(seg, fi_sec=fi, fo_sec=fo)
+        clip_left = max(0, -raw_i0)
+        clip_right = max(0, raw_i1 - n_total)
+        dst_i0 = max(0, raw_i0)
+        dst_i1 = min(n_total, raw_i1)
+        bus[dst_i0:dst_i1] += seg[clip_left : len(seg) - clip_right]
+
+    xf = STEAM_XFADE_SEC
+    half_xf = 0.5 * xf
+
+    def shot_range(*names: str) -> tuple[float, float] | None:
+        present = [spans[n] for n in names if n in spans]
+        if not present:
+            return None
+        return min(a for a, _ in present), max(b for _, b in present)
+
+    # 1. Continuous ambience beds overlapping cuts by 0.80 s with equal-power fades.
+    #    Every bed slice is shorter than its source loop (12-39 s), so no ambience repeats.
+    if r := shot_range("s01_harbor_open"):
+        # Start past the 1.5-2.5 s splash in bed_harbour_lake.wav for steady calm water;
+        # slightly softer during the delicate kalimba intro so water never competes with music.
+        add_stem(
+            amb_bus,
+            "bed_harbour_lake.wav",
+            r[0],
+            r[1] + half_xf,
+            gain=0.40,
+            fi=0.15,
+            fo=xf,
+            offset_sec=2.8,
+            hp_hz=100.0,
+            lp_hz=5800.0,
+            level_smooth=True,
+        )
+
+    if r := shot_range("s02_vael_bridge_pack"):
+        # Low-pass bed_bridge.wav at 5.8 kHz to remove its un-filtered 10-22 kHz hiss shelf.
+        add_stem(
+            amb_bus,
+            "bed_bridge.wav",
+            r[0] - half_xf,
+            r[1] + half_xf,
+            gain=0.42,
+            fi=xf,
+            fo=xf,
+            offset_sec=2.0,
+            hp_hz=100.0,
+            lp_hz=5600.0,
+            level_smooth=True,
+        )
+
+    if r := shot_range("s03_coast_turnout_hud", "s04_greenwood_descent"):
+        # Continuous coastal surf across s03 -> s04 (10.8 s < 14 s loop).
+        # High-pass at 110 Hz and keep restrained so ocean sits cleanly behind the music.
+        add_stem(
+            amb_bus,
+            "bed_coast_surf.wav",
+            r[0] - half_xf,
+            r[1] + half_xf,
+            gain=0.38,
+            fi=xf,
+            fo=xf,
+            offset_sec=0.5,
+            hp_hz=110.0,
+            lp_hz=5600.0,
+            level_smooth=True,
+        )
+
+    if r := shot_range("s05_greenwood_cockpit"):
+        # Clean 0.90 s equal-power crossfade from coastal surf into forest breeze at 20.0 s
+        # (no double-stacking of two full-level beds before the cut).
+        add_stem(
+            amb_bus,
+            "bed_forest.wav",
+            r[0] - half_xf,
+            r[1] + half_xf,
+            gain=0.46,
+            fi=xf,
+            fo=xf,
+            offset_sec=0.6,
+            hp_hz=90.0,
+            lp_hz=6200.0,
+            level_smooth=True,
+        )
+
+    # Alpine / winter / moor air: phase-coherent bed_moor across s06 -> s07 -> s08 -> s09.
+    if r := shot_range("s06_vael_valley_wide", "s07_vael_tower_hud"):
+        add_stem(
+            amb_bus,
+            "bed_moor.wav",
+            r[0] - half_xf,
+            r[1] + half_xf,
+            gain=0.44,
+            fi=xf,
+            fo=1.0,
+            offset_sec=0.4,
+            hp_hz=90.0,
+            lp_hz=6200.0,
+        )
+
+    if r := shot_range("s08_frostholm_snow"):
+        # Snow softens high frequencies: same continuous moor air phase, low-passed and gently
+        # hushed instead of cutting ambience to silence.
+        base_t0 = spans.get("s06_vael_valley_wide", r)[0] - half_xf
+        phase_off = 0.4 + ((r[0] - 0.5) - base_t0)
+        add_stem(
+            amb_bus,
+            "bed_moor.wav",
+            r[0] - 0.5,
+            r[1] + 0.5,
+            gain=0.41,
+            fi=1.0,
+            fo=1.0,
+            offset_sec=phase_off,
+            hp_hz=85.0,
+            lp_hz=2600.0,
+        )
+
+    if r := shot_range("s09_moor_hud"):
+        base_t0 = spans.get("s06_vael_valley_wide", r)[0] - half_xf
+        phase_off = 0.4 + ((r[0] - 0.5) - base_t0)
+        add_stem(
+            amb_bus,
+            "bed_moor.wav",
+            r[0] - 0.5,
+            r[1] + half_xf,
+            gain=0.43,
+            fi=1.0,
+            fo=xf,
+            offset_sec=phase_off,
+            hp_hz=90.0,
+            lp_hz=6200.0,
+        )
+        # Distant ocean surf is visible over the moor cliffs.
+        add_stem(
+            amb_bus,
+            "bed_coast_surf.wav",
+            r[0] - half_xf,
+            r[1] + half_xf,
+            gain=0.16,
+            fi=xf,
+            fo=xf,
+            offset_sec=6.2,
+            hp_hz=100.0,
+            lp_hz=4000.0,
+            level_smooth=True,
+        )
+
+    if r := shot_range("s10_coast_rain_spray", "s11_harbor_workout_evening"):
+        # Continuous rain across both rain shots (10.8 s < 12 s loop, zero repeat).
+        # Low-pass at 4.8 kHz removes the 6.8-7.2 kHz helmet-baffle resonance in bed_rain.wav.
+        add_stem(
+            amb_bus,
+            "bed_rain.wav",
+            r[0] - half_xf,
+            r[1] + 0.5,
+            gain=0.46,
+            fi=xf,
+            fo=1.0,
+            offset_sec=0.5,
+            hp_hz=120.0,
+            lp_hz=4800.0,
+            level_smooth=True,
+        )
+        if s10 := spans.get("s10_coast_rain_spray"):
+            add_stem(
+                amb_bus,
+                "bed_coast_surf.wav",
+                s10[0] - half_xf,
+                s10[1] + half_xf,
+                gain=0.15,
+                fi=xf,
+                fo=xf,
+                offset_sec=9.8,
+                hp_hz=100.0,
+                lp_hz=3800.0,
+                level_smooth=True,
+            )
+
+    if r := shot_range("s12_harbor_peloton_eve", "s13_finale_lighthouse"):
+        # Continuous calm harbour water across s12 -> s13 (starts at 10.6 s past all wave spikes;
+        # distinct from s01's 2.8 s slice).
+        add_stem(
+            amb_bus,
+            "bed_harbour_lake.wav",
+            r[0] - 0.5,
+            r[1],
+            gain=0.47,
+            fi=1.0,
+            fo=3.0,
+            offset_sec=10.6,
+            hp_hz=90.0,
+            lp_hz=5800.0,
+            level_smooth=True,
+        )
+
+    if r := shot_range("s13_finale_lighthouse"):
+        # Gentle open-bay swell rising slowly under the finale drone shot.
+        add_stem(
+            amb_bus,
+            "bed_coast_surf.wav",
+            r[0] - 0.3,
+            r[1],
+            gain=0.14,
+            fi=1.6,
+            fo=3.0,
+            offset_sec=3.4,
+            hp_hz=85.0,
+            lp_hz=4800.0,
+            level_smooth=True,
+        )
+
+    # 2. Surface- and speed-matched tyres + quiet pedalling drivetrain (zero freewheel clicking).
+    bike_xf = 0.50
+    bike_half = 0.5 * bike_xf
+    for s in shots:
+        prof = STEAM_BIKE_PROFILES.get(s.name)
+        if not prof or prof["surface"] == "none" or prof["camera_gain"] <= 0.0:
+            continue
+        t0, t1 = spans[s.name]
+        v_mps = prof["speed_kmh"] / 3.6
+        # Match RideAudio.cpp speed-to-pitch scaling: Rate = clamp(0.68 + v * 0.055, 0.72, 1.38).
+        rate = max(0.72, min(1.38, 0.68 + v_mps * 0.055))
+        speed_gain = max(0.45, min(1.25, (v_mps / 9.0) ** 0.75))
+        cam = prof["camera_gain"]
+        off = prof["offset_sec"]
+        surf = prof["surface"]
+        seg_t0 = t0 if t0 <= 0.0 else (t0 - bike_half)
+        seg_t1 = t1 + bike_half
+        fi = 0.15 if t0 <= 0.0 else bike_xf
+        fo = bike_xf
+
+        if surf == "concrete":
+            add_stem(
+                bike_bus,
+                "tire_asphalt.wav",
+                seg_t0,
+                seg_t1,
+                gain=0.22 * speed_gain * cam,
+                fi=fi,
+                fo=fo,
+                offset_sec=off,
+                rate=rate,
+                hp_hz=100.0,
+                lp_hz=1850.0,
+            )
+        elif surf == "bridge":
+            add_stem(
+                bike_bus,
+                "tire_asphalt.wav",
+                seg_t0,
+                seg_t1,
+                gain=0.20 * speed_gain * cam,
+                fi=fi,
+                fo=fo,
+                offset_sec=off,
+                rate=rate,
+                hp_hz=110.0,
+                lp_hz=1600.0,
+            )
+        elif surf == "asphalt":
+            lp_hz = 1550.0 + 1450.0 * max(0.0, min(1.0, (prof["speed_kmh"] - 16.0) / 28.0))
+            add_stem(
+                bike_bus,
+                "tire_asphalt.wav",
+                seg_t0,
+                seg_t1,
+                gain=0.26 * speed_gain * cam,
+                fi=fi,
+                fo=fo,
+                offset_sec=off,
+                rate=rate,
+                hp_hz=95.0,
+                lp_hz=lp_hz,
+            )
+        elif surf == "gravel":
+            # Gravel crunch + warm low-end tyre roll body; softer and darker on wide s06.
+            lp_gravel = 2400.0 if cam < 0.7 else 4200.0
+            add_stem(
+                bike_bus,
+                "tire_gravel.wav",
+                seg_t0,
+                seg_t1,
+                gain=0.24 * speed_gain * cam,
+                fi=fi,
+                fo=fo,
+                offset_sec=off,
+                rate=rate * 0.95,
+                hp_hz=160.0,
+                lp_hz=lp_gravel,
+            )
+            add_stem(
+                bike_bus,
+                "tire_asphalt.wav",
+                seg_t0,
+                seg_t1,
+                gain=0.11 * speed_gain * cam,
+                fi=fi,
+                fo=fo,
+                offset_sec=(off + 2.1) % 7.0,
+                rate=rate,
+                hp_hz=90.0,
+                lp_hz=900.0,
+            )
+        elif surf == "snow":
+            # Snow-flanked winter road: high frequencies damped, subtle cold grit texture.
+            add_stem(
+                bike_bus,
+                "tire_asphalt.wav",
+                seg_t0,
+                seg_t1,
+                gain=0.18 * speed_gain * cam,
+                fi=fi,
+                fo=fo,
+                offset_sec=off,
+                rate=rate * 0.92,
+                hp_hz=95.0,
+                lp_hz=1250.0,
+            )
+            add_stem(
+                bike_bus,
+                "tire_gravel.wav",
+                seg_t0,
+                seg_t1,
+                gain=0.07 * speed_gain * cam,
+                fi=fi,
+                fo=fo,
+                offset_sec=(off + 1.3) % 7.0,
+                rate=rate * 0.88,
+                hp_hz=200.0,
+                lp_hz=1800.0,
+            )
+        elif surf == "wet_asphalt":
+            add_stem(
+                bike_bus,
+                "tire_asphalt.wav",
+                seg_t0,
+                seg_t1,
+                gain=0.24 * speed_gain * cam,
+                fi=fi,
+                fo=fo,
+                offset_sec=off,
+                rate=rate,
+                hp_hz=110.0,
+                lp_hz=2800.0,
+            )
+
+        if prof["pedaling"]:
+            # Ultra-subtle, band-limited drivetrain warmth (LP 4.2 kHz prevents any chain hiss).
+            pedal_gain = 0.032 * cam * (1.15 if cam > 1.0 else 0.85)
+            add_stem(
+                bike_bus,
+                "bike_pedal_loop.wav",
+                seg_t0,
+                seg_t1,
+                gain=pedal_gain,
+                fi=fi,
+                fo=fo,
+                offset_sec=(off * 1.17) % 6.4,
+                rate=1.0,
+                hp_hz=500.0,
+                lp_hz=4200.0,
+            )
+
+    sfx_bus = amb_bus + bike_bus
+
+    # Master SFX balance and music-led ducking.
+    if music_path and os.path.exists(music_path):
+        mus = load_wav_48k(music_path, normalize=False)
+        off = max(0, round(music_offset * TARGET_SR))
+        if off + n_total <= len(mus):
+            m_seg = mus[off : off + n_total].copy()
+        else:
+            m_seg = loop_slice(mus[off:], n_total)
+        # Preserve the opening kalimba attack at 0.115 s (tiny de-click), warm 3.2 s ending fade.
+        equal_power_fade(m_seg, fi_sec=0.015, fo_sec=3.2)
+        duck = compute_music_duck_gain(m_seg, sr=TARGET_SR, max_duck_db=4.5)
+        # Keep SFX gently supportive (~17-23 dB below music) and ducked under music phrases so
+        # ocean/wind/tyres add place without ever competing with the music.
+        sfx_scale = 0.17
+        sfx_ducked = sfx_bus * sfx_scale * duck
+        equal_power_fade(sfx_ducked, fi_sec=0.05, fo_sec=3.0)
+        mix = m_seg + sfx_ducked
+    else:
+        equal_power_fade(sfx_bus, fi_sec=0.05, fo_sec=3.0)
+        mix = sfx_bus.copy()
+        sfx_ducked = sfx_bus
+
+    # Master to target integrated loudness (~-16 LUFS) with true peak safely below -1.5 dBFS.
+    if music_path and os.path.exists(music_path):
+        lufs_before, _ = measure_lufs_and_true_peak(mix, sr=TARGET_SR)
+        if lufs_before > -60.0:
+            gain_lin = float(10.0 ** ((STEAM_TARGET_LUFS - lufs_before) / 20.0))
+            mix *= gain_lin
+            sfx_ducked = sfx_ducked * gain_lin
+    mix = apply_true_peak_ceiling(mix, ceiling_dbfs=STEAM_TRUE_PEAK_CEILING_DBFS, sr=TARGET_SR)
+
+    lufs_final, tp_final = measure_lufs_and_true_peak(mix, sr=TARGET_SR)
+
+    def _write_wav(path: str, audio) -> None:
+        pcm = np.clip(audio * 32767.0, -32768.0, 32767.0).astype(np.int16)
+        with wave.open(path, "wb") as wf:
+            wf.setnchannels(2)
+            wf.setsampwidth(2)
+            wf.setframerate(TARGET_SR)
+            wf.writeframes(pcm.tobytes())
+
+    _write_wav(out_wav, mix)
+    if sfx_out_wav:
+        _write_wav(sfx_out_wav, apply_true_peak_ceiling(sfx_ducked, ceiling_dbfs=-1.8))
+    print(
+        f"[audio] wrote {out_wav} ({total_sec:.2f}s @ 48 kHz stereo, "
+        f"{lufs_final:.2f} LUFS, true peak {tp_final:.2f} dBFS)",
+        flush=True,
+    )
+    return {"integrated_lufs": lufs_final, "true_peak_dbfs": tp_final}
+
+
 def build_soundtrack(
     shots: list[Shot],
     out_wav: str,
     music_path: str | None = None,
     music_offset: float = 6.86,
-) -> None:
+    sfx_out_wav: str | None = None,
+) -> dict[str, float] | None:
+    if _is_steam_shots(shots):
+        return _build_steam_soundtrack(
+            shots,
+            out_wav,
+            music_path=music_path,
+            music_offset=music_offset,
+            sfx_out_wav=sfx_out_wav,
+        )
+
     import numpy as np
 
     total_sec = sum(s.seconds for s in shots)
@@ -1059,12 +1871,7 @@ def build_soundtrack(
         if n <= 0:
             return
         seg = loop_slice(load_wav_48k(path), n) * gain
-        n_fi = min(round(fi * TARGET_SR), n // 2)
-        n_fo = min(round(fo * TARGET_SR), n // 2)
-        if n_fi > 0:
-            seg[:n_fi] *= np.linspace(0.0, 1.0, n_fi, dtype=np.float32)[:, None]
-        if n_fo > 0:
-            seg[-n_fo:] *= np.linspace(1.0, 0.0, n_fo, dtype=np.float32)[:, None]
+        equal_power_fade(seg, fi_sec=fi, fo_sec=fo)
         mix[i0 : i0 + n] += seg
 
     freehub = os.path.join(
@@ -1108,36 +1915,6 @@ def build_soundtrack(
         elif s.name == "15_finale_lighthouse":
             add_bed("bed_harbour_lake.wav", t - 0.3, s.seconds + 0.3, 0.48, fi=0.6, fo=2.0)
             add_bed("bed_coast_surf.wav", t, s.seconds, 0.34, fi=0.6, fo=2.2)
-        elif s.name in ("s01_harbor_open", "s12_harbor_peloton_eve"):
-            add_bed("bed_harbour_lake.wav", t, s.seconds + 0.2, 0.44, fi=0.2, fo=0.25)
-            add_bed("tire_asphalt.wav", t, s.seconds, 0.36, fi=0.15, fo=0.2)
-        elif s.name == "s02_vael_bridge_pack":
-            add_bed("bed_bridge.wav", t, s.seconds + 0.2, 0.46, fi=0.2, fo=0.25)
-            add_bed("tire_asphalt.wav", t, s.seconds, 0.38, fi=0.15, fo=0.2)
-        elif s.name == "s03_coast_turnout_hud":
-            add_bed("bed_coast_surf.wav", t, s.seconds + 0.2, 0.44, fi=0.2, fo=0.25)
-            add_bed("tire_asphalt.wav", t, s.seconds, 0.42, fi=0.12, fo=0.2)
-        elif s.name == "s04_greenwood_descent":
-            add_bed("bed_coast_surf.wav", t, s.seconds + 0.2, 0.34, fi=0.25, fo=0.25)
-            add_bed("bike_coast_loop.wav", t + 0.3, s.seconds - 0.4, 0.38, fi=0.15, fo=0.25)
-            add_bed("tire_asphalt.wav", t, s.seconds, 0.40, fi=0.1, fo=0.15)
-        elif s.name == "s05_greenwood_cockpit":
-            add_bed("bed_forest.wav", t, s.seconds + 0.2, 0.46, fi=0.2, fo=0.25)
-            add_bed("tire_asphalt.wav", t, s.seconds, 0.36, fi=0.12, fo=0.2)
-        elif s.name in ("s06_vael_valley_wide", "s07_vael_tower_hud"):
-            add_bed("bed_moor.wav", t, s.seconds + 0.2, 0.36, fi=0.25, fo=0.25)
-            add_bed("bike_coast_loop.wav", t, s.seconds, 0.28, fi=0.2, fo=0.2)
-        elif s.name == "s08_frostholm_snow":
-            add_bed("tire_asphalt.wav", t, s.seconds, 0.28, fi=0.2, fo=0.25)
-        elif s.name == "s09_moor_hud":
-            add_bed("bed_moor.wav", t, s.seconds + 0.2, 0.48, fi=0.2, fo=0.25)
-            add_bed("tire_asphalt.wav", t, s.seconds, 0.34, fi=0.15, fo=0.2)
-        elif s.name in ("s10_coast_rain_spray", "s11_harbor_workout_evening"):
-            add_bed("bed_rain.wav", t - 0.1, s.seconds + 0.3, 0.62, fi=0.2, fo=0.35)
-            add_bed("tire_asphalt.wav", t, s.seconds, 0.36, fi=0.15, fo=0.2)
-        elif s.name == "s13_finale_lighthouse":
-            add_bed("bed_harbour_lake.wav", t - 0.3, s.seconds + 0.3, 0.48, fi=0.5, fo=2.0)
-            add_bed("bed_coast_surf.wav", t, s.seconds, 0.34, fi=0.5, fo=2.2)
         t += s.seconds
 
     if music_path and os.path.exists(music_path):
@@ -1147,10 +1924,7 @@ def build_soundtrack(
             m_seg = mus[off : off + n_total].copy()
         else:
             m_seg = loop_slice(mus[off:], n_total)
-        fi = min(round(0.8 * TARGET_SR), n_total // 4)
-        fo = min(round(3.2 * TARGET_SR), n_total // 3)
-        m_seg[:fi] *= np.linspace(0.0, 1.0, fi, dtype=np.float32)[:, None]
-        m_seg[-fo:] *= np.linspace(1.0, 0.0, fo, dtype=np.float32)[:, None]
+        equal_power_fade(m_seg, fi_sec=0.8, fo_sec=3.2)
         mix = mix * 0.22 + m_seg * 1.05
 
     mix = np.tanh(mix * 1.12) * 0.92
@@ -1161,6 +1935,58 @@ def build_soundtrack(
         wf.setframerate(TARGET_SR)
         wf.writeframes(pcm.tobytes())
     print(f"[audio] wrote {out_wav} ({total_sec:.2f}s @ 48 kHz stereo)", flush=True)
+    return None
+
+
+def remux_sound(
+    shots: list[Shot],
+    in_mp4: str,
+    out_mp4: str,
+    music: str | None,
+    music_offset: float,
+    wav_path: str | None = None,
+    sfx_wav_path: str | None = None,
+    ffmpeg_bin: str | None = None,
+) -> dict[str, float] | None:
+    """Rebuild only the soundtrack and mux it over an existing MP4 with video copied verbatim."""
+    if not os.path.isfile(in_mp4):
+        raise FileNotFoundError(f"Input MP4 not found: {in_mp4}")
+    if os.path.abspath(in_mp4) == os.path.abspath(out_mp4):
+        raise ValueError("Refusing to overwrite input MP4 in place; choose a distinct --out-mp4")
+    ffmpeg = _resolve_ffmpeg(ffmpeg_bin)
+    out_dir = os.path.dirname(os.path.abspath(out_mp4))
+    os.makedirs(out_dir, exist_ok=True)
+    wav = wav_path or os.path.join(out_dir, "soundtrack.wav")
+    stats = build_soundtrack(shots, wav, music, music_offset, sfx_out_wav=sfx_wav_path)
+    cmd = [
+        ffmpeg,
+        "-nostdin",
+        "-y",
+        "-i",
+        in_mp4,
+        "-i",
+        wav,
+        "-map",
+        "0:v:0",
+        "-map",
+        "1:a:0",
+        "-c:v",
+        "copy",
+        "-c:a",
+        "aac",
+        "-ar",
+        str(TARGET_SR),
+        "-b:a",
+        "256k",
+        "-shortest",
+        "-movflags",
+        "+faststart",
+        out_mp4,
+    ]
+    subprocess.run(cmd, check=True, stdin=subprocess.DEVNULL)
+    mb = os.path.getsize(out_mp4) / (1024 * 1024)
+    print(f"[done] {out_mp4} (video copied from {in_mp4}, {mb:.1f} MB)", flush=True)
+    return stats
 
 
 def make_story_card(text: str, pos: str, width: int, height: int, out_png: str) -> None:
@@ -1545,6 +2371,22 @@ def main() -> int:
         action="store_true",
         help="Skip UE capture and re-assemble existing PNGs",
     )
+    ap.add_argument(
+        "--sound-only",
+        default="",
+        metavar="IN_MP4",
+        help="Rebuild only the soundtrack and mux over an existing MP4 (video stream copied)",
+    )
+    ap.add_argument(
+        "--out-mp4",
+        default="",
+        help="Explicit output MP4 path (useful with --sound-only or --assemble-only)",
+    )
+    ap.add_argument(
+        "--sfx-wav",
+        default="",
+        help="Optional path to also write the SFX/ambience-only WAV stem for inspection",
+    )
     ap.add_argument("--shots", default="", help="Comma-separated subset of shot names to capture")
     ap.add_argument(
         "--batch",
@@ -1662,8 +2504,9 @@ def main() -> int:
         shots = STEAM_SHOTS
         width, height, cap_fps, out_fps = 1920, 1080, 30, 30
         tag = "steam_1080p"
-        music = args.music if args.music is not None else STEAM_MUSIC
-        music_offset = args.music_offset if args.music_offset is not None else STEAM_MUSIC_OFFSET
+        default_music, default_offset = _resolve_steam_music(args.music)
+        music = default_music
+        music_offset = args.music_offset if args.music_offset is not None else default_offset
         video_kbps, min_kbps, max_kbps, buf_kbps = (
             STEAM_VIDEO_KBPS,
             STEAM_MIN_KBPS,
@@ -1683,7 +2526,34 @@ def main() -> int:
         subtitle = "Open-world indoor cycling"
 
     clips_dir = os.path.join(out_root, tag)
-    out_mp4 = os.path.join(out_root, f"veloverse_{tag}.mp4")
+    out_mp4 = args.out_mp4 or os.path.join(out_root, f"veloverse_{tag}.mp4")
+
+    if args.sound_only:
+        if args.dry_run:
+            issues = validate_shots(shots)
+            total = sum(s.seconds for s in shots)
+            print(f"[dry-run] Sound-only remux: {args.sound_only} -> {out_mp4}")
+            print(f"[dry-run] Shots: {len(shots)} total, {total:.2f}s (video stream copied)")
+            print(
+                f"[dry-run] Music: {music or '(none)'} "
+                f"(exists={bool(music and os.path.exists(music))}, offset={music_offset:.3f}s)"
+            )
+            if issues:
+                for msg in issues:
+                    print(f"[dry-run][ERROR] {msg}", file=sys.stderr)
+                return 1
+            print("[dry-run] OK (0 validation issues)")
+            return 0
+        remux_sound(
+            shots,
+            args.sound_only,
+            out_mp4,
+            music,
+            music_offset,
+            sfx_wav_path=args.sfx_wav or None,
+            ffmpeg_bin=args.ffmpeg or None,
+        )
+        return 0
 
     want = {s.strip() for s in args.shots.split(",") if s.strip()} if args.shots else None
     selected = [
