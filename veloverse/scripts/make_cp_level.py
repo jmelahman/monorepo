@@ -54,8 +54,9 @@ SEED = 41
 # name: linear r, g, b, roughness, metalness (climb_world's M_FeaturePaint instances).
 PAINTS = {
     "lake_water": [0.015, 0.045, 0.05, 0.06, 0.0],
-    "bridge_stone": [0.23, 0.2, 0.165, 0.85, 0.0],
 }
+# Poly Haven sets on a mesh's own UVs (in metres): [set, metres a repeat, tint].
+TEXTURES = {"bridge_stone": ["japanese_stone_wall", 2.4, [0.75, 0.68, 0.56]]}
 # climb_world's M_FeatureFacade instances: the wall's linear r, g, b and roughness, a window's
 # share of its bay across and of its floor up, and the glass' r, g, b.
 FACADES = {
@@ -230,7 +231,16 @@ def quad_facing(part, corners, normal):
     a, b, c = (np.array(p) for p in corners[:3])
     if np.dot(np.cross(b - a, c - a), normal) < 0:
         corners = corners[::-1]
-    part.quad(*(part.vertex(tuple(p), tuple(normal), (0.0, 0.0)) for p in corners))
+    # UVs in metres: along the face and up it, or across a top.
+    flat = abs(normal[2]) > 0.5
+    side = np.array([1.0, 0.0, 0.0]) if flat else np.array([-normal[1], normal[0], 0.0])
+    up = np.array([0.0, 1.0, 0.0]) if flat else np.array([0.0, 0.0, -1.0])
+    part.quad(
+        *(
+            part.vertex(tuple(p), tuple(normal), (float(p @ side) / 100, float(p @ up) / 100))
+            for p in corners
+        )
+    )
 
 
 def parapet_runs(line, bridges, h, spacing, half):
@@ -572,6 +582,7 @@ def build(ride, osm_path, out, seed=SEED):
         "spin": [],
         "paints": PAINTS,
         "facades": FACADES,
+        "textures": TEXTURES,
         "views": views,
         "clear": [],
     }

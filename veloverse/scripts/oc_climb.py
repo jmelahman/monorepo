@@ -1997,8 +1997,8 @@ OWN_GREYS = {"Dirt": 1.0, "Dirt mix": 1.0, "Rock": 0.92}
 # The schist's mica: the scan's palest flecks at a small tile, brightened and made glossy.
 MICA_TILE = 45.0  # cm
 MICA_FROM, MICA_GAIN = 0.31, 10.0  # linear luminance: about the scan's top twentieth
-# The woods' floor plants an OWN level grows, from GRASS["Litter"]: leaf mould, ferns, low plants
-# and a few stones.
+# The woods' floor plants an OWN level grows, from GRASS["Litter"]: leaf mould, ferns and low
+# plants. No stones: they would need a prop master of their own to stay off this road.
 OWN_LITTER = (
     "dead_leaves",
     "wooden_sticks_and_twigs",
@@ -2009,8 +2009,8 @@ OWN_LITTER = (
     "wood_sorrel",
     "english_ivy",
     "blackberry",
-    "mossy_rocks",
 )
+OWN_SCALE = 1.4  # _grass_type's largest default scale
 
 
 def _mica(g, rock):
@@ -2035,13 +2035,16 @@ def _own_plants():
     finally:
         PLANT_MASTER = shared
     master, made = unreal.load_asset(own), {}
-    edit = unreal.MaterialEditingLibrary
+    with open(f"{SRC}/info.json") as f:
+        half = json.load(f)["road_half"]
 
-    def copy(material):
+    def copy(material, mesh):
+        # A plant folds by its base alone, so it must stand its own reach off the tarmac.
         path = material.get_path_name()
-        if path in made:
-            return made[path]
-        name = f"{material.get_name()}_Own"
+        key = (path, mesh.get_name())
+        if key in made:
+            return made[key]
+        name = f"{material.get_name()}_{mesh.get_name()}_Own"
         base = material.get_base_material().get_path_name().split(".")[0]
         if base == shared:
             new = f"{OWN}/Plants/{name}"
@@ -2049,17 +2052,20 @@ def _own_plants():
                 assets.delete_asset(new)
             mi = assets.duplicate_asset(path.split(".")[0], new)
             mi.set_editor_property("parent", master)
-            edit.update_material_instance(mi)
-            assets.save_loaded_asset(mi, False)
+            box = mesh.get_bounding_box()
+            reach = max(abs(v) for v in (box.min.x, box.max.x, box.min.y, box.max.y)) / 100
+            _set_params(
+                mi, {"Road clear": half + reach * OWN_SCALE + FERN_MARGIN, "Road lean": 0.0}
+            )
         else:
             mi = lib.instance(name, material, f"{OWN}/Plants", scalars={"Road clear": -1.0})
-        made[path] = mi
+        made[key] = mi
         return mi
 
     def override(mesh):
         slots = [m.material_interface for m in mesh.get_editor_property("static_materials")]
         spare = next(m for m in slots if m)
-        return [copy(m or spare) for m in slots]
+        return [copy(m or spare, mesh) for m in slots]
 
     return override
 
