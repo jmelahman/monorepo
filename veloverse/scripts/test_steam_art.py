@@ -40,6 +40,15 @@ def test_hero_has_no_title():
     assert BY_FILE["library_hero.png"].lockup is None
 
 
+@pytest.mark.parametrize("name", [n for n, layout in BY_FILE.items() if layout.lockup])
+def test_logo_fills_a_third_of_the_image(name):
+    """Steam's Graphical Asset Rules, which are confirmed by hand on every upload."""
+    layout = BY_FILE[name]
+    lockup, (width, height) = layout.lockup, layout.size
+    art = steam_art.draw_lockup(lockup.width * width, lockup.mark, lockup.weight, lockup.sign)
+    assert art.width * art.height >= width * height / 3
+
+
 def test_problems_are_found(tmp_path):
     logo, hero = BY_FILE["library_logo.png"], BY_FILE["library_hero.png"]
     assert steam_art.problems(logo, tmp_path) == ["library_logo.png: missing"]

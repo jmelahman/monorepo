@@ -93,4 +93,7 @@ Camera is `-RideCine=track,forward,right,up,look_height,fov` in metres from the 
 | `vael-valley.jpg` | 4, Vael valley (small silhouette) | 36200 | `-26, 2, 5.5, 5.2, 48` | 1 (early morning) | `144, 15` | default fog | Vertical and library capsules |
 | `vael-valley-hero.jpg` | 4, Vael valley (wider hero shot) | 36200 | `-32, 2, 5.5, 4.8, 54` | 1 (early morning) | `144, 15` | default fog | Library hero |
 
+On upload Steam asks you to confirm that each logo is legible and covers at least a third of the
+image (most of it on the small capsule); `test_steam_art.py` checks the third.
+
 The title is set in Fraunces (`fonts/`, SIL Open Font License).

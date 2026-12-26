@@ -43,6 +43,7 @@ class Lockup:
     width: float  # of the title, as a fraction of the picture's width
     mark: str = "above"  # above, beside or none
     weight: float = 0.0  # thickens the letters by this fraction of the title's width, for small art
+    sign: float = 0.0  # the mark's height over the title's; 0 is the usual size for its place
 
 
 @dataclass(frozen=True)
@@ -90,8 +91,8 @@ LAYOUTS = (
         capture="vael-bridge.jpg",
         focus=(0.5, 1.0),
         at=(0.5, 1.0),
-        lockup=Lockup((0.23, 0.3), 0.39, weight=0.002),
-        shades=(Shade((0.23, 0.3), (0.38, 0.48), 0.34),),
+        lockup=Lockup((0.5, 0.27), 0.67, "beside", weight=0.002, sign=1.5),
+        shades=(Shade((0.5, 0.27), (0.75, 0.42), 0.4),),
         seen_at=(460, 215),
         also_at=(231, 108),
         **BRIDGE_GRADE,
@@ -101,11 +102,11 @@ LAYOUTS = (
         (462, 174),
         "Small capsule",
         capture="vael-bridge.jpg",
-        focus=(0.0, 1.0),
-        at=(0.0, 1.0),
+        focus=(0.5, 0.0),
+        at=(0.5, 0.0),
         span=0.9,
-        lockup=Lockup((0.245, 0.48), 0.46, "none", weight=0.0035),
-        shades=(Shade((0.245, 0.48), (0.36, 0.68), 0.42),),
+        lockup=Lockup((0.5, 0.5), 0.92, "none", weight=0.003),
+        shades=(Shade((0.5, 0.5), (0.8, 0.7), 0.4),),
         seen_at=(231, 87),
         **BRIDGE_GRADE,
     ),
@@ -117,8 +118,8 @@ LAYOUTS = (
         focus=(1.0, 1.0),
         at=(1.0, 1.0),
         span=0.981,
-        lockup=Lockup((0.23, 0.25), 0.39, weight=0.0015),
-        shades=(Shade((0.23, 0.25), (0.38, 0.42), 0.3),),
+        lockup=Lockup((0.5, 0.23), 0.68, "beside", weight=0.0015, sign=1.5),
+        shades=(Shade((0.5, 0.23), (0.75, 0.38), 0.36),),
         seen_at=(616, 353),
         **BRIDGE_GRADE,
     ),
@@ -129,8 +130,8 @@ LAYOUTS = (
         capture="vael-valley.jpg",
         focus=(0.495, 0.5),
         span=0.469,
-        lockup=Lockup((0.5, 0.13), 0.68, "beside", weight=0.001),
-        shades=(Shade((0.5, 0.13), (0.78, 0.24), 0.4),),
+        lockup=Lockup((0.5, 0.24), 0.9, weight=0.001),
+        shades=(Shade((0.5, 0.24), (0.8, 0.36), 0.4),),
         seen_at=(374, 448),
         **VALLEY_GRADE,
     ),
@@ -141,8 +142,8 @@ LAYOUTS = (
         capture="vael-valley.jpg",
         focus=(0.497, 0.5),
         span=0.375,
-        lockup=Lockup((0.5, 0.19), 0.84),
-        shades=(Shade((0.5, 0.16), (0.8, 0.29), 0.42),),
+        lockup=Lockup((0.5, 0.22), 0.93, sign=1.6),
+        shades=(Shade((0.5, 0.2), (0.8, 0.33), 0.42),),
         seen_at=(300, 450),
         also_at=(150, 225),
         **VALLEY_GRADE,
@@ -152,11 +153,10 @@ LAYOUTS = (
         (920, 430),
         "Library header",
         capture="vael-bridge.jpg",
-        focus=(0.0, 1.0),
-        at=(0.0, 1.0),
-        span=0.9,
-        lockup=Lockup((0.235, 0.32), 0.4, weight=0.002),
-        shades=(Shade((0.235, 0.32), (0.38, 0.5), 0.36),),
+        focus=(0.5, 1.0),
+        at=(0.5, 1.0),
+        lockup=Lockup((0.5, 0.27), 0.67, "beside", weight=0.002, sign=1.5),
+        shades=(Shade((0.5, 0.27), (0.75, 0.42), 0.4),),
         seen_at=(460, 215),
         also_at=(231, 108),
         **BRIDGE_GRADE,
@@ -225,19 +225,19 @@ def draw_title(width, weight=0.0):
     return shrink(image, (round(width), round(image.height / SCALE)))
 
 
-def draw_lockup(width, mark, weight=0.0):
+def draw_lockup(width, mark, weight=0.0, sign_scale=0.0):
     """The title `width` pixels wide with its mark, on clear."""
     title = draw_title(width, weight)
     if mark == "none":
         return title
     if mark == "beside":
-        sign = draw_mark(title.height * 1.05)
+        sign = draw_mark(title.height * (sign_scale or 1.05))
         gap = round(title.height * 0.42)
         image = Image.new("RGBA", (sign.width + gap + title.width, sign.height), (*CREAM, 0))
         image.alpha_composite(sign, (0, 0))
         image.alpha_composite(title, (sign.width + gap, (sign.height - title.height) // 2))
         return image
-    sign = draw_mark(title.height * 1.25)
+    sign = draw_mark(title.height * (sign_scale or 1.25))
     gap = round(title.height * 0.42)
     image = Image.new("RGBA", (title.width, sign.height + gap + title.height), (*CREAM, 0))
     image.alpha_composite(sign, ((title.width - sign.width) // 2, 0))
@@ -294,7 +294,7 @@ def frame(layout):
 
 def place_lockup(image, lockup):
     """Puts the title on, over a soft shadow of itself."""
-    art = draw_lockup(lockup.width * image.width, lockup.mark, lockup.weight)
+    art = draw_lockup(lockup.width * image.width, lockup.mark, lockup.weight, lockup.sign)
     left = round(lockup.centre[0] * image.width - art.width / 2)
     top = round(lockup.centre[1] * image.height - art.height / 2)
     if min(left, top) < 0 or left + art.width > image.width or top + art.height > image.height:
