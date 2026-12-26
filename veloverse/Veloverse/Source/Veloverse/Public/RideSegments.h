@@ -76,4 +76,6 @@ private:
 
 	static FString File();
 	void Load();
+	// Moves history whose climb a world rebuild shifted onto its new key (MovedSegmentKey).
+	void AdoptMoved();
 };

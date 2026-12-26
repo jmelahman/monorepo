@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdlib>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -304,6 +305,40 @@ inline std::string MakeSegmentKey(std::string_view MapId, std::string_view Route
 {
 	const long long Rounded = std::llround(StartMetres);
 	return std::string(MapId) + "::" + std::string(RouteTitle) + "@" + std::to_string(Rounded);
+}
+
+// A world rebuild can move a climb a little along its route (roads gain or lose a few metres), which
+// changes its key. The history to carry over to Key when it has none of its own: of the Stored keys
+// of the same map and route, the one starting nearest, within Tolerance metres, that isn't one of
+// the Current climbs'. Distinct climbs start further apart than that.
+inline std::optional<std::string> MovedSegmentKey(const std::vector<std::string>& Stored, const std::string& Key,
+                                                  const std::vector<std::string>& Current,
+                                                  double Tolerance = 100.0)
+{
+	const std::size_t At = Key.rfind('@');
+	if (At == std::string::npos || std::find(Stored.begin(), Stored.end(), Key) != Stored.end())
+	{
+		return std::nullopt;
+	}
+	const std::string_view Route = std::string_view(Key).substr(0, At + 1);
+	const double Start = std::atof(Key.c_str() + At + 1);
+	std::optional<std::string> Best;
+	double BestOff = Tolerance;
+	for (const std::string& Old : Stored)
+	{
+		if (Old.rfind('@') != At || std::string_view(Old).substr(0, At + 1) != Route ||
+		    std::find(Current.begin(), Current.end(), Old) != Current.end())
+		{
+			continue;
+		}
+		const double Off = std::abs(std::atof(Old.c_str() + At + 1) - Start);
+		if (Off <= BestOff)
+		{
+			BestOff = Off;
+			Best = Old;
+		}
+	}
+	return Best;
 }
 
 inline bool HasSegmentMapPrefix(std::string_view Key)

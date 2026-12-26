@@ -258,6 +258,41 @@ void FRideSegments::Load()
 		}
 		History.Emplace(NormKey, MoveTemp(H));
 	}
+	AdoptMoved();
+}
+
+void FRideSegments::AdoptMoved()
+{
+	// This route's climbs, and those ridden earlier this ride on another, so Save writes both
+	// under the keys they have now.
+	std::vector<std::string> Current, Stored;
+	for (const FString& Key : Keys)
+	{
+		Current.emplace_back(TCHAR_TO_UTF8(*Key));
+	}
+	for (const FSegmentResult& R : Finished)
+	{
+		Current.emplace_back(TCHAR_TO_UTF8(*R.Key));
+	}
+	for (const auto& Pair : History)
+	{
+		Stored.emplace_back(TCHAR_TO_UTF8(*Pair.Key));
+	}
+	for (const std::string& Key : Current)
+	{
+		const std::optional<std::string> Old = Veloverse::MovedSegmentKey(Stored, Key, Current);
+		if (!Old)
+		{
+			continue;
+		}
+		FHistory H;
+		if (History.RemoveAndCopyValue(UTF8_TO_TCHAR(Old->c_str()), H))
+		{
+			History.Add(UTF8_TO_TCHAR(Key.c_str()), MoveTemp(H));
+			Stored.erase(std::find(Stored.begin(), Stored.end(), *Old));
+			Stored.push_back(Key);
+		}
+	}
 }
 
 void FRideSegments::Save(const FString& When)

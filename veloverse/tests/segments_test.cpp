@@ -140,6 +140,17 @@ int main()
 	Check(NormalizeSegmentKey("Odd@Title::200", "harbour_isle") == "harbour_isle::Odd@Title::200",
 	      "title containing :: after @ is treated as legacy unprefixed key");
 
+	// A rebuild that shifts a climb a few metres keeps its history.
+	const std::string Now = "harbour_isle::Tour@27816", Far = "harbour_isle::Tour@31000";
+	const std::vector<std::string> Stored = {"harbour_isle::Tour@27790", "harbour_isle::Tour@27900",
+	                                         "harbour_isle::Other@27815", "coast_test::Tour@27816"};
+	Check(MovedSegmentKey(Stored, Now, {Now, Far}) == "harbour_isle::Tour@27790",
+	      "moved climb takes its nearest old key on the same map and route");
+	Check(!MovedSegmentKey(Stored, Far, {Now, Far}), "nothing within reach stays new");
+	Check(!MovedSegmentKey({Now, "harbour_isle::Tour@27790"}, Now, {Now}), "a key with history keeps its own");
+	Check(!MovedSegmentKey({"harbour_isle::Tour@27790"}, Now, {Now, "harbour_isle::Tour@27790"}),
+	      "another current climb's history is left alone");
+
 	std::printf("%s\n", Failures ? "FAILED" : "passed");
 	return Failures ? 1 : 0;
 }
