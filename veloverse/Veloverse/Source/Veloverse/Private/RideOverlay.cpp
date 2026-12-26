@@ -957,7 +957,7 @@ int32 URideOverlay::NativePaint(const FPaintArgs& Args, const FGeometry& Geometr
 	}
 
 	// ---- Junction turn selector: centred above the dock when approaching a multi-way junction ----
-	if (Pawn->UpcomingJunction.has_value() && !Pawn->bFinished && !ARidePawn::Automated())
+	if (Pawn->JunctionTurn.Upcoming.has_value() && !Pawn->bFinished && !ARidePawn::Automated())
 	{
 		PaintTurnBar(P, W, H, Dock.Shown, Accent);
 	}
@@ -1153,11 +1153,11 @@ void URideOverlay::PaintTurnBar(const FPainter& P, float W, float H, float DockS
                                 const FLinearColor& Accent) const
 {
 	const ARidePawn* Pawn = Rider();
-	if (!Pawn || !Pawn->UpcomingJunction.has_value())
+	if (!Pawn || !Pawn->JunctionTurn.Upcoming.has_value())
 	{
 		return;
 	}
-	const Veloverse::FUpcomingJunction& J = *Pawn->UpcomingJunction;
+	const Veloverse::FUpcomingJunction& J = *Pawn->JunctionTurn.Upcoming;
 	const Veloverse::FTurnBarLayout T =
 		Veloverse::LayoutTurnBar(W, H, static_cast<int>(J.Options.size()), DockShown, Pawn->Profile.bGraphs);
 	if (T.Count <= 0)
@@ -1186,7 +1186,7 @@ void URideOverlay::PaintTurnBar(const FPainter& P, float W, float H, float DockS
 	{
 		const Veloverse::FTurnOption& Opt = J.Options[I];
 		const Veloverse::FDockBox& Box = T.Pills[I];
-		const bool bSel = Pawn->SelectedTurn == I;
+		const bool bSel = Pawn->SelectedTurnIndex() == I;
 		const bool bHover = Pawn->TurnHover == I;
 
 		const FLinearColor Fill = bSel    ? WithAlpha(Accent, 0.28f)

@@ -1010,8 +1010,7 @@ void ARidePawn::UseRoute(int32 Index, bool bReversed)
 	bRouteReversed = bReversed;
 	ReversedTrack = bReversed ? NextTrack : nullptr;
 	BranchedTrack = nullptr;
-	UpcomingJunction.reset();
-	SelectedTurn = 0;
+	JunctionTurn.Clear();
 	TurnHover = -1;
 	TurnCooldownMetres = 0.0;
 	RouteCompleteTimer = 0.f;
@@ -2980,7 +2979,7 @@ void ARidePawn::ReadKeys()
 	const bool bMenuOpen = RidePC && RidePC->InMenu();
 	if (bStarted && !bPaused && !bMenuOpen && !Automated())
 	{
-		if (UpcomingJunction.has_value() && !bFinished)
+		if (JunctionTurn.Upcoming.has_value() && !bFinished)
 		{
 			if (Player->WasInputKeyJustPressed(EKeys::Left) || Player->WasInputKeyJustPressed(EKeys::A))
 			{
@@ -3294,7 +3293,8 @@ void ARidePawn::Ride(float Dt)
 	{
 		Distance = static_cast<double>(Track->Length());
 		Speed = 0.f;
-		UpcomingJunction.reset();
+		JunctionTurn.Clear();
+		TurnHover = -1;
 		EndRide();
 		ARidePlayerController* Rides = GetController<ARidePlayerController>();
 		if (Rides && !Automated())
@@ -3310,51 +3310,54 @@ void ARidePawn::Ride(float Dt)
 
 void ARidePawn::SelectTurnDelta(int32 Delta)
 {
-	if (!UpcomingJunction.has_value() || UpcomingJunction->Options.empty())
-	{
-		return;
-	}
-	const int32 N = static_cast<int32>(UpcomingJunction->Options.size());
-	SelectedTurn = FMath::Clamp(SelectedTurn + Delta, 0, N - 1);
+	JunctionTurn.SelectDelta(Delta);
 }
 
 void ARidePawn::UpdateJunctionTurn()
 {
 	if (!bStarted || bPaused || bFinished || !Track || Track->Length() <= 0.f || Automated())
 	{
-		UpcomingJunction.reset();
+		JunctionTurn.Clear();
+		TurnHover = -1;
 		return;
 	}
 	const double RiddenM = Ridden() / 100.0;
 	if (RiddenM < TurnCooldownMetres)
 	{
-		UpcomingJunction.reset();
+		JunctionTurn.Clear();
+		TurnHover = -1;
 		return;
 	}
 	const Veloverse::FRoadNetwork& Graph = RoadNetwork();
 	if (Graph.Roads.empty())
 	{
-		UpcomingJunction.reset();
+		JunctionTurn.Clear();
+		TurnHover = -1;
 		return;
 	}
 	const float CurS = Track->Wrap(static_cast<float>(Distance));
 	const FVector PosCm = Track->Point(CurS, 0.f, 0.f);
 	const FVector Tan =
 		Track->Point(Track->Wrap(CurS + 300.f), 0.f, 0.f) - Track->Point(Track->Wrap(CurS - 300.f), 0.f, 0.f);
-	// Sample upcoming track points to identify which outgoing leg matches our active route.
-	std::vector<Veloverse::FPoint3> AheadM;
-	for (float StepM : {25.f, 45.f, 70.f, 100.f, 140.f, 190.f, 240.f})
+	// Sample the active route directly just past the junction mouth to identify the route's exit.
+	const double TrackLenCm = static_cast<double>(Track->Length());
+	const bool bClosedTrack = Track->bClosed;
+	auto SampleAheadM = [&](double OffsetM) -> std::optional<Veloverse::FPoint3>
 	{
-		const float S2 = Track->Wrap(static_cast<float>(Distance) + StepM * 100.f);
+		const double RawCm = Distance + OffsetM * 100.0;
+		if (!bClosedTrack && (RawCm < 0.0 || RawCm > TrackLenCm))
+		{
+			return std::nullopt;
+		}
+		const float S2 = Track->Wrap(static_cast<float>(RawCm));
 		const FVector P2 = Track->Point(S2, 0.f, 0.f);
-		AheadM.push_back({P2.X / 100.0, P2.Y / 100.0, P2.Z / 100.0});
-	}
-	auto NextJ = Graph.FindUpcomingJunction({PosCm.X / 100.0, PosCm.Y / 100.0, PosCm.Z / 100.0},
-	                                        Tan.X, Tan.Y, AheadM, 200.0);
+		return Veloverse::FPoint3{P2.X / 100.0, P2.Y / 100.0, P2.Z / 100.0};
+	};
+	auto NextJ = Graph.FindUpcomingJunctionAt({PosCm.X / 100.0, PosCm.Y / 100.0, PosCm.Z / 100.0},
+	                                          Tan.X, Tan.Y, SampleAheadM, 200.0);
 	if (!NextJ.has_value())
 	{
-		UpcomingJunction.reset();
-		SelectedTurn = 0;
+		JunctionTurn.Clear();
 		TurnHover = -1;
 		return;
 	}
@@ -3364,66 +3367,65 @@ void ARidePawn::UpdateJunctionTurn()
 		!Track->bClosed && Track->Length() - Distance <= (NextJ->DistToJunctionM + 60.0) * 100.0;
 	if (!NextJ->bRouteKnown && !bNearFinish)
 	{
-		UpcomingJunction.reset();
-		SelectedTurn = 0;
+		JunctionTurn.Clear();
 		TurnHover = -1;
 		return;
 	}
-	const bool bSameJunction = UpcomingJunction.has_value() && UpcomingJunction->NodeId == NextJ->NodeId &&
-	                           UpcomingJunction->InLeg == NextJ->InLeg &&
-	                           UpcomingJunction->Options.size() == NextJ->Options.size();
-	if (!bSameJunction)
-	{
-		SelectedTurn = NextJ->DefaultIndex;
-	}
-	else
-	{
-		SelectedTurn = FMath::Clamp(SelectedTurn, 0, static_cast<int32>(NextJ->Options.size()) - 1);
-	}
-	UpcomingJunction = std::move(NextJ);
+	JunctionTurn.Update(std::move(*NextJ));
 
-	// When arriving at the junction mouth with a non-default turn selected, splice seamlessly!
-	if (UpcomingJunction->bRouteKnown && UpcomingJunction->DistToJunctionM <= 6.0 &&
-	    SelectedTurn != UpcomingJunction->DefaultIndex)
+	// Only branch when the rider deliberately picked a different exit and the route exit is certain.
+	if (const auto TurnLeg = JunctionTurn.TurnToExecute(6.0))
 	{
-		ExecuteJunctionTurn();
+		ExecuteJunctionTurn(*TurnLeg);
 	}
 }
 
-void ARidePawn::ExecuteJunctionTurn()
+void ARidePawn::ExecuteJunctionTurn(Veloverse::FLeg ChosenLeg)
 {
-	if (!UpcomingJunction.has_value() || !Track)
+	if (!JunctionTurn.Upcoming.has_value() || !Track)
 	{
 		return;
 	}
-	const int32 N = static_cast<int32>(UpcomingJunction->Options.size());
-	if (SelectedTurn < 0 || SelectedTurn >= N)
+	const Veloverse::FTurnOption* Chosen = nullptr;
+	for (const Veloverse::FTurnOption& Opt : JunctionTurn.Upcoming->Options)
 	{
+		if (Opt.OutLeg == ChosenLeg)
+		{
+			Chosen = &Opt;
+			break;
+		}
+	}
+	if (!Chosen)
+	{
+		JunctionTurn.Clear();
+		TurnHover = -1;
 		return;
 	}
-	const Veloverse::FTurnOption& Chosen = UpcomingJunction->Options[SelectedTurn];
 	const Veloverse::FRoadNetwork& Graph = RoadNetwork();
-	const auto Plan = Graph.BranchFrom(UpcomingJunction->InLeg, Chosen.OutLeg);
+	const auto Plan = Graph.BranchFrom(JunctionTurn.Upcoming->InLeg, Chosen->OutLeg);
 	if (!Plan.has_value())
 	{
-		UpcomingJunction.reset();
+		JunctionTurn.Clear();
+		TurnHover = -1;
 		return;
 	}
 	const Veloverse::FRouteLine Line = Graph.Line(*Plan);
 	if (Line.Points.size() < 2)
 	{
-		UpcomingJunction.reset();
+		JunctionTurn.Clear();
+		TurnHover = -1;
 		return;
 	}
-	const FString DestName = UTF8_TO_TCHAR(Chosen.DestName.c_str());
+	const FString DestName = UTF8_TO_TCHAR(Chosen->DestName.c_str());
 	const FString NewTitle = FString::Printf(TEXT("Turn to %s"), *DestName);
 	const FString NewBlurb = FString::Printf(TEXT("Turned at %s toward %s"),
-	                                         UTF8_TO_TCHAR(UpcomingJunction->NodeName.c_str()), *DestName);
+	                                         UTF8_TO_TCHAR(JunctionTurn.Upcoming->NodeName.c_str()), *DestName);
 	const FVector CurPosCm = Track->Point(Track->Wrap(static_cast<float>(Distance)), 0.f, 0.f);
 	URideTrack* NewTrack = Track->Along(this, Line, Plan->bClosed, NewTitle, NewBlurb);
 	if (!NewTrack || NewTrack->Length() <= 0.f)
 	{
-		UpcomingJunction.reset();
+		JunctionTurn.Clear();
+		TurnHover = -1;
 		return;
 	}
 	NewTrack->Weather = Track->Weather;
@@ -3440,8 +3442,7 @@ void ARidePawn::ExecuteJunctionTurn()
 	Track = NewTrack;
 	Segments.Use(*Track, true, CurrentMapId());
 	TurnCooldownMetres = Ridden() / 100.0 + 35.0;
-	UpcomingJunction.reset();
-	SelectedTurn = 0;
+	JunctionTurn.Clear();
 	TurnHover = -1;
 	UE_LOG(LogTemp, Display, TEXT("RIDE junction turn: branched toward %s (%.1f km, %s)"), *DestName,
 	       Track->Length() / 100000.f, Track->bClosed ? TEXT("loop") : TEXT("open"));
@@ -3462,12 +3463,7 @@ bool ARidePawn::ContinueAfterFinish()
 	const FVector CurPosCm = Track->Point(CurS, 0.f, 0.f);
 	const FVector PrevCm = Track->Point(FMath::Max(0.f, CurS - 600.f), 0.f, 0.f);
 	const FVector Tan = CurPosCm - PrevCm;
-	std::optional<Veloverse::FLeg> Preferred;
-	if (UpcomingJunction.has_value() && SelectedTurn >= 0 &&
-	    SelectedTurn < static_cast<int32>(UpcomingJunction->Options.size()))
-	{
-		Preferred = UpcomingJunction->Options[SelectedTurn].OutLeg;
-	}
+	const std::optional<Veloverse::FLeg> Preferred = JunctionTurn.FinishPreferred();
 	const auto Plan = Graph.ContinueFrom({CurPosCm.X / 100.0, CurPosCm.Y / 100.0, CurPosCm.Z / 100.0},
 	                                     Tan.X, Tan.Y, Preferred);
 	// Tried once a track: with no way on (a dead end), the ride finishes at the end as usual.
@@ -3507,8 +3503,7 @@ bool ARidePawn::ContinueAfterFinish()
 	Track = NewTrack;
 	Segments.Use(*Track, true, CurrentMapId());
 	TurnCooldownMetres = Ridden() / 100.0 + 35.0;
-	UpcomingJunction.reset();
-	SelectedTurn = 0;
+	JunctionTurn.Clear();
 	TurnHover = -1;
 	if (!bWasOffRoute)
 	{
@@ -6544,9 +6539,9 @@ void ARidePawn::Docking(APlayerController& Player)
 		Veloverse::LayoutDock(static_cast<float>(Size.X) * K, 720.f / HudMul, Dock.Shown);
 	DockHover = bOnScreen ? L.Hit(Now.X, Now.Y) : -1;
 	const Veloverse::FTurnBarLayout TurnLayout =
-		(UpcomingJunction.has_value() && !bFinished)
+		(JunctionTurn.Upcoming.has_value() && !bFinished)
 			? Veloverse::LayoutTurnBar(static_cast<float>(Size.X) * K, 720.f / HudMul,
-			                           static_cast<int>(UpcomingJunction->Options.size()), Dock.Shown, Profile.bGraphs)
+			                           static_cast<int>(JunctionTurn.Upcoming->Options.size()), Dock.Shown, Profile.bGraphs)
 			: Veloverse::FTurnBarLayout{};
 	TurnHover = (bOnScreen && TurnLayout.Count > 0) ? TurnLayout.Hit(Now.X, Now.Y) : -1;
 	const bool bHeld = Player.IsInputKeyDown(EKeys::LeftMouseButton) || Player.IsInputKeyDown(EKeys::RightMouseButton);
@@ -6555,9 +6550,9 @@ void ARidePawn::Docking(APlayerController& Player)
 		bPressOnDock = DockHover >= 0 || TurnHover >= 0;
 		if (Player.WasInputKeyJustPressed(EKeys::LeftMouseButton))
 		{
-			if (TurnHover >= 0 && UpcomingJunction.has_value())
+			if (TurnHover >= 0 && JunctionTurn.Upcoming.has_value())
 			{
-				SelectedTurn = TurnHover;
+				JunctionTurn.SelectIndex(TurnHover);
 			}
 			else if (DockHover >= 0)
 			{

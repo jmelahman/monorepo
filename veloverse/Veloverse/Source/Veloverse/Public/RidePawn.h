@@ -215,13 +215,13 @@ public:
 
 	// Approaching a multi-way junction: the rider can choose Left / Straight / Right (A/D, arrows,
 	// or clicking a turn pill on the HUD) before reaching the junction mouth to branch seamlessly.
-	std::optional<Veloverse::FUpcomingJunction> UpcomingJunction;
-	int32 SelectedTurn = 0;
+	Veloverse::FJunctionTurnState JunctionTurn;
+	int32 SelectedTurnIndex() const { return JunctionTurn.SelectedIndex(); }
 	int32 TurnHover = -1;
 	double TurnCooldownMetres = 0.0;
 	void UpdateJunctionTurn();
 	void SelectTurnDelta(int32 Delta);
-	void ExecuteJunctionTurn();
+	void ExecuteJunctionTurn(Veloverse::FLeg ChosenLeg);
 	// Seamlessly continues riding onto the road network after finishing a 1-way route.
 	bool ContinueAfterFinish();
 	FObjectKey ContinueFailedOn; // the open track ContinueAfterFinish found no way on from

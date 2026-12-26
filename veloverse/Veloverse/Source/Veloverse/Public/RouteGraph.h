@@ -128,6 +128,139 @@ struct FUpcomingJunction
 	bool bRouteKnown = false;  // whether the route ahead runs along one of the options
 };
 
+// Tracks the approaching junction and the rider's deliberate exit choice (stored as the exit's
+// FLeg, never as an index into Options). Without an explicit choice, the ride stays on the route.
+struct FJunctionTurnState
+{
+	std::optional<FUpcomingJunction> Upcoming;
+	std::optional<FLeg> ChosenLeg;
+
+	void Clear()
+	{
+		Upcoming.reset();
+		ChosenLeg.reset();
+	}
+
+	void Update(FUpcomingJunction Next)
+	{
+		const bool bSame = Upcoming.has_value() && Upcoming->NodeId == Next.NodeId &&
+		                   Upcoming->InLeg == Next.InLeg;
+		if (!bSame)
+		{
+			ChosenLeg.reset();
+		}
+		else if (ChosenLeg.has_value())
+		{
+			const bool bStillPresent = std::any_of(Next.Options.begin(), Next.Options.end(),
+			                                       [&](const FTurnOption& O) { return O.OutLeg == *ChosenLeg; });
+			const bool bBackOnRoute =
+				Next.bRouteKnown && Next.DefaultIndex >= 0 &&
+				static_cast<size_t>(Next.DefaultIndex) < Next.Options.size() &&
+				Next.Options[static_cast<size_t>(Next.DefaultIndex)].OutLeg == *ChosenLeg;
+			if (!bStillPresent || bBackOnRoute)
+			{
+				ChosenLeg.reset();
+			}
+		}
+		Upcoming = std::move(Next);
+	}
+
+	// The option index that is highlighted on the picker and will be ridden.
+	int SelectedIndex() const
+	{
+		if (!Upcoming.has_value() || Upcoming->Options.empty())
+		{
+			return -1;
+		}
+		if (ChosenLeg.has_value())
+		{
+			for (size_t I = 0; I < Upcoming->Options.size(); ++I)
+			{
+				if (Upcoming->Options[I].OutLeg == *ChosenLeg)
+				{
+					return static_cast<int>(I);
+				}
+			}
+		}
+		return Upcoming->DefaultIndex;
+	}
+
+	// Explicit rider selection by option index (click or key/controller step). Selecting the
+	// route's own exit clears ChosenLeg so the ride stays on the route.
+	void SelectIndex(int Index)
+	{
+		if (!Upcoming.has_value() || Index < 0 || static_cast<size_t>(Index) >= Upcoming->Options.size())
+		{
+			return;
+		}
+		if (Upcoming->bRouteKnown && Index == Upcoming->DefaultIndex)
+		{
+			ChosenLeg.reset();
+		}
+		else
+		{
+			ChosenLeg = Upcoming->Options[static_cast<size_t>(Index)].OutLeg;
+		}
+	}
+
+	void SelectDelta(int Delta)
+	{
+		if (!Upcoming.has_value() || Upcoming->Options.empty())
+		{
+			return;
+		}
+		const int N = static_cast<int>(Upcoming->Options.size());
+		SelectIndex(std::clamp(SelectedIndex() + Delta, 0, N - 1));
+	}
+
+	// Returns the chosen exit leg only when the route's exit is certain, the rider explicitly
+	// chose a different exit, and the rider is within TriggerDistM of the junction mouth.
+	std::optional<FLeg> TurnToExecute(double TriggerDistM = 6.0) const
+	{
+		if (!Upcoming.has_value() || !Upcoming->bRouteKnown || !ChosenLeg.has_value() ||
+		    Upcoming->DistToJunctionM > TriggerDistM)
+		{
+			return std::nullopt;
+		}
+		if (Upcoming->DefaultIndex < 0 ||
+		    static_cast<size_t>(Upcoming->DefaultIndex) >= Upcoming->Options.size())
+		{
+			return std::nullopt;
+		}
+		if (*ChosenLeg == Upcoming->Options[static_cast<size_t>(Upcoming->DefaultIndex)].OutLeg)
+		{
+			return std::nullopt;
+		}
+		const bool bValid = std::any_of(Upcoming->Options.begin(), Upcoming->Options.end(),
+		                                [&](const FTurnOption& O) { return O.OutLeg == *ChosenLeg; });
+		return bValid ? ChosenLeg : std::nullopt;
+	}
+
+	// Preferred exit when continuing past the end of a 1-way route.
+	std::optional<FLeg> FinishPreferred() const
+	{
+		if (!Upcoming.has_value() || Upcoming->Options.empty())
+		{
+			return std::nullopt;
+		}
+		if (ChosenLeg.has_value())
+		{
+			const bool bValid = std::any_of(Upcoming->Options.begin(), Upcoming->Options.end(),
+			                                [&](const FTurnOption& O) { return O.OutLeg == *ChosenLeg; });
+			if (bValid)
+			{
+				return ChosenLeg;
+			}
+		}
+		const int Def = Upcoming->DefaultIndex;
+		if (Def >= 0 && static_cast<size_t>(Def) < Upcoming->Options.size())
+		{
+			return Upcoming->Options[static_cast<size_t>(Def)].OutLeg;
+		}
+		return std::nullopt;
+	}
+};
+
 class FRoadNetwork
 {
 public:
@@ -600,161 +733,169 @@ public:
 	}
 
 	// Finds an upcoming multi-way junction within MaxDistM ahead of (PosM, FwdX/FwdY).
-	// AheadM holds a handful of upcoming points from the active track (e.g. +25..+90 m) to
-	// identify which outgoing turn matches the rider's current route.
+	// SampleAheadM(OffsetM) returns std::optional<FPoint3> along the active route at OffsetM metres
+	// ahead of PosM (std::nullopt past the end of an open route). Matches each exit by aligning its
+	// mouth just past the junction and comparing multiple points along the exit in 3D, so wide
+	// roundabouts, reversed routes, and close exits never confuse the active route's own turn.
+	template <typename SampleFn>
+	std::optional<FUpcomingJunction> FindUpcomingJunctionAt(FPoint3 PosM, double FwdX, double FwdY,
+	                                                        SampleFn&& SampleAheadM,
+	                                                        double MaxDistM = 200.0) const
+	{
+		auto Built = BuildUpcomingJunction(PosM, FwdX, FwdY, MaxDistM);
+		if (!Built.has_value())
+		{
+			return std::nullopt;
+		}
+		FUpcomingJunction& Out = *Built;
+		// Compute maximum connector length at this node so reversed routes around a roundabout
+		// still find the exit mouth inside the search window.
+		double NodeMaxConn = 20.0;
+		for (size_t I = 0; I < Turns.size(); ++I)
+		{
+			if (Turns[I].Node == Out.NodeId)
+			{
+				NodeMaxConn = std::max(NodeMaxConn, TurnMetres[I]);
+			}
+		}
+		const double SearchHi = Out.DistToJunctionM + NodeMaxConn + 15.0;
+		const double SearchLo = std::max(0.0, Out.DistToJunctionM - 5.0);
+
+		std::vector<double> RouteErrs(Out.Options.size(), INFINITY);
+		for (size_t OptIdx = 0; OptIdx < Out.Options.size(); ++OptIdx)
+		{
+			const FLeg Next = Out.Options[OptIdx].OutLeg;
+			const auto& NPts = Roads[Next.Road].Points;
+			const FPoint3& Mouth = Next.bForward ? NPts.front() : NPts.back();
+			// Find where the route just past the junction passes closest to Next's mouth.
+			bool bFoundMouth = false;
+			double BestMouthOff = Out.DistToJunctionM;
+			double BestMouthD = INFINITY;
+			for (double O = SearchLo; O <= SearchHi; O += 2.0)
+			{
+				const std::optional<FPoint3> TP = SampleAheadM(O);
+				if (!TP.has_value())
+				{
+					continue;
+				}
+				const double Dx = TP->X - Mouth.X, Dy = TP->Y - Mouth.Y, Dz = TP->Z - Mouth.Z;
+				const double D3 = std::sqrt(Dx * Dx + Dy * Dy + Dz * Dz);
+				if (D3 < BestMouthD)
+				{
+					BestMouthD = D3;
+					BestMouthOff = O;
+					bFoundMouth = true;
+				}
+			}
+			if (!bFoundMouth)
+			{
+				continue;
+			}
+			// Refine within +-2 m at 0.5 m resolution.
+			const double RefLo = std::max(0.0, BestMouthOff - 2.0);
+			const double RefHi = BestMouthOff + 2.0;
+			for (double O = RefLo; O <= RefHi; O += 0.5)
+			{
+				const std::optional<FPoint3> TP = SampleAheadM(O);
+				if (!TP.has_value())
+				{
+					continue;
+				}
+				const double Dx = TP->X - Mouth.X, Dy = TP->Y - Mouth.Y, Dz = TP->Z - Mouth.Z;
+				const double D3 = std::sqrt(Dx * Dx + Dy * Dy + Dz * Dz);
+				if (D3 < BestMouthD)
+				{
+					BestMouthD = D3;
+					BestMouthOff = O;
+				}
+			}
+			// Compare multiple points along Next (handles short connectors too).
+			const double RdLen = static_cast<double>(NPts.size() - 1);
+			std::vector<double> Ds;
+			for (double D : {5.0, 15.0, 25.0, 40.0, 60.0, 90.0})
+			{
+				if (D <= RdLen)
+				{
+					Ds.push_back(D);
+				}
+			}
+			if (Ds.empty() && RdLen >= 1.0)
+			{
+				Ds.push_back(RdLen * 0.5);
+			}
+			if (RdLen > 1.0 && Ds.back() < std::min(RdLen, 25.0))
+			{
+				Ds.push_back(RdLen);
+			}
+			double Sum = 0.0;
+			int Cnt = 0;
+			for (double D : Ds)
+			{
+				const std::optional<FPoint3> TP = SampleAheadM(BestMouthOff + D);
+				if (!TP.has_value())
+				{
+					continue;
+				}
+				const size_t Step = std::min(static_cast<size_t>(std::round(D)), NPts.size() - 1);
+				const size_t Idx = Next.bForward ? Step : NPts.size() - 1 - Step;
+				const FPoint3& RP = NPts[Idx];
+				const double Dx = TP->X - RP.X, Dy = TP->Y - RP.Y, Dz = TP->Z - RP.Z;
+				Sum += std::sqrt(Dx * Dx + Dy * Dy + Dz * Dz);
+				++Cnt;
+			}
+			if (Cnt > 0)
+			{
+				RouteErrs[OptIdx] = Sum / Cnt;
+			}
+		}
+
+		size_t BestRoute = 0;
+		for (size_t I = 1; I < RouteErrs.size(); ++I)
+		{
+			if (RouteErrs[I] < RouteErrs[BestRoute])
+			{
+				BestRoute = I;
+			}
+		}
+		double SecondErr = INFINITY;
+		for (size_t I = 0; I < RouteErrs.size(); ++I)
+		{
+			if (I != BestRoute)
+			{
+				SecondErr = std::min(SecondErr, RouteErrs[I]);
+			}
+		}
+		// Only mark the route known when the winning exit matches closely AND clearly beats the runner-up.
+		Out.bRouteKnown = RouteErrs[BestRoute] < 8.0 && (SecondErr - RouteErrs[BestRoute]) >= 4.0;
+		if (Out.bRouteKnown)
+		{
+			Out.Options[BestRoute].bOnRoute = true;
+		}
+		FinalizeUpcomingJunction(Out);
+		return Built;
+	}
+
+	// Finds an upcoming multi-way junction within MaxDistM ahead of (PosM, FwdX/FwdY).
+	// AheadM holds upcoming points from the active track to identify which outgoing turn matches
+	// the rider's current route. Prefer FindUpcomingJunctionAt when a track sampler is available.
 	std::optional<FUpcomingJunction> FindUpcomingJunction(FPoint3 PosM, double FwdX, double FwdY,
 	                                                      const std::vector<FPoint3>& AheadM,
 	                                                      double MaxDistM = 200.0) const
 	{
-		const double FwdLen = std::hypot(FwdX, FwdY);
-		if (Roads.empty() || FwdLen < 1e-6)
+		auto Built = BuildUpcomingJunction(PosM, FwdX, FwdY, MaxDistM);
+		if (!Built.has_value())
 		{
 			return std::nullopt;
 		}
-		FwdX /= FwdLen;
-		FwdY /= FwdLen;
-
-		const auto Hit = RoadUnder(PosM, FwdX, FwdY, 20.0, 0.45);
-		if (!Hit)
-		{
-			return std::nullopt;
-		}
-		const int BestRoad = Hit->Leg.Road;
-		const bool bBestFwd = Hit->Leg.bForward;
-		const size_t BestIdx = Hit->Index;
-
-		const FLeg InLeg{BestRoad, bBestFwd};
-		const auto& InPts = Roads[BestRoad].Points;
-		double RemM = 0.0;
-		if (bBestFwd)
-		{
-			for (size_t I = BestIdx + 1; I < InPts.size(); ++I)
-			{
-				RemM += std::hypot(InPts[I].X - InPts[I - 1].X, InPts[I].Y - InPts[I - 1].Y);
-			}
-		}
-		else
-		{
-			for (size_t I = BestIdx; I > 0; --I)
-			{
-				RemM += std::hypot(InPts[I].X - InPts[I - 1].X, InPts[I].Y - InPts[I - 1].Y);
-			}
-		}
-		if (RemM > MaxDistM)
-		{
-			return std::nullopt;
-		}
-
-		const std::string NodeId = EndOf(InLeg);
-		std::vector<FLeg> OutLegs;
-		for (const FLeg Next : From(NodeId))
-		{
-			if (Turn(InLeg, Next) != nullptr)
-			{
-				OutLegs.push_back(Next);
-			}
-		}
-		if (OutLegs.size() < 2)
-		{
-			return std::nullopt;
-		}
-
-		// Incoming tangent over the last ~20 m of InLeg.
-		double InTx = FwdX, InTy = FwdY;
-		{
-			const size_t N = InPts.size();
-			const size_t Span = std::min<size_t>(20, N - 1);
-			const FPoint3& A = bBestFwd ? InPts[N - 1 - Span] : InPts[Span];
-			const FPoint3& B = bBestFwd ? InPts[N - 1] : InPts[0];
-			const double Len = std::hypot(B.X - A.X, B.Y - A.Y);
-			if (Len > 1e-3)
-			{
-				InTx = (B.X - A.X) / Len;
-				InTy = (B.Y - A.Y) / Len;
-			}
-		}
-
-		auto ResolveDest = [&](FLeg Leg) -> std::pair<std::string, std::string>
-		{
-			FLeg Cur = Leg;
-			for (int Hop = 0; Hop < 4; ++Hop)
-			{
-				const std::string Id = EndOf(Cur);
-				const FNetNode* Nd = Node(Id);
-				if (Nd && Nd->bNamed && !Nd->Name.empty())
-				{
-					return {Id, Nd->Name};
-				}
-				// Walk through unnamed split nodes along the first valid continuation.
-				bool bMoved = false;
-				for (const FLeg Cand : From(Id))
-				{
-					if (Turn(Cur, Cand) != nullptr)
-					{
-						Cur = Cand;
-						bMoved = true;
-						break;
-					}
-				}
-				if (!bMoved)
-				{
-					return {Id, Nd && !Nd->Name.empty() ? Nd->Name : Id};
-				}
-			}
-			const std::string Id = EndOf(Cur);
-			const FNetNode* Nd = Node(Id);
-			return {Id, Nd && !Nd->Name.empty() ? Nd->Name : Id};
-		};
-
-		FUpcomingJunction Out;
-		Out.NodeId = NodeId;
-		const FNetNode* JNode = Node(NodeId);
-		Out.NodeName = (JNode && !JNode->Name.empty()) ? JNode->Name : NodeId;
-		Out.InLeg = InLeg;
-		Out.DistToJunctionM = RemM;
-
-		constexpr double RadToDeg = 180.0 / 3.14159265358979323846;
+		FUpcomingJunction& Out = *Built;
 		std::vector<double> RouteDists;
-		for (const FLeg Next : OutLegs)
+		RouteDists.reserve(Out.Options.size());
+		for (const FTurnOption& Opt : Out.Options)
 		{
-			const auto& NPts = Roads[Next.Road].Points;
-			if (NPts.size() < 2)
-			{
-				continue;
-			}
+			const auto& NPts = Roads[Opt.OutLeg.Road].Points;
 			const size_t N = NPts.size();
-			const size_t Span = std::min<size_t>(30, N - 1);
-			const FPoint3& P0 = Next.bForward ? NPts[0] : NPts[N - 1];
-			const FPoint3& P1 = Next.bForward ? NPts[Span] : NPts[N - 1 - Span];
-			double OutTx = P1.X - P0.X;
-			double OutTy = P1.Y - P0.Y;
-			const double OutLen = std::hypot(OutTx, OutTy);
-			double Angle = 0.0;
-			if (OutLen > 1e-3)
-			{
-				OutTx /= OutLen;
-				OutTy /= OutLen;
-				const double Cross = InTx * OutTy - InTy * OutTx;
-				const double Dot = InTx * OutTx + InTy * OutTy;
-				Angle = std::atan2(Cross, Dot) * RadToDeg;
-			}
-			const size_t GSpan = std::min<size_t>(120, N - 1);
-			const FPoint3& PG = Next.bForward ? NPts[GSpan] : NPts[N - 1 - GSpan];
-			const double GHoriz = std::max(1.0, std::hypot(PG.X - P0.X, PG.Y - P0.Y));
-			const double GradePct = 100.0 * (PG.Z - P0.Z) / GHoriz;
-
-			auto [DestId, DestName] = ResolveDest(Next);
-			FTurnOption Opt;
-			Opt.OutLeg = Next;
-			Opt.DestId = std::move(DestId);
-			Opt.DestName = std::move(DestName);
-			Opt.AngleDeg = Angle;
-			Opt.GradePct = GradePct;
-			Out.Options.push_back(std::move(Opt));
-
-			// Distance from a sample point ~35 m into Next to AheadM to detect the active route.
 			const size_t SIdx = std::min<size_t>(35, N - 1);
-			const FPoint3& Probe = Next.bForward ? NPts[SIdx] : NPts[N - 1 - SIdx];
+			const FPoint3& Probe = Opt.OutLeg.bForward ? NPts[SIdx] : NPts[N - 1 - SIdx];
 			double MinD = INFINITY;
 			for (const FPoint3& A : AheadM)
 			{
@@ -762,13 +903,6 @@ public:
 			}
 			RouteDists.push_back(MinD);
 		}
-		if (Out.Options.size() < 2)
-		{
-			return std::nullopt;
-		}
-
-		// The option the route ahead runs along is on route. When none is (the route ends here, or
-		// leaves these roads), none is marked and the default is the straightest.
 		size_t BestRoute = 0;
 		for (size_t I = 1; I < RouteDists.size(); ++I)
 		{
@@ -777,28 +911,21 @@ public:
 				BestRoute = I;
 			}
 		}
-		Out.bRouteKnown = RouteDists[BestRoute] < 35.0;
+		double SecondD = INFINITY;
+		for (size_t I = 0; I < RouteDists.size(); ++I)
+		{
+			if (I != BestRoute)
+			{
+				SecondD = std::min(SecondD, RouteDists[I]);
+			}
+		}
+		Out.bRouteKnown = RouteDists[BestRoute] < 35.0 && (SecondD - RouteDists[BestRoute]) >= 4.0;
 		if (Out.bRouteKnown)
 		{
 			Out.Options[BestRoute].bOnRoute = true;
 		}
-
-		// Sort left-to-right (most negative AngleDeg first).
-		std::sort(Out.Options.begin(), Out.Options.end(),
-		          [](const FTurnOption& A, const FTurnOption& B) { return A.AngleDeg < B.AngleDeg; });
-		Out.DefaultIndex = 0;
-		for (size_t I = 0; I < Out.Options.size(); ++I)
-		{
-			const bool bBetter =
-				Out.bRouteKnown
-					? Out.Options[I].bOnRoute
-					: std::abs(Out.Options[I].AngleDeg) < std::abs(Out.Options[static_cast<size_t>(Out.DefaultIndex)].AngleDeg);
-			if (bBetter)
-			{
-				Out.DefaultIndex = static_cast<int>(I);
-			}
-		}
-		return Out;
+		FinalizeUpcomingJunction(Out);
+		return Built;
 	}
 
 	// Builds a seamless continuing route plan starting with [InLeg, ChosenLeg, ...] that loops back
@@ -915,6 +1042,190 @@ public:
 	}
 
 private:
+	std::optional<FUpcomingJunction> BuildUpcomingJunction(FPoint3 PosM, double FwdX, double FwdY,
+	                                                       double MaxDistM) const
+	{
+		const double FwdLen = std::hypot(FwdX, FwdY);
+		if (Roads.empty() || FwdLen < 1e-6)
+		{
+			return std::nullopt;
+		}
+		FwdX /= FwdLen;
+		FwdY /= FwdLen;
+
+		const auto Hit = RoadUnder(PosM, FwdX, FwdY, 20.0, 0.45);
+		if (!Hit)
+		{
+			return std::nullopt;
+		}
+		const int BestRoad = Hit->Leg.Road;
+		const bool bBestFwd = Hit->Leg.bForward;
+		const size_t BestIdx = Hit->Index;
+
+		const FLeg InLeg{BestRoad, bBestFwd};
+		const auto& InPts = Roads[BestRoad].Points;
+		double RemM = 0.0;
+		if (bBestFwd)
+		{
+			for (size_t I = BestIdx + 1; I < InPts.size(); ++I)
+			{
+				RemM += std::hypot(InPts[I].X - InPts[I - 1].X, InPts[I].Y - InPts[I - 1].Y);
+			}
+		}
+		else
+		{
+			for (size_t I = BestIdx; I > 0; --I)
+			{
+				RemM += std::hypot(InPts[I].X - InPts[I - 1].X, InPts[I].Y - InPts[I - 1].Y);
+			}
+		}
+		if (RemM > MaxDistM)
+		{
+			return std::nullopt;
+		}
+
+		// Incoming tangent over the last ~20 m of InLeg.
+		double InTx = FwdX, InTy = FwdY;
+		const FPoint3& EndPt = bBestFwd ? InPts.back() : InPts.front();
+		{
+			const size_t N = InPts.size();
+			const size_t Span = std::min<size_t>(20, N - 1);
+			const FPoint3& A = bBestFwd ? InPts[N - 1 - Span] : InPts[Span];
+			const double Len = std::hypot(EndPt.X - A.X, EndPt.Y - A.Y);
+			if (Len > 1e-3)
+			{
+				InTx = (EndPt.X - A.X) / Len;
+				InTy = (EndPt.Y - A.Y) / Len;
+			}
+		}
+		// Already past the junction mouth into the connector: no longer approaching it.
+		if (RemM <= 0.5)
+		{
+			const double Overshoot = (PosM.X - EndPt.X) * InTx + (PosM.Y - EndPt.Y) * InTy;
+			if (Overshoot > 3.0)
+			{
+				return std::nullopt;
+			}
+		}
+
+		const std::string NodeId = EndOf(InLeg);
+		std::vector<FLeg> OutLegs;
+		for (const FLeg Next : From(NodeId))
+		{
+			if (Turn(InLeg, Next) != nullptr)
+			{
+				OutLegs.push_back(Next);
+			}
+		}
+		if (OutLegs.size() < 2)
+		{
+			return std::nullopt;
+		}
+
+		auto ResolveDest = [&](FLeg Leg) -> std::pair<std::string, std::string>
+		{
+			FLeg Cur = Leg;
+			for (int Hop = 0; Hop < 4; ++Hop)
+			{
+				const std::string Id = EndOf(Cur);
+				const FNetNode* Nd = Node(Id);
+				if (Nd && Nd->bNamed && !Nd->Name.empty())
+				{
+					return {Id, Nd->Name};
+				}
+				// Walk through unnamed split nodes along the first valid continuation.
+				bool bMoved = false;
+				for (const FLeg Cand : From(Id))
+				{
+					if (Turn(Cur, Cand) != nullptr)
+					{
+						Cur = Cand;
+						bMoved = true;
+						break;
+					}
+				}
+				if (!bMoved)
+				{
+					return {Id, Nd && !Nd->Name.empty() ? Nd->Name : Id};
+				}
+			}
+			const std::string Id = EndOf(Cur);
+			const FNetNode* Nd = Node(Id);
+			return {Id, Nd && !Nd->Name.empty() ? Nd->Name : Id};
+		};
+
+		FUpcomingJunction Out;
+		Out.NodeId = NodeId;
+		const FNetNode* JNode = Node(NodeId);
+		Out.NodeName = (JNode && !JNode->Name.empty()) ? JNode->Name : NodeId;
+		Out.InLeg = InLeg;
+		Out.DistToJunctionM = RemM;
+
+		constexpr double RadToDeg = 180.0 / 3.14159265358979323846;
+		for (const FLeg Next : OutLegs)
+		{
+			const auto& NPts = Roads[Next.Road].Points;
+			if (NPts.size() < 2)
+			{
+				continue;
+			}
+			const size_t N = NPts.size();
+			const size_t Span = std::min<size_t>(30, N - 1);
+			const FPoint3& P0 = Next.bForward ? NPts[0] : NPts[N - 1];
+			const FPoint3& P1 = Next.bForward ? NPts[Span] : NPts[N - 1 - Span];
+			double OutTx = P1.X - P0.X;
+			double OutTy = P1.Y - P0.Y;
+			const double OutLen = std::hypot(OutTx, OutTy);
+			double Angle = 0.0;
+			if (OutLen > 1e-3)
+			{
+				OutTx /= OutLen;
+				OutTy /= OutLen;
+				const double Cross = InTx * OutTy - InTy * OutTx;
+				const double Dot = InTx * OutTx + InTy * OutTy;
+				Angle = std::atan2(Cross, Dot) * RadToDeg;
+			}
+			const size_t GSpan = std::min<size_t>(120, N - 1);
+			const FPoint3& PG = Next.bForward ? NPts[GSpan] : NPts[N - 1 - GSpan];
+			const double GHoriz = std::max(1.0, std::hypot(PG.X - P0.X, PG.Y - P0.Y));
+			const double GradePct = 100.0 * (PG.Z - P0.Z) / GHoriz;
+
+			auto [DestId, DestName] = ResolveDest(Next);
+			FTurnOption Opt;
+			Opt.OutLeg = Next;
+			Opt.DestId = std::move(DestId);
+			Opt.DestName = std::move(DestName);
+			Opt.AngleDeg = Angle;
+			Opt.GradePct = GradePct;
+			Out.Options.push_back(std::move(Opt));
+		}
+		if (Out.Options.size() < 2)
+		{
+			return std::nullopt;
+		}
+		return Out;
+	}
+
+	static void FinalizeUpcomingJunction(FUpcomingJunction& Out)
+	{
+		// Sort left-to-right (most negative AngleDeg first).
+		std::sort(Out.Options.begin(), Out.Options.end(),
+		          [](const FTurnOption& A, const FTurnOption& B) { return A.AngleDeg < B.AngleDeg; });
+		Out.DefaultIndex = 0;
+		for (size_t I = 0; I < Out.Options.size(); ++I)
+		{
+			const bool bBetter =
+				Out.bRouteKnown
+					? Out.Options[I].bOnRoute
+					: std::abs(Out.Options[I].AngleDeg) <
+						  std::abs(Out.Options[static_cast<size_t>(Out.DefaultIndex)].AngleDeg);
+			if (bBetter)
+			{
+				Out.DefaultIndex = static_cast<int>(I);
+			}
+		}
+	}
+
 	// From the end of the road the turn comes off, along its connector, to the mouth of the next.
 	double ConnectorMetres(const FNetTurn& T) const
 	{
