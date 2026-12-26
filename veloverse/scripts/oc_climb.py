@@ -2554,7 +2554,7 @@ POST_KEYS = {
     "gi": "post volume: indirect (Lumen bounce) lighting intensity, 1 neutral",
     "ao": "post volume: ambient occlusion intensity (0.5 default), 0 off",
 }
-CLOUDS = f"{FOLDER}/MI_ClimbClouds"
+CLOUDS = f"{OWN or FOLDER}/MI_ClimbClouds"  # an OWN source never writes the shared one
 POST_LABEL = "OC Post"
 
 
@@ -2796,7 +2796,7 @@ def _post(post):
             prop = "aerial_pespective_view_distance_scale"  # sic: the engine's spelling
             log(f"aerial perspective scale was {comp.get_editor_property(prop)}")
             comp.set_editor_property(prop, float(post["aerial"]))
-    unreal.EditorLoadingAndSavingUtils.save_dirty_packages(True, True)
+    save_dirty()
     log(f"post {post}")
 
 
