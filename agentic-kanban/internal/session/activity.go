@@ -596,29 +596,32 @@ const claudeComposerPrefix = "❯\u00a0"
 // placeholder, under the inverse cursor on its first letter. Every detector
 // takes the bare glyph for the input box, so without this a suggested reply
 // reads as a screen with no box, and a stored awaiting_perm (Claude's idle
-// reminder sets it) as a dialog. Typed text isn't faint and is left alone, as
-// is anything not framed by the box's rules.
+// reminder sets it) as a dialog. Typed text isn't faint and is left alone.
+//
+// Don't require the box's rules around the line: Claude redraws only changed
+// cells, so after a long turn the replay buffer no longer holds them, nor at
+// times the no-break space. A plain space then needs the cursor too, which no
+// dialog option has.
 func blankClaudeSuggestion(lines []string, raw []byte, cols, rows int) {
 	var styles []string
-	for i := 1; i < len(lines); i++ {
-		if !strings.HasPrefix(lines[i], claudeComposerPrefix) || !isRuleLine(lines[i-1]) {
+	for i, line := range lines {
+		boxed := strings.HasPrefix(line, claudeComposerPrefix)
+		if !boxed && !strings.HasPrefix(line, "❯ ") {
 			continue
 		}
+		// A wrapped suggestion runs on to the lower rule, or the blank line
+		// left where that was.
 		end := i + 1
 		for end < len(lines) && lines[end] != "" && !isRuleLine(lines[end]) {
 			end++
 		}
-		if end == len(lines) || !isRuleLine(lines[end]) {
-			continue
-		}
 		if styles == nil {
 			styles = strings.Split(vtscreen.RenderStyles(raw, cols, rows), "\n")
 		}
-		// The first field is the prompt glyph; a wrapped suggestion runs on to
-		// the lower rule.
+		// The first field is the prompt glyph.
 		text := strings.Join(strings.Fields(strings.Join(styles[i:end], " "))[1:], "")
-		text = strings.TrimPrefix(text, string(vtscreen.StyleInverse))
-		if text != "" && strings.Trim(text, string(vtscreen.StyleFaint)) == "" {
+		text, cursor := strings.CutPrefix(text, string(vtscreen.StyleInverse))
+		if (boxed || cursor) && text != "" && strings.Trim(text, string(vtscreen.StyleFaint)) == "" {
 			lines[i] = "❯"
 		}
 	}

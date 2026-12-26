@@ -158,6 +158,22 @@ func TestSendRefusedByDialog(t *testing.T) {
 	}
 }
 
+// A Claude prompt showing only a suggested reply takes a message, which is all
+// that gets typed: the suggestion is never accepted into it.
+func TestSendOverClaudeSuggestion(t *testing.T) {
+	fixture, err := filepath.Abs("../session/testdata/claude-suggestion-partial-repaint.raw")
+	if err != nil {
+		t.Fatal(err)
+	}
+	e := newEnv(t)
+	sess, typed := startTUI(t, e, "claude", db.SessionStatusAwaitingPerm, `'; cat "`+fixture+`"; printf '`, "")
+	code, _, body := sendTo(t, e, sess.ID, "carry on", false)
+	if code != http.StatusOK {
+		t.Fatalf("send = %d %s", code, body)
+	}
+	waitTyped(t, typed, pasted("carry on"))
+}
+
 // --answer answers the prompt, and a message held for it follows once it
 // closes.
 func TestSendAnswerThenHeldMessage(t *testing.T) {

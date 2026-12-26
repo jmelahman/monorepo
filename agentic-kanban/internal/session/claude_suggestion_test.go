@@ -51,6 +51,8 @@ func TestClaudeSuggestedReply(t *testing.T) {
 		{name: "suggestion under a lone number", raw: screen(append(finished, claudeBox(claudeSuggested(suggestion))...)...)},
 		{name: "suggestion with the terminal unfocused", raw: screen(claudeBox("❯\u00a0\x1b[2m" + suggestion + "\x1b[22m")...)},
 		{name: "wrapped suggestion", raw: screen(claudeBox(claudeSuggested("yes, fix those six") + "\r\n  \x1b[2mbacking them up first\x1b[22m")...)},
+		{name: "partial repaint without the box", raw: captured("claude-suggestion-partial-repaint.raw")},
+		{name: "no box, plain space after the glyph", raw: screen("Done.", "", strings.Replace(claudeSuggested(suggestion), "\u00a0", " ", 1))},
 		{name: "captured permission prompt", raw: captured("claude-permission-dialog.raw"), dialog: true},
 		{name: "numbered menu", raw: screen("Do you want to make this edit?", "❯ 1. Yes", "  2. No", "Esc to cancel"), dialog: true},
 		{name: "menu between rules", raw: screen(claudeBox("❯ 1. Yes")...), dialog: true},
@@ -59,7 +61,7 @@ func TestClaudeSuggestedReply(t *testing.T) {
 		{name: "typed text", raw: screen(claudeBox("❯\u00a0yes, fix those\x1b[7m \x1b[27m")...), dialog: true},
 		{name: "typed text, cursor on a letter", raw: screen(claudeBox("❯\u00a0\x1b[7my\x1b[27mes")...), dialog: true},
 		{name: "true color is not faint", raw: screen(claudeBox("❯\u00a0\x1b[38;2;2;2;2myes\x1b[39m")...), dialog: true},
-		{name: "faint line outside the box", raw: screen("Pick one", claudeSuggested(suggestion)), dialog: true},
+		{name: "faint option, plain space, no box", raw: screen("Pick one", "❯ \x1b[2m1. Yes\x1b[22m"), dialog: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			v := screenView{raw: tc.raw, cols: 120, rows: 40, lines: renderedTailLines(tc.raw, 120, 40), lastOutput: now.Add(-time.Minute)}
