@@ -120,92 +120,37 @@ resource "github_repository_ruleset" "veloverse_tags" {
   }
 }
 
-data "github_user" "veloverse_maintainer" {
-  provider = github.veloverse
-  username = "jmelahman"
-}
-
-# Gates the self-hosted Linux release workflow and signing key secret behind
-# explicit maintainer approval, restricted to `master` and `v*` tags.
-resource "github_repository_environment" "veloverse_release" {
-  provider = github.veloverse
-
-  repository  = github_repository.veloverse["Veloverse"].name
-  environment = "release"
-
-  reviewers {
-    users = [data.github_user.veloverse_maintainer.id]
-  }
-
-  deployment_branch_policy {
-    protected_branches     = false
-    custom_branch_policies = true
-  }
-}
-
-resource "github_repository_environment_deployment_policy" "veloverse_release_tags" {
-  provider = github.veloverse
-
-  repository  = github_repository.veloverse["Veloverse"].name
-  environment = github_repository_environment.veloverse_release.environment
-  tag_pattern = "v*"
-}
-
-resource "github_repository_environment_deployment_policy" "veloverse_release_master" {
-  provider = github.veloverse
-
-  repository     = github_repository.veloverse["Veloverse"].name
-  environment    = github_repository_environment.veloverse_release.environment
-  branch_pattern = "master"
-}
-
-# Hybrid Ed25519 + ML-DSA-65 release signing key for the `release` environment.
-# OpenTofu only ever sees ciphertext encrypted with GitHub's environment public key:
-#
-#   export TF_VAR_veloverse_sign_key_json=$(
-#     gh secret set VELOVERSE_SIGN_KEY_JSON --env release --no-store -R Veloverse/Veloverse \
-#       < ~/.config/veloverse/release-signing-pq.json
-#   )
-#   tofu apply
-variable "veloverse_sign_key_json" {
-  description = "VELOVERSE_SIGN_KEY_JSON for Veloverse/Veloverse `release` environment, encrypted by `gh secret set --env release --no-store`."
-  type        = string
-  sensitive   = true
-  default     = "AA=="
-}
-
-data "github_actions_environment_public_key" "veloverse_release" {
-  provider = github.veloverse
-
-  repository  = github_repository.veloverse["Veloverse"].name
-  environment = github_repository_environment.veloverse_release.environment
-}
-
-data "github_actions_environment_secrets" "veloverse_release" {
-  provider = github.veloverse
-
-  name        = github_repository.veloverse["Veloverse"].name
-  environment = github_repository_environment.veloverse_release.environment
-}
-
-resource "github_actions_environment_secret" "veloverse_sign_key_json" {
-  provider = github.veloverse
-
-  repository      = github_repository.veloverse["Veloverse"].name
-  environment     = github_repository_environment.veloverse_release.environment
-  secret_name     = "VELOVERSE_SIGN_KEY_JSON"
-  key_id          = data.github_actions_environment_public_key.veloverse_release.key_id
-  value_encrypted = var.veloverse_sign_key_json
+# The `release` environment and its signing key secret went with the release workflows. OpenTofu
+# only forgets them: deleting them on GitHub is done by hand.
+removed {
+  from = github_repository_environment.veloverse_release
 
   lifecycle {
-    precondition {
-      condition = (
-        var.veloverse_sign_key_json != "AA==" ||
-        contains(data.github_actions_environment_secrets.veloverse_release.secrets[*].name, "VELOVERSE_SIGN_KEY_JSON")
-      )
-      error_message = "Set TF_VAR_veloverse_sign_key_json to create the secret; see veloverse.tf."
-    }
-    ignore_changes = [key_id, value_encrypted]
+    destroy = false
+  }
+}
+
+removed {
+  from = github_repository_environment_deployment_policy.veloverse_release_tags
+
+  lifecycle {
+    destroy = false
+  }
+}
+
+removed {
+  from = github_repository_environment_deployment_policy.veloverse_release_master
+
+  lifecycle {
+    destroy = false
+  }
+}
+
+removed {
+  from = github_actions_environment_secret.veloverse_sign_key_json
+
+  lifecycle {
+    destroy = false
   }
 }
 
