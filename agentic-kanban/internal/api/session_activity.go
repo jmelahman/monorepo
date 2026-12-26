@@ -1044,7 +1044,7 @@ func (h *handlers) workerUsageLimitStop(ctx context.Context, sess *db.Session, r
 	} else {
 		screens = [][]byte{[]byte(msgText)}
 	}
-	plan := h.agyScreenPlan(screens, now)
+	plan := h.agyScreenPlan(screens, nil, now)
 	// Force the next usageLimits call to re-read the updated screen cache
 	// without blocking under activityMu.
 	h.quotas.mu.Lock()

@@ -195,6 +195,13 @@ the reset; only a new banner occurrence re-arms the limit. A reached limit with
 a known reset outranks a newer OK reading (from the CLI or another quota group)
 until that reset passes.
 
+The one exception is an early usage reset. A successful `agy usage --json` run
+taken after the banner lifts its weekly, 5-hour or unnamed limit when it shows
+quota left in the weekly and 5-hour windows of every model group (Gemini, and
+Claude and GPT). A missing or exhausted window, or a failed run, lifts nothing.
+The banner is remembered as cleared, so a screen still showing it doesn't bring
+the limit back, while a new banner does.
+
 Separately, every conversation's SQLite database under
 `~/.gemini/antigravity-cli/conversations/<id>.db` records what the CLI itself
 knows about each model generation. Kanban reads the databases modified in the

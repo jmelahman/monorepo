@@ -64,6 +64,10 @@ type PlanUsage struct {
 	WindowDays int      `json:"window_days,omitempty"`
 	CostUSD    *float64 `json:"cost_usd,omitempty"`
 	Tokens     *Tokens  `json:"tokens,omitempty"`
+	// agyAllClearAt is when an `agy usage` run reported quota left in every
+	// model group and window; zero for any other reading. See
+	// ClearAgyScreenLimits.
+	agyAllClearAt time.Time
 }
 
 // ClaudeLimit is one limit line parsed from a Claude worker's screen.

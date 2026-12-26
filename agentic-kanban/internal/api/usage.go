@@ -309,7 +309,7 @@ func (h *handlers) recordFinalScreen(_ int64, harnessID string, raw []byte) {
 		home, _ := os.UserHomeDir()
 		h.opencodeScreenPlan(home, screens, now)
 	case "agy":
-		h.agyScreenPlan(screens, now)
+		h.agyScreenPlan(screens, nil, now)
 	default:
 		return
 	}
@@ -546,13 +546,14 @@ func (h *handlers) agyQuotaPlan(screens [][]byte, now time.Time) *usage.PlanUsag
 			return usage.RunAgyUsage(ctx, bin, at)
 		})
 	}
-	return usage.MergeAgyPlans(quota, h.agyScreenPlan(screens, now), now)
+	return usage.MergeAgyPlans(quota, h.agyScreenPlan(screens, quota, now), now)
 }
 
 // agyScreenPlan merges Antigravity's quota-limit banner from worker screens
 // into the persisted screen cache so the detected limit survives the screen
-// scrolling away or the worker stopping, and holds until its reset.
-func (h *handlers) agyScreenPlan(screens [][]byte, now time.Time) *usage.PlanUsage {
+// scrolling away or the worker stopping, and holds until its reset, or until
+// quota (nil if the caller has none) shows the usage was reset early.
+func (h *handlers) agyScreenPlan(screens [][]byte, quota *usage.PlanUsage, now time.Time) *usage.PlanUsage {
 	limits := make([]usage.AgyLimit, 0, len(screens))
 	for _, raw := range screens {
 		limits = append(limits, usage.ParseAgyScreen(plainText(raw))...)
@@ -568,6 +569,10 @@ func (h *handlers) agyScreenPlan(screens [][]byte, now time.Time) *usage.PlanUsa
 		existing = usage.ReadAgyScreenCache(cachePath)
 	}
 	merged, changed := usage.MergeAgyScreenTracked(existing, limits, now)
+	// After the merge, so banners on these screens are cleared with the rest.
+	if usage.ClearAgyScreenLimits(merged, quota, now) {
+		changed = true
+	}
 	if changed && cachePath != "" {
 		_ = usage.WriteAgyScreenCache(cachePath, merged)
 	}

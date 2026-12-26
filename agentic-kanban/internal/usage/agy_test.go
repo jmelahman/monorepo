@@ -3,6 +3,7 @@ package usage
 import (
 	"database/sql"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -701,5 +702,125 @@ func TestMergeAgyScreenTrackedLegacyCache(t *testing.T) {
 	plan, _ = MergeAgyScreenTracked(plan, ParseAgyScreen(agyBanner("2h41m27s", agyIDB)), after)
 	if got := agyBlockedUntil(t, plan, after); got.IsZero() {
 		t.Fatal("new Error ID with the old countdown armed no limit")
+	}
+}
+
+// agyReading parses a full `agy usage --json` response taken at at.
+// exhausted names a bucket with nothing left, omit one left out.
+func agyReading(exhausted, omit string, at time.Time) *PlanUsage {
+	return ParseAgyUsage([]byte(agyUsageBody(exhausted, omit)), at)
+}
+
+func agyUsageBody(exhausted, omit string) string {
+	group := func(prefix string) string {
+		var buckets []string
+		for id, window := range map[string]string{prefix + "-weekly": "weekly", prefix + "-5h": "5h"} {
+			if id == omit {
+				continue
+			}
+			left := 1
+			if id == exhausted {
+				left = 0
+			}
+			buckets = append(buckets, fmt.Sprintf(`{"id":%q,"window":%q,"remaining_fraction":%d}`, id, window, left))
+		}
+		return `{"buckets":[` + strings.Join(buckets, ",") + `]}`
+	}
+	groups := []string{group("gemini")}
+	if omit != "3p" {
+		groups = append(groups, group("3p"))
+	}
+	return `{"status":"SUCCESS","command":{"data":{"groups":[` + strings.Join(groups, ",") + `]}}}`
+}
+
+func TestClearAgyScreenLimits(t *testing.T) {
+	seen := time.Date(2026, 12, 22, 20, 33, 0, 0, time.UTC)
+	later := seen.Add(48 * time.Hour)
+	banner := agyBanner("145h34m1s", agyIDA)
+	blocked, _ := MergeAgyScreenTracked(nil, ParseAgyScreen(banner), seen)
+
+	for name, reading := range map[string]*PlanUsage{
+		"none":           nil,
+		"exhausted":      agyReading("3p-weekly", "", later),
+		"missing window": agyReading("", "gemini-5h", later),
+		"missing group":  agyReading("", "3p", later),
+		"older":          agyReading("", "", seen.Add(-time.Minute)),
+		"same time":      agyReading("", "", seen),
+	} {
+		plan := clonePlan(blocked)
+		if ClearAgyScreenLimits(plan, reading, later) || agyBlockedUntil(t, plan, later).IsZero() {
+			t.Errorf("%s reading cleared the limit: %+v", name, plan)
+		}
+	}
+
+	plan := clonePlan(blocked)
+	if !ClearAgyScreenLimits(plan, agyReading("", "", later), later) || !agyBlockedUntil(t, plan, later).IsZero() {
+		t.Fatalf("full reading did not clear: %+v", plan)
+	}
+	// The cleared state survives a restart, and the old banner stays old.
+	path := filepath.Join(t.TempDir(), "usage-agy-screen.json")
+	if err := WriteAgyScreenCache(path, plan); err != nil {
+		t.Fatal(err)
+	}
+	plan = ReadAgyScreenCache(path)
+	for _, text := range []string{banner, banner + "> carry on\n"} {
+		plan, _ = MergeAgyScreenTracked(plan, ParseAgyScreen(text), later.Add(time.Minute))
+		if until := agyBlockedUntil(t, plan, later.Add(time.Minute)); !until.IsZero() {
+			t.Fatalf("old banner blocks again until %v", until)
+		}
+	}
+	plan, _ = MergeAgyScreenTracked(plan, ParseAgyScreen(banner+agyBanner("3h", agyIDB)), later.Add(time.Hour))
+	if got, want := agyBlockedUntil(t, plan, later.Add(time.Hour)), later.Add(4*time.Hour); !got.Equal(want) {
+		t.Fatalf("new banner blocked until %v, want %v", got, want)
+	}
+}
+
+// Banners without an Error ID are known by countdown and screen text.
+func TestClearAgyScreenLimitsWithoutErrorID(t *testing.T) {
+	seen := time.Date(2026, 12, 22, 20, 0, 0, 0, time.UTC)
+	banner := "Individual quota reached. Resets in 100h."
+	plan, _ := MergeAgyScreenTracked(nil, ParseAgyScreen(banner), seen)
+	at := seen.Add(time.Hour)
+	if !ClearAgyScreenLimits(plan, agyReading("", "", at), at) {
+		t.Fatalf("not cleared: %+v", plan)
+	}
+	for _, when := range []time.Time{at.Add(time.Minute), seen.Add(101 * time.Hour)} {
+		for _, text := range []string{banner, banner + "\n> carry on"} {
+			plan, _ = MergeAgyScreenTracked(plan, ParseAgyScreen(text), at.Add(time.Minute))
+			if until := agyBlockedUntil(t, plan, at.Add(time.Minute)); !until.IsZero() {
+				t.Fatalf("old banner blocks again until %v", until)
+			}
+		}
+		plan, _ = MergeAgyScreenTracked(plan, ParseAgyScreen(banner), when)
+		if until := agyBlockedUntil(t, plan, when); !until.IsZero() {
+			t.Fatalf("unchanged screen blocks at %v until %v", when, until)
+		}
+	}
+	// The same banner first read with its ID inherits the cleared record.
+	plan, _ = MergeAgyScreenTracked(plan, ParseAgyScreen(agyBanner("100h", agyIDA)), at.Add(time.Minute))
+	if until := agyBlockedUntil(t, plan, at.Add(time.Minute)); !until.IsZero() {
+		t.Fatalf("banner with its ID blocks again until %v", until)
+	}
+}
+
+// A failed run returns the previous reading, which keeps its own time.
+func TestClearAgyScreenLimitsAfterFailedRun(t *testing.T) {
+	ClearCache()
+	t.Cleanup(ClearCache)
+	bin := filepath.Join(t.TempDir(), "agy")
+	write := func(script string) {
+		if err := os.WriteFile(bin, []byte("#!/bin/sh\n"+script), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ran := time.Date(2026, 12, 22, 20, 0, 0, 0, time.UTC)
+	write("echo '" + agyUsageBody("", "") + "'\n")
+	RunAgyUsage(t.Context(), bin, ran)
+	seen := ran.Add(time.Hour)
+	plan, _ := MergeAgyScreenTracked(nil, ParseAgyScreen(agyBanner("100h", agyIDA)), seen)
+	write("exit 1\n")
+	later := seen.Add(time.Hour)
+	if ClearAgyScreenLimits(plan, RunAgyUsage(t.Context(), bin, later), later) {
+		t.Fatalf("failed run cleared the limit: %+v", plan)
 	}
 }

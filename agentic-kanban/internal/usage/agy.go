@@ -160,7 +160,8 @@ func readAgyTokens(db *sql.DB, tok *Tokens) {
 // MergeAgyPlans overlays Antigravity's quota and screen-limit readings while
 // keeping a detected 100% window with a known future reset in force. A newer
 // OK reading from the CLI or another quota group must not clear the reached
-// limit until its reset passes; expired windows are still dropped.
+// limit until its reset passes; expired windows are still dropped. Only
+// ClearAgyScreenLimits lifts a screen limit early.
 func MergeAgyPlans(base, overlay *PlanUsage, now time.Time) *PlanUsage {
 	out := MergePlans(base, overlay, now)
 	if out == nil {
@@ -187,6 +188,46 @@ func MergeAgyPlans(base, overlay *PlanUsage, now time.Time) *PlanUsage {
 		}
 	}
 	return out
+}
+
+// ClearAgyScreenLimits drops the screen-detected weekly, 5-hour and unlabeled
+// limits when reading, taken after all of them were seen, shows quota left
+// everywhere: the account's usage was reset early. Their banners are marked
+// cleared so a screen still showing one can't arm it again. It reports whether
+// screen changed.
+func ClearAgyScreenLimits(screen, reading *PlanUsage, now time.Time) bool {
+	if screen == nil || reading == nil || reading.agyAllClearAt.IsZero() {
+		return false
+	}
+	screen.initWindows()
+	kinds := []string{"session", "weekly", "quota"}
+	blocked := false
+	for _, kind := range kinds {
+		w := screen.window(kind)
+		if !w.blocked(now) {
+			continue
+		}
+		// The reading's own time decides: a failed run returns an old one.
+		if w.AsOf == nil || !reading.agyAllClearAt.After(*w.AsOf) {
+			return false
+		}
+		blocked = true
+	}
+	if !blocked {
+		return false
+	}
+	for _, kind := range kinds {
+		screen.setWindow(kind, Window{})
+	}
+	for key, val := range screen.ReachedSeen {
+		if strings.HasPrefix(key, "monthly\x00") {
+			continue
+		}
+		if t, screens, ok := parseAgySeen(val); ok {
+			screen.ReachedSeen[key] = encodeAgyRecord(agySeenRecord{Screens: screens, Cleared: true}, t)
+		}
+	}
+	return true
 }
 
 // AgyLimit is one quota-limit banner parsed from an Antigravity worker
@@ -340,14 +381,24 @@ const agyIDMarker = "\x00id:"
 type agySeenRecord struct {
 	ResetAt string   `json:"reset_at"`
 	Screens []string `json:"screens,omitempty"`
+	// Cleared marks a banner that a later usage reading disproved. It arms
+	// nothing before ResetAt, whatever screen shows it.
+	Cleared bool `json:"cleared,omitempty"`
 }
 
 func encodeAgySeen(reset time.Time, screens []string) string {
-	raw, _ := json.Marshal(agySeenRecord{
-		ResetAt: reset.UTC().Format(time.RFC3339Nano),
-		Screens: screens,
-	})
+	return encodeAgyRecord(agySeenRecord{Screens: screens}, reset)
+}
+
+func encodeAgyRecord(rec agySeenRecord, reset time.Time) string {
+	rec.ResetAt = reset.UTC().Format(time.RFC3339Nano)
+	raw, _ := json.Marshal(rec)
 	return string(raw)
+}
+
+func agySeenCleared(raw string) bool {
+	var rec agySeenRecord
+	return json.Unmarshal([]byte(raw), &rec) == nil && rec.Cleared
 }
 
 func parseAgySeen(raw string) (time.Time, []string, bool) {
@@ -421,7 +472,7 @@ func agyEarliestReset(out *PlanUsage, kind string, now time.Time) *time.Time {
 			continue
 		}
 		t, _, ok := parseAgySeen(val)
-		if !ok || !t.After(now) {
+		if !ok || !t.After(now) || agySeenCleared(val) {
 			continue
 		}
 		if earliest == nil || t.Before(*earliest) {
@@ -456,6 +507,14 @@ func agyTrackScreen(out *PlanUsage, sig, screenID string, now time.Time) (resets
 	seenAt, screens, ok := parseAgySeen(raw)
 	if !ok {
 		return nil, false, false
+	}
+	if seenAt.After(now) && agySeenCleared(raw) {
+		// Remember the screen so it stays stale past the reset too.
+		next, added := addAgyScreen(screens, screenID)
+		if added {
+			out.ReachedSeen[sig] = encodeAgyRecord(agySeenRecord{Screens: next, Cleared: true}, seenAt)
+		}
+		return nil, true, added
 	}
 	if seenAt.After(now) {
 		// Active signature: keep its first-seen reset. Remember every screen
@@ -500,7 +559,7 @@ func agyRememberScreen(out *PlanUsage, sig, screenID string, reset, now time.Tim
 func agyTrackBanner(out *PlanUsage, lim AgyLimit, now time.Time) (resets *time.Time, stale, changed bool, inherited string) {
 	sig := lim.Kind + agyIDMarker + lim.ErrorID
 	if t, _, ok := parseAgySeen(out.ReachedSeen[sig]); ok {
-		if !t.After(now) {
+		if !t.After(now) || agySeenCleared(out.ReachedSeen[sig]) {
 			return nil, true, false, ""
 		}
 		return &t, false, false, ""
@@ -516,6 +575,10 @@ func agyTrackBanner(out *PlanUsage, lim AgyLimit, now time.Time) (resets *time.T
 			t, inherited = at, legacyText
 		}
 	}
+	if inherited != "" && agySeenCleared(out.ReachedSeen[inherited]) {
+		out.ReachedSeen[sig] = encodeAgyRecord(agySeenRecord{Cleared: true}, t)
+		return nil, true, true, inherited
+	}
 	if t.IsZero() {
 		t = now.Add(lim.ResetIn).UTC()
 		if earliest := agyEarliestReset(out, lim.Kind, now); earliest != nil && earliest.Before(t) {
@@ -525,7 +588,7 @@ func agyTrackBanner(out *PlanUsage, lim AgyLimit, now time.Time) (resets *time.T
 		// reads too long, so bring those down, or they would block again
 		// after the real reset.
 		for key, val := range out.ReachedSeen {
-			if at, _, ok := parseAgySeen(val); ok && strings.HasPrefix(key, lim.Kind+agyIDMarker) && at.After(t) {
+			if at, _, ok := parseAgySeen(val); ok && strings.HasPrefix(key, lim.Kind+agyIDMarker) && at.After(t) && !agySeenCleared(val) {
 				out.ReachedSeen[key] = encodeAgySeen(t, nil)
 			}
 		}
@@ -674,9 +737,14 @@ func parseAgyUsage(data []byte, now time.Time) (*PlanUsage, bool) {
 	}
 	at := now.UTC()
 	best := map[string]Window{}
+	// Buckets with quota left, and whether any reported window lacks it.
+	free := map[string]bool{}
+	exhausted := false
 	for _, group := range out.Command.Data.Groups {
+		groupFree := map[string]bool{}
 		for _, bucket := range group.Buckets {
 			if bucket.Disabled || bucket.RemainingFraction == nil {
+				exhausted = true
 				continue
 			}
 			var kind string
@@ -698,6 +766,12 @@ func parseAgyUsage(data []byte, now time.Time) (*PlanUsage, bool) {
 				used = 100
 			}
 			used = math.Round(used*100) / 100
+			if used < 100 {
+				free[bucket.ID] = true
+				groupFree[kind] = true
+			} else {
+				exhausted = true
+			}
 			var reset *time.Time
 			if bucket.ResetTime != "" {
 				if t, err := time.Parse(time.RFC3339Nano, bucket.ResetTime); err == nil {
@@ -715,11 +789,19 @@ func parseAgyUsage(data []byte, now time.Time) (*PlanUsage, bool) {
 			p := used
 			best[kind] = Window{Percent: &p, ResetsAt: reset, AsOf: &at, Source: "agy-usage"}
 		}
+		if !groupFree["weekly"] || !groupFree["session"] {
+			exhausted = true
+		}
 	}
 	if len(best) == 0 {
 		return nil, true
 	}
 	plan := &PlanUsage{Source: "agy-usage", LastSeenAt: &at}
+	// Both known groups must be there: a reading that omits one says nothing
+	// about its limit.
+	if !exhausted && free["gemini-weekly"] && free["gemini-5h"] && free["3p-weekly"] && free["3p-5h"] {
+		plan.agyAllClearAt = at
+	}
 	for _, kind := range windowKinds {
 		if w, ok := best[kind]; ok {
 			plan.setWindow(kind, w)

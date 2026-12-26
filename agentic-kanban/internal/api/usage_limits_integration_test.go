@@ -207,6 +207,46 @@ func TestAgyQuotaLimitInQuotasOnlyQueue(t *testing.T) {
 	}
 }
 
+// A full reading taken after a banner lifts its limit and frees the slots,
+// and the cache on disk records that.
+func TestAgyEarlyUsageResetFreesSlots(t *testing.T) {
+	usage.ClearCache()
+	t.Cleanup(usage.ClearCache)
+	now := time.Date(2026, 12, 25, 16, 0, 0, 0, time.UTC)
+	binDir := t.TempDir()
+	body := `{"status":"SUCCESS","command":{"data":{"groups":[` +
+		`{"buckets":[{"id":"gemini-weekly","window":"weekly","remaining_fraction":1},{"id":"gemini-5h","window":"5h","remaining_fraction":1}]},` +
+		`{"buckets":[{"id":"3p-weekly","window":"weekly","remaining_fraction":1},{"id":"3p-5h","window":"5h","remaining_fraction":1}]}]}}}`
+	if err := os.WriteFile(filepath.Join(binDir, "agy"), []byte("#!/bin/sh\necho '"+body+"'\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("XDG_DATA_HOME", t.TempDir())
+	t.Setenv("CLAUDE_CONFIG_DIR", "")
+	t.Setenv("CODEX_HOME", "")
+	t.Setenv("KANBAN_AGENTS_BIN", binDir)
+
+	e := newEnvWith(t, kanbantest.Options{UsageNow: func() time.Time { return now }})
+	b := e.seedBoard("Agy Early Reset")
+	e.initBoardFiles("Agy Early Reset", &board.Director{HarnessLimits: map[string]int{"agy": 2}})
+
+	plan, _ := usage.MergeAgyScreenTracked(nil, []usage.AgyLimit{{
+		Kind: "quota", Percent: 100, ResetIn: 145 * time.Hour, ResetText: "145h",
+	}}, now.Add(-48*time.Hour))
+	cache := filepath.Join(e.dir, "usage-agy-screen.json")
+	if err := usage.WriteAgyScreenCache(cache, plan); err != nil {
+		t.Fatal(err)
+	}
+	path := fmt.Sprintf("/api/boards/%d/queue", b.ID)
+	waitFor(t, 5*time.Second, "agy slots freed", func() bool {
+		s := decodeJSON[api.QueueSummary](t, e.get(path)).HarnessSlots["agy"]
+		return s.Limit != nil && *s.Limit == 2 && s.LimitedUntil == nil
+	})
+	if got := usage.ReadAgyScreenCache(cache); got == nil || got.QuotaPercent != nil {
+		t.Fatalf("cleared limit not persisted: %+v", got)
+	}
+}
+
 // A reading is as old as the `agy usage` run that produced it. One that
 // started before the clock moved on must not count as fresh because it
 // finished afterwards, or a limit reached meanwhile is missed for another TTL.
