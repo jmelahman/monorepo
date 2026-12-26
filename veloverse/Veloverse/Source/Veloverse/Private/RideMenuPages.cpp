@@ -2087,7 +2087,19 @@ void URideMenu::PaintSettings(FPaintContext& C) const
 		{
 			Cell(I, 42.f, Built[I][0], FString(), Built[I][1]);
 		}
-		Y += 42.f * 3.f;
+		// The open data a map is built from, in the grid's last cell. A dev map's ships in the package
+		// too, so it is named whether or not the map is offered.
+		int32 Named = UE_ARRAY_COUNT(Built);
+		for (const Veloverse::FMapDef* Map : Veloverse::Maps::AvailableMaps(true))
+		{
+			FString Sources = UTF8_TO_TCHAR(Map->Credits);
+			if (!Sources.IsEmpty())
+			{
+				Sources.RemoveFromStart(TEXT("Map data: "));
+				Cell(Named++, 42.f, TEXT("Map data"), FString(), Sources);
+			}
+		}
+		Y += 42.f * ((Named + 1) / 2);
 
 		auto Credit = [&](int32 I, const FRideCredit& Cr)
 		{
