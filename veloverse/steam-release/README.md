@@ -153,5 +153,4 @@ driven by [scripts/build_trailer.py](../scripts/build_trailer.py) (`--steam`) an
 
 Still missing:
 
-- User review of the finished cut and upload to Steamworks.
-- Another worker swaps `docs/media/teaser-1080p.mp4` after this lands (not touched here).
+- Upload to Steamworks.
