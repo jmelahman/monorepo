@@ -291,7 +291,8 @@ Level: 890² at 7 m, 9,099 trees, 34 lakes each at its own height (Reservoir 35.
 `/Game/CentralPark/L_CentralPark` is built from `level_cp` with `oc.py build-level --stage ground`,
 then `--stage dress` (about 10 minutes each), with `OC_SRC` and `OC_LEVEL` set. `level_cp` is
 `make_cp_level.py --ride .../ride_cp --osm .../osm.json --out <dir>`; the current one is in the
-scratch of ticket `central-park-looks-like-a-park-and-a-city-not-grey-ground-and-plain-blocks`.
+scratch of ticket `central-park-s-bridges-have-no-seams-and-the-city-stands-across-a-street-from-th`.
+A change to roads, features or trees alone needs only `--stage dress`.
 It is `central_park` in `MapDef.h`, behind `-RideDevMaps`, and is cooked. An own source writes only
 under its own folder: ground, blades, plants, water, facades, cloud instance. The menu picture is
 `OC_MENU_STEM=central_park python3 scripts/make_menu_map.py`.
@@ -299,3 +300,9 @@ under its own folder: ground, blades, plants, water, facades, cloud instance. Th
 Looks (26 Dec): lawn grass, leaf litter and ferns under the woods, dark mica schist on mapped rock,
 procedural facades (`M_FeatureFacade`), stone parapets on the bridges. Plants fold off the road by
 their base, so each gets a "Road clear" of its own reach.
+
+The loop is one closed road, decks included (a road per deck left a wedge across the tarmac on
+bends), with a stone ledge between a deck's edge and its parapet. Where the park boundary is within
+90 m of the Drive, `border` adds a 1.15 m wall, pavement, a 16 m street, the far pavement and beech
+street trees (2.7 km). Building positions and heights were checked against the data and are right:
+they start about 28 m outside the boundary, and the road runs 13-19 m inside it at the reservoir.
