@@ -135,9 +135,11 @@ void URideMenu::PlanKitTiles(int32 WidthPx, int32 Skin)
 		{
 			FKitPlan& Plan = KitPlan.AddDefaulted_GetRef();
 			Plan.Key = TileKey(*Name, I);
-			Plan.Base = Name + TEXT("_black");
+			// No gloves has photographs of its own: the hand without the mitt's cuff and knit.
 			const bool bBare = Which == K::Gloves && I == 0;
-			Plan.Layers.Emplace(Name + TEXT("_white"), bBare ? K::SwatchColour(K::Skin, Skin) : K::SwatchColour(Which, I));
+			const FString Picture = bBare ? FString(TEXT("bare")) : Name;
+			Plan.Base = Picture + TEXT("_black");
+			Plan.Layers.Emplace(Picture + TEXT("_white"), bBare ? K::SwatchColour(K::Skin, Skin) : K::SwatchColour(Which, I));
 		}
 	};
 	auto Whole = [this](const FString& Key, const FString& Picture)

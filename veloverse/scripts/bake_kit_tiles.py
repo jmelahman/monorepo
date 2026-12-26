@@ -3,7 +3,9 @@
 Each part is photographed twice, in black and in white: the picture of any other colour is a mix of
 the two, which the game works out as the Kit page opens (RideMenuKit.cpp, from RiderKit.h's
 colours). So a new colour needs no new picture; only a new shape does. The outfits have a white
-picture for each of their six parts. The bikes are cut from out/bike-variants' own renders.
+picture for each of their six parts. Bare hands are the skin over the whole hand, with the shade,
+roughness and normals the game wears without gloves (import_rider.py's Bare). The bikes are cut from
+out/bike-variants' own renders.
 
     blender -b --disable-autoexec MALE/rider.blend --python-exit-code 1 \
         --python scripts/bake_kit_tiles.py -- OUT [ONLY,...]
@@ -33,6 +35,7 @@ VIEWS = {
     "socks": ((0.1, -0.12, 0.44), 0.34, WIDE, True),
     "shoes": ((0.16, -0.12, 0.31), 0.24, WIDE, True),
     "gloves": ((0.52, -0.2, 0.94), 0.24, WIDE, True),
+    "bare": ((0.52, -0.2, 0.94), 0.24, WIDE, True),  # the hand without its glove
     "skin": ((0.37, 0.0, 1.29), 0.3, WIDE, False),
     "outfit": ((0.13, -0.05, 0.83), 1.5, TALL, True),
     "body": ((0.13, -0.05, 1.05), 1.0, TALL, True),
@@ -82,6 +85,7 @@ def bake(out, only):
     cam.data.clip_start = 0.02
     bike = [o for o in bpy.data.objects if o.type == "MESH" and o.name not in ("Rider", "_floor")]
     tints = {}  # part: [(the mix's strength socket, its colour socket)]
+    bares = []  # the sockets that are 1 for bare hands and 0 for gloved ones
 
     def image(tree, name):
         node = tree.nodes.new("ShaderNodeTexImage")
@@ -89,6 +93,14 @@ def bake(out, only):
         node.image.colorspace_settings.name = "Non-Color"
         node.image.alpha_mode = "CHANNEL_PACKED"
         return node
+
+    def gloved_or_bare(tree, split):
+        """A map's red, painted with the gloves on, or its green, without them."""
+        mix = tree.nodes.new("ShaderNodeMix")
+        tree.links.new(split.outputs[0], mix.inputs[2])
+        tree.links.new(split.outputs[1], mix.inputs[3])
+        bares.append(mix.inputs[0])
+        return mix.outputs[0]
 
     def tint(material, parts, shade=None):
         """Lays each part's colour over the material's own where its mask channel says."""
@@ -99,7 +111,7 @@ def bake(out, only):
         if shade:
             split = tree.nodes.new("ShaderNodeSeparateColor")
             tree.links.new(image(tree, shade).outputs[0], split.inputs[0])
-            shading = split.outputs[0]
+            shading = gloved_or_bare(tree, split)
         for part, (mask, channel) in parts.items():
             node = image(tree, mask)
             if channel == 3:
@@ -108,6 +120,12 @@ def bake(out, only):
                 split = tree.nodes.new("ShaderNodeSeparateColor")
                 tree.links.new(node.outputs[0], split.inputs[0])
                 strength = split.outputs[channel]
+            if part == "bare" and material == "M_Skin":  # everywhere but the shorts
+                rest = tree.nodes.new("ShaderNodeMath")
+                rest.operation = "SUBTRACT"
+                rest.inputs[0].default_value = 1.0
+                tree.links.new(strength, rest.inputs[1])
+                strength = rest.outputs[0]
             on = tree.nodes.new("ShaderNodeMath")
             on.operation = "MULTIPLY"
             on.inputs[1].default_value = 0.0
@@ -140,14 +158,30 @@ def bake(out, only):
         "gloves": ("T_Body_Mask2.png", 3),
     }
     for material in ("M_Skin", "M_Kit"):
-        tint(material, body, "T_Body_Shade.png")
+        # Bare hands take the whole skin material but the shorts' hem: painted by their own masks,
+        # whose edges are soft, they kept a line of the glove's orange cuff round the wrist.
+        # The kit material has a little skin too, beside the hem.
+        bare = body["shorts" if material == "M_Skin" else "skin"]
+        tint(material, {"bare": bare, **body}, "T_Body_Shade.png")
         bsdf = bpy.data.materials[material].node_tree.nodes["Principled BSDF"]
         bsdf.inputs["Subsurface Weight"].default_value = 0.0
     tint("M_Helmet", {"helmet": ("T_Helmet_Mask.png", 0)})
     tint("M_Shoe", {"shoes": ("T_Shoe_Mask.png", 0)})
 
+    skin = bpy.data.materials["M_Skin"].node_tree
+    bsdf = skin.nodes["Principled BSDF"]
+    split = skin.nodes.new("ShaderNodeSeparateColor")
+    skin.links.new(image(skin, "T_Body_Roughness.png").outputs[0], split.inputs[0])
+    skin.links.new(gloved_or_bare(skin, split), bsdf.inputs["Roughness"])
+    normal = bsdf.inputs["Normal"].links[0].from_node.inputs["Color"].links[0].from_node
+    normals = (normal.image, image(skin, "T_Body_NormalBare.png").image)
+
     def paint(levels):
         """Paints the parts named in a grey, and leaves the others their own colour."""
+        bare = "bare" in levels
+        for socket in bares:
+            socket.default_value = float(bare)
+        normal.image = normals[bare]
         for part, sockets in tints.items():
             for on, level in sockets:
                 on.default_value = 1.0 if part in levels else 0.0

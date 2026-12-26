@@ -1700,6 +1700,7 @@ void ARidePawn::WarnIdleFlags() const
 		{TEXT("RideTourRoute="), TEXT("RideTour=")},
 		{TEXT("RideTourSettle="), TEXT("RideTour=")},
 		{TEXT("RideTourKit"), TEXT("RideTour=")},
+		{TEXT("RideTourCredits"), TEXT("RideTour=")},
 	};
 	const auto Given = [Line](const TCHAR* Flag)
 	{
