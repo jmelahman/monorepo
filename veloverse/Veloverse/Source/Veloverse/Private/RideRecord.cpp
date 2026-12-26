@@ -467,22 +467,27 @@ void FRideRecorder::Tick(float Dt, double Metres, double InWatts, double InCaden
 	Watts += InWatts * Dt;
 	Cadence += InCadence * Dt;
 	Heart += HeartRate * Dt;
-	// A sample for each whole second ridden, carrying that second's averages.
+	// A sample for each whole second ridden, carrying that second's averages (shared, when one tick
+	// covers several).
+	if (Clock < static_cast<double>(Recorded.size() + 1))
+	{
+		return;
+	}
+	Veloverse::FSample S;
+	S.Metres = Metres;
+	S.Watts = Watts / Span;
+	S.Cadence = Cadence / Span;
+	S.HeartRate = Heart / Span;
+	S.Speed = Speed;
+	S.Elevation = Elevation;
+	S.East = East;
+	S.South = South;
 	while (Clock >= static_cast<double>(Recorded.size() + 1))
 	{
-		Veloverse::FSample S;
 		S.Seconds = static_cast<double>(Recorded.size() + 1);
-		S.Metres = Metres;
-		S.Watts = Watts / Span;
-		S.Cadence = Cadence / Span;
-		S.HeartRate = Heart / Span;
-		S.Speed = Speed;
-		S.Elevation = Elevation;
-		S.East = East;
-		S.South = South;
 		Recorded.push_back(S);
-		Watts = Cadence = Heart = Span = 0.0;
 	}
+	Watts = Cadence = Heart = Span = 0.0;
 }
 
 FString FRideRecorder::Save(const FString& Route, float StartMetres, const FRideProfile& Profile,

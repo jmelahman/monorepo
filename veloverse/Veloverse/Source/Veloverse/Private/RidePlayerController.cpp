@@ -620,8 +620,7 @@ void ARidePlayerController::RaceTour()
 		Menu->ClickHit(Key);
 		UE_LOG(LogTemp, Display, TEXT("RIDE race tour: clicked %s"), Key);
 	};
-	// Fast forward until the race gets there; the still waits a step at the ride's own speed. No
-	// faster: a frame over 1 s of ride time makes the recorder's samples NaN.
+	// Fast forward until the race gets there; the still waits a step at the ride's own speed.
 	auto RideUntil = [this](bool bThere)
 	{
 		UGameplayStatics::SetGlobalTimeDilation(this, bThere ? 1.f : 4.f);
