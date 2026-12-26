@@ -116,8 +116,10 @@ the default of a socket per vCPU leaves it a single core), 32 GiB and a 500 GiB 
 - **Isolation:** the repository is public and QEMU runs as root, so the only host folder the VM
   sees is the Content, read-only over virtiofs (virtiofsd from a GC-rooted build at
   `~/.local/share/veloverse-vm/virtiofsd`). Never add a writable share.
-- **Disk, again:** Content lives twice on amber (the host's, and the mirror inside the qcow2), so a
-  package build needs roughly 150 GB free on `/`.
+- **Disk, again:** Content lives twice on amber (the host's, and the mirror inside the qcow2). The
+  first, cold package needs roughly 150 GB free on `/`. With Content (45.6 GB), the derived-data
+  cache (16.4 GB) and Intermediate warm in the guest (25 Dec), only what changed is copied in (1.4 GB
+  then), and `vm_package.sh` asks for 25 GB free and stops below 12 GB.
 
 ## Quick Win64 compile check from the host
 
@@ -139,6 +141,34 @@ when unset), prints errors/warnings and the log tail, removes `C:\veloverse\vm-c
 `Optimize-Volume -DriveLetter C -ReTrim` (even when the build fails), and shuts the VM down with
 `virsh shutdown --mode agent`. It never calls `virsh destroy`, never changes VM settings, and never
 adds a writable share.
+
+## Package from the host
+
+`scripts/windows/vm_package.sh [COMMIT]` packages a commit (default `HEAD`) and copies the game to
+the host, inside one Unreal kanban job:
+
+```bash
+kanban job submit --resource unreal --expect 45m -- bash scripts/windows/vm_package.sh <commit>
+```
+
+It starts the VM, stops the GitHub runner's service until the next boot (after any job the runner
+has already taken, so a queued push build doesn't run beside the package), sends the commit's
+project, and runs `build.ps1 -Mode package -Version 1.1.0` (`VM_VERSION`) in `C:\veloverse`. The
+guest then serves `C:\veloverse\out\1.1.0` with Unreal's Python on its NAT address, behind a
+firewall rule that lets only the host in and lasts as long as the copy. `vm_fetch.py` checks every
+file's SHA-256. The result is `~/.cache/veloverse/out/package_win_<date>/` with `Windows/` (for
+`steam-release/make_depot.py`), `symbols/`, `commit.txt` and `manifest.tsv`. The guest's copy is
+then removed, C: trimmed and the VM shut down.
+
+If the host's free disk falls below 12 GB (`VM_MIN_DISK_GB`), it stops the build or the copy and
+shuts the VM down. After a failed copy the package stays in the VM: run it again for the same
+commit with `VM_FETCH_ONLY=1` to copy without building.
+
+**The empty `out\1.0.0`:** the v1.0.0 tag run (7 Dec, run 47801145103) built the game
+(`BUILD SUCCESSFUL`) and then failed while splitting the release zip (a `[char]` cast in a step
+since removed). What is left in the folder is 0.4 GB in one file, which fits `Veloverse.pdb`, so
+`Windows\` seems to have been removed afterwards (the folder last changed on 21 Dec). The script
+lists the folder when it runs, to confirm.
 
 ## First runs
 
