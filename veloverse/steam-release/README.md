@@ -14,9 +14,8 @@ No images here, so no sizes in pixels. The Credits still (1920x1080) is attached
 | `STORE-FACTS.md` | Launch options, redistributables, specs, controllers, AI content, licences, changes since v1.0.0, accounts. |
 | `THIRD-PARTY-ASSETS.md` | The licence recorded for every entry of `assets.lock.toml`. |
 
-The folder holds the game only: no launcher, installer, debug symbols or saved rides. It adds
-`Veloverse/SteamBuild.txt`, which turns the game's own update check and upgrade button off.
-Package from this code or later: an older build ignores the file and still checks for updates.
+The folder holds the game only: no launcher, installer, debug symbols or saved rides.
+Package from this code or later: an older build still checks GitHub for updates.
 
 ## Packaging
 

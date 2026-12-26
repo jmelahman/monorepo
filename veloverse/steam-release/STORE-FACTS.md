@@ -59,7 +59,7 @@ but untested (see `WINDOWS-TRAINER-TEST.md`).
 - No account needed. Strava is optional (ride upload, set up in Settings).
 - The phone page is served on the local network (HTTP 8765, HTTPS 8443); Windows may show a
   firewall prompt.
-- The Steam build does no update check.
+- The game does no update check: new versions come from Steam.
 
 ## AI content (for Steam's disclosure)
 - **Suno** (AI-generated): menu music, ride cues and some interface sounds

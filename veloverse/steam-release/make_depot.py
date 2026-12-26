@@ -9,8 +9,7 @@ SteamPipe scripts in steampipe/ read it; it must be missing or empty. The packag
 
 The depot holds the game alone. Left out: the start script and the bootstrap exe (Steam starts the
 game's executable directly), the prerequisites installer, engine tools, Vulkan debug layers, debug
-symbols, build manifests, the release README and anything a test run saved. Veloverse/SteamBuild.txt
-is added: the game then leaves updates to Steam.
+symbols, build manifests, the release README and anything a test run saved.
 """
 
 import argparse
@@ -22,7 +21,6 @@ GAMES = {
     "linux": "Veloverse/Binaries/Linux/Veloverse",
     "windows": "Veloverse/Binaries/Win64/Veloverse.exe",
 }
-MARKER = "Veloverse/SteamBuild.txt"
 
 
 def find_game(package: Path) -> tuple[Path, str]:
@@ -66,7 +64,6 @@ def make_depot(package: Path, out: Path | None = None) -> tuple[Path, str]:
         if source.is_file() and shipped(relative):
             (out / relative).parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(source, out / relative)
-    (out / MARKER).write_text("Steam updates this build.\n")
     (out / GAMES[platform]).chmod(0o755)
     return out, platform
 

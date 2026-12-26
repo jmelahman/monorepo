@@ -511,26 +511,9 @@ void URideMenu::PaintStart(FPaintContext& C) const
 			M->Show(ERideMenuPage::Summary);
 		};
 	}
-	// Sit beside the goals panel when shown so the version and upgrade button never overlap it.
+	// Sit beside the goals panel when shown so the two never overlap.
 	const float VerX = bShowGoals ? 708.f : 120.f;
-	const FString VerLabel = TEXT("Veloverse ") + Version;
-	P.Text(VerX, 1040.f, VerLabel, P.Font("Medium", 14.f), WithAlpha(Muted, 0.7f));
-	if (Updater.HasUpdate())
-	{
-		const float VerRight = VerX + P.Width(VerLabel, P.Font("Medium", 14.f)) + 20.f;
-		const FString UpLabel = FString::Printf(TEXT("Upgrade to v%s & Restart"), *Updater.GetLatestVersion());
-		const float UpW = C.ButtonWidth(UpLabel, 14.f, true, 16.f);
-		C.Button(TEXT("start_upgrade"), VerRight, 1018.f, UpW, 34.f, UpLabel, EButton::Primary,
-		         [M] { M->Updater.LaunchUpgrade(); }, Icons::Arrow, 14.f, false, 10.f);
-		if (!Updater.GetNotesUrl().IsEmpty())
-		{
-			const float NotesW = C.ButtonWidth(TEXT("Release notes"), 14.f, true, 14.f);
-			const FString NotesUrl = Updater.GetNotesUrl();
-			C.Button(TEXT("start_upgrade_notes"), VerRight + UpW + 10.f, 1018.f, NotesW, 34.f, TEXT("Release notes"),
-			         EButton::Outline, [NotesUrl] { FPlatformProcess::LaunchURL(*NotesUrl, nullptr, nullptr); },
-			         Icons::Globe, 14.f, false, 10.f);
-		}
-	}
+	P.Text(VerX, 1040.f, TEXT("Veloverse ") + Version, P.Font("Medium", 14.f), WithAlpha(Muted, 0.7f));
 }
 
 // ---- Choosing a route ----------------------------------------------------------------------------
@@ -1713,7 +1696,7 @@ void URideMenu::PaintSettings(FPaintContext& C) const
 		       P.Font("Medium", 17.f), Soft);
 		Y += 36.f;
 
-		// Quick links to the documentation, the repository and, except on Steam, in-place updates.
+		// Quick links to the documentation and the repository.
 		const float BtnGap = 14.f;
 		const float DocsW = C.ButtonWidth(TEXT("Documentation & tuning guide"), 16.f, true, 22.f);
 		const float GhW = C.ButtonWidth(TEXT("GitHub repository"), 16.f, true, 22.f);
@@ -1721,38 +1704,6 @@ void URideMenu::PaintSettings(FPaintContext& C) const
 		         [] { FPlatformProcess::LaunchURL(DocsUrl, nullptr, nullptr); }, Icons::Globe, 16.f, false, 12.f);
 		C.Button(TEXT("cred_github"), Left + DocsW + BtnGap, Y, GhW, 44.f, TEXT("GitHub repository"), EButton::Outline,
 		         [] { FPlatformProcess::LaunchURL(GithubUrl, nullptr, nullptr); }, Icons::Arrow, 16.f, false, 12.f);
-		if (!FVeloverseUpdater::IsSteamBuild())
-		{
-			const bool bHasUp = Updater.HasUpdate();
-			const bool bRidingNow = Pawn && Pawn->bStarted;
-			const FString UpBtnLabel = bHasUp
-			                               ? (bRidingNow ? TEXT("Finish ride to upgrade")
-			                                             : FString::Printf(TEXT("Upgrade to v%s"), *Updater.GetLatestVersion()))
-			                               : TEXT("Check for updates");
-			const float UpW = C.ButtonWidth(UpBtnLabel, 16.f, true, 22.f);
-			const float UpX = Left + DocsW + BtnGap + GhW + BtnGap;
-			C.Button(
-			    TEXT("cred_update"), UpX, Y, UpW, 44.f, UpBtnLabel,
-			    (bHasUp && !bRidingNow) ? EButton::Primary : EButton::Outline,
-			    [M, bHasUp, bRidingNow]
-			    {
-				    if (bHasUp)
-				    {
-					    if (!bRidingNow)
-					    {
-						    M->Updater.LaunchUpgrade();
-					    }
-				    }
-				    else
-				    {
-					    M->Updater.CheckForUpdates(M->Version);
-				    }
-			    },
-			    Icons::Arrow, 16.f, false, 12.f);
-			const float StatusX = UpX + UpW + BtnGap;
-			P.Text(StatusX, Y + 27.f, P.Fit(Updater.GetStatusText(), P.Font("Medium", 14.f), Right - StatusX),
-			       P.Font("Medium", 14.f), Muted);
-		}
 		Y += 56.f;
 
 		// Two columns from here: what the game is built with, then everything that asks to be named.

@@ -48,7 +48,7 @@ def test_depot_holds_the_game_alone(tmp_path, platform):
     out, found = make_depot.make_depot(tmp_path / "package", tmp_path / "depot")
 
     assert found == platform
-    assert files(out) == {*GAME, *kept, make_depot.MARKER}
+    assert files(out) == {*GAME, *kept}
     assert files(root) == {*GAME, *kept, *left}
     with pytest.raises(SystemExit, match="not empty"):
         make_depot.make_depot(root, out)
