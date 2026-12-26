@@ -32,9 +32,17 @@ def test_steam_shots_duration_bar_locked_and_balanced():
         half_bars = cut / (bt.STEAM_BAR / 2.0)
         assert abs(half_bars - round(half_bars)) < 1e-6, f"cut {cut} off half-bar"
 
-    # Most shots show real gameplay with the HUD visible.
+    # Most shots show real gameplay with the HUD visible (10/13 = 79.2%).
     hud_sec = sum(s.seconds for s in shots if s.hud)
-    assert hud_sec / total >= 0.65
+    assert hud_sec / total >= 0.75
+
+    # Approved captions and end card subtitle.
+    by_name = {s.name: s for s in shots}
+    assert bt.STEAM_SUBTITLE == "Open-world indoor cycling"
+    assert by_name["s01_harbor_open"].story_text == "Ride a whole world from home."
+    assert by_name["s08_frostholm_snow"].story_text == "Sun, rain and snow."
+    assert not re.search(r"\bnight\b", (ROOT / "steam-release/trailer/SHOTS.md").read_text(), re.I)
+    assert "dusk" not in " ".join(s.name for s in shots)
 
     # All five islands are represented (plus the coast).
     islands = {s.island for s in shots}
@@ -46,6 +54,7 @@ def test_steam_first_ten_seconds_work_muted():
     opening = [s for s in bt.STEAM_SHOTS if s.name in ("s01_harbor_open", "s02_vael_bridge_pack")]
     assert sum(s.seconds for s in opening) == 10.0
     assert opening[0].hud is True
+    assert opening[1].hud is True
     assert opening[0].fade_in == 0.0
     assert all(s.story_text for s in opening)
 

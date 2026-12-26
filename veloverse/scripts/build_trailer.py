@@ -97,7 +97,7 @@ STEAM_VIDEO_KBPS = 9000
 STEAM_MIN_KBPS = 6500
 STEAM_MAX_KBPS = 14000
 STEAM_BUF_KBPS = 18000
-STEAM_SUBTITLE = "Open-world indoor cycling · Coming to Steam"
+STEAM_SUBTITLE = "Open-world indoor cycling"
 TARGET_SR = 48000
 
 # Exact bar duration at 146.3 BPM (73.15 BPM half-time): 1 bar = 1.640 s, half-bar = 0.820 s.
@@ -393,7 +393,7 @@ STEAM_SHOTS: list[Shot] = [
         ],
         settle_sec=10.0,
         hud=True,
-        story_text="Open-world indoor cycling.",
+        story_text="Ride a whole world from home.",
         story_start=0.25,
         story_dur=3.9,
         story_pos="upper",
@@ -419,7 +419,7 @@ STEAM_SHOTS: list[Shot] = [
             "-RideCine=track,-24,0.3,5.2,4.2,54",
         ],
         settle_sec=10.0,
-        hud=False,
+        hud=True,
         story_text="Five islands. One open road.",
         story_start=0.35,
         story_dur=3.9,
@@ -544,7 +544,7 @@ STEAM_SHOTS: list[Shot] = [
         ],
         settle_sec=12.0,
         hud=True,
-        story_text="Weather that changes the ride.",
+        story_text="Sun, rain and snow.",
         story_start=0.35,
         story_dur=3.7,
         story_pos="upper",
@@ -588,7 +588,7 @@ STEAM_SHOTS: list[Shot] = [
         island="The Coast",
     ),
     Shot(
-        "s11_harbor_workout_dusk",
+        "s11_harbor_workout_evening",
         steam_span(10),
         [
             "-RideStart=71000",
@@ -995,7 +995,7 @@ def build_soundtrack(
         elif s.name == "s09_moor_turbines_hud":
             add_bed("bed_moor.wav", t, s.seconds + 0.2, 0.48, fi=0.2, fo=0.25)
             add_bed("tire_asphalt.wav", t, s.seconds, 0.34, fi=0.15, fo=0.2)
-        elif s.name in ("s10_coast_rain_spray", "s11_harbor_workout_dusk"):
+        elif s.name in ("s10_coast_rain_spray", "s11_harbor_workout_evening"):
             add_bed("bed_rain.wav", t - 0.1, s.seconds + 0.3, 0.62, fi=0.2, fo=0.35)
             add_bed("tire_asphalt.wav", t, s.seconds, 0.36, fi=0.15, fo=0.2)
         elif s.name == "s13_finale_lighthouse":
@@ -1030,24 +1030,41 @@ def make_story_card(text: str, pos: str, width: int, height: int, out_png: str) 
     from PIL import Image, ImageDraw, ImageFilter, ImageFont
 
     scale = height / 1080.0
-    px = 78 if len(text) > 28 else 86
+    if pos == "upper":
+        px = 64
+        pad_x, pad_y, radius, blur = (
+            round(48 * scale),
+            round(20 * scale),
+            round(30 * scale),
+            round(26 * scale),
+        )
+    else:
+        px = 78 if len(text) > 28 else 86
+        pad_x, pad_y, radius, blur = (
+            round(64 * scale),
+            round(28 * scale),
+            round(40 * scale),
+            round(34 * scale),
+        )
     font = ImageFont.truetype(_font_path("Fraunces-SemiBold.ttf"), round(px * scale))
     cx = width // 2
-    y_frac = {"top": 0.04, "upper": 0.14, "center": 0.43, "bottom": 0.78}.get(pos, 0.14)
+    # y_frac=0.25 clears the top-centre telemetry bar (~9.5%), RoboPacer pill (~16.9%),
+    # stacked segment banner (~21%), left/right HUD panels, and riders (>=56%);
+    # checked against steam-release/screenshots/02-robopacers-bridge.png (2560x1440).
+    y_frac = {"top": 0.04, "upper": 0.25, "center": 0.43, "bottom": 0.78}.get(pos, 0.25)
     y = int(height * y_frac)
 
     scrim = Image.new("RGBA", (width, height), (0, 0, 0, 0))
     sdraw = ImageDraw.Draw(scrim)
     bbox = sdraw.textbbox((0, 0), text, font=font)
     tw, th = bbox[2] - bbox[0], bbox[3] - bbox[1]
-    pad_x, pad_y = round(64 * scale), round(28 * scale)
     x0 = cx - tw / 2
     sdraw.rounded_rectangle(
         [x0 - pad_x, y - pad_y, x0 + tw + pad_x, y + th + pad_y],
-        radius=round(40 * scale),
+        radius=radius,
         fill=(6, 8, 7, 95),
     )
-    scrim = scrim.filter(ImageFilter.GaussianBlur(radius=round(34 * scale)))
+    scrim = scrim.filter(ImageFilter.GaussianBlur(radius=blur))
 
     draw = ImageDraw.Draw(scrim)
     off = max(2, round(3 * scale))
