@@ -444,7 +444,7 @@ private:
 	bool bGoalEditor = false;
 	std::vector<Veloverse::FGoalRide> GoalRides(const FString* Skip = nullptr) const; // from History
 	void ReviewGoal(int32 Kept);
-	void PaintGoalCard(FPaintContext& C, float Y) const;
+	float PaintGoalCard(FPaintContext& C, float X, float Y, float Wd) const; // returns its height
 	void PaintGoalEditor(FPaintContext& C) const;
 	void OpenGoalEditor();
 	void CloseGoalEditor();

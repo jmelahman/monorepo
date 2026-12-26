@@ -64,23 +64,23 @@ void URideMenu::ReviewGoal(int32 Kept)
 	    Veloverse::GoalReachedBy(Goal, GoalRides(&History[Kept].File), GoalRideOf(History[Kept]));
 }
 
-// The start screen's card, under the menu: where the rider is, or a short way to set one. Pressing
-// it either way opens the editor.
-void URideMenu::PaintGoalCard(FPaintContext& C, float Y) const
+// The start screen's card, on the same plate as the pills over it: where the rider is, or a short
+// way to set one. Pressing it either way opens the editor.
+float URideMenu::PaintGoalCard(FPaintContext& C, float X, float Y, float Wd) const
 {
 	const FPainter& P = C.P;
 	URideMenu* M = &C.Menu;
 	if (!C.Pawn)
 	{
-		return;
+		return 0.f;
 	}
 	const Veloverse::FRideGoal& Goal = C.Pawn->Profile.Goal;
 	const bool bOn = Goal.On();
 	const FString Key = TEXT("goal");
-	const float X = 120.f, Wd = 560.f, H = bOn ? 92.f : 58.f;
+	const float H = bOn ? 92.f : 58.f;
 	const float L = C.Lift(Key);
-	P.Round(X, Y, Wd, H, 12.f, WithAlpha(Night, 0.42f + 0.2f * L));
-	P.Border(X, Y, Wd, H, 12.f, InkA(0.1f + 0.1f * L));
+	P.Round(X, Y, Wd, H, 12.f, WithAlpha(Night, 0.55f + 0.25f * L));
+	P.Border(X, Y, Wd, H, 12.f, InkA(0.16f));
 	P.Icon(Icons::Chevron, X + Wd - 44.f + 4.f * L, Y + 19.f, 20.f, InkA(0.4f + 0.6f * L), 2.f);
 	if (!bOn)
 	{
@@ -101,9 +101,11 @@ void URideMenu::PaintGoalCard(FPaintContext& C, float Y) const
 			P.Text(Right, Mid(Y + 24.f, 14.f), TEXT("Reached"), F, C.Accent, EAlign::Right);
 			P.Icon(Icons::Check, Right - P.Width(TEXT("Reached"), F) - 22.f, Y + 16.f, 16.f, C.Accent);
 		}
-		P.Text(X + 24.f, Mid(Y + 54.f, 22.f), GoalText(Veloverse::GoalLine(Goal, Done, U::bImperial)),
-		       P.Font("Medium", 22.f), Ink);
+		// Only the longest, such as "29 h 59 min of 29 h 30 min this week", is too wide and gets smaller.
 		const float Bar = Wd - 48.f;
+		const FString Line = GoalText(Veloverse::GoalLine(Goal, Done, U::bImperial));
+		const float Px = 22.f * FMath::Min(1.f, Bar / FMath::Max(P.Width(Line, P.Font("Medium", 22.f)), 1.f));
+		P.Text(X + 24.f, Mid(Y + 54.f, Px), Line, P.Font("Medium", Px), Ink);
 		P.Round(X + 24.f, Y + 74.f, Bar, 4.f, 2.f, InkA(0.14f));
 		if (Done > 0.0)
 		{
@@ -113,6 +115,7 @@ void URideMenu::PaintGoalCard(FPaintContext& C, float Y) const
 	}
 	C.Ring(Key, X, Y, Wd, H, 12.f);
 	C.Hit(Key, X, Y, Wd, H).OnClick = [M] { M->OpenGoalEditor(); };
+	return H;
 }
 
 // ---- Setting it -----------------------------------------------------------------------------------

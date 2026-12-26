@@ -430,6 +430,20 @@ void URideMenu::PaintStart(FPaintContext& C) const
 	};
 	constexpr float CardH = 58.f;
 	float Y = 398.f;
+	// The rider's own goal is progress, like the level: under the pills at the top right, or first
+	// in the list on a screen too narrow for both.
+	{
+		constexpr float GoalW = 410.f;
+		const float GoalX = C.W - 64.f - GoalW;
+		if (GoalX >= 680.f + 44.f)
+		{
+			PaintGoalCard(C, GoalX, 104.f, GoalW);
+		}
+		else if (Pawn)
+		{
+			Y += PaintGoalCard(C, 120.f, Y, 560.f) + 8.f;
+		}
+	}
 	for (const FItem& Item : Items)
 	{
 		// A card each, as the board has them: the icon, the name with a line under it, a chevron.
@@ -445,9 +459,6 @@ void URideMenu::PaintStart(FPaintContext& C) const
 		C.Hit(Item.Key, 120.f, Y, 560.f, CardH).OnClick = Item.Click;
 		Y += 66.f;
 	}
-
-	// The rider's own goal, under the menu, where a look lands while choosing a ride.
-	PaintGoalCard(C, 868.f);
 
 	// The last ride, to look back at: its name and three numbers, as the board has it.
 	if (History.Num() > 0)

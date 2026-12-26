@@ -237,8 +237,9 @@ void ARidePlayerController::KitTour()
 void ARidePlayerController::GoalTour()
 {
 	static const TCHAR* const Steps[] = {TEXT("shot card_off"),
-		TEXT("Down"), TEXT("Down"), TEXT("Down"), TEXT("Down"), TEXT("Down"), TEXT("Down"), TEXT("Down"), TEXT("Down"),
-		TEXT("Down"), TEXT("shot card_off_focus"), TEXT("A"), TEXT("shot editor_off"),
+		// The first key only shows the focus, on Ride. Then to the card, back, and by way of the pills.
+		TEXT("Down"), TEXT("Right"), TEXT("Left"), TEXT("Right"), TEXT("Up"), TEXT("Down"),
+		TEXT("shot card_off_focus"), TEXT("A"), TEXT("shot editor_off"),
 		TEXT("Right"), TEXT("Down"), TEXT("Down"), TEXT("Right"), TEXT("shot editor_distance_stepped"),
 		TEXT("Left"), TEXT("shot editor_distance"), TEXT("Down"), TEXT("A"), TEXT("shot card_progress"),
 		TEXT("A"), TEXT("Down"), TEXT("Left"), TEXT("shot editor_time"), TEXT("B"), TEXT("shot card_nearly"),
@@ -287,6 +288,7 @@ void ARidePlayerController::GoalTour()
 		const FKey Key = Step == TEXT("A")       ? EKeys::Gamepad_FaceButton_Bottom
 		                 : Step == TEXT("B")     ? EKeys::Gamepad_FaceButton_Right
 		                 : Step == TEXT("Down")  ? EKeys::Gamepad_DPad_Down
+		                 : Step == TEXT("Up")    ? EKeys::Gamepad_DPad_Up
 		                 : Step == TEXT("Left")  ? EKeys::Gamepad_DPad_Left
 		                                         : EKeys::Gamepad_DPad_Right;
 		FSlateApplication::Get().ProcessKeyDownEvent(FKeyEvent(Key, FModifierKeysState(), 0, false, 0, 0));
