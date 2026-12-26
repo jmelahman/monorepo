@@ -2038,9 +2038,9 @@ void URideMenu::PaintSettings(FPaintContext& C) const
 		static const TCHAR* DocsUrl = TEXT("https://veloverse.github.io/docs/graphics-guide");
 		static const TCHAR* GithubUrl = TEXT("https://github.com/veloverse/veloverse");
 
-		P.Text(Left, Y + 20.f, P.Fit(TEXT("An open-world indoor cycling simulator with smart-trainer control and structured workouts."), P.Font("Medium", 17.f), InnerW),
+		P.Text(Left, Y + 18.f, P.Fit(TEXT("An open-world indoor cycling simulator with smart-trainer control and structured workouts."), P.Font("Medium", 17.f), InnerW),
 		       P.Font("Medium", 17.f), Soft);
-		Y += 36.f;
+		Y += 32.f;
 
 		// Quick links to the documentation and the repository.
 		const float BtnGap = 14.f;
@@ -2050,7 +2050,7 @@ void URideMenu::PaintSettings(FPaintContext& C) const
 		         [] { FPlatformProcess::LaunchURL(DocsUrl, nullptr, nullptr); }, Icons::Globe, 16.f, false, 12.f);
 		C.Button(TEXT("cred_github"), Left + DocsW + BtnGap, Y, GhW, 44.f, TEXT("GitHub repository"), EButton::Outline,
 		         [] { FPlatformProcess::LaunchURL(GithubUrl, nullptr, nullptr); }, Icons::Arrow, 16.f, false, 12.f);
-		Y += 56.f;
+		Y += 52.f;
 
 		// Two columns from here: what the game is built with, then everything that asks to be named.
 		const float ColGap = 32.f;
@@ -2065,15 +2065,15 @@ void URideMenu::PaintSettings(FPaintContext& C) const
 			const FSlateFontInfo TitleFont = P.Font("Bold", 16.f);
 			const FSlateFontInfo DetailFont = P.Font("Medium", 14.f);
 			const float TailW = Tail.IsEmpty() ? 0.f : P.Width(Tail, DetailFont) + 8.f;
-			const float TitleW = P.Text(X, Top + 18.f, P.Fit(Title, TitleFont, (ColW - TailW) / Drawn), TitleFont, Ink);
-			P.Text(X + TitleW * Drawn + 8.f, Top + 18.f, Tail, DetailFont, Soft);
-			P.Text(X, Top + 37.f, P.Fit(Detail, DetailFont, ColW), DetailFont, Muted);
+			const float TitleW = P.Text(X, Top + 17.f, P.Fit(Title, TitleFont, (ColW - TailW) / Drawn), TitleFont, Ink);
+			P.Text(X + TitleW * Drawn + 8.f, Top + 17.f, Tail, DetailFont, Soft);
+			P.Text(X, Top + 35.f, P.Fit(Detail, DetailFont, ColW), DetailFont, Muted);
 		};
 		auto Heading = [&](const TCHAR* Text)
 		{
 			P.Rect(Left, Y + 4.f, InnerW, 1.f, InkA(0.08f));
-			P.Text(Left, Y + 26.f, Text, P.Font("Bold", 19.f), C.Accent);
-			Y += 36.f;
+			P.Text(Left, Y + 24.f, Text, P.Font("Bold", 19.f), C.Accent);
+			Y += 32.f;
 		};
 
 		const TCHAR* Built[][2] = {
@@ -2085,13 +2085,13 @@ void URideMenu::PaintSettings(FPaintContext& C) const
 		};
 		for (int32 I = 0; I < UE_ARRAY_COUNT(Built); ++I)
 		{
-			Cell(I, 44.f, Built[I][0], FString(), Built[I][1]);
+			Cell(I, 42.f, Built[I][0], FString(), Built[I][1]);
 		}
-		Y += 44.f * 3.f;
+		Y += 42.f * 3.f;
 
 		auto Credit = [&](int32 I, const FRideCredit& Cr)
 		{
-			Cell(I, 44.f, Cr.Title, Cr.Author,
+			Cell(I, 41.f, Cr.Title, Cr.Author,
 			     FString::Printf(TEXT("%s \u00b7 %s \u00b7 %s"), Cr.Licence, Cr.Changes, Cr.Link));
 		};
 		Heading(TEXT("Sound & music"));
@@ -2101,7 +2101,7 @@ void URideMenu::PaintSettings(FPaintContext& C) const
 			Credit(N++, Cr);
 		}
 		Credit(N++, RideSunoCredit);
-		Y += 44.f * ((N + 1) / 2);
+		Y += 41.f * ((N + 1) / 2);
 
 		Heading(TEXT("3D models"));
 		for (int32 I = 0; I < UE_ARRAY_COUNT(RideModelCredits); ++I)
@@ -2110,14 +2110,20 @@ void URideMenu::PaintSettings(FPaintContext& C) const
 			const FRideCredit& Cr = RideModelCredits[I];
 			const FSlateFontInfo TitleFont = P.Font("Bold", 16.f);
 			const FSlateFontInfo DetailFont = P.Font("Medium", 14.f);
-			const float TitleW = P.Text(Left, Y + 18.f, Cr.Title, TitleFont, Ink);
-			P.Text(Left + TitleW * Drawn + 8.f, Y + 18.f, Cr.Author, DetailFont, Soft);
-			P.Text(Left, Y + 37.f, FString::Printf(TEXT("%s \u00b7 %s \u00b7 %s"), Cr.Licence, Cr.Changes, Cr.Link),
+			const float TitleW = P.Text(Left, Y + 17.f, Cr.Title, TitleFont, Ink);
+			P.Text(Left + TitleW * Drawn + 8.f, Y + 17.f, Cr.Author, DetailFont, Soft);
+			P.Text(Left, Y + 35.f, FString::Printf(TEXT("%s \u00b7 %s \u00b7 %s"), Cr.Licence, Cr.Changes, Cr.Link),
 			       DetailFont, Muted);
-			Y += 44.f;
+			Y += 42.f;
 		}
-		P.Text(Left, Y + 18.f, TEXT("Licences: creativecommons.org/licenses/by/4.0 \u00b7 creativecommons.org/publicdomain/zero/1.0"),
+		P.Text(Left, Y + 16.f, TEXT("Licences: creativecommons.org/licenses/by/4.0 \u00b7 creativecommons.org/publicdomain/zero/1.0"),
 		       P.Font("Medium", 13.f), Muted);
+		Y += 24.f;
+		P.Rect(Left, Y + 4.f, InnerW, 1.f, InkA(0.08f));
+		const FSlateFontInfo NoticeFont = P.Font("Medium", 13.f);
+		float NoticeY = Y + 22.f;
+		NoticeY += 18.f * P.Wrap(Left, NoticeY, InnerW, 18.f, RideEngineNotice, NoticeFont, Muted);
+		P.Wrap(Left, NoticeY, InnerW, 18.f, RideEngineCopyright, NoticeFont, Muted);
 	}
 }
 

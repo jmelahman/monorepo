@@ -128,6 +128,18 @@ Invoke-Checked 'BuildCookRun Win64' {
 }
 if (-not (Test-Path "$Out\Windows\Veloverse.exe")) { throw "no Veloverse.exe in $Out\Windows" }
 Copy-Item -Force "$Repo\.ai\release-notes.md" "$Out\Windows\README.md"
+$NoticesFile = "$Out\Windows\NOTICES.txt"
+$NoticeSrc = "$Repo\scripts\unreal_notice.txt"
+$Notice = [System.IO.File]::ReadAllText($NoticeSrc, [System.Text.Encoding]::UTF8).TrimEnd()
+$Marker = ($Notice -split "`r?`n")[-1]
+$Existing = if (Test-Path $NoticesFile) { [System.IO.File]::ReadAllText($NoticesFile, [System.Text.Encoding]::UTF8).TrimEnd() } else { '' }
+if (-not $Existing.Contains($Marker)) {
+	$Combined = if ($Existing) { "$Existing`n`n$Notice`n" } else { "$Notice`n" }
+	# Write a new file rather than appending so any hard link to the engine's NOTICES.txt is broken.
+	$TmpNotices = "$NoticesFile.tmp"
+	[System.IO.File]::WriteAllText($TmpNotices, $Combined, (New-Object System.Text.UTF8Encoding $false))
+	Move-Item -Force $TmpNotices $NoticesFile
+}
 # Players get no debug symbols (Veloverse.pdb alone is ~400 MB). They stay beside the game, in
 # symbols\, to read a crash report against.
 New-Item -ItemType Directory -Force -Path "$Out\symbols" | Out-Null

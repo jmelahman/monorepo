@@ -83,8 +83,10 @@ but untested (see `WINDOWS-TRAINER-TEST.md`).
 - **Needs confirming: the DZ tree credit** (see "What the 1.1.0 package holds" below).
 - Fonts: Fraunces, Source Serif 4, Inter (OFL 1.1); icons: Lucide (ISC). Texts in `Veloverse/Fonts/`.
 - Poly Haven: CC0. MakeHuman/MPFB rider data: CC0 (`rider/README.md`).
-- OpenSSL (Apache 2.0) is linked; FreeType is credited in the package's notices. Unreal Engine's
-  EULA and notice requirements: not checked.
+- OpenSSL (Apache 2.0) is linked; FreeType is credited in the package's notices. Unreal Engine
+  trademark and copyright notice (wording from the ticket / search summary; fetching
+  https://www.unrealengine.com/eula/unreal returned HTTP 403): in Settings > Credits and appended to
+  `NOTICES.txt` by `scripts/package.sh` and `scripts/windows/build.ps1` (for the next build).
 - The project's own code: MIT.
 - Fab and engine assets on the download list: `THIRD-PARTY-ASSETS.md`.
 
@@ -160,8 +162,10 @@ in your Fab library (https://www.fab.com/library), including the tier.
   BY; its Fab page was recorded as showing terms "-". Couldn't confirm either.
 - **Birch pack** (https://www.fab.com/listings/b993c6a4-09bc-4cb4-a0a3-0cfa68299d29): recorded as
   CC BY 4.0; couldn't confirm from the listing. It is not in the package.
-- **Unreal Engine notice:** Epic's EULA (https://www.unrealengine.com/eula/unreal) asks products
-  that have credits to carry an Unreal Engine trademark notice. None was found in the game's source.
+- **Unreal Engine notice:** Epic's EULA (https://www.unrealengine.com/eula/unreal, HTTP 403 when
+  fetched directly) asks products that have credits to carry its trademark and copyright notice.
+  Added to Settings > Credits and packaged `NOTICES.txt` (via `scripts/unreal_notice.txt`,
+  `scripts/package.sh` and `scripts/windows/build.ps1`); the 1.1.0 package does not yet have it.
 
 ## Changes since v1.0.0 (7 December)
 - Windows trainer support (untested) and the phone page and bridge on Windows.

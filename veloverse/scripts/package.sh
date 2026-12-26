@@ -49,6 +49,28 @@ fi
 	-AdditionalIoStoreOptions=-blocksize=1048576 \
 	-unattended -UbtArgs=-NoUBA >"$log" 2>&1 </dev/null
 status=$?
+if [ "$status" -eq 0 ]; then
+	notices_file=$out/Linux/NOTICES.txt
+	[ -z "${OC_PKG_STAGE_ONLY:-}" ] || notices_file=$proj/Saved/StagedBuilds/Linux/NOTICES.txt
+	notice_src=$here/unreal_notice.txt
+	marker=$(tail -n 1 "$notice_src") || exit 1
+	if ! { [ -f "$notices_file" ] && grep -qF -- "$marker" "$notices_file"; }; then
+		# Replace rather than append: UAT hard-links NOTICES.txt from the engine.
+		tmp_notices=$(mktemp "${notices_file}.XXXXXX") || exit 1
+		if ! {
+			{
+				if [ -s "$notices_file" ]; then
+					cat "$notices_file"
+					printf '\n\n'
+				fi
+				cat "$notice_src"
+			} >"$tmp_notices" && chmod 644 "$tmp_notices" && mv -f "$tmp_notices" "$notices_file"
+		}; then
+			rm -f "$tmp_notices"
+			exit 1
+		fi
+	fi
+fi
 grep -a -E "BUILD SUCCESSFUL|BUILD FAILED|Error:|error:" "$log" | head -20
 echo "package exit $status; $(du -sh "$out" 2>/dev/null | cut -f1) in $out"
 exit $status

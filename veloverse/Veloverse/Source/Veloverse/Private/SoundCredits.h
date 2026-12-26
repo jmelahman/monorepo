@@ -40,3 +40,10 @@ inline const FRideCredit RideModelCredits[] = {
 	{TEXT("Five Birch trees pack (lowpoly, LODs)"), TEXT("LOLIPOP"), TEXT("CC BY 4.0"), TEXT("textures repacked, lower LODs dropped"), TEXT("fab.com/listings/b993c6a4-09bc-4cb4-a0a3-0cfa68299d29")},
 	{TEXT("DZ Sample Trees"), TEXT("DropZone Studios"), TEXT("CC BY 4.0"), TEXT("placed and scaled in the world"), TEXT("fab.com/listings/7c95ac5f-246e-42fb-9d2a-4807db87f69d")},
 };
+
+// Epic's Unreal Engine EULA trademark and copyright notice (unrealengine.com/eula/unreal).
+// Kept in sync with scripts/unreal_notice.txt; scripts/test_unreal_notice.py checks both.
+inline const TCHAR* RideEngineNotice =
+	TEXT("Veloverse uses Unreal\u00ae Engine. Unreal\u00ae is a trademark or registered trademark of Epic Games, Inc. in the United States of America and elsewhere.");
+inline const TCHAR* RideEngineCopyright =
+	TEXT("Unreal\u00ae Engine, Copyright 1998 \u2013 2026, Epic Games, Inc. All rights reserved.");
