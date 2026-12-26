@@ -14,13 +14,13 @@ UE_DIR=${OC_UE_DIR:-/workspace/ue}
 UE_SCRIPTS=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 
 # Call before starting the editor or game: the C++ library in $UE_DIR is shared by every worktree,
-# so another branch may have built it since. Rebuilds it from this checkout's source (about 5
-# minutes) rather than failing: the build is needed either way, and a job that only stopped would
+# so another branch may have built it since. Rebuilds it from this checkout's source (39 s
+# when measured, a few minutes at worst) rather than failing: the build is needed either way, and a job that only stopped would
 # queue again and could lose the same race. Fails when it can't. Call it before ue_private_home.
 ue_library() {
 	local proj=$UE_DIR/Veloverse why
 	why=$(python3 "$UE_SCRIPTS/library_stamp.py" check "$proj") && return 0
-	echo "ue_library: $why. Rebuilding it first (about 5 minutes)." >&2
+	echo "ue_library: $why. Rebuilding it first (usually under 5 minutes)." >&2
 	if bash "$UE_SCRIPTS/build_editor.sh" >&2 &&
 		python3 "$UE_SCRIPTS/library_stamp.py" check "$proj" >/dev/null; then
 		return 0
