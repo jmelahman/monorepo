@@ -610,6 +610,9 @@ public:
 	// and the size to render; it renders only while asked, and is null until the first ask has built
 	// it. A change of View moves the camera there and turns the rider to show it.
 	const FSlateBrush* KitPreview(float Radius, EKitView View, FIntPoint Pixels) const;
+	// The swatch of a kit part the rider wears: the profile's pick, or the one that is the body's own
+	// colour; -1 when that colour is on no swatch.
+	int32 KitWorn(int32 Which) const;
 	void TurnKit(float Degrees); // the turntable, by hand: it stays put a few seconds, then turns on
 	int32 ClipFrameIndex() const { return ClipFrame; }
 	int32 ClipFrameTotal() const { return ClipFrames; }

@@ -969,6 +969,7 @@ int32 URideMenu::NativePaint(const FPaintArgs& Args, const FGeometry& Geometry, 
 		return Layer;
 	}
 	Scale = Local.Y / 1080.f;
+	PixelScale = Geometry.Scale;
 	// What the mouse is over, from the last frame's hits; this frame's are made as it paints.
 	Hover.Reset();
 	for (int32 I = Hits.Num() - 1; I >= 0; --I)

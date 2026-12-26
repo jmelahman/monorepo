@@ -1253,30 +1253,75 @@ bool ARidePawn::BareHands() const
 	return (Profile.Kit[Gloves] >= 0 ? Profile.Kit[Gloves] : Part(Gloves).Default) == 0;
 }
 
+namespace RiderSlots
+{
+using namespace Veloverse::Kit;
+// import_rider.py's slots: the skin and the kit share the body's masks (C1..C6: jersey, accent,
+// shorts, socks, hair, skin), the helmet's and shoe's own first channel is the shell and the
+// upper, and the brows (M_Hair) are flat. A part left at -1 keeps the instance's own colour.
+struct FKitSlot
+{
+	const TCHAR* Instance;
+	const TCHAR* Parameter;
+	EPart Part;
+};
+const FKitSlot KitSlots[] = {
+	{TEXT("MI_Rider_Skin"), TEXT("C1"), Jersey}, {TEXT("MI_Rider_Skin"), TEXT("C2"), Accent},
+	{TEXT("MI_Rider_Skin"), TEXT("C3"), Shorts}, {TEXT("MI_Rider_Skin"), TEXT("C4"), Socks},
+	{TEXT("MI_Rider_Skin"), TEXT("C5"), Hair},   {TEXT("MI_Rider_Skin"), TEXT("C6"), Skin},
+	{TEXT("MI_Rider_Skin"), TEXT("C7"), Gloves},
+	{TEXT("MI_Rider_Kit"), TEXT("C1"), Jersey},  {TEXT("MI_Rider_Kit"), TEXT("C2"), Accent},
+	{TEXT("MI_Rider_Kit"), TEXT("C3"), Shorts},  {TEXT("MI_Rider_Kit"), TEXT("C4"), Socks},
+	{TEXT("MI_Rider_Kit"), TEXT("C5"), Hair},    {TEXT("MI_Rider_Kit"), TEXT("C6"), Skin},
+	{TEXT("MI_Rider_Kit"), TEXT("C7"), Gloves},
+	{TEXT("MI_Rider_Helmet"), TEXT("C1"), Helmet}, {TEXT("MI_Rider_Shoe"), TEXT("C1"), Shoes},
+	{TEXT("MI_Rider_Hair"), TEXT("Colour"), Hair},
+};
+} // namespace RiderSlots
+
+int32 ARidePawn::KitWorn(int32 Which) const
+{
+	using namespace RiderSlots;
+	if (Profile.Kit[Which] >= 0 || Which == Gloves)
+	{
+		return Profile.Kit[Which] >= 0 ? Profile.Kit[Which] : Part(Which).Default;
+	}
+	// Not picked: the swatch that is the body's own colour, if there is one. The two bodies came in
+	// different kit.
+	const USkeletalMesh* Mesh = RiderBody ? RiderBody->GetSkeletalMeshAsset() : nullptr;
+	if (!Mesh)
+	{
+		return Part(Which).Default;
+	}
+	for (const FSkeletalMaterial& Own : Mesh->GetMaterials())
+	{
+		const FString Name = Own.MaterialInterface ? Own.MaterialInterface->GetName() : FString();
+		for (const FKitSlot& S : KitSlots)
+		{
+			FLinearColor Colour;
+			// The skin's instance carries the kit's channels too, for the cuffs alone.
+			if (S.Part != Which || Name != S.Instance || (IsKitPart(Which) && Name == TEXT("MI_Rider_Skin")) ||
+			    !Own.MaterialInterface->GetVectorParameterValue(FHashedMaterialParameterInfo(FName(S.Parameter)), Colour))
+			{
+				continue;
+			}
+			for (int32 I = 0; I < SwatchCount(Which); ++I)
+			{
+				const FLinearColor Off = SwatchColour(Which, I) - Colour;
+				if (FMath::Abs(Off.R) + FMath::Abs(Off.G) + FMath::Abs(Off.B) < 0.012f)
+				{
+					return I;
+				}
+			}
+			return -1;
+		}
+	}
+	return Part(Which).Default;
+}
+
 void ARidePawn::ApplyKit()
 {
-	using namespace Veloverse::Kit;
-	// import_rider.py's slots: the skin and the kit share the body's masks (C1..C6: jersey, accent,
-	// shorts, socks, hair, skin), the helmet's and shoe's own first channel is the shell and the
-	// upper, and the brows (M_Hair) are flat. A part left at -1 keeps the instance's own colour.
-	struct FSlot
-	{
-		const TCHAR* Instance;
-		const TCHAR* Parameter;
-		EPart Part;
-	};
-	static const FSlot Slots[] = {
-		{TEXT("MI_Rider_Skin"), TEXT("C1"), Jersey}, {TEXT("MI_Rider_Skin"), TEXT("C2"), Accent},
-		{TEXT("MI_Rider_Skin"), TEXT("C3"), Shorts}, {TEXT("MI_Rider_Skin"), TEXT("C4"), Socks},
-		{TEXT("MI_Rider_Skin"), TEXT("C5"), Hair},   {TEXT("MI_Rider_Skin"), TEXT("C6"), Skin},
-		{TEXT("MI_Rider_Skin"), TEXT("C7"), Gloves},
-		{TEXT("MI_Rider_Kit"), TEXT("C1"), Jersey},  {TEXT("MI_Rider_Kit"), TEXT("C2"), Accent},
-		{TEXT("MI_Rider_Kit"), TEXT("C3"), Shorts},  {TEXT("MI_Rider_Kit"), TEXT("C4"), Socks},
-		{TEXT("MI_Rider_Kit"), TEXT("C5"), Hair},    {TEXT("MI_Rider_Kit"), TEXT("C6"), Skin},
-		{TEXT("MI_Rider_Kit"), TEXT("C7"), Gloves},
-		{TEXT("MI_Rider_Helmet"), TEXT("C1"), Helmet}, {TEXT("MI_Rider_Shoe"), TEXT("C1"), Shoes},
-		{TEXT("MI_Rider_Hair"), TEXT("Colour"), Hair},
-	};
+	using namespace RiderSlots;
 	// The glove's cuff is painted in the accent, so bare hands would keep an orange line round the
 	// wrist; the skin slot's accent is that cuff alone. The mitts' knit and seams go with it (Bare).
 	const auto Picked = [this](EPart P) { return Profile.Kit[P] >= 0 ? Profile.Kit[P] : Part(P).Default; };
@@ -1294,7 +1339,7 @@ void ARidePawn::ApplyKit()
 		{
 			const FString Name = Own[I].MaterialInterface ? Own[I].MaterialInterface->GetName() : FString();
 			UMaterialInstanceDynamic* Mid = nullptr;
-			for (const FSlot& S : Slots)
+			for (const FKitSlot& S : KitSlots)
 			{
 				if (Name != S.Instance)
 				{
@@ -4848,13 +4893,13 @@ struct FKitView
 const FKitView KitViews[] = {
 	{nullptr, FVector(9.f, 0.f, 78.f), 200.f, 190.f, 214.f},    // Whole
 	{TEXT("head"), FVector(0.f, 0.f, 6.f), 54.f, 46.f, 214.f}, // Head
-	{TEXT("spine_03"), FVector(4.f, 0.f, 0.f), 96.f, 84.f, 214.f}, // Torso
-	{TEXT("pelvis"), FVector(12.f, 0.f, -14.f), 92.f, 80.f, 208.f}, // Legs
+	{TEXT("spine_03"), FVector(16.f, 0.f, 2.f), 100.f, 92.f, 214.f}, // Torso
+	{TEXT("pelvis"), FVector(14.f, 0.f, -18.f), 80.f, 72.f, 208.f}, // Legs
 	{nullptr, FVector(0.f, 0.f, 38.f), 82.f, 74.f, 204.f},      // Socks
 	{nullptr, FVector(2.f, 0.f, 28.f), 66.f, 60.f, 204.f},      // Shoes
 	{TEXT("hand_r"), FVector(4.f, 0.f, 0.f), 46.f, 42.f, 222.f}, // Hands
 	{nullptr, FVector(9.f, 0.f, 62.f), 184.f, 186.f, 208.f},    // Bike
-	{TEXT("spine_03"), FVector(4.f, 0.f, -8.f), 136.f, 116.f, 214.f}, // Rider
+	{TEXT("spine_03"), FVector(6.f, 0.f, -20.f), 136.f, 116.f, 214.f}, // Rider
 };
 } // namespace
 
@@ -4934,7 +4979,8 @@ void ARidePawn::MakeKitPreview()
 	StudioCapture->ShowOnlyComponent(StudioRider);
 	// Three-point light, on channel 1 only: a warm key high on the camera's left, a cool rim from
 	// behind for the outline, and soft fills from the front/right, before a grey backdrop (below).
-	// Candelas, for the capture's fixed exposure (StudioCapture's look, below).
+	// Candelas, for the capture's fixed exposure (StudioCapture's look, below). None throws a shadow:
+	// the key's broke into ragged specks on the legs, close up.
 	auto Light = [this](ULocalLightComponent* L, const FVector& At, float Candelas, const FLinearColor& Colour, bool bShadow)
 	{
 		L->SetMobility(EComponentMobility::Movable);
@@ -4959,7 +5005,7 @@ void ARidePawn::MakeKitPreview()
 		L->SetSoftSourceRadius(60.f);
 		return L;
 	};
-	Light(Spot(TEXT("StudioKey"), 20.f, 40.f), FVector(-260.f, -300.f, 330.f), 45.f, FLinearColor(1.f, 0.95f, 0.88f), true);
+	Light(Spot(TEXT("StudioKey"), 20.f, 40.f), FVector(-260.f, -300.f, 330.f), 45.f, FLinearColor(1.f, 0.95f, 0.88f), false);
 	Light(Spot(TEXT("StudioRim"), 20.f, 40.f), FVector(240.f, 300.f, 270.f), 70.f, FLinearColor(0.82f, 0.9f, 1.f), false);
 	UPointLightComponent* Fill = NewObject<UPointLightComponent>(this, TEXT("StudioFill"));
 	Fill->SetSourceRadius(60.f);
@@ -5001,7 +5047,7 @@ void ARidePawn::MakeKitPreview()
 	}
 
 	StudioTarget = NewObject<UTextureRenderTarget2D>(this, TEXT("StudioTarget"));
-	StudioTarget->RenderTargetFormat = RTF_RGBA8; // sRGB, for the capture's tone-mapped colour
+	StudioTarget->RenderTargetFormat = RTF_RGBA8; // linear: the menu encodes it as it draws
 	StudioTarget->ClearColor = FLinearColor::Black;
 	StudioTarget->InitAutoFormat(StudioPixels.X, StudioPixels.Y);
 	StudioTarget->UpdateResourceImmediate(true);
@@ -5043,15 +5089,30 @@ void ARidePawn::StudioLook(int32 Variant)
 	Show.SetBloom(false);
 	Show.SetSkyLighting(false);
 	Show.SetGlobalIllumination(false);
-	// Fixed histogram exposure (Min=Max=1.0 EV100, Bias=2.2) with SkyLighting, GI, and Bloom
+	// Fixed histogram exposure (Min=Max=1.0 EV100, then the lift) with SkyLighting, GI, and Bloom
 	// disabled so the 72k-lux outdoor sky can never blow out the Kit studio preview.
-	static const float Lifts[] = {2.2f, 1.4f, 1.8f, 2.6f};
+	static const float Lifts[] = {1.6f, 1.2f, 2.f, 2.4f};
 	FPostProcessSettings& Look = StudioCapture->PostProcessSettings;
 	Look = FPostProcessSettings();
 	Look.bOverride_VignetteIntensity = true;
 	Look.VignetteIntensity = 0.f;
 	Look.bOverride_BloomIntensity = true;
 	Look.BloomIntensity = 0.f;
+	// The level's own grade reaches every capture, and turned navy bright blue and the grey backdrop
+	// cold: the picture a rider chooses colours by goes back to the engine's neutral one.
+	Look.bOverride_WhiteTemp = Look.bOverride_WhiteTint = true;
+	Look.bOverride_ColorSaturation = Look.bOverride_ColorContrast = Look.bOverride_ColorGamma = true;
+	Look.bOverride_ColorGain = Look.bOverride_ColorOffset = true;
+	Look.bOverride_ColorSaturationShadows = Look.bOverride_ColorSaturationMidtones = Look.bOverride_ColorSaturationHighlights = true;
+	Look.bOverride_ColorContrastShadows = Look.bOverride_ColorContrastMidtones = Look.bOverride_ColorContrastHighlights = true;
+	Look.bOverride_ColorGammaShadows = Look.bOverride_ColorGammaMidtones = Look.bOverride_ColorGammaHighlights = true;
+	Look.bOverride_ColorGainShadows = Look.bOverride_ColorGainMidtones = Look.bOverride_ColorGainHighlights = true;
+	Look.bOverride_ColorOffsetShadows = Look.bOverride_ColorOffsetMidtones = Look.bOverride_ColorOffsetHighlights = true;
+	Look.bOverride_FilmSlope = Look.bOverride_FilmToe = Look.bOverride_FilmShoulder = true;
+	Look.bOverride_FilmBlackClip = Look.bOverride_FilmWhiteClip = true;
+	Look.bOverride_SceneColorTint = Look.bOverride_ColorGradingIntensity = Look.bOverride_FilmGrainIntensity = true;
+	Look.ColorGradingIntensity = 0.f;
+	Look.FilmGrainIntensity = 0.f;
 	Look.bOverride_AutoExposureMethod = true;
 	Look.AutoExposureMethod = AEM_Histogram;
 	Look.bOverride_AutoExposureMinBrightness = true;
@@ -5097,8 +5158,13 @@ void ARidePawn::TurnKitPreview(float Dt)
 		return;
 	}
 	// -RideKitDump=<file.png>: the capture's own picture in each StudioLook, two seconds apart, for checking its
-	// light and exposure apart from the menu's drawing of it.
+	// light and exposure apart from the menu's drawing of it (linear, so darker than the page shows); -RideKitDumpView=<number> takes an EKitView.
 	StudioRunFor += Dt;
+	if (int32 View = 0; bDumping && FParse::Value(FCommandLine::Get(), TEXT("RideKitDumpView="), View))
+	{
+		StudioWants = static_cast<EKitView>(FMath::Clamp(View, 0, static_cast<int32>(EKitView::Rider)));
+		StudioHold = 4.f; // held at the view's own angle
+	}
 	FString Dump;
 	if (StudioDumps < 4 && StudioRunFor > 2.f * (StudioDumps + 1) && FParse::Value(FCommandLine::Get(), TEXT("RideKitDump="), Dump))
 	{

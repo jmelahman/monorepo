@@ -49,6 +49,7 @@ private:
 	UPROPERTY(Transient) TObjectPtr<URideMenu> Menu;
 	FString TourDir;
 	int32 TourStep = 0;
+	int32 TourKeys = -1; // the next of -RideTourKit's arrow keys; -1 before its page opens
 	float TourRide = 40.f;
 	int32 TourRoute = -1;
 	int32 TourChange = 0; // the route change's steps: open, shot, pick

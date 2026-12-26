@@ -176,6 +176,30 @@ void ARidePlayerController::KitTour()
 		++TourStep;
 		return;
 	}
+	// The keys go to the page as it was last painted, so each has a step to itself.
+	static const FKey Keys[] = {EKeys::Right, EKeys::Right, EKeys::Down, EKeys::Enter};
+	if (Page == 12 && TourKeys < static_cast<int32>(UE_ARRAY_COUNT(Keys)))
+	{
+		if (TourKeys < 0)
+		{
+			if (ARidePawn* R = Rider())
+			{
+				FRideProfile Changed = R->Profile;
+				Changed.Body = TEXT("male");
+				R->SetProfile(Changed);
+			}
+			Menu->SetKitTab(ERideKitTab::Helmet);
+		}
+		else
+		{
+			FSlateApplication::Get().ProcessKeyDownEvent(FKeyEvent(Keys[TourKeys], FModifierKeysState(), 0, false, 0, 0));
+			FSlateApplication::Get().ProcessKeyUpEvent(FKeyEvent(Keys[TourKeys], FModifierKeysState(), 0, false, 0, 0));
+			const ARidePawn* R = Rider();
+			UE_LOG(LogTemp, Display, TEXT("RIDE kit key %s: helmet %d"), *Keys[TourKeys].ToString(), R ? R->Profile.Kit[Veloverse::Kit::Helmet] : -2);
+		}
+		++TourKeys;
+		return;
+	}
 	++TourStep;
 	auto Dress = [this](const TCHAR* Body)
 	{
@@ -200,21 +224,7 @@ void ARidePlayerController::KitTour()
 	case 9: Dress(TEXT("female")); break;
 	case 10: Menu->SetKitTab(ERideKitTab::Jersey); break;
 	case 11: Menu->ScrollKit(560.f); break;
-	case 12:
-	{
-		// Through Slate, as a keyboard sends them: into the tiles, down a row, and worn.
-		Dress(TEXT("male"));
-		Menu->SetKitTab(ERideKitTab::Helmet);
-		const ARidePawn* R = Rider();
-		const int32 Before = R ? R->Profile.Kit[Veloverse::Kit::Helmet] : -2;
-		for (const FKey& Key : {EKeys::Right, EKeys::Right, EKeys::Down, EKeys::Enter})
-		{
-			FSlateApplication::Get().ProcessKeyDownEvent(FKeyEvent(Key, FModifierKeysState(), 0, false, 0, 0));
-			FSlateApplication::Get().ProcessKeyUpEvent(FKeyEvent(Key, FModifierKeysState(), 0, false, 0, 0));
-		}
-		UE_LOG(LogTemp, Display, TEXT("RIDE kit keys: helmet %d to %d"), Before, R ? R->Profile.Kit[Veloverse::Kit::Helmet] : -2);
-		break;
-	}
+	case 12: break; // the keys, above
 	case 13: Open(ERideMenuPage::Settings); Menu->SetTab(ERideSettingsTab::Ride); break;
 	default: Quit(); break;
 	}

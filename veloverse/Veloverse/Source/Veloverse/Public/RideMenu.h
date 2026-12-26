@@ -150,7 +150,8 @@ private:
 		}
 	};
 	mutable TArray<FHit> Hits;
-	mutable float Scale = 1.f;               // screen pixels a frame unit, from the last paint
+	mutable float Scale = 1.f;               // Slate units a frame unit, from the last paint
+	mutable float PixelScale = 1.f;          // screen pixels a Slate unit: the engine's own scaling by screen size
 	FVector2f Mouse = FVector2f(-1.f, -1.f); // in frame units
 	FString Focus;                           // the hit the keys move, ringed once they've been used
 	bool bKeys = false;

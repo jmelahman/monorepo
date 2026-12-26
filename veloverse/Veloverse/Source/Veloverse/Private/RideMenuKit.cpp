@@ -59,17 +59,16 @@ EKitView ViewOf(ERideKitTab Tab)
 FString PickName(int32 Part, int32 Pick)
 {
 	const K::FPart& Kp = K::Part(Part);
+	if (Pick < 0)
+	{
+		return TEXT("Original"); // the colour the body came in, which no swatch has
+	}
 	if (Pick < Kp.Swatches.Num())
 	{
-		return Kp.Swatches[FMath::Max(Pick, 0)].Name;
+		return Kp.Swatches[Pick].Name;
 	}
 	const Veloverse::FReward* Reward = K::KitReward(Pick - Kp.Swatches.Num());
 	return Reward ? FString(UTF8_TO_TCHAR(Reward->Name)) : FString();
-}
-
-int32 WornPick(const FRideProfile& Profile, int32 Part)
-{
-	return Profile.Kit[Part] >= 0 ? Profile.Kit[Part] : K::Part(Part).Default;
 }
 
 FString TileKey(const TCHAR* Kind, int32 I) { return FString::Printf(TEXT("%s%d"), Kind, I); }
@@ -194,8 +193,8 @@ void URideMenu::MakeKitTiles()
 		return;
 	}
 	// As many pixels as the tile covers, up to the photographs' own size.
-	const int32 WidthPx = FMath::Clamp(FMath::RoundToInt32(TileW * Scale), 64, 420);
-	const int32 Skin = KitTab == ERideKitTab::Gloves ? WornPick(Pawn->Profile, K::Skin) : -1;
+	const int32 WidthPx = FMath::Clamp(FMath::RoundToInt32(TileW * Scale * PixelScale), 64, 420);
+	const int32 Skin = KitTab == ERideKitTab::Gloves ? Pawn->KitWorn(K::Skin) : -1;
 	if (WidthPx != KitPlannedPx || KitTab != KitPlannedTab || Skin != KitPlannedSkin)
 	{
 		PlanKitTiles(WidthPx, Skin);
@@ -457,7 +456,7 @@ void URideMenu::PaintKit(FPaintContext& C) const
 	auto Colours = [&](int32 Which, const TCHAR* Own, const TCHAR* Theirs, float H)
 	{
 		const K::FPart& Kp = K::Part(Which);
-		const int32 Worn = WornPick(Profile, Which);
+		const int32 Worn = Pawn->KitWorn(Which);
 		for (int32 I = 0; I < K::SwatchCount(Which); ++I)
 		{
 			if (I == 0)
@@ -470,7 +469,7 @@ void URideMenu::PaintKit(FPaintContext& C) const
 			}
 			const bool bBare = Which == K::Gloves && I == 0;
 			Tile(TileKey(Kp.Key, I), PickName(Which, I),
-			     bBare ? K::SwatchColour(K::Skin, WornPick(Profile, K::Skin)) : K::SwatchColour(Which, I), I == Worn, H, 0,
+			     bBare ? K::SwatchColour(K::Skin, Pawn->KitWorn(K::Skin)) : K::SwatchColour(Which, I), I == Worn, H, 0,
 			     [Edit, Which, I] { Edit([Which, I](FRideProfile& Pr) { Pr.Kit[Which] = I; }); });
 		}
 	};
@@ -478,6 +477,7 @@ void URideMenu::PaintKit(FPaintContext& C) const
 	P.Out.PushClip(FSlateClippingZone(P.G.ToPaintGeometry(FVector2f(ClipW * P.S, (ListBottom - ListTop) * P.S),
 	                                                      FSlateLayoutTransform(FVector2f(ClipX * P.S, ListTop * P.S)))));
 	FString Wears; // the preview's caption
+	const auto Named = [](int32 Which, int32 Pick) { return Pick < 0 ? FString(TEXT("the original colour")) : PickName(Which, Pick); };
 	switch (KitTab)
 	{
 	case ERideKitTab::Outfits:
@@ -544,21 +544,24 @@ void URideMenu::PaintKit(FPaintContext& C) const
 		}
 		Colours(K::Skin, TEXT("Skin tone"), TEXT(""), TileH);
 		Colours(K::Hair, TEXT("Hair"), TEXT(""), 72.f);
-		Wears = FString::Printf(TEXT("%s skin, %s hair"), *PickName(K::Skin, WornPick(Profile, K::Skin)),
-		                        *PickName(K::Hair, WornPick(Profile, K::Hair)).ToLower());
+		Wears = FString::Printf(TEXT("%s skin, %s hair"), *PickName(K::Skin, Pawn->KitWorn(K::Skin)),
+		                        *PickName(K::Hair, Pawn->KitWorn(K::Hair)).ToLower());
 		break;
 	}
 	case ERideKitTab::Jersey:
 		Colours(K::Jersey, TEXT("Jersey"), TEXT("Jersey, from the outfits"), TileH);
 		Colours(K::Accent, TEXT("Accent"), TEXT("Accent, from the outfits"), TileH);
-		Wears = FString::Printf(TEXT("Wearing %s with %s"), *PickName(K::Jersey, WornPick(Profile, K::Jersey)),
-		                        *PickName(K::Accent, WornPick(Profile, K::Accent)));
+	{
+		const int32 Body = Pawn->KitWorn(K::Jersey), Trim = Pawn->KitWorn(K::Accent);
+		Wears = Body < 0 && Trim < 0 ? FString(TEXT("Wearing the original colours"))
+		                             : FString::Printf(TEXT("Wearing %s with %s"), *Named(K::Jersey, Body), *Named(K::Accent, Trim));
 		break;
+	}
 	default:
 	{
 		Colours(Part, TEXT("Colours"), TEXT("From the outfits"), TileH);
-		const FString Name = PickName(Part, WornPick(Profile, Part));
-		Wears = Part == K::Gloves && WornPick(Profile, Part) == 0 ? FString(TEXT("Bare hands")) : TEXT("Wearing ") + Name;
+		const int32 Worn = Pawn->KitWorn(Part);
+		Wears = Part == K::Gloves && Worn == 0 ? FString(TEXT("Bare hands")) : TEXT("Wearing ") + Named(Part, Worn);
 		break;
 	}
 	}
@@ -583,7 +586,8 @@ void URideMenu::PaintKit(FPaintContext& C) const
 	const float Vx = Px + Pw + 32.f, Vw = FMath::Max(C.W - 64.f - Vx, 200.f);
 	// Rendered half as sharp again as it's shown, less on a screen past 1440p, where that costs
 	// more than it shows.
-	const float Sharp = FMath::Min(FMath::Min(1.5f * P.S, FMath::Max(2.f, P.S)), 2560.f / Vw);
+	const float Shown = P.S * PixelScale; // screen pixels a frame unit
+	const float Sharp = FMath::Min(FMath::Min(1.5f * Shown, FMath::Max(2.f, Shown)), 2560.f / Vw);
 	const FIntPoint Pixels(FMath::RoundToInt32(Vw * Sharp / 8.f) * 8, FMath::RoundToInt32(High * Sharp / 8.f) * 8);
 	if (const FSlateBrush* Shot = Pawn->KitPreview(16.f * P.S, ViewOf(KitTab), Pixels))
 	{
