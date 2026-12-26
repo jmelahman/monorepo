@@ -1,6 +1,6 @@
 # Veloverse
 
-**A world built to ride.** A free, open-source indoor cycling simulator built in Unreal Engine 5 — five connected islands, Bluetooth FTMS smart trainer support, structured ERG workouts, and local training analytics, with no subscription.
+**A world built to ride.** A free, open-source indoor cycling simulator built in Unreal Engine 5 — five connected regions, Bluetooth FTMS smart trainer support, structured ERG workouts, and local training analytics, with no subscription.
 
 **[veloverse.app](https://veloverse.app)** · **[Source](https://github.com/Veloverse/Veloverse)**
 
@@ -14,7 +14,7 @@ Clip into a Bluetooth smart trainer, or try it with just a keyboard (`W`/`S` for
 
 ## The world
 
-Five connected islands form a single 156 km road network (22 junctions, 37 roads, overpasses, a roundabout, and no flat crossings). Pick turns on the fly, ride any of the eight built-in routes forward or in reverse, or lay out your own loops in the route builder.
+Five connected regions form a single 156 km road network (22 junctions, 37 roads, overpasses, a roundabout, and no flat crossings). Pick turns on the fly, ride any of the eight built-in routes forward or in reverse, or lay out your own loops in the route builder.
 
 - **Harbor Isle** — Waterfront bike paths and elevated rail-trail viaducts inspired by Chicago's Lakefront Trail and the 606, climbing out onto a Big Sur-style coast road of cliffs, guardrails, and ocean descents.
 - **Greenwood** — Dense pine and broadleaf forest lined with wildflowers and punchy rollers.
@@ -27,12 +27,12 @@ An automatic daylight arc moves from morning through midday to a low evening sun
 <p>
   <img src="docs/img/ride-lakefront.jpg" width="32%" alt="Rider on the Harbor Isle lakefront trail between open water and a tree-lined lawn, city towers ahead" />
   <img src="docs/img/ride-greenwood.jpg" width="32%" alt="Rider on a Greenwood road through tall grass and broadleaf trees, with water on the left" />
-  <img src="docs/img/ride-vael.jpg" width="32%" alt="Rider climbing a dirt road in Vael between grass, scree slopes, and dark pines" />
+  <img src="docs/img/ride-vael.jpg" width="32%" alt="Cockpit view of a dirt road climbing through Vael between tall grass, a scree slope, and dark pines, the bike computer showing 230 W" />
 </p>
 <p>
   <img src="docs/img/ride-moor.jpg" width="32%" alt="Rider on a dirt road on The Moor beside the sea, passing boulders and a sea stack" />
   <img src="docs/img/ride-frostholm.jpg" width="32%" alt="Rider on a cleared road through a snowy Frostholm valley of frosted trees, snow falling" />
-  <img src="docs/img/ride-lamplit-rain.jpg" width="32%" alt="Rider on the lakefront trail in evening rain, street lamps lit and puddles on the path" />
+  <img src="docs/img/ride-dusk.jpg" width="32%" alt="Rider on the lakefront trail in low evening sun, street lamps lit and boats out on the water" />
 </p>
 
 | Route | Distance |
