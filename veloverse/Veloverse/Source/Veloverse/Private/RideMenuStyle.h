@@ -5,6 +5,7 @@
 
 #include "CoreMinimal.h"
 #include "MapDef.h"
+#include "NumberFormat.h"
 #include "RideMenu.h"
 #include "SlatePainter.h"
 
@@ -84,16 +85,10 @@ inline const TCHAR* Cloud = TEXT("\uE08C"); // cloud
 inline const TCHAR* CloudRain = TEXT("\uE092"); // cloud-rain
 } // namespace Icons
 
-// "1,140"
-inline FString Thousands(double Value)
+// "1,140" or "1,924.5"
+inline FString Thousands(double Value, int32 Places = 0)
 {
-	const int64 N = FMath::RoundToInt64(FMath::Abs(Value));
-	FString Digits = FString::Printf(TEXT("%lld"), N);
-	for (int32 At = Digits.Len() - 3; At > 0; At -= 3)
-	{
-		Digits.InsertAt(At, TEXT(','));
-	}
-	return Value < -0.5 ? TEXT("-") + Digits : Digits;
+	return UTF8_TO_TCHAR(Veloverse::FormatThousands(Value, Places).c_str());
 }
 
 // 1:02:03, or 4:05 under an hour.

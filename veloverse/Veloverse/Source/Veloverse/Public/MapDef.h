@@ -415,5 +415,49 @@ inline bool StretchHasSea(const FMapDef& Map, std::string_view StretchName)
 {
 	return RegionFlagsFor(Map, StretchName).bSea;
 }
+
+struct FStretchSpan
+{
+	std::string Label;
+	double Metres = 0.0;
+};
+
+struct FNextRegion
+{
+	std::string Label; // empty when no different region (or finish on an open route) lies ahead
+	double Metres = 0.0;
+};
+
+// The next region to announce after stretch In on a route of LengthM metres, skipping stretches
+// whose display label matches the current region so the HUD never reads "HARBOR · Harbor in 1.2 km".
+inline FNextRegion NextRegionAfter(const std::vector<FStretchSpan>& Stretches, int In, double Here, double LengthM,
+                                   bool bClosed)
+{
+	const int N = static_cast<int>(Stretches.size());
+	if (In < 0)
+	{
+		if (N > 0)
+		{
+			return {Stretches[0].Label, Stretches[0].Metres - Here};
+		}
+		return !bClosed ? FNextRegion{"finish", LengthM - Here} : FNextRegion{};
+	}
+	if (In >= N)
+	{
+		return !bClosed ? FNextRegion{"finish", LengthM - Here} : FNextRegion{};
+	}
+	const std::string_view Current = Stretches[In].Label;
+	const int MaxSteps = bClosed ? (N - 1) : (N - 1 - In);
+	for (int Step = 1; Step <= MaxSteps; ++Step)
+	{
+		const int J = bClosed ? ((In + Step) % N) : (In + Step);
+		if (!EqualsIgnoreCase(Stretches[J].Label, Current))
+		{
+			const double Dist = J > In ? (Stretches[J].Metres - Here) : (LengthM - Here + Stretches[J].Metres);
+			return {Stretches[J].Label, Dist};
+		}
+	}
+	return !bClosed ? FNextRegion{"finish", LengthM - Here} : FNextRegion{};
+}
 } // namespace Maps
 } // namespace Veloverse

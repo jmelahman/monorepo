@@ -111,6 +111,75 @@ map=$(oc_map_level "${caller_map:-${OC_MAP:-}}") || exit 1
 used_cvars=${caller_cvars:-${OC_CVARS:-}}
 echo "ride_test: size $res, level $map, cvars ${used_cvars:-none}"
 echo "ride_test: profile ${profile:-clean}"
+# Effective resolution, render scale and grass density at start (friction 337), so before/after
+# comparisons notice when settings differ.
+eff_w=${res%x*} eff_h=${res#*x}
+for arg in "${game_args[@]}"; do
+	arg_lc=${arg,,}
+	if [[ $arg_lc =~ ^-resx=([0-9]+)$ ]]; then eff_w=${BASH_REMATCH[1]}; fi
+	if [[ $arg_lc =~ ^-resy=([0-9]+)$ ]]; then eff_h=${BASH_REMATCH[1]}; fi
+done
+eff_res="${eff_w}x${eff_h}"
+if [ -n "${OC_TOUR:-}" ]; then
+	eff_quality=2 eff_upscaling=1
+	if [ -n "$profile" ] && [ -r "$profile" ]; then
+		p_q=$(sed -n 's/.*"graphics_quality"[[:space:]]*:[[:space:]]*\(-\{0,1\}[0-9][0-9]*\).*/\1/p' "$profile" | head -1)
+		p_u=$(sed -n 's/.*"upscaling"[[:space:]]*:[[:space:]]*\([0-9][0-9]*\).*/\1/p' "$profile" | head -1)
+		[ -z "$p_q" ] || eff_quality=$p_q
+		[ -z "$p_u" ] || eff_upscaling=$p_u
+	fi
+	if q=$(value RideQuality=); then
+		[[ $q =~ ^-?[0-9]+$ ]] && eff_quality=$q
+	fi
+	((eff_quality < 0)) && eff_quality=2
+	((eff_quality > 3)) && eff_quality=3
+	case $eff_upscaling in
+	0) eff_scale=100 ;;
+	2) eff_scale=67 ;;
+	3) eff_scale=50 ;;
+	*) eff_scale=75 ;;
+	esac
+else
+	eff_quality=3
+	if q=$(value RideQuality=); then
+		[[ $q =~ ^-?[0-9]+$ ]] && eff_quality=$q
+	fi
+	((eff_quality < 0)) && eff_quality=0
+	((eff_quality > 4)) && eff_quality=4
+	# BaseScalability.ini PerfIndexValues_ResolutionQuality="50 71 87 100 100"
+	case $eff_quality in
+	0) eff_scale=50 ;;
+	1) eff_scale=71 ;;
+	2) eff_scale=87 ;;
+	*) eff_scale=100 ;;
+	esac
+fi
+foliage_q=$eff_quality
+((foliage_q > 3)) && foliage_q=3
+eff_grass=$(awk -v sec="[FoliageQuality@$foliage_q]" '
+	$0 == sec { in_sec = 1; next }
+	/^\[/ { in_sec = 0 }
+	in_sec && /^grass\.DensityScale=/ { sub(/^grass\.DensityScale=/, ""); sub(/[[:space:]]*$/, ""); print; exit }
+' "$here/../Veloverse/Config/DefaultScalability.ini" 2>/dev/null)
+[ -n "$eff_grass" ] || eff_grass=unknown
+# Explicit cvar overrides in launch order: OC_CVARS (-dpcvars), -RideCVars, -ExecCmds.
+cvar_sources=("$used_cvars")
+for arg in "${game_args[@]}"; do
+	arg_lc=${arg,,}
+	if [[ $arg_lc == -ridecvars=* ]]; then cvar_sources+=("${arg#*=}"); fi
+done
+for arg in "${game_args[@]}"; do
+	arg_lc=${arg,,}
+	if [[ $arg_lc == -execcmds=* ]]; then cvar_sources+=("${arg#*=}"); fi
+done
+for src in "${cvar_sources[@]}"; do
+	[ -n "$src" ] || continue
+	v=$(grep -Eoi '(^|[^a-zA-Z0-9.])r\.ScreenPercentage[= ][0-9.]+' <<<"$src" | tail -1 | sed 's/.*[= ]//')
+	[ -z "$v" ] || eff_scale=$v
+	v=$(grep -Eoi '(^|[^a-zA-Z0-9.])grass\.DensityScale[= ][0-9.]+' <<<"$src" | tail -1 | sed 's/.*[= ]//')
+	[ -z "$v" ] || eff_grass=$v
+done
+echo "ride_test: effective res $eff_res, render scale ${eff_scale}%, grass density $eff_grass"
 ride=(-RideWatts="${1:-220}" -RideShots="${2:-10,40,80}" -RideStart="${3:-0}" -RideShotDir="$OUT")
 [ -n "${OC_TOUR:-}" ] && ride=(-RideTour="$OUT")
 # The game quits 2 s after its last screenshot, even part way through a CSV capture.

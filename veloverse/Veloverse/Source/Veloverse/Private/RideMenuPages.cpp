@@ -301,8 +301,6 @@ void URideMenu::PaintStart(FPaintContext& C) const
 	}
 
 	// The title.
-	P.Icon(Icons::Bike, 120.f, 104.f, 24.f, C.Accent);
-	P.Text(156.f, Mid(116.f, 15.f), TEXT("RIDE THE ISLES"), P.Font("Bold", 15.f, 0.24f), C.Accent);
 	P.Text(114.f, 238.f, TEXT("Veloverse"), P.Serif(104.f), Ink);
 
 	// Ride: the route as it's set, from where it starts.
@@ -2252,8 +2250,8 @@ void URideMenu::PaintStats(FPaintContext& C) const
 			FString Value, Unit;
 		};
 		const FTotal Row[6] = {
-			{T.Rides == 1 ? TEXT("Ride") : TEXT("Rides"), FString::FromInt(T.Rides), FString()},
-			{TEXT("Distance"), U::Number(U::Long(T.Km * 1000.0), 1), U::LongUnit()},
+			{T.Rides == 1 ? TEXT("Ride") : TEXT("Rides"), Thousands(T.Rides), FString()},
+			{TEXT("Distance"), Thousands(U::Long(T.Km * 1000.0), 1), U::LongUnit()},
 			{TEXT("Riding time"), Hours(T.Seconds), FString()},
 			{TEXT("Climbing"), Thousands(U::Height(T.Climbed)), U::HeightUnit()},
 			{TEXT("Energy"), Thousands(T.Kj), TEXT("kJ")},
@@ -2325,7 +2323,7 @@ void URideMenu::PaintStats(FPaintContext& C) const
 		{
 			const float Gy = Base - Ch * G / 3.f;
 			P.Rect(Gx, Gy, Gw, 1.f, InkA(G == 0 ? 0.2f : 0.07f));
-			P.Text(Gx - 12.f, Mid(Gy, 13.f), U::Number(Step * G, 0), P.Font("Medium", 13.f), Muted, EAlign::Right);
+			P.Text(Gx - 12.f, Mid(Gy, 13.f), Thousands(Step * G), P.Font("Medium", 13.f), Muted, EAlign::Right);
 		}
 		const float BarGap = FMath::Clamp(Gw * 0.017f, 6.f, 14.f), Bw = (Gw - 11.f * BarGap) / 12.f;
 		for (int32 I = 0; I < 12; ++I)
@@ -2335,7 +2333,7 @@ void URideMenu::PaintStats(FPaintContext& C) const
 			if (Shown[I] > 0.0)
 			{
 				P.Round(Bx, Base - FMath::Max(H, 3.f), Bw, FMath::Max(H, 3.f), 4.f, I == 11 ? C.Accent : InkA(0.32f));
-				P.Text(Bx + Bw * 0.5f, Base - H - 8.f, U::Number(Shown[I], 0), P.Font("Medium", 13.f), Soft,
+				P.Text(Bx + Bw * 0.5f, Base - H - 8.f, Thousands(Shown[I]), P.Font("Medium", 13.f), Soft,
 				       EAlign::Centre);
 			}
 			if (I % 2 == 1 && WeekStarts.IsValidIndex(I))
@@ -2517,7 +2515,7 @@ void URideMenu::PaintStats(FPaintContext& C) const
 		const FLinearColor Colour = bElsewhere ? InkA(0.4f) : IslandColour(IslandKm[I].Key, CurrentMap());
 		const double Shown = U::Long(IslandKm[I].Value * 1000.0);
 		P.Text(IslX + 28.f, Iy, IslandLabel(IslandKm[I].Key, CurrentMap()), P.Font("Medium", 15.f), bElsewhere ? Soft : Ink);
-		P.Text(IslX + IslW - 28.f, Iy, U::Number(Shown, Shown < 9.95 ? 1 : 0) + TEXT(" ") + U::LongUnit(),
+		P.Text(IslX + IslW - 28.f, Iy, Thousands(Shown, Shown < 9.95 ? 1 : 0) + TEXT(" ") + U::LongUnit(),
 		       P.Font("Medium", 15.f), Soft, EAlign::Right);
 		P.Round(IslX + 28.f, Iy + 8.f, IslBarW, 8.f, 4.f, InkA(0.08f));
 		if (IslandKm[I].Value > 0.0)

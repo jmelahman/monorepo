@@ -138,6 +138,28 @@ int main()
 	Check(&Maps::ResolveLastMap("coast_test", PlayerMaps) == &Def, "dev last_map falls back when dev maps are off");
 	Check(&Maps::ResolveLastMap("coast_test", DevMaps) == DevMap, "dev last_map resolves when dev maps are on");
 
+	// NextRegionAfter: never repeat the current region name.
+	{
+		const std::vector<Maps::FStretchSpan> Loop = {{"Harbor", 0.0}, {"The Coast", 2000.0}, {"Harbor", 7000.0}};
+		const Maps::FNextRegion FromFirst = Maps::NextRegionAfter(Loop, 0, 500.0, 8900.0, true);
+		Check(FromFirst.Label == "The Coast" && Near(FromFirst.Metres, 1500.0), "next region from Harbor is The Coast");
+		const Maps::FNextRegion FromWrap = Maps::NextRegionAfter(Loop, 2, 7700.0, 8900.0, true);
+		Check(FromWrap.Label == "The Coast" && Near(FromWrap.Metres, 3200.0),
+		      "closed loop wrap skips same-name Harbor to next different region");
+
+		const std::vector<Maps::FStretchSpan> SameAdj = {{"Harbor", 0.0}, {"harbor", 1200.0}, {"Greenwood", 3000.0}};
+		const Maps::FNextRegion Skipped = Maps::NextRegionAfter(SameAdj, 0, 200.0, 5000.0, true);
+		Check(Skipped.Label == "Greenwood" && Near(Skipped.Metres, 2800.0),
+		      "adjacent same-name stretches are skipped case-insensitively");
+
+		const std::vector<Maps::FStretchSpan> OnlyHarbor = {{"Harbor", 0.0}, {"Harbor", 2000.0}};
+		const Maps::FNextRegion ClosedSame = Maps::NextRegionAfter(OnlyHarbor, 0, 800.0, 4000.0, true);
+		Check(ClosedSame.Label.empty(), "closed loop in one region reports no next region");
+		const Maps::FNextRegion OpenSame = Maps::NextRegionAfter(OnlyHarbor, 0, 800.0, 4000.0, false);
+		Check(OpenSame.Label == "finish" && Near(OpenSame.Metres, 3200.0),
+		      "open route remaining in one region reports finish");
+	}
+
 	std::printf("%s\n", Failures ? "FAILED" : "passed");
 	return Failures ? 1 : 0;
 }

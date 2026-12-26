@@ -237,6 +237,20 @@ run 0 env OC_MAP=/Game/Other OC_CVARS=mine=1 bash "$scripts/ride_test.sh" 220 10
 says_used /Game/Other mine=1
 rm "$ue/local.env"
 
+# Effective resolution, render scale and grass density printed at start (friction 337).
+run 0 bash "$scripts/ride_test.sh" 220 10
+says "ride_test: effective res 1920x1080, render scale 100%, grass density 0.38"
+run 0 env OC_RES=1280x720 OC_CVARS="r.ScreenPercentage=66.6;grass.DensityScale=0.5" \
+	bash "$scripts/ride_test.sh" 220 10 0 -RideQuality=1 -RideCVars=grass.DensityScale=0.25 -ExecCmds="r.TSR.History.ScreenPercentage 200,r.ScreenPercentage 80"
+says "ride_test: effective res 1280x720, render scale 80%, grass density 0.25"
+run 0 bash "$scripts/ride_test.sh" 220 10 0 -RideQuality=0 -resx=1600 -resy=900
+says "ride_test: effective res 1600x900, render scale 50%, grass density 0.24"
+cat >"$tmp/tour_profile.json" <<'JSON'
+{"graphics_quality": 1, "upscaling": 2}
+JSON
+run 0 env OC_TOUR=1 OC_PROFILE="$tmp/tour_profile.json" bash "$scripts/ride_test.sh" 220 10
+says "ride_test: effective res 1920x1080, render scale 67%, grass density 0.32"
+
 # play.sh rides the shipped level too. It detaches, so wait for the stub.
 played() { # MAP [VAR=VALUE...]
 	local want=$1

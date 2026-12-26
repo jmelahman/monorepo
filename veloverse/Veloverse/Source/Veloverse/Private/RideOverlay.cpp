@@ -404,21 +404,20 @@ int32 URideOverlay::NativePaint(const FPaintArgs& Args, const FGeometry& Geometr
 			}
 			const FString Name =
 			    In == INDEX_NONE ? FString(TEXT("Loop")) : VeloverseMenu::IslandLabel(Stretches[In].Name, Pawn->CurrentMap());
+			std::vector<Veloverse::Maps::FStretchSpan> Spans;
+			Spans.reserve(static_cast<size_t>(Stretches.Num()));
+			for (const FRideStretch& S : Stretches)
+			{
+				const FString StretchLabel = VeloverseMenu::IslandLabel(S.Name, Pawn->CurrentMap());
+				Spans.push_back({std::string(TCHAR_TO_UTF8(*StretchLabel)), S.Metres});
+			}
+			const Veloverse::Maps::FNextRegion NextReg =
+			    Veloverse::Maps::NextRegionAfter(Spans, In, Here, LengthM, bClosed);
 			FString NextName, NextIn;
-			if (Stretches.IsValidIndex(In + 1))
+			if (!NextReg.Label.empty())
 			{
-				NextName = VeloverseMenu::IslandLabel(Stretches[In + 1].Name, Pawn->CurrentMap());
-				NextIn = Km(Stretches[In + 1].Metres - Here);
-			}
-			else if (bClosed && Stretches.Num() > 1)
-			{
-				NextName = VeloverseMenu::IslandLabel(Stretches[0].Name, Pawn->CurrentMap());
-				NextIn = Km(LengthM - Here + Stretches[0].Metres);
-			}
-			else if (!bClosed)
-			{
-				NextName = TEXT("finish");
-				NextIn = Km(LengthM - Here);
+				NextName = UTF8_TO_TCHAR(NextReg.Label.c_str());
+				NextIn = Km(static_cast<float>(NextReg.Metres));
 			}
 			const FSlateFontInfo NameFont = P.Font("Bold", 12.f, 0.06f);
 			const float Line = Top + 104.f;
