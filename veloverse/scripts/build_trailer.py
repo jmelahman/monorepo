@@ -1,6 +1,16 @@
-"""Capture and assemble the Veloverse 30.34 s cinema teaser v3 (1080p or 4K60 master).
+"""Capture and assemble Veloverse trailers (teaser v3, hero loop, and v1.1 Steam trailer).
 
-Usage (``--hero`` instead captures the landing page's 18 s seamless loop, no text or HUD):
+Usage:
+  # Dry run of the v1.1 Steam 60 s gameplay trailer (stdlib only, no Unreal or ffmpeg):
+  python3 scripts/build_trailer.py --steam --dry-run [--batch 1]
+
+  # Capture batch 1..4 inside vv (resumable ~15 min Unreal jobs):
+  python3 -I scripts/build_trailer.py --steam --batch 1 --skip-existing
+
+  # Assemble final 1080p30 Steam MP4 (numpy/scipy/pillow + ffmpeg):
+  python3 scripts/build_trailer.py --steam --assemble-only [--ffmpeg /path/to/ffmpeg]
+
+  # Legacy teaser v3 / landing-page loop:
   uv run -q --no-project --with numpy --with scipy --with pillow --with imageio-ffmpeg \\
     python -I scripts/build_trailer.py [--master] [--assemble-only] \\
     [--shots 09_mc_coast_eve,14_ui_stats_basic] [--music /path/to/track.wav] [--music-offset 26.16]
@@ -18,23 +28,60 @@ import sys
 import wave
 from dataclasses import dataclass, replace
 
-import imageio_ffmpeg
-import numpy as np
-from PIL import Image, ImageDraw, ImageFilter, ImageFont
-from scipy import signal
-from scipy.io import wavfile
-
+HERE = os.path.dirname(os.path.abspath(__file__))
+REPO_ROOT = os.path.dirname(HERE)
 UE_BIN = os.path.join(os.environ.get("UE_ROOT", ""), "Engine/Binaries/Linux/UnrealEditor")
 PROJECT = "/workspace/ue/Veloverse/Veloverse.uproject"
 MAP = "/Game/World/L_World"
-AUDIO_DIR = "/workspace/veloverse/Veloverse/Content/Audio"
+AUDIO_DIRS = (
+    "/workspace/ue/Veloverse/Content/Audio",
+    os.path.expanduser("~/.cache/veloverse/Veloverse/Content/Audio"),
+    "/workspace/veloverse/Veloverse/Content/Audio",
+    os.path.join(REPO_ROOT, "Veloverse/Content/Audio"),
+)
 FAB_AUDIO = "/workspace/ue/fab/audio"
-FONT_DIR = "/workspace/ue/Veloverse/Content/Menu"
+FONT_DIRS = (
+    "/workspace/ue/Veloverse/Content/Menu",
+    os.path.expanduser("~/.cache/veloverse/Veloverse/Content/Menu"),
+    os.path.join(REPO_ROOT, "steam-release/fonts"),
+    os.path.join(REPO_ROOT, "Veloverse/Fonts"),
+)
+
+
+def _resolve_ffmpeg(override: str | None = None) -> str:
+    for candidate in (override, os.environ.get("FFMPEG"), shutil.which("ffmpeg")):
+        if candidate and os.path.exists(candidate):
+            return candidate
+    try:
+        import imageio_ffmpeg
+
+        return imageio_ffmpeg.get_ffmpeg_exe()
+    except ImportError as exc:
+        raise RuntimeError(
+            "ffmpeg not found: pass --ffmpeg, set FFMPEG, install imageio-ffmpeg, or run inside vv"
+        ) from exc
+
+
+def _resolve_audio_path(rel_or_abs: str) -> str | None:
+    if os.path.isabs(rel_or_abs):
+        return rel_or_abs if os.path.exists(rel_or_abs) else None
+    for base in AUDIO_DIRS:
+        cand = os.path.join(base, rel_or_abs)
+        if os.path.exists(cand):
+            return cand
+    return None
+
+
+def _font_path(filename: str) -> str:
+    for base in FONT_DIRS:
+        cand = os.path.join(base, filename)
+        if os.path.exists(cand):
+            return cand
+    raise FileNotFoundError(f"Font {filename} not found in {FONT_DIRS}")
 
 
 def _load_scratch():
-    here = os.path.dirname(os.path.abspath(__file__))
-    spec = importlib.util.spec_from_file_location("scratch", os.path.join(here, "scratch.py"))
+    spec = importlib.util.spec_from_file_location("scratch", os.path.join(HERE, "scratch.py"))
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
@@ -43,6 +90,14 @@ def _load_scratch():
 scratch = _load_scratch()
 OUT_ROOT = os.environ.get("OC_TRAILER_OUT") or scratch.scratch_path("trailer")
 DEFAULT_MUSIC = os.path.join(OUT_ROOT, "Nocturnal Pulse.wav")
+STEAM_MUSIC = os.path.expanduser("~/.cache/veloverse-suno/canopy_pause_take1.wav")
+STEAM_MUSIC_OFFSET = 0.115  # measured first downbeat (docs/audio/suno-tracks.md)
+STEAM_BAR = 2.5  # 96 BPM -> 2.500 s per bar, 1.250 s half-bar
+STEAM_VIDEO_KBPS = 9000
+STEAM_MIN_KBPS = 6500
+STEAM_MAX_KBPS = 14000
+STEAM_BUF_KBPS = 18000
+STEAM_SUBTITLE = "Open-world indoor cycling · Coming to Steam"
 TARGET_SR = 48000
 
 # Exact bar duration at 146.3 BPM (73.15 BPM half-time): 1 bar = 1.640 s, half-bar = 0.820 s.
@@ -69,6 +124,8 @@ class Shot:
     vignette: float = 0.0  # a vignette alone, its angle in radians (ffmpeg's default is pi/5)
     push: float = 0.0  # a slow zoom in over the shot, as a fraction of the frame
     mirror: bool = False  # flipped left to right before the text, to set the direction of travel
+    batch: int = 1  # resumable ~15 min capture batch (1..4 for STEAM_SHOTS)
+    island: str = ""  # region label for dry-run coverage checks
 
 
 # 30.5 s beat-locked teaser v3, shot in the 5 Dec world. Starts are metres along
@@ -292,6 +349,311 @@ SHOTS: list[Shot] = [
 ]
 
 
+# ---------------------------------------------------------------------------
+# v1.1 Steam gameplay trailer (60.00 s = 24 bars @ 96 BPM, canopy_pause_take1.wav)
+# Matches steam-release/trailer/SHOTS.md: world-first, rider small/from behind,
+# zero face close-ups, first 10 s legible without sound, 70.8% HUD-on gameplay,
+# all five islands, rain spray, falling snow, RoboPacers, workout HUD, relocated
+# lighthouse. Zero spaces inside any Unreal CLI argument.
+# ---------------------------------------------------------------------------
+STEAM_CUTS = (
+    0.0,
+    5.0,
+    10.0,
+    15.0,
+    20.0,
+    23.75,
+    28.75,
+    33.75,
+    38.75,
+    42.5,
+    47.5,
+    52.5,
+    55.0,
+    60.0,
+)
+
+
+def steam_span(i: int) -> float:
+    return STEAM_CUTS[i + 1] - STEAM_CUTS[i]
+
+
+STEAM_SHOTS: list[Shot] = [
+    Shot(
+        "s01_harbor_open",
+        steam_span(0),
+        [
+            "-RideStart=1000",
+            "-RideWatts=205",
+            "-RideView=2",
+            "-RideBody=male",
+            "-RideBike=road_midnight",
+            "-RideTimeOfDay=1",
+            "-RideWeather=1",
+        ],
+        settle_sec=10.0,
+        hud=True,
+        story_text="Open-world indoor cycling.",
+        story_start=0.25,
+        story_dur=3.9,
+        story_pos="upper",
+        story_fade=0.35,
+        batch=1,
+        island="Harbor",
+    ),
+    Shot(
+        "s02_vael_bridge_pack",
+        steam_span(1),
+        [
+            "-RideStart=26750",
+            "-RideWatts=200",
+            "-RideView=2",
+            "-RideBody=male",
+            "-RideBike=road_midnight",
+            "-RidePacer=2",
+            "-RideTimeOfDay=1",
+            "-RideWeather=1",
+            "-RideSunYaw=-41",
+            "-RideSunPitch=16",
+            "-RideFogMul=0.6",
+            "-RideCine=track,-24,0.3,5.2,4.2,54",
+        ],
+        settle_sec=10.0,
+        hud=False,
+        story_text="Five islands. One open road.",
+        story_start=0.35,
+        story_dur=3.9,
+        story_pos="upper",
+        story_fade=0.35,
+        batch=1,
+        island="Vael",
+    ),
+    Shot(
+        "s03_coast_turnout_hud",
+        steam_span(2),
+        [
+            "-RideStart=8780",
+            "-RideWatts=210",
+            "-RideView=2",
+            "-RideBody=female",
+            "-RideBike=gravel_ochre",
+            "-RideTimeOfDay=2",
+            "-RideWeather=1",
+            "-RideSunPitch=34",
+        ],
+        settle_sec=12.0,
+        hud=True,
+        batch=1,
+        island="The Coast",
+    ),
+    Shot(
+        "s04_greenwood_descent",
+        steam_span(3),
+        [
+            "-RideStart=19535",
+            "-RideWatts=210",
+            "-RideView=2",
+            "-RideBody=male",
+            "-RideBike=road_coral",
+            "-RideTimeOfDay=2",
+            "-RideWeather=1",
+            "-RideSunPitch=34",
+            "-RideFogMul=2.6",
+            "-RideTreeCull=800",
+            "-RideSway",
+            "-RideMotion=2",
+        ],
+        settle_sec=12.0,
+        hud=True,
+        batch=2,
+        island="Greenwood",
+    ),
+    Shot(
+        "s05_greenwood_cockpit",
+        steam_span(4),
+        [
+            "-RideStart=25500",
+            "-RideWatts=195",
+            "-RideView=1",
+            "-RideBody=female",
+            "-RideBike=endurance_jade",
+            "-RideTimeOfDay=2",
+            "-RideWeather=1",
+            "-RidePanel=power_3s,cadence,heart_zone,climb_left",
+            "-RidePower3s",
+        ],
+        settle_sec=12.0,
+        hud=True,
+        story_text="Connect your smart trainer.",
+        story_start=0.35,
+        story_dur=2.8,
+        story_pos="upper",
+        story_fade=0.35,
+        batch=2,
+        island="Greenwood",
+    ),
+    Shot(
+        "s06_vael_valley_wide",
+        steam_span(5),
+        [
+            "-RideStart=36200",
+            "-RideWatts=195",
+            "-RideView=2",
+            "-RideBody=female",
+            "-RideBike=road_midnight",
+            "-RideTimeOfDay=1",
+            "-RideWeather=1",
+            "-RideSunYaw=144",
+            "-RideSunPitch=15",
+            "-RideCine=track,-26,2,5.5,5.2,48",
+        ],
+        settle_sec=10.0,
+        hud=False,
+        batch=2,
+        island="Vael",
+    ),
+    Shot(
+        "s07_vael_tower_hud",
+        steam_span(6),
+        [
+            "-RideStart=38680",
+            "-RideWatts=205",
+            "-RideView=2",
+            "-RideBody=male",
+            "-RideBike=endurance_jade",
+            "-RideTimeOfDay=2",
+            "-RideWeather=1",
+            "-RideSunPitch=28",
+        ],
+        settle_sec=12.0,
+        hud=True,
+        batch=3,
+        island="Vael",
+    ),
+    Shot(
+        "s08_frostholm_snow",
+        steam_span(7),
+        [
+            "-RideStart=46450",
+            "-RideWatts=200",
+            "-RideView=2",
+            "-RideBody=female",
+            "-RideBike=gravel_ochre",
+            "-RideTimeOfDay=2",
+            "-RideWeather=3",
+        ],
+        settle_sec=12.0,
+        hud=True,
+        story_text="Weather that changes the ride.",
+        story_start=0.35,
+        story_dur=3.7,
+        story_pos="upper",
+        story_fade=0.35,
+        batch=3,
+        island="Frostholm",
+    ),
+    Shot(
+        "s09_moor_turbines_hud",
+        steam_span(8),
+        [
+            "-RideStart=58586",
+            "-RideWatts=195",
+            "-RideView=2",
+            "-RideBody=male",
+            "-RideBike=gravel_ochre",
+            "-RideTimeOfDay=1",
+            "-RideWeather=1",
+            "-RideSunPitch=16",
+        ],
+        settle_sec=12.0,
+        hud=True,
+        batch=3,
+        island="The Moor",
+    ),
+    Shot(
+        "s10_coast_rain_spray",
+        steam_span(9),
+        [
+            "-RideStart=10050",
+            "-RideWatts=240",
+            "-RideView=2",
+            "-RideBody=female",
+            "-RideBike=road_coral",
+            "-RideTimeOfDay=2",
+            "-RideWeather=3",
+        ],
+        settle_sec=12.0,
+        hud=True,
+        batch=4,
+        island="The Coast",
+    ),
+    Shot(
+        "s11_harbor_workout_dusk",
+        steam_span(10),
+        [
+            "-RideStart=71000",
+            "-RideWatts=205",
+            "-RideView=1",
+            "-RideBody=male",
+            "-RideBike=endurance_jade",
+            "-RideTimeOfDay=3",
+            "-RideWeather=3",
+            "-RideSunPitch=5.5",
+            "-RideWorkout=Sweet",
+            "-RideWorkoutSkip=615",
+        ],
+        settle_sec=12.0,
+        hud=True,
+        story_text="Structured workouts. Built in.",
+        story_start=0.35,
+        story_dur=3.7,
+        story_pos="upper",
+        story_fade=0.35,
+        batch=4,
+        island="Harbor",
+    ),
+    Shot(
+        "s12_harbor_peloton_eve",
+        steam_span(11),
+        [
+            "-RideStart=72705",
+            "-RideWatts=205",
+            "-RideView=2",
+            "-RideBody=female",
+            "-RideBike=road_midnight",
+            "-RidePacer=3",
+            "-RideTimeOfDay=3",
+            "-RideWeather=1",
+            "-RideSunPitch=6.5",
+        ],
+        settle_sec=10.0,
+        hud=False,
+        batch=4,
+        island="Harbor",
+    ),
+    Shot(
+        "s13_finale_lighthouse",
+        steam_span(12),
+        [
+            "-RideTimeOfDay=3",
+            "-RideWeather=1",
+            "-RideSunYaw=342",
+            "-RideSunPitch=5",
+            "-RideFogMul=0.55",
+            "-RideTreeCull=900",
+            "-RideDrone=3920,1980,32,3320,2260,18,3820,2040,40,3100,2340,28",
+        ],
+        settle_sec=10.0,
+        hud=False,
+        fade_in=0.45,
+        fade_out=1.3,
+        title_overlay=True,
+        batch=4,
+        island="Harbor",
+    ),
+]
+
+
 # The landing page's background loop (docs/media/hero-loop.mp4): six calm takes of the teaser's
 # shots, with no title, story text or HUD: the evening bridge, Greenwood and the lakefront from the
 # bars, the coast road above the sea stacks (the site's Coast still) and the S-bend just below it,
@@ -362,9 +724,11 @@ def hero_shots() -> list[Shot]:
     return shots
 
 
-def assemble_hero(shots: list[Shot], clips_dir: str, fps: int, out_mp4: str) -> None:
+def assemble_hero(
+    shots: list[Shot], clips_dir: str, fps: int, out_mp4: str, ffmpeg_bin: str | None = None
+) -> None:
     """Crossfade the takes into one seamless loop and encode it for the web (H.264, no audio)."""
-    ffmpeg = imageio_ffmpeg.get_ffmpeg_exe()
+    ffmpeg = _resolve_ffmpeg(ffmpeg_bin)
     x = HERO_XFADE
     inputs: list[str] = []
     graph: list[str] = []
@@ -428,20 +792,11 @@ def assemble_hero(shots: list[Shot], clips_dir: str, fps: int, out_mp4: str) -> 
     print(f"[done] {out_mp4} ({length:.2f} s, {mb:.1f} MB)", flush=True)
 
 
-def capture_shot(shot: Shot, width: int, height: int, fps: int, clips_dir: str) -> None:
-    shot_dir = os.path.join(clips_dir, shot.name)
-    if os.path.islink(shot_dir):
-        os.unlink(shot_dir)
-    elif os.path.exists(shot_dir):
-        shutil.rmtree(shot_dir)
-    os.makedirs(shot_dir, exist_ok=True)
-    os.chmod(shot_dir, 0o777)
-
-    frames = max(1, round(shot.seconds * fps))
+def build_capture_cmd(shot: Shot, width: int, height: int, fps: int, shot_dir: str) -> list[str]:
     cmd = [
         # The shared derived data cache, and no core dumps.
         "bash",
-        os.path.join(os.path.dirname(os.path.abspath(__file__)), "ue_env.sh"),
+        os.path.join(HERE, "ue_env.sh"),
         UE_BIN,
         PROJECT,
         MAP,
@@ -461,7 +816,7 @@ def capture_shot(shot: Shot, width: int, height: int, fps: int, clips_dir: str) 
         "-RideQuality=3",
         f"-RideClip={shot_dir}",
         f"-RideClipStart={shot.settle_sec:.2f}",
-        f"-RideClipFrames={frames}",
+        f"-RideClipFrames={max(1, round(shot.seconds * fps))}",
         f"-RideClipHud={1 if shot.hud else 0}",
         *shot.extra_args,
     ]
@@ -469,19 +824,52 @@ def capture_shot(shot: Shot, width: int, height: int, fps: int, clips_dir: str) 
     # rocked with each stroke and the dappled shadows under the trees swung with them.
     if not any(a.startswith("-RideMotion=") for a in shot.extra_args):
         cmd.append("-RideMotion=1")
+    return cmd
+
+
+def _count_pngs(shot_dir: str) -> int:
+    if not os.path.isdir(shot_dir):
+        return 0
+    return sum(1 for f in os.listdir(shot_dir) if f.endswith(".png"))
+
+
+def capture_shot(
+    shot: Shot,
+    width: int,
+    height: int,
+    fps: int,
+    clips_dir: str,
+    skip_existing: bool = False,
+) -> None:
+    shot_dir = os.path.join(clips_dir, shot.name)
+    frames = max(1, round(shot.seconds * fps))
+    if skip_existing and _count_pngs(shot_dir) >= frames:
+        present = _count_pngs(shot_dir)
+        print(f"[skip] {shot.name}: {present}/{frames} PNGs already present", flush=True)
+        return
+    if os.path.islink(shot_dir):
+        os.unlink(shot_dir)
+    elif os.path.exists(shot_dir):
+        shutil.rmtree(shot_dir)
+    os.makedirs(shot_dir, exist_ok=True)
+    os.chmod(shot_dir, 0o777)
+
+    cmd = build_capture_cmd(shot, width, height, fps, shot_dir)
     log_path = os.path.join(clips_dir, f"{shot.name}.log")
     print(f"[capture] {shot.name}: {frames} frames @ {width}x{height} {fps}fps ...", flush=True)
     with open(log_path, "wb") as lf:
         rc = subprocess.run(cmd, stdout=lf, stderr=subprocess.STDOUT, timeout=1800).returncode
-    pngs = sorted(f for f in os.listdir(shot_dir) if f.endswith(".png"))
-    print(f"[capture] {shot.name}: exit={rc}, {len(pngs)}/{frames} PNGs", flush=True)
-    if len(pngs) < frames:
-        raise RuntimeError(
-            f"{shot.name} produced only {len(pngs)}/{frames} frames (see {log_path})"
-        )
+    pngs = _count_pngs(shot_dir)
+    print(f"[capture] {shot.name}: exit={rc}, {pngs}/{frames} PNGs", flush=True)
+    if pngs < frames:
+        raise RuntimeError(f"{shot.name} produced only {pngs}/{frames} frames (see {log_path})")
 
 
-def load_wav_48k(path: str, normalize: bool = True) -> np.ndarray:
+def load_wav_48k(path: str, normalize: bool = True):
+    import numpy as np
+    from scipy import signal
+    from scipy.io import wavfile
+
     sr, data = wavfile.read(path)
     if data.dtype == np.int16:
         x = data.astype(np.float32) / 32768.0
@@ -504,7 +892,9 @@ def load_wav_48k(path: str, normalize: bool = True) -> np.ndarray:
     return x
 
 
-def loop_slice(x: np.ndarray, n: int) -> np.ndarray:
+def loop_slice(x, n: int):
+    import numpy as np
+
     reps = (n // max(len(x), 1)) + 2
     return np.tile(x, (reps, 1))[:n].copy()
 
@@ -515,6 +905,8 @@ def build_soundtrack(
     music_path: str | None = None,
     music_offset: float = 6.86,
 ) -> None:
+    import numpy as np
+
     total_sec = sum(s.seconds for s in shots)
     n_total = round(total_sec * TARGET_SR)
     mix = np.zeros((n_total, 2), dtype=np.float32)
@@ -522,8 +914,8 @@ def build_soundtrack(
     def add_bed(
         rel_or_abs: str, t0: float, dur: float, gain: float, fi: float = 0.2, fo: float = 0.25
     ):
-        path = rel_or_abs if os.path.isabs(rel_or_abs) else os.path.join(AUDIO_DIR, rel_or_abs)
-        if not os.path.exists(path):
+        path = _resolve_audio_path(rel_or_abs)
+        if not path:
             return
         i0 = max(0, round(t0 * TARGET_SR))
         n = min(round(dur * TARGET_SR), n_total - i0)
@@ -579,6 +971,36 @@ def build_soundtrack(
         elif s.name == "15_finale_lighthouse":
             add_bed("bed_harbour_lake.wav", t - 0.3, s.seconds + 0.3, 0.48, fi=0.6, fo=2.0)
             add_bed("bed_coast_surf.wav", t, s.seconds, 0.34, fi=0.6, fo=2.2)
+        elif s.name in ("s01_harbor_open", "s12_harbor_peloton_eve"):
+            add_bed("bed_harbour_lake.wav", t, s.seconds + 0.2, 0.44, fi=0.2, fo=0.25)
+            add_bed("tire_asphalt.wav", t, s.seconds, 0.36, fi=0.15, fo=0.2)
+        elif s.name == "s02_vael_bridge_pack":
+            add_bed("bed_bridge.wav", t, s.seconds + 0.2, 0.46, fi=0.2, fo=0.25)
+            add_bed("tire_asphalt.wav", t, s.seconds, 0.38, fi=0.15, fo=0.2)
+        elif s.name == "s03_coast_turnout_hud":
+            add_bed("bed_coast_surf.wav", t, s.seconds + 0.2, 0.44, fi=0.2, fo=0.25)
+            add_bed("tire_asphalt.wav", t, s.seconds, 0.42, fi=0.12, fo=0.2)
+        elif s.name == "s04_greenwood_descent":
+            add_bed("bed_coast_surf.wav", t, s.seconds + 0.2, 0.34, fi=0.25, fo=0.25)
+            add_bed("bike_coast_loop.wav", t + 0.3, s.seconds - 0.4, 0.38, fi=0.15, fo=0.25)
+            add_bed("tire_asphalt.wav", t, s.seconds, 0.40, fi=0.1, fo=0.15)
+        elif s.name == "s05_greenwood_cockpit":
+            add_bed("bed_forest.wav", t, s.seconds + 0.2, 0.46, fi=0.2, fo=0.25)
+            add_bed("tire_asphalt.wav", t, s.seconds, 0.36, fi=0.12, fo=0.2)
+        elif s.name in ("s06_vael_valley_wide", "s07_vael_tower_hud"):
+            add_bed("bed_moor.wav", t, s.seconds + 0.2, 0.36, fi=0.25, fo=0.25)
+            add_bed("bike_coast_loop.wav", t, s.seconds, 0.28, fi=0.2, fo=0.2)
+        elif s.name == "s08_frostholm_snow":
+            add_bed("tire_asphalt.wav", t, s.seconds, 0.28, fi=0.2, fo=0.25)
+        elif s.name == "s09_moor_turbines_hud":
+            add_bed("bed_moor.wav", t, s.seconds + 0.2, 0.48, fi=0.2, fo=0.25)
+            add_bed("tire_asphalt.wav", t, s.seconds, 0.34, fi=0.15, fo=0.2)
+        elif s.name in ("s10_coast_rain_spray", "s11_harbor_workout_dusk"):
+            add_bed("bed_rain.wav", t - 0.1, s.seconds + 0.3, 0.62, fi=0.2, fo=0.35)
+            add_bed("tire_asphalt.wav", t, s.seconds, 0.36, fi=0.15, fo=0.2)
+        elif s.name == "s13_finale_lighthouse":
+            add_bed("bed_harbour_lake.wav", t - 0.3, s.seconds + 0.3, 0.48, fi=0.5, fo=2.0)
+            add_bed("bed_coast_surf.wav", t, s.seconds, 0.34, fi=0.5, fo=2.2)
         t += s.seconds
 
     if music_path and os.path.exists(music_path):
@@ -605,11 +1027,13 @@ def build_soundtrack(
 
 
 def make_story_card(text: str, pos: str, width: int, height: int, out_png: str) -> None:
+    from PIL import Image, ImageDraw, ImageFilter, ImageFont
+
     scale = height / 1080.0
     px = 78 if len(text) > 28 else 86
-    font = ImageFont.truetype(os.path.join(FONT_DIR, "Fraunces-SemiBold.ttf"), round(px * scale))
+    font = ImageFont.truetype(_font_path("Fraunces-SemiBold.ttf"), round(px * scale))
     cx = width // 2
-    y_frac = {"top": 0.04, "upper": 0.18, "center": 0.43, "bottom": 0.78}.get(pos, 0.18)
+    y_frac = {"top": 0.04, "upper": 0.14, "center": 0.43, "bottom": 0.78}.get(pos, 0.14)
     y = int(height * y_frac)
 
     scrim = Image.new("RGBA", (width, height), (0, 0, 0, 0))
@@ -633,21 +1057,26 @@ def make_story_card(text: str, pos: str, width: int, height: int, out_png: str) 
     scrim.save(out_png)
 
 
-def make_title_card(width: int, height: int, out_png: str) -> None:
+def make_title_card(
+    width: int, height: int, out_png: str, subtitle: str = "Open-world indoor cycling"
+) -> None:
+    from PIL import Image, ImageDraw, ImageFont
+
     img = Image.new("RGBA", (width, height), (8, 10, 9, 148))
     draw = ImageDraw.Draw(img)
     scale = height / 1080.0
-    serif = ImageFont.truetype(os.path.join(FONT_DIR, "Fraunces-SemiBold.ttf"), round(136 * scale))
-    sub_f = ImageFont.truetype(os.path.join(FONT_DIR, "Inter-Medium.ttf"), round(24 * scale))
+    serif = ImageFont.truetype(_font_path("Fraunces-SemiBold.ttf"), round(136 * scale))
+    sub_f = ImageFont.truetype(_font_path("Inter-Medium.ttf"), round(28 * scale))
 
     cx, cy = width // 2, int(height * 0.46)
     title = "Veloverse"
     tw = draw.textlength(title, font=serif)
     draw.text((cx - tw / 2, cy - round(76 * scale)), title, font=serif, fill=(243, 238, 228, 255))
 
-    sub = "Open-world indoor cycling"
-    sw = draw.textlength(sub, font=sub_f)
-    draw.text((cx - sw / 2, cy + round(88 * scale)), sub, font=sub_f, fill=(214, 208, 196, 225))
+    sw = draw.textlength(subtitle, font=sub_f)
+    draw.text(
+        (cx - sw / 2, cy + round(88 * scale)), subtitle, font=sub_f, fill=(214, 208, 196, 225)
+    )
     img.save(out_png)
 
 
@@ -660,26 +1089,33 @@ def assemble(
     out_mp4: str,
     music: str | None,
     music_offset: float,
+    out_fps: int = 60,
+    subtitle: str = "Open-world indoor cycling",
+    video_kbps: int | None = None,
+    min_kbps: int | None = None,
+    max_kbps: int | None = None,
+    buf_kbps: int | None = None,
+    ffmpeg_bin: str | None = None,
 ) -> None:
-    ffmpeg = imageio_ffmpeg.get_ffmpeg_exe()
+    ffmpeg = _resolve_ffmpeg(ffmpeg_bin)
     wav_path = os.path.join(clips_dir, "soundtrack.wav")
     build_soundtrack(shots, wav_path, music, music_offset)
 
     title_png = os.path.join(clips_dir, "title_card.png")
-    make_title_card(width, height, title_png)
+    make_title_card(width, height, title_png, subtitle=subtitle)
 
     seg_mp4s: list[str] = []
     for s in shots:
         shot_dir = os.path.join(clips_dir, s.name)
         seg_out = os.path.join(clips_dir, f"{s.name}.mp4")
-        base_vf = [f"scale={width}:{height}:flags=lanczos", "fps=60"]
+        base_vf = [f"scale={width}:{height}:flags=lanczos", f"fps={out_fps}"]
         if s.mirror:
             base_vf.append("hflip")
         if s.push > 0:
-            n_frames = max(1, round(s.seconds * 60))
+            n_frames = max(1, round(s.seconds * out_fps))
             base_vf.append(
                 f"zoompan=z='1+{s.push}*on/{n_frames}':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)'"
-                f":d=1:s={width}x{height}:fps=60"
+                f":d=1:s={width}x{height}:fps={out_fps}"
             )
         if s.dark:
             base_vf.append("eq=gamma=0.95:saturation=0.9:contrast=1.06,vignette=angle=PI/3.6")
@@ -695,8 +1131,8 @@ def assemble(
             fade_st = max(0.0, s.seconds - s.fade_out)
             bg_in = f",fade=t=in:st=0:d={s.fade_in:.2f}" if s.fade_in > 0 else ""
             f_complex = (
-                f"[0:v]scale={width}:{height}:flags=lanczos,fps=60{bg_in}[bg];"
-                f"[1:v]format=rgba,fade=t=in:st=1.4:d=1.1:alpha=1[ov];"
+                f"[0:v]scale={width}:{height}:flags=lanczos,fps={out_fps}{bg_in}[bg];"
+                f"[1:v]format=rgba,fade=t=in:st=1.2:d=1.0:alpha=1[ov];"
                 f"[bg][ov]overlay=0:0:shortest=1,"
                 f"fade=t=out:st={fade_st:.2f}:d={s.fade_out:.2f}[v]"
             )
@@ -800,6 +1236,20 @@ def assemble(
         for seg in seg_mp4s:
             f.write(f"file '{seg}'\n")
 
+    if video_kbps:
+        rate_args = [
+            "-b:v",
+            f"{video_kbps}k",
+            "-minrate",
+            f"{min_kbps or video_kbps}k",
+            "-maxrate",
+            f"{max_kbps or video_kbps * 3 // 2}k",
+            "-bufsize",
+            f"{buf_kbps or video_kbps * 2}k",
+        ]
+    else:
+        rate_args = ["-crf", "18"]
+
     cmd_final = [
         ffmpeg,
         "-nostdin",
@@ -816,12 +1266,15 @@ def assemble(
         "libx264",
         "-preset",
         "slow",
-        "-crf",
-        "18",
+        "-profile:v",
+        "high",
+        *rate_args,
         "-pix_fmt",
         "yuv420p",
         "-c:a",
         "aac",
+        "-ar",
+        str(TARGET_SR),
         "-b:a",
         "256k",
         "-shortest",
@@ -834,8 +1287,101 @@ def assemble(
     print(f"[done] {out_mp4} ({mb:.1f} MB)", flush=True)
 
 
-def main() -> None:
+def validate_shots(shots: list[Shot]) -> list[str]:
+    """Return human-readable validation issues for a shot list (empty means clean)."""
+    issues: list[str] = []
+    for s in shots:
+        for arg in s.extra_args:
+            if any(ch.isspace() for ch in arg):
+                issues.append(f"{s.name}: arg contains whitespace: {arg!r}")
+        if any(a.startswith("-RideWorkoutSkip=") for a in s.extra_args) and not any(
+            a.startswith("-RideWorkout=") for a in s.extra_args
+        ):
+            issues.append(f"{s.name}: -RideWorkoutSkip requires -RideWorkout")
+        if any(a.startswith("-RideDroneDelay=") for a in s.extra_args) and not any(
+            a.startswith("-RideDrone=") for a in s.extra_args
+        ):
+            issues.append(f"{s.name}: -RideDroneDelay requires -RideDrone")
+        if s.seconds <= 0:
+            issues.append(f"{s.name}: non-positive duration {s.seconds}")
+    return issues
+
+
+def dry_run(
+    shots: list[Shot],
+    selected: list[Shot],
+    clips_dir: str,
+    width: int,
+    height: int,
+    cap_fps: int,
+    out_fps: int,
+    out_mp4: str,
+    music: str | None,
+    music_offset: float,
+    assemble_only: bool,
+    skip_existing: bool,
+    video_kbps: int | None,
+) -> int:
+    issues = validate_shots(shots)
+    total = sum(s.seconds for s in shots)
+    hud_sec = sum(s.seconds for s in shots if s.hud)
+    hud_pct = (100.0 * hud_sec / total) if total > 0 else 0.0
+    print(f"[dry-run] Output: {out_mp4}")
+    print(f"[dry-run] Spec: {width}x{height}, capture {cap_fps}fps -> output {out_fps}fps")
+    if video_kbps:
+        print(f"[dry-run] Target video bitrate: {video_kbps} kbps (+ 256 kbps AAC 48 kHz)")
+    print(
+        f"[dry-run] Shots: {len(shots)} total, {total:.2f}s, HUD on {hud_sec:.2f}s ({hud_pct:.1f}%)"
+    )
+    print(
+        f"[dry-run] Music: {music or '(none)'} "
+        f"(exists={bool(music and os.path.exists(music))}, offset={music_offset:.3f}s)"
+    )
+    print(
+        f"[dry-run] Fonts: Fraunces={_font_path('Fraunces-SemiBold.ttf')}, "
+        f"Inter={_font_path('Inter-Medium.ttf')}"
+    )
+    if not assemble_only:
+        sel_frames = sum(max(1, round(s.seconds * cap_fps)) for s in selected)
+        print(f"[dry-run] Selected capture shots: {len(selected)} ({sel_frames} frames)")
+        for s in selected:
+            frames = max(1, round(s.seconds * cap_fps))
+            shot_dir = os.path.join(clips_dir, s.name)
+            present = _count_pngs(shot_dir)
+            state = "skip" if (skip_existing and present >= frames) else "capture"
+            hud = "HUD:ON" if s.hud else "HUD:OFF"
+            print(
+                f"  [batch {s.batch}] {s.name:24s} {s.seconds:4.2f}s ({frames:3d}f) "
+                f"{hud:7s} {s.island:10s} [{state} {present}/{frames}]"
+            )
+            cmd = build_capture_cmd(s, width, height, cap_fps, shot_dir)
+            print("    cmd:", " ".join(cmd))
+    else:
+        print("[dry-run] Assemble-only mode: would encode segments and mux soundtrack:")
+        for s in shots:
+            frames = max(1, round(s.seconds * cap_fps))
+            shot_dir = os.path.join(clips_dir, s.name)
+            present = _count_pngs(shot_dir)
+            hud = "HUD:ON" if s.hud else "HUD:OFF"
+            print(
+                f"  {s.name:24s} {s.seconds:4.2f}s ({frames:3d}f) {hud:7s} "
+                f"[pngs={present}/{frames}]"
+            )
+    if issues:
+        for msg in issues:
+            print(f"[dry-run][ERROR] {msg}", file=sys.stderr)
+        return 1
+    print("[dry-run] OK (0 validation issues)")
+    return 0
+
+
+def main() -> int:
     ap = argparse.ArgumentParser()
+    ap.add_argument(
+        "--steam",
+        action="store_true",
+        help="Use the v1.1 60 s Steam gameplay trailer shot list (steam-release/trailer/SHOTS.md)",
+    )
     ap.add_argument(
         "--master",
         action="store_true",
@@ -848,15 +1394,41 @@ def main() -> None:
     )
     ap.add_argument("--shots", default="", help="Comma-separated subset of shot names to capture")
     ap.add_argument(
+        "--batch",
+        type=int,
+        default=0,
+        help="Capture only shots assigned to this ~15 min batch number (e.g. 1..4)",
+    )
+    ap.add_argument(
+        "--skip-existing",
+        action="store_true",
+        help="Skip capture for shots that already have all required PNG frames",
+    )
+    ap.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="Validate shot list and print capture/cut plan without running Unreal or ffmpeg",
+    )
+    ap.add_argument(
+        "--out-dir",
+        default="",
+        help="Override output root directory (default: OC_TRAILER_OUT or shared scratch)",
+    )
+    ap.add_argument(
+        "--ffmpeg",
+        default="",
+        help="Explicit path to ffmpeg executable for assembly",
+    )
+    ap.add_argument(
         "--music",
-        default=DEFAULT_MUSIC if os.path.exists(DEFAULT_MUSIC) else None,
+        default=None,
         help="Optional WAV music track to layer under the sound design",
     )
     ap.add_argument(
         "--music-offset",
         type=float,
-        default=6.86,
-        help="Start offset (seconds) into the music track for beat-drop alignment",
+        default=None,
+        help="Start offset (seconds) into the music track for beat alignment",
     )
     ap.add_argument(
         "--hero",
@@ -864,35 +1436,117 @@ def main() -> None:
         help="Capture and encode the landing page's seamless loop (1080p30, no audio)",
     )
     args = ap.parse_args()
-    with contextlib.suppress(OSError, ValueError):
-        scratch.prune_scratch()
+    out_root = args.out_dir or OUT_ROOT
+    if not args.dry_run:
+        with contextlib.suppress(OSError, ValueError):
+            scratch.prune_scratch()
 
     if args.hero:
-        clips_dir = os.path.join(OUT_ROOT, "hero_1080p30")
-        os.makedirs(clips_dir, exist_ok=True)
+        clips_dir = os.path.join(out_root, "hero_1080p30")
+        if not args.dry_run:
+            os.makedirs(clips_dir, exist_ok=True)
         want = {s.strip() for s in args.shots.split(",") if s.strip()}
         shots = hero_shots()
+        selected = [s for s in shots if not want or s.name in want]
+        out_mp4 = os.path.join(out_root, "veloverse_hero_loop.mp4")
+        if args.dry_run:
+            return dry_run(
+                shots,
+                selected,
+                clips_dir,
+                1920,
+                1080,
+                30,
+                30,
+                out_mp4,
+                None,
+                0.0,
+                args.assemble_only,
+                args.skip_existing,
+                HERO_KBPS,
+            )
         if not args.assemble_only:
-            for s in shots:
-                if not want or s.name in want:
-                    capture_shot(s, 1920, 1080, 30, clips_dir)
-        assemble_hero(shots, clips_dir, 30, os.path.join(OUT_ROOT, "veloverse_hero_loop.mp4"))
-        return
+            for s in selected:
+                capture_shot(s, 1920, 1080, 30, clips_dir, skip_existing=args.skip_existing)
+        assemble_hero(shots, clips_dir, 30, out_mp4, ffmpeg_bin=args.ffmpeg or None)
+        return 0
 
-    width, height, cap_fps = (3840, 2160, 60) if args.master else (1920, 1080, 30)
-    tag = "teaser_v3_4k60" if args.master else "teaser_v3_1080p60"
-    clips_dir = os.path.join(OUT_ROOT, tag)
-    os.makedirs(clips_dir, exist_ok=True)
+    if args.steam:
+        shots = STEAM_SHOTS
+        width, height, cap_fps, out_fps = 1920, 1080, 30, 30
+        tag = "steam_1080p"
+        music = args.music if args.music is not None else STEAM_MUSIC
+        music_offset = args.music_offset if args.music_offset is not None else STEAM_MUSIC_OFFSET
+        video_kbps, min_kbps, max_kbps, buf_kbps = (
+            STEAM_VIDEO_KBPS,
+            STEAM_MIN_KBPS,
+            STEAM_MAX_KBPS,
+            STEAM_BUF_KBPS,
+        )
+        subtitle = STEAM_SUBTITLE
+    else:
+        shots = SHOTS
+        width, height, cap_fps = (3840, 2160, 60) if args.master else (1920, 1080, 30)
+        out_fps = 60
+        tag = "teaser_v3_4k60" if args.master else "teaser_v3_1080p60"
+        default_music = DEFAULT_MUSIC if os.path.exists(DEFAULT_MUSIC) else None
+        music = args.music if args.music is not None else default_music
+        music_offset = args.music_offset if args.music_offset is not None else 6.86
+        video_kbps = min_kbps = max_kbps = buf_kbps = None
+        subtitle = "Open-world indoor cycling"
+
+    clips_dir = os.path.join(out_root, tag)
+    out_mp4 = os.path.join(out_root, f"veloverse_{tag}.mp4")
 
     want = {s.strip() for s in args.shots.split(",") if s.strip()} if args.shots else None
-    if not args.assemble_only:
-        for s in SHOTS:
-            if want and s.name not in want:
-                continue
-            capture_shot(s, width, height, cap_fps, clips_dir)
+    selected = [
+        s
+        for s in shots
+        if (not want or s.name in want) and (not args.batch or s.batch == args.batch)
+    ]
 
-    out_mp4 = os.path.join(OUT_ROOT, f"veloverse_{tag}.mp4")
-    assemble(SHOTS, clips_dir, width, height, cap_fps, out_mp4, args.music, args.music_offset)
+    if args.dry_run:
+        return dry_run(
+            shots,
+            selected,
+            clips_dir,
+            width,
+            height,
+            cap_fps,
+            out_fps,
+            out_mp4,
+            music,
+            music_offset,
+            args.assemble_only,
+            args.skip_existing,
+            video_kbps,
+        )
+
+    os.makedirs(clips_dir, exist_ok=True)
+    if not args.assemble_only:
+        for s in selected:
+            capture_shot(s, width, height, cap_fps, clips_dir, skip_existing=args.skip_existing)
+        if args.batch and not args.shots:
+            return 0
+
+    assemble(
+        shots,
+        clips_dir,
+        width,
+        height,
+        cap_fps,
+        out_mp4,
+        music,
+        music_offset,
+        out_fps=out_fps,
+        subtitle=subtitle,
+        video_kbps=video_kbps,
+        min_kbps=min_kbps,
+        max_kbps=max_kbps,
+        buf_kbps=buf_kbps,
+        ffmpeg_bin=args.ffmpeg or None,
+    )
+    return 0
 
 
 if __name__ == "__main__":
