@@ -13,6 +13,8 @@
 // with controller keys, saved as pause_*.png.
 // -RideTourDelete shows Stats with this week best, Ride history's Delete ride button, its confirm
 // dialog, the list after deleting one ride, the empty list and the empty start screen (delete_*.png).
+// -RideTourStrava shows Ride history for an uploaded demo ride and its Upload again confirm dialog
+// (strava_*.png), then presses Cancel.
 #pragma once
 
 #include "CoreMinimal.h"
@@ -68,6 +70,7 @@ private:
 	void KitTour();
 	void GoalTour();
 	void DeleteTour();
+	void StravaTour();
 	void PauseTour();
 	void SharedTour();
 	void DetectQualityOnFirstLaunch();

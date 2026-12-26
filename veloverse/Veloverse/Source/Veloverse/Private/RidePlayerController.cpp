@@ -461,6 +461,57 @@ void ARidePlayerController::DeleteTour()
 	++TourStep;
 }
 
+// -RideTourStrava: Ride history for an uploaded demo ride, its Upload again confirm dialog, and
+// confirming Cancel leaves the review open. Never contacts Strava.
+void ARidePlayerController::StravaTour()
+{
+	auto SendKey = [](const FKey& Key)
+	{
+		FSlateApplication::Get().ProcessKeyDownEvent(FKeyEvent(Key, FModifierKeysState(), 0, false, 0, 0));
+		FSlateApplication::Get().ProcessKeyUpEvent(FKeyEvent(Key, FModifierKeysState(), 0, false, 0, 0));
+	};
+	auto Shot = [this](const TCHAR* Name)
+	{
+		const FString File = TourDir / FString::Printf(TEXT("strava_%s.png"), Name);
+		FScreenshotRequest::RequestScreenshot(File, true, false);
+		UE_LOG(LogTemp, Display, TEXT("RIDE shot %s"), *File);
+	};
+	float Settle = 0.f;
+	FParse::Value(FCommandLine::Get(), TEXT("RideTourSettle="), Settle);
+	if (TourStep == 0 && GetWorld()->GetRealTimeSeconds() < Settle)
+	{
+		return;
+	}
+	if (!Menu)
+	{
+		Quit();
+		return;
+	}
+	switch (TourStep)
+	{
+	case 0:
+		Menu->RefreshRideHistory();
+		Menu->Show(ERideMenuPage::Summary);
+		break;
+	case 1: break; // let the menu paint and build its hits
+	case 2: Shot(TEXT("review")); break;
+	case 3: SendKey(EKeys::Gamepad_DPad_Down); break;
+	case 4: Menu->ClickHit(TEXT("strava_again")); break;
+	case 5:
+		UE_LOG(LogTemp, Display, TEXT("RIDE strava confirm: open=%d focus=%s"), Menu->UploadAgainConfirmOpen(),
+		       *Menu->Focused());
+		Shot(TEXT("confirm"));
+		break;
+	case 6: SendKey(EKeys::Gamepad_FaceButton_Bottom); break; // Cancel is default
+	case 7:
+		UE_LOG(LogTemp, Display, TEXT("RIDE strava after cancel: open=%d focus=%s"), Menu->UploadAgainConfirmOpen(),
+		       *Menu->Focused());
+		break;
+	default: Quit(); return;
+	}
+	++TourStep;
+}
+
 // -RideTourPause: Settings (without World), then a short ride, the pause menu (Resume keeps the
 // first focus), and stepping Weather and Time of day with controller keys.
 void ARidePlayerController::PauseTour()
@@ -938,6 +989,12 @@ void ARidePlayerController::Tour()
 	if (bDelete)
 	{
 		DeleteTour();
+		return;
+	}
+	static const bool bStrava = FParse::Param(FCommandLine::Get(), TEXT("RideTourStrava"));
+	if (bStrava)
+	{
+		StravaTour();
 		return;
 	}
 	static const bool bPause = FParse::Param(FCommandLine::Get(), TEXT("RideTourPause"));

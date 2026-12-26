@@ -2902,6 +2902,14 @@ void URideMenu::PaintReview(FPaintContext& C) const
 			            }
 		            },
 		            Icons::Arrow);
+		if (Strava.State == FRideStrava::ERide::Uploaded)
+		{
+			const float AgainW = C.ButtonWidth(TEXT("Upload again"), 14.f, false, 12.f);
+			Bx -= AgainW;
+			C.Button(TEXT("strava_again"), Bx, 52.f, AgainW, 36.f, TEXT("Upload again"), EButton::Quiet,
+			         [M, RideFileCopy] { M->AskUploadAgain(RideFileCopy); }, nullptr, 14.f, false, 8.f);
+			Bx -= 10.f;
+		}
 		if (Strava.State == FRideStrava::ERide::Failed && bStravaSignedIn)
 		{
 			RightButton(TEXT("strava_manual"), TEXT("Upload by hand"), EButton::Outline,
@@ -2988,7 +2996,7 @@ void URideMenu::PaintReview(FPaintContext& C) const
 		const TCHAR* Name;
 	};
 	const FTotal Row[8] = {
-		{U::Number(U::Long(S.Metres), 2), U::LongUnit(), TEXT("Distance")},
+		{Thousands(U::Long(S.Metres), 2), U::LongUnit(), TEXT("Distance")},
 		{Clock(S.Seconds, false), FString(), TEXT("Time")},
 		{U::Number(U::Speed(S.AverageSpeed), 1), U::SpeedUnit(), TEXT("Average speed")},
 		{Thousands(U::Height(S.Climbed)), U::HeightUnit(), TEXT("Climbing")},
@@ -2997,7 +3005,7 @@ void URideMenu::PaintReview(FPaintContext& C) const
 		{S.NormalizedWatts > 0.0 ? FString::Printf(TEXT("%.0f"), S.NormalizedWatts) : FString(TEXT("–")), TEXT("W"),
 		 TEXT("Normalized")},
 		{Thousands(S.Kilojoules), TEXT("kJ"), TEXT("Energy")},
-		{FString::Printf(TEXT("%.0f"), S.Tss), FString(), TEXT("Training stress")},
+		{Thousands(S.Tss), FString(), TEXT("Training stress")},
 	};
 	const bool bWrapTotals = DetailW < 1040.f;
 	const int32 TotalCols = bWrapTotals ? 4 : 8;
@@ -6102,4 +6110,31 @@ void URideMenu::PaintDeleteRideConfirm(FPaintContext& C) const
 	         [M] { M->CancelDeleteRide(); });
 	C.Button(TEXT("del_confirm"), X + 44.f + BtnW + Gap, By, BtnW, 52.f, TEXT("Delete ride"), EButton::Outline,
 	         [M] { M->ConfirmDeleteRide(); });
+}
+
+void URideMenu::PaintUploadAgainConfirm(FPaintContext& C) const
+{
+	const FPainter& P = C.P;
+	URideMenu* M = &C.Menu;
+	Shade(P, C.W, 0.72f);
+
+	constexpr float Wd = 660.f, H = 330.f;
+	const float X = (C.W - Wd) * 0.5f, Y = (1080.f - H) * 0.5f;
+	C.Panel(X, Y, Wd, H, 20.f, 0.94f);
+
+	P.Text(X + 44.f, Y + 82.f, TEXT("Upload to Strava again?"), P.Serif(40.f), Ink);
+	const bool bConnected = FRideStrava::Account().bConnected;
+	const TCHAR* Body = bConnected
+	                        ? TEXT("Delete the old activity on Strava first, because Strava refuses duplicates. "
+	                               "This starts a new upload. If the old one is still there, the link to it will be kept.")
+	                        : TEXT("Delete the old activity on Strava first, because Strava refuses duplicates. "
+	                               "This opens Strava's upload page and this ride's folder.");
+	P.Wrap(X + 44.f, Y + 132.f, Wd - 88.f, 26.f, Body, P.Font("Medium", 17.f), Soft, 4);
+
+	const float By = Y + H - 84.f;
+	const float Gap = 14.f, BtnW = (Wd - 88.f - Gap) * 0.5f;
+	C.Button(TEXT("ua_cancel"), X + 44.f, By, BtnW, 52.f, TEXT("Cancel"), EButton::Primary,
+	         [M] { M->CancelUploadAgain(); });
+	C.Button(TEXT("ua_confirm"), X + 44.f + BtnW + Gap, By, BtnW, 52.f, TEXT("Upload again"), EButton::Outline,
+	         [M] { M->ConfirmUploadAgain(); });
 }

@@ -21,6 +21,7 @@
 #include "RideMenuStyle.h"
 #include "RidePawn.h"
 #include "RidePlayerController.h"
+#include "RideStrava.h"
 #include "RideTrack.h"
 #include "WorkshopProvider.h"
 #include "Serialization/JsonReader.h"
@@ -265,6 +266,8 @@ void URideMenu::Show(ERideMenuPage Page)
 	PendingDeleteRoute.Reset();
 	PendingDeleteWhen.Reset();
 	PendingDeleteDistance.Reset();
+	bConfirmUploadAgain = false;
+	PendingUploadAgainFile.Reset();
 	if (Pawn && Pawn->bStarted)
 	{
 		Pawn->bPaused = (Page != ERideMenuPage::Routes);
@@ -325,6 +328,12 @@ void URideMenu::GoBack()
 	if (bConfirmDelete)
 	{
 		CancelDeleteRide();
+		Invalidate(EInvalidateWidgetReason::Paint);
+		return;
+	}
+	if (bConfirmUploadAgain)
+	{
+		CancelUploadAgain();
 		Invalidate(EInvalidateWidgetReason::Paint);
 		return;
 	}
@@ -1099,7 +1108,7 @@ FReply URideMenu::NativeOnMouseMove(const FGeometry& Geometry, const FPointerEve
 
 FReply URideMenu::NativeOnMouseWheel(const FGeometry& Geometry, const FPointerEvent& Event)
 {
-	if (bConfirmDelete)
+	if (bConfirmDelete || bConfirmUploadAgain)
 	{
 		return FReply::Handled();
 	}
@@ -1206,6 +1215,11 @@ int32 URideMenu::NativePaint(const FPaintArgs& Args, const FGeometry& Geometry, 
 	{
 		Hits.Reset();
 		PaintDeleteRideConfirm(C);
+	}
+	else if (bConfirmUploadAgain)
+	{
+		Hits.Reset();
+		PaintUploadAgainConfirm(C);
 	}
 	else if (PickingSlot != INDEX_NONE)
 	{
@@ -1872,6 +1886,8 @@ void URideMenu::CancelDeleteRide()
 	PendingDeleteRoute.Reset();
 	PendingDeleteWhen.Reset();
 	PendingDeleteDistance.Reset();
+	bConfirmUploadAgain = false;
+	PendingUploadAgainFile.Reset();
 	Focus = TEXT("delete_ride");
 	Invalidate(EInvalidateWidgetReason::Paint);
 }
@@ -1893,6 +1909,8 @@ bool URideMenu::ConfirmDeleteRide()
 	PendingDeleteRoute.Reset();
 	PendingDeleteWhen.Reset();
 	PendingDeleteDistance.Reset();
+	bConfirmUploadAgain = false;
+	PendingUploadAgainFile.Reset();
 	if (!bDeleted)
 	{
 		Focus = TEXT("delete_ride");
@@ -1922,6 +1940,46 @@ bool URideMenu::ConfirmDeleteRide()
 	SetIoStatus(TEXT("Ride deleted"), 5.f);
 	Invalidate(EInvalidateWidgetReason::Paint);
 	return true;
+}
+
+void URideMenu::AskUploadAgain(const FString& File)
+{
+	if (!Review.bValid || File.IsEmpty())
+	{
+		return;
+	}
+	bConfirmUploadAgain = true;
+	PendingUploadAgainFile = File;
+	Focus = TEXT("ua_cancel"); // Cancel is the default choice
+	Invalidate(EInvalidateWidgetReason::Paint);
+}
+
+void URideMenu::CancelUploadAgain()
+{
+	bConfirmUploadAgain = false;
+	PendingUploadAgainFile.Reset();
+	Focus = TEXT("strava_again");
+	Invalidate(EInvalidateWidgetReason::Paint);
+}
+
+void URideMenu::ConfirmUploadAgain()
+{
+	const FString TargetFile = PendingUploadAgainFile;
+	bConfirmUploadAgain = false;
+	PendingUploadAgainFile.Reset();
+	Focus = TEXT("strava_up");
+	if (!TargetFile.IsEmpty())
+	{
+		if (FRideStrava::Account().bConnected)
+		{
+			FRideStrava::UploadAgain(TargetFile);
+		}
+		else
+		{
+			FRideStrava::OpenManualUpload(TargetFile);
+		}
+	}
+	Invalidate(EInvalidateWidgetReason::Paint);
 }
 
 void URideMenu::ReviewJustRidden()

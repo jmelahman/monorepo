@@ -235,8 +235,40 @@ void Approved(const Strava::FCallback& Callback)
 
 // ---- Uploading ------------------------------------------------------------------------------------
 
-TArray<FString> Queue; // rides' .json files; the first is uploading
+struct FQueued
+{
+	FString Ride;
+	bool bFresh = false;
+};
+TArray<FQueued> Queue; // rides' .json files; the first is uploading
 TMap<FString, FRideStrava::FRideState> States;
+
+FRideStrava::ERide ParseState(const std::string& Name)
+{
+	return Name == "uploaded"     ? FRideStrava::ERide::Uploaded
+	       : Name == "processing" ? FRideStrava::ERide::Processing
+	                              : FRideStrava::ERide::Failed;
+}
+
+Strava::FState ReadRideState(const FString& Ride)
+{
+	Strava::FState Out;
+	if (const TSharedPtr<FJsonObject> O = ReadObject(StateFile(Ride)))
+	{
+		FString Name, Message, ActivityId, UploadId;
+		O->TryGetStringField(TEXT("state"), Name);
+		O->TryGetStringField(TEXT("message"), Message);
+		O->TryGetStringField(TEXT("activity_id"), ActivityId);
+		O->TryGetStringField(TEXT("upload_id"), UploadId);
+		Out = {Utf8(Name), Utf8(Message), Utf8(ActivityId), Utf8(UploadId)};
+	}
+	return Out;
+}
+
+bool IsQueued(const FString& Ride)
+{
+	return Queue.ContainsByPredicate([&Ride](const FQueued& Item) { return Item.Ride == Ride; });
+}
 
 const TCHAR* StateName(FRideStrava::ERide State)
 {
@@ -268,10 +300,11 @@ void FinishFirst()
 	Pump();
 }
 
-void Step(const std::shared_ptr<Strava::FUpload>& Flow, const Strava::FRequest& Request, uint32 Mine)
+void Step(const std::shared_ptr<Strava::FUpload>& Flow, const Strava::FRequest& Request, uint32 Mine,
+          const Strava::FState& Prior)
 {
 	Send(Request,
-	     [Flow, Mine](const Strava::FResponse& Reply)
+	     [Flow, Mine, Prior](const Strava::FResponse& Reply)
 	     {
 		     if (Mine != Generation)
 		     {
@@ -286,16 +319,12 @@ void Step(const std::shared_ptr<Strava::FUpload>& Flow, const Strava::FRequest& 
 		     }
 		     if (bMore)
 		     {
-			     Step(Flow, Next, Mine);
+			     Step(Flow, Next, Mine, Prior);
 			     return;
 		     }
-		     const Strava::FOutcome& Out = Flow->Outcome();
-		     const FRideStrava::ERide State =
-		         Out.Result == Strava::EResult::Failed       ? FRideStrava::ERide::Failed
-		         : Out.Result == Strava::EResult::Processing ? FRideStrava::ERide::Processing
-		                                                     : FRideStrava::ERide::Uploaded;
-		     UE_LOG(LogTemp, Display, TEXT("RIDE strava upload: %s"), *Wide(Out.Message));
-		     Record(Queue[0], State, Wide(Out.Message), Out.ActivityId, Out.UploadId);
+		     const Strava::FState Saved = Strava::NextState(Prior, Flow->Outcome());
+		     UE_LOG(LogTemp, Display, TEXT("RIDE strava upload: %s"), *Wide(Saved.Message));
+		     Record(Queue[0].Ride, ParseState(Saved.State), Wide(Saved.Message), Saved.ActivityId, Saved.UploadId);
 		     FinishFirst();
 	     });
 }
@@ -306,20 +335,18 @@ void Pump()
 	{
 		return;
 	}
-	const FString Ride = Queue[0];
+	const FString Ride = Queue[0].Ride;
+	const bool bFresh = Queue[0].bFresh;
+	const Strava::FState Prior = ReadRideState(Ride);
 	const FString FitPath = FPaths::ChangeExtension(Ride, TEXT("fit"));
 	TArray<uint8> Bytes;
 	if (!FFileHelper::LoadFileToArray(Bytes, *FitPath, FILEREAD_Silent) || Bytes.Num() == 0)
 	{
-		Record(Ride, FRideStrava::ERide::Failed, TEXT("No .fit file found for this ride."), "", "");
+		Record(Ride, FRideStrava::ERide::Failed, TEXT("No .fit file found for this ride."), Prior.ActivityId, "");
 		FinishFirst();
 		return;
 	}
-	FString ResumeId;
-	if (const TSharedPtr<FJsonObject> Before = ReadObject(StateFile(Ride)))
-	{
-		Before->TryGetStringField(TEXT("upload_id"), ResumeId);
-	}
+	const std::string ResumeId = Strava::ResumeIdFor(Prior, bFresh);
 	// What stays if the game closes before Strava answers.
 	// The route as the ride's file keeps it, not as the review shows it.
 	FString Route;
@@ -327,11 +354,11 @@ void Pump()
 	{
 		Saved->TryGetStringField(TEXT("route"), Route);
 	}
-	Record(Ride, FRideStrava::ERide::Failed, TEXT("The upload was interrupted."), "", Utf8(ResumeId));
+	Record(Ride, FRideStrava::ERide::Failed, TEXT("The upload was interrupted."), Prior.ActivityId, ResumeId);
 	const std::shared_ptr<Strava::FUpload> Flow = std::make_shared<Strava::FUpload>(
 	    Strava::Site, Tokens(), Utf8(Route), Utf8(FPaths::GetCleanFilename(FitPath)),
-	    std::vector<uint8_t>(Bytes.GetData(), Bytes.GetData() + Bytes.Num()), Utf8(ResumeId));
-	Step(Flow, Flow->Start(Now()), Generation);
+	    std::vector<uint8_t>(Bytes.GetData(), Bytes.GetData() + Bytes.Num()), ResumeId);
+	Step(Flow, Flow->Start(Now()), Generation, Prior);
 }
 
 void DropUploads()
@@ -463,7 +490,7 @@ void FRideStrava::SetAutoUpload(bool bOn)
 
 FRideStrava::FRideState FRideStrava::Ride(const FString& RideJsonFile)
 {
-	if (Queue.Contains(RideJsonFile))
+	if (IsQueued(RideJsonFile))
 	{
 		return {ERide::Busy, TEXT("Uploading to Strava..."), FString()};
 	}
@@ -478,7 +505,7 @@ FRideStrava::FRideState FRideStrava::Ride(const FString& RideJsonFile)
 		O->TryGetStringField(TEXT("state"), Name);
 		O->TryGetStringField(TEXT("message"), Out.Message);
 		O->TryGetStringField(TEXT("activity_id"), ActivityId);
-		Out.State = Name == TEXT("uploaded") ? ERide::Uploaded : Name == TEXT("processing") ? ERide::Processing : ERide::Failed;
+		Out.State = ParseState(Utf8(Name));
 		if (Out.State == ERide::Uploaded)
 		{
 			const std::string Url = Strava::ActivityUrl(Utf8(ActivityId));
@@ -495,7 +522,20 @@ void FRideStrava::Upload(const FString& RideJsonFile)
 	{
 		return;
 	}
-	Queue.Add(RideJsonFile);
+	Queue.Add({RideJsonFile, false});
+	if (Queue.Num() == 1)
+	{
+		Pump();
+	}
+}
+
+void FRideStrava::UploadAgain(const FString& RideJsonFile)
+{
+	if (RideJsonFile.IsEmpty() || !Account().bConnected || Ride(RideJsonFile).State == ERide::Busy)
+	{
+		return;
+	}
+	Queue.Add({RideJsonFile, true});
 	if (Queue.Num() == 1)
 	{
 		Pump();

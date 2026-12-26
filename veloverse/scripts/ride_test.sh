@@ -31,6 +31,7 @@ needs=(
 	RideTourKit:RideTour=
 	RideTourGoal:RideTour=
 	RideTourDelete:RideTour=
+	RideTourStrava:RideTour=
 	RideTourCredits:RideTour=
 	RideTourShared:RideTour=
 	RideTourRoutesOnly:RideTour=

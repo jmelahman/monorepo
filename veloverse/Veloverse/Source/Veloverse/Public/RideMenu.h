@@ -147,6 +147,7 @@ public:
 	void StartRide();
 	int32 HistoryCount() const { return History.Num(); }
 	bool DeleteConfirmOpen() const { return bConfirmDelete; }
+	bool UploadAgainConfirmOpen() const { return bConfirmUploadAgain; }
 	void RefreshRideHistory()
 	{
 		ReadHistory();
@@ -513,6 +514,14 @@ private:
 	bool bConfirmDelete = false;
 	int32 PendingDeleteEntry = INDEX_NONE;
 	FString PendingDeleteFile, PendingDeleteRoute, PendingDeleteWhen, PendingDeleteDistance;
+
+	// Confirming a fresh Strava upload for a ride already marked uploaded.
+	void AskUploadAgain(const FString& File);
+	void CancelUploadAgain();
+	void ConfirmUploadAgain();
+	void PaintUploadAgainConfirm(FPaintContext& C) const;
+	bool bConfirmUploadAgain = false;
+	FString PendingUploadAgainFile;
 
 	// The rider's goal (RideMenuGoal.cpp). bGoalEditor: the editor is up, over the start screen.
 	bool bGoalEditor = false;

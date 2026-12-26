@@ -277,12 +277,55 @@ static void Uploads()
 	const std::string Dup = "{\"error\":\"ride.fit duplicate of activity 21234316\",\"status\":\"There was an error "
 	                        "processing your activity.\",\"activity_id\":null}";
 	R = Run({Taken, {200, Dup}}, Fresh);
-	Check(R.Out.Result == EResult::Duplicate && R.Out.ActivityId == "21234316", "a duplicate is already uploaded");
+	Check(R.Out.Result == EResult::Duplicate && R.Out.ActivityId == "21234316" && Has(R.Out.Message, "Delete"),
+	      "a duplicate is already uploaded and says to delete first");
 	R = Run({{400, Dup}}, Fresh);
-	Check(R.Out.Result == EResult::Duplicate, "a duplicate refused at once too");
+	Check(R.Out.Result == EResult::Duplicate && Has(R.Out.Message, "Delete"), "a duplicate refused at once too");
 	std::string Id;
 	Check(IsDuplicate("2025.fit duplicate of <a href='/activities/99' target='_blank'>Ride</a>", Id) && Id == "99",
 	      "a duplicate named by a link");
+
+	// Re-uploading a ride that was already uploaded: starts a fresh POST (ignores any stale upload_id),
+	// and never loses the existing activity link on a duplicate answer.
+	const FState PriorUploaded{"uploaded", "Uploaded to Strava.", "111222", "77"};
+	Check(ResumeIdFor(PriorUploaded, false) == "77" && ResumeIdFor(PriorUploaded, true).empty(),
+	      "fresh upload ignores any saved upload_id");
+	const FServed NewReady{200, "{\"id_str\":\"88\",\"error\":null,\"status\":\"Your activity is ready.\","
+	                            "\"activity_id\":999888}"};
+	const FServed NewTaken{201, "{\"id\":88,\"id_str\":\"88\",\"external_id\":\"ride.fit\",\"error\":null,"
+	                            "\"status\":\"Your activity is still being processed.\",\"activity_id\":null}"};
+	R = Run({NewTaken, NewReady}, Fresh, ResumeIdFor(PriorUploaded, true));
+	const FState Reuploaded = NextState(PriorUploaded, R.Out);
+	Check(R.Asked.size() == 2 && R.Asked[0].rfind("POST /api/v3/uploads HTTP", 0) == 0 &&
+	          R.Asked[1].rfind("GET /api/v3/uploads/88 HTTP", 0) == 0 && Reuploaded.State == "uploaded" &&
+	          Reuploaded.ActivityId == "999888" && Reuploaded.UploadId.empty(),
+	      "fresh upload after uploaded posts anew and replaces the activity");
+
+	const std::string DupNoId =
+	    "{\"error\":\"ride.fit duplicate of an existing activity\",\"status\":\"There was an error.\"}";
+	R = Run({{400, DupNoId}}, Fresh, ResumeIdFor(PriorUploaded, true));
+	const FState KeptLink = NextState(PriorUploaded, R.Out);
+	Check(R.Asked.size() == 1 && R.Asked[0].rfind("POST /api/v3/uploads HTTP", 0) == 0 &&
+	          R.Out.Result == EResult::Duplicate && KeptLink.State == "uploaded" && KeptLink.ActivityId == "111222" &&
+	          ActivityUrl(KeptLink.ActivityId) == "https://www.strava.com/activities/111222" &&
+	          Has(KeptLink.Message, "Delete") && KeptLink.UploadId.empty(),
+	      "duplicate without an id keeps the existing activity link");
+
+	R = Run({NewTaken, {200, Dup}}, Fresh, ResumeIdFor(PriorUploaded, true));
+	const FState NamedDup = NextState(PriorUploaded, R.Out);
+	Check(R.Out.Result == EResult::Duplicate && NamedDup.State == "uploaded" && NamedDup.ActivityId == "21234316" &&
+	          Has(NamedDup.Message, "Delete") && NamedDup.UploadId.empty(),
+	      "duplicate naming an activity updates to that link");
+
+	R = Run({NewTaken, Waiting, {500, ""}}, Fresh, ResumeIdFor(PriorUploaded, true), 2);
+	const FState ReProc = NextState(PriorUploaded, R.Out);
+	Check(ReProc.State == "processing" && ReProc.ActivityId == "111222" && ReProc.UploadId == "88",
+	      "processing after re-upload keeps the old activity id and saves the new upload_id");
+
+	R = Run({{500, "{}"}}, Fresh, ResumeIdFor(PriorUploaded, true));
+	const FState ReFail = NextState(PriorUploaded, R.Out);
+	Check(ReFail.State == "failed" && ReFail.ActivityId == "111222" && ReFail.UploadId.empty(),
+	      "failed re-upload keeps the old activity id and clears stale upload_id");
 
 	R = Run({Taken, {200, "{\"error\":\"Time information is <b>missing</b>.\",\"status\":\"There was an error\"}"}}, Fresh);
 	Check(R.Out.Result == EResult::Failed && R.Out.Message == "Strava: Time information is missing." &&
