@@ -43,9 +43,8 @@ public:
 		FString Url; // the activity on Strava, once uploaded
 	};
 	static FRideState Ride(const FString& RideJsonFile);
-	static void Upload(const FString& RideJsonFile);      // queued, one at a time
-	static void UploadAgain(const FString& RideJsonFile); // fresh upload: ignores any saved upload_id
-	static void AutoUpload(const FString& RideJsonFile);  // if switched on
+	static void Upload(const FString& RideJsonFile);     // queued, one at a time
+	static void AutoUpload(const FString& RideJsonFile); // if switched on
 	// The fallback without a connection: Strava's upload page and the ride's .fit folder.
 	static void OpenManualUpload(const FString& RideJsonFile);
 };

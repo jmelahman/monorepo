@@ -1889,7 +1889,7 @@ void ARidePawn::WarnIdleFlags() const
 		{TEXT("RideTourKit"), TEXT("RideTour=")},
 		{TEXT("RideTourGoal"), TEXT("RideTour=")},
 		{TEXT("RideTourDelete"), TEXT("RideTour=")},
-		{TEXT("RideTourStrava"), TEXT("RideTour=")},
+		{TEXT("RideTourReview"), TEXT("RideTour=")},
 		{TEXT("RideTourCredits"), TEXT("RideTour=")},
 		{TEXT("RideTourShared"), TEXT("RideTour=")},
 		{TEXT("RideTourRoutesOnly"), TEXT("RideTour=")},

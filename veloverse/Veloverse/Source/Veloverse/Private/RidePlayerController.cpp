@@ -461,18 +461,12 @@ void ARidePlayerController::DeleteTour()
 	++TourStep;
 }
 
-// -RideTourStrava: Ride history for an uploaded demo ride, its Upload again confirm dialog, and
-// confirming Cancel leaves the review open. Never contacts Strava.
-void ARidePlayerController::StravaTour()
+// -RideTourReview: Ride history review page for the newest demo ride, saved as review.png.
+void ARidePlayerController::ReviewTour()
 {
-	auto SendKey = [](const FKey& Key)
-	{
-		FSlateApplication::Get().ProcessKeyDownEvent(FKeyEvent(Key, FModifierKeysState(), 0, false, 0, 0));
-		FSlateApplication::Get().ProcessKeyUpEvent(FKeyEvent(Key, FModifierKeysState(), 0, false, 0, 0));
-	};
 	auto Shot = [this](const TCHAR* Name)
 	{
-		const FString File = TourDir / FString::Printf(TEXT("strava_%s.png"), Name);
+		const FString File = TourDir / FString::Printf(TEXT("%s.png"), Name);
 		FScreenshotRequest::RequestScreenshot(File, true, false);
 		UE_LOG(LogTemp, Display, TEXT("RIDE shot %s"), *File);
 	};
@@ -495,18 +489,6 @@ void ARidePlayerController::StravaTour()
 		break;
 	case 1: break; // let the menu paint and build its hits
 	case 2: Shot(TEXT("review")); break;
-	case 3: SendKey(EKeys::Gamepad_DPad_Down); break;
-	case 4: Menu->ClickHit(TEXT("strava_again")); break;
-	case 5:
-		UE_LOG(LogTemp, Display, TEXT("RIDE strava confirm: open=%d focus=%s"), Menu->UploadAgainConfirmOpen(),
-		       *Menu->Focused());
-		Shot(TEXT("confirm"));
-		break;
-	case 6: SendKey(EKeys::Gamepad_FaceButton_Bottom); break; // Cancel is default
-	case 7:
-		UE_LOG(LogTemp, Display, TEXT("RIDE strava after cancel: open=%d focus=%s"), Menu->UploadAgainConfirmOpen(),
-		       *Menu->Focused());
-		break;
 	default: Quit(); return;
 	}
 	++TourStep;
@@ -1109,10 +1091,10 @@ void ARidePlayerController::Tour()
 		DeleteTour();
 		return;
 	}
-	static const bool bStrava = FParse::Param(FCommandLine::Get(), TEXT("RideTourStrava"));
-	if (bStrava)
+	static const bool bReview = FParse::Param(FCommandLine::Get(), TEXT("RideTourReview"));
+	if (bReview)
 	{
-		StravaTour();
+		ReviewTour();
 		return;
 	}
 	static const bool bPause = FParse::Param(FCommandLine::Get(), TEXT("RideTourPause"));

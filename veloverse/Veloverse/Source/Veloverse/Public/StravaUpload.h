@@ -499,31 +499,6 @@ struct FOutcome
 	std::string Message, ActivityId, UploadId;
 };
 
-// Updates a ride's saved upload record from an upload outcome without losing an existing
-// activity_id on a duplicate (or failed/processing) answer that didn't name one.
-struct FState
-{
-	std::string State; // "uploaded", "processing" or "failed"
-	std::string Message;
-	std::string ActivityId;
-	std::string UploadId;
-};
-
-// The upload_id to resume, or empty when starting a fresh upload (e.g. "Upload again").
-inline std::string ResumeIdFor(const FState& Prior, bool bFresh) { return bFresh ? std::string() : Prior.UploadId; }
-
-inline FState NextState(const FState& Prior, const FOutcome& Out)
-{
-	FState Next;
-	Next.State = Out.Result == EResult::Failed       ? "failed"
-	             : Out.Result == EResult::Processing ? "processing"
-	                                                 : "uploaded";
-	Next.Message = Out.Message;
-	Next.ActivityId = IsId(Out.ActivityId) ? Out.ActivityId : Prior.ActivityId;
-	Next.UploadId = Out.Result == EResult::Processing ? Out.UploadId : std::string();
-	return Next;
-}
-
 // Refreshes the token if it has run out, posts the .fit, then polls until Strava has made the
 // activity or refused it. Send Start()'s request, then give each reply to Next() until it returns
 // false; Outcome() then says how it went.
@@ -623,7 +598,7 @@ private:
 			std::string Id;
 			if (IsDuplicate(Error, Id))
 			{
-				Done(EResult::Duplicate, "Already on Strava. Delete it there first to upload again.", Id);
+				Done(EResult::Duplicate, "Already on Strava.", Id);
 			}
 			else
 			{
