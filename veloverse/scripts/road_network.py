@@ -11,7 +11,8 @@ their lines crossing it. Now:
   leave a node less than MIN_GAP apart;
 - two edges that leave a node side by side share one road until they part, at a new junction;
 - each edge is meshed once, from mouth to mouth. A mouth is how far out the edge clears its
-  neighbours and the curb return between them;
+  neighbours and the curb return between them: estimated as if the roads ran straight, then
+  moved out on the real ones until the curb has rejoined the road's edge (_settle);
 - a junction is one pad, the edges' stubs joined with curb returns of CURB_R. It lies on one
   plane, which the edges ease onto, so nothing twists or steps;
 - a ride crosses a pad on a Hermite curve from the mouth it comes in by to the one it leaves by,
@@ -44,7 +45,11 @@ CURB_R = 7.5  # m: the curb return's radius between two roads at a junction
 ROUND_CURB_R = 4.0  # m: a roundabout's, smooth entry without bulging the ring into a lobe
 MOUTH_CLEAR = 0.6  # m between two roads' edges at the nearer one's mouth, at least
 MOUTH_PAD = 1.5  # m of straight stub past the curb return
-MOUTH_MIN, MOUTH_MAX = 9, 44  # m
+MOUTH_MIN, MOUTH_MAX = 9, 44  # m, by the straight roads' estimate
+SETTLE_MAX = 90  # m: the furthest a mouth is moved out for its kerb to rejoin its road
+MOUTH_REACH = 40  # m of road past a mouth searched for a kerb that hasn't rejoined it
+MOUTH_LAID = 12  # m of road past a mouth a pad is laid with, then cut off
+KERB_OFF = 0.002  # m a kerb may stand off the road's edge at a mouth
 PLANE_OUT = 30.0  # m past a mouth: where an edge's height sets its junction's plane
 PLANE_EASE = 35.0  # m past a mouth over which an edge leaves the plane for its own grade
 MAX_TILT = 0.08  # a junction plane's steepest grade
@@ -100,6 +105,7 @@ class Edge:
         self.id, self.a, self.b = eid, a, b
         self.xyz, self.bridge = xyz, bridge
         self.mouth = {"a": 0, "b": 0}
+        self.lead = {"a": 0, "b": 0}  # how far in a path across a junction keeps to it
 
     def from_node(self, end):
         return self.xyz if end == "a" else self.xyz[::-1]
@@ -157,7 +163,7 @@ class Network:
         self._share()
         self._smooth(shift)
         self._aim()
-        self._mouths()
+        self._mouths(sequences.values())
         self._planes()
         self.routes = {key: self._route(seq) for key, seq in sequences.items()}
         self.pads = {}
@@ -327,11 +333,12 @@ class Network:
             fine = resample(np.column_stack([e.xyz, e.bridge]))
             e.xyz, e.bridge = fine[:, :3], fine[:, 3] > 0.5
 
-    def _mouths(self):
+    def _mouths(self, sequences=()):
         """Each edge's mouth at a junction: past the curb returns to its neighbours either side
         ((half + CURB_R) / tan(gap / 2) out, plus MOUTH_PAD) and past where any other road comes
         within two halves and MOUTH_CLEAR of it. A plain bend has none."""
         need = 2 * self.half + MOUTH_CLEAR
+        ridden = self._ridden(sequences)
         for node in self.nodes:
             inc = self.incident(node)
             if len(inc) < 3:
@@ -356,7 +363,48 @@ class Network:
                 if node in self.rounds:
                     r = max(r, ROUND_MOUTH)
                 r = min(max(r, MOUTH_MIN), MOUTH_MAX, (len(p) - 1) * 0.4)
-                self.edges[i].mouth[end] = math.ceil(r)
+                self.edges[i].mouth[end] = self.edges[i].lead[end] = math.ceil(r)
+            self._settle(node, inc, ridden.get(node, ()))
+
+    def _ridden(self, sequences):
+        """{node: {((edge id, end) in, (edge id, end) out)}}: the ways the rides cross it."""
+        out = {}
+        for seq in sequences:
+            steps = self.steps(seq)
+            for (i, fi), (j, fj) in zip(steps, steps[1:] + steps[:1], strict=True):
+                node = self.edges[i].b if fi else self.edges[i].a
+                out.setdefault(node, set()).add(((i, "b" if fi else "a"), (j, "a" if fj else "b")))
+        return out
+
+    def _settle(self, node, inc, ridden):
+        """The estimate above runs the roads straight from their first 15 m; on a road that bends,
+        its mouth cut the curb return short and left a corner in the kerb. So the pad is laid
+        with each road carried on past its mouth, and a mouth is moved out until no curb return
+        reaches past it: the kerb has then rejoined the road's edge, along it."""
+        h = self.half
+        halves = {(i, end): h for i, end in inc}
+        for _ in range(12):
+            swept = [self._path(node, *way) for way in sorted(ridden)]
+            pad = self._pad_shape(node, halves, PAD_TAPER, swept, MOUTH_REACH)[0]
+            moved = False
+            for i, end in inc:
+                p, r = self.edges[i].from_node(end), self.edges[i].mouth[end]
+                limit = int(min(SETTLE_MAX, (len(p) - 1) * 0.4))
+                k = np.arange(r, min(r + MOUTH_REACH - 2, len(p) - 2))
+                if r >= limit or not len(k):
+                    continue
+                sd = np.array([_across(p, j) for j in k])
+                out = np.zeros(len(k), bool)
+                for sign in (-1, 1):
+                    q = p[k, :2] + sign * (h + KERB_OFF) * sd
+                    out |= shapely.contains_xy(pad, q[:, 0], q[:, 1])
+                # The run of filled edge from the mouth on: a road met again further out isn't it.
+                run = len(k) if out.all() else int(np.argmin(out))
+                if run:
+                    self.edges[i].mouth[end] = min(r + run + 1, limit)
+                    moved = True
+            if not moved:
+                return
 
     def _planes(self):
         """Each junction's plane, (z0, gx, gy) about its node: the least-squares fit to its
@@ -474,16 +522,44 @@ class Network:
         m0, m1 = before[-1], after[0]
         if np.hypot(*(m1[:2] - m0[:2])) < 0.5:
             return np.zeros((0, 3))
-        t0 = unit(before[-1, :2] - before[-4, :2])
-        t1 = unit(after[3, :2] - after[0, :2])
-        if node in self.rounds:
-            xy = self._ring_connector(node, m0[:2], t0, m1[:2], t1)
-        else:
-            chord = float(np.hypot(*(m1[:2] - m0[:2])))
-            xy = hermite(m0[:2], t0, m1[:2], t1, max(int(chord * 1.5), 3))
+        xy = self._path(node, self._mouth_at(node, m0[:2]), self._mouth_at(node, m1[:2]))
         self.swept.setdefault(node, []).append(xy)
         xy = xy[1:-1]
         return np.column_stack([xy, self.plane_z(node, xy[:, 0], xy[:, 1])])
+
+    def _mouth_at(self, node, q):
+        """The (edge id, end) whose mouth at `node` is nearest `q`."""
+
+        def off(way):
+            e = self.edges[way[0]]
+            return float(np.hypot(*(e.from_node(way[1])[e.mouth[way[1]], :2] - q)))
+
+        return min(self.incident(node), key=off)
+
+    def _cross(self, node, way_in, way_out):
+        """Where a path across `node` leaves the road `way_in` ((edge id, end)) and joins
+        `way_out`: each road's point `lead` m out and the heading there."""
+        out = []
+        for (i, end), sign in ((way_in, 1.0), (way_out, -1.0)):
+            p, k = self.edges[i].from_node(end), self.edges[i].lead[end]
+            out += [p[k, :2], sign * _into(p, k)]
+        return out
+
+    def _path(self, node, way_in, way_out):
+        """A path across `node` in xy, from one road's mouth to another's: along its road in to
+        its `lead`, over (round a roundabout's ring, else a Hermite), and out along the other.
+        A mouth moved out on a bend so leaves the crossing as it was, and on its road."""
+        p0, t0, p1, t1 = self._cross(node, way_in, way_out)
+        if node in self.rounds:
+            over = self._ring_connector(node, p0, t0, p1, t1)
+        else:
+            chord = float(np.hypot(*(p1 - p0)))
+            over = hermite(p0, t0, p1, t1, max(int(chord * 1.5), 3))
+        legs = []
+        for i, end in (way_in, way_out):
+            e = self.edges[i]
+            legs.append(e.from_node(end)[e.lead[end] : e.mouth[end] + 1, :2])
+        return np.vstack([legs[0][:0:-1], over, legs[1][1:]])
 
     def _ring_connector(self, node, p0, t0, p1, t1):
         c, r = self.nodes[node][:2], self.rounds[node]
@@ -521,69 +597,69 @@ class Network:
         left corner, right corner). `taper` is _ribbon's; the ground is laid for a taper of 0."""
         self.pads, self.mouths = {}, {}
         for node in self.nodes:
-            inc = self.incident(node)
-            if len(inc) < 3:
+            if self.degree(node) < 3:
                 continue
-            c = self.nodes[node]
-            hs = [halves[(i, end)] for i, end in inc]
-            pts = [self.edges[i].from_node(end) for i, end in inc]
-            rs = [self.edges[i].mouth[end] for i, end in inc]
-            # Each mouth's centre and the way in (towards the node).
-            m_xy = [p[r, :2] for p, r in zip(pts, rs, strict=True)]
-            m_in = [unit(p[r, :2] - p[r + 3, :2]) for p, r in zip(pts, rs, strict=True)]
-            parts, turns = [], [0] * len(inc)
-            for x in range(len(inc)):
-                for y in range(x + 1, len(inc)):
-                    t0, t1 = m_in[x], -m_in[y]
-                    turn = math.acos(float(np.clip(np.dot(t0, t1), -1, 1)))
-                    if turn > MAX_MOVE:
-                        continue
-                    chord = float(np.hypot(*(m_xy[y] - m_xy[x])))
-                    xy = hermite(m_xy[x], t0, m_xy[y], t1, max(int(chord * 1.5), 3))
-                    h = max(hs[x], hs[y])
-                    parts.append(_ribbon(xy, h, taper))
-                    turns[x] += 1
-                    turns[y] += 1
-            whole = node in self.rounds or min(turns) == 0
-            if whole:
-                parts.append(Point(c[:2]).buffer(min(hs), quad_segs=16))
-            mouths = []
-            for x, ((i, end), h, p, r) in enumerate(zip(inc, hs, pts, rs, strict=True)):
-                k0 = 0 if (whole and (turns[x] == 0 or node in self.rounds)) else max(r - STUB, 0)
-                left, right = [], []
-                for k in range(k0, r + 1):
-                    sd = (
-                        side_at(p, k)
-                        if k in (k0, r)
-                        else unit(np.array([p[k + 1, 1] - p[k - 1, 1], p[k - 1, 0] - p[k + 1, 0]]))
-                    )
-                    left.append(p[k, :2] - sd * h)
-                    right.append(p[k, :2] + sd * h)
-                parts.append(Polygon(np.vstack([left, right[::-1]])).buffer(0))
-                mouths.append((i, end, left[-1], right[-1]))
-            if node in self.rounds:
-                parts.append(Point(c[:2]).buffer(self.rounds[node] + max(hs), quad_segs=64))
-            for xy in self.swept.get(node, []):
-                parts.append(_ribbon(xy, max(hs), taper))
-            pad = unary_union(parts)
-            cr = ROUND_CURB_R if node in self.rounds else CURB_R
-            pad = pad.buffer(cr, quad_segs=32).buffer(-cr, quad_segs=32)
-            if node in self.rounds:
-                island = self.rounds[node] - max(hs) - 0.4
-                pad = pad.difference(Point(c[:2]).buffer(island, quad_segs=64))
-            # Nothing past a mouth's line within the road's width: the road's own mesh is there.
-            for h, p, r in zip(hs, pts, rs, strict=True):
-                sd = side_at(p, r)
-                out = unit(p[min(r + 3, len(p) - 1), :2] - p[r, :2])
-                w = sd * (h + 0.35)
-                q = p[r, :2]
-                beyond = Polygon([q - w, q + w, q + w + out * 4, q - w + out * 4])
-                pad = pad.difference(beyond)
+            swept = self.swept.get(node, [])
+            # Each road a little past its mouth too, so the curb returns are laid against it.
+            pad, mouths = self._pad_shape(node, halves, taper, swept, MOUTH_LAID)
+            # Then nothing past a mouth's line within the road's width: the road's mesh is there.
+            for i, end, _, _ in mouths:
+                h, p, r = halves[(i, end)], self.edges[i].from_node(end), self.edges[i].mouth[end]
+                k = np.arange(r, min(r + MOUTH_LAID + 2, len(p)))
+                sd = np.array([_across(p, j) for j in k]) * (h + 0.35)
+                sd[0] = side_at(p, r) * (h + 0.35)
+                beyond = np.vstack([p[k, :2] - sd, (p[k, :2] + sd)[::-1]])
+                pad = pad.difference(Polygon(beyond).buffer(0))
             if pad.geom_type != "Polygon":
                 pad = max(pad.geoms, key=lambda g: g.area)
             self.pads[node] = _snap(orient(pad, 1.0), mouths)
             self.mouths[node] = mouths
         return self.pads
+
+    def _pad_shape(self, node, halves, taper, swept, reach=0):
+        """build_pads' pad at `node` before it's cut at its mouths, and the mouths. `reach` m of
+        each road past its mouth are laid too, for _settle."""
+        inc = self.incident(node)
+        c = self.nodes[node]
+        hs = [halves[(i, end)] for i, end in inc]
+        pts = [self.edges[i].from_node(end) for i, end in inc]
+        rs = [self.edges[i].mouth[end] for i, end in inc]
+        parts, turns = [], [0] * len(inc)
+        for x in range(len(inc)):
+            for y in range(x + 1, len(inc)):
+                _, t0, _, t1 = self._cross(node, inc[x], inc[y])
+                if math.acos(float(np.clip(np.dot(t0, t1), -1, 1))) > MAX_MOVE:
+                    continue
+                xy = self._path(node, inc[x], inc[y])
+                parts.append(_ribbon(xy, (hs[x], hs[y]), taper))
+                turns[x] += 1
+                turns[y] += 1
+        whole = node in self.rounds or min(turns) == 0
+        if whole:
+            parts.append(Point(c[:2]).buffer(min(hs), quad_segs=16))
+        mouths = []
+        for x, ((i, end), h, p, r) in enumerate(zip(inc, hs, pts, rs, strict=True)):
+            k0 = 0 if (whole and (turns[x] == 0 or node in self.rounds)) else max(r - STUB, 0)
+            left, right = [], []
+            for k in range(k0, min(r + reach, len(p) - 1) + 1):
+                sd = side_at(p, k) if k in (k0, r) or k + 1 >= len(p) else _across(p, k)
+                left.append(p[k, :2] - sd * h)
+                right.append(p[k, :2] + sd * h)
+            parts.append(Polygon(np.vstack([left, right[::-1]])).buffer(0))
+            mouths.append((i, end, left[r - k0], right[r - k0]))
+        if node in self.rounds:
+            parts.append(Point(c[:2]).buffer(self.rounds[node] + max(hs), quad_segs=64))
+        for xy in swept:
+            # As wide at each end as the road it comes from there (a path is narrower).
+            ends = [hs[inc.index(self._mouth_at(node, xy[k]))] for k in (0, -1)]
+            parts.append(_ribbon(xy, ends, taper))
+        pad = unary_union(parts)
+        cr = ROUND_CURB_R if node in self.rounds else CURB_R
+        pad = pad.buffer(cr, quad_segs=32).buffer(-cr, quad_segs=32)
+        if node in self.rounds:
+            island = self.rounds[node] - max(hs) - 0.4
+            pad = pad.difference(Point(c[:2]).buffer(island, quad_segs=64))
+        return pad, mouths
 
     def pad_mesh(self, node, half, wear, sink=0.0, bank=80.0, spread=2.4, lines=False):
         """The pad at `node` as a glTF mesh in cm, like road_mesh's: UV u across (half at the
@@ -703,13 +779,21 @@ def _ribbon(xy, half, taper=PAD_TAPER):
     """The tarmac along a way across a pad, `half` m either side and SWEPT_CLEAR more past
     `taper` m from its ends: at full width from the mouth on, the pad's curb stood 0.3 m
     outside the road's and the edge lines missed each other by as much. Flat ends: a round cap
-    laid a half disc of pad over the road's own tarmac (27 Nov, mesh plots)."""
+    laid a half disc of pad over the road's own tarmac (27 Nov, mesh plots). `half` may be a
+    pair, the half width at each end."""
+    h0, h1 = half if np.ndim(half) else (half, half)
     if not taper:
-        return LineString(xy).buffer(half + SWEPT_CLEAR, quad_segs=8, cap_style="flat")
+        return LineString(xy).buffer(max(h0, h1) + SWEPT_CLEAR, quad_segs=8, cap_style="flat")
+    s = np.r_[0.0, np.cumsum(np.hypot(*np.diff(xy, axis=0).T))]
+    # Fine rows where it widens: a metre's chord of the taper stood 3 degrees off the road.
+    near = np.arange(0.0, min(taper, s[-1]), 0.25)
+    at = np.unique(np.r_[s, near, s[-1] - near])
+    xy = np.column_stack([np.interp(at, s, xy[:, k]) for k in (0, 1)])
+    s = at
     seg = np.diff(xy, axis=0)
-    s = np.r_[0.0, np.cumsum(np.hypot(*seg.T))]
     t = np.clip(np.minimum(s, s[-1] - s) / taper, 0.0, 1.0)
-    w = half + SWEPT_CLEAR * t * t * (3 - 2 * t)
+    u = s / max(s[-1], 1e-9)
+    w = h0 + (h1 - h0) * u * u * (3 - 2 * u) + SWEPT_CLEAR * t * t * (3 - 2 * t)
     d = np.gradient(xy, axis=0)
     side = np.column_stack([d[:, 1], -d[:, 0]]) / np.maximum(np.hypot(*d.T), 1e-9)[:, None]
     a, b = xy - side * w[:, None], xy + side * w[:, None]
@@ -717,6 +801,17 @@ def _ribbon(xy, half, taper=PAD_TAPER):
     inside = np.minimum(s, s[-1] - s) > w
     discs = shapely.buffer(shapely.points(xy[inside]), w[inside], quad_segs=16)
     return unary_union([*quads, *discs])
+
+
+def _across(p, k):
+    """The unit vector across a run `p` at point `k`, neither end."""
+    a, b = p[k - 1], p[min(k + 1, len(p) - 1)]
+    return unit(np.array([b[1] - a[1], a[0] - b[0]]))
+
+
+def _into(p, r):
+    """The way in (towards the node) along a run `p` at its mouth, point `r`."""
+    return unit(p[r - 1, :2] - p[min(r + 1, len(p) - 1), :2])
 
 
 def _band(pad, mouths, inset, step=0.4):
