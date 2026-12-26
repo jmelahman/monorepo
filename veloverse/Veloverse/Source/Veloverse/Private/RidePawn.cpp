@@ -1404,7 +1404,7 @@ FString ARidePawn::EndRide()
 		{
 			if (!Automated())
 			{
-				FRideStrava::AutoUpload(SavedRide, Route);
+				FRideStrava::AutoUpload(SavedRide);
 			}
 			EarnedXp = Earned;
 			XpBefore = Profile.Xp;

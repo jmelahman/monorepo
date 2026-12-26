@@ -5,6 +5,8 @@
 // Endpoints and the scope are from developers.strava.com/docs/authentication and /docs/uploads.
 #pragma once
 
+#include "RideImport.h"
+
 #include <cstdint>
 #include <cstdlib>
 #include <map>
@@ -76,8 +78,22 @@ inline std::string OneLine(const std::string& Value)
 	return Out;
 }
 
-// The multipart/form-data body for https://www.strava.com/api/v3/uploads: a trainer ride as .fit.
-inline std::vector<uint8_t> UploadBody(const std::string& RideName, const std::string& FitName,
+// What the activity is called on Strava, from the route the ride's file keeps.
+inline std::string ActivityName(const std::string& Route)
+{
+	return Route.empty() ? std::string("Veloverse Ride") : "Veloverse - " + Route;
+}
+
+// Whether any of the .fit's records says where it was. An imported indoor ride may not.
+inline bool HasPositions(const std::vector<uint8_t>& Fit)
+{
+	FImportedRide Ride;
+	ParseFitRide(Fit.data(), Fit.size(), Ride); // the flag holds for a ride too short to import, too
+	return Ride.bHasPositions;
+}
+
+// The multipart/form-data body for https://www.strava.com/api/v3/uploads: a virtual ride as .fit.
+inline std::vector<uint8_t> UploadBody(const std::string& Route, const std::string& FitName,
                                        const std::vector<uint8_t>& Fit)
 {
 	std::string Head;
@@ -87,8 +103,13 @@ inline std::vector<uint8_t> UploadBody(const std::string& RideName, const std::s
 		        OneLine(Value) + "\r\n";
 	};
 	Field("data_type", "fit");
-	Field("name", RideName.empty() ? "Veloverse Ride" : RideName);
-	Field("trainer", "1");
+	Field("name", ActivityName(Route));
+	Field("sport_type", "VirtualRide");
+	// Strava makes a trainer activity stationary, which drops its map.
+	if (!HasPositions(Fit))
+	{
+		Field("trainer", "1");
+	}
 	std::string File = FitName;
 	for (char& C : File)
 	{
@@ -488,9 +509,9 @@ public:
 	int MaxPolls = 30;
 
 	// ResumeId: an upload Strava already has, to ask after instead of posting the file again.
-	FUpload(std::string InBase, FAccount InAccount, std::string InName, std::string InFitName,
+	FUpload(std::string InBase, FAccount InAccount, std::string InRoute, std::string InFitName,
 	        std::vector<uint8_t> InFit, std::string ResumeId = "")
-	    : Base(std::move(InBase)), Account(std::move(InAccount)), Name(std::move(InName)),
+	    : Base(std::move(InBase)), Account(std::move(InAccount)), Route(std::move(InRoute)),
 	      FitName(std::move(InFitName)), Fit(std::move(InFit)), UploadId(IsId(ResumeId) ? ResumeId : "")
 	{
 	}
@@ -556,7 +577,7 @@ private:
 			return {"GET", Base + "/api/v3/uploads/" + UploadId, "", Auth, "", Delay};
 		}
 		Step = EStep::Post;
-		const std::vector<uint8_t> Body = UploadBody(Name, FitName, Fit);
+		const std::vector<uint8_t> Body = UploadBody(Route, FitName, Fit);
 		return {"POST", Base + "/api/v3/uploads", std::string("multipart/form-data; boundary=") + Boundary, Auth,
 		        std::string(Body.begin(), Body.end()), Delay};
 	}
@@ -647,7 +668,7 @@ private:
 
 	std::string Base;
 	FAccount Account;
-	std::string Name, FitName;
+	std::string Route, FitName;
 	std::vector<uint8_t> Fit;
 	std::string UploadId;
 	FOutcome Out;

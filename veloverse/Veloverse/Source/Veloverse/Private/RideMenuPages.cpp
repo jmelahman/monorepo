@@ -2886,7 +2886,7 @@ void URideMenu::PaintReview(FPaintContext& C) const
 		                               ? TEXT("Retry upload")
 		                               : TEXT("Upload to Strava");
 		RightButton(TEXT("strava_up"), StravaLabel, EButton::Outline,
-		            [Strava, bStravaSignedIn, RideFileCopy, RideTitleCopy]
+		            [Strava, bStravaSignedIn, RideFileCopy]
 		            {
 			            if (Strava.State == FRideStrava::ERide::Uploaded)
 			            {
@@ -2894,7 +2894,7 @@ void URideMenu::PaintReview(FPaintContext& C) const
 			            }
 			            else if (bStravaSignedIn)
 			            {
-				            FRideStrava::Upload(RideFileCopy, RideTitleCopy);
+				            FRideStrava::Upload(RideFileCopy);
 			            }
 			            else
 			            {

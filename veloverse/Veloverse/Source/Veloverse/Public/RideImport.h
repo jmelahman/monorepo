@@ -24,6 +24,7 @@ struct FImportedRide
 	int64_t StartUnix = 0; // UTC seconds since 1970-01-01
 	std::string Name;
 	std::vector<FSample> Samples; // 1 Hz riding samples
+	bool bHasPositions = false;   // any point says where it was
 };
 
 namespace ImportDetail
@@ -121,6 +122,7 @@ inline void BuildSamples(const std::vector<FRawPoint>& Raw, int64_t FallbackStar
 			break;
 		}
 	}
+	Out.bHasPositions = bHasOrigin;
 	constexpr double Rad = 3.14159265358979323846 / 180.0;
 	const double CosLat = bHasOrigin ? std::cos(OriginLat * Rad) : 1.0;
 

@@ -2,8 +2,10 @@
 // upload's multipart body,
 // the login's callback, and the upload's refresh and polling against a fake Strava on 127.0.0.1.
 // Run with tests/run.sh.
+#include "FitFile.h"
 #include "StravaLocal.h"
 
+#include <algorithm>
 #include <cstdio>
 #include <cstring>
 #include <thread>
@@ -303,6 +305,62 @@ static void Uploads()
 	Check(F.size() == 2 && F.at("b") == "q\"/" && F.at("d") == "5", "only top-level fields are read");
 }
 
+static void Names()
+{
+	Check(ActivityName("The Grand Tour") == "Veloverse - The Grand Tour", "a route's name");
+	Check(ActivityName("A, then B") == "Veloverse - A, then B", "a changed route's name");
+	Check(ActivityName("") == "Veloverse Ride", "no route");
+	const std::string Route = "C\xC3\xB4te \xE2\x86\x92 Vael";
+	const std::vector<uint8_t> Body = UploadBody(Route, "r.fit", {1});
+	Check(Has(std::string(Body.begin(), Body.end()), "\r\n\r\nVeloverse - " + Route + "\r\n"), "non-ASCII is kept");
+}
+
+// A ride as the game saves it: the positions read back, and the upload keeps its map.
+static void Positions()
+{
+	std::vector<Veloverse::FSample> Ride;
+	for (int I = 1; I <= 40; ++I)
+	{
+		Veloverse::FSample S;
+		S.Seconds = I;
+		S.Metres = I * 8.0;
+		S.Speed = 8.0;
+		S.East = I * 8.0;
+		S.South = I * 2.0;
+		Ride.push_back(S);
+	}
+	const Veloverse::FSummary Sum = Veloverse::Summarize(Ride, 250.0);
+	for (const bool bPositions : {true, false})
+	{
+		const std::vector<uint8_t> Fit = Veloverse::Fit::Activity(Ride, Sum, 1794460000, 250.0, bPositions);
+		Check(HasPositions(Fit) == bPositions, bPositions ? "a saved ride has positions" : "a ride without them");
+		const std::vector<uint8_t> Body = UploadBody("Coast loop", "r.fit", Fit);
+		const std::string Text(Body.begin(), Body.end());
+		Check(Has(Text, "name=\"trainer\"") != bPositions && Has(Text, "VirtualRide"),
+		      bPositions ? "positions: no trainer field" : "no positions: trainer");
+	}
+
+	// The records themselves: valid degrees, where the ride went.
+	const std::vector<uint8_t> Fit = Veloverse::Fit::Activity(Ride, Sum, 1794460000, 250.0);
+	Veloverse::FImportedRide Read;
+	Check(Veloverse::ParseFitRide(Fit.data(), Fit.size(), Read) && Read.bHasPositions && Read.Samples.size() == 40,
+	      "the .fit reads back");
+	const Veloverse::FSample& Last = Read.Samples.back();
+	Check(std::abs(Last.East - 312.0) < 0.1 && std::abs(Last.South - 78.0) < 0.1, "its positions are the ride's");
+	Veloverse::ImportDetail::FRawPoint Point;
+	double Lat = 0.0, Lon = 0.0;
+	Veloverse::Geo::ToLatLon(Ride[0].East, Ride[0].South, Lat, Lon);
+	for (int Field = 0; Field < 2; ++Field)
+	{
+		const int32_t V = static_cast<int32_t>(Veloverse::Fit::Semicircles(Field ? Lon : Lat));
+		uint8_t Bytes[4];
+		std::memcpy(Bytes, &V, 4);
+		Veloverse::ImportDetail::ApplyFitRecordField(static_cast<uint8_t>(Field), 4, Bytes, false, Point);
+		Check(std::search(Fit.begin(), Fit.end(), Bytes, Bytes + 4) != Fit.end(), Field ? "the longitude" : "the latitude");
+	}
+	Check(Point.HasPos() && std::abs(Point.Lat - Lat) < 1e-6 && std::abs(Point.Lon - Lon) < 1e-6, "valid degrees");
+}
+
 static void PrivateFile()
 {
 	char Folder[] = "/tmp/veloverse-strava-XXXXXX";
@@ -351,8 +409,9 @@ int main()
 	Check(Text.size() >= B.size() + 6 && Text.compare(Text.size() - B.size() - 4, B.size() + 4, B + "--\r\n") == 0,
 	      "the body closes with the boundary");
 	Check(Text.find("name=\"data_type\"\r\n\r\nfit\r\n") != std::string::npos, "the data type is fit");
-	Check(Text.find("name=\"trainer\"\r\n\r\n1\r\n") != std::string::npos, "it's a trainer ride");
-	Check(Text.find("name=\"name\"\r\n\r\nCoast loop  X-Evil: 1\r\n") != std::string::npos,
+	Check(Text.find("name=\"sport_type\"\r\n\r\nVirtualRide\r\n") != std::string::npos, "it's a virtual ride");
+	Check(Text.find("name=\"trainer\"\r\n\r\n1\r\n") != std::string::npos, "without positions it's a trainer ride");
+	Check(Text.find("name=\"name\"\r\n\r\nVeloverse - Coast loop  X-Evil: 1\r\n") != std::string::npos,
 	      "line breaks in the name can't start a header");
 	Check(Text.find("filename=\"ride _1_.fit\"") != std::string::npos, "quotes in the file name are replaced");
 	const std::string FitText(Fit.begin(), Fit.end());
@@ -361,6 +420,8 @@ int main()
 	const std::vector<uint8_t> Unnamed = UploadBody("", "r.fit", Fit);
 	Check(std::string(Unnamed.begin(), Unnamed.end()).find("\r\n\r\nVeloverse Ride\r\n") != std::string::npos,
 	      "an unnamed ride is named");
+	Names();
+	Positions();
 
 	Callbacks();
 	Listener();

@@ -235,11 +235,7 @@ void Approved(const Strava::FCallback& Callback)
 
 // ---- Uploading ------------------------------------------------------------------------------------
 
-struct FQueued
-{
-	FString Ride, Title;
-};
-TArray<FQueued> Queue; // the first is uploading
+TArray<FString> Queue; // rides' .json files; the first is uploading
 TMap<FString, FRideStrava::FRideState> States;
 
 const TCHAR* StateName(FRideStrava::ERide State)
@@ -299,7 +295,7 @@ void Step(const std::shared_ptr<Strava::FUpload>& Flow, const Strava::FRequest& 
 		         : Out.Result == Strava::EResult::Processing ? FRideStrava::ERide::Processing
 		                                                     : FRideStrava::ERide::Uploaded;
 		     UE_LOG(LogTemp, Display, TEXT("RIDE strava upload: %s"), *Wide(Out.Message));
-		     Record(Queue[0].Ride, State, Wide(Out.Message), Out.ActivityId, Out.UploadId);
+		     Record(Queue[0], State, Wide(Out.Message), Out.ActivityId, Out.UploadId);
 		     FinishFirst();
 	     });
 }
@@ -310,24 +306,30 @@ void Pump()
 	{
 		return;
 	}
-	const FQueued Job = Queue[0];
-	const FString FitPath = FPaths::ChangeExtension(Job.Ride, TEXT("fit"));
+	const FString Ride = Queue[0];
+	const FString FitPath = FPaths::ChangeExtension(Ride, TEXT("fit"));
 	TArray<uint8> Bytes;
 	if (!FFileHelper::LoadFileToArray(Bytes, *FitPath, FILEREAD_Silent) || Bytes.Num() == 0)
 	{
-		Record(Job.Ride, FRideStrava::ERide::Failed, TEXT("No .fit file found for this ride."), "", "");
+		Record(Ride, FRideStrava::ERide::Failed, TEXT("No .fit file found for this ride."), "", "");
 		FinishFirst();
 		return;
 	}
 	FString ResumeId;
-	if (const TSharedPtr<FJsonObject> Before = ReadObject(StateFile(Job.Ride)))
+	if (const TSharedPtr<FJsonObject> Before = ReadObject(StateFile(Ride)))
 	{
 		Before->TryGetStringField(TEXT("upload_id"), ResumeId);
 	}
 	// What stays if the game closes before Strava answers.
-	Record(Job.Ride, FRideStrava::ERide::Failed, TEXT("The upload was interrupted."), "", Utf8(ResumeId));
+	// The route as the ride's file keeps it, not as the review shows it.
+	FString Route;
+	if (const TSharedPtr<FJsonObject> Saved = ReadObject(Ride))
+	{
+		Saved->TryGetStringField(TEXT("route"), Route);
+	}
+	Record(Ride, FRideStrava::ERide::Failed, TEXT("The upload was interrupted."), "", Utf8(ResumeId));
 	const std::shared_ptr<Strava::FUpload> Flow = std::make_shared<Strava::FUpload>(
-	    Strava::Site, Tokens(), Utf8(Job.Title), Utf8(FPaths::GetCleanFilename(FitPath)),
+	    Strava::Site, Tokens(), Utf8(Route), Utf8(FPaths::GetCleanFilename(FitPath)),
 	    std::vector<uint8_t>(Bytes.GetData(), Bytes.GetData() + Bytes.Num()), Utf8(ResumeId));
 	Step(Flow, Flow->Start(Now()), Generation);
 }
@@ -461,7 +463,7 @@ void FRideStrava::SetAutoUpload(bool bOn)
 
 FRideStrava::FRideState FRideStrava::Ride(const FString& RideJsonFile)
 {
-	if (Queue.ContainsByPredicate([&](const FQueued& Q) { return Q.Ride == RideJsonFile; }))
+	if (Queue.Contains(RideJsonFile))
 	{
 		return {ERide::Busy, TEXT("Uploading to Strava..."), FString()};
 	}
@@ -487,24 +489,24 @@ FRideStrava::FRideState FRideStrava::Ride(const FString& RideJsonFile)
 	return States.Add(RideJsonFile, Out);
 }
 
-void FRideStrava::Upload(const FString& RideJsonFile, const FString& Title)
+void FRideStrava::Upload(const FString& RideJsonFile)
 {
 	if (RideJsonFile.IsEmpty() || !Account().bConnected || Ride(RideJsonFile).State == ERide::Busy)
 	{
 		return;
 	}
-	Queue.Add({RideJsonFile, Title});
+	Queue.Add(RideJsonFile);
 	if (Queue.Num() == 1)
 	{
 		Pump();
 	}
 }
 
-void FRideStrava::AutoUpload(const FString& RideJsonFile, const FString& Title)
+void FRideStrava::AutoUpload(const FString& RideJsonFile)
 {
 	if (Account().bAutoUpload)
 	{
-		Upload(RideJsonFile, Title);
+		Upload(RideJsonFile);
 	}
 }
 
