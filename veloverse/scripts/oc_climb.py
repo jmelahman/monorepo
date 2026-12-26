@@ -34,6 +34,19 @@ def _load_scratch():
 
 scratch = _load_scratch()
 
+
+def _load_oc_map():
+    here = os.path.dirname(
+        os.path.abspath(globals().get("__file__") or "/workspace/ue/scripts/oc_climb.py")
+    )
+    spec = importlib.util.spec_from_file_location("oc_map", os.path.join(here, "oc_map.py"))
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+oc_map = _load_oc_map()
+
 # OC_SRC and OC_LEVEL point the tools at another build: the world's ride is
 # OC_SRC=/workspace/ue/world_gen/ride OC_LEVEL=/Game/World/L_World (make_world_level.py).
 SRC = os.environ.get("OC_SRC") or "/workspace/ue/world_gen/climb"
@@ -59,6 +72,8 @@ def _ground_names(level):
 
 
 GROUND, MATERIAL, INSTANCE = _ground_names(LEVEL)
+# The own asset folder of a source that has one (climb_world.py's OWN), else None.
+OWN = oc_map.asset_root(SRC, LEVEL)
 ROAD_INSTANCE = INSTANCE.removesuffix("Ground") + "Road"  # climb_world.road_instance's
 STILLS = scratch.stills_dir(name="stills")
 SHOTS = (0.08, 0.3, 0.5, 0.72, 0.95)  # fractions of the way up, for the road-level stills
@@ -1073,12 +1088,13 @@ LOG_DIST, LOG_DIST_MAX = f"{SRC}/log_dist.png", 16.0
 
 
 def _map_texture(path, grey=False):
-    """A source map (road_dist.png, canopy.png) imported afresh into /Game/Climb/Road (None
-    without one): linear 8-bit, no mips and never streamed, as a vertex shader reads its top
-    mip. Once per editor session: each master reads the same one."""
+    """A source map (road_dist.png, canopy.png) imported afresh into /Game/Climb/Road, or the
+    Road folder of an OWN source (None without one): linear 8-bit, no mips and never streamed,
+    as a vertex shader reads its top mip. Once per editor session: each master reads the same
+    one."""
     if not os.path.exists(path):
         return None
-    folder, name = f"{FOLDER}/Road", os.path.splitext(os.path.basename(path))[0]
+    folder, name = f"{OWN or FOLDER}/Road", os.path.splitext(os.path.basename(path))[0]
     tex = unreal.load_asset(f"{folder}/{name}")
     done = getattr(unreal, "_oc_maps", set())
     if tex is None or name not in done:
@@ -1966,6 +1982,11 @@ def _landscape_uses_ground():
 
 
 def _guard_rebuild():
+    if OWN:
+        raise RuntimeError(
+            f"rebuild-ground rewires the shared plant and blade materials to this source's road "
+            f"maps, under other levels' feet: not for a source with its own asset_root ({OWN})"
+        )
     if getattr(unreal, "_oc_opened_hero", False) or _current_map() == LEVEL:
         raise RuntimeError(
             f"refusing to rebuild {MATERIAL}: {LEVEL} was opened in this editor. Rebuilding it "

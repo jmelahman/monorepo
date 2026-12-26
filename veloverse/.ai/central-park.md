@@ -230,3 +230,58 @@ Today is **26 December 2026** (24 days until **19 January 2027**).
     2. **Dependencies on other tickets**: Part 2 of `the-game-can-load-more-than-one-map` must land first (chunking from `#1319` is already on `master`); if a **crit circuit** also goes ahead of Central Park (as suggested on `the-game-can-load-more-than-one-map`), Central Park's buffer shrinks sharply.
     3. **Real-world data cleanup**: OSM relations for Central Park Drive include pedestrian crossings, bike-lane splits, spurs, and bridge tags that may need manual way filtering before `osm_to_world.py` traces a clean single loop.
     4. **Visual bar**: An extruded-box skyline + reused `DZ_Trees` will look *good and rideable*, clearly recognizable as Central Park, **not** AAA Midtown Manhattan. If the user expects detailed landmarks (Bethesda Terrace, Gapstow Bridge, glass-curtain Midtown towers), **19 January is not realistic** and Central Park should either ship as this clean MVP or slip past release.
+
+---
+
+## 5. Steps 3 and 4: results on the real data (no Unreal yet)
+
+Sources in `~/.cache/veloverse/central_park_src`: `dem_ny_cmpg_2013_x58y452.tif` (USGS 3DEP 1 m,
+public domain, UTM 18N; used instead of the NYC 2017 DEM above), `osm.json` (Overpass, ODbL) and
+`buildings.geojson` (NYC footprints). Run from `veloverse/` inside `nix develop`, about 30 s,
+peak ~5 GB:
+
+```sh
+S=~/.cache/veloverse/central_park_src; OUT=<scratch outside the repo>
+python3 scripts/osm_to_world.py --osm $S/osm.json --dem $S/dem_ny_cmpg_2013_x58y452.tif \
+  --dem-z-unit meters --buildings $S/buildings.geojson --highways pedestrian \
+  --name "West Drive,East Drive,Center Drive" --extra-way-ids 318476060 \
+  --origin 40.7825,-73.9720 --start 40.7672,-73.9767 --res 890 --extent-m 6223 \
+  --expected-km 9.8 --expected-climb-m 115 --ride-out $OUT/ride_cp
+python3 scripts/make_cp_level.py --ride $OUT/ride_cp --osm $S/osm.json --out $OUT/level_cp
+```
+
+OSM tags the Park Drive `highway=pedestrian`; way 318476060 closes a gap in Center Drive.
+
+| | Result | Plan |
+| --- | --- | --- |
+| Length | 9.78 km, counterclockwise | 9.69–9.80 km |
+| Climb | **100.5 m** (100.4 m sampled at 10 m) | 104–125 m: 3.5% under the low end |
+| Height | 7.8–37.8 m above sea level | |
+| Steepest grade over 100 m | 5.2% | Harlem Hill 4–5% |
+
+The climb shortfall: the raw DEM along the line gives 105.7 m at 10 m steps (134 m at 1 m, mostly
+noise); bridge spans and grade fitting take it to 100. `report.json` says `climb_ok: false`.
+The heights show no dips over 1 m where the Drive crosses the transverse roads.
+
+Level: 890² at 7 m, 9,099 trees, 34 lakes each at its own height (Reservoir 35.0 m, The Lake
+16.7 m, Harlem Meer 3.9 m), rivers carved under the sea plane, 6,045 buildings in 41 blocks.
+`road_cover.py` and `preflight.py` pass on it.
+
+### For the Unreal build
+
+- `OC_SRC=$OUT/level_cp OC_LEVEL=/Game/CentralPark/L_CentralPark`. The source's `asset_root`
+  refuses any level outside `/Game/CentralPark`, keeps road meshes and road maps there, loads
+  the shared materials as saved, and refuses `rebuild-ground`.
+- Not tried in Unreal: none of the import or build steps.
+- The shared grass and plant materials read L_World's road maps, so grass is not folded back
+  from the Park Drive. Check for bare patches and grass through the road; a fix needs Central
+  Park's own blade materials. Ops that tune shared materials would change L_World too.
+- No rock layer from slope; rock comes only from OSM `bare_rock`. Lake water is a flat paint.
+
+### Credits (all three required wherever the map is shown)
+
+- © OpenStreetMap contributors, ODbL: https://www.openstreetmap.org/copyright
+- Buildings: NYC Office of Technology and Innovation (OTI), NYC Open Data
+- Elevation: U.S. Geological Survey, 3DEP 1-Meter DEM (NY_CMPG_2013), public domain
+
+`make_cp_level.py` writes them to `credits.txt`. Showing them in the game is not done.

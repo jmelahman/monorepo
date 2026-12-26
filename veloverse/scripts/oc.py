@@ -39,6 +39,7 @@ import sys
 import time
 
 import editor_slot
+import oc_map
 import route_regions
 import scratch
 
@@ -1083,7 +1084,10 @@ MAP_ASSETS = os.environ.get("OC_MAP_ASSETS") or "/workspace/ue/Veloverse/Content
 
 
 def stale_maps(src, assets=MAP_ASSETS):
-    """The maps in `src` newer than their imports in `assets` (or never imported)."""
+    """The maps in `src` newer than their imports in `assets` (or never imported). None for a
+    source with its own asset_root: the shared materials never read its maps."""
+    if oc_map.has_asset_root(src):
+        return []
     stale = []
     for name in MAPS:
         png, asset = f"{src}/{name}.png", f"{assets}/{name}.uasset"

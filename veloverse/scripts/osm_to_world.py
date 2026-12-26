@@ -457,6 +457,18 @@ class DemGrid:
         lat, lon = xy_to_latlon(x_m, y_m, origin_lat, origin_lon)
         return project_latlon(lat, lon, self.crs)
 
+    def filled_world_xy(
+        self, x_m: np.ndarray, y_m: np.ndarray, origin_lat: float, origin_lon: float
+    ) -> np.ndarray:
+        """True where the nearest DEM pixel to a local point is nodata or there is none."""
+        nx, ny = self._to_native_xy(x_m, y_m, origin_lat, origin_lon)
+        col = np.round((nx - self.x_min) / self.dx).astype(np.int64)
+        row = np.round((self.y_max - ny) / self.dy).astype(np.int64)
+        inside = (col >= 0) & (col < self.ncols) & (row >= 0) & (row < self.nrows)
+        out = ~inside
+        out[inside] = self.nodata_mask[row[inside], col[inside]]
+        return out
+
     def sample_world_xy(
         self,
         x_m: np.ndarray,
@@ -1657,6 +1669,13 @@ def convert(
     ride_dir.mkdir(parents=True, exist_ok=True)
     h_ride, landscape_stats = resample_height_grid(dem, res, extent_m, origin_ll[0], origin_ll[1])
     encode_height_r16(h_ride, z_scale).tofile(ride_dir / "height.r16")
+    # 255 where height.r16 is filled in: outside the DEM, or its nodata (open water).
+    filled = dem.filled_world_xy(
+        *np.meshgrid(*2 * [np.linspace(-extent_m / 2, extent_m / 2, res)]),
+        origin_ll[0],
+        origin_ll[1],
+    )
+    (filled * np.uint8(255)).tofile(ride_dir / "nodata.r8")
 
     spacing_m = extent_m / (res - 1)
     ride_entry = {

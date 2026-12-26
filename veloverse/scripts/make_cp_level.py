@@ -1,0 +1,487 @@
+"""Central Park's level description, from osm_to_world.py's ride folder and the OSM extract.
+
+    python3 scripts/make_cp_level.py --ride RIDE --osm osm.json --out OUT
+    OC_SRC=OUT OC_LEVEL=/Game/CentralPark/L_CentralPark oc.py build-level ...
+
+Writes what climb_world.py reads: the Drive's meshes, the carved height.r16, the paint layers,
+the road fold maps, trees.json, and features.json with one water sheet per lake and the skyline
+as merged blocks. The rivers are carved below the sea plane. info.json's "asset_root" keeps
+every generated asset under /Game/CentralPark, so building it can't overwrite L_World's.
+The road, water and map helpers are make_world_level.py's. See .ai/central-park.md.
+"""
+
+import argparse
+import hashlib
+import itertools
+import json
+import math
+import os
+import shutil
+import sys
+from pathlib import Path
+
+import numpy as np
+import shapely
+from PIL import Image, ImageDraw
+from scipy import ndimage
+from shapely.geometry import LineString, Polygon
+from shapely.ops import polygonize, unary_union
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import gltf_writer
+import osm_to_world
+import road_mesh
+
+ASSET_ROOT = "/Game/CentralPark"
+PARK_WAY = "Central Park"
+CREDITS = """\
+Central Park uses open data:
+- Roads, water, woods and trees: © OpenStreetMap contributors, under the Open Database
+  License (ODbL), https://www.openstreetmap.org/copyright
+- Building footprints and heights: NYC Office of Technology and Innovation (OTI), NYC Open Data
+- Elevation: U.S. Geological Survey, 3DEP 1-Meter DEM (NY_CMPG_2013), public domain
+"""
+
+ROAD_BANK = 60.0  # cm: the shoulder skirt
+PIECE = 1000  # road points (1 m apart) per mesh
+SKYLINE_REACH = 500.0  # m past the park's edge
+SKYLINE_TILE = 600.0  # m: one merged mesh per tile and paint
+RIVER_AREA = 1.0e6  # m2: bigger water is a river, drawn by the sea plane at 0 m
+RIVER_BED = -3.0
+LAKE_DEPTH = 2.5  # m, at most
+TREE_STEP, LAWN_STEP, LAWN_SHARE = 8.0, 24.0, 0.3
+SEED = 41
+# name: linear r, g, b, roughness, metalness (climb_world's M_FeaturePaint instances).
+PAINTS = {
+    "lake_water": [0.015, 0.045, 0.05, 0.06, 0.0],
+    "bldg_limestone": [0.42, 0.38, 0.30, 0.8, 0.0],
+    "bldg_brick": [0.22, 0.11, 0.075, 0.85, 0.0],
+    "bldg_glass": [0.09, 0.13, 0.17, 0.2, 0.4],
+}
+
+
+def load_mwl(out, size, spacing):
+    """make_world_level, set up for this grid: it reads its world's size from a world.json and
+    its output folder from the environment as it is imported."""
+    plan = Path(out, "_plan")
+    plan.mkdir(parents=True, exist_ok=True)
+    extent = (size - 1) * spacing
+    (plan / "world.json").write_text(json.dumps({"extent_m": extent}))
+    os.environ.update(OC_PLAN=str(plan), OC_RIDE_OUT=str(out), OC_RES=str(size))
+    sys.modules.pop("make_world_level", None)
+    import make_world_level as mwl
+
+    shutil.rmtree(plan)
+    return mwl
+
+
+def osm_areas(osm, lat0, lon0):
+    """[(tags, polygon)] of every closed way and multipolygon relation, in the level's metres."""
+    nodes = {e["id"]: e for e in osm["elements"] if e["type"] == "node"}
+    ways = {e["id"]: e for e in osm["elements"] if e["type"] == "way"}
+
+    def line(way):
+        pts = []
+        for n in way.get("nodes", []):
+            if n in nodes:
+                x, y = osm_to_world.latlon_to_xy(nodes[n]["lat"], nodes[n]["lon"], lat0, lon0)
+                pts.append((float(x), float(y)))
+        return pts
+
+    out = []
+    for e in osm["elements"]:
+        tags = e.get("tags")
+        if not tags:
+            continue
+        if e["type"] == "way":
+            pts = line(e)
+            if len(pts) >= 4 and e["nodes"][0] == e["nodes"][-1]:
+                out.append((tags, Polygon(pts).buffer(0)))
+        elif e["type"] == "relation":
+            parts = {"outer": [], "inner": []}
+            for m in e.get("members", []):
+                if m["type"] == "way" and m["ref"] in ways:
+                    pts = line(ways[m["ref"]])
+                    if len(pts) >= 2:
+                        parts["inner" if m.get("role") == "inner" else "outer"].append(
+                            LineString(pts)
+                        )
+            if not parts["outer"]:
+                continue
+            area = unary_union(list(polygonize(unary_union(parts["outer"]))))
+            if parts["inner"]:
+                area = area.difference(unary_union(list(polygonize(unary_union(parts["inner"])))))
+            if not area.is_empty:
+                out.append((tags, area))
+    return out
+
+
+def polygons(shape):
+    """The Polygons in any shapely geometry."""
+    if isinstance(shape, Polygon):
+        return [shape] if not shape.is_empty else []
+    return [p for part in getattr(shape, "geoms", []) for p in polygons(part)]
+
+
+def raster(shapes, size, spacing):
+    """A boolean mask of the grid samples inside `shapes`."""
+    half = (size - 1) / 2
+    img = Image.new("L", (size, size), 0)
+    draw = ImageDraw.Draw(img)
+    for shape in shapes:
+        for poly in polygons(shape):
+            for ring, fill in [(poly.exterior, 1), *((r, 0) for r in poly.interiors)]:
+                draw.polygon(
+                    [(x / spacing + half, y / spacing + half) for x, y in ring.coords], fill
+                )
+    return np.array(img, bool)
+
+
+def sample(h, x, y, spacing):
+    half = (h.shape[0] - 1) / 2
+    at = [np.asarray(y) / spacing + half, np.asarray(x) / spacing + half]
+    return ndimage.map_coordinates(h, at, order=1, mode="nearest")
+
+
+def triangles(poly):
+    """The polygon (with its holes) as triangles, [(a, b, c)] counter-clockwise in (x, y)."""
+    out = []
+    for t in shapely.constrained_delaunay_triangles(poly).geoms:
+        a, b, c = list(t.exterior.coords)[:3]
+        if (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]) < 0:
+            b, c = c, b
+        out.append((a, b, c))
+    return out
+
+
+def add_flat(part, poly, z, origin):
+    """`poly` (m) as an upward face at height z (m), relative to `origin` (m)."""
+    ox, oy = origin
+    for tri in triangles(poly):
+        ids = [
+            part.vertex(((x - ox) * 100, (y - oy) * 100, z * 100), (0, 0, 1), (x, y))
+            for x, y in tri
+        ]
+        part.triangle(*ids)
+
+
+def add_block(part, poly, base, top, origin):
+    """A building: walls from base to top (m) round every ring, and its flat roof."""
+    ox, oy = origin
+    poly = shapely.geometry.polygon.orient(poly, 1.0)  # outer ccw, holes cw: outward is right
+    for ring in [poly.exterior, *poly.interiors]:
+        pts = list(ring.coords)
+        for (ax, ay), (bx, by) in itertools.pairwise(pts):
+            length = math.hypot(bx - ax, by - ay)
+            if length < 1e-3:
+                continue
+            normal = ((by - ay) / length, -(bx - ax) / length, 0.0)
+            ids = [
+                part.vertex(((x - ox) * 100, (y - oy) * 100, z * 100), normal, (u, -z))
+                for x, y, z, u in (
+                    (ax, ay, base, 0.0),
+                    (bx, by, base, length),
+                    (bx, by, top, length),
+                    (ax, ay, top, 0.0),
+                )
+            ]
+            part.quad(*ids)
+    add_flat(part, poly, top, origin)
+
+
+def skyline(buildings, park, h, spacing, road, out):
+    """Merged blocks: {mesh name: item [x, y, z] cm} for the buildings in and round the park."""
+    near = park.buffer(SKYLINE_REACH)
+    shapely.prepare(near)
+    half = (h.shape[0] - 1) / 2 * spacing
+    tiles, count = {}, 0
+    for b in buildings:
+        poly = Polygon(b["polygon"]).buffer(0).simplify(1.5)
+        height = float(b.get("height_m") or 0)
+        for p in polygons(poly):
+            c = p.centroid
+            if height < 3 or p.area < 20 or max(abs(c.x), abs(c.y)) > half:
+                continue
+            if not near.contains(c) or p.distance(road) < 8.0:
+                continue
+            x, y = np.array(p.exterior.coords).T
+            low = float(sample(h, x, y, spacing).min())
+            ground = b.get("ground_m")
+            top = (float(ground) if ground is not None else low) + height
+            if top <= low:
+                continue
+            seed = int(hashlib.sha1(str(b.get("bin", (c.x, c.y))).encode()).hexdigest()[:4], 16)
+            paint = ("bldg_limestone", "bldg_brick")[seed % 2]
+            if height > 90 and seed % 3:
+                paint = "bldg_glass"
+            key = (math.floor(c.x / SKYLINE_TILE), math.floor(c.y / SKYLINE_TILE))
+            tiles.setdefault(key, []).append((p, low - 1.0, top, paint))
+            count += 1
+    items = {}
+    for n, (key, blocks) in enumerate(sorted(tiles.items())):
+        origin = ((key[0] + 0.5) * SKYLINE_TILE, (key[1] + 0.5) * SKYLINE_TILE)
+        mesh = gltf_writer.Mesh()
+        for p, base, top, paint in blocks:
+            add_block(mesh.part(paint), p, base, top, origin)
+        name = f"skyline_{n:02d}"
+        mesh.write(f"{out}/feat_{name}.gltf")
+        items[name] = [origin[0] * 100, origin[1] * 100, 0.0]
+    print(f"skyline: {count} buildings in {len(items)} blocks", flush=True)
+    return items
+
+
+def lakes_and_rivers(water, h, spacing, road_d, road_half, nodata, out):
+    """Carves the lake beds and rivers into h; one sheet per lake at its own level."""
+    size = h.shape[0]
+    items, levels, rivers = {}, {}, []
+    keep = road_d < road_half + 3.0
+    for n, w in enumerate(water):
+        poly = Polygon(w["polygon"], w.get("holes") or []).buffer(0)
+        if "Channel" in w["name"] or poly.area > RIVER_AREA:
+            rivers.append(poly)
+            continue
+        level = float(w["surface_z_m"])
+        inside = raster([poly], size, spacing)
+        depth = np.minimum(
+            0.4 + 0.15 * ndimage.distance_transform_edt(inside) * spacing, LAKE_DEPTH
+        )
+        bed = inside & ~keep
+        h[bed] = np.minimum(h[bed], level - depth[bed])
+        mesh = gltf_writer.Mesh()
+        c = poly.centroid
+        # A little past the shore: the banks hide the margin, and no gap shows.
+        for p in polygons(poly.buffer(2.0).simplify(1.0)):
+            add_flat(mesh.part("lake_water"), p, 0.0, (c.x, c.y))
+        name = f"water_{n:02d}"
+        mesh.write(f"{out}/feat_{name}.gltf")
+        items[name] = [c.x * 100, c.y * 100, level * 100]
+        levels[w["name"]] = level
+    wet = (raster(rivers, size, spacing) | nodata) & ~keep
+    h[wet] = np.minimum(h[wet], RIVER_BED)
+    print(f"water: {len(items)} lakes, {float(wet.mean()) * 100:.1f}% river", flush=True)
+    return items, levels, wet
+
+
+def plant(rng, areas, mapped, park, water, road, h, spacing, size):
+    """[kind, x, y, z, yaw, scale] stems (cm): the mapped trees, the woods filled, and a sparse
+    scatter over the lawns."""
+    woods = unary_union(
+        [p for t, p in areas if t.get("natural") == "wood" or t.get("landuse") == "forest"]
+    ).intersection(park)
+    bare = unary_union(
+        [
+            p
+            for t, p in areas
+            if t.get("leisure") in ("pitch", "playground", "swimming_pool", "track")
+        ]
+    )
+    blocked = unary_union([bare, water.buffer(3.0), road.buffer(7.0)])
+    shapely.prepare(blocked)
+
+    def grid(shape, step):
+        if shape.is_empty:
+            return np.empty((0, 2))
+        x0, y0, x1, y1 = shape.bounds
+        gx, gy = np.meshgrid(np.arange(x0, x1, step), np.arange(y0, y1, step))
+        pts = np.column_stack([gx.ravel(), gy.ravel()])
+        pts += rng.uniform(-0.4, 0.4, pts.shape) * step
+        return pts[shapely.contains_xy(shape, pts[:, 0], pts[:, 1])]
+
+    lawn = grid(park.difference(woods), LAWN_STEP)
+    lawn = lawn[rng.random(len(lawn)) < LAWN_SHARE]
+    pts = np.vstack([grid(woods, TREE_STEP), lawn])
+    if len(mapped):
+        pts = np.vstack([mapped, pts])
+    half = (size - 1) / 2 * spacing
+    pts = pts[(np.abs(pts) < half).all(axis=1)]
+    pts = pts[~shapely.contains_xy(blocked, pts[:, 0], pts[:, 1])]
+    z = sample(h, pts[:, 0], pts[:, 1], spacing)
+    kinds = rng.choice(["beech", "birch", "pine"], len(pts), p=[0.78, 0.14, 0.08])
+    return [
+        [
+            str(k),
+            round(float(x) * 100),
+            round(float(y) * 100),
+            round(float(zz) * 100),
+            round(float(rng.uniform(0, 360))),
+            round(float(rng.uniform(0.6, 1.1)), 2),
+        ]
+        for k, (x, y), zz in zip(kinds, pts, z, strict=True)
+    ]
+
+
+def mapped_trees(osm, lat0, lon0, park):
+    pts = [
+        osm_to_world.latlon_to_xy(e["lat"], e["lon"], lat0, lon0)
+        for e in osm["elements"]
+        if e["type"] == "node" and e.get("tags", {}).get("natural") == "tree"
+    ]
+    pts = np.array(pts, float).reshape(-1, 2)
+    if not len(pts):
+        return pts
+    return pts[shapely.contains_xy(park, pts[:, 0], pts[:, 1])]
+
+
+def road_runs(n, bridge):
+    """[(first, last, on a bridge)] over the closed loop's points, last one wrapping to 0."""
+    cuts = [0, *(int(k) for k in np.flatnonzero(np.diff(bridge.astype(np.int8))) + 1), n]
+    return [(a, b, bool(bridge[a])) for a, b in itertools.pairwise(cuts) if b > a]
+
+
+def write_roads(line, bridge, half, out):
+    n = len(line)
+    step = np.hypot(*np.diff(line[:, :2], axis=0).T)
+    along = np.concatenate([[0.0], np.cumsum(step)])
+    for name in os.listdir(out):
+        if name.startswith("road_") and name.endswith(".gltf"):
+            os.remove(f"{out}/{name}")
+    count = 0
+    for a, b, deck in road_runs(n, bridge):
+        ks = [k % n for k in range(a, b + 1)]
+        run = [(line[k, 0] * 100, line[k, 1] * 100, line[k, 2] * 100 + 2) for k in ks]
+        for piece in road_mesh.road_pieces(
+            run,
+            half * 100,
+            piece=PIECE,
+            bank=0.0 if deck else ROAD_BANK,
+            wear=[0.0] * len(ks),
+            spread=2.4,
+            along=along[ks],
+        ):
+            piece.write(f"{out}/road_asphalt_{count:03d}.gltf")
+            count += 1
+    return count
+
+
+def build(ride, osm_path, out, seed=SEED):
+    ride, out = Path(ride), Path(out)
+    if ride.resolve() == out.resolve():
+        raise SystemExit("--out must not be the ride folder: its heights would be carved twice")
+    out.mkdir(parents=True, exist_ok=True)
+    info = json.loads((ride / "info.json").read_text())
+    routes = json.loads((ride / "routes.json").read_text())
+    water = json.loads((ride / "water.json").read_text())
+    buildings = json.loads((ride / "buildings.json").read_text())
+    osm = json.loads(Path(osm_path).read_text())
+    size, spacing = int(info["size"]), float(info["spacing"]) / 100.0
+    lat0, lon0 = info["origin_lat"], info["origin_lon"]
+    half = float(info["road_half"])
+
+    mwl = load_mwl(out, size, spacing)
+    mwl.mi.ROAD_HALF = half
+
+    raw = np.fromfile(ride / "height.r16", "<u2").reshape(size, size)
+    unit = info["z_scale"] / 128.0 / 100.0
+    h = ((raw.astype(np.float32) - 32768.0) * unit).astype(np.float32)
+    nodata_path = ride / "nodata.r8"
+    nodata = (
+        np.fromfile(nodata_path, np.uint8).reshape(size, size) > 0
+        if nodata_path.exists()
+        else np.zeros((size, size), bool)
+    )
+
+    line = np.array(routes["routes"]["full_loop"], float)
+    bridge = np.zeros(len(line), bool)
+    for a, b in routes["bridges"]:
+        bridge[a : b + 1] = True
+
+    road_d = mwl.carve(h, line, bridge)
+    water_items, levels, river = lakes_and_rivers(water, h, spacing, road_d, half, nodata, out)
+    mwl.clear_road(h, line)
+
+    areas = osm_areas(osm, lat0, lon0)
+    parks = [p for t, p in areas if t.get("name") == PARK_WAY and t.get("leisure") == "park"]
+    if not parks:
+        raise SystemExit(f"no leisure=park named {PARK_WAY} in {osm_path}")
+    park = max(parks, key=lambda p: p.area)
+    road = LineString(np.vstack([line[:, :2], line[:1, :2]]))
+    lakes = unary_union(
+        [
+            Polygon(w["polygon"], w.get("holes") or []).buffer(0)
+            for w in water
+            if w["name"] in levels
+        ]
+    )
+    rng = np.random.default_rng(seed)
+    mapped = mapped_trees(osm, lat0, lon0, park)
+    stems = plant(rng, areas, mapped, park, lakes, road, h, spacing, size)
+    print(f"trees: {len(stems)}", flush=True)
+
+    block_items = skyline(buildings, park, h, spacing, road, out)
+
+    np.round(32768 + h / unit).clip(0, 65535).astype("<u2").tofile(out / "height.r16")
+
+    mwl.road_distance({"full_loop": (line, bridge)})
+    in_park = raster([park], size, spacing)
+    cover = {
+        name: raster([p for t, p in areas if test(t)], size, spacing)
+        for name, test in (
+            ("Forest", lambda t: t.get("natural") == "wood" or t.get("landuse") == "forest"),
+            ("Rock", lambda t: t.get("natural") == "bare_rock"),
+            ("Sand", lambda t: t.get("natural") == "sand"),
+        )
+    }
+    # One layer a sample. Outside the park the city's ground is the gravel "Dirt" layer.
+    paint = np.full((size, size), "Dirt", dtype="<U6")
+    paint[in_park] = "Grass"
+    for name in ("Forest", "Rock", "Sand"):
+        paint[cover[name] & in_park] = name
+    paint[(road_d < 11.0) & (paint != "Grass")] = "Grass"  # a green verge beside the Drive
+    paint[river | raster([lakes], size, spacing)] = "Sand"
+    for name in info["layers"]:
+        ((paint == name) * np.uint8(255)).astype(np.uint8).tofile(out / f"{name}.r8")
+    mwl.paint_litter(mwl.canopy_map(stems))
+
+    (out / "trees.json").write_text(json.dumps(stems, separators=(",", ":")))
+    write_roads(line, bridge, half, out)
+
+    meshes, items = {}, []
+    for group, found in (("Water", water_items), ("Skyline", block_items)):
+        for name, (x, y, z) in found.items():
+            meshes[name] = f"gltf:{name}"
+            items.append([group, name, x, y, z, 0.0, 1.0, 0.0, 0.0])
+    views = [
+        ["above_south", [0.0, 3300.0, 700.0], [0.0, 300.0, 20.0]],
+        ["above_reservoir", [-900.0, 200.0, 250.0], [200.0, -300.0, 35.0]],
+    ]
+    features = {
+        "meshes": meshes,
+        "groups": {
+            "Water": {"cull": 0, "shadows": False},
+            "Skyline": {"cull": 0, "shadows": True},
+        },
+        "items": items,
+        "spin": [],
+        "paints": PAINTS,
+        "views": views,
+        "clear": [],
+    }
+    (out / "features.json").write_text(json.dumps(features))
+
+    info["asset_root"] = ASSET_ROOT
+    # The default ride (climb_world.track): once round the loop, one stretch.
+    metres = float(np.hypot(*np.diff(line[:, :2], axis=0, append=line[:1, :2]).T).sum())
+    info["ride"] = {
+        "key": "full_loop",
+        "title": "Central Park",
+        "blurb": f"The full Park Drive loop, counterclockwise: {metres / 1000:.1f} km.",
+        "closed": True,
+        "stretches": [["Park Drive", round(metres)]],
+    }
+    (out / "info.json").write_text(json.dumps(info))
+    shutil.copyfile(ride / "routes.json", out / "routes.json")
+    (out / "credits.txt").write_text(CREDITS)
+    return {"trees": len(stems), "lakes": levels, "blocks": len(block_items)}
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    ap.add_argument("--ride", required=True, help="osm_to_world.py's --ride-out folder")
+    ap.add_argument("--osm", required=True, help="the OSM extract it was made from")
+    ap.add_argument("--out", required=True)
+    args = ap.parse_args(argv)
+    build(args.ride, args.osm, args.out)
+
+
+if __name__ == "__main__":
+    main()

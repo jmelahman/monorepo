@@ -7,6 +7,7 @@ Standard library only so it runs inside ``vv`` and ``nix develop``.
 
 from __future__ import annotations
 
+import json
 import os
 import sys
 
@@ -40,6 +41,25 @@ def resolve_level(value: str | None = None) -> str:
     raise ValueError(
         f"unknown map '{raw}'; pass a /Game/... level path or one of {sorted(MAP_LEVELS)}"
     )
+
+
+def has_asset_root(src: str) -> str | None:
+    """info.json's "asset_root" in the source folder, or None."""
+    try:
+        with open(os.path.join(src, "info.json")) as f:
+            return json.load(f).get("asset_root")
+    except (OSError, ValueError):
+        return None
+
+
+def asset_root(src: str, level: str) -> str | None:
+    """info.json's "asset_root" in the source folder, or None: a source that keeps every asset it
+    generates under its own folder. Such a source must only be built into a level under it, so
+    that it can't overwrite another level's roads, maps or materials."""
+    root = has_asset_root(src)
+    if root and not level.lower().startswith(f"{root.lower()}/"):
+        raise ValueError(f"{src} builds only under {root}, not {level}: set OC_LEVEL")
+    return root
 
 
 def default_menu_out(map_id: str | None = None) -> str:

@@ -81,6 +81,10 @@ LEVEL = oc_map.resolve_level(_LEVEL_ENV) if _LEVEL_ENV else f"{FOLDER}/L_Hero"
 TEST = LEVEL.rsplit("/", 1)[-1].startswith("L_Test_")
 # The ride track's folder: RidePawn loads <the level's folder>/Ride/DA_RideTrack.
 RIDE = f"{LEVEL.rsplit('/', 1)[0]}/Ride"
+# A source with its own "asset_root" (make_cp_level.py): its road meshes go there, and the shared
+# materials in FOLDER are loaded as saved, never rebuilt from this source.
+OWN = oc_map.asset_root(SRC, LEVEL)
+ROADS = f"{OWN or FOLDER}/Road"
 # The level's own ground material, named as oc_climb._ground_names does: L_Hero keeps
 # /Game/Climb/M_ClimbGround, another level gets M_<name>Ground in its folder (L_World's is
 # /Game/World/M_WorldGround), so one level's build never re-bakes another's ground.
@@ -308,8 +312,8 @@ def log(message):
 
 
 def _saved(path):
-    """A test level's existing shared material, or None when not in test-level reuse mode."""
-    if not TEST:
+    """The existing shared material a test level or an OWN source reuses, else None."""
+    if not (TEST or OWN):
         return None
     return unreal.load_asset(path) if assets.does_asset_exist(path) else None
 
@@ -378,7 +382,9 @@ def ground_material():
     for layer in GRASS:
         saved = unreal.load_asset(f"{FOLDER}/Grass/GT_{layer}")
         grass[layer] = (
-            saved if saved and not os.environ.get("OC_REBUILD") else island.grass_type(layer)
+            saved
+            if saved and (OWN or not os.environ.get("OC_REBUILD"))
+            else island.grass_type(layer)
         )
     island.FOLDER = GROUND  # the material goes in the level's folder; its grass stays shared
     try:
@@ -429,7 +435,7 @@ def materials():
     island.FOLDER = FOLDER
     ground = unreal.load_asset(f"{GROUND}/{MATERIAL}")
     road = unreal.load_asset(f"{FOLDER}/Road/M_ClimbRoad")
-    if ground and road and (TEST or not os.environ.get("OC_REBUILD")):
+    if ground and road and (TEST or OWN or not os.environ.get("OC_REBUILD")):
         log("materials: reusing the saved ones")
         return ground_instance(ground), road
     return ground_instance(ground_material()), road_material()
@@ -609,11 +615,11 @@ def roads(material, path=None, trail=None):
         mesh = None
         if TEST:
             # The hub's road pieces are already imported: place those, without reimporting.
-            mesh = unreal.load_asset(f"{FOLDER}/Road/{stem}/StaticMeshes/SM_{stem}")
+            mesh = unreal.load_asset(f"{ROADS}/{stem}/StaticMeshes/SM_{stem}")
         if mesh is None:
             task = unreal.AssetImportTask()
             task.filename = f"{SRC}/{name}"
-            task.destination_path = f"{FOLDER}/Road"
+            task.destination_path = ROADS
             task.destination_name = f"SM_{stem}"
             task.replace_existing = True
             task.automated = True
