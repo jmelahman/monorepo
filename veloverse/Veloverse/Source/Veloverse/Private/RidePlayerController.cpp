@@ -359,7 +359,7 @@ void ARidePlayerController::GoalTour()
 	}
 	else
 	{
-		// "Left*4" is four presses.
+		// "Left*4" is four presses, one a tick: the slider steps from the value it was last painted with.
 		FString Button = Step, Times;
 		Step.Split(TEXT("*"), &Button, &Times);
 		const FKey Key = Button == TEXT("A")       ? EKeys::Gamepad_FaceButton_Bottom
@@ -368,16 +368,19 @@ void ARidePlayerController::GoalTour()
 		                 : Button == TEXT("Up")    ? EKeys::Gamepad_DPad_Up
 		                 : Button == TEXT("Left")  ? EKeys::Gamepad_DPad_Left
 		                                           : EKeys::Gamepad_DPad_Right;
-		for (int32 Press = FMath::Max(FCString::Atoi(*Times), 1); Press > 0; --Press)
-		{
-			FSlateApplication::Get().ProcessKeyDownEvent(FKeyEvent(Key, FModifierKeysState(), 0, false, 0, 0));
-			FSlateApplication::Get().ProcessKeyUpEvent(FKeyEvent(Key, FModifierKeysState(), 0, false, 0, 0));
-		}
+		FSlateApplication::Get().ProcessKeyDownEvent(FKeyEvent(Key, FModifierKeysState(), 0, false, 0, 0));
+		FSlateApplication::Get().ProcessKeyUpEvent(FKeyEvent(Key, FModifierKeysState(), 0, false, 0, 0));
 		const ARidePawn* RiderPawn = Rider();
 		const Veloverse::FRideGoal Goal = RiderPawn ? RiderPawn->Profile.Goal : Veloverse::FRideGoal();
 		UE_LOG(LogTemp, Display, TEXT("RIDE goal key %s: focus %s, period %d measure %d minutes %d metres %.0f"),
 		       *Step, *Menu->Focused(), static_cast<int32>(Goal.Period), static_cast<int32>(Goal.Measure),
 		       Goal.Minutes(), Goal.Metres());
+		static int32 Pressed = 0;
+		if (++Pressed < FCString::Atoi(*Times))
+		{
+			return;
+		}
+		Pressed = 0;
 	}
 	++TourStep;
 }
