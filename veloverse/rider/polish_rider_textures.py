@@ -621,6 +621,13 @@ def _sculpt_forearms_and_hands(mesh_ob, rig):
     return touched
 
 
+def _segment_distance(p, a, b):
+    """Distance of each point in p from the segment a-b."""
+    ab = b - a
+    t = np.clip((p - a) @ ab / max(float(ab @ ab), 1e-12), 0.0, 1.0)
+    return np.linalg.norm(p - a - t[..., None] * ab, axis=-1)
+
+
 def glove_fields(pimg, is_skin, rig):
     """Wrist-relative coverage shared by fresh builds and legacy .blend upgrades."""
     size = len(pimg)
@@ -645,7 +652,10 @@ def glove_fields(pimg, is_skin, rig):
         dz = z - w_pt[2]
         t_h = dx * h_dir[0] + dy * h_dir[1] + dz * h_dir[2]
         rad2 = np.maximum(dx * dx + dy * dy + dz * dz - t_h * t_h, 0.0)
-        near_hand = is_skin.astype(np.float32) * (1.0 - _smoothstep(0.062**2, 0.072**2, rad2))
+        # A hard limit that only keeps the glove off the rest of the body. A fade here
+        # dissolved the glove over a centimetre of the thumb and little finger.
+        skin = is_skin.astype(np.float32)
+        near_hand = skin * (1.0 - _smoothstep(0.080**2, 0.081**2, rad2))
 
         # Glove spans from -0.018 m (clean wrist cuff) to +h_len + 0.004 m (right at knuckles)
         g_start = -0.018
@@ -662,6 +672,28 @@ def glove_fields(pimg, is_skin, rig):
         )
         cuff_seam = near_hand * np.exp(-(((t_h - (g_start + 0.006)) / 0.0010) ** 2))
         end_seam = near_hand * np.exp(-(((t_h - (g_end - 0.0010)) / 0.0010) ** 2))
+        # The thumb runs diagonally out of the hand, past that limit and never across the
+        # knuckle plane: cut it square to its own first joint, halfway along.
+        t2, t3 = bones.get(f"thumb_02_{s}"), bones.get(f"thumb_03_{s}")
+        if t2 is not None and t3 is not None:
+            base, joint, tip = (
+                np.array(v, np.float32) for v in (t2.head_local, t3.head_local, t3.tail_local)
+            )
+            axis = joint - base
+            length = float(np.linalg.norm(axis))
+            u = (pimg - base) @ (axis / length)
+            thumb = (_segment_distance(pimg, base, joint) < 0.022) | (
+                _segment_distance(pimg, joint, tip) < 0.022
+            )
+            thumb &= u > 0.0
+            end = 0.5 * length
+            cut = skin * (1.0 - _smoothstep(end - 0.0005, end + 0.0005, u))
+            in_g = np.where(thumb, cut, in_g)
+            end_seam = np.where(
+                thumb, skin * np.exp(-(((u - (end - 0.001)) / 0.001) ** 2)), end_seam
+            )
+            cuff_band = np.where(thumb, 0.0, cuff_band)
+            cuff_seam = np.where(thumb, 0.0, cuff_seam)
         glove_body = np.maximum(glove_body, in_g)
         glove_cuff_accent = np.maximum(glove_cuff_accent, cuff_band)
         glove_seams = np.maximum(glove_seams, np.clip(cuff_seam + end_seam, 0.0, 1.0))

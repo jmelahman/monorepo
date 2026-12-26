@@ -509,7 +509,9 @@ The kit is a texture on the body, not cloth. Colours are given in linear RGB:
   straight round-ended stripe 56 mm wide from the hem to the armpit.
 - **Tailoring:** side folds, shoulder seams, pocket dividers, a waist gripper and bib seams
   use the same rest-space fields for shaded colour and normal relief.
-- **Gloves:** fingerless charcoal knit, wrist-relative cuff and knuckle binding.
+- **Gloves:** fingerless charcoal knit, wrist-relative cuff and knuckle binding. The fingers end on a
+  plane across the knuckles; the thumb ends square to its own first joint. A repaint that moves no
+  vertex or UV goes in with `OC_STAGE=textures` (body maps only).
 - **Skin:** warmer cheek, ear and lip tones, fine stubble and 1.6 mm subsurface scale.
 - **Bib shorts:** black, ending just above the knee (90% of the way down the thigh).
 - **Socks:** white, mid-calf.

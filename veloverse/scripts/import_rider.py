@@ -3,6 +3,8 @@
     OC_STAGE=import bash scripts/ue_run.sh import_rider.py rider_import.log
     OC_STAGE=assign bash scripts/ue_run.sh import_rider.py rider_assign.log
 
+OC_STAGE=textures re-imports only the body's maps over an imported rider of the same mesh.
+
     OC_RIDER_DEST=/Game/Rider/Body_Female imports another variant beside the shared one instead
     of replacing it (choose-rider-body-and-bike-in-settings-kit-m); the destination folder is
     deleted first, so never point it at the live folder with a different OC_RIDER_FBX.
@@ -140,6 +142,18 @@ def patch_stage():
         lib.edit.update_material_instance(mi)
         lib.assets.save_loaded_asset(mi, False)
     log(f"patched {FOLDER}")
+
+
+def textures_stage():
+    """The body's painted maps alone, over an imported rider of the same mesh: for a repaint
+    that moves no vertex or UV."""
+    kinds = [k for k in SUFFIX if os.path.isfile(f"{SRC}/T_Body_{SUFFIX[k]}.png")]
+    if not (lib.assets.does_directory_exist(FOLDER) and kinds):
+        raise RuntimeError(f"no imported rider in {FOLDER} or no maps in {SRC}")
+    for kind in kinds:
+        texture("Body", kind)
+    keep_loaded()
+    log(f"textures {kinds} into {FOLDER}")
 
 
 def import_stage():
@@ -413,6 +427,8 @@ if STAGE == "import":
     import_stage()
 elif STAGE == "assign":
     assign_stage()
+elif STAGE == "textures":
+    textures_stage()
 elif STAGE == "patch":
     patch_stage()
 else:
