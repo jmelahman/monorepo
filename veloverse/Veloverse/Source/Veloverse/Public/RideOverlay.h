@@ -57,6 +57,7 @@ private:
 	float SinceSample = 0.f;
 	float Watts3 = 0.f;
 	float FrameSeconds = 0.f; // the frame time, smoothed over about half a second, for the counter
+	mutable bool bRideStatsCombined = false; // previous frame state for resize hysteresis
 
 	const ARidePawn* Rider() const;
 	void Survey(const URideTrack& Track);

@@ -3,6 +3,7 @@
 #include "Blueprint/WidgetTree.h"
 #include "Components/CanvasPanel.h"
 #include "Dock.h"
+#include "HudLayout.h"
 #include "PowerPanel.h"
 #include "RideMenuStyle.h"
 #include "RidePawn.h"
@@ -262,11 +263,73 @@ int32 URideOverlay::NativePaint(const FPaintArgs& Args, const FGeometry& Geometr
 	}
 
 	// The panels, unless the rider has put them away (H).
+	float NoticeTop = 92.f;
 	if (Pawn->Profile.bHud)
 	{
 		// A workout takes the power panel's corner and the road ahead's (see "The workout" below),
 		// and hands the normal HUD back as soon as the workout finishes.
 		const bool bWorkout = Pawn->Workout.Active() && !Pawn->Workout.Done();
+		// Use absolute widget pixels rather than GetLocalSize(), because Unreal's viewport DPI curve
+		// scales 1280x720 and 1280x800 up to ~1920x1080/1728x1080 in local Slate units.
+		const FVector2f AbsSize = Geometry.GetAbsoluteSize();
+		const float RealW = AbsSize.X > 0.f ? AbsSize.X : Local.X;
+		const float RealH = AbsSize.Y > 0.f ? AbsSize.Y : Local.Y;
+		const Veloverse::FHudCorridor Corridor =
+		    Veloverse::MeasureHudCorridor(RealW, RealH, Pawn->Profile.HudScale, bWorkout);
+		const bool bCombined = Veloverse::ShouldCombineRideStats(RealW, RealH, Pawn->Profile.HudScale, bWorkout,
+		                                                         bRideStatsCombined);
+		bRideStatsCombined = bCombined;
+
+		struct FRideStatItem
+		{
+			const TCHAR* Label;
+			FString Value, Unit;
+			const TCHAR* Room; // the widest value the column makes room for, so the panel holds its width
+		};
+		const TArray<FRideStatItem> RideItems = {
+		    {TEXT("SPEED"), Veloverse::Units::Number(Veloverse::Units::Speed(Pawn->Speed), 1),
+		     Veloverse::Units::SpeedUnit(), TEXT("00.0")},
+		    {TEXT("DISTANCE"), Veloverse::Units::Number(Veloverse::Units::Long(Pawn->Ridden() / 100.0), 1),
+		     Veloverse::Units::LongUnit(), TEXT("000.0")},
+		    {TEXT("CLIMBED"), Veloverse::Units::Number(Veloverse::Units::Height(Pawn->ClimbedMetres), 0),
+		     Veloverse::Units::HeightUnit(), TEXT("0000")},
+		    {TEXT("DURATION"), Clock(Pawn->Elapsed), TEXT(""), TEXT("0:00:00")},
+		};
+		constexpr float CombinedStatsH = 94.f;
+		// Compact 2x2 block of the four ride numbers inside the top-right panel on small screens.
+		auto PaintCombinedStats = [&](float GridX, float GridY, float GridInner, float ColGap)
+		{
+			const float BaseLabelPx = 10.f, BaseValuePx = 18.f, BaseUnitPx = 11.f;
+			const float ColW = (GridInner - ColGap) * 0.5f;
+			const FSlateFontInfo BaseLabel = P.Font("Bold", BaseLabelPx, 0.08f);
+			const FSlateFontInfo BaseValue = P.Font("Bold", BaseValuePx);
+			const FSlateFontInfo BaseUnit = P.Font("Medium", BaseUnitPx);
+			for (int32 I = 0; I < RideItems.Num(); ++I)
+			{
+				const FRideStatItem& Item = RideItems[I];
+				const int32 Col = I % 2;
+				const int32 Row = I / 2;
+				const float CellX = GridX + Col * (ColW + ColGap);
+				const float Mid = CellX + ColW * 0.5f;
+				const float BaseRoom = FMath::Max(P.DigitsWidth(Item.Room, BaseValue), P.DigitsWidth(Item.Value, BaseValue));
+				const float BaseUW = Item.Unit.IsEmpty() ? 0.f : 3.f + P.Width(Item.Unit, BaseUnit);
+				const float NeedW = FMath::Max(P.Width(Item.Label, BaseLabel), BaseRoom + BaseUW);
+				const float Fit = FMath::Min(1.f, ColW / FMath::Max(NeedW, 1.f));
+				const FSlateFontInfo ValueFont = Fit < 0.999f ? P.Font("Bold", BaseValuePx * Fit) : BaseValue;
+				const FSlateFontInfo UnitFont = Fit < 0.999f ? P.Font("Medium", BaseUnitPx * Fit) : BaseUnit;
+				const float Room = FMath::Max(P.DigitsWidth(Item.Room, ValueFont), P.DigitsWidth(Item.Value, ValueFont));
+				const float UW = Item.Unit.IsEmpty() ? 0.f : 3.f * Fit + P.Width(Item.Unit, UnitFont);
+				const float RowTop = GridY + Row * 39.f;
+				P.Text(Mid, RowTop + 23.f, Item.Label, BaseLabel, Dim, EAlign::Centre);
+				const float Left = Mid - (Room + UW) * 0.5f;
+				const float VX = Left + Room - P.DigitsWidth(Item.Value, ValueFont);
+				P.Digits(VX, RowTop + 42.f, Item.Value, ValueFont, Ink);
+				if (!Item.Unit.IsEmpty())
+				{
+					P.Text(Left + Room + 3.f * Fit, RowTop + 42.f, Item.Unit, UnitFont, Dim);
+				}
+			}
+		};
 
 		// ---- Top left: power and the rider's four stats --------------------------------------------
 		// In a workout the stats sit under its block panel.
@@ -274,25 +337,33 @@ int32 URideOverlay::NativePaint(const FPaintArgs& Args, const FGeometry& Geometr
 
 		// ---- Top right: the road ahead or this climb, and the loop ---------------------------------
 		// The power panel's size, mirrored: its label and badge row, the profile where the watts are,
-		// and the stretch bar level with the zone bar.
+		// and the stretch bar level with the zone bar. When combined on small screens, the four ride
+		// numbers sit in a compact 2x2 block above the profile in the same panel.
 		if (!bWorkout)
 		{
-			const float Wide = 220.f, Tall = 130.f, X = W - 20.f - Wide, Top = 20.f;
+			const float Wide = 220.f, X = W - 20.f - Wide, Top = 20.f;
+			const float ProfTop = bCombined ? (Top + CombinedStatsH) : Top;
+			const float Tall = (bCombined ? CombinedStatsH : 0.f) + 130.f;
 			const float X0 = X + 16.f, Inner = Wide - 32.f, Right = X0 + Inner;
 			bool bOn = false;
 			float Start = 0.f, Peak = 0.f;
 			const FClimb* Climb = ClimbAt(Here, bOn, Start, Peak, 5000.f);
 			const bool bClimbing = Climb && bOn && HeightAt(Peak) - HeightAt(Here) >= 3.f;
 			P.Panel(X, Top, Wide, Tall, 14.f);
+			if (bCombined)
+			{
+				PaintCombinedStats(X0, Top, Inner, 12.f);
+				P.Rect(X0, Top + CombinedStatsH - 2.f, Inner, 1.f, Hex(0xF4F1EA, 0.12f));
+			}
 			const FSlateFontInfo Label = P.Font("Bold", 12.f, 0.08f);
 			const FSlateFontInfo Strong = P.Font("Bold", 12.f);
 			const FSlateFontInfo Soft = P.Font("Medium", 12.f);
 			const float Grade = Pawn->Grade;
-			P.Text(X0, Top + 25.f, bClimbing ? TEXT("THIS CLIMB") : (Veloverse::Units::bImperial ? TEXT("NEXT 2 MI") : TEXT("NEXT 3 KM")), Label, Dim);
+			P.Text(X0, ProfTop + 25.f, bClimbing ? TEXT("THIS CLIMB") : (Veloverse::Units::bImperial ? TEXT("NEXT 2 MI") : TEXT("NEXT 3 KM")), Label, Dim);
 			const FString Badge = FString::Printf(TEXT("%+.1f %%"), Grade * 100.f);
 			const float BadgeW = P.DigitsWidth(Badge, Strong) + 14.f;
-			P.Round(Right - BadgeW, Top + 11.f, BadgeW, 18.f, 6.f, GradeColour(FMath::Max(Grade, 0.006f)));
-			P.Digits(Right - 7.f, Top + 25.f, Badge, Strong, BadgeText, EAlign::Right);
+			P.Round(Right - BadgeW, ProfTop + 11.f, BadgeW, 18.f, 6.f, GradeColour(FMath::Max(Grade, 0.006f)));
+			P.Digits(Right - 7.f, ProfTop + 25.f, Badge, Strong, BadgeText, EAlign::Right);
 
 			// The profile: a climb from its foot to past its top, or the next 3 km (2 miles).
 			float From, To;
@@ -316,7 +387,7 @@ int32 URideOverlay::NativePaint(const FPaintArgs& Args, const FGeometry& Geometr
 				To = FMath::Min(From + Span, LengthM);
 			}
 			{
-				const float PX = X0, PY = Top + 36.f, PW = Inner, PH = 52.f;
+				const float PX = X0, PY = ProfTop + 36.f, PW = Inner, PH = 52.f;
 				constexpr int32 Columns = 96;
 				TArray<float> Hs, Gs;
 				float Lo = TNumericLimits<float>::Max(), Hi = TNumericLimits<float>::Lowest();
@@ -420,7 +491,7 @@ int32 URideOverlay::NativePaint(const FPaintArgs& Args, const FGeometry& Geometr
 				NextIn = Km(static_cast<float>(NextReg.Metres));
 			}
 			const FSlateFontInfo NameFont = P.Font("Bold", 12.f, 0.06f);
-			const float Line = Top + 104.f;
+			const float Line = ProfTop + 104.f;
 			const float NameW = P.Text(X0, Line, Name.ToUpper(), NameFont, Ink);
 			if (!NextIn.IsEmpty())
 			{
@@ -436,7 +507,7 @@ int32 URideOverlay::NativePaint(const FPaintArgs& Args, const FGeometry& Geometr
 					}
 				}
 			}
-			const float Gap = 3.f, Foot = Top + 120.f; // the tick stays clear of the names above
+			const float Gap = 3.f, Foot = ProfTop + 120.f; // the tick stays clear of the names above
 			const int32 Parts = FMath::Max(Stretches.Num(), 1);
 			const float Usable = Inner - Gap * (Parts - 1);
 			float Sx = X0;
@@ -563,9 +634,12 @@ int32 URideOverlay::NativePaint(const FPaintArgs& Args, const FGeometry& Geometr
 
 			// Top right: the plan, as blocks as tall as their target and coloured by zone, a cursor at
 			// now, the next block with the time left in this one, and the workout key hints below.
+			// When combined on small screens, the four ride numbers sit below the plan in the same panel.
 			{
 				// 370 leaves the HUD's 28-unit gap to the stats panel at 1280 wide.
-				const float Wide = FMath::Min(370.f, W * 0.29f), Tall = bDone ? 130.f : 158.f, X = W - 20.f - Wide, Top = 20.f;
+				const float Wide = FMath::Min(370.f, W * 0.29f), PlanTall = bDone ? 130.f : 158.f;
+				const float Tall = PlanTall + (bCombined ? CombinedStatsH + 2.f : 0.f);
+				const float X = W - 20.f - Wide, Top = 20.f;
 				const float X0 = X + 16.f, Inner = Wide - 32.f, Right = X0 + Inner;
 				P.Panel(X, Top, Wide, Tall, 14.f);
 				float Cx = Right;
@@ -654,29 +728,21 @@ int32 URideOverlay::NativePaint(const FPaintArgs& Args, const FGeometry& Geometr
 				{
 					P.Text(X0, Line, TEXT("DONE"), Label, Accent);
 				}
+				if (bCombined)
+				{
+					P.Rect(X0, Top + PlanTall, Inner, 1.f, Hex(0xF4F1EA, 0.12f));
+					PaintCombinedStats(X0, Top + PlanTall + 2.f, Inner, 16.f);
+				}
 			}
 		}
 
-		// ---- Top middle: the ride so far -------------------------------------------------------------
-		const float CenterLeftEnd = 20.f + (bWorkout ? 236.f : 220.f) + 18.f;
-		const float CenterRightStart = W - 20.f - (bWorkout ? FMath::Min(370.f, W * 0.29f) : 220.f) - 18.f;
-		const float MaxCenterW = FMath::Max(220.f, CenterRightStart - CenterLeftEnd);
-		float CenterBottom = 74.f;
+		// ---- Top middle: the ride so far (when not combined into the top-right panel) ----------------
+		const float CenterLeftEnd = Corridor.LeftEnd;
+		const float CenterRightStart = Corridor.RightStart;
+		const float MaxCenterW = FMath::Max(220.f, Corridor.CorridorUnits);
+		float CenterBottom = bCombined ? 12.f : 74.f;
+		if (!bCombined)
 		{
-			struct FItem
-			{
-				const TCHAR* Label;
-				FString Value, Unit;
-				const TCHAR* Room; // the widest value the column makes room for, so the panel holds its width
-			};
-			TArray<FItem> Items = {
-				{TEXT("SPEED"), Veloverse::Units::Number(Veloverse::Units::Speed(Pawn->Speed), 1), Veloverse::Units::SpeedUnit(), TEXT("00.0")},
-			};
-			Items.Add({TEXT("DISTANCE"), Veloverse::Units::Number(Veloverse::Units::Long(Pawn->Ridden() / 100.0), 1),
-			           Veloverse::Units::LongUnit(), TEXT("000.0")});
-			Items.Add({TEXT("CLIMBED"), Veloverse::Units::Number(Veloverse::Units::Height(Pawn->ClimbedMetres), 0),
-			           Veloverse::Units::HeightUnit(), TEXT("0000")});
-			Items.Add({TEXT("DURATION"), Clock(Pawn->Elapsed), TEXT(""), TEXT("0:00:00")});
 			const FSlateFontInfo Label = P.Font("Bold", 11.f, 0.08f);
 			const FSlateFontInfo Value = P.Font("Bold", 20.f);
 			const FSlateFontInfo Unit = P.Font("Medium", 13.f);
@@ -685,7 +751,7 @@ int32 URideOverlay::NativePaint(const FPaintArgs& Args, const FGeometry& Geometr
 			// draws them in equal cells (tabular figures), each column is as wide as its Room,
 			// and each value sits right-aligned in that room, so the units stay put too.
 			TArray<float> Widths, Rooms;
-			for (const FItem& Item : Items)
+			for (const FRideStatItem& Item : RideItems)
 			{
 				Rooms.Add(FMath::Max(P.DigitsWidth(Item.Room, Value), P.DigitsWidth(Item.Value, Value)));
 				const float V = Rooms.Last() + (Item.Unit.IsEmpty() ? 0.f : 3.f + P.Width(Item.Unit, Unit));
@@ -702,11 +768,11 @@ int32 URideOverlay::NativePaint(const FPaintArgs& Args, const FGeometry& Geometr
 				return Sum;
 			};
 			// Wrap into two balanced rows on narrower screens so it never collides with either side panel.
-			const float SingleW = RowWidth(0, Items.Num());
-			const bool bWrap = SingleW > MaxCenterW && Items.Num() >= 4;
-			const int32 Split = bWrap ? (Items.Num() + 1) / 2 : Items.Num();
+			const float SingleW = RowWidth(0, RideItems.Num());
+			const bool bWrap = SingleW > MaxCenterW && RideItems.Num() >= 4;
+			const int32 Split = bWrap ? (RideItems.Num() + 1) / 2 : RideItems.Num();
 			const float Row1W = RowWidth(0, Split);
-			const float Row2W = bWrap ? RowWidth(Split, Items.Num()) : 0.f;
+			const float Row2W = bWrap ? RowWidth(Split, RideItems.Num()) : 0.f;
 			const float PanelW = FMath::Max(Row1W, Row2W);
 			const float RowStep = 48.f;
 			const float Tall = bWrap ? (54.f + RowStep) : 54.f;
@@ -724,7 +790,7 @@ int32 URideOverlay::NativePaint(const FPaintArgs& Args, const FGeometry& Geometr
 				float X = X0 + (PanelW - RowW) * 0.5f + PadX;
 				for (int32 I = From; I < To; ++I)
 				{
-					const FItem& Item = Items[I];
+					const FRideStatItem& Item = RideItems[I];
 					const float Mid = X + Widths[I] * 0.5f;
 					P.Text(Mid, RowY + 19.f, Item.Label, Label, Dim, EAlign::Centre);
 					const float UW = Item.Unit.IsEmpty() ? 0.f : 3.f + P.Width(Item.Unit, Unit);
@@ -741,7 +807,7 @@ int32 URideOverlay::NativePaint(const FPaintArgs& Args, const FGeometry& Geometr
 			DrawRow(0, Split, Row1W, Y);
 			if (bWrap)
 			{
-				DrawRow(Split, Items.Num(), Row2W, Y + RowStep);
+				DrawRow(Split, RideItems.Num(), Row2W, Y + RowStep);
 			}
 		}
 
@@ -869,6 +935,10 @@ int32 URideOverlay::NativePaint(const FPaintArgs& Args, const FGeometry& Geometr
 				P.Digits(Dx + TagW * 0.5f, PillY + 20.f, TagTxt, P.Font("Bold", 11.f), BadgeText, EAlign::Centre);
 			}
 		}
+		if (bCombined)
+		{
+			NoticeTop = (bRace || Pawn->PacerActive()) ? (PacerTop + 40.f) : PacerTop;
+		}
 	}
 
 	// ---- Bottom left: Tab · Dock hint in Free Look even when HUD is hidden, fading out after idle --
@@ -910,7 +980,7 @@ int32 URideOverlay::NativePaint(const FPaintArgs& Args, const FGeometry& Geometr
 		const FString Banner = FString::Printf(TEXT("✓  %s Complete"), *Pawn->RouteCompleteTitle);
 		const FSlateFontInfo BFont = P.Font("Bold", 13.f);
 		const float BW = P.Width(Banner, BFont) + 36.f, BH = 38.f;
-		const float BX = (W - BW) * 0.5f, BY = 92.f;
+		const float BX = (W - BW) * 0.5f, BY = NoticeTop;
 		P.Round(BX, BY, BW, BH, 19.f, Hex(0x0E1110, 0.86f * A));
 		P.Border(BX, BY, BW, BH, 19.f, WithAlpha(Accent, 0.9f * A));
 		P.Text(BX + BW * 0.5f, BY + 24.f, Banner, BFont, WithAlpha(Accent, A), EAlign::Centre);
@@ -934,7 +1004,7 @@ int32 URideOverlay::NativePaint(const FPaintArgs& Args, const FGeometry& Geometr
 		const FSlateFontInfo TFont = P.Font("Bold", 15.f), SFont = P.Font("Medium", 14.f), KFont = P.Font("Bold", 12.f);
 		const float CW = FMath::Max3(P.Width(Title, TFont), P.Width(Ask, SFont), P.Width(Keys, KFont)) + 48.f;
 		const float CH = 104.f, CX = (W - CW) * 0.5f;
-		const float CY = Pawn->RouteCompleteTimer > 0.f ? 140.f : 92.f;
+		const float CY = Pawn->RouteCompleteTimer > 0.f ? NoticeTop + 48.f : NoticeTop;
 		P.Round(CX, CY, CW, CH, 16.f, Hex(0x0E1110, 0.9f * A));
 		P.Border(CX, CY, CW, CH, 16.f, WithAlpha(Accent, 0.7f * A));
 		P.Text(CX + 24.f, CY + 32.f, Title, TFont, WithAlpha(Ink, A));
@@ -950,7 +1020,7 @@ int32 URideOverlay::NativePaint(const FPaintArgs& Args, const FGeometry& Geometr
 		const float A = FMath::Clamp(Pawn->GraphicsNoteTimer / 0.8f, 0.f, 1.f);
 		const FSlateFontInfo NFont = P.Font("Bold", 13.f);
 		const float NW = P.Width(Pawn->GraphicsNote, NFont) + 36.f, NH = 38.f;
-		const float NX = (W - NW) * 0.5f, NY = Pawn->RouteCompleteTimer > 0.f ? 140.f : 92.f;
+		const float NX = (W - NW) * 0.5f, NY = Pawn->RouteCompleteTimer > 0.f ? NoticeTop + 48.f : NoticeTop;
 		P.Round(NX, NY, NW, NH, 19.f, Hex(0x0E1110, 0.86f * A));
 		P.Border(NX, NY, NW, NH, 19.f, Hex(0xF4F1EA, 0.12f * A));
 		P.Text(NX + NW * 0.5f, NY + 24.f, Pawn->GraphicsNote, NFont, WithAlpha(Ink, A), EAlign::Centre);
