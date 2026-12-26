@@ -3317,7 +3317,8 @@ void ARidePawn::SelectTurnDelta(int32 Delta)
 
 void ARidePawn::UpdateJunctionTurn()
 {
-	if (!bStarted || bPaused || bFinished || !Track || Track->Length() <= 0.f || Automated())
+	if (!bStarted || bPaused || bFinished || !Track || Track->Length() <= 0.f || Automated() ||
+	    (Race.Active() && !Race.Player().Finished())) // a race stays on its loop
 	{
 		JunctionTurn.Clear();
 		TurnHover = -1;
@@ -3443,6 +3444,15 @@ void ARidePawn::ExecuteJunctionTurn(Veloverse::FLeg ChosenLeg)
 	BranchedTrack = NewTrack;
 	Track = NewTrack;
 	Segments.Use(*Track, true, CurrentMapId());
+	if (Race.Active()) // over for the player: the rest are still on the road being left
+	{
+		Race.Reset();
+		for (FRideCyclistVisual& V : PacerVisuals)
+		{
+			V.Destroy();
+		}
+		PacerVisuals.Reset();
+	}
 	TurnCooldownMetres = Ridden() / 100.0 + 35.0;
 	JunctionTurn.Clear();
 	TurnHover = -1;

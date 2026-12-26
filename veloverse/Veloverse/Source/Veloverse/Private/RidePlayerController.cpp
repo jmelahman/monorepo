@@ -597,7 +597,7 @@ void ARidePlayerController::PauseTour()
 }
 
 // -RideTourRace: a race chosen on the route page, its stills, a pause, a second race and the end of
-// the ride. The stretches between the stills run eight times over.
+// the ride. The stretches between the stills run four times over.
 void ARidePlayerController::RaceTour()
 {
 	ARidePawn* RiderPawn = Rider();
@@ -620,10 +620,11 @@ void ARidePlayerController::RaceTour()
 		Menu->ClickHit(Key);
 		UE_LOG(LogTemp, Display, TEXT("RIDE race tour: clicked %s"), Key);
 	};
-	// Fast forward until the race gets there; the still waits a step at the ride's own speed.
+	// Fast forward until the race gets there; the still waits a step at the ride's own speed. No
+	// faster: a frame over 1 s of ride time makes the recorder's samples NaN.
 	auto RideUntil = [this](bool bThere)
 	{
-		UGameplayStatics::SetGlobalTimeDilation(this, bThere ? 1.f : 8.f);
+		UGameplayStatics::SetGlobalTimeDilation(this, bThere ? 1.f : 4.f);
 		return bThere;
 	};
 	switch (TourStep)
@@ -660,7 +661,13 @@ void ARidePlayerController::RaceTour()
 	case 4: Click(TEXT("race_laps_dn")); break;
 	case 5: Shot(TEXT("choice")); break;
 	case 6: Click(TEXT("start")); break;
-	case 7: Shot(TEXT("grid")); break;
+	case 7:
+		if (RiderPawn->RouteLoadTimer > 0.f)
+		{
+			return; // the loading curtain
+		}
+		Shot(TEXT("grid"));
+		break;
 	case 8:
 		if (!RideUntil(Done > 0.3))
 		{
