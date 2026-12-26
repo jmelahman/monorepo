@@ -98,21 +98,26 @@ def road_pieces(
     with more rows where it bends (bend_rows). `centre` is (x, y, z) in cm; UVs are in metres, u
     across and v along, for the markings; `along` (m per point) gives v, less whole V_TURNs to
     stay near 0 (a mesh's UVs are half floats), else the point's number. A closed road joins its
-    end to its start. Vertex colour stores: - R: `wear`, 0 (kept like new) to 1 (old country
-    tarmac); default 1; - G: `no_edge` ((left, right) masks, 0..1) breaking the solid edge line
-    at junction mouths; - B: `no_line` (0..1) fading all paint lines at branch ends so markings
+    end to its start. `bank` is one depth or one per point. Vertex colour stores: - R: `wear`,
+    0 (kept like new) to 1 (old country tarmac); default 1; - G: `no_edge` ((left, right) masks,
+    0..1) breaking the solid edge line at junction mouths; - B: `no_line` (0..1) fading all paint
+    lines at branch ends so markings
     never intersect. `cross_slope` (per-point dz/doff along `side`) tilts the cross-section to
     meet sloped junction pads flush with zero vertical step.
     """
-    across = section(half, bank, spread)
     points = list(centre) + ([centre[0]] if closed else [])
 
     def round_again(values):
         return None if values is None else list(values) + ([values[0]] if closed else [])
 
     wear, no_line, cross_slope = map(round_again, (wear, no_line, cross_slope))
+    # A bank per point keeps one section throughout, so it can all but vanish along a deck.
+    banks = None if isinstance(bank, (int, float)) else round_again(bank)
     no_edge = None if no_edge is None else [round_again(side) for side in no_edge]
-    v_at = [float(k) for k in range(len(points))] if along is None else round_again(along)
+    v_at = [float(k) for k in range(len(points))] if along is None else list(along)
+    if along is not None and closed:
+        # Back at the start, v runs on by the last step rather than jumping back to 0.
+        v_at.append(v_at[-1] + math.dist(centre[-1][:2], centre[0][:2]) / 100.0)
     every = bend_rows(points, closed)
     places = [s for s, _, _ in every]
     pieces = []
@@ -134,6 +139,8 @@ def road_pieces(
             ne_r = 0.0 if no_edge is None else between(no_edge[1], s)
             cs = 0.0 if cross_slope is None else between(cross_slope, s)
             v = between(v_at, s) - back
+            deep = bank if banks is None else max(between(banks, s), 1.0)
+            across = section(half, deep, spread)
             length = math.hypot(dx, dy) or 1.0
             # Left of travel, in UE's left-handed axes (X forward, Y right).
             side = (dy / length, -dx / length)
@@ -153,7 +160,7 @@ def road_pieces(
                 ]
             )
         for r0, r1 in itertools.pairwise(rows):
-            for j in range(len(across) - 1):
+            for j in range(len(r0) - 1):
                 part.quad(r0[j], r0[j + 1], r1[j + 1], r1[j])
         pieces.append(mesh)
     return pieces

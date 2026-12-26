@@ -56,7 +56,12 @@ PAINTS = {
     "lake_water": [0.015, 0.045, 0.05, 0.06, 0.0],
 }
 # Poly Haven sets on a mesh's own UVs (in metres): [set, metres a repeat, tint].
-TEXTURES = {"bridge_stone": ["japanese_stone_wall", 2.4, [0.75, 0.68, 0.56]]}
+TEXTURES = {
+    "bridge_stone": ["japanese_stone_wall", 2.4, [0.75, 0.68, 0.56]],
+    "pavement": ["concrete_pavement", 2.6, [0.8, 0.8, 0.8]],
+    "kerbstone": ["brushed_concrete", 1.9, [0.9, 0.9, 0.9]],
+    "street": ["asphalt_02", 4.0, [0.65, 0.65, 0.68]],
+}
 # climb_world's M_FeatureFacade instances: the wall's linear r, g, b and roughness, a window's
 # share of its bay across and of its floor up, and the glass' r, g, b.
 FACADES = {
@@ -76,9 +81,21 @@ NARROW_M = 1.6  # a wall shorter than this has no window
 
 PARAPET_OUT = 0.9  # m past the road's half width to a parapet's inner face
 PARAPET_THICK, PARAPET_HIGH = 0.45, 1.05
+LEDGE_DROP = 0.07  # m under the road: the deck's margin, out to the parapet
 BRIDGE_PAD = 6  # road points (1 m apart) a parapet runs past each end of its deck
 BRIDGE_DROP = 1.2  # m: it runs on while the ground beside it is this far under the road
 BRIDGE_REACH = 30  # but no further than this
+
+# The park's edge where the Drive comes near it: a low wall, then the avenue outside. Offsets
+# are m out from the edge, heights m over the ground. OSM's buildings start about 28 m out.
+BORDER_REACH = 90.0  # m from the Drive
+BORDER_MIN = 40.0  # m: a shorter run of edge is left open
+BORDER_STEP = 3.0
+WALL_THICK, WALL_HIGH = 0.45, 1.15
+KERB, FAR_KERB, BUILDING_LINE = 7.0, 23.0, 27.0
+STREET_LIFT, PAVEMENT_LIFT = 0.1, 0.2
+STREET_TREE_OUT, STREET_TREE_STEP = 3.5, 8.0
+BORDER_PIECE = 60  # sections per mesh, about 180 m
 
 
 def load_mwl(out, size, spacing):
@@ -304,6 +321,24 @@ def parapets(line, runs, h, spacing, half, out):
             for (a, away, _), (b, _, _) in itertools.pairwise(sections):
                 for i, normal in enumerate((-away, np.array([0.0, 0.0, 1.0]), away)):
                     quad_facing(part, [a[i], b[i], b[i + 1], a[i + 1]], normal)
+            # The deck's margin: the ground is metres down here, and showed as a black slot
+            # between the tarmac's edge and the wall.
+            ledge = []
+            for k in ks:
+                q = line[k % n]
+                t = line[(k + 1) % n, :2] - line[(k - 1) % n, :2]
+                t = t / max(float(np.hypot(*t)), 1e-9)
+                away = sign * np.array([-t[1], t[0]])
+                ledge.append(
+                    [
+                        np.array(
+                            [*((q[:2] + away * w - origin[:2]) * 100), (q[2] - LEDGE_DROP) * 100]
+                        )
+                        for w in (half + 0.05, half + PARAPET_OUT)
+                    ]
+                )
+            for a, b in itertools.pairwise(ledge):
+                quad_facing(part, [a[0], b[0], b[1], a[1]], np.array([0.0, 0.0, 1.0]))
             for (corners, _, along), end in ((sections[0], -1.0), (sections[-1], 1.0)):
                 quad_facing(part, corners, end * along)
         name = f"parapet_{number:02d}"
@@ -350,6 +385,122 @@ def skyline(buildings, park, h, spacing, road, out):
         items[name] = [origin[0] * 100, origin[1] * 100, 0.0]
     print(f"skyline: {count} buildings in {len(items)} blocks", flush=True)
     return items
+
+
+def border_runs(park, road):
+    """[(points, outward)] along the park's edge near the road: points every BORDER_STEP m and
+    at each the step (m) that moves a metre out of the park, mitred at corners."""
+    near = park.exterior.intersection(road.buffer(BORDER_REACH))
+    parts = [g for g in getattr(near, "geoms", [near]) if g.geom_type == "LineString"]
+    if len(parts) > 1:
+        merged = shapely.line_merge(shapely.MultiLineString(parts))
+        parts = list(getattr(merged, "geoms", [merged]))
+    runs = []
+    for line in parts:
+        line = line.simplify(2.0)
+        if line.length < BORDER_MIN:
+            continue
+        corners = np.array(line.coords)
+        pts = [corners[:1]]
+        for a, b in itertools.pairwise(corners):
+            n = max(1, math.ceil(float(np.hypot(*(b - a))) / BORDER_STEP))
+            pts.append(a + (b - a) * (np.arange(1, n + 1) / n)[:, None])
+        pts = np.vstack(pts)
+        d = np.diff(pts, axis=0)
+        d /= np.maximum(np.hypot(*d.T), 1e-9)[:, None]
+        side = np.stack([d[:, 1], -d[:, 0]], axis=1)
+        mid = (pts[:-1] + pts[1:]) / 2 + side
+        if shapely.contains_xy(park, mid[:, 0], mid[:, 1]).mean() > 0.5:
+            side = -side
+        before, after = np.vstack([side[:1], side]), np.vstack([side, side[-1:]])
+        out = before + after
+        out /= np.maximum(np.hypot(*out.T), 1e-9)[:, None]
+        out /= np.maximum((out * after).sum(axis=1), 0.6)[:, None]
+        runs.append((pts, out))
+    return runs
+
+
+def border(runs, h, spacing, out):
+    """The wall, pavements, kerbs and street along `runs`, draped on the ground: {group: {mesh
+    name: item [x, y, z] cm}}."""
+    # (slot, from, to, lift at from, lift at to, facing out): flat strips face up, facing 0.
+    street = [
+        ("pavement", WALL_THICK, KERB, PAVEMENT_LIFT, PAVEMENT_LIFT, 0),
+        ("kerbstone", KERB, KERB, STREET_LIFT, PAVEMENT_LIFT, 1),
+        *(
+            ("street", a, a + 4.0, STREET_LIFT, STREET_LIFT, 0)
+            for a in np.arange(KERB, FAR_KERB, 4.0)
+        ),
+        ("kerbstone", FAR_KERB, FAR_KERB, STREET_LIFT, PAVEMENT_LIFT, -1),
+        ("pavement", FAR_KERB, BUILDING_LINE, PAVEMENT_LIFT, PAVEMENT_LIFT, 0),
+    ]
+    wall = [
+        ("bridge_stone", 0.0, 0.0, -0.5, WALL_HIGH, -1),
+        ("bridge_stone", 0.0, WALL_THICK, WALL_HIGH, WALL_HIGH, 0),
+        ("bridge_stone", WALL_THICK, WALL_THICK, -0.5, WALL_HIGH, 1),
+    ]
+    found = {"ParkWall": {}, "Streets": {}}
+    count = 0
+    for pts, away in runs:
+        for first in range(0, len(pts) - 1, BORDER_PIECE):
+            p, o = pts[first : first + BORDER_PIECE + 1], away[first : first + BORDER_PIECE + 1]
+            origin = p[len(p) // 2]
+            for group, strips, stem in (("ParkWall", wall, "wall"), ("Streets", street, "street")):
+                mesh = gltf_writer.Mesh()
+                for slot, a, b, za, zb, facing in strips:
+                    edges = []
+                    for off, lift in ((a, za), (b, zb)):
+                        xy = p + o * off
+                        z = sample(h, xy[:, 0], xy[:, 1], spacing) + lift
+                        edges.append(np.column_stack([(xy - origin) * 100, z * 100]))
+                    for k in range(len(p) - 1):
+                        normal = (0.0, 0.0, 1.0) if facing == 0 else (*(o[k] * facing), 0.0)
+                        normal = np.array(normal) / np.linalg.norm(normal)
+                        quad = [edges[0][k], edges[0][k + 1], edges[1][k + 1], edges[1][k]]
+                        quad_facing(mesh.part(slot), quad, normal)
+                if group == "ParkWall":
+                    for k, end in ((0, -1.0), (len(p) - 1, 1.0)):
+                        along = p[min(k + 1, len(p) - 1)] - p[max(k - 1, 0)]
+                        along = np.array([*along, 0.0]) / max(float(np.hypot(*along)), 1e-9)
+                        xy = p[k] + np.outer([0.0, WALL_THICK], o[k])
+                        z = sample(h, xy[:, 0], xy[:, 1], spacing)
+                        quad = [
+                            np.array([*((xy[i] - origin) * 100), (z[i] + up) * 100])
+                            for i, up in ((0, -0.5), (0, WALL_HIGH), (1, WALL_HIGH), (1, -0.5))
+                        ]
+                        quad_facing(mesh.part("bridge_stone"), quad, end * along)
+                name = f"{stem}_{count:02d}"
+                mesh.write(f"{out}/feat_{name}.gltf")
+                found[group][name] = [float(origin[0]) * 100, float(origin[1]) * 100, 0.0]
+            count += 1
+    metres = sum(float(np.hypot(*np.diff(p, axis=0).T).sum()) for p, _ in runs)
+    print(f"border: {metres:.0f} m of wall and street in {count} pieces", flush=True)
+    return found
+
+
+def street_trees(rng, runs, h, spacing):
+    """[kind, x, y, z, yaw, scale] stems (cm) on the pavement behind the wall."""
+    pts = []
+    for p, away in runs:
+        along = np.concatenate([[0.0], np.cumsum(np.hypot(*np.diff(p, axis=0).T))])
+        at = np.arange(STREET_TREE_STEP / 2, along[-1], STREET_TREE_STEP)
+        xy = p + away * STREET_TREE_OUT
+        pts.append(np.column_stack([np.interp(at, along, xy[:, i]) for i in (0, 1)]))
+    if not pts:
+        return []
+    pts = np.vstack(pts)
+    z = sample(h, pts[:, 0], pts[:, 1], spacing) + PAVEMENT_LIFT
+    return [
+        [
+            "beech",
+            round(float(x) * 100),
+            round(float(y) * 100),
+            round(float(zz) * 100),
+            round(float(rng.uniform(0, 360))),
+            round(float(rng.uniform(0.45, 0.6)), 2),
+        ]
+        for (x, y), zz in zip(pts, z, strict=True)
+    ]
 
 
 def lakes_and_rivers(water, h, spacing, road_d, road_half, nodata, out):
@@ -444,35 +595,28 @@ def mapped_trees(osm, lat0, lon0, park):
     return pts[shapely.contains_xy(park, pts[:, 0], pts[:, 1])]
 
 
-def road_runs(n, bridge):
-    """[(first, last, on a bridge)] over the closed loop's points, last one wrapping to 0."""
-    cuts = [0, *(int(k) for k in np.flatnonzero(np.diff(bridge.astype(np.int8))) + 1), n]
-    return [(a, b, bool(bridge[a])) for a, b in itertools.pairwise(cuts) if b > a]
-
-
 def write_roads(line, bridge, half, out):
+    """The loop as one road, so neighbouring pieces share their end rows: swept deck by deck,
+    each end took its own heading and left a wedge across the road on a bend."""
     n = len(line)
     step = np.hypot(*np.diff(line[:, :2], axis=0).T)
     along = np.concatenate([[0.0], np.cumsum(step)])
     for name in os.listdir(out):
         if name.startswith("road_") and name.endswith(".gltf"):
             os.remove(f"{out}/{name}")
-    count = 0
-    for a, b, deck in road_runs(n, bridge):
-        ks = [k % n for k in range(a, b + 1)]
-        run = [(line[k, 0] * 100, line[k, 1] * 100, line[k, 2] * 100 + 2) for k in ks]
-        for piece in road_mesh.road_pieces(
-            run,
-            half * 100,
-            piece=PIECE,
-            bank=0.0 if deck else ROAD_BANK,
-            wear=[0.0] * len(ks),
-            spread=2.4,
-            along=along[ks],
-        ):
-            piece.write(f"{out}/road_asphalt_{count:03d}.gltf")
-            count += 1
-    return count
+    pieces = road_mesh.road_pieces(
+        [(p[0] * 100, p[1] * 100, p[2] * 100 + 2) for p in line],
+        half * 100,
+        closed=True,
+        piece=PIECE,
+        bank=[0.0 if bridge[k] else ROAD_BANK for k in range(n)],
+        wear=[0.0] * n,
+        spread=2.4,
+        along=along,
+    )
+    for count, piece in enumerate(pieces):
+        piece.write(f"{out}/road_asphalt_{count:03d}.gltf")
+    return len(pieces)
 
 
 def build(ride, osm_path, out, seed=SEED):
@@ -527,6 +671,8 @@ def build(ride, osm_path, out, seed=SEED):
     rng = np.random.default_rng(seed)
     mapped = mapped_trees(osm, lat0, lon0, park)
     stems = plant(rng, areas, mapped, park, lakes, road, h, spacing, size)
+    edge = border_runs(park, road)
+    stems += street_trees(rng, edge, h, spacing)
     print(f"trees: {len(stems)}", flush=True)
 
     block_items = skyline(buildings, park, h, spacing, road, out)
@@ -563,7 +709,9 @@ def build(ride, osm_path, out, seed=SEED):
     walls = parapets(
         line, parapet_runs(line, routes["bridges"], h, spacing, half), h, spacing, half, out
     )
-    for group, found in (("Water", water_items), ("Skyline", block_items), ("Bridges", walls)):
+    placed = {"Water": water_items, "Skyline": block_items, "Bridges": walls}
+    placed |= border(edge, h, spacing, out)
+    for group, found in placed.items():
         for name, (x, y, z) in found.items():
             meshes[name] = f"gltf:{name}"
             items.append([group, name, x, y, z, 0.0, 1.0, 0.0, 0.0])
@@ -577,6 +725,8 @@ def build(ride, osm_path, out, seed=SEED):
             "Water": {"cull": 0, "shadows": False},
             "Skyline": {"cull": 0, "shadows": True},
             "Bridges": {"cull": 0, "shadows": True},
+            "ParkWall": {"cull": 0, "shadows": True},
+            "Streets": {"cull": 0, "shadows": False},
         },
         "items": items,
         "spin": [],

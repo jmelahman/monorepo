@@ -173,3 +173,17 @@ def test_buildings_read_nyc_feet(tmp_path):
     (building,) = otw.extract_buildings(path, LAT, LON, 1000.0)
     assert building["height_m"] == pytest.approx(30.48)
     assert building["ground_m"] == pytest.approx(15.24)
+
+
+def test_border_walls_the_park_edge_beside_the_road(tmp_path):
+    park = Polygon([(-100, -600), (100, -600), (100, 600), (-100, 600)])
+    road = cp.LineString([(80, -250), (80, 250)])
+    h = np.zeros((101, 101), np.float32)
+    runs = cp.border_runs(park, road)
+    ((pts, away),) = runs
+    np.testing.assert_allclose(pts[:, 0], 100, atol=1e-6)
+    np.testing.assert_allclose(away[1:-1], [[1, 0]] * (len(away) - 2), atol=1e-6)
+    found = cp.border(runs, h, 7.0, tmp_path)
+    assert found["ParkWall"] and found["Streets"]
+    stems = cp.street_trees(np.random.default_rng(1), runs, h, 7.0)
+    assert stems and all(s[1] == 10000 + cp.STREET_TREE_OUT * 100 for s in stems)

@@ -82,3 +82,19 @@ def test_a_closed_road_is_smooth_across_its_seam():
     for col in columns(pieces, 4):
         assert col[0] == pytest.approx(col[-1])
         assert max(bends(col + col[1:2])) <= road_mesh.MAX_BEND
+
+
+def test_closed_road_takes_a_bank_per_point_and_v_runs_on_at_the_seam():
+    np = pytest.importorskip("numpy")
+    turn = np.linspace(0, 2 * np.pi, 41)[:-1]
+    centre = [(5000 * np.cos(a), 5000 * np.sin(a), 0.0) for a in turn]
+    along = [7.85 * k for k in range(40)]
+    bank = [0.0 if 10 <= k < 20 else 60.0 for k in range(40)]
+    (piece,) = road_mesh.road_pieces(centre, HALF, closed=True, piece=100, bank=bank, along=along)
+    part = piece.part("Road")
+    pts = np.array(part.positions)
+    assert pts[:, 2].min() < -60  # banked
+    over_deck = pts[(pts[:, 0] < -1000) & (pts[:, 1] > 3000)]
+    assert len(over_deck) and over_deck[:, 2].min() > -15
+    v = np.array(part.uvs)[:, 1]
+    assert np.diff(v).min() >= -1e-6
