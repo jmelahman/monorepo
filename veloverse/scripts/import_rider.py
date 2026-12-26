@@ -24,9 +24,12 @@ so it sits under Bike at the bike parts' origin. The assign stage logs the mesh'
 and the takes' lengths.
 """
 
+import datetime
+import hashlib
 import importlib.util
 import json
 import os
+import subprocess
 
 import unreal
 
@@ -38,6 +41,7 @@ spec.loader.exec_module(lib)
 SRC = os.environ.get("OC_RIDER_FBX", "/workspace/ue/fab_prep/rider")
 FOLDER = os.environ.get("OC_RIDER_DEST", "/Game/Rider/Body")
 STAGE = os.environ.get("OC_STAGE", "import")
+SOURCE_NOTE = "source.json"
 STEMS = ("Body", "Helmet", "Shoe")
 SUFFIX = {
     "D": "BaseColor",
@@ -80,6 +84,188 @@ TEXTURED = {
 
 def log(message):
     unreal.log(f"RIDER {message}")
+
+
+def content_dir(folder=None):
+    """Disk folder for an Unreal /Game/... package path."""
+    target = FOLDER if folder is None else folder
+    if not target.startswith("/Game/"):
+        raise ValueError(f"expected /Game/... folder, got {target}")
+    parts = [p for p in target[len("/Game/") :].split("/") if p]
+    return os.path.join(unreal.Paths.project_content_dir(), *parts)
+
+
+def source_note_path(folder=None):
+    return os.path.join(content_dir(folder), SOURCE_NOTE)
+
+
+def read_source_note(path):
+    """Read an existing source.json note, or return None if absent or unreadable."""
+    if not os.path.isfile(path):
+        return None
+    try:
+        with open(path) as f:
+            data = json.load(f)
+    except (OSError, ValueError) as error:
+        log(f"warning: could not read current source note at {path}: {error}")
+        return None
+    return data if isinstance(data, dict) else None
+
+
+def format_source_note(note):
+    digest = str(note.get("export_hash") or "unknown")[:12]
+    text = (
+        f"stage={note.get('stage', 'unknown')} "
+        f"export={note.get('export_path', 'unknown')} "
+        f"hash={digest} "
+        f"bike={note.get('bike', 'unknown')} "
+        f"commit={note.get('commit', 'unknown')} "
+        f"date={note.get('date', 'unknown')}"
+    )
+    if note.get("variant"):
+        text += f" variant={note['variant']}"
+    if note.get("kit"):
+        text += f" kit={note['kit']}"
+    return text
+
+
+def print_current_source(path):
+    """Log the current source note before overwriting its folder, and return it (or None)."""
+    current = read_source_note(path)
+    if current is None:
+        log(f"no current source note at {path}")
+        return None
+    log(f"current source note ({path}): {format_source_note(current)}")
+    if isinstance(current.get("mesh_source"), dict):
+        log(f"current mesh source: {format_source_note(current['mesh_source'])}")
+    return current
+
+
+def file_sha256(path):
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for chunk in iter(lambda: f.read(1 << 20), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def export_hash(src, filenames):
+    """Return (combined_sha256, {name: sha256}) for the imported files in `src`."""
+    files = {name: file_sha256(os.path.join(src, name)) for name in sorted(set(filenames))}
+    combined = hashlib.sha256()
+    for name, digest in files.items():
+        combined.update(f"{name}:{digest}\n".encode())
+    return combined.hexdigest(), files
+
+
+def read_export_stats(src):
+    path = os.path.join(src, "stats.json")
+    if not os.path.isfile(path):
+        return {}
+    try:
+        with open(path) as f:
+            data = json.load(f)
+    except (OSError, ValueError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def detect_bike(stats=None):
+    """Best-effort bike identifier from env vars or the export's stats.json."""
+    env_bike = os.environ.get("OC_RIDER_BIKE", "").strip()
+    if env_bike:
+        return env_bike
+    if stats:
+        for key in ("bike", "bike_name"):
+            value = stats.get(key)
+            if isinstance(value, str) and value.strip():
+                return value.strip()
+        blend = stats.get("bike_blend")
+        if isinstance(blend, str) and blend.strip():
+            return os.path.splitext(os.path.basename(blend.strip()))[0]
+    bike_dir = os.environ.get("OC_BIKE_FBX", "").strip()
+    if bike_dir:
+        return os.path.basename(bike_dir.rstrip(os.sep)) or bike_dir
+    return "unknown"
+
+
+def detect_commit(repo_dir=here):
+    """Best-effort git commit hash (with -dirty if tracked files are modified)."""
+    env_commit = os.environ.get("OC_RIDER_COMMIT", "").strip()
+    if env_commit:
+        return env_commit
+    try:
+        head = subprocess.run(
+            ["git", "rev-parse", "--short=12", "HEAD"],
+            cwd=repo_dir,
+            check=True,
+            capture_output=True,
+            text=True,
+            timeout=5,
+        ).stdout.strip()
+        dirty = (
+            subprocess.run(
+                ["git", "diff", "--quiet", "HEAD"],
+                cwd=repo_dir,
+                timeout=5,
+            ).returncode
+            != 0
+        )
+        return f"{head}-dirty" if dirty else head
+    except (OSError, subprocess.SubprocessError):
+        return "unknown"
+
+
+def build_source_note(src, folder, stage, filenames, previous=None, now=None):
+    """Build the provenance JSON dict written beside the imported rider content."""
+    stats = read_export_stats(src)
+    combined, files = export_hash(src, filenames)
+    stamp = now or datetime.datetime.now(datetime.UTC)
+    note = {
+        "stage": stage,
+        "folder": folder,
+        "export_path": os.path.abspath(src),
+        "export_hash": combined,
+        "bike": detect_bike(stats),
+        "commit": detect_commit(),
+        "date": stamp.replace(microsecond=0).isoformat().replace("+00:00", "Z"),
+        "files": files,
+    }
+    if "rider.fbx" in files:
+        note["fbx_sha256"] = files["rider.fbx"]
+    for key in ("variant", "kit"):
+        if isinstance(stats.get(key), str) and stats[key].strip():
+            note[key] = stats[key].strip()
+    if stage == "textures" and isinstance(previous, dict):
+        if isinstance(previous.get("mesh_source"), dict):
+            note["mesh_source"] = previous["mesh_source"]
+        elif previous.get("stage") == "import":
+            note["mesh_source"] = {
+                k: previous[k]
+                for k in (
+                    "stage",
+                    "export_path",
+                    "export_hash",
+                    "fbx_sha256",
+                    "bike",
+                    "variant",
+                    "kit",
+                    "commit",
+                    "date",
+                )
+                if k in previous
+            }
+    return note
+
+
+def write_source_note(path, note):
+    """Write `note` atomically to `path`."""
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    tmp = f"{path}.tmp"
+    with open(tmp, "w") as f:
+        json.dump(note, f, indent=2)
+        f.write("\n")
+    os.replace(tmp, path)
 
 
 def texture(stem, kind):
@@ -150,10 +336,16 @@ def textures_stage():
     kinds = [k for k in SUFFIX if os.path.isfile(f"{SRC}/T_Body_{SUFFIX[k]}.png")]
     if not (lib.assets.does_directory_exist(FOLDER) and kinds):
         raise RuntimeError(f"no imported rider in {FOLDER} or no maps in {SRC}")
+    imported_files = [f"T_Body_{SUFFIX[k]}.png" for k in kinds]
+    note_path = source_note_path(FOLDER)
+    previous = print_current_source(note_path)
+    note = build_source_note(SRC, FOLDER, "textures", imported_files, previous=previous)
     for kind in kinds:
         texture("Body", kind)
     keep_loaded()
+    write_source_note(note_path, note)
     log(f"textures {kinds} into {FOLDER}")
+    log(f"wrote source note ({note_path}): {format_source_note(note)}")
 
 
 def import_stage():
@@ -164,6 +356,15 @@ def import_stage():
     for name in required:
         if not os.path.isfile(f"{SRC}/{name}") or not os.path.getsize(f"{SRC}/{name}"):
             raise RuntimeError(f"missing or empty rider export: {SRC}/{name}")
+    imported_files = ["rider.fbx"]
+    for stem in STEMS:
+        for kind in ("D", "N", "R", "M", "M2", "S", "NB"):
+            name = f"T_{stem}_{SUFFIX[kind]}.png"
+            if os.path.isfile(f"{SRC}/{name}"):
+                imported_files.append(name)
+    note_path = source_note_path(FOLDER)
+    previous = print_current_source(note_path)
+    note = build_source_note(SRC, FOLDER, "import", imported_files, previous=previous)
     if lib.assets.does_directory_exist(FOLDER):
         lib.assets.delete_directory(FOLDER)
     for stem in STEMS:
@@ -182,6 +383,8 @@ def import_stage():
     lib.assets.save_directory(FOLDER, only_if_is_dirty=True, recursive=True)
     for path in lib.assets.list_assets(FOLDER, recursive=True):
         log(f"imported {path} ({type(unreal.load_asset(path)).__name__})")
+    write_source_note(note_path, note)
+    log(f"wrote source note ({note_path}): {format_source_note(note)}")
 
 
 def masters(rough_map):
@@ -423,13 +626,14 @@ def assign_stage():
     log(f"{len(takes)} takes, {len(stray)} strays removed")
 
 
-if STAGE == "import":
-    import_stage()
-elif STAGE == "assign":
-    assign_stage()
-elif STAGE == "textures":
-    textures_stage()
-elif STAGE == "patch":
-    patch_stage()
-else:
-    raise RuntimeError(f"unknown OC_STAGE {STAGE}")
+if __name__ == "__main__":
+    if STAGE == "import":
+        import_stage()
+    elif STAGE == "assign":
+        assign_stage()
+    elif STAGE == "textures":
+        textures_stage()
+    elif STAGE == "patch":
+        patch_stage()
+    else:
+        raise RuntimeError(f"unknown OC_STAGE {STAGE}")
