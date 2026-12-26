@@ -11,6 +11,9 @@
 #include "RideHUD.h"
 #include "RidePawn.h"
 #include "RidePlayerController.h"
+#include "ScatterKind.h"
+
+#include <string_view>
 
 ARideGameMode::ARideGameMode()
 {
@@ -39,9 +42,9 @@ void ARideGameMode::EndPlay(const EEndPlayReason::Type Reason)
 	Super::EndPlay(Reason);
 }
 
-// Plants and stones thin; the kit's props share their batches (stone lanterns, paper lanterns, fences,
-// vending machines) and must not: a lane on Low lost every lantern. Everything from Poly Haven is
-// ground cover, and of our own kit only the tufts and hydrangeas are.
+// Only natural scatter (plants, blades, flowers, trees, rocks, logs, roots, coastal debris) thins
+// with Foliage quality. Placed objects (benches, bins, signs, lamps, bollards, fences, guardrails,
+// walls, vehicles, building props, waymarkers) use an allowlist so new assets default to staying.
 static bool IsPlant(const UHierarchicalInstancedStaticMeshComponent* Scatter)
 {
 	const UStaticMesh* Mesh = Scatter->GetStaticMesh();
@@ -49,18 +52,9 @@ static bool IsPlant(const UHierarchicalInstancedStaticMeshComponent* Scatter)
 	{
 		return false;
 	}
-	const FString Path = Mesh->GetPathName();
-	// Thinning a guard rail takes panels out of it: Low drew half.
-	if (Path.Contains(TEXT("/modular_metal_guardrail_kit/")))
-	{
-		return false;
-	}
-	if (!Path.Contains(TEXT("/Gen/")))
-	{
-		return true;
-	}
-	const FString Name = Mesh->GetName();
-	return Name.StartsWith(TEXT("V_tuft")) || Name.StartsWith(TEXT("V_ajisai"));
+	const FTCHARToUTF8 Path(*Mesh->GetPathName());
+	const FTCHARToUTF8 Name(*Mesh->GetName());
+	return Veloverse::ShouldThinScatter(std::string_view(Path.Get(), Path.Length()), std::string_view(Name.Get(), Name.Length()));
 }
 
 // How far trees sway: past it Nanite draws them without their wind (WPO), which spares the
@@ -293,6 +287,11 @@ static void PrepareScatter(UInstancedStaticMeshComponent* Scatter, FScatterCount
 		++Count.Thinned;
 		Count.Instances += Thins->GetInstanceCount();
 	}
+	else if (Thins && Thins->bEnableDensityScaling)
+	{
+		Thins->bEnableDensityScaling = false;
+		Thins->UpdateDensityScaling();
+	}
 	if (TreeSwayCm() > 0 && Scatter->GetWorldPositionOffsetDisableDistance() == 0 && IsTree(Scatter))
 	{
 		Scatter->SetWorldPositionOffsetDisableDistance(TreeSwayCm());
@@ -322,6 +321,76 @@ void ARideGameMode::ThinScatterWithQuality(UWorld* World)
 		}
 	}
 	LogScatter(TEXT("at the start"), Count);
+}
+
+void ARideGameMode::LogScatterCounts(UWorld* World)
+{
+	struct FMeshStats
+	{
+		int32 Components = 0, Total = 0, Built = 0, BuiltRender = 0, Render = 0, CullCm = 0;
+		bool bThins = false, bDensityOn = false;
+		float Density = 1.f;
+	};
+	TMap<FString, FMeshStats> ByMesh;
+	int32 ScaledComps = 0, ScaledTotal = 0, ScaledRender = 0;
+	int32 FixedComps = 0, FixedTotal = 0, FixedRender = 0;
+	for (TObjectIterator<UHierarchicalInstancedStaticMeshComponent> It; It; ++It)
+	{
+		UHierarchicalInstancedStaticMeshComponent* Comp = *It;
+		if (Comp->GetWorld() != World)
+		{
+			continue;
+		}
+		const UStaticMesh* Mesh = Comp->GetStaticMesh();
+		if (!Mesh)
+		{
+			continue;
+		}
+		FMeshStats& S = ByMesh.FindOrAdd(Mesh->GetPathName());
+		const int32 N = Comp->GetInstanceCount();
+		const int32 BuiltN = Comp->NumBuiltInstances;
+		const int32 BuiltRenderN = Comp->NumBuiltRenderInstances;
+		const int32 RenderN = Comp->InstanceCountToRender;
+		S.Components += 1;
+		S.Total += N;
+		S.Built += BuiltN;
+		S.BuiltRender += BuiltRenderN;
+		S.Render += RenderN;
+		S.CullCm = FMath::Max(S.CullCm, Comp->InstanceEndCullDistance);
+		S.bThins |= IsPlant(Comp);
+		S.bDensityOn |= Comp->bEnableDensityScaling != 0;
+		S.Density = FMath::Min(S.Density, Comp->CurrentDensityScaling);
+		if (Comp->bEnableDensityScaling)
+		{
+			++ScaledComps;
+			ScaledTotal += N;
+			ScaledRender += RenderN;
+		}
+		else
+		{
+			++FixedComps;
+			FixedTotal += N;
+			FixedRender += RenderN;
+		}
+	}
+	ByMesh.KeySort([](const FString& A, const FString& B) { return A < B; });
+	float CVarScale = 1.f;
+	if (const IConsoleVariable* Var = IConsoleManager::Get().FindConsoleVariable(TEXT("foliage.DensityScale")))
+	{
+		CVarScale = Var->GetFloat();
+	}
+	UE_LOG(LogTemp, Display, TEXT("RIDE scatter counts: foliage.DensityScale=%.2f scaled=%d comps (%d/%d render/total) fixed=%d comps (%d/%d render/total)"),
+	       CVarScale, ScaledComps, ScaledRender, ScaledTotal, FixedComps, FixedRender, FixedTotal);
+	for (const TPair<FString, FMeshStats>& Pair : ByMesh)
+	{
+		const FMeshStats& S = Pair.Value;
+		if (S.CullCm <= 0 && !S.bDensityOn)
+		{
+			continue;
+		}
+		UE_LOG(LogTemp, Display, TEXT("RIDE scatter mesh: plant=%d scaling=%d scale=%.2f cull=%d comps=%d total=%d built=%d built_render=%d render=%d %s"),
+		       S.bThins ? 1 : 0, S.bDensityOn ? 1 : 0, S.Density, S.CullCm, S.Components, S.Total, S.Built, S.BuiltRender, S.Render, *Pair.Key);
+	}
 }
 
 void ARideGameMode::OnLevelAdded(ULevel* Level, UWorld* World)

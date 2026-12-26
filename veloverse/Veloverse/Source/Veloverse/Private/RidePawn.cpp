@@ -10,6 +10,7 @@
 #include "ProceduralMeshComponent.h"
 #include "ChaseCam.h"
 #include "RideAudio.h"
+#include "RideGameMode.h"
 #include "RideWorldLife.h"
 #include "WorkshopProvider.h"
 #include "GameFramework/GameUserSettings.h"
@@ -2963,6 +2964,10 @@ void ARidePawn::Automate(float Dt)
 	if (QuitAt >= 0.f && Elapsed >= QuitAt)
 	{
 		QuitAt = -1.f;
+		if (FParse::Param(FCommandLine::Get(), TEXT("RideLogScatter")))
+		{
+			ARideGameMode::LogScatterCounts(GetWorld());
+		}
 		UKismetSystemLibrary::QuitGame(this, GetController<APlayerController>(), EQuitPreference::Quit, false);
 	}
 }

@@ -20,6 +20,8 @@ public:
 	// past TreeSwayCm. World Partition streams the scatter in after StartPlay, so this runs on each
 	// level as it's added.
 	static void ThinScatterWithQuality(UWorld* World);
+	// Logs every instanced scatter component's density-scaling flag and instance counts (-RideLogScatter).
+	static void LogScatterCounts(UWorld* World);
 
 private:
 	void OnLevelAdded(ULevel* Level, UWorld* World);
