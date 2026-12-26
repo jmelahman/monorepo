@@ -285,3 +285,14 @@ Level: 890² at 7 m, 9,099 trees, 34 lakes each at its own height (Reservoir 35.
 - Elevation: U.S. Geological Survey, 3DEP 1-Meter DEM (NY_CMPG_2013), public domain
 
 `make_cp_level.py` writes them to `credits.txt`. Showing them in the game is not done.
+
+## 6. Step 5: built and rideable (dev map, 26 Dec)
+
+`/Game/CentralPark/L_CentralPark` is built from `level_cp` with `oc.py build-level --stage ground`,
+then `--stage dress` (about 12 minutes each), with `OC_SRC` and `OC_LEVEL` set. It is `central_park`
+in `MapDef.h`, behind `-RideDevMaps`. An own source writes only under its own folder: ground, lawn
+blades, water, cloud instance. The menu picture is
+`OC_MENU_STEM=central_park python3 scripts/make_menu_map.py`.
+
+Open looks: paving and rock read flat grey, park buildings and the skyline are plain blocks, and at
+the 9 m bridge near 4.4 km a slab of deck edge shows over the gap beside the road.
