@@ -441,6 +441,13 @@ def border(runs, h, spacing, out):
     ]
     found = {"ParkWall": {}, "Streets": {}}
     count = 0
+    # Narrow enough across that the ground between two edges doesn't come up through them.
+    narrow = []
+    for slot, a, b, za, zb, facing in street:
+        n = max(1, math.ceil((b - a) / 1.7))
+        step = (b - a) / n
+        narrow += [(slot, a + i * step, a + (i + 1) * step, za, zb, facing) for i in range(n)]
+    street = [s for s in narrow if s[5] == 0] + [s for s in street if s[5] != 0]
     for pts, away in runs:
         for first in range(0, len(pts) - 1, BORDER_PIECE):
             p, o = pts[first : first + BORDER_PIECE + 1], away[first : first + BORDER_PIECE + 1]
