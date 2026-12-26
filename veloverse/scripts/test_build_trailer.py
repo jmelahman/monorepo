@@ -40,13 +40,17 @@ def test_steam_shots_duration_bar_locked_and_balanced():
     by_name = {s.name: s for s in shots}
     assert bt.STEAM_SUBTITLE == "Open-world indoor cycling"
     assert by_name["s01_harbor_open"].story_text == "Ride a whole world from home."
+    assert by_name["s02_vael_bridge_pack"].story_text == "Five regions. One open road."
     assert by_name["s08_frostholm_snow"].story_text == "Sun, rain and snow."
     assert not re.search(r"\bnight\b", (ROOT / "steam-release/trailer/SHOTS.md").read_text(), re.I)
+    assert not re.search(
+        r"five islands", (ROOT / "steam-release/trailer/SHOTS.md").read_text(), re.I
+    )
     assert "dusk" not in " ".join(s.name for s in shots)
 
-    # All five islands are represented (plus the coast).
-    islands = {s.island for s in shots}
-    assert {"Harbor", "The Coast", "Greenwood", "Vael", "Frostholm", "The Moor"} <= islands
+    # All five named regions (plus the coast) are represented.
+    regions = {s.island for s in shots}
+    assert {"Harbor", "The Coast", "Greenwood", "Vael", "Frostholm", "The Moor"} <= regions
 
 
 def test_steam_first_ten_seconds_work_muted():

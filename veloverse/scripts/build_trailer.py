@@ -352,8 +352,9 @@ SHOTS: list[Shot] = [
 # ---------------------------------------------------------------------------
 # v1.1 Steam gameplay trailer (60.00 s = 24 bars @ 96 BPM, canopy_pause_take1.wav)
 # Matches steam-release/trailer/SHOTS.md: world-first, rider small/from behind,
-# zero face close-ups, first 10 s legible without sound, 70.8% HUD-on gameplay,
-# all five islands, rain spray, falling snow, RoboPacers, workout HUD, relocated
+# zero face close-ups, first 10 s legible without sound, 79.2% HUD-on gameplay,
+# all five named regions (two landmasses joined by two bridges), rain spray, falling snow,
+# RoboPacers, workout HUD, relocated
 # lighthouse. Zero spaces inside any Unreal CLI argument.
 # ---------------------------------------------------------------------------
 STEAM_CUTS = (
@@ -420,7 +421,7 @@ STEAM_SHOTS: list[Shot] = [
         ],
         settle_sec=10.0,
         hud=True,
-        story_text="Five islands. One open road.",
+        story_text="Five regions. One open road.",
         story_start=0.35,
         story_dur=3.9,
         story_pos="upper",
