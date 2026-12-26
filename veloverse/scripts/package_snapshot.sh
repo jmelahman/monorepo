@@ -57,6 +57,8 @@ rm -f "$snap/Content/Audio/menu_main.wav"
 manifest() { find "$snap/Content" -type f -printf '%P %s %T@\n' | sort; }
 manifest >"$snap/../content.manifest"
 echo "snapshot $(du -sh "$snap" | cut -f1) at $(date +%H:%M)"
+# OC_SNAP_ONLY=1 stops here, for a caller that builds the snapshot itself (more than once, say).
+[ -z "${OC_SNAP_ONLY:-}" ] || exit 0
 OC_PKG_PROJECT=$snap OC_PKG_OUT=$out OC_PKG_LOG=$UE_DIR/$name.log \
 	bash "$(dirname "$0")/package.sh"
 manifest | diff "$snap/../content.manifest" - || {

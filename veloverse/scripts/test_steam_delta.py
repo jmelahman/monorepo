@@ -26,7 +26,7 @@ def test_compare_tells_in_place_moved_and_new_pieces_apart(tmp_path):
     old = {"a": write(tmp_path, "old", b"AAAABBBBCCCC")}
     new = {"a": write(tmp_path, "new", b"AAAACCCCDDDD" + b"E")}
 
-    (row,) = sd.compare(old, new, size=4)
+    (row,) = sd.compare(sd.digests(old, 4), new, size=4)
 
     assert (row["same"], row["moved"], row["new"], row["resent"]) == (1, 1, 2, 5)
 
@@ -35,14 +35,14 @@ def test_compare_finds_a_piece_in_another_file(tmp_path):
     old = {"a": write(tmp_path, "a", b"AAAA")}
     new = {"b": write(tmp_path, "b", b"AAAA")}
 
-    assert sd.compare(old, new, size=4)[0]["moved"] == 1
+    assert sd.compare(sd.digests(old, 4), new, size=4)[0]["moved"] == 1
 
 
 def test_an_insert_shifts_every_later_piece(tmp_path):
     old = {"a": write(tmp_path, "old", b"ABCDEFGH")}
     new = {"a": write(tmp_path, "new", b"xABCDEFGH")}
 
-    assert sd.compare(old, new, size=4)[0]["new"] == 3
+    assert sd.compare(sd.digests(old, 4), new, size=4)[0]["new"] == 3
 
 
 def test_layout_pads_only_a_chunk_that_would_cross_a_boundary():
@@ -104,3 +104,16 @@ def test_like_keeps_the_old_order_and_appends_what_is_new():
     new = [chunk("a", 1), chunk("c", 1), chunk("b", 1)]
 
     assert [c["id"] for c in sd.like(old, new)] == ["b", "a", "c"]
+
+
+def test_a_signature_stands_in_for_the_old_package(tmp_path, capsys):
+    for name in ("old", "new"):
+        game = tmp_path / name / "Veloverse" / "Binaries" / "Linux"
+        game.mkdir(parents=True)
+        write(tmp_path / name, "Veloverse.sh", b"#!/bin/sh\n")
+        write(game, "Veloverse", name.encode())
+    sd.main([str(tmp_path / "old"), "--sign", str(tmp_path / "old.json")])
+
+    sd.main([str(tmp_path / "old.json"), str(tmp_path / "new")])
+
+    assert "Veloverse/Binaries/Linux/Veloverse" in capsys.readouterr().out

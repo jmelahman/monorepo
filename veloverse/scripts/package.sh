@@ -2,6 +2,8 @@
 # Builds, cooks and stages a standalone Linux build of the ride into out/package.
 # OC_PKG_PROJECT packages another copy of the project (package_snapshot.sh's frozen one, so a
 # build can cook while the editor keeps saving the live project); OC_PKG_OUT archives elsewhere.
+# OC_PKG_STAGE_ONLY=1 skips the archive copy and leaves the game in the project's
+# Saved/StagedBuilds/Linux, for a tight disk.
 set -u
 here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd) || exit 1
 # shellcheck source=ue_env.sh
@@ -13,7 +15,11 @@ proj=${OC_PKG_PROJECT:-$UE_DIR/Veloverse}
 out=${OC_PKG_OUT:-$UE_DIR/out/package}
 log=${OC_PKG_LOG:-$UE_DIR/package.log}
 # Archive into a fresh folder: an old build's files would otherwise ship with this one.
-rm -rf "$out" && install -d "$out" || exit 1
+archive=()
+if [ -z "${OC_PKG_STAGE_ONLY:-}" ]; then
+	rm -rf "$out" && install -d "$out" || exit 1
+	archive=(-archive -archivedirectory="$out")
+fi
 # The project's configs are symlinks into the repo. Staging copies each ini, stamps the copy with
 # the link's own time and then checks it against the file's, failing ten times over when they
 # differ (11 Nov), so the links take their files' times.
@@ -39,7 +45,8 @@ fi
 "${overlay[@]}" env "${config_env[@]}" \
 	"$UE_ROOT"/Engine/Build/BatchFiles/RunUAT.sh BuildCookRun \
 	-project="$proj"/Veloverse.uproject -platform=Linux -clientconfig=Development \
-	-build -cook -stage -pak -archive -archivedirectory="$out" -nop4 -utf8output \
+	-build -cook -stage -pak "${archive[@]}" -nop4 -utf8output \
+	-AdditionalIoStoreOptions=-blocksize=1048576 \
 	-unattended -UbtArgs=-NoUBA >"$log" 2>&1 </dev/null
 status=$?
 grep -a -E "BUILD SUCCESSFUL|BUILD FAILED|Error:|error:" "$log" | head -20

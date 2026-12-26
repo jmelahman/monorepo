@@ -4,7 +4,9 @@
 Usage: steam_delta.py OLD NEW [--containers OLD.csv NEW.csv]
 
 OLD and NEW are package folders (as for steam-release/make_depot.py); only the files a depot gets
-are compared. Each new file is cut into fixed 1 MiB pieces and a piece counts as resent when no
+are compared. OLD may also be a .json signature that --sign wrote, so the old package can go:
+`steam_delta.py OLD --sign OLD.json`.
+Each new file is cut into fixed 1 MiB pieces and a piece counts as resent when no
 piece anywhere in OLD has the same bytes. The "zlib" figure estimates its compressed download.
 
 --containers adds what changed inside the IoStore container, from the containers.csv that
@@ -15,6 +17,7 @@ IoStoreWriter.cpp with other alignments, orders and container splits.
 import argparse
 import csv
 import hashlib
+import json
 import sys
 import zlib
 from collections import defaultdict
@@ -42,20 +45,24 @@ def depot_files(package: Path) -> dict[str, Path]:
     }
 
 
-def compare(old: dict[str, Path], new: dict[str, Path], size: int = MIB) -> list[dict]:
+def digests(files: dict[str, Path], size: int = MIB) -> dict[str, list[str]]:
+    """Each file's piece hashes: all that compare needs of the old build."""
+    return {
+        name: [hashlib.sha1(piece).hexdigest() for piece in pieces(path, size)]
+        for name, path in files.items()
+    }
+
+
+def compare(old: dict[str, list[str]], new: dict[str, Path], size: int = MIB) -> list[dict]:
     """One row per new file: bytes, pieces, pieces in place, moved and resent."""
-    anywhere, in_place = set(), {}
-    for name, path in old.items():
-        digests = [hashlib.sha1(piece).digest() for piece in pieces(path, size)]
-        anywhere.update(digests)
-        in_place[name] = digests
+    anywhere = {digest for file in old.values() for digest in file}
     rows = []
     for name, path in new.items():
         row = dict.fromkeys(("bytes", "pieces", "same", "moved", "new", "resent", "zlib"), 0)
         row["name"] = name
-        before = in_place.get(name, [])
+        before = old.get(name, [])
         for index, piece in enumerate(pieces(path, size)):
-            digest = hashlib.sha1(piece).digest()
+            digest = hashlib.sha1(piece).hexdigest()
             row["bytes"] += len(piece)
             row["pieces"] += 1
             if index < len(before) and before[index] == digest:
@@ -245,10 +252,20 @@ def report_containers(old: list[dict], new: list[dict]) -> None:
 def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(description=__doc__.partition("\n")[0])
     parser.add_argument("old", type=Path)
-    parser.add_argument("new", type=Path)
+    parser.add_argument("new", type=Path, nargs="?")
+    parser.add_argument("--sign", type=Path, metavar="OUT.json", help="write OLD's signature")
     parser.add_argument("--containers", type=Path, nargs=2, metavar=("OLD.csv", "NEW.csv"))
     args = parser.parse_args(argv)
-    report_files(compare(depot_files(args.old), depot_files(args.new)))
+    if (args.new is None) == (args.sign is None):
+        parser.error("give NEW to compare against, or --sign to keep OLD's signature")
+    if args.old.suffix == ".json":
+        old = json.loads(args.old.read_text())
+    else:
+        old = digests(depot_files(args.old))
+    if args.sign:
+        args.sign.write_text(json.dumps(old))
+        return
+    report_files(compare(old, depot_files(args.new)))
     if args.containers:
         report_containers(*(read_containers(path) for path in args.containers))
 

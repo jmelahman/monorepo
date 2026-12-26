@@ -123,7 +123,8 @@ New-Item -ItemType Directory -Force -Path $Out | Out-Null
 Invoke-Checked 'BuildCookRun Win64' {
 	& "$Batch\RunUAT.bat" BuildCookRun "-project=$Proj\Veloverse.uproject" -platform=Win64 `
 		-clientconfig=Development -build -cook -stage -pak -archive "-archivedirectory=$Out" `
-		-nop4 -utf8output -unattended -ubtargs=-NoUBA
+		-nop4 -utf8output -unattended -ubtargs=-NoUBA `
+		"-AdditionalIoStoreOptions=-blocksize=1048576"
 }
 if (-not (Test-Path "$Out\Windows\Veloverse.exe")) { throw "no Veloverse.exe in $Out\Windows" }
 Copy-Item -Force "$Repo\.ai\release-notes.md" "$Out\Windows\README.md"
