@@ -5954,6 +5954,14 @@ float ARidePawn::RideLine(const URideTrack& On, float S) const
 	const float RoadLane = -On.KeepLeft;
 	const float TrailLane = FMath::Sign(RoadLane) * FMath::Min(FMath::Abs(RoadLane), 65.f);
 	const float BaseLane = FMath::Lerp(RoadLane, TrailLane, TrailLaneBlend) * (1.f - DirtCenterBlend);
+	if (Race.Active())
+	{
+		// Nearer the centre, so the bunch's outermost column is still on the road (1.75 m to its edge),
+		// and never across it, which would swap the bunch's side: not centred on dirt either.
+		const float Side = RoadLane < 0.f ? -1.f : 1.f;
+		const float Room = 170.f - Veloverse::FRaceGroup::ColumnCm[0];
+		return Side * FMath::Clamp(Side * (FMath::Lerp(RoadLane, TrailLane, TrailLaneBlend) + Apex), 10.f, Room);
+	}
 	return BaseLane + Apex;
 }
 
