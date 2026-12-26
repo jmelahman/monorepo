@@ -861,7 +861,8 @@ inline bool ParseGpxRide(const std::string& Xml, FImportedRide& Out)
 }
 
 // Write a Veloverse ride out as a standard GPX 1.1 file with power, HR, and cadence extensions.
-inline std::string WriteGpxRide(const std::string& Name, int64_t StartUnix, const std::vector<FSample>& Samples)
+inline std::string WriteGpxRide(const std::string& Name, int64_t StartUnix, const std::vector<FSample>& Samples,
+                                double OrigLat = Geo::OriginLat, double OrigLon = Geo::OriginLon)
 {
 	std::string Out;
 	Out.reserve(Samples.size() * 140 + 512);
@@ -883,7 +884,7 @@ inline std::string WriteGpxRide(const std::string& Name, int64_t StartUnix, cons
 	for (const FSample& S : Samples)
 	{
 		double Lat = 0.0, Lon = 0.0;
-		Geo::ToLatLon(S.East, S.South, Lat, Lon);
+		Geo::ToLatLon(S.East, S.South, Lat, Lon, OrigLat, OrigLon);
 		const int64_t Ts = SafeStart + static_cast<int64_t>(std::llround(S.Seconds));
 		// Euclidean floor division so H/Mi/Se are always in [0..23]/[0..59].
 		const int64_t Days = Ts >= 0 ? (Ts / 86400) : ((Ts - 86399) / 86400);

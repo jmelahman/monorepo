@@ -432,7 +432,8 @@ void FRideRecorder::Tick(float Dt, double Metres, double InWatts, double InCaden
 }
 
 FString FRideRecorder::Save(const FString& Route, float StartMetres, const FRideProfile& Profile,
-                           const TArray<FRideClimb>& Climbs, int32 Xp) const
+                           const TArray<FRideClimb>& Climbs, int32 Xp, const FString& MapId, double OriginLat,
+                           double OriginLon) const
 {
 	if (Recorded.empty() || Recorded.back().Seconds < MinSeconds)
 	{
@@ -442,6 +443,8 @@ FString FRideRecorder::Save(const FString& Route, float StartMetres, const FRide
 	TSharedRef<FJsonObject> O = MakeShared<FJsonObject>();
 	O->SetNumberField(TEXT("version"), 1);
 	O->SetStringField(TEXT("started"), Started.ToIso8601());
+	const FString StoredMapId = MapId.IsEmpty() ? FString(UTF8_TO_TCHAR(Veloverse::Maps::DefaultMap().Id)) : MapId;
+	O->SetStringField(TEXT("map"), StoredMapId);
 	O->SetStringField(TEXT("route"), Route);
 	O->SetNumberField(TEXT("start_m"), StartMetres);
 	O->SetNumberField(TEXT("ftp_w"), Profile.Ftp);
@@ -495,8 +498,8 @@ FString FRideRecorder::Save(const FString& Route, float StartMetres, const FRide
 	}
 	// FIT wants UTC: Started is local time, so take the offset from now.
 	const FTimespan ToUtc = FDateTime::UtcNow() - FDateTime::Now();
-	const std::vector<uint8_t> Fit = Veloverse::Fit::Activity(Recorded, Summary(Profile.Ftp),
-	                                                          (Started + ToUtc).ToUnixTimestamp(), Profile.Ftp);
+	const std::vector<uint8_t> Fit = Veloverse::Fit::Activity(
+	    Recorded, Summary(Profile.Ftp), (Started + ToUtc).ToUnixTimestamp(), Profile.Ftp, true, OriginLat, OriginLon);
 	FFileHelper::SaveArrayToFile(TArrayView<const uint8>(Fit.data(), static_cast<int32>(Fit.size())),
 	                             *(Base + TEXT(".fit")));
 	return Base + TEXT(".json");
@@ -519,6 +522,10 @@ TArray<FRideEntry> FRideRecorder::History()
 		FRideEntry Entry;
 		Entry.File = RidesFolder() / Name;
 		FDateTime::ParseIso8601(*O->GetStringField(TEXT("started")), Entry.Started);
+		FString StoredMapId;
+		O->TryGetStringField(TEXT("map"), StoredMapId);
+		const std::string_view ResolvedMap = Veloverse::Maps::ResolveRideMapId(TCHAR_TO_UTF8(*StoredMapId));
+		Entry.MapId = UTF8_TO_TCHAR(std::string(ResolvedMap).c_str());
 		Entry.Route = O->GetStringField(TEXT("route"));
 		Entry.Ftp = O->GetNumberField(TEXT("ftp_w"));
 		Entry.Summary = SummaryOf(**Summary);
@@ -753,7 +760,8 @@ int32 FRideRecorder::ImportRides(const FRideProfile& Profile, int32& OutSkipped)
 	return Imported;
 }
 
-FString FRideRecorder::ExportGpx(const FString& RideJsonFile, const FString& RouteTitle, const FDateTime& Started)
+FString FRideRecorder::ExportGpx(const FString& RideJsonFile, const FString& RouteTitle, const FDateTime& Started,
+                                 double OriginLat, double OriginLon)
 {
 	const std::vector<Veloverse::FSample> Samples = LoadSamples(RideJsonFile);
 	if (Samples.empty())
@@ -763,7 +771,7 @@ FString FRideRecorder::ExportGpx(const FString& RideJsonFile, const FString& Rou
 	const FTimespan ToUtc = FDateTime::UtcNow() - FDateTime::Now();
 	const FDateTime ValidStart = Started.GetTicks() > 0 ? Started : FDateTime::Now();
 	const int64 StartUnix = (ValidStart + ToUtc).ToUnixTimestamp();
-	const std::string Xml = Veloverse::WriteGpxRide(TCHAR_TO_UTF8(*RouteTitle), StartUnix, Samples);
+	const std::string Xml = Veloverse::WriteGpxRide(TCHAR_TO_UTF8(*RouteTitle), StartUnix, Samples, OriginLat, OriginLon);
 	const FString GpxPath = FPaths::ChangeExtension(RideJsonFile, TEXT("gpx"));
 	if (!FFileHelper::SaveStringToFile(UTF8_TO_TCHAR(Xml.c_str()), *GpxPath, FFileHelper::EEncodingOptions::ForceUTF8WithoutBOM))
 	{

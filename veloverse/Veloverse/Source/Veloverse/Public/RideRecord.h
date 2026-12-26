@@ -4,6 +4,8 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "FitFile.h"
+#include "MapDef.h"
 #include "PanelStats.h"
 #include "ProfileVolumes.h"
 #include "RideGoal.h"
@@ -153,6 +155,7 @@ struct FRideEntry
 {
 	FString File;
 	FDateTime Started;
+	FString MapId; // MapDef.h id; rides saved before map ids existed load as DefaultMap().Id
 	FString Route;
 	float Ftp = 0.f;
 	int32 MaxHeartRate = 190;
@@ -180,7 +183,8 @@ public:
 	// failed.
 	// Climbs and Xp are what the ride earned, kept for its review.
 	FString Save(const FString& Route, float StartMetres, const FRideProfile& Profile,
-	             const TArray<FRideClimb>& Climbs = {}, int32 Xp = 0) const;
+	             const TArray<FRideClimb>& Climbs = {}, int32 Xp = 0, const FString& MapId = FString(),
+	             double OriginLat = Veloverse::Geo::OriginLat, double OriginLon = Veloverse::Geo::OriginLon) const;
 	static constexpr double MinSeconds = 30.0;
 
 	// The saved rides, newest first.
@@ -195,7 +199,8 @@ public:
 	static int32 ImportRides(const FRideProfile& Profile, int32& OutSkipped);
 
 	// Export a saved ride to a .gpx file beside its .json/.fit; returns the .gpx path or "".
-	static FString ExportGpx(const FString& RideJsonFile, const FString& RouteTitle, const FDateTime& Started);
+	static FString ExportGpx(const FString& RideJsonFile, const FString& RouteTitle, const FDateTime& Started,
+	                         double OriginLat = Veloverse::Geo::OriginLat, double OriginLon = Veloverse::Geo::OriginLon);
 
 private:
 	std::vector<Veloverse::FSample> Recorded;

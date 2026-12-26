@@ -26,11 +26,12 @@ constexpr double EarthRadius = 6371008.8; // m, the mean
 
 // Degrees for a point East and South metres from the origin, on a plane tangent there: across the
 // island's 50 km the error is well under a metre.
-inline void ToLatLon(double EastM, double SouthM, double& Lat, double& Lon)
+inline void ToLatLon(double EastM, double SouthM, double& Lat, double& Lon, double OrigLat = OriginLat,
+                     double OrigLon = OriginLon)
 {
 	constexpr double Deg = 180.0 / 3.14159265358979323846;
-	Lat = OriginLat - SouthM / EarthRadius * Deg;
-	Lon = OriginLon + EastM / (EarthRadius * std::cos(OriginLat / Deg)) * Deg;
+	Lat = OrigLat - SouthM / EarthRadius * Deg;
+	Lon = OrigLon + EastM / (EarthRadius * std::cos(OrigLat / Deg)) * Deg;
 }
 } // namespace Geo
 
@@ -202,7 +203,8 @@ inline int64_t Semicircles(double Degrees) { return std::llround(Degrees * (2147
 // A ride as a FIT activity: Samples a second apart from StartUnix (seconds, UTC), with positions
 // where bPositions. Sport is cycling, sub-sport virtual activity, as Strava files a virtual ride.
 inline std::vector<uint8_t> Activity(const std::vector<FSample>& Samples, const FSummary& S, int64_t StartUnix,
-                                     double Ftp, bool bPositions = true)
+                                     double Ftp, bool bPositions = true, double OrigLat = Geo::OriginLat,
+                                     double OrigLon = Geo::OriginLon)
 {
 	using E = EType;
 	FWriter W;
@@ -216,7 +218,7 @@ inline std::vector<uint8_t> Activity(const std::vector<FSample>& Samples, const 
 	for (const FSample& P : Samples)
 	{
 		double Lat = 0.0, Lon = 0.0;
-		Geo::ToLatLon(P.East, P.South, Lat, Lon);
+		Geo::ToLatLon(P.East, P.South, Lat, Lon, OrigLat, OrigLon);
 		W.Message(20, {
 			{253, E::UInt32, Start + static_cast<int64_t>(P.Seconds)},
 			{0, E::SInt32, bPositions ? Semicircles(Lat) : Invalid(E::SInt32)},
