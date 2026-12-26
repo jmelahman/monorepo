@@ -524,8 +524,8 @@ TArray<FRideEntry> FRideRecorder::History()
 		FDateTime::ParseIso8601(*O->GetStringField(TEXT("started")), Entry.Started);
 		FString StoredMapId;
 		O->TryGetStringField(TEXT("map"), StoredMapId);
-		const std::string_view ResolvedMap = Veloverse::Maps::ResolveRideMapId(TCHAR_TO_UTF8(*StoredMapId));
-		Entry.MapId = UTF8_TO_TCHAR(std::string(ResolvedMap).c_str());
+		const std::string ResolvedMap = Veloverse::Maps::ResolveRideMapId(TCHAR_TO_UTF8(*StoredMapId));
+		Entry.MapId = UTF8_TO_TCHAR(ResolvedMap.c_str());
 		Entry.Route = O->GetStringField(TEXT("route"));
 		Entry.Ftp = O->GetNumberField(TEXT("ftp_w"));
 		Entry.Summary = SummaryOf(**Summary);

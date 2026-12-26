@@ -433,13 +433,13 @@ FVector2f URideMenu::OnMap(const FVector& Cm) const
 void URideMenu::OpenRouteBuilder()
 {
 	ARidePawn* Pawn = Rider();
-	if (!Pawn || !Pawn->Routes.IsValidIndex(0) || !Pawn->Routes[0])
+	const URideTrack* Net = Pawn ? Pawn->RoadGraphTrack() : nullptr;
+	if (!Net)
 	{
 		return;
 	}
 	if (NetMap.IsEmpty())
 	{
-		const URideTrack* Net = Pawn->Routes[0];
 		for (const FRideNetRoad& Road : Net->NetRoads)
 		{
 			TArray<FVector2f>& Line = NetMap.AddDefaulted_GetRef();

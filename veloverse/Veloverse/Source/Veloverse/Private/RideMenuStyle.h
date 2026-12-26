@@ -40,8 +40,8 @@ inline FLinearColor IslandColour(const FString& Name, const Veloverse::FMapDef& 
 }
 inline FString IslandLabel(const FString& Name, const Veloverse::FMapDef& Map = Veloverse::Maps::DefaultMap())
 {
-	const std::string_view Out = Veloverse::Maps::RegionLabel(Map, TCHAR_TO_UTF8(*Name));
-	return UTF8_TO_TCHAR(std::string(Out).c_str());
+	const std::string Out = Veloverse::Maps::RegionLabel(Map, TCHAR_TO_UTF8(*Name));
+	return UTF8_TO_TCHAR(Out.c_str());
 }
 
 // The design's icons: Lucide's (lucide.dev, ISC; Fonts/Lucide.ttf, lucide-static 0.460.0), each a

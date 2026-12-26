@@ -3,7 +3,9 @@
 
 #include <cmath>
 #include <cstdio>
+#include <string>
 #include <string_view>
+#include <type_traits>
 
 using namespace Veloverse;
 
@@ -31,7 +33,6 @@ int main()
 	      "default road graph asset path matches");
 	Check(std::string_view(Def.MenuMapJson) == "Menu/map.json", "menu map json matches");
 	Check(std::string_view(Def.MenuMapImage) == "Menu/map.jpg", "menu map image matches");
-	Check(Def.Routes.size() == 8, "default map lists 8 built-in routes");
 	Check(Def.RetiredRoutes.size() == 1, "default map lists 1 retired route");
 	Check(Maps::IsRetiredRoute(Def, "Twin Peaks: Vael & Frostholm"), "retired route recognized");
 	Check(!Maps::IsRetiredRoute(Def, "The Grand Tour"), "active route is not retired");
@@ -54,6 +55,16 @@ int main()
 	Check(Maps::FindByLevel("/Game/World/L_World.L_World") == &Def, "FindByLevel strips object suffix");
 	Check(Maps::FindByLevel("/Game/World/UEDPIE_0_L_World") == &Def, "FindByLevel strips PIE prefix");
 	Check(Maps::FindByLevel("/Game/Coast/L_Coast") == nullptr, "FindByLevel returns null for test level");
+
+	// Returning owning std::string prevents dangling views when callers pass temporaries.
+	static_assert(std::is_same_v<decltype(Maps::ResolveRideMapId(std::string_view{})), std::string>,
+	              "ResolveRideMapId must return owning std::string");
+	static_assert(std::is_same_v<decltype(Maps::RegionLabel(Def, std::string_view{})), std::string>,
+	              "RegionLabel must return owning std::string");
+	const std::string OwnedMapId = Maps::ResolveRideMapId(std::string("central_park_temporary_id_long_enough"));
+	const std::string OwnedLabel = Maps::RegionLabel(Def, std::string("Greenwood_temporary_label_long_enough"));
+	Check(OwnedMapId == "central_park_temporary_id_long_enough", "ResolveRideMapId owns bytes past temporary");
+	Check(OwnedLabel == "Greenwood_temporary_label_long_enough", "RegionLabel owns bytes past temporary");
 
 	// Ride map id resolution: missing/empty -> default map; unknown non-empty preserved.
 	Check(Maps::ResolveRideMapId("") == "harbour_isle", "old ride without map id counts as harbour_isle");

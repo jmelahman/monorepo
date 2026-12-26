@@ -396,10 +396,10 @@ void ARidePlayerController::Tour()
 	{
 		// Three junctions across the map, the quay first if there is one.
 		TArray<FString> Stops;
-		if (const ARidePawn* RiderPawn = Rider(); RiderPawn && RiderPawn->Routes.IsValidIndex(0) && RiderPawn->Routes[0])
+		if (const ARidePawn* RiderPawn = Rider(); RiderPawn && RiderPawn->RoadGraphTrack())
 		{
 			TArray<FString> Named;
-			for (const FRideNetNode& N : RiderPawn->Routes[0]->NetNodes)
+			for (const FRideNetNode& N : RiderPawn->RoadGraphTrack()->NetNodes)
 			{
 				if (N.bNamed)
 				{

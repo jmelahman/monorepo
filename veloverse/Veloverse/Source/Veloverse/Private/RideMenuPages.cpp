@@ -540,7 +540,7 @@ void URideMenu::PaintRoutes(FPaintContext& C) const
 	const float DetailW = FMath::Max(RightEdge - DetailX, 320.f);
 
 	// Top right: jump straight to the custom route builder (Time of day lives in the in-ride menu).
-	if (Pawn->Routes.IsValidIndex(0) && Pawn->Routes[0] && !Pawn->Routes[0]->NetNodes.IsEmpty())
+	if (const URideTrack* Net = Pawn->RoadGraphTrack(); Net && !Net->NetNodes.IsEmpty())
 	{
 		const float Mw = C.ButtonWidth(TEXT("Make a route"), 15.f, true, 16.f);
 		C.Button(TEXT("route_make"), RightEdge - Mw, 48.f, Mw, 42.f, TEXT("Make a route"), EButton::Outline,
@@ -700,7 +700,7 @@ void URideMenu::PaintRoutes(FPaintContext& C) const
 		P.Wrap(Margin + 24.f, ListTop + 82.f, ListW - 48.f, 24.f,
 		       TEXT("Pick junctions on the map to build a route."), P.Font("Medium", 16.f),
 		       Muted, 3);
-		if (Pawn->Routes.IsValidIndex(0) && Pawn->Routes[0] && !Pawn->Routes[0]->NetNodes.IsEmpty())
+		if (const URideTrack* Net = Pawn->RoadGraphTrack(); Net && !Net->NetNodes.IsEmpty())
 		{
 			const float Bw = C.ButtonWidth(TEXT("Make a route"), 16.f, true, 20.f);
 			C.Button(TEXT("route_make_empty"), Margin + 24.f, ListTop + 150.f, Bw, 46.f, TEXT("Make a route"),
@@ -4827,11 +4827,11 @@ void URideMenu::PaintRouteBuilder(FPaintContext& C) const
 	ARidePawn* Pawn = C.Pawn;
 	Shade(P, C.W, 0.72f);
 	PaintHeader(C, TEXT("Make a route"));
-	if (!Pawn || !Pawn->Routes.IsValidIndex(0) || !Pawn->Routes[0])
+	const URideTrack* Net = Pawn ? Pawn->RoadGraphTrack() : nullptr;
+	if (!Net)
 	{
 		return;
 	}
-	const URideTrack* Net = Pawn->Routes[0];
 	const FRoutePreview& R = RoutePreview;
 	const float Margin = FMath::Clamp(C.W * 0.033f, 32.f, 64.f);
 	const float RightEdge = C.W - Margin;

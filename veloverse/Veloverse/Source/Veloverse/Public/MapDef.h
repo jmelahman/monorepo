@@ -65,9 +65,8 @@ struct FMapDef
 	const char* Id = "";             // stable id stored in saved rides ("harbour_isle")
 	const char* DisplayName = "";    // player-facing name ("Harbor Isle")
 	const char* Level = "";          // long package name ("/Game/World/L_World")
-	const char* TrackAsset = "";     // default track asset path
+	const char* TrackAsset = "";     // default track asset path (also owns DA_RideTrack->Routes)
 	const char* RoadGraphAsset = ""; // asset carrying NetNodes/NetRoads/NetTurns/NetPoints
-	std::span<const char* const> Routes;
 	std::span<const char* const> RetiredRoutes;
 	const char* MenuMapJson = "";  // relative to Content/
 	const char* MenuMapImage = ""; // relative to Content/
@@ -137,11 +136,6 @@ inline std::string StripPieAndSuffix(std::string_view LevelName)
 
 namespace Detail
 {
-inline constexpr std::array<const char*, 8> HarbourRoutes = {
-    "The Grand Tour",        "Mainland Classic",     "Vael & Frostholm Pass", "Greenwood Forest Loop",
-    "Moor & Sea Cliffs",     "Vael Alpine Loop",     "Frostholm Snow Loop",   "Harbor & Viaduct Loop",
-};
-
 inline constexpr std::array<const char*, 1> HarbourRetiredRoutes = {
     "Twin Peaks: Vael & Frostholm",
 };
@@ -178,7 +172,6 @@ inline constexpr std::array<FMapDef, 1> Registry = {{
         "/Game/World/L_World",
         "/Game/World/Ride/DA_RideTrack.DA_RideTrack",
         "/Game/World/Ride/DA_RideTrack.DA_RideTrack",
-        HarbourRoutes,
         HarbourRetiredRoutes,
         "Menu/map.json",
         "Menu/map.jpg",
@@ -239,9 +232,11 @@ inline const FMapDef* FindByLevel(std::string_view LevelName)
 // Old rides saved before map ids existed have an empty/missing "map" field and belong to today's
 // default world. Unknown non-empty ids are preserved verbatim so rides from another build/map are
 // not silently reassigned to Harbour Isle.
-inline std::string_view ResolveRideMapId(std::string_view StoredMapId)
+// Returns an owning std::string so callers passing temporaries (such as TCHAR_TO_UTF8) can never
+// keep a dangling view past the full-expression.
+inline std::string ResolveRideMapId(std::string_view StoredMapId)
 {
-	return StoredMapId.empty() ? std::string_view(DefaultMap().Id) : StoredMapId;
+	return StoredMapId.empty() ? std::string(DefaultMap().Id) : std::string(StoredMapId);
 }
 
 inline bool IsRetiredRoute(const FMapDef& Map, std::string_view Title)
@@ -276,7 +271,9 @@ inline std::uint32_t RegionColourHex(const FMapDef& Map, std::string_view Name, 
 	return Fallback;
 }
 
-inline std::string_view RegionLabel(const FMapDef& Map, std::string_view Name)
+// Returns an owning std::string so callers passing temporaries (such as TCHAR_TO_UTF8) can never
+// keep a dangling view past the full-expression.
+inline std::string RegionLabel(const FMapDef& Map, std::string_view Name)
 {
 	for (const FMapRegion& R : Map.Regions)
 	{
@@ -286,14 +283,14 @@ inline std::string_view RegionLabel(const FMapDef& Map, std::string_view Name)
 		}
 		if (Name == R.Alias)
 		{
-			return R.Name;
+			return std::string(R.Name);
 		}
 	}
 	if (EqualsIgnoreCase(Map.Id, "harbour_isle") && Name == "Harbour Isle")
 	{
-		return Map.DefaultRegion;
+		return std::string(Map.DefaultRegion);
 	}
-	return Name;
+	return std::string(Name);
 }
 
 inline FRegionFlags RegionFlagsFor(const FMapDef& Map, std::string_view StretchName)

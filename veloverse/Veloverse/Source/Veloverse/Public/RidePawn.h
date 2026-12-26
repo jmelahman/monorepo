@@ -175,6 +175,12 @@ public:
 	FString CurrentMapId() const { return UTF8_TO_TCHAR(CurrentMap().Id); }
 	UPROPERTY(EditAnywhere) TSoftObjectPtr<URideTrack> TrackAsset;
 	UPROPERTY(Transient) TObjectPtr<URideTrack> Track;
+	// Asset carrying NetNodes/NetRoads/NetTurns/NetPoints (from MapDef::RoadGraphAsset).
+	UPROPERTY(Transient) TObjectPtr<URideTrack> RoadGraphSource;
+	URideTrack* RoadGraphTrack() const
+	{
+		return RoadGraphSource ? RoadGraphSource.Get() : (Routes.IsValidIndex(0) ? Routes[0].Get() : nullptr);
+	}
 	// The level's routes, its default track first; Track is one of them.
 	UPROPERTY(Transient) TArray<TObjectPtr<URideTrack>> Routes;
 	// Rides Routes[Index] from its start (optionally reversed). Mid-ride the ride carries on there:

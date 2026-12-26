@@ -412,6 +412,17 @@ void ARidePawn::BeginPlay()
 	                              : Folder + TEXT("/Ride/DA_RideTrack.DA_RideTrack");
 	TrackAsset = TSoftObjectPtr<URideTrack>(FSoftObjectPath(TrackPath));
 	Track = TrackAsset.LoadSynchronous();
+	if (FoundMap && FoundMap->RoadGraphAsset && FoundMap->RoadGraphAsset[0])
+	{
+		const FString GraphPath = UTF8_TO_TCHAR(FoundMap->RoadGraphAsset);
+		RoadGraphSource = GraphPath.Equals(TrackPath, ESearchCase::IgnoreCase)
+		                      ? Track.Get()
+		                      : LoadObject<URideTrack>(nullptr, *GraphPath);
+	}
+	else
+	{
+		RoadGraphSource = Track.Get();
+	}
 	if (!Track || Track->Length() <= 0.f)
 	{
 		UE_LOG(LogTemp, Error, TEXT("RIDE no track at %s: run scripts/ride_track.py"), *TrackAsset.ToString());
@@ -559,9 +570,10 @@ TArray<ARidePawn::FStart> ARidePawn::WorkOutStarts(const URideTrack* On) const
 		bool bMerged = false;
 	};
 	TArray<FStartHit> Hits;
+	const URideTrack* GraphTrack = RoadGraphTrack();
 	const TArray<FRideNetNode>* NetNodes =
-	    (Routes.IsValidIndex(0) && Routes[0] && !Routes[0]->NetNodes.IsEmpty())
-	        ? &Routes[0]->NetNodes
+	    (GraphTrack && !GraphTrack->NetNodes.IsEmpty())
+	        ? &GraphTrack->NetNodes
 	        : (!On->NetNodes.IsEmpty() ? &On->NetNodes : nullptr);
 	if (NetNodes && On->Centre.Num() > 1 && LenM > 50.f)
 	{
@@ -1796,7 +1808,8 @@ const Veloverse::FRoadNetwork& ARidePawn::RoadNetwork()
 {
 	if (!Net)
 	{
-		Net = Routes.IsValidIndex(0) && Routes[0] ? Routes[0]->Network() : Veloverse::FRoadNetwork();
+		const URideTrack* GraphTrack = RoadGraphTrack();
+		Net = GraphTrack ? GraphTrack->Network() : Veloverse::FRoadNetwork();
 		UE_LOG(LogTemp, Display, TEXT("RIDE road network: %d junctions, %d roads, %d turns"),
 		       static_cast<int32>(Net->Nodes.size()), static_cast<int32>(Net->Roads.size()),
 		       static_cast<int32>(Net->Turns.size()));
