@@ -116,6 +116,24 @@ int main()
 	const FRegionFlags Sands = Maps::RegionFlagsFor(Def, "Red Sands");
 	Check(Sands.bDesert && !Sands.bCoastal && !Sands.bSea, "Sands flags match");
 
+	// Dev-only test map is hidden from players and only exposed with bIncludeDev=true.
+	Check(Maps::AvailableMaps(false).size() == 1, "AvailableMaps(false) hides dev maps");
+	Check(Maps::AvailableMaps(true).size() == 2, "AvailableMaps(true) includes coast_test");
+	Check(Maps::FindById("coast_test") == nullptr, "FindById hides dev map by default");
+	Check(Maps::FindByLevel("/Game/Coast/L_Coast") == nullptr, "FindByLevel hides dev map by default");
+	const FMapDef* DevMap = Maps::FindById("coast_test", true);
+	Check(DevMap != nullptr && DevMap->bDevOnly && std::string_view(DevMap->Level) == "/Game/Coast/L_Coast",
+	      "FindById(true) returns coast_test");
+	Check(Maps::FindByLevel("/Game/Coast/L_Coast.L_Coast", true) == DevMap, "FindByLevel(true) matches coast_test");
+
+	// LastMap fallback against available maps.
+	const auto PlayerMaps = Maps::AvailableMaps(false);
+	const auto DevMaps = Maps::AvailableMaps(true);
+	Check(&Maps::ResolveLastMap("", PlayerMaps) == &Def, "empty last_map falls back to default");
+	Check(&Maps::ResolveLastMap("missing_map", PlayerMaps) == &Def, "missing last_map falls back to default");
+	Check(&Maps::ResolveLastMap("coast_test", PlayerMaps) == &Def, "dev last_map falls back when dev maps are off");
+	Check(&Maps::ResolveLastMap("coast_test", DevMaps) == DevMap, "dev last_map resolves when dev maps are on");
+
 	std::printf("%s\n", Failures ? "FAILED" : "passed");
 	return Failures ? 1 : 0;
 }

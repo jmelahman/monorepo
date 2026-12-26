@@ -123,6 +123,23 @@ int main()
 	Check(Rank(Past, 100.04).Rank == 1, "a tie with the best, to history's tenths, ranks first");
 	Check(Rank({}, 115.0).Rank == 1 && !Rank({}, 115.0).PreviousBest, "the first time is a PR");
 
+	// Map-prefixed segment keys and legacy migration.
+	Check(MakeSegmentKey("harbour_isle", "The Grand Tour", 27790.2) == "harbour_isle::The Grand Tour@27790",
+	      "MakeSegmentKey prefixes map id");
+	Check(MakeSegmentKey("coast_test", "Coast", 1200.0) == "coast_test::Coast@1200",
+	      "MakeSegmentKey isolates another map");
+	Check(!HasSegmentMapPrefix("The Grand Tour@27790"), "legacy key has no map prefix");
+	Check(HasSegmentMapPrefix("harbour_isle::The Grand Tour@27790"), "prefixed key detected");
+	Check(HasSegmentMapPrefix("coast_test::Route::Name@100"), "prefixed key with :: in title detected");
+	Check(NormalizeSegmentKey("The Grand Tour@27790", "harbour_isle") == "harbour_isle::The Grand Tour@27790",
+	      "legacy key normalizes to harbour_isle");
+	Check(NormalizeSegmentKey("coast_test::Coast@1200", "harbour_isle") == "coast_test::Coast@1200",
+	      "prefixed key stays on its own map");
+	Check(NormalizeSegmentKey("Harbour::Loop@500", "harbour_isle") == "Harbour::Loop@500",
+	      "already-prefixed key not double-prefixed");
+	Check(NormalizeSegmentKey("Odd@Title::200", "harbour_isle") == "harbour_isle::Odd@Title::200",
+	      "title containing :: after @ is treated as legacy unprefixed key");
+
 	std::printf("%s\n", Failures ? "FAILED" : "passed");
 	return Failures ? 1 : 0;
 }

@@ -8,6 +8,7 @@
 #include <cmath>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace Veloverse
@@ -295,4 +296,30 @@ inline FRanking Rank(const std::vector<FSegmentRecord>& Past, double Seconds)
 	}
 	return R;
 }
+// ---- Segment history keys ------------------------------------------------------------------------
+// New records use "<map_id>::<route>@<start_m>" so routes with the same title on different maps
+// never collide. Legacy records without a prefix count as DefaultMapId (harbour_isle).
+
+inline std::string MakeSegmentKey(std::string_view MapId, std::string_view RouteTitle, double StartMetres)
+{
+	const long long Rounded = std::llround(StartMetres);
+	return std::string(MapId) + "::" + std::string(RouteTitle) + "@" + std::to_string(Rounded);
+}
+
+inline bool HasSegmentMapPrefix(std::string_view Key)
+{
+	const std::size_t Sep = Key.find("::");
+	const std::size_t At = Key.rfind('@');
+	return Sep != std::string_view::npos && Sep > 0 && (At == std::string_view::npos || Sep < At);
+}
+
+inline std::string NormalizeSegmentKey(std::string_view StoredKey, std::string_view DefaultMapId)
+{
+	if (StoredKey.empty() || HasSegmentMapPrefix(StoredKey))
+	{
+		return std::string(StoredKey);
+	}
+	return std::string(DefaultMapId) + "::" + std::string(StoredKey);
+}
+
 } // namespace Veloverse

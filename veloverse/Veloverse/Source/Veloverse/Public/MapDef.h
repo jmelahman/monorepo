@@ -15,6 +15,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <vector>
 
 namespace Veloverse
 {
@@ -77,6 +78,7 @@ struct FMapDef
 	double OriginLat = -48.876667;   // Point Nemo default for fictional worlds
 	double OriginLon = -123.393333;
 	std::span<const FMapRegion> Regions;
+	bool bDevOnly = false;           // shown only with -RideDevMaps; never listed to players
 };
 
 namespace Maps
@@ -165,7 +167,11 @@ inline constexpr std::array<FMapRegion, 8> HarbourRegions = {{
     {"Sands", "Sands", nullptr, 0xBDB6A8, false, false, false, false, false, false, false, false, true, false, 1.f},
 }};
 
-inline constexpr std::array<FMapDef, 1> Registry = {{
+inline constexpr std::array<FMapRegion, 1> CoastTestRegions = {{
+    {"The Coast", "Coast", nullptr, 0x5BB5C9, false, true, false, true, true, false, false, false, false, false, 1.f},
+}};
+
+inline constexpr std::array<FMapDef, 1> PlayerRegistry = {{
     {
         "harbour_isle",
         "Harbor Isle",
@@ -182,21 +188,60 @@ inline constexpr std::array<FMapDef, 1> Registry = {{
         -48.876667, // Point Nemo
         -123.393333,
         HarbourRegions,
+        false,
+    },
+}};
+
+// Includes developer-only test maps (never listed to players and never cooked into packages).
+inline constexpr std::array<FMapDef, 2> AllRegistry = {{
+    PlayerRegistry[0],
+    {
+        "coast_test",
+        "Coast (Dev)",
+        "/Game/Coast/L_Coast",
+        "/Game/Coast/Ride/DA_RideTrack.DA_RideTrack",
+        "/Game/Coast/Ride/DA_RideTrack.DA_RideTrack",
+        {},
+        "",
+        "",
+        {},
+        {},
+        "The Coast",
+        "The Coast",
+        -48.876667,
+        -123.393333,
+        CoastTestRegions,
+        true,
     },
 }};
 } // namespace Detail
 
-inline std::span<const FMapDef> AllMaps() { return Detail::Registry; }
+inline std::span<const FMapDef> AllMaps() { return Detail::PlayerRegistry; }
 
-inline const FMapDef& DefaultMap() { return Detail::Registry[0]; }
+inline std::vector<const FMapDef*> AvailableMaps(bool bIncludeDev = false)
+{
+	std::vector<const FMapDef*> Out;
+	for (const FMapDef& M : Detail::AllRegistry)
+	{
+		if (!M.bDevOnly || bIncludeDev)
+		{
+			Out.push_back(&M);
+		}
+	}
+	return Out;
+}
 
-inline const FMapDef* FindById(std::string_view Id)
+inline const FMapDef& DefaultMap() { return Detail::PlayerRegistry[0]; }
+
+inline const FMapDef* FindById(std::string_view Id, bool bIncludeDev = false)
 {
 	if (Id.empty())
 	{
 		return nullptr;
 	}
-	for (const FMapDef& M : Detail::Registry)
+	const std::span<const FMapDef> List =
+	    bIncludeDev ? std::span<const FMapDef>(Detail::AllRegistry) : std::span<const FMapDef>(Detail::PlayerRegistry);
+	for (const FMapDef& M : List)
 	{
 		if (EqualsIgnoreCase(M.Id, Id))
 		{
@@ -206,20 +251,22 @@ inline const FMapDef* FindById(std::string_view Id)
 	return nullptr;
 }
 
-inline const FMapDef& FindOrDefault(std::string_view Id)
+inline const FMapDef& FindOrDefault(std::string_view Id, bool bIncludeDev = false)
 {
-	const FMapDef* Found = FindById(Id);
+	const FMapDef* Found = FindById(Id, bIncludeDev);
 	return Found ? *Found : DefaultMap();
 }
 
-inline const FMapDef* FindByLevel(std::string_view LevelName)
+inline const FMapDef* FindByLevel(std::string_view LevelName, bool bIncludeDev = false)
 {
 	if (LevelName.empty())
 	{
 		return nullptr;
 	}
 	const std::string Clean = StripPieAndSuffix(LevelName);
-	for (const FMapDef& M : Detail::Registry)
+	const std::span<const FMapDef> List =
+	    bIncludeDev ? std::span<const FMapDef>(Detail::AllRegistry) : std::span<const FMapDef>(Detail::PlayerRegistry);
+	for (const FMapDef& M : List)
 	{
 		if (EqualsIgnoreCase(M.Level, Clean))
 		{
@@ -227,6 +274,23 @@ inline const FMapDef* FindByLevel(std::string_view LevelName)
 		}
 	}
 	return nullptr;
+}
+
+// Resolve a saved profile's last_map against the currently available maps, falling back to
+// DefaultMap() when empty or missing from this build (e.g. dev map flag off or map removed).
+inline const FMapDef& ResolveLastMap(std::string_view StoredMapId, std::span<const FMapDef* const> Available)
+{
+	if (!StoredMapId.empty())
+	{
+		for (const FMapDef* M : Available)
+		{
+			if (M && EqualsIgnoreCase(M->Id, StoredMapId))
+			{
+				return *M;
+			}
+		}
+	}
+	return DefaultMap();
 }
 
 // Old rides saved before map ids existed have an empty/missing "map" field and belong to today's
