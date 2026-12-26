@@ -4560,14 +4560,14 @@ public:
 					const FLinearColor NextCol = StepCol(*Next);
 					P.Border(2.f, 2.f, W - 4.f, H - 4.f, 12.f, NextCol, 4.f);
 					P.Text(14.f, 28.f, StepName(*Step), P.Font("Bold", 12.f, 0.10f), Muted);
-					P.Text(W - 14.f, 28.f, FmtClock(Left), P.Font("Bold", 13.f), NextCol, EAlign::Right);
+					P.Digits(W - 14.f, 28.f, FmtClock(Left), P.Font("Bold", 13.f), NextCol, EAlign::Right);
 					P.Rect(12.f, 38.f, W - 24.f, 1.f, DivCol);
 
 					P.Text(W * 0.5f, 66.f, FString::Printf(TEXT("NEXT · %s IN"), *StepName(*Next)),
 					       P.Font("Bold", 11.f, 0.12f), Muted, EAlign::Centre);
 					const int32 SecLeft = FMath::Clamp(FMath::CeilToInt(Left), 1, 5);
-					P.Text(W * 0.5f, 162.f, FString::Printf(TEXT("%d"), SecLeft), P.Font("Black", 96.f), NextCol,
-					       EAlign::Centre);
+					P.Digits(W * 0.5f, 162.f, FString::Printf(TEXT("%d"), SecLeft), P.Font("Black", 96.f), NextCol,
+					         EAlign::Centre);
 
 					P.Rect(12.f, 194.f, W - 24.f, 1.f, DivCol);
 					P.Rect(W * 0.5f, 202.f, 1.f, 66.f, DivCol);
@@ -4575,9 +4575,9 @@ public:
 					                            ? FString(TEXT("FREE"))
 					                            : FString::Printf(TEXT("%.0f"), Next->Start * Scale * R->Ftp);
 					P.Text(W * 0.25f, 218.f, TEXT("TARGET"), P.Font("Bold", 10.f, 0.12f), Muted, EAlign::Centre);
-					P.Text(W * 0.25f, 254.f, NextTgt, P.Font("Bold", 30.f), Ink, EAlign::Centre);
+					P.Digits(W * 0.25f, 254.f, NextTgt, P.Font("Bold", 30.f), Ink, EAlign::Centre);
 					P.Text(W * 0.75f, 218.f, TEXT("FOR"), P.Font("Bold", 10.f, 0.12f), Muted, EAlign::Centre);
-					P.Text(W * 0.75f, 254.f, FmtClock(Next->Seconds), P.Font("Bold", 30.f), Ink, EAlign::Centre);
+					P.Digits(W * 0.75f, 254.f, FmtClock(Next->Seconds), P.Font("Bold", 30.f), Ink, EAlign::Centre);
 					return Layer + 10;
 				}
 
@@ -4586,11 +4586,11 @@ public:
 				const FLinearColor DarkInk(0.02f, 0.03f, 0.04f, 1.f);
 				P.Rect(0.f, 0.f, W, 36.f, CurCol);
 				P.Text(12.f, 24.f, StepName(*Step), P.Font("Black", 12.f, 0.10f), DarkInk);
-				P.Text(W - 12.f, 24.f, FmtClock(Left), P.Font("Black", 13.f), DarkInk, EAlign::Right);
+				P.Digits(W - 12.f, 24.f, FmtClock(Left), P.Font("Black", 13.f), DarkInk, EAlign::Right);
 
 				P.Text(W * 0.5f, 58.f, TEXT("TARGET"), P.Font("Bold", 11.f, 0.14f), Muted, EAlign::Centre);
 				const FString TgtStr = Target ? FString::Printf(TEXT("%.0f"), *Target) : FString(TEXT("FREE"));
-				P.Text(W * 0.5f, 126.f, TgtStr, P.Font("Black", Target ? 68.f : 42.f, -0.02f), Ink, EAlign::Centre);
+				P.Digits(W * 0.5f, 126.f, TgtStr, P.Font("Black", Target ? 68.f : 42.f, -0.02f), Ink, EAlign::Centre);
 
 				P.Rect(12.f, 144.f, W - 24.f, 1.f, DivCol);
 				const double Off = (Target && *Target > 1.0 && Shown.bPower) ? Shown.Watts / static_cast<double>(*Target) - 1.0 : 0.0;
@@ -4602,10 +4602,10 @@ public:
 				// cadence is already above).
 				P.Rect(W * 0.5f, 150.f, 1.f, 42.f, DivCol);
 				P.Text(W * 0.25f, 160.f, PowerLabel(*R), P.Font("Bold", 10.f, 0.12f), Muted, EAlign::Centre);
-				P.Text(W * 0.25f, 189.f, PowerText(), P.Font("Bold", 30.f), WattsCol, EAlign::Centre);
+				P.Digits(W * 0.25f, 189.f, PowerText(), P.Font("Bold", 30.f), WattsCol, EAlign::Centre);
 				P.Text(W * 0.75f, 160.f, TEXT("RPM"), P.Font("Bold", 10.f, 0.12f), Muted, EAlign::Centre);
-				P.Text(W * 0.75f, 189.f, FString::Printf(TEXT("%d"), Shown.Rpm), P.Font("Bold", 30.f), Ink,
-				       EAlign::Centre);
+				P.Digits(W * 0.75f, 189.f, FString::Printf(TEXT("%d"), Shown.Rpm), P.Font("Bold", 30.f), Ink,
+				         EAlign::Centre);
 				P.Rect(12.f, 197.f, W - 24.f, 1.f, DivCol);
 				TArray<int32, TInlineAllocator<4>> Picked;
 				for (int32 I = 0; I < Veloverse::PanelSlotCount && Picked.Num() < 3; ++I)
@@ -4623,8 +4623,8 @@ public:
 					const FSlateFontInfo LabelFont = P.Font("Bold", 9.f, 0.04f);
 					P.Text(Mid, 209.f, P.Fit(Stat.Label, LabelFont, W / Picked.Num() - 4.f), LabelFont, Muted,
 					       EAlign::Centre);
-					P.Text(Mid, 229.f, Stat.Number, P.Font("Bold", 20.f), StatColour(R->Profile.Panel[Picked[I]], Ink),
-					       EAlign::Centre);
+					P.Digits(Mid, 229.f, Stat.Number, P.Font("Bold", 20.f), StatColour(R->Profile.Panel[Picked[I]], Ink),
+					         EAlign::Centre);
 				}
 				P.Rect(12.f, 236.f, W - 24.f, 1.f, DivCol);
 
@@ -4666,17 +4666,17 @@ public:
 		const int32 Sec = FMath::Max(0, FMath::FloorToInt(R->Elapsed));
 		const FString TimeStr = FString::Printf(TEXT("%d:%02d:%02d"), Sec / 3600, (Sec / 60) % 60, Sec % 60);
 		P.Text(12.f, 26.f, TEXT("VELOVERSE"), P.Font("Bold", 11.f, 0.14f), Muted);
-		P.Text(W - 12.f, 26.f, TimeStr, P.Font("Bold", 12.f), Ink, EAlign::Right);
+		P.Digits(W - 12.f, 26.f, TimeStr, P.Font("Bold", 12.f), Ink, EAlign::Right);
 		P.Rect(10.f, 34.f, W - 20.f, 1.f, FLinearColor(1.f, 1.f, 1.f, 0.10f));
 
 		// Primary Power block + 7-segment zone bar
 		P.Text(12.f, 50.f, PowerLabel(*R), P.Font("Bold", 12.f, 0.14f), Muted);
 		if (Shown.bPower)
 		{
-			P.Text(W - 12.f, 50.f, FString::Printf(TEXT("Z%d"), ZoneIdx + 1), P.Font("Bold", 13.f), ZoneCol,
-			       EAlign::Right);
+			P.Digits(W - 12.f, 50.f, FString::Printf(TEXT("Z%d"), ZoneIdx + 1), P.Font("Bold", 13.f), ZoneCol,
+			         EAlign::Right);
 		}
-		P.Text(W * 0.5f, 108.f, PowerText() + TEXT(" W"), P.Font("Bold", 48.f), Ink, EAlign::Centre);
+		P.Digits(W * 0.5f, 108.f, PowerText() + TEXT(" W"), P.Font("Bold", 48.f), Ink, EAlign::Centre);
 		const float BarW = (W - 24.f - 6.f * 4.f) / 7.f;
 		for (int32 I = 0; I < 7; ++I)
 		{
@@ -4698,10 +4698,10 @@ public:
 			const FSlateFontInfo LabelFont = P.Font("Bold", 11.f, 0.04f);
 			const FSlateFontInfo NumberFont = P.Font("Bold", 24.f), UnitFont = P.Font("Medium", 10.f);
 			P.Text(Mid, Y + 19.f, P.Fit(Value.Label, LabelFont, 80.f), LabelFont, Muted, EAlign::Centre);
-			const float NumberW = P.Width(Value.Number, NumberFont);
+			const float NumberW = P.DigitsWidth(Value.Number, NumberFont);
 			const float UnitW = Value.Unit.IsEmpty() ? 0.f : 2.f + P.Width(Value.Unit, UnitFont);
 			const float Left = Mid - (NumberW + UnitW) * 0.5f;
-			P.Text(Left, Y + 50.f, Value.Number, NumberFont, StatColour(Stat, Ink));
+			P.Digits(Left, Y + 50.f, Value.Number, NumberFont, StatColour(Stat, Ink));
 			if (!Value.Unit.IsEmpty())
 			{
 				P.Text(Left + NumberW + 2.f, Y + 50.f, Value.Unit, UnitFont, Muted);

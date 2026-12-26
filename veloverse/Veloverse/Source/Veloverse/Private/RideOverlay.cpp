@@ -290,9 +290,9 @@ int32 URideOverlay::NativePaint(const FPaintArgs& Args, const FGeometry& Geometr
 			const float Grade = Pawn->Grade;
 			P.Text(X0, Top + 25.f, bClimbing ? TEXT("THIS CLIMB") : (Veloverse::Units::bImperial ? TEXT("NEXT 2 MI") : TEXT("NEXT 3 KM")), Label, Dim);
 			const FString Badge = FString::Printf(TEXT("%+.1f %%"), Grade * 100.f);
-			const float BadgeW = P.Width(Badge, Strong) + 14.f;
+			const float BadgeW = P.DigitsWidth(Badge, Strong) + 14.f;
 			P.Round(Right - BadgeW, Top + 11.f, BadgeW, 18.f, 6.f, GradeColour(FMath::Max(Grade, 0.006f)));
-			P.Text(Right - 7.f, Top + 25.f, Badge, Strong, BadgeText, EAlign::Right);
+			P.Digits(Right - 7.f, Top + 25.f, Badge, Strong, BadgeText, EAlign::Right);
 
 			// The profile: a climb from its foot to past its top, or the next 3 km (2 miles).
 			float From, To;
@@ -359,8 +359,8 @@ int32 URideOverlay::NativePaint(const FPaintArgs& Args, const FGeometry& Geometr
 						const FString Mark = bClimbing ? Veloverse::Units::Rise(HeightAt(Peak) - HeightAt(Here)) + TEXT(" to go")
 						                               : TEXT("+") + Veloverse::Units::Rise(Climb->Rise);
 						const FSlateFontInfo MarkFont = P.Font("Bold", 11.f);
-						const float Half = P.Width(Mark, MarkFont) * 0.5f;
-						P.Text(FMath::Clamp(TopX, PX + Half, PX + PW - Half), PY + 5.f, Mark, MarkFont, Ink, EAlign::Centre);
+						const float Half = P.DigitsWidth(Mark, MarkFont) * 0.5f;
+						P.Digits(FMath::Clamp(TopX, PX + Half, PX + PW - Half), PY + 5.f, Mark, MarkFont, Ink, EAlign::Centre);
 					}
 				}
 				if (Pawn->PacerActive())
@@ -429,9 +429,9 @@ int32 URideOverlay::NativePaint(const FPaintArgs& Args, const FGeometry& Geometr
 				                        FString::Printf(TEXT("· %s"), *NextIn)};
 				for (const FString& Next : Fits)
 				{
-					if (NameW + Space + P.Width(Next, Soft) <= Inner || &Next == &Fits[2])
+					if (NameW + Space + P.DigitsWidth(Next, Soft) <= Inner || &Next == &Fits[2])
 					{
-						P.Text(X0 + NameW + Space, Line, Next, Soft, Dim);
+						P.Digits(X0 + NameW + Space, Line, Next, Soft, Dim);
 						break;
 					}
 				}
@@ -507,15 +507,15 @@ int32 URideOverlay::NativePaint(const FPaintArgs& Args, const FGeometry& Geometr
 				{
 					const FLinearColor ZoneColour = Target ? Hex(ZoneHex[Pawn->Zone(static_cast<float>(*Target))]) : Ink;
 					const FString TimeLeftStr = Short(Total - Player.Elapsed());
-					const float TimeW = P.Width(TimeLeftStr, P.Font("Bold", 22.f));
+					const float TimeW = P.DigitsWidth(TimeLeftStr, P.Font("Bold", 22.f));
 					P.Text(X0, Y + 30.f, P.Fit(Name(*Step).ToUpper(), P.Font("Black", 12.f, 0.14f), Inner - TimeW - 8.f),
 					       P.Font("Black", 12.f, 0.14f), ZoneColour);
-					P.Text(Right, Y + 34.f, TimeLeftStr, P.Font("Bold", 22.f), Ink, EAlign::Right);
+					P.Digits(Right, Y + 34.f, TimeLeftStr, P.Font("Bold", 22.f), Ink, EAlign::Right);
 					FString Share = Step->bFree ? FString(TEXT("Ride the road"))
 					                : FMath::IsNearlyEqual(Step->Start, Step->End)
 					                    ? FString::Printf(TEXT("%.0f%% FTP"), Step->Start * Scale * 100.0)
 					                    : FString::Printf(TEXT("%.0f to %.0f%% FTP"), Step->Start * Scale * 100.0, Step->End * Scale * 100.0);
-					P.Text(X0, Y + 52.f, Share, Soft, Dim);
+					P.Digits(X0, Y + 52.f, Share, Soft, Dim);
 
 					P.Text(X0, Y + 80.f, TEXT("TARGET"), Label, Dim);
 					if (Target)
@@ -571,10 +571,10 @@ int32 URideOverlay::NativePaint(const FPaintArgs& Args, const FGeometry& Geometr
 				float Cx = Right;
 				auto Chip = [&](const FString& Text, const FLinearColor& Fill, const FLinearColor& Colour)
 				{
-					const float Cw = P.Width(Text, Label) + 14.f;
+					const float Cw = P.DigitsWidth(Text, Label) + 14.f;
 					Cx -= Cw;
 					P.Round(Cx, Top + 12.f, Cw, 18.f, 5.f, Fill);
-					P.Text(Cx + 7.f, Top + 25.f, Text, Label, Colour);
+					P.Digits(Cx + 7.f, Top + 25.f, Text, Label, Colour);
 					Cx -= 6.f;
 				};
 				Chip(FString::Printf(TEXT("%.0f%%"), Scale * 100.0), Faint, Ink);
@@ -619,13 +619,13 @@ int32 URideOverlay::NativePaint(const FPaintArgs& Args, const FGeometry& Geometr
 						       Next->bFree ? Ink : Hex(ZoneHex[Pawn->Zone(static_cast<float>(Next->Start * Scale * Pawn->Ftp))]));
 						Nx += 14.f;
 						Nx += P.Text(Nx, Line, Name(*Next), Strong, Ink) + 6.f;
-						P.Text(Nx, Line, Aim(*Next) + TEXT(" · ") + Short(Next->Seconds), Soft, Dim);
+						P.Digits(Nx, Line, Aim(*Next) + TEXT(" · ") + Short(Next->Seconds), Soft, Dim);
 					}
 					else
 					{
 						P.Text(Nx, Line, TEXT("The finish"), Strong, Ink);
 					}
-					P.Text(Right, Line + 1.f, Short(Player.StepLeft()), P.Font("Bold", 16.f), Ink, EAlign::Right);
+					P.Digits(Right, Line + 1.f, Short(Player.StepLeft()), P.Font("Bold", 16.f), Ink, EAlign::Right);
 
 					// Workout key hints on one row across the foot of the intervals panel.
 					const FSlateFontInfo KeyFont = P.Font("Bold", 11.f);
@@ -681,49 +681,13 @@ int32 URideOverlay::NativePaint(const FPaintArgs& Args, const FGeometry& Geometr
 			const FSlateFontInfo Value = P.Font("Bold", 20.f);
 			const FSlateFontInfo Unit = P.Font("Medium", 13.f);
 			// The font's digits are proportional ("1" is narrower than "0"), so a value measured as it
-			// is made the panel breathe as the numbers changed (the user, 14 Nov). Digits are drawn in
-			// cells as wide as the widest digit (tabular figures), each column is as wide as its Room,
+			// is made the panel breathe as the numbers changed (the user, 14 Nov). FPainter::Digits
+			// draws them in equal cells (tabular figures), each column is as wide as its Room,
 			// and each value sits right-aligned in that room, so the units stay put too.
-			float DigitW = 0.f;
-			for (TCHAR C = TEXT('0'); C <= TEXT('9'); ++C)
-			{
-				DigitW = FMath::Max(DigitW, P.Width(FString::Chr(C), Value));
-			}
-			auto Figures = [&](const FString& Text, const float* DrawX, float DrawY, const FLinearColor& Col = Ink)
-			{
-				float Run = 0.f;
-				FString Rest;
-				auto Flush = [&]
-				{
-					if (DrawX && !Rest.IsEmpty())
-					{
-						P.Text(*DrawX + Run, DrawY, Rest, Value, Col);
-					}
-					Run += P.Width(Rest, Value);
-					Rest.Reset();
-				};
-				for (const TCHAR C : Text)
-				{
-					if (!FChar::IsDigit(C))
-					{
-						Rest.AppendChar(C);
-						continue;
-					}
-					Flush();
-					if (DrawX)
-					{
-						const FString Digit = FString::Chr(C);
-						P.Text(*DrawX + Run + (DigitW - P.Width(Digit, Value)) * 0.5f, DrawY, Digit, Value, Col);
-					}
-					Run += DigitW;
-				}
-				Flush();
-				return Run;
-			};
 			TArray<float> Widths, Rooms;
 			for (const FItem& Item : Items)
 			{
-				Rooms.Add(FMath::Max(Figures(Item.Room, nullptr, 0.f), Figures(Item.Value, nullptr, 0.f)));
+				Rooms.Add(FMath::Max(P.DigitsWidth(Item.Room, Value), P.DigitsWidth(Item.Value, Value)));
 				const float V = Rooms.Last() + (Item.Unit.IsEmpty() ? 0.f : 3.f + P.Width(Item.Unit, Unit));
 				Widths.Add(FMath::Max(P.Width(Item.Label, Label), V));
 			}
@@ -765,8 +729,8 @@ int32 URideOverlay::NativePaint(const FPaintArgs& Args, const FGeometry& Geometr
 					P.Text(Mid, RowY + 19.f, Item.Label, Label, Dim, EAlign::Centre);
 					const float UW = Item.Unit.IsEmpty() ? 0.f : 3.f + P.Width(Item.Unit, Unit);
 					const float Left = Mid - (Rooms[I] + UW) * 0.5f;
-					const float VX = Left + Rooms[I] - Figures(Item.Value, nullptr, 0.f);
-					Figures(Item.Value, &VX, RowY + 43.f);
+					const float VX = Left + Rooms[I] - P.DigitsWidth(Item.Value, Value);
+					P.Digits(VX, RowY + 43.f, Item.Value, Value, Ink);
 					if (!Item.Unit.IsEmpty())
 					{
 						P.Text(Left + Rooms[I] + 3.f, RowY + 43.f, Item.Unit, Unit, Ink);
@@ -827,14 +791,14 @@ int32 URideOverlay::NativePaint(const FPaintArgs& Args, const FGeometry& Geometr
 				{
 					Line += FString::Printf(TEXT(" · %d of %d"), Recent->Ranking.Rank, Recent->Ranking.Of);
 				}
-				P.Text(X + Wide - 16.f, Y + 41.f, Line, Soft, bPr ? Gold : Ink, EAlign::Right);
+				P.Digits(X + Wide - 16.f, Y + 41.f, Line, Soft, bPr ? Gold : Ink, EAlign::Right);
 			}
 			else if (Live && Live->bOn)
 			{
 				P.Panel(X, Y, Wide, Tall, 12.f);
-				P.Text(X + 16.f, Y + 19.f, FString::Printf(TEXT("%s · %s TO GO"), *Live->Name.ToUpper(), *Km(static_cast<float>(Live->ToGo)).ToUpper()),
-				       Label, Dim);
-				P.Text(X + 16.f, Y + 41.f, Time(Live->Elapsed), Name, Ink);
+				P.Digits(X + 16.f, Y + 19.f, FString::Printf(TEXT("%s · %s TO GO"), *Live->Name.ToUpper(), *Km(static_cast<float>(Live->ToGo)).ToUpper()),
+				         Label, Dim);
+				P.Digits(X + 16.f, Y + 41.f, Time(Live->Elapsed), Name, Ink);
 				if (Live->Gap)
 				{
 					const double Gap = *Live->Gap;
@@ -842,7 +806,7 @@ int32 URideOverlay::NativePaint(const FPaintArgs& Args, const FGeometry& Geometr
 					                                     FMath::Abs(Gap) < 60.0
 					                                         ? *FString::Printf(TEXT("%.1f s"), FMath::Abs(Gap))
 					                                         : *Time(FMath::Abs(Gap)));
-					P.Text(X + Wide - 16.f, Y + 41.f, Text, Name, Gap <= 0.0 ? Ahead : Behind, EAlign::Right);
+					P.Digits(X + Wide - 16.f, Y + 41.f, Text, Name, Gap <= 0.0 ? Ahead : Behind, EAlign::Right);
 				}
 				else
 				{
@@ -855,14 +819,14 @@ int32 URideOverlay::NativePaint(const FPaintArgs& Args, const FGeometry& Geometr
 			else if (Live)
 			{
 				P.Panel(X, Y, Wide, Tall, 12.f);
-				P.Text(X + 16.f, Y + 19.f, FString::Printf(TEXT("SEGMENT IN %s"), *Km(static_cast<float>(Live->ToGo)).ToUpper()), Label, Accent);
+				P.Digits(X + 16.f, Y + 19.f, FString::Printf(TEXT("SEGMENT IN %s"), *Km(static_cast<float>(Live->ToGo)).ToUpper()), Label, Accent);
 				P.Text(X + 16.f, Y + 41.f, P.Fit(Live->Name, Name, MaxNameW), Name, Ink);
 				FString Line = FString::Printf(TEXT("%s at %.1f%%"), *Km(static_cast<float>(Live->Length)), Live->Grade * 100.0);
 				if (Live->Best)
 				{
 					Line += FString::Printf(TEXT(" · best %s"), *Time(*Live->Best));
 				}
-				P.Text(X + Wide - 16.f, Y + 41.f, Line, Soft, Dim, EAlign::Right);
+				P.Digits(X + Wide - 16.f, Y + 41.f, Line, Soft, Dim, EAlign::Right);
 			}
 		}
 
@@ -884,8 +848,8 @@ int32 URideOverlay::NativePaint(const FPaintArgs& Args, const FGeometry& Geometr
 			const FString TagTxt = bLeadIn ? FString::Printf(TEXT("ASSIST %ds"), FMath::CeilToInt(LeadIn))
 			                       : Pawn->RaceBell() ? FString(TEXT("LAST LAP"))
 			                               : (bDraft ? FString(TEXT("DRAFT")) : FString());
-			const float TagW = TagTxt.IsEmpty() ? 0.f : (P.Width(TagTxt, P.Font("Bold", 11.f)) + 20.f);
-			const float PillW = P.Width(Body, PF) + 32.f + (TagW > 0.f ? TagW + 8.f : 0.f);
+			const float TagW = TagTxt.IsEmpty() ? 0.f : (P.DigitsWidth(TagTxt, P.Font("Bold", 11.f)) + 20.f);
+			const float PillW = P.DigitsWidth(Body, PF) + 32.f + (TagW > 0.f ? TagW + 8.f : 0.f);
 			const float IdealPx = (W - PillW) * 0.5f;
 			const float PillX = (IdealPx >= CenterLeftEnd && IdealPx + PillW <= CenterRightStart)
 			                        ? IdealPx
@@ -897,12 +861,12 @@ int32 URideOverlay::NativePaint(const FPaintArgs& Args, const FGeometry& Geometr
 				P.Round(PillX, PillY, PillW, 32.f, 10.f, FLinearColor(0.f, 0.f, 0.f, 0.f),
 				        FLinearColor(Accent.R, Accent.G, Accent.B, 0.65f), 1.5f);
 			}
-			P.Text(PillX + 16.f, PillY + 21.f, Body, PF, bSweet ? Ink : Dim);
+			P.Digits(PillX + 16.f, PillY + 21.f, Body, PF, bSweet ? Ink : Dim);
 			if (TagW > 0.f)
 			{
 				const float Dx = PillX + PillW - 12.f - TagW;
 				P.Round(Dx, PillY + 6.f, TagW, 20.f, 6.f, Accent);
-				P.Text(Dx + TagW * 0.5f, PillY + 20.f, TagTxt, P.Font("Bold", 11.f), BadgeText, EAlign::Centre);
+				P.Digits(Dx + TagW * 0.5f, PillY + 20.f, TagTxt, P.Font("Bold", 11.f), BadgeText, EAlign::Centre);
 			}
 		}
 	}
@@ -934,9 +898,9 @@ int32 URideOverlay::NativePaint(const FPaintArgs& Args, const FGeometry& Geometr
 	{
 		const FString Text = FString::Printf(TEXT("%.0f FPS  ·  %.1f ms"), 1.f / FrameSeconds, FrameSeconds * 1000.f);
 		const FSlateFontInfo Font = P.Font("Bold", 11.f);
-		const float Wide = P.Width(Text, Font) + 28.f, Tall = 32.f, X = W - 20.f - Wide, Y = Dock.Floor - 20.f - Tall;
+		const float Wide = P.DigitsWidth(Text, Font) + 28.f, Tall = 32.f, X = W - 20.f - Wide, Y = Dock.Floor - 20.f - Tall;
 		P.Panel(X, Y, Wide, Tall, 16.f);
-		P.Text(X + Wide * 0.5f, Y + 20.f, Text, Font, Ink, EAlign::Centre);
+		P.Digits(X + Wide * 0.5f, Y + 20.f, Text, Font, Ink, EAlign::Centre);
 	}
 
 	// ---- 1-way route complete celebration toast (continuing free ride) ---------------------------
@@ -1211,7 +1175,7 @@ void URideOverlay::PaintTurnBar(const FPainter& P, float W, float H, float DockS
 	const int32 DistM = FMath::Max(0, FMath::RoundToInt(J.DistToJunctionM));
 	const FString Head = FString::Printf(TEXT("%s  ·  %d m"), *JName.ToUpper(), DistM);
 	const float HeaderY = T.Panel.Y + Veloverse::FTurnBarLayout::Pad + 14.f;
-	P.Text(T.Panel.X + Veloverse::FTurnBarLayout::Pad + 4.f, HeaderY, Head, HeadFont, Hex(0xF4F1EA, 0.90f));
+	P.Digits(T.Panel.X + Veloverse::FTurnBarLayout::Pad + 4.f, HeaderY, Head, HeadFont, Hex(0xF4F1EA, 0.90f));
 	P.Text(T.Panel.X + T.Panel.W - Veloverse::FTurnBarLayout::Pad - 4.f, HeaderY, TEXT("← / →  or click"), HintFont,
 	       Hex(0xF4F1EA, 0.52f), EAlign::Right);
 
@@ -1257,6 +1221,6 @@ void URideOverlay::PaintTurnBar(const FPainter& P, float W, float H, float DockS
 				? FString::Printf(TEXT("Turn · %+.0f%%"), Opt.GradePct)
 				: FString(TEXT("Turn off"));
 		}
-		P.Text(Box.X + Box.W * 0.5f, Box.Y + 35.f, Sub, SubFont, Hex(0xF4F1EA, bSel ? 0.85f : 0.58f), EAlign::Centre);
+		P.Digits(Box.X + Box.W * 0.5f, Box.Y + 35.f, Sub, SubFont, Hex(0xF4F1EA, bSel ? 0.85f : 0.58f), EAlign::Centre);
 	}
 }

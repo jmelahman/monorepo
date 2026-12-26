@@ -5,6 +5,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "DigitLayout.h"
 #include "FileFont.h"
 #include "Brushes/SlateColorBrush.h"
 #include "Brushes/SlateRoundedBoxBrush.h"
@@ -60,6 +61,29 @@ inline const FString& SerifFile()
 {
 	static const FString File = FPaths::ConvertRelativePathToFull(FPaths::ProjectContentDir() / TEXT("Menu/SourceSerif4-Semibold.ttf"));
 	return File;
+}
+
+// Cache key for FPainter::RawDigitCell (max digit advance per font, size and tracking).
+struct FDigitCellKey
+{
+	UPTRINT Composite;
+	UPTRINT Object;
+	FName Typeface;
+	int32 SizeHundredths;
+	int32 LetterSpacing;
+	bool operator==(const FDigitCellKey& O) const
+	{
+		return Composite == O.Composite && Object == O.Object && Typeface == O.Typeface &&
+		       SizeHundredths == O.SizeHundredths && LetterSpacing == O.LetterSpacing;
+	}
+};
+
+inline uint32 GetTypeHash(const FDigitCellKey& K)
+{
+	uint32 H = HashCombine(::GetTypeHash(K.Composite), ::GetTypeHash(K.Object));
+	H = HashCombine(H, GetTypeHash(K.Typeface));
+	H = HashCombine(H, ::GetTypeHash(K.SizeHundredths));
+	return HashCombine(H, ::GetTypeHash(K.LetterSpacing));
 }
 
 // Every draw goes on a layer of its own, so nothing is batched out of order.
@@ -171,40 +195,81 @@ struct FPainter
 		return W;
 	}
 
-	// Text with every digit centred in a cell as wide as the widest, so what's written beside a
-	// number stays put while its digits change (Inter's are proportional). Returns its width.
-	float Digits(float X, float Y, const FString& Str, const FSlateFontInfo& F, const FLinearColor& Colour,
-	             EAlign Align = EAlign::Left) const
+	// Cached max advance width of '0'..'9' for F in Slate pixels.
+	float RawDigitCell(const FSlateFontInfo& F) const
 	{
+		static TMap<FDigitCellKey, float> Cache;
+		const FDigitCellKey Key{reinterpret_cast<UPTRINT>(F.CompositeFont.Get()),
+		                        reinterpret_cast<UPTRINT>(F.FontObject.Get()), F.TypefaceFontName,
+		                        FMath::RoundToInt32(F.Size * 100.f), F.LetterSpacing};
+		if (const float* Hit = Cache.Find(Key))
+		{
+			return *Hit;
+		}
+		if (Cache.Num() >= 256)
+		{
+			Cache.Reset();
+		}
 		float Cell = 0.f;
 		for (TCHAR D = TEXT('0'); D <= TEXT('9'); ++D)
 		{
-			Cell = FMath::Max(Cell, Width(FString::Chr(D), F));
+			Cell = FMath::Max(Cell, static_cast<float>(Measure->Measure(FString::Chr(D), F, 1.f).X));
 		}
-		// Runs of anything else are written whole, so they keep their kerning.
-		TArray<FString> Runs;
-		for (const TCHAR Ch : Str)
+		return Cache.Add(Key, Cell);
+	}
+
+	float DigitCell(const FSlateFontInfo& F, float CellScale = 1.f) const
+	{
+		return RawDigitCell(F) * CellScale / S;
+	}
+
+	// Width of Str as Digits draws it.
+	float DigitsWidth(const FString& Str, const FSlateFontInfo& F, float CellScale = 1.f) const
+	{
+		if (Str.IsEmpty())
 		{
-			if (Runs.IsEmpty() || FChar::IsDigit(Ch) || FChar::IsDigit(Runs.Last()[0]))
-			{
-				Runs.Emplace();
-			}
-			Runs.Last().AppendChar(Ch);
+			return 0.f;
 		}
-		float Total = 0.f;
-		for (const FString& Run : Runs)
+		const float Cell = DigitCell(F, CellScale);
+		return Veloverse::LayoutDigits(*Str, static_cast<std::size_t>(Str.Len()), Cell, Veloverse::EDigitAlign::Left,
+		                               0.f,
+		                               [&](std::size_t Start, std::size_t Len)
+		                               {
+			                               return Width(FString::ConstructFromPtrSize(*Str + Start,
+			                                                                          static_cast<int32>(Len)),
+			                                            F);
+		                               })
+		    .Total;
+	}
+
+	// Text with every digit centred in an equal cell (cached per font and size), so what's written
+	// beside a number stays put while its digits change (Inter's are proportional). CellScale < 1
+	// narrows the cell for large display sizes where a '1' can otherwise look loose. Returns its width.
+	float Digits(float X, float Y, const FString& Str, const FSlateFontInfo& F, const FLinearColor& Colour,
+	             EAlign Align = EAlign::Left, float CellScale = 1.f) const
+	{
+		if (Str.IsEmpty())
 		{
-			Total += FChar::IsDigit(Run[0]) ? Cell : Width(Run, F);
+			return 0.f;
 		}
-		float At = Align == EAlign::Left ? X : Align == EAlign::Centre ? X - Total * 0.5f : X - Total;
-		for (const FString& Run : Runs)
+		const float Cell = DigitCell(F, CellScale);
+		const Veloverse::EDigitAlign DA = Align == EAlign::Left     ? Veloverse::EDigitAlign::Left
+		                                : Align == EAlign::Centre ? Veloverse::EDigitAlign::Centre
+		                                                          : Veloverse::EDigitAlign::Right;
+		const Veloverse::FDigitLayout Layout =
+		    Veloverse::LayoutDigits(*Str, static_cast<std::size_t>(Str.Len()), Cell, DA, X,
+		                            [&](std::size_t Start, std::size_t Len)
+		                            {
+			                            return Width(
+			                                FString::ConstructFromPtrSize(*Str + Start, static_cast<int32>(Len)), F);
+		                            });
+		for (const Veloverse::FDigitRun& Run : Layout.Runs)
 		{
-			const bool bDigit = FChar::IsDigit(Run[0]);
-			const float W = bDigit ? Cell : Width(Run, F);
-			Text(bDigit ? At + Cell * 0.5f : At, Y, Run, F, Colour, bDigit ? EAlign::Centre : EAlign::Left);
-			At += W;
+			const FString Slice = FString::ConstructFromPtrSize(*Str + Run.Start, static_cast<int32>(Run.Length));
+			Text(Run.bDigit ? Run.X + Run.Width * 0.5f : Run.X, Y, Slice, F, Colour,
+			     Run.bDigit ? EAlign::Centre : EAlign::Left);
 		}
-		return Total;
+		return Layout.Total;
 	}
 
 	// Text cut to Width with an ellipsis.

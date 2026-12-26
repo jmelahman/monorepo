@@ -233,28 +233,26 @@ void PaintRow(const FPainter& P, Veloverse::EPanelIcon Icon, const FString& Tag,
 	const float Gap = 2.f;
 	auto Measure = [&](float Scale)
 	{
-		return P.Width(Number, P.Font("Bold", NumberPx * Scale)) +
+		return P.DigitsWidth(Number, P.Font("Bold", NumberPx * Scale)) +
 		       (Unit.IsEmpty() ? 0.f : Gap + P.Width(Unit, P.Font("Medium", UnitPx * Scale)));
 	};
 	// Only a rare value, such as 12.34 w/kg, is too wide and gets smaller.
 	const float Scale = FMath::Min(1.f, (Wide - PanelNumberX - 2.f) / FMath::Max(Measure(1.f), 1.f));
 	const float Line = MidY + 0.364f * NumberPx * Scale; // half the digits' height
-	const float NumberW = P.Text(X + PanelNumberX, Line, Number, P.Font("Bold", NumberPx * Scale), NumberColour);
+	const float NumberW = P.Digits(X + PanelNumberX, Line, Number, P.Font("Bold", NumberPx * Scale), NumberColour);
 	P.Text(X + PanelNumberX + NumberW + Gap, Line, Unit, P.Font("Medium", UnitPx * Scale), PanelDim);
 }
 
 void PaintBigPower(const FPainter& P, float X, float Right, float Line, const FString& Number, int32 Zone,
                    const TCHAR* Tag)
 {
-	// Sized on four of the widest digit, so the size holds whatever the number.
-	const FSlateFontInfo Trial = P.Font("Black", 60.f, -0.02f);
-	float Widest = 1.f;
-	for (TCHAR Digit = TEXT('0'); Digit <= TEXT('9'); ++Digit)
-	{
-		Widest = FMath::Max(Widest, P.Width(FString::ChrN(4, Digit), Trial));
-	}
+	// Sized on four equal digit cells, tightened slightly (0.95) so '1' does not look loose while
+	// leaving clear space between '00' (Inter Black ink is ~91% of its widest advance).
+	constexpr float BigPowerCell = 0.95f;
+	const FSlateFontInfo Trial = P.Font("Black", 60.f);
+	const float Widest = FMath::Max(1.f, 4.f * P.DigitCell(Trial, BigPowerCell));
 	const float Px = 60.f * (PanelWide - 2.f * PanelPad - PanelBadgeWide - 3.f) / Widest;
-	const float UnitX = X + P.Text(X, Line, Number, P.Font("Black", Px, -0.02f), PanelInk) + 4.f;
+	const float UnitX = X + P.Digits(X, Line, Number, P.Font("Black", Px), PanelInk, EAlign::Left, BigPowerCell) + 4.f;
 	const float UnitW = P.Text(UnitX, Line, TEXT("W"), P.Font("Bold", 19.f), PanelInk);
 	if (Tag)
 	{
