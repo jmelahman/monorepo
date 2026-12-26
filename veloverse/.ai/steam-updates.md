@@ -1,13 +1,50 @@
 # Small Steam updates: measurement and plan
 
-Step 1 of ticket `small-game-changes-make-small-steam-updates` (26 Dec). Nothing in the packaging
-config has changed. SteamPipe cuts each file into ~1 MiB pieces and sends the pieces the old build
-does not have ([Valve, Uploading to Steam](https://partner.steamgames.com/doc/sdk/uploading)).
+Ticket `small-game-changes-make-small-steam-updates`. The settings below are in the repo and were
+measured on Linux on 26 Dec: **a one-line C++ change now resends the binary only, ~106 MB.**
+SteamPipe cuts each file into ~1 MiB pieces and sends the pieces the old build does not have
+([Valve, Uploading to Steam](https://partner.steamgames.com/doc/sdk/uploading)).
+
+## Measured: one-line HUD change
+
+Two full cooks (4,919 packages each) in one job, from one frozen snapshot and the kept cache, the
+second with one HUD string changed in the snapshot (never committed).
+
+| | first | second |
+| --- | ---: | ---: |
+| `Building static mesh` in the cook log | 0 | 0 |
+| `Finished distance field build` | 0 | 0 |
+| compression block alignment | 1048576 | 1048576 |
+
+| Second against first | |
+| --- | ---: |
+| depot | 7,555 MB |
+| files that need nothing | 100 of 101 |
+| `Veloverse` binary resent | 262 MB (251 of 301 pieces), **~106 MB compressed** |
+| all containers, indexes and loose files | 0 |
+
+That is about 1.6% of a full download. No content file changed between the cooks, in the live
+project or the snapshot.
+
+| Container | Holds | compressed MB |
+| --- | --- | ---: |
+| `pakchunk0` | engine, menus, anything unassigned (e.g. coast textures `L_World` doesn't use) | 371 |
+| `pakchunk1` | `L_World` and what it uses | 5,724 |
+| `pakchunk1optional` | its optional mips | 132 |
+| `pakchunk2` | all of `/Game/Rider` | 187 |
+
+The containers are 7.11 GB on disk, about 0.57 GB more than at 64 KiB alignment (padding, which
+downloads as almost nothing). The second package started and rode `Harbor & Viaduct Loop` for
+12 s: rider, bike and audio loaded, no error lines, the still looks right. Only that start, the
+default rider and one bike were seen.
 
 ## Measure
 
     nix develop -c python3 scripts/steam_delta.py OLD_PACKAGE NEW_PACKAGE \
         --containers OLD/containers.csv NEW/containers.csv
+
+To compare without keeping the old package, save its piece hashes first:
+`steam_delta.py OLD_PACKAGE --sign old.json`, then give `old.json` as OLD.
 
 `containers.csv` is written by `package_job.sh` under `<scratch>/<branch>/pkg_job/<time>/`. Keep
 the released one. A run takes about 2.5 minutes. It is a model of SteamPipe (fixed 1 MiB pieces,
@@ -70,73 +107,47 @@ The `.ucas` grows from 6.54 to 7.11 GB (padding, which downloads as almost nothi
 - Splitting into chunks and keeping order barely change the download. Splitting still keeps each
   map's data apart and limits how much of each file Steam rewrites on the player's disk.
 
-## Plan (one change, after the v1.1 upload)
+## Settings
 
-1. **Alignment.** In `scripts/package.sh`, add to `RunUAT BuildCookRun`:
-   `-AdditionalIoStoreOptions=-blocksize=1048576`.
+1. **Alignment.** `-AdditionalIoStoreOptions=-blocksize=1048576` in `scripts/package.sh` and
+   `scripts/windows/build.ps1`. **The Windows change is untested** (no VM build), and unmeasured.
    Valve's page names `-patchpaddingalign=1048576`; for IoStore that option can only lower the
-   alignment (`IoStoreUtilities.cpp`), so it does nothing here.
-2. **Chunks.** In `Veloverse/Config/DefaultGame.ini`,
-   `[/Script/UnrealEd.ProjectPackagingSettings]`:
-
-       bGenerateChunks=True
-       bForceOneChunkPerFile=True
-       bDeterministicShaderCodeOrder=True
-
-   `bForceOneChunkPerFile` puts an asset two chunks want into the lower one only, so nothing is
-   stored twice. Assign chunks with `PrimaryAssetLabel` assets (not Blueprint subclasses) or
-   `PrimaryAssetRules` under `[/Script/Engine.AssetManagerSettings]`:
-
-   | Chunk | Holds | Today, compressed |
-   | ---: | --- | ---: |
-   | 0 | engine, menus and anything unassigned | small |
-   | 1 | `L_World` and everything it uses | ~6.2 GB (world 0.27, art 5.8, shaders 0.15) |
-   | 2 | `/Game/Rider` (rider, bikes, kit) | 0.19 GB |
-   | 10+ | one per new map, such as Central Park or a crit circuit | new |
-
-   A new map's chunk holds its `.umap`, its actor and HLOD data, and only the meshes, textures and
-   shaders that no lower chunk has. Its size is unknown until it exists; reusing Harbour Isle's art
-   keeps it small. Give labels "Always Cook", or list the map in `MapsToCook`.
-   Code is already its own file (the binary), and audio is already loose files.
+   alignment (`IoStoreUtilities.cpp`), so it does nothing.
+2. **Chunks.** `bGenerateChunks`, `bForceOneChunkPerFile` (an asset two chunks want goes to the
+   lower one only) and `bDeterministicShaderCodeOrder` in `DefaultGame.ini`.
+   - `L_World` is chunk 1 by a `PrimaryAssetRules` line there.
+   - `/Game/Rider` is chunk 2 in `UVeloverseAssetManager`. A config rule left 147 MB in chunk 0:
+     primary assets are named by short name, and the bikes and riders repeat names.
+   - **A new map** gets a `PrimaryAssetRules` line with its own `ChunkId` from 10 up, and goes in
+     `MapsToCook`. Outside `/Game/World`, add its folder to the `Map` scan entry too. Its chunk
+     holds what no lower chunk has, so reusing Harbour Isle's art keeps it small.
 3. **Keep the cache between releases.** `~/.cache/veloverse/unreal/ddc` must not be cleared or
    pruned between one release and the next. `kanban disk clear --until` leaves it alone (commit
    88f0c5291); naming it still clears it. After each cook, count `Building static mesh` and
    `Finished distance field build` in the cook log; with no mesh or material change both should be
-   0. **Not yet proven:** that the cook of 1.1.0's successor, from the kept cache, gives 0.
-4. **Compression: keep it.** Oodle Kraken level 4 in 64 KiB blocks compresses each asset alone,
+   0.
+4. **Compression: unchanged.** Oodle Kraken level 4 in 64 KiB blocks compresses each asset alone,
    which is what Valve asks for. No encryption. When an engine or Oodle upgrade comes, add
    `-ReferenceContainerGlobalFileName=<released global.utoc>` to the options in step 1, so
    unchanged assets keep their old compressed bytes.
-5. **Order: leave it.** No order file is used now ("fallback bundle order"). Keeping the last
+5. **Order: left alone.** No order file is used ("fallback bundle order"). Keeping the last
    release's order gained 25 to 45 MB in the replay. If a later measurement shows movement, commit
    the cook's `-fileopenlog` output as `Veloverse/Build/Linux/FileOpenOrder/CookerOpenOrder.log`.
 
 The first release with these settings moves nearly every piece once: a full download. Ship it with
-the official release (19 January) or earlier, not as a patch afterwards. Windows is separate: UAT
-already passes `-patchpaddingalign=2048` there, and it needs the same option and measurement.
+the official release (19 January) or earlier, not as a patch afterwards.
 
-## Verify (one package build)
-
-1. Package with steps 1 and 2 on the commit of the release being compared, plus a one-line HUD
-   change in C++.
-2. Check the UAT log: compression block alignment 1048576, several `pakchunk*` containers, and no
-   mesh builds in the cook log.
-3. `steam_delta.py` against a second package of the same settings without the HUD change. Expected:
-   the binary (~124 MB compressed) plus a few MB of indexes, and next to nothing in the `.ucas`
-   files: about 2% of the download. This needs one build if the previous package already has these
-   settings; the first time it needs that baseline too.
-4. Start the package and ride: chunking can leave an asset out.
-5. The user's step (needs the Steam login): a preview build (`"Preview" "1"` in the app build
-   script, then `steamcmd +run_app_build`), and note its reported update size here.
+Still to do, by the user (needs the Steam login): a preview build (`"Preview" "1"` in the app build
+script, then `steamcmd +run_app_build`), and note its reported update size here.
 
 ## Not shown
 
 - Steam's real numbers: no preview build was run.
-- A clean code-only update: the 25 Dec pair is one in the repo, but its cook rebuilt meshes, and
-  only its container listing was compared (not its binary or loose files).
-- The chunked layout: the "split" rows divide the old listing by group, not by Unreal's own
-  assignment. The settings in steps 1 and 2 have not been cooked.
-- Three pairs from five days of heavy content work say little about a normal month of patches.
+- A content change. Only a code change was measured, the best case: how much a mesh, material or
+  map edit resends with these settings is not known.
+- A cook days later or after other work: both cooks ran minutes apart. Zero mesh builds here does
+  not prove it for 1.1.0's successor.
+- Windows.
 
 Sources: Valve's page above; Epic's
 [chunking](https://dev.epicgames.com/documentation/en-us/unreal-engine/cooking-content-and-creating-chunks-in-unreal-engine),
