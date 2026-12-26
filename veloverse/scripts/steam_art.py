@@ -165,7 +165,7 @@ LAYOUTS = (
         "library_hero.png",
         (3840, 1240),
         "Library hero",
-        capture="vael-valley.jpg",
+        capture="vael-valley-hero.jpg",
         focus=(0.5, 1.0),
         at=(0.5, 1.0),
         **VALLEY_GRADE,

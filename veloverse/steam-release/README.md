@@ -69,12 +69,6 @@ the sizes Steam displays them.
 Still missing:
 
 - The user's approval of the look.
-- A slightly wider capture of Vael bridge if breathing room is wanted below the rear wheel of the
-  trailing green-jersey rider (it touches the bottom edge of `vael-bridge.jpg` itself; the crops
-  keep the full height down to `y=2160` so nothing more is cut).
-- A wider capture of Vael valley if the entire rider must sit inside the hero's central 860x380
-  safe area (`vael-valley.jpg` has only 207 px below the rear wheel while the rider is 271 px tall,
-  so in a pure crop the helmet enters the box at `y=762` and the rear wheel sits at `y=1033`).
 
 ### Rebuild
 
@@ -95,7 +89,8 @@ Camera is `-RideCine=track,forward,right,up,look_height,fov` in metres from the 
 
 | Capture | Scene | Tour metre | Camera | Time of day | Sun | Extra | Used in |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| `vael-bridge.jpg` | 5, Vael bridge (group from behind) | 26750 | `-20, 0.3, 4.8, 4.2, 54` | 1 (morning) | `-41, 16` | `-RidePacer=2 -RideFogMul=0.6` | Header, small, main capsules; library header |
-| `vael-valley.jpg` | 4, Vael valley (small silhouette) | 36200 | `-26, 2, 5.5, 5.2, 48` | 1 (early morning) | `144, 15` | default fog | Vertical and library capsules; library hero |
+| `vael-bridge.jpg` | 5, Vael bridge (group from behind) | 26750 | `-24, 0.3, 5.2, 4.2, 54` | 1 (morning) | `-41, 16` | `-RidePacer=2 -RideFogMul=0.6` | Header, small, main capsules; library header |
+| `vael-valley.jpg` | 4, Vael valley (small silhouette) | 36200 | `-26, 2, 5.5, 5.2, 48` | 1 (early morning) | `144, 15` | default fog | Vertical and library capsules |
+| `vael-valley-hero.jpg` | 4, Vael valley (wider hero shot) | 36200 | `-32, 2, 5.5, 4.8, 54` | 1 (early morning) | `144, 15` | default fog | Library hero |
 
 The title is set in Fraunces (`fonts/`, SIL Open Font License).
