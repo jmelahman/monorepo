@@ -384,12 +384,13 @@ STEAM_SHOTS: list[Shot] = [
         "s01_harbor_open",
         steam_span(0),
         [
-            "-RideStart=1000",
-            "-RideWatts=205",
+            "-RideStart=72705",
+            "-RideWatts=215",
+            "-RideFtp=260",
             "-RideView=2",
             "-RideBody=male",
             "-RideBike=road_midnight",
-            "-RideTimeOfDay=1",
+            "-RideTimeOfDay=2",
             "-RideWeather=1",
         ],
         settle_sec=10.0,
@@ -474,14 +475,13 @@ STEAM_SHOTS: list[Shot] = [
         steam_span(4),
         [
             "-RideStart=25500",
-            "-RideWatts=195",
+            "-RideWatts=205",
+            "-RideFtp=260",
             "-RideView=1",
             "-RideBody=female",
             "-RideBike=endurance_jade",
             "-RideTimeOfDay=2",
             "-RideWeather=1",
-            "-RidePanel=power_3s,cadence,heart_zone,climb_left",
-            "-RidePower3s",
         ],
         settle_sec=12.0,
         hud=True,
@@ -535,8 +535,9 @@ STEAM_SHOTS: list[Shot] = [
         "s08_frostholm_snow",
         steam_span(7),
         [
-            "-RideStart=46450",
-            "-RideWatts=200",
+            "-RideStart=40265",
+            "-RideWatts=225",
+            "-RideFtp=260",
             "-RideView=2",
             "-RideBody=female",
             "-RideBike=gravel_ochre",
@@ -554,19 +555,21 @@ STEAM_SHOTS: list[Shot] = [
         island="Frostholm",
     ),
     Shot(
-        "s09_moor_turbines_hud",
+        "s09_moor_hud",
         steam_span(8),
         [
-            "-RideStart=58586",
-            "-RideWatts=195",
+            "-RideStart=62950",
+            "-RideWatts=230",
+            "-RideFtp=260",
             "-RideView=2",
             "-RideBody=male",
             "-RideBike=gravel_ochre",
-            "-RideTimeOfDay=1",
+            "-RideTimeOfDay=2",
             "-RideWeather=1",
-            "-RideSunPitch=16",
+            "-RideSunPitch=30",
+            "-RideTreeCull=900",
         ],
-        settle_sec=12.0,
+        settle_sec=26.0,
         hud=True,
         batch=3,
         island="The Moor",
@@ -617,8 +620,9 @@ STEAM_SHOTS: list[Shot] = [
         "s12_harbor_peloton_eve",
         steam_span(11),
         [
-            "-RideStart=72705",
-            "-RideWatts=205",
+            "-RideStart=73200",
+            "-RideWatts=210",
+            "-RideFtp=260",
             "-RideView=2",
             "-RideBody=female",
             "-RideBike=road_midnight",
@@ -834,6 +838,86 @@ def _count_pngs(shot_dir: str) -> int:
     return sum(1 for f in os.listdir(shot_dir) if f.endswith(".png"))
 
 
+def _shot_raw_mp4(clips_dir: str, name: str) -> str:
+    return os.path.join(clips_dir, f"{name}_raw.mp4")
+
+
+def _review_still(clips_dir: str, name: str) -> str:
+    return os.path.join(clips_dir, "review", f"{name}.png")
+
+
+def _free_gb(path: str) -> float:
+    probe = path if os.path.exists(path) else os.path.dirname(path) or "/"
+    return shutil.disk_usage(probe).free / (1024**3)
+
+
+def _check_disk(path: str, min_free_gb: float, label: str) -> None:
+    if min_free_gb <= 0:
+        return
+    free = _free_gb(path)
+    print(f"[disk] {label}: {free:.1f} GB free (min {min_free_gb:.1f} GB)", flush=True)
+    if free < min_free_gb:
+        raise RuntimeError(f"Low disk space ({free:.1f} GB free < {min_free_gb:.1f} GB); stopping")
+
+
+def encode_raw_and_clean(
+    shot: Shot,
+    width: int,
+    height: int,
+    fps: int,
+    clips_dir: str,
+    ffmpeg_bin: str | None = None,
+) -> None:
+    """Save one full-size mid-shot review still, encode raw PNGs to MP4, and delete the PNGs."""
+    shot_dir = os.path.join(clips_dir, shot.name)
+    pngs = sorted(f for f in os.listdir(shot_dir) if f.endswith(".png"))
+    frames = max(1, round(shot.seconds * fps))
+    if len(pngs) < frames:
+        raise RuntimeError(f"{shot.name}: expected {frames} PNGs, found {len(pngs)}")
+
+    # Save first, middle, and last full-size review stills.
+    review_dir = os.path.join(clips_dir, "review")
+    os.makedirs(review_dir, exist_ok=True)
+    mid_dst = _review_still(clips_dir, shot.name)
+    first_dst = os.path.join(review_dir, f"{shot.name}_first.png")
+    last_dst = os.path.join(review_dir, f"{shot.name}_last.png")
+    shutil.copy2(os.path.join(shot_dir, pngs[0]), first_dst)
+    shutil.copy2(os.path.join(shot_dir, pngs[len(pngs) // 2]), mid_dst)
+    shutil.copy2(os.path.join(shot_dir, pngs[-1]), last_dst)
+
+    ffmpeg = _resolve_ffmpeg(ffmpeg_bin)
+    raw_mp4 = _shot_raw_mp4(clips_dir, shot.name)
+    cmd = [
+        ffmpeg,
+        "-nostdin",
+        "-y",
+        "-framerate",
+        str(fps),
+        "-i",
+        os.path.join(shot_dir, "f_%05d.png"),
+        "-t",
+        f"{shot.seconds:.3f}",
+        "-vf",
+        f"scale={width}:{height}:flags=lanczos",
+        "-c:v",
+        "libx264",
+        "-preset",
+        "fast",
+        "-crf",
+        "14",
+        "-pix_fmt",
+        "yuv420p",
+        raw_mp4,
+    ]
+    subprocess.run(cmd, check=True, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL)
+    mb = os.path.getsize(raw_mp4) / (1024 * 1024)
+    shutil.rmtree(shot_dir)
+    print(
+        f"[clean] {shot.name}: saved {mid_dst}, encoded {raw_mp4} ({mb:.1f} MB), deleted raw PNGs",
+        flush=True,
+    )
+
+
 def capture_shot(
     shot: Shot,
     width: int,
@@ -841,13 +925,20 @@ def capture_shot(
     fps: int,
     clips_dir: str,
     skip_existing: bool = False,
+    encode_clean: bool = False,
+    min_free_gb: float = 0.0,
+    ffmpeg_bin: str | None = None,
 ) -> None:
     shot_dir = os.path.join(clips_dir, shot.name)
+    raw_mp4 = _shot_raw_mp4(clips_dir, shot.name)
     frames = max(1, round(shot.seconds * fps))
-    if skip_existing and _count_pngs(shot_dir) >= frames:
-        present = _count_pngs(shot_dir)
-        print(f"[skip] {shot.name}: {present}/{frames} PNGs already present", flush=True)
+    if skip_existing and (
+        _count_pngs(shot_dir) >= frames
+        or (encode_clean and os.path.exists(raw_mp4) and os.path.getsize(raw_mp4) > 0)
+    ):
+        print(f"[skip] {shot.name}: already captured", flush=True)
         return
+    _check_disk(clips_dir, min_free_gb, f"before {shot.name}")
     if os.path.islink(shot_dir):
         os.unlink(shot_dir)
     elif os.path.exists(shot_dir):
@@ -864,6 +955,9 @@ def capture_shot(
     print(f"[capture] {shot.name}: exit={rc}, {pngs}/{frames} PNGs", flush=True)
     if pngs < frames:
         raise RuntimeError(f"{shot.name} produced only {pngs}/{frames} frames (see {log_path})")
+    if encode_clean:
+        encode_raw_and_clean(shot, width, height, fps, clips_dir, ffmpeg_bin=ffmpeg_bin)
+        _check_disk(clips_dir, min_free_gb, f"after {shot.name}")
 
 
 def load_wav_48k(path: str, normalize: bool = True):
@@ -993,7 +1087,7 @@ def build_soundtrack(
             add_bed("bike_coast_loop.wav", t, s.seconds, 0.28, fi=0.2, fo=0.2)
         elif s.name == "s08_frostholm_snow":
             add_bed("tire_asphalt.wav", t, s.seconds, 0.28, fi=0.2, fo=0.25)
-        elif s.name == "s09_moor_turbines_hud":
+        elif s.name == "s09_moor_hud":
             add_bed("bed_moor.wav", t, s.seconds + 0.2, 0.48, fi=0.2, fo=0.25)
             add_bed("tire_asphalt.wav", t, s.seconds, 0.34, fi=0.15, fo=0.2)
         elif s.name in ("s10_coast_rain_spray", "s11_harbor_workout_evening"):
@@ -1125,6 +1219,11 @@ def assemble(
     seg_mp4s: list[str] = []
     for s in shots:
         shot_dir = os.path.join(clips_dir, s.name)
+        raw_mp4 = _shot_raw_mp4(clips_dir, s.name)
+        if os.path.exists(raw_mp4) and os.path.getsize(raw_mp4) > 0:
+            vid_in = ["-i", raw_mp4]
+        else:
+            vid_in = ["-framerate", str(cap_fps), "-i", os.path.join(shot_dir, "f_%05d.png")]
         seg_out = os.path.join(clips_dir, f"{s.name}.mp4")
         base_vf = [f"scale={width}:{height}:flags=lanczos", f"fps={out_fps}"]
         if s.mirror:
@@ -1158,10 +1257,7 @@ def assemble(
                 ffmpeg,
                 "-nostdin",
                 "-y",
-                "-framerate",
-                str(cap_fps),
-                "-i",
-                os.path.join(shot_dir, "f_%05d.png"),
+                *vid_in,
                 "-loop",
                 "1",
                 "-i",
@@ -1196,10 +1292,7 @@ def assemble(
                 ffmpeg,
                 "-nostdin",
                 "-y",
-                "-framerate",
-                str(cap_fps),
-                "-i",
-                os.path.join(shot_dir, "f_%05d.png"),
+                *vid_in,
                 "-loop",
                 "1",
                 "-i",
@@ -1223,10 +1316,7 @@ def assemble(
                 ffmpeg,
                 "-nostdin",
                 "-y",
-                "-framerate",
-                str(cap_fps),
-                "-i",
-                os.path.join(shot_dir, "f_%05d.png"),
+                *vid_in,
                 "-t",
                 f"{s.seconds:.3f}",
                 "-vf",
@@ -1420,7 +1510,23 @@ def main() -> int:
     ap.add_argument(
         "--skip-existing",
         action="store_true",
-        help="Skip capture for shots that already have all required PNG frames",
+        help="Skip capture for shots that already have all required PNG frames or raw MP4",
+    )
+    ap.add_argument(
+        "--encode-and-clean",
+        action="store_true",
+        help="After each shot captures, save one review still, encode *_raw.mp4, and delete PNGs",
+    )
+    ap.add_argument(
+        "--capture-only",
+        action="store_true",
+        help="Capture selected shots and exit without running assemble()",
+    )
+    ap.add_argument(
+        "--min-free-gb",
+        type=float,
+        default=0.0,
+        help="Stop before/after a shot if free space drops below this many GB (0 disables)",
     )
     ap.add_argument(
         "--dry-run",
@@ -1543,8 +1649,18 @@ def main() -> int:
     os.makedirs(clips_dir, exist_ok=True)
     if not args.assemble_only:
         for s in selected:
-            capture_shot(s, width, height, cap_fps, clips_dir, skip_existing=args.skip_existing)
-        if args.batch and not args.shots:
+            capture_shot(
+                s,
+                width,
+                height,
+                cap_fps,
+                clips_dir,
+                skip_existing=args.skip_existing,
+                encode_clean=args.encode_and_clean,
+                min_free_gb=args.min_free_gb,
+                ffmpeg_bin=args.ffmpeg or None,
+            )
+        if args.capture_only or (args.batch and not args.shots):
             return 0
 
     assemble(

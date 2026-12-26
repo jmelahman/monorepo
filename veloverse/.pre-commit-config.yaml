@@ -1,7 +1,7 @@
 # GitHub Pages hero loop (~2.8 MB) and 720p teaser (~6.7 MB) are over
 # check-added-large-files' 500 KB limit and cannot use Git LFS under
-# branch-based /docs publishing. The Steam art and its captures are over it too.
-exclude: ^(docs/media/.*\.mp4|steam-release/.*\.(png|jpg))$
+# branch-based /docs publishing. The Steam art, captures and trailer are over it too.
+exclude: ^(docs/media/.*\.mp4|steam-release/.*\.(png|jpg|mp4))$
 
 hide_status: [passed, skipped]
 

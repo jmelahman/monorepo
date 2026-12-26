@@ -149,9 +149,9 @@ driven by [scripts/build_trailer.py](../scripts/build_trailer.py) (`--steam`) an
 
 | Deliverable | Pixels | Format | Status |
 | --- | --- | --- | --- |
-| `trailer/veloverse_steam_1080p.mp4` | 1920x1080 | MP4, 30 fps, H.264 High (~9,000 kbps) / AAC 48 kHz 256 kbps, 60.00 s | Not captured yet (`SHOTS.md` approved; waiting on the two Steam builds and go-ahead) |
+| `trailer/veloverse_steam_1080p.mp4` | 1920x1080 | MP4, 30 fps, H.264 High (8,544 kbps) / AAC 48 kHz stereo (274 kbps), 8,827 kbps total, 63.1 MB, 59.97 s | Captured and cut (all 13 shots inspected at full size; `ffprobe.txt` and `contact-sheet.jpg` attached to ticket) |
 
 Still missing:
 
-- Step 2 capture (4 resumable ~15 min Unreal jobs) and cut after the two Steam builds finish and the director gives the go-ahead.
-- User approval before replacing `docs/media/teaser-1080p.mp4`.
+- User review of the finished cut and upload to Steamworks.
+- Another worker swaps `docs/media/teaser-1080p.mp4` after this lands (not touched here).

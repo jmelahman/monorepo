@@ -20,7 +20,7 @@ exclude: |
     document-viewer/vendor/.*|
     5-wild/src/ui/tracks/.*\.ogg|
     veloverse/docs/media/.*\.mp4|
-    veloverse/steam-release/.*\.(png|jpg)
+    veloverse/steam-release/.*\.(png|jpg|mp4)
   )$
 
 hide_status: [passed, skipped]

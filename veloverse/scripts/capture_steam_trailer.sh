@@ -2,7 +2,7 @@
 # Capture (resumable ~15 min batches) or assemble the v1.1 Steam gameplay trailer.
 #
 # Usage:
-#   bash scripts/capture_steam_trailer.sh [--dry-run] <1|2|3|4|cut>
+#   bash scripts/capture_steam_trailer.sh [--dry-run] <1|2|3|4|cut|retake SHOTS>
 #
 # Inside a kanban Unreal job (no quoted spaces):
 #   kanban job submit --resource unreal --expect 15m -- nix run --offline .#vv -- bash scripts/capture_steam_trailer.sh 1
@@ -26,10 +26,18 @@ if [[ ${1:-} == "--dry-run" ]]; then
 fi
 
 MODE="${1:-}"
+SHOT_SUBSET=""
 case "$MODE" in
 1 | 2 | 3 | 4 | cut) ;;
+retake)
+	SHOT_SUBSET="${2:-}"
+	if [[ -z $SHOT_SUBSET ]]; then
+		echo "usage: $0 [--dry-run] retake <shot1,shot2,...>" >&2
+		exit 2
+	fi
+	;;
 *)
-	echo "usage: $0 [--dry-run] <1|2|3|4|cut>" >&2
+	echo "usage: $0 [--dry-run] <1|2|3|4|cut|retake>" >&2
 	exit 2
 	;;
 esac
@@ -43,8 +51,12 @@ if [[ $DRY_RUN == "1" ]]; then
 		exec python3 "$REPO/scripts/build_trailer.py" --steam --assemble-only --dry-run \
 			--out-dir "$OUT_DIR"
 	fi
-	exec python3 "$REPO/scripts/build_trailer.py" --steam --batch "$MODE" --skip-existing --dry-run \
-		--out-dir "$OUT_DIR"
+	if [[ $MODE == "retake" ]]; then
+		exec python3 "$REPO/scripts/build_trailer.py" --steam --shots "$SHOT_SUBSET" \
+			--capture-only --encode-and-clean --min-free-gb 13 --dry-run --out-dir "$OUT_DIR"
+	fi
+	exec python3 "$REPO/scripts/build_trailer.py" --steam --batch "$MODE" --skip-existing \
+		--encode-and-clean --min-free-gb 13 --dry-run --out-dir "$OUT_DIR"
 fi
 
 if [[ $MODE == "cut" ]]; then
@@ -65,6 +77,38 @@ fi
 # shellcheck source=ue_env.sh
 source "$HERE/ue_env.sh"
 
+# Isolate Veloverse's rider profile so host preferences (fps counter, imperial units)
+# never burn into Steam trailer frames. Keep Unreal's Epic config via symlink.
+REAL_CONFIG="${XDG_CONFIG_HOME:-$HOME/.config}"
+TRAILER_CONFIG="$OUT_DIR/config"
+mkdir -p "$TRAILER_CONFIG/Veloverse"
+if [[ -d "$REAL_CONFIG/Epic" && ! -e "$TRAILER_CONFIG/Epic" ]]; then
+	ln -s "$REAL_CONFIG/Epic" "$TRAILER_CONFIG/Epic"
+fi
+cat >"$TRAILER_CONFIG/Veloverse/profile.json" <<'JSON'
+{
+	"ftp_w": 260,
+	"weight_kg": 72,
+	"bike_kg": 8,
+	"theme": "Ember",
+	"imperial": false,
+	"set_up": true,
+	"hud": true,
+	"hud_scale": 100,
+	"bike_computer": true,
+	"graphs": false,
+	"fps": false,
+	"tune_graphics": false,
+	"graphics_quality": 3,
+	"difficulty": 50
+}
+JSON
+export XDG_CONFIG_HOME="$TRAILER_CONFIG"
+
 export OC_TRAILER_OUT="$OUT_DIR"
-exec timeout 900 python3 -I "$REPO/scripts/build_trailer.py" --steam --batch "$MODE" \
-	--skip-existing --out-dir "$OUT_DIR"
+if [[ $MODE == "retake" ]]; then
+	exec timeout 1050 python3 -I "$REPO/scripts/build_trailer.py" --steam --shots "$SHOT_SUBSET" \
+		--capture-only --encode-and-clean --min-free-gb 13 --out-dir "$OUT_DIR"
+fi
+exec timeout 1050 python3 -I "$REPO/scripts/build_trailer.py" --steam --batch "$MODE" \
+	--skip-existing --encode-and-clean --min-free-gb 13 --out-dir "$OUT_DIR"
