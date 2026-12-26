@@ -50,6 +50,11 @@ static bool IsPlant(const UHierarchicalInstancedStaticMeshComponent* Scatter)
 		return false;
 	}
 	const FString Path = Mesh->GetPathName();
+	// Thinning a guard rail takes panels out of it: Low drew half.
+	if (Path.Contains(TEXT("/modular_metal_guardrail_kit/")))
+	{
+		return false;
+	}
 	if (!Path.Contains(TEXT("/Gen/")))
 	{
 		return true;
