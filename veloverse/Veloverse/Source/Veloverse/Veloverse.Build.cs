@@ -9,6 +9,11 @@ public class Veloverse : ModuleRules
 		bUseUnity = false;
 		PublicDependencyModuleNames.AddRange(new[] { "Core", "CoreUObject", "Engine", "InputCore", "UMG", "Slate", "SlateCore", "RHI", "RenderCore", "ImageCore", "Json", "HTTP", "MoviePlayer", "ProceduralMeshComponent", "Landscape", "ApplicationCore" });
 		AddEngineThirdPartyPrivateStaticDependencies(Target, "OpenSSL");
+		if (Target.Platform == UnrealTargetPlatform.Linux || Target.Platform == UnrealTargetPlatform.Win64 || Target.Platform == UnrealTargetPlatform.Mac)
+		{
+			PrivateDependencyModuleNames.Add("SteamShared");
+			AddEngineThirdPartyPrivateStaticDependencies(Target, "Steamworks");
+		}
 		if (Target.Platform == UnrealTargetPlatform.Win64)
 		{
 			PublicSystemLibraries.Add("ws2_32.lib"); // StravaLocal.h's listener and PhoneLink.cpp's bridge

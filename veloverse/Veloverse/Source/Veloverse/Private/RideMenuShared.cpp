@@ -559,7 +559,9 @@ void URideMenu::PaintShareRoute(FPaintContext& C) const
 	}
 
 	// Primary action + back / open page.
-	const bool bCanShare = !bBusy && !ShareName.TrimStartAndEnd().IsEmpty();
+	const IWorkshopProvider* Workshop = VeloverseWorkshop::Provider();
+	const bool bProviderAvailable = Workshop && Workshop->IsAvailable();
+	const bool bCanShare = bProviderAvailable && !bBusy && !ShareName.TrimStartAndEnd().IsEmpty();
 	const FString SubmitLabel = bUpdating ? TEXT("Update shared route") : TEXT("Share route");
 	const float SubmitW = FMath::Max(240.f, C.ButtonWidth(SubmitLabel, 22.f, false, 28.f));
 	if (bCanShare)
@@ -597,12 +599,15 @@ void URideMenu::PaintShareRoute(FPaintContext& C) const
 	}
 	Y += 86.f;
 
-	if (!StatusText.IsEmpty())
+	const FString ShownStatus = !StatusText.IsEmpty()
+	                                ? StatusText
+	                                : (!bProviderAvailable && Workshop ? Workshop->UnavailableMessage() : FString());
+	if (!ShownStatus.IsEmpty())
 	{
-		const FLinearColor Tone = bBusy ? C.Accent : bOk ? Ok : Heart;
+		const FLinearColor Tone = (bBusy || !bProviderAvailable) ? C.Accent : bOk ? Ok : Heart;
 		P.Round(Dx, Y, Dw, 60.f, 12.f, WithAlpha(Tone, 0.1f));
 		P.Border(Dx, Y, Dw, 60.f, 12.f, WithAlpha(Tone, 0.45f));
-		P.Text(Dx + 20.f, Mid(Y + 30.f, 17.f), P.Fit(StatusText, P.Font("Bold", 17.f), Dw - 40.f), P.Font("Bold", 17.f),
+		P.Text(Dx + 20.f, Mid(Y + 30.f, 17.f), P.Fit(ShownStatus, P.Font("Bold", 17.f), Dw - 40.f), P.Font("Bold", 17.f),
 		       Tone);
 	}
 }

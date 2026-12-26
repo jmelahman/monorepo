@@ -711,6 +711,67 @@ void ARidePlayerController::Tour()
 		SharedTour();
 		return;
 	}
+	static const bool bWorkshopOffSteam = FParse::Param(FCommandLine::Get(), TEXT("RideTourWorkshopOffSteam"));
+	if (bWorkshopOffSteam)
+	{
+		float Settle = 0.f;
+		FParse::Value(FCommandLine::Get(), TEXT("RideTourSettle="), Settle);
+		if (TourStep == 0 && GetWorld()->GetRealTimeSeconds() < Settle)
+		{
+			return;
+		}
+		auto ShotOff = [&](const TCHAR* Name)
+		{
+			const FString File = TourDir / Name;
+			FScreenshotRequest::RequestScreenshot(File, true, false);
+			UE_LOG(LogTemp, Display, TEXT("RIDE shot %s"), *File);
+		};
+		ARidePawn* RiderPawn = Rider();
+		IWorkshopProvider* W = VeloverseWorkshop::Provider();
+		switch (TourStep)
+		{
+		case 0:
+			UE_LOG(LogTemp, Display, TEXT("RIDE workshop_off_steam: provider=%s available=%d msg=%s"),
+			       W ? *W->Name() : TEXT("none"), (W && W->IsAvailable()) ? 1 : 0,
+			       W ? *W->UnavailableMessage() : TEXT(""));
+			Open(ERideMenuPage::Routes);
+			if (W && !W->IsAvailable())
+			{
+				Menu->SetIoStatus(W->UnavailableMessage(), 12.f);
+				UE_LOG(LogTemp, Display, TEXT("RIDE workshop browse: %s"), *W->UnavailableMessage());
+			}
+			break;
+		case 1: ShotOff(TEXT("routes_steam_closed.png")); break;
+		case 2:
+			Open(ERideMenuPage::Routes);
+			Menu->SetRouteTab(2);
+			break;
+		case 3: ShotOff(TEXT("shared_steam_closed.png")); break;
+		case 4:
+			if (RiderPawn && RiderPawn->CustomRoutes.Num() > 0)
+			{
+				Menu->OpenSharePage(0);
+			}
+			break;
+		case 5: ShotOff(TEXT("share_steam_closed.png")); break;
+		case 6: Ride(); break;
+		case 7:
+			if (RiderPawn && RiderPawn->Elapsed < TourRide)
+			{
+				return;
+			}
+			if (RiderPawn)
+			{
+				UE_LOG(LogTemp, Display, TEXT("RIDE workshop_off_steam_ridden elapsed=%.1f dist_m=%.1f speed=%.1f"),
+				       RiderPawn->Elapsed, RiderPawn->Distance / 100.0, RiderPawn->Speed);
+			}
+			ShotOff(TEXT("workshop_off_steam_ridden.png"));
+			break;
+		default: Quit(); return;
+		}
+		++TourStep;
+		return;
+	}
 	static const bool bRoutesOnly = FParse::Param(FCommandLine::Get(), TEXT("RideTourRoutesOnly"));
 	if (bRoutesOnly)
 	{

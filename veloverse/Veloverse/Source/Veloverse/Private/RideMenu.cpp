@@ -155,6 +155,19 @@ void URideMenu::NativeTick(const FGeometry& Geometry, float DeltaTime)
 		{
 			SurveyRoutes();
 		}
+		if (Pawn->SharedRoutesVersion != SeenSharedRoutesVersion)
+		{
+			SeenSharedRoutesVersion = Pawn->SharedRoutesVersion;
+			SurveyRoutes();
+			if (!Pawn->SharedRoutes.IsValidIndex(PendingShared))
+			{
+				PendingShared = INDEX_NONE;
+			}
+			if (Current == ERideMenuPage::Routes || Current == ERideMenuPage::ShareRoute)
+			{
+				Invalidate(EInvalidateWidgetReason::Paint);
+			}
+		}
 	}
 }
 

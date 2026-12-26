@@ -72,6 +72,7 @@
 #include "HAL/FileManager.h"
 #include "HAL/IConsoleManager.h"
 #include "Misc/CommandLine.h"
+#include "HAL/PlatformProcess.h"
 #include "Misc/FileHelper.h"
 #include "Misc/PackageName.h"
 #include "Misc/Paths.h"
@@ -103,6 +104,112 @@ constexpr float ChaseAim = 162.f;
 constexpr float ChaseTilt = -2.f;
 constexpr float ChaseGrade = 0.35f; // the share of the road's pitch the camera follows (was 0.5)
 const TCHAR* const GrassCollection = TEXT("/Game/Climb/Grass/MPC_Grass.MPC_Grass");
+
+TWeakObjectPtr<ARidePawn> GActiveRidePawn;
+
+struct FPendingShareRecord
+{
+	uint64 PublishId = 0;
+	const ARidePawn* OwnerPawn = nullptr;
+	uint64 LocalId = 0;
+	Veloverse::WorkshopRules::FRouteKey Key;
+	bool bDeletedBeforeReload = false;
+};
+
+TArray<FPendingShareRecord> GPendingShares;
+uint64 GNextPublishSeq = 1;
+
+Veloverse::WorkshopRules::FRouteKey MakeRouteKey(const FString& MapId, const FString& Title,
+                                                 const TArray<FString>& Stops, bool bLoop)
+{
+	Veloverse::WorkshopRules::FRouteKey Key;
+	Key.MapId = TCHAR_TO_UTF8(*MapId);
+	Key.Title = TCHAR_TO_UTF8(*Title);
+	Key.bLoop = bLoop;
+	Key.Stops.reserve(static_cast<std::size_t>(Stops.Num()));
+	for (const FString& Stop : Stops)
+	{
+		Key.Stops.push_back(TCHAR_TO_UTF8(*Stop));
+	}
+	return Key;
+}
+
+bool PatchCustomRouteWorkshopIdOnDisk(const Veloverse::WorkshopRules::FRouteKey& TargetKey, const FString& WorkshopId)
+{
+	if (WorkshopId.IsEmpty())
+	{
+		return false;
+	}
+	const FString FilePath = ARidePawn::CustomRoutesFile();
+	FString Text;
+	if (!FFileHelper::LoadFileToString(Text, *FilePath))
+	{
+		return false;
+	}
+	TSharedPtr<FJsonObject> Root;
+	TArray<TSharedPtr<FJsonValue>> Items;
+	bool bWrapped = false;
+	const TArray<TSharedPtr<FJsonValue>>* Listed = nullptr;
+	if (FJsonSerializer::Deserialize(TJsonReaderFactory<>::Create(Text), Root) && Root.IsValid() &&
+	    Root->TryGetArrayField(TEXT("routes"), Listed))
+	{
+		Items = *Listed;
+		bWrapped = true;
+	}
+	else if (!FJsonSerializer::Deserialize(TJsonReaderFactory<>::Create(Text), Items))
+	{
+		return false;
+	}
+	const bool bDev = ARidePawn::DevMapsEnabled();
+	bool bUpdated = false;
+	for (TSharedPtr<FJsonValue>& Item : Items)
+	{
+		const TSharedPtr<FJsonObject>* Obj = nullptr;
+		if (!Item.IsValid() || !Item->TryGetObject(Obj))
+		{
+			continue;
+		}
+		FString Title, World, MapId;
+		bool bLoop = false;
+		(*Obj)->TryGetStringField(TEXT("title"), Title);
+		(*Obj)->TryGetBoolField(TEXT("loop"), bLoop);
+		(*Obj)->TryGetStringField(TEXT("world"), World);
+		if (!(*Obj)->TryGetStringField(TEXT("map"), MapId) || MapId.IsEmpty())
+		{
+			const Veloverse::FMapDef* FromWorld = Veloverse::Maps::FindByLevel(TCHAR_TO_UTF8(*World), bDev);
+			MapId = UTF8_TO_TCHAR(FromWorld ? FromWorld->Id : Veloverse::Maps::DefaultMap().Id);
+		}
+		TArray<FString> Stops;
+		const TArray<TSharedPtr<FJsonValue>>* StopsArr = nullptr;
+		if ((*Obj)->TryGetArrayField(TEXT("stops"), StopsArr))
+		{
+			for (const TSharedPtr<FJsonValue>& S : *StopsArr)
+			{
+				Stops.Add(S->AsString());
+			}
+		}
+		if (Veloverse::WorkshopRules::MatchesRouteKey(MakeRouteKey(MapId, Title, Stops, bLoop), TargetKey))
+		{
+			(*Obj)->SetStringField(TEXT("workshop_id"), WorkshopId);
+			bUpdated = true;
+			break;
+		}
+	}
+	if (!bUpdated)
+	{
+		return false;
+	}
+	TSharedPtr<FJsonObject> Out = bWrapped ? Root : MakeShared<FJsonObject>();
+	if (!bWrapped)
+	{
+		Out->SetNumberField(TEXT("version"), 1);
+	}
+	Out->SetArrayField(TEXT("routes"), Items);
+	FString OutText;
+	FJsonSerializer::Serialize(Out.ToSharedRef(), TJsonWriterFactory<>::Create(&OutText));
+	IFileManager::Get().MakeDirectory(*FPaths::GetPath(FilePath), true);
+	return FFileHelper::SaveStringToFile(OutText, *FilePath, FFileHelper::EEncodingOptions::ForceUTF8WithoutBOM);
+}
 // Over the bars: the camera this far behind and below the eyes, in the bike's frame (cm), tipped
 // down so the bars, hoods and computer sit in the bottom third with the horizon in the top third
 // at the default 61 degree field of view. Nearer the bars, the narrow view can't hold both: the bars
@@ -443,6 +550,7 @@ TArray<const Veloverse::FMapDef*> ARidePawn::AvailableMaps()
 void ARidePawn::BeginPlay()
 {
 	Super::BeginPlay();
+	GActiveRidePawn = this;
 	// Look up the active map definition by level package; small test levels not in the registry fall
 	// back to <Folder>/Ride/DA_RideTrack.DA_RideTrack and the default map's region/UI metadata.
 	const FString LevelPackage = UWorld::RemovePIEPrefix(GetWorld()->GetOutermost()->GetName());
@@ -486,6 +594,18 @@ void ARidePawn::BeginPlay()
 		LevelRoutes = Routes.Num();
 		LoadCustomRoutes();
 		VeloverseWorkshop::InitFromCommandLine();
+		if (IWorkshopProvider* Workshop = VeloverseWorkshop::Provider())
+		{
+			TWeakObjectPtr<ARidePawn> WeakSelf(this);
+			Workshop->SetItemsChangedCallback(
+			    [WeakSelf]
+			    {
+				    if (ARidePawn* Self = WeakSelf.Get())
+				    {
+					    Self->RefreshSharedRoutes();
+				    }
+			    });
+		}
 		RefreshSharedRoutes();
 		// The route chosen last, kept through "Back to the start", which reloads the level; else
 		// -RideRoute=TITLE.
@@ -1211,6 +1331,10 @@ void ARidePawn::ReleaseTrainer()
 
 void ARidePawn::EndPlay(const EEndPlayReason::Type Reason)
 {
+	if (GActiveRidePawn.Get() == this)
+	{
+		GActiveRidePawn.Reset();
+	}
 	if (GrassPriorityFrames > 0)
 	{
 		SetGrassPriority(0);
@@ -1765,6 +1889,7 @@ void ARidePawn::WarnIdleFlags() const
 		{TEXT("RideTourShared"), TEXT("RideTour=")},
 		{TEXT("RideTourRoutesOnly"), TEXT("RideTour=")},
 		{TEXT("RideTourShareCheck"), TEXT("RideTour=")},
+		{TEXT("RideTourWorkshopOffSteam"), TEXT("RideTour=")},
 		{TEXT("RideFakeWorkshopDelay="), TEXT("RideFakeWorkshop=")},
 		{TEXT("RideRaceSeed="), TEXT("RideRace=")},
 		{TEXT("RideRaceWkg="), TEXT("RideRace=")},
@@ -2007,6 +2132,18 @@ bool ARidePawn::StartSharePublish(uint64 LocalId, const FString& Title, const TA
 	{
 		return false;
 	}
+	if (!Workshop->IsAvailable())
+	{
+		const FString Msg = Workshop->UnavailableMessage().IsEmpty()
+		                        ? FString(VeloverseWorkshop::StartFromSteamMessage)
+		                        : Workshop->UnavailableMessage();
+		ShareStates.Add(LocalId, {false, true, false, Msg});
+		if (OnStateChanged)
+		{
+			OnStateChanged(LocalId);
+		}
+		return false;
+	}
 	if (IsPublishingCustomRoute(LocalId))
 	{
 		UE_LOG(LogTemp, Warning, TEXT("RIDE share refused: route %llu is already publishing"),
@@ -2048,6 +2185,9 @@ bool ARidePawn::StartSharePublish(uint64 LocalId, const FString& Title, const TA
 	Request.File = MoveTemp(File);
 	Request.PreviewPng = PreviewPng;
 	const bool bWasUpdate = !Request.ExistingId.IsEmpty();
+	const uint64 PublishId = GNextPublishSeq++;
+	const Veloverse::WorkshopRules::FRouteKey RouteKey = MakeRouteKey(MapId, Cr.Title, Cr.Stops, Cr.bLoop);
+	GPendingShares.Add({PublishId, this, LocalId, RouteKey, false});
 	ShareStates.Add(LocalId, {true, false, false, bWasUpdate ? TEXT("Updating route...") : TEXT("Sharing route...")});
 	if (OnStateChanged)
 	{
@@ -2056,24 +2196,57 @@ bool ARidePawn::StartSharePublish(uint64 LocalId, const FString& Title, const TA
 	TWeakObjectPtr<ARidePawn> WeakPawn(this);
 	Workshop->Publish(
 	    Request,
-	    [WeakPawn, LocalId, bWasUpdate, OnStateChanged](const FWorkshopPublishResult& Result)
+	    [WeakPawn, PublishId, LocalId, bWasUpdate, OnStateChanged](const FWorkshopPublishResult& Result)
 	    {
-		    ARidePawn* Self = WeakPawn.Get();
-		    if (!Self)
+		    bool bDeletedBeforeReload = false;
+		    Veloverse::WorkshopRules::FRouteKey SavedKey;
+		    const int32 RecIdx = GPendingShares.IndexOfByPredicate(
+		        [PublishId](const FPendingShareRecord& Rec) { return Rec.PublishId == PublishId; });
+		    if (RecIdx != INDEX_NONE)
 		    {
-			    return;
+			    bDeletedBeforeReload = GPendingShares[RecIdx].bDeletedBeforeReload;
+			    SavedKey = GPendingShares[RecIdx].Key;
+			    GPendingShares.RemoveAt(RecIdx);
 		    }
-		    if (Result.bOk)
+		    ARidePawn* Self = WeakPawn.Get();
+		    ARidePawn* LivePawn = Self ? Self : GActiveRidePawn.Get();
+		    const bool bRiding = LivePawn && LivePawn->bStarted && !LivePawn->bFinished;
+		    const bool bPersistId =
+		        Veloverse::WorkshopRules::ShouldPersistItemIdAny(TCHAR_TO_UTF8(*Result.ItemId));
+
+		    if (Self)
 		    {
 			    const int32 FoundIdx = Self->CustomRouteIndexForLocalId(LocalId);
 			    if (FoundIdx != INDEX_NONE)
 			    {
-				    Self->CustomRoutes[FoundIdx].WorkshopId = Result.ItemId;
-				    Self->WriteCustomRoutes();
-				    Self->ShareStates.Add(LocalId, {false, true, true,
-				                                    bWasUpdate ? TEXT("Updated.") : TEXT("Shared to the Workshop.")});
-				    UE_LOG(LogTemp, Display, TEXT("RIDE share finished for local_id=%llu -> route '%s' (idx %d)"),
-				           static_cast<unsigned long long>(LocalId), *Self->CustomRoutes[FoundIdx].Title, FoundIdx);
+				    if (bPersistId)
+				    {
+					    Self->CustomRoutes[FoundIdx].WorkshopId = Result.ItemId;
+					    Self->WriteCustomRoutes();
+				    }
+				    if (Result.bNeedsLegalAgreement)
+				    {
+					    const FString Msg = bRiding ? UTF8_TO_TCHAR(Veloverse::WorkshopRules::LegalAfterRideMessage)
+					                                : UTF8_TO_TCHAR(Veloverse::WorkshopRules::LegalAgreementMessage);
+					    Self->ShareStates.Add(LocalId, {false, true, false, Msg});
+				    }
+				    else if (Result.bOk)
+				    {
+					    const FString Msg =
+					        bRiding
+					            ? UTF8_TO_TCHAR(bWasUpdate ? Veloverse::WorkshopRules::UpdatedAfterRideMessage
+					                                       : Veloverse::WorkshopRules::SharedAfterRideMessage)
+					            : FString(bWasUpdate ? TEXT("Updated.") : TEXT("Shared to the Workshop."));
+					    Self->ShareStates.Add(LocalId, {false, true, true, Msg});
+					    UE_LOG(LogTemp, Display, TEXT("RIDE share finished for local_id=%llu -> route '%s' (idx %d)"),
+					           static_cast<unsigned long long>(LocalId), *Self->CustomRoutes[FoundIdx].Title, FoundIdx);
+				    }
+				    else
+				    {
+					    const FString Err =
+					        Result.Error.IsEmpty() ? FString(TEXT("Could not share this route.")) : Result.Error;
+					    Self->ShareStates.Add(LocalId, {false, true, false, Err});
+				    }
 			    }
 			    else
 			    {
@@ -2082,24 +2255,65 @@ bool ARidePawn::StartSharePublish(uint64 LocalId, const FString& Title, const TA
 				           TEXT("RIDE share finished for deleted local_id=%llu; not assigning item to any other route"),
 				           static_cast<unsigned long long>(LocalId));
 			    }
-			    Self->RefreshSharedRoutes();
-			    if (IWorkshopProvider* W = VeloverseWorkshop::Provider())
+			    if (Result.bOk)
 			    {
-				    W->OpenItemPage(Result.ItemId);
+				    Self->RefreshSharedRoutes();
 			    }
 		    }
-		    else
+		    else if (!bDeletedBeforeReload && bPersistId)
 		    {
-			    const FString Err =
-			        Result.Error.IsEmpty() ? FString(TEXT("Could not share this route.")) : Result.Error;
-			    if (Self->CustomRouteIndexForLocalId(LocalId) != INDEX_NONE)
+			    bool bSavedInMemory = false;
+			    if (LivePawn)
 			    {
-				    Self->ShareStates.Add(LocalId, {false, true, false, Err});
+				    for (FCustomRoute& CrEntry : LivePawn->CustomRoutes)
+				    {
+					    const FString EntryMap = CrEntry.MapId.IsEmpty() ? LivePawn->CurrentMapId() : CrEntry.MapId;
+					    if (Veloverse::WorkshopRules::MatchesRouteKey(
+					            MakeRouteKey(EntryMap, CrEntry.Title, CrEntry.Stops, CrEntry.bLoop), SavedKey))
+					    {
+						    CrEntry.WorkshopId = Result.ItemId;
+						    LivePawn->WriteCustomRoutes();
+						    bSavedInMemory = true;
+						    UE_LOG(LogTemp, Display,
+						           TEXT("RIDE share finished after reload: saved workshop_id=%s to '%s'"),
+						           *Result.ItemId, *CrEntry.Title);
+						    break;
+					    }
+				    }
 			    }
-			    else
+			    if (!bSavedInMemory)
 			    {
-				    Self->ShareStates.Remove(LocalId);
+				    const bool bPatched = PatchCustomRouteWorkshopIdOnDisk(SavedKey, Result.ItemId);
+				    UE_LOG(LogTemp, Display,
+				           TEXT("RIDE share finished after reload: patched disk workshop_id=%s (ok=%d)"),
+				           *Result.ItemId, bPatched ? 1 : 0);
 			    }
+			    if (LivePawn && Result.bOk)
+			    {
+				    LivePawn->RefreshSharedRoutes();
+			    }
+		    }
+		    if (Veloverse::WorkshopRules::ShouldOpenItemPage(Result.bOk, Result.bNeedsLegalAgreement, bRiding))
+		    {
+			    if (IWorkshopProvider* W = VeloverseWorkshop::Provider())
+			    {
+				    if (!Result.ItemId.IsEmpty())
+				    {
+					    W->OpenItemPage(Result.ItemId);
+				    }
+				    else if (Result.bNeedsLegalAgreement)
+				    {
+					    W->OpenItemPage(FString());
+				    }
+			    }
+			    else if (Result.bNeedsLegalAgreement)
+			    {
+				    FPlatformProcess::LaunchURL(VeloverseWorkshop::TermsUrl, nullptr, nullptr);
+			    }
+		    }
+		    else if (bRiding && (Result.bOk || Result.bNeedsLegalAgreement))
+		    {
+			    UE_LOG(LogTemp, Display, TEXT("RIDE share finished during ride; not opening item page over active ride"));
 		    }
 		    if (OnStateChanged)
 		    {
@@ -2211,6 +2425,13 @@ void ARidePawn::DeleteCustomRoute(int32 Index)
 		if (R.Track.Get() == Gone)
 		{
 			ShareStates.Remove(R.LocalId);
+			for (FPendingShareRecord& Rec : GPendingShares)
+			{
+				if (Rec.OwnerPawn == this && Rec.LocalId == R.LocalId)
+				{
+					Rec.bDeletedBeforeReload = true;
+				}
+			}
 		}
 	}
 	CustomRoutes.RemoveAll([Gone](const FCustomRoute& R) { return R.Track.Get() == Gone; });
@@ -2305,6 +2526,7 @@ void ARidePawn::RefreshSharedRoutes()
 		SharedRoutes.Add(MoveTemp(Entry));
 	}
 	ActiveRouteIndex = Active ? Routes.IndexOfByKey(Active) : INDEX_NONE;
+	++SharedRoutesVersion;
 }
 
 bool ARidePawn::RemoveSharedRoute(int32 SharedIndex)

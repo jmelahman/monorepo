@@ -2,6 +2,8 @@
 
 #include "Containers/Ticker.h"
 #include "Misc/CommandLine.h"
+#include "Misc/ConfigCacheIni.h"
+#include "Misc/CoreDelegates.h"
 #include "Misc/Parse.h"
 #include "SharedRouteStore.h"
 
@@ -130,10 +132,31 @@ private:
 
 TUniquePtr<IWorkshopProvider> GProvider;
 bool GbCommandLineChecked = false;
+bool GbExitHookRegistered = false;
 } // namespace
 
 namespace VeloverseWorkshop
 {
+bool IsEnabled()
+{
+	FString Override;
+	if (FParse::Value(FCommandLine::Get(), TEXT("RideWorkshop="), Override))
+	{
+		return Override == TEXT("1") || Override.Equals(TEXT("true"), ESearchCase::IgnoreCase) ||
+		       Override.Equals(TEXT("on"), ESearchCase::IgnoreCase);
+	}
+	if (FParse::Param(FCommandLine::Get(), TEXT("RideWorkshop")))
+	{
+		return true;
+	}
+	bool bEnabled = false;
+	if (GConfig)
+	{
+		GConfig->GetBool(TEXT("Veloverse.Workshop"), TEXT("bEnabled"), bEnabled, GGameIni);
+	}
+	return bEnabled;
+}
+
 IWorkshopProvider* Provider() { return GProvider.Get(); }
 
 void SetProvider(TUniquePtr<IWorkshopProvider> NewProvider)
@@ -144,6 +167,11 @@ void SetProvider(TUniquePtr<IWorkshopProvider> NewProvider)
 
 void InitFromCommandLine()
 {
+	if (!GbExitHookRegistered)
+	{
+		GbExitHookRegistered = true;
+		FCoreDelegates::OnPreExit.AddStatic(&Reset);
+	}
 	if (GbCommandLineChecked)
 	{
 		return;
@@ -157,6 +185,18 @@ void InitFromCommandLine()
 		GProvider = MakeUnique<FFakeWorkshopProvider>(Dir, Delay);
 		UE_LOG(LogTemp, Display, TEXT("RIDE workshop stand-in active: %s (delay %.2f s)"), *Dir,
 		       FMath::Clamp(Delay, 0.f, 30.f));
+		return;
+	}
+	if (!IsEnabled())
+	{
+		UE_LOG(LogTemp, Display, TEXT("RIDE workshop: disabled (Steam not started)"));
+		return;
+	}
+	GProvider = MakeSteamProvider();
+	if (GProvider)
+	{
+		UE_LOG(LogTemp, Display, TEXT("RIDE workshop: enabled (%s)"),
+		       GProvider->IsAvailable() ? TEXT("Steam connected") : TEXT("Steam not running"));
 	}
 }
 

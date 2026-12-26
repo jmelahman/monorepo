@@ -34,6 +34,7 @@ needs=(
 	RideTourShared:RideTour=
 	RideTourRoutesOnly:RideTour=
 	RideTourShareCheck:RideTour=
+	RideTourWorkshopOffSteam:RideTour=
 	RideFakeWorkshopDelay=:RideFakeWorkshop=
 	RideRaceSeed=:RideRace=
 	RideRaceWkg=:RideRace=

@@ -1,11 +1,12 @@
-// Engine-side interface for sharing and subscribing to routes (step 3 of .ai/steam-workshop.md).
-// Step 2 will add the Steam Workshop implementation behind this same interface; for now only a
-// developer flag (-RideFakeWorkshop=DIR) turns on the local-folder stand-in, so player builds see
-// nothing unless a provider is registered.
+// Engine-side interface for sharing and subscribing to routes (.ai/steam-workshop.md).
+// Backed by either Steam Workshop (when [Veloverse.Workshop] bEnabled=True or -RideWorkshop=1) or
+// the local-folder stand-in (-RideFakeWorkshop=DIR). When disabled, no provider is registered,
+// Steam is never started, and player builds show no sharing UI.
 #pragma once
 
 #include "CoreMinimal.h"
 #include "SharedRoute.h"
+#include "WorkshopRules.h"
 
 struct FWorkshopItem
 {
@@ -27,6 +28,7 @@ struct FWorkshopPublishResult
 	bool bOk = false;
 	FString ItemId;
 	FString Error; // plain message for the rider when !bOk
+	bool bNeedsLegalAgreement = false;
 };
 
 class VELOVERSE_API IWorkshopProvider
@@ -34,6 +36,9 @@ class VELOVERSE_API IWorkshopProvider
 public:
 	virtual ~IWorkshopProvider() = default;
 	virtual FString Name() const = 0;
+	virtual bool IsAvailable() const { return true; }
+	virtual FString UnavailableMessage() const { return FString(); }
+	virtual void SetItemsChangedCallback(TFunction<void()> /*Callback*/) {}
 	virtual bool ListItems(TArray<FWorkshopItem>& OutItems) const = 0;
 	virtual void Publish(const FWorkshopPublishRequest& Request,
 	                     TFunction<void(const FWorkshopPublishResult&)> Done) = 0;
@@ -45,9 +50,13 @@ public:
 namespace VeloverseWorkshop
 {
 inline constexpr const TCHAR* TermsUrl = TEXT("https://steamcommunity.com/sharedfiles/workshoplegalagreement");
+inline constexpr const TCHAR* StartFromSteamMessage = TEXT("Start the game from Steam to share routes");
 
+VELOVERSE_API bool IsEnabled();
 VELOVERSE_API IWorkshopProvider* Provider();
 VELOVERSE_API void SetProvider(TUniquePtr<IWorkshopProvider> NewProvider);
 VELOVERSE_API void InitFromCommandLine();
 VELOVERSE_API void Reset();
+// Creates the Steam Workshop provider (implemented in SteamWorkshopProvider.cpp).
+TUniquePtr<IWorkshopProvider> MakeSteamProvider();
 } // namespace VeloverseWorkshop

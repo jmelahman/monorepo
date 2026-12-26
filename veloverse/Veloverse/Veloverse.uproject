@@ -47,6 +47,10 @@
 		{
 			"Name": "AndroidFileServer",
 			"Enabled": false
+		},
+		{
+			"Name": "SteamShared",
+			"Enabled": true
 		}
 	]
 }

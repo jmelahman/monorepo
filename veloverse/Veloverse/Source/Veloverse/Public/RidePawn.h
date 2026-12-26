@@ -281,6 +281,7 @@ public:
 		TWeakObjectPtr<URideTrack> Track;  // in Routes; none unless Why == Ok
 	};
 	TArray<FSharedRouteEntry> SharedRoutes;
+	uint32 SharedRoutesVersion = 0; // bumped on each RefreshSharedRoutes so open menus catch up
 	int32 LevelRoutes = 0; // Routes before the custom and shared ones
 	static FString CustomRoutesFile(); // ~/.config/Veloverse/CustomRoutes.json
 	// The level's roads to make routes over, from its default track; no roads in older levels.

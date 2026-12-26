@@ -558,12 +558,29 @@ void URideMenu::PaintRoutes(FPaintContext& C) const
 		         Icons::Route, 15.f, false, 12.f);
 		TopRightX = RightEdge - Mw - 16.f;
 	}
-	if (IWorkshopProvider* Workshop = VeloverseWorkshop::Provider())
+	if (VeloverseWorkshop::Provider())
 	{
 		const float Bw = C.ButtonWidth(TEXT("Find routes"), 15.f, true, 16.f);
 		C.Button(TEXT("route_browse"), TopRightX - Bw, 48.f, Bw, 42.f, TEXT("Find routes"), EButton::Outline,
-		         [Workshop] { Workshop->Browse(); }, Icons::Globe, 15.f, false, 12.f);
+		         [M]
+		         {
+			         if (IWorkshopProvider* W = VeloverseWorkshop::Provider())
+			         {
+				         if (!W->IsAvailable())
+				         {
+					         M->SetIoStatus(W->UnavailableMessage(), 8.f);
+					         UE_LOG(LogTemp, Display, TEXT("RIDE workshop browse: %s"), *W->UnavailableMessage());
+					         return;
+				         }
+				         W->Browse();
+			         }
+		         },
+		         Icons::Globe, 15.f, false, 12.f);
 		TopRightX -= Bw + 16.f;
+	}
+	if (!IoStatus.IsEmpty())
+	{
+		P.Text(RightEdge, 110.f, IoStatus, P.Font("Bold", 15.f), C.Accent, EAlign::Right);
 	}
 	if (!Pawn->bStarted || Pawn->bFinished)
 	{
@@ -876,14 +893,33 @@ void URideMenu::PaintRoutes(FPaintContext& C) const
 	P.Out.PopClip();
 	if (ListTab == 2 && SharedOrder.IsEmpty())
 	{
+		IWorkshopProvider* Workshop = VeloverseWorkshop::Provider();
+		const bool bSteamReady = Workshop && Workshop->IsAvailable();
 		P.Text(Margin + 24.f, ListTop + 48.f, TEXT("No shared routes yet"), P.Font("Bold", 20.f), Ink);
 		P.Wrap(Margin + 24.f, ListTop + 82.f, ListW - 48.f, 24.f,
-		       TEXT("Subscribe to routes in the Workshop to ride them here."), P.Font("Medium", 16.f), Muted, 3);
-		if (IWorkshopProvider* Workshop = VeloverseWorkshop::Provider())
+		       bSteamReady ? FString(TEXT("Subscribe to routes in the Workshop to ride them here."))
+		                   : (Workshop ? Workshop->UnavailableMessage()
+		                               : FString(VeloverseWorkshop::StartFromSteamMessage)),
+		       P.Font("Medium", 16.f), Muted, 3);
+		if (Workshop)
 		{
 			const float Bw = C.ButtonWidth(TEXT("Find routes"), 16.f, true, 20.f);
 			C.Button(TEXT("shared_find_empty"), Margin + 24.f, ListTop + 150.f, Bw, 46.f, TEXT("Find routes"),
-			         EButton::Outline, [Workshop] { Workshop->Browse(); }, Icons::Globe, 16.f);
+			         EButton::Outline,
+			         [M]
+			         {
+				         if (IWorkshopProvider* W = VeloverseWorkshop::Provider())
+				         {
+					         if (!W->IsAvailable())
+					         {
+						         M->SetIoStatus(W->UnavailableMessage(), 8.f);
+						         UE_LOG(LogTemp, Display, TEXT("RIDE workshop browse: %s"), *W->UnavailableMessage());
+						         return;
+					         }
+					         W->Browse();
+				         }
+			         },
+			         Icons::Globe, 16.f);
 		}
 	}
 	else if (ListTab != 2 && Order.IsEmpty())

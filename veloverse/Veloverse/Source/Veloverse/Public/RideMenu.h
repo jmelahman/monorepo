@@ -129,6 +129,11 @@ public:
 	void RefreshSharedList();
 	bool RideSelectedShared();
 	bool RemoveSelectedShared();
+	void SetIoStatus(const FString& Msg, float Seconds = 6.f)
+	{
+		IoStatus = Msg;
+		IoStatusTimer = Seconds;
+	}
 	const Veloverse::FWorkout* TourWorkout() const { return Workouts.Num() > 1 ? &Workouts[1] : nullptr; }
 	void SetDemoCycleWorkouts(bool bOn) { bDemoCycleWorkouts = bOn; DemoCycleClock = 0.f; }
 	void ShowFirstLaunchQuality(const FString& GpuName, int32 Level);
@@ -434,14 +439,10 @@ private:
 	bool bDemoCycleWorkouts = false;      // trailer capture: cycle selected workout live
 	float DemoCycleClock = 0.f;
 	float RefreshClock = 0.f;
+	uint32 SeenSharedRoutesVersion = 0;
 	bool bFromStats = false; // the review was opened from the stats page
-	FString IoStatus;        // transient feedback banner for import / export / Strava upload
+	FString IoStatus;        // transient feedback banner for import / export / Strava upload / Workshop notice
 	float IoStatusTimer = 0.f;
-	void SetIoStatus(const FString& Msg, float Seconds = 6.f)
-	{
-		IoStatus = Msg;
-		IoStatusTimer = Seconds;
-	}
 	FString Version;
 	static bool bRoutesNext; // "Ride another route": the next start screen opens on the routes
 
