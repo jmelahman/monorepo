@@ -107,6 +107,16 @@ LAKEFRONT_IN = 13.0
 LAKEFRONT_SLACK = 37.0
 LAKEFRONT_RADIUS = 250.0
 LAKEFRONT_SMOOTH = 40.0  # m: each round's smoothing of a lakefront edge
+# Gentle bends on the harbour's long straights (the user, 26 Dec: "Just subtle curves ... to break
+# up some of the monotony"): {edge: ((from m, to m, m to the left of travel a->b), ...)}. Each is
+# one smooth swell that leaves the road as it was at both its ends, so junctions don't move. A
+# lakefront road's left is inland, so its swells never push it to sea.
+HARBOUR_BENDS = {
+    ("QUAY", "URB_W"): ((380, 1030, 28), (1130, 1750, 24)),
+    ("URB_E", "QUAY"): ((230, 850, 28), (950, 1550, 24)),
+    ("URB_W", "J606_N"): ((420, 1120, -35), (1180, 1900, 35), (1960, 2580, -30)),
+    ("J606_N", "URB_E"): ((250, 930, 30), (1010, 1690, -35)),
+}
 # The raised trail through the city (the user, 30 Nov: "a raised bike trail like the Bloomingdale
 # Trail"): "elevated" edges ride DECK m over the ground, ramping down over RAMP m at a grounded
 # node (3.5% at the steepest, over the ground's own fall); LIFTED nodes are on the deck, and
@@ -791,8 +801,27 @@ def graded_line(p0, p1, h, inland, grade, margin):
     return np.vstack([p0, xy[1:-1], p1])
 
 
+def bend(xy, bends):
+    """xy (10 m apart, ends kept) with HARBOUR_BENDS' swells: sin^2 along from..to."""
+    if not bends:
+        return xy
+    s = np.r_[0.0, np.cumsum(np.hypot(*np.diff(xy, axis=0).T))]
+    off = np.zeros(len(xy))
+    for a, b, side in bends:
+        u = np.clip((s - a) / (b - a), 0.0, 1.0)
+        off += side * np.sin(math.pi * u) ** 2
+    t = np.gradient(xy, axis=0)
+    t /= np.linalg.norm(t, axis=1, keepdims=True) + 1e-9
+    # Normals smoothed, so a wiggle already in the line isn't magnified out on the swell.
+    t = ndimage.gaussian_filter1d(t, 80.0 / STEP, axis=0, mode="nearest")
+    t /= np.linalg.norm(t, axis=1, keepdims=True) + 1e-9
+    out = even(xy + np.stack([-t[:, 1], t[:, 0]], axis=1) * off[:, None], False)
+    out[0], out[-1] = xy[0], xy[-1]
+    return out
+
+
 def build_edge_xy(
-    p0, p1, kind, bow, h, land, inland, seed_i, shore=(False, False), switchback=None
+    p0, p1, kind, bow, h, land, inland, seed_i, shore=(False, False), switchback=None, bends=()
 ):
     """Builds a smooth, terrain-contoured road polyline from p0 to p1 (10 m spacing)."""
     d = p1 - p0
@@ -862,7 +891,7 @@ def build_edge_xy(
         xy = relax(xy, least=DECK_RADIUS, rounds=120)
         xy = even(np.vstack([p0, xy[1:-1], p1]), False)
         xy[0], xy[-1] = p0, p1
-        return xy, [], []
+        return bend(xy, bends), [], []
 
     if kind in ("coast", "lakefront"):
         hug = LAKEFRONT_IN if kind == "lakefront" else 22.0
@@ -891,7 +920,7 @@ def build_edge_xy(
             xy = relax(xy, least=least, rounds=80)
             xy = even(np.vstack([p0, xy[1:-1], p1]), False)
             xy[0], xy[-1] = p0, p1
-        return xy, [], []
+        return bend(xy, bends), [], []
 
     # Contour-fit toward natural terrain level while staying strictly onshore
     soft = ndimage.gaussian_filter(h, 22 / SPACING)
@@ -1310,7 +1339,17 @@ def main():
         idx, kind, bow = spec[(a, b)]
         on_shore = (a in SHORE_NODES, b in SHORE_NODES)
         xy, br, shores = build_edge_xy(
-            nodes[a], nodes[b], kind, bow, h, land, inland, idx, on_shore, SWITCHBACKS.get((a, b))
+            nodes[a],
+            nodes[b],
+            kind,
+            bow,
+            h,
+            land,
+            inland,
+            idx,
+            on_shore,
+            SWITCHBACKS.get((a, b)),
+            HARBOUR_BENDS.get((a, b), ()),
         )
         shores_of[(a, b)] = shores
         return xy, br
