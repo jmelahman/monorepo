@@ -322,8 +322,19 @@ struct URideMenu::FPaintContext
 			FHit& Out = Hit(Each, At, Y + 5.f, Bw, H);
 			Out.OnClick = [Shared, I] { (*Shared)(I); };
 			const int32 From = Chosen >= 0 ? Chosen : I;
-			Out.OnLeft = [Shared, From] { (*Shared)(FMath::Max(From - 1, 0)); };
-			Out.OnRight = [Shared, From, Count] { (*Shared)(FMath::Min(From + 1, Count - 1)); };
+			const int32 LeftTo = FMath::Max(From - 1, 0);
+			const int32 RightTo = FMath::Min(From + 1, Count - 1);
+			URideMenu* M = &Menu;
+			Out.OnLeft = [M, Key, Shared, LeftTo]
+			{
+				M->Focus = Key + FString::FromInt(LeftTo);
+				(*Shared)(LeftTo);
+			};
+			Out.OnRight = [M, Key, Shared, RightTo]
+			{
+				M->Focus = Key + FString::FromInt(RightTo);
+				(*Shared)(RightTo);
+			};
 			At += Bw;
 		}
 		return Wd;

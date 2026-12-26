@@ -239,9 +239,9 @@ void ARidePlayerController::GoalTour()
 	static const TCHAR* const Steps[] = {TEXT("shot card_off"),
 		TEXT("Down"), TEXT("Down"), TEXT("Down"), TEXT("Down"), TEXT("Down"), TEXT("Down"), TEXT("Down"), TEXT("Down"),
 		TEXT("Down"), TEXT("shot card_off_focus"), TEXT("A"), TEXT("shot editor_off"),
-		TEXT("Right"), TEXT("A"), TEXT("Down"), TEXT("Down"), TEXT("Right"), TEXT("shot editor_distance_stepped"),
+		TEXT("Right"), TEXT("Down"), TEXT("Down"), TEXT("Right"), TEXT("shot editor_distance_stepped"),
 		TEXT("Left"), TEXT("shot editor_distance"), TEXT("Down"), TEXT("A"), TEXT("shot card_progress"),
-		TEXT("A"), TEXT("Down"), TEXT("Left"), TEXT("A"), TEXT("shot editor_time"), TEXT("B"), TEXT("shot card_nearly"),
+		TEXT("A"), TEXT("Down"), TEXT("Left"), TEXT("shot editor_time"), TEXT("B"), TEXT("shot card_nearly"),
 		TEXT("ride"), TEXT("end"), TEXT("shot summary"), TEXT("start"), TEXT("shot card_reached")};
 	float Settle = 0.f;
 	FParse::Value(FCommandLine::Get(), TEXT("RideTourSettle="), Settle);
@@ -274,7 +274,7 @@ void ARidePlayerController::GoalTour()
 	}
 	else if (Step == TEXT("start"))
 	{
-		Open(ERideMenuPage::Start);
+		Restart();
 	}
 	else if (Step.StartsWith(TEXT("shot ")))
 	{

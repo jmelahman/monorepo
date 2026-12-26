@@ -28,6 +28,7 @@ needs=(
 	RideTourRoute=:RideTour=
 	RideTourSettle=:RideTour=
 	RideTourKit:RideTour=
+	RideTourGoal:RideTour=
 	RideTourCredits:RideTour=
 )
 game_args=("${@:4}")
