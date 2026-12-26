@@ -490,7 +490,110 @@ func TestKeepNewestAndUntil(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if exists(dear) || !exists(newer) || len(res.Warnings) == 0 {
+	if !exists(dear) || !exists(newer) || len(res.Warnings) == 0 {
 		t.Fatalf("until more = %+v", res)
+	}
+	if len(res.Items) != 1 || res.Items[0].Path != dear || res.Items[0].Clearable || !res.Items[0].Costly || res.Items[0].Cost != 9 {
+		t.Fatalf("until more items = %+v", res.Items)
+	}
+}
+
+func TestUntilSkipsCostlyAndMatchesDryRun(t *testing.T) {
+	f := newFixture(t,
+		board.Clearable{Name: "cheap", Path: "~/.cache/builds/*", RebuildCost: 1},
+		board.Clearable{Name: "mid", Path: "~/.cache/mid/*", RebuildCost: HighRebuildCost - 1},
+		board.Clearable{Name: "dear", Path: "~/.cache/dear/*", RebuildCost: HighRebuildCost},
+	)
+	cheap := f.build("c")
+	mid := filepath.Join(f.home, ".cache", "mid", "m")
+	f.write(filepath.Join(mid, "f"), "01234567") // 8 bytes
+	dear := filepath.Join(f.home, ".cache", "dear", "d")
+	f.write(filepath.Join(dear, "f"), "0123456789abcdef") // 16 bytes
+
+	// Report marks costly items while leaving them clearable when named.
+	report, err := Report(f.env, f.projects)
+	if err != nil {
+		t.Fatal(err)
+	}
+	byPath := map[string]Item{}
+	for _, it := range report {
+		byPath[it.Path] = it
+	}
+	if !byPath[dear].Clearable || !byPath[dear].Costly || byPath[dear].Cost != HighRebuildCost {
+		t.Fatalf("report dear = %+v", byPath[dear])
+	}
+	if byPath[mid].Costly || byPath[cheap].Costly {
+		t.Fatalf("report marked non-costly item as costly: mid=%+v cheap=%+v", byPath[mid], byPath[cheap])
+	}
+
+	// Target reached with cheap items alone: costly item is not touched or warned.
+	reached, err := Clear(f.env, f.projects, Request{UntilFree: 4, DryRun: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(reached.Items) != 1 || reached.Items[0].Path != cheap || len(reached.Warnings) != 0 {
+		t.Fatalf("reached dry-run = %+v", reached)
+	}
+
+	// Target unreachable without the costly item: dry-run and real run pick the
+	// same items, clear cheap + mid, skip and report dear with size and cost.
+	f.env.Free = func() (int64, error) {
+		var freed int64
+		if !exists(cheap) {
+			freed += 4
+		}
+		if !exists(mid) {
+			freed += 8
+		}
+		if !exists(dear) {
+			freed += 16
+		}
+		return freed, nil
+	}
+	dry, err := Clear(f.env, f.projects, Request{UntilFree: 20, DryRun: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !exists(cheap) || !exists(mid) || !exists(dear) {
+		t.Fatalf("dry-run removed something")
+	}
+	realRes, err := Clear(f.env, f.projects, Request{UntilFree: 20, Who: "director"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if exists(cheap) || exists(mid) || !exists(dear) {
+		t.Fatalf("after real --until: cheap=%v mid=%v dear=%v", exists(cheap), exists(mid), exists(dear))
+	}
+	if dry.FreedBytes != 12 || realRes.FreedBytes != 12 {
+		t.Fatalf("freed dry=%d real=%d, want 12", dry.FreedBytes, realRes.FreedBytes)
+	}
+	if len(dry.Items) != 3 || len(realRes.Items) != 3 {
+		t.Fatalf("items dry=%+v real=%+v", dry.Items, realRes.Items)
+	}
+	for i := range dry.Items {
+		if dry.Items[i].Path != realRes.Items[i].Path ||
+			dry.Items[i].Size != realRes.Items[i].Size ||
+			dry.Items[i].Cost != realRes.Items[i].Cost ||
+			dry.Items[i].Costly != realRes.Items[i].Costly ||
+			dry.Items[i].Clearable != realRes.Items[i].Clearable ||
+			dry.Items[i].Reason != realRes.Items[i].Reason {
+			t.Fatalf("dry-run mismatch at %d: dry=%+v real=%+v", i, dry.Items[i], realRes.Items[i])
+		}
+	}
+	skipped := realRes.Items[2]
+	if skipped.Path != dear || skipped.Removed || skipped.Clearable || !skipped.Costly || skipped.Size != 16 || skipped.Cost != HighRebuildCost {
+		t.Fatalf("skipped costly item = %+v", skipped)
+	}
+	if !strings.Contains(skipped.Reason, "rebuild cost") || !strings.Contains(skipped.Reason, "8") {
+		t.Fatalf("skipped reason = %q", skipped.Reason)
+	}
+	if len(realRes.Warnings) != 1 || realRes.Warnings[0] != dry.Warnings[0] || !strings.Contains(realRes.Warnings[0], "costly") {
+		t.Fatalf("warnings dry=%q real=%q", dry.Warnings, realRes.Warnings)
+	}
+
+	// Naming the costly item explicitly still clears it.
+	named := f.clear(dear)
+	if len(named.Items) != 1 || !named.Items[0].Removed || exists(dear) {
+		t.Fatalf("named clear = %+v", named)
 	}
 }

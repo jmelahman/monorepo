@@ -23,6 +23,11 @@ import (
 // GB is the unit of --until, the same as [disk].warn_free_gb.
 const GB = int64(1) << 30
 
+// HighRebuildCost is the minimum rebuild_cost that --until leaves alone
+// unless the item is named explicitly. Matches docs/guide/disk.md, where
+// build and package caches are 1–5 and Unreal derived data is 8.
+const HighRebuildCost = 8
+
 // tombPrefix names an item while it is being removed.
 const tombPrefix = ".kanban-clearing-"
 
@@ -82,6 +87,7 @@ type Item struct {
 	// Reason says why the item is kept.
 	Reason  string `json:"reason,omitempty"`
 	Cost    int    `json:"rebuild_cost,omitempty"`
+	Costly  bool   `json:"costly,omitempty"`
 	Removed bool   `json:"removed,omitempty"`
 
 	busy     []string
@@ -209,7 +215,7 @@ func (env *Env) place(a approvals, root string, c board.Clearable) []Item {
 	}
 	var items []Item
 	for _, m := range matches {
-		it := Item{Path: m, Made: c.Name, Cost: c.RebuildCost, busy: c.Busy, toolMade: c.ToolMade}
+		it := Item{Path: m, Made: c.Name, Cost: c.RebuildCost, Costly: c.RebuildCost >= HighRebuildCost, busy: c.Busy, toolMade: c.ToolMade}
 		t, err := inspect(m, c.ToolMade)
 		it.Size, it.Modified = t.size, t.modified
 		switch r, rerr := filepath.EvalSymlinks(m); {
@@ -506,7 +512,7 @@ func Clear(env *Env, projects []Project, req Request) (Result, error) {
 	if err != nil {
 		return res, fmt.Errorf("read free space: %w", err)
 	}
-	var todo []Item
+	var todo, costly []Item
 	for _, arg := range req.Items {
 		todo = append(todo, pick(found, arg))
 	}
@@ -520,7 +526,11 @@ func Clear(env *Env, projects []Project, req Request) (Result, error) {
 			// Only what is on the watched filesystem brings the target closer.
 			if info, err := os.Lstat(it.Path); err == nil && it.Clearable {
 				if id, ok := inodeOf(info); ok && id.dev == disk.dev {
-					todo = append(todo, it)
+					if it.Cost >= HighRebuildCost {
+						costly = append(costly, it)
+					} else {
+						todo = append(todo, it)
+					}
 				}
 			}
 		}
@@ -550,7 +560,20 @@ func Clear(env *Env, projects []Project, req Request) (Result, error) {
 	}
 	res.FreeBytes = free
 	if req.UntilFree > 0 && free < req.UntilFree {
-		res.Warnings = append(res.Warnings, "nothing else may be cleared and the target is not reached")
+		if len(costly) > 0 {
+			for _, it := range costly {
+				it.Clearable = false
+				it.Costly = true
+				it.Reason = fmt.Sprintf("high rebuild cost (%d); skipped by --until, name it to clear", it.Cost)
+				res.Items = append(res.Items, it)
+			}
+			res.Warnings = append(res.Warnings, fmt.Sprintf(
+				"target is not reached; %d costly item(s) (rebuild_cost >= %d) were left alone — name them to clear",
+				len(costly), HighRebuildCost,
+			))
+		} else {
+			res.Warnings = append(res.Warnings, "nothing else may be cleared and the target is not reached")
+		}
 	}
 	return res, nil
 }

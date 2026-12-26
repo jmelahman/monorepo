@@ -70,7 +70,8 @@ type Clearable struct {
 	Path string `json:"path"`
 	// KeepNewest keeps the N most recently modified matches.
 	KeepNewest int `json:"keep_newest,omitempty"`
-	// RebuildCost orders "--until": the lowest is removed first.
+	// RebuildCost orders "--until": the lowest is removed first, and high
+	// costs (8+) are left alone unless the item is named directly.
 	RebuildCost int `json:"rebuild_cost,omitempty"`
 	// Busy names processes that use the place without holding its files open
 	// all the time, such as "go" for the Go cache.

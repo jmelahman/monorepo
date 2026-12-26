@@ -25,7 +25,7 @@ A board lists them in its `board.json` under `clearable`:
 | `name` | What made these; shown in the report. Required. |
 | `path` | A glob; each match is one item. Relative to the project folder, or starting `~/`. No `..` and no `**`. It must be at least three folders deep. Required. |
 | `keep_newest` | Never clear the newest N matches. |
-| `rebuild_cost` | `--until` clears the lowest first, biggest first among equals. |
+| `rebuild_cost` | `--until` clears the lowest first, biggest first among equals. High costs (`8` and above) are left alone by `--until` and only cleared when named directly. |
 | `busy` | Program names that use the place without holding its files open. While one of your processes has such a name, the items are kept. |
 | `tool_made` | A tool writes what is inside each match, so `.keep` and backup names deeper than its first level don't protect it. See below. |
 

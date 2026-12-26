@@ -757,11 +757,11 @@ The routes in this section answer 404 for a board that keeps no `.board/` files.
 
 ### `GET /api/disk`
 
-The [disk report](/guide/disk): `{ "dry_run": true, "items": [{ "path", "size", "modified", "made_by", "clearable", "reason", "rebuild_cost", "removed" }], "freed_bytes": 0, "free_bytes", "warnings", "blocked", "notice" }`, biggest first. Sizes are bytes. `notice` is present when no board declares a place or declared places await the user's approval, and says what to run; there is no route that approves them. `blocked` is present when a [process can't be inspected](/guide/disk#processes-that-can-t-be-inspected): one line naming all of them.
+The [disk report](/guide/disk): `{ "dry_run": true, "items": [{ "path", "size", "modified", "made_by", "clearable", "reason", "rebuild_cost", "costly", "removed" }], "freed_bytes": 0, "free_bytes", "warnings", "blocked", "notice" }`, biggest first. Sizes are bytes. `costly` is true when `rebuild_cost >= 8`, which `--until` leaves alone unless named. `notice` is present when no board declares a place or declared places await the user's approval, and says what to run; there is no route that approves them. `blocked` is present when a [process can't be inspected](/guide/disk#processes-that-can-t-be-inspected): one line naming all of them.
 
 ### `POST /api/disk/clear`
 
-Body: either `{ "items": ["/absolute/path"] }` or `{ "until_gb": 40 }` (not both, else `400`), plus optional `dry_run`. Returns the same shape, listing each item considered; a protected item has `clearable: false` and a `reason`, and the request still returns `200`. What may go is decided by the server from the [approved places and protections](/guide/disk#what-is-never-cleared); no field overrides them. Only the board's director or the user may call it; worker sessions and other actors receive `403`.
+Body: either `{ "items": ["/absolute/path"] }` or `{ "until_gb": 40 }` (not both, else `400`), plus optional `dry_run`. Returns the same shape, listing each item considered; a protected item has `clearable: false` and a `reason`, and the request still returns `200`. `until_gb` skips items with `rebuild_cost >= 8`; if the target is not reached, they are returned with `clearable: false`, `costly: true`, and a `reason` alongside a warning. Naming an item still clears it. What may go is decided by the server from the [approved places and protections](/guide/disk#what-is-never-cleared); no field overrides them. Only the board's director or the user may call it; worker sessions and other actors receive `403`.
 
 ## Push notifications
 

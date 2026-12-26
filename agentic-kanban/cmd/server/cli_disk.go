@@ -57,6 +57,12 @@ rest, whoever asks.`,
 	clearCmd := &cobra.Command{
 		Use:   "clear [item]...",
 		Short: "Clear named items, or the cheapest to rebuild until enough is free",
+		Long: fmt.Sprintf(`Clear named items, or the cheapest to rebuild until --until GB are free.
+
+--until leaves items with a high rebuild cost (rebuild_cost >= %d) alone;
+if the target cannot be reached without them, it clears the cheaper items,
+stops, and prints the costly items left with their size and rebuild cost.
+Name a costly item directly to clear it.`, disk.HighRebuildCost),
 		RunE: func(cmd *cobra.Command, items []string) error {
 			if (len(items) == 0) == (args.UntilGB <= 0) {
 				return errors.New("name items, or pass --until <free GB>, not both")
@@ -85,7 +91,7 @@ rest, whoever asks.`,
 			return nil
 		},
 	}
-	clearCmd.Flags().Float64Var(&args.UntilGB, "until", 0, "Clear until this many GB are free")
+	clearCmd.Flags().Float64Var(&args.UntilGB, "until", 0, fmt.Sprintf("Clear cheap items until this many GB are free (leaves rebuild_cost >= %d alone)", disk.HighRebuildCost))
 	clearCmd.Flags().BoolVar(&args.DryRun, "dry-run", false, "Say what would be cleared and remove nothing")
 	clearCmd.Flags().BoolVar(&clearJSON, "json", false, "Print the result as JSON")
 
@@ -253,8 +259,15 @@ func printDisk(out io.Writer, res disk.Result, clearing bool) {
 			age = fmt.Sprintf("%dd", int(time.Since(it.Modified).Hours()/24))
 		}
 		fmt.Fprintf(out, "%-12s %8.2f GB %5s  %-20s %s", state, float64(it.Size)/float64(disk.GB), age, it.Made, it.Path)
+		var notes []string
 		if it.Reason != "" {
-			fmt.Fprintf(out, " (%s)", it.Reason)
+			notes = append(notes, it.Reason)
+		}
+		if it.Costly && !clearing {
+			notes = append(notes, fmt.Sprintf("costly: rebuild cost %d, --until skips it", it.Cost))
+		}
+		if len(notes) > 0 {
+			fmt.Fprintf(out, " (%s)", strings.Join(notes, "; "))
 		}
 		fmt.Fprintln(out)
 	}

@@ -494,7 +494,7 @@ Lists the biggest things boards declare as clearable, plus the server's worktree
 
 ## `disk clear <item>... | --until <GB> [--dry-run] [--json]`
 
-Clears the named items, or the cheapest to rebuild until `--until` GB are free on the data directory's filesystem. `--dry-run` removes nothing. The server refuses anything [protected](/guide/disk#what-is-never-cleared). Only the board's director or the user may run it; worker sessions receive `403`.
+Clears the named items, or the cheapest to rebuild until `--until` GB are free on the data directory's filesystem. `--until` leaves items with high rebuild cost (`rebuild_cost >= 8`) alone; if the target cannot be reached without them, it clears the cheaper items, stops, and reports which costly items remain with their size and rebuild cost. Name a costly item directly to clear it. `--dry-run` removes nothing. The server refuses anything [protected](/guide/disk#what-is-never-cleared). Only the board's director or the user may run it; worker sessions receive `403`.
 
 ## `disk allow [project dir] [--forget-processes]`
 
