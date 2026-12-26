@@ -1,10 +1,16 @@
 """Offline converter: open GIS source files -> Veloverse track and height files.
 
 Reads local files (no downloads, no Unreal):
-  - Roads/paths (+ optional OSM water polygons): OpenStreetMap XML (`.osm`) or Overpass JSON
-    (`.json`).
-  - Elevation DEM: ESRI ASCII Grid (`.asc`) or single-band GeoTIFF (`.tif`/`.tiff`, read with
-    Pillow + TIFF geo tags / `.tfw` world file / `--dem-bounds`).
+  - Roads/paths + water polygons & multipolygon relations: OpenStreetMap XML (`.osm`) or Overpass
+    API JSON (`.json`). Respects `oneway:bicycle` ahead of `oneway`, and splits ways at every node
+    shared with another road way before routing.
+  - Elevation DEM: ESRI ASCII Grid (`.asc`) or single-band GeoTIFF (`.tif`/`.tiff`, reading
+    GeoTIFF `GeoKeyDirectoryTag` 34735 / tiepoint / scale tags, `.tfw` world file, or
+    `--dem-bounds`). Supports `epsg:4326`, `epsg:4269`, `epsg:26918` (NAD83 / UTM 18N m),
+    `epsg:32618` (WGS84 / UTM 18N m), `epsg:2263` (NAD83 / NY Long Island ftUS), and explicit
+    `local_meters` for synthetic local grids. Refuses unknown CRSs. Vertical units (`meters`, `ft`,
+    `ftus`) are converted to metres explicitly; `epsg:2263` requires `--dem-z-unit` or GeoTIFF key
+    4099 (`VerticalUnitsGeoKey`).
   - Optional building outlines: GeoJSON (`.geojson`/`.json`) with `HEIGHTROOF`/`heightroof` (ft)
     or `height` (m).
   - Optional water polygons: GeoJSON (`.geojson`/`.json`).
@@ -13,7 +19,8 @@ Writes the same core track and height schemas as `make_chain.py` (`--plan-out`) 
 `make_world_level.py` (`--ride-out`):
   - Plan dir: `height.npy`, `weights.npz`, `roads.json` (10 m spacing), `graph.json`, `world.json`
   - Ride dir: `height.r16`, `info.json`, `routes.json` (1 m spacing, `network`, `junctions`),
-    `report.json`, and optional `buildings.json` / `water.json`.
+    `report.json` (including landscape out-of-bounds / nodata fill shares), and optional
+    `buildings.json` / `water.json`.
 
 Coordinate frame matches `make_island.py` / Unreal:
   - X east, Y south, Z up (metres in JSON/NPY, cm in Unreal).
@@ -21,19 +28,21 @@ Coordinate frame matches `make_island.py` / Unreal:
     NEGATIVE signed shoelace area.
 
 Run with:
-    nix develop -c python3 scripts/osm_to_world.py --osm roads.osm --dem dem.asc \\
+    nix develop -c python3 scripts/osm_to_world.py --osm roads.osm --dem dem.tif \\
+        --dem-crs epsg:2263 --dem-z-unit ftus --name "West Drive,East Drive" \\
         --ride-out out/ride_cp --plan-out out/plan_cp --direction ccw
 """
 
 from __future__ import annotations
 
 import argparse
+import heapq
 import json
 import math
 import os
 import sys
 import xml.etree.ElementTree as ET
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 import numpy as np
@@ -47,6 +56,29 @@ EARTH_M_PER_DEG = math.pi * 6378137.0 / 180.0
 QUADS = 127
 Z_SCALE = float(mi.Z_SCALE)
 FT_TO_M = 0.3048
+FTUS_TO_M = 1200.0 / 3937.0
+
+# Ellipsoids (USGS PP 1395 / EPSG registry)
+_WGS84 = (6378137.0, 298.257223563)
+_GRS80 = (6378137.0, 298.257222101)  # NAD83
+
+SUPPORTED_CRS = frozenset(
+    {"epsg:4326", "epsg:4269", "epsg:26918", "epsg:32618", "epsg:2263", "local_meters"}
+)
+VERTICAL_UNIT_FACTORS = {
+    "meters": 1.0,
+    "m": 1.0,
+    "ft": FT_TO_M,
+    "feet": FT_TO_M,
+    "ftus": FTUS_TO_M,
+    "us_ft": FTUS_TO_M,
+}
+GEOTIFF_LINEAR_UNITS = {
+    9001: "meters",
+    9002: "ft",
+    9003: "ftus",
+}
+
 DRIVE_HIGHWAYS = frozenset(
     {
         "primary",
@@ -78,6 +110,238 @@ WORLD_LAYERS = (
 PLAN_BIOMES = ("town", "meadow", "forest", "heath", "mountain", "snow")
 
 
+# ---------------------------------------------------------------------------
+# Coordinate projections (Snyder, USGS Professional Paper 1395)
+# ---------------------------------------------------------------------------
+
+
+def _utm_meridional_arc(phi: np.ndarray, a: float, e2: float) -> np.ndarray:
+    e4 = e2 * e2
+    e6 = e4 * e2
+    return a * (
+        (1.0 - e2 / 4.0 - 3.0 * e4 / 64.0 - 5.0 * e6 / 256.0) * phi
+        - (3.0 * e2 / 8.0 + 3.0 * e4 / 32.0 + 45.0 * e6 / 1024.0) * np.sin(2.0 * phi)
+        + (15.0 * e4 / 256.0 + 45.0 * e6 / 1024.0) * np.sin(4.0 * phi)
+        - (35.0 * e6 / 3072.0) * np.sin(6.0 * phi)
+    )
+
+
+def latlon_to_utm18n(
+    lat: np.ndarray | float, lon: np.ndarray | float, *, nad83: bool = True
+) -> tuple[np.ndarray, np.ndarray]:
+    """Convert WGS84/NAD83 (lat, lon deg) to UTM zone 18N (Easting, Northing metres).
+
+    Formulas: Snyder, USGS PP 1395, Transverse Mercator ellipsoidal equations (pp. 61-64).
+    Central meridian -75 deg, k0 = 0.9996, FE = 500000 m, FN = 0 m.
+    """
+    a, inv_f = _GRS80 if nad83 else _WGS84
+    f = 1.0 / inv_f
+    e2 = f * (2.0 - f)
+    ep2 = e2 / (1.0 - e2)
+    k0 = 0.9996
+    lon0 = math.radians(-75.0)
+
+    phi = np.radians(np.asarray(lat, dtype=np.float64))
+    lam = np.radians(np.asarray(lon, dtype=np.float64))
+    sin_p = np.sin(phi)
+    cos_p = np.cos(phi)
+    tan_p = np.tan(phi)
+
+    n_rad = a / np.sqrt(1.0 - e2 * sin_p * sin_p)
+    t_val = tan_p * tan_p
+    c_val = ep2 * cos_p * cos_p
+    a_val = (lam - lon0) * cos_p
+    m_val = _utm_meridional_arc(phi, a, e2)
+
+    a2 = a_val * a_val
+    a3 = a2 * a_val
+    a4 = a3 * a_val
+    a5 = a4 * a_val
+    a6 = a5 * a_val
+
+    easting = 500000.0 + k0 * n_rad * (
+        a_val
+        + (1.0 - t_val + c_val) * a3 / 6.0
+        + (5.0 - 18.0 * t_val + t_val * t_val + 72.0 * c_val - 58.0 * ep2) * a5 / 120.0
+    )
+    northing = k0 * (
+        m_val
+        + n_rad
+        * tan_p
+        * (
+            a2 / 2.0
+            + (5.0 - t_val + 9.0 * c_val + 4.0 * c_val * c_val) * a4 / 24.0
+            + (61.0 - 58.0 * t_val + t_val * t_val + 600.0 * c_val - 330.0 * ep2) * a6 / 720.0
+        )
+    )
+    return easting, northing
+
+
+def utm18n_to_latlon(
+    easting: np.ndarray | float, northing: np.ndarray | float, *, nad83: bool = True
+) -> tuple[np.ndarray, np.ndarray]:
+    """Inverse of `latlon_to_utm18n` (Snyder, USGS PP 1395, pp. 63-64)."""
+    a, inv_f = _GRS80 if nad83 else _WGS84
+    f = 1.0 / inv_f
+    e2 = f * (2.0 - f)
+    ep2 = e2 / (1.0 - e2)
+    e4 = e2 * e2
+    e6 = e4 * e2
+    e1 = (1.0 - math.sqrt(1.0 - e2)) / (1.0 + math.sqrt(1.0 - e2))
+    k0 = 0.9996
+    lon0 = math.radians(-75.0)
+
+    e_val = np.asarray(easting, dtype=np.float64) - 500000.0
+    n_val = np.asarray(northing, dtype=np.float64)
+    m_val = n_val / k0
+    mu = m_val / (a * (1.0 - e2 / 4.0 - 3.0 * e4 / 64.0 - 5.0 * e6 / 256.0))
+    phi1 = (
+        mu
+        + (3.0 * e1 / 2.0 - 27.0 * e1**3 / 32.0) * np.sin(2.0 * mu)
+        + (21.0 * e1**2 / 16.0 - 55.0 * e1**4 / 32.0) * np.sin(4.0 * mu)
+        + (151.0 * e1**3 / 96.0) * np.sin(6.0 * mu)
+        + (1097.0 * e1**4 / 512.0) * np.sin(8.0 * mu)
+    )
+    sin_p1 = np.sin(phi1)
+    cos_p1 = np.cos(phi1)
+    tan_p1 = np.tan(phi1)
+    c1 = ep2 * cos_p1 * cos_p1
+    t1 = tan_p1 * tan_p1
+    n1 = a / np.sqrt(1.0 - e2 * sin_p1 * sin_p1)
+    r1 = a * (1.0 - e2) / np.power(1.0 - e2 * sin_p1 * sin_p1, 1.5)
+    d = e_val / (n1 * k0)
+
+    d2 = d * d
+    d3 = d2 * d
+    d4 = d3 * d
+    d5 = d4 * d
+    d6 = d5 * d
+
+    phi = phi1 - (n1 * tan_p1 / r1) * (
+        d2 / 2.0
+        - (5.0 + 3.0 * t1 + 10.0 * c1 - 4.0 * c1 * c1 - 9.0 * ep2) * d4 / 24.0
+        + (61.0 + 90.0 * t1 + 298.0 * c1 + 45.0 * t1 * t1 - 252.0 * ep2 - 3.0 * c1 * c1)
+        * d6
+        / 720.0
+    )
+    lam = (
+        lon0
+        + (
+            d
+            - (1.0 + 2.0 * t1 + c1) * d3 / 6.0
+            + (5.0 - 2.0 * c1 + 28.0 * t1 - 3.0 * c1 * c1 + 8.0 * ep2 + 24.0 * t1 * t1) * d5 / 120.0
+        )
+        / cos_p1
+    )
+    return np.degrees(phi), np.degrees(lam)
+
+
+def _lcc2263_constants() -> tuple[float, float, float, float, float, float, float]:
+    """Constants for EPSG:2263 (NAD83 / New York Long Island, zone 3104, US survey feet)."""
+    a, inv_f = _GRS80
+    f = 1.0 / inv_f
+    e2 = f * (2.0 - f)
+    e = math.sqrt(e2)
+    phi0 = math.radians(40.0 + 10.0 / 60.0)  # 40°10'N
+    lam0 = math.radians(-74.0)  # 74°00'W
+    phi1 = math.radians(41.0 + 2.0 / 60.0)  # 41°02'N
+    phi2 = math.radians(40.0 + 40.0 / 60.0)  # 40°40'N
+    fe_m = 984250.0 * FTUS_TO_M  # exactly 300000.0 m
+
+    def m_fn(phi: float) -> float:
+        return math.cos(phi) / math.sqrt(1.0 - e2 * math.sin(phi) ** 2)
+
+    def t_fn(phi: float) -> float:
+        es = e * math.sin(phi)
+        return math.tan(math.pi / 4.0 - phi / 2.0) / (((1.0 - es) / (1.0 + es)) ** (e / 2.0))
+
+    m1, m2 = m_fn(phi1), m_fn(phi2)
+    t0, t1, t2 = t_fn(phi0), t_fn(phi1), t_fn(phi2)
+    n = (math.log(m1) - math.log(m2)) / (math.log(t1) - math.log(t2))
+    big_f = m1 / (n * (t1**n))
+    rho0 = a * big_f * (t0**n)
+    return a, e, lam0, fe_m, n, big_f, rho0
+
+
+_LCC2263 = _lcc2263_constants()
+
+
+def latlon_to_epsg2263(
+    lat: np.ndarray | float, lon: np.ndarray | float
+) -> tuple[np.ndarray, np.ndarray]:
+    """Convert NAD83/WGS84 (lat, lon deg) to EPSG:2263 (Easting, Northing in US survey feet).
+
+    Formulas: Snyder, USGS PP 1395, Lambert Conformal Conic 2SP (pp. 107-109).
+    Parameters: SPCS83 NY Long Island zone 3104 (lat0 40°10'N, lon0 74°00'W,
+    parallels 40°40'N and 41°02'N, FE 984250 ftUS, FN 0 ftUS).
+    """
+    a, e, lam0, fe_m, n, big_f, rho0 = _LCC2263
+    phi = np.radians(np.asarray(lat, dtype=np.float64))
+    lam = np.radians(np.asarray(lon, dtype=np.float64))
+    es = e * np.sin(phi)
+    t_val = np.tan(math.pi / 4.0 - phi / 2.0) / np.power((1.0 - es) / (1.0 + es), e / 2.0)
+    rho = a * big_f * np.power(t_val, n)
+    theta = n * (lam - lam0)
+    e_m = fe_m + rho * np.sin(theta)
+    n_m = rho0 - rho * np.cos(theta)
+    return e_m / FTUS_TO_M, n_m / FTUS_TO_M
+
+
+def epsg2263_to_latlon(
+    easting_ftus: np.ndarray | float, northing_ftus: np.ndarray | float
+) -> tuple[np.ndarray, np.ndarray]:
+    """Inverse of `latlon_to_epsg2263` (Snyder, USGS PP 1395, pp. 109)."""
+    a, e, lam0, fe_m, n, big_f, rho0 = _LCC2263
+    dx = np.asarray(easting_ftus, dtype=np.float64) * FTUS_TO_M - fe_m
+    dy = rho0 - np.asarray(northing_ftus, dtype=np.float64) * FTUS_TO_M
+    rho = np.hypot(dx, dy)
+    theta = np.arctan2(dx, dy)
+    t_val = np.power(rho / (a * big_f), 1.0 / n)
+    lam = lam0 + theta / n
+    phi = math.pi / 2.0 - 2.0 * np.arctan(t_val)
+    for _ in range(8):
+        es = e * np.sin(phi)
+        phi = math.pi / 2.0 - 2.0 * np.arctan(t_val * np.power((1.0 - es) / (1.0 + es), e / 2.0))
+    return np.degrees(phi), np.degrees(lam)
+
+
+def project_latlon(
+    lat: np.ndarray | float, lon: np.ndarray | float, crs: str
+) -> tuple[np.ndarray, np.ndarray]:
+    """Convert WGS84/NAD83 (lat, lon) into the target CRS's native (x, y) units."""
+    c = crs.lower()
+    if c in ("epsg:4326", "epsg:4269"):
+        return np.asarray(lon, dtype=np.float64), np.asarray(lat, dtype=np.float64)
+    if c == "epsg:26918":
+        return latlon_to_utm18n(lat, lon, nad83=True)
+    if c == "epsg:32618":
+        return latlon_to_utm18n(lat, lon, nad83=False)
+    if c == "epsg:2263":
+        return latlon_to_epsg2263(lat, lon)
+    raise ValueError(f"Unsupported CRS {crs!r}; supported: {', '.join(sorted(SUPPORTED_CRS))}")
+
+
+def unproject_to_latlon(
+    x: np.ndarray | float, y: np.ndarray | float, crs: str
+) -> tuple[np.ndarray, np.ndarray]:
+    """Convert native CRS (x, y) to (lat, lon)."""
+    c = crs.lower()
+    if c in ("epsg:4326", "epsg:4269"):
+        return np.asarray(y, dtype=np.float64), np.asarray(x, dtype=np.float64)
+    if c == "epsg:26918":
+        return utm18n_to_latlon(x, y, nad83=True)
+    if c == "epsg:32618":
+        return utm18n_to_latlon(x, y, nad83=False)
+    if c == "epsg:2263":
+        return epsg2263_to_latlon(x, y)
+    raise ValueError(f"Unsupported CRS {crs!r}; supported: {', '.join(sorted(SUPPORTED_CRS))}")
+
+
+# ---------------------------------------------------------------------------
+# OSM data model & parsing (ways + multipolygon relations)
+# ---------------------------------------------------------------------------
+
+
 @dataclass
 class OsmWay:
     way_id: int
@@ -86,7 +350,18 @@ class OsmWay:
 
     @property
     def oneway(self) -> int:
-        """+1 forward only, -1 reverse only, 0 bidirectional."""
+        """Bike-aware oneway: `+1` forward only, `-1` reverse only, `0` bidirectional.
+
+        Checks `oneway:bicycle` ahead of `oneway`.
+        """
+        bike_raw = self.tags.get("oneway:bicycle", "").strip().lower()
+        if bike_raw:
+            if bike_raw in ("yes", "1", "true"):
+                return 1
+            if bike_raw in ("-1", "reverse"):
+                return -1
+            if bike_raw in ("no", "0", "false"):
+                return 0
         raw = self.tags.get("oneway", "").strip().lower()
         if raw in ("yes", "1", "true"):
             return 1
@@ -124,35 +399,140 @@ class OsmWay:
 
 
 @dataclass
+class OsmRelation:
+    rel_id: int
+    members: list[tuple[str, int, str]]  # (type, ref, role)
+    tags: dict[str, str]
+
+    @property
+    def is_water_multipolygon(self) -> bool:
+        if self.tags.get("type") != "multipolygon":
+            return False
+        return (
+            self.tags.get("natural") == "water"
+            or self.tags.get("water") is not None
+            or self.tags.get("landuse") == "reservoir"
+        )
+
+
+@dataclass
 class OsmData:
     nodes: dict[int, tuple[float, float]]  # id -> (lat, lon)
     ways: list[OsmWay]
+    relations: list[OsmRelation] = field(default_factory=list)
 
 
 @dataclass
 class DemGrid:
     values: np.ndarray  # (rows, cols) float32 metres, row 0 = north (top)
-    x_min: float  # left edge/center (lon deg if is_latlon, else metres east)
-    y_max: float  # top (north) edge/center (lat deg if is_latlon, else metres north)
-    dx: float  # positive step east
-    dy: float  # positive step south
-    is_latlon: bool
+    nodata_mask: np.ndarray  # (rows, cols) bool, True where source pixel was nodata/NaN
+    x_min: float  # pixel center of column 0 (native CRS units)
+    y_max: float  # pixel center of row 0 (native CRS units)
+    dx: float  # positive step east (native CRS units)
+    dy: float  # positive step south (native CRS units)
+    crs: str  # epsg:4326, epsg:4269, epsg:26918, epsg:32618, epsg:2263, or local_meters
+    z_unit: str = "meters"
     nodata: float | None = None
 
-    def sample_world_xy(
+    @property
+    def nrows(self) -> int:
+        return int(self.values.shape[0])
+
+    @property
+    def ncols(self) -> int:
+        return int(self.values.shape[1])
+
+    @property
+    def bounds_native(self) -> tuple[float, float, float, float]:
+        """(x_min, y_min, x_max, y_max) across pixel centres in native CRS units."""
+        x_max = self.x_min + (self.ncols - 1) * self.dx
+        y_min = self.y_max - (self.nrows - 1) * self.dy
+        return (self.x_min, y_min, x_max, self.y_max)
+
+    def _to_native_xy(
         self, x_m: np.ndarray, y_m: np.ndarray, origin_lat: float, origin_lon: float
-    ) -> np.ndarray:
-        """Sample DEM bilinearly at local Unreal coords (x_east, y_south) in metres."""
-        if self.is_latlon:
-            lat, lon = xy_to_latlon(x_m, y_m, origin_lat, origin_lon)
-            col = (lon - self.x_min) / self.dx
-            row = (self.y_max - lat) / self.dy
-        else:
-            col = (x_m - self.x_min) / self.dx
-            row = (self.y_max + y_m) / self.dy
-        return ndimage.map_coordinates(self.values, [row, col], order=1, mode="nearest").astype(
-            np.float64
+    ) -> tuple[np.ndarray, np.ndarray]:
+        if self.crs == "local_meters":
+            return np.asarray(x_m, dtype=np.float64), -np.asarray(y_m, dtype=np.float64)
+        lat, lon = xy_to_latlon(x_m, y_m, origin_lat, origin_lon)
+        return project_latlon(lat, lon, self.crs)
+
+    def sample_world_xy(
+        self,
+        x_m: np.ndarray,
+        y_m: np.ndarray,
+        origin_lat: float,
+        origin_lon: float,
+        *,
+        allow_outside: bool = False,
+        allow_nodata: bool = False,
+        label: str = "points",
+    ) -> tuple[np.ndarray, dict[str, float | int]]:
+        """Sample DEM bilinearly at Unreal local metres `(x_east, y_south)`.
+
+        Raises `ValueError` with raster and query bounds if any sample falls outside the raster
+        (unless `allow_outside=True`) or touches a nodata pixel (unless `allow_nodata=True`).
+        Returns `(heights_m, stats)`.
+        """
+        nx, ny = self._to_native_xy(x_m, y_m, origin_lat, origin_lon)
+        col = (nx - self.x_min) / self.dx
+        row = (self.y_max - ny) / self.dy
+
+        outside = (col < 0.0) | (col > self.ncols - 1.0) | (row < 0.0) | (row > self.nrows - 1.0)
+        n_out = int(outside.sum())
+        if n_out and not allow_outside:
+            rb = self.bounds_native
+            qb = (float(nx.min()), float(ny.min()), float(nx.max()), float(ny.max()))
+            raise ValueError(
+                f"{label}: {n_out} of {nx.size} points fall outside DEM bounds "
+                f"(CRS={self.crs}); query bounds={_fmt_bounds(qb)}, raster bounds={_fmt_bounds(rb)}"
+            )
+
+        # Bilinear footprint nodata check on the 4 surrounding pixels
+        col_c = np.clip(col, 0.0, self.ncols - 1.0)
+        row_c = np.clip(row, 0.0, self.nrows - 1.0)
+        r0 = np.floor(row_c).astype(np.int64)
+        c0 = np.floor(col_c).astype(np.int64)
+        r1 = np.minimum(r0 + 1, self.nrows - 1)
+        c1 = np.minimum(c0 + 1, self.ncols - 1)
+        hit_nodata = ~outside & (
+            self.nodata_mask[r0, c0]
+            | self.nodata_mask[r0, c1]
+            | self.nodata_mask[r1, c0]
+            | self.nodata_mask[r1, c1]
         )
+        n_nd = int(hit_nodata.sum())
+        if n_nd and not allow_nodata:
+            rb = self.bounds_native
+            qb = (
+                float(nx[hit_nodata].min()),
+                float(ny[hit_nodata].min()),
+                float(nx[hit_nodata].max()),
+                float(ny[hit_nodata].max()),
+            )
+            raise ValueError(
+                f"{label}: {n_nd} of {nx.size} points touch DEM nodata "
+                f"(CRS={self.crs}); nodata hit bounds={_fmt_bounds(qb)}, "
+                f"raster bounds={_fmt_bounds(rb)}"
+            )
+
+        heights = ndimage.map_coordinates(
+            self.values, [row_c, col_c], order=1, mode="nearest"
+        ).astype(np.float64)
+        total = max(int(nx.size), 1)
+        stats: dict[str, float | int] = {
+            "total": int(nx.size),
+            "outside_count": n_out,
+            "outside_pct": round(100.0 * n_out / total, 2),
+            "nodata_count": n_nd,
+            "nodata_pct": round(100.0 * n_nd / total, 2),
+            "filled_pct": round(100.0 * (n_out + n_nd) / total, 2),
+        }
+        return heights, stats
+
+
+def _fmt_bounds(b: tuple[float, float, float, float]) -> str:
+    return f"({b[0]:.4f}, {b[1]:.4f}, {b[2]:.4f}, {b[3]:.4f})"
 
 
 def _parse_int(value: str | None) -> int | None:
@@ -185,13 +565,14 @@ def xy_to_latlon(
 
 
 def load_osm(path: str | Path) -> OsmData:
-    """Load OpenStreetMap XML (`.osm`) or Overpass API JSON (`.json`)."""
+    """Load OpenStreetMap XML (`.osm`) or Overpass API JSON (`.json`) including relations."""
     p = Path(path)
     text = p.read_text(encoding="utf-8")
+    nodes: dict[int, tuple[float, float]] = {}
+    ways: list[OsmWay] = []
+    relations: list[OsmRelation] = []
     if p.suffix.lower() == ".json" or text.lstrip().startswith("{"):
         doc = json.loads(text)
-        nodes: dict[int, tuple[float, float]] = {}
-        ways: list[OsmWay] = []
         for el in doc.get("elements", []):
             kind = el.get("type")
             if kind == "node":
@@ -199,11 +580,17 @@ def load_osm(path: str | Path) -> OsmData:
             elif kind == "way":
                 tags = {str(k): str(v) for k, v in (el.get("tags") or {}).items()}
                 ways.append(OsmWay(int(el["id"]), [int(n) for n in el.get("nodes", [])], tags))
-        return OsmData(nodes=nodes, ways=ways)
+            elif kind == "relation":
+                tags = {str(k): str(v) for k, v in (el.get("tags") or {}).items()}
+                members = [
+                    (str(m.get("type", "")), int(m["ref"]), str(m.get("role", "")))
+                    for m in el.get("members", [])
+                    if "ref" in m
+                ]
+                relations.append(OsmRelation(int(el["id"]), members, tags))
+        return OsmData(nodes=nodes, ways=ways, relations=relations)
 
     root = ET.fromstring(text)
-    nodes = {}
-    ways = []
     for elem in root:
         if elem.tag == "node":
             nodes[int(elem.attrib["id"])] = (float(elem.attrib["lat"]), float(elem.attrib["lon"]))
@@ -211,25 +598,114 @@ def load_osm(path: str | Path) -> OsmData:
             nids = [int(nd.attrib["ref"]) for nd in elem.findall("nd")]
             tags = {tg.attrib["k"]: tg.attrib["v"] for tg in elem.findall("tag")}
             ways.append(OsmWay(int(elem.attrib["id"]), nids, tags))
-    return OsmData(nodes=nodes, ways=ways)
+        elif elem.tag == "relation":
+            members = [
+                (m.attrib.get("type", ""), int(m.attrib["ref"]), m.attrib.get("role", ""))
+                for m in elem.findall("member")
+                if "ref" in m.attrib
+            ]
+            tags = {tg.attrib["k"]: tg.attrib["v"] for tg in elem.findall("tag")}
+            relations.append(OsmRelation(int(elem.attrib["id"]), members, tags))
+    return OsmData(nodes=nodes, ways=ways, relations=relations)
 
 
-def _fill_nodata(values: np.ndarray, nodata: float | None) -> np.ndarray:
+def _prepare_dem_array(
+    values: np.ndarray, nodata: float | None, z_unit: str
+) -> tuple[np.ndarray, np.ndarray]:
+    """Return `(filled_metres_float32, raw_nodata_mask)`."""
     arr = values.astype(np.float32, copy=True)
     bad = ~np.isfinite(arr)
     if nodata is not None:
         bad |= np.isclose(arr, nodata, atol=1e-4)
-    if bad.any() and not bad.all():
-        _, idx = ndimage.distance_transform_edt(bad, return_indices=True)
-        arr[bad] = arr[idx[0][bad], idx[1][bad]]
-    elif bad.all():
+    if bad.all():
         raise ValueError("DEM contains only nodata/NaN values")
-    return arr
+    factor = VERTICAL_UNIT_FACTORS.get(z_unit.lower())
+    if factor is None:
+        raise ValueError(f"Unsupported vertical unit {z_unit!r}; use one of: meters, ft, ftus")
+    filled = arr.copy()
+    if bad.any():
+        _, idx = ndimage.distance_transform_edt(bad, return_indices=True)
+        filled[bad] = filled[idx[0][bad], idx[1][bad]]
+    filled *= np.float32(factor)
+    return filled, bad
 
 
-def load_dem_asc(path: str | Path, crs: str = "auto") -> DemGrid:
+def _resolve_crs_and_z_unit(
+    detected_crs: str | None,
+    detected_z_unit: str | None,
+    requested_crs: str,
+    requested_z_unit: str,
+    path: Path,
+) -> tuple[str, str]:
+    crs_req = requested_crs.lower()
+    if crs_req == "auto":
+        if not detected_crs:
+            raise ValueError(
+                f"DEM {path}: could not determine CRS from file metadata; "
+                f"pass --dem-crs ({', '.join(sorted(SUPPORTED_CRS))})"
+            )
+        crs = detected_crs.lower()
+    else:
+        crs = crs_req
+    if crs not in SUPPORTED_CRS:
+        raise ValueError(
+            f"DEM {path}: unsupported CRS {crs!r}; supported: {', '.join(sorted(SUPPORTED_CRS))}"
+        )
+
+    z_req = requested_z_unit.lower()
+    if z_req == "auto":
+        if detected_z_unit:
+            z_unit = detected_z_unit
+        elif crs == "epsg:2263":
+            raise ValueError(
+                f"DEM {path}: EPSG:2263 heights may be in US survey feet or metres; "
+                "specify --dem-z-unit (meters, ft, or ftus) or embed VerticalUnitsGeoKey (4099)"
+            )
+        else:
+            z_unit = "meters"
+    else:
+        z_unit = z_req
+    if z_unit not in VERTICAL_UNIT_FACTORS:
+        raise ValueError(
+            f"DEM {path}: unsupported vertical unit {z_unit!r}; use meters, ft, or ftus"
+        )
+    return crs, z_unit
+
+
+def parse_geotiff_keys(tags: dict) -> tuple[str | None, str | None]:
+    """Read `GeoKeyDirectoryTag` (34735) for EPSG CRS and vertical linear unit."""
+    raw = tags.get(34735)
+    if not raw or len(raw) < 4:
+        return None, None
+    num_keys = int(raw[3])
+    keys: dict[int, int] = {}
+    for i in range(num_keys):
+        base = 4 + i * 4
+        if base + 3 >= len(raw):
+            break
+        key_id, loc, count, val = (int(raw[base + j]) for j in range(4))
+        if loc == 0 and count == 1:
+            keys[key_id] = val
+    crs: str | None = None
+    proj_epsg = keys.get(3072)  # ProjectedCSTypeGeoKey
+    geo_epsg = keys.get(2048)  # GeographicTypeGeoKey
+    if proj_epsg and proj_epsg not in (0, 32767):
+        crs = f"epsg:{proj_epsg}"
+    elif geo_epsg and geo_epsg not in (0, 32767):
+        crs = f"epsg:{geo_epsg}"
+    v_unit_code = keys.get(4099)  # VerticalUnitsGeoKey
+    z_unit = GEOTIFF_LINEAR_UNITS.get(v_unit_code) if v_unit_code else None
+    return crs, z_unit
+
+
+def load_dem_asc(
+    path: str | Path,
+    crs: str = "auto",
+    z_unit: str = "auto",
+) -> DemGrid:
     """Load an ESRI ASCII Grid (`.asc`) elevation raster."""
-    lines = Path(path).read_text(encoding="utf-8").splitlines()
+    p = Path(path)
+    lines = p.read_text(encoding="utf-8").splitlines()
     header: dict[str, float] = {}
     data_start = 0
     for i, line in enumerate(lines):
@@ -263,34 +739,50 @@ def load_dem_asc(path: str | Path, crs: str = "auto") -> DemGrid:
     yll = header["yllcenter"] if "yllcenter" in header else header["yllcorner"] + dy * 0.5
     y_max = yll + (nrows - 1) * dy
 
+    detected_crs = (
+        "epsg:4326"
+        if crs.lower() == "auto"
+        and (-180.0 <= xll <= 180.0)
+        and (-90.0 <= y_max <= 90.0)
+        and (dx < 0.1)
+        else None
+    )
+    resolved_crs, resolved_z = _resolve_crs_and_z_unit(detected_crs, None, crs, z_unit, p)
+
     raw = np.fromstring(" ".join(lines[data_start:]), sep=" ", dtype=np.float32)
     if raw.size != ncols * nrows:
-        raise ValueError(f"DEM {path}: expected {ncols * nrows} values, got {raw.size}")
-    values = _fill_nodata(raw.reshape(nrows, ncols), nodata)
-    if crs == "auto":
-        is_latlon = (-180.0 <= xll <= 180.0) and (-90.0 <= y_max <= 90.0) and (dx < 0.1)
-    elif crs == "latlon":
-        is_latlon = True
-    elif crs == "meters":
-        is_latlon = False
-    else:
-        raise ValueError(f"Unknown DEM CRS mode: {crs!r}")
+        raise ValueError(f"DEM {p}: expected {ncols * nrows} values, got {raw.size}")
+    values, nodata_mask = _prepare_dem_array(raw.reshape(nrows, ncols), nodata, resolved_z)
     return DemGrid(
-        values=values, x_min=xll, y_max=y_max, dx=dx, dy=dy, is_latlon=is_latlon, nodata=nodata
+        values=values,
+        nodata_mask=nodata_mask,
+        x_min=xll,
+        y_max=y_max,
+        dx=dx,
+        dy=dy,
+        crs=resolved_crs,
+        z_unit=resolved_z,
+        nodata=nodata,
     )
 
 
 def load_dem_tiff(
-    path: str | Path, bounds: tuple[float, float, float, float] | None = None, crs: str = "auto"
+    path: str | Path,
+    bounds: tuple[float, float, float, float] | None = None,
+    crs: str = "auto",
+    z_unit: str = "auto",
 ) -> DemGrid:
     """Load a single-band GeoTIFF (`.tif`/`.tiff`) using Pillow without GDAL/rasterio."""
     p = Path(path)
     with Image.open(p) as img:
-        values = _fill_nodata(np.asarray(img, dtype=np.float32), None)
-        if values.ndim != 2:
-            raise ValueError(f"DEM {p}: expected single-band 2D raster, got shape {values.shape}")
-        nrows, ncols = values.shape
+        raw = np.asarray(img, dtype=np.float32)
+        if raw.ndim != 2:
+            raise ValueError(f"DEM {p}: expected single-band 2D raster, got shape {raw.shape}")
+        nrows, ncols = raw.shape
         tags = getattr(img, "tag_v2", {})
+        detected_crs, detected_z = parse_geotiff_keys(tags)
+        nodata_tag = tags.get(42113)  # GDAL_NODATA ASCII tag
+        nodata = float(str(nodata_tag).strip().rstrip("\x00")) if nodata_tag else None
         scale = tags.get(33550)  # ModelPixelScaleTag
         tie = tags.get(33922)  # ModelTiepointTag
         if bounds is not None:
@@ -311,26 +803,37 @@ def load_dem_tiff(
             vals = [float(v) for v in tfw.read_text(encoding="utf-8").split()[:6]]
             dx, _, _, neg_dy, xll, y_max = vals
             dy = abs(neg_dy)
-    if crs == "auto":
-        is_latlon = (-180.0 <= xll <= 180.0) and (-90.0 <= y_max <= 90.0) and (dx < 0.1)
-    elif crs == "latlon":
-        is_latlon = True
-    elif crs == "meters":
-        is_latlon = False
-    else:
-        raise ValueError(f"Unknown DEM CRS mode: {crs!r}")
-    return DemGrid(values=values, x_min=xll, y_max=y_max, dx=dx, dy=dy, is_latlon=is_latlon)
+
+    resolved_crs, resolved_z = _resolve_crs_and_z_unit(detected_crs, detected_z, crs, z_unit, p)
+    values, nodata_mask = _prepare_dem_array(raw, nodata, resolved_z)
+    return DemGrid(
+        values=values,
+        nodata_mask=nodata_mask,
+        x_min=xll,
+        y_max=y_max,
+        dx=dx,
+        dy=dy,
+        crs=resolved_crs,
+        z_unit=resolved_z,
+        nodata=nodata,
+    )
 
 
 def load_dem(
     path: str | Path,
     bounds: tuple[float, float, float, float] | None = None,
     crs: str = "auto",
+    z_unit: str = "auto",
 ) -> DemGrid:
     p = Path(path)
     if p.suffix.lower() in (".tif", ".tiff"):
-        return load_dem_tiff(p, bounds=bounds, crs=crs)
-    return load_dem_asc(p, crs=crs)
+        return load_dem_tiff(p, bounds=bounds, crs=crs, z_unit=z_unit)
+    return load_dem_asc(p, crs=crs, z_unit=z_unit)
+
+
+# ---------------------------------------------------------------------------
+# Way splitting & fast directed loop tracing
+# ---------------------------------------------------------------------------
 
 
 def signed_area_xy(xy: np.ndarray) -> float:
@@ -347,15 +850,45 @@ def loop_winding(xy: np.ndarray) -> str:
     return "ccw" if signed_area_xy(xy) < 0.0 else "cw"
 
 
-def _way_is_road(way: OsmWay, way_ids: set[int] | None, include_paths: bool) -> bool:
+def _way_matches_selector(
+    way: OsmWay,
+    way_ids: set[int] | None,
+    name_filters: list[str] | None,
+    include_paths: bool,
+) -> bool:
     if way_ids is not None:
         return way.way_id in way_ids
     hw = way.tags.get("highway", "").strip().lower()
     if not hw:
         return False
-    if hw in DRIVE_HIGHWAYS:
-        return True
-    return include_paths and hw in ("path", "bridleway", "footway")
+    is_road = hw in DRIVE_HIGHWAYS or (include_paths and hw in ("path", "bridleway", "footway"))
+    if not is_road:
+        return False
+    if name_filters:
+        wname = way.tags.get("name", "").lower()
+        return any(f in wname for f in name_filters)
+    return True
+
+
+def split_ways_at_shared_nodes(ways: list[OsmWay]) -> list[OsmWay]:
+    """Split every way at any internal node shared with another way (or repeated in itself)."""
+    node_count: dict[int, int] = {}
+    for w in ways:
+        for nid in w.node_ids:
+            node_count[nid] = node_count.get(nid, 0) + 1
+
+    out: list[OsmWay] = []
+    for w in ways:
+        nids = w.node_ids
+        if len(nids) < 2:
+            continue
+        start = 0
+        for i in range(1, len(nids) - 1):
+            if node_count.get(nids[i], 0) > 1:
+                out.append(OsmWay(w.way_id, nids[start : i + 1], w.tags))
+                start = i
+        out.append(OsmWay(w.way_id, nids[start:], w.tags))
+    return out
 
 
 @dataclass
@@ -367,7 +900,7 @@ class TracedSegment:
     was_oneway: bool
 
 
-def _directed_edges(ways: list[OsmWay]) -> dict[int, list[TracedSegment]]:
+def _build_directed_adj(ways: list[OsmWay]) -> dict[int, list[TracedSegment]]:
     adj: dict[int, list[TracedSegment]] = {}
     for w in ways:
         if len(w.node_ids) < 2:
@@ -382,24 +915,142 @@ def _directed_edges(ways: list[OsmWay]) -> dict[int, list[TracedSegment]]:
     return adj
 
 
+def _seg_length_m(
+    seg: TracedSegment, nodes: dict[int, tuple[float, float]], origin: tuple[float, float]
+) -> float:
+    pts = np.array([nodes[n] for n in seg.node_ids], dtype=np.float64)
+    x, y = latlon_to_xy(pts[:, 0], pts[:, 1], origin[0], origin[1])
+    return float(np.hypot(np.diff(x), np.diff(y)).sum())
+
+
+def _cycle_xy(
+    segs: list[TracedSegment], nodes: dict[int, tuple[float, float]], origin: tuple[float, float]
+) -> np.ndarray:
+    nids: list[int] = []
+    for s in segs:
+        nids.extend(s.node_ids[:-1])
+    pts = np.array([nodes[n] for n in nids], dtype=np.float64)
+    x, y = latlon_to_xy(pts[:, 0], pts[:, 1], origin[0], origin[1])
+    return np.column_stack([x, y])
+
+
+def _shortest_path_directed(
+    adj: dict[int, list[TracedSegment]],
+    seg_len: dict[int, float],
+    start: int,
+    goal: int,
+) -> list[TracedSegment]:
+    """Dijkstra shortest path over directed segments (O((V+E) log V))."""
+    if start == goal:
+        return []
+    dist: dict[int, float] = {start: 0.0}
+    prev: dict[int, tuple[int, TracedSegment]] = {}
+    heap: list[tuple[float, int]] = [(0.0, start)]
+    while heap:
+        d, u = heapq.heappop(heap)
+        if d > dist.get(u, math.inf):
+            continue
+        if u == goal:
+            break
+        for seg in adj.get(u, ()):
+            v = seg.node_ids[-1]
+            nd = d + seg_len[id(seg)]
+            if nd < dist.get(v, math.inf):
+                dist[v] = nd
+                prev[v] = (u, seg)
+                heapq.heappush(heap, (nd, v))
+    if goal not in prev:
+        raise ValueError(
+            f"No directed path respecting oneway tags from node {start} to node {goal}"
+        )
+    path: list[TracedSegment] = []
+    cur = goal
+    while cur != start:
+        u, seg = prev[cur]
+        path.append(seg)
+        cur = u
+    path.reverse()
+    return path
+
+
+def _snap_waypoints(
+    waypoints: list[tuple[float, float]],
+    nodes: dict[int, tuple[float, float]],
+    candidate_ids: set[int],
+    origin: tuple[float, float],
+) -> list[int]:
+    cids = sorted(candidate_ids)
+    pts = np.array([nodes[n] for n in cids], dtype=np.float64)
+    cx, cy = latlon_to_xy(pts[:, 0], pts[:, 1], origin[0], origin[1])
+    snapped: list[int] = []
+    for lat, lon in waypoints:
+        wx, wy = latlon_to_xy(lat, lon, origin[0], origin[1])
+        d2 = (cx - wx) ** 2 + (cy - wy) ** 2
+        snapped.append(cids[int(np.argmin(d2))])
+    return snapped
+
+
+def _trace_unambiguous_cycle(
+    adj: dict[int, list[TracedSegment]], all_ways: list[OsmWay]
+) -> list[TracedSegment]:
+    """Trace a single closed directed cycle in O(E) without exponential enumeration."""
+    # Collect unique junction vertices touched by these ways
+    nodes_set = {w.node_ids[0] for w in all_ways} | {w.node_ids[-1] for w in all_ways}
+    start = min(nodes_set)
+    # Try each outgoing segment from start (usually 1 for one-way, 2 for two-way)
+    for first in adj.get(start, ()):
+        path = [first]
+        used_seg_keys = {frozenset((first.node_ids[0], first.node_ids[-1], first.way.way_id))}
+        cur = first.node_ids[-1]
+        while cur != start:
+            options = [
+                s
+                for s in adj.get(cur, ())
+                if frozenset((s.node_ids[0], s.node_ids[-1], s.way.way_id)) not in used_seg_keys
+            ]
+            if not options:
+                break
+            if len(options) > 1:
+                raise ValueError(
+                    f"Ambiguous branch at OSM node {cur} ({len(options)} outgoing segments); "
+                    "pass --way-ids, --name, or --waypoints to select the loop"
+                )
+            nxt = options[0]
+            path.append(nxt)
+            used_seg_keys.add(frozenset((nxt.node_ids[0], nxt.node_ids[-1], nxt.way.way_id)))
+            cur = nxt.node_ids[-1]
+        if cur == start and path:
+            return path
+    raise ValueError("Selected ways do not form a closed directed loop respecting oneway tags")
+
+
 def trace_closed_loop(
     osm: OsmData,
     way_ids: set[int] | None = None,
+    name_filters: list[str] | None = None,
+    waypoints: list[tuple[float, float]] | None = None,
     include_paths: bool = False,
     direction: str | None = None,
     origin: tuple[float, float] | None = None,
 ) -> tuple[list[TracedSegment], tuple[float, float], str]:
-    """Trace the longest simple closed directed loop respecting OSM `oneway` tags.
+    """Select and trace a closed directed loop respecting `oneway:bicycle` ahead of `oneway`.
 
-    Returns `(segments, (origin_lat, origin_lon), winding)`.
-    Raises `ValueError` if no closed loop exists or `oneway` tags contradict `direction`.
+    Selection modes (fast, polynomial time):
+      - `waypoints`: ordered (lat, lon) points connected by directed Dijkstra shortest paths.
+      - `way_ids` / `name_filters`: filter ways, split at shared nodes, trace the loop in O(E).
+      - None of the above: succeeds only if the road ways form a single unambiguous loop;
+        otherwise refuses and asks for `--way-ids`, `--name`, or `--waypoints`.
     """
-    road_ways = [w for w in osm.ways if _way_is_road(w, way_ids, include_paths)]
-    if not road_ways:
+    norm_names = [s.strip().lower() for s in name_filters if s.strip()] if name_filters else None
+    raw_roads = [
+        w for w in osm.ways if _way_matches_selector(w, way_ids, norm_names, include_paths)
+    ]
+    if not raw_roads:
         raise ValueError("No matching road ways found in OSM data")
 
-    # Fast check: self-closing single way
-    used_nodes = {nid for w in road_ways for nid in w.node_ids if nid in osm.nodes}
+    # Always split ways at shared nodes (item 3)
+    split_roads = split_ways_at_shared_nodes(raw_roads)
+    used_nodes = {nid for w in split_roads for nid in w.node_ids if nid in osm.nodes}
     if not used_nodes:
         raise ValueError("Road ways reference no known nodes")
     if origin is None:
@@ -407,98 +1058,40 @@ def trace_closed_loop(
         lons = [osm.nodes[n][1] for n in used_nodes]
         origin = (float(np.mean(lats)), float(np.mean(lons)))
 
-    adj = _directed_edges(road_ways)
+    adj = _build_directed_adj(split_roads)
 
-    def seg_length_m(seg: TracedSegment) -> float:
-        pts = np.array([osm.nodes[n] for n in seg.node_ids], dtype=np.float64)
-        x, y = latlon_to_xy(pts[:, 0], pts[:, 1], origin[0], origin[1])
-        return float(np.hypot(np.diff(x), np.diff(y)).sum())
+    if waypoints:
+        if len(waypoints) < 2:
+            raise ValueError("--waypoints requires at least 2 lat,lon points")
+        seg_len = {
+            id(seg): _seg_length_m(seg, osm.nodes, origin) for segs in adj.values() for seg in segs
+        }
+        snapped = _snap_waypoints(waypoints, osm.nodes, set(adj.keys()), origin)
+        loop: list[TracedSegment] = []
+        for i in range(len(snapped)):
+            a, b = snapped[i], snapped[(i + 1) % len(snapped)]
+            loop.extend(_shortest_path_directed(adj, seg_len, a, b))
+        if not loop:
+            raise ValueError("Waypoints collapsed to an empty loop")
+    else:
+        loop = _trace_unambiguous_cycle(adj, split_roads)
 
-    def cycle_xy(segs: list[TracedSegment]) -> np.ndarray:
-        nids: list[int] = []
-        for s in segs:
-            nids.extend(s.node_ids[:-1])
-        pts = np.array([osm.nodes[n] for n in nids], dtype=np.float64)
-        x, y = latlon_to_xy(pts[:, 0], pts[:, 1], origin[0], origin[1])
-        return np.column_stack([x, y])
-
-    # Search simple cycles over ways (capped cleanly for large maps)
-    cycles: list[tuple[float, list[TracedSegment]]] = []
-
-    # Canonical start vertices (sorted by id for determinism); only explore junctions >= start
-    # so each simple cycle is discovered once at its smallest junction id.
-    def dfs(
-        start: int,
-        cur: int,
-        visited_nodes: set[int],
-        used_ways: set[int],
-        path: list[TracedSegment],
-    ):
-        for seg in adj.get(cur, ()):
-            if seg.way.way_id in used_ways:
-                continue
-            nxt = seg.node_ids[-1]
-            # Validate internal nodes do not revisit already visited vertices
-            internal = seg.node_ids[1:-1]
-            if any(n in visited_nodes for n in internal):
-                continue
-            if nxt == start:
-                cand = [*path, seg]
-                length = sum(seg_length_m(s) for s in cand)
-                cycles.append((length, cand))
-                continue
-            if nxt < start or nxt in visited_nodes or len(path) >= 200:
-                continue
-            used_ways.add(seg.way.way_id)
-            new_vis = visited_nodes | set(internal) | {nxt}
-            path.append(seg)
-            dfs(start, nxt, new_vis, used_ways, path)
-            path.pop()
-            used_ways.remove(seg.way.way_id)
-
-    junctions = sorted(adj.keys())
-    for start in junctions:
-        # Handle single-way closed loops first
-        for seg in adj.get(start, ()):
-            if seg.node_ids[-1] == start:
-                cycles.append((seg_length_m(seg), [seg]))
-        for seg in adj.get(start, ()):
-            nxt = seg.node_ids[-1]
-            if nxt <= start:
-                continue
-            internal = set(seg.node_ids[1:-1])
-            dfs(start, nxt, {start, nxt} | internal, {seg.way.way_id}, [seg])
-
-    if not cycles:
-        raise ValueError("No closed directed loop found matching OSM oneway constraints")
-
-    # Sort longest first
-    cycles.sort(key=lambda item: item[0], reverse=True)
-
+    got_dir = loop_winding(_cycle_xy(loop, osm.nodes, origin))
     if direction == "any":
         direction = None
-
-    # Prefer a cycle already matching the requested direction if one exists
-    if direction in ("ccw", "cw"):
-        for _, cand in cycles:
-            if loop_winding(cycle_xy(cand)) == direction:
-                return cand, origin, direction
-        # Otherwise check the longest cycle: reversible only if NO segment is one-way.
-        best = cycles[0][1]
-        if any(s.was_oneway for s in best):
-            got = loop_winding(cycle_xy(best))
+    if direction in ("ccw", "cw") and got_dir != direction:
+        if any(s.was_oneway for s in loop):
             raise ValueError(
-                f"OSM oneway tags force a {got} loop, "
+                f"OSM oneway/oneway:bicycle tags force a {got_dir} loop, "
                 f"contradicting requested --direction {direction}"
             )
-        rev = [
+        loop = [
             TracedSegment(s.way, list(reversed(s.node_ids)), s.is_bridge, s.is_tunnel, False)
-            for s in reversed(best)
+            for s in reversed(loop)
         ]
-        return rev, origin, direction
+        got_dir = direction
 
-    best = cycles[0][1]
-    return best, origin, loop_winding(cycle_xy(best))
+    return loop, origin, got_dir
 
 
 def resample_loop_with_flags(
@@ -507,10 +1100,7 @@ def resample_loop_with_flags(
     origin: tuple[float, float],
     step_m: float = 1.0,
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-    """Resample closed traced loop to `step_m` spacing with per-sample bridge/tunnel masks.
-
-    Returns `(xy_m (N, 2), bridge_mask (N,), tunnel_mask (N,))`.
-    """
+    """Resample closed traced loop to `step_m` spacing with per-sample bridge/tunnel masks."""
     pts_xy: list[np.ndarray] = []
     seg_bridge: list[bool] = []
     seg_tunnel: list[bool] = []
@@ -540,23 +1130,19 @@ def resample_loop_with_flags(
 
 
 def closed_spans(mask: np.ndarray) -> list[tuple[int, int]]:
-    """Return index spans `(start, end)` (inclusive) where `mask` is True on a closed array.
-
-    If a run wraps past the end back into index 0, `end` may be `>= len(mask)` (use `% len(mask)`).
-    """
+    """Return index spans `(start, end)` (inclusive) where `mask` is True on a closed array."""
     n = len(mask)
     if n == 0 or not mask.any():
         return []
     if mask.all():
         return [(0, n - 1)]
-    # Rotate to start on a False sample so wrap-around runs stay contiguous
     offset = int(np.argmin(mask))
     rot = np.roll(mask, -offset)
     edges = np.flatnonzero(np.diff(np.r_[False, rot, False].astype(np.int8)))
-    spans: list[tuple[int, int]] = []
-    for a, b in zip(edges[::2], edges[1::2], strict=True):
-        spans.append((int((a + offset) % n), int((b - 1 + offset) % n)))
-    return spans
+    return [
+        (int((a + offset) % n), int((b - 1 + offset) % n))
+        for a, b in zip(edges[::2], edges[1::2], strict=True)
+    ]
 
 
 def _smooth_span(
@@ -565,8 +1151,6 @@ def _smooth_span(
     pad_m: int,
     anchor_m: int,
 ) -> tuple[np.ndarray, list[dict[str, float | int]]]:
-    """Replace elevations across each masked span with linear interpolation between stable
-    median anchors outside the span (works cleanly across wraparound seams)."""
     n = len(z)
     out = z.copy()
     details: list[dict[str, float | int]] = []
@@ -574,7 +1158,6 @@ def _smooth_span(
         length = (end - start) % n + 1
         lo = (start - pad_m) % n
         hi = (end + pad_m) % n
-        # Stable anchor medians just outside the padded span
         a_idx = np.array([(lo - k) % n for k in range(1, anchor_m + 1)])
         b_idx = np.array([(hi + k) % n for k in range(1, anchor_m + 1)])
         z_a = float(np.median(out[a_idx]))
@@ -612,10 +1195,8 @@ def smooth_elevations(
 ) -> tuple[np.ndarray, dict[str, list[dict[str, float | int]]]]:
     """Smooth DEM heights over bridges/underpasses and limit maximum closed-loop grade."""
     z = z_raw.astype(np.float64, copy=True)
-    b_spans = closed_spans(bridge_mask)
-    t_spans = closed_spans(tunnel_mask)
-    z, b_info = _smooth_span(z, b_spans, pad_m=pad_m, anchor_m=anchor_m)
-    z, t_info = _smooth_span(z, t_spans, pad_m=pad_m, anchor_m=anchor_m)
+    z, b_info = _smooth_span(z, closed_spans(bridge_mask), pad_m=pad_m, anchor_m=anchor_m)
+    z, t_info = _smooth_span(z, closed_spans(tunnel_mask), pad_m=pad_m, anchor_m=anchor_m)
     z = mi.grade_fit(z, fixed={}, closed=True, max_grade=max_grade)
     if smooth_m > 0:
         z = mi.smooth(z, min(smooth_m, max(1, len(z) // 8)), closed=True)
@@ -632,7 +1213,6 @@ def loop_metrics(xy: np.ndarray, z: np.ndarray) -> dict[str, float | str]:
     grade_1m = np.abs(dz_1m / np.maximum(ds, 1e-6))
     win = min(100, max(1, len(z) // 4))
     grade_100 = ndimage.uniform_filter1d(dz_1m / np.maximum(ds, 1e-6), win, mode="wrap")
-    # 10 m sampled climb matches RideMenu::SurveyRoutes()
     idx_10 = np.arange(0, len(z), 10)
     z_10 = np.r_[z[idx_10], z[0]]
     climb_10m = float(np.clip(np.diff(z_10), 0.0, None).sum())
@@ -651,23 +1231,83 @@ def loop_metrics(xy: np.ndarray, z: np.ndarray) -> dict[str, float | str]:
     }
 
 
+# ---------------------------------------------------------------------------
+# Buildings & water (including multipolygon relations with inner island rings)
+# ---------------------------------------------------------------------------
+
+
 def _extract_polygon_rings_xy(
     geom: dict, origin_lat: float, origin_lon: float
-) -> list[list[list[float]]]:
-    """Convert GeoJSON Polygon/MultiPolygon coordinates ([lon, lat]) to local Unreal [x, y] m."""
+) -> list[tuple[list[list[float]], list[list[list[float]]]]]:
+    """Return `[(outer_ring_xy, [hole_ring_xy, ...]), ...]` in local metres."""
     gtype = geom.get("type")
     coords = geom.get("coordinates") or []
     polys = [coords] if gtype == "Polygon" else coords if gtype == "MultiPolygon" else []
-    out: list[list[list[float]]] = []
+    out: list[tuple[list[list[float]], list[list[list[float]]]]] = []
     for poly in polys:
         if not poly:
             continue
-        ring = np.asarray(poly[0], dtype=np.float64)
-        if ring.ndim != 2 or ring.shape[0] < 3:
+        outer = np.asarray(poly[0], dtype=np.float64)
+        if outer.ndim != 2 or outer.shape[0] < 3:
             continue
-        x, y = latlon_to_xy(ring[:, 1], ring[:, 0], origin_lat, origin_lon)
-        out.append(np.column_stack([x, y]).round(2).tolist())
+        ox, oy = latlon_to_xy(outer[:, 1], outer[:, 0], origin_lat, origin_lon)
+        holes: list[list[list[float]]] = []
+        for hole_raw in poly[1:]:
+            h = np.asarray(hole_raw, dtype=np.float64)
+            if h.ndim == 2 and h.shape[0] >= 3:
+                hx, hy = latlon_to_xy(h[:, 1], h[:, 0], origin_lat, origin_lon)
+                holes.append(np.column_stack([hx, hy]).round(2).tolist())
+        out.append((np.column_stack([ox, oy]).round(2).tolist(), holes))
     return out
+
+
+def _stitch_rings(way_node_lists: list[list[int]]) -> list[list[int]]:
+    """Stitch fragmented OSM way node sequences sharing endpoints into closed rings."""
+    remaining = [list(w) for w in way_node_lists if len(w) >= 2]
+    rings: list[list[int]] = []
+    while remaining:
+        ring = remaining.pop(0)
+        progressed = True
+        while ring[0] != ring[-1] and progressed:
+            progressed = False
+            for idx, seg in enumerate(remaining):
+                if seg[0] == ring[-1]:
+                    ring.extend(seg[1:])
+                    remaining.pop(idx)
+                    progressed = True
+                    break
+                if seg[-1] == ring[-1]:
+                    ring.extend(reversed(seg[:-1]))
+                    remaining.pop(idx)
+                    progressed = True
+                    break
+                if seg[-1] == ring[0]:
+                    ring = seg[:-1] + ring
+                    remaining.pop(idx)
+                    progressed = True
+                    break
+                if seg[0] == ring[0]:
+                    ring = list(reversed(seg[1:])) + ring
+                    remaining.pop(idx)
+                    progressed = True
+                    break
+        if len(ring) >= 4 and ring[0] == ring[-1]:
+            rings.append(ring)
+    return rings
+
+
+def _point_in_ring(px: float, py: float, ring: np.ndarray) -> bool:
+    """Ray-casting point-in-polygon check."""
+    inside = False
+    n = len(ring)
+    j = n - 1
+    for i in range(n):
+        xi, yi = float(ring[i, 0]), float(ring[i, 1])
+        xj, yj = float(ring[j, 0]), float(ring[j, 1])
+        if ((yi > py) != (yj > py)) and (px < (xj - xi) * (py - yi) / (yj - yi + 1e-18) + xi):
+            inside = not inside
+        j = i
+    return inside
 
 
 def extract_buildings(
@@ -688,7 +1328,7 @@ def extract_buildings(
             height_m = float(h_m)
         else:
             height_m = 18.0
-        for ring in _extract_polygon_rings_xy(geom, origin_lat, origin_lon):
+        for ring, _holes in _extract_polygon_rings_xy(geom, origin_lat, origin_lon):
             arr = np.asarray(ring, dtype=np.float64)
             cx, cy = float(arr[:, 0].mean()), float(arr[:, 1].mean())
             if abs(cx) > half or abs(cy) > half:
@@ -703,6 +1343,17 @@ def extract_buildings(
     return out
 
 
+def _ring_xy_from_nodes(
+    nids: list[int], osm: OsmData, origin_lat: float, origin_lon: float
+) -> np.ndarray | None:
+    pts = [osm.nodes[n] for n in nids if n in osm.nodes]
+    if len(pts) < 4:
+        return None
+    arr = np.asarray(pts, dtype=np.float64)
+    x, y = latlon_to_xy(arr[:, 0], arr[:, 1], origin_lat, origin_lon)
+    return np.column_stack([x, y])
+
+
 def extract_water(
     osm: OsmData,
     origin_lat: float,
@@ -710,50 +1361,146 @@ def extract_water(
     dem: DemGrid,
     water_geojson: str | Path | None = None,
 ) -> list[dict]:
-    """Extract water polygons from OSM `natural=water` ways and optional GeoJSON."""
+    """Extract water polygons from OSM closed ways, OSM multipolygon relations (keeping inner
+    rings as `holes`), and optional GeoJSON."""
     out: list[dict] = []
+    way_map = {w.way_id: w for w in osm.ways}
+    claimed_way_ids: set[int] = set()
+
+    # 1. Multipolygon water relations (e.g. The Reservoir, The Lake with islands)
+    for rel in osm.relations:
+        if not rel.is_water_multipolygon:
+            continue
+        outer_ways: list[list[int]] = []
+        inner_ways: list[list[int]] = []
+        for mtype, mref, role in rel.members:
+            if mtype != "way":
+                continue
+            w = way_map.get(mref)
+            if w is None:
+                continue
+            claimed_way_ids.add(mref)
+            if role == "inner":
+                inner_ways.append(w.node_ids)
+            else:
+                outer_ways.append(w.node_ids)
+        outer_rings = [
+            r
+            for nids in _stitch_rings(outer_ways)
+            if (r := _ring_xy_from_nodes(nids, osm, origin_lat, origin_lon)) is not None
+        ]
+        inner_rings = [
+            r
+            for nids in _stitch_rings(inner_ways)
+            if (r := _ring_xy_from_nodes(nids, osm, origin_lat, origin_lon)) is not None
+        ]
+        holes_by_outer: list[list[list[list[float]]]] = [[] for _ in outer_rings]
+        for inner in inner_rings:
+            # Assign each inner island ring to the smallest enclosing outer ring
+            best_idx = None
+            best_area = math.inf
+            pt = inner[0]
+            for i, outer in enumerate(outer_rings):
+                if _point_in_ring(float(pt[0]), float(pt[1]), outer):
+                    area = abs(signed_area_xy(outer))
+                    if area < best_area:
+                        best_area = area
+                        best_idx = i
+            if best_idx is not None:
+                holes_by_outer[best_idx].append(inner.round(2).tolist())
+        name = rel.tags.get("name", f"water_rel_{rel.rel_id}")
+        for outer, holes in zip(outer_rings, holes_by_outer, strict=True):
+            zs, _ = dem.sample_world_xy(
+                outer[:, 0],
+                outer[:, 1],
+                origin_lat,
+                origin_lon,
+                allow_outside=True,
+                allow_nodata=True,
+                label=f"water {name}",
+            )
+            out.append(
+                {
+                    "name": name,
+                    "surface_z_m": round(float(np.median(zs)), 2),
+                    "polygon": outer.round(2).tolist(),
+                    "holes": holes,
+                }
+            )
+
+    # 2. Standalone closed water ways not already part of a multipolygon relation
     for w in osm.ways:
-        if not w.is_water:
+        if w.way_id in claimed_way_ids or not w.is_water:
             continue
-        pts = np.array([osm.nodes[n] for n in w.node_ids if n in osm.nodes], dtype=np.float64)
-        if len(pts) < 4:
+        ring = _ring_xy_from_nodes(w.node_ids, osm, origin_lat, origin_lon)
+        if ring is None:
             continue
-        x, y = latlon_to_xy(pts[:, 0], pts[:, 1], origin_lat, origin_lon)
-        z = float(np.median(dem.sample_world_xy(x, y, origin_lat, origin_lon)))
+        name = w.tags.get("name", f"water_{w.way_id}")
+        zs, _ = dem.sample_world_xy(
+            ring[:, 0],
+            ring[:, 1],
+            origin_lat,
+            origin_lon,
+            allow_outside=True,
+            allow_nodata=True,
+            label=f"water {name}",
+        )
         out.append(
             {
-                "name": w.tags.get("name", f"water_{w.way_id}"),
-                "surface_z_m": round(z, 2),
-                "polygon": np.column_stack([x, y]).round(2).tolist(),
+                "name": name,
+                "surface_z_m": round(float(np.median(zs)), 2),
+                "polygon": ring.round(2).tolist(),
+                "holes": [],
             }
         )
+
+    # 3. Optional hydrography GeoJSON
     if water_geojson:
         doc = json.loads(Path(water_geojson).read_text(encoding="utf-8"))
         for i, feat in enumerate(doc.get("features", [])):
             props = feat.get("properties") or {}
             geom = feat.get("geometry") or {}
-            for ring in _extract_polygon_rings_xy(geom, origin_lat, origin_lon):
+            name = props.get("NAME") or props.get("name") or f"water_geojson_{i}"
+            for ring, holes in _extract_polygon_rings_xy(geom, origin_lat, origin_lon):
                 arr = np.asarray(ring, dtype=np.float64)
-                z = float(
-                    np.median(dem.sample_world_xy(arr[:, 0], arr[:, 1], origin_lat, origin_lon))
+                zs, _ = dem.sample_world_xy(
+                    arr[:, 0],
+                    arr[:, 1],
+                    origin_lat,
+                    origin_lon,
+                    allow_outside=True,
+                    allow_nodata=True,
+                    label=f"water {name}",
                 )
                 out.append(
                     {
-                        "name": props.get("NAME") or props.get("name") or f"water_geojson_{i}",
-                        "surface_z_m": round(z, 2),
+                        "name": name,
+                        "surface_z_m": round(float(np.median(zs)), 2),
                         "polygon": ring,
+                        "holes": holes,
                     }
                 )
     return out
 
 
+# ---------------------------------------------------------------------------
+# Grid export & CLI
+# ---------------------------------------------------------------------------
+
+
 def resample_height_grid(
     dem: DemGrid, res: int, extent_m: float, origin_lat: float, origin_lon: float
-) -> np.ndarray:
-    """Resample DEM onto a square `(res, res)` world grid (row 0 north = -Y, col 0 west = -X)."""
+) -> tuple[np.ndarray, dict[str, float | int]]:
+    """Resample DEM onto a square `(res, res)` world grid (row 0 north = -Y, col 0 west = -X).
+
+    Allows margin outside raster / nodata for the wider landscape and returns fill statistics.
+    """
     coords = (np.arange(res, dtype=np.float64) - (res - 1) * 0.5) * (extent_m / (res - 1))
     x, y = np.meshgrid(coords, coords, indexing="xy")
-    return dem.sample_world_xy(x, y, origin_lat, origin_lon).astype(np.float32)
+    heights, stats = dem.sample_world_xy(
+        x, y, origin_lat, origin_lon, allow_outside=True, allow_nodata=True, label="landscape"
+    )
+    return heights.astype(np.float32), stats
 
 
 def encode_height_r16(h_m: np.ndarray, z_scale: float = Z_SCALE) -> np.ndarray:
@@ -772,17 +1519,12 @@ def _spans_to_pairs(spans: list[tuple[int, int]], n: int) -> list[list[int]]:
     return out
 
 
-def _downsample_loop(xyz: np.ndarray, every: int) -> np.ndarray:
-    return xyz[::every]
-
-
 def _default_views(xyz: np.ndarray, region_name: str) -> list:
     n = len(xyz)
-    k0 = 0
     k_ahead = min(30, max(1, n - 1))
     slug = region_name.lower().replace(" ", "_")
     views = []
-    for name, k in (("start", k0), (f"ride_00_{slug}", n // 4), ("mid", n // 2)):
+    for name, k in (("start", 0), (f"ride_00_{slug}", n // 4), ("mid", n // 2)):
         p = xyz[k % n]
         q = xyz[(k + k_ahead) % n]
         views.append(
@@ -823,8 +1565,11 @@ def convert(
     anchor_m: int = 8,
     smooth_m: int = 6,
     dem_crs: str = "auto",
+    dem_z_unit: str = "auto",
     dem_bounds: tuple[float, float, float, float] | None = None,
     way_ids: set[int] | None = None,
+    name_filters: list[str] | None = None,
+    waypoints: list[tuple[float, float]] | None = None,
     include_paths: bool = False,
     origin: tuple[float, float] | None = None,
     buildings_path: str | Path | None = None,
@@ -836,12 +1581,27 @@ def convert(
     """Run the offline conversion and return the validation report dict."""
     _validate_res(res, "--res")
     osm = load_osm(osm_path)
-    dem = load_dem(dem_path, bounds=dem_bounds, crs=dem_crs)
+    dem = load_dem(dem_path, bounds=dem_bounds, crs=dem_crs, z_unit=dem_z_unit)
     segs, origin_ll, winding = trace_closed_loop(
-        osm, way_ids=way_ids, include_paths=include_paths, direction=direction, origin=origin
+        osm,
+        way_ids=way_ids,
+        name_filters=name_filters,
+        waypoints=waypoints,
+        include_paths=include_paths,
+        direction=direction,
+        origin=origin,
     )
     xy, bridge_mask, tunnel_mask = resample_loop_with_flags(segs, osm, origin_ll, step_m=1.0)
-    z_raw = dem.sample_world_xy(xy[:, 0], xy[:, 1], origin_ll[0], origin_ll[1])
+    # Loop samples MUST fall strictly inside DEM bounds and NOT touch nodata.
+    z_raw, _ = dem.sample_world_xy(
+        xy[:, 0],
+        xy[:, 1],
+        origin_ll[0],
+        origin_ll[1],
+        allow_outside=False,
+        allow_nodata=False,
+        label="loop",
+    )
     z_smooth, smooth_info = smooth_elevations(
         z_raw,
         bridge_mask,
@@ -857,7 +1617,6 @@ def convert(
     bridges_1m = _spans_to_pairs(closed_spans(bridge_mask), n)
     tunnels_1m = _spans_to_pairs(closed_spans(tunnel_mask), n)
 
-    # Validate against optional expected length/climb tolerances
     checks: dict[str, bool] = {}
     if expected_km is not None:
         err = abs(metrics["km"] - expected_km) / max(expected_km, 1e-6) * 100.0
@@ -866,10 +1625,9 @@ def convert(
         err = abs(metrics["climb_1m_m"] - expected_climb_m) / max(expected_climb_m, 1e-6) * 100.0
         checks["climb_ok"] = err <= tolerance_pct
 
-    # Resample height grid for ride dir
     ride_dir = Path(ride_out)
     ride_dir.mkdir(parents=True, exist_ok=True)
-    h_ride = resample_height_grid(dem, res, extent_m, origin_ll[0], origin_ll[1])
+    h_ride, landscape_stats = resample_height_grid(dem, res, extent_m, origin_ll[0], origin_ll[1])
     encode_height_r16(h_ride, z_scale).tofile(ride_dir / "height.r16")
 
     spacing_m = extent_m / (res - 1)
@@ -907,7 +1665,6 @@ def convert(
     }
     (ride_dir / "info.json").write_text(json.dumps(info, indent=1), encoding="utf-8")
 
-    # Minimal 1-node, 1-loop road network matching make_world_level.py / climb_world.py schema
     islands_every = 50
     island_tags = [region_name] * max(1, (n + islands_every - 1) // islands_every)
     net = {
@@ -942,7 +1699,6 @@ def convert(
     }
     (ride_dir / "routes.json").write_text(json.dumps(routes_doc), encoding="utf-8")
 
-    # Optional skyline buildings & water bodies
     water = extract_water(osm, origin_ll[0], origin_ll[1], dem, water_geojson)
     if water:
         (ride_dir / "water.json").write_text(json.dumps(water, indent=1), encoding="utf-8")
@@ -954,11 +1710,10 @@ def convert(
     if buildings:
         (ride_dir / "buildings.json").write_text(json.dumps(buildings, indent=1), encoding="utf-8")
 
-    # Optional plan dir matching make_chain.py output schema
     if plan_out is not None:
         pdir = Path(plan_out)
         pdir.mkdir(parents=True, exist_ok=True)
-        h_plan = resample_height_grid(dem, plan_res, extent_m, origin_ll[0], origin_ll[1])
+        h_plan, _ = resample_height_grid(dem, plan_res, extent_m, origin_ll[0], origin_ll[1])
         np.save(pdir / "height.npy", h_plan)
         zeros = np.zeros((plan_res, plan_res), dtype=np.float16)
         weights = {
@@ -966,7 +1721,7 @@ def convert(
             for k in PLAN_BIOMES
         }
         np.savez_compressed(pdir / "weights.npz", **weights)
-        xyz_10m = _downsample_loop(xyz_1m, 10)
+        xyz_10m = xyz_1m[::10]
         b_10m = [[a // 10, min(b // 10, len(xyz_10m) - 1)] for a, b in bridges_1m]
         t_10m = [[a // 10, min(b // 10, len(xyz_10m) - 1)] for a, b in tunnels_1m]
         (pdir / "roads.json").write_text(
@@ -1054,6 +1809,10 @@ def convert(
     report = {
         "origin_lat": round(origin_ll[0], 6),
         "origin_lon": round(origin_ll[1], 6),
+        "dem_crs": dem.crs,
+        "dem_z_unit": dem.z_unit,
+        "dem_bounds_native": [round(v, 4) for v in dem.bounds_native],
+        "landscape_fill": landscape_stats,
         "expected_direction": direction,
         "winding": winding,
         "metrics": metrics,
@@ -1075,6 +1834,19 @@ def _parse_bounds(raw: str | None) -> tuple[float, float, float, float] | None:
     if len(parts) != 4:
         raise ValueError("--dem-bounds must be xmin,ymin,xmax,ymax")
     return (parts[0], parts[1], parts[2], parts[3])
+
+
+def _parse_waypoints(raw: str | None) -> list[tuple[float, float]] | None:
+    if not raw:
+        return None
+    pts: list[tuple[float, float]] = []
+    for item in raw.split(";"):
+        item = item.strip()
+        if not item:
+            continue
+        lat_s, lon_s = item.split(",")
+        pts.append((float(lat_s.strip()), float(lon_s.strip())))
+    return pts
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -1101,9 +1873,27 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--pad-m", type=int, default=8)
     parser.add_argument("--anchor-m", type=int, default=8)
     parser.add_argument("--smooth-m", type=int, default=6)
-    parser.add_argument("--dem-crs", choices=("auto", "latlon", "meters"), default="auto")
+    parser.add_argument(
+        "--dem-crs",
+        default="auto",
+        help=f"DEM CRS: auto or one of {', '.join(sorted(SUPPORTED_CRS))}",
+    )
+    parser.add_argument(
+        "--dem-z-unit",
+        default="auto",
+        help="DEM vertical unit: auto, meters, ft, or ftus",
+    )
     parser.add_argument("--dem-bounds", help="xmin,ymin,xmax,ymax for untagged GeoTIFFs")
     parser.add_argument("--way-ids", help="Comma-separated OSM way ids to include")
+    parser.add_argument(
+        "--name",
+        dest="name_filters",
+        help="Comma-separated road name filters (e.g. 'West Drive,East Drive')",
+    )
+    parser.add_argument(
+        "--waypoints",
+        help="Semicolon-separated ordered lat,lon waypoints (shortest paths between them)",
+    )
     parser.add_argument("--include-paths", action="store_true")
     parser.add_argument("--origin", help="lat,lon origin (default: mean of loop nodes)")
     parser.add_argument("--buildings", help="Optional NYC Building Footprints GeoJSON")
@@ -1114,6 +1904,11 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
 
     way_ids = {int(x) for x in args.way_ids.split(",") if x.strip()} if args.way_ids else None
+    name_filters = (
+        [x.strip() for x in args.name_filters.split(",") if x.strip()]
+        if args.name_filters
+        else None
+    )
     origin = None
     if args.origin:
         lat_s, lon_s = args.origin.split(",")
@@ -1142,8 +1937,11 @@ def main(argv: list[str] | None = None) -> int:
         anchor_m=args.anchor_m,
         smooth_m=args.smooth_m,
         dem_crs=args.dem_crs,
+        dem_z_unit=args.dem_z_unit,
         dem_bounds=_parse_bounds(args.dem_bounds),
         way_ids=way_ids,
+        name_filters=name_filters,
+        waypoints=_parse_waypoints(args.waypoints),
         include_paths=args.include_paths,
         origin=origin,
         buildings_path=args.buildings,

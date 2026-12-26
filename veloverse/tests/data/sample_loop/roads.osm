@@ -1,19 +1,29 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <osm version="0.6" generator="synthetic">
-  <node id="1" lat="39.997844" lon="-74.0018763"/>
-  <node id="2" lat="39.997844" lon="-73.9981237"/>
-  <node id="3" lat="39.9996407" lon="-73.9981237"/>
-  <node id="4" lat="40.0003593" lon="-73.9981237"/>
-  <node id="5" lat="40.002156" lon="-73.9981237"/>
+  <node id="1" lat="39.997844" lon="-74.0018753"/>
+  <node id="2" lat="39.997844" lon="-73.9981247"/>
+  <node id="3" lat="39.9996407" lon="-73.9981247"/>
+  <node id="4" lat="40.0003593" lon="-73.9981247"/>
+  <node id="5" lat="40.002156" lon="-73.9981247"/>
   <node id="6" lat="40.002156" lon="-74.0"/>
-  <node id="7" lat="40.002156" lon="-74.0018763"/>
-  <node id="8" lat="40.0003593" lon="-74.0018763"/>
-  <node id="9" lat="39.9996407" lon="-74.0018763"/>
-  <node id="10" lat="39.9987424" lon="-73.9969511"/>
-  <node id="20" lat="40.000539" lon="-74.0004691"/>
-  <node id="21" lat="40.000539" lon="-73.9995309"/>
-  <node id="22" lat="39.9996407" lon="-73.9995309"/>
-  <node id="23" lat="39.9996407" lon="-74.0004691"/>
+  <node id="7" lat="40.002156" lon="-74.0018753"/>
+  <node id="8" lat="40.0003593" lon="-74.0018753"/>
+  <node id="9" lat="39.9996407" lon="-74.0018753"/>
+  <node id="10" lat="39.9987424" lon="-73.9969527"/>
+  <node id="11" lat="39.9987424" lon="-73.9981247"/>
+  <node id="12" lat="39.9987424" lon="-73.9969527"/>
+  <node id="20" lat="40.000539" lon="-74.0004688"/>
+  <node id="21" lat="40.000539" lon="-73.9995312"/>
+  <node id="22" lat="39.9996407" lon="-73.9995312"/>
+  <node id="23" lat="39.9996407" lon="-74.0004688"/>
+  <node id="30" lat="40.0016" lon="-74.0008"/>
+  <node id="31" lat="40.0016" lon="-73.9992"/>
+  <node id="32" lat="40.0009" lon="-73.9992"/>
+  <node id="33" lat="40.0009" lon="-74.0008"/>
+  <node id="34" lat="40.00135" lon="-74.0002"/>
+  <node id="35" lat="40.00135" lon="-73.9998"/>
+  <node id="36" lat="40.00115" lon="-73.9998"/>
+  <node id="37" lat="40.00115" lon="-74.0002"/>
   <way id="101">
     <nd ref="1"/>
     <nd ref="2"/>
@@ -23,6 +33,7 @@
   </way>
   <way id="102">
     <nd ref="2"/>
+    <nd ref="11"/>
     <nd ref="3"/>
     <tag k="highway" v="secondary"/>
     <tag k="name" v="East Drive"/>
@@ -81,6 +92,12 @@
     <tag k="highway" v="path"/>
     <tag k="name" v="Side Spur"/>
   </way>
+  <way id="110">
+    <nd ref="11"/>
+    <nd ref="12"/>
+    <tag k="highway" v="residential"/>
+    <tag k="name" v="Side Street"/>
+  </way>
   <way id="201">
     <nd ref="20"/>
     <nd ref="21"/>
@@ -90,4 +107,29 @@
     <tag k="natural" v="water"/>
     <tag k="name" v="Sample Pond"/>
   </way>
+  <way id="202">
+    <nd ref="30"/>
+    <nd ref="31"/>
+    <nd ref="32"/>
+  </way>
+  <way id="203">
+    <nd ref="32"/>
+    <nd ref="33"/>
+    <nd ref="30"/>
+  </way>
+  <way id="204">
+    <nd ref="34"/>
+    <nd ref="35"/>
+    <nd ref="36"/>
+    <nd ref="37"/>
+    <nd ref="34"/>
+  </way>
+  <relation id="301">
+    <member type="way" ref="202" role="outer"/>
+    <member type="way" ref="203" role="outer"/>
+    <member type="way" ref="204" role="inner"/>
+    <tag k="type" v="multipolygon"/>
+    <tag k="natural" v="water"/>
+    <tag k="name" v="Sample Reservoir"/>
+  </relation>
 </osm>

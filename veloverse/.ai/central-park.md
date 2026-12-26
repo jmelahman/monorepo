@@ -4,7 +4,8 @@ Plan for adding Central Park's full Park Drive loop as Veloverse's second playab
 (`riders-can-ride-central-park`). Step 1 covers the audit, data-source licensing table,
 MVP scope, risks, schedule, and an offline converter (`scripts/osm_to_world.py`) tested only on
 synthetic data in `tests/data/sample_loop/`. **No real map data has been downloaded yet** — disk
-is tight (99% full, **14 GB free** on `/` as of 26 Dec 2026) and downloads wait for approval.
+is tight (99% full, **14 GB free** on `/` as of 26 Dec 2026); the director handles disk space, and
+downloads wait for approval.
 
 Prerequisite: `the-game-can-load-more-than-one-map` (Part 1 landed in `b38e19011..874c22b04`;
 Part 2 adds map switching in the Routes page, `LastMap`, `segments.json` key prefixing,
@@ -106,7 +107,13 @@ Part 2 adds map switching in the Routes page, `LastMap`, `segments.json` key pre
 9. **HLOD**: Today `L_World` uses `L_World_HLOD0_Instancing.uasset` (auto-created by the `OpenWorld` template; there are no custom HLOD build scripts in `scripts/`, `Config/`, or `Source/`). `L_CentralPark` gets `L_CentralPark_HLOD0_Instancing.uasset` the same way from `fresh_level()`. Verify distant skyline buildings keep `is_spatially_loaded = False` (or have HLODs) so Midtown/Upper East/West Side silhouettes never pop out across the park.
 10. **Packaging entry**:
     - `Veloverse/Config/DefaultGame.ini`: add `+MapsToCook=(FilePath="/Game/CentralPark/L_CentralPark")` and `+DirectoriesToAlwaysCook=(Path="/Game/CentralPark/Ride")`.
-    - Per `.ai/steam-updates.md`: once chunking is enabled (`bGenerateChunks=True`, `bForceOneChunkPerFile=True`, `-AdditionalIoStoreOptions=-blocksize=1048576`), assign Central Park to its own `PrimaryAssetLabel` chunk (`chunk 10+`) so updates to Central Park don't reshuffle `L_World` (`chunk 1`) or `Rider` (`chunk 2`).
+    - Per `Veloverse/Config/DefaultGame.ini` and `.ai/steam-updates.md`: chunking is enabled
+      (`bGenerateChunks=True`, `bForceOneChunkPerFile=True`, `bDeterministicShaderCodeOrder=True`,
+      1 MiB IoStore blocks), with `0` everything else, `1` `L_World`, and `2` `/Game/Rider`. Add
+      `/Game/CentralPark` to `PrimaryAssetTypesToScan` (`Map` `Directories`) and give the new map
+      one `+PrimaryAssetRules` line under `[/Script/Engine.AssetManagerSettings]` with its own
+      `ChunkId` from `10` up (e.g.
+      `+PrimaryAssetRules=(PrimaryAssetId="Map:/Game/CentralPark/L_CentralPark",Rules=(Priority=-1,ChunkId=10,bApplyRecursively=True,CookRule=Unknown))`).
 11. **Credits**: Display OpenStreetMap and NYC Open Data attributions in the game's Credits / About view (and README/store listing where required).
 
 ---
@@ -136,7 +143,9 @@ Part 2 adds map switching in the Routes page, `LastMap`, `segments.json` key pre
 
 1. **One-way direction (counterclockwise)**:
    - Central Park Drive is mandatory **counterclockwise** for cyclists (verified via `triptins.com` / cycling references).
-   - `scripts/osm_to_world.py` reads OSM `oneway` tags (`yes`/`1`/`true` forward only, `-1` reverse only).
+   - `scripts/osm_to_world.py` reads OSM `oneway:bicycle` ahead of `oneway` (`yes`/`1`/`true` forward only, `-1`/`reverse` reverse only, `no`/`0`/`false` bidirectional for bikes), splits ways at every node shared with another road way, and traces the selected loop via `--way-ids`, `--name` filters, or ordered `--waypoints` (Dijkstra shortest paths, never exhaustive cycle enumeration).
+   - It reads the DEM CRS from GeoTIFF `GeoKeyDirectoryTag` (`34735`) or `--dem-crs` (`epsg:4326`, `epsg:4269`, `epsg:26918`, `epsg:32618`, `epsg:2263`, or explicit `local_meters` for synthetic grids), refuses unknown CRSs, handles vertical units explicitly (`--dem-z-unit`: `meters`, `ft`, `ftus`, or `auto` requiring explicit/GeoTIFF units for `epsg:2263`), and fails if any loop point falls outside the raster or touches nodata.
+   - Multipolygon water relations (`type=multipolygon`, `outer`/`inner` rings) are parsed from both OSM XML and Overpass JSON, keeping islands as `holes`.
    - In our local Unreal coordinate frame (`X = east`, `Y = south`, `Z = up`), a counterclockwise geographic loop (East → North → West → South → East) has **negative signed shoelace area** (`sum(x_i * y_{i+1} - x_{i+1} * y_i) < 0`).
    - When `--direction ccw` is passed, the converter checks the traced loop's signed area: if an undirected loop is clockwise it reverses it; if `oneway` tags force it clockwise it **fails with an error** so bad OSM extraction or wrong turn relations are caught immediately.
 2. **Real loop length & climb**:
@@ -164,7 +173,7 @@ Part 2 adds map switching in the Routes page, `LastMap`, `segments.json` key pre
 4. **Water**: flat water-sheet glTF planes for the main visible bodies (Jacqueline Kennedy Onassis Reservoir, The Lake, Harlem Meer, The Pond, Turtle Pond) each placed at its local DEM surface elevation, reusing Harbour Isle's `sea_material()`.
 5. **Simple skyline**: extruded flat-shaded / matte-glass boxes from NYC Building Footprints `HEIGHTROOF` for buildings within ~400–600 m outside the park boundary (5th Ave, Central Park South, Central Park West, 110th St), merged into tiled `feat_cp_skyline_*.gltf` meshes (reusing `climb_world`'s existing concrete/glass paints — **no bespoke building textures, no interiors, no windows/facades beyond a simple shared material**).
 6. **Menu map & metadata**: `Content/Menu/central_park.{jpg,json}`, `MapDef.h` entry with real `OriginLat`/`OriginLon`, Credits line (`© OpenStreetMap contributors`, `NYC Open Data`).
-7. **Packaging**: own `PrimaryAssetLabel` chunk (`chunk 10+`), or `+MapsToCook` entry if chunking is still deferred.
+7. **Packaging**: one `PrimaryAssetRules` line with `ChunkId=10` (or higher) under `[/Script/Engine.AssetManagerSettings]` in `DefaultGame.ini`, plus `+MapsToCook` and `+DirectoriesToAlwaysCook`.
 
 ### Explicitly left out of MVP (post-19 Jan)
 
@@ -184,7 +193,7 @@ Part 2 adds map switching in the Routes page, `LastMap`, `segments.json` key pre
 | **Intermediate `world_gen/central_park/`** | **~40–80 MB** | `1017²` `height.r16` (2 MB) + 10 `.r8` layers (10 MB) + `road_dist`/`road_fine` (~10–20 MB) + road/skyline/water glTFs (~10–40 MB) + JSONs (~5 MB). Much smaller than `ride_hub`'s 695 MB because it is 1/16 the landscape area and has no custom city kits. |
 | **New `Content/CentralPark/` uassets** | **~80–200 MB** | Small `8×8` World Partition landscape (~15–30 MB), ~15 road glTFs, ~10–20 merged skyline tiles, 5 water planes, `DA_RideTrack`, `L_CentralPark.umap` + HLOD. Reuses 100% of `DZ_Trees`, `Megascans`, `M_WorldGround`/`M_ClimbRoad`. |
 | **Extra player download (compressed IoStore chunk)** | **~40–120 MB** | Landscape + merged untextured skyline boxes + road ribbons + `central_park.jpg` compress very tightly with Oodle Kraken; all heavy tree/ground textures are already in `chunk 1` (`L_World`). **Caveat:** if `bForceOneChunkPerFile=True` is NOT active when shipped, or if a shared mesh/material is dirtied, Steam update size explodes — see `.ai/steam-updates.md`. |
-| **Disk warning (host right now)** | **14 GB free on `/`** | Current free space is dangerously tight for *any* Unreal cook/package (a package snapshot or shader DDC spike needs headroom). Clear old scratch/obsolete artifacts before downloading source data or building `L_CentralPark`. |
+| **Disk warning (host right now)** | **14 GB free on `/`** | Current free space is tight for Unreal cooks/packages (the director handles disk space before downloads or `L_CentralPark` builds start). |
 
 ### FPS risks at Medium quality
 
@@ -199,7 +208,7 @@ Part 2 adds map switching in the Routes page, `LastMap`, `segments.json` key pre
 | # | Step | Unreal time | Notes |
 | --- | --- | --- | --- |
 | 0 | **Done (this step):** `.ai/central-park.md` + `scripts/osm_to_world.py` + synthetic tests | 0 min | No downloads, no Unreal. |
-| 1 | Director/user approves downloads & frees disk headroom (target ≥25–30 GB free) | 0 min | Verify exact tile sizes before fetching. |
+| 1 | Director handles disk space & approves downloads | 0 min | Verify exact tile sizes before fetching. |
 | 2 | Finish `the-game-can-load-more-than-one-map` Part 2 (map picker, `OC_MAP`, `-RideDevMaps`) | ~20–30 min | Build + short capture already planned on that ticket. |
 | 3 | Download clipped source data (Overpass bbox, 1 USGS/NYC DEM tile, Socrata building bbox) & run `scripts/osm_to_world.py` | 0 min | Verify `report.json`: CCW winding, ~9.7–9.8 km, ~104–125 m climb, smooth transverse bridges. |
 | 4 | Write `make_cp_level.py` (roads, `.r8` layers, `road_dist`/`road_fine`, trees, water sheets, extruded skyline tiles) & update `climb_world.py` road/feature folder isolation + `make_menu_map.py` stem support | 0 min | Offline numpy/glTF generation; verify with `road_cover.py` + `preflight.py`. |
@@ -217,7 +226,7 @@ Today is **26 December 2026** (24 days until **19 January 2027**).
 - **Yes, the MVP is realistic by 19 January — *with conditions*:**
   - The total Unreal time for the MVP is modest (~2–3.5 hours) because it reuses `DZ_Trees`, `M_WorldGround`, `MI_WorldRoad`, `road_mesh.py`, `climb_world.py`, and `MapDef.h`.
   - **Main risks to the date:**
-    1. **Disk space** (14 GB free on `/` right now will stall builds/packages until freed).
-    2. **Dependencies on other tickets**: Part 2 of `the-game-can-load-more-than-one-map` and chunking from `small-game-changes-make-small-steam-updates` must land first; if a **crit circuit** also goes ahead of Central Park (as suggested on `the-game-can-load-more-than-one-map`), Central Park's buffer shrinks sharply.
+    1. **Disk space** (14 GB free on `/` right now; the director handles disk space).
+    2. **Dependencies on other tickets**: Part 2 of `the-game-can-load-more-than-one-map` must land first (chunking from `#1319` is already on `master`); if a **crit circuit** also goes ahead of Central Park (as suggested on `the-game-can-load-more-than-one-map`), Central Park's buffer shrinks sharply.
     3. **Real-world data cleanup**: OSM relations for Central Park Drive include pedestrian crossings, bike-lane splits, spurs, and bridge tags that may need manual way filtering before `osm_to_world.py` traces a clean single loop.
     4. **Visual bar**: An extruded-box skyline + reused `DZ_Trees` will look *good and rideable*, clearly recognizable as Central Park, **not** AAA Midtown Manhattan. If the user expects detailed landmarks (Bethesda Terrace, Gapstow Bridge, glass-curtain Midtown towers), **19 January is not realistic** and Central Park should either ship as this clean MVP or slip past release.
