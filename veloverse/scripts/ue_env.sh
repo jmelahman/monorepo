@@ -185,9 +185,23 @@ if [[ ${BASH_SOURCE[0]} == "$0" ]]; then
 	ue_ddc
 	if [ ${#isolate_args[@]} -gt 0 ]; then
 		ue_private_home "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)" "${isolate_args[@]}" || exit 1
-		trap ue_home_release EXIT
-		env HOME="$ue_home" XDG_CONFIG_HOME="$ue_home/.config" "$@"
-		exit $?
+		child=
+		# shellcheck disable=SC2329 # called by traps
+		stop_isolated() {
+			[ -z "$child" ] || kill -TERM "$child" 2>/dev/null || true
+			[ -z "$child" ] || wait "$child" 2>/dev/null || true
+			ue_home_release
+		}
+		trap stop_isolated EXIT
+		trap 'exit 143' TERM
+		trap 'exit 130' INT
+		trap 'exit 129' HUP
+		env HOME="$ue_home" XDG_CONFIG_HOME="$ue_home/.config" "$@" &
+		child=$!
+		wait "$child"
+		rc=$?
+		child=
+		exit "$rc"
 	fi
 	exec "$@"
 fi

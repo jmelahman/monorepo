@@ -3,10 +3,14 @@
 from __future__ import annotations
 
 import importlib.util
+import os
 import pathlib
 import re
 import subprocess
 import sys
+import time
+
+import pytest
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 
@@ -110,6 +114,17 @@ def test_steam_dry_run_exits_zero():
     assert "60.00s" in proc.stdout
 
 
+def test_hero_dry_run_exits_zero():
+    proc = subprocess.run(
+        [sys.executable, str(ROOT / "scripts/build_trailer.py"), "--hero", "--dry-run"],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    assert "OK (0 validation issues)" in proc.stdout
+    assert "20.40s" in proc.stdout
+
+
 def test_build_capture_cmd_isolates_profile():
     bt = _load_module()
     shot = bt.hero_shots()[0]
@@ -121,3 +136,56 @@ def test_build_capture_cmd_isolates_profile():
 
     custom_cmd = bt.build_capture_cmd(shot, 1920, 1080, 30, "/tmp/shot", profile="/tmp/p.json")
     assert custom_cmd[2:6] == ["--isolate", "--profile", "/tmp/p.json", "--"]
+
+
+def _pid_alive(pid: int) -> bool:
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    return True
+
+
+def test_capture_timeout_stops_process_group_and_cleans_home(tmp_path, monkeypatch):
+    bt = _load_module()
+    home = tmp_path / "home"
+    cache = tmp_path / "cache"
+    ddc = tmp_path / "ddc"
+    ue_dir = tmp_path / "ue"
+    (home / ".config" / "Epic").mkdir(parents=True)
+    cache.mkdir()
+    ddc.mkdir()
+    ue_dir.mkdir()
+    pid_file = tmp_path / "pids"
+    ready_file = tmp_path / "ready"
+    stub = tmp_path / "stub.sh"
+    stub.write_text(
+        f"""#!/usr/bin/env bash
+echo $$ >>{pid_file}
+sleep 60 &
+echo $! >>{pid_file}
+echo ready >{ready_file}
+wait
+"""
+    )
+    stub.chmod(0o755)
+    log_path = tmp_path / "capture.log"
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("XDG_CACHE_HOME", str(cache))
+    monkeypatch.setenv("UE_LocalDataCachePath", str(ddc))
+    monkeypatch.setenv("OC_DDC_MIN_MB", "0")
+    monkeypatch.setenv("OC_UE_DIR", str(ue_dir))
+
+    cmd = ["bash", str(ROOT / "scripts/ue_env.sh"), "--isolate", "--", str(stub)]
+    with pytest.raises(subprocess.TimeoutExpired):
+        bt.run_capture_process(cmd, str(log_path), timeout=1.5, term_wait=3.0)
+
+    assert ready_file.exists(), "stub never started"
+    pids = [int(line) for line in pid_file.read_text().splitlines() if line.strip()]
+    assert len(pids) == 2
+    deadline = time.monotonic() + 2.0
+    while any(_pid_alive(p) for p in pids) and time.monotonic() < deadline:
+        time.sleep(0.05)
+    assert not any(_pid_alive(p) for p in pids), f"leftover processes: {pids}"
+    leftovers = list((cache / "veloverse" / "unreal").glob("home-*"))
+    assert leftovers == [], f"leftover private homes: {leftovers}"

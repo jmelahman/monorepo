@@ -23,6 +23,7 @@ import contextlib
 import importlib.util
 import os
 import shutil
+import signal
 import subprocess
 import sys
 import wave
@@ -928,6 +929,31 @@ def encode_raw_and_clean(
     )
 
 
+def run_capture_process(
+    cmd: list[str],
+    log_path: str,
+    timeout: float = 1800,
+    term_wait: float = 15.0,
+) -> int:
+    """Run a capture command in its own session; on timeout, stop the whole process group."""
+    with open(log_path, "wb") as lf:
+        proc = subprocess.Popen(cmd, stdout=lf, stderr=subprocess.STDOUT, start_new_session=True)
+        try:
+            return proc.wait(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            # ue_env.sh --isolate stays as the parent process, so signal the entire group so both
+            # Unreal and ue_env.sh exit (and ue_env.sh's trap removes the private home).
+            with contextlib.suppress(ProcessLookupError):
+                os.killpg(proc.pid, signal.SIGTERM)
+            try:
+                proc.wait(timeout=term_wait)
+            except subprocess.TimeoutExpired:
+                with contextlib.suppress(ProcessLookupError):
+                    os.killpg(proc.pid, signal.SIGKILL)
+                proc.wait()
+            raise
+
+
 def capture_shot(
     shot: Shot,
     width: int,
@@ -939,6 +965,8 @@ def capture_shot(
     min_free_gb: float = 0.0,
     ffmpeg_bin: str | None = None,
     profile: str | None = None,
+    timeout: float = 1800,
+    term_wait: float = 15.0,
 ) -> None:
     shot_dir = os.path.join(clips_dir, shot.name)
     raw_mp4 = _shot_raw_mp4(clips_dir, shot.name)
@@ -960,8 +988,7 @@ def capture_shot(
     cmd = build_capture_cmd(shot, width, height, fps, shot_dir, profile=profile)
     log_path = os.path.join(clips_dir, f"{shot.name}.log")
     print(f"[capture] {shot.name}: {frames} frames @ {width}x{height} {fps}fps ...", flush=True)
-    with open(log_path, "wb") as lf:
-        rc = subprocess.run(cmd, stdout=lf, stderr=subprocess.STDOUT, timeout=1800).returncode
+    rc = run_capture_process(cmd, log_path, timeout=timeout, term_wait=term_wait)
     pngs = _count_pngs(shot_dir)
     print(f"[capture] {shot.name}: exit={rc}, {pngs}/{frames} PNGs", flush=True)
     if pngs < frames:
@@ -1411,7 +1438,10 @@ def validate_shots(shots: list[Shot]) -> list[str]:
     issues: list[str] = []
     for s in shots:
         for arg in s.extra_args:
-            if any(ch.isspace() for ch in arg):
+            # -ExecCmds= takes space-separated console commands passed as a single argv element.
+            if any(ch.isspace() for ch in arg) and not (
+                arg.startswith("-ExecCmds=") and not any(ch in "\t\r\n" for ch in arg)
+            ):
                 issues.append(f"{s.name}: arg contains whitespace: {arg!r}")
         if any(a.startswith("-RideWorkoutSkip=") for a in s.extra_args) and not any(
             a.startswith("-RideWorkout=") for a in s.extra_args
