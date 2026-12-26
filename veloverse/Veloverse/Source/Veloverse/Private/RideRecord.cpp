@@ -1,6 +1,7 @@
 #include "RideRecord.h"
 
 #include "FitFile.h"
+#include "ProfileDevice.h"
 #include "Progress.h"
 #include "RideImport.h"
 
@@ -18,6 +19,7 @@
 namespace
 {
 FString ProfileFile() { return FRideProfile::Folder() / TEXT("profile.json"); }
+FString DeviceFile() { return FRideProfile::Folder() / TEXT("device.json"); }
 
 TSharedPtr<FJsonObject> ReadJson(const FString& File)
 {
@@ -35,6 +37,15 @@ bool WriteJson(const FString& File, const TSharedRef<FJsonObject>& Object)
 	FString Text;
 	FJsonSerializer::Serialize(Object, TJsonWriterFactory<>::Create(&Text));
 	return FFileHelper::SaveStringToFile(Text, *File, FFileHelper::EEncodingOptions::ForceUTF8WithoutBOM);
+}
+
+TSharedRef<FJsonObject> DeviceJson(const Veloverse::FProfileDevice& Device)
+{
+	TSharedRef<FJsonObject> O = MakeShared<FJsonObject>();
+	Veloverse::WriteProfileDevice(
+	    Device, [O](const char* Key, double Value) { O->SetNumberField(UTF8_TO_TCHAR(Key), Value); },
+	    [O](const char* Key, bool Value) { O->SetBoolField(UTF8_TO_TCHAR(Key), Value); });
+	return O;
 }
 
 TSharedRef<FJsonObject> SummaryJson(const Veloverse::FSummary& S)
@@ -163,7 +174,14 @@ bool FRideProfile::Saved() { return IFileManager::Get().FileExists(*ProfileFile(
 FRideProfile FRideProfile::Load()
 {
 	FRideProfile Profile;
-	if (const TSharedPtr<FJsonObject> O = ReadJson(ProfileFile()))
+	const TSharedPtr<FJsonObject> O = ReadJson(ProfileFile());
+	const bool bHasDeviceFile = IFileManager::Get().FileExists(*DeviceFile());
+	const TSharedPtr<FJsonObject> DevO = bHasDeviceFile ? ReadJson(DeviceFile()) : nullptr;
+	if (bHasDeviceFile && !DevO)
+	{
+		UE_LOG(LogTemp, Warning, TEXT("RIDE can't read %s; using default graphics settings"), *DeviceFile());
+	}
+	if (O)
 	{
 		double Value = 0.0;
 		if (O->TryGetNumberField(TEXT("ftp_w"), Value))
@@ -194,10 +212,6 @@ FRideProfile FRideProfile::Load()
 		{
 			Profile.Fov = FMath::Clamp(static_cast<float>(Value), 45.f, 100.f);
 		}
-		if (O->TryGetNumberField(TEXT("hud_scale"), Value))
-		{
-			Profile.HudScale = FMath::Clamp(static_cast<float>(Value), 70.f, 125.f);
-		}
 		const auto Stored = [&O](const char* Key) -> std::optional<std::string>
 		{
 			FString Value;
@@ -223,16 +237,6 @@ FRideProfile FRideProfile::Load()
 		{
 			Profile.TimeOfDay = FMath::Clamp(static_cast<int32>(Value), 0, 3);
 		}
-		// "grass_reach" is % of the standard reach (1.25 of the grass's own distance, 15 Nov);
-		// "grass" before it was % of the grass's own distance, so 125 there is 100 here.
-		if (O->TryGetNumberField(TEXT("grass_reach"), Value))
-		{
-			Profile.Grass = FMath::Clamp(static_cast<float>(Value), 20.f, 160.f);
-		}
-		else if (O->TryGetNumberField(TEXT("grass"), Value))
-		{
-			Profile.Grass = FMath::Clamp(FMath::RoundToFloat(static_cast<float>(Value) / 1.25f), 20.f, 160.f);
-		}
 		if (O->TryGetNumberField(TEXT("look_speed"), Value))
 		{
 			Profile.LookSpeed = FMath::Clamp(static_cast<float>(Value), 25.f, 400.f);
@@ -252,8 +256,6 @@ FRideProfile FRideProfile::Load()
 		O->TryGetBoolField(TEXT("hud"), Profile.bHud);
 		O->TryGetBoolField(TEXT("bike_computer"), Profile.bBikeComputer);
 		O->TryGetBoolField(TEXT("graphs"), Profile.bGraphs);
-		O->TryGetBoolField(TEXT("fps"), Profile.bFps);
-		O->TryGetBoolField(TEXT("tune_graphics"), Profile.bTuneGraphics);
 		Veloverse::FProfileAudio Audio;
 		Veloverse::ReadProfileAudio(
 		    [&](const char* Key)
@@ -267,14 +269,6 @@ FRideProfile FRideProfile::Load()
 		Profile.BikeVolume = Audio.BikeVolume;
 		Profile.AmbienceVolume = Audio.AmbienceVolume;
 		Profile.MusicVolume = Audio.MusicVolume;
-		if (O->TryGetNumberField(TEXT("graphics_quality"), Value))
-		{
-			Profile.GraphicsQuality = FMath::Clamp(static_cast<int32>(Value), -1, 3);
-		}
-		if (O->TryGetNumberField(TEXT("upscaling"), Value))
-		{
-			Profile.Upscaling = FMath::Clamp(static_cast<int32>(Value), 0, 3);
-		}
 		if (O->TryGetNumberField(TEXT("pacer_mode"), Value))
 		{
 			Profile.PacerMode = FMath::Clamp(static_cast<int32>(Value), 0, 2);
@@ -320,6 +314,51 @@ FRideProfile FRideProfile::Load()
 			}
 		}
 	}
+	const auto GetNum = [](const TSharedPtr<FJsonObject>& Obj, const char* Key) -> std::optional<double>
+	{
+		double Read = 0.0;
+		return (Obj && Obj->TryGetNumberField(UTF8_TO_TCHAR(Key), Read)) ? std::optional<double>(Read)
+		                                                                 : std::optional<double>();
+	};
+	const auto GetBool = [](const TSharedPtr<FJsonObject>& Obj, const char* Key) -> std::optional<bool>
+	{
+		bool Read = false;
+		return (Obj && Obj->TryGetBoolField(UTF8_TO_TCHAR(Key), Read)) ? std::optional<bool>(Read)
+		                                                               : std::optional<bool>();
+	};
+	Veloverse::FProfileDevice Device;
+	const Veloverse::EDeviceSource DeviceSource = Veloverse::ResolveProfileDevice(
+	    bHasDeviceFile, [&](const char* Key) { return GetNum(DevO, Key); },
+	    [&](const char* Key) { return GetBool(DevO, Key); }, [&](const char* Key) { return GetNum(O, Key); },
+	    [&](const char* Key) { return GetBool(O, Key); }, Device);
+	Profile.GraphicsQuality = Device.GraphicsQuality;
+	Profile.Upscaling = Device.Upscaling;
+	Profile.bTuneGraphics = Device.bTuneGraphics;
+	Profile.Grass = Device.Grass;
+	Profile.HudScale = Device.HudScale;
+	Profile.bFps = Device.bFps;
+	// Carry machine-specific settings out of a pre-split profile.json once, writing device.json
+	// first so nothing is lost if either write fails.
+	if (DeviceSource == Veloverse::EDeviceSource::MigratedFromProfile && O)
+	{
+		if (WriteJson(DeviceFile(), DeviceJson(Device)))
+		{
+			Veloverse::StripProfileDeviceKeys([&O](const char* Key) { O->RemoveField(UTF8_TO_TCHAR(Key)); });
+			if (!WriteJson(ProfileFile(), O.ToSharedRef()))
+			{
+				UE_LOG(LogTemp, Warning, TEXT("RIDE migrated device.json but couldn't update %s"), *ProfileFile());
+			}
+			else
+			{
+				UE_LOG(LogTemp, Display, TEXT("RIDE moved machine settings to %s"), *DeviceFile());
+			}
+		}
+		else
+		{
+			UE_LOG(LogTemp, Warning, TEXT("RIDE couldn't write %s; keeping settings in %s"), *DeviceFile(),
+			       *ProfileFile());
+		}
+	}
 	return Profile;
 }
 
@@ -337,11 +376,9 @@ void FRideProfile::Save() const
 	O->SetBoolField(TEXT("erg"), bErg);
 	O->SetBoolField(TEXT("set_up"), bSetUp);
 	O->SetNumberField(TEXT("fov"), Fov);
-	O->SetNumberField(TEXT("hud_scale"), HudScale);
 	O->SetNumberField(TEXT("difficulty"), Difficulty);
 	O->SetNumberField(TEXT("weather"), Weather);
 	O->SetNumberField(TEXT("time_of_day"), TimeOfDay);
-	O->SetNumberField(TEXT("grass_reach"), Grass);
 	O->SetNumberField(TEXT("look_speed"), LookSpeed);
 	O->SetNumberField(TEXT("head_sway"), HeadSway);
 	O->SetNumberField(TEXT("bike_sway"), BikeSway);
@@ -349,13 +386,9 @@ void FRideProfile::Save() const
 	O->SetBoolField(TEXT("hud"), bHud);
 	O->SetBoolField(TEXT("bike_computer"), bBikeComputer);
 	O->SetBoolField(TEXT("graphs"), bGraphs);
-	O->SetBoolField(TEXT("fps"), bFps);
 	Veloverse::WriteProfileAudio(
 	    {MasterVolume, BikeVolume, AmbienceVolume, MusicVolume},
 	    [O](const char* Key, double Value) { O->SetNumberField(UTF8_TO_TCHAR(Key), Value); });
-	O->SetNumberField(TEXT("graphics_quality"), GraphicsQuality);
-	O->SetNumberField(TEXT("upscaling"), Upscaling);
-	O->SetBoolField(TEXT("tune_graphics"), bTuneGraphics);
 	O->SetNumberField(TEXT("pacer_mode"), PacerMode);
 	O->SetNumberField(TEXT("pacer_wkg"), PacerWkg);
 	O->SetBoolField(TEXT("pacer_dynamic"), bPacerDynamic);
@@ -385,6 +418,8 @@ void FRideProfile::Save() const
 	Veloverse::WriteProfileGoal(Goal,
 	                            [O](const char* Key, double Value) { O->SetNumberField(UTF8_TO_TCHAR(Key), Value); });
 	WriteJson(ProfileFile(), O);
+	const Veloverse::FProfileDevice Device{GraphicsQuality, Upscaling, bTuneGraphics, Grass, HudScale, bFps};
+	WriteJson(DeviceFile(), DeviceJson(Device));
 }
 
 FLinearColor FRideProfile::Accent() const

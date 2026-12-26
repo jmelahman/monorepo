@@ -106,8 +106,9 @@ int main()
 	Check(M && M->Name == "Tempo Thing", ".mrc named after its file", 0.0);
 	const auto Bare = WorkoutImport::Read("w.erg", "[COURSE DATA]\n0 125\n10 125\n[END COURSE DATA]\n", 250.0);
 	Check(Bare && Near(Bare->Steps[0].Start, 0.5), ".erg without an FTP uses the rider's", Bare ? Bare->Steps[0].Start : 0.0);
-	Check(!WorkoutImport::Read("w.txt", Erg, 250.0) && !WorkoutImport::Read("w.zwo", "<x/>", 250.0),
-	      "other files and empty workouts don't read", 0.0);
+	Check(!WorkoutImport::Read("w.txt", Erg, 250.0) && !WorkoutImport::Read("w.zwo", "<x/>", 250.0) &&
+	          !WorkoutImport::Read("steam_autocloud.vdf", "\"steam_autocloud\" { \"accountid\" \"1\" }", 250.0),
+	      "other files, steam_autocloud.vdf and empty workouts don't read", 0.0);
 
 	// The builder: blocks save as a .zwo that reads back as the same steps.
 	{

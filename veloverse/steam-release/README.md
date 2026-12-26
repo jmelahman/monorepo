@@ -154,3 +154,84 @@ driven by [scripts/build_trailer.py](../scripts/build_trailer.py) (`--steam`) an
 Still missing:
 
 - Upload to Steamworks.
+
+## Steam Cloud (Auto-Cloud)
+
+Progress follows the rider between PCs via **Steam Auto-Cloud** (no Steam Cloud API code needed).
+The game stores rider data in `%LOCALAPPDATA%\Veloverse` on Windows and `~/.config/Veloverse`
+(or `$XDG_CONFIG_HOME/Veloverse`) on Linux (`FRideProfile::Folder`).
+
+Machine-specific settings (`graphics_quality`, `upscaling`, `tune_graphics`, `grass_reach`,
+`hud_scale`, `fps`) live in `device.json` (not synced). On first start with a pre-split
+`profile.json` and no `device.json`, the game migrates those keys (and legacy `grass`) into
+`device.json` and removes them from `profile.json`. If a synced `profile.json` arrives on a new
+PC with no `device.json`, those six settings start at defaults. If `device.json` already exists,
+it always wins over any stale keys in `profile.json`.
+
+### Steamworks settings
+
+Enter these in **Steamworks > Application > Steam Cloud** (set the Workshop Cloud quota at the
+same time):
+
+**Auto-Cloud Root Paths** — five separate patterns (never use `*` on the `Veloverse` root itself):
+
+| Root | Subdirectory | Pattern | OS | Matches |
+| --- | --- | --- | --- | --- |
+| `WinAppDataLocal` | `Veloverse` | `profile.json` | Cross-Platform | XP, FTP, weight, theme, kit, goal, panel, audio, plan, `last_map` |
+| `WinAppDataLocal` | `Veloverse` | `segments.json` | Cross-Platform | Climb segment history and PR ghosts |
+| `WinAppDataLocal` | `Veloverse` | `CustomRoutes.json` | Cross-Platform | Rider-created custom routes |
+| `WinAppDataLocal` | `Veloverse/Workouts` | `*` | Cross-Platform | Custom workouts (`Workouts/*`: `.zwo`, `.erg`, `.mrc`) |
+| `WinAppDataLocal` | `Veloverse/Rides` | `*` | Cross-Platform | Saved rides (`Rides/*`: `.json`, `.fit`, optional `.gpx`) |
+
+Steam matches `Pattern` against filenames inside `Subdirectory` rather than relative paths with
+slashes, so `Workouts/*` and `Rides/*` are entered with `Veloverse/Workouts` and `Veloverse/Rides`
+as the `Subdirectory` and `*` as the `Pattern`.
+
+**Root Override (Linux)** — maps all five Windows rules onto `~/.config/Veloverse`:
+
+| Original Root | OS | New Root | Add/Replace Path | Replace Path |
+| --- | --- | --- | --- | --- |
+| `WinAppDataLocal` | `Linux` | `LinuxHome` | `.config` | **Unchecked (No)** |
+
+With **Replace Path** unchecked, `.config` is inserted between `LinuxHome` and each original
+subdirectory (`Veloverse` → `~/.config/Veloverse`, `Veloverse/Workouts` →
+`~/.config/Veloverse/Workouts`, `Veloverse/Rides` → `~/.config/Veloverse/Rides`). After saving,
+verify Steam creates `steam_autocloud.vdf` in all three Linux directories; Steam Auto-Cloud
+cannot follow a custom `XDG_CONFIG_HOME`.
+
+The game ignores `steam_autocloud.vdf` everywhere (`FRideRecorder::History` reads `*.json`,
+`FRideRecorder::ImportRides` reads `*.fit`/`*.gpx`, `ARidePawn::WorkoutLibrary` accepts only
+`.zwo`/`.erg`/`.mrc`, and `segments.json` / `CustomRoutes.json` are opened by exact filename).
+
+### Must NOT sync
+
+Never add a pattern that covers the whole `Veloverse` folder. These files stay per-PC:
+
+- `strava.json` (Strava OAuth login/tokens)
+- `bridge_key.pem` (phone bridge TLS private key)
+- `bridge_cert.pem` (phone bridge TLS certificate)
+- `bridge_ip.txt` (local LAN address)
+- `bluetooth.json` (paired trainer / heart-rate strap)
+- `running.lock` (local lock file)
+- `device.json` (local graphics settings: `graphics_quality`, `upscaling`, `tune_graphics`, `grass_reach`, `hud_scale`, `fps`)
+
+### Suggested quota (and math)
+
+- **Byte quota per user:** `500 MB` (`524288000` bytes)
+- **File quota per user:** `6000` files
+
+How the sum works out:
+
+- Measured real rides today: **72 rides = 5.3 MB** (~**74 KB/ride**). Each saved ride writes **2
+  files** (`<when>.json` and `<when>.fit`); exporting GPX adds a **3rd file** (`<when>.gpx`).
+- Heavy stress point (`scripts/make_demo_rides.py`): 48 × ~1.5 h rides = **11.74 MB** JSON alone
+  (~**245 KB/ride** JSON; budget ~**250 KB/ride** with `.fit`/`.gpx`).
+- Non-ride files: `profile.json` (~1 KB, 1 file), `segments.json` (~54 KB in the 48-ride demo;
+  budget 2 MB, 1 file), `CustomRoutes.json` (budget 1 MB, 1 file), custom workouts (budget 500
+  files at ~5 KB = 2.5 MB).
+- Over ~1,500 rides (5 rides/week × ~5.7 years):
+  - At measured ~74 KB/ride: `1,500 × 74 KB + 5.5 MB ≈ 117 MB`
+  - At heavy ~250 KB/ride: `1,500 × 250 KB + 5.5 MB ≈ 381 MB`
+  - Worst-case file count (every ride exported to `.gpx`): `1,500 × 3 + 500 + 3 = 5,003 files`
+- `500 MB` / `6000` files leaves comfortable headroom for growth and Steam Workshop uploads (set
+  the Workshop Cloud quota at the same time in Steamworks).

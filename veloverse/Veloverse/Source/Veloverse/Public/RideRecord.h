@@ -1,6 +1,7 @@
 // The rider's profile and their rides, kept between sessions as JSON in the game's Saved folder:
-// ~/.config/Veloverse/profile.json, and a file per ride in ~/.config/Veloverse/Rides. The numbers are
-// RideStats.h's; this is where they're sampled, stored and read back.
+// ~/.config/Veloverse/profile.json (synced), device.json (local graphics settings), and a file per
+// ride in ~/.config/Veloverse/Rides. The numbers are RideStats.h's; this is where they're sampled,
+// stored and read back.
 #pragma once
 
 #include "CoreMinimal.h"
