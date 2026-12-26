@@ -32,7 +32,7 @@ FShownStat Show(const ARidePawn& Pawn, Veloverse::EPanelStat Stat, const Velover
 
 // A stat's icon filling a Size square at X, Y, drawn as shapes so it's sharp at any scale.
 void PaintIcon(const VeloversePaint::FPainter& P, Veloverse::EPanelIcon Icon, float X, float Y, float Size,
-               const FLinearColor& Colour);
+               const FLinearColor& Tint);
 
 // An icon with its tag, from X, its middle at MidY; returns the width. Paint off only measures.
 float PaintMark(const VeloversePaint::FPainter& P, Veloverse::EPanelIcon Icon, const FString& Tag, float X,

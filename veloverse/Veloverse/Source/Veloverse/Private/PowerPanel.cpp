@@ -23,6 +23,7 @@ struct FPanelIconShape
 {
 	const TCHAR* Solid;
 	const TCHAR* Stroke;
+	float Weight = 2.4f; // the strokes'
 };
 
 FPanelIconShape PanelIconShape(Veloverse::EPanelIcon Icon)
@@ -33,13 +34,14 @@ FPanelIconShape PanelIconShape(Veloverse::EPanelIcon Icon)
 	case EPanelIcon::Heart:
 		return {TEXT("M12 20.5 C5.5 15.5 3 12 3 8.4 A4.8 4.8 0 0 1 12 6.4 A4.8 4.8 0 0 1 21 8.4 C21 12 18.5 15.5 12 20.5 Z"), TEXT("")};
 	case EPanelIcon::Cadence: // a turning arrow round the axle
-		return {TEXT("M19.9 7.7 L13.8 8.5 L17.2 2.2 Z M9.8 12 A2.2 2.2 0 1 0 14.2 12 A2.2 2.2 0 1 0 9.8 12 Z"),
-		        TEXT("M19.05 14.57 A7.5 7.5 0 1 1 15.5 5.35")};
+		return {TEXT("M21.4 7.9 L13.2 9.6 L16.6 1.2 Z M9.4 13 A2.6 2.6 0 1 0 14.6 13 A2.6 2.6 0 1 0 9.4 13 Z"),
+		        TEXT("M20.4 14.8 A8.6 8.6 0 1 1 14.9 4.9")};
 	case EPanelIcon::Power: return {TEXT("M14 2.5 L5 13.5 H11 L10 21.5 L19 10.5 H13 Z"), TEXT("")};
 	case EPanelIcon::Load: // rising bars
-		return {TEXT("M3.5 14.5 H7 V20.5 H3.5 Z M10.25 9.5 H13.75 V20.5 H10.25 Z M17 3.5 H20.5 V20.5 H17 Z"), TEXT("")};
+		return {TEXT(""), TEXT("M5 21 V14.5 M12 21 V9 M19 21 V3.5"), 4.4f};
 	case EPanelIcon::Energy: // a battery
-		return {TEXT("M6.5 11 H11.5 V13 H6.5 Z"), TEXT("M3 7 H18.5 V17 H3 Z M22 10.5 V13.5")};
+		return {TEXT(""), TEXT("M4.5 6 H16.5 A2.5 2.5 0 0 1 19 8.5 V15.5 A2.5 2.5 0 0 1 16.5 18 H4.5 A2.5 2.5 0 0 1 2 15.5 V8.5 A2.5 2.5 0 0 1 4.5 6 Z "
+		                       "M22.3 9.5 V14.5 M6 12 H12.5")};
 	case EPanelIcon::Calories: // a flame
 		return {TEXT("M12.5 2.5 C13.5 6.5 18 9.5 18 15 A6 6 0 0 1 6 15 C6 12 7.5 10.5 8.5 8 C9.3 9.8 10 10.5 10.7 11 C12.2 8.5 12.7 5.5 12.5 2.5 Z"),
 		        TEXT("")};
@@ -194,8 +196,10 @@ FShownStat Show(const ARidePawn& Pawn, EPanelStat Stat, const Veloverse::FPanelL
 	return Shown;
 }
 
-void PaintIcon(const FPainter& P, Veloverse::EPanelIcon Icon, float X, float Y, float Size, const FLinearColor& Colour)
+void PaintIcon(const FPainter& P, Veloverse::EPanelIcon Icon, float X, float Y, float Size, const FLinearColor& Tint)
 {
+	// Solid, dimmed towards black instead: where a see-through fill and edge overlap would show.
+	const FLinearColor Colour(Tint.R * Tint.A, Tint.G * Tint.A, Tint.B * Tint.A, 1.f);
 	const FPanelIconShape Shape = PanelIconShape(Icon);
 	const float Scale = Size / 24.f;
 	auto Stroke = [&](TArray<FVector2f> Run, float Weight)
@@ -215,7 +219,7 @@ void PaintIcon(const FPainter& P, Veloverse::EPanelIcon Icon, float X, float Y, 
 	}
 	for (const TArray<FVector2f>& Run : FPainter::Path(Shape.Stroke, X, Y, Scale))
 	{
-		Stroke(Run, 2.4f);
+		Stroke(Run, Shape.Weight);
 	}
 }
 
@@ -250,11 +254,12 @@ void PaintBigPower(const FPainter& P, float X, float Right, float Line, const FS
 	P.Text(Mid, Line, TEXT("W"), P.Font("Bold", 19.f), PanelInk, EAlign::Centre);
 	if (Tag)
 	{
-		P.Text(Mid, Line - 17.f, Tag, P.Font("Bold", 10.f, 0.04f), PanelDim, EAlign::Centre);
+		P.Text(Mid, Line - 17.5f, Tag, P.Font("Bold", 10.f, 0.04f), PanelDim, EAlign::Centre);
 	}
 	if (Zone >= 0)
 	{
-		const float Top = Line - 0.727f * Px; // level with the digits' tops
+		// Level with the digits' tops, or a little over them to leave the tag room.
+		const float Top = Line - 0.727f * Px - (Tag ? 5.5f : 0.f);
 		P.Round(Right - PanelUnitColumn, Top, PanelUnitColumn, 16.f, 5.f, Hex(PanelZoneHex[Zone]));
 		P.Text(Mid, Top + 12.2f, FString::Printf(TEXT("Z%d"), Zone + 1), P.Font("Bold", 12.f), PanelBadgeText, EAlign::Centre);
 	}
