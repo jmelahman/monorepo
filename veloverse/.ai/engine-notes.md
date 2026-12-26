@@ -462,6 +462,11 @@ Megascans with FBX meshes go in three steps, chained in one background run:
   tyres sank in close shots. `ARidePawn::GroundTyres` traces the road or landscape under both
   contact patches and lifts the bike out of the deeper one, at most 15 cm.
 - Name probe scripts `*_probe.py`, not `*_test.py`: the repo's pytest hook collects `out/qa`.
+- Stats and ride summary pictures use a demo rider, never the user's own rides:
+  `scripts/make_demo_rides.py HOME` writes 48 rides up to today. Then run `ride_test.sh` with
+  `HOME=HOME XDG_CONFIG_HOME=HOME/.config` and the real `XDG_CACHE_HOME`, plus
+  `-RideClip=DIR -RideClipStart=12 -RideClipFrames=24 -RideClipMenu=stats` (or `summary`). If a
+  route changes, update its length and climbs in the script from the game's "RIDE segment" lines.
 
 ## Performance (for later)
 
