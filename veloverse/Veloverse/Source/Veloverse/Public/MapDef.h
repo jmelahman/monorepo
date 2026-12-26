@@ -1,0 +1,333 @@
+// Map definitions: each playable map's identity, level, track and road graph, routes, menu map
+// files, start-screen camera spots, regions and geo origin. Plain C++ with no engine types, so
+// tests/map_def_test.cpp checks it without Unreal.
+//
+// Part 1 keeps today's world (Harbour Isle, /Game/World/L_World) as the sole entry so players see
+// no change yet; adding a map later is a new FMapDef entry here plus its level, assets, menu map
+// and packaging chunk.
+#pragma once
+
+#include <algorithm>
+#include <array>
+#include <cctype>
+#include <cstddef>
+#include <cstdint>
+#include <span>
+#include <string>
+#include <string_view>
+
+namespace Veloverse
+{
+struct FMapBackdropSpot
+{
+	const char* Name = "";
+	double XCm = 0.0;
+	double YCm = 0.0;
+	double ZCm = 0.0;
+	double RadiusCm = 5000.0;
+};
+
+struct FMapRegion
+{
+	const char* Name = "";  // display and stats key
+	const char* Match = ""; // primary substring matched on stretch/climb names (case-insensitive)
+	const char* Alias = nullptr; // optional alternate substring (e.g. British spelling, short form)
+	std::uint32_t Colour = 0xBDB6A8; // 0xRRGGBB on maps, charts and HUD stretch bar
+	bool bColourMatchesAlias = false; // true to match Alias when resolving chart/HUD colour
+	bool bListed = true;              // shown as a row in Stats > Regions ridden
+	bool bOffRoadFallback = false;
+	bool bSea = false;
+	bool bCoastal = false;
+	bool bHarbour = false;
+	bool bForest = false;
+	bool bMoor = false;
+	bool bDesert = false;
+	bool bSnow = false;
+	float BirdLevel = 1.f;
+};
+
+// Aggregated biome flags for a stretch name on a map, matching any overlapping regions.
+struct FRegionFlags
+{
+	bool bOffRoadFallback = false;
+	bool bSea = false;
+	bool bCoastal = false;
+	bool bHarbour = false;
+	bool bForest = false;
+	bool bMoor = false;
+	bool bDesert = false;
+	bool bSnow = false;
+	float BirdLevel = 1.f;
+};
+
+struct FMapDef
+{
+	const char* Id = "";             // stable id stored in saved rides ("harbour_isle")
+	const char* DisplayName = "";    // player-facing name ("Harbor Isle")
+	const char* Level = "";          // long package name ("/Game/World/L_World")
+	const char* TrackAsset = "";     // default track asset path
+	const char* RoadGraphAsset = ""; // asset carrying NetNodes/NetRoads/NetTurns/NetPoints
+	std::span<const char* const> Routes;
+	std::span<const char* const> RetiredRoutes;
+	const char* MenuMapJson = "";  // relative to Content/
+	const char* MenuMapImage = ""; // relative to Content/
+	std::span<const FMapBackdropSpot> BackdropSpots;
+	std::span<const char* const> TourStops;
+	const char* DefaultRegion = "";  // fallback start label when no place matches
+	const char* FallbackRegion = ""; // label used for unknown stretches on route maps
+	double OriginLat = -48.876667;   // Point Nemo default for fictional worlds
+	double OriginLon = -123.393333;
+	std::span<const FMapRegion> Regions;
+};
+
+namespace Maps
+{
+inline bool ContainsIgnoreCase(std::string_view Haystack, std::string_view Needle)
+{
+	if (Needle.empty())
+	{
+		return false;
+	}
+	if (Needle.size() > Haystack.size())
+	{
+		return false;
+	}
+	auto Eq = [](char A, char B)
+	{
+		return std::tolower(static_cast<unsigned char>(A)) == std::tolower(static_cast<unsigned char>(B));
+	};
+	return std::search(Haystack.begin(), Haystack.end(), Needle.begin(), Needle.end(), Eq) != Haystack.end();
+}
+
+inline bool EqualsIgnoreCase(std::string_view A, std::string_view B)
+{
+	if (A.size() != B.size())
+	{
+		return false;
+	}
+	for (std::size_t I = 0; I < A.size(); ++I)
+	{
+		if (std::tolower(static_cast<unsigned char>(A[I])) != std::tolower(static_cast<unsigned char>(B[I])))
+		{
+			return false;
+		}
+	}
+	return true;
+}
+
+inline std::string StripPieAndSuffix(std::string_view LevelName)
+{
+	std::string Out(LevelName);
+	const std::size_t Pie = Out.find("UEDPIE_");
+	if (Pie != std::string::npos)
+	{
+		const std::size_t AfterNum = Out.find('_', Pie + 7);
+		if (AfterNum != std::string::npos)
+		{
+			Out.erase(Pie, AfterNum + 1 - Pie);
+		}
+	}
+	const std::size_t Dot = Out.find('.');
+	if (Dot != std::string::npos)
+	{
+		Out.erase(Dot);
+	}
+	return Out;
+}
+
+namespace Detail
+{
+inline constexpr std::array<const char*, 8> HarbourRoutes = {
+    "The Grand Tour",        "Mainland Classic",     "Vael & Frostholm Pass", "Greenwood Forest Loop",
+    "Moor & Sea Cliffs",     "Vael Alpine Loop",     "Frostholm Snow Loop",   "Harbor & Viaduct Loop",
+};
+
+inline constexpr std::array<const char*, 1> HarbourRetiredRoutes = {
+    "Twin Peaks: Vael & Frostholm",
+};
+
+// The design board's Vael still: where its camera stood, in cm ("ride_02_vael" in info.json).
+inline constexpr std::array<FMapBackdropSpot, 1> HarbourBackdrops = {{
+    {"vael_pine_valley", -6022.73 * 100.0, -6151.28 * 100.0, 445.19 * 100.0, 5000.0},
+}};
+
+inline constexpr std::array<const char*, 3> HarbourTourStops = {"QUAY", "GW_C", "MOOR_C"};
+
+// Listed regions appear in Stats > Regions ridden in this order.
+// Harbor (flat urban lakefront/606) and The Coast (Big Sur cliffs/rollers) are distinct regions.
+// Non-listed entries ("Town", "Sands") carry biome/audio flags without adding Stats rows.
+inline constexpr std::array<FMapRegion, 8> HarbourRegions = {{
+    {"Harbor", "Harbor", "Harbour", 0xE08B5A, true, true, false, true, true, true, false, false, false, false, 1.f},
+    {"The Coast", "The Coast", "Coast", 0x5BB5C9, false, true, false, true, true, false, false, false, false, false,
+     1.f},
+    {"Greenwood", "Greenwood", nullptr, 0x4E9A5B, false, true, false, false, false, false, true, false, false, false,
+     1.f},
+    {"Vael", "Vael", nullptr, 0xD9D4CC, false, true, true, false, false, false, false, true, false, false, 0.35f},
+    {"The Moor", "The Moor", "Moor", 0xA77BC0, false, true, true, false, false, false, false, true, false, false,
+     0.5f},
+    {"Frostholm", "Frostholm", "Frost", 0xDCEEFF, false, true, true, false, false, false, false, true, false, true,
+     0.12f},
+    {"Town", "Town", nullptr, 0xE08B5A, false, false, false, true, false, true, false, false, false, false, 1.f},
+    {"Sands", "Sands", nullptr, 0xBDB6A8, false, false, false, false, false, false, false, false, true, false, 1.f},
+}};
+
+inline constexpr std::array<FMapDef, 1> Registry = {{
+    {
+        "harbour_isle",
+        "Harbor Isle",
+        "/Game/World/L_World",
+        "/Game/World/Ride/DA_RideTrack.DA_RideTrack",
+        "/Game/World/Ride/DA_RideTrack.DA_RideTrack",
+        HarbourRoutes,
+        HarbourRetiredRoutes,
+        "Menu/map.json",
+        "Menu/map.jpg",
+        HarbourBackdrops,
+        HarbourTourStops,
+        "Harbor",
+        "The Coast",
+        -48.876667, // Point Nemo
+        -123.393333,
+        HarbourRegions,
+    },
+}};
+} // namespace Detail
+
+inline std::span<const FMapDef> AllMaps() { return Detail::Registry; }
+
+inline const FMapDef& DefaultMap() { return Detail::Registry[0]; }
+
+inline const FMapDef* FindById(std::string_view Id)
+{
+	if (Id.empty())
+	{
+		return nullptr;
+	}
+	for (const FMapDef& M : Detail::Registry)
+	{
+		if (EqualsIgnoreCase(M.Id, Id))
+		{
+			return &M;
+		}
+	}
+	return nullptr;
+}
+
+inline const FMapDef& FindOrDefault(std::string_view Id)
+{
+	const FMapDef* Found = FindById(Id);
+	return Found ? *Found : DefaultMap();
+}
+
+inline const FMapDef* FindByLevel(std::string_view LevelName)
+{
+	if (LevelName.empty())
+	{
+		return nullptr;
+	}
+	const std::string Clean = StripPieAndSuffix(LevelName);
+	for (const FMapDef& M : Detail::Registry)
+	{
+		if (EqualsIgnoreCase(M.Level, Clean))
+		{
+			return &M;
+		}
+	}
+	return nullptr;
+}
+
+// Old rides saved before map ids existed have an empty/missing "map" field and belong to today's
+// default world. Unknown non-empty ids are preserved verbatim so rides from another build/map are
+// not silently reassigned to Harbour Isle.
+inline std::string_view ResolveRideMapId(std::string_view StoredMapId)
+{
+	return StoredMapId.empty() ? std::string_view(DefaultMap().Id) : StoredMapId;
+}
+
+inline bool IsRetiredRoute(const FMapDef& Map, std::string_view Title)
+{
+	for (const char* Retired : Map.RetiredRoutes)
+	{
+		if (EqualsIgnoreCase(Retired, Title))
+		{
+			return true;
+		}
+	}
+	return false;
+}
+
+inline std::uint32_t RegionColourHex(const FMapDef& Map, std::string_view Name, std::uint32_t Fallback = 0xBDB6A8)
+{
+	// Match aliases marked for colour first (preserves Harbour -> Harbor orange priority).
+	for (const FMapRegion& R : Map.Regions)
+	{
+		if (R.bListed && R.bColourMatchesAlias && R.Alias && ContainsIgnoreCase(Name, R.Alias))
+		{
+			return R.Colour;
+		}
+	}
+	for (const FMapRegion& R : Map.Regions)
+	{
+		if (R.bListed && ContainsIgnoreCase(Name, R.Match))
+		{
+			return R.Colour;
+		}
+	}
+	return Fallback;
+}
+
+inline std::string_view RegionLabel(const FMapDef& Map, std::string_view Name)
+{
+	for (const FMapRegion& R : Map.Regions)
+	{
+		if (!R.bListed || !R.Alias)
+		{
+			continue;
+		}
+		if (Name == R.Alias)
+		{
+			return R.Name;
+		}
+	}
+	if (EqualsIgnoreCase(Map.Id, "harbour_isle") && Name == "Harbour Isle")
+	{
+		return Map.DefaultRegion;
+	}
+	return Name;
+}
+
+inline FRegionFlags RegionFlagsFor(const FMapDef& Map, std::string_view StretchName)
+{
+	FRegionFlags Out;
+	bool bBirdSet = false;
+	for (const FMapRegion& R : Map.Regions)
+	{
+		const bool bHit =
+		    ContainsIgnoreCase(StretchName, R.Match) || (R.Alias && ContainsIgnoreCase(StretchName, R.Alias));
+		if (!bHit)
+		{
+			continue;
+		}
+		Out.bOffRoadFallback = Out.bOffRoadFallback || R.bOffRoadFallback;
+		Out.bSea = Out.bSea || R.bSea;
+		Out.bCoastal = Out.bCoastal || R.bCoastal;
+		Out.bHarbour = Out.bHarbour || R.bHarbour;
+		Out.bForest = Out.bForest || R.bForest;
+		Out.bMoor = Out.bMoor || R.bMoor;
+		Out.bDesert = Out.bDesert || R.bDesert;
+		Out.bSnow = Out.bSnow || R.bSnow;
+		if (!bBirdSet || R.BirdLevel < Out.BirdLevel)
+		{
+			Out.BirdLevel = R.BirdLevel;
+			bBirdSet = true;
+		}
+	}
+	return Out;
+}
+
+inline bool StretchHasSea(const FMapDef& Map, std::string_view StretchName)
+{
+	return RegionFlagsFor(Map, StretchName).bSea;
+}
+} // namespace Maps
+} // namespace Veloverse

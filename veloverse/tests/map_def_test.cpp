@@ -1,0 +1,110 @@
+// Checks MapDef.h without the engine. Run with tests/run.sh.
+#include "MapDef.h"
+
+#include <cmath>
+#include <cstdio>
+#include <string_view>
+
+using namespace Veloverse;
+
+static int Failures = 0;
+
+static void Check(bool Ok, const char* What)
+{
+	std::printf("%s %s\n", Ok ? "ok  " : "FAIL", What);
+	Failures += Ok ? 0 : 1;
+}
+
+static bool Near(double A, double B, double Tol = 1e-6) { return std::abs(A - B) <= Tol; }
+
+int main()
+{
+	// Registry has today's world as its sole entry.
+	Check(Maps::AllMaps().size() == 1, "registry has exactly one map in Part 1");
+	const FMapDef& Def = Maps::DefaultMap();
+	Check(std::string_view(Def.Id) == "harbour_isle", "default map id is harbour_isle");
+	Check(std::string_view(Def.DisplayName) == "Harbor Isle", "default display name is Harbor Isle");
+	Check(std::string_view(Def.Level) == "/Game/World/L_World", "default level is /Game/World/L_World");
+	Check(std::string_view(Def.TrackAsset) == "/Game/World/Ride/DA_RideTrack.DA_RideTrack",
+	      "default track asset path matches");
+	Check(std::string_view(Def.RoadGraphAsset) == "/Game/World/Ride/DA_RideTrack.DA_RideTrack",
+	      "default road graph asset path matches");
+	Check(std::string_view(Def.MenuMapJson) == "Menu/map.json", "menu map json matches");
+	Check(std::string_view(Def.MenuMapImage) == "Menu/map.jpg", "menu map image matches");
+	Check(Def.Routes.size() == 8, "default map lists 8 built-in routes");
+	Check(Def.RetiredRoutes.size() == 1, "default map lists 1 retired route");
+	Check(Maps::IsRetiredRoute(Def, "Twin Peaks: Vael & Frostholm"), "retired route recognized");
+	Check(!Maps::IsRetiredRoute(Def, "The Grand Tour"), "active route is not retired");
+	Check(Def.BackdropSpots.size() == 1, "default map has 1 backdrop spot");
+	Check(Near(Def.BackdropSpots[0].XCm, -602273.0) && Near(Def.BackdropSpots[0].YCm, -615128.0) &&
+	          Near(Def.BackdropSpots[0].ZCm, 44519.0),
+	      "backdrop spot matches ride_02_vael coordinates");
+	Check(Def.TourStops.size() == 3 && std::string_view(Def.TourStops[0]) == "QUAY", "tour stops match");
+	Check(Near(Def.OriginLat, -48.876667) && Near(Def.OriginLon, -123.393333), "geo origin is Point Nemo");
+
+	// Id and level lookups.
+	Check(Maps::FindById("harbour_isle") == &Def, "FindById finds harbour_isle");
+	Check(Maps::FindById("HARBOUR_ISLE") == &Def, "FindById is case-insensitive");
+	Check(Maps::FindById("central_park") == nullptr, "FindById returns null for unknown map");
+	Check(Maps::FindById("") == nullptr, "FindById returns null for empty id");
+	Check(&Maps::FindOrDefault("") == &Def, "FindOrDefault returns default for empty id");
+	Check(&Maps::FindOrDefault("central_park") == &Def, "FindOrDefault returns default for unknown id");
+
+	Check(Maps::FindByLevel("/Game/World/L_World") == &Def, "FindByLevel matches bare package");
+	Check(Maps::FindByLevel("/Game/World/L_World.L_World") == &Def, "FindByLevel strips object suffix");
+	Check(Maps::FindByLevel("/Game/World/UEDPIE_0_L_World") == &Def, "FindByLevel strips PIE prefix");
+	Check(Maps::FindByLevel("/Game/Coast/L_Coast") == nullptr, "FindByLevel returns null for test level");
+
+	// Ride map id resolution: missing/empty -> default map; unknown non-empty preserved.
+	Check(Maps::ResolveRideMapId("") == "harbour_isle", "old ride without map id counts as harbour_isle");
+	Check(Maps::ResolveRideMapId("harbour_isle") == "harbour_isle", "explicit harbour_isle preserved");
+	Check(Maps::ResolveRideMapId("central_park") == "central_park", "future map id preserved verbatim");
+
+	// Regions: colours, labels and listed order.
+	int Listed = 0;
+	for (const FMapRegion& R : Def.Regions)
+	{
+		if (R.bListed)
+		{
+			++Listed;
+		}
+	}
+	Check(Listed == 6, "6 listed regions match Stats > Regions ridden");
+	Check(Maps::RegionColourHex(Def, "Harbor") == 0xE08B5A, "Harbor colour matches");
+	Check(Maps::RegionColourHex(Def, "Harbour Town") == 0xE08B5A, "Harbour alias colour matches");
+	Check(Maps::RegionColourHex(Def, "The Coast") == 0x5BB5C9, "The Coast colour matches");
+	Check(Maps::RegionColourHex(Def, "Greenwood") == 0x4E9A5B, "Greenwood colour matches");
+	Check(Maps::RegionColourHex(Def, "Vael") == 0xD9D4CC, "Vael colour matches");
+	Check(Maps::RegionColourHex(Def, "The Moor") == 0xA77BC0, "The Moor colour matches");
+	Check(Maps::RegionColourHex(Def, "Frostholm") == 0xDCEEFF, "Frostholm colour matches");
+	Check(Maps::RegionColourHex(Def, "Unknown", 0xBDB6A8) == 0xBDB6A8, "unknown region returns fallback colour");
+	Check(Maps::RegionColourHex(Def, "Moor & Sea Cliffs", 0xBDB6A8) == 0xBDB6A8,
+	      "climb title matching preserves old exact colour behaviour");
+
+	Check(Maps::RegionLabel(Def, "Harbour") == "Harbor", "Harbour normalizes to Harbor");
+	Check(Maps::RegionLabel(Def, "Harbour Isle") == "Harbor", "Harbour Isle normalizes to Harbor");
+	Check(Maps::RegionLabel(Def, "Greenwood") == "Greenwood", "Greenwood label unchanged");
+	Check(Maps::RegionLabel(Def, "The Coast") == "The Coast", "The Coast label unchanged");
+
+	// Biome flags for audio, surface, snow and birds.
+	const FRegionFlags Harbour = Maps::RegionFlagsFor(Def, "Harbour");
+	Check(Harbour.bSea && Harbour.bCoastal && Harbour.bHarbour && !Harbour.bForest && !Harbour.bSnow,
+	      "Harbour flags match");
+	const FRegionFlags Coast = Maps::RegionFlagsFor(Def, "The Coast");
+	Check(Coast.bSea && Coast.bCoastal && !Coast.bHarbour && !Coast.bOffRoadFallback, "Coast flags match");
+	const FRegionFlags Town = Maps::RegionFlagsFor(Def, "Old Town");
+	Check(Town.bSea && Town.bHarbour && !Town.bCoastal, "Town flags match");
+	const FRegionFlags Forest = Maps::RegionFlagsFor(Def, "Greenwood");
+	Check(Forest.bForest && !Forest.bMoor && Near(Forest.BirdLevel, 1.f), "Greenwood flags match");
+	const FRegionFlags Vael = Maps::RegionFlagsFor(Def, "Vael");
+	Check(Vael.bOffRoadFallback && Vael.bMoor && !Vael.bSnow && Near(Vael.BirdLevel, 0.35f), "Vael flags match");
+	const FRegionFlags Moor = Maps::RegionFlagsFor(Def, "Moorland");
+	Check(Moor.bOffRoadFallback && Moor.bMoor && !Moor.bSnow && Near(Moor.BirdLevel, 0.5f), "Moor flags match");
+	const FRegionFlags Frost = Maps::RegionFlagsFor(Def, "Frostholm");
+	Check(Frost.bOffRoadFallback && Frost.bMoor && Frost.bSnow && Near(Frost.BirdLevel, 0.12f), "Frostholm flags match");
+	const FRegionFlags Sands = Maps::RegionFlagsFor(Def, "Red Sands");
+	Check(Sands.bDesert && !Sands.bCoastal && !Sands.bSea, "Sands flags match");
+
+	std::printf("%s\n", Failures ? "FAILED" : "passed");
+	return Failures ? 1 : 0;
+}
