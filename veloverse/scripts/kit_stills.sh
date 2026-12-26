@@ -27,8 +27,18 @@ ue_ddc # chosen before HOME is replaced: a private one would build every mesh ag
 echo "kit_stills: cache $UE_LocalDataCachePath"
 
 # The pictures are loose files beside the project's content, as a package has them.
-mkdir -p "$UE_DIR/Veloverse/Content/Menu/Kit" || exit 1
-install -m 644 "$here"/../Veloverse/Kit/*.jpg "$UE_DIR/Veloverse/Content/Menu/Kit/" || exit 1
+kit_dir=$UE_DIR/Veloverse/Content/Menu/Kit
+[ -d "$kit_dir" ] || mkdir -p "$kit_dir" || exit 1
+for jpg in "$here"/../Veloverse/Kit/*.jpg; do
+	[ -e "$jpg" ] || {
+		echo "kit_stills: no $here/../Veloverse/Kit/*.jpg" >&2
+		exit 1
+	}
+	dst=$kit_dir/${jpg##*/}
+	if [ ! -f "$dst" ] || ! cmp -s "$jpg" "$dst"; then
+		install -m 644 "$jpg" "$dst" || exit 1
+	fi
+done
 
 # Level 13, of the 20 that unlock every bike.
 profile=$(mktemp) || exit 1

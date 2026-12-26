@@ -27,6 +27,7 @@ fi
 bash "$here/source_stamp.sh" "$UE_DIR"/Veloverse || exit 1
 # Hashed before the build: an edit made while it runs then counts as not built.
 source=$(python3 "$here/library_stamp.py" source "$UE_DIR"/Veloverse) || exit 1
+rules=$(python3 -I "$here/syntax_check.py" --print-rules-hash "$UE_DIR"/Veloverse) || exit 1
 start=$SECONDS
 # setsid gives the build its own process group, so timeout's signal reaches dotnet and the
 # compilers too.
@@ -44,6 +45,7 @@ fi
 grep -a -E ' error|Result:' "$log" | head -20
 if [ "$code" = 0 ]; then
 	python3 "$here/library_stamp.py" record "$UE_DIR"/Veloverse "$source" || exit 1
+	python3 -I "$here/syntax_check.py" --save-rules "$UE_DIR"/Veloverse "$rules" || exit 1
 fi
 echo "exit $code after $((SECONDS - start))s"
 exit "$code"

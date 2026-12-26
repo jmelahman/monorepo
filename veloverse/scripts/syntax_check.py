@@ -2,11 +2,12 @@
 """Compile-check this checkout's Unreal C++ without an Unreal job or an editor. Run it through
 scripts/syntax_check.sh, which enters vv.
 
-It borrows from the last real build, read only: the engine's clang, the flags and definitions in
-the project's response files, the shared precompiled header and the UHT manifest. Generated headers
-are never borrowed: UnrealHeaderTool makes them from this checkout into a private folder, so
-another worktree's build can't poison the check. UHT and clang run in a bwrap where only that
-folder is writable, so nothing in the engine or the shared project can change.
+It borrows from a real build, read only: the engine's clang, the shared precompiled header, and the
+response files, Definitions headers and UHT manifest saved by build_editor.sh for this checkout's
+Build.cs, Target.cs and .uproject files. Generated headers are never borrowed: UnrealHeaderTool
+makes them from this checkout into a private folder, so another worktree's build can't poison the
+check. UHT and clang run in a bwrap where only that folder is writable, so nothing in the engine or
+the shared project can change.
 
 Checked: changed .cpp files, the .cpp files that include a changed header (directly or not) and
 the generated code of a module whose reflected headers that reaches. "Changed" is against the
@@ -15,6 +16,8 @@ merge base with master, including uncommitted and untracked files. Nothing is li
 
 import argparse
 import concurrent.futures
+import gzip
+import hashlib
 import json
 import os
 import re
@@ -28,10 +31,153 @@ from pathlib import Path
 VELOVERSE = Path(__file__).resolve().parent.parent
 PROJECT = Path(os.environ.get("OC_SYNTAX_PROJECT") or "/workspace/ue/Veloverse")
 SOURCE = VELOVERSE / "Veloverse" / "Source"
+UPROJECT = VELOVERSE / "Veloverse" / "Veloverse.uproject"
 INCLUDE = re.compile(r'^\s*#\s*include\s+["<]([^">]+)[">]', re.M)
 REFLECTED = re.compile(r"^\s*U(CLASS|STRUCT|ENUM|INTERFACE|DELEGATE)\b", re.M)
 PCH_TROUBLE = re.compile(r"PCH file|precompiled header|has been modified since the precompiled")
+SHARED_RSP = re.compile(r'^@"(.+)"$', re.M)
+INCLUDE_FILE = re.compile(r'^-include "(.+)"$', re.M)
 HEADERS = (".h", ".inl")
+RULES_DIR_NAME = "syntax_rules"
+MANIFEST_GZ = "VeloverseEditor.uhtmanifest.gz"
+MAX_RULES_SNAPSHOTS = 16
+
+
+def rules_hash(source_dir, uproject_path):
+    """SHA-256 of the project's .uproject and every *.Build.cs / *.Target.cs under `source_dir`."""
+    source_dir = Path(source_dir)
+    uproject_path = Path(uproject_path)
+    entries = []
+    if uproject_path.is_file():
+        entries.append(("Veloverse.uproject", uproject_path))
+    for folder, _, names in os.walk(source_dir, followlinks=True):
+        for name in names:
+            if name.endswith((".Build.cs", ".Target.cs")):
+                path = Path(folder) / name
+                rel = f"Source/{path.relative_to(source_dir).as_posix()}"
+                entries.append((rel, path))
+    digest = hashlib.sha256()
+    for rel, path in sorted(entries):
+        data = path.read_bytes()
+        digest.update(f"{rel}\0{len(data)}\0".encode() + data)
+    return digest.hexdigest()
+
+
+def rules_root(project):
+    return Path(project) / "Intermediate/Build/Linux" / RULES_DIR_NAME
+
+
+def _prune_snapshots(root, keep_name):
+    snaps = []
+    for entry in root.iterdir():
+        meta = entry / "meta.json"
+        if entry.name == keep_name or entry.name.startswith(".") or not meta.is_file():
+            continue
+        snaps.append((meta.stat().st_mtime_ns, entry))
+    snaps.sort(reverse=True)
+    for _, old in snaps[MAX_RULES_SNAPSHOTS - 1 :]:
+        shutil.rmtree(old, ignore_errors=True)
+
+
+def save_rules(project, expected_hash):
+    """Save the build's UHT manifest, response files and Definitions headers under `expected_hash`.
+
+    Called by build_editor.sh after a successful build so syntax_check.py never reads another
+    branch's response files. Returns 0 when saved (or skipped because rules changed mid-build or no
+    UHT manifest exists, e.g. stub builds in tests).
+    """
+    project = Path(project)
+    now = rules_hash(project / "Source", project / "Veloverse.uproject")
+    if now != expected_hash:
+        print(
+            f"syntax_check: build rules changed during build ({expected_hash[:12]} -> {now[:12]});"
+            " not saving snapshot",
+            file=sys.stderr,
+        )
+        return 0
+    build = project / "Intermediate/Build/Linux"
+    manifest_path = build / "VeloverseEditor/VeloverseEditor.uhtmanifest"
+    if not manifest_path.is_file():
+        return 0
+    manifest_bytes = manifest_path.read_bytes()
+    manifest = json.loads(manifest_bytes)
+    root = rules_root(project)
+    root.mkdir(parents=True, exist_ok=True)
+    stage = Path(tempfile.mkdtemp(prefix=f".{expected_hash[:12]}.", dir=root))
+    old = None
+    try:
+        stage.chmod(0o755)
+        with gzip.open(stage / MANIFEST_GZ, "wb", compresslevel=6) as out:
+            out.write(manifest_bytes)
+        modules_meta = {}
+        for mod in manifest["Modules"]:
+            if not mod["SaveExportedHeaders"]:
+                continue
+            name = mod["Name"]
+            folder = build / "x64/UnrealEditor/Development" / name
+            real = sorted(p for p in folder.glob("*.cpp.o.rsp") if ".gen." not in p.name)
+            if not real:
+                print(
+                    f"syntax_check: no response file in {folder}; not saving snapshot",
+                    file=sys.stderr,
+                )
+                return 0
+            template = real[0].read_text()
+            mod_stage = stage / name
+            mod_stage.mkdir()
+            (mod_stage / "template.cpp.o.rsp").write_text(template)
+            shared_meta = []
+            for i, shared in enumerate(SHARED_RSP.findall(template)):
+                fname = f"{i}-{Path(shared).name}"
+                shutil.copyfile(shared, mod_stage / fname)
+                shared_meta.append({"path": shared, "file": fname})
+            includes_meta = []
+            for i, inc in enumerate(INCLUDE_FILE.findall(template)):
+                fname = f"{i}-{Path(inc).name}"
+                shutil.copyfile(inc, mod_stage / fname)
+                includes_meta.append({"path": inc, "file": fname})
+            modules_meta[name] = {"shared": shared_meta, "includes": includes_meta}
+        meta = {"rules_hash": expected_hash, "modules": modules_meta}
+        (stage / "meta.json").write_text(json.dumps(meta, indent=2) + "\n")
+        target = root / expected_hash
+        if target.exists():
+            old = Path(tempfile.mkdtemp(prefix=f".old-{expected_hash[:12]}.", dir=root))
+            old.rmdir()
+            target.rename(old)
+        stage.rename(target)
+        stage = None
+        _prune_snapshots(root, expected_hash)
+    finally:
+        if stage is not None:
+            shutil.rmtree(stage, ignore_errors=True)
+        if old is not None:
+            shutil.rmtree(old, ignore_errors=True)
+    return 0
+
+
+def load_rules_snapshot(project, digest):
+    """Return (snapshot_dir, meta, manifest) for `digest`, or raise Unavailable."""
+    snap = rules_root(project) / digest
+    meta_path = snap / "meta.json"
+    manifest_path = snap / MANIFEST_GZ
+    if not meta_path.is_file() or not manifest_path.is_file():
+        raise Unavailable(
+            f"no saved response files for this checkout's Build.cs/Target.cs/.uproject"
+            f" ({digest[:12]}); run build_editor.sh"
+        )
+    try:
+        meta = json.loads(meta_path.read_text())
+        if meta.get("rules_hash") != digest:
+            raise Unavailable(
+                f"saved response file snapshot ({digest[:12]}) is corrupt; run build_editor.sh"
+            )
+        with gzip.open(manifest_path, "rb") as inp:
+            manifest = json.loads(inp.read())
+    except (OSError, ValueError) as error:
+        raise Unavailable(
+            f"could not read saved response files ({digest[:12]}): {error}; run build_editor.sh"
+        ) from None
+    return snap, meta, manifest
 
 
 class Unavailable(Exception):
@@ -195,7 +341,8 @@ def generate_headers(engine, private, manifest, limit):
     (private / "manifest.uhtmanifest").write_text(json.dumps(manifest))
     # A private project file, or UnrealBuildTool writes its config cache into the shared one.
     (private / "project").mkdir()
-    shutil.copyfile(PROJECT / "Veloverse.uproject", private / "project" / "Veloverse.uproject")
+    uproject = UPROJECT if UPROJECT.is_file() else PROJECT / "Veloverse.uproject"
+    shutil.copyfile(uproject, private / "project" / "Veloverse.uproject")
     dotnet = sorted((engine / "Binaries/ThirdParty/DotNet").glob("*/linux-x64/dotnet"))
     if not dotnet:
         raise Unavailable(f"no dotnet under {engine}")
@@ -245,13 +392,11 @@ def checkout_path(name):
 def check(args, private):
     start = time.monotonic()
     engine = Path(os.environ.get("UE_ROOT") or "") / "Engine"
-    build = PROJECT / "Intermediate/Build/Linux"
-    manifest_path = build / "VeloverseEditor/VeloverseEditor.uhtmanifest"
-    if not manifest_path.is_file():
-        raise Unavailable(f"no {manifest_path}: build_editor.sh has to have run once")
     if not (PROJECT / "Source").samefile(SOURCE):
         raise Unavailable(f"{PROJECT}/Source isn't this checkout's {SOURCE}")
-    manifest = json.loads(manifest_path.read_text())
+    uproject = UPROJECT if UPROJECT.is_file() else PROJECT / "Veloverse.uproject"
+    digest = rules_hash(SOURCE, uproject)
+    snap, meta, manifest = load_rules_snapshot(PROJECT, digest)
     modules = [SOURCE / m["Name"] for m in manifest["Modules"] if m["SaveExportedHeaders"]]
     sources = {
         p: p.read_text(errors="replace")
@@ -294,26 +439,45 @@ def check(args, private):
 
     commands = []
     for index, (label, module, source) in enumerate(units):
-        folder = build / "x64/UnrealEditor/Development" / module
-        # Any of the module's real compiles will do: they differ only in the file names.
-        real = sorted(p for p in folder.glob("*.cpp.o.rsp") if ".gen." not in p.name)
-        if not real:
-            raise Unavailable(f"no response file in {folder}: build_editor.sh has to have run")
-        template = real[0].read_text()
+        mod_dir = snap / module
+        template_path = mod_dir / "template.cpp.o.rsp"
+        mod_meta = meta.get("modules", {}).get(module)
+        if not template_path.is_file() or mod_meta is None:
+            raise Unavailable(
+                f"no saved response file for {module} ({digest[:12]}); run build_editor.sh"
+            )
+        template = template_path.read_text()
         flags = template
-        # The include paths are in a second, shared response file.
-        for shared in re.findall(r'^@"(.+)"$', template, re.M):
-            text = Path(shared).read_text()
+        # The include paths are in a second, shared response file, and module defines in a header.
+        for entry in mod_meta.get("shared", []):
+            saved = mod_dir / entry["file"]
+            if not saved.is_file():
+                raise Unavailable(
+                    f"missing saved response file {entry['file']} ({digest[:12]});"
+                    " run build_editor.sh"
+                )
+            text = saved.read_text()
             flags += text
             for old, new in renames.items():
                 text = text.replace(f'"{old}"', f'"{new}"')
-            (private / f"{module}.Shared.rsp").write_text(text)
-            template = template.replace(f'@"{shared}"', f'@"{private}/{module}.Shared.rsp"')
+            dest = private / f"{module}.{entry['file']}"
+            dest.write_text(text)
+            template = template.replace(f'@"{entry["path"]}"', f'@"{dest}"')
+        for entry in mod_meta.get("includes", []):
+            saved = mod_dir / entry["file"]
+            if not saved.is_file():
+                raise Unavailable(
+                    f"missing saved definitions header {entry['file']} ({digest[:12]});"
+                    " run build_editor.sh"
+                )
+            dest = private / f"{module}.{entry['file']}"
+            shutil.copyfile(saved, dest)
+            template = template.replace(f'-include "{entry["path"]}"', f'-include "{dest}"')
         rsp = private / f"{index}.rsp"
         rsp.write_text(response_lines(template, source, renames))
         sysroot = re.search(r'--sysroot="(.+)"', flags)
         if not sysroot:
-            raise Unavailable(f"no --sysroot in {real[0]}, so no compiler")
+            raise Unavailable(f"no --sysroot in saved response file for {module}, so no compiler")
         clang = (engine / "Source" / sysroot.group(1) / "bin/clang++").resolve()
         commands.append((label, [str(clang), f"@{rsp}"]))
 
@@ -352,7 +516,24 @@ def main(argv=None):
     parser.add_argument("-j", "--jobs", type=int, default=3, help="compiles at once (default 3)")
     parser.add_argument("--timeout", type=int, default=300, help="seconds for each step")
     parser.add_argument("--keep", action="store_true", help="keep the private folder")
+    parser.add_argument(
+        "--print-rules-hash",
+        metavar="PROJECT",
+        help="print the SHA-256 of PROJECT's .uproject and Build.cs/Target.cs files",
+    )
+    parser.add_argument(
+        "--save-rules",
+        nargs=2,
+        metavar=("PROJECT", "HASH"),
+        help="save PROJECT's response files and UHT manifest under HASH (used by build_editor.sh)",
+    )
     args = parser.parse_args(argv)
+    if args.print_rules_hash:
+        proj = Path(args.print_rules_hash)
+        print(rules_hash(proj / "Source", proj / "Veloverse.uproject"))
+        return 0
+    if args.save_rules:
+        return save_rules(*args.save_rules)
     private = Path(tempfile.mkdtemp(prefix="syntax-check-")).resolve()
     (private / "home/.config").mkdir(parents=True)
     try:
