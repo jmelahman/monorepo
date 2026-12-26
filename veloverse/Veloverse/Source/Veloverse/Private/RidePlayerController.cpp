@@ -295,7 +295,7 @@ void ARidePlayerController::GoalTour()
 		const Veloverse::FRideGoal Goal = RiderPawn ? RiderPawn->Profile.Goal : Veloverse::FRideGoal();
 		UE_LOG(LogTemp, Display, TEXT("RIDE goal key %s: focus %s, period %d measure %d minutes %d metres %.0f"),
 		       *Step, *Menu->Focused(), static_cast<int32>(Goal.Period), static_cast<int32>(Goal.Measure),
-		       Goal.Minutes, Goal.Metres);
+		       Goal.Minutes(), Goal.Metres());
 	}
 	++TourStep;
 }

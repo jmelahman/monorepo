@@ -112,8 +112,15 @@ struct FRideProfile
 	}
 	// The rider's look (RiderKit.h): a swatch per part, -1 for the rider's own colour (Settings > Kit).
 	// Past each palette's own colours sit the reward colourways' (RiderKit.h), so a kit's pick
-	// saves as an index like any other.
-	int32 Kit[Veloverse::Kit::Parts] = {-1, -1, -1, -1, -1, -1, -1, -1};
+	// saves as an index like any other. Filled in FRideProfile() so every part starts unpicked.
+	int32 Kit[Veloverse::Kit::Parts] = {};
+	FRideProfile()
+	{
+		for (int32& Pick : Kit)
+		{
+			Pick = -1;
+		}
+	}
 	// The rider's body and bike shape (RiderShapes.h), picked in Settings > Kit. Empty is today's
 	// look: the male body and the Road Midnight bike, which is also what an unknown key or a
 	// missing asset falls back to. The bike a rider already rides is never locked for them

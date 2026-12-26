@@ -76,7 +76,7 @@ int main()
 	Check(GoalDone(Weekly, Rides, Wall(Sun27Dec2026)) == 42000.0, "the week's distance");
 	FRideGoal Time{Week, EGoalMeasure::Time, 180, 0.0};
 	Check(GoalDone(Time, Rides, Wall(Sun27Dec2026)) == 95.0 * 60.0, "the week's riding time");
-	FRideGoal Monthly{Month, EGoalMeasure::Distance, 0, 200000.0};
+	FRideGoal Monthly{Month, EGoalMeasure::Distance, 0, 0.0, 0, 200000.0};
 	Check(GoalDone(Monthly, Rides, Wall(Thu31Dec2026)) == 82000.0, "the month's distance");
 	Check(GoalDone(Monthly, Rides, Wall(Fri1Jan2027)) == 0.0, "which starts again in January");
 	CheckText(GoalLine(Weekly, 42000.0, false), "42 of 100 km this week");
@@ -87,11 +87,11 @@ int main()
 	// ---- Units ------------------------------------------------------------------------------------
 	FRideGoal Miles{Week, EGoalMeasure::Distance, 0, 0.0};
 	SetGoalValue(Miles, 100.0, true);
-	const double Stored = Miles.Metres;
+	const double Stored = Miles.Metres();
 	CheckText(GoalTargetText(Miles, true), "100 mi");
 	CheckText(GoalTargetText(Miles, false), "161 km");
 	CheckText(GoalTargetText(Miles, true), "100 mi");
-	Check(Miles.Metres == Stored && std::fabs(Stored - 160934.4) < 1e-6, "reading another unit changes nothing", Stored);
+	Check(Miles.Metres() == Stored && std::fabs(Stored - 160934.4) < 1e-6, "reading another unit changes nothing", Stored);
 	CheckText(GoalLine(Weekly, 42000.0, true), "26 of 62 mi this week");
 	// Rounding never makes a short ride read as done, or a done one as short.
 	CheckText(GoalLine(Weekly, 99999.0, false), "99 of 100 km this week");
@@ -123,23 +123,66 @@ int main()
 	Check(Set.Target() == 0.0, "nothing is filled in while off");
 	Set.Period = Week;
 	FillGoalTarget(Set, false);
-	Check(Set.Metres == 100000.0, "a week starts at 100 km", Set.Metres);
+	Check(Set.Metres() == 100000.0, "a week starts at 100 km", Set.Metres());
 	Set.Measure = EGoalMeasure::Time;
 	FillGoalTarget(Set, false);
-	Check(Set.Minutes == 180 && Set.Metres == 100000.0, "or 3 h, keeping the distance", Set.Minutes);
+	Check(Set.Minutes() == 180 && Set.Metres() == 100000.0, "or 3 h, keeping the distance", Set.Minutes());
 	StepGoalValue(Set, 1, false);
-	Check(Set.Minutes == 210, "a step of time is half an hour", Set.Minutes);
+	Check(Set.Minutes() == 210, "a step of time is half an hour", Set.Minutes());
 	StepGoalValue(Miles, 1, false);
-	Check(Miles.Metres == 170000.0, "from 161 km, up is 170", Miles.Metres);
-	Miles.Metres = Stored;
+	Check(Miles.Metres() == 170000.0, "from 161 km, up is 170", Miles.Metres());
+	Miles.WeekMetres = Stored;
 	StepGoalValue(Miles, -1, false);
-	Check(Miles.Metres == 160000.0, "and down is 160", Miles.Metres);
+	Check(Miles.Metres() == 160000.0, "and down is 160", Miles.Metres());
 	SetGoalValue(Miles, 9999.0, false);
-	Check(Miles.Metres == 500000.0, "the range has a top", Miles.Metres);
+	Check(Miles.Metres() == 500000.0, "the range has a top", Miles.Metres());
 	SetGoalValue(Miles, -5.0, false);
-	Check(Miles.Metres == 10000.0, "and a bottom", Miles.Metres);
+	Check(Miles.Metres() == 10000.0, "and a bottom", Miles.Metres());
 	StepGoalValue(Miles, -1, false);
-	Check(Miles.Metres == 10000.0, "which a step doesn't pass", Miles.Metres);
+	Check(Miles.Metres() == 10000.0, "which a step doesn't pass", Miles.Metres());
+
+	// ---- Switching between weekly and monthly -----------------------------------------------------
+	FRideGoal Switch;
+	Switch.Period = Month;
+	Switch.Measure = EGoalMeasure::Distance;
+	SetGoalValue(Switch, 1000.0, false);
+	Switch.Period = Week;
+	FillGoalTarget(Switch, false);
+	const FGoalRange WeekKm = GoalRange(Week, EGoalMeasure::Distance, false);
+	Check(GoalValue(Switch, false) >= WeekKm.Lo && GoalValue(Switch, false) <= WeekKm.Hi,
+	      "switching high monthly distance to weekly stays in weekly slider range", GoalValue(Switch, false));
+	Check(Switch.Metres() == 100000.0, "and weekly gets its own default", Switch.Metres());
+	SetGoalValue(Switch, 180.0, false);
+	Switch.Period = Month;
+	FillGoalTarget(Switch, false);
+	Check(Switch.Metres() == 1000000.0, "switching back keeps the monthly distance", Switch.Metres());
+	Switch.Period = Week;
+	Check(Switch.Metres() == 180000.0, "and switching to weekly again keeps the weekly distance", Switch.Metres());
+
+	// High monthly time -> weekly -> back.
+	Switch.Period = Month;
+	Switch.Measure = EGoalMeasure::Time;
+	SetGoalValue(Switch, 60 * 60, false);
+	Switch.Period = Week;
+	FillGoalTarget(Switch, false);
+	const FGoalRange WeekMin = GoalRange(Week, EGoalMeasure::Time, false);
+	Check(GoalValue(Switch, false) >= WeekMin.Lo && GoalValue(Switch, false) <= WeekMin.Hi,
+	      "switching high monthly time to weekly stays in weekly slider range", GoalValue(Switch, false));
+	Switch.Period = Month;
+	Check(Switch.Minutes() == 60 * 60, "switching back keeps the monthly time", Switch.Minutes());
+
+	// Low weekly target -> monthly -> back.
+	Switch.Period = Week;
+	Switch.Measure = EGoalMeasure::Distance;
+	SetGoalValue(Switch, 10.0, false);
+	Switch.Period = Month;
+	Switch.MonthMetres = 0.0;
+	FillGoalTarget(Switch, false);
+	const FGoalRange MonthKm = GoalRange(Month, EGoalMeasure::Distance, false);
+	Check(GoalValue(Switch, false) >= MonthKm.Lo && GoalValue(Switch, false) <= MonthKm.Hi,
+	      "switching low weekly distance to monthly stays in monthly slider range", GoalValue(Switch, false));
+	Switch.Period = Week;
+	Check(Switch.Metres() == 10000.0, "switching back keeps the weekly distance", Switch.Metres());
 
 	// ---- The profile ------------------------------------------------------------------------------
 	std::map<std::string, double> Json;
@@ -147,12 +190,19 @@ int main()
 	{ return Json.count(Key) ? std::optional<double>(Json[Key]) : std::optional<double>(); };
 	const auto Put = [&Json](const char* Key, double Value) { Json[Key] = Value; };
 	Check(!ReadProfileGoal(Get).On(), "an old profile, with no goal keys, has it off");
-	WriteProfileGoal(FRideGoal{Month, EGoalMeasure::Time, 600, Stored}, Put);
+	WriteProfileGoal(FRideGoal{Month, EGoalMeasure::Time, 180, 100000.0, 600, Stored}, Put);
 	const FRideGoal Back = ReadProfileGoal(Get);
-	Check(Back.Period == Month && Back.Measure == EGoalMeasure::Time && Back.Minutes == 600 && Back.Metres == Stored,
-	      "a goal survives saving", Back.Minutes);
+	Check(Back.Period == Month && Back.Measure == EGoalMeasure::Time && Back.Minutes() == 600 &&
+	          Back.Metres() == Stored && Back.WeekMinutes == 180 && Back.WeekMetres == 100000.0,
+	      "both weekly and monthly goals survive saving", Back.Minutes());
+	// A profile saved before per-period keys loads its target into the active period only.
+	Json = {{"goal_period", 2.0}, {"goal_measure", 1.0}, {"goal_minutes", 600.0}, {"goal_metres", 1000000.0}};
+	const FRideGoal Legacy = ReadProfileGoal(Get);
+	Check(Legacy.Period == Month && Legacy.MonthMinutes == 600 && Legacy.MonthMetres == 1000000.0 &&
+	          Legacy.WeekMinutes == 0 && Legacy.WeekMetres == 0.0,
+	      "a legacy monthly profile loads into the monthly slot", Legacy.MonthMetres);
 	Json = {{"goal_period", 7.0}, {"goal_metres", -3.0}};
-	Check(ReadProfileGoal(Get).Period == EGoalPeriod::Off && ReadProfileGoal(Get).Metres == 0.0,
+	Check(ReadProfileGoal(Get).Period == EGoalPeriod::Off && ReadProfileGoal(Get).Metres() == 0.0,
 	      "nonsense reads as off");
 
 	std::printf("%s\n", Failures ? "FAILED" : "passed");

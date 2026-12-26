@@ -32,19 +32,26 @@ enum class EGoalMeasure
 	Distance
 };
 
-// As the profile keeps it. The two targets are kept apart, so trying the other measure loses
-// nothing, and each is kept exactly as it was set: a distance in metres, which changing between
-// miles and kilometres only ever reads.
+// As the profile keeps it. Each period's two targets are kept apart, so switching between weekly
+// and monthly or between time and distance loses nothing, and each is kept exactly as it was set:
+// a distance in metres, which changing between miles and kilometres only ever reads.
 struct FRideGoal
 {
 	EGoalPeriod Period = EGoalPeriod::Off;
 	EGoalMeasure Measure = EGoalMeasure::Distance;
-	int Minutes = 0;     // 0 until first chosen
-	double Metres = 0.0; // 0 until first chosen
+	int WeekMinutes = 0;     // 0 until first chosen
+	double WeekMetres = 0.0; // 0 until first chosen
+	int MonthMinutes = 0;    // 0 until first chosen
+	double MonthMetres = 0.0;// 0 until first chosen
+
+	int Minutes() const { return Period == EGoalPeriod::Month ? MonthMinutes : WeekMinutes; }
+	double Metres() const { return Period == EGoalPeriod::Month ? MonthMetres : WeekMetres; }
+	int& MinutesFor(EGoalPeriod P) { return P == EGoalPeriod::Month ? MonthMinutes : WeekMinutes; }
+	double& MetresFor(EGoalPeriod P) { return P == EGoalPeriod::Month ? MonthMetres : WeekMetres; }
 
 	bool On() const { return Period != EGoalPeriod::Off && Target() > 0.0; }
 	// Seconds of riding, or metres.
-	double Target() const { return Measure == EGoalMeasure::Time ? Minutes * 60.0 : Metres; }
+	double Target() const { return Measure == EGoalMeasure::Time ? Minutes() * 60.0 : Metres(); }
 };
 
 struct FGoalRide
@@ -135,9 +142,9 @@ inline std::string GoalTargetText(const FRideGoal& Goal, bool bImperial)
 {
 	if (Goal.Measure == EGoalMeasure::Time)
 	{
-		return GoalTimeText(Goal.Minutes);
+		return GoalTimeText(Goal.Minutes());
 	}
-	return std::to_string(std::llround(Goal.Metres / GoalUnitMetres(bImperial))) + (bImperial ? " mi" : " km");
+	return std::to_string(std::llround(Goal.Metres() / GoalUnitMetres(bImperial))) + (bImperial ? " mi" : " km");
 }
 
 // "42 of 100 km this week". What's done is rounded down, and never reads as the target before the
@@ -179,7 +186,7 @@ inline FGoalRange GoalRange(EGoalPeriod Period, EGoalMeasure Measure, bool bImpe
 // The target in the editor's terms: minutes, or the rider's distance unit.
 inline double GoalValue(const FRideGoal& Goal, bool bImperial)
 {
-	return Goal.Measure == EGoalMeasure::Time ? Goal.Minutes : Goal.Metres / GoalUnitMetres(bImperial);
+	return Goal.Measure == EGoalMeasure::Time ? Goal.Minutes() : Goal.Metres() / GoalUnitMetres(bImperial);
 }
 
 // Sets the target to the step nearest Value, inside the range.
@@ -189,11 +196,11 @@ inline void SetGoalValue(FRideGoal& Goal, double Value, bool bImperial)
 	const int Snapped = std::clamp(static_cast<int>(std::lround(Value / R.Step)) * R.Step, R.Lo, R.Hi);
 	if (Goal.Measure == EGoalMeasure::Time)
 	{
-		Goal.Minutes = Snapped;
+		Goal.MinutesFor(Goal.Period) = Snapped;
 	}
 	else
 	{
-		Goal.Metres = Snapped * GoalUnitMetres(bImperial);
+		Goal.MetresFor(Goal.Period) = Snapped * GoalUnitMetres(bImperial);
 	}
 }
 
@@ -218,7 +225,7 @@ inline void FillGoalTarget(FRideGoal& Goal, bool bImperial)
 // ---- The profile ----------------------------------------------------------------------------------
 
 // Get is (const char* Key) -> std::optional<double>. A profile without a goal, or with one that
-// makes no sense, has it off.
+// makes no sense, has it off. Profiles from before per-period keys fill the active period's slot.
 template <typename FGet>
 FRideGoal ReadProfileGoal(const FGet& Get)
 {
@@ -227,11 +234,18 @@ FRideGoal ReadProfileGoal(const FGet& Get)
 		const std::optional<double> Value = Get(Key);
 		return Value && *Value > 0.0 && *Value <= Hi ? *Value : 0.0;
 	};
+	const auto ReadSlot = [&](const char* Key, const char* Legacy, bool bUseLegacy, double Hi)
+	{
+		return Get(Key) ? Read(Key, Hi) : (bUseLegacy ? Read(Legacy, Hi) : 0.0);
+	};
 	FRideGoal Goal;
 	Goal.Period = static_cast<EGoalPeriod>(static_cast<int>(Read("goal_period", 2.0)));
 	Goal.Measure = Get("goal_measure").value_or(1.0) == 0.0 ? EGoalMeasure::Time : EGoalMeasure::Distance;
-	Goal.Minutes = static_cast<int>(Read("goal_minutes", 100000.0));
-	Goal.Metres = Read("goal_metres", 1e8);
+	const bool bMonth = Goal.Period == EGoalPeriod::Month;
+	Goal.WeekMinutes = static_cast<int>(ReadSlot("goal_week_minutes", "goal_minutes", !bMonth, 100000.0));
+	Goal.WeekMetres = ReadSlot("goal_week_metres", "goal_metres", !bMonth, 1e8);
+	Goal.MonthMinutes = static_cast<int>(ReadSlot("goal_month_minutes", "goal_minutes", bMonth, 100000.0));
+	Goal.MonthMetres = ReadSlot("goal_month_metres", "goal_metres", bMonth, 1e8);
 	return Goal;
 }
 
@@ -241,8 +255,13 @@ void WriteProfileGoal(const FRideGoal& Goal, const FSet& Set)
 {
 	Set("goal_period", static_cast<double>(Goal.Period));
 	Set("goal_measure", static_cast<double>(Goal.Measure));
-	Set("goal_minutes", Goal.Minutes);
-	Set("goal_metres", Goal.Metres);
+	// Keep the legacy single-target keys populated with the active period for older builds.
+	Set("goal_minutes", Goal.Minutes());
+	Set("goal_metres", Goal.Metres());
+	Set("goal_week_minutes", Goal.WeekMinutes);
+	Set("goal_week_metres", Goal.WeekMetres);
+	Set("goal_month_minutes", Goal.MonthMinutes);
+	Set("goal_month_metres", Goal.MonthMetres);
 }
 
 } // namespace Veloverse

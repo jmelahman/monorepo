@@ -113,7 +113,9 @@ From UnrealPak's listing of its containers, matched by asset name. A v1.1.0 pack
 - World: wet tyre spray, bridge wind, dressed snowy passes, promenade, lighthouse and biome work.
 - Riders: endurance, gravel and TT bikes, female and male bodies, better movement, standing on the
   pedals, bottle; clothed walkers and background cyclists.
-- Strava upload from the ride review, unlocks by level and goal, a configurable power panel.
+- Strava upload from the ride review, bikes unlocked by level (kit, both rider bodies and HUD
+  colours are open from level 1), a weekly or monthly time or distance goal, and a configurable
+  power panel.
 - Recorded sounds, new music and cues; complete sound credits.
 
 ## Still unknown
