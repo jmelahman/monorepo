@@ -11,6 +11,7 @@
 
 #include "CoreMinimal.h"
 #include "Blueprint/UserWidget.h"
+#include "MapDef.h"
 #include "RideRecord.h"
 #include "Styling/SlateBrush.h"
 #include "Workout.h"
@@ -176,9 +177,13 @@ private:
 	const FRouteSurvey* SurveyOf(const URideTrack* Track) const;
 	void SurveyRoutes();
 
-	// The island map from Content/Menu (scripts/make_menu_map.py).
+	// The active map's definition (falls back to Maps::DefaultMap() before a pawn exists).
+	const Veloverse::FMapDef& CurrentMap() const;
+
+	// The island map from Content/<Map.MenuMapJson> (scripts/make_menu_map.py).
 	UPROPERTY(Transient) TObjectPtr<UTexture2D> MapTexture;
 	mutable FSlateBrush MapBrush;
+	FString LoadedMapId;
 	float MapScale = 0.f, MapX0 = 0.f, MapY0 = 0.f, MapWidth = 1232.f, MapHeight = 1130.f;
 	TMap<FString, FVector2f> MapLabels;
 	void ReadMap();
@@ -260,7 +265,7 @@ private:
 		bool bValid = false;
 		bool bJustRidden = false; // the ride that just ended, rather than one from the list
 		int32 Entry = -1;         // its History index, if it was kept
-		FString Route, Islands, Saved;
+		FString MapId, Route, Islands, Saved;
 		FDateTime Started;
 		float Ftp = 250.f;
 		int32 MaxHeartRate = 190;

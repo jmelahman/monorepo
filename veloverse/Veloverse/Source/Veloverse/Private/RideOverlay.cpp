@@ -403,16 +403,16 @@ int32 URideOverlay::NativePaint(const FPaintArgs& Args, const FGeometry& Geometr
 				In = Stretches[I].Metres <= Here ? I : In;
 			}
 			const FString Name =
-			    In == INDEX_NONE ? FString(TEXT("Loop")) : VeloverseMenu::IslandLabel(Stretches[In].Name);
+			    In == INDEX_NONE ? FString(TEXT("Loop")) : VeloverseMenu::IslandLabel(Stretches[In].Name, Pawn->CurrentMap());
 			FString NextName, NextIn;
 			if (Stretches.IsValidIndex(In + 1))
 			{
-				NextName = VeloverseMenu::IslandLabel(Stretches[In + 1].Name);
+				NextName = VeloverseMenu::IslandLabel(Stretches[In + 1].Name, Pawn->CurrentMap());
 				NextIn = Km(Stretches[In + 1].Metres - Here);
 			}
 			else if (bClosed && Stretches.Num() > 1)
 			{
-				NextName = VeloverseMenu::IslandLabel(Stretches[0].Name);
+				NextName = VeloverseMenu::IslandLabel(Stretches[0].Name, Pawn->CurrentMap());
 				NextIn = Km(LengthM - Here + Stretches[0].Metres);
 			}
 			else if (!bClosed)
@@ -449,7 +449,8 @@ int32 URideOverlay::NativePaint(const FPaintArgs& Args, const FGeometry& Geometr
 				const bool bHere = I == In || (In == INDEX_NONE && I == 0);
 				// Each stretch in its island's colour, as on the menus' maps (the 1 Dec QA notes); the one
 				// you're in taller and full strength.
-				const FLinearColor Isle = Stretches.IsValidIndex(I) ? VeloverseMenu::IslandColour(Stretches[I].Name) : Accent;
+				const FLinearColor Isle =
+				    Stretches.IsValidIndex(I) ? VeloverseMenu::IslandColour(Stretches[I].Name, Pawn->CurrentMap()) : Accent;
 				P.Round(Sx, Foot - (bHere ? 9.f : 5.f), Wd, bHere ? 9.f : 5.f, 2.f, WithAlpha(Isle, bHere ? 1.f : 0.7f));
 				Sx += Wd + Gap;
 			}

@@ -256,10 +256,6 @@ constexpr float FocalLength = 20.f; // mm: a 61° view; the stills' 16 mm (73°)
 constexpr float PhysicsStep = 1.f / 120.f;
 } // namespace
 
-// The design board's Vael still: where its camera stood, in cm (the world's "ride_02_vael" view
-// in v43, from make_world_level.py's info.json). The start screen rides the nearest road to it.
-static const FVector BoardEye(-6022.73 * 100.0, -6151.28 * 100.0, 445.19 * 100.0);
-
 // A camera's look rather than a renderer's: exposed for the highlights, which roll off and lose
 // colour as film and sensors do, a touch less saturated than life so the world reads painted
 // rather than photographed, shadows lifted a touch and cooled, light warmed, a soft vignette and
@@ -405,9 +401,16 @@ ARidePawn::ARidePawn()
 void ARidePawn::BeginPlay()
 {
 	Super::BeginPlay();
-	// Each level keeps its track beside it: /Game/Coast/L_Coast rides /Game/Coast/Ride/DA_RideTrack.
-	const FString Folder = FPackageName::GetLongPackagePath(UWorld::RemovePIEPrefix(GetWorld()->GetOutermost()->GetName()));
-	TrackAsset = TSoftObjectPtr<URideTrack>(FSoftObjectPath(Folder + TEXT("/Ride/DA_RideTrack.DA_RideTrack")));
+	// Look up the active map definition by level package; small test levels not in the registry fall
+	// back to <Folder>/Ride/DA_RideTrack.DA_RideTrack and the default map's region/UI metadata.
+	const FString LevelPackage = UWorld::RemovePIEPrefix(GetWorld()->GetOutermost()->GetName());
+	const Veloverse::FMapDef* FoundMap = Veloverse::Maps::FindByLevel(TCHAR_TO_UTF8(*LevelPackage));
+	MapDef = FoundMap ? FoundMap : &Veloverse::Maps::DefaultMap();
+	const FString Folder = FPackageName::GetLongPackagePath(LevelPackage);
+	const FString TrackPath = (FoundMap && FoundMap->TrackAsset && FoundMap->TrackAsset[0])
+	                              ? FString(UTF8_TO_TCHAR(FoundMap->TrackAsset))
+	                              : Folder + TEXT("/Ride/DA_RideTrack.DA_RideTrack");
+	TrackAsset = TSoftObjectPtr<URideTrack>(FSoftObjectPath(TrackPath));
 	Track = TrackAsset.LoadSynchronous();
 	if (!Track || Track->Length() <= 0.f)
 	{
@@ -420,9 +423,9 @@ void ARidePawn::BeginPlay()
 		{
 			if (URideTrack* Loaded = Other.LoadSynchronous(); Loaded && Loaded->Length() > 0.f)
 			{
-				if (Loaded->Title.Equals(TEXT("Twin Peaks: Vael & Frostholm"), ESearchCase::IgnoreCase))
+				if (Veloverse::Maps::IsRetiredRoute(CurrentMap(), TCHAR_TO_UTF8(*Loaded->Title)))
 				{
-					continue; // retired so the 8 built-in routes fit on the Routes page without scrolling
+					continue; // retired so the active built-in routes fit on the Routes page without scrolling
 				}
 				Routes.Add(Loaded);
 			}
@@ -1208,7 +1211,9 @@ FString ARidePawn::EndRide()
 		}
 		const Veloverse::FRideXp Earned = Veloverse::RideXp(S.Metres, S.Climbed, Segments.Results().Num(), Prs, Workout.Done());
 		const FString Route = bChangedRoute ? RideRoutes : Track ? Track->Title : FString();
-		SavedRide = Recorder.Save(Route, StartMetres, Used, Climbs, Earned.Total());
+		const Veloverse::FMapDef& Map = CurrentMap();
+		SavedRide = Recorder.Save(Route, StartMetres, Used, Climbs, Earned.Total(), CurrentMapId(), Map.OriginLat,
+		                          Map.OriginLon);
 		Segments.Save(FDateTime::Now().ToIso8601());
 		if (!SavedRide.IsEmpty())
 		{
@@ -3121,9 +3126,11 @@ void ARidePawn::Place()
 				}
 				return Fallback;
 			};
-			const bool bBiomeOffRoad = StretchName.Contains(TEXT("Vael")) || StretchName.Contains(TEXT("Moor")) ||
-			                           StretchName.Contains(TEXT("Frost"));
-			const ERoadSurfaceKind BiomeFallback = bBiomeOffRoad ? ERoadSurfaceKind::Dirt : ERoadSurfaceKind::Asphalt;
+			const Veloverse::FMapDef& Map = CurrentMap();
+			const Veloverse::FRegionFlags HereFlags =
+			    Veloverse::Maps::RegionFlagsFor(Map, TCHAR_TO_UTF8(*StretchName));
+			const ERoadSurfaceKind BiomeFallback =
+			    HereFlags.bOffRoadFallback ? ERoadSurfaceKind::Dirt : ERoadSurfaceKind::Asphalt;
 			const FVector BikeRoadCm = Track ? Track->Point(Track->Wrap(static_cast<float>(Distance)), 0.f, 0.f) : GetActorLocation();
 			const ERoadSurfaceKind HereSurface = ProbeRoadSurface(BikeRoadCm, BiomeFallback, &AState.Probe);
 			AState.bOffRoad = (HereSurface == ERoadSurfaceKind::Dirt);
@@ -3154,30 +3161,23 @@ void ARidePawn::Place()
 					TrailLaneBlend = FMath::Lerp(TrailLaneBlend, bWantTrail ? 1.f : 0.f, Ease);
 				}
 			}
-			const bool bIsHarbor = StretchName.Contains(TEXT("Harbor")) || StretchName.Contains(TEXT("Harbour"));
-			auto HasSea = [](const FString& Name)
-			{
-				return Name.Contains(TEXT("Coast")) || Name.Contains(TEXT("Harbor")) ||
-				       Name.Contains(TEXT("Harbour")) || Name.Contains(TEXT("Town"));
-			};
-			AState.bCoastal = StretchName.Contains(TEXT("Coast")) || bIsHarbor;
+			AState.bCoastal = HereFlags.bCoastal;
 			if (Track)
 			{
 				TArray<Veloverse::Surf::FStretch, TInlineAllocator<64>> Sea;
 				for (const FRideStretch& Stretch : Track->Stretches)
 				{
-					Sea.Add({Stretch.Metres, HasSea(Stretch.Name)});
+					Sea.Add({Stretch.Metres, Veloverse::Maps::StretchHasSea(Map, TCHAR_TO_UTF8(*Stretch.Name))});
 				}
 				const double LengthM = Track->Length() / 100.0;
 				const double AtM = FMath::Fmod(FMath::Max(Distance / 100.0, 0.0), FMath::Max(LengthM, 1.0));
 				AState.SurfBoundary = Veloverse::Surf::BoundaryGain(Sea.GetData(), Sea.Num(), AtM, LengthM, Track->bClosed);
 			}
-			AState.bParkOrForest = StretchName.Contains(TEXT("Greenwood"));
-			AState.bHarbour = bIsHarbor || StretchName.Contains(TEXT("Town"));
-			AState.bForest = StretchName.Contains(TEXT("Greenwood"));
-			AState.bMoor = StretchName.Contains(TEXT("Moor")) || StretchName.Contains(TEXT("Vael")) ||
-			               StretchName.Contains(TEXT("Frost"));
-			AState.bDesert = StretchName.Contains(TEXT("Sands"));
+			AState.bParkOrForest = HereFlags.bForest;
+			AState.bHarbour = HereFlags.bHarbour;
+			AState.bForest = HereFlags.bForest;
+			AState.bMoor = HereFlags.bMoor;
+			AState.bDesert = HereFlags.bDesert;
 			AState.bActive = bStarted && !bPaused && !bFinished;
 			AState.MasterGain = Profile.MasterVolume / 100.f;
 			AState.BikeGain = Profile.BikeVolume / 100.f;
@@ -3208,13 +3208,10 @@ void ARidePawn::Place()
 			// with no dawn chorus.
 			{
 				const float Up = FMath::SmoothStep(-2.f, 4.f, SunHigh);
-				const bool bSnow = StretchName.Contains(TEXT("Frost"));
+				const bool bSnow = HereFlags.bSnow;
 				const float ByTime = DayPart == 1 ? (bSnow ? 1.f : 1.5f) : DayPart == 3 ? 0.5f : 1.f;
 				const float Town = AState.bHarbour ? (DayPart == 1 ? 0.35f : 0.f) : 1.f;
-				const float Place = bSnow                                 ? 0.12f
-				                    : StretchName.Contains(TEXT("Vael"))  ? 0.35f
-				                    : StretchName.Contains(TEXT("Moor"))  ? 0.5f
-				                                                          : 1.f;
+				const float Place = HereFlags.BirdLevel;
 				AState.BirdLevel = Up * ByTime * Town * Place;
 			}
 			Audio->Update(Dt, AState);
@@ -5744,19 +5741,22 @@ bool ARidePawn::Backdrop(const URideTrack*& On, double& At) const
 	FParse::Value(FCommandLine::Get(), TEXT("RideBackdrop="), Into);
 	if (!FParse::Value(FCommandLine::Get(), TEXT("RideBackdropIn="), In))
 	{
-		const FVector Where(BoardEye.X, BoardEye.Y, 0.0);
-		for (const URideTrack* Each : Order)
+		for (const Veloverse::FMapBackdropSpot& Spot : CurrentMap().BackdropSpots)
 		{
-			if (!Each || Each->Length() <= 0.f)
+			const FVector Where(Spot.XCm, Spot.YCm, 0.0);
+			for (const URideTrack* Each : Order)
 			{
-				continue;
-			}
-			const float S = Each->Nearest(Where);
-			if (FVector::Dist2D(Each->Point(S, 0.f), Where) < 5000.0)
-			{
-				On = Each;
-				At = S + Into * 100.0;
-				return true;
+				if (!Each || Each->Length() <= 0.f)
+				{
+					continue;
+				}
+				const float S = Each->Nearest(Where);
+				if (FVector::Dist2D(Each->Point(S, 0.f), Where) < Spot.RadiusCm)
+				{
+					On = Each;
+					At = S + Into * 100.0;
+					return true;
+				}
 			}
 		}
 		return false;
@@ -5915,7 +5915,7 @@ void ARidePawn::ApplyWeather()
 	const FDaylight D = (bHasBlendedDaylight && !bOwn && Profile.Weather < 2)
 	                        ? BlendedDaylight
 	                        : DaylightFor(bOwn || Profile.Weather >= 2 ? 0 : EffectiveDayPart, W.Elevation);
-	bool bInFrostholm = false;
+	bool bInSnowRegion = false;
 	if (Track && !Track->Stretches.IsEmpty())
 	{
 		const double LenM = FMath::Max(Track->Length() / 100.0, 1.0);
@@ -5928,9 +5928,9 @@ void ARidePawn::ApplyWeather()
 				StretchName = Stretch.Name;
 			}
 		}
-		bInFrostholm = StretchName.Contains(TEXT("Frost"));
+		bInSnowRegion = Veloverse::Maps::RegionFlagsFor(CurrentMap(), TCHAR_TO_UTF8(*StretchName)).bSnow;
 	}
-	CurrentSnow = (W.Rain > 0.001f && bInFrostholm) ? 1.f : 0.f;
+	CurrentSnow = (W.Rain > 0.001f && bInSnowRegion) ? 1.f : 0.f;
 	const float EffWet = CurrentSnow > 0.5f ? W.Wet * 0.25f : W.Wet;
 	if (Track->Collection)
 	{

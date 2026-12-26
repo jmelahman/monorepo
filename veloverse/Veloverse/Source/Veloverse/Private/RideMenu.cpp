@@ -63,6 +63,12 @@ TSharedRef<SWidget> URideMenu::RebuildWidget()
 
 ARidePlayerController* URideMenu::Controller() const { return Cast<ARidePlayerController>(GetOwningPlayer()); }
 
+const Veloverse::FMapDef& URideMenu::CurrentMap() const
+{
+	const ARidePawn* Pawn = Rider();
+	return Pawn ? Pawn->CurrentMap() : Veloverse::Maps::DefaultMap();
+}
+
 ARidePawn* URideMenu::Rider() const
 {
 	const ARidePlayerController* Player = Controller();
@@ -138,6 +144,11 @@ void URideMenu::NativeTick(const FGeometry& Geometry, float DeltaTime)
 		if (Pawn->Ftp != WorkoutsFtp)
 		{
 			ReadWorkouts(Pawn->Ftp);
+		}
+		if (LoadedMapId != UTF8_TO_TCHAR(CurrentMap().Id))
+		{
+			NetMap.Reset();
+			ReadMap();
 		}
 		if (Surveys.Num() != Pawn->Routes.Num() && (Current == ERideMenuPage::Start || Current == ERideMenuPage::Routes))
 		{
@@ -482,8 +493,9 @@ void URideMenu::PlanDraftRoute()
 	}
 	for (const auto& [Name, Metres] : Line->Stretches)
 	{
+		const Veloverse::FMapDef& Map = CurrentMap();
 		const FString Island = UTF8_TO_TCHAR(Name.c_str());
-		const FString Shown = IslandColour(Island) == Muted ? FString(TEXT("The Coast")) : Island;
+		const FString Shown = IslandColour(Island, Map) == Muted ? FString(UTF8_TO_TCHAR(Map.FallbackRegion)) : Island;
 		if (R.Islands.IsEmpty() || R.Islands.Last().Value != Shown)
 		{
 			R.Islands.Add({FMath::Clamp(static_cast<float>(Metres / FMath::Max(Line->Metres, 1.0)), 0.f, 1.f), Shown});
@@ -1246,13 +1258,20 @@ void URideMenu::Thaw()
 
 void URideMenu::ReadMap()
 {
-	const FString Folder = FPaths::ProjectContentDir() / TEXT("Menu");
+	const Veloverse::FMapDef& Map = CurrentMap();
+	LoadedMapId = UTF8_TO_TCHAR(Map.Id);
+	MapLabels.Reset();
+	MapTexture = nullptr;
+	MapScale = 0.f;
+	const FString ContentDir = FPaths::ProjectContentDir();
+	const FString JsonPath = ContentDir / UTF8_TO_TCHAR(Map.MenuMapJson);
+	const FString ImagePath = ContentDir / UTF8_TO_TCHAR(Map.MenuMapImage);
 	FString Json;
 	TSharedPtr<FJsonObject> Meta;
-	if (!FFileHelper::LoadFileToString(Json, *(Folder / TEXT("map.json"))) ||
+	if (!FFileHelper::LoadFileToString(Json, *JsonPath) ||
 	    !FJsonSerializer::Deserialize(TJsonReaderFactory<>::Create(Json), Meta) || !Meta)
 	{
-		UE_LOG(LogTemp, Warning, TEXT("RIDE menu: no map in %s (scripts/make_menu_map.py)"), *Folder);
+		UE_LOG(LogTemp, Warning, TEXT("RIDE menu: no map at %s (scripts/make_menu_map.py)"), *JsonPath);
 		return;
 	}
 	MapWidth = Meta->GetNumberField(TEXT("width"));
@@ -1271,7 +1290,7 @@ void URideMenu::ReadMap()
 			}
 		}
 	}
-	MapTexture = FImageUtils::ImportFileAsTexture2D(Folder / TEXT("map.jpg"));
+	MapTexture = FImageUtils::ImportFileAsTexture2D(ImagePath);
 	if (MapTexture)
 	{
 		MapBrush.SetResourceObject(MapTexture);
@@ -1338,7 +1357,9 @@ void URideMenu::SurveyRoutes()
 		}
 		for (const FRideStretch& Stretch : Track->Stretches)
 		{
-			const FString Island = IslandColour(Stretch.Name) == Muted ? FString(TEXT("The Coast")) : Stretch.Name;
+			const Veloverse::FMapDef& Map = CurrentMap();
+			const FString Island =
+			    IslandColour(Stretch.Name, Map) == Muted ? FString(UTF8_TO_TCHAR(Map.FallbackRegion)) : Stretch.Name;
 			if (S.Islands.Num() == 0 || S.Islands.Last().Value != Island)
 			{
 				S.Islands.Add({FMath::Clamp(Stretch.Metres * 100.f / Length, 0.f, 1.f), Island});
@@ -1478,17 +1499,22 @@ void URideMenu::WorkOutStats()
 			Curve90 = Veloverse::Best(Curve90, E.Curve);
 		}
 		// The island kilometres: the ride's distance shared out as its route's stretches are.
-		if (const FRouteSurvey* S = Surveys.FindByPredicate([&](const FRouteSurvey& R) { return R.Title == E.Route; }))
+		const FString ActiveMapId = UTF8_TO_TCHAR(CurrentMap().Id);
+		if (E.MapId == ActiveMapId)
 		{
-			// Count a route as completed once a single ride covers at least 98% of its length.
-			if (S->Km > 0.f && Km >= S->Km * 0.98)
+			if (const FRouteSurvey* S =
+			        Surveys.FindByPredicate([&](const FRouteSurvey& R) { return R.Title == E.Route; }))
 			{
-				Ridden.Add(S->Title);
-			}
-			for (int32 I = 0; I < S->Islands.Num(); ++I)
-			{
-				const float End = I + 1 < S->Islands.Num() ? S->Islands[I + 1].Key : 1.f;
-				Islands.FindOrAdd(S->Islands[I].Value) += Km * (End - S->Islands[I].Key);
+				// Count a route as completed once a single ride covers at least 98% of its length.
+				if (S->Km > 0.f && Km >= S->Km * 0.98)
+				{
+					Ridden.Add(S->Title);
+				}
+				for (int32 I = 0; I < S->Islands.Num(); ++I)
+				{
+					const float End = I + 1 < S->Islands.Num() ? S->Islands[I + 1].Key : 1.f;
+					Islands.FindOrAdd(S->Islands[I].Value) += Km * (End - S->Islands[I].Key);
+				}
 			}
 		}
 		for (const FRideClimb& Climb : E.Climbs)
@@ -1513,9 +1539,13 @@ void URideMenu::WorkOutStats()
 		DayTss.Add(Daily[I]);
 	}
 	IslandKm.Reset();
-	for (const TCHAR* Name : IslandNames)
+	for (const Veloverse::FMapRegion& Region : CurrentMap().Regions)
 	{
-		IslandKm.Add({Name, Islands.FindRef(Name)});
+		if (Region.bListed)
+		{
+			const FString Name = UTF8_TO_TCHAR(Region.Name);
+			IslandKm.Add({Name, Islands.FindRef(Name)});
+		}
 	}
 	// What the routes don't account for, so the rows add up to the total.
 	double Shared = 0.0;
@@ -1589,6 +1619,7 @@ void URideMenu::ReviewRide(int32 Entry)
 	ReviewScroll = 0.f;
 	Review.bValid = true;
 	Review.Entry = Entry;
+	Review.MapId = E.MapId;
 	Review.Route = E.Route.IsEmpty() ? FString(TEXT("Ride")) : E.Route;
 	Review.Started = E.Started;
 	Review.Ftp = E.Ftp > 0.f ? E.Ftp : 250.f;
@@ -1596,14 +1627,18 @@ void URideMenu::ReviewRide(int32 Entry)
 	Review.Xp = E.Xp;
 	Review.Climbs = E.Climbs;
 	Review.Saved = E.File;
-	if (const FRouteSurvey* S = Surveys.FindByPredicate([&](const FRouteSurvey& R) { return R.Title == E.Route; }))
+	const Veloverse::FMapDef& Map = CurrentMap();
+	if (E.MapId == UTF8_TO_TCHAR(Map.Id))
 	{
-		TArray<FString> Names;
-		for (const TPair<float, FString>& Island : S->Islands)
+		if (const FRouteSurvey* S = Surveys.FindByPredicate([&](const FRouteSurvey& R) { return R.Title == E.Route; }))
 		{
-			Names.AddUnique(IslandLabel(Island.Value));
+			TArray<FString> Names;
+			for (const TPair<float, FString>& Island : S->Islands)
+			{
+				Names.AddUnique(IslandLabel(Island.Value, Map));
+			}
+			Review.Islands = FString::Join(Names, TEXT(" · "));
 		}
-		Review.Islands = FString::Join(Names, TEXT(" · "));
 	}
 	FillReview(FRideRecorder::LoadSamples(E.File));
 	Review.Summary = E.Summary.Seconds > 0.0 ? E.Summary : Review.Summary;
@@ -1652,6 +1687,7 @@ void URideMenu::ReviewJustRidden()
 		}
 	}
 	Review.bJustRidden = true;
+	Review.MapId = Pawn->CurrentMapId();
 	Review.Saved = Pawn->SavedRide;
 	Review.Xp = Pawn->EarnedXp.Total();
 	// What the ride opened, worked out while its summary is the first thing in front of the
@@ -1695,7 +1731,7 @@ void URideMenu::ReviewJustRidden()
 			{
 				Review.IslandSpans.Add({I / 200.f, Name});
 			}
-			Names.AddUnique(IslandLabel(Name));
+			Names.AddUnique(IslandLabel(Name, CurrentMap()));
 		}
 		Review.Islands = FString::Join(Names, TEXT(" · "));
 	}

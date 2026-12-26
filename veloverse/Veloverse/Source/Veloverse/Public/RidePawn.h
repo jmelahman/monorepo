@@ -5,6 +5,7 @@
 
 #include "CoreMinimal.h"
 #include "GameFramework/Pawn.h"
+#include "MapDef.h"
 #include "RidePhysics.h"
 #include "RideRain.h"
 #include "PacerGroup.h"
@@ -169,6 +170,9 @@ public:
 	UPROPERTY(Transient) TObjectPtr<UAnimSequence> RiderPedal;
 	UPROPERTY(Transient) TObjectPtr<URideAudio> Audio;
 	UPROPERTY(Transient) TObjectPtr<URideWorldLife> WorldLife;
+	const Veloverse::FMapDef* MapDef = &Veloverse::Maps::DefaultMap();
+	const Veloverse::FMapDef& CurrentMap() const { return MapDef ? *MapDef : Veloverse::Maps::DefaultMap(); }
+	FString CurrentMapId() const { return UTF8_TO_TCHAR(CurrentMap().Id); }
 	UPROPERTY(EditAnywhere) TSoftObjectPtr<URideTrack> TrackAsset;
 	UPROPERTY(Transient) TObjectPtr<URideTrack> Track;
 	// The level's routes, its default track first; Track is one of them.
@@ -309,8 +313,8 @@ public:
 	float CurrentRain = 0.f;
 	float CurrentWet = 0.f;
 	float CurrentSnow = 0.f;
-	// The start screen's view: a spot in Greenwood's woods, whatever the route. False if no route
-	// reaches Greenwood, and the rider's own start serves.
+	// The start screen's view: a backdrop spot from the active map's definition, or a named stretch
+	// override (-RideBackdropIn=). False if no route reaches it, and the rider's own start serves.
 	bool Backdrop(const URideTrack*& On, double& At) const;
 	bool bOnBackdrop = false;
 	float RiderFov = 0.f; // the rider's lens while the start screen's view has the board's

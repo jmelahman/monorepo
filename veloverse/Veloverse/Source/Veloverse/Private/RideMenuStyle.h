@@ -4,6 +4,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "MapDef.h"
 #include "RideMenu.h"
 #include "SlatePainter.h"
 
@@ -30,34 +31,17 @@ inline const uint32 HeartHex[5] = {0xA7B0BA, 0x4FA3F7, 0x3CCB7F, 0xFF9A3C, 0xF05
 inline const TCHAR* const HeartNames[5] = {TEXT("Z1 Easy"), TEXT("Z2 Steady"), TEXT("Z3 Moderate"), TEXT("Z4 Hard"),
                                            TEXT("Z5 Max")};
 
-// The regions, in the order the stats list them, and each one's colour on the maps and charts.
-// Harbor (flat urban lakefront/606) and The Coast (Big Sur cliffs/rollers) are distinct regions.
-inline const TCHAR* const IslandNames[6] = {TEXT("Harbor"), TEXT("The Coast"), TEXT("Greenwood"), TEXT("Vael"),
-                                            TEXT("The Moor"), TEXT("Frostholm")};
-inline FLinearColor IslandColour(const FString& Name)
+// Region colours and display labels come from the active map definition (MapDef.h).
+inline FLinearColor IslandColour(const FString& Name, const Veloverse::FMapDef& Map = Veloverse::Maps::DefaultMap())
 {
-	static const uint32 Hexes[6] = {0xE08B5A, 0x5BB5C9, 0x4E9A5B, 0xD9D4CC, 0xA77BC0, 0xDCEEFF};
-	if (Name.Contains(TEXT("Harbour")))
-	{
-		return Hex(Hexes[0]);
-	}
-	for (int32 I = 0; I < 6; ++I)
-	{
-		if (Name.Contains(IslandNames[I]))
-		{
-			return Hex(Hexes[I]);
-		}
-	}
-	return Muted;
+	const uint32 Fallback = 0xBDB6A8; // Muted
+	const uint32 Colour = Veloverse::Maps::RegionColourHex(Map, TCHAR_TO_UTF8(*Name), Fallback);
+	return Colour == Fallback ? Muted : Hex(Colour);
 }
-// The name a region shows on screen.
-inline FString IslandLabel(const FString& Name)
+inline FString IslandLabel(const FString& Name, const Veloverse::FMapDef& Map = Veloverse::Maps::DefaultMap())
 {
-	if (Name == TEXT("Harbour") || Name == TEXT("Harbour Isle"))
-	{
-		return FString(TEXT("Harbor"));
-	}
-	return Name;
+	const std::string_view Out = Veloverse::Maps::RegionLabel(Map, TCHAR_TO_UTF8(*Name));
+	return UTF8_TO_TCHAR(std::string(Out).c_str());
 }
 
 // The design's icons: Lucide's (lucide.dev, ISC; Fonts/Lucide.ttf, lucide-static 0.460.0), each a

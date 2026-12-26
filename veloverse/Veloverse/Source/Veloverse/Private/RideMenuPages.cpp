@@ -666,7 +666,7 @@ void URideMenu::PaintRoutes(FPaintContext& C) const
 				{
 					const float From = S->Islands[K].Key;
 					const float To = K + 1 < S->Islands.Num() ? S->Islands[K + 1].Key : 1.f;
-					const FLinearColor Col = IslandColour(S->Islands[K].Value);
+					const FLinearColor Col = IslandColour(S->Islands[K].Value, CurrentMap());
 					const TArray<FVector2f> Span = Plot(S->Heights, N, MiniX, Y + 22.f, MiniW, 52.f, Lo, HiPlot,
 					                                    FMath::FloorToInt32(From * (N - 1)), FMath::CeilToInt32(To * (N - 1)));
 					P.Area(Span, Y + 74.f, WithAlpha(Col, bOn ? 0.42f : 0.28f));
@@ -797,14 +797,14 @@ void URideMenu::PaintRoutes(FPaintContext& C) const
 			Run.Add(Road[I]);
 			if (Island + 1 < S->Islands.Num() && S->Islands[Island + 1].Key <= Share)
 			{
-				P.Lines(Run, IslandColour(S->Islands[Island].Value), 3.7f);
+				P.Lines(Run, IslandColour(S->Islands[Island].Value, CurrentMap()), 3.7f);
 				Run = {Road[I]};
 				++Island;
 			}
 		}
 		if (S->Islands.IsValidIndex(Island))
 		{
-			P.Lines(Run, IslandColour(S->Islands[Island].Value), 3.7f);
+			P.Lines(Run, IslandColour(S->Islands[Island].Value, CurrentMap()), 3.7f);
 		}
 		else
 		{
@@ -831,7 +831,7 @@ void URideMenu::PaintRoutes(FPaintContext& C) const
 		for (const TPair<FString, FVector2f>& L : MapLabels)
 		{
 			FVector2f At(MapX + L.Value.X * K, MapY + L.Value.Y * K);
-			const FString LabelText = IslandLabel(L.Key);
+			const FString LabelText = IslandLabel(L.Key, CurrentMap());
 			if (bHasStartAt)
 			{
 				const float Half = P.Width(LabelText.ToUpper(), P.Font("Bold", 13.f, 0.18f)) * 0.5f + 8.f;
@@ -860,7 +860,8 @@ void URideMenu::PaintRoutes(FPaintContext& C) const
 			}
 			P.Disc(At.X, At.Y, 10.f, Ink);
 			P.Disc(At.X, At.Y, 6.5f, C.Accent);
-			const FString Where = Places.IsValidIndex(MapStartIdx) ? Places[MapStartIdx].Name : FString(TEXT("Harbor"));
+			const FString Where = Places.IsValidIndex(MapStartIdx) ? Places[MapStartIdx].Name
+			                                                       : FString(UTF8_TO_TCHAR(CurrentMap().DefaultRegion));
 			const FString Text = (Where + TEXT(" · start")).ToUpper();
 			const FSlateFontInfo F = P.Font("Bold", 13.f, 0.14f);
 			const float Tw = P.Width(Text, F);
@@ -897,15 +898,15 @@ void URideMenu::PaintRoutes(FPaintContext& C) const
 	{
 		const float Wd = Dw * Share.Value;
 		const float Seg = FMath::Max(Wd - 3.f, 2.f);
-		P.Round(Bx, 392.f, Seg, 12.f, FMath::Min(6.f, Seg * 0.5f), IslandColour(Share.Key));
+		P.Round(Bx, 392.f, Seg, 12.f, FMath::Min(6.f, Seg * 0.5f), IslandColour(Share.Key, CurrentMap()));
 		Bx += Wd;
 	}
 	const float LegendMaxW = FMath::Max(60.f, Dw * 0.5f - 72.f);
 	for (int32 I = 0; I < Shares.Num(); ++I)
 	{
 		const float Lx = Dx + (I % 2) * Dw * 0.5f, Ly = 436.f + (I / 2) * 26.f;
-		P.Disc(Lx + 6.f, Ly - 5.f, 6.f, IslandColour(Shares[I].Key));
-		const FString LabelTxt = P.Fit(IslandLabel(Shares[I].Key), P.Font("Medium", 16.f), LegendMaxW);
+		P.Disc(Lx + 6.f, Ly - 5.f, 6.f, IslandColour(Shares[I].Key, CurrentMap()));
+		const FString LabelTxt = P.Fit(IslandLabel(Shares[I].Key, CurrentMap()), P.Font("Medium", 16.f), LegendMaxW);
 		const float Nw = P.Text(Lx + 20.f, Ly, LabelTxt, P.Font("Medium", 16.f), Soft);
 		P.Text(Lx + 26.f + Nw, Ly, FString::Printf(TEXT("%.0f%%"), Shares[I].Value * 100.f), P.Font("Bold", 16.f),
 		       Muted);
@@ -1148,7 +1149,7 @@ void URideMenu::PaintRoutes(FPaintContext& C) const
 			const float From = S->Islands[I].Key, To = I + 1 < S->Islands.Num() ? S->Islands[I + 1].Key : 1.f;
 			const TArray<FVector2f> Span = Plot(S->Heights, N, Ex, Ey, Ew, Eh, Lo, Hi,
 			                                    FMath::FloorToInt32(From * (N - 1)), FMath::CeilToInt32(To * (N - 1)));
-			P.Area(Span, Ey + Eh, WithAlpha(IslandColour(S->Islands[I].Value), 0.38f));
+			P.Area(Span, Ey + Eh, WithAlpha(IslandColour(S->Islands[I].Value, CurrentMap()), 0.38f));
 		}
 		P.Lines(Plot(S->Heights, N, Ex, Ey, Ew, Eh, Lo, Hi), Ink, 2.f);
 		P.Lines({FVector2f(Ex, Ey + Eh), FVector2f(Ex + Ew, Ey + Eh)}, InkA(0.2f), 1.f);
@@ -2130,9 +2131,9 @@ void URideMenu::PaintStats(FPaintContext& C) const
 	{
 		const float Iy = IslY + 74.f + I * RowH;
 		const bool bElsewhere = I >= 5;
-		const FLinearColor Colour = bElsewhere ? InkA(0.4f) : IslandColour(IslandKm[I].Key);
+		const FLinearColor Colour = bElsewhere ? InkA(0.4f) : IslandColour(IslandKm[I].Key, CurrentMap());
 		const double Shown = U::Long(IslandKm[I].Value * 1000.0);
-		P.Text(IslX + 28.f, Iy, IslandLabel(IslandKm[I].Key), P.Font("Medium", 15.f), bElsewhere ? Soft : Ink);
+		P.Text(IslX + 28.f, Iy, IslandLabel(IslandKm[I].Key, CurrentMap()), P.Font("Medium", 15.f), bElsewhere ? Soft : Ink);
 		P.Text(IslX + IslW - 28.f, Iy, U::Number(Shown, Shown < 9.95 ? 1 : 0) + TEXT(" ") + U::LongUnit(),
 		       P.Font("Medium", 15.f), Soft, EAlign::Right);
 		P.Round(IslX + 28.f, Iy + 8.f, IslBarW, 8.f, 4.f, InkA(0.08f));
@@ -2180,7 +2181,8 @@ void URideMenu::PaintStats(FPaintContext& C) const
 		const FClimbBest& B = ClimbBests[I];
 		const float Ry = ClmY + 88.f + I * 46.f, Cy = Ry + 23.f;
 		P.Rect(ClmX + 28.f, Ry, ClmW - 56.f, 1.f, InkA(0.08f));
-		P.Round(ClmX + 28.f, Cy - 5.f, 10.f, 10.f, 3.f, IslandColour(B.Name) == Muted ? C.Accent : IslandColour(B.Name));
+		P.Round(ClmX + 28.f, Cy - 5.f, 10.f, 10.f, 3.f,
+		        IslandColour(B.Name, CurrentMap()) == Muted ? C.Accent : IslandColour(B.Name, CurrentMap()));
 		const FSlateFontInfo F = P.Font("Medium", 16.f);
 		const FSlateFontInfo Badge = P.Font("Bold", 12.f);
 		const float BadgeW = B.bRecent ? P.Width(TEXT("New best"), Badge) + 14.f : 0.f;
@@ -2428,10 +2430,14 @@ void URideMenu::PaintReview(FPaintContext& C) const
 		const FString RideFileCopy = ActiveRideFile;
 		const FString RideTitleCopy = Review.Route;
 		const FDateTime RideStartCopy = Review.Started;
+		const Veloverse::FMapDef& RideMap = Veloverse::Maps::FindOrDefault(TCHAR_TO_UTF8(*Review.MapId));
+		const double OriginLat = RideMap.OriginLat;
+		const double OriginLon = RideMap.OriginLon;
 		RightButton(TEXT("export_gpx"), TEXT("Export .gpx"), EButton::Outline,
-		            [M, RideFileCopy, RideTitleCopy, RideStartCopy]
+		            [M, RideFileCopy, RideTitleCopy, RideStartCopy, OriginLat, OriginLon]
 		            {
-			            const FString Out = FRideRecorder::ExportGpx(RideFileCopy, RideTitleCopy, RideStartCopy);
+			            const FString Out =
+			                FRideRecorder::ExportGpx(RideFileCopy, RideTitleCopy, RideStartCopy, OriginLat, OriginLon);
 			            if (!Out.IsEmpty())
 			            {
 				            FPlatformProcess::ExploreFolder(*FPaths::GetPath(Out));
@@ -2768,7 +2774,7 @@ void URideMenu::PaintReview(FPaintContext& C) const
 				const float To = Sp + 1 < Review.IslandSpans.Num() ? Review.IslandSpans[Sp + 1].Key : 1.f;
 				P.Area(Plot(V, N, Gx, T.Top, Gw, T.H, Lo, Hi, FMath::FloorToInt32(From * (N - 1)),
 				            FMath::CeilToInt32(To * (N - 1))),
-				       T.Top + T.H, WithAlpha(IslandColour(Review.IslandSpans[Sp].Value), 0.38f));
+				       T.Top + T.H, WithAlpha(IslandColour(Review.IslandSpans[Sp].Value, CurrentMap()), 0.38f));
 			}
 		}
 		else
@@ -3675,7 +3681,7 @@ void URideMenu::PaintWorkouts(FPaintContext& C) const
 	const float StartW = 240.f;
 	const float RouteW = FMath::Max(160.f, DRight - StartW - 14.f - RouteX);
 	const FRouteSurvey* CurRoute = SurveyOf(Pawn->Track);
-	const FString RouteLabel = CurRoute ? CurRoute->Title : FString(TEXT("Harbor Isle"));
+	const FString RouteLabel = CurRoute ? CurRoute->Title : FString(UTF8_TO_TCHAR(CurrentMap().DisplayName));
 	{
 		const float Lr = C.Lift(TEXT("wk_route"));
 		P.Round(RouteX, FootY, RouteW, StepH, 10.f, InkA(0.06f + 0.06f * Lr));
@@ -4920,12 +4926,12 @@ void URideMenu::PaintRouteBuilder(FPaintContext& C) const
 			Run.Add(Road[I]);
 			if (Island + 1 < R.Islands.Num() && R.Islands[Island + 1].Key <= Share)
 			{
-				P.Lines(Run, IslandColour(R.Islands[Island].Value), 4.f);
+				P.Lines(Run, IslandColour(R.Islands[Island].Value, CurrentMap()), 4.f);
 				Run = {Road[I]};
 				++Island;
 			}
 		}
-		P.Lines(Run, R.Islands.IsValidIndex(Island) ? IslandColour(R.Islands[Island].Value) : C.Accent, 4.f);
+		P.Lines(Run, R.Islands.IsValidIndex(Island) ? IslandColour(R.Islands[Island].Value, CurrentMap()) : C.Accent, 4.f);
 		// Which way round: direction chevrons spaced along the route so loop direction is clear.
 		for (const float Share : {0.15f, 0.40f, 0.65f, 0.85f})
 		{
@@ -4946,7 +4952,7 @@ void URideMenu::PaintRouteBuilder(FPaintContext& C) const
 	for (const TPair<FString, FVector2f>& L : MapLabels)
 	{
 		FVector2f At(MapX + L.Value.X * K, MapY + L.Value.Y * K);
-		const FString LabelText = IslandLabel(L.Key);
+		const FString LabelText = IslandLabel(L.Key, CurrentMap());
 		const FString Text = LabelText.ToUpper();
 		const FSlateFontInfo F = P.Font("Bold", 13.f, 0.18f);
 		const float Half = P.Width(Text, F) * 0.5f + 6.f;
@@ -5344,7 +5350,7 @@ void URideMenu::PaintRouteBuilder(FPaintContext& C) const
 			const float From = R.Islands[I].Key, To = I + 1 < R.Islands.Num() ? R.Islands[I + 1].Key : 1.f;
 			const TArray<FVector2f> Span = Plot(R.Heights, N, Ex, Py, Ew, Ph, Lo, Hi, FMath::FloorToInt32(From * (N - 1)),
 			                                    FMath::CeilToInt32(To * (N - 1)));
-			P.Area(Span, Py + Ph, WithAlpha(IslandColour(R.Islands[I].Value), 0.38f));
+			P.Area(Span, Py + Ph, WithAlpha(IslandColour(R.Islands[I].Value, CurrentMap()), 0.38f));
 		}
 		// Grade-coloured elevation outline so steeper climbs pop immediately on the profile.
 		const TArray<FVector2f> Curve = Plot(R.Heights, N, Ex, Py, Ew, Ph, Lo, Hi);

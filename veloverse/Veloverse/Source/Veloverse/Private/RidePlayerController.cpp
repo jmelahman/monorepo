@@ -406,8 +406,9 @@ void ARidePlayerController::Tour()
 					Named.Add(N.Id);
 				}
 			}
-			for (const TCHAR* Want : {TEXT("QUAY"), TEXT("GW_C"), TEXT("MOOR_C")})
+			for (const char* WantUtf8 : RiderPawn->CurrentMap().TourStops)
 			{
+				const FString Want = UTF8_TO_TCHAR(WantUtf8);
 				if (Named.Contains(Want))
 				{
 					Stops.Add(Want);
