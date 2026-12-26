@@ -19,6 +19,7 @@
 #include "PhoneLink.h"
 
 #include "Camera/CameraComponent.h"
+#include "Components/WorldPartitionStreamingSourceComponent.h"
 #include "Components/DirectionalLightComponent.h"
 #include "Components/ExponentialHeightFogComponent.h"
 #include "Components/SkyAtmosphereComponent.h"
@@ -316,6 +317,16 @@ ARidePawn::ARidePawn()
 	BaseFov = FMath::RadiansToDegrees(2.f * FMath::Atan(SensorWidth / (2.f * FocalLength)));
 	Camera->SetFieldOfView(BaseFov);
 	Camera->bConstrainAspectRatio = false;
+	// The far woods are always loaded and drawn to 3.2 km, but the level streams its ground only
+	// close by: across water their trees hung in the sky (26 Dec). Load past them; 3.5 km cost
+	// under 1 fps at Medium.
+	FStreamingSourceShape FarGround;
+	FarGround.bUseGridLoadingRange = false;
+	FarGround.Radius = 350000.f;
+	UWorldPartitionStreamingSourceComponent* Ground =
+		CreateDefaultSubobject<UWorldPartitionStreamingSourceComponent>(TEXT("FarGround"));
+	Ground->Shapes.Add(FarGround);
+	Ground->Priority = EStreamingSourcePriority::Low;
 	FPostProcessSettings& Look = Camera->PostProcessSettings;
 	Look.bOverride_AutoExposureMethod = true;
 	Look.AutoExposureMethod = AEM_Histogram;
