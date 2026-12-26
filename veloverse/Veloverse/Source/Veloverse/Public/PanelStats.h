@@ -63,6 +63,7 @@ enum class EPanelIcon : unsigned char
 	Heart,
 	Cadence,
 	Power,
+	Best,
 	Load,
 	Energy,
 	Calories,
@@ -79,7 +80,8 @@ struct FPanelStatName
 	const char* Label; // on the bike computer
 	const char* Name;  // in the picker
 	EPanelIcon Icon;   // on the panel
-	const char* Tag;   // beside the icon, telling apart the stats that share it
+	const char* Tag;   // under the icon, telling apart the stats that share it: 4 characters at most
+	const char* Unit = ""; // where the unit tells it apart too, so it shows even beside a dash
 };
 
 // In EPanelStat's order.
@@ -96,16 +98,16 @@ constexpr std::array<FPanelStatName, PanelStatCount> PanelStatNames = {{
 	{"power_3s", "3 S POWER", "3 s power", EPanelIcon::Power, "3S"},
 	{"power_10s", "10 S POWER", "10 s power", EPanelIcon::Power, "10S"},
 	{"power_30s", "30 S POWER", "30 s power", EPanelIcon::Power, "30S"},
-	{"best_5s", "BEST 5 S", "Best 5 s power", EPanelIcon::Power, "BEST 5S"},
-	{"best_1m", "BEST 1 MIN", "Best 1 min power", EPanelIcon::Power, "BEST 1M"},
-	{"best_5m", "BEST 5 MIN", "Best 5 min power", EPanelIcon::Power, "BEST 5M"},
-	{"best_20m", "BEST 20 MIN", "Best 20 min power", EPanelIcon::Power, "BEST 20M"},
+	{"best_5s", "BEST 5 S", "Best 5 s power", EPanelIcon::Best, "5S"},
+	{"best_1m", "BEST 1 MIN", "Best 1 min power", EPanelIcon::Best, "1M"},
+	{"best_5m", "BEST 5 MIN", "Best 5 min power", EPanelIcon::Best, "5M"},
+	{"best_20m", "BEST 20 MIN", "Best 20 min power", EPanelIcon::Best, "20M"},
 	{"lap_power", "LAP POWER", "Lap average power", EPanelIcon::Power, "LAP"},
 	{"ftp_percent", "% FTP", "Percent of FTP", EPanelIcon::Power, "FTP"},
-	{"wkg", "W/KG", "Live W/kg", EPanelIcon::Power, "W/KG"},
-	{"avg_wkg", "AVG W/KG", "Average W/kg", EPanelIcon::Power, "AVG W/KG"},
+	{"wkg", "W/KG", "Live W/kg", EPanelIcon::Power, "", "w/kg"},
+	{"avg_wkg", "AVG W/KG", "Average W/kg", EPanelIcon::Power, "AVG", "w/kg"},
 	{"intensity", "INTENSITY", "Intensity", EPanelIcon::Load, "INT"},
-	{"tss", "STRESS", "Training stress", EPanelIcon::Load, "STRESS"},
+	{"tss", "STRESS", "Training stress", EPanelIcon::Load, "TSS"},
 	{"energy", "ENERGY", "Energy (kJ)", EPanelIcon::Energy, ""},
 	{"calories", "CALORIES", "Calories (est.)", EPanelIcon::Calories, ""},
 	{"avg_speed", "AVG SPEED", "Average speed", EPanelIcon::Speed, "AVG"},

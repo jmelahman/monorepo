@@ -1,5 +1,5 @@
 // The power panel: the big power number (live or 3 s) across its width with its zone top right, then the
-// rider's four stats (PanelStats.h), each under an icon. The bike computer shows the same choices. The ride's HUD paints it, and so do the
+// rider's four stats (PanelStats.h), each right of its icon. The bike computer shows the same choices. The ride's HUD paints it, and so do the
 // pause page, as it rides, and the settings page, where the power or a stat can be clicked to change it.
 #pragma once
 
@@ -19,6 +19,8 @@ struct FPlace
 	bool bWorkout = false;
 };
 FPlace Place(const ARidePawn& Pawn);
+// How tall a workout's own panel is (RideOverlay.cpp), and once it's done.
+constexpr float WorkoutTall = 224.f, WorkoutDoneTall = 96.f;
 // The panel at its usual size, as the settings preview it.
 FPlace Normal(float X, float Y);
 
@@ -34,12 +36,14 @@ FShownStat Show(const ARidePawn& Pawn, Veloverse::EPanelStat Stat, const Velover
 void PaintIcon(const VeloversePaint::FPainter& P, Veloverse::EPanelIcon Icon, float X, float Y, float Size,
                const FLinearColor& Tint);
 
-// An icon with its tag, from X, its middle at MidY; returns the width. Paint off only measures.
-float PaintMark(const VeloversePaint::FPainter& P, Veloverse::EPanelIcon Icon, const FString& Tag, float X,
-                float MidY, const FLinearColor& Colour, bool bPaint = true);
+// A stat in one row from X, its middle at MidY: the icon with its tag under it, then the number and
+// unit, made smaller if they'd pass Wide. Numbers start at the same place whatever the icon or tag.
+void PaintRow(const VeloversePaint::FPainter& P, Veloverse::EPanelIcon Icon, const FString& Tag, const FString& Number,
+              const FString& Unit, float X, float MidY, float Wide, float NumberPx, float UnitPx,
+              const FLinearColor& MarkColour, const FLinearColor& NumberColour);
 
-// The big number from X on the baseline Line, one size for any digits: four fill the panel. In the
-// column ending at Right, the zone's badge (none below 0) over the tag over the W.
+// The big number from X on the baseline Line, one size for any digits, with the W straight
+// after it and the tag over the W. The zone's badge (none below 0) ends at Right, clear of both under four digits.
 void PaintBigPower(const VeloversePaint::FPainter& P, float X, float Right, float Line, const FString& Number,
                    int32 Zone, const TCHAR* Tag = nullptr);
 

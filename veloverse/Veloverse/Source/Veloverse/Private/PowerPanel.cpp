@@ -9,9 +9,13 @@ using Veloverse::EPanelStat;
 
 namespace
 {
-constexpr float PanelWide = 220.f, PanelHeadHeight = 88.f, PanelRowHeight = 46.f, PanelPad = 16.f;
-constexpr float PanelUnitColumn = 24.f; // the badge and the W, right of the digits
-constexpr float PanelIconSize = 16.f;
+constexpr float PanelWide = 220.f, PanelHeadHeight = 88.f, PanelRowHeight = 34.f, PanelPad = 16.f;
+constexpr float PanelBadgeWide = 24.f; // right of four digits
+constexpr float PanelIconSize = 18.f;
+// The icons' column, then the numbers' left edge, from a stat's own left edge.
+constexpr float PanelMarkWide = 20.f, PanelNumberX = 24.f;
+// The stats reach a little past the big number either side, so the widest fit at full size.
+constexpr float PanelGridLeft = 12.f, PanelGridRight = 10.f;
 
 const FLinearColor PanelInk = Hex(0xF4F1EA);
 const FLinearColor PanelDim = Hex(0xF4F1EA, 0.72f);
@@ -37,6 +41,9 @@ FPanelIconShape PanelIconShape(Veloverse::EPanelIcon Icon)
 		return {TEXT("M21.4 7.9 L13.2 9.6 L16.6 1.2 Z M9.4 13 A2.6 2.6 0 1 0 14.6 13 A2.6 2.6 0 1 0 9.4 13 Z"),
 		        TEXT("M20.4 14.8 A8.6 8.6 0 1 1 14.9 4.9")};
 	case EPanelIcon::Power: return {TEXT("M14 2.5 L5 13.5 H11 L10 21.5 L19 10.5 H13 Z"), TEXT("")};
+	case EPanelIcon::Best: // a trophy
+		return {TEXT("M7 3.5 H17 V9.5 A5 5 0 0 1 7 9.5 Z M10.6 14 H13.4 V17.8 H17 V20.8 H7 V17.8 H10.6 Z"),
+		        TEXT("M7 5.5 H3 V7 A3.8 3.8 0 0 0 7 10.8 M17 5.5 H21 V7 A3.8 3.8 0 0 1 17 10.8"), 2.f};
 	case EPanelIcon::Load: // rising bars
 		return {TEXT(""), TEXT("M5 21 V14.5 M12 21 V9 M19 21 V3.5"), 4.4f};
 	case EPanelIcon::Energy: // a battery
@@ -118,31 +125,21 @@ void PaintStats(const FPainter& P, const VeloversePanel::FPlace& At, const ARide
 			continue;
 		}
 		const FBox2f Box = VeloversePanel::Cell(At, I);
-		const float Mid = Box.GetCenter().X, Y = Box.Min.Y;
-		const FSlateFontInfo LabelFont = P.Font("Bold", 10.f, 0.06f);
+		const FVector2f Mid = Box.GetCenter();
 		if (Stat == EPanelStat::Empty)
 		{
-			P.Text(Mid, Y + 15.f, TEXT("EMPTY"), LabelFont, Hex(0xF4F1EA, 0.4f), EAlign::Centre);
+			P.Text(Mid.X, Mid.Y + 3.6f, TEXT("EMPTY"), P.Font("Bold", 10.f, 0.06f), Hex(0xF4F1EA, 0.4f), EAlign::Centre);
 			continue;
 		}
 		VeloversePanel::FShownStat Shown = VeloversePanel::Show(Pawn, Stat, Live);
-		if (Stat == EPanelStat::Wkg || Stat == EPanelStat::AverageWkg)
+		const Veloverse::FPanelStatName& Name = Veloverse::PanelStatNames[static_cast<int32>(Stat)];
+		if (*Name.Unit)
 		{
-			Shown.Unit.Reset(); // the tag says it
+			Shown.Unit = UTF8_TO_TCHAR(Name.Unit);
 		}
 		const bool bHeart = Stat == EPanelStat::HeartRate && Live.HeartRate > 0.0;
-		const Veloverse::EPanelIcon Icon = Veloverse::PanelStatNames[static_cast<int32>(Stat)].Icon;
-		const float MarkW = VeloversePanel::PaintMark(P, Icon, Shown.Tag, 0.f, 0.f, PanelDim, false);
-		VeloversePanel::PaintMark(P, Icon, Shown.Tag, Mid - MarkW * 0.5f, Y + 11.f, bHeart ? Hex(0xFF6B6B) : PanelDim);
-		const FSlateFontInfo NumberFont = P.Font("Bold", 21.f), UnitFont = P.Font("Medium", 12.f);
-		const float NumberW = P.Width(Shown.Number, NumberFont);
-		const float UnitW = Shown.Unit.IsEmpty() ? 0.f : 3.f + P.Width(Shown.Unit, UnitFont);
-		const float X = Mid - (NumberW + UnitW) * 0.5f;
-		P.Text(X, Y + 38.f, Shown.Number, NumberFont, bHeart ? Hex(0xFF6B6B) : PanelInk);
-		if (!Shown.Unit.IsEmpty())
-		{
-			P.Text(X + NumberW + 3.f, Y + 38.f, Shown.Unit, UnitFont, PanelDim);
-		}
+		VeloversePanel::PaintRow(P, Name.Icon, Shown.Tag, Shown.Number, Shown.Unit, Box.Min.X, Mid.Y, Box.GetSize().X,
+		                         20.f, 10.f, bHeart ? Hex(0xFF6B6B) : PanelDim, bHeart ? Hex(0xFF6B6B) : PanelInk);
 	}
 }
 } // namespace
@@ -155,7 +152,7 @@ FPlace Normal(float X, float Y)
 	At.X = X;
 	At.Y = Y;
 	At.GridY = Y + PanelHeadHeight;
-	At.Height = PanelHeadHeight + 2.f * PanelRowHeight + 6.f;
+	At.Height = PanelHeadHeight + 2.f * PanelRowHeight + 9.f;
 	return At;
 }
 
@@ -165,13 +162,13 @@ FPlace Place(const ARidePawn& Pawn)
 	{
 		return Normal(20.f, 20.f);
 	}
-	// Under the workout's block panel (RideOverlay.cpp), which is 244 tall, or 96 once done.
+	// Under the workout's block panel (RideOverlay.cpp).
 	FPlace At;
 	At.bWorkout = true;
 	At.Wide = 236.f;
-	At.Y = At.Y + (Pawn.Workout.Step() ? 244.f : 96.f) + 10.f;
-	At.GridY = At.Y + 4.f;
-	At.Height = 2.f * PanelRowHeight + 10.f;
+	At.Y = At.Y + (Pawn.Workout.Step() ? WorkoutTall : WorkoutDoneTall) + 10.f;
+	At.GridY = At.Y + 6.f;
+	At.Height = 2.f * PanelRowHeight + 12.f;
 	return At;
 }
 
@@ -223,19 +220,28 @@ void PaintIcon(const FPainter& P, Veloverse::EPanelIcon Icon, float X, float Y, 
 	}
 }
 
-float PaintMark(const FPainter& P, Veloverse::EPanelIcon Icon, const FString& Tag, float X, float MidY,
-                const FLinearColor& Colour, bool bPaint)
+void PaintRow(const FPainter& P, Veloverse::EPanelIcon Icon, const FString& Tag, const FString& Number,
+              const FString& Unit, float X, float MidY, float Wide, float NumberPx, float UnitPx,
+              const FLinearColor& MarkColour, const FLinearColor& NumberColour)
 {
-	const FSlateFontInfo Font = P.Font("Bold", 11.f, 0.04f);
-	if (bPaint)
+	// The icon and its tag, as one block with its middle at MidY.
+	const float IconX = X + (PanelMarkWide - PanelIconSize) * 0.5f, TagTall = Tag.IsEmpty() ? 0.f : 8.f;
+	const float Top = MidY - (PanelIconSize + TagTall) * 0.5f;
+	PaintIcon(P, Icon, IconX, Top, PanelIconSize, MarkColour);
+	P.Text(X + PanelMarkWide * 0.5f, Top + PanelIconSize + TagTall, Tag, P.Font("Bold", 8.f, 0.02f), MarkColour,
+	       EAlign::Centre);
+
+	const float Gap = 2.f;
+	auto Measure = [&](float Scale)
 	{
-		PaintIcon(P, Icon, X, MidY - PanelIconSize * 0.5f, PanelIconSize, Colour);
-		if (!Tag.IsEmpty())
-		{
-			P.Text(X + PanelIconSize + 3.f, MidY + 4.f, Tag, Font, Colour);
-		}
-	}
-	return PanelIconSize + (Tag.IsEmpty() ? 0.f : 3.f + P.Width(Tag, Font));
+		return P.Width(Number, P.Font("Bold", NumberPx * Scale)) +
+		       (Unit.IsEmpty() ? 0.f : Gap + P.Width(Unit, P.Font("Medium", UnitPx * Scale)));
+	};
+	// Only a rare value, such as 12.34 w/kg, is too wide and gets smaller.
+	const float Scale = FMath::Min(1.f, (Wide - PanelNumberX - 2.f) / FMath::Max(Measure(1.f), 1.f));
+	const float Line = MidY + 0.364f * NumberPx * Scale; // half the digits' height
+	const float NumberW = P.Text(X + PanelNumberX, Line, Number, P.Font("Bold", NumberPx * Scale), NumberColour);
+	P.Text(X + PanelNumberX + NumberW + Gap, Line, Unit, P.Font("Medium", UnitPx * Scale), PanelDim);
 }
 
 void PaintBigPower(const FPainter& P, float X, float Right, float Line, const FString& Number, int32 Zone,
@@ -248,20 +254,19 @@ void PaintBigPower(const FPainter& P, float X, float Right, float Line, const FS
 	{
 		Widest = FMath::Max(Widest, P.Width(FString::ChrN(4, Digit), Trial));
 	}
-	const float Px = 60.f * (PanelWide - 2.f * PanelPad - PanelUnitColumn - 3.f) / Widest;
-	P.Text(X, Line, Number, P.Font("Black", Px, -0.02f), PanelInk);
-	const float Mid = Right - PanelUnitColumn * 0.5f;
-	P.Text(Mid, Line, TEXT("W"), P.Font("Bold", 19.f), PanelInk, EAlign::Centre);
+	const float Px = 60.f * (PanelWide - 2.f * PanelPad - PanelBadgeWide - 3.f) / Widest;
+	const float UnitX = X + P.Text(X, Line, Number, P.Font("Black", Px, -0.02f), PanelInk) + 4.f;
+	const float UnitW = P.Text(UnitX, Line, TEXT("W"), P.Font("Bold", 19.f), PanelInk);
 	if (Tag)
 	{
-		P.Text(Mid, Line - 17.5f, Tag, P.Font("Bold", 10.f, 0.04f), PanelDim, EAlign::Centre);
+		P.Text(UnitX + UnitW * 0.5f, Line - 17.5f, Tag, P.Font("Bold", 10.f, 0.04f), PanelDim, EAlign::Centre);
 	}
 	if (Zone >= 0)
 	{
-		// Level with the digits' tops, or a little over them to leave the tag room.
+		// Level with the digits' tops, or a little over them to leave the tag room when four digits put it there.
 		const float Top = Line - 0.727f * Px - (Tag ? 5.5f : 0.f);
-		P.Round(Right - PanelUnitColumn, Top, PanelUnitColumn, 16.f, 5.f, Hex(PanelZoneHex[Zone]));
-		P.Text(Mid, Top + 12.2f, FString::Printf(TEXT("Z%d"), Zone + 1), P.Font("Bold", 12.f), PanelBadgeText, EAlign::Centre);
+		P.Round(Right - PanelBadgeWide, Top, PanelBadgeWide, 16.f, 5.f, Hex(PanelZoneHex[Zone]));
+		P.Text(Right - PanelBadgeWide * 0.5f, Top + 12.2f, FString::Printf(TEXT("Z%d"), Zone + 1), P.Font("Bold", 12.f), PanelBadgeText, EAlign::Centre);
 	}
 }
 
@@ -272,8 +277,8 @@ FBox2f BigNumber(const FPlace& At)
 
 FBox2f Cell(const FPlace& At, int32 Slot)
 {
-	const float Wd = (At.Wide - 2.f * PanelPad) * 0.5f;
-	const FVector2f Min(At.X + PanelPad + (Slot % 2) * Wd, At.GridY + (Slot / 2) * PanelRowHeight);
+	const float Wd = (At.Wide - PanelGridLeft - PanelGridRight) * 0.5f;
+	const FVector2f Min(At.X + PanelGridLeft + (Slot % 2) * Wd, At.GridY + (Slot / 2) * PanelRowHeight);
 	return FBox2f(Min, Min + FVector2f(Wd, PanelRowHeight));
 }
 

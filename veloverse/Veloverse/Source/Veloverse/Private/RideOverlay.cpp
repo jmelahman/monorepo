@@ -496,7 +496,7 @@ int32 URideOverlay::NativePaint(const FPaintArgs& Args, const FGeometry& Geometr
 			// Left: the block (compact 236-unit width; key hints live on the top-right intervals panel).
 			{
 				const float X = 20.f, Y = 20.f, Wide = 236.f, X0 = X + 16.f, Right = X + Wide - 16.f, Inner = Right - X0;
-				P.Panel(X, Y, Wide, bDone ? 96.f : 244.f, 14.f);
+				P.Panel(X, Y, Wide, bDone ? VeloversePanel::WorkoutDoneTall : VeloversePanel::WorkoutTall, 14.f);
 				if (bDone)
 				{
 					P.Text(X0, Y + 28.f, TEXT("DONE"), Label, Accent);
@@ -532,21 +532,22 @@ int32 URideOverlay::NativePaint(const FPaintArgs& Args, const FGeometry& Geometr
 					const double Off = Target && *Target > 1.0 ? Watts3 / *Target - 1.0 : 0.0;
 					const bool bOnIt = FMath::Abs(Off) <= 0.04;
 					const FLinearColor Yours = !Target ? Ink : bOnIt ? Hex(0x7FD69A) : Off < 0.0 ? Hex(0xF7D046) : Hex(0xFF9A3C);
-					const float Mid = X0 + Inner * 0.5f;
-					VeloversePanel::PaintMark(P, Veloverse::EPanelIcon::Power, TEXT("YOU 3S"), X0, Y + 158.f, Dim);
-					P.Text(X0, Y + 192.f, FString::Printf(TEXT("%.0f"), Watts3), P.Font("Bold", 28.f), Yours);
-					VeloversePanel::PaintMark(P, Veloverse::EPanelIcon::Cadence, FString(), Mid, Y + 158.f, Dim);
-					const float Rpm = P.Text(Mid, Y + 192.f,
-					                         Pawn->Reading.bHasCadence ? FString::Printf(TEXT("%.0f"), Pawn->Reading.CadenceRpm)
-					                                                   : FString(TEXT("–")), P.Font("Bold", 28.f), Ink);
-					if (Step->Cadence > 0.0)
+					// In the same columns as the stats' panel below.
+					const VeloversePanel::FPlace Below = VeloversePanel::Place(*Pawn);
+					auto Row = [&](int32 Column, Veloverse::EPanelIcon Icon, const TCHAR* Tag, const FString& Number,
+					               const FString& Of, const FLinearColor& Colour)
 					{
-						P.Text(Mid + Rpm + 4.f, Y + 192.f, FString::Printf(TEXT("/%.0f"), Step->Cadence), Soft, Dim);
-					}
+						const FBox2f Cell = VeloversePanel::Cell(Below, Column);
+						VeloversePanel::PaintRow(P, Icon, Tag, Number, Of, Cell.Min.X, Y + 160.f, Cell.GetSize().X, 28.f, 12.f, Dim, Colour);
+					};
+					Row(0, Veloverse::EPanelIcon::Power, TEXT("3S"), FString::Printf(TEXT("%.0f"), Watts3), FString(), Yours);
+					Row(1, Veloverse::EPanelIcon::Cadence, TEXT(""),
+					    Pawn->Reading.bHasCadence ? FString::Printf(TEXT("%.0f"), Pawn->Reading.CadenceRpm) : FString(TEXT("–")),
+					    Step->Cadence > 0.0 ? FString::Printf(TEXT("/%.0f"), Step->Cadence) : FString(), Ink);
 					if (Target)
 					{
 						// The bar spans 10% either side; the band is the middle 40% of it.
-						const float BarY = Y + 206.f;
+						const float BarY = Y + 186.f;
 						P.Round(X0, BarY, Inner, 8.f, 4.f, Faint);
 						P.Round(X0 + Inner * 0.3f, BarY, Inner * 0.4f, 8.f, 4.f, Hex(0x7FD69A, 0.35f));
 						P.Rect(X0 + Inner * 0.5f - 1.f, BarY - 3.f, 2.f, 14.f, Hex(0xF4F1EA, 0.7f));

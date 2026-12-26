@@ -6,7 +6,7 @@
 #include <cstring>
 #include <map>
 #include <string>
-#include <utility>
+#include <tuple>
 
 using namespace Veloverse;
 
@@ -319,27 +319,30 @@ int main()
 		Check(PanelStatFromKey("wkg") == EPanelStat::Wkg, "live W/kg can be saved in a slot");
 	}
 
-	// On the panel an icon and a short tag stand for each stat's name, so no two may look the same.
+	// On the panel an icon, a short tag and the unit stand for each stat's name, so no two may look the same.
 	{
-		std::map<std::pair<EPanelIcon, std::string>, int> Seen;
+		std::map<std::tuple<EPanelIcon, std::string, std::string>, int> Seen;
 		for (int I = 0; I < PanelStatCount; ++I)
 		{
 			const FPanelStatName& Row = PanelStatNames[I];
 			const bool bEmpty = static_cast<EPanelStat>(I) == EPanelStat::Empty;
-			Check(Row.Key && Row.Label && Row.Name && Row.Tag, "a stat has all its names", I);
+			Check(Row.Key && Row.Label && Row.Name && Row.Tag && Row.Unit, "a stat has all its names", I);
 			Check((Row.Icon == EPanelIcon::None) == bEmpty, "every stat but Empty has an icon", I);
-			Check(std::strlen(Row.Tag) <= 8, "a tag fits beside its icon", I);
-			Check(++Seen[{Row.Icon, Row.Tag}] == 1, "no two stats share an icon and tag", I);
+			Check(std::strlen(Row.Tag) <= 4, "a tag fits under its icon", I);
+			Check(++Seen[{Row.Icon, Row.Tag, Row.Unit}] == 1, "no two stats share an icon, tag and unit", I);
 		}
-		const auto Is = [](EPanelStat Stat, EPanelIcon Icon, const char* Tag)
+		const auto Is = [](EPanelStat Stat, EPanelIcon Icon, const char* Tag, const char* Unit = "")
 		{
 			const FPanelStatName& Row = PanelStatNames[static_cast<std::size_t>(Stat)];
-			return Row.Icon == Icon && std::string(Row.Tag) == Tag;
+			return Row.Icon == Icon && std::string(Row.Tag) == Tag && std::string(Row.Unit) == Unit;
 		};
 		Check(Is(EPanelStat::HeartRate, EPanelIcon::Heart, ""), "heart rate is a bare heart");
 		Check(Is(EPanelStat::AveragePower, EPanelIcon::Power, "AVG"), "average power's tag");
 		Check(Is(EPanelStat::WeightedPower, EPanelIcon::Power, "NP"), "weighted power's tag");
 		Check(Is(EPanelStat::Power3s, EPanelIcon::Power, "3S"), "3 s power's tag");
+		Check(Is(EPanelStat::Best20m, EPanelIcon::Best, "20M"), "a best's icon and tag");
+		Check(Is(EPanelStat::Wkg, EPanelIcon::Power, "", "w/kg"), "live W/kg is the bolt with its unit");
+		Check(Is(EPanelStat::AverageWkg, EPanelIcon::Power, "AVG", "w/kg"), "average W/kg's tag and unit");
 		Check(Is(EPanelStat::ClimbLeft, EPanelIcon::Climb, ""), "the table is in the enum's order");
 	}
 
