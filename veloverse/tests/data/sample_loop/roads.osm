@@ -1,0 +1,93 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<osm version="0.6" generator="synthetic">
+  <node id="1" lat="39.997844" lon="-74.0018763"/>
+  <node id="2" lat="39.997844" lon="-73.9981237"/>
+  <node id="3" lat="39.9996407" lon="-73.9981237"/>
+  <node id="4" lat="40.0003593" lon="-73.9981237"/>
+  <node id="5" lat="40.002156" lon="-73.9981237"/>
+  <node id="6" lat="40.002156" lon="-74.0"/>
+  <node id="7" lat="40.002156" lon="-74.0018763"/>
+  <node id="8" lat="40.0003593" lon="-74.0018763"/>
+  <node id="9" lat="39.9996407" lon="-74.0018763"/>
+  <node id="10" lat="39.9987424" lon="-73.9969511"/>
+  <node id="20" lat="40.000539" lon="-74.0004691"/>
+  <node id="21" lat="40.000539" lon="-73.9995309"/>
+  <node id="22" lat="39.9996407" lon="-73.9995309"/>
+  <node id="23" lat="39.9996407" lon="-74.0004691"/>
+  <way id="101">
+    <nd ref="1"/>
+    <nd ref="2"/>
+    <tag k="highway" v="secondary"/>
+    <tag k="name" v="South Drive"/>
+    <tag k="oneway" v="yes"/>
+  </way>
+  <way id="102">
+    <nd ref="2"/>
+    <nd ref="3"/>
+    <tag k="highway" v="secondary"/>
+    <tag k="name" v="East Drive"/>
+    <tag k="oneway" v="yes"/>
+  </way>
+  <way id="103">
+    <nd ref="3"/>
+    <nd ref="4"/>
+    <tag k="highway" v="secondary"/>
+    <tag k="name" v="East Transverse Bridge"/>
+    <tag k="oneway" v="yes"/>
+    <tag k="bridge" v="yes"/>
+    <tag k="layer" v="1"/>
+  </way>
+  <way id="104">
+    <nd ref="4"/>
+    <nd ref="5"/>
+    <tag k="highway" v="secondary"/>
+    <tag k="name" v="East Drive"/>
+    <tag k="oneway" v="yes"/>
+  </way>
+  <way id="105">
+    <nd ref="7"/>
+    <nd ref="6"/>
+    <nd ref="5"/>
+    <tag k="highway" v="secondary"/>
+    <tag k="name" v="North Hill Drive"/>
+    <tag k="oneway" v="-1"/>
+  </way>
+  <way id="106">
+    <nd ref="7"/>
+    <nd ref="8"/>
+    <tag k="highway" v="secondary"/>
+    <tag k="name" v="West Drive"/>
+    <tag k="oneway" v="yes"/>
+  </way>
+  <way id="107">
+    <nd ref="8"/>
+    <nd ref="9"/>
+    <tag k="highway" v="secondary"/>
+    <tag k="name" v="West Underpass"/>
+    <tag k="oneway" v="yes"/>
+    <tag k="tunnel" v="yes"/>
+    <tag k="layer" v="-1"/>
+  </way>
+  <way id="108">
+    <nd ref="9"/>
+    <nd ref="1"/>
+    <tag k="highway" v="secondary"/>
+    <tag k="name" v="West Drive"/>
+    <tag k="oneway" v="yes"/>
+  </way>
+  <way id="109">
+    <nd ref="2"/>
+    <nd ref="10"/>
+    <tag k="highway" v="path"/>
+    <tag k="name" v="Side Spur"/>
+  </way>
+  <way id="201">
+    <nd ref="20"/>
+    <nd ref="21"/>
+    <nd ref="22"/>
+    <nd ref="23"/>
+    <nd ref="20"/>
+    <tag k="natural" v="water"/>
+    <tag k="name" v="Sample Pond"/>
+  </way>
+</osm>
