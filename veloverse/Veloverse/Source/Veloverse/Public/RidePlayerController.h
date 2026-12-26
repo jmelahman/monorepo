@@ -63,6 +63,7 @@ private:
 	void Tour();
 	void KitTour();
 	void GoalTour();
+	void SharedTour();
 	void DetectQualityOnFirstLaunch();
 	void UseCursor();
 	void Open(ERideMenuPage Page);

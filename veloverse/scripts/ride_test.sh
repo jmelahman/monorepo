@@ -31,6 +31,8 @@ needs=(
 	RideTourKit:RideTour=
 	RideTourGoal:RideTour=
 	RideTourCredits:RideTour=
+	RideTourShared:RideTour=
+	RideTourRoutesOnly:RideTour=
 )
 game_args=("${@:4}")
 [ -z "${OC_TOUR:-}" ] || game_args+=(-RideTour=on)

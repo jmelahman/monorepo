@@ -36,6 +36,7 @@ enum class ERideMenuPage : uint8
 	WorkoutDone, // structured workout completion summary
 	WorkoutBuilder, // making a workout of your own, saved as a .zwo
 	RouteBuilder,   // making a route of your own through the junctions on the map
+	ShareRoute,     // sharing one of the rider's own routes to Workshop
 	Kit,            // what the rider wears and rides, a tab a part, beside a large preview
 };
 
@@ -104,10 +105,25 @@ public:
 	// The route builder through these stops, as a loop (the menu tour).
 	void OpenRouteBuilder(const TArray<FString>& Stops)
 	{
+		EditingCustomIndex = INDEX_NONE;
+		bReturnToShare = false;
 		RouteStops = Stops;
 		bRouteLoop = true;
 		OpenRouteBuilder();
 	}
+	// Editing an existing custom route in place (preserves its WorkshopId).
+	void OpenCustomRouteEditor(int32 CustomIndex, bool bFromShare = false);
+	// Opening the Share page for a custom route (no-op without a workshop provider).
+	void OpenSharePage(int32 CustomIndex);
+	// Route tour helpers (for -RideTourShared).
+	void SetRouteTab(int32 Tab);
+	void SelectPendingRoute(int32 RouteIndex);
+	void SelectPendingShared(int32 SharedIndex);
+	void SetShareName(const FString& Name) { ShareName = Name; }
+	void SubmitShare();
+	void RefreshSharedList();
+	bool RideSelectedShared();
+	bool RemoveSelectedShared();
 	const Veloverse::FWorkout* TourWorkout() const { return Workouts.Num() > 1 ? &Workouts[1] : nullptr; }
 	void SetDemoCycleWorkouts(bool bOn) { bDemoCycleWorkouts = bOn; DemoCycleClock = 0.f; }
 	void ShowFirstLaunchQuality(const FString& GpuName, int32 Level);
@@ -340,7 +356,25 @@ private:
 	// The track the Routes page previews: Routes[Chosen], reversed if bPendingReverse. PendingStart
 	// indexes its StartsFor list.
 	const class URideTrack* PreviewTrack(const class ARidePawn* Pawn, int32 Chosen);
-	int32 RouteTab = 0;              // Routes page: 0 the world's routes, 1 the rider's own
+	int32 RouteTab = 0;              // Routes page: 0 the world's routes, 1 the rider's own, 2 shared
+	int32 PendingShared = INDEX_NONE; // selected index into Pawn->SharedRoutes when RouteTab == 2
+	int32 EditingCustomIndex = INDEX_NONE; // non-negative when RouteBuilder edits an existing custom route
+	bool bReturnToShare = false;
+	// Share page (RideMenuShared.cpp).
+	int32 ShareCustomIndex = INDEX_NONE;
+	FString ShareName;
+	bool bShareNaming = false;
+	bool bShareBusy = false;
+	bool bShareDone = false;
+	bool bShareOk = false;
+	FString ShareResultId;
+	FString ShareStatus;
+	TArray<uint8> SharePreviewPng;
+	UPROPERTY(Transient) TObjectPtr<UTexture2D> SharePreviewTexture;
+	mutable FSlateBrush SharePreviewBrush;
+	void BuildSharePreview(const URideTrack* Track);
+	void PaintShareRoute(FPaintContext& C) const;
+	void PaintSharedDetail(FPaintContext& C, int32 SharedIdx, float DetailX, float DetailW, float RightEdge) const;
 	TArray<Veloverse::FWorkout> Workouts; // the library, for the workouts page
 	float WorkoutsFtp = -1.f;             // the FTP the library was read with (files in watts need it)
 	int32 WorkoutFilter = 0;              // 0 All, 1..6 EWorkoutCategory + 1, 7 Training plans

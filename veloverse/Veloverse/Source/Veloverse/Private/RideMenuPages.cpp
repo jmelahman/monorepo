@@ -17,8 +17,10 @@
 #include "RidePawn.h"
 #include "RidePlayerController.h"
 #include "RideTrack.h"
+#include "SharedRoute.h"
 #include "Trainer.h"
 #include "Units.h"
+#include "WorkshopProvider.h"
 
 using namespace VeloverseMenu;
 namespace U = Veloverse::Units;
@@ -528,8 +530,9 @@ void URideMenu::PaintRoutes(FPaintContext& C) const
 	{
 		return;
 	}
-	const int32 Chosen =
+	const int32 InitialChosen =
 	    (PendingRoute != INDEX_NONE && Pawn->Routes.IsValidIndex(PendingRoute)) ? PendingRoute : Pawn->RouteIndex();
+	const bool bWorkshop = VeloverseWorkshop::Provider() != nullptr;
 
 	const float Margin = FMath::Clamp(C.W * 0.033f, 32.f, 64.f);
 	const float RightEdge = C.W - Margin;
@@ -539,15 +542,28 @@ void URideMenu::PaintRoutes(FPaintContext& C) const
 	const float DetailX = Margin + ListW + ColGapMain;
 	const float DetailW = FMath::Max(RightEdge - DetailX, 320.f);
 
-	// Top right: map picker (only when >1 map is available and no ride is in progress) and the
-	// custom route builder button. With one map the page is unchanged.
+	// Top right: map picker (only when >1 map is available and no ride is in progress), optional
+	// Find routes button (only when a Workshop provider is active), and Make a route.
 	float TopRightX = RightEdge;
 	if (const URideTrack* Net = Pawn->RoadGraphTrack(); Net && !Net->NetNodes.IsEmpty())
 	{
 		const float Mw = C.ButtonWidth(TEXT("Make a route"), 15.f, true, 16.f);
 		C.Button(TEXT("route_make"), RightEdge - Mw, 48.f, Mw, 42.f, TEXT("Make a route"), EButton::Outline,
-		         [M] { M->OpenRouteBuilder(); }, Icons::Route, 15.f, false, 12.f);
+		         [M]
+		         {
+			         M->EditingCustomIndex = INDEX_NONE;
+			         M->bReturnToShare = false;
+			         M->OpenRouteBuilder();
+		         },
+		         Icons::Route, 15.f, false, 12.f);
 		TopRightX = RightEdge - Mw - 16.f;
+	}
+	if (IWorkshopProvider* Workshop = VeloverseWorkshop::Provider())
+	{
+		const float Bw = C.ButtonWidth(TEXT("Find routes"), 15.f, true, 16.f);
+		C.Button(TEXT("route_browse"), TopRightX - Bw, 48.f, Bw, 42.f, TEXT("Find routes"), EButton::Outline,
+		         [Workshop] { Workshop->Browse(); }, Icons::Globe, 15.f, false, 12.f);
+		TopRightX -= Bw + 16.f;
 	}
 	if (!Pawn->bStarted || Pawn->bFinished)
 	{
@@ -582,14 +598,18 @@ void URideMenu::PaintRoutes(FPaintContext& C) const
 	}
 
 	// The list, sorted from shortest to longest so quick rides sit at the top.
+	// Without a workshop provider there are only two tabs (Routes, My routes), unchanged from before.
 	TArray<int32> Order;
 	Order.Reserve(Pawn->Routes.Num());
+	int32 FirstOf[2] = {INDEX_NONE, INDEX_NONE};
+	int32 Mine = 0;
 	for (int32 I = 0; I < Pawn->Routes.Num(); ++I)
 	{
-		if (SurveyOf(Pawn->Routes[I]))
+		if (!SurveyOf(Pawn->Routes[I]) || Pawn->IsSharedRoute(I))
 		{
-			Order.Add(I);
+			continue;
 		}
+		Order.Add(I);
 	}
 	Order.Sort([this, Pawn](int32 A, int32 B)
 	           {
@@ -597,23 +617,52 @@ void URideMenu::PaintRoutes(FPaintContext& C) const
 		           const FRouteSurvey* SB = SurveyOf(Pawn->Routes[B]);
 		           return (SA ? SA->Km : 0.f) < (SB ? SB->Km : 0.f);
 	           });
-	// Two tabs over the list: the world's routes and the rider's own (the user, 1 Dec QA notes).
-	int32 FirstOf[2] = {INDEX_NONE, INDEX_NONE};
-	int32 Mine = 0;
 	for (const int32 I : Order)
 	{
 		const int32 T = Pawn->IsCustomRoute(I) ? 1 : 0;
 		Mine += T;
 		FirstOf[T] = FirstOf[T] == INDEX_NONE ? I : FirstOf[T];
 	}
-	const int32 ListTab = FMath::Clamp(RouteTab, 0, 1);
-	Order.RemoveAll([Pawn, ListTab](int32 I) { return (Pawn->IsCustomRoute(I) ? 1 : 0) != ListTab; });
+	const int32 SharedCount = bWorkshop ? Pawn->SharedRoutes.Num() : 0;
+	const int32 ListTab = FMath::Clamp(RouteTab, 0, bWorkshop ? 2 : 1);
+	if (ListTab != 2)
 	{
-		const TArray<FString> Tabs = {TEXT("Routes"),
-		                              Mine > 0 ? FString::Printf(TEXT("My routes (%d)"), Mine) : FString(TEXT("My routes"))};
+		Order.RemoveAll([Pawn, ListTab](int32 I) { return (Pawn->IsCustomRoute(I) ? 1 : 0) != ListTab; });
+	}
+	TArray<int32> SharedOrder;
+	if (bWorkshop)
+	{
+		SharedOrder.Reserve(SharedCount);
+		for (int32 I = 0; I < SharedCount; ++I)
+		{
+			SharedOrder.Add(I);
+		}
+		SharedOrder.Sort([Pawn](int32 A, int32 B)
+		                 {
+			                 const auto& SA = Pawn->SharedRoutes[A];
+			                 const auto& SB = Pawn->SharedRoutes[B];
+			                 const bool bOkA = SA.Why == Veloverse::SharedRoute::EWhy::Ok;
+			                 const bool bOkB = SB.Why == Veloverse::SharedRoute::EWhy::Ok;
+			                 if (bOkA != bOkB)
+			                 {
+				                 return bOkA;
+			                 }
+			                 return bOkA ? (SA.Metres < SB.Metres) : (SA.Name < SB.Name);
+		                 });
+	}
+	{
+		TArray<FString> Tabs = {TEXT("Routes"),
+		                        Mine > 0 ? FString::Printf(TEXT("My routes (%d)"), Mine) : FString(TEXT("My routes"))};
+		if (bWorkshop)
+		{
+			Tabs.Add(SharedCount > 0 ? FString::Printf(TEXT("Shared (%d)"), SharedCount) : FString(TEXT("Shared")));
+		}
 		const int32 First0 = FirstOf[0], First1 = FirstOf[1];
+		const int32 FirstShared = SharedOrder.IsEmpty() ? INDEX_NONE : SharedOrder[0];
+		const float TabMinW = bWorkshop ? (ListW - 10.f) / 3.f : (ListW - 10.f) * 0.5f;
+		const float TabPx = bWorkshop ? 15.f : 16.f;
 		C.Segmented(TEXT("route_tab"), Margin, 136.f, Tabs, ListTab,
-		            [M, First0, First1](int32 Pick)
+		            [M, First0, First1, FirstShared](int32 Pick)
 		            {
 			            if (M->RouteTab == Pick)
 			            {
@@ -621,15 +670,47 @@ void URideMenu::PaintRoutes(FPaintContext& C) const
 			            }
 			            M->RouteTab = Pick;
 			            M->RouteListScroll = 0.f;
-			            const int32 First = Pick == 0 ? First0 : First1;
+			            M->RouteListScrollFor = INDEX_NONE;
 			            ARidePawn* R = M->Rider();
+			            if (Pick == 2)
+			            {
+				            if (FirstShared != INDEX_NONE)
+				            {
+					            M->SelectPendingShared(FirstShared);
+				            }
+				            else
+				            {
+					            M->PendingShared = INDEX_NONE;
+					            M->PendingRoute = INDEX_NONE;
+				            }
+				            return;
+			            }
+			            M->PendingShared = INDEX_NONE;
+			            const int32 First = Pick == 0 ? First0 : First1;
 			            if (First != INDEX_NONE && R && !R->bFinished)
 			            {
 				            M->PendingRoute = First;
 				            M->PendingStart = 0;
 			            }
 		            },
-		            44.f, 16.f, (ListW - 10.f) * 0.5f);
+		            44.f, TabPx, TabMinW);
+	}
+	int32 SelectedShared = INDEX_NONE;
+	int32 Chosen = InitialChosen;
+	if (ListTab == 2)
+	{
+		SelectedShared = Pawn->SharedRoutes.IsValidIndex(PendingShared)
+		                     ? PendingShared
+		                     : (SharedOrder.IsEmpty() ? INDEX_NONE : SharedOrder[0]);
+		if (SelectedShared != INDEX_NONE)
+		{
+			const URideTrack* Tr = Pawn->SharedRoutes[SelectedShared].Track.Get();
+			Chosen = Tr ? Pawn->Routes.IndexOfByKey(Tr) : INDEX_NONE;
+		}
+		else
+		{
+			Chosen = INDEX_NONE;
+		}
 	}
 	const float MiniW = FMath::Clamp(ListW * 0.28f, 96.f, 170.f);
 	const float MiniX = Margin + ListW - 24.f - MiniW;
@@ -638,11 +719,29 @@ void URideMenu::PaintRoutes(FPaintContext& C) const
 	// bottom of the right-hand elevation profile without overflowing (the user, 1 Dec).
 	const float ListTop = 200.f, ListBottom = 1044.f, ListH = ListBottom - ListTop;
 	const float CardH = 96.f, RowStep = 106.f;
-	RouteListScrollMax = FMath::Max(0.f, Order.Num() * RowStep - (RowStep - CardH) - ListH);
-	if (Chosen != RouteListScrollFor)
+	const int32 ListCount = ListTab == 2 ? SharedOrder.Num() : Order.Num();
+	RouteListScrollMax = FMath::Max(0.f, ListCount * RowStep - (RowStep - CardH) - ListH);
+	if (ListTab != 2 && Chosen != RouteListScrollFor)
 	{
 		RouteListScrollFor = Chosen;
 		const int32 Row = Order.IndexOfByKey(Chosen);
+		if (Row != INDEX_NONE)
+		{
+			const float RowTop = Row * RowStep, RowBottom = RowTop + CardH;
+			if (RowTop < RouteListScroll)
+			{
+				RouteListScroll = RowTop;
+			}
+			else if (RowBottom > RouteListScroll + ListH)
+			{
+				RouteListScroll = RowBottom - ListH;
+			}
+		}
+	}
+	else if (ListTab == 2 && SelectedShared != RouteListScrollFor)
+	{
+		RouteListScrollFor = SelectedShared;
+		const int32 Row = SharedOrder.IndexOfByKey(SelectedShared);
 		if (Row != INDEX_NONE)
 		{
 			const float RowTop = Row * RowStep, RowBottom = RowTop + CardH;
@@ -662,73 +761,132 @@ void URideMenu::PaintRoutes(FPaintContext& C) const
 	    P.G.ToPaintGeometry(FVector2f((ListW + 4.f) * P.S, ListH * P.S),
 	                        FSlateLayoutTransform(FVector2f((Margin - 2.f) * P.S, ListTop * P.S)))));
 	float Y = ListTop - ScrollY;
-	for (const int32 I : Order)
+	auto DrawMiniElevation = [&](const FRouteSurvey* S, bool bOn)
 	{
-		if (Y + CardH < ListTop || Y > ListBottom)
+		if (!S || S->Heights.Num() <= 1)
 		{
+			return;
+		}
+		float Lo = TNumericLimits<float>::Max(), Hi = 0.f;
+		for (const float H : S->Heights)
+		{
+			Lo = FMath::Min(Lo, H);
+			Hi = FMath::Max(Hi, H);
+		}
+		// Keep a 150 m minimum Y-span on mini-plots so flat harbor routes visibly read flat
+		// beside rolling hills and 500 m alpine cols instead of auto-scaling to full height.
+		const float HiPlot = FMath::Max(Hi, Lo + 150.f);
+		const int32 N = S->Heights.Num();
+		if (S->Islands.Num() > 0)
+		{
+			for (int32 K = 0; K < S->Islands.Num(); ++K)
+			{
+				const float From = S->Islands[K].Key;
+				const float To = K + 1 < S->Islands.Num() ? S->Islands[K + 1].Key : 1.f;
+				const FLinearColor Col = IslandColour(S->Islands[K].Value, CurrentMap());
+				const TArray<FVector2f> Span = Plot(S->Heights, N, MiniX, Y + 22.f, MiniW, 52.f, Lo, HiPlot,
+				                                    FMath::FloorToInt32(From * (N - 1)), FMath::CeilToInt32(To * (N - 1)));
+				P.Area(Span, Y + 74.f, WithAlpha(Col, bOn ? 0.42f : 0.28f));
+				P.Lines(Span, WithAlpha(Col, bOn ? 1.f : 0.85f), 1.8f);
+			}
+		}
+		else
+		{
+			const TArray<FVector2f> Line = Plot(S->Heights, N, MiniX, Y + 22.f, MiniW, 52.f, Lo, HiPlot);
+			P.Area(Line, Y + 74.f, bOn ? WithAlpha(C.Accent, 0.22f) : InkA(0.08f));
+			P.Lines(Line, bOn ? C.Accent : InkA(0.5f), 1.6f);
+		}
+	};
+	if (ListTab == 2)
+	{
+		for (const int32 SI : SharedOrder)
+		{
+			if (Y + CardH < ListTop || Y > ListBottom)
+			{
+				Y += RowStep;
+				continue;
+			}
+			const ARidePawn::FSharedRouteEntry& Entry = Pawn->SharedRoutes[SI];
+			const bool bOk = Entry.Why == Veloverse::SharedRoute::EWhy::Ok && Entry.Track.IsValid();
+			const FString Key = FString::Printf(TEXT("shared%d"), SI);
+			const bool bOn = SI == SelectedShared;
+			const float L = C.Lift(Key);
+			P.Round(Margin, Y, ListW, CardH, 12.f,
+			        bOn ? (bOk ? WithAlpha(C.Accent, 0.12f) : InkA(0.08f))
+			            : WithAlpha(Night, bOk ? (0.55f + 0.2f * L) : (0.34f + 0.12f * L)));
+			P.Border(Margin, Y, ListW, CardH, 12.f,
+			         bOn ? (bOk ? WithAlpha(C.Accent, 0.7f) : InkA(0.32f))
+			             : InkA((bOk ? 0.1f : 0.05f) + 0.12f * L));
+			const float MaxW = bOk ? TextMaxW : (ListW - 48.f);
+			P.Text(Margin + 22.f, Y + 38.f, P.Fit(Entry.Name, P.Font("Bold", 20.f), MaxW), P.Font("Bold", 20.f),
+			       bOk ? Ink : Muted);
+			const FString Sub =
+			    bOk ? FString::Printf(TEXT("%s · %s %s climbing%s"), *U::Distance(Entry.Metres),
+			                          *Thousands(U::Height(Entry.Climb)), U::HeightUnit(),
+			                          Entry.bLoop ? TEXT("") : TEXT(" · one way"))
+			        : FString(UTF8_TO_TCHAR(Veloverse::SharedRoute::Message(Entry.Why)));
+			P.Text(Margin + 22.f, Y + 66.f, P.Fit(Sub, P.Font("Medium", 15.f), MaxW), P.Font("Medium", 15.f),
+			       bOk ? Muted : Faint);
+			if (bOk)
+			{
+				DrawMiniElevation(SurveyOf(Entry.Track.Get()), bOn);
+			}
+			C.Ring(Key, Margin, Y, ListW, CardH, 12.f);
+			const float HitTop = FMath::Max(Y, ListTop), HitBottom = FMath::Min(Y + CardH, ListBottom);
+			C.Hit(Key, Margin, HitTop, ListW, HitBottom - HitTop).OnClick = [M, SI] { M->SelectPendingShared(SI); };
 			Y += RowStep;
-			continue;
 		}
-		const FRouteSurvey* S = SurveyOf(Pawn->Routes[I]);
-		const FString Key = FString::Printf(TEXT("route%d"), I);
-		const bool bOn = I == Chosen;
-		const float L = C.Lift(Key);
-		P.Round(Margin, Y, ListW, CardH, 12.f,
-		        bOn ? WithAlpha(C.Accent, 0.12f) : WithAlpha(Night, 0.55f + 0.2f * L));
-		P.Border(Margin, Y, ListW, CardH, 12.f, bOn ? WithAlpha(C.Accent, 0.7f) : InkA(0.1f + 0.14f * L));
-		P.Text(Margin + 22.f, Y + 38.f, P.Fit(S->Title, P.Font("Bold", 20.f), TextMaxW), P.Font("Bold", 20.f), Ink);
-		const FString Sub = FString::Printf(TEXT("%s · %s %s climbing%s"), *U::Distance(S->Km * 1000.0),
-		                                    *Thousands(U::Height(S->Climb)), U::HeightUnit(),
-		                                    S->bClosed ? TEXT("") : TEXT(" · one way"));
-		P.Text(Margin + 22.f, Y + 66.f, P.Fit(Sub, P.Font("Medium", 15.f), TextMaxW), P.Font("Medium", 15.f), Muted);
-		if (S->Heights.Num() > 1)
+	}
+	else
+	{
+		for (const int32 I : Order)
 		{
-			float Lo = TNumericLimits<float>::Max(), Hi = 0.f;
-			for (const float H : S->Heights)
+			if (Y + CardH < ListTop || Y > ListBottom)
 			{
-				Lo = FMath::Min(Lo, H);
-				Hi = FMath::Max(Hi, H);
+				Y += RowStep;
+				continue;
 			}
-			// Keep a 150 m minimum Y-span on mini-plots so flat harbor routes visibly read flat
-			// beside rolling hills and 500 m alpine cols instead of auto-scaling to full height.
-			const float HiPlot = FMath::Max(Hi, Lo + 150.f);
-			const int32 N = S->Heights.Num();
-			// Color-code the mini elevation plot by region/biome!
-			if (S->Islands.Num() > 0)
+			const FRouteSurvey* S = SurveyOf(Pawn->Routes[I]);
+			const FString Key = FString::Printf(TEXT("route%d"), I);
+			const bool bOn = I == Chosen;
+			const float L = C.Lift(Key);
+			P.Round(Margin, Y, ListW, CardH, 12.f,
+			        bOn ? WithAlpha(C.Accent, 0.12f) : WithAlpha(Night, 0.55f + 0.2f * L));
+			P.Border(Margin, Y, ListW, CardH, 12.f, bOn ? WithAlpha(C.Accent, 0.7f) : InkA(0.1f + 0.14f * L));
+			P.Text(Margin + 22.f, Y + 38.f, P.Fit(S->Title, P.Font("Bold", 20.f), TextMaxW), P.Font("Bold", 20.f), Ink);
+			const FString Sub = FString::Printf(TEXT("%s · %s %s climbing%s"), *U::Distance(S->Km * 1000.0),
+			                                    *Thousands(U::Height(S->Climb)), U::HeightUnit(),
+			                                    S->bClosed ? TEXT("") : TEXT(" · one way"));
+			P.Text(Margin + 22.f, Y + 66.f, P.Fit(Sub, P.Font("Medium", 15.f), TextMaxW), P.Font("Medium", 15.f), Muted);
+			DrawMiniElevation(S, bOn);
+			C.Ring(Key, Margin, Y, ListW, CardH, 12.f);
+			// Only the part of a row inside the list takes clicks.
+			const float HitTop = FMath::Max(Y, ListTop), HitBottom = FMath::Min(Y + CardH, ListBottom);
+			C.Hit(Key, Margin, HitTop, ListW, HitBottom - HitTop).OnClick = [M, I]
 			{
-				for (int32 K = 0; K < S->Islands.Num(); ++K)
+				if (ARidePawn* R = M->Rider(); R && !R->bFinished)
 				{
-					const float From = S->Islands[K].Key;
-					const float To = K + 1 < S->Islands.Num() ? S->Islands[K + 1].Key : 1.f;
-					const FLinearColor Col = IslandColour(S->Islands[K].Value, CurrentMap());
-					const TArray<FVector2f> Span = Plot(S->Heights, N, MiniX, Y + 22.f, MiniW, 52.f, Lo, HiPlot,
-					                                    FMath::FloorToInt32(From * (N - 1)), FMath::CeilToInt32(To * (N - 1)));
-					P.Area(Span, Y + 74.f, WithAlpha(Col, bOn ? 0.42f : 0.28f));
-					P.Lines(Span, WithAlpha(Col, bOn ? 1.f : 0.85f), 1.8f);
+					M->PendingRoute = I; // stage preview; only switches when pressing Confirm
+					M->PendingStart = 0;
 				}
-			}
-			else
-			{
-				const TArray<FVector2f> Line = Plot(S->Heights, N, MiniX, Y + 22.f, MiniW, 52.f, Lo, HiPlot);
-				P.Area(Line, Y + 74.f, bOn ? WithAlpha(C.Accent, 0.22f) : InkA(0.08f));
-				P.Lines(Line, bOn ? C.Accent : InkA(0.5f), 1.6f);
-			}
+			};
+			Y += RowStep;
 		}
-		C.Ring(Key, Margin, Y, ListW, CardH, 12.f);
-		// Only the part of a row inside the list takes clicks.
-		const float HitTop = FMath::Max(Y, ListTop), HitBottom = FMath::Min(Y + CardH, ListBottom);
-		C.Hit(Key, Margin, HitTop, ListW, HitBottom - HitTop).OnClick = [M, I]
-		{
-			if (ARidePawn* R = M->Rider(); R && !R->bFinished)
-			{
-				M->PendingRoute = I; // stage preview; only switches when pressing Confirm
-				M->PendingStart = 0;
-			}
-		};
-		Y += RowStep;
 	}
 	P.Out.PopClip();
-	if (Order.IsEmpty())
+	if (ListTab == 2 && SharedOrder.IsEmpty())
+	{
+		P.Text(Margin + 24.f, ListTop + 48.f, TEXT("No shared routes yet"), P.Font("Bold", 20.f), Ink);
+		P.Wrap(Margin + 24.f, ListTop + 82.f, ListW - 48.f, 24.f,
+		       TEXT("Subscribe to routes in the Workshop to ride them here."), P.Font("Medium", 16.f), Muted, 3);
+		if (IWorkshopProvider* Workshop = VeloverseWorkshop::Provider())
+		{
+			const float Bw = C.ButtonWidth(TEXT("Find routes"), 16.f, true, 20.f);
+			C.Button(TEXT("shared_find_empty"), Margin + 24.f, ListTop + 150.f, Bw, 46.f, TEXT("Find routes"),
+			         EButton::Outline, [Workshop] { Workshop->Browse(); }, Icons::Globe, 16.f);
+		}
+	}
+	else if (ListTab != 2 && Order.IsEmpty())
 	{
 		P.Text(Margin + 24.f, ListTop + 48.f, TEXT("No routes of your own yet"), P.Font("Bold", 20.f), Ink);
 		P.Wrap(Margin + 24.f, ListTop + 82.f, ListW - 48.f, 24.f,
@@ -738,7 +896,14 @@ void URideMenu::PaintRoutes(FPaintContext& C) const
 		{
 			const float Bw = C.ButtonWidth(TEXT("Make a route"), 16.f, true, 20.f);
 			C.Button(TEXT("route_make_empty"), Margin + 24.f, ListTop + 150.f, Bw, 46.f, TEXT("Make a route"),
-			         EButton::Outline, [M] { M->OpenRouteBuilder(); }, Icons::Route, 16.f);
+			         EButton::Outline,
+			         [M]
+			         {
+				         M->EditingCustomIndex = INDEX_NONE;
+				         M->bReturnToShare = false;
+				         M->OpenRouteBuilder();
+			         },
+			         Icons::Route, 16.f);
 		}
 	}
 	if (RouteListScrollMax > 1.f)
@@ -751,6 +916,18 @@ void URideMenu::PaintRoutes(FPaintContext& C) const
 	}
 	// Under the list: a route of the rider's own, through junctions picked on the map.
 	// (Make a route sits in the header beside Time of day so it stays visible above the scroll fold.)
+
+	if (ListTab == 2 && SelectedShared != INDEX_NONE &&
+	    (Pawn->SharedRoutes[SelectedShared].Why != Veloverse::SharedRoute::EWhy::Ok ||
+	     !Pawn->SharedRoutes[SelectedShared].Track.IsValid()))
+	{
+		PaintSharedDetail(C, SelectedShared, DetailX, DetailW, RightEdge);
+		return;
+	}
+	if (ListTab == 2 && SelectedShared == INDEX_NONE)
+	{
+		return;
+	}
 
 	const FRouteSurvey* S = Pawn->Routes.IsValidIndex(Chosen) ? SurveyOf(Pawn->Routes[Chosen]) : nullptr;
 	if (!S)
@@ -1080,7 +1257,9 @@ void URideMenu::PaintRoutes(FPaintContext& C) const
 		}
 	}
 	const bool bRiding = Pawn->bStarted;
-	C.Button(TEXT("start"), Dx, 686.f, Dw, 68.f, bRiding ? TEXT("Confirm") : TEXT("Start ride"), EButton::Primary,
+	const bool bSharedTab = ListTab == 2 && SelectedShared != INDEX_NONE;
+	const FString StartLabel = bRiding ? TEXT("Confirm") : (bSharedTab ? TEXT("Ride") : TEXT("Start ride"));
+	C.Button(TEXT("start"), Dx, 686.f, Dw, 68.f, StartLabel, EButton::Primary,
 	         [M, bRiding, Chosen, StartAt]
 	         {
 		         if (ARidePawn* R = M->Rider(); R && !R->bFinished)
@@ -1106,57 +1285,173 @@ void URideMenu::PaintRoutes(FPaintContext& C) const
 		         bRiding ? M->Controller()->Resume() : M->StartRide();
 	         },
 	         nullptr, 28.f, true, 14.f);
-	// A route of the rider's own can be copied into the builder or deleted (unless being ridden).
-	const bool bCustom = Pawn->IsCustomRoute(Chosen);
-	const bool bDeletable = bCustom && Chosen != Pawn->RouteIndex();
-	const int32 Btns = 1 + (bCustom ? 1 : 0) + (bDeletable ? 1 : 0);
-	const float SubW = (Dw - 10.f * (Btns - 1)) / Btns;
-	float SubX = Dx;
-	C.Button(TEXT("check"), SubX, 764.f, SubW, 42.f, TEXT("Check trainer"), EButton::Quiet,
-	         [M] { M->Show(ERideMenuPage::Sensors); }, Icons::Signal, 15.f);
-	SubX += SubW + 10.f;
-	if (bCustom)
+	if (bSharedTab)
 	{
-		C.Button(TEXT("route_copy"), SubX, 764.f, SubW, 42.f, TEXT("Edit copy"), EButton::Quiet,
-		         [M, Chosen]
+		const float SubW = (Dw - 20.f) / 3.f;
+		const ARidePawn::FSharedRouteEntry& Entry = Pawn->SharedRoutes[SelectedShared];
+		const FString ItemId = Entry.ItemId;
+		C.Button(TEXT("shared_copy"), Dx, 764.f, SubW, 42.f, TEXT("Edit copy"), EButton::Quiet,
+		         [M, SelectedShared]
 		         {
 			         ARidePawn* R = M->Rider();
-			         if (R && R->Routes.IsValidIndex(Chosen))
+			         if (R && R->SharedRoutes.IsValidIndex(SelectedShared))
 			         {
-				         const URideTrack* Tr = R->Routes[Chosen];
-				         for (const ARidePawn::FCustomRoute& Cr : R->CustomRoutes)
-				         {
-					         if (Cr.Track.Get() == Tr)
-					         {
-						         M->RouteStops = Cr.Stops;
-						         M->bRouteLoop = Cr.bLoop;
-						         M->RouteName = Cr.Title + TEXT(" (copy)");
-						         M->OpenRouteBuilder();
-						         M->PlanDraftRoute();
-						         return;
-					         }
-				         }
+				         const ARidePawn::FSharedRouteEntry& Sr = R->SharedRoutes[SelectedShared];
+				         M->EditingCustomIndex = INDEX_NONE;
+				         M->bReturnToShare = false;
+				         M->RouteStops = Sr.Stops;
+				         M->bRouteLoop = Sr.bLoop;
+				         M->RouteName = Sr.Name + TEXT(" (copy)");
+				         M->OpenRouteBuilder();
+				         M->PlanDraftRoute();
 			         }
 		         },
 		         nullptr, 15.f);
-		SubX += SubW + 10.f;
+		C.Button(TEXT("shared_open"), Dx + SubW + 10.f, 764.f, SubW, 42.f, TEXT("Open page"), EButton::Quiet,
+		         [ItemId]
+		         {
+			         if (IWorkshopProvider* W = VeloverseWorkshop::Provider())
+			         {
+				         W->OpenItemPage(ItemId);
+			         }
+		         },
+		         nullptr, 15.f);
+		C.Button(TEXT("shared_remove"), Dx + 2.f * (SubW + 10.f), 764.f, SubW, 42.f, TEXT("Remove"), EButton::Quiet,
+		         [M, SelectedShared]
+		         {
+			         M->PendingShared = SelectedShared;
+			         M->RemoveSelectedShared();
+		         },
+		         nullptr, 15.f);
 	}
-	if (bDeletable)
+	else
 	{
-		C.Button(TEXT("route_delete"), SubX, 764.f, SubW, 42.f, TEXT("Delete"), EButton::Quiet,
-		         [M, Chosen]
-		         {
-			         ARidePawn* R = M->Rider();
-			         if (R && R->Routes.IsValidIndex(Chosen))
+		// A route of the rider's own can be copied into the builder, shared (when a provider is active),
+		// or deleted (unless being ridden).
+		const int32 CustomIdx = Pawn->CustomRouteIndexFor(Chosen);
+		const bool bCustom = CustomIdx != INDEX_NONE;
+		const bool bCanShare = bCustom && bWorkshop;
+		const bool bDeletable = bCustom && Chosen != Pawn->RouteIndex();
+		if (bCanShare)
+		{
+			struct FRowBtn
+			{
+				const TCHAR* Key;
+				const TCHAR* Label;
+				const TCHAR* Icon;
+				TFunction<void()> Click;
+				float Want = 0.f;
+			};
+			TArray<FRowBtn> Row;
+			Row.Add({TEXT("check"), TEXT("Check trainer"), Icons::Signal,
+			         [M] { M->Show(ERideMenuPage::Sensors); }, C.ButtonWidth(TEXT("Check trainer"), 15.f, true, 14.f)});
+			Row.Add({TEXT("route_copy"), TEXT("Edit copy"), nullptr,
+			         [M, CustomIdx]
 			         {
-				         const URideTrack* Gone = R->Routes[Chosen];
-				         R->DeleteCustomRoute(Chosen);
-				         M->Surveys.RemoveAll([Gone](const FRouteSurvey& X) { return X.Track.Get() == Gone; });
-				         M->PendingRoute = INDEX_NONE;
-				         M->PendingStart = 0;
-			         }
-		         },
-		         nullptr, 15.f);
+				         ARidePawn* R = M->Rider();
+				         if (R && R->CustomRoutes.IsValidIndex(CustomIdx))
+				         {
+					         const ARidePawn::FCustomRoute& Cr = R->CustomRoutes[CustomIdx];
+					         M->EditingCustomIndex = INDEX_NONE;
+					         M->bReturnToShare = false;
+					         M->RouteStops = Cr.Stops;
+					         M->bRouteLoop = Cr.bLoop;
+					         M->RouteName = Cr.Title + TEXT(" (copy)");
+					         M->OpenRouteBuilder();
+					         M->PlanDraftRoute();
+				         }
+			         },
+			         C.ButtonWidth(TEXT("Edit copy"), 15.f, false, 14.f)});
+			Row.Add({TEXT("route_share"), TEXT("Share"), nullptr,
+			         [M, CustomIdx] { M->OpenSharePage(CustomIdx); }, C.ButtonWidth(TEXT("Share"), 15.f, false, 14.f)});
+			if (bDeletable)
+			{
+				Row.Add({TEXT("route_delete"), TEXT("Delete"), nullptr,
+				         [M, Chosen]
+				         {
+					         ARidePawn* R = M->Rider();
+					         if (R && R->Routes.IsValidIndex(Chosen))
+					         {
+						         const URideTrack* Gone = R->Routes[Chosen];
+						         R->DeleteCustomRoute(Chosen);
+						         M->Surveys.RemoveAll([Gone](const FRouteSurvey& X) { return X.Track.Get() == Gone; });
+						         M->PendingRoute = INDEX_NONE;
+						         M->PendingStart = 0;
+					         }
+				         },
+				         C.ButtonWidth(TEXT("Delete"), 15.f, false, 14.f)});
+			}
+			const float Gaps = 10.f * (Row.Num() - 1);
+			float Sum = 0.f;
+			for (const FRowBtn& B : Row)
+			{
+				Sum += B.Want;
+			}
+			const float Avail = FMath::Max(Dw - Gaps, 100.f);
+			const float Extra = FMath::Max(0.f, (Avail - Sum) / Row.Num());
+			const float FitScale = Sum > Avail ? (Avail / Sum) : 1.f;
+			float SubX = Dx;
+			for (FRowBtn& B : Row)
+			{
+				const float Wd = Sum > Avail ? (B.Want * FitScale) : (B.Want + Extra);
+				C.Button(B.Key, SubX, 764.f, Wd, 42.f, B.Label, EButton::Quiet, MoveTemp(B.Click), B.Icon, 15.f);
+				SubX += Wd + 10.f;
+			}
+		}
+		else
+		{
+			const int32 Btns = 1 + (bCustom ? 1 : 0) + (bDeletable ? 1 : 0);
+			const float SubW = (Dw - 10.f * (Btns - 1)) / Btns;
+			float SubX = Dx;
+			C.Button(TEXT("check"), SubX, 764.f, SubW, 42.f, TEXT("Check trainer"), EButton::Quiet,
+			         [M] { M->Show(ERideMenuPage::Sensors); }, Icons::Signal, 15.f);
+			SubX += SubW + 10.f;
+			if (bCustom)
+			{
+				C.Button(TEXT("route_copy"), SubX, 764.f, SubW, 42.f, TEXT("Edit copy"), EButton::Quiet,
+				         [M, Chosen]
+				         {
+					         ARidePawn* R = M->Rider();
+					         if (R && R->Routes.IsValidIndex(Chosen))
+					         {
+						         const URideTrack* Tr = R->Routes[Chosen];
+						         for (const ARidePawn::FCustomRoute& Cr : R->CustomRoutes)
+						         {
+							         if (Cr.Track.Get() == Tr)
+							         {
+								         M->EditingCustomIndex = INDEX_NONE;
+								         M->bReturnToShare = false;
+								         M->RouteStops = Cr.Stops;
+								         M->bRouteLoop = Cr.bLoop;
+								         M->RouteName = Cr.Title + TEXT(" (copy)");
+								         M->OpenRouteBuilder();
+								         M->PlanDraftRoute();
+								         return;
+							         }
+						         }
+					         }
+				         },
+				         nullptr, 15.f);
+				SubX += SubW + 10.f;
+			}
+			if (bDeletable)
+			{
+				C.Button(TEXT("route_delete"), SubX, 764.f, SubW, 42.f, TEXT("Delete"), EButton::Quiet,
+				         [M, Chosen]
+				         {
+					         ARidePawn* R = M->Rider();
+					         if (R && R->Routes.IsValidIndex(Chosen))
+					         {
+						         const URideTrack* Gone = R->Routes[Chosen];
+						         R->DeleteCustomRoute(Chosen);
+						         M->Surveys.RemoveAll([Gone](const FRouteSurvey& X) { return X.Track.Get() == Gone; });
+						         M->PendingRoute = INDEX_NONE;
+						         M->PendingStart = 0;
+					         }
+				         },
+				         nullptr, 15.f);
+			}
+		}
 	}
 
 	// The climb, along the route, under it in the islands' colours.

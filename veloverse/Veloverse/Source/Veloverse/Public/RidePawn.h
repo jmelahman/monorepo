@@ -20,6 +20,7 @@
 #include "Dock.h"
 #include "Styling/SlateBrush.h"
 #include "RouteGraph.h"
+#include "SharedRoute.h"
 #include "UObject/ObjectKey.h"
 #include "RideWorldLife.h"
 #include "RidePawn.generated.h"
@@ -241,10 +242,26 @@ public:
 		bool bLoop = true;
 		FString World;                     // the level it was made on
 		FString MapId;                     // MapDef.h id it belongs to
+		FString WorkshopId;                // published Workshop item id, if shared
 		TWeakObjectPtr<URideTrack> Track;  // in Routes; none when it can't be ridden here
 	};
 	TArray<FCustomRoute> CustomRoutes;
-	int32 LevelRoutes = 0; // Routes before the custom ones
+	// Subscribed Workshop routes (never written to CustomRoutes.json unless the rider clicks Edit copy).
+	struct FSharedRouteEntry
+	{
+		FString ItemId;
+		FString Name;                      // sanitized with SharedRoute::CleanName
+		FString Folder;
+		Veloverse::SharedRoute::EWhy Why = Veloverse::SharedRoute::EWhy::Ok;
+		FString MapId;
+		TArray<FString> Stops;
+		bool bLoop = false;
+		double Metres = 0.0;               // worked out by our game on Ok
+		double Climb = 0.0;                // worked out by our game on Ok
+		TWeakObjectPtr<URideTrack> Track;  // in Routes; none unless Why == Ok
+	};
+	TArray<FSharedRouteEntry> SharedRoutes;
+	int32 LevelRoutes = 0; // Routes before the custom and shared ones
 	static FString CustomRoutesFile(); // ~/.config/Veloverse/CustomRoutes.json
 	// The level's roads to make routes over, from its default track; no roads in older levels.
 	const Veloverse::FRoadNetwork& RoadNetwork();
@@ -252,8 +269,16 @@ public:
 	std::optional<Veloverse::FRouteLine> PlanRoute(const TArray<FString>& Stops, bool bLoop, int32* Stuck = nullptr);
 	// Saves a route and adds it to Routes; its index there, or INDEX_NONE if it can't be ridden.
 	int32 AddCustomRoute(const FString& Title, const TArray<FString>& Stops, bool bLoop);
+	// Updates an existing custom route in place, keeping its WorkshopId intact.
+	bool UpdateCustomRoute(int32 CustomIndex, const FString& Title, const TArray<FString>& Stops, bool bLoop);
+	void SetCustomRouteWorkshopId(int32 CustomIndex, const FString& WorkshopId);
 	void DeleteCustomRoute(int32 Index);
-	bool IsCustomRoute(int32 Index) const { return Index >= LevelRoutes && Routes.IsValidIndex(Index); }
+	void RefreshSharedRoutes();
+	bool RemoveSharedRoute(int32 SharedIndex);
+	int32 CustomRouteIndexFor(int32 Index) const;
+	int32 SharedRouteIndexFor(int32 Index) const;
+	bool IsCustomRoute(int32 Index) const;
+	bool IsSharedRoute(int32 Index) const;
 	// "Harbour Quay, The Moor and back": a custom route's line from its stops' names.
 	FString StopsBlurb(const TArray<FString>& Stops, bool bLoop);
 

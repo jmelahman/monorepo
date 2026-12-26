@@ -15,6 +15,7 @@
 #include "TimerManager.h"
 #include "UnrealClient.h"
 #include "RideMenu.h"
+#include "WorkshopProvider.h"
 #include "MapDef.h"
 #include "RidePawn.h"
 #include "RiderKit.h"
@@ -359,6 +360,175 @@ void ARidePlayerController::GoalTour()
 	++TourStep;
 }
 
+void ARidePlayerController::SharedTour()
+{
+	ARidePawn* RiderPawn = Rider();
+	if (!RiderPawn)
+	{
+		return;
+	}
+	static const bool bHostileOnly = FParse::Param(FCommandLine::Get(), TEXT("RideTourSharedHostile"));
+	static const bool bEmptyOnly = FParse::Param(FCommandLine::Get(), TEXT("RideTourSharedEmpty"));
+	float Settle = 0.f;
+	FParse::Value(FCommandLine::Get(), TEXT("RideTourSettle="), Settle);
+	if (TourStep == 0 && GetWorld()->GetRealTimeSeconds() < Settle)
+	{
+		return;
+	}
+	if (bHostileOnly)
+	{
+		static constexpr const TCHAR* WhyNames[] = {
+		    TEXT("Ok"),       TEXT("NeedsMap"),     TEXT("NoLongerFits"), TEXT("NoFolder"),
+		    TEXT("NoFile"),   TEXT("ExtraFile"),    TEXT("NotRegular"),   TEXT("TooBig"),
+		    TEXT("Unreadable"), TEXT("NotJson"),    TEXT("Escape"),       TEXT("UnknownField"),
+		    TEXT("RepeatedField"), TEXT("MissingField"), TEXT("WrongType"), TEXT("TooDeep"),
+		    TEXT("BadVersion"), TEXT("BadMap"),     TEXT("StopCount"),    TEXT("BadStop")};
+		for (const ARidePawn::FSharedRouteEntry& E : RiderPawn->SharedRoutes)
+		{
+			const int32 W = static_cast<int32>(E.Why);
+			const TCHAR* WName = (W >= 0 && W < UE_ARRAY_COUNT(WhyNames)) ? WhyNames[W] : TEXT("Unknown");
+			UE_LOG(LogTemp, Display, TEXT("RIDE hostile_check id=%s why=%s metres=%.1f climb=%.1f name=%s"),
+			       *E.ItemId, WName, E.Metres, E.Climb, *E.Name);
+		}
+		UE_LOG(LogTemp, Display, TEXT("RIDE hostile_check done count=%d"), RiderPawn->SharedRoutes.Num());
+		Quit();
+		return;
+	}
+	if (bEmptyOnly)
+	{
+		if (TourStep == 0)
+		{
+			Open(ERideMenuPage::Routes);
+			Menu->SetRouteTab(2);
+		}
+		else if (TourStep == 1)
+		{
+			const FString File = TourDir / TEXT("shared_empty.png");
+			FScreenshotRequest::RequestScreenshot(File, true, false);
+			UE_LOG(LogTemp, Display, TEXT("RIDE shot %s"), *File);
+		}
+		else
+		{
+			Quit();
+		}
+		++TourStep;
+		return;
+	}
+	auto Shot = [&](const TCHAR* Name)
+	{
+		const FString File = TourDir / Name;
+		FScreenshotRequest::RequestScreenshot(File, true, false);
+		UE_LOG(LogTemp, Display, TEXT("RIDE shot %s"), *File);
+	};
+	auto FindShared = [&](Veloverse::SharedRoute::EWhy Want, const TCHAR* SkipId = nullptr) -> int32
+	{
+		for (int32 I = 0; I < RiderPawn->SharedRoutes.Num(); ++I)
+		{
+			if (RiderPawn->SharedRoutes[I].Why == Want &&
+			    (!SkipId || !RiderPawn->SharedRoutes[I].ItemId.Equals(SkipId)))
+			{
+				return I;
+			}
+		}
+		return INDEX_NONE;
+	};
+	switch (TourStep)
+	{
+	case 0:
+		Open(ERideMenuPage::Routes);
+		Menu->SetRouteTab(1);
+		if (RiderPawn->CustomRoutes.Num() > 0 && RiderPawn->CustomRoutes[0].Track.IsValid())
+		{
+			Menu->SelectPendingRoute(RiderPawn->Routes.IndexOfByKey(RiderPawn->CustomRoutes[0].Track.Get()));
+		}
+		break;
+	case 1: Shot(TEXT("my_routes.png")); break;
+	case 2:
+		if (RiderPawn->CustomRoutes.Num() > 0)
+		{
+			Menu->OpenSharePage(0);
+		}
+		break;
+	case 3: Shot(TEXT("share_page.png")); break;
+	case 4:
+		if (RiderPawn->CustomRoutes.Num() > 0)
+		{
+			Menu->SubmitShare();
+			UE_LOG(LogTemp, Display, TEXT("RIDE share_after_first workshop_id=%s"),
+			       *RiderPawn->CustomRoutes[0].WorkshopId);
+		}
+		break;
+	case 5: Shot(TEXT("share_done.png")); break;
+	case 6:
+		if (RiderPawn->CustomRoutes.Num() > 0)
+		{
+			Menu->SetShareName(TEXT("Harbor Shared Updated"));
+			Menu->SubmitShare();
+			UE_LOG(LogTemp, Display, TEXT("RIDE share_after_update workshop_id=%s"),
+			       *RiderPawn->CustomRoutes[0].WorkshopId);
+		}
+		break;
+	case 7: Shot(TEXT("share_updated.png")); break;
+	case 8:
+		Open(ERideMenuPage::Routes);
+		Menu->SetRouteTab(2);
+		if (const int32 Idx = FindShared(Veloverse::SharedRoute::EWhy::Ok); Idx != INDEX_NONE)
+		{
+			Menu->SelectPendingShared(Idx);
+		}
+		break;
+	case 9: Shot(TEXT("shared_good.png")); break;
+	case 10:
+		if (const int32 Idx = FindShared(Veloverse::SharedRoute::EWhy::NeedsMap); Idx != INDEX_NONE)
+		{
+			Menu->SelectPendingShared(Idx);
+		}
+		break;
+	case 11: Shot(TEXT("shared_wrong_map.png")); break;
+	case 12:
+		if (const int32 Idx = FindShared(Veloverse::SharedRoute::EWhy::NoLongerFits); Idx != INDEX_NONE)
+		{
+			Menu->SelectPendingShared(Idx);
+		}
+		break;
+	case 13: Shot(TEXT("shared_no_fit.png")); break;
+	case 14:
+		if (const int32 Idx = FindShared(Veloverse::SharedRoute::EWhy::Ok); Idx != INDEX_NONE)
+		{
+			Menu->SelectPendingShared(Idx);
+			const bool bStarted = Menu->RideSelectedShared();
+			UE_LOG(LogTemp, Display, TEXT("RIDE shared_ride_started=%d title=%s"), bStarted ? 1 : 0,
+			       RiderPawn->Track ? *RiderPawn->Track->Title : TEXT("none"));
+		}
+		break;
+	case 15:
+		if (RiderPawn->Elapsed < TourRide)
+		{
+			return;
+		}
+		UE_LOG(LogTemp, Display, TEXT("RIDE shared_ridden elapsed=%.1f dist_m=%.1f speed=%.1f title=%s"),
+		       RiderPawn->Elapsed, RiderPawn->Distance / 100.0, RiderPawn->Speed,
+		       RiderPawn->Track ? *RiderPawn->Track->Title : TEXT("none"));
+		Shot(TEXT("shared_ridden.png"));
+		break;
+	case 16:
+		Open(ERideMenuPage::Routes);
+		Menu->SetRouteTab(2);
+		if (const int32 Idx = FindShared(Veloverse::SharedRoute::EWhy::NoLongerFits); Idx != INDEX_NONE)
+		{
+			UE_LOG(LogTemp, Display, TEXT("RIDE shared_remove_before=%d removing=%s"),
+			       RiderPawn->SharedRoutes.Num(), *RiderPawn->SharedRoutes[Idx].ItemId);
+			Menu->SelectPendingShared(Idx);
+			Menu->RemoveSelectedShared();
+			UE_LOG(LogTemp, Display, TEXT("RIDE shared_remove_after=%d"), RiderPawn->SharedRoutes.Num());
+		}
+		break;
+	case 17: Shot(TEXT("shared_after_remove.png")); break;
+	default: Quit(); return;
+	}
+	++TourStep;
+}
+
 void ARidePlayerController::Tour()
 {
 	// -RideTourCredits takes just the start screen and Settings > Credits.
@@ -398,6 +568,39 @@ void ARidePlayerController::Tour()
 	if (bGoal)
 	{
 		GoalTour();
+		return;
+	}
+	static const bool bShared = FParse::Param(FCommandLine::Get(), TEXT("RideTourShared"));
+	if (bShared)
+	{
+		SharedTour();
+		return;
+	}
+	static const bool bRoutesOnly = FParse::Param(FCommandLine::Get(), TEXT("RideTourRoutesOnly"));
+	if (bRoutesOnly)
+	{
+		float Settle = 0.f;
+		FParse::Value(FCommandLine::Get(), TEXT("RideTourSettle="), Settle);
+		if (TourStep == 0 && GetWorld()->GetRealTimeSeconds() < Settle)
+		{
+			return;
+		}
+		if (TourStep == 0)
+		{
+			Open(ERideMenuPage::Routes);
+			UE_LOG(LogTemp, Display, TEXT("RIDE routes_only: workshop=%d"), VeloverseWorkshop::Provider() ? 1 : 0);
+		}
+		else if (TourStep == 1)
+		{
+			const FString File = TourDir / TEXT("routes_no_flag.png");
+			FScreenshotRequest::RequestScreenshot(File, true, false);
+			UE_LOG(LogTemp, Display, TEXT("RIDE shot %s"), *File);
+		}
+		else
+		{
+			Quit();
+		}
+		++TourStep;
 		return;
 	}
 	// Every other step screenshots the page, which lands a frame or two later, and the next moves on.

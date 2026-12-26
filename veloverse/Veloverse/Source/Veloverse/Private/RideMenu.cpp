@@ -22,6 +22,7 @@
 #include "RidePawn.h"
 #include "RidePlayerController.h"
 #include "RideTrack.h"
+#include "WorkshopProvider.h"
 #include "Serialization/JsonReader.h"
 #include "Serialization/JsonSerializer.h"
 #include "ShaderPipelineCache.h"
@@ -203,7 +204,16 @@ void URideMenu::Show(ERideMenuPage Page)
 		PreviewReversedTrack = nullptr;
 		PreviewReversedFor = INDEX_NONE;
 		RouteListScrollFor = INDEX_NONE; // open on the chosen route
-		RouteTab = Pawn && Pawn->IsCustomRoute(Pawn->RouteIndex()) ? 1 : 0;
+		if (Pawn && Pawn->IsSharedRoute(Pawn->RouteIndex()) && VeloverseWorkshop::Provider())
+		{
+			RouteTab = 2;
+			PendingShared = Pawn->SharedRouteIndexFor(Pawn->RouteIndex());
+		}
+		else
+		{
+			RouteTab = Pawn && Pawn->IsCustomRoute(Pawn->RouteIndex()) ? 1 : 0;
+			PendingShared = INDEX_NONE;
+		}
 	}
 	if (Page == ERideMenuPage::Workouts)
 	{
@@ -222,6 +232,7 @@ void URideMenu::Show(ERideMenuPage Page)
 	}
 	bDraftNaming = false;
 	bRouteNaming = false;
+	bShareNaming = false;
 	StravaField = 0;
 	StravaSecret.Reset();
 	PickingSlot = INDEX_NONE;
@@ -277,6 +288,7 @@ FString URideMenu::DefaultFocus() const
 	case ERideMenuPage::WorkoutDone: return TEXT("wk_keep");
 	case ERideMenuPage::WorkoutBuilder: return TEXT("wb_save");
 	case ERideMenuPage::RouteBuilder: return RouteStops.IsEmpty() ? TEXT("rb_name") : TEXT("rb_save");
+	case ERideMenuPage::ShareRoute: return TEXT("share_submit");
 	}
 	return FString();
 }
@@ -349,7 +361,30 @@ void URideMenu::GoBack()
 		Controller()->Resume();
 		break;
 	case ERideMenuPage::WorkoutBuilder: Show(ERideMenuPage::Workouts); break; // the draft is kept for next time
-	case ERideMenuPage::RouteBuilder: Show(ERideMenuPage::Routes); break;     // and so are the stops
+	case ERideMenuPage::RouteBuilder:
+		if (bReturnToShare && ShareCustomIndex != INDEX_NONE)
+		{
+			const int32 BackIdx = ShareCustomIndex;
+			EditingCustomIndex = INDEX_NONE;
+			bReturnToShare = false;
+			OpenSharePage(BackIdx);
+		}
+		else
+		{
+			EditingCustomIndex = INDEX_NONE;
+			bReturnToShare = false;
+			Show(ERideMenuPage::Routes); // and so are the stops
+		}
+		break;
+	case ERideMenuPage::ShareRoute:
+		Show(ERideMenuPage::Routes);
+		RouteTab = 1;
+		if (const ARidePawn* Pawn = Rider(); Pawn && Pawn->CustomRoutes.IsValidIndex(ShareCustomIndex))
+		{
+			const URideTrack* Tr = Pawn->CustomRoutes[ShareCustomIndex].Track.Get();
+			PendingRoute = Tr ? Pawn->Routes.IndexOfByKey(Tr) : PendingRoute;
+		}
+		break;
 	}
 }
 
@@ -416,6 +451,10 @@ FString* URideMenu::Typing()
 	if (Current == ERideMenuPage::RouteBuilder && bRouteNaming)
 	{
 		return &RouteName;
+	}
+	if (Current == ERideMenuPage::ShareRoute && bShareNaming)
+	{
+		return &ShareName;
 	}
 	if (Current == ERideMenuPage::Settings && Tab == ERideSettingsTab::Strava && StravaField != 0)
 	{
@@ -554,7 +593,20 @@ void URideMenu::SaveRouteDraft(bool bStartRide)
 	{
 		return;
 	}
-	const int32 Index = Pawn->AddCustomRoute(RouteTitle(), RouteStops, bRouteLoop);
+	int32 Index = INDEX_NONE;
+	const int32 EditedIdx = EditingCustomIndex;
+	const bool bBackToShare = bReturnToShare;
+	EditingCustomIndex = INDEX_NONE;
+	bReturnToShare = false;
+	if (EditedIdx != INDEX_NONE && Pawn->UpdateCustomRoute(EditedIdx, RouteTitle(), RouteStops, bRouteLoop))
+	{
+		const URideTrack* Updated = Pawn->CustomRoutes[EditedIdx].Track.Get();
+		Index = Updated ? Pawn->Routes.IndexOfByKey(Updated) : INDEX_NONE;
+	}
+	else
+	{
+		Index = Pawn->AddCustomRoute(RouteTitle(), RouteStops, bRouteLoop);
+	}
 	if (Index == INDEX_NONE)
 	{
 		return;
@@ -565,6 +617,11 @@ void URideMenu::SaveRouteDraft(bool bStartRide)
 	RoutePreview = FRoutePreview();
 	PendingRoute = Index;
 	PendingStart = 0;
+	if (bBackToShare && EditedIdx != INDEX_NONE && VeloverseWorkshop::Provider())
+	{
+		OpenSharePage(EditedIdx);
+		return;
+	}
 	if (bStartRide && !Pawn->bFinished && Controller())
 	{
 		Pawn->UseRoute(Index);
@@ -763,6 +820,7 @@ FReply URideMenu::NativeOnKeyDown(const FGeometry& Geometry, const FKeyEvent& Ev
 		{
 			bDraftNaming = false;
 			bRouteNaming = false;
+			bShareNaming = false;
 			StravaField = 0;
 			if (Key != EKeys::Escape && Key != EKeys::Enter && Key != EKeys::Gamepad_FaceButton_Right)
 			{
@@ -1012,6 +1070,7 @@ int32 URideMenu::NativePaint(const FPaintArgs& Args, const FGeometry& Geometry, 
 	case ERideMenuPage::WorkoutDone: PaintWorkoutDone(C); break;
 	case ERideMenuPage::WorkoutBuilder: PaintWorkoutBuilder(C); break;
 	case ERideMenuPage::RouteBuilder: PaintRouteBuilder(C); break;
+	case ERideMenuPage::ShareRoute: PaintShareRoute(C); break;
 	case ERideMenuPage::Kit: PaintKit(C); break;
 	}
 	if (bNoTrainer)
