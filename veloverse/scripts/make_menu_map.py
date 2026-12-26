@@ -13,6 +13,10 @@ cropped to the land, and beside it how world positions land on it.
 
 The game reads both at run time (DirectoriesToAlwaysStageAsNonUFS in DefaultGame.ini packages
 them). Run with uv run --with numpy --with pillow python -I scripts/make_menu_map.py
+
+A town map (OC_HUB a source with no "tour" ride, e.g. Central Park's level_cp) is cropped to its
+rides instead of to the land, has its water (the Sand layer) painted as water and no labels, and is
+written as OC_MENU_STEM.jpg and .json (map by default).
 """
 
 import json
@@ -29,6 +33,10 @@ import oc_map
 HUB = os.environ.get("OC_HUB") or "/workspace/ue/world_gen/ride_hub"
 OUT = os.environ.get("OC_MENU") or oc_map.default_menu_out()
 WIDTH = 1232
+STEM = os.environ.get("OC_MENU_STEM") or "map"
+TOWN_PAD_M = 250  # ground kept round a town map's rides
+WATER = np.array([0x1B, 0x3C, 0x4E], np.float32)
+LAKE_CELLS = 170  # smaller patches of a town map's water layer are ball diamonds
 PAD = 120  # heightmap pixels of sea kept round the land
 COAST = "The Coast"
 FONTS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "Veloverse", "Fonts")
@@ -65,6 +73,25 @@ def load_biomes(hub, n, r0, r1, c0, c1):
         rgb += w[..., None] * col
         total += w
     return rgb / np.maximum(total[..., None], 1e-4), total
+
+
+def lakes(mask, least=LAKE_CELLS):
+    """The mask without its connected patches of under `least` cells."""
+    out, seen = np.zeros_like(mask), np.zeros_like(mask)
+    for start in zip(*np.nonzero(mask), strict=True):
+        if seen[start]:
+            continue
+        seen[start] = True
+        patch = [start]
+        for r, c in patch:  # grows as it goes: a flood fill
+            for cell in ((r - 1, c), (r + 1, c), (r, c - 1), (r, c + 1)):
+                inside = 0 <= cell[0] < mask.shape[0] and 0 <= cell[1] < mask.shape[1]
+                if inside and mask[cell] and not seen[cell]:
+                    seen[cell] = True
+                    patch.append(cell)
+        if len(patch) >= least:
+            out[tuple(np.array(patch).T)] = True
+    return out
 
 
 def relief(height, spacing_m, biome_rgb=None, biome_w=None):
@@ -105,11 +132,24 @@ def main():
     n, spacing_m = info["size"], info["spacing"] / 100
     raw = np.fromfile(os.path.join(HUB, "height.r16"), "<u2").reshape(n, n).astype(np.float32)
     height = (raw - 32768) * info["z_scale"] / 128 / 100
-    rows, cols = np.where(height > 0.5)
-    r0, r1 = max(rows.min() - PAD, 0), min(rows.max() + PAD, n - 1)
-    c0, c1 = max(cols.min() - PAD, 0), min(cols.max() + PAD, n - 1)
+    rides = {r["key"]: r for r in info["rides"]}
+    town = "tour" not in rides
+    if town:  # the land runs to the edge: crop to the rides
+        ridden = np.concatenate([np.array(routes[k])[:, :2] for k in rides])
+        cells = ridden / spacing_m + (n - 1) / 2
+        pad = round(TOWN_PAD_M / spacing_m)
+        (c_low, r_low), (c_high, r_high) = cells.min(0).astype(int), cells.max(0).astype(int)
+        rows, cols, margin = np.array([r_low, r_high]), np.array([c_low, c_high]), pad
+    else:
+        (rows, cols), margin = np.where(height > 0.5), PAD
+    r0, r1 = max(rows.min() - margin, 0), min(rows.max() + margin, n - 1)
+    c0, c1 = max(cols.min() - margin, 0), min(cols.max() + margin, n - 1)
     biome_rgb, biome_w = load_biomes(HUB, n, r0, r1, c0, c1)
     picture = relief(height[r0:r1, c0:c1], spacing_m, biome_rgb, biome_w)
+    if town:
+        water = np.fromfile(os.path.join(HUB, "Sand.r8"), np.uint8).reshape(n, n)[r0:r1, c0:c1]
+        wet = lakes(water > 127)
+        picture = np.where(wet[..., None], WATER, picture)
     tall = round(WIDTH * (r1 - r0) / (c1 - c0))
     image = Image.fromarray(np.clip(picture, 0, 255).astype(np.uint8))
     image = image.resize((WIDTH, tall), Image.LANCZOS)
@@ -122,11 +162,10 @@ def main():
 
     # Each island's label goes at the middle of the grand tour's stretch on it.
     labels = {}
-    rides = {r["key"]: r for r in info["rides"]}
-    tour = np.array(routes["tour"])[:, :2] * 100
+    tour = np.array(routes[next(iter(rides)) if town else "tour"])[:, :2] * 100
     along = np.concatenate([[0], np.cumsum(np.hypot(*np.diff(tour, axis=0).T))])
-    stretches = rides["tour"]["stretches"]
-    stretch_scale = along[-1] / sum(length for _, length in stretches)
+    stretches = [] if town else rides["tour"]["stretches"]
+    stretch_scale = along[-1] / max(sum(length for _, length in stretches), 1)
     done = 0.0
     for name, length in stretches:
         a = np.searchsorted(along, done * stretch_scale)
@@ -137,9 +176,9 @@ def main():
             labels[name] = [round(x * scale + x0, 1), round(y * scale + y0, 1)]
 
     os.makedirs(OUT, exist_ok=True)
-    image.save(os.path.join(OUT, "map.jpg"), quality=88)
+    image.save(os.path.join(OUT, f"{STEM}.jpg"), quality=88)
     meta = {"width": WIDTH, "height": tall, "scale": scale, "x0": x0, "y0": y0, "labels": labels}
-    with open(os.path.join(OUT, "map.json"), "w") as f:
+    with open(os.path.join(OUT, f"{STEM}.json"), "w") as f:
         json.dump(meta, f, indent=1)
     sans = [f"Inter-{w}.ttf" for w in ("Regular", "Medium", "Bold", "Black")]
     for name in [
@@ -151,7 +190,7 @@ def main():
         "Lucide-LICENSE.txt",
     ]:
         shutil.copyfile(os.path.join(FONTS, name), os.path.join(OUT, name))
-    print(f"wrote {OUT}/map.jpg ({WIDTH}x{tall}) and map.json, labels {sorted(labels)}")
+    print(f"wrote {OUT}/{STEM}.jpg ({WIDTH}x{tall}) and {STEM}.json, labels {sorted(labels)}")
 
 
 if __name__ == "__main__":

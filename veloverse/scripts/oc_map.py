@@ -18,6 +18,7 @@ DEFAULT_LEVEL = "/Game/World/L_World"
 MAP_LEVELS: dict[str, str] = {
     "harbour_isle": "/Game/World/L_World",
     "coast_test": "/Game/Coast/L_Coast",
+    "central_park": "/Game/CentralPark/L_CentralPark",
 }
 
 DEFAULT_MENU_OUT: dict[str, str] = {

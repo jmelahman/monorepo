@@ -46,7 +46,7 @@ int main()
 	// Id and level lookups.
 	Check(Maps::FindById("harbour_isle") == &Def, "FindById finds harbour_isle");
 	Check(Maps::FindById("HARBOUR_ISLE") == &Def, "FindById is case-insensitive");
-	Check(Maps::FindById("central_park") == nullptr, "FindById returns null for unknown map");
+	Check(Maps::FindById("central_park") == nullptr, "FindById returns null for a dev map");
 	Check(Maps::FindById("") == nullptr, "FindById returns null for empty id");
 	Check(&Maps::FindOrDefault("") == &Def, "FindOrDefault returns default for empty id");
 	Check(&Maps::FindOrDefault("central_park") == &Def, "FindOrDefault returns default for unknown id");
@@ -118,13 +118,17 @@ int main()
 
 	// Dev-only test map is hidden from players and only exposed with bIncludeDev=true.
 	Check(Maps::AvailableMaps(false).size() == 1, "AvailableMaps(false) hides dev maps");
-	Check(Maps::AvailableMaps(true).size() == 2, "AvailableMaps(true) includes coast_test");
+	Check(Maps::AvailableMaps(true).size() == 3, "AvailableMaps(true) includes the dev maps");
 	Check(Maps::FindById("coast_test") == nullptr, "FindById hides dev map by default");
 	Check(Maps::FindByLevel("/Game/Coast/L_Coast") == nullptr, "FindByLevel hides dev map by default");
 	const FMapDef* DevMap = Maps::FindById("coast_test", true);
 	Check(DevMap != nullptr && DevMap->bDevOnly && std::string_view(DevMap->Level) == "/Game/Coast/L_Coast",
 	      "FindById(true) returns coast_test");
 	Check(Maps::FindByLevel("/Game/Coast/L_Coast.L_Coast", true) == DevMap, "FindByLevel(true) matches coast_test");
+
+	const FMapDef* Park = Maps::FindByLevel("/Game/CentralPark/L_CentralPark", true);
+	Check(Park != nullptr && Park->bDevOnly && std::string_view(Park->Id) == "central_park" && Park->Credits[0],
+	      "Central Park is a dev map with credits");
 
 	// LastMap fallback against available maps.
 	const auto PlayerMaps = Maps::AvailableMaps(false);

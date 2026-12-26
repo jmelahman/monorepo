@@ -79,6 +79,7 @@ struct FMapDef
 	double OriginLon = -123.393333;
 	std::span<const FMapRegion> Regions;
 	bool bDevOnly = false;           // shown only with -RideDevMaps; never listed to players
+	const char* Credits = "";        // data attribution shown on screen while riding this map
 };
 
 namespace Maps
@@ -192,8 +193,13 @@ inline constexpr std::array<FMapDef, 1> PlayerRegistry = {{
     },
 }};
 
+inline constexpr std::array<FMapRegion, 1> CentralParkRegions = {{
+    {"Central Park", "Central Park", nullptr, 0x6FAE52, false, true, false, false, false, false, true, false, false,
+     false, 0.8f},
+}};
+
 // Includes developer-only test maps (never listed to players and never cooked into packages).
-inline constexpr std::array<FMapDef, 2> AllRegistry = {{
+inline constexpr std::array<FMapDef, 3> AllRegistry = {{
     PlayerRegistry[0],
     {
         "coast_test",
@@ -212,6 +218,25 @@ inline constexpr std::array<FMapDef, 2> AllRegistry = {{
         -123.393333,
         CoastTestRegions,
         true,
+    },
+    {
+        "central_park",
+        "Central Park (Dev)",
+        "/Game/CentralPark/L_CentralPark",
+        "/Game/CentralPark/Ride/DA_RideTrack.DA_RideTrack",
+        "/Game/CentralPark/Ride/DA_RideTrack.DA_RideTrack",
+        {},
+        "Menu/central_park.json",
+        "Menu/central_park.jpg",
+        {},
+        {},
+        "Central Park",
+        "Central Park",
+        40.7825,
+        -73.972,
+        CentralParkRegions,
+        true,
+        "Map data: OpenStreetMap contributors (ODbL) · NYC Open Data · USGS",
     },
 }};
 } // namespace Detail

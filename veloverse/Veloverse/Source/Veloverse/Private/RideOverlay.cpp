@@ -920,6 +920,16 @@ int32 URideOverlay::NativePaint(const FPaintArgs& Args, const FGeometry& Geometr
 		P.Text(X + Wide * 0.5f, Y + 20.f, Hint, Font, WithAlpha(Ink, A), EAlign::Centre);
 	}
 
+	// ---- Bottom right edge: the map data's credits (ODbL asks for them on screen), HUD or not ----
+	if (const Veloverse::FMapDef& Map = Pawn->CurrentMap(); Map.Credits && Map.Credits[0])
+	{
+		const FString Credits = UTF8_TO_TCHAR(Map.Credits);
+		const FSlateFontInfo Font = P.Font("Medium", 9.f);
+		const float Wide = P.Width(Credits, Font) + 12.f, X = W - 20.f - Wide;
+		P.Panel(X, Dock.Floor - 17.f, Wide, 14.f, 4.f);
+		P.Text(X + 6.f, Dock.Floor - 7.f, Credits, Font, Ink);
+	}
+
 	// ---- Bottom right: the frame rate, if the rider asked for it (Graphics), with or without the HUD --
 	if (Pawn->Profile.bFps && FrameSeconds > 0.f)
 	{
