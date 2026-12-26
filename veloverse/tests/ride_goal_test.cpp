@@ -100,6 +100,45 @@ int main()
 	CheckText(GoalLine(Miles, 160800.0, false), "160 of 161 km this week");
 	CheckText(GoalLine(Miles, 160940.0, false), "161 of 161 km this week");
 
+	// Switching units keeps the editor slider inside the active unit's range without altering the stored target.
+	FRideGoal MaxMonth{Month, EGoalMeasure::Distance, 0, 0.0, 0, 0.0};
+	SetGoalValue(MaxMonth, 2000.0, false);
+	Check(MaxMonth.Metres() == 2000000.0, "monthly metric top is 2000 km", MaxMonth.Metres());
+	Check(GoalValue(MaxMonth, true) > 1200.0, "raw miles exceed the 1200 mi slider top", GoalValue(MaxMonth, true));
+	Check(GoalSliderValue(MaxMonth, true) == 1200.0, "slider value clamps 2000 km to 1200 mi",
+	      GoalSliderValue(MaxMonth, true));
+	CheckText(GoalSliderText(MaxMonth, true), "1200 mi");
+	Check(MaxMonth.Metres() == 2000000.0, "showing miles keeps stored 2000 km", MaxMonth.Metres());
+	CheckText(GoalSliderText(MaxMonth, false), "2000 km");
+	StepGoalValue(MaxMonth, -1, true);
+	Check(std::fabs(MaxMonth.Metres() - 1190.0 * GoalUnitMetres(true)) < 1e-6,
+	      "stepping down from clamped 1200 mi moves to 1190 mi", MaxMonth.Metres());
+
+	FRideGoal MinMonth{Month, EGoalMeasure::Distance, 0, 0.0, 0, 0.0};
+	SetGoalValue(MinMonth, 20.0, false);
+	Check(GoalSliderValue(MinMonth, true) == 20.0, "slider value clamps 20 km up to 20 mi",
+	      GoalSliderValue(MinMonth, true));
+	CheckText(GoalSliderText(MinMonth, true), "20 mi");
+	Check(MinMonth.Metres() == 20000.0, "showing miles keeps stored 20 km", MinMonth.Metres());
+	StepGoalValue(MinMonth, 1, true);
+	Check(std::fabs(MinMonth.Metres() - 30.0 * GoalUnitMetres(true)) < 1e-6,
+	      "stepping up from clamped 20 mi moves to 30 mi", MinMonth.Metres());
+
+	FRideGoal MaxWeek{Week, EGoalMeasure::Distance, 0, 0.0};
+	SetGoalValue(MaxWeek, 500.0, false);
+	Check(GoalSliderValue(MaxWeek, true) == 300.0, "slider value clamps 500 km to 300 mi",
+	      GoalSliderValue(MaxWeek, true));
+	CheckText(GoalSliderText(MaxWeek, true), "300 mi");
+	Check(MaxWeek.Metres() == 500000.0, "showing miles keeps stored 500 km", MaxWeek.Metres());
+
+	FRideGoal MinWeek{Week, EGoalMeasure::Distance, 0, 0.0};
+	SetGoalValue(MinWeek, 5.0, true);
+	const double MinWeekStored = MinWeek.Metres();
+	Check(GoalSliderValue(MinWeek, false) == 10.0, "slider value clamps 5 mi up to 10 km",
+	      GoalSliderValue(MinWeek, false));
+	CheckText(GoalSliderText(MinWeek, false), "10 km");
+	Check(MinWeek.Metres() == MinWeekStored, "showing km keeps stored 5 mi", MinWeek.Metres());
+
 	// ---- Off --------------------------------------------------------------------------------------
 	const FRideGoal Off;
 	Check(!Off.On(), "a new rider's goal is off");

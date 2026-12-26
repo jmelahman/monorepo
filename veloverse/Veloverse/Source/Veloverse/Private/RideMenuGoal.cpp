@@ -187,9 +187,9 @@ void URideMenu::PaintGoalEditor(FPaintContext& C) const
 		const bool bImperial = U::bImperial;
 		const Veloverse::FGoalRange Range = Veloverse::GoalRange(Goal.Period, Goal.Measure, bImperial);
 		const float Share =
-		    static_cast<float>((Veloverse::GoalValue(Goal, bImperial) - Range.Lo) / (Range.Hi - Range.Lo));
+		    static_cast<float>((Veloverse::GoalSliderValue(Goal, bImperial) - Range.Lo) / (Range.Hi - Range.Lo));
 		C.Slider(
-		    TEXT("goal_value"), Left, Y + 278.f, Inner, Share, GoalText(Veloverse::GoalTargetText(Goal, bImperial)),
+		    TEXT("goal_value"), Left, Y + 278.f, Inner, Share, GoalText(Veloverse::GoalSliderText(Goal, bImperial)),
 		    [M, Goal, Range, bImperial](float At)
 		    {
 			    Veloverse::FRideGoal Changed = Goal;

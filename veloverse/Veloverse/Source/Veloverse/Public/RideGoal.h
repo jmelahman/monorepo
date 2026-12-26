@@ -189,6 +189,23 @@ inline double GoalValue(const FRideGoal& Goal, bool bImperial)
 	return Goal.Measure == EGoalMeasure::Time ? Goal.Minutes() : Goal.Metres() / GoalUnitMetres(bImperial);
 }
 
+// The target clamped to the editor slider's range for the given units, without changing Goal.
+inline double GoalSliderValue(const FRideGoal& Goal, bool bImperial)
+{
+	const FGoalRange R = GoalRange(Goal.Period, Goal.Measure, bImperial);
+	return std::clamp(GoalValue(Goal, bImperial), static_cast<double>(R.Lo), static_cast<double>(R.Hi));
+}
+
+// The editor slider's label in the given units, kept inside its range without changing Goal.
+inline std::string GoalSliderText(const FRideGoal& Goal, bool bImperial)
+{
+	if (Goal.Measure == EGoalMeasure::Time)
+	{
+		return GoalTimeText(std::llround(GoalSliderValue(Goal, bImperial)));
+	}
+	return std::to_string(std::llround(GoalSliderValue(Goal, bImperial))) + (bImperial ? " mi" : " km");
+}
+
 // Sets the target to the step nearest Value, inside the range.
 inline void SetGoalValue(FRideGoal& Goal, double Value, bool bImperial)
 {
@@ -208,7 +225,7 @@ inline void SetGoalValue(FRideGoal& Goal, double Value, bool bImperial)
 inline void StepGoalValue(FRideGoal& Goal, int By, bool bImperial)
 {
 	const int Step = GoalRange(Goal.Period, Goal.Measure, bImperial).Step;
-	const double At = GoalValue(Goal, bImperial) / Step;
+	const double At = GoalSliderValue(Goal, bImperial) / Step;
 	const double Next = By > 0 ? std::floor(At + 1e-6) + By : std::ceil(At - 1e-6) + By;
 	SetGoalValue(Goal, Next * Step, bImperial);
 }

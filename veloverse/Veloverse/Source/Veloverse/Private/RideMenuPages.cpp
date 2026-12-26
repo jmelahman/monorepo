@@ -2597,25 +2597,25 @@ void URideMenu::PaintReview(FPaintContext& C) const
 	if (Review.bJustRidden && (bNews || bGoal))
 	{
 		const bool bTry = Review.Unlocks.Num() > 0;
+		const float HeaderH = 46.f;
 		// A single unlock still leaves room for the 40 px "Try it on" button.
-		const float UnlockH = bTry ? FMath::Max(Review.Unlocks.Num() * 24.f, 52.f) : 0.f;
+		const float UnlockH = bTry ? FMath::Max(Review.Unlocks.Num() * 24.f + 8.f, 52.f) : 0.f;
 		const float By = 176.f + FtpBannerShift - ScrollY;
-		const float Bh = 42.f + UnlockH + (bGoal ? 40.f : 0.f) + 6.f;
+		const float Bh = HeaderH + UnlockH + (bGoal ? 40.f : 0.f) + 6.f;
 		P.Round(X0, By, DetailW, Bh, 12.f, WithAlpha(C.Accent, 0.12f));
 		P.Border(X0, By, DetailW, Bh, 12.f, WithAlpha(C.Accent, 0.4f));
-		float LineY = By + 42.f;
 		Label(P, X0 + 20.f, By + 26.f, bNews ? FString(TEXT("This ride")) : Review.GoalName);
 		if (Review.LevelAfter > Review.LevelBefore)
 		{
-			P.Text(X0 + DetailW - 20.f, Mid(By + 26.f, 15.f), FString::Printf(TEXT("Level %d"), Review.LevelAfter),
+			P.Text(X0 + DetailW - 20.f, By + 26.f, FString::Printf(TEXT("Level %d"), Review.LevelAfter),
 			       P.Font("Bold", 15.f), C.Accent, EAlign::Right);
 		}
 		// The bikes the ride's XP reached. The button tries the first on, straight away.
+		const float Bw = bTry ? C.ButtonWidth(TEXT("Try it on"), 15.f, true, 18.f) : 0.f;
 		if (bTry)
 		{
 			const FReview::FRewardNote& Note = Review.Unlocks[0];
-			const float Bw = C.ButtonWidth(TEXT("Try it on"), 15.f, true, 18.f);
-			C.Button(TEXT("rev_try_on"), X0 + DetailW - Bw - 14.f, LineY - 8.f, Bw, 40.f, TEXT("Try it on"),
+			C.Button(TEXT("rev_try_on"), X0 + DetailW - Bw - 14.f, By + HeaderH, Bw, 40.f, TEXT("Try it on"),
 			         EButton::Primary,
 			         [M, Note]
 			         {
@@ -2629,17 +2629,19 @@ void URideMenu::PaintReview(FPaintContext& C) const
 			         },
 			         Icons::Check, 15.f, false, 8.f);
 		}
+		const float TextMaxW = bTry ? FMath::Max(DetailW - Bw - 58.f, 0.f) : (DetailW - 40.f);
+		float LineY = By + HeaderH + (Review.Unlocks.Num() == 1 ? 20.f : 12.f);
 		for (const FReview::FRewardNote& Note : Review.Unlocks)
 		{
 			P.Text(X0 + 20.f, Mid(LineY, 15.f),
 			       P.Fit(FString::Printf(TEXT("Unlocked: %s — a new bike"), *Note.Name), P.Font("Medium", 15.f),
-			             DetailW - 200.f),
+			             TextMaxW),
 			       P.Font("Medium", 15.f), Ink);
 			LineY += 24.f;
 		}
 		if (bGoal)
 		{
-			LineY = By + 42.f + UnlockH;
+			LineY = By + HeaderH + UnlockH + 12.f;
 			P.Icon(Review.bGoalReached ? Icons::Check : Icons::Trainer, X0 + 22.f, LineY - 7.5f, 15.f,
 			       Review.bGoalReached ? C.Accent : Muted);
 			P.Text(X0 + 44.f, Mid(LineY, 15.f), Review.GoalLine, P.Font("Medium", 15.f), Ink);

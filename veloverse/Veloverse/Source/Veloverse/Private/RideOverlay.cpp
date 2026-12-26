@@ -402,16 +402,17 @@ int32 URideOverlay::NativePaint(const FPaintArgs& Args, const FGeometry& Geometr
 			{
 				In = Stretches[I].Metres <= Here ? I : In;
 			}
-			const FString Name = In == INDEX_NONE ? FString(TEXT("Loop")) : Stretches[In].Name;
+			const FString Name =
+			    In == INDEX_NONE ? FString(TEXT("Loop")) : VeloverseMenu::IslandLabel(Stretches[In].Name);
 			FString NextName, NextIn;
 			if (Stretches.IsValidIndex(In + 1))
 			{
-				NextName = Stretches[In + 1].Name.ToLower();
+				NextName = VeloverseMenu::IslandLabel(Stretches[In + 1].Name);
 				NextIn = Km(Stretches[In + 1].Metres - Here);
 			}
 			else if (bClosed && Stretches.Num() > 1)
 			{
-				NextName = Stretches[0].Name.ToLower();
+				NextName = VeloverseMenu::IslandLabel(Stretches[0].Name);
 				NextIn = Km(LengthM - Here + Stretches[0].Metres);
 			}
 			else if (!bClosed)
@@ -424,7 +425,7 @@ int32 URideOverlay::NativePaint(const FPaintArgs& Args, const FGeometry& Geometr
 			const float NameW = P.Text(X0, Line, Name.ToUpper(), NameFont, Ink);
 			if (!NextIn.IsEmpty())
 			{
-				// As much of "· desert in 23.6 km" as fits.
+				// As much of "· Greenwood in 23.6 km" as fits.
 				const FString Fits[] = {FString::Printf(TEXT("· %s in %s"), *NextName, *NextIn), FString::Printf(TEXT("· %s %s"), *NextName, *NextIn),
 				                        FString::Printf(TEXT("· %s"), *NextIn)};
 				for (const FString& Next : Fits)
