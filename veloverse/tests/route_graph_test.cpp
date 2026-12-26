@@ -361,6 +361,20 @@ int main()
 		}
 	}
 
+	// The fixed fork names alias the same way.
+	for (const char* Fork : {"E_FORK", "E_FORK2"})
+	{
+		FRoadNetwork Alias;
+		Alias.Nodes = {{"E", "East", true, {0, 0, 0}}, {Fork, "", false, {40, 0, 0}},
+		               {"A", "A", true, {40, 500, 0}}, {"B", "B", true, {-500, 0, 0}},
+		               {"C", "C", true, {900, -500, 0}}};
+		Alias.Roads = {Straight("E", Fork, {0, 0, 0}, {40, 0, 0}), Straight("E", "B", {0, 0, 0}, {-500, 0, 0}),
+		               Straight(Fork, "A", {40, 0, 0}, {40, 500, 0}),
+		               Straight(Fork, "C", {40, 0, 0}, {900, -500, 0})};
+		AllTurns(Alias);
+		Check(Alias.CanonicalId("E") == Fork, "a base aliases to its _FORK split", 0.0);
+	}
+
 	std::printf(Failures ? "%d FAILED\n" : "all passed\n", Failures);
 	return Failures ? 1 : 0;
 }

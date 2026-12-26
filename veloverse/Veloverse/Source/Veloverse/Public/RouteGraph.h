@@ -25,6 +25,27 @@ struct FPoint3
 	double X = 0.0, Y = 0.0, Z = 0.0;
 };
 
+// The unnamed forks, as worlds built before 26 Dec 2026 called them (the number was a road's place in
+// make_chain's list) and by the fixed names road_network.py gives them now. Saved and shared
+// routes may hold either, and so may the built world until its next rebuild.
+inline constexpr std::pair<const char*, const char*> ForkRenames[] = {
+    {"URB_W_6", "URB_W_FORK"},
+    {"GW_N_23", "GW_N_FORK"},
+};
+
+// The fixed name for a junction id, to write into anything that outlives a world.
+inline std::string FixedForkId(const std::string& Id)
+{
+	for (const auto& [Old, Fixed] : ForkRenames)
+	{
+		if (Id == Old)
+		{
+			return Fixed;
+		}
+	}
+	return Id;
+}
+
 struct FNetNode
 {
 	std::string Id, Name;
@@ -148,7 +169,7 @@ public:
 			Leaving[Roads[R].B].push_back({static_cast<int>(R), false});
 		}
 		// Map any degree-2 base node (e.g. MOOR_E, MOOR_S, BIGSUR, GW_W, GW_N, VAEL_W) to its
-		// true degree-3+ split junction (<Base>_<digits>, e.g. MOOR_E_17) so loops and custom
+		// true degree-3+ split junction (<Base>_FORK, or <Base>_<digits> in older worlds) so loops and custom
 		// routes turn cleanly at the actual 3-way split instead of hitting a dead-end stub.
 		// A base with more than one such split takes the nearest, so a saved stop means the same
 		// junction whatever order graph.json lists them in.
@@ -161,16 +182,16 @@ public:
 			{
 				continue;
 			}
-			bool bDigits = true;
-			for (size_t K = Pos + 1; K < N.Id.size(); ++K)
+			size_t K = Pos + 1;
+			if (N.Id.compare(K, 4, "FORK") == 0)
 			{
-				if (N.Id[K] < '0' || N.Id[K] > '9')
-				{
-					bDigits = false;
-					break;
-				}
+				K += 4;
 			}
-			if (!bDigits)
+			while (K < N.Id.size() && N.Id[K] >= '0' && N.Id[K] <= '9')
+			{
+				++K;
+			}
+			if (K != N.Id.size())
 			{
 				continue;
 			}
@@ -257,15 +278,26 @@ public:
 		return Best;
 	}
 
+	// The id this network routes by, for a stop saved by any name it has had.
 	std::string CanonicalId(const std::string& Id) const
 	{
-		const auto It = SplitAlias.find(Id);
-		return It == SplitAlias.end() ? Id : It->second;
+		const FNetNode* N = Node(Id);
+		const std::string& Here = N ? N->Id : Id;
+		const auto It = SplitAlias.find(Here);
+		return It == SplitAlias.end() ? Here : It->second;
 	}
 
+	// A junction by id, a fork by its old or its fixed name.
 	const FNetNode* Node(const std::string& Id) const
 	{
-		const auto It = NodeAt.find(Id);
+		auto It = NodeAt.find(Id);
+		for (const auto& [Old, Fixed] : ForkRenames)
+		{
+			if (It == NodeAt.end() && (Id == Old || Id == Fixed))
+			{
+				It = NodeAt.find(Id == Old ? Fixed : Old);
+			}
+		}
 		return It == NodeAt.end() ? nullptr : &Nodes[It->second];
 	}
 	const std::string& StartOf(FLeg L) const { return L.bForward ? Roads[L.Road].A : Roads[L.Road].B; }

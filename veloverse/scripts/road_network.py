@@ -123,6 +123,16 @@ class Route:
         self.line, self.bridge, self.edge, self.at = line, bridge, edge, at
 
 
+def fork_id(node, taken):
+    """The junction where two of `node`'s roads part. Saved and shared routes keep these ids, so
+    they mustn't follow the roads' order in make_chain (the game's RouteGraph.h knows the old
+    numbered names). A second fork off one node is numbered in the order found."""
+    name, n = f"{node}_FORK", 2
+    while name in taken:
+        name, n = f"{node}_FORK{n}", n + 1
+    return name
+
+
 class Network:
     """The roads from make_chain's graph.json. `sequences` is {route key: [node id, ...]}
     (closed: first equals last), `shift(xy)` the ground detail's height (m) at points, which
@@ -195,7 +205,7 @@ class Network:
             node, (i, ei), (j, ej), k, kq = found
             P, Q = self.edges[i].from_node(ei), self.edges[j].from_node(ej)
             PB, QB = self.edges[i].bridge_from(ei), self.edges[j].bridge_from(ej)
-            new = f"{node}_{j}"
+            new = fork_id(node, self.nodes)
             self.nodes[new] = P[k].copy()
             nid = max(self.edges) + 1
             ia, ib, jn = nid, nid + 1, nid + 2
