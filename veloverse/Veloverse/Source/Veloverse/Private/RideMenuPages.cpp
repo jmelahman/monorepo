@@ -1751,8 +1751,8 @@ void URideMenu::PaintSettings(FPaintContext& C) const
 	// The tabs.
 	C.Panel(64.f, 150.f, 320.f, 866.f);
 	constexpr int32 Tabs = static_cast<int32>(ERideSettingsTab::Count);
-	const TCHAR* Names[Tabs] = {TEXT("Graphics"), TEXT("Detail"), TEXT("World"), TEXT("Ride"), TEXT("Power panel"), TEXT("Sounds"), TEXT("Rider"), TEXT("Kit"), TEXT("Strava"), TEXT("Credits")};
-	const TCHAR* TabIcons[Tabs] = {Icons::Screen, Icons::Sliders, Icons::Globe, Icons::Bike, Icons::Bolt, Icons::Signal, Icons::Rider, Icons::Kit, Icons::Pulse, Icons::HeartIcon};
+	const TCHAR* Names[Tabs] = {TEXT("Graphics"), TEXT("Detail"), TEXT("Ride"), TEXT("Power panel"), TEXT("Sounds"), TEXT("Rider"), TEXT("Kit"), TEXT("Strava"), TEXT("Credits")};
+	const TCHAR* TabIcons[Tabs] = {Icons::Screen, Icons::Sliders, Icons::Bike, Icons::Bolt, Icons::Signal, Icons::Rider, Icons::Kit, Icons::Pulse, Icons::HeartIcon};
 	const FLinearColor TabInk = FMath::Lerp(C.Accent, FLinearColor::White, 0.45f);
 	for (int32 I = 0; I < Tabs; ++I)
 	{
@@ -1953,17 +1953,6 @@ void URideMenu::PaintSettings(FPaintContext& C) const
 			Slide(TEXT("grass"), Row(TEXT("Grass reach"), TEXT("How far away grass is drawn")),
 			      &FRideProfile::Grass, 20.f, 160.f, 5.f, TEXT("%"));
 		}
-	}
-	else if (Tab == ERideSettingsTab::World && Pawn)
-	{
-		const int32 Weather = Pawn->Profile.Weather;
-		Choice(TEXT("weather"),
-		       TEXT("Weather"), TEXT("The route's own weather, changing as you ride"),
-		       {TEXT("Route's own"), TEXT("Clear"), TEXT("Overcast"), TEXT("Rain")}, Weather,
-		       [Edit](int32 I) { Edit([I](FRideProfile& Pr) { Pr.Weather = I; }); });
-		Choice(TEXT("time"), TEXT("Time of day"), TEXT("Sets the sun and light while you ride"),
-		       {TEXT("Route's own"), TEXT("Morning"), TEXT("Midday"), TEXT("Evening")}, Pawn->Profile.TimeOfDay,
-		       [Edit](int32 I) { Edit([I](FRideProfile& Pr) { Pr.TimeOfDay = I; }); });
 	}
 	else if (Tab == ERideSettingsTab::Ride && Pawn)
 	{
@@ -2605,11 +2594,12 @@ void URideMenu::PaintPause(FPaintContext& C) const
 	Shade(P, C.W, 0.72f);
 	PaintPausePanel(C); // under the pause card, which wins where a narrow screen makes them meet
 	const bool bFinished = Pawn && Pawn->bFinished;
+	const bool bShowEnv = !bFinished && Pawn;
 	const bool bRampActive = !bFinished && Pawn && Pawn->Workout.Active() && !Pawn->Workout.Done() && Pawn->Workout.Workout().bRampTest;
-	const float Wd = 560.f, X = (C.W - Wd) * 0.5f;
+	const float Wd = 580.f, X = (C.W - Wd) * 0.5f;
 	const int32 Buttons = bFinished ? 5 : (bRampActive ? 7 : 6);
 	const int32 Offer = Pawn ? Pawn->GraphicsOffer : -1; // the graphics suggestion, still unanswered
-	const float H = 196.f + Buttons * 70.f + 24.f + (Offer >= 0 ? 116.f : 0.f);
+	const float H = 196.f + Buttons * 70.f + 24.f + (Offer >= 0 ? 116.f : 0.f) + (bShowEnv ? 142.f : 0.f);
 	const float Y = (1080.f - H) * 0.5f;
 	C.Panel(X, Y, Wd, H, 20.f, 0.88f);
 	P.Text(X + 40.f, Y + 84.f, bFinished ? TEXT("Finished") : TEXT("Paused"), P.Serif(56.f), Ink);
@@ -2680,6 +2670,40 @@ void URideMenu::PaintPause(FPaintContext& C) const
 	Add(TEXT("trainer"), TEXT("Trainer and sensors"), EButton::Outline, [M] { M->Show(ERideMenuPage::Sensors); },
 	    Icons::Bluetooth);
 	Add(TEXT("settings"), TEXT("Settings"), EButton::Outline, [M] { M->Show(ERideMenuPage::Settings); }, Icons::Gear);
+	if (bShowEnv)
+	{
+		// Same words as the ride toolbar (RideOverlay.cpp) and the same saved profile settings.
+		auto Edit = [M](auto Change)
+		{
+			if (ARidePawn* R = M->Rider())
+			{
+				FRideProfile Changed = R->Profile;
+				Change(Changed);
+				R->SetProfile(Changed);
+			}
+		};
+		const float Right = X + Wd - 40.f;
+		const TArray<FString> WeatherOpts = {TEXT("Auto"), TEXT("Clear"), TEXT("Overcast"), TEXT("Rain")};
+		const TArray<FString> TimeOpts = {TEXT("Auto"), TEXT("Morning"), TEXT("Midday"), TEXT("Evening")};
+		auto EnvRow = [&](const TCHAR* Key, const TCHAR* Label, const TArray<FString>& Options, int32 Chosen,
+		                  TFunction<void(int32)> Pick)
+		{
+			const float SegW = C.SegmentedWidth(Options, 14.f, 72.f);
+			P.Text(X + 40.f, Mid(By + 22.f, 16.f), Label, P.Font("Bold", 16.f), Ink);
+			C.Segmented(Key, Right - SegW, By, Options, FMath::Clamp(Chosen, 0, Options.Num() - 1), MoveTemp(Pick),
+			            34.f, 14.f, 72.f);
+		};
+		P.Rect(X + 40.f, By + 2.f, Wd - 80.f, 1.f, InkA(0.08f));
+		By += 16.f;
+		EnvRow(TEXT("pause_weather"), TEXT("Weather"), WeatherOpts, Pawn->Profile.Weather,
+		       [Edit](int32 I) { Edit([I](FRideProfile& Pr) { Pr.Weather = I; }); });
+		By += 54.f;
+		EnvRow(TEXT("pause_time"), TEXT("Time of day"), TimeOpts, Pawn->Profile.TimeOfDay,
+		       [Edit](int32 I) { Edit([I](FRideProfile& Pr) { Pr.TimeOfDay = I; }); });
+		By += 44.f;
+		P.Rect(X + 40.f, By + 13.f, Wd - 80.f, 1.f, InkA(0.08f));
+		By += 28.f;
+	}
 	// Restarting reloads the level, so an unfinished ride is dropped: say so.
 	Add(TEXT("home"), bFinished ? TEXT("Back to the start") : TEXT("Leave without saving"), EButton::Outline,
 	    [M] { M->Controller()->Restart(); }, Icons::Exit);

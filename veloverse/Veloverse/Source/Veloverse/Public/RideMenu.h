@@ -45,7 +45,6 @@ enum class ERideSettingsTab : uint8
 {
 	Graphics,
 	Detail,
-	World,
 	Ride,
 	Panel, // the power panel's stats
 	Sounds,

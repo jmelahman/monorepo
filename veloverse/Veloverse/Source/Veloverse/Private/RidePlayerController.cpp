@@ -373,6 +373,90 @@ void ARidePlayerController::GoalTour()
 	++TourStep;
 }
 
+// -RideTourPause: Settings (without World), then a short ride, the pause menu (Resume keeps the
+// first focus), and stepping Weather and Time of day with controller keys.
+void ARidePlayerController::PauseTour()
+{
+	static const TCHAR* const Steps[] = {
+		TEXT("settings"),
+		TEXT("shot settings"),
+		TEXT("ride"),
+		TEXT("pause"),
+		TEXT("shot default"),
+		// First directional press reveals focus on resume; then end, trainer, settings, pause_weather.
+		TEXT("Down"), TEXT("Down"), TEXT("Down"), TEXT("Down"), TEXT("Down"),
+		TEXT("Right"), TEXT("Right"), TEXT("Right"), // Auto -> Clear -> Overcast -> Rain
+		TEXT("wait"),
+		TEXT("shot weather"),
+		TEXT("Down"), // pause_time
+		TEXT("Right"), TEXT("Right"), TEXT("Right"), // Auto -> Morning -> Midday -> Evening
+		TEXT("wait"),
+		TEXT("shot changed"),
+		TEXT("quit")};
+	float Settle = 0.f;
+	FParse::Value(FCommandLine::Get(), TEXT("RideTourSettle="), Settle);
+	if (TourStep == 0 && GetWorld()->GetRealTimeSeconds() < Settle)
+	{
+		return;
+	}
+	if (TourStep >= UE_ARRAY_COUNT(Steps))
+	{
+		Quit();
+		return;
+	}
+	const FString Step = Steps[TourStep];
+	if (Step == TEXT("settings"))
+	{
+		Open(ERideMenuPage::Settings);
+		Menu->SetTab(ERideSettingsTab::Graphics);
+	}
+	else if (Step == TEXT("ride"))
+	{
+		const ARidePawn* RiderPawn = Rider();
+		if (InMenu() && RiderPawn && !RiderPawn->bStarted)
+		{
+			Ride();
+		}
+		if (RiderPawn && RiderPawn->Elapsed < TourRide)
+		{
+			return;
+		}
+	}
+	else if (Step == TEXT("pause"))
+	{
+		ShowPause();
+		UE_LOG(LogTemp, Display, TEXT("RIDE pause opened: focus %s"), *Menu->Focused());
+	}
+	else if (Step == TEXT("wait"))
+	{
+		// One extra timer interval for the live blurred sky/rain behind the card to settle.
+	}
+	else if (Step == TEXT("quit"))
+	{
+		Quit();
+	}
+	else if (Step.StartsWith(TEXT("shot ")))
+	{
+		const FString File = TourDir / FString::Printf(TEXT("pause_%s.png"), *Step.RightChop(5));
+		FScreenshotRequest::RequestScreenshot(File, true, false);
+		UE_LOG(LogTemp, Display, TEXT("RIDE shot %s"), *File);
+	}
+	else
+	{
+		const FKey Key = Step == TEXT("Down") ? EKeys::Gamepad_DPad_Down
+		                 : Step == TEXT("Up") ? EKeys::Gamepad_DPad_Up
+		                 : Step == TEXT("Left") ? EKeys::Gamepad_DPad_Left
+		                                        : EKeys::Gamepad_DPad_Right;
+		FSlateApplication::Get().ProcessKeyDownEvent(FKeyEvent(Key, FModifierKeysState(), 0, false, 0, 0));
+		FSlateApplication::Get().ProcessKeyUpEvent(FKeyEvent(Key, FModifierKeysState(), 0, false, 0, 0));
+		const ARidePawn* RiderPawn = Rider();
+		UE_LOG(LogTemp, Display, TEXT("RIDE pause key %s: focus %s, weather %d, time %d"),
+		       *Step, *Menu->Focused(), RiderPawn ? RiderPawn->Profile.Weather : -1,
+		       RiderPawn ? RiderPawn->Profile.TimeOfDay : -1);
+	}
+	++TourStep;
+}
+
 void ARidePlayerController::SharedTour()
 {
 	ARidePawn* RiderPawn = Rider();
@@ -762,6 +846,12 @@ void ARidePlayerController::Tour()
 		GoalTour();
 		return;
 	}
+	static const bool bPause = FParse::Param(FCommandLine::Get(), TEXT("RideTourPause"));
+	if (bPause)
+	{
+		PauseTour();
+		return;
+	}
 	static const bool bShared = FParse::Param(FCommandLine::Get(), TEXT("RideTourShared"));
 	if (bShared)
 	{
@@ -857,7 +947,7 @@ void ARidePlayerController::Tour()
 		return;
 	}
 	// Every other step screenshots the page, which lands a frame or two later, and the next moves on.
-	const TCHAR* Shots[] = {TEXT("start"), TEXT("routes"), TEXT("sensors"), TEXT("graphics"), TEXT("world"),
+	const TCHAR* Shots[] = {TEXT("start"), TEXT("routes"), TEXT("sensors"), TEXT("graphics"), TEXT("detail"),
 		TEXT("riding"), TEXT("rider"), TEXT("stats"), TEXT("ride"), TEXT("pause"), TEXT("summary"),
 		TEXT("kit"), TEXT("workouts"), TEXT("builder"), TEXT("builder_copy"), TEXT("route_builder"), TEXT("route_planned"), TEXT("restarted"), TEXT("no_trainer"), TEXT("power_panel"), TEXT("power_picker")}; // new ones last, so the earlier shots keep their numbers
 	constexpr int32 Riding = 8;
@@ -893,7 +983,7 @@ void ARidePlayerController::Tour()
 	case 0: Open(ERideMenuPage::Routes); break;
 	case 1: Open(ERideMenuPage::Sensors); break;
 	case 2: Open(ERideMenuPage::Settings); Menu->SetTab(ERideSettingsTab::Graphics); break;
-	case 3: Menu->SetTab(ERideSettingsTab::World); break;
+	case 3: Menu->SetTab(ERideSettingsTab::Detail); break;
 	case 4: Menu->SetTab(ERideSettingsTab::Ride); break;
 	case 5: Menu->SetTab(ERideSettingsTab::Rider); break;
 	case 6: Open(ERideMenuPage::Stats); break;

@@ -9,6 +9,8 @@
 // -RideTour=DIR -RideTourCredits saves only start.png and credits.png (Settings > Credits).
 // -RideTourKit shows the Kit page instead: each of its tabs, saved as kit_*.png (scripts/kit_stills.sh).
 // -RideTourGoal shows the rider's goal instead: its card, editor and ride summary, saved as goal_*.png.
+// -RideTourPause shows Settings (without World), the pause menu, and steps Weather and Time of day
+// with controller keys, saved as pause_*.png.
 #pragma once
 
 #include "CoreMinimal.h"
@@ -63,6 +65,7 @@ private:
 	void Tour();
 	void KitTour();
 	void GoalTour();
+	void PauseTour();
 	void SharedTour();
 	void DetectQualityOnFirstLaunch();
 	void UseCursor();

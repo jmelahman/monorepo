@@ -1894,6 +1894,7 @@ void ARidePawn::WarnIdleFlags() const
 		{TEXT("RideTourRoutesOnly"), TEXT("RideTour=")},
 		{TEXT("RideTourShareCheck"), TEXT("RideTour=")},
 		{TEXT("RideTourWorkshopOffSteam"), TEXT("RideTour=")},
+		{TEXT("RideTourPause"), TEXT("RideTour=")},
 		{TEXT("RideFakeWorkshopDelay="), TEXT("RideFakeWorkshop=")},
 		{TEXT("RideRaceSeed="), TEXT("RideRace=")},
 		{TEXT("RideRaceWkg="), TEXT("RideRace=")},
@@ -6487,8 +6488,8 @@ void ARidePawn::NextTimeOfDay()
 
 void ARidePawn::NextWeather()
 {
-	// The HUD's weather pill steps through Settings > World's choices (the user, 15 Nov): the
-	// route's own, then clear, overcast and rain, and round to the route's own again.
+	// The HUD's weather pill steps through the pause menu's choices: auto, then clear, overcast
+	// and rain, and round to auto again.
 	Profile.Weather = (Profile.Weather + 1) % 4;
 	Profile.Save();
 	ApplyWeather();
