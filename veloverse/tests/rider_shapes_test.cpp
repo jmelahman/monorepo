@@ -52,7 +52,7 @@ int main()
 	Check(BodiesOpen, "both rider bodies are open");
 
 	// A bike that needs a level stays locked below it and opens at it. The levels come from
-	// Rewards() (RideGoals.h, the one source): Road Coral is level 2, which 500 XP reaches —
+	// Rewards() (RideRewards.h, the one source): Road Coral is level 2, which 500 XP reaches —
 	// the first new bike, within a ride or two of starting.
 	Check(!Shapes::BikeUnlocked(Shapes::Bikes[1], 499), "Road Coral locked one XP short of level 2", 499);
 	Check(Shapes::BikeUnlocked(Shapes::Bikes[1], 500), "Road Coral opens at level 2's XP", 500);

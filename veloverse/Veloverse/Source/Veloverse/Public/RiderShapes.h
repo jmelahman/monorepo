@@ -2,7 +2,7 @@
 // (RideRecord.h's "body" and "bike" fields). Plain C++, tested in tests/rider_shapes_test.cpp.
 //
 // Both bodies are open from the start. A bike's unlock level is not here at all: Rewards()
-// (RideGoals.h) is the one source, so the table a rider sees and the check that gates it can
+// (RideRewards.h) is the one source, so the table a rider sees and the check that gates it can
 // never disagree. A locked bike shows in the Kit page with the level it needs (BikeLevel) and
 // can't be equipped until the rider reaches it — except the one they already ride, which is never
 // taken away (BikeUnlocked's Riding).
@@ -17,7 +17,7 @@
 #pragma once
 
 #include "Progress.h"
-#include "RideGoals.h"
+#include "RideRewards.h"
 
 #include <cstring>
 
@@ -37,7 +37,7 @@ struct FBody
 // origin (build_bike.py's GPS_SCREEN print, 2 mm behind the face along its up): every stem holds
 // the computer at the same 28-degree tilt, so only the position moves. Paint is the frame's
 // colourway (build_bike.py's COLORWAYS, linear), the paint on its Kit page tile. What level
-// opens it is Rewards()' to say (RideGoals.h), one source.
+// opens it is Rewards()' to say (RideRewards.h), one source.
 struct FBike
 {
 	const char* Key;   // the profile's "bike" field
@@ -114,7 +114,7 @@ inline int BikeIndex(const char* Key)
 // rider's own movement (RiderMotion.h) is smaller.
 inline bool IsAero(const FBike& Bike) { return std::strncmp(Bike.Key, "tt_", 3) == 0; }
 
-// The level that opens a bike, from Rewards() (RideGoals.h, the one source). A bike that isn't a
+// The level that opens a bike, from Rewards() (RideRewards.h, the one source). A bike that isn't a
 // reward at all is open: nothing outside the table is ever held back.
 inline int BikeLevel(const FBike& Bike)
 {

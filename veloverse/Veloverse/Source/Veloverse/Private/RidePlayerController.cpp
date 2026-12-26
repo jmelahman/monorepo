@@ -230,6 +230,76 @@ void ARidePlayerController::KitTour()
 	}
 }
 
+// -RideTourGoal: the start screen's goal card with no goal, under way and reached, its editor, and
+// the summary of the ride that reaches it. Everything but the ride itself is done with a
+// controller's buttons, and the log says where the focus went. The profile's one saved ride this
+// week (scripts/goal_stills.sh) sets the numbers: 42 km, and 30 s short of three hours.
+void ARidePlayerController::GoalTour()
+{
+	static const TCHAR* const Steps[] = {TEXT("shot card_off"),
+		TEXT("Down"), TEXT("Down"), TEXT("Down"), TEXT("Down"), TEXT("Down"), TEXT("Down"), TEXT("Down"), TEXT("Down"),
+		TEXT("Down"), TEXT("shot card_off_focus"), TEXT("A"), TEXT("shot editor_off"),
+		TEXT("Right"), TEXT("A"), TEXT("Down"), TEXT("Down"), TEXT("Right"), TEXT("shot editor_distance_stepped"),
+		TEXT("Left"), TEXT("shot editor_distance"), TEXT("Down"), TEXT("A"), TEXT("shot card_progress"),
+		TEXT("A"), TEXT("Down"), TEXT("Left"), TEXT("A"), TEXT("shot editor_time"), TEXT("B"), TEXT("shot card_nearly"),
+		TEXT("ride"), TEXT("end"), TEXT("shot summary"), TEXT("start"), TEXT("shot card_reached")};
+	float Settle = 0.f;
+	FParse::Value(FCommandLine::Get(), TEXT("RideTourSettle="), Settle);
+	if (TourStep == 0 && GetWorld()->GetRealTimeSeconds() < Settle)
+	{
+		return;
+	}
+	if (TourStep >= UE_ARRAY_COUNT(Steps))
+	{
+		Quit();
+		return;
+	}
+	const FString Step = Steps[TourStep];
+	if (Step == TEXT("ride"))
+	{
+		// Starts the ride, then waits on this step until there is enough of it.
+		const ARidePawn* RiderPawn = Rider();
+		if (InMenu() && RiderPawn && !RiderPawn->bStarted)
+		{
+			Ride();
+		}
+		if (RiderPawn && RiderPawn->Elapsed < TourRide)
+		{
+			return;
+		}
+	}
+	else if (Step == TEXT("end"))
+	{
+		EndRide();
+	}
+	else if (Step == TEXT("start"))
+	{
+		Open(ERideMenuPage::Start);
+	}
+	else if (Step.StartsWith(TEXT("shot ")))
+	{
+		const FString File = TourDir / FString::Printf(TEXT("goal_%s.png"), *Step.RightChop(5));
+		FScreenshotRequest::RequestScreenshot(File, true, false);
+		UE_LOG(LogTemp, Display, TEXT("RIDE shot %s"), *File);
+	}
+	else
+	{
+		const FKey Key = Step == TEXT("A")       ? EKeys::Gamepad_FaceButton_Bottom
+		                 : Step == TEXT("B")     ? EKeys::Gamepad_FaceButton_Right
+		                 : Step == TEXT("Down")  ? EKeys::Gamepad_DPad_Down
+		                 : Step == TEXT("Left")  ? EKeys::Gamepad_DPad_Left
+		                                         : EKeys::Gamepad_DPad_Right;
+		FSlateApplication::Get().ProcessKeyDownEvent(FKeyEvent(Key, FModifierKeysState(), 0, false, 0, 0));
+		FSlateApplication::Get().ProcessKeyUpEvent(FKeyEvent(Key, FModifierKeysState(), 0, false, 0, 0));
+		const ARidePawn* RiderPawn = Rider();
+		const Veloverse::FRideGoal Goal = RiderPawn ? RiderPawn->Profile.Goal : Veloverse::FRideGoal();
+		UE_LOG(LogTemp, Display, TEXT("RIDE goal key %s: focus %s, period %d measure %d minutes %d metres %.0f"),
+		       *Step, *Menu->Focused(), static_cast<int32>(Goal.Period), static_cast<int32>(Goal.Measure),
+		       Goal.Minutes, Goal.Metres);
+	}
+	++TourStep;
+}
+
 void ARidePlayerController::Tour()
 {
 	// -RideTourCredits takes just the start screen and Settings > Credits.
@@ -263,6 +333,12 @@ void ARidePlayerController::Tour()
 	if (bKit)
 	{
 		KitTour();
+		return;
+	}
+	static const bool bGoal = FParse::Param(FCommandLine::Get(), TEXT("RideTourGoal"));
+	if (bGoal)
+	{
+		GoalTour();
 		return;
 	}
 	// Every other step screenshots the page, which lands a frame or two later, and the next moves on.

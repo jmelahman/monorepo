@@ -8,6 +8,7 @@
 // routes page over the ride (menu_8_change.png), then route N, the ride going on along it.
 // -RideTour=DIR -RideTourCredits saves only start.png and credits.png (Settings > Credits).
 // -RideTourKit shows the Kit page instead: each of its tabs, saved as kit_*.png (scripts/kit_stills.sh).
+// -RideTourGoal shows the rider's goal instead: its card, editor and ride summary, saved as goal_*.png.
 #pragma once
 
 #include "CoreMinimal.h"
@@ -58,6 +59,7 @@ private:
 	bool TourChangeRoute();
 	void Tour();
 	void KitTour();
+	void GoalTour();
 	void DetectQualityOnFirstLaunch();
 	void UseCursor();
 	void Open(ERideMenuPage Page);

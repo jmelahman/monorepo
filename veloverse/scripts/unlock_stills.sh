@@ -1,8 +1,7 @@
 #!/usr/bin/env bash
 # Tours the menus on the hub world with a seeded profile, so the unlock screens have something
-# real to show: seven rides covering every route but the Grand Tour (so the tour's own ride
-# finishes "Ride every route"), a climb PR, and an 18 km ride this week. The profile's XP sits
-# just under level 2 (UNLOCK_XP, default 495) so the ride crosses it. Everything runs in a
+# real to show: seven rides, one with a climb PR and one an 18 km ride this week. The profile's
+# XP sits just under level 2 (UNLOCK_XP, default 495) so the ride crosses it. Everything runs in a
 # private home: the user's own profile and rides are never touched, and the tour's ride is kept
 # only there (Automated rides save with -RideRecord).
 # Usage (inside vv): scripts/unlock_stills.sh [MAP]
@@ -42,7 +41,7 @@ if src.is_dir():
 	seed_epic(src, dst)
 ' || exit 1
 
-# The profile and the seven rides the goals read.
+# The profile and its seven rides.
 python3 - "$home" "$OUT" "${UNLOCK_XP:-495}" <<'PYEOF' || exit 1
 import datetime as dt
 import json
@@ -55,10 +54,10 @@ xp = int(sys.argv[3])
 (home / ".config/Veloverse/profile.json").write_text(json.dumps({"xp": xp, "set_up": True}) + "\n")
 
 now = dt.datetime.now().astimezone()
-week_ride = now - dt.timedelta(hours=2)  # this week: the bar on the start menu shows it
+week_ride = now - dt.timedelta(hours=2)  # one recent ride among old ones
 old = now - dt.timedelta(days=30)
 
-# Every route but the Grand Tour, which the tour's own ride rides last.
+# Several routes, so the history and stats have some spread.
 titles = [
 	("Harbor & Viaduct Loop", 4200.0, 30.0, old - dt.timedelta(days=1)),
 	("Greenwood Forest Loop", 3600.0, 45.0, old - dt.timedelta(days=2)),

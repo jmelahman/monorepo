@@ -6,6 +6,7 @@
 #include "CoreMinimal.h"
 #include "PanelStats.h"
 #include "ProfileVolumes.h"
+#include "RideGoal.h"
 #include "RideReview.h"
 #include "RideStats.h"
 #include "RiderKit.h"
@@ -119,11 +120,8 @@ struct FRideProfile
 	// (Veloverse::Shapes::BikeUnlocked).
 	FString Body;
 	FString Bike;
-	// The riding goals finished for good (RideGoals.h's keys). The rules recompute goals from the
-	// rides on file, but once a goal is finished it stays finished — deleting the ride that did it
-	// can't take back the kit it opened — so what the rides say is unioned into this list and
-	// kept here.
-	TArray<FString> GoalsDone;
+	// The rider's own goal (RideGoal.h), off until they set one.
+	Veloverse::FRideGoal Goal;
 
 	// The theme's colour, or Ember's when the theme isn't known or isn't unlocked.
 	FLinearColor Accent() const;

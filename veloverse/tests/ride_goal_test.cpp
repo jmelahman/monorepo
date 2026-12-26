@@ -1,0 +1,160 @@
+// Checks RideGoal.h without the engine: where weeks and months begin on the rider's wall clock,
+// both measures and both units, off, reaching the goal once in a period, the editor's steps and
+// what the profile keeps. Run with tests/run.sh.
+#include "RideGoal.h"
+
+#include <cstdio>
+#include <map>
+
+using namespace Veloverse;
+
+static int Failures = 0;
+
+static void Check(bool Ok, const char* What, double Got = 0.0)
+{
+	std::printf("%s %s (%.3f)\n", Ok ? "ok  " : "FAIL", What, Got);
+	Failures += Ok ? 0 : 1;
+}
+
+static void CheckText(const std::string& Got, const std::string& Want)
+{
+	std::printf("%s \"%s\" (want \"%s\")\n", Got == Want ? "ok  " : "FAIL", Got.c_str(), Want.c_str());
+	Failures += Got == Want ? 0 : 1;
+}
+
+// Wall seconds, from days since 1970 and a time of day.
+static long long Wall(long long Day, int Hour = 12, int Minute = 0, int Second = 0)
+{
+	return Day * 86400 + Hour * 3600 + Minute * 60 + Second;
+}
+
+// Days since 1970 of some dates (checked against `date -u -d <date> +%s`).
+constexpr long long Mon21Dec2026 = 20808;
+constexpr long long Sun27Dec2026 = 20814;
+constexpr long long Mon28Dec2026 = 20815;
+constexpr long long Thu31Dec2026 = 20818;
+constexpr long long Fri1Jan2027 = 20819;
+constexpr long long Mon28Feb2028 = 21242;
+constexpr long long Tue29Feb2028 = 21243;
+constexpr long long Wed1Mar2028 = 21244;
+
+static FGoalRide Ride(long long Started, double Km, double Minutes = 60.0)
+{
+	return {Started, Minutes * 60.0, Km * 1000.0};
+}
+
+int main()
+{
+	const EGoalPeriod Week = EGoalPeriod::Week, Month = EGoalPeriod::Month;
+
+	// ---- Weeks, Monday to Sunday ------------------------------------------------------------------
+	Check(GoalPeriodOf(Wall(Mon21Dec2026, 0), Week) == GoalPeriodOf(Wall(Sun27Dec2026, 23, 59, 59), Week),
+	      "Monday's first second and Sunday's last are one week");
+	Check(GoalPeriodOf(Wall(Sun27Dec2026, 23, 59, 59), Week) + 1 == GoalPeriodOf(Wall(Mon28Dec2026, 0), Week),
+	      "Monday midnight starts the next");
+	Check(GoalPeriodOf(Wall(Thu31Dec2026), Week) == GoalPeriodOf(Wall(Fri1Jan2027), Week), "a week spans the new year");
+
+	// ---- Months, by the calendar ------------------------------------------------------------------
+	Check(GoalPeriodOf(Wall(Thu31Dec2026, 23, 59, 59), Month) + 1 == GoalPeriodOf(Wall(Fri1Jan2027, 0), Month),
+	      "New Year's midnight starts a month");
+	Check(GoalPeriodOf(Wall(Mon28Feb2028), Month) == GoalPeriodOf(Wall(Tue29Feb2028, 23, 59, 59), Month),
+	      "29 February is February");
+	Check(GoalPeriodOf(Wall(Tue29Feb2028, 23, 59, 59), Month) + 1 == GoalPeriodOf(Wall(Wed1Mar2028, 0), Month),
+	      "1 March is not");
+
+	// ---- The rider's local time -------------------------------------------------------------------
+	// Monday 08:00 in Sydney is Sunday 22:00 UTC. The ride's saved start is the wall clock's, so it
+	// counts to the week the rider is in.
+	const std::vector<FGoalRide> Early = {Ride(Wall(Mon28Dec2026, 8), 20.0)};
+	FRideGoal Weekly{Week, EGoalMeasure::Distance, 0, 100000.0};
+	Check(GoalDone(Weekly, Early, Wall(Mon28Dec2026, 9)) == 20000.0, "a Monday morning ride counts to the new week");
+	Check(GoalDone(Weekly, Early, Wall(Sun27Dec2026, 23)) == 0.0, "and not to the one before");
+
+	// ---- Both measures ----------------------------------------------------------------------------
+	const std::vector<FGoalRide> Rides = {Ride(Wall(Mon21Dec2026), 30.0, 70.0), Ride(Wall(Sun27Dec2026), 12.0, 25.0),
+	                                      Ride(Wall(Mon28Dec2026), 40.0, 90.0)};
+	Check(GoalDone(Weekly, Rides, Wall(Sun27Dec2026)) == 42000.0, "the week's distance");
+	FRideGoal Time{Week, EGoalMeasure::Time, 180, 0.0};
+	Check(GoalDone(Time, Rides, Wall(Sun27Dec2026)) == 95.0 * 60.0, "the week's riding time");
+	FRideGoal Monthly{Month, EGoalMeasure::Distance, 0, 200000.0};
+	Check(GoalDone(Monthly, Rides, Wall(Thu31Dec2026)) == 82000.0, "the month's distance");
+	Check(GoalDone(Monthly, Rides, Wall(Fri1Jan2027)) == 0.0, "which starts again in January");
+	CheckText(GoalLine(Weekly, 42000.0, false), "42 of 100 km this week");
+	CheckText(GoalLine(Time, 95.0 * 60.0, false), "1 h 35 min of 3 h this week");
+	CheckText(GoalLine(Monthly, 0.0, false), "0 of 200 km this month");
+	CheckText(GoalTargetText({Week, EGoalMeasure::Time, 30, 0.0}, false), "30 min");
+
+	// ---- Units ------------------------------------------------------------------------------------
+	FRideGoal Miles{Week, EGoalMeasure::Distance, 0, 0.0};
+	SetGoalValue(Miles, 100.0, true);
+	const double Stored = Miles.Metres;
+	CheckText(GoalTargetText(Miles, true), "100 mi");
+	CheckText(GoalTargetText(Miles, false), "161 km");
+	CheckText(GoalTargetText(Miles, true), "100 mi");
+	Check(Miles.Metres == Stored && std::fabs(Stored - 160934.4) < 1e-6, "reading another unit changes nothing", Stored);
+	CheckText(GoalLine(Weekly, 42000.0, true), "26 of 62 mi this week");
+	// Rounding never makes a short ride read as done, or a done one as short.
+	CheckText(GoalLine(Weekly, 99999.0, false), "99 of 100 km this week");
+	CheckText(GoalLine(Weekly, 100000.0, false), "100 of 100 km this week");
+	CheckText(GoalLine(Weekly, 99800.0, true), "61 of 62 mi this week");
+	CheckText(GoalLine(Miles, 160800.0, false), "160 of 161 km this week");
+	CheckText(GoalLine(Miles, 160940.0, false), "161 of 161 km this week");
+
+	// ---- Off --------------------------------------------------------------------------------------
+	const FRideGoal Off;
+	Check(!Off.On(), "a new rider's goal is off");
+	Check(!GoalReached(Off, 1e9) && GoalShare(Off, 1e9) == 0.f, "off is never reached");
+	Check(!GoalReachedBy(Off, {}, Ride(Wall(Mon21Dec2026), 500.0)), "nor reached by a ride");
+	Check(!FRideGoal{Week, EGoalMeasure::Time, 0, 5000.0}.On(), "a measure with no target is off");
+
+	// ---- Reaching it, once ------------------------------------------------------------------------
+	std::vector<FGoalRide> Before = {Ride(Wall(Mon21Dec2026), 60.0)};
+	const FGoalRide Second = Ride(Wall(Mon21Dec2026, 18), 40.0);
+	Check(GoalReachedBy(Weekly, Before, Second), "the ride that gets there reaches it");
+	Before.push_back(Second);
+	Check(!GoalReachedBy(Weekly, Before, Ride(Wall(Sun27Dec2026), 10.0)), "the next one doesn't again");
+	Check(GoalReachedBy(Weekly, Before, Ride(Wall(Mon28Dec2026), 100.0)), "a new week can be reached again");
+	Check(!GoalReachedBy(Weekly, Before, Ride(Wall(Mon28Dec2026), 99.0)), "from nothing");
+	Check(GoalShare(Weekly, 50000.0) == 0.5f && GoalShare(Weekly, 150000.0) == 1.f, "the bar stops at full");
+
+	// ---- Setting it -------------------------------------------------------------------------------
+	FRideGoal Set;
+	FillGoalTarget(Set, false);
+	Check(Set.Target() == 0.0, "nothing is filled in while off");
+	Set.Period = Week;
+	FillGoalTarget(Set, false);
+	Check(Set.Metres == 100000.0, "a week starts at 100 km", Set.Metres);
+	Set.Measure = EGoalMeasure::Time;
+	FillGoalTarget(Set, false);
+	Check(Set.Minutes == 180 && Set.Metres == 100000.0, "or 3 h, keeping the distance", Set.Minutes);
+	StepGoalValue(Set, 1, false);
+	Check(Set.Minutes == 210, "a step of time is half an hour", Set.Minutes);
+	StepGoalValue(Miles, 1, false);
+	Check(Miles.Metres == 170000.0, "from 161 km, up is 170", Miles.Metres);
+	Miles.Metres = Stored;
+	StepGoalValue(Miles, -1, false);
+	Check(Miles.Metres == 160000.0, "and down is 160", Miles.Metres);
+	SetGoalValue(Miles, 9999.0, false);
+	Check(Miles.Metres == 500000.0, "the range has a top", Miles.Metres);
+	SetGoalValue(Miles, -5.0, false);
+	Check(Miles.Metres == 10000.0, "and a bottom", Miles.Metres);
+	StepGoalValue(Miles, -1, false);
+	Check(Miles.Metres == 10000.0, "which a step doesn't pass", Miles.Metres);
+
+	// ---- The profile ------------------------------------------------------------------------------
+	std::map<std::string, double> Json;
+	const auto Get = [&Json](const char* Key)
+	{ return Json.count(Key) ? std::optional<double>(Json[Key]) : std::optional<double>(); };
+	const auto Put = [&Json](const char* Key, double Value) { Json[Key] = Value; };
+	Check(!ReadProfileGoal(Get).On(), "an old profile, with no goal keys, has it off");
+	WriteProfileGoal(FRideGoal{Month, EGoalMeasure::Time, 600, Stored}, Put);
+	const FRideGoal Back = ReadProfileGoal(Get);
+	Check(Back.Period == Month && Back.Measure == EGoalMeasure::Time && Back.Minutes == 600 && Back.Metres == Stored,
+	      "a goal survives saving", Back.Minutes);
+	Json = {{"goal_period", 7.0}, {"goal_metres", -3.0}};
+	Check(ReadProfileGoal(Get).Period == EGoalPeriod::Off && ReadProfileGoal(Get).Metres == 0.0,
+	      "nonsense reads as off");
+
+	std::printf("%s\n", Failures ? "FAILED" : "passed");
+	return Failures ? 1 : 0;
+}

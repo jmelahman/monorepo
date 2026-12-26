@@ -142,12 +142,6 @@ void URideMenu::NativeTick(const FGeometry& Geometry, float DeltaTime)
 		if (Surveys.Num() != Pawn->Routes.Num() && (Current == ERideMenuPage::Start || Current == ERideMenuPage::Routes))
 		{
 			SurveyRoutes();
-			if (Current == ERideMenuPage::Start)
-			{
-				// The every-route goal counts the routes, so it was worked out short of them too.
-				SyncGoalKeeps(GoalsFinished(History, Pawn));
-				WorkOutGoals();
-			}
 		}
 	}
 }
@@ -188,14 +182,6 @@ void URideMenu::Show(ERideMenuPage Page)
 		ReadHistory();
 		SurveyRoutes();
 		WorkOutStats();
-		SyncGoalKeeps(GoalsFinished(History, Pawn));
-		WorkOutGoals();
-	}
-	else if (Page == ERideMenuPage::Settings)
-	{
-		ReadHistory();
-		SyncGoalKeeps(GoalsFinished(History, Pawn));
-		WorkOutGoals();
 	}
 	if (Page == ERideMenuPage::Routes)
 	{
@@ -228,6 +214,7 @@ void URideMenu::Show(ERideMenuPage Page)
 	StravaField = 0;
 	StravaSecret.Reset();
 	PickingSlot = INDEX_NONE;
+	bGoalEditor = false;
 	bNoTrainer = false; // a warning goes with the page it was on
 	if (Pawn && Pawn->bStarted)
 	{
@@ -285,6 +272,12 @@ FString URideMenu::DefaultFocus() const
 
 void URideMenu::GoBack()
 {
+	if (bGoalEditor)
+	{
+		CloseGoalEditor();
+		Invalidate(EInvalidateWidgetReason::Paint);
+		return;
+	}
 	if (PickingSlot != INDEX_NONE)
 	{
 		ClosePanelPicker();
@@ -1019,6 +1012,11 @@ int32 URideMenu::NativePaint(const FPaintArgs& Args, const FGeometry& Geometry, 
 		Hits.Reset();
 		PaintPanelPicker(C);
 	}
+	else if (bGoalEditor)
+	{
+		Hits.Reset();
+		PaintGoalEditor(C);
+	}
 	else if (bFirstLaunchQuality && Current == ERideMenuPage::Start)
 	{
 		Hits.Reset();
@@ -1578,149 +1576,6 @@ void URideMenu::WorkOutStats()
 	                  : 0.0;
 }
 
-// ---- The riding goals ----------------------------------------------------------------------------
-
-// The rider's zone, seconds east of UTC. The goals' weeks run Monday to Sunday on their wall
-// clock, not the epoch's (RideGoals.h).
-static long long LocalUtcOffset()
-{
-	return FMath::RoundToInt64((FDateTime::Now() - FDateTime::UtcNow()).GetTotalSeconds());
-}
-
-// The world's built-in route titles, as the every-route goal counts them: routes of the rider's
-// own are theirs to make, not part of what "ride every route" asks for.
-static std::vector<std::string> GoalRoutes(const ARidePawn* Pawn)
-{
-	std::vector<std::string> Out;
-	for (int32 I = 0; I < Pawn->LevelRoutes && Pawn->Routes.IsValidIndex(I) && Pawn->Routes[I]; ++I)
-	{
-		Out.push_back(TCHAR_TO_UTF8(*Pawn->Routes[I]->Title));
-	}
-	return Out;
-}
-
-// The goals the profile keeps finished for good, in the rules' own type.
-static std::vector<std::string> GoalKeeps(const TArray<FString>& Keys)
-{
-	std::vector<std::string> Out;
-	for (const FString& Key : Keys)
-	{
-		Out.push_back(TCHAR_TO_UTF8(*Key));
-	}
-	return Out;
-}
-
-// Every kept ride as the goals read it (RideGoals.h). A ride's start is saved as its local wall
-// clock, so the zone's offset takes it back to true Unix time; Skip leaves one ride out, for
-// where the rider stood before it.
-static std::vector<Veloverse::FGoalRide> GoalRidesOf(const TArray<FRideEntry>& Rides, const FString* Skip = nullptr)
-{
-	std::vector<Veloverse::FGoalRide> Out;
-	for (const FRideEntry& E : Rides)
-	{
-		if (Skip != nullptr && E.File == *Skip)
-		{
-			continue;
-		}
-		Veloverse::FGoalRide R;
-		R.Route = TCHAR_TO_UTF8(*E.Route);
-		R.Started = E.Started.ToUnixTimestamp() - LocalUtcOffset();
-		R.Metres = E.Summary.Metres;
-		R.Climbed = E.Summary.Climbed;
-		for (const FRideClimb& C : E.Climbs)
-		{
-			if (C.bPr) // a climb PR the ride really took, kept in its file
-			{
-				R.Prs.push_back(TCHAR_TO_UTF8(*C.Name));
-			}
-		}
-		Out.push_back(std::move(R));
-	}
-	return Out;
-}
-
-// What the rider has finished for good: the history's word, unioned with what the profile keeps.
-std::vector<std::string> URideMenu::GoalsFinished(const TArray<FRideEntry>& Rides, const ARidePawn* Pawn,
-                                                  const FString* Skip) const
-{
-	if (!Pawn)
-	{
-		return {};
-	}
-	const long long Off = LocalUtcOffset();
-	return Veloverse::KeepGoals(
-	    Veloverse::GoalsDone(GoalRidesOf(Rides, Skip), GoalRoutes(Pawn), FDateTime::Now().ToUnixTimestamp() - Off, Off),
-	    GoalKeeps(Pawn->Profile.GoalsDone));
-}
-
-// The profile's kept goals become exactly what the rides plus the keeps say now: finished goals
-// are saved the moment they're noticed, so deleting the ride that finished one can't take back
-// what it opened.
-void URideMenu::SyncGoalKeeps(const std::vector<std::string>& Done)
-{
-	ARidePawn* Pawn = Rider();
-	if (!Pawn)
-	{
-		return;
-	}
-	std::vector<std::string> Kept = GoalKeeps(Pawn->Profile.GoalsDone);
-	if (Veloverse::MergeKeptGoals(Kept, Done))
-	{
-		Pawn->Profile.GoalsDone.Reset();
-		for (const std::string& Key : Kept)
-		{
-			Pawn->Profile.GoalsDone.Add(UTF8_TO_TCHAR(Key.c_str()));
-		}
-		Pawn->Profile.Save();
-	}
-}
-
-// Where the rider stands on each goal, as the start menu and the ride summary draw it.
-void URideMenu::WorkOutGoals()
-{
-	GoalViews.Reset();
-	ARidePawn* Pawn = Rider();
-	if (!Pawn)
-	{
-		return;
-	}
-	namespace U = Veloverse::Units;
-	const std::vector<std::string> Routes = GoalRoutes(Pawn);
-	const std::vector<Veloverse::FGoalRide> Rides = GoalRidesOf(History);
-	const long long Off = LocalUtcOffset();
-	const long long Now = FDateTime::Now().ToUnixTimestamp() - Off;
-	const std::vector<std::string> Done = GoalsFinished(History, Pawn);
-	for (const Veloverse::FGoalDef& G : Veloverse::Goals())
-	{
-		const Veloverse::FGoalProgress P = Veloverse::GoalProgress(G, Rides, Routes, Now, Off);
-		FGoalView V;
-		V.Key = UTF8_TO_TCHAR(G.Key);
-		V.Title = UTF8_TO_TCHAR(G.Title);
-		V.Fraction = P.Target > 0.0 ? static_cast<float>(P.Done / P.Target) : 1.f;
-		V.bComplete = std::find(Done.begin(), Done.end(), std::string(G.Key)) != Done.end();
-		switch (G.Kind)
-		{
-		case Veloverse::EGoalKind::Routes:
-			V.Line = FString::Printf(TEXT("%d of %d routes"), FMath::RoundToInt32(P.Done),
-			                         FMath::RoundToInt32(P.Target));
-			break;
-		case Veloverse::EGoalKind::ClimbPrs:
-			V.Line = FString::Printf(TEXT("%d of %d PRs"), FMath::RoundToInt32(P.Done),
-			                         FMath::RoundToInt32(P.Target));
-			break;
-		case Veloverse::EGoalKind::WeekKm:
-			V.Line = U::Number(U::Long(P.Done * 1000.0), 0) + TEXT(" of ") + U::Number(U::Long(P.Target * 1000.0), 0) +
-			         TEXT(" ") + U::LongUnit() + TEXT(" this week");
-			break;
-		case Veloverse::EGoalKind::Climbed:
-			V.Line = U::Number(U::Height(P.Done), 0) + TEXT(" of ") + U::Number(U::Height(P.Target), 0) + TEXT(" ") +
-			         U::HeightUnit() + TEXT(" climbed");
-			break;
-		}
-		GoalViews.Add(MoveTemp(V));
-	}
-}
-
 // ---- A ride's review -----------------------------------------------------------------------------
 
 void URideMenu::ReviewRide(int32 Entry)
@@ -1800,32 +1655,15 @@ void URideMenu::ReviewJustRidden()
 	Review.Saved = Pawn->SavedRide;
 	Review.Xp = Pawn->EarnedXp.Total();
 	// What the ride opened, worked out while its summary is the first thing in front of the
-	// rider: the bikes its XP reached (RidePawn keeps the XP from before), and the goals it
-	// finished — where the rider stood without this ride against where they stand with it. Both
-	// are announced once, here: an older ride's review keeps its numbers to itself.
+	// rider: the bikes its XP reached (RidePawn keeps the XP from before), and the goal it moved
+	// along. Both are told here only: an older ride's review keeps its numbers to itself.
+	Review.LevelBefore = Veloverse::LevelFor(Pawn->XpBefore).Level;
+	Review.LevelAfter = Veloverse::LevelFor(Pawn->Profile.Xp).Level;
+	for (const Veloverse::FReward* R : Veloverse::NewlyUnlocked(Pawn->XpBefore, Pawn->Profile.Xp))
 	{
-		const FString* Skip = Kept != INDEX_NONE ? &History[Kept].File : nullptr;
-		const long long Off = LocalUtcOffset();
-		const long long Now = FDateTime::Now().ToUnixTimestamp() - Off;
-		const Veloverse::FRideGoalsDiff Diff = Veloverse::RideGoalsDiff(
-		    GoalRidesOf(History, Skip), GoalRidesOf(History, nullptr), GoalRoutes(Pawn), Now, Off,
-		    GoalKeeps(Pawn->bGoalsBeforeSet ? Pawn->GoalsBefore : Pawn->Profile.GoalsDone),
-		    GoalKeeps(Pawn->Profile.GoalsDone));
-		Review.LevelBefore = Veloverse::LevelFor(Pawn->XpBefore).Level;
-		Review.LevelAfter = Veloverse::LevelFor(Pawn->Profile.Xp).Level;
-		for (const Veloverse::FReward* R : Veloverse::NewlyUnlocked(Pawn->XpBefore, Pawn->Profile.Xp))
-		{
-			Review.Unlocks.Add({UTF8_TO_TCHAR(R->Key), UTF8_TO_TCHAR(R->Name)});
-		}
-		for (const Veloverse::FGoalDef* G : Veloverse::NewlyDone(Diff))
-		{
-			Review.GoalsFinished.Add(UTF8_TO_TCHAR(G->Title));
-		}
-		// Finished goals are kept at once: what a ride finishes stays finished.
-		SyncGoalKeeps(Diff.After);
-		WorkOutGoals();
-		Review.Goals = GoalViews;
+		Review.Unlocks.Add({UTF8_TO_TCHAR(R->Key), UTF8_TO_TCHAR(R->Name)});
 	}
+	ReviewGoal(Kept);
 	// A ride that changed route partway has no one route's islands to show.
 	const FRouteSurvey* S = Pawn->bChangedRoute ? nullptr : SurveyOf(Pawn->Track);
 	if (S)

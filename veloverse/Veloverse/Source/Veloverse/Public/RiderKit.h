@@ -3,14 +3,14 @@
 // (rider/README.md's tint masks, stats.json "masks"), so an untouched rider looks as built.
 // RidePawn sets them on the rider's tint materials (import_rider.py's M_RiderTint: C1..C6).
 //
-// Past each palette sit the reward colourways (RideGoals.h's kits): every kit colours the six
+// Past each palette sit the reward colourways (RideRewards.h's kits): every kit colours the six
 // parts from Jersey to Shoes, and its colour is the swatch at the palette's size plus the kit's
 // place among Rewards()' kits. A kit worn is six such picks, saved like any other, so a saved
 // swatch pick keeps its index.
 #pragma once
 
 #include "CoreMinimal.h"
-#include "RideGoals.h"
+#include "RideRewards.h"
 
 namespace Veloverse::Kit
 {
@@ -120,7 +120,7 @@ inline bool IsKitPart(int32 PartIndex)
 	return PartIndex >= static_cast<int32>(Jersey) && PartIndex <= static_cast<int32>(Shoes);
 }
 
-// The colourways (RideGoals.h's kits), in Rewards()' order: the first is swatch index
+// The colourways (RideRewards.h's kits), in Rewards()' order: the first is swatch index
 // Part(Part).Swatches.Num() + 0 on each part it colours.
 inline const FReward* KitReward(int32 KitIndex)
 {

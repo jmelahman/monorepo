@@ -80,6 +80,7 @@ class VELOVERSE_API URideMenu : public UUserWidget
 	GENERATED_BODY()
 
 public:
+	const FString& Focused() const { return Focus; } // for the tour's log
 	void Show(ERideMenuPage Page);
 	void SetTab(ERideSettingsTab Tab);
 	void SetKitTab(ERideKitTab Now);
@@ -130,7 +131,6 @@ protected:
 	virtual FReply NativeOnMouseButtonUp(const FGeometry& Geometry, const FPointerEvent& Event) override;
 	virtual FReply NativeOnMouseMove(const FGeometry& Geometry, const FPointerEvent& Event) override;
 	virtual FReply NativeOnMouseWheel(const FGeometry& Geometry, const FPointerEvent& Event) override;
-
 private:
 	// Something to click, in frame units, from the last frame painted.
 	struct FHit
@@ -224,23 +224,6 @@ private:
 	TArray<TPair<FString, double>> IslandKm; // the five islands, then "Elsewhere" for rides off the routes
 	int32 RoutesRidden = 0;
 	TSet<FString> RiddenRoutes; // by title
-	// Where the rider stands on the riding goals (RideGoals.h), worked out from History and the
-	// profile: shown on the start menu, and on the summary of the ride that just ended.
-	struct FGoalView
-	{
-		FString Key, Title, Line; // the progress line, ready to draw
-		float Fraction = 0.f;
-		bool bComplete = false;
-	};
-	TArray<FGoalView> GoalViews;
-	void WorkOutGoals();
-	// The goals finished for good over a history (RideGoals.h's keys): what the rides say, unioned
-	// with what the profile keeps. Skip leaves one ride out, for where the rider stood before it.
-	std::vector<std::string> GoalsFinished(const TArray<FRideEntry>& Rides, const ARidePawn* Pawn,
-	                                        const FString* Skip = nullptr) const;
-	// Finished goals are kept in the profile (RideGoals.h's one-time rule): what the rides say
-	// now is unioned into what was kept, and saved.
-	void SyncGoalKeeps(const std::vector<std::string>& Done);
 	struct FClimbBest
 	{
 		FString Name;
@@ -290,17 +273,17 @@ private:
 		Veloverse::FCadenceBands Cadence;
 		TArray<FRideClimb> Climbs;
 		FString BestNote[5];
-		// What the ride earned beyond its numbers (RideGoals.h), announced once, on this ride's
-		// own summary: the bikes it opened, the goals it finished, and where the rider now
-		// stands on each goal.
+		// What the ride earned beyond its numbers (RideRewards.h), announced once, on this ride's
+		// own summary: the bikes it opened, and where it leaves the rider's goal (RideGoal.h).
 		struct FRewardNote
 		{
 			FString Key, Name; // Rewards()' key and the name the announcement calls it
 		};
 		TArray<FRewardNote> Unlocks;
 		int32 LevelBefore = 0, LevelAfter = 0; // the ride's levels; LevelAfter > LevelBefore is the level-up
-		TArray<FString> GoalsFinished;                 // the finished goals' titles
-		TArray<FGoalView> Goals;                       // where the rider stands now (WorkOutGoals)
+		FString GoalName, GoalLine; // empty with the goal off
+		float GoalShare = 0.f;
+		bool bGoalReached = false, bReachedByRide = false;
 	};
 	FReview Review;
 	int32 RidesFirst = 0;                // the review's ride list, scrolled
@@ -456,6 +439,16 @@ private:
 	void PaintNoTrainer(FPaintContext& C) const; // StartRide's warning
 	bool bNoTrainer = false;       // the warning is up
 	bool bNoTrainerWaived = false; // "Ride anyway" was chosen this session
+
+	// The rider's goal (RideMenuGoal.cpp). bGoalEditor: the editor is up, over the start screen.
+	bool bGoalEditor = false;
+	std::vector<Veloverse::FGoalRide> GoalRides(const FString* Skip = nullptr) const; // from History
+	void ReviewGoal(int32 Kept);
+	void PaintGoalCard(FPaintContext& C, float Y) const;
+	void PaintGoalEditor(FPaintContext& C) const;
+	void OpenGoalEditor();
+	void CloseGoalEditor();
+	void SetGoal(const Veloverse::FRideGoal& Goal);
 
 	// The power panel's stats (RideMenuPanel.cpp). PickingSlot: the slot the chooser is up for.
 	int32 PickingSlot = INDEX_NONE;

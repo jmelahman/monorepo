@@ -4,7 +4,7 @@
 //
 // The tiles are photographs of the game's own rider and bikes (scripts/bake_kit_tiles.py): each
 // part once in black and once in white, which mixed give it in any colour, so a colour added to
-// RiderKit.h or RideGoals.h has its tile without another picture.
+// RiderKit.h or RideRewards.h has its tile without another picture.
 #include "RideMenu.h"
 
 #include "Engine/Texture2D.h"

@@ -1218,8 +1218,6 @@ FString ARidePawn::EndRide()
 			}
 			EarnedXp = Earned;
 			XpBefore = Profile.Xp;
-			GoalsBefore = Profile.GoalsDone;
-			bGoalsBeforeSet = true;
 			Profile.Xp += EarnedXp.Total();
 			Profile.Save();
 			UE_LOG(LogTemp, Display, TEXT("RIDE xp +%d, now %lld (level %d)"), EarnedXp.Total(), Profile.Xp,
@@ -1700,6 +1698,7 @@ void ARidePawn::WarnIdleFlags() const
 		{TEXT("RideTourRoute="), TEXT("RideTour=")},
 		{TEXT("RideTourSettle="), TEXT("RideTour=")},
 		{TEXT("RideTourKit"), TEXT("RideTour=")},
+		{TEXT("RideTourGoal"), TEXT("RideTour=")},
 		{TEXT("RideTourCredits"), TEXT("RideTour=")},
 	};
 	const auto Given = [Line](const TCHAR* Flag)

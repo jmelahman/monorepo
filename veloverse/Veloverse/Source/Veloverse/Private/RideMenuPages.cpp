@@ -446,37 +446,8 @@ void URideMenu::PaintStart(FPaintContext& C) const
 		Y += 66.f;
 	}
 
-	// What riding is working towards: the goals (RideGoals.h), each with where the rider stands.
-	// They sit under the menu, where a look lands while choosing a ride. Tightened slightly so the
-	// panel clears Quit (y=852) above and leaves 30 px above the bottom edge (1080).
-	const bool bShowGoals = Pawn && GoalViews.Num() > 0;
-	if (bShowGoals)
-	{
-		const float Gx = 120.f, Gw = 560.f, Gy0 = 868.f, RowH = 34.f;
-		const float PanelH = 38.f + GoalViews.Num() * RowH + 8.f;
-		P.Round(Gx, Gy0, Gw, PanelH, 14.f, WithAlpha(Night, 0.45f));
-		P.Border(Gx, Gy0, Gw, PanelH, 14.f, InkA(0.1f));
-		Label(P, Gx + 24.f, Gy0 + 23.f, TEXT("Goals"));
-		float Gy = Gy0 + 38.f;
-		for (const FGoalView& G : GoalViews)
-		{
-			const float Fraction = FMath::Clamp(G.bComplete ? 1.f : G.Fraction, 0.f, 1.f);
-			const float Tx = G.bComplete ? Gx + 48.f : Gx + 24.f;
-			if (G.bComplete)
-			{
-				P.Icon(Icons::Check, Gx + 24.f, Gy + 3.f, 16.f, C.Accent);
-			}
-			P.Text(Tx, Mid(Gy + 13.f, 15.f), P.Fit(G.Title, P.Font("Medium", 15.f), 330.f), P.Font("Medium", 15.f),
-			       G.bComplete ? C.Accent : Ink);
-			P.Text(Gx + Gw - 24.f, Mid(Gy + 13.f, 13.f),
-			       G.bComplete ? FString(TEXT("Done")) : G.Line,
-			       P.Font("Medium", 13.f), G.bComplete ? C.Accent : Muted, EAlign::Right);
-			P.Round(Gx + 24.f, Gy + 24.f, Gw - 48.f, 3.f, 1.5f, InkA(0.14f));
-			P.Round(Gx + 24.f, Gy + 24.f, FMath::Max((Gw - 48.f) * Fraction, 6.f), 3.f, 1.5f,
-			        G.bComplete ? C.Accent : WithAlpha(C.Accent, 0.55f));
-			Gy += RowH;
-		}
-	}
+	// The rider's own goal, under the menu, where a look lands while choosing a ride.
+	PaintGoalCard(C, 868.f);
 
 	// The last ride, to look back at: its name and three numbers, as the board has it.
 	if (History.Num() > 0)
@@ -511,9 +482,7 @@ void URideMenu::PaintStart(FPaintContext& C) const
 			M->Show(ERideMenuPage::Summary);
 		};
 	}
-	// Sit beside the goals panel when shown so the two never overlap.
-	const float VerX = bShowGoals ? 708.f : 120.f;
-	P.Text(VerX, 1040.f, TEXT("Veloverse ") + Version, P.Font("Medium", 14.f), WithAlpha(Muted, 0.7f));
+	P.Text(120.f, 1040.f, TEXT("Veloverse ") + Version, P.Font("Medium", 14.f), WithAlpha(Muted, 0.7f));
 }
 
 // ---- Choosing a route ----------------------------------------------------------------------------
@@ -1819,13 +1788,8 @@ void URideMenu::PaintStats(FPaintContext& C) const
 			         const int32 Added = FRideRecorder::ImportRides(R->Profile, Skipped);
 			         if (Added > 0)
 			         {
-				         // Keep goals from rides already loaded before refreshing history, then
-				         // sync again because importing rides can finish new ones.
-				         M->SyncGoalKeeps(M->GoalsFinished(M->History, R));
 				         M->ReadHistory();
 				         M->WorkOutStats();
-				         M->SyncGoalKeeps(M->GoalsFinished(M->History, R));
-				         M->WorkOutGoals();
 				         M->SetIoStatus(FString::Printf(TEXT("Imported %d %s"), Added, Added == 1 ? TEXT("ride") : TEXT("rides")));
 			         }
 			         else
@@ -2427,13 +2391,8 @@ void URideMenu::PaintReview(FPaintContext& C) const
 				            const int32 Added = FRideRecorder::ImportRides(R->Profile, Skipped);
 				            if (Added > 0)
 				            {
-					            // Keep goals from rides already loaded before refreshing history, then
-					            // sync again because importing rides can finish new ones.
-					            M->SyncGoalKeeps(M->GoalsFinished(M->History, R));
 					            M->ReadHistory();
 					            M->WorkOutStats();
-					            M->SyncGoalKeeps(M->GoalsFinished(M->History, R));
-					            M->WorkOutGoals();
 					            if (M->History.Num() > 0)
 					            {
 						            M->ReviewRide(0);
@@ -2629,30 +2588,29 @@ void URideMenu::PaintReview(FPaintContext& C) const
 			FtpBannerShift = 66.f;
 		}
 	}
-	// What the ride earned beyond its numbers (RideGoals.h): the level it reached, what it
-	// unlocked, the goals it finished — announced once, here, on this ride's own summary — and
-	// where the rider stands on the rest.
+	// What the ride earned beyond its numbers: the level it reached, what it unlocked
+	// (RideRewards.h) and one line for the rider's goal (RideGoal.h). Told here, on this ride's
+	// own summary.
 	float RewardsShift = 0.f;
-	if (Review.bJustRidden && Review.Goals.Num() > 0)
+	const bool bNews = Review.Unlocks.Num() > 0 || Review.LevelAfter > Review.LevelBefore;
+	const bool bGoal = !Review.GoalLine.IsEmpty();
+	if (Review.bJustRidden && (bNews || bGoal))
 	{
-		const int32 UnlockLines = Review.Unlocks.Num() + Review.GoalsFinished.Num();
-		// A single unlock still leaves room for the 40 px "Try it on" button below the header and
-		// above the first goal row.
 		const bool bTry = Review.Unlocks.Num() > 0;
-		const float UnlockH = FMath::Max(UnlockLines * 24.f, bTry ? 52.f : 0.f);
+		// A single unlock still leaves room for the 40 px "Try it on" button.
+		const float UnlockH = bTry ? FMath::Max(Review.Unlocks.Num() * 24.f, 52.f) : 0.f;
 		const float By = 176.f + FtpBannerShift - ScrollY;
-		const float Bh = 42.f + UnlockH + Review.Goals.Num() * 25.f + 10.f;
+		const float Bh = 42.f + UnlockH + (bGoal ? 40.f : 0.f) + 6.f;
 		P.Round(X0, By, DetailW, Bh, 12.f, WithAlpha(C.Accent, 0.12f));
 		P.Border(X0, By, DetailW, Bh, 12.f, WithAlpha(C.Accent, 0.4f));
 		float LineY = By + 42.f;
-		Label(P, X0 + 20.f, By + 26.f, TEXT("Goals"));
+		Label(P, X0 + 20.f, By + 26.f, bNews ? FString(TEXT("This ride")) : Review.GoalName);
 		if (Review.LevelAfter > Review.LevelBefore)
 		{
 			P.Text(X0 + DetailW - 20.f, Mid(By + 26.f, 15.f), FString::Printf(TEXT("Level %d"), Review.LevelAfter),
 			       P.Font("Bold", 15.f), C.Accent, EAlign::Right);
 		}
-		// The bikes the ride's XP reached, then the goals it finished. The button tries the first
-		// bike on, straight away.
+		// The bikes the ride's XP reached. The button tries the first on, straight away.
 		if (bTry)
 		{
 			const FReview::FRewardNote& Note = Review.Unlocks[0];
@@ -2679,30 +2637,25 @@ void URideMenu::PaintReview(FPaintContext& C) const
 			       P.Font("Medium", 15.f), Ink);
 			LineY += 24.f;
 		}
-		for (const FString& Title : Review.GoalsFinished)
+		if (bGoal)
 		{
-			P.Text(X0 + 20.f, Mid(LineY, 15.f),
-			       P.Fit(FString::Printf(TEXT("Goal complete: %s"), *Title), P.Font("Medium", 15.f), DetailW - 200.f),
-			       P.Font("Medium", 15.f), Ink);
-			LineY += 24.f;
-		}
-		// Keep goal rows clear of the "Try it on" button when only one unlock line was drawn.
-		LineY = By + 42.f + UnlockH;
-		// Where the rider stands now, goal by goal: a line and a bar each.
-		for (const FGoalView& G : Review.Goals)
-		{
-			const float Fraction = FMath::Clamp(G.bComplete ? 1.f : G.Fraction, 0.f, 1.f);
-			P.Icon(G.bComplete ? Icons::Check : Icons::Pulse, X0 + 22.f, LineY - 7.5f, 15.f,
-			       G.bComplete ? C.Accent : Muted);
-			P.Text(X0 + 44.f, Mid(LineY, 14.f), P.Fit(G.Title, P.Font("Medium", 14.f), DetailW * 0.5f),
-			       P.Font("Medium", 14.f), G.bComplete ? C.Accent : Ink);
-			P.Text(X0 + DetailW - 20.f, Mid(LineY, 13.f),
-			       G.bComplete ? FString(TEXT("Done")) : G.Line,
-			       P.Font("Medium", 13.f), G.bComplete ? C.Accent : Muted, EAlign::Right);
-			P.Round(X0 + 20.f, LineY + 11.f, DetailW - 40.f, 3.f, 1.5f, InkA(0.14f));
-			P.Round(X0 + 20.f, LineY + 11.f, FMath::Max((DetailW - 40.f) * Fraction, 6.f), 3.f, 1.5f,
-			        G.bComplete ? C.Accent : WithAlpha(C.Accent, 0.55f));
-			LineY += 25.f;
+			LineY = By + 42.f + UnlockH;
+			P.Icon(Review.bGoalReached ? Icons::Check : Icons::Trainer, X0 + 22.f, LineY - 7.5f, 15.f,
+			       Review.bGoalReached ? C.Accent : Muted);
+			P.Text(X0 + 44.f, Mid(LineY, 15.f), Review.GoalLine, P.Font("Medium", 15.f), Ink);
+			if (Review.bGoalReached)
+			{
+				P.Text(X0 + DetailW - 20.f, Mid(LineY, 14.f),
+				       Review.bReachedByRide ? FString(TEXT("Goal reached with this ride!"))
+				                             : FString(TEXT("Goal reached")),
+				       P.Font("Bold", 14.f), C.Accent, EAlign::Right);
+			}
+			P.Round(X0 + 20.f, LineY + 16.f, DetailW - 40.f, 3.f, 1.5f, InkA(0.14f));
+			if (Review.GoalShare > 0.f)
+			{
+				P.Round(X0 + 20.f, LineY + 16.f, FMath::Max((DetailW - 40.f) * Review.GoalShare, 6.f), 3.f, 1.5f,
+				        Review.bGoalReached ? C.Accent : WithAlpha(C.Accent, 0.6f));
+			}
 		}
 		RewardsShift = Bh + 14.f;
 	}
