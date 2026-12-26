@@ -1072,8 +1072,15 @@ def equal_power_fade(seg, fi_sec: float = 0.0, fo_sec: float = 0.0, sr: int = TA
     return seg
 
 
-def filter_audio(x, hp_hz: float | None = None, lp_hz: float | None = None, sr: int = TARGET_SR):
-    """Apply zero-phase 2nd-order Butterworth high-pass and/or low-pass filtering."""
+def filter_audio(
+    x,
+    hp_hz: float | None = None,
+    lp_hz: float | None = None,
+    notch_hz: float | None = None,
+    notch_q: float = 4.0,
+    sr: int = TARGET_SR,
+):
+    """Apply zero-phase 2nd-order Butterworth high/low-pass and optional narrowband notch."""
     import numpy as np
     from scipy import signal
 
@@ -1087,6 +1094,9 @@ def filter_audio(x, hp_hz: float | None = None, lp_hz: float | None = None, sr: 
     if lp_hz is not None and 0.0 < lp_hz < nyq * 0.95:
         sos = signal.butter(2, lp_hz, btype="lowpass", fs=sr, output="sos")
         y = signal.sosfiltfilt(sos, y, axis=0).astype(np.float32)
+    if notch_hz is not None and 0.0 < notch_hz < nyq * 0.95:
+        b, a = signal.iirnotch(notch_hz, Q=notch_q, fs=sr)
+        y = signal.filtfilt(b, a, y, axis=0).astype(np.float32)
     return y
 
 
@@ -1368,15 +1378,16 @@ def _build_steam_soundtrack(
         spans[s.name] = (t, t + s.seconds)
         t += s.seconds
 
-    wav_cache: dict[tuple[str, float | None, float | None, bool], np.ndarray] = {}
+    wav_cache: dict[tuple[str, float | None, float | None, float | None, bool], np.ndarray] = {}
 
     def get_bed(
         name: str,
         hp_hz: float | None = 85.0,
         lp_hz: float | None = 6500.0,
+        notch_hz: float | None = None,
         level_smooth: bool = False,
     ):
-        key = (name, hp_hz, lp_hz, level_smooth)
+        key = (name, hp_hz, lp_hz, notch_hz, level_smooth)
         if key in wav_cache:
             return wav_cache[key]
         path = _resolve_audio_path(name)
@@ -1384,8 +1395,8 @@ def _build_steam_soundtrack(
             return None
         x = load_wav_48k(path, normalize=False)
         x -= np.mean(x, axis=0, keepdims=True)
-        if hp_hz is not None or lp_hz is not None:
-            x = filter_audio(x, hp_hz=hp_hz, lp_hz=lp_hz)
+        if hp_hz is not None or lp_hz is not None or notch_hz is not None:
+            x = filter_audio(x, hp_hz=hp_hz, lp_hz=lp_hz, notch_hz=notch_hz)
         if level_smooth:
             x = smooth_level_bed(x)
         else:
@@ -1407,11 +1418,12 @@ def _build_steam_soundtrack(
         rate: float = 1.0,
         hp_hz: float | None = 85.0,
         lp_hz: float | None = 6500.0,
+        notch_hz: float | None = None,
         level_smooth: bool = False,
     ) -> None:
         if gain <= 0.0:
             return
-        src = get_bed(name, hp_hz=hp_hz, lp_hz=lp_hz, level_smooth=level_smooth)
+        src = get_bed(name, hp_hz=hp_hz, lp_hz=lp_hz, notch_hz=notch_hz, level_smooth=level_smooth)
         if src is None:
             return
         # Clip to timeline while preserving exact fade phase if t0 < 0 or t1 > total_sec.
@@ -1570,18 +1582,20 @@ def _build_steam_soundtrack(
 
     if r := shot_range("s10_coast_rain_spray", "s11_harbor_workout_evening"):
         # Continuous rain across both rain shots (10.8 s < 12 s loop, zero repeat).
-        # Low-pass at 4.8 kHz removes the 6.8-7.2 kHz helmet-baffle resonance in bed_rain.wav.
+        # bed_rain.wav is 81% sub-300 Hz rumble, so high-pass at 550 Hz to bring out real
+        # 1-6 kHz raindrop patter and notch out only the 6.95 kHz helmet-baffle resonance.
         add_stem(
             amb_bus,
             "bed_rain.wav",
-            r[0] - half_xf,
+            r[0] - 0.5,
             r[1] + 0.5,
-            gain=0.46,
-            fi=xf,
+            gain=0.60,
+            fi=1.0,
             fo=1.0,
             offset_sec=0.5,
-            hp_hz=120.0,
-            lp_hz=4800.0,
+            hp_hz=550.0,
+            lp_hz=8500.0,
+            notch_hz=6950.0,
             level_smooth=True,
         )
         if s10 := spans.get("s10_coast_rain_spray"):
