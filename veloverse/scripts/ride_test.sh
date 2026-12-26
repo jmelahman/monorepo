@@ -30,6 +30,7 @@ needs=(
 	RideTourSettle=:RideTour=
 	RideTourKit:RideTour=
 	RideTourGoal:RideTour=
+	RideTourDelete:RideTour=
 	RideTourCredits:RideTour=
 	RideTourShared:RideTour=
 	RideTourRoutesOnly:RideTour=

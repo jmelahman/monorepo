@@ -145,6 +145,14 @@ public:
 	void ShowFirstLaunchQuality(const FString& GpuName, int32 Level);
 	// Starts the ride, or first warns that no trainer is sending power (once a session).
 	void StartRide();
+	int32 HistoryCount() const { return History.Num(); }
+	bool DeleteConfirmOpen() const { return bConfirmDelete; }
+	void RefreshRideHistory()
+	{
+		ReadHistory();
+		WorkOutStats();
+		ReviewRide(0);
+	}
 	static void OpenRoutesNext() { bRoutesNext = true; }
 	ERideMenuPage Page() const { return Current; }
 
@@ -496,6 +504,15 @@ private:
 	void PaintNoTrainer(FPaintContext& C) const; // StartRide's warning
 	bool bNoTrainer = false;       // the warning is up
 	bool bNoTrainerWaived = false; // "Ride anyway" was chosen this session
+
+	// Confirming deletion of a saved ride from Ride history.
+	void AskDeleteRide(int32 Entry, const FString& File);
+	void CancelDeleteRide();
+	bool ConfirmDeleteRide();
+	void PaintDeleteRideConfirm(FPaintContext& C) const;
+	bool bConfirmDelete = false;
+	int32 PendingDeleteEntry = INDEX_NONE;
+	FString PendingDeleteFile, PendingDeleteRoute, PendingDeleteWhen, PendingDeleteDistance;
 
 	// The rider's goal (RideMenuGoal.cpp). bGoalEditor: the editor is up, over the start screen.
 	bool bGoalEditor = false;

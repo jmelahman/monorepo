@@ -205,6 +205,10 @@ public:
 	static FString ExportGpx(const FString& RideJsonFile, const FString& RouteTitle, const FDateTime& Started,
 	                         double OriginLat = Veloverse::Geo::OriginLat, double OriginLon = Veloverse::Geo::OriginLon);
 
+	// Delete a saved ride's .json and matching .fit/.gpx/.strava files inside RidesFolder().
+	// Refuses anything outside that folder; returns false and keeps the ride on any failure.
+	static bool DeleteRide(const FString& EntryFile, FString& OutError);
+
 private:
 	std::vector<Veloverse::FSample> Recorded;
 	FDateTime Started;

@@ -259,6 +259,12 @@ void URideMenu::Show(ERideMenuPage Page)
 	PickingSlot = INDEX_NONE;
 	bGoalEditor = false;
 	bNoTrainer = false; // a warning goes with the page it was on
+	bConfirmDelete = false;
+	PendingDeleteEntry = INDEX_NONE;
+	PendingDeleteFile.Reset();
+	PendingDeleteRoute.Reset();
+	PendingDeleteWhen.Reset();
+	PendingDeleteDistance.Reset();
 	if (Pawn && Pawn->bStarted)
 	{
 		Pawn->bPaused = (Page != ERideMenuPage::Routes);
@@ -316,6 +322,12 @@ FString URideMenu::DefaultFocus() const
 
 void URideMenu::GoBack()
 {
+	if (bConfirmDelete)
+	{
+		CancelDeleteRide();
+		Invalidate(EInvalidateWidgetReason::Paint);
+		return;
+	}
 	if (bGoalEditor)
 	{
 		CloseGoalEditor();
@@ -1087,6 +1099,10 @@ FReply URideMenu::NativeOnMouseMove(const FGeometry& Geometry, const FPointerEve
 
 FReply URideMenu::NativeOnMouseWheel(const FGeometry& Geometry, const FPointerEvent& Event)
 {
+	if (bConfirmDelete)
+	{
+		return FReply::Handled();
+	}
 	if (Current == ERideMenuPage::Summary)
 	{
 		const FVector2f At = ToFrame(Geometry, Event.GetScreenSpacePosition());
@@ -1185,6 +1201,11 @@ int32 URideMenu::NativePaint(const FPaintArgs& Args, const FGeometry& Geometry, 
 	{
 		Hits.Reset();
 		PaintNoTrainer(C);
+	}
+	else if (bConfirmDelete)
+	{
+		Hits.Reset();
+		PaintDeleteRideConfirm(C);
 	}
 	else if (PickingSlot != INDEX_NONE)
 	{
@@ -1783,6 +1804,10 @@ void URideMenu::ReviewRide(int32 Entry)
 {
 	if (!History.IsValidIndex(Entry))
 	{
+		Review = FReview();
+		ReviewScroll = 0.f;
+		ReviewScrollMax = 0.f;
+		RidesFirst = 0;
 		return;
 	}
 	const FRideEntry& E = History[Entry];
@@ -1819,6 +1844,84 @@ void URideMenu::ReviewRide(int32 Entry)
 	{
 		RidesFirst = FMath::Max(0, Entry - Shown / 2);
 	}
+}
+
+void URideMenu::AskDeleteRide(int32 Entry, const FString& File)
+{
+	if (!Review.bValid || File.IsEmpty())
+	{
+		return;
+	}
+	bConfirmDelete = true;
+	PendingDeleteEntry = Entry;
+	PendingDeleteFile = File;
+	PendingDeleteRoute = Review.Route;
+	PendingDeleteWhen = Review.Started.GetTicks() > 0 ? Review.Started.ToString(TEXT("%Y-%m-%d %H:%M")) : FString();
+	PendingDeleteDistance =
+	    FString::Printf(TEXT("%s %s"), *VeloverseMenu::Thousands(Veloverse::Units::Long(Review.Summary.Metres), 1),
+	                    Veloverse::Units::LongUnit());
+	Focus = TEXT("del_cancel"); // Cancel is the default choice
+	Invalidate(EInvalidateWidgetReason::Paint);
+}
+
+void URideMenu::CancelDeleteRide()
+{
+	bConfirmDelete = false;
+	PendingDeleteEntry = INDEX_NONE;
+	PendingDeleteFile.Reset();
+	PendingDeleteRoute.Reset();
+	PendingDeleteWhen.Reset();
+	PendingDeleteDistance.Reset();
+	Focus = TEXT("delete_ride");
+	Invalidate(EInvalidateWidgetReason::Paint);
+}
+
+bool URideMenu::ConfirmDeleteRide()
+{
+	if (!bConfirmDelete || PendingDeleteFile.IsEmpty())
+	{
+		CancelDeleteRide();
+		return false;
+	}
+	const FString TargetFile = PendingDeleteFile;
+	const int32 OldEntry = PendingDeleteEntry;
+	FString Error;
+	const bool bDeleted = FRideRecorder::DeleteRide(TargetFile, Error);
+	bConfirmDelete = false;
+	PendingDeleteEntry = INDEX_NONE;
+	PendingDeleteFile.Reset();
+	PendingDeleteRoute.Reset();
+	PendingDeleteWhen.Reset();
+	PendingDeleteDistance.Reset();
+	if (!bDeleted)
+	{
+		Focus = TEXT("delete_ride");
+		SetIoStatus(Error.IsEmpty() ? TEXT("Couldn't delete this ride. It's still in your history.")
+		                            : FString::Printf(TEXT("Couldn't delete this ride: %s"), *Error),
+		            8.f);
+		Invalidate(EInvalidateWidgetReason::Paint);
+		return false;
+	}
+	ReadHistory();
+	WorkOutStats();
+	if (History.Num() > 0)
+	{
+		const int32 Next = FMath::Clamp(OldEntry >= 0 ? OldEntry : 0, 0, History.Num() - 1);
+		RidesFirst = FMath::Clamp(RidesFirst, 0, FMath::Max(History.Num() - 1, 0));
+		ReviewRide(Next);
+		Focus = FString::Printf(TEXT("ride%d"), Next);
+	}
+	else
+	{
+		Review = FReview();
+		ReviewScroll = 0.f;
+		ReviewScrollMax = 0.f;
+		RidesFirst = 0;
+		Focus = TEXT("back");
+	}
+	SetIoStatus(TEXT("Ride deleted"), 5.f);
+	Invalidate(EInvalidateWidgetReason::Paint);
+	return true;
 }
 
 void URideMenu::ReviewJustRidden()

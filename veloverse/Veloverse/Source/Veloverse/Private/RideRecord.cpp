@@ -3,6 +3,7 @@
 #include "FitFile.h"
 #include "ProfileDevice.h"
 #include "Progress.h"
+#include "RideDelete.h"
 #include "RideImport.h"
 
 #include "Dom/JsonObject.h"
@@ -818,4 +819,24 @@ FString FRideRecorder::ExportGpx(const FString& RideJsonFile, const FString& Rou
 		return FString();
 	}
 	return GpxPath;
+}
+
+bool FRideRecorder::DeleteRide(const FString& EntryFile, FString& OutError)
+{
+	auto ToPath = [](const FString& Text)
+	{
+		const FTCHARToUTF8 Utf8(*Text);
+		return std::filesystem::path(
+		    std::u8string_view(reinterpret_cast<const char8_t*>(Utf8.Get()), static_cast<std::size_t>(Utf8.Length())));
+	};
+	const Veloverse::FDeleteRideResult Result = Veloverse::DeleteRideFiles(ToPath(RidesFolder()), ToPath(EntryFile));
+	if (!Result.bOk)
+	{
+		OutError = UTF8_TO_TCHAR(Result.Error.c_str());
+		UE_LOG(LogTemp, Warning, TEXT("RIDE couldn't delete %s: %s"), *EntryFile, *OutError);
+		return false;
+	}
+	UE_LOG(LogTemp, Display, TEXT("RIDE deleted %d file(s) for %s"), static_cast<int32>(Result.Deleted.size()),
+	       *EntryFile);
+	return true;
 }

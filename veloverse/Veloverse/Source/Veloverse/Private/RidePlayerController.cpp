@@ -385,6 +385,82 @@ void ARidePlayerController::GoalTour()
 	++TourStep;
 }
 
+// -RideTourDelete: Start screen with thousands commas, Stats with this week the best, Ride history's
+// Delete ride button, the confirm dialog (Cancel default, tested with controller A), the list after
+// deleting one ride, the empty list after deleting the last ride, and the empty start screen.
+void ARidePlayerController::DeleteTour()
+{
+	auto SendKey = [](const FKey& Key)
+	{
+		FSlateApplication::Get().ProcessKeyDownEvent(FKeyEvent(Key, FModifierKeysState(), 0, false, 0, 0));
+		FSlateApplication::Get().ProcessKeyUpEvent(FKeyEvent(Key, FModifierKeysState(), 0, false, 0, 0));
+	};
+	auto Shot = [this](const TCHAR* Name)
+	{
+		const FString File = TourDir / FString::Printf(TEXT("delete_%s.png"), Name);
+		FScreenshotRequest::RequestScreenshot(File, true, false);
+		UE_LOG(LogTemp, Display, TEXT("RIDE shot %s"), *File);
+	};
+	float Settle = 0.f;
+	FParse::Value(FCommandLine::Get(), TEXT("RideTourSettle="), Settle);
+	if (TourStep == 0 && GetWorld()->GetRealTimeSeconds() < Settle)
+	{
+		return;
+	}
+	if (!Menu)
+	{
+		Quit();
+		return;
+	}
+	switch (TourStep)
+	{
+	case 0: Shot(TEXT("start_thousands")); break;
+	case 1: Menu->Show(ERideMenuPage::Stats); break;
+	case 2: Shot(TEXT("stats_best")); break;
+	case 3:
+		Menu->RefreshRideHistory();
+		Menu->Show(ERideMenuPage::Summary);
+		break;
+	case 4: Shot(TEXT("button")); break;
+	case 5: SendKey(EKeys::Gamepad_DPad_Down); break; // turn on keyboard/controller focus ring
+	case 6: Menu->ClickHit(TEXT("delete_ride")); break;
+	case 7:
+		UE_LOG(LogTemp, Display, TEXT("RIDE delete confirm: open=%d focus=%s history=%d"), Menu->DeleteConfirmOpen(),
+		       *Menu->Focused(), Menu->HistoryCount());
+		Shot(TEXT("confirm"));
+		break;
+	case 8: SendKey(EKeys::Gamepad_FaceButton_Bottom); break; // default choice is Cancel
+	case 9:
+		UE_LOG(LogTemp, Display, TEXT("RIDE delete after cancel: open=%d focus=%s history=%d"),
+		       Menu->DeleteConfirmOpen(), *Menu->Focused(), Menu->HistoryCount());
+		Menu->ClickHit(TEXT("delete_ride"));
+		break;
+	case 10: SendKey(EKeys::Gamepad_DPad_Right); break; // focus Delete ride
+	case 11:
+		UE_LOG(LogTemp, Display, TEXT("RIDE delete confirm focused: open=%d focus=%s history=%d"),
+		       Menu->DeleteConfirmOpen(), *Menu->Focused(), Menu->HistoryCount());
+		SendKey(EKeys::Gamepad_FaceButton_Bottom);
+		break;
+	case 12:
+		UE_LOG(LogTemp, Display, TEXT("RIDE delete after first: open=%d focus=%s history=%d"),
+		       Menu->DeleteConfirmOpen(), *Menu->Focused(), Menu->HistoryCount());
+		Shot(TEXT("after"));
+		break;
+	case 13: Menu->ClickHit(TEXT("delete_ride")); break;
+	case 14: SendKey(EKeys::Gamepad_DPad_Right); break;
+	case 15: SendKey(EKeys::Gamepad_FaceButton_Bottom); break;
+	case 16:
+		UE_LOG(LogTemp, Display, TEXT("RIDE delete after last: open=%d focus=%s history=%d"),
+		       Menu->DeleteConfirmOpen(), *Menu->Focused(), Menu->HistoryCount());
+		Shot(TEXT("empty"));
+		break;
+	case 17: SendKey(EKeys::Gamepad_FaceButton_Right); break; // back to Start
+	case 18: Shot(TEXT("empty_start")); break;
+	default: Quit(); return;
+	}
+	++TourStep;
+}
+
 // -RideTourPause: Settings (without World), then a short ride, the pause menu (Resume keeps the
 // first focus), and stepping Weather and Time of day with controller keys.
 void ARidePlayerController::PauseTour()
@@ -856,6 +932,12 @@ void ARidePlayerController::Tour()
 	if (bGoal)
 	{
 		GoalTour();
+		return;
+	}
+	static const bool bDelete = FParse::Param(FCommandLine::Get(), TEXT("RideTourDelete"));
+	if (bDelete)
+	{
+		DeleteTour();
 		return;
 	}
 	static const bool bPause = FParse::Param(FCommandLine::Get(), TEXT("RideTourPause"));

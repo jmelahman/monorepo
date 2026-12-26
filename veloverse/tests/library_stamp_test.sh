@@ -73,12 +73,25 @@ launch() {
 	kit_stills) bash "$scripts/kit_stills.sh" 640x360 ;;
 	unlock_stills) bash "$scripts/unlock_stills.sh" ;;
 	goal_stills) bash "$scripts/goal_stills.sh" ;;
+	delete_stills)
+		python3 - "$tmp/home/.cache/veloverse/world_gen/hub/roads.json" <<'PYEOF'
+import json, pathlib, sys
+p = pathlib.Path(sys.argv[1])
+p.parent.mkdir(parents=True, exist_ok=True)
+titles = [
+    "The Grand Tour", "Mainland Classic", "Vael & Frostholm Pass", "Greenwood Forest Loop",
+    "Moor & Sea Cliffs", "Vael Alpine Loop", "Frostholm Snow Loop", "Harbor & Viaduct Loop",
+]
+p.write_text(json.dumps({"routes": [{"title": t, "xyz": [[0, 0, 10], [1000, 0, 20]]} for t in titles]}))
+PYEOF
+		bash "$scripts/delete_stills.sh"
+		;;
 	ue_env) bash "$scripts/ue_env.sh" --isolate -- "$UE_ROOT/Engine/Binaries/Linux/UnrealEditor" ;;
 	oc) python3 -c 'import sys; sys.path.insert(0, sys.argv[1]); import oc; oc.DIR = oc.DEFAULT_DIR; oc.require_library(); sys.exit(0)' "$scripts" &&
 		"$UE_ROOT/Engine/Binaries/Linux/UnrealEditor" ;;
 	esac
 }
-launchers=(ride_test play editor coast_ride ue_run kit_stills unlock_stills goal_stills ue_env oc)
+launchers=(ride_test play editor coast_ride ue_run kit_stills unlock_stills goal_stills delete_stills ue_env oc)
 
 # A script added later that starts Unreal has to be in the list, or go through one that is.
 # shellcheck disable=SC2016 # $UE is matched as written in the scripts

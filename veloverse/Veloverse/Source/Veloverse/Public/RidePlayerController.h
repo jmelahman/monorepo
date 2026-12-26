@@ -11,6 +11,8 @@
 // -RideTourGoal shows the rider's goal instead: its card, editor and ride summary, saved as goal_*.png.
 // -RideTourPause shows Settings (without World), the pause menu, and steps Weather and Time of day
 // with controller keys, saved as pause_*.png.
+// -RideTourDelete shows Stats with this week best, Ride history's Delete ride button, its confirm
+// dialog, the list after deleting one ride, the empty list and the empty start screen (delete_*.png).
 #pragma once
 
 #include "CoreMinimal.h"
@@ -65,6 +67,7 @@ private:
 	void Tour();
 	void KitTour();
 	void GoalTour();
+	void DeleteTour();
 	void PauseTour();
 	void SharedTour();
 	void DetectQualityOnFirstLaunch();

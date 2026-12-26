@@ -312,9 +312,10 @@ void URideMenu::PaintStart(FPaintContext& C) const
 		P.Text(150.f, 330.f, TEXT("Ride"), P.Serif(30.f), C.OnAccent);
 		if (Route)
 		{
+			const FString Dist = Thousands(U::Long(Route->Km * 1000.0), 1) + TEXT(" ") + U::LongUnit();
 			P.Text(150.f, 358.f,
-			       P.Fit(FString::Printf(TEXT("Continue: %s · %s"), *Route->Title, *U::Distance(Route->Km * 1000.0)),
-			             P.Font("Medium", 16.f), 430.f),
+			       P.Fit(FString::Printf(TEXT("Continue: %s · %s"), *Route->Title, *Dist), P.Font("Medium", 16.f),
+			             430.f),
 			       P.Font("Medium", 16.f), WithAlpha(C.OnAccent, 0.8f));
 		}
 		P.Icon(Icons::Arrow, 618.f + 6.f * L, 318.f, 32.f, C.OnAccent, 2.4f);
@@ -420,7 +421,8 @@ void URideMenu::PaintStart(FPaintContext& C) const
 			 M->ReviewRide(0);
 			 M->Show(ERideMenuPage::Summary);
 		 }},
-		{TEXT("stats"), Icons::Stats, TEXT("Stats"), U::Distance(Totals[0].Km * 1000.0, 0) + TEXT(" this week"),
+		{TEXT("stats"), Icons::Stats, TEXT("Stats"),
+		 Thousands(U::Long(Totals[0].Km * 1000.0), 0) + TEXT(" ") + U::LongUnit() + TEXT(" this week"),
 		 [M] { M->Show(ERideMenuPage::Stats); }},
 		{TEXT("kit"), Icons::Kit, TEXT("Kit"), TEXT("Outfits, helmet, bike and rider"),
 		 [M] { M->Show(ERideMenuPage::Kit); }},
@@ -471,7 +473,7 @@ void URideMenu::PaintStart(FPaintContext& C) const
 		Label(P, X + 28.f, Top + 38.f, TEXT("Last ride · ") + RideDay(E.Started));
 		P.Text(X + 28.f, Top + 80.f, P.Fit(E.Route.IsEmpty() ? FString(TEXT("Ride")) : E.Route, P.Serif(28.f), Wd - 56.f),
 		       P.Serif(28.f), Ink);
-		const FString Values[3] = {U::Number(U::Long(E.Summary.Metres), 1), Clock(E.Summary.Seconds, false),
+		const FString Values[3] = {Thousands(U::Long(E.Summary.Metres), 1), Clock(E.Summary.Seconds, false),
 		                           E.Summary.AverageWatts > 0.0 ? FString::Printf(TEXT("%.0f"), E.Summary.AverageWatts)
 		                                                        : FString(TEXT("–"))};
 		const FString Under[3] = {U::LongUnit(), TEXT("moving"), TEXT("avg W")};
@@ -2297,7 +2299,8 @@ void URideMenu::PaintStats(FPaintContext& C) const
 	P.Text(DistX + 28.f, DistY + 42.f, TEXT("Distance by week"), P.Font("Bold", 20.f), Ink);
 	if (WeekKm.Num() == 12)
 	{
-		const float Vw = P.Text(DistX + DistW - 28.f, DistY + 40.f, U::Distance(WeekKm.Last() * 1000.0, 0),
+		const float Vw = P.Text(DistX + DistW - 28.f, DistY + 40.f,
+		                        Thousands(U::Long(WeekKm.Last() * 1000.0), 0) + TEXT(" ") + U::LongUnit(),
 		                        P.Font("Bold", 15.f), Ink, EAlign::Right);
 		P.Text(DistX + DistW - 36.f - Vw, DistY + 40.f, TEXT("Last 12 weeks · this week"), P.Font("Medium", 15.f), Muted,
 		       EAlign::Right);
@@ -2309,16 +2312,25 @@ void URideMenu::PaintStats(FPaintContext& C) const
 			Most = FMath::Max(Most, Shown.Last());
 		}
 		double Step = 5.0;
-		for (const double Nice : {5.0, 10.0, 20.0, 25.0, 50.0, 100.0, 200.0, 250.0, 500.0})
+		for (double StepScale = 1.0;; StepScale *= 10.0)
 		{
-			Step = Nice;
-			if (Nice * 3.0 >= Most)
+			bool bFound = false;
+			for (const double BaseStep : {5.0, 10.0, 20.0, 25.0})
+			{
+				Step = BaseStep * StepScale;
+				if (Step * 3.0 >= Most)
+				{
+					bFound = true;
+					break;
+				}
+			}
+			if (bFound || StepScale >= 1e9)
 			{
 				break;
 			}
 		}
 		const double Top = Step * 3.0;
-		const float Gx = DistX + 76.f, Gw = FMath::Max(DistW - 104.f, 160.f), Base = DistY + 312.f, Ch = 200.f;
+		const float Gx = DistX + 76.f, Gw = FMath::Max(DistW - 104.f, 160.f), Base = DistY + 312.f, Ch = 192.f;
 		for (int32 G = 0; G <= 3; ++G)
 		{
 			const float Gy = Base - Ch * G / 3.f;
@@ -2328,7 +2340,7 @@ void URideMenu::PaintStats(FPaintContext& C) const
 		const float BarGap = FMath::Clamp(Gw * 0.017f, 6.f, 14.f), Bw = (Gw - 11.f * BarGap) / 12.f;
 		for (int32 I = 0; I < 12; ++I)
 		{
-			const float H = static_cast<float>(Shown[I] / Top) * Ch;
+			const float H = FMath::Min(static_cast<float>(Shown[I] / Top) * Ch, Ch);
 			const float Bx = Gx + I * (Bw + BarGap);
 			if (Shown[I] > 0.0)
 			{
@@ -2894,6 +2906,12 @@ void URideMenu::PaintReview(FPaintContext& C) const
 		{
 			RightButton(TEXT("strava_manual"), TEXT("Upload by hand"), EButton::Outline,
 			            [RideFileCopy] { FRideStrava::OpenManualUpload(RideFileCopy); }, nullptr);
+		}
+		if (!bAfterRide)
+		{
+			const int32 EntryCopy = Review.Entry;
+			RightButton(TEXT("delete_ride"), TEXT("Delete ride"), EButton::Outline,
+			            [M, EntryCopy, RideFileCopy] { M->AskDeleteRide(EntryCopy, RideFileCopy); }, nullptr);
 		}
 		StravaStatus = Strava.Message;
 	}
@@ -6048,4 +6066,40 @@ void URideMenu::PaintNoTrainer(FPaintContext& C) const
 			         M->StartRide();
 		         }
 	         });
+}
+
+void URideMenu::PaintDeleteRideConfirm(FPaintContext& C) const
+{
+	const FPainter& P = C.P;
+	URideMenu* M = &C.Menu;
+	Shade(P, C.W, 0.72f);
+
+	constexpr float Wd = 660.f, H = 330.f;
+	const float X = (C.W - Wd) * 0.5f, Y = (1080.f - H) * 0.5f;
+	C.Panel(X, Y, Wd, H, 20.f, 0.94f);
+
+	P.Text(X + 44.f, Y + 82.f, TEXT("Delete this ride?"), P.Serif(40.f), Ink);
+	FString Meta = PendingDeleteRoute;
+	if (!PendingDeleteWhen.IsEmpty())
+	{
+		Meta += Meta.IsEmpty() ? PendingDeleteWhen : TEXT(" · ") + PendingDeleteWhen;
+	}
+	if (!PendingDeleteDistance.IsEmpty())
+	{
+		Meta += Meta.IsEmpty() ? PendingDeleteDistance : TEXT(" · ") + PendingDeleteDistance;
+	}
+	if (!Meta.IsEmpty())
+	{
+		P.Text(X + 44.f, Y + 118.f, P.Fit(Meta, P.Font("Bold", 16.f), Wd - 88.f), P.Font("Bold", 16.f), Muted);
+	}
+	P.Wrap(X + 44.f, Y + 154.f, Wd - 88.f, 26.f,
+	       TEXT("This can't be undone. XP and level, climb records and rides already uploaded to Strava stay."),
+	       P.Font("Medium", 17.f), Soft, 3);
+
+	const float By = Y + H - 84.f;
+	const float Gap = 14.f, BtnW = (Wd - 88.f - Gap) * 0.5f;
+	C.Button(TEXT("del_cancel"), X + 44.f, By, BtnW, 52.f, TEXT("Cancel"), EButton::Primary,
+	         [M] { M->CancelDeleteRide(); });
+	C.Button(TEXT("del_confirm"), X + 44.f + BtnW + Gap, By, BtnW, 52.f, TEXT("Delete ride"), EButton::Outline,
+	         [M] { M->ConfirmDeleteRide(); });
 }
