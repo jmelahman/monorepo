@@ -54,6 +54,32 @@ inline FCompany StepCompany(const FCompany& C, int32_t By, bool bRaceOffered)
 	return Next == CompanyRace ? FCompany{0, true} : FCompany{Next, false};
 }
 
+// What the route page's stepper and boxes hold; Wkg as saved, 0 for level with the rider.
+struct FRaceChoice
+{
+	FCompany Company;
+	int32_t Laps = 3;
+	float Wkg = 0.f;
+};
+
+// Whether a choice on the route page takes effect at once. Under way, anything to do with a race
+// waits for Confirm, so that stepping past "Race" or backing out leaves the ride as it was.
+inline bool AppliesAtOnce(bool bRiding, bool bRaceActive, const FCompany& Running, const FCompany& Chosen)
+{
+	return !bRiding || (!bRaceActive && !Running.bRace && !Chosen.bRace);
+}
+
+// Whether Confirm has to set the company up afresh.
+inline bool ChoiceChanged(const FRaceChoice& Running, const FRaceChoice& Chosen, float Ftp, float WeightKg)
+{
+	if (Running.Company.bRace != Chosen.Company.bRace || Running.Company.PacerMode != Chosen.Company.PacerMode)
+	{
+		return true;
+	}
+	return Chosen.Company.bRace && (Running.Laps != Chosen.Laps ||
+	                                RaceWkg(Running.Wkg, Ftp, WeightKg) != RaceWkg(Chosen.Wkg, Ftp, WeightKg));
+}
+
 // The player's race as the ride shows it.
 struct FRaceState
 {
@@ -150,7 +176,7 @@ inline std::string RaceGapLine(const FRaceState& S)
 		return "You won";
 	}
 	char Out[64];
-	std::snprintf(Out, sizeof Out, "+%.1f s on %s", S.GapS, S.Winner.c_str());
+	std::snprintf(Out, sizeof Out, "%.1f s behind %s", S.GapS, S.Winner.c_str());
 	return Out;
 }
 
@@ -175,7 +201,7 @@ inline std::string RaceLineText(const FRaceState& S)
 		std::snprintf(Gap, sizeof Gap, "AHEAD %.0f m", S.AheadM);
 		Out += Dot + Gap;
 	}
-	else
+	else if (S.Place == 1) // else everyone ahead has finished, and there is no gap to give
 	{
 		Out += Dot + "LEADING";
 	}

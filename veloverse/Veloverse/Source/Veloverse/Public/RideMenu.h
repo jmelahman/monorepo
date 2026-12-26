@@ -13,6 +13,7 @@
 #include "Blueprint/UserWidget.h"
 #include "KitSections.h"
 #include "MapDef.h"
+#include "RaceMenu.h"
 #include "RideRecord.h"
 #include "Styling/SlateBrush.h"
 #include "Workout.h"
@@ -385,6 +386,7 @@ private:
 	TWeakObjectPtr<const URideTrack> PendingRouteTrack; // stable identity across route list refreshes
 	int32 PendingStart = 0;          // staged Start At index in Routes page; applied only on Confirm
 	bool bPendingReverse = false;    // staged reverse-direction toggle in Routes page
+	TOptional<Veloverse::FRaceChoice> PendingCompany; // Routes page choices waiting for Confirm
 	UPROPERTY(Transient) TObjectPtr<class URideTrack> PreviewReversedTrack;
 	int32 PreviewReversedFor = INDEX_NONE;
 	// The track the Routes page previews: Routes[Chosen], reversed if bPendingReverse. PendingStart

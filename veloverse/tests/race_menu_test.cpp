@@ -50,6 +50,26 @@ void Choices()
 	CHECK(StepCompany(C, 1, false).PacerMode == 1 && !StepCompany(C, 1, false).bRace);
 }
 
+// Under way, a race is only changed by Confirm.
+void Changes()
+{
+	const FCompany Solo{}, Pacer{1, false}, Race{0, true};
+	CHECK(AppliesAtOnce(false, false, Solo, Race) && AppliesAtOnce(false, true, Race, Solo));
+	CHECK(AppliesAtOnce(true, false, Solo, Pacer));
+	CHECK(!AppliesAtOnce(true, false, Pacer, Race));
+	CHECK(!AppliesAtOnce(true, true, Race, Solo)); // stepping past "Race"
+	CHECK(!AppliesAtOnce(true, true, Race, Race)); // laps and W/kg
+	CHECK(!AppliesAtOnce(true, true, Solo, Pacer)); // a launch option's race
+
+	const FRaceChoice Running{Race, 3, 0.f};
+	CHECK(!ChoiceChanged(Running, Running, 225.f, 75.f));
+	CHECK(!ChoiceChanged(Running, {Race, 3, 3.0f}, 225.f, 75.f)); // the same field, spelt out
+	CHECK(ChoiceChanged(Running, {Race, 4, 0.f}, 225.f, 75.f));
+	CHECK(ChoiceChanged(Running, {Race, 3, 3.1f}, 225.f, 75.f));
+	CHECK(ChoiceChanged(Running, {Solo, 3, 0.f}, 225.f, 75.f));
+	CHECK(!ChoiceChanged({Pacer, 3, 0.f}, {Pacer, 5, 2.f}, 225.f, 75.f));
+}
+
 void Lines()
 {
 	CHECK(RaceClock(247.4) == "4:07");
@@ -77,7 +97,7 @@ void Lines()
 	S.Place = 2;
 	S.GapS = 3.44;
 	S.Winner = "Bolt";
-	CHECK(RaceGapLine(S) == "+3.4 s on Bolt");
+	CHECK(RaceGapLine(S) == "3.4 s behind Bolt");
 }
 
 // A whole race, watched from the grid to the result.
@@ -133,11 +153,42 @@ void AWholeRace()
 }
 }
 
+// Dropped by the whole field: with everyone ahead home there is nobody to lead or to chase.
+void TheSlowRider()
+{
+	FRaceConfig Cfg;
+	Cfg.Laps = 1;
+	Cfg.Field = 5;
+	Cfg.Wkg = 3.0f;
+	FRaceGroup Race;
+	Race.Init(Cfg, 0.0, 240000.0, true);
+
+	constexpr double Dt = 1.0 / 30.0;
+	double Cm = 0.0, Speed = 0.0;
+	bool bSawAllHome = false;
+	for (int32_t I = 0; I < 30 * 3600 && !RaceStateOf(Race).bFinished; ++I)
+	{
+		Race.Step(Dt, Cm, 70.f, 80.0, Speed, [](double) { return 0.0; });
+		Speed = Race.PlayerSpeedLimit(Speed + (3.0 - Speed) * Dt * 0.2, Dt);
+		Cm += Speed * 100.0 * Dt;
+		const FRaceState S = RaceStateOf(Race);
+		if (S.bStarted && !S.bFinished && S.Place > 1 && S.AheadM < 0.0)
+		{
+			bSawAllHome = true;
+			CHECK(RaceLineText(S).find("LEADING") == std::string::npos);
+			CHECK(RaceLineText(S).find("AHEAD") == std::string::npos);
+		}
+	}
+	CHECK(bSawAllHome);
+}
+
 int main()
 {
 	Choices();
+	Changes();
 	Lines();
 	AWholeRace();
+	TheSlowRider();
 	std::puts("race menu: ok");
 	return 0;
 }

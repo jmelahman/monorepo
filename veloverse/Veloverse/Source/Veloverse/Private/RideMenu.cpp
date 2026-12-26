@@ -223,6 +223,7 @@ void URideMenu::Show(ERideMenuPage Page)
 		SetPendingRoute(Pawn ? Pawn->RouteIndex() : INDEX_NONE);
 		PendingStart = Pawn && !Pawn->IsOffRoute() ? FMath::Max(0, Pawn->StartIndex()) : 0;
 		bPendingReverse = Pawn ? Pawn->bRouteReversed : false;
+		PendingCompany.Reset();
 		PreviewReversedTrack = nullptr;
 		PreviewReversedFor = INDEX_NONE;
 		RouteListScrollFor = INDEX_NONE; // open on the chosen route

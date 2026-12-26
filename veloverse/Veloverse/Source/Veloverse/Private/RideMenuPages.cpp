@@ -1236,9 +1236,11 @@ void URideMenu::PaintRoutes(FPaintContext& C) const
 		const URideTrack* Road = M->PreviewTrack(Pawn, Chosen);
 		const bool bLoop = Road && Veloverse::RaceOffered(Road->bClosed, Road->Length());
 		const bool bSameRoad = Chosen == Pawn->RouteIndex() && bPendingReverse == Pawn->bRouteReversed;
-		const int32 Shown = Veloverse::CompanyShown({Pawn->Profile.PacerMode, Pawn->Profile.bRace}, bLoop);
-		const int32 PacerModeVal = Shown;
-		Label(P, Dx, 606.f, TEXT("RoboPacer"));
+		auto Saved = [](const ARidePawn& R)
+		{ return Veloverse::FRaceChoice{{R.Profile.PacerMode, R.Profile.bRace}, R.Profile.RaceLaps, R.Profile.RaceWkg}; };
+		const Veloverse::FRaceChoice Choice = M->PendingCompany.Get(Saved(*Pawn));
+		const int32 PacerModeVal = Veloverse::CompanyShown(Choice.Company, bLoop);
+		Label(P, Dx, 606.f, TEXT("Ride with"));
 		if (!bLoop)
 		{
 			P.Text(Dx + Dw, 606.f, TEXT("Racing needs a looped route"), P.Font("Regular", 12.f), Soft, EAlign::Right);
@@ -1255,21 +1257,38 @@ void URideMenu::PaintRoutes(FPaintContext& C) const
 		P.Icon(Icons::Chevron, Dx + ModeW - 38.f, RowY + 12.f, 24.f, ModeInk);
 		P.Text(Dx + ModeW * 0.5f, Mid(RowY + RowH * 0.5f, 16.f), PacerModes[PacerModeVal], P.Font("Bold", 16.f), ModeInk,
 		       EAlign::Centre);
-		// The road being previewed may not be the one under the wheels: then Confirm sets things up.
-		auto StepMode = [M, bLoop, bSameRoad](int32 By)
+		// Writes a change to the profile and sets it up, or holds it for Confirm (AppliesAtOnce). The
+		// road being previewed may not be the one under the wheels: then a race waits for Confirm too.
+		auto Choose = [M, Saved, bSameRoad](TFunction<void(Veloverse::FRaceChoice&, const ARidePawn&)> Change)
 		{
-			if (ARidePawn* R = M->Rider())
+			ARidePawn* R = M->Rider();
+			if (!R)
 			{
-				const Veloverse::FCompany Next =
-				    Veloverse::StepCompany({R->Profile.PacerMode, R->Profile.bRace}, By, bLoop);
-				R->Profile.PacerMode = Next.PacerMode;
-				R->Profile.bRace = Next.bRace;
-				R->Profile.Save();
-				if (bSameRoad || !Next.bRace)
-				{
-					R->SetupPacer(!R->bStarted);
-				}
+				return;
 			}
+			const Veloverse::FRaceChoice Was = M->PendingCompany.Get(Saved(*R));
+			Veloverse::FRaceChoice Now = Was;
+			Change(Now, *R);
+			if (!Veloverse::AppliesAtOnce(R->bStarted, R->RaceActive(), Saved(*R).Company, Now.Company))
+			{
+				M->PendingCompany = Now;
+				return;
+			}
+			M->PendingCompany.Reset();
+			R->Profile.PacerMode = Now.Company.PacerMode;
+			R->Profile.bRace = Now.Company.bRace;
+			R->Profile.RaceLaps = Now.Laps;
+			R->Profile.RaceWkg = Now.Wkg;
+			R->Profile.Save();
+			if (bSameRoad || !Now.Company.bRace)
+			{
+				R->SetupPacer(!R->bStarted);
+			}
+		};
+		auto StepMode = [Choose, bLoop](int32 By)
+		{
+			Choose([By, bLoop](Veloverse::FRaceChoice& C, const ARidePawn&)
+			       { C.Company = Veloverse::StepCompany(C.Company, By, bLoop); });
 		};
 		C.Ring(ModeKey, Dx, RowY, ModeW, RowH, 12.f);
 		FHit& ModeHit = C.Hit(ModeKey, Dx, RowY, ModeW, RowH);
@@ -1296,33 +1315,23 @@ void URideMenu::PaintRoutes(FPaintContext& C) const
 				Hit.OnRight = [Step] { Step(1); };
 				C.Hit(DownKey, X, RowY, W * 0.4f, RowH).OnClick = [Step] { Step(-1); };
 			};
-			auto Changed = [bSameRoad](ARidePawn& R)
-			{
-				R.Profile.Save();
-				if (bSameRoad)
-				{
-					R.SetupPacer(!R.bStarted);
-				}
-			};
 			Box(TEXT("race_laps"), TEXT("race_laps_dn"), LapsX, BoxW,
-			    FString::Printf(TEXT("%d %s"), Pawn->Profile.RaceLaps, Pawn->Profile.RaceLaps == 1 ? TEXT("lap") : TEXT("laps")),
-			    [M, Changed](int32 By)
+			    FString::Printf(TEXT("%d %s"), Choice.Laps, Choice.Laps == 1 ? TEXT("lap") : TEXT("laps")),
+			    [Choose](int32 By)
 			    {
-				    if (ARidePawn* R = M->Rider())
-				    {
-					    R->Profile.RaceLaps = Veloverse::StepRaceLaps(R->Profile.RaceLaps, By);
-					    Changed(*R);
-				    }
+				    Choose([By](Veloverse::FRaceChoice& C, const ARidePawn&)
+				           { C.Laps = Veloverse::StepRaceLaps(C.Laps, By); });
 			    });
 			Box(TEXT("race_wkg"), TEXT("race_wkg_dn"), LapsX + BoxW + 8.f, BoxW,
-			    FString::Printf(TEXT("%.1f W/kg"), Pawn->RaceFieldWkg()),
-			    [M, Changed](int32 By)
+			    FString::Printf(TEXT("%.1f W/kg"), Veloverse::RaceWkg(Choice.Wkg, Pawn->Ftp, Pawn->Profile.WeightKg)),
+			    [Choose](int32 By)
 			    {
-				    if (ARidePawn* R = M->Rider())
-				    {
-					    R->Profile.RaceWkg = Veloverse::RoundRaceWkg(R->RaceFieldWkg() + 0.1f * By);
-					    Changed(*R);
-				    }
+				    Choose(
+				        [By](Veloverse::FRaceChoice& C, const ARidePawn& R)
+				        {
+					        C.Wkg = Veloverse::RoundRaceWkg(
+					            Veloverse::RaceWkg(C.Wkg, R.Ftp, R.Profile.WeightKg) + 0.1f * By);
+				        });
 			    });
 		}
 		else if (PacerModeVal > 0)
@@ -1341,7 +1350,12 @@ void URideMenu::PaintRoutes(FPaintContext& C) const
 				{
 					R->Profile.PacerWkg = FMath::RoundToFloat(FMath::Clamp(R->Profile.PacerWkg + By, 1.0f, 4.5f) * 10.f) / 10.f;
 					R->Profile.Save();
-					R->SetupPacer(!R->bStarted);
+					const Veloverse::FCompany Running{R->Profile.PacerMode, R->Profile.bRace};
+					const Veloverse::FCompany Chosen = M->PendingCompany.Get({Running}).Company;
+					if (Veloverse::AppliesAtOnce(R->bStarted, R->RaceActive(), Running, Chosen))
+					{
+						R->SetupPacer(!R->bStarted);
+					}
 				}
 			};
 			C.Hit(TEXT("pacer_wkg_dn"), WkgX, RowY, WkgW * 0.45f, RowH).OnClick = [StepWkg] { StepWkg(-0.1f); };
@@ -1362,7 +1376,12 @@ void URideMenu::PaintRoutes(FPaintContext& C) const
 				{
 					R->Profile.bPacerDynamic = !R->Profile.bPacerDynamic;
 					R->Profile.Save();
-					R->SetupPacer(!R->bStarted);
+					const Veloverse::FCompany Running{R->Profile.PacerMode, R->Profile.bRace};
+					const Veloverse::FCompany Chosen = M->PendingCompany.Get({Running}).Company;
+					if (Veloverse::AppliesAtOnce(R->bStarted, R->RaceActive(), Running, Chosen))
+					{
+						R->SetupPacer(!R->bStarted);
+					}
 				}
 			};
 		}
@@ -1375,6 +1394,21 @@ void URideMenu::PaintRoutes(FPaintContext& C) const
 	         {
 		         if (ARidePawn* R = M->Rider(); R && !R->bFinished)
 		         {
+			         // What the page held back goes into the profile first: a route change sets up from it.
+			         bool bCompanyChanged = false;
+			         if (M->PendingCompany.IsSet())
+			         {
+				         const Veloverse::FRaceChoice Next = M->PendingCompany.GetValue();
+				         bCompanyChanged = Veloverse::ChoiceChanged(
+				             {{R->Profile.PacerMode, R->Profile.bRace}, R->Profile.RaceLaps, R->Profile.RaceWkg},
+				             Next, R->Ftp, R->Profile.WeightKg);
+				         R->Profile.PacerMode = Next.Company.PacerMode;
+				         R->Profile.bRace = Next.Company.bRace;
+				         R->Profile.RaceLaps = Next.Laps;
+				         R->Profile.RaceWkg = Next.Wkg;
+				         R->Profile.Save();
+				         M->PendingCompany.Reset();
+			         }
 			         // Off the route after a turn, StartIndex() is into the free ride's own starts, so
 			         // only picking a start (other than the first) takes the rider back onto the route.
 			         const bool bStartChanged = R->IsOffRoute() ? StartAt != 0 : StartAt != R->StartIndex();
@@ -1390,7 +1424,7 @@ void URideMenu::PaintRoutes(FPaintContext& C) const
 			         }
 			         // Confirm also lines up the next race once the last is over.
 			         const bool bRaceAgain = R->Profile.bRace && (!R->RaceActive() || R->RaceState().bFinished);
-			         if (!bRiding || bChanged || bStartChanged || bRaceAgain)
+			         if (!bRiding || bChanged || bStartChanged || bRaceAgain || bCompanyChanged)
 			         {
 				         R->SetupPacer();
 			         }
