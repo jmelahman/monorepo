@@ -41,7 +41,9 @@ different bytes. The clearest pair is the 25 Dec 23:58 build against 1.1.0, whic
 code-only update as there is: the commits between them change C++ HUD code, store art, docs and
 scripts, and no content file is dated between them (28 have changed since, which could hide an
 earlier edit). Even so, **5,590 MB of the `.ucas` resent**, with 1,879 MB of shared-art chunks
-changed. Why those DDC entries missed is **not known**; all these cooks used the same DDC path.
+changed. The DDC entries missed because **the shared cache was cleared by mistake** that night:
+`~/.cache/veloverse/unreal/ddc` was created again at 01:25 on 26 Dec, after the 25 Dec cook (23:58)
+and before the 1.1.0 cook (02:28). The 22 and 23 Dec cooks show the normal case.
 
 **2. Any change in size shifts everything after it.** IoStore packs chunks back to back, aligned
 only to 64 KiB where they cross a boundary. Against the 22 Dec build, the 23 Dec build changed
@@ -63,7 +65,8 @@ exactly and the as-shipped resend within 0.3%, though about 10% of its offsets d
 The `.ucas` grows from 6.54 to 7.11 GB (padding, which downloads as almost nothing).
 
 - **1 MiB alignment is the fix.** It works when the cook is stable (22→23 Dec).
-- It cannot help bytes that really changed, so the DDC matters as much (other two columns).
+- It cannot help bytes that really changed, so the DDC matters as much: both 1.1.0 columns show
+  what losing the cache costs.
 - Splitting into chunks and keeping order barely change the download. Splitting still keeps each
   map's data apart and limits how much of each file Steam rewrites on the player's disk.
 
@@ -95,10 +98,11 @@ The `.ucas` grows from 6.54 to 7.11 GB (padding, which downloads as almost nothi
    shaders that no lower chunk has. Its size is unknown until it exists; reusing Harbour Isle's art
    keeps it small. Give labels "Always Cook", or list the map in `MapsToCook`.
    Code is already its own file (the binary), and audio is already loose files.
-3. **A stable cook.** Package releases against a DDC that is kept between releases, never a new or
-   pruned one. After each cook, count `Building static mesh` and `Finished distance field build`
-   in the cook log; with no mesh or material change both should be 0. Find the cause of the 26 Dec
-   misses before relying on this.
+3. **Keep the cache between releases.** `~/.cache/veloverse/unreal/ddc` must not be cleared or
+   pruned between one release and the next. `kanban disk clear --until` leaves it alone (commit
+   88f0c5291); naming it still clears it. After each cook, count `Building static mesh` and
+   `Finished distance field build` in the cook log; with no mesh or material change both should be
+   0. **Not yet proven:** that the cook of 1.1.0's successor, from the kept cache, gives 0.
 4. **Compression: keep it.** Oodle Kraken level 4 in 64 KiB blocks compresses each asset alone,
    which is what Valve asks for. No encryption. When an engine or Oodle upgrade comes, add
    `-ReferenceContainerGlobalFileName=<released global.utoc>` to the options in step 1, so
