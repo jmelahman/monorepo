@@ -119,6 +119,27 @@ the default of a socket per vCPU leaves it a single core), 32 GiB and a 500 GiB 
 - **Disk, again:** Content lives twice on amber (the host's, and the mirror inside the qcow2), so a
   package build needs roughly 150 GB free on `/`.
 
+## Quick Win64 compile check from the host
+
+To check that a commit compiles and links for Win64 without pushing to GitHub, run
+`scripts/windows/vm_compile.sh` inside one Unreal kanban job (the VM takes 32 GiB and cannot share
+the host with an Unreal editor):
+
+```bash
+kanban job submit --resource unreal --expect 8m -- bash scripts/windows/vm_compile.sh
+```
+
+Pass an optional commit/ref argument (`scripts/windows/vm_compile.sh <ref>`) to check another
+commit; it defaults to `HEAD`. It checks that the VM is shut off, the editor slot is free, and the
+host has at least 34 GiB available (`VM_MIN_MEM_GB`), then starts `windows`, sends the commit's
+`Veloverse/Source`, `Veloverse/Config`, `Veloverse/Veloverse.uproject` and
+`scripts/windows/build.ps1` through the QEMU guest agent into `C:\veloverse\vm-compile`
+(`VM_GUEST_DIR`), runs `build.ps1 -Mode compile` (reading `UE_ROOT` from `C:\actions-runner\.env`
+when unset), prints errors/warnings and the log tail, removes `C:\veloverse\vm-compile` and runs
+`Optimize-Volume -DriveLetter C -ReTrim` (even when the build fails), and shuts the VM down with
+`virsh shutdown --mode agent`. It never calls `virsh destroy`, never changes VM settings, and never
+adds a writable share.
+
 ## First runs
 
 1. In Actions, open windows, choose Run workflow, and pick mode `compile`. This checks the engine and
