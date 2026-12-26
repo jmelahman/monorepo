@@ -35,6 +35,8 @@ needs=(
 	RideTourRoutesOnly:RideTour=
 	RideTourShareCheck:RideTour=
 	RideFakeWorkshopDelay=:RideFakeWorkshop=
+	RideRaceSeed=:RideRace=
+	RideRaceWkg=:RideRace=
 )
 game_args=("${@:4}")
 [ -z "${OC_TOUR:-}" ] || game_args+=(-RideTour=on)

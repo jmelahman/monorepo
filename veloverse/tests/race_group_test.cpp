@@ -141,30 +141,6 @@ std::function<double(const FRide&)> Racing(double Ftp = 200.0, double Store = 18
 	};
 }
 
-std::string Said(const FRaceGroup& G, const FRaceNote& E)
-{
-	const auto& F = G.Field();
-	const char* Who = F[E.Rider].Name;
-	const char* Other = E.Other >= 0 ? F[E.Other].Name : "";
-	char B[160];
-	switch (E.What)
-	{
-	case ERaceEvent::Start: return "They're off";
-	case ERaceEvent::Lead: std::snprintf(B, sizeof B, "%s takes the front from %s", Who, Other); break;
-	case ERaceEvent::Attack: std::snprintf(B, sizeof B, "%s ATTACKS", Who); break;
-	case ERaceEvent::Bridge: std::snprintf(B, sizeof B, "%s bridges across to %s", Who, Other); break;
-	case ERaceEvent::Caught: std::snprintf(B, sizeof B, "%s is caught", Who); break;
-	case ERaceEvent::Dropped: std::snprintf(B, sizeof B, "%s is dropped", Who); break;
-	case ERaceEvent::Rejoin: std::snprintf(B, sizeof B, "%s gets back on", Who); break;
-	case ERaceEvent::Lap: std::snprintf(B, sizeof B, "--- lap %d, %s leads ---", E.N, Who); break;
-	case ERaceEvent::Bell: std::snprintf(B, sizeof B, "--- BELL: last lap, %s leads ---", Who); break;
-	case ERaceEvent::Sprint: std::snprintf(B, sizeof B, "%s opens the sprint, %d m to go", Who, E.N); break;
-	case ERaceEvent::Finish: std::snprintf(B, sizeof B, "%2d. %s", E.N, Who); break;
-	case ERaceEvent::Over: return "All in";
-	}
-	return B;
-}
-
 void PrintRace(uint32_t Seed, double Watts, int32_t Laps)
 {
 	FRide R(Seed, Laps);
@@ -187,7 +163,7 @@ void PrintRace(uint32_t Seed, double Watts, int32_t Laps)
 		{
 			const FRaceNote& E = R.Race.Notes()[Told];
 			std::printf("%2d:%04.1f  %s", static_cast<int>(E.Time / 60), std::fmod(E.Time, 60.0),
-			            Said(R.Race, E).c_str());
+			            R.Race.Said(E).c_str());
 			if (E.What == ERaceEvent::Finish)
 			{
 				std::printf("  +%.1f s", F[E.Rider].FinishS - F[R.Race.Result()[0]].FinishS);

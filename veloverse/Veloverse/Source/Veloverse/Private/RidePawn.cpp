@@ -1184,6 +1184,7 @@ void ARidePawn::Tick(float Dt)
 	Place();
 	PlacePacer();
 	LogPacer(Dt);
+	LogRace(Dt);
 	PlacePrGhost(Dt);
 	PlaceRain(Dt);
 	Automate(Dt);
@@ -1765,6 +1766,8 @@ void ARidePawn::WarnIdleFlags() const
 		{TEXT("RideTourRoutesOnly"), TEXT("RideTour=")},
 		{TEXT("RideTourShareCheck"), TEXT("RideTour=")},
 		{TEXT("RideFakeWorkshopDelay="), TEXT("RideFakeWorkshop=")},
+		{TEXT("RideRaceSeed="), TEXT("RideRace=")},
+		{TEXT("RideRaceWkg="), TEXT("RideRace=")},
 	};
 	const auto Given = [Line](const TCHAR* Flag)
 	{
@@ -2940,10 +2943,17 @@ void ARidePawn::Ride(float Dt)
 			           [this](double Cm) { return Track->Grade(Track->Wrap(static_cast<float>(Cm))); },
 			           Profile.Difficulty / 100.0);
 		}
-		Veloverse::FRider EffRider = Rider;
-		if (bPacerOn)
+		const bool bRaceOn = Race.Active();
+		if (bRaceOn && RouteLoadTimer <= 0.f)
 		{
-			EffRider.CdA *= (1.0 - static_cast<double>(Pacer.PlayerDraft()));
+			Race.Step(H, Distance, RideLine(*Track, 0.f), Reading.Watts, Speed,
+			          [this](double Cm) { return Track->Grade(Track->Wrap(static_cast<float>(Cm))); },
+			          Profile.Difficulty / 100.0);
+		}
+		Veloverse::FRider EffRider = Rider;
+		if (bPacerOn || bRaceOn)
+		{
+			EffRider.CdA *= (1.0 - static_cast<double>(PacerDraft()));
 		}
 		Speed = Veloverse::StepFelt(EffRider, Speed, Reading.Watts, Grade, H, Profile.Difficulty / 100.0);
 		if (bPacerOn && Pacer.LeadInRemaining() > 0.0 && RouteLoadTimer <= 0.f && Reading.Watts > 10.0)
@@ -2954,6 +2964,10 @@ void ARidePawn::Ride(float Dt)
 		if (bPacerOn)
 		{
 			Speed = static_cast<float>(Pacer.PlayerSpeedLimit(Speed, H));
+		}
+		if (bRaceOn && RouteLoadTimer <= 0.f)
+		{
+			Speed = static_cast<float>(Race.PlayerSpeedLimit(Speed, H));
 		}
 		Distance += static_cast<double>(Speed) * 100.0 * H;
 	}
@@ -3397,7 +3411,10 @@ void ARidePawn::Place()
 		}
 		Motion = FMath::Lerp(Motion, bMoves ? 1.f : 0.f, 1.f - FMath::Exp(-Dt / 0.6f));
 	}
-	const float PassShift = (!bBackdrop && Pacer.Active()) ? Pacer.PlayerPassOffsetCm() : 0.f;
+	const float PassShift = bBackdrop       ? 0.f
+	                        : Race.Active() ? Race.PlayerPassOffsetCm()
+	                        : Pacer.Active() ? Pacer.PlayerPassOffsetCm()
+	                                         : 0.f;
 	// Where the bike and the camera are, on the smooth line (URideTrack::Smooth): the road's points
 	// are rounded to 1 cm, and a line through them shook the rear wheel sideways under the frame.
 	const auto Rolling = [On](float Where, float Lateral, float& OutYaw)
@@ -5058,6 +5075,14 @@ void ARidePawn::SetupPacer(bool bWithLeadIn)
 	// -RidePacer=MODE puts pacers on an automated ride too, for stills and clips of them.
 	int32 Mode = Automated() ? 0 : Profile.PacerMode;
 	FParse::Value(FCommandLine::Get(), TEXT("RidePacer="), Mode);
+	Race.Reset();
+	int32 RaceLaps = 0;
+	FParse::Value(FCommandLine::Get(), TEXT("RideRace="), RaceLaps);
+	if (Track && RaceLaps > 0 && !(Workout.Active() && !Workout.Done()) && SetupRace(RaceLaps))
+	{
+		Pacer.Reset();
+		return;
+	}
 	if (!Track || Mode <= 0 || (Workout.Active() && !Workout.Done()))
 	{
 		Pacer.Reset();
@@ -5087,14 +5112,108 @@ void ARidePawn::SetupPacer(bool bWithLeadIn)
 	       PacerVisuals.Num(), Cfg.TargetWkg, Cfg.bDynamic ? TEXT("dynamic") : TEXT("steady"));
 }
 
+// -RideRace=LAPS, with -RideRaceSeed=N for the same race again and -RideRaceWkg= for the field's
+// strength (else the pacer's setting).
+bool ARidePawn::SetupRace(int32 Laps)
+{
+	Veloverse::FRaceConfig Cfg;
+	Cfg.Laps = Laps;
+	Cfg.RiderKg = Rider.MassKg - Cfg.BikeKg;
+	Cfg.Wkg = Profile.PacerWkg;
+	FParse::Value(FCommandLine::Get(), TEXT("RideRaceWkg="), Cfg.Wkg);
+	Cfg.Seed = FPlatformTime::Cycles();
+	FParse::Value(FCommandLine::Get(), TEXT("RideRaceSeed="), Cfg.Seed);
+	Race.Init(Cfg, Distance, Track->Length(), Track->bClosed, RideLine(*Track, 0.f));
+	RaceTold = 0;
+	RaceLogS = 0.f;
+	if (!Race.Active())
+	{
+		UE_LOG(LogTemp, Warning, TEXT("RIDE race: this route has no laps, so there is no race"));
+		return false;
+	}
+	for (const Veloverse::FPacerRider& R : Race.All())
+	{
+		PacerVisuals.Add(CreateCyclist(
+		    Veloverse::Kit::Jerseys[R.JerseyIdx % std::size(Veloverse::Kit::Jerseys)].Colour, Profile.Accent()));
+	}
+	PlacePacer();
+	UE_LOG(LogTemp, Display, TEXT("RIDE race: %d laps of %.0f m, %d riders @ %.1f W/kg, seed %u"), Laps,
+	       Track->Length() / 100.f, PacerVisuals.Num(), Cfg.Wkg, Cfg.Seed);
+	return true;
+}
+
+FString ARidePawn::RaceLine() const
+{
+	const int32 Me = Race.PlayerIdx();
+	FString Out = FString::Printf(TEXT("%d of %d"), Race.Position(Me), Me + 1);
+	if (Race.Player().Finished())
+	{
+		return TEXT("FINISHED  ·  ") + Out;
+	}
+	Out += FString::Printf(TEXT("  ·  LAP %d/%d"), Race.Lap(Me), Race.Config().Laps);
+	const double Front = Race.GapToFrontM(Me);
+	Out += Front > 0.0 ? FString::Printf(TEXT("  ·  FRONT %.0f m"), Front) : FString(TEXT("  ·  LEADING"));
+	const double Behind = Race.GapBehindM(Me);
+	return Behind < 0.0 ? Out : Out + FString::Printf(TEXT("  ·  BEHIND %.0f m"), Behind);
+}
+
+// The race as it happens; with -RidePacerLog also, once a second, how near any two bikes are as drawn.
+void ARidePawn::LogRace(float Dt)
+{
+	if (!Race.Active())
+	{
+		return;
+	}
+	for (; RaceTold < Race.Notes().size(); ++RaceTold)
+	{
+		const Veloverse::FRaceNote& E = Race.Notes()[RaceTold];
+		UE_LOG(LogTemp, Display, TEXT("RIDE race: %.1f s  %hs"), E.Time, Race.Said(E).c_str());
+	}
+	static const bool bLog = FParse::Param(FCommandLine::Get(), TEXT("RidePacerLog"));
+	RaceLogS += Dt;
+	if (!bLog || !bStarted || bPaused || RaceLogS < 1.f)
+	{
+		return;
+	}
+	RaceLogS = 0.f;
+	TArray<const UStaticMeshComponent*> Bikes{Bike};
+	for (const FRideCyclistVisual& V : PacerVisuals)
+	{
+		Bikes.Add(V.Bike);
+	}
+	double Nearest = 1e9, Beside = 1e9; // along the road for those in line, sideways for those abreast
+	for (const UStaticMeshComponent* A : Bikes)
+	{
+		for (const UStaticMeshComponent* B : Bikes)
+		{
+			if (A == B || !A || !B)
+			{
+				continue;
+			}
+			const FVector Off = A->GetComponentTransform().InverseTransformPositionNoScale(B->GetComponentLocation());
+			if (FMath::Abs(Off.Y) < 45.0)
+			{
+				Nearest = FMath::Min(Nearest, FMath::Abs(Off.X) / 100.0);
+			}
+			if (FMath::Abs(Off.X) < 100.0 * Veloverse::FRaceGroup::BikeM)
+			{
+				Beside = FMath::Min(Beside, FMath::Abs(Off.Y));
+			}
+		}
+	}
+	UE_LOG(LogTemp, Display, TEXT("RIDE racelog: %.0f s, %s, me %.1f m/s %.0f W draft %.2f pass %.0f cm, nearest in line %.2f m, abreast %.0f cm"),
+	       Race.Time(), *RaceLine(), Speed, Reading.Watts, Race.PlayerDraft(), Race.PlayerPassOffsetCm(), Nearest,
+	       Beside < 1e8 ? Beside : -1.0);
+}
+
 void ARidePawn::PlacePacer()
 {
 	if (!Track || PacerVisuals.IsEmpty())
 	{
 		return;
 	}
-	const bool bShow = bStarted && !bOnBackdrop && PacerActive();
-	const std::vector<Veloverse::FPacerRider>& All = Pacer.All();
+	const bool bShow = bStarted && !bOnBackdrop && (Race.Active() || PacerActive());
+	const std::vector<Veloverse::FPacerRider>& All = RoboRiders();
 	const int32 Count = FMath::Min(PacerVisuals.Num(), static_cast<int32>(All.size()));
 	for (int32 I = 0; I < Count; ++I)
 	{
@@ -5779,9 +5898,9 @@ void ARidePawn::PlaceRain(float Dt)
 			                       ? BikeParts[BikeFork]->GetRelativeRotation().Quaternion()
 			                       : FQuat::Identity;
 			AddTyres(Tyres, Bike->GetComponentTransform(), Fork, Speed, 1.f);
-			if (PacerActive())
+			if (Race.Active() || PacerActive())
 			{
-				const auto& Pacers = Pacer.All();
+				const auto& Pacers = RoboRiders();
 				for (int32 I = 0; I < PacerVisuals.Num() && I < static_cast<int32>(Pacers.size()); ++I)
 				{
 					const UStaticMeshComponent* On = PacerVisuals[I].Bike;

@@ -9,6 +9,7 @@
 #include "RidePhysics.h"
 #include "RideRain.h"
 #include "PacerGroup.h"
+#include "RaceGroup.h"
 #include "RideRecord.h"
 #include "RiderMotion.h"
 #include "RiderShapes.h"
@@ -146,19 +147,29 @@ public:
 	UPROPERTY(Transient) TObjectPtr<USkeletalMeshComponent> RiderArms;
 	// RoboPacer & pack companions: each has a bike + animated rider riding along Track.
 	Veloverse::FPacerGroup Pacer;
+	// -RideRace=LAPS: a race against robo riders on a looped route, in place of the pacers.
+	Veloverse::FRaceGroup Race;
+	size_t RaceTold = 0; // of its notes, in the log
+	float RaceLogS = 0.f;
 	float PacerLogS = 0.f;
 	TArray<FRideCyclistVisual> PacerVisuals;
 	FRideCyclistVisual PrGhostVisual;
 	float GhostPedalPhase = 0.f;
 	void SetupPacer(bool bWithLeadIn = true);
+	bool SetupRace(int32 Laps);
+	void LogRace(float Dt);
 	void LogPacer(float Dt);
 	void PlacePacer();
 	void SetupPrGhost();
 	void PlacePrGhost(float Dt);
+	const std::vector<Veloverse::FPacerRider>& RoboRiders() const { return Race.Active() ? Race.All() : Pacer.All(); }
+	FString RaceLine() const; // the race so far, for the HUD
+	bool RaceActive() const { return Race.Active(); }
+	bool RaceBell() const { return Race.Active() && Race.LastLap(Race.PlayerIdx()) && !Race.Player().Finished(); }
 	bool PacerActive() const { return Pacer.Active() && !(Workout.Active() && !Workout.Done()); }
 	double PacerGapM() const { return Pacer.LeaderGapM(); }
 	float PacerWkg() const { return Pacer.Config().TargetWkg; }
-	float PacerDraft() const { return Pacer.PlayerDraft(); }
+	float PacerDraft() const { return Race.Active() ? Race.PlayerDraft() : Pacer.PlayerDraft(); }
 	float PacerLeadInSeconds() const { return static_cast<float>(Pacer.LeadInRemaining()); }
 	double PacerLeaderMetres() const { return Pacer.LeaderDistCm() / 100.0; }
 	// From stills of the aero rider at 25, 40 and 55: below 50 its shoulders show along the bottom.

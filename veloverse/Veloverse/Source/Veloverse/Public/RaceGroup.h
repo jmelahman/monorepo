@@ -20,7 +20,9 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <cstdio>
 #include <iterator>
+#include <string>
 #include <vector>
 
 namespace Veloverse
@@ -329,6 +331,30 @@ public:
 		Me.Column = Line.Passing() ? Passing : Home;
 	}
 
+	// A note in words, for the log.
+	std::string Said(const FRaceNote& E) const
+	{
+		const char* Who = Racers[E.Rider].Name;
+		const char* Other = E.Other >= 0 ? Racers[E.Other].Name : "";
+		char B[160];
+		switch (E.What)
+		{
+		case ERaceEvent::Start: return "They're off";
+		case ERaceEvent::Lead: std::snprintf(B, sizeof B, "%s takes the front from %s", Who, Other); break;
+		case ERaceEvent::Attack: std::snprintf(B, sizeof B, "%s ATTACKS", Who); break;
+		case ERaceEvent::Bridge: std::snprintf(B, sizeof B, "%s bridges across to %s", Who, Other); break;
+		case ERaceEvent::Caught: std::snprintf(B, sizeof B, "%s is caught", Who); break;
+		case ERaceEvent::Dropped: std::snprintf(B, sizeof B, "%s is dropped", Who); break;
+		case ERaceEvent::Rejoin: std::snprintf(B, sizeof B, "%s gets back on", Who); break;
+		case ERaceEvent::Lap: std::snprintf(B, sizeof B, "--- lap %d, %s leads ---", E.N, Who); break;
+		case ERaceEvent::Bell: std::snprintf(B, sizeof B, "--- BELL: last lap, %s leads ---", Who); break;
+		case ERaceEvent::Sprint: std::snprintf(B, sizeof B, "%s opens the sprint, %d m to go", Who, E.N); break;
+		case ERaceEvent::Finish: std::snprintf(B, sizeof B, "%2d. %s", E.N, Who); break;
+		case ERaceEvent::Over: return "All in";
+		}
+		return B;
+	}
+
 	static const char* HabitName(ERaceHabit H)
 	{
 		static constexpr const char* Said[] = {"sprinter", "attacker", "chaser", "sitter", "clinger"};
@@ -565,8 +591,8 @@ private:
 	void WatchLead()
 	{
 		const int32_t First = Order[0];
-		LeadS = First == Ahead ? LeadS + ThinkEveryS : 0.0;
-		Ahead = First;
+		LeadS = First == Foremost ? LeadS + ThinkEveryS : 0.0;
+		Foremost = First;
 		if (LeadS >= 4.0 && First != Leader)
 		{
 			if (Leader >= 0)
@@ -1001,12 +1027,12 @@ private:
 		case ERaceMood::Ease:
 		{
 			// The pace of whoever has taken over; until someone has, just soft.
-			const int32_t Front = FrontOf(GroupOf[I]);
-			if (Front == I || Racers[Front].Mood == ERaceMood::Ease)
+			const int32_t Puller = FrontOf(GroupOf[I]);
+			if (Puller == I || Racers[Puller].Mood == ERaceMood::Ease)
 			{
 				return 0.6 * R.FtpW;
 			}
-			const double Pace = Racers[Front].Speed - (Tucked(R.Column) ? 0.0 : 0.8);
+			const double Pace = Racers[Puller].Speed - (Tucked(R.Column) ? 0.0 : 0.8);
 			return std::min(0.9 * R.FtpW,
 			                PowerFor(R.Speed, std::clamp((Pace - R.Speed) / 0.8, -1.0, 1.0), Grade, Feel, R.Draft));
 		}
@@ -1202,7 +1228,7 @@ private:
 	double Clock = 0.0, ThinkS = 0.0;
 	double Temper = 1.0, TemperEndS = 0.0;
 	int32_t Placed = 0;
-	int32_t Leader = -1, Ahead = -1, LapsCalled = 0;
+	int32_t Leader = -1, Foremost = -1, LapsCalled = 0;
 	double LeadS = 0.0;
 	bool bGone = false, bSprintCalled = false;
 };

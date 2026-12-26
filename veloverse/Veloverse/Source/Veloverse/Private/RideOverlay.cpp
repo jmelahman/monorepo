@@ -868,19 +868,22 @@ int32 URideOverlay::NativePaint(const FPaintArgs& Args, const FGeometry& Geometr
 		}
 
 		// ---- Under telemetry / segment: RoboPacer pill (when active) --------------------------------
-		if (Pawn->PacerActive())
+		const bool bRace = Pawn->RaceActive();
+		if (bRace || Pawn->PacerActive())
 		{
 			const double GapM = Pawn->PacerGapM();
 			const float LeadIn = Pawn->PacerLeadInSeconds();
 			const bool bLeadIn = LeadIn > 0.f;
-			const bool bSweet = bLeadIn || FMath::Abs(GapM) <= 15.0;
+			const bool bSweet = bRace || bLeadIn || FMath::Abs(GapM) <= 15.0;
 			const bool bDraft = !bLeadIn && Pawn->PacerDraft() > 0.08f;
 			const FString GapTxt = FMath::Abs(GapM) < 1.0
 			                           ? FString(TEXT("ON WHEEL"))
 			                           : FString::Printf(TEXT("%+.0f m"), GapM);
-			const FString Body = FString::Printf(TEXT("PACER %.1f W/kg  ·  %s"), Pawn->PacerWkg(), *GapTxt);
+			const FString Body = bRace ? Pawn->RaceLine()
+			                           : FString::Printf(TEXT("PACER %.1f W/kg  ·  %s"), Pawn->PacerWkg(), *GapTxt);
 			const FSlateFontInfo PF = P.Font("Bold", 13.f, 0.06f);
 			const FString TagTxt = bLeadIn ? FString::Printf(TEXT("ASSIST %ds"), FMath::CeilToInt(LeadIn))
+			                       : Pawn->RaceBell() ? FString(TEXT("LAST LAP"))
 			                               : (bDraft ? FString(TEXT("DRAFT")) : FString());
 			const float TagW = TagTxt.IsEmpty() ? 0.f : (P.Width(TagTxt, P.Font("Bold", 11.f)) + 20.f);
 			const float PillW = P.Width(Body, PF) + 32.f + (TagW > 0.f ? TagW + 8.f : 0.f);
