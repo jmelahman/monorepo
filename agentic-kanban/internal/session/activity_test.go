@@ -326,6 +326,49 @@ func TestClassifyActivity(t *testing.T) {
 				"Press enter to confirm or esc to cancel\r\n",
 			wantState: ActivityPromptBlocked,
 		},
+		{
+			name:      "agy background task row echoing prompt words stays working",
+			running:   true,
+			dbStatus:  "working",
+			harness:   "agy",
+			startedAt: now.Add(-5 * time.Minute),
+			lastOut:   now.Add(-10 * time.Second),
+			screen: "────────────────────────────────────────────────────────────\r\n" +
+				"> \r\n" +
+				"────────────────────────────────────────────────────────────\r\n" +
+				"  ● [08:53:11] bash -c 'grep \"do you want to proceed\" foo' running\r\n" +
+				"────────────────────────────────────────────────────────────\r\n" +
+				"  ? for shortcuts · accept-edits · Gemini Helium · high · 1 task(s) · /tasks\r\n",
+			wantState: ActivityWorking,
+		},
+		{
+			name:      "agy permission prompt alongside background task row stays prompt-blocked",
+			running:   true,
+			dbStatus:  "working",
+			harness:   "agy",
+			startedAt: now.Add(-5 * time.Minute),
+			lastOut:   now.Add(-10 * time.Second),
+			screen: "Requesting permission for:\r\n   ls\r\n\r\n" +
+				"Run this command?\r\n> 1. Yes, run command\r\n  2. No, cancel\r\n" +
+				"  ● [08:53:11] bash tests/run.sh running\r\n" +
+				"  esc to cancel · accept-edits · 1 task(s)\r\n",
+			wantState: ActivityPromptBlocked,
+		},
+		{
+			name:      "stale awaiting_perm with agy background task row becomes working",
+			running:   true,
+			dbStatus:  "awaiting_perm",
+			harness:   "agy",
+			startedAt: now.Add(-5 * time.Minute),
+			lastOut:   now.Add(-10 * time.Second),
+			screen: "────────────────────────────────────────────────────────────\r\n" +
+				"> \r\n" +
+				"────────────────────────────────────────────────────────────\r\n" +
+				"  ● [08:53:11] bash tests/run.sh running\r\n" +
+				"────────────────────────────────────────────────────────────\r\n" +
+				"  ? for shortcuts · accept-edits · Gemini Helium · high · 1 task(s) · /tasks\r\n",
+			wantState: ActivityWorking,
+		},
 	}
 
 	for _, tc := range tests {

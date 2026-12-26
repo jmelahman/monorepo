@@ -31,6 +31,12 @@ func TestClassifyTurn(t *testing.T) {
 		{"claude dismissed prompt, stale hook", "claude", db.SessionStatusAwaitingPerm, []string{"❯"}, time.Minute, turnUnknown},
 		{"opencode prompt quoted above a finished turn", "opencode", db.SessionStatusIdle, []string{"permission required", "Build · Sonnet · 12.1s", "ctrl+p commands"}, time.Minute, turnIdle},
 		{"agy running turn", "agy", db.SessionStatusWorking, []string{"⣯  Generating.", "esc to cancel"}, time.Second, turnBusy},
+		{"agy background task row", "agy", db.SessionStatusWorking, []string{">", "  ● [08:53:11] bash tests/run.sh running", "  ? for shortcuts · 1 task(s)"}, time.Minute, turnBusy},
+		{"agy background task row over stale awaiting_perm", "agy", db.SessionStatusAwaitingPerm, []string{">", "  ● [08:53:11] bash tests/run.sh running", "  ? for shortcuts · 1 task(s)"}, time.Minute, turnBusy},
+		{"agy background task row echoing prompt words", "agy", db.SessionStatusWorking, []string{">", `  ● [08:53:11] bash -c 'grep "run this command?" foo' running`, "  ? for shortcuts · 1 task(s)"}, time.Minute, turnBusy},
+		{"agy prompt quoted above composer", "agy", db.SessionStatusWorking, []string{"Do you want to proceed?", ">", "  ● [08:53:11] bash tests/run.sh running", "  ? for shortcuts · 1 task(s)"}, time.Second, turnBusy},
+		{"agy permission prompt alongside background task", "agy", db.SessionStatusWorking, []string{"Requesting permission for:", "   ls", "Run this command?", "> 1. Yes, run command", "  ● [08:53:11] bash tests/run.sh running", "  esc to cancel · 1 task(s)"}, time.Second, turnDialog},
+		{"agy question alongside task count", "agy", db.SessionStatusWorking, []string{"Which one?", "  esc to cancel · 1 task(s)"}, time.Second, turnDialog},
 		{"agy question", "agy", "", []string{"Which one?", "esc to cancel"}, time.Second, turnDialog},
 		{"blank screen", "claude", db.SessionStatusIdle, nil, time.Minute, turnUnknown},
 	} {

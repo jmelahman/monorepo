@@ -94,9 +94,10 @@ func (b *sessionPTY) view() screenView {
 	return v
 }
 
-// claudeInputIndex returns the line of Claude Code's empty input box, or -1.
-// A dialog replaces the box, and its options ("❯ 1. Yes") are not bare.
-func claudeInputIndex(lines []string) int {
+// bareInputIndex returns the line of an empty composer input box (Claude Code's
+// "❯" or agy's ">"), or -1. A dialog replaces the box, and its options
+// ("❯ 1. Yes", "> 1. Yes") are not bare.
+func bareInputIndex(lines []string) int {
 	return slices.IndexFunc(lines[:min(len(lines), renderedPromptLines)], func(l string) bool {
 		return l == "❯" || l == ">"
 	})
@@ -110,8 +111,8 @@ func claudeInputIndex(lines []string) int {
 func dialogShown(harnessID string, lines []string) bool {
 	ready := -1
 	switch harnessID {
-	case "claude":
-		ready = claudeInputIndex(lines)
+	case "claude", "agy":
+		ready = bareInputIndex(lines)
 	case "opencode":
 		ready = slices.IndexFunc(lines[:min(len(lines), renderedPromptLines)], isOpencodeTurnCompleteLine)
 	}
@@ -145,6 +146,10 @@ func busyShown(harnessID string, lines []string) bool {
 		return codexBusy(lines)
 	case "opencode":
 		return OpenCodeBusyLines(lines)
+	case "agy":
+		// Matches ClassifyActivitySize: running background tasks or a spinner
+		// outrank a stale awaiting_perm once no dialog is on screen.
+		return agyBackgroundTasksInLines(lines)
 	}
 	return false
 }
@@ -160,7 +165,7 @@ func classifyTurn(now time.Time, harnessID, status string, v screenView) turnSta
 	case busyShown(harnessID, v.lines):
 		// Over a stored awaiting_perm: it lasts until the approved tool ends.
 		return turnBusy
-	case status == db.SessionStatusAwaitingPerm && (harnessID != "claude" || claudeInputIndex(v.lines) < 0):
+	case status == db.SessionStatusAwaitingPerm && (harnessID != "claude" || bareInputIndex(v.lines) < 0):
 		// Claude Code fires no hook when a prompt is dismissed, so its input
 		// box outranks the stored status.
 		return turnDialog

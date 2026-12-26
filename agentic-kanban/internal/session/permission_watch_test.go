@@ -61,3 +61,26 @@ func TestPermissionPromptShownIgnoresAnsweredPrompt(t *testing.T) {
 		t.Errorf("answered prompt was captured for scoring: %q", prompt)
 	}
 }
+
+func TestPermissionPromptShownIgnoresAgyBackgroundTaskRow(t *testing.T) {
+	// The bullet is wrapped in ANSI color, so screenTailLines splits it from
+	// "[HH:MM:SS] ... running".
+	screen := []byte("\x1b[94m●\x1b[m [08:53:11] bash -c 'grep \"run this command?\" foo' running\r\n" +
+		"  \x1b[2m?\x1b[1Cfor\x1b[1Cshortcuts · 1 task(s)\x1b[m\r\n")
+	if permissionPromptShown(screen) {
+		t.Errorf("permissionPromptShown = true for agy task row; tail lines: %q", screenTailLines(screen))
+	}
+	if prompt := PermissionPromptText(screen, 120, 40); prompt != "" {
+		t.Errorf("task row was captured as permission prompt: %q", prompt)
+	}
+}
+
+func TestPermissionPromptShownKeepsAgyPromptWithBackgroundTask(t *testing.T) {
+	screen := append(agyRunCommandPrompt(t), []byte("\r\n\x1b[94m●\x1b[m [08:53:11] bash tests/run.sh running\r\n1 task(s)\r\n")...)
+	if !permissionPromptShown(screen) {
+		t.Errorf("permissionPromptShown = false with real agy prompt and task row; tail lines: %q", screenTailLines(screen))
+	}
+	if prompt := PermissionPromptText(screen, 120, 40); !strings.Contains(prompt, "Run this command?") {
+		t.Errorf("PermissionPromptText = %q, want real prompt text", prompt)
+	}
+}

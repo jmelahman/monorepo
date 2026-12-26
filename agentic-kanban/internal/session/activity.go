@@ -167,7 +167,7 @@ func ClassifyActivitySize(now time.Time, running bool, dbStatus, harnessID strin
 	// reminder reports waiting too: its input box, quiet and with no dialog,
 	// outranks the stored status, as in classifyTurn.
 	if awaitingPermFallback && harnessID == "claude" && idle >= PromptBlockedGrace &&
-		claudeInputIndex(rendered) >= 0 && !dialogShown(harnessID, rendered) && !busyShown(harnessID, rendered) {
+		bareInputIndex(rendered) >= 0 && !dialogShown(harnessID, rendered) && !busyShown(harnessID, rendered) {
 		info.State = ActivityWaitingForInput
 		return info
 	}
@@ -274,6 +274,12 @@ func permissionPromptShown(rawScreen []byte) bool {
 
 func looksPromptBlocked(tailLines []string) bool {
 	for _, line := range tailLines {
+		// A running agy background-task row ("● [HH:MM:SS] <cmd> running")
+		// echoes the command text and is never a permission prompt; the
+		// optional bullet covers raw lines split by ANSI color escapes.
+		if agyTaskStatusRawRe.MatchString(line) {
+			continue
+		}
 		lower := strings.ToLower(line)
 		for _, pat := range promptBlockedPatterns {
 			if strings.Contains(lower, pat) {
@@ -308,6 +314,7 @@ var (
 	bareVersionRe         = regexp.MustCompile(`^v?\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?$`)
 	bareAgyTaskCountRe    = regexp.MustCompile(`^[1-9][0-9]*\s*task\(s\)$`)
 	agyTaskStatusLineRe   = regexp.MustCompile(`(?i)^[●•◦○*]\s*\[\d{1,2}:\d{2}:\d{2}\]\s+.+\s+running$`)
+	agyTaskStatusRawRe    = regexp.MustCompile(`(?i)^(?:[●•◦○*]\s*)?\[\d{1,2}:\d{2}:\d{2}\]\s+.+\s+running$`)
 	claudeBackgroundRe    = regexp.MustCompile(`(?i)\b([1-9][0-9]*)\s+(?:background\s+)?(?:shell|task)s?\s+(?:still\s+)?running\b`)
 	claudeStatusSegmentRe = regexp.MustCompile(`(?i)(?:^|[·•│┃|])\s*[1-9][0-9]*\s+(?:background\s+)?(?:shell|task)s?\s+(?:still\s+)?running\b(?:\s*(?:[·•│┃|()]|$))`)
 )
@@ -508,7 +515,10 @@ var agyTaskCountRe = regexp.MustCompile(`[1-9][0-9]*task\(s\)`)
 // hide the live footer, while stopping at the newest prompt line ignores old
 // scrollback above it.
 func AgyBackgroundTasksRunning(rawScreen []byte, cols, rows int) bool {
-	lines := renderedTailLines(rawScreen, cols, rows)
+	return agyBackgroundTasksInLines(renderedTailLines(rawScreen, cols, rows))
+}
+
+func agyBackgroundTasksInLines(lines []string) bool {
 	if len(lines) == 0 {
 		return false
 	}

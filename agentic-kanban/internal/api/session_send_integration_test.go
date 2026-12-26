@@ -23,6 +23,11 @@ const (
 	tuiIdle       = `\342\235\257 \r\n  ? for shortcuts`
 	tuiBusy       = `* Waiting on the agent\r\n\342\235\257 \r\n  esc to interrupt`
 	tuiPermission = `Bash command\r\nDo you want to proceed?\r\n\342\235\257 1. Yes\r\n  2. No\r\nEsc to cancel`
+	tuiAgyTask    = `> \r\n  \342\227\217 [08:53:11] bash tests/run.sh running\r\n  ? for shortcuts \302\267 accept-edits \302\267 1 task(s)`
+	tuiAgyTaskCmd = `> \r\n  \342\227\217 [08:53:11] bash -c "echo (y/n)" running\r\n  ? for shortcuts \302\267 accept-edits \302\267 1 task(s)`
+	// Emit agy's ReadyMarker first so waitReady returns immediately, then
+	// clear and draw the permission prompt as a live session would.
+	tuiAgyPerm = `? for shortcuts\033[2J\033[HRequesting permission for:\r\n   ls\r\nRun this command?\r\n> 1. Yes, run command\r\n  2. No, cancel\r\n  \342\227\217 [08:53:11] bash tests/run.sh running\r\nesc to cancel \302\267 1 task(s)`
 )
 
 // startTUI runs a terminal program under harnessID's adapter for a new
@@ -109,6 +114,9 @@ func TestSendReportsDelivery(t *testing.T) {
 		{"transcript quoting a prompt", "claude", db.SessionStatusIdle, `Do you want to proceed?\r\n` + tuiIdle, session.DeliveryUnknown},
 		{"no evidence", "claude", db.SessionStatusStarting, `loading`, session.DeliveryUnknown},
 		{"harness without interrupt", "agy", db.SessionStatusWorking, `? for shortcuts\r\nthinking`, session.DeliveryQueued},
+		{"agy background task row", "agy", db.SessionStatusWorking, tuiAgyTask, session.DeliveryQueued},
+		{"agy background task row over stale awaiting_perm", "agy", db.SessionStatusAwaitingPerm, tuiAgyTask, session.DeliveryQueued},
+		{"agy background task row echoing prompt words", "agy", db.SessionStatusWorking, tuiAgyTaskCmd, session.DeliveryQueued},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			e := newEnv(t)
@@ -124,13 +132,14 @@ func TestSendReportsDelivery(t *testing.T) {
 }
 
 func TestSendRefusedByDialog(t *testing.T) {
-	for _, tc := range []struct{ name, status, screen string }{
-		{"permission prompt", db.SessionStatusWorking, tuiPermission},
-		{"prompt only the hook knows", db.SessionStatusAwaitingPerm, `Pick one`},
+	for _, tc := range []struct{ name, harness, status, screen string }{
+		{"permission prompt", "claude", db.SessionStatusWorking, tuiPermission},
+		{"prompt only the hook knows", "claude", db.SessionStatusAwaitingPerm, `Pick one`},
+		{"agy permission prompt alongside background task", "agy", db.SessionStatusWorking, tuiAgyPerm},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			e := newEnv(t)
-			sess, typed := startTUI(t, e, "claude", tc.status, tc.screen, "")
+			sess, typed := startTUI(t, e, tc.harness, tc.status, tc.screen, "")
 			code, _, body := sendTo(t, e, sess.ID, "hello", false)
 			if code != http.StatusConflict || !strings.Contains(body, "permission prompt") || !strings.Contains(body, "--answer") {
 				t.Fatalf("send = %d %s, want a refusal", code, body)
