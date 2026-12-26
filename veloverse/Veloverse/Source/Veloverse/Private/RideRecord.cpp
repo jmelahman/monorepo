@@ -1,4 +1,5 @@
 #include "RideRecord.h"
+#include "RaceMenu.h"
 
 #include "FitFile.h"
 #include "ProfileDevice.h"
@@ -279,6 +280,15 @@ FRideProfile FRideProfile::Load()
 			Profile.PacerWkg = FMath::Clamp(static_cast<float>(Value), 1.0f, 4.5f);
 		}
 		O->TryGetBoolField(TEXT("pacer_dynamic"), Profile.bPacerDynamic);
+		O->TryGetBoolField(TEXT("race"), Profile.bRace);
+		if (O->TryGetNumberField(TEXT("race_laps"), Value))
+		{
+			Profile.RaceLaps = Veloverse::StepRaceLaps(static_cast<int32>(Value), 0);
+		}
+		if (O->TryGetNumberField(TEXT("race_wkg"), Value) && Value > 0.0)
+		{
+			Profile.RaceWkg = Veloverse::RoundRaceWkg(static_cast<float>(Value));
+		}
 		O->TryGetBoolField(TEXT("pr_ghost"), Profile.bPrGhost);
 		O->TryGetStringField(TEXT("active_plan"), Profile.ActivePlanId);
 		if (O->TryGetNumberField(TEXT("active_plan_done"), Value))
@@ -393,6 +403,9 @@ void FRideProfile::Save() const
 	O->SetNumberField(TEXT("pacer_mode"), PacerMode);
 	O->SetNumberField(TEXT("pacer_wkg"), PacerWkg);
 	O->SetBoolField(TEXT("pacer_dynamic"), bPacerDynamic);
+	O->SetBoolField(TEXT("race"), bRace);
+	O->SetNumberField(TEXT("race_laps"), RaceLaps);
+	O->SetNumberField(TEXT("race_wkg"), RaceWkg);
 	O->SetBoolField(TEXT("pr_ghost"), bPrGhost);
 	O->SetStringField(TEXT("active_plan"), ActivePlanId);
 	O->SetNumberField(TEXT("active_plan_done"), ActivePlanDone);

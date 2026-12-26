@@ -82,6 +82,9 @@ struct FRideProfile
 	int32 PacerMode = 0;         // 0 Off, 1 Solo, 2 Small group (5), 3 Peloton (10)
 	float PacerWkg = 2.0f;       // 1.0 .. 4.5 W/kg target for the RoboPacer
 	bool bPacerDynamic = true;   // true: +14% climbs / -12% descents; false: steady W/kg
+	bool bRace = false;          // race the robo riders (loops only), in place of a pacer
+	int32 RaceLaps = 3;          // 1 .. 20
+	float RaceWkg = 0.f;         // the field's W/kg; 0 follows the rider's own FTP and weight
 	bool bPrGhost = true;        // 3D HoloReplay ghost of your personal best on timed climbs
 	FString ActivePlanId;        // active multi-week TrainingPlan id (empty = none)
 	int32 ActivePlanDone = 0;    // legacy count (synced with ActivePlanMask for backward compatibility)

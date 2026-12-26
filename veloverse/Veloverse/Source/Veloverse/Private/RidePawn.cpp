@@ -1896,6 +1896,7 @@ void ARidePawn::WarnIdleFlags() const
 		{TEXT("RideTourShareCheck"), TEXT("RideTour=")},
 		{TEXT("RideTourWorkshopOffSteam"), TEXT("RideTour=")},
 		{TEXT("RideTourPause"), TEXT("RideTour=")},
+		{TEXT("RideTourRace"), TEXT("RideTour=")},
 		{TEXT("RideFakeWorkshopDelay="), TEXT("RideFakeWorkshop=")},
 		{TEXT("RideRaceSeed="), TEXT("RideRace=")},
 		{TEXT("RideRaceWkg="), TEXT("RideRace=")},
@@ -5349,9 +5350,22 @@ void ARidePawn::SetupPacer(bool bWithLeadIn)
 	int32 Mode = Automated() ? 0 : Profile.PacerMode;
 	FParse::Value(FCommandLine::Get(), TEXT("RidePacer="), Mode);
 	Race.Reset();
+	// -RideRace= races whatever the menu says, at the pacer's W/kg unless -RideRaceWkg=; -RidePacer=
+	// asks for pacers instead.
 	int32 RaceLaps = 0;
-	FParse::Value(FCommandLine::Get(), TEXT("RideRace="), RaceLaps);
-	if (Track && RaceLaps > 0 && !(Workout.Active() && !Workout.Done()) && SetupRace(RaceLaps))
+	float RaceWkg = Profile.PacerWkg;
+	if (!FParse::Value(FCommandLine::Get(), TEXT("RideRace="), RaceLaps) && Profile.bRace && !Automated() &&
+	    !FParse::Value(FCommandLine::Get(), TEXT("RidePacer="), Mode))
+	{
+		RaceLaps = Profile.RaceLaps;
+		RaceWkg = RaceFieldWkg();
+	}
+	if (Profile.bRace && !Automated())
+	{
+		Mode = 0;
+		FParse::Value(FCommandLine::Get(), TEXT("RidePacer="), Mode);
+	}
+	if (Track && RaceLaps > 0 && !(Workout.Active() && !Workout.Done()) && SetupRace(RaceLaps, RaceWkg))
 	{
 		Pacer.Reset();
 		return;
@@ -5387,12 +5401,12 @@ void ARidePawn::SetupPacer(bool bWithLeadIn)
 
 // -RideRace=LAPS, with -RideRaceSeed=N for the same race again and -RideRaceWkg= for the field's
 // strength (else the pacer's setting).
-bool ARidePawn::SetupRace(int32 Laps)
+bool ARidePawn::SetupRace(int32 Laps, float Wkg)
 {
 	Veloverse::FRaceConfig Cfg;
 	Cfg.Laps = Laps;
 	Cfg.RiderKg = Rider.MassKg - Cfg.BikeKg;
-	Cfg.Wkg = Profile.PacerWkg;
+	Cfg.Wkg = Wkg;
 	FParse::Value(FCommandLine::Get(), TEXT("RideRaceWkg="), Cfg.Wkg);
 	Cfg.Seed = FPlatformTime::Cycles();
 	FParse::Value(FCommandLine::Get(), TEXT("RideRaceSeed="), Cfg.Seed);
@@ -5403,6 +5417,10 @@ bool ARidePawn::SetupRace(int32 Laps)
 	{
 		UE_LOG(LogTemp, Warning, TEXT("RIDE race: this route has no laps, so there is no race"));
 		return false;
+	}
+	if (bStarted)
+	{
+		Speed = 0.f; // everybody starts from standing, a race picked on the move too
 	}
 	for (const Veloverse::FPacerRider& R : Race.All())
 	{
@@ -5417,17 +5435,7 @@ bool ARidePawn::SetupRace(int32 Laps)
 
 FString ARidePawn::RaceLine() const
 {
-	const int32 Me = Race.PlayerIdx();
-	FString Out = FString::Printf(TEXT("%d of %d"), Race.Position(Me), Me + 1);
-	if (Race.Player().Finished())
-	{
-		return TEXT("FINISHED  ·  ") + Out;
-	}
-	Out += FString::Printf(TEXT("  ·  LAP %d/%d"), Race.Lap(Me), Race.Config().Laps);
-	const double Front = Race.GapToFrontM(Me);
-	Out += Front > 0.0 ? FString::Printf(TEXT("  ·  FRONT %.0f m"), Front) : FString(TEXT("  ·  LEADING"));
-	const double Behind = Race.GapBehindM(Me);
-	return Behind < 0.0 ? Out : Out + FString::Printf(TEXT("  ·  BEHIND %.0f m"), Behind);
+	return UTF8_TO_TCHAR(Veloverse::RaceLineText(RaceState()).c_str());
 }
 
 // The race as it happens; with -RidePacerLog also, once a second, how near any two bikes are as drawn.

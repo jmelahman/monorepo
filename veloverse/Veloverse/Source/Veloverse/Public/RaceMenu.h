@@ -65,6 +65,7 @@ struct FRaceState
 	double AheadM = -1.0, BehindM = -1.0;    // to the next rider still racing; below 0 for none
 	double TimeS = 0.0, GapS = 0.0;          // once finished; the gap is to the winner
 	double SinceS = 0.0;                     // since the finish
+	double DoneM = 0.0, LengthM = 0.0;       // raced from the line, and the whole race
 	std::string Winner;                      // once finished; empty when the player won
 };
 
@@ -77,6 +78,8 @@ inline FRaceState RaceStateOf(const FRaceGroup& Race)
 	}
 	const int32_t Me = Race.PlayerIdx();
 	const FRacer& You = Race.Player();
+	S.DoneM = You.PosM;
+	S.LengthM = Race.LengthM();
 	S.bStarted = Race.Started();
 	S.bFinished = You.Finished();
 	S.bLastLap = !S.bFinished && Race.LastLap(Me);

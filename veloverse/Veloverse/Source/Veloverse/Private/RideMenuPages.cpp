@@ -1229,11 +1229,20 @@ void URideMenu::PaintRoutes(FPaintContext& C) const
 			}
 		};
 	}
-	// RoboPacer & pack selector (Solo / 1 Pacer / Group (5) + tunable W/kg & Steady/Dynamic).
+	// Who to ride with (Solo / 1 Pacer / Group (5) / Race): a pacer's W/kg and Steady/Dynamic, or a
+	// race's laps and field. A race needs a loop.
 	{
-		static const TCHAR* const PacerModes[3] = {TEXT("Solo"), TEXT("1 Pacer"), TEXT("Group (5)")};
-		const int32 PacerModeVal = FMath::Clamp(Pawn->Profile.PacerMode, 0, 2);
+		static const TCHAR* const PacerModes[4] = {TEXT("Solo"), TEXT("1 Pacer"), TEXT("Group (5)"), TEXT("Race")};
+		const URideTrack* Road = M->PreviewTrack(Pawn, Chosen);
+		const bool bLoop = Road && Veloverse::RaceOffered(Road->bClosed, Road->Length());
+		const bool bSameRoad = Chosen == Pawn->RouteIndex() && bPendingReverse == Pawn->bRouteReversed;
+		const int32 Shown = Veloverse::CompanyShown({Pawn->Profile.PacerMode, Pawn->Profile.bRace}, bLoop);
+		const int32 PacerModeVal = Shown;
 		Label(P, Dx, 606.f, TEXT("RoboPacer"));
+		if (!bLoop)
+		{
+			P.Text(Dx + Dw, 606.f, TEXT("Racing needs a looped route"), P.Font("Regular", 12.f), Soft, EAlign::Right);
+		}
 		const float RowY = 618.f, RowH = 48.f;
 		const float ModeW = PacerModeVal > 0 ? FMath::RoundToFloat(Dw * 0.40f) : Dw;
 		const FString ModeKey = TEXT("pacer_mode");
@@ -1246,13 +1255,20 @@ void URideMenu::PaintRoutes(FPaintContext& C) const
 		P.Icon(Icons::Chevron, Dx + ModeW - 38.f, RowY + 12.f, 24.f, ModeInk);
 		P.Text(Dx + ModeW * 0.5f, Mid(RowY + RowH * 0.5f, 16.f), PacerModes[PacerModeVal], P.Font("Bold", 16.f), ModeInk,
 		       EAlign::Centre);
-		auto StepMode = [M](int32 By)
+		// The road being previewed may not be the one under the wheels: then Confirm sets things up.
+		auto StepMode = [M, bLoop, bSameRoad](int32 By)
 		{
 			if (ARidePawn* R = M->Rider())
 			{
-				R->Profile.PacerMode = ((R->Profile.PacerMode + By) % 3 + 3) % 3;
+				const Veloverse::FCompany Next =
+				    Veloverse::StepCompany({R->Profile.PacerMode, R->Profile.bRace}, By, bLoop);
+				R->Profile.PacerMode = Next.PacerMode;
+				R->Profile.bRace = Next.bRace;
 				R->Profile.Save();
-				R->SetupPacer(!R->bStarted);
+				if (bSameRoad || !Next.bRace)
+				{
+					R->SetupPacer(!R->bStarted);
+				}
 			}
 		};
 		C.Ring(ModeKey, Dx, RowY, ModeW, RowH, 12.f);
@@ -1261,7 +1277,55 @@ void URideMenu::PaintRoutes(FPaintContext& C) const
 		ModeHit.OnLeft = [StepMode] { StepMode(-1); };
 		ModeHit.OnRight = [StepMode] { StepMode(1); };
 		C.Hit(TEXT("pacer_prev"), Dx, RowY, 56.f, RowH).OnClick = [StepMode] { StepMode(-1); };
-		if (PacerModeVal > 0)
+		if (PacerModeVal == Veloverse::CompanyRace)
+		{
+			const float LapsX = Dx + ModeW + 8.f;
+			const float BoxW = FMath::RoundToFloat((Dw - ModeW - 16.f) * 0.5f);
+			auto Box = [&C, &P, RowY, RowH](const TCHAR* Key, const TCHAR* DownKey, float X, float W, const FString& Value,
+			                                TFunction<void(int32)> Step)
+			{
+				P.Round(X, RowY, W, RowH, 12.f, InkA(0.06f + 0.04f * C.Lift(Key)));
+				P.Border(X, RowY, W, RowH, 12.f, InkA(0.14f));
+				P.Text(X + 18.f, Mid(RowY + RowH * 0.5f, 20.f), TEXT("-"), P.Font("Bold", 20.f), Ink, EAlign::Centre);
+				P.Text(X + W - 18.f, Mid(RowY + RowH * 0.5f, 20.f), TEXT("+"), P.Font("Bold", 20.f), Ink, EAlign::Centre);
+				P.Text(X + W * 0.5f, Mid(RowY + RowH * 0.5f, 16.f), Value, P.Font("Bold", 16.f), Ink, EAlign::Centre);
+				C.Ring(Key, X, RowY, W, RowH, 12.f);
+				FHit& Hit = C.Hit(Key, X, RowY, W, RowH);
+				Hit.OnClick = [Step] { Step(1); };
+				Hit.OnLeft = [Step] { Step(-1); };
+				Hit.OnRight = [Step] { Step(1); };
+				C.Hit(DownKey, X, RowY, W * 0.4f, RowH).OnClick = [Step] { Step(-1); };
+			};
+			auto Changed = [bSameRoad](ARidePawn& R)
+			{
+				R.Profile.Save();
+				if (bSameRoad)
+				{
+					R.SetupPacer(!R.bStarted);
+				}
+			};
+			Box(TEXT("race_laps"), TEXT("race_laps_dn"), LapsX, BoxW,
+			    FString::Printf(TEXT("%d %s"), Pawn->Profile.RaceLaps, Pawn->Profile.RaceLaps == 1 ? TEXT("lap") : TEXT("laps")),
+			    [M, Changed](int32 By)
+			    {
+				    if (ARidePawn* R = M->Rider())
+				    {
+					    R->Profile.RaceLaps = Veloverse::StepRaceLaps(R->Profile.RaceLaps, By);
+					    Changed(*R);
+				    }
+			    });
+			Box(TEXT("race_wkg"), TEXT("race_wkg_dn"), LapsX + BoxW + 8.f, BoxW,
+			    FString::Printf(TEXT("%.1f W/kg"), Pawn->RaceFieldWkg()),
+			    [M, Changed](int32 By)
+			    {
+				    if (ARidePawn* R = M->Rider())
+				    {
+					    R->Profile.RaceWkg = Veloverse::RoundRaceWkg(R->RaceFieldWkg() + 0.1f * By);
+					    Changed(*R);
+				    }
+			    });
+		}
+		else if (PacerModeVal > 0)
 		{
 			const float WkgX = Dx + ModeW + 8.f;
 			const float WkgW = FMath::RoundToFloat(Dw * 0.36f);
@@ -1324,7 +1388,9 @@ void URideMenu::PaintRoutes(FPaintContext& C) const
 			         {
 				         R->UseStart(StartAt);
 			         }
-			         if (!bRiding || bChanged || bStartChanged)
+			         // Confirm also lines up the next race once the last is over.
+			         const bool bRaceAgain = R->Profile.bRace && (!R->RaceActive() || R->RaceState().bFinished);
+			         if (!bRiding || bChanged || bStartChanged || bRaceAgain)
 			         {
 				         R->SetupPacer();
 			         }

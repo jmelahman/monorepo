@@ -596,6 +596,112 @@ void ARidePlayerController::PauseTour()
 	++TourStep;
 }
 
+// -RideTourRace: a race chosen on the route page, its stills, a pause, a second race and the end of
+// the ride. The stretches between the stills run eight times over.
+void ARidePlayerController::RaceTour()
+{
+	ARidePawn* RiderPawn = Rider();
+	float Settle = 0.f;
+	FParse::Value(FCommandLine::Get(), TEXT("RideTourSettle="), Settle);
+	if (!RiderPawn || (TourStep == 0 && GetWorld()->GetRealTimeSeconds() < Settle))
+	{
+		return;
+	}
+	const Veloverse::FRaceState Race = RiderPawn->RaceState();
+	const double Done = Race.LengthM > 0.0 ? Race.DoneM / Race.LengthM : 0.0;
+	auto Shot = [this](const TCHAR* Name)
+	{
+		const FString File = TourDir / FString::Printf(TEXT("race_%s.png"), Name);
+		FScreenshotRequest::RequestScreenshot(File, true, false);
+		UE_LOG(LogTemp, Display, TEXT("RIDE shot %s"), *File);
+	};
+	auto Click = [this](const TCHAR* Key)
+	{
+		Menu->ClickHit(Key);
+		UE_LOG(LogTemp, Display, TEXT("RIDE race tour: clicked %s"), Key);
+	};
+	// Fast forward until the race gets there; the still waits a step at the ride's own speed.
+	auto RideUntil = [this](bool bThere)
+	{
+		UGameplayStatics::SetGlobalTimeDilation(this, bThere ? 1.f : 8.f);
+		return bThere;
+	};
+	switch (TourStep)
+	{
+	case 0:
+	{
+		Open(ERideMenuPage::Routes);
+		int32 Loop = TourRoute, Road = INDEX_NONE;
+		for (int32 I = 0; I < RiderPawn->Routes.Num(); ++I)
+		{
+			const URideTrack* Track = RiderPawn->Routes[I];
+			if (!Veloverse::RaceOffered(Track->bClosed, Track->Length()))
+			{
+				Road = I;
+			}
+			else if (TourRoute < 0 && (Loop < 0 || Track->Length() < RiderPawn->Routes[Loop]->Length()))
+			{
+				Loop = I;
+			}
+		}
+		TourRoute = Loop;
+		TourChange = Road;
+		Menu->SetPendingRoute(Road != INDEX_NONE ? Road : Loop);
+		break;
+	}
+	case 1:
+		if (TourChange != INDEX_NONE)
+		{
+			Shot(TEXT("no_loop"));
+		}
+		break;
+	case 2: Menu->SetPendingRoute(TourRoute); break;
+	case 3: Click(TEXT("pacer_prev")); break; // back from Solo: Race
+	case 4: Click(TEXT("race_laps_dn")); break;
+	case 5: Shot(TEXT("choice")); break;
+	case 6: Click(TEXT("start")); break;
+	case 7: Shot(TEXT("grid")); break;
+	case 8:
+		if (!RideUntil(Done > 0.3))
+		{
+			return;
+		}
+		break;
+	case 9: Shot(TEXT("mid")); break;
+	case 10:
+		ShowPause();
+		UE_LOG(LogTemp, Display, TEXT("RIDE race tour: paused at %.0f m"), Race.DoneM);
+		break;
+	case 11: Shot(TEXT("paused")); break;
+	case 12:
+		UE_LOG(LogTemp, Display, TEXT("RIDE race tour: resumed at %.0f m"), Race.DoneM);
+		Click(TEXT("resume"));
+		break;
+	case 13:
+		if (!RideUntil(Race.bLastLap && Done > 0.7))
+		{
+			return;
+		}
+		break;
+	case 14: Shot(TEXT("last_lap")); break;
+	case 15:
+		if (!RideUntil(Race.bFinished))
+		{
+			return;
+		}
+		break;
+	case 16: Shot(TEXT("result")); break;
+	case 17: ShowRoutes(); break;
+	case 18: Click(TEXT("start")); break; // Confirm: the next race
+	case 19: Shot(TEXT("second")); break;
+	case 20: ShowPause(); break;
+	case 21: Click(TEXT("end")); break;
+	case 22: Shot(TEXT("summary")); break;
+	default: Quit(); break;
+	}
+	++TourStep;
+}
+
 void ARidePlayerController::SharedTour()
 {
 	ARidePawn* RiderPawn = Rider();
@@ -971,6 +1077,12 @@ void ARidePlayerController::Tour()
 			Quit();
 		}
 		++TourStep;
+		return;
+	}
+	static const bool bRace = FParse::Param(FCommandLine::Get(), TEXT("RideTourRace"));
+	if (bRace)
+	{
+		RaceTour();
 		return;
 	}
 	static const bool bKit = FParse::Param(FCommandLine::Get(), TEXT("RideTourKit"));

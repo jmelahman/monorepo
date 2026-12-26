@@ -896,7 +896,7 @@ int32 URideOverlay::NativePaint(const FPaintArgs& Args, const FGeometry& Geometr
 			}
 		}
 
-		// ---- Under telemetry / segment: RoboPacer pill (when active) --------------------------------
+		// ---- Under telemetry / segment: RoboPacer or race pill (when active) ------------------------
 		const bool bRace = Pawn->RaceActive();
 		if (bRace || Pawn->PacerActive())
 		{
@@ -933,6 +933,23 @@ int32 URideOverlay::NativePaint(const FPaintArgs& Args, const FGeometry& Geometr
 				const float Dx = PillX + PillW - 12.f - TagW;
 				P.Round(Dx, PillY + 6.f, TagW, 20.f, 6.f, Accent);
 				P.Digits(Dx + TagW * 0.5f, PillY + 20.f, TagTxt, P.Font("Bold", 11.f), BadgeText, EAlign::Centre);
+			}
+
+			// The result, held up for a while after the line; the pill keeps it.
+			const Veloverse::FRaceState Race = bRace ? Pawn->RaceState() : Veloverse::FRaceState();
+			if (Race.bFinished && Race.SinceS < 20.0)
+			{
+				const float CardW = 320.f, CardH = 150.f, CardX = (W - CardW) * 0.5f, CardY = PillY + 44.f;
+				const float Mx = CardX + CardW * 0.5f;
+				P.Panel(CardX, CardY, CardW, CardH, 14.f);
+				P.Text(Mx, CardY + 28.f, TEXT("RACE RESULT"), P.Font("Bold", 11.f, 0.06f), Dim, EAlign::Centre);
+				const FString Place = FString::Printf(TEXT("%s of %d"),
+				                                      UTF8_TO_TCHAR(Veloverse::RacePlace(Race.Place).c_str()), Race.Of);
+				P.Text(Mx, CardY + 70.f, Place, P.Font("Bold", 32.f), Accent, EAlign::Centre);
+				P.Text(Mx, CardY + 104.f, UTF8_TO_TCHAR(Veloverse::RaceClock(Race.TimeS).c_str()), P.Font("Bold", 20.f),
+				       Ink, EAlign::Centre);
+				P.Text(Mx, CardY + 130.f, UTF8_TO_TCHAR(Veloverse::RaceGapLine(Race).c_str()), P.Font("Bold", 13.f), Dim,
+				       EAlign::Centre);
 			}
 		}
 		if (bCombined)

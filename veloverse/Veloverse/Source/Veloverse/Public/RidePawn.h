@@ -10,6 +10,7 @@
 #include "RideRain.h"
 #include "PacerGroup.h"
 #include "RaceGroup.h"
+#include "RaceMenu.h"
 #include "RideRecord.h"
 #include "RiderMotion.h"
 #include "RiderShapes.h"
@@ -156,14 +157,17 @@ public:
 	FRideCyclistVisual PrGhostVisual;
 	float GhostPedalPhase = 0.f;
 	void SetupPacer(bool bWithLeadIn = true);
-	bool SetupRace(int32 Laps);
+	bool SetupRace(int32 Laps, float Wkg);
 	void LogRace(float Dt);
 	void LogPacer(float Dt);
 	void PlacePacer();
 	void SetupPrGhost();
 	void PlacePrGhost(float Dt);
 	const std::vector<Veloverse::FPacerRider>& RoboRiders() const { return Race.Active() ? Race.All() : Pacer.All(); }
-	FString RaceLine() const; // the race so far, for the HUD
+	FString RaceLine() const;
+	// The field's W/kg as the menu shows it, and the player's race as the HUD does.
+	float RaceFieldWkg() const { return Veloverse::RaceWkg(Profile.RaceWkg, Ftp, Profile.WeightKg); }
+	Veloverse::FRaceState RaceState() const { return Veloverse::RaceStateOf(Race); } // the race so far, for the HUD
 	bool RaceActive() const { return Race.Active(); }
 	bool RaceBell() const { return Race.Active() && Race.LastLap(Race.PlayerIdx()) && !Race.Player().Finished(); }
 	bool PacerActive() const { return Pacer.Active() && !(Workout.Active() && !Workout.Done()); }

@@ -73,6 +73,7 @@ private:
 	void StravaTour();
 	void PauseTour();
 	void SharedTour();
+	void RaceTour();
 	void DetectQualityOnFirstLaunch();
 	void UseCursor();
 	void Open(ERideMenuPage Page);
