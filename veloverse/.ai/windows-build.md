@@ -164,11 +164,46 @@ If the host's free disk falls below 12 GB (`VM_MIN_DISK_GB`), it stops the build
 shuts the VM down. After a failed copy the package stays in the VM: run it again for the same
 commit with `VM_FETCH_ONLY=1` to copy without building.
 
+The final v1.1.0 package (commit 81b78ba58, warm guest) took 582 s in all, 390 s of it packaging,
+with 25 GB free on the host before and 22 GB after.
+
 **The empty `out\1.0.0`:** the v1.0.0 tag run (7 Dec, run 47801145103) built the game
 (`BUILD SUCCESSFUL`) and then failed while splitting the release zip (a `[char]` cast in a step
 since removed). What is left in the folder is 0.4 GB in one file, which fits `Veloverse.pdb`, so
 `Windows\` seems to have been removed afterwards (the folder last changed on 21 Dec). The script
 lists the folder when it runs, to confirm.
+
+## Start the package once
+
+`scripts/windows/vm_smoke.sh [DEPOT]` (default `<cache>/steam/depots/windows`) starts the packaged
+game in the VM, inside one Unreal kanban job:
+
+```bash
+kanban job submit --resource unreal --expect 14m -- bash scripts/windows/vm_smoke.sh
+```
+
+It attaches the depot folder to the running VM as a second read-only virtiofs share (`--live`, so
+the definition is unchanged, and it diffs `dumpxml --inactive` to show that), mounts it as `W:` and
+runs `Veloverse\Binaries\Win64\Veloverse.exe` as SYSTEM: a ride under `-nullrhi`, then the start
+screen under software rendering (`-warp -RenderOffscreen`). Logs, screenshots and `run.txt` (the
+exit code) land in the ticket's scratch folder (`VM_OUT`). Nothing is copied into the guest.
+`-UserDir` moves `Saved` off the read-only share.
+
+On 26 Dec, with the 81b78ba58 package:
+
+- `null`: the DLLs loaded, the paks mounted, `L_World` loaded, a 30 s ride covered 180 m and the
+  game exited 0.
+- `warp`: the first-run start screen rendered (screenshot). WARP draws a frame in many seconds, so
+  the menu tour gets no further before the 300 s limit.
+- A ride under WARP (`VM_SMOKE_RUNS=ride`) ran 3.2 s of game time without a crash, and was stopped
+  at 240 s before its screenshot reached the disk.
+- The log has `Failed to load cursor 'Menu/Cursors/Arrow'` although the files are in the package;
+  it may come from running offscreen (not checked).
+
+**VC++ runtime:** `Veloverse.exe` imports `MSVCP140.dll`, `VCRUNTIME140.dll` and
+`VCRUNTIME140_1.dll`, and the depot ships none of them. The VM has them (14.50, from Visual Studio),
+so a start there does not show that a clean PC can start the game: Steam has to install the
+Visual C++ x64 redistributable.
 
 ## First runs
 

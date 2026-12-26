@@ -13,7 +13,9 @@ upload from Windows keeps its executable bit is unknown: upload the Linux depot 
 
 ## Redistributables
 - Windows: Microsoft Visual C++ x64 redistributable (the depot leaves out Unreal's prerequisite
-  installer). Anything else: unknown, not tried on a clean Windows.
+  installer). Needed: `Veloverse.exe` imports `MSVCP140.dll`, `VCRUNTIME140.dll` and
+  `VCRUNTIME140_1.dll`, and the depot ships none of them, so set the redistributable in Steamworks.
+  Anything else: unknown, not tried on a clean Windows.
 - Linux: none set. Bluetooth loads the system's libdbus at run time. Behaviour in the Steam Linux
   Runtime: unknown.
 - No Steamworks SDK integration and no Windows code signing. Never launched through Steam.
@@ -119,5 +121,6 @@ From UnrealPak's listing of its containers, matched by asset name. A v1.1.0 pack
 - Recorded sounds, new music and cues; complete sound credits.
 
 ## Still unknown
-Windows package, performance and disk size; clean-machine redistributables; launch through Steam;
+Windows performance, looks and opening a window (the 81b78ba58 package has only run offscreen in a
+VM with no GPU: `.ai/windows-build.md`); clean-machine redistributables; launch through Steam;
 Steam Deck; physical controllers; the licence points above.

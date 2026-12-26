@@ -9,10 +9,11 @@
 # run. Nothing is copied into the guest; the logs and screenshots the game writes there come back
 # to VM_OUT and are removed. Shuts the VM down however it ends. Never calls virsh destroy.
 #
-# Runs, in VM_SMOKE_RUNS (default "null warp ride"):
+# Runs, in VM_SMOKE_RUNS (default "null warp"):
 #   null  -nullrhi: the DLLs load, the paks mount, the world loads and a ride runs
 #   warp  software rendering (Direct3D WARP), offscreen: the start screen and menus (-RideTour)
-#   ride  software rendering, offscreen: a ride with screenshots (-RideShots)
+#   ride  software rendering, offscreen: a ride with screenshots (-RideShots); not in the default,
+#         as WARP is too slow for it to finish in the limit
 #
 # The guest has no GPU: this says nothing about looks or speed, nor about opening a window.
 #
@@ -33,7 +34,7 @@ boot_timeout_s=${VM_BOOT_TIMEOUT:-300}
 shutdown_timeout_s=${VM_SHUTDOWN_TIMEOUT:-300}
 min_disk_gb=${VM_MIN_DISK_GB:-6}
 disk_path=${VM_DISK_PATH:-/var/lib/libvirt/images}
-runs=${VM_SMOKE_RUNS:-null warp ride}
+runs=${VM_SMOKE_RUNS:-null warp}
 null_s=${VM_NULL_TIMEOUT:-180}
 warp_s=${VM_WARP_TIMEOUT:-300}
 ride_s=${VM_RIDE_TIMEOUT:-240}
