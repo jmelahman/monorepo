@@ -48,6 +48,41 @@ Still missing:
 - A launch through Steam on either platform. Nothing has been uploaded.
 - The unknowns listed at the end of `STORE-FACTS.md`.
 
+## Store screenshots
+
+In `screenshots/`, numbered in store order. All are 2560x1440 PNG frames of the game at Epic
+quality with the normal HUD, unretouched. `06-ride-summary.png` is still to come.
+
+| File | Scene | Tour metre | Time of day, weather | Seconds in | Extra flags |
+| --- | --- | --- | --- | --- | --- |
+| `01-coast-road.png` | Bay seen from the Greenwood road | 19475 | 2, 1 | 14 | `-RideSunPitch=34 -RideFogMul=2.6 -RideTreeCull=800` |
+| `02-robopacers-bridge.png` | Group of RoboPacers on the bridge to Vael | 26750 | 1, 1 | 12 | `-RideSunYaw=-41 -RideSunPitch=16 -RidePacer=2 -RideFogMul=0.6`, camera `-17,0.6,4.6,3,58` |
+| `03-the-moor.png` | The Moor | 62950 | 2, 1 | 28 | `-RideSunPitch=30 -RideTreeCull=900` |
+| `04-rain-workout.png` | Sweet Spot workout in the rain | 71000 | 3, 3 | 24 | `-RideWorkout=Sweet -RideWorkoutSkip=593` |
+| `05-greenwood.png` | Greenwood | 19475 | 2, 1 | 24 | as 01 |
+| `07-the-coast.png` | The Coast, Harbor Isle | 14600 | 2, 1 | 20 | `-RideTreeCull=900` |
+| `08-harbor-lakefront.png` | Harbor lakefront and skyline | 72705 | 2, 1 | 12 | |
+| `09-vael-climb.png` | Climb in Vael | 33500 | 2, 1 | 12 | |
+| `10-frostholm-snow.png` | Snow falling on Frostholm | 40265 | 2, 3 | 12 | |
+| `11-lamplit-rain.png` | Lakefront lamps and headlight, evening rain | 73200 | 3, 3 | 20 | |
+| `12-greenwood-trail.png` | Greenwood forest | 22500 | 2, 1 | 28 | `-RideSunPitch=42 -RideTreeCull=900` |
+| `13-harbor-dusk.png` | Lakefront at dusk, lamps on | 73200 | 3, 1 | 20 | |
+
+11 and 13 are the game's own Evening setting; there is no later time of day to choose, and a sun
+forced below the horizon came out almost black.
+
+To shoot one again, inside `vv` from `veloverse/`, as a kanban job on the `unreal` resource, after
+`scripts/build_editor.sh`:
+
+    OC_CVARS=r.VolumetricRenderTarget=0 OC_RES=2560x1440 OC_TIMEOUT=500 OC_OUT=OUT \
+      bash scripts/ride_test.sh 230 SECONDS METRE -RideView=2 -RideQuality=3 \
+      -RideCVars=r.ScreenPercentage=100 -RideMotion=2 -RideSway -RideFtp=260 \
+      -RideTimeOfDay=TIME -RideWeather=WEATHER -Benchmark -FPS=24 \
+      "-ExecCmds=r.Streaming.FullyLoadUsedTextures 1,grass.CullDistanceScale 2.5" EXTRA
+
+The camera of 02 is `-RideCine=track,` and those numbers, with
+`-RideClip=OUT/clip -RideClipStart=9999 -RideClipFrames=1 -RideClipHud=1`.
+
 ## Capsules, library art and icons
 
 Every file is in `art/`; [contact-sheet.jpg](contact-sheet.jpg) shows them together, including at
