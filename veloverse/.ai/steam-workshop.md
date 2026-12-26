@@ -73,7 +73,7 @@ Step 1 can start now. Step 3 needs the map picker (`the-game-can-load-more-than-
 
 ## Player-made maps, later
 
-Finished Unreal content can carry game logic and is tied to one engine version, so we should not accept it from strangers. A map would instead be data: a height grid, roads, and placements chosen from our own scenery, which the game builds itself. That needs a published format, much larger limits, a way to build land and roads while the game runs, and an editing tool. It is L or bigger and needs its own plan. OpenStreetMap data must be credited.
+See [shared-worlds.md](shared-worlds.md) for the data-only shared worlds plan (post-19 January).
 
 ## Questions for you
 
