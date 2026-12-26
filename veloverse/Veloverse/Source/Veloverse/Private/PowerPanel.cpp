@@ -186,8 +186,7 @@ FShownStat Show(const ARidePawn& Pawn, EPanelStat Stat, const Veloverse::FPanelL
 	}
 	else if (bLoop && Stat == EPanelStat::ClimbLeft)
 	{
-		Shown.Label = TEXT("LAP CLIMB");
-		Shown.Tag = TEXT("LAP");
+		Shown.Tag = TEXT("LEFT"); // "LAP" read as climbed this lap; the label says CLIMB LEFT
 	}
 	Format(Stat, Veloverse::PanelValue(Stat, Pawn.PanelTotals, Live), Shown.Number, Shown.Unit);
 	return Shown;

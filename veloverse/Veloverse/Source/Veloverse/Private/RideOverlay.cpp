@@ -329,7 +329,8 @@ int32 URideOverlay::NativePaint(const FPaintArgs& Args, const FGeometry& Geometr
 					Hi = FMath::Max(Hi, Hs.Last());
 				}
 				const float Span = FMath::Max(Hi - Lo, 20.f);
-				auto YOf = [&](float Metres) { return PY + PH * (0.22f + 0.70f * (1.f - (Metres - Lo) / Span)); };
+				// The top third is the distance's own row: the rider's line and dot stay under it.
+				auto YOf = [&](float Metres) { return PY + PH * (0.32f + 0.60f * (1.f - (Metres - Lo) / Span)); };
 				auto XOf = [&](float Metres) { return PX + PW * (Metres - From) / FMath::Max(To - From, 1.f); };
 				const float Col = PW / Columns;
 				const float RiderX = XOf(Here < From ? Here + LengthM : Here);
@@ -359,8 +360,7 @@ int32 URideOverlay::NativePaint(const FPaintArgs& Args, const FGeometry& Geometr
 						                               : TEXT("+") + Veloverse::Units::Rise(Climb->Rise);
 						const FSlateFontInfo MarkFont = P.Font("Bold", 11.f);
 						const float Half = P.Width(Mark, MarkFont) * 0.5f;
-						P.Text(FMath::Clamp(TopX, PX + Half, PX + PW - Half), FMath::Max(YOf(HeightAt(Peak)) - 6.f, PY + 9.f), Mark, MarkFont,
-						       Ink, EAlign::Centre);
+						P.Text(FMath::Clamp(TopX, PX + Half, PX + PW - Half), PY + 5.f, Mark, MarkFont, Ink, EAlign::Centre);
 					}
 				}
 				if (Pawn->PacerActive())
@@ -390,7 +390,7 @@ int32 URideOverlay::NativePaint(const FPaintArgs& Args, const FGeometry& Geometr
 				}
 				if (RiderX >= PX && RiderX <= PX + PW)
 				{
-					P.Rect(RiderX - 1.f, PY + 4.f, 2.f, PH - 5.f, FLinearColor::White);
+					P.Rect(RiderX - 1.f, PY + 11.f, 2.f, PH - 12.f, FLinearColor::White);
 					P.Round(RiderX - 5.f, YOf(HeightAt(Here)) - 5.f, 10.f, 10.f, 5.f, FLinearColor::White, Hex(0x141414), 2.f);
 				}
 			}
@@ -437,7 +437,7 @@ int32 URideOverlay::NativePaint(const FPaintArgs& Args, const FGeometry& Geometr
 					}
 				}
 			}
-			const float Gap = 3.f, Foot = Top + 116.f;
+			const float Gap = 3.f, Foot = Top + 120.f; // the tick stays clear of the names above
 			const int32 Parts = FMath::Max(Stretches.Num(), 1);
 			const float Usable = Inner - Gap * (Parts - 1);
 			float Sx = X0;
@@ -455,7 +455,7 @@ int32 URideOverlay::NativePaint(const FPaintArgs& Args, const FGeometry& Geometr
 			}
 			// Where you are along it, a tick through the bar.
 			const float Done = Usable * FMath::Clamp(Here / FMath::Max(LengthM, 1.f), 0.f, 1.f) + Gap * FMath::Max(In, 0);
-			P.Rect(X0 + Done - 1.f, Foot - 12.f, 2.f, 12.f, FLinearColor::White);
+			P.Rect(X0 + Done - 1.f, Foot - 11.f, 2.f, 11.f, FLinearColor::White);
 		}
 
 		// ---- Bottom left: Tab · Dock hint in Free Look while HUD is on --------------------------------
