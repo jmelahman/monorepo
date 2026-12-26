@@ -8002,10 +8002,10 @@ SNOW_PASS_COVER = 140  # of 255 on the Snow layer: the ground reads as snow from
 WINTER_REACH = 3  # samples around a plant that count as its ground (make_world_level's)
 
 
-def _snow_near(g):
-    """The most painted Snow (0-255) within WINTER_REACH samples of each."""
+def _snow_near(g, reach=WINTER_REACH):
+    """The most painted Snow (0-255) within `reach` samples of each."""
     snow = np.memmap(f"{SRC}/Snow.r8", np.uint8, "r", shape=(g.n, g.n))
-    return ndimage.maximum_filter(np.asarray(snow), 2 * WINTER_REACH + 1)
+    return ndimage.maximum_filter(np.asarray(snow), 2 * reach + 1)
 
 
 def _snow_at(g, x, y):
@@ -8055,6 +8055,19 @@ def winter_only(items, g):
         flush=True,
     )
     return out
+
+
+def snowed_feet(items, g):
+    """`items` without the root mats (TreeFeet) on painted snow, which would bury them: a flat
+    brown disc 2-3 m across lay on the white, and stood off it wherever a bank's edge curves."""
+    snow = _snow_near(g, 1)  # the paint fades over a sample, and a mat reaches 1.8 m
+    kept = [
+        r
+        for r in items
+        if r[0] != "TreeFeet" or _litter_at(snow, g, r[2] / 100, r[3] / 100) < WINTER_SNOW
+    ]
+    print(f"snowed_feet: {len(items) - len(kept)} root mats on snow dropped", flush=True)
+    return kept
 
 
 def snow_pass(out, g, bio, road, rng, taken):
@@ -8335,7 +8348,7 @@ def main(allow_guardrail_fallback=False):
     birch_view(out, g, road)
     moor_hill(out, g, road)
     out.items, _counts = seat_moor(out.items, g, bio)
-    out.items = winter_only(out.items, g)
+    out.items = snowed_feet(winter_only(out.items, g), g)
     out.items = seat_rest(closed_banks(out.items, out.meshes), g, bio)
     out.meshes.setdefault(f"{WINTER_ROCKS}/SM_Rock_12", f"{WINTER_ROCKS}/SM_Rock_12")
     out.items = clear_road(out.items, out.meshes, g)
@@ -8365,11 +8378,13 @@ def main(allow_guardrail_fallback=False):
 
 
 def reseat():
-    """Seats the rocks and banks of the existing features.json, leaving all else in it as it is."""
+    """Seats the rocks and banks of the existing features.json and drops its root mats on snow,
+    leaving all else in it as it is."""
     g, bio = Ground(), Biomes()
     with open(f"{SRC}/features.json") as f:
         spec = json.load(f)
-    items = seat_rest(closed_banks(spec["items"], spec["meshes"]), g, bio)
+    items = snowed_feet(spec["items"], g)
+    items = seat_rest(closed_banks(items, spec["meshes"]), g, bio)
     items = clear_road(items, spec["meshes"], g)
     items.sort(key=lambda r: (r[0], r[1]))
     print(f"reseat: {len(spec['items'])} placed before, {len(items)} now", flush=True)
@@ -8410,7 +8425,8 @@ if __name__ == "__main__":
     parser.add_argument(
         "--reseat",
         action="store_true",
-        help="Only seat the rocks and snow banks of the existing features.json.",
+        help="Only seat the rocks and snow banks of the existing features.json, and drop its root"
+        " mats on snow.",
     )
     args = parser.parse_args()
     if args.reseat:

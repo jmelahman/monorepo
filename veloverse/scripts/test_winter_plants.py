@@ -68,6 +68,19 @@ def test_ferns_and_moss_go_from_snow_and_nowhere_else(monkeypatch):
     assert cairn == white[2]
 
 
+def test_root_mats_go_from_snow_and_nowhere_else(tmp_path, monkeypatch):
+    snow = np.zeros((21, 21), np.uint8)
+    snow[:, 15:] = mf.WINTER_SNOW  # from x = 35 m at 7 m a sample
+    snow.tofile(tmp_path / "Snow.r8")
+    monkeypatch.setattr(mf, "SRC", str(tmp_path))
+    g = types.SimpleNamespace(n=21, spacing=7.0)
+    roots = mf.ms("forest", "nordic_forest_ground_patch_root")
+    bare, edge, white = (item("TreeFeet", roots, x) for x in (0, 28, 40))
+    fern = item("Undergrowth", FERN, 40)
+    # The mat a sample from the snow goes too: the paint fades across it.
+    assert mf.snowed_feet([bare, edge, white, fern], g) == [bare, fern]
+
+
 def test_snow_a_few_samples_away_counts(mw, tmp_path, monkeypatch):
     snow = np.zeros((21, 21), np.uint8)
     snow[10, 10] = 200
