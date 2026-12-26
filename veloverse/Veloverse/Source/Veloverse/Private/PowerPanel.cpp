@@ -243,8 +243,7 @@ void PaintRow(const FPainter& P, Veloverse::EPanelIcon Icon, const FString& Tag,
 	P.Text(X + PanelNumberX + NumberW + Gap, Line, Unit, P.Font("Medium", UnitPx * Scale), PanelDim);
 }
 
-void PaintBigPower(const FPainter& P, float X, float Right, float Line, const FString& Number, int32 Zone,
-                   const TCHAR* Tag)
+void PaintBigPower(const FPainter& P, float X, float Right, float Line, const FString& Number, int32 Zone)
 {
 	// Sized on four equal digit cells, tightened slightly (0.95) so '1' does not look loose while
 	// leaving clear space between '00' (Inter Black ink is ~91% of its widest advance).
@@ -253,15 +252,11 @@ void PaintBigPower(const FPainter& P, float X, float Right, float Line, const FS
 	const float Widest = FMath::Max(1.f, 4.f * P.DigitCell(Trial, BigPowerCell));
 	const float Px = 60.f * (PanelWide - 2.f * PanelPad - PanelBadgeWide - 3.f) / Widest;
 	const float UnitX = X + P.Digits(X, Line, Number, P.Font("Black", Px), PanelInk, EAlign::Left, BigPowerCell) + 4.f;
-	const float UnitW = P.Text(UnitX, Line, TEXT("W"), P.Font("Bold", 19.f), PanelInk);
-	if (Tag)
-	{
-		P.Text(UnitX + UnitW * 0.5f, Line - 17.5f, Tag, P.Font("Bold", 10.f, 0.04f), PanelDim, EAlign::Centre);
-	}
+	P.Text(UnitX, Line, TEXT("W"), P.Font("Bold", 19.f), PanelInk);
 	if (Zone >= 0)
 	{
-		// Level with the digits' tops, or a little over them to leave the tag room when four digits put it there.
-		const float Top = Line - 0.727f * Px - (Tag ? 5.5f : 0.f);
+		// Level with the digits' tops.
+		const float Top = Line - 0.727f * Px;
 		P.Round(Right - PanelBadgeWide, Top, PanelBadgeWide, 16.f, 5.f, Hex(PanelZoneHex[Zone]));
 		P.Text(Right - PanelBadgeWide * 0.5f, Top + 12.2f, FString::Printf(TEXT("Z%d"), Zone + 1), P.Font("Bold", 12.f), PanelBadgeText, EAlign::Centre);
 	}
@@ -289,7 +284,7 @@ void Paint(const FPainter& P, const FPlace& At, const ARidePawn& Pawn, float Wat
 		const std::optional<double> Power = Veloverse::PanelPower(Pawn.PanelTotals, Pawn.PanelLive(Watts), b3s);
 		const int32 Zone = Power ? Pawn.Zone(static_cast<float>(*Power)) : -1;
 		PaintBigPower(P, X + PanelPad, X + Wide - PanelPad, Y + 62.f,
-		              Power ? FString::Printf(TEXT("%.0f"), *Power) : FString(TEXT("–")), Zone, b3s ? TEXT("3S") : nullptr);
+		              Power ? FString::Printf(TEXT("%.0f"), *Power) : FString(TEXT("–")), Zone);
 		const float Gap = 3.f, Bar = (Wide - 2.f * PanelPad - 6.f * Gap) / 7.f, Foot = Y + 82.f;
 		for (int32 I = 0; I < 7; ++I)
 		{

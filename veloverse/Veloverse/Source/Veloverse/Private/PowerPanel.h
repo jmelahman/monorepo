@@ -43,9 +43,9 @@ void PaintRow(const VeloversePaint::FPainter& P, Veloverse::EPanelIcon Icon, con
               const FLinearColor& MarkColour, const FLinearColor& NumberColour);
 
 // The big number from X on the baseline Line, one size for any digits, with the W straight
-// after it and the tag over the W. The zone's badge (none below 0) ends at Right, clear of both under four digits.
+// after it. The zone's badge (none below 0) ends at Right, clear of both under four digits.
 void PaintBigPower(const VeloversePaint::FPainter& P, float X, float Right, float Line, const FString& Number,
-                   int32 Zone, const TCHAR* Tag = nullptr);
+                   int32 Zone);
 
 // The big number's area, which switches it when clicked in the settings preview.
 FBox2f BigNumber(const FPlace& At);
