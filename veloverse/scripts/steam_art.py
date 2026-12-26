@@ -170,6 +170,16 @@ LAYOUTS = (
         at=(0.5, 1.0),
         **VALLEY_GRADE,
     ),
+    # Steam tints this blue, fades its edges and covers the middle with the page. Without it,
+    # Steam uses a screenshot, HUD and all.
+    Layout(
+        "page_background.png",
+        (1438, 810),
+        "Page background",
+        capture="vael-valley-hero.jpg",
+        span=0.998,
+        **VALLEY_GRADE,
+    ),
     Layout("library_logo.png", (1280, 720), "Library logo", kind="logo"),
     Layout("shortcut_icon.png", (256, 256), "Shortcut icon", kind="icon"),
     Layout("app_icon.jpg", (184, 184), "App icon", kind="icon"),

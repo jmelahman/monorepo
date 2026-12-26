@@ -94,6 +94,7 @@ the sizes Steam displays them.
 | `small_capsule.png` | 462x174 | PNG | Store small capsule |
 | `main_capsule.png` | 1232x706 | PNG | Store main capsule |
 | `vertical_capsule.png` | 748x896 | PNG | Store vertical capsule |
+| `page_background.png` | 1438x810 | PNG | Store page background; without it Steam uses a screenshot, HUD and all |
 | `library_capsule.png` | 600x900 | PNG | Library capsule |
 | `library_header.png` | 920x430 | PNG | Library header |
 | `library_hero.png` | 3840x1240 | PNG | Library hero: no text or logo |

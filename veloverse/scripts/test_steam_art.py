@@ -20,6 +20,7 @@ WANTED = {
     "library_capsule.png": (600, 900),
     "library_header.png": (920, 430),
     "library_hero.png": (3840, 1240),
+    "page_background.png": (1438, 810),
     "library_logo.png": (1280, 720),
     "shortcut_icon.png": (256, 256),
     "app_icon.jpg": (184, 184),
