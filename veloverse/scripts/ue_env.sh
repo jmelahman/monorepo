@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # What every script that starts Unreal shares: no core dumps, the check that it runs inside vv,
 # and the one choice of the shared derived data cache. Source it, or run it to start a command on
-# that cache: scripts/ue_env.sh COMMAND [ARGS...]
+# that cache: scripts/ue_env.sh [--isolate] [--profile FILE] [--rides-dir DIR] [--] COMMAND [ARGS...]
 # Callers run under their own "set -e", "-u" and "pipefail": everything here has to work under each.
 #
 # OC_DDC_MIN_MB is the size a cache needs to count as warm (default 4000). 0 also takes a cold or
@@ -64,16 +64,53 @@ ue_ddc() {
 	exit 1
 }
 
-# Gives Unreal a private writable HOME when ~/.config/Epic is read-only. Sets ue_home (empty when
-# the real Epic config is writable) and ue_home_fd (an open flock on $ue_home/.veloverse-lock
+# Gives Unreal a private writable HOME when ~/.config/Epic is read-only, or always when --isolate,
+# --profile FILE, or --rides-dir DIR is given (populating .config/Veloverse/profile.json with a
+# clean capture profile or the caller's own, and optionally copying ride files). Sets ue_home (empty
+# when no private home was needed) and ue_home_fd (an open flock on $ue_home/.veloverse-lock
 # inherited by child processes so concurrent launches never prune a live home, even across vv
 # sandboxes or after the shell is killed). Call before replacing HOME.
 ue_private_home() {
 	ue_home=
 	ue_home_fd=
-	local need cache prune_fd rc=0
-	need=$(python3 "$1/ue_config.py" --check) || return 1
-	[ "$need" = 1 ] || return 0
+	local dir=$1 isolate=0 profile='' rides='' extra=() need cache prune_fd rc=0
+	shift
+	while [ $# -gt 0 ]; do
+		case $1 in
+		--isolate) isolate=1 ;;
+		--profile)
+			[ $# -ge 2 ] || {
+				echo "ue_private_home: --profile needs a file" >&2
+				return 2
+			}
+			profile=$2
+			isolate=1
+			shift
+			;;
+		--rides-dir)
+			[ $# -ge 2 ] || {
+				echo "ue_private_home: --rides-dir needs a folder" >&2
+				return 2
+			}
+			rides=$2
+			isolate=1
+			shift
+			;;
+		*)
+			echo "ue_private_home: unknown option: $1" >&2
+			return 2
+			;;
+		esac
+		shift
+	done
+	if [ "$isolate" -eq 0 ]; then
+		need=$(python3 "$dir/ue_config.py" --check) || return 1
+		[ "$need" = 1 ] || return 0
+	else
+		extra+=(--isolate)
+		[ -z "$profile" ] || extra+=(--profile "$profile")
+		[ -z "$rides" ] || extra+=(--rides-dir "$rides")
+	fi
 	cache=${XDG_CACHE_HOME:-}
 	[[ $cache == /* ]] || cache=$HOME/.cache
 	cache=$cache/veloverse/unreal
@@ -85,7 +122,7 @@ ue_private_home() {
 		exec {prune_fd}>&-
 		return 1
 	}
-	ue_home=$(python3 "$1/ue_config.py" --prune-locked) || rc=$?
+	ue_home=$(python3 "$dir/ue_config.py" --prune-locked "${extra[@]}") || rc=$?
 	if [ "$rc" -eq 0 ] && [ -n "$ue_home" ]; then
 		if ! { exec {ue_home_fd}>>"$ue_home/.veloverse-lock" && flock -x -n "$ue_home_fd"; }; then
 			rc=1
@@ -115,6 +152,42 @@ ue_home_release() {
 }
 
 if [[ ${BASH_SOURCE[0]} == "$0" ]]; then
+	isolate_args=()
+	while [ $# -gt 0 ]; do
+		case $1 in
+		--isolate)
+			isolate_args+=(--isolate)
+			shift
+			;;
+		--profile)
+			[ $# -ge 2 ] || {
+				echo "ue_env: --profile needs a file" >&2
+				exit 2
+			}
+			isolate_args+=(--profile "$2")
+			shift 2
+			;;
+		--rides-dir)
+			[ $# -ge 2 ] || {
+				echo "ue_env: --rides-dir needs a folder" >&2
+				exit 2
+			}
+			isolate_args+=(--rides-dir "$2")
+			shift 2
+			;;
+		--)
+			shift
+			break
+			;;
+		*) break ;;
+		esac
+	done
 	ue_ddc
+	if [ ${#isolate_args[@]} -gt 0 ]; then
+		ue_private_home "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)" "${isolate_args[@]}" || exit 1
+		trap ue_home_release EXIT
+		env HOME="$ue_home" XDG_CONFIG_HOME="$ue_home/.config" "$@"
+		exit $?
+	fi
 	exec "$@"
 fi

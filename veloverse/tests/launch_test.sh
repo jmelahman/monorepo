@@ -25,8 +25,10 @@ run() {
 }
 says() { grep -q -F -- "$1" "$tmp/output" || fail "did not say: $1"; }
 
-mkdir -p "$tmp/engine/Engine/Binaries/Linux" "$tmp/workspace/ue/Veloverse" "$tmp/home/.config/Epic"
+mkdir -p "$tmp/engine/Engine/Binaries/Linux" "$tmp/workspace/ue/Veloverse" "$tmp/home/.config/Epic" "$tmp/home/.config/Veloverse/Rides"
 export HOME=$tmp/home OC_SCRATCH_ROOT=$tmp/scratch OC_SCRATCH_TICKET=launch
+printf '{"fps": true, "imperial": true, "xp": 777}\n' >"$HOME/.config/Veloverse/profile.json"
+printf '{"route": "User Ride"}\n' >"$HOME/.config/Veloverse/Rides/mine.json"
 ue=$tmp/workspace/ue
 # The stub records how it was started, and writes a CSV profile where a game would.
 cat >"$tmp/engine/Engine/Binaries/Linux/UnrealEditor" <<'STUB'
@@ -34,6 +36,12 @@ cat >"$tmp/engine/Engine/Binaries/Linux/UnrealEditor" <<'STUB'
 printf '%s\n' "$@" >"$STUB/args"
 ulimit -c >"$STUB/core"
 printf '%s\n' "${UE_LocalDataCachePath:-}" >"$STUB/ddc"
+printf '%s\n' "$HOME" >"$STUB/seen_home"
+printf '%s\n' "${XDG_CONFIG_HOME:-}" >"$STUB/xdg"
+rm -f "$STUB/profile.json" "$STUB/rides"
+cfg=${XDG_CONFIG_HOME:-$HOME/.config}
+[ ! -f "$cfg/Veloverse/profile.json" ] || cp "$cfg/Veloverse/profile.json" "$STUB/profile.json"
+[ ! -d "$cfg/Veloverse/Rides" ] || ls "$cfg/Veloverse/Rides" >"$STUB/rides"
 csv=$HOME/.config/Epic/Saved/Profiling/CSV/run.csv
 if [[ " $* " == *" -csvCaptureFrames="* && -z ${STUB_NO_CSV:-} ]]; then
 	mkdir -p "${csv%/*}"
@@ -98,6 +106,26 @@ run 0 bash "$scripts/ride_test.sh" 250 5 100 -RideWeather=3
 for arg in -RideWatts=250 -RideShots=5 -RideStart=100 -RideWeather=3; do
 	grep -qx -- "$arg" "$tmp/args" || fail "the editor wasn't given $arg"
 done
+# Even with writable Epic config, ride_test.sh isolates the profile and never exposes user settings/rides.
+[ "$(cat "$tmp/seen_home")" != "$HOME" ] || fail "ride_test ran with the user's HOME"
+[ "$(cat "$tmp/xdg")" = "$(cat "$tmp/seen_home")/.config" ] || fail "ride_test XDG_CONFIG_HOME did not match private HOME"
+grep -q '"fps": false' "$tmp/profile.json" || fail "clean profile did not set fps false"
+grep -q '"imperial": false' "$tmp/profile.json" || fail "clean profile did not set imperial false"
+[ ! -e "$tmp/rides" ] || fail "user rides leaked into ride_test"
+grep -q '"fps": true' "$HOME/.config/Veloverse/profile.json" || fail "user profile was changed"
+[ -f "$HOME/.config/Veloverse/Rides/mine.json" ] || fail "user ride was removed"
+# OC_PROFILE overrides the clean profile (and relative paths resolve before cd).
+printf '{"xp": 55, "set_up": true, "fps": false}\n' >"$tmp/custom_profile.json"
+run 0 env OC_PROFILE="$tmp/custom_profile.json" bash "$scripts/ride_test.sh" 220 10
+cmp -s "$tmp/custom_profile.json" "$tmp/profile.json" || fail "OC_PROFILE was not copied"
+# ue_env.sh --isolate / --profile isolate direct commands and clean up afterwards.
+# shellcheck disable=SC2016 # expanded by the inner bash
+run 0 bash "$scripts/ue_env.sh" --isolate -- bash -c 'grep -q "\"fps\": false" "$XDG_CONFIG_HOME/Veloverse/profile.json" && [ "$HOME" != "$1" ] && [ ! -d "$XDG_CONFIG_HOME/Veloverse/Rides" ]' _ "$HOME"
+# shellcheck disable=SC2016 # expanded by the inner bash
+run 0 bash "$scripts/ue_env.sh" --profile "$tmp/custom_profile.json" -- bash -c 'cmp -s "$1" "$XDG_CONFIG_HOME/Veloverse/profile.json"' _ "$tmp/custom_profile.json"
+# shellcheck disable=SC2016 # expanded by the inner bash
+run 0 bash -c 'set -u; . "$1/ue_env.sh"; ue_private_home "$1" --isolate; [ -n "$ue_home" ]; [ -f "$ue_home/.config/Veloverse/profile.json" ]; ue_home_release; [ -z "$ue_home" ]' caller "$scripts"
+[ -z "$(find "$HOME/.cache/veloverse/unreal" -maxdepth 1 -name 'home-*' 2>/dev/null)" ] || fail "isolated home left behind"
 mkdir -p "$shared" && cp "$persistent/data" "$shared/"
 run 0 bash "$scripts/ue_env.sh" printenv UE_LocalDataCachePath
 says "$shared"
@@ -252,6 +280,8 @@ dry 1 OC_RIDE_CSV="$tmp/named.csv" -- 220 999
 says "nothing asks for a capture"
 dry 1 OC_TIMEOUT=soon -- 220 10
 says "is not a time"
+dry 1 OC_PROFILE="$tmp/no-such-profile.json" -- 220 10
+says "OC_PROFILE $tmp/no-such-profile.json is not a readable file"
 
 # A trainer the game doesn't list is flagged: it would ride the simulator.
 dry 2 -- 220 10 0 -RideTrainer=phony
@@ -290,6 +320,8 @@ run 2 bash "$scripts/capture_spots.sh" ../a:100
 run 0 env OC_OUT="$spots" STUB_CLIP=1 bash "$scripts/capture_spots.sh" a:100 b:200
 [ -s "$spots/a.png" ] && [ -s "$spots/b.png" ] && [ -e "$spots/a.log" ] && [ ! -e "$spots/a" ] ||
 	fail "not one still and log a place"
+grep -q '"fps": false' "$tmp/profile.json" || fail "capture_spots leaked user profile"
+[ ! -e "$tmp/rides" ] || fail "capture_spots leaked user rides"
 run 0 env OC_OUT="$spots" OC_FRAMES=2 STUB_CLIP=2 bash "$scripts/capture_spots.sh" c:1
 [ -s "$spots/c/f_00001.png" ] || fail "no frames"
 run 1 env OC_OUT="$spots" bash "$scripts/capture_spots.sh" d:1 e:2

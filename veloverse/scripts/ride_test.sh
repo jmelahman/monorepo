@@ -8,6 +8,7 @@
 # OC_DRY_RUN=1 starts no Unreal: it makes the checks, prints the command the real run would use
 # and exits non-zero on anything that run would refuse (and on an unknown -RideTrainer=).
 # OC_MAP picks the level (default /Game/World/L_World). OC_TOUR=1 instead tours the menus (ARidePlayerController's -RideTour) and screenshots each.
+# Runs with an isolated clean profile by default (ue_private_home --isolate); OC_PROFILE=FILE uses FILE as profile.json instead.
 set -u
 here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd) || exit 1
 # Flags that do nothing without another, as FLAG:NEEDED (a trailing = takes a value). The game
@@ -86,6 +87,11 @@ UE=$UE_ROOT/Engine/Binaries/Linux
 PROJECT=$UE_DIR/Veloverse/Veloverse.uproject
 OUT=${OC_OUT:-$(python3 "$here/scratch.py" path ride_test)}
 [ -n "${OC_DRY_RUN:-}" ] || python3 "$here/scratch.py" prune >/dev/null || true
+# Resolve OC_PROFILE before changing into $UE_DIR.
+profile=${OC_PROFILE:-}
+if [ -n "$profile" ]; then
+	[[ $profile == /* ]] || profile=$PWD/$profile
+fi
 cd "$UE_DIR" || exit 1
 caller_res=${OC_RES:-} caller_cvars=${OC_CVARS:-} caller_map=${OC_MAP:-}
 # shellcheck source=/dev/null
@@ -96,6 +102,7 @@ res=${caller_res:-${OC_RES:-1920x1080}}
 map=${caller_map:-${OC_MAP:-/Game/World/L_World}}
 used_cvars=${caller_cvars:-${OC_CVARS:-}}
 echo "ride_test: size $res, level $map, cvars ${used_cvars:-none}"
+echo "ride_test: profile ${profile:-clean}"
 ride=(-RideWatts="${1:-220}" -RideShots="${2:-10,40,80}" -RideStart="${3:-0}" -RideShotDir="$OUT")
 [ -n "${OC_TOUR:-}" ] && ride=(-RideTour="$OUT")
 # The game quits 2 s after its last screenshot, even part way through a CSV capture.
@@ -142,6 +149,9 @@ if [ -n "${OC_DRY_RUN:-}" ]; then
 		[[ ${game_args[*],,} == *csvcaptureframes=* || ${game_args[*],,} == *csvprofile* ]] ||
 			refuse "OC_RIDE_CSV is set but nothing asks for a capture (-csvCaptureFrames=N)"
 	fi
+	if [ -n "$profile" ] && { [ ! -f "$profile" ] || [ ! -r "$profile" ]; }; then
+		refuse "OC_PROFILE $profile is not a readable file"
+	fi
 	[[ ${OC_TIMEOUT:-900} =~ ^[0-9]+(\.[0-9]+)?[smhd]?$ ]] || refuse "OC_TIMEOUT=$OC_TIMEOUT is not a time"
 	printf 'ride_test: would run: timeout %s' "${OC_TIMEOUT:-900}"
 	printf ' %q' "${game[@]}"
@@ -155,12 +165,12 @@ rm -rf "$OUT" && mkdir -p "$OUT" && chmod a+rwx "$OUT"
 # next on-screen play.sh. Put the player's copy back afterwards.
 gus=$UE_DIR/Veloverse/Saved/Config/LinuxEditor/GameUserSettings.ini
 gus_keep=
-# Workers' ~/.config/Epic is read-only: give Unreal a private writable home, as ue_run.sh does.
-ue_private_home "$here" || exit 1
-config_env=()
-if [ -n "$ue_home" ]; then
-	config_env=("HOME=$ue_home" "XDG_CONFIG_HOME=$ue_home/.config")
-fi
+# Always run with a private home and clean profile (or OC_PROFILE) so the user's own settings and
+# rides never leak into capture frames or get modified.
+profile_args=(--isolate)
+[ -z "$profile" ] || profile_args+=(--profile "$profile")
+ue_private_home "$here" "${profile_args[@]}" || exit 1
+config_env=("HOME=$ue_home" "XDG_CONFIG_HOME=$ue_home/.config")
 # A worker's CSV profiles are written under the temporary home: copy this run's to OUT before
 # that goes, however the run ends.
 started=

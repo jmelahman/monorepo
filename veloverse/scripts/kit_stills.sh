@@ -30,24 +30,9 @@ echo "kit_stills: cache $UE_LocalDataCachePath"
 mkdir -p "$UE_DIR/Veloverse/Content/Menu/Kit" || exit 1
 install -m 644 "$here"/../Veloverse/Kit/*.jpg "$UE_DIR/Veloverse/Content/Menu/Kit/" || exit 1
 
-private_home() {
-	rm -rf "$1" && mkdir -p "$1/.config/Veloverse" || return 1
-	python3 - "$here" "$1" <<'PYEOF'
-import json
-import pathlib
-import sys
-
-sys.path.insert(0, sys.argv[1])
-from ue_config import seed_epic
-
-config = pathlib.Path(sys.argv[2]) / ".config"
-src = pathlib.Path.home() / ".config" / "Epic"
-if src.is_dir():
-	seed_epic(src, config / "Epic")
 # Level 13, of the 20 that unlock every bike.
-(config / "Veloverse/profile.json").write_text(json.dumps({"xp": 12700, "set_up": True}) + "\n")
-PYEOF
-}
+profile=$(mktemp) || exit 1
+printf '{"xp": 12700, "set_up": true}\n' >"$profile"
 
 # The engine saves the live scalability and window size to the editor's GameUserSettings.ini as the
 # game exits; put the player's copy back afterwards, as ride_test.sh does.
@@ -55,10 +40,12 @@ gus=$UE_DIR/Veloverse/Saved/Config/LinuxEditor/GameUserSettings.ini
 gus_keep=
 # shellcheck disable=SC2329 # run by the EXIT trap
 cleanup() {
+	rm -f -- "$profile"
 	if [ -n "$gus_keep" ]; then
 		cp -p "$gus_keep" "$gus"
 		rm -f -- "$gus_keep"
 	fi
+	ue_home_release
 }
 trap cleanup EXIT
 if [ -f "$gus" ]; then
@@ -69,24 +56,25 @@ fi
 failed=0
 for size; do
 	out=$OUT/$size
-	home=$out/home
 	log=$out/kit_stills.log
-	rm -rf "$out" && mkdir -p "$out" && private_home "$home" || exit 1
+	rm -rf "$out" && mkdir -p "$out" || exit 1
+	ue_private_home "$here" --profile "$profile" || exit 1
 	game=("$UE/UnrealEditor" "$PROJECT" /Game/World/L_World -game -RenderOffscreen -Unattended
 		-NoLoadingScreen -windowed -ForceRes -resx="${size%x*}" -resy="${size#*x}" -nosplash -log -stdout
 		-FullStdOutLogOutput -RideTrainer=sim -RideTour="$out" -RideTourSettle=30 -RideTourKit)
 	if [ -n "${KIT_CHECK:-}" ]; then
-		cat "$home/.config/Veloverse/profile.json"
+		cat "$ue_home/.config/Veloverse/profile.json"
 		printf 'would launch: %s\n' "${game[*]}"
+		ue_home_release
 		continue
 	fi
-	timeout "${OC_TIMEOUT:-480}" env HOME="$home" XDG_CONFIG_HOME="$home/.config" \
+	timeout "${OC_TIMEOUT:-480}" env HOME="$ue_home" XDG_CONFIG_HOME="$ue_home/.config" \
 		SDL_AUDIODRIVER=dummy SDL_AUDIO_DRIVER=dummy "${game[@]}" >"$log" 2>&1 </dev/null
 	status=$?
 	echo "$size: exit $status"
 	grep -a -E "RIDE (kit|shot)|Kit/|Error|Fatal" "$log" | cut -c30-200 | tail -30
-	cat "$home/.config/Veloverse/profile.json" # what the tour saved
-	rm -rf "$home"
+	cat "$ue_home/.config/Veloverse/profile.json" # what the tour saved
+	ue_home_release
 	[ "$status" -eq 0 ] || failed=1
 	for shot in 00_start 01_outfits 02_helmet 03_jersey 04_bibs 05_socks 06_shoes 07_gloves 08_bike \
 		09_rider 10_rider_female 11_jersey_female 12_jersey_scrolled 13_keys 14_settings_ride; do

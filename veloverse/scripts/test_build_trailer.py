@@ -108,3 +108,16 @@ def test_steam_dry_run_exits_zero():
     )
     assert "OK (0 validation issues)" in proc.stdout
     assert "60.00s" in proc.stdout
+
+
+def test_build_capture_cmd_isolates_profile():
+    bt = _load_module()
+    shot = bt.hero_shots()[0]
+    default_cmd = bt.build_capture_cmd(shot, 1920, 1080, 30, "/tmp/shot")
+    assert default_cmd[0] == "bash"
+    assert default_cmd[1].endswith("scripts/ue_env.sh")
+    assert default_cmd[2:4] == ["--isolate", "--"]
+    assert "--profile" not in default_cmd
+
+    custom_cmd = bt.build_capture_cmd(shot, 1920, 1080, 30, "/tmp/shot", profile="/tmp/p.json")
+    assert custom_cmd[2:6] == ["--isolate", "--profile", "/tmp/p.json", "--"]

@@ -4,6 +4,10 @@ The script comes on stdin and runs as SYSTEM. Its stdout and stderr are printed,
 is its own. The VM needs the org.qemu.guest_agent.0 channel and qemu-ga, which virtio-win's guest
 tools install.
 
+qemu-ga reports a script unfinished (until TIMEOUT_S elapses) while any child process it started
+still holds the stdout or stderr pipe. To launch a background process that outlives the script,
+start it detached through WMI (see ps_start_detached in vm_lib.sh).
+
 usage: vm_exec.py [TIMEOUT_S] < script.ps1    (VM_DOMAIN picks the libvirt domain; default windows)
 """
 

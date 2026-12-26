@@ -77,15 +77,10 @@ fi
 # shellcheck source=ue_env.sh
 source "$HERE/ue_env.sh"
 
-# Isolate Veloverse's rider profile so host preferences (fps counter, imperial units)
-# never burn into Steam trailer frames. Keep Unreal's Epic config via symlink.
-REAL_CONFIG="${XDG_CONFIG_HOME:-$HOME/.config}"
-TRAILER_CONFIG="$OUT_DIR/config"
-mkdir -p "$TRAILER_CONFIG/Veloverse"
-if [[ -d "$REAL_CONFIG/Epic" && ! -e "$TRAILER_CONFIG/Epic" ]]; then
-	ln -s "$REAL_CONFIG/Epic" "$TRAILER_CONFIG/Epic"
-fi
-cat >"$TRAILER_CONFIG/Veloverse/profile.json" <<'JSON'
+# Isolate Veloverse's rider profile via the shared ue_env.sh/ue_config.py helper so host
+# preferences (fps counter, imperial units) never burn into Steam trailer frames.
+TRAILER_PROFILE="$OUT_DIR/trailer_profile.json"
+cat >"$TRAILER_PROFILE" <<'JSON'
 {
 	"ftp_w": 260,
 	"weight_kg": 72,
@@ -103,12 +98,11 @@ cat >"$TRAILER_CONFIG/Veloverse/profile.json" <<'JSON'
 	"difficulty": 50
 }
 JSON
-export XDG_CONFIG_HOME="$TRAILER_CONFIG"
 
 export OC_TRAILER_OUT="$OUT_DIR"
 if [[ $MODE == "retake" ]]; then
 	exec timeout 1050 python3 -I "$REPO/scripts/build_trailer.py" --steam --shots "$SHOT_SUBSET" \
-		--capture-only --encode-and-clean --min-free-gb 13 --out-dir "$OUT_DIR"
+		--capture-only --encode-and-clean --min-free-gb 13 --profile "$TRAILER_PROFILE" --out-dir "$OUT_DIR"
 fi
 exec timeout 1050 python3 -I "$REPO/scripts/build_trailer.py" --steam --batch "$MODE" \
-	--skip-existing --encode-and-clean --min-free-gb 13 --out-dir "$OUT_DIR"
+	--skip-existing --encode-and-clean --min-free-gb 13 --profile "$TRAILER_PROFILE" --out-dir "$OUT_DIR"

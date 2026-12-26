@@ -651,6 +651,131 @@ def test_unreal_home_creates_epic_when_parent_is_read_only():
         assert not (config / "Epic").exists()
 
 
+def test_ue_config_isolate_uses_clean_profile_and_ignores_user_settings():
+    with tempfile.TemporaryDirectory() as tmp:
+        root = pathlib.Path(tmp)
+        home = root / "home"
+        epic = home / ".config" / "Epic" / "UnrealEngine"
+        epic.mkdir(parents=True)
+        (epic / "Install.ini").write_text("seeded")
+        user_veloverse = home / ".config" / "Veloverse"
+        user_rides = user_veloverse / "Rides"
+        user_rides.mkdir(parents=True)
+        user_profile = '{"fps": true, "imperial": true, "xp": 99999}\n'
+        (user_veloverse / "profile.json").write_text(user_profile)
+        (user_rides / "user_ride.json").write_text('{"route": "Secret"}\n')
+        cache = root / "cache"
+
+        # Writable Epic config still isolates when --isolate is requested.
+        scratch = ue_config.prepare_unreal_home(home, cache, isolate=True)
+        assert scratch is not None
+        assert (scratch / ue_config.LOCK_NAME).is_file()
+        assert not (scratch / ".config" / "Epic").is_symlink()
+        assert (scratch / ".config" / "Epic" / "UnrealEngine" / "Install.ini").read_text() == (
+            "seeded"
+        )
+        got = json.loads((scratch / ".config" / "Veloverse" / "profile.json").read_text())
+        assert got == ue_config.CLEAN_PROFILE
+        assert got["fps"] is False
+        assert got["imperial"] is False
+        assert got["set_up"] is True
+        assert not (scratch / ".config" / "Veloverse" / "Rides").exists()
+        assert (user_veloverse / "profile.json").read_text() == user_profile
+        assert (user_rides / "user_ride.json").exists()
+
+        # CLI --default-profile and --isolate match CLEAN_PROFILE.
+        env = {**os.environ, "HOME": str(home), "XDG_CACHE_HOME": str(cache)}
+        default = subprocess.run(
+            ["python3", f"{SCRIPTS}/ue_config.py", "--default-profile"],
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=10,
+            check=True,
+        )
+        assert json.loads(default.stdout) == ue_config.CLEAN_PROFILE
+
+        cli = subprocess.run(
+            ["python3", f"{SCRIPTS}/ue_config.py", "--isolate"],
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=10,
+            check=True,
+        )
+        cli_home = pathlib.Path(cli.stdout.strip())
+        assert json.loads((cli_home / ".config" / "Veloverse" / "profile.json").read_text()) == (
+            ue_config.CLEAN_PROFILE
+        )
+
+
+def test_ue_config_profile_file_and_rides_dir_and_validation():
+    with tempfile.TemporaryDirectory() as tmp:
+        root = pathlib.Path(tmp)
+        home = root / "home"
+        (home / ".config" / "Epic").mkdir(parents=True)
+        cache = root / "cache"
+        custom_profile = root / "custom.json"
+        custom_profile.write_text('{"xp": 42, "set_up": true, "fps": false}\n')
+        rides = root / "rides"
+        rides.mkdir()
+        (rides / "r1.json").write_text('{"route": "Harbor"}\n')
+        (rides / "link.json").symlink_to(custom_profile)
+
+        env = {**os.environ, "HOME": str(home), "XDG_CACHE_HOME": str(cache)}
+        cli = subprocess.run(
+            [
+                "python3",
+                f"{SCRIPTS}/ue_config.py",
+                "--profile",
+                str(custom_profile),
+                "--rides-dir",
+                str(rides),
+            ],
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=10,
+            check=True,
+        )
+        cli_home = pathlib.Path(cli.stdout.strip())
+        assert (cli_home / ".config" / "Veloverse" / "profile.json").read_text() == (
+            custom_profile.read_text()
+        )
+        rides_dst = cli_home / ".config" / "Veloverse" / "Rides"
+        assert sorted(p.name for p in rides_dst.iterdir()) == ["r1.json"]
+
+        # Invalid JSON fails cleanly without leaving a scratch home behind.
+        bad = root / "bad.json"
+        bad.write_text("{not json")
+        fd = ue_config.lock_home(cli_home)
+        try:
+            before = set((cache / "veloverse" / "unreal").glob("home-*"))
+            failed = subprocess.run(
+                ["python3", f"{SCRIPTS}/ue_config.py", "--profile", str(bad)],
+                env=env,
+                capture_output=True,
+                text=True,
+                timeout=10,
+            )
+            assert failed.returncode != 0
+            after = set((cache / "veloverse" / "unreal").glob("home-*"))
+            assert after == before
+        finally:
+            os.close(fd)
+
+
+def test_vm_exec_documents_pipe_and_vm_lib_has_start_detached():
+    win = pathlib.Path(SCRIPTS) / "windows"
+    vm_exec = (win / "vm_exec.py").read_text()
+    assert "pipe" in vm_exec and "ps_start_detached" in vm_exec
+    vm_lib = (win / "vm_lib.sh").read_text()
+    assert "ps_start_detached=" in vm_lib and "Win32_Process" in vm_lib
+    vm_smoke = (win / "vm_smoke.sh").read_text()
+    assert "$ps_start_detached" in vm_smoke and "Start-Detached" in vm_smoke
+    assert "Invoke-CimMethod" not in vm_smoke
+
+
 def _patch_oc_paths(tmp):
     base = pathlib.Path(tmp)
     oc_dir = base / "oc"

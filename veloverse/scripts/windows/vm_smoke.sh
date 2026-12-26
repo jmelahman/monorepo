@@ -141,11 +141,8 @@ if (Test-Path \$guest) { Remove-Item -Recurse -Force \$guest }
 New-Item -ItemType Directory -Force -Path \$guest | Out-Null
 \$service = (Get-CimInstance Win32_Service -Filter "Name='VirtioFsSvc'").PathName
 if (\$service -notmatch '^"?(.+?virtiofs\.exe)') { throw "no virtiofs.exe in the service: \$service" }
-# Through WMI, so it inherits none of this script's handles: the guest agent waits for its output
-# pipe to close before it reports the script done.
-\$fs = Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{ CommandLine = ('"{0}" -t $tag -m W:' -f \$Matches[1]) }
-if (\$fs.ReturnValue -ne 0) { throw "could not start virtiofs.exe: \$(\$fs.ReturnValue)" }
-\$fs.ProcessId | Set-Content (Join-Path \$guest 'mount.pid')
+$ps_start_detached
+\$null = Start-Detached -CommandLine ('"{0}" -t $tag -m W:' -f \$Matches[1]) -PidFile (Join-Path \$guest 'mount.pid')
 for (\$i = 0; \$i -lt 60 -and -not (Test-Path 'W:\Veloverse\Binaries\Win64\Veloverse.exe'); \$i++) { Start-Sleep 2 }
 if (-not (Test-Path 'W:\Veloverse\Binaries\Win64\Veloverse.exe')) {
 	throw 'W: did not mount'

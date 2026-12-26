@@ -797,11 +797,21 @@ def assemble_hero(
     print(f"[done] {out_mp4} ({length:.2f} s, {mb:.1f} MB)", flush=True)
 
 
-def build_capture_cmd(shot: Shot, width: int, height: int, fps: int, shot_dir: str) -> list[str]:
+def build_capture_cmd(
+    shot: Shot,
+    width: int,
+    height: int,
+    fps: int,
+    shot_dir: str,
+    profile: str | None = None,
+) -> list[str]:
     cmd = [
-        # The shared derived data cache, and no core dumps.
+        # The shared derived data cache, no core dumps, and an isolated clean profile (or caller's).
         "bash",
         os.path.join(HERE, "ue_env.sh"),
+        "--isolate",
+        *(["--profile", profile] if profile else []),
+        "--",
         UE_BIN,
         PROJECT,
         MAP,
@@ -928,6 +938,7 @@ def capture_shot(
     encode_clean: bool = False,
     min_free_gb: float = 0.0,
     ffmpeg_bin: str | None = None,
+    profile: str | None = None,
 ) -> None:
     shot_dir = os.path.join(clips_dir, shot.name)
     raw_mp4 = _shot_raw_mp4(clips_dir, shot.name)
@@ -946,7 +957,7 @@ def capture_shot(
     os.makedirs(shot_dir, exist_ok=True)
     os.chmod(shot_dir, 0o777)
 
-    cmd = build_capture_cmd(shot, width, height, fps, shot_dir)
+    cmd = build_capture_cmd(shot, width, height, fps, shot_dir, profile=profile)
     log_path = os.path.join(clips_dir, f"{shot.name}.log")
     print(f"[capture] {shot.name}: {frames} frames @ {width}x{height} {fps}fps ...", flush=True)
     with open(log_path, "wb") as lf:
@@ -1559,7 +1570,17 @@ def main() -> int:
         action="store_true",
         help="Capture and encode the landing page's seamless loop (1080p30, no audio)",
     )
+    ap.add_argument(
+        "--profile",
+        default="",
+        help="Optional profile.json to use in the isolated capture home (default: clean profile)",
+    )
     args = ap.parse_args()
+    profile = args.profile or os.environ.get("OC_PROFILE") or None
+    if profile is not None:
+        profile = os.path.abspath(profile)
+        if not os.path.isfile(profile):
+            raise SystemExit(f"profile not found: {profile}")
     out_root = args.out_dir or OUT_ROOT
     if not args.dry_run:
         with contextlib.suppress(OSError, ValueError):
@@ -1591,7 +1612,15 @@ def main() -> int:
             )
         if not args.assemble_only:
             for s in selected:
-                capture_shot(s, 1920, 1080, 30, clips_dir, skip_existing=args.skip_existing)
+                capture_shot(
+                    s,
+                    1920,
+                    1080,
+                    30,
+                    clips_dir,
+                    skip_existing=args.skip_existing,
+                    profile=profile,
+                )
         assemble_hero(shots, clips_dir, 30, out_mp4, ffmpeg_bin=args.ffmpeg or None)
         return 0
 
@@ -1659,6 +1688,7 @@ def main() -> int:
                 encode_clean=args.encode_and_clean,
                 min_free_gb=args.min_free_gb,
                 ffmpeg_bin=args.ffmpeg or None,
+                profile=profile,
             )
         if args.capture_only or (args.batch and not args.shots):
             return 0

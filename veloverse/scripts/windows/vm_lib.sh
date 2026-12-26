@@ -249,6 +249,23 @@ exit \$c
 EOF
 }
 
+# PowerShell that starts a command detached through WMI (Win32_Process.Create) so it inherits none
+# of the guest script's handles: qemu-ga waits for stdout/stderr pipes to close before reporting a
+# script done. Returns the new PID, and writes it to -PidFile when given.
+# shellcheck disable=SC2016 # PowerShell's dollars
+ps_start_detached='function Start-Detached {
+	param(
+		[Parameter(Mandatory = $true)][string]$CommandLine,
+		[string]$PidFile = ""
+	)
+	$proc = Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{ CommandLine = $CommandLine }
+	if ($proc.ReturnValue -ne 0) {
+		throw "could not start detached process ($CommandLine): $($proc.ReturnValue)"
+	}
+	if ($PidFile) { $proc.ProcessId | Set-Content $PidFile }
+	return $proc.ProcessId
+}'
+
 # PowerShell that takes UE_ROOT from the runner's .env when the machine doesn't set it.
 # shellcheck disable=SC2016 # PowerShell's dollars
 ps_ue_root='if (-not $env:UE_ROOT -and (Test-Path "C:\actions-runner\.env")) {

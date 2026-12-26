@@ -24,34 +24,21 @@ echo "unlock_stills: cache $UE_LocalDataCachePath"
 [ -z "${UNLOCK_CHECK:-}" ] || exit 0
 MAP=${1:-/Game/World/L_World}
 rm -rf "$OUT" && mkdir -p "$OUT" && chmod a+rwx "$OUT"
-home=$OUT/home
-mkdir -p "$home/.config/Veloverse/Rides"
-
-# Unreal needs a writable Epic config; the private home gets a seeded copy of the real one's
-# files (ue_config.py's seeding, which skips the caches), or nothing when there is none to copy.
-python3 -c '
-import pathlib, sys
-sys.path.insert(0, "'"$here"'")
-from ue_config import seed_epic
-src = pathlib.Path.home() / ".config" / "Epic"
-dst = pathlib.Path("'"$home"'") / ".config" / "Epic"
-# seed_epic creates dst itself, so only its parent is made here.
-dst.parent.mkdir(parents=True, exist_ok=True)
-if src.is_dir():
-	seed_epic(src, dst)
-' || exit 1
+seed=$(mktemp -d) || exit 1
+trap 'rm -rf -- "$seed"' EXIT
+mkdir -p "$seed/Rides" || exit 1
 
 # The profile and its seven rides.
-python3 - "$home" "$OUT" "${UNLOCK_XP:-495}" <<'PYEOF' || exit 1
+python3 - "$seed" "$OUT" "${UNLOCK_XP:-495}" <<'PYEOF' || exit 1
 import datetime as dt
 import json
 import pathlib
 import sys
 
-home = pathlib.Path(sys.argv[1])
+seed = pathlib.Path(sys.argv[1])
 xp = int(sys.argv[3])
 
-(home / ".config/Veloverse/profile.json").write_text(json.dumps({"xp": xp, "set_up": True}) + "\n")
+(seed / "profile.json").write_text(json.dumps({"xp": xp, "set_up": True}) + "\n")
 
 now = dt.datetime.now().astimezone()
 week_ride = now - dt.timedelta(hours=2)  # one recent ride among old ones
@@ -77,7 +64,7 @@ for i, (title, metres, climbed, when) in enumerate(titles):
 	if i == 0:  # one real climb PR, kept in its file
 		ride["climbs"] = [{"name": "Quarry Climb", "seconds": 412.0, "w": 252.0, "pr": True}]
 	name = when.strftime("%Y%m%d-%H%M%S") + f"-{i}.json"
-	(home / ".config/Veloverse/Rides" / name).write_text(json.dumps(ride) + "\n")
+	(seed / "Rides" / name).write_text(json.dumps(ride) + "\n")
 PYEOF
 
 # The engine saves the live scalability to the editor's GameUserSettings.ini as the game exits;
@@ -86,18 +73,21 @@ gus=${UNLOCK_GUS:-$UE_DIR/Veloverse/Saved/Config/LinuxEditor/GameUserSettings.in
 gus_keep=
 # shellcheck disable=SC2329 # run by the EXIT trap
 cleanup() {
+	rm -rf -- "$seed"
 	if [ -n "$gus_keep" ]; then
 		cp -p "$gus_keep" "$gus"
 		rm -f -- "$gus_keep"
 	fi
+	ue_home_release
 }
 trap cleanup EXIT
+ue_private_home "$here" --profile "$seed/profile.json" --rides-dir "$seed/Rides" || exit 1
 if [ -f "$gus" ]; then
 	gus_keep=$(mktemp)
 	cp -p "$gus" "$gus_keep"
 fi
 
-timeout "${OC_TIMEOUT:-900}" env HOME="$home" XDG_CONFIG_HOME="$home/.config" \
+timeout "${OC_TIMEOUT:-900}" env HOME="$ue_home" XDG_CONFIG_HOME="$ue_home/.config" \
 	SDL_AUDIODRIVER=dummy SDL_AUDIO_DRIVER=dummy \
 	"$UE/UnrealEditor" "$PROJECT" "$MAP" -game -RenderOffscreen -Unattended -NoLoadingScreen \
 	-windowed -ForceRes -resx="${UNLOCK_RESX:-1920}" -resy="${UNLOCK_RESY:-1080}" -nosplash -log -stdout -FullStdOutLogOutput \
