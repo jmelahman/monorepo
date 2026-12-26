@@ -4,7 +4,9 @@
 #include "Engine/Engine.h"
 #include "Engine/GameViewportClient.h"
 #include "GameFramework/GameUserSettings.h"
+#include "HAL/FileManager.h"
 #include "HAL/IConsoleManager.h"
+#include "Misc/FileHelper.h"
 #include "Kismet/GameplayStatics.h"
 #include "Kismet/KismetSystemLibrary.h"
 #include "Misc/CommandLine.h"
@@ -567,6 +569,9 @@ void ARidePlayerController::SharedTour()
 		}
 		return INDEX_NONE;
 	};
+	static FString SelectedIdBefore;
+	static int32 SelectedIdxBefore = INDEX_NONE;
+	static int32 RouteIdxBefore = INDEX_NONE;
 	switch (TourStep)
 	{
 	case 0:
@@ -612,13 +617,42 @@ void ARidePlayerController::SharedTour()
 			Menu->SelectPendingShared(Idx);
 		}
 		break;
-	case 9: Shot(TEXT("shared_good.png")); break;
+	case 9:
+	{
+		Shot(TEXT("shared_good.png"));
+		// Demonstrate review bug 2: insert a new item that sorts BEFORE the selected item and refresh.
+		SelectedIdBefore = Menu->SelectedSharedItemId();
+		SelectedIdxBefore = Menu->SelectedSharedIndex();
+		RouteIdxBefore = Menu->SelectedRouteIndex();
+		FString FakeDir;
+		if (FParse::Value(FCommandLine::Get(), TEXT("RideFakeWorkshop="), FakeDir) && !FakeDir.IsEmpty())
+		{
+			const FString NewItemDir = FakeDir / TEXT("items/01");
+			const FString NewTitleFile = FakeDir / TEXT("titles/01.txt");
+			IFileManager::Get().MakeDirectory(*NewItemDir, true);
+			IFileManager::Get().MakeDirectory(*(FakeDir / TEXT("titles")), true);
+			FFileHelper::SaveStringToFile(
+			    TEXT("{\"format\":1,\"map\":\"harbour_isle\",\"roads\":1,\"loop\":true,\"stops\":[\"QUAY\",\"J606_N\"]}"),
+			    *(NewItemDir / TEXT("route.json")), FFileHelper::EEncodingOptions::ForceUTF8WithoutBOM);
+			FFileHelper::SaveStringToFile(TEXT("Alpha Inserted First"), *NewTitleFile,
+			                              FFileHelper::EEncodingOptions::ForceUTF8WithoutBOM);
+			RiderPawn->RequestSharedRoutesRefresh();
+		}
+		break;
+	}
 	case 10:
+	{
+		Menu->ReconcilePendingSelection(RiderPawn);
+		UE_LOG(LogTemp, Display,
+		       TEXT("RIDE shared_selection_preserved id_before=%s id_after=%s idx_before=%d idx_after=%d route_before=%d route_after=%d"),
+		       *SelectedIdBefore, *Menu->SelectedSharedItemId(), SelectedIdxBefore, Menu->SelectedSharedIndex(),
+		       RouteIdxBefore, Menu->SelectedRouteIndex());
 		if (const int32 Idx = FindShared(Veloverse::SharedRoute::EWhy::NeedsMap); Idx != INDEX_NONE)
 		{
 			Menu->SelectPendingShared(Idx);
 		}
 		break;
+	}
 	case 11: Shot(TEXT("shared_wrong_map.png")); break;
 	case 12:
 		if (const int32 Idx = FindShared(Veloverse::SharedRoute::EWhy::NoLongerFits); Idx != INDEX_NONE)
@@ -637,25 +671,48 @@ void ARidePlayerController::SharedTour()
 		}
 		break;
 	case 15:
+	{
 		if (RiderPawn->Elapsed < TourRide)
 		{
 			return;
 		}
+		// Demonstrate review bug 3: refresh mid-ride defers, and flushing keeps active track unique in Routes.
+		RiderPawn->RequestSharedRoutesRefresh();
+		const bool bDirty = RiderPawn->bSharedRoutesDirty;
+		RiderPawn->FlushSharedRoutesRefresh();
+		int32 ActiveTrackCount = 0;
+		for (const TObjectPtr<URideTrack>& Tr : RiderPawn->Routes)
+		{
+			if (Tr.Get() == RiderPawn->Track.Get())
+			{
+				++ActiveTrackCount;
+			}
+		}
+		UE_LOG(LogTemp, Display, TEXT("RIDE shared_midride_refresh dirty=%d active_track_count=%d"), bDirty ? 1 : 0,
+		       ActiveTrackCount);
 		UE_LOG(LogTemp, Display, TEXT("RIDE shared_ridden elapsed=%.1f dist_m=%.1f speed=%.1f title=%s"),
 		       RiderPawn->Elapsed, RiderPawn->Distance / 100.0, RiderPawn->Speed,
 		       RiderPawn->Track ? *RiderPawn->Track->Title : TEXT("none"));
 		Shot(TEXT("shared_ridden.png"));
 		break;
+	}
 	case 16:
 		Open(ERideMenuPage::Routes);
 		Menu->SetRouteTab(2);
 		if (const int32 Idx = FindShared(Veloverse::SharedRoute::EWhy::NoLongerFits); Idx != INDEX_NONE)
 		{
+			const FString RemovedId = RiderPawn->SharedRoutes[Idx].ItemId;
 			UE_LOG(LogTemp, Display, TEXT("RIDE shared_remove_before=%d removing=%s"),
-			       RiderPawn->SharedRoutes.Num(), *RiderPawn->SharedRoutes[Idx].ItemId);
+			       RiderPawn->SharedRoutes.Num(), *RemovedId);
 			Menu->SelectPendingShared(Idx);
 			Menu->RemoveSelectedShared();
-			UE_LOG(LogTemp, Display, TEXT("RIDE shared_remove_after=%d"), RiderPawn->SharedRoutes.Num());
+			const int32 AfterRemove = RiderPawn->SharedRoutes.Num();
+			// Demonstrate review bug 1: refresh right after remove must not bring the item back.
+			Menu->RefreshSharedList();
+			const bool bPresent = RiderPawn->SharedRoutes.ContainsByPredicate(
+			    [&](const ARidePawn::FSharedRouteEntry& E) { return E.ItemId == RemovedId; });
+			UE_LOG(LogTemp, Display, TEXT("RIDE shared_remove_after=%d after_refresh=%d removed_present=%d"),
+			       AfterRemove, RiderPawn->SharedRoutes.Num(), bPresent ? 1 : 0);
 		}
 		break;
 	case 17: Shot(TEXT("shared_after_remove.png")); break;

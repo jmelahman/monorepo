@@ -29,6 +29,7 @@ struct FWorkshopPublishResult
 	FString ItemId;
 	FString Error; // plain message for the rider when !bOk
 	bool bNeedsLegalAgreement = false;
+	bool bClearItemId = false; // true when an update found the item was deleted on Steam
 };
 
 class VELOVERSE_API IWorkshopProvider

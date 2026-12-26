@@ -282,6 +282,7 @@ public:
 	};
 	TArray<FSharedRouteEntry> SharedRoutes;
 	uint32 SharedRoutesVersion = 0; // bumped on each RefreshSharedRoutes so open menus catch up
+	bool bSharedRoutesDirty = false; // set when a download/subscription changes mid-ride
 	int32 LevelRoutes = 0; // Routes before the custom and shared ones
 	static FString CustomRoutesFile(); // ~/.config/Veloverse/CustomRoutes.json
 	// The level's roads to make routes over, from its default track; no roads in older levels.
@@ -302,6 +303,8 @@ public:
 	int32 CustomRouteIndexForLocalId(uint64 LocalId) const;
 	void DeleteCustomRoute(int32 Index);
 	void RefreshSharedRoutes();
+	void RequestSharedRoutesRefresh(); // defers during an active ride to avoid mid-ride hitches
+	void FlushSharedRoutesRefresh();
 	bool RemoveSharedRoute(int32 SharedIndex);
 	int32 CustomRouteIndexFor(int32 Index) const;
 	int32 SharedRouteIndexFor(int32 Index) const;

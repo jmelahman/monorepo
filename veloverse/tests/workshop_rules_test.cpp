@@ -41,7 +41,10 @@ int main()
 	Check(Rules::BrowseUrl(5971810u) == "https://steamcommunity.com/app/5971810/workshop/", "browse url format");
 
 	// Item state filtering & download decisions.
-	Check(Rules::ShouldListItem(Rules::ItemStateSubscribed | Rules::ItemStateInstalled), "list installed item");
+	Check(Rules::ShouldListItem(Rules::ItemStateSubscribed | Rules::ItemStateInstalled), "list installed subscribed");
+	Check(!Rules::ShouldListItem(Rules::ItemStateInstalled), "hide installed but unsubscribed item");
+	Check(!Rules::ShouldListItem(Rules::ItemStateSubscribed | Rules::ItemStateInstalled, true),
+	      "hide item unsubscribed this session");
 	Check(!Rules::ShouldListItem(Rules::ItemStateSubscribed), "skip not-yet-installed item");
 	Check(!Rules::ShouldListItem(Rules::ItemStateSubscribed | Rules::ItemStateInstalled | Rules::ItemStateDisabledLocally),
 	      "skip disabled-locally item");
@@ -55,14 +58,25 @@ int main()
 	      "skip pending download");
 	Check(!Rules::NeedsDownload(Rules::ItemStateSubscribed | Rules::ItemStateDisabledLocally),
 	      "skip download when disabled locally");
+	Check(!Rules::NeedsDownload(Rules::ItemStateNeedsUpdate), "skip download when not subscribed");
+	Check(!Rules::NeedsDownload(Rules::ItemStateSubscribed, true), "skip download when unsubscribed this session");
 
-	// Persisting item id & overlay guards.
-	Check(Rules::ShouldPersistItemId(true, "12345"), "persist on ok");
-	Check(Rules::ShouldPersistItemId(false, "12345"), "persist on failure after create");
+	// Deleted-item clearing & persisting item id.
+	Check(Rules::IsDeletedItemError(9), "FileNotFound is deleted item error");
+	Check(Rules::IsDeletedItemError(86), "ItemDeleted is deleted item error");
+	Check(!Rules::IsDeletedItemError(16), "Timeout is not deleted item error");
+	Check(Rules::ShouldClearItemId(true, 9), "clear id on update FileNotFound");
+	Check(Rules::ShouldClearItemId(true, 86), "clear id on update ItemDeleted");
+	Check(!Rules::ShouldClearItemId(false, 9), "do not clear id on non-update FileNotFound");
+	Check(!Rules::ShouldClearItemId(true, 16), "do not clear id on update Timeout");
+	Check(std::string(Rules::DeletedItemMessage) ==
+	          "This route was deleted from the Workshop. Share it again to make a new one.",
+	      "deleted item message text");
+
+	Check(Rules::ShouldPersistItemId(false, "12345"), "persist numeric id when not cleared");
+	Check(Rules::ShouldPersistItemId(false, "1"), "persist stand-in id when not cleared");
 	Check(!Rules::ShouldPersistItemId(false, ""), "do not persist empty id");
-	Check(!Rules::ShouldPersistItemId(false, "bad"), "do not persist invalid id");
-	Check(Rules::ShouldPersistItemIdAny("1"), "persist non-empty id");
-	Check(!Rules::ShouldPersistItemIdAny(""), "do not persist empty any-id");
+	Check(!Rules::ShouldPersistItemId(true, "12345"), "do not persist id when clearing");
 
 	Check(Rules::ShouldOpenItemPage(true, false, false), "open page on ok when not riding");
 	Check(Rules::ShouldOpenItemPage(false, true, false), "open page on legal agreement when not riding");

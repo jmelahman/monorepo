@@ -124,6 +124,13 @@ public:
 	void SetRouteTab(int32 Tab);
 	void SelectPendingRoute(int32 RouteIndex);
 	void SelectPendingShared(int32 SharedIndex);
+	void SetPendingRoute(int32 RouteIndex);
+	void ClearPendingRoute();
+	void ClearPendingShared();
+	void ReconcilePendingSelection(const ARidePawn* Pawn);
+	int32 SelectedSharedIndex() const { return PendingShared; }
+	const FString& SelectedSharedItemId() const { return PendingSharedItemId; }
+	int32 SelectedRouteIndex() const { return PendingRoute; }
 	void SetShareName(const FString& Name) { ShareName = Name; }
 	bool SubmitShare();
 	void RefreshSharedList();
@@ -367,6 +374,7 @@ private:
 	void DropKitTiles();
 	void PaintKit(FPaintContext& C) const;
 	int32 PendingRoute = INDEX_NONE; // staged route selection in Routes page; applied only on Confirm
+	TWeakObjectPtr<const URideTrack> PendingRouteTrack; // stable identity across route list refreshes
 	int32 PendingStart = 0;          // staged Start At index in Routes page; applied only on Confirm
 	bool bPendingReverse = false;    // staged reverse-direction toggle in Routes page
 	UPROPERTY(Transient) TObjectPtr<class URideTrack> PreviewReversedTrack;
@@ -376,6 +384,7 @@ private:
 	const class URideTrack* PreviewTrack(const class ARidePawn* Pawn, int32 Chosen);
 	int32 RouteTab = 0;              // Routes page: 0 the world's routes, 1 the rider's own, 2 shared
 	int32 PendingShared = INDEX_NONE; // selected index into Pawn->SharedRoutes when RouteTab == 2
+	FString PendingSharedItemId;      // stable Workshop item id across SharedRoutes refreshes
 	uint64 EditingCustomLocalId = 0;  // non-zero when RouteBuilder edits an existing custom route
 	bool bReturnToShare = false;
 	// Share page (RideMenuShared.cpp). Publish state lives on ARidePawn::ShareStates keyed by LocalId.

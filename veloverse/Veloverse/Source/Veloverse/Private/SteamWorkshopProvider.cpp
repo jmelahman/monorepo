@@ -135,7 +135,7 @@ public:
 				break;
 			}
 			const uint32 State = SteamUGC()->GetItemState(static_cast<PublishedFileId_t>(Id));
-			if (!Veloverse::WorkshopRules::ShouldListItem(State))
+			if (!Veloverse::WorkshopRules::ShouldListItem(State, UnsubscribedThisSession.Contains(Id)))
 			{
 				continue;
 			}
@@ -318,6 +318,9 @@ public:
 		TSharedPtr<FUnsubJob> Job = MakeShared<FUnsubJob>();
 		Job->Owner = this;
 		Job->ItemId = static_cast<uint64>(Parsed);
+		UnsubscribedThisSession.Add(static_cast<uint64>(Parsed));
+		TitleCache.Remove(static_cast<uint64>(Parsed));
+		RequestedDownloads.Remove(static_cast<uint64>(Parsed));
 		UnsubJobs.Add(Job);
 		Job->Result.Set(Call, Job.Get(), &FUnsubJob::OnUnsubscribed);
 		return true;
@@ -333,6 +336,7 @@ private:
 		FString PreviewPath;
 		bool bWasUpdate = false;
 		bool bNeedsLegalAgreement = false;
+		bool bClearItemId = false;
 		uint64 ItemId = 0;
 		TFunction<void(const FWorkshopPublishResult&)> Done;
 		CCallResult<FPublishJob, CreateItemResult_t> CreateResult;
@@ -433,15 +437,6 @@ private:
 			SubIds.SetNum(static_cast<int32>(Got));
 			Append(SubIds);
 		}
-		const uint32 NumDown = SteamUGC()->GetNumDownloadedItems();
-		if (NumDown > 0)
-		{
-			TArray<PublishedFileId_t> DownIds;
-			DownIds.SetNumUninitialized(static_cast<int32>(FMath::Min<uint32>(NumDown, 512)));
-			const uint32 Got = SteamUGC()->GetDownloadedItems(DownIds.GetData(), static_cast<uint32>(DownIds.Num()));
-			DownIds.SetNum(static_cast<int32>(Got));
-			Append(DownIds);
-		}
 		return Ids;
 	}
 
@@ -455,14 +450,14 @@ private:
 		TArray<PublishedFileId_t> NeedTitles;
 		for (const uint64 Id : Ids)
 		{
+			const bool bUnsub = UnsubscribedThisSession.Contains(Id);
 			const uint32 State = SteamUGC()->GetItemState(static_cast<PublishedFileId_t>(Id));
-			if ((State & Veloverse::WorkshopRules::ItemStateSubscribed) != 0 &&
-			    Veloverse::WorkshopRules::NeedsDownload(State) && !RequestedDownloads.Contains(Id))
+			if (Veloverse::WorkshopRules::NeedsDownload(State, bUnsub) && !RequestedDownloads.Contains(Id))
 			{
 				RequestedDownloads.Add(Id);
 				SteamUGC()->DownloadItem(static_cast<PublishedFileId_t>(Id), false);
 			}
-			if (Veloverse::WorkshopRules::ShouldListItem(State) && !TitleCache.Contains(Id))
+			if (Veloverse::WorkshopRules::ShouldListItem(State, bUnsub) && !TitleCache.Contains(Id))
 			{
 				NeedTitles.Add(static_cast<PublishedFileId_t>(Id));
 			}
@@ -546,6 +541,7 @@ private:
 		                               : FString();
 		Out.Error = Error;
 		Out.bNeedsLegalAgreement = Job->bNeedsLegalAgreement;
+		Out.bClearItemId = Job->bClearItemId;
 		if (bOk && Job->ItemId != 0)
 		{
 			TitleCache.Add(Job->ItemId, Job->Title);
@@ -580,6 +576,15 @@ private:
 		}
 		if (Result->m_eResult != k_EResultOK)
 		{
+			if (Veloverse::WorkshopRules::ShouldClearItemId(Job->bWasUpdate, static_cast<int>(Result->m_eResult)))
+			{
+				Job->bClearItemId = true;
+				Job->ItemId = 0;
+				UE_LOG(LogTemp, Warning, TEXT("RIDE workshop: item deleted on Steam (EResult %d); clearing stored id"),
+				       static_cast<int>(Result->m_eResult));
+				FinishPublish(Job, false, UTF8_TO_TCHAR(Veloverse::WorkshopRules::DeletedItemMessage));
+				return;
+			}
 			const FString Err = Job->bNeedsLegalAgreement
 			                        ? UTF8_TO_TCHAR(Veloverse::WorkshopRules::LegalAgreementMessage)
 			                        : PlainSteamError(static_cast<int>(Result->m_eResult));
@@ -609,6 +614,15 @@ private:
 		}
 		if (Result->m_eResult != k_EResultOK)
 		{
+			if (Veloverse::WorkshopRules::ShouldClearItemId(Job->bWasUpdate, static_cast<int>(Result->m_eResult)))
+			{
+				Job->bClearItemId = true;
+				Job->ItemId = 0;
+				UE_LOG(LogTemp, Warning, TEXT("RIDE workshop: item deleted on Steam (EResult %d); clearing stored id"),
+				       static_cast<int>(Result->m_eResult));
+				FinishPublish(Job, false, UTF8_TO_TCHAR(Veloverse::WorkshopRules::DeletedItemMessage));
+				return;
+			}
 			const FString Err = Job->bNeedsLegalAgreement
 			                        ? UTF8_TO_TCHAR(Veloverse::WorkshopRules::LegalAgreementMessage)
 			                        : PlainSteamError(static_cast<int>(Result->m_eResult));
@@ -770,6 +784,7 @@ private:
 	FTSTicker::FDelegateHandle CallbackTicker;
 	TMap<uint64, FString> TitleCache;
 	TSet<uint64> RequestedDownloads;
+	TSet<uint64> UnsubscribedThisSession;
 	TArray<TSharedPtr<FPublishJob>> PublishJobs;
 	TArray<TSharedPtr<FQueryJob>> QueryJobs;
 	TArray<TSharedPtr<FUnsubJob>> UnsubJobs;

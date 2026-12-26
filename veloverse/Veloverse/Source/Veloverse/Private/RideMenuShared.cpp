@@ -165,9 +165,87 @@ void URideMenu::SetRouteTab(int32 NewTab)
 	Invalidate(EInvalidateWidgetReason::Paint);
 }
 
+void URideMenu::SetPendingRoute(int32 RouteIndex)
+{
+	const ARidePawn* Pawn = Rider();
+	PendingRoute = RouteIndex;
+	PendingRouteTrack = (Pawn && Pawn->Routes.IsValidIndex(RouteIndex)) ? Pawn->Routes[RouteIndex].Get() : nullptr;
+}
+
+void URideMenu::ClearPendingRoute()
+{
+	PendingRoute = INDEX_NONE;
+	PendingRouteTrack = nullptr;
+}
+
+void URideMenu::ClearPendingShared()
+{
+	PendingShared = INDEX_NONE;
+	PendingSharedItemId.Reset();
+}
+
+void URideMenu::ReconcilePendingSelection(const ARidePawn* Pawn)
+{
+	if (!Pawn)
+	{
+		ClearPendingShared();
+		ClearPendingRoute();
+		return;
+	}
+	if (!PendingSharedItemId.IsEmpty())
+	{
+		const int32 FoundShared = Pawn->SharedRoutes.IndexOfByPredicate(
+		    [this](const ARidePawn::FSharedRouteEntry& E) { return E.ItemId == PendingSharedItemId; });
+		if (FoundShared != INDEX_NONE)
+		{
+			PendingShared = FoundShared;
+			const URideTrack* Tr = Pawn->SharedRoutes[FoundShared].Track.Get();
+			PendingRouteTrack = Tr;
+			const int32 NewRoute = Tr ? Pawn->Routes.IndexOfByKey(Tr) : INDEX_NONE;
+			if (NewRoute != PendingRoute)
+			{
+				PreviewReversedTrack = nullptr;
+				PreviewReversedFor = INDEX_NONE;
+			}
+			PendingRoute = NewRoute;
+		}
+		else
+		{
+			ClearPendingShared();
+			ClearPendingRoute();
+			PreviewReversedTrack = nullptr;
+			PreviewReversedFor = INDEX_NONE;
+		}
+		return;
+	}
+	if (PendingShared != INDEX_NONE)
+	{
+		ClearPendingShared();
+	}
+	if (PendingRouteTrack.IsValid())
+	{
+		const int32 FoundRoute = Pawn->Routes.IndexOfByKey(PendingRouteTrack.Get());
+		if (FoundRoute != PendingRoute)
+		{
+			PreviewReversedTrack = nullptr;
+			PreviewReversedFor = INDEX_NONE;
+		}
+		PendingRoute = FoundRoute;
+		if (FoundRoute == INDEX_NONE)
+		{
+			PendingRouteTrack = nullptr;
+		}
+	}
+	else if (PendingRoute != INDEX_NONE)
+	{
+		ClearPendingRoute();
+	}
+}
+
 void URideMenu::SelectPendingRoute(int32 RouteIndex)
 {
-	PendingRoute = RouteIndex;
+	ClearPendingShared();
+	SetPendingRoute(RouteIndex);
 	PendingStart = 0;
 	RouteListScrollFor = INDEX_NONE;
 	Invalidate(EInvalidateWidgetReason::Paint);
@@ -176,16 +254,18 @@ void URideMenu::SelectPendingRoute(int32 RouteIndex)
 void URideMenu::SelectPendingShared(int32 SharedIndex)
 {
 	ARidePawn* Pawn = Rider();
-	PendingShared = SharedIndex;
 	PendingStart = 0;
 	if (Pawn && Pawn->SharedRoutes.IsValidIndex(SharedIndex))
 	{
+		PendingShared = SharedIndex;
+		PendingSharedItemId = Pawn->SharedRoutes[SharedIndex].ItemId;
 		const URideTrack* Tr = Pawn->SharedRoutes[SharedIndex].Track.Get();
-		PendingRoute = Tr ? Pawn->Routes.IndexOfByKey(Tr) : INDEX_NONE;
+		SetPendingRoute(Tr ? Pawn->Routes.IndexOfByKey(Tr) : INDEX_NONE);
 	}
 	else
 	{
-		PendingRoute = INDEX_NONE;
+		ClearPendingShared();
+		ClearPendingRoute();
 	}
 	RouteListScrollFor = INDEX_NONE;
 	Invalidate(EInvalidateWidgetReason::Paint);
@@ -196,8 +276,9 @@ void URideMenu::RefreshSharedList()
 	if (ARidePawn* Pawn = Rider())
 	{
 		Pawn->RefreshSharedRoutes();
+		SeenSharedRoutesVersion = Pawn->SharedRoutesVersion;
 		SurveyRoutes();
-		PendingShared = INDEX_NONE;
+		ReconcilePendingSelection(Pawn);
 		Invalidate(EInvalidateWidgetReason::Paint);
 	}
 }
@@ -205,7 +286,12 @@ void URideMenu::RefreshSharedList()
 bool URideMenu::RideSelectedShared()
 {
 	ARidePawn* Pawn = Rider();
-	if (!Pawn || !Pawn->SharedRoutes.IsValidIndex(PendingShared))
+	if (!Pawn)
+	{
+		return false;
+	}
+	ReconcilePendingSelection(Pawn);
+	if (!Pawn->SharedRoutes.IsValidIndex(PendingShared))
 	{
 		return false;
 	}
@@ -229,7 +315,12 @@ bool URideMenu::RideSelectedShared()
 bool URideMenu::RemoveSelectedShared()
 {
 	ARidePawn* Pawn = Rider();
-	if (!Pawn || !Pawn->SharedRoutes.IsValidIndex(PendingShared))
+	if (!Pawn)
+	{
+		return false;
+	}
+	ReconcilePendingSelection(Pawn);
+	if (!Pawn->SharedRoutes.IsValidIndex(PendingShared))
 	{
 		return false;
 	}
@@ -239,8 +330,8 @@ bool URideMenu::RemoveSelectedShared()
 	{
 		Surveys.RemoveAll([Gone](const FRouteSurvey& X) { return X.Track.Get() == Gone; });
 	}
-	PendingShared = INDEX_NONE;
-	PendingRoute = INDEX_NONE;
+	ClearPendingShared();
+	ClearPendingRoute();
 	PendingStart = 0;
 	Invalidate(EInvalidateWidgetReason::Paint);
 	return bOk;
@@ -679,7 +770,7 @@ void URideMenu::PaintSharedDetail(FPaintContext& C, int32 SharedIdx, float Detai
 	C.Button(TEXT("shared_remove"), Dx + 2.f * (SubW + 10.f), 764.f, SubW, 42.f, TEXT("Remove"), EButton::Quiet,
 	         [M, SharedIdx]
 	         {
-		         M->PendingShared = SharedIdx;
+		         M->SelectPendingShared(SharedIdx);
 		         M->RemoveSelectedShared();
 	         },
 	         nullptr, 15.f);

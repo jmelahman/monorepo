@@ -159,10 +159,7 @@ void URideMenu::NativeTick(const FGeometry& Geometry, float DeltaTime)
 		{
 			SeenSharedRoutesVersion = Pawn->SharedRoutesVersion;
 			SurveyRoutes();
-			if (!Pawn->SharedRoutes.IsValidIndex(PendingShared))
-			{
-				PendingShared = INDEX_NONE;
-			}
+			ReconcilePendingSelection(Pawn);
 			if (Current == ERideMenuPage::Routes || Current == ERideMenuPage::ShareRoute)
 			{
 				Invalidate(EInvalidateWidgetReason::Paint);
@@ -216,8 +213,13 @@ void URideMenu::Show(ERideMenuPage Page)
 	}
 	if (Page == ERideMenuPage::Routes)
 	{
+		if (Pawn)
+		{
+			Pawn->FlushSharedRoutesRefresh();
+			SeenSharedRoutesVersion = Pawn->SharedRoutesVersion;
+		}
 		SurveyRoutes();
-		PendingRoute = Pawn ? Pawn->RouteIndex() : INDEX_NONE;
+		SetPendingRoute(Pawn ? Pawn->RouteIndex() : INDEX_NONE);
 		PendingStart = Pawn && !Pawn->IsOffRoute() ? FMath::Max(0, Pawn->StartIndex()) : 0;
 		bPendingReverse = Pawn ? Pawn->bRouteReversed : false;
 		PreviewReversedTrack = nullptr;
@@ -226,12 +228,12 @@ void URideMenu::Show(ERideMenuPage Page)
 		if (Pawn && Pawn->IsSharedRoute(Pawn->RouteIndex()) && VeloverseWorkshop::Provider())
 		{
 			RouteTab = 2;
-			PendingShared = Pawn->SharedRouteIndexFor(Pawn->RouteIndex());
+			SelectPendingShared(Pawn->SharedRouteIndexFor(Pawn->RouteIndex()));
 		}
 		else
 		{
 			RouteTab = Pawn && Pawn->IsCustomRoute(Pawn->RouteIndex()) ? 1 : 0;
-			PendingShared = INDEX_NONE;
+			ClearPendingShared();
 		}
 	}
 	if (Page == ERideMenuPage::Workouts)
@@ -404,7 +406,7 @@ void URideMenu::GoBack()
 			if (Idx != INDEX_NONE)
 			{
 				const URideTrack* Tr = Pawn->CustomRoutes[Idx].Track.Get();
-				PendingRoute = Tr ? Pawn->Routes.IndexOfByKey(Tr) : PendingRoute;
+				SetPendingRoute(Tr ? Pawn->Routes.IndexOfByKey(Tr) : PendingRoute);
 			}
 		}
 		break;
@@ -660,7 +662,7 @@ void URideMenu::SaveRouteDraft(bool bStartRide)
 	RouteStops.Reset();
 	RouteName.Reset();
 	RoutePreview = FRoutePreview();
-	PendingRoute = Index;
+	SetPendingRoute(Index);
 	PendingStart = 0;
 	if (bBackToShare && EditedLocalId != 0 && VeloverseWorkshop::Provider())
 	{
@@ -676,7 +678,7 @@ void URideMenu::SaveRouteDraft(bool bStartRide)
 	}
 	// Opening the page stages the route being ridden: stage the new one, on its tab, after it.
 	Show(ERideMenuPage::Routes);
-	PendingRoute = Index;
+	SetPendingRoute(Index);
 	PendingStart = 0;
 	RouteTab = 1;
 }

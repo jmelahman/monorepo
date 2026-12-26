@@ -19,6 +19,8 @@ inline constexpr const char* SharedAfterRideMessage = "Shared to the Workshop. V
 inline constexpr const char* UpdatedAfterRideMessage = "Updated. View it from Routes after your ride.";
 inline constexpr const char* LegalAfterRideMessage =
     "Accept Steam's Workshop Legal Agreement from Routes after your ride.";
+inline constexpr const char* DeletedItemMessage =
+    "This route was deleted from the Workshop. Share it again to make a new one.";
 
 // Bit values matching Valve's EItemState in isteamugc.h.
 inline constexpr std::uint32_t ItemStateSubscribed = 1u;
@@ -103,14 +105,16 @@ inline std::string BrowseUrl(std::uint32_t AppId)
 	return "https://steamcommunity.com/app/" + std::to_string(AppId) + "/workshop/";
 }
 
-inline bool ShouldListItem(std::uint32_t ItemState)
+inline bool ShouldListItem(std::uint32_t ItemState, bool bUnsubscribedThisSession = false)
 {
-	return (ItemState & ItemStateInstalled) != 0 && (ItemState & ItemStateDisabledLocally) == 0;
+	return !bUnsubscribedThisSession && (ItemState & ItemStateSubscribed) != 0 &&
+	       (ItemState & ItemStateInstalled) != 0 && (ItemState & ItemStateDisabledLocally) == 0;
 }
 
-inline bool NeedsDownload(std::uint32_t ItemState)
+inline bool NeedsDownload(std::uint32_t ItemState, bool bUnsubscribedThisSession = false)
 {
-	if ((ItemState & ItemStateDisabledLocally) != 0)
+	if (bUnsubscribedThisSession || (ItemState & ItemStateDisabledLocally) != 0 ||
+	    (ItemState & ItemStateSubscribed) == 0)
 	{
 		return false;
 	}
@@ -121,17 +125,23 @@ inline bool NeedsDownload(std::uint32_t ItemState)
 	return (ItemState & ItemStateInstalled) == 0 || (ItemState & ItemStateNeedsUpdate) != 0;
 }
 
-// Persist the Workshop item id even on a partial failure (e.g. CreateItem succeeded before
-// SubmitItemUpdate failed or needed legal-agreement acceptance) so retrying updates instead of
-// creating a duplicate item.
-inline bool ShouldPersistItemId(bool /*bOk*/, std::string_view ItemId)
+inline bool IsDeletedItemError(int EResultCode)
 {
-	std::uint64_t Parsed = 0;
-	return !ItemId.empty() && ParseItemId(ItemId, Parsed);
+	return EResultCode == 9 /* k_EResultFileNotFound */ || EResultCode == 86 /* k_EResultItemDeleted */;
 }
 
-// Non-numeric IDs (such as the local stand-in's "1") are also persisted when bOk is true.
-inline bool ShouldPersistItemIdAny(std::string_view ItemId) { return !ItemId.empty(); }
+inline bool ShouldClearItemId(bool bWasUpdate, int EResultCode)
+{
+	return bWasUpdate && IsDeletedItemError(EResultCode);
+}
+
+// Persist the Workshop item id even on a partial failure (e.g. CreateItem succeeded before
+// SubmitItemUpdate failed or needed legal-agreement acceptance) so retrying updates instead of
+// creating a duplicate item, unless the update failed because the item was deleted on Steam.
+inline bool ShouldPersistItemId(bool bClearItemId, std::string_view ItemId)
+{
+	return !bClearItemId && !ItemId.empty();
+}
 
 inline bool ShouldOpenItemPage(bool bOk, bool bNeedsLegalAgreement, bool bRiding)
 {
