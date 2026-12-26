@@ -246,6 +246,9 @@ into CLIP.wav and fails when more than 0.5% of it is short gaps of exact zeros
 - `gemini_review.sh` stages its images in one folder by name, so two versions' `sea_cliffs.png`
   once overwrote each other and Gemini compared v216 with itself (v217, 1 Dec). A clashing name
   now gets its parent folder's name in front.
+- **Scene captures inside `L_World`** inherit the level's colour grade, and an `RTF_RGBA8` dump is
+  linear, so it looks darker than the game. Override the grade on the capture and encode dumps to
+  sRGB before judging them.
 
 ## Grass and plants
 

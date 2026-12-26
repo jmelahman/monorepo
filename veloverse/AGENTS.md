@@ -64,7 +64,12 @@ Some originated on the old laptop; keep those protecting data and re-test size l
 
 - **Git:** follow the root [AGENTS.md](../AGENTS.md) (stay on current branch, commit only your paths, never push/amend/`--no-verify`). Use Conventional Commits with scope `veloverse` and your own model's `Co-Authored-By` line. Because the editor reads `/workspace/veloverse`, never edit or commit scripts there while a build is running.
 - **Not yours:** leave `scripts/make_trial_world.py` and `scripts/trial_world.py` alone. Don't enable the Epic MCP plugin.
-- **Lint and tests:** run from `veloverse/` inside `nix develop` (`uvx` binaries don't start on NixOS):
+- **Which Python to use:**
+  - `nix develop -c python3` (numpy, scipy, pillow, shapely, pytest, playwright) for scripts, checks and tests.
+  - `uv`'s own Python doesn't start on NixOS, and `vv`'s `python3` has no numpy (use `vv` only to launch Unreal sandbox scripts).
+  - Blender's Python is wrapped inside `nix develop`; Unreal's embedded Python runs editor scripts via `oc.py`/`ue_run.sh`.
+  - Website screenshots: `nix develop -c site-shot docs/index.html OUT.png 1440x900` (or `python3 scripts/site_shot.py`; headless Chromium from nixpkgs, local files only).
+- **Lint and tests:** run from `veloverse/` inside `nix develop`:
   - `nix develop -c ruff check`
   - `nix develop -c ruff format --check` (line length 100 in [ruff.toml](ruff.toml))
   - `nix develop -c pytest -q scripts/test_oc.py`

@@ -48,7 +48,8 @@
       };
 
       # The asset builds' Python: numpy/scipy/PIL/shapely for the world generators and clearance
-      # tests, plus pytest so the dev shell runs the suite without a uv environment.
+      # tests, plus pytest so the dev shell runs the suite without a uv environment and playwright
+      # for headless website screenshots.
       python = pkgs.python3.withPackages (ps:
         with ps; [
           pytest
@@ -56,8 +57,28 @@
           scipy
           pillow
           shapely
+          playwright
         ]);
       pythonSite = "${python}/lib/python${pkgs.python3.pythonVersion}/site-packages";
+
+      # Only Chromium's headless shell (no full browser, Firefox, WebKit or ffmpeg)
+      # to keep the dev shell's added size modest.
+      playwrightBrowsers = pkgs.playwright-driver.browsers.override {
+        withChromium = false;
+        withChromiumHeadlessShell = true;
+        withFirefox = false;
+        withWebkit = false;
+        withFfmpeg = false;
+      };
+
+      siteShot = pkgs.writeShellApplication {
+        name = "site-shot";
+        runtimeInputs = [ python ];
+        text = ''
+          export PLAYWRIGHT_BROWSERS_PATH="${playwrightBrowsers}"
+          exec python3 ${./scripts/site_shot.py} "$@"
+        '';
+      };
 
       vv = pkgs.writeShellApplication {
         name = "vv";
@@ -111,6 +132,7 @@
           pkgs.git
           pkgs.util-linux
           python
+          siteShot
         ];
         shellHook = ''
           # uv's NumPy wheels need libstdc++.so.6 from the Nix C++ runtime.
@@ -120,6 +142,8 @@
           export UV_CACHE_DIR="''${UV_CACHE_DIR:-''${XDG_CACHE_HOME:-$HOME/.cache}/uv}"
           # Let `uvx --with pytest pytest` see numpy/scipy/PIL/shapely without extra --with flags.
           export PYTHONPATH="''${PYTHONPATH:+$PYTHONPATH:}${pythonSite}"
+          # Headless Chromium for Playwright and site-shot.
+          export PLAYWRIGHT_BROWSERS_PATH="${playwrightBrowsers}"
         '';
       };
     };
