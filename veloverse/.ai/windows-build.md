@@ -8,30 +8,18 @@ A self-hosted GitHub runner on a Windows VM builds Veloverse for Windows, with
   that touches `Veloverse/Source`, the `.uproject` or the Windows build itself.
 - **package**: mirrors the host's `Veloverse/Content` from a read-only virtiofs share (`V:\`)
   into a persistent workspace, lays the checkout's Source, Config, `.uproject`, cursors, icon font
-  and audio over it, as `package_snapshot.sh` does, runs BuildCookRun for Win64, zips the game,
-  splits the zip into < 1.8 GiB parts (GitHub Releases' limit is 2 GiB a file) and wraps the Go
-  launcher in the NSIS `Veloverse-Setup.exe`. Start it by hand with mode `package` (Actions,
-  windows, Run workflow) to try a build without releasing it.
-
-**Releases** are `.github/workflows/release.yml`, on a `v*` tag (or by hand with the tag). The
-Linux and Windows runners both live on amber, so its jobs run one after the other: `linux`
-packages and writes an unsigned `latest.json`; `windows` packages on the VM; `windows-upload`
-attaches the Windows parts, `windows-platform.json` and Setup.exe to the tag's release (a draft if
-it's new); `publish` waits for the one approval (environment `release`), merges the Windows half
-into `latest.json`, signs it, checks it with the new launcher's embedded keys, uploads the Linux
-files and publishes. A cold Windows cook takes about three hours; with the cook cache warm, the
-Windows half takes minutes.
+  and audio over it, as `package_snapshot.sh` does, and runs BuildCookRun for Win64. Start it by
+  hand with mode `package` (Actions, windows, Run workflow).
 
 The code comes from the commit, but the Content is whatever is in amber's
 `~/.cache/veloverse/Veloverse/Content` (`opencycle` until
 `scripts/move_cache.py` has run) when the job starts (R2 was retired on 5 Dec). Don't save in
-the editor while a package build cooks.
+the editor while a package build cooks. A cold Windows cook takes about three hours; with the cook
+cache warm it takes minutes.
 
-Output stays on the VM, in `C:\veloverse\out\<version>\`: `Windows\` is the game, `parts\` what
-goes on the release. The installer is per-user, with shortcuts and an uninstaller; it downloads and
-checks the parts. The repository is public, so anyone can download a published release: it carries
-the game as Fab's licence allows it, never the raw assets. The installer isn't code-signed yet, so
-SmartScreen asks players to choose "Run anyway".
+Output stays on the VM, in `C:\veloverse\out\<version>\`: `Windows\` is the game, `symbols\` its
+debug symbols. Players get it from Steam: see
+[steam-release/README.md](../steam-release/README.md).
 
 ## Setting up the VM
 
@@ -54,11 +42,8 @@ SmartScreen asks players to choose "Run anyway".
    `icacls "<engine>\Engine" /grant "*S-1-5-20:(OI)(CI)M" /T /C /Q` (about 6 minutes).
    That account still can't list the profile above it, which breaks Unreal Build Accelerator, so
    `build.ps1` builds with `-NoUBA`.
-5. **Tools:** in PowerShell, run
-   `winget install Git.Git NSIS.NSIS GoLang.Go`, and put NSIS and Go on the **machine** `PATH`, so
-   the runner's service sees them (the build also looks for NSIS in `C:\Program Files (x86)\NSIS`).
-   A release tag fails without both: Go builds the launcher, NSIS the Setup.exe. winget doesn't run
-   as SYSTEM, so over the guest agent install Go from go.dev's signed MSI instead.
+5. **Tools:** in PowerShell, run `winget install Git.Git`. winget doesn't run as SYSTEM, so over
+   the guest agent use Git's signed installer instead.
 6. **Content share:** give the domain a read-only virtiofs share of the host's Content with tag
    `veloverse-content` (`windows-vm-create` does). In the guest: install the virtio-fs driver
    (`pnputil /add-driver E:\viofs\w11\amd64\viofs.inf /install`), install WinFsp (its signed MSI
@@ -144,4 +129,4 @@ the default of a socket per vCPU leaves it a single core), 32 GiB and a 500 GiB 
    phone can't reach it until it's allowed on private networks.
 2. Run it with mode `package` and version `dev`. The first run pulls the full Content and builds a
    cold DDC, so it takes hours. Later runs fetch only what changed.
-3. Install `C:\veloverse\out\dev\Veloverse-Setup-dev.exe` and ride.
+3. Run `C:\veloverse\out\dev\Windows\Veloverse.exe` and ride.

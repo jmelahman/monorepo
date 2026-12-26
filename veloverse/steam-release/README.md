@@ -18,6 +18,24 @@ The folder holds the game only: no launcher, installer, debug symbols or saved r
 `Veloverse/SteamBuild.txt`, which turns the game's own update check and upgrade button off.
 Package from this code or later: an older build ignores the file and still checks for updates.
 
+## Packaging
+
+Steam is the only place new versions come from. Build each platform from the same commit:
+
+- **Linux**, on the host, from `veloverse/`: `bash scripts/package_job.sh`, run as a kanban job
+  (its header shows the command). It packages and smoke-tests; the game is in
+  `out/package_<date>/Linux` under the Unreal folder (`bash scripts/cache_dir.sh` prints it).
+  `scripts/package_snapshot.sh`, inside `vv`, packages without the checks, into `out/package_snap`.
+- **Windows**, on the VM ([.ai/windows-build.md](../.ai/windows-build.md)): in Actions, run the
+  `windows` workflow in mode `package`, or run
+  `scripts\windows\build.ps1 -Mode package -Version 1.1.0`. The game is in
+  `C:\veloverse\out\<version>\Windows`. Nothing copies it off the VM: do that by hand, without
+  adding a writable share.
+
+Then run `make_depot.py` on each of the two folders.
+
+## Uploading
+
 To upload (by the account holder; nothing here logs in, stores credentials or uploads):
 build both folders, then run `steamcmd +login <account> +run_app_build <full path to
 steampipe/app_build_5971810.vdf> +quit`, and set the build live in Steamworks. Both depot folders

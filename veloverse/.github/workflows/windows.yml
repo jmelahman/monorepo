@@ -1,6 +1,6 @@
 # The Windows build checks, on the self-hosted Windows runner (.ai/windows-build.md).
 # A push to master that touches the C++ compiles it; a manual run with mode "package" cooks
-# the game and zips and splits it on the VM, without releasing it. Releases are release.yml.
+# the game into a folder that stays on the VM, for the Steam depot (steam-release/README.md).
 # Never on pull_request: the repository is public and the runner is a machine of ours.
 name: windows
 
@@ -16,21 +16,20 @@ on:
   workflow_dispatch:
     inputs:
       mode:
-        description: compile (the C++ only) or package (cook, archive and split parts)
+        description: compile (the C++ only) or package (cook and archive the game)
         type: choice
         options:
           - compile
           - package
         default: compile
       version:
-        description: Version for the output folder and zip parts
+        description: Version for the output folder
         type: string
         default: dev
 
 permissions: {}
 
-# One build at a time: the runner's workspace, DDC and engine are shared (with release.yml too,
-# which the single runner serializes).
+# One build at a time: the runner's workspace, DDC and engine are shared.
 concurrency:
   group: windows-build
   cancel-in-progress: false
@@ -46,7 +45,6 @@ jobs:
         with:
           persist-credentials: false
       - name: Build
-        id: build
         # Windows' default execution policy (Restricted) refuses the step's own script file, so
         # bypass it for this process only. A custom shell skips the runner's wrapper: build.ps1
         # stops on errors itself, and -File exits non-zero when it throws.
@@ -55,10 +53,3 @@ jobs:
           MODE: ${{ inputs.mode || 'compile' }}
           VERSION: ${{ inputs.version || 'dev' }}
         run: scripts\windows\build.ps1 -Mode $env:MODE -Version $env:VERSION
-      - name: Upload Windows release metadata
-        if: steps.build.outputs.parts_dir != ''
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: windows-platform-${{ steps.build.outputs.version }}
-          path: ${{ steps.build.outputs.parts_dir }}/windows-platform.json
-          retention-days: 30

@@ -11,8 +11,7 @@ default V:\) into $env:VELOVERSE_WORK\Veloverse\Content (default C:\veloverse; l
 changes only), or pulls it from R2 when R2_ENV names a credentials file, or else uses the Content
 already there. It then lays this checkout's Source, Config, .uproject, cursors, icon font
 and audio over it the way package_snapshot.sh does, then BuildCookRun -platform=Win64 archives
-the game to $env:VELOVERSE_WORK\out\<version>\Windows and makensis wraps it in
-Veloverse-Setup-<version>.exe beside it.
+the game to $env:VELOVERSE_WORK\out\<version>\Windows, the folder steam-release\make_depot.py takes.
 
 Runner environment (the runner's .env file or the machine's environment):
   UE_ROOT         the engine, holding Engine\Build\BatchFiles (default C:\Program Files\Epic Games\UE_5.8)
@@ -33,13 +32,13 @@ $UeRoot = if ($env:UE_ROOT) { $env:UE_ROOT } else { 'C:\Program Files\Epic Games
 $Work = if ($env:VELOVERSE_WORK) { $env:VELOVERSE_WORK } else { 'C:\veloverse' }
 $Batch = Join-Path $UeRoot 'Engine\Build\BatchFiles'
 if (-not (Test-Path "$Batch\RunUAT.bat")) { throw "no engine at $UeRoot; set UE_ROOT" }
-# A tag arrives as v0.9.0 (veloverse/v0.9.0 in the monorepo); the installer and folders want 0.9.0.
+# A tag arrives as v0.9.0 (veloverse/v0.9.0 in the monorepo); the folders want 0.9.0.
 $Version = $Version -replace '^(.*/)?v(?=\d)', '' -replace '[^0-9A-Za-z._-]', '-'
 
 function Invoke-Checked([string] $What, [scriptblock] $Block) {
 	Write-Host "== $What"
-	# Native tools report progress on stderr (go's "downloading ..."), which Windows PowerShell 5.1
-	# can raise as a terminating error under Stop. Judge them by their exit code alone.
+	# Native tools report progress on stderr, which Windows PowerShell 5.1 can raise as a
+	# terminating error under Stop. Judge them by their exit code alone.
 	$ErrorActionPreference = 'Continue'
 	& $Block
 	if ($LASTEXITCODE -ne 0) { throw "$What failed with exit code $LASTEXITCODE" }
@@ -120,112 +119,17 @@ $global:LASTEXITCODE = 0
 if (Test-Path $Out) { Remove-Item -Recurse -Force $Out }
 New-Item -ItemType Directory -Force -Path $Out | Out-Null
 [Environment]::SetEnvironmentVariable('UE-LocalDataCachePath', (Join-Path $Work 'ddc'), 'Process')
-# -prereqs stages Epic's prerequisites installer (the VC++ runtime), which the NSIS installer runs.
 Invoke-Checked 'BuildCookRun Win64' {
 	& "$Batch\RunUAT.bat" BuildCookRun "-project=$Proj\Veloverse.uproject" -platform=Win64 `
-		-clientconfig=Development -build -cook -stage -pak -prereqs -archive "-archivedirectory=$Out" `
+		-clientconfig=Development -build -cook -stage -pak -archive "-archivedirectory=$Out" `
 		-nop4 -utf8output -unattended -ubtargs=-NoUBA
 }
 if (-not (Test-Path "$Out\Windows\Veloverse.exe")) { throw "no Veloverse.exe in $Out\Windows" }
 Copy-Item -Force "$Repo\.ai\release-notes.md" "$Out\Windows\README.md"
-# Players get no debug symbols (Veloverse.pdb alone is ~400 MB), as release.sh does on Linux.
-# They stay beside the parts, in symbols\, to read a crash report against.
+# Players get no debug symbols (Veloverse.pdb alone is ~400 MB). They stay beside the game, in
+# symbols\, to read a crash report against.
 New-Item -ItemType Directory -Force -Path "$Out\symbols" | Out-Null
 Get-ChildItem -Recurse -File -Filter *.pdb "$Out\Windows" | Move-Item -Destination "$Out\symbols" -Force
 
-# Pack Windows\ into a zip and split into < 1.8 GiB parts so every asset stays under GitHub
-# Releases' 2 GiB single-file limit (consumed by veloverse-windows-x86_64.exe).
-$zipName = "Veloverse-$Version-windows-x86_64.zip"
-$zipPath = Join-Path $Out $zipName
-$partsDir = Join-Path $Out 'parts'
-New-Item -ItemType Directory -Force -Path $partsDir | Out-Null
-Write-Host "== packing $zipName"
-Add-Type -AssemblyName System.IO.Compression.FileSystem
-[System.IO.Compression.ZipFile]::CreateFromDirectory("$Out\Windows", $zipPath, [System.IO.Compression.CompressionLevel]::Optimal, $false)
-$archiveSha = (Get-FileHash -Algorithm SHA256 $zipPath).Hash.ToLower()
-$totalBytes = (Get-Item $zipPath).Length
-$unpackedBytes = (Get-ChildItem -Recurse -File "$Out\Windows" | Measure-Object Length -Sum).Sum
-
-$chunkSize = 1800MB
-$inStream = [System.IO.File]::OpenRead($zipPath)
-$partList = @()
-$buf = New-Object byte[] (4MB)
-$idx = 0
-try {
-	while ($inStream.Position -lt $inStream.Length) {
-		$suffix = "{0}{1}" -f [char](97 + [int][math]::Floor($idx / 26)), [char](97 + ($idx % 26))
-		$pName = "$zipName.part-$suffix"
-		$pPath = Join-Path $partsDir $pName
-		$outStream = [System.IO.File]::Create($pPath)
-		$written = 0L
-		try {
-			while ($written -lt $chunkSize -and $inStream.Position -lt $inStream.Length) {
-				$want = [int][math]::Min($buf.Length, $chunkSize - $written)
-				$n = $inStream.Read($buf, 0, $want)
-				if ($n -le 0) { break }
-				$outStream.Write($buf, 0, $n)
-				$written += $n
-			}
-		} finally {
-			$outStream.Close()
-		}
-		$pSha = (Get-FileHash -Algorithm SHA256 $pPath).Hash.ToLower()
-		# No url: $Version has lost the tag's v, so release.yml's publish job adds them from the tag.
-		$partList += [ordered]@{ name = $pName; sha256 = $pSha; bytes = $written }
-		$idx++
-	}
-} finally {
-	$inStream.Close()
-}
-Remove-Item -Force $zipPath
-
-$utf8NoBom = [Text.UTF8Encoding]::new($false)
-$shaLines = $partList | ForEach-Object { "$($_.sha256)  $($_.name)" }
-[IO.File]::WriteAllLines((Join-Path $partsDir 'SHA256SUMS-windows.txt'), $shaLines, $utf8NoBom)
-$meta = [ordered]@{
-	archive = $zipName
-	archive_sha256 = $archiveSha
-	total_bytes = $totalBytes
-	unpacked_bytes = $unpackedBytes
-	parts = $partList
-}
-[IO.File]::WriteAllText((Join-Path $partsDir 'windows-platform.json'), ($meta | ConvertTo-Json -Depth 4), $utf8NoBom)
-
-# Build the tiny (~4 MB) NSIS setup wizard wrapping the static Go launcher (which downloads
-# and verifies the split parts above).
-$go = (Get-Command go -ErrorAction SilentlyContinue).Source
-$makensis = (Get-Command makensis -ErrorAction SilentlyContinue).Source
-if (-not $makensis) { $makensis = "${env:ProgramFiles(x86)}\NSIS\makensis.exe" }
-if ($go -and (Test-Path $makensis)) {
-	$launcherExe = Join-Path $Out 'veloverse-windows-x86_64.exe'
-	Invoke-Checked 'build Go launcher' {
-		$env:GOWORK = 'off'
-		$env:CGO_ENABLED = '0'
-		$env:GOOS = 'windows'
-		$env:GOARCH = 'amd64'
-		Push-Location $Repo
-		try {
-			& $go build -trimpath -ldflags='-s -w -H=windowsgui' -o $launcherExe ./cmd/veloverse
-		} finally {
-			Pop-Location
-		}
-	}
-	$verClean = $Version.TrimStart('v')
-	$setupOut = Join-Path $partsDir "Veloverse-Setup-$Version.exe"
-	Invoke-Checked 'makensis' {
-		& $makensis "-DLAUNCHER_EXE=$launcherExe" "-DVERSION=$verClean" "-DOUT_FILE=$setupOut" "$Repo\scripts\veloverse.nsi"
-	}
-	# Also emit a versionless copy so /releases/latest/download/Veloverse-Setup.exe is a stable direct link.
-	Copy-Item -Force $setupOut (Join-Path $partsDir 'Veloverse-Setup.exe')
-} elseif ($env:VELOVERSE_RELEASE -eq '1') {
-	throw "release v$Version requires both go ('$go') and makensis ('$makensis') to build Setup.exe"
-} else {
-	Write-Host "== skipping NSIS setup (go='$go', makensis='$makensis')"
-}
-
-$size = '{0:N1} GB' -f ($totalBytes / 1GB)
-Write-Host "built $Out ($size in $($partList.Count) parts): $partsDir"
-if ($env:GITHUB_OUTPUT) {
-	Add-Content $env:GITHUB_OUTPUT "version=$Version"
-	Add-Content $env:GITHUB_OUTPUT "parts_dir=$partsDir"
-}
+$size = '{0:N1} GB' -f ((Get-ChildItem -Recurse -File "$Out\Windows" | Measure-Object Length -Sum).Sum / 1GB)
+Write-Host "built $Out\Windows ($size)"

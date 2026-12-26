@@ -16,7 +16,7 @@ Run on amber, from a host terminal (not a kanban session or `vv`), in `/home/jam
 2. Pick a quiet moment: no kanban jobs running or queued to start, no worker sessions working on
    Veloverse, no Unreal, editor or packaged game.
 3. Stop what keeps the folder mounted:
-   - `sudo systemctl stop github-runners-veloverse` (check no release is running first)
+   - `sudo systemctl stop github-runners-veloverse`, if the retired Linux runner is still installed
    - shut the Windows VM down, if it is on
    - close Veloverse devcontainers
 4. Dry run: `python3 -I veloverse/scripts/move_cache.py`. Expect 0 clashes and no `in use:` line.
@@ -25,9 +25,7 @@ Run on amber, from a host terminal (not a kanban session or `vv`), in `/home/jam
    way, fix what it names and run it again before anything else uses the folder.
 6. Check: `ls -l ~/.cache/opencycle` shows `-> veloverse`, and
    `bash veloverse/scripts/cache_dir.sh` prints `/home/jamison/.cache/veloverse`.
-7. `sudo nixos-rebuild switch --flake ./nixos#amber` (the user runs it): new runner paths and
-   `windows-vm-create`. It should start the runner again; if not,
-   `sudo systemctl start github-runners-veloverse`.
+7. `sudo nixos-rebuild switch --flake ./nixos#amber` (the user runs it): new `windows-vm-create`.
 8. Restart kanban sessions and devcontainers that were open before the move.
 
 ## Later, when convenient

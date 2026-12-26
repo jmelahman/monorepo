@@ -12,7 +12,7 @@ ue_ddc
 proj=${OC_PKG_PROJECT:-$UE_DIR/Veloverse}
 out=${OC_PKG_OUT:-$UE_DIR/out/package}
 log=${OC_PKG_LOG:-$UE_DIR/package.log}
-# Archive into a fresh folder: an old build's files (such as its launcher) would otherwise ship too.
+# Archive into a fresh folder: an old build's files would otherwise ship with this one.
 rm -rf "$out" && install -d "$out" || exit 1
 # The project's configs are symlinks into the repo. Staging copies each ini, stamps the copy with
 # the link's own time and then checks it against the file's, failing ten times over when they
