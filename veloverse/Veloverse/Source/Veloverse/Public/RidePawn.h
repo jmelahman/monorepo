@@ -237,6 +237,7 @@ public:
 	// the level's own, along the shortest way through its stops (junction ids) that takes real turns.
 	struct FCustomRoute
 	{
+		uint64 LocalId = 0;                // stable in-memory id for async publish/edit tracking
 		FString Title;
 		TArray<FString> Stops;
 		bool bLoop = true;
@@ -246,6 +247,14 @@ public:
 		TWeakObjectPtr<URideTrack> Track;  // in Routes; none when it can't be ridden here
 	};
 	TArray<FCustomRoute> CustomRoutes;
+	struct FShareState
+	{
+		bool bBusy = false;
+		bool bDone = false;
+		bool bOk = false;
+		FString Status;
+	};
+	TMap<uint64, FShareState> ShareStates;
 	// Subscribed Workshop routes (never written to CustomRoutes.json unless the rider clicks Edit copy).
 	struct FSharedRouteEntry
 	{
@@ -269,9 +278,16 @@ public:
 	std::optional<Veloverse::FRouteLine> PlanRoute(const TArray<FString>& Stops, bool bLoop, int32* Stuck = nullptr);
 	// Saves a route and adds it to Routes; its index there, or INDEX_NONE if it can't be ridden.
 	int32 AddCustomRoute(const FString& Title, const TArray<FString>& Stops, bool bLoop);
-	// Updates an existing custom route in place, keeping its WorkshopId intact.
+	// Updates an existing custom route in place, keeping its WorkshopId and LocalId intact.
+	// Refuses if the route is currently being ridden (distance/segments belong to the active line).
 	bool UpdateCustomRoute(int32 CustomIndex, const FString& Title, const TArray<FString>& Stops, bool bLoop);
+	bool UpdateCustomRouteByLocalId(uint64 LocalId, const FString& Title, const TArray<FString>& Stops, bool bLoop);
 	void SetCustomRouteWorkshopId(int32 CustomIndex, const FString& WorkshopId);
+	bool IsRouteBeingRidden(const URideTrack* Target) const;
+	bool IsPublishingCustomRoute(uint64 LocalId) const;
+	bool StartSharePublish(uint64 LocalId, const FString& Title, const TArray<uint8>& PreviewPng,
+	                       TFunction<void(uint64)> OnStateChanged);
+	int32 CustomRouteIndexForLocalId(uint64 LocalId) const;
 	void DeleteCustomRoute(int32 Index);
 	void RefreshSharedRoutes();
 	bool RemoveSharedRoute(int32 SharedIndex);
@@ -417,6 +433,7 @@ public:
 
 private:
 	TOptional<Veloverse::FRoadNetwork> Net;
+	uint64 NextCustomLocalId = 1;
 	void LoadCustomRoutes();
 	void WriteCustomRoutes() const;
 	// The route and start picked on the start screen, for the reloaded level after "Back to the

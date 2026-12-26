@@ -362,16 +362,16 @@ void URideMenu::GoBack()
 		break;
 	case ERideMenuPage::WorkoutBuilder: Show(ERideMenuPage::Workouts); break; // the draft is kept for next time
 	case ERideMenuPage::RouteBuilder:
-		if (bReturnToShare && ShareCustomIndex != INDEX_NONE)
+		if (bReturnToShare && ShareCustomLocalId != 0)
 		{
-			const int32 BackIdx = ShareCustomIndex;
-			EditingCustomIndex = INDEX_NONE;
+			const uint64 BackId = ShareCustomLocalId;
+			EditingCustomLocalId = 0;
 			bReturnToShare = false;
-			OpenSharePage(BackIdx);
+			OpenSharePageForId(BackId);
 		}
 		else
 		{
-			EditingCustomIndex = INDEX_NONE;
+			EditingCustomLocalId = 0;
 			bReturnToShare = false;
 			Show(ERideMenuPage::Routes); // and so are the stops
 		}
@@ -379,10 +379,14 @@ void URideMenu::GoBack()
 	case ERideMenuPage::ShareRoute:
 		Show(ERideMenuPage::Routes);
 		RouteTab = 1;
-		if (const ARidePawn* Pawn = Rider(); Pawn && Pawn->CustomRoutes.IsValidIndex(ShareCustomIndex))
+		if (const ARidePawn* Pawn = Rider())
 		{
-			const URideTrack* Tr = Pawn->CustomRoutes[ShareCustomIndex].Track.Get();
-			PendingRoute = Tr ? Pawn->Routes.IndexOfByKey(Tr) : PendingRoute;
+			const int32 Idx = Pawn->CustomRouteIndexForLocalId(ShareCustomLocalId);
+			if (Idx != INDEX_NONE)
+			{
+				const URideTrack* Tr = Pawn->CustomRoutes[Idx].Track.Get();
+				PendingRoute = Tr ? Pawn->Routes.IndexOfByKey(Tr) : PendingRoute;
+			}
 		}
 		break;
 	}
@@ -594,14 +598,36 @@ void URideMenu::SaveRouteDraft(bool bStartRide)
 		return;
 	}
 	int32 Index = INDEX_NONE;
-	const int32 EditedIdx = EditingCustomIndex;
+	const uint64 EditedLocalId = EditingCustomLocalId;
 	const bool bBackToShare = bReturnToShare;
-	EditingCustomIndex = INDEX_NONE;
+	EditingCustomLocalId = 0;
 	bReturnToShare = false;
-	if (EditedIdx != INDEX_NONE && Pawn->UpdateCustomRoute(EditedIdx, RouteTitle(), RouteStops, bRouteLoop))
+	if (EditedLocalId != 0)
 	{
-		const URideTrack* Updated = Pawn->CustomRoutes[EditedIdx].Track.Get();
-		Index = Updated ? Pawn->Routes.IndexOfByKey(Updated) : INDEX_NONE;
+		const int32 FoundIdx = Pawn->CustomRouteIndexForLocalId(EditedLocalId);
+		if (FoundIdx != INDEX_NONE && Pawn->IsRouteBeingRidden(Pawn->CustomRoutes[FoundIdx].Track.Get()))
+		{
+			Pawn->ShareStates.Add(
+			    EditedLocalId, {false, true, false, TEXT("Finish or change route before editing this route.")});
+			SetIoStatus(TEXT("Finish or change route before editing this route."));
+			if (bBackToShare && VeloverseWorkshop::Provider())
+			{
+				OpenSharePageForId(EditedLocalId);
+			}
+			else
+			{
+				Show(ERideMenuPage::Routes);
+				RouteTab = 1;
+			}
+			return;
+		}
+		if (Pawn->UpdateCustomRouteByLocalId(EditedLocalId, RouteTitle(), RouteStops, bRouteLoop))
+		{
+			const int32 UpdatedIdx = Pawn->CustomRouteIndexForLocalId(EditedLocalId);
+			const URideTrack* Updated =
+			    UpdatedIdx != INDEX_NONE ? Pawn->CustomRoutes[UpdatedIdx].Track.Get() : nullptr;
+			Index = Updated ? Pawn->Routes.IndexOfByKey(Updated) : INDEX_NONE;
+		}
 	}
 	else
 	{
@@ -617,9 +643,9 @@ void URideMenu::SaveRouteDraft(bool bStartRide)
 	RoutePreview = FRoutePreview();
 	PendingRoute = Index;
 	PendingStart = 0;
-	if (bBackToShare && EditedIdx != INDEX_NONE && VeloverseWorkshop::Provider())
+	if (bBackToShare && EditedLocalId != 0 && VeloverseWorkshop::Provider())
 	{
-		OpenSharePage(EditedIdx);
+		OpenSharePageForId(EditedLocalId);
 		return;
 	}
 	if (bStartRide && !Pawn->bFinished && Controller())

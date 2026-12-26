@@ -1763,6 +1763,8 @@ void ARidePawn::WarnIdleFlags() const
 		{TEXT("RideTourCredits"), TEXT("RideTour=")},
 		{TEXT("RideTourShared"), TEXT("RideTour=")},
 		{TEXT("RideTourRoutesOnly"), TEXT("RideTour=")},
+		{TEXT("RideTourShareCheck"), TEXT("RideTour=")},
+		{TEXT("RideFakeWorkshopDelay="), TEXT("RideFakeWorkshop=")},
 	};
 	const auto Given = [Line](const TCHAR* Flag)
 	{
@@ -1958,6 +1960,152 @@ bool ARidePawn::IsCustomRoute(int32 Index) const { return CustomRouteIndexFor(In
 
 bool ARidePawn::IsSharedRoute(int32 Index) const { return SharedRouteIndexFor(Index) != INDEX_NONE; }
 
+int32 ARidePawn::CustomRouteIndexForLocalId(uint64 LocalId) const
+{
+	if (LocalId == 0)
+	{
+		return INDEX_NONE;
+	}
+	for (int32 I = 0; I < CustomRoutes.Num(); ++I)
+	{
+		if (CustomRoutes[I].LocalId == LocalId)
+		{
+			return I;
+		}
+	}
+	return INDEX_NONE;
+}
+
+bool ARidePawn::IsRouteBeingRidden(const URideTrack* Target) const
+{
+	if (!Target || !bStarted || bFinished)
+	{
+		return false;
+	}
+	if (Track.Get() == Target)
+	{
+		return true;
+	}
+	return Routes.IsValidIndex(ActiveRouteIndex) && Routes[ActiveRouteIndex].Get() == Target;
+}
+
+bool ARidePawn::IsPublishingCustomRoute(uint64 LocalId) const
+{
+	const FShareState* State = ShareStates.Find(LocalId);
+	return State && State->bBusy;
+}
+
+bool ARidePawn::StartSharePublish(uint64 LocalId, const FString& Title, const TArray<uint8>& PreviewPng,
+                                  TFunction<void(uint64)> OnStateChanged)
+{
+	IWorkshopProvider* Workshop = VeloverseWorkshop::Provider();
+	const int32 CustomIndex = CustomRouteIndexForLocalId(LocalId);
+	if (!Workshop || CustomIndex == INDEX_NONE)
+	{
+		return false;
+	}
+	if (IsPublishingCustomRoute(LocalId))
+	{
+		UE_LOG(LogTemp, Warning, TEXT("RIDE share refused: route %llu is already publishing"),
+		       static_cast<unsigned long long>(LocalId));
+		return false;
+	}
+	const std::string CleanUtf8 = Veloverse::SharedRoute::CleanName(TCHAR_TO_UTF8(*Title));
+	if (CleanUtf8.empty())
+	{
+		ShareStates.Add(LocalId, {false, true, false, TEXT("Enter a name for this route.")});
+		if (OnStateChanged)
+		{
+			OnStateChanged(LocalId);
+		}
+		return false;
+	}
+	const FCustomRoute& Cr = CustomRoutes[CustomIndex];
+	Veloverse::SharedRoute::FFile File;
+	const FString MapId = Cr.MapId.IsEmpty() ? CurrentMapId() : Cr.MapId;
+	File.Map = TCHAR_TO_UTF8(*MapId);
+	File.Roads = Veloverse::SharedRoute::RoadsVersion;
+	File.bLoop = Cr.bLoop;
+	for (const FString& S : Cr.Stops)
+	{
+		File.Stops.push_back(TCHAR_TO_UTF8(*S));
+	}
+	if (Veloverse::SharedRoute::Write(File).empty())
+	{
+		ShareStates.Add(LocalId, {false, true, false, TEXT("This route can't be shared right now.")});
+		if (OnStateChanged)
+		{
+			OnStateChanged(LocalId);
+		}
+		return false;
+	}
+	FWorkshopPublishRequest Request;
+	Request.ExistingId = Cr.WorkshopId;
+	Request.Title = UTF8_TO_TCHAR(CleanUtf8.c_str());
+	Request.File = MoveTemp(File);
+	Request.PreviewPng = PreviewPng;
+	const bool bWasUpdate = !Request.ExistingId.IsEmpty();
+	ShareStates.Add(LocalId, {true, false, false, bWasUpdate ? TEXT("Updating route...") : TEXT("Sharing route...")});
+	if (OnStateChanged)
+	{
+		OnStateChanged(LocalId);
+	}
+	TWeakObjectPtr<ARidePawn> WeakPawn(this);
+	Workshop->Publish(
+	    Request,
+	    [WeakPawn, LocalId, bWasUpdate, OnStateChanged](const FWorkshopPublishResult& Result)
+	    {
+		    ARidePawn* Self = WeakPawn.Get();
+		    if (!Self)
+		    {
+			    return;
+		    }
+		    if (Result.bOk)
+		    {
+			    const int32 FoundIdx = Self->CustomRouteIndexForLocalId(LocalId);
+			    if (FoundIdx != INDEX_NONE)
+			    {
+				    Self->CustomRoutes[FoundIdx].WorkshopId = Result.ItemId;
+				    Self->WriteCustomRoutes();
+				    Self->ShareStates.Add(LocalId, {false, true, true,
+				                                    bWasUpdate ? TEXT("Updated.") : TEXT("Shared to the Workshop.")});
+				    UE_LOG(LogTemp, Display, TEXT("RIDE share finished for local_id=%llu -> route '%s' (idx %d)"),
+				           static_cast<unsigned long long>(LocalId), *Self->CustomRoutes[FoundIdx].Title, FoundIdx);
+			    }
+			    else
+			    {
+				    Self->ShareStates.Remove(LocalId);
+				    UE_LOG(LogTemp, Warning,
+				           TEXT("RIDE share finished for deleted local_id=%llu; not assigning item to any other route"),
+				           static_cast<unsigned long long>(LocalId));
+			    }
+			    Self->RefreshSharedRoutes();
+			    if (IWorkshopProvider* W = VeloverseWorkshop::Provider())
+			    {
+				    W->OpenItemPage(Result.ItemId);
+			    }
+		    }
+		    else
+		    {
+			    const FString Err =
+			        Result.Error.IsEmpty() ? FString(TEXT("Could not share this route.")) : Result.Error;
+			    if (Self->CustomRouteIndexForLocalId(LocalId) != INDEX_NONE)
+			    {
+				    Self->ShareStates.Add(LocalId, {false, true, false, Err});
+			    }
+			    else
+			    {
+				    Self->ShareStates.Remove(LocalId);
+			    }
+		    }
+		    if (OnStateChanged)
+		    {
+			    OnStateChanged(LocalId);
+		    }
+	    });
+	return true;
+}
+
 int32 ARidePawn::AddCustomRoute(const FString& Title, const TArray<FString>& Stops, bool bLoop)
 {
 	const std::optional<Veloverse::FRouteLine> Line = PlanRoute(Stops, bLoop);
@@ -1974,12 +2122,19 @@ int32 ARidePawn::AddCustomRoute(const FString& Title, const TArray<FString>& Sto
 	}
 	URideTrack* Made = Routes[0]->Along(this, *Line, bLoop, Name, StopsBlurb(Stops, bLoop));
 	Routes.Add(Made);
-	CustomRoutes.Add({Name, Stops, bLoop, GetWorld() ? GetWorld()->GetOutermost()->GetName() : FString(),
-	                  CurrentMapId(), FString(), Made});
+	CustomRoutes.Add({NextCustomLocalId++, Name, Stops, bLoop,
+	                  GetWorld() ? GetWorld()->GetOutermost()->GetName() : FString(), CurrentMapId(), FString(), Made});
 	WriteCustomRoutes();
 	UE_LOG(LogTemp, Display, TEXT("RIDE saved route %s: %.1f km through %d stops"), *Name, Line->Metres / 1000.0,
 	       Stops.Num());
 	return Routes.Num() - 1;
+}
+
+bool ARidePawn::UpdateCustomRouteByLocalId(uint64 LocalId, const FString& Title, const TArray<FString>& Stops,
+                                           bool bLoop)
+{
+	const int32 Idx = CustomRouteIndexForLocalId(LocalId);
+	return Idx != INDEX_NONE && UpdateCustomRoute(Idx, Title, Stops, bLoop);
 }
 
 bool ARidePawn::UpdateCustomRoute(int32 CustomIndex, const FString& Title, const TArray<FString>& Stops, bool bLoop)
@@ -1988,18 +2143,23 @@ bool ARidePawn::UpdateCustomRoute(int32 CustomIndex, const FString& Title, const
 	{
 		return false;
 	}
+	FCustomRoute& Cr = CustomRoutes[CustomIndex];
+	const URideTrack* OldTrack = Cr.Track.Get();
+	if (IsRouteBeingRidden(OldTrack))
+	{
+		UE_LOG(LogTemp, Warning, TEXT("RIDE update refused: route %s is currently being ridden"), *Cr.Title);
+		return false;
+	}
 	const std::optional<Veloverse::FRouteLine> Line = PlanRoute(Stops, bLoop);
 	if (!Line || Line->Points.size() < 2)
 	{
 		return false;
 	}
-	FCustomRoute& Cr = CustomRoutes[CustomIndex];
 	FString Name = Title.TrimStartAndEnd().IsEmpty() ? Cr.Title : Title.TrimStartAndEnd();
 	if (Name.IsEmpty())
 	{
 		Name = TEXT("My route");
 	}
-	const URideTrack* OldTrack = Cr.Track.Get();
 	URideTrack* Made = Routes[0]->Along(this, *Line, bLoop, Name, StopsBlurb(Stops, bLoop));
 	const int32 RouteIdx = OldTrack ? Routes.IndexOfByKey(OldTrack) : INDEX_NONE;
 	if (RouteIdx != INDEX_NONE)
@@ -2036,13 +2196,20 @@ void ARidePawn::SetCustomRouteWorkshopId(int32 CustomIndex, const FString& Works
 
 void ARidePawn::DeleteCustomRoute(int32 Index)
 {
-	if (!IsCustomRoute(Index) || Routes[Index] == Track)
+	if (!IsCustomRoute(Index) || IsRouteBeingRidden(Routes[Index]) || Routes[Index] == Track)
 	{
 		return;
 	}
 	URideTrack* Active = Routes.IsValidIndex(ActiveRouteIndex) ? Routes[ActiveRouteIndex].Get() : Track.Get();
 	// By its track: routes that can't be ridden here stay in the file but not in Routes.
 	const URideTrack* Gone = Routes[Index];
+	for (const FCustomRoute& R : CustomRoutes)
+	{
+		if (R.Track.Get() == Gone)
+		{
+			ShareStates.Remove(R.LocalId);
+		}
+	}
 	CustomRoutes.RemoveAll([Gone](const FCustomRoute& R) { return R.Track.Get() == Gone; });
 	Routes.RemoveAt(Index);
 	ActiveRouteIndex = Active ? Routes.IndexOfByKey(Active) : INDEX_NONE;
@@ -2189,6 +2356,7 @@ void ARidePawn::LoadCustomRoutes()
 			continue;
 		}
 		FCustomRoute R;
+		R.LocalId = NextCustomLocalId++;
 		(*O)->TryGetStringField(TEXT("title"), R.Title);
 		(*O)->TryGetBoolField(TEXT("loop"), R.bLoop);
 		(*O)->TryGetStringField(TEXT("workshop_id"), R.WorkshopId);

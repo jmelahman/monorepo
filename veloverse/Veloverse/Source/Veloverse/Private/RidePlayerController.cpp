@@ -369,10 +369,134 @@ void ARidePlayerController::SharedTour()
 	}
 	static const bool bHostileOnly = FParse::Param(FCommandLine::Get(), TEXT("RideTourSharedHostile"));
 	static const bool bEmptyOnly = FParse::Param(FCommandLine::Get(), TEXT("RideTourSharedEmpty"));
+	static const bool bShareCheck = FParse::Param(FCommandLine::Get(), TEXT("RideTourShareCheck"));
 	float Settle = 0.f;
 	FParse::Value(FCommandLine::Get(), TEXT("RideTourSettle="), Settle);
 	if (TourStep == 0 && GetWorld()->GetRealTimeSeconds() < Settle)
 	{
+		return;
+	}
+	if (bShareCheck)
+	{
+		static uint64 CoastalLocalId = 0;
+		static uint64 ExtraLocalId = 0;
+		static int32 WaitTicks = 0;
+		auto ShotShare = [&](const TCHAR* Name)
+		{
+			const FString File = TourDir / Name;
+			FScreenshotRequest::RequestScreenshot(File, true, false);
+			UE_LOG(LogTemp, Display, TEXT("RIDE shot %s"), *File);
+		};
+		switch (TourStep)
+		{
+		case 0:
+		{
+			ExtraLocalId = 0;
+			CoastalLocalId = 0;
+			for (const ARidePawn::FCustomRoute& Cr : RiderPawn->CustomRoutes)
+			{
+				if (Cr.Title == TEXT("First Extra Route"))
+				{
+					ExtraLocalId = Cr.LocalId;
+				}
+				else if (Cr.Title == TEXT("My Coastal Loop"))
+				{
+					CoastalLocalId = Cr.LocalId;
+				}
+			}
+			UE_LOG(LogTemp, Display, TEXT("RIDE share_check setup count=%d extra_id=%llu coastal_id=%llu"),
+			       RiderPawn->CustomRoutes.Num(), static_cast<unsigned long long>(ExtraLocalId),
+			       static_cast<unsigned long long>(CoastalLocalId));
+			Open(ERideMenuPage::Routes);
+			Menu->SetRouteTab(1);
+			Menu->OpenSharePageForId(CoastalLocalId);
+			break;
+		}
+		case 1: ShotShare(TEXT("share_page.png")); break;
+		case 2:
+		{
+			const bool bFirst = Menu->SubmitShare();
+			const bool bSecond = Menu->SubmitShare(); // must be refused while publishing
+			const bool bBusyAfterFirst = RiderPawn->IsPublishingCustomRoute(CoastalLocalId);
+			// Open another route's share page and return: must not bleed busy state or clear it.
+			bool bExtraBusy = false;
+			if (ExtraLocalId != 0)
+			{
+				Menu->OpenSharePageForId(ExtraLocalId);
+				bExtraBusy = RiderPawn->IsPublishingCustomRoute(ExtraLocalId);
+				Menu->OpenSharePageForId(CoastalLocalId);
+			}
+			const bool bBusyAfterReopen = RiderPawn->IsPublishingCustomRoute(CoastalLocalId);
+			// Delete the route sitting before Coastal in CustomRoutes while publish is in flight!
+			bool bDeletedExtra = false;
+			const int32 ExtraIdx = RiderPawn->CustomRouteIndexForLocalId(ExtraLocalId);
+			if (ExtraIdx != INDEX_NONE && RiderPawn->CustomRoutes[ExtraIdx].Track.IsValid())
+			{
+				const int32 RouteIdx = RiderPawn->Routes.IndexOfByKey(RiderPawn->CustomRoutes[ExtraIdx].Track.Get());
+				if (RouteIdx != INDEX_NONE)
+				{
+					RiderPawn->DeleteCustomRoute(RouteIdx);
+					bDeletedExtra = (RiderPawn->CustomRouteIndexForLocalId(ExtraLocalId) == INDEX_NONE);
+				}
+			}
+			UE_LOG(LogTemp, Display,
+			       TEXT("RIDE share_async_guards first=%d second=%d busy1=%d extra_busy=%d busy_reopen=%d deleted_extra=%d count_now=%d"),
+			       bFirst ? 1 : 0, bSecond ? 1 : 0, bBusyAfterFirst ? 1 : 0, bExtraBusy ? 1 : 0,
+			       bBusyAfterReopen ? 1 : 0, bDeletedExtra ? 1 : 0, RiderPawn->CustomRoutes.Num());
+			WaitTicks = 0;
+			break;
+		}
+		case 3:
+			if (RiderPawn->IsPublishingCustomRoute(CoastalLocalId) && ++WaitTicks < 100)
+			{
+				return;
+			}
+			{
+				const int32 Idx = RiderPawn->CustomRouteIndexForLocalId(CoastalLocalId);
+				const FString WId = Idx != INDEX_NONE ? RiderPawn->CustomRoutes[Idx].WorkshopId : FString();
+				const FString Title = Idx != INDEX_NONE ? RiderPawn->CustomRoutes[Idx].Title : FString();
+				UE_LOG(LogTemp, Display, TEXT("RIDE share_async_done idx=%d title=%s workshop_id=%s count=%d"),
+				       Idx, *Title, *WId, RiderPawn->CustomRoutes.Num());
+			}
+			break;
+		case 4: ShotShare(TEXT("share_done.png")); break;
+		case 5:
+			Menu->SetShareName(TEXT("Harbor Shared Updated"));
+			Menu->SubmitShare();
+			WaitTicks = 0;
+			break;
+		case 6:
+			if (RiderPawn->IsPublishingCustomRoute(CoastalLocalId) && ++WaitTicks < 100)
+			{
+				return;
+			}
+			{
+				const int32 Idx = RiderPawn->CustomRouteIndexForLocalId(CoastalLocalId);
+				const FString WId = Idx != INDEX_NONE ? RiderPawn->CustomRoutes[Idx].WorkshopId : FString();
+				UE_LOG(LogTemp, Display, TEXT("RIDE share_update_done idx=%d workshop_id=%s"), Idx, *WId);
+			}
+			break;
+		case 7: ShotShare(TEXT("share_updated.png")); break;
+		case 8:
+		{
+			const int32 Idx = RiderPawn->CustomRouteIndexForLocalId(CoastalLocalId);
+			if (Idx != INDEX_NONE && RiderPawn->CustomRoutes[Idx].Track.IsValid())
+			{
+				URideTrack* ActiveTr = RiderPawn->CustomRoutes[Idx].Track.Get();
+				const int32 RouteIdx = RiderPawn->Routes.IndexOfByKey(ActiveTr);
+				RiderPawn->UseRoute(RouteIdx, false);
+				Ride();
+				const bool bUpdated = RiderPawn->UpdateCustomRouteByLocalId(
+				    CoastalLocalId, TEXT("Should Fail"), {TEXT("QUAY"), TEXT("J606_N")}, false);
+				const bool bSameTrack = (RiderPawn->Track.Get() == ActiveTr);
+				UE_LOG(LogTemp, Display, TEXT("RIDE midride_edit_refused updated=%d same_track=%d"),
+				       bUpdated ? 1 : 0, bSameTrack ? 1 : 0);
+			}
+			break;
+		}
+		default: Quit(); return;
+		}
+		++TourStep;
 		return;
 	}
 	if (bHostileOnly)

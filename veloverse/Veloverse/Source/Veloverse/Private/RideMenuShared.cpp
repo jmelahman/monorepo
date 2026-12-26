@@ -100,15 +100,24 @@ void DrawSegment(FColor* Pixels, int32 W, int32 H, FVector2f A, FVector2f B, flo
 }
 } // namespace
 
-void URideMenu::OpenCustomRouteEditor(int32 CustomIndex, bool bFromShare)
+void URideMenu::OpenCustomRouteEditor(uint64 LocalId, bool bFromShare)
 {
 	ARidePawn* Pawn = Rider();
-	if (!Pawn || !Pawn->CustomRoutes.IsValidIndex(CustomIndex))
+	const int32 CustomIndex = Pawn ? Pawn->CustomRouteIndexForLocalId(LocalId) : INDEX_NONE;
+	if (!Pawn || CustomIndex == INDEX_NONE)
 	{
 		return;
 	}
 	const ARidePawn::FCustomRoute& Cr = Pawn->CustomRoutes[CustomIndex];
-	EditingCustomIndex = CustomIndex;
+	if (Pawn->IsRouteBeingRidden(Cr.Track.Get()))
+	{
+		Pawn->ShareStates.Add(
+		    LocalId, {false, true, false, TEXT("Finish or change route before editing this route.")});
+		SetIoStatus(TEXT("Finish or change route before editing this route."));
+		Invalidate(EInvalidateWidgetReason::Paint);
+		return;
+	}
+	EditingCustomLocalId = LocalId;
 	bReturnToShare = bFromShare;
 	RouteStops = Cr.Stops;
 	bRouteLoop = Cr.bLoop;
@@ -119,20 +128,30 @@ void URideMenu::OpenCustomRouteEditor(int32 CustomIndex, bool bFromShare)
 void URideMenu::OpenSharePage(int32 CustomIndex)
 {
 	ARidePawn* Pawn = Rider();
-	if (!VeloverseWorkshop::Provider() || !Pawn || !Pawn->CustomRoutes.IsValidIndex(CustomIndex))
+	if (!Pawn || !Pawn->CustomRoutes.IsValidIndex(CustomIndex))
+	{
+		return;
+	}
+	OpenSharePageForId(Pawn->CustomRoutes[CustomIndex].LocalId);
+}
+
+void URideMenu::OpenSharePageForId(uint64 LocalId)
+{
+	ARidePawn* Pawn = Rider();
+	const int32 CustomIndex = Pawn ? Pawn->CustomRouteIndexForLocalId(LocalId) : INDEX_NONE;
+	if (!VeloverseWorkshop::Provider() || !Pawn || CustomIndex == INDEX_NONE)
 	{
 		return;
 	}
 	SurveyRoutes();
 	const ARidePawn::FCustomRoute& Cr = Pawn->CustomRoutes[CustomIndex];
-	ShareCustomIndex = CustomIndex;
-	ShareName = Cr.Title;
+	// Never clear ARidePawn::ShareStates here: a publish for this or another route may still be running.
+	if (ShareCustomLocalId != LocalId || !Pawn->IsPublishingCustomRoute(LocalId))
+	{
+		ShareName = Cr.Title;
+	}
+	ShareCustomLocalId = LocalId;
 	bShareNaming = false;
-	bShareBusy = false;
-	bShareDone = false;
-	bShareOk = false;
-	ShareResultId.Reset();
-	ShareStatus.Reset();
 	BuildSharePreview(Cr.Track.Get());
 	Show(ERideMenuPage::ShareRoute);
 }
@@ -363,89 +382,33 @@ void URideMenu::BuildSharePreview(const URideTrack* Track)
 	}
 }
 
-void URideMenu::SubmitShare()
+bool URideMenu::SubmitShare()
 {
-	IWorkshopProvider* Workshop = VeloverseWorkshop::Provider();
 	ARidePawn* Pawn = Rider();
-	if (!Workshop || !Pawn || !Pawn->CustomRoutes.IsValidIndex(ShareCustomIndex) || bShareBusy)
+	if (!VeloverseWorkshop::Provider() || !Pawn || ShareCustomLocalId == 0)
 	{
-		return;
+		return false;
 	}
 	bShareNaming = false;
-	const std::string CleanUtf8 = Veloverse::SharedRoute::CleanName(TCHAR_TO_UTF8(*ShareName));
-	if (CleanUtf8.empty())
-	{
-		bShareDone = true;
-		bShareOk = false;
-		ShareStatus = TEXT("Enter a name for this route.");
-		Invalidate(EInvalidateWidgetReason::Paint);
-		return;
-	}
-	const ARidePawn::FCustomRoute& Cr = Pawn->CustomRoutes[ShareCustomIndex];
-	Veloverse::SharedRoute::FFile File;
-	const FString MapId = Cr.MapId.IsEmpty() ? Pawn->CurrentMapId() : Cr.MapId;
-	File.Map = TCHAR_TO_UTF8(*MapId);
-	File.Roads = Veloverse::SharedRoute::RoadsVersion;
-	File.bLoop = Cr.bLoop;
-	for (const FString& S : Cr.Stops)
-	{
-		File.Stops.push_back(TCHAR_TO_UTF8(*S));
-	}
-	if (Veloverse::SharedRoute::Write(File).empty())
-	{
-		bShareDone = true;
-		bShareOk = false;
-		ShareStatus = TEXT("This route can't be shared right now.");
-		Invalidate(EInvalidateWidgetReason::Paint);
-		return;
-	}
-	FWorkshopPublishRequest Request;
-	Request.ExistingId = Cr.WorkshopId;
-	Request.Title = UTF8_TO_TCHAR(CleanUtf8.c_str());
-	Request.File = MoveTemp(File);
-	Request.PreviewPng = SharePreviewPng;
-	const bool bWasUpdate = !Request.ExistingId.IsEmpty();
-	const int32 TargetCustomIdx = ShareCustomIndex;
-	bShareBusy = true;
-	ShareStatus = bWasUpdate ? TEXT("Updating shared route...") : TEXT("Sharing route...");
+	const uint64 TargetLocalId = ShareCustomLocalId;
 	TWeakObjectPtr<URideMenu> WeakThis(this);
-	Workshop->Publish(Request,
-	                  [WeakThis, TargetCustomIdx, bWasUpdate](const FWorkshopPublishResult& Result)
-	                  {
-		                  URideMenu* Self = WeakThis.Get();
-		                  if (!Self)
-		                  {
-			                  return;
-		                  }
-		                  Self->bShareBusy = false;
-		                  Self->bShareDone = true;
-		                  Self->bShareOk = Result.bOk;
-		                  if (Result.bOk)
-		                  {
-			                  Self->ShareResultId = Result.ItemId;
-			                  Self->ShareStatus = bWasUpdate
-			                                          ? FString::Printf(TEXT("Updated shared route #%s."), *Result.ItemId)
-			                                          : FString::Printf(TEXT("Shared! Item #%s is ready."), *Result.ItemId);
-			                  if (ARidePawn* R = Self->Rider())
-			                  {
-				                  R->SetCustomRouteWorkshopId(TargetCustomIdx, Result.ItemId);
-				                  R->RefreshSharedRoutes();
-			                  }
-			                  Self->SurveyRoutes();
-			                  if (IWorkshopProvider* W = VeloverseWorkshop::Provider())
-			                  {
-				                  W->OpenItemPage(Result.ItemId);
-			                  }
-		                  }
-		                  else
-		                  {
-			                  Self->ShareStatus = Result.Error.IsEmpty()
-			                                          ? FString(TEXT("Could not share this route."))
-			                                          : Result.Error;
-		                  }
-		                  Self->Invalidate(EInvalidateWidgetReason::Paint);
-	                  });
+	const bool bStarted = Pawn->StartSharePublish(
+	    TargetLocalId, ShareName, SharePreviewPng,
+	    [WeakThis](uint64 UpdatedLocalId)
+	    {
+		    URideMenu* Self = WeakThis.Get();
+		    if (!Self)
+		    {
+			    return;
+		    }
+		    Self->SurveyRoutes();
+		    if (Self->Current == ERideMenuPage::ShareRoute && Self->ShareCustomLocalId == UpdatedLocalId)
+		    {
+			    Self->Invalidate(EInvalidateWidgetReason::Paint);
+		    }
+	    });
 	Invalidate(EInvalidateWidgetReason::Paint);
+	return bStarted;
 }
 
 void URideMenu::PaintShareRoute(FPaintContext& C) const
@@ -454,13 +417,19 @@ void URideMenu::PaintShareRoute(FPaintContext& C) const
 	URideMenu* M = &C.Menu;
 	ARidePawn* Pawn = C.Pawn;
 	Shade(P, C.W, 0.72f);
-	if (!Pawn || !Pawn->CustomRoutes.IsValidIndex(ShareCustomIndex) || !VeloverseWorkshop::Provider())
+	const int32 ShareIdx = Pawn ? Pawn->CustomRouteIndexForLocalId(ShareCustomLocalId) : INDEX_NONE;
+	if (!Pawn || ShareIdx == INDEX_NONE || !VeloverseWorkshop::Provider())
 	{
 		PaintHeader(C, TEXT("Share route"));
 		return;
 	}
-	const ARidePawn::FCustomRoute& Cr = Pawn->CustomRoutes[ShareCustomIndex];
+	const ARidePawn::FCustomRoute& Cr = Pawn->CustomRoutes[ShareIdx];
+	const ARidePawn::FShareState* State = Pawn->ShareStates.Find(Cr.LocalId);
+	const bool bBusy = State && State->bBusy;
+	const bool bOk = State && State->bDone && State->bOk;
+	const FString StatusText = State ? State->Status : FString();
 	const bool bUpdating = !Cr.WorkshopId.IsEmpty();
+	const bool bBeingRidden = Pawn->IsRouteBeingRidden(Cr.Track.Get());
 	PaintHeader(C, bUpdating ? TEXT("Update shared route") : TEXT("Share route"));
 
 	const float Margin = FMath::Clamp(C.W * 0.033f, 32.f, 64.f);
@@ -506,7 +475,7 @@ void URideMenu::PaintShareRoute(FPaintContext& C) const
 	       P.Serif(38.f), C.Accent);
 	Y += 38.f;
 	P.Wrap(Dx, Y, Dw, 24.f,
-	       TEXT("Only the map, loop setting and stops are uploaded as route.json. "
+	       TEXT("Only the map, loop setting and stops are shared. "
 	            "Riders see the title you enter below and this map picture."),
 	       P.Font("Medium", 16.f), Soft, 3);
 	Y += 72.f;
@@ -515,10 +484,9 @@ void URideMenu::PaintShareRoute(FPaintContext& C) const
 	{
 		P.Round(Dx, Y, Dw, 44.f, 10.f, WithAlpha(C.Accent, 0.1f));
 		P.Border(Dx, Y, Dw, 44.f, 10.f, WithAlpha(C.Accent, 0.35f));
-		P.Text(Dx + 16.f, Mid(Y + 22.f, 15.f),
-		       FString::Printf(TEXT("Already shared as item #%s — sharing again updates it."), *Cr.WorkshopId),
+		P.Text(Dx + 16.f, Mid(Y + 22.f, 15.f), TEXT("Already shared. Sharing again updates it."),
 		       P.Font("Medium", 15.f), Ink);
-		Y += 64.f;
+		Y += 80.f; // 44 px banner + 36 px baseline offset (~26 px visible gap to NAME)
 	}
 
 	Label(P, Dx, Y, TEXT("Name"));
@@ -537,10 +505,23 @@ void URideMenu::PaintShareRoute(FPaintContext& C) const
 	C.Ring(TEXT("share_name"), Dx, Y, NameW, 52.f, 12.f);
 	C.Hit(TEXT("share_name"), Dx, Y, NameW, 52.f).OnClick = [M] { M->bShareNaming = true; };
 
-	const int32 EditIdx = ShareCustomIndex;
-	C.Button(TEXT("share_edit"), Dx + NameW + 12.f, Y + 2.f, EditW, 48.f, TEXT("Edit route"), EButton::Outline,
-	         [M, EditIdx] { M->OpenCustomRouteEditor(EditIdx, true); }, nullptr, 15.f);
-	Y += 86.f;
+	const uint64 EditLocalId = Cr.LocalId;
+	if (bBeingRidden)
+	{
+		P.Round(Dx + NameW + 12.f, Y + 2.f, EditW, 48.f, 12.f, InkA(0.03f));
+		P.Border(Dx + NameW + 12.f, Y + 2.f, EditW, 48.f, 12.f, InkA(0.14f));
+		P.Text(Dx + NameW + 12.f + EditW * 0.5f, Mid(Y + 26.f, 15.f), TEXT("Edit route"), P.Font("Medium", 15.f),
+		       InkA(0.32f), EAlign::Centre);
+		Y += 68.f;
+		P.Text(Dx, Mid(Y, 14.f), TEXT("Finish or change route before editing it."), P.Font("Medium", 14.f), Faint);
+		Y += 28.f;
+	}
+	else
+	{
+		C.Button(TEXT("share_edit"), Dx + NameW + 12.f, Y + 2.f, EditW, 48.f, TEXT("Edit route"), EButton::Outline,
+		         [M, EditLocalId] { M->OpenCustomRouteEditor(EditLocalId, true); }, nullptr, 15.f);
+		Y += 86.f;
+	}
 
 	// Workshop terms notice with clickable link (.ai/steam-workshop.md).
 	const FSlateFontInfo TermsFont = P.Font("Medium", 16.f);
@@ -578,7 +559,7 @@ void URideMenu::PaintShareRoute(FPaintContext& C) const
 	}
 
 	// Primary action + back / open page.
-	const bool bCanShare = !bShareBusy && !ShareName.TrimStartAndEnd().IsEmpty();
+	const bool bCanShare = !bBusy && !ShareName.TrimStartAndEnd().IsEmpty();
 	const FString SubmitLabel = bUpdating ? TEXT("Update shared route") : TEXT("Share route");
 	const float SubmitW = FMath::Max(240.f, C.ButtonWidth(SubmitLabel, 22.f, false, 28.f));
 	if (bCanShare)
@@ -597,12 +578,12 @@ void URideMenu::PaintShareRoute(FPaintContext& C) const
 	C.Button(TEXT("share_back"), BtnX, Y + 6.f, BackW, 48.f, TEXT("Back"), EButton::Outline, [M] { M->GoBack(); },
 	         nullptr, 17.f);
 	BtnX += BackW + 14.f;
-	if (bShareOk && !ShareResultId.IsEmpty())
+	if (bOk && !Cr.WorkshopId.IsEmpty())
 	{
 		const float OpenW = C.ButtonWidth(TEXT("Open item page"), 17.f, false, 22.f);
 		if (BtnX + OpenW <= RightEdge + 4.f)
 		{
-			const FString ItemId = ShareResultId;
+			const FString ItemId = Cr.WorkshopId;
 			C.Button(TEXT("share_open"), BtnX, Y + 6.f, OpenW, 48.f, TEXT("Open item page"), EButton::Outline,
 			         [ItemId]
 			         {
@@ -616,12 +597,12 @@ void URideMenu::PaintShareRoute(FPaintContext& C) const
 	}
 	Y += 86.f;
 
-	if (!ShareStatus.IsEmpty())
+	if (!StatusText.IsEmpty())
 	{
-		const FLinearColor Tone = bShareBusy ? C.Accent : bShareOk ? Ok : Heart;
+		const FLinearColor Tone = bBusy ? C.Accent : bOk ? Ok : Heart;
 		P.Round(Dx, Y, Dw, 60.f, 12.f, WithAlpha(Tone, 0.1f));
 		P.Border(Dx, Y, Dw, 60.f, 12.f, WithAlpha(Tone, 0.45f));
-		P.Text(Dx + 20.f, Mid(Y + 30.f, 17.f), P.Fit(ShareStatus, P.Font("Bold", 17.f), Dw - 40.f), P.Font("Bold", 17.f),
+		P.Text(Dx + 20.f, Mid(Y + 30.f, 17.f), P.Fit(StatusText, P.Font("Bold", 17.f), Dw - 40.f), P.Font("Bold", 17.f),
 		       Tone);
 	}
 }

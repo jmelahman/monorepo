@@ -1,5 +1,6 @@
 #include "WorkshopProvider.h"
 
+#include "Containers/Ticker.h"
 #include "Misc/CommandLine.h"
 #include "Misc/Parse.h"
 #include "SharedRouteStore.h"
@@ -18,25 +19,53 @@ FString FromUtf8(const std::string& Text)
 	return FString(UTF8_TO_TCHAR(Text.c_str()));
 }
 
+FWorkshopPublishResult RunStorePublish(const Veloverse::SharedRouteStore::FLocalStore& Store,
+                                       const FWorkshopPublishRequest& Request, const FString& Dir)
+{
+	const std::string ExistingId = TCHAR_TO_UTF8(*Request.ExistingId);
+	const std::string Title = TCHAR_TO_UTF8(*Request.Title);
+	std::vector<std::uint8_t> Png;
+	Png.reserve(static_cast<std::size_t>(Request.PreviewPng.Num()));
+	Png.assign(Request.PreviewPng.GetData(), Request.PreviewPng.GetData() + Request.PreviewPng.Num());
+	std::string OutId, OutError;
+	FWorkshopPublishResult Result;
+	Result.bOk = Store.Publish(ExistingId, Title, Request.File, Png, OutId, OutError);
+	Result.ItemId = FromUtf8(OutId);
+	Result.Error = FromUtf8(OutError);
+	if (Result.bOk)
+	{
+		UE_LOG(LogTemp, Display, TEXT("RIDE workshop publish %s: item %s (%s)"),
+		       ExistingId.empty() ? TEXT("new") : TEXT("update"), *Result.ItemId, *Dir);
+	}
+	else
+	{
+		UE_LOG(LogTemp, Warning, TEXT("RIDE workshop publish failed: %s"), *Result.Error);
+	}
+	return Result;
+}
+
 class FFakeWorkshopProvider final : public IWorkshopProvider
 {
 public:
-	explicit FFakeWorkshopProvider(FString InDir) : Store(ToPath(InDir)), Dir(MoveTemp(InDir)) {}
+	FFakeWorkshopProvider(FString InDir, float InDelaySeconds = 0.f)
+	    : Store(MakeShared<Veloverse::SharedRouteStore::FLocalStore>(ToPath(InDir)))
+	    , Dir(MoveTemp(InDir))
+	    , DelaySeconds(FMath::Clamp(InDelaySeconds, 0.f, 30.f))
+	{
+	}
 
 	virtual FString Name() const override { return TEXT("Local folder"); }
 
 	virtual bool ListItems(TArray<FWorkshopItem>& OutItems) const override
 	{
 		OutItems.Reset();
-		for (const Veloverse::SharedRouteStore::FItem& Item : Store.List())
+		for (const Veloverse::SharedRouteStore::FItem& Item : Store->List())
 		{
 			FWorkshopItem Entry;
 			Entry.Id = FromUtf8(Item.Id);
 			Entry.Title = FromUtf8(Item.Title);
-			const std::string FolderUtf8 = Item.Folder.u8string().empty()
-			                                   ? std::string()
-			                                   : std::string(reinterpret_cast<const char*>(Item.Folder.u8string().data()),
-			                                                 Item.Folder.u8string().size());
+			const std::u8string FolderU8 = Item.Folder.u8string();
+			const std::string FolderUtf8(reinterpret_cast<const char*>(FolderU8.data()), FolderU8.size());
 			Entry.Folder = FromUtf8(FolderUtf8);
 			OutItems.Add(MoveTemp(Entry));
 		}
@@ -46,53 +75,57 @@ public:
 	virtual void Publish(const FWorkshopPublishRequest& Request,
 	                     TFunction<void(const FWorkshopPublishResult&)> Done) override
 	{
-		const std::string ExistingId = TCHAR_TO_UTF8(*Request.ExistingId);
-		const std::string Title = TCHAR_TO_UTF8(*Request.Title);
-		std::vector<std::uint8_t> Png;
-		Png.reserve(static_cast<std::size_t>(Request.PreviewPng.Num()));
-		Png.assign(Request.PreviewPng.GetData(), Request.PreviewPng.GetData() + Request.PreviewPng.Num());
-		std::string OutId, OutError;
-		FWorkshopPublishResult Result;
-		Result.bOk = Store.Publish(ExistingId, Title, Request.File, Png, OutId, OutError);
-		Result.ItemId = FromUtf8(OutId);
-		Result.Error = FromUtf8(OutError);
-		if (Result.bOk)
+		if (DelaySeconds <= 0.f)
 		{
-			UE_LOG(LogTemp, Display, TEXT("RIDE workshop publish %s: item %s (%s)"),
-			       ExistingId.empty() ? TEXT("new") : TEXT("update"), *Result.ItemId, *Dir);
+			const FWorkshopPublishResult Result = RunStorePublish(*Store, Request, Dir);
+			if (Done)
+			{
+				Done(Result);
+			}
+			return;
 		}
-		else
-		{
-			UE_LOG(LogTemp, Warning, TEXT("RIDE workshop publish failed: %s"), *Result.Error);
-		}
-		if (Done)
-		{
-			Done(Result);
-		}
+		TSharedRef<Veloverse::SharedRouteStore::FLocalStore> StoreRef = Store;
+		FString DirCopy = Dir;
+		FWorkshopPublishRequest RequestCopy = Request;
+		UE_LOG(LogTemp, Display, TEXT("RIDE workshop publish delayed %.2f s (%s)"), DelaySeconds,
+		       RequestCopy.ExistingId.IsEmpty() ? TEXT("new") : TEXT("update"));
+		FTSTicker::GetCoreTicker().AddTicker(
+		    FTickerDelegate::CreateLambda([StoreRef, RequestCopy, DirCopy, Done](float)
+		                                  {
+			                                  const FWorkshopPublishResult Result =
+			                                      RunStorePublish(*StoreRef, RequestCopy, DirCopy);
+			                                  if (Done)
+			                                  {
+				                                  Done(Result);
+			                                  }
+			                                  return false;
+		                                  }),
+		    DelaySeconds);
 	}
 
 	virtual void OpenItemPage(const FString& ItemId) override
 	{
-		Store.OpenItemPage(TCHAR_TO_UTF8(*ItemId));
+		Store->OpenItemPage(TCHAR_TO_UTF8(*ItemId));
 		UE_LOG(LogTemp, Display, TEXT("RIDE workshop open item page: %s"), *ItemId);
 	}
 
 	virtual void Browse() override
 	{
-		Store.Browse();
+		Store->Browse();
 		UE_LOG(LogTemp, Display, TEXT("RIDE workshop browse"));
 	}
 
 	virtual bool Unsubscribe(const FString& ItemId) override
 	{
-		const bool bOk = Store.Unsubscribe(TCHAR_TO_UTF8(*ItemId));
+		const bool bOk = Store->Unsubscribe(TCHAR_TO_UTF8(*ItemId));
 		UE_LOG(LogTemp, Display, TEXT("RIDE workshop unsubscribe %s: %s"), *ItemId, bOk ? TEXT("ok") : TEXT("failed"));
 		return bOk;
 	}
 
 private:
-	Veloverse::SharedRouteStore::FLocalStore Store;
+	TSharedRef<Veloverse::SharedRouteStore::FLocalStore> Store;
 	FString Dir;
+	float DelaySeconds = 0.f;
 };
 
 TUniquePtr<IWorkshopProvider> GProvider;
@@ -119,8 +152,11 @@ void InitFromCommandLine()
 	FString Dir;
 	if (FParse::Value(FCommandLine::Get(), TEXT("RideFakeWorkshop="), Dir) && !Dir.IsEmpty())
 	{
-		GProvider = MakeUnique<FFakeWorkshopProvider>(Dir);
-		UE_LOG(LogTemp, Display, TEXT("RIDE workshop stand-in active: %s"), *Dir);
+		float Delay = 0.f;
+		FParse::Value(FCommandLine::Get(), TEXT("RideFakeWorkshopDelay="), Delay);
+		GProvider = MakeUnique<FFakeWorkshopProvider>(Dir, Delay);
+		UE_LOG(LogTemp, Display, TEXT("RIDE workshop stand-in active: %s (delay %.2f s)"), *Dir,
+		       FMath::Clamp(Delay, 0.f, 30.f));
 	}
 }
 

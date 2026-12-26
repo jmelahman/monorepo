@@ -105,22 +105,23 @@ public:
 	// The route builder through these stops, as a loop (the menu tour).
 	void OpenRouteBuilder(const TArray<FString>& Stops)
 	{
-		EditingCustomIndex = INDEX_NONE;
+		EditingCustomLocalId = 0;
 		bReturnToShare = false;
 		RouteStops = Stops;
 		bRouteLoop = true;
 		OpenRouteBuilder();
 	}
-	// Editing an existing custom route in place (preserves its WorkshopId).
-	void OpenCustomRouteEditor(int32 CustomIndex, bool bFromShare = false);
+	// Editing an existing custom route in place (preserves its WorkshopId and LocalId).
+	void OpenCustomRouteEditor(uint64 LocalId, bool bFromShare = false);
 	// Opening the Share page for a custom route (no-op without a workshop provider).
 	void OpenSharePage(int32 CustomIndex);
+	void OpenSharePageForId(uint64 LocalId);
 	// Route tour helpers (for -RideTourShared).
 	void SetRouteTab(int32 Tab);
 	void SelectPendingRoute(int32 RouteIndex);
 	void SelectPendingShared(int32 SharedIndex);
 	void SetShareName(const FString& Name) { ShareName = Name; }
-	void SubmitShare();
+	bool SubmitShare();
 	void RefreshSharedList();
 	bool RideSelectedShared();
 	bool RemoveSelectedShared();
@@ -358,17 +359,12 @@ private:
 	const class URideTrack* PreviewTrack(const class ARidePawn* Pawn, int32 Chosen);
 	int32 RouteTab = 0;              // Routes page: 0 the world's routes, 1 the rider's own, 2 shared
 	int32 PendingShared = INDEX_NONE; // selected index into Pawn->SharedRoutes when RouteTab == 2
-	int32 EditingCustomIndex = INDEX_NONE; // non-negative when RouteBuilder edits an existing custom route
+	uint64 EditingCustomLocalId = 0;  // non-zero when RouteBuilder edits an existing custom route
 	bool bReturnToShare = false;
-	// Share page (RideMenuShared.cpp).
-	int32 ShareCustomIndex = INDEX_NONE;
+	// Share page (RideMenuShared.cpp). Publish state lives on ARidePawn::ShareStates keyed by LocalId.
+	uint64 ShareCustomLocalId = 0;
 	FString ShareName;
 	bool bShareNaming = false;
-	bool bShareBusy = false;
-	bool bShareDone = false;
-	bool bShareOk = false;
-	FString ShareResultId;
-	FString ShareStatus;
 	TArray<uint8> SharePreviewPng;
 	UPROPERTY(Transient) TObjectPtr<UTexture2D> SharePreviewTexture;
 	mutable FSlateBrush SharePreviewBrush;

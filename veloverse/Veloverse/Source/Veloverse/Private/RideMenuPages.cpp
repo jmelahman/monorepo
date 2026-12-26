@@ -551,7 +551,7 @@ void URideMenu::PaintRoutes(FPaintContext& C) const
 		C.Button(TEXT("route_make"), RightEdge - Mw, 48.f, Mw, 42.f, TEXT("Make a route"), EButton::Outline,
 		         [M]
 		         {
-			         M->EditingCustomIndex = INDEX_NONE;
+			         M->EditingCustomLocalId = 0;
 			         M->bReturnToShare = false;
 			         M->OpenRouteBuilder();
 		         },
@@ -899,7 +899,7 @@ void URideMenu::PaintRoutes(FPaintContext& C) const
 			         EButton::Outline,
 			         [M]
 			         {
-				         M->EditingCustomIndex = INDEX_NONE;
+				         M->EditingCustomLocalId = 0;
 				         M->bReturnToShare = false;
 				         M->OpenRouteBuilder();
 			         },
@@ -1297,7 +1297,7 @@ void URideMenu::PaintRoutes(FPaintContext& C) const
 			         if (R && R->SharedRoutes.IsValidIndex(SelectedShared))
 			         {
 				         const ARidePawn::FSharedRouteEntry& Sr = R->SharedRoutes[SelectedShared];
-				         M->EditingCustomIndex = INDEX_NONE;
+				         M->EditingCustomLocalId = 0;
 				         M->bReturnToShare = false;
 				         M->RouteStops = Sr.Stops;
 				         M->bRouteLoop = Sr.bLoop;
@@ -1352,7 +1352,7 @@ void URideMenu::PaintRoutes(FPaintContext& C) const
 				         if (R && R->CustomRoutes.IsValidIndex(CustomIdx))
 				         {
 					         const ARidePawn::FCustomRoute& Cr = R->CustomRoutes[CustomIdx];
-					         M->EditingCustomIndex = INDEX_NONE;
+					         M->EditingCustomLocalId = 0;
 					         M->bReturnToShare = false;
 					         M->RouteStops = Cr.Stops;
 					         M->bRouteLoop = Cr.bLoop;
@@ -1419,7 +1419,7 @@ void URideMenu::PaintRoutes(FPaintContext& C) const
 						         {
 							         if (Cr.Track.Get() == Tr)
 							         {
-								         M->EditingCustomIndex = INDEX_NONE;
+								         M->EditingCustomLocalId = 0;
 								         M->bReturnToShare = false;
 								         M->RouteStops = Cr.Stops;
 								         M->bRouteLoop = Cr.bLoop;
