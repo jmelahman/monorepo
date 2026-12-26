@@ -245,9 +245,10 @@ PRESETS["world"] = {
         # Snow: the scanned snow cover's mean is 0.88, so the height shade above is scaled up to
         # read white.
         "Snow": (1.30, 1.27, 1.22),
-        # Grey granite, not LOOK_TINTS' warm (0.45, 0.42, 0.37), which read as beige clay.
-        "Rock": (0.32, 0.33, 0.36),
-        "Rock mix": (0.30, 0.31, 0.34),
+        # Grey granite, lifted to balance matte Rock specular (0.05 vs 0.3) so slopes keep
+        # today's brightness while LOOK_GREYS 0.85 keeps Frostholm cool.
+        "Rock": (0.48, 0.49, 0.52),
+        "Rock mix": (0.45, 0.46, 0.50),
     },
     "LOOK_GREYS": {
         # Cliff scans carry warm tan stains; grey them almost fully so the wall stays cool granite.
@@ -298,7 +299,7 @@ PRESETS["world"] = {
     "EDGE_NOISE": {"Rock": 1.6},
     "SIDE_FAR": True,
     # Vael's and the Moor's cut banks: broken stone close by, under the cliff scans' 12 m tiles.
-    "NEAR_DETAIL": {"Rock": ("shared", "gravel", 260.0, 0.157, (2500.0, 8000.0))},
+    "NEAR_DETAIL": {"Rock": ("shared", "gravel", 260.0, 0.157, (4000.0, 14000.0))},
     "KEEP_GRASS": ("Grass", "Forest", "Forest floor", "Rock"),
     "GRASS": {
         # Plush natural meadow turf: shorter procedural turf base + 3-4x denser broad-leaf

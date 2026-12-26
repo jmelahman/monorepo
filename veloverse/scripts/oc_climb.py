@@ -799,12 +799,21 @@ class Ground:
             colour = c if colour is None else g.add(colour, c)
             normal = v if normal is None else g.add(normal, v)
         near = g.saturate(g.mul(g.add(g.const(end), g.mul(self.distance, -1.0)), 1 / (end - start)))
-        share = g.mul(near, g.param(f"{name} detail", 0.75))
-        # Its light and dark only, about 1, so the layer keeps its own grey.
+        share = g.mul(near, g.param(f"{name} detail", 2.0))
+        # Its light and dark only, about 1, so the layer keeps its own grey. Clamp so share > 1
+        # cannot push albedo negative or blow out highlights.
         luma = g.op(unreal.MaterialExpressionDotProduct, colour, g.const(LUMA))
-        shade = g.lerp(g.const(1.0), g.mul(luma, 1.0 / mean), share)
+        shade = g.link(
+            g.lerp(g.const(1.0), g.mul(luma, 1.0 / mean), share),
+            g.node(unreal.MaterialExpressionClamp, min_default=0.35, max_default=1.8),
+        )
         base["colour"] = g.mul(base["colour"], shade)
-        base["normal"] = g.lerp(base["normal"], normal, share)
+        # Detail-normal blend keeps base cliff relief and avoids inverting Z when share > 1.
+        delta = g.add(normal, g.const((0.0, 0.0, -1.0)))
+        base["normal"] = g.link(
+            g.add(base["normal"], g.mul(delta, share)),
+            g.node(unreal.MaterialExpressionNormalize),
+        )
 
     def outcrop(self):
         """The Moor's Rock layer as the landscape has it there, for a mesh: the same scans, tiles,
@@ -816,7 +825,8 @@ class Ground:
         ragged = g.add(heath["height"], g.mul(rock["height"], -1.0))
         flat = g.saturate(g.add(flat, g.mul(ragged, g.mul(flat, 0.5))))
         out = {k: g.lerp(rock[k], heath[k], flat) for k in ("colour", "normal", "rough")}
-        g.output(g.mul(out["colour"], self.macro), out["normal"], out["rough"], specular=0.3)
+        spec = g.lerp(g.param("Rock specular", 0.05), g.const(0.3), flat)
+        g.output(g.mul(out["colour"], self.macro), out["normal"], out["rough"], specular=spec)
         g.material.set_editor_property("used_with_instanced_static_meshes", True)
         # Without it the game, unlike the editor, draws the default material on the Nanite mesh.
         g.material.set_editor_property("used_with_nanite", True)
@@ -860,7 +870,15 @@ class Ground:
         tex = _road_texture()
         if tex is not None:
             colour, normal, rough = _sand_track(g, tex, colour, normal, rough)
-        g.output(colour, normal, rough, specular=0.3)
+        specular = g.const(0.3)
+        if "Rock" in layers:
+            # Matte rock washes out under constant sky specular; keep 0.3 on every other layer
+            # (dropping specular globally shifted the brown dirt path orange).
+            rock_weight = g.node(
+                unreal.MaterialExpressionLandscapeLayerSample, parameter_name="Rock"
+            )
+            specular = g.lerp(specular, g.param("Rock specular", 0.05), g.saturate(rock_weight))
+        g.output(colour, normal, rough, specular=specular)
         # Its colour into the ground RVT too (written only where a level's volume covers it: the
         # world's), for the road's and path's edges to fade into.
         rvt = g.node(unreal.MaterialExpressionRuntimeVirtualTextureOutput)
