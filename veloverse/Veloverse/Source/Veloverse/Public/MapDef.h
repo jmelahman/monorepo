@@ -198,7 +198,8 @@ inline constexpr std::array<FMapRegion, 1> CentralParkRegions = {{
      false, 0.8f},
 }};
 
-// Includes developer-only test maps (never listed to players and never cooked into packages).
+// Includes developer-only maps, never listed to players. The test maps are never cooked into
+// packages; Central Park is (DefaultGame.ini).
 inline constexpr std::array<FMapDef, 3> AllRegistry = {{
     PlayerRegistry[0],
     {
@@ -236,7 +237,7 @@ inline constexpr std::array<FMapDef, 3> AllRegistry = {{
         -73.972,
         CentralParkRegions,
         true,
-        "Map data: OpenStreetMap contributors (ODbL) · NYC Open Data · USGS",
+        "Map data: © OpenStreetMap contributors (ODbL) · NYC Open Data · USGS",
     },
 }};
 } // namespace Detail

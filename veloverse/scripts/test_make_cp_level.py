@@ -63,6 +63,24 @@ def test_block_faces_point_outwards():
     assert pos[:, 2].max() == pytest.approx(2000.0)
 
 
+def test_wall_uvs_count_bays_and_floors():
+    part = gltf_writer.Part()
+    cp.add_block(part, Polygon(square(0, 0, 6)), -1.0, 34.0, (0.0, 0.0), ground=0.0)
+    uv = np.array(part.uvs)[:4]
+    assert uv[:, 0].max() == 4  # a 12 m wall in 3 m bays
+    assert uv[:, 1].max() == pytest.approx(10)  # 34 m in 3.4 m floors
+    assert uv[:, 1].min() < 0  # the footing is under the first floor
+
+
+def test_parapets_run_on_over_a_drop():
+    h = np.zeros((64, 64))
+    line = np.array([[x, 0.0, 0.5] for x in range(-100, 100)], float)
+    h[:, 32:36] = -8.0  # low ground just past the deck (x 0..28 m from the middle)
+    ((first, last),) = cp.parapet_runs(line, [[80, 95]], h, 7.0, 4.0)
+    assert first == 80 - cp.BRIDGE_PAD
+    assert last > 95 + cp.BRIDGE_PAD
+
+
 def test_asset_root_refuses_other_levels(tmp_path):
     assert oc_map.asset_root(str(tmp_path), "/Game/World/L_World") is None
     (tmp_path / "info.json").write_text(json.dumps({"asset_root": "/Game/CentralPark"}))
@@ -123,9 +141,10 @@ def test_level_from_synthetic_data(tmp_path):
 
     assert at(-60, 0) < 9.0 and at(60, 0) < 4.0  # each bed under its own surface
     feats = json.loads((out / "features.json").read_text())
-    water = [i for i in feats["items"] if i[0] != "Skyline"]
+    water = [i for i in feats["items"] if i[0] == "Water"]
     assert sorted(i[4] for i in water) == [400, 900]
     assert any(i[0] == "Skyline" for i in feats["items"])
+    assert set(feats["facades"]) >= set(cp.MASONRY) | set(cp.TOWER)
     trees = json.loads((out / "trees.json").read_text())
     assert any(abs(t[1]) < 5000 and 6000 < t[2] < 16000 for t in trees)
     radius = [np.hypot(t[1], t[2]) / 100 for t in trees]

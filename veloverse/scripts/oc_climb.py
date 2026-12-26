@@ -835,6 +835,8 @@ class Ground:
     def build(self, grass_types):
         g = self.g
         layers = {name: self.layer(name) for name in SURFACES}
+        if OWN:
+            _mica(g, layers["Rock"])
         # EDGE_NOISE: at 6 m and finer, so a border wanders a few metres either way.
         edges = {}
         for name in EDGE_NOISE:
@@ -877,7 +879,8 @@ class Ground:
             rock_weight = g.node(
                 unreal.MaterialExpressionLandscapeLayerSample, parameter_name="Rock"
             )
-            specular = g.lerp(specular, g.param("Rock specular", 0.05), g.saturate(rock_weight))
+            rock_specular = g.param("Rock specular", 0.35 if OWN else 0.05)
+            specular = g.lerp(specular, rock_specular, g.saturate(rock_weight))
         g.output(colour, normal, rough, specular=specular)
         # Its colour into the ground RVT too (written only where a level's volume covers it: the
         # world's), for the road's and path's edges to fade into.
@@ -1949,7 +1952,8 @@ def _grass_type(layer, rows=None, path=None, override=None):
         meshes = [a for a in map(unreal.load_asset, paths) if isinstance(a, unreal.StaticMesh)]
         if not meshes:
             raise RuntimeError(f"no meshes for {biome}/{slug}: run megascans.py first")
-        if not _is_blade(biome, slug):
+        # Both edit the shared scans, which an OWN level leaves as they are.
+        if not _is_blade(biome, slug) and not OWN:
             _keep_alpha_coverage(biome, slug)
             _fill_empty_slots(biome, slug, meshes)
         for mesh in meshes:
@@ -1980,17 +1984,91 @@ def _grass_type(layer, rows=None, path=None, override=None):
     return gt
 
 
-# Where an OWN source's lawn differs from the world's: its "Dirt" is the city's paving around the
-# park (make_cp_level.py), grey and bare.
-OWN_TINTS = {"Dirt": (0.16, 0.155, 0.15), "Dirt mix": (0.13, 0.125, 0.12)}
-OWN_GREYS = {"Dirt": 1.0, "Dirt mix": 1.0}
+# Where an OWN source's ground differs from the world's: its "Dirt" is the city's paving around the
+# park (make_cp_level.py), grey and bare; its "Rock" is Manhattan schist, dark grey; its woods'
+# floor is a warmer leaf brown.
+OWN_TINTS = {
+    "Dirt": (0.16, 0.155, 0.15),
+    "Dirt mix": (0.13, 0.125, 0.12),
+    "Rock": (0.17, 0.172, 0.185),
+    "Litter": (0.36, 0.23, 0.1),
+}
+OWN_GREYS = {"Dirt": 1.0, "Dirt mix": 1.0, "Rock": 0.92}
+# The schist's mica: the scan's palest flecks at a small tile, brightened and made glossy.
+MICA_TILE = 45.0  # cm
+MICA_FROM, MICA_GAIN = 0.31, 10.0  # linear luminance: about the scan's top twentieth
+# The woods' floor plants an OWN level grows, from GRASS["Litter"]: leaf mould, ferns, low plants
+# and a few stones.
+OWN_LITTER = (
+    "dead_leaves",
+    "wooden_sticks_and_twigs",
+    "fern",
+    "lady_fern",
+    "common_fern",
+    "lesser_periwinkle",
+    "wood_sorrel",
+    "english_ivy",
+    "blackberry",
+    "mossy_rocks",
+)
+
+
+def _mica(g, rock):
+    """Flecks over the "Rock" layer's parts."""
+    biome, slug, _ = SURFACES["Rock"]
+    scan = g.sample(_texture(biome, slug, "D"), g.world_uv(MICA_TILE, (0.21, 0.83)))
+    luma = g.op(unreal.MaterialExpressionDotProduct, g.mask(scan, "rgb"), g.const(LUMA))
+    fleck = g.saturate(g.mul(g.add(luma, -MICA_FROM), MICA_GAIN))
+    rock["colour"] = g.lerp(rock["colour"], g.const((0.3, 0.31, 0.33)), fleck)
+    rock["rough"] = g.lerp(rock["rough"], g.const(0.3), fleck)
+
+
+def _own_plants():
+    """An override for OWN's plants: copies of their material instances, under an OWN plant
+    master that folds them away from this source's roads (the shared one reads L_World's maps).
+    Stones and sticks keep their shared master, with its fold turned off."""
+    global PLANT_MASTER
+    shared, own = PLANT_MASTER, f"{OWN}/Plants/M_MS_Plant"
+    PLANT_MASTER = own
+    try:
+        _plant_master()
+    finally:
+        PLANT_MASTER = shared
+    master, made = unreal.load_asset(own), {}
+    edit = unreal.MaterialEditingLibrary
+
+    def copy(material):
+        path = material.get_path_name()
+        if path in made:
+            return made[path]
+        name = f"{material.get_name()}_Own"
+        base = material.get_base_material().get_path_name().split(".")[0]
+        if base == shared:
+            new = f"{OWN}/Plants/{name}"
+            if assets.does_asset_exist(new):
+                assets.delete_asset(new)
+            mi = assets.duplicate_asset(path.split(".")[0], new)
+            mi.set_editor_property("parent", master)
+            edit.update_material_instance(mi)
+            assets.save_loaded_asset(mi, False)
+        else:
+            mi = lib.instance(name, material, f"{OWN}/Plants", scalars={"Road clear": -1.0})
+        made[path] = mi
+        return mi
+
+    def override(mesh):
+        slots = [m.material_interface for m in mesh.get_editor_property("static_materials")]
+        spare = next(m for m in slots if m)
+        return [copy(m or spare) for m in slots]
+
+    return override
 
 
 def own_ground_steps():
-    """An OWN level's ground material, lawn and blade materials, all under OWN and yielding between
-    compiles; returns the material. The shared blades fold away from L_World's roads, so these read
-    this source's road maps. Only the "Grass" layer grows: mown blades, no plants (their masters
-    are shared and fold by L_World's maps too)."""
+    """An OWN level's ground material, grass and plant materials, all under OWN and yielding
+    between compiles; returns the material. The shared blades and plants fold away from L_World's
+    roads, so these read this source's road maps. The "Grass" layer grows mown blades and the
+    "Litter" layer the woods' floor (OWN_LITTER). Nothing shared is saved."""
     global BLADES
     shared, own = BLADES, f"{OWN}/Blades"
     BLADES = own
@@ -2012,7 +2090,17 @@ def own_ground_steps():
 
     grass = {"Grass": _grass_type("Grass", rows, f"{OWN}/Grass/GT_Grass", override)}
     yield 10
-    return Ground(MATERIAL, GROUND).build(grass)
+    floor = [r for r in GRASS["Litter"] if r[1] in OWN_LITTER]
+    plants = _own_plants()
+    yield 30
+    grass["Litter"] = _grass_type("Litter", floor, f"{OWN}/Grass/GT_Litter", plants)
+    yield 10
+    # The patches of soil through granite are a mountain's; a schist outcrop is bare.
+    mix = MIXES.pop("Rock")
+    try:
+        return Ground(MATERIAL, GROUND).build(grass)
+    finally:
+        MIXES["Rock"] = mix
 
 
 def own_tune():

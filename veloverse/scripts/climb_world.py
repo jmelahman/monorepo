@@ -2210,6 +2210,18 @@ def feature_material_steps(out):
             scalars={"rough": rough, "metal": metal},
             vectors={"colour": (r, gr, b, 1.0)},
         )
+    if spec.get("facades"):
+        facade = _feature_facade(folder)
+        yield
+        for slot, values in spec["facades"].items():
+            r, gr, b, rough, across, up, glass_r, glass_g, glass_b = values
+            out[slot] = lib.instance(
+                f"MI_Feature_{slot}",
+                facade,
+                folder,
+                scalars={"rough": rough, "across": across, "up": up},
+                vectors={"wall": (r, gr, b, 1.0), "glass": (glass_r, glass_g, glass_b, 1.0)},
+            )
     for slot, (source, metres, tint) in spec.get("textures", {}).items():
         out[slot] = _feature_textured(slot, source, metres, tint, folder)
         yield
@@ -2222,6 +2234,61 @@ def feature_material_steps(out):
     )
     if bare:
         raise RuntimeError(f"feature materials without the instancing usage flag: {bare}")
+
+
+# A building's walls from UVs that count window bays along and floors up (make_cp_level's
+# add_block): windows, a lintel's shadow, and past a pixel a window their average, so the far
+# skyline doesn't shimmer. A face looking up is the roof.
+FACADE_HLSL = """
+float2 f = frac(UV);
+float2 px = max(fwidth(UV), 1e-4);
+float2 size = float2(Across, Up);
+float2 edge = saturate((size * 0.5 - abs(f - 0.5)) / px + 0.5);
+float glazed = edge.x * edge.y;
+float far = saturate(max(px.x, px.y) * 2.5 - 0.5);
+float seed = frac(sin(dot(floor(UV), float2(12.9898, 78.233))) * 43758.5453);
+float3 pane = Glass * lerp(0.6, 1.5, seed);
+pane = lerp(pane, Wall * 0.8, step(0.86, seed) * step(f.y, 0.5) * (1.0 - step(0.7, Across)));
+float lintel = 1.0 - 0.35 * edge.x * step(abs(f.y - 0.5 - Up * 0.5 - 0.04), 0.04);
+float3 colour = lerp(Wall * lintel, pane, glazed);
+float3 mean = lerp(Wall, Glass, size.x * size.y);
+colour = lerp(colour, mean, far);
+glazed = lerp(glazed, size.x * size.y, far);
+if (Normal.z > 0.5)
+{
+    colour = float3(0.07, 0.068, 0.065);
+    glazed = 0.0;
+}
+return float4(colour, glazed);
+"""
+
+
+def _feature_facade(folder):
+    g = _feature_graph("M_FeatureFacade", folder)
+    inputs = {
+        "UV": g.node(unreal.MaterialExpressionTextureCoordinate),
+        "Normal": g.node(unreal.MaterialExpressionVertexNormalWS),
+        "Wall": g.mask(g.param("wall", (0.3, 0.27, 0.22)), "rgb"),
+        "Glass": g.mask(g.param("glass", (0.03, 0.04, 0.05)), "rgb"),
+        "Across": g.param("across", 0.45),
+        "Up": g.param("up", 0.55),
+    }
+    pins = []
+    for name in inputs:
+        pin = unreal.CustomInput()
+        pin.set_editor_property("input_name", name)
+        pins.append(pin)
+    facade = g.node(
+        unreal.MaterialExpressionCustom,
+        code=FACADE_HLSL,
+        output_type=unreal.CustomMaterialOutputType.CMOT_FLOAT4,
+        inputs=pins,
+    )
+    for name, source in inputs.items():
+        g.link(source, facade, name)
+    rough = g.lerp(g.param("rough", 0.8), g.const(0.12), g.mask(facade, "a"))
+    g.output(g.mask(facade, "rgb"), rough=rough, specular=0.4)
+    return g.finish(two_sided=True)
 
 
 def _feature_textured(slot, source, metres, tint, folder):

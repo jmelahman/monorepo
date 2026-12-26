@@ -54,10 +54,30 @@ SEED = 41
 # name: linear r, g, b, roughness, metalness (climb_world's M_FeaturePaint instances).
 PAINTS = {
     "lake_water": [0.015, 0.045, 0.05, 0.06, 0.0],
-    "bldg_limestone": [0.42, 0.38, 0.30, 0.8, 0.0],
-    "bldg_brick": [0.22, 0.11, 0.075, 0.85, 0.0],
-    "bldg_glass": [0.09, 0.13, 0.17, 0.2, 0.4],
+    "bridge_stone": [0.23, 0.2, 0.165, 0.85, 0.0],
 }
+# climb_world's M_FeatureFacade instances: the wall's linear r, g, b and roughness, a window's
+# share of its bay across and of its floor up, and the glass' r, g, b.
+FACADES = {
+    "bldg_limestone": [0.36, 0.32, 0.25, 0.8, 0.45, 0.58, 0.035, 0.045, 0.055],
+    "bldg_tan": [0.27, 0.19, 0.11, 0.85, 0.42, 0.55, 0.03, 0.04, 0.05],
+    "bldg_brick": [0.19, 0.075, 0.048, 0.85, 0.4, 0.55, 0.03, 0.04, 0.05],
+    "bldg_brown": [0.11, 0.065, 0.045, 0.85, 0.42, 0.55, 0.035, 0.04, 0.045],
+    "bldg_stone": [0.17, 0.165, 0.155, 0.75, 0.55, 0.62, 0.025, 0.035, 0.045],
+    "bldg_glass": [0.16, 0.18, 0.19, 0.35, 0.9, 0.82, 0.04, 0.075, 0.1],
+    "bldg_darkglass": [0.035, 0.04, 0.045, 0.3, 0.92, 0.8, 0.018, 0.028, 0.04],
+}
+MASONRY = ("bldg_limestone", "bldg_tan", "bldg_brick", "bldg_brown")
+TOWER = ("bldg_limestone", "bldg_stone", "bldg_glass", "bldg_darkglass")
+TOWER_M = 90.0  # m: taller buildings draw from TOWER
+FLOOR_M, BAY_M, GLASS_BAY_M = 3.4, 3.0, 1.8
+NARROW_M = 1.6  # a wall shorter than this has no window
+
+PARAPET_OUT = 0.9  # m past the road's half width to a parapet's inner face
+PARAPET_THICK, PARAPET_HIGH = 0.45, 1.05
+BRIDGE_PAD = 6  # road points (1 m apart) a parapet runs past each end of its deck
+BRIDGE_DROP = 1.2  # m: it runs on while the ground beside it is this far under the road
+BRIDGE_REACH = 30  # but no further than this
 
 
 def load_mwl(out, size, spacing):
@@ -165,9 +185,14 @@ def add_flat(part, poly, z, origin):
         part.triangle(*ids)
 
 
-def add_block(part, poly, base, top, origin):
-    """A building: walls from base to top (m) round every ring, and its flat roof."""
+def add_block(part, poly, base, top, origin, ground=None, bay=BAY_M):
+    """A building: walls from base to top (m) round every ring, and its flat roof. A wall's UVs
+    count window bays along it and floors up from `ground` (default: base), whole numbers of
+    both, for the facade material."""
     ox, oy = origin
+    ground = base if ground is None else ground
+    floors = max(1, round((top - ground) / FLOOR_M))
+    per_m = floors / max(top - ground, 1e-6)
     poly = shapely.geometry.polygon.orient(poly, 1.0)  # outer ccw, holes cw: outward is right
     for ring in [poly.exterior, *poly.interiors]:
         pts = list(ring.coords)
@@ -176,17 +201,105 @@ def add_block(part, poly, base, top, origin):
             if length < 1e-3:
                 continue
             normal = ((by - ay) / length, -(bx - ax) / length, 0.0)
+            bays = max(1, round(length / bay)) if length >= NARROW_M else 0
             ids = [
-                part.vertex(((x - ox) * 100, (y - oy) * 100, z * 100), normal, (u, -z))
+                part.vertex(
+                    ((x - ox) * 100, (y - oy) * 100, z * 100),
+                    normal,
+                    (float(u), (z - ground) * per_m),
+                )
                 for x, y, z, u in (
-                    (ax, ay, base, 0.0),
-                    (bx, by, base, length),
-                    (bx, by, top, length),
-                    (ax, ay, top, 0.0),
+                    (ax, ay, base, 0),
+                    (bx, by, base, bays),
+                    (bx, by, top, bays),
+                    (ax, ay, top, 0),
                 )
             ]
             part.quad(*ids)
     add_flat(part, poly, top, origin)
+
+
+def facade(height, seed):
+    """A building's facade by its height (m), the same one on every build."""
+    choice = TOWER if height > TOWER_M else MASONRY
+    return choice[seed % len(choice)]
+
+
+def quad_facing(part, corners, normal):
+    """A flat quad wound so its front is `normal`'s side."""
+    a, b, c = (np.array(p) for p in corners[:3])
+    if np.dot(np.cross(b - a, c - a), normal) < 0:
+        corners = corners[::-1]
+    part.quad(*(part.vertex(tuple(p), tuple(normal), (0.0, 0.0)) for p in corners))
+
+
+def parapet_runs(line, bridges, h, spacing, half):
+    """[(first, last)] road points of each bridge's parapets: its deck, a little more, and on
+    while the ground beside it is still well below the road."""
+    n = len(line)
+    out = 2.0 + half + PARAPET_OUT
+
+    def drops(k):
+        k %= n
+        t = line[(k + 1) % n, :2] - line[k - 1, :2]
+        side = np.array([-t[1], t[0]]) / max(float(np.hypot(*t)), 1e-9)
+        xy = line[k, :2] + np.outer([-out, out], side)
+        return line[k, 2] - sample(h, xy[:, 0], xy[:, 1], spacing).min() > BRIDGE_DROP
+
+    runs = []
+    for first, last in bridges:
+        a, b = first - BRIDGE_PAD, last + BRIDGE_PAD
+        while a > first - BRIDGE_REACH and drops(a):
+            a -= 1
+        while b < last + BRIDGE_REACH and drops(b):
+            b += 1
+        runs.append((a, b))
+    return runs
+
+
+def parapets(line, runs, h, spacing, half, out):
+    """A stone wall down each side of every run, reaching the ground below: {mesh name:
+    item [x, y, z] cm}."""
+    n = len(line)
+    items = {}
+    for number, (first, last) in enumerate(runs):
+        ks = [*range(first, last, 2), last]
+        origin = line[ks[len(ks) // 2] % n]
+        mesh = gltf_writer.Mesh()
+        part = mesh.part("bridge_stone")
+        for sign in (-1.0, 1.0):
+            sections = []
+            for k in ks:
+                p = line[k % n]
+                t = line[(k + 1) % n, :2] - line[(k - 1) % n, :2]
+                t = t / max(float(np.hypot(*t)), 1e-9)
+                away = sign * np.array([-t[1], t[0]])
+                inner = p[:2] + away * (half + PARAPET_OUT)
+                outer = inner + away * PARAPET_THICK
+                below = outer + np.outer([0.0, 1.5, 3.0], away)
+                low = float(sample(h, below[:, 0], below[:, 1], spacing).min())
+                bottom = min(low, p[2]) - 1.0
+                top = p[2] + PARAPET_HIGH
+
+                def at(xy, z, middle=origin[:2]):
+                    return np.array([*((xy - middle) * 100), z * 100])
+
+                sections.append(
+                    (
+                        [at(inner, p[2] - 0.6), at(inner, top), at(outer, top), at(outer, bottom)],
+                        np.array([away[0], away[1], 0.0]),
+                        np.array([t[0], t[1], 0.0]),
+                    )
+                )
+            for (a, away, _), (b, _, _) in itertools.pairwise(sections):
+                for i, normal in enumerate((-away, np.array([0.0, 0.0, 1.0]), away)):
+                    quad_facing(part, [a[i], b[i], b[i + 1], a[i + 1]], normal)
+            for (corners, _, along), end in ((sections[0], -1.0), (sections[-1], 1.0)):
+                quad_facing(part, corners, end * along)
+        name = f"parapet_{number:02d}"
+        mesh.write(f"{out}/feat_{name}.gltf")
+        items[name] = [float(origin[0]) * 100, float(origin[1]) * 100, 0.0]
+    return items
 
 
 def skyline(buildings, park, h, spacing, road, out):
@@ -211,18 +324,17 @@ def skyline(buildings, park, h, spacing, road, out):
             if top <= low:
                 continue
             seed = int(hashlib.sha1(str(b.get("bin", (c.x, c.y))).encode()).hexdigest()[:4], 16)
-            paint = ("bldg_limestone", "bldg_brick")[seed % 2]
-            if height > 90 and seed % 3:
-                paint = "bldg_glass"
+            paint = facade(height, seed)
             key = (math.floor(c.x / SKYLINE_TILE), math.floor(c.y / SKYLINE_TILE))
-            tiles.setdefault(key, []).append((p, low - 1.0, top, paint))
+            tiles.setdefault(key, []).append((p, low, top, paint))
             count += 1
     items = {}
     for n, (key, blocks) in enumerate(sorted(tiles.items())):
         origin = ((key[0] + 0.5) * SKYLINE_TILE, (key[1] + 0.5) * SKYLINE_TILE)
         mesh = gltf_writer.Mesh()
-        for p, base, top, paint in blocks:
-            add_block(mesh.part(paint), p, base, top, origin)
+        for p, low, top, paint in blocks:
+            bay = GLASS_BAY_M if "glass" in paint else BAY_M
+            add_block(mesh.part(paint), p, low - 1.0, top, origin, ground=low, bay=bay)
         name = f"skyline_{n:02d}"
         mesh.write(f"{out}/feat_{name}.gltf")
         items[name] = [origin[0] * 100, origin[1] * 100, 0.0]
@@ -430,13 +542,18 @@ def build(ride, osm_path, out, seed=SEED):
     paint[river | raster([lakes], size, spacing)] = "Sand"
     for name in info["layers"]:
         ((paint == name) * np.uint8(255)).astype(np.uint8).tofile(out / f"{name}.r8")
-    mwl.paint_litter(mwl.canopy_map(stems))
+    # Leaf litter only in the mapped woods: under a lone tree on a lawn the park has lawn.
+    woods = ndimage.binary_dilation(cover["Forest"] & in_park)
+    mwl.paint_litter(mwl.canopy_map(stems) * woods)
 
     (out / "trees.json").write_text(json.dumps(stems, separators=(",", ":")))
     write_roads(line, bridge, half, out)
 
     meshes, items = {}, []
-    for group, found in (("Water", water_items), ("Skyline", block_items)):
+    walls = parapets(
+        line, parapet_runs(line, routes["bridges"], h, spacing, half), h, spacing, half, out
+    )
+    for group, found in (("Water", water_items), ("Skyline", block_items), ("Bridges", walls)):
         for name, (x, y, z) in found.items():
             meshes[name] = f"gltf:{name}"
             items.append([group, name, x, y, z, 0.0, 1.0, 0.0, 0.0])
@@ -449,10 +566,12 @@ def build(ride, osm_path, out, seed=SEED):
         "groups": {
             "Water": {"cull": 0, "shadows": False},
             "Skyline": {"cull": 0, "shadows": True},
+            "Bridges": {"cull": 0, "shadows": True},
         },
         "items": items,
         "spin": [],
         "paints": PAINTS,
+        "facades": FACADES,
         "views": views,
         "clear": [],
     }
