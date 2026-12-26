@@ -1992,9 +1992,12 @@ void ARidePawn::LoadCustomRoutes()
 				R.Stops.Add(S->AsString());
 			}
 		}
-		const std::optional<Veloverse::FRouteLine> Line =
-			R.MapId.Equals(HereMapId, ESearchCase::IgnoreCase) ? PlanRoute(R.Stops, R.bLoop)
-			                                                   : std::optional<Veloverse::FRouteLine>();
+		if (!R.MapId.Equals(HereMapId, ESearchCase::IgnoreCase))
+		{
+			CustomRoutes.Add(R);
+			continue; // belongs to another map; keep it in the file untouched
+		}
+		const std::optional<Veloverse::FRouteLine> Line = PlanRoute(R.Stops, R.bLoop);
 		if (!Line || Line->Points.size() < 2)
 		{
 			// Kept in the file, for its own level or in case the roads come back; not offered.
