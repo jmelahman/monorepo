@@ -520,8 +520,8 @@ int32 URideOverlay::NativePaint(const FPaintArgs& Args, const FGeometry& Geometr
 					P.Text(X0, Y + 80.f, TEXT("TARGET"), Label, Dim);
 					if (Target)
 					{
-						const float Num = P.Text(X0, Y + 132.f, FString::Printf(TEXT("%.0f"), *Target), P.Font("Black", 56.f, -0.02f), Ink);
-						P.Text(X0 + Num + 6.f, Y + 132.f, TEXT("W"), P.Font("Bold", 22.f), Dim);
+						VeloversePanel::PaintBigPower(P, X0, Right, Y + 134.f, FString::Printf(TEXT("%.0f"), *Target),
+						                              Pawn->Zone(static_cast<float>(*Target)));
 					}
 					else
 					{
@@ -533,9 +533,9 @@ int32 URideOverlay::NativePaint(const FPaintArgs& Args, const FGeometry& Geometr
 					const bool bOnIt = FMath::Abs(Off) <= 0.04;
 					const FLinearColor Yours = !Target ? Ink : bOnIt ? Hex(0x7FD69A) : Off < 0.0 ? Hex(0xF7D046) : Hex(0xFF9A3C);
 					const float Mid = X0 + Inner * 0.5f;
-					P.Text(X0, Y + 162.f, TEXT("YOU · 3 S"), Label, Dim);
+					VeloversePanel::PaintMark(P, Veloverse::EPanelIcon::Power, TEXT("YOU 3S"), X0, Y + 158.f, Dim);
 					P.Text(X0, Y + 192.f, FString::Printf(TEXT("%.0f"), Watts3), P.Font("Bold", 28.f), Yours);
-					P.Text(Mid, Y + 162.f, TEXT("CADENCE"), Label, Dim);
+					VeloversePanel::PaintMark(P, Veloverse::EPanelIcon::Cadence, FString(), Mid, Y + 158.f, Dim);
 					const float Rpm = P.Text(Mid, Y + 192.f,
 					                         Pawn->Reading.bHasCadence ? FString::Printf(TEXT("%.0f"), Pawn->Reading.CadenceRpm)
 					                                                   : FString(TEXT("–")), P.Font("Bold", 28.f), Ink);

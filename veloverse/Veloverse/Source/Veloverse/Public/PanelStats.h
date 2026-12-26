@@ -56,46 +56,65 @@ enum class EPanelStat : unsigned char
 
 constexpr int PanelStatCount = static_cast<int>(EPanelStat::Count);
 
+// What the panel draws in place of a stat's name (its shapes are in PowerPanel.cpp).
+enum class EPanelIcon : unsigned char
+{
+	None,
+	Heart,
+	Cadence,
+	Power,
+	Load,
+	Energy,
+	Calories,
+	Speed,
+	Gradient,
+	Distance,
+	Climb,
+	Clock,
+};
+
 struct FPanelStatName
 {
 	const char* Key;   // as saved in the profile
-	const char* Label; // on the panel
+	const char* Label; // on the bike computer
 	const char* Name;  // in the picker
+	EPanelIcon Icon;   // on the panel
+	const char* Tag;   // beside the icon, telling apart the stats that share it
 };
 
 // In EPanelStat's order.
 constexpr std::array<FPanelStatName, PanelStatCount> PanelStatNames = {{
-	{"heart_rate", "HEART RATE", "Heart rate"},
-	{"avg_heart_rate", "AVG HEART", "Average heart rate"},
-	{"max_heart_rate", "MAX HEART", "Max heart rate"},
-	{"heart_zone", "HR ZONE", "Heart-rate zone"},
-	{"cadence", "CADENCE", "Cadence"},
-	{"avg_cadence", "AVG CADENCE", "Average cadence"},
-	{"avg_power", "AVG POWER", "Average power"},
-	{"weighted_power", "WEIGHTED", "Weighted power"},
-	{"max_power", "MAX POWER", "Max power"},
-	{"power_3s", "3 S POWER", "3 s power"},
-	{"power_10s", "10 S POWER", "10 s power"},
-	{"power_30s", "30 S POWER", "30 s power"},
-	{"best_5s", "BEST 5 S", "Best 5 s power"},
-	{"best_1m", "BEST 1 MIN", "Best 1 min power"},
-	{"best_5m", "BEST 5 MIN", "Best 5 min power"},
-	{"best_20m", "BEST 20 MIN", "Best 20 min power"},
-	{"lap_power", "LAP POWER", "Lap average power"},
-	{"ftp_percent", "% FTP", "Percent of FTP"},
-	{"wkg", "W/KG", "Live W/kg"},
-	{"avg_wkg", "AVG W/KG", "Average W/kg"},
-	{"intensity", "INTENSITY", "Intensity"},
-	{"tss", "STRESS", "Training stress"},
-	{"energy", "ENERGY", "Energy (kJ)"},
-	{"calories", "CALORIES", "Calories (est.)"},
-	{"avg_speed", "AVG SPEED", "Average speed"},
-	{"max_speed", "MAX SPEED", "Max speed"},
-	{"gradient", "GRADIENT", "Gradient"},
-	{"distance_left", "TO GO", "Distance left"},
-	{"climb_left", "CLIMB LEFT", "Climbing left"},
-	{"time_of_day", "CLOCK", "Time of day"},
-	{"empty", "", "Empty"},
+	{"heart_rate", "HEART RATE", "Heart rate", EPanelIcon::Heart, ""},
+	{"avg_heart_rate", "AVG HEART", "Average heart rate", EPanelIcon::Heart, "AVG"},
+	{"max_heart_rate", "MAX HEART", "Max heart rate", EPanelIcon::Heart, "MAX"},
+	{"heart_zone", "HR ZONE", "Heart-rate zone", EPanelIcon::Heart, "ZONE"},
+	{"cadence", "CADENCE", "Cadence", EPanelIcon::Cadence, ""},
+	{"avg_cadence", "AVG CADENCE", "Average cadence", EPanelIcon::Cadence, "AVG"},
+	{"avg_power", "AVG POWER", "Average power", EPanelIcon::Power, "AVG"},
+	{"weighted_power", "WEIGHTED", "Weighted power", EPanelIcon::Power, "NP"},
+	{"max_power", "MAX POWER", "Max power", EPanelIcon::Power, "MAX"},
+	{"power_3s", "3 S POWER", "3 s power", EPanelIcon::Power, "3S"},
+	{"power_10s", "10 S POWER", "10 s power", EPanelIcon::Power, "10S"},
+	{"power_30s", "30 S POWER", "30 s power", EPanelIcon::Power, "30S"},
+	{"best_5s", "BEST 5 S", "Best 5 s power", EPanelIcon::Power, "BEST 5S"},
+	{"best_1m", "BEST 1 MIN", "Best 1 min power", EPanelIcon::Power, "BEST 1M"},
+	{"best_5m", "BEST 5 MIN", "Best 5 min power", EPanelIcon::Power, "BEST 5M"},
+	{"best_20m", "BEST 20 MIN", "Best 20 min power", EPanelIcon::Power, "BEST 20M"},
+	{"lap_power", "LAP POWER", "Lap average power", EPanelIcon::Power, "LAP"},
+	{"ftp_percent", "% FTP", "Percent of FTP", EPanelIcon::Power, "FTP"},
+	{"wkg", "W/KG", "Live W/kg", EPanelIcon::Power, "W/KG"},
+	{"avg_wkg", "AVG W/KG", "Average W/kg", EPanelIcon::Power, "AVG W/KG"},
+	{"intensity", "INTENSITY", "Intensity", EPanelIcon::Load, "INT"},
+	{"tss", "STRESS", "Training stress", EPanelIcon::Load, "STRESS"},
+	{"energy", "ENERGY", "Energy (kJ)", EPanelIcon::Energy, ""},
+	{"calories", "CALORIES", "Calories (est.)", EPanelIcon::Calories, ""},
+	{"avg_speed", "AVG SPEED", "Average speed", EPanelIcon::Speed, "AVG"},
+	{"max_speed", "MAX SPEED", "Max speed", EPanelIcon::Speed, "MAX"},
+	{"gradient", "GRADIENT", "Gradient", EPanelIcon::Gradient, ""},
+	{"distance_left", "TO GO", "Distance left", EPanelIcon::Distance, ""},
+	{"climb_left", "CLIMB LEFT", "Climbing left", EPanelIcon::Climb, ""},
+	{"time_of_day", "CLOCK", "Time of day", EPanelIcon::Clock, ""},
+	{"empty", "", "Empty", EPanelIcon::None, ""},
 }};
 
 constexpr int PanelSlotCount = 4;

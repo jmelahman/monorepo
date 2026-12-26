@@ -225,9 +225,12 @@ struct URideMenu::FPaintContext
 		return P.Width(Label, P.Font("Bold", Px)) + 2.f * Pad + (bIcon ? 30.f : 0.f);
 	}
 
+	// Draws a button's own icon in a square: its corner, size and colour.
+	using FMark = TFunction<void(float X, float Y, float Size, const FLinearColor& Colour)>;
+
 	void Button(const FString& Key, float X, float Y, float Wd, float H, const FString& Label,
 	            VeloverseMenu::EButton Style, TFunction<void()> Click, const TCHAR* Icon = nullptr, float Px = 19.f,
-	            bool bSerif = false, float R = 12.f, bool bIconAfter = false) const
+	            bool bSerif = false, float R = 12.f, bool bIconAfter = false, const FMark& Mark = nullptr) const
 	{
 		using namespace VeloverseMenu;
 		// Hovered, the button's plate grows 4% about its middle as it brightens. The words and icon
@@ -255,6 +258,20 @@ struct URideMenu::FPaintContext
 		}
 		const FSlateFontInfo F = bSerif ? P.Serif(Px) : P.Font(Style == EButton::Primary ? "Bold" : "Medium", Px);
 		const float TextW = P.Width(Label, F);
+		if (Mark)
+		{
+			// A choice with its own icon: that and the words from the left, so a list of them lines
+			// up, and the way on at the right.
+			const float MarkPx = 24.f, In = 18.f;
+			Mark(X + In, Y + (H - MarkPx) * 0.5f, MarkPx, Fg);
+			P.Text(X + In + MarkPx + 12.f, Mid(Y + H * 0.5f, Px), Label, F, Fg);
+			if (Icon)
+			{
+				P.Icon(Icon, X + Wd - In - 22.f + 3.f * L, Y + (H - 22.f) * 0.5f, 22.f, Fg, 2.2f);
+			}
+			Ring(Key, Gx, Gy, Gw, Gh, Gr);
+			return;
+		}
 		const float IconW = Icon ? 30.f : 0.f;
 		const float Left = FMath::RoundToFloat(X + (Wd - TextW - IconW) * 0.5f);
 		if (Icon)

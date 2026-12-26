@@ -3,7 +3,10 @@
 
 #include <cmath>
 #include <cstdio>
+#include <cstring>
 #include <map>
+#include <string>
+#include <utility>
 
 using namespace Veloverse;
 
@@ -314,6 +317,30 @@ int main()
 		ReadPanelPower(Get, b3s);
 		Check(!b3s, "an unknown value is live");
 		Check(PanelStatFromKey("wkg") == EPanelStat::Wkg, "live W/kg can be saved in a slot");
+	}
+
+	// On the panel an icon and a short tag stand for each stat's name, so no two may look the same.
+	{
+		std::map<std::pair<EPanelIcon, std::string>, int> Seen;
+		for (int I = 0; I < PanelStatCount; ++I)
+		{
+			const FPanelStatName& Row = PanelStatNames[I];
+			const bool bEmpty = static_cast<EPanelStat>(I) == EPanelStat::Empty;
+			Check(Row.Key && Row.Label && Row.Name && Row.Tag, "a stat has all its names", I);
+			Check((Row.Icon == EPanelIcon::None) == bEmpty, "every stat but Empty has an icon", I);
+			Check(std::strlen(Row.Tag) <= 8, "a tag fits beside its icon", I);
+			Check(++Seen[{Row.Icon, Row.Tag}] == 1, "no two stats share an icon and tag", I);
+		}
+		const auto Is = [](EPanelStat Stat, EPanelIcon Icon, const char* Tag)
+		{
+			const FPanelStatName& Row = PanelStatNames[static_cast<std::size_t>(Stat)];
+			return Row.Icon == Icon && std::string(Row.Tag) == Tag;
+		};
+		Check(Is(EPanelStat::HeartRate, EPanelIcon::Heart, ""), "heart rate is a bare heart");
+		Check(Is(EPanelStat::AveragePower, EPanelIcon::Power, "AVG"), "average power's tag");
+		Check(Is(EPanelStat::WeightedPower, EPanelIcon::Power, "NP"), "weighted power's tag");
+		Check(Is(EPanelStat::Power3s, EPanelIcon::Power, "3S"), "3 s power's tag");
+		Check(Is(EPanelStat::ClimbLeft, EPanelIcon::Climb, ""), "the table is in the enum's order");
 	}
 
 	if (Failures)

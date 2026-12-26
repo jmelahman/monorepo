@@ -9,15 +9,50 @@ using Veloverse::EPanelStat;
 
 namespace
 {
-constexpr float PanelHeadHeight = 108.f, PanelRowHeight = 46.f, PanelPad = 16.f;
-constexpr float PanelZoneColumn = 54.f;
+constexpr float PanelWide = 220.f, PanelHeadHeight = 88.f, PanelRowHeight = 46.f, PanelPad = 16.f;
+constexpr float PanelUnitColumn = 24.f; // the badge and the W, right of the digits
+constexpr float PanelIconSize = 16.f;
 
 const FLinearColor PanelInk = Hex(0xF4F1EA);
 const FLinearColor PanelDim = Hex(0xF4F1EA, 0.72f);
 const FLinearColor PanelBadgeText = Hex(0x121212);
 const uint32 PanelZoneHex[7] = {0xA7B0BA, 0x4FA3F7, 0x3CCB7F, 0xF7D046, 0xFF9A3C, 0xF0503C, 0xB86CF5};
-const TCHAR* PanelZoneNames[7] = {TEXT("Recovery"),  TEXT("Endurance"), TEXT("Tempo"), TEXT("Threshold"),
-                             TEXT("VO2 max"),   TEXT("Anaerobic"), TEXT("Sprint")};
+
+// An icon on a 24-unit grid as SVG paths: the solid shapes and the strokes.
+struct FPanelIconShape
+{
+	const TCHAR* Solid;
+	const TCHAR* Stroke;
+};
+
+FPanelIconShape PanelIconShape(Veloverse::EPanelIcon Icon)
+{
+	using Veloverse::EPanelIcon;
+	switch (Icon)
+	{
+	case EPanelIcon::Heart:
+		return {TEXT("M12 20.5 C5.5 15.5 3 12 3 8.4 A4.8 4.8 0 0 1 12 6.4 A4.8 4.8 0 0 1 21 8.4 C21 12 18.5 15.5 12 20.5 Z"), TEXT("")};
+	case EPanelIcon::Cadence: // a turning arrow round the axle
+		return {TEXT("M19.9 7.7 L13.8 8.5 L17.2 2.2 Z M9.8 12 A2.2 2.2 0 1 0 14.2 12 A2.2 2.2 0 1 0 9.8 12 Z"),
+		        TEXT("M19.05 14.57 A7.5 7.5 0 1 1 15.5 5.35")};
+	case EPanelIcon::Power: return {TEXT("M14 2.5 L5 13.5 H11 L10 21.5 L19 10.5 H13 Z"), TEXT("")};
+	case EPanelIcon::Load: // rising bars
+		return {TEXT("M3.5 14.5 H7 V20.5 H3.5 Z M10.25 9.5 H13.75 V20.5 H10.25 Z M17 3.5 H20.5 V20.5 H17 Z"), TEXT("")};
+	case EPanelIcon::Energy: // a battery
+		return {TEXT("M6.5 11 H11.5 V13 H6.5 Z"), TEXT("M3 7 H18.5 V17 H3 Z M22 10.5 V13.5")};
+	case EPanelIcon::Calories: // a flame
+		return {TEXT("M12.5 2.5 C13.5 6.5 18 9.5 18 15 A6 6 0 0 1 6 15 C6 12 7.5 10.5 8.5 8 C9.3 9.8 10 10.5 10.7 11 C12.2 8.5 12.7 5.5 12.5 2.5 Z"),
+		        TEXT("")};
+	case EPanelIcon::Speed: return {TEXT(""), TEXT("M5 19 A9.5 9.5 0 1 1 19 19 M12 13.5 L16.5 8.5")};
+	case EPanelIcon::Gradient: return {TEXT("M3 19 H21 V7 Z"), TEXT("")};
+	case EPanelIcon::Distance: // the finish flag
+		return {TEXT("M5.5 4 H19.5 L16.5 8.75 L19.5 13.5 H5.5 Z"), TEXT("M5 3 V22")};
+	case EPanelIcon::Climb: return {TEXT("M2.5 19.5 L9 6.5 L13 13.5 L15.5 10 L21.5 19.5 Z"), TEXT("")};
+	case EPanelIcon::Clock:
+		return {TEXT(""), TEXT("M3 12 A9 9 0 1 0 21 12 A9 9 0 1 0 3 12 Z M12 6.5 V12 L16 14.2")};
+	default: return {TEXT(""), TEXT("")};
+	}
+}
 
 // A stat's number and unit as the panel shows them; a dash where there's nothing to show.
 void Format(EPanelStat Stat, std::optional<double> Value, FString& Number, FString& Unit)
@@ -81,16 +116,22 @@ void PaintStats(const FPainter& P, const VeloversePanel::FPlace& At, const ARide
 			continue;
 		}
 		const FBox2f Box = VeloversePanel::Cell(At, I);
-		const float Mid = Box.GetCenter().X, Y = Box.Min.Y, Room = Box.GetSize().X - 6.f;
+		const float Mid = Box.GetCenter().X, Y = Box.Min.Y;
 		const FSlateFontInfo LabelFont = P.Font("Bold", 10.f, 0.06f);
 		if (Stat == EPanelStat::Empty)
 		{
 			P.Text(Mid, Y + 15.f, TEXT("EMPTY"), LabelFont, Hex(0xF4F1EA, 0.4f), EAlign::Centre);
 			continue;
 		}
-		const VeloversePanel::FShownStat Shown = VeloversePanel::Show(Pawn, Stat, Live);
-		P.Text(Mid, Y + 15.f, P.Fit(Shown.Label, LabelFont, Room), LabelFont, PanelDim, EAlign::Centre);
+		VeloversePanel::FShownStat Shown = VeloversePanel::Show(Pawn, Stat, Live);
+		if (Stat == EPanelStat::Wkg || Stat == EPanelStat::AverageWkg)
+		{
+			Shown.Unit.Reset(); // the tag says it
+		}
 		const bool bHeart = Stat == EPanelStat::HeartRate && Live.HeartRate > 0.0;
+		const Veloverse::EPanelIcon Icon = Veloverse::PanelStatNames[static_cast<int32>(Stat)].Icon;
+		const float MarkW = VeloversePanel::PaintMark(P, Icon, Shown.Tag, 0.f, 0.f, PanelDim, false);
+		VeloversePanel::PaintMark(P, Icon, Shown.Tag, Mid - MarkW * 0.5f, Y + 11.f, bHeart ? Hex(0xFF6B6B) : PanelDim);
 		const FSlateFontInfo NumberFont = P.Font("Bold", 21.f), UnitFont = P.Font("Medium", 12.f);
 		const float NumberW = P.Width(Shown.Number, NumberFont);
 		const float UnitW = Shown.Unit.IsEmpty() ? 0.f : 3.f + P.Width(Shown.Unit, UnitFont);
@@ -136,23 +177,92 @@ FShownStat Show(const ARidePawn& Pawn, EPanelStat Stat, const Veloverse::FPanelL
 {
 	FShownStat Shown;
 	Shown.Label = UTF8_TO_TCHAR(Veloverse::PanelStatNames[static_cast<int32>(Stat)].Label);
+	Shown.Tag = UTF8_TO_TCHAR(Veloverse::PanelStatNames[static_cast<int32>(Stat)].Tag);
 	// A loop has no end, so what's left is what's left of this lap.
 	const bool bLoop = Pawn.Track && Pawn.Track->bClosed;
 	if (bLoop && Stat == EPanelStat::DistanceLeft)
 	{
 		Shown.Label = TEXT("LAP TO GO");
+		Shown.Tag = TEXT("LAP");
 	}
 	else if (bLoop && Stat == EPanelStat::ClimbLeft)
 	{
 		Shown.Label = TEXT("LAP CLIMB");
+		Shown.Tag = TEXT("LAP");
 	}
 	Format(Stat, Veloverse::PanelValue(Stat, Pawn.PanelTotals, Live), Shown.Number, Shown.Unit);
 	return Shown;
 }
 
+void PaintIcon(const FPainter& P, Veloverse::EPanelIcon Icon, float X, float Y, float Size, const FLinearColor& Colour)
+{
+	const FPanelIconShape Shape = PanelIconShape(Icon);
+	const float Scale = Size / 24.f;
+	auto Stroke = [&](TArray<FVector2f> Run, float Weight)
+	{
+		if (Run.Num() > 2 && Run[0].Equals(Run.Last(), 0.01f))
+		{
+			const FVector2f Next = Run[1];
+			Run.Add(Next); // over its own start, so the corner there joins
+		}
+		P.Lines(MoveTemp(Run), Colour, Weight * Scale);
+	};
+	for (const TArray<FVector2f>& Run : FPainter::Path(Shape.Solid, X, Y, Scale))
+	{
+		// Filled in half-pixel rows, with a smooth line round the stepped edge.
+		P.Polygon(Run, Colour, 0.5f / FMath::Max(P.S, 0.1f));
+		Stroke(Run, 1.6f);
+	}
+	for (const TArray<FVector2f>& Run : FPainter::Path(Shape.Stroke, X, Y, Scale))
+	{
+		Stroke(Run, 2.4f);
+	}
+}
+
+float PaintMark(const FPainter& P, Veloverse::EPanelIcon Icon, const FString& Tag, float X, float MidY,
+                const FLinearColor& Colour, bool bPaint)
+{
+	const FSlateFontInfo Font = P.Font("Bold", 11.f, 0.04f);
+	if (bPaint)
+	{
+		PaintIcon(P, Icon, X, MidY - PanelIconSize * 0.5f, PanelIconSize, Colour);
+		if (!Tag.IsEmpty())
+		{
+			P.Text(X + PanelIconSize + 3.f, MidY + 4.f, Tag, Font, Colour);
+		}
+	}
+	return PanelIconSize + (Tag.IsEmpty() ? 0.f : 3.f + P.Width(Tag, Font));
+}
+
+void PaintBigPower(const FPainter& P, float X, float Right, float Line, const FString& Number, int32 Zone,
+                   const TCHAR* Tag)
+{
+	// Sized on four of the widest digit, so the size holds whatever the number.
+	const FSlateFontInfo Trial = P.Font("Black", 60.f, -0.02f);
+	float Widest = 1.f;
+	for (TCHAR Digit = TEXT('0'); Digit <= TEXT('9'); ++Digit)
+	{
+		Widest = FMath::Max(Widest, P.Width(FString::ChrN(4, Digit), Trial));
+	}
+	const float Px = 60.f * (PanelWide - 2.f * PanelPad - PanelUnitColumn - 3.f) / Widest;
+	P.Text(X, Line, Number, P.Font("Black", Px, -0.02f), PanelInk);
+	const float Mid = Right - PanelUnitColumn * 0.5f;
+	P.Text(Mid, Line, TEXT("W"), P.Font("Bold", 19.f), PanelInk, EAlign::Centre);
+	if (Tag)
+	{
+		P.Text(Mid, Line - 17.f, Tag, P.Font("Bold", 10.f, 0.04f), PanelDim, EAlign::Centre);
+	}
+	if (Zone >= 0)
+	{
+		const float Top = Line - 0.727f * Px; // level with the digits' tops
+		P.Round(Right - PanelUnitColumn, Top, PanelUnitColumn, 16.f, 5.f, Hex(PanelZoneHex[Zone]));
+		P.Text(Mid, Top + 12.2f, FString::Printf(TEXT("Z%d"), Zone + 1), P.Font("Bold", 12.f), PanelBadgeText, EAlign::Centre);
+	}
+}
+
 FBox2f BigNumber(const FPlace& At)
 {
-	return FBox2f(FVector2f(At.X + PanelPad, At.Y + 22.f), FVector2f(At.X + At.Wide - PanelPad, At.Y + 76.f));
+	return FBox2f(FVector2f(At.X + PanelPad, At.Y + 10.f), FVector2f(At.X + At.Wide - PanelPad, At.Y + 68.f));
 }
 
 FBox2f Cell(const FPlace& At, int32 Slot)
@@ -171,33 +281,9 @@ void Paint(const FPainter& P, const FPlace& At, const ARidePawn& Pawn, float Wat
 		const bool b3s = Pawn.Profile.bPanelPower3s;
 		const std::optional<double> Power = Veloverse::PanelPower(Pawn.PanelTotals, Pawn.PanelLive(Watts), b3s);
 		const int32 Zone = Power ? Pawn.Zone(static_cast<float>(*Power)) : -1;
-		// The number on the left, the zone on the right: its badge over its name, in a column wide
-		// enough for the longest, so neither moves the other.
-		const float Left = X + PanelPad, Right = X + Wide - PanelPad, Line = Y + 68.f;
-		if (Power)
-		{
-			const FString Badge = FString::Printf(TEXT("Z%d"), Zone + 1);
-			const FSlateFontInfo BadgeFont = P.Font("Bold", 12.f);
-			const float BadgeW = P.Width(Badge, BadgeFont) + 14.f;
-			P.Round(Right - BadgeW, Line - 32.f, BadgeW, 18.f, 6.f, Hex(PanelZoneHex[Zone]));
-			P.Text(Right - BadgeW * 0.5f, Line - 18.f, Badge, BadgeFont, PanelBadgeText, EAlign::Centre);
-			P.Text(Right, Line, PanelZoneNames[Zone], P.Font("Bold", 10.f), PanelDim, EAlign::Right);
-		}
-		const FString Number = Power ? FString::Printf(TEXT("%.0f"), *Power) : FString(TEXT("–"));
-		const FSlateFontInfo UnitFont = P.Font("Bold", 20.f);
-		// Four digits are set smaller to fit, sized as eights so the size holds as they change.
-		const float Room = Right - Left - PanelZoneColumn - 4.f - 4.f - P.Width(TEXT("W"), UnitFont);
-		const float Widest = P.Width(FString::ChrN(Number.Len(), TEXT('8')), P.Font("Black", 52.f, -0.02f));
-		const FSlateFontInfo NumberFont = P.Font("Black", 52.f * FMath::Min(1.f, Room / Widest), -0.02f);
-		const float NumberW = P.Width(Number, NumberFont);
-		P.Text(Left, Line, Number, NumberFont, PanelInk);
-		P.Text(Left + NumberW + 4.f, Line, TEXT("W"), UnitFont, PanelInk);
-		if (b3s)
-		{
-			// Which power this is, over the unit.
-			P.Text(Left + NumberW + 5.f, Line - 22.f, TEXT("3 S"), P.Font("Bold", 11.f, 0.06f), PanelDim);
-		}
-		const float Gap = 3.f, Bar = (Wide - 2.f * PanelPad - 6.f * Gap) / 7.f, Foot = Y + 100.f;
+		PaintBigPower(P, X + PanelPad, X + Wide - PanelPad, Y + 62.f,
+		              Power ? FString::Printf(TEXT("%.0f"), *Power) : FString(TEXT("–")), Zone, b3s ? TEXT("3S") : nullptr);
+		const float Gap = 3.f, Bar = (Wide - 2.f * PanelPad - 6.f * Gap) / 7.f, Foot = Y + 82.f;
 		for (int32 I = 0; I < 7; ++I)
 		{
 			const float Tall = I == Zone ? 9.f : 5.f;

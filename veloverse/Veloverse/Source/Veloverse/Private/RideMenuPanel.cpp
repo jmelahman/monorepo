@@ -17,6 +17,13 @@ FString PanelStatTitle(Veloverse::EPanelStat Stat)
 {
 	return UTF8_TO_TCHAR(Veloverse::PanelStatNames[static_cast<int32>(Stat)].Name);
 }
+
+// The panel's icon for the stat, for a button to draw beside its name.
+auto PanelStatMark(const FPainter& P, Veloverse::EPanelStat Stat)
+{
+	return [&P, Stat](float X, float Y, float Size, const FLinearColor& Colour)
+	{ VeloversePanel::PaintIcon(P, Veloverse::PanelStatNames[static_cast<int32>(Stat)].Icon, X, Y, Size, Colour); };
+}
 } // namespace
 
 void URideMenu::SetPanelSlot(int32 Which, int32 Stat)
@@ -125,7 +132,8 @@ void URideMenu::PaintPanelSettings(FPaintContext& C, float Left, float Right, fl
 		const int32 Stat = static_cast<int32>(C.Pawn->Profile.Panel[I]);
 		P.Text(Left, Mid(RowY + 40.f, 20.f), PanelSlotNames[I], P.Font("Bold", 20.f), Ink);
 		C.Button(Key, RowRight - ButtonW, RowY + 14.f, ButtonW, 52.f, PanelStatTitle(C.Pawn->Profile.Panel[I]),
-		         EButton::Outline, [M, I] { M->PickPanelSlot(I); }, Icons::Chevron, 18.f, false, 12.f, true);
+		         EButton::Outline, [M, I] { M->PickPanelSlot(I); }, Icons::Chevron, 18.f, false, 12.f, true,
+		         PanelStatMark(P, C.Pawn->Profile.Panel[I]));
 		FHit& H = M->Hits.Last(); // the button's own
 		H.OnLeft = [M, I, Stat] { M->SetPanelSlot(I, Stat - 1); };
 		H.OnRight = [M, I, Stat] { M->SetPanelSlot(I, Stat + 1); };
@@ -194,6 +202,6 @@ void URideMenu::PaintPanelPicker(FPaintContext& C) const
 			         M->SetPanelSlot(Which, I);
 			         M->ClosePanelPicker();
 		         },
-		         nullptr, 17.f);
+		         nullptr, 17.f, false, 12.f, false, PanelStatMark(P, static_cast<Veloverse::EPanelStat>(I)));
 	}
 }

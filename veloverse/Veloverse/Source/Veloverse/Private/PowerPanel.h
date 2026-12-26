@@ -1,5 +1,5 @@
-// The power panel: the big power number (live or 3 s) with its zone to the right, then the rider's four
-// stats (PanelStats.h). The bike computer shows the same choices. The ride's HUD paints it, and so do the
+// The power panel: the big power number (live or 3 s) across its width with its zone top right, then the
+// rider's four stats (PanelStats.h), each under an icon. The bike computer shows the same choices. The ride's HUD paints it, and so do the
 // pause page, as it rides, and the settings page, where the power or a stat can be clicked to change it.
 #pragma once
 
@@ -22,12 +22,26 @@ FPlace Place(const ARidePawn& Pawn);
 // The panel at its usual size, as the settings preview it.
 FPlace Normal(float X, float Y);
 
-// A stat as it's shown: its label on this road, and its number and unit, a dash without a value.
+// A stat as it's shown: its label and its icon's tag on this road, and its number and unit, a dash
+// without a value.
 struct FShownStat
 {
-	FString Label, Number, Unit;
+	FString Label, Tag, Number, Unit;
 };
 FShownStat Show(const ARidePawn& Pawn, Veloverse::EPanelStat Stat, const Veloverse::FPanelLive& Live);
+
+// A stat's icon filling a Size square at X, Y, drawn as shapes so it's sharp at any scale.
+void PaintIcon(const VeloversePaint::FPainter& P, Veloverse::EPanelIcon Icon, float X, float Y, float Size,
+               const FLinearColor& Colour);
+
+// An icon with its tag, from X, its middle at MidY; returns the width. Paint off only measures.
+float PaintMark(const VeloversePaint::FPainter& P, Veloverse::EPanelIcon Icon, const FString& Tag, float X,
+                float MidY, const FLinearColor& Colour, bool bPaint = true);
+
+// The big number from X on the baseline Line, one size for any digits: four fill the panel. In the
+// column ending at Right, the zone's badge (none below 0) over the tag over the W.
+void PaintBigPower(const VeloversePaint::FPainter& P, float X, float Right, float Line, const FString& Number,
+                   int32 Zone, const TCHAR* Tag = nullptr);
 
 // The big number's area, which switches it when clicked in the settings preview.
 FBox2f BigNumber(const FPlace& At);
