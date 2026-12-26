@@ -10,7 +10,7 @@ Veloverse is coming to Steam for Windows and Linux.
 
 Clip into a Bluetooth smart trainer, or try it with just a keyboard (`W`/`S` for watts, `A`/`D` at forks).
 
-![Coastal road curving above the bay with a white guardrail, sea stacks, dappled trees, and lush grass](docs/img/coast-descent.jpg)
+![Rider on the coast road above the sea, with a guardrail, a stone shelter in the grass, and cliffs across the bay](docs/img/ride-coast.jpg)
 
 ## The world
 
@@ -22,17 +22,17 @@ Five connected islands form a single 156 km road network (22 junctions, 37 roads
 - **The Moor** — Open coastal heath, boulders, wind turbines, and sea cliffs.
 - **Frostholm** — Plowed winter roads between deep snowbanks, frosted pines, and falling snow.
 
-An automatic daylight arc moves from dawn through dusk to night, when your headlight switches on. Weather brings 3D rain with wet reflective asphalt, puddles, and road splashes, plus snow on Frostholm.
+An automatic daylight arc moves from morning through midday to a low evening sun. Set the time to Evening, or ride under cloud or rain, and your headlight switches on. Weather brings 3D rain with wet reflective asphalt, puddles, and road splashes, plus snow on Frostholm.
 
 <p>
-  <img src="docs/img/lakefront-1600.jpg" width="32%" alt="Harbor Isle lakefront trail along the water with skyline and park lawn" />
-  <img src="docs/img/mood-forest.jpg" width="32%" alt="Greenwood forest road lined with wildflowers and sunlit broadleaf trees" />
-  <img src="docs/img/vael-960.jpg" width="32%" alt="Vael alpine meadow flanked by pines climbing toward snowy peaks" />
+  <img src="docs/img/ride-lakefront.jpg" width="32%" alt="Rider on the Harbor Isle lakefront trail between open water and a tree-lined lawn, city towers ahead" />
+  <img src="docs/img/ride-greenwood.jpg" width="32%" alt="Rider on a Greenwood road through tall grass and broadleaf trees, with water on the left" />
+  <img src="docs/img/ride-vael.jpg" width="32%" alt="Rider climbing a dirt road in Vael between grass, scree slopes, and dark pines" />
 </p>
 <p>
-  <img src="docs/img/moor-1600.jpg" width="32%" alt="The Moor dirt road winding past wildflowers, boulders, and coastal bluffs" />
-  <img src="docs/img/frostholm-1600.jpg" width="32%" alt="Plowed road curving between deep snowbanks and frosted pines in Frostholm" />
-  <img src="docs/img/mood-rain.jpg" width="32%" alt="Rain falling over wet reflective coastal asphalt with puddles" />
+  <img src="docs/img/ride-moor.jpg" width="32%" alt="Rider on a dirt road on The Moor beside the sea, passing boulders and a sea stack" />
+  <img src="docs/img/ride-frostholm.jpg" width="32%" alt="Rider on a cleared road through a snowy Frostholm valley of frosted trees, snow falling" />
+  <img src="docs/img/ride-lamplit-rain.jpg" width="32%" alt="Rider on the lakefront trail in evening rain, street lamps lit and puddles on the path" />
 </p>
 
 | Route | Distance |
@@ -54,7 +54,7 @@ Pair Bluetooth FTMS smart trainers (ERG control and grade simulation), power met
 - **Company on the road:** Ride with tunable RoboPacers (solo, one pacer, or a group of five with drafting and overtakes) and race 3D PR ghosts on timed climb segments.
 - **Zero-install phone bike computer:** Open the local Wi-Fi page served by the game (installable to your home screen) for a live 3-second power display, elevation profile, mid-ride route switching, interval controls (+/-5% intensity, skip step, ERG toggle), and Bluetooth sensor bridging.
 
-![Structured Sweet Spot 3x10 workout HUD in evening rain with target watts, interval blocks, and countdown](docs/img/hud-workout.jpg)
+![Sweet Spot 3x10 workout in evening rain, the HUD showing target watts, interval blocks, and a countdown](docs/img/ride-workout.jpg)
 
 <p>
   <img src="docs/img/phone_ride.jpg" width="260" alt="Phone bike computer in ride mode showing power, speed, cadence, grade, heart rate, elevation profile, and ride controls" />
