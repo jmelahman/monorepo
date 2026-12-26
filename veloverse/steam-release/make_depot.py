@@ -5,7 +5,10 @@ Usage: make_depot.py PACKAGE [--out DIR]
 
 PACKAGE is the packaged game's folder (the one holding Engine/ and Veloverse/), or the folder
 above it holding Linux/ or Windows/. DIR defaults to steam-release/depots/<platform>, where the
-SteamPipe scripts in steampipe/ read it; it must be missing or empty. The package is only read.
+SteamPipe scripts in steampipe/ read it; it must be missing or empty. Files are hard-linked so the
+depot takes no extra disk space, falling back to copying when the package is on another filesystem.
+If the game's executable isn't already executable, that one file is copied and made executable
+instead of linked, so the package is never modified.
 
 The depot holds the game alone. Left out: the start script and the bootstrap exe (Steam starts the
 game's executable directly), the prerequisites installer, engine tools, Vulkan debug layers, debug
@@ -13,6 +16,8 @@ symbols, build manifests, the release README and anything a test run saved.
 """
 
 import argparse
+import errno
+import os
 import shutil
 import sys
 from pathlib import Path
@@ -50,6 +55,18 @@ def shipped(path: Path) -> bool:
     return not ("Vulkan" in parts and name.startswith(("VkLayer_", "libVkLayer_")))
 
 
+def _place(source: Path, dest: Path, *, copy: bool = False) -> None:
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    if not copy:
+        try:
+            os.link(source, dest)
+            return
+        except OSError as exc:
+            if exc.errno != errno.EXDEV:
+                raise
+    shutil.copy2(source, dest)
+
+
 def make_depot(package: Path, out: Path | None = None) -> tuple[Path, str]:
     root, platform = find_game(package)
     out = out or Path(__file__).resolve().parent / "depots" / platform
@@ -59,12 +76,14 @@ def make_depot(package: Path, out: Path | None = None) -> tuple[Path, str]:
         sys.exit(f"make_depot: {out} is not empty; remove it first")
     if not any((root / "Veloverse/Content/Paks").glob("*.pak")):
         sys.exit(f"make_depot: {root} has no cooked content")
+    game = Path(GAMES[platform])
     for source in sorted(root.rglob("*")):
         relative = source.relative_to(root)
         if source.is_file() and shipped(relative):
-            (out / relative).parent.mkdir(parents=True, exist_ok=True)
-            shutil.copy2(source, out / relative)
-    (out / GAMES[platform]).chmod(0o755)
+            needs_chmod = relative == game and not (source.stat().st_mode & 0o100)
+            _place(source, out / relative, copy=needs_chmod)
+            if needs_chmod:
+                (out / relative).chmod(0o755)
     return out, platform
 
 

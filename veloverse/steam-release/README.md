@@ -6,7 +6,7 @@ No images here, so no sizes in pixels. The Credits still (1920x1080) is attached
 
 | File | What it is |
 | --- | --- |
-| `make_depot.py` | Turns a packaged build into a depot folder: `python3 steam-release/make_depot.py PACKAGE`. PACKAGE is a `Linux` or `Windows` folder from packaging; the result goes in `depots/linux/` or `depots/windows/` (ignored by git). |
+| `make_depot.py` | Turns a packaged build into a depot folder: `python3 steam-release/make_depot.py PACKAGE`. PACKAGE is a `Linux` or `Windows` folder from packaging; the result goes in `depots/linux/` or `depots/windows/` (ignored by git). Hard-links files so it takes no extra disk space, copying only across filesystems or to make a non-executable game binary executable without touching the package. |
 | `test_make_depot.py` | Its tests, on made-up packages. |
 | `steampipe/app_build_5971810.vdf` | SteamPipe build script for the app. Sets no branch live. |
 | `steampipe/depot_build_5971811.vdf` | Windows x64 depot, from `depots/windows/`. |
