@@ -4081,6 +4081,7 @@ void ARidePawn::Place()
 			static constexpr double RiderScale[4] = {0.0, 0.6, 1.0, 1.5}; // the Motion setting
 			RiderRide.Dt = Dt;
 			RiderRide.Scale = bMotionOn ? RiderScale[Profile.MotionLevel()] : 0.0;
+			RiderRide.bGlance = Profile.MotionLevel() == 3;
 			RiderRide.Crank = Crank;
 			RiderRide.Cadence = SmoothCadence;
 			RiderRide.Effort = RiderEffort;

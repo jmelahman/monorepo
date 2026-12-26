@@ -49,6 +49,7 @@ struct FMoments
 	double U[2] = {}, V[2] = {};     // each hand along its path, and its speed
 	bool bBase = false;              // the TT hands go to the base bar (FStand moves them)
 	bool bRise = false;              // a stretch wants the hips up (FStand again)
+	bool bKeepGlance = false;        // a glance asked for while glances were off: let it finish
 	FMove Sit, Look, Arch;
 	FFollow Wave, Tip;
 	double Phase = 0.0;
@@ -81,7 +82,7 @@ struct FMoments
 		{
 		case Drink: return In.bBottle && bLegs && Asked < 0.85 && std::abs(Grade) < 0.025 && In.Speed < 12.5;
 		case Shake: return Asked < 1.0 && Grade > -0.03 && Grade < 0.06 && In.Speed < 12.5;
-		case Glance: return Grade > -0.04 && In.Speed < 14.0;
+		case Glance: return In.bGlance && Grade > -0.04 && In.Speed < 14.0;
 		case Drops: return In.bAero ? Asked < 1.0 && Grade > -0.03 && In.Speed < 12.5
 		                            : bLegs && Asked > 0.55 && Grade > -0.05 && Grade < 0.02 && In.Speed > 7.0;
 		case Tops: return !In.bAero && bLegs && Asked < 0.8 && Grade > -0.01 && Grade < 0.06 && In.Speed < 11.0;
@@ -108,7 +109,7 @@ struct FMoments
 		{
 			return (Now == Tops || Now == SitUp) && Grade < -0.035;
 		}
-		return bBend || (Now != Glance && Grade < -0.045);
+		return bBend || (Now == Glance ? !In.bGlance && !bKeepGlance : Grade < -0.045);
 	}
 
 	void Start(EKind Kind, bool bOnLeft, std::uint32_t Seed)
@@ -119,6 +120,7 @@ struct FMoments
 		Now = Kind;
 		bLeft = bOnLeft && Kind != Drink; // the bottle is the right hand's
 		bGoing = true;
+		bKeepGlance = false;
 		Held = 0.0;
 		Hold = Pick(Low[Kind], High[Kind], 73, Seed);
 		Phase = 0.0;
@@ -234,6 +236,7 @@ struct FMoments
 			V[0] = V[1] = 0.0;
 			Sit = Look = Arch = {};
 			Wave = Tip = {};
+			bKeepGlance = false;
 		}
 	}
 
@@ -244,6 +247,7 @@ struct FMoments
 			if (In.Ask > 1 && In.Ask <= KindCount && (In.bBottle || In.Ask != 1 + Drink))
 			{
 				Start(EKind(In.Ask - 1), In.bAskLeft, Seed);
+				bKeepGlance = Now == Glance && !In.bGlance;
 			}
 			return;
 		}

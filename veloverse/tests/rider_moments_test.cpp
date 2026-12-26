@@ -115,20 +115,54 @@ static void Choosing()
 	Check(Gap >= M::LeastGap - 0.2 && Most > Gap + 60.0 && Most < M::MostGap + 10.0, "90 to 240 s apart, not all alike", Gap);
 	Check(!bRepeats, "never the same twice running");
 	Check(Thirst >= M::DrinkGap - 0.2, "and drinks at least five minutes apart", Thirst);
-	Check(Flat.Count(M::Drink) > 2 && Flat.Count(M::Shake) > 2 && Flat.Count(M::Glance) > 2 && Flat.Count(M::Tops) > 2 && Flat.Count(M::Drops) > 0,
-	      "drinks, shakes, glances, tops and drops all come up", Flat.Count(M::Drink));
+	Check(Flat.Count(M::Drink) > 2 && Flat.Count(M::Shake) > 2 && Flat.Count(M::Glance) == 0.0 && Flat.Count(M::Tops) > 2 && Flat.Count(M::Drops) > 0,
+	      "Medium: drinks, shakes, tops and drops all come up, no glances", Flat.Count(M::Drink));
 	Check(Flat.Count(M::Stretch) == 0.0 && Flat.Count(M::SitUp) == 0.0, "but no stretch or sitting up");
 
 	const FRide Same = Tally({0.6, 85.0, 0.0, 9.0}, 0.5), Else = Tally({0.6, 85.0, 0.0, 9.0, false, 607}, 0.5);
 	Check(Same.Did.size() > 3 && Same.Did[3].From == Flat.Did[3].From && Same.Did[3].Kind == Flat.Did[3].Kind, "the same seed repeats exactly");
 	Check(Else.Did[0].From != Flat.Did[0].From, "another ride does them at other times", Else.Did[0].From - Flat.Did[0].From);
 
-	FRide Off{0.6, 85.0, 0.0, 9.0}, Low = Off, High = Off;
-	Off.In.Scale = 0.0;
+	// Motion levels (as RidePawn.cpp sets Scale and bGlance): glances only at High.
+	struct FLevel
+	{
+		const char* Name;
+		double Scale;
+		bool bGlance;
+	};
+	for (const FLevel& L : {FLevel{"Off", 0.0, false}, FLevel{"Low", 0.6, false}, FLevel{"Medium", 1.0, false},
+	                        FLevel{"High", 1.5, true}, FLevel{"High scale without bGlance", 1.5, false}})
+	{
+		FRide At{0.6, 85.0, 0.0, 9.0};
+		At.In.Scale = L.Scale;
+		At.In.bGlance = L.bGlance;
+		At = Tally(At, 3.0);
+		if (L.Scale <= 0.0)
+		{
+			Check(At.Did.empty(), "Motion Off: none");
+			continue;
+		}
+		double LGap = 1e9, LMost = 0.0;
+		bool bLRepeat = false;
+		for (std::size_t I = 1; I < At.Did.size(); ++I)
+		{
+			LGap = std::min(LGap, At.Did[I].From - At.Did[I - 1].To);
+			LMost = std::max(LMost, At.Did[I].From - At.Did[I - 1].To);
+			bLRepeat |= At.Did[I].Kind == At.Did[I - 1].Kind;
+		}
+		const bool bOthers = At.Count(M::Drink) > 1 && At.Count(M::Shake) > 1 && At.Count(M::Tops) > 1 && At.Count(M::Drops) > 0;
+		const std::string Tag = std::string(L.Name) + ": ";
+		Check(L.bGlance ? At.Count(M::Glance) > 2 : At.Count(M::Glance) == 0.0, (Tag + "glance count").c_str(), At.Count(M::Glance));
+		Check(bOthers, (Tag + "other movements still happen").c_str(), double(At.Did.size()));
+		Check(!bLRepeat && LGap >= M::LeastGap / L.Scale - 0.2 && LMost < M::MostGap / L.Scale + 10.0,
+		      (Tag + "timing kept with no repeats, min gap s").c_str(), LGap);
+	}
+
+	FRide Low{0.6, 85.0, 0.0, 9.0}, High = Low;
 	Low.In.Scale = 0.5;
 	High.In.Scale = 1.5;
+	High.In.bGlance = true;
 	const double Few = double(Tally(Low, 3.0).Did.size()), Many = double(Tally(High, 3.0).Did.size());
-	Check(Tally(Off, 3.0).Did.empty(), "Motion Off: none");
 	Check(Few < 0.7 * double(Flat.Did.size()) && Many > 1.2 * double(Flat.Did.size()), "and the setting scales how often", Few);
 
 	FRide Dry{0.6, 85.0, 0.0, 9.0};
@@ -248,6 +282,61 @@ static void Interrupting()
 	Ride.In.Scale = 0.0;
 	Ride.Step();
 	Check(Ride.Rider.Moments.Now == M::None && !Ride.Rider.Moments.HandsOff(), "Motion Off lets go of it at once");
+
+	// Lowering Motion during a glance returns the head smoothly; asking for a glance still plays
+	// at Low and Medium (and never at Off).
+	{
+		FRide Gl{0.6, 85.0, 0.0, 9.0};
+		Gl.In.Scale = 1.5;
+		Gl.In.bGlance = true;
+		while (Gl.Rider.Moments.Now != M::Glance && Gl.T < 3600.0)
+		{
+			Gl.Step();
+		}
+		while (Gl.Rider.Moments.Now == M::Glance && Gl.Rider.Moments.Look.At() < 0.5)
+		{
+			Gl.Step();
+		}
+		const double PeakLook = Gl.Rider.Moments.Look.At();
+		const bool bWasGoing = Gl.Rider.Moments.Now == M::Glance && Gl.Rider.Moments.bGoing;
+		Gl.In.Scale = 1.0;
+		Gl.In.bGlance = false;
+		double WasLook = PeakLook, WasYaw = Gl.Rider.Offsets(Gl.In).EyeYaw, LookStep = 0.0, YawStep = 0.0, Took = 0.0;
+		while (Gl.Rider.Moments.Now == M::Glance && Took < 6.0)
+		{
+			Gl.Step();
+			Took += 1.0 / 60.0;
+			const double L = Gl.Rider.Moments.Look.At(), Y = Gl.Rider.Offsets(Gl.In).EyeYaw;
+			LookStep = std::max(LookStep, std::abs(L - WasLook));
+			YawStep = std::max(YawStep, std::abs(Y - WasYaw));
+			WasLook = L;
+			WasYaw = Y;
+		}
+		Check(bWasGoing && Gl.Rider.Moments.Now == M::None && Took < 4.0 && LookStep < 0.03 && YawStep < 1.0,
+		      "lowering Motion during a glance brings the head back smoothly, s", Took);
+
+		for (double S : {0.6, 1.0})
+		{
+			FRide AskGl{0.6, 85.0, 0.0, 9.0};
+			AskGl.In.Scale = S;
+			AskGl.In.bGlance = false;
+			AskGl.Run(5.0);
+			AskGl.Ask(M::Glance);
+			double Far = 0.0;
+			for (int I = 0; I < 60 * 10 && AskGl.Rider.Moments.Now == M::Glance; ++I)
+			{
+				AskGl.Step();
+				Far = std::max(Far, AskGl.Rider.Moments.Look.At());
+			}
+			Check(Far > 0.95 && AskGl.Rider.Moments.Now == M::None,
+			      S < 0.8 ? "asked glance plays at Low" : "asked glance plays at Medium", Far);
+		}
+		FRide AskOff{0.6, 85.0, 0.0, 9.0};
+		AskOff.In.Scale = 0.0;
+		AskOff.In.bGlance = false;
+		AskOff.Ask(M::Glance);
+		Check(AskOff.Rider.Moments.Now == M::None, "asked glance never plays at Off");
+	}
 
 	// The bottle is out of the cage only while the hand is past it.
 	FRide Sip = Suiting(M::Drink);
