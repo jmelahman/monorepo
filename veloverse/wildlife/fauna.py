@@ -259,11 +259,11 @@ def render(family):
         bpy.context.object.data.materials.append(rail)
     bpy.ops.object.camera_add()
     camera = scene.camera = bpy.context.object
-    camera.data.lens = 44
+    camera.data.lens = 37 if family == "deer" else 44
     for distance in (5, 15, 50):
         camera.location = (0, -distance, 1.55)
         camera.rotation_euler = (
-            (Vector((0, 0, 2.0 if family == "birds" else 0.76)) - camera.location)
+            (Vector((0, 0, {"birds": 2.0, "deer": 1.13}.get(family, 0.76))) - camera.location)
             .to_track_quat("-Z", "Y")
             .to_euler()
         )
