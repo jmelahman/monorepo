@@ -2,6 +2,8 @@
 
 from math import cos, pi, sin, tau
 
+import bmesh  # ty: ignore[unresolved-import]
+import bpy  # ty: ignore[unresolved-import]
 from mathutils import Vector  # ty: ignore[unresolved-import]
 from mathutils.bvhtree import BVHTree  # ty: ignore[unresolved-import]
 from veloverse.wildlife.cow_maps import DETAILS, maps, surface, swatches
@@ -63,6 +65,42 @@ class CoatedCow(Highland):
             p.material_index = 1
         normals = [v.normal.copy() for v in list(mesh.vertices)[: self.card_start]]
         mesh.normals_split_custom_set_from_vertices(normals + self.normals)
+
+    def reduce(self, level):
+        """Thin whole locks before reducing the solid mesh. Never collapse card UVs."""
+        if level not in (1, 2):
+            raise ValueError(level)
+        bpy.context.view_layer.objects.active = self.obj
+        self.obj.select_set(True)
+        bpy.ops.object.mode_set(mode="EDIT")
+        bpy.ops.mesh.select_all(action="DESELECT")
+        edit = bmesh.from_edit_mesh(self.obj.data)
+        edit.verts.index_update()
+        # Each lock occupies eight consecutive vertices. Iterate LOD0 -> 1 -> 2;
+        # after the first reduction vertex order is no longer significant.
+        if level == 1:
+            discard = [
+                v
+                for v in edit.verts
+                if v.index >= self.card_start and ((v.index - self.card_start) // 8) % 3 != 0
+            ]
+        else:
+            discard = list({v for f in edit.faces if f.material_index for v in f.verts})
+        bmesh.ops.delete(edit, geom=discard, context="VERTS")
+        for face in edit.faces:
+            if not face.material_index:
+                face.select_set(True)
+        bmesh.update_edit_mesh(self.obj.data)
+        bpy.ops.mesh.decimate(ratio=0.48 if level == 1 else 0.31)
+        bpy.ops.object.mode_set(mode="OBJECT")
+        self.obj.data.validate()
+
+    def counts(self):
+        mesh = self.obj.data
+        hair = sum(f.material_index == 1 for f in mesh.polygons)
+        assert hair % 3 == 0
+        assert all(v.groups for v in mesh.vertices)
+        return {"triangles": len(mesh.loop_triangles), "cards": hair // 3}
 
     def card(self, centres, across, normal, width, tile, bone=None):
         start = len(self.points)
