@@ -42,6 +42,7 @@ import editor_slot
 import oc_map
 import route_regions
 import scratch
+import vulkan_recovery
 
 # Shared scratch helpers, re-exported here so callers and tests can reach them through oc.py.
 scratch_root = scratch.scratch_root
@@ -78,7 +79,8 @@ JOB_KILL_WAIT = float(os.environ.get("OC_JOB_KILL_WAIT") or 5.0)
 JOB_RUN_ENV = "VV_JOB_RUN"
 # What in a log tail says why an editor died. (r.GPUCrashDebugging is a config line, not a crash.)
 CRASH_WORDS = re.compile(
-    r"Fatal error|DEVICE_LOST|SIGSEGV|signal 11|Assertion failed|Ensure condition|out of memory"
+    r"Fatal error|DEVICE_LOST|VkResult\s*=\s*-4|vkQueueSubmit|SIGSEGV|signal 11"
+    r"|Assertion failed|Ensure condition|out of memory"
     r"|Killed|VK_ERROR|GPU crash|double free|Unhandled Exception",
     re.IGNORECASE,
 )
@@ -732,8 +734,11 @@ def report(jid, status):
     return OK
 
 
-def wait(jid, timeout):
-    """Blocks until the job has a result, its editor died, or `timeout` seconds pass."""
+def _wait_job(jid, timeout):
+    """Block until `jid` finishes, its editor dies, or `timeout` passes.
+
+    Returns one of: 'done', 'failed', 'crashed', 'timeout', 'missing'.
+    """
     start = time.time()
     beat = start
     gone = 0
@@ -741,10 +746,9 @@ def wait(jid, timeout):
         names = set(os.listdir(JOBS))
         status = job_status(names, jid)
         if status in ("done", "failed", "crashed"):
-            return report(jid, status)
+            return status
         if status is None:
-            say(f"FAILED: no job {jid}")
-            return FAILED
+            return "missing"
         pids = editor_pids()
         gone = 0 if pids else gone + 1
         if gone >= 5 and status == "running":
@@ -763,7 +767,7 @@ def wait(jid, timeout):
                 "abandons it. A first open of the level after a ground rebuild compiles the "
                 "landscape's shaders for minutes."
             )
-            return TIMEOUT
+            return "timeout"
         if time.time() - beat > 30:
             beat = time.time()
             notes = [ln for ln in tail(LOG, 200) if "OC " in ln]
@@ -774,9 +778,144 @@ def wait(jid, timeout):
         time.sleep(1)
 
 
+def wait(jid, timeout):
+    """Blocks until the job has a result, its editor died, or `timeout` seconds pass."""
+    status = _wait_job(jid, timeout)
+    if status == "timeout":
+        return TIMEOUT
+    if status == "missing":
+        say(f"FAILED: no job {jid}")
+        return FAILED
+    return report(jid, status)
+
+
+def _log_size(path):
+    try:
+        return os.path.getsize(path)
+    except OSError:
+        return 0
+
+
+def _device_lost_lines_for_job(jid, log_offset=0):
+    """Vulkan device lost lines for `jid`, from its .crashed file or new bytes in LOG."""
+    lines = vulkan_recovery.file_device_lost_lines(f"{JOBS}/{jid}.crashed")
+    if lines:
+        return lines
+    if log_offset is not None:
+        return vulkan_recovery.file_device_lost_lines(LOG, start_offset=log_offset)
+    return []
+
+
+def _expected_view_names(only=None, src=None):
+    """View names oc_climb.cameras(only) would shoot, or None if the set is unknown."""
+    src = os.environ.get("OC_SRC") if src is None else src
+    views = None
+    if src:
+        try:
+            with open(f"{src}/info.json") as f:
+                raw = json.load(f).get("views")
+            if os.path.exists(f"{src}/features.json"):
+                with open(f"{src}/features.json") as f:
+                    raw = list(raw or []) + list(json.load(f).get("views", []))
+            if raw:
+                views = [v[0] for v in raw]
+        except (OSError, ValueError, TypeError, IndexError):
+            views = None
+        if views is None and os.path.exists(f"{src}/routes.json"):
+            views = [f"road_{round(f * 100):02d}" for f in (0.08, 0.3, 0.5, 0.72, 0.95)]
+            views.append("hairpin_above")
+            try:
+                if os.path.exists(f"{src}/props.json"):
+                    with open(f"{src}/props.json") as f:
+                        if any(p[0] == "bench" for p in json.load(f)):
+                            views.append("bench")
+            except (OSError, ValueError, TypeError, IndexError):
+                pass
+    if not only:
+        return views
+    if not views:
+        return list(only)
+    want = {s.replace(" ", "_") for s in only}
+    return [name for name in views if name.replace(" ", "_") in want]
+
+
+def expected_still_paths(op, args, src=None):
+    """Absolute PNG paths expected from `op`, [] if none expected, or None if unknown."""
+    if op == "stills":
+        want_stills, variants = True, {}
+    elif op == "look":
+        want_stills = bool(args.get("stills", True))
+        variants = args.get("variants") or {}
+    else:
+        return []
+    if not want_stills and not variants:
+        return []
+    names = _expected_view_names(args.get("shots"), src=src)
+    if not names:
+        return None
+    out = args.get("out") or stills_dir()
+    paths = [f"{out}/{name}.png" for name in names] if want_stills else []
+    for vname in variants:
+        paths.extend(f"{out}/{vname}/{name}.png" for name in names)
+    return paths
+
+
 def run(op, args, ns):
-    ensure_editor(ns.boot_timeout)
-    return wait(submit(op, args), ns.timeout)
+    """Run `op` on the warm editor, retrying once on Vulkan device lost for repeat-safe ops.
+
+    If a retryable look/stills job dies with Vulkan device lost after all expected stills were
+    already written and complete, keep them and return OK with a warning instead of redoing them.
+    """
+    retryable = vulkan_recovery.is_retryable_op(op)
+    expected = expected_still_paths(op, args) if retryable else []
+    max_attempts = 2 if retryable else 1
+    for attempt in range(1, max_attempts + 1):
+        ensure_editor(ns.boot_timeout)
+        log_offset = _log_size(LOG)
+        baseline = vulkan_recovery.snapshot_files(expected) if expected else None
+        jid = submit(op, args)
+        status = _wait_job(jid, ns.timeout)
+        if status == "timeout":
+            return TIMEOUT
+        if status == "missing":
+            say(f"FAILED: no job {jid}")
+            return FAILED
+        if status != "crashed":
+            return report(jid, status)
+        lost_lines = _device_lost_lines_for_job(jid, log_offset)
+        if not lost_lines:
+            return report(jid, status)
+        if not retryable:
+            code = report(jid, status)
+            say(
+                f"oc: Vulkan device lost running {jid} ({op}); "
+                f"not retrying because {op} is not safe to repeat"
+            )
+            return code
+        if expected:
+            complete, detail = vulkan_recovery.check_png_files(expected, baseline=baseline)
+            if complete:
+                say(
+                    f"WARNING: Vulkan device lost running {jid} ({op}) after all {detail} "
+                    "expected still(s) were written and complete; keeping them and reporting "
+                    "success"
+                )
+                for line in lost_lines[:5]:
+                    say(line)
+                for path in expected:
+                    say(f"still {path}")
+                say(f"DONE: {jid}")
+                return OK
+            incomplete_note = f" (stills incomplete: {detail})"
+        else:
+            incomplete_note = ""
+        code = report(jid, status)
+        if attempt < max_attempts:
+            say(f"oc: Vulkan device lost running {jid} ({op}){incomplete_note}; retrying once")
+            continue
+        say(f"oc: retry {jid} ({op}) also died with Vulkan device lost; not retrying again")
+        return code
+    return CRASHED
 
 
 def restart_clean(ns):
@@ -1051,7 +1190,7 @@ def cmd_rebuild_ground(ns):
         print(f"restored {', '.join(restored)} from {GROUND_BACKUP}: the rebuild didn't save them")
     if code != OK or ns.no_stills:
         return code
-    return wait(submit("stills", {"shots": shots(ns)}), ns.timeout)
+    return run("stills", {"shots": shots(ns), "out": stills_dir()}, ns)
 
 
 def cmd_reimport_plants(ns):

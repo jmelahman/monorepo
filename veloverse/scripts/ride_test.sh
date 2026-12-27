@@ -95,15 +95,7 @@ raw_value() {
 }
 # Whether LOG shows the known VulkanQuery SyncPoint assert (same line or within 8 lines).
 is_vulkan_syncpoint_assert() {
-	local log=$1
-	[ -f "$log" ] || return 1
-	awk '
-		/VulkanQuery/ && /SyncPoint/ { found = 1; exit 0 }
-		/VulkanQuery/ { vq = NR }
-		/SyncPoint/ { sp = NR }
-		vq && sp && (NR - vq <= 8) && (NR - sp <= 8) { found = 1; exit 0 }
-		END { exit !found }
-	' "$log"
+	python3 "$here/vulkan_recovery.py" is-vulkan-assert "$1"
 }
 # Checks that every asked-for PNG frame exists and is complete (PNG signature + IEND chunk).
 # Prints the count on success (exit 0), or a short reason on failure (exit 1; 2 if unknown set).
@@ -134,33 +126,7 @@ check_expected_frames() {
 			expected+=("$(printf '%s/ride_%02d.png' "${OUT%/}" "$i")")
 		done
 	fi
-	python3 - "${expected[@]}" <<'PY'
-import os, sys
-
-PNG_SIG = b"\x89PNG\r\n\x1a\n"
-PNG_IEND = b"\x00\x00\x00\x00IEND\xaeB`\x82"
-files = sys.argv[1:]
-bad = []
-for path in files:
-    name = os.path.basename(path)
-    if not os.path.isfile(path):
-        bad.append(f"missing {name}")
-        continue
-    size = os.path.getsize(path)
-    if size < 20:
-        bad.append(f"incomplete {name} ({size} bytes)")
-        continue
-    with open(path, "rb") as f:
-        head = f.read(8)
-        f.seek(-12, os.SEEK_END)
-        tail = f.read(12)
-    if head != PNG_SIG or tail != PNG_IEND:
-        bad.append(f"incomplete {name} (bad PNG header/IEND)")
-if bad:
-    print(", ".join(bad[:5]) + (f" (+{len(bad) - 5} more)" if len(bad) > 5 else ""))
-    sys.exit(1)
-print(len(files))
-PY
+	python3 "$here/vulkan_recovery.py" check-png "${expected[@]}"
 }
 # The game silently rides the simulator for a trainer it doesn't list (friction 313).
 if trainer=$(value RideTrainer=); then

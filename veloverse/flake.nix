@@ -126,6 +126,7 @@
           # pkgs.blender is the wrapped build: its wrapper puts numpy, cattrs and Blender's other
           # Python modules on PYTHONPATH and passes --python-use-system-env.
           pkgs.blender
+          pkgs.ffmpeg
           pkgs.ruff
           pkgs.uv
           pkgs.git

@@ -18,3 +18,11 @@ def test_dev_shell_does_not_export_pythonpath() -> None:
         "devShell shellHook must not export PYTHONPATH; it leaks into prek's "
         "Python hooks (pytest/ty) and Blender's Python."
     )
+
+
+def test_dev_shell_includes_ffmpeg() -> None:
+    text = FLAKE.read_text(encoding="utf-8")
+    _, marker, dev_shell = text.partition("devShells.${system}.default")
+    assert marker, "devShells.${system}.default not found in flake.nix"
+    packages = dev_shell.partition("shellHook = ''")[0]
+    assert "pkgs.ffmpeg" in packages, "pkgs.ffmpeg missing from devShells.${system}.default"

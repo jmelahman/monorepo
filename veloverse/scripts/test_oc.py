@@ -23,6 +23,7 @@ import library_stamp
 import pytest
 import route_regions
 import ue_config
+import vulkan_recovery
 
 spec = importlib.util.spec_from_file_location(
     "oc", os.path.join(os.path.dirname(__file__), "oc.py")
@@ -1780,6 +1781,249 @@ def test_editor_subsystem_requires_oc_editor():
     sub = object()
     fake_unreal.get_editor_subsystem.return_value = sub
     assert lib.editor_subsystem(StaticMeshEditorSubsystem) is sub
+
+
+def _valid_png_bytes():
+    return vulkan_recovery.PNG_SIG + b"\x00" * 8 + vulkan_recovery.PNG_IEND
+
+
+def _run_fake_editor_job(op, args, behaviors, src=None, extra_env=None, log_text=""):
+    """Run `oc.run(op, args, ns)` against a fake editor executing `behaviors` in order.
+
+    Each behavior is a callable `(jid, jobs_dir, log_path)` that writes `.done`/`.crashed` and
+    optionally creates PNGs or appends to `log_path`. Returns `(code, attempts, output)`.
+    """
+    with tempfile.TemporaryDirectory() as tmp:
+        _oc_dir, jobs, saved = _patch_oc_paths(tmp)
+        log_path = pathlib.Path(oc.LOG)
+        if log_text:
+            log_path.write_text(log_text)
+        attempts = []
+
+        def fake_wait_job(jid, _timeout):
+            idx = len(attempts)
+            attempts.append(jid)
+            behaviors[idx](jid, jobs, log_path)
+            return oc.job_status(set(os.listdir(jobs)), jid)
+
+        env = {"OC_SRC": str(src)} if src is not None else {}
+        if extra_env:
+            env.update(extra_env)
+        buf = io.StringIO()
+        ns = SimpleNamespace(timeout=10.0, boot_timeout=10.0)
+        try:
+            with (
+                patch.object(oc, "ensure_editor"),
+                patch.object(oc, "_wait_job", side_effect=fake_wait_job),
+                patch.dict(os.environ, env, clear=False),
+                contextlib.redirect_stdout(buf),
+            ):
+                if src is None:
+                    os.environ.pop("OC_SRC", None)
+                code = oc.run(op, args, ns)
+        finally:
+            _restore_oc_paths(saved)
+        return code, attempts, buf.getvalue()
+
+
+def test_vulkan_recovery_helpers_match_device_lost_and_png_checks():
+    assert vulkan_recovery.is_vulkan_device_lost(
+        "LogVulkanRHI: Error: vkQueueSubmit failed, VkResult=-4"
+    )
+    assert vulkan_recovery.is_vulkan_device_lost("Fatal error: VK_ERROR_DEVICE_LOST")
+    assert not vulkan_recovery.is_vulkan_device_lost("r.GPUCrashDebugging=1")
+    assert not vulkan_recovery.is_vulkan_device_lost(
+        "LogPython: Warning: earlier VkResult=-4 was retried"
+    )
+    assert not vulkan_recovery.is_vulkan_device_lost("vkQueueSubmit failed, VkResult=-42")
+    assert not vulkan_recovery.is_vulkan_device_lost("Signal 11 caught in unrelated renderer code")
+    assert vulkan_recovery.is_vulkan_syncpoint_assert(
+        "Assertion failed: VulkanQuery\nline1\nline2\nSyncPoint"
+    )
+    assert not vulkan_recovery.is_vulkan_syncpoint_assert(
+        "VulkanQuery\n" + "x\n" * 10 + "SyncPoint"
+    )
+    assert vulkan_recovery.is_retryable_op("look")
+    assert vulkan_recovery.is_retryable_op("stills")
+    assert vulkan_recovery.is_retryable_op("fps")
+    for op in ("build-level", "rebuild-ground", "reimport-plants", "static-trees", "probe"):
+        assert not vulkan_recovery.is_retryable_op(op)
+
+    with tempfile.TemporaryDirectory() as tmp:
+        good = pathlib.Path(tmp) / "good.png"
+        bad = pathlib.Path(tmp) / "bad.png"
+        missing = pathlib.Path(tmp) / "missing.png"
+        good.write_bytes(_valid_png_bytes())
+        snap = vulkan_recovery.snapshot_files([str(good)])
+        ok, info = vulkan_recovery.check_png_files([str(good)])
+        assert ok and info == "1"
+        ok, info = vulkan_recovery.check_png_files([str(good)], baseline=snap)
+        assert not ok and "stale good.png" in info
+        bad.write_bytes(vulkan_recovery.PNG_SIG + b"partial")
+        ok, info = vulkan_recovery.check_png_files([str(bad)])
+        assert not ok and "incomplete bad.png" in info
+        ok, info = vulkan_recovery.check_png_files([str(missing)])
+        assert not ok and "missing missing.png" in info
+
+
+def test_oc_run_retries_once_on_vulkan_device_lost_then_succeeds():
+    device_lost = "LogVulkanRHI: Error: vkQueueSubmit failed, VkResult=-4\n"
+
+    def crash_then_ok():
+        def fail(jid, jobs, _log):
+            (jobs / f"{jid}.crashed").write_text(device_lost)
+            (jobs / f"{jid}.json").unlink()
+
+        def ok(jid, jobs, _log):
+            (jobs / f"{jid}.done").write_text(json.dumps({"notes": ["road_08: 45.2 fps"]}))
+            (jobs / f"{jid}.json").unlink()
+
+        return [fail, ok]
+
+    with tempfile.TemporaryDirectory() as out:
+        code, attempts, said = _run_fake_editor_job(
+            "look", {"stills": True, "shots": ["road_08"], "out": out}, crash_then_ok()
+        )
+        assert code == oc.OK
+        assert len(attempts) == 2
+        assert "retrying once" in said
+        assert "DONE:" in said
+
+    # fps path has no stills; retrying once recovers its frame-time notes.
+    code, attempts, said = _run_fake_editor_job(
+        "fps", {"quality": 3, "frames": 240, "shots": ["road_08"]}, crash_then_ok()
+    )
+    assert code == oc.OK
+    assert len(attempts) == 2
+    assert "retrying once" in said
+    assert "road_08: 45.2 fps" in said
+
+    # Detection still works when CrashReportClient pushes VkResult=-4 out of the 80-line .crashed.
+    def crash_in_log_only(jid, jobs, log_path):
+        with open(log_path, "a") as f:
+            f.write(device_lost + "trailing line\n" * 100)
+        (jobs / f"{jid}.crashed").write_text("trailing line\n" * 80)
+        (jobs / f"{jid}.json").unlink()
+
+    def succeed(jid, jobs, _log):
+        (jobs / f"{jid}.done").write_text(json.dumps({"notes": ["recovered"]}))
+        (jobs / f"{jid}.json").unlink()
+
+    code, attempts, said = _run_fake_editor_job(
+        "fps", {"quality": 3, "frames": 240}, [crash_in_log_only, succeed]
+    )
+    assert code == oc.OK and len(attempts) == 2 and "recovered" in said
+
+
+def test_oc_run_fails_when_vulkan_device_lost_crashes_twice():
+    device_lost = "LogVulkanRHI: Error: vkQueueSubmit failed, VkResult=-4\n"
+
+    def crash(jid, jobs, _log):
+        (jobs / f"{jid}.crashed").write_text(device_lost)
+        (jobs / f"{jid}.json").unlink()
+
+    with tempfile.TemporaryDirectory() as out:
+        code, attempts, said = _run_fake_editor_job(
+            "look", {"stills": True, "shots": ["road_08"], "out": out}, [crash, crash]
+        )
+        assert code == oc.CRASHED
+        assert len(attempts) == 2
+        assert "retrying once" in said
+        assert "not retrying again" in said
+
+
+def test_oc_run_passes_with_warning_when_all_stills_already_written():
+    device_lost = "LogVulkanRHI: Error: vkQueueSubmit failed, VkResult=-4\n"
+    with tempfile.TemporaryDirectory() as tmp:
+        out = pathlib.Path(tmp) / "stills"
+        src = pathlib.Path(tmp) / "src"
+        out.mkdir()
+        src.mkdir()
+        (src / "info.json").write_text(json.dumps({"views": [["road_08", [0, 0, 0], [1, 0, 0]]]}))
+
+        def write_all_then_crash(jid, jobs, _log):
+            (out / "road_08.png").write_bytes(_valid_png_bytes())
+            (jobs / f"{jid}.crashed").write_text(device_lost)
+            (jobs / f"{jid}.json").unlink()
+
+        code, attempts, said = _run_fake_editor_job(
+            "look", {"stills": True, "out": str(out)}, [write_all_then_crash], src=src
+        )
+        assert code == oc.OK
+        assert len(attempts) == 1
+        assert "WARNING:" in said and "DONE:" in said
+        assert "CRASHED:" not in said
+        assert f"still {out / 'road_08.png'}" in said
+
+        # Variant stills count too: missing variant still triggers a retry.
+        (out / "road_08.png").unlink()
+
+        def write_base_only_then_crash(jid, jobs, _log):
+            (out / "road_08.png").write_bytes(_valid_png_bytes())
+            (jobs / f"{jid}.crashed").write_text(device_lost)
+            (jobs / f"{jid}.json").unlink()
+
+        def finish_ok(jid, jobs, _log):
+            (out / "v1").mkdir(exist_ok=True)
+            (out / "v1" / "road_08.png").write_bytes(_valid_png_bytes())
+            (jobs / f"{jid}.done").write_text(json.dumps({"files": [str(out / "v1/road_08.png")]}))
+            (jobs / f"{jid}.json").unlink()
+
+        code, attempts, said = _run_fake_editor_job(
+            "look",
+            {"stills": True, "shots": ["road_08"], "out": str(out), "variants": {"v1": {}}},
+            [write_base_only_then_crash, finish_ok],
+            src=src,
+        )
+        assert code == oc.OK and len(attempts) == 2 and "retrying once" in said
+
+        # Pre-existing stale stills from an earlier run must not suppress a retry.
+        stale = out / "road_08.png"
+        stale.write_bytes(_valid_png_bytes())
+
+        def crash_immediately(jid, jobs, _log):
+            (jobs / f"{jid}.crashed").write_text(device_lost)
+            (jobs / f"{jid}.json").unlink()
+
+        code, attempts, said = _run_fake_editor_job(
+            "stills",
+            {"shots": ["road_08"], "out": str(out)},
+            [crash_immediately, finish_ok],
+            src=src,
+        )
+        assert code == oc.OK and len(attempts) == 2 and "stale road_08.png" in said
+
+
+def test_oc_run_never_retries_content_writing_or_non_vulkan_crashes():
+    device_lost = "LogVulkanRHI: Error: vkQueueSubmit failed, VkResult=-4\n"
+
+    def crash_device_lost(jid, jobs, _log):
+        (jobs / f"{jid}.crashed").write_text(device_lost)
+        (jobs / f"{jid}.json").unlink()
+
+    for op in ("build-level", "rebuild-ground", "reimport-plants", "static-trees", "probe"):
+        code, attempts, said = _run_fake_editor_job(op, {}, [crash_device_lost])
+        assert code == oc.CRASHED, op
+        assert len(attempts) == 1, op
+        assert "not safe to repeat" in said, op
+
+    def crash_sigsegv(jid, jobs, _log):
+        (jobs / f"{jid}.crashed").write_text("Signal 11 caught in unrelated renderer code\n")
+        (jobs / f"{jid}.json").unlink()
+
+    # Non-Vulkan crashes are never retried even for safe ops.
+    code, attempts, said = _run_fake_editor_job("look", {"stills": True}, [crash_sigsegv])
+    assert code == oc.CRASHED
+    assert len(attempts) == 1
+    assert "retrying" not in said
+
+    # Stale device lost in editor.log before this job started must not cause a retry.
+    code, attempts, said = _run_fake_editor_job(
+        "look", {"stills": True}, [crash_sigsegv], log_text=device_lost
+    )
+    assert code == oc.CRASHED
+    assert len(attempts) == 1
+    assert "retrying" not in said
 
 
 if __name__ == "__main__":

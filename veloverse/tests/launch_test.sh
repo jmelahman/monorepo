@@ -498,6 +498,69 @@ rm -f "$kind"
 run 0 env STUB_KIND_FILE="$kind" bash "$scripts/ue_run.sh" "$tmp/comment_only.py" "$tmp/comment.log"
 [ "$(cat "$kind")" = cmd ] || fail "ue_run comment-only ran $(cat "$kind" 2>/dev/null), wanted cmd"
 
+# ue_run.sh recognises Vulkan device lost (vkQueueSubmit VkResult=-4) via vulkan_recovery.py:
+# never retries by default (content-writing scripts), and retries once when OC_RETRY_DEVICE_LOST=1.
+cat >"$tmp/engine/Engine/Binaries/Linux/UnrealEditor-Cmd" <<'CMDSTUB'
+#!/usr/bin/env bash
+[ -z "${STUB_KIND_FILE:-}" ] || echo cmd >"$STUB_KIND_FILE"
+printf '%s\n' "$@" >"$STUB/cmd_args"
+n=1
+if [ -n "${STUB_COUNT:-}" ]; then
+	n=$(cat "$STUB_COUNT" 2>/dev/null || echo 0)
+	n=$((n + 1))
+	echo "$n" >"$STUB_COUNT"
+fi
+if [ -n "${STUB_DEVICE_LOST_MODE:-}" ]; then
+	case "$STUB_DEVICE_LOST_MODE" in
+	once)
+		if [ "$n" -eq 1 ]; then
+			echo "LogVulkanRHI: Error: vkQueueSubmit failed, VkResult=-4"
+			exit 134
+		fi
+		;;
+	always)
+		echo "LogVulkanRHI: Error: vkQueueSubmit failed, VkResult=-4"
+		exit 134
+		;;
+	other)
+		echo "Signal 11 caught in unrelated renderer code"
+		exit 139
+		;;
+	esac
+fi
+echo "LogExit: Exiting."
+exit 0
+CMDSTUB
+chmod +x "$tmp/engine/Engine/Binaries/Linux/UnrealEditor-Cmd"
+
+rm -f "$count"
+run 134 env STUB_COUNT="$count" STUB_DEVICE_LOST_MODE=always \
+	bash "$scripts/ue_run.sh" "$tmp/comment_only.py" "$tmp/dl_default.log"
+[ "$(cat "$count")" = 1 ] || fail "ue_run retried without OC_RETRY_DEVICE_LOST ($(cat "$count"))"
+says "not retrying"
+
+rm -f "$count"
+run 0 env OC_RETRY_DEVICE_LOST=1 STUB_COUNT="$count" STUB_DEVICE_LOST_MODE=once \
+	bash "$scripts/ue_run.sh" "$tmp/comment_only.py" "$tmp/dl_once.log"
+[ "$(cat "$count")" = 2 ] || fail "ue_run with OC_RETRY_DEVICE_LOST=1 ran $(cat "$count"), wanted 2"
+says "retrying once"
+grep -q "attempt 1 died with Vulkan device lost" "$tmp/dl_once.log" ||
+	fail "ue_run log did not record attempt 1 summary"
+grep -q "=== attempt 2 ===" "$tmp/dl_once.log" ||
+	fail "ue_run log did not mark attempt 2"
+
+rm -f "$count"
+run 134 env OC_RETRY_DEVICE_LOST=1 STUB_COUNT="$count" STUB_DEVICE_LOST_MODE=always \
+	bash "$scripts/ue_run.sh" "$tmp/comment_only.py" "$tmp/dl_twice.log"
+[ "$(cat "$count")" = 2 ] || fail "ue_run retried more than once ($(cat "$count"))"
+says "retrying once"
+says "not retrying again"
+
+rm -f "$count"
+run 139 env OC_RETRY_DEVICE_LOST=1 STUB_COUNT="$count" STUB_DEVICE_LOST_MODE=other \
+	bash "$scripts/ue_run.sh" "$tmp/comment_only.py" "$tmp/dl_other.log"
+[ "$(cat "$count")" = 1 ] || fail "ue_run retried an unrelated crash ($(cat "$count"))"
+
 chmod a-w "$HOME/.config/Epic" "$HOME/.config"
 if [ ! -w "$HOME/.config/Epic" ]; then
 	rm -rf "$HOME/.config/Epic/Saved" 2>/dev/null || true

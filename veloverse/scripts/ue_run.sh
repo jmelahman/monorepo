@@ -75,37 +75,81 @@ if [ -n "${OC_START_MAP:-}" ]; then
 fi
 # UE on Linux reads $HOME/.config/Epic, even when XDG_CONFIG_HOME is set.
 ue_private_home "$here" || exit 1
+first_log=
+# shellcheck disable=SC2329 # run by the EXIT trap
+cleanup() {
+	[ -z "$first_log" ] || rm -f -- "$first_log"
+	[ -z "${ue_home:-}" ] || ue_home_release
+}
+trap cleanup EXIT
 config_env=()
 if [[ -n $ue_home ]]; then
 	echo "ue_run: using a private writable Epic config at $ue_home/.config/Epic"
 	config_env=("HOME=$ue_home" "XDG_CONFIG_HOME=$ue_home/.config")
-	trap ue_home_release EXIT
 fi
-# shellcheck disable=SC2024 # the log redirect is meant to run as the calling user
-env "${config_env[@]}" "${vars[@]}" \
-	"${run[@]}" -unattended -nosplash -stdout -FullStdOutLogOutput >"$2" 2>&1 </dev/null &
-editor=$!
-# The editor can crash tearing down ("double free or corruption") and then hang for good, holding
-# its memory: a minute after its exit or teardown line, stop it. A hung editor catches TERM and
-# never finishes, so a minute after that it is killed outright. A TERM
-# reaches the editor, as does one to this script, e.g. from timeout.
-trap 'kill "$editor" 2>/dev/null' TERM INT
-exited=0
-while kill -0 "$editor" 2>/dev/null; do
-	# An ensure starts CrashReportClient, which logs to the same file and ends with its own
-	# "LogExit: Exiting." (11 Nov: that killed a healthy build two minutes later). Count only
-	# exits it doesn't account for.
-	exits=$(grep -a -c "LogExit: Exiting\." "$2" 2>/dev/null)
-	reports=$(grep -a -c "reason: CrashReportClientApp RequestExit" "$2" 2>/dev/null)
-	if [ "${exits:-0}" -gt "${reports:-0}" ] || grep -a -q -E "Tearing down SDL|double free or corruption" "$2" 2>/dev/null; then
-		exited=$((exited + 1))
-		[ "$exited" -eq 13 ] && echo "ue_run: editor hung after exiting; stopping it" && kill "$editor"
-		[ "$exited" -eq 25 ] && echo "ue_run: editor ignored TERM; killing it" && kill -KILL "$editor"
+run_once() {
+	local log=$1
+	# shellcheck disable=SC2024 # the log redirect is meant to run as the calling user
+	env "${config_env[@]}" "${vars[@]}" \
+		"${run[@]}" -unattended -nosplash -stdout -FullStdOutLogOutput >"$log" 2>&1 </dev/null &
+	editor=$!
+	# The editor can crash tearing down ("double free or corruption") and then hang for good, holding
+	# its memory: a minute after its exit or teardown line, stop it. A hung editor catches TERM and
+	# never finishes, so a minute after that it is killed outright. A TERM
+	# reaches the editor, as does one to this script, e.g. from timeout.
+	trap 'kill "$editor" 2>/dev/null' TERM INT
+	local exited=0 exits reports
+	while kill -0 "$editor" 2>/dev/null; do
+		# An ensure starts CrashReportClient, which logs to the same file and ends with its own
+		# "LogExit: Exiting." (11 Nov: that killed a healthy build two minutes later). Count only
+		# exits it doesn't account for.
+		exits=$(grep -a -c "LogExit: Exiting\." "$log" 2>/dev/null)
+		reports=$(grep -a -c "reason: CrashReportClientApp RequestExit" "$log" 2>/dev/null)
+		if [ "${exits:-0}" -gt "${reports:-0}" ] || grep -a -q -E "Tearing down SDL|double free or corruption" "$log" 2>/dev/null; then
+			exited=$((exited + 1))
+			[ "$exited" -eq 13 ] && echo "ue_run: editor hung after exiting; stopping it" && kill "$editor"
+			[ "$exited" -eq 25 ] && echo "ue_run: editor ignored TERM; killing it" && kill -KILL "$editor"
+		fi
+		sleep 5 &
+		wait $!
+	done
+	wait "$editor"
+}
+attempt=1
+retried=0
+first_status=0
+while true; do
+	run_once "$2"
+	status=$?
+	if [ "$status" -ne 0 ] && python3 "$here/vulkan_recovery.py" is-device-lost "$2"; then
+		if [ "${OC_RETRY_DEVICE_LOST:-0}" = 1 ] && [ "$attempt" -eq 1 ]; then
+			retried=1
+			first_status=$status
+			first_log=$(mktemp)
+			python3 "$here/vulkan_recovery.py" is-device-lost --print "$2" >"$first_log" || true
+			echo "ue_run: Vulkan device lost (vkQueueSubmit VkResult=-4) in $2 (exit $status); retrying once" >&2
+			attempt=2
+			continue
+		fi
+		if [ "$retried" -eq 1 ]; then
+			echo "ue_run: retry also died with Vulkan device lost (exit $status); not retrying again" >&2
+		else
+			echo "ue_run: Vulkan device lost (vkQueueSubmit VkResult=-4) in $2 (exit $status); not retrying (set OC_RETRY_DEVICE_LOST=1 only for scripts safe to repeat)" >&2
+		fi
 	fi
-	sleep 5 &
-	wait $!
+	break
 done
-wait "$editor"
-status=$?
+if [ "$retried" -eq 1 ] && [ -n "$first_log" ] && [ -f "$first_log" ]; then
+	merged=$(mktemp)
+	{
+		echo "ue_run: attempt 1 died with Vulkan device lost (exit $first_status); retried once"
+		cat "$first_log"
+		echo "ue_run: === attempt 2 ==="
+		cat "$2"
+	} >"$merged"
+	mv -f -- "$merged" "$2"
+	rm -f -- "$first_log"
+	first_log=
+fi
 grep -E "LogPython|Error" "$2" | grep -v -E "Deprecation|LogPython: (Warning|Display)" | cut -c30- | tail -"${OC_TAIL:-40}"
 exit "$status"
