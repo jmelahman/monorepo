@@ -12,7 +12,8 @@ module = runpy.run_path(str(Path(__file__).with_name("import_wildlife.py")))
 @pytest.fixture
 def export(tmp_path):
     for name, clips in module["ANIMALS"].items():
-        for suffix in ("", "_LOD1", "_LOD2"):
+        levels = 2 if name == "Cow" else 3
+        for suffix in ("", "_LOD1", "_LOD2")[:levels]:
             (tmp_path / f"{name}{suffix}.fbx").write_bytes(b"Kaydara FBX Binary")
         for path in module["textures"](name):
             (tmp_path / path).write_bytes(
@@ -24,8 +25,9 @@ def export(tmp_path):
             )
         stats = dict(
             materials=module["materials"](name),
-            cards=[100, 33, 0],
-            triangles=[4000, 2500, 600],
+            cards=[100, 33, 0][:levels],
+            switches_m=[15, 35][: levels - 1],
+            triangles=[4000, 2500, 600][:levels],
             bones=8,
             clips=dict.fromkeys(clips, 60),
         )
@@ -76,4 +78,13 @@ def test_reject_lost_alpha(export):
     path = export / "T_CowHair.png"
     path.write_bytes(path.read_bytes()[:-1] + bytes([2]))
     with pytest.raises(ValueError, match="RGBA"):
+        module["preflight"](export)
+
+
+def test_reject_shorn_cow(export):
+    path = export / "Cow.json"
+    item = json.loads(path.read_text())
+    item.update(triangles=[34000, 13000, 2200], cards=[2834, 945, 0], switches_m=[15, 35])
+    path.write_text(json.dumps(item))
+    with pytest.raises(ValueError, match="Cow"):
         module["preflight"](export)

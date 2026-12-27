@@ -76,5 +76,6 @@ def check(name, stats, lod):
 files = sorted(out.glob((sys.argv[sys.argv.index("--") + 2 :] or ["*"])[0] + ".json"))
 assert files, f"No export in {out}"
 for path in files:
-    for lod in range(3):
-        check(path.stem, json.loads(path.read_text()), lod)
+    item = json.loads(path.read_text())
+    for lod in range(len(item["triangles"])):
+        check(path.stem, item, lod)

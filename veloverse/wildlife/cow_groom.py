@@ -11,6 +11,9 @@ from veloverse.wildlife.highland import Highland, ramp
 
 
 class CoatedCow(Highland):
+    # Without the skirt the Highland reads as a different breed, even at 35 m.
+    switches_m = (15,)
+
     def __init__(self):
         super().__init__()
         self.paint_uv()

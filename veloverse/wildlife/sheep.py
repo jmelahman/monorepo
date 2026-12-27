@@ -10,6 +10,7 @@ from veloverse.wildlife.highland import ramp
 
 class Sheep(CoatedCow):
     clips: ClassVar = {"Graze": 144, "Look": 120, "Step": 60}
+    switches_m = (15, 35)
     hide_budget = 7200
 
     def __init__(self, lamb, dark):

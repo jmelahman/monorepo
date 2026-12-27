@@ -78,7 +78,7 @@ def portraits(animal, level):
 
     height = min(1.02, animal.obj.dimensions.z * 0.49)
     if level:
-        shot(f"lod{level}", 15 if level == 1 else 35, 0.76)
+        shot(f"lod{level}", animal.switches_m[level - 1], 0.76)
     else:
         for distance in (5, 12):
             shot("quarter", distance, 0.76)

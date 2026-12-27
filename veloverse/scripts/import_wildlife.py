@@ -4,6 +4,7 @@ import importlib.util
 import json
 import os
 import sys
+from itertools import pairwise
 from pathlib import Path
 
 FOLDER = "/Game/Wildlife"
@@ -24,7 +25,9 @@ def textures(name):
 def preflight(src):
     stats = {}
     for name, clips in ANIMALS.items():
-        for file in [f"{name}.fbx", f"{name}_LOD1.fbx", f"{name}_LOD2.fbx", *textures(name)]:
+        switches = [15] if name == "Cow" else [15, 35]
+        lods = [f"{name}_LOD{i + 1}.fbx" for i in range(len(switches))]
+        for file in [f"{name}.fbx", *lods, *textures(name)]:
             header = b"Kaydara FBX Binary" if file.endswith(".fbx") else b"\x89PNG\r\n\x1a\n"
             with (src / file).open("rb") as stream:
                 if stream.read(len(header)) != header:
@@ -35,16 +38,22 @@ def preflight(src):
                     if ihdr[4:] != b"IHDR" + (2048).to_bytes(4, "big") * 2 + bytes([8, 6]):
                         raise ValueError(f"Expected 2K RGBA texture: {file}")
         item = json.loads((src / f"{name}.json").read_text())
-        full, mid, far = item["triangles"]
+        tris = item["triangles"]
+        if item.get("switches_m") != switches or len(tris) != 1 + len(switches):
+            raise ValueError(f"{name}: unexpected LODs")
         budget = 35000 if name == "Cow" else 20000
         cards = item.get("cards", [])
         if (
             item.get("materials") != materials(name)
-            or len(cards) != 3
-            or not (cards[0] > cards[1] > cards[2] == 0)
+            or len(cards) != len(tris)
+            or not (cards[0] > cards[1] > 0 and cards[2:] == ([0] if len(tris) == 3 else []))
         ):
             raise ValueError(f"{name}: invalid material slots or card levels")
-        if not 0 < far < mid < full <= budget or not 1 <= item["bones"] <= 12:
+        if not (
+            all(a > b > 0 for a, b in pairwise(tris))
+            and tris[0] <= budget
+            and 1 <= item["bones"] <= 12
+        ):
             raise ValueError(f"{name}: unexpected mesh budget")
         if set(item["clips"]) != set(clips) or min(item["clips"].values()) <= 0:
             raise ValueError(f"{name}: incorrect takes")
@@ -125,13 +134,23 @@ def assign_stage(src, stats):
             if len(matches) != 1 or abs(matches[0].get_play_length() - frames / 24) > 0.05:
                 raise RuntimeError(f"{name}: missing or wrong duration: {clip}")
             rename(matches[0], folder, f"A_{name}_{clip}")
-        for lod in (1, 2):
+        for lod in range(1, len(item["triangles"])):
             file = str(src / f"{name}_LOD{lod}.fbx")
             if editor.import_lod(mesh, lod, file) != lod:
                 raise RuntimeError(f"Failed to import {file}")
         verts = [editor.get_num_verts(mesh, i) for i in range(editor.get_lod_count(mesh))]
-        if len(verts) != 3 or not verts[0] > verts[1] > verts[2] > 0:
+        if len(verts) != len(item["triangles"]) or not all(a > b > 0 for a, b in pairwise(verts)):
             raise RuntimeError(f"{name}: unexpected LODs {verts}")
+        # FOV-dependent projected sphere diameter, calibrated for the 50 mm,
+        # 36 x 24 mm review camera. UE uses the larger projection matrix scale.
+        info = mesh.get_editor_property("lod_info")
+        radius_m = sum(d * d for d in item["metres"]) ** 0.5 / 2
+        for level, distance in enumerate(item["switches_m"], 1):
+            threshold = radius_m * (100 / 24) / distance
+            info[level].set_editor_property(
+                "screen_size", unreal.PerPlatformFloat(default=threshold)
+            )
+        mesh.set_editor_property("lod_info", info)
         mats = {part.lower(): material(folder, part) for part in item["materials"]}
         slots = mesh.get_editor_property("materials")
         if len(slots) != len(mats):

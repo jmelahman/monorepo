@@ -32,7 +32,7 @@ def rgb(code):
 
 class Animal:
     clips: ClassVar[dict[str, int]]
-    shots: list
+    switches_m = (15, 35)
     stride_m: float
 
     def pose(self, clip, t):
@@ -188,7 +188,8 @@ class Animal:
         stats["materials"] = [m.name for m in self.obj.data.materials]
         stats["cards"] = []
         stats["lod_metres"] = []
-        for i in range(3):
+        stats["switches_m"] = self.switches_m
+        for i in range(1 + len(self.switches_m)):
             if i:
                 self.reduce(i)
             stats["cards"].append(len(getattr(self, "strips", [])))
