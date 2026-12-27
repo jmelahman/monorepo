@@ -1,4 +1,5 @@
-"""Two editor passes (import, assign); or --check DIR outside Unreal. See wildlife/README.md."""
+"""Two editor passes (import, assign); or --check DIR [STEM...] outside Unreal. OC_ANIMALS takes
+a comma-separated subset. See wildlife/README.md."""
 
 import importlib.util
 import json
@@ -23,9 +24,18 @@ def textures(name):
     return [f"T_{part}{suffix}.png" for part in materials(name) for suffix in ("", "_N", "_R")]
 
 
-def preflight(src):
+def subset(value):
+    """The stems named in a comma-separated list, in ANIMALS order; all of them when empty."""
+    wanted = {part.strip() for part in (value or "").split(",") if part.strip()}
+    if unknown := wanted - set(ANIMALS):
+        raise ValueError(f"Unknown animals: {', '.join(sorted(unknown))}")
+    return [name for name in ANIMALS if not wanted or name in wanted]
+
+
+def preflight(src, names=tuple(ANIMALS)):
     stats = {}
-    for name, clips in ANIMALS.items():
+    for name in names:
+        clips = ANIMALS[name]
         switches = [15] if name == "Cow" else [15, 35]
         lods = [f"{name}_LOD{i + 1}.fbx" for i in range(len(switches))]
         for file in [f"{name}.fbx", *lods, *textures(name)]:
@@ -68,8 +78,8 @@ def preflight(src):
     return stats
 
 
-def import_stage(src):
-    for name in ANIMALS:
+def import_stage(src, names):
+    for name in names:
         folder = f"{FOLDER}/{name}"
         if lib.assets.does_directory_exist(folder) and not lib.assets.delete_directory(folder):
             raise RuntimeError(f"Cannot replace {folder}")
@@ -107,6 +117,11 @@ def material(folder, part):
             tex.set_editor_property("srgb", False)
             if suffix == "_N":
                 tex.set_editor_property("flip_green_channel", True)
+            lib.assets.save_loaded_asset(tex, False)
+        elif part.endswith("Hair"):
+            # Without this the small mips lose their cutout and the locks thin out with distance.
+            tex.set_editor_property("do_scale_mips_for_alpha_coverage", True)
+            tex.set_editor_property("alpha_coverage_thresholds", unreal.Vector4(0, 0, 0, 0.31))
             lib.assets.save_loaded_asset(tex, False)
         samples.append(graph.sample(tex, kind=kind))
     colour, normal, rough = samples
@@ -148,16 +163,6 @@ def assign_stage(src, stats):
         verts = [editor.get_num_verts(mesh, i) for i in range(editor.get_lod_count(mesh))]
         if len(verts) != len(item["triangles"]) or not all(a > b > 0 for a, b in pairwise(verts)):
             raise RuntimeError(f"{name}: unexpected LODs {verts}")
-        # FOV-dependent projected sphere diameter, calibrated for the 50 mm,
-        # 36 x 24 mm review camera. UE uses the larger projection matrix scale.
-        info = mesh.get_editor_property("lod_info")
-        radius_m = sum(d * d for d in item["metres"]) ** 0.5 / 2
-        for level, distance in enumerate(item["switches_m"], 1):
-            threshold = radius_m * (100 / 24) / distance
-            info[level].set_editor_property(
-                "screen_size", unreal.PerPlatformFloat(default=threshold)
-            )
-        mesh.set_editor_property("lod_info", info)
         mats = {part.lower(): material(folder, part) for part in item["materials"]}
         slots = mesh.get_editor_property("materials")
         if len(slots) != len(mats):
@@ -168,13 +173,19 @@ def assign_stage(src, stats):
         mesh.set_editor_property("materials", slots)
         lib.assets.save_loaded_asset(mesh, False)
         rename(mesh, folder, f"SK_{name}")
+        # Interchange's own stand-in materials, now that no slot uses them.
+        for part in item["materials"]:
+            if lib.assets.does_asset_exist(f"{folder}/{part}"):
+                lib.assets.delete_asset(f"{folder}/{part}")
+        lib.assets.save_directory(folder, only_if_is_dirty=False, recursive=True)
         unreal.log(f"WILDLIFE {name}: vertices {verts}, clips {item['clips']}")
-    lib.assets.save_directory(FOLDER, only_if_is_dirty=False, recursive=True)
 
 
 if __name__ == "__main__":
     if "--check" in sys.argv:
-        print(f"Checked {len(preflight(Path(sys.argv[sys.argv.index('--check') + 1])))} animals")
+        at = sys.argv.index("--check")
+        names = subset(",".join(sys.argv[at + 2 :]))
+        print(f"Checked {len(preflight(Path(sys.argv[at + 1]), names))} animals")
     else:
         import unreal
 
@@ -183,11 +194,16 @@ if __name__ == "__main__":
         lib = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(lib)
         src = Path(os.environ.get("OC_WILDLIFE", "/workspace/ue/fab_prep/wildlife"))
-        stats = preflight(src)
-        stage = os.environ["OC_STAGE"]
-        if stage == "import":
-            import_stage(src)
-        elif stage == "assign":
-            assign_stage(src, stats)
-        else:
-            raise ValueError(f"Unknown OC_STAGE {stage}")
+        try:
+            names = subset(os.environ.get("OC_ANIMALS"))
+            stats = preflight(src, names)
+            stage = os.environ["OC_STAGE"]
+            if stage == "import":
+                import_stage(src, names)
+            elif stage == "assign":
+                assign_stage(src, stats)
+            else:
+                raise ValueError(f"Unknown OC_STAGE {stage}")
+        finally:
+            if os.environ.get("OC_EDITOR"):
+                unreal.SystemLibrary.quit_editor()

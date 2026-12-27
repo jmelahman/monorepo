@@ -11,6 +11,7 @@
 
 class ARidePawn;
 class UMaterialInstanceDynamic;
+class URideCattle;
 class UPoseableMeshComponent;
 class UStaticMeshComponent;
 class USkeletalMesh;
@@ -68,6 +69,8 @@ public:
 	void Shutdown();
 
 private:
+	UPROPERTY(Transient) TObjectPtr<URideCattle> Cattle;
+
 	struct FWalkerRig
 	{
 		UPROPERTY(Transient) TObjectPtr<USkeletalMesh> Mesh;

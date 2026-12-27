@@ -1,0 +1,96 @@
+// Small groups of Highland cattle on the upland pasture, spawned at run time round the rider from
+// a small pool; where they may stand and what they do is CattlePlacement.h.
+#pragma once
+
+#include "CattlePlacement.h"
+#include "CoreMinimal.h"
+#include "UObject/Object.h"
+#include "RideCattle.generated.h"
+
+class ARidePawn;
+class UAnimSequence;
+class UPoseableMeshComponent;
+class USkeletalMesh;
+class UWorld;
+
+// Something a cow mustn't stand in: a mesh's local box, grown by Margin (cm).
+struct FRideCattleObstacle
+{
+	FTransform To;
+	FBox Box;
+	double Margin = 0.0;
+};
+
+USTRUCT()
+struct FRideCow
+{
+	GENERATED_BODY()
+
+	UPROPERTY(Transient) TObjectPtr<UPoseableMeshComponent> Comp;
+	Veloverse::Cattle::FBehaviour Mind;
+	FVector Spot = FVector::ZeroVector; // where it was put, on the ground
+	FVector At = FVector::ZeroVector;
+	FRotator Facing = FRotator::ZeroRotator;
+	// The ground a walk is heading for.
+	FVector WalkFrom = FVector::ZeroVector;
+	FVector WalkTo = FVector::ZeroVector;
+	FRotator TiltFrom = FRotator::ZeroRotator;
+	FRotator TiltTo = FRotator::ZeroRotator;
+	bool bCanWalk = false;
+	int32 Lod = -1;
+	double PoseWait = 0.0;
+};
+
+USTRUCT()
+struct FRideCattleGroup
+{
+	GENERATED_BODY()
+
+	int32 Site = INDEX_NONE;
+	UPROPERTY(Transient) TArray<FRideCow> Cows;
+	int32 Want = 0;
+	int32 Tries = 0;
+	bool bPlaced = false;
+	std::vector<FRideCattleObstacle> Obstacles;
+	Veloverse::Cattle::FNearRoads Roads;
+	Veloverse::Cattle::FRng Rng{1};
+};
+
+UCLASS()
+class VELOVERSE_API URideCattle : public UObject
+{
+	GENERATED_BODY()
+
+public:
+	// Graph carries the road network; Tier is the scalability level, 0..3.
+	void Init(UWorld* World, ARidePawn* Owner, const class URideTrack* Graph);
+	void Tick(float Dt, const FVector& RiderLoc, int32 Tier);
+	void Shutdown();
+
+private:
+	UPROPERTY(Transient) TObjectPtr<ARidePawn> Pawn;
+	UPROPERTY(Transient) TObjectPtr<USkeletalMesh> Mesh;
+	UPROPERTY(Transient) TObjectPtr<UAnimSequence> Anims[4]; // Veloverse::Cattle::EClip
+	UPROPERTY(Transient) TArray<FRideCattleGroup> Groups;
+	std::vector<Veloverse::Cattle::FSite> Sites;
+	std::vector<double> RetryAt; // per site: not before this time
+	std::vector<std::vector<Veloverse::Cattle::FPoint>> Lines; // roads and junctions, metres
+	std::vector<double> SiteHeight; // the road's, cm
+	double Clock = 0.0;
+	double ScanWait = 0.0;
+	FString Probe; // -RideCowProbe=FORE:SIDE:YAW
+	bool bProbed = false;
+
+	void StartGroup(int32 Site);
+	void PlaceNext(FRideCattleGroup& Group, int32 Want);
+	void Drop(int32 Index);
+	bool Ground(const FVector2D& At, double GuessZ, double& OutZ) const;
+	bool Stand(const FVector& At, double Yaw, double& OutZ, FRotator& OutTilt) const;
+	void Gather(FRideCattleGroup& Group, const FVector& Centre) const;
+	bool Blocked(const FRideCattleGroup& Group, const FVector& At) const;
+	FRideCow& AddCow(FRideCattleGroup& Group, const FVector& At, const FRotator& Facing,
+	                 uint64 Seed, bool bLie);
+	void TickCow(FRideCattleGroup& Group, FRideCow& Cow, float Dt, double Distance,
+	             const Veloverse::Cattle::FQuality& Quality);
+	void Pose(const FRideCow& Cow);
+};

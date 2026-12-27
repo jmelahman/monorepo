@@ -91,3 +91,20 @@ def test_reject_shorn_cow(export):
     path.write_text(json.dumps(item))
     with pytest.raises(ValueError, match="Cow"):
         module["preflight"](export)
+
+
+def test_subset_needs_only_its_own_files(export):
+    for path in export.iterdir():
+        if "Cow" not in path.name:
+            path.unlink()
+    names = module["subset"]("Cow")
+    assert list(module["preflight"](export, names)) == ["Cow"]
+    with pytest.raises(FileNotFoundError):
+        module["preflight"](export)
+
+
+def test_subset_names():
+    assert module["subset"]("") == list(module["ANIMALS"])
+    assert module["subset"](" Cow ,EwePeat") == ["EwePeat", "Cow"]
+    with pytest.raises(ValueError, match="Sheep"):
+        module["subset"]("Sheep")

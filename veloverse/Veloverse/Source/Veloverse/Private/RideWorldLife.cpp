@@ -1,5 +1,7 @@
 #include "RideWorldLife.h"
 
+#include "RideCattle.h"
+
 #include "RidePawn.h"
 #include "RideTrack.h"
 #include "RiderKit.h"
@@ -434,6 +436,12 @@ void URideWorldLife::Init(UWorld* World, ARidePawn* Owner, const FVector& Initia
 	OwnerPawn = Owner;
 	InitLakefront(World, Owner);
 	InitTraffic(Owner);
+	if (QualityTier < 0)
+	{
+		QualityTier = DetectQualityTier(Owner);
+	}
+	Cattle = NewObject<URideCattle>(this);
+	Cattle->Init(World, Owner, Owner->RoadGraphTrack());
 
 	// 3. Discover floating harbour boats, lakefront obstacles & parked cars in already-loaded levels.
 	bool bPropsChanged = false;
@@ -1547,6 +1555,10 @@ void URideWorldLife::Tick(float Dt, const FVector& RiderLoc, bool bCoastal,
 	Clock += Dt;
 	++FrameCounter;
 	const float T = static_cast<float>(Clock);
+	if (Cattle)
+	{
+		Cattle->Tick(Dt, RiderLoc, QualityTier);
+	}
 
 	// 1. Gently bob & roll moored harbour boats.
 	for (FBoatGroup& G : BoatGroups)
@@ -2134,6 +2146,11 @@ void URideWorldLife::TickTraffic(UWorld* World, ARidePawn* Owner, float Dt, cons
 
 void URideWorldLife::Shutdown()
 {
+	if (Cattle)
+	{
+		Cattle->Shutdown();
+		Cattle = nullptr;
+	}
 	UnbindWorld();
 	BoundWorld = nullptr;
 	OwnerPawn = nullptr;

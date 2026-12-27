@@ -1,0 +1,313 @@
+// Highland cattle on the upland pasture (RideCattle.cpp): where a group may stand, how many are
+// shown at each quality level, and what each animal does. No engine code, so tests/cattle_test.cpp
+// runs it. Metres, seconds and radians.
+#pragma once
+
+#include <algorithm>
+#include <cmath>
+#include <cstdint>
+#include <string>
+#include <vector>
+
+namespace Veloverse::Cattle
+{
+struct FPoint
+{
+	double X = 0.0;
+	double Y = 0.0;
+};
+
+// Placement limits.
+inline constexpr double RoadHalfWidthM = 1.75; // make_world_level's ROAD_HALF
+inline constexpr double EdgeClearM = 12.0;     // from any road's edge to any part of an animal
+inline constexpr double HalfLengthM = 1.3;     // nose or rump from the actor's origin
+inline constexpr double WanderM = 3.5;         // how far a walk may take one from its spot
+inline constexpr double SpacingM = 3.6;        // between two animals
+inline constexpr double MaxSlopeDeg = 11.0;
+inline constexpr double HoofErrorM = 0.07;     // a hoof off the plane through the four
+inline constexpr double MinGroundM = 1.5;      // above the sea, which is at 0
+inline constexpr double SiteEveryM = 260.0;    // along each pasture road
+inline constexpr double StrideM = 0.79;        // Cow.json's stride_m
+
+// The least distance from an animal's spot to a road's centreline.
+inline constexpr double RoadClearM = RoadHalfWidthM + EdgeClearM + HalfLengthM;
+
+struct FRng
+{
+	uint64_t State;
+	explicit FRng(uint64_t Seed) : State(Seed * 0x9E3779B97F4A7C15ULL + 1) {}
+	double Unit()
+	{
+		State ^= State >> 12;
+		State ^= State << 25;
+		State ^= State >> 27;
+		return static_cast<double>((State * 0x2545F4914F6CDD1DULL) >> 11) * 0x1.0p-53;
+	}
+	double Range(double A, double B) { return A + (B - A) * Unit(); }
+	int Int(int A, int B) { return std::min(B, A + static_cast<int>(Unit() * (B - A + 1))); }
+};
+
+struct FRoad
+{
+	std::vector<FPoint> Line;        // from junction A to B
+	std::vector<std::string> Biomes; // every 50 m from A
+};
+
+struct FSite
+{
+	uint64_t Seed = 0;
+	FPoint Road;     // the point on the road it is seen from
+	FPoint Outward;  // unit, away from the road
+	double Offset = 0.0;
+	int Count = 0;   // 2..5 before the quality cap
+
+	FPoint Centre() const { return {Road.X + Outward.X * Offset, Road.Y + Outward.Y * Offset}; }
+};
+
+inline bool IsPasture(const std::string& Biome) { return Biome == "heath"; }
+
+// A site every SiteEveryM along the roads through pasture, alternating sides by seed.
+inline std::vector<FSite> Sites(const std::vector<FRoad>& Roads)
+{
+	std::vector<FSite> Out;
+	for (size_t R = 0; R < Roads.size(); ++R)
+	{
+		const FRoad& Road = Roads[R];
+		double Along = 0.0;
+		double Next = SiteEveryM * 0.5;
+		for (size_t I = 1; I < Road.Line.size(); ++I)
+		{
+			const double Dx = Road.Line[I].X - Road.Line[I - 1].X;
+			const double Dy = Road.Line[I].Y - Road.Line[I - 1].Y;
+			const double Len = std::hypot(Dx, Dy);
+			Along += Len;
+			if (Along < Next || Len <= 0.0)
+			{
+				continue;
+			}
+			Next += SiteEveryM;
+			const size_t B = static_cast<size_t>(Along / 50.0);
+			if (Road.Biomes.empty() || !IsPasture(Road.Biomes[std::min(B, Road.Biomes.size() - 1)]))
+			{
+				continue;
+			}
+			FSite S;
+			S.Seed = (R + 1) * 1009 + Out.size();
+			FRng Rng(S.Seed);
+			const double Side = Rng.Unit() < 0.5 ? -1.0 : 1.0;
+			S.Road = Road.Line[I];
+			S.Outward = {-Dy / Len * Side, Dx / Len * Side};
+			S.Offset = Rng.Range(RoadClearM + WanderM + 1.0, RoadClearM + WanderM + 14.0);
+			S.Count = Rng.Int(2, 5);
+			Out.push_back(S);
+		}
+	}
+	return Out;
+}
+
+inline double SegmentDistance(FPoint P, FPoint A, FPoint B)
+{
+	const double Dx = B.X - A.X;
+	const double Dy = B.Y - A.Y;
+	const double LenSq = Dx * Dx + Dy * Dy;
+	const double T =
+	    LenSq > 0.0 ? std::clamp(((P.X - A.X) * Dx + (P.Y - A.Y) * Dy) / LenSq, 0.0, 1.0) : 0.0;
+	return std::hypot(P.X - A.X - Dx * T, P.Y - A.Y - Dy * T);
+}
+
+// The pieces of every road and junction near a site, so each spot is measured against a few.
+struct FNearRoads
+{
+	std::vector<std::pair<FPoint, FPoint>> Segments;
+
+	void Add(const std::vector<FPoint>& Line, FPoint Centre, double Radius)
+	{
+		for (size_t I = 1; I < Line.size(); ++I)
+		{
+			if (SegmentDistance(Centre, Line[I - 1], Line[I]) <= Radius)
+			{
+				Segments.emplace_back(Line[I - 1], Line[I]);
+			}
+		}
+	}
+	bool Clear(FPoint P, double Need = RoadClearM) const
+	{
+		return std::all_of(Segments.begin(), Segments.end(), [&](const auto& S)
+		                   { return SegmentDistance(P, S.first, S.second) >= Need; });
+	}
+};
+
+// The ground under one animal: heights under its middle and four hooves (left fore, right fore,
+// left hind, right hind), Fore and Side metres out.
+struct FGround
+{
+	double Middle = 0.0;
+	double Hoof[4] = {};
+};
+
+struct FStance
+{
+	bool bOk = false;
+	double Height = 0.0; // of the plane under the origin
+	double Pitch = 0.0;  // + nose up
+	double Roll = 0.0;   // + right side up
+};
+
+inline constexpr double HoofFore = 0.55;
+inline constexpr double HoofHind = -0.72;
+inline constexpr double HoofSide = 0.21;
+
+// The plane through the hooves, refused when it is steep, rough, hollow or under water.
+inline FStance Stand(const FGround& G)
+{
+	const double Fore = (G.Hoof[0] + G.Hoof[1]) / 2;
+	const double Hind = (G.Hoof[2] + G.Hoof[3]) / 2;
+	const double Left = (G.Hoof[0] + G.Hoof[2]) / 2;
+	const double Right = (G.Hoof[1] + G.Hoof[3]) / 2;
+	const double Slope = (Fore - Hind) / (HoofFore - HoofHind);
+	const double Cross = (Right - Left) / (2 * HoofSide);
+	FStance S;
+	S.Height = Hind - Slope * HoofHind;
+	S.Pitch = std::atan(Slope);
+	S.Roll = std::atan(Cross);
+	const double X[4] = {HoofFore, HoofFore, HoofHind, HoofHind};
+	const double Y[4] = {-HoofSide, HoofSide, -HoofSide, HoofSide};
+	bool bFlat = std::fabs(G.Middle - S.Height) <= HoofErrorM * 2;
+	double Lowest = G.Middle;
+	for (int I = 0; I < 4; ++I)
+	{
+		bFlat &= std::fabs(G.Hoof[I] - (S.Height + Slope * X[I] + Cross * Y[I])) <= HoofErrorM;
+		Lowest = std::min(Lowest, G.Hoof[I]);
+	}
+	S.bOk = bFlat && Lowest >= MinGroundM &&
+	        std::atan(std::hypot(Slope, Cross)) <= MaxSlopeDeg * 3.14159265358979 / 180.0;
+	return S;
+}
+
+// How much is shown at a scalability level (0 Low .. 3 Epic).
+struct FQuality
+{
+	int Groups;
+	int PerGroup;
+	double SpawnM;  // a group is placed within this of the rider and dropped beyond it + 40
+	double ShadowM;
+	double PoseM;   // posed every frame within this, a few times a second beyond
+};
+
+inline FQuality Quality(int Tier)
+{
+	static constexpr FQuality Table[] = {
+	    {2, 3, 170.0, 35.0, 45.0},
+	    {3, 4, 230.0, 60.0, 70.0},
+	    {4, 5, 300.0, 90.0, 100.0},
+	    {4, 5, 320.0, 110.0, 120.0},
+	};
+	return Table[std::clamp(Tier, 0, 3)];
+}
+
+enum class EClip
+{
+	Graze,
+	Look,
+	Chew,
+	Walk
+};
+inline constexpr double ClipSeconds[] = {160.0 / 24, 148.0 / 24, 120.0 / 24, 40.0 / 24};
+inline constexpr double FadeSeconds = 0.5;
+
+// What one animal does: a lying one chews for good; a standing one grazes, looks up and about, and
+// now and then raises its head (the first half of Look), takes a few steps and lowers it again.
+struct FBehaviour
+{
+	FRng Rng{1};
+	bool bLying = false;
+	EClip Clip = EClip::Graze;
+	double Time = 0.0; // into the clip
+	double End = ClipSeconds[0];
+	EClip Was = EClip::Graze; // fading out
+	double WasTime = 0.0;
+	double Fade = 1.0; // 1 once the current clip has taken over
+	bool bRaising = false;
+	bool bLowering = false;
+
+	void Start(uint64_t Seed, bool bLie)
+	{
+		Rng = FRng(Seed);
+		bLying = bLie;
+		Clip = Was = bLie ? EClip::Chew : EClip::Graze;
+		End = ClipSeconds[static_cast<int>(Clip)] * (bLie ? 1 : Rng.Int(1, 3));
+		Time = WasTime = Rng.Unit() * ClipSeconds[static_cast<int>(Clip)]; // its own phase
+		Fade = 1.0;
+		bRaising = bLowering = false;
+	}
+
+	double ClipTime() const { return std::fmod(Time, ClipSeconds[static_cast<int>(Clip)]); }
+	double WasClipTime() const { return std::fmod(WasTime, ClipSeconds[static_cast<int>(Was)]); }
+
+	void Play(EClip Next, double From, double To)
+	{
+		Was = Clip;
+		WasTime = Time;
+		Fade = Next == Clip ? 1.0 : 0.0;
+		Clip = Next;
+		Time = From;
+		End = To;
+	}
+
+	// bMayWalk: there is good ground ahead. Returns how far it walked, metres.
+	double Advance(double Dt, bool bMayWalk)
+	{
+		const double Moved = Clip == EClip::Walk ? StrideM * Dt / ClipSeconds[3] : 0.0;
+		Time += Dt;
+		WasTime += Dt;
+		Fade = std::min(1.0, Fade + Dt / FadeSeconds);
+		if (Time < End)
+		{
+			return Moved;
+		}
+		if (bLying)
+		{
+			Time -= ClipSeconds[2];
+			return Moved;
+		}
+		const double Look = ClipSeconds[1];
+		if (bRaising)
+		{
+			bRaising = false;
+			if (bMayWalk)
+			{
+				Play(EClip::Walk, 0.0, ClipSeconds[3] * Rng.Int(2, 3));
+			}
+			else
+			{
+				bLowering = true;
+				Play(EClip::Look, Look / 2, Look);
+			}
+		}
+		else if (Clip == EClip::Walk)
+		{
+			bLowering = true;
+			Play(EClip::Look, Look / 2, Look);
+		}
+		else if (Clip == EClip::Look)
+		{
+			bLowering = false;
+			Play(EClip::Graze, 0.0, ClipSeconds[0] * Rng.Int(1, 3));
+		}
+		else if (const double Roll = Rng.Unit(); bMayWalk && Roll < 0.3)
+		{
+			bRaising = true;
+			Play(EClip::Look, 0.0, Look / 2);
+		}
+		else if (Roll < 0.75)
+		{
+			Play(EClip::Look, 0.0, Look);
+		}
+		else
+		{
+			Play(EClip::Graze, 0.0, ClipSeconds[0]);
+		}
+		return Moved;
+	}
+};
+} // namespace Veloverse::Cattle

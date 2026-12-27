@@ -17,7 +17,9 @@ nix develop -c python3 scripts/import_wildlife.py --check "$OUT"
 
 Omit `--stills` for export only, or use `--lod-stills` for reduced-level
 portraits only. Select `sheep`, `cattle` or individual stems after OUT to
-rebuild a subset. Import preflight requires the complete set. The optional
+rebuild a subset. Import preflight requires the complete set unless stems are
+named: `--check OUT Cow`, or `OC_ANIMALS=Cow` in the editor (other stems' files
+and asset folders are then neither needed nor touched). The optional
 Cycles views use a 50 mm lens at 1.55 m eye height: LOD0 at 5 and 12 m,
 a step or walk at 5 m and reduced levels at their intended switch distances.
 Grass and lights are not exported. Screen-size thresholds approximate these
@@ -55,10 +57,12 @@ Expose OUT to the editor as OC_WILDLIFE (default /workspace/ue/fab_prep/wildlife
 Run scripts/ue_run.sh with import_wildlife.py in **two separate editor jobs**:
 OC_STAGE=import first, then OC_STAGE=assign after Interchange has finished.
 Keep the same source directory for both. The first pass checks the whole input
-before replacing only the five generated /Game/Wildlife/N subfolders. The
+before replacing only the selected /Game/Wildlife/N subfolders. The
 second builds M_N and M_NHair, assigns the two slots, imports the reduced
-meshes, sets screen sizes and names SK_N and A_N_<take> in each subfolder.
-Keep scripts/ue_lib.py beside the importer. This is not a placement script.
+meshes and names SK_N and A_N_<take> in each subfolder.
+Python can't set a skeletal mesh's screen sizes here, so the game picks
+the level by distance (`switches_m`). Keep scripts/ue_lib.py beside the importer. This is not a placement script: the
+game spawns the cattle itself (RideCattle.cpp, sites in CattlePlacement.h).
 
 ## Cow and calf from behind
 

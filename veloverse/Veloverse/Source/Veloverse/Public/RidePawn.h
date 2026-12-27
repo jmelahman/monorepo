@@ -199,6 +199,7 @@ public:
 	UPROPERTY(Transient) TObjectPtr<URideTrack> Track;
 	// Asset carrying NetNodes/NetRoads/NetTurns/NetPoints (from MapDef::RoadGraphAsset).
 	UPROPERTY(Transient) TObjectPtr<URideTrack> RoadGraphSource;
+	const URideTrack* RiddenTrack() const { return Track; }
 	URideTrack* RoadGraphTrack() const
 	{
 		return RoadGraphSource ? RoadGraphSource.Get() : (Routes.IsValidIndex(0) ? Routes[0].Get() : nullptr);
