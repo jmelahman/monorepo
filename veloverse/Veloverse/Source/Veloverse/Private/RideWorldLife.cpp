@@ -2,6 +2,8 @@
 
 #include "RideCattle.h"
 
+#include "Animation/AnimSequence.h"
+#include "Animation/Skeleton.h"
 #include "RidePawn.h"
 #include "RideTrack.h"
 #include "RiderKit.h"
@@ -413,7 +415,15 @@ void URideWorldLife::Init(UWorld* World, ARidePawn* Owner, const FVector& Initia
 	// -RideRoadStage=S: S seconds into the ride, one rider to pass and one coming, for captures.
 	RoadStageS = -1.f;
 	FParse::Value(FCommandLine::Get(), TEXT("RideRoadStage="), RoadStageS);
+	int32 BirdsEnabled = 1; // -RideBirds=0 rides without birds, for paired frame-time benches
+	FParse::Value(FCommandLine::Get(), TEXT("RideBirds="), BirdsEnabled);
+	bBirdsEnabled = BirdsEnabled != 0;
+	GullProbe.Empty();
+	FParse::Value(FCommandLine::Get(), TEXT("RideGullProbe="), GullProbe, false);
 	bLogLife = FParse::Param(FCommandLine::Get(), TEXT("RideLifeLog"));
+	BirdMsAccum = 0.0;
+	BirdMsFrames = 0;
+	BirdLogAccum = 0.0;
 
 	// 1. Preload walker skeletal meshes & bone caches once per ride.
 	ClearLakefront();
@@ -548,44 +558,147 @@ void URideWorldLife::Init(UWorld* World, ARidePawn* Owner, const FVector& Initia
 	}
 
 	// 5. Spawn soaring coastal gulls & woodland birds around the rider's sky.
-	UMaterialInterface* BaseMat = UMaterial::GetDefaultMaterial(MD_Surface);
-	constexpr int32 BirdCount = 16;
-	Birds.Reserve(BirdCount);
-	for (int32 I = 0; I < BirdCount; ++I)
+	GullMesh = nullptr;
+	GullNumBones = 0;
+	for (int32 C = 0; C < 3; ++C)
 	{
-		UProceduralMeshComponent* Comp = NewObject<UProceduralMeshComponent>(Owner);
-		Comp->SetMobility(EComponentMobility::Movable);
-		Comp->SetCastShadow(false);
-		Comp->SetCollisionEnabled(ECollisionEnabled::NoCollision);
-		Comp->bUseAsyncCooking = false;
-		if (BaseMat)
+		GullClips[C] = FBakedGullClip();
+	}
+	if (bBirdsEnabled)
+	{
+		GullMesh = LoadObject<USkeletalMesh>(nullptr, TEXT("/Game/Wildlife/Gull/SK_Gull.SK_Gull"));
+		static const TCHAR* GullClipNames[3] = {TEXT("Glide"), TEXT("Flap"), TEXT("Settle")};
+		UAnimSequence* LoadedAnims[3] = {nullptr, nullptr, nullptr};
+		for (int32 C = 0; C < 3; ++C)
 		{
-			Comp->SetMaterial(0, BaseMat);
+			const FString Path =
+			    FString::Printf(TEXT("/Game/Wildlife/Gull/A_Gull_%s.A_Gull_%s"), GullClipNames[C], GullClipNames[C]);
+			LoadedAnims[C] = LoadObject<UAnimSequence>(nullptr, *Path);
+			if (!LoadedAnims[C])
+			{
+				GullMesh = nullptr;
+			}
 		}
-		Comp->RegisterComponent();
+		if (GullMesh)
+		{
+			// Pre-sample the 24 Hz keyframes once on Init so runtime posing blends from L1 memory
+			// instead of decompressing UAnimSequence tracks per bone every frame.
+			const FReferenceSkeleton& Ref = GullMesh->GetRefSkeleton();
+			const TArray<FTransform>& Bind = Ref.GetRefBonePose();
+			GullNumBones = Ref.GetNum();
+			for (int32 C = 0; C < 3; ++C)
+			{
+				const UAnimSequence* Anim = LoadedAnims[C];
+				const USkeleton* Skel = Anim->GetSkeleton();
+				const double PlayLen = static_cast<double>(Anim->GetPlayLength());
+				const int32 Intervals = FMath::Max(1, FMath::RoundToInt32(PlayLen * Veloverse::Gull::ClipFps));
+				FBakedGullClip& Baked = GullClips[C];
+				Baked.Intervals = Intervals;
+				Baked.PlayLength = PlayLen;
+				Baked.Keys.SetNum((Intervals + 1) * GullNumBones);
+				TArray<int32, TInlineAllocator<32>> SkelMap;
+				SkelMap.SetNum(GullNumBones);
+				for (int32 Bone = 0; Bone < GullNumBones; ++Bone)
+				{
+					SkelMap[Bone] =
+					    Skel ? Skel->GetReferenceSkeleton().FindBoneIndex(Ref.GetBoneName(Bone)) : INDEX_NONE;
+				}
+				for (int32 K = 0; K <= Intervals; ++K)
+				{
+					const double TSample = (static_cast<double>(K) / static_cast<double>(Intervals)) * PlayLen;
+					const FAnimExtractContext Ctx(TSample);
+					const int32 Base = K * GullNumBones;
+					for (int32 Bone = 0; Bone < GullNumBones; ++Bone)
+					{
+						FTransform Out = Bind[Bone];
+						if (SkelMap[Bone] != INDEX_NONE)
+						{
+							Anim->GetBoneTransform(Out, FSkeletonPoseBoneIndex(SkelMap[Bone]), Ctx, false);
+						}
+						Baked.Keys[Base + Bone] = Out;
+					}
+				}
+			}
+		}
+		else
+		{
+			UE_LOG(LogTemp, Warning, TEXT("RIDE birds: /Game/Wildlife/Gull is missing; falling back to procedural gulls"));
+		}
 
-		FBird B;
-		B.Mesh = Comp;
-		const float F = static_cast<float>(I) / static_cast<float>(BirdCount);
-		const float Az = F * TWO_PI + 0.4f;
-		const float Dist = 5000.f + (I % 5) * 4200.f;
-		B.Center = InitialFocus + FVector(FMath::Cos(Az) * Dist, FMath::Sin(Az) * Dist, 0.f);
-		B.Radius = 6500.f + (I % 4) * 3200.f;
-		B.Altitude = 2600.f + (I % 6) * 950.f;
-		B.Angle = F * TWO_PI * 2.3f;
-		B.AngularSpeed = (I % 2 == 0 ? 1.f : -1.f) * (0.11f + (I % 4) * 0.025f);
-		B.FlapPhase = F * TWO_PI * 5.f;
-		B.GlideCycle = F * 11.f;
-		B.bDark = (I >= 12);
-		B.Wingspan = B.bDark ? 165.f : (115.f + (I % 3) * 18.f);
+		auto MakeGullComp = [&]() -> UPoseableMeshComponent*
+		{
+			UPoseableMeshComponent* Comp = NewObject<UPoseableMeshComponent>(Owner);
+			Comp->SetMobility(EComponentMobility::Movable);
+			Comp->SetCastShadow(false);
+			Comp->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+			Comp->SetSkinnedAssetAndUpdate(GullMesh);
+			Comp->SetUsingAbsoluteLocation(true);
+			Comp->SetUsingAbsoluteRotation(true);
+			Comp->SetUsingAbsoluteScale(true);
+			Comp->SetVisibility(false);
+			Comp->RegisterComponent();
+			return Comp;
+		};
 
-		BuildBirdMesh(Comp, B.Wingspan, 0.f, B.bDark);
-		Birds.Add(MoveTemp(B));
+		if (!GullProbe.IsEmpty() && GullMesh)
+		{
+			FBird B;
+			B.GullComp = MakeGullComp();
+			B.Wingspan = static_cast<float>(Veloverse::Gull::NativeWingspanCm);
+			B.bDark = false;
+			B.bPlacedInZone = true;
+			Birds.Add(MoveTemp(B));
+		}
+		else
+		{
+			UMaterialInterface* BaseMat = UMaterial::GetDefaultMaterial(MD_Surface);
+			constexpr int32 BirdCount = 16;
+			Birds.Reserve(BirdCount);
+			for (int32 I = 0; I < BirdCount; ++I)
+			{
+				FBird B;
+				const float F = static_cast<float>(I) / static_cast<float>(BirdCount);
+				const float Az = F * TWO_PI + 0.4f;
+				const float Dist = 5000.f + (I % 5) * 4200.f;
+				B.Center = InitialFocus + FVector(FMath::Cos(Az) * Dist, FMath::Sin(Az) * Dist, 0.f);
+				B.Radius = 6500.f + (I % 4) * 3200.f;
+				B.Altitude = 2600.f + (I % 6) * 950.f;
+				B.Angle = F * TWO_PI * 2.3f;
+				B.AngularSpeed = (I % 2 == 0 ? 1.f : -1.f) * (0.11f + (I % 4) * 0.025f);
+				B.FlapPhase = F * TWO_PI * 5.f;
+				B.GlideCycle = F * static_cast<float>(Veloverse::Gull::CycleSec);
+				B.bDark = (I >= 12);
+				B.Wingspan = B.bDark ? 165.f : (115.f + (I % 3) * 18.f);
+
+				if (!B.bDark && GullMesh)
+				{
+					B.GullComp = MakeGullComp();
+					B.PoseWait = (static_cast<double>(I) / 12.0) * 0.08;
+				}
+				else
+				{
+					UProceduralMeshComponent* Comp = NewObject<UProceduralMeshComponent>(Owner);
+					Comp->SetMobility(EComponentMobility::Movable);
+					Comp->SetCastShadow(false);
+					Comp->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+					Comp->bUseAsyncCooking = false;
+					if (BaseMat)
+					{
+						Comp->SetMaterial(0, BaseMat);
+					}
+					Comp->RegisterComponent();
+					B.Mesh = Comp;
+					BuildBirdMesh(Comp, B.Wingspan, 0.f, B.bDark);
+				}
+				Birds.Add(MoveTemp(B));
+			}
+		}
 	}
 
 	UE_LOG(LogTemp, Display,
-	       TEXT("RIDE world life: %d bobbing boats (%d groups), %d soaring birds, wind=%s, lakefront=%s, traffic=%s"),
-	       ActiveBoatCount(), ActiveGroupCount(), Birds.Num(), WindSource.IsValid() ? TEXT("yes") : TEXT("no"),
+	       TEXT("RIDE world life: %d bobbing boats (%d groups), %d soaring birds (gull=%s), wind=%s, lakefront=%s, traffic=%s"),
+	       ActiveBoatCount(), ActiveGroupCount(), Birds.Num(), GullMesh ? TEXT("skeletal") : TEXT("procedural"),
+	       WindSource.IsValid() ? TEXT("yes") : TEXT("no"),
 	       bLakefrontEnabled ? (LakefrontSim.Valid() ? TEXT("on") : TEXT("no-lakefront-roads")) : TEXT("off"),
 	       bTrafficEnabled ? (TrafficSim.Valid() ? TEXT("on") : TEXT("no-city-grid")) : TEXT("off"));
 }
@@ -1582,8 +1695,75 @@ void URideWorldLife::BuildBirdMesh(UProceduralMeshComponent* Comp, float Wingspa
 	}
 }
 
+void URideWorldLife::PoseGull(FBird& B, const Veloverse::Gull::FAnimSample& Sample)
+{
+	if (!GullMesh || !B.GullComp || GullNumBones <= 0)
+	{
+		return;
+	}
+	UPoseableMeshComponent& Body = *B.GullComp;
+	if (Body.BoneSpaceTransforms.Num() != GullNumBones)
+	{
+		return;
+	}
+	const FBakedGullClip& Prim = GullClips[static_cast<int32>(Sample.Primary)];
+	if (Prim.Intervals <= 0 || Prim.Keys.Num() < (Prim.Intervals + 1) * GullNumBones)
+	{
+		return;
+	}
+	const double PrimPos =
+	    FMath::Clamp(Sample.PrimaryTime / FMath::Max(Prim.PlayLength, 1e-6), 0.0, 1.0) * Prim.Intervals;
+	const int32 PK0 = FMath::Clamp(FMath::FloorToInt32(PrimPos), 0, Prim.Intervals - 1);
+	const int32 PK1 = PK0 + 1;
+	const float PFrac = static_cast<float>(PrimPos - PK0);
+	const int32 PBase0 = PK0 * GullNumBones;
+	const int32 PBase1 = PK1 * GullNumBones;
+
+	if (Sample.BlendAlpha <= 0.0)
+	{
+		for (int32 Bone = 0; Bone < GullNumBones; ++Bone)
+		{
+			Body.BoneSpaceTransforms[Bone].Blend(Prim.Keys[PBase0 + Bone], Prim.Keys[PBase1 + Bone], PFrac);
+		}
+	}
+	else
+	{
+		const FBakedGullClip& Sec = GullClips[static_cast<int32>(Sample.Secondary)];
+		const double SecPos =
+		    FMath::Clamp(Sample.SecondaryTime / FMath::Max(Sec.PlayLength, 1e-6), 0.0, 1.0) * Sec.Intervals;
+		const int32 SK0 = FMath::Clamp(FMath::FloorToInt32(SecPos), 0, Sec.Intervals - 1);
+		const int32 SK1 = SK0 + 1;
+		const float SFrac = static_cast<float>(SecPos - SK0);
+		const int32 SBase0 = SK0 * GullNumBones;
+		const int32 SBase1 = SK1 * GullNumBones;
+		const float Alpha = static_cast<float>(Sample.BlendAlpha);
+		for (int32 Bone = 0; Bone < GullNumBones; ++Bone)
+		{
+			FTransform Now;
+			Now.Blend(Prim.Keys[PBase0 + Bone], Prim.Keys[PBase1 + Bone], PFrac);
+			FTransform Next;
+			Next.Blend(Sec.Keys[SBase0 + Bone], Sec.Keys[SBase1 + Bone], SFrac);
+			Now.BlendWith(Next, Alpha);
+			Body.BoneSpaceTransforms[Bone] = Now;
+		}
+	}
+	Body.MarkRefreshTransformDirty();
+}
+
+void URideWorldLife::UpdateGullTransform(FBird& B, const FVector& BodyCenter, float YawDeg, float BankDeg)
+{
+	if (!B.GullComp)
+	{
+		return;
+	}
+	const float Scale = static_cast<float>(Veloverse::Gull::UniformScale(B.Wingspan));
+	const FQuat Rot = FRotator(0.f, YawDeg, BankDeg).Quaternion();
+	const FVector PivotWorld = Rot.RotateVector(FVector(0.0, 0.0, Veloverse::Gull::PivotOffsetZCm(B.Wingspan)));
+	B.GullComp->SetWorldTransform(FTransform(Rot, BodyCenter - PivotWorld, FVector(Scale)));
+}
+
 void URideWorldLife::Tick(float Dt, const FVector& RiderLoc, bool bCoastal,
-                          const TArray<FVector>& OtherRiders, const FRideRoadView& Road)
+                          const TArray<FVector>& OtherRiders, const FRideRoadView& Road, bool bGullZone)
 {
 	Clock += Dt;
 	++FrameCounter;
@@ -1624,39 +1804,193 @@ void URideWorldLife::Tick(float Dt, const FVector& RiderLoc, bool bCoastal,
 	}
 
 	// 2. Animate soaring birds & recenter distant flocks gently ahead of the rider.
-	for (int32 I = 0; I < Birds.Num(); ++I)
+	const double BirdStartSec = FPlatformTime::Seconds();
+	const Veloverse::Gull::FQuality GullQ = Veloverse::Gull::Quality(QualityTier);
+	int32 GullsShown = 0;
+	int32 GullsLod0 = 0;
+	int32 GullsLod1 = 0;
+	int32 GullsPosed = 0;
+	int32 DarkShown = 0;
+
+	if (!GullProbe.IsEmpty() && Birds.Num() == 1 && Birds[0].GullComp)
 	{
-		FBird& B = Birds[I];
-		if (!B.Mesh)
+		// Single-gull flight proof: FORE:SIDE:UP:YAW[:BANK[:LOD[:PHASE]]] metres & degrees from rider.
+		TArray<FString> Parts;
+		GullProbe.ParseIntoArray(Parts, TEXT(":"));
+		const double Fore = Parts.IsValidIndex(0) ? FCString::Atod(*Parts[0]) : 19.0;
+		const double Side = Parts.IsValidIndex(1) ? FCString::Atod(*Parts[1]) : 0.0;
+		const double Up = Parts.IsValidIndex(2) ? FCString::Atod(*Parts[2]) : 11.0;
+		const double Yaw = Parts.IsValidIndex(3) ? FCString::Atod(*Parts[3]) : 90.0;
+		const double Bank = Parts.IsValidIndex(4) ? FCString::Atod(*Parts[4]) : 0.0;
+		const int32 ReqLod = Parts.IsValidIndex(5) ? FCString::Atoi(*Parts[5]) : 0;
+		const double Phase = Parts.IsValidIndex(6) ? FCString::Atod(*Parts[6]) : 0.0;
+
+		FBird& B = Birds[0];
+		const float OwnerYaw = OwnerPawn.IsValid() ? OwnerPawn->GetActorRotation().Yaw : 0.f;
+		const FRotator Heading(0.f, OwnerYaw, 0.f);
+		const FVector BodyCenter = RiderLoc + Heading.RotateVector(FVector(Fore * 100.0, Side * 100.0, Up * 100.0));
+		if (!B.bVisible)
 		{
-			continue;
+			B.GullComp->SetVisibility(true);
+			B.bVisible = true;
 		}
-		const float DistSq2D = FVector::DistSquaredXY(B.Center, RiderLoc);
-		if (DistSq2D > 160000.f * 160000.f) // > 1.6 km away -> drift flock center to rider's region
+		UpdateGullTransform(B, BodyCenter, OwnerYaw + static_cast<float>(Yaw), static_cast<float>(Bank));
+		const double DistanceM = FVector::Dist(BodyCenter, RiderLoc) / 100.0;
+		const int32 WantLod =
+		    ReqLod > 0 ? FMath::Clamp(ReqLod, 1, 2) : Veloverse::Gull::SelectForcedLod(DistanceM, B.ForcedLod, GullQ);
+		if (WantLod != B.ForcedLod)
 		{
-			const float Az = static_cast<float>(I) * 1.17f + T * 0.05f;
-			const float Rad = 7000.f + (I % 5) * 4000.f;
-			B.Center = FVector(RiderLoc.X + FMath::Cos(Az) * Rad, RiderLoc.Y + FMath::Sin(Az) * Rad, RiderLoc.Z);
+			B.ForcedLod = WantLod;
+			B.GullComp->SetForcedLOD(WantLod);
 		}
-		B.Angle += B.AngularSpeed * Dt;
-		const float X = B.Center.X + FMath::Cos(B.Angle) * B.Radius;
-		const float Y = B.Center.Y + FMath::Sin(B.Angle) * B.Radius;
-		const float ThermalZ = 220.f * FMath::Sin(T * 0.25f + I * 0.9f);
-		const float Z = FMath::Max(RiderLoc.Z, 0.f) + B.Altitude + ThermalZ;
+		const Veloverse::Gull::FAnimSample Sample = Veloverse::Gull::SampleCycle(Clock, Phase);
+		PoseGull(B, Sample);
+		++GullsShown;
+		++GullsPosed;
+		if (B.ForcedLod == 1) ++GullsLod0;
+		else ++GullsLod1;
+	}
+	else
+	{
+		for (int32 I = 0; I < Birds.Num(); ++I)
+		{
+			FBird& B = Birds[I];
+			if (B.GullComp)
+			{
+				if (I >= GullQ.MaxGulls)
+				{
+					if (B.bVisible)
+					{
+						B.GullComp->SetVisibility(false);
+						B.bVisible = false;
+					}
+					continue;
+				}
+				if (bGullZone)
+				{
+					if (!B.bPlacedInZone)
+					{
+						const float F = static_cast<float>(I) / 16.f;
+						const float Az = F * TWO_PI + 0.4f;
+						const float Dist = 5000.f + (I % 5) * 4200.f;
+						B.Center = RiderLoc + FVector(FMath::Cos(Az) * Dist, FMath::Sin(Az) * Dist, 0.f);
+						B.bPlacedInZone = true;
+					}
+					else if (FVector::DistSquaredXY(B.Center, RiderLoc) > 160000.f * 160000.f)
+					{
+						const float Az = static_cast<float>(I) * 1.17f + T * 0.05f;
+						const float Rad = 7000.f + (I % 5) * 4000.f;
+						B.Center = FVector(RiderLoc.X + FMath::Cos(Az) * Rad, RiderLoc.Y + FMath::Sin(Az) * Rad, RiderLoc.Z);
+					}
+				}
+				else if (!B.bPlacedInZone)
+				{
+					continue;
+				}
 
-		// Tangent heading + natural bank into the turn.
-		const float Dir = B.AngularSpeed >= 0.f ? 1.f : -1.f;
-		const float YawDeg = FMath::RadiansToDegrees(B.Angle + Dir * HALF_PI);
-		const float BankDeg = -Dir * (14.f + 6.f * FMath::Sin(T * 0.4f + I));
-		B.Mesh->SetWorldLocationAndRotation(FVector(X, Y, Z), FRotator(0.f, YawDeg, BankDeg));
+				B.Angle += B.AngularSpeed * Dt;
+				const float X = B.Center.X + FMath::Cos(B.Angle) * B.Radius;
+				const float Y = B.Center.Y + FMath::Sin(B.Angle) * B.Radius;
+				const float ThermalZ = 220.f * FMath::Sin(T * 0.25f + I * 0.9f);
+				const float Z = FMath::Max(RiderLoc.Z, 0.f) + B.Altitude + ThermalZ;
+				const FVector BodyCenter(X, Y, Z);
+				const double DistanceM = FVector::Dist(BodyCenter, RiderLoc) / 100.0;
+				const bool bShow = Veloverse::Gull::ShouldShow(I, B.bPlacedInZone, DistanceM, GullQ);
+				if (!bShow)
+				{
+					if (B.bVisible)
+					{
+						B.GullComp->SetVisibility(false);
+						B.bVisible = false;
+					}
+					if (!bGullZone && DistanceM > GullQ.CullM)
+					{
+						B.bPlacedInZone = false;
+					}
+					continue;
+				}
+				if (!B.bVisible)
+				{
+					B.GullComp->SetVisibility(true);
+					B.bVisible = true;
+					B.PoseWait = 0.0;
+				}
 
-		// Alternate 3 seconds of smooth wingbeats with ~8 seconds of thermal gliding.
+				// Tangent heading + natural bank into the turn (rotated around body pivot).
+				const float Dir = B.AngularSpeed >= 0.f ? 1.f : -1.f;
+				const float YawDeg = FMath::RadiansToDegrees(B.Angle + Dir * HALF_PI);
+				const float BankDeg = -Dir * (14.f + 6.f * FMath::Sin(T * 0.4f + I));
+				UpdateGullTransform(B, BodyCenter, YawDeg, BankDeg);
 
-		const float Cycle = FMath::Fmod(T + B.GlideCycle, 11.f);
-		const float FlapEnv = Cycle < 3.0f ? FMath::Sin(Cycle / 3.0f * PI) : 0.f;
-		const float WingLift = FlapEnv > 0.02f ? FlapEnv * FMath::Sin(T * 11.5f + B.FlapPhase)
-		                                       : 0.14f + 0.04f * FMath::Sin(T * 1.1f + I);
-		BuildBirdMesh(B.Mesh, B.Wingspan, WingLift, B.bDark);
+				const int32 WantLod = Veloverse::Gull::SelectForcedLod(DistanceM, B.ForcedLod, GullQ);
+				if (WantLod != B.ForcedLod)
+				{
+					B.ForcedLod = WantLod;
+					B.GullComp->SetForcedLOD(WantLod);
+				}
+
+				const Veloverse::Gull::FAnimSample Sample = Veloverse::Gull::SampleCycle(Clock, B.GlideCycle);
+				B.PoseWait -= Dt;
+				if (B.PoseWait <= 0.0)
+				{
+					PoseGull(B, Sample);
+					B.PoseWait = Veloverse::Gull::PoseIntervalSec(DistanceM, Sample.bFlapping, GullQ);
+					++GullsPosed;
+				}
+				++GullsShown;
+				if (B.ForcedLod == 1) ++GullsLod0;
+				else ++GullsLod1;
+				continue;
+			}
+			if (!B.Mesh)
+			{
+				continue;
+			}
+			const float DistSq2D = FVector::DistSquaredXY(B.Center, RiderLoc);
+			if (DistSq2D > 160000.f * 160000.f) // > 1.6 km away -> drift flock center to rider's region
+			{
+				const float Az = static_cast<float>(I) * 1.17f + T * 0.05f;
+				const float Rad = 7000.f + (I % 5) * 4000.f;
+				B.Center = FVector(RiderLoc.X + FMath::Cos(Az) * Rad, RiderLoc.Y + FMath::Sin(Az) * Rad, RiderLoc.Z);
+			}
+			B.Angle += B.AngularSpeed * Dt;
+			const float X = B.Center.X + FMath::Cos(B.Angle) * B.Radius;
+			const float Y = B.Center.Y + FMath::Sin(B.Angle) * B.Radius;
+			const float ThermalZ = 220.f * FMath::Sin(T * 0.25f + I * 0.9f);
+			const float Z = FMath::Max(RiderLoc.Z, 0.f) + B.Altitude + ThermalZ;
+
+			// Tangent heading + natural bank into the turn.
+			const float Dir = B.AngularSpeed >= 0.f ? 1.f : -1.f;
+			const float YawDeg = FMath::RadiansToDegrees(B.Angle + Dir * HALF_PI);
+			const float BankDeg = -Dir * (14.f + 6.f * FMath::Sin(T * 0.4f + I));
+			B.Mesh->SetWorldLocationAndRotation(FVector(X, Y, Z), FRotator(0.f, YawDeg, BankDeg));
+
+			// Alternate 3 seconds of smooth wingbeats with ~8 seconds of thermal gliding.
+			const float Cycle = FMath::Fmod(T + B.GlideCycle, 11.f);
+			const float FlapEnv = Cycle < 3.0f ? FMath::Sin(Cycle / 3.0f * PI) : 0.f;
+			const float WingLift = FlapEnv > 0.02f ? FlapEnv * FMath::Sin(T * 11.5f + B.FlapPhase)
+			                                       : 0.14f + 0.04f * FMath::Sin(T * 1.1f + I);
+			BuildBirdMesh(B.Mesh, B.Wingspan, WingLift, B.bDark);
+			++DarkShown;
+		}
+	}
+	if (bLogLife)
+	{
+		const double BirdMs = (FPlatformTime::Seconds() - BirdStartSec) * 1000.0;
+		BirdMsAccum += BirdMs;
+		++BirdMsFrames;
+		BirdLogAccum += Dt;
+		if (BirdLogAccum >= 1.0)
+		{
+			const double AvgMs = BirdMsFrames > 0 ? BirdMsAccum / BirdMsFrames : 0.0;
+			UE_LOG(LogTemp, Display,
+			       TEXT("RIDE birds: q=%d zone=%d gulls=%d/%d (lod0=%d lod1=%d posed=%d) dark=%d tick=%.3f ms avg=%.3f ms"),
+			       QualityTier, bGullZone ? 1 : 0, GullsShown, GullQ.MaxGulls, GullsLod0, GullsLod1, GullsPosed,
+			       DarkShown, BirdMs, AvgMs);
+			BirdMsAccum = 0.0;
+			BirdMsFrames = 0;
+			BirdLogAccum = 0.0;
+		}
 	}
 
 	// 3. Organic wind gusts on WindDirectionalSource.
@@ -2339,8 +2673,18 @@ void URideWorldLife::Shutdown()
 		{
 			B.Mesh->DestroyComponent();
 		}
+		if (B.GullComp)
+		{
+			B.GullComp->DestroyComponent();
+		}
 	}
 	Birds.Reset();
+	GullMesh = nullptr;
+	GullNumBones = 0;
+	for (int32 C = 0; C < 3; ++C)
+	{
+		GullClips[C] = FBakedGullClip();
+	}
 	BoatGroups.Reset();
 	ScannedPropSources.Reset();
 	ScannedTrafficSources.Reset();

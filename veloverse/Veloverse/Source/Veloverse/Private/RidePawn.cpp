@@ -4053,7 +4053,8 @@ void ARidePawn::Place()
 				}
 				Road.IsPath = [&ProbeRoadSurface, BiomeFallback](const FVector& At)
 				{ return ProbeRoadSurface(At, BiomeFallback) == ERoadSurfaceKind::Dirt; };
-				WorldLife->Tick(Dt, GetActorLocation(), AState.bCoastal, OtherRiders, Road);
+				const bool bGullZone = HereFlags.bCoastal || HereFlags.bHarbour || HereFlags.bSea;
+				WorldLife->Tick(Dt, GetActorLocation(), AState.bCoastal, OtherRiders, Road, bGullZone);
 			}
 		}
 		if (bRouteLoadSettling && !bPaused)

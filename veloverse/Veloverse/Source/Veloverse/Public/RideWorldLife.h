@@ -4,6 +4,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "GullFlight.h"
 #include "HarbourTraffic.h"
 #include "LakefrontLife.h"
 #include "RoadRiders.h"
@@ -12,6 +13,7 @@
 #include "RideWorldLife.generated.h"
 
 class ARidePawn;
+class UAnimSequence;
 class UMaterialInstanceDynamic;
 class URideCattle;
 class URideTrack;
@@ -81,7 +83,7 @@ class VELOVERSE_API URideWorldLife : public UObject
 public:
 	void Init(UWorld* World, ARidePawn* Owner, const FVector& InitialFocus);
 	void Tick(float Dt, const FVector& RiderLoc, bool bCoastal,
-	          const TArray<FVector>& OtherRiders, const FRideRoadView& Road);
+	          const TArray<FVector>& OtherRiders, const FRideRoadView& Road, bool bGullZone = true);
 	void Shutdown();
 
 private:
@@ -244,6 +246,7 @@ private:
 	struct FBird
 	{
 		UPROPERTY() TObjectPtr<UProceduralMeshComponent> Mesh;
+		UPROPERTY() TObjectPtr<UPoseableMeshComponent> GullComp;
 		FVector Center = FVector::ZeroVector;
 		float Radius = 9000.f;      // cm
 		float Altitude = 4000.f;    // cm above Center.Z
@@ -253,8 +256,26 @@ private:
 		float GlideCycle = 0.f;
 		float Wingspan = 135.f;     // cm
 		bool bDark = false;
+		bool bPlacedInZone = false;
+		bool bVisible = false;
+		int32 ForcedLod = 0;        // 1 = LOD0, 2 = LOD1
+		double PoseWait = 0.0;
+	};
+	struct FBakedGullClip
+	{
+		TArray<FTransform> Keys; // (Intervals + 1) * NumBones, baked at 24 Hz on Init
+		int32 Intervals = 0;
+		double PlayLength = 0.0;
 	};
 	TArray<FBird> Birds;
+	UPROPERTY(Transient) TObjectPtr<USkeletalMesh> GullMesh;
+	FBakedGullClip GullClips[3]; // Glide, Flap, Settle
+	int32 GullNumBones = 0;
+	bool bBirdsEnabled = true;
+	FString GullProbe; // -RideGullProbe=FORE:SIDE:UP:YAW[:BANK[:LOD[:PHASE]]]
+	double BirdMsAccum = 0.0;
+	int32 BirdMsFrames = 0;
+	double BirdLogAccum = 0.0;
 
 	TWeakObjectPtr<AWindDirectionalSource> WindSource;
 	float BaseWindSpeed = 1.f;
@@ -262,4 +283,6 @@ private:
 	double Clock = 0.0;
 
 	void BuildBirdMesh(UProceduralMeshComponent* Comp, float Wingspan, float WingLift, bool bDark);
+	void PoseGull(FBird& B, const Veloverse::Gull::FAnimSample& Sample);
+	void UpdateGullTransform(FBird& B, const FVector& BodyCenter, float YawDeg, float BankDeg);
 };
