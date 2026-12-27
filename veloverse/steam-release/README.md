@@ -149,7 +149,7 @@ driven by [scripts/build_trailer.py](../scripts/build_trailer.py) (`--steam`) an
 
 | Deliverable | Pixels | Format | Status |
 | --- | --- | --- | --- |
-| `trailer/veloverse_steam_1080p.mp4` | 1920x1080 | MP4, 30 fps, H.264 High (8,544 kbps) / AAC 48 kHz stereo (274 kbps), 8,827 kbps total, 63.1 MB, 59.97 s | Captured and cut (all 13 shots inspected at full size; `ffprobe.txt` and `contact-sheet.jpg` attached to ticket) |
+| `trailer/veloverse_steam_1080p.mp4` | 1920x1080 | MP4, 30 fps, H.264 High (8,477 kbps) / AAC 48 kHz stereo (262 kbps), 8,748 kbps total, 52.0 MB, 49.87 s | Final, picked by the user (13 shots on 22 bars of "Open Quest", 1,496 frames, -16.0 LUFS; `ffprobe.txt`) |
 
 Still missing:
 
