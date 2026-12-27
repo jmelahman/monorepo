@@ -550,9 +550,10 @@ func (h *handlers) agyQuotaPlan(screens [][]byte, now time.Time) *usage.PlanUsag
 }
 
 // agyScreenPlan merges Antigravity's quota-limit banner from worker screens
-// into the persisted screen cache so the detected limit survives the screen
-// scrolling away or the worker stopping, and holds until its reset, or until
-// quota (nil if the caller has none) shows the usage was reset early.
+// and the exhausted windows of quota (nil if the caller has none) into the
+// persisted screen cache, so a limit survives the screen scrolling away, the
+// worker stopping or a restart, and holds until its reset, or until quota
+// shows the usage was reset early.
 func (h *handlers) agyScreenPlan(screens [][]byte, quota *usage.PlanUsage, now time.Time) *usage.PlanUsage {
 	limits := make([]usage.AgyLimit, 0, len(screens))
 	for _, raw := range screens {
@@ -569,6 +570,8 @@ func (h *handlers) agyScreenPlan(screens [][]byte, quota *usage.PlanUsage, now t
 		existing = usage.ReadAgyScreenCache(cachePath)
 	}
 	merged, changed := usage.MergeAgyScreenTracked(existing, limits, now)
+	merged, held := usage.HoldAgyLimits(merged, quota, now)
+	changed = changed || held
 	// After the merge, so banners on these screens are cleared with the rest.
 	if usage.ClearAgyScreenLimits(merged, quota, now) {
 		changed = true

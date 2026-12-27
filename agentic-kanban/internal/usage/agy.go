@@ -161,7 +161,7 @@ func readAgyTokens(db *sql.DB, tok *Tokens) {
 // keeping a detected 100% window with a known future reset in force. A newer
 // OK reading from the CLI or another quota group must not clear the reached
 // limit until its reset passes; expired windows are still dropped. Only
-// ClearAgyScreenLimits lifts a screen limit early.
+// ClearAgyScreenLimits lifts a screen or held limit early.
 func MergeAgyPlans(base, overlay *PlanUsage, now time.Time) *PlanUsage {
 	out := MergePlans(base, overlay, now)
 	if out == nil {
@@ -190,8 +190,33 @@ func MergeAgyPlans(base, overlay *PlanUsage, now time.Time) *PlanUsage {
 	return out
 }
 
-// ClearAgyScreenLimits drops the screen-detected weekly, 5-hour and unlabeled
-// limits when reading, taken after all of them were seen, shows quota left
+// HoldAgyLimits records the exhausted windows of reading, with their known
+// resets, in the screen cache, so a later reading that flickers, omits or
+// disables a window (or no reading, after a restart) can't lift them early.
+// Only ClearAgyScreenLimits does. It returns the cache, created if needed, and
+// reports whether it changed.
+func HoldAgyLimits(screen, reading *PlanUsage, now time.Time) (*PlanUsage, bool) {
+	changed := false
+	for _, kind := range []string{"session", "weekly"} {
+		w := reading.window(kind)
+		if !w.blocked(now) || w.ResetsAt == nil {
+			continue
+		}
+		if screen == nil {
+			screen = &PlanUsage{Source: "agy-screen"}
+		}
+		if cur := screen.window(kind); cur.blocked(now) && cur.ResetsAt != nil && !w.ResetsAt.After(*cur.ResetsAt) {
+			continue
+		}
+		screen.initWindows()
+		screen.setWindow(kind, w)
+		changed = true
+	}
+	return screen, changed
+}
+
+// ClearAgyScreenLimits drops the screen-detected or held weekly, 5-hour and
+// unlabeled limits when reading, taken after all of them were seen, shows quota left
 // everywhere: the account's usage was reset early. Their banners are marked
 // cleared so a screen still showing one can't arm it again. It reports whether
 // screen changed.
@@ -766,7 +791,7 @@ func parseAgyUsage(data []byte, now time.Time) (*PlanUsage, bool) {
 				used = 100
 			}
 			used = math.Round(used*100) / 100
-			if used < 100 {
+			if used <= 100-agyClearMinPercent {
 				free[bucket.ID] = true
 				groupFree[kind] = true
 			} else {
@@ -853,6 +878,10 @@ func RunAgyUsage(ctx context.Context, bin string, now time.Time) *PlanUsage {
 	usageCacheMu.Unlock()
 	return plan
 }
+
+// agyClearMinPercent is the share of every bucket that must remain before a
+// reading lifts a limit early: an exhausted bucket flickers between 0% and 1%.
+const agyClearMinPercent = 5
 
 const (
 	agyUsageTimeout  = 15 * time.Second

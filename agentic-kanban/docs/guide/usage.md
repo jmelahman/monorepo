@@ -195,12 +195,18 @@ the reset; only a new banner occurrence re-arms the limit. A reached limit with
 a known reset outranks a newer OK reading (from the CLI or another quota group)
 until that reset passes.
 
+An exhausted weekly or 5-hour bucket that `agy usage --json` reports with a
+reset time is saved in the same file and holds until that reset, even if a later
+reading disables or omits the window, shows a percent or so left, or the server
+restarts.
+
 The one exception is an early usage reset. A successful `agy usage --json` run
-taken after the banner lifts its weekly, 5-hour or unnamed limit when it shows
-quota left in the weekly and 5-hour windows of every model group (Gemini, and
-Claude and GPT). A missing or exhausted window, or a failed run, lifts nothing.
-The banner is remembered as cleared, so a screen still showing it doesn't bring
-the limit back, while a new banner does.
+taken after the limit was seen lifts a weekly, 5-hour or unnamed limit when it
+shows at least 5% left in the weekly and 5-hour windows of every model group
+(Gemini, and Claude and GPT). A missing, disabled or exhausted window, or a
+failed run, lifts nothing. A banner is remembered as cleared, so a screen still
+showing it doesn't bring the limit back, while a new banner does.
+`kanban harness clear` removes only limits set with `kanban harness limit`.
 
 Separately, every conversation's SQLite database under
 `~/.gemini/antigravity-cli/conversations/<id>.db` records what the CLI itself

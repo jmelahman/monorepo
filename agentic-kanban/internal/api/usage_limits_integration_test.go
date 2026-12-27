@@ -15,6 +15,7 @@ import (
 	"github.com/jmelahman/kanban/internal/board"
 	"github.com/jmelahman/kanban/internal/db"
 	"github.com/jmelahman/kanban/internal/kanbantest"
+	"github.com/jmelahman/kanban/internal/sandbox"
 	"github.com/jmelahman/kanban/internal/testenv"
 	"github.com/jmelahman/kanban/internal/usage"
 )
@@ -743,5 +744,123 @@ wait "$pid"
 	time.Sleep(50 * time.Millisecond)
 	if got := countStarts2(); got != 2 {
 		t.Fatalf("agy usage invoked %d times (want 1 fast + 1 slow = 2)", got)
+	}
+}
+
+// Replays the reading behind false "agy limit lifted" notices: a limit from
+// `agy usage` holds through later readings and a session stop until its reset.
+func TestAgyUsageLimitHoldsUntilReset(t *testing.T) {
+	usage.ClearCache()
+	t.Cleanup(usage.ClearCache)
+	var nowMu sync.Mutex
+	now := time.Date(2026, 12, 27, 16, 41, 0, 0, time.UTC)
+	reset := time.Date(2026, 12, 28, 22, 7, 53, 0, time.UTC)
+	getNow := func() time.Time {
+		nowMu.Lock()
+		defer nowMu.Unlock()
+		return now
+	}
+	binDir := t.TempDir()
+	respFile := filepath.Join(binDir, "usage.json")
+	ranFile := filepath.Join(binDir, "ran")
+	script := "#!/bin/sh\ncat '" + respFile + "'\necho ran >> '" + ranFile + "'\n"
+	if err := os.WriteFile(filepath.Join(binDir, "agy"), []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	reading := func(gemini string) {
+		t.Helper()
+		body := `{"status":"SUCCESS","command":{"data":{"groups":[{"buckets":[` + gemini + `]},` +
+			`{"buckets":[{"id":"3p-weekly","window":"weekly","remaining_fraction":1},{"id":"3p-5h","window":"5h","remaining_fraction":1}]}]}}}`
+		if err := os.WriteFile(respFile+".tmp", []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Rename(respFile+".tmp", respFile); err != nil {
+			t.Fatal(err)
+		}
+	}
+	weekly := func(remaining string) string {
+		return `{"id":"gemini-weekly","window":"weekly","remaining_fraction":` + remaining + `,"reset_time":"` + reset.Format(time.RFC3339) + `"}`
+	}
+	const fiveHourOff = `{"id":"gemini-5h","window":"5h","disabled":true,"remaining_fraction":0.46}`
+	const fiveHourFull = `{"id":"gemini-5h","window":"5h","remaining_fraction":1}`
+	reading(weekly("0") + "," + fiveHourOff)
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("XDG_DATA_HOME", t.TempDir())
+	t.Setenv("CLAUDE_CONFIG_DIR", "")
+	t.Setenv("CODEX_HOME", "")
+	t.Setenv("KANBAN_AGENTS_BIN", binDir)
+
+	e := newEnvWith(t, kanbantest.Options{UsageNow: getNow})
+	b := e.seedBoard("Agy Hold")
+	e.initBoardFiles("Agy Hold", &board.Director{HarnessLimits: map[string]int{"agy": 2}})
+	queue := func() api.HarnessSlot {
+		return decodeJSON[api.QueueSummary](t, e.get(fmt.Sprintf("/api/boards/%d/queue", b.ID))).HarnessSlots["agy"]
+	}
+	// The director announces "lifted" exactly when this entry goes away.
+	announced := func() bool {
+		t.Helper()
+		notices, err := e.store.HarnessLimitNotices(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, ok := notices["agy"]
+		return ok
+	}
+	// Two samples each: the second starting proves the first one is stored.
+	runs := 0
+	sample := func() {
+		t.Helper()
+		for range 2 {
+			nowMu.Lock()
+			now = now.Add(2 * time.Minute)
+			nowMu.Unlock()
+			runs++
+			waitFor(t, 5*time.Second, "agy usage run", func() bool {
+				queue()
+				data, _ := os.ReadFile(ranFile)
+				return strings.Count(string(data), "ran") >= runs
+			})
+		}
+	}
+	assertHeld := func(when string) {
+		t.Helper()
+		if s := queue(); s.LimitedUntil == nil || !s.LimitedUntil.Equal(reset) || !announced() {
+			t.Fatalf("%s: limit lifted: %+v, announced %v", when, s, announced())
+		}
+	}
+	sample()
+	assertHeld("first reading")
+
+	sess := e.seedSession(e.seedTicket(b, "Agy task"))
+	m := e.sessions
+	m.SetDirect(true)
+	sb := &sandbox.Sandbox{ID: "usage-agy-hold", Spec: sandbox.Spec{Dir: e.dir, Direct: true}}
+	if started, err := m.StartStandalone(sess.ID, sb, "agy", []string{"sleep", "30"}, e.dir); err != nil || !started {
+		t.Fatalf("StartStandalone = %v, %v", started, err)
+	}
+	m.StopAgent(context.Background(), sess.ID)
+	waitFor(t, 5*time.Second, "agent to end", func() bool { return !m.AgentRunning(sess.ID) })
+	assertHeld("session stop")
+
+	for name, gemini := range map[string]string{
+		"flicker to 1%":           weekly("0.01") + "," + fiveHourFull,
+		"weekly window missing":   fiveHourOff,
+		"weekly window disabled":  `{"id":"gemini-weekly","window":"weekly","disabled":true},` + fiveHourFull,
+		"quota but 5-hour is off": weekly("0.5") + "," + fiveHourOff,
+	} {
+		reading(gemini)
+		sample()
+		assertHeld(name)
+	}
+
+	nowMu.Lock()
+	now = reset.Add(time.Minute)
+	nowMu.Unlock()
+	reading(`{"id":"gemini-weekly","window":"weekly","remaining_fraction":1},` + fiveHourFull)
+	for range 2 {
+		sample()
+		if s := queue(); s.LimitedUntil != nil || announced() {
+			t.Fatalf("limit not lifted after reset: %+v, announced %v", s, announced())
+		}
 	}
 }
