@@ -130,38 +130,52 @@ actions = {a.name.split("|")[-1]: a for a in bpy.data.actions}
 
 def pose(clip, frame):
     rig.animation_data.action = actions[clip]
+    # FBX names the second imported armature Armature.001. Assigning the
+    # action alone leaves it in bind pose when Blender cannot match its slot.
+    rig.animation_data.action_slot = actions[clip].slots[0]
     scene.frame_set(frame)
+    if clip == "Glide":
+        mesh = obj.evaluated_get(bpy.context.evaluated_depsgraph_get())
+        toes = obj.vertex_groups["toes"].index
+        xs = [
+            (mesh.matrix_world @ v.co).x
+            for v in mesh.data.vertices
+            if any(g.group == toes for g in v.groups)
+        ]
+        assert -0.225 < min(xs) < -0.215 and -0.164 < max(xs) < -0.154, (min(xs), max(xs))
 
 
 pose("Glide", 6)
-render("side_8m", (0.09, -1, 0.084), 8)
-render("below_8m", (0.33, -0.21, -1), 8)
-render("quarter_5m", (0.95, -0.68, 0.66), 5)
-beam = rail()
-pose("Stand", 97)
-render("rail_8m", (0.65, -1, 0.081), 8, 0.178)
-for part in beam:
-    part.hide_render = True
+if "--lod-only" not in sys.argv:
+    render("side_8m", (0.09, -1, 0.084), 8)
+    render("below_8m", (0.33, -0.21, -1), 8)
+    render("quarter_5m", (0.95, -0.68, 0.66), 5)
+    beam = rail()
+    pose("Stand", 97)
+    render("rail_8m", (0.65, -1, 0.081), 8, 0.178)
+    for part in beam:
+        part.hide_render = True
 
-# Four independent snapshots from the same imported action and same viewpoint.
-for index, frame in enumerate((1, 5, 8, 12)):
-    pose("Flap", frame)
-    deps = bpy.context.evaluated_depsgraph_get()
-    mesh = bpy.data.meshes.new_from_object(obj.evaluated_get(deps))
-    copy = bpy.data.objects.new("Beat", mesh)
-    scene.collection.objects.link(copy)
-    copy.matrix_world = obj.matrix_world
-    copy.location.y += (index - 1.5) * 1.47
+    # Four independent snapshots from the same imported action and same viewpoint.
+    for index, frame in enumerate((1, 5, 8, 12)):
+        pose("Flap", frame)
+        deps = bpy.context.evaluated_depsgraph_get()
+        mesh = bpy.data.meshes.new_from_object(obj.evaluated_get(deps))
+        copy = bpy.data.objects.new("Beat", mesh)
+        scene.collection.objects.link(copy)
+        copy.matrix_world = obj.matrix_world
+        copy.location.y += (index - 1.5) * 1.47
+    obj.hide_render = True
+    scene.render.resolution_x, scene.render.resolution_y = 2304, 560
+    camera.data.type = "ORTHO"
+    camera.data.ortho_scale = 5.94
+    render("beat", (1, 0, 0.16), 6)
+    for o in scene.objects:
+        if o.name.startswith("Beat"):
+            o.hide_render = True
+    camera.data.type = "PERSP"
+    scene.render.resolution_x, scene.render.resolution_y = 1584, 960
 obj.hide_render = True
-scene.render.resolution_x, scene.render.resolution_y = 2304, 560
-camera.data.type = "ORTHO"
-camera.data.ortho_scale = 5.94
-render("beat", (1, 0, 0.16), 6)
-for o in scene.objects:
-    if o.name.startswith("Beat"):
-        o.hide_render = True
-camera.data.type = "PERSP"
-scene.render.resolution_x, scene.render.resolution_y = 1584, 960
 rig, obj = load("_LOD1")
 rig.animation_data_create()
 pose("Glide", 6)
