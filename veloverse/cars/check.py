@@ -9,7 +9,8 @@ import bpy  # ty: ignore[unresolved-import]
 out = Path(sys.argv[sys.argv.index("--") + 1])
 stats = json.loads((out / "stats.json").read_text())
 assert len(set(map(tuple, stats["hub_m"]))) == 4
-for stem in ("Saloon", "SaloonWheel"):
+body, wheel = stats["car"], stats["wheel"]
+for stem in (body, wheel):
     previous = float("inf")
     for suffix in ("", "_LOD1", "_LOD2"):
         name = stem + suffix
@@ -30,11 +31,11 @@ for stem in ("Saloon", "SaloonWheel"):
         alpha = [c.color[3] for c in finish.data]
         assert min(alpha) < 0.21 and max(alpha) > 0.60
         points = [obj.matrix_world @ v.co for v in mesh.vertices]
-        if stem == "Saloon":
+        if stem == body:
             assert sum(loop.uv.x > 0.01 for loop in mesh.uv_layers[0].data) == 8
             assert max(abs(p.x) for p in points) <= 1.10
             assert max(abs(p.y) for p in points) <= 2.43
-            assert 1.4 < max(p.z for p in points) < 1.6
+            assert 1.4 < max(p.z for p in points) < 2.4
         else:
             assert max(abs(p.x) for p in points) < 0.125
             for _, _, z in stats["hub_m"]:
@@ -42,9 +43,9 @@ for stem in ("Saloon", "SaloonWheel"):
                 assert abs(max(p.z for p in points) - z) < 0.001
         print(name, count, "triangles", len(mesh.materials), "slots")
 
-assert stats["Saloon"]["triangles"] <= 45_000
-assert stats["SaloonWheel"]["triangles"] <= 6_000
+assert stats[body]["triangles"] <= 45_000
+assert stats[wheel]["triangles"] <= 6_000
 for suffix, budget in (("", 69_000), ("_LOD1", 18_000), ("_LOD2", 6_000)):
-    total = stats["Saloon" + suffix]["triangles"] + 4 * stats["SaloonWheel" + suffix]["triangles"]
+    total = stats[body + suffix]["triangles"] + 4 * stats[wheel + suffix]["triangles"]
     assert total == stats["assembled_triangles"][suffix.lstrip("_") or "LOD0"] <= budget
     print(suffix or "LOD0", total, "triangles assembled")

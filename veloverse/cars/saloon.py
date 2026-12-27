@@ -23,7 +23,14 @@ RUBBER = (0.012, 0.013, 0.014, 0.57)
 WHITE = (0.72, 0.79, 0.81, 0.28)
 AMBER = (0.94, 0.24, 0.014, 0.29)
 PLATE = (0.81, 0.82, 0.76, 0.39)
-PLATE_INDEX = 0
+COLOURS = {"Saloon": (0.068, 0.184, 0.249), "Taxi": (0.99, 0.59, 0.012)}
+args = sys.argv[sys.argv.index("--") + 1 :]
+car = "Saloon"
+if args[1:2] == ["--car"]:
+    car = args[2]
+    del args[1:3]
+PLATE_INDEX = list(COLOURS).index(car)
+wheel_name = ("Saloon" if car == "Taxi" else car) + "Wheel"
 HUB = 343
 AXLES = (-1380, 1380)
 TRACK = 792
@@ -74,7 +81,7 @@ def material(name):
     elif name == PAINT:
         tint = nodes.new("ShaderNodeRGB")
         tint.name = tint.label = "Tint"
-        tint.outputs[0].default_value = (0.068, 0.184, 0.249, 1)
+        tint.outputs[0].default_value = (*COLOURS[car], 1)
         m.node_tree.links.new(tint.outputs[0], p.inputs["Base Color"])
         setval("Metallic", 0.58)
         setval("Roughness", 0.248)
@@ -876,7 +883,59 @@ def fascia(s, sign, edges):
         plate(s, abs(skin(0, z)[1]) + 4, z)
 
 
+def taxi():
+    # Two-sided tapered lantern on a rubber plinth. The lit diffuser is
+    # in Head; opaque lettering and feet stay in the existing Trim section.
+    oval(BLACK, (0, -170, 1496), (322, 138, 25), 16, 0.35)
+
+    def box(x, y, t):
+        return x * (294 - 42 * t), -170 + y * (105 - 54 * t), 1502 + 149 * t
+
+    model.grid(HEAD, [-1, 1], [-1, 1], lambda x, y: box(x, y, 1))
+    strokes = [
+        (-166, 42, -86, 42),
+        (-126, 42, -126, -42),
+        (-74, -42, -42, 42),
+        (-42, 42, -10, -42),
+        (-65, -14, -19, -14),
+        (14, 42, 78, -42),
+        (14, -42, 78, 42),
+        (120, -42, 120, 42),
+    ]
+    for s in (-1, 1):
+        model.grid(HEAD, [-1, 1], [0, 1], lambda x, t, s=s: box(x, s, t), s > 0)
+        model.grid(HEAD, [-1, 1], [0, 1], lambda y, t, s=s: box(s, y, t), s < 0)
+        if lod == 2:
+            continue
+        for a, b, u, v in strokes:
+            r = Vector((u - a, v - b)).normalized()
+
+            def ink(t, w, a=a, b=b, u=u, v=v, s=s, r=r):
+                x = mix(a, u, t) - r.y * w
+                h = mix(b, v, t) + r.x * w
+                return -s * x, -170 + s * (80 - h * 54 / 149), 1577 + h
+
+            model.grid(BLACK, [0, 1], [-10, 10], ink)
+
+        # Paired chevrons and a narrow rule on the front doors.
+        def stripe(y, z, s=s):
+            return s * (side(y, z) + 3), y, z
+
+        for y in (202, 334):
+            model.grid(
+                BLACK,
+                [0, 86],
+                [-94, 0, 94],
+                lambda d, h, y=y: stripe(y + d + 76 - abs(h) * 0.81, 544 + h),
+                s < 0,
+            )
+        for a, b in [(0, 161), (526, 754)]:
+            model.grid(BLACK, [a, b], [533, 555], stripe, s < 0)
+
+
 def shell():
+    if car == "Taxi":
+        taxi()
     for s in (-1, 1):
         edges = flanks(s)
         if lod < 2:
@@ -1109,13 +1168,13 @@ def reference(path):
             slot.material = m
 
 
-args = sys.argv[sys.argv.index("--") + 1 :]
 out = Path(args[0])
 out.mkdir(parents=True, exist_ok=True)
 bpy.ops.wm.read_factory_settings(use_empty=True)
 for mat in (PAINT, GLASS, HEAD, TAIL, "Trim", "Wheel"):
     material(mat)
 stats: dict = {"hub_m": [[s * TRACK / 1000, y / 1000, HUB / 1000] for s in (-1, 1) for y in AXLES]}
+stats.update(car=car, wheel=wheel_name, tint=COLOURS[car], plate=PLATE_INDEX)
 levels = []
 stats["assembled_triangles"] = {}
 for lod in range(3):
@@ -1123,10 +1182,10 @@ for lod in range(3):
     suffix = "" if not lod else f"_LOD{lod}"
     model = Mesh(["Trim", PAINT, GLASS, HEAD, TAIL])
     shell()
-    body = model.finish("Saloon" + suffix)
+    body = model.finish(car + suffix)
     model = Mesh(["Wheel"])
     wheel()
-    rim = model.finish("SaloonWheel" + suffix)
+    rim = model.finish(wheel_name + suffix)
     for obj in (body, rim):
         stats[obj.name] = export(obj)
         obj.hide_render = True
