@@ -130,6 +130,14 @@ def test_steam_step2_user_visual_and_pack_choices():
     assert "-RideTimeOfDay=2" in s13_args
     assert f"-RideDrone={bt.STEAM_FINALE_DRONE}" in s13_args
 
+    # Most shots (9/13) use the real in-game chase or cockpit camera rather than cinematic rails.
+    ingame_cams = [
+        s.name
+        for s in bt.STEAM_SHOTS
+        if not any(a.startswith(("-RideCine=", "-RideDrone=")) for a in s.extra_args)
+    ]
+    assert len(ingame_cams) >= 9, f"too many cinematic shots: only {len(ingame_cams)} in-game"
+
 
 def test_steam_start_metres_table_and_overrides():
     bt = _load_module()

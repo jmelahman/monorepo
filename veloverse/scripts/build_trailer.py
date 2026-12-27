@@ -483,8 +483,6 @@ STEAM_SHOTS: list[Shot] = [
             "-RideBike=road_midnight",
             "-RideTimeOfDay=2",
             "-RideWeather=1",
-            # Subtle lake-side rear-3/4 to break dead-centre symmetry (fallback: plain -RideView=2).
-            "-RideCine=track,-6.8,-1.8,1.9,1.2,58",
         ],
         settle_sec=10.0,
         hud=True,
@@ -530,7 +528,7 @@ STEAM_SHOTS: list[Shot] = [
         "s03_coast_turnout_hud",
         steam_span(2),
         [
-            # Sweeping Big Sur cliff curve (+38.7 deg) instead of straight 8780 m; hits Bar 4 drop.
+            # Sweeping Big Sur cliff curve (+38.7 deg) in real chase view; hits Bar 4 bass drop.
             _start_arg("s03_coast_turnout_hud"),
             "-RideWatts=210",
             "-RideView=2",
@@ -539,7 +537,6 @@ STEAM_SHOTS: list[Shot] = [
             "-RideTimeOfDay=2",
             "-RideWeather=1",
             "-RideSunPitch=34",
-            "-RideCine=track,-6.5,-2.0,2.1,1.3,58",
         ],
         settle_sec=12.0,
         hud=True,
@@ -620,7 +617,7 @@ STEAM_SHOTS: list[Shot] = [
         steam_span(6),
         [
             # Sunlit lush green Vael valley descent (38850 m, well before the Frostholm paint
-            # border) with snow peaks visible ahead and rear-3/4 offset.
+            # border) with snow peaks visible ahead, in real chase view.
             _start_arg("s07_vael_tower_hud"),
             "-RideWatts=205",
             "-RideView=2",
@@ -630,7 +627,6 @@ STEAM_SHOTS: list[Shot] = [
             "-RideWeather=1",
             "-RideSunYaw=-25",
             "-RideSunPitch=54",
-            "-RideCine=track,-7.5,-2.2,2.2,1.3,58",
         ],
         settle_sec=12.0,
         hud=True,
@@ -649,8 +645,6 @@ STEAM_SHOTS: list[Shot] = [
             "-RideBike=gravel_ochre",
             "-RideTimeOfDay=2",
             "-RideWeather=3",
-            # Rear-right offset into the -40.3 deg snow bend.
-            "-RideCine=track,-7.0,1.8,2.2,1.3,58",
         ],
         settle_sec=12.0,
         hud=True,
@@ -676,7 +670,6 @@ STEAM_SHOTS: list[Shot] = [
             "-RideWeather=1",
             "-RideSunPitch=30",
             "-RideTreeCull=900",
-            "-RideCine=track,-6.2,-1.4,1.9,1.2,58",
         ],
         settle_sec=26.0,
         hud=True,
