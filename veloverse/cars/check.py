@@ -31,6 +31,7 @@ for stem in ("Saloon", "SaloonWheel"):
         assert min(alpha) < 0.21 and max(alpha) > 0.60
         points = [obj.matrix_world @ v.co for v in mesh.vertices]
         if stem == "Saloon":
+            assert sum(loop.uv.x > 0.01 for loop in mesh.uv_layers[0].data) == 8
             assert max(abs(p.x) for p in points) <= 1.10
             assert max(abs(p.y) for p in points) <= 2.43
             assert 1.4 < max(p.z for p in points) < 1.6

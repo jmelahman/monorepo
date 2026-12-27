@@ -22,6 +22,8 @@ GUN = (0.096, 0.112, 0.129, 0.3)
 RUBBER = (0.012, 0.013, 0.014, 0.57)
 WHITE = (0.72, 0.79, 0.81, 0.28)
 AMBER = (0.94, 0.24, 0.014, 0.29)
+PLATE = (0.81, 0.82, 0.76, 0.39)
+PLATE_INDEX = 0
 HUB = 343
 AXLES = (-1380, 1380)
 TRACK = 792
@@ -41,7 +43,28 @@ def material(name):
         vc = nodes.new("ShaderNodeVertexColor")
         vc.layer_name = "Finish"
         link = m.node_tree.links.new
-        link(vc.outputs[0], p.inputs["Base Color"])
+        base = vc.outputs[0]
+        if name == "Trim":
+            uv = nodes.new("ShaderNodeTexCoord").outputs["UV"]
+            shift = nodes.new("ShaderNodeVectorMath")
+            shift.operation = "ADD"
+            shift.inputs[1].default_value = (0, -PLATE_INDEX / 8, 0)
+            link(uv, shift.inputs[0])
+            tex = nodes.new("ShaderNodeTexImage")
+            tex.image = registrations()
+            link(shift.outputs[0], tex.inputs[0])
+            mask = nodes.new("ShaderNodeMath")
+            mask.operation = "GREATER_THAN"
+            mask.inputs[1].default_value = 0.01
+            separate = nodes.new("ShaderNodeSeparateXYZ")
+            link(uv, separate.inputs[0])
+            link(separate.outputs[0], mask.inputs[0])
+            select = nodes.new("ShaderNodeMixRGB")
+            link(mask.outputs[0], select.inputs[0])
+            link(base, select.inputs[1])
+            link(tex.outputs[0], select.inputs[2])
+            base = select.outputs[0]
+        link(base, p.inputs["Base Color"])
         link(vc.outputs[1], p.inputs["Roughness"])
         test = nodes.new("ShaderNodeMath")
         test.operation = "LESS_THAN"
@@ -139,6 +162,7 @@ class Mesh:
         for slot in self.slots:
             mesh.materials.append(bpy.data.materials[slot])
         colors = mesh.color_attributes.new(name="Finish", type="FLOAT_COLOR", domain="CORNER")
+        uv = mesh.uv_layers.new(name="Plate", do_init=False)
         for poly, (mat, smooth) in zip(mesh.polygons, self.info, strict=True):
             poly.use_smooth = smooth
             if isinstance(mat, str):
@@ -146,6 +170,13 @@ class Mesh:
             else:
                 for i in poly.loop_indices:
                     colors.data[i].color = mat
+                if mat == PLATE:
+                    for i, (u, v) in zip(
+                        poly.loop_indices,
+                        [(0.025, 0.885), (0.975, 0.885), (0.975, 0.99), (0.025, 0.99)],
+                        strict=True,
+                    ):
+                        uv.data[i].uv = (u, v)
         mesh.update()
         assert not mesh.validate()
         obj = bpy.data.objects.new(name, mesh)
@@ -207,6 +238,12 @@ def side(y, z):
             [(0, 907), (0.35, 905), (0.46, 911), (0.53, 912), (0.82, 888), (1, 822)],
             (z - 738) / (h - 738),
         )
+    # Fade the sharp belt crease into a single radius before the wing
+    # turns the corner. Keep the deck and wheel opening endpoints fixed.
+    if y > 1510 and z > 738:
+        t = (z - 738) / (h - 738)
+        blend = min(1, (y - 1510) / 300)
+        x = mix(x, 907 - 85 * t**3, blend * blend * (3 - 2 * blend))
     return (
         x
         + 22 * exp(-(((abs(y) - 1380) / 365) ** 2)) * min(1, (h - z) / 110)
@@ -470,55 +507,69 @@ def cross():
     return [-1, -0.998, -0.992, *span(-0.978, 0.978, [28, 14, 6][lod]), 0.992, 0.998, 1]
 
 
+def registrations():
+    # One 8-row atlas. UV0 points at the top row; move down an eighth
+    # per registration in the Trim material (Blender V runs upwards).
+    from array import array
+
+    # Pen paths on a 4 x 6 grid. Spaces separate strokes.
+    letters = {
+        "V": "002640",
+        "L": "000646",
+        "R": "06003041423303 2346",
+        "H": "0006 0343 4046",
+        "K": "0006 400346",
+        "T": "0040 2026",
+        "0": "011030414536160501",
+        "2": "01103041420646",
+        "3": "003041423343453606 1333",
+        "4": "400444 4046",
+        "5": "4000033344453606",
+        "7": "004016",
+        "8": "13334241301001021304051636454433",
+        "9": "43330301103041453616",
+    }
+    plates = (
+        "VVL 720",
+        "KTT 485",
+        "HLV 932",
+        "RVK 274",
+        "LHR 508",
+        "VTL 870",
+        "KHL 352",
+        "RVT 043",
+    )
+    image = bpy.data.images.new("Registrations", 512, 1024, alpha=False)
+    pixels = array("f", (0.92, 0.93, 0.89, 1)) * (512 * 1024)
+    ink = array("f", (0.05, 0.06, 0.08, 1)) * 9
+    for index, reg in enumerate(plates):
+        for column, c in enumerate(reg):
+            for path in letters.get(c, "").split():
+                points = [
+                    (int(a) * 9, int(b) * 10) for a, b in zip(path[::2], path[1::2], strict=True)
+                ]
+                for (a, b), (u, v) in itertools.pairwise(points):
+                    for t in span(0, 1, max(abs(u - a), abs(v - b))):
+                        x = 54 + column * 60 + round(mix(a, u, t))
+                        y = 1023 - index * 128 - 33 - round(mix(b, v, t))
+                        for j in range(y - 4, y + 5):
+                            pos = 4 * (j * 512 + x)
+                            pixels[pos : pos + 36] = ink
+    image.pixels.foreach_set(pixels)
+    image.filepath_raw = str(out / "Registrations.png")
+    image.file_format = "PNG"
+    image.save()
+    return image
+
+
 def plate(s, y, z):
-    # Flat aluminium blank, 520 x 110 x 2 mm. Local X reads left-to-right.
     def point(x, h, d=0):
         return (-s * x, s * (y + d), z + h)
 
-    model.grid((0.81, 0.82, 0.76, 0.39), [-260, 260], [-55, 55], point)
-    if lod == 2:
-        return
-    rim = [(-260, -55), (260, -55), (260, 55), (-260, 55), (-260, -55)]
-    model.grid(GUN, rim, [0, -2], lambda p, d: point(*p, d), smooth=False)
-    # Bespoke block lettering, flush ink quads a fraction above the blank.
-    glyphs = {
-        "V": [(-21, 34), (0, -34), (21, 34)],
-        "L": [(-18, 34), (-18, -34), (18, -34)],
-        "7": [(-20, 34), (20, 34), (-10, -34)],
-        "2": [
-            (-19, 23),
-            (-12, 34),
-            (13, 34),
-            (19, 27),
-            (19, 12),
-            (-19, -27),
-            (-19, -34),
-            (20, -34),
-        ],
-        "0": [
-            (-19, -24),
-            (-19, 24),
-            (-11, 34),
-            (11, 34),
-            (19, 24),
-            (19, -24),
-            (11, -34),
-            (-11, -34),
-            (-19, -24),
-        ],
-    }
-    for j, c in enumerate("VVL 720"):
-        for (a, b), (u, v) in itertools.pairwise(glyphs.get(c, [])):
-            direction = Vector((u - a, v - b)).normalized()
-
-            def stroke(t, w, a=a, b=b, u=u, v=v, r=direction, j=j):
-                return point(
-                    60 * (j - 3) + mix(a, u, t) + (2 * t - 1) * 3 * r.x - w * r.y,
-                    mix(b, v, t) + (2 * t - 1) * 3 * r.y + w * r.x,
-                    0.25,
-                )
-
-            model.grid(BLACK, [0, 1], [-5, 5], stroke)
+    model.grid(PLATE, [-260, 260], [-55, 55], point)
+    if lod < 2:
+        rim = [(-260, -55), (260, -55), (260, 55), (-260, 55), (-260, -55)]
+        model.grid(GUN, rim, [0, -2], lambda p, d: point(*p, d), smooth=False)
 
 
 def fascia(s, sign, edges):
@@ -699,7 +750,7 @@ def fascia(s, sign, edges):
     def deck_point(u, y):
         # Keep the shut line broad at the glass and roughly aligned with
         # the lamp edge instead of pinching it towards the centre.
-        fraction = 0.84 if front else 0.56
+        fraction = 0.84 if front else 390 / side(y, belt(y))
         x = fraction * u / lid if u <= lid else mix(fraction, 1, (u - lid) / (1200 - lid))
         return deck(y, sign * x)
 
@@ -957,7 +1008,7 @@ def assemble(body, rim):
 def studio():
     sc = bpy.context.scene
     sc.render.engine = "CYCLES"
-    sc.cycles.samples = 24
+    sc.cycles.samples = 10
     sc.cycles.use_denoising = True
     sc.render.resolution_x = 1440
     sc.render.resolution_y = 900
