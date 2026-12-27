@@ -100,9 +100,12 @@ def _load_scratch():
 scratch = _load_scratch()
 OUT_ROOT = os.environ.get("OC_TRAILER_OUT") or scratch.scratch_path("trailer")
 DEFAULT_MUSIC = os.path.join(OUT_ROOT, "Nocturnal Pulse.wav")
-STEAM_MUSIC = os.path.expanduser("~/.cache/veloverse-suno/canopy_pause_take1.wav")
-STEAM_MUSIC_OFFSET = 0.115  # measured first downbeat (docs/audio/suno-tracks.md)
-STEAM_BAR = 2.5  # 96 BPM -> 2.500 s per bar, 1.250 s half-bar
+# Local working track (105.87 BPM -> 2.2669 s/bar, 1.1335 s half-bar, first beat at 0.130 s).
+# Provenance is not yet confirmed: keep outside git and do not add it to CREDITS.txt.
+STEAM_MUSIC = os.environ.get("OC_STEAM_MUSIC") or os.path.expanduser("~/Downloads/Open-Quest.wav")
+STEAM_MUSIC_OFFSET = 0.130  # measured first downbeat of Open-Quest.wav
+STEAM_BPM = 105.87
+STEAM_BAR = 240.0 / STEAM_BPM  # ~2.2669 s per bar (~1.1335 s half-bar)
 STEAM_VIDEO_KBPS = 9000
 STEAM_MIN_KBPS = 6500
 STEAM_MAX_KBPS = 14000
@@ -360,33 +363,110 @@ SHOTS: list[Shot] = [
 
 
 # ---------------------------------------------------------------------------
-# v1.1 Steam gameplay trailer (60.00 s = 24 bars @ 96 BPM, canopy_pause_take1.wav)
+# v1.1 Steam gameplay trailer — Step 2 retake plan
+# 49.87 s = 22.0 bars @ 105.87 BPM (Open-Quest.wav, offset 0.130 s; unconfirmed
+# provenance — local only, not committed or credited).
 # Matches steam-release/trailer/SHOTS.md: world-first, rider small/from behind,
-# zero face close-ups, first 10 s legible without sound, 79.2% HUD-on gameplay,
-# all five named regions (two landmasses joined by two bridges), rain spray, falling snow,
-# RoboPacers, workout HUD, relocated
-# lighthouse. Zero spaces inside any Unreal CLI argument.
+# zero face close-ups, first ~9 s legible without sound, 75.0% HUD-on gameplay,
+# all five named regions (two landmasses joined by two bridges), rain spray,
+# falling snow, 2-abreast staggered packs (-RidePacer=2), bright midday workout,
+# warm golden peloton + lighthouse finale. Zero spaces inside any Unreal CLI arg.
+#
+# Key musical cues:
+#   - Bar  4.0 ( 9.07 s): bass drop lands on s03_coast_turnout_hud (Coast cliff bend)
+#   - Bar  8.5 (19.27 s): s06_vael_valley_wide holds full 2.0 bars (4.53 s)
+#   - Bar 12.0 (27.20 s): downbeat lands on s08_frostholm_snow
+#   - Bar 18.5 (41.94 s): s12_harbor_peloton_eve (1.5 bars = 3.40 s) builds to drop
+#   - Bar 20.0 (45.34 s): final drop = Outro (s13_finale_lighthouse + title card)
 # ---------------------------------------------------------------------------
-STEAM_CUTS = (
-    0.0,
-    5.0,
-    10.0,
-    15.0,
-    20.0,
-    23.75,
-    28.75,
-    33.75,
-    38.75,
-    42.5,
-    47.5,
-    52.5,
-    55.0,
-    60.0,
+STEAM_CUT_BARS: tuple[float, ...] = (
+    0.0,  # s01_harbor_open        (2.0 bars = 4.53 s)
+    2.0,  # s02_vael_bridge_pack   (2.0 bars = 4.53 s)
+    4.0,  # s03_coast_turnout_hud  (1.5 bars = 3.40 s)  <- Bar 4 bass drop
+    5.5,  # s04_greenwood_descent  (1.5 bars = 3.40 s)
+    7.0,  # s05_greenwood_cockpit  (1.5 bars = 3.40 s)
+    8.5,  # s06_vael_valley_wide   (2.0 bars = 4.53 s)  <- full 2 bars (user choice)
+    10.5,  # s07_vael_tower_hud     (1.5 bars = 3.40 s)
+    12.0,  # s08_frostholm_snow     (1.5 bars = 3.40 s)  <- Bar 12 downbeat
+    13.5,  # s09_moor_hud           (1.5 bars = 3.40 s)
+    15.0,  # s10_coast_rain_spray   (1.5 bars = 3.40 s)
+    16.5,  # s11_harbor_workout     (2.0 bars = 4.53 s)
+    18.5,  # s12_harbor_peloton_eve (1.5 bars = 3.40 s)  <- builds into Bar 20
+    20.0,  # s13_finale_lighthouse  (2.0 bars = 4.53 s)  <- Bar 20 final drop = outro
+    22.0,  # end                    (22.0 bars = 49.87 s)
 )
+STEAM_CUTS: tuple[float, ...] = tuple(b * STEAM_BAR for b in STEAM_CUT_BARS)
+
+# Start points (tour metres along The Grand Tour) — kept in one table because world rebuilds
+# shift road metres slightly. Edit here or pass --starts shot=metre,... after checking stills.
+STEAM_START_METRES: dict[str, int] = {
+    "s01_harbor_open": 72680,
+    "s02_vael_bridge_pack": 26750,
+    "s03_coast_turnout_hud": 13000,
+    "s04_greenwood_descent": 19535,
+    "s05_greenwood_cockpit": 25500,
+    "s06_vael_valley_wide": 36200,
+    "s07_vael_tower_hud": 38680,
+    "s08_frostholm_snow": 40265,
+    "s09_moor_hud": 62950,
+    "s10_coast_rain_spray": 10050,
+    "s11_harbor_workout": 71100,
+    "s12_harbor_peloton_eve": 73200,
+}
+
+# Finale drone path targeting the relocated lighthouse (3451, 2212, 8) in the lower-right third.
+STEAM_FINALE_DRONE = "3740,2060,26,3380,2240,14,3650,2100,32,3320,2260,16"
 
 
 def steam_span(i: int) -> float:
     return STEAM_CUTS[i + 1] - STEAM_CUTS[i]
+
+
+def _start_arg(name: str) -> str:
+    return f"-RideStart={STEAM_START_METRES[name]}"
+
+
+def parse_start_overrides(spec: str) -> dict[str, int]:
+    """Parse 'shot1=12345,shot2=67890' into a dict of shot-name -> integer tour metre."""
+    overrides: dict[str, int] = {}
+    if not spec.strip():
+        return overrides
+    for item in spec.split(","):
+        item = item.strip()
+        if not item:
+            continue
+        if "=" not in item:
+            raise ValueError(f"Invalid --starts entry {item!r}; expected shot_name=metre")
+        name, val = item.split("=", 1)
+        name = name.strip()
+        metre = round(float(val.strip()))
+        if metre < 0:
+            raise ValueError(f"Negative start metre for {name}: {metre}")
+        overrides[name] = metre
+    return overrides
+
+
+def apply_start_overrides(shots: list[Shot], overrides: dict[str, int]) -> list[Shot]:
+    """Return a copy of shots with -RideStart= replaced for any shot named in overrides."""
+    if not overrides:
+        return list(shots)
+    known = {s.name for s in shots}
+    unknown = sorted(set(overrides) - known)
+    if unknown:
+        raise ValueError(f"Unknown shot name(s) in --starts: {', '.join(unknown)}")
+    out: list[Shot] = []
+    for s in shots:
+        if s.name not in overrides:
+            out.append(s)
+            continue
+        if not any(a.startswith("-RideStart=") for a in s.extra_args):
+            raise ValueError(f"{s.name} does not use -RideStart= (drone shot)")
+        new_args = [
+            f"-RideStart={overrides[s.name]}" if a.startswith("-RideStart=") else a
+            for a in s.extra_args
+        ]
+        out.append(replace(s, extra_args=new_args))
+    return out
 
 
 STEAM_SHOTS: list[Shot] = [
@@ -394,7 +474,7 @@ STEAM_SHOTS: list[Shot] = [
         "s01_harbor_open",
         steam_span(0),
         [
-            "-RideStart=72705",
+            _start_arg("s01_harbor_open"),
             "-RideWatts=215",
             "-RideFtp=260",
             "-RideView=2",
@@ -402,12 +482,14 @@ STEAM_SHOTS: list[Shot] = [
             "-RideBike=road_midnight",
             "-RideTimeOfDay=2",
             "-RideWeather=1",
+            # Subtle lake-side rear-3/4 to break dead-centre symmetry (fallback: plain -RideView=2).
+            "-RideCine=track,-6.8,-1.8,1.9,1.2,58",
         ],
         settle_sec=10.0,
         hud=True,
         story_text="Ride a whole world from home.",
         story_start=0.25,
-        story_dur=3.9,
+        story_dur=3.60,
         story_pos="upper",
         story_fade=0.35,
         batch=1,
@@ -417,11 +499,12 @@ STEAM_SHOTS: list[Shot] = [
         "s02_vael_bridge_pack",
         steam_span(1),
         [
-            "-RideStart=26750",
+            _start_arg("s02_vael_bridge_pack"),
             "-RideWatts=200",
             "-RideView=2",
             "-RideBody=male",
             "-RideBike=road_midnight",
+            # Staggered 5-rider echelon (at most 2 abreast; never 3-wide/3-deep).
             "-RidePacer=2",
             "-RideTimeOfDay=1",
             "-RideWeather=1",
@@ -433,8 +516,8 @@ STEAM_SHOTS: list[Shot] = [
         settle_sec=10.0,
         hud=True,
         story_text="Five regions. One open road.",
-        story_start=0.35,
-        story_dur=3.9,
+        story_start=0.30,
+        story_dur=3.55,
         story_pos="upper",
         story_fade=0.35,
         batch=1,
@@ -444,7 +527,8 @@ STEAM_SHOTS: list[Shot] = [
         "s03_coast_turnout_hud",
         steam_span(2),
         [
-            "-RideStart=8780",
+            # Sweeping Big Sur cliff curve (+38.7 deg) instead of straight 8780 m; hits Bar 4 drop.
+            _start_arg("s03_coast_turnout_hud"),
             "-RideWatts=210",
             "-RideView=2",
             "-RideBody=female",
@@ -452,6 +536,7 @@ STEAM_SHOTS: list[Shot] = [
             "-RideTimeOfDay=2",
             "-RideWeather=1",
             "-RideSunPitch=34",
+            "-RideCine=track,-6.5,-2.0,2.1,1.3,58",
         ],
         settle_sec=12.0,
         hud=True,
@@ -462,7 +547,7 @@ STEAM_SHOTS: list[Shot] = [
         "s04_greenwood_descent",
         steam_span(3),
         [
-            "-RideStart=19535",
+            _start_arg("s04_greenwood_descent"),
             "-RideWatts=210",
             "-RideView=2",
             "-RideBody=male",
@@ -484,7 +569,7 @@ STEAM_SHOTS: list[Shot] = [
         "s05_greenwood_cockpit",
         steam_span(4),
         [
-            "-RideStart=25500",
+            _start_arg("s05_greenwood_cockpit"),
             "-RideWatts=205",
             "-RideFtp=260",
             "-RideView=1",
@@ -492,12 +577,13 @@ STEAM_SHOTS: list[Shot] = [
             "-RideBike=endurance_jade",
             "-RideTimeOfDay=2",
             "-RideWeather=1",
+            "-RideSunPitch=38",
         ],
         settle_sec=12.0,
         hud=True,
         story_text="Connect your smart trainer.",
-        story_start=0.35,
-        story_dur=2.8,
+        story_start=0.25,
+        story_dur=2.65,
         story_pos="upper",
         story_fade=0.35,
         batch=2,
@@ -507,16 +593,18 @@ STEAM_SHOTS: list[Shot] = [
         "s06_vael_valley_wide",
         steam_span(5),
         [
-            "-RideStart=36200",
+            # High bird's-eye Vael angle well above pine tops (z=11.5 m, valley-side offset) with
+            # warm cross-light instead of backlit SunYaw=144; kept at full 2.0 bars per user.
+            _start_arg("s06_vael_valley_wide"),
             "-RideWatts=195",
             "-RideView=2",
             "-RideBody=female",
             "-RideBike=road_midnight",
-            "-RideTimeOfDay=1",
+            "-RideTimeOfDay=2",
             "-RideWeather=1",
-            "-RideSunYaw=144",
-            "-RideSunPitch=15",
-            "-RideCine=track,-26,2,5.5,5.2,48",
+            "-RideSunYaw=-120",
+            "-RideSunPitch=28",
+            "-RideCine=track,-24,-4.5,11.5,2.5,52",
         ],
         settle_sec=10.0,
         hud=False,
@@ -527,14 +615,17 @@ STEAM_SHOTS: list[Shot] = [
         "s07_vael_tower_hud",
         steam_span(6),
         [
-            "-RideStart=38680",
+            # Cross-lit Vael tower descent with offset rear-3/4 (lifts shadow crush from v1).
+            _start_arg("s07_vael_tower_hud"),
             "-RideWatts=205",
             "-RideView=2",
             "-RideBody=male",
             "-RideBike=endurance_jade",
             "-RideTimeOfDay=2",
             "-RideWeather=1",
-            "-RideSunPitch=28",
+            "-RideSunYaw=-110",
+            "-RideSunPitch=34",
+            "-RideCine=track,-7.5,-2.2,2.2,1.3,58",
         ],
         settle_sec=12.0,
         hud=True,
@@ -545,7 +636,7 @@ STEAM_SHOTS: list[Shot] = [
         "s08_frostholm_snow",
         steam_span(7),
         [
-            "-RideStart=40265",
+            _start_arg("s08_frostholm_snow"),
             "-RideWatts=225",
             "-RideFtp=260",
             "-RideView=2",
@@ -553,12 +644,14 @@ STEAM_SHOTS: list[Shot] = [
             "-RideBike=gravel_ochre",
             "-RideTimeOfDay=2",
             "-RideWeather=3",
+            # Rear-right offset into the -40.3 deg snow bend.
+            "-RideCine=track,-7.0,1.8,2.2,1.3,58",
         ],
         settle_sec=12.0,
         hud=True,
         story_text="Sun, rain and snow.",
-        story_start=0.35,
-        story_dur=3.7,
+        story_start=0.25,
+        story_dur=2.65,
         story_pos="upper",
         story_fade=0.35,
         batch=3,
@@ -568,7 +661,7 @@ STEAM_SHOTS: list[Shot] = [
         "s09_moor_hud",
         steam_span(8),
         [
-            "-RideStart=62950",
+            _start_arg("s09_moor_hud"),
             "-RideWatts=230",
             "-RideFtp=260",
             "-RideView=2",
@@ -578,6 +671,7 @@ STEAM_SHOTS: list[Shot] = [
             "-RideWeather=1",
             "-RideSunPitch=30",
             "-RideTreeCull=900",
+            "-RideCine=track,-6.2,-1.4,1.9,1.2,58",
         ],
         settle_sec=26.0,
         hud=True,
@@ -588,7 +682,7 @@ STEAM_SHOTS: list[Shot] = [
         "s10_coast_rain_spray",
         steam_span(9),
         [
-            "-RideStart=10050",
+            _start_arg("s10_coast_rain_spray"),
             "-RideWatts=240",
             "-RideView=2",
             "-RideBody=female",
@@ -602,25 +696,27 @@ STEAM_SHOTS: list[Shot] = [
         island="The Coast",
     ),
     Shot(
-        "s11_harbor_workout_evening",
+        "s11_harbor_workout",
         steam_span(10),
         [
-            "-RideStart=71000",
+            # Bright midday clear Harbor approach bend so the structured workout HUD reads cleanly
+            # (rain is already featured in s10).
+            _start_arg("s11_harbor_workout"),
             "-RideWatts=205",
             "-RideView=1",
             "-RideBody=male",
             "-RideBike=endurance_jade",
-            "-RideTimeOfDay=3",
-            "-RideWeather=3",
-            "-RideSunPitch=5.5",
+            "-RideTimeOfDay=2",
+            "-RideWeather=1",
+            "-RideSunPitch=32",
             "-RideWorkout=Sweet",
             "-RideWorkoutSkip=615",
         ],
         settle_sec=12.0,
         hud=True,
         story_text="Structured workouts. Built in.",
-        story_start=0.35,
-        story_dur=3.7,
+        story_start=0.30,
+        story_dur=3.55,
         story_pos="upper",
         story_fade=0.35,
         batch=4,
@@ -630,18 +726,23 @@ STEAM_SHOTS: list[Shot] = [
         "s12_harbor_peloton_eve",
         steam_span(11),
         [
-            "-RideStart=73200",
-            "-RideWatts=210",
+            # 2-abreast staggered pack (-RidePacer=2, 155 W matches 2.0 W/kg pacer during 14 s
+            # settle), warm 13 deg late-afternoon gold (not burnt-orange 6.5 deg), wider rear-left
+            # lake-side track keeping every rider inside the frame. Builds into Bar 20 drop.
+            _start_arg("s12_harbor_peloton_eve"),
+            "-RideWatts=155",
             "-RideFtp=260",
             "-RideView=2",
             "-RideBody=female",
             "-RideBike=road_midnight",
-            "-RidePacer=3",
+            "-RidePacer=2",
             "-RideTimeOfDay=3",
             "-RideWeather=1",
-            "-RideSunPitch=6.5",
+            "-RideSunPitch=13",
+            "-RideSunYaw=55",
+            "-RideCine=track,-9.5,-2.6,2.8,1.5,56",
         ],
-        settle_sec=10.0,
+        settle_sec=14.0,
         hud=False,
         batch=4,
         island="Harbor",
@@ -650,18 +751,20 @@ STEAM_SHOTS: list[Shot] = [
         "s13_finale_lighthouse",
         steam_span(12),
         [
+            # Warm bright golden-hour lighthouse drone (SunPitch=12, FogMul=0.40) landing on the
+            # Bar 20 final drop; upper-sky title card leaves lower 58% (bay + lighthouse) bright.
             "-RideTimeOfDay=3",
             "-RideWeather=1",
-            "-RideSunYaw=342",
-            "-RideSunPitch=5",
-            "-RideFogMul=0.55",
+            "-RideSunYaw=332",
+            "-RideSunPitch=12",
+            "-RideFogMul=0.40",
             "-RideTreeCull=900",
-            "-RideDrone=3920,1980,32,3320,2260,18,3820,2040,40,3100,2340,28",
+            f"-RideDrone={STEAM_FINALE_DRONE}",
         ],
         settle_sec=10.0,
         hud=False,
-        fade_in=0.45,
-        fade_out=1.3,
+        fade_in=0.35,
+        fade_out=1.20,
         title_overlay=True,
         batch=4,
         island="Harbor",
@@ -1013,10 +1116,13 @@ def _resolve_steam_music(override: str | None = None) -> tuple[str | None, float
         return override, STEAM_MUSIC_OFFSET
     if os.path.exists(STEAM_MUSIC):
         return STEAM_MUSIC, STEAM_MUSIC_OFFSET
-    # Fall back to the prepared in-game menu loop (already starts at the 0.115 s downbeat).
-    menu_alt = _resolve_audio_path("menu_alt.wav")
-    if menu_alt:
-        return menu_alt, 0.0
+    # Check common local folders without silently substituting a different-BPM track.
+    for cand in (
+        os.path.expanduser("~/Music/veloverse-suno/Open-Quest.wav"),
+        os.path.expanduser("~/.cache/veloverse-suno/Open-Quest.wav"),
+    ):
+        if os.path.exists(cand):
+            return cand, STEAM_MUSIC_OFFSET
     return STEAM_MUSIC, STEAM_MUSIC_OFFSET
 
 
@@ -1278,7 +1384,7 @@ STEAM_BIKE_PROFILES: dict[str, dict] = {
         "surface": "gravel",
         "speed_kmh": 36.0,
         "pedaling": True,
-        "camera_gain": 0.50,
+        "camera_gain": 0.42,
         "offset_sec": 0.5,
     },
     "s07_vael_tower_hud": {
@@ -1309,8 +1415,8 @@ STEAM_BIKE_PROFILES: dict[str, dict] = {
         "camera_gain": 0.95,
         "offset_sec": 2.9,
     },
-    "s11_harbor_workout_evening": {
-        "surface": "wet_asphalt",
+    "s11_harbor_workout": {
+        "surface": "asphalt",
         "speed_kmh": 26.0,
         "pedaling": True,
         "camera_gain": 1.10,
@@ -1318,9 +1424,9 @@ STEAM_BIKE_PROFILES: dict[str, dict] = {
     },
     "s12_harbor_peloton_eve": {
         "surface": "concrete",
-        "speed_kmh": 26.0,
+        "speed_kmh": 25.0,
         "pedaling": True,
-        "camera_gain": 0.85,
+        "camera_gain": 0.78,
         "offset_sec": 1.8,
     },
     "s13_finale_lighthouse": {
@@ -1580,18 +1686,23 @@ def _build_steam_soundtrack(
             level_smooth=True,
         )
 
-    if r := shot_range("s10_coast_rain_spray", "s11_harbor_workout_evening"):
-        # Continuous rain across both rain shots (10.8 s < 12 s loop, zero repeat).
+    # Rain covers only shots actually filmed in rain (s10 in Step 2; legacy
+    # s11_harbor_workout_evening if passed via --sound-only). Clear s11_harbor_workout
+    # joins the continuous dry Harbor water bed.
+    rain_names = ["s10_coast_rain_spray"]
+    if "s11_harbor_workout_evening" in spans:
+        rain_names.append("s11_harbor_workout_evening")
+    if r := shot_range(*rain_names):
         # bed_rain.wav is 81% sub-300 Hz rumble, so high-pass at 550 Hz to bring out real
         # 1-6 kHz raindrop patter and notch out only the 6.95 kHz helmet-baffle resonance.
         add_stem(
             amb_bus,
             "bed_rain.wav",
             r[0] - 0.5,
-            r[1] + 0.5,
+            r[1] + 0.55,
             gain=0.60,
             fi=1.0,
-            fo=1.0,
+            fo=1.1,
             offset_sec=0.5,
             hp_hz=550.0,
             lp_hz=8500.0,
@@ -1613,18 +1724,23 @@ def _build_steam_soundtrack(
                 level_smooth=True,
             )
 
-    if r := shot_range("s12_harbor_peloton_eve", "s13_finale_lighthouse"):
-        # Continuous calm harbour water across s12 -> s13 (starts at 10.6 s past all wave spikes;
-        # distinct from s01's 2.8 s slice).
+    harbor_end_names = [
+        n
+        for n in ("s11_harbor_workout", "s12_harbor_peloton_eve", "s13_finale_lighthouse")
+        if n in spans
+    ]
+    if r := shot_range(*harbor_end_names):
+        # Continuous calm harbour water across dry Harbor finale shots (< 14.0 s loop, zero repeat).
+        # Offset 2.6 s skips the 1.5 s opening splash; level_smooth tames the 8.0 s swell.
         add_stem(
             amb_bus,
             "bed_harbour_lake.wav",
-            r[0] - 0.5,
+            r[0] - 0.55,
             r[1],
-            gain=0.47,
-            fi=1.0,
+            gain=0.50,
+            fi=1.1,
             fo=3.0,
-            offset_sec=10.6,
+            offset_sec=2.6,
             hp_hz=90.0,
             lp_hz=5800.0,
             level_smooth=True,
@@ -2148,9 +2264,11 @@ def assemble(
         if s.title_overlay:
             fade_st = max(0.0, s.seconds - s.fade_out)
             bg_in = f",fade=t=in:st=0:d={s.fade_in:.2f}" if s.fade_in > 0 else ""
+            title_in_st = min(1.2, max(0.6, s.seconds * 0.18))
+            title_in_d = min(1.0, max(0.6, s.seconds * 0.18))
             f_complex = (
                 f"[0:v]scale={width}:{height}:flags=lanczos,fps={out_fps}{bg_in}[bg];"
-                f"[1:v]format=rgba,fade=t=in:st=1.2:d=1.0:alpha=1[ov];"
+                f"[1:v]format=rgba,fade=t=in:st={title_in_st:.2f}:d={title_in_d:.2f}:alpha=1[ov];"
                 f"[bg][ov]overlay=0:0:shortest=1,"
                 f"fade=t=out:st={fade_st:.2f}:d={s.fade_out:.2f}[v]"
             )
@@ -2393,7 +2511,15 @@ def main() -> int:
     ap.add_argument(
         "--steam",
         action="store_true",
-        help="Use the v1.1 60 s Steam gameplay trailer shot list (steam-release/trailer/SHOTS.md)",
+        help="Use the v1.1 Steam gameplay trailer shot list (steam-release/trailer/SHOTS.md)",
+    )
+    ap.add_argument(
+        "--starts",
+        default="",
+        help=(
+            "Override -RideStart= tour metres per shot, e.g. "
+            "s01_harbor_open=72680,s03_coast_turnout_hud=13120"
+        ),
     )
     ap.add_argument(
         "--master",
@@ -2535,7 +2661,7 @@ def main() -> int:
         return 0
 
     if args.steam:
-        shots = STEAM_SHOTS
+        shots = apply_start_overrides(STEAM_SHOTS, parse_start_overrides(args.starts))
         width, height, cap_fps, out_fps = 1920, 1080, 30, 30
         tag = "steam_1080p"
         default_music, default_offset = _resolve_steam_music(args.music)
@@ -2549,7 +2675,7 @@ def main() -> int:
         )
         subtitle = STEAM_SUBTITLE
     else:
-        shots = SHOTS
+        shots = apply_start_overrides(SHOTS, parse_start_overrides(args.starts))
         width, height, cap_fps = (3840, 2160, 60) if args.master else (1920, 1080, 30)
         out_fps = 60
         tag = "teaser_v3_4k60" if args.master else "teaser_v3_1080p60"

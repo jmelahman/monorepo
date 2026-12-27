@@ -16,13 +16,18 @@ set -euo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO="$(cd "$HERE/.." && pwd)"
-TICKET="a-new-gameplay-trailer-shows-the-game-as-it-looks-now"
+TICKET="${OC_SCRATCH_TICKET:-the-steam-trailer-sounds-natural-and-its-weak-shots-are-retaken}"
 DEFAULT_OUT="$HOME/.cache/veloverse/scratch/$TICKET/trailer"
 
 DRY_RUN=0
 if [[ ${1:-} == "--dry-run" ]]; then
 	DRY_RUN=1
 	shift
+fi
+
+STARTS_ARGS=()
+if [[ -n ${OC_STEAM_STARTS:-} ]]; then
+	STARTS_ARGS=(--starts "$OC_STEAM_STARTS")
 fi
 
 MODE="${1:-}"
@@ -49,14 +54,15 @@ touch "$(dirname "$OUT_DIR")/.keep"
 if [[ $DRY_RUN == "1" ]]; then
 	if [[ $MODE == "cut" ]]; then
 		exec python3 "$REPO/scripts/build_trailer.py" --steam --assemble-only --dry-run \
-			--out-dir "$OUT_DIR"
+			"${STARTS_ARGS[@]}" --out-dir "$OUT_DIR"
 	fi
 	if [[ $MODE == "retake" ]]; then
 		exec python3 "$REPO/scripts/build_trailer.py" --steam --shots "$SHOT_SUBSET" \
-			--capture-only --encode-and-clean --min-free-gb 13 --dry-run --out-dir "$OUT_DIR"
+			--capture-only --encode-and-clean --min-free-gb 13 --dry-run \
+			"${STARTS_ARGS[@]}" --out-dir "$OUT_DIR"
 	fi
 	exec python3 "$REPO/scripts/build_trailer.py" --steam --batch "$MODE" --skip-existing \
-		--encode-and-clean --min-free-gb 13 --dry-run --out-dir "$OUT_DIR"
+		--encode-and-clean --min-free-gb 13 --dry-run "${STARTS_ARGS[@]}" --out-dir "$OUT_DIR"
 fi
 
 if [[ $MODE == "cut" ]]; then
@@ -67,10 +73,10 @@ if [[ $MODE == "cut" ]]; then
 	fi
 	if [[ -n $FF ]]; then
 		exec timeout 600 nix develop "$REPO" -c python3 "$REPO/scripts/build_trailer.py" \
-			--steam --assemble-only --out-dir "$OUT_DIR" --ffmpeg "$FF"
+			--steam --assemble-only "${STARTS_ARGS[@]}" --out-dir "$OUT_DIR" --ffmpeg "$FF"
 	fi
 	exec timeout 600 nix develop "$REPO" -c python3 "$REPO/scripts/build_trailer.py" \
-		--steam --assemble-only --out-dir "$OUT_DIR"
+		--steam --assemble-only "${STARTS_ARGS[@]}" --out-dir "$OUT_DIR"
 fi
 
 # Capture runs inside vv and sources ue_env.sh (sets ulimit -c 0 and warm writable DDC).
@@ -102,7 +108,9 @@ JSON
 export OC_TRAILER_OUT="$OUT_DIR"
 if [[ $MODE == "retake" ]]; then
 	exec timeout 1050 python3 -I "$REPO/scripts/build_trailer.py" --steam --shots "$SHOT_SUBSET" \
-		--capture-only --encode-and-clean --min-free-gb 13 --profile "$TRAILER_PROFILE" --out-dir "$OUT_DIR"
+		--capture-only --encode-and-clean --min-free-gb 13 --profile "$TRAILER_PROFILE" \
+		"${STARTS_ARGS[@]}" --out-dir "$OUT_DIR"
 fi
 exec timeout 1050 python3 -I "$REPO/scripts/build_trailer.py" --steam --batch "$MODE" \
-	--skip-existing --encode-and-clean --min-free-gb 13 --profile "$TRAILER_PROFILE" --out-dir "$OUT_DIR"
+	--skip-existing --encode-and-clean --min-free-gb 13 --profile "$TRAILER_PROFILE" \
+	"${STARTS_ARGS[@]}" --out-dir "$OUT_DIR"
