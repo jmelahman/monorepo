@@ -10,22 +10,41 @@ FOLDER = "/Game/Wildlife"
 ANIMALS = {
     **dict.fromkeys(("EweChalk", "EwePeat", "LambChalk", "LambPeat"), ("Graze", "Look", "Step")),
     **dict.fromkeys(("Gull", "Crow"), ("Glide", "Bank", "Flap", "Stand")),
-    **dict.fromkeys(("Cow", "Calf"), ("Graze", "Look", "Chew")),
+    **dict.fromkeys(("Cow", "Calf"), ("Graze", "Look", "Chew", "Walk")),
     **dict.fromkeys(("Stag", "Hind"), ("Graze", "Alert", "Walk")),
 }
+
+
+BIRDS = ("Crow", "Gull")
+
+
+def materials(name):
+    return [name] if name in BIRDS else [name, name + "Hair"]
+
+
+def textures(name):
+    return [f"T_{part}{suffix}.png" for part in materials(name) for suffix in ("", "_N", "_R")]
 
 
 def preflight(src):
     stats = {}
     for name, clips in ANIMALS.items():
-        for file in [f"{name}.fbx", f"{name}_LOD1.fbx", f"{name}_LOD2.fbx", f"T_{name}.png"]:
+        for file in [f"{name}.fbx", f"{name}_LOD1.fbx", f"{name}_LOD2.fbx", *textures(name)]:
             header = b"Kaydara FBX Binary" if file.endswith(".fbx") else b"\x89PNG\r\n\x1a\n"
             with (src / file).open("rb") as stream:
                 if stream.read(len(header)) != header:
                     raise ValueError(f"Invalid export: {file}")
         item = json.loads((src / f"{name}.json").read_text())
         full, mid, far = item["triangles"]
-        if not 0 < far < mid < full <= 25000 or not 1 <= item["bones"] <= 12:
+        budget = 5000 if name in BIRDS else 35000 if name in ("Cow", "Calf") else 20000
+        cards = item.get("cards", [])
+        if (
+            item.get("materials") != materials(name)
+            or len(cards) != 3
+            or not (cards == [0, 0, 0] if name in BIRDS else cards[0] > cards[1] > cards[2] == 0)
+        ):
+            raise ValueError(f"{name}: invalid material slots or card levels")
+        if not 0 < far < mid < full <= budget or not 1 <= item["bones"] <= 12:
             raise ValueError(f"{name}: unexpected mesh budget")
         if set(item["clips"]) != set(clips) or min(item["clips"].values()) <= 0:
             raise ValueError(f"{name}: incorrect takes")
@@ -38,7 +57,7 @@ def import_stage(src):
         folder = f"{FOLDER}/{name}"
         if lib.assets.does_directory_exist(folder) and not lib.assets.delete_directory(folder):
             raise RuntimeError(f"Cannot replace {folder}")
-        for file in (f"T_{name}.png", f"{name}.fbx"):
+        for file in (*textures(name), f"{name}.fbx"):
             task = unreal.AssetImportTask()
             task.filename = str(src / file)
             task.destination_path = folder
@@ -56,14 +75,38 @@ def rename(asset, folder, name):
         raise RuntimeError(f"Cannot rename {path} to {target}")
 
 
+def material(folder, part):
+    graph = lib.Graph("M_" + part, folder)
+    samples = []
+    for suffix, kind in (("", "colour"), ("_N", "normal"), ("_R", "masks")):
+        tex = unreal.load_asset(f"{folder}/T_{part}{suffix}")
+        if not isinstance(tex, unreal.Texture):
+            raise RuntimeError(f"Missing texture {part}{suffix}")
+        if suffix:
+            settings = unreal.TextureCompressionSettings
+            tex.set_editor_property(
+                "compression_settings",
+                settings.TC_NORMALMAP if suffix == "_N" else settings.TC_MASKS,
+            )
+            tex.set_editor_property("srgb", False)
+            if suffix == "_N":
+                tex.set_editor_property("flip_green_channel", True)
+            lib.assets.save_loaded_asset(tex, False)
+        samples.append(graph.sample(tex, kind=kind))
+    colour, normal, rough = samples
+    graph.material.set_editor_property("blend_mode", unreal.BlendMode.BLEND_MASKED)
+    graph.output(
+        colour=graph.mask(colour, "rgb"),
+        normal=normal,
+        rough=graph.mask(rough, "r"),
+        opacity_mask=graph.mask(colour, "a"),
+        specular=0.24,
+    )
+    return graph.finish(two_sided=True, opacity_mask_clip_value=0.31, used_with_skeletal_mesh=True)
+
+
 def assign_stage(src, stats):
     editor = unreal.get_editor_subsystem(unreal.SkeletalMeshEditorSubsystem)
-    graph = lib.Graph("M_Wildlife", FOLDER)
-    d = graph.node(unreal.MaterialExpressionTextureSampleParameter2D, x=-900, parameter_name="D")
-    d.set_editor_property("texture", unreal.load_asset("/Engine/EngineResources/DefaultTexture"))
-    graph.output(colour=graph.mask(d, "rgb"), rough=0.83, specular=0.24)
-    graph.material.set_editor_property("used_with_skeletal_mesh", True)
-    master = graph.finish()
     for name, item in stats.items():
         folder = f"{FOLDER}/{name}"
         assets = [unreal.load_asset(p) for p in lib.assets.list_assets(folder, recursive=True)]
@@ -89,10 +132,13 @@ def assign_stage(src, stats):
         verts = [editor.get_num_verts(mesh, i) for i in range(editor.get_lod_count(mesh))]
         if len(verts) != 3 or not verts[0] > verts[1] > verts[2] > 0:
             raise RuntimeError(f"{name}: unexpected LODs {verts}")
-        mat = lib.instance(f"MI_{name}", master, folder, textures={"D": texture})
+        mats = {part.lower(): material(folder, part) for part in item["materials"]}
         slots = mesh.get_editor_property("materials")
+        if len(slots) != len(mats):
+            raise RuntimeError(f"{name}: wrong slot count")
         for slot in slots:
-            slot.set_editor_property("material_interface", mat)
+            key = str(slot.get_editor_property("material_slot_name")).lower()
+            slot.set_editor_property("material_interface", mats.pop(key))
         mesh.set_editor_property("materials", slots)
         lib.assets.save_loaded_asset(mesh, False)
         rename(mesh, folder, f"SK_{name}")

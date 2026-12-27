@@ -14,8 +14,15 @@ def export(tmp_path):
     for name, clips in module["ANIMALS"].items():
         for suffix in ("", "_LOD1", "_LOD2"):
             (tmp_path / f"{name}{suffix}.fbx").write_bytes(b"Kaydara FBX Binary")
-        (tmp_path / f"T_{name}.png").write_bytes(b"\x89PNG\r\n\x1a\n")
-        stats = dict(triangles=[6000, 2500, 600], bones=8, clips=dict.fromkeys(clips, 60))
+        for path in module["textures"](name):
+            (tmp_path / path).write_bytes(b"\x89PNG\r\n\x1a\n")
+        stats = dict(
+            materials=module["materials"](name),
+            cards=[0, 0, 0] if name in module["BIRDS"] else [100, 33, 0],
+            triangles=[4000, 2500, 600],
+            bones=8,
+            clips=dict.fromkeys(clips, 60),
+        )
         (tmp_path / f"{name}.json").write_text(json.dumps(stats))
     return tmp_path
 
@@ -24,7 +31,10 @@ def test_complete_export(export):
     assert len(module["preflight"](export)) == 10
 
 
-@pytest.mark.parametrize("file", ["Hind_LOD2.fbx", "T_Crow.png", "Gull.fbx", "Cow.json"])
+@pytest.mark.parametrize(
+    "file",
+    ["Hind_LOD2.fbx", "T_Crow.png", "Gull.fbx", "Cow.json", "T_CowHair_N.png", "T_Calf_R.png"],
+)
 def test_missing_input(export, file):
     (export / file).unlink()
     with pytest.raises(FileNotFoundError):
@@ -32,7 +42,15 @@ def test_missing_input(export, file):
 
 
 @pytest.mark.parametrize(
-    "field,value", [("clips", {"Graze": 60}), ("triangles", [4, 6, 2]), ("bones", 30)]
+    "field,value",
+    [
+        ("clips", {"Graze": 60}),
+        ("triangles", [4, 6, 2]),
+        ("bones", 30),
+        ("cards", [400, 100, 1]),
+        ("materials", ["LambPeat"]),
+        ("triangles", [20001, 5000, 500]),
+    ],
 )
 def test_bad_stats(export, field, value):
     path = export / "LambPeat.json"

@@ -1,7 +1,6 @@
-"""Adult Highland cow study. Measurements in metres, nose +X. See cow_review.py."""
+"""Fused Highland anatomy in metres, nose +X."""
 
 from math import cos, exp, pi, sin, tau
-from typing import ClassVar
 
 import bpy  # ty: ignore[unresolved-import]
 from mathutils import Vector  # ty: ignore[unresolved-import]
@@ -15,7 +14,6 @@ def ramp(x):
 
 
 class Highland(Cattle):
-    clips: ClassVar = {**Cattle.clips, "Walk": 40}
     stride_m = 0.79
 
     def skin(self):
@@ -37,21 +35,6 @@ class Highland(Cattle):
             p, parent = self.joints[name]
             self.joints[name] = (carriage(p), parent)
         super().skin()
-
-    def pose(self, clip, t):
-        pose = super().pose(clip, t)
-        # The shorter, less upright neck needs a little extra reach into the turf.
-        (roll, pitch, yaw), loc = pose["neck"]
-        pose["neck"] = ((roll, 1.052 * pitch, yaw), loc)
-        (_, bite, _), jaw = pose["jaw"]
-        pose["jaw"] = ((0, 0.51 * bite, 0), Vector(jaw) * 0.8)
-        if clip == "Chew":
-            pose["body"] = ((0, 0, 0), (0, 0, -0.348 + 0.004 * sin(t)))
-            pose["tail"] = ((0.96, 0, 0), (0, 0, 0))
-            for i in range(4):
-                side = 1 if i in (0, 3) else -1
-                pose[f"foot{i}"] = ((0, -1.37, 0), (0.128, side * 0.032, 0.041))
-        return pose
 
     def __init__(self):
         Animal.__init__(self, "Cow")
@@ -286,7 +269,7 @@ class Highland(Cattle):
         return {"body": 1 - a, "neck": a - b, "head": b}
 
     def fuse(self):
-        mesh = bpy.data.meshes.new("Study")
+        mesh = bpy.data.meshes.new("Hide")
         mesh.from_pydata(self.points, [], self.faces)
         obj = link(bpy.data.objects.new("Clay", mesh))
         bpy.context.view_layer.objects.active = obj

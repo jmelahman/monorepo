@@ -23,13 +23,16 @@ def check(name, stats, lod):
     (obj,) = [o for o in scene.objects if o.type == "MESH"]
     assert len(rig.data.bones) == stats["bones"]
     assert len(obj.data.loop_triangles) == stats["triangles"][lod], stem
-    assert obj.data.uv_layers and len(obj.data.materials) == 1
+    assert (
+        obj.data.uv_layers
+        and [m.name.split(".")[0] for m in obj.data.materials] == stats["materials"]
+    ), (stem, list(obj.data.materials))
     assert all(v.groups for v in obj.data.vertices)
     takes = {a.name.split("|")[-1]: a for a in bpy.data.actions}
     assert set(takes) == (set() if lod else set(stats["clips"])), (name, takes)
     rig.data.pose_position = "REST"
     bpy.context.view_layer.update()
-    assert np.allclose(obj.dimensions, stats["metres"], atol=0.01, rtol=0.08 if lod else 0), (
+    assert np.allclose(obj.dimensions, stats["lod_metres"][lod], atol=0.01, rtol=0), (
         name,
         lod,
         obj.dimensions,
@@ -67,7 +70,7 @@ def check(name, stats, lod):
                 assert np.allclose(xyz, xyz[0], atol=0.0001)
 
 
-files = sorted(out.glob("*.json"))
+files = sorted(out.glob((sys.argv[sys.argv.index("--") + 2 :] or ["*"])[0] + ".json"))
 assert files, f"No export in {out}"
 for path in files:
     for lod in range(3):

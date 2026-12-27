@@ -185,18 +185,15 @@ class Animal:
         )
         if {"Step", "Walk"}.intersection(self.clips):
             stats["stride_m"] = self.stride_m
-        for i, ratio in enumerate((1, 0.48, 0.19)):
+        stats["materials"] = [m.name for m in self.obj.data.materials]
+        stats["cards"] = []
+        stats["lod_metres"] = []
+        for i in range(3):
             if i:
-                mod = self.obj.modifiers.new("reduce", "DECIMATE")
-                mod.ratio = ratio
-                mod.use_collapse_triangulate = True
-                bpy.ops.object.modifier_move_up(modifier=mod.name)
-                bpy.ops.object.modifier_apply(modifier=mod.name)
-                # Remove degenerate faces before counting, as FBX readers do.
-                tri = self.obj.modifiers.new("triangles", "TRIANGULATE")
-                bpy.ops.object.modifier_move_up(modifier=tri.name)
-                bpy.ops.object.modifier_apply(modifier=tri.name)
-                self.obj.data.validate()
+                self.reduce(i)
+            stats["cards"].append(len(getattr(self, "strips", [])))
+            stats["lod_metres"].append(list(self.obj.dimensions))
+            self.obj.data.validate()
             stats["triangles"].append(sum(len(p.vertices) - 2 for p in self.obj.data.polygons))
             suffix = f"_LOD{i}" if i else ""
             bpy.ops.export_scene.fbx(
@@ -223,61 +220,23 @@ class Animal:
         for action in list(bpy.data.actions):
             bpy.data.actions.remove(action)
 
+    def reduce(self, level):
+        ratio = 0.48 if level == 1 else 0.39
+        mod = self.obj.modifiers.new("reduce", "DECIMATE")
+        mod.ratio = ratio
+        mod.use_collapse_triangulate = True
+        bpy.ops.object.modifier_move_up(modifier=mod.name)
+        bpy.ops.object.modifier_apply(modifier=mod.name)
+        # Remove degenerate faces before counting, as FBX readers do.
+        tri = self.obj.modifiers.new("triangles", "TRIANGULATE")
+        bpy.ops.object.modifier_move_up(modifier=tri.name)
+        bpy.ops.object.modifier_apply(modifier=tri.name)
+        self.obj.data.validate()
+
     def preview(self):
-        for clip, frame, x, y, z, angle in self.shots:
-            self.rig.animation_data.action = bpy.data.actions[clip]
-            scene.frame_set(frame)
-            mesh = bpy.data.meshes.new_from_object(
-                self.obj.evaluated_get(bpy.context.evaluated_depsgraph_get())
-            )
-            snap = link(bpy.data.objects.new("still", mesh))
-            snap.location = x, y, z
-            snap.rotation_euler.z = angle
-        self.rig.animation_data.action = None
-        for b in self.rig.pose.bones:
-            b.matrix_basis.identity()
+        from veloverse.wildlife.field import portraits
 
-
-def render(family):
-    scene.render.engine = "CYCLES"
-    scene.cycles.samples = 5
-    scene.cycles.use_denoising = True
-    scene.render.resolution_x, scene.render.resolution_y = 960, 540
-    scene.render.resolution_percentage = 100
-    scene.world.use_nodes = True
-    scene.world.node_tree.nodes.get("Background").inputs[0].default_value = (0.56, 0.73, 1, 1)
-    bpy.ops.object.light_add(type="SUN", rotation=(0.58, -0.45, -0.5))
-    sun = bpy.context.object.data
-    sun.energy = 3.4
-    sun.angle = 0.12
-    bpy.ops.mesh.primitive_plane_add(size=250)
-    ground = bpy.data.materials.new("pasture")
-    ground.use_nodes = True
-    ground.node_tree.nodes.get("Principled BSDF").inputs["Base Color"].default_value = (
-        0.16,
-        0.21,
-        0.08,
-        1,
-    )
-    bpy.context.object.data.materials.append(ground)
-    if family == "birds":
-        bpy.ops.mesh.primitive_cube_add(location=(0, 0, 1.216), scale=(4, 0.08, 0.064))
-        rail = bpy.data.materials.new("rail")
-        rail.use_nodes = True
-        rail.node_tree.nodes.get("Principled BSDF").inputs[0].default_value = (0.08, 0.12, 0.15, 1)
-        bpy.context.object.data.materials.append(rail)
-    bpy.ops.object.camera_add()
-    camera = scene.camera = bpy.context.object
-    camera.data.lens = 37 if family == "deer" else 44
-    for distance in (5, 15, 50):
-        camera.location = (0, -distance, 1.55)
-        camera.rotation_euler = (
-            (Vector((0, 0, {"birds": 2.0, "deer": 1.13}.get(family, 0.76))) - camera.location)
-            .to_track_quat("-Z", "Y")
-            .to_euler()
-        )
-        scene.render.filepath = str(out / f"{family}_{distance}m.png")
-        bpy.ops.render.render(write_still=True)
+        portraits(self)
 
 
 class Grazer(Animal):

@@ -1,62 +1,23 @@
-"""Rigged adult study, separate from the production exporter until visual approval.
+"""Daylight LOD0 portraits at rider eye height, without exporting the stage."""
 
-    blender -b --factory-startup --python-exit-code 1 -P wildlife/cow_review.py -- OUT
-
-Use an empty study directory, not the FBX folder. Default: six LOD0 views and
-two 2K colour/normal/roughness sets. --clay: uncoated anatomy. --draft: smaller
-previews. --lod1/--lod2: reduced views. --levels: verify all three and write
-standing_levels.json without rendering.
-"""
-
-import json
-import sys
 from math import cos, sin
-from pathlib import Path
 
 import bpy  # ty: ignore[unresolved-import]
 import numpy as np  # ty: ignore[unresolved-import]
 from mathutils import Vector  # ty: ignore[unresolved-import]
-
-sys.path.insert(0, str(Path(__file__).parents[2]))
-from veloverse.wildlife.cow_groom import CoatedCow
 from veloverse.wildlife.fauna import args, out, scene
-from veloverse.wildlife.highland import Highland
 
-bpy.ops.object.select_all(action="SELECT")
-bpy.ops.object.delete()
-if "--clay" in args:
-    if set(args).intersection(("--levels", "--lod1", "--lod2")):
-        raise ValueError("Clay is an anatomy review, not a coat LOD")
-    cow = Highland()
-    prefix = "clay"
-else:
-    cow = CoatedCow()
-    prefix = "coat"
-cow.skin()
-if "--levels" in args:
-    assert isinstance(cow, CoatedCow)
-    levels = [cow.counts()]
-    for level in (1, 2):
-        cow.reduce(level)
-        levels.append(cow.counts())
-    assert 35000 >= levels[0]["triangles"] > levels[1]["triangles"] > levels[2]["triangles"]
-    assert levels[0]["cards"] > levels[1]["cards"] > levels[2]["cards"] == 0
-    print(levels)
-    (out / "standing_levels.json").write_text(json.dumps(levels, indent=2) + "\n")
-else:
-    print("Standing triangles", len(cow.obj.data.loop_triangles))
-    if "--lod1" in args or "--lod2" in args:
-        assert isinstance(cow, CoatedCow)
-        cow.reduce(1)
-        if "--lod2" in args:
-            cow.reduce(2)
-        prefix += "_lod2" if "--lod2" in args else "_lod1"
+
+def portraits(animal):
+    before = set(scene.objects)
+    prefix = animal.name
+    bird = "Stand" in animal.clips
     scene.render.engine = "CYCLES"
     draft = "--draft" in args
-    scene.cycles.samples = 4 if draft else 18
+    scene.cycles.samples = 3 if draft else 10
     scene.cycles.transparent_max_bounces = 48
     scene.cycles.use_denoising = True
-    scene.render.resolution_x, scene.render.resolution_y = 1728, 1152
+    scene.render.resolution_x, scene.render.resolution_y = 1296, 864
     scene.render.resolution_percentage = 60 if draft else 100
     scene.world.use_nodes = True
     sky = scene.world.node_tree.nodes.get("Background")
@@ -108,22 +69,36 @@ else:
     cam.data.lens = 50
 
     def shot(label, distance, angle):
-        target = Vector((0.16, 0, 0.75))
-        cam.location = target + Vector((sin(angle) * distance, -cos(angle) * distance, 0.8))
+        target = Vector((0.04 if bird else 0.1, 0, height))
+        cam.location = target + Vector(
+            (sin(angle) * distance, -cos(angle) * distance, 1.55 - height)
+        )
         cam.rotation_euler = (target - cam.location).to_track_quat("-Z", "Y").to_euler()
         scene.render.filepath = str(out / f"{prefix}_{label}_{distance}m.png")
         bpy.ops.render.render(write_still=True)
 
-    shot("side", 5, 0)
-    if prefix != "clay":
-        for distance in (5, 12, 25):
-            shot("quarter", distance, 0.76)
-        cow.animate()
-        for clip, frame, angle in (("Graze", 1, 0.4), ("Walk", 11, 0.18)):
-            cow.rig.animation_data.action = bpy.data.actions[clip]
-            scene.frame_set(frame)
-            obj = cow.obj.evaluated_get(bpy.context.evaluated_depsgraph_get())
-            lowest = min(v.co.z for v in obj.data.vertices)
-            print(clip, frame, "minimum height", lowest)
-            assert -0.02 < lowest < 0.001, (clip, lowest)
-            shot(clip.lower(), 5, angle)
+    def pose(clip, frame):
+        animal.rig.animation_data.action = bpy.data.actions[clip]
+        scene.frame_set(frame)
+
+    height = 0.2 if bird else min(1.02, animal.obj.dimensions.z * 0.49)
+    if bird:
+        pose("Stand", 32)
+    for distance in (5, 8, 12) if bird else (5, 12):
+        shot("quarter", distance, 0.76)
+    clip = "Flap" if bird else "Step" if "Step" in animal.clips else "Walk"
+    pose(clip, 4 if bird else 1 + animal.clips[clip] // 4)
+    if bird:
+        animal.rig.location.z = 1.65
+        height = 1.85
+    shot(clip.lower(), 5, 0.62 if bird else 0.29)
+    animal.rig.location.z = 0
+    animal.rig.animation_data.action = None
+    for b in animal.rig.pose.bones:
+        b.matrix_basis.identity()
+    for obj in set(scene.objects) - before:
+        bpy.data.objects.remove(obj, do_unlink=True)
+    bpy.context.view_layer.objects.active = animal.obj
+    animal.obj.select_set(True)
+    animal.rig.select_set(True)
+    bpy.context.view_layer.update()

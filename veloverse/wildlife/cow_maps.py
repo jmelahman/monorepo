@@ -125,7 +125,7 @@ def swatches():
     ):
         rect = np.s_[i // 4 * 1024 : (i // 4 + 1) * 1024, i % 4 * 512 : (i % 4 + 1) * 512]
         tile = sheet[rect]
-        tile[:, :, :3] = rgb(code)
+        tile[:, :, :3] = 0.5 * (rgb(code) + rgb("59331e" if i >= 6 else "885636"))
         tile[:, :, 3] = 0
         n = 155
         t = np.arange(1024)[:, None] / 1023
@@ -146,7 +146,9 @@ def swatches():
         )
         x += t * (rng.normal(0, 37, (1, n)) + 18 * np.sin(t * 22 + rng.uniform(0, 6, (1, n))))
         value = np.clip(rng.lognormal(0, 0.36, (1, n)) + 0.17 * np.cos(clump * 1.8), 0.34, 2.35)
-        opacity = np.clip((length - t) * 22, 0, 1) * np.clip(t * 5, 0, 1)
+        opacity = np.clip((length - t) * 22, 0, 1) * np.clip(
+            (t - 0.13 * root**2 - 0.055 * np.sin(root * 11) ** 2) * 9, 0, 1
+        )
         alpha = np.zeros((1024, 512))
         pigment = alpha.copy()
         for offset in (-2, -1, 0, 1, 2):
