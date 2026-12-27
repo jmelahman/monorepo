@@ -51,9 +51,9 @@ void URideCattle::Init(UWorld* World, ARidePawn* Owner, const URideTrack* Graph)
 {
 	Pawn = Owner;
 	FParse::Value(FCommandLine::Get(), TEXT("RideCowProbe="), Probe, false);
-	int32 On = 1; // -RideCattle=0 rides without them, for before-and-after frame times
-	FParse::Value(FCommandLine::Get(), TEXT("RideCattle="), On);
-	if (!On || !World || !Graph || Graph->NetRoads.IsEmpty())
+	int32 Enabled = 1; // -RideCattle=0 rides without them, for before-and-after frame times
+	FParse::Value(FCommandLine::Get(), TEXT("RideCattle="), Enabled);
+	if (!Enabled || !World || !Graph || Graph->NetRoads.IsEmpty())
 	{
 		return;
 	}
