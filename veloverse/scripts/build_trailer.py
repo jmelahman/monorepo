@@ -112,6 +112,10 @@ STEAM_VIDEO_KBPS = 9000
 STEAM_MIN_KBPS = 6500
 STEAM_MAX_KBPS = 14000
 STEAM_BUF_KBPS = 18000
+# The same cut refilmed at 3840x2160 for YouTube (--steam --4k).
+YOUTUBE_4K_KBPS = (52000, 45000, 65000, 104000)  # video, min, max, buffer
+# Lakefront walkers and traffic arrived in the game after the cut was approved.
+YOUTUBE_4K_ARGS = ("-RideLakefrontLife=0", "-RideTraffic=0")
 STEAM_SUBTITLE = "Open-world indoor cycling"
 TARGET_SR = 48000
 
@@ -2540,6 +2544,12 @@ def main() -> int:
         help="Render 4K 60fps master (default: 1080p 30->60fps teaser v3)",
     )
     ap.add_argument(
+        "--4k",
+        dest="uhd",
+        action="store_true",
+        help="With --steam: refilm the approved cut at 3840x2160 for YouTube",
+    )
+    ap.add_argument(
         "--assemble-only",
         action="store_true",
         help="Skip UE capture and re-assemble existing PNGs",
@@ -2625,6 +2635,8 @@ def main() -> int:
         help="Optional profile.json to use in the isolated capture home (default: clean profile)",
     )
     args = ap.parse_args()
+    if args.uhd and (not args.steam or args.hero):
+        ap.error("--4k needs --steam")
     profile = args.profile or os.environ.get("OC_PROFILE") or None
     if profile is not None:
         profile = os.path.abspath(profile)
@@ -2687,6 +2699,10 @@ def main() -> int:
             STEAM_BUF_KBPS,
         )
         subtitle = STEAM_SUBTITLE
+        if args.uhd:
+            width, height, tag = 3840, 2160, "steam_4k"
+            video_kbps, min_kbps, max_kbps, buf_kbps = YOUTUBE_4K_KBPS
+            shots = [replace(s, extra_args=(*s.extra_args, *YOUTUBE_4K_ARGS)) for s in shots]
     else:
         shots = apply_start_overrides(SHOTS, parse_start_overrides(args.starts))
         width, height, cap_fps = (3840, 2160, 60) if args.master else (1920, 1080, 30)
@@ -2699,7 +2715,8 @@ def main() -> int:
         subtitle = "Open-world indoor cycling"
 
     clips_dir = os.path.join(out_root, tag)
-    out_mp4 = args.out_mp4 or os.path.join(out_root, f"veloverse_{tag}.mp4")
+    out_name = "youtube_4k" if args.uhd else tag
+    out_mp4 = args.out_mp4 or os.path.join(out_root, f"veloverse_{out_name}.mp4")
 
     if args.sound_only:
         if args.dry_run:

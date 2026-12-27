@@ -250,6 +250,35 @@ def test_steam_dry_run_exits_zero():
     assert "Open-Quest.wav" in proc.stdout
 
 
+def test_steam_4k_refilms_the_same_cut():
+    def plan(*extra):
+        cmd = [sys.executable, str(ROOT / "scripts/build_trailer.py"), "--steam", "--dry-run"]
+        return subprocess.run([*cmd, *extra], capture_output=True, text=True, check=True).stdout
+
+    hd, uhd = plan(), plan("--4k")
+    assert "3840x2160, capture 30fps -> output 30fps" in uhd
+    assert "veloverse_youtube_4k.mp4" in uhd
+    assert "52000 kbps" in uhd
+    assert "OK (0 validation issues)" in uhd
+
+    def takes(out):
+        return [line.split(" -game ")[1] for line in out.splitlines() if "cmd:" in line]
+
+    def as_1080p(cmd):
+        for old, new in (
+            ("-resx=3840 -resy=2160", "-resx=1920 -resy=1080"),
+            ("steam_4k", "steam_1080p"),
+            (" -RideLakefrontLife=0", ""),
+            (" -RideTraffic=0", ""),
+        ):
+            assert old in cmd
+            cmd = cmd.replace(old, new)
+        return cmd
+
+    assert len(takes(uhd)) == 13
+    assert [as_1080p(c) for c in takes(uhd)] == takes(hd)
+
+
 def test_hero_dry_run_exits_zero():
     proc = subprocess.run(
         [sys.executable, str(ROOT / "scripts/build_trailer.py"), "--hero", "--dry-run"],

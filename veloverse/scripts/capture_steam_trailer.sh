@@ -2,7 +2,7 @@
 # Capture (resumable ~15 min batches) or assemble the v1.1 Steam gameplay trailer.
 #
 # Usage:
-#   bash scripts/capture_steam_trailer.sh [--dry-run] <1|2|3|4|cut|retake SHOTS>
+#   bash scripts/capture_steam_trailer.sh [--dry-run] [--4k] <1|2|3|4|cut|retake SHOTS>
 #
 # Inside a kanban Unreal job (no quoted spaces):
 #   kanban job submit --resource unreal --expect 15m -- nix run --offline .#vv -- bash scripts/capture_steam_trailer.sh 1
@@ -25,6 +25,16 @@ if [[ ${1:-} == "--dry-run" ]]; then
 	shift
 fi
 
+# --4k refilms the same cut at 3840x2160 for YouTube, rendered at full resolution (the 1080p cut
+# used the default upscaling); frames go to steam_4k/ and "cut" writes veloverse_youtube_4k.mp4.
+SIZE_ARGS=()
+UPSCALING=1
+if [[ ${1:-} == "--4k" ]]; then
+	SIZE_ARGS=(--4k)
+	UPSCALING=0
+	shift
+fi
+
 STARTS_ARGS=()
 if [[ -n ${OC_STEAM_STARTS:-} ]]; then
 	STARTS_ARGS=(--starts "$OC_STEAM_STARTS")
@@ -37,12 +47,12 @@ case "$MODE" in
 retake)
 	SHOT_SUBSET="${2:-}"
 	if [[ -z $SHOT_SUBSET ]]; then
-		echo "usage: $0 [--dry-run] retake <shot1,shot2,...>" >&2
+		echo "usage: $0 [--dry-run] [--4k] retake <shot1,shot2,...>" >&2
 		exit 2
 	fi
 	;;
 *)
-	echo "usage: $0 [--dry-run] <1|2|3|4|cut|retake>" >&2
+	echo "usage: $0 [--dry-run] [--4k] <1|2|3|4|cut|retake>" >&2
 	exit 2
 	;;
 esac
@@ -54,15 +64,15 @@ touch "$(dirname "$OUT_DIR")/.keep"
 if [[ $DRY_RUN == "1" ]]; then
 	if [[ $MODE == "cut" ]]; then
 		exec python3 "$REPO/scripts/build_trailer.py" --steam --assemble-only --dry-run \
-			"${STARTS_ARGS[@]}" --out-dir "$OUT_DIR"
+			"${SIZE_ARGS[@]}" "${STARTS_ARGS[@]}" --out-dir "$OUT_DIR"
 	fi
 	if [[ $MODE == "retake" ]]; then
 		exec python3 "$REPO/scripts/build_trailer.py" --steam --shots "$SHOT_SUBSET" \
 			--capture-only --encode-and-clean --min-free-gb 13 --dry-run \
-			"${STARTS_ARGS[@]}" --out-dir "$OUT_DIR"
+			"${SIZE_ARGS[@]}" "${STARTS_ARGS[@]}" --out-dir "$OUT_DIR"
 	fi
 	exec python3 "$REPO/scripts/build_trailer.py" --steam --batch "$MODE" --skip-existing \
-		--encode-and-clean --min-free-gb 13 --dry-run "${STARTS_ARGS[@]}" --out-dir "$OUT_DIR"
+		--encode-and-clean --min-free-gb 13 --dry-run "${SIZE_ARGS[@]}" "${STARTS_ARGS[@]}" --out-dir "$OUT_DIR"
 fi
 
 if [[ $MODE == "cut" ]]; then
@@ -73,10 +83,10 @@ if [[ $MODE == "cut" ]]; then
 	fi
 	if [[ -n $FF ]]; then
 		exec timeout 600 nix develop "$REPO" -c python3 "$REPO/scripts/build_trailer.py" \
-			--steam --assemble-only "${STARTS_ARGS[@]}" --out-dir "$OUT_DIR" --ffmpeg "$FF"
+			--steam --assemble-only "${SIZE_ARGS[@]}" "${STARTS_ARGS[@]}" --out-dir "$OUT_DIR" --ffmpeg "$FF"
 	fi
 	exec timeout 600 nix develop "$REPO" -c python3 "$REPO/scripts/build_trailer.py" \
-		--steam --assemble-only "${STARTS_ARGS[@]}" --out-dir "$OUT_DIR"
+		--steam --assemble-only "${SIZE_ARGS[@]}" "${STARTS_ARGS[@]}" --out-dir "$OUT_DIR"
 fi
 
 # Capture runs inside vv and sources ue_env.sh (sets ulimit -c 0 and warm writable DDC).
@@ -87,7 +97,7 @@ ue_library || exit 1
 # Isolate Veloverse's rider profile via the shared ue_env.sh/ue_config.py helper so host
 # preferences (fps counter, imperial units) never burn into Steam trailer frames.
 TRAILER_PROFILE="$OUT_DIR/trailer_profile.json"
-cat >"$TRAILER_PROFILE" <<'JSON'
+cat >"$TRAILER_PROFILE" <<JSON
 {
 	"ftp_w": 260,
 	"weight_kg": 72,
@@ -102,6 +112,7 @@ cat >"$TRAILER_PROFILE" <<'JSON'
 	"fps": false,
 	"tune_graphics": false,
 	"graphics_quality": 3,
+	"upscaling": $UPSCALING,
 	"difficulty": 50
 }
 JSON
@@ -110,8 +121,8 @@ export OC_TRAILER_OUT="$OUT_DIR"
 if [[ $MODE == "retake" ]]; then
 	exec timeout 1050 python3 -I "$REPO/scripts/build_trailer.py" --steam --shots "$SHOT_SUBSET" \
 		--capture-only --encode-and-clean --min-free-gb 13 --profile "$TRAILER_PROFILE" \
-		"${STARTS_ARGS[@]}" --out-dir "$OUT_DIR"
+		"${SIZE_ARGS[@]}" "${STARTS_ARGS[@]}" --out-dir "$OUT_DIR"
 fi
 exec timeout 1050 python3 -I "$REPO/scripts/build_trailer.py" --steam --batch "$MODE" \
 	--skip-existing --encode-and-clean --min-free-gb 13 --profile "$TRAILER_PROFILE" \
-	"${STARTS_ARGS[@]}" --out-dir "$OUT_DIR"
+	"${SIZE_ARGS[@]}" "${STARTS_ARGS[@]}" --out-dir "$OUT_DIR"
