@@ -25,7 +25,7 @@ AMBER = (0.94, 0.24, 0.014, 0.29)
 HUB = 343
 AXLES = (-1380, 1380)
 TRACK = 792
-END = 2020
+END = 1860
 
 
 def material(name):
@@ -155,8 +155,8 @@ class Mesh:
 
 def tube(mat, points, r, n=6):
     if lod:
-        n = min(n, 5 if lod == 1 else 4)
-        if len(points) > 8:
+        n = 3
+        if len(points) > 3:
             points = [*points[: -1 : lod + 1], points[-1]]
     path = list(map(Vector, points))
     rings = []
@@ -175,7 +175,7 @@ def tube(mat, points, r, n=6):
 
 
 def oval(mat, center, radii, n=16, power=1):
-    n = max(6, n // (lod + 1))
+    n = max(4, int(n * [0.88, 0.5, 0.25][lod]))
 
     def signed(x):
         return abs(x) ** power * (1 if x > 0 else -1)
@@ -223,75 +223,130 @@ def deck(y, u):
     )
 
 
-LOWER = [155, 176, 202, 225, 245, 258, 277, 288, 315, HUB]
 SHOULDER = [0, 0.17, 0.35, 0.41, 0.46, 0.53, 0.62, 0.72, 0.82, 0.9, 0.96, 1]
-
-
-def waist():
-    return [HUB, 362, 398, 438, 462, 485, 525, 560, 605, 632, 670, 700, 738][:: [1, 2, 3][lod]]
 
 
 def flanks(s):
     def pt(y, z, off=0):
         return (s * (side(y, z) + off), y, z)
 
-    # Circular arch spring lines continue vertically into the sills.
-    ys = []
-    r = 384
-    for a, b in [(-END, -1380 - r), (-1380 + r, 1380 - r), (1380 + r, END)]:
-        run = span(a, b, max(3, round((b - a) / step)))
-        ys += run
+    # Sweep horizontal courses between the two arch contours. Each door
+    # boundary gets a pair of returns into a recessed, dark channel.
+    angles = span(0, pi / 2, [18, 10, 6][lod])
+    lower = [[155, 180, 215, 235, 258, 288], [155, 215, 258], [155]][lod]
+    rows = lower + [HUB + 384 * sin(a) for a in angles] + [738]
+    shoulder = [SHOULDER, [0, 0.35, 0.53, 0.82, 1], [0, 0.53, 1]][lod]
+    rows += [738 + 300 * t for t in shoulder[1:]]
+
+    def height(y, z):
+        return z if z <= 738 else mix(738, belt(y), (z - 738) / 300)
+
+    def arch(z):
+        return sqrt(max(0, 384**2 - max(0, z - HUB) ** 2))
+
+    def course(y, z, d=0):
+        return pt(y, height(y, z), -d)
+
+    def panel(zs, left, right, n):
         model.grid(
-            PAINT,
-            run,
-            LOWER[:-1] + waist(),
-            pt,
-            s < 0,
+            PAINT, span(0, 1, n), zs, lambda t, z: course(mix(left(z), right(z), t), z), s < 0
         )
+
+    # Continue the bumper joints to the wheel openings.
+    edges = {}
+    for end in (-1, 1):
+
+        def edge(z, end=end):
+            return end * (1380 + arch(z))
+
+        def tip(z, end=end):
+            return end * END
+
+        joint = 620 if end > 0 else 726
+        edges[end] = []
+        for zs in (
+            [z for z in rows if z < joint - 8] + [joint - 2],
+            [joint + 2] + [z for z in rows if z > joint + 8],
+        ):
+            edges[end].append([height(end * END, z) for z in zs])
+            panel(zs, edge if end > 0 else tip, tip if end > 0 else edge, [6, 3, 1][lod])
+        model.grid(
+            BLACK,
+            span(0, 1, [6, 3, 1][lod]),
+            [(-2, 0), (0, 9), (2, 0)],
+            lambda t, p, joint=joint: course(
+                mix(edge(joint + p[0]), tip(0), t), joint + p[0], p[1]
+            ),
+            s * end < 0,
+            False,
+        )
+
+    def rear(z):
+        return curve(
+            [
+                (155, -910),
+                (340, -921),
+                (470, -940),
+                (580, -980),
+                (665, -1044),
+                (740, -1130),
+                (855, -1200),
+                (1038, -1240),
+            ],
+            z,
+        )
+
+    def middle(z):
+        return -179 - 51 * ((z - 155) / 883) ** 1.3
+
+    def front(z):
+        return curve([(155, 945), (550, 950), (738, 940), (1038, 902)], z)
+
+    def left(z):
+        return -1380 + arch(z)
+
+    for boundary, width in zip(
+        (rear, middle, front, lambda z: 1380 - arch(z)), (340, 940, 1180, 430), strict=True
+    ):
+        if lod == 2 and boundary in (rear, middle, front):
+            continue
+        gap = 0 if lod == 2 or width == 430 else 2.2
+        panel(
+            rows,
+            left,
+            lambda z, b=boundary, g=gap: b(z) - g,
+            max(2, round((2760 if lod == 2 else width) / step)),
+        )
+        if gap:
+            model.grid(
+                BLACK,
+                [(-gap, 0), (0, 10), (gap, 0)],
+                rows,
+                lambda p, z, b=boundary: course(b(z) + p[0], z, p[1]),
+                s < 0,
+                False,
+            )
+
+        def left(z, b=boundary):
+            return b(z) + 2.2
+
     for cy in AXLES:
-        angles = span(-pi / 2, pi / 2, [40, 24, 14][lod])
-        arc = [(cy + r * sin(a), HUB + r * cos(a)) for a in angles]
-        ys.extend(y for y, z in arc[1:-1])
-        edge = [(cy - r, 155), (cy - r, 250), *arc, (cy + r, 250), (cy + r, 155)]
-        model.grid(
-            PAINT,
-            arc,
-            waist(),
-            lambda p, z: pt(p[0], mix(p[1], 738, (z - HUB) / (738 - HUB))),
-            s < 0,
-        )
-        model.grid(SEAL, edge, [0, 1], lambda p, t: (s * mix(side(*p), 620, t), *p), s < 0)
-        model.grid(BLACK, edge, [0, 1], lambda p, t: (s * 620, p[0], mix(p[1], 150, t)), s > 0)
-        tube(PAINT, [pt(*p) for p in edge], 10)
-        tube(SEAL, [pt(*p, -5) for p in edge], 8)
-    ys.sort()
-    model.grid(
-        PAINT,
-        ys,
-        SHOULDER,
-        lambda y, t: pt(y, mix(738, belt(y), t)),
-        s < 0,
-    )
+        arch_edge = [(cy - arch(z), z) for z in rows[: len(lower) + len(angles)]]
+        arch_edge += [(2 * cy - y, z) for y, z in arch_edge[-2::-1]]
+        model.grid(SEAL, arch_edge, [0, 1], lambda p, t: (s * mix(side(*p), 620, t), *p), s < 0)
+        model.grid(BLACK, arch_edge, [0, 1], lambda p, t: (s * 620, p[0], mix(p[1], 150, t)), s > 0)
+        if lod < 2:
+            tube(PAINT, [pt(y, max(166, z)) for y, z in arch_edge], 9, 5)
     if lod < 2:
-        for line in [
-            [(947, 0), (950, 0.55), (902, 1)],
-            [(-182, 0), (-202, 0.48), (-230, 1)],
-            [(-919, 0), (-934, 0.38), (-985, 0.59), (-1160, 0.79), (-1240, 1)],
-        ]:
-            path = []
-            for (a, low_z), (b, h) in itertools.pairwise(line):
-                for t in span(0, 1, 16)[:-1]:
-                    y = mix(a, b, t)
-                    path.append(pt(y, mix(217, belt(y), mix(low_z, h, t)), 1))
-            path.append(pt(line[-1][0], belt(line[-1][0]), 1))
-            tube(BLACK, path, 3.3)
-        tube(GUN, [pt(y, 230, 2) for y in span(-992, 992, 24)], 6)
+        tube(GUN, [pt(y, 230, 2) for y in span(-992, 992, 12)], 5)
         for y in (-941, -40):
             z = belt(y) - 119
             x = side(y, z)
-            oval(SEAL, (s * x, y, z), (5, 98, 21), 16, 0.65)
-            oval(PAINT, (s * (x + 9), y, z + 3), (16, 93, 13), 16, 0.58)
+            oval(SEAL, (s * x, y, z), (5, 98, 21), 12, 0.65)
+            oval(PAINT, (s * (x + 9), y, z + 3), (16, 93, 13), 12, 0.58)
             tube(CHROME, [(s * (x + 24), j, z + 5) for j in (y - 70, y + 70)], 2.8)
+
+    return edges
 
 
 # Cabin and glazing share a boundary; no body underneath the glass.
@@ -310,17 +365,20 @@ ROOF = [
 
 def cabin(y, t, s):
     rise = curve(ROOF, y)
-    z = belt(y) + t * rise
-    return (
-        s * (side(y, belt(y)) - t * (min(49, rise * 0.42) + rise * 0.236) + 11 * sin(t * pi)),
-        y,
-        z,
-    )
+    # Roll the full width of the A-pillar onto the deck. Collapsing all
+    # rows to one vertex here pinches the highlight into a bright spike.
+    foot = max(0, (y - 990) / 130) ** 2
+    width = side(y, belt(y))
+    inset = mix(min(49, rise * 0.42) + rise * 0.236, 65, foot)
+    x = width - t * inset + (1 - foot) * min(11, rise * 0.08) * sin(t * pi)
+    z = mix(belt(y) + t * rise, deck(y, x / width)[2], foot)
+    return s * x, y, z
 
 
 def top(y, u):
     x, _, z = cabin(y, 1, 1)
-    offset = deck(y, u)[2] - belt(y)
+    fraction = x / side(y, belt(y))
+    offset = deck(y, u * fraction)[2] - deck(y, fraction)[2]
     crown = mix(offset, (1 - u * u) * 53, min(1, (z - belt(y)) / 130))
     return (u * x, y, z + crown)
 
@@ -336,7 +394,7 @@ def greenhouse():
         for i, (a, b) in enumerate(itertools.pairwise(stations)):
             ys = span(a, b, max(3, round((b - a) / step)))
             if i in (0, 1, 8, 9):
-                model.grid(PAINT, ys, span(0, 1, 6), pane, s < 0)
+                model.grid(PAINT, ys, span(0, 1, [4, 2, 1][lod]), pane, s < 0)
                 continue
 
             def height(y, index=i):
@@ -354,7 +412,7 @@ def greenhouse():
                 model.grid(
                     mat,
                     ys,
-                    span(0, 1, 5),
+                    span(0, 1, [3, 2, 1][lod]),
                     lambda y, t, lo=low, hi=high: pane(y, mix(lo(y), hi(y), t)),
                     s < 0,
                 )
@@ -381,7 +439,9 @@ def greenhouse():
             model.grid(PAINT, cross(), ys, lambda u, y: top(y, u))
             continue
         for left, right, m in [(-1, -0.932, PAINT), (-0.932, 0.932, mat), (0.932, 1, PAINT)]:
-            model.grid(m, span(left, right, 22 if m == mat else 2), ys, lambda u, y: top(y, u))
+            model.grid(
+                m, span(left, right, [16, 8, 4][lod] if m == mat else 1), ys, lambda u, y: top(y, u)
+            )
         if mat == GLASS:
             for y in (a, b):
                 tube(BLACK, [top(y, u) for u in span(-0.932, 0.932, 26)], 12)
@@ -407,214 +467,384 @@ def greenhouse():
 
 
 def cross():
-    return [-1, -0.998, -0.992, *span(-0.978, 0.978, [56, 32, 18][lod]), 0.992, 0.998, 1]
+    return [-1, -0.998, -0.992, *span(-0.978, 0.978, [28, 14, 6][lod]), 0.992, 0.998, 1]
 
 
-def fascia(s):
-    # Both bumper and lamp details follow the same wrap around the corners.
+def plate(s, y, z):
+    # Flat aluminium blank, 520 x 110 x 2 mm. Local X reads left-to-right.
+    def point(x, h, d=0):
+        return (-s * x, s * (y + d), z + h)
+
+    model.grid((0.81, 0.82, 0.76, 0.39), [-260, 260], [-55, 55], point)
+    if lod == 2:
+        return
+    rim = [(-260, -55), (260, -55), (260, 55), (-260, 55), (-260, -55)]
+    model.grid(GUN, rim, [0, -2], lambda p, d: point(*p, d), smooth=False)
+    # Bespoke block lettering, flush ink quads a fraction above the blank.
+    glyphs = {
+        "V": [(-21, 34), (0, -34), (21, 34)],
+        "L": [(-18, 34), (-18, -34), (18, -34)],
+        "7": [(-20, 34), (20, 34), (-10, -34)],
+        "2": [
+            (-19, 23),
+            (-12, 34),
+            (13, 34),
+            (19, 27),
+            (19, 12),
+            (-19, -27),
+            (-19, -34),
+            (20, -34),
+        ],
+        "0": [
+            (-19, -24),
+            (-19, 24),
+            (-11, 34),
+            (11, 34),
+            (19, 24),
+            (19, -24),
+            (11, -34),
+            (-11, -34),
+            (-19, -24),
+        ],
+    }
+    for j, c in enumerate("VVL 720"):
+        for (a, b), (u, v) in itertools.pairwise(glyphs.get(c, [])):
+            direction = Vector((u - a, v - b)).normalized()
+
+            def stroke(t, w, a=a, b=b, u=u, v=v, r=direction, j=j):
+                return point(
+                    60 * (j - 3) + mix(a, u, t) + (2 * t - 1) * 3 * r.x - w * r.y,
+                    mix(b, v, t) + (2 * t - 1) * 3 * r.y + w * r.x,
+                    0.25,
+                )
+
+            model.grid(BLACK, [0, 1], [-5, 5], stroke)
+
+
+def fascia(s, sign, edges):
+    # u is distance across the half bumper, then around an elliptical
+    # corner to the wing. All panel boundaries and inserts use this skin.
+    front = s > 0
+    flip = sign * s > 0
     end = s * END
     h = belt(end)
 
-    def depth(z):
-        return curve(
+    def skin(u, z, d=0):
+        a = max(0, u - 560) * pi / 1280
+        width = mix(900, side(end, z), (u / 1200) ** 4)
+        reach = curve(
             [
-                (155, 210),
-                (202, 267),
-                (245, 258),
-                (362, 230),
-                (462, 286),
-                (525, 288),
-                (605, 270),
-                (735, 250),
-                (h, 185),
+                (155, 318),
+                (210, 397),
+                (310, 427),
+                (480, 464),
+                (545, 459),
+                (630, 442),
+                (735, 403),
+                (835, 353),
+                (950, 267),
+                (1020, 205),
             ],
             z,
         )
+        x = min(560, u) + (width - 560) * sin(a)
+        y = (reach - 39) * cos(a) + 39 * (1 - (min(u, 560) / 560) ** 2)
+        # Flatten the integral plate mounting pad, blend into the bumper.
+        pad = 510 if front else 637
+        weight = max(0, min(1, (390 - u) / 110)) * max(0, min(1, (85 - abs(z - pad)) / 28))
+        y = mix(y, 462 if front else 440, weight)
+        return (sign * (x - d * sin(a)), s * (END + y - d * cos(a)), z)
 
-    def face(u, z, d=0):
-        return (u * side(end, z), s * (END + depth(z) * (1 - u * u) ** 0.55 + d), z)
+    # Horizontal boundaries, shared by the painted courses and their wells.
+    def low(u):
+        return 155
 
-    us = cross()
-    zs = LOWER[:-1] + waist()[:-1] + [mix(738, h, t) for t in SHOULDER]
-    model.grid(PAINT, us, zs, face, s > 0)
+    def base(u):
+        return 239 + 52 * min(1, u / 650) ** 4 if front else 205 + 13 * min(1, u / 950) ** 4
 
-    def lip(u, t):
-        x, y, z = deck(end, u)
-        return (x, y + s * depth(h) * (1 - u * u) ** 0.55 * t, z - (z - h) * t * t)
+    def sill(u):
+        return 441 - 56 * min(1, u / 645) ** 5 if front else 302 - 47 * min(1, u / 870) ** 3
 
-    model.grid(PAINT, us, span(0, 1, 6), lip, s < 0)
+    def joint(u):
+        t = u / 1200
+        return 583 + 37 * t**2 if front else 550 + 176 * t**4 * (5 - 4 * t)
 
-    def band(mat, a, b, lo, hi, d=6, n=16):
-        # Close the perimeter of each insert back into the bumper.
-        us = span(a, b, n // (lod + 1))
-        if mat == BLACK:
-            for edge in (lo, hi):
+    def bottom(u):
+        t = max(0, u - 390) / 720
+        return 598 + 74 * t**2 if front else 724 + 48 * t**2
+
+    def brow(u):
+        t = max(0, u - 390) / 720
+        return (695 if front else 842) + 32 * t + 38 * sin(pi * t) + 12 * max(0, 1 - u / 390) ** 2
+
+    def crown(u):
+        return h - (1 - (u / 1200) ** 3) * (72 if front else 98)
+
+    def samples(a, b):
+        return span(a, b, max(1, round((b - a) / [43, 82, 155][lod])))
+
+    # Match the last ring to the wing's actual shoulder and sill courses.
+    # Triangulate the transition in height order, without T cracks.
+    boundary = [[], []]
+
+    def strip(mat, us, lo, hi, depth=0, n=1):
+        if us[-1] == 1200 and mat == PAINT:
+            us = us[:-1]
+            u = us[-1]
+            ring = boundary[int(lo(u) > joint(u))]
+            ring.extend((u, z) for z in span(lo(u), hi(u), n)[bool(ring) :])
+        model.grid(mat, us, span(0, 1, n), lambda u, t: skin(u, mix(lo(u), hi(u), t), depth), flip)
+
+    def stitch(ring, heights):
+        outer = [(1200, z) for z in heights]
+        i = j = 0
+        while i + 1 < len(ring) or j + 1 < len(outer):
+            if j + 1 == len(outer) or (i + 1 < len(ring) and ring[i + 1][1] < outer[j + 1][1]):
+                tri = [ring[i], outer[j], ring[i + 1]]
+                i += 1
+            else:
+                tri = [ring[i], outer[j], outer[j + 1]]
+                j += 1
+            model.grid(PAINT, [0, 1], [0, 1], lambda a, b, tri=tri: skin(*tri[2 if b else a]), flip)
+
+    def well(us, lo, hi, depth, glass=False):
+        # No body faces behind the opening. Return the cut edges to the
+        # back wall; the lens sits in the mouth with a 3.5 mm perimeter gap.
+        strip(BLACK, us, lo, hi, depth)
+        for k, edge in enumerate((lo, hi)):
+            model.grid(
+                GUN, us, [0, depth], lambda u, d, e=edge: skin(u, e(u), d), flip != bool(k), False
+            )
+        for k, u in enumerate((us[0], us[-1])):
+            if u:
                 model.grid(
-                    mat,
-                    us,
-                    [-6, d],
-                    lambda u, v, edge=edge: face(u, edge(u), v),
-                    ((s > 0) == (b > a)) == (edge is lo),
+                    GUN,
+                    [lo(u), hi(u)],
+                    [0, depth],
+                    lambda z, d, u=u: skin(u, z, d),
+                    flip == bool(k),
+                    False,
                 )
-            for u in (a, b):
-                model.grid(
-                    mat,
-                    span(0, 1, [9, 5, 3][lod]),
-                    [-6, d],
-                    lambda t, v, u=u: face(u, mix(lo(u), hi(u), t), v),
-                    ((s > 0) == (b > a)) == (u == b),
-                )
+        if glass:
+
+            def cover(u, t):
+                z = mix(lo(u), hi(u), t)
+                # Convert the gap in mm to local parameters: u compresses
+                # around the wing and z stretches along the raked face.
+                origin = Vector(skin(u, z))
+                if u in (us[0], us[-1]):
+                    du = 3.5 / (Vector(skin(u + 1, z)) - origin).length
+                    u += du if u == us[0] else -du
+                dz = 3.5 / (Vector(skin(u, z + 1)) - Vector(skin(u, z))).length
+                return skin(u, mix(lo(u) + dz, hi(u) - dz, t), 1)
+
+            model.grid(GLASS, us, span(0, 1, [5, 3, 1][lod]), cover, flip)
+
+    def seam(us, z):
         model.grid(
-            mat,
+            BLACK,
             us,
-            span(0, 1, [9, 5, 3][lod]),
-            lambda u, t: face(u, mix(lo(u), hi(u), t), d),
-            (s > 0) == (b > a),
+            [(-2, 0), (0, 10), (2, 0)],
+            lambda u, p: skin(u, z(u) + p[0], p[1]),
+            flip,
+            False,
         )
 
-    def bar(mat, a, b, z, d, r):
-        tube(mat, [face(u, z(u), d) for u in span(a, b, 24)], r)
+    # Bumper below the wing joint.
+    stops = (
+        [0, 390, 604, 702, 732, 918, 1100, 1200]
+        if front
+        else [0, 390, 660, 732, 875, 952, 1100, 1200]
+    )
 
-    if s > 0:
-        band(BLACK, -0.69, 0.69, lambda u: 248 + 65 * u**6, lambda u: 444 - 235 * u**4, 10, 36)
-        for z in range(271, 436, 31 if lod == 0 else 52):
-            w = min(0.65, ((444 - z) / 235) ** 0.25)
-            bar(GUN, -w, w, lambda u, k=z: k, 17, 5)
-        bar(CHROME, -0.68, 0.68, lambda u: 447 - 235 * u**4, 13, 7)
-        band(BLACK, -0.53, 0.53, lambda u: 601 + 32 * u * u, lambda u: 685 + 22 * u * u, 7)
-        bar(GUN, -0.53, 0.53, lambda u: 614 + 32 * u * u, 11, 5)
-    else:
-        band(BLACK, -0.78, 0.78, lambda u: 170, lambda u: 293 - 65 * u * u, 10, 32)
-        bar(GUN, -0.74, 0.74, lambda u: 294 - 65 * u * u, 15, 7)
-        band(BLACK, -0.66, 0.66, lambda u: 757 + 35 * u * u, lambda u: 824 + 28 * u * u, 9, 32)
-        bar(TAIL, -0.66, 0.66, lambda u: 803 + 28 * u * u, 17, 9)
-        bar(BLACK, -0.74, 0.74, lambda u: 571 + 34 * u * u, 7, 3)
-    for sign in (-1, 1):
+    def courses(a, b):
+        return [
+            u for x, y in itertools.pairwise(stops) if a <= x and y <= b for u in samples(x, y)[:-1]
+        ] + [b]
 
-        def lamp(t, k, offset, sign=sign):
-            u = 0.432 + 0.534 * t
-            z = (604 + 72 * t if s > 0 else 733 + 59 * t) + k * (86 + 48 * sin(pi * t) - 17 * t)
-            return face(sign * u, z, offset * 0.63)
-
-        def layer(mat, a, b, lo, hi, d, sign=sign):
-            model.grid(
-                mat,
-                span(a, b, max(2, round((b - a) * [28, 15, 7][lod]))),
-                span(lo, hi, [4, 2, 1][lod]),
-                lambda u, height: lamp(u, height, d),
-                sign * s > 0,
-            )
-
-        layer(BLACK, 0, 1, 0, 1, 14)
-        layer(GUN, 0.025, 0.98, 0.1, 0.84, 18)
-        layer(BLACK, 0.032, 0.97, 0.14, 0.805, 22)
-        if s > 0:
-            for t in (0.22, 0.51):
-                for r, d, mat in [(47, 28, CHROME), (39, 30, BLACK), (29, 36, GUN), (20, 38, HEAD)]:
-
-                    def lens(a, b, t=t, r=r, d=d):
-                        return lamp(
-                            t + r * cos(a) * b / 483,
-                            0.463 + r * sin(a) * b / 132,
-                            d + 7 * (1 - b * b),
+    for a, b in itertools.pairwise(stops):
+        us = samples(a, b)
+        strip(PAINT, us, low, base, n=[3, 2, 1][lod])
+        if (front and (a < 604 or 702 <= a < 918)) or (not front and a < 952):
+            if a in (0, 702):
+                opening = courses(a, (604 if not a else 918) if front else 952)
+                well(opening, base, sill, 56 if front else 16)
+                if lod < 2:
+                    for t in [0.18, 0.39, 0.60, 0.81] if front else [0.83]:
+                        strip(
+                            GUN,
+                            opening,
+                            lambda u, t=t: mix(base(u), sill(u), t),
+                            lambda u, t=t: mix(base(u), sill(u), t) + 8,
+                            22 if front else 13,
                         )
-
-                    model.grid(
-                        mat, span(0, 2 * pi, [20, 14, 8][lod]), [0.001, 0.65, 1], lens, sign * s < 0
-                    )
-            layer(HEAD, 0.025, 0.962, 0.836, 0.939, 30)
-            layer(HEAD, 0.72, 0.95, 0.22, 0.32, 29)
-            layer(AMBER, 0.915, 0.967, 0.38, 0.77, 28)
-            band(
-                BLACK,
-                sign * 0.75,
-                sign * 0.9,
-                lambda u: 288,
-                lambda u: 462 - 123 * (abs(u) - 0.75),
-                12,
-            )
-            tube(GUN, [face(sign * 0.783, z, 19) for z in span(305, 441, 9)], 6)
         else:
-            layer(TAIL, 0.015, 0.98, 0.64, 0.92, 28)
-            layer(TAIL, 0.15, 0.98, 0.13, 0.26, 28)
-            for i in range(5):
-                layer(TAIL, 0.52 + i * 0.083, 0.564 + i * 0.083, 0.29, 0.6, 26)
-            layer(WHITE, 0.19, 0.44, 0.34, 0.53, 26)
-            bar(TAIL, 0.58 * sign, 0.81 * sign, lambda u: 350 - 45 * u * u, 12, 12)
-        # Return the gasket into the bumper on all four edges of the lens.
-        for k in (0, 1):
+            strip(PAINT, us, base, sill, n=2)
+        if not front:
+            strip(PAINT, us, sill, lambda u: 345)
+            if 660 <= a < 875:
+                if a == 660:
+                    opening = courses(660, 875)
+                    well(opening, lambda u: 345, lambda u: 378, 18)
+                    strip(TAIL, opening, lambda u: 349, lambda u: 374, 7)
+            else:
+                strip(PAINT, us, lambda u: 345, lambda u: 378)
+        strip(PAINT, us, sill if front else lambda u: 378, lambda u: joint(u) - 2, n=[6, 3, 1][lod])
+        seam(us, joint)
+
+    # Lamp and upper grille course. The wing carries on outboard of the lens.
+    lid = 732 if front else 390
+    groove = [(-2, 0), (0, 10), (2, 0)]
+
+    def deck_point(u, y):
+        # Keep the shut line broad at the glass and roughly aligned with
+        # the lamp edge instead of pinching it towards the centre.
+        fraction = 0.84 if front else 0.56
+        x = fraction * u / lid if u <= lid else mix(fraction, 1, (u - lid) / (1200 - lid))
+        return deck(y, sign * x)
+
+    def cap(u, t, d=0):
+        x, y, z = deck_point(u, end)
+        X, Y, Z = skin(u, crown(u))
+        return (mix(x, X, t), mix(y, Y, t), mix(z, Z, t * t) - d)
+
+    for a, b in [(0, 390), (390, 732), (732, 1100), (1100, 1200)]:
+        us = courses(a, b)
+        if not front:
+            if a == lid:
+                model.grid(
+                    BLACK,
+                    groove,
+                    span(0, 1, 5),
+                    lambda p, t: skin(lid + p[0], mix(joint(lid) + 2, bottom(lid), t), p[1]),
+                    flip,
+                    False,
+                )
+                us[0] += 2
+            if b == lid:
+                us[-1] -= 2
+        strip(PAINT, us, lambda u: joint(u) + 2, bottom, n=1 if front else 5)
+        if a == 0 and front:
+            well(us, bottom, brow, 52)
+            for t in (0.22, 0.47, 0.72):
+                strip(
+                    GUN,
+                    us,
+                    lambda u, t=t: mix(bottom(u), brow(u), t),
+                    lambda u, t=t: mix(bottom(u), brow(u), t) + 6,
+                    23,
+                )
+        elif a in (390, 732):
+            # One continuous well, not a divider through the optics.
+            if a == 390:
+                lamp_us = courses(390, 1100)
+                well(lamp_us, bottom, brow, 48, True)
+        else:
+            strip(PAINT, us, bottom, brow, n=2)
+        if front:
+            if a == lid:
+                us[0] += 2
+            if b == lid:
+                us[-1] -= 2
+        strip(PAINT, us, brow, crown, n=[3, 2, 1][lod])
+        if a == lid:
             model.grid(
                 BLACK,
-                span(0, 1, [28, 15, 7][lod]),
-                [-5, 52],
-                lambda u, d, k=k: lamp(u, k, d),
-                (sign * s < 0) == (k == 1),
+                groove,
+                span(0, 1, [3, 2, 1][lod]),
+                lambda p, t: skin(lid + p[0], mix(brow(lid), crown(lid), t), p[1]),
+                flip,
+                False,
             )
-            model.grid(
-                BLACK,
-                span(0, 1, 4),
-                [-5, 52],
-                lambda v, d, k=k: lamp(k, v, d),
-                (sign * s < 0) == (k == 0),
-            )
-        layer(GLASS, 0, 1, 0, 1, 52)
-    z = 512 if s > 0 else 662
-    band(BLACK, -0.199, 0.199, lambda u: z - 66, lambda u: z + 66, 22)
-    band(WHITE, -0.185, 0.185, lambda u: z - 54, lambda u: z + 54, 25)
-    if not lod:
-        # Original seven-stroke registration, read from outside either bumper.
-        segments = [(0, 1), (1, 2), (2, 3), (3, 4), (4, 5), (5, 0), (5, 2)]
-        dots = [(-13, 29), (13, 29), (13, 0), (13, -29), (-13, -29), (-13, 0)]
-        for j, mask in enumerate((0x76, 0x77, 0x7C, 0x06, 0x07, 0x6D)):
-            for bit, (a, b) in enumerate(segments):
-                if mask & (1 << bit):
-                    tube(
-                        BLACK,
-                        [
-                            face(-s * ((j - 2.5) * 43 + dots[k][0]) / 902, z + dots[k][1], 30)
-                            for k in (a, b)
-                        ],
-                        4,
-                        4,
+
+        # Turn the bonnet/boot down over the top of the fascia. A narrow
+        # folded return continues the lid edge from the glass to the lights.
+        model.grid(PAINT, us, span(0, 1, [7, 4, 2][lod]), cap, not flip)
+
+    for ring, heights in zip(boundary, edges, strict=True):
+        stitch(ring, heights)
+
+    def light(mat, a, b, lower, r, d):
+        strip(
+            mat,
+            samples(a, b),
+            lambda u: mix(bottom(u), brow(u), lower),
+            lambda u: mix(bottom(u), brow(u), r),
+            d,
+        )
+
+    if front:
+        light(HEAD, 405, 1075, 0.81, 0.92, 12)
+        light(HEAD, 821, 1065, 0.20, 0.30, 14)
+        light(AMBER, 1020, 1070, 0.36, 0.72, 15)
+        for u in (502, 675):
+            for radius, d, mat in [
+                (45, 34, CHROME),
+                (38, 29, BLACK),
+                (29, 23, GUN),
+                (18, 16, HEAD),
+            ]:
+
+                def projector(a, r, u=u, d=d, radius=radius):
+                    return skin(
+                        u + radius * r * cos(a),
+                        mix(bottom(u), brow(u), 0.45) + radius * r * sin(a),
+                        d,
                     )
-    for i in (-1, 1):
-        oval(GUN, face(0.16 * i, z + 36, 29), (5, 5, 5), 8)
+
+                model.grid(mat, span(0, 2 * pi, [16, 9, 5][lod]), [0.001, 1], projector, not flip)
+    else:
+        light(TAIL, 401, 1088, 0.65, 0.92, 12)
+        light(TAIL, 434, 1082, 0.12, 0.25, 14)
+        light(WHITE, 465, 672, 0.32, 0.54, 16)
+        if lod < 2:
+            for u in range(742, 1030, 58):
+                light(TAIL, u, u + 32, 0.29, 0.61, 17)
+
+    # Deck panel and recessed longitudinal shut line.
+    start = 1120 if front else -1640
+    ys = span(start, end, max(2, round(abs(end - start) / step)))
+    for us in ([*courses(0, lid)[:-1], lid - 2], [lid + 2, *courses(lid, 1200)[1:]]):
+        model.grid(PAINT, us, ys, deck_point, not flip)
+
+    def reveal(p, y):
+        x, _, z = deck_point(lid + p[0], y)
+        return x, y, z - p[1]
+
+    model.grid(BLACK, groove, ys, reveal, not flip, False)
+    model.grid(
+        BLACK,
+        groove,
+        span(0, 1, [7, 4, 2][lod]),
+        lambda p, t: cap(lid + p[0], t, p[1]),
+        not flip,
+        False,
+    )
+    if sign == 1:
+        z = 510 if front else 637
+        plate(s, abs(skin(0, z)[1]) + 4, z)
 
 
 def shell():
     for s in (-1, 1):
-        flanks(s)
+        edges = flanks(s)
         if lod < 2:
             for y in AXLES:
                 oval(
-                    (0.27, 0.068, 0.028, 0.4),
+                    (0.16, 0.16, 0.16, 0.4),
                     (s * (TRACK + 54), y - 158, HUB),
                     (27, 43, 84),
                     12,
                     0.54,
                 )
-        fascia(s)
-        a, b = (1120, END) if s > 0 else (-END, -1640)
-        model.grid(
-            PAINT,
-            cross(),
-            span(a, b, round((b - a) / step)),
-            lambda u, y: deck(y, u),
-        )
-        # Panel reveal along the front edge of the bonnet / boot lid.
-        tube(BLACK, [deck(s * END, u) for u in span(-0.59, 0.59, 36)], 3)
-        for sign in (-1, 1):
-            path = []
-            for y in span(a, b, 20):
-                u = sign * (0.91 - 0.32 * abs((y - (1120 if s > 0 else -1640)) / (b - a)))
-                path.append(deck(y, u))
-            tube(BLACK, path, 3)
+        for end in (-1, 1):
+            fascia(end, s, edges[end])
     greenhouse()
     oval(BLACK, (0, 0, 186), (712, 2070, 42), 24, 0.31)
 
 
 def wheel():
-    count = [80, 48, 28][lod]
+    count = [72, 36, 20][lod]
 
     def lathe(mat, profile, n=count, y=0, z=0):
         model.grid(
@@ -627,51 +857,41 @@ def wheel():
 
     # Cross-section runs from the outer bead around the tread to the inner barrel.
     profile = [
-        (107, 230),
-        (114, 239),
-        (117, 260),
-        (118, 280),
-        (115, 302),
-        (109, 321),
-        (101, 332),
-        (91, 338),
-        (80, 341),
-    ]
-    if lod == 0:
-        for x in (54, 18, -18, -54):
-            profile.extend([(x + 5, 343), (x + 3, 336), (x - 3, 336), (x - 5, 343)])
-    else:
-        profile.append((0, 343))
-    profile.extend([(-x, r) for x, r in profile[8::-1]])
+        [
+            (107, 230),
+            (114, 239),
+            (117, 260),
+            (118, 280),
+            (115, 302),
+            (109, 321),
+            (101, 332),
+            (91, 338),
+            (80, 343),
+            (-80, 343),
+            (-106, 327),
+            (-115, 295),
+            (-107, 230),
+        ],
+        [(107, 230), (116, 296), (88, 343), (-88, 343), (-107, 230)],
+        [(107, 230), (100, 343), (-100, 343), (-107, 230)],
+    ][lod]
     lathe(RUBBER, profile)
-    if lod == 0:
+    if not lod:
         for r in (251, 255, 299):
             lathe(SEAL, [(116, r - 1), (119, r), (116, r + 1)])
-        for a in span(0, 2 * pi, 76)[:-1]:
-            for s in (-1, 1):
-                tube(
-                    SEAL,
-                    [
-                        (s * x, r * cos(a + t), r * sin(a + t))
-                        for x, r, t in [
-                            (62, 342, 0),
-                            (86, 340, 0.031),
-                            (100, 333, 0.062),
-                            (109, 321, 0.076),
-                        ]
-                    ],
-                    1.6,
-                    4,
-                )
-    lathe(CHROME, [(88, 214), (110, 218), (114, 222), (114, 232), (110, 238), (94, 238)])
-    lathe(GUN, [(-95, 232), (-95, 212), (92, 212), (110, 220)])
-    lathe(GUN, [(51, 0.01), (51, 177), (44, 181), (31, 181)])
-    lathe((0.25, 0.243, 0.224, 0.31), [(52, 92), (52, 173)])
+    lathe(CHROME, [(88, 214), (114, 222), (110, 238)] if lod < 2 else [(108, 214), (110, 238)])
+    lathe(
+        GUN,
+        [(-95, 232), (-95, 212), (92, 212), (110, 220)] if not lod else [(-95, 232), (108, 214)],
+    )
+    lathe(GUN, [(51, 0.01), (51, 181)])
+    if not lod:
+        lathe((0.25, 0.243, 0.224, 0.31), [(52, 92), (52, 173)])
     lathe(SEAL, [(-87, 210), (-87, 0.01)])
-    lathe(GUN, [(95, 0.01), (95, 75), (88, 82), (48, 86)])
-    lathe(CHROME, [(99, 0.01), (99, 32), (96, 36), (94, 36)])
+    lathe(GUN, [(95, 0.01), (95, 75), (48, 86)])
+    lathe(CHROME, [(99, 0.01), (99, 32)], count // 2)
     for a in span(0, 2 * pi, 5)[:-1]:
-        if lod < 2:
+        if not lod:
             for x, r, m in [(97, 14, SEAL), (101, 8, CHROME)]:
                 lathe(m, [(x, 0.01), (x, r), (91, r)], 8, 52 * cos(a), 52 * sin(a))
         for s in (-1, 1):
@@ -692,6 +912,12 @@ def wheel():
                 (CHROME, [(0.75, 0), (-0.75, 0)]),
                 (GUN, [(-0.75, 0), (-1, -4), (-1, -32), (1, -32), (1, -4), (0.75, 0)]),
             ]:
+                if lod == 2 and m == GUN:
+                    continue
+                if lod:
+                    rows = [rows[0], rows[-1]]
+                    if m == GUN:
+                        section = [section[i] for i in (0, 2, 3, 5)]
                 model.grid(m, rows, section, spoke, True, False)
 
 
@@ -787,7 +1013,11 @@ def photo(sc, name, prefix=""):
     x, y, z = (0.66, sqrt(1 - 0.66**2), 1.55)
     target = (0, 0, 0.7)
     cam.data.lens = 29
-    if name == "side":
+    if name in ("head_on", "tail_on"):
+        x, y = 0, 1 if name == "head_on" else -1
+        cam.data.lens = 33
+        target = (0, y * 1.2, 0.72)
+    elif name == "side":
         x, y = 1, 0
     elif name == "rear":
         y = -y
@@ -834,10 +1064,11 @@ out.mkdir(parents=True, exist_ok=True)
 bpy.ops.wm.read_factory_settings(use_empty=True)
 for mat in (PAINT, GLASS, HEAD, TAIL, "Trim", "Wheel"):
     material(mat)
-stats = {"hub_m": [[s * TRACK / 1000, y / 1000, HUB / 1000] for s in (-1, 1) for y in AXLES]}
+stats: dict = {"hub_m": [[s * TRACK / 1000, y / 1000, HUB / 1000] for s in (-1, 1) for y in AXLES]}
 levels = []
+stats["assembled_triangles"] = {}
 for lod in range(3):
-    step = [52, 92, 156][lod]
+    step = [73, 133, 310][lod]
     suffix = "" if not lod else f"_LOD{lod}"
     model = Mesh(["Trim", PAINT, GLASS, HEAD, TAIL])
     shell()
@@ -848,6 +1079,9 @@ for lod in range(3):
     for obj in (body, rim):
         stats[obj.name] = export(obj)
         obj.hide_render = True
+    stats["assembled_triangles"][f"LOD{lod}"] = (
+        stats[body.name]["triangles"] + 4 * stats[rim.name]["triangles"]
+    )
     levels.append(assemble(body, rim))
 (out / "stats.json").write_text(json.dumps(stats, indent=2) + "\n")
 if len(args) > 1:

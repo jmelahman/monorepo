@@ -40,3 +40,10 @@ for stem in ("Saloon", "SaloonWheel"):
                 assert abs(min(p.z for p in points) + z) < 0.001
                 assert abs(max(p.z for p in points) - z) < 0.001
         print(name, count, "triangles", len(mesh.materials), "slots")
+
+assert stats["Saloon"]["triangles"] <= 45_000
+assert stats["SaloonWheel"]["triangles"] <= 6_000
+for suffix, budget in (("", 69_000), ("_LOD1", 18_000), ("_LOD2", 6_000)):
+    total = stats["Saloon" + suffix]["triangles"] + 4 * stats["SaloonWheel" + suffix]["triangles"]
+    assert total == stats["assembled_triangles"][suffix.lstrip("_") or "LOD0"] <= budget
+    print(suffix or "LOD0", total, "triangles assembled")
