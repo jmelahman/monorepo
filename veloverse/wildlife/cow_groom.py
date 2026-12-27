@@ -442,10 +442,10 @@ class Calf(CoatedCow):
             (r, p, y), _ = pose["neck"]
             pose["neck"] = ((r, 1.16 * p, y), (0, 0, -0.027 * ramp(p / 1.3)))
         if clip == "Chew":
-            pose["body"] = ((0, 0, 0), (0, 0, -0.18 + 0.002 * sin(t)))
+            pose["body"] = ((0, 0, 0), (0, 0, -0.196 + 0.002 * sin(t)))
             for i in range(4):
                 pose[f"foot{i}"] = (
                     (0, -1.37, 0),
-                    (0.082, 0.018 if i in (0, 3) else -0.018, 0.0536),
+                    (0.082, 0.018 if i in (0, 3) else -0.018, 0.0376),
                 )
         return pose
