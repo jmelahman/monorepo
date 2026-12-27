@@ -5220,6 +5220,7 @@ void ARidePawn::MakeRider()
 
 void FRideCyclistVisual::Destroy()
 {
+	KitMids.Reset();
 	if (Rider)
 	{
 		Rider->DestroyComponent();
@@ -5351,6 +5352,203 @@ FRideCyclistVisual ARidePawn::CreateCyclist(FLinearColor JerseyCol, FLinearColor
 		}
 	}
 	return V;
+}
+
+FRideCyclistVisual ARidePawn::CreateAmbientCyclist(const FRideCyclistLook& Look)
+{
+	namespace S = Veloverse::Shapes;
+	const int32 BodyIdx = FMath::Clamp(Look.BodyIdx, 0, static_cast<int32>(S::BodyCount) - 1);
+	const int32 BikeIdx = FMath::Clamp(Look.BikeIdx, 0, static_cast<int32>(S::BikeCount) - 1);
+
+	auto LoadParts = [](const char* Folder, TArray<UStaticMesh*>& OutParts)
+	{
+		OutParts.Reset();
+		for (const TCHAR* Name : BikePartNames)
+		{
+			if (UStaticMesh* PM = MeshAt(*FString::Printf(TEXT("%s/SM_Bike_%s.SM_Bike_%s"), UTF8_TO_TCHAR(Folder), Name, Name)))
+			{
+				OutParts.Add(PM);
+			}
+		}
+		return OutParts.Num() == PartCount;
+	};
+	TArray<UStaticMesh*> PartMeshes;
+	int32 UseBike = BikeIdx;
+	if (!LoadParts(S::Bikes[UseBike].Folder, PartMeshes))
+	{
+		UseBike = 0;
+		LoadParts(S::Bikes[0].Folder, PartMeshes);
+	}
+	const bool bUseParts = PartMeshes.Num() == PartCount;
+	UStaticMesh* BMesh = bUseParts ? nullptr : MeshAt(BikeMesh);
+
+	int32 UseBody = BodyIdx;
+	USkeletalMesh* RMesh = Cast<USkeletalMesh>(FSoftObjectPath(UTF8_TO_TCHAR(S::Bodies[UseBody].Mesh)).TryLoad());
+	if (!RMesh)
+	{
+		UseBody = 0;
+		RMesh = Cast<USkeletalMesh>(FSoftObjectPath(RiderMesh).TryLoad());
+	}
+
+	auto LoadTakes = [](const char* Folder, TArray<UAnimSequence*>& OutTakes)
+	{
+		OutTakes.Reset();
+		static const TCHAR* Names[3] = {TEXT("A_Rider_Pedal_Easy"), TEXT("A_Rider_Pedal"), TEXT("A_Rider_Pedal_Hard")};
+		for (const TCHAR* Name : Names)
+		{
+			const FString Path = FString::Printf(TEXT("%s/%s.%s"), UTF8_TO_TCHAR(Folder), Name, Name);
+			if (UAnimSequence* Seq = Cast<UAnimSequence>(FSoftObjectPath(Path).TryLoad()))
+			{
+				OutTakes.Add(Seq);
+			}
+		}
+		return OutTakes.Num() > 0;
+	};
+	TArray<UAnimSequence*> Takes;
+	if (!LoadTakes(S::Bikes[UseBike].Takes[UseBody], Takes))
+	{
+		LoadTakes(S::Bikes[0].Takes[UseBody], Takes);
+	}
+	if (Takes.IsEmpty())
+	{
+		for (const TCHAR* Path : RiderTakes)
+		{
+			if (UAnimSequence* Seq = Cast<UAnimSequence>(FSoftObjectPath(Path).TryLoad()))
+			{
+				Takes.Add(Seq);
+			}
+		}
+	}
+
+	static const FVector LegacyBikeRiderOffset(-18.f, 0.f, 0.f);
+	FRideCyclistVisual V;
+	V.Bike = NewObject<UStaticMeshComponent>(this);
+	V.Bike->SetMobility(EComponentMobility::Movable);
+	V.Bike->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+	V.Bike->SetStaticMesh(BMesh);
+	V.Bike->SetUsingAbsoluteLocation(true);
+	V.Bike->SetUsingAbsoluteRotation(true);
+	V.Bike->SetUsingAbsoluteScale(true);
+	V.Bike->RegisterComponent();
+
+	if (bUseParts)
+	{
+		V.Parts.Reserve(PartCount);
+		for (int32 Part = 0; Part < PartCount; ++Part)
+		{
+			UStaticMeshComponent* C = NewObject<UStaticMeshComponent>(this);
+			C->SetMobility(EComponentMobility::Movable);
+			C->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+			C->SetStaticMesh(PartMeshes[Part]);
+			C->SetupAttachment(V.Bike);
+			C->SetRelativeLocation(PartsOrigin);
+			C->RegisterComponent();
+			V.Parts.Add(C);
+		}
+	}
+
+	if (RMesh)
+	{
+		V.Rider = NewObject<USkeletalMeshComponent>(this);
+		V.Rider->SetMobility(EComponentMobility::Movable);
+		V.Rider->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+		V.Rider->SetSkeletalMesh(RMesh);
+		V.Rider->SetupAttachment(V.Bike);
+		V.Rider->SetRelativeLocation(bUseParts ? PartsOrigin : LegacyBikeRiderOffset);
+		if (Takes.Num() > 0)
+		{
+			V.Rider->SetAnimationMode(EAnimationMode::AnimationBlueprint);
+			V.Rider->SetAnimInstanceClass(URiderAnim::StaticClass());
+			V.Rider->bEnableUpdateRateOptimizations = true;
+			V.Rider->VisibilityBasedAnimTickOption = EVisibilityBasedAnimTickOption::OnlyTickPoseWhenRendered;
+			V.Rider->AddTickPrerequisiteActor(this);
+		}
+		V.Rider->RegisterComponent();
+		if (Takes.Num() > 0)
+		{
+			if (URiderAnim* Anim = Cast<URiderAnim>(V.Rider->GetAnimInstance()))
+			{
+				Anim->Takes = Takes;
+			}
+		}
+		const int32 NumMats = V.Rider->GetNumMaterials();
+		V.KitMids.SetNum(NumMats);
+		for (int32 M = 0; M < NumMats; ++M)
+		{
+			if (UMaterialInterface* Base = V.Rider->GetMaterial(M))
+			{
+				const FString MatName = Base->GetName();
+				if (MatName.StartsWith(TEXT("MI_Rider_")))
+				{
+					V.KitMids[M] = V.Rider->CreateDynamicMaterialInstance(M, Base);
+				}
+			}
+		}
+		ApplyCyclistKit(V, Look);
+	}
+	return V;
+}
+
+void ARidePawn::ApplyCyclistKit(FRideCyclistVisual& Visual, const FRideCyclistLook& Look) const
+{
+	if (!Visual.Rider)
+	{
+		return;
+	}
+	using namespace RiderSlots;
+	const USkeletalMesh* Mesh = Visual.Rider->GetSkeletalMeshAsset();
+	if (!Mesh)
+	{
+		return;
+	}
+	const auto Pick = [&Look](EPart P) -> FLinearColor
+	{
+		const int32 Raw = [P, &Look]()
+		{
+			switch (P)
+			{
+			case Skin: return Look.SkinIdx;
+			case Hair: return Look.HairIdx;
+			case Jersey: return Look.JerseyIdx;
+			case Accent: return Look.AccentIdx;
+			case Shorts: return Look.ShortsIdx;
+			case Socks: return Look.SocksIdx;
+			case Helmet: return Look.HelmetIdx;
+			case Shoes: return Look.ShoesIdx;
+			case Gloves: return Look.GlovesIdx;
+			default: return 0;
+			}
+		}();
+		const FPart& Info = Part(P);
+		const int32 Idx = Info.Swatches.Num() > 0 ? FMath::Clamp(Raw, 0, Info.Swatches.Num() - 1) : 0;
+		return Info.Swatches[Idx].Colour;
+	};
+	const bool bBare = Look.GlovesIdx == 0;
+	const FLinearColor SkinCol = Pick(Skin);
+	const TArray<FSkeletalMaterial>& Own = Mesh->GetMaterials();
+	for (int32 I = 0; I < Own.Num(); ++I)
+	{
+		UMaterialInstanceDynamic* Mid = Visual.KitMids.IsValidIndex(I) ? Visual.KitMids[I].Get() : nullptr;
+		if (!Mid || !Own[I].MaterialInterface)
+		{
+			continue;
+		}
+		const FString Name = Own[I].MaterialInterface->GetName();
+		if (Name == TEXT("MI_Rider_Skin"))
+		{
+			Mid->SetScalarParameterValue(TEXT("Bare"), bBare ? 1.f : 0.f);
+		}
+		for (const FKitSlot& S : KitSlots)
+		{
+			if (Name != S.Instance)
+			{
+				continue;
+			}
+			const bool bCuff = bBare && S.Part == Accent && Name == TEXT("MI_Rider_Skin");
+			const FLinearColor Col = (bCuff || (S.Part == Gloves && bBare)) ? SkinCol : Pick(S.Part);
+			Mid->SetVectorParameterValue(S.Parameter, Col);
+		}
+	}
 }
 
 void ARidePawn::SetupPacer(bool bWithLeadIn)

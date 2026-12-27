@@ -82,6 +82,8 @@ class VELOVERSE_API ARidePawn : public APawn
 public:
 	ARidePawn();
 	FRideCyclistVisual CreateCyclist(FLinearColor JerseyCol, FLinearColor AccentCol);
+	FRideCyclistVisual CreateAmbientCyclist(const FRideCyclistLook& Look);
+	void ApplyCyclistKit(FRideCyclistVisual& Visual, const FRideCyclistLook& Look) const;
 
 	virtual void BeginPlay() override;
 	virtual void Tick(float Dt) override;

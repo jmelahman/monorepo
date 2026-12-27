@@ -1,9 +1,12 @@
 #include "RideWorldLife.h"
 
 #include "RidePawn.h"
+#include "RideTrack.h"
+#include "RiderKit.h"
+#include "RiderShapes.h"
+#include "Components/InstancedStaticMeshComponent.h"
 #include "Components/PoseableMeshComponent.h"
 #include "Components/SkeletalMeshComponent.h"
-#include "Components/InstancedStaticMeshComponent.h"
 #include "Components/WindDirectionalSourceComponent.h"
 #include "Engine/Level.h"
 #include "Engine/SkeletalMesh.h"
@@ -12,14 +15,280 @@
 #include "Engine/World.h"
 #include "EngineUtils.h"
 #include "GameFramework/Actor.h"
+#include "GameFramework/GameUserSettings.h"
+#include "HAL/PlatformTime.h"
 #include "Materials/Material.h"
+#include "Materials/MaterialInstanceDynamic.h"
+#include "Misc/CommandLine.h"
+#include "Misc/Parse.h"
 #include "ProceduralMeshComponent.h"
 
 namespace
 {
-// scripts/import_walkers.py's people. Neighbours in this list walk side by side.
+using namespace Veloverse::Lakefront;
+
+// scripts/import_walkers.py's people.
 const TCHAR* const Outfits[] = {TEXT("jacket"), TEXT("skirt"), TEXT("coat"), TEXT("jumper")};
+
+// Bike mix weighted toward everyday lakefront rides (road, endurance, gravel) with occasional TT.
+constexpr int32 AmbientBikePalette[] = {0, 1, 2, 3, 4, 5, 0, 2, 4, 6, 1, 7};
+
+FRideCyclistLook MakeCyclistLook(int32 Seed)
+{
+	const uint32 U = static_cast<uint32>(Seed);
+	FRideCyclistLook Look;
+	Look.BodyIdx = static_cast<int32>(HashU32(U + 3) % Veloverse::Shapes::BodyCount);
+	Look.BikeIdx = AmbientBikePalette[HashU32(U + 11) % UE_ARRAY_COUNT(AmbientBikePalette)];
+	Look.SkinIdx = static_cast<int32>(HashU32(U + 17) % UE_ARRAY_COUNT(Veloverse::Kit::SkinTones));
+	Look.HairIdx = static_cast<int32>(HashU32(U + 23) % UE_ARRAY_COUNT(Veloverse::Kit::Hairs));
+	Look.JerseyIdx = static_cast<int32>(HashU32(U + 31) % UE_ARRAY_COUNT(Veloverse::Kit::Jerseys));
+	Look.AccentIdx = static_cast<int32>(HashU32(U + 37) % UE_ARRAY_COUNT(Veloverse::Kit::Accents));
+	Look.ShortsIdx = static_cast<int32>(HashU32(U + 41) % UE_ARRAY_COUNT(Veloverse::Kit::ShortsSwatches));
+	Look.SocksIdx = static_cast<int32>(HashU32(U + 43) % UE_ARRAY_COUNT(Veloverse::Kit::SockSwatches));
+	Look.HelmetIdx = static_cast<int32>(HashU32(U + 47) % UE_ARRAY_COUNT(Veloverse::Kit::Helmets));
+	Look.ShoesIdx = static_cast<int32>(HashU32(U + 53) % UE_ARRAY_COUNT(Veloverse::Kit::ShoeSwatches));
+	Look.GlovesIdx = static_cast<int32>(HashU32(U + 59) % UE_ARRAY_COUNT(Veloverse::Kit::GloveSwatches));
+	return Look;
+}
+
+uint64 LevelSourceKey(const ULevel* Level)
+{
+	return static_cast<uint64>(reinterpret_cast<UPTRINT>(Level));
+}
+
+// How far the shoe is tipped, in degrees, toe down positive: P is the foot's place in its stride,
+// on the ground up to Lift. It lands on the heel, rolls flat, and leaves from the ball.
+constexpr double Lift = 0.6;
+double ShoePitch(double P)
+{
+	constexpr double Heel = -17, Toe = 40;
+	if (P < 0.1)
+	{
+		return Heel * (1 - FMath::SmoothStep(0., 0.1, P));
+	}
+	if (P < Lift)
+	{
+		return Toe * FMath::Square(FMath::Max(0., P - 0.34) / (Lift - 0.34));
+	}
+	return FMath::Lerp(Toe, Heel, FMath::SmoothStep(0., 0.85, (P - Lift) / (1 - Lift)));
+}
+
+FTransform ToUeTransform(const FWorldPose& Pose)
+{
+	return FTransform(FRotator(0.0, Pose.YawDeg, 0.0),
+	                  FVector(Pose.Pos.X * 100.0, Pose.Pos.Y * 100.0, Pose.Pos.Z * 100.0));
+}
+
+// Poses one walker (walking or standing still looking out at the water) with cached bone indices.
+template <typename FPredict>
+void PoseWalker(UPoseableMeshComponent& Body, const TArray<FTransform>& Rest, int32 PelvisIdx, int32 Spine1Idx,
+                int32 Spine2Idx, int32 Spine3Idx, int32 NeckIdx, int32 HeadIdx, const int32 ThighIdx[2],
+                const int32 CalfIdx[2], const int32 FootIdx[2], const int32 BallIdx[2], const int32 UpperArmIdx[2],
+                const int32 LowerArmIdx[2], const int32 HandIdx[2], double HipHeight, double UpperLegSq,
+                double LowerLegSq, double LegReach, double UpperArmLen, double StrideClock, double ClockSeconds,
+                int32 SeedIndex, double SpeedMps, const FTransform& Now, FPredict&& Predict,
+                const FVector* GlanceTargetWorld)
+{
+	Body.SetWorldTransform(Now);
+
+	TArray<FTransform, TInlineAllocator<128>> Posed(Rest);
+	TBitArray<> Placed(false, Rest.Num());
+	auto Place = [&](int32 I, const FQuat& Rotation, const FVector& Location)
+	{
+		Posed[I].SetRotation(Rotation);
+		Posed[I].SetLocation(Location);
+		Placed[I] = true;
+	};
+
+	const bool bWalking = SpeedMps > 0.05;
+	const double Weight = bWalking ? FMath::Clamp(SpeedMps / WalkerBaseSpeedMps, 0.0, 1.0) : 0.0;
+	const double Period = WalkerBasePeriodS * FMath::Sqrt(HipHeight / 92.0);
+	const double SpeedScale = bWalking ? FMath::Sqrt(FMath::Max(0.25, SpeedMps / WalkerBaseSpeedMps)) : 1.0;
+	const double RealPeriod = Period / SpeedScale;
+	const double Phase = FMath::Frac(StrideClock / Period + SeedIndex * 0.31);
+	const double Swing = bWalking ? FMath::Cos(Phase * TWO_PI) : 0.0;
+	const double Stand = bWalking ? FMath::Sin(Phase * TWO_PI) : 0.0;
+
+	struct FLeg
+	{
+		int32 Thigh, Calf, Foot;
+		FVector Ankle;
+		FQuat Shoe;
+	};
+	FLeg Legs[2] = {
+		{ThighIdx[0], CalfIdx[0], FootIdx[0], FVector::ZeroVector, FQuat::Identity},
+		{ThighIdx[1], CalfIdx[1], FootIdx[1], FVector::ZeroVector, FQuat::Identity},
+	};
+	for (int32 I = 0; I < 2; ++I)
+	{
+		FLeg& Leg = Legs[I];
+		const FVector Rested = Rest[Leg.Foot].GetLocation();
+		const double Track = 0.72 * Rest[Leg.Thigh].GetLocation().Y;
+		if (!bWalking)
+		{
+			// Quiet standing stance: both feet flat on the concrete slab.
+			Leg.Ankle = FVector(I == 0 ? 3.0 : -3.0, Track, Rested.Z);
+			Leg.Shoe = Rest[Leg.Foot].GetRotation();
+			continue;
+		}
+		const double P = FMath::Frac(Phase + I * 0.5);
+		const double U = FMath::Max(0.0, (P - Lift) / (1 - Lift));
+		// Lock each planted foot rigidly in world space across curves and lateral pair-folding.
+		constexpr double Over = 0.26;
+		const double PlantDt = (Over - P) * RealPeriod;
+		const FTransform From = Predict(PlantDt);
+		const FTransform To = Predict(PlantDt + RealPeriod);
+		const FTransform Last = Predict(PlantDt - RealPeriod);
+		FTransform Plant;
+		Plant.Blend(From, To, FMath::SmoothStep(0., 1., U));
+		const FTransform Relative = Plant.GetRelativeTransform(Now);
+		const double Step = P < Over ? FVector::Distance(Last.GetLocation(), From.GetLocation())
+		                             : FVector::Distance(From.GetLocation(), To.GetLocation());
+		const double RefStep = FMath::Max(40.0, SpeedMps * 100.0 * RealPeriod);
+		const double Pitch = FMath::DegreesToRadians(ShoePitch(P)) * FMath::Min(1., Step / RefStep);
+		const double Pivot = Pitch > 0 ? Rest[BallIdx[I]].GetLocation().X - Rested.X : -5.;
+		const FQuat Tip(FVector::RightVector, Pitch);
+		const FVector Arm(-Pivot, 0, Rested.Z);
+		const double Raise = FMath::Min(5., Step * 0.05 + 4 * From.GetRotation().AngularDistance(To.GetRotation()));
+		Leg.Ankle = Relative.TransformPosition(FVector(Pivot, Track, 0) + Tip.RotateVector(Arm));
+		Leg.Ankle.Z += Raise * FMath::Sin(PI * U);
+		Leg.Shoe = Relative.GetRotation() * Tip * Rest[Leg.Foot].GetRotation();
+	}
+
+	struct FPiece
+	{
+		FQuat Turn;
+		FVector From, To;
+		FVector Move(const FVector& V) const { return To + Turn.RotateVector(V - From); }
+	};
+	const FPiece Still{FQuat::Identity, FVector::ZeroVector, FVector::ZeroVector};
+	auto Trunk = [&](int32 Idx, const FPiece& Below, double Yaw, double Roll, double Lean)
+	{
+		const FTransform& Xf = Rest[Idx];
+		const FQuat Turn = FQuat(FVector::UpVector, FMath::DegreesToRadians(Yaw)) *
+		                   FQuat(FVector::ForwardVector, FMath::DegreesToRadians(Roll)) *
+		                   FQuat(FVector::RightVector, FMath::DegreesToRadians(Lean));
+		return FPiece{Turn, Xf.GetLocation(), Below.Move(Xf.GetLocation())};
+	};
+	auto Put = [&](int32 Idx, const FPiece& Piece) { Place(Idx, Piece.Turn * Rest[Idx].GetRotation(), Piece.To); };
+
+	const double IdleBreath = bWalking ? 0.0 : FMath::Sin(ClockSeconds * 1.45 + SeedIndex * 1.7);
+	const double IdleSway = bWalking ? 0.0 : FMath::Sin(ClockSeconds * 0.55 + SeedIndex * 2.1);
+	FPiece Pelvis =
+	    Trunk(PelvisIdx, Still, 5 * Weight * Swing, bWalking ? -2.5 * Weight * Stand : 0.9 * IdleSway, 0);
+	Pelvis.To.Y -= bWalking ? 1.6 * Weight * Stand : -0.8 * IdleSway;
+	double Drop = 1.0 + (bWalking ? Weight * (0.8 + 3.2 * Swing * Swing) : 0.4);
+	for (const FLeg& Leg : Legs)
+	{
+		const FVector Hip = Pelvis.Move(Rest[Leg.Thigh].GetLocation());
+		const double Height = FMath::Sqrt(FMath::Max(0., LegReach * LegReach - FVector::DistSquaredXY(Hip, Leg.Ankle)));
+		Drop = FMath::Max(Drop, Hip.Z - Leg.Ankle.Z - Height);
+	}
+	Pelvis.To.Z -= Drop;
+
+	double Look = 0.0;
+	if (!bWalking)
+	{
+		// Standing spectators slowly gaze across the harbour water.
+		Look = 16.0 * FMath::Sin(ClockSeconds * 0.38 + SeedIndex * 2.3);
+	}
+	else if (GlanceTargetWorld)
+	{
+		const double Glance = FMath::SmoothStep(0.55, 0.9, FMath::Sin(ClockSeconds * 0.55 + SeedIndex * 2.4));
+		const double Beside = Now.InverseTransformPosition(*GlanceTargetWorld).Y / 80.0;
+		Look = 30.0 * Glance * FMath::Clamp(Beside, -1., 1.);
+	}
+
+	const FPiece Waist =
+	    Trunk(Spine1Idx, Pelvis, 1.5 * Weight * Swing, bWalking ? -0.5 * Weight * Stand : -0.4 * IdleSway,
+	          bWalking ? 1.5 : 0.6 + 0.4 * IdleBreath);
+	const FPiece Belly =
+	    Trunk(Spine2Idx, Waist, -1.5 * Weight * Swing, bWalking ? 0.5 * Weight * Stand : 0.0,
+	          bWalking ? 2.0 : 0.8 + 0.5 * IdleBreath);
+	const FPiece Chest =
+	    Trunk(Spine3Idx, Belly, -5 * Weight * Swing, bWalking ? 1.0 * Weight * Stand : 0.0,
+	          bWalking ? 2.5 : 0.9 + 0.6 * IdleBreath);
+	const FPiece Neck = Trunk(NeckIdx, Chest, -1.5 * Weight * Swing + 0.4 * Look, 0, bWalking ? 1.5 : 0.6);
+	const FPiece Head = Trunk(HeadIdx, Neck, Look, 0, bWalking ? 1.0 : 0.4);
+	Put(PelvisIdx, Pelvis);
+	Put(Spine1Idx, Waist);
+	Put(Spine2Idx, Belly);
+	Put(Spine3Idx, Chest);
+	Put(NeckIdx, Neck);
+	Put(HeadIdx, Head);
+
+	auto Aim = [&](int32 Joint, int32 Child, const FVector& Start, const FVector& End)
+	{
+		const FVector Axis = Rest[Child].GetLocation() - Rest[Joint].GetLocation();
+		Place(Joint, FQuat::FindBetweenVectors(Axis, End - Start) * Rest[Joint].GetRotation(), Start);
+	};
+	for (const FLeg& Leg : Legs)
+	{
+		const FVector Hip = Pelvis.Move(Rest[Leg.Thigh].GetLocation());
+		const FVector Line = Leg.Ankle - Hip;
+		const double LineLen = FMath::Max(1e-3, Line.Size());
+		const double Along = (UpperLegSq - LowerLegSq + Line.SizeSquared()) / (2 * LineLen);
+		const FVector LineDir = Line / LineLen;
+		const FVector Bend = FVector::VectorPlaneProject(FVector::ForwardVector, LineDir).GetSafeNormal();
+		const FVector Knee = Hip + LineDir * Along + Bend * FMath::Sqrt(FMath::Max(0., UpperLegSq - Along * Along));
+		Aim(Leg.Thigh, Leg.Calf, Hip, Knee);
+		Aim(Leg.Calf, Leg.Foot, Knee, Leg.Ankle);
+		Place(Leg.Foot, Leg.Shoe, Leg.Ankle);
+	}
+	for (int32 SideIdx = 0; SideIdx < 2; ++SideIdx)
+	{
+		const double Side = SideIdx == 0 ? -1.0 : 1.0;
+		const FVector Shoulder = Chest.Move(Rest[UpperArmIdx[SideIdx]].GetLocation());
+		const double Late = bWalking ? FMath::Cos((Phase - 0.04) * TWO_PI) : 0.0;
+		const double Sweep =
+		    Side * Weight * Late * ((SideIdx == 0) == (SeedIndex % 2 == 0) ? 0.34 : 0.26);
+		const double IdleArm = bWalking ? 0.0 : 0.025 * IdleBreath;
+		const FVector Elbow =
+		    Shoulder + FVector(Sweep - 0.08, Side * (0.15 + IdleArm), -1).GetSafeNormal() * UpperArmLen;
+		Aim(UpperArmIdx[SideIdx], LowerArmIdx[SideIdx], Shoulder, Elbow);
+		Aim(LowerArmIdx[SideIdx], HandIdx[SideIdx], Elbow, Elbow + FVector(1.25 * Sweep + 0.16, Side * 0.02, -1));
+	}
+
+	const FReferenceSkeleton& Ref = Body.GetSkinnedAsset()->GetRefSkeleton();
+	const TArray<FTransform>& Bind = Ref.GetRefBonePose();
+	for (int32 I = 1; I < Posed.Num(); ++I)
+	{
+		const FTransform& Parent = Posed[Ref.GetParentIndex(I)];
+		if (Placed[I])
+		{
+			Body.BoneSpaceTransforms[I] = Posed[I].GetRelativeTransform(Parent);
+		}
+		else
+		{
+			Posed[I] = Bind[I] * Parent;
+		}
+	}
+	Body.MarkRefreshTransformDirty();
+}
 } // namespace
+
+void FRideCyclistVisual::SetActive(bool bVisible, bool bCastShadow)
+{
+	if (Bike)
+	{
+		Bike->SetVisibility(bVisible, true);
+		if (bVisible)
+		{
+			for (UStaticMeshComponent* Part : Parts)
+			{
+				if (Part)
+				{
+					Part->SetCastShadow(bCastShadow);
+				}
+			}
+		}
+	}
+	if (Rider)
+	{
+		Rider->SetCastShadow(bVisible && bCastShadow);
+		Rider->SetComponentTickEnabled(bVisible);
+	}
+}
 
 void URideWorldLife::Init(UWorld* World, ARidePawn* Owner, const FVector& InitialFocus)
 {
@@ -29,29 +298,96 @@ void URideWorldLife::Init(UWorld* World, ARidePawn* Owner, const FVector& Initia
 	}
 	BoatGroups.Reset();
 	Birds.Reset();
+	ScannedPropSources.Reset();
 	Clock = 0.0;
-	PromenadeComp = nullptr;
-	PromenadeLevel = nullptr;
-	WalkerMeshes.Reset();
-	for (const TCHAR* Outfit : Outfits)
+	FrameCounter = 0;
+	SurfaceProbeAccum = 0.0;
+	LogAccum = 0.0;
+	QualityCheckAccum = 0.0;
+	bWaterSideResolved = false;
+
+	int32 LifeEnabled = 1;
+	FParse::Value(FCommandLine::Get(), TEXT("RideLakefrontLife="), LifeEnabled);
+	bLakefrontEnabled = LifeEnabled != 0;
+	bLogLife = FParse::Param(FCommandLine::Get(), TEXT("RideLifeLog"));
+
+	// 1. Preload walker skeletal meshes & bone caches once per ride.
+	ClearLakefront();
+	WalkerRigs.Reset();
+	if (bLakefrontEnabled)
 	{
-		const FString Name = FString::Printf(TEXT("SK_Walker_%s"), Outfit);
-		const FSoftObjectPath Path(FString::Printf(TEXT("/Game/Rider/Walkers/%s.%s"), *Name, *Name));
-		if (USkeletalMesh* Mesh = Cast<USkeletalMesh>(Path.TryLoad()))
+		for (const TCHAR* Outfit : Outfits)
 		{
-			WalkerMeshes.Add(Mesh);
-		}
-		else
-		{
-			UE_LOG(LogTemp, Warning, TEXT("RIDE promenade: no %s (scripts/import_walkers.py)"), *Name);
+			const FString Name = FString::Printf(TEXT("SK_Walker_%s"), Outfit);
+			const FSoftObjectPath Path(FString::Printf(TEXT("/Game/Rider/Walkers/%s.%s"), *Name, *Name));
+			USkeletalMesh* Mesh = Cast<USkeletalMesh>(Path.TryLoad());
+			if (!Mesh)
+			{
+				UE_LOG(LogTemp, Warning, TEXT("RIDE lakefront: no %s (scripts/import_walkers.py)"), *Name);
+				continue;
+			}
+			const FReferenceSkeleton& Ref = Mesh->GetRefSkeleton();
+			FWalkerRig Rig;
+			Rig.Mesh = Mesh;
+			Rig.Pelvis = Ref.FindBoneIndex(TEXT("pelvis"));
+			Rig.Spine1 = Ref.FindBoneIndex(TEXT("spine_01"));
+			Rig.Spine2 = Ref.FindBoneIndex(TEXT("spine_02"));
+			Rig.Spine3 = Ref.FindBoneIndex(TEXT("spine_03"));
+			Rig.Neck = Ref.FindBoneIndex(TEXT("neck_01"));
+			Rig.Head = Ref.FindBoneIndex(TEXT("head"));
+			Rig.Thigh[0] = Ref.FindBoneIndex(TEXT("thigh_l"));
+			Rig.Thigh[1] = Ref.FindBoneIndex(TEXT("thigh_r"));
+			Rig.Calf[0] = Ref.FindBoneIndex(TEXT("calf_l"));
+			Rig.Calf[1] = Ref.FindBoneIndex(TEXT("calf_r"));
+			Rig.Foot[0] = Ref.FindBoneIndex(TEXT("foot_l"));
+			Rig.Foot[1] = Ref.FindBoneIndex(TEXT("foot_r"));
+			Rig.Ball[0] = Ref.FindBoneIndex(TEXT("ball_l"));
+			Rig.Ball[1] = Ref.FindBoneIndex(TEXT("ball_r"));
+			Rig.UpperArm[0] = Ref.FindBoneIndex(TEXT("upperarm_l"));
+			Rig.UpperArm[1] = Ref.FindBoneIndex(TEXT("upperarm_r"));
+			Rig.LowerArm[0] = Ref.FindBoneIndex(TEXT("lowerarm_l"));
+			Rig.LowerArm[1] = Ref.FindBoneIndex(TEXT("lowerarm_r"));
+			Rig.Hand[0] = Ref.FindBoneIndex(TEXT("hand_l"));
+			Rig.Hand[1] = Ref.FindBoneIndex(TEXT("hand_r"));
+			const bool bPosable =
+			    Rig.Pelvis != INDEX_NONE && Rig.Spine1 != INDEX_NONE && Rig.Spine2 != INDEX_NONE &&
+			    Rig.Spine3 != INDEX_NONE && Rig.Neck != INDEX_NONE && Rig.Head != INDEX_NONE &&
+			    Rig.Thigh[0] != INDEX_NONE && Rig.Thigh[1] != INDEX_NONE && Rig.Calf[0] != INDEX_NONE &&
+			    Rig.Calf[1] != INDEX_NONE && Rig.Foot[0] != INDEX_NONE && Rig.Foot[1] != INDEX_NONE &&
+			    Rig.Ball[0] != INDEX_NONE && Rig.Ball[1] != INDEX_NONE && Rig.UpperArm[0] != INDEX_NONE &&
+			    Rig.UpperArm[1] != INDEX_NONE && Rig.LowerArm[0] != INDEX_NONE && Rig.LowerArm[1] != INDEX_NONE &&
+			    Rig.Hand[0] != INDEX_NONE && Rig.Hand[1] != INDEX_NONE;
+			if (!bPosable)
+			{
+				UE_LOG(LogTemp, Warning, TEXT("RIDE lakefront: %s has another rig"), *Mesh->GetName());
+				continue;
+			}
+			Rig.RestPose = Ref.GetRefBonePose();
+			for (int32 Bone = 1; Bone < Rig.RestPose.Num(); ++Bone)
+			{
+				Rig.RestPose[Bone] *= Rig.RestPose[Ref.GetParentIndex(Bone)];
+			}
+			const FVector Hip = Rig.RestPose[Rig.Thigh[0]].GetLocation();
+			const FVector Knee = Rig.RestPose[Rig.Calf[0]].GetLocation();
+			const FVector Ankle = Rig.RestPose[Rig.Foot[0]].GetLocation();
+			Rig.HipHeight = Hip.Z;
+			Rig.UpperLegSq = FVector::DistSquared(Hip, Knee);
+			Rig.LowerLegSq = FVector::DistSquared(Knee, Ankle);
+			Rig.LegReach = 0.995 * (FVector::Distance(Hip, Knee) + FVector::Distance(Knee, Ankle));
+			Rig.UpperArmLen = FVector::Distance(Rig.RestPose[Rig.UpperArm[0]].GetLocation(),
+			                                    Rig.RestPose[Rig.LowerArm[0]].GetLocation());
+			WalkerRigs.Add(MoveTemp(Rig));
 		}
 	}
 
-	// 1. Discover floating harbour boats (feat_boat_sloop, feat_boat_trawler, feat_boat_dinghy, feat_boat_launch)
-	// in the levels already loaded, and follow cells as World Partition streams them in and out.
+	// 2. Build the lakefront corridor from DA_RideTrack's road network (no hardcoded coordinates).
 	UnbindWorld();
 	BindWorld(World);
 	OwnerPawn = Owner;
+	InitLakefront(World, Owner);
+
+	// 3. Discover floating harbour boats & lakefront obstacles in already-loaded levels.
+	bool bPropsChanged = false;
 	for (TObjectIterator<UInstancedStaticMeshComponent> It; It; ++It)
 	{
 		UInstancedStaticMeshComponent* Comp = *It;
@@ -68,10 +404,14 @@ void URideWorldLife::Init(UWorld* World, ARidePawn* Owner, const FVector& Initia
 		{
 			Level = Comp->GetTypedOuter<ULevel>();
 		}
-		DiscoverComponent(Comp, Level);
+		bPropsChanged |= DiscoverComponent(Comp, Level);
+	}
+	if (bPropsChanged && LakefrontSim.Valid())
+	{
+		LakefrontSim.RebuildStandingAgents();
 	}
 
-	// 2. Discover WindDirectionalSource for gentle organic sea-breeze gusts.
+	// 4. Discover WindDirectionalSource for gentle organic sea-breeze gusts.
 	for (TActorIterator<AWindDirectionalSource> It(World); It; ++It)
 	{
 		if (AWindDirectionalSource* W = *It)
@@ -86,7 +426,7 @@ void URideWorldLife::Init(UWorld* World, ARidePawn* Owner, const FVector& Initia
 		}
 	}
 
-	// 3. Spawn soaring coastal gulls & woodland birds around the rider's sky.
+	// 5. Spawn soaring coastal gulls & woodland birds around the rider's sky.
 	UMaterialInterface* BaseMat = UMaterial::GetDefaultMaterial(MD_Surface);
 	constexpr int32 BirdCount = 16;
 	Birds.Reserve(BirdCount);
@@ -115,15 +455,283 @@ void URideWorldLife::Init(UWorld* World, ARidePawn* Owner, const FVector& Initia
 		B.AngularSpeed = (I % 2 == 0 ? 1.f : -1.f) * (0.11f + (I % 4) * 0.025f);
 		B.FlapPhase = F * TWO_PI * 5.f;
 		B.GlideCycle = F * 11.f;
-		B.bDark = (I >= 12); // 12 white coastal gulls + 4 darker woodland hawks
+		B.bDark = (I >= 12);
 		B.Wingspan = B.bDark ? 165.f : (115.f + (I % 3) * 18.f);
 
 		BuildBirdMesh(Comp, B.Wingspan, 0.f, B.bDark);
 		Birds.Add(MoveTemp(B));
 	}
 
-	UE_LOG(LogTemp, Display, TEXT("RIDE world life: %d bobbing boats (%d groups), %d soaring birds, wind=%s"),
-	       ActiveBoatCount(), ActiveGroupCount(), Birds.Num(), WindSource.IsValid() ? TEXT("yes") : TEXT("no"));
+	UE_LOG(LogTemp, Display,
+	       TEXT("RIDE world life: %d bobbing boats (%d groups), %d soaring birds, wind=%s, lakefront=%s"),
+	       ActiveBoatCount(), ActiveGroupCount(), Birds.Num(), WindSource.IsValid() ? TEXT("yes") : TEXT("no"),
+	       bLakefrontEnabled ? (LakefrontSim.Valid() ? TEXT("on") : TEXT("no-lakefront-roads")) : TEXT("off"));
+}
+
+int32 URideWorldLife::DetectQualityTier(const ARidePawn* Owner) const
+{
+	int32 Q = 1;
+	if (const UGameUserSettings* Settings = UGameUserSettings::GetGameUserSettings())
+	{
+		Q = Settings->GetOverallScalabilityLevel();
+		if (Q < 0)
+		{
+			Q = Settings->GetViewDistanceQuality();
+		}
+	}
+	if (Owner && Owner->Profile.GraphicsQuality >= 0)
+	{
+		Q = Owner->Profile.GraphicsQuality;
+	}
+	return FMath::Clamp(Q, 0, 3);
+}
+
+void URideWorldLife::InitLakefront(UWorld* World, ARidePawn* Owner)
+{
+	if (!bLakefrontEnabled || !Owner)
+	{
+		return;
+	}
+	const URideTrack* GraphTrack = Owner->RoadGraphTrack();
+	if (!GraphTrack || GraphTrack->NetRoads.IsEmpty())
+	{
+		return;
+	}
+	const Veloverse::FRoadNetwork Net = GraphTrack->Network();
+	const std::vector<Veloverse::FPoint3> Stitched = ExtractStitchedPath(Net);
+	if (Stitched.empty())
+	{
+		return;
+	}
+	FCorridor Corridor;
+	if (!Corridor.Build(Stitched, SampleStepM))
+	{
+		return;
+	}
+	QualityTier = DetectQualityTier(Owner);
+	const FQualityConfig Cfg = QualityConfig(QualityTier);
+	if (!LakefrontSim.Init(Corridor, Cfg))
+	{
+		return;
+	}
+	ResolveWaterSide(World, Owner);
+	BuildPools(Owner, Cfg);
+
+	UE_LOG(LogTemp, Display,
+	       TEXT("RIDE lakefront: %.0f m corridor, waterSide=%.0f, quality=%d (pool %d walkers, %d cyclists), %d virtual agents"),
+	       LakefrontSim.GetCorridor().Length(), LakefrontSim.GetCorridor().WaterSide(), QualityTier,
+	       WalkerPool.Num(), CyclistPool.Num(), static_cast<int32>(LakefrontSim.GetAgents().size()));
+}
+
+void URideWorldLife::ResolveWaterSide(UWorld* World, ARidePawn* Owner)
+{
+	if (!World || !Owner || !LakefrontSim.Valid() || bWaterSideResolved)
+	{
+		return;
+	}
+	const FCorridor& C = LakefrontSim.GetCorridor();
+	const double Len = C.Length();
+	FCollisionQueryParams Params(SCENE_QUERY_STAT(LakefrontWaterSide), false, Owner);
+	int32 RightLower = 0;
+	int32 LeftLower = 0;
+	constexpr int32 Probes = 11;
+	for (int32 K = 1; K <= Probes; ++K)
+	{
+		const double S = (Len * K) / (Probes + 1);
+		const FSample P = C.SampleAt(S);
+		const FVector Right(-P.Ty, P.Tx, 0.0);
+		const FVector RoadCm(P.Pos.X * 100.0, P.Pos.Y * 100.0, P.Pos.Z * 100.0);
+		const FVector PosR = RoadCm + Right * 1600.0;
+		const FVector PosL = RoadCm - Right * 1600.0;
+		FHitResult HitR, HitL;
+		const bool bR = World->LineTraceSingleByChannel(HitR, PosR + FVector(0, 0, 800), PosR - FVector(0, 0, 1500),
+		                                                ECC_Visibility, Params);
+		const bool bL = World->LineTraceSingleByChannel(HitL, PosL + FVector(0, 0, 800), PosL - FVector(0, 0, 1500),
+		                                                ECC_Visibility, Params);
+		if (!bR && !bL)
+		{
+			continue;
+		}
+		const double ZR = bR ? HitR.ImpactPoint.Z : (RoadCm.Z - 1500.0);
+		const double ZL = bL ? HitL.ImpactPoint.Z : (RoadCm.Z - 1500.0);
+		if (ZR + 120.0 < ZL)
+		{
+			++RightLower;
+		}
+		else if (ZL + 120.0 < ZR)
+		{
+			++LeftLower;
+		}
+	}
+	if (RightLower + LeftLower >= 2)
+	{
+		const double Side = RightLower >= LeftLower ? 1.0 : -1.0;
+		LakefrontSim.SetWaterSide(Side);
+		bWaterSideResolved = true;
+		UE_LOG(LogTemp, Display, TEXT("RIDE lakefront: water side resolved to %.0f (+%d / -%d votes)"), Side,
+		       RightLower, LeftLower);
+	}
+}
+
+void URideWorldLife::ProbePromenadeHeights(UWorld* World, ARidePawn* Owner, const FVector& RiderLoc)
+{
+	if (!World || !Owner || !LakefrontSim.Valid() || !bWaterSideResolved)
+	{
+		return;
+	}
+	FCorridor& C = LakefrontSim.MutableCorridor();
+	std::vector<FSample>& Samples = C.MutableSamples();
+	if (Samples.empty())
+	{
+		return;
+	}
+	const double RiderXM = RiderLoc.X / 100.0;
+	const double RiderYM = RiderLoc.Y / 100.0;
+	const double MaxProbeSq = FMath::Square(LakefrontSim.GetQuality().CullExitM);
+	FCollisionQueryParams Params(SCENE_QUERY_STAT(LakefrontSlabZ), false, Owner);
+	int32 Probed = 0;
+	constexpr int32 Stride = 5; // probe every 10 m and interpolate the intermediate samples
+	for (size_t I = 0; I < Samples.size() && Probed < 4; I += Stride)
+	{
+		FSample& S = Samples[I];
+		if (S.bSurfaceConfirmed)
+		{
+			continue;
+		}
+		const double Dx = S.Pos.X - RiderXM;
+		const double Dy = S.Pos.Y - RiderYM;
+		if (Dx * Dx + Dy * Dy > MaxProbeSq)
+		{
+			continue;
+		}
+		const double Rx = -S.Ty * C.WaterSide();
+		const double Ry = S.Tx * C.WaterSide();
+		const FVector AtCm((S.Pos.X + Rx * WalkOuterOffsetM) * 100.0, (S.Pos.Y + Ry * WalkOuterOffsetM) * 100.0,
+		                   (S.Pos.Z + SlabOffsetAboveNetM) * 100.0);
+		FHitResult Hit;
+		if (World->LineTraceSingleByChannel(Hit, AtCm + FVector(0, 0, 120), AtCm - FVector(0, 0, 150),
+		                                    ECC_Visibility, Params) &&
+		    Hit.ImpactNormal.Z > 0.9f)
+		{
+			const double HitZM = Hit.ImpactPoint.Z / 100.0;
+			if (FMath::Abs(HitZM - (S.Pos.Z + SlabOffsetAboveNetM)) < 0.6)
+			{
+				S.SurfaceZ = HitZM;
+				S.bSurfaceConfirmed = true;
+				// Copy gently to nearby unconfirmed samples for smooth continuity until neighbours confirm.
+				for (size_t J = (I > 2 ? I - 2 : 0); J <= FMath::Min(Samples.size() - 1, I + 2); ++J)
+				{
+					if (!Samples[J].bSurfaceConfirmed)
+					{
+						Samples[J].SurfaceZ = HitZM + (Samples[J].Pos.Z - S.Pos.Z);
+					}
+				}
+			}
+		}
+		++Probed;
+	}
+}
+
+void URideWorldLife::BuildPools(ARidePawn* Owner, const FQualityConfig& Cfg)
+{
+	// Destroy any previous pool components first.
+	for (FWalkerSlot& Slot : WalkerPool)
+	{
+		if (Slot.Comp)
+		{
+			Slot.Comp->DestroyComponent();
+		}
+	}
+	WalkerPool.Reset();
+	for (FCyclistSlot& Slot : CyclistPool)
+	{
+		Slot.Visual.Destroy();
+	}
+	CyclistPool.Reset();
+
+	if (!Owner)
+	{
+		return;
+	}
+	if (WalkerRigs.Num() > 0)
+	{
+		WalkerPool.Reserve(Cfg.MaxVisibleWalkers);
+		for (int32 I = 0; I < Cfg.MaxVisibleWalkers; ++I)
+		{
+			const int32 RigIdx = I % WalkerRigs.Num();
+			UPoseableMeshComponent* Comp = NewObject<UPoseableMeshComponent>(Owner);
+			Comp->SetMobility(EComponentMobility::Movable);
+			Comp->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+			Comp->SetSkinnedAssetAndUpdate(WalkerRigs[RigIdx].Mesh);
+			Comp->SetCastShadow(false);
+			Comp->SetVisibility(false, true);
+			Comp->RegisterComponent();
+
+			FWalkerSlot Slot;
+			Slot.Comp = Comp;
+			Slot.RigIdx = RigIdx;
+			WalkerPool.Add(MoveTemp(Slot));
+		}
+	}
+
+	CyclistPool.Reserve(Cfg.MaxVisibleCyclists);
+	for (int32 I = 0; I < Cfg.MaxVisibleCyclists; ++I)
+	{
+		FRideCyclistLook Look = MakeCyclistLook(I * 97 + 19);
+		// Ensure diverse bodies & bikes across the small pool even on Low (1 male, 1 female).
+		Look.BodyIdx = I % static_cast<int32>(Veloverse::Shapes::BodyCount);
+		Look.BikeIdx = AmbientBikePalette[I % UE_ARRAY_COUNT(AmbientBikePalette)];
+		FCyclistSlot Slot;
+		Slot.Visual = Owner->CreateAmbientCyclist(Look);
+		Slot.StyleSeed = MIN_int32;
+		Slot.Visual.SetActive(false, false);
+		if (Slot.Visual.Bike && Slot.Visual.Rider)
+		{
+			CyclistPool.Add(MoveTemp(Slot));
+		}
+		else
+		{
+			Slot.Visual.Destroy();
+		}
+	}
+}
+
+void URideWorldLife::ClearLakefront()
+{
+	for (FWalkerSlot& Slot : WalkerPool)
+	{
+		if (Slot.Comp)
+		{
+			Slot.Comp->DestroyComponent();
+		}
+	}
+	WalkerPool.Reset();
+	for (FCyclistSlot& Slot : CyclistPool)
+	{
+		Slot.Visual.Destroy();
+	}
+	CyclistPool.Reset();
+	LakefrontSim.Reset();
+	bWaterSideResolved = false;
+}
+
+void URideWorldLife::UpdateQuality(ARidePawn* Owner)
+{
+	if (!bLakefrontEnabled || !Owner || !LakefrontSim.Valid())
+	{
+		return;
+	}
+	const int32 NewTier = DetectQualityTier(Owner);
+	if (NewTier == QualityTier)
+	{
+		return;
+	}
+	QualityTier = NewTier;
+	const FQualityConfig Cfg = QualityConfig(QualityTier);
+	LakefrontSim.SetQuality(Cfg);
+	BuildPools(Owner, Cfg);
+	UE_LOG(LogTemp, Display, TEXT("RIDE lakefront: quality changed to %d (pool %d walkers, %d cyclists)"),
+	       QualityTier, WalkerPool.Num(), CyclistPool.Num());
 }
 
 void URideWorldLife::BindWorld(UWorld* World)
@@ -184,61 +792,103 @@ void URideWorldLife::LogBoatCount(const TCHAR* When) const
 	       ActiveGroupCount(), When);
 }
 
-void URideWorldLife::DiscoverComponent(UInstancedStaticMeshComponent* Comp, ULevel* Level)
+bool URideWorldLife::DiscoverComponent(UInstancedStaticMeshComponent* Comp, ULevel* Level)
 {
 	if (!Comp)
 	{
-		return;
+		return false;
 	}
 	const UStaticMesh* Mesh = Comp->GetStaticMesh();
 	if (!Mesh)
 	{
-		return;
+		return false;
 	}
+	bool bPropsAdded = false;
 	const FString Name = Mesh->GetName().ToLower();
-	// HarbourProps: the water-facing bench 33 m ahead of ride_00_harbor.
-	// Bind to the built instance, not the current route or the player's direction.
-	if (Name == TEXT("sm_tp2_bench"))
+
+	// 1. Dynamically discover lakefront promenade obstacles for avoidance and standing spots.
+	if (LakefrontSim.Valid() && bWaterSideResolved)
 	{
-		if (PromenadeComp.IsValid())
+		const uint64 CompKey = static_cast<uint64>(reinterpret_cast<UPTRINT>(Comp));
+		const uint64 SrcKey = LevelSourceKey(Level);
+		EPropKind PropKind = EPropKind::Bench;
+		double HalfAlong = 0.0;
+		double HalfAcross = 0.0;
+		bool bTrackProp = false;
+		bool bFilterLampCylinder = false;
+		if (Name == TEXT("sm_tp2_bench"))
 		{
-			return;
+			PropKind = EPropKind::Bench;
+			HalfAlong = 1.60;
+			HalfAcross = 0.52;
+			bTrackProp = true;
 		}
-		for (int32 I = 0; I < Comp->GetInstanceCount(); ++I)
+		else if (Name == TEXT("sm_tp2_trashcan"))
 		{
-			FTransform Anchor;
-			if (Comp->GetInstanceTransform(I, Anchor, true) &&
-			    FVector::DistSquaredXY(Anchor.GetLocation(), FVector(142878, 359072, 0)) < 50 * 50)
+			PropKind = EPropKind::Trashcan;
+			HalfAlong = 0.42;
+			HalfAcross = 0.42;
+			bTrackProp = true;
+		}
+		else if (Name == TEXT("sm_tp2_bollard_1"))
+		{
+			PropKind = EPropKind::Bollard;
+			HalfAlong = 0.42;
+			HalfAcross = 0.42;
+			bTrackProp = true;
+		}
+		else if (Name == TEXT("cylinder"))
+		{
+			// climb_world.py builds trail swan-neck lamp poles as slender BasicShapes/Cylinder instances.
+			PropKind = EPropKind::Lamp;
+			HalfAlong = 0.35;
+			HalfAcross = 0.35;
+			bTrackProp = true;
+			bFilterLampCylinder = true;
+		}
+		if (bTrackProp && !ScannedPropSources.Contains(CompKey))
+		{
+			ScannedPropSources.Add(CompKey);
+			const int32 Count = Comp->GetInstanceCount();
+			for (int32 I = 0; I < Count; ++I)
 			{
-				if (ARidePawn* Owner = OwnerPawn.Get())
+				FTransform Xf;
+				if (!Comp->GetInstanceTransform(I, Xf, true))
 				{
-					ClearPromenade();
-					InitPromenade(Owner, Anchor);
-					PromenadeComp = Comp;
-					PromenadeLevel = Level;
+					continue;
 				}
-				break;
+				if (bFilterLampCylinder)
+				{
+					const FVector Sc = Xf.GetScale3D();
+					if (Sc.Z < 3.0 || FMath::Max(Sc.X, Sc.Y) > 0.35)
+					{
+						continue;
+					}
+				}
+				const FVector Loc = Xf.GetLocation();
+				bPropsAdded |=
+				    LakefrontSim.AddProp(PropKind, SrcKey, Loc.X / 100.0, Loc.Y / 100.0, HalfAlong, HalfAcross);
 			}
 		}
-		return;
 	}
+
+	// 2. Harbour boats.
 	if (!Name.Contains(TEXT("boat_")) || Name.Contains(TEXT("boathouse")))
 	{
-		return;
+		return bPropsAdded;
 	}
 	const int32 Count = Comp->GetInstanceCount();
 	if (Count <= 0)
 	{
-		return;
+		return bPropsAdded;
 	}
 	for (FBoatGroup& G : BoatGroups)
 	{
 		if (G.Comp.Get() == Comp)
 		{
-			// Re-streamed cell: reuse the rest transforms cached on first sight so motion never accumulates.
 			G.bActive = true;
 			G.Level = Level;
-			return;
+			return bPropsAdded;
 		}
 	}
 	FBoatGroup Group;
@@ -259,6 +909,7 @@ void URideWorldLife::DiscoverComponent(UInstancedStaticMeshComponent* Comp, ULev
 		Group.Periods.Add(3.2f + Hash * 1.8f);
 	}
 	BoatGroups.Add(MoveTemp(Group));
+	return bPropsAdded;
 }
 
 void URideWorldLife::OnLevelAdded(ULevel* Level, UWorld* World)
@@ -267,20 +918,48 @@ void URideWorldLife::OnLevelAdded(ULevel* Level, UWorld* World)
 	{
 		return;
 	}
+	const bool bWasResolved = bWaterSideResolved;
+	if (!bWaterSideResolved)
+	{
+		ResolveWaterSide(World, OwnerPawn.Get());
+	}
 	BoatGroups.RemoveAll([](const FBoatGroup& G) { return !G.bActive && !G.Comp.IsValid(); });
 	const int32 BeforeGroups = ActiveGroupCount();
 	const int32 BeforeBoats = ActiveBoatCount();
-	for (AActor* Actor : Level->Actors)
+	bool bPropsChanged = false;
+	if (!bWasResolved && bWaterSideResolved)
 	{
-		if (!Actor)
+		// Water side just resolved after streaming started: scan all currently loaded levels once.
+		ScannedPropSources.Reset();
+		for (TObjectIterator<UInstancedStaticMeshComponent> It; It; ++It)
 		{
-			continue;
+			UInstancedStaticMeshComponent* Comp = *It;
+			if (!Comp || Comp->GetWorld() != World)
+			{
+				continue;
+			}
+			ULevel* OwnerLevel = Comp->GetOwner() ? Comp->GetOwner()->GetLevel() : Comp->GetTypedOuter<ULevel>();
+			bPropsChanged |= DiscoverComponent(Comp, OwnerLevel);
 		}
-		TInlineComponentArray<UInstancedStaticMeshComponent*> Comps(Actor);
-		for (UInstancedStaticMeshComponent* Comp : Comps)
+	}
+	else
+	{
+		for (AActor* Actor : Level->Actors)
 		{
-			DiscoverComponent(Comp, Level);
+			if (!Actor)
+			{
+				continue;
+			}
+			TInlineComponentArray<UInstancedStaticMeshComponent*> Comps(Actor);
+			for (UInstancedStaticMeshComponent* Comp : Comps)
+			{
+				bPropsChanged |= DiscoverComponent(Comp, Level);
+			}
 		}
+	}
+	if (bPropsChanged && LakefrontSim.Valid())
+	{
+		LakefrontSim.RebuildStandingAgents();
 	}
 	if (ActiveGroupCount() != BeforeGroups || ActiveBoatCount() != BeforeBoats)
 	{
@@ -307,10 +986,22 @@ void URideWorldLife::OnLevelRemoved(ULevel* Level, UWorld* World)
 	{
 		LogBoatCount(TEXT("after a level streamed out"));
 	}
-	if (PromenadeLevel.IsValid() && PromenadeLevel.Get() == Level)
+	if (LakefrontSim.Valid())
 	{
-		ClearPromenade();
-		UE_LOG(LogTemp, Display, TEXT("RIDE promenade: unregistered after a level streamed out"));
+		LakefrontSim.RemovePropsFromSource(LevelSourceKey(Level));
+		// Allow re-scanning if this level streams back in later.
+		for (AActor* Actor : Level->Actors)
+		{
+			if (!Actor)
+			{
+				continue;
+			}
+			TInlineComponentArray<UInstancedStaticMeshComponent*> Comps(Actor);
+			for (UInstancedStaticMeshComponent* Comp : Comps)
+			{
+				ScannedPropSources.Remove(static_cast<uint64>(reinterpret_cast<UPTRINT>(Comp)));
+			}
+		}
 	}
 }
 
@@ -326,23 +1017,19 @@ void URideWorldLife::BuildBirdMesh(UProceduralMeshComponent* Comp, float Wingspa
 	const float MidZ = WingLift * HalfSpan * 0.22f + 4.f;
 	const float TipZ = WingLift * HalfSpan * 0.44f - 2.f;
 
-	// Crisp 6-triangle gull silhouette: fuselage + inner/outer swept wings on both sides.
 	TArray<FVector> Verts = {
-		FVector(BodyLen * 0.55f, 0.f, 0.f),                  // 0 nose
-		FVector(-BodyLen * 0.45f, 0.f, 0.f),                 // 1 tail
-		FVector(BodyLen * 0.12f, -MidSpan, MidZ),            // 2 left elbow front
-		FVector(-BodyLen * 0.18f, -MidSpan, MidZ),           // 3 left elbow back
-		FVector(-BodyLen * 0.10f, -HalfSpan, TipZ),          // 4 left wingtip
-		FVector(BodyLen * 0.12f, MidSpan, MidZ),             // 5 right elbow front
-		FVector(-BodyLen * 0.18f, MidSpan, MidZ),            // 6 right elbow back
-		FVector(-BodyLen * 0.10f, HalfSpan, TipZ),           // 7 right wingtip
+		FVector(BodyLen * 0.55f, 0.f, 0.f),
+		FVector(-BodyLen * 0.45f, 0.f, 0.f),
+		FVector(BodyLen * 0.12f, -MidSpan, MidZ),
+		FVector(-BodyLen * 0.18f, -MidSpan, MidZ),
+		FVector(-BodyLen * 0.10f, -HalfSpan, TipZ),
+		FVector(BodyLen * 0.12f, MidSpan, MidZ),
+		FVector(-BodyLen * 0.18f, MidSpan, MidZ),
+		FVector(-BodyLen * 0.10f, HalfSpan, TipZ),
 	};
-	// Double-sided triangles so birds read cleanly from below against bright sky.
 	TArray<int32> Tris = {
-		0, 2, 3,  0, 3, 1,  2, 4, 3, // left wing top
-		0, 3, 2,  0, 1, 3,  2, 3, 4, // left wing bottom
-		0, 6, 5,  0, 1, 6,  5, 6, 7, // right wing top
-		0, 5, 6,  0, 6, 1,  5, 7, 6, // right wing bottom
+		0, 2, 3, 0, 3, 1, 2, 4, 3, 0, 3, 2, 0, 1, 3, 2, 3, 4,
+		0, 6, 5, 0, 1, 6, 5, 6, 7, 0, 5, 6, 0, 6, 1, 5, 7, 6,
 	};
 	TArray<FVector> Normals;
 	Normals.Init(FVector(0.f, 0.f, 1.f), Verts.Num());
@@ -366,10 +1053,7 @@ void URideWorldLife::BuildBirdMesh(UProceduralMeshComponent* Comp, float Wingspa
 void URideWorldLife::Tick(float Dt, const FVector& RiderLoc, bool bCoastal)
 {
 	Clock += Dt;
-	if (Passing.Bike)
-	{
-		TickPromenade(Clock);
-	}
+	++FrameCounter;
 	const float T = static_cast<float>(Clock);
 
 	// 1. Gently bob & roll moored harbour boats.
@@ -411,7 +1095,7 @@ void URideWorldLife::Tick(float Dt, const FVector& RiderLoc, bool bCoastal)
 			continue;
 		}
 		const float DistSq2D = FVector::DistSquaredXY(B.Center, RiderLoc);
-		if (DistSq2D > 160000.f * 160000.f) // > 1.6 km away -> drift flock center to rider's region
+		if (DistSq2D > 160000.f * 160000.f)
 		{
 			const float Az = static_cast<float>(I) * 1.17f + T * 0.05f;
 			const float Rad = 7000.f + (I % 5) * 4000.f;
@@ -423,13 +1107,11 @@ void URideWorldLife::Tick(float Dt, const FVector& RiderLoc, bool bCoastal)
 		const float ThermalZ = 220.f * FMath::Sin(T * 0.25f + I * 0.9f);
 		const float Z = FMath::Max(RiderLoc.Z, 0.f) + B.Altitude + ThermalZ;
 
-		// Tangent heading + natural bank into the turn.
 		const float Dir = B.AngularSpeed >= 0.f ? 1.f : -1.f;
 		const float YawDeg = FMath::RadiansToDegrees(B.Angle + Dir * HALF_PI);
 		const float BankDeg = -Dir * (14.f + 6.f * FMath::Sin(T * 0.4f + I));
 		B.Mesh->SetWorldLocationAndRotation(FVector(X, Y, Z), FRotator(0.f, YawDeg, BankDeg));
 
-		// Alternate 3 seconds of smooth wingbeats with ~8 seconds of thermal gliding.
 		const float Cycle = FMath::Fmod(T + B.GlideCycle, 11.f);
 		const float FlapEnv = Cycle < 3.0f ? FMath::Sin(Cycle / 3.0f * PI) : 0.f;
 		const float WingLift = FlapEnv > 0.02f ? FlapEnv * FMath::Sin(T * 11.5f + B.FlapPhase)
@@ -448,6 +1130,304 @@ void URideWorldLife::Tick(float Dt, const FVector& RiderLoc, bool bCoastal)
 			Wc->SetStrength(BaseWindStrength * Gust * CoastMul);
 		}
 	}
+
+	// 4. Pooled lakefront walkers, standing spectators & cyclists.
+	if (bLakefrontEnabled && LakefrontSim.Valid())
+	{
+		if (ARidePawn* Owner = OwnerPawn.Get())
+		{
+			QualityCheckAccum += Dt;
+			if (QualityCheckAccum >= 1.0)
+			{
+				QualityCheckAccum = 0.0;
+				UpdateQuality(Owner);
+			}
+			TickLakefront(BoundWorld.Get(), Owner, Dt, RiderLoc);
+		}
+	}
+}
+
+void URideWorldLife::TickLakefront(UWorld* World, ARidePawn* Owner, float Dt, const FVector& RiderLoc)
+{
+	const double StartSec = bLogLife ? FPlatformTime::Seconds() : 0.0;
+	const Veloverse::FPoint3 RiderM{RiderLoc.X / 100.0, RiderLoc.Y / 100.0, RiderLoc.Z / 100.0};
+
+	// Lazily sample exact slab heights near the rider (<= 4 traces per 0.2 s).
+	SurfaceProbeAccum += Dt;
+	if (SurfaceProbeAccum >= 0.2)
+	{
+		SurfaceProbeAccum = 0.0;
+		ProbePromenadeHeights(World, Owner, RiderLoc);
+	}
+
+	LakefrontSim.Tick(Dt, RiderM);
+
+	const FQualityConfig& Cfg = LakefrontSim.GetQuality();
+	const double ShadowSq = Cfg.ShadowDistM > 0.0 ? FMath::Square(Cfg.ShadowDistM) : -1.0;
+	const std::vector<FAgent>& Agents = LakefrontSim.GetAgents();
+
+	// 1. Assign pooled walker/standing slots (pinned by AgentId so outfits never swap in view).
+	int32 VisibleWalkers = 0;
+	if (WalkerPool.Num() > 0 && WalkerRigs.Num() > 0)
+	{
+		std::vector<int> ActiveWalkerIds;
+		ActiveWalkerIds.reserve(WalkerPool.Num());
+		for (const FWalkerSlot& Slot : WalkerPool)
+		{
+			if (Slot.bVisible && Slot.AgentId != INDEX_NONE)
+			{
+				ActiveWalkerIds.push_back(Slot.AgentId);
+			}
+		}
+		const std::vector<int> Chosen =
+		    LakefrontSim.SelectVisible(EAgentKind::Walker, RiderM, ActiveWalkerIds, WalkerPool.Num(), true);
+
+		TBitArray<> KeepSlot(false, WalkerPool.Num());
+		TArray<int32> Unassigned;
+		for (int Idx : Chosen)
+		{
+			const int32 Id = Agents[Idx].Id;
+			bool bFound = false;
+			for (int32 S = 0; S < WalkerPool.Num(); ++S)
+			{
+				if (WalkerPool[S].AgentId == Id)
+				{
+					KeepSlot[S] = true;
+					bFound = true;
+					break;
+				}
+			}
+			if (!bFound)
+			{
+				Unassigned.Add(Idx);
+			}
+		}
+		// Release slots whose agents moved past CullExitM.
+		for (int32 S = 0; S < WalkerPool.Num(); ++S)
+		{
+			if (!KeepSlot[S] && (WalkerPool[S].bVisible || WalkerPool[S].AgentId != INDEX_NONE))
+			{
+				WalkerPool[S].AgentId = INDEX_NONE;
+				WalkerPool[S].bVisible = false;
+				WalkerPool[S].bShadow = false;
+				if (WalkerPool[S].Comp)
+				{
+					WalkerPool[S].Comp->SetVisibility(false, true);
+					WalkerPool[S].Comp->SetCastShadow(false);
+				}
+			}
+		}
+		// Acquire free slots, preferring matching OutfitIdx so variety stays true to the simulation.
+		for (int32 Idx : Unassigned)
+		{
+			const FAgent& A = Agents[Idx];
+			const int32 WantRig = A.OutfitIdx % WalkerRigs.Num();
+			int32 Pick = INDEX_NONE;
+			for (int32 S = 0; S < WalkerPool.Num(); ++S)
+			{
+				if (!KeepSlot[S] && WalkerPool[S].RigIdx == WantRig)
+				{
+					Pick = S;
+					break;
+				}
+			}
+			if (Pick == INDEX_NONE)
+			{
+				for (int32 S = 0; S < WalkerPool.Num(); ++S)
+				{
+					if (!KeepSlot[S])
+					{
+						Pick = S;
+						break;
+					}
+				}
+			}
+			if (Pick != INDEX_NONE)
+			{
+				KeepSlot[Pick] = true;
+				WalkerPool[Pick].AgentId = A.Id;
+				WalkerPool[Pick].bVisible = true;
+				if (WalkerPool[Pick].Comp)
+				{
+					WalkerPool[Pick].Comp->SetVisibility(true, true);
+				}
+			}
+		}
+
+		// Map AgentId -> index for fast O(1) lookup of active slots.
+		TMap<int32, int32> IdToIdx;
+		IdToIdx.Reserve(static_cast<int32>(Chosen.size()));
+		for (int Idx : Chosen)
+		{
+			IdToIdx.Add(Agents[Idx].Id, Idx);
+		}
+		for (int32 S = 0; S < WalkerPool.Num(); ++S)
+		{
+			FWalkerSlot& Slot = WalkerPool[S];
+			if (!Slot.bVisible || !Slot.Comp)
+			{
+				continue;
+			}
+			const int32* AgentIdxPtr = IdToIdx.Find(Slot.AgentId);
+			if (!AgentIdxPtr)
+			{
+				continue;
+			}
+			++VisibleWalkers;
+			const FAgent& A = Agents[*AgentIdxPtr];
+			const FWorldPose Pose = LakefrontSim.PoseOf(A);
+			const FTransform Now = ToUeTransform(Pose);
+			const double DistSqM = FMath::Square(Pose.Pos.X - RiderM.X) + FMath::Square(Pose.Pos.Y - RiderM.Y);
+			const bool bWantShadow = ShadowSq > 0.0 && DistSqM <= ShadowSq;
+			if (bWantShadow != Slot.bShadow)
+			{
+				Slot.bShadow = bWantShadow;
+				Slot.Comp->SetCastShadow(bWantShadow);
+			}
+
+			// Distance-LOD pose throttling: near full rate, mid half rate, far quarter rate.
+			const uint64 Stride = DistSqM < 45.0 * 45.0 ? 1 : (DistSqM < 95.0 * 95.0 ? 2 : 4);
+			if ((FrameCounter + static_cast<uint64>(S)) % Stride != 0)
+			{
+				Slot.Comp->SetWorldTransform(Now);
+				continue;
+			}
+			FVector PartnerWorld;
+			const FVector* GlancePtr = nullptr;
+			if (A.bPair && A.PartnerIdx >= 0 && A.PartnerIdx < static_cast<int32>(Agents.size()))
+			{
+				const FWorldPose P = LakefrontSim.PoseOf(Agents[A.PartnerIdx]);
+				PartnerWorld = FVector(P.Pos.X * 100.0, P.Pos.Y * 100.0, P.Pos.Z * 100.0);
+				GlancePtr = &PartnerWorld;
+			}
+			const FWalkerRig& Rig = WalkerRigs[Slot.RigIdx];
+			PoseWalker(*Slot.Comp, Rig.RestPose, Rig.Pelvis, Rig.Spine1, Rig.Spine2, Rig.Spine3, Rig.Neck, Rig.Head,
+			           Rig.Thigh, Rig.Calf, Rig.Foot, Rig.Ball, Rig.UpperArm, Rig.LowerArm, Rig.Hand, Rig.HipHeight,
+			           Rig.UpperLegSq, Rig.LowerLegSq, Rig.LegReach, Rig.UpperArmLen, A.StrideClockS, Clock, A.Id,
+			           A.EffectiveSpeedMps, Now,
+			           [&](double DeltaSec) { return ToUeTransform(LakefrontSim.PredictWalkerPose(A, DeltaSec)); },
+			           GlancePtr);
+		}
+	}
+
+	// 2. Assign pooled cyclist slots (pinned by AgentId; re-tint MIDs only when binding a new rider).
+	int32 VisibleCyclists = 0;
+	if (CyclistPool.Num() > 0)
+	{
+		std::vector<int> ActiveBikeIds;
+		ActiveBikeIds.reserve(CyclistPool.Num());
+		for (const FCyclistSlot& Slot : CyclistPool)
+		{
+			if (Slot.bVisible && Slot.AgentId != INDEX_NONE)
+			{
+				ActiveBikeIds.push_back(Slot.AgentId);
+			}
+		}
+		const std::vector<int> Chosen =
+		    LakefrontSim.SelectVisible(EAgentKind::Cyclist, RiderM, ActiveBikeIds, CyclistPool.Num(), false);
+
+		TBitArray<> KeepSlot(false, CyclistPool.Num());
+		TArray<int32> Unassigned;
+		for (int Idx : Chosen)
+		{
+			const int32 Id = Agents[Idx].Id;
+			bool bFound = false;
+			for (int32 S = 0; S < CyclistPool.Num(); ++S)
+			{
+				if (CyclistPool[S].AgentId == Id)
+				{
+					KeepSlot[S] = true;
+					bFound = true;
+					break;
+				}
+			}
+			if (!bFound)
+			{
+				Unassigned.Add(Idx);
+			}
+		}
+		for (int32 S = 0; S < CyclistPool.Num(); ++S)
+		{
+			if (!KeepSlot[S] && (CyclistPool[S].bVisible || CyclistPool[S].AgentId != INDEX_NONE))
+			{
+				CyclistPool[S].AgentId = INDEX_NONE;
+				CyclistPool[S].bVisible = false;
+				CyclistPool[S].bShadow = false;
+				CyclistPool[S].Visual.SetActive(false, false);
+			}
+		}
+		for (int32 Idx : Unassigned)
+		{
+			const FAgent& A = Agents[Idx];
+			for (int32 S = 0; S < CyclistPool.Num(); ++S)
+			{
+				if (!KeepSlot[S])
+				{
+					KeepSlot[S] = true;
+					CyclistPool[S].AgentId = A.Id;
+					CyclistPool[S].bVisible = true;
+					if (CyclistPool[S].StyleSeed != A.StyleSeed)
+					{
+						CyclistPool[S].StyleSeed = A.StyleSeed;
+						Owner->ApplyCyclistKit(CyclistPool[S].Visual, MakeCyclistLook(A.StyleSeed));
+					}
+					CyclistPool[S].Visual.SetActive(true, false);
+					break;
+				}
+			}
+		}
+
+		TMap<int32, int32> IdToIdx;
+		IdToIdx.Reserve(static_cast<int32>(Chosen.size()));
+		for (int Idx : Chosen)
+		{
+			IdToIdx.Add(Agents[Idx].Id, Idx);
+		}
+		for (FCyclistSlot& Slot : CyclistPool)
+		{
+			if (!Slot.bVisible || !Slot.Visual.Bike)
+			{
+				continue;
+			}
+			const int32* AgentIdxPtr = IdToIdx.Find(Slot.AgentId);
+			if (!AgentIdxPtr)
+			{
+				continue;
+			}
+			++VisibleCyclists;
+			const FAgent& A = Agents[*AgentIdxPtr];
+			const FWorldPose Pose = LakefrontSim.PoseOf(A);
+			const double DistSqM = FMath::Square(Pose.Pos.X - RiderM.X) + FMath::Square(Pose.Pos.Y - RiderM.Y);
+			const bool bWantShadow = ShadowSq > 0.0 && DistSqM <= ShadowSq;
+			if (bWantShadow != Slot.bShadow)
+			{
+				Slot.bShadow = bWantShadow;
+				Slot.Visual.SetActive(true, bWantShadow);
+			}
+			Slot.Visual.Bike->SetWorldLocationAndRotation(
+			    FVector(Pose.Pos.X * 100.0, Pose.Pos.Y * 100.0, Pose.Pos.Z * 100.0), FRotator(0.0, Pose.YawDeg, 0.0));
+			// Realistic rollout ~3.7 m per crank revolution for relaxed lakefront riding.
+			const double DistCm = A.DistanceM * 100.0;
+			const float Effort = FMath::GetMappedRangeValueClamped(FVector2f(3.6f, 6.8f), FVector2f(0.2f, 1.0f),
+			                                                       static_cast<float>(A.EffectiveSpeedMps));
+			Slot.Visual.Roll(DistCm, static_cast<float>(FMath::Fmod(DistCm / 185.0, 2.0)), Effort);
+		}
+	}
+
+	if (bLogLife)
+	{
+		const double Ms = (FPlatformTime::Seconds() - StartSec) * 1000.0;
+		LogAccum += Dt;
+		if (LogAccum >= 1.0)
+		{
+			LogAccum = 0.0;
+			UE_LOG(LogTemp, Display,
+			       TEXT("RIDE life: q=%d walkers=%d/%d cyclists=%d/%d props=%d standing=%d tick=%.3f ms"),
+			       QualityTier, VisibleWalkers, WalkerPool.Num(), VisibleCyclists, CyclistPool.Num(),
+			       static_cast<int32>(LakefrontSim.GetProps().size()),
+			       static_cast<int32>(LakefrontSim.GetStandingSpots().size()), Ms);
+		}
+	}
 }
 
 void URideWorldLife::Shutdown()
@@ -464,306 +1444,7 @@ void URideWorldLife::Shutdown()
 	}
 	Birds.Reset();
 	BoatGroups.Reset();
-	ClearPromenade();
-}
-
-void URideWorldLife::ClearPromenade()
-{
-	Passing.Destroy();
-	for (UPoseableMeshComponent* Walker : Walkers)
-	{
-		if (Walker)
-		{
-			Walker->DestroyComponent();
-		}
-	}
-	Walkers.Reset();
-	RestPoses.Reset();
-	Bench = FTransform::Identity;
-	PromenadeComp = nullptr;
-	PromenadeLevel = nullptr;
-}
-
-void URideWorldLife::InitPromenade(ARidePawn* Owner, const FTransform& Anchor)
-{
-	// make_features.revetment: this run is level at 3 m, top slab 2 cm down.
-	// The bench pivot is sunk into the slab; use only its XY and tangent.
-	Bench = FTransform(FRotator(0, Anchor.Rotator().Yaw, 0), FVector(Anchor.GetLocation().X, Anchor.GetLocation().Y, 298));
-	Passing = Owner->CreateCyclist(FLinearColor(0.95f, 0.35f, 0.04f), FLinearColor::White);
-	if (!Passing.Rider || !Passing.Rider->GetSkeletalMeshAsset() || Passing.Parts.IsEmpty())
-	{
-		Passing.Destroy();
-		return;
-	}
-
-	for (USkeletalMesh* Mesh : WalkerMeshes)
-	{
-		// Walk indexes the bind pose directly: leave out anyone on another rig rather than
-		// dereferencing INDEX_NONE.
-		const FReferenceSkeleton& Ref = Mesh->GetRefSkeleton();
-		bool bPosable = true;
-		for (const TCHAR* Joint :
-		     {TEXT("pelvis"), TEXT("spine_01"), TEXT("spine_02"), TEXT("spine_03"), TEXT("neck_01"), TEXT("head"),
-		      TEXT("thigh_l"), TEXT("thigh_r"), TEXT("calf_l"), TEXT("calf_r"), TEXT("foot_l"), TEXT("foot_r"),
-		      TEXT("ball_l"), TEXT("ball_r"), TEXT("upperarm_l"), TEXT("upperarm_r"), TEXT("lowerarm_l"),
-		      TEXT("lowerarm_r"), TEXT("hand_l"), TEXT("hand_r")})
-		{
-			bPosable &= Ref.FindBoneIndex(Joint) != INDEX_NONE;
-		}
-		if (!bPosable)
-		{
-			UE_LOG(LogTemp, Warning, TEXT("RIDE promenade: %s has another rig"), *Mesh->GetName());
-			continue;
-		}
-		TArray<FTransform>& Rest = RestPoses.Add_GetRef(Ref.GetRefBonePose());
-		for (int32 Bone = 1; Bone < Rest.Num(); ++Bone)
-		{
-			Rest[Bone] *= Rest[Ref.GetParentIndex(Bone)];
-		}
-		auto* Walker = NewObject<UPoseableMeshComponent>(Owner);
-		Walker->SetCollisionEnabled(ECollisionEnabled::NoCollision);
-		Walker->SetSkinnedAssetAndUpdate(Mesh);
-		Walker->RegisterComponent();
-		Walkers.Add(Walker);
-	}
-	UE_LOG(LogTemp, Display, TEXT("RIDE promenade: %s, %d on foot"), *Bench.ToString(),
-	       Walkers.Num());
-}
-
-namespace
-{
-constexpr double Stroll = 110; // cm/s
-
-// Bench space (cm): X along shore, Y inland. The first pair walk between the lamp at X=-24 m and
-// the seat, the second beyond the lamp at X=12 m. Ease into each stop before turning back.
-FTransform WalkPath(double Seconds, int32 Index)
-{
-	const int32 Lane = Index % 2, Pair = Index / 2;
-	const double Trip = FMath::Fmod(Seconds + 5 + Pair * 27, 44.);
-	const bool Returning = Trip >= 22;
-	const double T = Trip - (Returning ? 22 : 0);
-	const double Turn = FMath::SmoothStep(18., 21., T);
-	const double Remaining = FMath::Max(0., 17.5 - T);
-	const double Along = Stroll * (T < 0.5 ? T * T : T < 17 ? T - 0.25 : 17 - Remaining * Remaining);
-	const double X = (Returning ? -235 - Along : -2105 + Along) - Lane * 30 + Pair * 3500;
-	return FTransform(FRotator(0, (Returning + Turn) * 180, 0), FVector(X, 40 + Lane * 91, 0));
-}
-
-// How far the shoe is tipped, in degrees, toe down positive: P is the foot's place in its stride,
-// on the ground up to Lift. It lands on the heel, rolls flat, and leaves from the ball.
-constexpr double Lift = 0.6;
-double ShoePitch(double P)
-{
-	constexpr double Heel = -17, Toe = 40;
-	if (P < 0.1)
-	{
-		return Heel * (1 - FMath::SmoothStep(0., 0.1, P));
-	}
-	if (P < Lift)
-	{
-		return Toe * FMath::Square(FMath::Max(0., P - 0.34) / (Lift - 0.34));
-	}
-	return FMath::Lerp(Toe, Heel, FMath::SmoothStep(0., 0.85, (P - Lift) / (1 - Lift)));
-}
-
-// Poses one person at their place on the path: an easy upright walk, the hips turning with the
-// legs and the shoulders against them, with the head held level.
-void Walk(UPoseableMeshComponent& Body, const TArray<FTransform>& Rest, double Seconds, int32 Index,
-          const FTransform& Bench)
-{
-	const FTransform Path = WalkPath(Seconds, Index);
-	Body.SetWorldTransform(Path * Bench);
-	auto Bone = [&](FName Name) { return Rest[Body.GetBoneIndex(Name)]; };
-	// Joints put somewhere this frame, in component space. The rig is in metres under a root
-	// scaled by 100, so each keeps its bind scale: at a scale of 1 its part of the body vanishes.
-	TArray<FTransform, TInlineAllocator<128>> Posed(Rest);
-	TBitArray<> Placed(false, Rest.Num());
-	auto Place = [&](FName Name, const FQuat& Rotation, const FVector& Location)
-	{
-		const int32 I = Body.GetBoneIndex(Name);
-		Posed[I].SetRotation(Rotation);
-		Posed[I].SetLocation(Location);
-		Placed[I] = true;
-	};
-	// Longer legs swing slower.
-	const double HipHeight = Bone("thigh_l").GetLocation().Z;
-	const double Period = 1.13 * FMath::Sqrt(HipHeight / 92);
-	const double Phase = FMath::Frac(Seconds / Period + Index * 0.31);
-	const double Weight = FVector::Distance(WalkPath(Seconds + 0.1, Index).GetLocation(),
-	                                        WalkPath(Seconds - 0.1, Index).GetLocation()) / 0.2 / Stroll;
-	const double Swing = FMath::Cos(Phase * TWO_PI); // 1 as the left heel lands, -1 as the right does
-	const double Stand = FMath::Sin(Phase * TWO_PI); // 1 on the left leg alone, -1 on the right
-
-	// The feet first: they decide how low the hips ride.
-	struct FLeg
-	{
-		FName Thigh, Calf, Foot;
-		FVector Ankle;
-		FQuat Shoe;
-	};
-	FLeg Legs[2] = {{TEXT("thigh_l"), TEXT("calf_l"), TEXT("foot_l")}, {TEXT("thigh_r"), TEXT("calf_r"), TEXT("foot_r")}};
-	for (int32 I = 0; I < 2; ++I)
-	{
-		FLeg& Leg = Legs[I];
-		const double P = FMath::Frac(Phase + I * 0.5);
-		const double U = FMath::Max(0.0, (P - Lift) / (1 - Lift));
-		// Each foot owns a fixed point on the slab while it is down. Sample both plants in bench
-		// space so the stance also holds through turns.
-		constexpr double Over = 0.26; // the body passes over the foot
-		const double PlantTime = Seconds + (Over - P) * Period;
-		const FTransform From = WalkPath(PlantTime, Index);
-		const FTransform To = WalkPath(PlantTime + Period, Index);
-		const FTransform Last = WalkPath(PlantTime - Period, Index);
-		FTransform Plant;
-		Plant.Blend(From, To, FMath::SmoothStep(0., 1., U));
-		const FTransform Relative = Plant.GetRelativeTransform(Path);
-		const double Step = P < Over ? FVector::Distance(Last.GetLocation(), From.GetLocation())
-		                             : FVector::Distance(From.GetLocation(), To.GetLocation());
-		// Tip the shoe about whichever end is on the ground, so that end neither slides nor sinks.
-		const double Pitch = FMath::DegreesToRadians(ShoePitch(P)) * FMath::Min(1., Step / (Stroll * Period));
-		const FVector Rested = Bone(Leg.Foot).GetLocation();
-		const FName Ball = I ? TEXT("ball_r") : TEXT("ball_l");
-		const double Pivot = Pitch > 0 ? Bone(Ball).GetLocation().X - Rested.X : -5.;
-		const FQuat Tip(FVector::RightVector, Pitch);
-		const FVector Arm(-Pivot, 0, Rested.Z);
-		const double Raise = FMath::Min(5., Step * 0.05 +
-		                                4 * From.GetRotation().AngularDistance(To.GetRotation()));
-		const double Track = 0.72 * Bone(Leg.Thigh).GetLocation().Y;
-		Leg.Ankle = Relative.TransformPosition(FVector(Pivot, Track, 0) + Tip.RotateVector(Arm));
-		Leg.Ankle.Z += Raise * FMath::Sin(PI * U);
-		Leg.Shoe = Relative.GetRotation() * Tip * Bone(Leg.Foot).GetRotation();
-	}
-
-	// One rigid piece of the trunk: its joint carried by the piece below, then turned.
-	struct FPiece
-	{
-		FQuat Turn;
-		FVector From, To;
-		FVector Move(const FVector& V) const { return To + Turn.RotateVector(V - From); }
-	};
-	const FPiece Still{FQuat::Identity, FVector::ZeroVector, FVector::ZeroVector};
-	auto Trunk = [&](FName Name, const FPiece& Below, double Yaw, double Roll, double Lean)
-	{
-		const FTransform Xf = Bone(Name);
-		const FQuat Turn = FQuat(FVector::UpVector, FMath::DegreesToRadians(Yaw)) *
-		                   FQuat(FVector::ForwardVector, FMath::DegreesToRadians(Roll)) *
-		                   FQuat(FVector::RightVector, FMath::DegreesToRadians(Lean));
-		return FPiece{Turn, Xf.GetLocation(), Below.Move(Xf.GetLocation())};
-	};
-	auto Put = [&](FName Name, const FPiece& Piece)
-	{
-		Place(Name, Piece.Turn * Bone(Name).GetRotation(), Piece.To);
-	};
-	FPiece Pelvis = Trunk("pelvis", Still, 5 * Weight * Swing, -2.5 * Weight * Stand, 0);
-	Pelvis.To.Y -= 1.6 * Weight * Stand; // over the standing leg
-	double Drop = 1.0 + Weight * (0.8 + 3.2 * Swing * Swing);
-	for (const FLeg& Leg : Legs)
-	{
-		// No lower than that unless a leg would have to stretch.
-		const FVector Hip = Pelvis.Move(Bone(Leg.Thigh).GetLocation());
-		const double Reach = 0.995 * (FVector::Distance(Bone(Leg.Thigh).GetLocation(), Bone(Leg.Calf).GetLocation()) +
-		                              FVector::Distance(Bone(Leg.Calf).GetLocation(), Bone(Leg.Foot).GetLocation()));
-		const double Height = FMath::Sqrt(FMath::Max(0., Reach * Reach - FVector::DistSquaredXY(Hip, Leg.Ankle)));
-		Drop = FMath::Max(Drop, Hip.Z - Leg.Ankle.Z - Height);
-	}
-	Pelvis.To.Z -= Drop;
-	// Now and then each looks at the other.
-	const double Glance = FMath::SmoothStep(0.55, 0.9, FMath::Sin(Seconds * 0.55 + Index * 2.4));
-	const double Beside = Path.InverseTransformPosition(WalkPath(Seconds, Index ^ 1).GetLocation()).Y / 91;
-	const double Look = 32 * Glance * FMath::Clamp(Beside, -1., 1.);
-	const FPiece Waist = Trunk("spine_01", Pelvis, 1.5 * Weight * Swing, -0.5 * Weight * Stand, 1.5);
-	const FPiece Belly = Trunk("spine_02", Waist, -1.5 * Weight * Swing, 0.5 * Weight * Stand, 2);
-	const FPiece Chest = Trunk("spine_03", Belly, -5 * Weight * Swing, 1 * Weight * Stand, 2.5);
-	const FPiece Neck = Trunk("neck_01", Chest, -1.5 * Weight * Swing + 0.4 * Look, 0, 1.5);
-	const FPiece Head = Trunk("head", Neck, Look, 0, 1);
-	Put("pelvis", Pelvis);
-	Put("spine_01", Waist);
-	Put("spine_02", Belly);
-	Put("spine_03", Chest);
-	Put("neck_01", Neck);
-	Put("head", Head);
-
-	// Rotate the bind-pose segment onto a solved limb, preserving its twist.
-	auto Aim = [&](FName Joint, FName Child, const FVector& Start, const FVector& End)
-	{
-		const FVector Axis = Bone(Child).GetLocation() - Bone(Joint).GetLocation();
-		Place(Joint, FQuat::FindBetweenVectors(Axis, End - Start) * Bone(Joint).GetRotation(), Start);
-	};
-	for (const FLeg& Leg : Legs)
-	{
-		const FVector Hip = Pelvis.Move(Bone(Leg.Thigh).GetLocation());
-		const FVector Line = Leg.Ankle - Hip;
-		const double UpperSq = FVector::DistSquared(Bone(Leg.Thigh).GetLocation(), Bone(Leg.Calf).GetLocation());
-		const double LowerSq = FVector::DistSquared(Bone(Leg.Calf).GetLocation(), Bone(Leg.Foot).GetLocation());
-		const double Along = (UpperSq - LowerSq + Line.SizeSquared()) / (2 * Line.Size());
-		const FVector Bend = FVector::VectorPlaneProject(FVector::ForwardVector, Line.GetSafeNormal()).GetSafeNormal();
-		const FVector Knee = Hip + Line.GetSafeNormal() * Along + Bend * FMath::Sqrt(FMath::Max(0., UpperSq - Along * Along));
-		Aim(Leg.Thigh, Leg.Calf, Hip, Knee);
-		Aim(Leg.Calf, Leg.Foot, Knee, Leg.Ankle);
-		Place(Leg.Foot, Leg.Shoe, Leg.Ankle);
-	}
-	for (int32 Side : {-1, 1})
-	{
-		const bool Left = Side < 0;
-		const FName Arm = Left ? TEXT("upperarm_l") : TEXT("upperarm_r");
-		const FName Forearm = Left ? TEXT("lowerarm_l") : TEXT("lowerarm_r");
-		const FName Hand = Left ? TEXT("hand_l") : TEXT("hand_r");
-		const FVector Shoulder = Chest.Move(Bone(Arm).GetLocation());
-		const double Length = FVector::Distance(Bone(Arm).GetLocation(), Bone(Forearm).GetLocation());
-		// Loose arms trail the shoulders a little, and nobody swings both the same.
-		const double Late = FMath::Cos((Phase - 0.04) * TWO_PI);
-		const double Sweep = Side * Weight * Late * (Left == (Index % 2 == 0) ? 0.34 : 0.26);
-		const FVector Elbow = Shoulder + FVector(Sweep - 0.08, Side * 0.15, -1).GetSafeNormal() * Length;
-		Aim(Arm, Forearm, Shoulder, Elbow);
-		Aim(Forearm, Hand, Elbow, Elbow + FVector(1.25 * Sweep + 0.2, Side * 0.02, -1));
-	}
-
-	// Write the pose in one pass: SetBoneTransformByName rebuilds the whole skeleton per joint.
-	const FReferenceSkeleton& Ref = Body.GetSkinnedAsset()->GetRefSkeleton();
-	const TArray<FTransform>& Bind = Ref.GetRefBonePose();
-	for (int32 I = 1; I < Posed.Num(); ++I)
-	{
-		const FTransform& Parent = Posed[Ref.GetParentIndex(I)];
-		if (Placed[I])
-		{
-			Body.BoneSpaceTransforms[I] = Posed[I].GetRelativeTransform(Parent);
-		}
-		else
-		{
-			Posed[I] = Bind[I] * Parent;
-		}
-	}
-	Body.MarkRefreshTransformDirty();
-}
-} // namespace
-
-void URideWorldLife::TickPromenade(double Seconds)
-{
-	for (int32 I = 0; I < Walkers.Num(); ++I)
-	{
-		Walk(*Walkers[I], RestPoses[I], Seconds, I, Bench);
-	}
-
-	// The bench is 3.8 m out from the trail centre. Bike lines at 5.05
-	// and 6.65 m leave 75 cm before the first step down at 7.4 m.
-	// Continuous out-and-back on the water side, with rounded turns. Integrate
-	// the speed ramps so neither the wheel phase nor position resets at the seam.
-	constexpr double Radius = 80, HalfLength = 3100, Cruise = 300, Slow = 90;
-	constexpr double Ramp = 2, RampLength = (Cruise + Slow) * Ramp / 2;
-	constexpr double Straight = 2 * Ramp + (2 * HalfLength - 2 * RampLength) / Cruise;
-	constexpr double HalfTime = Straight + PI * Radius / Slow;
-	const double Legs = (Seconds + 4) / HalfTime;
-	const double Time = FMath::Frac(Legs) * HalfTime;
-	const double Sign = FMath::Fmod(Legs, 2.) < 1 ? 1 : -1;
-	auto Accelerate = [&](double S) { return S * (Slow + (Cruise - Slow) * S / (2 * Ramp)); };
-	const double Line = Time < Ramp ? Accelerate(Time) :
-	    Time < Straight - Ramp ? RampLength + Cruise * (Time - Ramp) :
-	    2 * HalfLength - Accelerate(FMath::Max(0., Straight - Time));
-	const double Angle = FMath::Max(0., Time - Straight) * Slow / Radius;
-	const double Distance = FMath::FloorToDouble(Legs) * (2 * HalfLength + PI * Radius) + Line + Radius * Angle;
-	const FVector Local(Sign * (Line - HalfLength + Radius * FMath::Sin(Angle)), -205 + Sign * Radius * FMath::Cos(Angle), 0);
-	const double Yaw = Bench.Rotator().Yaw + (Sign < 0 ? 180 : 0) - FMath::RadiansToDegrees(Angle);
-	Passing.Bike->SetWorldLocationAndRotation(Bench.TransformPosition(Local), FRotator(0, Yaw, 0));
-	// 3.7 m rollout per crank revolution; rider clips are two seconds long.
-	Passing.Roll(Distance, FMath::Fmod(Distance / 185., 2.), 0.3f);
+	ScannedPropSources.Reset();
+	ClearLakefront();
+	WalkerRigs.Reset();
 }

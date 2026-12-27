@@ -1,16 +1,35 @@
 // G7 ambient world life: gently bobbing harbour boats, soaring coastal gulls & woodland birds
-// with animated wingbeats, and organic wind-gust modulation on WindDirectionalSource.
+// with animated wingbeats, organic wind-gust modulation on WindDirectionalSource, and pooled
+// lakefront walkers, standing spectators and cyclists driven by DA_RideTrack's road network.
 #pragma once
 
 #include "CoreMinimal.h"
+#include "LakefrontLife.h"
 #include "UObject/Object.h"
 #include "RideWorldLife.generated.h"
 
 class ARidePawn;
+class UMaterialInstanceDynamic;
 class UPoseableMeshComponent;
 class UStaticMeshComponent;
 class USkeletalMesh;
 class USkeletalMeshComponent;
+
+// Varied cyclist body, bike shape and kit swatches (indices into Veloverse::Shapes and ::Kit).
+struct FRideCyclistLook
+{
+	int32 BodyIdx = 0;
+	int32 BikeIdx = 0;
+	int32 SkinIdx = 2;
+	int32 HairIdx = 1;
+	int32 JerseyIdx = 0;
+	int32 AccentIdx = 0;
+	int32 ShortsIdx = 0;
+	int32 SocksIdx = 0;
+	int32 HelmetIdx = 0;
+	int32 ShoesIdx = 0;
+	int32 GlovesIdx = 0;
+};
 
 // The same animated bike and rider for pacers and ambient traffic.
 struct FRideCyclistVisual
@@ -18,10 +37,12 @@ struct FRideCyclistVisual
 	TObjectPtr<UStaticMeshComponent> Bike;
 	TArray<TObjectPtr<UStaticMeshComponent>> Parts;
 	TObjectPtr<USkeletalMeshComponent> Rider;
-	float CrankSeen = 0.f;   // -RidePacerLog: the drawn crank's last angle, radians
-	double CrankTurned = 0.0; // and all it has turned since the last line
+	TArray<TObjectPtr<UMaterialInstanceDynamic>> KitMids; // cached for cheap pooled re-colouring
+	float CrankSeen = 0.f;                                // -RidePacerLog: the drawn crank's last angle, radians
+	double CrankTurned = 0.0;                             // and all it has turned since the last line
 
 	void Roll(double DistanceCm, float PedalPhase, float Effort);
+	void SetActive(bool bVisible, bool bCastShadow);
 	void Destroy();
 };
 
@@ -42,19 +63,74 @@ public:
 	void Shutdown();
 
 private:
-	FRideCyclistVisual Passing;
-	// The people on foot, in their own clothes (rider/build_walkers.py). Their meshes load with the
-	// ride, so that meeting them on the way doesn't stall it.
-	UPROPERTY(Transient) TArray<TObjectPtr<USkeletalMesh>> WalkerMeshes;
-	UPROPERTY(Transient) TArray<TObjectPtr<UPoseableMeshComponent>> Walkers;
-	TArray<TArray<FTransform>> RestPoses; // each walker's own bind pose, component space
-	FTransform Bench;
-	void InitPromenade(ARidePawn* Owner, const FTransform& Anchor);
-	void TickPromenade(double Seconds);
-	void ClearPromenade();
+	struct FWalkerRig
+	{
+		UPROPERTY(Transient) TObjectPtr<USkeletalMesh> Mesh;
+		TArray<FTransform> RestPose; // component space bind pose
+		int32 Pelvis = INDEX_NONE;
+		int32 Spine1 = INDEX_NONE;
+		int32 Spine2 = INDEX_NONE;
+		int32 Spine3 = INDEX_NONE;
+		int32 Neck = INDEX_NONE;
+		int32 Head = INDEX_NONE;
+		int32 Thigh[2] = {INDEX_NONE, INDEX_NONE};
+		int32 Calf[2] = {INDEX_NONE, INDEX_NONE};
+		int32 Foot[2] = {INDEX_NONE, INDEX_NONE};
+		int32 Ball[2] = {INDEX_NONE, INDEX_NONE};
+		int32 UpperArm[2] = {INDEX_NONE, INDEX_NONE};
+		int32 LowerArm[2] = {INDEX_NONE, INDEX_NONE};
+		int32 Hand[2] = {INDEX_NONE, INDEX_NONE};
+		double HipHeight = 92.0;
+		double UpperLegSq = 0.0;
+		double LowerLegSq = 0.0;
+		double LegReach = 0.0;
+		double UpperArmLen = 0.0;
+	};
+
+	struct FWalkerSlot
+	{
+		UPROPERTY(Transient) TObjectPtr<UPoseableMeshComponent> Comp;
+		int32 RigIdx = INDEX_NONE;
+		int32 AgentId = INDEX_NONE;
+		bool bVisible = false;
+		bool bShadow = false;
+	};
+
+	struct FCyclistSlot
+	{
+		FRideCyclistVisual Visual;
+		int32 AgentId = INDEX_NONE;
+		int32 StyleSeed = MIN_int32;
+		bool bVisible = false;
+		bool bShadow = false;
+	};
+
+	// Preloaded walker rigs (rider/build_walkers.py), indexed to match LakefrontLife OutfitIdx 0..3.
+	TArray<FWalkerRig> WalkerRigs;
+	TArray<FWalkerSlot> WalkerPool;
+	TArray<FCyclistSlot> CyclistPool;
+	Veloverse::Lakefront::FSimulation LakefrontSim;
+	bool bLakefrontEnabled = true;
+	bool bWaterSideResolved = false;
+	bool bLogLife = false;
+	int32 QualityTier = -1;
+	uint64 FrameCounter = 0;
+	double SurfaceProbeAccum = 0.0;
+	double LogAccum = 0.0;
+	double QualityCheckAccum = 0.0;
+
+	void InitLakefront(UWorld* World, ARidePawn* Owner);
+	void BuildPools(ARidePawn* Owner, const Veloverse::Lakefront::FQualityConfig& Cfg);
+	void ClearLakefront();
+	void ResolveWaterSide(UWorld* World, ARidePawn* Owner);
+	void ProbePromenadeHeights(UWorld* World, ARidePawn* Owner, const FVector& RiderLoc);
+	void UpdateQuality(ARidePawn* Owner);
+	void TickLakefront(UWorld* World, ARidePawn* Owner, float Dt, const FVector& RiderLoc);
+	int32 DetectQualityTier(const ARidePawn* Owner) const;
+
 	void BindWorld(UWorld* World);
 	void UnbindWorld();
-	void DiscoverComponent(UInstancedStaticMeshComponent* Comp, ULevel* Level);
+	bool DiscoverComponent(UInstancedStaticMeshComponent* Comp, ULevel* Level);
 	void OnLevelAdded(ULevel* Level, UWorld* World);
 	void OnLevelRemoved(ULevel* Level, UWorld* World);
 	int32 ActiveBoatCount() const;
@@ -73,8 +149,7 @@ private:
 	TArray<FBoatGroup> BoatGroups;
 	TWeakObjectPtr<UWorld> BoundWorld;
 	TWeakObjectPtr<ARidePawn> OwnerPawn;
-	TWeakObjectPtr<UInstancedStaticMeshComponent> PromenadeComp;
-	TWeakObjectPtr<ULevel> PromenadeLevel;
+	TSet<uint64> ScannedPropSources;
 	FDelegateHandle LevelAddedHandle;
 	FDelegateHandle LevelRemovedHandle;
 
