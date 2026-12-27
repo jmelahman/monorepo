@@ -36,6 +36,10 @@ scripts/oc.py restart && scripts/oc.py rebuild-ground --rebuild-grass --no-still
 A script that calls `oc_climb.Ground().build()` itself must first import the road maps (`_map_texture`: `ROAD_DIST`, `ROAD_FINE`, `ROAD_TOWN`, `LOG_DIST`), one a tick, as `op_rebuild_ground` does: imported during the build they assert in `VulkanBindlessDescriptorManager.cpp:1269`, after the old material is already deleted (restore it from a backup).
 
 - **Road gaps:** `make_world_level.py` fails if a route has a stretch with no road mesh (`road_cover.py [ride folder]` checks a built one). Only a dirt path over sand ashore is left to the ground; bridges and decks always get a piece.
+- **Ground under roads:** `make_world_level.py` also fails if the ground is over 2 m below a road
+  away from decks, bridges and the sea (`road_ground.py [ride folder]` checks a built one).
+  `clear_points` lowers a cell's corners no more than `CLEAR_DIG` under the road; lowering all four
+  alike dug open trenches beside roads that run close to each other (27 Dec).
 - **Region boundaries:** `info.json`'s `stretches` are before junction snapping; run `scripts/oc.py route-regions` for the real in-game metres (shared with `climb_world.py`).
 - `oc_server.py` reloads `oc_climb.py` afresh on every job (`load_ops()`), so edits there need no restart.
 - `build-level` drops fog and post settings, so re-run `look` after it.

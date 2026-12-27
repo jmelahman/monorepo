@@ -40,6 +40,7 @@ import city as city_plan
 import make_chain as mc
 import make_island as mi
 import road_cover
+import road_ground
 import road_mesh
 import road_network
 import shapely
@@ -81,6 +82,13 @@ LAYERS = {**mi.LAYERS, "Verge": (215, 180, 130), "Heath": (125, 95, 90), "Litter
 # The road's earth bank, cm down (road_mesh.section): clear_road sinks whole 14 m cells, so
 # beside the road the ground can sit tens of cm low, and a bare slab edge cast a dark band.
 BANK = 80.0
+# m: clear_points digs no cell corner further than this under the height it clears to, which
+# keeps the ground within the road's bank. Lowering all four alike, where a neighbouring road's
+# bank stood on one side of a cell, dug the other side 16 m out from under the Harbour-Greenwood
+# pass, and 190 m under a Frostholm road (the user, 27 Dec: "missing ground").
+CLEAR_DIG = 0.6
+# Enough for the high corners alone to come down a mountain side; it stops once the road is clear.
+CLEAR_ROUNDS = 200
 REACH = math.ceil(SPACING * 1.5)  # road points either side of a cell's one, for carve()
 HALF = (RES - 1) / 2
 BAND = 512  # rows per band
@@ -312,7 +320,7 @@ def carve(h, line, bridge, closed=True, raised=None):
     return dist_all
 
 
-def clear_road(h, line, below=0.1, rounds=8, closed=True):
+def clear_road(h, line, below=0.1, rounds=CLEAR_ROUNDS, closed=True):
     """Lowers the ground wherever it would show through the road: carve() sets each sample to
     its nearest road point's height, but on bends the bilinear ground between 14 m samples rose
     up to 0.8 m over the tarmac (11 Nov, 5% of the ring). Samples the road's centre and edges
@@ -325,8 +333,9 @@ def clear_road(h, line, below=0.1, rounds=8, closed=True):
     clear_points(h, p, np.tile(z, len(offsets)), below, rounds)
 
 
-def clear_points(h, p, z, below=0.14, rounds=8):
-    """Drops the ground's cells under points `p` ((n, 2) m) until it's `below` m under `z`."""
+def clear_points(h, p, z, below=0.14, rounds=CLEAR_ROUNDS):
+    """Drops the ground's cells under points `p` ((n, 2) m) until it's `below` m under `z`, no
+    corner more than CLEAR_DIG under that: only the corners standing high keep coming down."""
     top = z - below
     c, r = p[:, 0] / SPACING + HALF, p[:, 1] / SPACING + HALF
     r0, c0 = np.floor(r).astype(int), np.floor(c).astype(int)
@@ -338,7 +347,8 @@ def clear_points(h, p, z, below=0.14, rounds=8):
         for dr in (0, 1):
             for dc in (0, 1):
                 rr, cc = r0[k] + dr, c0[k] + dc
-                np.minimum.at(h, (rr, cc), h[rr, cc] - over[k] - 0.01)
+                low = np.maximum(h[rr, cc] - over[k] - 0.01, top[k] - CLEAR_DIG)
+                np.minimum.at(h, (rr, cc), low)
     over = ndimage.map_coordinates(h, [r, c], order=1) - top - below
     print(f"road cleared: ground at most {over.max():.2f} m over the tarmac", flush=True)
 
@@ -3079,6 +3089,9 @@ def main():
     missing = road_cover.built_gaps(OUT)
     if missing:
         sys.exit(f"no road surface: {road_cover.describe(missing)}")
+    holes = road_ground.built_holes(OUT)
+    if holes:
+        sys.exit(f"ground missing by the road: {road_ground.describe(holes)}")
 
 
 if __name__ == "__main__":
