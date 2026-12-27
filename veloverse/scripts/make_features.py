@@ -39,6 +39,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import itertools
 
 import gltf_writer
+import harbour_foam
 import moor_outcrop
 import rail_plan
 import road_clear
@@ -8328,6 +8329,7 @@ def main(allow_guardrail_fallback=False):
             os.remove(f"{SRC}/{name}")
     g, bio, road = Ground(), Biomes(), Road()
     shore_distance(g)
+    harbour_foam.write(SRC)
     out = Out()
     bridges(out, g, road)
     taken = []  # (x, y, radius m) of what stands, so nothing is placed through it

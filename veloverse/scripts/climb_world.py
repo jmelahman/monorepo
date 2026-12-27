@@ -793,6 +793,7 @@ def sea_material():
                 1.55,
             )
         )
+        foam = _harbour_foam(g, wp, folder, foam, foam_noise, fine_noise)
         foam_col = g.const((0.78, 0.82, 0.85))
         colour = g.lerp(colour, foam_col, foam)
         rough = g.lerp(rough, g.const(0.78), foam)
@@ -802,6 +803,48 @@ def sea_material():
     if OWN:  # its lakes are feature meshes, placed as instances
         g.material.set_editor_property("used_with_instanced_static_meshes", True)
     return g.finish()
+
+
+def _harbour_foam(g, wp, folder, foam, foam_noise, fine_noise):
+    """`foam` with the lakefront's replaced by a thin, broken line at the water's edge, from
+    SRC/harbour_foam.png (harbour_foam.py; when present). shore_dist's foam, 8-16 m wide on a
+    7 m grid, filled the channel between the steps and the islets."""
+    png = f"{SRC}/harbour_foam.png"
+    if not os.path.exists(png):
+        return foam
+    tex = next(a for a in lib.import_file(png, folder) if isinstance(a, unreal.Texture))
+    tex.set_editor_property("srgb", False)
+    tex.set_editor_property("compression_settings", unreal.TextureCompressionSettings.TC_MASKS)
+    tex.set_editor_property("never_stream", True)
+    assets.save_loaded_asset(tex, False)
+    with open(f"{SRC}/harbour_foam.json") as f:
+        meta = json.load(f)
+    origin = g.node(
+        unreal.MaterialExpressionConstant2Vector,
+        r=meta["origin_m"][0] * 100,
+        g=meta["origin_m"][1] * 100,
+    )
+    uv = g.op(
+        unreal.MaterialExpressionDivide,
+        g.op(unreal.MaterialExpressionSubtract, g.mask(wp, "rg"), origin),
+        g.const(meta["side_m"] * 100),
+    )
+    sample = g.sample(tex, uv, "masks")
+    # Clamped: past the map's edge its weight (G) is 0.
+    sample.set_editor_property(
+        "sampler_source", unreal.SamplerSourceMode.SSM_CLAMP_WORLD_GROUP_SETTINGS
+    )
+    metres = g.add(g.mul(g.mask(sample, "r"), meta["far_m"] - meta["near_m"]), meta["near_m"])
+    # The line reaches 0-3 m out in a channel and a little further into open water, wandering
+    # every 5 m, and breaks into patches every 9 m or so.
+    wander = g.world_noise(0.002, -1.5, 1.5, 2)
+    width = g.add(g.add(g.mul(g.mask(sample, "b"), 2.5), 1.5), wander)
+    line = g.saturate(g.mul(g.add(width, g.mul(metres, -1.0)), 1.0 / 1.5))
+    patches = g.saturate(g.add(g.world_noise(0.0011, -0.8, 1.6, 2), 0.3))
+    # Lace, not a solid shape: the two noises open holes in it and it stays part see-through.
+    lace = g.saturate(g.add(g.add(g.mul(foam_noise, 0.7), g.mul(fine_noise, 1.3)), -0.55))
+    thin = g.mul(g.mul(g.mul(line, patches), lace), 0.85)
+    return g.lerp(foam, thin, g.mask(sample, "g"))
 
 
 def _by_quality(g, high, low, medium):
