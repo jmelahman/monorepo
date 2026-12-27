@@ -12,7 +12,7 @@ module = runpy.run_path(str(Path(__file__).with_name("import_wildlife.py")))
 @pytest.fixture
 def export(tmp_path):
     for name, clips in module["ANIMALS"].items():
-        levels = 2 if name in module["CATTLE"] else 3
+        levels = 2 if name in (*module["CATTLE"], "Gull") else 3
         for suffix in ("", "_LOD1", "_LOD2")[:levels]:
             (tmp_path / f"{name}{suffix}.fbx").write_bytes(b"Kaydara FBX Binary")
         for path in module["textures"](name):
@@ -21,15 +21,15 @@ def export(tmp_path):
                 + (13).to_bytes(4, "big")
                 + b"IHDR"
                 + (2048).to_bytes(4, "big") * 2
-                + bytes([16 if name in module["CATTLE"] else 8, 6])
+                + bytes([16 if name in (*module["CATTLE"], "Gull") else 8, 6])
             )
         stats = dict(
             materials=module["materials"](name),
-            cards=[100, 33, 0][:levels],
-            switches_m=[15, 35][: levels - 1],
+            cards=[0, 0] if name == "Gull" else [100, 33, 0][:levels],
+            switches_m=[22] if name == "Gull" else [15, 35][: levels - 1],
             triangles=[4000, 2500, 600][:levels],
             metres=[1.4, 0.5, 0.8],
-            bones=8,
+            bones=13 if name == "Gull" else 8,
             clips=dict.fromkeys(clips, 60),
         )
         (tmp_path / f"{name}.json").write_text(json.dumps(stats))
@@ -37,7 +37,7 @@ def export(tmp_path):
 
 
 def test_complete_export(export):
-    assert len(module["preflight"](export)) == 6
+    assert len(module["preflight"](export)) == 7
 
 
 @pytest.mark.parametrize(
@@ -113,5 +113,15 @@ def test_calf_alone(export):
 def test_subset_names():
     assert module["subset"]("") == list(module["ANIMALS"])
     assert module["subset"](" Cow ,EwePeat") == ["EwePeat", "Cow"]
+    assert module["subset"]("Gull") == ["Gull"]
     with pytest.raises(ValueError, match="Sheep"):
         module["subset"]("Sheep")
+
+
+def test_reject_gull_with_cards(export):
+    path = export / "Gull.json"
+    item = json.loads(path.read_text())
+    item["cards"] = [10, 0]
+    path.write_text(json.dumps(item))
+    with pytest.raises(ValueError, match="Gull"):
+        module["preflight"](export, ["Gull"])

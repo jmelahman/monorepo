@@ -14,12 +14,13 @@ ANIMALS = {
     **dict.fromkeys(("EweChalk", "EwePeat", "LambChalk", "LambPeat"), ("Graze", "Look", "Step")),
     "Cow": ("Graze", "Look", "Chew", "Walk"),
     "Calf": ("Look", "Graze", "Walk", "Lie"),  # the game never loads Lie
+    "Gull": ("Glide", "Flap", "Settle", "Stand"),
 }
 CATTLE = ("Cow", "Calf")
 
 
 def materials(name):
-    return [name, name + "Hair"]
+    return [name] if name == "Gull" else [name, name + "Hair"]
 
 
 def textures(name):
@@ -38,7 +39,7 @@ def preflight(src, names=tuple(ANIMALS)):
     stats = {}
     for name in names:
         clips = ANIMALS[name]
-        switches = [15] if name in CATTLE else [15, 35]
+        switches = [22] if name == "Gull" else [15] if name in CATTLE else [15, 35]
         lods = [f"{name}_LOD{i + 1}.fbx" for i in range(len(switches))]
         for file in [f"{name}.fbx", *lods, *textures(name)]:
             header = b"Kaydara FBX Binary" if file.endswith(".fbx") else b"\x89PNG\r\n\x1a\n"
@@ -62,16 +63,17 @@ def preflight(src, names=tuple(ANIMALS)):
             raise ValueError(f"{name}: unexpected LODs")
         budget = 35000 if name in CATTLE else 20000
         cards = item.get("cards", [])
-        if (
-            item.get("materials") != materials(name)
-            or len(cards) != len(tris)
-            or not (cards[0] > cards[1] > 0 and cards[2:] == ([0] if len(tris) == 3 else []))
-        ):
+        cards_ok = (
+            cards == [0] * len(tris)
+            if name == "Gull"
+            else cards[0] > cards[1] > 0 and cards[2:] == ([0] if len(tris) == 3 else [])
+        )
+        if item.get("materials") != materials(name) or len(cards) != len(tris) or not cards_ok:
             raise ValueError(f"{name}: invalid material slots or card levels")
         if not (
             all(a > b > 0 for a, b in pairwise(tris))
             and tris[0] <= budget
-            and 1 <= item["bones"] <= 12
+            and 1 <= item["bones"] <= (13 if name == "Gull" else 12)
         ):
             raise ValueError(f"{name}: unexpected mesh budget")
         if set(item["clips"]) != set(clips) or min(item["clips"].values()) <= 0:
@@ -127,12 +129,18 @@ def material(folder, part):
             lib.assets.save_loaded_asset(tex, False)
         samples.append(graph.sample(tex, kind=kind))
     colour, normal, rough = samples
-    graph.material.set_editor_property("blend_mode", unreal.BlendMode.BLEND_MASKED)
+    opaque = part == "Gull"
+    graph.material.set_editor_property(
+        "blend_mode", unreal.BlendMode.BLEND_OPAQUE if opaque else unreal.BlendMode.BLEND_MASKED
+    )
     normal = graph.mask(normal, "rgb")
     if part.endswith("Hair"):
         # Unreal turns a back face's normal inwards, which blacks out the cards along the back:
         # light both faces as the coat they lie on.
         normal = graph.mul(normal, graph.node(unreal.MaterialExpressionTwoSidedSign))
+    if opaque:
+        graph.output(colour=graph.mask(colour, "rgb"), normal=normal, rough=graph.mask(rough, "r"))
+        return graph.finish(two_sided=True, used_with_skeletal_mesh=True)
     # The coats are painted for flat light; under the game's sun they read as pale pink, so they
     # are pulled to a ginger-brown. The hide is
     # darker again: the cards lie thin over the rump, where a sunlit hide read as bare skin.
