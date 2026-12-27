@@ -1,4 +1,4 @@
-"""Daylight LOD0 portraits at rider eye height, without exporting the stage."""
+"""Daylight portraits at rider eye height, without exporting the stage."""
 
 from math import cos, sin
 
@@ -8,10 +8,9 @@ from mathutils import Vector  # ty: ignore[unresolved-import]
 from veloverse.wildlife.fauna import args, out, scene
 
 
-def portraits(animal):
+def portraits(animal, level):
     before = set(scene.objects)
     prefix = animal.name
-    bird = "Stand" in animal.clips
     scene.render.engine = "CYCLES"
     draft = "--draft" in args
     scene.cycles.samples = 3 if draft else 10
@@ -69,7 +68,7 @@ def portraits(animal):
     cam.data.lens = 50
 
     def shot(label, distance, angle):
-        target = Vector((0.04 if bird else 0.1, 0, height))
+        target = Vector((0.1, 0, height))
         cam.location = target + Vector(
             (sin(angle) * distance, -cos(angle) * distance, 1.55 - height)
         )
@@ -77,25 +76,19 @@ def portraits(animal):
         scene.render.filepath = str(out / f"{prefix}_{label}_{distance}m.png")
         bpy.ops.render.render(write_still=True)
 
-    def pose(clip, frame):
+    height = min(1.02, animal.obj.dimensions.z * 0.49)
+    if level:
+        shot(f"lod{level}", 15 if level == 1 else 35, 0.76)
+    else:
+        for distance in (5, 12):
+            shot("quarter", distance, 0.76)
+        clip = "Step" if "Step" in animal.clips else "Walk"
         animal.rig.animation_data.action = bpy.data.actions[clip]
-        scene.frame_set(frame)
-
-    height = 0.2 if bird else min(1.02, animal.obj.dimensions.z * 0.49)
-    if bird:
-        pose("Stand", 32)
-    for distance in (5, 8, 12) if bird else (5, 12):
-        shot("quarter", distance, 0.76)
-    clip = "Flap" if bird else "Step" if "Step" in animal.clips else "Walk"
-    pose(clip, 4 if bird else 1 + animal.clips[clip] // 4)
-    if bird:
-        animal.rig.location.z = 1.65
-        height = 1.85
-    shot(clip.lower(), 5, 0.62 if bird else 0.29)
-    animal.rig.location.z = 0
-    animal.rig.animation_data.action = None
-    for b in animal.rig.pose.bones:
-        b.matrix_basis.identity()
+        scene.frame_set(1 + animal.clips[clip] // 4)
+        shot(clip.lower(), 5, 0.29)
+        animal.rig.animation_data.action = None
+        for b in animal.rig.pose.bones:
+            b.matrix_basis.identity()
     for obj in set(scene.objects) - before:
         bpy.data.objects.remove(obj, do_unlink=True)
     bpy.context.view_layer.objects.active = animal.obj

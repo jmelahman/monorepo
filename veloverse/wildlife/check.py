@@ -27,6 +27,9 @@ def check(name, stats, lod):
         obj.data.uv_layers
         and [m.name.split(".")[0] for m in obj.data.materials] == stats["materials"]
     ), (stem, list(obj.data.materials))
+    hair = sum(len(f.vertices) - 2 for f in obj.data.polygons if f.material_index == 1)
+    strips = stats["cards"][lod]
+    assert 6 * strips <= hair <= 10 * strips, (stem, hair, strips)
     assert all(v.groups for v in obj.data.vertices)
     takes = {a.name.split("|")[-1]: a for a in bpy.data.actions}
     assert set(takes) == (set() if lod else set(stats["clips"])), (name, takes)

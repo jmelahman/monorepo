@@ -212,8 +212,10 @@ class Animal:
                 bake_anim_simplify_factor=0,
                 path_mode="RELATIVE",
             )
-            if not i and "--stills" in args:
-                self.preview()
+            if "--stills" in args or (i and "--lod-stills" in args):
+                from veloverse.wildlife.field import portraits
+
+                portraits(self, i)
         (out / f"{self.name}.json").write_text(json.dumps(stats, indent=2) + "\n")
         for obj in (self.obj, self.rig):
             bpy.data.objects.remove(obj, do_unlink=True)
@@ -232,11 +234,6 @@ class Animal:
         bpy.ops.object.modifier_move_up(modifier=tri.name)
         bpy.ops.object.modifier_apply(modifier=tri.name)
         self.obj.data.validate()
-
-    def preview(self):
-        from veloverse.wildlife.field import portraits
-
-        portraits(self)
 
 
 class Grazer(Animal):
@@ -305,74 +302,3 @@ class Grazer(Animal):
                     (self.stride_m * 0.625 * dx / self.scale, 0, 0.083 * sin(pi * swing) ** 2),
                 )
         return pose
-
-
-class Sheep(Grazer):
-    clips: ClassVar = {"Graze": 144, "Look": 120, "Step": 60}
-
-    def __init__(self, lamb, dark):
-        super().__init__(
-            ("Lamb" if lamb else "Ewe") + ("Peat" if dark else "Chalk"), 0.62 if lamb else 1
-        )
-        self.shots = [
-            (
-                "Graze" if dark else "Look",
-                46,
-                0.86 if dark else -0.86,
-                -0.64 if lamb else 0.45,
-                0,
-                -0.56 if not dark else -2.55,
-            )
-        ]
-        self.joints.update(
-            body=((0, 0, 0.6), "root"),
-            neck=((0.32, 0, 0.61), "body"),
-            head=((0.64, 0, 0.84), "neck"),
-        )
-        wool = "b4a48e" if dark else "eee5cc"
-        skin = "40332d" if dark else "dbcaad"
-        self.oval("body", wool, (0, 0, 0.57), (0.564, 0.247, 0.296), 64, 0.057)
-        self.oval("body", wool, (-0.523, 0, 0.52), (0.069, 0.069, 0.126), 16, 0.09)
-        self.loft(
-            "neck",
-            wool,
-            [
-                (0.22, 0, 0.58, 0.17, 0.21),
-                (0.37, 0, 0.64, 0.217, 0.233),
-                (0.51, 0, 0.726, 0.18, 0.195),
-                (0.62, 0, 0.81, 0.132, 0.139),
-                (0.69, 0, 0.84, 0.08, 0.085),
-            ],
-            28,
-            0.06,
-        )
-        self.loft(
-            "head",
-            skin,
-            [
-                (0.55, 0, 0.85, 0.05, 0.06),
-                (0.61, 0, 0.845, 0.119, 0.139),
-                (0.692, 0, 0.84, 0.129, 0.144),
-                (0.748, 0, 0.818, 0.106, 0.126),
-                (0.82, 0, 0.76, 0.082, 0.093),
-                (0.882, 0, 0.72, 0.064, 0.055),
-                (0.895, 0, 0.72, 0.045, 0.035),
-            ],
-            24,
-        )
-        self.oval("head", wool, (0.64, 0, 0.947), (0.112, 0.118, 0.06), 24, 0.1)
-        self.oval("head", ink if dark else "976e62", (0.882, 0, 0.737), (0.022, 0.062, 0.035))
-        for s in (-1, 1):
-            self.oval("head", black, (0.896, 0.037 * s, 0.745), (0.009, 0.012, 0.008))
-            self.eye(0.74, 0.107 * s, 0.86, s)
-            self.loft(
-                "head",
-                skin,
-                [
-                    (0.487, s * 0.26, 0.87, 0.008, 0.014),
-                    (0.53, s * 0.226, 0.889, 0.046, 0.044),
-                    (0.626, s * 0.099, 0.90, 0.043, 0.041),
-                ],
-            )
-            self.oval("head", "88695a", (0.571, s * 0.193, 0.894), (0.018, 0.041, 0.023))
-        self.legs(0.344, 0.125, 0.6, skin)

@@ -15,10 +15,16 @@ def export(tmp_path):
         for suffix in ("", "_LOD1", "_LOD2"):
             (tmp_path / f"{name}{suffix}.fbx").write_bytes(b"Kaydara FBX Binary")
         for path in module["textures"](name):
-            (tmp_path / path).write_bytes(b"\x89PNG\r\n\x1a\n")
+            (tmp_path / path).write_bytes(
+                b"\x89PNG\r\n\x1a\n"
+                + (13).to_bytes(4, "big")
+                + b"IHDR"
+                + (2048).to_bytes(4, "big") * 2
+                + bytes([8, 6])
+            )
         stats = dict(
             materials=module["materials"](name),
-            cards=[0, 0, 0] if name in module["BIRDS"] else [100, 33, 0],
+            cards=[100, 33, 0],
             triangles=[4000, 2500, 600],
             bones=8,
             clips=dict.fromkeys(clips, 60),
@@ -28,12 +34,19 @@ def export(tmp_path):
 
 
 def test_complete_export(export):
-    assert len(module["preflight"](export)) == 10
+    assert len(module["preflight"](export)) == 5
 
 
 @pytest.mark.parametrize(
     "file",
-    ["Hind_LOD2.fbx", "T_Crow.png", "Gull.fbx", "Cow.json", "T_CowHair_N.png", "T_Calf_R.png"],
+    [
+        "EweChalk_LOD2.fbx",
+        "T_EwePeat.png",
+        "LambChalk.fbx",
+        "Cow.json",
+        "T_CowHair_N.png",
+        "T_LambPeat_R.png",
+    ],
 )
 def test_missing_input(export, file):
     (export / file).unlink()
@@ -56,4 +69,11 @@ def test_bad_stats(export, field, value):
     path = export / "LambPeat.json"
     path.write_text(json.dumps({**json.loads(path.read_text()), field: value}))
     with pytest.raises(ValueError, match="LambPeat"):
+        module["preflight"](export)
+
+
+def test_reject_lost_alpha(export):
+    path = export / "T_CowHair.png"
+    path.write_bytes(path.read_bytes()[:-1] + bytes([2]))
+    with pytest.raises(ValueError, match="RGBA"):
         module["preflight"](export)

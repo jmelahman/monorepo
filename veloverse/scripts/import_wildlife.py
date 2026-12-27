@@ -9,17 +9,12 @@ from pathlib import Path
 FOLDER = "/Game/Wildlife"
 ANIMALS = {
     **dict.fromkeys(("EweChalk", "EwePeat", "LambChalk", "LambPeat"), ("Graze", "Look", "Step")),
-    **dict.fromkeys(("Gull", "Crow"), ("Glide", "Bank", "Flap", "Stand")),
-    **dict.fromkeys(("Cow", "Calf"), ("Graze", "Look", "Chew", "Walk")),
-    **dict.fromkeys(("Stag", "Hind"), ("Graze", "Alert", "Walk")),
+    "Cow": ("Graze", "Look", "Chew", "Walk"),
 }
 
 
-BIRDS = ("Crow", "Gull")
-
-
 def materials(name):
-    return [name] if name in BIRDS else [name, name + "Hair"]
+    return [name, name + "Hair"]
 
 
 def textures(name):
@@ -34,14 +29,19 @@ def preflight(src):
             with (src / file).open("rb") as stream:
                 if stream.read(len(header)) != header:
                     raise ValueError(f"Invalid export: {file}")
+                if file.endswith(".png"):
+                    # Blender emits RGBA8, including the actual lock cutout in A.
+                    ihdr = stream.read(18)
+                    if ihdr[4:] != b"IHDR" + (2048).to_bytes(4, "big") * 2 + bytes([8, 6]):
+                        raise ValueError(f"Expected 2K RGBA texture: {file}")
         item = json.loads((src / f"{name}.json").read_text())
         full, mid, far = item["triangles"]
-        budget = 5000 if name in BIRDS else 35000 if name in ("Cow", "Calf") else 20000
+        budget = 35000 if name == "Cow" else 20000
         cards = item.get("cards", [])
         if (
             item.get("materials") != materials(name)
             or len(cards) != 3
-            or not (cards == [0, 0, 0] if name in BIRDS else cards[0] > cards[1] > cards[2] == 0)
+            or not (cards[0] > cards[1] > cards[2] == 0)
         ):
             raise ValueError(f"{name}: invalid material slots or card levels")
         if not 0 < far < mid < full <= budget or not 1 <= item["bones"] <= 12:
