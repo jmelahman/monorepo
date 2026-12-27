@@ -138,7 +138,7 @@ render("side_8m", (0.09, -1, 0.084), 8)
 render("below_8m", (0.33, -0.21, -1), 8)
 render("quarter_5m", (0.95, -0.68, 0.66), 5)
 beam = rail()
-pose("Stand", 6)
+pose("Stand", 97)
 render("rail_8m", (0.65, -1, 0.081), 8, 0.178)
 for part in beam:
     part.hide_render = True
@@ -156,7 +156,7 @@ obj.hide_render = True
 scene.render.resolution_x, scene.render.resolution_y = 2304, 560
 camera.data.type = "ORTHO"
 camera.data.ortho_scale = 5.94
-render("beat", (1, 0, 0.69), 6)
+render("beat", (1, 0, 0.16), 6)
 for o in scene.objects:
     if o.name.startswith("Beat"):
         o.hide_render = True

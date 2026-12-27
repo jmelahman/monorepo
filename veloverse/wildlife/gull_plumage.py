@@ -32,7 +32,9 @@ def paint(tiles):
             ):
                 shaft = v * count + 0.47 * j + (0.5 - v) * u * 2 + 0.17 * np.sin(11 * v)
                 a = abs((shaft % 1) - 0.5) * 2
-                depth = edge - u - 0.061 * a**2
+                depth = (
+                    edge - u - 0.047 * a**2 + 0.014 * np.sin(41 * v + j) + 0.006 * np.sin(79 * v)
+                )
                 row = depth > 0
                 edge_light = np.exp(-((depth / 0.011) ** 2))
                 seam = np.exp(-(((depth - 0.018) / 0.023) ** 2))
@@ -42,7 +44,7 @@ def paint(tiles):
                     1
                     + 0.155 * edge_light
                     - 0.123 * seam
-                    - 0.18 * a**4
+                    - 0.145 * a**4
                     + 0.045 * line
                     + 0.024 * barb
                 )
@@ -51,7 +53,7 @@ def paint(tiles):
             edge = fade((u - 0.915) * 23) * fade((0.64 - v) * 12)
             tile[:] += edge[:, :, None] * (white - tile)
             if key == "lining":
-                tile[:] += fade((v - 0.56) * 5)[:, :, None] * (grey - tile)
+                tile[:] += fade((v - 0.53) * 4)[:, :, None] * (grey - tile)
         elif key in ("tail", "mirror", "blacktip", "grey"):
             a = abs(2 * u - 1)
             rachis = np.exp(-((a / 0.052) ** 2))
@@ -59,9 +61,9 @@ def paint(tiles):
             h[:] = 0.21 * rachis - 0.24 * a**4 + 0.053 * barb
             tile[:] = white if key == "tail" else grey
             if key in ("mirror", "blacktip"):
-                black = fade((v - (0.41 if key == "mirror" else 0.59) + 0.13 * a) * 35)
+                black = fade((v - (0.39 if key == "mirror" else 0.52) + 0.063 * a) * 20)
                 tile[:] += black[:, :, None] * (rgb("222734") - tile)
-                spot = fade((v - 0.94 - 0.019 * a) * 120)
+                spot = fade((v - 0.935 - 0.03 * a * a) * 95)
                 if key == "mirror":
                     spot += fade((1 - ((v - 0.842) / 0.037) ** 2 - (a / 0.72) ** 2) * 8)
                 tile[:] += spot[:, :, None] * (white - tile)

@@ -82,7 +82,7 @@ class Gull(Animal):
                 (0.246, 0, 0.264, 0.014, 0.012),
                 (0.263, 0, 0.262, 0.012, 0.012),
                 (0.279, 0, 0.261, 0.01, 0.014),
-                (0.29, 0, 0.26, 0.008, 0.011),
+                (0.29, 0, 0.26, 0.008, 0.012),
                 (0.297, 0, 0.255, 0.005, 0.008),
                 (0.3, 0, 0.249, 0.001, 0.002),
             ],
@@ -95,8 +95,8 @@ class Gull(Animal):
                 ("e6c776", 0.045, 0.0072),
                 ("181817", 0.0461, 0.0048),
             ]:
-                self.oval("head", colour, (0.201, s * y, 0.278), (r, 0.0037, r * 0.94), 8)
-            self.oval("head", WHITE, (0.202, s * 0.0495, 0.28), (0.0013, 0.0007, 0.0013), 6)
+                self.oval("head", colour, (0.199, s * y, 0.278), (r, 0.0033, r * 0.90), 8)
+            self.oval("head", WHITE, (0.2, s * 0.0495, 0.28), (0.0013, 0.0007, 0.0013), 6)
             self.leg(s)
             self.wing(s)
         for i in range(12):
@@ -235,11 +235,25 @@ class Gull(Animal):
             colour = "mirror" if i < 2 else "blacktip" if i < 6 else "grey"
             self.feather(
                 colour,
-                (0.119 - i * 0.023, 0.357, 0.317 - i * 0.0013),
+                (0.115 - i * 0.022, 0.357, 0.317 - i * 0.0013),
                 (x, y, 0.22 + 0.008 * i),
                 0.026,
                 s,
             )
+
+    @staticmethod
+    def vane_height(x, y, height):
+        # Bury the quills inside the actual cambered section. A straight line
+        # from carpus to tip would pierce the white lining on the recovery.
+        for a, b in pairwise(SECTIONS):
+            if a[0] <= y <= b[0]:
+                t = (y - a[0]) / (b[0] - a[0])
+                _, lead, trail, z, h = (v * (1 - t) + w * t for v, w in zip(a, b, strict=True))
+                u = max(0, min(1, (lead - x) / (lead - trail)))
+                centre = z - 0.015 * u * u + 0.12 * h * sin(pi * u)
+                cover = min(1, max(0, (0.525 - y) / 0.06), max(0, (x - trail + 0.04) / 0.04))
+                return centre * cover + height * (1 - cover)
+        return height
 
     def feather(self, colour, start, end, width, s):
         # A convex rachis and two asymmetric vanes, swept out to a rounded point.
@@ -267,6 +281,9 @@ class Gull(Animal):
                     if s
                     else (x, y + a, z - 0.0016 * abs(j - 1))
                 )
+                if s:
+                    px, py, pz = point
+                    point = (px, py, self.vane_height(px, abs(py), pz))
                 self.points.append(Vector(point))
                 self.weights.append(self.weights_at(s, y) if s else "body")
                 if i and j:
@@ -338,10 +355,15 @@ class Gull(Animal):
                         (0.063, 0.032, 0.24, 0.8, 0.33),
                         (-0.003, 0.063, 0.236, 0.94, 0.63),
                         (-0.116, 0.051, 0.24, 0.78, 0.51),
-                        (-0.24, 0.025, 0.254, 0.24, 0.39),
+                        (-0.24, 0.036, 0.235, 0.18, 0.35),
                     ][i]
                     rot = Matrix.Rotation(s * pi / 2, 3, "Z") @ Matrix.Rotation(twist, 3, "Y")
-                    set_bone(name, rot.to_euler(), point((x, y, z)) - p, (chord, 0.64, 0.89))
+                    set_bone(
+                        name,
+                        rot.to_euler(),
+                        point((x, y, z)) - p,
+                        (chord, 0.64, (0.89, 0.89, 0.66, 0.29)[i]),
+                    )
                 else:
                     pos = base + upper @ (p - base)
                     if i == 3:
