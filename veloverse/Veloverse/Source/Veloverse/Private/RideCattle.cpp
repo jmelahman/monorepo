@@ -173,6 +173,16 @@ bool URideCattle::Ground(const FVector2D& At, double GuessZ, double& OutZ) const
 	return true;
 }
 
+// A rider's eye on the road must see its back over the ground: none hides behind a bank.
+bool URideCattle::Seen(const FVector& Road, const FVector& At) const
+{
+	FHitResult Hit;
+	FCollisionQueryParams Params(SCENE_QUERY_STAT(RideCattleView), true, Pawn);
+	return !Pawn->GetWorld()->LineTraceSingleByChannel(Hit, Road + FVector(0, 0, 160), At + FVector(0, 0, 90),
+	                                                   ECC_WorldStatic, Params) ||
+	       !Hit.GetComponent() || !Hit.GetComponent()->GetClass()->GetName().Contains(TEXT("Landscape"));
+}
+
 bool URideCattle::Stand(const FVector& At, double Yaw, double& OutZ, FRotator& OutTilt) const
 {
 	const FRotator Turn(0, Yaw, 0);
@@ -355,6 +365,10 @@ void URideCattle::PlaceNext(FRideCattleGroup& Group, int32 Want)
 	{
 		++Group.Uneven;
 	}
+	else if (!Seen(FVector(S.Road.X * 100, S.Road.Y * 100, GuessZ), FVector(P.X * 100, P.Y * 100, Z)))
+	{
+		++Group.Hidden;
+	}
 	else if (const FVector At(P.X * 100, P.Y * 100, Z); Blocked(Group, At, &By))
 	{
 		Group.BlockedBy = By;
@@ -373,9 +387,9 @@ void URideCattle::PlaceNext(FRideCattleGroup& Group, int32 Want)
 	if (Group.bPlaced)
 	{
 		UE_LOG(LogRideCattle, Log,
-		       TEXT("RideCattle: site %llu took %d tries: %d near a road or another, %d off the landscape, %d occupied (%s), %d uneven"),
+		       TEXT("RideCattle: site %llu took %d tries: %d near a road or another, %d off the landscape, %d occupied (%s), %d uneven, %d out of sight"),
 		       static_cast<unsigned long long>(S.Seed), Group.Tries, Group.NotClear, Group.NoGround, Group.Occupied,
-		       *Group.BlockedBy.ToString(), Group.Uneven);
+		       *Group.BlockedBy.ToString(), Group.Uneven, Group.Hidden);
 		if (Group.Cows.Num() < 2) // a lone animal is not a group: leave the site empty
 		{
 			for (FRideCow& Cow : Group.Cows)

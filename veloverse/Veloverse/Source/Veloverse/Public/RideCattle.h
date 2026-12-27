@@ -58,6 +58,7 @@ struct FRideCattleGroup
 	int32 NoGround = 0;
 	int32 Occupied = 0;
 	int32 Uneven = 0;
+	int32 Hidden = 0;
 	FName BlockedBy;
 	Veloverse::Cattle::FNearRoads Roads;
 	Veloverse::Cattle::FRng Rng{1};
@@ -94,6 +95,7 @@ private:
 	bool Ground(const FVector2D& At, double GuessZ, double& OutZ) const;
 	bool Stand(const FVector& At, double Yaw, double& OutZ, FRotator& OutTilt) const;
 	void Gather(FRideCattleGroup& Group, const FVector& Centre) const;
+	bool Seen(const FVector& Road, const FVector& At) const;
 	bool Blocked(const FRideCattleGroup& Group, const FVector& At, FName* By = nullptr) const;
 	FRideCow& AddCow(FRideCattleGroup& Group, const FVector& At, const FRotator& Facing,
 	                 uint64 Seed, bool bLie);
