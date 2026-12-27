@@ -67,7 +67,7 @@ end_group() {
 }
 
 say "commit $commit, phase ${OC_JOB_PHASE:-all}, logs $qa"
-[ -z "$(git status --porcelain --untracked-files=no)" ] || die "the worktree has uncommitted changes"
+[ -z "$(git status --porcelain --untracked-files=no -- .)" ] || die "$PWD has uncommitted changes"
 vv python3 scripts/editor_slot.py --also Veloverse --wait 1200 || die "Unreal is still in use"
 
 build() {
