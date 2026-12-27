@@ -2008,69 +2008,88 @@ def make_story_card(text: str, pos: str, width: int, height: int, out_png: str) 
 
     scale = height / 1080.0
     if pos == "upper":
-        px = 64
-        pad_x, pad_y, radius, blur = (
-            round(48 * scale),
-            round(20 * scale),
-            round(30 * scale),
-            round(26 * scale),
-        )
-    else:
-        px = 78 if len(text) > 28 else 86
+        px = 62
         pad_x, pad_y, radius, blur = (
             round(64 * scale),
-            round(28 * scale),
-            round(40 * scale),
-            round(34 * scale),
+            round(24 * scale),
+            round(38 * scale),
+            round(36 * scale),
         )
-    font = ImageFont.truetype(_font_path("Fraunces-SemiBold.ttf"), round(px * scale))
+    else:
+        px = 76 if len(text) > 28 else 84
+        pad_x, pad_y, radius, blur = (
+            round(72 * scale),
+            round(28 * scale),
+            round(44 * scale),
+            round(40 * scale),
+        )
+    font = ImageFont.truetype(_font_path("SourceSerif4-Semibold.ttf"), round(px * scale))
     cx = width // 2
-    # y_frac=0.25 clears the top-centre telemetry bar (~9.5%), RoboPacer pill (~16.9%),
+    # y_frac=0.24 clears the top-centre telemetry bar (~9.5%), RoboPacer pill (~16.9%),
     # stacked segment banner (~21%), left/right HUD panels, and riders (>=56%);
     # checked against steam-release/screenshots/02-robopacers-bridge.png (2560x1440).
-    y_frac = {"top": 0.04, "upper": 0.25, "center": 0.43, "bottom": 0.78}.get(pos, 0.25)
+    y_frac = {"top": 0.04, "upper": 0.24, "center": 0.43, "bottom": 0.78}.get(pos, 0.24)
     y = int(height * y_frac)
 
     scrim = Image.new("RGBA", (width, height), (0, 0, 0, 0))
     sdraw = ImageDraw.Draw(scrim)
     bbox = sdraw.textbbox((0, 0), text, font=font)
     tw, th = bbox[2] - bbox[0], bbox[3] - bbox[1]
+    top_off = bbox[1]
     x0 = cx - tw / 2
     sdraw.rounded_rectangle(
-        [x0 - pad_x, y - pad_y, x0 + tw + pad_x, y + th + pad_y],
+        [x0 - pad_x, y + top_off - pad_y, x0 + tw + pad_x, y + top_off + th + pad_y],
         radius=radius,
-        fill=(6, 8, 7, 95),
+        fill=(6, 10, 12, 125),
     )
     scrim = scrim.filter(ImageFilter.GaussianBlur(radius=blur))
 
     draw = ImageDraw.Draw(scrim)
-    off = max(2, round(3 * scale))
-    for dx, dy in ((off, off), (-off // 2, off), (off, -off // 2)):
-        draw.text((x0 + dx, y + dy), text, font=font, fill=(6, 8, 7, 235))
-    draw.text((x0, y), text, font=font, fill=(248, 244, 236, 255))
+    off_x = max(1, round(2 * scale))
+    off_y = max(2, round(3 * scale))
+    draw.text((x0 + off_x, y + off_y), text, font=font, fill=(6, 8, 10, 210))
+    draw.text((x0, y), text, font=font, fill=(252, 249, 244, 255))
     scrim.save(out_png)
 
 
 def make_title_card(
     width: int, height: int, out_png: str, subtitle: str = "Open-world indoor cycling"
 ) -> None:
-    from PIL import Image, ImageDraw, ImageFont
+    from PIL import Image, ImageDraw, ImageFilter, ImageFont
 
-    img = Image.new("RGBA", (width, height), (8, 10, 9, 148))
-    draw = ImageDraw.Draw(img)
     scale = height / 1080.0
-    serif = ImageFont.truetype(_font_path("Fraunces-SemiBold.ttf"), round(136 * scale))
-    sub_f = ImageFont.truetype(_font_path("Inter-Medium.ttf"), round(28 * scale))
+    img = Image.new("RGBA", (width, height), (0, 0, 0, 0))
+    draw = ImageDraw.Draw(img)
 
-    cx, cy = width // 2, int(height * 0.46)
+    # Gentle upper-sky gradient only (top 42% of frame) so the sunlit horizon, water, and
+    # lighthouse remain warm and bright instead of sitting behind a full-screen dark veil.
+    grad_h = int(height * 0.42)
+    for y in range(grad_h):
+        u = y / max(1, grad_h)
+        alpha = int(105 * ((1.0 - u) ** 1.6))
+        if alpha > 0:
+            draw.line([(0, y), (width, y)], fill=(8, 10, 14, alpha))
+
+    serif = ImageFont.truetype(_font_path("Fraunces-SemiBold.ttf"), round(128 * scale))
+    sub_f = ImageFont.truetype(_font_path("Inter-Medium.ttf"), round(30 * scale))
+
+    cx = width // 2
     title = "Veloverse"
     tw = draw.textlength(title, font=serif)
-    draw.text((cx - tw / 2, cy - round(76 * scale)), title, font=serif, fill=(243, 238, 228, 255))
-
     sw = draw.textlength(subtitle, font=sub_f)
-    draw.text(
-        (cx - sw / 2, cy + round(88 * scale)), subtitle, font=sub_f, fill=(214, 208, 196, 225)
-    )
+    ty = int(height * 0.13)
+    sy = ty + round(148 * scale)
+
+    shadow = Image.new("RGBA", (width, height), (0, 0, 0, 0))
+    sdraw = ImageDraw.Draw(shadow)
+    sdraw.text((cx - tw / 2, ty + round(4 * scale)), title, font=serif, fill=(0, 0, 0, 175))
+    sdraw.text((cx - sw / 2, sy + round(2 * scale)), subtitle, font=sub_f, fill=(0, 0, 0, 175))
+    shadow = shadow.filter(ImageFilter.GaussianBlur(radius=max(2, round(8 * scale))))
+    img = Image.alpha_composite(img, shadow)
+
+    draw = ImageDraw.Draw(img)
+    draw.text((cx - tw / 2, ty), title, font=serif, fill=(252, 248, 240, 255))
+    draw.text((cx - sw / 2, sy), subtitle, font=sub_f, fill=(238, 232, 222, 240))
     img.save(out_png)
 
 
@@ -2331,7 +2350,8 @@ def dry_run(
         f"(exists={bool(music and os.path.exists(music))}, offset={music_offset:.3f}s)"
     )
     print(
-        f"[dry-run] Fonts: Fraunces={_font_path('Fraunces-SemiBold.ttf')}, "
+        f"[dry-run] Fonts: SourceSerif4={_font_path('SourceSerif4-Semibold.ttf')}, "
+        f"Fraunces={_font_path('Fraunces-SemiBold.ttf')}, "
         f"Inter={_font_path('Inter-Medium.ttf')}"
     )
     if not assemble_only:

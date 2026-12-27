@@ -355,3 +355,25 @@ def test_sound_only_dry_run_exits_zero(tmp_path):
     )
     assert "Sound-only remux" in proc.stdout
     assert "OK (0 validation issues)" in proc.stdout
+
+
+def test_story_and_title_cards_keep_lower_frame_clear(tmp_path):
+    np = pytest.importorskip("numpy")
+    pil = pytest.importorskip("PIL.Image")
+    bt = _load_module()
+
+    card_png = tmp_path / "story.png"
+    bt.make_story_card("Sun, rain and snow.", "upper", 1920, 1080, str(card_png))
+    card = np.asarray(pil.open(card_png))
+    assert card.shape == (1080, 1920, 4)
+    # Upper caption renders opaque text near y=0.24 while leaving the bottom half clear.
+    assert card[220:360, :, 3].max() == 255
+    assert card[600:, :, 3].max() == 0
+
+    title_png = tmp_path / "title.png"
+    bt.make_title_card(1920, 1080, str(title_png))
+    title = np.asarray(pil.open(title_png))
+    assert title.shape == (1080, 1920, 4)
+    # Title card sits in the upper sky and leaves the lower horizon/lighthouse 100% transparent.
+    assert title[100:380, :, 3].max() == 255
+    assert title[540:, :, 3].max() == 0
