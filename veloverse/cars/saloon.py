@@ -28,6 +28,7 @@ COLOURS = {
     "Taxi": (0.99, 0.59, 0.012),
     "Hatch": (0.54, 0.055, 0.025),
     "Estate": (0.035, 0.172, 0.123),
+    "Van": (0.68, 0.71, 0.69),
 }
 args = sys.argv[sys.argv.index("--") + 1 :]
 car = "Saloon"
@@ -38,6 +39,7 @@ PLATE_INDEX = list(COLOURS).index(car)
 wheel_name = ("Saloon" if car == "Taxi" else car) + "Wheel"
 HATCH = car == "Hatch"
 ESTATE = car == "Estate"
+VAN = car == "Van"
 HUB = 343
 AXLES = (-1380, 1380)
 TRACK = 792
@@ -148,6 +150,20 @@ def dimensions(x, y, z, wheel=False):
             # Near-vertical liftgate, with the rear screen behind the axle.
             y -= max(0, min(1, (-y - 1120) / 500)) * max(0, min(1, (z - 785) / 660)) * 221
         return x * 0.95, y * 0.92, z * 0.92 + max(0, z - 760) * 0.105
+    if VAN and not wheel:
+        # Advance the cowl, keep the arches round, stand the cargo doors upright.
+        y += (
+            448
+            * max(0, min(y / 1120, (1860 - y) / 740))
+            * max(0, min(1, (z - 540) / 405)) ** 1.5
+            * min(1, max(0, (z - 738) / 180))
+        )
+        y -= (
+            max(0, min(1, (-y - 1000) / 810))
+            * max(0, min(1, (z - 700) / 360))
+            * max(0, 366 - max(0, -y - 1840) * 0.81)
+        )
+        z += max(0, min(1, (z - 745) / 300)) * 97
     if ESTATE and not wheel:
         # Extended cargo floor and swept D pillar.
         run = max(0, min(1, (-y - 1060) / 580))
@@ -469,6 +485,21 @@ if ESTATE:
     ]
 
 
+if VAN:
+    rear_base = -1840
+    ROOF = [
+        (-1840, 834),
+        (-1750, 892),
+        (-1390, 915),
+        (-440, 951),
+        (89, 942),
+        (270, 905),
+        (401, 813),
+        (810, 328),
+        (1120, 0),
+    ]
+
+
 def cabin(y, t, s):
     rise = curve(ROOF, y)
     # Roll the full width of the A-pillar onto the deck. Collapsing all
@@ -476,6 +507,8 @@ def cabin(y, t, s):
     foot = max(0, (y - 990) / 130) ** 2
     width = side(y, belt(y))
     inset = mix(min(49, rise * 0.42) + rise * (0.158 if ESTATE else 0.236), 65, foot)
+    if VAN:
+        inset = mix(min(65, rise * 0.25), 65, foot) + 54 * t**10 * min(1, rise / 580)
     x = width - t * inset + (1 - foot) * min(11, rise * 0.08) * sin(t * pi)
     z = mix(belt(y) + t * rise, deck(y, x / width)[2], foot)
     return s * x, y, z
@@ -489,9 +522,59 @@ def top(y, u):
     return (u * x, y, z + crown)
 
 
+def cargo():
+    # The rear edges of the body sides and the two doors share one section.
+    def door(u, t):
+        x, y, z = cabin(rear_base, t, 1)
+        return x * u, y, z + mix(deck(y, u)[2] - belt(y), top(y, u)[2] - cabin(y, 1, 1)[2], t)
+
+    ts = [0, 0.15, 0.69, 0.85, 0.94, 1] if lod < 2 else [0, 0.85, 1]
+    for s in (-1, 1):
+        model.grid(PAINT, span(0.003 * s, s, [14, 7, 3][lod]), ts, door, s < 0)
+
+        def panel(y, t, s=s):
+            x, y, z = cabin(y, t, s)
+            pressing = min(
+                1, max(0, min((y + 1700) / 35, (-340 - y) / 35, (t - 0.13) * 25, (0.84 - t) * 25))
+            )
+            return x - s * pressing * 17, y, z
+
+        for a, b in [(rear_base, -1239), (-1234, -231), (-226, -170)]:
+            ys = sorted(
+                set(
+                    span(a, b, [8, 5, 1][lod])
+                    + [y for y in (-1700, -1665, -375, -340) if a < y < b]
+                )
+            )
+            model.grid(
+                PAINT, ys, [0, 0.13, 0.17, 0.80, 0.84, 0.94, 1] if lod < 2 else ts, panel, s < 0
+            )
+        if lod < 2:
+            for y in (-1237, -228):
+                tube(SEAL, [panel(y, t) for t in span(0, 0.92, 15)], 3.2)
+            tube(SEAL, [panel(y, 0.92) for y in span(-1237, -228, 16)], 3.2)
+            tube(GUN, [panel(y, 0.08) for y in span(-1780, -395, 16)], 16)
+            for t in (0.18, 0.75):
+                x, y, z = door(s * 0.93, t)
+                oval(GUN, (x, y, z), (45, 14, 25), 10, 0.45)
+        model.grid(
+            SEAL,
+            span(-990, 990, [20, 10, 3][lod]),
+            [392, 400, 467, 475],
+            lambda y, z, s=s: (s * (side(y, z) + (5 if z in (392, 475) else 17)), y, z),
+            s < 0,
+        )
+    tube(BLACK, [door(0, t) for t in ts], 5)
+    tube(TAIL, [door(u, 0.96) for u in span(-0.28, 0.28, 8)], 13)
+    oval(SEAL, (127, rear_base, 1170), (95, 25, 37), 12, 0.48)
+
+
 def greenhouse():
     stations = [-1640, -1430, -1220, -1110, -920, -280, -170, 310, 890, 990, 1120]
     upper = [1, 1, 0.47, 0.69, 0.86, 0.918, 0.915, 0.90, 0.55, 1, 1]
+    if VAN:
+        cargo()
+        upper[6:9] = [0.79, 0.82, 0.57]
     if ESTATE:
         stations[:5] = [rear_base, -1700, -1500, -1250, -1130]
         upper[2:8] = [0.79, 0.886, 0.9, 0.908, 0.91, 0.88]
@@ -504,6 +587,8 @@ def greenhouse():
             return cabin(y, t, sign)
 
         for i, (a, b) in enumerate(itertools.pairwise(stations)):
+            if VAN and i < 6:
+                continue
             ys = span(a, b, max(3, round((b - a) / step)))
             if (HATCH or ESTATE) and i in (0, 1):
                 ys = sorted(
@@ -511,6 +596,11 @@ def greenhouse():
                         ys + [y for y in span(screen_low, screen_high, [6, 3, 2][lod]) if a < y < b]
                     )
                 )
+            if VAN and i in (8, 9):
+                levels = [0, 0.055, 0.57, 1]
+                for low_t, h in itertools.pairwise(levels):
+                    model.grid(PAINT, ys, span(low_t, h, [3, 2, 1][lod]), pane, s < 0)
+                continue
             if i in (0, 1, 8, 9):
                 model.grid(PAINT, ys, span(0, 1, [4, 2, 1][lod]), pane, s < 0)
                 continue
@@ -538,7 +628,11 @@ def greenhouse():
             if lod < 2:
                 tube(CHROME, [pane(y, height(y)) for y in ys], 15)
             tube(CHROME, [pane(y, 0.025) for y in ys], 9)
-        for y, h in [(stations[2], upper[2]), (-280, 0.92), (-170, 0.92), (890, 0.55)]:
+        for y, h in (
+            [(-170, 0.79), (890, 0.57)]
+            if VAN
+            else [(stations[2], upper[2]), (-280, 0.92), (-170, 0.92), (890, 0.55)]
+        ):
             tube(BLACK, [pane(y, t) for t in span(0, h, 8)], 13)
         if ESTATE:
             # Rail feet follow the crowned roof rather than floating above it.
@@ -556,6 +650,10 @@ def greenhouse():
                 for y in (-1250, -1130):
                     tube(BLACK, [pane(y, t) for t in span(0, 0.9, 6)], 12)
         oval(BLACK, (s * 828, 755, 1010), (87, 59, 31), 12, 0.68)
+        if VAN:
+            oval(SEAL, (s * 965, 745, 1088), (114, 76, 103), 16, 0.6)
+            oval(CHROME, (s * 965, 686, 1088), (103, 13, 85), 16, 0.6)
+            continue
         oval(BLACK, (s * 958, 746, 1052), (121, 73, 53), 16, 0.74)
         oval(PAINT, (s * 958, 750, 1069), (121, 74, 41), 16, 0.74)
         oval(CHROME, (s * 958, 687, 1051), (99, 9, 39), 16, 0.72)
@@ -567,6 +665,11 @@ def greenhouse():
         (341, 1075, GLASS),
         (1075, 1120, PAINT),
     ]:
+        if VAN:
+            if b <= screen_high:
+                continue
+            if a == screen_high:
+                a = rear_base
         ys = span(a, b, round((b - a) / step) + 2)
         if (HATCH or ESTATE) and b <= screen_high:
             ys = span(a, b, [6, 3, 2][lod])
@@ -588,13 +691,16 @@ def greenhouse():
         tube(TAIL, [(x, -1559, 1479) for x in (-270, 270)], 9)
     # Upholstery, dashboard, steering rim and parcel shelf.
     oval(SEAL, (0, 734, 927), (802, 272, 82), 20, 0.42)
-    oval(SEAL, (0, -1240, 958), (773, 313, 60), 16, 0.45)
+    if VAN:
+        model.grid(CLOTH, [-712, 712], [817, 1850], lambda x, z: (x, -251, z), True)
+    else:
+        oval(SEAL, (0, -1240, 958), (773, 313, 60), 16, 0.45)
     oval(BLACK, (0, 0, 606), (845, 1580, 323), 16, 0.4)
-    for y in (-882, 61):
+    for y in (61,) if VAN else (-882, 61):
         for x in (-385, 385):
             oval(CLOTH, (x, y, 908), (247, 117, 294), 16, 0.55)
             oval(CLOTH, (x, y - 34, 1250), (143, 80, 103), 16, 0.55)
-    if ESTATE and lod == 2:
+    if (ESTATE or VAN) and lod == 2:
         return
     tube(
         SEAL,
@@ -726,6 +832,8 @@ def fascia(s, sign, edges):
 
     def bottom(u):
         t = max(0, u - 390) / 720
+        if VAN:
+            return 610 + 18 * t if front else 720 + 55 * t
         if ESTATE:
             return 594 + 67 * t if front else 713 + 67 * t
         if HATCH:
@@ -734,6 +842,8 @@ def fascia(s, sign, edges):
 
     def brow(u):
         t = max(0, u - 390) / 720
+        if VAN:
+            return 745 + 6 * t if front else 869 + 17 * t
         if ESTATE:
             return (746 if front else 872) + 31 * t - 16 * sin(t * pi)
         if HATCH:
@@ -894,12 +1004,14 @@ def fascia(s, sign, edges):
             if ESTATE:
                 for u in range(14, 380, 39 if lod < 2 else 78):
                     strip(CHROME, [u, u + 10], bottom, brow, 17)
-            for t in () if ESTATE else (0.45,) if HATCH else (0.22, 0.47, 0.72):
+            for t in (
+                (0.28, 0.61) if VAN else () if ESTATE else (0.45,) if HATCH else (0.22, 0.47, 0.72)
+            ):
                 strip(
                     GUN,
                     us,
                     lambda u, t=t: mix(bottom(u), brow(u), t),
-                    lambda u, t=t: mix(bottom(u), brow(u), t) + 6,
+                    lambda u, t=t: mix(bottom(u), brow(u), t) + (22 if VAN else 6),
                     23,
                 )
         elif a in (390, 732):
@@ -942,7 +1054,11 @@ def fascia(s, sign, edges):
         )
 
     if front:
-        if ESTATE:
+        if VAN:
+            light(HEAD, 410, 451, 0.14, 0.87, 13)
+            light(HEAD, 452, 1015, 0.11, 0.23, 13)
+            light(HEAD, 808, 986, 0.36, 0.84, 14)
+        elif ESTATE:
             light(HEAD, 417, 1065, 0.77, 0.9, 11)
             light(HEAD, 418, 449, 0.21, 0.79, 11)
             light(HEAD, 822, 1040, 0.28, 0.42, 13)
@@ -971,6 +1087,10 @@ def fascia(s, sign, edges):
                     )
 
                 model.grid(mat, span(0, 2 * pi, [16, 9, 5][lod]), [0.001, 1], projector, not flip)
+    elif VAN:
+        for u in (412, 755, 920):
+            light(TAIL, u, u + 141, 0.13, 0.88, 12)
+        light(WHITE, 577, 732, 0.16, 0.83, 14)
     elif ESTATE:
         for t in (0.16, 0.4, 0.64):
             light(TAIL, 411, 1040, t, t + 0.13, 13)
@@ -1131,11 +1251,11 @@ def wheel():
     lathe(SEAL, [(-87, 210), (-87, 0.01)])
     lathe(GUN, [(95, 0.01), (95, 75), (48, 86)])
     lathe(CHROME, [(99, 0.01), (99, 32)], count // 2)
-    for a in span(0, 2 * pi, 7 if HATCH else 6 if ESTATE else 5)[:-1]:
+    for a in span(0, 2 * pi, 8 if VAN else 7 if HATCH else 6 if ESTATE else 5)[:-1]:
         if not lod:
             for x, r, m in [(97, 14, SEAL), (101, 8, CHROME)]:
                 lathe(m, [(x, 0.01), (x, r), (91, r)], 8, 52 * cos(a), 52 * sin(a))
-        for s in (1,) if HATCH or ESTATE else (-1, 1):
+        for s in (1,) if HATCH or ESTATE or VAN else (-1, 1):
             # Split spokes with a milled face and bevels into charcoal flanks.
             def spoke(p, q, s=s, a=a):
                 r, width, offset, x = p
@@ -1149,6 +1269,8 @@ def wheel():
                 (166, 12, 0.275, 110),
                 (224, 16, 0.32, 109),
             ]
+            if VAN:
+                rows = [(62, 26, 0, 94), (148, 46, 0, 111), (225, 27, 0, 108)]
             if ESTATE:
                 rows = [(62, 40, 0, 94), (118, 27, 0, 109), (186, 34, 0, 114), (225, 40, 0, 110)]
             if HATCH:
@@ -1256,7 +1378,7 @@ def photo(sc, name, prefix=""):
     cam = sc.camera
     dist = {"mid": 15, "far": 50, "distance": 30}.get(name, 5)
     x, y, z = (0.66, sqrt(1 - 0.66**2), 1.55)
-    target = (0, 0, 0.7)
+    target = (0, 0, 1.01 if VAN else 0.7)
     cam.data.lens = 29
     if name in ("head_on", "tail_on"):
         x, y = 0, 1 if name == "head_on" else -1
