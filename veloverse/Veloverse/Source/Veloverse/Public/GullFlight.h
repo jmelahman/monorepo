@@ -1,4 +1,5 @@
-// Coastal herring gull flight animation, scaling, speed, placement, LOD switching and pose throttling.
+// Coastal herring gull flight animation, scaling, speed, placement, open-water low orbits,
+// Chase-camera projection, LOD switching and pose throttling.
 // Engine-free C++20 so tests/gull_flight_test.cpp runs without Unreal.
 // Units: metres, centimetres where suffixed Cm, seconds, radians.
 #pragma once
@@ -15,19 +16,36 @@ inline constexpr double TwoPi = 2.0 * Pi;
 inline constexpr double NativeWingspanCm = 140.8;
 inline constexpr double BodyPivotZCm = 20.4;
 
-// Flight speed and altitude bounds.
+// Real Chase camera parameters from RidePawn.cpp (23.76 mm sensor / 20 mm lens, -2 deg tilt,
+// 5.328 m back, 1.62 m aim height, 1920x1080).
+inline constexpr double ChaseSensorMm = 23.76;
+inline constexpr double ChaseFocalMm = 20.0;
+inline constexpr double ChaseHalfTanH = ChaseSensorMm / (2.0 * ChaseFocalMm); // 0.594
+inline constexpr double ChaseAspect = 16.0 / 9.0;
+inline constexpr double ChasePitchDeg = -2.0;
+inline constexpr double ChaseBackM = 5.328;
+inline constexpr double ChaseAimM = 1.62;
+inline constexpr double ChaseWidthPx = 1920.0;
+inline constexpr double InFrameMinPx = 8.0;
+inline constexpr double CloseMinPx = 25.0;
+
+// Flight speed, altitude, and open-water bounds.
 inline constexpr double MinSpeedMps = 9.0;
 inline constexpr double MaxSpeedMps = 15.0;
-inline constexpr double MinAltitudeM = 26.5;   // >= 22 m above chase camera even at -2.2 m thermal trough
-inline constexpr double ThermalAmpM = 2.2;     // vertical thermal sway amplitude
-inline constexpr double MaxCameraHeightM = 2.0; // chase camera height above rider road level
+inline constexpr double MinHighAltitudeM = 25.1; // >= 22.09 m above chase camera at -1.2 m thermal trough
+inline constexpr double HighThermalAmpM = 1.2;
+inline constexpr double LowThermalAmpM = 0.8;
+inline constexpr double MaxCameraHeightM = 1.85; // chase camera height above road (~1.806 m)
 inline constexpr double MinClosestDistM = 22.0;
+inline constexpr double WaterMarginM = 8.0; // extra open-water clearance outside a low orbit
 
 // Visibility & pop-in rules (matching RideCattle's MayAppear pattern).
 inline constexpr double MinBehindAppearM = 60.0; // minimum distance when first appearing behind camera
-inline constexpr double CullHysteresisM = 25.0;  // visible gull hides past CullM + CullHysteresisM
-inline constexpr double RecentreLeadM = 8.0;     // recentred gull starts beyond CullM, inside hide limit
-inline constexpr double ZoneEntryStaggerSec = 2.0;
+inline constexpr double CullHysteresisM = 20.0;  // visible gull hides past CullM + CullHysteresisM
+inline constexpr double RecentreLeadM = 6.0;     // recentred gull starts beyond CullM, inside hide limit
+inline constexpr double BehindRecycleM = 65.0;   // recycle gull once well behind camera and >= 65 m away
+inline constexpr double BehindRecycleDot = -0.25;
+inline constexpr double ZoneEntryStaggerSec = 1.5;
 
 // Clip lengths at 24 Hz (skipping the duplicate endpoint on looping clips).
 inline constexpr double ClipFps = 24.0;
@@ -58,13 +76,28 @@ struct FPoint2
 	double Y = 0.0;
 };
 
+struct FPoint3
+{
+	double X = 0.0;
+	double Y = 0.0;
+	double Z = 0.0;
+};
+
+struct FProjection
+{
+	bool bInFrame = false;
+	double WidthPx = 0.0;
+	double DistM = 0.0;
+};
+
 struct FOrbit
 {
 	FPoint2 Center;
-	double RadiusM = 85.0;
-	double AltitudeM = MinAltitudeM;
+	double RadiusM = 40.0;
+	double AltitudeM = MinHighAltitudeM;
 	double AngleRad = 0.0;
-	double AngularSpeedRad = 0.12;
+	double AngularSpeedRad = 0.25;
+	bool bLow = false;
 };
 
 struct FAnimSample
@@ -87,6 +120,8 @@ struct FQuality
 	double FarPoseM;       // slower pose rate up to this distance, slowest beyond
 	double CullM;          // cull boundary; new gulls may first appear beyond this distance
 };
+
+inline double ChaseFovDeg() { return 2.0 * std::atan(ChaseHalfTanH) * (180.0 / Pi); }
 
 inline double UniformScale(double WingspanCm) { return WingspanCm / NativeWingspanCm; }
 
@@ -118,6 +153,21 @@ inline FPoint2 Unit2(FPoint2 V)
 	return Len > 1e-6 ? FPoint2{V.X / Len, V.Y / Len} : FPoint2{1.0, 0.0};
 }
 
+// About a third of the coastal flock flies low over open water (4 of 12 on Medium, 2 of 6 on Low).
+inline bool IsLowGull(int Index)
+{
+	const int Slot = ((Index % 3) + 3) % 3;
+	return Slot == 0;
+}
+
+// Mix realistic adult herring gull wingspans (115, 133, 151 cm) across both low and high birds.
+inline double WingspanCm(int Index)
+{
+	const int Positive = Index < 0 ? 0 : Index;
+	const int Slot = (Positive + Positive / 3) % 3;
+	return 115.0 + Slot * 18.0;
+}
+
 // Realistic coastal herring gull airspeed in [9, 15] m/s, varied per bird.
 inline double FlightSpeedMps(int Index)
 {
@@ -125,17 +175,31 @@ inline double FlightSpeedMps(int Index)
 	return 9.8 + Slot * 1.15; // 9.8, 10.95, 12.1, 13.25, 14.4 m/s
 }
 
-inline double OrbitRadiusM(int Index)
+inline double OrbitRadiusM(int Index, bool bLow = false)
 {
-	const int Slot = ((Index % 4) + 4) % 4;
-	return 55.0 + Slot * 18.0; // 55, 73, 91, 109 m
+	const int Positive = Index < 0 ? 0 : Index;
+	if (bLow)
+	{
+		const int Slot = (Positive / 3) % 4;
+		return 21.0 + Slot * 3.0; // 21, 24, 27, 30 m
+	}
+	const int Slot = Positive % 4;
+	return 34.0 + Slot * 7.0; // 34, 41, 48, 55 m
 }
 
-inline double OrbitAltitudeM(int Index)
+inline double OrbitAltitudeM(int Index, bool bLow = false)
 {
-	const int Slot = ((Index % 6) + 6) % 6;
-	return MinAltitudeM + Slot * 4.0; // 26.5 .. 46.5 m (>= 22.3 m above chase camera)
+	const int Positive = Index < 0 ? 0 : Index;
+	if (bLow)
+	{
+		const int Slot = (Positive / 3) % 4;
+		return 8.2 + Slot * 2.2; // 8.2, 10.4, 12.6, 14.8 m above road (~10..17 m over harbour water)
+	}
+	const int Slot = Positive % 4;
+	return MinHighAltitudeM + Slot * 1.6; // 25.1, 26.7, 28.3, 29.9 m (>= 22.09 m above chase camera)
 }
+
+inline double ThermalAmp(bool bLow) { return bLow ? LowThermalAmpM : HighThermalAmpM; }
 
 // Derive angular speed from realistic gull airspeed and orbit radius.
 inline double AngularSpeedRad(int Index, double RadiusM)
@@ -158,51 +222,133 @@ inline double OrbitDistanceM(const FOrbit& O, FPoint2 RiderM, double ThermalM = 
 }
 
 // Scalability tiers: 0 Low, 1 Medium, 2 High, 3 Epic.
+// Closer CullM (~220..260 m) keeps gulls arriving as ~5 px specks while filling the coastal sky.
 inline FQuality Quality(int Tier)
 {
 	static constexpr FQuality Table[] = {
-	    {6, 40.0, 3.0, 30.0, 70.0, 130.0, 320.0},
-	    {12, 55.0, 3.0, 45.0, 90.0, 150.0, 450.0},
-	    {12, 65.0, 3.0, 55.0, 110.0, 180.0, 500.0},
-	    {12, 75.0, 3.0, 65.0, 130.0, 210.0, 550.0},
+	    {6, 40.0, 3.0, 30.0, 70.0, 120.0, 220.0},
+	    {12, 55.0, 3.0, 45.0, 90.0, 140.0, 235.0},
+	    {12, 65.0, 3.0, 55.0, 105.0, 160.0, 250.0},
+	    {12, 75.0, 3.0, 65.0, 120.0, 175.0, 260.0},
 	};
 	return Table[std::clamp(Tier, 0, 3)];
 }
 
+// Project a gull of WingspanM into a camera with basis (CamFwd, CamRight, CamUp).
+inline FProjection ProjectToCamera(FPoint3 TargetM, FPoint3 CamPosM, FPoint3 CamFwd, FPoint3 CamRight, FPoint3 CamUp,
+                                   double HFovDeg, double Aspect, double ViewWidthPx, double WingspanM)
+{
+	const double Dx = TargetM.X - CamPosM.X;
+	const double Dy = TargetM.Y - CamPosM.Y;
+	const double Dz = TargetM.Z - CamPosM.Z;
+	FProjection Out;
+	Out.DistM = std::sqrt(Dx * Dx + Dy * Dy + Dz * Dz);
+	const double Fwd = Dx * CamFwd.X + Dy * CamFwd.Y + Dz * CamFwd.Z;
+	if (Fwd <= 0.1)
+	{
+		return Out;
+	}
+	const double Right = Dx * CamRight.X + Dy * CamRight.Y + Dz * CamRight.Z;
+	const double Up = Dx * CamUp.X + Dy * CamUp.Y + Dz * CamUp.Z;
+	const double TanHalfH = std::tan(0.5 * HFovDeg * (Pi / 180.0));
+	const double TanHalfV = TanHalfH / std::max(Aspect, 1e-3);
+	Out.bInFrame = std::fabs(Right) <= Fwd * TanHalfH && std::fabs(Up) <= Fwd * TanHalfV;
+	Out.WidthPx = (0.5 * ViewWidthPx / std::max(TanHalfH, 1e-6)) * WingspanM / Fwd;
+	return Out;
+}
+
+// Project a gull relative to a flat-road rider using the real Chase camera FOV, pitch and offset.
+inline FProjection ProjectToChaseFrame(FPoint3 GullM, FPoint2 RiderM, FPoint2 ForwardM, double WingspanM)
+{
+	const FPoint2 Fwd2 = Unit2(ForwardM);
+	const FPoint2 Right2{-Fwd2.Y, Fwd2.X};
+	const double PitchRad = ChasePitchDeg * (Pi / 180.0);
+	const double CosP = std::cos(PitchRad);
+	const double SinP = std::sin(PitchRad);
+	const FPoint3 CamFwd{Fwd2.X * CosP, Fwd2.Y * CosP, SinP};
+	const FPoint3 CamRight{Right2.X, Right2.Y, 0.0};
+	const FPoint3 CamUp{-Fwd2.X * SinP, -Fwd2.Y * SinP, CosP};
+	const FPoint3 CamPos{RiderM.X - CamFwd.X * ChaseBackM, RiderM.Y - CamFwd.Y * ChaseBackM,
+	                     ChaseAimM - CamFwd.Z * ChaseBackM};
+	return ProjectToCamera(GullM, CamPos, CamFwd, CamRight, CamUp, ChaseFovDeg(), ChaseAspect, ChaseWidthPx, WingspanM);
+}
+
 // Initial coastal flock at ride start (may place anywhere around the rider).
-// Spread along a forward coastal corridor so gulls already soar across the rider's sky at t=0.
-inline FOrbit InitialOrbit(int Index, FPoint2 RiderM, FPoint2 ForwardM)
+// Low gulls are offset onto the open-water side at ShoreOffsetM + RadiusM; high gulls spread ahead.
+inline FOrbit InitialOrbit(int Index, FPoint2 RiderM, FPoint2 ForwardM, const FQuality& Q, bool bLow = false,
+                           double WaterSide = -1.0, double ShoreOffsetM = 22.0)
 {
 	const FPoint2 Fwd = Unit2(ForwardM);
 	const FPoint2 Right{-Fwd.Y, Fwd.X};
-	const double AheadM = 60.0 + (static_cast<double>(Index) / 11.0) * 320.0; // 60 .. 380 m ahead
-	const double LatU = WrapPositive(Index * 0.61803398875 + 0.25, 1.0) * 2.0 - 1.0;
-	const double SideM = LatU * 120.0; // -120 .. +120 m across the coast
+	const double BaseYaw = std::atan2(Fwd.Y, Fwd.X);
+	const double SideSign = WaterSide >= 0.0 ? 1.0 : -1.0;
+
 	FOrbit O;
-	O.RadiusM = OrbitRadiusM(Index);
-	O.AltitudeM = OrbitAltitudeM(Index);
+	O.bLow = bLow;
+	O.RadiusM = OrbitRadiusM(Index, bLow);
+	O.AltitudeM = OrbitAltitudeM(Index, bLow);
+	O.AngularSpeedRad = AngularSpeedRad(Index, O.RadiusM);
+	if (bLow)
+	{
+		const int Slot = (Index < 0 ? 0 : Index / 3) % 4;
+		const double AheadM = 42.0 + Slot * 42.0; // 42, 84, 126, 168 m ahead
+		const double SideM = SideSign * (O.RadiusM + std::max(ShoreOffsetM, MinClosestDistM));
+		O.Center = {RiderM.X + Fwd.X * AheadM + Right.X * SideM, RiderM.Y + Fwd.Y * AheadM + Right.Y * SideM};
+		const double ShorewardYaw = BaseYaw + (SideSign > 0.0 ? -0.5 * Pi : 0.5 * Pi);
+		O.AngleRad = ShorewardYaw + (Slot - 1.5) * 0.45;
+		return O;
+	}
+	const double SpanM = std::max(40.0, Q.CullM - 95.0);
+	const double AheadM = 65.0 + (static_cast<double>(Index) / 11.0) * SpanM;
+	const double LatU = WrapPositive(Index * 0.61803398875 + 0.25, 1.0) * 2.0 - 1.0;
+	const double SideM = LatU * 65.0;
 	O.Center = {RiderM.X + Fwd.X * AheadM + Right.X * SideM, RiderM.Y + Fwd.Y * AheadM + Right.Y * SideM};
 	O.AngleRad = static_cast<double>(Index) * 1.37;
-	O.AngularSpeedRad = AngularSpeedRad(Index, O.RadiusM);
 	return O;
 }
 
 // Place a hidden gull ahead of the rider so its first position is strictly beyond CullM
-// (at CullM + RecentreLeadM) and its orbit curves inward across the coastal sky ahead.
-inline FOrbit RecentreOrbit(int Index, int Generation, FPoint2 RiderM, FPoint2 ForwardM, const FQuality& Q)
+// (at CullM + RecentreLeadM) and its orbit immediately curves inward toward the rider.
+inline FOrbit RecentreOrbit(int Index, int Generation, FPoint2 RiderM, FPoint2 ForwardM, const FQuality& Q,
+                            bool bLow = false, double WaterSide = -1.0, double ShoreOffsetM = 22.0)
 {
 	const FPoint2 Fwd = Unit2(ForwardM);
+	const FPoint2 Right{-Fwd.Y, Fwd.X};
 	const double BaseYaw = std::atan2(Fwd.Y, Fwd.X);
+	const double SideSign = WaterSide >= 0.0 ? 1.0 : -1.0;
+	const double TargetDistM = Q.CullM + RecentreLeadM;
+
+	if (bLow)
+	{
+		FOrbit O;
+		O.bLow = true;
+		O.RadiusM = OrbitRadiusM(Index, true);
+		O.AltitudeM = OrbitAltitudeM(Index, true);
+		const double HorizM = std::sqrt(std::max(1.0, TargetDistM * TargetDistM - O.AltitudeM * O.AltitudeM));
+		const double CenterDistM = HorizM - O.RadiusM;
+		const double SideM = SideSign * (O.RadiusM + std::max(ShoreOffsetM, MinClosestDistM));
+		if (std::fabs(SideM) < CenterDistM - 10.0)
+		{
+			const double AheadM = std::sqrt(CenterDistM * CenterDistM - SideM * SideM);
+			O.Center = {RiderM.X + Fwd.X * AheadM + Right.X * SideM, RiderM.Y + Fwd.Y * AheadM + Right.Y * SideM};
+			// Point outward along Rider -> Center so initial distance is exactly TargetDistM and
+			// both clockwise and counter-clockwise turns curve strictly inward on the next tick.
+			O.AngleRad = std::atan2(O.Center.Y - RiderM.Y, O.Center.X - RiderM.X);
+			O.AngularSpeedRad = AngularSpeedRad(Index, O.RadiusM);
+			return O;
+		}
+	}
+
 	const double U = WrapPositive(Index * 0.61803398875 + Generation * 0.38196601125 + 0.13, 1.0);
-	const double Bear = (U * 2.0 - 1.0) * 0.45; // +-25.8 deg ahead of travel direction
+	const double Bear = (U * 2.0 - 1.0) * 0.32; // +-18.3 deg ahead of travel direction
 	const double Az = BaseYaw + Bear;
 	const double DirX = std::cos(Az);
 	const double DirY = std::sin(Az);
 
 	FOrbit O;
-	O.RadiusM = OrbitRadiusM(Index);
-	O.AltitudeM = OrbitAltitudeM(Index);
-	const double TargetDistM = Q.CullM + RecentreLeadM;
+	O.bLow = false;
+	O.RadiusM = OrbitRadiusM(Index, false);
+	O.AltitudeM = OrbitAltitudeM(Index, false);
 	const double HorizM = std::sqrt(std::max(1.0, TargetDistM * TargetDistM - O.AltitudeM * O.AltitudeM));
 	const double CenterDistM = HorizM - O.RadiusM;
 	O.Center = {RiderM.X + DirX * CenterDistM, RiderM.Y + DirY * CenterDistM};
@@ -219,6 +365,12 @@ inline bool MayAppear(double DistanceM, double Ahead, const FQuality& Q)
 }
 
 inline double HideDistanceM(const FQuality& Q) { return Q.CullM + CullHysteresisM; }
+
+// Recycle gulls that have passed well behind the camera so the flock stays in the coastal sky ahead.
+inline bool ShouldRecycleBehind(double DistanceM, double Ahead)
+{
+	return Ahead < BehindRecycleDot && DistanceM >= BehindRecycleM;
+}
 
 // Evaluate the 11 s coastal gull flight animation cycle at ClockSec + PhaseOffsetSec.
 inline FAnimSample SampleCycle(double ClockSec, double PhaseOffsetSec)

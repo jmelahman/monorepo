@@ -256,12 +256,16 @@ private:
 		float GlideCycle = 0.f;
 		float Wingspan = 135.f;     // cm
 		bool bDark = false;
+		bool bLow = false;
 		bool bPlacedInZone = false;
 		bool bVisible = false;
 		int32 ForcedLod = 0;        // 1 = LOD0, 2 = LOD1
 		int32 RecentreCount = 0;
 		double RecentreWait = 0.0;
 		double PoseWait = 0.0;
+		double WaterBaseZ = 0.0;    // cm, sea level beneath low orbit when placed
+		double LowSafeFloorZ = 0.0; // cm, raised if a newly streamed obstacle appears below
+		double LowCheckWait = 0.0;
 	};
 	struct FBakedGullClip
 	{
@@ -279,6 +283,9 @@ private:
 	double BirdMsAccum = 0.0;
 	int32 BirdMsFrames = 0;
 	double BirdLogAccum = 0.0;
+	int32 BirdZoneFrames = 0;
+	int32 BirdFrames3x8 = 0;
+	int32 BirdFrames1x25 = 0;
 
 	TWeakObjectPtr<AWindDirectionalSource> WindSource;
 	float BaseWindSpeed = 1.f;
@@ -288,4 +295,11 @@ private:
 	void BuildBirdMesh(UProceduralMeshComponent* Comp, float Wingspan, float WingLift, bool bDark);
 	void PoseGull(FBird& B, const Veloverse::Gull::FAnimSample& Sample);
 	void UpdateGullTransform(FBird& B, const FVector& BodyCenter, float YawDeg, float BankDeg);
+	bool IsOpenWaterPoint(const UWorld* World, double XCm, double YCm, double TopZCm, double MinClearZCm,
+	                      double& OutWaterZCm) const;
+	bool IsOpenWaterOrbit(const UWorld* World, const Veloverse::Gull::FOrbit& O, double RiderZCm,
+	                      double& OutWaterZCm) const;
+	void PlaceGullOrbit(const UWorld* World, FBird& B, int32 Index, bool bInitial,
+	                    const Veloverse::Gull::FPoint2& RiderM, const Veloverse::Gull::FPoint2& ForwardM,
+	                    double RiderZCm, const Veloverse::Gull::FQuality& Q);
 };

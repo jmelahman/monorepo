@@ -427,6 +427,9 @@ void URideWorldLife::Init(UWorld* World, ARidePawn* Owner, const FVector& Initia
 	BirdMsAccum = 0.0;
 	BirdMsFrames = 0;
 	BirdLogAccum = 0.0;
+	BirdZoneFrames = 0;
+	BirdFrames3x8 = 0;
+	BirdFrames1x25 = 0;
 
 	// 1. Preload walker skeletal meshes & bone caches once per ride.
 	ClearLakefront();
@@ -671,15 +674,16 @@ void URideWorldLife::Init(UWorld* World, ARidePawn* Owner, const FVector& Initia
 				B.FlapPhase = F * TWO_PI * 5.f;
 				B.GlideCycle = F * static_cast<float>(Veloverse::Gull::CycleSec);
 				B.bDark = (I >= 12);
-				B.Wingspan = B.bDark ? 165.f : (115.f + (I % 3) * 18.f);
+				B.Wingspan = B.bDark ? 165.f : static_cast<float>(Veloverse::Gull::WingspanCm(I));
 
 				if (!B.bDark && GullMesh)
 				{
-					const double RadiusM = Veloverse::Gull::OrbitRadiusM(I);
+					const double RadiusM = Veloverse::Gull::OrbitRadiusM(I, false);
 					B.Radius = static_cast<float>(RadiusM * 100.0);
-					B.Altitude = static_cast<float>(Veloverse::Gull::OrbitAltitudeM(I) * 100.0);
+					B.Altitude = static_cast<float>(Veloverse::Gull::OrbitAltitudeM(I, false) * 100.0);
 					B.AngularSpeed = static_cast<float>(Veloverse::Gull::AngularSpeedRad(I, RadiusM));
 					B.GullComp = MakeGullComp();
+					B.bLow = false;
 					B.RecentreCount = 0;
 					B.RecentreWait = static_cast<double>(I) * Veloverse::Gull::ZoneEntryStaggerSec;
 					B.PoseWait = (static_cast<double>(I) / 12.0) * 0.08;
@@ -1771,6 +1775,177 @@ void URideWorldLife::UpdateGullTransform(FBird& B, const FVector& BodyCenter, fl
 	B.GullComp->SetWorldTransform(FTransform(Rot, BodyCenter - PivotWorld, FVector(Scale)));
 }
 
+static bool IsGullWaterHit(const FHitResult& Hit)
+{
+	const UPrimitiveComponent* Comp = Hit.GetComponent();
+	if (!Comp)
+	{
+		return false;
+	}
+	auto HasWaterWord = [](const FString& S)
+	{
+		return S.Contains(TEXT("Sea"), ESearchCase::IgnoreCase) || S.Contains(TEXT("Water"), ESearchCase::IgnoreCase) ||
+		       S.Contains(TEXT("Ocean"), ESearchCase::IgnoreCase);
+	};
+	if (const UMaterialInterface* Mat = Comp->GetMaterial(0))
+	{
+		if (HasWaterWord(Mat->GetName()))
+		{
+			return true;
+		}
+	}
+	if (HasWaterWord(Comp->GetName()))
+	{
+		return true;
+	}
+	if (const AActor* Actor = Hit.GetActor())
+	{
+		if (HasWaterWord(Actor->GetName()))
+		{
+			return true;
+		}
+	}
+	return false;
+}
+
+bool URideWorldLife::IsOpenWaterPoint(const UWorld* World, double XCm, double YCm, double TopZCm, double MinClearZCm,
+                                      double& OutWaterZCm) const
+{
+	if (!World)
+	{
+		return false;
+	}
+	FCollisionQueryParams Params(SCENE_QUERY_STAT(GullOpenWater), false, OwnerPawn.Get());
+	FHitResult Hit;
+	const bool bHit = World->LineTraceSingleByChannel(Hit, FVector(XCm, YCm, TopZCm),
+	                                                  FVector(XCm, YCm, TopZCm - 26000.0), ECC_Visibility, Params);
+	if (!bHit || !IsGullWaterHit(Hit))
+	{
+		return false;
+	}
+	// Keep low gulls clear of moored harbour boat masts as well.
+	constexpr double BoatClearSqCm = 1400.0 * 1400.0;
+	for (const FBoatGroup& G : BoatGroups)
+	{
+		if (!G.bActive)
+		{
+			continue;
+		}
+		for (const FTransform& Xf : G.BaseTransforms)
+		{
+			const FVector Loc = Xf.GetLocation();
+			const double Dx = Loc.X - XCm;
+			const double Dy = Loc.Y - YCm;
+			if (Dx * Dx + Dy * Dy < BoatClearSqCm && MinClearZCm < Loc.Z + 1800.0)
+			{
+				return false;
+			}
+		}
+	}
+	OutWaterZCm = Hit.ImpactPoint.Z;
+	return true;
+}
+
+bool URideWorldLife::IsOpenWaterOrbit(const UWorld* World, const Veloverse::Gull::FOrbit& O, double RiderZCm,
+                                      double& OutWaterZCm) const
+{
+	if (!World)
+	{
+		return false;
+	}
+	const double TopZCm = FMath::Max(RiderZCm, 0.0) + 15000.0;
+	const double MinClearZCm = FMath::Max(RiderZCm, 0.0) + (O.AltitudeM - Veloverse::Gull::LowThermalAmpM) * 100.0;
+	const double Cx = O.Center.X * 100.0;
+	const double Cy = O.Center.Y * 100.0;
+	double WaterSum = 0.0;
+	int32 Count = 0;
+
+	auto Check = [&](double XCm, double YCm) -> bool
+	{
+		double Wz = 0.0;
+		if (!IsOpenWaterPoint(World, XCm, YCm, TopZCm, MinClearZCm, Wz))
+		{
+			return false;
+		}
+		WaterSum += Wz;
+		++Count;
+		return true;
+	};
+
+	if (!Check(Cx, Cy))
+	{
+		return false;
+	}
+	const double RCm = O.RadiusM * 100.0;
+	constexpr int32 InnerSamples = 12;
+	for (int32 K = 0; K < InnerSamples; ++K)
+	{
+		const double A = (TWO_PI * K) / InnerSamples;
+		if (!Check(Cx + FMath::Cos(A) * RCm, Cy + FMath::Sin(A) * RCm))
+		{
+			return false;
+		}
+	}
+	const double OuterRCm = (O.RadiusM + Veloverse::Gull::WaterMarginM) * 100.0;
+	constexpr int32 OuterSamples = 8;
+	for (int32 K = 0; K < OuterSamples; ++K)
+	{
+		const double A = (TWO_PI * K) / OuterSamples;
+		if (!Check(Cx + FMath::Cos(A) * OuterRCm, Cy + FMath::Sin(A) * OuterRCm))
+		{
+			return false;
+		}
+	}
+	OutWaterZCm = Count > 0 ? WaterSum / Count : 0.0;
+	return true;
+}
+
+void URideWorldLife::PlaceGullOrbit(const UWorld* World, FBird& B, int32 Index, bool bInitial,
+                                    const Veloverse::Gull::FPoint2& RiderM, const Veloverse::Gull::FPoint2& ForwardM,
+                                    double RiderZCm, const Veloverse::Gull::FQuality& Q)
+{
+	const int32 Gen = bInitial ? 0 : B.RecentreCount++;
+	auto Apply = [&](const Veloverse::Gull::FOrbit& O, double WaterZCm)
+	{
+		B.Center = FVector(O.Center.X * 100.0, O.Center.Y * 100.0, RiderZCm);
+		B.Radius = static_cast<float>(O.RadiusM * 100.0);
+		B.Altitude = static_cast<float>(O.AltitudeM * 100.0);
+		B.Angle = static_cast<float>(O.AngleRad);
+		B.AngularSpeed = static_cast<float>(O.AngularSpeedRad);
+		B.bLow = O.bLow;
+		B.WaterBaseZ = WaterZCm;
+		B.LowSafeFloorZ = WaterZCm;
+		B.LowCheckWait = 0.20 + (Index % 4) * 0.07;
+	};
+
+	if (Veloverse::Gull::IsLowGull(Index) && World)
+	{
+		const double PreferredSide = bWaterSideResolved ? LakefrontSim.GetCorridor().WaterSide() : -1.0;
+		const double Sides[2] = {PreferredSide, -PreferredSide};
+		static constexpr double OffsetsM[] = {22.0, 28.0, 36.0, 48.0};
+		for (double Side : Sides)
+		{
+			for (double OffsetM : OffsetsM)
+			{
+				const Veloverse::Gull::FOrbit Cand =
+				    bInitial ? Veloverse::Gull::InitialOrbit(Index, RiderM, ForwardM, Q, true, Side, OffsetM)
+				             : Veloverse::Gull::RecentreOrbit(Index, Gen, RiderM, ForwardM, Q, true, Side, OffsetM);
+				double WaterZCm = 0.0;
+				if (Cand.bLow && IsOpenWaterOrbit(World, Cand, RiderZCm, WaterZCm))
+				{
+					Apply(Cand, WaterZCm);
+					return;
+				}
+			}
+		}
+	}
+
+	const Veloverse::Gull::FOrbit High =
+	    bInitial ? Veloverse::Gull::InitialOrbit(Index, RiderM, ForwardM, Q, false)
+	             : Veloverse::Gull::RecentreOrbit(Index, Gen, RiderM, ForwardM, Q, false);
+	Apply(High, 0.0);
+}
+
 void URideWorldLife::Tick(float Dt, const FVector& RiderLoc, bool bCoastal,
                           const TArray<FVector>& OtherRiders, const FRideRoadView& Road, bool bGullZone)
 {
@@ -1816,9 +1991,13 @@ void URideWorldLife::Tick(float Dt, const FVector& RiderLoc, bool bCoastal,
 	const double BirdStartSec = FPlatformTime::Seconds();
 	const Veloverse::Gull::FQuality GullQ = Veloverse::Gull::Quality(QualityTier);
 	int32 GullsShown = 0;
+	int32 GullsLowShown = 0;
 	int32 GullsLod0 = 0;
 	int32 GullsLod1 = 0;
 	int32 GullsPosed = 0;
+	int32 GullsInFrame8 = 0;
+	int32 GullsInFrame25 = 0;
+	double MaxGullWidthPx = 0.0;
 	int32 DarkShown = 0;
 
 	if (!GullProbe.IsEmpty() && Birds.Num() == 1 && Birds[0].GullComp)
@@ -1863,35 +2042,63 @@ void URideWorldLife::Tick(float Dt, const FVector& RiderLoc, bool bCoastal,
 	{
 		const FVector FwdVec = OwnerPawn.IsValid() ? OwnerPawn->GetActorForwardVector().GetSafeNormal2D() : FVector(1.0, 0.0, 0.0);
 		const Veloverse::Gull::FPoint2 ForwardM{FwdVec.X, FwdVec.Y};
-		FVector ViewDir2D = FwdVec;
-		if (const UWorld* W = BoundWorld.Get())
+		FVector CamLoc = RiderLoc - FwdVec * (Veloverse::Gull::ChaseBackM * 100.0) + FVector(0.0, 0.0, 181.0);
+		FVector CamFwd = FwdVec;
+		FVector CamRight(-FwdVec.Y, FwdVec.X, 0.0);
+		FVector CamUp(0.0, 0.0, 1.0);
+		double CamFovDeg = Veloverse::Gull::ChaseFovDeg();
+		const UWorld* World = BoundWorld.Get();
+		if (World)
 		{
-			if (const APlayerController* Player = W->GetFirstPlayerController())
+			if (const APlayerController* Player = World->GetFirstPlayerController())
 			{
 				if (Player->PlayerCameraManager)
 				{
-					ViewDir2D = Player->PlayerCameraManager->GetCameraRotation().Vector().GetSafeNormal2D();
+					CamLoc = Player->PlayerCameraManager->GetCameraLocation();
+					const FRotationMatrix CamMat(Player->PlayerCameraManager->GetCameraRotation());
+					CamFwd = CamMat.GetScaledAxis(EAxis::X).GetSafeNormal();
+					CamRight = CamMat.GetScaledAxis(EAxis::Y).GetSafeNormal();
+					CamUp = CamMat.GetScaledAxis(EAxis::Z).GetSafeNormal();
+					const float LiveFov = Player->PlayerCameraManager->GetFOVAngle();
+					if (LiveFov > 1.f)
+					{
+						CamFovDeg = static_cast<double>(LiveFov);
+					}
 				}
 			}
 		}
+		const FVector ViewDir2D = CamFwd.GetSafeNormal2D().IsNearlyZero() ? FwdVec : CamFwd.GetSafeNormal2D();
+		const Veloverse::Gull::FPoint3 CamPosM{CamLoc.X / 100.0, CamLoc.Y / 100.0, CamLoc.Z / 100.0};
+		const Veloverse::Gull::FPoint3 CamFwdP{CamFwd.X, CamFwd.Y, CamFwd.Z};
+		const Veloverse::Gull::FPoint3 CamRightP{CamRight.X, CamRight.Y, CamRight.Z};
+		const Veloverse::Gull::FPoint3 CamUpP{CamUp.X, CamUp.Y, CamUp.Z};
 		const Veloverse::Gull::FPoint2 RiderM{RiderLoc.X / 100.0, RiderLoc.Y / 100.0};
 		const double HideM = Veloverse::Gull::HideDistanceM(GullQ);
-		auto ApplyOrbit = [&](FBird& Bird, const Veloverse::Gull::FOrbit& O)
-		{
-			Bird.Center = FVector(O.Center.X * 100.0, O.Center.Y * 100.0, RiderLoc.Z);
-			Bird.Radius = static_cast<float>(O.RadiusM * 100.0);
-			Bird.Altitude = static_cast<float>(O.AltitudeM * 100.0);
-			Bird.Angle = static_cast<float>(O.AngleRad);
-			Bird.AngularSpeed = static_cast<float>(O.AngularSpeedRad);
-		};
 		auto GullBodyCenter = [&](const FBird& Bird, int32 Idx) -> FVector
 		{
-			const float X = Bird.Center.X + FMath::Cos(Bird.Angle) * Bird.Radius;
-			const float Y = Bird.Center.Y + FMath::Sin(Bird.Angle) * Bird.Radius;
-			const float ThermalZ =
-			    static_cast<float>(Veloverse::Gull::ThermalAmpM * 100.0) * FMath::Sin(T * 0.25f + Idx * 0.9f);
-			const float Z = FMath::Max(RiderLoc.Z, 0.f) + Bird.Altitude + ThermalZ;
-			return FVector(X, Y, Z);
+			const double X = Bird.Center.X + FMath::Cos(Bird.Angle) * Bird.Radius;
+			const double Y = Bird.Center.Y + FMath::Sin(Bird.Angle) * Bird.Radius;
+			const double ThermalZ =
+			    Veloverse::Gull::ThermalAmp(Bird.bLow) * 100.0 * FMath::Sin(T * 0.25f + Idx * 0.9f);
+			const double BaseZ = Bird.bLow ? FMath::Max(RiderLoc.Z, Bird.WaterBaseZ) : FMath::Max(RiderLoc.Z, 0.0);
+			double Z = BaseZ + Bird.Altitude + ThermalZ;
+			if (Bird.bLow && Bird.LowSafeFloorZ > Z)
+			{
+				Z = Bird.LowSafeFloorZ;
+			}
+			FVector Pos(X, Y, Z);
+			// Enforce the 22 m minimum camera clearance even around tight coastal bends.
+			constexpr double MinCamCm = Veloverse::Gull::MinClosestDistM * 100.0;
+			const double HorizSq = FVector::DistSquaredXY(Pos, CamLoc);
+			if (HorizSq < MinCamCm * MinCamCm)
+			{
+				const double NeedDz = FMath::Sqrt(MinCamCm * MinCamCm - HorizSq);
+				if (Pos.Z < CamLoc.Z + NeedDz)
+				{
+					Pos.Z = CamLoc.Z + NeedDz;
+				}
+			}
+			return Pos;
 		};
 
 		for (int32 I = 0; I < Birds.Num(); ++I)
@@ -1915,7 +2122,7 @@ void URideWorldLife::Tick(float Dt, const FVector& RiderLoc, bool bCoastal,
 						if (!bGullsInitialized)
 						{
 							// Start of a coastal ride: may place gulls anywhere around the rider.
-							ApplyOrbit(B, Veloverse::Gull::InitialOrbit(I, RiderM, ForwardM));
+							PlaceGullOrbit(World, B, I, true, RiderM, ForwardM, RiderLoc.Z, GullQ);
 							B.bPlacedInZone = true;
 							B.bVisible = true;
 							B.GullComp->SetVisibility(true);
@@ -1929,7 +2136,7 @@ void URideWorldLife::Tick(float Dt, const FVector& RiderLoc, bool bCoastal,
 							{
 								continue;
 							}
-							ApplyOrbit(B, Veloverse::Gull::RecentreOrbit(I, B.RecentreCount++, RiderM, ForwardM, GullQ));
+							PlaceGullOrbit(World, B, I, false, RiderM, ForwardM, RiderLoc.Z, GullQ);
 							B.bPlacedInZone = true;
 						}
 					}
@@ -1942,14 +2149,16 @@ void URideWorldLife::Tick(float Dt, const FVector& RiderLoc, bool bCoastal,
 				B.Angle += B.AngularSpeed * Dt;
 				FVector BodyCenter = GullBodyCenter(B, I);
 				double DistanceM = FVector::Dist(BodyCenter, RiderLoc) / 100.0;
+				const FVector ToDirNow = (BodyCenter - RiderLoc).GetSafeNormal2D();
+				const double AheadNow = FVector::DotProduct(ToDirNow, ViewDir2D);
 
-				if (B.bVisible && DistanceM > HideM)
+				if (B.bVisible && (DistanceM > HideM || Veloverse::Gull::ShouldRecycleBehind(DistanceM, AheadNow)))
 				{
 					B.GullComp->SetVisibility(false);
 					B.bVisible = false;
 					if (bGullZone)
 					{
-						ApplyOrbit(B, Veloverse::Gull::RecentreOrbit(I, B.RecentreCount++, RiderM, ForwardM, GullQ));
+						PlaceGullOrbit(World, B, I, false, RiderM, ForwardM, RiderLoc.Z, GullQ);
 						BodyCenter = GullBodyCenter(B, I);
 						DistanceM = FVector::Dist(BodyCenter, RiderLoc) / 100.0;
 					}
@@ -1974,7 +2183,7 @@ void URideWorldLife::Tick(float Dt, const FVector& RiderLoc, bool bCoastal,
 					}
 					if (DistanceM > HideM)
 					{
-						ApplyOrbit(B, Veloverse::Gull::RecentreOrbit(I, B.RecentreCount++, RiderM, ForwardM, GullQ));
+						PlaceGullOrbit(World, B, I, false, RiderM, ForwardM, RiderLoc.Z, GullQ);
 						BodyCenter = GullBodyCenter(B, I);
 						DistanceM = FVector::Dist(BodyCenter, RiderLoc) / 100.0;
 					}
@@ -1994,8 +2203,29 @@ void URideWorldLife::Tick(float Dt, const FVector& RiderLoc, bool bCoastal,
 
 				// Tangent heading + natural bank into the turn (rotated around body pivot).
 				const float Dir = B.AngularSpeed >= 0.f ? 1.f : -1.f;
-				const float YawDeg = FMath::RadiansToDegrees(B.Angle + Dir * HALF_PI);
+				const float YawRad = B.Angle + Dir * HALF_PI;
+				const float YawDeg = FMath::RadiansToDegrees(YawRad);
 				const float BankDeg = -Dir * (14.f + 6.f * FMath::Sin(T * 0.4f + I));
+
+				// Light staggered guard for active low gulls in case a headland or bridge streams in ahead.
+				if (B.bLow && World)
+				{
+					B.LowCheckWait -= Dt;
+					if (B.LowCheckWait <= 0.0)
+					{
+						B.LowCheckWait = 0.30;
+						const double ProbeX = BodyCenter.X + FMath::Cos(YawRad) * 800.0;
+						const double ProbeY = BodyCenter.Y + FMath::Sin(YawRad) * 800.0;
+						const double TopZCm = FMath::Max(RiderLoc.Z, B.WaterBaseZ) + 15000.0;
+						double WaterZCm = 0.0;
+						if (!IsOpenWaterPoint(World, ProbeX, ProbeY, TopZCm, BodyCenter.Z, WaterZCm))
+						{
+							B.LowSafeFloorZ = FMath::Max(B.LowSafeFloorZ, FMath::Max(RiderLoc.Z, B.WaterBaseZ) + 2510.0);
+							BodyCenter = GullBodyCenter(B, I);
+						}
+					}
+				}
+
 				UpdateGullTransform(B, BodyCenter, YawDeg, BankDeg);
 
 				const int32 WantLod = Veloverse::Gull::SelectForcedLod(DistanceM, B.ForcedLod, GullQ);
@@ -2013,7 +2243,28 @@ void URideWorldLife::Tick(float Dt, const FVector& RiderLoc, bool bCoastal,
 					B.PoseWait = Veloverse::Gull::PoseIntervalSec(DistanceM, Sample.bFlapping, GullQ);
 					++GullsPosed;
 				}
+
+				const Veloverse::Gull::FProjection Proj = Veloverse::Gull::ProjectToCamera(
+				    {BodyCenter.X / 100.0, BodyCenter.Y / 100.0, BodyCenter.Z / 100.0}, CamPosM, CamFwdP, CamRightP,
+				    CamUpP, CamFovDeg, Veloverse::Gull::ChaseAspect, Veloverse::Gull::ChaseWidthPx, B.Wingspan / 100.0);
+				if (Proj.bInFrame)
+				{
+					MaxGullWidthPx = FMath::Max(MaxGullWidthPx, Proj.WidthPx);
+					if (Proj.WidthPx >= Veloverse::Gull::InFrameMinPx)
+					{
+						++GullsInFrame8;
+					}
+					if (Proj.WidthPx >= Veloverse::Gull::CloseMinPx)
+					{
+						++GullsInFrame25;
+					}
+				}
+
 				++GullsShown;
+				if (B.bLow)
+				{
+					++GullsLowShown;
+				}
 				if (B.ForcedLod == 1) ++GullsLod0;
 				else ++GullsLod1;
 				continue;
@@ -2056,14 +2307,31 @@ void URideWorldLife::Tick(float Dt, const FVector& RiderLoc, bool bCoastal,
 		const double BirdMs = (FPlatformTime::Seconds() - BirdStartSec) * 1000.0;
 		BirdMsAccum += BirdMs;
 		++BirdMsFrames;
+		if (bGullZone && GullProbe.IsEmpty())
+		{
+			++BirdZoneFrames;
+			if (GullsInFrame8 >= 3)
+			{
+				++BirdFrames3x8;
+			}
+			if (GullsInFrame25 >= 1)
+			{
+				++BirdFrames1x25;
+			}
+		}
 		BirdLogAccum += Dt;
 		if (BirdLogAccum >= 1.0)
 		{
 			const double AvgMs = BirdMsFrames > 0 ? BirdMsAccum / BirdMsFrames : 0.0;
+			const double Share3x8 = BirdZoneFrames > 0 ? (100.0 * BirdFrames3x8 / BirdZoneFrames) : 0.0;
+			const double Share1x25 = BirdZoneFrames > 0 ? (100.0 * BirdFrames1x25 / BirdZoneFrames) : 0.0;
 			UE_LOG(LogTemp, Display,
-			       TEXT("RIDE birds: q=%d zone=%d gulls=%d/%d (lod0=%d lod1=%d posed=%d) dark=%d tick=%.3f ms avg=%.3f ms"),
-			       QualityTier, bGullZone ? 1 : 0, GullsShown, GullQ.MaxGulls, GullsLod0, GullsLod1, GullsPosed,
-			       DarkShown, BirdMs, AvgMs);
+			       TEXT("RIDE birds: q=%d zone=%d gulls=%d/%d (low=%d lod0=%d lod1=%d posed=%d) "
+			            "in_frame=%d>=8px %d>=25px max=%.0fpx share3x8=%.1f%% share1x25=%.1f%% "
+			            "dark=%d tick=%.3f ms avg=%.3f ms"),
+			       QualityTier, bGullZone ? 1 : 0, GullsShown, GullQ.MaxGulls, GullsLowShown, GullsLod0, GullsLod1,
+			       GullsPosed, GullsInFrame8, GullsInFrame25, MaxGullWidthPx, Share3x8, Share1x25, DarkShown, BirdMs,
+			       AvgMs);
 			BirdMsAccum = 0.0;
 			BirdMsFrames = 0;
 			BirdLogAccum = 0.0;
