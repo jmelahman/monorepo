@@ -23,11 +23,14 @@ inline constexpr double EdgeClearM = 12.0;     // from any road's edge to any pa
 inline constexpr double HalfLengthM = 1.3;     // nose or rump from the actor's origin
 inline constexpr double WanderM = 3.5;         // how far a walk may take one from its spot
 inline constexpr double SpacingM = 3.6;        // between two animals
-inline constexpr double MaxSlopeDeg = 11.0;
+inline constexpr double MaxSlopeDeg = 14.0;
 inline constexpr double HoofErrorM = 0.07;     // a hoof off the plane through the four
 inline constexpr double MinGroundM = 1.5;      // above the sea, which is at 0
+inline constexpr double MaxRiseM = 6.0;      // above or below the road: not down a cliff or up a crag
 inline constexpr double SiteEveryM = 260.0;    // along each pasture road
 inline constexpr double StrideM = 0.79;        // Cow.json's stride_m
+
+inline bool Level(double GroundM, double RoadM) { return std::fabs(GroundM - RoadM) <= MaxRiseM; }
 
 // The least distance from an animal's spot to a road's centreline.
 inline constexpr double RoadClearM = RoadHalfWidthM + EdgeClearM + HalfLengthM;

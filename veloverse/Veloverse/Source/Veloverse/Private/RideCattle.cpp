@@ -203,7 +203,7 @@ bool URideCattle::Stand(const FVector& At, double Yaw, double& OutZ, FRotator& O
 
 void URideCattle::Gather(FRideCattleGroup& Group, const FVector& Centre) const
 {
-	constexpr double Reach = 2500; // cm: the spots, their walks and a tree's crown
+	constexpr double Reach = 2900; // cm: the spots, their walks and a tree's crown
 	const FSphere Around(Centre, Reach);
 	auto Add = [&](const FTransform& To, const UStaticMesh* Static)
 	{
@@ -329,9 +329,9 @@ void URideCattle::PlaceNext(FRideCattleGroup& Group, int32 Want)
 		Gather(Group, FVector(C.X * 100, C.Y * 100, GuessZ));
 	}
 	++Group.Tries;
-	Group.bPlaced = Group.Tries >= 40;
+	Group.bPlaced = Group.Tries >= 120; // the Moor is rough: most spots fail
 	const double Angle = Group.Rng.Range(0, 2 * PI);
-	const double Radius = 9.0 * FMath::Sqrt(Group.Rng.Unit());
+	const double Radius = 13.0 * FMath::Sqrt(Group.Rng.Unit());
 	const Cattle::FPoint P{C.X + Radius * FMath::Cos(Angle), C.Y + Radius * FMath::Sin(Angle)};
 	const double Yaw = Group.Rng.Range(-180, 180);
 	const bool bLie = !Group.Cows.IsEmpty() && Group.Rng.Unit() < 0.35;
@@ -350,6 +350,10 @@ void URideCattle::PlaceNext(FRideCattleGroup& Group, int32 Want)
 	else if (!Ground(FVector2D(P.X, P.Y) * 100, GuessZ, Z))
 	{
 		++Group.NoGround;
+	}
+	else if (!Cattle::Level(Z / 100, GuessZ / 100))
+	{
+		++Group.Uneven;
 	}
 	else if (const FVector At(P.X * 100, P.Y * 100, Z); Blocked(Group, At, &By))
 	{

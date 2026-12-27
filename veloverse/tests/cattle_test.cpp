@@ -49,6 +49,9 @@ int main()
 		assert(Roads.Clear(S.Centre()));
 		assert(std::fabs(std::fabs(S.Centre().Y) - S.Offset) < 1e-9);
 	}
+	// Not down a sea cliff below the road, nor up a crag above it.
+	assert(Level(30, 33) && Level(38, 33));
+	assert(!Level(2.4, 33) && !Level(45, 33));
 	const std::vector<FSite> Again = Sites(Heath);
 	assert(Again.size() == Found.size() && Again[2].Offset == Found[2].Offset);
 	// A second road nearby counts too.
