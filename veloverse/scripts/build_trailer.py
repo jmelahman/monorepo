@@ -100,9 +100,11 @@ def _load_scratch():
 scratch = _load_scratch()
 OUT_ROOT = os.environ.get("OC_TRAILER_OUT") or scratch.scratch_path("trailer")
 DEFAULT_MUSIC = os.path.join(OUT_ROOT, "Nocturnal Pulse.wav")
-# Local working track (105.87 BPM -> 2.2669 s/bar, 1.1335 s half-bar, first beat at 0.130 s).
-# Provenance is not yet confirmed: keep outside git and do not add it to CREDITS.txt.
-STEAM_MUSIC = os.environ.get("OC_STEAM_MUSIC") or os.path.expanduser("~/Downloads/Open-Quest.wav")
+# Suno paid-plan track "Open Quest" (105.87 BPM -> 2.2669 s/bar, first beat at 0.130 s).
+# Kept outside git like other Suno takes (docs/audio/suno-tracks.md).
+STEAM_MUSIC = os.environ.get("OC_STEAM_MUSIC") or os.path.expanduser(
+    "~/.cache/veloverse-suno/Open-Quest.wav"
+)
 STEAM_MUSIC_OFFSET = 0.130  # measured first downbeat of Open-Quest.wav
 STEAM_BPM = 105.87
 STEAM_BAR = 240.0 / STEAM_BPM  # ~2.2669 s per bar (~1.1335 s half-bar)
@@ -364,8 +366,8 @@ SHOTS: list[Shot] = [
 
 # ---------------------------------------------------------------------------
 # v1.1 Steam gameplay trailer — Step 2 retake plan
-# 49.87 s = 22.0 bars @ 105.87 BPM (Open-Quest.wav, offset 0.130 s; unconfirmed
-# provenance — local only, not committed or credited).
+# 49.87 s = 22.0 bars @ 105.87 BPM (Open-Quest.wav, Suno paid plan, offset 0.130 s;
+# kept outside git in ~/.cache/veloverse-suno/, credited in docs/audio/suno-tracks.md).
 # Matches steam-release/trailer/SHOTS.md: world-first, rider small/from behind,
 # zero face close-ups, first ~9 s legible without sound, 75.0% HUD-on gameplay,
 # all five named regions (two landmasses joined by two bridges), rain spray,
@@ -1117,10 +1119,11 @@ def _resolve_steam_music(override: str | None = None) -> tuple[str | None, float
         return override, STEAM_MUSIC_OFFSET
     if os.path.exists(STEAM_MUSIC):
         return STEAM_MUSIC, STEAM_MUSIC_OFFSET
-    # Check common local folders without silently substituting a different-BPM track.
+    # Check standard local Suno folders without silently substituting a different-BPM track.
     for cand in (
         os.path.expanduser("~/Music/veloverse-suno/Open-Quest.wav"),
         os.path.expanduser("~/.cache/veloverse-suno/Open-Quest.wav"),
+        os.path.expanduser("~/Downloads/Open-Quest.wav"),
     ):
         if os.path.exists(cand):
             return cand, STEAM_MUSIC_OFFSET

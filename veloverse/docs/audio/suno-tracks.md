@@ -1,7 +1,7 @@
 # Veloverse Suno tracks
 
 Music and cue tracks generated with Suno on the **paid Pro plan**, model `v6.1`, Custom mode,
-Instrumental on, on **2026-12-21** (Canopy Pause on **2026-12-24**). That date is the evidence that they were made under the paid
+Instrumental on, on **2026-12-21** (Canopy Pause on **2026-12-24**; Open Quest on **2026-12-26**). That date is the evidence that they were made under the paid
 plan's commercial rights. Song pages: `https://suno.com/song/<ID>`.
 
 The WAVs are not in git. Chosen takes are in `~/Music/veloverse-suno/` (until it could be created
@@ -58,6 +58,13 @@ the game and `scripts/package_job.sh` load.
   (p99.9 0.1529). The first 50 ms are 5.0 dB above the last 50 ms: that is the downbeat's own
   attack, 7 ms into the loop.
 - Loudness: -15.2 LUFS integrated (true peak -1.9 dBFS), the same as menu_alt take 1.
+
+### trailer_open_quest — "Open Quest", the Steam trailer's music
+
+Generated with Suno on the user's paid plan (confirmed 2026-12-26) and chosen for the v1.1 Steam gameplay trailer (`scripts/build_trailer.py`, `steam-release/trailer/SHOTS.md`). Not loaded by the game client itself.
+
+- Source file (`Open-Quest.wav`): 1:34.64, 48 kHz stereo. An unchanged copy of the download sits outside git in `~/.cache/veloverse-suno/` (fallback `~/Music/veloverse-suno/` or `~/Downloads/`).
+- The song: **105.87 BPM** (2.267 s/bar, 1.133 s half-bar), first downbeat at `0.130 s`. Warm intro across Bars 0–3, bass drop at Bar 4 (`9.07 s`), groove across Bars 4–19, lift at Bar 19.5 into the final drop at Bar 20 (`45.34 s`), mastered to −16.0 LUFS (true peak −2.8 dBFS) over 22.0 bars (`49.87 s`).
 
 ### menu_alt (not in the game) — take 1, the start screen's music before Canopy Pause
 

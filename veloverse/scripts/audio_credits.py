@@ -120,11 +120,15 @@ FREESOUND = (
 )
 
 SUNO_HEADING = (
-    "Music and cues generated with Suno (paid plan), 2026-12-21 to 2026-12-24. "
+    "Music and cues generated with Suno (paid plan), 2026-12-21 to 2026-12-26. "
     "Details: docs/audio/suno-tracks.md"
 )
 SUNO = (
     ("menu_alt", "Canopy Pause, generated with Suno (paid plan), 2026-12-24."),
+    (
+        "trailer_open_quest",
+        "Open Quest, generated with Suno (paid plan), 2026-12-26 (Steam trailer).",
+    ),
     ("ride_complete", "Generated with Suno (paid plan), 2026-12-21."),
     ("workout_complete", "Generated with Suno (paid plan), 2026-12-21."),
     ("pr_chime", "Generated with Suno (paid plan), 2026-12-21."),

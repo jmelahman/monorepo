@@ -162,19 +162,24 @@ def test_steam_start_metres_table_and_overrides():
         bt.apply_start_overrides(bt.STEAM_SHOTS, {"s13_finale_lighthouse": 1000})
 
 
-def test_open_quest_is_not_committed_or_credited():
-    # Provenance of Open-Quest.wav is unconfirmed: never commit it or credit it.
+def test_open_quest_is_credited_and_not_in_git():
+    # Open Quest is a Suno paid-plan track kept outside git (like Canopy Pause) and credited.
     assert not list(ROOT.rglob("*Open-Quest*"))
     assert not list(ROOT.rglob("*open_quest*"))
-    for rel in (
-        "Veloverse/Content/Audio/CREDITS.txt",
-        "scripts/audio_credits.py",
-        "Veloverse/Source/Veloverse/Private/SoundCredits.h",
-        "steam-release/STORE-FACTS.md",
-    ):
-        txt = (ROOT / rel).read_text(encoding="utf-8")
-        assert "open-quest" not in txt.lower(), f"Open-Quest must not be credited in {rel}"
-        assert "open quest" not in txt.lower(), f"Open Quest must not be credited in {rel}"
+    sys.path.insert(0, str(ROOT / "scripts"))
+    import audio_credits
+
+    suno_entries = dict(audio_credits.SUNO)
+    assert "trailer_open_quest" in suno_entries
+    assert "Open Quest" in suno_entries["trailer_open_quest"]
+    assert "paid plan" in suno_entries["trailer_open_quest"]
+
+    credits_txt = (ROOT / "Veloverse/Content/Audio/CREDITS.txt").read_text(encoding="utf-8")
+    assert "[trailer_open_quest]" in credits_txt and "Open Quest" in credits_txt
+    suno_doc = (ROOT / "docs/audio/suno-tracks.md").read_text(encoding="utf-8")
+    assert "Open Quest" in suno_doc and "Open-Quest.wav" in suno_doc
+    store_facts = (ROOT / "steam-release/STORE-FACTS.md").read_text(encoding="utf-8")
+    assert "trailer music" in store_facts.lower()
 
 
 def test_steam_shots_have_no_spaces_or_bad_spots():

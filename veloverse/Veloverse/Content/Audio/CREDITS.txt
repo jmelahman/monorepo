@@ -21,8 +21,9 @@ Veloverse Audio Credits (Freesound.org)
 [bike_coast_loop.wav] "Bicycle Pedalling Rolling Braking_01" by Rudmer_Rotteveel (https://freesound.org/people/Rudmer_Rotteveel/sounds/719482/), CC0 1.0 (https://creativecommons.org/publicdomain/zero/1.0/). Changes: excerpt, level raised, made into a loop.
 [bike_brake.wav] "Bicycle Pedalling Rolling Braking_01" by Rudmer_Rotteveel (https://freesound.org/people/Rudmer_Rotteveel/sounds/719482/), CC0 1.0 (https://creativecommons.org/publicdomain/zero/1.0/). Changes: excerpt, level raised, faded.
 
-Music and cues generated with Suno (paid plan), 2026-12-21 to 2026-12-24. Details: docs/audio/suno-tracks.md
+Music and cues generated with Suno (paid plan), 2026-12-21 to 2026-12-26. Details: docs/audio/suno-tracks.md
 [menu_alt] Canopy Pause, generated with Suno (paid plan), 2026-12-24.
+[trailer_open_quest] Open Quest, generated with Suno (paid plan), 2026-12-26 (Steam trailer).
 [ride_complete] Generated with Suno (paid plan), 2026-12-21.
 [workout_complete] Generated with Suno (paid plan), 2026-12-21.
 [pr_chime] Generated with Suno (paid plan), 2026-12-21.

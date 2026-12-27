@@ -64,7 +64,7 @@ but untested (see `WINDOWS-TRAINER-TEST.md`).
 - The game does no update check: new versions come from Steam.
 
 ## AI content (for Steam's disclosure)
-- **Suno** (AI-generated): menu music, ride cues and some interface sounds
+- **Suno** (AI-generated): menu music, Steam trailer music, ride cues and some interface sounds
   (`docs/audio/suno-tracks.md`, `sound-effects.md`).
 - **AI coding assistants**: the code, including the world, bike and rider scripts, was written with
   them.

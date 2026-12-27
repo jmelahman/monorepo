@@ -1,8 +1,8 @@
 # Veloverse v1.1 Steam Gameplay Trailer — Shot List (`SHOTS.md`)
 
-**Status:** Step 2 retake plan locked in code (`scripts/build_trailer.py`) and ready for dry-run verification; **capture on hold** until the rebuilt world (ticket 1271) is checked and the director gives the go-ahead. Existing cut at `steam-release/trailer/veloverse_steam_1080p.mp4` and `docs/` remain untouched until the user watches and approves the new cut.
+**Status:** Step 2 preview captured and assembled in scratch; waiting for user approval of the picture and sound before replacing `steam-release/trailer/veloverse_steam_1080p.mp4` or `docs/media/`.
 **Target spec (Steam):** 1920×1080 MP4, **30 fps** (matching capture rate — no frame-doubling), H.264 High (`yuv420p`), **9,000 kbps target / 6,500 kbps min / 14,000 kbps max** (comfortably above Steam's 5,000 kbps floor), AAC stereo 48 kHz 256 kbps, **49.87 s** (exact **22.0 bars** at 105.87 BPM), mastered to **−16.0 LUFS** with true peak **< −1.5 dBFS**. All ages.
-**Working music track:** `Open-Quest.wav` (**105.87 BPM** = 2.267 s/bar, 1.133 s half-bar, first downbeat at `0.130 s`; local working file resolved via `OC_STEAM_MUSIC` / `~/Downloads/Open-Quest.wav` / `--music`). **Provenance is not yet confirmed — do not commit `Open-Quest.wav` to git or add it to `CREDITS.txt`, `audio_credits.py`, `SoundCredits.h`, or `STORE-FACTS.md` until confirmed.**
+**Music:** `Open-Quest.wav` ("Open Quest", generated with Suno on the user's paid plan, 2026-12-26, 94.64 s, 48 kHz stereo, **105.87 BPM** = 2.267 s/bar, 1.133 s half-bar, first downbeat at `0.130 s`). Kept outside git in `~/.cache/veloverse-suno/Open-Quest.wav` (resolved via `OC_STEAM_MUSIC` / `~/.cache/veloverse-suno/` / `~/Music/veloverse-suno/` / `~/Downloads/` / `--music`) and credited in `docs/audio/suno-tracks.md`, `Veloverse/Content/Audio/CREDITS.txt`, `scripts/audio_credits.py`, and `steam-release/STORE-FACTS.md`.
 
 ---
 
@@ -60,7 +60,7 @@ All starts live in one table (`STEAM_START_METRES` in `scripts/build_trailer.py`
 
 ---
 
-## Resumable capture & cut workflow (HOLD until director go-ahead after world rebuild)
+## Resumable capture & cut workflow
 
 Frames and intermediate WAV/MP4 files live in shared scratch (keep past 24 h with `.keep`):
 
@@ -69,7 +69,7 @@ SCRATCH=~/.cache/veloverse/scratch/the-steam-trailer-sounds-natural-and-its-weak
 mkdir -p "$SCRATCH" && touch "$(dirname "$SCRATCH")/.keep"
 ```
 
-### Adjusting start points after the world rebuild
+### Adjusting start points
 
 Update `STEAM_START_METRES` (and `STEAM_FINALE_DRONE` if needed) in `scripts/build_trailer.py`, or override on the command line for quick checks without editing code:
 
@@ -81,26 +81,26 @@ nix develop -c python3 scripts/build_trailer.py --steam --dry-run \
 nix develop -c bash scripts/capture_steam_trailer.sh --dry-run 1
 ```
 
-### Capture jobs (~15 min each, resumable via `--skip-existing`, DO NOT submit until director confirms world rebuild)
+### Capture jobs (resumable via `--skip-existing`)
 
 ```bash
 # Batch 1: s01, s02, s03 (374 frames @ 30 fps)
-kanban job submit --resource unreal --expect 15m -- nix run --offline .#vv -- bash scripts/capture_steam_trailer.sh 1
+kanban job submit --resource unreal --expect 8m -- nix run --offline .#vv -- bash scripts/capture_steam_trailer.sh 1
 
 # Batch 2: s04, s05, s06 (340 frames @ 30 fps)
-kanban job submit --resource unreal --expect 15m -- nix run --offline .#vv -- bash scripts/capture_steam_trailer.sh 2
+kanban job submit --resource unreal --expect 8m -- nix run --offline .#vv -- bash scripts/capture_steam_trailer.sh 2
 
 # Batch 3: s07, s08, s09 (306 frames @ 30 fps)
-kanban job submit --resource unreal --expect 15m -- nix run --offline .#vv -- bash scripts/capture_steam_trailer.sh 3
+kanban job submit --resource unreal --expect 8m -- nix run --offline .#vv -- bash scripts/capture_steam_trailer.sh 3
 
 # Batch 4: s10, s11, s12, s13 (476 frames @ 30 fps)
-kanban job submit --resource unreal --expect 15m -- nix run --offline .#vv -- bash scripts/capture_steam_trailer.sh 4
+kanban job submit --resource unreal --expect 10m -- nix run --offline .#vv -- bash scripts/capture_steam_trailer.sh 4
 
-# Assemble final cut on the host (uses nix develop + vv's ffmpeg; no Unreal editor launched)
+# Assemble final cut on the host (uses nix develop + ffmpeg; no Unreal editor launched)
 bash scripts/capture_steam_trailer.sh cut
 ```
 
 ### Audio asset note
 
-- In-game SFX and biome ambience beds live under `Veloverse/Content/Audio/` (`$(bash scripts/cache_dir.sh)/Veloverse/Content/Audio`) and are already credited in `Veloverse/Content/Audio/CREDITS.txt`, `scripts/audio_credits.py`, and `SoundCredits.h`.
-- `Open-Quest.wav` is a local working music file outside git (`OC_STEAM_MUSIC` or `~/Downloads/Open-Quest.wav`). Its provenance is not yet confirmed, so it is neither committed nor credited here; confirm provenance (or substitute a confirmed track via `--music` / `--music-offset`) before publishing to Steam.
+- In-game SFX and biome ambience beds live under `Veloverse/Content/Audio/` (`$(bash scripts/cache_dir.sh)/Veloverse/Content/Audio`) and are credited in `Veloverse/Content/Audio/CREDITS.txt`, `scripts/audio_credits.py`, and `SoundCredits.h`.
+- `Open-Quest.wav` ("Open Quest", Suno paid plan, 2026-12-26) is kept outside git in `~/.cache/veloverse-suno/Open-Quest.wav` (like `canopy_pause_take1.wav`) and credited in `docs/audio/suno-tracks.md`, `Veloverse/Content/Audio/CREDITS.txt`, `scripts/audio_credits.py`, and `steam-release/STORE-FACTS.md`.
