@@ -4,7 +4,7 @@ import hashlib
 import itertools
 import json
 import sys
-from math import cos, exp, pi, sin, sqrt
+from math import asin, cos, exp, pi, sin, sqrt
 from pathlib import Path
 
 import bpy  # ty: ignore[unresolved-import]
@@ -41,6 +41,7 @@ wheel_name = ("Saloon" if car == "Taxi" else car) + "Wheel"
 HATCH = car == "Hatch"
 ESTATE = car == "Estate"
 VAN = car == "Van"
+GATE = HATCH or ESTATE
 HUB = 343
 AXLES = (-1380, 1380)
 TRACK = 792
@@ -148,8 +149,6 @@ def dimensions(x, y, z, wheel=False):
     if HATCH:
         if not wheel:
             y -= 130 * max(-1, min(1, y / 960))
-            # Near-vertical liftgate, with the rear screen behind the axle.
-            y -= max(0, min(1, (-y - 1120) / 500)) * max(0, min(1, (z - 785) / 660)) * 221
         return x * 0.95, y * 0.92, z * 0.92 + max(0, z - 760) * 0.105
     if VAN and not wheel:
         # Advance the cowl, keep the arches round, stand the cargo doors upright.
@@ -167,8 +166,7 @@ def dimensions(x, y, z, wheel=False):
         z += max(0, min(1, (z - 745) / 300)) * 97
     if ESTATE and not wheel:
         # Extended cargo floor and swept D pillar.
-        run = max(0, min(1, (-y - 1060) / 580))
-        y -= 88 * max(0, min(1, -y / 970)) + run * 191 * max(0, min(1, (z - 700) / 720))
+        y -= 88 * max(0, min(1, -y / 970))
         z += max(0, min(1, (z - 745) / 300)) * 55
     return x, y, z
 
@@ -456,11 +454,10 @@ ROOF = [
 
 rear_base, screen_low, screen_high = -1640, -1570, -835
 if HATCH:
-    rear_base, screen_low, screen_high = -1840, -1805, -1390
+    rear_base = -END
     ROOF = [
-        (-1840, 0),
-        (-1770, 119),
-        (-1450, 432),
+        (-END, 449),
+        (-1630, 478),
         (-1230, 501),
         (-510, 551),
         (-70, 537),
@@ -471,12 +468,10 @@ if HATCH:
 
 
 if ESTATE:
-    rear_base, screen_low, screen_high = -1840, -1818, -1580
+    rear_base = -END
     ROOF = [
-        (-1840, 0),
-        (-1790, 119),
-        (-1610, 473),
-        (-1510, 518),
+        (-END, 502),
+        (-1600, 530),
         (-1200, 548),
         (-450, 574),
         (100, 556),
@@ -512,7 +507,86 @@ def cabin(y, t, s):
         inset = mix(min(65, rise * 0.25), 65, foot) + 54 * t**10 * min(1, rise / 580)
     x = width - t * inset + (1 - foot) * min(11, rise * 0.08) * sin(t * pi)
     z = mix(belt(y) + t * rise, deck(y, x / width)[2], foot)
+    if GATE:
+        y += t * (230 if HATCH else 100) * max(0, (-y - 930) / 930) ** 2
     return s * x, y, z
+
+
+def gate_section(u):
+    """Plan of the upper tailgate, from centre round the corner to the wing."""
+    a = max(0, u - 560) * pi / 1280
+    width = side(-END, belt(-END))
+    return (min(u, 560) + (width - 560) * sin(a)) / width, 343 * cos(a) + 39 * (
+        1 - (min(u, 560) / 560) ** 2
+    )
+
+
+def gate_point(u, t, s):
+    f, depth = gate_section(u)
+    x, y, z = cabin(-END, t, s)
+    return x * f, y - depth * (1 - 0.28 * t), z + (1 - f * f) * 53 * t
+
+
+def gate_columns():
+    return span(0, 714, [15, 8, 4][lod]), span(734, 1200, [10, 5, 3][lod])
+
+
+def liftgate(s):
+    # Continuous from the lamp panel to the roof, with a folded perimeter.
+    inner, outer = gate_columns()
+
+    def point(u, t):
+        return gate_point(u, t, s)
+
+    for a, b, mat in [
+        (0, 0.045, PAINT),
+        (0.045, 0.081, BLACK),
+        (0.081, 0.88, GLASS),
+        (0.88, 0.926, BLACK),
+        (0.926, 1, PAINT),
+    ]:
+        model.grid(mat, inner, span(a, b, [6, 3, 1][lod] if mat == GLASS else 1), point, s < 0)
+    ts = [0, 0.045, *span(0.081, 0.88, [6, 3, 1][lod]), 0.926, 1]
+    model.grid(BLACK, [714, 730], ts, point, s < 0)
+    model.grid(PAINT, outer, ts, point, s < 0)
+
+    def fold(p, t):
+        x, y, z = point(p[0], t)
+        return x, y + p[1], z
+
+    model.grid(SEAL, [(730, 0), (732, 9), (734, 0)], ts, fold, s < 0, False)
+    if lod < 2:
+        tube(SEAL, [point(u, 0.994) for u in [*inner, 730]], 2.6)
+        # Taper the roof extension to nothing at the ends.
+        if HATCH:
+
+            def lip(u, p):
+                x, y, z = point(u, 1)
+                w = max(0, 1 - (u / 730) ** 6)
+                return x, y - p[0] * w, z + p[1] * w
+
+            model.grid(
+                PAINT,
+                [*inner, 730],
+                [
+                    (-62, -12),
+                    (-28, 1),
+                    (0, 1),
+                    (64, -7),
+                    (76, -15),
+                    (72, -29),
+                    (2, -42),
+                    (-25, -45),
+                ],
+                lip,
+                s < 0,
+            )
+            tube(TAIL, [lip(u, (74, -24)) for u in span(0, 244, 6)], 7)
+        else:
+            tube(TAIL, [point(u, 0.906) for u in span(0, 230, 6)], 8)
+        if s == 1:
+            tube(SEAL, [point(u, 0.121 + 0.06 * u / 510) for u in span(0, 510, 12)], 10)
+            oval(BLACK, point(0, 0.119), (33, 15, 25), 12)
 
 
 def top(y, u):
@@ -520,6 +594,11 @@ def top(y, u):
     fraction = x / side(y, belt(y))
     offset = deck(y, u * fraction)[2] - deck(y, fraction)[2]
     crown = mix(offset, (1 - u * u) * 53, min(1, (z - belt(y)) / 130))
+    if GATE and y < -930:
+        width = side(-END, belt(-END))
+        a = abs(u) * width
+        index = a if a <= 560 else 560 + 1280 / pi * asin(min(1, (a - 560) / (width - 560)))
+        y += (gate_point(index, 1, 1)[1] + END) * ((-y - 930) / 930) ** 2
     return (u * x, y, z + crown)
 
 
@@ -577,11 +656,11 @@ def greenhouse():
         cargo()
         upper[6:9] = [0.79, 0.82, 0.57]
     if ESTATE:
-        stations[:5] = [rear_base, -1700, -1500, -1250, -1130]
+        stations[:5] = [rear_base, -1790, -1690, -1250, -1130]
         upper[2:8] = [0.79, 0.886, 0.9, 0.908, 0.91, 0.88]
     if HATCH:
-        stations[:5] = [rear_base, -1620, -1240, -1080, -890]
-        upper[2:6] = [0.646, 0.803, 0.89, 0.913]
+        stations[:5] = [rear_base, -1820, -1765, -1545, -890]
+        upper[2:6] = [0.39, 0.81, 0.89, 0.913]
     for s in (-1, 1):
 
         def pane(y, t, sign=s):
@@ -591,22 +670,26 @@ def greenhouse():
             if VAN and i < 6:
                 continue
             ys = span(a, b, max(3, round((b - a) / step)))
-            if (HATCH or ESTATE) and i in (0, 1):
-                ys = sorted(
-                    set(
-                        ys + [y for y in span(screen_low, screen_high, [6, 3, 2][lod]) if a < y < b]
-                    )
-                )
+            if HATCH and i == 2:
+                ys = [mix(a, b, t * t) for t in span(0, 1, [10, 6, 3][lod])]
             if VAN and i in (8, 9):
                 levels = [0, 0.055, 0.57, 1]
                 for low_t, h in itertools.pairwise(levels):
                     model.grid(PAINT, ys, span(low_t, h, [3, 2, 1][lod]), pane, s < 0)
+                continue
+            if GATE and i in (0, 1):
+                model.grid(
+                    PAINT, ys, [0, 0.045, *span(0.081, 0.88, [6, 3, 1][lod]), 0.926, 1], pane, s < 0
+                )
                 continue
             if i in (0, 1, 8, 9):
                 model.grid(PAINT, ys, span(0, 1, [4, 2, 1][lod]), pane, s < 0)
                 continue
 
             def height(y, index=i):
+                if HATCH and index == 2:
+                    t = (y - stations[2]) / 220
+                    return 0.39 + 0.42 * sqrt(t * (2 - t))
                 return mix(
                     upper[index],
                     upper[index + 1],
@@ -635,6 +718,8 @@ def greenhouse():
             else [(stations[2], upper[2]), (-280, 0.92), (-170, 0.92), (890, 0.55)]
         ):
             tube(BLACK, [pane(y, t) for t in span(0, h, 8)], 13)
+        if HATCH:
+            tube(BLACK, [pane(-1240, t) for t in span(0, 0.823, 8)], 12)
         if ESTATE:
             # Rail feet follow the crowned roof rather than floating above it.
             track = span(-1470, 265, [18, 9, 4][lod])
@@ -666,14 +751,23 @@ def greenhouse():
         (341, 1075, GLASS),
         (1075, 1120, PAINT),
     ]:
-        if VAN:
+        if VAN or GATE:
             if b <= screen_high:
                 continue
             if a == screen_high:
                 a = rear_base
         ys = span(a, b, round((b - a) / step) + 2)
-        if (HATCH or ESTATE) and b <= screen_high:
-            ys = span(a, b, [6, 3, 2][lod])
+        if GATE and a == rear_base:
+            # Identical vertices along the full return, including the corner radius.
+            inner, outer = gate_columns()
+            half = [gate_section(u)[0] for u in [*inner, 730, *outer]]
+            model.grid(
+                PAINT,
+                [-u for u in half[:0:-1]] + half,
+                span(a, b, [23, 12, 5][lod]),
+                lambda u, y: top(y, u),
+            )
+            continue
         if mat == PAINT:
             model.grid(PAINT, cross(), ys, lambda u, y: top(y, u))
             continue
@@ -686,10 +780,9 @@ def greenhouse():
                 tube(BLACK, [top(y, u) for u in span(-0.932, 0.932, 26)], 12)
             for u in (-0.932, 0.932):
                 tube(BLACK, [top(y, u) for y in ys], 10)
-    if HATCH:
-        # Body-coloured roof lip and high-level stop strip.
-        oval(PAINT, (0, -1440, 1481), (632, 122, 29), 20, 0.45)
-        tube(TAIL, [(x, -1559, 1479) for x in (-270, 270)], 9)
+    if GATE:
+        for s in (-1, 1):
+            liftgate(s)
     # Upholstery, dashboard, steering rim and parcel shelf.
     oval(SEAL, (0, 734, 927), (802, 272, 82), 20, 0.42)
     if VAN:
@@ -811,6 +904,16 @@ def fascia(s, sign, edges):
         )
         x = min(560, u) + (width - 560) * sin(a)
         y = (reach - 39) * cos(a) + 39 * (1 - (min(u, 560) / 560) ** 2)
+        if GATE and not front:
+            # The lamp belt continues up into the rear screen, never a deck.
+            f, depth = gate_section(u)
+            r = max(0, min(1, (z - 545) / (h - 545)))
+            # Taper the shoulder into the pillar instead of following the
+            # saloon swage around the edge of the rear window.
+            target = f * (side(end, h) + 0.236 * (h - z))
+            x = mix(x, mix(target, f * side(end, z), max(0, (u - 970) / 230)), r * r * (3 - 2 * r))
+            if z > 545:
+                y = depth + (459 - 382) * (1 - r**1.6) * cos(a)
         # Flatten the integral plate mounting pad, blend into the bumper.
         pad = 510 if front else 637
         weight = max(0, min(1, (390 - u) / 110)) * max(0, min(1, (85 - abs(z - pad)) / 28))
@@ -852,6 +955,8 @@ def fascia(s, sign, edges):
         return (695 if front else 842) + 32 * t + 38 * sin(pi * t) + 12 * max(0, 1 - u / 390) ** 2
 
     def crown(u):
+        if GATE and not front:
+            return h
         if HATCH:
             return h - (1 - (u / 1200) ** 3) * (41 if front else 63)
         return h - (1 - (u / 1200) ** 3) * (72 if front else 98)
@@ -969,7 +1074,7 @@ def fascia(s, sign, edges):
         seam(us, joint)
 
     # Lamp and upper grille course. The wing carries on outboard of the lens.
-    lid = 732 if front else 390
+    lid = 732 if front or GATE else 390
     groove = [(-2, 0), (0, 10), (2, 0)]
 
     def deck_point(u, y):
@@ -1022,7 +1127,7 @@ def fascia(s, sign, edges):
                 well(lamp_us, bottom, brow, 48, True)
         else:
             strip(PAINT, us, bottom, brow, n=2)
-        if front:
+        if front or GATE:
             if a == lid:
                 us[0] += 2
             if b == lid:
@@ -1040,7 +1145,8 @@ def fascia(s, sign, edges):
 
         # Turn the bonnet/boot down over the top of the fascia. A narrow
         # folded return continues the lid edge from the glass to the lights.
-        model.grid(PAINT, us, span(0, 1, [7, 4, 2][lod]), cap, not flip)
+        if front or not GATE:
+            model.grid(PAINT, us, span(0, 1, [7, 4, 2][lod]), cap, not flip)
 
     for ring, heights in zip(boundary, edges, strict=True):
         stitch(ring, heights)
@@ -1111,6 +1217,10 @@ def fascia(s, sign, edges):
             for u in range(742, 1030, 58):
                 light(TAIL, u, u + 32, 0.29, 0.61, 17)
 
+    if GATE and not front:
+        if sign == 1:
+            plate(-1, 2304, 637)
+        return
     # Deck panel and recessed longitudinal shut line.
     start = 1120 if front else rear_base
     ys = span(start, end, max(2, round(abs(end - start) / step)))
