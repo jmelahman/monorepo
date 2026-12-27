@@ -27,8 +27,22 @@ inline constexpr double MaxSlopeDeg = 14.0;
 inline constexpr double HoofErrorM = 0.07;     // a hoof off the plane through the four
 inline constexpr double MinGroundM = 1.5;      // above the sea, which is at 0
 inline constexpr double MaxRiseM = 6.0;      // above or below the road: not down a cliff or up a crag
+inline constexpr double OpenM = 5.0;         // grass all round to here: no animal on bare ground
+inline constexpr int MinTurf = 8;            // cover plants in the 6 m square round each sample
 inline constexpr double SiteEveryM = 260.0;    // along each pasture road
 inline constexpr double StrideM = 0.79;        // Cow.json's stride_m
+
+// Turf(point) counts the cover plants round a point: the thinnest of the spot and eight round it.
+template <typename F> int OpenTurf(FPoint P, F&& Turf)
+{
+	int Least = Turf(P);
+	for (int I = 0; I < 8; ++I)
+	{
+		const double A = I * 0.7853981633974483;
+		Least = std::min(Least, Turf(FPoint{P.X + OpenM * std::cos(A), P.Y + OpenM * std::sin(A)}));
+	}
+	return Least;
+}
 
 inline bool Level(double GroundM, double RoadM) { return std::fabs(GroundM - RoadM) <= MaxRiseM; }
 
@@ -100,7 +114,7 @@ inline std::vector<FSite> Sites(const std::vector<FRoad>& Roads)
 			const double Side = Rng.Unit() < 0.5 ? -1.0 : 1.0;
 			S.Road = Road.Line[I];
 			S.Outward = {-Dy / Len * Side, Dx / Len * Side};
-			S.Offset = Rng.Range(RoadClearM + WanderM + 1.0, RoadClearM + WanderM + 14.0);
+			S.Offset = Rng.Range(RoadClearM + 2.0, RoadClearM + 8.0); // near enough to be in the rider's view
 			S.Count = Rng.Int(2, 5);
 			Out.push_back(S);
 		}

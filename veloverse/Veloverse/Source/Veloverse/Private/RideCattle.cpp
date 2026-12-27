@@ -242,6 +242,19 @@ void URideCattle::Gather(FRideCattleGroup& Group, const FVector& Centre) const
 		const bool bWater = IsWater(Name);
 		if (IsCover(Name) && !bWater)
 		{
+			if (const UInstancedStaticMeshComponent* Plants = Cast<UInstancedStaticMeshComponent>(Comp))
+			{
+				for (const int32 I : Plants->GetInstancesOverlappingSphere(Around.Center, Around.W, true))
+				{
+					FTransform To;
+					if (Plants->GetInstanceTransform(I, To, true))
+					{
+						const FVector At = To.GetLocation();
+						++Group.Turf.FindOrAdd(FIntPoint(FMath::FloorToInt32(At.X / 200), FMath::FloorToInt32(At.Y / 200)));
+						Group.Cover.Add(Static->GetFName());
+					}
+				}
+			}
 			continue;
 		}
 		if (const UInstancedStaticMeshComponent* Many = Cast<UInstancedStaticMeshComponent>(Comp))
@@ -345,7 +358,7 @@ void URideCattle::PlaceNext(FRideCattleGroup& Group, int32 Want)
 	const Cattle::FPoint P{C.X + Radius * FMath::Cos(Angle), C.Y + Radius * FMath::Sin(Angle)};
 	const double Yaw = Group.Rng.Range(-180, 180);
 	const bool bLie = !Group.Cows.IsEmpty() && Group.Rng.Unit() < 0.35;
-	bool bFree = Group.Roads.Clear(P, Cattle::RoadClearM + Cattle::WanderM);
+	bool bFree = Group.Roads.Clear(P, Cattle::RoadClearM); // each step is checked too
 	for (const FRideCow& Other : Group.Cows)
 	{
 		bFree &= FVector::Dist2D(Other.Spot, FVector(P.X * 100, P.Y * 100, 0)) >= Cattle::SpacingM * 100;
@@ -369,6 +382,22 @@ void URideCattle::PlaceNext(FRideCattleGroup& Group, int32 Want)
 	{
 		++Group.Hidden;
 	}
+	else if (Cattle::OpenTurf(P, [&Group](Cattle::FPoint At)
+	                          {
+		                          const int32 X = FMath::FloorToInt32(At.X / 2), Y = FMath::FloorToInt32(At.Y / 2);
+		                          int32 Count = 0;
+		                          for (int32 I = -1; I <= 1; ++I)
+		                          {
+			                          for (int32 J = -1; J <= 1; ++J)
+			                          {
+				                          Count += Group.Turf.FindRef(FIntPoint(X + I, Y + J));
+			                          }
+		                          }
+		                          return Count;
+	                          }) < Cattle::MinTurf)
+	{
+		++Group.Bare;
+	}
 	else if (const FVector At(P.X * 100, P.Y * 100, Z); Blocked(Group, At, &By))
 	{
 		Group.BlockedBy = By;
@@ -387,9 +416,16 @@ void URideCattle::PlaceNext(FRideCattleGroup& Group, int32 Want)
 	if (Group.bPlaced)
 	{
 		UE_LOG(LogRideCattle, Log,
-		       TEXT("RideCattle: site %llu took %d tries: %d near a road or another, %d off the landscape, %d occupied (%s), %d uneven, %d out of sight"),
+		       TEXT("RideCattle: site %llu took %d tries: %d near a road or another, %d off the landscape, %d occupied (%s), %d uneven, %d out of sight, %d on thin ground"),
 		       static_cast<unsigned long long>(S.Seed), Group.Tries, Group.NotClear, Group.NoGround, Group.Occupied,
-		       *Group.BlockedBy.ToString(), Group.Uneven, Group.Hidden);
+		       *Group.BlockedBy.ToString(), Group.Uneven, Group.Hidden, Group.Bare);
+		int32 Plants = 0;
+		for (const TPair<FIntPoint, int32>& Cell : Group.Turf)
+		{
+			Plants += Cell.Value;
+		}
+		UE_LOG(LogRideCattle, Log, TEXT("RideCattle: site %llu cover %d plants of %s"), static_cast<unsigned long long>(S.Seed),
+		       Plants, *FString::JoinBy(Group.Cover, TEXT(" "), [](const FName& N) { return N.ToString(); }));
 		if (Group.Cows.Num() < 2) // a lone animal is not a group: leave the site empty
 		{
 			for (FRideCow& Cow : Group.Cows)
@@ -404,6 +440,18 @@ void URideCattle::PlaceNext(FRideCattleGroup& Group, int32 Want)
 			UE_LOG(LogRideCattle, Log, TEXT("RideCattle: site %llu placed %d of %d at (%.0f, %.0f, %.0f)"),
 			       static_cast<unsigned long long>(S.Seed), Group.Cows.Num(), Want, Group.Cows[0].At.X,
 			       Group.Cows[0].At.Y, Group.Cows[0].At.Z);
+			if (const URideTrack* Ridden = Pawn->RiddenTrack())
+			{
+				for (const FRideCow& Cow : Group.Cows)
+				{
+					const float Along = Ridden->Nearest(Cow.At);
+					FVector On;
+					float Heading = 0.f;
+					Ridden->At(Along, On, Heading);
+					UE_LOG(LogRideCattle, Log, TEXT("RideCattle: head at %.0f m of the route, %.0f m right, %.1f m up"), Along / 100,
+					       FVector::DotProduct(Cow.At - On, FRotator(0, Heading + 90, 0).Vector()) / 100, (Cow.At.Z - On.Z) / 100);
+				}
+			}
 		}
 	}
 }
