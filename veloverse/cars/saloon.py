@@ -158,11 +158,6 @@ def dimensions(x, y, z, wheel=False):
             * max(0, min(1, (z - 540) / 405)) ** 1.5
             * min(1, max(0, (z - 738) / 180))
         )
-        y -= (
-            max(0, min(1, (-y - 1000) / 810))
-            * max(0, min(1, (z - 700) / 360))
-            * max(0, 366 - max(0, -y - 1840) * 0.81)
-        )
         z += max(0, min(1, (z - 745) / 300)) * 97
     if ESTATE and not wheel:
         # Extended cargo floor and swept D pillar.
@@ -271,6 +266,8 @@ def oval(mat, center, radii, n=16, power=1):
 
 
 def belt(y):
+    if VAN and y <= 0:
+        return 952
     return 952 - 0.028 * y - 0.000043 * max(0, y - 740) ** 2
 
 
@@ -286,6 +283,14 @@ def side(y, z):
             [(0, 907), (0.35, 905), (0.46, 911), (0.53, 912), (0.82, 888), (1, 822)],
             (z - 738) / (h - 738),
         )
+    if VAN:
+        # One shallow arc, from rolled sill to the cargo wall. Only the
+        # front wing transitions back to the nose section.
+        wall = 914 - 35 * ((z - 812) / 655) ** 2 - 20 * max(0, (243 - z) / 88) ** 2
+        blend = max(0, min(1, (y - 920) / 850))
+        if not blend:
+            return wall
+        x = mix(wall, x, blend * blend * (3 - 2 * blend))
     # Fade the sharp belt crease into a single radius before the wing
     # turns the corner. Keep the deck and wheel opening endpoints fixed.
     if y > 1510 and z > 738:
@@ -367,6 +372,8 @@ def flanks(s):
         )
 
     def rear(z):
+        if VAN:
+            return -945
         return curve(
             [
                 (155, -910),
@@ -382,9 +389,19 @@ def flanks(s):
         )
 
     def middle(z):
+        if VAN:
+            return -228
         return -179 - 51 * ((z - 155) / 883) ** 1.3
 
     def front(z):
+        if VAN:
+            # Draw the sweep in finished coordinates, then undo cowl advance.
+            t = max(0, (z - 548) / 490)
+            target = 906 + 319 * t * t * (3 - 2 * t)
+            y = target
+            for _ in range(4):
+                y = target / (dimensions(0, y, height(y, z))[1] / y)
+            return y
         return curve([(155, 945), (550, 950), (738, 940), (1038, 902)], z)
 
     def left(z):
@@ -428,11 +445,11 @@ def flanks(s):
         )
     if lod < 2:
         tube(GUN, [pt(y, 230, 2) for y in span(-992, 992, 12)], 5)
-        for y in (-941, -40):
+        for y in (-380, -40) if VAN else (-941, -40):
             z = belt(y) - 119
             x = side(y, z)
             oval(SEAL, (s * x, y, z), (5, 98, 21), 12, 0.65)
-            oval(PAINT, (s * (x + 9), y, z + 3), (16, 93, 13), 12, 0.58)
+            oval(SEAL if VAN else PAINT, (s * (x + 9), y, z + 3), (16, 93, 13), 12, 0.58)
             tube(CHROME, [(s * (x + 24), j, z + 5) for j in (y - 70, y + 70)], 2.8)
 
     return edges
@@ -482,11 +499,10 @@ if ESTATE:
 
 
 if VAN:
-    rear_base = -1840
+    rear_base = -END
     ROOF = [
-        (-1840, 834),
-        (-1750, 892),
-        (-1390, 915),
+        (-END, 935),
+        (-1390, 947),
         (-440, 951),
         (89, 942),
         (270, 905),
@@ -504,7 +520,7 @@ def cabin(y, t, s):
     width = side(y, belt(y))
     inset = mix(min(49, rise * 0.42) + rise * (0.158 if ESTATE else 0.236), 65, foot)
     if VAN:
-        inset = mix(min(65, rise * 0.25), 65, foot) + 54 * t**10 * min(1, rise / 580)
+        inset = mix(min(42, rise * 0.25), 65, foot) + 56 * t**16 * min(1, rise / 580)
     x = width - t * inset + (1 - foot) * min(11, rise * 0.08) * sin(t * pi)
     z = mix(belt(y) + t * rise, deck(y, x / width)[2], foot)
     if GATE:
@@ -602,41 +618,44 @@ def top(y, u):
     return (u * x, y, z + crown)
 
 
-def cargo():
-    # The rear edges of the body sides and the two doors share one section.
-    def door(u, t):
-        x, y, z = cabin(rear_base, t, 1)
-        return x * u, y, z + mix(deck(y, u)[2] - belt(y), top(y, u)[2] - cabin(y, 1, 1)[2], t)
+def cargo_rows():
+    return (
+        [0, 0.139, 0.145, 0.161, 0.167, 0.79, 0.796, 0.812, 0.818, 0.895, 0.94, 0.974, 1]
+        if lod < 2
+        else [0, 0.145, 0.161, 0.796, 0.812, 0.94, 1]
+    )
 
-    ts = [0, 0.15, 0.69, 0.85, 0.94, 1] if lod < 2 else [0, 0.85, 1]
+
+def cargo():
+    # Straight slider returns share the lower door boundaries. The stamped
+    # fields use close support courses either side of each bevel.
     for s in (-1, 1):
-        model.grid(PAINT, span(0.003 * s, s, [14, 7, 3][lod]), ts, door, s < 0)
 
         def panel(y, t, s=s):
             x, y, z = cabin(y, t, s)
-            pressing = min(
-                1, max(0, min((y + 1700) / 35, (-340 - y) / 35, (t - 0.13) * 25, (0.84 - t) * 25))
-            )
-            return x - s * pressing * 17, y, z
+            edge = min(y + 1770, -320 - y, abs(y + 945) - 53, (t - 0.145) * 940, (0.812 - t) * 940)
+            return x - s * min(14, max(0, edge)), y, z
 
-        for a, b in [(rear_base, -1239), (-1234, -231), (-226, -170)]:
-            ys = sorted(
-                set(
-                    span(a, b, [8, 5, 1][lod])
-                    + [y for y in (-1700, -1665, -375, -340) if a < y < b]
+        ts = cargo_rows()
+        for a, b in [(rear_base, -947), (-943, -230), (-226, -170)]:
+            ys = [a, b]
+            for edge, sign in [(-1770, 1), (-998, -1), (-892, 1), (-320, -1)]:
+                ys.extend(
+                    edge + sign * d
+                    for d in ([-5, 0, 14, 19] if lod < 2 else [0, 14])
+                    if a < edge + sign * d < b
                 )
-            )
-            model.grid(
-                PAINT, ys, [0, 0.13, 0.17, 0.80, 0.84, 0.94, 1] if lod < 2 else ts, panel, s < 0
-            )
+            model.grid(PAINT, sorted(ys), ts, panel, s < 0)
+        for y in (-945, -228):
+
+            def gap(p, t, y=y, s=s):
+                x, cy, z = cabin(y + p[0], t, s)
+                return x - s * p[1], cy, z
+
+            model.grid(SEAL, [(-2, 0), (0, 10), (2, 0)], ts, gap, s < 0, False)
         if lod < 2:
-            for y in (-1237, -228):
-                tube(SEAL, [panel(y, t) for t in span(0, 0.92, 15)], 3.2)
-            tube(SEAL, [panel(y, 0.92) for y in span(-1237, -228, 16)], 3.2)
-            tube(GUN, [panel(y, 0.08) for y in span(-1780, -395, 16)], 16)
-            for t in (0.18, 0.75):
-                x, y, z = door(s * 0.93, t)
-                oval(GUN, (x, y, z), (45, 14, 25), 10, 0.45)
+            tube(SEAL, [panel(y, 0.895) for y in span(-945, -228, 10)], 3)
+            tube(GUN, [panel(y, 0.07) for y in span(-1825, -990, 12)], 16)
         model.grid(
             SEAL,
             span(-990, 990, [20, 10, 3][lod]),
@@ -644,9 +663,6 @@ def cargo():
             lambda y, z, s=s: (s * (side(y, z) + (5 if z in (392, 475) else 17)), y, z),
             s < 0,
         )
-    tube(BLACK, [door(0, t) for t in ts], 5)
-    tube(TAIL, [door(u, 0.96) for u in span(-0.28, 0.28, 8)], 13)
-    oval(SEAL, (127, rear_base, 1170), (95, 25, 37), 12, 0.48)
 
 
 def greenhouse():
@@ -866,9 +882,13 @@ def registrations():
     return image
 
 
-def plate(s, y, z):
+def plate(s, y, z, offset=0):
     def point(x, h, d=0):
-        return (-s * x / (0.95 if HATCH else 1), s * (y + d), z + h / (0.92 if HATCH else 1))
+        return (
+            offset - s * x / (0.95 if HATCH else 1),
+            s * (y + d),
+            z + h / (0.92 if HATCH else 1),
+        )
 
     model.grid(PLATE, [-260, 260], [-55, 55], point)
     if lod < 2:
@@ -885,6 +905,18 @@ def fascia(s, sign, edges):
     h = belt(end)
 
     def skin(u, z, d=0):
+        if VAN and not front:
+            # Constant-radius rear corners with a broad flat door opening.
+            a = max(0, u - 676) * pi / 1048
+            t = max(0, (z - h) / ROOF[0][1])
+            w = side(end, z) if not t else cabin(end, t, 1)[0]
+            x = min(676, u) + (w - 676) * sin(a)
+            reach = 420 - 39 * t * t
+            if z < 550:
+                reach += curve(
+                    [(155, -96), (215, -25), (360, 38), (489, 44), (530, 37), (550, 0)], z
+                )
+            return sign * (x - d * sin(a)), end - (reach - d) * cos(a), z
         a = max(0, u - 560) * pi / 1280
         width = mix(900, side(end, z), (u / 1200) ** 4)
         reach = curve(
@@ -931,6 +963,9 @@ def fascia(s, sign, edges):
         return 441 - 56 * min(1, u / 645) ** 5 if front else 302 - 47 * min(1, u / 870) ** 3
 
     def joint(u):
+        if VAN and not front:
+            t = max(0, (u - 705) / 495)
+            return 550 + 176 * t * t * (3 - 2 * t)
         t = u / 1200
         return 583 + 37 * t**2 if front else 550 + 176 * t**4 * (5 - 4 * t)
 
@@ -1073,6 +1108,59 @@ def fascia(s, sign, edges):
         strip(PAINT, us, sill if front else lambda u: 378, lambda u: joint(u) - 2, n=[6, 3, 1][lod])
         seam(us, joint)
 
+    if VAN and not front:
+        # Two full-height doors, fixed vertical lamp towers and a continuous
+        # roof return. No transverse join at the waist or parcel shelf.
+        stitch(boundary[0], edges[0])
+        roof = h + ROOF[0][1]
+        # Share the exact cargo-wall courses so there is no T crack at
+        # the side tangent, especially where the roof starts to roll.
+        zs = sorted({552, 670, 750, 1660} | {h + t * ROOF[0][1] for t in cargo_rows()})
+        door = span(3, 673, [15, 8, 4][lod])
+        model.grid(PAINT, door, zs, skin, flip)
+        for points in [[(0, 10), (3, 0)], [(673, 0), (676, 10), (679, 0)]]:
+            model.grid(SEAL, points, zs, lambda p, z: skin(p[0], z, p[1]), flip, False)
+        for a, b in [(679, 751), (751, 994), (994, 1200)]:
+            us = samples(a, b)
+            model.grid(
+                PAINT,
+                us,
+                span(0, 1, [4, 2, 1][lod]),
+                lambda u, t: skin(u, mix(joint(u) + 2, 750, t)),
+                flip,
+            )
+            if a == 751:
+                well(us, lambda u: 750, lambda u: 1660, 34, True)
+                for lo, r, mat in [
+                    (780, 903, TAIL),
+                    (936, 1030, WHITE),
+                    (1050, 1130, AMBER),
+                    (1150, 1628, TAIL),
+                ]:
+                    strip(mat, samples(774, 972), lambda u, lo=lo: lo, lambda u, r=r: r, 14, 4)
+                if lod < 2:
+                    strip(TAIL, samples(788, 828), lambda u: 1175, lambda u: 1602, 8, 4)
+                    strip(TAIL, samples(910, 950), lambda u: 1175, lambda u: 1602, 8, 4)
+            else:
+                model.grid(PAINT, us, [z for z in zs if 750 <= z <= 1660], skin, flip)
+            model.grid(PAINT, us, [z for z in zs if z >= 1660], skin, flip)
+
+        def header(u, t):
+            x, y, z = skin(u, roof)
+            fraction = x / cabin(end, 1, 1)[0]
+            return x, mix(y, end, t), mix(z, top(end, fraction)[2], 1 - (1 - t) ** 3)
+
+        model.grid(PAINT, samples(0, 1200), span(0, 1, [6, 3, 1][lod]), header, flip)
+        tube(SEAL, [skin(u, roof - 15) for u in door], 3)
+        tube(TAIL, [skin(u, roof - 48, -6) for u in span(0, 241, 6)], 13)
+        if lod < 2:
+            for z in (692, 1710):
+                oval(GUN, skin(676, z, -6), (57, 19, 26), 10, 0.46)
+        if sign == 1:
+            plate(-1, 2284, 637, -335)
+            oval(SEAL, skin(112, 880, -7), (80, 24, 32), 12, 0.54)
+        return
+
     # Lamp and upper grille course. The wing carries on outboard of the lens.
     lid = 732 if front or GATE else 390
     groove = [(-2, 0), (0, 10), (2, 0)]
@@ -1194,10 +1282,6 @@ def fascia(s, sign, edges):
                     )
 
                 model.grid(mat, span(0, 2 * pi, [16, 9, 5][lod]), [0.001, 1], projector, not flip)
-    elif VAN:
-        for u in (412, 755, 920):
-            light(TAIL, u, u + 141, 0.13, 0.88, 12)
-        light(WHITE, 577, 732, 0.16, 0.83, 14)
     elif ESTATE:
         for t in (0.16, 0.4, 0.64):
             light(TAIL, 411, 1040, t, t + 0.13, 13)
@@ -1356,17 +1440,36 @@ def wheel():
         GUN,
         [(-95, 232), (-95, 212), (92, 212), (110, 220)] if not lod else [(-95, 232), (108, 214)],
     )
+    if VAN:
+        # Pressed steel disc and small centre cap, not a polished alloy.
+        lathe(
+            (0.27, 0.285, 0.30, 0.29),
+            [(105, 0.01), (105, 85), (96, 132), (76, 178), (97, 210), (108, 218)]
+            if lod < 2
+            else [(105, 0.01), (97, 210), (108, 218)],
+        )
+        lathe(SEAL, [(112, 0.01), (112, 70), (104, 78)], count // 2)
+        if lod < 2:
+            for a in span(0, 2 * pi, 12)[:-1]:
+
+                def vent(theta, r, a=a):
+                    radius = 164 + 19 * r * cos(theta)
+                    angle = a + 0.148 * r * sin(theta)
+                    return 98 - (radius - 132) * 0.39, radius * cos(angle), radius * sin(angle)
+
+                model.grid(BLACK, span(0, 2 * pi, 12 if lod == 0 else 6), [0.001, 1], vent, True)
+        return
     lathe(GUN, [(51, 0.01), (51, 181)])
     if not lod:
         lathe((0.25, 0.243, 0.224, 0.31), [(52, 92), (52, 173)])
     lathe(SEAL, [(-87, 210), (-87, 0.01)])
     lathe(GUN, [(95, 0.01), (95, 75), (48, 86)])
     lathe(CHROME, [(99, 0.01), (99, 32)], count // 2)
-    for a in span(0, 2 * pi, 8 if VAN else 7 if HATCH else 6 if ESTATE else 5)[:-1]:
+    for a in span(0, 2 * pi, 7 if HATCH else 6 if ESTATE else 5)[:-1]:
         if not lod:
             for x, r, m in [(97, 14, SEAL), (101, 8, CHROME)]:
                 lathe(m, [(x, 0.01), (x, r), (91, r)], 8, 52 * cos(a), 52 * sin(a))
-        for s in (1,) if HATCH or ESTATE or VAN else (-1, 1):
+        for s in (1,) if HATCH or ESTATE else (-1, 1):
             # Split spokes with a milled face and bevels into charcoal flanks.
             def spoke(p, q, s=s, a=a):
                 r, width, offset, x = p
@@ -1380,8 +1483,6 @@ def wheel():
                 (166, 12, 0.275, 110),
                 (224, 16, 0.32, 109),
             ]
-            if VAN:
-                rows = [(62, 26, 0, 94), (148, 46, 0, 111), (225, 27, 0, 108)]
             if ESTATE:
                 rows = [(62, 40, 0, 94), (118, 27, 0, 109), (186, 34, 0, 114), (225, 40, 0, 110)]
             if HATCH:
@@ -1493,8 +1594,8 @@ def photo(sc, name, prefix=""):
     cam.data.lens = 29
     if name in ("head_on", "tail_on"):
         x, y = 0, 1 if name == "head_on" else -1
-        cam.data.lens = 33
-        target = (0, y * 1.2, 0.72)
+        cam.data.lens = 27 if VAN else 33
+        target = (0, y * 1.2, 0.97 if VAN else 0.72)
     elif name == "side":
         x, y = 1, 0
     elif name == "rear":

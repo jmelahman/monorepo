@@ -6,7 +6,7 @@ Blender invocation starts with an empty scene. No downloads or Unreal needed.
 ```sh
 for car in Saloon Taxi Hatch Estate Van; do
     timeout 180 nix develop -c blender -b --factory-startup --python-exit-code 1 \
-        -P cars/saloon.py -- "$OUT/$car" --car "$car" front side rear mid
+        -P cars/saloon.py -- "$OUT/$car" --car "$car" front side rear tail_on mid
     timeout 60 nix develop -c blender -b --factory-startup --python-exit-code 1 \
         -P cars/check.py -- "$OUT/$car"
 done
