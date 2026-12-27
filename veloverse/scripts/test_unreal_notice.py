@@ -41,3 +41,19 @@ def test_packaging_scripts_reference_unreal_notice():
         text = (REPO / rel).read_text(encoding="utf-8")
         assert "unreal_notice.txt" in text, rel
         assert "NOTICES.txt" in text, rel
+
+
+def test_windows_vm_gets_every_file_the_build_reads():
+    """vm_package.sh sends the VM only what it lists; a missing file fails after the whole build."""
+    build = (HERE / "windows" / "build.ps1").read_text(encoding="utf-8")
+    package = (HERE / "windows" / "vm_package.sh").read_text(encoding="utf-8")
+    listed = re.search(r"^send_commit \\\n((?:.*\\\n)*.*)$", package, re.MULTILINE)
+    assert listed, "no send_commit list in vm_package.sh"
+    sent = listed[1].replace("\\", " ").split()
+
+    # Every use of $Repo but its assignment must be a path this can read.
+    uses = re.findall(r"\$Repo\b(?!\s*=)(?:\\([^\s\"']+))?", build)
+    assert uses and all(uses), "build.ps1 uses $Repo in a way this test can't follow"
+    read = {use.replace("\\", "/") for use in uses} | {"scripts/windows/build.ps1"}
+    missing = sorted(p for p in read if not any(p == s or p.startswith(f"{s}/") for s in sent))
+    assert not missing, f"vm_package.sh doesn't send: {missing}"

@@ -149,6 +149,7 @@ send_commit \
 	Veloverse/Fonts \
 	Veloverse/Content/Audio \
 	scripts/windows/build.ps1 \
+	scripts/unreal_notice.txt \
 	.ai/release-notes.md
 
 gq=$(ps_quote "$guest")
