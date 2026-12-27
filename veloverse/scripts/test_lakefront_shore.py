@@ -89,3 +89,25 @@ def test_the_ground_under_the_lighthouse_stays(mwl, monkeypatch):
     under = np.hypot(x - spot[0], y - spot[1]) <= mwl.LIGHT_KEEP
     step = np.where((y >= mwl.REVET_IN) & (y <= mwl.REVET_OUT), -1.6, before)
     np.testing.assert_allclose(h[under], step[under])
+
+
+def test_what_stands_on_a_beach_is_lifted_with_it(monkeypatch, tmp_path):
+    monkeypatch.setenv("OC_PLAN", str(tmp_path))
+    monkeypatch.setenv("OC_RIDE_OUT", str(tmp_path))
+    monkeypatch.setenv("OC_SRC", str(tmp_path))
+    mf = pytest.importorskip("make_features")
+
+    class Ground:
+        lift = 1.5
+
+        def at(self, a, x, y):
+            return np.where(x > 0, a, 0.0)
+
+        def z(self, x, y):
+            return np.zeros_like(x)
+
+    on = ["LakePark", "tree", 100.0, 0.0, -10.0, 90.0]
+    footing = ["Quay", "Cube", 100.0, 0.0, -400.0, 0.0]
+    off = ["LakePark", "tree", -100.0, 0.0, -10.0, 90.0]
+    out = mf.seat_beach([on, footing, off], Ground())
+    assert out == [["LakePark", "tree", 100.0, 0.0, 140.0, 90.0], footing, off]

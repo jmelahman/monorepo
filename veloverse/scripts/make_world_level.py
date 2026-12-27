@@ -2686,6 +2686,9 @@ def main():
     del dist
     q = np.clip(np.round(32768 + h * 100 * 128 / mi.Z_SCALE), 0, 65535).astype("<u2")
     q.tofile(f"{OUT}/height.r16")
+    # make_features places on the step too; sunk scraps stay sunk.
+    np.save(f"{OUT}/shore_lift.npy", np.maximum(h - tree_h, 0).astype(np.float32))
+    del tree_h
     del q
     Image.fromarray(small).save(f"{OUT}/layers.png")
     # The road distance map from the edges (open), the pads' cores (loose points) and their

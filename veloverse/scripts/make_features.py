@@ -159,6 +159,12 @@ class Ground:
         q = np.fromfile(f"{SRC}/height.r16", dtype="<u2").reshape(n, n)
         self.h = ((q.astype(np.float32) - 32768) * info["z_scale"] / 128 / 100).astype(np.float32)
         self.n = n
+        # The lakefront's beaches (make_world_level's shore_lift.npy, m) are taken off: things
+        # are placed as on a plain step, so a beach neither grows park trees nor redraws every
+        # scatter after it. seat_beach() then lifts what stands on one.
+        lift = f"{SRC}/shore_lift.npy"
+        self.lift = np.load(lift) if os.path.exists(lift) else np.zeros_like(self.h)
+        self.h -= self.lift
         # Shore distance on land, and the slope.
         land = self.h > 0.3
         self.inland = (ndimage.distance_transform_edt(land) * self.spacing).astype(np.float32)
@@ -4792,14 +4798,32 @@ def shore_distance(g):
     out[..., 0] = 255
     out[..., 1] = 255
     n = g.n
-    r_ch = np.clip(np.round(g.sea / 45.0 * 255.0), 0, 255).astype(np.uint8)
-    g_ch = np.clip(np.round(np.maximum(0.0, -g.h) / 6.0 * 255.0), 0, 255).astype(np.uint8)
-    b_ch = np.where(g.h < 1.5, 255, 0).astype(np.uint8)
+    h = g.h + g.lift  # the water's edge as built, beaches and all
+    sea = ndimage.distance_transform_edt(h <= 0.3) * g.spacing
+    r_ch = np.clip(np.round(sea / 45.0 * 255.0), 0, 255).astype(np.uint8)
+    g_ch = np.clip(np.round(np.maximum(0.0, -h) / 6.0 * 255.0), 0, 255).astype(np.uint8)
+    b_ch = np.where(h < 1.5, 255, 0).astype(np.uint8)
     out[:n, :n, 0] = r_ch
     out[:n, :n, 1] = g_ch
     out[:n, :n, 2] = b_ch
     Image.fromarray(out).save(f"{SRC}/shore_dist.png")
     print(f"{SRC}/shore_dist.png written ({n}x{n} padded to {size})", flush=True)
+
+
+def seat_beach(items, g):
+    """`items` ([group, mesh, x, y, z, ...], cm) with those that stood within 2 m of the stepped
+    ground raised with the beach under them. Quay footings and the like, further off, stay."""
+    if not items:
+        return items
+    x = np.array([r[2] for r in items]) / 100.0
+    y = np.array([r[3] for r in items]) / 100.0
+    z = np.array([r[4] for r in items]) / 100.0
+    up = g.at(g.lift, x, y)
+    move = (up > 0.05) & (np.abs(z - g.z(x, y)) <= 2.0)
+    return [
+        [*r[:4], round(r[4] + float(u) * 100, 1), *r[5:]] if m else r
+        for r, u, m in zip(items, up, move, strict=True)
+    ]
 
 
 def _copy_world_prop(out, name):
@@ -8352,6 +8376,7 @@ def main(allow_guardrail_fallback=False):
     out.items = seat_rest(closed_banks(out.items, out.meshes), g, bio)
     out.meshes.setdefault(f"{WINTER_ROCKS}/SM_Rock_12", f"{WINTER_ROCKS}/SM_Rock_12")
     out.items = clear_road(out.items, out.meshes, g)
+    out.items = seat_beach(out.items, g)
     out.items.sort(key=lambda r: (r[0], r[1]))
     with open(f"{SRC}/features.json", "w") as f:
         json.dump(
