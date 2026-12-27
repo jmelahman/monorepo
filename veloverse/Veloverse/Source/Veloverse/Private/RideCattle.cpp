@@ -264,7 +264,7 @@ bool URideCattle::GrassKnown(FRideCattleGroup& Group, const FVector& Centre) con
 		if (It->GetWorld() == Pawn->GetWorld() && It->IsRegistered() && It->Bounds.GetBox().Intersect(Spots))
 		{
 			Group.Ground.Add(*It);
-			bKnown &= It->GrassData->HasValidData();
+			bKnown &= It->GrassData->NumElements >= 0;
 		}
 	}
 	return bKnown && !Group.Ground.IsEmpty();
@@ -409,7 +409,7 @@ void URideCattle::PlaceNext(FRideCattleGroup& Group, int32 Want, const FVector& 
 	// Checked before every spot: the maps can be dropped again while the rider rides away.
 	bool bReady = true;
 	if (Group.Ground.IsEmpty() || Group.Ground.ContainsByPredicate([](const TWeakObjectPtr<ULandscapeComponent>& G)
-	                                                              { return !G.IsValid() || !G->GrassData->HasValidData(); }))
+	                                                              { return !G.IsValid() || G->GrassData->NumElements < 0; }))
 	{
 		double Z = 0.0;
 		bReady = (Ground(FVector2D(Middle), GuessZ, Z) || Ground(FVector2D(S.Road.X, S.Road.Y) * 100, GuessZ, Z)) &&
