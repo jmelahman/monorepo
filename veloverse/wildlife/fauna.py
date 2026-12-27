@@ -271,7 +271,75 @@ def render(family):
         bpy.ops.render.render(write_still=True)
 
 
-class Sheep(Animal):
+class Grazer(Animal):
+    def eye(self, x, y, z, s):
+        self.oval("head", ink, (x, y, z), (0.029, 0.016, 0.023))
+        self.oval("head", black, (x + 0.006, y + 0.009 * s, z), (0.018, 0.01, 0.016))
+        self.oval("head", cream, (x + 0.011, y + 0.018 * s, z + 0.007), (0.004, 0.003, 0.004), 8)
+
+    def legs(self, length, width, height, skin):
+        self.height = height
+        for index, (end, side) in enumerate(((1, 1), (-1, -1), (1, -1), (-1, 1))):
+            x, y = end * length, side * width
+            foot = f"foot{index}"
+            self.joints[foot] = ((x, y, 0), "root")
+            blend = {foot: 0.53, "body": 0.47}
+            self.loft(
+                [foot, foot, foot, blend, blend, "body", "body"],
+                skin,
+                [
+                    (x, y, 0.045, 0.031, 0.027),
+                    (x - 0.012, y, 0.102, 0.033, 0.027),
+                    (x, y, height * 0.31, 0.026, 0.023),
+                    (x - 0.036, y, height * 0.48, 0.044, 0.032),
+                    (x - 0.03, y, height * 0.56, 0.04, 0.033),
+                    (x + 0.015 * end, y, height * 0.83, 0.079 if end > 0 else 0.102, 0.065),
+                    (x, y, height, 0.08, 0.071),
+                ],
+                axis="z",
+            )
+            for toe in (-1, 1):
+                self.loft(
+                    foot,
+                    ink,
+                    [
+                        (x + 0.016, y + toe * 0.017, 0, 0.054, 0.016),
+                        (x + 0.014, y + toe * 0.017, 0.031, 0.05, 0.018),
+                        (x, y + toe * 0.013, 0.065, 0.031, 0.015),
+                    ],
+                    10,
+                    axis="z",
+                )
+
+    def pose(self, clip, t):
+        graze = clip == "Graze"
+        walk = clip in ("Step", "Walk")
+        turn = 0.24 * sin(t + 0.5 * sin(t)) if not walk else 0.04 * sin(t)
+        nod = sin(2 * t + 0.6 * sin(t))
+        pitch = 1.46 + 0.025 * nod if graze else 0.08 * nod - 0.09 * cos(t)
+        head = 0.94 + 0.034 * sin(5 * t) if graze else 0.04 + 0.08 * sin(2 * t - 0.48)
+        if clip == "Look":
+            lift = ((1 + cos(t + 0.48 * sin(t))) / 2) ** 3
+            pitch += (1.46 - pitch) * lift
+            head += (0.94 - head) * lift**1.25
+        pose = {
+            "neck": ((0, pitch, turn * 0.44), (0, 0, 0)),
+            "head": ((0, head - pitch, turn), (0, 0, 0)),
+        }
+        if walk:
+            pose["body"] = ((0.03 * cos(t), 0, 0), (0, 0.018 * cos(t), 0.015 * sin(2 * t)))
+            for i, offset in enumerate((0, 0.75, 0.5, 0.25)):
+                phase = (t / tau + offset) % 1
+                swing = max(0, (phase - 0.625) / 0.375)
+                dx = 0.5 - phase / 0.625 + 1.6 * (swing**2 * (3 - 2 * swing))
+                pose[f"foot{i}"] = (
+                    (0, 0, 0),
+                    (0.48 * self.height * dx, 0, 0.083 * sin(pi * swing) ** 2),
+                )
+        return pose
+
+
+class Sheep(Grazer):
     clips: ClassVar = {"Graze": 144, "Look": 120, "Step": 60}
 
     def __init__(self, lamb, dark):
@@ -340,69 +408,3 @@ class Sheep(Animal):
             )
             self.oval("head", "88695a", (0.571, s * 0.193, 0.894), (0.018, 0.041, 0.023))
         self.legs(0.344, 0.125, 0.6, skin)
-
-    def eye(self, x, y, z, s):
-        self.oval("head", ink, (x, y, z), (0.029, 0.016, 0.023))
-        self.oval("head", black, (x + 0.006, y + 0.009 * s, z), (0.018, 0.01, 0.016))
-        self.oval("head", cream, (x + 0.011, y + 0.018 * s, z + 0.007), (0.004, 0.003, 0.004), 8)
-
-    def legs(self, length, width, height, skin):
-        self.height = height
-        for index, (end, side) in enumerate(((1, 1), (-1, -1), (1, -1), (-1, 1))):
-            x, y = end * length, side * width
-            foot = f"foot{index}"
-            self.joints[foot] = ((x, y, 0), "root")
-            blend = {foot: 0.53, "body": 0.47}
-            self.loft(
-                [foot, foot, foot, blend, blend, "body", "body"],
-                skin,
-                [
-                    (x, y, 0.045, 0.031, 0.027),
-                    (x - 0.012, y, 0.102, 0.033, 0.027),
-                    (x, y, height * 0.31, 0.026, 0.023),
-                    (x - 0.036, y, height * 0.48, 0.044, 0.032),
-                    (x - 0.03, y, height * 0.56, 0.04, 0.033),
-                    (x + 0.015 * end, y, height * 0.83, 0.079 if end > 0 else 0.102, 0.065),
-                    (x, y, height, 0.08, 0.071),
-                ],
-                axis="z",
-            )
-            for toe in (-1, 1):
-                self.loft(
-                    foot,
-                    ink,
-                    [
-                        (x + 0.016, y + toe * 0.017, 0, 0.054, 0.016),
-                        (x + 0.014, y + toe * 0.017, 0.031, 0.05, 0.018),
-                        (x, y + toe * 0.013, 0.065, 0.031, 0.015),
-                    ],
-                    10,
-                    axis="z",
-                )
-
-    def pose(self, clip, t):
-        graze = clip == "Graze"
-        walk = clip in ("Step", "Walk")
-        turn = 0.24 * sin(t + 0.5 * sin(t)) if not walk else 0.04 * sin(t)
-        nod = sin(2 * t + 0.6 * sin(t))
-        pitch = 1.46 + 0.025 * nod if graze else 0.08 * nod - 0.09 * cos(t)
-        head = 0.94 + 0.034 * sin(5 * t) if graze else 0.04 + 0.08 * sin(2 * t - 0.48)
-        if clip == "Look":
-            lift = ((1 + cos(t + 0.48 * sin(t))) / 2) ** 3
-            pitch += (1.46 - pitch) * lift
-            head += (0.94 - head) * lift**1.25
-        pose = {
-            "neck": ((0, pitch, turn * 0.44), (0, 0, 0)),
-            "head": ((0, head - pitch, turn), (0, 0, 0)),
-        }
-        if walk:
-            pose["body"] = ((0.03 * cos(t), 0, 0), (0, 0.018 * cos(t), 0.015 * sin(2 * t)))
-            for i, offset in enumerate((0, 0.75, 0.5, 0.25)):
-                phase = (t / tau + offset) % 1
-                swing = max(0, (phase - 0.625) / 0.375)
-                dx = 0.5 - phase / 0.625 + 1.6 * (swing**2 * (3 - 2 * swing))
-                pose[f"foot{i}"] = (
-                    (0, 0, 0),
-                    (0.48 * self.height * dx, 0, 0.083 * sin(pi * swing) ** 2),
-                )
-        return pose
