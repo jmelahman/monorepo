@@ -2,11 +2,13 @@
 
 #include "Animation/AnimSequence.h"
 #include "Animation/Skeleton.h"
+#include "Camera/PlayerCameraManager.h"
 #include "Components/InstancedStaticMeshComponent.h"
 #include "Components/PoseableMeshComponent.h"
 #include "Engine/SkeletalMesh.h"
 #include "Engine/StaticMesh.h"
 #include "Engine/World.h"
+#include "GameFramework/PlayerController.h"
 #include "LandscapeComponent.h"
 #include "RidePawn.h"
 #include "RideTrack.h"
@@ -18,11 +20,8 @@ namespace Cattle = Veloverse::Cattle;
 
 namespace
 {
-constexpr double CowSwitchM = 15.0; // Cow.json's switches_m, with a metre either side
-
 Cattle::FPoint Point(const FVector& Cm) { return {Cm.X / 100.0, Cm.Y / 100.0}; }
 
-// Ground cover an animal stands in.
 // How much of the landscape at a point grows a field's grass, 0 to 255, from the maps the grass is grown from.
 int32 Turf(const FRideCattleGroup& Group, Cattle::FPoint P)
 {
@@ -56,6 +55,7 @@ int32 Turf(const FRideCattleGroup& Group, Cattle::FPoint P)
 	return 0;
 }
 
+// Ground cover an animal stands in.
 bool IsCover(const FString& Name)
 {
 	for (const TCHAR* Word : {TEXT("Grass"), TEXT("Heather"), TEXT("Flower"), TEXT("Fern"), TEXT("Clover")})
@@ -245,10 +245,48 @@ bool URideCattle::Stand(const FVector& At, double Yaw, double& OutZ, FRotator& O
 	return S.bOk;
 }
 
-void URideCattle::Gather(FRideCattleGroup& Group, const FVector& Centre) const
+namespace
 {
-	constexpr double Reach = 2900; // cm: the spots, their walks and a tree's crown
-	const FSphere Around(Centre, Reach);
+constexpr double GatherReach = 2900; // cm: the spots, their walks and a tree's crown
+constexpr double SpotReach = 1800;   // cm: the spots and the open ground round them
+constexpr double GatherSliceMs = 1.0;
+} // namespace
+
+// Whether the grass maps under a site are built: they are made near the camera and dropped again,
+// so a piece without them says nothing about its ground.
+bool URideCattle::GrassKnown(FRideCattleGroup& Group, const FVector& Centre) const
+{
+	Group.Ground.Reset();
+	bool bKnown = true;
+	const FBox Spots(Centre - FVector(SpotReach, SpotReach, 1e6), Centre + FVector(SpotReach, SpotReach, 1e6));
+	for (TObjectIterator<ULandscapeComponent> It; It; ++It)
+	{
+		if (It->GetWorld() == Pawn->GetWorld() && It->IsRegistered() && It->Bounds.GetBox().Intersect(Spots))
+		{
+			Group.Ground.Add(*It);
+			bKnown &= It->GrassData->HasValidData();
+		}
+	}
+	return bKnown && !Group.Ground.IsEmpty();
+}
+
+bool URideCattle::Gather(FRideCattleGroup& Group, const FVector& Centre) const
+{
+	const double Began = FPlatformTime::Seconds();
+	const FSphere Around(Centre, GatherReach);
+	const FBox Near(Centre - FVector(GatherReach), Centre + FVector(GatherReach));
+	if (Group.NextMesh == INDEX_NONE)
+	{
+		Group.NextMesh = 0;
+		for (TObjectIterator<UStaticMeshComponent> It; It; ++It)
+		{
+			if (It->GetWorld() == Pawn->GetWorld() && It->IsRegistered() && It->GetStaticMesh() &&
+			    It->GetOwner() != Pawn && It->Bounds.GetBox().Intersect(Near))
+			{
+				Group.Meshes.Add(*It);
+			}
+		}
+	}
 	auto Add = [&](const FTransform& To, const UStaticMesh* Static)
 	{
 		const FBox Box = Static->GetBoundingBox();
@@ -263,24 +301,11 @@ void URideCattle::Gather(FRideCattleGroup& Group, const FVector& Centre) const
 		const FVector Half = Box.GetExtent() * FVector(Keep, Keep, 1);
 		Group.Obstacles.push_back({To, FBox(Mid - Half, Mid + Half), Cattle::HalfLengthM * 100, Static->GetFName()});
 	};
-	TSet<FName> Layers;
-	for (TObjectIterator<ULandscapeComponent> It; It; ++It)
+	while (Group.NextMesh < Group.Meshes.Num() && (FPlatformTime::Seconds() - Began) * 1000 < GatherSliceMs)
 	{
-		if (It->GetWorld() == Pawn->GetWorld() && It->IsRegistered() &&
-		    It->Bounds.GetBox().Intersect(FBox(Centre - FVector(Reach), Centre + FVector(Reach))))
-		{
-			Group.Ground.Add(*It);
-			It->GrassData->WeightOffsets.GetKeys(Layers);
-		}
-	}
-	UE_LOG(LogRideCattle, Log, TEXT("RideCattle: %d landscape pieces, grass %s"), Group.Ground.Num(),
-	       *FString::JoinBy(Layers, TEXT(","), [](const FName& N) { return N.ToString(); }));
-	for (TObjectIterator<UStaticMeshComponent> It; It; ++It)
-	{
-		const UStaticMeshComponent* Comp = *It;
-		const UStaticMesh* Static = Comp->GetStaticMesh();
-		if (Comp->GetWorld() != Pawn->GetWorld() || !Comp->IsRegistered() || !Static || Comp->GetOwner() == Pawn ||
-		    !Comp->Bounds.GetBox().Intersect(FBox(Centre - FVector(Reach), Centre + FVector(Reach))))
+		const UStaticMeshComponent* Comp = Group.Meshes[Group.NextMesh++].Get();
+		const UStaticMesh* Static = Comp ? Comp->GetStaticMesh() : nullptr;
+		if (!Static)
 		{
 			continue;
 		}
@@ -312,6 +337,11 @@ void URideCattle::Gather(FRideCattleGroup& Group, const FVector& Centre) const
 			Add(Comp->GetComponentTransform(), Static);
 		}
 	}
+	const double Ms = (FPlatformTime::Seconds() - Began) * 1000;
+	++Group.GatherFrames;
+	Group.GatherMs += Ms;
+	Group.GatherWorstMs = FMath::Max(Group.GatherWorstMs, Ms);
+	return Group.NextMesh >= Group.Meshes.Num();
 }
 
 bool URideCattle::Blocked(const FRideCattleGroup& Group, const FVector& At, FName* By) const
@@ -344,6 +374,7 @@ FRideCow& URideCattle::AddCow(FRideCattleGroup& Group, const FVector& At, const 
 	Cow.Comp->SetUsingAbsoluteLocation(true);
 	Cow.Comp->SetUsingAbsoluteRotation(true);
 	Cow.Comp->SetUsingAbsoluteScale(true);
+	Cow.Comp->SetVisibility(false); // until the whole group is shown
 	Cow.Comp->RegisterComponent();
 	Cow.Spot = Cow.At = Cow.WalkFrom = Cow.WalkTo = At;
 	Cow.Facing = Facing;
@@ -367,22 +398,41 @@ void URideCattle::StartGroup(int32 Site)
 }
 
 // One candidate spot a frame, so placing a group costs no hitch.
-void URideCattle::PlaceNext(FRideCattleGroup& Group, int32 Want)
+void URideCattle::PlaceNext(FRideCattleGroup& Group, int32 Want, const FVector& RiderLoc)
 {
 	const Cattle::FSite& S = Sites[Group.Site];
 	const Cattle::FPoint C = S.Centre();
 	const double GuessZ = SiteHeight[Group.Site];
-	if (Group.Tries == 0)
+	const FVector Middle(C.X * 100, C.Y * 100, GuessZ);
+	const auto Seed = static_cast<unsigned long long>(S.Seed);
+	const double Away = FVector::Dist2D(Middle, RiderLoc) / 100;
+	// Checked before every spot: the maps can be dropped again while the rider rides away.
+	bool bReady = true;
+	if (Group.Ground.IsEmpty() || Group.Ground.ContainsByPredicate([](const TWeakObjectPtr<ULandscapeComponent>& G)
+	                                                              { return !G.IsValid() || !G->GrassData->HasValidData(); }))
 	{
 		double Z = 0.0;
-		if (!Ground(FVector2D(C.X, C.Y) * 100, GuessZ, Z) && !Ground(FVector2D(S.Road.X, S.Road.Y) * 100, GuessZ, Z))
+		bReady = (Ground(FVector2D(Middle), GuessZ, Z) || Ground(FVector2D(S.Road.X, S.Road.Y) * 100, GuessZ, Z)) &&
+		         GrassKnown(Group, Middle);
+	}
+	if (!bReady)
+	{
+		Group.Ground.Reset();
+		Group.LookAt = Clock + 1.0; // no try used up
+		if (Group.Waits++ == 0)
 		{
-			RetryAt[Group.Site] = Clock + 2.0; // perhaps not streamed in yet
-			UE_LOG(LogRideCattle, Verbose, TEXT("RideCattle: site %llu has no ground yet"), static_cast<unsigned long long>(S.Seed));
-			Group.bPlaced = true;
-			return;
+			UE_LOG(LogRideCattle, Log, TEXT("RideCattle: site %llu waits for its ground, rider %.0f m off"), Seed, Away);
 		}
-		Gather(Group, FVector(C.X * 100, C.Y * 100, GuessZ));
+		return;
+	}
+	if (Group.NextMesh == INDEX_NONE || Group.NextMesh < Group.Meshes.Num())
+	{
+		if (Gather(Group, Middle))
+		{
+			UE_LOG(LogRideCattle, Log, TEXT("RideCattle: site %llu gathered %d meshes in %.2f ms over %d frames, worst %.2f ms"),
+			       Seed, Group.Meshes.Num(), Group.GatherMs, Group.GatherFrames, Group.GatherWorstMs);
+		}
+		return;
 	}
 	++Group.Tries;
 	Group.bPlaced = Group.Tries >= 120; // the Moor is rough: most spots fail
@@ -448,12 +498,13 @@ void URideCattle::PlaceNext(FRideCattleGroup& Group, int32 Want)
 			}
 			Group.Cows.Reset();
 			RetryAt[Group.Site] = Clock + 60.0;
+			UE_LOG(LogRideCattle, Log, TEXT("RideCattle: site %llu given up, rider %.0f m off, waited %d times"), Seed, Away,
+			       Group.Waits);
 		}
 		else
 		{
-			UE_LOG(LogRideCattle, Log, TEXT("RideCattle: site %llu placed %d of %d at (%.0f, %.0f, %.0f)"),
-			       static_cast<unsigned long long>(S.Seed), Group.Cows.Num(), Want, Group.Cows[0].At.X,
-			       Group.Cows[0].At.Y, Group.Cows[0].At.Z);
+			UE_LOG(LogRideCattle, Log, TEXT("RideCattle: site %llu placed %d of %d, rider %.0f m off, waited %d times"),
+			       Seed, Group.Cows.Num(), Want, Away, Group.Waits);
 			if (const URideTrack* Ridden = Pawn->RiddenTrack())
 			{
 				for (const FRideCow& Cow : Group.Cows)
@@ -468,6 +519,33 @@ void URideCattle::PlaceNext(FRideCattleGroup& Group, int32 Want)
 			}
 		}
 	}
+}
+
+void URideCattle::Show(FRideCattleGroup& Group, const FVector& RiderLoc) const
+{
+	const APlayerController* Player = Pawn->GetWorld()->GetFirstPlayerController();
+	const FVector View = Player && Player->PlayerCameraManager
+	                         ? Player->PlayerCameraManager->GetCameraRotation().Vector()
+	                         : Pawn->GetActorForwardVector();
+	double Nearest = TNumericLimits<double>::Max();
+	bool bMay = true;
+	for (const FRideCow& Cow : Group.Cows)
+	{
+		const double Away = FVector::Dist(Cow.At, RiderLoc) / 100;
+		Nearest = FMath::Min(Nearest, Away);
+		bMay &= Cattle::MayAppear(Away, FVector::DotProduct((Cow.At - RiderLoc).GetSafeNormal2D(), View.GetSafeNormal2D()));
+	}
+	if (!bMay)
+	{
+		return;
+	}
+	for (const FRideCow& Cow : Group.Cows)
+	{
+		Cow.Comp->SetVisibility(true);
+	}
+	Group.bShown = true;
+	UE_LOG(LogRideCattle, Log, TEXT("RideCattle: site %llu shown, nearest %.0f m off"),
+	       static_cast<unsigned long long>(Sites[Group.Site].Seed), Nearest);
 }
 
 void URideCattle::Tick(float Dt, const FVector& RiderLoc, int32 Tier)
@@ -497,7 +575,8 @@ void URideCattle::Tick(float Dt, const FVector& RiderLoc, int32 Tier)
 				bProbed = true;
 				FRideCattleGroup& Group = Groups.AddDefaulted_GetRef();
 				Group.bPlaced = true;
-				AddCow(Group, FVector(At.X, At.Y, Z), FRotator(0, Heading.Yaw + Turn, 0), 1, false);
+				AddCow(Group, FVector(At.X, At.Y, Z), FRotator(0, Heading.Yaw + Turn, 0), 1, false).Comp->SetVisibility(true);
+				Group.bShown = true;
 				UE_LOG(LogRideCattle, Log, TEXT("RideCattle: probe at (%.0f, %.0f, %.0f)"), At.X, At.Y, Z);
 			}
 		}
@@ -540,10 +619,17 @@ void URideCattle::Tick(float Dt, const FVector& RiderLoc, int32 Tier)
 		}
 		for (FRideCattleGroup& Group : Groups)
 		{
-			if (!Group.bPlaced)
+			if (!Group.bPlaced && Group.LookAt <= Clock)
 			{
-				PlaceNext(Group, FMath::Min(Sites[Group.Site].Count, Quality.PerGroup));
+				PlaceNext(Group, FMath::Min(Sites[Group.Site].Count, Quality.PerGroup), RiderLoc);
 				break;
+			}
+		}
+		for (FRideCattleGroup& Group : Groups)
+		{
+			if (Group.bPlaced && !Group.bShown && !Group.Cows.IsEmpty())
+			{
+				Show(Group, RiderLoc);
 			}
 		}
 	}
@@ -605,7 +691,7 @@ void URideCattle::TickCow(FRideCattleGroup& Group, FRideCow& Cow, float Dt, doub
 		Cow.Comp->SetWorldLocationAndRotation(Cow.At, Cow.Facing);
 	}
 	Cow.Comp->SetCastShadow(Distance < Quality.ShadowM);
-	const int32 Lod = Distance > CowSwitchM + (Cow.Lod == 2 ? -1 : 1) ? 2 : 1;
+	const int32 Lod = Distance > Quality.FullMeshM + (Cow.Lod == 2 ? -1 : 1) ? 2 : 1;
 	if (Lod != Cow.Lod)
 	{
 		Cow.Lod = Lod;

@@ -31,6 +31,10 @@ inline constexpr double OpenM = 5.0;         // grass all round to here: no anim
 inline constexpr int MinTurf = 140;          // turf weight of 255, at each sample
 inline constexpr double SiteEveryM = 260.0;    // along each pasture road
 inline constexpr double StrideM = 0.79;        // Cow.json's stride_m
+inline constexpr double PopInM = 60.0;         // a group never first appears nearer than this, ahead
+
+// Whether a new group may be shown: Ahead is positive when the rider's view faces it.
+inline bool MayAppear(double DistanceM, double Ahead) { return DistanceM >= PopInM || Ahead <= 0.0; }
 
 // The ground layers whose grass makes a field; sand and rock carry only scattered plants.
 inline bool IsTurf(const std::string& Layer)
@@ -214,16 +218,17 @@ struct FQuality
 	int PerGroup;
 	double SpawnM;  // a group is placed within this of the rider and dropped beyond it + 40
 	double ShadowM;
-	double PoseM;   // posed every frame within this, a few times a second beyond
+	double PoseM;     // posed every frame within this, a few times a second beyond
+	double FullMeshM; // the full mesh within this: a cow by the road is 15 m off at its nearest
 };
 
 inline FQuality Quality(int Tier)
 {
 	static constexpr FQuality Table[] = {
-	    {2, 3, 170.0, 35.0, 45.0},
-	    {3, 4, 230.0, 60.0, 70.0},
-	    {4, 5, 300.0, 90.0, 100.0},
-	    {4, 5, 320.0, 110.0, 120.0},
+	    {2, 3, 170.0, 35.0, 45.0, 30.0},
+	    {3, 4, 230.0, 60.0, 70.0, 30.0},
+	    {4, 5, 300.0, 90.0, 100.0, 30.0},
+	    {4, 5, 320.0, 110.0, 120.0, 30.0},
 	};
 	return Table[std::clamp(Tier, 0, 3)];
 }

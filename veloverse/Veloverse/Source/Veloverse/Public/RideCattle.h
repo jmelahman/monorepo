@@ -49,9 +49,17 @@ struct FRideCattleGroup
 
 	int32 Site = INDEX_NONE;
 	UPROPERTY(Transient) TArray<FRideCow> Cows;
-	int32 Want = 0;
 	int32 Tries = 0;
 	bool bPlaced = false;
+	bool bShown = false; // hidden until it can appear without popping in
+	double LookAt = 0.0; // not before this time: waiting for the landscape's grass maps
+	int32 Waits = 0;
+	// Meshes still to be read for obstacles, a slice each frame.
+	TArray<TWeakObjectPtr<class UStaticMeshComponent>> Meshes;
+	int32 NextMesh = INDEX_NONE; // INDEX_NONE until the list is made
+	int32 GatherFrames = 0;
+	double GatherMs = 0.0;
+	double GatherWorstMs = 0.0;
 	std::vector<FRideCattleObstacle> Obstacles;
 	// Why candidate spots were refused, for the log.
 	int32 NotClear = 0;
@@ -92,11 +100,13 @@ private:
 	bool bProbed = false;
 
 	void StartGroup(int32 Site);
-	void PlaceNext(FRideCattleGroup& Group, int32 Want);
+	void PlaceNext(FRideCattleGroup& Group, int32 Want, const FVector& RiderLoc);
+	bool GrassKnown(FRideCattleGroup& Group, const FVector& Centre) const;
+	void Show(FRideCattleGroup& Group, const FVector& RiderLoc) const;
 	void Drop(int32 Index);
 	bool Ground(const FVector2D& At, double GuessZ, double& OutZ) const;
 	bool Stand(const FVector& At, double Yaw, double& OutZ, FRotator& OutTilt) const;
-	void Gather(FRideCattleGroup& Group, const FVector& Centre) const;
+	bool Gather(FRideCattleGroup& Group, const FVector& Centre) const; // true once done
 	bool Seen(const FVector& Road, const FVector& At) const;
 	bool Blocked(const FRideCattleGroup& Group, const FVector& At, FName* By = nullptr) const;
 	FRideCow& AddCow(FRideCattleGroup& Group, const FVector& At, const FRotator& Facing,

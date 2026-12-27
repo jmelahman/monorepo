@@ -85,6 +85,14 @@ int main()
 	}
 	assert(Quality(-1).Groups == Quality(0).Groups && Quality(9).Groups == Quality(3).Groups);
 	assert(Quality(0).Groups * Quality(0).PerGroup <= 6);
+	// The full mesh carries the nearest cows (15 m off at least), farther from Medium up.
+	assert(Quality(0).FullMeshM >= 22);
+	for (int Tier = 1; Tier < 4; ++Tier)
+	{
+		assert(Quality(Tier).FullMeshM >= 30);
+	}
+	// A new group never pops in near and ahead.
+	assert(!MayAppear(30, 0.5) && MayAppear(30, -0.5) && MayAppear(PopInM, 1.0));
 
 	// A lying one stays lying; a standing one grazes most of the time, walks a few steps between
 	// raising and lowering its head, and never steps where it mustn't.
