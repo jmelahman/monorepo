@@ -30,6 +30,9 @@ def paint_detail(colour, key, tint):
 
 
 def maps(name):
+    # Family and single-animal exports must paint the same atlas.
+    global rng
+    rng = np.random.default_rng(256)
     colour = np.ones((N, N, 4), dtype=np.float32)
     height = np.zeros((N, N), dtype=np.float32)
     rough = np.full_like(height, 0.73)
@@ -121,7 +124,7 @@ def maps(name):
     height[rect] = grain * 0.174
     if name.startswith(("Ewe", "Lamb")):
         dark = name.endswith("Peat")
-        face = rgb("372e2b" if dark else "d9c4a3")
+        face = rgb("483b32" if dark else "d3bb96")
         fleece = rgb("c2b699" if dark else "e1d8c1")
         # Crimp: bend nested contour loops around clumps and darken their valleys.
         tuft = noise(x, z, 0.027, 0.024)
@@ -129,18 +132,31 @@ def maps(name):
         curls = 0.94 + 0.076 * tuft + 0.065 * ring + 0.065 * shade + 0.063 * fine
         smooth = np.maximum(
             np.clip((x - 0.937 + locks * 0.013) * 13, 0, 1),
-            np.clip((0.493 - z + 0.021 * tuft) * 12, 0, 1),
+            np.clip((0.565 - z + 0.021 * tuft) * 12, 0, 1),
         )
         colour[:1536, :, :3] = (
             fleece * ((1 - smooth) * curls * (1 - 0.35 * belly))[:, :, None]
-            + face * (smooth * (0.91 + 0.09 * shade + 0.08 * fine - 0.55 * mud))[:, :, None]
+            + face
+            * (smooth * (0.84 + 0.15 * shade + 0.14 * fine - 0.65 * mud + 0.19 * dirt))[:, :, None]
         )
         height[:1536] = (1 - smooth) * (0.47 * tuft + 0.22 * ring) + 0.06 * fine
-        colour[rect][:, :, :3] = face * (0.88 + 0.13 * grain - 0.43 * buff)[:, :, None]
+        # The oblique face tile projects both orbital hollows and the nasal blaze.
+        orbit = np.exp(-(((abs(u - 0.5) - 0.316) / 0.104) ** 2) - ((v - 0.682) / 0.081) ** 2)
+        blaze = np.exp(-(((u - 0.5 + 0.014 * whisker) / (0.066 + 0.108 * v)) ** 2))
+        freckles = np.clip(-noise(u, v, 0.009, 0.013) - 1.27, 0, 1) * np.clip(1.3 - v * 2, 0, 1)
+        face_tone = (
+            0.81 + 0.15 * grain + 0.09 * whisker - 0.42 * buff - 0.64 * orbit - 0.43 * freckles
+        )
+        colour[rect][:, :, :3] = (
+            face * face_tone[:, :, None]
+            + rgb("b7a68f" if dark else "d7ccb6") * (blaze * (0.34 if dark else 0.4))[:, :, None]
+        )
+        brow = np.exp(-(((x - 1.143) / 0.09) ** 2) - ((z - 1.18) / 0.073) ** 2)
+        colour[:1536, :, :3] *= (1 - 0.52 * brow)[:, :, None]
         for key, code in (
             ("tail", fleece),
             ("ear", face * 0.69),
-            ("nose", rgb("332927")),
+            ("nose", rgb("372b24" if dark else "745247")),
             ("lip", face * 0.42),
         ):
             paint_detail(colour, key, code)
@@ -183,7 +199,7 @@ def swatches(name):
         )
         x += t * (rng.normal(0, 37, (1, n)) + 18 * np.sin(t * 22 + rng.uniform(0, 6, (1, n))))
         if wool:
-            x += np.sin(39 * t + clump * 3) * 28 + np.sin(95 * t + root) * 9
+            x += np.sin(39 * t + clump * 3) * 42 + np.sin(95 * t + root) * 14
         value = np.clip(rng.lognormal(0, 0.36, (1, n)) + 0.17 * np.cos(clump * 1.8), 0.34, 2.35)
         opacity = np.clip((length - t) * 22, 0, 1) * np.clip(
             (t - 0.13 * root**2 - 0.055 * np.sin(root * 11) ** 2) * 9, 0, 1
