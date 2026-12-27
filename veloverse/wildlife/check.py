@@ -41,6 +41,10 @@ def check(name, stats, lod):
         obj.dimensions,
     )
     rig.data.pose_position = "POSE"
+    endpoints = {}
+    if name == "Gull":
+        assert stats["triangles"][1] < stats["triangles"][0] <= 5000
+        assert np.allclose(obj.dimensions[:2], (0.60, 1.40), atol=0.017)
     for clip, action in takes.items():
         frames = stats["clips"][clip]
         assert tuple(action.frame_range) == (1, frames + 1)
@@ -54,10 +58,14 @@ def check(name, stats, lod):
             mesh = obj.evaluated_get(bpy.context.evaluated_depsgraph_get())
             mesh.data.vertices.foreach_get("co", coords)
             ground.append((coords.reshape(-1, 3) @ np.array(mesh.matrix_world)[2, :3]).min())
-        assert np.allclose(samples[0], samples[-1], atol=1e-4), (name, clip)
+        endpoints[clip] = samples[0], samples[-1]
+        if clip != "Settle":
+            assert np.allclose(samples[0], samples[-1], atol=1e-4), (name, clip)
+        if name == "Gull" and clip == "Stand":
+            assert obj.dimensions.y < 0.23, obj.dimensions
         assert not np.allclose(samples[0], samples[frames // 4]), (name, clip)
         print(f"{name}/{clip} min Z {min(ground):.4f} max {max(ground):.4f}")
-        if clip in ("Glide", "Bank", "Flap"):
+        if clip in ("Glide", "Bank", "Flap", "Settle"):
             continue
         assert max(ground) < 0.006 and min(ground) > -0.006, (name, clip)
         for index, bone in enumerate(rig.pose.bones):
@@ -71,6 +79,10 @@ def check(name, stats, lod):
                 assert np.allclose(travel, -stats["stride_m"] / frames, atol=0.0001), travel
             else:
                 assert np.allclose(xyz, xyz[0], atol=0.0001)
+
+    if name == "Gull" and not lod:
+        assert np.allclose(endpoints["Settle"][0], endpoints["Flap"][0], atol=1e-4)
+        assert np.allclose(endpoints["Settle"][1], endpoints["Glide"][0], atol=1e-4)
 
 
 files = sorted(out.glob((sys.argv[sys.argv.index("--") + 2 :] or ["*"])[0] + ".json"))
