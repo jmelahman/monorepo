@@ -14,30 +14,30 @@ def ramp(x):
 
 
 class Highland(Cattle):
+    species = "Cow"
+    hide_budget = 11200
     stride_m = 0.79
 
     def skin(self):
-        # Fit the neck after combing, so the poll, horns and locks move with the head.
-        def carriage(p):
-            x, y, z = p
-            lift = ramp((x - 0.555) / 0.385) * ramp((z - 0.42) / 0.31)
-            muscle = 4 * lift * (1 - lift)
-            return Vector(
-                (
-                    x - 0.067 * lift,
-                    y * (1 + 0.155 * muscle),
-                    z - 0.122 * lift + 0.14 * muscle * (z - 0.972),
-                )
-            )
-
-        self.points = [carriage(p) for p in self.points]
-        for name in ("head", "jaw"):
-            p, parent = self.joints[name]
-            self.joints[name] = (carriage(p), parent)
+        self.points = [self.shape(p) for p in self.points]
+        for name, (p, parent) in self.joints.items():
+            self.joints[name] = (self.shape(p), parent)
         super().skin()
 
+    def shape(self, p):
+        x, y, z = p
+        lift = ramp((x - 0.555) / 0.385) * ramp((z - 0.42) / 0.31)
+        muscle = 4 * lift * (1 - lift)
+        return Vector(
+            (
+                x - 0.067 * lift,
+                y * (1 + 0.155 * muscle),
+                z - 0.122 * lift + 0.14 * muscle * (z - 0.972),
+            )
+        )
+
     def __init__(self):
-        Animal.__init__(self, "Cow")
+        Animal.__init__(self, self.species)
         self.joints.update(
             body=((0, 0, 0.906), "root"),
             neck=((0.483, 0, 0.921), "body"),
@@ -281,7 +281,7 @@ class Highland(Cattle):
         smooth.iterations = 33
         bpy.ops.object.modifier_apply(modifier=smooth.name)
         dec = obj.modifiers.new("Retopo", "DECIMATE")
-        dec.ratio = 11200 / len(obj.data.loop_triangles)
+        dec.ratio = self.hide_budget / len(obj.data.loop_triangles)
         dec.use_collapse_triangulate = True
         bpy.ops.object.modifier_apply(modifier=dec.name)
         self.points = [v.co.copy() for v in obj.data.vertices]
@@ -348,35 +348,7 @@ class Highland(Cattle):
             14,
             axis="z",
         )
-        self.start("horn")
-        for s in (-1, 1):
-            path = [
-                (1.034, 0.076, 1.269, 0.065),
-                (0.999, 0.196, 1.302, 0.056),
-                (0.973, 0.271, 1.318, 0.046),
-                (0.985, 0.357, 1.332, 0.039),
-                (1.018, 0.439, 1.354, 0.031),
-                (1.065, 0.523, 1.396, 0.024),
-                (1.109, 0.58, 1.455, 0.017),
-                (1.152, 0.617, 1.526, 0.009),
-                (1.189, 0.631, 1.601, 0.001),
-            ]
-            curve = []
-            for i in range(len(path) - 1):
-                a, b, c, d = (
-                    Vector(path[max(0, min(j, len(path) - 1))]) for j in range(i - 1, i + 3)
-                )
-                for t in (0, 0.5):
-                    curve.append(
-                        (
-                            2 * b
-                            + (c - a) * t
-                            + (2 * a - 5 * b + 4 * c - d) * t * t
-                            + (3 * b - a - 3 * c + d) * t**3
-                        )
-                        * 0.5
-                    )
-            self.tube("head", [(x, s * y, z, r) for x, y, z, r in [*curve, path[-1]]], 16)
+        self.horns()
         self.start("ear")
         for s in (-1, 1):
             before = len(self.points)
@@ -509,3 +481,34 @@ class Highland(Cattle):
         mat.use_nodes = True
         mat.node_tree.nodes.get("Principled BSDF").inputs[0].default_value = (0.34, 0.34, 0.34, 1)
         return mat
+
+    def horns(self):
+        self.start("horn")
+        for s in (-1, 1):
+            path = [
+                (1.034, 0.076, 1.269, 0.065),
+                (0.999, 0.196, 1.302, 0.056),
+                (0.973, 0.271, 1.318, 0.046),
+                (0.985, 0.357, 1.332, 0.039),
+                (1.018, 0.439, 1.354, 0.031),
+                (1.065, 0.523, 1.396, 0.024),
+                (1.109, 0.58, 1.455, 0.017),
+                (1.152, 0.617, 1.526, 0.009),
+                (1.189, 0.631, 1.601, 0.001),
+            ]
+            curve = []
+            for i in range(len(path) - 1):
+                a, b, c, d = (
+                    Vector(path[max(0, min(j, len(path) - 1))]) for j in range(i - 1, i + 3)
+                )
+                for t in (0, 0.5):
+                    curve.append(
+                        (
+                            2 * b
+                            + (c - a) * t
+                            + (2 * a - 5 * b + 4 * c - d) * t * t
+                            + (3 * b - a - 3 * c + d) * t**3
+                        )
+                        * 0.5
+                    )
+            self.tube("head", [(x, s * y, z, r) for x, y, z, r in [*curve, path[-1]]], 16)

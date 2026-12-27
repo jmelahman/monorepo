@@ -22,7 +22,7 @@ def noise(x, z, sx, sz):
     return row(b) * (1 - u) + row(b + 1) * u
 
 
-def maps():
+def maps(name):
     colour = np.ones((N, N, 4), dtype=np.float32)
     height = np.zeros((N, N), dtype=np.float32)
     rough = np.full_like(height, 0.73)
@@ -112,10 +112,12 @@ def maps():
         0.87 + 0.21 * grain + 0.08 * whisker
     )[:, :, None]
     height[rect] = grain * 0.174
+    if name == "Calf":
+        colour[:1536, :, :3] *= (1.25, 1.23, 1.12)
     return colour, height, rough
 
 
-def swatches():
+def swatches(name):
     """Rasterise subpixel fibres in correlated families, with a splayed, thinning tip."""
     sheet = np.ones((N, N, 4), dtype=np.float32)
     heights = np.zeros((N, N), dtype=np.float32)
@@ -162,6 +164,8 @@ def swatches():
         tile[:, :, 3] = (alpha > 0.34).astype(np.float32)
         heights[rect] = tone * 0.22
         rough[rect] = np.clip(0.79 - tone * 0.12, 0.46, 0.92)
+    if name == "Calf":
+        sheet[:, :, :3] *= (1.4, 1.42, 1.25)
     return sheet, heights, rough
 
 

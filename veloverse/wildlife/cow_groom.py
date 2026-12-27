@@ -56,12 +56,12 @@ class CoatedCow(Highland):
             cursor += count
 
     def material(self):
-        return surface("Cow", maps)
+        return surface(self.name, lambda: maps(self.name))
 
     def skin(self):
         super().skin()
         mesh = self.obj.data
-        mesh.materials.append(surface("CowHair", swatches, True))
+        mesh.materials.append(surface(self.name + "Hair", lambda: swatches(self.name), True))
         for p in list(mesh.polygons)[self.parts["end"] :]:
             p.material_index = 1
         normals = [v.normal.copy() for v in list(mesh.vertices)[: self.card_start]]
@@ -405,3 +405,47 @@ class CoatedCow(Highland):
             tile,
             bone,
         )
+
+
+class Calf(CoatedCow):
+    species = "Calf"
+    stride_m = 0.5
+
+    def horns(self):
+        pass
+
+    def shape(self, p):
+        # Keep the skull broad and domed, shorten the nasal bridge and lengthen
+        # the cannon bones relative to a shallow, still narrow rib cage.
+        x, y, z = p
+        face = ramp((x - 0.79) / 0.24)
+        return Vector(
+            (
+                0.565 * x - 0.165 * max(x - 1.12, 0),
+                y * (0.53 + 0.16 * face + 0.055 * ramp((0.69 - z) / 0.25)),
+                0.52 * z + 0.105 * ramp(z / 0.64) + 0.064 * face * (z - 1.04),
+            )
+        )
+
+    def card(self, centres, across, normal, width, tile, bone=None):
+        root = centres[0]
+        puff = Vector(normal).normalized() * ramp((root.z - 0.43) / 0.25)
+        if bone != "tail":
+            centres = [
+                root.lerp(c, 0.63) + puff * (0.027 * sin(i * 0.88)) for i, c in enumerate(centres)
+            ]
+        super().card(centres, across, normal, width * 1.08, tile, bone)
+
+    def pose(self, clip, t):
+        pose = super().pose(clip, t)
+        if clip in ("Look", "Graze"):
+            (r, p, y), _ = pose["neck"]
+            pose["neck"] = ((r, 1.16 * p, y), (0, 0, -0.027 * ramp(p / 1.3)))
+        if clip == "Chew":
+            pose["body"] = ((0, 0, 0), (0, 0, -0.18 + 0.002 * sin(t)))
+            for i in range(4):
+                pose[f"foot{i}"] = (
+                    (0, -1.37, 0),
+                    (0.082, 0.018 if i in (0, 3) else -0.018, 0.0536),
+                )
+        return pose
