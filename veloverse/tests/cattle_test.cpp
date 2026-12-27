@@ -33,11 +33,11 @@ static FGround Plane(double Height, double Slope)
 int main()
 {
 	// Only on the heath, and clear of the road by 12 m from its edge even after a walk.
-	for (const char* Biome : {"town", "forest", "mountain", "snow", "meadow"})
+	for (const char* Biome : {"Harbor", "Greenwood", "Vael", "Frostholm", "The Coast"})
 	{
 		assert(Sites({Straight(Biome, 2000)}).empty());
 	}
-	const std::vector<FRoad> Heath = {Straight("heath", 2000)};
+	const std::vector<FRoad> Heath = {Straight("The Moor", 2000)};
 	const std::vector<FSite> Found = Sites(Heath);
 	assert(Found.size() >= 6 && Found.size() <= 8);
 	FNearRoads Roads;

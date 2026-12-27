@@ -64,7 +64,7 @@ struct FSite
 	FPoint Centre() const { return {Road.X + Outward.X * Offset, Road.Y + Outward.Y * Offset}; }
 };
 
-inline bool IsPasture(const std::string& Biome) { return Biome == "heath"; }
+inline bool IsPasture(const std::string& Biome) { return Biome == "The Moor"; } // make_world_level's CHAIN_NAMES
 
 // A site every SiteEveryM along the roads through pasture, alternating sides by seed.
 inline std::vector<FSite> Sites(const std::vector<FRoad>& Roads)

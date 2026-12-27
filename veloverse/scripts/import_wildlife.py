@@ -127,11 +127,12 @@ def material(folder, part):
     colour, normal, rough = samples
     graph.material.set_editor_property("blend_mode", unreal.BlendMode.BLEND_MASKED)
     graph.output(
-        colour=graph.mask(colour, "rgb"),
+        # The coats are painted for flat light; under the game's sun they read as cream.
+        colour=graph.mul(graph.mask(colour, "rgb"), graph.const((0.46, 0.36, 0.3))),
         normal=normal,
         rough=graph.mask(rough, "r"),
         opacity_mask=graph.mask(colour, "a"),
-        specular=0.24,
+        specular=0.12,
     )
     return graph.finish(two_sided=True, opacity_mask_clip_value=0.31, used_with_skeletal_mesh=True)
 
@@ -167,10 +168,16 @@ def assign_stage(src, stats):
         slots = mesh.get_editor_property("materials")
         if len(slots) != len(mats):
             raise RuntimeError(f"{name}: wrong slot count")
-        for slot in slots:
+        for i in range(len(slots)):
+            slot = slots[i]  # a copy: it has to go back in
             key = str(slot.get_editor_property("material_slot_name")).lower()
             slot.set_editor_property("material_interface", mats.pop(key))
+            slots[i] = slot
         mesh.set_editor_property("materials", slots)
+        for slot in mesh.get_editor_property("materials"):
+            used = slot.get_editor_property("material_interface")
+            if not used or not used.get_name().startswith("M_"):
+                raise RuntimeError(f"{name}: a slot kept {used}")
         lib.assets.save_loaded_asset(mesh, False)
         rename(mesh, folder, f"SK_{name}")
         # Interchange's own stand-in materials, now that no slot uses them.
