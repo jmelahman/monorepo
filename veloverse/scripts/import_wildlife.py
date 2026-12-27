@@ -126,6 +126,11 @@ def material(folder, part):
         samples.append(graph.sample(tex, kind=kind))
     colour, normal, rough = samples
     graph.material.set_editor_property("blend_mode", unreal.BlendMode.BLEND_MASKED)
+    normal = graph.mask(normal, "rgb")
+    if part.endswith("Hair"):
+        # Unreal turns a back face's normal inwards, which blacks out the cards along the back:
+        # light both faces as the coat they lie on.
+        normal = graph.mul(normal, graph.node(unreal.MaterialExpressionTwoSidedSign))
     graph.output(
         # The coats are painted for flat light; under the game's sun they read as cream.
         colour=graph.mul(graph.mask(colour, "rgb"), graph.const((0.46, 0.36, 0.3))),

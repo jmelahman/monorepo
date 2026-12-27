@@ -217,7 +217,7 @@ void URideCattle::Gather(FRideCattleGroup& Group, const FVector& Centre) const
 		const double Keep = Height > 400 ? 0.55 : 1.0;
 		const FVector Mid = Box.GetCenter();
 		const FVector Half = Box.GetExtent() * FVector(Keep, Keep, 1);
-		Group.Obstacles.push_back({To, FBox(Mid - Half, Mid + Half), Cattle::HalfLengthM * 100});
+		Group.Obstacles.push_back({To, FBox(Mid - Half, Mid + Half), Cattle::HalfLengthM * 100, Static->GetFName()});
 	};
 	for (TObjectIterator<UStaticMeshComponent> It; It; ++It)
 	{
@@ -249,7 +249,7 @@ void URideCattle::Gather(FRideCattleGroup& Group, const FVector& Centre) const
 		{
 			const FBox Box = Static->GetBoundingBox();
 			// Water counts whatever its height, anywhere it reaches within half a metre of the ground.
-			Group.Obstacles.push_back({Comp->GetComponentTransform(), Box.ExpandBy(FVector(0, 0, 50)), 200});
+			Group.Obstacles.push_back({Comp->GetComponentTransform(), Box.ExpandBy(FVector(0, 0, 50)), 200, Static->GetFName()});
 		}
 		else if (Comp->Bounds.BoxExtent.GetMax() < 6000) // not a whole island's mesh
 		{
@@ -258,7 +258,7 @@ void URideCattle::Gather(FRideCattleGroup& Group, const FVector& Centre) const
 	}
 }
 
-bool URideCattle::Blocked(const FRideCattleGroup& Group, const FVector& At) const
+bool URideCattle::Blocked(const FRideCattleGroup& Group, const FVector& At, FName* By) const
 {
 	for (const FRideCattleObstacle& O : Group.Obstacles)
 	{
@@ -267,6 +267,10 @@ bool URideCattle::Blocked(const FRideCattleGroup& Group, const FVector& At) cons
 		const FVector Grow(O.Margin / Scale.X, O.Margin / Scale.Y, 100 / Scale.Z);
 		if (FBox(O.Box.Min - Grow, O.Box.Max + Grow).IsInsideOrOn(Local))
 		{
+			if (By)
+			{
+				*By = O.Mesh;
+			}
 			return true;
 		}
 	}
@@ -318,6 +322,7 @@ void URideCattle::PlaceNext(FRideCattleGroup& Group, int32 Want)
 		if (!Ground(FVector2D(C.X, C.Y) * 100, GuessZ, Z) && !Ground(FVector2D(S.Road.X, S.Road.Y) * 100, GuessZ, Z))
 		{
 			RetryAt[Group.Site] = Clock + 2.0; // perhaps not streamed in yet
+			UE_LOG(LogRideCattle, Verbose, TEXT("RideCattle: site %llu has no ground yet"), static_cast<unsigned long long>(S.Seed));
 			Group.bPlaced = true;
 			return;
 		}
@@ -337,18 +342,36 @@ void URideCattle::PlaceNext(FRideCattleGroup& Group, int32 Want)
 	}
 	double Z = 0.0;
 	FRotator Tilt;
-	if (bFree && Ground(FVector2D(P.X, P.Y) * 100, GuessZ, Z))
+	FName By;
+	if (!bFree)
 	{
-		const FVector At(P.X * 100, P.Y * 100, Z);
-		if (!Blocked(Group, At) && Stand(At, Yaw, Z, Tilt))
-		{
-			Tilt.Yaw = Yaw;
-			AddCow(Group, FVector(At.X, At.Y, Z), Tilt, S.Seed * 977 + Group.Tries, bLie);
-		}
+		++Group.NotClear;
+	}
+	else if (!Ground(FVector2D(P.X, P.Y) * 100, GuessZ, Z))
+	{
+		++Group.NoGround;
+	}
+	else if (const FVector At(P.X * 100, P.Y * 100, Z); Blocked(Group, At, &By))
+	{
+		Group.BlockedBy = By;
+		++Group.Occupied;
+	}
+	else if (!Stand(At, Yaw, Z, Tilt))
+	{
+		++Group.Uneven;
+	}
+	else
+	{
+		Tilt.Yaw = Yaw;
+		AddCow(Group, FVector(At.X, At.Y, Z), Tilt, S.Seed * 977 + Group.Tries, bLie);
 	}
 	Group.bPlaced |= Group.Cows.Num() >= Want;
 	if (Group.bPlaced)
 	{
+		UE_LOG(LogRideCattle, Log,
+		       TEXT("RideCattle: site %llu took %d tries: %d near a road or another, %d off the landscape, %d occupied (%s), %d uneven"),
+		       static_cast<unsigned long long>(S.Seed), Group.Tries, Group.NotClear, Group.NoGround, Group.Occupied,
+		       *Group.BlockedBy.ToString(), Group.Uneven);
 		if (Group.Cows.Num() < 2) // a lone animal is not a group: leave the site empty
 		{
 			for (FRideCow& Cow : Group.Cows)
