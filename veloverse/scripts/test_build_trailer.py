@@ -125,13 +125,15 @@ def test_steam_step2_user_visual_and_pack_choices():
     assert "-RideWorkout=Sweet" in s11_args
     assert bt.STEAM_BIKE_PROFILES["s11_harbor_workout"]["surface"] == "asphalt"
 
-    # s12 Harbor lakefront is a 2-rider scene from a subtle chase-height rear-left offset
-    # (separating both riders cleanly) with bright warm afternoon sun and NO headlight.
+    # s12 Harbor lakefront is a 2-rider scene from the cockpit with the HUD, the pacer ahead and
+    # to one side, with warm afternoon sun and NO headlight.
     s12_args = by_name["s12_harbor_peloton_eve"].extra_args
     assert "-RidePacer=1" in s12_args
     assert "-RideTimeOfDay=2" in s12_args
     assert "-RideSunPitch=16" in s12_args
-    assert any(a.startswith("-RideCine=track,") for a in s12_args)
+    assert by_name["s12_harbor_peloton_eve"].hud is True
+    assert "-RideView=1" in s12_args
+    assert "-RidePacerOut=-80" in s12_args
 
     # s13 finale uses bright TimeOfDay=2 blue-to-gold sky and targets the relocated lighthouse.
     s13_args = by_name["s13_finale_lighthouse"].extra_args
@@ -195,7 +197,9 @@ def test_steam_shots_have_no_spaces_or_bad_spots():
     assert bt.validate_shots(bt.STEAM_SHOTS) == []
     for s in bt.STEAM_SHOTS:
         for arg in s.extra_args:
-            assert not any(ch.isspace() for ch in arg), f"{s.name}: {arg!r}"
+            # A console command: one argv item to the game, never split by a shell.
+            if not arg.startswith("-RideExec="):
+                assert not any(ch.isspace() for ch in arg), f"{s.name}: {arg!r}"
             if arg.startswith("-RideStart="):
                 m = float(arg.split("=", 1)[1])
                 # Avoid the coast bend near tour metre 6190 reported on 25 Dec.

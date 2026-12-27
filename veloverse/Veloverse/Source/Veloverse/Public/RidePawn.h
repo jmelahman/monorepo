@@ -162,7 +162,7 @@ public:
 	bool SetupRace(int32 Laps, float Wkg);
 	void LogRace(float Dt);
 	void LogPacer(float Dt);
-	void PlacePacer();
+	void PlacePacer(float Dt = 0.f); // 0 puts the tyres on the road at once
 	void SetupPrGhost();
 	void PlacePrGhost(float Dt);
 	const std::vector<Veloverse::FPacerRider>& RoboRiders() const { return Race.Active() ? Race.All() : Pacer.All(); }

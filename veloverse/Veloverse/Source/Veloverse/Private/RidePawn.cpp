@@ -1305,7 +1305,7 @@ void ARidePawn::Tick(float Dt)
 		ReleaseTrainer();
 	}
 	Place();
-	PlacePacer();
+	PlacePacer(Dt);
 	LogPacer(Dt);
 	LogRace(Dt);
 	PlacePrGhost(Dt);
@@ -3588,6 +3588,16 @@ bool IsCover(const UPrimitiveComponent* Comp)
 	return IsGround(Comp) || (SM && SM->GetName().Contains(TEXT("tunnel"), ESearchCase::IgnoreCase));
 }
 
+// Where a bike Lateral cm off the road's middle is, on the line it rolls along (URideTrack::Smooth):
+// the road's points are rounded to 1 cm, and a line through them shook the wheels sideways.
+FVector RollingPoint(const URideTrack& On, float Where, float Lateral, float& OutYaw)
+{
+	FVector P;
+	On.Smooth(Where, P, OutYaw);
+	const float R = FMath::DegreesToRadians(OutYaw);
+	return P + FVector(-FMath::Sin(R) * Lateral, FMath::Cos(R) * Lateral, 0.f);
+}
+
 // How far a bike at BikeAt must rise for neither tyre to be under the road, bridge or ground
 // below it; unset when the traces find none of them.
 TOptional<float> TyreLift(const UWorld* W, const AActor* Ignore, const FVector& BikeAt, const FRotator& Frame)
@@ -3703,14 +3713,10 @@ void ARidePawn::Place()
 	                        : Race.Active() ? Race.PlayerPassOffsetCm()
 	                        : Pacer.Active() ? Pacer.PlayerPassOffsetCm()
 	                                         : 0.f;
-	// Where the bike and the camera are, on the smooth line (URideTrack::Smooth): the road's points
-	// are rounded to 1 cm, and a line through them shook the rear wheel sideways under the frame.
+	// Where the bike and the camera are, on the smooth line.
 	const auto Rolling = [On](float Where, float Lateral, float& OutYaw)
 	{
-		FVector P;
-		On->Smooth(Where, P, OutYaw);
-		const float R = FMath::DegreesToRadians(OutYaw);
-		return P + FVector(-FMath::Sin(R) * Lateral, FMath::Cos(R) * Lateral, 0.f);
+		return RollingPoint(*On, Where, Lateral, OutYaw);
 	};
 	float RoadYawUnused = 0.f;
 	const FVector RoadPos = Rolling(S, RideLine(*On, S) + PassShift, RoadYawUnused);
@@ -5601,6 +5607,8 @@ void ARidePawn::SetupPacer(bool bWithLeadIn)
 	Cfg.Mode = Mode;
 	Cfg.TargetWkg = Profile.PacerWkg;
 	Cfg.bDynamic = Profile.bPacerDynamic;
+	FParse::Value(FCommandLine::Get(), TEXT("RidePacerAhead="), Cfg.LeadAheadM);
+	FParse::Value(FCommandLine::Get(), TEXT("RidePacerOut="), Cfg.LeadOutCm);
 	const double StartGrade = Track->Grade(Track->Wrap(static_cast<float>(Distance)));
 	Pacer.Init(Cfg, Distance, Track->Length(), Track->bClosed, StartGrade, bWithLeadIn, Profile.Difficulty / 100.0,
 	           -Track->KeepLeft);
@@ -5709,7 +5717,7 @@ void ARidePawn::LogRace(float Dt)
 	       Beside < 1e8 ? Beside : -1.0);
 }
 
-void ARidePawn::PlacePacer()
+void ARidePawn::PlacePacer(float Dt)
 {
 	if (!Track || PacerVisuals.IsEmpty())
 	{
@@ -5732,12 +5740,16 @@ void ARidePawn::PlacePacer()
 			// Stood on its two contact patches, then held on the road mesh as the player's bike is.
 			const float SRear = Track->Wrap(static_cast<float>(R.DistanceCm) + RearContactX);
 			const float SFront = Track->Wrap(static_cast<float>(R.DistanceCm) + FrontContactX);
-			const FVector Rear = Track->Point(SRear, R.LaneCm, 0.f);
-			const FVector Dir = Track->Point(SFront, R.LaneCm, 0.f) - Rear;
-			const FRotator Frame = Dir.Rotation();
+			float RearYaw = 0.f, FrontYaw = 0.f;
+			const FVector Rear = RollingPoint(*Track, SRear, R.LaneCm, RearYaw);
+			const FVector Front = RollingPoint(*Track, SFront, R.LaneCm, FrontYaw);
+			// As the player's: the frame points the way its rear wheel rolls.
+			const FRotator Frame((Front - Rear).Rotation().Pitch, RearYaw, 0.f);
 			FVector Pos = Rear - Frame.RotateVector(FVector(RearContactX, 0.f, 0.f));
 			Pos.Z -= 2.f; // the road mesh's top, under the centreline
-			Pos.Z += TyreLift(GetWorld(), this, Pos, Frame).Get(0.f);
+			const float Lift = TyreLift(GetWorld(), this, Pos, Frame).Get(0.f);
+			V.LiftCm = Dt > 0.f ? FMath::Lerp(V.LiftCm, Lift, 1.f - FMath::Exp(-Dt / 0.1f)) : Lift;
+			Pos.Z += V.LiftCm;
 			V.Bike->SetWorldLocationAndRotation(Pos, Frame);
 
 			const float Effort = FMath::GetMappedRangeValueClamped(FVector2f(1.5f, 4.5f), FVector2f(0.f, 2.f),

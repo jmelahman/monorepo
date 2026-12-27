@@ -41,8 +41,9 @@ struct FRideCyclistVisual
 	TArray<TObjectPtr<UStaticMeshComponent>> Parts;
 	TObjectPtr<USkeletalMeshComponent> Rider;
 	TArray<TObjectPtr<UMaterialInstanceDynamic>> KitMids; // cached for cheap pooled re-colouring
-	float CrankSeen = 0.f;                                // -RidePacerLog: the drawn crank's last angle, radians
-	double CrankTurned = 0.0;                             // and all it has turned since the last line
+	float LiftCm = 0.f;      // how far the tyres are lifted onto the rendered road, eased
+	float CrankSeen = 0.f;   // -RidePacerLog: the drawn crank's last angle, radians
+	double CrankTurned = 0.0; // and all it has turned since the last line
 
 	void Roll(double DistanceCm, float PedalPhase, float Effort);
 	void SetActive(bool bVisible, bool bCastShadow);

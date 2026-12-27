@@ -24,6 +24,10 @@ struct FPacerConfig
 	int32_t Mode = 0;      // 0 Off, 1 Solo, 2 Small group (5), 3 Peloton (10)
 	float TargetWkg = 2.0f; // 1.0 .. 4.5 W/kg
 	bool bDynamic = true;   // true: +12% climbs / -10% descents; false: steady W/kg
+	// For captures: where a lone pacer starts ahead of the player, and how far it holds outward of the
+	// player's line (negative: toward the road's middle).
+	float LeadAheadM = 3.5f;
+	float LeadOutCm = 0.f;
 };
 
 struct FPacerRider
@@ -262,13 +266,14 @@ public:
 			FPacerRider R;
 			R.bLeader = (I == 0);
 			R.PackOffsetM = I == 0 ? 0.f : (OffsetsM[I] - OffsetsM[0]);
-			R.DistanceCm = WrapTrack(StartDistCm + static_cast<double>(OffsetsM[I]) * 100.0, TrackLenCm, bClosed);
+			const float AheadM = I == 0 ? Cfg.LeadAheadM : OffsetsM[I];
+			R.DistanceCm = WrapTrack(StartDistCm + static_cast<double>(AheadM) * 100.0, TrackLenCm, bClosed);
 			R.Speed = InitSpeed;
 			R.Watts = BaseW;
 			R.Cadence = 80.f;
 			R.CrankTurns = std::fmod(static_cast<float>(I) * 0.37f, 1.f);
-			R.LaneHomeCm = OutCm[I];
-			R.LaneCm = PlayerLaneCm + FPlayerLine::Outward(PlayerLaneCm) * OutCm[I];
+			R.LaneHomeCm = I == 0 ? Cfg.LeadOutCm : OutCm[I];
+			R.LaneCm = PlayerLaneCm + FPlayerLine::Outward(PlayerLaneCm) * R.LaneHomeCm;
 			R.PhaseSeed = static_cast<float>(I) * 1.618f;
 			R.JerseyIdx = Jerseys[I];
 			Riders.push_back(R);
@@ -380,7 +385,7 @@ public:
 			{
 				WantOut = OutOf(ActualPlayerLaneCm) + 65.f;
 			}
-			const float WantLane = PlayerLaneCm + Out * std::clamp(WantOut, -10.f, 75.f);
+			const float WantLane = PlayerLaneCm + Out * std::clamp(WantOut, std::min(-10.f, R.LaneHomeCm), 75.f);
 			const float Alpha = static_cast<float>(1.0 - std::exp(-Dt * 2.4));
 			R.LaneCm += (WantLane - R.LaneCm) * Alpha;
 		}

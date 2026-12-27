@@ -82,6 +82,7 @@ fi
 # Capture runs inside vv and sources ue_env.sh (sets ulimit -c 0 and warm writable DDC).
 # shellcheck source=ue_env.sh
 source "$HERE/ue_env.sh"
+ue_library || exit 1
 
 # Isolate Veloverse's rider profile via the shared ue_env.sh/ue_config.py helper so host
 # preferences (fps counter, imperial units) never burn into Steam trailer frames.

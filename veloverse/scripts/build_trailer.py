@@ -728,27 +728,32 @@ STEAM_SHOTS: list[Shot] = [
         "s12_harbor_peloton_eve",
         steam_span(11),
         [
-            # 2-rider scene (-RidePacer=1 solo lead pacer + player at 145 W, tucked cleanly 2.5 m
-            # behind in the draft without pulling out to pass) from a natural chase-height rear-left
-            # angle (-1.6 m left so both riders separate cleanly instead of overlapping helmets),
-            # bright warm late afternoon with NO headlight (TimeOfDay=2, SunPitch=16, SunYaw=55),
-            # starting at 73170 m / 12 s settle on the sunlit lakefront stretch. Builds to Bar 20.
+            # 2-rider scene from the game's own cockpit view with the HUD (the user's pick, 26 Dec);
+            # 73170 m, 12 s settle. The solo pacer sits 4.5 m up and 80 cm toward the middle, so the
+            # whole bike is clear of the bars and the HUD; out of its wheel there is no draft, so
+            # 145 W against its 2.0 W/kg holds the gap. Sun from the water side (yaw 235, pitch 16):
+            # at yaw 55 it sat behind the park trees and left riders and path in shade. Lumen's
+            # screen probe history left dark crescents trailing the back wheel, so it is off for
+            # this capture only (the game keeps it: it is what holds the bounce light steady).
             _start_arg("s12_harbor_peloton_eve"),
             "-RideWatts=145",
             "-RideFtp=260",
-            "-RideView=2",
+            "-RideView=1",
             "-RideBody=female",
             "-RideBike=road_midnight",
             "-RidePacer=1",
+            "-RidePacerAhead=4.5",
+            "-RidePacerOut=-80",
             "-RideTimeOfDay=2",
             "-RideWeather=1",
             "-RideSunPitch=16",
-            "-RideSunYaw=55",
+            "-RideSunYaw=235",
             "-RideFogMul=0.5",
-            "-RideCine=track,-5.2,-1.6,1.85,1.15,56",
+            "-RideExec=r.Lumen.ScreenProbeGather.Temporal 0",
+            "-RideExecAt=1",
         ],
         settle_sec=12.0,
-        hud=False,
+        hud=True,
         batch=4,
         island="Harbor",
     ),
@@ -2426,9 +2431,10 @@ def validate_shots(shots: list[Shot]) -> list[str]:
     issues: list[str] = []
     for s in shots:
         for arg in s.extra_args:
-            # -ExecCmds= takes space-separated console commands passed as a single argv element.
+            # -ExecCmds= and -RideExec= take console commands passed as a single argv element.
             if any(ch.isspace() for ch in arg) and not (
-                arg.startswith("-ExecCmds=") and not any(ch in "\t\r\n" for ch in arg)
+                arg.startswith(("-ExecCmds=", "-RideExec="))
+                and not any(ch in "\t\r\n" for ch in arg)
             ):
                 issues.append(f"{s.name}: arg contains whitespace: {arg!r}")
         if any(a.startswith("-RideWorkoutSkip=") for a in s.extra_args) and not any(
