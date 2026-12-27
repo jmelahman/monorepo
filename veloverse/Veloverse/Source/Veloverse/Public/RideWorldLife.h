@@ -259,6 +259,8 @@ private:
 		bool bPlacedInZone = false;
 		bool bVisible = false;
 		int32 ForcedLod = 0;        // 1 = LOD0, 2 = LOD1
+		int32 RecentreCount = 0;
+		double RecentreWait = 0.0;
 		double PoseWait = 0.0;
 	};
 	struct FBakedGullClip
@@ -272,6 +274,7 @@ private:
 	FBakedGullClip GullClips[3]; // Glide, Flap, Settle
 	int32 GullNumBones = 0;
 	bool bBirdsEnabled = true;
+	bool bGullsInitialized = false;
 	FString GullProbe; // -RideGullProbe=FORE:SIDE:UP:YAW[:BANK[:LOD[:PHASE]]]
 	double BirdMsAccum = 0.0;
 	int32 BirdMsFrames = 0;
