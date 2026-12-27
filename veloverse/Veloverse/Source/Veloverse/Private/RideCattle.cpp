@@ -1,5 +1,6 @@
 #include "RideCattle.h"
 
+#include "Algo/Count.h"
 #include "Animation/AnimSequence.h"
 #include "Animation/Skeleton.h"
 #include "Camera/PlayerCameraManager.h"
@@ -21,6 +22,8 @@ namespace Cattle = Veloverse::Cattle;
 namespace
 {
 Cattle::FPoint Point(const FVector& Cm) { return {Cm.X / 100.0, Cm.Y / 100.0}; }
+
+const Cattle::FKind& Kind(bool bCalf) { return bCalf ? Cattle::Calf : Cattle::Cow; }
 
 // How much of the landscape at a point grows a field's grass, 0 to 255, from the maps the grass is grown from.
 int32 Turf(const FRideCattleGroup& Group, Cattle::FPoint P)
@@ -107,6 +110,23 @@ void URideCattle::Init(UWorld* World, ARidePawn* Owner, const URideTrack* Graph)
 		UE_LOG(LogRideCattle, Warning, TEXT("RideCattle: /Game/Wildlife/Cow is missing, no cattle"));
 		return;
 	}
+	CalfMesh = LoadObject<USkeletalMesh>(nullptr, TEXT("/Game/Wildlife/Calf/SK_Calf.SK_Calf"));
+	for (int32 I = 0; I < 4; ++I)
+	{
+		if (I != static_cast<int32>(Cattle::EClip::Chew)) // the calf's Lie take is never used
+		{
+			const FString Path = FString::Printf(TEXT("/Game/Wildlife/Calf/A_Calf_%s.A_Calf_%s"), Names[I], Names[I]);
+			CalfAnims[I] = LoadObject<UAnimSequence>(nullptr, *Path);
+			if (!CalfAnims[I])
+			{
+				CalfMesh = nullptr;
+			}
+		}
+	}
+	if (!CalfMesh)
+	{
+		UE_LOG(LogRideCattle, Warning, TEXT("RideCattle: /Game/Wildlife/Calf is missing, no calves"));
+	}
 
 	auto Line = [&](int32 First, int32 Count)
 	{
@@ -177,6 +197,7 @@ void URideCattle::Shutdown()
 	}
 	Sites.clear();
 	Mesh = nullptr;
+	CalfMesh = nullptr;
 }
 
 void URideCattle::Drop(int32 Index)
@@ -208,16 +229,17 @@ bool URideCattle::Ground(const FVector2D& At, double GuessZ, double& OutZ) const
 }
 
 // A rider's eye on the road must see its back over the ground: none hides behind a bank.
-bool URideCattle::Seen(const FVector& Road, const FVector& At) const
+bool URideCattle::Seen(const FVector& Road, const FVector& At, double Back) const
 {
 	FHitResult Hit;
 	FCollisionQueryParams Params(SCENE_QUERY_STAT(RideCattleView), true, Pawn);
-	return !Pawn->GetWorld()->LineTraceSingleByChannel(Hit, Road + FVector(0, 0, 160), At + FVector(0, 0, 90),
+	return !Pawn->GetWorld()->LineTraceSingleByChannel(Hit, Road + FVector(0, 0, 160), At + FVector(0, 0, Back * 100),
 	                                                   ECC_WorldStatic, Params) ||
 	       !Hit.GetComponent() || !Hit.GetComponent()->GetClass()->GetName().Contains(TEXT("Landscape"));
 }
 
-bool URideCattle::Stand(const FVector& At, double Yaw, double& OutZ, FRotator& OutTilt) const
+bool URideCattle::Stand(const FVector& At, double Yaw, const Cattle::FKind& K, double& OutZ,
+                        FRotator& OutTilt) const
 {
 	const FRotator Turn(0, Yaw, 0);
 	Cattle::FGround G;
@@ -227,8 +249,8 @@ bool URideCattle::Stand(const FVector& At, double Yaw, double& OutZ, FRotator& O
 		return false;
 	}
 	G.Middle = Z / 100;
-	const double X[4] = {Cattle::HoofFore, Cattle::HoofFore, Cattle::HoofHind, Cattle::HoofHind};
-	const double Y[4] = {-Cattle::HoofSide, Cattle::HoofSide, -Cattle::HoofSide, Cattle::HoofSide};
+	const double X[4] = {K.HoofFore, K.HoofFore, K.HoofHind, K.HoofHind};
+	const double Y[4] = {-K.HoofSide, K.HoofSide, -K.HoofSide, K.HoofSide};
 	for (int32 I = 0; I < 4; ++I)
 	{
 		const FVector Hoof = At + Turn.RotateVector(FVector(X[I] * 100, Y[I] * 100, 0));
@@ -238,7 +260,7 @@ bool URideCattle::Stand(const FVector& At, double Yaw, double& OutZ, FRotator& O
 		}
 		G.Hoof[I] = Z / 100;
 	}
-	const Cattle::FStance S = Cattle::Stand(G);
+	const Cattle::FStance S = Cattle::Stand(G, K);
 	OutZ = S.Height * 100;
 	// Unreal's positive roll drops the right side.
 	OutTilt = FRotator(FMath::RadiansToDegrees(S.Pitch), 0, -FMath::RadiansToDegrees(S.Roll));
@@ -330,7 +352,7 @@ bool URideCattle::Gather(FRideCattleGroup& Group, const FVector& Centre) const
 		{
 			const FBox Box = Static->GetBoundingBox();
 			// Water counts whatever its height, anywhere it reaches within half a metre of the ground.
-			Group.Obstacles.push_back({Comp->GetComponentTransform(), Box.ExpandBy(FVector(0, 0, 50)), 200, Static->GetFName()});
+			Group.Obstacles.push_back({Comp->GetComponentTransform(), Box.ExpandBy(FVector(0, 0, 50)), 200, Static->GetFName(), true});
 		}
 		else if (Comp->Bounds.BoxExtent.GetMax() < 6000) // not a whole island's mesh
 		{
@@ -344,13 +366,15 @@ bool URideCattle::Gather(FRideCattleGroup& Group, const FVector& Centre) const
 	return Group.NextMesh >= Group.Meshes.Num();
 }
 
-bool URideCattle::Blocked(const FRideCattleGroup& Group, const FVector& At, FName* By) const
+bool URideCattle::Blocked(const FRideCattleGroup& Group, const FVector& At, const Cattle::FKind& K, FName* By) const
 {
 	for (const FRideCattleObstacle& O : Group.Obstacles)
 	{
 		const FVector Scale = O.To.GetScale3D().GetAbs().ComponentMax(FVector(1e-3));
 		const FVector Local = O.To.InverseTransformPosition(At + FVector(0, 0, 40));
-		const FVector Grow(O.Margin / Scale.X, O.Margin / Scale.Y, 100 / Scale.Z);
+		// A margin round a solid thing is a cow's half length; a calf needs less.
+		const double Margin = O.Margin - (O.bWater ? 0 : (Cattle::Cow.HalfLength - K.HalfLength) * 100);
+		const FVector Grow(Margin / Scale.X, Margin / Scale.Y, 100 / Scale.Z);
 		if (FBox(O.Box.Min - Grow, O.Box.Max + Grow).IsInsideOrOn(Local))
 		{
 			if (By)
@@ -364,13 +388,14 @@ bool URideCattle::Blocked(const FRideCattleGroup& Group, const FVector& At, FNam
 }
 
 FRideCow& URideCattle::AddCow(FRideCattleGroup& Group, const FVector& At, const FRotator& Facing,
-                              uint64 Seed, bool bLie)
+                              uint64 Seed, bool bLie, bool bCalf)
 {
 	FRideCow& Cow = Group.Cows.AddDefaulted_GetRef();
 	Cow.Comp = NewObject<UPoseableMeshComponent>(Pawn);
 	Cow.Comp->SetMobility(EComponentMobility::Movable);
 	Cow.Comp->SetCollisionEnabled(ECollisionEnabled::NoCollision);
-	Cow.Comp->SetSkinnedAssetAndUpdate(Mesh);
+	Cow.bCalf = bCalf;
+	Cow.Comp->SetSkinnedAssetAndUpdate(bCalf ? CalfMesh : Mesh);
 	Cow.Comp->SetUsingAbsoluteLocation(true);
 	Cow.Comp->SetUsingAbsoluteRotation(true);
 	Cow.Comp->SetUsingAbsoluteScale(true);
@@ -379,7 +404,7 @@ FRideCow& URideCattle::AddCow(FRideCattleGroup& Group, const FVector& At, const 
 	Cow.Spot = Cow.At = Cow.WalkFrom = Cow.WalkTo = At;
 	Cow.Facing = Facing;
 	Cow.TiltFrom = Cow.TiltTo = FRotator(Facing.Pitch, 0, Facing.Roll);
-	Cow.Mind.Start(Seed, bLie);
+	Cow.Mind.Start(Seed, bLie, Kind(bCalf));
 	Cow.Comp->SetWorldLocationAndRotation(At, Facing);
 	Pose(Cow);
 	return Cow;
@@ -398,7 +423,8 @@ void URideCattle::StartGroup(int32 Site)
 }
 
 // One candidate spot a frame, so placing a group costs no hitch.
-void URideCattle::PlaceNext(FRideCattleGroup& Group, int32 Want, const FVector& RiderLoc)
+void URideCattle::PlaceNext(FRideCattleGroup& Group, int32 Want, const Cattle::FQuality& Quality,
+                            const FVector& RiderLoc)
 {
 	const Cattle::FSite& S = Sites[Group.Site];
 	const Cattle::FPoint C = S.Centre();
@@ -434,6 +460,11 @@ void URideCattle::PlaceNext(FRideCattleGroup& Group, int32 Want, const FVector& 
 		}
 		return;
 	}
+	if (Group.CalvesDue > 0)
+	{
+		PlaceCalf(Group);
+		return;
+	}
 	++Group.Tries;
 	Group.bPlaced = Group.Tries >= 120; // the Moor is rough: most spots fail
 	const double Angle = Group.Rng.Range(0, 2 * PI);
@@ -461,7 +492,7 @@ void URideCattle::PlaceNext(FRideCattleGroup& Group, int32 Want, const FVector& 
 	{
 		++Group.Uneven;
 	}
-	else if (!Seen(FVector(S.Road.X * 100, S.Road.Y * 100, GuessZ), FVector(P.X * 100, P.Y * 100, Z)))
+	else if (!Seen(FVector(S.Road.X * 100, S.Road.Y * 100, GuessZ), FVector(P.X * 100, P.Y * 100, Z), Cattle::Cow.Back))
 	{
 		++Group.Hidden;
 	}
@@ -469,12 +500,12 @@ void URideCattle::PlaceNext(FRideCattleGroup& Group, int32 Want, const FVector& 
 	{
 		++Group.Bare;
 	}
-	else if (const FVector At(P.X * 100, P.Y * 100, Z); Blocked(Group, At, &By))
+	else if (const FVector At(P.X * 100, P.Y * 100, Z); Blocked(Group, At, Cattle::Cow, &By))
 	{
 		Group.BlockedBy = By;
 		++Group.Occupied;
 	}
-	else if (!Stand(At, Yaw, Z, Tilt))
+	else if (!Stand(At, Yaw, Cattle::Cow, Z, Tilt))
 	{
 		++Group.Uneven;
 	}
@@ -505,6 +536,8 @@ void URideCattle::PlaceNext(FRideCattleGroup& Group, int32 Want, const FVector& 
 		{
 			UE_LOG(LogRideCattle, Log, TEXT("RideCattle: site %llu placed %d of %d, rider %.0f m off, waited %d times"),
 			       Seed, Group.Cows.Num(), Want, Away, Group.Waits);
+			Group.CalvesDue = CalfMesh ? Cattle::Calves(Group.Cows.Num(), Quality, S.Seed) : 0;
+			Group.bPlaced = Group.CalvesDue == 0; // hidden until the calves are in
 			if (const URideTrack* Ridden = Pawn->RiddenTrack())
 			{
 				for (const FRideCow& Cow : Group.Cows)
@@ -519,6 +552,114 @@ void URideCattle::PlaceNext(FRideCattleGroup& Group, int32 Want, const FVector& 
 			}
 		}
 	}
+}
+
+// A calf takes the place of a cow: one try a frame, and the cow stays if none is found.
+void URideCattle::PlaceCalf(FRideCattleGroup& Group)
+{
+	const Cattle::FSite& S = Sites[Group.Site];
+	const double GuessZ = SiteHeight[Group.Site];
+	int32 Out = INDEX_NONE;
+	TArray<int32> Mothers;
+	for (int32 I = 0; I < Group.Cows.Num(); ++I)
+	{
+		if (!Group.Cows[I].bCalf &&
+		    !Group.Cows.ContainsByPredicate([I](const FRideCow& Other) { return Other.Mother == I; }))
+		{
+			Out = I;
+		}
+	}
+	for (int32 I = 0; I < Group.Cows.Num(); ++I)
+	{
+		if (!Group.Cows[I].bCalf && I != Out)
+		{
+			Mothers.Add(I);
+		}
+	}
+	if (++Group.CalfTries > 60 || Out == INDEX_NONE || Mothers.IsEmpty())
+	{
+		UE_LOG(LogRideCattle, Log, TEXT("RideCattle: site %llu found no room for a calf"),
+		       static_cast<unsigned long long>(S.Seed));
+		Group.CalvesDue = 0;
+		Group.bPlaced = true;
+		return;
+	}
+	const int32 Mother = Mothers[Group.Rng.Int(0, Mothers.Num() - 1)];
+	const double Angle = Group.Rng.Range(0, 2 * PI);
+	const double Radius = Group.Rng.Range(Cattle::CalfNearM + 0.2, Cattle::CalfFarM - 0.5);
+	const double Yaw = Group.Cows[Mother].Facing.Yaw + Group.Rng.Range(-60, 60);
+	const Cattle::FPoint M = Point(Group.Cows[Mother].Spot);
+	const Cattle::FPoint P{M.X + Radius * FMath::Cos(Angle), M.Y + Radius * FMath::Sin(Angle)};
+	bool bFree = Group.Roads.Clear(P, Cattle::RoadClear(Cattle::Calf));
+	for (int32 I = 0; I < Group.Cows.Num(); ++I)
+	{
+		const FRideCow& Other = Group.Cows[I];
+		bFree &= I == Out || FVector::Dist2D(Other.Spot, FVector(P.X * 100, P.Y * 100, 0)) >=
+		                         (Other.bCalf ? Cattle::CalfApartM : Cattle::CalfNearM) * 100;
+	}
+	double Z = 0.0;
+	FRotator Tilt;
+	if (!bFree || !Ground(FVector2D(P.X, P.Y) * 100, GuessZ, Z) || !Cattle::Level(Z / 100, GuessZ / 100))
+	{
+		return;
+	}
+	const FVector At(P.X * 100, P.Y * 100, Z);
+	if (!Seen(FVector(S.Road.X * 100, S.Road.Y * 100, GuessZ), At, Cattle::Calf.Back) ||
+	    Cattle::OpenTurf(P, [&Group](Cattle::FPoint Q) { return Turf(Group, Q); }) < Cattle::MinTurf ||
+	    Blocked(Group, At, Cattle::Calf) || !Stand(At, Yaw, Cattle::Calf, Z, Tilt))
+	{
+		return;
+	}
+	Tilt.Yaw = Yaw;
+	Group.Cows[Out].Comp->DestroyComponent();
+	AddCow(Group, FVector(At.X, At.Y, Z), Tilt, S.Seed * 991 + Group.CalfTries, false, true).Mother = Mother;
+	Group.Cows.Swap(Out, Group.Cows.Num() - 1); // the calf into the cow's place
+	Group.Cows.Pop();
+	Group.bPlaced = --Group.CalvesDue == 0;
+	FString Where;
+	if (const URideTrack* Ridden = Pawn->RiddenTrack())
+	{
+		Where = FString::Printf(TEXT(" at %.0f m of the route"), Ridden->Nearest(FVector(At.X, At.Y, Z)) / 100);
+	}
+	UE_LOG(LogRideCattle, Log, TEXT("RideCattle: site %llu has a calf %.1f m from a cow%s"),
+	       static_cast<unsigned long long>(S.Seed), Radius, *Where);
+}
+
+// Whether a walk to To stays clear of the road, obstacles and the others, and keeps a calf by its mother.
+bool URideCattle::CanWalk(const FRideCattleGroup& Group, const FRideCow& Cow, const FVector& To) const
+{
+	const Cattle::FKind& K = Kind(Cow.bCalf);
+	if ((!Cow.bCalf && FVector::Dist2D(To, Cow.Spot) > Cattle::WanderM * 100) ||
+	    !Group.Roads.Clear(Point(To), Cattle::RoadClear(K)) || Blocked(Group, To, K))
+	{
+		return false;
+	}
+	const int32 Self = static_cast<int32>(&Cow - Group.Cows.GetData());
+	for (int32 I = 0; I < Group.Cows.Num(); ++I)
+	{
+		const FRideCow& Other = Group.Cows[I];
+		if (I == Self)
+		{
+			continue;
+		}
+		if (!Cow.bCalf && !Other.bCalf)
+		{
+			if (FVector::Dist2D(Other.At, To) < 280)
+			{
+				return false;
+			}
+			continue;
+		}
+		const bool bPair = Cow.Mother == I || Other.Mother == Self;
+		const FVector End = Other.Mind.Clip == Cattle::EClip::Walk ? Other.WalkTo : Other.At;
+		if (!Cattle::PathsKeep(Point(Cow.At), Point(To), Point(Other.At), Point(End),
+		                       Cow.bCalf && Other.bCalf ? Cattle::CalfApartM : Cattle::CalfNearM,
+		                       bPair ? Cattle::CalfFarM : 1e9))
+		{
+			return false;
+		}
+	}
+	return true;
 }
 
 void URideCattle::Show(FRideCattleGroup& Group, const FVector& RiderLoc) const
@@ -569,13 +710,23 @@ void URideCattle::Tick(float Dt, const FVector& RiderLoc, int32 Tier)
 			const double Turn = Parts.IsValidIndex(2) ? FCString::Atod(*Parts[2]) : 90.0;
 			const FRotator Heading(0, Pawn->GetActorRotation().Yaw, 0);
 			const FVector At = RiderLoc + Heading.RotateVector(FVector(Fore * 100, Side * 100, 0));
-			double Z = 0.0;
-			if (Ground(FVector2D(At), RiderLoc.Z, Z))
+				double Z = 0.0;
+				// A fourth field: 1 a calf there instead, 2 the calf with a cow 3 m beyond it.
+				const int32 Young = Parts.IsValidIndex(3) && CalfMesh ? FCString::Atoi(*Parts[3]) : 0;
+				if (Ground(FVector2D(At), RiderLoc.Z, Z))
 			{
 				bProbed = true;
 				FRideCattleGroup& Group = Groups.AddDefaulted_GetRef();
 				Group.bPlaced = true;
-				AddCow(Group, FVector(At.X, At.Y, Z), FRotator(0, Heading.Yaw + Turn, 0), 1, false).Comp->SetVisibility(true);
+				const FRotator Face(0, Heading.Yaw + Turn, 0);
+				AddCow(Group, FVector(At.X, At.Y, Z), Face, 1, false, Young > 0).Comp->SetVisibility(true);
+				double Beyond = Z;
+				const FVector Dam = At + Heading.RotateVector(FVector(0, Side < 0 ? -300 : 300, 0));
+				if (Young == 2 && Ground(FVector2D(Dam), RiderLoc.Z, Beyond))
+				{
+					AddCow(Group, FVector(Dam.X, Dam.Y, Beyond), Face, 2, false).Comp->SetVisibility(true);
+					Group.Cows[0].Mother = 1;
+				}
 				Group.bShown = true;
 				UE_LOG(LogRideCattle, Log, TEXT("RideCattle: probe at (%.0f, %.0f, %.0f)"), At.X, At.Y, Z);
 			}
@@ -594,6 +745,7 @@ void URideCattle::Tick(float Dt, const FVector& RiderLoc, int32 Tier)
 			{
 				if (Far(Groups[I].Site) > Quality.SpawnM + 40 || I >= Quality.Groups ||
 				    Groups[I].Cows.Num() > Quality.PerGroup ||
+				    Algo::CountIf(Groups[I].Cows, [](const FRideCow& Cow) { return Cow.bCalf; }) > Quality.Calves ||
 				    (Groups[I].bPlaced && Groups[I].Cows.IsEmpty()))
 				{
 					Drop(I);
@@ -621,7 +773,7 @@ void URideCattle::Tick(float Dt, const FVector& RiderLoc, int32 Tier)
 		{
 			if (!Group.bPlaced && Group.LookAt <= Clock)
 			{
-				PlaceNext(Group, FMath::Min(Sites[Group.Site].Count, Quality.PerGroup), RiderLoc);
+				PlaceNext(Group, FMath::Min(Sites[Group.Site].Count, Quality.PerGroup), Quality, RiderLoc);
 				break;
 			}
 		}
@@ -651,23 +803,29 @@ void URideCattle::TickCow(FRideCattleGroup& Group, FRideCow& Cow, float Dt, doub
 	// Look for ground to walk onto only when the current clip is about to end.
 	if (!Mind.bLying && !bWasWalking && Mind.Time + Dt >= Mind.End)
 	{
+		const Cattle::FKind& K = Kind(Cow.bCalf);
 		double Yaw = Cow.Facing.Yaw;
-		const FVector Home = Cow.Spot - Cow.At;
-		if (Home.Size2D() > 150)
+		// A cow drifts back to its spot; a calf towards its mother, or a little away when close.
+		FVector Home = Cow.Spot - Cow.At;
+		bool bSteer = Home.Size2D() > 150;
+		double Wobble = 0.0;
+		if (Group.Cows.IsValidIndex(Cow.Mother))
+		{
+			const FVector Dam = Group.Cows[Cow.Mother].At - Cow.At;
+			bSteer = Dam.Size2D() > 370 || Dam.Size2D() < 300;
+			Home = Dam.Size2D() < 300 ? -Dam : Dam;
+			Wobble = Mind.Rng.Range(-30, 30);
+		}
+		if (bSteer)
 		{
 			const double Toward = FMath::RadiansToDegrees(FMath::Atan2(Home.Y, Home.X));
 			Yaw += FMath::Clamp(FMath::FindDeltaAngleDegrees(Yaw, Toward), -40.0, 40.0);
 		}
-		const FVector To = Cow.At + FRotator(0, Yaw, 0).Vector() * Cattle::StrideM * 300;
-		bool bGood = FVector::Dist2D(To, Cow.Spot) <= Cattle::WanderM * 100 &&
-		             Group.Roads.Clear(Point(To), Cattle::RoadClearM) && !Blocked(Group, To);
-		for (const FRideCow& Other : Group.Cows)
-		{
-			bGood &= &Other == &Cow || FVector::Dist2D(Other.At, To) >= 280;
-		}
+		Yaw += Wobble;
+		const FVector To = Cow.At + FRotator(0, Yaw, 0).Vector() * K.Stride * 300;
 		double Z = 0.0;
 		FRotator Tilt;
-		Cow.bCanWalk = bGood && Stand(FVector(To.X, To.Y, Cow.At.Z), Yaw, Z, Tilt);
+		Cow.bCanWalk = CanWalk(Group, Cow, To) && Stand(FVector(To.X, To.Y, Cow.At.Z), Yaw, K, Z, Tilt);
 		if (Cow.bCanWalk)
 		{
 			Cow.WalkFrom = Cow.At;
@@ -708,7 +866,7 @@ void URideCattle::TickCow(FRideCattleGroup& Group, FRideCow& Cow, float Dt, doub
 void URideCattle::Pose(const FRideCow& Cow)
 {
 	const Cattle::FBehaviour& Mind = Cow.Mind;
-	const FReferenceSkeleton& Ref = Mesh->GetRefSkeleton();
+	const FReferenceSkeleton& Ref = (Cow.bCalf ? CalfMesh : Mesh)->GetRefSkeleton();
 	UPoseableMeshComponent& Body = *Cow.Comp;
 	if (Body.BoneSpaceTransforms.Num() != Ref.GetNum())
 	{
@@ -716,7 +874,7 @@ void URideCattle::Pose(const FRideCow& Cow)
 	}
 	auto Sample = [&](Cattle::EClip Clip, double Time, int32 Bone, FTransform& Out)
 	{
-		const UAnimSequence* Anim = Anims[static_cast<int32>(Clip)];
+		const UAnimSequence* Anim = (Cow.bCalf ? CalfAnims : Anims)[static_cast<int32>(Clip)];
 		const USkeleton* Skeleton = Anim->GetSkeleton();
 		const int32 At = Skeleton ? Skeleton->GetReferenceSkeleton().FindBoneIndex(Ref.GetBoneName(Bone)) : INDEX_NONE;
 		if (At != INDEX_NONE)

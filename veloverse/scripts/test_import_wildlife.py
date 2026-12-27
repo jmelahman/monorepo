@@ -12,7 +12,7 @@ module = runpy.run_path(str(Path(__file__).with_name("import_wildlife.py")))
 @pytest.fixture
 def export(tmp_path):
     for name, clips in module["ANIMALS"].items():
-        levels = 2 if name == "Cow" else 3
+        levels = 2 if name in module["CATTLE"] else 3
         for suffix in ("", "_LOD1", "_LOD2")[:levels]:
             (tmp_path / f"{name}{suffix}.fbx").write_bytes(b"Kaydara FBX Binary")
         for path in module["textures"](name):
@@ -21,7 +21,7 @@ def export(tmp_path):
                 + (13).to_bytes(4, "big")
                 + b"IHDR"
                 + (2048).to_bytes(4, "big") * 2
-                + bytes([16 if name == "Cow" else 8, 6])
+                + bytes([16 if name in module["CATTLE"] else 8, 6])
             )
         stats = dict(
             materials=module["materials"](name),
@@ -37,7 +37,7 @@ def export(tmp_path):
 
 
 def test_complete_export(export):
-    assert len(module["preflight"](export)) == 5
+    assert len(module["preflight"](export)) == 6
 
 
 @pytest.mark.parametrize(
@@ -101,6 +101,13 @@ def test_subset_needs_only_its_own_files(export):
     assert list(module["preflight"](export, names)) == ["Cow"]
     with pytest.raises(FileNotFoundError):
         module["preflight"](export)
+
+
+def test_calf_alone(export):
+    for path in export.iterdir():
+        if "Calf" not in path.name:
+            path.unlink()
+    assert list(module["preflight"](export, module["subset"]("Calf"))) == ["Calf"]
 
 
 def test_subset_names():

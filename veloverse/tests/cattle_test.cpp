@@ -22,7 +22,7 @@ static FGround Plane(double Height, double Slope)
 {
 	FGround G;
 	G.Middle = Height;
-	const double X[4] = {HoofFore, HoofFore, HoofHind, HoofHind};
+	const double X[4] = {Cow.HoofFore, Cow.HoofFore, Cow.HoofHind, Cow.HoofHind};
 	for (int I = 0; I < 4; ++I)
 	{
 		G.Hoof[I] = Height + Slope * X[I];
@@ -126,6 +126,46 @@ int main()
 	{
 		assert(Penned.Advance(0.05, false) == 0);
 	}
+	// A calf takes a cow's place in some groups of three or more: one at Low and Medium, two at most
+	// above, and never more than one in a group under five.
+	for (int Tier = 0; Tier < 4; ++Tier)
+	{
+		int With = 0, Without = 0, Two = 0;
+		for (uint64_t Seed = 1; Seed < 500; ++Seed)
+		{
+			assert(Calves(2, Quality(Tier), Seed) == 0);
+			const int N = Calves(Quality(Tier).PerGroup, Quality(Tier), Seed);
+			With += N > 0;
+			Without += N == 0;
+			Two += N == 2;
+			assert(N <= (Tier < 2 ? 1 : 2) && Calves(4, Quality(Tier), Seed) <= 1);
+		}
+		assert(With > 200 && Without > 100 && (Two > 0) == (Tier >= 2));
+	}
+	// The calf keeps from its mother all along both walks, not just at their ends.
+	assert(PathsKeep({0, 0}, {0, 0}, {3, 0}, {3, 0}, CalfNearM, CalfFarM));
+	assert(!PathsKeep({0, 0}, {0, 0}, {2.4, 0}, {2.4, 0}, CalfNearM, CalfFarM));
+	assert(!PathsKeep({0, 0}, {0, 0}, {3, 0}, {5.1, 0}, CalfNearM, CalfFarM));
+	assert(!PathsKeep({0, 0}, {0, 0}, {3, -2}, {-3, 2}, CalfNearM, CalfFarM)); // passes too close
+	assert(!PathsKeep({-3, 0}, {3, 0}, {0, -3}, {0, 3}, CalfNearM, 100));      // crosses
+	assert(PathsKeep({0, 0}, {2, 0}, {0, 3}, {2, 3}, CalfNearM, CalfFarM));
+	// Its own stride and loops, and it never lies or chews.
+	FBehaviour Young;
+	Young.Start(5, false, Calf);
+	double Steps = 0;
+	int Walking = 0;
+	for (int I = 0; I < 72000; ++I)
+	{
+		Walking += Young.Clip == EClip::Walk;
+		Steps += Young.Advance(0.05, true);
+		assert(Young.Clip != EClip::Chew);
+	}
+	assert(Walking > 0 && std::fabs(Steps / (Walking * 0.05) - Calf.Stride / (32.0 / 24)) < 0.01);
+	// Its own hooves: a bump only a cow's would span.
+	const FStance Small = Stand(Plane(10, 0), Calf);
+	assert(Small.bOk && Calf.HoofFore - Calf.HoofHind < Cow.HoofFore - Cow.HoofHind);
+	assert(RoadClear(Calf) - Calf.HalfLength == RoadClear(Cow) - Cow.HalfLength);
+
 	// Each in its own phase.
 	FBehaviour B, C;
 	B.Start(11, false);

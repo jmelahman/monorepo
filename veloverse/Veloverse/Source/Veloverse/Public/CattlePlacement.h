@@ -30,8 +30,27 @@ inline constexpr double MaxRiseM = 6.0;      // above or below the road: not dow
 inline constexpr double OpenM = 5.0;         // grass all round to here: no animal on bare ground
 inline constexpr int MinTurf = 140;          // turf weight of 255, at each sample
 inline constexpr double SiteEveryM = 260.0;    // along each pasture road
-inline constexpr double StrideM = 0.79;        // Cow.json's stride_m
 inline constexpr double PopInM = 60.0;         // a group never first appears nearer than this, ahead
+
+// The order of EClip below; a calf has no chewing (that clip is its lying one, never used).
+struct FKind
+{
+	double Stride;      // one walk loop, metres
+	double Seconds[4];  // of each clip
+	double HoofFore;    // hooves from the origin: ahead, behind and to each side
+	double HoofHind;
+	double HoofSide;
+	double HalfLength;  // nose or rump from the origin
+	double Back;        // a height a rider must see
+};
+// Cow.json and Calf.json: stride_m, takes at 24 frames a second; hooves and ends from the models.
+inline constexpr FKind Cow{0.79, {160.0 / 24, 148.0 / 24, 120.0 / 24, 40.0 / 24}, 0.55, -0.72, 0.21, HalfLengthM, 0.9};
+inline constexpr FKind Calf{0.5, {160.0 / 24, 120.0 / 24, 160.0 / 24, 32.0 / 24}, 0.30, -0.30, 0.11, 0.75, 0.5};
+
+// A calf takes a cow's place, only in a group of three or more, and not in every one.
+inline constexpr double CalfNearM = 2.5;  // from its mother, as both step
+inline constexpr double CalfFarM = 5.0;
+inline constexpr double CalfApartM = 1.5; // between two calves
 
 // Whether a new group may be shown: Ahead is positive when the rider's view faces it.
 inline bool MayAppear(double DistanceM, double Ahead) { return DistanceM >= PopInM || Ahead <= 0.0; }
@@ -57,7 +76,8 @@ template <typename F> int OpenTurf(FPoint P, F&& Turf)
 inline bool Level(double GroundM, double RoadM) { return std::fabs(GroundM - RoadM) <= MaxRiseM; }
 
 // The least distance from an animal's spot to a road's centreline.
-inline constexpr double RoadClearM = RoadHalfWidthM + EdgeClearM + HalfLengthM;
+inline constexpr double RoadClear(const FKind& K) { return RoadHalfWidthM + EdgeClearM + K.HalfLength; }
+inline constexpr double RoadClearM = RoadClear(Cow);
 
 struct FRng
 {
@@ -164,6 +184,30 @@ struct FNearRoads
 	}
 };
 
+// Whether two animals keep from Least to Most apart wherever each is on its way from 0 to 1.
+inline bool PathsKeep(FPoint A0, FPoint A1, FPoint B0, FPoint B1, double Least, double Most)
+{
+	// A - B runs over the parallelogram of these corners.
+	const FPoint C[4] = {{A0.X - B0.X, A0.Y - B0.Y}, {A1.X - B0.X, A1.Y - B0.Y},
+	                     {A1.X - B1.X, A1.Y - B1.Y}, {A0.X - B1.X, A0.Y - B1.Y}};
+	double Nearest = 1e30;
+	int Left = 0, Right = 0;
+	for (int I = 0; I < 4; ++I)
+	{
+		if (std::hypot(C[I].X, C[I].Y) > Most)
+		{
+			return false;
+		}
+		const FPoint N = C[(I + 1) % 4];
+		Nearest = std::min(Nearest, SegmentDistance({}, C[I], N));
+		const double Turn = (N.X - C[I].X) * -C[I].Y - (N.Y - C[I].Y) * -C[I].X;
+		Left += Turn > 1e-9;
+		Right += Turn < -1e-9;
+	}
+	const bool bThrough = (Left == 4 || Right == 4); // they can stand on one spot
+	return !bThrough && Nearest >= Least;
+}
+
 // The ground under one animal: heights under its middle and four hooves (left fore, right fore,
 // left hind, right hind), Fore and Side metres out.
 struct FGround
@@ -180,25 +224,21 @@ struct FStance
 	double Roll = 0.0;   // + right side up
 };
 
-inline constexpr double HoofFore = 0.55;
-inline constexpr double HoofHind = -0.72;
-inline constexpr double HoofSide = 0.21;
-
 // The plane through the hooves, refused when it is steep, rough, hollow or under water.
-inline FStance Stand(const FGround& G)
+inline FStance Stand(const FGround& G, const FKind& K = Cow)
 {
 	const double Fore = (G.Hoof[0] + G.Hoof[1]) / 2;
 	const double Hind = (G.Hoof[2] + G.Hoof[3]) / 2;
 	const double Left = (G.Hoof[0] + G.Hoof[2]) / 2;
 	const double Right = (G.Hoof[1] + G.Hoof[3]) / 2;
-	const double Slope = (Fore - Hind) / (HoofFore - HoofHind);
-	const double Cross = (Right - Left) / (2 * HoofSide);
+	const double Slope = (Fore - Hind) / (K.HoofFore - K.HoofHind);
+	const double Cross = (Right - Left) / (2 * K.HoofSide);
 	FStance S;
-	S.Height = Hind - Slope * HoofHind;
+	S.Height = Hind - Slope * K.HoofHind;
 	S.Pitch = std::atan(Slope);
 	S.Roll = std::atan(Cross);
-	const double X[4] = {HoofFore, HoofFore, HoofHind, HoofHind};
-	const double Y[4] = {-HoofSide, HoofSide, -HoofSide, HoofSide};
+	const double X[4] = {K.HoofFore, K.HoofFore, K.HoofHind, K.HoofHind};
+	const double Y[4] = {-K.HoofSide, K.HoofSide, -K.HoofSide, K.HoofSide};
 	bool bFlat = std::fabs(G.Middle - S.Height) <= HoofErrorM * 2;
 	double Lowest = G.Middle;
 	for (int I = 0; I < 4; ++I)
@@ -220,17 +260,29 @@ struct FQuality
 	double ShadowM;
 	double PoseM;     // posed every frame within this, a few times a second beyond
 	double FullMeshM; // the full mesh within this: a cow by the road is 15 m off at its nearest
+	int Calves;       // at most, in a group
 };
 
 inline FQuality Quality(int Tier)
 {
 	static constexpr FQuality Table[] = {
-	    {2, 3, 170.0, 35.0, 45.0, 30.0},
-	    {3, 4, 230.0, 60.0, 70.0, 30.0},
-	    {4, 5, 300.0, 90.0, 100.0, 30.0},
-	    {4, 5, 320.0, 110.0, 120.0, 30.0},
+	    {2, 3, 170.0, 35.0, 45.0, 30.0, 1},
+	    {3, 4, 230.0, 60.0, 70.0, 30.0, 1},
+	    {4, 5, 300.0, 90.0, 100.0, 30.0, 2},
+	    {4, 5, 320.0, 110.0, 120.0, 30.0, 2},
 	};
 	return Table[std::clamp(Tier, 0, 3)];
+}
+
+// How many of a placed group of Animals are calves.
+inline int Calves(int Animals, const FQuality& Q, uint64_t Seed)
+{
+	FRng Rng(Seed * 53 + 11);
+	if (Animals < 3 || Rng.Unit() >= 0.6)
+	{
+		return 0;
+	}
+	return Q.Calves > 1 && Animals >= 5 && Rng.Unit() < 0.5 ? 2 : 1;
 }
 
 enum class EClip
@@ -240,7 +292,6 @@ enum class EClip
 	Chew,
 	Walk
 };
-inline constexpr double ClipSeconds[] = {160.0 / 24, 148.0 / 24, 120.0 / 24, 40.0 / 24};
 inline constexpr double FadeSeconds = 0.5;
 
 // What one animal does: a lying one chews for good; a standing one grazes, looks up and about, and
@@ -248,29 +299,33 @@ inline constexpr double FadeSeconds = 0.5;
 struct FBehaviour
 {
 	FRng Rng{1};
+	const FKind* Kind = &Cow;
 	bool bLying = false;
 	EClip Clip = EClip::Graze;
 	double Time = 0.0; // into the clip
-	double End = ClipSeconds[0];
+	double End = Length(EClip::Graze);
 	EClip Was = EClip::Graze; // fading out
 	double WasTime = 0.0;
 	double Fade = 1.0; // 1 once the current clip has taken over
 	bool bRaising = false;
 	bool bLowering = false;
 
-	void Start(uint64_t Seed, bool bLie)
+	double Length(EClip C) const { return Kind->Seconds[static_cast<int>(C)]; }
+
+	void Start(uint64_t Seed, bool bLie, const FKind& K = Cow)
 	{
+		Kind = &K;
 		Rng = FRng(Seed);
 		bLying = bLie;
 		Clip = Was = bLie ? EClip::Chew : EClip::Graze;
-		End = ClipSeconds[static_cast<int>(Clip)] * (bLie ? 1 : Rng.Int(1, 3));
-		Time = WasTime = Rng.Unit() * ClipSeconds[static_cast<int>(Clip)]; // its own phase
+		End = Length(Clip) * (bLie ? 1 : Rng.Int(1, 3));
+		Time = WasTime = Rng.Unit() * Length(Clip); // its own phase
 		Fade = 1.0;
 		bRaising = bLowering = false;
 	}
 
-	double ClipTime() const { return std::fmod(Time, ClipSeconds[static_cast<int>(Clip)]); }
-	double WasClipTime() const { return std::fmod(WasTime, ClipSeconds[static_cast<int>(Was)]); }
+	double ClipTime() const { return std::fmod(Time, Length(Clip)); }
+	double WasClipTime() const { return std::fmod(WasTime, Length(Was)); }
 
 	void Play(EClip Next, double From, double To)
 	{
@@ -285,7 +340,7 @@ struct FBehaviour
 	// bMayWalk: there is good ground ahead. Returns how far it walked, metres.
 	double Advance(double Dt, bool bMayWalk)
 	{
-		const double Moved = Clip == EClip::Walk ? StrideM * Dt / ClipSeconds[3] : 0.0;
+		const double Moved = Clip == EClip::Walk ? Kind->Stride * Dt / Length(EClip::Walk) : 0.0;
 		Time += Dt;
 		WasTime += Dt;
 		Fade = std::min(1.0, Fade + Dt / FadeSeconds);
@@ -295,16 +350,16 @@ struct FBehaviour
 		}
 		if (bLying)
 		{
-			Time -= ClipSeconds[2];
+			Time -= Length(EClip::Chew);
 			return Moved;
 		}
-		const double Look = ClipSeconds[1];
+		const double Look = Length(EClip::Look);
 		if (bRaising)
 		{
 			bRaising = false;
 			if (bMayWalk)
 			{
-				Play(EClip::Walk, 0.0, ClipSeconds[3] * Rng.Int(2, 3));
+				Play(EClip::Walk, 0.0, Length(EClip::Walk) * Rng.Int(2, 3));
 			}
 			else
 			{
@@ -320,7 +375,7 @@ struct FBehaviour
 		else if (Clip == EClip::Look)
 		{
 			bLowering = false;
-			Play(EClip::Graze, 0.0, ClipSeconds[0] * Rng.Int(1, 3));
+			Play(EClip::Graze, 0.0, Length(EClip::Graze) * Rng.Int(1, 3));
 		}
 		else if (const double Roll = Rng.Unit(); bMayWalk && Roll < 0.3)
 		{
@@ -333,7 +388,7 @@ struct FBehaviour
 		}
 		else
 		{
-			Play(EClip::Graze, 0.0, ClipSeconds[0]);
+			Play(EClip::Graze, 0.0, Length(EClip::Graze));
 		}
 		return Moved;
 	}

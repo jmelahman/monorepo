@@ -13,7 +13,9 @@ FOLDER = "/Game/Wildlife"
 ANIMALS = {
     **dict.fromkeys(("EweChalk", "EwePeat", "LambChalk", "LambPeat"), ("Graze", "Look", "Step")),
     "Cow": ("Graze", "Look", "Chew", "Walk"),
+    "Calf": ("Look", "Graze", "Walk", "Lie"),  # the game never loads Lie
 }
+CATTLE = ("Cow", "Calf")
 
 
 def materials(name):
@@ -36,7 +38,7 @@ def preflight(src, names=tuple(ANIMALS)):
     stats = {}
     for name in names:
         clips = ANIMALS[name]
-        switches = [15] if name == "Cow" else [15, 35]
+        switches = [15] if name in CATTLE else [15, 35]
         lods = [f"{name}_LOD{i + 1}.fbx" for i in range(len(switches))]
         for file in [f"{name}.fbx", *lods, *textures(name)]:
             header = b"Kaydara FBX Binary" if file.endswith(".fbx") else b"\x89PNG\r\n\x1a\n"
@@ -58,7 +60,7 @@ def preflight(src, names=tuple(ANIMALS)):
         tris = item["triangles"]
         if item.get("switches_m") != switches or len(tris) != 1 + len(switches):
             raise ValueError(f"{name}: unexpected LODs")
-        budget = 35000 if name == "Cow" else 20000
+        budget = 35000 if name in CATTLE else 20000
         cards = item.get("cards", [])
         if (
             item.get("materials") != materials(name)

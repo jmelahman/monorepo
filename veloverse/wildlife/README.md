@@ -77,12 +77,13 @@ Coverage paints locks green and bare hide red, and prints the red share. Add
 `--lod1` for the reduced mesh, `--clip Graze` for a pose and `--views rear,side`
 for some views only. Use stem `Calf` for the calf.
 
-## Highland calf (separate review export, not in the importer)
+## Highland calf
 
 Use the Blender commands above with `wildlife/calf.py` instead of
 `wildlife/build.py` and a separate OUT. Run `wildlife/check.py` on that
-directory, not the production importer. The nine inputs use stem `Calf`,
+directory; `OC_ANIMALS=Calf` imports it. The nine inputs use stem `Calf`,
 with a single reduced mesh at 15 m. Look stays upright; Graze, Walk
 (0.50 m in 32 frames) and Lie are independent loops. Lie starts folded
 and is not a transition from standing. Do not share the adult's animation
-tracks or scale the rig down again.
+tracks or scale the rig down again. The game never loads Lie.
+Its stride, hooves and length are `Cattle::Calf` in CattlePlacement.h.
