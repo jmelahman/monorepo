@@ -1,5 +1,6 @@
 """Harbour fleet. Dimensions in mm, +Y nose, +X outboard on the right wheel."""
 
+import hashlib
 import itertools
 import json
 import sys
@@ -1475,6 +1476,7 @@ else:
     stats.update(car=car, wheel=wheel_name, tint=COLOURS[car], plate=PLATE_INDEX)
     levels = []
     stats["assembled_triangles"] = {}
+    files = ["Registrations.png"]
     for lod in range(3):
         step = [73, 133, 310][lod]
         suffix = "" if not lod else f"_LOD{lod}"
@@ -1486,11 +1488,15 @@ else:
         rim = model.finish(wheel_name + suffix)
         for obj in (body, rim):
             stats[obj.name] = export(obj)
+            files.append(obj.name + ".fbx")
             obj.hide_render = True
         stats["assembled_triangles"][f"LOD{lod}"] = (
             stats[body.name]["triangles"] + 4 * stats[rim.name]["triangles"]
         )
         levels.append(assemble(body, rim))
+    stats["sha256"] = {
+        file: hashlib.sha256((out / file).read_bytes()).hexdigest() for file in files
+    }
     (out / "stats.json").write_text(json.dumps(stats, indent=2) + "\n")
     if len(args) > 1:
         scene = studio()

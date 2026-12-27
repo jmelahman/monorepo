@@ -1,52 +1,60 @@
-# Harbour saloon — Blender review only
+# Harbour fleet
 
-Run from veloverse with a writable absolute OUT outside git. Use a fresh
-Blender process: both scripts clear their scene. No external inputs are
-needed to build the car.
-
-```sh
-timeout 60 nix develop -c blender -b --factory-startup --python-exit-code 1 \
-    -P cars/saloon.py -- "$OUT"
-timeout 60 nix develop -c blender -b --factory-startup --python-exit-code 1 \
-    -P cars/check.py -- "$OUT"
-```
-
-The build writes Saloon and SaloonWheel FBXs (base, _LOD1, _LOD2) and
-stats.json with hub positions, dimensions, per-mesh and assembled triangle counts and slots.
-The second command checks all six files after FBX round-trip, including the 45k body and 6k wheel limits at LOD0
-and the assembled 18k and 6k limits at LOD1 and LOD2.
-
-To also render the eight Cycles views, add the view names after OUT. An
-optional **last** argument is the local existing sedan FBX with its adjacent
-diffuse map. This renders a second set with the same cameras, scaled to 0.78
-and centred between axles. It is not an input to the generated assets.
-Omit the FBX argument if that library isn't installed.
+From veloverse, set OUT to a writable absolute directory outside git. Each
+Blender invocation starts with an empty scene. No downloads or Unreal needed.
 
 ```sh
-export VV_BLENDER_JOB_DIR="$OUT/logs"
-nix develop -c scripts/blender_job.sh saloon -- timeout 480 blender -b \
-    --factory-startup --python-exit-code 1 -P cars/saloon.py -- "$OUT" \
-    front side rear detail head_on tail_on mid far \
-    "$HOME/.cache/veloverse/fab/urban/sedan_car/source/sedan_car_1/sedan_car_1.fbx"
-scripts/blender_job.sh wait saloon 490
+for car in Saloon Taxi Hatch Estate Van; do
+    timeout 180 nix develop -c blender -b --factory-startup --python-exit-code 1 \
+        -P cars/saloon.py -- "$OUT/$car" --car "$car" front side rear mid
+    timeout 60 nix develop -c blender -b --factory-startup --python-exit-code 1 \
+        -P cars/check.py -- "$OUT/$car"
+done
+timeout 120 nix develop -c blender -b --factory-startup --python-exit-code 1 \
+    -P cars/saloon.py -- "$OUT" lineup
+nix develop -c python3 scripts/import_cars.py --check "$OUT"
 ```
 
-Front, side, rear, head_on and tail_on are at 5 m horizontal distance from the car origin,
-mid and far at 15 and 50 m with the two reduced meshes respectively.
-Eye height is 1.55 m except for the wheel/lamp close-up. These are daylight
-material previews, not in-game captures.
+Omit the view names for export only. Front, side, rear, head_on and tail_on
+are at 5 m horizontal distance from the car origin; mid and distance use LOD1
+at 15 and 30 m, far uses LOD2 at 50 m. Eye height is 1.55 m except for detail.
+The line-up reloads the exported base FBXs. All views are Cycles previews.
+For the original saloon comparison only, a final local sedan_car FBX argument
+with adjacent sedan_car_diffuse.png renders modern_ views from the same cameras.
 
-## Asset contract
+Each subfolder contains six FBXs (body and wheel at three levels), the common
+Registrations.png and stats.json. Blender check.py reads the actual FBXs back:
+bounds relative to the origin, tyre contact, colour alpha, plate UVs, material
+sections, decreasing triangle counts and budgets including four wheels.
+The importer checks headers, hashes, metadata, hubs, variants, atlas and
+budgets offline before either editor stage; it doesn't parse geometry.
 
-- Metres, +Y forward, +Z up, scale 1. Body origin on the road. Instance the
-  same hub-centred wheel four times at (±0.792, ±1.38, 0.343) m. Its
-  outboard face is +X; yaw the negative-X copies 180° on the spinning
-  pivot's child. Brake callipers belong to the body.
-- Trim and Wheel use linear **Finish** vertex colours, RGB reflectance and
-  alpha roughness (metal below 0.32). No bitmap textures. Retain alpha.
-  Paint alone takes Tint. Glass is a thin transparent sheet. Head and Tail
-  are separate emissive sections. FBX stores slots, not the Cycles shader
-  graphs. No game materials or placement are included.
-- Five body sections and one per wheel, nine total per car before any
-  renderer-specific passes. Verify actual draw cost, handedness, glass
-  sorting, spin and LOD transitions in motion before use.
+## Editor handoff (not placement)
+
+Set OC_CARS to the export root visible inside vv (default
+/workspace/ue/fab_prep/cars). Use scripts/ue_run.sh with import_cars.py
+in separate OC_STAGE=import then OC_STAGE=assign sessions: Interchange can
+rewrite sections after import returns. The first imports one shared atlas,
+five bodies and four wheels under /Game/World/CityProps/HarbourCars. The
+second imports authored LODs and assigns materials by slot name. Check
+axis conversion, vertex colours, glass sorting and transitions in motion
+before enabling placement. Screen-size switches depend on camera FOV.
+
+- Trim and Wheel use linear Finish RGB and roughness in A. Trim PlateIndex
+  (integer 0–7) offsets UV0 vertically; only plate faces have nonzero U.
+  Paint has vector Tint. Head and Tail have scalar Strength; the taxi sign
+  shares Head. Glass uses BLEND_TRANSLUCENT, two-sided unlit at 32% opacity:
+  a see-through sheet without refraction or per-pixel lighting, still subject
+  to overdraw and sorting. Five body slots plus four wheel sections per car.
+- RideWorldLife.cpp LoadArchetype: use HarbourCars/<name> at scale 1,
+  with <name>Wheel (Taxi uses SaloonWheel). Keep Taxi yellow. Source +Y
+  forward, +Z up, road origin. Transform the four stats.json hub_m offsets
+  into engine axes and cm. Do not infer hubs from wheel bounds or apply
+  the old negative hub offset: the wheel origin is already the axle centre.
+  Face the +X wheel outwards, yaw the opposite child 180° under its spin
+  pivot. No extra ride-height correction. Update SlotOrder and HarbourTraffic.h's
+  three-way selection together. Vary PlateIndex on Trim independently of Tint.
+- make_features.py: replace parked car_assemblies and the common-origin
+  part loop. Rotate each hub offset by car_yaw and add it to the parking
+  point, including hub height and opposite-side yaw. Register the wheel
+  mesh once per design. Keep scale 1 instead of the Fab scale factors.
