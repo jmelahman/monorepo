@@ -82,6 +82,8 @@ def portraits(animal, level):
     else:
         for distance in (5, 12):
             shot("quarter", distance, 0.76)
+        if "--cheviot-review" in args and prefix == "EweChalk":
+            shot("side", 5, 0)
         clip = "Step" if "Step" in animal.clips else "Walk"
         animal.rig.animation_data.action = bpy.data.actions[clip]
         scene.frame_set(1 + animal.clips[clip] // 4)
