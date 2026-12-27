@@ -35,6 +35,8 @@ for stem in (body, wheel):
             assert sum(loop.uv.x > 0.01 for loop in mesh.uv_layers[0].data) == 8
             assert max(abs(p.x) for p in points) <= 1.10
             assert max(abs(p.y) for p in points) <= 2.43
+            if body == "Hatch":
+                assert 3.9 <= obj.dimensions.y <= 4.1
             assert 1.4 < max(p.z for p in points) < 2.4
         else:
             assert max(abs(p.x) for p in points) < 0.125

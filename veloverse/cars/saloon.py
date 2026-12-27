@@ -23,7 +23,11 @@ RUBBER = (0.012, 0.013, 0.014, 0.57)
 WHITE = (0.72, 0.79, 0.81, 0.28)
 AMBER = (0.94, 0.24, 0.014, 0.29)
 PLATE = (0.81, 0.82, 0.76, 0.39)
-COLOURS = {"Saloon": (0.068, 0.184, 0.249), "Taxi": (0.99, 0.59, 0.012)}
+COLOURS = {
+    "Saloon": (0.068, 0.184, 0.249),
+    "Taxi": (0.99, 0.59, 0.012),
+    "Hatch": (0.54, 0.055, 0.025),
+}
 args = sys.argv[sys.argv.index("--") + 1 :]
 car = "Saloon"
 if args[1:2] == ["--car"]:
@@ -31,6 +35,7 @@ if args[1:2] == ["--car"]:
     del args[1:3]
 PLATE_INDEX = list(COLOURS).index(car)
 wheel_name = ("Saloon" if car == "Taxi" else car) + "Wheel"
+HATCH = car == "Hatch"
 HUB = 343
 AXLES = (-1380, 1380)
 TRACK = 792
@@ -132,6 +137,18 @@ def curve(keys, x):
     return keys[-1][1]
 
 
+def dimensions(x, y, z, wheel=False):
+    """Map the shared hard points to each platform, in mm. Shorten the
+    floor between the axles, never stretch a wheel or its arch."""
+    if HATCH:
+        if not wheel:
+            y -= 130 * max(-1, min(1, y / 960))
+            # Near-vertical liftgate, with the rear screen behind the axle.
+            y -= max(0, min(1, (-y - 1120) / 500)) * max(0, min(1, (z - 785) / 660)) * 221
+        return x * 0.95, y * 0.92, z * 0.92 + max(0, z - 760) * 0.105
+    return x, y, z
+
+
 class Mesh:
     def __init__(self, slots):
         self.slots = slots
@@ -146,7 +163,9 @@ class Mesh:
         for j, v in enumerate(vs):
             row = []
             for i, u in enumerate(us):
-                pos = tuple(x * 0.001 for x in point(u, v))
+                pos = tuple(
+                    x * 0.001 for x in dimensions(*point(u, v), wheel=self.slots == ["Wheel"])
+                )
                 k = len(self.v)
                 if mat == PAINT:
                     k = self.paint_vertices.setdefault(tuple(round(x, 7) for x in pos), k)
@@ -407,6 +426,22 @@ ROOF = [
 ]
 
 
+rear_base, screen_low, screen_high = -1640, -1570, -835
+if HATCH:
+    rear_base, screen_low, screen_high = -1840, -1805, -1390
+    ROOF = [
+        (-1840, 0),
+        (-1770, 119),
+        (-1450, 432),
+        (-1230, 501),
+        (-510, 551),
+        (-70, 537),
+        (280, 465),
+        (800, 200),
+        (1120, 0),
+    ]
+
+
 def cabin(y, t, s):
     rise = curve(ROOF, y)
     # Roll the full width of the A-pillar onto the deck. Collapsing all
@@ -430,6 +465,9 @@ def top(y, u):
 def greenhouse():
     stations = [-1640, -1430, -1220, -1110, -920, -280, -170, 310, 890, 990, 1120]
     upper = [1, 1, 0.47, 0.69, 0.86, 0.918, 0.915, 0.90, 0.55, 1, 1]
+    if HATCH:
+        stations[:5] = [rear_base, -1620, -1240, -1080, -890]
+        upper[2:6] = [0.646, 0.803, 0.89, 0.913]
     for s in (-1, 1):
 
         def pane(y, t, sign=s):
@@ -437,6 +475,12 @@ def greenhouse():
 
         for i, (a, b) in enumerate(itertools.pairwise(stations)):
             ys = span(a, b, max(3, round((b - a) / step)))
+            if HATCH and i in (0, 1):
+                ys = sorted(
+                    set(
+                        ys + [y for y in span(screen_low, screen_high, [6, 3, 2][lod]) if a < y < b]
+                    )
+                )
             if i in (0, 1, 8, 9):
                 model.grid(PAINT, ys, span(0, 1, [4, 2, 1][lod]), pane, s < 0)
                 continue
@@ -464,7 +508,7 @@ def greenhouse():
             if lod < 2:
                 tube(CHROME, [pane(y, height(y)) for y in ys], 15)
             tube(CHROME, [pane(y, 0.025) for y in ys], 9)
-        for y, h in [(-1220, 0.47), (-280, 0.92), (-170, 0.92), (890, 0.55)]:
+        for y, h in [(stations[2], upper[2]), (-280, 0.92), (-170, 0.92), (890, 0.55)]:
             tube(BLACK, [pane(y, t) for t in span(0, h, 8)], 13)
         oval(BLACK, (s * 828, 755, 1010), (87, 59, 31), 12, 0.68)
         oval(BLACK, (s * 958, 746, 1052), (121, 73, 53), 16, 0.74)
@@ -472,13 +516,15 @@ def greenhouse():
         oval(CHROME, (s * 958, 687, 1051), (99, 9, 39), 16, 0.72)
         tube(HEAD, [(s * x, 818, 1057) for x in (922, 995, 1020)], 4)
     for a, b, mat in [
-        (-1640, -1570, PAINT),
-        (-1570, -835, GLASS),
-        (-835, 341, PAINT),
+        (rear_base, screen_low, PAINT),
+        (screen_low, screen_high, GLASS),
+        (screen_high, 341, PAINT),
         (341, 1075, GLASS),
         (1075, 1120, PAINT),
     ]:
         ys = span(a, b, round((b - a) / step) + 2)
+        if HATCH and b <= screen_high:
+            ys = span(a, b, [6, 3, 2][lod])
         if mat == PAINT:
             model.grid(PAINT, cross(), ys, lambda u, y: top(y, u))
             continue
@@ -491,6 +537,10 @@ def greenhouse():
                 tube(BLACK, [top(y, u) for u in span(-0.932, 0.932, 26)], 12)
             for u in (-0.932, 0.932):
                 tube(BLACK, [top(y, u) for y in ys], 10)
+    if HATCH:
+        # Body-coloured roof lip and high-level stop strip.
+        oval(PAINT, (0, -1440, 1481), (632, 122, 29), 20, 0.45)
+        tube(TAIL, [(x, -1559, 1479) for x in (-270, 270)], 9)
     # Upholstery, dashboard, steering rim and parcel shelf.
     oval(SEAL, (0, 734, 927), (802, 272, 82), 20, 0.42)
     oval(SEAL, (0, -1240, 958), (773, 313, 60), 16, 0.45)
@@ -571,7 +621,7 @@ def registrations():
 
 def plate(s, y, z):
     def point(x, h, d=0):
-        return (-s * x, s * (y + d), z + h)
+        return (-s * x / (0.95 if HATCH else 1), s * (y + d), z + h / (0.92 if HATCH else 1))
 
     model.grid(PLATE, [-260, 260], [-55, 55], point)
     if lod < 2:
@@ -629,13 +679,19 @@ def fascia(s, sign, edges):
 
     def bottom(u):
         t = max(0, u - 390) / 720
+        if HATCH:
+            return 604 + 49 * t**2 if front else 717 + 60 * t**2
         return 598 + 74 * t**2 if front else 724 + 48 * t**2
 
     def brow(u):
         t = max(0, u - 390) / 720
+        if HATCH:
+            return (660 if front else 808) + 110 * sin(pi * t * 0.85) + 14 * t
         return (695 if front else 842) + 32 * t + 38 * sin(pi * t) + 12 * max(0, 1 - u / 390) ** 2
 
     def crown(u):
+        if HATCH:
+            return h - (1 - (u / 1200) ** 3) * (41 if front else 63)
         return h - (1 - (u / 1200) ** 3) * (72 if front else 98)
 
     def samples(a, b):
@@ -784,7 +840,7 @@ def fascia(s, sign, edges):
         strip(PAINT, us, lambda u: joint(u) + 2, bottom, n=1 if front else 5)
         if a == 0 and front:
             well(us, bottom, brow, 52)
-            for t in (0.22, 0.47, 0.72):
+            for t in (0.45,) if HATCH else (0.22, 0.47, 0.72):
                 strip(
                     GUN,
                     us,
@@ -832,10 +888,15 @@ def fascia(s, sign, edges):
         )
 
     if front:
-        light(HEAD, 405, 1075, 0.81, 0.92, 12)
-        light(HEAD, 821, 1065, 0.20, 0.30, 14)
+        if HATCH:
+            light(HEAD, 421, 985, 0.1, 0.2, 12)
+            light(HEAD, 953, 997, 0.2, 0.8, 12)
+            light(HEAD, 801, 989, 0.76, 0.85, 12)
+        else:
+            light(HEAD, 405, 1075, 0.81, 0.92, 12)
+            light(HEAD, 821, 1065, 0.20, 0.30, 14)
         light(AMBER, 1020, 1070, 0.36, 0.72, 15)
-        for u in (502, 675):
+        for u in (654,) if HATCH else (502, 675):
             for radius, d, mat in [
                 (45, 34, CHROME),
                 (38, 29, BLACK),
@@ -844,13 +905,20 @@ def fascia(s, sign, edges):
             ]:
 
                 def projector(a, r, u=u, d=d, radius=radius):
+                    radius *= 1.36 if HATCH else 1
                     return skin(
                         u + radius * r * cos(a),
-                        mix(bottom(u), brow(u), 0.45) + radius * r * sin(a),
+                        mix(bottom(u), brow(u), 0.53 if HATCH else 0.45) + radius * r * sin(a),
                         d,
                     )
 
                 model.grid(mat, span(0, 2 * pi, [16, 9, 5][lod]), [0.001, 1], projector, not flip)
+    elif HATCH:
+        light(TAIL, 414, 1068, 0.67, 0.89, 13)
+        light(TAIL, 414, 1068, 0.11, 0.3, 13)
+        for u in (421, 791, 1000):
+            light(TAIL, u, u + 51, 0.29, 0.68, 13)
+        light(WHITE, 492, 740, 0.38, 0.59, 18)
     else:
         light(TAIL, 401, 1088, 0.65, 0.92, 12)
         light(TAIL, 434, 1082, 0.12, 0.25, 14)
@@ -860,7 +928,7 @@ def fascia(s, sign, edges):
                 light(TAIL, u, u + 32, 0.29, 0.61, 17)
 
     # Deck panel and recessed longitudinal shut line.
-    start = 1120 if front else -1640
+    start = 1120 if front else rear_base
     ys = span(start, end, max(2, round(abs(end - start) / step)))
     for us in ([*courses(0, lid)[:-1], lid - 2], [lid + 2, *courses(lid, 1200)[1:]]):
         model.grid(PAINT, us, ys, deck_point, not flip)
@@ -1000,11 +1068,11 @@ def wheel():
     lathe(SEAL, [(-87, 210), (-87, 0.01)])
     lathe(GUN, [(95, 0.01), (95, 75), (48, 86)])
     lathe(CHROME, [(99, 0.01), (99, 32)], count // 2)
-    for a in span(0, 2 * pi, 5)[:-1]:
+    for a in span(0, 2 * pi, 7 if HATCH else 5)[:-1]:
         if not lod:
             for x, r, m in [(97, 14, SEAL), (101, 8, CHROME)]:
                 lathe(m, [(x, 0.01), (x, r), (91, r)], 8, 52 * cos(a), 52 * sin(a))
-        for s in (-1, 1):
+        for s in (1,) if HATCH else (-1, 1):
             # Split spokes with a milled face and bevels into charcoal flanks.
             def spoke(p, q, s=s, a=a):
                 r, width, offset, x = p
@@ -1018,6 +1086,8 @@ def wheel():
                 (166, 12, 0.275, 110),
                 (224, 16, 0.32, 109),
             ]
+            if HATCH:
+                rows = [(62, 24, 0, 94), (139, 31, 0.04, 111), (223, 46, 0.14, 109)]
             for m, section in [
                 (CHROME, [(0.75, 0), (-0.75, 0)]),
                 (GUN, [(-0.75, 0), (-1, -4), (-1, -32), (1, -32), (1, -4), (0.75, 0)]),
@@ -1058,7 +1128,7 @@ def assemble(body, rim):
         for y in AXLES:
             o = rim.copy()
             bpy.context.collection.objects.link(o)
-            o.location = (s * TRACK * 0.001, y * 0.001, HUB * 0.001)
+            o.location = tuple(v * 0.001 for v in dimensions(s * TRACK, y, HUB))
             o.rotation_euler.z = 0 if s == 1 else pi
             copies.append(o)
     return [body, *copies]
@@ -1173,7 +1243,9 @@ out.mkdir(parents=True, exist_ok=True)
 bpy.ops.wm.read_factory_settings(use_empty=True)
 for mat in (PAINT, GLASS, HEAD, TAIL, "Trim", "Wheel"):
     material(mat)
-stats: dict = {"hub_m": [[s * TRACK / 1000, y / 1000, HUB / 1000] for s in (-1, 1) for y in AXLES]}
+stats: dict = {
+    "hub_m": [[v * 0.001 for v in dimensions(s * TRACK, y, HUB)] for s in (-1, 1) for y in AXLES]
+}
 stats.update(car=car, wheel=wheel_name, tint=COLOURS[car], plate=PLATE_INDEX)
 levels = []
 stats["assembled_triangles"] = {}
