@@ -1028,7 +1028,7 @@ void URideWorldLife::ProbeTrafficHeights(UWorld* World, ARidePawn* Owner, const 
 	const double RiderXM = RiderLoc.X / 100.0;
 	const double RiderYM = RiderLoc.Y / 100.0;
 	const double MaxProbeSq = FMath::Square(TrafficSim.GetQuality().CullExitM);
-	FCollisionQueryParams Params(SCENE_QUERY_STAT(TrafficRoadZ), false, Owner);
+	FCollisionQueryParams Params(SCENE_QUERY_STAT(TrafficRoadZ), true, Owner); // trace complex glTF street slabs
 
 	constexpr int32 Stride = 3; // Corridor samples are 4 m apart -> probe every 12 m
 	size_t TotalSlots = 0;
@@ -1042,7 +1042,7 @@ void URideWorldLife::ProbeTrafficHeights(UWorld* World, ARidePawn* Owner, const 
 	}
 	int32 Probed = 0;
 	size_t Cursor = TrafficProbeCursor % TotalSlots;
-	for (size_t Checked = 0; Checked < TotalSlots && Probed < 4; ++Checked)
+	for (size_t Checked = 0; Checked < TotalSlots && Probed < 6; ++Checked)
 	{
 		size_t Rem = Cursor;
 		Cursor = (Cursor + 1) % TotalSlots;
@@ -1067,16 +1067,58 @@ void URideWorldLife::ProbeTrafficHeights(UWorld* World, ARidePawn* Owner, const 
 			{
 				break;
 			}
-			// Trace from +1.8 m to -2.0 m so elevated 606 spans (5.2+ m overhead) never block the road hit.
+			// Trace complex from +2.2 m to -1.5 m (below 5.2+ m elevated 606 spans) and prefer
+			// CityStreets asphalt over the landscape terrain sitting underneath flat cross-slope slabs.
 			const FVector AtCm(S.Pos.X * 100.0, S.Pos.Y * 100.0, S.Pos.Z * 100.0);
-			FHitResult Hit;
-			if (World->LineTraceSingleByChannel(Hit, AtCm + FVector(0, 0, 180), AtCm - FVector(0, 0, 200),
-			                                    ECC_Visibility, Params) &&
-			    Hit.ImpactNormal.Z > 0.9f)
+			TArray<FHitResult> Hits;
+			if (World->LineTraceMultiByChannel(Hits, AtCm + FVector(0, 0, 220), AtCm - FVector(0, 0, 150),
+			                                   ECC_Visibility, Params))
 			{
-				const double HitZM = Hit.ImpactPoint.Z / 100.0;
-				if (FMath::Abs(HitZM - S.Pos.Z) < 1.5)
+				bool bFoundStreet = false;
+				bool bFoundFallback = false;
+				double BestStreetZ = -1e9;
+				double BestFallbackZ = -1e9;
+				for (const FHitResult& Hit : Hits)
 				{
+					if (Hit.ImpactNormal.Z <= 0.92f)
+					{
+						continue;
+					}
+					const double HitZM = Hit.ImpactPoint.Z / 100.0;
+					if (HitZM < S.Pos.Z - 0.35 || HitZM > S.Pos.Z + 1.8)
+					{
+						continue;
+					}
+					bool bIsStreet = false;
+					if (const UPrimitiveComponent* Comp = Hit.GetComponent())
+					{
+						bIsStreet = Comp->GetName().Contains(TEXT("CityStreets")) ||
+						            Comp->GetName().Contains(TEXT("city_tile"));
+					}
+					if (!bIsStreet)
+					{
+						if (const AActor* Act = Hit.GetActor())
+						{
+							bIsStreet = Act->GetName().Contains(TEXT("CityStreets"));
+						}
+					}
+					if (bIsStreet)
+					{
+						if (!bFoundStreet || HitZM > BestStreetZ)
+						{
+							BestStreetZ = HitZM;
+							bFoundStreet = true;
+						}
+					}
+					else if (!bFoundFallback || HitZM > BestFallbackZ)
+					{
+						BestFallbackZ = HitZM;
+						bFoundFallback = true;
+					}
+				}
+				if (bFoundStreet || bFoundFallback)
+				{
+					const double HitZM = bFoundStreet ? BestStreetZ : BestFallbackZ;
 					S.SurfaceZ = HitZM;
 					S.bSurfaceConfirmed = true;
 					for (size_t J = (I > 2 ? I - 2 : 0); J <= FMath::Min(Samples.size() - 1, I + 2); ++J)

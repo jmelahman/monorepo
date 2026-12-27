@@ -287,6 +287,29 @@ void TestQualityTiers()
 	assert(Low.ShadowDistM == 0.0 && Med.ShadowDistM > 0.0);
 	assert(Low.CullExitM > Low.CullEnterM && Med.CullExitM > Med.CullEnterM);
 }
+
+void TestCrossSlopeUsesUpperCurbHeight()
+{
+	const FRoadNetwork Net = MakeHarbourNet();
+	FSimulation Sim;
+	assert(Sim.Init(Net, QualityConfig(1)));
+	const FGridFrame& F = Sim.GetFrame();
+	// South curb (-9.8 m) at Z = 10.6 m, north curb (+9.8 m) at Z = 10.0 m.
+	// Flat city street slab sits at the higher curb (10.6 m), not the 10.3 m average.
+	for (double A = 100.0; A <= 500.0; A += 30.0)
+	{
+		const FPoint3 High = F.ToWorld(A, 300.0 - ParkedOffsetM, 10.6);
+		const FPoint3 Low = F.ToWorld(A + 10.0, 300.0 + ParkedOffsetM, 10.0);
+		Sim.AddParkedCar(1, High.X, High.Y, High.Z);
+		Sim.AddParkedCar(1, Low.X, Low.Y, Low.Z);
+	}
+	Sim.RebuildAvenues();
+	assert(Sim.GetAvenues().size() == 1);
+	for (const Lakefront::FSample& S : Sim.GetAvenues()[0].Corridor.GetSamples())
+	{
+		assert(std::abs(S.SurfaceZ - 10.6) < 0.02);
+	}
+}
 } // namespace
 
 int main()
@@ -298,6 +321,7 @@ int main()
 	TestRiderAndPacerClearance();
 	TestOutOfSightWrapOnly();
 	TestQualityTiers();
+	TestCrossSlopeUsesUpperCurbHeight();
 	std::cout << "harbour_traffic_test: all passed\n";
 	return 0;
 }

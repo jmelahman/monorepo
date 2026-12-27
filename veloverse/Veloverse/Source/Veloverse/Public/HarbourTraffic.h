@@ -459,15 +459,28 @@ public:
 				{
 					return;
 				}
-				// Build sample points spaced every 4 m with initial Z interpolated from nearby parked cars.
+				// Build sample points spaced every 4 m with initial Z from the upper curb envelope
+				// (matching make_features.py's flat _slab top at max(z_left, z_right) across cross-slopes).
+				std::vector<FProjectedCar> NegSide, PosSide;
+				for (size_t K = StartIdx; K <= EndIdx; ++K)
+				{
+					if (ClearItems[K].B < Line.CenterB)
+					{
+						NegSide.push_back(ClearItems[K]);
+					}
+					else
+					{
+						PosSide.push_back(ClearItems[K]);
+					}
+				}
 				std::vector<FPoint3> Pts;
 				const double Step = 4.0;
-				const int Count = std::max(2, static_cast<int>(std::ceil((MaxA - MinA) / Step)) + 1);
-				Pts.reserve(Count);
-				for (int K = 0; K < Count; ++K)
+				const int Count = static_cast<int>(std::ceil((MaxA - MinA) / Step)) + 1;
+				Pts.reserve(std::max(2, Count));
+				for (int K = 0; K < std::max(2, Count); ++K)
 				{
-					const double A = (K == Count - 1) ? MaxA : (MinA + K * Step);
-					const double Z = InterpolateRunZ(ClearItems, StartIdx, EndIdx, A);
+					const double A = (K == std::max(2, Count) - 1) ? MaxA : (MinA + K * Step);
+					const double Z = InterpolateUpperZ(ClearItems, StartIdx, EndIdx, NegSide, PosSide, A);
 					Pts.push_back(Frame.ToWorld(A, Line.CenterB, Z));
 				}
 				FAvenue Ave;
@@ -935,6 +948,19 @@ private:
 		}
 		RawObstacles.push_back({SourceKey, X, Y, Z, HalfAlongM, HalfAcrossM, bParkedCar});
 		return true;
+	}
+
+	template <typename TItem>
+	static double InterpolateUpperZ(const std::vector<TItem>& AllItems, size_t StartIdx, size_t EndIdx,
+	                                const std::vector<TItem>& NegSide, const std::vector<TItem>& PosSide, double A)
+	{
+		if (!NegSide.empty() && !PosSide.empty())
+		{
+			const double Zn = InterpolateRunZ(NegSide, 0, NegSide.size() - 1, A);
+			const double Zp = InterpolateRunZ(PosSide, 0, PosSide.size() - 1, A);
+			return std::max(Zn, Zp);
+		}
+		return InterpolateRunZ(AllItems, StartIdx, EndIdx, A);
 	}
 
 	template <typename TItem>
