@@ -576,6 +576,78 @@ void TestEndBounceNearRider()
 		}
 	}
 }
+void TestNeighbouringWalkersDressDifferently()
+{
+	FCorridor C;
+	assert(C.Build(ExtractStitchedPath(MakeLakefrontNet())));
+	C.SetWaterSide(-1.0);
+
+	for (int Quality : {0, 1, 2})
+	{
+		FSimulation Sim;
+		assert(Sim.Init(C, QualityConfig(Quality)));
+		std::vector<std::pair<int, int>> Before; // {agent id, outfit} of the last frame
+		std::vector<int> Active;
+		// Ride the whole path, the walkers moving, dressing whoever is in view.
+		for (double S = 30.0; S < C.Length() - 30.0; S += 3.0)
+		{
+			const FPoint3 Rider = C.PointAt(S, 0.0);
+			Sim.Tick(0.5, Rider);
+			const std::vector<int> Chosen = Sim.SelectVisible(EAgentKind::Walker, Rider, Active,
+			                                                  QualityConfig(Quality).MaxVisibleWalkers, true);
+			const std::vector<int> Outfit = Sim.DressVisible(Chosen, 4);
+			assert(Outfit.size() == Chosen.size());
+
+			std::vector<std::pair<int, int>> Now;
+			std::vector<bool> Newcomer;
+			Active.clear();
+			for (size_t I = 0; I < Chosen.size(); ++I)
+			{
+				const FAgent& A = Sim.GetAgents()[Chosen[I]];
+				assert(Outfit[I] >= 0 && Outfit[I] < 4);
+				bool bNew = true;
+				for (const auto& W : Before)
+				{
+					if (W.first == A.Id)
+					{
+						assert(W.second == Outfit[I]); // nobody changes while in view
+						bNew = false;
+					}
+				}
+				Now.push_back({A.Id, Outfit[I]});
+				Newcomer.push_back(bNew);
+				Active.push_back(A.Id);
+			}
+			Before = Now;
+
+			for (size_t I = 0; I < Chosen.size(); ++I)
+			{
+				const FAgent& A = Sim.GetAgents()[Chosen[I]];
+				// At most four within 8 m: a newcomer among them has an outfit to itself.
+				int Near = 0;
+				bool bShared = false;
+				for (size_t J = 0; J < Chosen.size(); ++J)
+				{
+					const FAgent& B = Sim.GetAgents()[Chosen[J]];
+					if (J == I)
+					{
+						continue;
+					}
+					if (A.bPair && B.GroupId == A.GroupId)
+					{
+						assert(Outfit[I] != Outfit[J]);
+					}
+					if (std::abs(A.S - B.S) < 8.0)
+					{
+						++Near;
+						bShared |= Outfit[I] == Outfit[J];
+					}
+				}
+				assert(!(Newcomer[I] && Near < 4 && bShared));
+			}
+		}
+	}
+}
 } // namespace
 
 int main()
@@ -590,6 +662,7 @@ int main()
 	TestWrapChecksBothEnds();
 	TestCullingHysteresisAndPrediction();
 	TestEndBounceNearRider();
+	TestNeighbouringWalkersDressDifferently();
 	std::cout << "lakefront_life_test: ok\n";
 	return 0;
 }

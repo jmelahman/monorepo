@@ -1703,10 +1703,12 @@ void URideWorldLife::TickLakefront(UWorld* World, ARidePawn* Owner, float Dt, co
 		const std::vector<int> Chosen =
 		    LakefrontSim.SelectVisible(EAgentKind::Walker, RiderM, ActiveWalkerIds, WalkerPool.Num(), true);
 
+		const std::vector<int> Dressed = LakefrontSim.DressVisible(Chosen, WalkerRigs.Num());
 		TBitArray<> KeepSlot(false, WalkerPool.Num());
-		TArray<int32> Unassigned;
-		for (int Idx : Chosen)
+		TArray<int32> Unassigned; // positions in Chosen
+		for (int32 C = 0; C < static_cast<int32>(Chosen.size()); ++C)
 		{
+			const int Idx = Chosen[C];
 			const int32 Id = Agents[Idx].Id;
 			bool bFound = false;
 			for (int32 S = 0; S < WalkerPool.Num(); ++S)
@@ -1720,7 +1722,7 @@ void URideWorldLife::TickLakefront(UWorld* World, ARidePawn* Owner, float Dt, co
 			}
 			if (!bFound)
 			{
-				Unassigned.Add(Idx);
+				Unassigned.Add(C);
 			}
 		}
 		// Release slots whose agents moved past CullExitM.
@@ -1738,11 +1740,11 @@ void URideWorldLife::TickLakefront(UWorld* World, ARidePawn* Owner, float Dt, co
 				}
 			}
 		}
-		// Acquire free slots, preferring matching OutfitIdx so variety stays true to the simulation.
-		for (int32 Idx : Unassigned)
+		// Acquire free slots, preferring one already wearing the outfit.
+		for (int32 C : Unassigned)
 		{
-			const FAgent& A = Agents[Idx];
-			const int32 WantRig = A.OutfitIdx % WalkerRigs.Num();
+			const FAgent& A = Agents[Chosen[C]];
+			const int32 WantRig = Dressed[C];
 			int32 Pick = INDEX_NONE;
 			for (int32 S = 0; S < WalkerPool.Num(); ++S)
 			{
@@ -1762,6 +1764,12 @@ void URideWorldLife::TickLakefront(UWorld* World, ARidePawn* Owner, float Dt, co
 						break;
 					}
 				}
+			}
+			// No free slot wears it: change the slot's mesh rather than the walker's outfit.
+			if (Pick != INDEX_NONE && WalkerPool[Pick].RigIdx != WantRig && WalkerPool[Pick].Comp)
+			{
+				WalkerPool[Pick].Comp->SetSkinnedAssetAndUpdate(WalkerRigs[WantRig].Mesh);
+				WalkerPool[Pick].RigIdx = WantRig;
 			}
 			if (Pick != INDEX_NONE)
 			{

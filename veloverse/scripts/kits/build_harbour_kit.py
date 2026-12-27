@@ -1745,7 +1745,9 @@ def build_lighthouse():
     for z0, z1, mat in bands:
         r0 = 3.55 - (z0 - 2.85) * 0.068
         r1 = 3.55 - (z1 - 2.85) * 0.068
-        b.cyl(mat, (0, 0, z0), (0, 0, z1), r0, r1, seg=20, cap=True, smooth=True)
+        # No end caps: each is hidden (plinth, next band, gallery), and a smooth cap shares the
+        # rim's vertex normals, shading the whole painted band with dark triangles.
+        b.cyl(mat, (0, 0, z0), (0, 0, z1), r0, r1, seg=20, cap=False, smooth=True)
 
     # Small recessed tower windows
     for wz, ang in ((7.8, 0.0), (12.2, 1.6), (16.4, 3.2)):

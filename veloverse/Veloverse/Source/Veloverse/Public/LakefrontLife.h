@@ -11,6 +11,7 @@
 #include <cstdint>
 #include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace Veloverse::Lakefront
@@ -50,6 +51,8 @@ inline constexpr double SampleStepM = 2.0;
 inline constexpr double SlabOffsetAboveNetM = 0.04; // NetPoints are 6 cm below tarmac; slabs 2 cm below
 inline constexpr double WalkerBasePeriodS = 1.13;
 inline constexpr double WalkerBaseSpeedMps = 1.10;
+inline constexpr double OutfitLookAheadS = 25.0;  // a walker comes into view about this long before passing
+inline constexpr double OutfitLaterCostMps = 1.0; // a later meeting counts as this much farther per second
 
 enum class EAgentKind : uint8_t
 {
@@ -534,6 +537,7 @@ public:
 		Props.clear();
 		StandingSpots.clear();
 		Agents.clear();
+		Worn.clear();
 		bPopulated = false;
 	}
 
@@ -1034,7 +1038,110 @@ public:
 		return Out;
 	}
 
+	// Dresses the walkers and spectators in view (SelectVisible's result, nearest first) and returns
+	// an outfit for each. Whoever stays in view keeps theirs, so nobody changes in front of the
+	// rider; a newcomer takes the outfit whose wearers are, and will soon be, farthest from them.
+	// Couples pick together and never match each other. Best effort once every outfit is nearby.
+	std::vector<int> DressVisible(const std::vector<int>& Chosen, int OutfitCount)
+	{
+		const int Count = std::max(1, OutfitCount);
+		std::vector<int> Out(Chosen.size(), -1);
+		for (size_t I = 0; I < Chosen.size(); ++I)
+		{
+			for (const std::pair<int, int>& W : Worn)
+			{
+				if (W.first == Agents[Chosen[I]].Id && W.second < Count)
+				{
+					Out[I] = W.second;
+				}
+			}
+		}
+
+		// How far off (metres) the closest wearer of Outfit is from the agent.
+		auto Room = [&](int AgentIdx, int Outfit)
+		{
+			double Best = 1e9;
+			for (size_t J = 0; J < Chosen.size(); ++J)
+			{
+				if (Out[J] == Outfit && Chosen[J] != AgentIdx)
+				{
+					Best = std::min(Best, EncounterM(Agents[AgentIdx], Agents[Chosen[J]]));
+				}
+			}
+			return Best;
+		};
+
+		for (size_t I = 0; I < Chosen.size(); ++I)
+		{
+			if (Out[I] >= 0)
+			{
+				continue;
+			}
+			const FAgent& A = Agents[Chosen[I]];
+			size_t Mate = Chosen.size();
+			for (size_t J = 0; A.bPair && J < Chosen.size(); ++J)
+			{
+				if (Chosen[J] == A.PartnerIdx)
+				{
+					Mate = J;
+				}
+			}
+			const bool bBoth = Mate < Chosen.size() && Out[Mate] < 0;
+			const int MateWears = Mate < Chosen.size() ? Out[Mate] : -1;
+			double BestWorst = -1.0, BestSum = -1.0;
+			int Pick = 0, MatePick = -1;
+			// Start at the agent's own hashed outfit, so ties keep the mix varied and repeatable.
+			for (int K = 0; K < Count; ++K)
+			{
+				const int O = (A.OutfitIdx + K) % Count;
+				if (O == MateWears && Count > 1)
+				{
+					continue;
+				}
+				const double Mine = Room(Chosen[I], O);
+				for (int L = 0; L < (bBoth ? Count : 1); ++L)
+				{
+					const int M = bBoth ? (Agents[Chosen[Mate]].OutfitIdx + L) % Count : -1;
+					if (bBoth && M == O && Count > 1)
+					{
+						continue;
+					}
+					const double Theirs = bBoth ? Room(Chosen[Mate], M) : Mine;
+					const double Worst = std::min(Mine, Theirs);
+					if (Worst > BestWorst || (Worst == BestWorst && Mine + Theirs > BestSum))
+					{
+						BestWorst = Worst;
+						BestSum = Mine + Theirs;
+						Pick = O;
+						MatePick = M;
+					}
+				}
+			}
+			Out[I] = Pick;
+			if (bBoth)
+			{
+				Out[Mate] = MatePick;
+			}
+		}
+
+		Worn.clear();
+		for (size_t I = 0; I < Chosen.size(); ++I)
+		{
+			Worn.push_back({Agents[Chosen[I]].Id, Out[I]});
+		}
+		return Out;
+	}
+
 private:
+	// Closest the two come along the path within OutfitLookAheadS, later meetings counting for less.
+	static double EncounterM(const FAgent& A, const FAgent& B)
+	{
+		const double Gap = B.S - A.S;
+		const double Rate = B.Dir * B.BaseSpeedMps - A.Dir * A.BaseSpeedMps;
+		const double Meet = std::abs(Rate) > 1e-6 ? std::clamp(-Gap / Rate, 0.0, OutfitLookAheadS) : 0.0;
+		return std::min(std::abs(Gap), std::abs(Gap + Rate * Meet) + OutfitLaterCostMps * Meet);
+	}
+
 	void SnapInitialOffsets()
 	{
 		if (!Corridor.Valid())
@@ -1095,6 +1202,7 @@ private:
 	void Populate()
 	{
 		Agents.clear();
+		Worn.clear();
 		const double MinS = EndMarginM;
 		const double MaxS = std::max(MinS + 20.0, Corridor.Length() - EndMarginM);
 		const double Usable = MaxS - MinS;
@@ -1180,6 +1288,7 @@ private:
 	std::vector<FPropObstacle> Props;
 	std::vector<FStandingSpot> StandingSpots;
 	std::vector<FAgent> Agents;
+	std::vector<std::pair<int, int>> Worn; // {agent id, outfit} of everyone DressVisible last saw
 	bool bPopulated = false;
 };
 
