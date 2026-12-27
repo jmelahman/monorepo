@@ -87,7 +87,7 @@ class Calf(CalfBase):
             for foot, (x, y) in self.feet.items():
                 # Fore cannons turn back beneath the brisket, hocks forward.
                 if x > 0:
-                    pose[foot] = ((0, 1.47, 0), (-0.096, 0.022 if y > 0 else -0.022, 0.075))
+                    pose[foot] = ((0, 1.47, 0), (-0.19, 0.012 if y > 0 else -0.012, 0.075))
                 else:
                     pose[foot] = ((0, -1.37, 0), (0.121, 0.024 if y > 0 else -0.024, 0.051))
         if clip == "Walk":
