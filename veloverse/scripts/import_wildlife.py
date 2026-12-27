@@ -131,9 +131,10 @@ def material(folder, part):
         # Unreal turns a back face's normal inwards, which blacks out the cards along the back:
         # light both faces as the coat they lie on.
         normal = graph.mul(normal, graph.node(unreal.MaterialExpressionTwoSidedSign))
-    # The coats are painted for flat light; under the game's sun they read as cream. The hide is
+    # The coats are painted for flat light; under the game's sun they read as pale pink, so they
+    # are pulled to a red-brown. The hide is
     # darker again: the cards lie thin over the rump, where a sunlit hide read as bare skin.
-    tint = (0.46, 0.36, 0.3) if part.endswith("Hair") else (0.3, 0.22, 0.17)
+    tint = (0.4, 0.21, 0.11) if part.endswith("Hair") else (0.27, 0.135, 0.07)
     graph.output(
         colour=graph.mul(graph.mask(colour, "rgb"), graph.const(tint)),
         normal=normal,

@@ -28,11 +28,17 @@ inline constexpr double HoofErrorM = 0.07;     // a hoof off the plane through t
 inline constexpr double MinGroundM = 1.5;      // above the sea, which is at 0
 inline constexpr double MaxRiseM = 6.0;      // above or below the road: not down a cliff or up a crag
 inline constexpr double OpenM = 5.0;         // grass all round to here: no animal on bare ground
-inline constexpr int MinTurf = 8;            // cover plants in the 6 m square round each sample
+inline constexpr int MinTurf = 140;          // turf weight of 255, at each sample
 inline constexpr double SiteEveryM = 260.0;    // along each pasture road
 inline constexpr double StrideM = 0.79;        // Cow.json's stride_m
 
-// Turf(point) counts the cover plants round a point: the thinnest of the spot and eight round it.
+// The ground layers whose grass makes a field; sand and rock carry only scattered plants.
+inline bool IsTurf(const std::string& Layer)
+{
+	return Layer.rfind("Grass", 0) == 0 || Layer.rfind("Heath", 0) == 0 || Layer.rfind("Verge", 0) == 0;
+}
+
+// Turf(point) is how much of the ground at a point is such a layer: the thinnest of the spot and eight round it.
 template <typename F> int OpenTurf(FPoint P, F&& Turf)
 {
 	int Least = Turf(P);

@@ -52,9 +52,10 @@ int main()
 	// Not down a sea cliff below the road, nor up a crag above it.
 	assert(Level(30, 33) && Level(38, 33));
 	assert(!Level(2.4, 33) && !Level(45, 33));
+	assert(IsTurf("Heath") && IsTurf("Grass") && !IsTurf("Sand") && !IsTurf("Rock"));
 	// Grass all round: a bare patch 5 m off is enough to refuse.
-	assert(OpenTurf({0, 0}, [](FPoint) { return 20; }) == 20);
-	assert(OpenTurf({0, 0}, [](FPoint P) { return P.X > 4 ? 0 : 20; }) < MinTurf);
+	assert(OpenTurf({0, 0}, [](FPoint) { return 200; }) == 200);
+	assert(OpenTurf({0, 0}, [](FPoint P) { return P.X > 4 ? 0 : 200; }) < MinTurf);
 	const std::vector<FSite> Again = Sites(Heath);
 	assert(Again.size() == Found.size() && Again[2].Offset == Found[2].Offset);
 	// A second road nearby counts too.

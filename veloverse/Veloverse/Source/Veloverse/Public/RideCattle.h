@@ -60,8 +60,7 @@ struct FRideCattleGroup
 	int32 Uneven = 0;
 	int32 Hidden = 0;
 	int32 Bare = 0;
-	TMap<FIntPoint, int32> Turf; // cover plants per 2 m cell
-	TSet<FName> Cover;
+	TArray<TWeakObjectPtr<class ULandscapeComponent>> Ground;
 	FName BlockedBy;
 	Veloverse::Cattle::FNearRoads Roads;
 	Veloverse::Cattle::FRng Rng{1};

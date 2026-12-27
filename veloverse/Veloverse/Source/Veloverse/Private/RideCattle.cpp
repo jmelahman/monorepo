@@ -7,6 +7,7 @@
 #include "Engine/SkeletalMesh.h"
 #include "Engine/StaticMesh.h"
 #include "Engine/World.h"
+#include "LandscapeComponent.h"
 #include "RidePawn.h"
 #include "RideTrack.h"
 #include "UObject/UObjectIterator.h"
@@ -22,6 +23,39 @@ constexpr double CowSwitchM = 15.0; // Cow.json's switches_m, with a metre eithe
 Cattle::FPoint Point(const FVector& Cm) { return {Cm.X / 100.0, Cm.Y / 100.0}; }
 
 // Ground cover an animal stands in.
+// How much of the landscape at a point grows a field's grass, 0 to 255, from the maps the grass is grown from.
+int32 Turf(const FRideCattleGroup& Group, Cattle::FPoint P)
+{
+	for (const TWeakObjectPtr<ULandscapeComponent>& Weak : Group.Ground)
+	{
+		ULandscapeComponent* Ground = Weak.Get();
+		if (!Ground || !Ground->Bounds.GetBox().IsInsideXY(FVector(P.X * 100, P.Y * 100, 0)))
+		{
+			continue;
+		}
+		const FVector Local = Ground->GetComponentTransform().InverseTransformPosition(
+		    FVector(P.X * 100, P.Y * 100, Ground->Bounds.Origin.Z));
+		const int32 X = FMath::RoundToInt32(Local.X), Y = FMath::RoundToInt32(Local.Y);
+		const int32 Side = Ground->ComponentSizeQuads + 1;
+		if (X < 0 || Y < 0 || X >= Side || Y >= Side)
+		{
+			continue;
+		}
+		FLandscapeComponentGrassData& Data = *Ground->GrassData;
+		int32 Sum = 0;
+		for (const TPair<FName, int32>& Layer : Data.WeightOffsets)
+		{
+			const int32 At = Layer.Value + Y * Side + X;
+			if (Cattle::IsTurf(TCHAR_TO_UTF8(*Layer.Key.ToString())) && Data.HeightWeightData.IsValidIndex(At))
+			{
+				Sum += Data.HeightWeightData[At];
+			}
+		}
+		return FMath::Min(Sum, 255);
+	}
+	return 0;
+}
+
 bool IsCover(const FString& Name)
 {
 	for (const TCHAR* Word : {TEXT("Grass"), TEXT("Heather"), TEXT("Flower"), TEXT("Fern"), TEXT("Clover")})
@@ -229,6 +263,18 @@ void URideCattle::Gather(FRideCattleGroup& Group, const FVector& Centre) const
 		const FVector Half = Box.GetExtent() * FVector(Keep, Keep, 1);
 		Group.Obstacles.push_back({To, FBox(Mid - Half, Mid + Half), Cattle::HalfLengthM * 100, Static->GetFName()});
 	};
+	TSet<FName> Layers;
+	for (TObjectIterator<ULandscapeComponent> It; It; ++It)
+	{
+		if (It->GetWorld() == Pawn->GetWorld() && It->IsRegistered() &&
+		    It->Bounds.GetBox().Intersect(FBox(Centre - FVector(Reach), Centre + FVector(Reach))))
+		{
+			Group.Ground.Add(*It);
+			It->GrassData->WeightOffsets.GetKeys(Layers);
+		}
+	}
+	UE_LOG(LogRideCattle, Log, TEXT("RideCattle: %d landscape pieces, grass %s"), Group.Ground.Num(),
+	       *FString::JoinBy(Layers, TEXT(","), [](const FName& N) { return N.ToString(); }));
 	for (TObjectIterator<UStaticMeshComponent> It; It; ++It)
 	{
 		const UStaticMeshComponent* Comp = *It;
@@ -242,19 +288,6 @@ void URideCattle::Gather(FRideCattleGroup& Group, const FVector& Centre) const
 		const bool bWater = IsWater(Name);
 		if (IsCover(Name) && !bWater)
 		{
-			if (const UInstancedStaticMeshComponent* Plants = Cast<UInstancedStaticMeshComponent>(Comp))
-			{
-				for (const int32 I : Plants->GetInstancesOverlappingSphere(Around.Center, Around.W, true))
-				{
-					FTransform To;
-					if (Plants->GetInstanceTransform(I, To, true))
-					{
-						const FVector At = To.GetLocation();
-						++Group.Turf.FindOrAdd(FIntPoint(FMath::FloorToInt32(At.X / 200), FMath::FloorToInt32(At.Y / 200)));
-						Group.Cover.Add(Static->GetFName());
-					}
-				}
-			}
 			continue;
 		}
 		if (const UInstancedStaticMeshComponent* Many = Cast<UInstancedStaticMeshComponent>(Comp))
@@ -382,19 +415,7 @@ void URideCattle::PlaceNext(FRideCattleGroup& Group, int32 Want)
 	{
 		++Group.Hidden;
 	}
-	else if (Cattle::OpenTurf(P, [&Group](Cattle::FPoint At)
-	                          {
-		                          const int32 X = FMath::FloorToInt32(At.X / 2), Y = FMath::FloorToInt32(At.Y / 2);
-		                          int32 Count = 0;
-		                          for (int32 I = -1; I <= 1; ++I)
-		                          {
-			                          for (int32 J = -1; J <= 1; ++J)
-			                          {
-				                          Count += Group.Turf.FindRef(FIntPoint(X + I, Y + J));
-			                          }
-		                          }
-		                          return Count;
-	                          }) < Cattle::MinTurf)
+	else if (Cattle::OpenTurf(P, [&Group](Cattle::FPoint At) { return Turf(Group, At); }) < Cattle::MinTurf)
 	{
 		++Group.Bare;
 	}
@@ -419,13 +440,6 @@ void URideCattle::PlaceNext(FRideCattleGroup& Group, int32 Want)
 		       TEXT("RideCattle: site %llu took %d tries: %d near a road or another, %d off the landscape, %d occupied (%s), %d uneven, %d out of sight, %d on thin ground"),
 		       static_cast<unsigned long long>(S.Seed), Group.Tries, Group.NotClear, Group.NoGround, Group.Occupied,
 		       *Group.BlockedBy.ToString(), Group.Uneven, Group.Hidden, Group.Bare);
-		int32 Plants = 0;
-		for (const TPair<FIntPoint, int32>& Cell : Group.Turf)
-		{
-			Plants += Cell.Value;
-		}
-		UE_LOG(LogRideCattle, Log, TEXT("RideCattle: site %llu cover %d plants of %s"), static_cast<unsigned long long>(S.Seed),
-		       Plants, *FString::JoinBy(Group.Cover, TEXT(" "), [](const FName& N) { return N.ToString(); }));
 		if (Group.Cows.Num() < 2) // a lone animal is not a group: leave the site empty
 		{
 			for (FRideCow& Cow : Group.Cows)
