@@ -7,40 +7,47 @@ their own Blender process; don't run them in an open project.
 
 ```sh
 export VV_BLENDER_JOB_DIR="$OUT/logs"
-nix develop -c scripts/blender_job.sh fauna -- timeout 240 blender -b --factory-startup \
+nix develop -c scripts/blender_job.sh fauna -- timeout 650 blender -b --factory-startup \
     --python-exit-code 1 -P wildlife/build.py -- "$OUT" --stills
-scripts/blender_job.sh wait fauna 250
-timeout 120 nix develop -c blender -b --factory-startup --python-exit-code 1 \
+scripts/blender_job.sh wait fauna 660
+timeout 240 nix develop -c blender -b --factory-startup --python-exit-code 1 \
     -P wildlife/check.py -- "$OUT"
 nix develop -c python3 scripts/import_wildlife.py --check "$OUT"
 ```
 
-Omit `--stills` for export only. To rebuild just one family, put `sheep`,
-`birds`, `cattle` or `deer` immediately after OUT. The optional Cycles shots
-are LOD0 group portraits from 1.55 m at 5, 15 and 50 m to the group centre;
-the test rail and ground are not exported. The readback checks each exported
-LOD's geometry, weights and size and samples the full-detail takes at 24 Hz.
+Omit `--stills` for export only, or use `--lod-stills` for reduced-level
+portraits only. Select `sheep`, `cattle` or individual stems after OUT to
+rebuild a subset. Import preflight requires the complete set. The optional
+Cycles views use a 50 mm lens at 1.55 m eye height: LOD0 at 5 and 12 m,
+a step or walk at 5 m and reduced levels at their intended switch distances.
+Grass and lights are not exported. Screen-size thresholds approximate these
+distances for this camera; check in the actual riding viewport after import.
 
-| Stems (case sensitive) | Takes |
-| --- | --- |
-| EweChalk, EwePeat, LambChalk, LambPeat | Graze, Look, Step |
-| Gull, Crow | Glide, Bank, Flap, Stand |
-| Cow, Calf | Graze, Look, Chew (recumbent) |
-| Stag, Hind | Graze, Alert, Walk |
+| Stem N (case sensitive) | Takes at 24 Hz | Reduced levels |
+| --- | --- | --- |
+| Cow | Graze, Look, Chew (recumbent), Walk | LOD1 at 15 m |
+| EweChalk, EwePeat, LambChalk, LambPeat | Graze, Look, Step | LOD1 at 15 m, LOD2 at 35 m |
 
-Each stem N needs **N.fbx** (rig, LOD0 and all takes), **N_LOD1.fbx**,
-**N_LOD2.fbx**, **T_N.png** (sRGB) and **N.json** (rest dimensions in metres,
-bone and triangle counts and clip intervals). No .blend or stills are needed.
-All face +X, Z up, origin on the standing surface. Wings are spread in bind
-pose; use Stand on a perch. Bird skeletons use the same hierarchy but crow
-rest lengths are smaller. Do not reuse gull translations on the crow.
+For **each** N import the following nine files:
 
+- `N.fbx` (rig, LOD0 and all takes), `N_LOD1.fbx`, `N.json` (bounds,
+  budgets, card counts, switches, stride and take lengths)
+- `T_N.png`, `T_N_N.png`, `T_N_R.png` (hide)
+- `T_NHair.png`, `T_NHair_N.png`, `T_NHair_R.png` (locks or fleece)
+
+Also include `N_LOD2.fbx` for each ewe and lamb, **not** the cow: 49 files
+total. No .blend or stills. Both slots use two-sided masked shading with
+2K colour/alpha, tangent normal and roughness. The cow retains locks at
+distance. Sheep drop the fleece cards at LOD2. Readback checks each level's
+geometry, materials, weights and size, and samples every frame of LOD0 takes.
+
+All face +X, Z up, origin on the standing surface.
 Play at a seeded phase in [0,1), skipping the repeated end sample at wrap.
-Look and Alert ease up out of grazing. Clips are in place: advance the actor
+Look eases up out of grazing. Clips are in place: advance the actor
 along +X by `stride_m` per Step or Walk cycle, including the partial distance
 for a nonzero initial phase. This cancels the constant backward motion during
 each foot's 62.5% stance. Keep the actor still for the other ground loops.
-Flight trajectories, terrain alignment and transitions are runtime work.
+Terrain alignment and transitions are runtime work.
 
 ## Later editor import
 
@@ -48,6 +55,7 @@ Expose OUT to the editor as OC_WILDLIFE (default /workspace/ue/fab_prep/wildlife
 Run scripts/ue_run.sh with import_wildlife.py in **two separate editor jobs**:
 OC_STAGE=import first, then OC_STAGE=assign after Interchange has finished.
 Keep the same source directory for both. The first pass checks the whole input
-before replacing only the ten generated /Game/Wildlife/N subfolders. The second
-creates M_Wildlife, assigns the atlas through MI_N, imports both reduced meshes
-and names SK_N and A_N_<take> in each subfolder. This is not a placement script.
+before replacing only the five generated /Game/Wildlife/N subfolders. The
+second builds M_N and M_NHair, assigns the two slots, imports the reduced
+meshes, sets screen sizes and names SK_N and A_N_<take> in each subfolder.
+Keep scripts/ue_lib.py beside the importer. This is not a placement script.

@@ -2,6 +2,7 @@
 
 import importlib.util
 import json
+import math
 import os
 import sys
 from itertools import pairwise
@@ -33,11 +34,17 @@ def preflight(src):
                 if stream.read(len(header)) != header:
                     raise ValueError(f"Invalid export: {file}")
                 if file.endswith(".png"):
-                    # Blender emits RGBA8, including the actual lock cutout in A.
+                    # RGBA8 or RGBA16 (Blender float buffers), including the lock cutout in A.
                     ihdr = stream.read(18)
-                    if ihdr[4:] != b"IHDR" + (2048).to_bytes(4, "big") * 2 + bytes([8, 6]):
+                    if ihdr[4:16] != b"IHDR" + (2048).to_bytes(4, "big") * 2 or ihdr[16:] not in (
+                        bytes([8, 6]),
+                        bytes([16, 6]),
+                    ):
                         raise ValueError(f"Expected 2K RGBA texture: {file}")
         item = json.loads((src / f"{name}.json").read_text())
+        dimensions = item.get("metres", [])
+        if len(dimensions) != 3 or not all(math.isfinite(d) and d > 0 for d in dimensions):
+            raise ValueError(f"{name}: invalid bounds for LOD switches")
         tris = item["triangles"]
         if item.get("switches_m") != switches or len(tris) != 1 + len(switches):
             raise ValueError(f"{name}: unexpected LODs")

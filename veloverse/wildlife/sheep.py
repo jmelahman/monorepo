@@ -109,7 +109,7 @@ class Sheep(CoatedCow):
         hock = exp(-(((z - 0.446) / 0.122) ** 2)) * ramp((-x - 0.34) / 0.27)
         knee = exp(-(((z - 0.394) / 0.071) ** 2)) * ramp((x - 0.32) / 0.18)
         pastern = exp(-(((z - 0.156) / 0.047) ** 2))
-        return Vector(
+        adult = Vector(
             (
                 0.572 * x - 0.042 * nose - 0.047 * hock + 0.013 * knee + 0.028 * ear,
                 y
@@ -125,6 +125,18 @@ class Sheep(CoatedCow):
                 + 0.078 * head
                 - 0.014 * nose
                 + ear * (0.009 + 0.019 * sin(y * 19)),
+            )
+        )
+
+        if not self.lamb:
+            return adult
+        # A smaller, shorter body on disproportionately long legs. Retain the
+        # wide-set eyes and big ears, and shorten the bridge below the orbits.
+        return Vector(
+            (
+                adult.x * 0.59 - 0.012 * nose + 0.016 * head,
+                adult.y * (0.535 + 0.19 * head + 0.085 * ramp((0.68 - z) / 0.27)),
+                adult.z * 0.545 + 0.073 * ramp(z / 0.53) + 0.12 * head * (z - 1.12),
             )
         )
 
@@ -156,6 +168,8 @@ class Sheep(CoatedCow):
         across.normalize()
         sweep = across.cross(n)
         size = rand(0.056, 0.098)
+        if self.lamb:
+            size *= 0.76
         self.card(
             [
                 p + n * h + sweep * size * t
@@ -172,4 +186,12 @@ class Sheep(CoatedCow):
         if clip in ("Look", "Graze"):
             (r, p, y), _ = pose["neck"]
             pose["neck"] = ((r, p * 1.18, y), (0, 0, 0.028 * ramp(p / 1.3)))
+        if self.lamb:
+            if clip in ("Look", "Graze"):
+                (r, p, y), _ = pose["neck"]
+                pose["neck"] = ((r, p * 1.04, y), (0, 0, -0.003 * ramp(p / 1.53)))
+            if clip == "Step":
+                for i in range(4):
+                    angle, (dx, dy, dz) = pose[f"foot{i}"]
+                    pose[f"foot{i}"] = (angle, (dx, dy, dz * 0.63))
         return pose

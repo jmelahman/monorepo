@@ -21,13 +21,14 @@ def export(tmp_path):
                 + (13).to_bytes(4, "big")
                 + b"IHDR"
                 + (2048).to_bytes(4, "big") * 2
-                + bytes([8, 6])
+                + bytes([16 if name == "Cow" else 8, 6])
             )
         stats = dict(
             materials=module["materials"](name),
             cards=[100, 33, 0][:levels],
             switches_m=[15, 35][: levels - 1],
             triangles=[4000, 2500, 600][:levels],
+            metres=[1.4, 0.5, 0.8],
             bones=8,
             clips=dict.fromkeys(clips, 60),
         )
@@ -62,6 +63,8 @@ def test_missing_input(export, file):
         ("clips", {"Graze": 60}),
         ("triangles", [4, 6, 2]),
         ("bones", 30),
+        ("metres", [1, 0, 1]),
+        ("metres", [1, 2]),
         ("cards", [400, 100, 1]),
         ("materials", ["LambPeat"]),
         ("triangles", [20001, 5000, 500]),
