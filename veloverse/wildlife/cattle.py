@@ -148,7 +148,7 @@ class Cattle(Grazer):
         pose["jaw"] = ((0, 0.07 * (1 + sin(6 * t)), 0), (0, 0.009 * cos(6 * t), 0))
         if clip == "Chew":
             pose["tail"] = ((0.77, 0, 0), (0, 0, 0))
-            pose["body"] = ((0, 0, 0), (0, 0, -0.211 + 0.003 * sin(t)))
+            pose["body"] = ((0, 0, 0), (0, 0, -0.202 + 0.003 * sin(t)))
             for i in range(4):
                 side = 1 if i in (0, 3) else -1
                 pose[f"foot{i}"] = ((0, -1.37, 0), (0.08, side * 0.021, 0.049))

@@ -33,6 +33,7 @@ def rgb(code):
 class Animal:
     clips: ClassVar[dict[str, int]]
     shots: list
+    stride_m: float
 
     def pose(self, clip, t):
         raise NotImplementedError
@@ -182,12 +183,20 @@ class Animal:
         stats: dict = dict(
             bones=len(self.joints), metres=list(self.obj.dimensions), clips=self.clips, triangles=[]
         )
+        if {"Step", "Walk"}.intersection(self.clips):
+            stats["stride_m"] = self.stride_m
         for i, ratio in enumerate((1, 0.48, 0.19)):
             if i:
                 mod = self.obj.modifiers.new("reduce", "DECIMATE")
                 mod.ratio = ratio
+                mod.use_collapse_triangulate = True
                 bpy.ops.object.modifier_move_up(modifier=mod.name)
                 bpy.ops.object.modifier_apply(modifier=mod.name)
+                # Remove degenerate faces before counting, as FBX readers do.
+                tri = self.obj.modifiers.new("triangles", "TRIANGULATE")
+                bpy.ops.object.modifier_move_up(modifier=tri.name)
+                bpy.ops.object.modifier_apply(modifier=tri.name)
+                self.obj.data.validate()
             stats["triangles"].append(sum(len(p.vertices) - 2 for p in self.obj.data.polygons))
             suffix = f"_LOD{i}" if i else ""
             bpy.ops.export_scene.fbx(
@@ -278,7 +287,7 @@ class Grazer(Animal):
         self.oval("head", cream, (x + 0.011, y + 0.018 * s, z + 0.007), (0.004, 0.003, 0.004), 8)
 
     def legs(self, length, width, height, skin):
-        self.height = height
+        self.stride_m = 0.48 * height * self.scale / 0.625
         for index, (end, side) in enumerate(((1, 1), (-1, -1), (1, -1), (-1, 1))):
             x, y = end * length, side * width
             foot = f"foot{index}"
@@ -334,7 +343,7 @@ class Grazer(Animal):
                 dx = 0.5 - phase / 0.625 + 1.6 * (swing**2 * (3 - 2 * swing))
                 pose[f"foot{i}"] = (
                     (0, 0, 0),
-                    (0.48 * self.height * dx, 0, 0.083 * sin(pi * swing) ** 2),
+                    (self.stride_m * 0.625 * dx / self.scale, 0, 0.083 * sin(pi * swing) ** 2),
                 )
         return pose
 

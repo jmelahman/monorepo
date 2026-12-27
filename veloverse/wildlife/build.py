@@ -18,6 +18,8 @@ if __name__ == "__main__":
         "cattle": lambda: [Cattle(False), Cattle(True)],
         "deer": lambda: [Deer(True), Deer(False)],
     }
+    if args[1:] and args[1] not in (*families, "--stills"):
+        raise ValueError(f"Unknown family {args[1]}")
     for family, make in families.items():
         if args[1:] and args[1] not in (family, "--stills"):
             continue
