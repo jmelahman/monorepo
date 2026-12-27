@@ -2457,9 +2457,9 @@ def op_rebuild_ground(rebuild_grass=False):
     # Import large 4K/8K road fold maps one per tick and flush the render thread between them;
     # reimporting them inside _plant_master() back-to-back with material compilation tripped
     # UE 5.8's VulkanBindlessDescriptorManager.cpp:1269 assert.
-    for map_path in (ROAD_DIST, ROAD_FINE, ROAD_TOWN):
+    for map_path in (ROAD_DIST, ROAD_FINE, ROAD_TOWN, LOG_DIST):
         if os.path.exists(map_path):
-            _map_texture(map_path)
+            _map_texture(map_path, grey=map_path == LOG_DIST)
             yield 15
     _plant_master()
     yield 10
