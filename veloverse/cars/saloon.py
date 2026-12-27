@@ -1,4 +1,4 @@
-"""Harbour saloon. Dimensions in mm, +Y nose, +X outboard on the right wheel."""
+"""Harbour fleet. Dimensions in mm, +Y nose, +X outboard on the right wheel."""
 
 import itertools
 import json
@@ -46,7 +46,7 @@ TRACK = 792
 END = 1860
 
 
-def material(name):
+def material(name, variant=car):
     m = bpy.data.materials.new(name)
     m.use_nodes = True
     nodes = m.node_tree.nodes
@@ -64,7 +64,7 @@ def material(name):
             uv = nodes.new("ShaderNodeTexCoord").outputs["UV"]
             shift = nodes.new("ShaderNodeVectorMath")
             shift.operation = "ADD"
-            shift.inputs[1].default_value = (0, -PLATE_INDEX / 8, 0)
+            shift.inputs[1].default_value = (0, -list(COLOURS).index(variant) / 8, 0)
             link(uv, shift.inputs[0])
             tex = nodes.new("ShaderNodeTexImage")
             tex.image = registrations()
@@ -90,7 +90,7 @@ def material(name):
     elif name == PAINT:
         tint = nodes.new("ShaderNodeRGB")
         tint.name = tint.label = "Tint"
-        tint.outputs[0].default_value = (*COLOURS[car], 1)
+        tint.outputs[0].default_value = (*COLOURS[variant], 1)
         m.node_tree.links.new(tint.outputs[0], p.inputs["Base Color"])
         setval("Metallic", 0.58)
         setval("Roughness", 0.248)
@@ -1425,47 +1425,86 @@ def reference(path):
             slot.material = m
 
 
+def lineup():
+    """Preview the exported meshes at a common scale, using the recorded pivots."""
+    scene = studio()
+    scene.render.resolution_x = 2560
+    scene.render.resolution_y = 960
+    for index, name in enumerate(COLOURS):
+        info = json.loads((out / name / "stats.json").read_text())
+        finishes = {key: material(key, name) for key in ("Trim", PAINT, GLASS, HEAD, TAIL, "Wheel")}
+        bpy.ops.object.empty_add(location=((2 - index) * 3.25, 0, 0))
+        origin = bpy.context.object
+        origin.rotation_euler.z = 0.44
+        for stem in (name, info["wheel"]):
+            bpy.ops.import_scene.fbx(
+                filepath=str(out / name / (stem + ".fbx")), colors_type="LINEAR"
+            )
+            (obj,) = bpy.context.selected_objects
+            obj.parent = origin
+            for slot, key in zip(obj.material_slots, info[stem]["slots"], strict=True):
+                slot.material = finishes[key]
+            if stem != name:
+                for point in info["hub_m"]:
+                    copy = obj.copy()
+                    bpy.context.collection.objects.link(copy)
+                    copy.location = point
+                    copy.rotation_euler.z = pi if point[0] < 0 else 0
+                bpy.data.objects.remove(obj, do_unlink=True)
+    cam = scene.camera
+    cam.location = (0, 19, 4.2)
+    cam.data.lens = 35
+    cam.rotation_euler = (Vector((0, 0, 0.78)) - cam.location).to_track_quat("-Z", "Y").to_euler()
+    scene.render.filepath = str(out / "lineup.png")
+    bpy.ops.render.render(write_still=True)
+
+
 out = Path(args[0])
 out.mkdir(parents=True, exist_ok=True)
 bpy.ops.wm.read_factory_settings(use_empty=True)
-for mat in (PAINT, GLASS, HEAD, TAIL, "Trim", "Wheel"):
-    material(mat)
-stats: dict = {
-    "hub_m": [[v * 0.001 for v in dimensions(s * TRACK, y, HUB)] for s in (-1, 1) for y in AXLES]
-}
-stats.update(car=car, wheel=wheel_name, tint=COLOURS[car], plate=PLATE_INDEX)
-levels = []
-stats["assembled_triangles"] = {}
-for lod in range(3):
-    step = [73, 133, 310][lod]
-    suffix = "" if not lod else f"_LOD{lod}"
-    model = Mesh(["Trim", PAINT, GLASS, HEAD, TAIL])
-    shell()
-    body = model.finish(car + suffix)
-    model = Mesh(["Wheel"])
-    wheel()
-    rim = model.finish(wheel_name + suffix)
-    for obj in (body, rim):
-        stats[obj.name] = export(obj)
-        obj.hide_render = True
-    stats["assembled_triangles"][f"LOD{lod}"] = (
-        stats[body.name]["triangles"] + 4 * stats[rim.name]["triangles"]
-    )
-    levels.append(assemble(body, rim))
-(out / "stats.json").write_text(json.dumps(stats, indent=2) + "\n")
-if len(args) > 1:
-    scene = studio()
-    views = [v for v in args[1:] if not v.endswith(".fbx")]
-    for view in views:
-        level = {"mid": 1, "far": 2, "distance": 1}.get(view, 0)
-        for i, group in enumerate(levels):
-            for obj in group:
-                obj.hide_render = i != level
-        photo(scene, view)
-    if args[-1].endswith(".fbx"):
-        for group in levels:
-            for obj in group:
-                obj.hide_render = True
-        reference(Path(args[-1]))
+if args[1:] == ["lineup"]:
+    lineup()
+else:
+    for mat in (PAINT, GLASS, HEAD, TAIL, "Trim", "Wheel"):
+        material(mat)
+    stats: dict = {
+        "hub_m": [
+            [v * 0.001 for v in dimensions(s * TRACK, y, HUB)] for s in (-1, 1) for y in AXLES
+        ]
+    }
+    stats.update(car=car, wheel=wheel_name, tint=COLOURS[car], plate=PLATE_INDEX)
+    levels = []
+    stats["assembled_triangles"] = {}
+    for lod in range(3):
+        step = [73, 133, 310][lod]
+        suffix = "" if not lod else f"_LOD{lod}"
+        model = Mesh(["Trim", PAINT, GLASS, HEAD, TAIL])
+        shell()
+        body = model.finish(car + suffix)
+        model = Mesh(["Wheel"])
+        wheel()
+        rim = model.finish(wheel_name + suffix)
+        for obj in (body, rim):
+            stats[obj.name] = export(obj)
+            obj.hide_render = True
+        stats["assembled_triangles"][f"LOD{lod}"] = (
+            stats[body.name]["triangles"] + 4 * stats[rim.name]["triangles"]
+        )
+        levels.append(assemble(body, rim))
+    (out / "stats.json").write_text(json.dumps(stats, indent=2) + "\n")
+    if len(args) > 1:
+        scene = studio()
+        views = [v for v in args[1:] if not v.endswith(".fbx")]
         for view in views:
-            photo(scene, view, "modern_")
+            level = {"mid": 1, "far": 2, "distance": 1}.get(view, 0)
+            for i, group in enumerate(levels):
+                for obj in group:
+                    obj.hide_render = i != level
+            photo(scene, view)
+        if args[-1].endswith(".fbx"):
+            for group in levels:
+                for obj in group:
+                    obj.hide_render = True
+            reference(Path(args[-1]))
+            for view in views:
+                photo(scene, view, "modern_")
