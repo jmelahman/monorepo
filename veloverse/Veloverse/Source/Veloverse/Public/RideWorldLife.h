@@ -4,6 +4,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "HarbourTraffic.h"
 #include "LakefrontLife.h"
 #include "UObject/Object.h"
 #include "RideWorldLife.generated.h"
@@ -14,6 +15,8 @@ class UPoseableMeshComponent;
 class UStaticMeshComponent;
 class USkeletalMesh;
 class USkeletalMeshComponent;
+class USceneComponent;
+class UStaticMesh;
 
 // Varied cyclist body, bike shape and kit swatches (indices into Veloverse::Shapes and ::Kit).
 struct FRideCyclistLook
@@ -59,7 +62,8 @@ class VELOVERSE_API URideWorldLife : public UObject
 
 public:
 	void Init(UWorld* World, ARidePawn* Owner, const FVector& InitialFocus);
-	void Tick(float Dt, const FVector& RiderLoc, bool bCoastal);
+	void Tick(float Dt, const FVector& RiderLoc, bool bCoastal,
+	          const TArray<FVector>& OtherRiders = TArray<FVector>());
 	void Shutdown();
 
 private:
@@ -105,33 +109,84 @@ private:
 		bool bShadow = false;
 	};
 
+	struct FCarWheelSpec
+	{
+		UPROPERTY(Transient) TObjectPtr<UStaticMesh> Mesh;
+		FVector HubLocalCm = FVector::ZeroVector;
+		double UnscaledRadiusM = 0.35;
+	};
+
+	struct FCarArchetype
+	{
+		FName Name;
+		double Scale = 1.0;
+		double WheelMinZLocalCm = 0.0;
+		bool bTintBody = false;
+		TArray<TObjectPtr<UStaticMesh>> BodyMeshes;
+		TArray<FCarWheelSpec> Wheels;
+	};
+
+	struct FCarWheelRig
+	{
+		UPROPERTY(Transient) TObjectPtr<USceneComponent> Pivot;
+		UPROPERTY(Transient) TObjectPtr<UStaticMeshComponent> Mesh;
+		double ScaledRadiusM = 0.35;
+	};
+
+	struct FCarSlot
+	{
+		UPROPERTY(Transient) TObjectPtr<USceneComponent> Root;
+		TArray<TObjectPtr<UStaticMeshComponent>> AllMeshes;
+		TArray<TObjectPtr<UMaterialInstanceDynamic>> BodyMids;
+		TArray<FCarWheelRig> Wheels;
+		int32 ArchetypeIdx = 0;
+		int32 CarId = INDEX_NONE;
+		int32 StyleSeed = MIN_int32;
+		bool bVisible = false;
+		bool bShadow = false;
+	};
+
 	// Preloaded walker rigs (rider/build_walkers.py), indexed to match LakefrontLife OutfitIdx 0..3.
 	TArray<FWalkerRig> WalkerRigs;
 	TArray<FWalkerSlot> WalkerPool;
 	TArray<FCyclistSlot> CyclistPool;
+	TArray<FCarArchetype> CarArchetypes;
+	TArray<FCarSlot> CarPool;
 	Veloverse::Lakefront::FSimulation LakefrontSim;
+	Veloverse::Traffic::FSimulation TrafficSim;
 	bool bLakefrontEnabled = true;
+	bool bTrafficEnabled = true;
 	bool bWaterSideResolved = false;
 	bool bLogLife = false;
 	int32 QualityTier = -1;
 	uint64 FrameCounter = 0;
 	size_t SurfaceProbeCursor = 0;
+	size_t TrafficProbeCursor = 0;
 	double SurfaceProbeAccum = 0.0;
+	double TrafficProbeAccum = 0.0;
 	double LogAccum = 0.0;
 	double QualityCheckAccum = 0.0;
+	double LastTrafficMs = 0.0;
+	int32 LastVisibleCars = 0;
 
 	void InitLakefront(UWorld* World, ARidePawn* Owner);
+	void InitTraffic(ARidePawn* Owner);
 	void BuildPools(ARidePawn* Owner, const Veloverse::Lakefront::FQualityConfig& Cfg);
+	void BuildCarPool(ARidePawn* Owner, const Veloverse::Traffic::FQualityConfig& Cfg);
 	void ClearLakefront();
+	void ClearTraffic();
 	void ResolveWaterSide(UWorld* World, ARidePawn* Owner);
 	void ProbePromenadeHeights(UWorld* World, ARidePawn* Owner, const FVector& RiderLoc);
+	void ProbeTrafficHeights(UWorld* World, ARidePawn* Owner, const FVector& RiderLoc);
 	void UpdateQuality(ARidePawn* Owner);
 	void TickLakefront(UWorld* World, ARidePawn* Owner, float Dt, const FVector& RiderLoc);
+	void TickTraffic(UWorld* World, ARidePawn* Owner, float Dt, const FVector& RiderLoc,
+	                 const TArray<FVector>& OtherRiders);
 	int32 DetectQualityTier(const ARidePawn* Owner) const;
 
 	void BindWorld(UWorld* World);
 	void UnbindWorld();
-	bool DiscoverComponent(UInstancedStaticMeshComponent* Comp, ULevel* Level);
+	bool DiscoverComponent(UInstancedStaticMeshComponent* Comp, ULevel* Level, bool& bOutTrafficChanged);
 	void OnLevelAdded(ULevel* Level, UWorld* World);
 	void OnLevelRemoved(ULevel* Level, UWorld* World);
 	int32 ActiveBoatCount() const;
@@ -151,6 +206,7 @@ private:
 	TWeakObjectPtr<UWorld> BoundWorld;
 	TWeakObjectPtr<ARidePawn> OwnerPawn;
 	TSet<uint64> ScannedPropSources;
+	TSet<uint64> ScannedTrafficSources;
 	FDelegateHandle LevelAddedHandle;
 	FDelegateHandle LevelRemovedHandle;
 

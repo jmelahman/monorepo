@@ -3975,7 +3975,16 @@ void ARidePawn::Place()
 			}
 			if (WorldLife)
 			{
-				WorldLife->Tick(Dt, GetActorLocation(), AState.bCoastal);
+				TArray<FVector> OtherRiders;
+				OtherRiders.Reserve(PacerVisuals.Num());
+				for (const FRideCyclistVisual& V : PacerVisuals)
+				{
+					if (V.Bike && V.Bike->IsVisible())
+					{
+						OtherRiders.Add(V.Bike->GetComponentLocation());
+					}
+				}
+				WorldLife->Tick(Dt, GetActorLocation(), AState.bCoastal, OtherRiders);
 			}
 		}
 		if (bRouteLoadSettling && !bPaused)

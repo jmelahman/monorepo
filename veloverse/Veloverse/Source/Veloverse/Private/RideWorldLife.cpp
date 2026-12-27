@@ -6,7 +6,9 @@
 #include "RiderShapes.h"
 #include "Components/InstancedStaticMeshComponent.h"
 #include "Components/PoseableMeshComponent.h"
+#include "Components/SceneComponent.h"
 #include "Components/SkeletalMeshComponent.h"
+#include "Components/StaticMeshComponent.h"
 #include "Components/WindDirectionalSourceComponent.h"
 #include "Engine/Level.h"
 #include "Engine/SkeletalMesh.h"
@@ -21,11 +23,47 @@
 #include "Materials/MaterialInstanceDynamic.h"
 #include "Misc/CommandLine.h"
 #include "Misc/Parse.h"
+#include "Misc/Paths.h"
 #include "ProceduralMeshComponent.h"
 
 namespace
 {
 using namespace Veloverse::Lakefront;
+
+// Muted everyday car paint tints applied to M_CityCar's Tint parameter on sedan_modern/classic.
+const FLinearColor CarPaints[] = {
+	FLinearColor(0.28f, 0.34f, 0.42f, 1.f), // slate blue
+	FLinearColor(0.16f, 0.17f, 0.19f, 1.f), // charcoal
+	FLinearColor(0.68f, 0.70f, 0.72f, 1.f), // silver
+	FLinearColor(0.42f, 0.14f, 0.14f, 1.f), // burgundy
+	FLinearColor(0.18f, 0.28f, 0.22f, 1.f), // forest green
+	FLinearColor(0.62f, 0.58f, 0.50f, 1.f), // warm pewter
+	FLinearColor(0.14f, 0.20f, 0.34f, 1.f), // deep navy
+	FLinearColor(0.84f, 0.83f, 0.80f, 1.f), // pearl white
+};
+
+UStaticMesh* LoadCityMesh(const TCHAR* RelPath)
+{
+	const FString FullPath = FString::Printf(TEXT("/Game/World/CityProps/%s.%s"), RelPath,
+	                                         *FPaths::GetBaseFilename(RelPath));
+	return Cast<UStaticMesh>(FSoftObjectPath(FullPath).TryLoad());
+}
+
+void SetCarSlotActive(UWorld* /*unused*/, USceneComponent* Root, const TArray<TObjectPtr<UStaticMeshComponent>>& Meshes,
+                      bool bVisible, bool bCastShadow)
+{
+	if (Root)
+	{
+		Root->SetVisibility(bVisible, true);
+	}
+	for (UStaticMeshComponent* Comp : Meshes)
+	{
+		if (Comp)
+		{
+			Comp->SetCastShadow(bVisible && bCastShadow);
+		}
+	}
+}
 
 // scripts/import_walkers.py's people.
 const TCHAR* const Outfits[] = {TEXT("jacket"), TEXT("skirt"), TEXT("coat"), TEXT("jumper")};
@@ -299,21 +337,30 @@ void URideWorldLife::Init(UWorld* World, ARidePawn* Owner, const FVector& Initia
 	BoatGroups.Reset();
 	Birds.Reset();
 	ScannedPropSources.Reset();
+	ScannedTrafficSources.Reset();
 	Clock = 0.0;
 	FrameCounter = 0;
 	SurfaceProbeCursor = 0;
+	TrafficProbeCursor = 0;
 	SurfaceProbeAccum = 0.0;
+	TrafficProbeAccum = 0.0;
 	LogAccum = 0.0;
 	QualityCheckAccum = 0.0;
+	LastTrafficMs = 0.0;
+	LastVisibleCars = 0;
 	bWaterSideResolved = false;
 
 	int32 LifeEnabled = 1;
 	FParse::Value(FCommandLine::Get(), TEXT("RideLakefrontLife="), LifeEnabled);
 	bLakefrontEnabled = LifeEnabled != 0;
+	int32 TrafficEnabled = 1;
+	FParse::Value(FCommandLine::Get(), TEXT("RideTraffic="), TrafficEnabled);
+	bTrafficEnabled = TrafficEnabled != 0;
 	bLogLife = FParse::Param(FCommandLine::Get(), TEXT("RideLifeLog"));
 
 	// 1. Preload walker skeletal meshes & bone caches once per ride.
 	ClearLakefront();
+	ClearTraffic();
 	WalkerRigs.Reset();
 	if (bLakefrontEnabled)
 	{
@@ -381,14 +428,16 @@ void URideWorldLife::Init(UWorld* World, ARidePawn* Owner, const FVector& Initia
 		}
 	}
 
-	// 2. Build the lakefront corridor from DA_RideTrack's road network (no hardcoded coordinates).
+	// 2. Build the lakefront corridor & harbour traffic frame from DA_RideTrack's road network.
 	UnbindWorld();
 	BindWorld(World);
 	OwnerPawn = Owner;
 	InitLakefront(World, Owner);
+	InitTraffic(Owner);
 
-	// 3. Discover floating harbour boats & lakefront obstacles in already-loaded levels.
+	// 3. Discover floating harbour boats, lakefront obstacles & parked cars in already-loaded levels.
 	bool bPropsChanged = false;
+	bool bTrafficChanged = false;
 	for (TObjectIterator<UInstancedStaticMeshComponent> It; It; ++It)
 	{
 		UInstancedStaticMeshComponent* Comp = *It;
@@ -405,11 +454,18 @@ void URideWorldLife::Init(UWorld* World, ARidePawn* Owner, const FVector& Initia
 		{
 			Level = Comp->GetTypedOuter<ULevel>();
 		}
-		bPropsChanged |= DiscoverComponent(Comp, Level);
+		bPropsChanged |= DiscoverComponent(Comp, Level, bTrafficChanged);
 	}
 	if (bPropsChanged && LakefrontSim.Valid())
 	{
 		LakefrontSim.RebuildStandingAgents();
+	}
+	if (bTrafficChanged && TrafficSim.Valid())
+	{
+		TrafficSim.RebuildAvenues();
+		UE_LOG(LogTemp, Display, TEXT("RIDE traffic: %d avenues, %d virtual cars (pool %d, quality=%d)"),
+		       static_cast<int32>(TrafficSim.GetAvenues().size()), static_cast<int32>(TrafficSim.GetCars().size()),
+		       CarPool.Num(), QualityTier);
 	}
 
 	// 4. Discover WindDirectionalSource for gentle organic sea-breeze gusts.
@@ -464,9 +520,10 @@ void URideWorldLife::Init(UWorld* World, ARidePawn* Owner, const FVector& Initia
 	}
 
 	UE_LOG(LogTemp, Display,
-	       TEXT("RIDE world life: %d bobbing boats (%d groups), %d soaring birds, wind=%s, lakefront=%s"),
+	       TEXT("RIDE world life: %d bobbing boats (%d groups), %d soaring birds, wind=%s, lakefront=%s, traffic=%s"),
 	       ActiveBoatCount(), ActiveGroupCount(), Birds.Num(), WindSource.IsValid() ? TEXT("yes") : TEXT("no"),
-	       bLakefrontEnabled ? (LakefrontSim.Valid() ? TEXT("on") : TEXT("no-lakefront-roads")) : TEXT("off"));
+	       bLakefrontEnabled ? (LakefrontSim.Valid() ? TEXT("on") : TEXT("no-lakefront-roads")) : TEXT("off"),
+	       bTrafficEnabled ? (TrafficSim.Valid() ? TEXT("on") : TEXT("no-city-grid")) : TEXT("off"));
 }
 
 int32 URideWorldLife::DetectQualityTier(const ARidePawn* Owner) const
@@ -728,9 +785,319 @@ void URideWorldLife::ClearLakefront()
 	bWaterSideResolved = false;
 }
 
+void URideWorldLife::InitTraffic(ARidePawn* Owner)
+{
+	if (!bTrafficEnabled || !Owner)
+	{
+		return;
+	}
+	const URideTrack* GraphTrack = Owner->RoadGraphTrack();
+	if (!GraphTrack || GraphTrack->NetRoads.IsEmpty())
+	{
+		return;
+	}
+	const Veloverse::FRoadNetwork Net = GraphTrack->Network();
+	if (QualityTier < 0)
+	{
+		QualityTier = DetectQualityTier(Owner);
+	}
+	const Veloverse::Traffic::FQualityConfig Cfg = Veloverse::Traffic::QualityConfig(QualityTier);
+	if (!TrafficSim.Init(Net, Cfg))
+	{
+		return;
+	}
+
+	CarArchetypes.Reset();
+	auto LoadArchetype = [&](const TCHAR* Name, double Scale, bool bTint,
+	                         std::initializer_list<const TCHAR*> BodyPaths,
+	                         std::initializer_list<const TCHAR*> WheelPaths)
+	{
+		FCarArchetype Arch;
+		Arch.Name = Name;
+		Arch.Scale = Scale;
+		Arch.bTintBody = bTint;
+		for (const TCHAR* P : BodyPaths)
+		{
+			if (UStaticMesh* M = LoadCityMesh(P))
+			{
+				Arch.BodyMeshes.Add(M);
+			}
+		}
+		bool bHaveMinZ = false;
+		double MinZCm = 0.0;
+		for (const TCHAR* P : WheelPaths)
+		{
+			if (UStaticMesh* M = LoadCityMesh(P))
+			{
+				const FBox Box = M->GetBoundingBox();
+				FCarWheelSpec W;
+				W.Mesh = M;
+				W.HubLocalCm = Box.GetCenter();
+				W.UnscaledRadiusM = FMath::Max(0.10, static_cast<double>(Box.GetExtent().Z) / 100.0);
+				if (!bHaveMinZ || Box.Min.Z < MinZCm)
+				{
+					MinZCm = Box.Min.Z;
+					bHaveMinZ = true;
+				}
+				Arch.Wheels.Add(MoveTemp(W));
+			}
+		}
+		Arch.WheelMinZLocalCm = bHaveMinZ ? MinZCm : 0.0;
+		if (Arch.BodyMeshes.Num() > 0 && Arch.Wheels.Num() > 0)
+		{
+			CarArchetypes.Add(MoveTemp(Arch));
+		}
+		else
+		{
+			UE_LOG(LogTemp, Warning, TEXT("RIDE traffic: missing meshes for %s (bodies=%d wheels=%d)"), Name,
+			       Arch.BodyMeshes.Num(), Arch.Wheels.Num());
+		}
+	};
+
+	LoadArchetype(TEXT("sedan_modern"), 0.78, true, {TEXT("sedan_modern/sedan_car_body")},
+	              {TEXT("sedan_modern/sedan_car_wheel_lb"), TEXT("sedan_modern/sedan_car_wheel_lf"),
+	               TEXT("sedan_modern/sedan_car_wheel_rb"), TEXT("sedan_modern/sedan_car_wheel_rf")});
+	LoadArchetype(TEXT("sedan_classic"), 0.90, true,
+	              {TEXT("sedan_classic/Base_Car"), TEXT("sedan_classic/Car_hood"),
+	               TEXT("sedan_classic/Car_trunk"), TEXT("sedan_classic/CDoor_BL"),
+	               TEXT("sedan_classic/CDoor_BR"), TEXT("sedan_classic/CDoor_FL"),
+	               TEXT("sedan_classic/CDoor_FR")},
+	              {TEXT("sedan_classic/C_WheelFL"), TEXT("sedan_classic/C_WheelFR"),
+	               TEXT("sedan_classic/C_Wheels_B")});
+	LoadArchetype(TEXT("taxi_classic"), 0.90, false,
+	              {TEXT("taxi_classic/Taxi_base"), TEXT("taxi_classic/Taxi_Decal"),
+	               TEXT("taxi_classic/Taxi_Hood"), TEXT("taxi_classic/Taxi_trunk"),
+	               TEXT("taxi_classic/TDoor_BL"), TEXT("taxi_classic/TDoor_BR"),
+	               TEXT("taxi_classic/TDoor_FL"), TEXT("taxi_classic/TDoor_FR")},
+	              {TEXT("taxi_classic/T_WheelFL"), TEXT("taxi_classic/T_WheelFR"),
+	               TEXT("taxi_classic/T_Wheels_B")});
+
+	BuildCarPool(Owner, Cfg);
+	UE_LOG(LogTemp, Display, TEXT("RIDE traffic: loaded %d car archetypes, quality=%d (pool %d cars)"),
+	       CarArchetypes.Num(), QualityTier, CarPool.Num());
+}
+
+void URideWorldLife::BuildCarPool(ARidePawn* Owner, const Veloverse::Traffic::FQualityConfig& Cfg)
+{
+	for (FCarSlot& Slot : CarPool)
+	{
+		for (UStaticMeshComponent* M : Slot.AllMeshes)
+		{
+			if (M)
+			{
+				M->DestroyComponent();
+			}
+		}
+		for (FCarWheelRig& W : Slot.Wheels)
+		{
+			if (W.Pivot)
+			{
+				W.Pivot->DestroyComponent();
+			}
+		}
+		if (Slot.Root)
+		{
+			Slot.Root->DestroyComponent();
+		}
+	}
+	CarPool.Reset();
+
+	if (!Owner || CarArchetypes.Num() == 0)
+	{
+		return;
+	}
+	// Mix silhouettes even on Low (modern, classic, taxi).
+	static constexpr int32 SlotOrder[] = {0, 1, 2, 0, 1, 0, 2, 1, 0, 1, 2, 0};
+	CarPool.Reserve(Cfg.MaxVisibleCars);
+	for (int32 I = 0; I < Cfg.MaxVisibleCars; ++I)
+	{
+		const int32 ArchIdx = SlotOrder[I % UE_ARRAY_COUNT(SlotOrder)] % CarArchetypes.Num();
+		const FCarArchetype& Arch = CarArchetypes[ArchIdx];
+		USceneComponent* Root = NewObject<USceneComponent>(Owner);
+		Root->SetMobility(EComponentMobility::Movable);
+		Root->SetRelativeScale3D(FVector(Arch.Scale));
+		Root->SetVisibility(false, true);
+		Root->RegisterComponent();
+
+		FCarSlot Slot;
+		Slot.Root = Root;
+		Slot.ArchetypeIdx = ArchIdx;
+
+		for (UStaticMesh* Mesh : Arch.BodyMeshes)
+		{
+			UStaticMeshComponent* Comp = NewObject<UStaticMeshComponent>(Owner);
+			Comp->SetMobility(EComponentMobility::Movable);
+			Comp->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+			Comp->SetStaticMesh(Mesh);
+			Comp->SetCastShadow(false);
+			Comp->SetVisibility(false, true);
+			Comp->SetupAttachment(Root);
+			Comp->RegisterComponent();
+			if (Arch.bTintBody)
+			{
+				for (int32 MatIdx = 0; MatIdx < Comp->GetNumMaterials(); ++MatIdx)
+				{
+					UMaterialInterface* Mat = Comp->GetMaterial(MatIdx);
+					FLinearColor Unused;
+					if (Mat && Mat->GetVectorParameterValue(FMaterialParameterInfo(TEXT("Tint")), Unused))
+					{
+						if (UMaterialInstanceDynamic* Mid = Comp->CreateDynamicMaterialInstance(MatIdx, Mat))
+						{
+							Slot.BodyMids.Add(Mid);
+						}
+					}
+				}
+			}
+			Slot.AllMeshes.Add(Comp);
+		}
+
+		for (const FCarWheelSpec& Spec : Arch.Wheels)
+		{
+			USceneComponent* Pivot = NewObject<USceneComponent>(Owner);
+			Pivot->SetMobility(EComponentMobility::Movable);
+			Pivot->SetRelativeLocation(Spec.HubLocalCm);
+			Pivot->SetVisibility(false, true);
+			Pivot->SetupAttachment(Root);
+			Pivot->RegisterComponent();
+
+			UStaticMeshComponent* WComp = NewObject<UStaticMeshComponent>(Owner);
+			WComp->SetMobility(EComponentMobility::Movable);
+			WComp->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+			WComp->SetStaticMesh(Spec.Mesh);
+			WComp->SetRelativeLocation(-Spec.HubLocalCm);
+			WComp->SetCastShadow(false);
+			WComp->SetVisibility(false, true);
+			WComp->SetupAttachment(Pivot);
+			WComp->RegisterComponent();
+
+			FCarWheelRig Rig;
+			Rig.Pivot = Pivot;
+			Rig.Mesh = WComp;
+			Rig.ScaledRadiusM = FMath::Max(0.10, Spec.UnscaledRadiusM * Arch.Scale);
+			Slot.AllMeshes.Add(WComp);
+			Slot.Wheels.Add(MoveTemp(Rig));
+		}
+
+		SetCarSlotActive(Owner->GetWorld(), Slot.Root, Slot.AllMeshes, false, false);
+		CarPool.Add(MoveTemp(Slot));
+	}
+}
+
+void URideWorldLife::ClearTraffic()
+{
+	for (FCarSlot& Slot : CarPool)
+	{
+		for (UStaticMeshComponent* M : Slot.AllMeshes)
+		{
+			if (M)
+			{
+				M->DestroyComponent();
+			}
+		}
+		for (FCarWheelRig& W : Slot.Wheels)
+		{
+			if (W.Pivot)
+			{
+				W.Pivot->DestroyComponent();
+			}
+		}
+		if (Slot.Root)
+		{
+			Slot.Root->DestroyComponent();
+		}
+	}
+	CarPool.Reset();
+	CarArchetypes.Reset();
+	TrafficSim.Reset();
+	TrafficProbeCursor = 0;
+	LastTrafficMs = 0.0;
+	LastVisibleCars = 0;
+}
+
+void URideWorldLife::ProbeTrafficHeights(UWorld* World, ARidePawn* Owner, const FVector& RiderLoc)
+{
+	if (!World || !Owner || !TrafficSim.Valid())
+	{
+		return;
+	}
+	std::vector<Veloverse::Traffic::FAvenue>& Avenues = TrafficSim.MutableAvenues();
+	if (Avenues.empty())
+	{
+		return;
+	}
+	const double RiderXM = RiderLoc.X / 100.0;
+	const double RiderYM = RiderLoc.Y / 100.0;
+	const double MaxProbeSq = FMath::Square(TrafficSim.GetQuality().CullExitM);
+	FCollisionQueryParams Params(SCENE_QUERY_STAT(TrafficRoadZ), false, Owner);
+
+	constexpr int32 Stride = 3; // Corridor samples are 4 m apart -> probe every 12 m
+	size_t TotalSlots = 0;
+	for (const Veloverse::Traffic::FAvenue& Ave : Avenues)
+	{
+		TotalSlots += (Ave.Corridor.GetSamples().size() + Stride - 1) / Stride;
+	}
+	if (TotalSlots == 0)
+	{
+		return;
+	}
+	int32 Probed = 0;
+	size_t Cursor = TrafficProbeCursor % TotalSlots;
+	for (size_t Checked = 0; Checked < TotalSlots && Probed < 4; ++Checked)
+	{
+		size_t Rem = Cursor;
+		Cursor = (Cursor + 1) % TotalSlots;
+		for (Veloverse::Traffic::FAvenue& Ave : Avenues)
+		{
+			std::vector<FSample>& Samples = Ave.Corridor.MutableSamples();
+			const size_t AveSlots = (Samples.size() + Stride - 1) / Stride;
+			if (Rem >= AveSlots)
+			{
+				Rem -= AveSlots;
+				continue;
+			}
+			const size_t I = Rem * Stride;
+			FSample& S = Samples[I];
+			if (S.bSurfaceConfirmed)
+			{
+				break;
+			}
+			const double Dx = S.Pos.X - RiderXM;
+			const double Dy = S.Pos.Y - RiderYM;
+			if (Dx * Dx + Dy * Dy > MaxProbeSq)
+			{
+				break;
+			}
+			// Trace from +1.8 m to -2.0 m so elevated 606 spans (5.2+ m overhead) never block the road hit.
+			const FVector AtCm(S.Pos.X * 100.0, S.Pos.Y * 100.0, S.Pos.Z * 100.0);
+			FHitResult Hit;
+			if (World->LineTraceSingleByChannel(Hit, AtCm + FVector(0, 0, 180), AtCm - FVector(0, 0, 200),
+			                                    ECC_Visibility, Params) &&
+			    Hit.ImpactNormal.Z > 0.9f)
+			{
+				const double HitZM = Hit.ImpactPoint.Z / 100.0;
+				if (FMath::Abs(HitZM - S.Pos.Z) < 1.5)
+				{
+					S.SurfaceZ = HitZM;
+					S.bSurfaceConfirmed = true;
+					for (size_t J = (I > 2 ? I - 2 : 0); J <= FMath::Min(Samples.size() - 1, I + 2); ++J)
+					{
+						if (!Samples[J].bSurfaceConfirmed)
+						{
+							Samples[J].SurfaceZ = HitZM + (Samples[J].Pos.Z - S.Pos.Z);
+						}
+					}
+				}
+			}
+			++Probed;
+			break;
+		}
+	}
+	TrafficProbeCursor = Cursor;
+}
+
 void URideWorldLife::UpdateQuality(ARidePawn* Owner)
 {
-	if (!bLakefrontEnabled || !Owner || !LakefrontSim.Valid())
+	if (!Owner)
 	{
 		return;
 	}
@@ -740,11 +1107,22 @@ void URideWorldLife::UpdateQuality(ARidePawn* Owner)
 		return;
 	}
 	QualityTier = NewTier;
-	const FQualityConfig Cfg = QualityConfig(QualityTier);
-	LakefrontSim.SetQuality(Cfg);
-	BuildPools(Owner, Cfg);
-	UE_LOG(LogTemp, Display, TEXT("RIDE lakefront: quality changed to %d (pool %d walkers, %d cyclists)"),
-	       QualityTier, WalkerPool.Num(), CyclistPool.Num());
+	if (bLakefrontEnabled && LakefrontSim.Valid())
+	{
+		const FQualityConfig Cfg = QualityConfig(QualityTier);
+		LakefrontSim.SetQuality(Cfg);
+		BuildPools(Owner, Cfg);
+		UE_LOG(LogTemp, Display, TEXT("RIDE lakefront: quality changed to %d (pool %d walkers, %d cyclists)"),
+		       QualityTier, WalkerPool.Num(), CyclistPool.Num());
+	}
+	if (bTrafficEnabled && TrafficSim.Valid())
+	{
+		const Veloverse::Traffic::FQualityConfig TCfg = Veloverse::Traffic::QualityConfig(QualityTier);
+		TrafficSim.SetQuality(TCfg);
+		BuildCarPool(Owner, TCfg);
+		UE_LOG(LogTemp, Display, TEXT("RIDE traffic: quality changed to %d (pool %d cars)"), QualityTier,
+		       CarPool.Num());
+	}
 }
 
 void URideWorldLife::BindWorld(UWorld* World)
@@ -805,7 +1183,8 @@ void URideWorldLife::LogBoatCount(const TCHAR* When) const
 	       ActiveGroupCount(), When);
 }
 
-bool URideWorldLife::DiscoverComponent(UInstancedStaticMeshComponent* Comp, ULevel* Level)
+bool URideWorldLife::DiscoverComponent(UInstancedStaticMeshComponent* Comp, ULevel* Level,
+                                       bool& bOutTrafficChanged)
 {
 	if (!Comp)
 	{
@@ -818,12 +1197,12 @@ bool URideWorldLife::DiscoverComponent(UInstancedStaticMeshComponent* Comp, ULev
 	}
 	bool bPropsAdded = false;
 	const FString Name = Mesh->GetName().ToLower();
+	const uint64 CompKey = static_cast<uint64>(reinterpret_cast<UPTRINT>(Comp));
+	const uint64 SrcKey = LevelSourceKey(Level);
 
 	// 1. Dynamically discover lakefront promenade obstacles for avoidance and standing spots.
 	if (LakefrontSim.Valid() && bWaterSideResolved)
 	{
-		const uint64 CompKey = static_cast<uint64>(reinterpret_cast<UPTRINT>(Comp));
-		const uint64 SrcKey = LevelSourceKey(Level);
 		EPropKind PropKind = EPropKind::Bench;
 		double HalfAlong = 0.0;
 		double HalfAcross = 0.0;
@@ -885,6 +1264,44 @@ bool URideWorldLife::DiscoverComponent(UInstancedStaticMeshComponent* Comp, ULev
 		}
 	}
 
+	// 1b. Dynamically discover parked cars & city props for harbour avenue traffic.
+	if (TrafficSim.Valid() && !ScannedTrafficSources.Contains(CompKey))
+	{
+		const bool bParkedCar = (Name == TEXT("sedan_car_body") || Name == TEXT("base_car") ||
+		                         Name == TEXT("taxi_base") || Name == TEXT("police_base"));
+		const bool bCityProp = (Name == TEXT("old_street_lamp") || Name == TEXT("bus_stop_lod0") ||
+		                        Name == TEXT("sm_bin_001") || Name == TEXT("sm_bench01") ||
+		                        Name == TEXT("sm_bench02") || Name == TEXT("sm_lamp_001") ||
+		                        Name == TEXT("sm_traffic_lamp_001") || Name == TEXT("sm_tp2_billboard") ||
+		                        Name == TEXT("sm_tp2_bollard_1") || Name == TEXT("sm_tp2_bench") ||
+		                        Name == TEXT("sm_tp2_trashcan"));
+		if (bParkedCar || bCityProp)
+		{
+			ScannedTrafficSources.Add(CompKey);
+			const int32 Count = Comp->GetInstanceCount();
+			for (int32 I = 0; I < Count; ++I)
+			{
+				FTransform Xf;
+				if (!Comp->GetInstanceTransform(I, Xf, true))
+				{
+					continue;
+				}
+				const FVector Loc = Xf.GetLocation();
+				if (bParkedCar)
+				{
+					bOutTrafficChanged |= TrafficSim.AddParkedCar(
+					    SrcKey, Loc.X / 100.0, Loc.Y / 100.0, Loc.Z / 100.0,
+					    Veloverse::Traffic::CarHalfLengthM, Veloverse::Traffic::CarHalfWidthM);
+				}
+				else
+				{
+					bOutTrafficChanged |=
+					    TrafficSim.AddProp(SrcKey, Loc.X / 100.0, Loc.Y / 100.0, Loc.Z / 100.0, 0.8, 0.6);
+				}
+			}
+		}
+	}
+
 	// 2. Harbour boats.
 	if (!Name.Contains(TEXT("boat_")) || Name.Contains(TEXT("boathouse")))
 	{
@@ -941,6 +1358,7 @@ void URideWorldLife::OnLevelAdded(ULevel* Level, UWorld* World)
 	const int32 BeforeGroups = ActiveGroupCount();
 	const int32 BeforeBoats = ActiveBoatCount();
 	bool bPropsChanged = false;
+	bool bTrafficChanged = false;
 	if (!bWasResolved && bWaterSideResolved)
 	{
 		// Water side just resolved after streaming started: scan all currently loaded levels once.
@@ -953,7 +1371,7 @@ void URideWorldLife::OnLevelAdded(ULevel* Level, UWorld* World)
 				continue;
 			}
 			ULevel* OwnerLevel = Comp->GetOwner() ? Comp->GetOwner()->GetLevel() : Comp->GetTypedOuter<ULevel>();
-			bPropsChanged |= DiscoverComponent(Comp, OwnerLevel);
+			bPropsChanged |= DiscoverComponent(Comp, OwnerLevel, bTrafficChanged);
 		}
 	}
 	else
@@ -967,13 +1385,17 @@ void URideWorldLife::OnLevelAdded(ULevel* Level, UWorld* World)
 			TInlineComponentArray<UInstancedStaticMeshComponent*> Comps(Actor);
 			for (UInstancedStaticMeshComponent* Comp : Comps)
 			{
-				bPropsChanged |= DiscoverComponent(Comp, Level);
+				bPropsChanged |= DiscoverComponent(Comp, Level, bTrafficChanged);
 			}
 		}
 	}
 	if (bPropsChanged && LakefrontSim.Valid())
 	{
 		LakefrontSim.RebuildStandingAgents();
+	}
+	if (bTrafficChanged && TrafficSim.Valid())
+	{
+		TrafficSim.RebuildAvenues();
 	}
 	if (ActiveGroupCount() != BeforeGroups || ActiveBoatCount() != BeforeBoats)
 	{
@@ -1003,6 +1425,13 @@ void URideWorldLife::OnLevelRemoved(ULevel* Level, UWorld* World)
 	if (LakefrontSim.Valid())
 	{
 		LakefrontSim.RemovePropsFromSource(LevelSourceKey(Level));
+	}
+	if (TrafficSim.Valid())
+	{
+		TrafficSim.RemoveObstaclesFromSource(LevelSourceKey(Level));
+	}
+	if (LakefrontSim.Valid() || TrafficSim.Valid())
+	{
 		// Allow re-scanning if this level streams back in later.
 		for (AActor* Actor : Level->Actors)
 		{
@@ -1013,7 +1442,9 @@ void URideWorldLife::OnLevelRemoved(ULevel* Level, UWorld* World)
 			TInlineComponentArray<UInstancedStaticMeshComponent*> Comps(Actor);
 			for (UInstancedStaticMeshComponent* Comp : Comps)
 			{
-				ScannedPropSources.Remove(static_cast<uint64>(reinterpret_cast<UPTRINT>(Comp)));
+				const uint64 Key = static_cast<uint64>(reinterpret_cast<UPTRINT>(Comp));
+				ScannedPropSources.Remove(Key);
+				ScannedTrafficSources.Remove(Key);
 			}
 		}
 	}
@@ -1068,7 +1499,8 @@ void URideWorldLife::BuildBirdMesh(UProceduralMeshComponent* Comp, float Wingspa
 	}
 }
 
-void URideWorldLife::Tick(float Dt, const FVector& RiderLoc, bool bCoastal)
+void URideWorldLife::Tick(float Dt, const FVector& RiderLoc, bool bCoastal,
+                          const TArray<FVector>& OtherRiders)
 {
 	Clock += Dt;
 	++FrameCounter;
@@ -1152,8 +1584,10 @@ void URideWorldLife::Tick(float Dt, const FVector& RiderLoc, bool bCoastal)
 		}
 	}
 
-	// 4. Pooled lakefront walkers, standing spectators & cyclists.
-	if (bLakefrontEnabled && LakefrontSim.Valid())
+	// 4. Pooled lakefront walkers, standing spectators, cyclists & sparse harbour avenue traffic.
+	const bool bRunLakefront = bLakefrontEnabled && LakefrontSim.Valid();
+	const bool bRunTraffic = bTrafficEnabled && TrafficSim.Valid();
+	if (bRunLakefront || bRunTraffic)
 	{
 		if (ARidePawn* Owner = OwnerPawn.Get())
 		{
@@ -1163,7 +1597,31 @@ void URideWorldLife::Tick(float Dt, const FVector& RiderLoc, bool bCoastal)
 				QualityCheckAccum = 0.0;
 				UpdateQuality(Owner);
 			}
-			TickLakefront(BoundWorld.Get(), Owner, Dt, RiderLoc);
+			if (bRunLakefront)
+			{
+				TickLakefront(BoundWorld.Get(), Owner, Dt, RiderLoc);
+			}
+			if (bRunTraffic)
+			{
+				TickTraffic(BoundWorld.Get(), Owner, Dt, RiderLoc, OtherRiders);
+			}
+			else
+			{
+				LastTrafficMs = 0.0;
+				LastVisibleCars = 0;
+			}
+			if (bLogLife && !bRunLakefront)
+			{
+				LogAccum += Dt;
+				if (LogAccum >= 1.0)
+				{
+					LogAccum = 0.0;
+					UE_LOG(LogTemp, Display,
+					       TEXT("RIDE life: q=%d cars=%d/%d aves=%d traffic=%.3f ms"), QualityTier,
+					       LastVisibleCars, CarPool.Num(),
+					       static_cast<int32>(TrafficSim.GetAvenues().size()), LastTrafficMs);
+				}
+			}
 		}
 	}
 }
@@ -1443,11 +1901,184 @@ void URideWorldLife::TickLakefront(UWorld* World, ARidePawn* Owner, float Dt, co
 		{
 			LogAccum = 0.0;
 			UE_LOG(LogTemp, Display,
-			       TEXT("RIDE life: q=%d walkers=%d/%d cyclists=%d/%d props=%d standing=%d tick=%.3f ms"),
+			       TEXT("RIDE life: q=%d walkers=%d/%d cyclists=%d/%d props=%d standing=%d tick=%.3f ms "
+			            "cars=%d/%d aves=%d traffic=%.3f ms"),
 			       QualityTier, VisibleWalkers, WalkerPool.Num(), VisibleCyclists, CyclistPool.Num(),
 			       static_cast<int32>(LakefrontSim.GetProps().size()),
-			       static_cast<int32>(LakefrontSim.GetStandingSpots().size()), Ms);
+			       static_cast<int32>(LakefrontSim.GetStandingSpots().size()), Ms, LastVisibleCars, CarPool.Num(),
+			       static_cast<int32>(TrafficSim.GetAvenues().size()), LastTrafficMs);
 		}
+	}
+}
+
+void URideWorldLife::TickTraffic(UWorld* World, ARidePawn* Owner, float Dt, const FVector& RiderLoc,
+                                 const TArray<FVector>& OtherRiders)
+{
+	const double StartSec = bLogLife ? FPlatformTime::Seconds() : 0.0;
+	const Veloverse::FPoint3 RiderM{RiderLoc.X / 100.0, RiderLoc.Y / 100.0, RiderLoc.Z / 100.0};
+
+	// Lazily sample exact asphalt heights underneath any overhead 606 spans (<= 4 traces per 0.2 s).
+	TrafficProbeAccum += Dt;
+	if (TrafficProbeAccum >= 0.2)
+	{
+		TrafficProbeAccum = 0.0;
+		ProbeTrafficHeights(World, Owner, RiderLoc);
+	}
+
+	std::vector<Veloverse::FPoint3> PacersM;
+	PacersM.reserve(OtherRiders.Num());
+	for (const FVector& P : OtherRiders)
+	{
+		PacersM.push_back({P.X / 100.0, P.Y / 100.0, P.Z / 100.0});
+	}
+	TrafficSim.Tick(Dt, RiderM, PacersM);
+
+	int32 VisibleCars = 0;
+	const auto& Cars = TrafficSim.GetCars();
+	if (CarPool.Num() > 0 && !Cars.empty())
+	{
+		const Veloverse::Traffic::FQualityConfig& Cfg = TrafficSim.GetQuality();
+		const double ShadowSq = Cfg.ShadowDistM > 0.0 ? FMath::Square(Cfg.ShadowDistM) : -1.0;
+
+		std::vector<int> ActiveIds;
+		ActiveIds.reserve(CarPool.Num());
+		for (const FCarSlot& Slot : CarPool)
+		{
+			if (Slot.bVisible && Slot.CarId != INDEX_NONE)
+			{
+				ActiveIds.push_back(Slot.CarId);
+			}
+		}
+		const std::vector<int> Chosen = TrafficSim.SelectVisible(RiderM, ActiveIds, CarPool.Num());
+
+		TBitArray<> KeepSlot(false, CarPool.Num());
+		TArray<int32> Unassigned;
+		for (int Idx : Chosen)
+		{
+			const int32 Id = Cars[Idx].Id;
+			bool bFound = false;
+			for (int32 S = 0; S < CarPool.Num(); ++S)
+			{
+				if (CarPool[S].CarId == Id)
+				{
+					KeepSlot[S] = true;
+					bFound = true;
+					break;
+				}
+			}
+			if (!bFound)
+			{
+				Unassigned.Add(Idx);
+			}
+		}
+		// Release slots whose cars moved past CullExitM.
+		for (int32 S = 0; S < CarPool.Num(); ++S)
+		{
+			if (!KeepSlot[S] && (CarPool[S].bVisible || CarPool[S].CarId != INDEX_NONE))
+			{
+				CarPool[S].CarId = INDEX_NONE;
+				CarPool[S].bVisible = false;
+				CarPool[S].bShadow = false;
+				SetCarSlotActive(World, CarPool[S].Root, CarPool[S].AllMeshes, false, false);
+			}
+		}
+		// Acquire free slots, preferring matching car archetype.
+		for (int32 Idx : Unassigned)
+		{
+			const Veloverse::Traffic::FCar& C = Cars[Idx];
+			const int32 WantArch = C.ArchetypeIdx % FMath::Max(1, CarArchetypes.Num());
+			int32 Pick = INDEX_NONE;
+			for (int32 S = 0; S < CarPool.Num(); ++S)
+			{
+				if (!KeepSlot[S] && CarPool[S].ArchetypeIdx == WantArch)
+				{
+					Pick = S;
+					break;
+				}
+			}
+			if (Pick == INDEX_NONE)
+			{
+				for (int32 S = 0; S < CarPool.Num(); ++S)
+				{
+					if (!KeepSlot[S])
+					{
+						Pick = S;
+						break;
+					}
+				}
+			}
+			if (Pick != INDEX_NONE)
+			{
+				KeepSlot[Pick] = true;
+				FCarSlot& Slot = CarPool[Pick];
+				Slot.CarId = C.Id;
+				Slot.bVisible = true;
+				if (Slot.StyleSeed != C.StyleSeed)
+				{
+					Slot.StyleSeed = C.StyleSeed;
+					const FLinearColor Paint =
+					    CarPaints[HashU32(static_cast<uint32>(C.StyleSeed) + 7U) % UE_ARRAY_COUNT(CarPaints)];
+					for (UMaterialInstanceDynamic* Mid : Slot.BodyMids)
+					{
+						if (Mid)
+						{
+							Mid->SetVectorParameterValue(TEXT("Tint"), Paint);
+						}
+					}
+				}
+				SetCarSlotActive(World, Slot.Root, Slot.AllMeshes, true, false);
+			}
+		}
+
+		TMap<int32, int32> IdToIdx;
+		IdToIdx.Reserve(static_cast<int32>(Chosen.size()));
+		for (int Idx : Chosen)
+		{
+			IdToIdx.Add(Cars[Idx].Id, Idx);
+		}
+		const FQuat MeshToActor(-FVector::UpVector, HALF_PI); // local +Y forward -> actor +X forward
+		for (FCarSlot& Slot : CarPool)
+		{
+			if (!Slot.bVisible || !Slot.Root)
+			{
+				continue;
+			}
+			const int32* CarIdxPtr = IdToIdx.Find(Slot.CarId);
+			if (!CarIdxPtr)
+			{
+				continue;
+			}
+			++VisibleCars;
+			const Veloverse::Traffic::FCar& C = Cars[*CarIdxPtr];
+			const Veloverse::Traffic::FCarPose Pose = TrafficSim.PoseOf(C);
+			const double DistSqM = FMath::Square(Pose.Pos.X - RiderM.X) + FMath::Square(Pose.Pos.Y - RiderM.Y);
+			const bool bWantShadow = ShadowSq > 0.0 && DistSqM <= ShadowSq;
+			if (bWantShadow != Slot.bShadow)
+			{
+				Slot.bShadow = bWantShadow;
+				SetCarSlotActive(World, Slot.Root, Slot.AllMeshes, true, bWantShadow);
+			}
+			const FCarArchetype& Arch = CarArchetypes[Slot.ArchetypeIdx];
+			const double ZCm = Pose.Pos.Z * 100.0 - Arch.WheelMinZLocalCm * Arch.Scale;
+			const FQuat WorldRot = FRotator(Pose.PitchDeg, Pose.YawDeg, 0.0).Quaternion() * MeshToActor;
+			Slot.Root->SetWorldLocationAndRotation(FVector(Pose.Pos.X * 100.0, Pose.Pos.Y * 100.0, ZCm), WorldRot);
+
+			// Spin wheels forward around local -X (left-handed UE: +angle sends top +Z toward nose +Y).
+			for (const FCarWheelRig& W : Slot.Wheels)
+			{
+				if (W.Pivot)
+				{
+					const double AngleRad = C.DistanceM / W.ScaledRadiusM;
+					W.Pivot->SetRelativeRotation(FQuat(FVector(-1.0, 0.0, 0.0), AngleRad));
+				}
+			}
+		}
+	}
+
+	LastVisibleCars = VisibleCars;
+	if (bLogLife)
+	{
+		LastTrafficMs = (FPlatformTime::Seconds() - StartSec) * 1000.0;
 	}
 }
 
@@ -1466,6 +2097,8 @@ void URideWorldLife::Shutdown()
 	Birds.Reset();
 	BoatGroups.Reset();
 	ScannedPropSources.Reset();
+	ScannedTrafficSources.Reset();
 	ClearLakefront();
+	ClearTraffic();
 	WalkerRigs.Reset();
 }
