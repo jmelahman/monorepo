@@ -102,14 +102,15 @@ def test_steam_step2_user_visual_and_pack_choices():
         assert "-RidePacer=2" in by_name[name].extra_args
         assert not any(a == "-RidePacer=3" for a in by_name[name].extra_args)
 
-    # s06 Vael uses high bird's-eye camera above canopy + cross-light (not backlit SunYaw=144).
+    # s06 Vael uses high bird's-eye camera above canopy + alpine midday sun (not backlit 144).
     s06_args = by_name["s06_vael_valley_wide"].extra_args
     assert "-RideTimeOfDay=2" in s06_args
-    assert "-RideSunYaw=-120" in s06_args
+    assert "-RideSunYaw=-35" in s06_args
+    assert "-RideSunPitch=54" in s06_args
     assert "-RideSunYaw=144" not in s06_args
     cine = next(a for a in s06_args if a.startswith("-RideCine=track,"))
     z_m = float(cine.split(",")[3])
-    assert z_m >= 10.0, f"s06 camera height {z_m} m too low to clear pines"
+    assert z_m >= 8.0, f"s06 camera height {z_m} m too low to clear pines"
 
     # s11 workout is bright midday clear (not evening rain), with dry asphalt sound profile.
     s11_args = by_name["s11_harbor_workout"].extra_args

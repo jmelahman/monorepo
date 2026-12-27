@@ -406,7 +406,7 @@ STEAM_START_METRES: dict[str, int] = {
     "s04_greenwood_descent": 19535,
     "s05_greenwood_cockpit": 25500,
     "s06_vael_valley_wide": 36200,
-    "s07_vael_tower_hud": 38680,
+    "s07_vael_tower_hud": 39300,
     "s08_frostholm_snow": 40265,
     "s09_moor_hud": 62950,
     "s10_coast_rain_spray": 10050,
@@ -593,8 +593,9 @@ STEAM_SHOTS: list[Shot] = [
         "s06_vael_valley_wide",
         steam_span(5),
         [
-            # High bird's-eye Vael angle well above pine tops (z=11.5 m, valley-side offset) with
-            # warm cross-light instead of backlit SunYaw=144; kept at full 2.0 bars per user.
+            # High bird's-eye Vael angle above pine tops (z=8.5 m, lookZ=4.2 m) with alpine
+            # midday sun shining down the valley (SunYaw=-35, SunPitch=54) so road, meadow, and
+            # distant snow peaks are brightly lit; kept at full 2.0 bars per user.
             _start_arg("s06_vael_valley_wide"),
             "-RideWatts=195",
             "-RideView=2",
@@ -602,9 +603,9 @@ STEAM_SHOTS: list[Shot] = [
             "-RideBike=road_midnight",
             "-RideTimeOfDay=2",
             "-RideWeather=1",
-            "-RideSunYaw=-120",
-            "-RideSunPitch=28",
-            "-RideCine=track,-24,-4.5,11.5,2.5,52",
+            "-RideSunYaw=-35",
+            "-RideSunPitch=54",
+            "-RideCine=track,-20,-3.5,8.5,4.2,52",
         ],
         settle_sec=10.0,
         hud=False,
@@ -615,7 +616,8 @@ STEAM_SHOTS: list[Shot] = [
         "s07_vael_tower_hud",
         steam_span(6),
         [
-            # Cross-lit Vael tower descent with offset rear-3/4 (lifts shadow crush from v1).
+            # Sunlit Vael descent approaching the ruined stone tower (feat_tower at 39715 m) and
+            # Frostholm snow peaks ahead with rear-3/4 offset.
             _start_arg("s07_vael_tower_hud"),
             "-RideWatts=205",
             "-RideView=2",
@@ -623,8 +625,8 @@ STEAM_SHOTS: list[Shot] = [
             "-RideBike=endurance_jade",
             "-RideTimeOfDay=2",
             "-RideWeather=1",
-            "-RideSunYaw=-110",
-            "-RideSunPitch=34",
+            "-RideSunYaw=-25",
+            "-RideSunPitch=54",
             "-RideCine=track,-7.5,-2.2,2.2,1.3,58",
         ],
         settle_sec=12.0,
@@ -740,7 +742,7 @@ STEAM_SHOTS: list[Shot] = [
             "-RideWeather=1",
             "-RideSunPitch=13",
             "-RideSunYaw=55",
-            "-RideCine=track,-9.5,-2.6,2.8,1.5,56",
+            "-RideCine=track,-8.8,-1.2,2.5,1.4,56",
         ],
         settle_sec=14.0,
         hud=False,
