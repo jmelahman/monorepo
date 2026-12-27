@@ -111,6 +111,7 @@ var SharedCacheDirs = []string{
 	".cache/kanban",
 	"go",
 	"go/pkg/mod",
+	"go/pkg/sumdb",
 	".npm",
 	".bun",
 	".bun/install/cache",
@@ -205,8 +206,11 @@ func CacheEnv(home string) map[string]string {
 		return nil
 	}
 	return map[string]string{
-		"GOCACHE":               filepath.Join(home, ".cache", "go-build"),
-		"GOMODCACHE":            filepath.Join(home, "go", "pkg", "mod"),
+		"GOCACHE":    filepath.Join(home, ".cache", "go-build"),
+		"GOMODCACHE": filepath.Join(home, "go", "pkg", "mod"),
+		// Go keeps pkg/sumdb under GOPATH, not GOMODCACHE; pin GOPATH to the
+		// writable ~/go bind so toolchain verification never hits read-only ~/.go.
+		"GOPATH":                filepath.Join(home, "go"),
 		"BUN_INSTALL_CACHE_DIR": filepath.Join(home, ".bun", "install", "cache"),
 		"CARGO_HOME":            filepath.Join(home, filepath.FromSlash(CargoHomeDir)),
 		"UV_TOOL_DIR":           filepath.Join(home, filepath.FromSlash(UVToolDir)),

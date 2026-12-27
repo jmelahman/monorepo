@@ -107,7 +107,7 @@ func TestSharedCachesKeepCargoConfigAndToolchainsReadOnly(t *testing.T) {
 	if err := EnsureSharedCaches(home); err != nil {
 		t.Fatal(err)
 	}
-	for _, rel := range []string{".cargo/registry", ".cargo/git", CargoHomeDir, UVToolDir, UVCacheDir} {
+	for _, rel := range []string{".cargo/registry", ".cargo/git", "go/pkg/sumdb", CargoHomeDir, UVToolDir, UVCacheDir} {
 		if info, err := os.Stat(filepath.Join(home, filepath.FromSlash(rel))); err != nil || !info.IsDir() {
 			t.Errorf("shared cache %s not created: %v", rel, err)
 		}
@@ -126,6 +126,12 @@ func TestSharedCachesKeepCargoConfigAndToolchainsReadOnly(t *testing.T) {
 	}
 	if _, set := CacheEnv(home)["CARGO_TARGET_DIR"]; set {
 		t.Error("CARGO_TARGET_DIR is set; worktrees must not share build output")
+	}
+	if env := CacheEnv(home); env["GOPATH"] != filepath.Join(home, "go") {
+		t.Errorf("GOPATH = %q, want writable %q", env["GOPATH"], filepath.Join(home, "go"))
+	}
+	if slices.Contains(binds, filepath.Join(home, ".go")) {
+		t.Errorf("HomeBinds mounted .go read-write: %v", binds)
 	}
 	if env := CacheEnv(home); env["CARGO_HOME"] != cargoHome {
 		t.Errorf("CARGO_HOME = %q, want writable %q", env["CARGO_HOME"], cargoHome)

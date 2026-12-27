@@ -34,19 +34,25 @@ func TestWorkerSpecSetsWritableUVCacheEnvironment(t *testing.T) {
 	if got := spec.Env["UV_CACHE_DIR"]; got != wantCache {
 		t.Errorf("UV_CACHE_DIR = %q, want %q", got, wantCache)
 	}
-	for _, dir := range []string{wantTools, wantCache} {
+	for _, dir := range []string{wantTools, wantCache, filepath.Join(home, "go", "pkg", "sumdb")} {
 		if info, err := os.Stat(dir); err != nil || !info.IsDir() {
-			t.Errorf("uv cache dir %q not created: %v", dir, err)
+			t.Errorf("cache dir %q not created: %v", dir, err)
 		}
 	}
+	if got, want := spec.Env["GOPATH"], filepath.Join(home, "go"); got != want {
+		t.Errorf("GOPATH = %q, want %q", got, want)
+	}
 	// The dirs must be inside a writable bind, never under read-only
-	// ~/.local/share.
+	// ~/.local/share or ~/.go.
 	if cache := filepath.Join(home, ".cache"); !slices.Contains(spec.Binds, cache) {
 		t.Errorf("session Binds = %v; missing writable ~/.cache for uv", spec.Binds)
 	}
 	for _, bind := range spec.Binds {
 		if filepath.Clean(bind) == filepath.Join(home, ".local", "share") {
 			t.Errorf("session made ~/.local/share writable: %v", spec.Binds)
+		}
+		if filepath.Clean(bind) == filepath.Join(home, ".go") {
+			t.Errorf("session made ~/.go writable: %v", spec.Binds)
 		}
 	}
 }
