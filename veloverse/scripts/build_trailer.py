@@ -406,16 +406,17 @@ STEAM_START_METRES: dict[str, int] = {
     "s04_greenwood_descent": 19535,
     "s05_greenwood_cockpit": 25500,
     "s06_vael_valley_wide": 36200,
-    "s07_vael_tower_hud": 39300,
+    "s07_vael_tower_hud": 38850,
     "s08_frostholm_snow": 40265,
     "s09_moor_hud": 62950,
     "s10_coast_rain_spray": 10050,
     "s11_harbor_workout": 71100,
-    "s12_harbor_peloton_eve": 73200,
+    "s12_harbor_peloton_eve": 73170,
 }
 
-# Finale drone path targeting the relocated lighthouse (3451, 2212, 8) in the lower-right third.
-STEAM_FINALE_DRONE = "3740,2060,26,3380,2240,14,3650,2100,32,3320,2260,16"
+# Finale drone path targeting the relocated lighthouse (3451, 2212, 8) from slightly higher over
+# the bay so the lighthouse islet's low foreground tip stays clean behind the trees.
+STEAM_FINALE_DRONE = "3780,2020,38,3340,2250,18,3700,2060,44,3280,2270,20"
 
 
 def steam_span(i: int) -> float:
@@ -616,8 +617,8 @@ STEAM_SHOTS: list[Shot] = [
         "s07_vael_tower_hud",
         steam_span(6),
         [
-            # Sunlit Vael descent approaching the ruined stone tower (feat_tower at 39715 m) and
-            # Frostholm snow peaks ahead with rear-3/4 offset.
+            # Sunlit lush green Vael valley descent (38850 m, well before the Frostholm paint
+            # border) with snow peaks visible ahead and rear-3/4 offset.
             _start_arg("s07_vael_tower_hud"),
             "-RideWatts=205",
             "-RideView=2",
@@ -728,23 +729,25 @@ STEAM_SHOTS: list[Shot] = [
         "s12_harbor_peloton_eve",
         steam_span(11),
         [
-            # 2-abreast staggered pack (-RidePacer=2, 155 W matches 2.0 W/kg pacer during 14 s
-            # settle), warm 13 deg late-afternoon gold (not burnt-orange 6.5 deg), wider rear-left
-            # lake-side track keeping every rider inside the frame. Builds into Bar 20 drop.
+            # 2-abreast staggered pack (-RidePacer=2, 138 W so player sits cleanly behind the pack
+            # and every rider stays squarely on the path), bright warm late afternoon with NO
+            # headlight (TimeOfDay=2, SunPitch=16, SunYaw=55), starting at 73170 m / 12 s settle
+            # to stay in the sunlit stretch. Builds into Bar 20 drop.
             _start_arg("s12_harbor_peloton_eve"),
-            "-RideWatts=155",
+            "-RideWatts=138",
             "-RideFtp=260",
             "-RideView=2",
             "-RideBody=female",
             "-RideBike=road_midnight",
             "-RidePacer=2",
-            "-RideTimeOfDay=3",
+            "-RideTimeOfDay=2",
             "-RideWeather=1",
-            "-RideSunPitch=13",
+            "-RideSunPitch=16",
             "-RideSunYaw=55",
-            "-RideCine=track,-8.8,-1.2,2.5,1.4,56",
+            "-RideFogMul=0.5",
+            "-RideCine=track,-8.2,-1.1,2.4,1.4,56",
         ],
-        settle_sec=14.0,
+        settle_sec=12.0,
         hud=False,
         batch=4,
         island="Harbor",
@@ -753,13 +756,14 @@ STEAM_SHOTS: list[Shot] = [
         "s13_finale_lighthouse",
         steam_span(12),
         [
-            # Warm bright golden-hour lighthouse drone (SunPitch=12, FogMul=0.40) landing on the
-            # Bar 20 final drop; upper-sky title card leaves lower 58% (bay + lighthouse) bright.
-            "-RideTimeOfDay=3",
+            # Bright blue-to-gold late-afternoon lighthouse drone (TimeOfDay=2, side-lit sun
+            # illuminating lighthouse, skyline, and green lawn) landing on the Bar 20 final drop;
+            # upper-sky title card leaves lower 58% (bay + lighthouse) 100% transparent.
+            "-RideTimeOfDay=2",
             "-RideWeather=1",
-            "-RideSunYaw=332",
-            "-RideSunPitch=12",
-            "-RideFogMul=0.40",
+            f"-RideSunYaw={os.environ.get('OC_S13_SUN_YAW', '50')}",
+            f"-RideSunPitch={os.environ.get('OC_S13_SUN_PITCH', '20')}",
+            "-RideFogMul=0.35",
             "-RideTreeCull=900",
             f"-RideDrone={STEAM_FINALE_DRONE}",
         ],

@@ -119,14 +119,15 @@ def test_steam_step2_user_visual_and_pack_choices():
     assert "-RideWorkout=Sweet" in s11_args
     assert bt.STEAM_BIKE_PROFILES["s11_harbor_workout"]["surface"] == "asphalt"
 
-    # s12 evening peloton uses warm 13 deg gold sun (not burnt-orange 6.5 deg) and wider track.
+    # s12 peloton uses bright warm afternoon sun with NO headlight (TimeOfDay=2, Pitch=16).
     s12_args = by_name["s12_harbor_peloton_eve"].extra_args
-    assert "-RideSunPitch=13" in s12_args
+    assert "-RideTimeOfDay=2" in s12_args
+    assert "-RideSunPitch=16" in s12_args
     assert any(a.startswith("-RideCine=track,") for a in s12_args)
 
-    # s13 finale uses bright golden-hour SunPitch=12 and targets the relocated lighthouse.
+    # s13 finale uses bright TimeOfDay=2 blue-to-gold sky and targets the relocated lighthouse.
     s13_args = by_name["s13_finale_lighthouse"].extra_args
-    assert "-RideSunPitch=12" in s13_args
+    assert "-RideTimeOfDay=2" in s13_args
     assert f"-RideDrone={bt.STEAM_FINALE_DRONE}" in s13_args
 
 
