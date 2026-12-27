@@ -125,26 +125,26 @@ def test_steam_step2_user_visual_and_pack_choices():
     assert "-RideWorkout=Sweet" in s11_args
     assert bt.STEAM_BIKE_PROFILES["s11_harbor_workout"]["surface"] == "asphalt"
 
-    # s12 Harbor lakefront is a 2-rider scene in real chase view with bright warm afternoon sun
-    # and NO headlight (TimeOfDay=2, Pitch=16, -RidePacer=1).
+    # s12 Harbor lakefront is a 2-rider scene from a subtle chase-height rear-left offset
+    # (separating both riders cleanly) with bright warm afternoon sun and NO headlight.
     s12_args = by_name["s12_harbor_peloton_eve"].extra_args
     assert "-RidePacer=1" in s12_args
     assert "-RideTimeOfDay=2" in s12_args
     assert "-RideSunPitch=16" in s12_args
-    assert not any(a.startswith("-RideCine=") for a in s12_args)
+    assert any(a.startswith("-RideCine=track,") for a in s12_args)
 
     # s13 finale uses bright TimeOfDay=2 blue-to-gold sky and targets the relocated lighthouse.
     s13_args = by_name["s13_finale_lighthouse"].extra_args
     assert "-RideTimeOfDay=2" in s13_args
     assert f"-RideDrone={bt.STEAM_FINALE_DRONE}" in s13_args
 
-    # Most shots (10/13) use the real in-game chase or cockpit camera rather than cinematic rails.
+    # Most shots (9/13) use the real in-game chase or cockpit camera rather than cinematic rails.
     ingame_cams = [
         s.name
         for s in bt.STEAM_SHOTS
         if not any(a.startswith(("-RideCine=", "-RideDrone=")) for a in s.extra_args)
     ]
-    assert len(ingame_cams) >= 10, f"too many cinematic shots: only {len(ingame_cams)} in-game"
+    assert len(ingame_cams) >= 9, f"too many cinematic shots: only {len(ingame_cams)} in-game"
 
 
 def test_steam_start_metres_table_and_overrides():

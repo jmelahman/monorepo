@@ -370,7 +370,7 @@ SHOTS: list[Shot] = [
 # kept outside git in ~/.cache/veloverse-suno/, credited in docs/audio/suno-tracks.md).
 # Matches steam-release/trailer/SHOTS.md: world-first, rider small/from behind,
 # zero face close-ups, first ~9 s legible without sound, 72.7% HUD-on gameplay (10/13 shots),
-# 10/13 real in-game chase/cockpit cameras, all five named regions (two landmasses joined by
+# 9/13 real in-game chase/cockpit cameras, all five named regions (two landmasses joined by
 # two bridges), rain spray, falling snow, 2-abreast bridge pack (-RidePacer=2), bright midday
 # workout, 2-rider warm afternoon lakefront (-RidePacer=1) + lighthouse finale. Zero spaces
 # inside any Unreal CLI arg.
@@ -729,7 +729,8 @@ STEAM_SHOTS: list[Shot] = [
         steam_span(11),
         [
             # 2-rider scene (-RidePacer=1 solo lead pacer + player at 145 W, tucked cleanly 2.5 m
-            # behind in the draft without pulling out to pass) in real chase view (-RideView=2),
+            # behind in the draft without pulling out to pass) from a natural chase-height rear-left
+            # angle (-1.6 m left so both riders separate cleanly instead of overlapping helmets),
             # bright warm late afternoon with NO headlight (TimeOfDay=2, SunPitch=16, SunYaw=55),
             # starting at 73170 m / 12 s settle on the sunlit lakefront stretch. Builds to Bar 20.
             _start_arg("s12_harbor_peloton_eve"),
@@ -744,6 +745,7 @@ STEAM_SHOTS: list[Shot] = [
             "-RideSunPitch=16",
             "-RideSunYaw=55",
             "-RideFogMul=0.5",
+            "-RideCine=track,-5.2,-1.6,1.85,1.15,56",
         ],
         settle_sec=12.0,
         hud=False,
