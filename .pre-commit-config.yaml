@@ -82,13 +82,13 @@ repos:
     hooks:
       - id: vinder-check
         name: vinder check
-        entry: go run ./vinder check --all
+        entry: tools/scripts/run-vinder.sh check --all
         language: bun
         always_run: true
         pass_filenames: false
       - id: vinder-audit
         name: vinder audit
-        entry: go run ./vinder audit --all
+        entry: tools/scripts/run-vinder.sh audit --all
         language: bun
         files: (^|/)vinder\.(json|toml)$
         pass_filenames: false
