@@ -470,6 +470,12 @@ void URideWorldLife::Init(UWorld* World, ARidePawn* Owner, const FVector& Initia
 
 int32 URideWorldLife::DetectQualityTier(const ARidePawn* Owner) const
 {
+	// Automated rides and benchmarks pass -RideQuality=N directly to Scalability (bypassing Profile).
+	int32 CmdQ = -1;
+	if (FParse::Value(FCommandLine::Get(), TEXT("RideQuality="), CmdQ) && CmdQ >= 0)
+	{
+		return FMath::Clamp(CmdQ, 0, 3);
+	}
 	int32 Q = 1;
 	if (const UGameUserSettings* Settings = UGameUserSettings::GetGameUserSettings())
 	{
@@ -479,7 +485,7 @@ int32 URideWorldLife::DetectQualityTier(const ARidePawn* Owner) const
 			Q = Settings->GetViewDistanceQuality();
 		}
 	}
-	if (Owner && Owner->Profile.GraphicsQuality >= 0)
+	if (Owner && Owner->Profile.GraphicsQuality >= 0 && Q < 0)
 	{
 		Q = Owner->Profile.GraphicsQuality;
 	}

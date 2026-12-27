@@ -602,7 +602,10 @@ public:
 				return false;
 			}
 		}
-		Props.push_back({Kind, SourceKey, S, Off, HalfAlongM, HalfAcrossM});
+		// Keep Props sorted by S so per-frame folding & bypass queries only inspect nearby obstacles.
+		const auto It = std::lower_bound(Props.begin(), Props.end(), S,
+		                                 [](const FPropObstacle& P, double Val) { return P.S < Val; });
+		Props.insert(It, {Kind, SourceKey, S, Off, HalfAlongM, HalfAcrossM});
 		return true;
 	}
 
@@ -907,9 +910,13 @@ public:
 	double PairFoldFactor(double S, int Dir) const
 	{
 		double Fold = 0.0;
-		// 1. Fold around any prop occupying the shared middle strip (benches, trash cans, bollards).
-		for (const FPropObstacle& P : Props)
+		// 1. Fold around any prop occupying the shared middle strip (binary-search window around S).
+		const double PropWindow = 10.0;
+		const auto BeginIt = std::lower_bound(Props.begin(), Props.end(), S - PropWindow,
+		                                      [](const FPropObstacle& P, double Val) { return P.S < Val; });
+		for (auto It = BeginIt; It != Props.end() && It->S <= S + PropWindow; ++It)
 		{
+			const FPropObstacle& P = *It;
 			if (P.OffsetM >= 3.2 && P.OffsetM <= 4.55)
 			{
 				const double ClearHalf = P.HalfAlongM + 1.1;
@@ -926,10 +933,13 @@ public:
 			Fold = std::max(Fold, BollardBypassFactor(S));
 		}
 		// 3. Fold around standing spectators beside benches.
-		for (const FStandingSpot& St : StandingSpots)
+		const double StandWindow = 1.6 + PairRampM;
+		const auto StBegin = std::lower_bound(StandingSpots.begin(), StandingSpots.end(), S - StandWindow,
+		                                      [](const FStandingSpot& St, double Val) { return St.S < Val; });
+		for (auto It = StBegin; It != StandingSpots.end() && It->S <= S + StandWindow; ++It)
 		{
 			const double ClearHalf = 1.6;
-			const double D = std::abs(S - St.S);
+			const double D = std::abs(S - It->S);
 			if (D < ClearHalf + PairRampM)
 			{
 				Fold = std::max(Fold, 1.0 - Smooth01((D - ClearHalf) / PairRampM));
@@ -955,8 +965,12 @@ public:
 	double BollardBypassFactor(double S) const
 	{
 		double Bypass = 0.0;
-		for (const FPropObstacle& P : Props)
+		const double PropWindow = 10.0;
+		const auto BeginIt = std::lower_bound(Props.begin(), Props.end(), S - PropWindow,
+		                                      [](const FPropObstacle& P, double Val) { return P.S < Val; });
+		for (auto It = BeginIt; It != Props.end() && It->S <= S + PropWindow; ++It)
 		{
+			const FPropObstacle& P = *It;
 			if (P.Kind == EPropKind::Bollard && std::abs(P.OffsetM - WalkInnerOffsetM) < P.HalfAcrossM + 0.55)
 			{
 				const double ClearHalf = P.HalfAlongM + 1.0;
