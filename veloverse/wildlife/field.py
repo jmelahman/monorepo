@@ -82,10 +82,17 @@ def portraits(animal, level):
     else:
         for distance in (5, 12):
             shot("quarter", distance, 0.76)
+        if prefix == "Calf":
+            shot("side", 5, 0)
         clip = "Step" if "Step" in animal.clips else "Walk"
         animal.rig.animation_data.action = bpy.data.actions[clip]
         scene.frame_set(1 + animal.clips[clip] // 4)
         shot(clip.lower(), 5, 0.29)
+        if "Lie" in animal.clips:
+            animal.rig.animation_data.action = bpy.data.actions["Lie"]
+            scene.frame_set(1 + animal.clips["Lie"] // 4)
+            height = 0.28
+            shot("lie", 5, 0.59)
         animal.rig.animation_data.action = None
         for b in animal.rig.pose.bones:
             b.matrix_basis.identity()

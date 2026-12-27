@@ -161,7 +161,9 @@ def maps(name):
         ):
             paint_detail(colour, key, code)
     if name == "Calf":
-        colour[:1536, :, :3] *= (1.25, 1.23, 1.12)
+        colour[:1536, :, :3] *= (1.48, 1.48, 1.29)
+        colour[:1536, :, :3] += socks[:, :, None] * rgb("643d21")
+        colour[1792:2048, 1632:2040, :3] *= (1.46, 1.39, 1.26)
     return colour, height, rough
 
 
@@ -176,6 +178,9 @@ def swatches(name):
         rect = np.s_[i // 4 * 1024 : (i // 4 + 1) * 1024, i % 4 * 512 : (i % 4 + 1) * 512]
         tile = sheet[rect]
         tile[:, :, :3] = 0.5 * (rgb(code) + rgb("59331e" if i >= 6 else "885636"))
+        if name == "Calf":
+            # Soft ginger down; less banding where short overlapping locks end.
+            tile[:, :, :3] = 0.59 * tile[:, :, :3] + 0.41 * rgb("80512e")
         wool = name.startswith(("Ewe", "Lamb"))
         if wool:
             tile[:, :, :3] = rgb("c2b699" if name.endswith("Peat") else "e1d8c1")
@@ -218,7 +223,7 @@ def swatches(name):
         heights[rect] = tone * 0.22
         rough[rect] = np.clip(0.79 - tone * 0.12, 0.46, 0.92)
     if name == "Calf":
-        sheet[:, :, :3] *= (1.4, 1.42, 1.25)
+        sheet[:, :, :3] *= (1.72, 1.84, 1.57)
     return sheet, heights, rough
 
 

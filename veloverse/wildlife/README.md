@@ -59,3 +59,13 @@ before replacing only the five generated /Game/Wildlife/N subfolders. The
 second builds M_N and M_NHair, assigns the two slots, imports the reduced
 meshes, sets screen sizes and names SK_N and A_N_<take> in each subfolder.
 Keep scripts/ue_lib.py beside the importer. This is not a placement script.
+
+## Highland calf (separate review export, not in the importer)
+
+Use the Blender commands above with `wildlife/calf.py` instead of
+`wildlife/build.py` and a separate OUT. Run `wildlife/check.py` on that
+directory, not the production importer. The nine inputs use stem `Calf`,
+with a single reduced mesh at 15 m. Look stays upright; Graze, Walk
+(0.50 m in 32 frames) and Lie are independent loops. Lie starts folded
+and is not a transition from standing. Do not share the adult's animation
+tracks or scale the rig down again.
