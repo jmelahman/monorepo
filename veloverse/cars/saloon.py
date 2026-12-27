@@ -27,6 +27,7 @@ COLOURS = {
     "Saloon": (0.068, 0.184, 0.249),
     "Taxi": (0.99, 0.59, 0.012),
     "Hatch": (0.54, 0.055, 0.025),
+    "Estate": (0.035, 0.172, 0.123),
 }
 args = sys.argv[sys.argv.index("--") + 1 :]
 car = "Saloon"
@@ -36,6 +37,7 @@ if args[1:2] == ["--car"]:
 PLATE_INDEX = list(COLOURS).index(car)
 wheel_name = ("Saloon" if car == "Taxi" else car) + "Wheel"
 HATCH = car == "Hatch"
+ESTATE = car == "Estate"
 HUB = 343
 AXLES = (-1380, 1380)
 TRACK = 792
@@ -146,6 +148,11 @@ def dimensions(x, y, z, wheel=False):
             # Near-vertical liftgate, with the rear screen behind the axle.
             y -= max(0, min(1, (-y - 1120) / 500)) * max(0, min(1, (z - 785) / 660)) * 221
         return x * 0.95, y * 0.92, z * 0.92 + max(0, z - 760) * 0.105
+    if ESTATE and not wheel:
+        # Extended cargo floor and swept D pillar.
+        run = max(0, min(1, (-y - 1060) / 580))
+        y -= 88 * max(0, min(1, -y / 970)) + run * 191 * max(0, min(1, (z - 700) / 720))
+        z += max(0, min(1, (z - 745) / 300)) * 55
     return x, y, z
 
 
@@ -400,6 +407,10 @@ def flanks(s):
         model.grid(BLACK, arch_edge, [0, 1], lambda p, t: (s * 620, p[0], mix(p[1], 150, t)), s > 0)
         if lod < 2:
             tube(PAINT, [pt(y, max(166, z)) for y, z in arch_edge], 9, 5)
+    if ESTATE:
+        model.grid(
+            GUN, span(-988, 988, [16, 8, 3][lod]), [182, 216, 248], lambda y, z: pt(y, z, 4), s < 0
+        )
     if lod < 2:
         tube(GUN, [pt(y, 230, 2) for y in span(-992, 992, 12)], 5)
         for y in (-941, -40):
@@ -442,13 +453,29 @@ if HATCH:
     ]
 
 
+if ESTATE:
+    rear_base, screen_low, screen_high = -1840, -1818, -1580
+    ROOF = [
+        (-1840, 0),
+        (-1790, 119),
+        (-1610, 473),
+        (-1510, 518),
+        (-1200, 548),
+        (-450, 574),
+        (100, 556),
+        (386, 474),
+        (800, 205),
+        (1120, 0),
+    ]
+
+
 def cabin(y, t, s):
     rise = curve(ROOF, y)
     # Roll the full width of the A-pillar onto the deck. Collapsing all
     # rows to one vertex here pinches the highlight into a bright spike.
     foot = max(0, (y - 990) / 130) ** 2
     width = side(y, belt(y))
-    inset = mix(min(49, rise * 0.42) + rise * 0.236, 65, foot)
+    inset = mix(min(49, rise * 0.42) + rise * (0.158 if ESTATE else 0.236), 65, foot)
     x = width - t * inset + (1 - foot) * min(11, rise * 0.08) * sin(t * pi)
     z = mix(belt(y) + t * rise, deck(y, x / width)[2], foot)
     return s * x, y, z
@@ -465,6 +492,9 @@ def top(y, u):
 def greenhouse():
     stations = [-1640, -1430, -1220, -1110, -920, -280, -170, 310, 890, 990, 1120]
     upper = [1, 1, 0.47, 0.69, 0.86, 0.918, 0.915, 0.90, 0.55, 1, 1]
+    if ESTATE:
+        stations[:5] = [rear_base, -1700, -1500, -1250, -1130]
+        upper[2:8] = [0.79, 0.886, 0.9, 0.908, 0.91, 0.88]
     if HATCH:
         stations[:5] = [rear_base, -1620, -1240, -1080, -890]
         upper[2:6] = [0.646, 0.803, 0.89, 0.913]
@@ -475,7 +505,7 @@ def greenhouse():
 
         for i, (a, b) in enumerate(itertools.pairwise(stations)):
             ys = span(a, b, max(3, round((b - a) / step)))
-            if HATCH and i in (0, 1):
+            if (HATCH or ESTATE) and i in (0, 1):
                 ys = sorted(
                     set(
                         ys + [y for y in span(screen_low, screen_high, [6, 3, 2][lod]) if a < y < b]
@@ -494,7 +524,7 @@ def greenhouse():
 
             for low, high, mat in [
                 (lambda y: 0, lambda y: 0.055, BLACK),
-                (lambda y: 0.055, height, BLACK if i == 5 else GLASS),
+                (lambda y: 0.055, height, BLACK if i == 5 or (ESTATE and i == 3) else GLASS),
                 (height, lambda y: 1, PAINT),
             ]:
                 model.grid(
@@ -510,6 +540,21 @@ def greenhouse():
             tube(CHROME, [pane(y, 0.025) for y in ys], 9)
         for y, h in [(stations[2], upper[2]), (-280, 0.92), (-170, 0.92), (890, 0.55)]:
             tube(BLACK, [pane(y, t) for t in span(0, h, 8)], 13)
+        if ESTATE:
+            # Rail feet follow the crowned roof rather than floating above it.
+            track = span(-1470, 265, [18, 9, 4][lod])
+            rail = []
+            for j, y in enumerate(track):
+                x, _, z = top(y, s * 0.83)
+                lift = 6 if j in (0, len(track) - 1) else 58
+                rail.append((x, y, z + lift))
+                if lod < 2 and j == len(track) // 2:
+                    tube(BLACK, [(x, y, z), (x, y, z + lift)], 26)
+            tube(GUN, rail, 23, 8)
+            if lod < 2:
+                tube(CHROME, [(x, y, z + 18) for x, y, z in rail], 6)
+                for y in (-1250, -1130):
+                    tube(BLACK, [pane(y, t) for t in span(0, 0.9, 6)], 12)
         oval(BLACK, (s * 828, 755, 1010), (87, 59, 31), 12, 0.68)
         oval(BLACK, (s * 958, 746, 1052), (121, 73, 53), 16, 0.74)
         oval(PAINT, (s * 958, 750, 1069), (121, 74, 41), 16, 0.74)
@@ -523,7 +568,7 @@ def greenhouse():
         (1075, 1120, PAINT),
     ]:
         ys = span(a, b, round((b - a) / step) + 2)
-        if HATCH and b <= screen_high:
+        if (HATCH or ESTATE) and b <= screen_high:
             ys = span(a, b, [6, 3, 2][lod])
         if mat == PAINT:
             model.grid(PAINT, cross(), ys, lambda u, y: top(y, u))
@@ -549,6 +594,8 @@ def greenhouse():
         for x in (-385, 385):
             oval(CLOTH, (x, y, 908), (247, 117, 294), 16, 0.55)
             oval(CLOTH, (x, y - 34, 1250), (143, 80, 103), 16, 0.55)
+    if ESTATE and lod == 2:
+        return
     tube(
         SEAL,
         [
@@ -679,12 +726,16 @@ def fascia(s, sign, edges):
 
     def bottom(u):
         t = max(0, u - 390) / 720
+        if ESTATE:
+            return 594 + 67 * t if front else 713 + 67 * t
         if HATCH:
             return 604 + 49 * t**2 if front else 717 + 60 * t**2
         return 598 + 74 * t**2 if front else 724 + 48 * t**2
 
     def brow(u):
         t = max(0, u - 390) / 720
+        if ESTATE:
+            return (746 if front else 872) + 31 * t - 16 * sin(t * pi)
         if HATCH:
             return (660 if front else 808) + 110 * sin(pi * t * 0.85) + 14 * t
         return (695 if front else 842) + 32 * t + 38 * sin(pi * t) + 12 * max(0, 1 - u / 390) ** 2
@@ -840,7 +891,10 @@ def fascia(s, sign, edges):
         strip(PAINT, us, lambda u: joint(u) + 2, bottom, n=1 if front else 5)
         if a == 0 and front:
             well(us, bottom, brow, 52)
-            for t in (0.45,) if HATCH else (0.22, 0.47, 0.72):
+            if ESTATE:
+                for u in range(14, 380, 39 if lod < 2 else 78):
+                    strip(CHROME, [u, u + 10], bottom, brow, 17)
+            for t in () if ESTATE else (0.45,) if HATCH else (0.22, 0.47, 0.72):
                 strip(
                     GUN,
                     us,
@@ -888,7 +942,11 @@ def fascia(s, sign, edges):
         )
 
     if front:
-        if HATCH:
+        if ESTATE:
+            light(HEAD, 417, 1065, 0.77, 0.9, 11)
+            light(HEAD, 418, 449, 0.21, 0.79, 11)
+            light(HEAD, 822, 1040, 0.28, 0.42, 13)
+        elif HATCH:
             light(HEAD, 421, 985, 0.1, 0.2, 12)
             light(HEAD, 953, 997, 0.2, 0.8, 12)
             light(HEAD, 801, 989, 0.76, 0.85, 12)
@@ -913,6 +971,11 @@ def fascia(s, sign, edges):
                     )
 
                 model.grid(mat, span(0, 2 * pi, [16, 9, 5][lod]), [0.001, 1], projector, not flip)
+    elif ESTATE:
+        for t in (0.16, 0.4, 0.64):
+            light(TAIL, 411, 1040, t, t + 0.13, 13)
+        light(TAIL, 1023, 1077, 0.17, 0.79, 12)
+        light(WHITE, 431, 648, 0.79, 0.91, 14)
     elif HATCH:
         light(TAIL, 414, 1068, 0.67, 0.89, 13)
         light(TAIL, 414, 1068, 0.11, 0.3, 13)
@@ -1068,11 +1131,11 @@ def wheel():
     lathe(SEAL, [(-87, 210), (-87, 0.01)])
     lathe(GUN, [(95, 0.01), (95, 75), (48, 86)])
     lathe(CHROME, [(99, 0.01), (99, 32)], count // 2)
-    for a in span(0, 2 * pi, 7 if HATCH else 5)[:-1]:
+    for a in span(0, 2 * pi, 7 if HATCH else 6 if ESTATE else 5)[:-1]:
         if not lod:
             for x, r, m in [(97, 14, SEAL), (101, 8, CHROME)]:
                 lathe(m, [(x, 0.01), (x, r), (91, r)], 8, 52 * cos(a), 52 * sin(a))
-        for s in (1,) if HATCH else (-1, 1):
+        for s in (1,) if HATCH or ESTATE else (-1, 1):
             # Split spokes with a milled face and bevels into charcoal flanks.
             def spoke(p, q, s=s, a=a):
                 r, width, offset, x = p
@@ -1086,6 +1149,8 @@ def wheel():
                 (166, 12, 0.275, 110),
                 (224, 16, 0.32, 109),
             ]
+            if ESTATE:
+                rows = [(62, 40, 0, 94), (118, 27, 0, 109), (186, 34, 0, 114), (225, 40, 0, 110)]
             if HATCH:
                 rows = [(62, 24, 0, 94), (139, 31, 0.04, 111), (223, 46, 0.14, 109)]
             for m, section in [
@@ -1189,7 +1254,7 @@ def studio():
 
 def photo(sc, name, prefix=""):
     cam = sc.camera
-    dist = {"mid": 15, "far": 50}.get(name, 5)
+    dist = {"mid": 15, "far": 50, "distance": 30}.get(name, 5)
     x, y, z = (0.66, sqrt(1 - 0.66**2), 1.55)
     target = (0, 0, 0.7)
     cam.data.lens = 29
@@ -1270,7 +1335,7 @@ if len(args) > 1:
     scene = studio()
     views = [v for v in args[1:] if not v.endswith(".fbx")]
     for view in views:
-        level = {"mid": 1, "far": 2}.get(view, 0)
+        level = {"mid": 1, "far": 2, "distance": 1}.get(view, 0)
         for i, group in enumerate(levels):
             for obj in group:
                 obj.hide_render = i != level
