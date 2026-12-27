@@ -17,6 +17,7 @@ class CoatedCow(Highland):
         self.tree = BVHTree.FromPolygons(self.points, self.faces[: self.parts["hoof"]])
         self.card_start = len(self.points)
         self.normals = []
+        self.strips = []
         self.groom()
 
     def paint_uv(self):
@@ -76,15 +77,18 @@ class CoatedCow(Highland):
         bpy.ops.mesh.select_all(action="DESELECT")
         edit = bmesh.from_edit_mesh(self.obj.data)
         edit.verts.index_update()
-        # Each lock occupies eight consecutive vertices. Iterate LOD0 -> 1 -> 2;
-        # after the first reduction vertex order is no longer significant.
+        # Discard complete strips, including the longer curved brow locks.
         if level == 1:
+            edit.verts.ensure_lookup_table()
             discard = [
-                v
-                for v in edit.verts
-                if v.index >= self.card_start and ((v.index - self.card_start) // 8) % 3 != 0
+                edit.verts[j]
+                for i, (start, segments) in enumerate(self.strips)
+                if i % 3
+                for j in range(start, start + 2 * (segments + 1))
             ]
+            self.strips = self.strips[::3]
         else:
+            self.strips = []
             discard = list({v for f in edit.faces if f.material_index for v in f.verts})
         bmesh.ops.delete(edit, geom=discard, context="VERTS")
         for face in edit.faces:
@@ -98,12 +102,20 @@ class CoatedCow(Highland):
     def counts(self):
         mesh = self.obj.data
         hair = sum(f.material_index == 1 for f in mesh.polygons)
-        assert hair % 3 == 0
+        assert hair == sum(n for _, n in self.strips)
         assert all(v.groups for v in mesh.vertices)
-        return {"triangles": len(mesh.loop_triangles), "cards": hair // 3}
+        return {"triangles": len(mesh.loop_triangles), "cards": len(self.strips)}
 
     def card(self, centres, across, normal, width, tile, bone=None):
         start = len(self.points)
+        # Round the bend over the poll instead of folding each strip at a right angle.
+        if bone == "head" and across == (0, 1, 0):
+            root, brow, bridge, end = centres
+            a = root.lerp(brow, 0.57)
+            b = brow.lerp(bridge, 0.57)
+            centres = [root, a, a.lerp(b, 0.5).lerp(brow, 0.63), b, bridge, end]
+        segments = len(centres) - 1
+        self.strips.append((start, segments))
         direction = Vector(across).normalized()
         normal = Vector(normal).normalized()
         flip = direction.cross(centres[-1] - centres[0]).dot(normal) < 0
@@ -112,7 +124,7 @@ class CoatedCow(Highland):
         sway = self.rng.uniform(-0.105, 0.105)
         twist = self.rng.uniform(-0.46, 0.46)
         for i, c in enumerate(centres):
-            t = i / 3
+            t = i / segments
             axis = (direction + normal * twist * t).normalized()
             w = width * (1.05 - 0.25 * t)
             for sign in (-1, 1):
@@ -126,7 +138,7 @@ class CoatedCow(Highland):
                     [
                         (
                             (tile % 4 + 0.01 + 0.98 * u) / 4,
-                            (tile // 4 + 0.005 + 0.99 * (1 - v / 3)) / 2,
+                            (tile // 4 + 0.005 + 0.99 * (1 - v / segments)) / 2,
                         )
                         for u, v in ((0, i - 1), (1, i - 1), (1, i), (0, i))
                     ]
@@ -333,7 +345,7 @@ class CoatedCow(Highland):
                 [
                     Vector(p)
                     for p in [
-                        (1.008, y * 0.7, 1.253),
+                        (0.978, y * 0.62, 1.291),
                         (x - 0.096, y, top + 0.021 + arch),
                         (x + 0.001, y + crimp, top - 0.048 + arch),
                         (x + 0.092, y + crimp + 0.052 * side, top - length),
@@ -352,7 +364,7 @@ class CoatedCow(Highland):
                 [
                     Vector(p)
                     for p in [
-                        (1.025, y * 0.7, 1.251),
+                        (0.994, y * 0.62, 1.287),
                         (1.106, y, rand(1.317, 1.357)),
                         (1.175, y * 0.97, 1.272),
                         (1.262, y * rand(0.76, 1.25), rand(1.02, 1.157)),
