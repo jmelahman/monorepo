@@ -763,8 +763,8 @@ STEAM_SHOTS: list[Shot] = [
             # upper-sky title card leaves lower 58% (bay + lighthouse) 100% transparent.
             "-RideTimeOfDay=2",
             "-RideWeather=1",
-            f"-RideSunYaw={os.environ.get('OC_S13_SUN_YAW', '50')}",
-            f"-RideSunPitch={os.environ.get('OC_S13_SUN_PITCH', '20')}",
+            f"-RideSunYaw={os.environ.get('OC_S13_SUN_YAW', '20')}",
+            f"-RideSunPitch={os.environ.get('OC_S13_SUN_PITCH', '16')}",
             "-RideFogMul=0.35",
             "-RideTreeCull=900",
             f"-RideDrone={STEAM_FINALE_DRONE}",
