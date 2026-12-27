@@ -369,33 +369,35 @@ SHOTS: list[Shot] = [
 # 49.87 s = 22.0 bars @ 105.87 BPM (Open-Quest.wav, Suno paid plan, offset 0.130 s;
 # kept outside git in ~/.cache/veloverse-suno/, credited in docs/audio/suno-tracks.md).
 # Matches steam-release/trailer/SHOTS.md: world-first, rider small/from behind,
-# zero face close-ups, first ~9 s legible without sound, 75.0% HUD-on gameplay,
-# all five named regions (two landmasses joined by two bridges), rain spray,
-# falling snow, 2-abreast staggered packs (-RidePacer=2), bright midday workout,
-# warm golden peloton + lighthouse finale. Zero spaces inside any Unreal CLI arg.
+# zero face close-ups, first ~9 s legible without sound, 72.7% HUD-on gameplay (10/13 shots),
+# 10/13 real in-game chase/cockpit cameras, all five named regions (two landmasses joined by
+# two bridges), rain spray, falling snow, 2-abreast bridge pack (-RidePacer=2), bright midday
+# workout, 2-rider warm afternoon lakefront (-RidePacer=1) + lighthouse finale. Zero spaces
+# inside any Unreal CLI arg.
 #
-# Key musical cues:
+# Every cut lands on a whole bar (and every 2-bar showcase lands on an even bar):
 #   - Bar  4.0 ( 9.07 s): bass drop lands on s03_coast_turnout_hud (Coast cliff bend)
-#   - Bar  8.5 (19.27 s): s06_vael_valley_wide holds full 2.0 bars (4.53 s)
-#   - Bar 12.0 (27.20 s): downbeat lands on s08_frostholm_snow
-#   - Bar 18.5 (41.94 s): s12_harbor_peloton_eve (1.5 bars = 3.40 s) builds to drop
+#   - Bar  8.0 (18.14 s): s06_vael_valley_wide holds full 2.0 bars (4.53 s)
+#   - Bar 12.0 (27.20 s): phrase drop lands on s08_frostholm_snow (2.0 bars)
+#   - Bar 16.0 (36.27 s): phrase shift lands on s11_harbor_workout (2.0 bars)
+#   - Bar 18.0 (40.80 s): s12_harbor_peloton_eve (2-rider scene, 2.0 bars) builds to drop
 #   - Bar 20.0 (45.34 s): final drop = Outro (s13_finale_lighthouse + title card)
 # ---------------------------------------------------------------------------
 STEAM_CUT_BARS: tuple[float, ...] = (
     0.0,  # s01_harbor_open        (2.0 bars = 4.53 s)
     2.0,  # s02_vael_bridge_pack   (2.0 bars = 4.53 s)
-    4.0,  # s03_coast_turnout_hud  (1.5 bars = 3.40 s)  <- Bar 4 bass drop
-    5.5,  # s04_greenwood_descent  (1.5 bars = 3.40 s)
-    7.0,  # s05_greenwood_cockpit  (1.5 bars = 3.40 s)
-    8.5,  # s06_vael_valley_wide   (2.0 bars = 4.53 s)  <- full 2 bars (user choice)
-    10.5,  # s07_vael_tower_hud     (1.5 bars = 3.40 s)
-    12.0,  # s08_frostholm_snow     (1.5 bars = 3.40 s)  <- Bar 12 downbeat
-    13.5,  # s09_moor_hud           (1.5 bars = 3.40 s)
-    15.0,  # s10_coast_rain_spray   (1.5 bars = 3.40 s)
-    16.5,  # s11_harbor_workout     (2.0 bars = 4.53 s)
-    18.5,  # s12_harbor_peloton_eve (1.5 bars = 3.40 s)  <- builds into Bar 20
-    20.0,  # s13_finale_lighthouse  (2.0 bars = 4.53 s)  <- Bar 20 final drop = outro
-    22.0,  # end                    (22.0 bars = 49.87 s)
+    4.0,  # s03_coast_turnout_hud  (1.0 bar  = 2.27 s)  <- Bar 4 bass drop
+    5.0,  # s04_greenwood_descent  (1.0 bar  = 2.27 s)
+    6.0,  # s05_greenwood_cockpit  (2.0 bars = 4.53 s)
+    8.0,  # s06_vael_valley_wide   (2.0 bars = 4.53 s)  <- full 2 bars on even bar 8
+    10.0,  # s07_vael_tower_hud    (2.0 bars = 4.53 s)
+    12.0,  # s08_frostholm_snow    (2.0 bars = 4.53 s)  <- Bar 12 phrase downbeat
+    14.0,  # s09_moor_hud          (1.0 bar  = 2.27 s)
+    15.0,  # s10_coast_rain_spray  (1.0 bar  = 2.27 s)
+    16.0,  # s11_harbor_workout    (2.0 bars = 4.53 s)  <- Bar 16 phrase shift
+    18.0,  # s12_harbor_peloton_eve (2.0 bars = 4.53 s) <- 2-rider build into Bar 20
+    20.0,  # s13_finale_lighthouse (2.0 bars = 4.53 s)  <- Bar 20 final drop = outro
+    22.0,  # end                   (22.0 bars = 49.87 s)
 )
 STEAM_CUTS: tuple[float, ...] = tuple(b * STEAM_BAR for b in STEAM_CUT_BARS)
 
@@ -584,8 +586,8 @@ STEAM_SHOTS: list[Shot] = [
         settle_sec=12.0,
         hud=True,
         story_text="Connect your smart trainer.",
-        story_start=0.25,
-        story_dur=2.65,
+        story_start=0.30,
+        story_dur=3.55,
         story_pos="upper",
         story_fade=0.35,
         batch=2,
@@ -651,8 +653,8 @@ STEAM_SHOTS: list[Shot] = [
         settle_sec=12.0,
         hud=True,
         story_text="Sun, rain and snow.",
-        story_start=0.25,
-        story_dur=2.65,
+        story_start=0.30,
+        story_dur=3.55,
         story_pos="upper",
         story_fade=0.35,
         batch=3,
@@ -726,23 +728,22 @@ STEAM_SHOTS: list[Shot] = [
         "s12_harbor_peloton_eve",
         steam_span(11),
         [
-            # 2-abreast staggered pack (-RidePacer=2, 138 W so player sits cleanly behind the pack
-            # and every rider stays squarely on the path), bright warm late afternoon with NO
-            # headlight (TimeOfDay=2, SunPitch=16, SunYaw=55), starting at 73170 m / 12 s settle
-            # to stay in the sunlit stretch. Builds into Bar 20 drop.
+            # 2-rider scene (-RidePacer=1 solo lead pacer + player at 145 W, tucked cleanly 2.5 m
+            # behind in the draft without pulling out to pass) in real chase view (-RideView=2),
+            # bright warm late afternoon with NO headlight (TimeOfDay=2, SunPitch=16, SunYaw=55),
+            # starting at 73170 m / 12 s settle on the sunlit lakefront stretch. Builds to Bar 20.
             _start_arg("s12_harbor_peloton_eve"),
-            "-RideWatts=138",
+            "-RideWatts=145",
             "-RideFtp=260",
             "-RideView=2",
             "-RideBody=female",
             "-RideBike=road_midnight",
-            "-RidePacer=2",
+            "-RidePacer=1",
             "-RideTimeOfDay=2",
             "-RideWeather=1",
             "-RideSunPitch=16",
             "-RideSunYaw=55",
             "-RideFogMul=0.5",
-            "-RideCine=track,-8.2,-1.1,2.4,1.4,56",
         ],
         settle_sec=12.0,
         hud=False,
@@ -1430,7 +1431,7 @@ STEAM_BIKE_PROFILES: dict[str, dict] = {
         "surface": "concrete",
         "speed_kmh": 25.0,
         "pedaling": True,
-        "camera_gain": 0.78,
+        "camera_gain": 0.90,
         "offset_sec": 1.8,
     },
     "s13_finale_lighthouse": {
@@ -1734,15 +1735,15 @@ def _build_steam_soundtrack(
         if n in spans
     ]
     if r := shot_range(*harbor_end_names):
-        # Continuous calm harbour water across dry Harbor finale shots (< 14.0 s loop, zero repeat).
+        # Continuous calm harbour water across dry Harbor finale shots (13.98 s < 14.0 s loop).
         # Offset 2.6 s skips the 1.5 s opening splash; level_smooth tames the 8.0 s swell.
         add_stem(
             amb_bus,
             "bed_harbour_lake.wav",
-            r[0] - 0.55,
+            r[0] - 0.38,
             r[1],
             gain=0.50,
-            fi=1.1,
+            fi=0.90,
             fo=3.0,
             offset_sec=2.6,
             hp_hz=90.0,

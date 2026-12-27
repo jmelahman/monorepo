@@ -35,29 +35,35 @@ def test_steam_shots_duration_bar_locked_and_balanced():
     assert abs(total - 22.0 * bt.STEAM_BAR) < 1e-6
     assert 49.5 < total < 50.2
 
-    # Every cut lands on a half-bar boundary (0.5 * STEAM_BAR).
+    # Every cut lands on a whole-bar boundary (1.0 * STEAM_BAR) matching Open Quest phrases.
     for cut in bt.STEAM_CUTS:
-        half_bars = cut / (bt.STEAM_BAR / 2.0)
-        assert abs(half_bars - round(half_bars)) < 1e-6, f"cut {cut} off half-bar"
+        bars = cut / bt.STEAM_BAR
+        assert abs(bars - round(bars)) < 1e-6, f"cut {cut} off whole bar"
 
-    # Key Open Quest musical cues:
+    # Key Open Quest musical cues (every 2-bar showcase sits on an even bar):
     # - Bar 4.0 bass drop lands on s03_coast_turnout_hud
-    # - s06_vael_valley_wide stays at full 2.0 bars (user choice)
-    # - s12_harbor_peloton_eve runs 1.5 bars into the Bar 20.0 final drop
+    # - Bar 8.0 starts s06_vael_valley_wide at full 2.0 bars (user choice)
+    # - Bar 12.0 starts s08_frostholm_snow (2.0 bars)
+    # - Bar 16.0 starts s11_harbor_workout (2.0 bars)
+    # - Bar 18.0 starts 2-rider s12_harbor_peloton_eve (2.0 bars) into Bar 20.0 final drop
     # - Bar 20.0 final drop lands on s13_finale_lighthouse (2.0 bars outro)
     starts_by_name = {s.name: bt.STEAM_CUT_BARS[i] for i, s in enumerate(shots)}
     bars_by_name = {
         s.name: bt.STEAM_CUT_BARS[i + 1] - bt.STEAM_CUT_BARS[i] for i, s in enumerate(shots)
     }
     assert starts_by_name["s03_coast_turnout_hud"] == 4.0
+    assert starts_by_name["s06_vael_valley_wide"] == 8.0
     assert bars_by_name["s06_vael_valley_wide"] == 2.0
-    assert bars_by_name["s12_harbor_peloton_eve"] == 1.5
+    assert starts_by_name["s08_frostholm_snow"] == 12.0
+    assert starts_by_name["s11_harbor_workout"] == 16.0
+    assert starts_by_name["s12_harbor_peloton_eve"] == 18.0
+    assert bars_by_name["s12_harbor_peloton_eve"] == 2.0
     assert starts_by_name["s13_finale_lighthouse"] == 20.0
     assert bars_by_name["s13_finale_lighthouse"] == 2.0
 
-    # Most shots show real gameplay with the HUD visible (10/13 = 16.5/22.0 bars = 75.0%).
+    # Most shots show real gameplay with the HUD visible (10/13 = 16.0/22.0 bars = 72.7%).
     hud_sec = sum(s.seconds for s in shots if s.hud)
-    assert hud_sec / total >= 0.75 - 1e-6
+    assert hud_sec / total >= 0.70 - 1e-6
 
     # Story captions fit cleanly inside each shot's duration.
     for s in shots:
@@ -97,10 +103,10 @@ def test_steam_step2_user_visual_and_pack_choices():
     bt = _load_module()
     by_name = {s.name: s for s in bt.STEAM_SHOTS}
 
-    # Group rides stay at most 2 abreast (-RidePacer=2, never -RidePacer=3).
-    for name in ("s02_vael_bridge_pack", "s12_harbor_peloton_eve"):
-        assert "-RidePacer=2" in by_name[name].extra_args
-        assert not any(a == "-RidePacer=3" for a in by_name[name].extra_args)
+    # Bridge pack stays at most 2 abreast (-RidePacer=2, never -RidePacer=3);
+    # s12 Harbor lakefront is a 2-rider scene (-RidePacer=1: player + solo lead pacer).
+    assert "-RidePacer=2" in by_name["s02_vael_bridge_pack"].extra_args
+    assert not any(a == "-RidePacer=3" for s in bt.STEAM_SHOTS for a in s.extra_args)
 
     # s06 Vael uses high bird's-eye camera above canopy + alpine midday sun (not backlit 144).
     s06_args = by_name["s06_vael_valley_wide"].extra_args
@@ -119,24 +125,26 @@ def test_steam_step2_user_visual_and_pack_choices():
     assert "-RideWorkout=Sweet" in s11_args
     assert bt.STEAM_BIKE_PROFILES["s11_harbor_workout"]["surface"] == "asphalt"
 
-    # s12 peloton uses bright warm afternoon sun with NO headlight (TimeOfDay=2, Pitch=16).
+    # s12 Harbor lakefront is a 2-rider scene in real chase view with bright warm afternoon sun
+    # and NO headlight (TimeOfDay=2, Pitch=16, -RidePacer=1).
     s12_args = by_name["s12_harbor_peloton_eve"].extra_args
+    assert "-RidePacer=1" in s12_args
     assert "-RideTimeOfDay=2" in s12_args
     assert "-RideSunPitch=16" in s12_args
-    assert any(a.startswith("-RideCine=track,") for a in s12_args)
+    assert not any(a.startswith("-RideCine=") for a in s12_args)
 
     # s13 finale uses bright TimeOfDay=2 blue-to-gold sky and targets the relocated lighthouse.
     s13_args = by_name["s13_finale_lighthouse"].extra_args
     assert "-RideTimeOfDay=2" in s13_args
     assert f"-RideDrone={bt.STEAM_FINALE_DRONE}" in s13_args
 
-    # Most shots (9/13) use the real in-game chase or cockpit camera rather than cinematic rails.
+    # Most shots (10/13) use the real in-game chase or cockpit camera rather than cinematic rails.
     ingame_cams = [
         s.name
         for s in bt.STEAM_SHOTS
         if not any(a.startswith(("-RideCine=", "-RideDrone=")) for a in s.extra_args)
     ]
-    assert len(ingame_cams) >= 9, f"too many cinematic shots: only {len(ingame_cams)} in-game"
+    assert len(ingame_cams) >= 10, f"too many cinematic shots: only {len(ingame_cams)} in-game"
 
 
 def test_steam_start_metres_table_and_overrides():
