@@ -501,7 +501,9 @@ STEAM_SHOTS: list[Shot] = [
         steam_span(1),
         [
             _start_arg("s02_vael_bridge_pack"),
-            "-RideWatts=200",
+            # 142 W stays below the 2.0 W/kg pacer's pass threshold so the player never pulls
+            # out into the left passing lane (strictly 2-abreast pairs throughout).
+            "-RideWatts=142",
             "-RideView=2",
             "-RideBody=male",
             "-RideBike=road_midnight",
