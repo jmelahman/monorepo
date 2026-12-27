@@ -1,51 +1,73 @@
 # Coast · sea arch
 
-From veloverse, set OUT to an absolute scratch directory. The only build
-inputs are the scripts. Use a detached shell with a log for the render pass.
+From veloverse, set OUT to an absolute directory in scratch. The reviewed
+bake uses the game's existing Huge Nordic Coastal Cliff. No downloads.
+Run the following in a detached shell with a log for the long render.
 
 ```sh
-timeout 120 nix develop --offline -c python3 landmarks/grain.py "$OUT"
+set -e
+SCAN="$HOME/.cache/veloverse/fab_prep/coast/huge_nordic_coastal_cliff"
 for step in sea_arch check; do
     timeout 150 nix develop --offline -c blender -b --factory-startup \
-        --python-exit-code 1 -P landmarks/"$step".py -- "$OUT" || exit 1
+        --python-exit-code 1 -P landmarks/"$step".py -- "$OUT"
 done
+timeout 120 nix develop --offline -c blender -b --factory-startup \
+    --python-exit-code 1 -P landmarks/scan.py -- "$OUT" "$SCAN"
+timeout 240 nix develop --offline -c python3 landmarks/grain.py "$OUT" "$SCAN"
 timeout 30 nix develop --offline -c python3 scripts/import_sea_arch.py --check "$OUT"
-setsid -f timeout 300 nix develop --offline -c blender -b --factory-startup \
-    --python-exit-code 1 -P landmarks/review.py -- "$OUT" all \
+setsid -f timeout 540 nix develop --offline -c blender -b --factory-startup \
+    --python-exit-code 1 -P landmarks/review.py -- "$OUT" all compare "$SCAN" \
     </dev/null >"$OUT/render.log" 2>&1
 ```
 
-Check render.log for completion. Instead of all, pass individual view names
-(e.g. front_road back_50 side_150 front_300 nearest under lod). To include
-the comparison, append `compare "$HOME/.cache/veloverse/fab_prep/coast/huge_nordic_coastal_cliff"`
-after all. This loads the local STACKS scan at 3.1× for the last frame only.
-The scan and its albedo are not used for generation or export.
+Check render.log for completion. Instead of all, pass view names such as
+front_road back_50 side_300 nearest under soffit lod. Without the local
+library omit the scan.py step, the SCAN argument to grain.py and both
+trailing comparison arguments. That generates a procedural mineral field
+instead of the scan samples; it won't reproduce the reviewed finish.
 
-The FBXs use metres, +Z up, with the pivot on the seabed and the arch
-opening along Y. The first three UV channels are local YZ, XZ and XY
-projections, sheared with the strata. Stone RGB blends them; A carries
-bed colour and wetting. One 4096² colour map spans 80 m (51.2 texels/m);
-no projection wraps. At 117 m and 90° horizontal FOV even a 3840-wide
-frame samples only about 16 pixels/m head-on. Stats include the source
-PNG size, not cooked bytes. Read-back checks each shell for connectivity,
-closed edges, consistent winding, positive volume, bounds, UVs, weights
-and budgets, and measures LOD0 vertex distances to the simplified surfaces.
+## How the bake works
+
+- sea_arch.py makes a closed, wave-cut solid. It packs the LOD0 triangles
+  into one UV atlas before the lower LODs collapse, then saves target.npz
+  with the corner frames and geometry.json with the three FBX budgets.
+  check.py reads back the exports to check connectivity, winding, volume,
+  opening, pivot, UVs, bounds, counts and drift from the reference surface.
+- scan.py samples the vertices and UVs of the local stack at the same 3.1×
+  scale as the comparison. grain.py takes a front-facing patch of colour
+  and high-pass depth, rejecting hidden samples. These are **bake inputs**,
+  not additional textures to import.
+- Each target triangle is split into 256 displaced microtriangles. The
+  source mesh is built in batches, not saved. A texel's barycentrics select
+  its exact child face, so no projection ray can hit the opposite wall.
+  Its geometric normal is projected into the LOD0 tangent frame. Two rings
+  of neighbours estimate cavity, not global ambient lighting. Cavity also
+  darkens colour and raises roughness. Waterline and vegetation masks use
+  height and slope. Nearest valid texels pad the islands.
+- The three shared 4096² maps are Stone (sRGB), Stone_N (OpenGL tangent
+  normal) and Stone_ORM (linear cavity visibility, roughness, zero metal).
+  stats.json includes source triangle count, covered texels, PNG byte
+  total and hashes. Keep all generated data outside git.
 
 ## Review coordinates
 
-From world_gen/ride_hub (7 m grid), try (970, 4900, −3) m, local +Y east
-and +X south. The sea is at 0. The nearest XY route sample to the pivot
-across routes.json routes, extra and island is (830.51, 4902.81, 13.02),
-139.52 m away. The three road views use that radius and road elevation
-plus 1.55 m. The nearest view instead looks obliquely from the seaward
-edge near (837.4, 4945.9, 14.59). Other views use 1.55 m above water.
-Distances are horizontal to the pivot. Back views turn the daylight rig
-to illuminate the reverse. The 300 m views use LOD1 and 650 m uses LOD2.
+Metres, +Z up, pivot on seabed. From world_gen/ride_hub, try (970, 4900,
+−3) m, local +Y east and +X south. Nearest XY sample to the pivot across
+routes.json routes, extra and island: (830.51, 4902.81, 13.02), 139.52 m.
+Nearest eye to the surface is about 117.2 m on the centreline, 115.5 m
+at the seaward edge using info.json's 1.75 m half width near (838.45,
+4950.79, 14.76). The nearest view is from that edge. No level geometry
+is shown. The road turnarounds and comparison use a 117 m stand-off at
+road elevation plus 1.55 m; other views use 1.55 m above water. Back
+views turn the daylight to illuminate the reverse. Soffit views use
+longer lenses to inspect the roof. The 300 m views exercise LOD1; the
+two switch estimates use the mesh sphere, 16:9 and 90° horizontal FOV.
 
 ## Editor handoff, not placement
 
 Set OC_SEA_ARCH to the generated folder visible inside vv. Run
 scripts/import_sea_arch.py via scripts/ue_run.sh in separate OC_STAGE=import
-and OC_STAGE=assign sessions. Check /Game/World/Landmarks/SeaArch for
-scale, preserved vertex colours, all three UV sets and screen-size changes
-in motion before placement. No collision or lightmap UV generation intended.
+and OC_STAGE=assign sessions. The importer flips the normal's green
+channel for Unreal. Verify scale, tangent shading and screen-size changes
+in motion under /Game/World/Landmarks/SeaArch before placement. No
+collision or lightmap UV generation intended.

@@ -9,7 +9,7 @@ import bpy  # ty: ignore[unresolved-import]
 from mathutils.bvhtree import BVHTree  # ty: ignore[unresolved-import]
 
 out = Path(sys.argv[sys.argv.index("--") + 1])
-stats = json.loads((out / "stats.json").read_text())
+stats = json.loads((out / "geometry.json").read_text())
 for level, limit in enumerate((60000, 15000, 4000)):
     stem = "SeaArch" + (f"_LOD{level}" if level else "")
     bpy.ops.wm.read_factory_settings(use_empty=True)
@@ -22,9 +22,11 @@ for level, limit in enumerate((60000, 15000, 4000)):
     assert [m.name for m in mesh.materials] == info["slots"]
     assert len(mesh.loop_triangles) == info["triangles"] <= limit
     assert all(abs(x - y) < 0.001 for x, y in zip(obj.dimensions, info["size_m"], strict=True))
-    assert len(mesh.uv_layers) == 3
-    assert all(0 < min(v.uv) <= max(v.uv) < 1 for layer in mesh.uv_layers for v in layer.data)
-    assert all(abs(sum(c.color[:3]) - 1) < 0.01 for c in mesh.color_attributes["Stone"].data)
+    assert len(mesh.uv_layers) == 1
+    assert all(
+        -0.001 <= min(v.uv) <= max(v.uv) <= 1.001 for layer in mesh.uv_layers for v in layer.data
+    )
+    mesh.calc_tangents()
     bm = bmesh.new()
     bm.from_mesh(mesh)
     bm.transform(obj.matrix_world)

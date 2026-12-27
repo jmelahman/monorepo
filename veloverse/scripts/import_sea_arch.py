@@ -11,6 +11,9 @@ FOLDER = "/Game/World/Landmarks/SeaArch"
 STEMS = ("SeaArch", "SeaArch_LOD1", "SeaArch_LOD2")
 
 
+MAPS = ("Stone", "Stone_N", "Stone_ORM")
+
+
 def preflight(src):
     stats = json.loads((src / "stats.json").read_text())
 
@@ -20,8 +23,15 @@ def preflight(src):
             raise ValueError(f"Stale or invalid {name}")
         return len(data)
 
-    size = checked("Grain.png", b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR\0\0\x10\0\0\0\x10\0")
-    if size != stats["texture_bytes"] or stats["texture_span_m"] != 80 or stats["sea_level_m"] != 3:
+    size = sum(
+        checked(name + ".png", b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR\0\0\x10\0\0\0\x10\0")
+        for name in MAPS
+    )
+    if (
+        size != stats["texture_bytes"]
+        or stats["source_triangles"] != stats["SeaArch"]["triangles"] * 256
+        or stats["sea_level_m"] != 3
+    ):
         raise ValueError("Inconsistent grain or water level")
     previous = 60001
     for stem, budget in zip(STEMS, (60000, 15000, 4000), strict=True):
@@ -37,7 +47,8 @@ def preflight(src):
 
 
 def import_stage(src):
-    lib.import_file(str(src / "Grain.png"), FOLDER)
+    for name in MAPS:
+        lib.import_file(str(src / (name + ".png")), FOLDER)
     task = unreal.AssetImportTask()
     task.filename = str(src / "SeaArch.fbx")
     task.destination_path = FOLDER
@@ -45,7 +56,6 @@ def import_stage(src):
     options = unreal.FbxImportUI()
     options.import_materials = options.import_textures = options.import_as_skeletal = False
     data = options.static_mesh_import_data
-    data.set_editor_property("vertex_color_import_option", unreal.VertexColorImportOption.REPLACE)
     data.set_editor_property("auto_generate_collision", False)
     data.set_editor_property("generate_lightmap_u_vs", False)
     data.set_editor_property(
@@ -59,22 +69,34 @@ def import_stage(src):
 def assign_stage(src):
     editor = unreal.get_editor_subsystem(unreal.StaticMeshEditorSubsystem)
     mesh = unreal.load_asset(FOLDER + "/SeaArch")
-    grain = unreal.load_asset(FOLDER + "/Grain")
-    if not isinstance(mesh, unreal.StaticMesh) or not isinstance(grain, unreal.Texture):
-        raise RuntimeError("Missing sea arch or grain; run import first")
+    colour, normal, orm = [unreal.load_asset(FOLDER + "/" + name) for name in MAPS]
+    if not isinstance(mesh, unreal.StaticMesh) or not all(
+        isinstance(tex, unreal.Texture) for tex in (colour, normal, orm)
+    ):
+        raise RuntimeError("Missing sea arch or maps; run import first")
+    for texture, compression in (
+        (normal, unreal.TextureCompressionSettings.TC_NORMALMAP),
+        (orm, unreal.TextureCompressionSettings.TC_MASKS),
+    ):
+        texture.set_editor_property("compression_settings", compression)
+        texture.set_editor_property("srgb", False)
+        lib.assets.save_loaded_asset(texture, False)
+    # Blender and the atlas bake use OpenGL tangent Y.
+    normal.set_editor_property("flip_green_channel", True)
+    lib.assets.save_loaded_asset(normal, False)
     for i, stem in enumerate(STEMS[1:], 1):
         if editor.import_lod(mesh, i, str(src / (stem + ".fbx"))) != i:
             raise RuntimeError(f"Cannot import {stem}")
     if editor.get_lod_count(mesh) != 3 or not editor.set_lod_screen_sizes(mesh, [1.0, 0.19, 0.078]):
         raise RuntimeError("Could not set up sea arch LODs")
     g = lib.Graph("M_SeaArch", FOLDER)
-    vertex = g.node(unreal.MaterialExpressionVertexColor)
-    tone = g.link(vertex, g.node(unreal.MaterialExpressionSaturate), pin_a="A")
-    planes = []
-    for i, c in enumerate("rgb"):
-        uv = g.node(unreal.MaterialExpressionTextureCoordinate, coordinate_index=i)
-        planes.append(g.mul(g.sample(grain, uv), g.mask(vertex, c)))
-    g.output(colour=g.mul(g.add(g.add(*planes[:2]), planes[2]), tone), rough=0.76)
+    masks = g.sample(orm, kind="masks")
+    g.output(
+        colour=g.sample(colour),
+        normal=g.sample(normal, kind="normal"),
+        ao=g.mask(masks, "r"),
+        rough=g.mask(masks, "g"),
+    )
     mesh.set_material(0, g.finish())
     lib.assets.save_loaded_asset(mesh, False)
 
@@ -82,7 +104,7 @@ def assign_stage(src):
 if __name__ == "__main__":
     if "--check" in sys.argv:
         preflight(Path(sys.argv[sys.argv.index("--check") + 1]))
-        print("Checked sea arch, three LODs and grain")
+        print("Checked sea arch, three LODs and baked maps")
     else:
         import unreal
 

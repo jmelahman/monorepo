@@ -15,31 +15,21 @@ def material(name):
 
 def stone(obj):
     nodes, link, p, m = material("Rock")
-    col = nodes.new("ShaderNodeVertexColor")
-    col.layer_name = "Stone"
-    ch = nodes.new("ShaderNodeSeparateColor")
-    link(col.outputs["Color"], ch.inputs[0])
-    image = bpy.data.images.load(str(out / "Grain.png"), check_existing=True)
 
-    def mix(a, b, op):
-        node = nodes.new("ShaderNodeMixRGB")
-        node.blend_type = op
-        node.inputs[0].default_value = 1
-        link(a, node.inputs[1])
-        link(b, node.inputs[2])
-        return node.outputs[0]
+    def texture(name):
+        tex = nodes.new("ShaderNodeTexImage")
+        tex.image = bpy.data.images.load(str(out / name), check_existing=True)
+        if name != "Stone.png":
+            tex.image.colorspace_settings.name = "Non-Color"
+        return tex.outputs[0]
 
-    total = None
-    for i, layer in enumerate(obj.data.uv_layers):
-        uv = nodes.new("ShaderNodeUVMap")
-        uv.uv_map = layer.name
-        sample = nodes.new("ShaderNodeTexImage")
-        sample.image = image
-        link(uv.outputs[0], sample.inputs[0])
-        shade = mix(sample.outputs[0], ch.outputs[i], "MULTIPLY")
-        total = shade if total is None else mix(total, shade, "ADD")
-    link(mix(total, col.outputs["Alpha"], "MULTIPLY"), p.inputs["Base Color"])
-    p.inputs["Roughness"].default_value = 0.76
+    link(texture("Stone.png"), p.inputs["Base Color"])
+    normal = nodes.new("ShaderNodeNormalMap")
+    link(texture("Stone_N.png"), normal.inputs["Color"])
+    link(normal.outputs[0], p.inputs["Normal"])
+    channels = nodes.new("ShaderNodeSeparateColor")
+    link(texture("Stone_ORM.png"), channels.inputs[0])
+    link(channels.outputs[1], p.inputs["Roughness"])
     obj.data.materials[0] = m
 
 
@@ -66,8 +56,8 @@ def studio():
     sc.render.engine = "CYCLES"
     sc.cycles.samples = 6
     sc.cycles.use_denoising = True
-    sc.render.resolution_x = 1200
-    sc.render.resolution_y = 750
+    sc.render.resolution_x = 1920
+    sc.render.resolution_y = 1080
     sc.render.resolution_percentage = 100
     sc.world = bpy.data.worlds.new("Day")
     sc.world.use_nodes = True
@@ -123,8 +113,8 @@ def shoot(name, location, target, lens, level=0):
     bpy.ops.render.render(write_still=True)
 
 
-for dist in (139.52, 50, 150, 300):
-    road = dist == 139.52
+for dist in (117, 50, 300):
+    road = dist == 117
     z = 17.57 if road else 4.55
     for name, (x, y) in {"front": (0, -1), "back": (0, 1), "side": (1, 0)}.items():
         label = name + ("_road" if road else f"_{dist}")
@@ -133,16 +123,34 @@ for dist in (139.52, 50, 150, 300):
                 label,
                 (x * dist, y * dist, z),
                 (0, 0, 17),
-                19 if dist == 50 else 35,
+                18 if dist == 50 else 35,
                 1 if dist == 300 else 0,
             )
+    if "all" in args or "soffit" in args:
+        # Low grazing view up the passage, framing its ceiling at each range.
+        shoot(
+            f"soffit_{dist}",
+            (-0.28 * dist, -0.96 * dist, 4.55),
+            (1, 0, 16),
+            dist * 0.63,  # Telephoto: projected size still calls for LOD0.
+        )
 if "all" in args or "under" in args:
     shoot("under", (1, -5, 4.55), (0, 1, 18), 16)
     shoot("mouth", (0, -15, 4.55), (1, 1, 12), 19)
 if "all" in args or "nearest" in args:
-    shoot("nearest", (-45.9, -130.85, 19.14), (0, 0, 17), 35)
+    shoot("nearest", (-50.79, -129.8, 19.31), (0, 0, 17), 35)
 if "all" in args or "lod" in args:
-    shoot("lod2", (0, -650, 4.55), (0, 0, 17), 35, 2)
+    # Projected sphere diameter at 90 degrees horizontal FOV.
+    # UE projects along the larger of the two projection scales.
+    mesh = objects[0]
+    center = sum((Vector(p) for p in mesh.bound_box), Vector()) / 8
+    radius = max((v.co - center).length for v in mesh.data.vertices)
+    projection = scene.render.resolution_x / scene.render.resolution_y
+    for level, screen in enumerate((0.19, 0.078), 1):
+        distance = radius * projection / screen
+        print(f"LOD{level} switch estimate: {distance:.1f} m")
+        shoot(f"lod{level}", (0, -distance, 4.55), (0, 0, 17), 18, level)
 if "compare" in args:
     stack(Path(args[-1]))
-    shoot("compare", (20, -134, 17.57), (20, 0, 17), 35)
+    shoot("compare", (20, -117, 17.57), (20, 0, 17), 30)
+    shoot("compare_50", (20, -50, 4.55), (20, 0, 15), 12)
