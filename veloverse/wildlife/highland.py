@@ -1,6 +1,7 @@
 """Adult Highland cow study. Measurements in metres, nose +X. See cow_review.py."""
 
 from math import cos, exp, pi, sin, tau
+from typing import ClassVar
 
 import bpy  # ty: ignore[unresolved-import]
 from mathutils import Vector  # ty: ignore[unresolved-import]
@@ -14,6 +15,44 @@ def ramp(x):
 
 
 class Highland(Cattle):
+    clips: ClassVar = {**Cattle.clips, "Walk": 40}
+    stride_m = 0.79
+
+    def skin(self):
+        # Fit the neck after combing, so the poll, horns and locks move with the head.
+        def carriage(p):
+            x, y, z = p
+            lift = ramp((x - 0.555) / 0.385) * ramp((z - 0.42) / 0.31)
+            muscle = 4 * lift * (1 - lift)
+            return Vector(
+                (
+                    x - 0.067 * lift,
+                    y * (1 + 0.155 * muscle),
+                    z - 0.122 * lift + 0.14 * muscle * (z - 0.972),
+                )
+            )
+
+        self.points = [carriage(p) for p in self.points]
+        for name in ("head", "jaw"):
+            p, parent = self.joints[name]
+            self.joints[name] = (carriage(p), parent)
+        super().skin()
+
+    def pose(self, clip, t):
+        pose = super().pose(clip, t)
+        # The shorter, less upright neck needs a little extra reach into the turf.
+        (roll, pitch, yaw), loc = pose["neck"]
+        pose["neck"] = ((roll, 1.052 * pitch, yaw), loc)
+        (_, bite, _), jaw = pose["jaw"]
+        pose["jaw"] = ((0, 0.51 * bite, 0), Vector(jaw) * 0.8)
+        if clip == "Chew":
+            pose["body"] = ((0, 0, 0), (0, 0, -0.348 + 0.004 * sin(t)))
+            pose["tail"] = ((0.96, 0, 0), (0, 0, 0))
+            for i in range(4):
+                side = 1 if i in (0, 3) else -1
+                pose[f"foot{i}"] = ((0, -1.37, 0), (0.128, side * 0.032, 0.041))
+        return pose
+
     def __init__(self):
         Animal.__init__(self, "Cow")
         self.joints.update(
@@ -210,8 +249,9 @@ class Highland(Cattle):
                 (1.17, 0, 1.126, 0.143, 0.149),
                 (1.212, 0, 1.084, 0.114, 0.121),
                 (1.264, 0, 1.035, 0.099, 0.102),
-                (1.326, 0, 0.986, 0.102, 0.088),
-                (1.365, 0, 0.968, 0.098, 0.072),
+                (1.326, 0, 0.986, 0.107, 0.081),
+                (1.357, 0, 0.973, 0.104, 0.07),
+                (1.383, 0, 0.968, 0.089, 0.052),
             ]
         )
         for s in (-1, 1):
@@ -258,7 +298,7 @@ class Highland(Cattle):
         smooth.iterations = 33
         bpy.ops.object.modifier_apply(modifier=smooth.name)
         dec = obj.modifiers.new("Retopo", "DECIMATE")
-        dec.ratio = 12500 / len(obj.data.loop_triangles)
+        dec.ratio = 11200 / len(obj.data.loop_triangles)
         dec.use_collapse_triangulate = True
         bpy.ops.object.modifier_apply(modifier=dec.name)
         self.points = [v.co.copy() for v in obj.data.vertices]
@@ -277,6 +317,7 @@ class Highland(Cattle):
 
     def detail(self):
         self.start("hoof")
+        first = len(self.points)
         for foot, (x, y) in self.feet.items():
             for s in (-1, 1):
                 self.loft(
@@ -303,6 +344,11 @@ class Highland(Cattle):
                     8,
                     axis="z",
                 )
+        for v, foot in zip(self.points[first:], self.weights[first:], strict=True):
+            x, y = self.feet[foot]
+            v.x = x + (v.x - x) * 0.75
+            v.y = y + (v.y - y) * 0.77
+            v.z *= 0.82
         self.start("tail")
         self.loft(
             "tail",
@@ -378,10 +424,11 @@ class Highland(Cattle):
             "lip",
             [
                 (1.103, 0, 1.036, 0.087, 0.059),
-                (1.22, 0, 0.956, 0.086, 0.057),
-                (1.292, 0, 0.915, 0.087, 0.049),
-                (1.349, 0, 0.899, 0.09, 0.036),
-                (1.395, 0, 0.894, 0.07, 0.024),
+                (1.22, 0, 0.973, 0.079, 0.053),
+                (1.292, 0, 0.946, 0.089, 0.053),
+                (1.347, 0, 0.927, 0.091, 0.039),
+                (1.377, 0, 0.914, 0.072, 0.025),
+                (1.393, 0, 0.912, 0.045, 0.016),
             ],
             20,
         )
@@ -393,16 +440,16 @@ class Highland(Cattle):
             a = pi * (0.00001 + 0.99998 * i / 22)
             for j in range(n):
                 t = tau * j / n
-                y = 0.124 * sin(a) ** 0.81 * cos(t)
-                z = 0.956 + 0.068 * sin(a) ** 0.82 * sin(t)
-                u = (abs(y) - 0.067 - (z - 0.965) * 0.52) / 0.023
+                y = 0.109 * sin(a) ** 0.62 * cos(t)
+                z = 0.962 + 0.053 * sin(a) ** 0.66 * sin(t)
+                u = (abs(y) - 0.06 - (z - 0.965) * 0.52) / 0.023
                 v = (z - 0.966) / 0.017
                 r = u * u + v * v
-                depth = 0.036 * exp(-r * r) - 0.006 * exp(-((r - 1.5) ** 2) / 0.79)
+                depth = 0.023 * exp(-r * r) - 0.006 * exp(-((r - 1.5) ** 2) / 0.79)
                 x = (
-                    1.35
-                    - 0.082 * cos(a)
-                    - ramp((a - 1.57) * 2) * (depth + 0.004 * exp(-((y / 0.008) ** 2)))
+                    1.364
+                    - 0.048 * cos(a)
+                    - ramp((a - 1.57) * 2) * (depth + 0.002 * exp(-((y / 0.008) ** 2)))
                 )
                 self.points.append(Vector((x, y, z)))
                 self.weights.append("head")
@@ -421,11 +468,11 @@ class Highland(Cattle):
             self.tube(
                 "head",
                 [
-                    (1.227, 0.077 * s, 0.959, 0.001),
-                    (1.291, 0.089 * s, 0.93, 0.004),
-                    (1.36, 0.086 * s, 0.912, 0.004),
-                    (1.394, 0.057 * s, 0.907, 0.003),
-                    (1.403, 0, 0.908, 0.004),
+                    (1.287, 0.088 * s, 0.922, 0.0004),
+                    (1.332, 0.094 * s, 0.918, 0.002),
+                    (1.371, 0.083 * s, 0.916, 0.0025),
+                    (1.391, 0.057 * s, 0.914, 0.002),
+                    (1.398, 0, 0.913, 0.002),
                 ],
                 8,
             )

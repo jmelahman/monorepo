@@ -1,4 +1,4 @@
-"""Paint the Highland hide and eight translucent locks in UV space. No external textures."""
+"""Paint the Highland hide and eight cutout locks in UV space. No external textures."""
 
 import bpy  # ty: ignore[unresolved-import]
 import numpy as np  # ty: ignore[unresolved-import]
@@ -41,10 +41,17 @@ def maps():
     brightness = (
         0.93 + shade * 0.062 + fine * 0.14 + locks * 0.043 + 0.29 * belly - 0.62 * mud - 0.32 * mask
     )
-    colour[:1536, :, :3] = brightness[:, :, None] * rgb("90552e")
+    colour[:1536, :, :3] = brightness[:, :, None] * rgb("865a3c")
     muzzle = np.exp(-(((x - 1.47) / 0.123) ** 2) - ((z - 0.999) / 0.075) ** 2)
     colour[:1536, :, :3] += muzzle[:, :, None] * rgb("986f4c")
     colour[:1536, :, 1:3] *= (1 + 0.31 * belly + 0.23 * mud)[:, :, None]
+    # Sparse caked earth instead of stretched longitudinal fibres on the cannons.
+    dirt = noise(x, z, 0.012, 0.017) * 0.13 + noise(x, z, 0.004, 0.004) * 0.16
+    socks = np.clip((0.475 - z) / 0.152, 0, 1)
+    colour[:1536, :, :3] *= 1 - socks[:, :, None]
+    colour[:1536, :, :3] += socks[:, :, None] * rgb("563e2e") * (0.85 + dirt)[:, :, None]
+    fine = fine * (1 - socks) + dirt * socks
+    locks *= 1 - socks
     height[:1536] = fine * 0.103 + locks * 0.061
     rough[:1536] = 0.74 + 0.045 * fine - 0.12 * mud
 
@@ -56,7 +63,7 @@ def maps():
         grain = rng.standard_normal(u.shape) * 0.04
         tone = 1 + grain
         color = {
-            "hoof": "463732",
+            "hoof": "594534",
             "tail": "764124",
             "horn": "d5c5a0",
             "ear": "91562d",
@@ -68,13 +75,15 @@ def maps():
         }[key]
         if key == "horn":
             tone = (
-                1 + noise(u, v, 0.009, 0.084) * 0.095 + grain + 0.05 * np.sin(v * 365)
-            ) * np.interp(v, [0, 0.16, 0.44, 0.69, 0.91, 1], [0.23, 0.44, 1, 0.88, 0.17, 0.06])
+                1 + noise(u + 0.02 * np.sin(v * 9), v, 0.019, 0.21) * 0.055 + grain * 0.52
+            ) * np.interp(
+                v, [0, 0.16, 0.43, 0.62, 0.78, 0.91, 1], [0.22, 0.44, 1, 0.83, 0.35, 0.045, 0.016]
+            )
             rough[rect] = 0.49 + grain
         elif key == "nose":
-            y = 0.124 * np.maximum(np.sin(np.pi * v), 0) ** 0.81 * np.cos(2 * np.pi * u)
-            h = 0.068 * np.maximum(np.sin(np.pi * v), 0) ** 0.82 * np.sin(2 * np.pi * u)
-            r = ((abs(y) - 0.067 - (h - 0.009) * 0.52) / 0.023) ** 2 + ((h - 0.009) / 0.017) ** 2
+            y = 0.109 * np.maximum(np.sin(np.pi * v), 0) ** 0.62 * np.cos(2 * np.pi * u)
+            h = 0.053 * np.maximum(np.sin(np.pi * v), 0) ** 0.66 * np.sin(2 * np.pi * u)
+            r = ((abs(y) - 0.06 - (h - 0.003) * 0.52) / 0.023) ** 2 + ((h - 0.004) / 0.017) ** 2
             tone = (1 + grain * 3 + 0.1 * noise(u, v, 0.032, 0.05)) * np.clip(
                 (r - 0.22) * 1.3, 0.047, 1
             )
@@ -85,7 +94,12 @@ def maps():
         elif key == "ear":
             tone = (1 + noise(u, v, 0.012, 0.2) * 0.27) * (0.45 + 0.58 * abs(np.cos(2 * np.pi * u)))
         elif key == "hoof":
-            tone = 0.68 + 0.53 * v + 0.05 * np.sin(v * 132) + grain
+            tone = np.clip(
+                0.84 + noise(u, v, 0.046, 0.05) * 0.24 + noise(u, v, 0.009, 0.014) * 0.24 + grain,
+                0.3,
+                1.77,
+            )
+            rough[rect] = 0.88 + grain
         colour[rect][:, :, :3] = rgb(color) * tone[:, :, None]
         if key != "eye":
             height[rect] = grain * (2 if key == "nose" else 0.55)
@@ -94,7 +108,7 @@ def maps():
     grain = noise(u + 0.014 * np.sin(v * 11 + u * 33), v, 0.003, 0.029)
     whisker = noise(u, v, 0.019, 0.089)
     buff = np.exp(-(((v - 0.224) / 0.133) ** 2) - ((u - 0.5) / 0.41) ** 4)
-    colour[rect][:, :, :3] = (rgb("905431") + 0.65 * buff[:, :, None] * rgb("8b694a")) * (
+    colour[rect][:, :, :3] = (rgb("835537") + 0.65 * buff[:, :, None] * rgb("8b694a")) * (
         0.87 + 0.21 * grain + 0.08 * whisker
     )[:, :, None]
     height[rect] = grain * 0.174
@@ -107,17 +121,17 @@ def swatches():
     heights = np.zeros((N, N), dtype=np.float32)
     rough = np.full_like(heights, 0.72)
     for i, code in enumerate(
-        ("99592d", "834925", "a5612b", "965329", "935229", "b77a42", "7b401f", "6a351c")
+        ("93603c", "673e28", "ae7850", "835035", "995e33", "c39563", "633b25", "492d20")
     ):
         rect = np.s_[i // 4 * 1024 : (i // 4 + 1) * 1024, i % 4 * 512 : (i % 4 + 1) * 512]
         tile = sheet[rect]
         tile[:, :, :3] = rgb(code)
         tile[:, :, 3] = 0
-        n = 124
+        n = 155
         t = np.arange(1024)[:, None] / 1023
         root = rng.uniform(-1, 1, (1, n))
         clump = (root * 7).round()
-        width = rng.uniform(0.69, 1.43, (1, n))
+        width = rng.uniform(0.79, 1.52, (1, n))
         length = np.clip(
             0.88 - 0.17 * root**2 + rng.normal(0, 0.085, (1, n)) + 0.055 * np.sin(clump * 2.1),
             0.36,
@@ -143,7 +157,7 @@ def swatches():
             np.add.at(pigment, idx, coverage * value)
         tone = (pigment + 0.08) / (alpha + 0.08)
         tile[:, :, :3] *= (tone * (0.68 + 0.5 * t[::-1]))[:, :, None]
-        tile[:, :, 3] = np.clip(alpha, 0, 0.93)
+        tile[:, :, 3] = (alpha > 0.34).astype(np.float32)
         heights[rect] = tone * 0.22
         rough[rect] = np.clip(0.79 - tone * 0.12, 0.46, 0.92)
     return sheet, heights, rough
@@ -187,7 +201,11 @@ def surface(name, paint, alpha=False):
         else:
             wire(tex.outputs[0], shader.inputs["Base Color"])
             if alpha:
-                wire(tex.outputs[1], shader.inputs["Alpha"])
+                clip = nodes.new("ShaderNodeMath")
+                clip.operation = "GREATER_THAN"
+                clip.inputs[1].default_value = 0.31
+                wire(tex.outputs[1], clip.inputs[0])
+                wire(clip.outputs[0], shader.inputs["Alpha"])
                 shader.inputs["Subsurface Weight"].default_value = 0
                 shader.inputs["Sheen Weight"].default_value = 0.09
     return mat

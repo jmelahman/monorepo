@@ -138,9 +138,35 @@ class CoatedCow(Highland):
         # Each row starts inside the preceding row; guide roots sample actual
         # ribs and muscles rather than laying strips over a nominal cylinder.
         for s in (-1, 1):
+            # Cross the parting below the hide. Trace each side independently so
+            # the locks follow the dip behind the withers and the slope of the rump.
+            for i in range(102):
+                x = -0.91 + 0.0188 * i + rand(-0.009, 0.009)
+                drift = rand(-0.055, 0.021)
+                lock = []
+                for t, (y, lift) in enumerate(
+                    (
+                        (-0.034, -0.047),
+                        (0.008, 0.015),
+                        (rand(0.071, 0.124), 0.029),
+                        (rand(0.159, 0.239), 0.023),
+                    )
+                ):
+                    hit = self.tree.ray_cast((x + drift * t / 3, s * y, 1.65), (0, 0, -1), 0.67)[0]
+                    if hit is None:
+                        break
+                    lock.append(hit + Vector((0, 0, lift + rand(-0.007, 0.007))))
+                if len(lock) == 4:
+                    self.card(
+                        lock,
+                        (1, 0, 0),
+                        (0, s * 0.39, 0.92),
+                        rand(0.062, 0.095),
+                        choose([0, 1, 3, 4]),
+                    )
             for i in range(49):
                 x = -0.95 + i * 0.041
-                for j in range(16):
+                for j in range(1, 16):
                     a = (j + rand(0.1, 0.95)) * 1.89 / 16
                     u = x + rand(-0.021, 0.021)
                     z = 0.872 + 0.167 * ramp((u - 0.55) / 0.44)
@@ -210,12 +236,19 @@ class CoatedCow(Highland):
                     choose([0, 1, 3]),
                     "head",
                 )
-            for _ in range(24):
-                p = Vector((rand(0.899, 0.983), s * rand(0.219, 0.322), rand(1.218, 1.267)))
+            for _ in range(40):
+                y = rand(0.193, 0.372)
+                p = Vector(
+                    (
+                        1.127 - 0.62 * y,
+                        s * y,
+                        1.21 + 0.057 * ((y - 0.194) / 0.185) ** 2 + rand(-0.012, 0.022),
+                    )
+                )
                 self.drop(
                     p,
                     (0.83, s * 0.57, 0),
-                    rand(0.055, 0.109),
+                    rand(0.108, 0.174),
                     0.046,
                     rand(-0.023, 0.025),
                     choose([1, 2, 6]),
@@ -291,7 +324,7 @@ class CoatedCow(Highland):
         for _ in range(65):
             y = rand(-0.151, 0.151)
             side = y / 0.15
-            length = rand(0.196, 0.332) - 0.04 * abs(side)
+            length = rand(0.227, 0.383) - 0.018 * abs(side)
             crimp = rand(-0.065, 0.065)
             arch = rand(-0.018, 0.026)
             top = 1.344 - 0.066 * side**2
@@ -300,8 +333,8 @@ class CoatedCow(Highland):
                 [
                     Vector(p)
                     for p in [
-                        (1.036, y, top - 0.028),
-                        (x - 0.069, y, top + 0.007 + arch),
+                        (1.008, y * 0.7, 1.253),
+                        (x - 0.096, y, top + 0.021 + arch),
                         (x + 0.001, y + crimp, top - 0.048 + arch),
                         (x + 0.092, y + crimp + 0.052 * side, top - length),
                     ]
@@ -319,10 +352,10 @@ class CoatedCow(Highland):
                 [
                     Vector(p)
                     for p in [
-                        (1.085, y, 1.298),
-                        (1.13, y, 1.326),
+                        (1.025, y * 0.7, 1.251),
+                        (1.106, y, rand(1.317, 1.357)),
                         (1.175, y * 0.97, 1.272),
-                        (1.254, y * 0.78, 1.145),
+                        (1.262, y * rand(0.76, 1.25), rand(1.02, 1.157)),
                     ]
                 ],
                 (0, 1, 0),
