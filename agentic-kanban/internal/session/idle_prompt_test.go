@@ -9,17 +9,20 @@ import (
 
 func TestIdlePromptShown(t *testing.T) {
 	for _, tc := range []struct {
-		name, screen string
-		want         bool
+		name, harness, screen string
+		want                  bool
 	}{
-		{"ready", "Build  ctrl+p commands", true},
-		{"old spinner cleared", "⠋ esc to interrupt\r\n\x1b[2J\x1b[HBuild  ctrl+p commands", true},
-		{"spinner below older prompt", "Ask anything\r\n⠋ esc to interrupt", false},
-		{"permission prompt", "Ask anything\r\nPermission required", false},
-		{"no prompt", "loading", false},
+		{"ready", "opencode", "Build  ctrl+p commands", true},
+		{"old spinner cleared", "opencode", "⠋ esc to interrupt\r\n\x1b[2J\x1b[HBuild  ctrl+p commands", true},
+		{"spinner below older prompt", "opencode", "Ask anything\r\n⠋ esc to interrupt", false},
+		{"permission prompt", "opencode", "Ask anything\r\nPermission required", false},
+		{"no prompt", "opencode", "loading", false},
+		{"codex finished turn with approve this one and bare prompt", "codex", "› approve this one\r\nStopped for your review.\r\n›\r\n? for shortcuts", true},
+		{"codex busy", "codex", "• Working (3s • esc to interrupt)\r\n› Ask Codex to do anything", false},
+		{"codex approval dialog above placeholder", "codex", "Would you like to run the following command?\r\n1. Yes, proceed (y)\r\nPress enter to confirm or esc to cancel\r\n› Ask Codex to do anything\r\n? for shortcuts", false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			if got := idlePromptShown("opencode", []byte(tc.screen), 120, 40); got != tc.want {
+			if got := idlePromptShown(tc.harness, []byte(tc.screen), 120, 40); got != tc.want {
 				t.Errorf("idlePromptShown = %v, want %v", got, tc.want)
 			}
 		})

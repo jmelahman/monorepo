@@ -193,6 +193,36 @@ func cleanRelativeUnderRoot(rel string) (string, error) {
 	return rel, nil
 }
 
+// CacheEnvKeys are the environment variable names managed by CacheEnv, sorted.
+var CacheEnvKeys = []string{
+	"BUN_INSTALL_CACHE_DIR",
+	"CARGO_HOME",
+	"GOCACHE",
+	"GOMODCACHE",
+	"GOPATH",
+	"UV_CACHE_DIR",
+	"UV_TOOL_DIR",
+}
+
+// CacheEnvFrom returns the CacheEnvKeys entries present with non-empty values
+// in env. Callers pass this to harnesses (such as Codex) whose shell snapshot
+// sources user rc files that could otherwise overwrite inherited cache paths.
+func CacheEnvFrom(env map[string]string) map[string]string {
+	if len(env) == 0 {
+		return nil
+	}
+	var out map[string]string
+	for _, k := range CacheEnvKeys {
+		if v := env[k]; v != "" {
+			if out == nil {
+				out = make(map[string]string, len(CacheEnvKeys))
+			}
+			out[k] = v
+		}
+	}
+	return out
+}
+
 // CacheEnv returns the shared build-cache environment for a default-profile
 // session in repoPath. Go, Bun and Cargo read and write the host caches
 // mounted by HomeBinds (Cargo's CARGO_HOME is a writable directory under

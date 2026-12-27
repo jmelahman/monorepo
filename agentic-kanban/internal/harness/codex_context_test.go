@@ -31,7 +31,7 @@ func TestCodexContextCommand(t *testing.T) {
 		{"cap and lean", 150000, true},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			got := CodexContextCommand(base, tt.cap, tt.lean, home, root)
+			got := CodexContextCommand(base, tt.cap, tt.lean, home, root, nil)
 			if got[0] != "codex" || !slices.Equal(got[len(got)-3:], base[1:]) {
 				t.Fatalf("launch lost its resume arguments: %q", got)
 			}
@@ -51,7 +51,7 @@ func TestCodexContextCommand(t *testing.T) {
 
 func TestCodexContextCommandInheritsSessionEnv(t *testing.T) {
 	base := []string{"codex", "--sandbox", "danger-full-access", "fix it"}
-	got := CodexContextCommand(base, 0, false, t.TempDir(), t.TempDir())
+	got := CodexContextCommand(base, 0, false, t.TempDir(), t.TempDir(), nil)
 	found := false
 	for i := 0; i+1 < len(got); i++ {
 		if got[i] == "-c" && got[i+1] == `shell_environment_policy.inherit="all"` {
@@ -61,6 +61,33 @@ func TestCodexContextCommandInheritsSessionEnv(t *testing.T) {
 	}
 	if !found {
 		t.Fatalf("codex argv = %q, want -c %q so shell commands see KANBAN_API_URL/SESSION_ID/BOARD_ID; the CLI otherwise reports no local board without contacting the server", got, `shell_environment_policy.inherit="all"`)
+	}
+	if got[0] != "codex" || !slices.Equal(got[len(got)-len(base[1:]):], base[1:]) {
+		t.Fatalf("launch args changed: %q", got)
+	}
+}
+
+func TestCodexContextCommandPinsCacheEnvOverrides(t *testing.T) {
+	base := []string{"codex", "--sandbox", "danger-full-access", "fix it"}
+	overrides := map[string]string{
+		"GOPATH":  "/home/user/go",
+		"GOCACHE": `/home/user/.cache/"go-build"`,
+		"EMPTY":   "",
+	}
+	got := CodexContextCommand(base, 0, false, t.TempDir(), t.TempDir(), overrides)
+	wantFlags := []string{
+		`shell_environment_policy.inherit="all"`,
+		`shell_environment_policy.set.GOCACHE="/home/user/.cache/\"go-build\""`,
+		`shell_environment_policy.set.GOPATH="/home/user/go"`,
+	}
+	var gotFlags []string
+	for i := 0; i+1 < len(got); i++ {
+		if got[i] == "-c" {
+			gotFlags = append(gotFlags, got[i+1])
+		}
+	}
+	if !slices.Equal(gotFlags, wantFlags) {
+		t.Fatalf("codex -c flags = %q, want %q", gotFlags, wantFlags)
 	}
 	if got[0] != "codex" || !slices.Equal(got[len(got)-len(base[1:]):], base[1:]) {
 		t.Fatalf("launch args changed: %q", got)

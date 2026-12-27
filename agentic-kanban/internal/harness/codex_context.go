@@ -13,13 +13,44 @@ import (
 
 // CodexContextCommand adds session overrides before the prompt or resume
 // subcommand. The token threshold is independent of the lean setting.
-func CodexContextCommand(cmd []string, tokens int, lean bool, home, dir string) []string {
+// envOverrides pins variables via shell_environment_policy.set.<KEY> so Codex's
+// shell snapshot (which sources user rc files like ~/.zshrc) cannot overwrite
+// the sandbox's own cache variables with read-only host paths.
+func CodexContextCommand(cmd []string, tokens int, lean bool, home, dir string, envOverrides map[string]string) []string {
 	// Codex's default shell_environment_policy inherits only its "core" set of
 	// variables, which drops the session's KANBAN_* variables from shell
 	// commands; `kanban files note --as worker` then sees no server or board.
 	// Inherit the session environment as the other harnesses do. Codex's
 	// default KEY/SECRET/TOKEN exclusions still apply.
 	options := []string{"-c", `shell_environment_policy.inherit="all"`}
+	// Pin each sandbox cache variable under shell_environment_policy.set.<KEY>:
+	// Codex's shell snapshot strips keys present in shell_environment_policy.set
+	// from its rendered snapshot exports and injects these values into every
+	// command, while recursive TOML merging preserves unrelated user set entries.
+	if len(envOverrides) > 0 {
+		keys := make([]string, 0, len(envOverrides))
+		for k, v := range envOverrides {
+			if k != "" && v != "" {
+				keys = append(keys, k)
+			}
+		}
+		slices.Sort(keys)
+		for _, k := range keys {
+			val, err := json.Marshal(envOverrides[k])
+			if err != nil {
+				continue
+			}
+			keyExpr := k
+			if !isBareTOMLKey(k) {
+				quoted, err := json.Marshal(k)
+				if err != nil {
+					continue
+				}
+				keyExpr = string(quoted)
+			}
+			options = append(options, "-c", "shell_environment_policy.set."+keyExpr+"="+string(val))
+		}
+	}
 	if tokens > 0 {
 		options = append(options,
 			"-c", "model_auto_compact_token_limit="+strconv.Itoa(tokens),
@@ -81,4 +112,18 @@ func codexMCPOverrides(home, dir string) string {
 	}
 	slices.Sort(entries)
 	return "{" + strings.Join(entries, ",") + "}"
+}
+
+func isBareTOMLKey(s string) bool {
+	if s == "" {
+		return false
+	}
+	for i := range len(s) {
+		c := s[i]
+		if (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' || c == '-' {
+			continue
+		}
+		return false
+	}
+	return true
 }

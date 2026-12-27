@@ -117,7 +117,7 @@ func ClassifyActivitySize(now time.Time, running bool, dbStatus, harnessID strin
 	// active approval dialog, so truncating at the prompt would hide the
 	// dialog and misreport the worker as waiting-for-input.
 	blockScan := min(len(rendered), promptTailLines)
-	blocked := looksPromptBlocked(rendered[:blockScan])
+	blocked := promptBlockedFor(harnessID, rendered[:blockScan])
 	// A visible ready prompt below the dialog is the normal layout for a
 	// Codex approval dialog; don't let it mask the dialog before the grace
 	// period or rely on the stored awaiting_perm status.
@@ -254,7 +254,6 @@ var promptBlockedPatterns = []string{
 	"allow once",
 	"allow always",
 	"allow for this session",
-	"approve this",
 	"permission required",
 	"needs your permission",
 	"trust this folder",
@@ -262,6 +261,83 @@ var promptBlockedPatterns = []string{
 	"(y/n)",
 	"[y/n]",
 	"[y/n/a]",
+}
+
+var (
+	// codexIdleFooterRe matches Codex's persistent idle footer/status hints
+	// (never dialog confirmation/cancel footers like "esc to cancel").
+	codexIdleFooterRe = regexp.MustCompile(`(?i)(?:\?\s+for\s+shortcuts\b|\b\d+%\s+context\s+left\b|\b\d+[hd]\s+limit\s+resets\b)`)
+	// codexDialogFooterRe matches Codex's approval/dialog confirmation footer,
+	// anchored to the whole line so ordinary prose mentioning the keys does not match.
+	codexDialogFooterRe = regexp.MustCompile(`(?i)^(?:press\s+enter\s+to\s+confirm(?:\s+or\s+esc\s+to\s+(?:cancel|go\s+back))?|enter\s+to\s+confirm(?:\s*[·•│┃|]\s*|\s+or\s+)esc\s+to\s+(?:cancel|go\s+back)|esc\s+to\s+(?:cancel|go\s+back)(?:\s+this\s+request)?)$`)
+	// codexApprovalOptionRe matches a numbered Codex approval menu option at
+	// the bottom of a dialog when the footer is absent or scrolled off.
+	codexApprovalOptionRe = regexp.MustCompile(`(?i)^(?:[›>•*]\s*)?[1-9]\.\s+(?:yes,\s+(?:proceed|just\s+this\s+once|and\s+don't\s+ask\s+again|and\s+allow\b|grant\s+these\s+permissions\b|grant\s+for\s+this\s+turn\b)|no,\s+(?:and\s+tell\s+codex|continue\s+without\s+running|and\s+block\s+this\s+host))`)
+	// codexApprovalQuestionRe matches a Codex approval prompt heading at the
+	// bottom of the dialog before options render.
+	codexApprovalQuestionRe = regexp.MustCompile(`(?i)^(?:would\s+you\s+like\s+to\s+(?:run\s+the\s+following\s+command|make\s+the\s+following\s+edits|grant\s+these\s+permissions|send\s+input\s+to\b).*\?|do\s+you\s+want\s+to\s+approve\s+network\s+access\s+to\b.*\?)$`)
+)
+
+func isCodexTrailingChrome(line string) bool {
+	if line == "" || isPureBoxDrawingLine(line) || isBoxBorderLine(line) || isBareOrPlaceholderPrompt(line) {
+		return true
+	}
+	if cancelFooterRe.MatchString(line) {
+		return false
+	}
+	return codexIdleFooterRe.MatchString(line)
+}
+
+// codexPromptBlocked reports whether a rendered Codex screen (lines newest
+// first) currently ends on a live approval or confirmation dialog, ignoring
+// finished-turn prose or echoed user prompts above the composer. Codex keeps
+// its "› Ask Codex to do anything" placeholder and "? for shortcuts" footer
+// below a live approval overlay, so strip only that trailing idle chrome and
+// require the bottom-most content line itself to be a Codex dialog footer,
+// numbered approval option, or approval question.
+func codexPromptBlocked(lines []string) bool {
+	i := 0
+	for i < len(lines) && i < renderedPromptLines && isCodexTrailingChrome(lines[i]) {
+		i++
+	}
+	if i >= len(lines) {
+		return false
+	}
+	rest := lines[i:]
+	bottom := rest[0]
+	if codexDialogFooterRe.MatchString(bottom) ||
+		codexApprovalOptionRe.MatchString(bottom) ||
+		codexApprovalQuestionRe.MatchString(bottom) {
+		return true
+	}
+	if len(rest) >= 2 && codexDialogFooterRe.MatchString(rest[1]+" "+bottom) {
+		return true
+	}
+	return false
+}
+
+// promptBlockedFor reports whether the rendered screen lines (newest first)
+// show a live permission prompt for harnessID.
+func promptBlockedFor(harnessID string, rendered []string) bool {
+	if harnessID == "codex" {
+		return codexPromptBlocked(rendered)
+	}
+	return looksPromptBlocked(rendered)
+}
+
+// permissionPromptShownFor reports whether rawScreen currently ends on a
+// permission prompt for harnessID. Codex renders through vtscreen so its
+// trailing placeholder/footer chrome is separated from live approval dialogs
+// rather than flagging finished-turn text.
+func permissionPromptShownFor(harnessID string, rawScreen []byte, cols, rows int) bool {
+	if harnessID == "codex" {
+		if cols <= 0 || rows <= 0 {
+			cols, rows = 120, 40
+		}
+		rendered := renderedTailLines(rawScreen, cols, rows)
+		return codexPromptBlocked(rendered[:min(len(rendered), promptTailLines)])
+	}
+	return permissionPromptShown(rawScreen)
 }
 
 // permissionPromptShown reports whether rawScreen ends on a permission or
@@ -718,7 +794,7 @@ func looksWaitingForInput(_ string, tailLines []string) bool {
 	limit := min(len(tailLines), 5)
 	for _, line := range tailLines[:limit] {
 		lower := strings.ToLower(line)
-		if line == ">" || line == "❯" || strings.HasPrefix(line, "❯ ") || strings.HasPrefix(line, "> ") {
+		if line == ">" || line == "❯" || line == "›" || strings.HasPrefix(line, "❯ ") || strings.HasPrefix(line, "> ") {
 			return true
 		}
 		for _, pat := range readyPromptMarkers {

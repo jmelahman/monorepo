@@ -210,8 +210,16 @@ func TestEveryHarnessLaunchEnvIncludesKanbanOnPath(t *testing.T) {
 				if env["PREK_ALLOW_NO_CONFIG"] != "1" {
 					t.Errorf("PREK_ALLOW_NO_CONFIG = %q, want 1", env["PREK_ALLOW_NO_CONFIG"])
 				}
-				if h.ID == "codex" && !slices.Contains(cmdArgv, `shell_environment_policy.inherit="all"`) {
-					t.Errorf("codex argv = %q, missing shell_environment_policy.inherit=all", cmdArgv)
+				if h.ID == "codex" {
+					if !slices.Contains(cmdArgv, `shell_environment_policy.inherit="all"`) {
+						t.Errorf("codex argv = %q, missing shell_environment_policy.inherit=all", cmdArgv)
+					}
+					for k, v := range sandbox.CacheEnv(home) {
+						want := `shell_environment_policy.set.` + k + `="` + v + `"`
+						if !slices.Contains(cmdArgv, want) {
+							t.Errorf("codex argv = %q, missing %q", cmdArgv, want)
+						}
+					}
 				}
 			})
 		}

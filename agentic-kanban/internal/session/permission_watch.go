@@ -99,11 +99,12 @@ func (b *sessionPTY) watchPermission(notify PermissionNotifier, poll, grace time
 		closed := b.closed
 		lastOutput := b.lastOutput
 		screen := b.buf.Snapshot()
+		cols, rows := int(b.cols), int(b.rows)
 		b.mu.Unlock()
 		if closed || (b.set != nil && !b.set.isCurrent(b)) {
 			return
 		}
-		shown := permissionPromptShown(screen)
+		shown := permissionPromptShownFor(b.harness, screen, cols, rows)
 		switch {
 		case !waiting && shown && time.Since(lastOutput) >= grace:
 			waiting = true

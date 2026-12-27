@@ -27,7 +27,7 @@ func idlePromptShown(harnessID string, raw []byte, cols, rows int) bool {
 	// PTY history.
 	lines := renderedTailLines(raw, cols, rows)
 	lines = lines[:min(len(lines), promptTailLines)]
-	if len(lines) == 0 || looksPromptBlocked(lines) {
+	if len(lines) == 0 || promptBlockedFor(harnessID, lines) {
 		return false
 	}
 	switch harnessID {
@@ -37,6 +37,10 @@ func idlePromptShown(harnessID string, raw []byte, cols, rows int) bool {
 		}
 	case "claude":
 		if ClaudeBackgroundTasksRunning(raw, cols, rows) {
+			return false
+		}
+	case "codex":
+		if codexBusy(lines) {
 			return false
 		}
 	case "opencode":

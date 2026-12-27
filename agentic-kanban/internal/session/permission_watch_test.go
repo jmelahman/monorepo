@@ -48,6 +48,25 @@ func TestCodexApprovalPromptIsPromptBlocked(t *testing.T) {
 	if prompt := PermissionPromptText(screen, 120, 40); !strings.Contains(prompt, "$ rm -rf node_modules") {
 		t.Errorf("visible dialog lacks requested command: %q", prompt)
 	}
+	if !permissionPromptShownFor("codex", screen, 120, 40) {
+		t.Error("permissionPromptShownFor(codex) = false for Codex approval dialog")
+	}
+	withFooter := append(append([]byte(nil), screen...), []byte("\r\n  \x1b[1m› Ask Codex to do anything\x1b[0m\r\n\r\n  \x1b[2m? for shortcuts\x1b[0m\r\n")...)
+	if !permissionPromptShownFor("codex", withFooter, 120, 40) {
+		t.Error("permissionPromptShownFor(codex) = false when Ask Codex placeholder sits below dialog")
+	}
+}
+
+func TestCodexPermissionPromptIgnoresFinishedTurnText(t *testing.T) {
+	screen := []byte("› Review the diff and approve this one.\r\n\r\n" +
+		"• Checked Do you want to proceed? and permission required\r\n" +
+		"• Verified review notes\r\n\r\n" +
+		"Stopped for your review.\r\n\r\n" +
+		"Friction: interrupted shell sessions and a read-only Go cache; resolved and reported.\r\n\r\n" +
+		"               \x1b[2m? for shortcuts\x1b[0m\r\n")
+	if permissionPromptShownFor("codex", screen, 120, 40) {
+		t.Error("permissionPromptShownFor(codex) = true for finished turn containing approve this one")
+	}
 }
 
 func TestPermissionPromptShownIgnoresAnsweredPrompt(t *testing.T) {

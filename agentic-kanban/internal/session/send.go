@@ -109,6 +109,9 @@ func bareInputIndex(lines []string) int {
 // transcript quoting a prompt, which would otherwise hold messages for good.
 // See REGRESSIONS.md: "Typed text must not answer a dialog".
 func dialogShown(harnessID string, lines []string) bool {
+	if harnessID == "codex" {
+		return codexPromptBlocked(lines[:min(len(lines), promptTailLines)])
+	}
 	ready := -1
 	switch harnessID {
 	case "claude", "agy":

@@ -141,6 +141,25 @@ func TestSharedCachesKeepCargoConfigAndToolchainsReadOnly(t *testing.T) {
 		t.Errorf("CacheEnv uv dirs = %q, %q; want writable dirs under ~/.cache/kanban/uv",
 			env["UV_TOOL_DIR"], env["UV_CACHE_DIR"])
 	}
+	cacheEnv := CacheEnv(home)
+	gotKeys := make([]string, 0, len(cacheEnv))
+	for k := range cacheEnv {
+		gotKeys = append(gotKeys, k)
+	}
+	slices.Sort(gotKeys)
+	if !slices.Equal(gotKeys, CacheEnvKeys) {
+		t.Errorf("CacheEnv keys = %v, want CacheEnvKeys %v", gotKeys, CacheEnvKeys)
+	}
+	mixed := map[string]string{
+		"GOPATH":            cacheEnv["GOPATH"],
+		"GOCACHE":           cacheEnv["GOCACHE"],
+		"CARGO_HOME":        "",
+		"KANBAN_SESSION_ID": "42",
+	}
+	gotFiltered := CacheEnvFrom(mixed)
+	if len(gotFiltered) != 2 || gotFiltered["GOPATH"] != cacheEnv["GOPATH"] || gotFiltered["GOCACHE"] != cacheEnv["GOCACHE"] {
+		t.Errorf("CacheEnvFrom = %v, want only non-empty CacheEnvKeys", gotFiltered)
+	}
 
 	dir := t.TempDir()
 	sb := &Sandbox{Spec: Spec{Dir: dir, Binds: HomeBinds(home)}}

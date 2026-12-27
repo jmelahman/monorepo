@@ -265,6 +265,62 @@ func TestClassifyActivity(t *testing.T) {
 			wantState: ActivityWaitingForInput,
 		},
 		{
+			name:      "idle Codex finished turn mentioning approve this one and review is waiting-for-input",
+			running:   true,
+			dbStatus:  "idle",
+			harness:   "codex",
+			startedAt: now.Add(-2 * time.Hour),
+			lastOut:   now.Add(-2 * time.Minute),
+			screen: "› Please review the changes and approve this one if it looks good.\r\n\r\n" +
+				"• Updated the parser\r\n" +
+				"• Added tests for review\r\n\r\n" +
+				"Stopped for your review.\r\n\r\n" +
+				"Friction: interrupted shell sessions and a read-only Go cache; resolved and reported.\r\n\r\n" +
+				"               \x1b[2m? for shortcuts\x1b[0m\r\n",
+			wantState: ActivityWaitingForInput,
+		},
+		{
+			name:      "idle Codex finished turn quoting permission prompts above bare prompt is waiting-for-input",
+			running:   true,
+			dbStatus:  "working",
+			harness:   "codex",
+			startedAt: now.Add(-2 * time.Hour),
+			lastOut:   now.Add(-10 * time.Second),
+			screen: "› Check whether \"Do you want to proceed?\", \"permission required\", \"approve this one\", and \"Press enter to confirm or esc to cancel\" match.\r\n\r\n" +
+				"• Checked Would you like to run the following command?\r\n\r\n" +
+				"Stopped for your review.\r\n\r\n" +
+				"›\r\n\r\n" +
+				"               \x1b[2m? for shortcuts\x1b[0m\r\n",
+			wantState: ActivityWaitingForInput,
+		},
+		{
+			name:      "Codex approval dialog ending on numbered option above shortcut footer is prompt-blocked",
+			running:   true,
+			dbStatus:  "working",
+			harness:   "codex",
+			startedAt: now.Add(-2 * time.Minute),
+			lastOut:   now.Add(-10 * time.Second),
+			screen: "Would you like to make the following edits?\r\n\r\n" +
+				"1. Yes, proceed (y)\r\n" +
+				"2. No, and tell Codex what to do differently (esc)\r\n\r\n" +
+				"  \x1b[2m? for shortcuts\x1b[0m\r\n",
+			wantState: ActivityPromptBlocked,
+		},
+		{
+			name:      "Codex approval dialog with wrapped confirmation footer is prompt-blocked",
+			running:   true,
+			dbStatus:  "working",
+			harness:   "codex",
+			startedAt: now.Add(-2 * time.Minute),
+			lastOut:   now.Add(-1 * time.Second),
+			screen: "Would you like to grant these permissions?\r\n\r\n" +
+				"1. Yes, grant these permissions for this session\r\n\r\n" +
+				"Press enter to confirm or\r\nesc to cancel\r\n\r\n" +
+				"  \x1b[1m› Ask Codex to do anything\x1b[0m\r\n\r\n" +
+				"  \x1b[2m? for shortcuts\x1b[0m\r\n",
+			wantState: ActivityPromptBlocked,
+		},
+		{
 			name:      "stale awaiting_perm with idle Codex prompt becomes waiting-for-input",
 			running:   true,
 			dbStatus:  "awaiting_perm",

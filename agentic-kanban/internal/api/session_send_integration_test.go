@@ -27,7 +27,10 @@ const (
 	tuiAgyTaskCmd = `> \r\n  \342\227\217 [08:53:11] bash -c "echo (y/n)" running\r\n  ? for shortcuts \302\267 accept-edits \302\267 1 task(s)`
 	// Emit agy's ReadyMarker first so waitReady returns immediately, then
 	// clear and draw the permission prompt as a live session would.
-	tuiAgyPerm = `? for shortcuts\033[2J\033[HRequesting permission for:\r\n   ls\r\nRun this command?\r\n> 1. Yes, run command\r\n  2. No, cancel\r\n  \342\227\217 [08:53:11] bash tests/run.sh running\r\nesc to cancel \302\267 1 task(s)`
+	tuiAgyPerm           = `? for shortcuts\033[2J\033[HRequesting permission for:\r\n   ls\r\nRun this command?\r\n> 1. Yes, run command\r\n  2. No, cancel\r\n  \342\227\217 [08:53:11] bash tests/run.sh running\r\nesc to cancel \302\267 1 task(s)`
+	tuiCodexIdleFinished = `\342\200\272 Please review and approve this one.\r\n\342\200\242 Checked changes\r\n\r\nStopped for your review.\r\n\r\nFriction: interrupted shell sessions and a read-only Go cache; resolved and reported.\r\n\r\n\342\200\272\r\n               ? for shortcuts`
+	tuiCodexIdleFooter   = `\342\200\272 Please review and approve this one.\r\n\342\200\242 Checked changes\r\n\r\nStopped for your review.\r\n\r\nFriction: interrupted shell sessions and a read-only Go cache; resolved and reported.\r\n\r\n               ? for shortcuts`
+	tuiCodexPerm         = `Would you like to run the following command?\r\n$ rm -rf node_modules\r\n\r\n1. Yes, proceed (y)\r\n2. No, and tell Codex what to do differently (esc)\r\n\r\nPress enter to confirm or esc to cancel\r\n\r\n  \342\200\272 Ask Codex to do anything\r\n\r\n  ? for shortcuts`
 )
 
 // startTUI runs a terminal program under harnessID's adapter for a new
@@ -117,6 +120,8 @@ func TestSendReportsDelivery(t *testing.T) {
 		{"agy background task row", "agy", db.SessionStatusWorking, tuiAgyTask, session.DeliveryQueued},
 		{"agy background task row over stale awaiting_perm", "agy", db.SessionStatusAwaitingPerm, tuiAgyTask, session.DeliveryQueued},
 		{"agy background task row echoing prompt words", "agy", db.SessionStatusWorking, tuiAgyTaskCmd, session.DeliveryQueued},
+		{"codex finished turn with approve this one and bare prompt", "codex", db.SessionStatusIdle, tuiCodexIdleFinished, session.DeliveryDelivered},
+		{"codex finished turn with approve this one and footer only", "codex", db.SessionStatusIdle, tuiCodexIdleFooter, session.DeliveryUnknown},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			e := newEnv(t)
@@ -136,6 +141,7 @@ func TestSendRefusedByDialog(t *testing.T) {
 		{"permission prompt", "claude", db.SessionStatusWorking, tuiPermission},
 		{"prompt only the hook knows", "claude", db.SessionStatusAwaitingPerm, `Pick one`},
 		{"agy permission prompt alongside background task", "agy", db.SessionStatusWorking, tuiAgyPerm},
+		{"codex permission prompt above Ask Codex placeholder", "codex", db.SessionStatusWorking, tuiCodexPerm},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			e := newEnv(t)

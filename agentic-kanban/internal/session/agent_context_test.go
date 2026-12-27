@@ -31,6 +31,47 @@ func TestCodexContextKeepsSessionServerEnvReachable(t *testing.T) {
 	}
 }
 
+// Codex's shell snapshot sources user rc files (such as ~/.zshrc) that can
+// re-export GOPATH=~/.go after the sandbox environment is applied. Every
+// CacheEnv key set on the sandbox must be pinned through
+// shell_environment_policy.set so the sandbox's writable caches win, while
+// unrelated session variables stay out of .set.
+func TestCodexContextPinsSandboxCacheEnvOnly(t *testing.T) {
+	home := t.TempDir()
+	env := sandbox.CacheEnv(home)
+	env["GOPATH"] = filepath.Join(home, "custom-go")
+	env["KANBAN_API_URL"] = "http://127.0.0.1:7474"
+	sb := &sandbox.Sandbox{Spec: sandbox.Spec{Env: env}}
+	base := []string{"codex", "--sandbox", "danger-full-access", "--ask-for-approval", "never", "fix it"}
+
+	_, cmd, err := ConfigureAgent(sb, "codex", base, t.TempDir(), board.Director{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, k := range sandbox.CacheEnvKeys {
+		want := `shell_environment_policy.set.` + k + `="` + env[k] + `"`
+		if !slices.Contains(cmd, want) {
+			t.Errorf("codex launch = %q, missing %q", cmd, want)
+		}
+	}
+	for _, arg := range cmd {
+		if strings.HasPrefix(arg, "shell_environment_policy.set.KANBAN_") {
+			t.Errorf("unexpected non-cache variable pinned in codex launch: %q", arg)
+		}
+	}
+
+	// Restricted sandboxes without CacheEnv must not emit empty .set flags.
+	_, restrictedCmd, err := ConfigureAgent(&sandbox.Sandbox{Spec: sandbox.Spec{StateHome: t.TempDir()}}, "codex", base, t.TempDir(), board.Director{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, arg := range restrictedCmd {
+		if strings.HasPrefix(arg, "shell_environment_policy.set.") {
+			t.Errorf("restricted codex launch pinned cache env unexpectedly: %q", arg)
+		}
+	}
+}
+
 func TestAgyContextSettingsAreUnchanged(t *testing.T) {
 	cmd := harness.Get("agy").PTYCommand
 	sb := &sandbox.Sandbox{Spec: sandbox.Spec{Env: map[string]string{"EXAMPLE": "value"}}}

@@ -31,7 +31,7 @@ func ConfigureAgentWithModel(sb *sandbox.Sandbox, id string, cmd []string, dir s
 	}
 	switch id {
 	case "codex":
-		cmd = harness.CodexContextCommand(cmd, limits.AutocompactTokens, limits.LeanContextEnabled(), harness.CodexStateHome(sb.Spec.StateHome, sb.Spec.Env), dir)
+		cmd = harness.CodexContextCommand(cmd, limits.AutocompactTokens, limits.LeanContextEnabled(), harness.CodexStateHome(sb.Spec.StateHome, sb.Spec.Env), dir, sandbox.CacheEnvFrom(sb.Spec.Env))
 	case "opencode":
 		home := strings.TrimSpace(sb.Spec.Env["HOME"])
 		if home == "" {
