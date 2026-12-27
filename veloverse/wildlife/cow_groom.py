@@ -1,6 +1,8 @@
 """Guide layered hair ribbons along the fused hide; keep roots and tips on one skin."""
 
+from itertools import pairwise
 from math import cos, pi, sin, tau
+from random import Random
 
 import bmesh  # ty: ignore[unresolved-import]
 import bpy  # ty: ignore[unresolved-import]
@@ -21,6 +23,7 @@ class CoatedCow(Highland):
         self.card_start = len(self.points)
         self.normals = []
         self.strips = []
+        self.rear_strips = set()
         self.groom()
 
     def paint_uv(self):
@@ -83,13 +86,23 @@ class CoatedCow(Highland):
         # Discard complete strips, including the longer curved brow locks.
         if level == 1:
             edit.verts.ensure_lookup_table()
-            discard = [
-                edit.verts[j]
-                for i, (start, segments) in enumerate(self.strips)
-                if i % 3
-                for j in range(start, start + 2 * (segments + 1))
-            ]
-            self.strips = self.strips[::3]
+            keep = []
+            discard = []
+            for i, (start, segments) in enumerate(self.strips):
+                rear = start in self.rear_strips
+                verts = [edit.verts[j] for j in range(start, start + 2 * (segments + 1))]
+                # A third of the locks cannot close the rump. Keep two in three
+                # there and widen them over the gaps.
+                if (i % 3 == 1) if rear else i % 3:
+                    discard += verts
+                    continue
+                keep.append((start, segments))
+                if rear:
+                    for a, b in zip(verts[::2], verts[1::2], strict=True):
+                        grow = (b.co - a.co) * 0.3
+                        a.co -= grow
+                        b.co += grow
+            self.strips = keep
         else:
             self.strips = []
             discard = list({v for f in edit.faces if f.material_index for v in f.verts})
@@ -109,6 +122,10 @@ class CoatedCow(Highland):
         assert all(v.groups for v in mesh.vertices)
         return {"triangles": len(mesh.loop_triangles), "cards": len(self.strips)}
 
+    def crosswise(self, root, across):
+        """True for a rib lock on the rump, where rear() lays locks along the fall."""
+        return across == (1, 0, 0) and root.z > 0.85 and root.x < -0.53 + 0.05 * sin(90 * root.z)
+
     def card(self, centres, across, normal, width, tile, bone=None):
         start = len(self.points)
         # Round the bend over the poll instead of folding each strip at a right angle.
@@ -118,7 +135,6 @@ class CoatedCow(Highland):
             b = brow.lerp(bridge, 0.57)
             centres = [root, a, a.lerp(b, 0.5).lerp(brow, 0.63), b, bridge, end]
         segments = len(centres) - 1
-        self.strips.append((start, segments))
         direction = Vector(across).normalized()
         normal = Vector(normal).normalized()
         flip = direction.cross(centres[-1] - centres[0]).dot(normal) < 0
@@ -126,6 +142,9 @@ class CoatedCow(Highland):
             direction = -direction
         sway = self.rng.uniform(-0.105, 0.105)
         twist = self.rng.uniform(-0.46, 0.46)
+        if self.crosswise(centres[0], across):
+            return
+        self.strips.append((start, segments))
         for i, c in enumerate(centres):
             t = i / segments
             axis = (direction + normal * twist * t).normalized()
@@ -390,6 +409,109 @@ class CoatedCow(Highland):
                 choose([6, 7]),
                 "tail",
             )
+        first = len(self.strips)
+        self.rear()
+        self.rear_strips = {start for start, _ in self.strips[first:]}
+
+    def rear(self):
+        """Lay locks back and down over the hips, then feather the tail into its tassel."""
+        rng = Random(31)
+        rand = rng.uniform
+        hide = [f for f in self.faces[: self.parts["hoof"]] if self.points[f[0]].x < -0.39]
+        area = [
+            (self.points[f[1]] - self.points[f[0]])
+            .cross(self.points[f[2]] - self.points[f[0]])
+            .length
+            for f in hide
+        ]
+        roots = []
+        for f in rng.choices(hide, area, k=9000):
+            a, b, c = (self.points[j] for j in f[:3])
+            u, v = sorted((rng.random(), rng.random()))
+            p = a * u + b * (v - u) + c * (1 - v)
+            if p.x < -0.41 and p.z > 0.9 and all((p - q).length > 0.043 for q in roots):
+                roots.append(p)
+        # A few longer locks fall over the root of the tail.
+        cap = [Vector((-0.71 - 0.012 * i, 0.021 * (i % 5 - 2), 1.3)) for i in range(10)]
+        for p in roots + cap:
+            side = 1 if p.y > 0 else -1
+            step = rand(0.17, 0.27) / 3
+            sweep = rand(-0.85, -0.55)
+            sideways = side * rand(0.02, 0.3)
+            lean = rand(-0.2, 0.06)
+            lift = rand(0.015, 0.027) + (0.012 if p.z == 1.3 else 0)
+            lock = []
+            q, n = p, None
+            for i in range(4):
+                q, near = self.tree.find_nearest(q)[:2]
+                # Near the tail root the nearest skin can switch to the tail tube.
+                if n is None or near.dot(n) > 0.7:
+                    n = near
+                c = q + n * (-0.019 if not i else (lift + 0.004 * i) * (1 - 0.45 * ramp(n.z)))
+                if i > 1:
+                    c.z = min(c.z, lock[-1].z + 0.004)
+                lock.append(c)
+                # Back over the croup, but straight down the flank like the ribs.
+                flank = ramp(abs(n.y) * 1.25)
+                fall = Vector((sweep + (lean - sweep) * flank, sideways, -1))
+                along = (fall - n * fall.dot(n)).normalized()
+                if i == 1:
+                    normal, across = n, n.cross(along)
+                q = q + along * step
+            self.card(lock, across, normal, rand(0.078, 0.122), rng.choice([0, 1, 3, 4, 0, 3, 4]))
+        # Follow the bone from the tail head; locks lengthen towards the tassel.
+        spine = [
+            Vector(c)
+            for c in (
+                (-0.827, 0, 1.226),
+                (-0.91, 0, 1.17),
+                (-0.969, 0, 1.088),
+                (-0.996, 0, 0.932),
+                (-1.013, 0, 0.67),
+                (-1.017, 0.01, 0.4),
+                (-1.016, 0.024, 0.234),
+                (-1.016, 0.024, 0.02),
+            )
+        ]
+        reach = [0.0]
+        for a, b in pairwise(spine):
+            reach.append(reach[-1] + (b - a).length)
+
+        def at(s):
+            i = max(j for j in range(len(reach) - 1) if reach[j] <= max(s, 0))
+            return spine[i].lerp(spine[i + 1], min(1, (s - reach[i]) / (reach[i + 1] - reach[i])))
+
+        for row in range(20):
+            s = -0.03 + 0.047 * row
+            full = ramp((s - 0.4) / 0.4)
+            for i in range(4):
+                a = tau * (i + 0.5 * (row % 2) + rand(-0.13, 0.13)) / 4
+                length = rand(0.105, 0.15) + full * rand(0.1, 0.17)
+                puff = 0.007 + full * rand(0.012, 0.062)
+                lock = []
+                for j in range(4):
+                    t = j / 3
+                    c = at(s + t * length)
+                    along = (at(s + t * length + 0.02) - at(s + t * length - 0.02)).normalized()
+                    out = Vector((-1, 0, 0)) - along * -along.x
+                    out = out.normalized() * cos(a) + Vector((0, 1, 0)) * sin(a)
+                    radius = 0.023 + 0.015 * ramp((0.36 - s) / 0.3)
+                    c = c + out * (radius + (puff * sin(t * 2.4) if j else -0.008))
+                    if row < 3:
+                        # The bone starts above the skin; seat these on the tail head.
+                        q, n, _, gap = self.tree.find_nearest(c)
+                        c = q + n * (min(gap, 0.026) if j else -0.012)
+                    lock.append(c)
+                    if j == 1:
+                        normal, across = out, out.cross(along)
+                self.card(
+                    lock,
+                    across,
+                    normal,
+                    rand(0.052, 0.07) + 0.03 * full,
+                    rng.choice([0, 2, 3, 4] if row < 11 else [0, 1, 3, 6]),
+                    "tail",
+                )
 
     def drop(self, p, normal, length, width, lean, tile, bone=None):
         normal = Vector(normal)

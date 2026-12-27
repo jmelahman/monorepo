@@ -60,6 +60,19 @@ second builds M_N and M_NHair, assigns the two slots, imports the reduced
 meshes, sets screen sizes and names SK_N and A_N_<take> in each subfolder.
 Keep scripts/ue_lib.py beside the importer. This is not a placement script.
 
+## Cow and calf from behind
+
+`CoatedCow.rear()` lays the locks over the hips, rump and tail; the crosswise
+topline locks stop in front of the hips because they are edge-on from behind.
+Judge them at rider eye height, and count the bare hide:
+
+    blender -b --factory-startup -P wildlife/cow_review.py -- PICTURES OUT Cow
+    blender -b --factory-startup -P wildlife/cow_review.py -- PICTURES OUT Cow --coverage
+
+Coverage paints locks green and bare hide red, and prints the red share. Add
+`--lod1` for the reduced mesh, `--clip Graze` for a pose and `--views rear,side`
+for some views only. Use stem `Calf` for the calf.
+
 ## Highland calf (separate review export, not in the importer)
 
 Use the Blender commands above with `wildlife/calf.py` instead of

@@ -8,9 +8,8 @@ from mathutils import Vector  # ty: ignore[unresolved-import]
 from veloverse.wildlife.fauna import args, out, scene
 
 
-def portraits(animal, level):
-    before = set(scene.objects)
-    prefix = animal.name
+def stage():
+    """Sun, sky, pasture and a 50 mm camera. The caller removes the added objects."""
     scene.render.engine = "CYCLES"
     draft = "--draft" in args
     scene.cycles.samples = 3 if draft else 10
@@ -67,12 +66,23 @@ def portraits(animal, level):
     cam = scene.camera = bpy.context.object
     cam.data.lens = 50
 
+    return cam
+
+
+def aim(cam, height, distance, angle, eye=1.55):
+    """Frame the animal. Angle 0 is its right side, pi / 2 the front, -pi / 2 the rear."""
+    target = Vector((0.1, 0, height))
+    cam.location = target + Vector((sin(angle) * distance, -cos(angle) * distance, eye - height))
+    cam.rotation_euler = (target - cam.location).to_track_quat("-Z", "Y").to_euler()
+
+
+def portraits(animal, level):
+    before = set(scene.objects)
+    prefix = animal.name
+    cam = stage()
+
     def shot(label, distance, angle):
-        target = Vector((0.1, 0, height))
-        cam.location = target + Vector(
-            (sin(angle) * distance, -cos(angle) * distance, 1.55 - height)
-        )
-        cam.rotation_euler = (target - cam.location).to_track_quat("-Z", "Y").to_euler()
+        aim(cam, height, distance, angle)
         scene.render.filepath = str(out / f"{prefix}_{label}_{distance}m.png")
         bpy.ops.render.render(write_still=True)
 

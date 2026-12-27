@@ -33,9 +33,11 @@ class Calf(CalfBase):
     def groom(self):
         # Collect the long-coat guides before thinning; retain extra head detail.
         self.guides = []
+        self.rear_guides = []
         super().groom()
         self.guides.sort(key=lambda g: self.rng.random() * (0.68 if g[-1] == "head" else 1))
-        self.guides = self.guides[:1680]
+        self.guides = [g for g in self.guides if not self.crosswise(g[0][0], g[1])]
+        self.guides = self.guides[: 1680 - len(self.rear_guides)]
         # Stagger rings around each cannon, sampling the knee and hock on the
         # actual hide. Blend the upper roots into the thigh as the leg folds.
         rand = self.rng.uniform
@@ -57,13 +59,16 @@ class Calf(CalfBase):
                             rand(-0.02, 0.02),
                             self.rng.choice([1, 4, 6, 7]),
                         )
-        for centres, across, normal, width, tile, bone in self.guides:
+        first = len(self.strips) + len(self.guides)
+        for centres, across, normal, width, tile, bone in self.guides + self.rear_guides:
             root = centres[0]
             leg = root.z < 0.55 and abs(root.x) > 0.32
             puff = Vector(normal).normalized() * (0.010 if leg else 0.017)
             length = 0.78 if leg else 0.62
             if bone == "tail":
                 length = 1
+            elif len(self.strips) >= first:
+                length = 0.86
             lock = [root.lerp(c, length) + puff * sin(i * 0.93) for i, c in enumerate(centres)]
             if bone == "head" and across == (0, 1, 0):
                 # Stay over the crown. Only crop the fringe below the brow.
@@ -71,6 +76,12 @@ class Calf(CalfBase):
             else:
                 lock = [lock[0], lock[1].lerp(lock[2], 0.5), lock[3]]
             CoatedCow.card(self, lock, across, normal, width * (1.06 if leg else 1.15), tile, bone)
+        self.rear_strips = {start for start, _ in self.strips[first:]}
+
+    def rear(self):
+        guides, self.guides = self.guides, self.rear_guides
+        super().rear()
+        self.guides = guides
 
     def card(self, centres, across, normal, width, tile, bone=None):
         if bone not in self.feet:
