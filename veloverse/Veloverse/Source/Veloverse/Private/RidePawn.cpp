@@ -2515,10 +2515,10 @@ void ARidePawn::RefreshSharedRoutes()
 	for (const FWorkshopItem& Item : Items)
 	{
 		const FTCHARToUTF8 FolderUtf8(*Item.Folder);
-		const std::filesystem::path FolderPath(
+		const std::filesystem::path ItemFolder(
 		    std::u8string_view(reinterpret_cast<const char8_t*>(FolderUtf8.Get()),
 		                       static_cast<std::size_t>(FolderUtf8.Length())));
-		RawItems.push_back({FolderPath, std::string(TCHAR_TO_UTF8(*Item.Title))});
+		RawItems.push_back({ItemFolder, std::string(TCHAR_TO_UTF8(*Item.Title))});
 	}
 	const FString HereMapId = CurrentMapId();
 	const Veloverse::FRoadNetwork* HereRoads = Routes.IsValidIndex(0) ? &RoadNetwork() : nullptr;
