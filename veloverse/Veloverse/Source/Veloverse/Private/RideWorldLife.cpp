@@ -301,6 +301,7 @@ void URideWorldLife::Init(UWorld* World, ARidePawn* Owner, const FVector& Initia
 	ScannedPropSources.Reset();
 	Clock = 0.0;
 	FrameCounter = 0;
+	SurfaceProbeCursor = 0;
 	SurfaceProbeAccum = 0.0;
 	LogAccum = 0.0;
 	QualityCheckAccum = 0.0;
@@ -597,8 +598,12 @@ void URideWorldLife::ProbePromenadeHeights(UWorld* World, ARidePawn* Owner, cons
 	FCollisionQueryParams Params(SCENE_QUERY_STAT(LakefrontSlabZ), false, Owner);
 	int32 Probed = 0;
 	constexpr int32 Stride = 5; // probe every 10 m and interpolate the intermediate samples
-	for (size_t I = 0; I < Samples.size() && Probed < 4; I += Stride)
+	const size_t SlotCount = (Samples.size() + Stride - 1) / Stride;
+	size_t Slot = SurfaceProbeCursor % SlotCount;
+	for (size_t Checked = 0; Checked < SlotCount && Probed < 4; ++Checked)
 	{
+		const size_t I = Slot * Stride;
+		Slot = (Slot + 1) % SlotCount;
 		FSample& S = Samples[I];
 		if (S.bSurfaceConfirmed)
 		{
@@ -636,6 +641,7 @@ void URideWorldLife::ProbePromenadeHeights(UWorld* World, ARidePawn* Owner, cons
 		}
 		++Probed;
 	}
+	SurfaceProbeCursor = Slot;
 }
 
 void URideWorldLife::BuildPools(ARidePawn* Owner, const FQualityConfig& Cfg)
@@ -718,6 +724,7 @@ void URideWorldLife::ClearLakefront()
 	}
 	CyclistPool.Reset();
 	LakefrontSim.Reset();
+	SurfaceProbeCursor = 0;
 	bWaterSideResolved = false;
 }
 
@@ -892,6 +899,7 @@ bool URideWorldLife::DiscoverComponent(UInstancedStaticMeshComponent* Comp, ULev
 	{
 		if (G.Comp.Get() == Comp)
 		{
+			// Re-streamed cell: reuse the rest transforms cached on first sight so motion never accumulates.
 			G.bActive = true;
 			G.Level = Level;
 			return bPropsAdded;
@@ -1023,19 +1031,23 @@ void URideWorldLife::BuildBirdMesh(UProceduralMeshComponent* Comp, float Wingspa
 	const float MidZ = WingLift * HalfSpan * 0.22f + 4.f;
 	const float TipZ = WingLift * HalfSpan * 0.44f - 2.f;
 
+	// Crisp 6-triangle gull silhouette: fuselage + inner/outer swept wings on both sides.
 	TArray<FVector> Verts = {
-		FVector(BodyLen * 0.55f, 0.f, 0.f),
-		FVector(-BodyLen * 0.45f, 0.f, 0.f),
-		FVector(BodyLen * 0.12f, -MidSpan, MidZ),
-		FVector(-BodyLen * 0.18f, -MidSpan, MidZ),
-		FVector(-BodyLen * 0.10f, -HalfSpan, TipZ),
-		FVector(BodyLen * 0.12f, MidSpan, MidZ),
-		FVector(-BodyLen * 0.18f, MidSpan, MidZ),
-		FVector(-BodyLen * 0.10f, HalfSpan, TipZ),
+		FVector(BodyLen * 0.55f, 0.f, 0.f),                  // 0 nose
+		FVector(-BodyLen * 0.45f, 0.f, 0.f),                 // 1 tail
+		FVector(BodyLen * 0.12f, -MidSpan, MidZ),            // 2 left elbow front
+		FVector(-BodyLen * 0.18f, -MidSpan, MidZ),           // 3 left elbow back
+		FVector(-BodyLen * 0.10f, -HalfSpan, TipZ),          // 4 left wingtip
+		FVector(BodyLen * 0.12f, MidSpan, MidZ),             // 5 right elbow front
+		FVector(-BodyLen * 0.18f, MidSpan, MidZ),            // 6 right elbow back
+		FVector(-BodyLen * 0.10f, HalfSpan, TipZ),           // 7 right wingtip
 	};
+	// Double-sided triangles so birds read cleanly from below against bright sky.
 	TArray<int32> Tris = {
-		0, 2, 3, 0, 3, 1, 2, 4, 3, 0, 3, 2, 0, 1, 3, 2, 3, 4,
-		0, 6, 5, 0, 1, 6, 5, 6, 7, 0, 5, 6, 0, 6, 1, 5, 7, 6,
+		0, 2, 3,  0, 3, 1,  2, 4, 3, // left wing top
+		0, 3, 2,  0, 1, 3,  2, 3, 4, // left wing bottom
+		0, 6, 5,  0, 1, 6,  5, 6, 7, // right wing top
+		0, 5, 6,  0, 6, 1,  5, 7, 6, // right wing bottom
 	};
 	TArray<FVector> Normals;
 	Normals.Init(FVector(0.f, 0.f, 1.f), Verts.Num());
@@ -1101,7 +1113,7 @@ void URideWorldLife::Tick(float Dt, const FVector& RiderLoc, bool bCoastal)
 			continue;
 		}
 		const float DistSq2D = FVector::DistSquaredXY(B.Center, RiderLoc);
-		if (DistSq2D > 160000.f * 160000.f)
+		if (DistSq2D > 160000.f * 160000.f) // > 1.6 km away -> drift flock center to rider's region
 		{
 			const float Az = static_cast<float>(I) * 1.17f + T * 0.05f;
 			const float Rad = 7000.f + (I % 5) * 4000.f;
@@ -1113,10 +1125,13 @@ void URideWorldLife::Tick(float Dt, const FVector& RiderLoc, bool bCoastal)
 		const float ThermalZ = 220.f * FMath::Sin(T * 0.25f + I * 0.9f);
 		const float Z = FMath::Max(RiderLoc.Z, 0.f) + B.Altitude + ThermalZ;
 
+		// Tangent heading + natural bank into the turn.
 		const float Dir = B.AngularSpeed >= 0.f ? 1.f : -1.f;
 		const float YawDeg = FMath::RadiansToDegrees(B.Angle + Dir * HALF_PI);
 		const float BankDeg = -Dir * (14.f + 6.f * FMath::Sin(T * 0.4f + I));
 		B.Mesh->SetWorldLocationAndRotation(FVector(X, Y, Z), FRotator(0.f, YawDeg, BankDeg));
+
+		// Alternate 3 seconds of smooth wingbeats with ~8 seconds of thermal gliding.
 
 		const float Cycle = FMath::Fmod(T + B.GlideCycle, 11.f);
 		const float FlapEnv = Cycle < 3.0f ? FMath::Sin(Cycle / 3.0f * PI) : 0.f;

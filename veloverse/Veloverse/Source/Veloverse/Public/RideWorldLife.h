@@ -115,6 +115,7 @@ private:
 	bool bLogLife = false;
 	int32 QualityTier = -1;
 	uint64 FrameCounter = 0;
+	size_t SurfaceProbeCursor = 0;
 	double SurfaceProbeAccum = 0.0;
 	double LogAccum = 0.0;
 	double QualityCheckAccum = 0.0;

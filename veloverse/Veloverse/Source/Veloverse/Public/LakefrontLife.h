@@ -71,7 +71,6 @@ struct FQualityConfig
 	int Tier = 1; // 0 Low, 1 Medium, 2+ High/Epic
 	int MaxVisibleWalkers = 16;
 	int MaxVisibleCyclists = 6;
-	int MaxStanding = 8;
 	double CullEnterM = 145.0;
 	double CullExitM = 165.0;
 	double ShadowDistM = 55.0;
@@ -83,13 +82,13 @@ inline FQualityConfig QualityConfig(int OverallQuality)
 {
 	if (OverallQuality <= 0)
 	{
-		return {0, 6, 2, 3, 95.0, 112.0, 0.0, 110.0, 340.0};
+		return {0, 6, 2, 95.0, 112.0, 0.0, 110.0, 340.0};
 	}
 	if (OverallQuality == 1)
 	{
-		return {1, 16, 6, 8, 145.0, 165.0, 55.0, 58.0, 155.0};
+		return {1, 16, 6, 145.0, 165.0, 55.0, 58.0, 155.0};
 	}
-	return {2, 24, 10, 12, 185.0, 205.0, 70.0, 46.0, 115.0};
+	return {2, 24, 10, 185.0, 205.0, 70.0, 46.0, 115.0};
 }
 
 struct FSample
@@ -611,10 +610,14 @@ public:
 
 	void RemovePropsFromSource(uint64_t SourceKey)
 	{
+		const size_t Before = Props.size();
 		Props.erase(std::remove_if(Props.begin(), Props.end(),
 		                           [SourceKey](const FPropObstacle& P) { return P.SourceKey == SourceKey; }),
 		            Props.end());
-		RebuildStandingAgents();
+		if (Props.size() != Before)
+		{
+			RebuildStandingAgents();
+		}
 	}
 
 	// Call after discovering a batch of props (or streaming in a cell) to refresh standing spots
@@ -669,12 +672,13 @@ public:
 			return true;
 		};
 
-		int NextId = 10000;
-		for (size_t I = 0; I < Benches.size() && static_cast<int>(StandingSpots.size()) < Quality.MaxStanding; ++I)
+		// Derive identity, pick, outfit and yaw from each bench's own arc-length position (rounded to
+		// 0.5 m) so streaming other benches in or out never shifts or alters existing spectators.
+		// No MaxStanding cap here: the visible pool already bounds what is drawn near the rider.
+		for (const FPropObstacle* B : Benches)
 		{
-			const FPropObstacle* B = Benches[I];
-			// Deterministic pick so not every single bench has a person standing beside it.
-			if (Hash01(static_cast<uint32_t>(I + 17), 31) > 0.65)
+			const uint32_t BenchKey = static_cast<uint32_t>(std::max<long long>(0, std::llround(B->S * 2.0)));
+			if (Hash01(BenchKey, 31) > 0.65)
 			{
 				continue;
 			}
@@ -689,14 +693,14 @@ public:
 					Spot.SourceKey = B->SourceKey;
 					Spot.S = CandS;
 					Spot.OffsetM = CandOff;
-					Spot.YawOffsetDeg = (Hash01(static_cast<uint32_t>(I + 5), 47) - 0.5) * 32.0;
+					Spot.YawOffsetDeg = (Hash01(BenchKey, 47) - 0.5) * 32.0;
 					StandingSpots.push_back(Spot);
 
 					FAgent A;
-					A.Id = NextId++;
+					A.Id = 100000 + static_cast<int>(BenchKey & 0x7FFFFFU);
 					A.Kind = EAgentKind::Standing;
 					A.GroupId = A.Id;
-					A.OutfitIdx = static_cast<int>(HashU32(static_cast<uint32_t>(I * 13 + 7)) % 4U);
+					A.OutfitIdx = static_cast<int>(HashU32(BenchKey * 13U + 7U) % 4U);
 					A.Dir = 0;
 					A.S = Spot.S;
 					A.BaseOffsetM = Spot.OffsetM;
@@ -709,9 +713,8 @@ public:
 				}
 			}
 		}
-		// Refresh partner indices and pre-fold any pairs starting beside newly added props/standing spots.
+		// Refresh partner indices only; do not snap already-moving walkers when levels stream.
 		RepairPartnerIndices();
-		SnapInitialOffsets();
 	}
 
 	// Advances all virtual agents by Dt seconds. RiderPos is in metres (for out-of-sight wraps).
@@ -775,15 +778,17 @@ public:
 			}
 			if (A.S > MaxS)
 			{
-				const FPoint3 WrapPos = Corridor.PointAt(A.S, A.BaseOffsetM);
-				if (DistXY(WrapPos, RiderPos) > Quality.CullExitM + 10.0)
+				const double SafeDist = Quality.CullExitM + 10.0;
+				const FPoint3 LeavePos = Corridor.PointAt(A.S, A.BaseOffsetM);
+				const FPoint3 EnterPos = Corridor.PointAt(MinS, A.BaseOffsetM);
+				if (DistXY(LeavePos, RiderPos) > SafeDist && DistXY(EnterPos, RiderPos) > SafeDist)
 				{
 					A.S = MinS + (A.S - MaxS);
 					A.bOutOfBounds = false;
 				}
 				else
 				{
-					// Rider is right at the outer junction end: bounce back cleanly instead of popping.
+					// Either end is within view: turn back cleanly instead of popping beside the rider.
 					A.S = MaxS;
 					A.Dir = -1;
 					if (A.Kind == EAgentKind::Walker)
@@ -798,8 +803,10 @@ public:
 			}
 			else if (A.S < MinS)
 			{
-				const FPoint3 WrapPos = Corridor.PointAt(A.S, A.BaseOffsetM);
-				if (DistXY(WrapPos, RiderPos) > Quality.CullExitM + 10.0)
+				const double SafeDist = Quality.CullExitM + 10.0;
+				const FPoint3 LeavePos = Corridor.PointAt(A.S, A.BaseOffsetM);
+				const FPoint3 EnterPos = Corridor.PointAt(MaxS, A.BaseOffsetM);
+				if (DistXY(LeavePos, RiderPos) > SafeDist && DistXY(EnterPos, RiderPos) > SafeDist)
 				{
 					A.S = MaxS - (MinS - A.S);
 					A.bOutOfBounds = false;
@@ -1165,6 +1172,7 @@ private:
 		RepairPartnerIndices();
 		bPopulated = true;
 		RebuildStandingAgents();
+		SnapInitialOffsets();
 	}
 
 	FCorridor Corridor;

@@ -143,7 +143,6 @@ void TestQualityTiers()
 	assert(Med.MaxVisibleWalkers < High.MaxVisibleWalkers);
 	assert(Low.MaxVisibleCyclists < Med.MaxVisibleCyclists);
 	assert(Med.MaxVisibleCyclists < High.MaxVisibleCyclists);
-	assert(Low.MaxStanding < Med.MaxStanding);
 	assert(Low.CullEnterM < Med.CullEnterM && Med.CullEnterM < High.CullEnterM);
 	assert(Low.ShadowDistM == 0.0 && Med.ShadowDistM > 0.0);
 	assert(Low.CullExitM > Low.CullEnterM);
@@ -318,6 +317,201 @@ void TestClearanceVarietyAndNoOverlap()
 	assert(Sim.GetStandingSpots().empty());
 }
 
+void TestStandingStabilityAcrossStreaming()
+{
+	FCorridor C;
+	assert(C.Build(ExtractStitchedPath(MakeLakefrontNet())));
+	C.SetWaterSide(-1.0);
+	FSimulation Sim;
+	assert(Sim.Init(C, QualityConfig(1)));
+
+	// Source 10 is an earlier cell; source 20 holds later benches.
+	for (double S : {80.0, 126.0, 172.0})
+	{
+		const FPoint3 B = C.PointAt(S, 3.80);
+		assert(Sim.AddProp(EPropKind::Bench, 10, B.X, B.Y, 1.55, 0.50));
+	}
+	for (double S : {320.0, 366.0, 412.0, 458.0, 504.0, 550.0, 596.0})
+	{
+		const FPoint3 B = C.PointAt(S, 3.80);
+		assert(Sim.AddProp(EPropKind::Bench, 20, B.X, B.Y, 1.55, 0.50));
+	}
+	Sim.RebuildStandingAgents();
+
+	auto SnapshotFarStanding = [&]()
+	{
+		std::vector<FAgent> Out;
+		for (const FAgent& A : Sim.GetAgents())
+		{
+			if (A.Kind == EAgentKind::Standing && A.S > 250.0)
+			{
+				Out.push_back(A);
+			}
+		}
+		std::sort(Out.begin(), Out.end(), [](const FAgent& A, const FAgent& B) { return A.Id < B.Id; });
+		return Out;
+	};
+
+	const std::vector<FAgent> Before = SnapshotFarStanding();
+	assert(!Before.empty());
+
+	// Stream out earlier cell 10 and confirm every surviving spectator keeps id, place, yaw and outfit.
+	Sim.RemovePropsFromSource(10);
+	const std::vector<FAgent> AfterRemove = SnapshotFarStanding();
+	assert(AfterRemove.size() == Before.size());
+	for (size_t I = 0; I < Before.size(); ++I)
+	{
+		assert(AfterRemove[I].Id == Before[I].Id);
+		assert(std::abs(AfterRemove[I].S - Before[I].S) < 1e-6);
+		assert(std::abs(AfterRemove[I].CurrentOffsetM - Before[I].CurrentOffsetM) < 1e-6);
+		assert(std::abs(AfterRemove[I].LookYawDeg - Before[I].LookYawDeg) < 1e-6);
+		assert(AfterRemove[I].OutfitIdx == Before[I].OutfitIdx);
+	}
+
+	// Stream cell 10 back in and confirm again.
+	for (double S : {80.0, 126.0, 172.0})
+	{
+		const FPoint3 B = C.PointAt(S, 3.80);
+		assert(Sim.AddProp(EPropKind::Bench, 10, B.X, B.Y, 1.55, 0.50));
+	}
+	Sim.RebuildStandingAgents();
+	const std::vector<FAgent> AfterReadd = SnapshotFarStanding();
+	assert(AfterReadd.size() == Before.size());
+	for (size_t I = 0; I < Before.size(); ++I)
+	{
+		assert(AfterReadd[I].Id == Before[I].Id);
+		assert(std::abs(AfterReadd[I].S - Before[I].S) < 1e-6);
+		assert(std::abs(AfterReadd[I].CurrentOffsetM - Before[I].CurrentOffsetM) < 1e-6);
+		assert(std::abs(AfterReadd[I].LookYawDeg - Before[I].LookYawDeg) < 1e-6);
+		assert(AfterReadd[I].OutfitIdx == Before[I].OutfitIdx);
+	}
+}
+
+void TestFarBenchGetsStandingAgent()
+{
+	FCorridor C;
+	assert(C.Build(ExtractStitchedPath(MakeLakefrontNet())));
+	C.SetWaterSide(-1.0);
+	FSimulation Sim;
+	assert(Sim.Init(C, QualityConfig(0))); // Low tier (previously capped at 3)
+
+	// Place benches across the full ~2000 m corridor; far benches near the end must still be populated.
+	for (double S = 60.0; S < C.Length() - 60.0; S += 46.0)
+	{
+		const FPoint3 B = C.PointAt(S, 3.80);
+		assert(Sim.AddProp(EPropKind::Bench, 50, B.X, B.Y, 1.55, 0.50));
+	}
+	Sim.RebuildStandingAgents();
+
+	int FarCount = 0;
+	for (const FAgent& A : Sim.GetAgents())
+	{
+		if (A.Kind == EAgentKind::Standing && A.S > C.Length() * 0.7)
+		{
+			++FarCount;
+		}
+	}
+	assert(Sim.GetStandingSpots().size() > 8);
+	assert(FarCount >= 2);
+}
+
+void TestNoLateralSnapAfterRebuild()
+{
+	FCorridor C;
+	assert(C.Build(ExtractStitchedPath(MakeLakefrontNet())));
+	C.SetWaterSide(-1.0);
+	FSimulation Sim;
+	assert(Sim.Init(C, QualityConfig(1)));
+
+	const FPoint3 Rider = C.PointAt(1000.0, 0.0);
+	for (int Step = 0; Step < 20; ++Step)
+	{
+		Sim.Tick(0.1, Rider);
+	}
+
+	// Snapshot active walkers, stream in a dense row of benches right across the promenade,
+	// rebuild standing spots, and verify no existing walker snaps sideways (> 2 m/s).
+	auto WalkerOffsets = [&]()
+	{
+		std::vector<std::pair<int, double>> Out;
+		for (const FAgent& A : Sim.GetAgents())
+		{
+			if (A.Kind == EAgentKind::Walker)
+			{
+				Out.push_back({A.Id, A.CurrentOffsetM});
+			}
+		}
+		return Out;
+	};
+
+	const auto BeforeRebuild = WalkerOffsets();
+	for (double S = 100.0; S < C.Length() - 100.0; S += 40.0)
+	{
+		const FPoint3 B = C.PointAt(S, 3.80);
+		Sim.AddProp(EPropKind::Bench, 77, B.X, B.Y, 1.55, 0.50);
+	}
+	Sim.RebuildStandingAgents();
+	const auto ImmediatelyAfter = WalkerOffsets();
+	assert(ImmediatelyAfter.size() == BeforeRebuild.size());
+	for (size_t I = 0; I < BeforeRebuild.size(); ++I)
+	{
+		assert(ImmediatelyAfter[I].first == BeforeRebuild[I].first);
+		assert(std::abs(ImmediatelyAfter[I].second - BeforeRebuild[I].second) < 1e-9);
+	}
+
+	// Advance one 0.1 s step: every non-partner walker moves at most 2.0 m/s sideways (<= 0.20 m/step).
+	const double Dt = 0.1;
+	Sim.Tick(Dt, Rider);
+	const auto AfterTick = WalkerOffsets();
+	for (size_t I = 0; I < BeforeRebuild.size(); ++I)
+	{
+		const FAgent& A = Sim.GetAgents()[I];
+		if (A.Kind == EAgentKind::Walker && !A.bPartner)
+		{
+			assert(std::abs(AfterTick[I].second - BeforeRebuild[I].second) <= 2.0 * Dt + 1e-6);
+		}
+	}
+
+	// Removing an unknown source must not trigger any change.
+	const auto BeforeNoop = WalkerOffsets();
+	Sim.RemovePropsFromSource(99999);
+	assert(WalkerOffsets() == BeforeNoop);
+}
+
+void TestWrapChecksBothEnds()
+{
+	FCorridor C;
+	assert(C.Build(ExtractStitchedPath(MakeLakefrontNet())));
+	C.SetWaterSide(-1.0);
+	FSimulation Sim;
+	assert(Sim.Init(C, QualityConfig(1)));
+
+	// Place the rider near the MinS destination end while agents reach MaxS (far from the rider).
+	// No agent may wrap into the rider's cull distance at MinS.
+	const double SafeDist = QualityConfig(1).CullExitM + 10.0;
+	const FPoint3 RiderNearStart = C.PointAt(EndMarginM + 5.0, 0.0);
+	for (int Step = 0; Step < 2500; ++Step)
+	{
+		const std::vector<FAgent> Before = Sim.GetAgents();
+		Sim.Tick(0.1, RiderNearStart);
+		const std::vector<FAgent>& After = Sim.GetAgents();
+		for (size_t I = 0; I < Before.size(); ++I)
+		{
+			if (Before[I].Kind == EAgentKind::Standing || Before[I].bPartner)
+			{
+				continue;
+			}
+			const double BeforeD = DistXY(C.PointAt(Before[I].S, Before[I].CurrentOffsetM), RiderNearStart);
+			const double AfterD = DistXY(C.PointAt(After[I].S, After[I].CurrentOffsetM), RiderNearStart);
+			if (BeforeD > SafeDist)
+			{
+				// Never teleport directly inside the rider's safe radius from far away.
+				assert(AfterD > SafeDist - 2.0);
+			}
+		}
+	}
+}
+
 void TestCullingHysteresisAndPrediction()
 {
 	FCorridor C;
@@ -390,6 +584,10 @@ int main()
 	TestCorridorProjectionAndWaterSide();
 	TestQualityTiers();
 	TestClearanceVarietyAndNoOverlap();
+	TestStandingStabilityAcrossStreaming();
+	TestFarBenchGetsStandingAgent();
+	TestNoLateralSnapAfterRebuild();
+	TestWrapChecksBothEnds();
 	TestCullingHysteresisAndPrediction();
 	TestEndBounceNearRider();
 	std::cout << "lakefront_life_test: ok\n";
