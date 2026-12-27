@@ -944,9 +944,10 @@ def far_trees_band(rng, x, y, h, slope, d, forest, snow_w, whole):
     ]
 
 
-def paint_and_trees(plan, h, dist, cut, paved):
+def paint_and_trees(plan, h, dist, cut, paved, tree_h, tree_cut):
     """Writes each layer's .r8 band by band; returns the trees and the preview's colours. `paved`
-    (uint8, 1 for the city's paving) is Verge and grows no tree."""
+    (uint8, 1 for the city's paving) is Verge and grows no tree. The trees are planted on
+    `tree_h` and `tree_cut`, the ground without the lakefront's beaches."""
 
     def unpaved(trees):
         if not trees:
@@ -993,7 +994,14 @@ def paint_and_trees(plan, h, dist, cut, paved):
         near_rng = np.random.default_rng([SEED + 100, r0, 0])
         far_rng = np.random.default_rng([SEED + 100, r0, 1])
         snow_w = w.get("snow", np.zeros_like(hb))
-        band = (x, y, hb, slope, db, layers["Forest"], snow_w, (h, dist))
+        forest = layers["Forest"]
+        if not np.array_equal(h[a:b], tree_h[a:b]):
+            gy, gx = np.gradient(tree_h[a:b], SPACING)
+            slope = np.hypot(gx, gy)[r0 - a : r0 - a + (r1 - r0)]
+            hb = tree_h[r0:r1]
+            stepped = paint_band(x, y, hb, slope, db, w, inland, tree_cut[r0:r1])
+            forest = stepped["Forest"] * (1.0 - pb)
+        band = (x, y, hb, slope, db, forest, snow_w, (tree_h, dist))
         stems += unpaved(trees_band(near_rng, *band))
         far += unpaved(far_trees_band(far_rng, *band))
         print(f"band {r0 // BAND + 1}/{math.ceil(RES / BAND)}: {len(stems)} trees", flush=True)
@@ -1742,6 +1750,17 @@ def deck_rails(net, raise_by):
 REVET_IN = 7.4
 REVET_OUT = 40.0
 REVET_CUT = 4.6
+# From BEACH_FROM out to REVET_OUT the cut eases back up to the ground that was there, so land
+# left past REVET_OUT (the East Lakefront's islets, the lighthouse's) meets the channel in a
+# beach. A step there showed the 7 m grid as square teeth (26 Dec).
+BEACH_FROM = 24.0
+SCRAP_M2 = 300.0  # smaller detached pieces the cut leaves are sunk
+# The lighthouse (where make_features' lighthouse_spot stands it) is 44 m from the path, its
+# tower over the step: within LIGHT_KEEP m of it the cut stays a step, so the ground under it and
+# its height don't move, easing into the beach by LIGHT_EASE m.
+LIGHTHOUSE_AT = (3381.0, 2233.0)
+LIGHT_KEEP = 10.0
+LIGHT_EASE = 45.0
 REVET_WALK = 1.7  # m from the road's centre: where the promenade starts (revetment()'s 1.7)
 
 
@@ -1812,10 +1831,12 @@ def drop_specks(h):
     print(f"specks: {int(specks.sum())} lone land texels sunk", flush=True)
 
 
-def lakefront_cut(h, xyz, gravel):
+def lakefront_cut(h, xyz, gravel, cut=None, lift=None):
     """Cuts the ground on the run's water side, REVET_IN..REVET_OUT m out, to REVET_CUT m under
-    the road (see REVET_IN), and marks the promenade and steps from the road's edge out in
-    `gravel`: grass and bushes grew up through the concrete (the user, 30 Nov)."""
+    the road (see REVET_IN and BEACH_FROM). Marks the promenade and steps from the road's edge
+    out in `gravel`: grass and bushes grew up through the concrete (the user, 30 Nov). Marks the
+    cut samples in `cut`, and adds to `lift` how far the beach stands over a plain step
+    (paint_and_trees plants on the step)."""
     side = water_side(h, xyz)
     d = np.gradient(xyz[:, :2], axis=0)
     d = d / np.maximum(np.hypot(*d.T), 1e-6)[:, None]
@@ -1829,7 +1850,21 @@ def lakefront_cut(h, xyz, gravel):
     inside = shapely.contains_xy(band, px, py)
     _, k = cKDTree(xyz[:, :2]).query(np.column_stack([px[inside], py[inside]]))
     sub = h[r0:r1, c0:c1]
-    sub[inside] = np.minimum(sub[inside], xyz[k, 2] - REVET_CUT)
+    floor = xyz[k, 2] - REVET_CUT
+    out = shapely.distance(shapely.LineString(xyz[:, :2]), shapely.points(px[inside], py[inside]))
+    rise = np.clip((out - BEACH_FROM) / (REVET_OUT - BEACH_FROM), 0.0, 1.0)
+    old = sub[inside]
+    beach = np.minimum(old, floor + np.maximum(old - floor, 0.0) * rise)
+    step = np.where(out < REVET_OUT, np.minimum(old, floor), old)
+    light = np.hypot(px[inside] - LIGHTHOUSE_AT[0], py[inside] - LIGHTHOUSE_AT[1])
+    ease = np.clip((light - LIGHT_KEEP) / (LIGHT_EASE - LIGHT_KEEP), 0.0, 1.0)
+    sub[inside] = step + (beach - step) * ease
+    if lift is not None:
+        up = lift[r0:r1, c0:c1]
+        stepped = np.where(out < REVET_OUT, np.minimum(old - up[inside], floor), old - up[inside])
+        up[inside] = sub[inside] - stepped
+    if cut is not None:
+        cut[r0:r1, c0:c1][inside] = True
     edge = xyz[:, :2] + right * REVET_WALK
     paved = shapely.Polygon(np.vstack([edge, outer[::-1]])).buffer(0)
     pin = shapely.contains_xy(paved, px, py)
@@ -1837,6 +1872,29 @@ def lakefront_cut(h, xyz, gravel):
     g[pin] = 1
     print(f"lakefront cut: {int(inside.sum())} samples", flush=True)
     return side
+
+
+def drop_scraps(h, cut):
+    """Sinks the pieces of land a lakefront cut leaves detached: any lying wholly in the cut (a
+    bar of beach with no ground behind it), and any under SCRAP_M2 that touches it."""
+    land = h > 0.02  # flatter than that quantizes to the sea in height.r16
+    pieces, count = ndimage.label(land)
+    if not count:
+        return
+    index = np.arange(1, count + 1)
+    sizes = np.bincount(pieces.ravel(), minlength=count + 1)[1:]
+    wholly = ndimage.minimum(cut, pieces, index).astype(bool)
+    touches = np.zeros(count + 1, bool)
+    touches[pieces[ndimage.binary_dilation(cut, iterations=2) & land]] = True
+    sink = np.zeros(count + 1, bool)
+    sink[1:] = wholly | (touches[1:] & (sizes * SPACING**2 < SCRAP_M2))
+    scraps = sink[pieces]
+    bed = ndimage.grey_erosion(np.where(land, np.inf, h), size=5)
+    bed = np.where(np.isfinite(bed), bed, -1.0)
+    h[scraps] = bed[scraps]
+    print(
+        f"scraps: {int(sink.sum())} detached pieces sunk ({int(scraps.sum())} samples)", flush=True
+    )
 
 
 def cliff_cut(h, xyz, gravel, road_dist=None):
@@ -2574,12 +2632,14 @@ def main():
     shore_runs = []  # [(xyz, water side)] for make_features' revetment
     cliff_runs = []  # [(xyz, sea side, cliff mask)] for make_features' guardrails and rock
     gravel = np.zeros(h.shape, np.uint8)  # Big Sur's shoulders and the promenade, as Verge
+    shore_cut = np.zeros(h.shape, bool)
+    shore_lift = np.zeros(h.shape, np.float32)
     for eid, e in net.edges.items():
         if lakefront[eid] is not None:
             for a, b in edge_spans(lakefront[eid]):
                 if b - a > 20:
                     run = e.xyz[a : b + 1]
-                    shore_runs.append((run, lakefront_cut(h, run, gravel)))
+                    shore_runs.append((run, lakefront_cut(h, run, gravel, shore_cut, shore_lift)))
         if coast[eid] is not None and not e.bridge.any():
             for a, b in edge_spans(coast[eid]):
                 if b - a > 60:
@@ -2612,8 +2672,15 @@ def main():
     print(city_plan.summary(city), flush=True)
     paved = grade_city(h, city, pads.values()) | gravel
     del gravel
+    # Trees go where a plain step would have them: each band draws its trees' turns, sizes and
+    # kinds in order, so one more tree on a new beach changes every tree after it.
+    tree_h = h - shore_lift
+    del shore_lift
+    drop_specks(tree_h)
     drop_specks(h)
-    stems, small = paint_and_trees(plan, h, dist, raw - h, paved)
+    drop_scraps(h, shore_cut)  # after: a speck can be all that held a sliver to the shore
+    stems, small = paint_and_trees(plan, h, dist, raw - h, paved, tree_h, raw - tree_h)
+    stems = [t for t in stems if ground_at(h, t[1] / 100, t[2] / 100) > 1.0]  # on sunk scraps
     del paved
     del raw
     del dist
