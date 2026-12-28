@@ -38,6 +38,8 @@ for res in 1920x1080 1280x720; do
 	rm -f "$dest"/workout-{list,confirm,after}.png
 	ue_private_home "$here" --profile "$demo/profile.json"
 	config=$ue_home/.config/Veloverse
+	# The rider applies device settings after the engine reads GameUserSettings.
+	printf '%s\n' '{"graphics_quality":1,"upscaling":2,"tune_graphics":false}' >"$config/device.json"
 	mkdir -p "$config/Workouts"
 	cat >"$config/Workouts/demo.zwo" <<'ZWO'
 <workout_file>
