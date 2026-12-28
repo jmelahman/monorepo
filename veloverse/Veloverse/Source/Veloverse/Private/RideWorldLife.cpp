@@ -739,7 +739,11 @@ void URideWorldLife::ProbePromenadeHeights(UWorld* World, ARidePawn* Owner, cons
 		    Hit.ImpactNormal.Z > 0.9f)
 		{
 			const double HitZM = Hit.ImpactPoint.Z / 100.0;
-			if (FMath::Abs(HitZM - (S.Pos.Z + SlabOffsetAboveNetM)) < 0.6)
+			// The deck is laid from the trail's height, so it can sit lower than that (where the
+			// trail climbs) but never far above: collision found higher up isn't what's drawn, and
+			// stood everyone 37 cm off the Lakefront promenade.
+			const double Above = HitZM - (S.Pos.Z + SlabOffsetAboveNetM);
+			if (Above > -0.6 && Above < 0.1)
 			{
 				S.SurfaceZ = HitZM;
 				S.bSurfaceConfirmed = true;
