@@ -20,6 +20,9 @@ UE_SCRIPTS=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 # before ue_private_home.
 ue_library() {
 	local proj=$UE_DIR/Veloverse why
+	if [ "${VV_SANDBOX:-}" = 1 ]; then
+		bash "$UE_SCRIPTS/chart_content.sh" copy "$UE_SCRIPTS/../Veloverse/Content/Charts" "$proj/Content/Charts" || return 1
+	fi
 	why=$(python3 "$UE_SCRIPTS/library_stamp.py" check "$proj") && return 0
 	echo "ue_library: $why. Rebuilding it first (usually under 5 minutes)." >&2
 	if bash "$UE_SCRIPTS/build_editor.sh" >&2 &&

@@ -148,6 +148,7 @@ send_commit \
 	Veloverse/Kit \
 	Veloverse/Fonts \
 	Veloverse/Content/Audio \
+	Veloverse/Content/Charts \
 	scripts/windows/build.ps1 \
 	scripts/unreal_notice.txt \
 	.ai/release-notes.md

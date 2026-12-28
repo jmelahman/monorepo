@@ -52,6 +52,9 @@ if [ -d "$repo/Veloverse/Content/Audio" ]; then
 	install -d "$snap/Content/Audio"
 	install -m 644 "$repo"/Veloverse/Content/Audio/* "$snap/Content/Audio/"
 fi
+# Force the staging list and chart data to match the checkout even for a reused snapshot.
+install -m 644 "$repo/Veloverse/Config/DefaultGame.ini" "$snap/Config/DefaultGame.ini"
+bash "$here/chart_content.sh" copy "$repo/Veloverse/Content/Charts" "$snap/Content/Charts"
 # The last start-screen song stays in the live project for older checkouts; nothing here loads it.
 rm -f "$snap/Content/Audio/menu_main.wav"
 manifest() { find "$snap/Content" -type f -printf '%P %s %T@\n' | sort; }

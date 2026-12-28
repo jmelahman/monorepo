@@ -10,7 +10,7 @@ only the engine and Visual Studio, no Content.
 default V:\) into $env:VELOVERSE_WORK\Veloverse\Content (default C:\veloverse; later runs copy
 changes only), or pulls it from R2 when R2_ENV names a credentials file, or else uses the Content
 already there. It then lays this checkout's Source, Config, .uproject, cursors, icon font
-and audio over it the way package_snapshot.sh does, then BuildCookRun -platform=Win64 archives
+and loose audio/chart data over it the way package_snapshot.sh does, then BuildCookRun -platform=Win64 archives
 the game to $env:VELOVERSE_WORK\out\<version>\Windows, the folder steam-release\make_depot.py takes.
 
 Runner environment (the runner's .env file or the machine's environment):
@@ -103,7 +103,7 @@ if (Test-Path (Join-Path $share 'World')) {
 Write-Host '== overlay the checkout'
 robocopy "$Repo\Veloverse\Source" "$Proj\Source" /MIR /NJH /NJS /NFL /NDL /NP | Out-Null
 if ($LASTEXITCODE -ge 8) { throw "robocopy Source failed with $LASTEXITCODE" }
-New-Item -ItemType Directory -Force -Path "$Proj\Config", "$Proj\Content\Menu\Cursors", "$Proj\Content\Menu\Kit", "$Proj\Content\Audio", "$Proj\Build\Windows" | Out-Null
+New-Item -ItemType Directory -Force -Path "$Proj\Config", "$Proj\Content\Menu\Cursors", "$Proj\Content\Menu\Kit", "$Proj\Content\Audio", "$Proj\Content\Charts", "$Proj\Build\Windows" | Out-Null
 # The game exe's icon, which Unreal reads from Build\Windows (scripts/make_icons.sh).
 Copy-Item -Force "$Repo\Veloverse\Build\Windows\Application.ico" "$Proj\Build\Windows\"
 Copy-Item -Force "$Repo\Veloverse\Config\*.ini" "$Proj\Config\"
@@ -112,6 +112,9 @@ Copy-Item -Force "$Repo\Veloverse\Cursors\*.png" "$Proj\Content\Menu\Cursors\"
 Copy-Item -Force "$Repo\Veloverse\Kit\*.jpg" "$Proj\Content\Menu\Kit\"
 Copy-Item -Force "$Repo\Veloverse\Fonts\Lucide.ttf", "$Repo\Veloverse\Fonts\Lucide-LICENSE.txt" "$Proj\Content\Menu\"
 Copy-Item -Force "$Repo\Veloverse\Content\Audio\*" "$Proj\Content\Audio\"
+$Charts = @(Get-ChildItem -File -Filter '*.chart.json' "$Repo\Veloverse\Content\Charts")
+if (!$Charts.Count) { throw 'no checkout charts' }
+$Charts | Copy-Item -Force -Destination "$Proj\Content\Charts"
 # The last start-screen song stays in the host Content for older checkouts; nothing here loads it.
 Remove-Item -Force -ErrorAction SilentlyContinue "$Proj\Content\Audio\menu_main.wav"
 $global:LASTEXITCODE = 0
@@ -127,6 +130,13 @@ Invoke-Checked 'BuildCookRun Win64' {
 		"-AdditionalIoStoreOptions=-blocksize=1048576"
 }
 if (-not (Test-Path "$Out\Windows\Veloverse.exe")) { throw "no Veloverse.exe in $Out\Windows" }
+foreach ($Chart in $Charts) {
+	$Staged = Join-Path "$Out\Windows\Veloverse\Content\Charts" $Chart.Name
+	if (!(Test-Path -LiteralPath $Staged -PathType Leaf) -or
+	    (Get-FileHash -LiteralPath $Staged).Hash -ne (Get-FileHash -LiteralPath $Chart.FullName).Hash) {
+		throw "chart $($Chart.Name) missing or different in the Windows archive"
+	}
+}
 Copy-Item -Force "$Repo\.ai\release-notes.md" "$Out\Windows\README.md"
 $NoticesFile = "$Out\Windows\NOTICES.txt"
 $NoticeSrc = "$Repo\scripts\unreal_notice.txt"
