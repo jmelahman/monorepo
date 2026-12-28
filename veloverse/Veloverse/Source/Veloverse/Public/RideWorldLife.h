@@ -1,17 +1,20 @@
 // G7 ambient world life: gently bobbing harbour boats, soaring coastal gulls & woodland birds
 // with animated wingbeats, organic wind-gust modulation on WindDirectionalSource, and pooled
-// lakefront walkers, standing spectators and cyclists driven by DA_RideTrack's road network.
+// lakefront walkers, standing spectators and the other cyclists on the ridden road.
 #pragma once
 
 #include "CoreMinimal.h"
 #include "HarbourTraffic.h"
 #include "LakefrontLife.h"
+#include "RoadRiders.h"
+#include "UObject/StrongObjectPtr.h"
 #include "UObject/Object.h"
 #include "RideWorldLife.generated.h"
 
 class ARidePawn;
 class UMaterialInstanceDynamic;
 class URideCattle;
+class URideTrack;
 class UPoseableMeshComponent;
 class UStaticMeshComponent;
 class USkeletalMesh;
@@ -57,6 +60,19 @@ class ULevel;
 class UProceduralMeshComponent;
 class UWorld;
 
+// What the other cyclists on the road need to know of the ride.
+struct FRideRoadView
+{
+	const URideTrack* Track = nullptr;
+	double DistanceCm = 0.0;
+	float PlayerLaneCm = 0.f;
+	float SpeedMps = 0.f;
+	bool bShow = false; // riding, off the start screen
+	bool bRace = false;
+	std::vector<Veloverse::RoadRiders::FOther> Others; // pacers and the ghost
+	TFunction<bool(const FVector&)> IsPath;            // a dirt path under that point
+};
+
 UCLASS()
 class VELOVERSE_API URideWorldLife : public UObject
 {
@@ -65,7 +81,7 @@ class VELOVERSE_API URideWorldLife : public UObject
 public:
 	void Init(UWorld* World, ARidePawn* Owner, const FVector& InitialFocus);
 	void Tick(float Dt, const FVector& RiderLoc, bool bCoastal,
-	          const TArray<FVector>& OtherRiders = TArray<FVector>());
+	          const TArray<FVector>& OtherRiders, const FRideRoadView& Road);
 	void Shutdown();
 
 private:
@@ -108,7 +124,6 @@ private:
 	{
 		FRideCyclistVisual Visual;
 		int32 AgentId = INDEX_NONE;
-		int32 StyleSeed = MIN_int32;
 		bool bVisible = false;
 		bool bShadow = false;
 	};
@@ -154,6 +169,15 @@ private:
 	TArray<FWalkerRig> WalkerRigs;
 	TArray<FWalkerSlot> WalkerPool;
 	TArray<FCyclistSlot> CyclistPool;
+	Veloverse::RoadRiders::FSimulation RoadSim;
+	TStrongObjectPtr<const URideTrack> RoadTrack;               // the one the riders' metres are along
+	TMap<int32, TStrongObjectPtr<const URideTrack>> DetachedTracks; // riders left on a turned-off road
+	FVector RoadRiderLoc = FVector::ZeroVector;
+	bool bRoadRidersEnabled = true;
+	float RoadStageS = -1.f;
+	double RoadShownS = 0.0;
+	double RoadLogAccum = 0.0;
+	double RoadTickMs = 0.0;
 	TArray<FCarArchetype> CarArchetypes;
 	TArray<FCarSlot> CarPool;
 	Veloverse::Lakefront::FSimulation LakefrontSim;
@@ -184,6 +208,9 @@ private:
 	void ProbeTrafficHeights(UWorld* World, ARidePawn* Owner, const FVector& RiderLoc);
 	void UpdateQuality(ARidePawn* Owner);
 	void TickLakefront(UWorld* World, ARidePawn* Owner, float Dt, const FVector& RiderLoc);
+	void TickRoadRiders(float Dt, const FVector& RiderLoc, const FRideRoadView& Road,
+	                    TArray<FVector>& OutRiders);
+	void ClearRoadRiders();
 	void TickTraffic(UWorld* World, ARidePawn* Owner, float Dt, const FVector& RiderLoc,
 	                 const TArray<FVector>& OtherRiders);
 	int32 DetectQualityTier(const ARidePawn* Owner) const;

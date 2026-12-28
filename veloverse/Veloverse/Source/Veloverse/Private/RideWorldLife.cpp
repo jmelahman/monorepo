@@ -407,11 +407,18 @@ void URideWorldLife::Init(UWorld* World, ARidePawn* Owner, const FVector& Initia
 	int32 TrafficEnabled = 1;
 	FParse::Value(FCommandLine::Get(), TEXT("RideTraffic="), TrafficEnabled);
 	bTrafficEnabled = TrafficEnabled != 0;
+	int32 RoadRidersEnabled = 1;
+	FParse::Value(FCommandLine::Get(), TEXT("RideRoadRiders="), RoadRidersEnabled);
+	bRoadRidersEnabled = RoadRidersEnabled != 0;
+	// -RideRoadStage=S: S seconds into the ride, one rider to pass and one coming, for captures.
+	RoadStageS = -1.f;
+	FParse::Value(FCommandLine::Get(), TEXT("RideRoadStage="), RoadStageS);
 	bLogLife = FParse::Param(FCommandLine::Get(), TEXT("RideLifeLog"));
 
 	// 1. Preload walker skeletal meshes & bone caches once per ride.
 	ClearLakefront();
 	ClearTraffic();
+	ClearRoadRiders();
 	WalkerRigs.Reset();
 	if (bLakefrontEnabled)
 	{
@@ -639,9 +646,9 @@ void URideWorldLife::InitLakefront(UWorld* World, ARidePawn* Owner)
 	BuildPools(Owner, Cfg);
 
 	UE_LOG(LogTemp, Display,
-	       TEXT("RIDE lakefront: %.0f m corridor, waterSide=%.0f, quality=%d (pool %d walkers, %d cyclists), %d virtual agents"),
+	       TEXT("RIDE lakefront: %.0f m corridor, waterSide=%.0f, quality=%d (pool %d walkers), %d virtual agents"),
 	       LakefrontSim.GetCorridor().Length(), LakefrontSim.GetCorridor().WaterSide(), QualityTier,
-	       WalkerPool.Num(), CyclistPool.Num(), static_cast<int32>(LakefrontSim.GetAgents().size()));
+	       WalkerPool.Num(), static_cast<int32>(LakefrontSim.GetAgents().size()));
 }
 
 void URideWorldLife::ResolveWaterSide(UWorld* World, ARidePawn* Owner)
@@ -773,11 +780,6 @@ void URideWorldLife::BuildPools(ARidePawn* Owner, const FQualityConfig& Cfg)
 		}
 	}
 	WalkerPool.Reset();
-	for (FCyclistSlot& Slot : CyclistPool)
-	{
-		Slot.Visual.Destroy();
-	}
-	CyclistPool.Reset();
 
 	if (!Owner)
 	{
@@ -803,27 +805,6 @@ void URideWorldLife::BuildPools(ARidePawn* Owner, const FQualityConfig& Cfg)
 			WalkerPool.Add(MoveTemp(Slot));
 		}
 	}
-
-	CyclistPool.Reserve(Cfg.MaxVisibleCyclists);
-	for (int32 I = 0; I < Cfg.MaxVisibleCyclists; ++I)
-	{
-		FRideCyclistLook Look = MakeCyclistLook(I * 97 + 19);
-		// Ensure diverse bodies & bikes across the small pool even on Low (1 male, 1 female).
-		Look.BodyIdx = I % static_cast<int32>(Veloverse::Shapes::BodyCount);
-		Look.BikeIdx = AmbientBikePalette[I % UE_ARRAY_COUNT(AmbientBikePalette)];
-		FCyclistSlot Slot;
-		Slot.Visual = Owner->CreateAmbientCyclist(Look);
-		Slot.StyleSeed = MIN_int32;
-		Slot.Visual.SetActive(false, false);
-		if (Slot.Visual.Bike && Slot.Visual.Rider)
-		{
-			CyclistPool.Add(MoveTemp(Slot));
-		}
-		else
-		{
-			Slot.Visual.Destroy();
-		}
-	}
 }
 
 void URideWorldLife::ClearLakefront()
@@ -836,11 +817,6 @@ void URideWorldLife::ClearLakefront()
 		}
 	}
 	WalkerPool.Reset();
-	for (FCyclistSlot& Slot : CyclistPool)
-	{
-		Slot.Visual.Destroy();
-	}
-	CyclistPool.Reset();
 	LakefrontSim.Reset();
 	SurfaceProbeCursor = 0;
 	bWaterSideResolved = false;
@@ -1215,8 +1191,8 @@ void URideWorldLife::UpdateQuality(ARidePawn* Owner)
 		const FQualityConfig Cfg = QualityConfig(QualityTier);
 		LakefrontSim.SetQuality(Cfg);
 		BuildPools(Owner, Cfg);
-		UE_LOG(LogTemp, Display, TEXT("RIDE lakefront: quality changed to %d (pool %d walkers, %d cyclists)"),
-		       QualityTier, WalkerPool.Num(), CyclistPool.Num());
+		UE_LOG(LogTemp, Display, TEXT("RIDE lakefront: quality changed to %d (pool %d walkers)"),
+		       QualityTier, WalkerPool.Num());
 	}
 	if (bTrafficEnabled && TrafficSim.Valid())
 	{
@@ -1607,7 +1583,7 @@ void URideWorldLife::BuildBirdMesh(UProceduralMeshComponent* Comp, float Wingspa
 }
 
 void URideWorldLife::Tick(float Dt, const FVector& RiderLoc, bool bCoastal,
-                          const TArray<FVector>& OtherRiders)
+                          const TArray<FVector>& OtherRiders, const FRideRoadView& Road)
 {
 	Clock += Dt;
 	++FrameCounter;
@@ -1695,7 +1671,11 @@ void URideWorldLife::Tick(float Dt, const FVector& RiderLoc, bool bCoastal,
 		}
 	}
 
-	// 4. Pooled lakefront walkers, standing spectators, cyclists & sparse harbour avenue traffic.
+	// Cars yield to the riders on the road as they do to the pacers.
+	TArray<FVector> Riders = OtherRiders;
+	TickRoadRiders(Dt, RiderLoc, Road, Riders);
+
+	// 4. Pooled lakefront walkers, standing spectators & sparse harbour avenue traffic.
 	const bool bRunLakefront = bLakefrontEnabled && LakefrontSim.Valid();
 	const bool bRunTraffic = bTrafficEnabled && TrafficSim.Valid();
 	if (bRunLakefront || bRunTraffic)
@@ -1714,7 +1694,7 @@ void URideWorldLife::Tick(float Dt, const FVector& RiderLoc, bool bCoastal,
 			}
 			if (bRunTraffic)
 			{
-				TickTraffic(BoundWorld.Get(), Owner, Dt, RiderLoc, OtherRiders);
+				TickTraffic(BoundWorld.Get(), Owner, Dt, RiderLoc, Riders);
 			}
 			else
 			{
@@ -1733,6 +1713,236 @@ void URideWorldLife::Tick(float Dt, const FVector& RiderLoc, bool bCoastal,
 					       static_cast<int32>(TrafficSim.GetAvenues().size()), LastTrafficMs);
 				}
 			}
+		}
+	}
+}
+
+void URideWorldLife::ClearRoadRiders()
+{
+	for (FCyclistSlot& Slot : CyclistPool)
+	{
+		Slot.Visual.Destroy();
+	}
+	CyclistPool.Reset();
+	RoadSim = Veloverse::RoadRiders::FSimulation(static_cast<uint32>(FPlatformTime::Cycles()));
+	RoadTrack.Reset();
+	DetachedTracks.Reset();
+	RoadShownS = 0.0;
+}
+
+void URideWorldLife::TickRoadRiders(float Dt, const FVector& RiderLoc, const FRideRoadView& Road,
+                                    TArray<FVector>& OutRiders)
+{
+	using namespace Veloverse::RoadRiders;
+	ARidePawn* Owner = OwnerPawn.Get();
+	const URideTrack* Track = Road.Track;
+	if (!Owner || !bRoadRidersEnabled || !Road.bShow || !Track || Track->Length() <= 0.f)
+	{
+		if (RoadTrack.IsValid())
+		{
+			RoadSim.Reset();
+			RoadTrack.Reset();
+			DetachedTracks.Reset();
+			for (FCyclistSlot& Slot : CyclistPool)
+			{
+				Slot.AgentId = INDEX_NONE;
+				Slot.bVisible = false;
+				Slot.Visual.SetActive(false, false);
+			}
+		}
+		return;
+	}
+	const double StartSec = bLogLife ? FPlatformTime::Seconds() : 0.0;
+	// The pool, made as the ride starts so that nobody's arrival costs a hitch.
+	const int32 PoolSize = QualityTier <= 0 ? 2 : 3;
+	while (CyclistPool.Num() < PoolSize)
+	{
+		const int32 I = CyclistPool.Num();
+		FRideCyclistLook Look = MakeCyclistLook(I * 97 + 19);
+		Look.BodyIdx = I % 6;
+		Look.BikeIdx = AmbientBikePalette[I % UE_ARRAY_COUNT(AmbientBikePalette)];
+		FCyclistSlot Slot;
+		Slot.Visual = Owner->CreateAmbientCyclist(Look);
+		if (!Slot.Visual.Bike)
+		{
+			return;
+		}
+		Slot.Visual.SetActive(false, false);
+		CyclistPool.Add(MoveTemp(Slot));
+	}
+	RoadSim.SetMax(PoolSize);
+
+	const double Side = Track->KeepLeft > 0.f ? -1.0 : 1.0;
+	const double LenM = Track->Length() / 100.0;
+	const auto TrackOf = [this, Track](const FRider& R) -> const URideTrack*
+	{
+		const TStrongObjectPtr<const URideTrack>* Old = R.bDetached ? DetachedTracks.Find(R.Id) : nullptr;
+		return Old ? Old->Get() : Track;
+	};
+	const auto CentreAt = [](const URideTrack& On, double M)
+	{ return On.Point(On.Wrap(static_cast<float>(M * 100.0)), 0.f, 0.f); };
+
+	if (FVector::DistSquaredXY(RiderLoc, RoadRiderLoc) > FMath::Square(4000.0) && RoadTrack.IsValid())
+	{
+		RoadSim.Reset(); // the player was put somewhere else
+		DetachedTracks.Reset();
+	}
+	RoadRiderLoc = RiderLoc;
+	if (RoadTrack.IsValid() && RoadTrack.Get() != Track)
+	{
+		// A turn, or a route carried on: the same road under each rider on the new track, if it is.
+		const URideTrack& Old = *RoadTrack.Get();
+		for (const FRider& R : RoadSim.Riders())
+		{
+			if (!R.bDetached)
+			{
+				DetachedTracks.Add(R.Id, TStrongObjectPtr<const URideTrack>(&Old));
+			}
+		}
+		RoadSim.Retrack(LenM, Track->bClosed,
+		                [this, &Old, Track, &CentreAt](const FRider& R, double& OutM)
+		                {
+			                const FVector Was = CentreAt(Old, R.M);
+			                const float S = Track->Nearest(Was);
+			                const FVector Now = Track->Point(S, 0.f, 0.f);
+			                float OldYaw = 0.f, NewYaw = 0.f;
+			                FVector Unused;
+			                Old.At(Old.Wrap(static_cast<float>(R.M * 100.0)), Unused, OldYaw);
+			                Track->At(S, Unused, NewYaw);
+			                if (FVector::DistXY(Was, Now) > 150.0 || FMath::Abs(Was.Z - Now.Z) > 200.0 ||
+			                    FMath::Abs(FMath::FindDeltaAngleDegrees(OldYaw, NewYaw)) > 45.f)
+			                {
+				                return false;
+			                }
+			                OutM = S / 100.0;
+			                DetachedTracks.Remove(R.Id);
+			                return true;
+		                });
+	}
+	RoadTrack = TStrongObjectPtr<const URideTrack>(Track);
+
+	FView View;
+	View.TrackLenM = LenM;
+	View.bClosed = Track->bClosed;
+	View.PlayerM = Track->Wrap(static_cast<float>(Road.DistanceCm)) / 100.0;
+	View.PlayerLatM = Road.PlayerLaneCm / 100.0;
+	View.PlayerSpeed = Road.SpeedMps;
+	View.Side = Side;
+	View.bRace = Road.bRace;
+	View.Others = Road.Others;
+
+	struct FGround
+	{
+		TFunctionRef<const URideTrack*(const FRider&)> TrackOf;
+		const FRideRoadView& Road;
+		FVector Player;
+		double Side;
+
+		double Grade(const FRider& R, double M) const
+		{
+			const URideTrack& On = *TrackOf(R);
+			return On.Grade(On.Wrap(static_cast<float>(M * 100.0)));
+		}
+		double Straight(const FRider& R, double M) const
+		{
+			const URideTrack& On = *TrackOf(R);
+			return FVector::DistXY(On.Point(On.Wrap(static_cast<float>(M * 100.0)), 0.f, 0.f), Player) / 100.0;
+		}
+		double Edge(const FRider& R, double M) const
+		{
+			const URideTrack& On = *TrackOf(R);
+			const FVector At = On.Point(On.Wrap(static_cast<float>(M * 100.0)),
+			                            static_cast<float>(R.LatM * Side * 100.0), 0.f);
+			return Road.IsPath && Road.IsPath(At) ? PathEdgeM : EdgeM;
+		}
+	} Ground{TrackOf, Road, RiderLoc, Side};
+
+	if (RoadStageS >= 0.f && !Road.bRace)
+	{
+		const double Was = RoadShownS;
+		RoadShownS += Dt;
+		if (Was < RoadStageS && RoadShownS >= RoadStageS)
+		{
+			RoadSim.Stage(View, 25.0, 150.0);
+			DetachedTracks.Reset();
+		}
+	}
+	RoadSim.Step(Dt, View, Ground);
+
+	// Each rider keeps its slot, and so its kit, for as long as it is about.
+	const std::vector<FRider>& All = RoadSim.Riders();
+	for (FCyclistSlot& Slot : CyclistPool)
+	{
+		const bool bStillThere = std::any_of(All.begin(), All.end(),
+		                                     [&Slot](const FRider& R) { return R.Id == Slot.AgentId; });
+		if (!bStillThere && (Slot.bVisible || Slot.AgentId != INDEX_NONE))
+		{
+			DetachedTracks.Remove(Slot.AgentId);
+			Slot.AgentId = INDEX_NONE;
+			Slot.bVisible = false;
+			Slot.bShadow = false;
+			Slot.Visual.SetActive(false, false);
+		}
+	}
+	const double ShadowM = Veloverse::Lakefront::QualityConfig(QualityTier).ShadowDistM;
+	int32 Shown = 0;
+	double NearestM = -1.0;
+	for (const FRider& R : All)
+	{
+		FCyclistSlot* Slot = CyclistPool.FindByPredicate([&R](const FCyclistSlot& S) { return S.AgentId == R.Id; });
+		if (!Slot)
+		{
+			Slot = CyclistPool.FindByPredicate([](const FCyclistSlot& S) { return S.AgentId == INDEX_NONE; });
+			if (!Slot)
+			{
+				continue;
+			}
+			Slot->AgentId = R.Id;
+			Owner->ApplyCyclistKit(Slot->Visual, MakeCyclistLook(static_cast<int32>(R.Seed)));
+		}
+		const URideTrack& On = *TrackOf(R);
+		const double Away = Ground.Straight(R, R.M);
+		const bool bWantShadow = ShadowM > 0.0 && Away <= ShadowM;
+		if (!Slot->bVisible || bWantShadow != Slot->bShadow)
+		{
+			Slot->bVisible = true;
+			Slot->bShadow = bWantShadow;
+			Slot->Visual.SetActive(true, bWantShadow);
+		}
+		// Banked into the bend: curvature from the road's heading either side, the way they ride.
+		float Before = 0.f, After = 0.f;
+		FVector Unused;
+		On.At(On.Wrap(static_cast<float>((R.M - 3.0 * R.Dir) * 100.0)), Unused, Before);
+		On.At(On.Wrap(static_cast<float>((R.M + 3.0 * R.Dir) * 100.0)), Unused, After);
+		const double Curve = FMath::DegreesToRadians(FMath::FindDeltaAngleDegrees(Before, After)) / 6.0;
+		Owner->PlaceAmbientCyclist(Slot->Visual, On, R.M * 100.0, static_cast<float>(R.LatM * Side * 100.0),
+		                           R.Dir, static_cast<float>(LeanDeg(R.Speed, Curve)), Dt);
+		const double DistCm = R.DistanceM * 100.0;
+		const float Effort = FMath::GetMappedRangeValueClamped(FVector2f(3.6f, 9.f), FVector2f(0.2f, 1.f),
+		                                                       static_cast<float>(R.Speed));
+		Slot->Visual.Roll(DistCm, static_cast<float>(FMath::Fmod(DistCm / 185.0, 2.0)), Effort);
+		OutRiders.Add(Slot->Visual.Bike->GetComponentLocation());
+		++Shown;
+		NearestM = NearestM < 0.0 ? Away : FMath::Min(NearestM, Away);
+	}
+
+	if (bLogLife)
+	{
+		RoadLogAccum += Dt;
+		RoadTickMs = (FPlatformTime::Seconds() - StartSec) * 1000.0;
+		if (RoadLogAccum >= 1.0)
+		{
+			RoadLogAccum = 0.0;
+			FString Who;
+			for (const FRider& R : All)
+			{
+				Who += FString::Printf(TEXT(" [%d %s %+.0f m lat %+.2f %.1f m/s%s]"), R.Id,
+				                       R.Dir > 0 ? TEXT("same") : TEXT("oncoming"),
+				                       Delta(R.M, View.PlayerM, R.TrackLenM, R.bClosed), R.LatM * Side, R.Speed,
+				                       R.bDetached ? TEXT(" off-route") : TEXT(""));
+			}
+			UE_LOG(LogTemp, Display, TEXT("RIDE road riders: %d/%d nearest=%.0f m tick=%.3f ms%s"), Shown,
+			       CyclistPool.Num(), NearestM, RoadTickMs, *Who);
 		}
 	}
 }
@@ -1913,110 +2123,6 @@ void URideWorldLife::TickLakefront(UWorld* World, ARidePawn* Owner, float Dt, co
 		}
 	}
 
-	// 2. Assign pooled cyclist slots (pinned by AgentId; re-tint MIDs only when binding a new rider).
-	int32 VisibleCyclists = 0;
-	if (CyclistPool.Num() > 0)
-	{
-		std::vector<int> ActiveBikeIds;
-		ActiveBikeIds.reserve(CyclistPool.Num());
-		for (const FCyclistSlot& Slot : CyclistPool)
-		{
-			if (Slot.bVisible && Slot.AgentId != INDEX_NONE)
-			{
-				ActiveBikeIds.push_back(Slot.AgentId);
-			}
-		}
-		const std::vector<int> Chosen =
-		    LakefrontSim.SelectVisible(EAgentKind::Cyclist, RiderM, ActiveBikeIds, CyclistPool.Num(), false);
-
-		TBitArray<> KeepSlot(false, CyclistPool.Num());
-		TArray<int32> Unassigned;
-		for (int Idx : Chosen)
-		{
-			const int32 Id = Agents[Idx].Id;
-			bool bFound = false;
-			for (int32 S = 0; S < CyclistPool.Num(); ++S)
-			{
-				if (CyclistPool[S].AgentId == Id)
-				{
-					KeepSlot[S] = true;
-					bFound = true;
-					break;
-				}
-			}
-			if (!bFound)
-			{
-				Unassigned.Add(Idx);
-			}
-		}
-		for (int32 S = 0; S < CyclistPool.Num(); ++S)
-		{
-			if (!KeepSlot[S] && (CyclistPool[S].bVisible || CyclistPool[S].AgentId != INDEX_NONE))
-			{
-				CyclistPool[S].AgentId = INDEX_NONE;
-				CyclistPool[S].bVisible = false;
-				CyclistPool[S].bShadow = false;
-				CyclistPool[S].Visual.SetActive(false, false);
-			}
-		}
-		for (int32 Idx : Unassigned)
-		{
-			const FAgent& A = Agents[Idx];
-			for (int32 S = 0; S < CyclistPool.Num(); ++S)
-			{
-				if (!KeepSlot[S])
-				{
-					KeepSlot[S] = true;
-					CyclistPool[S].AgentId = A.Id;
-					CyclistPool[S].bVisible = true;
-					if (CyclistPool[S].StyleSeed != A.StyleSeed)
-					{
-						CyclistPool[S].StyleSeed = A.StyleSeed;
-						Owner->ApplyCyclistKit(CyclistPool[S].Visual, MakeCyclistLook(A.StyleSeed));
-					}
-					CyclistPool[S].Visual.SetActive(true, false);
-					break;
-				}
-			}
-		}
-
-		TMap<int32, int32> IdToIdx;
-		IdToIdx.Reserve(static_cast<int32>(Chosen.size()));
-		for (int Idx : Chosen)
-		{
-			IdToIdx.Add(Agents[Idx].Id, Idx);
-		}
-		for (FCyclistSlot& Slot : CyclistPool)
-		{
-			if (!Slot.bVisible || !Slot.Visual.Bike)
-			{
-				continue;
-			}
-			const int32* AgentIdxPtr = IdToIdx.Find(Slot.AgentId);
-			if (!AgentIdxPtr)
-			{
-				continue;
-			}
-			++VisibleCyclists;
-			const FAgent& A = Agents[*AgentIdxPtr];
-			const FWorldPose Pose = LakefrontSim.PoseOf(A);
-			const double DistSqM = FMath::Square(Pose.Pos.X - RiderM.X) + FMath::Square(Pose.Pos.Y - RiderM.Y);
-			const bool bWantShadow = ShadowSq > 0.0 && DistSqM <= ShadowSq;
-			if (bWantShadow != Slot.bShadow)
-			{
-				Slot.bShadow = bWantShadow;
-				Slot.Visual.SetActive(true, bWantShadow);
-			}
-			Slot.Visual.Bike->SetWorldLocationAndRotation(
-			    FVector(Pose.Pos.X * 100.0, Pose.Pos.Y * 100.0, Pose.Pos.Z * 100.0), FRotator(0.0, Pose.YawDeg, 0.0));
-			// Realistic rollout ~3.7 m per crank revolution for relaxed lakefront riding.
-			const double DistCm = A.DistanceM * 100.0;
-			const float Effort = FMath::GetMappedRangeValueClamped(FVector2f(3.6f, 6.8f), FVector2f(0.2f, 1.0f),
-			                                                       static_cast<float>(A.EffectiveSpeedMps));
-			Slot.Visual.Roll(DistCm, static_cast<float>(FMath::Fmod(DistCm / 185.0, 2.0)), Effort);
-		}
-	}
-
 	if (bLogLife)
 	{
 		const double Ms = (FPlatformTime::Seconds() - StartSec) * 1000.0;
@@ -2025,9 +2131,9 @@ void URideWorldLife::TickLakefront(UWorld* World, ARidePawn* Owner, float Dt, co
 		{
 			LogAccum = 0.0;
 			UE_LOG(LogTemp, Display,
-			       TEXT("RIDE life: q=%d walkers=%d/%d cyclists=%d/%d props=%d standing=%d tick=%.3f ms "
+			       TEXT("RIDE life: q=%d walkers=%d/%d props=%d standing=%d tick=%.3f ms "
 			            "cars=%d/%d aves=%d traffic=%.3f ms"),
-			       QualityTier, VisibleWalkers, WalkerPool.Num(), VisibleCyclists, CyclistPool.Num(),
+			       QualityTier, VisibleWalkers, WalkerPool.Num(),
 			       static_cast<int32>(LakefrontSim.GetProps().size()),
 			       static_cast<int32>(LakefrontSim.GetStandingSpots().size()), Ms, LastVisibleCars, CarPool.Num(),
 			       static_cast<int32>(TrafficSim.GetAvenues().size()), LastTrafficMs);
@@ -2240,5 +2346,6 @@ void URideWorldLife::Shutdown()
 	ScannedTrafficSources.Reset();
 	ClearLakefront();
 	ClearTraffic();
+	ClearRoadRiders();
 	WalkerRigs.Reset();
 }

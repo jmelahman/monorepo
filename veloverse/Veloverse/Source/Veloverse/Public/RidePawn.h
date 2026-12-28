@@ -84,6 +84,9 @@ public:
 	FRideCyclistVisual CreateCyclist(FLinearColor JerseyCol, FLinearColor AccentCol);
 	FRideCyclistVisual CreateAmbientCyclist(const FRideCyclistLook& Look);
 	void ApplyCyclistKit(FRideCyclistVisual& Visual, const FRideCyclistLook& Look) const;
+	// Stands a rider on On at DistanceCm, LaneCm right of the centreline, facing Dir (+1 along it).
+	void PlaceAmbientCyclist(FRideCyclistVisual& Visual, const URideTrack& On, double DistanceCm, float LaneCm,
+	                         int32 Dir, float LeanDeg, float Dt);
 
 	virtual void BeginPlay() override;
 	virtual void Tick(float Dt) override;
@@ -165,6 +168,7 @@ public:
 	void PlacePacer(float Dt = 0.f); // 0 puts the tyres on the road at once
 	void SetupPrGhost();
 	void PlacePrGhost(float Dt);
+	static float PrGhostLaneCm(const URideTrack& On);
 	const std::vector<Veloverse::FPacerRider>& RoboRiders() const { return Race.Active() ? Race.All() : Pacer.All(); }
 	FString RaceLine() const;
 	// The field's W/kg as the menu shows it, and the player's race as the HUD does.

@@ -29,8 +29,6 @@ inline constexpr double WalkInnerOffsetM = 3.08;     // +S walkers & inner half 
 inline constexpr double WalkPairOuterOffsetM = 3.88; // shared middle strip for side-by-side pairs
 inline constexpr double WalkOuterOffsetM = 4.68;     // -S walkers & inner half of -S pairs
 inline constexpr double StandingOffsetM = 3.80;      // beside benches, facing the water
-inline constexpr double BikeFwdOffsetM = 5.75;       // +S cyclists
-inline constexpr double BikeRevOffsetM = 6.65;       // -S cyclists
 inline constexpr double BollardBypassOffsetM = 2.20; // slips road-side of 3.00 m overlook bollards
 
 inline constexpr double PairBehindM = 1.15;      // single-file trail spacing when folding past props
@@ -47,13 +45,9 @@ inline constexpr double TrioLagM = 0.45;          // third walker's slight lag, 
 inline constexpr double SitterSpacingM = 150.0;   // between seated people
 inline constexpr double StandingSpacingM = 36.0;  // between people standing by benches
 inline constexpr double SitterBypassOffsetM = 5.10; // -S lane swings water-side of a sitter's feet
-inline constexpr double CyclistFollowGapM = 3.0; // min centre-to-centre gap, same-lane cyclists
-inline constexpr double CyclistSlowGapM = 6.2;
 
 inline constexpr double WalkerPaceMinMps = 0.95;
 inline constexpr double WalkerPaceMaxMps = 1.60;
-inline constexpr double CyclistSpeedMinMps = 3.6;
-inline constexpr double CyclistSpeedMaxMps = 6.8;
 
 inline constexpr double SampleStepM = 2.0;
 inline constexpr double SlabOffsetAboveNetM = 0.04; // NetPoints are 6 cm below tarmac; slabs 2 cm below
@@ -66,7 +60,6 @@ enum class EAgentKind : uint8_t
 {
 	Walker,
 	Standing,
-	Cyclist,
 	Sitting,
 };
 
@@ -82,25 +75,23 @@ struct FQualityConfig
 {
 	int Tier = 1; // 0 Low, 1 Medium, 2+ High/Epic
 	int MaxVisibleWalkers = 8;
-	int MaxVisibleCyclists = 6;
 	double CullEnterM = 145.0;
 	double CullExitM = 165.0;
 	double ShadowDistM = 55.0;
 	double WalkerStrideM = 116.0; // corridor length per walking group
-	double CyclistStrideM = 155.0;
 };
 
 inline FQualityConfig QualityConfig(int OverallQuality)
 {
 	if (OverallQuality <= 0)
 	{
-		return {0, 4, 2, 95.0, 112.0, 0.0, 220.0, 340.0};
+		return {0, 4, 95.0, 112.0, 0.0, 220.0};
 	}
 	if (OverallQuality == 1)
 	{
-		return {1, 8, 6, 145.0, 165.0, 55.0, 116.0, 155.0};
+		return {1, 8, 145.0, 165.0, 55.0, 116.0};
 	}
-	return {2, 12, 10, 185.0, 205.0, 70.0, 92.0, 115.0};
+	return {2, 12, 185.0, 205.0, 70.0, 92.0};
 }
 
 struct FSample
@@ -145,7 +136,6 @@ struct FAgent
 	EAgentKind Kind = EAgentKind::Walker;
 	int GroupId = -1;
 	int OutfitIdx = 0; // 0..3 for walkers/standing/sitting
-	int StyleSeed = 0; // deterministic kit/bike/body mix for cyclists
 	int Dir = 1;       // +1 along +S, -1 along -S (0 for Standing and Sitting)
 	int GroupSize = 1; // walkers in this group, 1..MaxGroupSize
 	int Rank = 0;      // 0 leads the group; 1 and 2 keep beside or behind it
@@ -156,7 +146,7 @@ struct FAgent
 	double CurrentOffsetM = WalkInnerOffsetM;
 	double BaseSpeedMps = 1.2;
 	double EffectiveSpeedMps = 1.2;
-	double DistanceM = 0.0;    // monotonic travel distance for wheel/crank phase
+	double DistanceM = 0.0;    // monotonic travel distance
 	double StrideClockS = 0.0; // monotonic walk phase clock (seconds scaled by pace)
 	double Fold = 0.0;         // 0 side-by-side .. 1 single-file behind leader
 	FPoint3 Seat;              // Sitting: the bench instance's pivot
@@ -806,12 +796,11 @@ public:
 		const double MinS = EndMarginM;
 		const double MaxS = std::max(MinS + 10.0, Corridor.Length() - EndMarginM);
 
-		// 1. Walking groups keep their distance from the group ahead; cyclists match the rider ahead.
+		// 1. Walking groups keep their distance from the group ahead.
 		for (size_t I = 0; I < Agents.size(); ++I)
 		{
 			FAgent& A = Agents[I];
-			const bool bWalker = A.Kind == EAgentKind::Walker;
-			if ((!bWalker && A.Kind != EAgentKind::Cyclist) || A.Rank > 0)
+			if (A.Kind != EAgentKind::Walker || A.Rank > 0)
 			{
 				continue;
 			}
@@ -824,12 +813,10 @@ public:
 					continue;
 				}
 				const double Ahead = (B.S - A.S) * static_cast<double>(A.Dir);
-				const double Gap = bWalker ? Ahead - TrailM(B.GroupSize) : Ahead;
-				const double Hold = bWalker ? GroupHoldGapM : CyclistFollowGapM;
-				const double Ease = bWalker ? GroupEaseGapM : CyclistSlowGapM;
-				if (Ahead > 0.0 && Gap < Ease)
+				const double Gap = Ahead - TrailM(B.GroupSize);
+				if (Ahead > 0.0 && Gap < GroupEaseGapM)
 				{
-					const double Factor = Clamp01((Gap - Hold) / (Ease - Hold));
+					const double Factor = Clamp01((Gap - GroupHoldGapM) / (GroupEaseGapM - GroupHoldGapM));
 					Target = std::min(Target, B.EffectiveSpeedMps * Factor);
 				}
 			}
@@ -844,19 +831,15 @@ public:
 		for (size_t I = 0; I < Agents.size(); ++I)
 		{
 			FAgent& A = Agents[I];
-			const bool bWalker = A.Kind == EAgentKind::Walker;
-			if ((!bWalker && A.Kind != EAgentKind::Cyclist) || A.Rank > 0)
+			if (A.Kind != EAgentKind::Walker || A.Rank > 0)
 			{
 				continue;
 			}
 			const double Move = A.EffectiveSpeedMps * Dt;
 			A.S += Move * static_cast<double>(A.Dir);
 			A.DistanceM += Move;
-			if (bWalker)
-			{
-				const double SpeedRatio = std::max(0.25, A.EffectiveSpeedMps / WalkerBaseSpeedMps);
-				A.StrideClockS += Dt * std::sqrt(SpeedRatio);
-			}
+			const double SpeedRatio = std::max(0.25, A.EffectiveSpeedMps / WalkerBaseSpeedMps);
+			A.StrideClockS += Dt * std::sqrt(SpeedRatio);
 			const bool bPastMax = A.Dir > 0 && A.S > MaxS;
 			const bool bPastMin = A.Dir < 0 && A.S < MinS;
 			if (!bPastMax && !bPastMin)
@@ -868,27 +851,20 @@ public:
 			const double SafeDist = Quality.CullExitM + 10.0;
 			const bool bUnseen = DistXY(Corridor.PointAt(A.S, A.BaseOffsetM), RiderPos) > SafeDist &&
 			                     DistXY(Corridor.PointAt(Far, A.BaseOffsetM), RiderPos) > SafeDist;
-			if (bUnseen && (!bWalker || Clear(I, Far, A.Dir)))
+			if (bUnseen && Clear(I, Far, A.Dir))
 			{
 				A.S = Far + (A.S - End);
 				continue;
 			}
 			A.S = End;
 			const int Back = bPastMax ? -1 : 1;
-			if (bWalker && !Clear(I, End, Back))
+			if (!Clear(I, End, Back))
 			{
 				A.EffectiveSpeedMps = 0.0;
 				continue;
 			}
 			A.Dir = Back;
-			if (bWalker)
-			{
-				A.BaseOffsetM = Back > 0 ? WalkInnerOffsetM : WalkOuterOffsetM;
-			}
-			else
-			{
-				A.BaseOffsetM = Back > 0 ? BikeFwdOffsetM : BikeRevOffsetM;
-			}
+			A.BaseOffsetM = Back > 0 ? WalkInnerOffsetM : WalkOuterOffsetM;
 		}
 
 		// 4. Lateral offset (bypassing bollards and sitters' feet) and each group's formation.
@@ -1353,31 +1329,6 @@ private:
 				A.StrideClockS = Hash01(Seed, 37) * 5.0;
 				Agents.push_back(A);
 			}
-		}
-
-		// 2. Cyclists (both directions, varied speeds & bike/kit mixes, occasional drafting pairs).
-		const int BikeCount = std::max(2, static_cast<int>(std::round(Usable / Quality.CyclistStrideM)));
-		for (int C = 0; C < BikeCount; ++C)
-		{
-			const uint32_t Seed = static_cast<uint32_t>(C * 131 + 211);
-			const int Dir = (C % 2 == 0) ? 1 : -1;
-			const double BaseS = MinS + (static_cast<double>(C) + 0.1 + 0.8 * Hash01(Seed, 41)) * (Usable / BikeCount);
-			const double Speed = CyclistSpeedMinMps + (CyclistSpeedMaxMps - CyclistSpeedMinMps) * Hash01(Seed, 43);
-			const double Off = Dir > 0 ? BikeFwdOffsetM : BikeRevOffsetM;
-
-			FAgent A;
-			A.Id = NextId++;
-			A.Kind = EAgentKind::Cyclist;
-			A.GroupId = NextGroup++;
-			A.StyleSeed = static_cast<int>(HashU32(Seed + 53));
-			A.Dir = Dir;
-			A.S = std::clamp(BaseS, MinS, MaxS);
-			A.BaseOffsetM = Off;
-			A.CurrentOffsetM = Off;
-			A.BaseSpeedMps = Speed;
-			A.EffectiveSpeedMps = Speed;
-			A.DistanceM = Hash01(Seed, 59) * 30.0;
-			Agents.push_back(A);
 		}
 
 		RepairLeaderIndices();

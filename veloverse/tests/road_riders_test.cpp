@@ -18,7 +18,9 @@ struct FRoad
 	double PlayerM = 0.0;
 	double Hill = 0.0;
 	double Bend = 1.0; // straight line per metre of road
+	double EdgeOfM = EdgeM;
 	double Grade(const FRider&, double M) const { return Hill * std::sin(M / 200.0); }
+	double Edge(const FRider&, double) const { return EdgeOfM; }
 	double Straight(const FRider& R, double M) const
 	{
 		return Bend * std::abs(Delta(M, PlayerM, R.TrackLenM, true));
@@ -217,6 +219,28 @@ void TestStagedPass()
 	assert(Aside > 1.4); // moved over for the player
 }
 
+void TestNarrowPath()
+{
+	// Ridden down the middle of a dirt path: nobody leaves it.
+	FSimulation Sim(4);
+	FRoad Road;
+	Road.EdgeOfM = PathEdgeM;
+	FView V = View(100.0, 8.0);
+	V.PlayerLatM = 0.0;
+	Sim.Stage(V, 30.0, 200.0);
+	for (int I = 0; I < 30 * 20; ++I)
+	{
+		V.PlayerM += 8.0 / 30.0;
+		Road.PlayerM = V.PlayerM;
+		Sim.Step(1.0 / 30.0, V, Road);
+		for (const FRider& R : Sim.Riders())
+		{
+			assert(I < 30 || std::abs(R.LatM) <= PathEdgeM + HardEdgeM - EdgeM + 1e-6); // eased on
+			assert(std::abs(R.M - V.PlayerM) > 1.6 || std::abs(R.LatM) > 0.55);
+		}
+	}
+}
+
 void TestRaceHasNobody()
 {
 	FSimulation Sim(1);
@@ -301,6 +325,7 @@ int main()
 	TestFrequencyAndSpacing();
 	TestNobodyOverlaps();
 	TestStagedPass();
+	TestNarrowPath();
 	TestRaceHasNobody();
 	TestGradeAndLean();
 	TestSwitchbackSpawnsOutOfSight();

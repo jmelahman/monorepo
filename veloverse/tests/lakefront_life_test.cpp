@@ -141,8 +141,6 @@ void TestQualityTiers()
 	const FQualityConfig High = QualityConfig(2);
 	assert(Low.MaxVisibleWalkers < Med.MaxVisibleWalkers);
 	assert(Med.MaxVisibleWalkers < High.MaxVisibleWalkers);
-	assert(Low.MaxVisibleCyclists < Med.MaxVisibleCyclists);
-	assert(Med.MaxVisibleCyclists < High.MaxVisibleCyclists);
 	assert(Low.CullEnterM < Med.CullEnterM && Med.CullEnterM < High.CullEnterM);
 	assert(Low.ShadowDistM == 0.0 && Med.ShadowDistM > 0.0);
 	assert(Low.CullExitM > Low.CullEnterM);
@@ -185,9 +183,7 @@ void TestClearanceVarietyAndNoOverlap()
 	Sim.RebuildStandingAgents();
 
 	bool bSawPairFwd = false, bSawPairRev = false, bSawStanding = false;
-	bool bSawBikeFwd = false, bSawBikeRev = false;
 	double MinWalkPace = 1e9, MaxWalkPace = 0.0;
-	double MinBikeSpeed = 1e9, MaxBikeSpeed = 0.0;
 	int OutfitMask = 0;
 
 	for (const FAgent& A : Sim.GetAgents())
@@ -211,29 +207,13 @@ void TestClearanceVarietyAndNoOverlap()
 			bSawStanding = true;
 			OutfitMask |= (1 << A.OutfitIdx);
 		}
-		else if (A.Kind == EAgentKind::Cyclist)
-		{
-			MinBikeSpeed = std::min(MinBikeSpeed, A.BaseSpeedMps);
-			MaxBikeSpeed = std::max(MaxBikeSpeed, A.BaseSpeedMps);
-			if (A.Dir > 0)
-			{
-				bSawBikeFwd = true;
-			}
-			if (A.Dir < 0)
-			{
-				bSawBikeRev = true;
-			}
-		}
 	}
 	assert(bSawPairFwd && bSawPairRev && bSawStanding);
-	assert(bSawBikeFwd && bSawBikeRev);
 	assert(OutfitMask == 0b1111); // all 4 walker outfits used
 	assert(MaxWalkPace - MinWalkPace > 0.25);
-	assert(MaxBikeSpeed - MinBikeSpeed > 1.5);
 
 	// Place rider near the middle so we test full movement, folding, bypassing & speed matching.
 	const FPoint3 Rider = C.PointAt(1000.0, 0.0);
-	std::vector<double> PrevDist(Sim.GetAgents().size(), -1.0);
 	const double Dt = 0.1;
 	for (int Step = 0; Step < 2500; ++Step)
 	{
@@ -247,12 +227,6 @@ void TestClearanceVarietyAndNoOverlap()
 		for (size_t I = 0; I < Agents.size(); ++I)
 		{
 			const FAgent& A = Agents[I];
-			// Monotonic wheel/crank distance for cyclists.
-			if (A.Kind == EAgentKind::Cyclist)
-			{
-				assert(A.DistanceM >= PrevDist[I]);
-				PrevDist[I] = A.DistanceM;
-			}
 			// Must stay strictly on promenade and clear of road (1.75 m) and drop (7.40 m).
 			assert(A.CurrentOffsetM >= RoadClearMinM - 1e-6);
 			assert(A.CurrentOffsetM <= EdgeClearMaxM + 1e-6);
@@ -287,16 +261,10 @@ void TestClearanceVarietyAndNoOverlap()
 				{
 					const FPoint3 Pj = C.PointAt(Agents[J].S, Agents[J].CurrentOffsetM);
 					const double D = DistXY(Pi, Pj);
-					const bool bAnyBike = Agents[I].Kind == EAgentKind::Cyclist || Agents[J].Kind == EAgentKind::Cyclist;
 					const bool bSameLaneWalk =
 					    Agents[I].Kind == EAgentKind::Walker && Agents[J].Kind == EAgentKind::Walker &&
 					    Agents[I].Dir == Agents[J].Dir && Agents[I].Rank == 0 && Agents[J].Rank == 0;
-					if (bAnyBike)
-					{
-						// Bikes stay > 0.70 m clear laterally from opposite lane and > 1.5 m along same lane.
-						assert(D > 0.70);
-					}
-					else if (bSameLaneWalk)
+					if (bSameLaneWalk)
 					{
 						assert(D > 0.80);
 					}
@@ -690,10 +658,6 @@ void TestLongRideGroupsStayApart()
 			for (size_t I = 0; I < Agents.size(); ++I)
 			{
 				const FAgent& A = Agents[I];
-				if (A.Kind == EAgentKind::Cyclist)
-				{
-					continue;
-				}
 				if (A.Kind == EAgentKind::Sitting && std::abs(A.S - RiderS) < 70.0)
 				{
 					++Seated;
@@ -702,10 +666,6 @@ void TestLongRideGroupsStayApart()
 				for (size_t J = 0; J < Agents.size(); ++J)
 				{
 					const FAgent& B = Agents[J];
-					if (B.Kind == EAgentKind::Cyclist)
-					{
-						continue;
-					}
 					if (B.GroupId == A.GroupId)
 					{
 						++Size;

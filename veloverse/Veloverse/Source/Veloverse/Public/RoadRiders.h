@@ -15,6 +15,7 @@ namespace Veloverse::RoadRiders
 inline constexpr double SameHomeM = 1.20;      // going the player's way: right of the player's 0.70 line
 inline constexpr double OncomingHomeM = -0.95; // coming the other way, on their own right
 inline constexpr double EdgeM = 1.55;          // no further out than this to make room
+inline constexpr double PathEdgeM = 0.90;      // ... and on a dirt path
 inline constexpr double HardEdgeM = 1.72;      // ... unless there is no other way past
 inline constexpr double ClearM = 0.80;         // centre to centre, the room a rider gives
 inline constexpr double MinSideM = 0.60;       // never nearer than this alongside
@@ -79,7 +80,6 @@ struct FView
 	double PlayerLatM = 0.7;
 	double PlayerSpeed = 0.0;
 	double Side = 1.0;      // +1 traffic keeps right, -1 the level rides left of its centreline
-	double EdgeM = RoadRiders::EdgeM; // narrower on a dirt path
 	bool bRace = false;
 	std::vector<FOther> Others;
 };
@@ -152,7 +152,9 @@ public:
 	}
 
 	// Road.Grade(Rider, M) is rise over run along its track; Road.Straight(Rider, M) the straight
-	// line from the player to that point. A detached rider's are asked of the road it is on.
+	// line from the player to that point; Road.Edge(Rider, M) how far from the centreline there
+	// is path to ride on (EdgeM on a road, less on a path). A detached rider's are asked of the
+	// road it is on.
 	template <class FRoad> void Step(double Dt, const FView& View, FRoad&& Road)
 	{
 		if (View.bRace)
@@ -350,9 +352,9 @@ private:
 			const double Grade = Road.Grade(R, R.M) * Dir;
 			double Want = std::min(MaxSpeedMps, R.Cruise * GradeFactor(Grade));
 			double Cap = MaxSpeedMps;
-			const double Home = Dir > 0 ? SameHomeM : OncomingHomeM;
+			const double Edge = Road.Edge(R, R.M);
+			const double Home = std::clamp(Dir > 0 ? SameHomeM : OncomingHomeM, -Edge, Edge);
 			// Everything below is across the road in the rider's own right-hand sense.
-			const double Edge = View.EdgeM;
 			const double HomeMine = Home * Dir;
 			double Mine = R.LatM * Dir;
 			Near.clear();
@@ -394,6 +396,11 @@ private:
 						Look(O.M, O.LatM, O.Speed, O.Dir, 0.0, 0.0);
 					}
 				}
+			}
+			// Left on the old road, it can't see the player on the new one: it waits for them.
+			if (R.bDetached && Road.Straight(R, R.M + Dir * 4.0) < 4.0)
+			{
+				Cap = 0.0;
 			}
 			auto Fits = [&](double Lat)
 			{
@@ -448,7 +455,7 @@ private:
 					// Out of it the way they're already leaning, never across the other.
 					const double Out = Mine >= N.Lat ? 1.0 : -1.0;
 					double Lat = N.Lat + Out * Side;
-					if (std::abs(Lat) > HardEdgeM)
+					if (std::abs(Lat) > Edge + HardEdgeM - EdgeM)
 					{
 						Lat = N.Lat - Out * Side;
 					}
@@ -469,7 +476,12 @@ private:
 			}
 			else
 			{
-				R.M = std::clamp(R.M, 0.0, R.TrackLenM);
+				// The end of a one-way route: pulled up there.
+				if (R.M <= 0.0 || R.M >= R.TrackLenM)
+				{
+					R.M = std::clamp(R.M, 0.0, R.TrackLenM);
+					R.Speed = 0.0;
+				}
 			}
 		}
 	}

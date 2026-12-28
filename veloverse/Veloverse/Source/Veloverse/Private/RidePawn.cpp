@@ -3996,7 +3996,33 @@ void ARidePawn::Place()
 						OtherRiders.Add(V.Bike->GetComponentLocation());
 					}
 				}
-				WorldLife->Tick(Dt, GetActorLocation(), AState.bCoastal, OtherRiders);
+				FRideRoadView Road;
+				Road.Track = Track;
+				Road.DistanceCm = Distance;
+				Road.SpeedMps = Speed;
+				Road.bShow = bStarted && !bOnBackdrop;
+				Road.bRace = Race.Active();
+				if (Track)
+				{
+					const float Here = Track->Wrap(static_cast<float>(Distance));
+					Road.PlayerLaneCm = RideLine(*Track, Here) + (PacerActive() ? Pacer.PlayerPassOffsetCm() : 0.f);
+				}
+				if (PacerActive())
+				{
+					for (const Veloverse::FPacerRider& R : Pacer.All())
+					{
+						Road.Others.push_back({Track ? Track->Wrap(static_cast<float>(R.DistanceCm)) / 100.0 : 0.0,
+						                       R.LaneCm / 100.0, R.Speed, 1, 0.0, 0.0});
+					}
+				}
+				if (Track && PrGhostVisual.Bike && PrGhostVisual.Bike->IsVisible())
+				{
+					const double GhostM = Track->Nearest(PrGhostVisual.Bike->GetComponentLocation()) / 100.0;
+					Road.Others.push_back({GhostM, PrGhostLaneCm(*Track) / 100.0, Speed, 1, 0.0, 0.0});
+				}
+				Road.IsPath = [&ProbeRoadSurface, BiomeFallback](const FVector& At)
+				{ return ProbeRoadSurface(At, BiomeFallback) == ERoadSurfaceKind::Dirt; };
+				WorldLife->Tick(Dt, GetActorLocation(), AState.bCoastal, OtherRiders, Road);
 			}
 		}
 		if (bRouteLoadSettling && !bPaused)
@@ -5765,6 +5791,23 @@ void ARidePawn::PlacePacer(float Dt)
 	}
 }
 
+void ARidePawn::PlaceAmbientCyclist(FRideCyclistVisual& V, const URideTrack& On, double DistanceCm, float LaneCm,
+                                    int32 Dir, float LeanDeg, float Dt)
+{
+	// As PlacePacer, either way along the road.
+	float RearYaw = 0.f, FrontYaw = 0.f;
+	const FVector Rear = RollingPoint(On, On.Wrap(static_cast<float>(DistanceCm) + Dir * RearContactX), LaneCm, RearYaw);
+	const FVector Front =
+	    RollingPoint(On, On.Wrap(static_cast<float>(DistanceCm) + Dir * FrontContactX), LaneCm, FrontYaw);
+	const FRotator Frame((Front - Rear).Rotation().Pitch, RearYaw + (Dir < 0 ? 180.f : 0.f), LeanDeg);
+	FVector Pos = Rear - Frame.RotateVector(FVector(RearContactX, 0.f, 0.f));
+	Pos.Z -= 2.f;
+	const float Lift = TyreLift(GetWorld(), this, Pos, Frame).Get(0.f);
+	V.LiftCm = Dt > 0.f ? FMath::Lerp(V.LiftCm, Lift, 1.f - FMath::Exp(-Dt / 0.1f)) : Lift;
+	Pos.Z += V.LiftCm;
+	V.Bike->SetWorldLocationAndRotation(Pos, Frame);
+}
+
 // -RidePacerLog: once a second, the lead pacer's crank speed and how far its tyres are off the
 // road, both read back from the parts as drawn.
 void ARidePawn::LogPacer(float Dt)
@@ -5903,6 +5946,11 @@ void ARidePawn::SetupPrGhost()
 	}
 }
 
+float ARidePawn::PrGhostLaneCm(const URideTrack& On)
+{
+	return FMath::Clamp(-On.KeepLeft + (On.KeepLeft < 0.f ? 52.f : -52.f), -135.f, 135.f);
+}
+
 void ARidePawn::PlacePrGhost(float Dt)
 {
 	if (!Track || !PrGhostVisual.Bike)
@@ -5922,7 +5970,7 @@ void ARidePawn::PlacePrGhost(float Dt)
 	}
 	// Offset outward from the player's lane on L_World (KeepLeft < 0) so the ghost stays clear of
 	// left-lane Pacer riders, and clamp safely inside the road edges for any track.
-	const float GhostLaneCm = FMath::Clamp(-Track->KeepLeft + (Track->KeepLeft < 0.f ? 52.f : -52.f), -135.f, 135.f);
+	const float GhostLaneCm = PrGhostLaneCm(*Track);
 	const float S = Track->Wrap(static_cast<float>(*Seg->GhostMetres * 100.0));
 	const float S1 = Track->bClosed ? S : FMath::Min(S, FMath::Max(Track->Length() - 250.f, 0.f));
 	const float S2 = Track->Wrap(S1 + 250.f);
