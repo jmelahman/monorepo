@@ -1,11 +1,10 @@
-# Custom Stats charts — format 1, for review
+# Custom Stats charts — format 1
 
-One UTF-8 JSON object per `.chart.json`. Workshop ships data, not code. Keep the
-existing Stats page. Use Unreal's `FJsonSerializer` where the game already reads
-saves; for chart files propose vendoring **RapidJSON** (pinned, MIT), using its
-iterative SAX reader with UTF-8 validation in the engine-free core. Check keys
-before inserting them; a DOM that silently overwrites duplicates isn't enough.
-No network dependency at runtime or in tests.
+One UTF-8 JSON object per `.chart.json`. Workshop ships data, not code. The
+engine-free `StrictJson.h` reader shares the Workshop route reader’s lexer.
+The existing Stats graphs stay. The 19 built-in files are in
+[`Veloverse/Content/Charts`](../Veloverse/Content/Charts); the engine-free
+suite checks that they match the examples below.
 
 ## File fields
 
@@ -14,17 +13,19 @@ listed. An identifier is ASCII `[A-Za-z_][A-Za-z_0-9]{0,31}`; names beginning
 `_` are reserved. A field is an identifier in the input schema. An output is a
 new identifier, never an overwrite. Text is plain UTF-8 (no control characters
 or bidi controls), 1–80 bytes unless noted. Numbers are finite binary64, absolute
-value at most 10^100; integers must be exact. Array lengths below include endpoints.
+value at most 10^100; integer slots take integer tokens within their stated
+bounds. Array limits include endpoints.
 
 | Object | Key | Type and default |
 |---|---|---|
 | Chart | `version` | required integer, exactly 1 |
 | | `title` | required text |
+| | `inputs` | 0–4 numeric controls (default []); each object requires unique `id`, `label`, `default`, `min`, `max`. Bounds are inclusive, min < max, default in range. The profile constant names and `prev` are reserved. |
 | | `data` | required array of 1–6 stream objects, in dependency order |
 | | `views` | required array of 1–2 view objects, drawn top to bottom |
 | Stream | `id` | required unique identifier, not a built-in source name |
 | | `from` | required built-in name below or earlier stream ID |
-| | `scope` | `"selected"`, `"all"` or integer 1–3650 (trailing civil days including today); default selected for samples and intervals, all for other ride-backed sources. Scope is accepted only by rides/samples/zones/segments/efforts/intervals. |
+| | `scope` | `"selected"`, `"all"` or integer 1–3650 or `"@input_id"` (trailing civil days including today). Scope controls have integer bounds and default in 1–3650 and take integer values; default selected for samples and intervals, all for other ride-backed sources. Scope is accepted only by rides/samples/zones/segments/efforts/intervals. |
 | | `steps` | array of transform tuples; default [], 24 total across the file |
 | View | `x`, `y` | required axis tuples (below) |
 | | `coord` | `"xy"` (default) or `"polar"` |
@@ -42,7 +43,7 @@ value at most 10^100; integers must be exact. Array lengths below include endpoi
 | | `tip` | array of up to 6 `[field, unit, label]` tuples, default [] (extra tooltip entries) |
 
 Axis tuple: `[scale, unit, label, domain?]`. First three required. Scales:
-`linear`, `log` (base 10), `time` (civil days, unit day), `category`
+`linear`, `log` (base 10), `time` (civil days, unit day or month), `category`
 (unit raw). Domain defaults to auto, or `[low, high]` finite ascending
 numbers (positive for log; whole days for time; forbidden for category).
 Polar requires explicit linear x domain (one revolution), linear y with
@@ -138,13 +139,16 @@ Select a ride through Stats (default newest, no selection if empty).
 | `segments` | `ride,name` (T), `start` (ride start, civil s), `segment` (1-based occurrence), `seconds` (s), `watts` (W), `rank,of` (counts), `pr` (B) | ride JSON `climbs`, saved from `FRideSegments::Results`; no start/end sample or lap boundary. No general laps source until actual lap timings are saved. |
 | `efforts` | `ride` (T), `start` (civil s), `duration` (s), `watts` (W) | `curve_w` at `RideReview.h::CurveDurations` (1, 5, 15, 30, 60, 120, 300, 600, 1200, 1800, 3600, 7200 s); else `summary.best_w` at 5/60/300/1200/3600 s. As in `Best`, propagate positive longer efforts backwards by max per ride (equivalent before or after combining rides); omit durations still without a positive value. |
 | `days` | `date` (civil day), `load` (points), `rides` (count) | exactly 270 ascending days through today, grouped by ride start, same lead-in as `URideMenu::WorkOutStats`. Empty days zero; a day with rides but no known loads is null, not a rest day. No rows when no rides in the 270 days. |
-| `intervals` | `ride,workout,revision,label` (T), `start` (civil s), `step` (1-based integer), `seconds` (ridden s), `planned_w,actual_w` (W) | **Needs new saves**: snapshot an opaque immutable workout-definition revision, ordered step index/label, and `FWorkoutPlayer::BlockStats` seconds, total target and actual watt-seconds while ridden. Divide sums by seconds; free step planned value null; omit zero-time steps. Targets include in-ride bias. Sort by ride then step. |
-| `plan_sessions` | `plan,workout,note` (T), `session` (1-based index), `week` (1-based plan week), `done` (B), `planned_load,actual_load` (points) | active `BuiltInPlans()` entry in `TrainingPlan.h`; `FRideProfile::IsPlanSessionDone(session−1)` (including its legacy migration); planned via `FWorkout::Tss()` for named built-in. Sort by session; no active plan → no rows. Actual needs the new link below. |
+| `intervals` | `ride,workout,revision,label` (T), `start` (civil s), `run,step` (1-based integers), `seconds` (ridden s), `planned_w,actual_w` (W) | Saved `workouts` in execution order, then saved interval order (see [ride training metadata](ride-training.md)). `run` is the position in `workouts`, not the workout definition. Free steps have null planned power; partial steps retain their ridden time and biased target. |
+| `plan_sessions` | `plan,workout,note` (T), `session` (1-based index), `week` (1-based plan week), `done` (B), `planned_load,actual_load` (points) | active `BuiltInPlans()` entry in `TrainingPlan.h`; `FRideProfile::IsPlanSessionDone(session−1)` (including its legacy migration); planned via `FWorkout::Tss()` for named built-in. Sort by session; no active plan → no rows. Actual is the load from the latest ride linked by saved `plan_session` to this plan, enrollment and session, regardless of the current checklist. An absent link or unknown load is null. |
 | `one` | no columns, one row | seed for constants and guides; no saved file |
 
 Chart constants: `@ftp_w` (W), `@weight_kg` (kg), `@max_bpm` (bpm)
 from the loaded profile (defaults 175/80/190 before setup); `@today` (civil
-day) from the host's local date, frozen for the evaluation. `@prev` is not a
+day) from the host's local date, frozen for the evaluation. Each numeric
+control supplies an `@id` constant, initially its default; out-of-range values
+are rejected. Scope inputs use a whole-day control. Render controls on the
+card and include their values in evaluation cache keys. `@prev` is not a
 profile constant. No direct filenames, positions outside saved columns, rider
 names, or raw profile access from a chart.
 
@@ -152,22 +156,21 @@ names, or raw profile access from a chart.
 to 1 Hz, compresses pauses and discards original per-record wall-clock time.
 A zero-power or zero-cadence sample can't distinguish missing sensor from
 coasting in existing saves, including imports. Imported laps/targets aren't
-preserved. The saved workout name cannot establish definition, skipped steps,
-bias changes or actual interval boundaries. Do not guess from today's
-workout library. For future plan load, save plan ID, enrollment ID and session
-index on rides launched from that session; keep enrollment ID in the profile.
-Take the latest linked ride for each done session. A manual tick, an unlinked
-ride or an old enrollment has no actual load. Show a partial recorded total
-and count of linked sessions, never fill from planned load. True historical
-W′ capacity, environmental conditions and timezone offsets are not known.
+preserved. Never infer interval results or plan links from old rides or from
+manual checklist ticks. Show recorded plan totals and coverage separately from
+planned totals. Historical W′ capacity, environmental conditions and timezone
+offsets are not known.
 
-**Cheap vs. samples.** Summary, effort, zone, segment and day streams use only
-summary/root values; new interval results and plan links belong in that same
-small index. Current History parses the whole JSON including sample arrays.
+**Cheap vs. samples.** `CustomCharts/RideSources.h` takes an ordered summary
+index plus the active plan/enrollment and a projected sample callback. The
+host supplies those snapshots from saved rides and profile; the worker
+preflights all source sizes before reading samples. Interval results and
+plan links belong in the same summary index. Current History parses the whole JSON including sample arrays.
 Build a small local summary index on save/import/delete; for older files do
 one bounded worker pass that skips sample tokens, without materializing them.
-Cold I/O still reads those files. Only `samples` reads and decodes every
-selected ride's per-second payload; scatter and within-ride drift need one,
+Cold I/O still reads those files. Only `samples` reads each
+selected ride's per-second payload, decoding only projected columns. Scatter
+and within-ride drift need one ride;
 durability needs each ride in its range, and W′ balance needs the selected
 ride plus cached best efforts. No implicit per-ride backfills. Cache decoded
 columns by ride ID + file revision in a 64 MiB LRU; summary entries by the same
@@ -188,10 +191,13 @@ week number. A ride belongs wholly to its start day/week. Timezone travel
 does not move old rides; today's date changes with the local clock. V1 has
 no timezone selector and makes no claim about reconstructing UTC.
 Formula inputs, thresholds and domains do not change with display units.
-Axis/tooltip unit enums: `raw`, `day` (date), `s`, `distance` (m → km/mi),
+Axis/tooltip unit enums: `raw`, `day` (date), `s` (h:mm, or m:ss below one hour),
+`weekday` (Mon–Sun for 0–6; use the lower edge for weekday cells),
+`month` (Jan–Dec for 1–12, or month/year with a time scale),
+`clock-hour` (00:00–23:00; 24:00 on an explicit end edge), `distance` (m → km/mi),
 `height` (m → m/ft), `speed` (m/s → km/h or mph), `mass` (kg → kg/lb),
 `W`, `rpm`, `bpm`, `kJ`, `W/bpm`, `%`, `points`. Display conversions
-use `Units.h` (1609.344 m/mi, 3.28084 ft/m, 2.20462 lb/kg); leave other
+match `Units.h` (1609.344 m/mi, 3.28084 ft/m, 2.20462 lb/kg); leave other
 units as-is. Authors select units for derived fields; no dimensional
 inference. A tooltip formats null as “—”.
 
@@ -212,8 +218,8 @@ the same 180-day warmup before 90 displayed days, zero initial state,
 `1−exp(−1/42)` and `1−exp(−1/7)`, and yesterday's difference for form;
 weekly ramp is current fitness minus fitness seven days earlier, sampled
 once per week on today's weekday (including today). The power comparison
-is lifetime now vs lifetime as of the end of day today−90, not the current
-Stats recent-90 vs all-time view; no future timestamps included. The
+uses the last 90 civil days (including today) against the 90 preceding
+days by default, with a control for the window length. The
 three-way split is an explicit custom power grouping (zones 1–2 / 3 / 4–7),
 not a physiological threshold test. Plan load uses the existing workout
 estimate (ridden steps, free at half FTP, targets sampled at mid-second).
@@ -231,30 +237,27 @@ The two-parameter critical-power fit and W′ model are estimates new to Stats.
    streams (validate all definitions). Missing data is null, not guessed;
    malformed input saves are skipped with “Some saved rides could not be read.”
    Ordinary no-match joins, missing sensors and short histories don't fail a card.
-3. On one cancellable background worker run streams in declaration order and
-   steps left to right. Use stable merge sorts and sorted lookups (no unbounded
-   hash collision cost); percentile sorts within groups, never repeatedly per
-   row. Release intermediates after last use. Keep joined fields nullable and
-   measure fitted/window arithmetic in binary64. No user callbacks, fan-out,
-   recursive queries or implicit cross-products.
-4. Check facets/series and count drawable marks before preparing geometry.
-   Derive stacks/ranges, split paths at gaps, build bounded hit targets.
-   On success publish an immutable result; do not compute transforms on paint.
+3. Run source streams in declaration order and steps left to right (only
+   dependencies of displayed layers run). Use stable merge sorts and sorted
+   lookups; percentile sorts within groups. Release intermediates after last
+   use and check numeric operations in binary64. No callbacks supplied by
+   charts, recursive queries or cross-products.
+4. Validate facet/series keys and count drawable marks before preparing
+   geometry. Publish bounded result tables for layout. The renderer must
+   derive stacks/ranges and thin paths off the paint path.
 
 | Limit | Why |
 |---|---|
-| 10,000 indexed rides per evaluation; ≤100,000 rows per table, ≤86,400 samples per ride, ≤250,000 samples scanned in total | 1,000 rides fit summary charts; one full imported ride fits; don't silently truncate long-history metrics. Reusing one decoded stream doesn't reread samples. |
+| 10,000 indexed rides per evaluation; ≤100,000 rows per summary table, ≤1,000,000 rows for sample-derived tables, ≤86,400 samples per ride, ≤1,000,000 samples scanned in total | 1,000 rides fit summary charts; one full imported ride fits; don't silently truncate long-history metrics. Reusing one decoded stream doesn't reread samples. |
 | ≤8 MiB per ride JSON, ≤128 MiB of ride JSON read per evaluation | Bound cold I/O; index maintenance is a separate incremental job, sliced by the same read budget, with progress. |
-| ≤8,192 marks or path vertices across all facets/views, ≤8 facets/view and ≤16 series/layer | Keep paint and hover bounded. No implicit downsampling; use a bin and aggregate to reduce. |
-| 10 million work credits; 128 MiB evaluator working set, separate from cache limits | Charge one per row visit, expression node, scalar operation, scalar cell copy or scalar key comparison, including setup, sorting, derived layouts and hit-index builds. String comparisons have a byte cap. Check before each charged operation or reserve a safe upper bound for a batch. Charge cache hits for the same logical source/transform work, so the same file doesn't fail based on cache state. Hard-stop at the cap, never wait for arbitrary input. |
+| ≤8,192 non-path marks across all facets/views, ≤100,000 vertices per line/area layer, ≤8 facets/view and ≤16 series/layer | Thin lines/areas for drawing by keeping min and max per pixel column within each path (preserve order and gaps). |
+| 80 million work credits; 128 MiB evaluator working set, separate from I/O buffers and caches | Reserve credits for row visits, scalar work and copies, projected reads, intermediate sorts and mark validation. Expensive expression operators cost more. Source scans count even when cached. |
 
 Reject an over-limit source before decoding it (use indexed counts/bytes or
 a bounded token count pass); derived cardinalities are checked before
-allocation/use as they become known. At most 24 steps, at most 100k inputs to
-one sort, no row-expanding step, no unmetered linear scan in a window, and
-a checked byte budget including buffers/strings. Check cancellation at least
-every 1,024 charged operations and each ≤64 KiB I/O chunk; queue only visible
-cards and cancel obsolete ones. Preflight doesn't promise that every larger
+allocation/use as they become known. There is no row-expanding step or
+per-row window rescan. Check cancellation between bounded batches and
+during source reads (≤64 KiB I/O chunks); cancel obsolete cards. Preflight doesn't promise that every larger
 data set will fit: no partial card on a limit. Set wall-time targets in QA,
 not an allow/deny rule that changes with the machine.
 
@@ -271,7 +274,7 @@ Clamp diagnostics to 120 display bytes at a character boundary, strip controls,
 and never show a save path, raw JSON or stack trace. Numeric faults yield null,
 not a file failure. If all actual data are missing, guides alone don't count.
 
-## Slate cards
+## Drawing contract (renderer)
 
 Build an engine-free layout from measured text sizes and normalized coordinates;
 paint with Slate (`SlatePainter.h` and `RideMenuStyle.h`), clipped to the card.
@@ -314,7 +317,7 @@ buttons and Page Up/Down change panel; Escape/B exits inspection and returns
 focus to card. Visible focus, same tooltip for mouse/focus and accessible
 spoken labels; empty/error cards still expose their message and allow exit.
 
-## Eight shipped files
+## Ride files
 
 **Fitness, fatigue and form** — daily load models, with form taken before the day's ride.
 
@@ -335,7 +338,7 @@ spoken labels; empty/error cards still expose their message and allow exit.
 }
 ```
 
-**Ride calendar** — daily load by Monday-start week and weekday (Mon = 0).
+**Ride calendar** — daily load by Monday-start week and weekday.
 
 ```json
 {
@@ -345,30 +348,31 @@ spoken labels; empty/error cards still expose their message and allow exit.
     ["formula","monday",["week","$date"]],["formula","next",["+","$monday",7]],
     ["formula","weekday",["weekday","$date"]],["formula","edge",["+","$weekday",1]]
   ]}],
-  "views":[{"x":["time","day","Week of"],"y":["linear","raw","Day of week (Mon = 0)",[0,7]],
+  "views":[{"x":["time","day","Week of"],"y":["linear","weekday","Day of week",[0,7]],
     "layers":[{"data":"calendar","mark":"cell","x":"monday","x2":"next","y":"weekday","y2":"edge",
       "color":"load","label":"Daily load","tip":[["date","day","Ride day"],["load","points","Load"],["rides","raw","Rides"]]}]}]
 }
 ```
 
-**Power-duration now and 90 days ago** — compares both lifetime curves at the saved durations.
+**Power-duration comparison** — compares best power at saved durations between two adjacent windows.
 
 ```json
 {
-  "version":1,"title":"Best power now and 90 days ago",
+  "version":1,"title":"Best power across two periods",
+  "inputs":[{"id":"days_back","label":"Days per period","default":90,"min":1,"max":365}],
   "data":[
-    {"id":"current","from":"efforts","steps":[
-      ["filter",["<=",["day","$start"],"@today"]],
+    {"id":"current","from":"efforts","scope":"@days_back","steps":[
       ["group",["duration"],[["best","max","watts"]]]
     ]},
     {"id":"earlier","from":"efforts","steps":[
-      ["filter",["<=",["day","$start"],["-","@today",90]]],
+      ["formula","age",["-","@today",["day","$start"]]],
+      ["filter",["and",[">=","$age","@days_back"],["<","$age",["*",2,"@days_back"]]]],
       ["group",["duration"],[["best","max","watts"]]]
     ]}
   ],
   "views":[{"x":["log","s","Duration"],"y":["linear","W","Best power"],"layers":[
-    {"data":"current","mark":"line","x":"duration","y":"best","role":"sky","label":"Now"},
-    {"data":"earlier","mark":"line","x":"duration","y":"best","role":"muted","label":"As of 90 days ago"}
+    {"data":"current","mark":"line","x":"duration","y":"best","role":"sky","label":"Recent period"},
+    {"data":"earlier","mark":"line","x":"duration","y":"best","role":"muted","label":"Previous period"}
   ]}]
 }
 ```
@@ -388,7 +392,7 @@ spoken labels; empty/error cards still expose their message and allow exit.
     ]},
     {"id":"guides","from":"one","steps":[["formula","cadence",90],["formula","power","@ftp_w"]]}
   ],
-  "views":[{"x":["linear","rpm","Cadence",[0,200]],"y":["linear","W","Power",[0,2000]],"layers":[
+  "views":[{"x":["linear","rpm","Cadence",[0,200]],"y":["linear","W","Power"],"layers":[
     {"data":"scatter","mark":"point","x":"cadence","y":"power","size":"seconds","tip":[["seconds","s","Time in bucket"]]},
     {"data":"guides","mark":"rule","x":"cadence","role":"muted","label":"90 rpm"},
     {"data":"guides","mark":"rule","y":"power","role":"muted","label":"Current FTP"}
@@ -421,7 +425,7 @@ spoken labels; empty/error cards still expose their message and allow exit.
     ["formula","hour",["hour","$start"]],["group",["hour"],[["rides","count",null]]],
     ["formula","end",["+","$hour",1]]
   ]}],
-  "views":[{"coord":"polar","x":["linear","raw","Start hour",[0,24]],"y":["linear","raw","Rides"],"layers":[
+  "views":[{"coord":"polar","x":["linear","clock-hour","Start hour",[0,24]],"y":["linear","raw","Rides"],"layers":[
     {"data":"clock","mark":"arc","x":"hour","x2":"end","y":"rides","color":"rides"}
   ]}]
 }
@@ -501,7 +505,7 @@ spoken labels; empty/error cards still expose their message and allow exit.
 {
   "version":1,"title":"Interval targets and actual power",
   "data":[{"id":"steps","from":"intervals"}],
-  "views":[{"x":["category","raw","Workout step"],"y":["linear","W","Average power"],"layers":[
+  "views":[{"x":["category","raw","Workout step"],"y":["linear","W","Average power"],"facet":"run","layers":[
     {"data":"steps","mark":"bar","x":"step","y":"actual_w","role":"sky","label":"Actual",
       "tip":[["label","raw","Step"],["seconds","s","Ridden"]]},
     {"data":"steps","mark":"point","x":"step","y":"planned_w","role":"ink","label":"Target"}
@@ -509,17 +513,18 @@ spoken labels; empty/error cards still expose their message and allow exit.
 }
 ```
 
-**Repeat the same interval** — compares step 2 across rides matching the selected ride's exact workout revision.
+**Repeat the same interval** — compares the chosen step across rides matching any exact workout revision recorded on the selected ride.
 
 ```json
 {
-  "version":1,"title":"Step 2 across matching workouts",
+  "version":1,"title":"Same step across matching workouts",
+  "inputs":[{"id":"step_number","label":"Workout step","default":2,"min":1,"max":1000}],
   "data":[
     {"id":"selected_workout","from":"intervals","steps":[
       ["group",["revision"],[["steps","count",null]]]
     ]},
     {"id":"attempts","from":"intervals","scope":"all","steps":[
-      ["filter",["=","$step",2]],
+      ["filter",["=","$step",["floor","@step_number"]]],
       ["join","selected_workout",[["revision","revision"]],[["steps","matched"]]],
       ["filter",[">","$matched",0]],["formula","date",["day","$start"]]
     ]}
@@ -558,7 +563,7 @@ spoken labels; empty/error cards still expose their message and allow exit.
     ["formula","month_first",["-","$date",["-",["dayofmonth","$date"],1]]],
     ["group",["month_first"],[["value","mean","efficiency"],["count","count","efficiency"]]]
   ]}],
-  "views":[{"x":["time","day","Month"],"y":["linear","W/bpm","Efficiency"],"layers":[
+  "views":[{"x":["time","month","Month"],"y":["linear","W/bpm","Efficiency"],"layers":[
     {"data":"monthly","mark":"point","x":"month_first","y":"value","tip":[["count","raw","Rides with efficiency"]]}
   ]}]
 }
@@ -574,7 +579,7 @@ spoken labels; empty/error cards still expose their message and allow exit.
     ["formula","month_first",["-","$date",["-",["dayofmonth","$date"],1]]],
     ["group",["month_first"],[["value","mean","drift_pct"],["count","count","drift_pct"]]]
   ]}],
-  "views":[{"x":["time","day","Month"],"y":["linear","%","Efficiency drop"],"layers":[
+  "views":[{"x":["time","month","Month"],"y":["linear","%","Efficiency drop"],"layers":[
     {"data":"monthly","mark":"point","x":"month_first","y":"value","tip":[["count","raw","Rides with drift"]]}
   ]}]
 }
@@ -627,7 +632,7 @@ spoken labels; empty/error cards still expose their message and allow exit.
 }
 ```
 
-**W′ balance** — reserve remaining during the selected ride, depleted above critical power and recovering exponentially below it (fixed 300 s time constant, illustrative not a validated personal model). Shows minimum balance in each 15 s bin.
+**W′ balance** — reserve remaining during the selected ride, depleted above critical power and recovering exponentially below it (fixed 300 s time constant, illustrative not a validated personal model). Shows the balance every second.
 
 ```json
 {
@@ -648,14 +653,11 @@ spoken labels; empty/error cards still expose their message and allow exit.
       ["scan","spent",0,["if",[">","$watts","$critical"],
         ["min","$reserve",["+","@prev",["/",["-","$watts","$critical"],1000]]],
         ["if",["<","$watts","$critical"],["*","@prev",["exp",["/",-1,300]]],"@prev"]]],
-      ["formula","left",["-","$reserve","$spent"]],
-      ["formula","bucket",["*",15,["floor",["/",["-","$second",1],15]]]],
-      ["formula","negative",["-",0,"$left"]],
-      ["group",["bucket"],[["worst","max","negative"]]],["formula","minimum",["-",0,"$worst"]]
+      ["formula","left",["-","$reserve","$spent"]]
     ]}
   ],
   "views":[{"x":["linear","s","Riding time"],"y":["linear","kJ","Remaining reserve"],"layers":[
-    {"data":"balance","mark":"line","x":"bucket","y":"minimum"}
+    {"data":"balance","mark":"line","x":"second","y":"left"}
   ]}]
 }
 ```
@@ -693,51 +695,3 @@ spoken labels; empty/error cards still expose their message and allow exit.
   ]}]
 }
 ```
-
-## Alternatives and slices
-
-- Vega/Vega-Lite: expressive, but embedding its runtime and reproducing its
-  renderer adds much more surface than our bounded evaluator and Slate cards.
-- Lua: a sandbox still runs third-party programs; quotas don't make scripts
-  a readable, stable data format. SQL is good for grouping but brings a query
-  engine and planner, and leaves encoding/layout and recurrence to other systems.
-- If time runs short, ship **private built-in JSON cards from summaries**:
-  fitness, calendar, best-power comparison, weekly zones, hour-of-day and
-  histogram. No public Workshop contract until sample charts, save gaps
-  and hostile-file tests are ready. That's a reduced milestone, not ticket done.
-
-Proposed slices, each at most a day; files named here are future work:
-
-| Slice | Files and verification |
-|---|---|
-| 1. Strict JSON, shape and limits | `ThirdParty/RapidJSON/`, `Public/CustomChartSpec.h`; `tests/custom_chart_spec_test.cpp`: duplicate keys, Unicode, version, budgets, invalid refs |
-| 2. Typed formulas and scalar nulls | `Public/CustomChartExpr.h`, `tests/custom_chart_expr_test.cpp`: domains, date boundaries, units invariant, lazy branches |
-| 3. Row transforms and group/lookup | `Public/CustomChartTable.h`, `tests/custom_chart_table_test.cpp`: stable order, bin edges, percentile, nulls, duplicate joins, charged sort |
-| 4. Windows, scan and fit | `Public/CustomChartWindow.h`, `tests/custom_chart_window_test.cpp`: gaps, partitions, degeneracy, fitness/ramp/drift against existing math |
-| 5. Index and snapshot | `Private/ChartRideIndex.cpp`, `RideRecord.cpp`; index fixture tests for old/imported saves, malformed columns, change/delete and cold scan bounds |
-| 6. Sample worker and cache | `Private/CustomChartWorker.cpp`, core worker tests for cancellation, byte caps, cache eviction and stale delivery |
-| 7. Capture new interval/plan metadata | `RideRecord.h/.cpp`, `RidePawn.cpp`, `RideMenuPages.cpp`; fixture tests for bias, skipped/free steps, enrollment/manual ticks, old saves |
-| 8. Domains and geometry | `Public/CustomChartLayout.h`, `tests/custom_chart_layout_test.cpp`: stack signs, null/log gaps, polar clipping, facets, limits and hit order |
-| 9. Slate paint | `Private/CustomChartSlate.cpp`, `RideMenuPages.cpp`; card/legend/empty screenshots at both sizes, clipping/resize |
-| 10. Inspect and focus | `Private/CustomChartSlate.cpp`, `RideMenu.cpp`; keyboard/controller walkthrough, accessible labels, no per-vertex widgets |
-| 11. Built-ins and numeric QA | `Content/Charts/*.chart.json`, `tests/custom_chart_files_test.cpp`, `tests/run.sh`: load every file and compare to synthetic and existing Stats results |
-| 12. Workshop boundary and capture | `Private/CustomChartLibrary.cpp`, storybook QA: inert file intake/no paths, 1,000-ride cold/warm worker and paint timings, demo/empty stills (split captures into short jobs) |
-
-Review decisions: confirm “as of 90 days ago” rather than a rolling-window
-comparison, and whether forward-only interval and plan-load capture is a
-launch requirement. Recommend the stated as-of view and adding forward-only
-capture; never infer historical targets. General lap timing should wait for
-a real recording format. Recommend plain “weighted power,” “relative power”
-and “training load” throughout.
-
-## Example proof
-
-Throwaway `check.py` in
-`~/.cache/veloverse/scratch/stats-graphs-are-drawn-from-small-chart-files-that-can-describe-unusual-graphs/`
-(with `.keep`) compiled the example schemas and formulas, then evaluated the
-streams and checked plottable rows on synthetic data and empty history. This
-is a format check, not a Slate, cache-budget or ride-save integration test.
-
-> 19/19 files parsed, checked and produced marks on synthetic rides; 19/19 empty-history checks passed; 8/8 malformed cases refused.
->
-> Spot checks passed: form, 7-day ramp, 20% drift, both work thresholds, 240 W / 16 kJ fit, depleted reserve, and linked-only plan load.

@@ -1,0 +1,11 @@
+{
+  "version":1,"title":"Easy, moderate and hard by week",
+  "data":[{"id":"split","from":"zones","scope":90,"steps":[
+    ["formula","monday",["week",["day","$start"]]],["formula","next",["+","$monday",7]],
+    ["formula","band",["if",["<=","$zone",2],"Easy",["if",["=","$zone",3],"Moderate","Hard"]]],
+    ["group",["monday","next","band"],[["seconds","sum","seconds"]]]
+  ]}],
+  "views":[{"x":["time","day","Week of"],"y":["linear","s","Time"],"layers":[
+    {"data":"split","mark":"bar","x":"monday","x2":"next","y":"seconds","series":"band","stack":true}
+  ]}]
+}

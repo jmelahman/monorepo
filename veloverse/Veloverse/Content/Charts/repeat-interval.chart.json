@@ -1,0 +1,19 @@
+{
+  "version":1,"title":"Same step across matching workouts",
+  "inputs":[{"id":"step_number","label":"Workout step","default":2,"min":1,"max":1000}],
+  "data":[
+    {"id":"selected_workout","from":"intervals","steps":[
+      ["group",["revision"],[["steps","count",null]]]
+    ]},
+    {"id":"attempts","from":"intervals","scope":"all","steps":[
+      ["filter",["=","$step",["floor","@step_number"]]],
+      ["join","selected_workout",[["revision","revision"]],[["steps","matched"]]],
+      ["filter",[">","$matched",0]],["formula","date",["day","$start"]]
+    ]}
+  ],
+  "views":[{"x":["time","day","Ride day"],"y":["linear","W","Average power"],"layers":[
+    {"data":"attempts","mark":"point","x":"date","y":"actual_w","role":"sky","label":"Actual",
+      "tip":[["label","raw","Step"],["seconds","s","Ridden"]]},
+    {"data":"attempts","mark":"point","x":"date","y":"planned_w","role":"ink","label":"Target"}
+  ]}]
+}

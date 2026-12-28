@@ -1,0 +1,14 @@
+{
+  "version":1,"title":"Fitness, fatigue and form",
+  "data":[{"id":"trend","from":"days","steps":[
+    ["ewma","load","fitness",42],["ewma","load","fatigue",7],
+    ["formula","balance",["-","$fitness","$fatigue"]],["lag","balance","form"],
+    ["filter",[">=","$date",["-","@today",89]]]
+  ]}],
+  "views":[{"x":["time","day","Day"],"y":["linear","points","Load points"],
+    "layers":[
+      {"data":"trend","mark":"line","x":"date","y":"fitness","role":"sky","label":"Fitness"},
+      {"data":"trend","mark":"line","x":"date","y":"fatigue","role":"fatigue","label":"Fatigue"},
+      {"data":"trend","mark":"line","x":"date","y":"form","role":"ink","label":"Form"}
+    ]}]
+}

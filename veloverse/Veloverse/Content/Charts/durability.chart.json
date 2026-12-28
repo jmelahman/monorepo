@@ -1,0 +1,13 @@
+{
+  "version":1,"title":"Power after 1,000 and 2,000 kJ",
+  "data":[{"id":"durability","from":"samples","scope":14,"steps":[
+    ["formula","kj",["/","$watts",1000]],["total","kj","work",["ride"]],
+    ["formula","threshold",["if",["and",[">=","$work",1000],["<","$work",1100]],1000,
+      ["if",["and",[">=","$work",2000],["<","$work",2100]],2000,null]]],
+    ["filter",["not",["isnull","$threshold"]]],["formula","date",["day","$start"]],
+    ["group",["ride","date","threshold"],[["power","mean","watts"],["seconds","count",null]]]
+  ]}],
+  "views":[{"x":["time","day","Ride day"],"y":["linear","W","Mean power"],"facet":"threshold","layers":[
+    {"data":"durability","mark":"point","x":"date","y":"power","tip":[["threshold","kJ","After work"],["seconds","s","Time in band"]]}
+  ]}]
+}

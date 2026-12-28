@@ -1,0 +1,18 @@
+{
+  "version":1,"title":"Best power across two periods",
+  "inputs":[{"id":"days_back","label":"Days per period","default":90,"min":1,"max":365}],
+  "data":[
+    {"id":"current","from":"efforts","scope":"@days_back","steps":[
+      ["group",["duration"],[["best","max","watts"]]]
+    ]},
+    {"id":"earlier","from":"efforts","steps":[
+      ["formula","age",["-","@today",["day","$start"]]],
+      ["filter",["and",[">=","$age","@days_back"],["<","$age",["*",2,"@days_back"]]]],
+      ["group",["duration"],[["best","max","watts"]]]
+    ]}
+  ],
+  "views":[{"x":["log","s","Duration"],"y":["linear","W","Best power"],"layers":[
+    {"data":"current","mark":"line","x":"duration","y":"best","role":"sky","label":"Recent period"},
+    {"data":"earlier","mark":"line","x":"duration","y":"best","role":"muted","label":"Previous period"}
+  ]}]
+}

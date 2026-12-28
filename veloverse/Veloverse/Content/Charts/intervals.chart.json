@@ -1,0 +1,9 @@
+{
+  "version":1,"title":"Interval targets and actual power",
+  "data":[{"id":"steps","from":"intervals"}],
+  "views":[{"x":["category","raw","Workout step"],"y":["linear","W","Average power"],"facet":"run","layers":[
+    {"data":"steps","mark":"bar","x":"step","y":"actual_w","role":"sky","label":"Actual",
+      "tip":[["label","raw","Step"],["seconds","s","Ridden"]]},
+    {"data":"steps","mark":"point","x":"step","y":"planned_w","role":"ink","label":"Target"}
+  ]}]
+}

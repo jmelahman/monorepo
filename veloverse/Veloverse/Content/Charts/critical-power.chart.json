@@ -1,0 +1,24 @@
+{
+  "version":1,"title":"Critical power and work reserve",
+  "data":[
+    {"id":"best","from":"efforts","scope":90,"steps":[
+      ["filter",["and",[">=","$duration",120],["<=","$duration",1200]]],
+      ["group",["duration"],[["best","max","watts"]]],
+      ["formula","work",["/",["*","$duration","$best"],1000]]
+    ]},
+    {"id":"model","from":"best","steps":[
+      ["fit","duration","work","slope","reserve"],["formula","critical",["*","$slope",1000]],
+      ["filter",["and",[">","$critical",0],[">","$reserve",0]]]
+    ]},
+    {"id":"fitted","from":"best","steps":[
+      ["join","model",[],[["slope","slope"],["critical","critical"],["reserve","reserve"]]],
+      ["formula","prediction",["+",["*","$slope","$duration"],"$reserve"]],
+      ["filter",["not",["isnull","$prediction"]]]
+    ]}
+  ],
+  "views":[{"x":["linear","s","Duration"],"y":["linear","kJ","Work"],"layers":[
+    {"data":"fitted","mark":"point","x":"duration","y":"work","role":"sky","label":"Best work"},
+    {"data":"fitted","mark":"line","x":"duration","y":"prediction","role":"ink","label":"Fit",
+      "tip":[["critical","W","Critical power"],["reserve","kJ","Work reserve (W′)"]]}
+  ]}]
+}

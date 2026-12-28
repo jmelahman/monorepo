@@ -1,0 +1,11 @@
+{
+  "version":1,"title":"Ride calendar",
+  "data":[{"id":"calendar","from":"days","steps":[
+    ["filter",[">=","$date",["week",["-","@today",84]]]],
+    ["formula","monday",["week","$date"]],["formula","next",["+","$monday",7]],
+    ["formula","weekday",["weekday","$date"]],["formula","edge",["+","$weekday",1]]
+  ]}],
+  "views":[{"x":["time","day","Week of"],"y":["linear","weekday","Day of week",[0,7]],
+    "layers":[{"data":"calendar","mark":"cell","x":"monday","x2":"next","y":"weekday","y2":"edge",
+      "color":"load","label":"Daily load","tip":[["date","day","Ride day"],["load","points","Load"],["rides","raw","Rides"]]}]}]
+}

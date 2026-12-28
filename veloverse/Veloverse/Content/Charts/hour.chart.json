@@ -1,0 +1,10 @@
+{
+  "version":1,"title":"When you ride",
+  "data":[{"id":"clock","from":"rides","steps":[
+    ["formula","hour",["hour","$start"]],["group",["hour"],[["rides","count",null]]],
+    ["formula","end",["+","$hour",1]]
+  ]}],
+  "views":[{"coord":"polar","x":["linear","clock-hour","Start hour",[0,24]],"y":["linear","raw","Rides"],"layers":[
+    {"data":"clock","mark":"arc","x":"hour","x2":"end","y":"rides","color":"rides"}
+  ]}]
+}

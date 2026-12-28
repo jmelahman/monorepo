@@ -1,0 +1,19 @@
+{
+  "version":1,"title":"Ride load and weekly fitness ramp",
+  "data":[
+    {"id":"ride_load","from":"rides","scope":90,"steps":[["formula","date",["day","$start"]]]},
+    {"id":"ramp","from":"days","steps":[
+      ["ewma","load","fitness",42],["diff","fitness","change",7],
+      ["filter",[">=","$date",["-","@today",89]]],
+      ["filter",["=",["weekday","$date"],["weekday","@today"]]]
+    ]}
+  ],
+  "views":[
+    {"x":["time","day","Day"],"y":["linear","points","Ride load"],"layers":[
+      {"data":"ride_load","mark":"point","x":"date","y":"load"}
+    ]},
+    {"x":["time","day","Week ending"],"y":["linear","points","Fitness change per week"],"layers":[
+      {"data":"ramp","mark":"line","x":"date","y":"change"}
+    ]}
+  ]
+}

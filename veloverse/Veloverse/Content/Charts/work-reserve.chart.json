@@ -1,0 +1,25 @@
+{
+  "version":1,"title":"Estimated work reserve through a ride",
+  "data":[
+    {"id":"best","from":"efforts","scope":90,"steps":[
+      ["filter",["and",[">=","$duration",120],["<=","$duration",1200]]],
+      ["group",["duration"],[["best","max","watts"]]],
+      ["formula","work",["/",["*","$duration","$best"],1000]]
+    ]},
+    {"id":"model","from":"best","steps":[
+      ["fit","duration","work","slope","reserve"],["formula","critical",["*","$slope",1000]],
+      ["filter",["and",[">","$critical",0],[">","$reserve",0]]]
+    ]},
+    {"id":"balance","from":"samples","steps":[
+      ["join","model",[],[["critical","critical"],["reserve","reserve"]]],
+      ["filter",[">","$reserve",0]],
+      ["scan","spent",0,["if",[">","$watts","$critical"],
+        ["min","$reserve",["+","@prev",["/",["-","$watts","$critical"],1000]]],
+        ["if",["<","$watts","$critical"],["*","@prev",["exp",["/",-1,300]]],"@prev"]]],
+      ["formula","left",["-","$reserve","$spent"]]
+    ]}
+  ],
+  "views":[{"x":["linear","s","Riding time"],"y":["linear","kJ","Remaining reserve"],"layers":[
+    {"data":"balance","mark":"line","x":"second","y":"left"}
+  ]}]
+}

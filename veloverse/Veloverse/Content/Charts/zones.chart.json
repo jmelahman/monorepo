@@ -1,0 +1,11 @@
+{
+  "version":1,"title":"Power zones by week",
+  "data":[{"id":"weekly","from":"zones","scope":90,"steps":[
+    ["formula","monday",["week",["day","$start"]]],
+    ["formula","next",["+","$monday",7]],
+    ["group",["monday","next","zone"],[["seconds","sum","seconds"]]]
+  ]}],
+  "views":[{"x":["time","day","Week of"],"y":["linear","s","Time in zone"],"layers":[
+    {"data":"weekly","mark":"bar","x":"monday","x2":"next","y":"seconds","series":"zone","role":"zones","stack":true}
+  ]}]
+}

@@ -1,0 +1,11 @@
+{
+  "version":1,"title":"Planned and completed sessions",
+  "data":[{"id":"weeks","from":"plan_sessions","steps":[
+    ["formula","complete",["if","$done",1,0]],
+    ["group",["week"],[["planned","count",null],["done","sum","complete"]]]
+  ]}],
+  "views":[{"x":["category","raw","Plan week"],"y":["linear","raw","Sessions"],"layers":[
+    {"data":"weeks","mark":"bar","x":"week","y":"planned","role":"muted","label":"Planned"},
+    {"data":"weeks","mark":"point","x":"week","y":"done","role":"sky","label":"Completed"}
+  ]}]
+}

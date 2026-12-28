@@ -1,0 +1,22 @@
+{
+  "version":1,"title":"Heart-rate drift within a ride",
+  "data":[
+    {"id":"active","from":"samples","steps":[
+      ["filter",["and",[">","$bpm",30],[">","$watts",1]]],["scan","n",0,["+","@prev",1]]
+    ]},
+    {"id":"counted","from":"active","steps":[["group",[],[["count","count",null]]]]},
+    {"id":"halves","from":"active","steps":[
+      ["join","counted",[],[["count","count"]]],["filter",[">=","$count",600]],
+      ["formula","half",["if",["<=","$n",["floor",["/","$count",2]]],1,2]],
+      ["mean","watts","rolling",30,["half"]],["formula","fourth",["pow","$rolling",4]],
+      ["group",["half"],[["fourth_mean","mean","fourth"],["heart","mean","bpm"]]],
+      ["formula","efficiency",["/",["pow","$fourth_mean",0.25],"$heart"]],
+      ["diff","efficiency","delta"],["lag","efficiency","first"],
+      ["formula","drift",["if",["and",[">","$first",0.0001],[">","$efficiency",0.0001]],
+        ["*",100,["/",["-",0,"$delta"],"$first"]],null]]
+    ]}
+  ],
+  "views":[{"x":["category","raw","Half"],"y":["linear","W/bpm","Efficiency"],"layers":[
+    {"data":"halves","mark":"bar","x":"half","y":"efficiency","tip":[["drift","%","Drop from first half"]]}
+  ]}]
+}

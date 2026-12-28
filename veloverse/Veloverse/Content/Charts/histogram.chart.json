@@ -1,0 +1,10 @@
+{
+  "version":1,"title":"Ride average power",
+  "data":[{"id":"histogram","from":"rides","steps":[
+    ["bin","average_w",0,2000,25,"low","high"],["filter",["not",["isnull","$low"]]],
+    ["group",["low","high"],[["rides","count",null]]]
+  ]}],
+  "views":[{"x":["linear","W","Average power"],"y":["linear","raw","Rides"],"layers":[
+    {"data":"histogram","mark":"bar","x":"low","x2":"high","y":"rides"}
+  ]}]
+}
