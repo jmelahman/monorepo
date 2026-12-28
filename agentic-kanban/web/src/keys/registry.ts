@@ -31,7 +31,7 @@ export const ACTIONS: Action[] = [
   },
   {
     id: "studio.mainView",
-    label: "Switch between Board and Ticket",
+    label: "Maximize or restore the open ticket",
     group: "Navigation",
     defaultBinding: { ctrl: true, alt: false, shift: true, meta: false, key: "B" },
   },

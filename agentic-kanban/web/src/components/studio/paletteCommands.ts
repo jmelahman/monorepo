@@ -33,8 +33,6 @@ export function paletteCommands({
   return [
     ...PAGES.map(({ view, label }) => ({ label: `Go to ${label}`, run: () => onPage(view) })),
     ...[
-      ["view.board", "Board view"],
-      ["view.ticket", "Ticket view"],
       ["director.open", "Open director panel"],
       ["terminal.open", "Open terminal panel"],
       ["director.start", "Start director"],

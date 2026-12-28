@@ -19,8 +19,7 @@ test("navigates across pages and opens an exact ticket by keyboard", async ({ pa
     await page.setViewportSize({ width: 1440, height: 900 });
     const studio = new StudioPage(page);
     await studio.goto(board.id);
-    await studio.topBar.boardSwitch.click();
-    await studio.topBar.expectMainView("board");
+    await studio.expectMainView("board");
 
     const palette = new CommandPalettePage(page);
     await page.keyboard.press("Control+f");
@@ -41,6 +40,15 @@ test("navigates across pages and opens an exact ticket by keyboard", async ({ pa
     await palette.search(`#${ticket.id}`);
     await expect(palette.selected).toContainText(ticket.title);
     if (out) await page.screenshot({ path: join(out, "web-palette-ticket.png") });
+    await palette.run();
+    await studio.ticketSidebar.expectOpen(ticket.title);
+
+    await palette.open();
+    await palette.search("maximize");
+    await palette.run();
+    await studio.expectMainView("ticket");
+    await palette.open();
+    await palette.search("restore");
     await palette.run();
     await studio.ticketSidebar.expectOpen(ticket.title);
 
@@ -95,7 +103,6 @@ test("switching boards can reach a different repository", async ({ page }) => {
     await api.createTicket(other.id, { title });
     const studio = new StudioPage(page);
     await studio.goto(original.id);
-    await studio.topBar.boardSwitch.click();
     await studio.expectBoardTicket(title, false);
 
     const palette = new CommandPalettePage(page);

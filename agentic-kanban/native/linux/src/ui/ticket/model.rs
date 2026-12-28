@@ -42,11 +42,10 @@ pub(super) struct WorkerRequest {
 
 pub struct TicketWidgets {
     pub root: gtk4::Box,
-    pub content_stack: gtk4::Stack,
     pub meta_label: gtk4::Label,
     pub progress_label: gtk4::Label,
     pub title_label: gtk4::Label,
-    pub expand_btn: gtk4::Button,
+    pub size_btn: gtk4::Button,
     pub tab_agent_btn: gtk4::Button,
     pub tab_terminal_btn: gtk4::Button,
     pub tab_diff_btn: gtk4::Button,

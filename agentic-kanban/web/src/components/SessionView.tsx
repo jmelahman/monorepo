@@ -28,7 +28,7 @@ export type SessionViewProps = {
   boardId: number;
   sessionIdByTicket: Record<number, number>;
   onClose: () => void;
-  onExpand?: () => void;
+  sizeToggle?: { maximized: boolean; toggle: () => void };
   projectName?: string;
   columnName?: string;
   asking?: boolean;
@@ -44,7 +44,7 @@ export function SessionView({
   boardId,
   sessionIdByTicket,
   onClose,
-  onExpand,
+  sizeToggle,
   projectName,
   columnName,
   asking = false,
@@ -164,7 +164,7 @@ export function SessionView({
         columnName={columnName}
         needsAnswer={needsAnswer}
         onClose={onClose}
-        onExpand={onExpand}
+        sizeToggle={sizeToggle}
       />
       <SessionTabBar tab={tab} setTab={setTab} />
       <SessionTabPanels

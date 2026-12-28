@@ -11,8 +11,6 @@ import { queuedCount } from "@/api/director";
 // Pure helpers for the Studio shell, ported from native/linux
 // (`api.rs` QueueSummary, `ui/director.rs`) so both clients read the same.
 
-export type MainView = "board" | "ticket";
-
 import { agentState } from "./agentState";
 
 export type QueueTone = "running" | "stalled" | "idle";

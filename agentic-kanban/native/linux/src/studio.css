@@ -89,24 +89,6 @@ window.background,
   background-color: transparent;
 }
 
-.new-ticket-btn {
-  font-size: 13px;
-  font-weight: 500;
-  color: @studio_accent;
-  background-color: alpha(@studio_accent, 0.1);
-  background-image: none;
-  border: 1px solid alpha(@studio_accent, 0.7);
-  border-radius: 0;
-  padding: 4px 10px;
-  min-height: 0;
-  min-width: 0;
-}
-
-.new-ticket-btn:hover {
-  background-color: alpha(@studio_accent, 0.2);
-  border-color: @studio_accent;
-}
-
 .top-bar-waiting {
   color: @studio_accent;
 }
@@ -353,12 +335,6 @@ button:focus-visible {
 .studio-paned > separator {
   background-color: #262626;
   min-height: 1px;
-}
-
-.studio-main-paned > separator {
-  background-color: #262626;
-  min-height: 1px;
-  min-width: 1px;
 }
 
 .pane-director {

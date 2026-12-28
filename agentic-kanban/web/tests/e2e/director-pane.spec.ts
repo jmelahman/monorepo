@@ -123,13 +123,13 @@ test.describe("Director pane", () => {
     const studio = new StudioPage(page);
     await studio.goto(board.id);
     await studio.director.expectFullscreen(false);
-    await expect(studio.overview).toBeVisible();
+    await expect(studio.boardView).toBeVisible();
 
     // The key works while typing in the terminal.
     await studio.director.focusTerminal();
     await studio.director.toggleFullscreenByKey();
     await studio.director.expectFullscreen(true);
-    await expect(studio.overview).toBeHidden();
+    await expect(studio.boardView).toBeHidden();
     await expect(studio.director.terminal).toBeFocused();
 
     // Escape inside the terminal is the agent's, not the pane's.
@@ -138,7 +138,7 @@ test.describe("Director pane", () => {
 
     await studio.reload();
     await studio.director.expectFullscreen(true);
-    await expect(studio.overview).toBeHidden();
+    await expect(studio.boardView).toBeHidden();
 
     await studio.director.leaveFullscreenByEscape();
     await studio.director.expectFullscreen(false);
@@ -180,7 +180,7 @@ test.describe("Director pane", () => {
     await studio.director.expectFullscreen(true);
     await studio.director.toggleHiddenByKey();
     await studio.director.expectHidden(true);
-    await expect(studio.overview).toBeVisible();
+    await expect(studio.boardView).toBeVisible();
     await studio.director.toggleHiddenByKey();
     await studio.director.expectFullscreen(false);
   });
@@ -199,26 +199,31 @@ test.describe("Director pane", () => {
     await expect.poll(() => studio.director.height()).toBe(dragged);
   });
 
-  test("BOARD | TICKET switches the main area and is remembered", async ({
+  test("ignores a saved Ticket view and toggles only with an open ticket", async ({
     page,
     directorBoard: { board },
   }) => {
     await standInDirector(page, board.id);
+    const ticket = await api.createTicket(board.id, { title: "Maximize from the board" });
     const studio = new StudioPage(page);
     await studio.goto(board.id);
-    await studio.topBar.expectMainView("ticket");
-    await expect(studio.overview).toBeVisible();
-
-    await studio.topBar.toggleMainViewByKey();
-    await studio.topBar.expectMainView("board");
-    await expect(studio.boardView).toBeVisible();
-    await expect(studio.overview).toBeHidden();
+    await page.evaluate(() => localStorage.setItem("studio.main", JSON.stringify("ticket")));
     await studio.reload();
-    await studio.topBar.expectMainView("board");
+    await studio.expectMainView("board");
+    await studio.toggleTicketSizeByKey();
+    await studio.expectMainView("board");
 
-    await studio.topBar.ticketSwitch.click();
-    await studio.topBar.expectMainView("ticket");
-    await expect(studio.overview).toBeVisible();
+    await studio.boardTicket(ticket.title).click();
+    await studio.toggleTicketSizeByKey();
+    await studio.expectMainView("ticket");
+    await studio.toggleTicketSizeByKey();
+    await studio.expectMainView("board");
+    await studio.ticketSidebar.expectOpen(ticket.title);
+    await studio.toggleTicketSizeByKey();
+    await studio.expectMainView("ticket");
+    await studio.reload();
+    await studio.expectMainView("board");
+    await studio.ticketSidebar.expectOpen(ticket.title);
   });
 
   test("the queue chip shows a stalled queue and brings back a hidden director", async ({

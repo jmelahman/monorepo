@@ -190,26 +190,36 @@ pub(crate) enum DirectorTab {
 }
 
 /// What the main section above the director shows.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) enum MainView {
     /// The board's columns with ticket cards.
+    #[default]
     Board,
     /// The overview list beside the selected ticket.
-    Ticket,
+    MaximizedTicket,
 }
 
 impl MainView {
-    pub(super) fn toggled(self) -> Self {
-        match self {
-            MainView::Board => MainView::Ticket,
-            MainView::Ticket => MainView::Board,
+    pub(super) fn toggle_ticket(&mut self, selected: Option<&SelectedTicket>) -> bool {
+        if selected.is_none() {
+            return false;
         }
+        *self = match self {
+            Self::Board => Self::MaximizedTicket,
+            Self::MaximizedTicket => Self::Board,
+        };
+        true
+    }
+
+    pub(super) fn close_ticket(&mut self, selected: &mut Option<SelectedTicket>) -> bool {
+        *self = Self::Board;
+        selected.take().is_some()
     }
 
     pub(super) fn page_name(self) -> &'static str {
         match self {
             MainView::Board => "board",
-            MainView::Ticket => "ticket",
+            MainView::MaximizedTicket => "ticket",
         }
     }
 }

@@ -88,11 +88,6 @@ impl StudioWindow {
             Some(0),
         );
 
-        // Main section switch: Board view | Sidebar + ticket view
-        let (view_toggle, [view_board_btn, view_ticket_btn]) = underline_tabs(["BOARD", "TICKET"]);
-        view_board_btn.set_tooltip_text(Some("Board view (Ctrl+Shift+B toggles)"));
-        view_ticket_btn.set_tooltip_text(Some("Sidebar + ticket view (Ctrl+Shift+B toggles)"));
-        set_active(&[view_board_btn.clone(), view_ticket_btn.clone()], Some(0));
 
         // One composite filter button holds the project, label and reporter
         // pickers, so the top bar stays uncrowded at narrow widths.
@@ -148,13 +143,6 @@ impl StudioWindow {
             .build();
         style_dropdown(&filter_btn);
         flush_dropdown(&filter_btn);
-
-        let new_ticket_btn = gtk4::Button::builder()
-            .label("New ticket")
-            .css_classes(["new-ticket-btn"])
-            .valign(gtk4::Align::Center)
-            .tooltip_text("New ticket (N)")
-            .build();
 
         let top_spacer = gtk4::Box::builder().hexpand(true).build();
 
@@ -217,9 +205,7 @@ impl StudioWindow {
         right_box.append(&settings_btn);
 
         top_bar.append(&nav_box);
-        top_bar.append(&view_toggle);
         top_bar.append(&filter_btn);
-        top_bar.append(&new_ticket_btn);
         top_bar.append(&top_spacer);
         top_bar.append(&right_box);
 
@@ -257,7 +243,7 @@ impl StudioWindow {
             .vexpand(true)
             .build();
         main_left_stack.add_named(&board_view.root, Some(MainView::Board.page_name()));
-        main_left_stack.add_named(&overview.root, Some(MainView::Ticket.page_name()));
+        main_left_stack.add_named(&overview.root, Some(MainView::MaximizedTicket.page_name()));
         main_left_stack.set_visible_child_name(MainView::Board.page_name());
 
         let sidebar_handle = gtk4::Box::builder()
@@ -415,7 +401,6 @@ impl StudioWindow {
                 director_tab: DirectorTab::Director,
                 top_view: TopView::Board,
                 main_view: MainView::Board,
-                ticket_sidebar_open: false,
                 director_folded: false,
                 director_fullscreen: false,
                 sse_abort: None,
@@ -425,16 +410,12 @@ impl StudioWindow {
             tab_progress_btn,
             tab_insights_btn,
             tab_research_btn,
-            view_toggle,
-            view_board_btn,
-            view_ticket_btn,
             project_filter_dropdown,
             label_filter_dropdown,
             reporter_filter_dropdown,
             palette,
             main_vbox,
             filter_btn,
-            new_ticket_btn,
             queue_chip_btn,
             queue_chip_label,
             queue_chip_compact: Cell::new(false),
@@ -540,20 +521,15 @@ impl StudioWindow {
                 return glib::ControlFlow::Break;
             };
             if s.root_stack.visible_child_name().as_deref() == Some("studio") {
-                let (top_view, main_view, sidebar_open, selected) = {
+                let (top_view, main_view, selected) = {
                     let st = s.state.borrow();
-                    (
-                        st.top_view,
-                        st.main_view,
-                        st.ticket_sidebar_open,
-                        st.selected_ticket.is_some(),
-                    )
+                    (st.top_view, st.main_view, st.selected_ticket.is_some())
                 };
                 if top_view == TopView::Board {
                     if main_view == MainView::Board {
                         s.render_board_view();
                     }
-                    if selected && (main_view == MainView::Ticket || sidebar_open) {
+                    if selected {
                         s.sync_ticket_view(false);
                     }
                 }
@@ -618,8 +594,6 @@ impl StudioWindow {
             TopView::Research => "research",
         };
         self.view_stack.set_visible_child_name(name);
-        self.view_toggle.set_visible(view == TopView::Board);
-        self.new_ticket_btn.set_visible(view == TopView::Board);
         self.filter_btn.set_visible(true);
         match view {
             TopView::Progress => {

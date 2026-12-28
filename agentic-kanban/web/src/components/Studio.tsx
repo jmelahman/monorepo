@@ -14,7 +14,6 @@ import {
   TICKET_SIDEBAR_BOARD_MIN_WIDTH,
   TICKET_SIDEBAR_DEFAULT_WIDTH,
   TICKET_SIDEBAR_MIN_WIDTH,
-  type MainView,
 } from "./studio/shell";
 import type { BoardTicketFilters } from "./studio/boardFilter";
 import { defaultTicketColumn } from "./studio/boardColumns";
@@ -45,13 +44,13 @@ type Active = { boardId: number; ticketId: number };
 export type RevealRequest = { seq: number; target: Active | null };
 
 export type StudioRequest =
-  MainView | "new-ticket" | "director" | "terminal" | "toggle-director" | "fullscreen-director";
+  "new-ticket" | "director" | "terminal" | "toggle-director" | "fullscreen-director";
 
 type StudioProps = {
   selectedProject?: string;
   onSelectProject?: (project: string) => void;
-  mainView?: MainView;
-  onMainViewChange?: (view: MainView) => void;
+  maximized?: boolean;
+  onMaximizedChange?: (maximized: boolean) => void;
   reveal?: RevealRequest | null;
   // The Board view's label and reporter filters, set from the top bar.
   boardFilters?: BoardTicketFilters;
@@ -70,8 +69,8 @@ export function Studio(props: StudioProps = {}) {
 function DesktopStudio({
   selectedProject,
   onSelectProject,
-  mainView: controlledMainView,
-  onMainViewChange,
+  maximized = false,
+  onMaximizedChange,
   reveal,
   boardFilters = NO_BOARD_FILTERS,
   request,
@@ -82,15 +81,6 @@ function DesktopStudio({
   const boardsQ = useQuery({ queryKey: queryKeys.boards, queryFn: api.listBoards });
   const [fullscreen, setFullscreen] = useState(() => readJSON(DIRECTOR_FULLSCREEN_KEY, false));
   const [hidden, setHidden] = useState(() => readJSON(DIRECTOR_HIDDEN_KEY, false));
-  const [localMainView, setLocalMainView] = useState<MainView>("ticket");
-  const mainView = controlledMainView ?? localMainView;
-  const setMainView = useCallback(
-    (v: MainView) => {
-      setLocalMainView(v);
-      onMainViewChange?.(v);
-    },
-    [onMainViewChange],
-  );
   const [active, setActive] = useState<Active | null>(() => readJSON(ACTIVE_KEY, null));
   const [ticketSidebarWidth, setTicketSidebarWidth] = useState<number>(() => {
     const raw = readJSON<number>(TICKET_SIDEBAR_WIDTH_KEY, TICKET_SIDEBAR_DEFAULT_WIDTH);
@@ -106,11 +96,6 @@ function DesktopStudio({
   useEffect(() => {
     if (!request) return;
     switch (request) {
-      case "board":
-      case "ticket":
-        setMainView(request);
-        setFullscreen(false);
-        break;
       case "director":
       case "terminal":
         setHidden(false);
@@ -132,7 +117,7 @@ function DesktopStudio({
         break;
     }
     onRequestHandled?.();
-  }, [request, fullscreen, hidden, setMainView, onRequestHandled, requestDirectorFocus]);
+  }, [request, fullscreen, hidden, onRequestHandled, requestDirectorFocus]);
 
   const [newTicketOpen, setNewTicketOpen] = useState(false);
   const [requestedTab, setRequestedTab] = useState<{
@@ -253,7 +238,6 @@ function DesktopStudio({
     },
     { enabled: hasDirector },
   );
-  useShortcut("studio.mainView", () => setMainView(mainView === "board" ? "ticket" : "board"));
   useShortcut("ticket.create", () => setNewTicketOpen(true));
 
   // A ticket on a board that's gone stays closed.
@@ -265,7 +249,22 @@ function DesktopStudio({
     shown && !projectBoards.some((b) => b.id === shown.boardId) ? shown.boardId : null,
   );
 
-  useShortcut("studio.closeTicket", () => setActive(null), { enabled: shown !== null });
+  const ticketMaximized = shown !== null && maximized;
+  const closeTicket = () => {
+    setActive(null);
+    onMaximizedChange?.(false);
+  };
+  const toggleTicketSize = () => {
+    if (!shown) return;
+    onMaximizedChange?.(!ticketMaximized);
+    setFullscreen(false);
+  };
+  useShortcut("studio.mainView", toggleTicketSize, { enabled: shown !== null });
+  useShortcut("studio.closeTicket", closeTicket, { enabled: shown !== null });
+
+  useEffect(() => {
+    if (boardsQ.isSuccess && !shown && maximized) onMaximizedChange?.(false);
+  }, [boardsQ.isSuccess, shown, maximized, onMaximizedChange]);
 
   const isFullscreen = hasDirector && fullscreen && !hidden;
 
@@ -286,7 +285,7 @@ function DesktopStudio({
   // Escape closes the ticket sidebar over the board, except from inside a
   // terminal where it belongs to the agent.
   useEffect(() => {
-    if (mainView !== "board" || !shown || isFullscreen) return;
+    if (ticketMaximized || !shown || isFullscreen) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== "Escape") return;
       if (document.querySelector('[role="dialog"], dialog[open]')) return;
@@ -297,7 +296,7 @@ function DesktopStudio({
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [mainView, shown, isFullscreen]);
+  }, [ticketMaximized, shown, isFullscreen]);
 
   const newTicketColumns =
     structures[structureBoards.findIndex((b) => b.id === newTicketBoard?.id)]?.data?.columns ?? [];
@@ -305,89 +304,77 @@ function DesktopStudio({
   return (
     <div className="flex h-full min-w-0 flex-col bg-bg">
       {!isFullscreen && (
-        <div className="flex min-h-0 min-w-0 flex-1">
-          {mainView === "board" ? (
-            <div data-ticket-sidebar-host className="relative flex min-h-0 min-w-0 flex-1">
-              <StudioBoard
+        <div data-ticket-sidebar-host className="relative flex min-h-0 min-w-0 flex-1">
+          {/* Keep the actual scrollers laid out while the ticket is maximized. */}
+          <div
+            inert={ticketMaximized}
+            className={
+              ticketMaximized
+                ? "invisible absolute inset-0 flex min-h-0 min-w-0"
+                : "flex min-h-0 min-w-0 flex-1"
+            }
+          >
+            <StudioBoard
+              boards={projectBoards}
+              director={director}
+              selectedProject={selectedProject}
+              waitingTickets={waitingTickets}
+              selectedTicketId={shown?.ticketId ?? null}
+              onSelectTicket={selectTicket}
+              filters={boardFilters}
+            />
+          </div>
+          {ticketMaximized && (
+            <nav
+              aria-label="Overview"
+              className="flex h-full min-h-0 w-[320px] shrink-0 flex-col border-r border-border bg-bg"
+            >
+              <StudioOverview
                 boards={projectBoards}
                 director={director}
                 selectedProject={selectedProject}
-                waitingTickets={waitingTickets}
+                onSelectProject={onSelectProject}
                 selectedTicketId={shown?.ticketId ?? null}
                 onSelectTicket={selectTicket}
-                filters={boardFilters}
+                waitingTickets={waitingTickets}
               />
-              {shown && (
-                <div
-                  className="absolute inset-y-0 right-0 z-(--z-raised) min-h-0"
-                  style={{
-                    width: `${ticketSidebarWidth}px`,
-                    maxWidth: `calc(100% - ${TICKET_SIDEBAR_BOARD_MIN_WIDTH}px)`,
-                  }}
-                >
-                  <aside
-                    aria-label="Ticket sidebar"
-                    data-ticket-sidebar="true"
-                    className="flex h-full min-h-0 min-w-0 flex-col border-l border-border bg-bg"
-                  >
-                    <TicketPane
-                      key={`${shown.boardId}:${shown.ticketId}`}
-                      boardId={shown.boardId}
-                      ticketId={shown.ticketId}
-                      projectName={shownBoard ? projectLabel(shownBoard, director) : ""}
-                      waitingTickets={waitingTickets}
-                      requestedTab={
-                        requestedTab && requestedTab.ticketId === shown.ticketId
-                          ? requestedTab
-                          : null
-                      }
-                      onClose={() => setActive(null)}
-                      onExpand={() => setMainView("ticket")}
-                    />
-                  </aside>
-                  <TicketSidebarDivider
-                    width={ticketSidebarWidth}
-                    onWidth={setTicketSidebarWidth}
-                  />
-                </div>
-              )}
-            </div>
-          ) : (
-            <>
-              <nav
-                aria-label="Overview"
-                className="flex min-h-0 w-[320px] shrink-0 flex-col border-r border-border bg-bg"
-              >
-                <StudioOverview
-                  boards={projectBoards}
-                  director={director}
-                  selectedProject={selectedProject}
-                  onSelectProject={onSelectProject}
-                  waitingTickets={waitingTickets}
-                  selectedTicketId={shown?.ticketId ?? null}
-                  onSelectTicket={selectTicket}
-                />
-              </nav>
-              <section aria-label="Ticket" className="flex min-h-0 min-w-0 flex-1 flex-col bg-bg">
-                {shown ? (
-                  <TicketPane
-                    key={`${shown.boardId}:${shown.ticketId}`}
-                    boardId={shown.boardId}
-                    ticketId={shown.ticketId}
-                    projectName={shownBoard ? projectLabel(shownBoard, director) : ""}
-                    waitingTickets={waitingTickets}
-                    requestedTab={
-                      requestedTab && requestedTab.ticketId === shown.ticketId ? requestedTab : null
+            </nav>
+          )}
+          {shown && (
+            <section
+              aria-label={ticketMaximized ? "Ticket" : "Ticket sidebar"}
+              role={ticketMaximized ? undefined : "complementary"}
+              data-ticket-sidebar={ticketMaximized ? undefined : "true"}
+              className={
+                ticketMaximized
+                  ? "flex min-h-0 min-w-0 flex-1 flex-col bg-bg"
+                  : "absolute inset-y-0 right-0 z-(--z-raised) flex min-h-0 min-w-0 flex-col border-l border-border bg-bg"
+              }
+              style={
+                ticketMaximized
+                  ? undefined
+                  : {
+                      width: `${ticketSidebarWidth}px`,
+                      maxWidth: `calc(100% - ${TICKET_SIDEBAR_BOARD_MIN_WIDTH}px)`,
                     }
-                    onClose={() => setActive(null)}
-                  />
-                ) : (
-                  <p className="m-auto font-mono text-[13px] text-fg-dim">
-                    Select a ticket from the overview
-                  </p>
-                )}
-              </section>
-            </>
+              }
+            >
+              <TicketPane
+                key={`${shown.boardId}:${shown.ticketId}`}
+                boardId={shown.boardId}
+                ticketId={shown.ticketId}
+                projectName={shownBoard ? projectLabel(shownBoard, director) : ""}
+                waitingTickets={waitingTickets}
+                requestedTab={
+                  requestedTab && requestedTab.ticketId === shown.ticketId ? requestedTab : null
+                }
+                onClose={closeTicket}
+                sizeToggle={{ maximized: ticketMaximized, toggle: toggleTicketSize }}
+              />
+              {!ticketMaximized && (
+                <TicketSidebarDivider width={ticketSidebarWidth} onWidth={setTicketSidebarWidth} />
+              )}
+            </section>
           )}
         </div>
       )}

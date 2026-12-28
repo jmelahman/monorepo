@@ -43,7 +43,6 @@ impl StudioWindow {
         let (tab, ticket, col_name, project_name, lane, session, driver, base_url, selection) = {
             let st = self.state.borrow();
             let Some(sel) = st.selected_ticket.clone() else {
-                self.ticket.content_stack.set_visible_child_name("empty");
                 return;
             };
             let bs = st.board_states.get(&sel.board_id);
@@ -89,7 +88,6 @@ impl StudioWindow {
         let Some(ticket) = ticket else {
             return;
         };
-        self.ticket.content_stack.set_visible_child_name("open");
         self.ticket.title_label.set_text(&ticket.title);
         self.ticket
             .meta_label

@@ -11,7 +11,6 @@ import { ProgressView, type BoardProgressStill } from "@/components/ProgressView
 import { Studio, type RevealRequest, type StudioRequest } from "@/components/Studio";
 import type { BoardTicketFilters } from "@/components/studio/boardFilter";
 import { useBoardFilterOptions } from "@/components/studio/useBoardFilterOptions";
-import type { MainView } from "@/components/studio/shell";
 import { CommandPalette } from "@/components/studio/CommandPalette";
 import { PAGES, paletteCommands, type TopView } from "@/components/studio/paletteCommands";
 import { ResearchView } from "@/components/ResearchView";
@@ -35,7 +34,6 @@ import { useShortcut } from "@/keys/useShortcut";
 import { openTicketRequestStore, useScalarStore } from "@/store";
 
 const VIEW_KEY = "app.view";
-const MAIN_VIEW_KEY = "studio.main";
 const PROJECT_KEY = "studio.project";
 function loadInitialView(): TopView {
   try {
@@ -64,9 +62,7 @@ export default function App() {
   const [selectedProject, setSelectedProject] = useState<string>(() =>
     readJSON(PROJECT_KEY, "all"),
   );
-  const [mainView, setMainView] = useState<MainView>(() =>
-    readJSON<MainView>(MAIN_VIEW_KEY, "ticket") === "board" ? "board" : "ticket",
-  );
+  const [ticketMaximized, setTicketMaximized] = useState(false);
   const [boardFilters, setBoardFilters] = useState<BoardTicketFilters>({
     label: "all",
     reporter: "all",
@@ -81,7 +77,6 @@ export default function App() {
   const isMobile = useMediaQuery("(max-width: 639px)");
 
   useEffect(() => writeJSON(PROJECT_KEY, selectedProject), [selectedProject]);
-  useEffect(() => writeJSON(MAIN_VIEW_KEY, mainView), [mainView]);
 
   const boards = useMemo(() => boardsQ.data ?? [], [boardsQ.data]);
   const director = useMemo(() => directorBoard(directors(boards)), [boards]);
@@ -93,7 +88,7 @@ export default function App() {
     selectedProject === "all" || projectBoards.some((b) => String(b.id) === selectedProject)
       ? selectedProject
       : "all";
-  const boardFiltersShown = view === "studio" && mainView === "board";
+  const boardFiltersShown = view === "studio" && !ticketMaximized;
   const boardFilterOptions = useBoardFilterOptions(
     projectBoards,
     activeProjectFilter,
@@ -153,6 +148,10 @@ export default function App() {
   };
 
   useEffect(() => {
+    if (view !== "studio" || isMobile) setTicketMaximized(false);
+  }, [view, isMobile]);
+
+  useEffect(() => {
     try {
       localStorage.setItem(VIEW_KEY, view);
     } catch {
@@ -200,9 +199,6 @@ export default function App() {
       projects: boards.map((board) => ({ id: String(board.id), label: board.name })),
       actions: {
         ...actions,
-        "view.board": () => goToStudio("board"),
-        "view.ticket": () => goToStudio("ticket"),
-        "studio.mainView": () => goToStudio(mainView === "board" ? "ticket" : "board"),
         "ticket.create": () => goToStudio("new-ticket"),
         "director.open": director ? () => goToStudio("director") : undefined,
         "terminal.open": director ? () => goToStudio("terminal") : undefined,
@@ -269,8 +265,6 @@ export default function App() {
       <TopBar
         view={view}
         onView={setView}
-        mainView={mainView}
-        onMainView={setMainView}
         projects={projectOptions}
         selectedProject={activeProjectFilter}
         onSelectProject={setSelectedProject}
@@ -281,7 +275,6 @@ export default function App() {
         queueBoardName={queueBoardName}
         onOpenTicket={handleOpenTicket}
         onOpenSettings={() => setShowAppSettings(true)}
-        onNewTicket={() => goToStudio("new-ticket")}
       />
 
       <ApiVersionBanner />
@@ -291,8 +284,8 @@ export default function App() {
           <Studio
             selectedProject={activeProjectFilter}
             onSelectProject={setSelectedProject}
-            mainView={mainView}
-            onMainViewChange={setMainView}
+            maximized={ticketMaximized}
+            onMaximizedChange={setTicketMaximized}
             reveal={reveal}
             boardFilters={boardFilters}
             request={studioRequest}

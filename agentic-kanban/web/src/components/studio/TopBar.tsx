@@ -1,8 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { useClickOutside } from "@/hooks/useClickOutside";
 import { SlidersIcon } from "@/icons";
-import { formatBinding } from "@/keys/serialize";
-import { getBinding } from "@/keys/registry";
 import {
   activeFilterCount,
   type BoardTicketFilters,
@@ -10,20 +8,15 @@ import {
   specificReporterOptions,
 } from "./boardFilter";
 import { QueueChip } from "./QueueChip";
-import type { MainView } from "./shell";
 
 import { PAGES, type TopView } from "./paletteCommands";
 
 export type ProjectOption = { id: string; label: string };
 
-// TopBar is the Studio shell's header: the view tabs, the BOARD | TICKET
-// switch, the composite project/label/reporter filter, the queue chip and
-// Settings.
+// TopBar holds the page tabs, filters, queue chip and Settings.
 export function TopBar({
   view,
   onView,
-  mainView,
-  onMainView,
   projects,
   selectedProject,
   onSelectProject,
@@ -34,12 +27,9 @@ export function TopBar({
   queueBoardName,
   onOpenTicket,
   onOpenSettings,
-  onNewTicket,
 }: {
   view: TopView;
   onView: (view: TopView) => void;
-  mainView: MainView;
-  onMainView: (view: MainView) => void;
   projects: ProjectOption[];
   selectedProject: string;
   onSelectProject: (project: string) => void;
@@ -52,11 +42,7 @@ export function TopBar({
   queueBoardName?: string;
   onOpenTicket: (boardId: number, ticketId: number) => void;
   onOpenSettings: () => void;
-  onNewTicket?: () => void;
 }) {
-  const inStudio = view === "studio";
-  const newTicketKey = getBinding("ticket.create");
-  const newTicketHint = newTicketKey ? `New ticket (${formatBinding(newTicketKey)})` : "New ticket";
   return (
     <header className="flex h-9 shrink-0 items-center gap-6 border-b border-border bg-bg pr-5 font-mono text-[13px]">
       <nav aria-label="Views" className="flex h-full gap-6">
@@ -70,8 +56,6 @@ export function TopBar({
         ))}
       </nav>
 
-      {inStudio && <MainViewSwitch value={mainView} onChange={onMainView} />}
-
       {(projects.length > 0 || boardFilterOptions) && (
         <FilterMenu
           projects={projects}
@@ -81,17 +65,6 @@ export function TopBar({
           onBoardFilters={onBoardFilters}
           boardFilterOptions={boardFilterOptions}
         />
-      )}
-
-      {inStudio && onNewTicket && (
-        <button
-          type="button"
-          onClick={onNewTicket}
-          title={newTicketHint}
-          className="flex h-7 shrink-0 items-center whitespace-nowrap border border-accent-500/70 bg-accent-500/10 px-2.5 font-mono text-[12px] font-medium text-accent-500 hover:border-accent-500 hover:bg-accent-500/20"
-        >
-          New ticket
-        </button>
       )}
 
       <span className="ml-auto flex min-w-0 items-center gap-1">
@@ -132,45 +105,6 @@ function ViewTab({
     >
       {label}
     </button>
-  );
-}
-
-// MainViewSwitch is the BOARD | TICKET segmented control.
-function MainViewSwitch({
-  value,
-  onChange,
-}: {
-  value: MainView;
-  onChange: (view: MainView) => void;
-}) {
-  const key = getBinding("studio.mainView");
-  const hint = key ? ` (${formatBinding(key)} toggles)` : "";
-  const options: { view: MainView; label: string; title: string }[] = [
-    { view: "board", label: "Board", title: `Board view${hint}` },
-    { view: "ticket", label: "Ticket", title: `Sidebar and ticket view${hint}` },
-  ];
-  return (
-    <fieldset aria-label="Main view" className="flex shrink-0 border border-border-strong">
-      {options.map((o) => {
-        const active = value === o.view;
-        return (
-          <button
-            key={o.view}
-            type="button"
-            title={o.title}
-            aria-pressed={active}
-            onClick={() => onChange(o.view)}
-            className={`px-3 py-1 font-mono text-[12px] uppercase tracking-[0.08em] ${
-              active
-                ? "bg-accent-600 text-primary-fg"
-                : "text-fg-muted hover:bg-surface-2 hover:text-fg"
-            }`}
-          >
-            {o.label}
-          </button>
-        );
-      })}
-    </fieldset>
   );
 }
 

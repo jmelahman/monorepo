@@ -13,7 +13,7 @@ export function TicketPane({
   waitingTickets,
   requestedTab,
   onClose,
-  onExpand,
+  sizeToggle,
 }: {
   boardId: number;
   ticketId: number;
@@ -21,7 +21,7 @@ export function TicketPane({
   waitingTickets: ReadonlySet<string>;
   requestedTab: { tab: "info" | "agent"; seq: number } | null;
   onClose: () => void;
-  onExpand?: () => void;
+  sizeToggle?: { maximized: boolean; toggle: () => void };
 }) {
   const boardQ = useQuery({
     queryKey: queryKeys.board(boardId),
@@ -45,7 +45,7 @@ export function TicketPane({
       boardId={boardId}
       sessionIdByTicket={s.sessionIdByTicket}
       onClose={onClose}
-      onExpand={onExpand}
+      sizeToggle={sizeToggle}
       projectName={projectName}
       columnName={columnName}
       asking={asking}

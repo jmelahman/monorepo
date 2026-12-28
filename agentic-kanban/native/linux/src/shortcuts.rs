@@ -127,10 +127,10 @@ pub const ACTIONS: [ShortcutAction; 15] = [
     },
     ShortcutAction {
         id: "studio.mainView",
-        label: "Switch between Board and Ticket",
+        label: "Maximize or restore the open ticket",
         group: "Navigation",
         binding: Binding::new(true, false, true, false, "B"),
-        action: Some("toggle-main-view"),
+        action: Some("toggle-ticket-size"),
     },
     ShortcutAction {
         id: "studio.closeTicket",

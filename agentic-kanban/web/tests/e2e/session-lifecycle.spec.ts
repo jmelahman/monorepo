@@ -212,7 +212,7 @@ studioTest.describe("Studio ticket pane", () => {
       await studio.goto(board.id);
 
       // Open the ticket from the sidebar.
-      await studio.overviewTicket("Rustier guard rail").click();
+      await studio.boardTicket("Rustier guard rail").click();
 
       const ticketPane = studio.ticketPane.root;
       await expect(ticketPane).toBeVisible();
@@ -320,6 +320,8 @@ studioTest.describe("Studio ticket pane", () => {
       const studio = new StudioPage(page);
       await studio.goto(board.id);
 
+      await studio.boardTicket("Bound the job queue").click();
+      await studio.ticketSidebar.maximize();
       const row = studio.overview.getByRole("button", { name: /Bound the job queue/ });
       await expect(row).toContainText("exited");
       await row.click();
@@ -388,7 +390,7 @@ studioTest.describe("Studio ticket pane", () => {
 
       const studio = new StudioPage(page);
       await studio.goto(board.id);
-      await studio.overview.getByRole("button", { name: /Plain description ticket/ }).click();
+      await studio.boardTicket("Plain description ticket").click();
 
       const ticketPane = page.locator("[data-session-view]");
       const tabs = ticketPane.getByRole("navigation", { name: "Ticket views" }).getByRole("button");
@@ -520,7 +522,7 @@ studioTest.describe("Studio ticket pane", () => {
         .getByRole("button", { name: "Tasks" });
 
       // Ticket without a PR: jobs and runs, but no pr-detail request.
-      await studio.overview.getByRole("button", { name: /Ticket without a PR/ }).click();
+      await studio.boardTicket("Ticket without a PR").click();
       await tasksTab.click();
       await expect(ticketPane.getByText("go test")).toBeVisible();
       await expect(ticketPane.getByText("failed · 1 min")).toBeVisible();
@@ -528,7 +530,7 @@ studioTest.describe("Studio ticket pane", () => {
       expect(prDetailRequests).toEqual([]);
 
       // Ticket with a PR: one flat list, running PR checks first, like native.
-      await studio.overview.getByRole("button", { name: /Ticket with a PR/ }).click();
+      await studio.boardTicket("Ticket with a PR").click();
       await tasksTab.click();
       const rows = ticketPane.locator("[data-tasks-list] > li");
       await expect(rows).toHaveText([
@@ -603,6 +605,8 @@ studioTest.describe("Studio ticket pane", () => {
       const studio = new StudioPage(page);
       await studio.goto(board.id);
 
+      await studio.boardTicket("Active worker ticket").click();
+      await studio.ticketSidebar.maximize();
       const row = studio.overview.getByRole("button", { name: /Active worker ticket/ });
       await expect(row).toContainText("working");
       await row.click();
@@ -676,7 +680,7 @@ studioTest.describe("Studio ticket pane", () => {
 
       const studio = new StudioPage(page);
       await studio.goto(board.id);
-      await studio.overview.getByRole("button", { name: /Diff parity ticket/ }).click();
+      await studio.boardTicket("Diff parity ticket").click();
       const ticketPane = page.locator("[data-session-view]");
       const tabs = ticketPane.getByRole("navigation", { name: "Ticket views" }).getByRole("button");
       await tabs.nth(2).click();
@@ -720,7 +724,7 @@ studioTest.describe("Studio ticket pane", () => {
 
       const studio = new StudioPage(page);
       await studio.goto(board.id);
-      await studio.overviewTicket(title).click();
+      await studio.boardTicket(title).click();
       const pane = studio.ticketPane;
 
       await pane.expectActiveTab("Info");
@@ -735,7 +739,7 @@ studioTest.describe("Studio ticket pane", () => {
 
       await pane.archiveByKey();
       await expect(pane.root).toBeHidden();
-      await expect(studio.overviewTicket(title)).toBeHidden();
+      await expect(studio.boardTicket(title)).toBeHidden();
       await expect
         .poll(async () => (await api.boardState(board.id)).tickets.map(({ id }) => id))
         .not.toContain(ticket.id);

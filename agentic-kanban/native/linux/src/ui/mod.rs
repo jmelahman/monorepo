@@ -125,7 +125,6 @@ pub(super) struct AppState {
     pub top_view: TopView,
     pub main_view: MainView,
     /// Whether the ticket sidebar is docked beside the Board view.
-    pub ticket_sidebar_open: bool,
     pub director_folded: bool,
     pub director_fullscreen: bool,
     pub sse_abort: Option<tokio::task::AbortHandle>,
@@ -169,16 +168,12 @@ pub struct StudioWindow {
     tab_progress_btn: gtk4::Button,
     tab_insights_btn: gtk4::Button,
     tab_research_btn: gtk4::Button,
-    view_toggle: gtk4::Box,
-    view_board_btn: gtk4::Button,
-    view_ticket_btn: gtk4::Button,
     project_filter_dropdown: gtk4::DropDown,
     label_filter_dropdown: gtk4::DropDown,
     reporter_filter_dropdown: gtk4::DropDown,
     palette: palette::PaletteWidgets,
     main_vbox: gtk4::Box,
     filter_btn: gtk4::MenuButton,
-    new_ticket_btn: gtk4::Button,
     queue_chip_btn: gtk4::MenuButton,
     queue_chip_label: gtk4::Label,
     queue_chip_compact: Cell<bool>,
@@ -296,51 +291,27 @@ mod tests {
     }
 
     #[test]
-    fn board_selection_opens_swaps_and_close_clears_sidebar() {
-        let a = SelectedTicket {
+    fn maximizing_requires_selection_and_close_returns_to_board() {
+        let mut view = MainView::default();
+        let mut selected = None;
+        assert!(!view.toggle_ticket(selected.as_ref()));
+        assert_eq!(view, MainView::Board);
+
+        let ticket = SelectedTicket {
             board_id: 1,
             ticket_id: 10,
         };
-        let b = SelectedTicket {
-            board_id: 1,
-            ticket_id: 11,
-        };
-        let mut selected = None;
-        let mut sidebar_open = false;
+        selected = Some(ticket.clone());
+        assert!(view.toggle_ticket(selected.as_ref()));
+        assert_eq!(view, MainView::MaximizedTicket);
+        assert!(view.toggle_ticket(selected.as_ref()));
+        assert_eq!(view, MainView::Board);
+        assert_eq!(selected, Some(ticket));
 
-        assert!(select_ticket_state(
-            MainView::Board,
-            &mut selected,
-            &mut sidebar_open,
-            a.clone()
-        ));
-        assert_eq!(selected, Some(a.clone()));
-        assert!(sidebar_open);
-
-        // Reselecting the same ticket leaves the open sidebar alone.
-        assert!(!select_ticket_state(
-            MainView::Board,
-            &mut selected,
-            &mut sidebar_open,
-            a.clone()
-        ));
-        assert_eq!(selected, Some(a));
-        assert!(sidebar_open);
-
-        // Selecting another ticket swaps it in place.
-        assert!(select_ticket_state(
-            MainView::Board,
-            &mut selected,
-            &mut sidebar_open,
-            b.clone()
-        ));
-        assert_eq!(selected, Some(b));
-        assert!(sidebar_open);
-
-        assert!(close_ticket_state(&mut selected, &mut sidebar_open));
-        assert_eq!(selected, None);
-        assert!(!sidebar_open);
-        assert!(!close_ticket_state(&mut selected, &mut sidebar_open));
+        assert!(view.toggle_ticket(selected.as_ref()));
+        assert!(view.close_ticket(&mut selected));
+        assert_eq!(view, MainView::Board);
+        assert!(selected.is_none());
     }
 
     #[test]
@@ -373,7 +344,7 @@ mod tests {
 
         // Ticket view fills only the area after the fixed overview column and
         // never overlaps it.
-        let ticket_width = ticket_sidebar_view_width(MainView::Ticket, true, 1440, 742);
+        let ticket_width = ticket_sidebar_view_width(MainView::MaximizedTicket, true, 1440, 742);
         assert_eq!(ticket_width, 1440 - OVERVIEW_WIDTH);
         let ticket_rect = ticket_sidebar_rect(1440, 700, ticket_width);
         assert_eq!(ticket_rect.x(), OVERVIEW_WIDTH);
@@ -381,7 +352,7 @@ mod tests {
         assert!(ticket_rect.x() >= OVERVIEW_WIDTH);
         assert_eq!(ticket_rect.x() + ticket_rect.width(), 1440);
 
-        let tight_width = ticket_sidebar_view_width(MainView::Ticket, true, 300, 742);
+        let tight_width = ticket_sidebar_view_width(MainView::MaximizedTicket, true, 300, 742);
         assert_eq!(tight_width, 0);
         let tight_rect = ticket_sidebar_rect(300, 700, tight_width);
         assert_eq!(tight_rect.x(), 300);
@@ -396,23 +367,5 @@ mod tests {
         let align = ticket_sidebar_align();
         assert_eq!(align, gtk4::Align::Fill);
         assert_ne!(align, gtk4::Align::End);
-    }
-
-    #[test]
-    fn ticket_view_selection_keeps_full_view_without_opening_sidebar() {
-        let a = SelectedTicket {
-            board_id: 2,
-            ticket_id: 7,
-        };
-        let mut selected = None;
-        let mut sidebar_open = false;
-        assert!(select_ticket_state(
-            MainView::Ticket,
-            &mut selected,
-            &mut sidebar_open,
-            a.clone()
-        ));
-        assert_eq!(selected, Some(a));
-        assert!(!sidebar_open);
     }
 }

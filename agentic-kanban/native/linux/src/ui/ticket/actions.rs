@@ -1,7 +1,6 @@
 use crate::ticket_view::session_is_live;
 use crate::ui::{
-    close_ticket_state, select_ticket_state, MainView, SelectedTicket, StudioWindow,
-    TicketDiffState, TicketTab, TicketTasksData, TopView,
+    SelectedTicket, StudioWindow, TicketDiffState, TicketTab, TicketTasksData, TopView,
 };
 use gtk4::{gdk, glib};
 use std::rc::Rc;
@@ -33,7 +32,7 @@ impl StudioWindow {
         ticket_id: i64,
         force_tab: Option<TicketTab>,
     ) {
-        let (changed, sidebar_opened, open_in_board) = {
+        let (changed, first_open) = {
             let mut st = self.state.borrow_mut();
             let next = SelectedTicket {
                 board_id,
@@ -53,16 +52,9 @@ impl StudioWindow {
                 .get(&board_id)
                 .and_then(|bs| bs.sessions.iter().find(|s| s.ticket_id == ticket_id));
             let next_tab = force_tab.unwrap_or_else(|| default_ticket_tab(is_waiting, session));
-            let was_sidebar_open = st.ticket_sidebar_open;
-            let changed = {
-                let crate::ui::AppState {
-                    main_view,
-                    selected_ticket,
-                    ticket_sidebar_open,
-                    ..
-                } = &mut *st;
-                select_ticket_state(*main_view, selected_ticket, ticket_sidebar_open, next)
-            };
+            let first_open = st.selected_ticket.is_none();
+            let changed = st.selected_ticket.as_ref() != Some(&next);
+            st.selected_ticket = Some(next);
             st.ticket_tab = next_tab;
             if changed {
                 st.selected_file_ticket = None;
@@ -70,8 +62,7 @@ impl StudioWindow {
                 st.selected_diff = None;
                 st.selected_tasks = None;
             }
-            let sidebar_opened = !was_sidebar_open && st.ticket_sidebar_open;
-            (changed, sidebar_opened, st.main_view == MainView::Board)
+            (changed, first_open)
         };
 
         if changed {
@@ -82,10 +73,9 @@ impl StudioWindow {
         // Opening a ticket from the Board view docks it in the sidebar over
         // the board; from the overview it stays in the full-width Ticket view.
         // Neither path starts a stray worker session.
-        if sidebar_opened || !open_in_board {
+        if first_open {
             self.apply_main_view_layout();
         }
-        self.ticket.content_stack.set_visible_child_name("open");
 
         self.render_tickets_list();
         self.sync_ticket_view(true);
@@ -182,10 +172,10 @@ impl StudioWindow {
             let changed = {
                 let crate::ui::AppState {
                     selected_ticket,
-                    ticket_sidebar_open,
+                    main_view,
                     ..
                 } = &mut *st;
-                close_ticket_state(selected_ticket, ticket_sidebar_open)
+                main_view.close_ticket(selected_ticket)
             };
             st.selected_file_ticket = None;
             st.selected_usage = None;
@@ -194,7 +184,6 @@ impl StudioWindow {
             changed
         };
         self.ticket.disconnect_terminals();
-        self.ticket.content_stack.set_visible_child_name("empty");
         if changed {
             self.apply_main_view_layout();
         }

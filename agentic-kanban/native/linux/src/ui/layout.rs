@@ -1,5 +1,5 @@
 use super::director::{clamp_director_height, DIRECTOR_DEFAULT_HEIGHT};
-use super::widgets::set_active;
+use super::widgets::EXPAND_ICON;
 use super::{
     clamp_ticket_sidebar_width, ticket_sidebar_rect, ticket_sidebar_view_width, MainView,
     StudioWindow, TopView, TICKET_SIDEBAR_DEFAULT_WIDTH,
@@ -11,22 +11,24 @@ use std::rc::Rc;
 use std::time::Duration;
 
 impl StudioWindow {
-    /// Switches the main section between Board view and Sidebar + ticket view.
-    pub(super) fn set_main_view(self: &Rc<Self>, view: MainView) {
-        let was_fullscreen = {
+    pub(super) fn toggle_ticket_size(self: &Rc<Self>) {
+        let changed = {
             let mut st = self.state.borrow_mut();
-            st.main_view = view;
-            st.director_fullscreen
+            let super::AppState {
+                main_view,
+                selected_ticket,
+                ..
+            } = &mut *st;
+            main_view.toggle_ticket(selected_ticket.as_ref())
         };
-        set_active(
-            &[self.view_board_btn.clone(), self.view_ticket_btn.clone()],
-            Some(match view {
-                MainView::Board => 0,
-                MainView::Ticket => 1,
-            }),
-        );
+        if !changed {
+            return;
+        }
+        if self.state.borrow().top_view != TopView::Board {
+            self.set_top_view(TopView::Board);
+        }
         self.apply_main_view_layout();
-        if was_fullscreen {
+        if self.state.borrow().director_fullscreen {
             self.set_director_fullscreen(false);
         }
         self.render_tickets_list();
@@ -40,15 +42,25 @@ impl StudioWindow {
     pub(super) fn apply_main_view_layout(self: &Rc<Self>) {
         let (view, sidebar_open) = {
             let st = self.state.borrow();
-            (st.main_view, st.ticket_sidebar_open)
+            (st.main_view, st.selected_ticket.is_some())
         };
+        let maximized = view == MainView::MaximizedTicket;
+        let (icon, label) = if maximized {
+            ("window-restore-symbolic", "Restore ticket")
+        } else {
+            (EXPAND_ICON, "Maximize ticket")
+        };
+        self.ticket.size_btn.set_icon_name(icon);
+        self.ticket.size_btn.set_tooltip_text(Some(label));
+        self.ticket
+            .size_btn
+            .update_property(&[gtk4::accessible::Property::Label(label)]);
         match view {
             MainView::Board => {
                 self.main_left_stack
                     .set_visible_child_name(MainView::Board.page_name());
                 self.sidebar_root.set_visible(sidebar_open);
                 self.ticket.root.set_visible(sidebar_open);
-                self.ticket.expand_btn.set_visible(sidebar_open);
                 self.sidebar_handle.set_visible(true);
                 if sidebar_open {
                     self.apply_sidebar_width();
@@ -56,12 +68,11 @@ impl StudioWindow {
                     self.set_sidebar_alloc_width(0);
                 }
             }
-            MainView::Ticket => {
+            MainView::MaximizedTicket => {
                 self.main_left_stack
-                    .set_visible_child_name(MainView::Ticket.page_name());
+                    .set_visible_child_name(MainView::MaximizedTicket.page_name());
                 self.sidebar_root.set_visible(true);
                 self.ticket.root.set_visible(true);
-                self.ticket.expand_btn.set_visible(false);
                 self.sidebar_handle.set_visible(false);
                 self.apply_ticket_view_width();
             }
@@ -113,7 +124,7 @@ impl StudioWindow {
             return;
         }
         let width = ticket_sidebar_view_width(
-            MainView::Ticket,
+            MainView::MaximizedTicket,
             true,
             total,
             self.wanted_ticket_sidebar_width(),
@@ -125,11 +136,11 @@ impl StudioWindow {
     fn reapply_main_view_widths(&self) {
         let (view, sidebar_open) = {
             let st = self.state.borrow();
-            (st.main_view, st.ticket_sidebar_open)
+            (st.main_view, st.selected_ticket.is_some())
         };
         match view {
             MainView::Board if sidebar_open => self.apply_sidebar_width(),
-            MainView::Ticket => self.apply_ticket_view_width(),
+            MainView::MaximizedTicket => self.apply_ticket_view_width(),
             _ => {}
         }
     }
@@ -189,7 +200,7 @@ impl StudioWindow {
                 let Some(s) = weak.upgrade() else { return };
                 let (view, sidebar_open) = {
                     let st = s.state.borrow();
-                    (st.main_view, st.ticket_sidebar_open)
+                    (st.main_view, st.selected_ticket.is_some())
                 };
                 if view != MainView::Board || !sidebar_open {
                     return;
@@ -213,7 +224,7 @@ impl StudioWindow {
                 let Some(s) = weak.upgrade() else { return };
                 let (view, sidebar_open, top_view) = {
                     let st = s.state.borrow();
-                    (st.main_view, st.ticket_sidebar_open, st.top_view)
+                    (st.main_view, st.selected_ticket.is_some(), st.top_view)
                 };
                 if view != MainView::Board || !sidebar_open || top_view != TopView::Board {
                     return;
@@ -315,7 +326,7 @@ impl StudioWindow {
         }
         match main_view {
             MainView::Board => self.render_board_view(),
-            MainView::Ticket => self.render_overview_list(),
+            MainView::MaximizedTicket => self.render_overview_list(),
         }
     }
 

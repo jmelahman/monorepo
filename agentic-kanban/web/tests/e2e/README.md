@@ -36,7 +36,7 @@ themselves.
 
 - One class per surface (`StudioPage`, `PhonePage`, `AppSettingsPage`,
   `PtyTerminal`, …). Compose for nested surfaces:
-  `studio.topBar.boardSwitch.click()` or `phone.openTicket(ticketId)`.
+  `studio.ticketSidebar.maximize()` or `phone.openTicket(ticketId)`.
 - Writing the first spec for a surface that has no page object? Build the
   page object first, then the spec.
 - A spec should read like a description of what the user does, not a tour

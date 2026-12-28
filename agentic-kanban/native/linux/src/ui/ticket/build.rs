@@ -24,27 +24,6 @@ pub fn build_ticket_pane(tokio: TokioHandle) -> TicketWidgets {
         .css_classes(["pane-ticket"])
         .build();
 
-    let empty_box = gtk4::Box::builder()
-        .orientation(gtk4::Orientation::Vertical)
-        .halign(gtk4::Align::Center)
-        .valign(gtk4::Align::Center)
-        .hexpand(true)
-        .vexpand(true)
-        .spacing(6)
-        .build();
-    let empty_lbl = gtk4::Label::builder()
-        .label("Select a ticket from the overview")
-        .css_classes(["mono", "text-dim"])
-        .build();
-    empty_box.append(&empty_lbl);
-
-    // Open ticket view
-    let open_box = gtk4::Box::builder()
-        .orientation(gtk4::Orientation::Vertical)
-        .hexpand(true)
-        .vexpand(true)
-        .build();
-
     let header = gtk4::Box::builder()
         .orientation(gtk4::Orientation::Horizontal)
         .spacing(12)
@@ -89,11 +68,12 @@ pub fn build_ticket_pane(tokio: TokioHandle) -> TicketWidgets {
     titles.append(&meta_row);
     titles.append(&title_label);
 
-    let expand_btn = gtk4::Button::builder()
-        .child(&gtk4::Image::from_icon_name(EXPAND_ICON))
+    let size_btn = gtk4::Button::builder()
+        .icon_name(EXPAND_ICON)
+        .action_name("win.toggle-ticket-size")
         .css_classes(["studio-btn-quiet", "studio-btn-icon"])
         .valign(gtk4::Align::Start)
-        .tooltip_text("Open the full-width ticket view")
+        .tooltip_text("Maximize ticket")
         .build();
 
     let close_btn = gtk4::Button::builder()
@@ -103,11 +83,11 @@ pub fn build_ticket_pane(tokio: TokioHandle) -> TicketWidgets {
         .tooltip_text("Close ticket (Ctrl+Shift+W)")
         .action_name("win.close-ticket")
         .build();
-    expand_btn.update_property(&[gtk4::accessible::Property::Label("Expand")]);
+    size_btn.update_property(&[gtk4::accessible::Property::Label("Maximize ticket")]);
     close_btn.update_property(&[gtk4::accessible::Property::Label("Close")]);
 
     header.append(&titles);
-    header.append(&expand_btn);
+    header.append(&size_btn);
     header.append(&close_btn);
 
     // Ticket tabs bar
@@ -223,24 +203,16 @@ pub fn build_ticket_pane(tokio: TokioHandle) -> TicketWidgets {
     body_stack.add_named(&tasks_scroll, Some("tasks"));
     body_stack.add_named(&info_scroll, Some("info"));
 
-    open_box.append(&header);
-    open_box.append(&tabs_bar);
-    open_box.append(&body_stack);
-
-    let content_stack = gtk4::Stack::builder().hexpand(true).vexpand(true).build();
-    content_stack.add_named(&empty_box, Some("empty"));
-    content_stack.add_named(&open_box, Some("open"));
-    content_stack.set_visible_child_name("empty");
-
-    root.append(&content_stack);
+    root.append(&header);
+    root.append(&tabs_bar);
+    root.append(&body_stack);
 
     TicketWidgets {
         root,
-        content_stack,
         meta_label,
         progress_label,
         title_label,
-        expand_btn,
+        size_btn,
         tab_agent_btn,
         tab_terminal_btn,
         tab_diff_btn,

@@ -1,5 +1,5 @@
 import type { Session, TicketProgress } from "@/api/client";
-import { WINDOW_ICON_BUTTON_CLASS, WindowMaximizeIcon, XIcon } from "@/icons";
+import { WINDOW_ICON_BUTTON_CLASS, WindowMaximizeIcon, WindowRestoreIcon, XIcon } from "@/icons";
 import { TicketProgressChip } from "../Ticket";
 
 export function SessionHeader({
@@ -11,7 +11,7 @@ export function SessionHeader({
   columnName,
   needsAnswer,
   onClose,
-  onExpand,
+  sizeToggle,
 }: {
   metaTag: string;
   ticketId: number;
@@ -24,7 +24,7 @@ export function SessionHeader({
   columnName?: string;
   needsAnswer?: boolean;
   onClose: () => void;
-  onExpand?: () => void;
+  sizeToggle?: { maximized: boolean; toggle: () => void };
 }) {
   return (
     <header className="flex items-start gap-3 px-5 pt-3">
@@ -47,15 +47,19 @@ export function SessionHeader({
         </div>
       </div>
       <div className="flex shrink-0 items-center gap-1">
-        {onExpand && (
+        {sizeToggle && (
           <button
             type="button"
-            onClick={onExpand}
-            aria-label="Expand"
-            title="Open the full-width ticket view"
+            onClick={sizeToggle.toggle}
+            aria-label={sizeToggle.maximized ? "Restore ticket" : "Maximize ticket"}
+            title={sizeToggle.maximized ? "Restore ticket to sidebar" : "Maximize ticket"}
             className={WINDOW_ICON_BUTTON_CLASS}
           >
-            <WindowMaximizeIcon size={16} />
+            {sizeToggle.maximized ? (
+              <WindowRestoreIcon size={16} />
+            ) : (
+              <WindowMaximizeIcon size={16} />
+            )}
           </button>
         )}
         <button

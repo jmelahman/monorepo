@@ -9,7 +9,6 @@ const STUDIO_KEYS = [
   "studio.director.hidden",
   "studio.director.height",
   "studio.active",
-  "studio.main",
   "studio.ticketSidebar.width",
 ];
 
@@ -86,10 +85,28 @@ export class StudioPage {
     await expect(this.newTicketModal.title).toBeFocused();
   }
 
-  async openNewTicketByButton() {
-    await expect(this.newTicketButton).toBeVisible();
-    await this.newTicketButton.click();
-    await expect(this.newTicketModal.title).toBeFocused();
+  boardTicket(title: string) {
+    return this.boardView.getByRole("button").filter({
+      has: this.page.getByText(title, { exact: true }),
+    });
+  }
+
+  boardColumnScroll(name: string) {
+    return this.boardView.locator(`[data-board-column=${JSON.stringify(name)}] > :last-child`);
+  }
+
+  async expectMainView(view: "board" | "ticket") {
+    if (view === "board") {
+      await expect(this.boardView).toBeVisible();
+      await expect(this.overview).toBeHidden();
+    } else {
+      await expect(this.boardView).toBeHidden();
+      await expect(this.overview).toBeVisible();
+    }
+  }
+
+  async toggleTicketSizeByKey() {
+    await this.page.keyboard.press("Control+Shift+B");
   }
 
   overviewTicket(title: string) {
@@ -153,13 +170,21 @@ export class TicketPane {
   }
 
   async expectHeaderControls(expandable: boolean) {
-    const names = expandable ? ["Expand", "Close ticket"] : ["Close ticket"];
+    const names = [expandable ? "Maximize ticket" : "Restore ticket", "Close ticket"];
     const buttons = this.header.getByRole("button");
     await expect(buttons).toHaveCount(names.length);
     for (const [i, name] of names.entries()) {
       await expect(buttons.nth(i)).toHaveAccessibleName(name);
     }
     await expect(this.header.getByRole("link")).toHaveCount(0);
+  }
+
+  async restore() {
+    await this.header.getByRole("button", { name: "Restore ticket" }).click();
+  }
+
+  async close() {
+    await this.header.getByRole("button", { name: "Close ticket" }).click();
   }
 
   async expectActiveTab(name: string) {
@@ -213,12 +238,12 @@ class NewTicketModal {
 
 export class TicketSidebar {
   readonly root: Locator;
-  readonly expandButton: Locator;
+  readonly maximizeButton: Locator;
   readonly closeButton: Locator;
 
   constructor(readonly page: Page) {
     this.root = page.getByRole("complementary", { name: "Ticket sidebar" });
-    this.expandButton = this.root.getByRole("button", { name: "Expand" });
+    this.maximizeButton = this.root.getByRole("button", { name: "Maximize ticket" });
     this.closeButton = this.root.getByRole("button", { name: "Close ticket" });
   }
 
@@ -254,8 +279,8 @@ export class TicketSidebar {
     await expect(this.root).toBeHidden();
   }
 
-  async expand() {
-    await this.expandButton.click();
+  async maximize() {
+    await this.maximizeButton.click();
   }
 
   async close() {
@@ -274,8 +299,6 @@ export class TopBar {
   // stalled worker's ticket.
   readonly agentStatus: Locator;
   readonly stallLink: Locator;
-  readonly boardSwitch: Locator;
-  readonly ticketSwitch: Locator;
   readonly filtersButton: Locator;
   readonly projectFilter: Locator;
 
@@ -284,9 +307,6 @@ export class TopBar {
     this.queueChip = this.root.locator("[data-queue-state]");
     this.agentStatus = this.root.getByRole("dialog", { name: "Agent status and usage" });
     this.stallLink = this.agentStatus.getByRole("region", { name: "Queue" }).getByRole("button");
-    const mainView = this.root.getByRole("group", { name: "Main view" });
-    this.boardSwitch = mainView.getByRole("button", { name: "Board" });
-    this.ticketSwitch = mainView.getByRole("button", { name: "Ticket" });
     this.filtersButton = this.root.getByRole("button", { name: /^Filters/ });
     this.projectFilter = this.root.getByRole("combobox", { name: "Project" });
   }
@@ -299,20 +319,9 @@ export class TopBar {
     await expect(this.projectFilter).toBeHidden();
   }
 
-  async toggleMainViewByKey() {
-    await this.page.keyboard.press("Control+Shift+B");
-  }
-
   async expectPage(label: string) {
     await expect(this.root.getByRole("button", { name: label, exact: true })).toHaveAttribute(
       "aria-current",
-      "true",
-    );
-  }
-
-  async expectMainView(view: "board" | "ticket") {
-    await expect(view === "board" ? this.boardSwitch : this.ticketSwitch).toHaveAttribute(
-      "aria-pressed",
       "true",
     );
   }

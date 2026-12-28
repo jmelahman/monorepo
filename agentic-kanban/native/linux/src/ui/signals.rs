@@ -60,15 +60,13 @@ impl StudioWindow {
         }
         self.window.add_action(&act_browser);
 
-        // Toggle Board view / Sidebar + ticket view: Ctrl+Shift+B
-        let act_view = gio::SimpleAction::new("toggle-main-view", None);
+        // Maximize or restore the open ticket: Ctrl+Shift+B
+        let act_view = gio::SimpleAction::new("toggle-ticket-size", None);
         {
             let weak = Rc::downgrade(self);
             act_view.connect_activate(move |_, _| {
                 if let Some(s) = weak.upgrade() {
-                    let next = s.state.borrow().main_view.toggled();
-                    s.set_top_view(TopView::Board);
-                    s.set_main_view(next);
+                    s.toggle_ticket_size();
                 }
             });
         }
@@ -204,7 +202,7 @@ impl StudioWindow {
                     let sidebar_open = {
                         let st = s.state.borrow();
                         st.main_view == MainView::Board
-                            && st.ticket_sidebar_open
+                            && st.selected_ticket.is_some()
                             && st.top_view == TopView::Board
                             && !st.director_fullscreen
                     };
@@ -278,19 +276,6 @@ impl StudioWindow {
             });
         }
 
-        // Main section view toggle
-        for (btn, view) in [
-            (&self.view_board_btn, MainView::Board),
-            (&self.view_ticket_btn, MainView::Ticket),
-        ] {
-            let weak = Rc::downgrade(self);
-            btn.connect_clicked(move |_| {
-                if let Some(s) = weak.upgrade() {
-                    s.set_main_view(view);
-                }
-            });
-        }
-
         // Queue popover refreshes on open (background polls skip it while closed).
         {
             let weak = Rc::downgrade(self);
@@ -302,16 +287,6 @@ impl StudioWindow {
                     (Self::effective_queue_summary(&st), st.usage.clone())
                 };
                 s.render_queue_popover(summary.as_ref(), usage.as_ref());
-            });
-        }
-
-        // New ticket button in top bar
-        {
-            let weak = Rc::downgrade(self);
-            self.new_ticket_btn.connect_clicked(move |_| {
-                if let Some(s) = weak.upgrade() {
-                    s.open_new_ticket_modal();
-                }
             });
         }
 
@@ -532,16 +507,6 @@ impl StudioWindow {
             btn.connect_clicked(move |_| {
                 if let Some(s) = weak.upgrade() {
                     s.set_director_tab(tab.clone());
-                }
-            });
-        }
-
-        // Expand the ticket sidebar to the full-width Ticket view.
-        {
-            let weak = Rc::downgrade(self);
-            self.ticket.expand_btn.connect_clicked(move |_| {
-                if let Some(s) = weak.upgrade() {
-                    s.set_main_view(MainView::Ticket);
                 }
             });
         }

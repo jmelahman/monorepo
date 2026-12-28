@@ -71,7 +71,7 @@ test.describe("Worker limits across all boards", () => {
     await api.setWorkerLimits({ total: 0 });
     const studio = new StudioPage(page);
     await studio.goto(seed.board.id);
-    await studio.overviewTicket("session ticket").click();
+    await studio.boardTicket("session ticket").click();
     await studio.ticketPane.startButton.click();
     await expect(studio.ticketPane.root).toContainText(
       "workers are at their global limit (0/0 across all boards)",

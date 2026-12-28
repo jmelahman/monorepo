@@ -1,5 +1,5 @@
 use super::board::ticket_matches_search;
-use super::{DirectorTab, MainView, StudioWindow, TopView};
+use super::{DirectorTab, StudioWindow, TopView};
 use crate::api::Ticket;
 use crate::shortcuts::{self, Binding};
 use gtk4::{gdk, gio, glib, pango, prelude::*};
@@ -11,16 +11,13 @@ const ROW_HEIGHT: i32 = 38;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Command {
     Page(TopView),
-    View(MainView),
     Panel(bool),
     DirectorPower(bool),
     Shortcut(&'static str),
     Board(i64),
 }
 
-const NAVIGATION: [(Command, &str); 6] = [
-    (Command::View(MainView::Board), "Board view"),
-    (Command::View(MainView::Ticket), "Ticket view"),
+const NAVIGATION: [(Command, &str); 4] = [
     (Command::Panel(false), "Open director panel"),
     (Command::Panel(true), "Open terminal panel"),
     (Command::DirectorPower(true), "Start director"),
@@ -450,8 +447,8 @@ impl StudioWindow {
             let shortcuts = shortcuts::ACTIONS.iter().map(|action| {
                 let available = match action.id {
                     "terminal.copy" | "terminal.paste" => false,
-                    "ticket.archive" | "studio.closeTicket" | "studio.escape" | "tab.next"
-                    | "tab.prev" => has_ticket,
+                    "ticket.archive" | "studio.mainView" | "studio.closeTicket"
+                    | "studio.escape" | "tab.next" | "tab.prev" => has_ticket,
                     "director.hide" | "director.fullscreen" => has_director,
                     _ => true,
                 };
@@ -565,10 +562,6 @@ impl StudioWindow {
             }
             Target::Command(command) => match command {
                 Command::Page(view) => self.set_top_view(view),
-                Command::View(view) => {
-                    self.set_top_view(TopView::Board);
-                    self.set_main_view(view);
-                }
                 Command::Board(board) => self.set_project_filter(Some(board)),
                 Command::Panel(shell) => {
                     self.set_top_view(TopView::Board);

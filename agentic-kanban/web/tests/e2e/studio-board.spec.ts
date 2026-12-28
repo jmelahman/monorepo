@@ -103,19 +103,16 @@ test.describe("Studio board view", () => {
   test("merges columns across projects, filters by project, and docks clicked cards in the ticket sidebar", async ({
     page,
     projects: { director, alpha, beta },
-  }) => {
+  }, testInfo) => {
     await standInDirector(page, director.id);
     const studio = new StudioPage(page);
     await studio.goto(director.id);
 
-    // Switch to BOARD view.
-    await studio.topBar.boardSwitch.click();
-    await studio.topBar.expectMainView("board");
+    await studio.expectMainView("board");
     await expect(studio.boardView).toBeVisible();
-    // Like native, the Board view has no header strip above the columns;
-    // the visible New ticket button lives in the top bar (and N still works).
+    // Like native, the board has no header strip or New ticket button.
     await expect(studio.boardHeader).toHaveCount(0);
-    await expect(studio.newTicketButton).toBeVisible();
+    await expect(studio.newTicketButton).toBeHidden();
 
     // Columns appear in native order, merged across alpha and beta (Doing + doing merged).
     const columnNames = studio.boardView.locator("[data-board-column]");
@@ -179,9 +176,16 @@ test.describe("Studio board view", () => {
     await studio.topBar.selectProject("all");
     await expect(betaCard).toBeVisible();
 
-    // Clicking a card docks its ticket in the sidebar without leaving BOARD.
+    const still = async (name: string) => {
+      const path = testInfo.outputPath(`web-${name}.png`);
+      await page.screenshot({ path });
+      await testInfo.attach(name, { path, contentType: "image/png" });
+    };
+    await still("board");
+
+    // Clicking a card docks its ticket in the sidebar without leaving the board.
     await betaCard.click();
-    await studio.topBar.expectMainView("board");
+    await studio.expectMainView("board");
     await studio.ticketSidebar.expectOpen("Beta active work");
     await studio.ticketPane.expectHeaderControls(true);
     await expect(studio.boardView).toBeVisible();
@@ -189,20 +193,30 @@ test.describe("Studio board view", () => {
     // Clicking another card swaps the sidebar's ticket.
     await alphaCard.click();
     await studio.ticketSidebar.expectOpen("Alpha active work");
+    await still("sidebar");
 
-    // Expand opens the full-width TICKET view with the same ticket.
-    await studio.ticketSidebar.expand();
-    await studio.topBar.expectMainView("ticket");
+    // Maximize opens the full-width TICKET view with the same ticket.
+    await studio.ticketSidebar.maximize();
+    await studio.expectMainView("ticket");
     await expect(studio.overview).toBeVisible();
-    const ticketPane = page.getByRole("region", { name: "Ticket" });
-    await expect(ticketPane).toContainText("Alpha active work");
+    await expect(studio.ticketPane.root).toContainText("Alpha active work");
+    await studio.ticketPane.expectHeaderControls(false);
+    await still("maximized");
+    await studio.ticketPane.close();
+    await studio.expectMainView("board");
+    await studio.ticketSidebar.expectClosed();
   });
 
-  test("keeps the Board sidebar width separate from the full-width Ticket view", async ({
+  test("restores the board scroll and sidebar width after maximizing", async ({
     page,
-    projects: { director },
+    projects: { director, alpha },
   }) => {
     await standInDirector(page, director.id);
+    const state = await api.boardState(alpha.id);
+    const doing = state.columns.find(({ name }) => name === "Doing")!;
+    for (let i = 1; i <= 20; i++) {
+      await api.createTicket(alpha.id, { title: `Long column ticket ${i}`, column_id: doing.id });
+    }
     const studio = new StudioPage(page);
     await studio.goto(director.id);
     // A narrow remembered Board sidebar: the Ticket view must ignore it and
@@ -210,8 +224,7 @@ test.describe("Studio board view", () => {
     await page.evaluate(() => localStorage.setItem("studio.ticketSidebar.width", "400"));
     await studio.reload();
 
-    await studio.topBar.boardSwitch.click();
-    await studio.topBar.expectMainView("board");
+    await studio.expectMainView("board");
     const card = studio.boardView.locator('[data-ticket-card="true"]', {
       hasText: "Alpha active work",
     });
@@ -223,8 +236,19 @@ test.describe("Studio board view", () => {
     await studio.ticketSidebar.resizeBy(-80);
     await studio.ticketSidebar.expectWidthGreaterThan(400);
 
-    await studio.ticketSidebar.expand();
-    await studio.topBar.expectMainView("ticket");
+    const scroll = studio.boardColumnScroll("Doing");
+    await expect(studio.boardTicket("Long column ticket 20")).toBeAttached();
+    await scroll.evaluate((column) => (column.scrollTop = 220));
+    await expect.poll(() => scroll.evaluate((column) => column.scrollTop)).toBe(220);
+    const updated = await api.createTicket(alpha.id, {
+      title: "Ticket added during live update",
+      column_id: doing.id,
+    });
+    await expect(studio.boardTicket(updated.title)).toBeAttached();
+    await expect.poll(() => scroll.evaluate((column) => column.scrollTop)).toBe(220);
+
+    await studio.ticketSidebar.maximize();
+    await studio.expectMainView("ticket");
     await expect(studio.overview).toBeVisible();
     await studio.ticketPane.expectFillsTicketRegion();
     await studio.ticketPane.expectWidth(
@@ -234,9 +258,10 @@ test.describe("Studio board view", () => {
       .poll(async () => Math.round((await studio.ticketPane.root.boundingBox())?.width ?? 0))
       .toBeGreaterThan(400);
 
-    // Switching back to Board restores the resized sidebar width.
-    await studio.topBar.boardSwitch.click();
-    await studio.topBar.expectMainView("board");
+    // Restore returns to the board at the resized sidebar width.
+    await studio.ticketPane.restore();
+    await studio.expectMainView("board");
+    await expect.poll(() => scroll.evaluate((column) => column.scrollTop)).toBe(220);
     await studio.ticketSidebar.expectOpen("Alpha active work");
     await studio.ticketSidebar.expectWidthGreaterThan(400);
   });
@@ -248,8 +273,8 @@ test.describe("Studio board view", () => {
     await standInDirector(page, director.id);
     const studio = new StudioPage(page);
     await studio.goto(director.id);
-    await expect(studio.overview).toBeVisible();
-    await expect(studio.newTicketButton).toBeVisible();
+    await expect(studio.boardView).toBeVisible();
+    await expect(studio.newTicketButton).toBeHidden();
     await studio.topBar.selectProject(String(alpha.id));
 
     await studio.openNewTicketByKey();
@@ -266,7 +291,6 @@ test.describe("Studio board view", () => {
       }),
     );
 
-    await studio.topBar.boardSwitch.click();
     await studio.ticketSidebar.expectOpen(title);
     await studio.expectBoardTicket(title, true);
     await studio.ticketPane.archiveByKey();
@@ -274,7 +298,7 @@ test.describe("Studio board view", () => {
     await studio.expectBoardTicket(title, false);
   });
 
-  test("creates a ticket with a description and starts it using only visible controls", async ({
+  test("creates a ticket with a description and starts it explicitly", async ({
     page,
     projects: { director },
   }, testInfo) => {
@@ -344,11 +368,10 @@ test.describe("Studio board view", () => {
 
     const studio = new StudioPage(page);
     await studio.goto(director.id);
-    await studio.topBar.boardSwitch.click();
-    await studio.topBar.expectMainView("board");
+    await studio.expectMainView("board");
 
-    // 1. Open New ticket modal via the visible top-bar button.
-    await studio.openNewTicketByButton();
+    // 1. Open New ticket with N.
+    await studio.openNewTicketByKey();
     const title = "Visible create and start";
     const description = "Add a clear button and description field.\nThen start from Info.";
     await studio.newTicketModal.title.fill(title);
@@ -406,7 +429,6 @@ test.describe("Studio board view", () => {
     await standInDirector(page, director.id);
     const studio = new StudioPage(page);
     await studio.goto(director.id);
-    await studio.topBar.boardSwitch.click();
     await studio.topBar.selectProject("all");
 
     const title = "Create on the director board";
@@ -429,8 +451,7 @@ test.describe("Studio board view", () => {
     await standInDirector(page, director.id);
     const studio = new StudioPage(page);
     await studio.goto(director.id);
-    await studio.topBar.boardSwitch.click();
-    await studio.topBar.expectMainView("board");
+    await studio.expectMainView("board");
 
     const doing = studio.boardView.locator('[data-board-column="Doing"]');
     const card = doing.locator('[data-ticket-card="true"]', { hasText: "Alpha active work" });
@@ -471,7 +492,7 @@ seedTest("N creates on the first board when there is no director", async ({ page
   // board an earlier test or a second suite left on the server.
   await studio.showOnlyBoard(seed.board.id);
   await studio.goto();
-  await expect(studio.overview).toContainText(seed.ticket.title);
+  await studio.expectBoardTicket(seed.ticket.title, true);
 
   const title = "Create without a director";
   await studio.openNewTicketByKey();
