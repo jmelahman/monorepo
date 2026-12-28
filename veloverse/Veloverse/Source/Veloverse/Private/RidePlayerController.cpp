@@ -1176,7 +1176,7 @@ void ARidePlayerController::ChartTour()
 		}
 		static constexpr const TCHAR* Review[] = {
 		    TEXT("place"),TEXT("@normal"),TEXT("arrange"),TEXT("@edit-graphs"),TEXT("hidden"),TEXT("@hidden-graphs"),
-		    TEXT("back"),TEXT("add"),TEXT("@start-from"),TEXT("new"),TEXT("use"),TEXT("metric"),TEXT("training"),
+		    TEXT("back"),TEXT("add"),TEXT("zones"),TEXT("@start-from"),TEXT("new"),TEXT("use"),TEXT("metric"),TEXT("training"),
 		    TEXT("group"),TEXT("each-ride"),TEXT("filter"),TEXT("workouts"),TEXT("metric"),TEXT("@builder-list"),
 		    TEXT("list-back"),TEXT("@builder"),TEXT("cancel"),TEXT("discard"),TEXT("zones"),TEXT("use"),
 		    TEXT("@partly-editable"),TEXT("cancel"),TEXT("bad"),TEXT("use"),TEXT("@broken-file"),
@@ -1201,7 +1201,18 @@ void ARidePlayerController::ChartTour()
 		FStringView Step((Making ? Create : Resuming ? Resume : Review)[TourStep-1]);
 		const bool Shot=Step[0]==TEXT('@');
 		if (Shot) Step.RightChopInline(1);
-		if (!Menu->DriveChartEditorForTour(Step)) return;
+		const double Now = GetWorld()->GetRealTimeSeconds();
+		if (!Menu->DriveChartEditorForTour(Step))
+		{
+			if (ChartStepAt > 0. && Now-ChartStepAt > 25.)
+			{
+				UE_LOG(LogTemp, Error, TEXT("RIDE graph tour %s timed out at %s"), *Batch, *FString(Step));
+				Quit();
+			}
+			else if (ChartStepAt == 0.) ChartStepAt=Now;
+			return;
+		}
+		ChartStepAt = Now;
 		UE_LOG(LogTemp, Display, TEXT("RIDE graph tour step %s"), *FString(Step));
 		if (Shot)
 		{

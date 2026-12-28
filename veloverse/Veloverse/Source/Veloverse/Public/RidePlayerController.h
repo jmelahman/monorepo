@@ -59,6 +59,7 @@ private:
 	FString TourDir;
 	FString ChartTourBatch;
 	int32 TourStep = 0;
+	double ChartStepAt = 0;
 	int32 TourKeys = -1; // the next of -RideTourKit's arrow keys; -1 before its page opens
 	float TourRide = 40.f;
 	int32 TourRoute = -1;

@@ -50,6 +50,10 @@ def prepare(home, mode):
         halfway = len(samples["w"]) // 2
         watts = samples["w"]
         bpm = samples["bpm"]
+        # The saved workout name determines the builder's filter, independently
+        # of the detailed interval runs used by the shipped chart fixtures.
+        if i % 3 != 0:
+            ride["workout"] = "Endurance hour"
         # Workouts are explicit synthetic saved runs. No inference from workout names.
         ride["workouts"] = [
             {

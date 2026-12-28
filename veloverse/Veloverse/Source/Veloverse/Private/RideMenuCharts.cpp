@@ -1569,7 +1569,7 @@ bool URideMenu::PaintChartEditor(FPaintContext& C) const
 		Scroll = FMath::Clamp(Scroll,0.f,S.EditorScrollMax);
 		const float Col = (W-24)*.5f;
 		Q.Width = FMath::FloorToInt(Col);
-		Q.Height = static_cast<int>(CardH);
+		Q.Height = static_cast<int>(CardH)-49;
 		Q.Arrange = true;
 		const int FirstHit = Hits.Num();
 		PushClip(L-6,Top,W+12,Bottom-Top);
@@ -1643,6 +1643,14 @@ bool URideMenu::PaintChartEditor(FPaintContext& C) const
 					X0+=P.Width(Text,Label)+29;
 				}
 				ChartPlot(P,Card,X,Y+103,C.Accent,FMath::Max(.1f,P.S*PixelScale));
+				const auto PeriodNote=ChartPeriod(Card.Chart);
+				if (PeriodNote!=EPeriodNote::None)
+				{
+					const auto Note=IncompletePeriod(Card,Q.Today,Info->Doc ? Info->Doc->EditableRange() : std::nullopt,
+					                                 PeriodNote==EPeriodNote::Month);
+					const auto NoteFont=P.Font("Medium",16);
+					P.Text(X+24,Y+CardH-13,P.Fit(Note,NoteFont,Col-48),NoteFont,Muted);
+				}
 			}
 		}
 		FinishClip(FirstHit,Top,Bottom);
@@ -1666,9 +1674,9 @@ bool URideMenu::PaintChartEditor(FPaintContext& C) const
 		const float Top = Y+61, Bottom = Y+676;
 		const int FirstHit = Hits.Num();
 		P.Text(L+26,Y+37,TEXT("Graphs"),Section,Ink);
-		S.EditorScrollMax = FMath::Max(0.f,static_cast<float>(S.Shown.Files.size()+1)*55-(Bottom-Top));
+		S.EditorScrollMax = FMath::Max(0.f,static_cast<float>(S.Shown.Files.size()+1)*55+7-(Bottom-Top));
 		S.PickerScroll = FMath::Clamp(S.PickerScroll,0.f,S.EditorScrollMax);
-		float Ry = Top-S.PickerScroll;
+		float Ry = Top+7-S.PickerScroll;
 		PushClip(L+12,Top,456,Bottom-Top);
 		const auto Row = [&](int Id, const FString& Text)
 		{
@@ -2254,7 +2262,8 @@ bool URideMenu::DriveChartEditorForTour(FStringView Step)
 	if (Step==TEXT("hidden-graphs")) return S.Page==EChartPage::Hidden && !S.Shown.Hidden.empty();
 	if (Step==TEXT("back")) return Do(TEXT("graph_back"));
 	if (Step==TEXT("add")) return Do(TEXT("graph_add"));
-	if (Step==TEXT("start-from")) return S.Page==EChartPage::Start && Find(TEXT("graph_use"));
+	if (Step==TEXT("start-from")) return S.Page==EChartPage::Start && S.Pick==2 &&
+	    S.Shown.Cards.contains(2) && !S.Shown.Cards.at(2)->Plot.Shapes.empty() && !S.Current.Arrange;
 	if (Step==TEXT("new")) return Do(PickerKey(-1));
 	if (Step==TEXT("use")) return Do(TEXT("graph_use"));
 	if (Step==TEXT("metric")) return Do(TEXT("graph_metric"));
