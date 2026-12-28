@@ -427,6 +427,7 @@ void URideWorldLife::Init(UWorld* World, ARidePawn* Owner, const FVector& Initia
 	BirdMsAccum = 0.0;
 	BirdMsPeak = 0.0;
 	BirdMsRunPeak = 0.0;
+	BirdTracePeak = 0.0;
 	BirdMsFrames = 0;
 	BirdLogAccum = 0.0;
 	bHasLastCamLoc = false;
@@ -1820,18 +1821,44 @@ bool URideWorldLife::IsOpenWaterPoint(const UWorld* World, double XCm, double YC
 	{
 		return false;
 	}
-	// Trace complex so long curved glTF road_trail / revetment meshes do not cover the harbour bay
-	// with their simple convex hulls (matching ProbeTrafficHeights and URideCattle::Ground).
-	FCollisionQueryParams Params(SCENE_QUERY_STAT(GullOpenWater), true, OwnerPawn.Get());
+	// Fast simple trace on ECC_WorldStatic first (avoids world-wide complex queries against dense
+	// instanced scatter). If the simple trace hits a non-instanced UStaticMeshComponent (such as a
+	// 1 km curved road_trail or revetment whose simple convex hull spans the harbour bay), test only
+	// that single component complex and ignore its hull if the ray misses its actual triangles.
+	const FVector Start(XCm, YCm, TopZCm);
+	const FVector End(XCm, YCm, -2000.0);
+	FCollisionQueryParams SimpleParams(SCENE_QUERY_STAT(GullOpenWater), false, OwnerPawn.Get());
+	FCollisionQueryParams ComplexParams(SCENE_QUERY_STAT(GullOpenWaterMesh), true, OwnerPawn.Get());
 	FHitResult Hit;
-	const bool bHit = World->LineTraceSingleByChannel(Hit, FVector(XCm, YCm, TopZCm),
-	                                                  FVector(XCm, YCm, TopZCm - 26000.0), ECC_Visibility, Params);
-	// Over open water a top-down complex trace hits the sea plane (M_Sea at Z = 0), or — if a cell has
-	// no water collision — the landscape seabed well below sea level. Anything else above it (a pier,
-	// promenade, trail, bridge, boat, lamp, tree, cliff or shallow shore) rejects the point.
-	const bool bSeabed = bHit && Hit.ImpactPoint.Z < GullSeabedMaxZCm && Hit.GetComponent() &&
-	                     Hit.GetComponent()->GetName().Contains(TEXT("Landscape"));
-	if (!bHit || (!bSeabed && !IsGullWaterHit(Hit)))
+	bool bWater = false;
+	bool bSeabed = false;
+	for (int32 Iter = 0; Iter < 4; ++Iter)
+	{
+		const bool bHit = World->LineTraceSingleByChannel(Hit, Start, End, ECC_WorldStatic, SimpleParams);
+		if (!bHit)
+		{
+			return false;
+		}
+		bSeabed = Hit.ImpactPoint.Z < GullSeabedMaxZCm && Hit.GetComponent() &&
+		          Hit.GetComponent()->GetName().Contains(TEXT("Landscape"));
+		if (bSeabed || IsGullWaterHit(Hit))
+		{
+			bWater = true;
+			break;
+		}
+		UPrimitiveComponent* Comp = Hit.GetComponent();
+		if (Comp && Comp->IsA<UStaticMeshComponent>() && !Comp->IsA<UInstancedStaticMeshComponent>())
+		{
+			FHitResult ComplexHit;
+			if (!Comp->LineTraceComponent(ComplexHit, Start, End, ComplexParams))
+			{
+				SimpleParams.AddIgnoredComponent(Comp);
+				continue;
+			}
+		}
+		return false;
+	}
+	if (!bWater)
 	{
 		return false;
 	}
@@ -1949,7 +1976,7 @@ bool URideWorldLife::StepLowGullSearch(const UWorld* World, FBird& B, int32 Inde
 	static constexpr double OffsetsM[] = {22.0, 28.0, 36.0, 46.0, 56.0};
 	static constexpr int32 NumOffsets = UE_ARRAY_COUNT(OffsetsM);
 	static constexpr int32 InnerSamples = 8;
-	static constexpr int32 OuterSamples = 8;
+	static constexpr int32 OuterSamples = 6;
 	static constexpr int32 TotalSamples = 1 + InnerSamples + OuterSamples;
 
 	TArray<Veloverse::Gull::FPoint2> ActiveLowCenters;
@@ -1982,7 +2009,7 @@ bool URideWorldLife::StepLowGullSearch(const UWorld* World, FBird& B, int32 Inde
 	};
 
 	const double ClearM = B.LowSearch.bInitial ? 45.0 : Veloverse::Gull::LowLaneClearM;
-	const double TopZCm = FMath::Max(RiderZCm, 0.0) + 15000.0;
+	const double TopZCm = FMath::Max(RiderZCm, 0.0) + 6000.0;
 
 	while (B.LowSearch.bActive && InOutTraceBudget > 0)
 	{
@@ -2205,8 +2232,9 @@ void URideWorldLife::Tick(float Dt, const FVector& RiderLoc, bool bCoastal,
 		const Veloverse::Gull::FPoint3 CamUpP{CamUp.X, CamUp.Y, CamUp.Z};
 		const Veloverse::Gull::FPoint2 RiderM{RiderLoc.X / 100.0, RiderLoc.Y / 100.0};
 		const double HideM = Veloverse::Gull::HideDistanceM(GullQ);
-		// Shared complex-trace budget so no single frame spikes above 1 ms when placing/guarding low gulls.
-		int32 WaterTraceBudget = 4;
+		// Shared trace budget so no single frame spikes above 1 ms when placing/guarding low gulls.
+		int32 WaterTraceBudget = 3;
+		double FrameTraceMs = 0.0;
 
 		auto BirdOrbit = [](const FBird& Bird) -> Veloverse::Gull::FOrbit
 		{
@@ -2276,7 +2304,10 @@ void URideWorldLife::Tick(float Dt, const FVector& RiderLoc, bool bCoastal,
 						continue;
 					}
 					const bool bInitialSearch = B.LowSearch.bInitial;
-					if (!StepLowGullSearch(World, B, I, RiderM, ForwardM, RiderLoc.Z, GullQ, WaterTraceBudget))
+					const double T0 = FPlatformTime::Seconds();
+					const bool bDone = StepLowGullSearch(World, B, I, RiderM, ForwardM, RiderLoc.Z, GullQ, WaterTraceBudget);
+					FrameTraceMs += (FPlatformTime::Seconds() - T0) * 1000.0;
+					if (!bDone)
 					{
 						continue;
 					}
@@ -2417,14 +2448,17 @@ void URideWorldLife::Tick(float Dt, const FVector& RiderLoc, bool bCoastal,
 					B.LowCheckWait -= Dt;
 					if (B.LowCheckWait <= 0.0)
 					{
-						B.LowCheckWait = 0.25;
+						B.LowCheckWait = 0.50;
 						--WaterTraceBudget;
 						const double LeadSec = Veloverse::Gull::ObstacleLookaheadSec(B.LowLookaheadPhase++);
 						const Veloverse::Gull::FPoint2 AheadPtM = Veloverse::Gull::OrbitPointAt(BirdOrbit(B), LeadSec);
-						const double TopZCm = FMath::Max(RiderLoc.Z, B.WaterBaseZ) + 15000.0;
+						const double TopZCm = FMath::Max(RiderLoc.Z, B.WaterBaseZ) + 6000.0;
 						double WaterZCm = 0.0;
-						if (!IsOpenWaterPoint(World, AheadPtM.X * 100.0, AheadPtM.Y * 100.0, TopZCm, BodyCenter.Z,
-						                      WaterZCm))
+						const double T0 = FPlatformTime::Seconds();
+						const bool bOpen =
+						    IsOpenWaterPoint(World, AheadPtM.X * 100.0, AheadPtM.Y * 100.0, TopZCm, BodyCenter.Z, WaterZCm);
+						FrameTraceMs += (FPlatformTime::Seconds() - T0) * 1000.0;
+						if (!bOpen)
 						{
 							const double SafeZCm =
 							    FMath::Max(RiderLoc.Z, B.WaterBaseZ) + Veloverse::Gull::MinHighAltitudeM * 100.0;
@@ -2516,6 +2550,7 @@ void URideWorldLife::Tick(float Dt, const FVector& RiderLoc, bool bCoastal,
 			++DarkShown;
 		}
 		bGullsInitialized = true;
+		BirdTracePeak = FMath::Max(BirdTracePeak, FrameTraceMs);
 	}
 	if (bLogLife)
 	{
@@ -2545,12 +2580,13 @@ void URideWorldLife::Tick(float Dt, const FVector& RiderLoc, bool bCoastal,
 			UE_LOG(LogTemp, Display,
 			       TEXT("RIDE birds: q=%d zone=%d gulls=%d/%d (low=%d lod0=%d lod1=%d posed=%d) "
 			            "in_frame=%d>=8px %d>=25px max=%.0fpx share3x8=%.1f%% share1x25=%.1f%% "
-			            "dark=%d tick=%.3f ms avg=%.3f ms peak=%.3f ms run_peak=%.3f ms"),
+			            "dark=%d tick=%.3f ms avg=%.3f ms peak=%.3f ms (trace=%.3f ms) run_peak=%.3f ms"),
 			       QualityTier, bGullZone ? 1 : 0, GullsShown, GullQ.MaxGulls, GullsLowShown, GullsLod0, GullsLod1,
 			       GullsPosed, GullsInFrame8, GullsInFrame25, MaxGullWidthPx, Share3x8, Share1x25, DarkShown, BirdMs,
-			       AvgMs, BirdMsPeak, BirdMsRunPeak);
+			       AvgMs, BirdMsPeak, BirdTracePeak, BirdMsRunPeak);
 			BirdMsAccum = 0.0;
 			BirdMsPeak = 0.0;
+			BirdTracePeak = 0.0;
 			BirdMsFrames = 0;
 			BirdLogAccum = 0.0;
 		}

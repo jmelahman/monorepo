@@ -303,6 +303,7 @@ private:
 	double BirdMsAccum = 0.0;
 	double BirdMsPeak = 0.0;
 	double BirdMsRunPeak = 0.0;
+	double BirdTracePeak = 0.0;
 	int32 BirdMsFrames = 0;
 	double BirdLogAccum = 0.0;
 	int32 BirdZoneFrames = 0;
