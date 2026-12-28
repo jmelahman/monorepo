@@ -80,6 +80,7 @@
 #include "Misc/Paths.h"
 #include "RidePlayerController.h"
 #include "RideSky.h"
+#include "ValleyMist.h"
 #include "RideSurf.h"
 #include "RiderAnim.h"
 #include "RHI.h"
@@ -360,10 +361,8 @@ FDaylight LerpDaylight(const FDaylight& A, const FDaylight& B, float T)
 		FMath::Lerp(A.Mist, B.Mist, K),
 	};
 }
-// The mist's base, world Z in cm: sea level. It thins by e every 1000 / MistFalloff cm (about 17 m),
-// so it lies on the water and the coast's flats and the island roads ride above it.
-constexpr float MistBase = 0.f;
-constexpr float MistFalloff = 0.6f;
+// Sea-level mist defaults live in ValleyMist.h (SeaMistBaseM, SeaMistFalloff, SeaMistDensity);
+// Vael mornings smoothly broaden the second fog layer across the valley.
 
 constexpr float SensorWidth = 23.76f;
 constexpr float FocalLength = 20.f; // mm: a 61° view; the stills' 16 mm (73°) made the ride look fast
@@ -7204,10 +7203,14 @@ void ARidePawn::ApplyWeather()
 		SkyLight->SetLightColor(D.SkyTint);
 	}
 	// For captures: thin (or thicken) the haze and the low mist, e.g. so peaks against a low sun
-	// keep their shape (the teaser's bridge, 5 Dec).
+	// keep their shape (the teaser's bridge, 5 Dec). -RideValleyMist=0 keeps sea-level mist
+	// everywhere (for paired before/after benchmarks).
 	static float FogMul = 1.f;
 	static const bool bFogMul = FParse::Value(FCommandLine::Get(), TEXT("RideFogMul="), FogMul);
 	(void)bFogMul;
+	static int32 ValleyMistOpt = 1;
+	static const bool bValleyMistOpt = FParse::Value(FCommandLine::Get(), TEXT("RideValleyMist="), ValleyMistOpt);
+	(void)bValleyMistOpt;
 	if (Fog.IsValid())
 	{
 		Fog->SetFogDensity(W.Fog * FogMul);
@@ -7215,18 +7218,34 @@ void ARidePawn::ApplyWeather()
 		Fog->SetStartDistance(0.f);
 		Fog->SetFogHeightFalloff(0.02f);
 		Fog->SetVolumetricFogAlbedo(D.FogTint);
+		// Region-aware second fog layer: sea-level mist on the coast/harbour, valley mist in Vael
+		// on clear mornings, smoothly blended across the bridge and high pass (ValleyMist.h).
+		const FVector RiderPos =
+		    Track ? Track->Point(Track->Wrap(static_cast<float>(Distance)), 0.f) : GetActorLocation();
+		const Veloverse::FHeightFogLayer MistLayer =
+		    Veloverse::MistLayerFor(RiderPos.X, RiderPos.Y, CurrentMap().Id, D.Mist, Cloud, ValleyMistOpt != 0);
 		// The second fog's height is from the fog actor's.
-		const float MistOffset = MistBase - Fog->GetComponentLocation().Z;
-		if (!FMath::IsNearlyEqual(Fog->SecondFogData.FogDensity, D.Mist * FogMul)
+		const float MistDensity = MistLayer.Density * FogMul;
+		const float MistOffset = MistLayer.BaseCm - Fog->GetComponentLocation().Z;
+		if (!FMath::IsNearlyEqual(Fog->SecondFogData.FogDensity, MistDensity, 1e-4f)
+			|| !FMath::IsNearlyEqual(Fog->SecondFogData.FogHeightFalloff, MistLayer.HeightFalloff, 1e-4f)
 			|| !FMath::IsNearlyEqual(Fog->SecondFogData.FogHeightOffset, MistOffset, 1.f))
 		{
+			const bool bLogMist = !FMath::IsNearlyEqual(Fog->SecondFogData.FogDensity, MistDensity, 0.004f)
+				|| !FMath::IsNearlyEqual(Fog->SecondFogData.FogHeightFalloff, MistLayer.HeightFalloff, 0.04f)
+				|| !FMath::IsNearlyEqual(Fog->SecondFogData.FogHeightOffset, MistOffset, 500.f);
 			FExponentialHeightFogData Mist;
-			Mist.FogDensity = D.Mist * FogMul;
-			Mist.FogHeightFalloff = MistFalloff;
+			Mist.FogDensity = MistDensity;
+			Mist.FogHeightFalloff = MistLayer.HeightFalloff;
 			Mist.FogHeightOffset = MistOffset;
 			Fog->SetSecondFogData(Mist);
-			UE_LOG(LogTemp, Display, TEXT("WEATHER daylight %d: sun %.0f K, haze %.2f, mist %.3f (fog at Z %.0f cm)"),
-				Profile.TimeOfDay, D.Temperature, D.Haze, D.Mist, Fog->GetComponentLocation().Z);
+			if (bLogMist)
+			{
+				UE_LOG(LogTemp, Display,
+					TEXT("WEATHER daylight %d: sun %.0f K, haze %.2f, mist %.3f falloff %.3f base %.0f cm (fog at Z %.0f cm)"),
+					Profile.TimeOfDay, D.Temperature, D.Haze, MistDensity, MistLayer.HeightFalloff,
+					MistLayer.BaseCm, Fog->GetComponentLocation().Z);
+			}
 		}
 	}
 	if (Post.IsValid())

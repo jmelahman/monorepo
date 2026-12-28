@@ -1,0 +1,131 @@
+#include "ValleyMist.h"
+
+#include <cmath>
+#include <cstdio>
+#include <cstdlib>
+
+static void Check(bool Ok, const char* What)
+{
+	if (!Ok)
+	{
+		std::printf("FAIL: %s\n", What);
+		std::exit(1);
+	}
+}
+
+static bool Near(float A, float B, float Eps = 1e-4f)
+{
+	return std::fabs(A - B) <= Eps;
+}
+
+int main()
+{
+	using namespace Veloverse;
+
+	// 1. Coast, Harbor, Moor, mainland Greenwood, and other maps keep exact sea-level mist.
+	const double UnchangedSpots[][2] = {
+	    {218400.0, 288200.0},   // Harbor Quay
+	    {1200.0, 825400.0},     // Big Sur Cliff Overlook (The Coast)
+	    {423500.0, -159000.0},  // Moor Crossroads (The Moor)
+	    {-549500.0, 86700.0},   // Southernmost mainland Greenwood (greenwood_fig8)
+	    {-269800.0, 369000.0},  // Greenwood Crossroads
+	    {54300.0, -464900.0},   // Frostholm Bridgehead
+	};
+	for (const auto& Spot : UnchangedSpots)
+	{
+		const FHeightFogLayer L = MistLayerFor(Spot[0], Spot[1], "harbour_isle", SeaMistDensity, 0.f);
+		Check(Near(L.Density, SeaMistDensity), "non-Vael keeps exact sea mist density");
+		Check(Near(L.HeightFalloff, SeaMistFalloff), "non-Vael keeps exact sea mist falloff");
+		Check(Near(L.BaseCm, 0.f), "non-Vael keeps sea-level base");
+	}
+	{
+		const FHeightFogLayer OtherMap = MistLayerFor(-500000.0, -100000.0, "central_park", SeaMistDensity, 0.f);
+		Check(Near(OtherMap.Density, SeaMistDensity) && Near(OtherMap.HeightFalloff, SeaMistFalloff),
+		      "other maps never activate Vael mist");
+	}
+
+	// 2. Zero outside morning (midday, evening, overcast/rain).
+	const double VaelClimbX = -471700.0;
+	const double VaelClimbY = -113200.0;
+	Check(MistLayerFor(VaelClimbX, VaelClimbY, "harbour_isle", 0.f, 0.f).Density == 0.f,
+	      "midday/evening has zero mist in Vael");
+	Check(MistLayerFor(VaelClimbX, VaelClimbY, "harbour_isle", SeaMistDensity, 0.6f).Density == 0.f,
+	      "overcast/rain morning has zero valley mist in Vael");
+
+	// 3. Thins monotonically towards midday.
+	float Prev = 1e9f;
+	for (int Step = 10; Step >= 0; --Step)
+	{
+		const float MorningMist = SeaMistDensity * (static_cast<float>(Step) / 10.f);
+		const FHeightFogLayer L = MistLayerFor(VaelClimbX, VaelClimbY, "harbour_isle", MorningMist, 0.f);
+		const float AtValley = MistDensityAtHeightM(L, 120.f);
+		Check(AtValley <= Prev + 1e-6f, "valley mist thins monotonically towards midday");
+		if (Step == 0)
+		{
+			Check(AtValley == 0.f, "valley mist reaches exact zero at midday");
+		}
+		Prev = AtValley;
+	}
+
+	// 4. Inside Vael on clear morning: visible in valley, readable on road, clear at summit.
+	const FHeightFogLayer Vael = MistLayerFor(VaelClimbX, VaelClimbY, "harbour_isle", SeaMistDensity, 0.f);
+	Check(Near(VaelMistWeight(VaelClimbX, VaelClimbY, "harbour_isle"), 1.f), "Vael climb has full weight");
+	Check(Near(VaelMistWeight(-693800.0, -137200.0, "harbour_isle"), 1.f), "Vael summit has full weight");
+	Check(Near(VaelMistWeight(-614700.0, -21000.0, "harbour_isle"), 1.f), "Vael north flank has full weight");
+
+	const float AtBridgehead = MistDensityAtHeightM(Vael, 30.f);
+	const float AtLowerValley = MistDensityAtHeightM(Vael, 110.f);
+	const float AtMidValley = MistDensityAtHeightM(Vael, 170.f);
+	const float AtAbove = MistDensityAtHeightM(Vael, 325.f);
+	const float AtSummit = MistDensityAtHeightM(Vael, 515.f);
+
+	Check(AtBridgehead <= 0.08f, "bridgehead road (30 m) stays readable (<= 0.08)");
+	Check(AtLowerValley >= 0.03f && AtLowerValley <= 0.06f, "lower valley (110 m) has visible, readable mist");
+	Check(AtMidValley >= 0.02f && AtMidValley < AtLowerValley, "mid valley (170 m) thins with climb");
+	Check(AtAbove < 0.012f, "rider climbs into clear air by 325 m");
+	Check(AtSummit < 0.003f, "summit (515 m) stays clear");
+
+	// 5. No sudden steps along the road crossing into Vael (West Bridge) or out to Frostholm (High Pass).
+	{
+		float PrevD30 = -1.f;
+		float PrevD120 = -1.f;
+		for (int Ym = 1200; Ym >= -1200; Ym -= 10)
+		{
+			const FHeightFogLayer L = MistLayerFor(-380000.0, static_cast<double>(Ym) * 100.0,
+			                                       "harbour_isle", SeaMistDensity, 0.f);
+			const float D30 = MistDensityAtHeightM(L, 30.f);
+			const float D120 = MistDensityAtHeightM(L, 120.f);
+			Check(D30 <= 0.08f, "no bridge density spike at 30 m");
+			if (PrevD30 >= 0.f)
+			{
+				Check(std::fabs(D30 - PrevD30) < 0.002f, "no sudden step at 30 m across West Bridge");
+				Check(std::fabs(D120 - PrevD120) < 0.002f, "no sudden step at 120 m across West Bridge");
+			}
+			PrevD30 = D30;
+			PrevD120 = D120;
+		}
+	}
+	{
+		float PrevD180 = -1.f;
+		for (int Xm = -3600; Xm <= -1000; Xm += 10)
+		{
+			const FHeightFogLayer L = MistLayerFor(static_cast<double>(Xm) * 100.0, -402000.0,
+			                                       "harbour_isle", SeaMistDensity, 0.f);
+			const float D180 = MistDensityAtHeightM(L, 180.f);
+			if (PrevD180 >= 0.f)
+			{
+				Check(std::fabs(D180 - PrevD180) < 0.001f, "no sudden step at 180 m across High Pass");
+			}
+			PrevD180 = D180;
+		}
+	}
+
+	// 6. Toggle off restores exact sea-level mist (for paired A/B benchmarks).
+	{
+		const FHeightFogLayer Off = MistLayerFor(VaelClimbX, VaelClimbY, "harbour_isle", SeaMistDensity, 0.f, false);
+		Check(Near(Off.Density, SeaMistDensity) && Near(Off.HeightFalloff, SeaMistFalloff) && Near(Off.BaseCm, 0.f),
+		      "disabling valley mist restores exact sea-level mist");
+	}
+
+	std::printf("valley_mist: ok\n");
+}
