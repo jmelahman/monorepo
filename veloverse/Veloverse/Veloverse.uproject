@@ -5,6 +5,11 @@
 	"Description": "Veloverse: an open cycling sim",
 	"Modules": [
 		{
+			"Name": "VeloverseVRBoot",
+			"Type": "RuntimeNoCommandlet",
+			"LoadingPhase": "EarliestPossible"
+		},
+		{
 			"Name": "Veloverse",
 			"Type": "Runtime",
 			"LoadingPhase": "Default"
@@ -16,6 +21,11 @@
 		}
 	],
 	"Plugins": [
+		{
+			"Name": "OpenXR",
+			"Enabled": true,
+			"PlatformAllowList": ["Linux", "Win64"]
+		},
 		{
 			"Name": "PythonScriptPlugin",
 			"Enabled": true

@@ -93,7 +93,7 @@ void ARidePlayerController::OnPossess(APawn* InPawn)
 	{
 		// Tests and stills look the same whatever a player chose: Epic, without saving it, unless
 		// -RideQuality=0..4 asks for another preset (scripts/pod_bench.sh rides each; 4 is Cinematic).
-		int32 Quality = 3;
+		int32 Quality = FParse::Param(FCommandLine::Get(), TEXT("RideVR")) ? 1 : 3;
 		FParse::Value(FCommandLine::Get(), TEXT("RideQuality="), Quality);
 		Scalability::FQualityLevels Levels;
 		Levels.SetFromSingleQualityLevel(FMath::Clamp(Quality, 0, 4));

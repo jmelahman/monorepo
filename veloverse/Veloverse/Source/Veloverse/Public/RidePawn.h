@@ -653,6 +653,12 @@ private:
 	void SaveProfile() const; // Profile.Save(), skipped on automated test rides
 	float PhoneStateTimer = 0.f;
 	void Ride(float Dt);
+	// XR drives a child camera; this pawn's untracked root still carries the bike and rain.
+	UPROPERTY(Transient) TObjectPtr<UCameraComponent> VRCamera;
+	bool bVRCentrePending = true;
+	void SetupRideVR();
+	void UpdateRideVR(APlayerController& Player);
+	void PlaceRideVR(const FVector& RoadPos, const FVector& BikeAt, float Yaw, float RoadPitch);
 	void Place();
 	void PlaceRain(float Dt);
 	bool Sheltered(float Dt);

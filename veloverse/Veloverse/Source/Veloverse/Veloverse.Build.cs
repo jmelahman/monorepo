@@ -8,6 +8,7 @@ public class Veloverse : ModuleRules
 		// Each file keeps its drawing helpers in an anonymous namespace, and some share names.
 		bUseUnity = false;
 		PublicDependencyModuleNames.AddRange(new[] { "Core", "CoreUObject", "Engine", "InputCore", "UMG", "Slate", "SlateCore", "RHI", "RenderCore", "ImageCore", "Json", "HTTP", "MoviePlayer", "ProceduralMeshComponent", "Landscape", "ApplicationCore" });
+		PrivateDependencyModuleNames.AddRange(new[] { "VeloverseVRBoot", "HeadMountedDisplay" });
 		AddEngineThirdPartyPrivateStaticDependencies(Target, "OpenSSL");
 		if (Target.Platform == UnrealTargetPlatform.Linux || Target.Platform == UnrealTargetPlatform.Win64 || Target.Platform == UnrealTargetPlatform.Mac)
 		{

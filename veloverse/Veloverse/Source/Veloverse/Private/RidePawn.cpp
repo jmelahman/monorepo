@@ -554,6 +554,7 @@ TArray<const Veloverse::FMapDef*> ARidePawn::AvailableMaps()
 void ARidePawn::BeginPlay()
 {
 	Super::BeginPlay();
+	SetupRideVR();
 	GActiveRidePawn = this;
 	// Look up the active map definition by level package; small test levels not in the registry fall
 	// back to <Folder>/Ride/DA_RideTrack.DA_RideTrack and the default map's region/UI metadata.
@@ -1217,6 +1218,16 @@ void ARidePawn::AnswerGraphicsOffer(bool bAccept)
 // which would cut them open.
 void ARidePawn::CalcCamera(float Dt, FMinimalViewInfo& Out)
 {
+	if (VRCamera)
+	{
+		VRCamera->GetCameraView(Dt, Out);
+		Out.PostProcessSettings = Camera->PostProcessSettings;
+		Out.PostProcessSettings.MotionBlurAmount = 0.f;
+		Out.PostProcessSettings.bOverride_MotionBlurAmount = true;
+		Out.PostProcessSettings.SceneFringeIntensity = 0.f;
+		Out.PostProcessSettings.VignetteIntensity = 0.f;
+		return;
+	}
 	Super::CalcCamera(Dt, Out);
 	if (RiderArms && RiderArms->IsVisible())
 	{
@@ -3064,7 +3075,11 @@ void ARidePawn::ReadKeys()
 		}
 		Docking(*Player);
 	}
-	if (!bMenuOpen)
+	if (VRCamera)
+	{
+		UpdateRideVR(*Player);
+	}
+	else if (!bMenuOpen)
 	{
 		MouseLook(*Player);
 	}
@@ -4344,7 +4359,7 @@ void ARidePawn::Place()
 	{
 		RiderArms->SetVisibility(Seen == ERideView::Cockpit && bParts && ArmsTilt >= 0.f);
 	}
-	if (bDrone)
+	if (bDrone && !VRCamera)
 	{
 		if (Bike) Bike->SetVisibility(false, true);
 		if (Cockpit) Cockpit->SetVisibility(false);
@@ -4429,6 +4444,11 @@ void ARidePawn::Place()
 	const float SurfaceDropCm = 2.0f + 2.0f * DirtCenterBlend;
 	BikeAt.Z = RoadPos.Z - SurfaceDropCm;
 	BikeAt.Z += GroundTyres(BikeAt, FrameYaw, Tip, Dt);
+	if (VRCamera)
+	{
+		PlaceRideVR(RoadPos, BikeAt, SmoothFrameYaw, Tip);
+		return;
+	}
 	if (Seen != ERideView::Chase)
 	{
 		const FQuat BikeQuat = FRotator(Tip + BikeJudder, FrameYaw, BikeRoll).Quaternion();
@@ -6542,7 +6562,7 @@ bool ARidePawn::Moves() const
 {
 	// Tests and stills ride steady, so they compare frame to frame, unless they ask for the motion.
 	// Steady (Dolly/Trolley) always stays minimal-motion.
-	return View() != ERideView::Steady && (!Automated() || bSway);
+	return !VRCamera && View() != ERideView::Steady && (!Automated() || bSway);
 }
 
 float ARidePawn::RideLine(const URideTrack& On, float S) const
@@ -6583,6 +6603,10 @@ TArray<ERideView> ARidePawn::Views() const
 
 ERideView ARidePawn::View() const
 {
+	if (VRCamera)
+	{
+		return ERideView::Cockpit;
+	}
 	const ERideView Wanted = static_cast<ERideView>(FMath::Clamp(Profile.View, 0, 3));
 	if (Automated())
 	{
