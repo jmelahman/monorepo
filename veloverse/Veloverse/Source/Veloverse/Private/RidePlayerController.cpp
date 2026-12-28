@@ -1055,8 +1055,8 @@ void ARidePlayerController::DeleteWorkoutTour()
 		FScreenshotRequest::RequestScreenshot(File, true, false);
 		UE_LOG(LogTemp, Display, TEXT("RIDE shot %s"), *File);
 	};
-	ARidePawn* Pawn = Rider();
-	if (!Menu || !Pawn)
+	ARidePawn* Ride = Rider();
+	if (!Menu || !Ride)
 	{
 		Quit();
 		return;
@@ -1070,13 +1070,13 @@ void ARidePlayerController::DeleteWorkoutTour()
 	switch (TourStep)
 	{
 	case 0:
-		Pawn->bStarted = true; // pause with the chase camera as the background
+		Ride->bStarted = true; // pause with the chase camera as the background
 		Menu->Show(ERideMenuPage::Workouts);
 		break;
 	case 1: Menu->ClickHit(TEXT("wk_cat1")); break; // Endurance: fixture plus the built-in
 	case 2:
 	{
-		const auto Library = ARidePawn::WorkoutLibrary(Pawn->Ftp);
+		const auto Library = ARidePawn::WorkoutLibrary(Ride->Ftp);
 		const int32 Demo = Library.IndexOfByPredicate([](const Veloverse::FWorkout& W) { return W.SourceFile == "demo.zwo"; });
 		if (!Library.IsValidIndex(Demo))
 		{
@@ -1084,14 +1084,14 @@ void ARidePlayerController::DeleteWorkoutTour()
 			return;
 		}
 		Menu->ClickHit(FString::Printf(TEXT("wk_item%d"), Demo));
-		Pawn->StartWorkout(Library[Demo]);
+		Ride->StartWorkout(Library[Demo]);
 		break;
 	}
 	case 3: Menu->ClickHit(TEXT("delete_workout")); break; // unavailable while riding it
 	case 4:
 		UE_LOG(LogTemp, Display, TEXT("RIDE workout delete blocked while riding: %d"),
 		       !Menu->DeleteConfirmOpen());
-		Pawn->EndWorkout();
+		Ride->EndWorkout();
 		break;
 	case 5: Shot(TEXT("workout-list.png")); break;
 	case 6: Menu->ClickHit(TEXT("delete_workout")); break;
@@ -1114,23 +1114,23 @@ void ARidePlayerController::DeleteWorkoutTour()
 	case 13:
 	{
 		// Queue the same workout without starting the ride; confirming must unpick it.
-		for (const auto& W : ARidePawn::WorkoutLibrary(Pawn->Ftp))
+		for (const auto& W : ARidePawn::WorkoutLibrary(Ride->Ftp))
 		{
 			if (W.SourceFile == "demo.zwo")
 			{
-				Pawn->StartWorkout(W);
+				Ride->StartWorkout(W);
 				break;
 			}
 		}
-		Pawn->bStarted = false;
+		Ride->bStarted = false;
 		SendKey(EKeys::Gamepad_FaceButton_Bottom);
-		Pawn->bStarted = true;
-		UE_LOG(LogTemp, Display, TEXT("RIDE workout delete cleared queued workout: %d"), !Pawn->Workout.Active());
+		Ride->bStarted = true;
+		UE_LOG(LogTemp, Display, TEXT("RIDE workout delete cleared queued workout: %d"), !Ride->Workout.Active());
 		break;
 	}
 	case 14: Shot(TEXT("workout-after.png")); break;
 	default:
-		Pawn->bStarted = false; // this was a menu tour, not a ride to save
+		Ride->bStarted = false; // this was a menu tour, not a ride to save
 		Quit();
 		return;
 	}

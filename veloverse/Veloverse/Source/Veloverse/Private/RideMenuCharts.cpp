@@ -918,11 +918,11 @@ float URideMenu::PaintCustomCharts(FPaintContext& C, float Origin, float Section
 	FQuery Query;
 	std::vector<int> Slots;
 	const int First=2*FMath::Max(0,FMath::FloorToInt((Top-StartY)/Pitch));
-	for (int Slot=First; Slot<Count; ++Slot)
+	for (int CardIndex=First; CardIndex<Count; ++CardIndex)
 	{
-		const float Y=StartY+(Slot/2)*Pitch;
+		const float Y=StartY+(CardIndex/2)*Pitch;
 		if (Y>=Bottom) break;
-		if (Y+CardH>Top) Slots.push_back(Slot);
+		if (Y+CardH>Top) Slots.push_back(CardIndex);
 	}
 	if (Slots.empty() && !HeaderVisible)
 	{
@@ -932,7 +932,7 @@ float URideMenu::PaintCustomCharts(FPaintContext& C, float Origin, float Section
 	auto& State = C.Menu.ChartMenu();
 	if (!State.Visible) State.DemandAt = C.Time;
 	Query = ChartQuery(C, State);
-	for (int Slot : Slots) Query.Visible.push_back(Order[Slot]);
+	for (int CardIndex : Slots) Query.Visible.push_back(Order[CardIndex]);
 	const auto& Visible = Query.Visible;
 	Query.Width = FMath::FloorToInt(Ch::ChartCardRect(0,0,0,SectionW).W);
 	State.Request(Query, C.Time);
@@ -952,10 +952,10 @@ float URideMenu::PaintCustomCharts(FPaintContext& C, float Origin, float Section
 	State.LastScroll = Scroll;
 	const auto Font = P.Font("Medium", 16.f);
 	const int HitBegin = Hits.Num();
-	for (int Slot : Slots)
+	for (int CardIndex : Slots)
 	{
-		const int Id = Order[Slot];
-		const auto Rect=Ch::ChartCardRect(Slot,Origin,StartY,SectionW);
+		const int Id = Order[CardIndex];
+		const auto Rect=Ch::ChartCardRect(CardIndex,Origin,StartY,SectionW);
 		const float X=Rect.X,Y=Rect.Y,W=Rect.W;
 		const FString Key = FString::Printf(TEXT("chart_%d"), Id);
 		const auto At = State.Shown.Cards.find(Id);
@@ -1573,12 +1573,12 @@ bool URideMenu::PaintChartEditor(FPaintContext& C) const
 		Q.Arrange = true;
 		const int FirstHit = Hits.Num();
 		PushClip(L-6,Top,W+12,Bottom-Top);
-		for (int Slot=0; Slot<static_cast<int>(Items.size()); ++Slot)
+		for (int CardIndex=0; CardIndex<static_cast<int>(Items.size()); ++CardIndex)
 		{
-			const int Id = Items[Slot];
+			const int Id = Items[CardIndex];
 			const auto* Info = S.File(Id);
 			if (!Info) continue;
-			const float X = L+(Slot%2)*(Col+24), Y = Top+(Slot/2)*Pitch-Scroll;
+			const float X = L+(CardIndex%2)*(Col+24), Y = Top+(CardIndex/2)*Pitch-Scroll;
 			const bool InView = Y+CardH>Top && Y<Bottom;
 			const bool Local = !Info->BuiltIn;
 			const auto Key = CardKey(Id);
@@ -1598,7 +1598,7 @@ bool URideMenu::PaintChartEditor(FPaintContext& C) const
 				if (!Hidden)
 				{
 					P.Border(X+20,Y+23,30,30,8,InkA(.19f));
-					P.Text(X+35,Y+43,FString::FromInt(Slot+1),Body,Soft,EAlign::Centre);
+					P.Text(X+35,Y+43,FString::FromInt(CardIndex+1),Body,Soft,EAlign::Centre);
 				}
 				const float Tx = X+(Hidden ? 24 : 64);
 				P.Text(Tx,Y+40,P.Fit(ToText(Info->Title),Section,Btn-Tx-17),Section,Ink);
@@ -1606,10 +1606,10 @@ bool URideMenu::PaintChartEditor(FPaintContext& C) const
 			}
 			if (!Hidden)
 			{
-				Edits(TEXT("_earlier"),Btn,74,TEXT("Earlier"),[&S,Id]{ S.Queue(EAction::Earlier,Id); },!Busy && !Locked && Slot>0);
+				Edits(TEXT("_earlier"),Btn,74,TEXT("Earlier"),[&S,Id]{ S.Queue(EAction::Earlier,Id); },!Busy && !Locked && CardIndex>0);
 				Btn += 82;
 				Edits(TEXT("_later"),Btn,65,TEXT("Later"),[&S,Id]{ S.Queue(EAction::Later,Id); },
-				      !Busy && !Locked && Slot+1<static_cast<int>(Items.size()));
+				      !Busy && !Locked && CardIndex+1<static_cast<int>(Items.size()));
 				Btn += 73;
 			}
 			Edits(TEXT("_open"),Btn,EditW,!Info->Doc ? TEXT("File error") : Local ? TEXT("Edit") : TEXT("Make a copy"),
@@ -2221,14 +2221,14 @@ int32 URideMenu::FindLocalChartForTour(const char* Name) const
 bool URideMenu::PlaceChartForTour(int32 Id)
 {
 	if (ChartsTop < 0 || StatsScrollMax <= 0.f) return false;
-	int32 Slot = Id;
+	int32 CardIndex = Id;
 	if (CustomCharts && CustomCharts->Shown.Ready)
 	{
 		const auto& Order = CustomCharts->Shown.Order;
 		if (const auto At = std::find(Order.begin(), Order.end(), Id); At != Order.end())
-			Slot = static_cast<int32>(At - Order.begin());
+			CardIndex = static_cast<int32>(At - Order.begin());
 	}
-	ScrollStatsForTour(ChartsTop + (Slot/2)*Ch::ChartCardPitch);
+	ScrollStatsForTour(ChartsTop + (CardIndex/2)*Ch::ChartCardPitch);
 	return true;
 }
 
