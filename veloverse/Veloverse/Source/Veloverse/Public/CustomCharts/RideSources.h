@@ -57,6 +57,18 @@ private:
 	}
 	static double Positive(double N) { return N > 0 ? N : Null; }
 
+	// Index order makes the first valid ride in scope cheap to find; no output in an empty scope.
+	int FirstDay(const FRequest& Req) const
+	{
+		const int Begin = Req.Days == 0 ? Detail::FirstDay : std::max(Detail::FirstDay, Req.Today - Req.Days + 1);
+		for (const auto& R : Rides)
+		{
+			const double Day = Detail::DayOf(R.Start);
+			if (Day >= Begin && Day <= Req.Today) return Req.Days == 0 ? static_cast<int>(Day) : Begin;
+		}
+		return Req.Today + 1;
+	}
+
 	class FProjection
 	{
 		const FEmit& Emit;
@@ -131,7 +143,11 @@ public:
 		if (Rides.size() > MaxRides || Sessions.size() > 64) return EError::Limit;
 		Out = {};
 		Out.Work = 4 * Rides.size();
-		if (Req.Source == ESource::Days) { Out.Rows = 270; return EError::Ok; }
+		if (Req.Source == ESource::Days)
+		{
+			Out.Rows = Req.Today - FirstDay(Req) + 1;
+			return Out.Rows <= MaxSummaryRows ? EError::Ok : EError::Limit;
+		}
 		if (Req.Source == ESource::PlanSessions) { Out.Rows = Plan.empty() ? 0 : Sessions.size(); return EError::Ok; }
 		const std::size_t Limit = Req.Source == ESource::Samples ? MaxSamples : MaxSummaryRows;
 		const auto Add = [&](std::size_t N)
@@ -179,23 +195,25 @@ public:
 		const FProjection P(Req, Emit);
 		if (Req.Source == ESource::Days)
 		{
-			std::array<double, 270> Load{};
-			std::array<int, 270> Ridden{}, Known{};
-			const int First = Req.Today - 269;
-			bool Any = false;
-			for (const auto& R : Rides)
+			const int First = FirstDay(Req);
+			std::size_t At = 0;
+			for (int Day = First; Day <= Req.Today; ++Day)
 			{
 				if (Cancelled()) return Stop;
-				const double Day = Detail::DayOf(R.Start);
-				if (!(Day >= First && Day <= Req.Today)) continue;
-				const int I = static_cast<int>(Day) - First;
-				++Ridden[I];
-				Any = true;
-				if (!Missing(Number(R.Load))) { ++Known[I]; Load[I] = Number(Load[I] + R.Load); }
+				double Load = 0;
+				int Ridden = 0, Known = 0;
+				for (; At < Rides.size(); ++At)
+				{
+					const auto& R = Rides[At];
+					const double RideDay = Detail::DayOf(R.Start);
+					if (RideDay > Day) break;
+					if (RideDay != Day) continue;
+					++Ridden;
+					if (!Missing(Number(R.Load))) { ++Known; Load = Number(Load + R.Load); }
+				}
+				if (!P.Row({static_cast<double>(Day), Ridden && !Known ? Null : Load, static_cast<double>(Ridden)}))
+					return Stop;
 			}
-			if (Any) for (int I = 0; I < 270; ++I)
-				if (!P.Row({static_cast<double>(First + I), Ridden[I] && !Known[I] ? Null : Load[I],
-				            static_cast<double>(Ridden[I])})) return Stop;
 			return EError::Ok;
 		}
 		if (Req.Source == ESource::PlanSessions)

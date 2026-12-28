@@ -267,14 +267,16 @@ struct FReader : FCursor
 };
 
 inline EError Parse(std::string_view Text, FValue& Out, std::size_t MaxBytes, std::size_t MaxDepth = 20,
-                    double MaxMagnitude = 1e100)
+                    double MaxMagnitude = 1e100, std::size_t* Offset = nullptr)
 {
 	if (Text.size() > MaxBytes) return EError::Size;
 	FReader Reader{{Text}, MaxDepth, MaxMagnitude};
 	FValue Value;
 	const auto Why = Reader.Value(Value, 0);
+	if (Offset) *Offset = Reader.At;
 	if (Why != EError::Ok) return Why;
 	Reader.Space();
+	if (Offset) *Offset = Reader.At;
 	if (Reader.At != Text.size()) return EError::Syntax;
 	Out = std::move(Value);
 	return EError::Ok;

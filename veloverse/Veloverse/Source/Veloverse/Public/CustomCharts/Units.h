@@ -43,7 +43,9 @@ inline std::string FormatUnit(double Value, std::string_view Unit, EScale Scale 
 	else if (Unit == "mass") { if (Imperial) Value *= 2.20462; Suffix = Imperial ? "lb" : "kg"; }
 	else if (Unit == "speed") { Value *= Imperial ? 3600.0 / 1609.344 : 3.6; Suffix = Imperial ? "mph" : "km/h"; }
 	char Buffer[32];
-	const auto Result = std::to_chars(Buffer, Buffer + sizeof(Buffer), Value, std::chars_format::general, 6);
+	const auto Result = Unit == "W/kg" && std::abs(Value) < 1e20 ?
+	    std::to_chars(Buffer, Buffer + sizeof(Buffer), Value, std::chars_format::fixed, 2) :
+	    std::to_chars(Buffer, Buffer + sizeof(Buffer), Value, std::chars_format::general, 6);
 	if (Result.ec != std::errc{}) return "—";
 	auto Out = std::string(Buffer, Result.ptr);
 	if (!Suffix.empty()) { Out += ' '; Out += Suffix; }

@@ -25,7 +25,7 @@ bounds. Array limits include endpoints.
 | | `views` | required array of 1–2 view objects, drawn top to bottom |
 | Stream | `id` | required unique identifier, not a built-in source name |
 | | `from` | required built-in name below or earlier stream ID |
-| | `scope` | `"selected"`, `"all"` or integer 1–3650 or `"@input_id"` (trailing civil days including today). Scope controls have integer bounds and default in 1–3650 and take integer values; default selected for samples and intervals, all for other ride-backed sources. Scope is accepted only by rides/samples/zones/segments/efforts/intervals. |
+| | `scope` | `"selected"`, `"all"` or integer 1–3650 or `"@input_id"` (trailing civil days including today). Scope controls have integer bounds and default in 1–3650 and take integer values; default selected for samples and intervals, all for other ride-backed sources. Scope is accepted by rides/samples/zones/segments/efforts/intervals and days. Days defaults to 270, accepts all (starting on the first ride day), numeric and input scopes, but not selected. |
 | | `steps` | array of transform tuples; default [], 24 total across the file |
 | View | `x`, `y` | required axis tuples (below) |
 | | `coord` | `"xy"` (default) or `"polar"` |
@@ -138,7 +138,7 @@ Select a ride through Stats (default newest, no selection if empty).
 | `zones` | `ride` (T), `start` (civil s), `zone` (1–7), `seconds` (s) | `summary.zone_seconds` in order; recorded ride FTP, not today's. |
 | `segments` | `ride,name` (T), `start` (ride start, civil s), `segment` (1-based occurrence), `seconds` (s), `watts` (W), `rank,of` (counts), `pr` (B) | ride JSON `climbs`, saved from `FRideSegments::Results`; no start/end sample or lap boundary. No general laps source until actual lap timings are saved. |
 | `efforts` | `ride` (T), `start` (civil s), `duration` (s), `watts` (W) | `curve_w` at `RideReview.h::CurveDurations` (1, 5, 15, 30, 60, 120, 300, 600, 1200, 1800, 3600, 7200 s); else `summary.best_w` at 5/60/300/1200/3600 s. As in `Best`, propagate positive longer efforts backwards by max per ride (equivalent before or after combining rides); omit durations still without a positive value. |
-| `days` | `date` (civil day), `load` (points), `rides` (count) | exactly 270 ascending days through today, grouped by ride start, same lead-in as `URideMenu::WorkOutStats`. Empty days zero; a day with rides but no known loads is null, not a rest day. No rows when no rides in the 270 days. |
+| `days` | `date` (civil day), `load` (points), `rides` (count) | ascending civil days through today, grouped by ride start; the default 270 days match the Stats lead-in. Empty days zero; a day with rides but no known loads is null. No rows when no rides are in scope. |
 | `intervals` | `ride,workout,revision,label` (T), `start` (civil s), `run,step` (1-based integers), `seconds` (ridden s), `planned_w,actual_w` (W) | Saved `workouts` in execution order, then saved interval order (see [ride training metadata](ride-training.md)). `run` is the position in `workouts`, not the workout definition. Free steps have null planned power; partial steps retain their ridden time and biased target. |
 | `plan_sessions` | `plan,workout,note` (T), `session` (1-based index), `week` (1-based plan week), `done` (B), `planned_load,actual_load` (points) | active `BuiltInPlans()` entry in `TrainingPlan.h`; `FRideProfile::IsPlanSessionDone(session−1)` (including its legacy migration); planned via `FWorkout::Tss()` for named built-in. Sort by session; no active plan → no rows. Actual is the load from the latest ride linked by saved `plan_session` to this plan, enrollment and session, regardless of the current checklist. An absent link or unknown load is null. |
 | `one` | no columns, one row | seed for constants and guides; no saved file |
@@ -196,7 +196,7 @@ Axis/tooltip unit enums: `raw`, `day` (date), `s` (h:mm, or m:ss below one hour)
 `month` (Jan–Dec for 1–12, or month/year with a time scale),
 `clock-hour` (00:00–23:00; 24:00 on an explicit end edge), `distance` (m → km/mi),
 `height` (m → m/ft), `speed` (m/s → km/h or mph), `mass` (kg → kg/lb),
-`W`, `rpm`, `bpm`, `kJ`, `W/bpm`, `%`, `points`. Display conversions
+`W`, `W/kg` (two decimals), `rpm`, `bpm`, `kJ`, `kJ/kg`, `W/bpm`, `%`, `points`. Display conversions
 match `Units.h` (1609.344 m/mi, 3.28084 ft/m, 2.20462 lb/kg); leave other
 units as-is. Authors select units for derived fields; no dimensional
 inference. A tooltip formats null as “—”.
@@ -270,8 +270,7 @@ not an allow/deny rule that changes with the machine.
 | Nonunique join key or repeated path/stack x | “Chart has repeated keys. Group the data first.” |
 | No plottable values after filtering/null/log rules | “No data for this chart.” If the selected ride has only legacy workout data: “Interval results weren't saved for this ride.” For no valid fit: “Not enough best efforts for a fit.” |
 
-Clamp diagnostics to 120 display bytes at a character boundary, strip controls,
-and never show a save path, raw JSON or stack trace. Numeric faults yield null,
+Validation diagnostics identify a JSON byte or one-based input/stream/step/view/layer and the reason. They are bounded to 120 display bytes, use static text and validated ASCII identifiers only, and never show raw JSON, a save path, or a stack trace. Numeric faults yield null,
 not a file failure. If all actual data are missing, guides alone don't count.
 
 ## Engine-free QA
@@ -402,13 +401,14 @@ spoken labels; empty/error cards still expose their message and allow exit.
 }
 ```
 
-**Power vs cadence** — selected ride, 25 W × 5 rpm scatter buckets sized by seconds, with 90 rpm and FTP guides.
+**Power vs cadence** — selected ride, 25 W × 5 rpm scatter buckets sized by seconds, omitting zero or missing cadence, with 90 rpm and FTP guides.
 
 ```json
 {
   "version":1,"title":"Power vs cadence",
   "data":[
     {"id":"scatter","from":"samples","steps":[
+      ["filter",[">","$rpm",0]],
       ["bin","rpm",0,200,5,"rpm_low","rpm_high"],
       ["bin","watts",0,2000,25,"w_low","w_high"],
       ["filter",["and",["not",["isnull","$rpm_low"]],["not",["isnull","$w_low"]]]],

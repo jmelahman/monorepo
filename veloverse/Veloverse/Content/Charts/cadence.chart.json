@@ -2,6 +2,7 @@
   "version":1,"title":"Power vs cadence",
   "data":[
     {"id":"scatter","from":"samples","steps":[
+      ["filter",[">","$rpm",0]],
       ["bin","rpm",0,200,5,"rpm_low","rpm_high"],
       ["bin","watts",0,2000,25,"w_low","w_high"],
       ["filter",["and",["not",["isnull","$rpm_low"]],["not",["isnull","$w_low"]]]],

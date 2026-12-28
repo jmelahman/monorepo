@@ -437,6 +437,65 @@ static void SampleLimits()
 	assert(Evaluate(Point, Context(), S).Error == EError::Limit);  // source preflight, no decoding
 }
 
+static void Authoring()
+{
+	const auto Days = [](std::string Scope)
+	{
+		return Compile(R"({"version":1,"title":"days","inputs":[{"id":"span","label":"Days","min":1,"max":3650,"default":8}],
+		  "data":[{"id":"daily","from":"days")" + Scope + R"(}],
+		  "views":[{"x":["time","day","Day"],"y":["linear","points","Load"],
+		  "layers":[{"data":"daily","mark":"bar","x":"date","y":"load"}]}]})");
+	};
+	const auto Rides = Demo();
+	const auto S = Source(Rides);
+	auto C = Context();
+	assert(Evaluate(Days(""), C, S).Rows(0) == 270);
+	assert(Evaluate(Days(R"(,"scope":"all")"), C, S).Rows(0) == 95);
+	assert(Evaluate(Days(R"(,"scope":3650)"), C, S).Rows(0) == 3650);
+	const auto Week = Days(R"(,"scope":"@span")");
+	auto R = Evaluate(Week, C, S);
+	assert(R.Rows(0) == 8);
+	Near(R.Get(0, "load", 0), 20);
+	Near(R.Get(0, "load", 7), 40);
+	C.Inputs["span"] = 2;
+	assert(Evaluate(Week, C, S).Rows(0) == 2);
+	assert(Evaluate(Week, C, FRideSources{}).Rows(0) == 0);
+
+	FChart Bad;
+	std::string Message;
+	assert(Parse(R"({"version":1,"title":"oops","data":[{"id":"active","from":"one"},
+	  {"id":"halves","from":"active","steps":[["formula","x","$foo"]]}]})", Bad, &Message) == EError::Invalid);
+	// Views must be present for stream validation.
+	auto Broken = Prefix + R"(["formula","x","$foo"])" + Suffix;
+	assert(Parse(Broken, Bad, &Message) == EError::Invalid);
+	assert(Message == "Chart file is invalid: data 1 (a), step 1: unknown field $foo.");
+	Broken = Prefix + R"(["formula","x","$evil\n\u202e /path"])" + Suffix;
+	assert(Parse(Broken, Bad, &Message) == EError::Invalid);
+	assert(Message.size() <= 120 && Message.find("evil") == std::string::npos);
+	assert(Parse(R"({"version":1,"version":1})", Bad, &Message) == EError::Invalid);
+	assert(Message.find("byte ") != std::string::npos && Message.find("duplicate key") != std::string::npos);
+	assert(FormatUnit(3.2, "W/kg") == "3.20 W/kg");
+	assert(FormatUnit(12.5, "kJ/kg") == "12.5 kJ/kg");
+
+	auto Coasting = S;
+	Coasting.Samples = [](const FRideSummary& Ride, std::span<const ESample> Cols, const FSampleRow& Emit,
+	                     const std::function<bool()>&)
+	{
+		std::array<double, 2> Row;
+		assert(Cols.size() == 2);
+		for (std::size_t I = 0; I < Ride.SampleRows; ++I)
+		{
+			for (std::size_t J = 0; J < Cols.size(); ++J)
+				Row[J] = Cols[J] == ESample::Watts ? 200 : (I == 0 ? 90 : 0);
+			if (!Emit(Row)) return EError::Cancelled;
+		}
+		return EError::Ok;
+	};
+	R = Run("cadence", Context(), Coasting);
+	assert(R.Rows(0) == 1);
+	Near(R.Get(0, "seconds", 0), 1);
+}
+
 int main()
 {
 	Examples();
@@ -445,5 +504,6 @@ int main()
 	Transforms();
 	Projection();
 	SampleLimits();
+	Authoring();
 	std::cout << "custom charts: 19 worked examples and hostile inputs passed\n";
 }
