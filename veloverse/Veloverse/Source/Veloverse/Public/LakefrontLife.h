@@ -723,8 +723,9 @@ public:
 			A.Id = 200000 + static_cast<int>(Key & 0x7FFFFFU);
 			A.Kind = EAgentKind::Sitting;
 			A.GroupId = A.Id;
-			// Outfits 0 and 1 wear trousers; the long skirt and coat don't fold to a seat.
-			A.OutfitIdx = static_cast<int>(HashU32(Key * 17U + 3U) % 2U);
+			// Only the jacket (0) and jumper (3) wear trousers; the long skirt (1) and coat (2)
+			// don't fold to a seat.
+			A.OutfitIdx = HashU32(Key * 17U + 3U) % 2U == 0U ? 0 : 3;
 			A.Dir = 0;
 			A.S = B->S;
 			A.BaseOffsetM = B->OffsetM;

@@ -749,10 +749,24 @@ void TestSeatedFaceTheWaterAndStayPut()
 			if (A.Kind == EAgentKind::Sitting)
 			{
 				assert(std::abs(NormalizeDeg(Sim.PoseOf(A).YawDeg - C.WaterYawDeg(A.S))) < 10.0);
-				assert(A.OutfitIdx < 2);
+				assert(A.OutfitIdx == 0 || A.OutfitIdx == 3); // jacket or jumper: no skirt or coat
 				// Feet on the slab, wherever the bench's own pivot (here 0) is.
 				assert(Sim.PoseOf(A).Pos.Z == C.PointAt(A.S, A.CurrentOffsetM).Z);
 				Seated.push_back({A.Id, A.S});
+			}
+		}
+		// Nor does dressing the people in view put a skirt or coat on a seat.
+		std::vector<int> All(Sim.GetAgents().size());
+		for (size_t I = 0; I < All.size(); ++I)
+		{
+			All[I] = static_cast<int>(I);
+		}
+		const std::vector<int> Dressed = Sim.DressVisible(All, 4);
+		for (size_t I = 0; I < All.size(); ++I)
+		{
+			if (Sim.GetAgents()[I].Kind == EAgentKind::Sitting)
+			{
+				assert(Dressed[I] == 0 || Dressed[I] == 3);
 			}
 		}
 		Sim.RebuildStandingAgents();
