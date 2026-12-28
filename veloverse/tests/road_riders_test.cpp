@@ -241,6 +241,27 @@ void TestNarrowPath()
 	}
 }
 
+void TestNobodyFromBehindAtTheStart()
+{
+	// Just setting off, a rider "faster" than a standing player would never catch up.
+	for (int Seed = 1; Seed <= 200; ++Seed)
+	{
+		FSimulation Sim(Seed);
+		FRoad Road;
+		FView View;
+		View.TrackLenM = 9000.0;
+		View.PlayerSpeed = 0.5;
+		for (int Tick = 0; Tick < 100; ++Tick)
+		{
+			Sim.Step(0.1, View, Road);
+			for (const FRider& R : Sim.Riders())
+			{
+				assert(R.Dir < 0);
+			}
+		}
+	}
+}
+
 void TestRaceHasNobody()
 {
 	FSimulation Sim(1);
@@ -326,6 +347,7 @@ int main()
 	TestNobodyOverlaps();
 	TestStagedPass();
 	TestNarrowPath();
+	TestNobodyFromBehindAtTheStart();
 	TestRaceHasNobody();
 	TestGradeAndLean();
 	TestSwitchbackSpawnsOutOfSight();

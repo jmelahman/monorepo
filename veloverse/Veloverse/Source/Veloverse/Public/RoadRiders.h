@@ -254,8 +254,9 @@ private:
 		}
 		const double Vp = std::max(View.PlayerSpeed, 0.0);
 		int Kind = KindDraw < OncomingShare ? 0 : (KindDraw < OncomingShare + SlowerShare ? 1 : 2);
-		// Nobody is passed by a player dawdling, nor comes past one flying downhill.
-		if ((Kind == 1 && Vp < 6.0) || (Kind == 2 && Vp > 9.5))
+		// Nobody is passed by a player dawdling, nor comes past one flying downhill or one not yet
+		// under way, whose speed says nothing about whether they will be caught.
+		if ((Kind == 1 && Vp < 6.0) || (Kind == 2 && (Vp < 3.0 || Vp > 9.5)))
 		{
 			Kind = 0;
 		}
