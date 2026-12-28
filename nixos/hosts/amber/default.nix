@@ -4,6 +4,7 @@
     ../../modules/desktop.nix
     ../../modules/server.nix
     ../../modules/windows-vm.nix
+    ../../modules/vr.nix
     ../../modules/zwift.nix
   ];
 
