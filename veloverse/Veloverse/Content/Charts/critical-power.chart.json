@@ -1,5 +1,6 @@
 {
-  "version":1,"title":"Critical power and work reserve",
+  "version":1,"title":"Critical power and work reserve","empty":"Record more best power efforts to see this.",
+  "readouts":[["model","critical","W","Critical power"],["model","reserve","kJ","Work reserve"]],
   "data":[
     {"id":"best","from":"efforts","scope":90,"steps":[
       ["filter",["and",[">=","$duration",120],["<=","$duration",1200]]],

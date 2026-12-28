@@ -6,6 +6,7 @@
     ["group",["monday","next","band"],[["seconds","sum","seconds"]]]
   ]}],
   "views":[{"x":["time","day","Week of"],"y":["linear","s","Time"],"layers":[
-    {"data":"split","mark":"bar","x":"monday","x2":"next","y":"seconds","series":"band","stack":true}
+    {"data":"split","mark":"bar","x":"monday","x2":"next","y":"seconds","series":"band","stack":true,
+      "series_style":[["Easy","zone2"],["Moderate","zone4"],["Hard","zone6"]]}
   ]}]
 }

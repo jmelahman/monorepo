@@ -5,9 +5,10 @@
     ["formula","threshold",["if",["and",[">=","$work",1000],["<","$work",1100]],1000,
       ["if",["and",[">=","$work",2000],["<","$work",2100]],2000,null]]],
     ["filter",["not",["isnull","$threshold"]]],["formula","date",["day","$start"]],
-    ["group",["ride","date","threshold"],[["power","mean","watts"],["seconds","count",null]]]
+    ["group",["ride","date","threshold"],[["power","mean","watts"],["seconds","count",null]]],
+    ["formula","work_band",["if",["=","$threshold",1000],"After 1,000 kJ","After 2,000 kJ"]]
   ]}],
-  "views":[{"x":["time","day","Ride day"],"y":["linear","W","Mean power"],"facet":"threshold","layers":[
+  "views":[{"x":["time","day","Ride day"],"y":["linear","W","Mean power"],"facet":"work_band","layers":[
     {"data":"durability","mark":"point","x":"date","y":"power","tip":[["threshold","kJ","After work"],["seconds","s","Time in band"]]}
   ]}]
 }

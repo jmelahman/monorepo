@@ -143,14 +143,19 @@ struct FLayer
 	EMark Mark{};
 	int X = -1, Y = -1, X2 = -1, Y2 = -1, Series = -1, Color = -1, Size = -1, Text = -1, Facet = -1;
 	bool Stack = false;
+	std::string Style;
+	std::vector<std::pair<std::string,std::string>> SeriesStyle;
+	std::array<int,2> XRange{-1,-1}, YRange{-1,-1};
 	std::string Role = "accent", Label;
 	std::vector<FTip> Tips;
 };
 struct FView { FAxis X, Y; bool Polar = false; std::vector<FLayer> Layers; };
 
+struct FReadout { int Stream; FTip Value; };
 struct FChart
 {
-	std::string Title;
+	std::string Title, Empty, RideNeeds;
+	std::vector<FReadout> Readouts;
 	std::vector<FInput> Inputs;
 	std::vector<FStream> Streams;
 	std::vector<FView> Views;
@@ -632,7 +637,7 @@ class FCompiler
 		if (++Layers > 8) { Error = EError::Limit; return false; }
 		FLayer L;
 		std::string Data, Mark;
-		if (!Shape(V, {"data","mark","x","y","x2","y2","series","role","color","size","stack","label","text","tip"}) ||
+		if (!Shape(V, {"data","mark","x","y","x2","y2","series","role","color","size","stack","label","text","tip","style","series_style","x_range","y_range"}) ||
 		    !String(V.Find("data"), Data) || (L.Stream = Stream(Data)) < 0 || !String(V.Find("mark"), Mark))
 			return false;
 		constexpr std::string_view Marks[] = {"line","area","bar","point","cell","rule","band","text","arc"};
@@ -652,6 +657,30 @@ class FCompiler
 		if (const auto* Role = V.Find("role"); Role &&
 		    (!String(Role, L.Role) || !OneOf(L.Role, {"accent","ink","muted","sky","heart","fatigue","ok","zones"}))) return false;
 		if (const auto* Label = V.Find("label"); Label && !String(Label, L.Label)) return false;
+		if (const auto* Style = V.Find("style"); Style &&
+		    (!String(Style,L.Style) || L.Mark != EMark::Bar || !OneOf(L.Style,{"tick","inset"}))) return false;
+		if (const auto* Entries = V.Find("series_style"))
+		{
+			if (L.Series < 0 || Chart.Types[L.Series] != EType::Text || !Tuple(*Entries,1,16)) return false;
+			for (const auto& Entry : Entries->Array)
+			{
+				std::string Name, Hue;
+				if (!Tuple(Entry,2,2) || !String(&Entry.Array[0],Name) || !String(&Entry.Array[1],Hue) ||
+				    !OneOf(Hue,{"accent","ink","muted","sky","heart","fatigue","ok","zone1","zone2","zone3","zone4","zone5","zone6","zone7"}) ||
+				    std::any_of(L.SeriesStyle.begin(),L.SeriesStyle.end(),[&](const auto& Pair){return Pair.first == Name;}))
+					return false;
+				L.SeriesStyle.emplace_back(std::move(Name),std::move(Hue));
+			}
+		}
+		const auto Range = [&](std::string_view Key, auto& Fields) {
+			const auto* Value = V.Find(Key);
+			if (!Value) return true;
+			if (!Tuple(*Value,2,2)) return false;
+			for (int I=0; I<2; ++I)
+				if ((Fields[I]=Field(Schema,Value->Array[I])) < 0 || !Numeric(Fields[I])) return false;
+			return true;
+		};
+		if (!Range("x_range",L.XRange) || !Range("y_range",L.YRange)) return false;
 		if (const auto* Stack = V.Find("stack"))
 		{
 			if (Stack->Kind != K::Bool) return false;
@@ -687,7 +716,7 @@ class FCompiler
 		    (OneOf(Mark, {"area","bar","arc"}) &&
 		     (!Numeric(L.Y) || View.Y.Scale == EScale::Category || (!Y2 && View.Y.Scale == EScale::Log))) ||
 		    (L.Stack && (!OneOf(Mark, {"area","bar"}) || L.Series < 0 || Y2 ||
-		                 View.Y.Scale != EScale::Linear))) return false;
+		                 View.Y.Scale != EScale::Linear || !L.Style.empty()))) return false;
 		View.Layers.push_back(std::move(L));
 		return true;
 	}
@@ -757,7 +786,10 @@ private:
 			return Error;
 		}
 		if (Version->Number != 1) return Version->Number > 1 ? EError::Newer : EError::Older;
-		if (!Shape(Root, {"version","title","inputs","data","views"}) || !String(Root.Find("title"), Chart.Title)) return Error;
+		if (!Shape(Root, {"version","title","inputs","data","views","empty","ride_needs","readouts"}) || !String(Root.Find("title"), Chart.Title)) return Error;
+		if (const auto* E = Root.Find("empty"); E && !String(E,Chart.Empty)) return Error;
+		if (const auto* N = Root.Find("ride_needs"); N &&
+		    (!String(N,Chart.RideNeeds) || !OneOf(Chart.RideNeeds,{"workout","cadence","heart-rate","power"}))) return Error;
 		if (const auto* List = Root.Find("inputs"))
 		{
 			if (!Tuple(*List, 0, 4)) return Error;
@@ -789,6 +821,22 @@ private:
 			if (!View(Views->Array[I])) return Error;
 		}
 		for (const auto& V : Chart.Views) for (const auto& L : V.Layers) Require(L.Stream);
+		if (const auto* Readouts = Root.Find("readouts"))
+		{
+			Where = "readouts";
+			if (!Tuple(*Readouts,1,3)) return Error;
+			for (const auto& Row : Readouts->Array)
+			{
+				std::string StreamId;
+				FReadout A{};
+				if (!Tuple(Row,4,4) || !String(&Row.Array[0],StreamId,true) || (A.Stream=Stream(StreamId)) < 0 ||
+				    (A.Value.Field=Field(Chart.Streams[A.Stream].Schema,Row.Array[1])) < 0 ||
+				    !String(&Row.Array[2],A.Value.Unit) || !Unit(A.Value.Unit) ||
+				    !String(&Row.Array[3],A.Value.Label)) return Error;
+				Require(A.Stream);
+				Chart.Readouts.push_back(std::move(A));
+			}
+		}
 		for (std::size_t I = 0; I < Base.size(); ++I)
 			if (Chart.Streams[I].Reachable) Read.insert(StreamReads[I].begin(), StreamReads[I].end());
 		for (std::size_t I = 0; I < Base.size(); ++I)

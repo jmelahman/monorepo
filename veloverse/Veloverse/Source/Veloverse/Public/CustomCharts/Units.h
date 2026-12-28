@@ -33,8 +33,10 @@ inline std::string FormatUnit(double Value, std::string_view Unit, EScale Scale 
 	{
 		const auto Seconds = static_cast<unsigned long long>(std::floor(std::abs(Value)));
 		const std::string Sign = Value < 0 && Seconds != 0 ? "−" : "";
-		return Seconds >= 3600 ? Sign + std::to_string(Seconds / 3600) + ":" + Two(Seconds / 60 % 60) :
-		       Sign + std::to_string(Seconds / 60) + ":" + Two(Seconds % 60);
+		const auto Hours=Seconds/3600, Minutes=Seconds/60%60, Tail=Seconds%60;
+		if (Hours) return Sign + std::to_string(Hours) + (Minutes ? " h " + std::to_string(Minutes) + " min" : Hours == 1 ? " hr" : " h");
+		if (Minutes) return Sign + std::to_string(Minutes) + " min" + (Tail ? " " + std::to_string(Tail) + " s" : "");
+		return Sign + std::to_string(Tail) + " s";
 	}
 	std::string_view Suffix = Unit;
 	if (Unit == "raw") Suffix = {};
@@ -50,5 +52,20 @@ inline std::string FormatUnit(double Value, std::string_view Unit, EScale Scale 
 	auto Out = std::string(Buffer, Result.ptr);
 	if (!Suffix.empty()) { Out += ' '; Out += Suffix; }
 	return Out;
+}
+inline int ChartYear(double Day)
+{
+	if (!Detail::CivilDay(Day)) return 0;
+	const std::chrono::year_month_day Date{std::chrono::sys_days{std::chrono::days{static_cast<int>(Day)}}};
+	return static_cast<int>(Date.year());
+}
+
+inline std::string ChartDate(double Day, bool MonthOnly, bool ShowYear)
+{
+	const auto Month = FormatUnit(Day,"month",EScale::Time);
+	if (Month == "—") return Month;
+	const auto Iso = FormatUnit(Day,"day",EScale::Time);
+	return (MonthOnly ? std::string{} : (Iso[8]=='0' ? Iso.substr(9,1) : Iso.substr(8,2)) + " ") +
+	       (ShowYear ? Month : Month.substr(0,3));
 }
 } // namespace Veloverse::Charts

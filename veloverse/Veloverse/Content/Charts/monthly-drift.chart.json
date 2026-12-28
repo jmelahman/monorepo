@@ -1,11 +1,11 @@
 {
-  "version":1,"title":"Monthly power and heart-rate drift",
+  "version":1,"title":"Monthly power and heart-rate drift","empty":"Ride with power and heart rate to see this.",
   "data":[{"id":"monthly","from":"rides","scope":365,"steps":[
     ["formula","date",["day","$start"]],
     ["formula","month_first",["-","$date",["-",["dayofmonth","$date"],1]]],
     ["group",["month_first"],[["value","mean","drift_pct"],["count","count","drift_pct"]]]
   ]}],
   "views":[{"x":["time","month","Month"],"y":["linear","%","Efficiency drop"],"layers":[
-    {"data":"monthly","mark":"point","x":"month_first","y":"value","tip":[["count","raw","Rides with drift"]]}
+    {"data":"monthly","mark":"line","x":"month_first","y":"value","tip":[["count","raw","Rides with drift"]]}
   ]}]
 }

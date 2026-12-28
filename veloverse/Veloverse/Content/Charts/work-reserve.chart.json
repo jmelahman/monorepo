@@ -1,5 +1,5 @@
 {
-  "version":1,"title":"Estimated work reserve through a ride",
+  "version":1,"title":"Estimated work reserve through a ride","empty":"Record a ride with power and enough best efforts.","ride_needs":"power",
   "data":[
     {"id":"best","from":"efforts","scope":90,"steps":[
       ["filter",["and",[">=","$duration",120],["<=","$duration",1200]]],

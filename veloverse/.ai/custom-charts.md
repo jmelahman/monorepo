@@ -4,8 +4,10 @@ One UTF-8 JSON object per `.chart.json`. Workshop ships data, not code. The
 engine-free `StrictJson.h` reader shares the Workshop route reader’s lexer.
 The existing Stats graphs stay. The 19 built-in files are in
 [`Veloverse/Content/Charts`](../Veloverse/Content/Charts); the engine-free
-suite checks that they match the examples below. Stats schedules each card only
-when it enters the scroll viewport. For local authoring, put files in
+suite checks that they match the examples below. Advanced Stats appends 17
+cards in two columns. Fitness and best power stay as examples but are not
+shown because Stats already has Fitness and form and the Power curve. Stats
+schedules each card only when it enters the scroll viewport. For local authoring, put files in
 `Charts` beside `Rides` under the rider profile folder. Use a filename such as
 `season_load.chart.json`: one identifier, then `.chart.json`. These files are
 local; this does not publish them to the Workshop.
@@ -24,6 +26,9 @@ bounds. Array limits include endpoints.
 |---|---|---|
 | Chart | `version` | required integer, exactly 1 |
 | | `title` | required text |
+| | `empty` | optional message when this chart has no data; an empty history uses the page's shared message instead |
+| | `ride_needs` | optional selected-ride requirement: `workout`, `power`, `cadence`, or `heart-rate`; lists only rides with the relevant saved data |
+| | `readouts` | up to 3 `[stream, field, unit, label]` tuples; display the first non-null value in each named stream above the plot |
 | | `inputs` | 0–4 numeric controls (default []); each object requires unique `id`, `label`, `default`, `min`, `max`. Bounds are inclusive, min < max, default in range. The profile constant names and `prev` are reserved. |
 | | `data` | required array of 1–6 stream objects, in dependency order |
 | | `views` | required array of 1–2 view objects, drawn top to bottom |
@@ -40,9 +45,12 @@ bounds. Array limits include endpoints.
 | | `x`, `y`, `x2`, `y2` | field bindings; none by default. Required/allowed by mark below. |
 | | `series` | categorical field; absent = one series; at most 16 values per layer across all facets. |
 | | `role` | palette role below, default `accent` |
+| | `series_style` | optional ordered array (1–16) of unique `[text series value, palette role]` entries; applies to legend and stack order; unlisted values follow in normal order. Also accepts `zone1` through `zone7` for a specific zone colour. |
+| | `style` | bar only: `tick` for a horizontal target, `inset` for a narrower comparison (omit zero); default regular. Neither variant stacks. |
+| | `x_range`, `y_range` | optional `[low_field, high_field]` numeric bindings for a tooltip range instead of the plotted centre; do not change geometry |
 | | `color`, `size` | numeric field, absent = no ramp / fixed size. Color allowed for point/cell/bar/arc; size only for point. |
 | | `stack` | boolean, default false; true only for area/bar with series, non-log numeric y, no y2 |
-| | `label` | legend text, default none (series still get keys) |
+| | `label` | legend text (rules label the guide in the plot), default none (series still get keys) |
 | | `text` | field for text mark, required there, otherwise forbidden |
 | | `tip` | array of up to 6 `[field, unit, label]` tuples, default [] (extra tooltip entries) |
 
@@ -196,7 +204,7 @@ week number. A ride belongs wholly to its start day/week. Timezone travel
 does not move old rides; today's date changes with the local clock. V1 has
 no timezone selector and makes no claim about reconstructing UTC.
 Formula inputs, thresholds and domains do not change with display units.
-Axis/tooltip unit enums: `raw`, `day` (date), `s` (h:mm, or m:ss below one hour),
+Axis/tooltip unit enums: `raw`, `day` (date), `s` (explicit seconds, minutes and hours, e.g. 5 s, 20 min, 1 hr),
 `weekday` (Mon–Sun for 0–6; use the lower edge for weekday cells),
 `month` (Jan–Dec for 1–12, or month/year with a time scale),
 `clock-hour` (00:00–23:00; 24:00 on an explicit end edge), `distance` (m → km/mi),
@@ -305,39 +313,35 @@ reading projected sample columns, not building the game index, layout or paint.
 
 ## Drawing contract (renderer)
 
-Build an engine-free layout from measured text sizes and normalized coordinates;
-paint with Slate (`SlatePainter.h` and `RideMenuStyle.h`), clipped to the card.
-Reserve title, compact legend, label gutters and plot rectangle in that order;
-share both domains across layers/facets of a view. Category keys sort by
-numeric/boolean or byte order. Numeric/time auto domains use drawable data
-in input units (guides do not extend them); include baselines for bars/areas,
-and stack extents; single values get ±1 day or ±max(1,5% of magnitude), log
-singletons divide/multiply by 10. A null position or a nonpositive log position is a gap. Noninteger
-numeric categories or nonincreasing secondary edges are skipped. Null
-facet or series keys are omitted. Clip to explicit domains. Sort paths by x within series. Bars without
-x2 use category width or 80% of nearest numeric x spacing (24 Slate units
-when alone), stick to the bin exactly with x2. Draw band/line rules full span,
-cell as an edge-to-edge rectangle, arc as a wedge clockwise from twelve
-o'clock, y as radius. Numeric color uses a monotone ramp from quiet to the
-role hue; numeric size maps to 3–10 Slate-unit diameters; both normalize
-over visible finite values in the layer (constant → midpoint, null → quiet
-or minimum). Text marks draw plain numbers/strings, skip null, and elide to
-available width. Use at most 24 segments per arc and bounded batched geometry.
+Use two compact cards per row, following the existing Stats card style:
+left-aligned bold title, right-aligned legend (wrap below when needed), and
+only reserve space for controls and readouts that exist. Single facets need
+no caption. Multiple views have separate label gutters and share the time
+range if both x axes are automatic time axes. Paint only visible cards.
 
-Roles: `accent` (rider theme), `ink`, `muted`, `sky`, `heart`,
-`fatigue`, `ok`, `zones` (existing ZoneHex for integer series 1–7).
-Use contrasting dashes/points/patterns or grouped labels as well as color.
-For other series cycle the fixed game roles starting at the requested role;
-differentiate repeats with patterns. Legend follows layer then series order,
-with ramp/size range when used. Use 3–7 legible ticks (1/2/5 numeric steps,
-log powers, calendar boundaries for time); at small widths reduce to 2–3,
-wrap/elide legend, and reflow facet grid to one column below 640 Slate units.
-Below 240×120 plot allowance, offer “Expand chart” instead of tiny axes.
-Never drop data just to fit. QA at 1920×1080 and 1280×720.
+Domains derive from drawable data; guides do not extend them. Bars and areas
+include their baseline and stacked totals. Keep headroom for data marks and
+clip at explicit domain boundaries. Bars have gaps and a maximum width;
+use a centred label for time bins, edges for numeric histogram bins, and
+category centres otherwise. Heat-map cells have small gutters, without grid
+lines between missing cells. Snap grid lines and bar edges to physical pixels.
+Dates on time axes are `12 Oct` or `Oct`, with a year only when the range
+spans years. Log duration ticks use 1 s, 5 s, 1 min, 5 min, 20 min and 1 hr
+(and longer steps for longer rides). Time histograms label the start date
+at the centre of each bin.
+
+Roles: `accent` (rider theme), `ink`, `muted`, `sky`, `heart`, `fatigue`,
+`ok`, and `zones` (ZoneHex for integer series 1–7). The default order for
+text series is alphabetical, override with `series_style`. Legend follows
+layer then series order. Numeric colour normalizes from quiet to the role,
+and numeric size maps to 8–16 Slate units. Polar starts at twelve o'clock and
+moves clockwise; radius uses a labelled radial axis with an enclosing ring.
+Paths keep gaps; noninteger categorical numbers, invalid edges and null
+facet/series keys are skipped. Use bounded batched geometry.
 
 Hover snaps to a hit mark/vertex (nearest within 12 Slate units, ties by
 layer then stable row index); show chart/series label, x/y with units and
-extra tooltip fields. Heat cells and wedges use shape containment first.
+extra tooltip fields, not legend help text. Heat cells and wedges use shape containment first.
 Use a worker-built hit index, or a bounded scan only on pointer movement;
 never a widget per point. Tab/D-pad enters the card and its controls; Enter
 or controller Accept enters inspection. Left/right step through x, up/down
@@ -410,20 +414,20 @@ spoken labels; empty/error cards still expose their message and allow exit.
 
 ```json
 {
-  "version":1,"title":"Power vs cadence",
+  "version":1,"title":"Power vs cadence","empty":"Ride with a cadence sensor to see this.","ride_needs":"cadence",
   "data":[
     {"id":"scatter","from":"samples","steps":[
       ["filter",[">","$rpm",0]],
       ["bin","rpm",0,200,5,"rpm_low","rpm_high"],
       ["bin","watts",0,2000,25,"w_low","w_high"],
       ["filter",["and",["not",["isnull","$rpm_low"]],["not",["isnull","$w_low"]]]],
-      ["group",["rpm_low","w_low"],[["seconds","count",null]]],
+      ["group",["rpm_low","rpm_high","w_low","w_high"],[["seconds","count",null]]],
       ["formula","cadence",["+","$rpm_low",2.5]],["formula","power",["+","$w_low",12.5]]
     ]},
     {"id":"guides","from":"one","steps":[["formula","cadence",90],["formula","power","@ftp_w"]]}
   ],
-  "views":[{"x":["linear","rpm","Cadence",[0,200]],"y":["linear","W","Power"],"layers":[
-    {"data":"scatter","mark":"point","x":"cadence","y":"power","size":"seconds","tip":[["seconds","s","Time in bucket"]]},
+  "views":[{"x":["linear","rpm","Cadence"],"y":["linear","W","Power"],"layers":[
+    {"data":"scatter","mark":"point","x":"cadence","y":"power","size":"seconds","x_range":["rpm_low","rpm_high"],"y_range":["w_low","w_high"],"tip":[["seconds","s","Time in bucket"]]},
     {"data":"guides","mark":"rule","x":"cadence","role":"muted","label":"90 rpm"},
     {"data":"guides","mark":"rule","y":"power","role":"muted","label":"Current FTP"}
   ]}]
@@ -465,7 +469,8 @@ spoken labels; empty/error cards still expose their message and allow exit.
 
 ```json
 {
-  "version":1,"title":"Heart-rate drift within a ride",
+  "version":1,"title":"Heart-rate drift within a ride","empty":"Ride with power and heart rate for at least 10 minutes.","ride_needs":"heart-rate",
+  "readouts":[["halves","drift","%","Efficiency drop"]],
   "data":[
     {"id":"active","from":"samples","steps":[
       ["filter",["and",[">","$bpm",30],[">","$watts",1]]],["scan","n",0,["+","@prev",1]]
@@ -479,11 +484,12 @@ spoken labels; empty/error cards still expose their message and allow exit.
       ["formula","efficiency",["/",["pow","$fourth_mean",0.25],"$heart"]],
       ["diff","efficiency","delta"],["lag","efficiency","first"],
       ["formula","drift",["if",["and",[">","$first",0.0001],[">","$efficiency",0.0001]],
-        ["*",100,["/",["-",0,"$delta"],"$first"]],null]]
+        ["*",100,["/",["-",0,"$delta"],"$first"]],null]],
+      ["formula","half_label",["if",["=","$half",1],"First half","Second half"]]
     ]}
   ],
   "views":[{"x":["category","raw","Half"],"y":["linear","W/bpm","Efficiency"],"layers":[
-    {"data":"halves","mark":"bar","x":"half","y":"efficiency","tip":[["drift","%","Drop from first half"]]}
+    {"data":"halves","mark":"bar","x":"half_label","y":"efficiency","tip":[["drift","%","Drop from first half"]]}
   ]}]
 }
 ```
@@ -533,12 +539,12 @@ spoken labels; empty/error cards still expose their message and allow exit.
 
 ```json
 {
-  "version":1,"title":"Interval targets and actual power",
+  "version":1,"title":"Interval targets and actual power","empty":"Ride a workout to see this.","ride_needs":"workout",
   "data":[{"id":"steps","from":"intervals"}],
   "views":[{"x":["category","raw","Workout step"],"y":["linear","W","Average power"],"facet":"run","layers":[
     {"data":"steps","mark":"bar","x":"step","y":"actual_w","role":"sky","label":"Actual",
       "tip":[["label","raw","Step"],["seconds","s","Ridden"]]},
-    {"data":"steps","mark":"point","x":"step","y":"planned_w","role":"ink","label":"Target"}
+    {"data":"steps","mark":"bar","style":"tick","x":"step","y":"planned_w","role":"ink","label":"Target"}
   ]}]
 }
 ```
@@ -548,6 +554,7 @@ spoken labels; empty/error cards still expose their message and allow exit.
 ```json
 {
   "version":1,"title":"Same step across matching workouts",
+  "empty":"Ride a workout with this step to see this.","ride_needs":"workout",
   "inputs":[{"id":"step_number","label":"Workout step","default":2,"min":1,"max":1000}],
   "data":[
     {"id":"selected_workout","from":"intervals","steps":[
@@ -560,9 +567,9 @@ spoken labels; empty/error cards still expose their message and allow exit.
     ]}
   ],
   "views":[{"x":["time","day","Ride day"],"y":["linear","W","Average power"],"layers":[
-    {"data":"attempts","mark":"point","x":"date","y":"actual_w","role":"sky","label":"Actual",
+    {"data":"attempts","mark":"bar","x":"date","y":"actual_w","role":"sky","label":"Actual",
       "tip":[["label","raw","Step"],["seconds","s","Ridden"]]},
-    {"data":"attempts","mark":"point","x":"date","y":"planned_w","role":"ink","label":"Target"}
+    {"data":"attempts","mark":"bar","style":"tick","x":"date","y":"planned_w","role":"ink","label":"Target"}
   ]}]
 }
 ```
@@ -578,7 +585,8 @@ spoken labels; empty/error cards still expose their message and allow exit.
     ["group",["monday","next","band"],[["seconds","sum","seconds"]]]
   ]}],
   "views":[{"x":["time","day","Week of"],"y":["linear","s","Time"],"layers":[
-    {"data":"split","mark":"bar","x":"monday","x2":"next","y":"seconds","series":"band","stack":true}
+    {"data":"split","mark":"bar","x":"monday","x2":"next","y":"seconds","series":"band","stack":true,
+      "series_style":[["Easy","zone2"],["Moderate","zone4"],["Hard","zone6"]]}
   ]}]
 }
 ```
@@ -587,14 +595,14 @@ spoken labels; empty/error cards still expose their message and allow exit.
 
 ```json
 {
-  "version":1,"title":"Monthly efficiency",
+  "version":1,"title":"Monthly efficiency","empty":"Ride with power and heart rate to see this.",
   "data":[{"id":"monthly","from":"rides","scope":365,"steps":[
     ["formula","date",["day","$start"]],
     ["formula","month_first",["-","$date",["-",["dayofmonth","$date"],1]]],
     ["group",["month_first"],[["value","mean","efficiency"],["count","count","efficiency"]]]
   ]}],
   "views":[{"x":["time","month","Month"],"y":["linear","W/bpm","Efficiency"],"layers":[
-    {"data":"monthly","mark":"point","x":"month_first","y":"value","tip":[["count","raw","Rides with efficiency"]]}
+    {"data":"monthly","mark":"line","x":"month_first","y":"value","tip":[["count","raw","Rides with efficiency"]]}
   ]}]
 }
 ```
@@ -603,14 +611,14 @@ spoken labels; empty/error cards still expose their message and allow exit.
 
 ```json
 {
-  "version":1,"title":"Monthly power and heart-rate drift",
+  "version":1,"title":"Monthly power and heart-rate drift","empty":"Ride with power and heart rate to see this.",
   "data":[{"id":"monthly","from":"rides","scope":365,"steps":[
     ["formula","date",["day","$start"]],
     ["formula","month_first",["-","$date",["-",["dayofmonth","$date"],1]]],
     ["group",["month_first"],[["value","mean","drift_pct"],["count","count","drift_pct"]]]
   ]}],
   "views":[{"x":["time","month","Month"],"y":["linear","%","Efficiency drop"],"layers":[
-    {"data":"monthly","mark":"point","x":"month_first","y":"value","tip":[["count","raw","Rides with drift"]]}
+    {"data":"monthly","mark":"line","x":"month_first","y":"value","tip":[["count","raw","Rides with drift"]]}
   ]}]
 }
 ```
@@ -625,9 +633,10 @@ spoken labels; empty/error cards still expose their message and allow exit.
     ["formula","threshold",["if",["and",[">=","$work",1000],["<","$work",1100]],1000,
       ["if",["and",[">=","$work",2000],["<","$work",2100]],2000,null]]],
     ["filter",["not",["isnull","$threshold"]]],["formula","date",["day","$start"]],
-    ["group",["ride","date","threshold"],[["power","mean","watts"],["seconds","count",null]]]
+    ["group",["ride","date","threshold"],[["power","mean","watts"],["seconds","count",null]]],
+    ["formula","work_band",["if",["=","$threshold",1000],"After 1,000 kJ","After 2,000 kJ"]]
   ]}],
-  "views":[{"x":["time","day","Ride day"],"y":["linear","W","Mean power"],"facet":"threshold","layers":[
+  "views":[{"x":["time","day","Ride day"],"y":["linear","W","Mean power"],"facet":"work_band","layers":[
     {"data":"durability","mark":"point","x":"date","y":"power","tip":[["threshold","kJ","After work"],["seconds","s","Time in band"]]}
   ]}]
 }
@@ -637,7 +646,8 @@ spoken labels; empty/error cards still expose their message and allow exit.
 
 ```json
 {
-  "version":1,"title":"Critical power and work reserve",
+  "version":1,"title":"Critical power and work reserve","empty":"Record more best power efforts to see this.",
+  "readouts":[["model","critical","W","Critical power"],["model","reserve","kJ","Work reserve"]],
   "data":[
     {"id":"best","from":"efforts","scope":90,"steps":[
       ["filter",["and",[">=","$duration",120],["<=","$duration",1200]]],
@@ -666,7 +676,7 @@ spoken labels; empty/error cards still expose their message and allow exit.
 
 ```json
 {
-  "version":1,"title":"Estimated work reserve through a ride",
+  "version":1,"title":"Estimated work reserve through a ride","empty":"Record a ride with power and enough best efforts.","ride_needs":"power",
   "data":[
     {"id":"best","from":"efforts","scope":90,"steps":[
       ["filter",["and",[">=","$duration",120],["<=","$duration",1200]]],
@@ -696,14 +706,14 @@ spoken labels; empty/error cards still expose their message and allow exit.
 
 ```json
 {
-  "version":1,"title":"Planned and completed sessions",
+  "version":1,"title":"Planned and completed sessions","empty":"Start a training plan to see this.",
   "data":[{"id":"weeks","from":"plan_sessions","steps":[
     ["formula","complete",["if","$done",1,0]],
     ["group",["week"],[["planned","count",null],["done","sum","complete"]]]
   ]}],
   "views":[{"x":["category","raw","Plan week"],"y":["linear","raw","Sessions"],"layers":[
     {"data":"weeks","mark":"bar","x":"week","y":"planned","role":"muted","label":"Planned"},
-    {"data":"weeks","mark":"point","x":"week","y":"done","role":"sky","label":"Completed"}
+    {"data":"weeks","mark":"bar","style":"inset","x":"week","y":"done","role":"sky","label":"Completed"}
   ]}]
 }
 ```
@@ -712,7 +722,7 @@ spoken labels; empty/error cards still expose their message and allow exit.
 
 ```json
 {
-  "version":1,"title":"Planned and recorded load by plan week",
+  "version":1,"title":"Planned and recorded load by plan week","empty":"Start a training plan to see this.",
   "data":[{"id":"weeks","from":"plan_sessions","steps":[
     ["group",["week"],[["planned","sum","planned_load"],["recorded","sum","actual_load"],
       ["linked","count","actual_load"],["sessions","count",null]]]
@@ -720,7 +730,7 @@ spoken labels; empty/error cards still expose their message and allow exit.
   "views":[{"x":["category","raw","Plan week"],"y":["linear","points","Load"],"layers":[
     {"data":"weeks","mark":"bar","x":"week","y":"planned","role":"muted","label":"Planned",
       "tip":[["linked","raw","Linked rides"],["sessions","raw","Planned sessions"]]},
-    {"data":"weeks","mark":"point","x":"week","y":"recorded","role":"sky","label":"Recorded (linked only)",
+    {"data":"weeks","mark":"bar","style":"inset","x":"week","y":"recorded","role":"sky","label":"Recorded (linked only)",
       "tip":[["linked","raw","Linked rides"],["sessions","raw","Planned sessions"]]}
   ]}]
 }

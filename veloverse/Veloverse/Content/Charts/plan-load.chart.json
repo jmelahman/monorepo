@@ -1,5 +1,5 @@
 {
-  "version":1,"title":"Planned and recorded load by plan week",
+  "version":1,"title":"Planned and recorded load by plan week","empty":"Start a training plan to see this.",
   "data":[{"id":"weeks","from":"plan_sessions","steps":[
     ["group",["week"],[["planned","sum","planned_load"],["recorded","sum","actual_load"],
       ["linked","count","actual_load"],["sessions","count",null]]]
@@ -7,7 +7,7 @@
   "views":[{"x":["category","raw","Plan week"],"y":["linear","points","Load"],"layers":[
     {"data":"weeks","mark":"bar","x":"week","y":"planned","role":"muted","label":"Planned",
       "tip":[["linked","raw","Linked rides"],["sessions","raw","Planned sessions"]]},
-    {"data":"weeks","mark":"point","x":"week","y":"recorded","role":"sky","label":"Recorded (linked only)",
+    {"data":"weeks","mark":"bar","style":"inset","x":"week","y":"recorded","role":"sky","label":"Recorded (linked only)",
       "tip":[["linked","raw","Linked rides"],["sessions","raw","Planned sessions"]]}
   ]}]
 }

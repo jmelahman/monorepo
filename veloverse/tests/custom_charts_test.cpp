@@ -406,7 +406,7 @@ static void Transforms()
 	Near(Lazy.Get(0, "y", 0), -1);
 	Near(Lazy.Get(0, "month", 0), 12);
 	Near(Lazy.Get(0, "year", 0), 1969);
-	assert(FormatUnit(68, "s") == "1:08" && FormatUnit(3680, "s") == "1:01");
+	assert(FormatUnit(68, "s") == "1 min 8 s" && FormatUnit(3680, "s") == "1 h 1 min");
 	assert(FormatUnit(0, "weekday") == "Mon" && FormatUnit(6, "weekday") == "Sun");
 	assert(FormatUnit(12, "month") == "Dec" && FormatUnit(0, "month", EScale::Time) == "Jan 1970");
 	assert(FormatUnit(24, "clock-hour") == "24:00" && FormatUnit(0, "day") == "1970-01-01");
@@ -570,12 +570,79 @@ static void LayoutContract()
 	const Detail::FDomain Calendar{Date,Result,EType::Number,0,105,{}};
 	const auto Weeks = Calendar.Ticks(6,false);
 	assert(Weeks.size() >= 3 && Weeks.size() <= 6);
-	assert(Weeks.front().Label == "1970-01-05");
+	assert(Weeks.front().Label == "5 Jan");
 	for (const auto& Week : Weeks)
 		assert((std::lround(Week.At * 105) - 4) % 7 == 0);
 	const FAxis Duration{EScale::Linear,"s","Duration"};
 	const Detail::FDomain Hours{Duration,Result,EType::Number,0,36000,{}};
-	assert(Hours.Ticks(5,false)[1].Label == "2:00");
+	assert(Hours.Ticks(5,false)[1].Label == "2 h");
+}
+
+static void CompactCards()
+{
+	const auto Card=ChartCardRect(0,0,0,1794);
+	const auto Next=ChartCardRect(1,0,0,1794);
+	assert(Card.H==370 && Next.Y==Card.Y && Next.X-Card.W==ChartCardGap);
+	assert(ChartCardRect(2,0,0,1794).Y==370+ChartCardGap);
+	for (const float Scale : {1.f,2.f/3.f})
+		for (const float Y : {200.115f,330.494f,440.612f})
+			assert(std::abs(SnapPixel(Y,Scale)*Scale-std::round(Y*Scale))<.0001f);
+
+	assert(ChartDate(0,false,false)=="1 Jan" && ChartDate(0,false,true)=="1 Jan 1970");
+	assert(ChartDate(0,true,false)=="Jan");
+	assert(FormatUnit(5,"s")=="5 s" && FormatUnit(60,"s")=="1 min" &&
+	       FormatUnit(1200,"s")=="20 min" && FormatUnit(3600,"s")=="1 hr" && FormatUnit(28800,"s")=="8 h");
+	const FAxis Duration{EScale::Log,"s","Duration"};
+	const FResult Empty;
+	const Detail::FDomain Log{Duration,Empty,EType::Number,1,3600,{}};
+	const auto Labels=Log.Ticks(6,false);
+	assert(Labels.size()==6 && Labels[1].Label=="5 s" && Labels[4].Label=="20 min");
+
+	auto Rides=Demo();
+	const auto S=Source(Rides);
+	const auto Plot=[&](std::string_view Name){
+		auto Chart=Compile(File(Name));
+		auto R=Evaluate(Chart,Context(),S);
+		return Layout(Chart,R,{0,0,Card.W,302});
+	};
+	const auto P=Plot("zones");
+	assert(!P.Panels.empty() && !P.Panels.front().X.empty());
+	for (const auto& Tick : P.Panels.front().X)
+		assert(std::any_of(P.Shapes.begin(),P.Shapes.end(),[&](const auto& G){
+			return G.Mark==EMark::Bar && std::abs(G.Rect.X+G.Rect.W/2-Tick.At)<.001f && G.Rect.W<=MaxBarWidth;
+		}));
+	const auto Priority=Plot("intensity");
+	assert(Priority.Legend.size()==3 && Priority.Legend[0].Text=="Easy" &&
+	       Priority.Legend[1].Text=="Moderate" && Priority.Legend[2].Text=="Hard");
+	assert(Priority.Legend[0].Role=="zone2" && Priority.Legend[2].Role=="zone6");
+	const auto Ramp=Plot("ramp");
+	assert(Ramp.Panels.size()==2);
+	const auto& Upper=Ramp.Panels[0];
+	const auto& Lower=Ramp.Panels[1];
+	assert(Upper.Plot.Y+Upper.Plot.H+33 < Lower.Plot.Y-9);
+	assert(Upper.X.size()==Lower.X.size());
+	for (std::size_t I=0; I<Upper.X.size(); ++I)
+		assert(Upper.X[I].At==Lower.X[I].At && Upper.X[I].Label==Lower.X[I].Label);
+	for (const auto& G : Ramp.Shapes)
+	{
+		const auto& Panel=Ramp.Panels[G.Panel].Plot;
+		if (G.Mark==EMark::Point)
+			assert(G.Rect.Y > Panel.Y && G.Rect.Y+G.Rect.H < Panel.Y+Panel.H);
+		for (const auto& Pt : G.Path) assert(Pt.Top.Y > Panel.Y && Pt.Top.Y < Panel.Y+Panel.H);
+	}
+	const auto Cadence=Compile(File("cadence"));
+	const auto R=Evaluate(Cadence,Context(),S);
+	const auto Scatter=Layout(Cadence,R,{0,0,Card.W,302});
+	const auto Tip=Tooltip(Cadence,R,Scatter,0);
+	assert(Tip.front()=="Cadence: 90–95 rpm");
+	assert(Tip[1]=="Power: 1000–1025 W");
+	const auto Intervals=Compile(File("intervals"));
+	Rides[0].Training.Workouts.clear();
+	Rides[1].Training.Workouts[0].Intervals.clear();
+	assert(!UsableRide(Intervals,Rides[0]) && !UsableRide(Intervals,Rides[1]) && UsableRide(Intervals,Rides[2]));
+	assert(!UsableRide(Cadence,Rides[2]));
+	Rides[2].AverageRpm=90;
+	assert(UsableRide(Cadence,Rides[2]));
 }
 
 int main()
@@ -588,5 +655,6 @@ int main()
 	SampleLimits();
 	Authoring();
 	LayoutContract();
+	CompactCards();
 	std::cout << "custom charts: 19 worked examples and hostile inputs passed\n";
 }

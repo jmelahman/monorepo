@@ -24,6 +24,26 @@ struct FRideSummary
 	std::size_t SampleRows = 0, FileBytes = 0; // checked index counts, not existing decoded columns
 };
 
+inline bool HasSelectedRide(const FChart& Chart)
+{
+	return std::any_of(Chart.Streams.begin(),Chart.Streams.end(),
+	                   [](const auto& S){return S.Reachable && S.Days == -1;});
+}
+inline bool UsableRide(const FChart& Chart,const FRideSummary& Ride)
+{
+	if (!HasSelectedRide(Chart)) return false;
+	if (Chart.RideNeeds == "workout") return std::any_of(
+	    Ride.Training.Workouts.begin(),Ride.Training.Workouts.end(),[](const auto& W){return !W.Intervals.empty();});
+	if (Chart.RideNeeds == "cadence") return Ride.SampleRows > 0 && Ride.AverageRpm > 0;
+	if (Chart.RideNeeds == "heart-rate") return Ride.SampleRows >= 600 && Ride.AverageBpm > 30 && Ride.AverageWatts > 1;
+	if (Chart.RideNeeds == "power") return Ride.SampleRows > 0 && Ride.AverageWatts > 1;
+	for (const auto& S : Chart.Streams)
+		if (S.Reachable && S.Days == -1 &&
+		    ((S.Source == ESource::Samples && Ride.SampleRows == 0) ||
+		     (S.Source == ESource::Intervals && Ride.Training.Workouts.empty()))) return false;
+	return true;
+}
+
 struct FIndexedPlanSession
 {
 	std::string Workout, Note;

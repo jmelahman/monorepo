@@ -13,10 +13,21 @@ struct FRect
 	float X = 0, Y = 0, W = 0, H = 0;
 	bool Contains(FPoint P) const { return P.X >= X && P.X <= X + W && P.Y >= Y && P.Y <= Y + H; }
 };
+inline constexpr float MaxBarWidth = 104;
+inline constexpr float ChartCardHeight = 370;
+inline constexpr float ChartCardGap = 16;
+inline constexpr float ChartCardPitch = ChartCardHeight + ChartCardGap;
+inline FRect ChartCardRect(int Index,float X,float Y,float W)
+{
+	const float Width=(W-ChartCardGap)/2;
+	return {X+(Index%2)*(Width+ChartCardGap),Y+(Index/2)*ChartCardPitch,Width,ChartCardHeight};
+}
+inline float SnapPixel(float At,float Scale) { return std::round(At*Scale)/Scale; }
+
 struct FTick { float At; std::string Label; };
-inline constexpr float AxisGutter = 116;
-inline constexpr float AxisEndGutter = 58;
-struct FLegend { std::string Text; std::string Role; int Variant; bool Ramp; bool Sized; };
+inline constexpr float AxisGutter = 91;
+inline constexpr float AxisEndGutter = 40;
+struct FLegend { std::string Text; std::string Role; int Variant; bool Ramp; bool Sized; bool Guide; };
 struct FPanel
 {
 	FRect Plot;
@@ -134,6 +145,7 @@ struct FDomain
 	double Low = std::numeric_limits<double>::infinity(), High = -Low;
 	std::vector<double> Categories;
 	bool Polar = false;
+	double Pad = 0;
 	bool Good(double V) const
 	{
 		return !Missing(V) && (Axis.Scale != EScale::Log || V > 0) &&
@@ -148,8 +160,8 @@ struct FDomain
 			    [&](double A, double B) { return Less(A, B); });
 			return (static_cast<double>(At - Categories.begin()) + 0.5) / std::max<std::size_t>(Categories.size(), 1);
 		}
-		if (Axis.Scale == EScale::Log) return (std::log(V) - std::log(Low)) / (std::log(High) - std::log(Low));
-		return (V - Low) / (High - Low);
+		if (Axis.Scale == EScale::Log) return Pad + (1-2*Pad)*(std::log(V) - std::log(Low)) / (std::log(High) - std::log(Low));
+		return Pad + (1-2*Pad)*(V - Low) / (High - Low);
 	}
 	bool Less(double A, double B) const
 	{
@@ -177,9 +189,9 @@ struct FDomain
 		if (Axis.Scale == EScale::Log) { Low /= 10; High *= 10; }
 		else
 		{
-			const double Pad = Axis.Scale == EScale::Time ? 1 : std::max(1., std::abs(Low) * .05);
-			High += Pad;
-			if (!Polar) Low -= Pad;
+			const double Spread = Axis.Scale == EScale::Time ? 1 : std::max(1., std::abs(Low) * .05);
+			High += Spread;
+			if (!Polar) Low -= Spread;
 		}
 	}
 	std::vector<FTick> Ticks(int MaxTicks, bool Imperial) const
@@ -188,10 +200,12 @@ struct FDomain
 		const auto AddTick = [&](double V)
 		{
 			const auto At = Position(V);
-			if (At < -1e-8 || At > 1 + 1e-8) return;
+			if (At < Pad-1e-8 || At > 1-Pad+1e-8) return;
 			std::string Label;
 			if (Axis.Scale == EScale::Category && CategoryType == EType::Text) Label = Result.Text(V);
 			else if (Axis.Scale == EScale::Category && CategoryType == EType::Bool) Label = V == 1 ? "Yes" : "No";
+			else if (Axis.Scale == EScale::Time && (Axis.Unit == "day" || Axis.Unit == "month"))
+				Label=ChartDate(V,Axis.Unit=="month",ChartYear(std::ceil(Low)) != ChartYear(std::floor(High)));
 			else Label = FormatUnit(V, Axis.Unit, Axis.Scale, Imperial);
 			if (Label != "—") Out.push_back({static_cast<float>(At), std::move(Label)});
 		};
@@ -208,6 +222,12 @@ struct FDomain
 		else if (Axis.Unit == "clock-hour" && Low == 0 && High == 24)
 		{
 			for (int I = 0; I < 24; I += MaxTicks < 5 ? 6 : 4) AddTick(I);
+		}
+		else if (Axis.Scale == EScale::Log && Axis.Unit == "s")
+		{
+			constexpr double Efforts[] = {1,5,60,300,1200,3600,7200,14400};
+			for (auto At : Efforts) AddTick(At);
+			if (Out.empty()) { AddTick(Low); AddTick(High); }
 		}
 		else if (Axis.Scale == EScale::Log)
 		{
@@ -270,7 +290,7 @@ struct FDatum
 inline float ClampPosition(double V) { return static_cast<float>(std::clamp(V, -8., 9.)); }
 
 inline bool LayoutView(const FChart& C, const FResult& R, const FView& V, int Vi, FRect Area, bool Imperial,
-                       FLayout& Out, const std::function<bool()>& Stop)
+                       FLayout& Out, const std::function<bool()>& Stop, double SharedLow, double SharedHigh)
 {
 	const int PanelStart = static_cast<int>(Out.Panels.size());
 	const bool Faceted = std::any_of(V.Layers.begin(), V.Layers.end(), [](const FLayer& L) { return L.Facet >= 0; });
@@ -324,6 +344,11 @@ inline bool LayoutView(const FChart& C, const FResult& R, const FView& V, int Vi
 			});
 		}
 		else Series.push_back(0);
+		const auto StyleAt = [&](double Value) {
+			return std::find_if(L.SeriesStyle.begin(),L.SeriesStyle.end(),[&](const auto& S){ return S.first == R.Text(Value); });
+		};
+		if (!L.SeriesStyle.empty())
+			std::stable_sort(Series.begin(),Series.end(),[&](double A,double B){return StyleAt(A) < StyleAt(B);});
 		const auto MakeLegend = [&](double Key, int Ordinal)
 		{
 			const int Id = static_cast<int>(Out.Legend.size());
@@ -337,7 +362,10 @@ inline bool LayoutView(const FChart& C, const FResult& R, const FView& V, int Vi
 			if (Text.empty() && (L.Size >= 0 || L.Color >= 0))
 				Text = L.Color >= 0 ? (L.Tips.empty() ? "Colour scale" : L.Tips.back().Label) : "Larger dots: more time";
 			const int Variant = L.Role == "zones" && Key >= 1 && Key <= 7 ? static_cast<int>(Key) : Ordinal;
-			Out.Legend.push_back({std::move(Text),L.Role,Variant,L.Color >= 0,L.Size >= 0});
+			if (V.Polar && L.Label.empty()) Text.clear();
+			const auto Style = L.SeriesStyle.empty() ? L.SeriesStyle.end() : StyleAt(Key);
+			Out.Legend.push_back({std::move(Text),Style == L.SeriesStyle.end() ? L.Role : Style->second,
+			                      Style == L.SeriesStyle.end() ? Variant : 0,L.Color >= 0,L.Size >= 0,Guide});
 			return std::pair{Id, Id};
 		};
 		for (int I = 0; I < static_cast<int>(Series.size()); ++I) LegendByKey.emplace(Series[I],MakeLegend(Series[I],I));
@@ -354,7 +382,7 @@ inline bool LayoutView(const FChart& C, const FResult& R, const FView& V, int Vi
 			const double VX = R.Get(L.Stream,L.X,I), VY = R.Get(L.Stream,L.Y,I);
 			if (L.X >= 0 && !X.Good(VX)) continue;
 			if (L.Y >= 0 && !Y.Good(VY) && !Path) continue;
-			if (V.Polar && VY < 0) continue;
+			if ((V.Polar && VY < 0) || (L.Style == "inset" && VY == 0)) continue;
 			const double EX = R.Get(L.Stream,L.X2,I), EY = R.Get(L.Stream,L.Y2,I);
 			if ((L.X2 >= 0 && (!X.Good(EX) || EX <= VX)) ||
 			    (L.Y2 >= 0 && (!Y.Good(EY) || (L.Mark != EMark::Area && EY <= VY)))) continue;
@@ -393,25 +421,66 @@ inline bool LayoutView(const FChart& C, const FResult& R, const FView& V, int Vi
 			}
 		}
 	}
+	if (V.X.Scale == EScale::Time && SharedLow < SharedHigh) { X.Add(SharedLow); X.Add(SharedHigh); }
 	X.Finish(); Y.Finish();
-	const int Columns = V.Polar || Area.W < 640 ? 1 : std::min<int>(2, Facets.size());
+	const bool Cells=std::any_of(V.Layers.begin(),V.Layers.end(),[](const auto& L){return L.Mark==EMark::Cell;});
+	if (!V.Polar)
+	{
+		if (!Cells && V.X.Scale != EScale::Category) X.Pad=.028;
+		if (!Cells && V.Y.Scale != EScale::Category) Y.Pad=.080;
+	}
+	else Y.High = std::ceil(Y.High / std::max(1.,std::pow(10.,std::floor(std::log10(Y.High)))*.5)) *
+	                         std::max(1.,std::pow(10.,std::floor(std::log10(Y.High)))*.5);
+	std::vector<FTick> Bins;
+	for (const auto& D : Rows)
+	{
+		const auto& L=V.Layers[D.Layer];
+		if (L.X2<0 || (L.Mark!=EMark::Bar && L.Mark!=EMark::Cell)) continue;
+		const bool Time=V.X.Scale==EScale::Time;
+		const auto AddEdge=[&](double Vx,double At) {
+			const auto Label=Time ? ChartDate(Vx,false,ChartYear(X.Low)!=ChartYear(X.High)) :
+			                      FormatUnit(Vx,V.X.Unit,V.X.Scale,Imperial);
+			Bins.push_back({static_cast<float>(X.Position(At)),Label});
+		};
+		AddEdge(D.X,Time ? (D.X+D.X2)/2 : D.X);
+		if (!Time) AddEdge(D.X2,D.X2);
+	}
+	std::sort(Bins.begin(),Bins.end(),[](const auto& A,const auto& B){ return A.At < B.At; });
+	Bins.erase(std::unique(Bins.begin(),Bins.end(),[](const auto& A,const auto& B){return A.At==B.At;}),Bins.end());
+	const int Columns = V.Polar || Area.W < 570 ? 1 : std::min<int>(2, Facets.size());
 	const int Lines = (static_cast<int>(Facets.size()) + Columns - 1) / Columns;
 	const float Width = Area.W / Columns, Height = Area.H / Lines;
-	if (Width < 240 || Height < 106) { Out.Small = true; return true; }
+	if (Width < 230 || Height < 96) { Out.Small = true; return true; }
 	for (int I = 0; I < static_cast<int>(Facets.size()); ++I)
 	{
 		const float X0 = Area.X + (I % Columns) * Width, Y0 = Area.Y + (I / Columns) * Height;
-		FPanel P{{X0+AxisGutter,Y0+(Faceted ? 22.f : 6.f),Width-AxisGutter-AxisEndGutter,Height-(Faceted ? 72.f : 56.f)},
-		         X.Ticks(Width < 500 ? 3 : 6, Imperial),Y.Ticks(Height < 195 ? 3 : 5, Imperial),
-		         Faceted ? CellLabel(C,R,FacetField,Facets[I]) : "",V.X.Label,V.Y.Label,V.Polar};
+		const auto Gutter=Width<420 ? 72.f : AxisGutter;
+		FPanel P{{X0+Gutter,Y0+26.f,Width-Gutter-AxisEndGutter,Height-63.f},
+		         Bins.empty() ? X.Ticks(Width < 500 ? 3 : 6, Imperial) : Bins,Y.Ticks(Height < 195 ? 3 : 5, Imperial),
+		         Facets.size()>1 ? CellLabel(C,R,FacetField,Facets[I]) : "",V.X.Label,V.Y.Label,V.Polar};
 		if (V.Polar)
 		{
-			const float Side = std::min(P.Plot.W,P.Plot.H) - 12;
+			const float Side = std::min(P.Plot.W,P.Plot.H) - 6;
 			P.Plot.X += (P.Plot.W - Side) / 2; P.Plot.Y += (P.Plot.H - Side) / 2;
 			P.Plot.W = P.Plot.H = Side;
+			if (P.Y.empty() || P.Y.back().At < .995f)
+			{
+				if (!P.Y.empty() && P.Y.back().At > .90f) P.Y.pop_back();
+				P.Y.push_back({1.f,FormatUnit(Y.High,V.Y.Unit,V.Y.Scale,Imperial)});
+			}
 		}
 		if (!P.Polar)
 		{
+			if (P.Y.size() < 3 && Height >= 195) P.Y=Y.Ticks(7,Imperial);
+			if (!Bins.empty())
+			{
+				const float Min=60.f/P.Plot.W;
+				float Last=-1.f;
+				P.X.erase(std::remove_if(P.X.begin(),P.X.end(),[&](const auto& T) {
+					if (T.At-Last<Min) return true;
+					Last=T.At; return false;
+				}),P.X.end());
+			}
 			for (auto& T : P.X) T.At = P.Plot.X + T.At * P.Plot.W;
 			for (auto& T : P.Y)
 				T.At = P.Plot.Y + (Y.Axis.Unit == "weekday" ? T.At : 1 - T.At) * P.Plot.H;
@@ -532,11 +601,21 @@ inline bool LayoutView(const FChart& C, const FResult& R, const FView& V, int Vi
 				W = std::isfinite(W) ? std::max(W,1.f) : 24.f; Lx -= W/2; Rx = Xp+W/2;
 			}
 			const float Other = L.Mark == EMark::Bar || L.Y2 >= 0 ? PY(D.Y2) : L.Y < 0 ? P.Y+P.H : Yp+1;
-			G.Rect = {Lx,std::min(Yp,Other),std::max(Rx-Lx,1.f),std::max(std::abs(Yp-Other),1.f)};
+			if (L.Mark == EMark::Cell)
+				G.Rect = {Lx+1,std::min(Yp,Other)+1,std::max(Rx-Lx-2,1.f),std::max(std::abs(Yp-Other)-2,1.f)};
+			else if (L.Mark == EMark::Bar)
+			{
+				const float Center=(Lx+Rx)/2;
+				const float Span=std::min(MaxBarWidth,std::max(1.f,Rx-Lx-3));
+				const float BarWidth=Span*(L.Style=="inset" ? .54f : L.Style=="tick" ? .87f : 1.f);
+				G.Rect = {Center-BarWidth/2,L.Style=="tick" ? Yp-1.5f : std::min(Yp,Other),
+				          BarWidth,L.Style=="tick" ? 3.f : std::abs(Yp-Other)};
+			}
+			else G.Rect = {Lx,std::min(Yp,Other),std::max(Rx-Lx,1.f),std::max(std::abs(Yp-Other),1.f)};
 		}
 		else
 		{
-			const float Diameter = L.Size < 0 ? 7 : 3 + 7 * std::max(0.f,Fraction(D.Size,Scale[2],Scale[3]));
+			const float Diameter = L.Size < 0 ? 12 : 8 + 8 * std::max(0.f,Fraction(D.Size,Scale[2],Scale[3]));
 			if (L.Mark == EMark::Point && P.Contains({Xp,Yp}))
 				G.Rect = {std::clamp(Xp,P.X+Diameter/2,P.X+P.W-Diameter/2)-Diameter/2,
 				          std::clamp(Yp,P.Y+Diameter/2,P.Y+P.H-Diameter/2)-Diameter/2,Diameter,Diameter};
@@ -553,10 +632,22 @@ inline FLayout Layout(const FChart& C, const FResult& R, FRect Area, bool Imperi
 {
 	FLayout Out;
 	if (R.Error != EError::Ok || !R.HasData) return Out;
-	if (Area.W < 240 || Area.H < 120) { Out.Small = true; return Out; }
-	const float Height = Area.H / std::max<std::size_t>(1,C.Views.size());
+	if (Area.W < 230 || Area.H < 96) { Out.Small = true; return Out; }
+	double SharedLow=std::numeric_limits<double>::infinity(), SharedHigh=-SharedLow;
+	if (C.Views.size()>1 && std::all_of(C.Views.begin(),C.Views.end(),[](const auto& V){return V.X.Scale==EScale::Time && !V.X.Fixed;}))
+		for (const auto& V : C.Views) for (const auto& L : V.Layers)
+			if (L.Mark!=EMark::Rule && L.Mark!=EMark::Band)
+				for (int I=0; I<R.Rows(L.Stream); ++I)
+				{
+					if ((I&1023)==0 && Cancelled && Cancelled()) return {};
+					for (int F : {L.X,L.X2})
+						if (const double X=R.Get(L.Stream,F,I); Detail::CivilDay(X))
+							{ SharedLow=std::min(SharedLow,X); SharedHigh=std::max(SharedHigh,X); }
+				}
+	const float Gap=C.Views.size()>1 ? 9.f : 0.f;
+	const float Height = (Area.H-Gap) / std::max<std::size_t>(1,C.Views.size());
 	for (int I = 0; I < static_cast<int>(C.Views.size()); ++I)
-		if (!Detail::LayoutView(C,R,C.Views[I],I,{Area.X,Area.Y+I*Height,Area.W,Height},Imperial,Out,Cancelled))
+		if (!Detail::LayoutView(C,R,C.Views[I],I,{Area.X,Area.Y+I*(Height+Gap),Area.W,Height},Imperial,Out,Cancelled,SharedLow,SharedHigh))
 			return {};
 	return Out;
 }
@@ -572,14 +663,25 @@ inline std::vector<std::string> Tooltip(const FChart& C, const FResult& R, const
 	const int Row = H.Vertex < 0 ? G.Row : G.Path[H.Vertex].Row;
 	std::vector<std::string> Out;
 	const auto& Legend = Layout.Legend[G.Legend].Text;
-	if (!Legend.empty()) Out.push_back(Legend);
-	const auto Add = [&](int Id, std::string_view Label, std::string_view Unit, EScale Scale)
+	if (!Legend.empty() && (L.Series>=0 || !L.Label.empty())) Out.push_back(Legend);
+	const auto Add = [&](int Id, std::string_view Label, std::string_view Unit, EScale Scale,
+	                     std::array<int,2> Range = {-1,-1})
 	{
-		if (Id >= 0) Out.push_back(std::string(Label) + ": " +
-		    Detail::CellLabel(C,R,Id,R.Get(L.Stream,Id,Row),Unit,Scale,Imperial));
+		if (Id < 0) return;
+		if (Range[0]>=0 && !Missing(R.Get(L.Stream,Range[0],Row)) && !Missing(R.Get(L.Stream,Range[1],Row)))
+		{
+			auto A=FormatUnit(R.Get(L.Stream,Range[0],Row),Unit,Scale,Imperial);
+			const auto B=FormatUnit(R.Get(L.Stream,Range[1],Row),Unit,Scale,Imperial);
+			const auto At=A.rfind(' ');
+			if (At!=std::string::npos && B.ends_with(A.substr(At))) A.resize(At);
+			Out.push_back(std::string(Label)+": "+A+"–"+B);
+		}
+		else Out.push_back(std::string(Label) + ": " + Detail::CellLabel(C,R,Id,R.Get(L.Stream,Id,Row),Unit,Scale,Imperial));
 	};
-	Add(L.X,V.X.Label,V.X.Unit,V.X.Scale);
-	Add(L.Y,V.Y.Label,V.Y.Unit,V.Y.Scale);
+	auto XRange=L.XRange;
+	if (XRange[0]<0 && L.X2>=0 && V.X.Scale!=EScale::Time) XRange={L.X,L.X2};
+	Add(L.X,V.X.Label,V.X.Unit,V.X.Scale,XRange);
+	Add(L.Y,V.Y.Label,V.Y.Unit,V.Y.Scale,L.YRange);
 	for (const auto& T : L.Tips) Add(T.Field,T.Label,T.Unit,EScale::Linear);
 	return Out;
 }
