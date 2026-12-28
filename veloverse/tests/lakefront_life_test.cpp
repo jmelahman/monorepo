@@ -197,11 +197,11 @@ void TestClearanceVarietyAndNoOverlap()
 			OutfitMask |= (1 << A.OutfitIdx);
 			MinWalkPace = std::min(MinWalkPace, A.BaseSpeedMps);
 			MaxWalkPace = std::max(MaxWalkPace, A.BaseSpeedMps);
-			if (A.bPair && A.Dir > 0)
+			if (A.GroupSize > 1 && A.Dir > 0)
 			{
 				bSawPairFwd = true;
 			}
-			if (A.bPair && A.Dir < 0)
+			if (A.GroupSize > 1 && A.Dir < 0)
 			{
 				bSawPairRev = true;
 			}
@@ -290,7 +290,7 @@ void TestClearanceVarietyAndNoOverlap()
 					const bool bAnyBike = Agents[I].Kind == EAgentKind::Cyclist || Agents[J].Kind == EAgentKind::Cyclist;
 					const bool bSameLaneWalk =
 					    Agents[I].Kind == EAgentKind::Walker && Agents[J].Kind == EAgentKind::Walker &&
-					    Agents[I].Dir == Agents[J].Dir && !Agents[I].bPartner && !Agents[J].bPartner;
+					    Agents[I].Dir == Agents[J].Dir && Agents[I].Rank == 0 && Agents[J].Rank == 0;
 					if (bAnyBike)
 					{
 						// Bikes stay > 0.70 m clear laterally from opposite lane and > 1.5 m along same lane.
@@ -466,7 +466,7 @@ void TestNoLateralSnapAfterRebuild()
 	for (size_t I = 0; I < BeforeRebuild.size(); ++I)
 	{
 		const FAgent& A = Sim.GetAgents()[I];
-		if (A.Kind == EAgentKind::Walker && !A.bPartner)
+		if (A.Kind == EAgentKind::Walker && A.Rank == 0)
 		{
 			assert(std::abs(AfterTick[I].second - BeforeRebuild[I].second) <= 2.0 * Dt + 1e-6);
 		}
@@ -497,7 +497,7 @@ void TestWrapChecksBothEnds()
 		const std::vector<FAgent>& After = Sim.GetAgents();
 		for (size_t I = 0; I < Before.size(); ++I)
 		{
-			if (Before[I].Kind == EAgentKind::Standing || Before[I].bPartner)
+			if (Before[I].Kind == EAgentKind::Standing || Before[I].Rank > 0)
 			{
 				continue;
 			}
@@ -536,7 +536,7 @@ void TestCullingHysteresisAndPrediction()
 	// PredictWalkerPose should advance along the agent's travel direction smoothly.
 	for (const FAgent& A : Sim.GetAgents())
 	{
-		if (A.Kind == EAgentKind::Walker && !A.bPartner)
+		if (A.Kind == EAgentKind::Walker && A.Rank == 0)
 		{
 			const FWorldPose Now = Sim.PoseOf(A);
 			const FWorldPose Next = Sim.PredictWalkerPose(A, 0.5);
@@ -564,7 +564,7 @@ void TestEndBounceNearRider()
 		const std::vector<FAgent>& After = Sim.GetAgents();
 		for (size_t I = 0; I < Before.size(); ++I)
 		{
-			if (Before[I].Kind == EAgentKind::Standing || Before[I].bPartner)
+			if (Before[I].Kind == EAgentKind::Standing || Before[I].Rank > 0)
 			{
 				continue;
 			}
@@ -633,7 +633,7 @@ void TestNeighbouringWalkersDressDifferently()
 					{
 						continue;
 					}
-					if (A.bPair && B.GroupId == A.GroupId)
+					if (B.GroupId == A.GroupId)
 					{
 						assert(Outfit[I] != Outfit[J]);
 					}
@@ -648,10 +648,129 @@ void TestNeighbouringWalkersDressDifferently()
 		}
 	}
 }
+
+// Fills the promenade with benches (long axis along the path) as the level does.
+void AddBenches(FSimulation& Sim, const FCorridor& C)
+{
+	for (double S = 60.0; S < C.Length() - 60.0; S += 46.0)
+	{
+		const FPoint3 B = C.PointAt(S, 3.80);
+		assert(Sim.AddProp(EPropKind::Bench, 5, B.X, B.Y, 1.55, 0.50, B.Z, C.TangentYawDeg(S, 1)));
+	}
+	Sim.RebuildStandingAgents();
+}
+
+// A long ride: no group over three, and no two groups heading the same way (or two sets of
+// stationary people) closer than GroupGapM along the path. Oncoming walkers and people going past
+// someone seated or standing meet only for a moment, so they are not held apart.
+void TestLongRideGroupsStayApart()
+{
+	FCorridor C;
+	assert(C.Build(ExtractStitchedPath(MakeLakefrontNet())));
+	C.SetWaterSide(-1.0);
+	for (int Quality : {0, 1, 2})
+	{
+		FSimulation Sim;
+		assert(Sim.Init(C, QualityConfig(Quality)));
+		AddBenches(Sim, C);
+		double Closest = 1e9;
+		int Largest = 0, MostSeatedInView = 0, Seen[4] = {0, 0, 0, 0};
+		double RiderS = 30.0, RiderDir = 1.0;
+		// 40 minutes at 7 m/s, up and down the corridor.
+		for (int Step = 0; Step < 24000; ++Step)
+		{
+			RiderS += 0.7 * RiderDir;
+			if (RiderS > C.Length() - 30.0 || RiderS < 30.0)
+			{
+				RiderDir = -RiderDir;
+			}
+			Sim.Tick(0.1, C.PointAt(RiderS, 0.0));
+			const auto& Agents = Sim.GetAgents();
+			int Seated = 0;
+			for (size_t I = 0; I < Agents.size(); ++I)
+			{
+				const FAgent& A = Agents[I];
+				if (A.Kind == EAgentKind::Cyclist)
+				{
+					continue;
+				}
+				if (A.Kind == EAgentKind::Sitting && std::abs(A.S - RiderS) < 70.0)
+				{
+					++Seated;
+				}
+				int Size = 0;
+				for (size_t J = 0; J < Agents.size(); ++J)
+				{
+					const FAgent& B = Agents[J];
+					if (B.Kind == EAgentKind::Cyclist)
+					{
+						continue;
+					}
+					if (B.GroupId == A.GroupId)
+					{
+						++Size;
+						continue;
+					}
+					const bool bBothWalk = A.Kind == EAgentKind::Walker && B.Kind == EAgentKind::Walker;
+					const bool bBothStill = A.Kind != EAgentKind::Walker && B.Kind != EAgentKind::Walker;
+					if ((bBothWalk && A.Dir == B.Dir) || bBothStill)
+					{
+						Closest = std::min(Closest, std::abs(A.S - B.S));
+					}
+				}
+				Largest = std::max(Largest, Size);
+				++Seen[std::min(Size, 3)];
+			}
+			MostSeatedInView = std::max(MostSeatedInView, Seated);
+		}
+		std::cout << "  quality " << Quality << ": closest groups " << Closest << " m, largest group " << Largest
+		          << ", walker-samples by size 1/2/3 " << Seen[1] << "/" << Seen[2] << "/" << Seen[3]
+		          << ", most seated within 70 m " << MostSeatedInView << "\n";
+		assert(Largest <= MaxGroupSize);
+		assert(Closest >= GroupGapM);
+		assert(Seen[1] > 0 && Seen[2] > 0);
+		assert(MostSeatedInView >= 1 && MostSeatedInView <= 2);
+	}
+}
+
+void TestSeatedFaceTheWaterAndStayPut()
+{
+	for (double Side : {-1.0, 1.0})
+	{
+		FCorridor C;
+		assert(C.Build(ExtractStitchedPath(MakeLakefrontNet())));
+		C.SetWaterSide(Side);
+		FSimulation Sim;
+		assert(Sim.Init(C, QualityConfig(1)));
+		AddBenches(Sim, C);
+		std::vector<std::pair<int, double>> Seated;
+		for (const FAgent& A : Sim.GetAgents())
+		{
+			if (A.Kind == EAgentKind::Sitting)
+			{
+				assert(std::abs(NormalizeDeg(Sim.PoseOf(A).YawDeg - C.WaterYawDeg(A.S))) < 10.0);
+				assert(A.OutfitIdx < 2);
+				Seated.push_back({A.Id, A.S});
+			}
+		}
+		Sim.RebuildStandingAgents();
+		size_t Same = 0;
+		for (const FAgent& A : Sim.GetAgents())
+		{
+			for (const auto& Was : Seated)
+			{
+				Same += A.Id == Was.first && A.S == Was.second;
+			}
+		}
+		assert(Same == Seated.size());
+	}
+}
 } // namespace
 
 int main()
 {
+	TestLongRideGroupsStayApart();
+	TestSeatedFaceTheWaterAndStayPut();
 	TestStitchingAndEmptyNetwork();
 	TestCorridorProjectionAndWaterSide();
 	TestQualityTiers();

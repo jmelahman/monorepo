@@ -119,7 +119,15 @@ FTransform ToUeTransform(const FWorldPose& Pose)
 	                  FVector(Pose.Pos.X * 100.0, Pose.Pos.Y * 100.0, Pose.Pos.Z * 100.0));
 }
 
-// Poses one walker (walking or standing still looking out at the water) with cached bone indices.
+// SM_TP2_Bench's slats top out 59 cm over its foot, high for this figure: they sit at the front edge
+// of the slats (36 cm ahead of the pivot), thighs sloping down, so the feet reach the ground.
+constexpr double BenchSeatTopCm = 59.0;
+constexpr double SitHipOverSeatCm = 9.0;
+constexpr double SitHipForwardCm = 28.0;
+constexpr double SitFootAheadCm = 45.0; // ankles ahead of the hips
+
+// Poses one walker (walking, or standing or sitting still looking out at the water) with cached bone
+// indices. A sitter's transform is on the ground under the bench pivot, facing the water.
 template <typename FPredict>
 void PoseWalker(UPoseableMeshComponent& Body, const TArray<FTransform>& Rest, int32 PelvisIdx, int32 Spine1Idx,
                 int32 Spine2Idx, int32 Spine3Idx, int32 NeckIdx, int32 HeadIdx, const int32 ThighIdx[2],
@@ -127,7 +135,7 @@ void PoseWalker(UPoseableMeshComponent& Body, const TArray<FTransform>& Rest, in
                 const int32 LowerArmIdx[2], const int32 HandIdx[2], double HipHeight, double UpperLegSq,
                 double LowerLegSq, double LegReach, double UpperArmLen, double StrideClock, double ClockSeconds,
                 int32 SeedIndex, double SpeedMps, const FTransform& Now, FPredict&& Predict,
-                const FVector* GlanceTargetWorld)
+                const FVector* GlanceTargetWorld, bool bSitting)
 {
 	Body.SetWorldTransform(Now);
 
@@ -164,6 +172,12 @@ void PoseWalker(UPoseableMeshComponent& Body, const TArray<FTransform>& Rest, in
 		FLeg& Leg = Legs[I];
 		const FVector Rested = Rest[Leg.Foot].GetLocation();
 		const double Track = 0.72 * Rest[Leg.Thigh].GetLocation().Y;
+		if (bSitting)
+		{
+			Leg.Ankle = FVector(SitHipForwardCm + SitFootAheadCm + (I == 0 ? 4.0 : -3.0), 1.1 * Track, Rested.Z);
+			Leg.Shoe = Rest[Leg.Foot].GetRotation();
+			continue;
+		}
 		if (!bWalking)
 		{
 			// Quiet standing stance: both feet flat on the concrete slab.
@@ -213,7 +227,7 @@ void PoseWalker(UPoseableMeshComponent& Body, const TArray<FTransform>& Rest, in
 	auto Put = [&](int32 Idx, const FPiece& Piece) { Place(Idx, Piece.Turn * Rest[Idx].GetRotation(), Piece.To); };
 
 	const double IdleBreath = bWalking ? 0.0 : FMath::Sin(ClockSeconds * 1.45 + SeedIndex * 1.7);
-	const double IdleSway = bWalking ? 0.0 : FMath::Sin(ClockSeconds * 0.55 + SeedIndex * 2.1);
+	const double IdleSway = bWalking || bSitting ? 0.0 : FMath::Sin(ClockSeconds * 0.55 + SeedIndex * 2.1);
 	FPiece Pelvis =
 	    Trunk(PelvisIdx, Still, 5 * Weight * Swing, bWalking ? -2.5 * Weight * Stand : 0.9 * IdleSway, 0);
 	Pelvis.To.Y -= bWalking ? 1.6 * Weight * Stand : -0.8 * IdleSway;
@@ -224,10 +238,24 @@ void PoseWalker(UPoseableMeshComponent& Body, const TArray<FTransform>& Rest, in
 		const double Height = FMath::Sqrt(FMath::Max(0., LegReach * LegReach - FVector::DistSquaredXY(Hip, Leg.Ankle)));
 		Drop = FMath::Max(Drop, Hip.Z - Leg.Ankle.Z - Height);
 	}
-	Pelvis.To.Z -= Drop;
+	if (bSitting)
+	{
+		const FVector Hips = 0.5 * (Pelvis.Move(Rest[ThighIdx[0]].GetLocation()) +
+		                            Pelvis.Move(Rest[ThighIdx[1]].GetLocation()));
+		Pelvis.To.X += SitHipForwardCm - Hips.X;
+		Pelvis.To.Z += BenchSeatTopCm + SitHipOverSeatCm - Hips.Z;
+	}
+	else
+	{
+		Pelvis.To.Z -= Drop;
+	}
 
 	double Look = 0.0;
-	if (!bWalking)
+	if (bSitting)
+	{
+		Look = 24.0 * FMath::Sin(ClockSeconds * 0.23 + SeedIndex * 2.3) * FMath::Sin(ClockSeconds * 0.11 + SeedIndex);
+	}
+	else if (!bWalking)
 	{
 		// Standing spectators slowly gaze across the harbour water.
 		Look = 16.0 * FMath::Sin(ClockSeconds * 0.38 + SeedIndex * 2.3);
@@ -279,6 +307,26 @@ void PoseWalker(UPoseableMeshComponent& Body, const TArray<FTransform>& Rest, in
 	{
 		const double Side = SideIdx == 0 ? -1.0 : 1.0;
 		const FVector Shoulder = Chest.Move(Rest[UpperArmIdx[SideIdx]].GetLocation());
+		if (bSitting)
+		{
+			// Hands resting on the thighs, elbows a little out and back.
+			const FLeg& Leg = Legs[SideIdx];
+			const FVector Hip = Pelvis.Move(Rest[Leg.Thigh].GetLocation());
+			const FVector Knee = Posed[Leg.Calf].GetLocation();
+			const FVector Wrist = FMath::Lerp(Hip, Knee, 0.55) + FVector(0, 0, 10.0 + 0.4 * IdleBreath);
+			const double ForearmLen =
+			    FVector::Distance(Rest[LowerArmIdx[SideIdx]].GetLocation(), Rest[HandIdx[SideIdx]].GetLocation());
+			const FVector Line = Wrist - Shoulder;
+			const double Len = FMath::Clamp(Line.Size(), 1.0, 0.999 * (UpperArmLen + ForearmLen));
+			const FVector Dir = Line.GetSafeNormal();
+			const double Along = (FMath::Square(UpperArmLen) - FMath::Square(ForearmLen) + Len * Len) / (2 * Len);
+			const FVector Bend = FVector::VectorPlaneProject(FVector(-1.0, 0.7 * Side, 0), Dir).GetSafeNormal();
+			const FVector Elbow = Shoulder + Dir * Along +
+			                      Bend * FMath::Sqrt(FMath::Max(0., FMath::Square(UpperArmLen) - Along * Along));
+			Aim(UpperArmIdx[SideIdx], LowerArmIdx[SideIdx], Shoulder, Elbow);
+			Aim(LowerArmIdx[SideIdx], HandIdx[SideIdx], Elbow, Shoulder + Dir * Len);
+			continue;
+		}
 		const double Late = bWalking ? FMath::Cos((Phase - 0.04) * TWO_PI) : 0.0;
 		const double Sweep =
 		    Side * Weight * Late * ((SideIdx == 0) == (SeedIndex % 2 == 0) ? 0.34 : 0.26);
@@ -1257,6 +1305,7 @@ bool URideWorldLife::DiscoverComponent(UInstancedStaticMeshComponent* Comp, ULev
 		double HalfAlong = 0.0;
 		double HalfAcross = 0.0;
 		bool bTrackProp = false;
+		bool bBench = false;
 		bool bFilterLampCylinder = false;
 		if (Name == TEXT("sm_tp2_bench"))
 		{
@@ -1264,6 +1313,7 @@ bool URideWorldLife::DiscoverComponent(UInstancedStaticMeshComponent* Comp, ULev
 			HalfAlong = 1.60;
 			HalfAcross = 0.52;
 			bTrackProp = true;
+			bBench = true;
 		}
 		else if (Name == TEXT("sm_tp2_trashcan"))
 		{
@@ -1308,8 +1358,10 @@ bool URideWorldLife::DiscoverComponent(UInstancedStaticMeshComponent* Comp, ULev
 					}
 				}
 				const FVector Loc = Xf.GetLocation();
-				bPropsAdded |=
-				    LakefrontSim.AddProp(PropKind, SrcKey, Loc.X / 100.0, Loc.Y / 100.0, HalfAlong, HalfAcross);
+				const std::optional<double> BenchYaw =
+				    bBench ? std::optional<double>(Xf.Rotator().Yaw) : std::nullopt;
+				bPropsAdded |= LakefrontSim.AddProp(PropKind, SrcKey, Loc.X / 100.0, Loc.Y / 100.0, HalfAlong,
+				                                    HalfAcross, Loc.Z / 100.0, BenchYaw);
 			}
 		}
 	}
@@ -1835,9 +1887,11 @@ void URideWorldLife::TickLakefront(UWorld* World, ARidePawn* Owner, float Dt, co
 			}
 			FVector PartnerWorld;
 			const FVector* GlancePtr = nullptr;
-			if (A.bPair && A.PartnerIdx >= 0 && A.PartnerIdx < static_cast<int32>(Agents.size()))
+			// Followers glance at their leader, the leader at whoever walks beside them.
+			const int32 Mate = A.Rank > 0 ? A.LeaderIdx : (A.GroupSize > 1 ? *AgentIdxPtr + 1 : INDEX_NONE);
+			if (Mate >= 0 && Mate < static_cast<int32>(Agents.size()))
 			{
-				const FWorldPose P = LakefrontSim.PoseOf(Agents[A.PartnerIdx]);
+				const FWorldPose P = LakefrontSim.PoseOf(Agents[Mate]);
 				PartnerWorld = FVector(P.Pos.X * 100.0, P.Pos.Y * 100.0, P.Pos.Z * 100.0);
 				GlancePtr = &PartnerWorld;
 			}
@@ -1847,7 +1901,7 @@ void URideWorldLife::TickLakefront(UWorld* World, ARidePawn* Owner, float Dt, co
 			           Rig.UpperLegSq, Rig.LowerLegSq, Rig.LegReach, Rig.UpperArmLen, A.StrideClockS, Clock, A.Id,
 			           A.EffectiveSpeedMps, Now,
 			           [&](double DeltaSec) { return ToUeTransform(LakefrontSim.PredictWalkerPose(A, DeltaSec)); },
-			           GlancePtr);
+			           GlancePtr, A.Kind == EAgentKind::Sitting);
 		}
 	}
 

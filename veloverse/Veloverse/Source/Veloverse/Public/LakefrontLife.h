@@ -37,13 +37,21 @@ inline constexpr double PairBehindM = 1.15;      // single-file trail spacing wh
 inline constexpr double PairRampM = 5.5;         // cosine transition length for folding/unfolding
 inline constexpr double PairMeetHalfM = 9.0;     // oncoming pairs begin folding inside this S gap
 inline constexpr double EndMarginM = 16.0;       // stay inside outer junction mouths (URB_E / URB_W)
-inline constexpr double WalkerFollowGapM = 2.35; // min centre-to-centre gap, same-lane walkers
-inline constexpr double WalkerSlowGapM = 4.2;
+// Walking groups heading the same way never come closer than GroupGapM along the path: a faster
+// group stops gaining at GroupHoldGapM and settles about GroupEaseGapM behind.
+inline constexpr double GroupGapM = 12.0;
+inline constexpr double GroupHoldGapM = 13.0;
+inline constexpr double GroupEaseGapM = 22.0;
+inline constexpr int MaxGroupSize = 3;
+inline constexpr double TrioLagM = 0.45;          // third walker's slight lag, so three never march abreast
+inline constexpr double SitterSpacingM = 150.0;   // between seated people
+inline constexpr double StandingSpacingM = 36.0;  // between people standing by benches
+inline constexpr double SitterBypassOffsetM = 5.10; // -S lane swings water-side of a sitter's feet
 inline constexpr double CyclistFollowGapM = 3.0; // min centre-to-centre gap, same-lane cyclists
 inline constexpr double CyclistSlowGapM = 6.2;
 
-inline constexpr double WalkerPaceMinMps = 1.05;
-inline constexpr double WalkerPaceMaxMps = 1.55;
+inline constexpr double WalkerPaceMinMps = 0.95;
+inline constexpr double WalkerPaceMaxMps = 1.60;
 inline constexpr double CyclistSpeedMinMps = 3.6;
 inline constexpr double CyclistSpeedMaxMps = 6.8;
 
@@ -59,6 +67,7 @@ enum class EAgentKind : uint8_t
 	Walker,
 	Standing,
 	Cyclist,
+	Sitting,
 };
 
 enum class EPropKind : uint8_t
@@ -72,12 +81,12 @@ enum class EPropKind : uint8_t
 struct FQualityConfig
 {
 	int Tier = 1; // 0 Low, 1 Medium, 2+ High/Epic
-	int MaxVisibleWalkers = 16;
+	int MaxVisibleWalkers = 8;
 	int MaxVisibleCyclists = 6;
 	double CullEnterM = 145.0;
 	double CullExitM = 165.0;
 	double ShadowDistM = 55.0;
-	double WalkerStrideM = 58.0;
+	double WalkerStrideM = 116.0; // corridor length per walking group
 	double CyclistStrideM = 155.0;
 };
 
@@ -85,13 +94,13 @@ inline FQualityConfig QualityConfig(int OverallQuality)
 {
 	if (OverallQuality <= 0)
 	{
-		return {0, 6, 2, 95.0, 112.0, 0.0, 110.0, 340.0};
+		return {0, 4, 2, 95.0, 112.0, 0.0, 220.0, 340.0};
 	}
 	if (OverallQuality == 1)
 	{
-		return {1, 16, 6, 145.0, 165.0, 55.0, 58.0, 155.0};
+		return {1, 8, 6, 145.0, 165.0, 55.0, 116.0, 155.0};
 	}
-	return {2, 24, 10, 185.0, 205.0, 70.0, 46.0, 115.0};
+	return {2, 12, 10, 185.0, 205.0, 70.0, 92.0, 115.0};
 }
 
 struct FSample
@@ -111,6 +120,9 @@ struct FPropObstacle
 	double OffsetM = 0.0; // signed distance toward water side
 	double HalfAlongM = 1.60;
 	double HalfAcrossM = 0.55;
+	FPoint3 Pivot;           // world position of the instance (benches: where to seat someone)
+	double FaceYawDeg = 0.0; // the way its front looks
+	bool bSeat = false;      // a lake-side bench someone can sit on, facing the water
 };
 
 struct FStandingSpot
@@ -132,12 +144,12 @@ struct FAgent
 	int Id = 0;
 	EAgentKind Kind = EAgentKind::Walker;
 	int GroupId = -1;
-	int OutfitIdx = 0; // 0..3 for walkers/standing
+	int OutfitIdx = 0; // 0..3 for walkers/standing/sitting
 	int StyleSeed = 0; // deterministic kit/bike/body mix for cyclists
-	int Dir = 1;       // +1 along +S, -1 along -S (0 for Standing)
-	bool bPair = false;
-	bool bPartner = false;
-	int PartnerIdx = -1;
+	int Dir = 1;       // +1 along +S, -1 along -S (0 for Standing and Sitting)
+	int GroupSize = 1; // walkers in this group, 1..MaxGroupSize
+	int Rank = 0;      // 0 leads the group; 1 and 2 keep beside or behind it
+	int LeaderIdx = -1;
 
 	double S = 0.0;
 	double BaseOffsetM = WalkInnerOffsetM;
@@ -147,6 +159,8 @@ struct FAgent
 	double DistanceM = 0.0;    // monotonic travel distance for wheel/crank phase
 	double StrideClockS = 0.0; // monotonic walk phase clock (seconds scaled by pace)
 	double Fold = 0.0;         // 0 side-by-side .. 1 single-file behind leader
+	FPoint3 Seat;              // Sitting: the bench instance's pivot
+	double FaceYawDeg = 0.0;   // Sitting: the way the bench faces
 	double LookYawDeg = 0.0;   // standing facing variation
 	bool bOutOfBounds = false;
 };
@@ -536,6 +550,7 @@ public:
 		Corridor = {};
 		Props.clear();
 		StandingSpots.clear();
+		SitSpots.clear();
 		Agents.clear();
 		Worn.clear();
 		bPopulated = false;
@@ -579,9 +594,12 @@ public:
 	const std::vector<FAgent>& GetAgents() const { return Agents; }
 	const std::vector<FPropObstacle>& GetProps() const { return Props; }
 	const std::vector<FStandingSpot>& GetStandingSpots() const { return StandingSpots; }
+	const std::vector<FStandingSpot>& GetSitSpots() const { return SitSpots; }
 
 	// Registers one discovered world prop; ignores anything outside the promenade band.
-	bool AddProp(EPropKind Kind, uint64_t SourceKey, double X, double Y, double HalfAlongM, double HalfAcrossM)
+	// PivotZ and BenchYawDeg (the long axis) are only needed for benches people may sit on.
+	bool AddProp(EPropKind Kind, uint64_t SourceKey, double X, double Y, double HalfAlongM, double HalfAcrossM,
+	             double PivotZ = 0.0, std::optional<double> BenchYawDeg = std::nullopt)
 	{
 		if (!Corridor.Valid())
 		{
@@ -608,7 +626,20 @@ public:
 		// Keep Props sorted by S so per-frame folding & bypass queries only inspect nearby obstacles.
 		const auto It = std::lower_bound(Props.begin(), Props.end(), S,
 		                                 [](const FPropObstacle& P, double Val) { return P.S < Val; });
-		Props.insert(It, {Kind, SourceKey, S, Off, HalfAlongM, HalfAcrossM});
+		FPropObstacle New{Kind, SourceKey, S, Off, HalfAlongM, HalfAcrossM, {X, Y, PivotZ}};
+		if (Kind == EPropKind::Bench && BenchYawDeg)
+		{
+			// The bench is backless, so whoever sits takes the side that looks at the water.
+			const double Water = Corridor.WaterYawDeg(S);
+			double Face = NormalizeDeg(*BenchYawDeg + 90.0);
+			if (std::abs(NormalizeDeg(Face - Water)) > 90.0)
+			{
+				Face = NormalizeDeg(Face + 180.0);
+			}
+			New.FaceYawDeg = Face;
+			New.bSeat = std::abs(NormalizeDeg(Face - Water)) < 35.0;
+		}
+		Props.insert(It, New);
 		return true;
 	}
 
@@ -624,13 +655,20 @@ public:
 		}
 	}
 
-	// Call after discovering a batch of props (or streaming in a cell) to refresh standing spots
-	// beside newly discovered lake-side benches.
+	// Call after discovering a batch of props (or streaming in a cell) to refresh who sits on and
+	// stands beside the lake-side benches. Whoever is seated on a bench that is still there stays.
 	void RebuildStandingAgents()
 	{
+		std::vector<double> WasSeated;
+		for (const FStandingSpot& Sit : SitSpots)
+		{
+			WasSeated.push_back(Sit.S);
+		}
 		StandingSpots.clear();
+		SitSpots.clear();
 		Agents.erase(std::remove_if(Agents.begin(), Agents.end(),
-		                            [](const FAgent& A) { return A.Kind == EAgentKind::Standing; }),
+		                            [](const FAgent& A)
+		                            { return A.Kind == EAgentKind::Standing || A.Kind == EAgentKind::Sitting; }),
 		             Agents.end());
 		if (!Corridor.Valid())
 		{
@@ -642,7 +680,7 @@ public:
 		{
 			return;
 		}
-		// Find lake-side benches (~3.8 m out from road centreline) and stand beside them away from trash cans.
+		// Lake-side benches (~3.8 m out from road centreline).
 		std::vector<const FPropObstacle*> Benches;
 		for (const FPropObstacle& P : Props)
 		{
@@ -651,7 +689,52 @@ public:
 				Benches.push_back(&P);
 			}
 		}
-		std::sort(Benches.begin(), Benches.end(), [](const FPropObstacle* A, const FPropObstacle* B) { return A->S < B->S; });
+		// Identity, pick and outfit come from each bench's own arc length (rounded to 0.5 m), so
+		// streaming other benches in or out doesn't reshuffle them.
+		auto KeyOf = [](const FPropObstacle& B)
+		{ return static_cast<uint32_t>(std::max<long long>(0, std::llround(B.S * 2.0))); };
+
+		std::vector<std::pair<double, const FPropObstacle*>> Seats;
+		for (const FPropObstacle* B : Benches)
+		{
+			if (B->bSeat)
+			{
+				const bool bKept = std::any_of(WasSeated.begin(), WasSeated.end(),
+				                               [B](double S) { return std::abs(S - B->S) < 0.5; });
+				Seats.push_back({bKept ? -1.0 : Hash01(KeyOf(*B), 61), B});
+			}
+		}
+		std::sort(Seats.begin(), Seats.end(), [](const auto& A, const auto& B) { return A.first < B.first; });
+		auto Near = [](const std::vector<FStandingSpot>& Spots, double S, double Gap)
+		{
+			return std::any_of(Spots.begin(), Spots.end(),
+			                   [S, Gap](const FStandingSpot& Spot) { return std::abs(Spot.S - S) < Gap; });
+		};
+		for (const auto& [Order, B] : Seats)
+		{
+			if (Near(SitSpots, B->S, SitterSpacingM))
+			{
+				continue;
+			}
+			const uint32_t Key = KeyOf(*B);
+			SitSpots.push_back({B->SourceKey, B->S, B->OffsetM, 0.0});
+
+			FAgent A;
+			A.Id = 200000 + static_cast<int>(Key & 0x7FFFFFU);
+			A.Kind = EAgentKind::Sitting;
+			A.GroupId = A.Id;
+			// Outfits 0 and 1 wear trousers; the long skirt and coat don't fold to a seat.
+			A.OutfitIdx = static_cast<int>(HashU32(Key * 17U + 3U) % 2U);
+			A.Dir = 0;
+			A.S = B->S;
+			A.BaseOffsetM = B->OffsetM;
+			A.CurrentOffsetM = B->OffsetM;
+			A.BaseSpeedMps = 0.0;
+			A.EffectiveSpeedMps = 0.0;
+			A.Seat = B->Pivot;
+			A.FaceYawDeg = B->FaceYawDeg;
+			Agents.push_back(A);
+		}
 
 		auto SpotClear = [&](double S, double Off) -> bool
 		{
@@ -666,23 +749,13 @@ public:
 					return false;
 				}
 			}
-			for (const FStandingSpot& Existing : StandingSpots)
-			{
-				if (std::abs(Existing.S - S) < 18.0)
-				{
-					return false;
-				}
-			}
-			return true;
+			return !Near(StandingSpots, S, StandingSpacingM) && !Near(SitSpots, S, GroupGapM + 6.0);
 		};
-
-		// Derive identity, pick, outfit and yaw from each bench's own arc-length position (rounded to
-		// 0.5 m) so streaming other benches in or out never shifts or alters existing spectators.
-		// No MaxStanding cap here: the visible pool already bounds what is drawn near the rider.
+		std::sort(Benches.begin(), Benches.end(), [](const FPropObstacle* A, const FPropObstacle* B) { return A->S < B->S; });
 		for (const FPropObstacle* B : Benches)
 		{
-			const uint32_t BenchKey = static_cast<uint32_t>(std::max<long long>(0, std::llround(B->S * 2.0)));
-			if (Hash01(BenchKey, 31) > 0.65)
+			const uint32_t BenchKey = KeyOf(*B);
+			if (Hash01(BenchKey, 31) > 0.45)
 			{
 				continue;
 			}
@@ -717,8 +790,8 @@ public:
 				}
 			}
 		}
-		// Refresh partner indices only; do not snap already-moving walkers when levels stream.
-		RepairPartnerIndices();
+		// Refresh leader indices only; do not snap already-moving walkers when levels stream.
+		RepairLeaderIndices();
 	}
 
 	// Advances all virtual agents by Dt seconds. RiderPos is in metres (for out-of-sight wraps).
@@ -732,148 +805,119 @@ public:
 		const double MinS = EndMarginM;
 		const double MaxS = std::max(MinS + 10.0, Corridor.Length() - EndMarginM);
 
-		// 1. Speed matching along each lane (leaders & partners stay locked together; faster riders
-		//    and walkers ease off cleanly instead of passing through people ahead).
+		// 1. Walking groups keep their distance from the group ahead; cyclists match the rider ahead.
 		for (size_t I = 0; I < Agents.size(); ++I)
 		{
 			FAgent& A = Agents[I];
-			if (A.Kind == EAgentKind::Standing || A.bPartner)
+			const bool bWalker = A.Kind == EAgentKind::Walker;
+			if ((!bWalker && A.Kind != EAgentKind::Cyclist) || A.Rank > 0)
 			{
 				continue;
 			}
 			double Target = A.BaseSpeedMps;
-			const double FollowGap = A.Kind == EAgentKind::Cyclist ? CyclistFollowGapM : WalkerFollowGapM;
-			const double SlowGap = A.Kind == EAgentKind::Cyclist ? CyclistSlowGapM : WalkerSlowGapM;
 			for (size_t J = 0; J < Agents.size(); ++J)
 			{
-				if (I == J)
-				{
-					continue;
-				}
 				const FAgent& B = Agents[J];
-				if (B.Kind != A.Kind || B.Dir != A.Dir || B.bPartner)
+				if (I == J || B.Kind != A.Kind || B.Dir != A.Dir || B.Rank > 0)
 				{
 					continue;
 				}
 				const double Ahead = (B.S - A.S) * static_cast<double>(A.Dir);
-				if (Ahead > 0.0 && Ahead < SlowGap)
+				const double Gap = bWalker ? Ahead - TrailM(B.GroupSize) : Ahead;
+				const double Hold = bWalker ? GroupHoldGapM : CyclistFollowGapM;
+				const double Ease = bWalker ? GroupEaseGapM : CyclistSlowGapM;
+				if (Ahead > 0.0 && Gap < Ease)
 				{
-					const double Factor = Clamp01((Ahead - FollowGap) / std::max(0.1, SlowGap - FollowGap));
+					const double Factor = Clamp01((Gap - Hold) / (Ease - Hold));
 					Target = std::min(Target, B.EffectiveSpeedMps * Factor);
 				}
 			}
 			A.EffectiveSpeedMps += (Target - A.EffectiveSpeedMps) * std::min(1.0, Dt * 4.0);
 		}
 
-		// 2. Advance position, wrap out of sight or turn gently at outer corridor ends.
-		for (FAgent& A : Agents)
+		// 2. Out of the rider's sight a faster group held up by a slower one simply gets past it.
+		PassOutOfSight(RiderPos, MinS, MaxS);
+
+		// 3. Advance, wrapping out of sight or turning at the corridor ends. A group only comes back
+		//    into a stretch that is clear; otherwise it waits at the end.
+		for (size_t I = 0; I < Agents.size(); ++I)
 		{
-			if (A.Kind == EAgentKind::Standing || A.bPartner)
+			FAgent& A = Agents[I];
+			const bool bWalker = A.Kind == EAgentKind::Walker;
+			if ((!bWalker && A.Kind != EAgentKind::Cyclist) || A.Rank > 0)
 			{
 				continue;
 			}
 			const double Move = A.EffectiveSpeedMps * Dt;
 			A.S += Move * static_cast<double>(A.Dir);
 			A.DistanceM += Move;
-			if (A.Kind == EAgentKind::Walker)
+			if (bWalker)
 			{
 				const double SpeedRatio = std::max(0.25, A.EffectiveSpeedMps / WalkerBaseSpeedMps);
 				A.StrideClockS += Dt * std::sqrt(SpeedRatio);
 			}
-			if (A.S > MaxS)
+			const bool bPastMax = A.Dir > 0 && A.S > MaxS;
+			const bool bPastMin = A.Dir < 0 && A.S < MinS;
+			if (!bPastMax && !bPastMin)
 			{
-				const double SafeDist = Quality.CullExitM + 10.0;
-				const FPoint3 LeavePos = Corridor.PointAt(A.S, A.BaseOffsetM);
-				const FPoint3 EnterPos = Corridor.PointAt(MinS, A.BaseOffsetM);
-				if (DistXY(LeavePos, RiderPos) > SafeDist && DistXY(EnterPos, RiderPos) > SafeDist)
-				{
-					A.S = MinS + (A.S - MaxS);
-					A.bOutOfBounds = false;
-				}
-				else
-				{
-					// Either end is within view: turn back cleanly instead of popping beside the rider.
-					A.S = MaxS;
-					A.Dir = -1;
-					if (A.Kind == EAgentKind::Walker)
-					{
-						A.BaseOffsetM = WalkOuterOffsetM;
-					}
-					else
-					{
-						A.BaseOffsetM = BikeRevOffsetM;
-					}
-				}
+				continue;
 			}
-			else if (A.S < MinS)
+			const double End = bPastMax ? MaxS : MinS;
+			const double Far = bPastMax ? MinS : MaxS;
+			const double SafeDist = Quality.CullExitM + 10.0;
+			const bool bUnseen = DistXY(Corridor.PointAt(A.S, A.BaseOffsetM), RiderPos) > SafeDist &&
+			                     DistXY(Corridor.PointAt(Far, A.BaseOffsetM), RiderPos) > SafeDist;
+			if (bUnseen && (!bWalker || Clear(I, Far, A.Dir)))
 			{
-				const double SafeDist = Quality.CullExitM + 10.0;
-				const FPoint3 LeavePos = Corridor.PointAt(A.S, A.BaseOffsetM);
-				const FPoint3 EnterPos = Corridor.PointAt(MaxS, A.BaseOffsetM);
-				if (DistXY(LeavePos, RiderPos) > SafeDist && DistXY(EnterPos, RiderPos) > SafeDist)
-				{
-					A.S = MaxS - (MinS - A.S);
-					A.bOutOfBounds = false;
-				}
-				else
-				{
-					A.S = MinS;
-					A.Dir = 1;
-					if (A.Kind == EAgentKind::Walker)
-					{
-						A.BaseOffsetM = WalkInnerOffsetM;
-					}
-					else
-					{
-						A.BaseOffsetM = BikeFwdOffsetM;
-					}
-				}
+				A.S = Far + (A.S - End);
+				continue;
+			}
+			A.S = End;
+			const int Back = bPastMax ? -1 : 1;
+			if (bWalker && !Clear(I, End, Back))
+			{
+				A.EffectiveSpeedMps = 0.0;
+				continue;
+			}
+			A.Dir = Back;
+			if (bWalker)
+			{
+				A.BaseOffsetM = Back > 0 ? WalkInnerOffsetM : WalkOuterOffsetM;
+			}
+			else
+			{
+				A.BaseOffsetM = Back > 0 ? BikeFwdOffsetM : BikeRevOffsetM;
 			}
 		}
 
-		// 3. Compute lateral offset (smoothly bypassing overlook bollards at 3.00 m) and pair fold.
-		for (size_t I = 0; I < Agents.size(); ++I)
+		// 4. Lateral offset (bypassing bollards and sitters' feet) and each group's formation.
+		for (FAgent& A : Agents)
 		{
-			FAgent& A = Agents[I];
-			if (A.Kind == EAgentKind::Standing)
+			if (A.Kind == EAgentKind::Standing || A.Kind == EAgentKind::Sitting)
 			{
 				A.CurrentOffsetM = A.BaseOffsetM;
 				continue;
 			}
-			if (A.bPartner)
+			if (A.Rank > 0)
 			{
 				continue;
 			}
-			double DesiredOff = A.BaseOffsetM;
-			if (A.Kind == EAgentKind::Walker && A.Dir > 0)
-			{
-				const double Bypass = BollardBypassFactor(A.S);
-				DesiredOff = A.BaseOffsetM + (BollardBypassOffsetM - A.BaseOffsetM) * Bypass;
-			}
-			DesiredOff = std::clamp(DesiredOff, RoadClearMinM, EdgeClearMaxM);
+			const double DesiredOff =
+			    A.Kind == EAgentKind::Walker
+			        ? LaneOffset(A.BaseOffsetM, A.Dir, A.S)
+			        : std::clamp(A.BaseOffsetM, RoadClearMinM, EdgeClearMaxM);
 			// Smoothly track lateral offset changes (bounces or bypasses) without snapping.
 			const double MaxLatStep = 2.0 * Dt;
 			const double LatDiff = DesiredOff - A.CurrentOffsetM;
 			A.CurrentOffsetM =
 			    std::abs(LatDiff) <= MaxLatStep ? DesiredOff : A.CurrentOffsetM + (LatDiff > 0 ? MaxLatStep : -MaxLatStep);
-
-			if (A.bPair && A.PartnerIdx >= 0 && A.PartnerIdx < static_cast<int>(Agents.size()))
+			if (A.GroupSize > 1)
 			{
-				FAgent& P = Agents[A.PartnerIdx];
-				const double TargetFold = PairFoldFactor(A.S, A.Dir);
+				const double TargetFold = GroupFoldFactor(A.S, A.Dir, A.GroupSize);
 				A.Fold += (TargetFold - A.Fold) * std::min(1.0, Dt * 3.5);
-				P.Fold = A.Fold;
-				P.Dir = A.Dir;
-				P.EffectiveSpeedMps = A.EffectiveSpeedMps;
-				P.DistanceM = A.DistanceM;
-				P.StrideClockS = A.StrideClockS;
-				// Side-by-side at WalkPairOuterOffsetM (3.88 m), sliding behind leader onto A.CurrentOffsetM.
-				P.S = std::clamp(A.S - static_cast<double>(A.Dir) * PairBehindM * A.Fold, MinS, MaxS);
-				P.CurrentOffsetM = std::clamp(
-				    WalkPairOuterOffsetM + (A.CurrentOffsetM - WalkPairOuterOffsetM) * A.Fold, RoadClearMinM,
-				    EdgeClearMaxM);
 			}
 		}
+		PlaceFollowers(MinS, MaxS);
 	}
 
 	// Returns the current world position & facing yaw (degrees) for an agent.
@@ -883,13 +927,20 @@ public:
 		{
 			return {Corridor.PointAt(A.S, A.CurrentOffsetM), NormalizeDeg(Corridor.WaterYawDeg(A.S) + A.LookYawDeg)};
 		}
+		if (A.Kind == EAgentKind::Sitting)
+		{
+			// Beside the middle of the bench, on the ground it stands on.
+			const double Side = (A.Id % 2 == 0 ? 0.45 : -0.45);
+			const double Rad = (A.FaceYawDeg + 90.0) * 3.14159265358979323846 / 180.0;
+			return {{A.Seat.X + Side * std::cos(Rad), A.Seat.Y + Side * std::sin(Rad), A.Seat.Z}, A.FaceYawDeg};
+		}
 		return {Corridor.PointAt(A.S, A.CurrentOffsetM), Corridor.TangentYawDeg(A.S, A.Dir)};
 	}
 
 	// Predicts a walker's transform DeltaSec ahead/behind for foot-planted IK (matches current lane & fold).
 	FWorldPose PredictWalkerPose(const FAgent& A, double DeltaSec) const
 	{
-		if (A.Kind == EAgentKind::Standing)
+		if (A.Kind == EAgentKind::Standing || A.Kind == EAgentKind::Sitting)
 		{
 			return PoseOf(A);
 		}
@@ -897,28 +948,42 @@ public:
 		const double MaxS = std::max(MinS + 10.0, Corridor.Length() - EndMarginM);
 		const double PredS = std::clamp(A.S + A.EffectiveSpeedMps * static_cast<double>(A.Dir) * DeltaSec, MinS, MaxS);
 		double PredOff = A.CurrentOffsetM;
-		if (A.bPartner && A.PartnerIdx >= 0 && A.PartnerIdx < static_cast<int>(Agents.size()))
+		if (A.Rank > 0 && A.LeaderIdx >= 0 && A.LeaderIdx < static_cast<int>(Agents.size()))
 		{
-			const FAgent& Leader = Agents[A.PartnerIdx];
+			const FAgent& Leader = Agents[A.LeaderIdx];
 			const double LeadPredS =
 			    std::clamp(Leader.S + Leader.EffectiveSpeedMps * static_cast<double>(Leader.Dir) * DeltaSec, MinS, MaxS);
-			const double LeadOff = Leader.Dir > 0
-			                           ? Leader.BaseOffsetM + (BollardBypassOffsetM - Leader.BaseOffsetM) *
-			                                                      BollardBypassFactor(LeadPredS)
-			                           : Leader.BaseOffsetM;
-			const double F = PairFoldFactor(LeadPredS, Leader.Dir);
-			PredOff = WalkPairOuterOffsetM + (LeadOff - WalkPairOuterOffsetM) * F;
+			const double F = GroupFoldFactor(LeadPredS, Leader.Dir, Leader.GroupSize);
+			const double Side = FollowerSideM(A.Rank, Leader.Dir);
+			PredOff = Side + (LaneOffset(Leader.BaseOffsetM, Leader.Dir, LeadPredS) - Side) * F;
 		}
-		else if (A.Dir > 0)
+		else if (A.Kind == EAgentKind::Walker)
 		{
-			PredOff = A.BaseOffsetM + (BollardBypassOffsetM - A.BaseOffsetM) * BollardBypassFactor(PredS);
+			PredOff = LaneOffset(A.BaseOffsetM, A.Dir, PredS);
 		}
 		PredOff = std::clamp(PredOff, RoadClearMinM, EdgeClearMaxM);
 		return {Corridor.PointAt(PredS, PredOff), Corridor.TangentYawDeg(PredS, A.Dir)};
 	}
 
-	// Evaluates how much a pair must fold into single file at station S travelling in Dir (0..1).
-	double PairFoldFactor(double S, int Dir) const
+	// How far (metres) a group's tail trails its leader when in single file.
+	static double TrailM(int GroupSize) { return (GroupSize - 1) * PairBehindM; }
+
+	// The lane a walking leader wants at S.
+	double LaneOffset(double Base, int Dir, double S) const
+	{
+		const double Off = Dir > 0 ? Base + (BollardBypassOffsetM - Base) * BollardBypassFactor(S)
+		                           : Base + (SitterBypassOffsetM - Base) * SitterBypassFactor(S);
+		return std::clamp(Off, RoadClearMinM, EdgeClearMaxM);
+	}
+
+	// Where a follower walks when the group is abreast: the middle strip, then the far lane.
+	static double FollowerSideM(int Rank, int Dir)
+	{
+		return Rank == 1 ? WalkPairOuterOffsetM : (Dir > 0 ? WalkOuterOffsetM : WalkInnerOffsetM);
+	}
+
+	// Evaluates how much a group must fold into single file at station S travelling in Dir (0..1).
+	double GroupFoldFactor(double S, int Dir, int GroupSize) const
 	{
 		double Fold = 0.0;
 		// 1. Fold around any prop occupying the shared middle strip (binary-search window around S).
@@ -938,28 +1003,28 @@ public:
 				}
 			}
 		}
-		// 2. Fold around any bollard forcing the +S inner lane to bypass road-side.
-		if (Dir > 0)
+		// 2. Fold around any bollard in the inner lane (the +S lane, and a three's outer walker on -S).
+		if (Dir > 0 || GroupSize == MaxGroupSize)
 		{
 			Fold = std::max(Fold, BollardBypassFactor(S));
 		}
-		// 3. Fold around standing spectators beside benches.
-		const double StandWindow = 1.6 + PairRampM;
-		const auto StBegin = std::lower_bound(StandingSpots.begin(), StandingSpots.end(), S - StandWindow,
-		                                      [](const FStandingSpot& St, double Val) { return St.S < Val; });
-		for (auto It = StBegin; It != StandingSpots.end() && It->S <= S + StandWindow; ++It)
+		// 3. Fold around people standing beside or sitting on benches.
+		for (const std::vector<FStandingSpot>* Spots : {&StandingSpots, &SitSpots})
 		{
-			const double ClearHalf = 1.6;
-			const double D = std::abs(S - It->S);
-			if (D < ClearHalf + PairRampM)
+			for (const FStandingSpot& Spot : *Spots)
 			{
-				Fold = std::max(Fold, 1.0 - Smooth01((D - ClearHalf) / PairRampM));
+				const double D = std::abs(S - Spot.S);
+				if (D < 1.6 + PairRampM)
+				{
+					Fold = std::max(Fold, 1.0 - Smooth01((D - 1.6) / PairRampM));
+				}
 			}
 		}
-		// 4. Fold politely when two pairs approach each other from opposite directions.
+		// 4. Fold politely where two oncoming groups don't fit side by side.
 		for (const FAgent& Other : Agents)
 		{
-			if (!Other.bPair || Other.bPartner || Other.Dir == Dir)
+			if (Other.Kind != EAgentKind::Walker || Other.Rank > 0 || Other.Dir == Dir ||
+			    GroupSize + Other.GroupSize <= MaxGroupSize)
 			{
 				continue;
 			}
@@ -970,6 +1035,21 @@ public:
 			}
 		}
 		return Clamp01(Fold);
+	}
+
+	// Returns 1 beside a seated person, easing to 0 away from them.
+	double SitterBypassFactor(double S) const
+	{
+		double Bypass = 0.0;
+		for (const FStandingSpot& Spot : SitSpots)
+		{
+			const double D = std::abs(S - Spot.S);
+			if (D < 2.0 + PairRampM)
+			{
+				Bypass = std::max(Bypass, 1.0 - Smooth01((D - 2.0) / PairRampM));
+			}
+		}
+		return Bypass;
 	}
 
 	// Returns 1 when an overlook bollard blocks WalkInnerOffsetM (3.08 m), easing to 0 away from it.
@@ -1011,7 +1091,8 @@ public:
 		for (int I = 0; I < static_cast<int>(Agents.size()); ++I)
 		{
 			const FAgent& A = Agents[I];
-			const bool bMatch = (A.Kind == Kind) || (bIncludeStanding && A.Kind == EAgentKind::Standing);
+			const bool bMatch = (A.Kind == Kind) || (bIncludeStanding && (A.Kind == EAgentKind::Standing ||
+			                                                              A.Kind == EAgentKind::Sitting));
 			if (!bMatch)
 			{
 				continue;
@@ -1048,9 +1129,14 @@ public:
 		std::vector<int> Out(Chosen.size(), -1);
 		for (size_t I = 0; I < Chosen.size(); ++I)
 		{
+			const FAgent& A = Agents[Chosen[I]];
+			if (A.Kind == EAgentKind::Sitting)
+			{
+				Out[I] = A.OutfitIdx % Count; // picked to suit sitting
+			}
 			for (const std::pair<int, int>& W : Worn)
 			{
-				if (W.first == Agents[Chosen[I]].Id && W.second < Count)
+				if (W.first == A.Id && W.second < Count)
 				{
 					Out[I] = W.second;
 				}
@@ -1078,50 +1164,25 @@ public:
 				continue;
 			}
 			const FAgent& A = Agents[Chosen[I]];
-			size_t Mate = Chosen.size();
-			for (size_t J = 0; A.bPair && J < Chosen.size(); ++J)
-			{
-				if (Chosen[J] == A.PartnerIdx)
-				{
-					Mate = J;
-				}
-			}
-			const bool bBoth = Mate < Chosen.size() && Out[Mate] < 0;
-			const int MateWears = Mate < Chosen.size() ? Out[Mate] : -1;
-			double BestWorst = -1.0, BestSum = -1.0;
-			int Pick = 0, MatePick = -1;
+			double BestRoom = -1.0;
+			int Pick = 0;
 			// Start at the agent's own hashed outfit, so ties keep the mix varied and repeatable.
 			for (int K = 0; K < Count; ++K)
 			{
 				const int O = (A.OutfitIdx + K) % Count;
-				if (O == MateWears && Count > 1)
+				bool bMateWears = false;
+				for (size_t J = 0; J < Chosen.size(); ++J)
 				{
-					continue;
+					bMateWears |= J != I && Out[J] == O && Agents[Chosen[J]].GroupId == A.GroupId;
 				}
 				const double Mine = Room(Chosen[I], O);
-				for (int L = 0; L < (bBoth ? Count : 1); ++L)
+				if (!(bMateWears && Count >= MaxGroupSize) && Mine > BestRoom)
 				{
-					const int M = bBoth ? (Agents[Chosen[Mate]].OutfitIdx + L) % Count : -1;
-					if (bBoth && M == O && Count > 1)
-					{
-						continue;
-					}
-					const double Theirs = bBoth ? Room(Chosen[Mate], M) : Mine;
-					const double Worst = std::min(Mine, Theirs);
-					if (Worst > BestWorst || (Worst == BestWorst && Mine + Theirs > BestSum))
-					{
-						BestWorst = Worst;
-						BestSum = Mine + Theirs;
-						Pick = O;
-						MatePick = M;
-					}
+					BestRoom = Mine;
+					Pick = O;
 				}
 			}
 			Out[I] = Pick;
-			if (bBoth)
-			{
-				Out[Mate] = MatePick;
-			}
 		}
 
 		Worn.clear();
@@ -1142,6 +1203,74 @@ private:
 		return std::min(std::abs(Gap), std::abs(Gap + Rate * Meet) + OutfitLaterCostMps * Meet);
 	}
 
+	// Whether nobody else heading Dir is within the following distance of S.
+	bool Clear(size_t Self, double S, int Dir) const
+	{
+		for (size_t J = 0; J < Agents.size(); ++J)
+		{
+			const FAgent& B = Agents[J];
+			if (J != Self && B.Kind == EAgentKind::Walker && B.Rank == 0 && B.Dir == Dir &&
+			    std::abs(B.S - S) < GroupEaseGapM + TrailM(MaxGroupSize))
+			{
+				return false;
+			}
+		}
+		return true;
+	}
+
+	void PassOutOfSight(const FPoint3& RiderPos, double MinS, double MaxS)
+	{
+		const double SafeDist = Quality.CullExitM + 10.0;
+		auto Unseen = [&](double S) { return DistXY(Corridor.PointAt(S, WalkPairOuterOffsetM), RiderPos) > SafeDist; };
+		for (size_t I = 0; I < Agents.size(); ++I)
+		{
+			FAgent& A = Agents[I];
+			if (A.Kind != EAgentKind::Walker || A.Rank > 0 || !Unseen(A.S))
+			{
+				continue;
+			}
+			for (size_t J = 0; J < Agents.size(); ++J)
+			{
+				const FAgent& B = Agents[J];
+				const double Ahead = (B.S - A.S) * static_cast<double>(A.Dir);
+				if (J == I || B.Kind != A.Kind || B.Rank > 0 || B.Dir != A.Dir || Ahead <= 0.0 ||
+				    Ahead > GroupEaseGapM + TrailM(MaxGroupSize) || A.BaseSpeedMps <= B.BaseSpeedMps + 0.1)
+				{
+					continue;
+				}
+				const double To = B.S + A.Dir * (GroupEaseGapM + TrailM(MaxGroupSize) + 0.5);
+				if (To > MinS && To < MaxS && Unseen(To) && Clear(I, To, A.Dir))
+				{
+					A.S = To;
+					break;
+				}
+			}
+		}
+	}
+
+	void PlaceFollowers(double MinS, double MaxS)
+	{
+		for (FAgent& P : Agents)
+		{
+			if (P.Rank == 0 || P.LeaderIdx < 0)
+			{
+				continue;
+			}
+			const FAgent& A = Agents[P.LeaderIdx];
+			P.Fold = A.Fold;
+			P.Dir = A.Dir;
+			P.EffectiveSpeedMps = A.EffectiveSpeedMps;
+			P.DistanceM = A.DistanceM;
+			// Each walks its own phase, so a group never marches in lockstep.
+			P.StrideClockS = A.StrideClockS + 0.37 * P.Rank;
+			const double Abreast = P.Rank == 2 ? TrioLagM : 0.0;
+			const double Lag = Abreast + (P.Rank * PairBehindM - Abreast) * A.Fold;
+			P.S = std::clamp(A.S - static_cast<double>(A.Dir) * Lag, MinS, MaxS);
+			const double Side = FollowerSideM(P.Rank, A.Dir);
+			P.CurrentOffsetM = std::clamp(Side + (A.CurrentOffsetM - Side) * A.Fold, RoadClearMinM, EdgeClearMaxM);
+		}
+	}
+
 	void SnapInitialOffsets()
 	{
 		if (!Corridor.Valid())
@@ -1152,48 +1281,26 @@ private:
 		const double MaxS = std::max(MinS + 10.0, Corridor.Length() - EndMarginM);
 		for (FAgent& A : Agents)
 		{
-			if (A.Kind == EAgentKind::Standing || A.bPartner)
+			if (A.Kind != EAgentKind::Walker || A.Rank > 0)
 			{
 				continue;
 			}
-			double DesiredOff = A.BaseOffsetM;
-			if (A.Kind == EAgentKind::Walker && A.Dir > 0)
-			{
-				DesiredOff = A.BaseOffsetM + (BollardBypassOffsetM - A.BaseOffsetM) * BollardBypassFactor(A.S);
-			}
-			A.CurrentOffsetM = std::clamp(DesiredOff, RoadClearMinM, EdgeClearMaxM);
-			if (A.bPair && A.PartnerIdx >= 0 && A.PartnerIdx < static_cast<int>(Agents.size()))
-			{
-				FAgent& P = Agents[A.PartnerIdx];
-				A.Fold = PairFoldFactor(A.S, A.Dir);
-				P.Fold = A.Fold;
-				P.S = std::clamp(A.S - static_cast<double>(A.Dir) * PairBehindM * A.Fold, MinS, MaxS);
-				P.CurrentOffsetM = std::clamp(
-				    WalkPairOuterOffsetM + (A.CurrentOffsetM - WalkPairOuterOffsetM) * A.Fold, RoadClearMinM,
-				    EdgeClearMaxM);
-			}
+			A.CurrentOffsetM = LaneOffset(A.BaseOffsetM, A.Dir, A.S);
+			A.Fold = A.GroupSize > 1 ? GroupFoldFactor(A.S, A.Dir, A.GroupSize) : 0.0;
 		}
+		PlaceFollowers(MinS, MaxS);
 	}
 
-	void RepairPartnerIndices()
+	void RepairLeaderIndices()
 	{
 		for (size_t I = 0; I < Agents.size(); ++I)
 		{
-			Agents[I].PartnerIdx = -1;
-		}
-		for (size_t I = 0; I < Agents.size(); ++I)
-		{
-			if (!Agents[I].bPair)
+			Agents[I].LeaderIdx = -1;
+			for (size_t J = 0; Agents[I].Rank > 0 && J < I; ++J)
 			{
-				continue;
-			}
-			for (size_t J = I + 1; J < Agents.size(); ++J)
-			{
-				if (Agents[J].bPair && Agents[J].GroupId == Agents[I].GroupId)
+				if (Agents[J].Rank == 0 && Agents[J].GroupId == Agents[I].GroupId)
 				{
-					Agents[I].PartnerIdx = static_cast<int>(J);
-					Agents[J].PartnerIdx = static_cast<int>(I);
-					break;
+					Agents[I].LeaderIdx = static_cast<int>(J);
 				}
 			}
 		}
@@ -1209,46 +1316,38 @@ private:
 		int NextId = 1;
 		int NextGroup = 1;
 
-		// 1. Walkers (singles & side-by-side pairs in both directions, varied paces & outfits).
-		const int WalkGroups = std::max(4, static_cast<int>(std::round(Usable / Quality.WalkerStrideM)));
-		for (int G = 0; G < WalkGroups; ++G)
+		// 1. Walkers: mostly singles and pairs, the odd three, spread out along each direction.
+		const int MostPerDir = std::max(1, static_cast<int>(Usable / (2.0 * GroupEaseGapM)));
+		const int PerDir = std::clamp(static_cast<int>(std::round(Usable / Quality.WalkerStrideM / 2.0)), 1, MostPerDir);
+		for (int G = 0; G < 2 * PerDir; ++G)
 		{
 			const uint32_t Seed = static_cast<uint32_t>(G * 97 + 13);
 			const int Dir = (G % 2 == 0) ? 1 : -1;
-			const bool bPair = Hash01(Seed, 11) < 0.48; // roughly half of groups stroll in pairs
-			const double BaseS = MinS + (static_cast<double>(G) + 0.15 + 0.70 * Hash01(Seed, 19)) * (Usable / WalkGroups);
+			const double Kind = Hash01(Seed, 11);
+			const int Size = Kind < 0.55 ? 1 : (Kind < 0.90 ? 2 : 3);
+			const int Slot = G / 2;
+			const double BaseS =
+			    MinS + (Slot + (Dir > 0 ? 0.0 : 0.25) + 0.5 * Hash01(Seed, 19)) * (Usable / PerDir);
 			const double Pace = WalkerPaceMinMps + (WalkerPaceMaxMps - WalkerPaceMinMps) * Hash01(Seed, 23);
-			const int OutfitA = static_cast<int>(HashU32(Seed + 5) % 4U);
-			const int OutfitB = (OutfitA + 1 + static_cast<int>(HashU32(Seed + 29) % 3U)) % 4;
-			const double BaseOff = Dir > 0 ? WalkInnerOffsetM : WalkOuterOffsetM;
-
+			const int Outfit = static_cast<int>(HashU32(Seed + 5) % 4U);
 			const int GroupId = NextGroup++;
-			FAgent A;
-			A.Id = NextId++;
-			A.Kind = EAgentKind::Walker;
-			A.GroupId = GroupId;
-			A.OutfitIdx = OutfitA;
-			A.Dir = Dir;
-			A.bPair = bPair;
-			A.bPartner = false;
-			A.S = std::clamp(BaseS, MinS, MaxS);
-			A.BaseOffsetM = BaseOff;
-			A.CurrentOffsetM = BaseOff;
-			A.BaseSpeedMps = Pace;
-			A.EffectiveSpeedMps = Pace;
-			A.StrideClockS = Hash01(Seed, 37) * 5.0;
-			Agents.push_back(A);
-
-			if (bPair)
+			for (int Rank = 0; Rank < Size; ++Rank)
 			{
-				FAgent P = A;
-				P.Id = NextId++;
-				P.OutfitIdx = OutfitB;
-				P.bPartner = true;
-				P.BaseOffsetM = WalkPairOuterOffsetM;
-				P.CurrentOffsetM = WalkPairOuterOffsetM;
-				P.StrideClockS = A.StrideClockS + 0.37; // offset steps so pairs never march in lockstep
-				Agents.push_back(P);
+				FAgent A;
+				A.Id = NextId++;
+				A.Kind = EAgentKind::Walker;
+				A.GroupId = GroupId;
+				A.GroupSize = Size;
+				A.Rank = Rank;
+				A.OutfitIdx = (Outfit + Rank) % 4;
+				A.Dir = Dir;
+				A.S = std::clamp(BaseS, MinS, MaxS);
+				A.BaseOffsetM = Rank > 0 ? FollowerSideM(Rank, Dir) : (Dir > 0 ? WalkInnerOffsetM : WalkOuterOffsetM);
+				A.CurrentOffsetM = A.BaseOffsetM;
+				A.BaseSpeedMps = Pace;
+				A.EffectiveSpeedMps = Pace;
+				A.StrideClockS = Hash01(Seed, 37) * 5.0;
+				Agents.push_back(A);
 			}
 		}
 
@@ -1277,7 +1376,7 @@ private:
 			Agents.push_back(A);
 		}
 
-		RepairPartnerIndices();
+		RepairLeaderIndices();
 		bPopulated = true;
 		RebuildStandingAgents();
 		SnapInitialOffsets();
@@ -1287,6 +1386,7 @@ private:
 	FQualityConfig Quality;
 	std::vector<FPropObstacle> Props;
 	std::vector<FStandingSpot> StandingSpots;
+	std::vector<FStandingSpot> SitSpots;
 	std::vector<FAgent> Agents;
 	std::vector<std::pair<int, int>> Worn; // {agent id, outfit} of everyone DressVisible last saw
 	bool bPopulated = false;
