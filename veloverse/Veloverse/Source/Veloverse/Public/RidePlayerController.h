@@ -69,6 +69,7 @@ private:
 	void KitTour();
 	void GoalTour();
 	void DeleteTour();
+	void DeleteWorkoutTour();
 	void ReviewTour();
 	void PauseTour();
 	void SharedTour();

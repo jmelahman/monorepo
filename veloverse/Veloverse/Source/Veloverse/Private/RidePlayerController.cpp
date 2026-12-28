@@ -1039,8 +1039,109 @@ void ARidePlayerController::SharedTour()
 	++TourStep;
 }
 
+// Exercise the shared modal with Escape and controller input, using the demo workout fixture.
+void ARidePlayerController::DeleteWorkoutTour()
+{
+	const auto SendKey = [](const FKey& Key)
+	{
+		FSlateApplication::Get().ProcessKeyDownEvent(FKeyEvent(Key, FModifierKeysState(), 0, false, 0, 0));
+		FSlateApplication::Get().ProcessKeyUpEvent(FKeyEvent(Key, FModifierKeysState(), 0, false, 0, 0));
+	};
+	const auto Shot = [this](const TCHAR* Name)
+	{
+		const FString File = TourDir / Name;
+		FScreenshotRequest::RequestScreenshot(File, true, false);
+		UE_LOG(LogTemp, Display, TEXT("RIDE shot %s"), *File);
+	};
+	ARidePawn* Pawn = Rider();
+	if (!Menu || !Pawn)
+	{
+		Quit();
+		return;
+	}
+	float Settle = 0.f;
+	FParse::Value(FCommandLine::Get(), TEXT("RideTourSettle="), Settle);
+	if (TourStep == 0 && GetWorld()->GetRealTimeSeconds() < Settle)
+	{
+		return;
+	}
+	switch (TourStep)
+	{
+	case 0:
+		Pawn->bStarted = true; // pause with the chase camera as the background
+		Menu->Show(ERideMenuPage::Workouts);
+		break;
+	case 1: Menu->ClickHit(TEXT("wk_cat1")); break; // Endurance: fixture plus the built-in
+	case 2:
+	{
+		const auto Library = ARidePawn::WorkoutLibrary(Pawn->Ftp);
+		const int32 Demo = Library.IndexOfByPredicate([](const Veloverse::FWorkout& W) { return W.SourceFile == "demo.zwo"; });
+		if (!Library.IsValidIndex(Demo))
+		{
+			Quit();
+			return;
+		}
+		Menu->ClickHit(FString::Printf(TEXT("wk_item%d"), Demo));
+		Pawn->StartWorkout(Library[Demo]);
+		break;
+	}
+	case 3: Menu->ClickHit(TEXT("delete_workout")); break; // unavailable while riding it
+	case 4:
+		UE_LOG(LogTemp, Display, TEXT("RIDE workout delete blocked while riding: %d"),
+		       !Menu->DeleteConfirmOpen());
+		Pawn->EndWorkout();
+		break;
+	case 5: Shot(TEXT("workout-list.png")); break;
+	case 6: Menu->ClickHit(TEXT("delete_workout")); break;
+	case 7:
+		UE_LOG(LogTemp, Display, TEXT("RIDE workout delete Cancel focused: %d"),
+		       Menu->DeleteConfirmOpen() && Menu->Focused() == TEXT("del_cancel"));
+		Shot(TEXT("workout-confirm.png"));
+		break;
+	case 8: SendKey(EKeys::Escape); break;
+	case 9:
+		UE_LOG(LogTemp, Display, TEXT("RIDE workout delete Escape closed modal: %d"), !Menu->DeleteConfirmOpen());
+		Menu->ClickHit(TEXT("delete_workout"));
+		break;
+	case 10: SendKey(EKeys::Gamepad_FaceButton_Bottom); break; // Cancel by default
+	case 11:
+		UE_LOG(LogTemp, Display, TEXT("RIDE workout delete controller Cancel closed modal: %d"), !Menu->DeleteConfirmOpen());
+		Menu->ClickHit(TEXT("delete_workout"));
+		break;
+	case 12: SendKey(EKeys::Gamepad_DPad_Right); break;
+	case 13:
+	{
+		// Queue the same workout without starting the ride; confirming must unpick it.
+		for (const auto& W : ARidePawn::WorkoutLibrary(Pawn->Ftp))
+		{
+			if (W.SourceFile == "demo.zwo")
+			{
+				Pawn->StartWorkout(W);
+				break;
+			}
+		}
+		Pawn->bStarted = false;
+		SendKey(EKeys::Gamepad_FaceButton_Bottom);
+		Pawn->bStarted = true;
+		UE_LOG(LogTemp, Display, TEXT("RIDE workout delete cleared queued workout: %d"), !Pawn->Workout.Active());
+		break;
+	}
+	case 14: Shot(TEXT("workout-after.png")); break;
+	default:
+		Pawn->bStarted = false; // this was a menu tour, not a ride to save
+		Quit();
+		return;
+	}
+	++TourStep;
+}
+
 void ARidePlayerController::Tour()
 {
+	if (FParse::Param(FCommandLine::Get(), TEXT("RideTourDeleteWorkout")))
+	{
+		DeleteWorkoutTour();
+		return;
+	}
 	// -RideTourSetup takes just the welcome on an unfinished profile; -RideTourCredits also visits Credits.
 	static const bool bSetupOnly = FParse::Param(FCommandLine::Get(), TEXT("RideTourSetup"));
 	if (bSetupOnly || FParse::Param(FCommandLine::Get(), TEXT("RideTourCredits")))

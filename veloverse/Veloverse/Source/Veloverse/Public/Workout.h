@@ -62,6 +62,7 @@ struct FWorkout
 	std::vector<FWorkoutStep> Steps;
 	EWorkoutCategory Category = EWorkoutCategory::Endurance;
 	bool bRampTest = false;
+	std::string SourceFile = {}; // UTF-8 basename in the profile Workouts folder; empty for built-ins
 
 	double Seconds() const
 	{

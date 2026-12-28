@@ -3698,6 +3698,19 @@ void PaintWorkoutBlocks(const FPainter& P, const Veloverse::FWorkout& W, float F
 }
 } // namespace
 
+TArray<int32> URideMenu::FilteredWorkouts() const
+{
+	TArray<int32> Filtered;
+	for (int32 I = 0; I < Workouts.Num(); ++I)
+	{
+		if (WorkoutFilter == 0 || static_cast<int32>(Workouts[I].Category) == WorkoutFilter - 1)
+		{
+			Filtered.Add(I);
+		}
+	}
+	return Filtered;
+}
+
 void URideMenu::PaintWorkouts(FPaintContext& C) const
 {
 	const FPainter& P = C.P;
@@ -4012,25 +4025,23 @@ void URideMenu::PaintWorkouts(FPaintContext& C) const
 		return;
 	}
 
-	// Build filtered index list.
-	TArray<int32> Filtered;
-	for (int32 I = 0; I < Workouts.Num(); ++I)
-	{
-		if (WorkoutFilter == 0 || static_cast<int32>(Workouts[I].Category) == WorkoutFilter - 1)
-		{
-			Filtered.Add(I);
-		}
-	}
-	int32 SelIdx = WorkoutSelected;
-	if (!Filtered.Contains(SelIdx) && Filtered.Num() > 0)
-	{
-		SelIdx = Filtered[0];
-	}
+	const TArray<int32> Filtered = FilteredWorkouts();
+	const int32 SelIdx = Filtered.Contains(WorkoutSelected) ? WorkoutSelected :
+	                     Filtered.IsEmpty() ? INDEX_NONE : Filtered[0];
 
-	// Left column: scrollable workout library list.
-	const float CardH = 112.f, CardGap = 12.f;
-	const float ContentH = Filtered.Num() * (CardH + CardGap);
+	// Scroll the focused row into view for keyboard/controller users.
+	constexpr float CardH = WorkoutCardH, RowH = CardH + WorkoutCardGap;
+	const float ContentH = Filtered.Num() * RowH;
 	WorkoutListScrollMax = FMath::Max(0.f, ContentH - BodyH);
+	if (Focus != WorkoutScrollFocus)
+	{
+		const int32 Row = Filtered.IndexOfByPredicate([&](int32 I) { return Focus == FString::Printf(TEXT("wk_item%d"), I); });
+		if (Row != INDEX_NONE)
+		{
+			WorkoutListScroll = FMath::Clamp(WorkoutListScroll, Row * RowH + CardH - BodyH, Row * RowH);
+		}
+		WorkoutScrollFocus = Focus;
+	}
 	const float ScrollY = FMath::Clamp(WorkoutListScroll, 0.f, WorkoutListScrollMax);
 	WorkoutListScroll = ScrollY;
 
@@ -4041,13 +4052,18 @@ void URideMenu::PaintWorkouts(FPaintContext& C) const
 	{
 		const int32 Idx = Filtered[Row];
 		const Veloverse::FWorkout& W = Workouts[Idx];
-		const float Cy = BodyTop + Row * (CardH + CardGap) - ScrollY;
-		if (Cy + CardH < BodyTop || Cy > BodyBottom)
+		const float Cy = BodyTop + Row * RowH - ScrollY;
+		const FString Key = FString::Printf(TEXT("wk_item%d"), Idx);
+		auto& Hit = C.Hit(Key, Margin, Cy, ListW, CardH);
+		Hit.ClipTop = BodyTop;
+		Hit.ClipBottom = BodyBottom;
+		Hit.Section = 0;
+		Hit.OnClick = [M, Idx] { M->WorkoutSelected = Idx; };
+		if (Cy + CardH <= BodyTop || Cy >= BodyBottom)
 		{
 			continue;
 		}
 		const bool bSel = Idx == SelIdx;
-		const FString Key = FString::Printf(TEXT("wk_item%d"), Idx);
 		const float L = C.Lift(Key);
 		P.Round(Margin, Cy, ListW, CardH, 12.f,
 		        bSel ? WithAlpha(Night, 0.88f) : WithAlpha(Night, 0.56f + 0.14f * L));
@@ -4061,7 +4077,6 @@ void URideMenu::PaintWorkouts(FPaintContext& C) const
 		PaintWorkoutBlocks(P, W, Pawn->Ftp, 0.f, Margin + 18.f, Cy + 64.f, ListW - 36.f, 34.f, bSel ? 0.95f : 0.72f);
 
 		C.Ring(Key, Margin, Cy, ListW, CardH, 12.f);
-		C.Hit(Key, Margin, Cy, ListW, CardH).OnClick = [M, Idx] { M->WorkoutSelected = Idx; };
 	}
 	P.Out.PopClip();
 
@@ -4165,9 +4180,25 @@ void URideMenu::PaintWorkouts(FPaintContext& C) const
 			         }
 		         },
 		         nullptr, 14.f, false, 10.f);
+		if (!Sel.SourceFile.empty() && !IsRidingWorkout(Sel.SourceFile))
+		{
+			const FString DeleteLabel = TEXT("Delete workout");
+			const float DeleteW = C.ButtonWidth(DeleteLabel, 14.f, false, 18.f);
+			C.Button(TEXT("delete_workout"), DRight - EditW - ExpW - DeleteW - 20.f, BodyTop + 20.f,
+			         DeleteW, 38.f, DeleteLabel, EButton::Outline,
+			         [M, SelIdx]
+			         {
+				         if (M->Workouts.IsValidIndex(SelIdx))
+				         {
+					         M->AskDeleteWorkout(M->Workouts[SelIdx]);
+				         }
+			         },
+			         nullptr, 14.f, false, 10.f);
+		}
 		if (!IoStatus.IsEmpty())
 		{
-			P.Text(DRight, BodyTop + 74.f, IoStatus, P.Font("Bold", 13.f), C.Accent, EAlign::Right);
+			P.Text(DRight, BodyTop + 74.f, P.Fit(IoStatus, P.Font("Bold", 13.f), DInner),
+			       P.Font("Bold", 13.f), C.Accent, EAlign::Right);
 		}
 	}
 	P.Text(Dx0, BodyTop + 86.f, P.Fit(UTF8_TO_TCHAR(Sel.Name.c_str()), P.Serif(42.f), DInner), P.Serif(42.f), Ink);
@@ -6233,7 +6264,7 @@ void URideMenu::PaintNoTrainer(FPaintContext& C) const
 	         });
 }
 
-void URideMenu::PaintDeleteRideConfirm(FPaintContext& C) const
+void URideMenu::PaintDeleteConfirm(FPaintContext& C) const
 {
 	const FPainter& P = C.P;
 	URideMenu* M = &C.Menu;
@@ -6243,8 +6274,9 @@ void URideMenu::PaintDeleteRideConfirm(FPaintContext& C) const
 	const float X = (C.W - Wd) * 0.5f, Y = (1080.f - H) * 0.5f;
 	C.Panel(X, Y, Wd, H, 20.f, 0.94f);
 
-	P.Text(X + 44.f, Y + 82.f, TEXT("Delete this ride?"), P.Serif(40.f), Ink);
-	FString Meta = PendingDeleteRoute;
+	const bool bWorkout = Current == ERideMenuPage::Workouts;
+	P.Text(X + 44.f, Y + 82.f, bWorkout ? TEXT("Delete this workout?") : TEXT("Delete this ride?"), P.Serif(40.f), Ink);
+	FString Meta = PendingDeleteName;
 	if (!PendingDeleteWhen.IsEmpty())
 	{
 		Meta += Meta.IsEmpty() ? PendingDeleteWhen : TEXT(" · ") + PendingDeleteWhen;
@@ -6258,13 +6290,14 @@ void URideMenu::PaintDeleteRideConfirm(FPaintContext& C) const
 		P.Text(X + 44.f, Y + 118.f, P.Fit(Meta, P.Font("Bold", 16.f), Wd - 88.f), P.Font("Bold", 16.f), Muted);
 	}
 	P.Wrap(X + 44.f, Y + 154.f, Wd - 88.f, 26.f,
-	       TEXT("This can't be undone. XP and level, climb records and rides already uploaded to Strava stay."),
+	       bWorkout ? TEXT("This can't be undone. Past rides keep this workout's name.")
+	                : TEXT("This can't be undone. XP and level, climb records and rides already uploaded to Strava stay."),
 	       P.Font("Medium", 17.f), Soft, 3);
 
 	const float By = Y + H - 84.f;
 	const float Gap = 14.f, BtnW = (Wd - 88.f - Gap) * 0.5f;
 	C.Button(TEXT("del_cancel"), X + 44.f, By, BtnW, 52.f, TEXT("Cancel"), EButton::Primary,
-	         [M] { M->CancelDeleteRide(); });
-	C.Button(TEXT("del_confirm"), X + 44.f + BtnW + Gap, By, BtnW, 52.f, TEXT("Delete ride"), EButton::Outline,
-	         [M] { M->ConfirmDeleteRide(); });
+	         [M] { M->CancelDelete(); });
+	C.Button(TEXT("del_confirm"), X + 44.f + BtnW + Gap, By, BtnW, 52.f, bWorkout ? TEXT("Delete workout") : TEXT("Delete ride"),
+	         EButton::Outline, [M] { M->ConfirmDelete(); });
 }

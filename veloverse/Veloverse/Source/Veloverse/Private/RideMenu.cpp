@@ -1,6 +1,7 @@
 // The menu's state and input, and the numbers its pages draw: each route's survey, the island map,
 // the stats from the saved rides, and a ride's review. RideMenuPages.cpp paints the pages.
 #include "RideMenu.h"
+#include "WorkoutDelete.h"
 
 #include "Blueprint/WidgetTree.h"
 #include "Components/BackgroundBlur.h"
@@ -247,6 +248,7 @@ void URideMenu::Show(ERideMenuPage Page)
 			WorkoutBiasChoice = Pawn->WorkoutBias;
 		}
 		WorkoutListScroll = 0.f;
+		WorkoutScrollFocus.Reset();
 	}
 	if (Page == ERideMenuPage::WorkoutDone)
 	{
@@ -260,12 +262,7 @@ void URideMenu::Show(ERideMenuPage Page)
 	PickingSlot = INDEX_NONE;
 	bGoalEditor = false;
 	bNoTrainer = false; // a warning goes with the page it was on
-	bConfirmDelete = false;
-	PendingDeleteEntry = INDEX_NONE;
-	PendingDeleteFile.Reset();
-	PendingDeleteRoute.Reset();
-	PendingDeleteWhen.Reset();
-	PendingDeleteDistance.Reset();
+	ClearDeleteConfirm();
 	if (Pawn && Pawn->bStarted)
 	{
 		Pawn->bPaused = (Page != ERideMenuPage::Routes);
@@ -325,7 +322,7 @@ void URideMenu::GoBack()
 {
 	if (bConfirmDelete)
 	{
-		CancelDeleteRide();
+		CancelDelete();
 		Invalidate(EInvalidateWidgetReason::Paint);
 		return;
 	}
@@ -819,11 +816,12 @@ void URideMenu::MoveFocus(FVector2f Direction)
 	const FVector2f Centre(From->X + From->W * 0.5f, From->Y + From->H * 0.5f);
 	const FHit* Best = nullptr;
 	const bool bKit = Current == ERideMenuPage::Kit;
+	const bool bWorkouts = Current == ERideMenuPage::Workouts;
 	const bool bInList = From->Section != INDEX_NONE;
 	const bool bSidebar = From->Key.StartsWith(TEXT("kittab"));
 	// A list tile out of the window.
 	const auto Hidden = [](const FHit& H) { return H.Y + H.H <= H.ClipTop || H.Y >= H.ClipBottom; };
-	if (bKit && bInList && Direction.Y != 0.f)
+	if ((bKit || bWorkouts) && bInList && Direction.Y != 0.f)
 	{
 		// Up and down go a row at a time, on into the next section, never past a short row.
 		float Nearest = TNumericLimits<float>::Max(), Off = Nearest;
@@ -867,7 +865,7 @@ void URideMenu::MoveFocus(FVector2f Direction)
 		}
 		// From outside the list only what's in view can be reached, and the sidebar's up and down
 		// stay in the sidebar.
-		if (bKit && H.Section != INDEX_NONE &&
+		if ((bKit || bWorkouts) && H.Section != INDEX_NONE &&
 		    ((!bInList && (Hidden(H) || (bSidebar && Direction.Y != 0.f))) || (bInList && Direction.Y != 0.f)))
 		{
 			continue;
@@ -1206,7 +1204,7 @@ int32 URideMenu::NativePaint(const FPaintArgs& Args, const FGeometry& Geometry, 
 	else if (bConfirmDelete)
 	{
 		Hits.Reset();
-		PaintDeleteRideConfirm(C);
+		PaintDeleteConfirm(C);
 	}
 	else if (PickingSlot != INDEX_NONE)
 	{
@@ -1853,47 +1851,78 @@ void URideMenu::AskDeleteRide(int32 Entry, const FString& File)
 	{
 		return;
 	}
-	bConfirmDelete = true;
 	PendingDeleteEntry = Entry;
 	PendingDeleteFile = File;
-	PendingDeleteRoute = Review.Route;
+	PendingDeleteName = Review.Route;
 	PendingDeleteWhen = Review.Started.GetTicks() > 0 ? Review.Started.ToString(TEXT("%Y-%m-%d %H:%M")) : FString();
 	PendingDeleteDistance =
 	    FString::Printf(TEXT("%s %s"), *VeloverseMenu::Thousands(Veloverse::Units::Long(Review.Summary.Metres), 1),
 	                    Veloverse::Units::LongUnit());
-	Focus = TEXT("del_cancel"); // Cancel is the default choice
+	OpenDeleteConfirm();
+}
+
+bool URideMenu::IsRidingWorkout(const std::string& SourceFile) const
+{
+	const ARidePawn* Pawn = Rider();
+	return Pawn && Pawn->bStarted && !Pawn->bFinished && Pawn->Workout.Active() &&
+	       Pawn->Workout.Workout().SourceFile == SourceFile;
+}
+
+void URideMenu::AskDeleteWorkout(const Veloverse::FWorkout& Workout)
+{
+	if (Workout.SourceFile.empty() || IsRidingWorkout(Workout.SourceFile))
+	{
+		return;
+	}
+	PendingDeleteFile = UTF8_TO_TCHAR(Workout.SourceFile.c_str());
+	PendingDeleteName = UTF8_TO_TCHAR(Workout.Name.c_str());
+	OpenDeleteConfirm();
+}
+
+void URideMenu::OpenDeleteConfirm()
+{
+	bConfirmDelete = true;
+	Hits.Reset(); // no underlying actions remain available before the modal is painted
+	Hover.Reset();
+	Focus = TEXT("del_cancel");
+	bKeys = true; // visibly focus the safe choice, including after opening with the mouse
 	Invalidate(EInvalidateWidgetReason::Paint);
 }
 
-void URideMenu::CancelDeleteRide()
+void URideMenu::ClearDeleteConfirm()
 {
 	bConfirmDelete = false;
 	PendingDeleteEntry = INDEX_NONE;
 	PendingDeleteFile.Reset();
-	PendingDeleteRoute.Reset();
+	PendingDeleteName.Reset();
 	PendingDeleteWhen.Reset();
 	PendingDeleteDistance.Reset();
-	Focus = TEXT("delete_ride");
+}
+
+void URideMenu::CancelDelete()
+{
+	ClearDeleteConfirm();
+	Hits.Reset();
+	Focus = Current == ERideMenuPage::Workouts ? TEXT("delete_workout") : TEXT("delete_ride");
 	Invalidate(EInvalidateWidgetReason::Paint);
 }
 
-bool URideMenu::ConfirmDeleteRide()
+bool URideMenu::ConfirmDelete()
 {
 	if (!bConfirmDelete || PendingDeleteFile.IsEmpty())
 	{
-		CancelDeleteRide();
+		CancelDelete();
 		return false;
+	}
+	if (Current == ERideMenuPage::Workouts)
+	{
+		return ConfirmDeleteWorkout();
 	}
 	const FString TargetFile = PendingDeleteFile;
 	const int32 OldEntry = PendingDeleteEntry;
 	FString Error;
 	const bool bDeleted = FRideRecorder::DeleteRide(TargetFile, Error);
-	bConfirmDelete = false;
-	PendingDeleteEntry = INDEX_NONE;
-	PendingDeleteFile.Reset();
-	PendingDeleteRoute.Reset();
-	PendingDeleteWhen.Reset();
-	PendingDeleteDistance.Reset();
+	CancelDelete();
 	if (!bDeleted)
 	{
 		Focus = TEXT("delete_ride");
@@ -1922,6 +1951,46 @@ bool URideMenu::ConfirmDeleteRide()
 	}
 	SetIoStatus(TEXT("Ride deleted"), 5.f);
 	Invalidate(EInvalidateWidgetReason::Paint);
+	return true;
+}
+
+bool URideMenu::ConfirmDeleteWorkout()
+{
+	ARidePawn* Pawn = Rider();
+	const std::string SourceFile = TCHAR_TO_UTF8(*PendingDeleteFile);
+	CancelDelete();
+	if (!Pawn || IsRidingWorkout(SourceFile))
+	{
+		SetIoStatus(TEXT("Can't delete the workout you're riding."), 8.f);
+		return false;
+	}
+	const FTCHARToUTF8 Dir(*FRideProfile::Folder());
+	const auto ProfileDir = std::filesystem::path(
+	    std::u8string_view(reinterpret_cast<const char8_t*>(Dir.Get()), static_cast<std::size_t>(Dir.Length())));
+	if (const char* Error = Veloverse::DeleteWorkoutFile(ProfileDir, SourceFile))
+	{
+		SetIoStatus(FString::Printf(TEXT("Couldn't delete this workout: %s"), UTF8_TO_TCHAR(Error)), 8.f);
+		return false;
+	}
+
+	if (Pawn->Workout.Active() && Pawn->Workout.Workout().SourceFile == SourceFile)
+	{
+		Pawn->EndWorkout(); // clear the queued workout, without touching any saved rides
+	}
+	const auto OldList = FilteredWorkouts();
+	const int32 OldRow = OldList.IndexOfByPredicate([&](int32 I) { return Workouts[I].SourceFile == SourceFile; });
+	ReadWorkouts(Pawn->Ftp);
+	auto List = FilteredWorkouts();
+	if (List.IsEmpty())
+	{
+		WorkoutFilter = 0;
+		List = FilteredWorkouts();
+	}
+	const int32 Row = List.IsEmpty() ? INDEX_NONE : FMath::Clamp(OldRow, 0, List.Num() - 1);
+	WorkoutSelected = Row == INDEX_NONE ? INDEX_NONE : List[Row];
+	Focus = Row == INDEX_NONE ? FString(TEXT("back")) : FString::Printf(TEXT("wk_item%d"), WorkoutSelected);
+	WorkoutScrollFocus.Reset(); // bring the new selection into view on the next paint
+	SetIoStatus(TEXT("Workout deleted"), 5.f);
 	return true;
 }
 

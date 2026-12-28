@@ -416,6 +416,9 @@ private:
 	mutable float RouteListScroll = 0.f;          // vertical scroll of the routes list
 	mutable float RouteListScrollMax = 0.f;
 	mutable int32 RouteListScrollFor = INDEX_NONE; // the chosen route it last scrolled to show
+	static constexpr float WorkoutCardH = 112.f, WorkoutCardGap = 12.f;
+	TArray<int32> FilteredWorkouts() const;
+	mutable FString WorkoutScrollFocus;
 	mutable float WorkoutListScroll = 0.f;
 	mutable float WorkoutListScrollMax = 0.f;
 	mutable float WorkoutDoneScroll = 0.f;
@@ -507,14 +510,19 @@ private:
 	bool bNoTrainer = false;       // the warning is up
 	bool bNoTrainerWaived = false; // "Ride anyway" was chosen this session
 
-	// Confirming deletion of a saved ride from Ride history.
+	// Shared confirmation for saved rides and custom workouts.
 	void AskDeleteRide(int32 Entry, const FString& File);
-	void CancelDeleteRide();
-	bool ConfirmDeleteRide();
-	void PaintDeleteRideConfirm(FPaintContext& C) const;
+	void AskDeleteWorkout(const Veloverse::FWorkout& Workout);
+	bool IsRidingWorkout(const std::string& SourceFile) const;
+	bool ConfirmDeleteWorkout();
+	void OpenDeleteConfirm();
+	void ClearDeleteConfirm();
+	void CancelDelete();
+	bool ConfirmDelete();
+	void PaintDeleteConfirm(FPaintContext& C) const;
 	bool bConfirmDelete = false;
 	int32 PendingDeleteEntry = INDEX_NONE;
-	FString PendingDeleteFile, PendingDeleteRoute, PendingDeleteWhen, PendingDeleteDistance;
+	FString PendingDeleteFile, PendingDeleteName, PendingDeleteWhen, PendingDeleteDistance;
 
 	// The rider's goal (RideMenuGoal.cpp). bGoalEditor: the editor is up, over the start screen.
 	bool bGoalEditor = false;

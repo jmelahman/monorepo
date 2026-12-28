@@ -2733,6 +2733,7 @@ TArray<Veloverse::FWorkout> ARidePawn::WorkoutLibrary(float RiderFtp)
 		if (std::optional<Veloverse::FWorkout> W =
 		        Veloverse::WorkoutImport::Read(TCHAR_TO_UTF8(*Name), TCHAR_TO_UTF8(*Text), RiderFtp))
 		{
+			W->SourceFile = TCHAR_TO_UTF8(*Name);
 			Out.Add(MoveTemp(*W));
 		}
 	}

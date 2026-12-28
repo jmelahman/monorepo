@@ -71,6 +71,7 @@ launch() {
 	play | editor | coast_ride) bash "$scripts/$1.sh" ;;
 	ue_run) bash "$scripts/ue_run.sh" "$tmp/probe.py" "$tmp/ue_run.log" ;;
 	kit_stills) bash "$scripts/kit_stills.sh" 640x360 ;;
+	workout_delete_stills) bash "$scripts/workout_delete_stills.sh" ;;
 	unlock_stills) bash "$scripts/unlock_stills.sh" ;;
 	goal_stills) bash "$scripts/goal_stills.sh" ;;
 	delete_stills)
@@ -91,7 +92,7 @@ PYEOF
 		"$UE_ROOT/Engine/Binaries/Linux/UnrealEditor" ;;
 	esac
 }
-launchers=(ride_test play editor coast_ride ue_run kit_stills unlock_stills goal_stills delete_stills ue_env oc)
+launchers=(ride_test play editor coast_ride ue_run kit_stills unlock_stills goal_stills delete_stills workout_delete_stills ue_env oc)
 
 # A script added later that starts Unreal has to be in the list, or go through one that is.
 # shellcheck disable=SC2016 # $UE is matched as written in the scripts
